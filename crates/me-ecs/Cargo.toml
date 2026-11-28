@@ -1,0 +1,16 @@
+[package]
+name = "me-ecs"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+authors.workspace = true
+description = "MEngine v2 data-oriented ECS layer (bevy_ecs + parallel hierarchy transforms + 2D SpaceGrid/RingDiffuse + 3D BVH + FrameTaskPool + safe Pod bridge)"
+
+[dependencies]
+me-base.workspace = true
+me-jobs.workspace = true
+bevy_ecs.workspace = true
+glam.workspace = true
+bytemuck.workspace = true
+serde.workspace = true
+tracing.workspace = true

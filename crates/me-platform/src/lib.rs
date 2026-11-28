@@ -1,0 +1,12 @@
+//! MEngine v2 Layer-2 Platform abstraction (physically zero ECS dependency).
+//!
+//! Provides unified input & IME state, multi-window surface descriptors (supporting
+//! floating dock windows in M2.5), and a sandboxed overlay Virtual Filesystem (`Vfs`).
+
+pub mod input;
+pub mod vfs;
+pub mod window;
+
+pub use input::{ImeState, InputState, KeyCode, Modifiers, MouseButton};
+pub use vfs::{FileStamp, MemoryMount, OsDirectoryMount, Vfs, VfsError, VfsMount};
+pub use window::{PlatformEvent, WindowConfig, WindowId};

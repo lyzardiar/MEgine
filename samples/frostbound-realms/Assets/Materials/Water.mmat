@@ -1,1 +1,0 @@
-{"version":8,"name":"Classic animated Warcraft water","shader":"custom","custom_shader":"Assets/Shaders/ClassicWater.mshader","surface":"transparent","blend_mode":"alpha","base_color":[1,1,1,1],"roughness":0.16}

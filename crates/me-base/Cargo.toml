@@ -1,0 +1,19 @@
+[package]
+name = "me-base"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+authors.workspace = true
+description = "MEngine v2 foundation: math, GUID/handles, flat generational pools, reflection metadata, aligned POD codec, and telemetry"
+
+[dependencies]
+glam.workspace = true
+bytemuck.workspace = true
+slotmap.workspace = true
+blake3.workspace = true
+rkyv.workspace = true
+serde.workspace = true
+thiserror.workspace = true
+tracing.workspace = true
+tracing-subscriber.workspace = true
+puffin.workspace = true

@@ -1,7 +1,0 @@
-/build/
-/dist/
-/CMakeUserPresets.json
-*.user
-*.pdb
-*.ilk
-*.log

@@ -4,6 +4,12 @@ Author: MiYu。2026-10-23起执行，规则入口为[AGENTS.md](../AGENTS.md)。
 
 任务完成时提交代码、必要资产和待测记录，默认累计3个功能／修复任务后合并验证。原始日志、截图、性能采样等写入`tmp/docs-artifacts/testing-batches/<批次号>/`；本文件只保留范围、状态和精简结论。
 
+## MEngine v2（`rewrite/v2` 分支）
+
+| 里程碑 / 任务 | 变更路径 | 验证范围与命令 | 实机结论与产物路径（Ultra 7 265K / RX 6800 XT, Release） | 状态 |
+| --- | --- | --- | --- | --- |
+| M0 底座与 M0.1 ECS Spike | `Cargo.toml`、`package.json`、`.gitignore`、`.githooks/pre-commit`、`scripts/check-arch.py`、`crates/{me-base,me-jobs,me-ecs,me-app,me-platform}/**` | `python scripts/check-arch.py`；`cargo clippy --workspace --all-targets -- -D warnings`；`cargo test --workspace --lib`；`cargo run --release -p me-ecs --example m0_ecs_spike` | `check-arch` 5 crate 0 告警通过；`clippy -D warnings` 0 告警通过；单测 13/13 全通；M0.1 Spike 全项达标：100k 静止 `0.0880ms`（<0.10）、100k 层级并行 Transform `0.8148ms`（<1.00）、10k 安全 Pod 打包 `0.0269ms`（<0.05）/ 写回 `0.0439ms`、100k `SpaceGrid2D` + 10k `RingDiffuse` `1.2256ms`（<1.50）；锁定 `bevy_ecs 0.20.1` + `bevy_tasks 0.20.1`。本地产物：`tmp/docs-artifacts/M0/m0_ecs_spike.json` | **M0 里程碑验收通过** |
+
 ## 当前批次 B001
 
 - 计数起点：`f90ccb1ac6fede47ff1b7a4909ecc93babed7d95`之后的新功能／修复任务。

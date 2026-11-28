@@ -1,0 +1,21 @@
+//! MEngine v2 Layer-0 foundation crate.
+//!
+//! Provides math re-exports, `.meta`-compatible asset GUIDs, flat generational pools,
+//! zero-`serde_json` stable-UUID reflection metadata, 4-byte aligned POD command framing,
+//! and unified `tracing` + `puffin` telemetry.
+
+pub mod id;
+pub mod pod_ring;
+pub mod reflect;
+pub mod telemetry;
+
+pub use glam::{
+    Affine3A, IVec2, IVec3, Mat3, Mat4, Quat, UVec2, UVec3, Vec2, Vec3, Vec3A, Vec4,
+};
+pub use id::{AssetGuid, FlatSlotPool, Handle, TypeUuid};
+pub use pod_ring::{PodCommandReader, PodCommandWriter, PodFrameError};
+pub use reflect::{
+    FieldConstraints, FieldKind, FieldMeta, ReflectError, ReflectedType, SchemaVersion, TypeMeta,
+    TypeRegistry,
+};
+pub use telemetry::{init_telemetry, new_profiler_frame};

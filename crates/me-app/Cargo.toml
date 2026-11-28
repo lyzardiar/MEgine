@@ -1,0 +1,14 @@
+[package]
+name = "me-app"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+authors.workspace = true
+description = "MEngine v2 Layer-1.5 application host, Plugin trait, fixed/variable schedules (built on bevy_ecs::Schedule), and frame mode"
+
+[dependencies]
+me-base.workspace = true
+me-jobs.workspace = true
+me-ecs.workspace = true
+bevy_ecs.workspace = true
+tracing.workspace = true

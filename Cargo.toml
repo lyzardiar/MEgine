@@ -1,166 +1,42 @@
 [workspace]
-resolver = "2"
+resolver = "3"
 members = [
-    "crates/mengine-core",
-    "crates/mengine-rhi",
-    "crates/mengine-assets",
-    "crates/mengine-mpq",
-    "crates/mengine-scene",
-    "crates/mengine-script",
-    "crates/mengine-platform",
-    "crates/mengine-idl",
-    "crates/mengine-runtime",
-    "crates/mengine-editor-host",
-    "crates/mengine-jobs",
-    "crates/mengine-audio",
-    "crates/mengine-physics",
-    "crates/mengine-effekseer",
-    "crates/mengine-unity-import",
-    "crates/mengine-warcraft",
-    "packages/editor/src-tauri",
+    "crates/me-base",
+    "crates/me-jobs",
+    "crates/me-ecs",
+    "crates/me-app",
+    "crates/me-platform",
 ]
-default-members = [
-    "crates/mengine-runtime",
-    "crates/mengine-idl",
-]
-exclude = ["third_party/wgpu"]
-
-[patch.crates-io]
-wgpu = { path = "third_party/wgpu" }
 
 [workspace.package]
-version = "0.1.0"
-edition = "2021"
+version = "2.0.0-alpha.0"
+edition = "2024"
 license = "MIT"
-authors = ["MEngine"]
+authors = ["MiYu"]
 
 [workspace.dependencies]
-mengine-core     = { path = "crates/mengine-core" }
-mengine-rhi      = { path = "crates/mengine-rhi" }
-mengine-assets   = { path = "crates/mengine-assets" }
-mengine-mpq      = { path = "crates/mengine-mpq" }
-mengine-scene    = { path = "crates/mengine-scene" }
-mengine-script   = { path = "crates/mengine-script", default-features = false }
-mengine-platform = { path = "crates/mengine-platform" }
-mengine-idl      = { path = "crates/mengine-idl" }
-mengine-jobs     = { path = "crates/mengine-jobs" }
-mengine-audio    = { path = "crates/mengine-audio" }
-mengine-physics  = { path = "crates/mengine-physics" }
-mengine-effekseer = { path = "crates/mengine-effekseer" }
-mengine-warcraft = { path = "crates/mengine-warcraft" }
+# Internal workspace crates
+me-base = { path = "crates/me-base" }
+me-jobs = { path = "crates/me-jobs" }
+me-ecs  = { path = "crates/me-ecs" }
 
-glam       = { version = "0.29", features = ["serde"] }
-serde      = { version = "1", features = ["derive", "rc"] }
-serde_json = "1"
-bytemuck   = { version = "1", features = ["derive"] }
-thiserror  = "2"
-anyhow     = "1"
-log        = "0.4"
-env_logger = "0.11"
-wgpu       = "24"
-winit      = "0.30"
-pollster   = "0.4"
-raw-window-handle = "0.6"
-clap       = { version = "4", features = ["derive"] }
-walkdir    = "2"
-heck       = "0.5"
-image      = "0.25"
-half       = "2"
-gltf       = "1"
-rayon      = "1"
-parking_lot = "0.12"
-uuid       = { version = "1", features = ["v4", "serde"] }
-rapier3d   = "0.34"
-rapier2d   = "0.34"
-kira       = "0.12.2"
-mint       = "0.5"
-sha2       = "0.10"
-ab_glyph   = "0.2"
-mimalloc   = "0.1.52"
+# Locked M0 Dependency Version Matrix
+glam               = { version = "0.33.2", features = ["serde", "bytemuck"] }
+bevy_ecs           = { version = "0.20.1", default-features = false, features = ["std", "multi_threaded"] }
+bevy_tasks         = { version = "0.20.1", default-features = false, features = ["multi_threaded", "async_executor"] }
+bytemuck           = { version = "1.25.1", features = ["derive"] }
+slotmap            = "1.1.1"
+bumpalo            = { version = "3.20.3", features = ["collections"] }
+blake3             = "1.8.8"
+rkyv               = { version = "0.8.18", features = ["bytecheck"] }
+serde              = { version = "1", features = ["derive"] }
+thiserror          = "2"
+parking_lot        = "0.12.5"
+tracing            = "0.1.44"
+tracing-subscriber = { version = "0.3", features = ["env-filter"] }
+puffin             = "0.20.0"
+winit              = "0.30.13"
 
 [profile.release]
-# Compile-speed tuned: thin LTO + parallel codegen keep runtime within ~1-3% of
-# fat-LTO/codegen-units=1 while cutting release build/link time substantially.
 lto = "thin"
 codegen-units = 16
-
-# Keep symbols and assertions while optimizing the editor's per-frame engine work.
-[profile.dev.package.mengine-core]
-opt-level = 2
-
-[profile.dev.package.mengine-runtime]
-opt-level = 2
-
-[profile.dev.package.mengine-rhi]
-opt-level = 2
-
-[profile.dev.package.mengine-scene]
-opt-level = 2
-
-[profile.dev.package.mengine-physics]
-opt-level = 2
-
-[profile.dev.package.mengine-script]
-opt-level = 2
-
-[profile.dev.package.mengine-assets]
-opt-level = 2
-
-[profile.dev.package.mengine-editor-host]
-opt-level = 2
-
-[profile.dev.package.rquickjs-core]
-opt-level = 2
-
-[profile.dev.package.rquickjs-sys]
-opt-level = 2
-
-# Optimize texture/mesh decoding and compression crates in dev builds so opening
-# large scenes in `tauri dev` runs at near-release speed instead of 30x slower.
-[profile.dev.package.image]
-opt-level = 2
-
-[profile.dev.package.zune-jpeg]
-opt-level = 2
-
-[profile.dev.package.zune-core]
-opt-level = 2
-
-[profile.dev.package.zune-inflate]
-opt-level = 2
-
-[profile.dev.package.png]
-opt-level = 2
-
-[profile.dev.package.fdeflate]
-opt-level = 2
-
-[profile.dev.package.flate2]
-opt-level = 2
-
-[profile.dev.package.miniz_oxide]
-opt-level = 2
-
-[profile.dev.package.exr]
-opt-level = 2
-
-[profile.dev.package.half]
-opt-level = 2
-
-[profile.dev.package.gltf]
-opt-level = 2
-
-[profile.dev.package.sha2]
-opt-level = 2
-
-[profile.dev.package.crc32fast]
-opt-level = 2
-
-[profile.dev.package.simd-adler32]
-opt-level = 2
-
-[profile.dev.package.rayon]
-opt-level = 2
-
-[profile.dev.package.bytemuck]
-opt-level = 2

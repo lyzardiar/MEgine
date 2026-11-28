@@ -1,0 +1,267 @@
+//! MEngine v2 Layer-1.5 Application & Schedule host.
+//!
+//! Built directly on `bevy_ecs::schedule::Schedule` and `me-jobs` (`bevy_tasks`) so there is
+//! ONE scheduler, ONE plugin contract, and ONE deterministic frame loop shared across
+//! `me-player`, `me-editor`, headless `me-cli agent-serve`, and external `plugins/*`.
+
+use bevy_ecs::schedule::{IntoScheduleConfigs, Schedule, ScheduleLabel};
+use me_base::{TypeRegistry, ReflectedType};
+use me_ecs::{
+    propagate_transforms_system, HierarchyBuckets, LocalTransform, Resource, World, WorldTransform,
+};
+use me_jobs::{init_task_pools, TaskPoolConfig};
+use std::collections::HashSet;
+
+/// Unified stage ordering executed on every frame tick.
+#[derive(ScheduleLabel, Clone, Copy, Debug, Eq, PartialEq, Hash)]
+pub enum Stage {
+    First,
+    Input,
+    FixedUpdate,
+    ScriptUpdate,
+    Physics,
+    Animation,
+    PostUpdate,
+    RenderExtract,
+    Last,
+}
+
+/// Selects between zero-lag editor interaction and overlapped player pipelining.
+#[derive(Resource, Clone, Copy, Debug, Default, Eq, PartialEq)]
+pub enum FrameExecutionMode {
+    /// Same-frame Extract -> Render (no 1-frame gizmo drag latency).
+    #[default]
+    EditorLowLatency,
+    /// Overlapped Frame N render with Frame N+1 simulation.
+    PlayerPipelined,
+}
+
+/// Engine simulation clock with NaN-guarded, substep-clamped fixed timestep accumulator.
+#[derive(Resource, Clone, Copy, Debug)]
+pub struct Time {
+    pub delta_seconds: f32,
+    pub elapsed_seconds: f64,
+    pub fixed_dt: f32,
+    pub max_fixed_substeps: u32,
+    pub fixed_accumulator: f64,
+    pub fixed_steps_this_frame: u32,
+    pub frame_count: u64,
+}
+
+impl Default for Time {
+    fn default() -> Self {
+        Self {
+            delta_seconds: 0.0,
+            elapsed_seconds: 0.0,
+            fixed_dt: 1.0 / 60.0,
+            max_fixed_substeps: 8,
+            fixed_accumulator: 0.0,
+            fixed_steps_this_frame: 0,
+            frame_count: 0,
+        }
+    }
+}
+
+impl Time {
+    /// Advance clock by raw `dt` (clamped against NaN/negative/huge spikes) and compute substeps.
+    pub fn advance(&mut self, raw_dt: f32) -> u32 {
+        let dt = if raw_dt.is_finite() && raw_dt >= 0.0 {
+            raw_dt.min(0.25)
+        } else {
+            0.0
+        };
+        self.delta_seconds = dt;
+        self.elapsed_seconds += dt as f64;
+        self.frame_count = self.frame_count.wrapping_add(1);
+
+        let fixed = self.fixed_dt.max(1e-4) as f64;
+        self.fixed_accumulator += dt as f64;
+        let mut steps = 0u32;
+        while self.fixed_accumulator >= fixed && steps < self.max_fixed_substeps {
+            self.fixed_accumulator -= fixed;
+            steps += 1;
+        }
+        if steps == self.max_fixed_substeps && self.fixed_accumulator > fixed {
+            // Drop excess lag cleanly instead of spiraling to death.
+            self.fixed_accumulator = 0.0;
+        }
+        self.fixed_steps_this_frame = steps;
+        steps
+    }
+}
+
+/// Reflection registry stored as an ECS resource so `me-scene`, `me-agent`, and `me-editor` share it.
+#[derive(Resource, Default)]
+pub struct AppTypeRegistry(pub TypeRegistry);
+
+/// First-class extension contract used by both built-in subsystems and external `plugins/*`.
+pub trait Plugin: Send + Sync + 'static {
+    fn name(&self) -> &'static str;
+    fn build(&self, app: &mut App);
+}
+
+pub struct App {
+    pub world: World,
+    schedules: [Schedule; 9],
+    installed_plugins: HashSet<&'static str>,
+}
+
+impl Default for App {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+impl App {
+    pub fn new() -> Self {
+        init_task_pools(TaskPoolConfig::default());
+        let mut world = World::new();
+        world.insert_resource(Time::default());
+        world.insert_resource(FrameExecutionMode::default());
+        world.insert_resource(HierarchyBuckets::default());
+
+        let mut registry = TypeRegistry::new();
+        registry.register::<LocalTransform>();
+        world.insert_resource(AppTypeRegistry(registry));
+
+        let schedules = [
+            Schedule::new(Stage::First),
+            Schedule::new(Stage::Input),
+            Schedule::new(Stage::FixedUpdate),
+            Schedule::new(Stage::ScriptUpdate),
+            Schedule::new(Stage::Physics),
+            Schedule::new(Stage::Animation),
+            Schedule::new(Stage::PostUpdate),
+            Schedule::new(Stage::RenderExtract),
+            Schedule::new(Stage::Last),
+        ];
+
+        let mut app = Self {
+            world,
+            schedules,
+            installed_plugins: HashSet::new(),
+        };
+        // Core transform propagation always runs in PostUpdate.
+        app.add_systems(Stage::PostUpdate, propagate_transforms_system);
+        app
+    }
+
+    #[inline]
+    fn stage_index(stage: Stage) -> usize {
+        match stage {
+            Stage::First => 0,
+            Stage::Input => 1,
+            Stage::FixedUpdate => 2,
+            Stage::ScriptUpdate => 3,
+            Stage::Physics => 4,
+            Stage::Animation => 5,
+            Stage::PostUpdate => 6,
+            Stage::RenderExtract => 7,
+            Stage::Last => 8,
+        }
+    }
+
+    pub fn add_plugin<P: Plugin>(&mut self, plugin: P) -> &mut Self {
+        let name = plugin.name();
+        if self.installed_plugins.insert(name) {
+            tracing::debug!(plugin = name, "installing plugin");
+            plugin.build(self);
+        }
+        self
+    }
+
+    pub fn has_plugin(&self, name: &str) -> bool {
+        self.installed_plugins.contains(name)
+    }
+
+    pub fn add_systems<M>(
+        &mut self,
+        stage: Stage,
+        systems: impl IntoScheduleConfigs<bevy_ecs::system::ScheduleSystem, M>,
+    ) -> &mut Self {
+        self.schedules[Self::stage_index(stage)].add_systems(systems);
+        self
+    }
+
+    pub fn insert_resource<R: Resource>(&mut self, resource: R) -> &mut Self {
+        self.world.insert_resource(resource);
+        self
+    }
+
+    pub fn register_type<T: ReflectedType>(&mut self) -> &mut Self {
+        self.world
+            .resource_mut::<AppTypeRegistry>()
+            .0
+            .register::<T>();
+        self
+    }
+
+    /// Execute one complete deterministic engine frame tick.
+    pub fn tick(&mut self, delta_seconds: f32) {
+        me_base::new_profiler_frame();
+        me_base::profile_scope!("me_app::tick");
+
+        let fixed_steps = self.world.resource_mut::<Time>().advance(delta_seconds);
+
+        self.schedules[Self::stage_index(Stage::First)].run(&mut self.world);
+        self.schedules[Self::stage_index(Stage::Input)].run(&mut self.world);
+        for _ in 0..fixed_steps {
+            self.schedules[Self::stage_index(Stage::FixedUpdate)].run(&mut self.world);
+        }
+        self.schedules[Self::stage_index(Stage::ScriptUpdate)].run(&mut self.world);
+        self.schedules[Self::stage_index(Stage::Physics)].run(&mut self.world);
+        self.schedules[Self::stage_index(Stage::Animation)].run(&mut self.world);
+        self.schedules[Self::stage_index(Stage::PostUpdate)].run(&mut self.world);
+        self.schedules[Self::stage_index(Stage::RenderExtract)].run(&mut self.world);
+        self.schedules[Self::stage_index(Stage::Last)].run(&mut self.world);
+    }
+}
+
+/// Core default plugin confirming core ECS components are registered.
+pub struct CorePlugin;
+
+impl Plugin for CorePlugin {
+    fn name(&self) -> &'static str {
+        "me.core"
+    }
+
+    fn build(&self, app: &mut App) {
+        let _ = std::mem::size_of::<WorldTransform>();
+        app.register_type::<LocalTransform>();
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use me_base::Vec3;
+
+    #[derive(Resource, Default)]
+    struct Counter(u32);
+
+    fn bump_counter(mut c: me_ecs::ResMut<Counter>) {
+        c.0 += 1;
+    }
+
+    #[test]
+    fn app_runs_fixed_substeps_and_propagates_transforms() {
+        let mut app = App::new();
+        app.add_plugin(CorePlugin)
+            .insert_resource(Counter::default())
+            .add_systems(Stage::FixedUpdate, bump_counter);
+
+        let e = app
+            .world
+            .spawn((
+                LocalTransform::from_translation(Vec3::new(3.0, 4.0, 5.0)),
+                WorldTransform::IDENTITY,
+            ))
+            .id();
+
+        // 51ms => 3 fixed substeps at 60Hz (16.67ms each)
+        app.tick(0.051);
+        assert_eq!(app.world.resource::<Counter>().0, 3);
+        let wt = app.world.get::<WorldTransform>(e).unwrap().translation();
+        assert!((wt - Vec3::new(3.0, 4.0, 5.0)).length() < 1e-4);
+    }
+}
