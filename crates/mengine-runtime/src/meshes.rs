@@ -4,6 +4,7 @@ use crate::frame_compiler::CompiledFrame;
 use glam::{Vec3, Vec4};
 use mengine_assets::{load_gltf_mesh_data, terrain_mesh, parse_gltf_pose_sample, parse_mesh_patch_key, GltfBillboardCamera, GltfPoseSource, SharedGltfPoseSource, AssetError, MeshData, MeshPatchSource};
 use mengine_rhi::{FrameCamera, RenderObject, Renderer, Vertex};
+use rayon::prelude::*;
 use std::collections::{HashMap, HashSet};
 use std::hash::{Hash, Hasher};
 use std::path::{Path, PathBuf};
@@ -239,6 +240,123 @@ impl RuntimeMeshCache {
             if !ready { return false; }
         }
         self.poses[asset].1.has_mesh_billboards()
+    }
+
+    /// Adopt already-uploaded static mesh stamps from another viewport sharing the same GPU device
+    /// and project root so it never re-parses static GLB/glTF files from disk.
+    pub fn adopt_loaded_state_from(&mut self, source: &Self) {
+        if self.project_root != source.project_root {
+            return;
+        }
+        for (key, stamp) in &source.attempted {
+            if !key.contains("#pose=")
+                && !key.starts_with("billboard:")
+                && !key.starts_with("meshpatch:")
+                && !key.starts_with("terrain4")
+            {
+                self.attempted.insert(key.clone(), *stamp);
+            }
+        }
+        self.last_poll = Some(Instant::now());
+    }
+
+    /// Parallel-parse pending static GLB/glTF meshes across CPU cores with per-mesh progress,
+    /// then fall through to `sync` for any dynamic/pose/terrain meshes.
+    pub fn sync_with_progress<F>(
+        &mut self,
+        renderer: &mut Renderer,
+        objects: &[RenderObject],
+        mut on_progress: F,
+    ) -> Vec<MeshLoadFailure>
+    where
+        F: FnMut(usize, usize, &str),
+    {
+        let mut failures = Vec::new();
+        if let Some(root) = self.project_root.clone() {
+            let mut seen = HashSet::new();
+            let mut pending: Vec<(String, PathBuf, FileStamp)> = Vec::new();
+            for object in objects {
+                if object.material.particle.is_some() {
+                    continue;
+                }
+                let key = object.mesh_key.trim();
+                if key.is_empty()
+                    || key.contains("#pose=")
+                    || key.starts_with("billboard:")
+                    || key.starts_with("meshpatch:")
+                    || key.starts_with("terrain4")
+                    || !seen.insert(key)
+                {
+                    continue;
+                }
+                let lower = key.to_ascii_lowercase();
+                if !lower.ends_with(".gltf") && !lower.ends_with(".glb") {
+                    continue;
+                }
+                let Some(path) = resolve_project_asset_path(&root, key) else {
+                    continue;
+                };
+                let stamp = file_stamp(&path);
+                if self.attempted.get(key) == Some(&stamp) {
+                    continue;
+                }
+                pending.push((key.to_owned(), path, stamp));
+            }
+
+            let total = pending.len();
+            if total > 0 {
+                let batch_size = 8usize;
+                let mut completed = 0usize;
+                for chunk in pending.chunks(batch_size) {
+                    let loaded_batch: Vec<_> = if chunk.len() > 1 {
+                        chunk
+                            .par_iter()
+                            .map(|(key, path, stamp)| {
+                                let loaded = load_gltf_mesh_data(path).map(|mesh| {
+                                    let vertices = vertices_from_mesh(&mesh);
+                                    (vertices, mesh.indices)
+                                });
+                                (key.as_str(), path, *stamp, loaded)
+                            })
+                            .collect()
+                    } else {
+                        chunk
+                            .iter()
+                            .map(|(key, path, stamp)| {
+                                let loaded = load_gltf_mesh_data(path).map(|mesh| {
+                                    let vertices = vertices_from_mesh(&mesh);
+                                    (vertices, mesh.indices)
+                                });
+                                (key.as_str(), path, *stamp, loaded)
+                            })
+                            .collect()
+                    };
+
+                    for (key, path, stamp, result) in loaded_batch {
+                        self.attempted.insert(key.to_owned(), stamp);
+                        match result {
+                            Ok((vertices, indices)) => {
+                                renderer.upload_gltf_static_profiled(key, &vertices, &indices);
+                                self.uploads += 1;
+                            }
+                            Err(error) => {
+                                discard_failed_mesh(renderer, key, &mut self.pose_usage, &mut self.pose_bytes);
+                                failures.push(MeshLoadFailure {
+                                    key: key.to_owned(),
+                                    path: path.clone(),
+                                    error: error.to_string(),
+                                });
+                            }
+                        }
+                        completed += 1;
+                        on_progress(completed, total, key);
+                    }
+                }
+                self.last_poll = Some(Instant::now());
+            }
+        }
+        failures.extend(self.sync(renderer, objects));
+        failures
     }
 
     pub fn sync(

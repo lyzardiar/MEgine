@@ -4,7 +4,10 @@ use mengine_assets::{
     load_environment_texture, load_sprite_import, load_texture_rgba8, split_sprite_reference,
     sprite_import_path, texture_dimensions,
 };
-use mengine_rhi::{FrameLighting, RenderObject, Renderer, UiBatchPlan, UiPrimitive};
+use mengine_rhi::{
+    prepare_material_texture_rgba8, FrameLighting, RenderObject, Renderer, UiBatchPlan, UiPrimitive,
+};
+use rayon::prelude::*;
 use std::collections::{HashMap, HashSet};
 use std::path::{Component, Path, PathBuf};
 use std::sync::{Arc, OnceLock};
@@ -347,6 +350,23 @@ impl RuntimeTextureCache {
         failures
     }
 
+    /// Adopt already-uploaded material & environment texture stamps from another viewport sharing
+    /// the exact same GPU device and project root so it never re-decodes textures from disk.
+    pub fn adopt_loaded_state_from(&mut self, source: &Self) {
+        if self.project_root != source.project_root {
+            return;
+        }
+        for i in 0..2 {
+            for (k, v) in &source.attempted_material[i] {
+                self.attempted_material[i].insert(k.clone(), *v);
+            }
+        }
+        for (k, v) in &source.attempted_environment {
+            self.attempted_environment.insert(k.clone(), *v);
+        }
+        self.material_last_poll = Some(Instant::now());
+    }
+
     pub fn sync_materials(&mut self, renderer: &mut Renderer, objects: &[RenderObject]) -> Vec<TextureLoadFailure> {
         self.sync_materials_iter(renderer, objects.iter())
     }
@@ -356,6 +376,20 @@ impl RuntimeTextureCache {
         renderer: &mut Renderer,
         objects: impl IntoIterator<Item = &'a RenderObject>,
     ) -> Vec<TextureLoadFailure> {
+        self.sync_materials_with_progress(renderer, objects, |_, _, _| {})
+    }
+
+    /// Synchronize all referenced PBR material textures using multi-core parallel image decoding
+    /// and mipmap generation, reporting progress per uploaded texture without evicting prior batches.
+    pub fn sync_materials_with_progress<'a, F>(
+        &mut self,
+        renderer: &mut Renderer,
+        objects: impl IntoIterator<Item = &'a RenderObject>,
+        mut on_progress: F,
+    ) -> Vec<TextureLoadFailure>
+    where
+        F: FnMut(usize, usize, &str),
+    {
         let Some(root) = self.project_root.as_deref() else {
             return Vec::new();
         };
@@ -368,6 +402,8 @@ impl RuntimeTextureCache {
             self.attempted_material[usize::from(srgb)].remove(&key);
             renderer.remove_material_texture_variant(&key, srgb);
         }
+
+        let mut pending: Vec<(&str, bool, PathBuf)> = Vec::new();
         for (key, srgb) in references {
             let attempted = &mut self.attempted_material[usize::from(srgb)];
             if !poll && attempted.contains_key(key) { continue; }
@@ -386,31 +422,68 @@ impl RuntimeTextureCache {
             if !should_attempt(attempted, key, file_stamp(&path)) {
                 continue;
             }
-            match load_texture_rgba8(&path) {
-                Ok(texture) => {
-                    if let Err(error) = renderer.upload_material_texture_rgba8(
-                        key,
-                        texture.width,
-                        texture.height,
-                        &texture.pixels,
-                        srgb,
-                    ) {
+            pending.push((key, srgb, path));
+        }
+
+        let total = pending.len();
+        if total == 0 {
+            return failures;
+        }
+
+        let batch_size = 16usize;
+        let mut completed = 0usize;
+        for chunk in pending.chunks(batch_size) {
+            let prepared_batch: Vec<_> = if chunk.len() > 1 {
+                chunk
+                    .par_iter()
+                    .map(|&(key, srgb, ref path)| {
+                        let prepared = load_texture_rgba8(path)
+                            .map_err(|e| e.to_string())
+                            .and_then(|tex| {
+                                prepare_material_texture_rgba8(tex.width, tex.height, tex.pixels, srgb)
+                                    .map_err(|e| e.to_string())
+                            });
+                        (key, srgb, path.clone(), prepared)
+                    })
+                    .collect()
+            } else {
+                chunk
+                    .iter()
+                    .map(|&(key, srgb, ref path)| {
+                        let prepared = load_texture_rgba8(path)
+                            .map_err(|e| e.to_string())
+                            .and_then(|tex| {
+                                prepare_material_texture_rgba8(tex.width, tex.height, tex.pixels, srgb)
+                                    .map_err(|e| e.to_string())
+                            });
+                        (key, srgb, path.clone(), prepared)
+                    })
+                    .collect()
+            };
+
+            for (key, srgb, path, result) in prepared_batch {
+                match result {
+                    Ok(prepared) => {
+                        if let Err(error) = renderer.upload_prepared_material_texture(key, prepared) {
+                            renderer.remove_material_texture_variant(key, srgb);
+                            failures.push(TextureLoadFailure {
+                                key: key.to_owned(),
+                                path,
+                                error: error.to_string(),
+                            });
+                        }
+                    }
+                    Err(error) => {
                         renderer.remove_material_texture_variant(key, srgb);
                         failures.push(TextureLoadFailure {
                             key: key.to_owned(),
                             path,
-                            error: error.to_string(),
+                            error,
                         });
                     }
                 }
-                Err(error) => {
-                    renderer.remove_material_texture_variant(key, srgb);
-                    failures.push(TextureLoadFailure {
-                        key: key.to_owned(),
-                        path,
-                        error: error.to_string(),
-                    });
-                }
+                completed += 1;
+                on_progress(completed, total, key);
             }
         }
         failures

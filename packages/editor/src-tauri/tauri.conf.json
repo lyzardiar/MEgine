@@ -22,8 +22,8 @@
       }
     ],
     "security": {
-      "csp": "default-src 'self' customprotocol: asset:; connect-src 'self' ipc: http://ipc.localhost; img-src 'self' asset: data: blob: http://asset.localhost; style-src 'self' 'unsafe-inline'; script-src 'self'",
-      "devCsp": "default-src 'self' http://localhost:5173; connect-src 'self' ipc: http://ipc.localhost http://localhost:5173 ws://localhost:5173; img-src 'self' asset: data: blob: http://asset.localhost http://localhost:5173; style-src 'self' 'unsafe-inline' http://localhost:5173; script-src 'self' 'unsafe-eval' http://localhost:5173",
+      "csp": "default-src 'self' customprotocol: asset:; connect-src 'self' ipc: http://ipc.localhost https: http://127.0.0.1:* http://localhost:*; img-src 'self' asset: data: blob: http://asset.localhost; style-src 'self' 'unsafe-inline'; script-src 'self'",
+      "devCsp": "default-src 'self' http://localhost:5173; connect-src 'self' ipc: http://ipc.localhost http://localhost:5173 ws://localhost:5173 https: http://127.0.0.1:* http://localhost:*; img-src 'self' asset: data: blob: http://asset.localhost http://localhost:5173; style-src 'self' 'unsafe-inline' http://localhost:5173; script-src 'self' 'unsafe-eval' http://localhost:5173",
       "capabilities": ["main"]
     }
   },

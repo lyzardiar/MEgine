@@ -45,6 +45,13 @@ use effect_clock::ViewportEffectClock;
 
 #[derive(Clone, Debug, Default, Serialize)]
 #[serde(rename_all = "camelCase")]
+pub struct PreloadViewportStats {
+    pub objects: usize,
+    pub elapsed_ms: f64,
+}
+
+#[derive(Clone, Debug, Default, Serialize)]
+#[serde(rename_all = "camelCase")]
 pub struct ResourceSamplingProfile { pub ready: bool, pub pending: bool, pub delayed: bool, pub unavailable: bool, pub metadata_ms: Option<f64> }
 
 /// Invalidate sampled metadata when project ownership changes, including same-root reopen.
@@ -400,6 +407,124 @@ impl EditorViewportRenderer {
     pub fn with_gpu_timings(&mut self, enabled: bool) -> &mut Self { self.renderer.set_gpu_timings(enabled); self }
 
     pub fn with_play_session(&mut self, session: Option<u64>) -> &mut Self { self.play_session = session; self }
+
+    /// Preload all meshes, materials, PBR textures, fonts, Cubemap IBL, and GPU pipelines for
+    /// `world` into this renderer's resident caches while reporting real per-batch progress.
+    pub fn preload_world_with_progress<F>(
+        &mut self,
+        world: &World,
+        mut on_progress: F,
+    ) -> Result<PreloadViewportStats>
+    where
+        F: FnMut(&str, usize, usize, &str),
+    {
+        let started = Instant::now();
+        let size = normalized_size(64, 64);
+        if self.target.as_ref().is_none_or(|t| t.size() != size) {
+            self.target = Some(self.renderer.create_offscreen_target(size));
+        }
+
+        on_progress("compile", 0, 1, "Compiling scene frame & materials");
+        let hierarchy = self.hierarchy_cache.build(world);
+        let button_tints = HashMap::new();
+        let frame = FrameCompiler {
+            mesh_inputs: Some(&mut self.mesh_inputs),
+            materials: &mut self.materials,
+            particles: &mut self.particles,
+            trails: &mut self.trails,
+            textures: &mut self.textures,
+            fonts: &mut self.fonts,
+            ui_batch_order: Some(&mut self.ui_batch_order),
+            ui_traversal: Some(&mut self.ui_traversal),
+        }
+        .compile(FrameCompileRequest {
+            world,
+            hierarchy: &hierarchy,
+            viewport: [size.width, size.height],
+            scene_clear: world.time.clear_color,
+            camera_override: None,
+            view_camera: None,
+            include_ui: true,
+            target_display: 0,
+            interaction: UiInteractionState::default(),
+            button_tints: &button_tints,
+            focused_ui: None,
+            sorting_layers: &self.sorting_layers,
+            delta_seconds: 0.0,
+        });
+        on_progress("compile", 1, 1, "Scene materials resolved");
+
+        // 1. Parallel-parse & upload 3D meshes across CPU cores with per-mesh progress
+        let total_objects = frame.objects.len();
+        if total_objects > 0 {
+            let mut reported = false;
+            let _ = self.meshes.sync_with_progress(&mut self.renderer, &frame.objects, |done, total, detail| {
+                reported = true;
+                on_progress("meshes", done, total, detail);
+            });
+            if !reported {
+                on_progress("meshes", 1, 1, "");
+            }
+        } else {
+            on_progress("meshes", 1, 1, "");
+        }
+
+        // 2. Parallel-decode & mipmap-build all PBR material textures (no chunk eviction!)
+        if total_objects > 0 {
+            let mut reported = false;
+            let _ = self.textures.sync_materials_with_progress(
+                &mut self.renderer,
+                frame.objects.iter(),
+                |done, total, detail| {
+                    reported = true;
+                    on_progress("textures", done, total, detail);
+                },
+            );
+            if !reported {
+                on_progress("textures", 1, 1, "");
+            }
+        } else {
+            on_progress("textures", 1, 1, "");
+        }
+
+        // 3. Sync UI fonts, sprites & UI materials
+        self.fonts.sync(&mut self.renderer);
+        let _ = self.textures.sync(&mut self.renderer, &frame.ui);
+        let _ = self.textures.sync_ui_materials(&mut self.renderer, &frame.ui);
+
+        // 4. Load & GPU-prefilter 32-bit HDRI / Cubemap IBL
+        let env_detail = frame.lighting.environment.texture.as_str();
+        on_progress("environment", 0, 1, env_detail);
+        let _ = self.textures.sync_environment(&mut self.renderer, &frame.lighting);
+        on_progress("environment", 1, 1, env_detail);
+
+        // 5. Warm up GPU render pipelines (CSM shadows, forward PBR/Toon/Standard, SSAO, Bloom, AgX)
+        on_progress("pipelines", 0, 1, "Compiling GPU shaders & pipelines");
+        if let Some(target) = self.target.as_ref() {
+            let _ = self.renderer.submit_frame_to(&frame.render_frame(), RenderTarget::Offscreen(target));
+        }
+        on_progress("pipelines", 1, 1, "GPU pipelines ready");
+
+        Ok(PreloadViewportStats {
+            objects: total_objects,
+            elapsed_ms: started.elapsed().as_secs_f64() * 1000.0,
+        })
+    }
+
+    /// Zero-copy share resident GPU meshes, material textures, and prefiltered IBL cubemaps from
+    /// another viewport renderer on the same `wgpu::Device` so secondary viewports skip disk I/O
+    /// and texture/mesh decoding completely.
+    pub fn share_preloaded_resources_from(&mut self, source: &Self) -> bool {
+        if self.project_root != source.project_root {
+            return false;
+        }
+        if !self.renderer.clone_shared_resources_from(&source.renderer) {
+            return false;
+        }
+        self.textures.adopt_loaded_state_from(&source.textures);
+        self.meshes.adopt_loaded_state_from(&source.meshes);
+        true
+    }
 
     pub fn render_game(
         &mut self,

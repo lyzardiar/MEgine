@@ -31,7 +31,8 @@ pub use renderer::{
     look_at, orthographic, perspective, project_world_to_viewport, validate_surface_shader_hook,
     ClearColor, DirectionalLightData, EnvironmentLightData, FrameCamera, FrameLighting, FrameSubmissionProfile,
     MaterialBlendFactor, MaterialBlendMode, MaterialFilter, MaterialPipelinePrewarmReport, MaterialPipelineStats,
-    MaterialTextureStats, MaterialWrap, OffscreenReadbackProfile, OffscreenRenderTarget, PointLightData, RenderFrame,
+    MaterialTextureStats, MaterialWrap, OffscreenReadbackProfile, OffscreenRenderTarget, PointLightData,
+    PreparedMaterialTexture, RenderFrame, prepare_material_texture_rgba8,
     RenderMaterial, RenderObject, ShadingModel, SharedRenderMaterial, RenderTarget, Renderer, SceneTextureFrame,
     SpotLightData, SurfaceShaderParameterBinding, SurfaceShaderPipelineDiagnostic, SpatialCullingStats, ToneMapper,
 };

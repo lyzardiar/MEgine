@@ -42,6 +42,7 @@ serde.workspace = true
 thiserror.workspace = true
 sha2.workspace = true
 ab_glyph.workspace = true
+rayon.workspace = true
 
 [target.'cfg(windows)'.dependencies]
 mimalloc.workspace = true

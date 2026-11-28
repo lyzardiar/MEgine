@@ -2900,3 +2900,140 @@ button.me-color-mini-btn:hover:not(:disabled) {
   color: var(--me-text-primary);
   border-bottom: 1px solid var(--me-border-subtle);
 }
+
+/* ----------------------------------------------------------------------------
+   9. Project Open Preload Splash Screen
+   ---------------------------------------------------------------------------- */
+
+.hub-loading-screen {
+  min-height: 100vh;
+  width: 100%;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 24px;
+  background:
+    radial-gradient(760px 360px at 80% 10%, var(--me-accent-muted), transparent 65%),
+    radial-gradient(560px 340px at 18% 92%, rgba(147, 51, 234, 0.10), transparent 65%),
+    var(--me-bg-base);
+  color: var(--me-text-primary);
+}
+
+.hub-loading-card {
+  width: min(540px, 100%);
+  padding: 28px 30px 24px;
+  border-radius: 16px;
+  border: 1px solid var(--me-border-default);
+  background: var(--me-bg-panel);
+  box-shadow: var(--me-shadow-lg);
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+}
+
+.hub-loading-brand {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+}
+
+.hub-loading-titles {
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.hub-loading-eyebrow {
+  font-size: 11px;
+  font-weight: 600;
+  letter-spacing: 0.04em;
+  color: var(--me-accent);
+  text-transform: uppercase;
+}
+
+.hub-loading-titles h1 {
+  margin: 0;
+  font-size: 20px;
+  font-weight: 700;
+  line-height: 1.25;
+  color: var(--me-text-primary);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.hub-loading-scene {
+  margin: 0;
+  font-size: 12px;
+  color: var(--me-text-muted);
+  font-family: var(--me-font-mono);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.hub-loading-progress-meta {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 12px;
+  margin-top: 4px;
+}
+
+.hub-loading-stage {
+  font-size: 13px;
+  font-weight: 500;
+  color: var(--me-text-primary);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.hub-loading-pct {
+  font-size: 14px;
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+  color: var(--me-accent);
+  flex-shrink: 0;
+}
+
+.hub-loading-track {
+  position: relative;
+  height: 8px;
+  width: 100%;
+  border-radius: 999px;
+  background: var(--me-bg-well);
+  border: 1px solid var(--me-border-subtle);
+  overflow: hidden;
+}
+
+.hub-loading-fill {
+  height: 100%;
+  border-radius: 999px;
+  background: linear-gradient(90deg, var(--me-brand-start), var(--me-brand-end));
+  box-shadow: var(--me-accent-glow);
+  transition: width 140ms ease-out;
+}
+
+.hub-loading-footer {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  font-size: 11.5px;
+  color: var(--me-text-muted);
+}
+
+.hub-loading-detail {
+  min-width: 0;
+  font-family: var(--me-font-mono);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.hub-loading-elapsed {
+  font-variant-numeric: tabular-nums;
+  flex-shrink: 0;
+}

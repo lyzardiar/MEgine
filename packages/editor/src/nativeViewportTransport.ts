@@ -117,7 +117,7 @@ export function requestNativeViewportFrame(command: string, args: Record<string,
       clearTimeout(request.timer);
       reject(error);
     };
-    const timer = setTimeout(() => fail(new Error('Native viewport shared frame timed out')), 15_000);
+    const timer = setTimeout(() => fail(new Error('Native viewport shared frame timed out')), 90_000);
     pending.set(id, { resolve, reject, timer, startedAt: performance.now() });
     void invoke<ArrayBuffer>(command, { ...args, raw: true, sharedRequest: id, sharedBufferReuse: true }).then(buffer => {
       if (!buffer.byteLength) return; // Shared pixels arrive through sharedbufferreceived.

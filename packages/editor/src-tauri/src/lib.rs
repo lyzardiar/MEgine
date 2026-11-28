@@ -4197,6 +4197,141 @@ where
     Ok(snapshot)
 }
 
+#[derive(Clone, serde::Serialize)]
+#[serde(rename_all = "camelCase")]
+struct ProjectPreloadProgress {
+    viewport: String,
+    stage: String,
+    label: String,
+    detail: String,
+    current: usize,
+    total: usize,
+    percent: f32,
+}
+
+#[derive(Clone, serde::Serialize)]
+#[serde(rename_all = "camelCase")]
+struct ProjectPreloadSummary {
+    objects: usize,
+    elapsed_ms: f64,
+}
+
+#[tauri::command]
+async fn preload_open_project(
+    app: tauri::AppHandle,
+    state: State<'_, AppState>,
+) -> Result<ProjectPreloadSummary, EditorFailure> {
+    let started = Instant::now();
+    let (project_root, snapshot, viewport_generation) = {
+        let project = state.project.lock();
+        let session = project.as_ref().ok_or_else(|| {
+            project_lifecycle_failure("noProject", "no MEngine project is open", None)
+        })?;
+        (
+            session.project_root().to_owned(),
+            WorldSnapshot::from_world(session.active_world()),
+            native_viewport_lifetime::current(),
+        )
+    };
+
+    let emit_app = app.clone();
+    let summary = tauri::async_runtime::spawn_blocking(move || -> Result<ProjectPreloadSummary, String> {
+        let _lease = native_viewport_lifetime::enter(viewport_generation)?;
+        let mut world_cache = mengine_editor_host::SceneSnapshotWorld::default();
+        let world = world_cache
+            .update(None, Some(snapshot))
+            .map_err(str::to_owned)?;
+
+        let mut last_emit = Instant::now() - std::time::Duration::from_secs(1);
+        let mut last_stage = String::new();
+        let mut emit = |viewport: &str, stage: &str, label: &str, detail: &str, current: usize, total: usize, percent: f32, force: bool| {
+            let stage_key = format!("{viewport}:{stage}");
+            if !force && stage_key == last_stage && last_emit.elapsed() < std::time::Duration::from_millis(55) {
+                return;
+            }
+            last_stage = stage_key;
+            last_emit = Instant::now();
+            let _ = emit_app.emit(
+                "mengine://project-preload-progress",
+                ProjectPreloadProgress {
+                    viewport: viewport.to_owned(),
+                    stage: stage.to_owned(),
+                    label: label.to_owned(),
+                    detail: detail.to_owned(),
+                    current,
+                    total,
+                    percent: percent.clamp(0.0, 100.0),
+                },
+            );
+        };
+
+        let mut preload_slot = |slot: &OnceLock<Mutex<Option<EditorViewportRenderer>>>,
+                                slot_name: &str,
+                                with_picking: bool,
+                                share_from_scene: bool,
+                                base_pct: f32,
+                                span_pct: f32|
+         -> Result<usize, String> {
+            let lock = slot.get_or_init(|| Mutex::new(None));
+            let mut guard = lock.lock();
+            if guard.as_ref().is_none_or(|r| r.project_root() != project_root) {
+                emit(slot_name, "init", &format!("{slot_name} · 初始化 GPU 渲染器"), "", 0, 1, base_pct, true);
+                *guard = Some(
+                    pollster::block_on(EditorViewportRenderer::new(project_root.clone(), 64, 64))
+                        .map_err(|error| format!("{error:#}"))?,
+                );
+            }
+            let renderer = guard.as_mut().expect("viewport renderer initialized");
+            if with_picking {
+                renderer.with_mesh_picking();
+            }
+            if share_from_scene {
+                emit(slot_name, "share", &format!("{slot_name} · 零拷贝共享显存资源"), "", 0, 1, base_pct + span_pct * 0.25, true);
+                if let Some(scene_lock) = SCENE_VIEWPORT_RENDERER.get() {
+                    let scene_guard = scene_lock.lock();
+                    if let Some(scene_renderer) = scene_guard.as_ref() {
+                        renderer.share_preloaded_resources_from(scene_renderer);
+                    }
+                }
+            }
+            let stats = renderer
+                .preload_world_with_progress(world, |stage, cur, tot, detail| {
+                    let frac = if tot == 0 { 1.0 } else { (cur as f32 / tot as f32).clamp(0.0, 1.0) };
+                    let (local_base, local_span, zh_stage) = match stage {
+                        "compile" => (0.00, 0.05, "解析场景与材质"),
+                        "meshes" => (0.05, 0.25, "并行加载 3D 网格"),
+                        "textures" => (0.30, 0.55, "多核解码 PBR 贴图"),
+                        "environment" => (0.85, 0.08, "预滤波 Cubemap IBL"),
+                        _ => (0.93, 0.07, "预热 GPU 渲染管线"),
+                    };
+                    let pct = base_pct + span_pct * (local_base + local_span * frac);
+                    let label = if tot > 1 {
+                        format!("{slot_name} · {zh_stage} ({cur}/{tot})")
+                    } else {
+                        format!("{slot_name} · {zh_stage}")
+                    };
+                    emit(slot_name, stage, &label, detail, cur, tot, pct, cur == tot || cur == 0);
+                })
+                .map_err(|error| format!("{error:#}"))?;
+            Ok(stats.objects)
+        };
+
+        let objects = preload_slot(&SCENE_VIEWPORT_RENDERER, "Scene 视口", true, false, 4.0, 82.0)?;
+        let _ = preload_slot(&VIEWPORT_RENDERER, "Game 视口", false, true, 86.0, 7.0)?;
+        let _ = preload_slot(&CAMERA_PREVIEW_RENDERER, "相机预览", false, true, 93.0, 6.0)?;
+        emit("done", "done", "全部资源与显存管线就绪，正在进入编辑器…", "", objects, objects, 100.0, true);
+        Ok(ProjectPreloadSummary {
+            objects,
+            elapsed_ms: started.elapsed().as_secs_f64() * 1000.0,
+        })
+    })
+    .await
+    .map_err(|error| project_lifecycle_failure("preloadFailed", format!("Project preload worker failed: {error}"), None))?
+    .map_err(|error| project_lifecycle_failure("preloadFailed", error, None))?;
+
+    Ok(summary)
+}
+
 #[tauri::command]
 fn open_project(
     root: String,
@@ -6576,6 +6711,7 @@ pub fn run() {
             create_project,
             open_project,
             close_project,
+            preload_open_project,
             get_editor_instance_id,
             get_agent_adapter_info,
             run_figma_agent_operation,

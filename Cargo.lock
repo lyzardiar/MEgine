@@ -3460,6 +3460,7 @@ dependencies = [
  "mengine-script",
  "mimalloc",
  "pollster",
+ "rayon",
  "serde",
  "serde_json",
  "sha2",

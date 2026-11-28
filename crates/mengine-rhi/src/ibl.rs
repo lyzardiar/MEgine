@@ -97,6 +97,7 @@ struct IblUniforms {
     params: [f32; 4],
 }
 
+#[derive(Clone)]
 pub(crate) struct PrefilteredEnvironment {
     pub(crate) _source_cube: wgpu::Texture,
     pub(crate) source_view: wgpu::TextureView,

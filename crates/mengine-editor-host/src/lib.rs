@@ -38,6 +38,6 @@ pub use viewport::{
     invalidate_resource_samples, resource_sample_generation,
     EditorCameraPreview, EditorSceneCamera, EditorViewportFrame, EditorViewportSubmission, EditorViewportMemoryCategory, EditorViewportPresentation,
     EditorViewportProfile, EditorViewportProfileCounts, EditorViewportProfileNode,
-    EditorViewportRenderer, EditorViewportResource,
+    EditorViewportRenderer, EditorViewportResource, PreloadViewportStats,
     ViewportGpuMemory,
 };

@@ -1,4 +1,6 @@
 import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
+import { invoke } from '@tauri-apps/api/core';
+import { listen } from '@tauri-apps/api/event';
 import { getCurrentWindow } from '@tauri-apps/api/window';
 import {
   BookOpen,
@@ -52,6 +54,28 @@ type HubMode = 'welcome' | 'create' | 'tools';
 type ProjectSort = 'recent' | 'name';
 type StarterTemplateId = 'standard3d' | 'standard2d' | 'uiCanvas';
 type ProjectHubOperation = 'attach' | 'open' | 'create' | 'choose' | 'browse' | 'agent-setup' | 'docs';
+
+type ProjectPreloadProgress = {
+  viewport: string;
+  stage: string;
+  label: string;
+  detail: string;
+  current: number;
+  total: number;
+  percent: number;
+};
+
+type ProjectPreloadState = {
+  projectName: string;
+  scenePath: string;
+  stage: string;
+  label: string;
+  detail: string;
+  current: number;
+  total: number;
+  percent: number;
+  startedAt: number;
+};
 
 function errorMessage(reason: unknown): string {
   return reason && typeof reason === 'object' && 'message' in reason
@@ -148,6 +172,8 @@ export function DesktopProjectGate(props: {
   const [error, setError] = useState<string | null>(null);
   const [recentProjects, setRecentProjects] = useState<RecentProjectInfo[]>([]);
   const [openingPath, setOpeningPath] = useState<string | null>(null);
+  const [preload, setPreload] = useState<ProjectPreloadState | null>(null);
+  const [preloadElapsedSec, setPreloadElapsedSec] = useState(0);
 
   const readyRef = useRef(ready);
   const operationRef = useRef<ProjectHubOperation | null>(operation);
@@ -222,6 +248,53 @@ export function DesktopProjectGate(props: {
     return projects;
   };
 
+  const runPreloadForProject = async (snapshot: ProjectSnapshot): Promise<void> => {
+    if (!desktop || props.detached) return;
+    const startedAt = Date.now();
+    setPreloadElapsedSec(0);
+    setPreload({
+      projectName: snapshot.projectName,
+      scenePath: snapshot.scenePath ?? 'Assets/Scenes/Main.mscene',
+      stage: 'init',
+      label: '正在初始化 GPU 渲染器与场景资源…',
+      detail: snapshot.scenePath ?? '',
+      current: 0,
+      total: 1,
+      percent: 3,
+      startedAt,
+    });
+    const timer = window.setInterval(() => {
+      setPreloadElapsedSec(Math.floor((Date.now() - startedAt) / 100) / 10);
+    }, 100);
+    let unlisten: (() => void) | undefined;
+    try {
+      unlisten = await listen<ProjectPreloadProgress>('mengine://project-preload-progress', (event) => {
+        const p = event.payload;
+        if (!p) return;
+        setPreload((prev) => ({
+          projectName: prev?.projectName ?? snapshot.projectName,
+          scenePath: prev?.scenePath ?? (snapshot.scenePath ?? ''),
+          stage: p.stage,
+          label: p.label,
+          detail: p.detail,
+          current: p.current,
+          total: p.total,
+          percent: Math.max(prev?.percent ?? 0, Math.min(100, p.percent)),
+          startedAt: prev?.startedAt ?? startedAt,
+        }));
+      });
+      await invoke('preload_open_project');
+      setPreload((prev) => (prev ? { ...prev, percent: 100, label: '加载完成，正在进入编辑器…' } : prev));
+    } catch (reason) {
+      // Non-fatal fallback: if a mock host does not implement preload_open_project, still open cleanly.
+      console.warn('Project preload skipped or failed:', reason);
+    } finally {
+      window.clearInterval(timer);
+      unlisten?.();
+      setPreload(null);
+    }
+  };
+
   const openProjectAtPath = async (root: string): Promise<ProjectSnapshot> => {
     if (readyRef.current || getDesktopProject()) {
       throw new Error('A project is already open; close it before switching projects');
@@ -233,6 +306,7 @@ export function DesktopProjectGate(props: {
     updateError(null);
     try {
       const snapshot = await startDesktopProject(root);
+      await runPreloadForProject(snapshot);
       updateReady(true);
       void refreshRecentProjects().catch(() => undefined);
       return snapshot;
@@ -258,6 +332,7 @@ export function DesktopProjectGate(props: {
     updateError(null);
     try {
       const snapshot = await createDesktopProject(parent, name);
+      await runPreloadForProject(snapshot);
       updateReady(true);
       void refreshRecentProjects().catch(() => undefined);
       return snapshot;
@@ -308,7 +383,9 @@ export function DesktopProjectGate(props: {
     updateOperation('attach');
     updateError(null);
     void attachDesktopProject()
-      .then(() => {
+      .then(async (snapshot) => {
+        if (cancelled) return;
+        await runPreloadForProject(snapshot);
         if (!cancelled) updateReady(true);
       })
       .catch((reason) => {
@@ -350,7 +427,9 @@ export function DesktopProjectGate(props: {
     let cancelled = false;
     updateOperation('attach');
     void attachDesktopProject()
-      .then(() => {
+      .then(async (snapshot) => {
+        if (cancelled) return;
+        await runPreloadForProject(snapshot);
         if (!cancelled) updateReady(true);
       })
       .catch((reason) => {
@@ -384,6 +463,46 @@ export function DesktopProjectGate(props: {
   }, [pinnedSet, recentProjects, searchQuery, sortBy]);
 
   if (ready) return props.children;
+
+  if (preload) {
+    const pct = Math.max(0, Math.min(100, Math.round(preload.percent)));
+    return (
+      <main className="hub-loading-screen" role="status" aria-live="polite" aria-busy="true">
+        <section className="hub-loading-card">
+          <div className="hub-loading-brand">
+            <BrandMark size={38} />
+            <div className="hub-loading-titles">
+              <span className="hub-loading-eyebrow">MEngine · 正在预热工程与显存资源</span>
+              <h1>{preload.projectName}</h1>
+              {preload.scenePath && <p className="hub-loading-scene">{preload.scenePath}</p>}
+            </div>
+          </div>
+
+          <div className="hub-loading-progress-meta">
+            <span className="hub-loading-stage">{preload.label}</span>
+            <span className="hub-loading-pct">{pct}%</span>
+          </div>
+
+          <div
+            className="hub-loading-track"
+            role="progressbar"
+            aria-valuemin={0}
+            aria-valuemax={100}
+            aria-valuenow={pct}
+          >
+            <div className="hub-loading-fill" style={{ width: `${pct}%` }} />
+          </div>
+
+          <div className="hub-loading-footer">
+            <span className="hub-loading-detail" title={preload.detail}>
+              {preload.detail || '正在准备网格、PBR 贴图与 GPU 渲染管线…'}
+            </span>
+            <span className="hub-loading-elapsed">{preloadElapsedSec.toFixed(1)}s</span>
+          </div>
+        </section>
+      </main>
+    );
+  }
 
   const togglePin = (path: string) => {
     setPinnedPaths((prev) => {

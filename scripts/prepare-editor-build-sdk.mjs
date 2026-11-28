@@ -8,7 +8,7 @@ import {
   rmSync,
   writeFileSync,
 } from 'node:fs';
-import { spawn } from 'node:child_process';
+import { spawn, spawnSync } from 'node:child_process';
 import { createRequire } from 'node:module';
 import { availableParallelism } from 'node:os';
 import { basename, dirname, join, resolve } from 'node:path';
@@ -56,10 +56,31 @@ function requireFile(path, label) {
   return path;
 }
 
+function hasCommand(file) {
+  const command = process.platform === 'win32' && file.endsWith('.cmd')
+    ? process.env.ComSpec || 'cmd.exe'
+    : file;
+  const args = command === file ? ['--version'] : ['/d', '/s', '/c', file, '--version'];
+  const check = spawnSync(command, args, { cwd: root, stdio: 'ignore', windowsHide: true });
+  return check.status === 0;
+}
+
 if (!skipBuild) {
   const pnpm = process.platform === 'win32' ? 'pnpm.cmd' : 'pnpm';
+  const npm = process.platform === 'win32' ? 'npm.cmd' : 'npm';
+  const usePnpm = hasCommand(pnpm);
+  const buildWorkspaceWithNpm = async () => {
+    await run(npm, ['--prefix', 'packages/api', 'run', 'build'], 'Building @mengine/api (npm)');
+    await Promise.all([
+      run(npm, ['--prefix', 'packages/behaviour', 'run', 'build'], 'Building @mengine/behaviour (npm)'),
+      run(npm, ['--prefix', 'packages/agent', 'run', 'build'], 'Building @mengine/agent (npm)'),
+    ]);
+    await run(npm, ['--prefix', 'packages/editor', 'run', 'build'], 'Building @mengine/editor (npm)');
+  };
   const parallelBuilds = [
-    run(pnpm, ['--filter', '@mengine/cli', 'build'], 'Building CLI'),
+    usePnpm
+      ? run(pnpm, ['--filter', '@mengine/cli', 'build'], 'Building CLI')
+      : run(npm, ['--prefix', 'packages/cli', 'run', 'build'], 'Building CLI (npm)'),
     run(
       'cargo',
       ['build', '-p', 'mengine-runtime', ...backendCargoArgs(scriptBackend), '--jobs', String(buildJobs)],
@@ -67,11 +88,15 @@ if (!skipBuild) {
     ),
   ];
   if (buildEditor) {
-    parallelBuilds.push(run(
-      pnpm,
-      [`--workspace-concurrency=${buildJobs}`, '--filter', '@mengine/editor...', 'run', 'build'],
-      `Building editor workspace (${buildJobs} workers)`,
-    ));
+    parallelBuilds.push(
+      usePnpm
+        ? run(
+            pnpm,
+            [`--workspace-concurrency=${buildJobs}`, '--filter', '@mengine/editor...', 'run', 'build'],
+            `Building editor workspace (${buildJobs} workers)`,
+          )
+        : buildWorkspaceWithNpm(),
+    );
   }
   await Promise.all(parallelBuilds);
   await run(

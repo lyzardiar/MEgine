@@ -103,6 +103,9 @@ opt-level = 2
 [profile.dev.package.mengine-script]
 opt-level = 2
 
+[profile.dev.package.mengine-assets]
+opt-level = 2
+
 [profile.dev.package.mengine-editor-host]
 opt-level = 2
 
@@ -110,4 +113,54 @@ opt-level = 2
 opt-level = 2
 
 [profile.dev.package.rquickjs-sys]
+opt-level = 2
+
+# Optimize texture/mesh decoding and compression crates in dev builds so opening
+# large scenes in `tauri dev` runs at near-release speed instead of 30x slower.
+[profile.dev.package.image]
+opt-level = 2
+
+[profile.dev.package.zune-jpeg]
+opt-level = 2
+
+[profile.dev.package.zune-core]
+opt-level = 2
+
+[profile.dev.package.zune-inflate]
+opt-level = 2
+
+[profile.dev.package.png]
+opt-level = 2
+
+[profile.dev.package.fdeflate]
+opt-level = 2
+
+[profile.dev.package.flate2]
+opt-level = 2
+
+[profile.dev.package.miniz_oxide]
+opt-level = 2
+
+[profile.dev.package.exr]
+opt-level = 2
+
+[profile.dev.package.half]
+opt-level = 2
+
+[profile.dev.package.gltf]
+opt-level = 2
+
+[profile.dev.package.sha2]
+opt-level = 2
+
+[profile.dev.package.crc32fast]
+opt-level = 2
+
+[profile.dev.package.simd-adler32]
+opt-level = 2
+
+[profile.dev.package.rayon]
+opt-level = 2
+
+[profile.dev.package.bytemuck]
 opt-level = 2

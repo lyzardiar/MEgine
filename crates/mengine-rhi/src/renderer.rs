@@ -2773,6 +2773,72 @@ impl Renderer {
         Ok(())
     }
 
+    /// Upload a CPU-prepared material texture (mip chain + content hash already built on a worker thread).
+    pub fn upload_prepared_material_texture(
+        &mut self,
+        key: &str,
+        prepared: PreparedMaterialTexture,
+    ) -> Result<(), UiTextureError> {
+        let PreparedMaterialTexture { width, height, srgb, hash, mips } = prepared;
+        let descriptor = (width, height, srgb);
+        let base_pixels = mips[0].pixels.as_slice();
+        let texture = self
+            .shared_material_textures
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .acquire(hash, descriptor, base_pixels, || {
+                create_material_texture_mips(&self.device, &self.queue, "material_texture", width, height, &mips, srgb)
+            });
+        if srgb {
+            self.material_color_textures.insert(key.to_owned(), texture);
+        } else {
+            self.material_data_textures.insert(key.to_owned(), texture);
+        }
+        self.invalidate_material_texture_sets();
+        Ok(())
+    }
+
+    /// Zero-copy share resident GPU material textures, prefiltered IBL environments, and static
+    /// meshes from another renderer created on the exact same `wgpu::Device`.
+    pub fn clone_shared_resources_from(&mut self, source: &Renderer) -> bool {
+        if self.gpu_device_id != source.gpu_device_id {
+            return false;
+        }
+        for (key, tex) in &source.material_color_textures {
+            self.material_color_textures.insert(key.clone(), Arc::clone(tex));
+        }
+        for (key, tex) in &source.material_data_textures {
+            self.material_data_textures.insert(key.clone(), Arc::clone(tex));
+        }
+        for (key, env) in &source.environment_textures {
+            self.environment_textures.insert(key.clone(), env.clone());
+        }
+        for (key, bg) in &source.environment_bind_groups {
+            self.environment_bind_groups.insert(key.clone(), bg.clone());
+        }
+        for (key, mesh) in &source.meshes {
+            if matches!(key.as_str(), "cube" | "plane" | "sphere" | "quad" | "cylinder" | "capsule") {
+                continue;
+            }
+            if !self.meshes.contains_key(key) {
+                self.meshes.insert(
+                    key.clone(),
+                    MeshGpu {
+                        picking: if self.mesh_picking { mesh.picking.clone() } else { None },
+                        vertex_buffer: mesh.vertex_buffer.clone(),
+                        index_buffer: mesh.index_buffer.clone(),
+                        index_count: mesh.index_count,
+                        bounds: mesh.bounds,
+                        recyclable_vertices: false,
+                        shared_vertices: mesh.shared_vertices.clone(),
+                    },
+                );
+            }
+        }
+        self.invalidate_material_texture_sets();
+        true
+    }
+
     pub fn remove_material_texture(&mut self, key: &str) -> bool {
         let removed = self.material_color_textures.remove(key).is_some()
             | self.material_data_textures.remove(key).is_some();
@@ -3839,55 +3905,180 @@ struct MaterialMipLevel {
     pixels: Vec<u8>,
 }
 
+/// CPU-prepared material texture with full mip chain and content fingerprint, safe to construct
+/// concurrently on background worker threads before uploading on the renderer thread.
+pub struct PreparedMaterialTexture {
+    width: u32,
+    height: u32,
+    srgb: bool,
+    hash: u64,
+    mips: Vec<MaterialMipLevel>,
+}
+
+/// Validate RGBA8 pixels, compute content hash, and generate the complete mip chain on CPU.
+pub fn prepare_material_texture_rgba8(
+    width: u32,
+    height: u32,
+    pixels: Vec<u8>,
+    srgb: bool,
+) -> Result<PreparedMaterialTexture, UiTextureError> {
+    validate_rgba_texture_data(width, height, pixels.len())?;
+    let hash = SharedMaterialTextureCache::fingerprint((width, height, srgb), &pixels);
+    let mips = build_material_mip_chain_owned(width, height, pixels, srgb);
+    Ok(PreparedMaterialTexture {
+        width,
+        height,
+        srgb,
+        hash,
+        mips,
+    })
+}
+
+fn srgb_to_linear_lut() -> &'static [f32; 256] {
+    static LUT: std::sync::OnceLock<[f32; 256]> = std::sync::OnceLock::new();
+    LUT.get_or_init(|| {
+        let mut table = [0.0_f32; 256];
+        for (i, slot) in table.iter_mut().enumerate() {
+            let v = i as f32 / 255.0;
+            *slot = if v <= 0.04045 {
+                v / 12.92
+            } else {
+                ((v + 0.055) / 1.055).powf(2.4)
+            };
+        }
+        table
+    })
+}
+
+fn linear_to_srgb_lut() -> &'static [u8; 4097] {
+    static LUT: std::sync::OnceLock<[u8; 4097]> = std::sync::OnceLock::new();
+    LUT.get_or_init(|| {
+        let mut table = [0u8; 4097];
+        for (i, slot) in table.iter_mut().enumerate() {
+            let v = i as f32 / 4096.0;
+            let encoded = if v <= 0.003_130_8 {
+                v * 12.92
+            } else {
+                1.055 * v.powf(1.0 / 2.4) - 0.055
+            };
+            *slot = (encoded.clamp(0.0, 1.0) * 255.0).round() as u8;
+        }
+        table
+    })
+}
+
 fn build_material_mip_chain(
     width: u32,
     height: u32,
     rgba8: &[u8],
     srgb: bool,
 ) -> Vec<MaterialMipLevel> {
+    build_material_mip_chain_owned(width, height, rgba8.to_vec(), srgb)
+}
+
+fn build_material_mip_chain_owned(
+    width: u32,
+    height: u32,
+    rgba8: Vec<u8>,
+    srgb: bool,
+) -> Vec<MaterialMipLevel> {
     let mut levels = vec![MaterialMipLevel {
         width,
         height,
-        pixels: rgba8.to_vec(),
+        pixels: rgba8,
     }];
+    let s2l = if srgb { Some(srgb_to_linear_lut()) } else { None };
+    let l2s = if srgb { Some(linear_to_srgb_lut()) } else { None };
+
     while levels
         .last()
         .is_some_and(|level| level.width > 1 || level.height > 1)
     {
         let source = levels.last().expect("base mip is present");
+        let sw = source.width as usize;
+        let sh = source.height as usize;
         let next_width = (source.width / 2).max(1);
         let next_height = (source.height / 2).max(1);
-        let mut pixels = vec![0; next_width as usize * next_height as usize * 4];
-        for y in 0..next_height {
-            let source_y_start = y * source.height / next_height;
-            let source_y_end = ((y + 1) * source.height / next_height).max(source_y_start + 1);
-            for x in 0..next_width {
-                let source_x_start = x * source.width / next_width;
-                let source_x_end = ((x + 1) * source.width / next_width).max(source_x_start + 1);
-                let sample_count =
-                    (source_x_end - source_x_start) * (source_y_end - source_y_start);
-                let mut channels = [0.0_f32; 4];
-                for source_y in source_y_start..source_y_end {
-                    for source_x in source_x_start..source_x_end {
-                        let offset = ((source_y * source.width + source_x) * 4) as usize;
-                        for (channel, accumulator) in channels.iter_mut().enumerate() {
-                            let value = source.pixels[offset + channel];
-                            *accumulator += if srgb && channel < 3 {
-                                srgb_channel_to_linear(value)
-                            } else {
-                                value as f32 / 255.0
-                            };
-                        }
+        let nw = next_width as usize;
+        let nh = next_height as usize;
+        let src = source.pixels.as_slice();
+        let mut pixels = vec![0u8; nw * nh * 4];
+
+        if sw == nw * 2 && sh == nh * 2 {
+            // Fast path for power-of-two / even dimensions: exact 2x2 box filter with zero divisions or powf.
+            let row_stride = sw * 4;
+            if let (Some(s2l), Some(l2s)) = (s2l, l2s) {
+                for y in 0..nh {
+                    let row0 = &src[(y * 2) * row_stride..(y * 2 + 1) * row_stride];
+                    let row1 = &src[(y * 2 + 1) * row_stride..(y * 2 + 2) * row_stride];
+                    let dst_row = &mut pixels[y * nw * 4..(y + 1) * nw * 4];
+                    for x in 0..nw {
+                        let sx = x * 8;
+                        let dx = x * 4;
+                        let r = (s2l[row0[sx] as usize] + s2l[row0[sx + 4] as usize] + s2l[row1[sx] as usize] + s2l[row1[sx + 4] as usize]) * 0.25;
+                        let g = (s2l[row0[sx + 1] as usize] + s2l[row0[sx + 5] as usize] + s2l[row1[sx + 1] as usize] + s2l[row1[sx + 5] as usize]) * 0.25;
+                        let b = (s2l[row0[sx + 2] as usize] + s2l[row0[sx + 6] as usize] + s2l[row1[sx + 2] as usize] + s2l[row1[sx + 6] as usize]) * 0.25;
+                        let a = (row0[sx + 3] as u32 + row0[sx + 7] as u32 + row1[sx + 3] as u32 + row1[sx + 7] as u32 + 2) >> 2;
+                        dst_row[dx] = l2s[(r * 4096.0 + 0.5).clamp(0.0, 4096.0) as usize];
+                        dst_row[dx + 1] = l2s[(g * 4096.0 + 0.5).clamp(0.0, 4096.0) as usize];
+                        dst_row[dx + 2] = l2s[(b * 4096.0 + 0.5).clamp(0.0, 4096.0) as usize];
+                        dst_row[dx + 3] = a as u8;
                     }
                 }
-                let destination = ((y * next_width + x) * 4) as usize;
-                for (channel, accumulated) in channels.iter().enumerate() {
-                    let average = accumulated / sample_count as f32;
-                    pixels[destination + channel] = if srgb && channel < 3 {
-                        linear_channel_to_srgb(average)
+            } else {
+                for y in 0..nh {
+                    let row0 = &src[(y * 2) * row_stride..(y * 2 + 1) * row_stride];
+                    let row1 = &src[(y * 2 + 1) * row_stride..(y * 2 + 2) * row_stride];
+                    let dst_row = &mut pixels[y * nw * 4..(y + 1) * nw * 4];
+                    for x in 0..nw {
+                        let sx = x * 8;
+                        let dx = x * 4;
+                        dst_row[dx] = ((row0[sx] as u32 + row0[sx + 4] as u32 + row1[sx] as u32 + row1[sx + 4] as u32 + 2) >> 2) as u8;
+                        dst_row[dx + 1] = ((row0[sx + 1] as u32 + row0[sx + 5] as u32 + row1[sx + 1] as u32 + row1[sx + 5] as u32 + 2) >> 2) as u8;
+                        dst_row[dx + 2] = ((row0[sx + 2] as u32 + row0[sx + 6] as u32 + row1[sx + 2] as u32 + row1[sx + 6] as u32 + 2) >> 2) as u8;
+                        dst_row[dx + 3] = ((row0[sx + 3] as u32 + row0[sx + 7] as u32 + row1[sx + 3] as u32 + row1[sx + 7] as u32 + 2) >> 2) as u8;
+                    }
+                }
+            }
+        } else {
+            for y in 0..next_height {
+                let source_y_start = y * source.height / next_height;
+                let source_y_end = ((y + 1) * source.height / next_height).max(source_y_start + 1);
+                for x in 0..next_width {
+                    let source_x_start = x * source.width / next_width;
+                    let source_x_end = ((x + 1) * source.width / next_width).max(source_x_start + 1);
+                    let sample_count =
+                        ((source_x_end - source_x_start) * (source_y_end - source_y_start)) as f32;
+                    let mut channels = [0.0_f32; 4];
+                    for source_y in source_y_start..source_y_end {
+                        for source_x in source_x_start..source_x_end {
+                            let offset = ((source_y * source.width + source_x) * 4) as usize;
+                            if let Some(s2l) = s2l {
+                                channels[0] += s2l[src[offset] as usize];
+                                channels[1] += s2l[src[offset + 1] as usize];
+                                channels[2] += s2l[src[offset + 2] as usize];
+                                channels[3] += src[offset + 3] as f32 * (1.0 / 255.0);
+                            } else {
+                                channels[0] += src[offset] as f32;
+                                channels[1] += src[offset + 1] as f32;
+                                channels[2] += src[offset + 2] as f32;
+                                channels[3] += src[offset + 3] as f32;
+                            }
+                        }
+                    }
+                    let destination = ((y * next_width + x) * 4) as usize;
+                    let inv = 1.0 / sample_count;
+                    if let Some(l2s) = l2s {
+                        pixels[destination] = l2s[(channels[0] * inv * 4096.0 + 0.5).clamp(0.0, 4096.0) as usize];
+                        pixels[destination + 1] = l2s[(channels[1] * inv * 4096.0 + 0.5).clamp(0.0, 4096.0) as usize];
+                        pixels[destination + 2] = l2s[(channels[2] * inv * 4096.0 + 0.5).clamp(0.0, 4096.0) as usize];
+                        pixels[destination + 3] = (channels[3] * inv * 255.0).clamp(0.0, 255.0).round() as u8;
                     } else {
-                        (average.clamp(0.0, 1.0) * 255.0).round() as u8
-                    };
+                        pixels[destination] = (channels[0] * inv).clamp(0.0, 255.0).round() as u8;
+                        pixels[destination + 1] = (channels[1] * inv).clamp(0.0, 255.0).round() as u8;
+                        pixels[destination + 2] = (channels[2] * inv).clamp(0.0, 255.0).round() as u8;
+                        pixels[destination + 3] = (channels[3] * inv).clamp(0.0, 255.0).round() as u8;
+                    }
                 }
             }
         }
@@ -3898,25 +4089,6 @@ fn build_material_mip_chain(
         });
     }
     levels
-}
-
-fn srgb_channel_to_linear(value: u8) -> f32 {
-    let value = value as f32 / 255.0;
-    if value <= 0.04045 {
-        value / 12.92
-    } else {
-        ((value + 0.055) / 1.055).powf(2.4)
-    }
-}
-
-fn linear_channel_to_srgb(value: f32) -> u8 {
-    let value = value.clamp(0.0, 1.0);
-    let encoded = if value <= 0.003_130_8 {
-        value * 12.92
-    } else {
-        1.055 * value.powf(1.0 / 2.4) - 0.055
-    };
-    (encoded.clamp(0.0, 1.0) * 255.0).round() as u8
 }
 
 fn align_to(value: u64, alignment: u64) -> u64 {
