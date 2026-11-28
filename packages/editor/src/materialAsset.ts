@@ -1,6 +1,6 @@
 import { MAX_SURFACE_SHADER_TEXTURES } from './surfaceShader.ts';
 
-export type MaterialShader = 'pbr' | 'unlit' | 'custom';
+export type MaterialShader = 'pbr' | 'toon' | 'standard' | 'unlit' | 'custom';
 export type MaterialSurface = 'opaque' | 'transparent' | 'cutout';
 export type MaterialBlendMode = 'alpha' | 'premultiplied' | 'additive' | 'multiply';
 export type MaterialWrap = 'repeat' | 'clamp' | 'mirror';
@@ -62,6 +62,12 @@ export type MaterialAsset = {
   filter: MaterialFilter;
   mipmap_filter: MaterialFilter;
   anisotropy: number;
+  toon_steps?: number;
+  toon_smoothness?: number;
+  toon_specular_size?: number;
+  toon_rim_power?: number;
+  toon_shadow_tint?: [number, number, number, number];
+  toon_rim_color?: [number, number, number, number];
 };
 
 export function isMaterialTexturePath(path: string): boolean {
@@ -245,7 +251,10 @@ export function normalizeMaterialAsset(value: unknown): MaterialAsset {
   const emissive = vector(source.emissive, 3, [0, 0, 0])
     .map((part) => Math.max(0, part)) as MaterialAsset['emissive'];
   const anisotropy = Math.max(1, Math.min(16, Math.trunc(finite(source.anisotropy, 1))));
-  const shader: MaterialShader = source.shader === 'unlit' || source.shader === 'custom'
+  const shader: MaterialShader = source.shader === 'toon'
+    || source.shader === 'standard'
+    || source.shader === 'unlit'
+    || source.shader === 'custom'
     ? source.shader
     : 'pbr';
   const reflectedParameters = normalizeMaterialCustomParameters(source.custom_parameters);
@@ -304,6 +313,12 @@ export function normalizeMaterialAsset(value: unknown): MaterialAsset {
       ? 'linear'
       : source.mipmap_filter === 'nearest' ? 'nearest' : 'linear',
     anisotropy,
+    ...(source.toon_steps != null ? { toon_steps: Math.max(1, Math.min(8, finite(source.toon_steps, 3))) } : {}),
+    ...(source.toon_smoothness != null ? { toon_smoothness: Math.max(0.005, Math.min(0.45, finite(source.toon_smoothness, 0.06))) } : {}),
+    ...(source.toon_specular_size != null ? { toon_specular_size: Math.max(0.01, Math.min(0.95, finite(source.toon_specular_size, 0.35))) } : {}),
+    ...(source.toon_rim_power != null ? { toon_rim_power: Math.max(0.5, Math.min(12, finite(source.toon_rim_power, 3))) } : {}),
+    ...(source.toon_shadow_tint != null ? { toon_shadow_tint: vector(source.toon_shadow_tint, 4, [0.24, 0.28, 0.42, 0.85]) as [number, number, number, number] } : {}),
+    ...(source.toon_rim_color != null ? { toon_rim_color: vector(source.toon_rim_color, 4, [1, 0.96, 0.88, 0.35]) as [number, number, number, number] } : {}),
   };
 }
 
@@ -323,7 +338,7 @@ export function parseMaterialAsset(text: string): MaterialAsset {
       throw new Error(`Invalid material ${field}: ${String(value)}`);
     }
   };
-  enumField('shader', ['pbr', 'unlit', 'custom']);
+  enumField('shader', ['pbr', 'toon', 'standard', 'unlit', 'custom']);
   enumField('surface', ['opaque', 'transparent', 'cutout']);
   enumField('blend_mode', ['alpha', 'premultiplied', 'additive', 'multiply']);
   enumField('wrap_u', ['repeat', 'clamp', 'mirror']);

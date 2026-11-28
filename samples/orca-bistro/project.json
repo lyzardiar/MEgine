@@ -1,0 +1,12 @@
+{
+  "name": "ORCA Amazon Lumberyard Bistro",
+  "version": 1,
+  "language": "typescript",
+  "mainScene": "Assets/Scenes/Main.mscene",
+  "buildScenes": [
+    "Assets/Scenes/Main.mscene",
+    "Assets/Scenes/Night.mscene"
+  ],
+  "startupScript": "Assets/Scripts/Main.ts",
+  "assetMode": "all"
+}

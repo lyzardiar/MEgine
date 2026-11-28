@@ -1,0 +1,45 @@
+{
+  "version": 10,
+  "name": "LMBR_0000085_Mesh (std)",
+  "shader": "standard",
+  "surface": "opaque",
+  "alpha_cutoff": 0.5,
+  "base_color": [
+    0.5725806355476379,
+    0.40694332122802734,
+    0.2516584098339081,
+    1.0
+  ],
+  "metallic": 1.0,
+  "roughness": 1.0,
+  "emissive": [
+    0.0,
+    0.0,
+    0.0
+  ],
+  "emissive_strength": 1.0,
+  "double_sided": false,
+  "base_color_texture": "Assets/Textures/bistro_m089_base.jpg",
+  "normal_texture": "Assets/Textures/bistro_n_paris_chair_01a_ddna.jpg",
+  "normal_scale": 1.0,
+  "metallic_roughness_texture": "Assets/Textures/bistro_m089_orm.jpg",
+  "emissive_texture": "",
+  "clearcoat": 0.0,
+  "clearcoat_roughness": 0.1,
+  "anisotropy": 8,
+  "toon_steps": 3.0,
+  "toon_smoothness": 0.06,
+  "toon_specular_size": 0.3,
+  "toon_shadow_tint": [
+    0.22,
+    0.24,
+    0.38,
+    0.85
+  ],
+  "toon_rim_color": [
+    1.0,
+    0.88,
+    0.68,
+    0.32
+  ]
+}

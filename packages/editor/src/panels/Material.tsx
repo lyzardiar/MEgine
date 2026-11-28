@@ -834,6 +834,8 @@ function BaseMaterialEditor(props: MaterialEditorProps) {
             );
           }}>
             <option value="pbr">PBR</option>
+            <option value="toon">Toon / Cel</option>
+            <option value="standard">Standard (Blinn-Phong)</option>
             <option value="unlit">Unlit</option>
             <option value="custom">Custom Surface</option>
           </select></label>

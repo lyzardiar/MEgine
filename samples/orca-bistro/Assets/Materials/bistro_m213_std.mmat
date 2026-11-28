@@ -1,0 +1,45 @@
+{
+  "version": 10,
+  "name": "LMBR_0000185_Paris_Wall_Bulb_Light (std)",
+  "shader": "standard",
+  "surface": "opaque",
+  "alpha_cutoff": 0.5,
+  "base_color": [
+    1.0,
+    1.0,
+    1.0,
+    1.0
+  ],
+  "metallic": 1.0,
+  "roughness": 0.98,
+  "emissive": [
+    30.0,
+    30.0,
+    30.0
+  ],
+  "emissive_strength": 3.5,
+  "double_sided": false,
+  "base_color_texture": "",
+  "normal_texture": "",
+  "normal_scale": 1.0,
+  "metallic_roughness_texture": "",
+  "emissive_texture": "",
+  "clearcoat": 0.0,
+  "clearcoat_roughness": 0.1,
+  "anisotropy": 8,
+  "toon_steps": 3.0,
+  "toon_smoothness": 0.06,
+  "toon_specular_size": 0.3,
+  "toon_shadow_tint": [
+    0.22,
+    0.24,
+    0.38,
+    0.85
+  ],
+  "toon_rim_color": [
+    1.0,
+    0.88,
+    0.68,
+    0.32
+  ]
+}

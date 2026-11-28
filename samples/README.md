@@ -29,6 +29,10 @@ TypeScript 示例以 `.ts` 为源码；包含独立生成器的示例按各自 R
 
 - [Pelican Island Ride / 鹈鹕环岛骑行](pelican-island-ride/README.md)：原创 3D 海岛环游骑行场景——连续曲面鹈鹕骑着复古沙滩单车绕闭合热带海岛骑行，含实时踩踏曲柄联动、椰林灯塔渔村码头、盘旋海鸥、动态海面与晴昼/日落切换。
 
+- [ORCA Bistro / 巴黎街角餐馆 (NVIDIA ORCA 1:1)](orca-bistro/README.md)：AAA 级 Amazon Lumberyard Bistro 全场景 1:1 导入（420.9 万面、254 套 PBR 材质、60 盏动态街灯/餐馆点光源、4 级 CSM 阴影、Cubemap IBL、SSAO、Dual-Kawase Bloom 与 AgX），支持按键 `1/2/3` 实时切换 PBR / 卡渲 Toon / 标准渲染与自由漫游。
+
+- [ORCA Sun Temple / 太阳神庙 (Epic Games / NVIDIA ORCA 1:1)](orca-suntemple/README.md)：AAA 级 UE4 Sun Temple 全场景 1:1 导入（60.6 万面、48 套完整 PBR 材质、15 处火盆动态点光源、地中海 32-bit HDRI 与 4 级 CSM），支持按键 `1/2/3` 实时切换 PBR / 卡渲 Toon / 标准渲染与自由漫游。
+
 - [Verdant Forest / 翠影幽林](verdant-forest/README.md)：大型写实 3D 森林场景（220m×220m）——从 Poly Haven 1:1 导入真实 CC0 摄影测量自然资产（冷杉、灌木、苔岩、倒木、蕨类）、PBR 林地贴图与 32-bit 森林 HDRI，支持按键 1/2/3 实时切换 PBR / 卡渲 Toon / 标准 Blinn-Phong 渲染与自由漫游。
 
 - [Metro City / 落日都市](metro-city/README.md)：大型 3D 现代都市街区（136m×136m，17×17 模块化网格）——从 Kenney CC0 商业/道路/车辆/植被资产包 1:1 导入 34 套真实建筑街道模型并搭配 32-bit 日落 HDRI、25 盏实时路灯点光源与动态车流，支持按键 1/2/3 实时切换 PBR / 卡渲 Toon / 标准渲染。

@@ -125,13 +125,10 @@ fn main() -> Result<()> {
     let mut renderer = pollster::block_on(Renderer::new_headless(PhysicalSize::new(1280, 720)))?;
 
     let shots: &[(&str, &str, Option<&str>, Option<&str>, &str)] = &[
-        ("samples/verdant-forest", "Assets/Scenes/Main.mscene", None, None, "verdant-forest-pbr.png"),
-        ("samples/verdant-forest", "Assets/Scenes/Main.mscene", Some("_pbr.mmat"), Some("_toon.mmat"), "verdant-forest-toon.png"),
-        ("samples/verdant-forest", "Assets/Scenes/Main.mscene", Some("_pbr.mmat"), Some("_std.mmat"), "verdant-forest-standard.png"),
-        ("samples/metro-city", "Assets/Scenes/Main.mscene", None, None, "metro-city-pbr.png"),
-        ("samples/metro-city", "Assets/Scenes/Main.mscene", Some("_pbr.mmat"), Some("_toon.mmat"), "metro-city-toon.png"),
-        ("samples/metro-city", "Assets/Scenes/Main.mscene", Some("_pbr.mmat"), Some("_std.mmat"), "metro-city-standard.png"),
-        ("samples/pelican-island-ride", "Assets/Scenes/Main.mscene", None, None, "pelican-island-ride.png"),
+        ("samples/orca-bistro", "Assets/Scenes/Main.mscene", None, None, "orca-bistro-day.png"),
+        ("samples/orca-bistro", "Assets/Scenes/Night.mscene", None, None, "orca-bistro-night.png"),
+        ("samples/orca-suntemple", "Assets/Scenes/Main.mscene", None, None, "orca-suntemple-interior.png"),
+        ("samples/orca-suntemple", "Assets/Scenes/Exterior.mscene", None, None, "orca-suntemple-exterior.png"),
     ];
 
     for (proj, scene, from_m, to_m, png) in shots {
