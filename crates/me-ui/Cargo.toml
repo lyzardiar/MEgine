@@ -1,0 +1,17 @@
+[package]
+name = "me-ui"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+authors.workspace = true
+description = "MEngine v2 Layer-3 dogfooded Slate/Godot-style UI kernel (taffy + cosmic-text/IME + AccessKit + Dock + VirtualList + zero-copy ViewportWidget — physically ZERO ECS dependency)"
+
+[dependencies]
+me-base.workspace = true
+me-platform.workspace = true
+me-gpu.workspace = true
+taffy.workspace = true
+cosmic-text.workspace = true
+accesskit.workspace = true
+serde.workspace = true
+tracing.workspace = true

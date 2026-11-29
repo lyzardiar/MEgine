@@ -1,0 +1,16 @@
+[package]
+name = "me-ui-bridge"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+authors.workspace = true
+description = "MEngine v2 Layer-4 thin bridge connecting ECS in-game UI and AccessKit ui.* tools to me-agent (keeps me-ui 100% physically ECS-free)"
+
+[dependencies]
+me-ecs.workspace = true
+me-app.workspace = true
+me-ui.workspace = true
+me-agent.workspace = true
+bevy_ecs.workspace = true
+parking_lot.workspace = true
+serde_json.workspace = true

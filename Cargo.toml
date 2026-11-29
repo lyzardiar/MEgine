@@ -8,8 +8,10 @@ members = [
     "crates/me-platform",
     "crates/me-asset",
     "crates/me-gpu",
+    "crates/me-ui",
     "crates/me-render",
     "crates/me-scene",
+    "crates/me-ui-bridge",
     "crates/me-agent",
     "crates/me-player",
 ]
@@ -29,6 +31,7 @@ me-app      = { path = "crates/me-app" }
 me-platform = { path = "crates/me-platform" }
 me-asset    = { path = "crates/me-asset" }
 me-gpu      = { path = "crates/me-gpu" }
+me-ui       = { path = "crates/me-ui" }
 me-render   = { path = "crates/me-render" }
 me-scene    = { path = "crates/me-scene" }
 me-agent    = { path = "crates/me-agent" }
@@ -61,6 +64,9 @@ image              = { version = "0.25.10", default-features = false, features =
 serde_json         = "1"
 tiny_http          = "0.12"
 base64             = "0.22"
+taffy              = "0.16.0"
+cosmic-text        = "0.19.0"
+accesskit          = "0.25.2"
 
 [profile.release]
 lto = "thin"

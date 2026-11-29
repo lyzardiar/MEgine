@@ -1,0 +1,21 @@
+//! MEngine v2 Layer-3 Dogfooded UI Kernel (`me-ui`) — PHYSICALLY ZERO ECS DEPENDENCY.
+//!
+//! Unifies in-game UI and the pure-Rust native editor (`me-editor`) on top of `me-gpu`:
+//! - Incremental Flexbox/Grid layout via `taffy`
+//! - Multi-script CJK/Latin/Emoji shaping + Windows IME via `cosmic-text`
+//! - Analytical SDF rounded-rect / border / shadow rendering + `etagere` glyph atlas
+//! - Single-window & multi-window floating `DockWorkspace`
+//! - O(1) 100k-row `VirtualList` & `TreeView`
+//! - OS Accessibility & AI UI automation tree via `accesskit`
+
+pub mod dock;
+pub mod paint;
+pub mod text;
+pub mod tree;
+pub mod widgets;
+
+pub use dock::{DockNode, DockTab, DockWorkspace, FloatingDockWindow, SplitAxis};
+pub use paint::{PaintOutput, UiPainter, ViewportSlotRect};
+pub use text::{ShapedTextMetrics, TextEngine};
+pub use tree::{FlexDir, UiNode, UiNodeId, UiRect, UiStyle, UiTree, WidgetKind};
+pub use widgets::{Theme, UiEvent, UiInputRouter, VirtualListState};
