@@ -1783,6 +1783,32 @@ dependencies = [
 ]
 
 [[package]]
+name = "me-cli"
+version = "2.0.0-alpha.0"
+dependencies = [
+ "image",
+ "me-agent",
+ "me-anim",
+ "me-app",
+ "me-asset",
+ "me-audio",
+ "me-base",
+ "me-ecs",
+ "me-gpu",
+ "me-jobs",
+ "me-physics",
+ "me-render",
+ "me-scene",
+ "me-script",
+ "ron",
+ "serde",
+ "serde_json",
+ "tiny_http",
+ "tracing",
+ "tracing-subscriber",
+]
+
+[[package]]
 name = "me-ecs"
 version = "2.0.0-alpha.0"
 dependencies = [
@@ -1874,6 +1900,17 @@ dependencies = [
  "me-render",
  "tracing",
  "winit",
+]
+
+[[package]]
+name = "me-plugin-sample"
+version = "2.0.0-alpha.0"
+dependencies = [
+ "me-agent",
+ "me-app",
+ "me-base",
+ "me-ecs",
+ "serde_json",
 ]
 
 [[package]]

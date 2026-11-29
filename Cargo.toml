@@ -19,6 +19,8 @@ members = [
     "crates/me-anim",
     "crates/me-player",
     "crates/me-editor",
+    "crates/me-cli",
+    "plugins/me-plugin-sample",
 ]
 
 [workspace.package]

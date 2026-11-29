@@ -2,6 +2,7 @@
 
 pub mod extract;
 pub mod gizmo;
+mod passes;
 pub mod pbr_pipeline;
 pub mod post_fx;
 pub mod primitives;

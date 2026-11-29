@@ -272,8 +272,8 @@ pub fn cook_texture_bc5_normal(
         return load_cooked_texture(&cache.path_for(key));
     }
 
-    let mut cur_w = width.max(4);
-    let mut cur_h = height.max(4);
+    let mut cur_w = width.max(4).next_multiple_of(4);
+    let mut cur_h = height.max(4).next_multiple_of(4);
     let mut cur_rgba = pad_to_multiple_of_4(width, height, rgba);
     let mut data = Vec::new();
     let mut mips = Vec::new();

@@ -1,0 +1,215 @@
+//! MEngine v2 Layer-5 CLI (`me-cli`):
+//! `new`, `cook`, `build`, `bench`, and headless `agent-serve` (stdio / loopback HTTP MCP).
+
+mod bench;
+mod build_cmd;
+mod cook;
+
+use me_agent::mcp::{handle_mcp_jsonrpc, serve_http_once};
+use me_agent::{AgentHost, AgentKernel, AgentSandboxConfig};
+use me_app::{App, CorePlugin};
+use me_render::RenderPlugin;
+use me_scene::ScenePlugin;
+use std::io::{BufRead, Write};
+use std::path::PathBuf;
+
+fn print_usage() {
+    println!("MEngine v2 CLI (me-cli)");
+    println!("Usage:");
+    println!("  me-cli new <dir>                      Scaffold a new MEngine v2 project");
+    println!("  me-cli cook <project> [--clean]       Parallel BC7/BC5/glTF cook into .mengine/cache");
+    println!("  me-cli build <project> --out <dir>    Cook and package standalone Player build");
+    println!("  me-cli bench [--scene <dir>] [--out <json>]");
+    println!("  me-cli agent-serve [--stdio | --http 127.0.0.1:47890 --token <secret>]");
+}
+
+fn run_agent_stdio() -> Result<(), String> {
+    let mut app = App::new();
+    app.add_plugin(CorePlugin)
+        .add_plugin(RenderPlugin)
+        .add_plugin(ScenePlugin);
+    let kernel = AgentKernel::new(AgentSandboxConfig::default());
+    let stdin = std::io::stdin();
+    let mut stdout = std::io::stdout();
+    for line in stdin.lock().lines() {
+        let line = line.map_err(|e| e.to_string())?;
+        let trimmed = line.trim();
+        if trimmed.is_empty() {
+            continue;
+        }
+        let resp = match serde_json::from_str::<serde_json::Value>(trimmed) {
+            Ok(req) => {
+                let mut host = AgentHost {
+                    app: &mut app,
+                    renderer: None,
+                };
+                handle_mcp_jsonrpc(&kernel, &mut host, &req)
+            }
+            Err(err) => serde_json::json!({
+                "jsonrpc": "2.0",
+                "id": null,
+                "error": { "code": -32700, "message": err.to_string() }
+            }),
+        };
+        writeln!(stdout, "{resp}").map_err(|e| e.to_string())?;
+        stdout.flush().map_err(|e| e.to_string())?;
+    }
+    Ok(())
+}
+
+fn run_agent_http(addr: &str, token: Option<String>) -> Result<(), String> {
+    if !addr.starts_with("127.0.0.1:") && !addr.starts_with("localhost:") {
+        return Err("MCP HTTP bind address must be loopback (127.0.0.1:<port>)".into());
+    }
+    let mut app = App::new();
+    app.add_plugin(CorePlugin)
+        .add_plugin(RenderPlugin)
+        .add_plugin(ScenePlugin);
+    let mut cfg = AgentSandboxConfig {
+        bind_addr: addr.to_string(),
+        ..Default::default()
+    };
+    if let Some(tok) = token {
+        cfg.bearer_token = tok;
+    }
+    let kernel = AgentKernel::new(cfg);
+    let server = tiny_http::Server::http(addr).map_err(|e| e.to_string())?;
+    println!("me-cli agent-serve listening on http://{}", server.server_addr());
+    loop {
+        let mut host = AgentHost {
+            app: &mut app,
+            renderer: None,
+        };
+        match serve_http_once(&server, &kernel, &mut host) {
+            Ok(true) => {}
+            Ok(false) => std::thread::sleep(std::time::Duration::from_millis(5)),
+            Err(err) => tracing::warn!(error = %err, "MCP HTTP request error"),
+        }
+    }
+}
+
+fn main() {
+    me_base::init_telemetry(false);
+    let args: Vec<String> = std::env::args().skip(1).collect();
+    let Some(cmd) = args.first().map(|s| s.as_str()) else {
+        print_usage();
+        return;
+    };
+
+    let result: Result<(), String> = match cmd {
+        "new" => {
+            let dir = args
+                .get(1)
+                .map(PathBuf::from)
+                .ok_or_else(|| "missing <dir>".to_string());
+            dir.and_then(|d| {
+                build_cmd::new_project(&d)?;
+                println!("Created MEngine v2 project at {}", d.display());
+                Ok(())
+            })
+        }
+        "cook" => {
+            let dir = args
+                .get(1)
+                .map(PathBuf::from)
+                .ok_or_else(|| "missing <project>".to_string());
+            let clean = args.iter().any(|a| a == "--clean");
+            dir.and_then(|d| {
+                let s = cook::cook_project(&d, clean)?;
+                println!(
+                    "Cooked {} textures, {} meshes ({} tris, {:.2} MB) in {:.2}s ({:.1} MB/s) | warm rkyv+mmap load: {:.2} ms",
+                    s.textures_cooked,
+                    s.meshes_cooked,
+                    s.total_triangles,
+                    s.source_bytes as f64 / (1024.0 * 1024.0),
+                    s.cook_seconds,
+                    s.throughput_mb_s,
+                    s.warm_load_ms,
+                );
+                Ok(())
+            })
+        }
+        "build" => {
+            let project = args
+                .get(1)
+                .map(PathBuf::from)
+                .ok_or_else(|| "missing <project>".to_string());
+            let out_idx = args.iter().position(|a| a == "--out");
+            let out_dir = out_idx
+                .and_then(|i| args.get(i + 1))
+                .map(PathBuf::from)
+                .unwrap_or_else(|| PathBuf::from("tmp/docs-artifacts/M5/player-build"));
+            project.and_then(|p| {
+                let (s, manifest) = build_cmd::build_project(&p, &out_dir)?;
+                println!(
+                    "Built standalone package at {} ({} textures, {} meshes, manifest: {})",
+                    out_dir.display(),
+                    s.textures_cooked,
+                    s.meshes_cooked,
+                    manifest.display()
+                );
+                Ok(())
+            })
+        }
+        "bench" => {
+            let scene_dir = args
+                .iter()
+                .position(|a| a == "--scene")
+                .and_then(|i| args.get(i + 1))
+                .map(PathBuf::from);
+            let out_path = args
+                .iter()
+                .position(|a| a == "--out")
+                .and_then(|i| args.get(i + 1))
+                .map(PathBuf::from)
+                .unwrap_or_else(|| PathBuf::from("tmp/docs-artifacts/M5/m5_bench.json"));
+            bench::run_benchmark(scene_dir.as_deref(), &out_path).map(|r| {
+                println!("=== M5 Full-Stack Benchmark (Release) ===");
+                println!("Adapter            : {} ({})", r.adapter, r.backend);
+                if let Some(c) = &r.sample_cook {
+                    println!(
+                        "AAA Sample Cook    : {} textures, {} meshes ({} tris) in {:.2}s ({:.1} MB/s) | warm load: {:.2} ms",
+                        c.textures_cooked,
+                        c.meshes_cooked,
+                        c.total_triangles,
+                        c.cook_seconds,
+                        c.throughput_mb_s,
+                        c.warm_load_ms
+                    );
+                }
+                println!(
+                    "1440p PBR (256 obj): {:.3} ms ({:.1} FPS, mean_luma={:.3})",
+                    r.pbr_1440p_avg_ms, r.pbr_1440p_fps, r.pbr_1440p_mean_luma
+                );
+                println!(
+                    "Full-Stack 1k Sim  : {:.3} ms ({:.1} FPS) [ECS+QuickJS+Rapier3D+Kira+Anim]",
+                    r.full_stack_1k_avg_ms, r.full_stack_1k_fps
+                );
+                println!("Report saved to {}", out_path.display());
+            })
+        }
+        "agent-serve" => {
+            if let Some(i) = args.iter().position(|a| a == "--http") {
+                let addr = args.get(i + 1).map(|s| s.as_str()).unwrap_or("127.0.0.1:47890");
+                let token = args
+                    .iter()
+                    .position(|a| a == "--token")
+                    .and_then(|t| args.get(t + 1))
+                    .cloned();
+                run_agent_http(addr, token)
+            } else {
+                run_agent_stdio()
+            }
+        }
+        "-h" | "--help" | "help" => {
+            print_usage();
+            Ok(())
+        }
+        other => Err(format!("unknown subcommand `{other}`")),
+    };
+
+    if let Err(err) = result {
+        eprintln!("me-cli error: {err}");
+        std::process::exit(1);
+    }
+}
