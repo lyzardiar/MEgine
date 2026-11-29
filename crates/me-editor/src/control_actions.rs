@@ -306,7 +306,7 @@ pub fn handle_unity_command(
         "ViewMode_Overdraw" => set_view_mode(app, DebugViewMode::Overdraw),
 
         "HelpAboutBtn" => state.log("INFO", format!("MEngine v{} · Unity-aligned Native Editor", env!("CARGO_PKG_VERSION"))),
-        "HelpShortcutsBtn" => state.log("INFO", "Shortcuts: Shift+Space Maximize · Q/W/E/R Tools · F Frame · F2 Rename · Ctrl+X/C/V/D · Ctrl+P Play · 1-7 Shading"),
+        "HelpShortcutsBtn" => state.log("INFO", "Unity Nav: Alt+LMB Orbit · Alt+RMB Zoom · MMB/Space+LMB Pan · RMB+WASD/QE Fly (Shift 3x, Wheel Speed) · Q/W/E/R Tools · X/Z Space/Pivot · F Frame · Ctrl+P Play · Shift+Space Maximize"),
         _ => return false,
     }
     true
@@ -498,20 +498,30 @@ pub fn route_dynamic_click(
     } else if let Some(i) = other.strip_prefix("ProjDir_").and_then(|s| s.parse::<usize>().ok()) {
         state.focus_panel = FocusPanel::Project;
         if let Some(e) = state.asset_index.get(i).cloned() {
-            state.selected_asset = None;
-            state.open_folder(e.path);
-            if dbl {
-                let p = state.current_dir.clone();
-                toggle_dir(state, p);
+            if e.is_dir {
+                state.selected_asset = None;
+                state.open_folder(e.path.clone());
+                if dbl {
+                    toggle_dir(state, e.path);
+                }
+            } else {
+                if let Some(parent) = e.path.parent()
+                    && parent.is_dir()
+                {
+                    state.open_folder(parent.to_path_buf());
+                }
+                state.selected_asset = Some(e.path.clone());
+                if dbl {
+                    state.open_asset(&e.path, app, renderer);
+                }
             }
         }
     } else if let Some(i) = other.strip_prefix("ProjItem_").and_then(|s| s.parse::<usize>().ok()) {
         state.focus_panel = FocusPanel::Project;
         if let Some(e) = state.project_items().get(i).cloned() {
+            state.selected_asset = Some(e.path.clone());
             if dbl {
                 state.open_asset(&e.path, app, renderer);
-            } else {
-                state.selected_asset = Some(e.path);
             }
         }
     } else if let Some(i) = other.strip_prefix("Crumb_").and_then(|s| s.parse::<usize>().ok()) {

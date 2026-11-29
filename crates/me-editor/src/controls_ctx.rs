@@ -354,7 +354,7 @@ pub(crate) fn route_wheel_scroll(cursor_px: [f32; 2], delta: MouseScrollDelta, t
             t,
             cursor_px[0],
             cursor_px[1],
-            &["MaterialPreviewViewport", "scene_view", "HierarchySection", "AssetsSection", "ProjectMain", "ConsoleBody", "InspectorBody", "LightingScroll"],
+            &["MaterialPreviewViewport", "scene_view", "HierarchySection", "AssetsSection", "ProjectFolders", "ProjectMain", "ConsoleBody", "InspectorBody", "LightingScroll"],
         )
     });
     let max = state.scroll_max.get();
@@ -362,7 +362,7 @@ pub(crate) fn route_wheel_scroll(cursor_px: [f32; 2], delta: MouseScrollDelta, t
     match region.as_deref() {
         Some("MaterialPreviewViewport") => state.preview_zoom = (state.preview_zoom * (1.0 - lines * 0.10)).clamp(0.45, 3.0),
         Some("HierarchySection") => state.hier_scroll = (state.hier_scroll - step).clamp(0.0, max[0]),
-        Some("AssetsSection") => state.assets_scroll = (state.assets_scroll - step).clamp(0.0, max[1]),
+        Some("AssetsSection" | "ProjectFolders") => state.assets_scroll = (state.assets_scroll - step).clamp(0.0, max[1]),
         Some("ProjectMain") => state.project_scroll = (state.project_scroll - step).clamp(0.0, max[2]),
         Some("InspectorBody") => state.insp_scroll = (state.insp_scroll - step).clamp(0.0, max[3]),
         Some("LightingScroll") => state.tools.light_scroll = (state.tools.light_scroll - step).clamp(0.0, state.tools.light_scroll_max.get()),
@@ -475,7 +475,18 @@ mod tests {
         state.add_component_selected(&mut app, "audio_source");
         state.add_component_selected(&mut app, "timeline");
         state.add_component_selected(&mut app, "animator");
-        let pre_pos = app.world.get::<LocalTransform>(state.selected.unwrap()).unwrap().translation;
+        let sel0 = state.selected.unwrap();
+        if let Some(mut mr) = app.world.get_mut::<me_render::MeshRenderer>(sel0) {
+            mr.albedo_tex = 17;
+            mr.normal_tex = 23;
+            mr.orm_tex = 9;
+            mr.emissive_tex = 4;
+            mr.alpha_cutoff = 0.45;
+            mr.double_sided = true;
+            mr.transparent = true;
+            mr.dynamic_occlusion = false;
+        }
+        let pre_pos = app.world.get::<LocalTransform>(sel0).unwrap().translation;
 
         state.enter_play_mode(&mut app);
         for _ in 0..8 {
@@ -486,6 +497,9 @@ mod tests {
         let restored = state.selected.expect("selection restored after Stop");
         let post_pos = app.world.get::<LocalTransform>(restored).unwrap().translation;
         assert!((post_pos[1] - pre_pos[1]).abs() < 1e-4, "transform restored on Stop");
+        let mr = app.world.get::<me_render::MeshRenderer>(restored).unwrap();
+        assert_eq!((mr.albedo_tex, mr.normal_tex, mr.orm_tex, mr.emissive_tex), (17, 23, 9, 4));
+        assert!((mr.alpha_cutoff - 0.45).abs() < 1e-5 && mr.double_sided && mr.transparent && !mr.dynamic_occlusion);
         assert!(app.world.get::<me_physics::RigidBody3D>(restored).is_some());
         assert!(app.world.get::<me_physics::Collider3D>(restored).is_some());
         assert!(app.world.get::<me_audio::AudioSource>(restored).is_some());

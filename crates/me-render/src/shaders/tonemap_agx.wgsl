@@ -12,6 +12,8 @@ struct FrameGlobals {
     env_post: vec4<f32>, // x=exposure_ev, y=bloom_intensity, z=bloom_threshold, w=ssao_radius
     amb_ibl: vec4<f32>,  // x=ambient_intensity, y=ibl_intensity, z=shadow_texel_size, w=sky_exposure
     params: vec4<u32>,   // x=point_light_count, y=debug_mode, z=wire_overlay_pass, w=output_is_srgb
+    local_shadow_vp: array<mat4x4<f32>, 8>,
+    local_shadow_indices: array<vec4<i32>, 2>,
 };
 
 @group(0) @binding(0) var hdr_tex: texture_2d<f32>;
@@ -90,11 +92,11 @@ fn fs_tonemap(in: VsOut) -> @location(0) vec4<f32> {
     var col = hdr.rgb;
     if (hdr.a > 0.5 && ssao_s.a > 0.2 && globals.env_post.w > 0.001) {
         let ao = ssao_s.r;
-        // Apply contact SSAO gently to scene geometry while preserving bright emissives & dense fog
+        // Ground contact corners cleanly while protecting bright metallic specular & emissives
         let luma = dot(col, vec3<f32>(0.2126, 0.7152, 0.0722));
-        let emissive_protect = clamp(luma / 2.2, 0.0, 1.0);
+        let highlight_protect = clamp(luma / 1.35, 0.0, 1.0);
         let fog_fade = clamp(globals.fog_color.w * 5.0, 0.0, 0.90);
-        let ao_factor = mix(mix(1.0, ao, 0.72), 1.0, max(emissive_protect, fog_fade));
+        let ao_factor = mix(mix(1.0, ao, 0.58), 1.0, max(highlight_protect, fog_fade));
         col *= ao_factor;
     }
 

@@ -18,7 +18,7 @@ fn print_usage() {
     println!("MEngine v2 CLI (me-cli)");
     println!("Usage:");
     println!("  me-cli new <dir>                      Scaffold a new MEngine v2 project");
-    println!("  me-cli cook <project> [--clean]       Parallel BC7/BC5/glTF cook into .mengine/cache");
+    println!("  me-cli cook <project> [--clean]       Parallel BC7/BC5/glTF cook into Library/Cache");
     println!("  me-cli build <project> [--target windows|web-wasm|android] --out <dir>");
     println!("  me-cli bench [--scene <dir>] [--out <json>]");
     println!("  me-cli agent-serve [--stdio | --http 127.0.0.1:47890 --token <secret>]");

@@ -246,9 +246,9 @@ pub struct EditorState {
 impl Default for EditorState {
     fn default() -> Self {
         let root = std::env::current_dir().unwrap_or_else(|_| PathBuf::from("."));
-        let sample_assets = root.join("samples-v2/orca-suntemple/assets");
-        let assets_root = if sample_assets.is_dir() { sample_assets } else { root.clone() };
-        let saved_dock = std::fs::read_to_string(root.join(".mengine/layouts/custom.ron"))
+        let assets_root = root.join("assets");
+        let _ = std::fs::create_dir_all(&assets_root);
+        let saved_dock = std::fs::read_to_string(root.join("Library/EditorLayouts/custom.ron"))
             .ok()
             .and_then(|s| ron::from_str::<DockWorkspace>(&s).ok());
         let (dock, layout) = match saved_dock {
@@ -401,8 +401,26 @@ impl Default for EditorState {
             fps_ewma: 0.0,
         };
         let root_dir = s.assets_root.clone();
-        s.expanded_dirs.insert(root_dir);
+        s.expanded_dirs.insert(root_dir.clone());
+        let scenes_sub = root_dir.join("scenes");
+        if scenes_sub.is_dir() {
+            s.expanded_dirs.insert(scenes_sub);
+        }
         s.refresh_assets();
+        // Auto-expand top-level asset folders (e.g. orca-bistro / orca-suntemple) and their `scenes`
+        // subfolder so all scenes are immediately visible in the left `assets` tree on launch.
+        if let Some(top_kids) = s.asset_children.get(&root_dir).cloned() {
+            for idx in top_kids {
+                let p = s.asset_index[idx].path.clone();
+                if s.asset_index[idx].is_dir {
+                    s.expanded_dirs.insert(p.clone());
+                    let sc = p.join("scenes");
+                    if sc.is_dir() {
+                        s.expanded_dirs.insert(sc);
+                    }
+                }
+            }
+        }
         s.log("INFO", "MEngine v2 Unity-aligned native editor ready");
         s.log("INFO", format!("Asset database mounted at {}", s.rel_path(&s.assets_root.clone())));
         s
@@ -422,14 +440,14 @@ impl EditorState {
     }
 
     pub fn save_custom_layout(&mut self) {
-        let dir = self.project_root.join(".mengine/layouts");
+        let dir = self.project_root.join("Library/EditorLayouts");
         let _ = std::fs::create_dir_all(&dir);
         let out = dir.join("custom.ron");
         match ron::ser::to_string_pretty(&self.dock, ron::ser::PrettyConfig::default()) {
             Ok(txt) => match std::fs::write(&out, txt) {
                 Ok(()) => {
                     self.layout = EditorLayout::Custom;
-                    self.log("INFO", "Saved custom Dock layout -> .mengine/layouts/custom.ron");
+                    self.log("INFO", "Saved custom Dock layout -> Library/EditorLayouts/custom.ron");
                 }
                 Err(e) => self.log("ERR", format!("Save layout failed: {e}")),
             },

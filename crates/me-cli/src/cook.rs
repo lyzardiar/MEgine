@@ -69,7 +69,7 @@ fn collect_sources(root: &Path, out: &mut Vec<SourceItem>) {
 
 pub fn cook_project(project_dir: &Path, clean_cache: bool) -> Result<CookSummary, String> {
     me_jobs::init_task_pools(me_jobs::TaskPoolConfig::default());
-    let cache_dir = project_dir.join(".mengine").join("cache");
+    let cache_dir = project_dir.join("Library").join("Cache");
     if clean_cache && cache_dir.exists() {
         let _ = std::fs::remove_dir_all(&cache_dir);
     }

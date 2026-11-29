@@ -13,6 +13,8 @@ struct FrameGlobals {
     env_post: vec4<f32>,  // x=exposure_ev, y=bloom_intensity, z=bloom_threshold, w=ssao_radius
     amb_ibl: vec4<f32>,   // x=ambient_intensity, y=ibl_intensity, z=shadow_texel_size, w=sky_exposure
     params: vec4<u32>,    // x=point_light_count, y=debug_mode, z=wire_overlay_pass, w=output_is_srgb
+    local_shadow_vp: array<mat4x4<f32>, 8>,
+    local_shadow_indices: array<vec4<i32>, 2>, // point light index per local shadow layer (-1 = inactive)
 };
 struct GpuPointLight {
     pos_range: vec4<f32>,
@@ -40,6 +42,7 @@ struct GpuDrawObject {
 @group(0) @binding(9) var emissive_array: texture_2d_array<f32>;
 @group(0) @binding(10) var env_hdr_tex: texture_2d<f32>;
 @group(0) @binding(11) var env_sampler: sampler;
+@group(0) @binding(12) var local_shadow_array: texture_depth_2d_array;
 
 struct VsOut {
     @builtin(position) clip_pos: vec4<f32>,
@@ -172,15 +175,15 @@ fn eval_standard_blinn(n: vec3<f32>, v: vec3<f32>, l: vec3<f32>, albedo: vec3<f3
 
 fn sample_shadow(world_pos: vec3<f32>, n: vec3<f32>, l_dir: vec3<f32>) -> f32 {
     let ndl = max(dot(n, l_dir), 0.0);
-    let normal_bias = mix(0.06, 0.015, ndl);
+    let normal_bias = mix(0.036, 0.010, ndl);
     let lp = globals.light_vp * vec4<f32>(world_pos + n * normal_bias, 1.0);
     let ndc = lp.xyz / max(lp.w, 1e-5);
     let uv = vec2<f32>(ndc.x * 0.5 + 0.5, 0.5 - ndc.y * 0.5);
     if (uv.x <= 0.002 || uv.x >= 0.998 || uv.y <= 0.002 || uv.y >= 0.998 || ndc.z <= 0.0 || ndc.z >= 1.0) {
         return 1.0;
     }
-    let texel = max(globals.amb_ibl.z, 1.0 / 2048.0) * 1.45;
-    let depth_bias = mix(0.0022, 0.0005, ndl);
+    let texel = max(globals.amb_ibl.z, 1.0 / 2048.0) * 1.15;
+    let depth_bias = mix(0.0014, 0.00035, ndl);
     let poisson = array<vec2<f32>, 16>(
         vec2<f32>(-0.94201624, -0.39906216), vec2<f32>( 0.94558609, -0.76890725),
         vec2<f32>(-0.09418410, -0.92938870), vec2<f32>( 0.34495938,  0.29387760),
@@ -196,6 +199,50 @@ fn sample_shadow(world_pos: vec3<f32>, n: vec3<f32>, l_dir: vec3<f32>) -> f32 {
         sum += textureSampleCompare(shadow_tex, shadow_sampler, uv + poisson[i] * texel, ndc.z - depth_bias);
     }
     return sum * 0.0625;
+}
+
+fn find_local_shadow_slot(light_idx: i32) -> i32 {
+    let idx0 = globals.local_shadow_indices[0];
+    if (idx0.x == light_idx) { return 0; }
+    if (idx0.y == light_idx) { return 1; }
+    if (idx0.z == light_idx) { return 2; }
+    if (idx0.w == light_idx) { return 3; }
+    let idx1 = globals.local_shadow_indices[1];
+    if (idx1.x == light_idx) { return 4; }
+    if (idx1.y == light_idx) { return 5; }
+    if (idx1.z == light_idx) { return 6; }
+    if (idx1.w == light_idx) { return 7; }
+    return -1;
+}
+
+fn sample_local_shadow(slot: i32, world_pos: vec3<f32>, n: vec3<f32>, l_dir: vec3<f32>) -> f32 {
+    let ndl = max(dot(n, l_dir), 0.0);
+    let normal_bias = mix(0.012, 0.003, ndl);
+    let lp = globals.local_shadow_vp[slot] * vec4<f32>(world_pos + n * normal_bias, 1.0);
+    if (lp.w <= 0.05) {
+        return 1.0;
+    }
+    let ndc = lp.xyz / lp.w;
+    let uv = vec2<f32>(ndc.x * 0.5 + 0.5, 0.5 - ndc.y * 0.5);
+    if (uv.x <= 0.005 || uv.x >= 0.995 || uv.y <= 0.005 || uv.y >= 0.995 || ndc.z <= 0.0 || ndc.z >= 1.0) {
+        return 1.0;
+    }
+    let texel = (1.0 / 1024.0) * 0.90;
+    // Perspective depth is highly non-linear near far plane, so keep depth bias tight to preserve
+    // thin bollard, chair leg, Vespa wheel, and menu-stand shadows without peter-panning.
+    let depth_bias = mix(0.00018, 0.00004, ndl);
+    let offs = array<vec2<f32>, 9>(
+        vec2<f32>(-1.0, -1.0), vec2<f32>(0.0, -1.0), vec2<f32>(1.0, -1.0),
+        vec2<f32>(-1.0,  0.0), vec2<f32>(0.0,  0.0), vec2<f32>(1.0,  0.0),
+        vec2<f32>(-1.0,  1.0), vec2<f32>(0.0,  1.0), vec2<f32>(1.0,  1.0),
+    );
+    var sum = 0.0;
+    for (var i = 0; i < 9; i++) {
+        sum += textureSampleCompare(local_shadow_array, shadow_sampler, uv + offs[i] * texel, slot, ndc.z - depth_bias);
+    }
+    let edge = min(min(uv.x, 1.0 - uv.x), min(uv.y, 1.0 - uv.y));
+    let fade = smoothstep(0.005, 0.06, edge);
+    return mix(1.0, sum * (1.0 / 9.0), fade);
 }
 
 @fragment
@@ -278,6 +325,7 @@ fn fs_main(in: VsOut, @builtin(front_facing) front_facing: bool) -> @location(0)
     }
 
     let pt_count = globals.params.x;
+    let recv_sh = obj.flags.x > 0.5;
     for (var i = 0u; i < pt_count; i++) {
         let pt = point_lights[i];
         let to_l = pt.pos_range.xyz - in.world_pos;
@@ -289,12 +337,19 @@ fn fs_main(in: VsOut, @builtin(front_facing) front_facing: bool) -> @location(0)
             let window = clamp(1.0 - ratio * ratio * ratio * ratio, 0.0, 1.0);
             let atten = (window * window) / (dist2 + 0.35);
             let l_pt = to_l / dist;
+            var pt_shadow = 1.0;
+            if (recv_sh) {
+                let slot = find_local_shadow_slot(i32(i));
+                if (slot >= 0) {
+                    pt_shadow = sample_local_shadow(slot, in.world_pos, ng, l_pt);
+                }
+            }
             if (model_id == 3u) {
                 radiance += eval_standard_blinn(n, v, l_pt, albedo, metallic, roughness)
-                    * pt.color_intensity.rgb * pt.color_intensity.w * atten;
+                    * pt.color_intensity.rgb * pt.color_intensity.w * atten * pt_shadow;
             } else {
                 radiance += eval_pbr(n, v, l_pt, albedo, metallic, roughness, energy_comp)
-                    * pt.color_intensity.rgb * pt.color_intensity.w * atten;
+                    * pt.color_intensity.rgb * pt.color_intensity.w * atten * pt_shadow;
             }
         }
     }
@@ -303,21 +358,23 @@ fn fs_main(in: VsOut, @builtin(front_facing) front_facing: bool) -> @location(0)
     let ssao_r = globals.env_post.w;
     var contact_ao = 1.0;
     if (ssao_r > 0.001) {
-        let down_pocket = clamp(-n.y * 0.55 + 0.35, 0.0, 1.0);
-        contact_ao = clamp(1.0 - down_pocket * 0.28 * clamp(ssao_r, 0.0, 1.0), 0.55, 1.0);
+        let down_pocket = clamp(-n.y * 0.45 + 0.25, 0.0, 1.0);
+        contact_ao = clamp(1.0 - down_pocket * 0.20 * clamp(ssao_r, 0.0, 1.0), 0.68, 1.0);
     }
-    let total_ao = clamp(ao_map * contact_ao, 0.08, 1.0);
-    // Lagarde specular occlusion preserves dark crevices on metallic surfaces
-    let spec_ao = clamp(pow(n_dot_v + total_ao, exp2(-16.0 * roughness - 1.0)) - 1.0 + total_ao, 0.12, 1.0);
+    let total_ao = clamp(ao_map * contact_ao, 0.16, 1.0);
+    // Lagarde specular occlusion preserves sculpted crevices without muddying clean bright metals
+    let spec_ao = clamp(pow(n_dot_v + total_ao, exp2(-16.0 * roughness - 1.0)) - 1.0 + total_ao, 0.28, 1.0);
 
-    // Real mipmapped HDRI Image-Based Lighting (diffuse irradiance + roughness-blurred specular)
+    // Real mipmapped HDRI Image-Based Lighting (diffuse irradiance + roughness-blurred specular).
+    // Note: `sample_env_hdr(n, 7.6)` returns cosine-weighted average radiance L_avg (= irradiance / PI),
+    // so Lambertian diffuse IBL is `kd * albedo * L_avg` with NO extra `INV_PI` factor!
     let f_ibl = f0 + (max(vec3<f32>(1.0 - roughness), f0) - f0) * pow(clamp(1.0 - n_dot_v, 0.0, 1.0), 5.0);
     let kd_ibl = (vec3<f32>(1.0) - f_ibl) * (1.0 - metallic);
     let env_irradiance = sample_env_hdr(n, 7.6);
-    let ibl_diffuse = kd_ibl * albedo * INV_PI * env_irradiance * globals.amb_ibl.x * total_ao;
+    let ibl_diffuse = kd_ibl * albedo * env_irradiance * globals.amb_ibl.x * total_ao;
 
     let r_dir = reflect(-v, n);
-    let spec_mip = clamp(roughness * 6.4 + 0.55, 0.55, 7.4);
+    let spec_mip = clamp(roughness * 6.8 + 0.35, 0.35, 7.6);
     let env_spec = sample_env_hdr(r_dir, spec_mip);
     let ibl_spec = env_spec * (f0 * dfg.x + vec3<f32>(dfg.y)) * energy_comp * globals.amb_ibl.y * spec_ao;
 

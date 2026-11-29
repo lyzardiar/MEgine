@@ -161,12 +161,14 @@ impl EditorCompositor {
                 );
                 if view_id == 0 && (overlay.show_grid || overlay.show_gizmos) {
                     let vp = scene.camera.proj * scene.camera.view;
+                    let mut ov = overlay;
+                    ov.camera_pos = scene.camera.position;
                     self.overlay_renderer.render_desc_with_depth(
                         &self.gpu,
                         &rt.view,
                         Some(&rt.depth_view),
                         vp,
-                        overlay,
+                        ov,
                     );
                 } else if view_id == 2 && game_gizmos {
                     let vp = scene.camera.proj * scene.camera.view;
@@ -174,6 +176,7 @@ impl EditorCompositor {
                     g_ov.show_grid = false;
                     g_ov.show_gizmos = true;
                     g_ov.gizmo_mode = me_render::GizmoMode::View;
+                    g_ov.camera_pos = scene.camera.position;
                     self.overlay_renderer.render_desc_with_depth(
                         &self.gpu,
                         &rt.view,

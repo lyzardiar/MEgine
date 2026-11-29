@@ -205,29 +205,41 @@ impl EditorInputController {
                 }
             }
             KeyCode::KeyF if pressed && !ctrl => state.focus_selected(app),
-            KeyCode::KeyW if !ctrl => {
-                if pressed && !matches!(self.active_drag, Some(ActiveDrag::SceneRmb { orbiting: true, .. })) {
+            KeyCode::KeyW if !ctrl && !alt => {
+                if pressed && !matches!(self.active_drag, Some(ActiveDrag::SceneRmbFly { .. })) {
                     state.gizmo_mode = GizmoMode::Translate;
                 }
                 self.move_axes[2] = if pressed { -1.0 } else { 0.0 };
             }
-            KeyCode::KeyS if !ctrl => self.move_axes[2] = if pressed { 1.0 } else { 0.0 },
-            KeyCode::KeyA if !ctrl => self.move_axes[0] = if pressed { -1.0 } else { 0.0 },
-            KeyCode::KeyD if !ctrl => self.move_axes[0] = if pressed { 1.0 } else { 0.0 },
-            KeyCode::KeyQ if !ctrl => {
-                if pressed && !matches!(self.active_drag, Some(ActiveDrag::SceneRmb { orbiting: true, .. })) {
+            KeyCode::KeyS if !ctrl && !alt => self.move_axes[2] = if pressed { 1.0 } else { 0.0 },
+            KeyCode::KeyA if !ctrl && !alt => self.move_axes[0] = if pressed { -1.0 } else { 0.0 },
+            KeyCode::KeyD if !ctrl && !alt => self.move_axes[0] = if pressed { 1.0 } else { 0.0 },
+            KeyCode::KeyQ if !ctrl && !alt => {
+                if pressed && !matches!(self.active_drag, Some(ActiveDrag::SceneRmbFly { .. })) {
                     state.gizmo_mode = GizmoMode::View;
                 }
                 self.move_axes[1] = if pressed { -1.0 } else { 0.0 };
             }
-            KeyCode::KeyE if !ctrl => {
-                if pressed && !matches!(self.active_drag, Some(ActiveDrag::SceneRmb { orbiting: true, .. })) {
+            KeyCode::KeyE if !ctrl && !alt => {
+                if pressed && !matches!(self.active_drag, Some(ActiveDrag::SceneRmbFly { .. })) {
                     state.gizmo_mode = GizmoMode::Rotate;
                 }
                 self.move_axes[1] = if pressed { 1.0 } else { 0.0 };
             }
-            KeyCode::KeyR if pressed && !ctrl => state.gizmo_mode = GizmoMode::Scale,
-            KeyCode::Space if pressed && !shift => toggle_play(state, app),
+            KeyCode::KeyR if pressed && !ctrl && !alt => state.gizmo_mode = GizmoMode::Scale,
+            KeyCode::KeyX if pressed && !ctrl && !alt => {
+                state.handle_space = match state.handle_space {
+                    crate::state::HandleSpace::Global => crate::state::HandleSpace::Local,
+                    crate::state::HandleSpace::Local => crate::state::HandleSpace::Global,
+                };
+            }
+            KeyCode::KeyZ if pressed && !ctrl && !alt => {
+                state.handle_pivot = match state.handle_pivot {
+                    crate::state::HandlePivot::Pivot => crate::state::HandlePivot::Center,
+                    crate::state::HandlePivot::Center => crate::state::HandlePivot::Pivot,
+                };
+            }
+            KeyCode::Space if !shift => self.space_held = pressed,
             KeyCode::Digit1 if pressed && !ctrl => set_view_mode(app, DebugViewMode::Lit),
             KeyCode::Digit2 if pressed && !ctrl => set_view_mode(app, DebugViewMode::Normal),
             KeyCode::Digit3 if pressed && !ctrl => set_view_mode(app, DebugViewMode::Albedo),

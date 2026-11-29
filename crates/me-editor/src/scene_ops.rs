@@ -552,27 +552,51 @@ impl EditorState {
         }
     }
 
+    /// Mount a project's `assets/` folder as the Project browser root and expand `assets/scenes`.
+    pub fn open_project_assets_dir(&mut self, assets_dir: std::path::PathBuf) {
+        if !assets_dir.is_dir() {
+            return;
+        }
+        self.assets_root = assets_dir.clone();
+        self.expanded_dirs.clear();
+        self.expanded_dirs.insert(assets_dir.clone());
+        let scenes_dir = assets_dir.join("scenes");
+        if scenes_dir.is_dir() {
+            self.expanded_dirs.insert(scenes_dir.clone());
+        }
+        self.project_favorite = None;
+        self.selected_asset = None;
+        self.assets_scroll = 0.0;
+        self.project_scroll = 0.0;
+        self.current_dir = if scenes_dir.is_dir() { scenes_dir } else { assets_dir };
+        self.refresh_assets();
+        self.log("INFO", format!("Mounted project assets -> {}", self.assets_root.display()));
+    }
+
     fn apply_loaded_orca_scene(&mut self, app: &mut App, loaded: asset_import::LoadedOrcaScene) {
         self.active_scene_name = loaded.title.clone();
         self.scene_dirty = false;
-        self.assets_root = loaded.assets_dir.clone();
+        // Keep the root `assets` directory mounted whenever it already encloses the loaded scene;
+        // only re-root if opening an external folder outside `assets/`.
+        if !loaded.assets_dir.starts_with(&self.assets_root) {
+            self.open_project_assets_dir(loaded.assets_dir.clone());
+        } else {
+            let scenes_dir = loaded.assets_dir.join("scenes");
+            if scenes_dir.is_dir() {
+                self.open_folder(scenes_dir);
+            }
+        }
         self.selected_asset = None;
         self.tools.ambient_intensity = loaded.ambient_intensity;
         self.tools.ibl_intensity = loaded.ibl_intensity;
         self.tools.exposure_ev = loaded.exposure_ev;
         self.tools.bloom_enabled = true;
         self.tools.bloom_intensity = loaded.bloom_intensity;
-        self.tools.bloom_threshold = 0.95;
+        self.tools.bloom_threshold = loaded.bloom_threshold;
         self.tools.ssao_enabled = true;
-        self.tools.ssao_radius = if loaded.is_night { 0.65 } else { 0.55 };
-        if loaded.is_night {
-            self.tools.fog_enabled = true;
-            self.tools.fog_color = [0.02, 0.028, 0.05, 1.0];
-            self.tools.fog_density = 0.003;
-        } else {
-            self.tools.fog_enabled = false;
-            self.tools.fog_density = 0.0;
-        }
+        self.tools.ssao_radius = loaded.ssao_radius;
+        self.tools.fog_enabled = false;
+        self.tools.fog_density = 0.0;
         self.scene_is_2d = false;
         self.scene_is_iso = false;
         self.scene_cam_fov = loaded.cam_fov;
@@ -592,8 +616,8 @@ impl EditorState {
         self.log(
             "INFO",
             format!(
-                "Loaded '{}' ({} meshes, {} tris, {} point lights)",
-                loaded.title, loaded.count, loaded.total_tris, loaded.point_light_count
+                "Loaded '{}' in {:.0} ms ({} meshes, {} tris, {} point lights)",
+                loaded.title, loaded.load_ms, loaded.count, loaded.total_tris, loaded.point_light_count
             ),
         );
     }
@@ -627,6 +651,19 @@ impl EditorState {
         match asset_import::load_bistro_night_scene(&self.project_root, app, r) {
             Ok(loaded) => self.apply_loaded_orca_scene(app, loaded),
             Err(err) => self.log("WARN", err),
+        }
+    }
+
+    pub fn load_mscene_path_into_viewport(
+        &mut self,
+        scene_path: &std::path::Path,
+        app: &mut App,
+        renderer: Option<&mut SceneRenderer>,
+    ) {
+        let Some(r) = renderer else { return };
+        match asset_import::load_mscene_file(&self.project_root, scene_path, app, r) {
+            Ok(loaded) => self.apply_loaded_orca_scene(app, loaded),
+            Err(err) => self.log("ERR", err),
         }
     }
 }

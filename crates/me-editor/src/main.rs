@@ -3,6 +3,7 @@
 
 mod agent_panel;
 mod animator_panel;
+mod asset_cache;
 mod asset_db;
 mod asset_import;
 mod color_picker;
@@ -93,7 +94,7 @@ pub(crate) fn gpu_label(gpu: &GpuDevice) -> String {
 
 pub(crate) fn overlay_cfg(app: &App, state: &EditorState) -> ViewportOverlayConfig {
     let sel = state.selected.filter(|e| app.world.get_entity(*e).is_ok());
-    let gizmo_origin = sel.and_then(|e| app.world.get::<WorldTransform>(e)).map(|wt| wt.translation());
+    let gizmo_origin = sel.and_then(|e| gizmo_drag::gizmo_origin_for(state, app, e));
     let gizmo_rotation = sel.map(|e| state.gizmo_basis_rotation(app, e)).unwrap_or(Quat::IDENTITY);
     let selection_model = sel
         .filter(|e| app.world.get::<MeshRenderer>(*e).is_some())
@@ -125,19 +126,24 @@ pub(crate) fn overlay_cfg(app: &App, state: &EditorState) -> ViewportOverlayConf
         let wt = app.world.get::<WorldTransform>(e)?;
         Some((wt.to_mat4(), cam.fov_y_degrees, 16.0 / 9.0))
     });
+    let (cam_pos, _) = state.scene_camera_pose();
+    let gizmo_scale = gizmo_origin
+        .map(|o| gizmo_drag::gizmo_scale_at(state, o))
+        .unwrap_or_else(|| gizmo_drag::gizmo_scale(state));
     ViewportOverlayConfig {
         show_grid: state.show_grid,
         show_gizmos: state.show_gizmos,
         gizmo_mode: state.gizmo_mode,
         gizmo_origin,
         gizmo_rotation,
-        gizmo_scale: gizmo_drag::gizmo_scale(state),
+        gizmo_scale,
         active_axis: state.hovered_gizmo_axis,
         selection_model,
         selection_aabb,
         point_light_gizmo,
         dir_light_gizmo,
         camera_frustum,
+        camera_pos: cam_pos,
     }
 }
 

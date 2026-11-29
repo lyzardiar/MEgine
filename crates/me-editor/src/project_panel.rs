@@ -90,9 +90,21 @@ fn build_folder_pane(tree: &mut UiTree, state: &EditorState, h: f32) -> UiNodeId
 
     let mut flat: Vec<(Option<usize>, usize)> = vec![(None, 0)];
     if state.expanded_dirs.contains(&state.assets_root) {
-        push_dir(state, &state.assets_root, 1, &mut flat, true);
+        // Show both subfolders and subfiles in the left Project tree (folders sorted before files)
+        push_dir(state, &state.assets_root, 1, &mut flat, false);
     }
-    for (idx, depth) in flat {
+    let fav_block_h = ROW_H * 6.0 + 6.0;
+    let tree_h = (h - fav_block_h).max(ROW_H);
+    let visible = (tree_h / ROW_H).ceil() as usize + 1;
+    set_scroll_max(state, 1, (flat.len() as f32 * ROW_H - tree_h + 8.0).max(0.0));
+    let start = ((state.assets_scroll / ROW_H) as usize).min(flat.len().saturating_sub(1));
+    let root_label = state
+        .assets_root
+        .file_name()
+        .map(|n| n.to_string_lossy().to_string())
+        .unwrap_or_else(|| "assets".into());
+
+    for (idx, depth) in flat.into_iter().skip(start).take(visible) {
         let row = match idx {
             None => kit::tree_row(
                 tree,
@@ -104,34 +116,43 @@ fn build_folder_pane(tree: &mut UiTree, state: &EditorState, h: f32) -> UiNodeId
                     fold_id: "AssetFold_Root".into(),
                     icon: ic::DATABASE,
                     icon_color: pk::IC_DB,
-                    label: "assets",
+                    label: &root_label,
                     label_color: pk::HI,
                     suffix: None,
                     badge: None,
-                    selected: state.project_favorite.is_none() && state.current_dir == state.assets_root,
+                    selected: state.project_favorite.is_none() && state.current_dir == state.assets_root && state.selected_asset.is_none(),
                     focused_panel,
                 },
             ),
             Some(i) => {
                 let e = &state.asset_index[i];
-                let expanded = state.expanded_dirs.contains(&e.path);
-                let has_sub = state.asset_children.get(&e.path).is_some_and(|k| k.iter().any(|&j| state.asset_index[j].is_dir));
+                let expanded = e.is_dir && state.expanded_dirs.contains(&e.path);
+                let has_children = e.is_dir
+                    && state
+                        .asset_children
+                        .get(&e.path)
+                        .is_some_and(|k| !k.is_empty());
                 let (glyph, color) = asset_icon(e, expanded);
+                let is_selected = if e.is_dir {
+                    state.project_favorite.is_none() && state.current_dir == e.path && state.selected_asset.is_none()
+                } else {
+                    state.selected_asset.as_ref() == Some(&e.path)
+                };
                 kit::tree_row(
                     tree,
                     state,
                     TreeRowSpec {
                         id: format!("ProjDir_{i}"),
                         depth,
-                        expanded: has_sub.then_some(expanded),
+                        expanded: has_children.then_some(expanded),
                         fold_id: format!("AssetFold_{i}"),
                         icon: glyph,
                         icon_color: color,
                         label: &e.name,
-                        label_color: pk::TEXT,
+                        label_color: if e.is_dir { pk::HI } else { pk::TEXT },
                         suffix: None,
                         badge: None,
-                        selected: state.project_favorite.is_none() && state.current_dir == e.path,
+                        selected: is_selected,
                         focused_panel,
                     },
                 )

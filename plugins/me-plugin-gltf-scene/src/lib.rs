@@ -250,7 +250,7 @@ mod tests {
     #[test]
     fn external_gltf_plugin_imports_suntemple_models_via_mcp() {
         let models_dir = Path::new(env!("CARGO_MANIFEST_DIR"))
-            .join("../../samples-v2/orca-suntemple/assets/Models");
+            .join("../../assets/orca-suntemple/Models");
         if !models_dir.exists() {
             return;
         }

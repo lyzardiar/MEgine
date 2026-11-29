@@ -38,9 +38,14 @@ impl EditorState {
     }
 
     pub fn asset_rel(&self, p: &Path) -> String {
+        let root_name = self
+            .assets_root
+            .file_name()
+            .map(|n| n.to_string_lossy().to_string())
+            .unwrap_or_else(|| "assets".into());
         match p.strip_prefix(&self.assets_root) {
-            Ok(r) if r.as_os_str().is_empty() => "assets".into(),
-            Ok(r) => format!("assets/{}", r.to_string_lossy().replace('\\', "/")),
+            Ok(r) if r.as_os_str().is_empty() => root_name,
+            Ok(r) => format!("{root_name}/{}", r.to_string_lossy().replace('\\', "/")),
             Err(_) => self.rel_path(p),
         }
     }
@@ -126,7 +131,7 @@ impl EditorState {
             Some(AssetFavorite::AllModels) => matches!(e.ext.as_str(), "glb" | "gltf" | "fbx" | "obj"),
             Some(AssetFavorite::AllTextures) => matches!(e.ext.as_str(), "png" | "jpg" | "jpeg" | "hdr" | "ktx2" | "dds" | "webp"),
             Some(AssetFavorite::AllScenes) => e.name.ends_with(".mscene.ron") || e.ext == "mscene",
-            Some(AssetFavorite::AllMaterials) => e.name.ends_with(".mat.ron") || e.ext == "mat",
+            Some(AssetFavorite::AllMaterials) => e.name.ends_with(".mat.ron") || matches!(e.ext.as_str(), "mat" | "mmat"),
             Some(AssetFavorite::AllScripts) => matches!(e.ext.as_str(), "js" | "ts" | "rs" | "wgsl"),
             None => true,
         };
@@ -135,7 +140,7 @@ impl EditorState {
             AssetTypeFilter::Models => !e.is_dir && matches!(e.ext.as_str(), "glb" | "gltf" | "fbx" | "obj"),
             AssetTypeFilter::Textures => !e.is_dir && matches!(e.ext.as_str(), "png" | "jpg" | "jpeg" | "hdr" | "ktx2" | "dds" | "webp"),
             AssetTypeFilter::Scenes => !e.is_dir && (e.name.ends_with(".mscene.ron") || e.ext == "mscene"),
-            AssetTypeFilter::Materials => !e.is_dir && (e.name.ends_with(".mat.ron") || e.ext == "mat"),
+            AssetTypeFilter::Materials => !e.is_dir && (e.name.ends_with(".mat.ron") || matches!(e.ext.as_str(), "mat" | "mmat")),
             AssetTypeFilter::Scripts => !e.is_dir && matches!(e.ext.as_str(), "js" | "ts" | "rs" | "wgsl"),
             AssetTypeFilter::Audio => !e.is_dir && matches!(e.ext.as_str(), "wav" | "ogg" | "mp3"),
         };
@@ -426,7 +431,9 @@ impl EditorState {
             self.open_folder(path.to_path_buf());
             return;
         }
-        if name.ends_with(".mscene.ron") {
+        if ext == "mscene" {
+            self.load_mscene_path_into_viewport(path, app, renderer);
+        } else if name.ends_with(".mscene.ron") {
             match load_scene_ron(path) {
                 Ok(scene) => {
                     let _ = restore_scene_snapshot(&mut app.world, &scene);
@@ -449,6 +456,41 @@ impl EditorState {
                     self.log("INFO", format!("Instantiated Prefab '{}' ({} entities)", prefab.name, spawned.len()));
                 }
                 None => self.log("ERR", format!("Invalid Prefab RON '{name}'")),
+            }
+        } else if ext == "mmat" {
+            #[derive(serde::Deserialize, Default)]
+            struct JsonMmat {
+                #[serde(default)]
+                base_color: [f32; 4],
+                #[serde(default)]
+                metallic: f32,
+                #[serde(default)]
+                roughness: f32,
+                #[serde(default)]
+                emissive: [f32; 3],
+                #[serde(default)]
+                emissive_strength: f32,
+            }
+            if let Some(m) = std::fs::read_to_string(path).ok().and_then(|s| serde_json::from_str::<JsonMmat>(&s).ok()) {
+                if let Some(e) = self.inspected_entity()
+                    && let Some(mut mr) = app.world.get_mut::<MeshRenderer>(e)
+                {
+                    if m.base_color[3] > 0.0 {
+                        mr.base_color = m.base_color;
+                    }
+                    mr.metallic = m.metallic.clamp(0.0, 1.0);
+                    mr.roughness = m.roughness.clamp(0.04, 1.0);
+                    let es = if m.emissive_strength > 0.0 { m.emissive_strength } else { 1.0 };
+                    mr.emissive = [m.emissive[0] * es, m.emissive[1] * es, m.emissive[2] * es];
+                    self.scene_dirty = true;
+                    app.tick_edit_only();
+                    self.log("INFO", format!("Applied PBR material '{name}' to selected MeshRenderer"));
+                } else {
+                    self.open_dock_panel("inspector", "Inspector", &["lighting"]);
+                    self.log("INFO", format!("Inspecting material '{name}' (select a Mesh to apply)"));
+                }
+            } else {
+                self.log("ERR", format!("Invalid PBR material '{name}'"));
             }
         } else if name.ends_with(".mat.ron") {
             match std::fs::read_to_string(path).ok().and_then(|s| ron::from_str::<MaterialRonAsset>(&s).ok()) {
@@ -509,17 +551,46 @@ impl EditorState {
                 match asset_import::import_single_glb(&self.project_root, path, app, r) {
                     Ok((e, name, tris)) => {
                         self.select_entity(Some(e), app);
-                        self.log("INFO", format!("Imported '{name}' ({tris} tris)"));
+                        self.focus_selected(app);
+                        self.log("INFO", format!("Imported '{name}' ({tris} tris) into scene"));
                     }
                     Err(err) => self.log("ERR", format!("GLB import failed: {err}")),
                 }
             }
-        } else if matches!(ext.as_str(), "js" | "ts" | "rs" | "wgsl") {
+        } else if ext == "hdr" {
+            if let Some(r) = renderer {
+                let cache_root = self.project_root.join("Library/Cache");
+                if let Some(blob) = crate::asset_cache::load_or_prepare_hdr_f16(&cache_root, path, "hdr_user_env", |_, _, _| {}) {
+                    r.upload_environment_hdr_f16(&blob);
+                    self.log("INFO", format!("Applied HDRI environment skybox '{name}'"));
+                } else {
+                    self.log("ERR", format!("Failed decoding HDRI '{name}'"));
+                }
+            }
+        } else if matches!(ext.as_str(), "png" | "jpg" | "jpeg" | "webp" | "tga") {
+            let lower = name.to_ascii_lowercase();
+            let is_normal = lower.contains("_norm") || lower.contains("_ddna") || lower.contains("normal");
+            if let Some(idx) = self.asset_index.iter().position(|e| e.path == path)
+                && self.inspected_entity().and_then(|e| app.world.get::<MeshRenderer>(e)).is_some()
+            {
+                self.assign_project_texture(idx, is_normal, app, renderer);
+            } else {
+                self.open_dock_panel("inspector", "Inspector", &["lighting"]);
+                self.log("INFO", format!("Opened texture '{name}' in Inspector"));
+            }
+        } else if matches!(ext.as_str(), "js" | "ts" | "rs" | "wgsl" | "json" | "ron" | "md" | "txt") {
             let rel = self.rel_path(path);
             self.agent.sessions.active_mut().attach(ContextAttachment::File { path: rel.clone() });
-            self.log("INFO", format!("Attached '{rel}' to AI Agent context"));
+            #[cfg(target_os = "windows")]
+            {
+                let _ = std::process::Command::new("cmd")
+                    .args(["/C", "start", "", &path.display().to_string()])
+                    .spawn();
+            }
+            self.log("INFO", format!("Opened '{rel}' in system editor & attached to AI context"));
         } else {
-            self.log("INFO", format!("Selected '{name}' in Inspector"));
+            self.open_dock_panel("inspector", "Inspector", &["lighting"]);
+            self.log("INFO", format!("Opened '{name}' in Inspector"));
         }
     }
 }

@@ -1,7 +1,7 @@
 //! `RenderGraph` pass nodes for Shadow (alpha-cutout), Forward+ PBR (opaque + transparent glass
 //! + wireframe), Half-Res Depth SSAO + Bilateral Blur, 5-Mip Dual-Kawase Bloom, and AgX ToneMap.
 
-use crate::pbr_pipeline::SharedPipelines;
+use crate::pbr_resources::{SharedPipelines, MAX_LOCAL_SHADOWS};
 use me_asset::CookedVertex;
 use me_gpu::{wgpu, GpuDevice, GraphResourceId, MegaBuffer, MeshAllocation, RenderNode, RenderPassContext};
 use std::sync::Arc;
@@ -309,6 +309,16 @@ pub(crate) fn create_pbr_bind_group_layout(gpu: &GpuDevice) -> wgpu::BindGroupLa
                     ty: wgpu::BindingType::Sampler(wgpu::SamplerBindingType::Filtering),
                     count: None,
                 },
+                wgpu::BindGroupLayoutEntry {
+                    binding: 12,
+                    visibility: wgpu::ShaderStages::FRAGMENT,
+                    ty: wgpu::BindingType::Texture {
+                        sample_type: wgpu::TextureSampleType::Depth,
+                        view_dimension: wgpu::TextureViewDimension::D2Array,
+                        multisampled: false,
+                    },
+                    count: None,
+                },
             ],
         })
 }
@@ -320,30 +330,33 @@ pub(crate) struct ShadowPassNode {
     pub(crate) draws: Arc<Vec<DrawPacket>>,
     pub(crate) shadow_id: GraphResourceId,
     pub(crate) sun_shadows: bool,
+    pub(crate) local_active: [bool; MAX_LOCAL_SHADOWS],
 }
 
-impl RenderNode for ShadowPassNode {
-    fn name(&self) -> &str {
-        "shadow_csm"
-    }
-
-    fn execute(&self, ctx: &mut RenderPassContext<'_>) {
+impl ShadowPassNode {
+    fn render_shadow_target(
+        &self,
+        ctx: &mut RenderPassContext<'_>,
+        target_view: &wgpu::TextureView,
+        vp_buf: &wgpu::Buffer,
+        draw_casters: bool,
+        label: &str,
+    ) {
         let bg = ctx.gpu.device.create_bind_group(&wgpu::BindGroupDescriptor {
-            label: Some("me-render-shadow-bg"),
+            label: Some(label),
             layout: &self.pipelines.shadow_bgl,
             entries: &[
-                wgpu::BindGroupEntry { binding: 0, resource: self.pipelines.globals_buf.as_entire_binding() },
+                wgpu::BindGroupEntry { binding: 0, resource: vp_buf.as_entire_binding() },
                 wgpu::BindGroupEntry { binding: 1, resource: self.pipelines.objects_buf.as_entire_binding() },
                 wgpu::BindGroupEntry { binding: 2, resource: wgpu::BindingResource::TextureView(&self.views.albedo) },
                 wgpu::BindGroupEntry { binding: 3, resource: wgpu::BindingResource::Sampler(&self.pipelines.mat_sampler) },
             ],
         });
-        let shadow_view = ctx.view(self.shadow_id).expect("shadow view");
         let mut pass = ctx.encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
-            label: Some("shadow_csm_pass"),
+            label: Some(label),
             color_attachments: &[],
             depth_stencil_attachment: Some(wgpu::RenderPassDepthStencilAttachment {
-                view: shadow_view,
+                view: target_view,
                 depth_ops: Some(wgpu::Operations { load: wgpu::LoadOp::Clear(1.0), store: wgpu::StoreOp::Store }),
                 stencil_ops: None,
             }),
@@ -351,7 +364,7 @@ impl RenderNode for ShadowPassNode {
             occlusion_query_set: None,
             multiview_mask: None,
         });
-        if !self.sun_shadows {
+        if !draw_casters {
             return;
         }
         let mut current_two_sided = false;
@@ -376,6 +389,34 @@ impl RenderNode for ShadowPassNode {
             pass.set_vertex_buffer(0, self.mega.vertex_buffer.slice(alloc.vertex_offset_bytes..alloc.vertex_offset_bytes + v_bytes));
             pass.set_index_buffer(self.mega.index_buffer.slice(alloc.index_offset_bytes..alloc.index_offset_bytes + i_bytes), wgpu::IndexFormat::Uint32);
             pass.draw_indexed(0..alloc.index_count, 0, pkt.obj_idx..pkt.obj_idx + 1);
+        }
+    }
+}
+
+impl RenderNode for ShadowPassNode {
+    fn name(&self) -> &str {
+        "shadow_csm"
+    }
+
+    fn execute(&self, ctx: &mut RenderPassContext<'_>) {
+        let shadow_view = ctx.view(self.shadow_id).expect("shadow view");
+        self.render_shadow_target(
+            ctx,
+            shadow_view,
+            &self.pipelines.dir_shadow_vp_buf,
+            self.sun_shadows,
+            "shadow_csm_pass",
+        );
+        for slot in 0..MAX_LOCAL_SHADOWS {
+            if self.local_active[slot] {
+                self.render_shadow_target(
+                    ctx,
+                    &self.pipelines.local_shadow_layer_views[slot],
+                    &self.pipelines.local_shadow_vp_bufs[slot],
+                    true,
+                    "shadow_local_pass",
+                );
+            }
         }
     }
 }
@@ -417,6 +458,7 @@ impl RenderNode for ForwardPbrPassNode {
                 wgpu::BindGroupEntry { binding: 9, resource: wgpu::BindingResource::TextureView(&self.views.emissive) },
                 wgpu::BindGroupEntry { binding: 10, resource: wgpu::BindingResource::TextureView(&self.views.env_hdr) },
                 wgpu::BindGroupEntry { binding: 11, resource: wgpu::BindingResource::Sampler(&self.pipelines.env_sampler) },
+                wgpu::BindGroupEntry { binding: 12, resource: wgpu::BindingResource::TextureView(&self.pipelines.local_shadow_array_view) },
             ],
         });
         let mut pass = ctx.encoder.begin_render_pass(&wgpu::RenderPassDescriptor {

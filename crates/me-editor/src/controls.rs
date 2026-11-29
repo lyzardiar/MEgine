@@ -31,7 +31,9 @@ use winit::keyboard::ModifiersState;
 
 #[derive(Clone, Debug)]
 pub(crate) enum ActiveDrag {
-    SceneRmb { start_pos: [f32; 2], rect: UiRect, orbiting: bool },
+    SceneRmbFly { start_pos: [f32; 2], rect: UiRect, moved: bool },
+    SceneAltOrbit,
+    SceneAltZoom,
     Pan,
     PreviewOrbit,
     Gizmo(GizmoDragState),
@@ -49,12 +51,26 @@ pub(crate) enum ActiveDrag {
     AnimRmb { start_pos: [f32; 2], panning: bool },
 }
 
-#[derive(Default)]
 pub struct EditorInputController {
     pub modifiers: ModifiersState,
     pub cursor_px: [f32; 2],
     pub move_axes: [f32; 3],
+    pub fly_speed: f32,
+    pub space_held: bool,
     pub(crate) active_drag: Option<ActiveDrag>,
+}
+
+impl Default for EditorInputController {
+    fn default() -> Self {
+        Self {
+            modifiers: ModifiersState::default(),
+            cursor_px: [0.0, 0.0],
+            move_axes: [0.0; 3],
+            fly_speed: 8.0,
+            space_held: false,
+            active_drag: None,
+        }
+    }
 }
 
 impl EditorInputController {
@@ -75,19 +91,37 @@ impl EditorInputController {
         };
 
         match drag {
-            ActiveDrag::SceneRmb { start_pos, rect, mut orbiting } => {
-                if !orbiting && ((x - start_pos[0]).hypot(y - start_pos[1]) >= 3.5) {
-                    orbiting = true;
-                    self.active_drag = Some(ActiveDrag::SceneRmb { start_pos, rect, orbiting });
+            ActiveDrag::SceneRmbFly { start_pos, rect, mut moved } => {
+                if !moved && ((x - start_pos[0]).hypot(y - start_pos[1]) >= 3.5) {
+                    moved = true;
+                    self.active_drag = Some(ActiveDrag::SceneRmbFly { start_pos, rect, moved });
                 }
-                if orbiting && !state.scene_is_2d {
-                    state.cam_yaw -= dx * 0.006;
-                    state.cam_pitch = (state.cam_pitch - dy * 0.006).clamp(-1.45, 1.45);
+                if moved && !state.scene_is_2d {
+                    // Unity RMB Flythrough: rotate IN-PLACE around camera eye, keeping eye fixed!
+                    let (eye, _) = state.scene_camera_pose();
+                    state.cam_yaw -= dx * 0.0045;
+                    state.cam_pitch = (state.cam_pitch - dy * 0.0045).clamp(-1.46, 1.46);
+                    let new_rot = Quat::from_rotation_y(state.cam_yaw) * Quat::from_rotation_x(state.cam_pitch);
+                    let new_fwd = (new_rot * Vec3::NEG_Z).normalize_or_zero();
+                    state.cam_target = eye + new_fwd * state.cam_distance.max(0.5);
                 }
+            }
+            ActiveDrag::SceneAltOrbit => {
+                if !state.scene_is_2d {
+                    // Unity Alt + LMB: orbit around pivot (`cam_target`)
+                    state.cam_yaw -= dx * 0.0055;
+                    state.cam_pitch = (state.cam_pitch - dy * 0.0055).clamp(-1.46, 1.46);
+                }
+            }
+            ActiveDrag::SceneAltZoom => {
+                // Unity Alt + RMB: smooth exponential dolly zoom
+                let delta = (dx + dy) * 0.006;
+                let factor = (-delta).exp();
+                state.cam_distance = (state.cam_distance * factor).clamp(0.4, 300.0);
             }
             ActiveDrag::Pan => {
                 let (_, rot) = state.scene_camera_pose();
-                let speed = state.cam_distance * 0.0018;
+                let speed = (state.cam_distance * 0.0016).max(0.004);
                 state.cam_target += (-(rot * Vec3::X) * dx + (rot * Vec3::Y) * dy) * speed;
             }
             ActiveDrag::PreviewOrbit => {
@@ -184,7 +218,16 @@ impl EditorInputController {
         }
     }
 
-    pub fn handle_wheel(&self, delta: MouseScrollDelta, tree: Option<&UiTree>, state: &mut EditorState, app: &mut App) {
+    pub fn handle_wheel(&mut self, delta: MouseScrollDelta, tree: Option<&UiTree>, state: &mut EditorState, app: &mut App) {
+        if matches!(self.active_drag, Some(ActiveDrag::SceneRmbFly { .. })) {
+            let dy = match delta {
+                MouseScrollDelta::LineDelta(_, y) => y,
+                MouseScrollDelta::PixelDelta(p) => p.y as f32 / 36.0,
+            };
+            self.fly_speed = (self.fly_speed * (1.0 + dy * 0.18).clamp(0.5, 1.8)).clamp(1.0, 80.0);
+            state.status_message = format!("Fly Speed: {:.1} m/s", self.fly_speed);
+            return;
+        }
         route_wheel_scroll(self.cursor_px, delta, tree, state, app);
     }
 
@@ -200,14 +243,18 @@ impl EditorInputController {
         if btn_state == ElementState::Released {
             let released = self.active_drag.take();
             match released {
-                Some(ActiveDrag::SceneRmb { rect, orbiting: false, .. }) => {
+                Some(ActiveDrag::SceneRmbFly { rect, moved: false, .. }) => {
                     let ray = scene_ray(state, self.cursor_px, rect);
                     let hidden = &state.hidden_entities;
                     let locked = &state.locked_entities;
-                    let hit = pick_entity_ray_filtered(&mut app.world, ray, |e| {
+                    let allow = |e: Entity| {
                         let b = e.to_bits();
                         !hidden.contains(&b) && !locked.contains(&b)
-                    })
+                    };
+                    let hit = match renderer.as_deref() {
+                        Some(r) => r.pick_entity_ray_exact(&mut app.world, ray, allow),
+                        None => pick_entity_ray_filtered(&mut app.world, ray, allow),
+                    }
                     .filter(|h| EditorState::is_entity_active(app, h.entity));
                     if let Some(h) = hit {
                         state.select_entity(Some(h.entity), app);
@@ -306,9 +353,15 @@ impl EditorInputController {
         if name == "scene_view" && button != MouseButton::Left {
             state.close_menus();
             state.focus_panel = FocusPanel::Scene;
+            let alt = self.modifiers.alt_key();
             self.active_drag = Some(if button == MouseButton::Right {
-                ActiveDrag::SceneRmb { start_pos: self.cursor_px, rect, orbiting: false }
+                if alt {
+                    ActiveDrag::SceneAltZoom
+                } else {
+                    ActiveDrag::SceneRmbFly { start_pos: self.cursor_px, rect, moved: false }
+                }
             } else {
+                // MMB or Alt+MMB: Unity Pan
                 ActiveDrag::Pan
             });
             return;
@@ -540,7 +593,12 @@ impl EditorInputController {
             "game_view" => state.focus_panel = FocusPanel::Game,
             "scene_view" => {
                 state.focus_panel = FocusPanel::Scene;
-                if state.gizmo_mode == GizmoMode::View {
+                let alt = self.modifiers.alt_key();
+                if alt {
+                    // Unity Alt + LMB: Orbit around pivot
+                    self.active_drag = Some(ActiveDrag::SceneAltOrbit);
+                } else if self.space_held || state.gizmo_mode == GizmoMode::View {
+                    // Unity Space+LMB or Q (Hand/View) tool: Pan
                     self.active_drag = Some(ActiveDrag::Pan);
                 } else if let Some(g) = try_begin_gizmo_drag(self.cursor_px, rect, state, app) {
                     self.active_drag = Some(ActiveDrag::Gizmo(g));
@@ -548,10 +606,14 @@ impl EditorInputController {
                     let ray = scene_ray(state, self.cursor_px, rect);
                     let hidden = &state.hidden_entities;
                     let locked = &state.locked_entities;
-                    let picked = pick_entity_ray_filtered(&mut app.world, ray, |e| {
+                    let allow = |e: Entity| {
                         let b = e.to_bits();
                         !hidden.contains(&b) && !locked.contains(&b)
-                    })
+                    };
+                    let picked = match renderer.as_deref() {
+                        Some(r) => r.pick_entity_ray_exact(&mut app.world, ray, allow),
+                        None => pick_entity_ray_filtered(&mut app.world, ray, allow),
+                    }
                     .map(|h| h.entity)
                     .filter(|&e| EditorState::is_entity_active(app, e));
                     state.select_entity(picked, app);
@@ -566,16 +628,24 @@ impl EditorInputController {
         dispatch_right_click(self.cursor_px, name, tree, state, app);
     }
 
-    pub fn apply_camera_fly(&self, state: &mut EditorState, app: &mut App, dt: f32) {
+    pub fn apply_camera_fly(&mut self, state: &mut EditorState, app: &mut App, dt: f32) {
         if state.focused_input != FocusedInput::None {
             return;
         }
-        let delta = Vec3::new(self.move_axes[0], self.move_axes[1], self.move_axes[2]);
-        if delta.length_squared() < 1e-4 {
+        // Unity authentic Flythrough: WASD+QE fly ONLY while holding RMB in Scene View!
+        let Some(ActiveDrag::SceneRmbFly { start_pos, rect, .. }) = self.active_drag else {
+            return;
+        };
+        let local = Vec3::new(self.move_axes[0], 0.0, self.move_axes[2]);
+        let world_y = self.move_axes[1];
+        if local.length_squared() < 1e-4 && world_y.abs() < 1e-4 {
             return;
         }
+        self.active_drag = Some(ActiveDrag::SceneRmbFly { start_pos, rect, moved: true });
         let rot = Quat::from_rotation_y(state.cam_yaw) * Quat::from_rotation_x(state.cam_pitch);
-        state.cam_target += rot * delta * (7.0 * dt);
+        let boost = if self.modifiers.shift_key() { 3.0 } else { 1.0 };
+        let step = (rot * local + Vec3::Y * world_y) * (self.fly_speed * boost * dt);
+        state.cam_target += step;
         state.apply_camera_to_world(app);
     }
 }

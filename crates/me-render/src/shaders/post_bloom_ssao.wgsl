@@ -11,6 +11,11 @@ struct FrameGlobals {
     env_post: vec4<f32>, // x=exposure_ev, y=bloom_intensity, z=bloom_threshold, w=ssao_radius
     amb_ibl: vec4<f32>,
     params: vec4<u32>,
+    local_shadow_vp0: mat4x4<f32>,
+    local_shadow_vp1: mat4x4<f32>,
+    local_shadow_vp2: mat4x4<f32>,
+    local_shadow_vp3: mat4x4<f32>,
+    local_shadow_indices: vec4<i32>,
 };
 
 struct VsOut {
@@ -34,10 +39,10 @@ fn vs_full(@builtin(vertex_index) vid: u32) -> VsOut {
 @group(0) @binding(2) var<uniform> globals: FrameGlobals;
 
 fn soft_threshold(c: vec3<f32>, threshold: f32) -> vec3<f32> {
-    // Clamp extreme fireflies (e.g., 350-intensity bulbs) cleanly while preserving hue
-    let safe_c = min(c, vec3<f32>(18.0));
+    // Clamp extreme fireflies (e.g., 350-intensity bulbs) cleanly while preserving vivid hue
+    let safe_c = min(c, vec3<f32>(12.0));
     let luma = max(safe_c.r, max(safe_c.g, safe_c.b));
-    let knee = threshold * 0.55;
+    let knee = threshold * 0.35;
     let soft = clamp(luma - threshold + knee, 0.0, 2.0 * knee);
     let contrib = max(luma - threshold, (soft * soft) / max(4.0 * knee, 1e-4));
     return safe_c * (contrib / max(luma, 1e-4));
@@ -109,11 +114,12 @@ fn fs_bloom_down(in: VsOut) -> @location(0) vec4<f32> {
     return vec4<f32>(col, 1.0);
 }
 
-// Smooth 9-tap tent upsample (blended additively onto the next-finer mip level)
+// Smooth 9-tap tent upsample with per-level scatter decay (0.68) so bulbs get rich vibrant halos
+// matching reference without washing the entire frame in wide milky fog.
 @fragment
 fn fs_bloom_up(in: VsOut) -> @location(0) vec4<f32> {
     let dims = vec2<f32>(textureDimensions(src_tex));
-    let t = 1.25 / max(dims, vec2<f32>(1.0));
+    let t = 1.00 / max(dims, vec2<f32>(1.0));
     var col = textureSample(src_tex, src_sampler, in.uv).rgb * 4.0;
     col += textureSample(src_tex, src_sampler, in.uv + vec2<f32>(-t.x,  0.0)).rgb * 2.0;
     col += textureSample(src_tex, src_sampler, in.uv + vec2<f32>( t.x,  0.0)).rgb * 2.0;
@@ -123,7 +129,7 @@ fn fs_bloom_up(in: VsOut) -> @location(0) vec4<f32> {
     col += textureSample(src_tex, src_sampler, in.uv + vec2<f32>( t.x, -t.y)).rgb;
     col += textureSample(src_tex, src_sampler, in.uv + vec2<f32>(-t.x,  t.y)).rgb;
     col += textureSample(src_tex, src_sampler, in.uv + vec2<f32>( t.x,  t.y)).rgb;
-    return vec4<f32>(col * (1.0 / 16.0), 1.0);
+    return vec4<f32>(col * (0.68 / 16.0), 1.0);
 }
 
 // --- Bind Group for Depth SSAO Pass ---
@@ -160,8 +166,8 @@ fn fs_ssao(in: VsOut) -> @location(0) vec4<f32> {
     let pos_d = reconstruct_world_pos((vec2<f32>(px_d) + 0.5) * inv_dims, textureLoad(depth_tex, px_d, 0));
     let n = normalize(cross(pos_d - center_pos, pos_r - center_pos));
 
-    // Screen-space radius scaled gently with distance (clamped to prevent wide noise)
-    let screen_r = clamp((radius * 0.45) / max(view_dist, 0.35), 0.004, 0.042);
+    // Screen-space radius scaled gently with distance (tight contact grounding, zero wide smudges)
+    let screen_r = clamp((radius * 0.34) / max(view_dist, 0.45), 0.003, 0.028);
     let angle = fract(sin(dot(floor(in.uv * dims), vec2<f32>(12.9898, 78.233))) * 43758.5453) * 6.2831853;
     let ca = cos(angle);
     let sa = sin(angle);
@@ -182,14 +188,14 @@ fn fs_ssao(in: VsOut) -> @location(0) vec4<f32> {
         let spos = reconstruct_world_pos(suv, sd);
         let diff = spos - center_pos;
         let dist = length(diff);
-        if (dist > 0.01 && dist < radius * 1.45) {
+        if (dist > 0.015 && dist < radius * 1.15) {
             let dir = diff / dist;
             let nd = dot(n, dir);
-            let range_fade = clamp(1.0 - dist / (radius * 1.45), 0.0, 1.0);
-            occ += max(nd - 0.12, 0.0) * range_fade * range_fade;
+            let range_fade = clamp(1.0 - dist / (radius * 1.15), 0.0, 1.0);
+            occ += max(nd - 0.16, 0.0) * range_fade * range_fade;
         }
     }
-    let ao = clamp(1.0 - (occ / 12.0) * 1.65, 0.38, 1.0);
+    let ao = clamp(1.0 - (occ / 12.0) * 1.35, 0.48, 1.0);
     return vec4<f32>(ao, ao, ao, 1.0);
 }
 

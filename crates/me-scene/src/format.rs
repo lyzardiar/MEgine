@@ -63,10 +63,26 @@ pub struct SerializedMeshRenderer {
     pub roughness: f32,
     pub emissive: [f32; 3],
     pub shading_model: u32,
+    #[serde(default)]
+    pub albedo_tex: u32,
+    #[serde(default)]
+    pub normal_tex: u32,
+    #[serde(default)]
+    pub orm_tex: u32,
+    #[serde(default)]
+    pub emissive_tex: u32,
+    #[serde(default)]
+    pub alpha_cutoff: f32,
+    #[serde(default)]
+    pub double_sided: bool,
+    #[serde(default)]
+    pub transparent: bool,
     #[serde(default = "default_cast_on")]
     pub cast_shadows: u8,
     #[serde(default = "default_true")]
     pub receive_shadows: bool,
+    #[serde(default = "default_true")]
+    pub dynamic_occlusion: bool,
     #[serde(default = "default_one")]
     pub normal_scale: f32,
     #[serde(default = "default_tiling")]
@@ -199,8 +215,16 @@ pub fn capture_scene_snapshot(world: &mut World, name: impl Into<String>) -> Sce
                 roughness: m.roughness,
                 emissive: m.emissive,
                 shading_model: m.shading_model,
+                albedo_tex: m.albedo_tex,
+                normal_tex: m.normal_tex,
+                orm_tex: m.orm_tex,
+                emissive_tex: m.emissive_tex,
+                alpha_cutoff: m.alpha_cutoff,
+                double_sided: m.double_sided,
+                transparent: m.transparent,
                 cast_shadows: m.cast_shadows as u8,
                 receive_shadows: m.receive_shadows,
+                dynamic_occlusion: m.dynamic_occlusion,
                 normal_scale: m.normal_scale,
                 uv_tiling: m.uv_tiling,
                 uv_offset: m.uv_offset,
@@ -307,12 +331,19 @@ fn spawn_records(
                 roughness: m.roughness,
                 emissive: m.emissive,
                 shading_model: m.shading_model,
+                albedo_tex: m.albedo_tex,
+                normal_tex: m.normal_tex,
+                orm_tex: m.orm_tex,
+                emissive_tex: m.emissive_tex,
+                alpha_cutoff: m.alpha_cutoff,
+                double_sided: m.double_sided,
+                transparent: m.transparent,
                 cast_shadows: ShadowCastingMode::from_u8(m.cast_shadows),
                 receive_shadows: m.receive_shadows,
+                dynamic_occlusion: m.dynamic_occlusion,
                 normal_scale: m.normal_scale,
                 uv_tiling: m.uv_tiling,
                 uv_offset: m.uv_offset,
-                ..Default::default()
             });
         }
         if let Some(c) = &rec.camera {

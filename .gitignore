@@ -2,7 +2,9 @@
 /target
 **/target
 
-# Engine cooked cache & local temp artifacts
+# Engine cooked cache, Library (Unity-style) & local temp artifacts
+/Library/
+Library/
 .mengine/cache/
 **/.mengine/cache/
 /tmp/

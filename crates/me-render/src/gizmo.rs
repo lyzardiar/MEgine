@@ -25,14 +25,29 @@ pub enum GizmoAxis {
     X,
     Y,
     Z,
+    XY,
+    XZ,
+    YZ,
+    All,
 }
 
 impl GizmoAxis {
     pub fn unit(self) -> Vec3 {
         match self {
-            Self::X => Vec3::X,
-            Self::Y => Vec3::Y,
-            Self::Z => Vec3::Z,
+            Self::X | Self::YZ => Vec3::X,
+            Self::Y | Self::XZ => Vec3::Y,
+            Self::Z | Self::XY => Vec3::Z,
+            Self::All => Vec3::ONE,
+        }
+    }
+
+    /// For planar move handles (`XY`, `XZ`, `YZ`), returns the local plane normal.
+    pub fn plane_normal(self) -> Option<Vec3> {
+        match self {
+            Self::XY => Some(Vec3::Z),
+            Self::XZ => Some(Vec3::Y),
+            Self::YZ => Some(Vec3::X),
+            _ => None,
         }
     }
 }
@@ -112,17 +127,65 @@ pub fn pick_gizmo_axis(
     basis_rot: Quat,
     scale: f32,
 ) -> Option<GizmoAxis> {
-    let s = scale.max(0.6);
+    let s = scale.max(0.15);
     let axes = [GizmoAxis::X, GizmoAxis::Y, GizmoAxis::Z];
     match mode {
         GizmoMode::View => None,
-        GizmoMode::Translate | GizmoMode::Scale => {
-            let threshold_sq = (s * 0.16).powi(2);
+        GizmoMode::Translate => {
+            // 1. Check planar drag squares (XY, XZ, YZ) first so they're easy to grab like Unity
+            let mut best_plane: Option<(GizmoAxis, f32)> = None;
+            for (ax, u_local, v_local, n_local) in [
+                (GizmoAxis::XY, Vec3::X, Vec3::Y, Vec3::Z),
+                (GizmoAxis::XZ, Vec3::X, Vec3::Z, Vec3::Y),
+                (GizmoAxis::YZ, Vec3::Y, Vec3::Z, Vec3::X),
+            ] {
+                let u = (basis_rot * u_local).normalize_or_zero();
+                let v = (basis_rot * v_local).normalize_or_zero();
+                let n = (basis_rot * n_local).normalize_or_zero();
+                if let Some(hit) = ray_plane_intersect(ray, origin, n) {
+                    let d = hit - origin;
+                    let cu = d.dot(u);
+                    let cv = d.dot(v);
+                    if cu >= s * 0.19 && cu <= s * 0.47 && cv >= s * 0.19 && cv <= s * 0.47 {
+                        let dist = (hit - ray.origin).length_squared();
+                        if best_plane.is_none_or(|(_, bd)| dist < bd) {
+                            best_plane = Some((ax, dist));
+                        }
+                    }
+                }
+            }
+            if let Some((ax, _)) = best_plane {
+                return Some(ax);
+            }
+            // 2. Check X/Y/Z shafts + cones
+            let threshold_sq = (s * 0.14).powi(2);
             let mut best: Option<(GizmoAxis, f32)> = None;
             for ax in axes {
                 let dir = (basis_rot * ax.unit()).normalize_or_zero();
                 let (tc, dist_sq) = ray_line_closest(ray, origin, dir);
-                if tc >= s * 0.08 && tc <= s * 1.15 && dist_sq <= threshold_sq
+                if tc >= s * 0.06 && tc <= s * 1.18 && dist_sq <= threshold_sq
+                    && best.is_none_or(|(_, d)| dist_sq < d)
+                {
+                    best = Some((ax, dist_sq));
+                }
+            }
+            best.map(|(ax, _)| ax)
+        }
+        GizmoMode::Scale => {
+            // 1. Check center white uniform-scale cube first
+            let to_o = origin - ray.origin;
+            let proj = to_o.dot(ray.direction).max(0.0);
+            let closest = ray.origin + ray.direction * proj;
+            if (closest - origin).length_squared() <= (s * 0.14).powi(2) {
+                return Some(GizmoAxis::All);
+            }
+            // 2. Check X/Y/Z shafts + tip cubes
+            let threshold_sq = (s * 0.14).powi(2);
+            let mut best: Option<(GizmoAxis, f32)> = None;
+            for ax in axes {
+                let dir = (basis_rot * ax.unit()).normalize_or_zero();
+                let (tc, dist_sq) = ray_line_closest(ray, origin, dir);
+                if tc >= s * 0.12 && tc <= s * 1.10 && dist_sq <= threshold_sq
                     && best.is_none_or(|(_, d)| dist_sq < d)
                 {
                     best = Some((ax, dist_sq));
@@ -131,22 +194,196 @@ pub fn pick_gizmo_axis(
             best.map(|(ax, _)| ax)
         }
         GizmoMode::Rotate => {
-            let radius = s * 0.85;
-            let band = s * 0.16;
+            let radius = s * 0.92;
+            let band = s * 0.15;
+            let view_dir = (ray.origin - origin).normalize_or_zero();
             let mut best: Option<(GizmoAxis, f32)> = None;
             for ax in axes {
                 let normal = (basis_rot * ax.unit()).normalize_or_zero();
                 if let Some(hit) = ray_plane_intersect(ray, origin, normal) {
-                    let r = (hit - origin).length();
+                    let radial = hit - origin;
+                    let r = radial.length();
                     let err = (r - radius).abs();
-                    if err <= band && best.is_none_or(|(_, e)| err < e) {
-                        best = Some((ax, err));
+                    // Prefer front hemisphere of the rotation sphere just like Unity
+                    if err <= band && radial.normalize_or_zero().dot(view_dir) > -0.25 {
+                        if best.is_none_or(|(_, e)| err < e) {
+                            best = Some((ax, err));
+                        }
                     }
                 }
             }
             best.map(|(ax, _)| ax)
         }
     }
+}
+
+/// Lightweight CPU copy of a mesh's positions, triangle indices, and local AABB for exact ray picking.
+#[derive(Clone, Debug)]
+pub struct PickMeshData {
+    pub positions: Vec<[f32; 3]>,
+    pub indices: Vec<u32>,
+    pub bounds_min: Vec3,
+    pub bounds_max: Vec3,
+}
+
+impl PickMeshData {
+    pub fn from_cooked(mesh: &me_asset::CookedMesh) -> Self {
+        let mut mn = Vec3::splat(f32::INFINITY);
+        let mut mx = Vec3::splat(f32::NEG_INFINITY);
+        let mut positions = Vec::with_capacity(mesh.vertices.len());
+        for v in &mesh.vertices {
+            let p = Vec3::from_array(v.position);
+            mn = mn.min(p);
+            mx = mx.max(p);
+            positions.push(v.position);
+        }
+        if !mn.x.is_finite() {
+            mn = Vec3::splat(-0.5);
+            mx = Vec3::splat(0.5);
+        }
+        Self { positions, indices: mesh.indices.clone(), bounds_min: mn, bounds_max: mx }
+    }
+}
+
+fn transform_aabb(mat: Mat4, mn: Vec3, mx: Vec3) -> (Vec3, Vec3) {
+    let corners = [
+        Vec3::new(mn.x, mn.y, mn.z), Vec3::new(mx.x, mn.y, mn.z),
+        Vec3::new(mn.x, mx.y, mn.z), Vec3::new(mx.x, mx.y, mn.z),
+        Vec3::new(mn.x, mn.y, mx.z), Vec3::new(mx.x, mn.y, mx.z),
+        Vec3::new(mn.x, mx.y, mx.z), Vec3::new(mx.x, mx.y, mx.z),
+    ];
+    let mut wmin = Vec3::splat(f32::INFINITY);
+    let mut wmax = Vec3::splat(f32::NEG_INFINITY);
+    for c in corners {
+        let p = mat.transform_point3(c);
+        wmin = wmin.min(p);
+        wmax = wmax.max(p);
+    }
+    (wmin, wmax)
+}
+
+fn ray_aabb_t(ray: Ray3, mn: Vec3, mx: Vec3, max_t: f32) -> Option<f32> {
+    let mut tmin = 0.0f32;
+    let mut tmax = max_t;
+    for axis in 0..3 {
+        let o = ray.origin[axis];
+        let d = ray.direction[axis];
+        if d.abs() < 1e-8 {
+            if o < mn[axis] || o > mx[axis] {
+                return None;
+            }
+        } else {
+            let inv = 1.0 / d;
+            let mut t0 = (mn[axis] - o) * inv;
+            let mut t1 = (mx[axis] - o) * inv;
+            if t0 > t1 {
+                std::mem::swap(&mut t0, &mut t1);
+            }
+            tmin = tmin.max(t0);
+            tmax = tmax.min(t1);
+            if tmin > tmax {
+                return None;
+            }
+        }
+    }
+    Some(tmin)
+}
+
+fn ray_triangle_t(origin: Vec3, dir: Vec3, v0: Vec3, v1: Vec3, v2: Vec3, max_t: f32) -> Option<f32> {
+    let e1 = v1 - v0;
+    let e2 = v2 - v0;
+    let p = dir.cross(e2);
+    let det = e1.dot(p);
+    if det.abs() < 1e-8 {
+        return None;
+    }
+    let inv_det = 1.0 / det;
+    let tvec = origin - v0;
+    let u = tvec.dot(p) * inv_det;
+    if !(0.0..=1.0).contains(&u) {
+        return None;
+    }
+    let q = tvec.cross(e1);
+    let v = dir.dot(q) * inv_det;
+    if v < 0.0 || u + v > 1.0 {
+        return None;
+    }
+    let t = e2.dot(q) * inv_det;
+    (t > 1e-4 && t < max_t).then_some(t)
+}
+
+/// Pixel-exact ray picking: coarse world-AABB cull using real mesh bounds + Möller–Trumbore
+/// ray-triangle intersection across all registered built-in & imported GLB meshes.
+pub fn pick_entity_ray_meshes(
+    world: &mut World,
+    ray: Ray3,
+    meshes: &[PickMeshData],
+    mut allow: impl FnMut(Entity) -> bool,
+) -> Option<RayHit3> {
+    let max_t = 1000.0f32;
+    let mut q = world.query::<(Entity, &WorldTransform, &MeshRenderer)>();
+    let mut candidates: Vec<(f32, Entity, Mat4, usize)> = Vec::new();
+    for (e, wt, mr) in q.iter(world) {
+        if !allow(e) {
+            continue;
+        }
+        let mid = mr.mesh_id as usize;
+        let Some(pm) = meshes.get(mid) else {
+            continue;
+        };
+        let mat = wt.to_mat4();
+        let (wmin, wmax) = transform_aabb(mat, pm.bounds_min, pm.bounds_max);
+        if let Some(t_aabb) = ray_aabb_t(ray, wmin, wmax, max_t) {
+            candidates.push((t_aabb, e, mat, mid));
+        }
+    }
+    candidates.sort_by(|a, b| a.0.total_cmp(&b.0));
+
+    let mut best_t = max_t;
+    let mut best_entity: Option<Entity> = None;
+    for (aabb_t, entity, mat, mid) in candidates {
+        if aabb_t >= best_t {
+            break;
+        }
+        let pm = &meshes[mid];
+        let inv = mat.inverse();
+        let local_o = inv.transform_point3(ray.origin);
+        let local_d = inv.transform_vector3(ray.direction);
+        let local_len = local_d.length();
+        if local_len < 1e-7 {
+            continue;
+        }
+        let local_dir = local_d / local_len;
+        let max_local_t = best_t * local_len;
+        let mut hit_local_t = max_local_t;
+        let mut hit_any = false;
+        for tri in pm.indices.chunks_exact(3) {
+            let (i0, i1, i2) = (tri[0] as usize, tri[1] as usize, tri[2] as usize);
+            if i0 >= pm.positions.len() || i1 >= pm.positions.len() || i2 >= pm.positions.len() {
+                continue;
+            }
+            let v0 = Vec3::from_array(pm.positions[i0]);
+            let v1 = Vec3::from_array(pm.positions[i1]);
+            let v2 = Vec3::from_array(pm.positions[i2]);
+            if let Some(t) = ray_triangle_t(local_o, local_dir, v0, v1, v2, hit_local_t) {
+                hit_local_t = t;
+                hit_any = true;
+            }
+        }
+        if hit_any {
+            let world_hit = mat.transform_point3(local_o + local_dir * hit_local_t);
+            let world_t = (world_hit - ray.origin).dot(ray.direction);
+            if world_t > 0.0 && world_t < best_t {
+                best_t = world_t;
+                best_entity = Some(entity);
+            }
+        }
+    }
+    best_entity.map(|entity| RayHit3 {
+        entity,
+        distance: best_t,
+        point: ray.origin + ray.direction * best_t,
+    })
 }
 
 /// Pick the nearest entity in `world` along `ray` via `me_ecs::Bvh3D`, respecting an optional skip predicate.
@@ -218,5 +455,35 @@ mod tests {
             pick_gizmo_axis(ray_x, GizmoMode::View, origin, Quat::IDENTITY, 1.5),
             None
         );
+    }
+
+    #[test]
+    fn exact_mesh_ray_pick_hits_baked_world_off_origin_geometry() {
+        let mut world = World::new();
+        let e = world
+            .spawn((
+                WorldTransform::IDENTITY,
+                MeshRenderer { mesh_id: 0, ..Default::default() },
+            ))
+            .id();
+        // Mesh vertices baked far from origin (-16, 0.5, 11) like ORCA Bistro Vespa
+        let pm = PickMeshData {
+            positions: vec![
+                [-16.5, 0.0, 11.0],
+                [-15.5, 0.0, 11.0],
+                [-16.0, 1.2, 11.0],
+            ],
+            indices: vec![0, 1, 2],
+            bounds_min: Vec3::new(-16.5, 0.0, 11.0),
+            bounds_max: Vec3::new(-15.5, 1.2, 11.0),
+        };
+        let ray = Ray3 {
+            origin: Vec3::new(-16.0, 0.4, 16.0),
+            direction: Vec3::NEG_Z,
+        };
+        let hit = pick_entity_ray_meshes(&mut world, ray, &[pm], |_| true)
+            .expect("exact triangle raycast must hit baked-world mesh");
+        assert_eq!(hit.entity, e);
+        assert!((hit.distance - 5.0).abs() < 1e-3);
     }
 }

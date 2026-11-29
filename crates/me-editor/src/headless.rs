@@ -313,9 +313,25 @@ pub fn run_capture_editor(out_path: &Path, args: &[String]) {
     } else if args.iter().any(|a| a == "--bistro-night") {
         editor_state.load_bistro_night_into_viewport(&mut app, Some(&mut compositor.scene_renderer));
     }
+    let mut use_editor_cam = false;
+    if let (Some(p), Some(t)) = (arg_value(args, "--cam-pos"), arg_value(args, "--cam-target")) {
+        let parse3 = |s: &str| -> Option<Vec3> {
+            let v: Vec<f32> = s.split(',').filter_map(|x| x.trim().parse().ok()).collect();
+            (v.len() == 3).then(|| Vec3::new(v[0], v[1], v[2]))
+        };
+        if let (Some(pos), Some(tgt)) = (parse3(p), parse3(t)) {
+            let fwd = (tgt - pos).normalize_or_zero();
+            editor_state.cam_target = tgt;
+            editor_state.cam_distance = (tgt - pos).length().max(0.2);
+            editor_state.cam_yaw = (-fwd.x).atan2(-fwd.z);
+            editor_state.cam_pitch = fwd.y.clamp(-0.98, 0.98).asin();
+            editor_state.apply_camera_to_world(&mut app);
+            use_editor_cam = true;
+        }
+    }
     if args.iter().any(|a| a == "--viewport-only") {
         app.tick_edit_only();
-        let scene = crate::build_viewport_scene(&app, &editor_state, false, width as f32 / height as f32);
+        let scene = crate::build_viewport_scene(&app, &editor_state, use_editor_cam, width as f32 / height as f32);
         let (rgba, stats) = compositor
             .scene_renderer
             .render_headless_capture(&scene, width, height)

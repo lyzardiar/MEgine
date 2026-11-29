@@ -2,9 +2,11 @@
 
 pub mod extract;
 pub mod gizmo;
+mod gizmo_mesh;
 pub mod overlay;
 mod passes;
 pub mod pbr_pipeline;
+mod pbr_resources;
 pub mod post_fx;
 pub mod primitives;
 pub mod textures;
@@ -26,7 +28,10 @@ pub use primitives::{
     create_plane_mesh, create_quad_mesh, create_sphere_mesh, extract_wireframe_indices,
     MeshMetadata,
 };
-pub use textures::MaterialTextureBank;
+pub use textures::{
+    prepare_environment_hdr_f16, prepare_texture_mips_rgba, prepared_env_hdr_byte_len,
+    prepared_mip_chain_byte_len, MaterialTextureBank,
+};
 
 use me_app::{App, Plugin, Stage};
 

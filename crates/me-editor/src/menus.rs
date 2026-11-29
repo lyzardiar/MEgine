@@ -51,12 +51,6 @@ pub fn attach_active_popover(
             "Menu_File",
             vec![
                 item("ResetDefaultSceneBtn", Some(ic::FILE), "New Scene", "Ctrl+N"),
-                MenuEntry::Separator,
-                item("LoadSunTempleBtn", Some(ic::FOLDER_OPEN), "Open Sample: Sun Temple (Interior)", ""),
-                item("LoadSunTempleExtBtn", Some(ic::FOLDER_OPEN), "Open Sample: Sun Temple (Exterior)", ""),
-                item("LoadBistroDayBtn", Some(ic::FOLDER_OPEN), "Open Sample: Bistro (Daylight)", ""),
-                item("LoadBistroNightBtn", Some(ic::FOLDER_OPEN), "Open Sample: Bistro (Night)", ""),
-                MenuEntry::Separator,
                 item("SaveSceneBtn", Some(ic::SAVE), "Save Scene", "Ctrl+S"),
                 MenuEntry::Separator,
                 item("OpenBuildSettingsBtn", Some(ic::PACKAGE), "Build Settings...", "Ctrl+Shift+B"),

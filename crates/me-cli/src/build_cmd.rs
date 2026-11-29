@@ -143,9 +143,9 @@ pub fn build_project(project_dir: &Path, out_dir: &Path) -> Result<(CookSummary,
     let summary = cook_project(project_dir, false)?;
     std::fs::create_dir_all(out_dir).map_err(|e| e.to_string())?;
 
-    let cache_src = project_dir.join(".mengine").join("cache");
+    let cache_src = project_dir.join("Library").join("Cache");
     if cache_src.exists() {
-        copy_dir_recursive(&cache_src, &out_dir.join(".mengine").join("cache"))?;
+        copy_dir_recursive(&cache_src, &out_dir.join("Library").join("Cache"))?;
     }
     for sub in ["assets/scenes", "scripts"] {
         let src = project_dir.join(sub);

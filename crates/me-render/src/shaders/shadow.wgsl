@@ -1,14 +1,5 @@
-struct FrameGlobals {
-    view_proj: mat4x4<f32>,
-    inv_view_proj: mat4x4<f32>,
+struct ShadowPassUniform {
     light_vp: mat4x4<f32>,
-    camera_pos: vec4<f32>,
-    dir_light_dir: vec4<f32>,
-    dir_light_color: vec4<f32>,
-    fog_color: vec4<f32>,
-    env_post: vec4<f32>,
-    amb_ibl: vec4<f32>,
-    params: vec4<u32>,
 };
 struct GpuDrawObject {
     model: mat4x4<f32>,
@@ -20,7 +11,7 @@ struct GpuDrawObject {
     tex_extra: vec4<f32>, // x=orm_layer, y=emissive_layer, z=alpha_cutoff, w=double_sided
 };
 
-@group(0) @binding(0) var<uniform> globals: FrameGlobals;
+@group(0) @binding(0) var<uniform> shadow_u: ShadowPassUniform;
 @group(0) @binding(1) var<storage, read> objects: array<GpuDrawObject>;
 @group(0) @binding(2) var albedo_array: texture_2d_array<f32>;
 @group(0) @binding(3) var mat_sampler: sampler;
@@ -40,7 +31,7 @@ fn vs_shadow(
     let obj = objects[inst];
     let world = obj.model * vec4<f32>(pos, 1.0);
     var out: ShadowVsOut;
-    out.clip_pos = globals.light_vp * world;
+    out.clip_pos = shadow_u.light_vp * world;
     out.uv = uv * obj.uv_st.xy + obj.uv_st.zw;
     out.obj_idx = inst;
     return out;

@@ -1,10 +1,11 @@
-//! Editor 3D Viewport Overlay Renderer:
-//! - Hardware depth-tested (`LessEqual`) procedural ground grid (occluded behind foreground 3D meshes!)
-//! - Unity Selection Orange (`#FF8E26`) real-AABB bounding wireframe (visible + subtle occluded ghost)
-//! - Distinct 3D Gizmos for Translate (arrows + plane squares), Rotate (3D rings), Scale (cube tips)
-//! - Camera Frustum + PointLight Range Sphere + DirectionalLight rays.
+//! Unity-grade Editor 3D Viewport Overlay Renderer:
+//! - Hardware depth-tested (`LessEqual`) analytical anti-aliased infinite dual-scale world grid (`fwidth`)
+//! - Solid 3D shaded Transform Gizmos (Move shafts/cones/planar squares, Rotate 3D torus rings + trackball,
+//!   Scale tip cubes + white uniform center cube) with constant screen-space sizing
+//! - Selection Orange (`#FF8E26`) real-AABB bounding wireframe, Light spheres/rays, and Camera Frustum.
 
 use crate::gizmo::{GizmoAxis, GizmoMode};
+use crate::gizmo_mesh::{emit_unity_gizmo, LineVertex, SolidVertex};
 use bytemuck::{Pod, Zeroable};
 use me_base::{Mat4, Quat, Vec3};
 use me_gpu::{wgpu, GpuDevice};
@@ -12,15 +13,10 @@ use std::f32::consts::TAU;
 
 #[repr(C)]
 #[derive(Clone, Copy, Pod, Zeroable)]
-struct LineVertex {
-    pos: [f32; 3],
-    color: [f32; 4],
-}
-
-#[repr(C)]
-#[derive(Clone, Copy, Pod, Zeroable)]
 struct OverlayUniforms {
     view_proj: [[f32; 4]; 4],
+    inv_view_proj: [[f32; 4]; 4],
+    camera_pos: [f32; 4], // xyz = camera world pos, w = output_is_srgb
 }
 
 /// Complete 3D editor gizmo & helper overlay descriptor for a single frame.
@@ -38,6 +34,7 @@ pub struct OverlayDrawDesc {
     pub point_light_gizmo: Option<(Vec3, f32)>,
     pub dir_light_gizmo: Option<(Vec3, Vec3)>,
     pub camera_frustum: Option<(Mat4, f32, f32)>,
+    pub camera_pos: Vec3,
 }
 
 impl Default for OverlayDrawDesc {
@@ -55,49 +52,26 @@ impl Default for OverlayDrawDesc {
             point_light_gizmo: None,
             dir_light_gizmo: None,
             camera_frustum: None,
+            camera_pos: Vec3::new(0.0, 2.0, 5.0),
         }
     }
 }
 
-const OVERLAY_WGSL: &str = r#"
-struct Uniforms { view_proj: mat4x4<f32> };
-@group(0) @binding(0) var<uniform> u: Uniforms;
-
-struct VsOut {
-    @builtin(position) clip_pos: vec4<f32>,
-    @location(0) color: vec4<f32>,
-};
-
-@vertex
-fn vs_main(@location(0) pos: vec3<f32>, @location(1) color: vec4<f32>) -> VsOut {
-    var out: VsOut;
-    out.clip_pos = u.view_proj * vec4<f32>(pos, 1.0);
-    out.color = color;
-    return out;
-}
-
-@vertex
-fn vs_depth_biased(@location(0) pos: vec3<f32>, @location(1) color: vec4<f32>) -> VsOut {
-    var out: VsOut;
-    let cp = u.view_proj * vec4<f32>(pos, 1.0);
-    out.clip_pos = vec4<f32>(cp.x, cp.y, max(cp.z - 0.0002 * cp.w, 0.0), cp.w);
-    out.color = color;
-    return out;
-}
-
-@fragment
-fn fs_main(in: VsOut) -> @location(0) vec4<f32> {
-    return in.color;
-}
-"#;
+const OVERLAY_WGSL: &str = include_str!("shaders/editor_overlay.wgsl");
 
 pub struct EditorOverlayRenderer {
-    top_pipeline: wgpu::RenderPipeline,
-    depth_pipeline: wgpu::RenderPipeline,
+    grid_pipeline: wgpu::RenderPipeline,
+    grid_no_depth_pipeline: wgpu::RenderPipeline,
+    solid_pipeline: wgpu::RenderPipeline,
+    top_line_pipeline: wgpu::RenderPipeline,
+    depth_line_pipeline: wgpu::RenderPipeline,
     uniform_buf: wgpu::Buffer,
     uniform_bg: wgpu::BindGroup,
-    vertex_buf: wgpu::Buffer,
-    max_vertices: usize,
+    line_vb: wgpu::Buffer,
+    solid_vb: wgpu::Buffer,
+    max_line_verts: usize,
+    max_solid_verts: usize,
+    output_is_srgb: bool,
 }
 
 impl EditorOverlayRenderer {
@@ -110,7 +84,7 @@ impl EditorOverlayRenderer {
             label: Some("me-render-overlay-bgl"),
             entries: &[wgpu::BindGroupLayoutEntry {
                 binding: 0,
-                visibility: wgpu::ShaderStages::VERTEX,
+                visibility: wgpu::ShaderStages::VERTEX_FRAGMENT,
                 ty: wgpu::BindingType::Buffer {
                     ty: wgpu::BufferBindingType::Uniform,
                     has_dynamic_offset: false,
@@ -124,70 +98,131 @@ impl EditorOverlayRenderer {
             bind_group_layouts: &[Some(&bgl)],
             immediate_size: 0,
         });
-        let vbuf = wgpu::VertexBufferLayout {
+
+        let color_target = Some(wgpu::ColorTargetState {
+            format: target_format,
+            blend: Some(wgpu::BlendState::ALPHA_BLENDING),
+            write_mask: wgpu::ColorWrites::ALL,
+        });
+        let depth_read_only = Some(wgpu::DepthStencilState {
+            format: wgpu::TextureFormat::Depth32Float,
+            depth_write_enabled: Some(false),
+            depth_compare: Some(wgpu::CompareFunction::LessEqual),
+            stencil: Default::default(),
+            bias: Default::default(),
+        });
+
+        let make_grid_pipe = |label: &str, frag_ep: &str, depth_stencil: Option<wgpu::DepthStencilState>| {
+            gpu.device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
+                label: Some(label),
+                layout: Some(&layout),
+                vertex: wgpu::VertexState {
+                    module: &shader,
+                    entry_point: Some("vs_grid"),
+                    compilation_options: Default::default(),
+                    buffers: &[],
+                },
+                fragment: Some(wgpu::FragmentState {
+                    module: &shader,
+                    entry_point: Some(frag_ep),
+                    compilation_options: Default::default(),
+                    targets: &[color_target.clone()],
+                }),
+                primitive: wgpu::PrimitiveState {
+                    topology: wgpu::PrimitiveTopology::TriangleList,
+                    cull_mode: None,
+                    ..Default::default()
+                },
+                depth_stencil,
+                multisample: Default::default(),
+                multiview_mask: None,
+                cache: None,
+            })
+        };
+        let grid_pipeline = make_grid_pipe("me-render-infinite-grid-pipe", "fs_grid", depth_read_only.clone());
+        let grid_no_depth_pipeline = make_grid_pipe("me-render-infinite-grid-nodepth-pipe", "fs_grid_nodepth", None);
+
+        let solid_vbuf = wgpu::VertexBufferLayout {
+            array_stride: std::mem::size_of::<SolidVertex>() as u64,
+            step_mode: wgpu::VertexStepMode::Vertex,
+            attributes: &wgpu::vertex_attr_array![0 => Float32x3, 1 => Float32x3, 2 => Float32x4],
+        };
+        let solid_pipeline = gpu.device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
+            label: Some("me-render-solid-gizmo-pipe"),
+            layout: Some(&layout),
+            vertex: wgpu::VertexState {
+                module: &shader,
+                entry_point: Some("vs_solid"),
+                compilation_options: Default::default(),
+                buffers: &[Some(solid_vbuf)],
+            },
+            fragment: Some(wgpu::FragmentState {
+                module: &shader,
+                entry_point: Some("fs_solid"),
+                compilation_options: Default::default(),
+                targets: &[color_target.clone()],
+            }),
+            primitive: wgpu::PrimitiveState {
+                topology: wgpu::PrimitiveTopology::TriangleList,
+                cull_mode: None,
+                ..Default::default()
+            },
+            depth_stencil: None,
+            multisample: Default::default(),
+            multiview_mask: None,
+            cache: None,
+        });
+
+        let line_vbuf = wgpu::VertexBufferLayout {
             array_stride: std::mem::size_of::<LineVertex>() as u64,
             step_mode: wgpu::VertexStepMode::Vertex,
             attributes: &wgpu::vertex_attr_array![0 => Float32x3, 1 => Float32x4],
         };
-        let top_pipeline = gpu.device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
-            label: Some("me-render-overlay-top-pipe"),
+        let top_line_pipeline = gpu.device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
+            label: Some("me-render-overlay-top-line-pipe"),
             layout: Some(&layout),
             vertex: wgpu::VertexState {
                 module: &shader,
-                entry_point: Some("vs_main"),
+                entry_point: Some("vs_line"),
                 compilation_options: Default::default(),
-                buffers: &[Some(vbuf.clone())],
+                buffers: &[Some(line_vbuf.clone())],
             },
             fragment: Some(wgpu::FragmentState {
                 module: &shader,
-                entry_point: Some("fs_main"),
+                entry_point: Some("fs_line"),
                 compilation_options: Default::default(),
-                targets: &[Some(wgpu::ColorTargetState {
-                    format: target_format,
-                    blend: Some(wgpu::BlendState::ALPHA_BLENDING),
-                    write_mask: wgpu::ColorWrites::ALL,
-                })],
+                targets: &[color_target.clone()],
             }),
             primitive: wgpu::PrimitiveState {
                 topology: wgpu::PrimitiveTopology::LineList,
                 ..Default::default()
             },
             depth_stencil: None,
-            multisample: wgpu::MultisampleState::default(),
+            multisample: Default::default(),
             multiview_mask: None,
             cache: None,
         });
-        let depth_pipeline = gpu.device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
-            label: Some("me-render-overlay-depth-pipe"),
+        let depth_line_pipeline = gpu.device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
+            label: Some("me-render-overlay-depth-line-pipe"),
             layout: Some(&layout),
             vertex: wgpu::VertexState {
                 module: &shader,
-                entry_point: Some("vs_depth_biased"),
+                entry_point: Some("vs_line_depth_biased"),
                 compilation_options: Default::default(),
-                buffers: &[Some(vbuf)],
+                buffers: &[Some(line_vbuf)],
             },
             fragment: Some(wgpu::FragmentState {
                 module: &shader,
-                entry_point: Some("fs_main"),
+                entry_point: Some("fs_line"),
                 compilation_options: Default::default(),
-                targets: &[Some(wgpu::ColorTargetState {
-                    format: target_format,
-                    blend: Some(wgpu::BlendState::ALPHA_BLENDING),
-                    write_mask: wgpu::ColorWrites::ALL,
-                })],
+                targets: &[color_target],
             }),
             primitive: wgpu::PrimitiveState {
                 topology: wgpu::PrimitiveTopology::LineList,
                 ..Default::default()
             },
-            depth_stencil: Some(wgpu::DepthStencilState {
-                format: wgpu::TextureFormat::Depth32Float,
-                depth_write_enabled: Some(false),
-                depth_compare: Some(wgpu::CompareFunction::LessEqual),
-                stencil: Default::default(),
-                bias: Default::default(),
-            }),
-            multisample: wgpu::MultisampleState::default(),
+            depth_stencil: depth_read_only,
+            multisample: Default::default(),
             multiview_mask: None,
             cache: None,
         });
@@ -206,14 +241,34 @@ impl EditorOverlayRenderer {
                 resource: uniform_buf.as_entire_binding(),
             }],
         });
-        let max_vertices = 16_384usize;
-        let vertex_buf = gpu.device.create_buffer(&wgpu::BufferDescriptor {
-            label: Some("me-render-overlay-vb"),
-            size: (max_vertices * std::mem::size_of::<LineVertex>()) as u64,
+        let max_line_verts = 8_192usize;
+        let max_solid_verts = 24_576usize;
+        let line_vb = gpu.device.create_buffer(&wgpu::BufferDescriptor {
+            label: Some("me-render-overlay-line-vb"),
+            size: (max_line_verts * std::mem::size_of::<LineVertex>()) as u64,
             usage: wgpu::BufferUsages::VERTEX | wgpu::BufferUsages::COPY_DST,
             mapped_at_creation: false,
         });
-        Self { top_pipeline, depth_pipeline, uniform_buf, uniform_bg, vertex_buf, max_vertices }
+        let solid_vb = gpu.device.create_buffer(&wgpu::BufferDescriptor {
+            label: Some("me-render-overlay-solid-vb"),
+            size: (max_solid_verts * std::mem::size_of::<SolidVertex>()) as u64,
+            usage: wgpu::BufferUsages::VERTEX | wgpu::BufferUsages::COPY_DST,
+            mapped_at_creation: false,
+        });
+        Self {
+            grid_pipeline,
+            grid_no_depth_pipeline,
+            solid_pipeline,
+            top_line_pipeline,
+            depth_line_pipeline,
+            uniform_buf,
+            uniform_bg,
+            line_vb,
+            solid_vb,
+            max_line_verts,
+            max_solid_verts,
+            output_is_srgb: target_format.is_srgb(),
+        }
     }
 
     pub fn render_desc(
@@ -234,104 +289,117 @@ impl EditorOverlayRenderer {
         view_proj: Mat4,
         desc: OverlayDrawDesc,
     ) {
-        let mut verts: Vec<LineVertex> = Vec::with_capacity(1536);
+        let mut lines: Vec<LineVertex> = Vec::with_capacity(1024);
+        let mut solids: Vec<SolidVertex> = Vec::with_capacity(4096);
 
-        // 1. Depth-tested lines: World Ground Grid + unoccluded Unity Selection Orange real AABB.
-        if desc.show_grid {
-            emit_grid(&mut verts);
-        }
+        // 1. Depth-tested helper lines: unoccluded Unity Selection Orange real AABB.
         let sel_bounds = desc.selection_aabb.unwrap_or(([-0.51; 3], [0.51; 3]));
         if desc.show_gizmos
             && let Some(model) = desc.selection_model
         {
-            emit_aabb_box(&mut verts, model, sel_bounds.0, sel_bounds.1, [1.0, 0.56, 0.15, 0.92]);
+            emit_aabb_box(&mut lines, model, sel_bounds.0, sel_bounds.1, [1.0, 0.56, 0.15, 0.92]);
         }
-        let depth_count = verts.len().min(self.max_vertices);
+        let depth_line_count = lines.len().min(self.max_line_verts);
 
-        // 2. Always-visible helper lines: subtle occluded selection ghost, lights, camera frustum, and 3D Gizmo handles.
+        // 2. Always-visible helpers: subtle occluded selection ghost, lights, camera frustum, and
+        //    true Unity solid 3D Transform Gizmos.
         if desc.show_gizmos {
             if let Some(model) = desc.selection_model {
-                emit_aabb_box(&mut verts, model, sel_bounds.0, sel_bounds.1, [1.0, 0.56, 0.15, 0.20]);
+                emit_aabb_box(&mut lines, model, sel_bounds.0, sel_bounds.1, [1.0, 0.56, 0.15, 0.18]);
             }
             if let Some((center, range)) = desc.point_light_gizmo {
-                let col = [1.0, 0.85, 0.35, 0.75];
-                emit_circle(&mut verts, center, Vec3::X, Vec3::Y, range.clamp(0.2, 60.0), 32, col);
-                emit_circle(&mut verts, center, Vec3::X, Vec3::Z, range.clamp(0.2, 60.0), 32, col);
-                emit_circle(&mut verts, center, Vec3::Y, Vec3::Z, range.clamp(0.2, 60.0), 32, col);
+                let col = [1.0, 0.85, 0.35, 0.72];
+                let r = range.clamp(0.2, 60.0);
+                emit_circle(&mut lines, center, Vec3::X, Vec3::Y, r, 48, col);
+                emit_circle(&mut lines, center, Vec3::X, Vec3::Z, r, 48, col);
+                emit_circle(&mut lines, center, Vec3::Y, Vec3::Z, r, 48, col);
             }
             if let Some((origin, dir)) = desc.dir_light_gizmo {
-                emit_dir_light_rays(&mut verts, origin, dir);
+                emit_dir_light_rays(&mut lines, origin, dir);
             }
             if let Some((cam_model, fov_deg, aspect)) = desc.camera_frustum {
-                emit_camera_frustum(&mut verts, cam_model, fov_deg, aspect);
+                emit_camera_frustum(&mut lines, cam_model, fov_deg, aspect);
             }
             if let Some(o) = desc.gizmo_origin {
-                emit_transform_gizmo(
-                    &mut verts,
+                let s = if desc.gizmo_scale > 0.05 {
+                    desc.gizmo_scale
+                } else {
+                    ((o - desc.camera_pos).length() * 0.16).clamp(0.25, 24.0)
+                };
+                emit_unity_gizmo(
+                    &mut solids,
+                    &mut lines,
                     desc.gizmo_mode,
                     o,
                     desc.gizmo_rotation,
-                    desc.gizmo_scale.max(0.6),
+                    s,
+                    desc.camera_pos,
                     desc.active_axis,
                 );
             }
         }
 
-        if verts.is_empty() {
+        if !desc.show_grid && lines.is_empty() && solids.is_empty() {
             return;
         }
-        let total = verts.len().min(self.max_vertices);
-        let u = OverlayUniforms { view_proj: view_proj.to_cols_array_2d() };
+        let total_lines = lines.len().min(self.max_line_verts);
+        let total_solids = solids.len().min(self.max_solid_verts);
+        let u = OverlayUniforms {
+            view_proj: view_proj.to_cols_array_2d(),
+            inv_view_proj: view_proj.inverse().to_cols_array_2d(),
+            camera_pos: [
+                desc.camera_pos.x,
+                desc.camera_pos.y,
+                desc.camera_pos.z,
+                if self.output_is_srgb { 1.0 } else { 0.0 },
+            ],
+        };
         gpu.queue.write_buffer(&self.uniform_buf, 0, bytemuck::bytes_of(&u));
-        gpu.queue.write_buffer(&self.vertex_buf, 0, bytemuck::cast_slice(&verts[..total]));
+        if total_lines > 0 {
+            gpu.queue.write_buffer(&self.line_vb, 0, bytemuck::cast_slice(&lines[..total_lines]));
+        }
+        if total_solids > 0 {
+            gpu.queue.write_buffer(&self.solid_vb, 0, bytemuck::cast_slice(&solids[..total_solids]));
+        }
 
         let mut enc = gpu.device.create_command_encoder(&wgpu::CommandEncoderDescriptor {
             label: Some("me-render-overlay-enc"),
         });
-        if depth_count > 0 {
-            if let Some(dv) = depth_view {
-                let mut pass = enc.begin_render_pass(&wgpu::RenderPassDescriptor {
-                    label: Some("me-render-overlay-depth-pass"),
-                    color_attachments: &[Some(wgpu::RenderPassColorAttachment {
-                        view: target_view,
-                        depth_slice: None,
-                        resolve_target: None,
-                        ops: wgpu::Operations { load: wgpu::LoadOp::Load, store: wgpu::StoreOp::Store },
-                    })],
-                    depth_stencil_attachment: Some(wgpu::RenderPassDepthStencilAttachment {
-                        view: dv,
-                        depth_ops: Some(wgpu::Operations { load: wgpu::LoadOp::Load, store: wgpu::StoreOp::Store }),
-                        stencil_ops: None,
-                    }),
-                    timestamp_writes: None,
-                    occlusion_query_set: None,
-                    multiview_mask: None,
-                });
-                pass.set_pipeline(&self.depth_pipeline);
+
+        // Pass 1: Depth-tested analytical infinite world grid + selection AABB
+        if desc.show_grid || depth_line_count > 0 {
+            let mut pass = enc.begin_render_pass(&wgpu::RenderPassDescriptor {
+                label: Some("me-render-overlay-depth-pass"),
+                color_attachments: &[Some(wgpu::RenderPassColorAttachment {
+                    view: target_view,
+                    depth_slice: None,
+                    resolve_target: None,
+                    ops: wgpu::Operations { load: wgpu::LoadOp::Load, store: wgpu::StoreOp::Store },
+                })],
+                depth_stencil_attachment: depth_view.map(|dv| wgpu::RenderPassDepthStencilAttachment {
+                    view: dv,
+                    depth_ops: Some(wgpu::Operations { load: wgpu::LoadOp::Load, store: wgpu::StoreOp::Store }),
+                    stencil_ops: None,
+                }),
+                timestamp_writes: None,
+                occlusion_query_set: None,
+                multiview_mask: None,
+            });
+            if desc.show_grid {
+                pass.set_pipeline(if depth_view.is_some() { &self.grid_pipeline } else { &self.grid_no_depth_pipeline });
                 pass.set_bind_group(0, &self.uniform_bg, &[]);
-                pass.set_vertex_buffer(0, self.vertex_buf.slice(..));
-                pass.draw(0..depth_count as u32, 0..1);
-            } else {
-                let mut pass = enc.begin_render_pass(&wgpu::RenderPassDescriptor {
-                    label: Some("me-render-overlay-fallback-pass"),
-                    color_attachments: &[Some(wgpu::RenderPassColorAttachment {
-                        view: target_view,
-                        depth_slice: None,
-                        resolve_target: None,
-                        ops: wgpu::Operations { load: wgpu::LoadOp::Load, store: wgpu::StoreOp::Store },
-                    })],
-                    depth_stencil_attachment: None,
-                    timestamp_writes: None,
-                    occlusion_query_set: None,
-                    multiview_mask: None,
-                });
-                pass.set_pipeline(&self.top_pipeline);
+                pass.draw(0..6, 0..1);
+            }
+            if depth_line_count > 0 {
+                pass.set_pipeline(if depth_view.is_some() { &self.depth_line_pipeline } else { &self.top_line_pipeline });
                 pass.set_bind_group(0, &self.uniform_bg, &[]);
-                pass.set_vertex_buffer(0, self.vertex_buf.slice(..));
-                pass.draw(0..depth_count as u32, 0..1);
+                pass.set_vertex_buffer(0, self.line_vb.slice(..));
+                pass.draw(0..depth_line_count as u32, 0..1);
             }
         }
-        if total > depth_count {
+
+        // Pass 2: Always-on-top helper lines + solid 3D shaded Unity gizmos
+        if total_lines > depth_line_count || total_solids > 0 {
             let mut pass = enc.begin_render_pass(&wgpu::RenderPassDescriptor {
                 label: Some("me-render-overlay-top-pass"),
                 color_attachments: &[Some(wgpu::RenderPassColorAttachment {
@@ -345,10 +413,18 @@ impl EditorOverlayRenderer {
                 occlusion_query_set: None,
                 multiview_mask: None,
             });
-            pass.set_pipeline(&self.top_pipeline);
-            pass.set_bind_group(0, &self.uniform_bg, &[]);
-            pass.set_vertex_buffer(0, self.vertex_buf.slice(..));
-            pass.draw(depth_count as u32..total as u32, 0..1);
+            if total_lines > depth_line_count {
+                pass.set_pipeline(&self.top_line_pipeline);
+                pass.set_bind_group(0, &self.uniform_bg, &[]);
+                pass.set_vertex_buffer(0, self.line_vb.slice(..));
+                pass.draw(depth_line_count as u32..total_lines as u32, 0..1);
+            }
+            if total_solids > 0 {
+                pass.set_pipeline(&self.solid_pipeline);
+                pass.set_bind_group(0, &self.uniform_bg, &[]);
+                pass.set_vertex_buffer(0, self.solid_vb.slice(..));
+                pass.draw(0..total_solids as u32, 0..1);
+            }
         }
         gpu.queue.submit(Some(enc.finish()));
     }
@@ -357,24 +433,6 @@ impl EditorOverlayRenderer {
 fn push_line(v: &mut Vec<LineVertex>, a: Vec3, b: Vec3, c: [f32; 4]) {
     v.push(LineVertex { pos: a.to_array(), color: c });
     v.push(LineVertex { pos: b.to_array(), color: c });
-}
-
-fn emit_grid(verts: &mut Vec<LineVertex>) {
-    let half = 20i32;
-    let hf = half as f32;
-    let y = 0.004;
-    for i in -half..=half {
-        let f = i as f32;
-        let (col_x, col_z) = if i == 0 {
-            ([0.85, 0.20, 0.22, 0.85], [0.20, 0.45, 0.92, 0.85])
-        } else if i % 5 == 0 {
-            ([0.32, 0.36, 0.44, 0.55], [0.32, 0.36, 0.44, 0.55])
-        } else {
-            ([0.16, 0.19, 0.24, 0.35], [0.16, 0.19, 0.24, 0.35])
-        };
-        push_line(verts, Vec3::new(-hf, y, f), Vec3::new(hf, y, f), col_x);
-        push_line(verts, Vec3::new(f, y, -hf), Vec3::new(f, y, hf), col_z);
-    }
 }
 
 fn emit_circle(verts: &mut Vec<LineVertex>, center: Vec3, u: Vec3, v: Vec3, r: f32, segs: usize, col: [f32; 4]) {
@@ -405,10 +463,6 @@ fn emit_aabb_box(verts: &mut Vec<LineVertex>, model: Mat4, min: [f32; 3], max: [
     }
 }
 
-fn emit_oriented_box(verts: &mut Vec<LineVertex>, model: Mat4, h: f32, col: [f32; 4]) {
-    emit_aabb_box(verts, model, [-h; 3], [h; 3], col);
-}
-
 fn emit_dir_light_rays(verts: &mut Vec<LineVertex>, origin: Vec3, dir: Vec3) {
     let d = dir.normalize_or_zero();
     let d = if d.length_squared() < 1e-4 { Vec3::new(-0.4, -0.8, -0.4).normalize() } else { d };
@@ -416,7 +470,7 @@ fn emit_dir_light_rays(verts: &mut Vec<LineVertex>, origin: Vec3, dir: Vec3) {
     let right = d.cross(up).normalize();
     let ortho = right.cross(d).normalize();
     let col = [1.0, 0.88, 0.35, 0.9];
-    emit_circle(verts, origin, right, ortho, 0.32, 20, col);
+    emit_circle(verts, origin, right, ortho, 0.32, 24, col);
     for i in 0..8 {
         let a = (i as f32 / 8.0) * TAU;
         let p = origin + (right * a.cos() + ortho * a.sin()) * 0.28;
@@ -444,59 +498,5 @@ fn emit_camera_frustum(verts: &mut Vec<LineVertex>, model: Mat4, fov_deg: f32, a
         (0, 4), (1, 5), (2, 6), (3, 7),
     ] {
         push_line(verts, w[a], w[b], col);
-    }
-}
-
-fn emit_transform_gizmo(
-    verts: &mut Vec<LineVertex>,
-    mode: GizmoMode,
-    o: Vec3,
-    rot: Quat,
-    s: f32,
-    active: Option<GizmoAxis>,
-) {
-    let hi = [1.0, 0.93, 0.25, 1.0];
-    let col_x = if active == Some(GizmoAxis::X) { hi } else { [0.98, 0.26, 0.28, 1.0] };
-    let col_y = if active == Some(GizmoAxis::Y) { hi } else { [0.24, 0.90, 0.40, 1.0] };
-    let col_z = if active == Some(GizmoAxis::Z) { hi } else { [0.25, 0.56, 1.00, 1.0] };
-    let ax = rot * Vec3::X;
-    let ay = rot * Vec3::Y;
-    let az = rot * Vec3::Z;
-
-    match mode {
-        GizmoMode::View => {}
-        GizmoMode::Translate => {
-            for (dir, perp1, perp2, col) in [(ax, ay, az, col_x), (ay, ax, az, col_y), (az, ax, ay, col_z)] {
-                let tip = o + dir * s;
-                let base = o + dir * (s * 0.80);
-                let r = s * 0.08;
-                push_line(verts, o, tip, col);
-                for p in [perp1, -perp1, perp2, -perp2] {
-                    push_line(verts, tip, base + p * r, col);
-                }
-            }
-            let p = s * 0.28;
-            push_line(verts, o + ax * p, o + ax * p + ay * p, [0.35, 0.58, 1.0, 0.7]);
-            push_line(verts, o + ay * p, o + ax * p + ay * p, [0.35, 0.58, 1.0, 0.7]);
-            push_line(verts, o + ax * p, o + ax * p + az * p, [0.25, 0.90, 0.42, 0.7]);
-            push_line(verts, o + az * p, o + ax * p + az * p, [0.25, 0.90, 0.42, 0.7]);
-            push_line(verts, o + ay * p, o + ay * p + az * p, [0.98, 0.26, 0.28, 0.7]);
-            push_line(verts, o + az * p, o + ay * p + az * p, [0.98, 0.26, 0.28, 0.7]);
-        }
-        GizmoMode::Rotate => {
-            let r = s * 0.85;
-            emit_circle(verts, o, ay, az, r, 36, col_x);
-            emit_circle(verts, o, ax, az, r, 36, col_y);
-            emit_circle(verts, o, ax, ay, r, 36, col_z);
-        }
-        GizmoMode::Scale => {
-            let b = s * 0.075;
-            for (dir, col) in [(ax, col_x), (ay, col_y), (az, col_z)] {
-                let tip = o + dir * s;
-                push_line(verts, o, tip, col);
-                let box_m = Mat4::from_translation(tip) * Mat4::from_quat(rot);
-                emit_oriented_box(verts, box_m, b, col);
-            }
-        }
     }
 }

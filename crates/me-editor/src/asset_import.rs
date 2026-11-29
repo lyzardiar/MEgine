@@ -1,6 +1,10 @@
 //! Real disk GLB & AAA NVIDIA ORCA (UE4 Sun Temple / Amazon Lumberyard Bistro) 1:1 PBR scene
 //! importing directly into the live `me-editor` World with multi-core parallel decoding.
 
+use crate::asset_cache::{
+    get_gpu_sample_reuse, load_or_cook_mesh_fast, load_or_prepare_hdr_f16, load_or_prepare_tex_mips,
+    set_gpu_sample_reuse, GpuSampleReuse,
+};
 use me_app::App;
 use me_asset::{cook_gltf_mesh, CookCache, CookKey, CookedMesh};
 use me_base::{Quat, Vec3};
@@ -12,13 +16,13 @@ use me_scene::{SceneName, SceneTag};
 use serde::Deserialize;
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
+use std::time::Instant;
 
 pub struct LoadedOrcaScene {
     pub title: String,
     pub count: usize,
     pub total_tris: usize,
     pub point_light_count: usize,
-    pub is_night: bool,
     pub cam_pos: Vec3,
     pub cam_rot: Quat,
     pub cam_fov: f32,
@@ -26,6 +30,9 @@ pub struct LoadedOrcaScene {
     pub ibl_intensity: f32,
     pub exposure_ev: f32,
     pub bloom_intensity: f32,
+    pub bloom_threshold: f32,
+    pub ssao_radius: f32,
+    pub load_ms: f64,
     pub first_mesh_name: Option<String>,
     pub assets_dir: PathBuf,
 }
@@ -242,10 +249,10 @@ pub fn import_single_glb(
     app: &mut App,
     renderer: &mut SceneRenderer,
 ) -> Result<(Entity, String, usize), String> {
-    let cache = CookCache::new(project_root.join(".mengine/cache"), 4 * 1024 * 1024 * 1024)
+    let cache = CookCache::new(project_root.join("Library/Cache"), 4 * 1024 * 1024 * 1024)
         .map_err(|e| e.to_string())?;
     let raw = std::fs::read(path).map_err(|e| e.to_string())?;
-    let key = CookKey::compute(&raw, &[], b"gltf_mesh_v3");
+    let key = CookKey::compute(&raw, &[], b"gltf_mesh_v4");
     let mesh = cook_gltf_mesh(&cache, key, path).map_err(|e| e.to_string())?;
     let name = path
         .file_stem()
@@ -282,7 +289,7 @@ pub fn load_suntemple_scene(
     app: &mut App,
     renderer: &mut SceneRenderer,
 ) -> Result<LoadedOrcaScene, String> {
-    load_orca_mscene(project_root, "samples-v2/orca-suntemple", "Main.mscene", app, renderer)
+    load_orca_mscene(project_root, "assets/orca-suntemple", "Main.mscene", app, renderer)
 }
 
 pub fn load_suntemple_exterior_scene(
@@ -290,7 +297,7 @@ pub fn load_suntemple_exterior_scene(
     app: &mut App,
     renderer: &mut SceneRenderer,
 ) -> Result<LoadedOrcaScene, String> {
-    load_orca_mscene(project_root, "samples-v2/orca-suntemple", "Exterior.mscene", app, renderer)
+    load_orca_mscene(project_root, "assets/orca-suntemple", "Exterior.mscene", app, renderer)
 }
 
 pub fn load_bistro_day_scene(
@@ -298,7 +305,7 @@ pub fn load_bistro_day_scene(
     app: &mut App,
     renderer: &mut SceneRenderer,
 ) -> Result<LoadedOrcaScene, String> {
-    load_orca_mscene(project_root, "samples-v2/orca-bistro", "Main.mscene", app, renderer)
+    load_orca_mscene(project_root, "assets/orca-bistro", "Main.mscene", app, renderer)
 }
 
 pub fn load_bistro_night_scene(
@@ -306,7 +313,36 @@ pub fn load_bistro_night_scene(
     app: &mut App,
     renderer: &mut SceneRenderer,
 ) -> Result<LoadedOrcaScene, String> {
-    load_orca_mscene(project_root, "samples-v2/orca-bistro", "Night.mscene", app, renderer)
+    load_orca_mscene(project_root, "assets/orca-bistro", "Night.mscene", app, renderer)
+}
+
+/// Load any `.mscene` file on disk by auto-discovering its enclosing asset pack root (`.../scenes/<file>`).
+pub fn load_mscene_file(
+    project_root: &Path,
+    scene_path: &Path,
+    app: &mut App,
+    renderer: &mut SceneRenderer,
+) -> Result<LoadedOrcaScene, String> {
+    let scene_file = scene_path
+        .file_name()
+        .and_then(|s| s.to_str())
+        .ok_or_else(|| format!("Invalid scene filename: {}", scene_path.display()))?;
+    let parent = scene_path.parent().ok_or_else(|| format!("No parent for {}", scene_path.display()))?;
+    let pack_root = if parent
+        .file_name()
+        .and_then(|n| n.to_str())
+        .is_some_and(|n| n.eq_ignore_ascii_case("scenes"))
+    {
+        parent.parent().unwrap_or(parent)
+    } else {
+        parent
+    };
+    let pack_rel = pack_root
+        .strip_prefix(project_root)
+        .unwrap_or(pack_root)
+        .to_string_lossy()
+        .replace('\\', "/");
+    load_orca_mscene(project_root, &pack_rel, scene_file, app, renderer)
 }
 
 fn resolve_asset_rel(assets_dir: &Path, raw: &str) -> Option<PathBuf> {
@@ -322,27 +358,6 @@ fn resolve_asset_rel(assets_dir: &Path, raw: &str) -> Option<PathBuf> {
     candidate.is_file().then_some(candidate)
 }
 
-fn decode_rgba_file(path: &Path) -> Option<(u32, u32, Vec<u8>)> {
-    let img = image::open(path).ok()?;
-    let rgba = img.to_rgba8();
-    let (w, h) = rgba.dimensions();
-    Some((w, h, rgba.into_raw()))
-}
-
-fn decode_hdr_rgba32f(path: &Path) -> Option<(u32, u32, Vec<f32>)> {
-    let img = image::open(path).ok()?;
-    let rgb = img.into_rgb32f();
-    let (w, h) = rgb.dimensions();
-    let mut out = Vec::with_capacity((w * h * 4) as usize);
-    for px in rgb.pixels() {
-        out.push(px[0]);
-        out.push(px[1]);
-        out.push(px[2]);
-        out.push(1.0);
-    }
-    Some((w, h, out))
-}
-
 fn load_orca_mscene(
     project_root: &Path,
     sample_rel: &str,
@@ -350,8 +365,17 @@ fn load_orca_mscene(
     app: &mut App,
     renderer: &mut SceneRenderer,
 ) -> Result<LoadedOrcaScene, String> {
+    let t_total = Instant::now();
     let sample_root = project_root.join(sample_rel);
-    let assets_dir = sample_root.join("assets");
+    let assets_dir = if sample_root.join("scenes").is_dir() {
+        sample_root.clone()
+    } else if sample_root.join("assets").is_dir() {
+        sample_root.join("assets")
+    } else {
+        sample_root.clone()
+    };
+    // Unity-style root Library/Cache holds all cooked meshes, pre-baked texture mips, and HDRI pyramids.
+    let cache_root = project_root.join("Library/Cache");
     let scene_path = assets_dir.join("scenes").join(scene_file);
     if !scene_path.is_file() {
         return Err(format!("Scene manifest not found: {}", scene_path.display()));
@@ -360,9 +384,6 @@ fn load_orca_mscene(
         .map_err(|e| format!("Failed reading {}: {e}", scene_path.display()))?;
     let parsed: V1SceneFile = serde_json::from_str(&scene_text)
         .map_err(|e| format!("Invalid scene JSON {}: {e}", scene_path.display()))?;
-
-    let cache = CookCache::new(sample_root.join(".mengine/cache"), 4 * 1024 * 1024 * 1024)
-        .map_err(|e| e.to_string())?;
 
     // 1. Parse all referenced `.mmat` files and deduplicate mesh & texture paths.
     let mut parsed_mats: HashMap<String, V1MaterialFile> = HashMap::new();
@@ -415,41 +436,118 @@ fn load_orca_mscene(
             parsed_mats.insert(mr.material.clone(), mat);
         }
     }
+    let t_manifest_ms = t_total.elapsed().as_secs_f64() * 1000.0;
 
-    let workers = std::thread::available_parallelism()
-        .map(|n| n.get().clamp(2, 12))
-        .unwrap_or(4);
+    // Fast path: switching Day <-> Night or Interior <-> Exterior within the same sample reuses
+    // already-uploaded GPU MegaBuffer meshes and texture arrays without re-decoding or re-uploading.
+    let first_custom_source = renderer
+        .mesh_metadata(6)
+        .and_then(|m| m.source_path.as_deref());
+    let (mesh_ids, mesh_tris, albedo_layers, normal_layers, orm_layers, emissive_layers, t_mesh_ms, t_tex_ms, t_gpu_ms) =
+        if let Some(reused) = get_gpu_sample_reuse(sample_rel, renderer.all_meshes().len(), first_custom_source)
+            && unique_meshes.iter().all(|(k, _)| reused.mesh_ids.contains_key(k))
+            && unique_albedos.iter().all(|(k, _)| reused.albedo_layers.contains_key(k))
+            && unique_normals.iter().all(|(k, _)| reused.normal_layers.contains_key(k))
+            && unique_orms.iter().all(|(k, _)| reused.orm_layers.contains_key(k))
+            && unique_emissives.iter().all(|(k, _)| reused.emissive_layers.contains_key(k))
+        {
+            (
+                reused.mesh_ids,
+                reused.mesh_tris,
+                reused.albedo_layers,
+                reused.normal_layers,
+                reused.orm_layers,
+                reused.emissive_layers,
+                0.0,
+                0.0,
+                0.0,
+            )
+        } else {
+            let workers = std::thread::available_parallelism()
+                .map(|n| n.get().clamp(2, 12))
+                .unwrap_or(4);
 
-    // 2. Parallel-cook GLB meshes across CPU cores with real UV-derivative tangents (v3).
-    let cooked_meshes: Vec<(String, PathBuf, CookedMesh)> = parallel_map(&unique_meshes, workers, |(k, p)| {
-        let raw = std::fs::read(p).ok()?;
-        let ck = CookKey::compute(&raw, &[], b"gltf_mesh_v3");
-        let mesh = cook_gltf_mesh(&cache, ck, p).ok()?;
-        Some((k.clone(), p.clone(), mesh))
-    });
+            // 2. Parallel load/cook GLB meshes with welded OpenGL-Y tangents (`fast_v4` cache).
+            let t_mesh = Instant::now();
+            let cooked_meshes: Vec<(String, PathBuf, CookedMesh)> =
+                parallel_map(&unique_meshes, workers, |(k, p)| {
+                    load_or_cook_mesh_fast(&cache_root, p).map(|mesh| (k.clone(), p.clone(), mesh))
+                });
+            let t_mesh_ms = t_mesh.elapsed().as_secs_f64() * 1000.0;
 
-    // 3. Parallel-decode all unique Albedo, Normal, ORM, and Emissive textures.
-    let decoded_albedos = parallel_map(&unique_albedos, workers, |(k, p)| {
-        decode_rgba_file(p).map(|img| (k.clone(), img))
-    });
-    let decoded_normals = parallel_map(&unique_normals, workers, |(k, p)| {
-        decode_rgba_file(p).map(|img| (k.clone(), img))
-    });
-    let decoded_orms = parallel_map(&unique_orms, workers, |(k, p)| {
-        decode_rgba_file(p).map(|img| (k.clone(), img))
-    });
-    let decoded_emissives = parallel_map(&unique_emissives, workers, |(k, p)| {
-        decode_rgba_file(p).map(|img| (k.clone(), img))
-    });
+            // 3. Parallel decode + resize + normal-renormalize + mip-chain generation (cached on disk!).
+            let t_tex = Instant::now();
+            let (a_sz, n_sz, o_sz, e_sz) = renderer.texture_target_sizes(
+                unique_albedos.len() as u32,
+                unique_normals.len() as u32,
+                unique_orms.len() as u32,
+                unique_emissives.len() as u32,
+            );
+            let prep_albedos = parallel_map(&unique_albedos, workers, |(k, p)| {
+                load_or_prepare_tex_mips(&cache_root, p, a_sz, true, false).map(|b| (k.clone(), b))
+            });
+            let prep_normals = parallel_map(&unique_normals, workers, |(k, p)| {
+                load_or_prepare_tex_mips(&cache_root, p, n_sz, false, true).map(|b| (k.clone(), b))
+            });
+            let prep_orms = parallel_map(&unique_orms, workers, |(k, p)| {
+                load_or_prepare_tex_mips(&cache_root, p, o_sz, false, false).map(|b| (k.clone(), b))
+            });
+            let prep_emissives = parallel_map(&unique_emissives, workers, |(k, p)| {
+                load_or_prepare_tex_mips(&cache_root, p, e_sz, true, false).map(|b| (k.clone(), b))
+            });
+            let t_tex_ms = t_tex.elapsed().as_secs_f64() * 1000.0;
 
-    // 4. Reset GPU custom caches & size texture arrays specifically for this scene (native 1024px!).
-    renderer.clear_custom_assets();
-    renderer.configure_textures_for_scene(
-        decoded_albedos.len() as u32,
-        decoded_normals.len() as u32,
-        decoded_orms.len() as u32,
-        decoded_emissives.len() as u32,
-    );
+            // 4. Upload prepared meshes & mip chains straight to GPU (zero CPU math on main thread!).
+            let t_gpu = Instant::now();
+            renderer.clear_custom_assets();
+            renderer.configure_textures_for_scene(
+                prep_albedos.len() as u32,
+                prep_normals.len() as u32,
+                prep_orms.len() as u32,
+                prep_emissives.len() as u32,
+            );
+            let mut mesh_ids: HashMap<String, u32> = HashMap::with_capacity(cooked_meshes.len());
+            let mut mesh_tris: HashMap<String, usize> = HashMap::with_capacity(cooked_meshes.len());
+            for (k, p, mesh) in &cooked_meshes {
+                let stem = p.file_stem().and_then(|s| s.to_str()).unwrap_or("Mesh").to_owned();
+                let rel = p.strip_prefix(project_root).unwrap_or(p).to_string_lossy().replace('\\', "/");
+                if let Some(id) = renderer.upload_named_mesh(stem, Some(rel), mesh) {
+                    mesh_ids.insert(k.clone(), id);
+                    mesh_tris.insert(k.clone(), mesh.indices.len() / 3);
+                }
+            }
+            let mut albedo_layers: HashMap<String, u32> = HashMap::with_capacity(prep_albedos.len());
+            for (k, blob) in prep_albedos {
+                albedo_layers.insert(k, renderer.upload_albedo_prepared(&blob));
+            }
+            let mut normal_layers: HashMap<String, u32> = HashMap::with_capacity(prep_normals.len());
+            for (k, blob) in prep_normals {
+                normal_layers.insert(k, renderer.upload_normal_prepared(&blob));
+            }
+            let mut orm_layers: HashMap<String, u32> = HashMap::with_capacity(prep_orms.len());
+            for (k, blob) in prep_orms {
+                orm_layers.insert(k, renderer.upload_orm_prepared(&blob));
+            }
+            let mut emissive_layers: HashMap<String, u32> = HashMap::with_capacity(prep_emissives.len());
+            for (k, blob) in prep_emissives {
+                emissive_layers.insert(k, renderer.upload_emissive_prepared(&blob));
+            }
+            let t_gpu_ms = t_gpu.elapsed().as_secs_f64() * 1000.0;
+
+            set_gpu_sample_reuse(GpuSampleReuse {
+                sample_rel: sample_rel.to_owned(),
+                expected_mesh_count: renderer.all_meshes().len(),
+                first_mesh_source: renderer.mesh_metadata(6).and_then(|m| m.source_path.clone()),
+                mesh_ids: mesh_ids.clone(),
+                mesh_tris: mesh_tris.clone(),
+                albedo_layers: albedo_layers.clone(),
+                normal_layers: normal_layers.clone(),
+                orm_layers: orm_layers.clone(),
+                emissive_layers: emissive_layers.clone(),
+            });
+            (mesh_ids, mesh_tris, albedo_layers, normal_layers, orm_layers, emissive_layers, t_mesh_ms, t_tex_ms, t_gpu_ms)
+        };
+
     let existing: Vec<Entity> = app
         .world
         .query_filtered::<Entity, me_ecs::With<LocalTransform>>()
@@ -459,43 +557,17 @@ fn load_orca_mscene(
         let _ = app.world.despawn(e);
     }
 
-    // 5. Upload cooked meshes and deduplicated textures to GPU.
-    let mut mesh_ids: HashMap<String, u32> = HashMap::new();
-    let mut mesh_tris: HashMap<String, usize> = HashMap::new();
-    for (k, p, mesh) in &cooked_meshes {
-        let stem = p.file_stem().and_then(|s| s.to_str()).unwrap_or("Mesh").to_owned();
-        let rel = p.strip_prefix(project_root).unwrap_or(p).to_string_lossy().replace('\\', "/");
-        if let Some(id) = renderer.upload_named_mesh(stem, Some(rel), mesh) {
-            mesh_ids.insert(k.clone(), id);
-            mesh_tris.insert(k.clone(), mesh.indices.len() / 3);
-        }
-    }
-
-    let mut albedo_layers: HashMap<String, u32> = HashMap::new();
-    for (k, (w, h, rgba)) in decoded_albedos {
-        albedo_layers.insert(k, renderer.upload_albedo_rgba(w, h, &rgba));
-    }
-    let mut normal_layers: HashMap<String, u32> = HashMap::new();
-    for (k, (w, h, rgba)) in decoded_normals {
-        normal_layers.insert(k, renderer.upload_normal_rgba(w, h, &rgba));
-    }
-    let mut orm_layers: HashMap<String, u32> = HashMap::new();
-    for (k, (w, h, rgba)) in decoded_orms {
-        orm_layers.insert(k, renderer.upload_orm_rgba(w, h, &rgba));
-    }
-    let mut emissive_layers: HashMap<String, u32> = HashMap::new();
-    for (k, (w, h, rgba)) in decoded_emissives {
-        emissive_layers.insert(k, renderer.upload_emissive_rgba(w, h, &rgba));
-    }
-
-    // 6. Spawn camera, sun, HDRI environment, point lights, and PBR mesh entities.
+    // 5. Spawn camera, sun, pre-convolved HDRI environment, point lights, and PBR mesh entities.
+    let t_spawn = Instant::now();
     let mut cam_pos = Vec3::new(0.0, 2.0, 10.0);
     let mut cam_rot = Quat::IDENTITY;
     let mut cam_fov = 55.0f32;
-    let mut ambient_intensity = 0.35f32;
-    let mut ibl_intensity = 1.0f32;
+    let mut ambient_intensity = 0.25f32;
+    let mut ibl_intensity = 0.85f32;
     let mut exposure_ev = 0.0f32;
-    let mut bloom_intensity = 0.22f32;
+    let mut bloom_intensity = 0.16f32;
+    let mut bloom_threshold = 1.25f32;
+    let mut ssao_radius = 0.42f32;
     let mut uploaded_hdr = false;
     let mut total_tris = 0usize;
     let mut count = 0usize;
@@ -544,9 +616,9 @@ fn load_orca_mscene(
 
         if let Some(ref dl) = ent.components.dir_light {
             let intensity = if is_night {
-                dl.intensity * 0.65
+                (dl.intensity * 4.2).clamp(0.75, 0.98)
             } else if is_bistro_day {
-                dl.intensity * 0.92
+                dl.intensity * 0.88
             } else {
                 dl.intensity * 0.72
             };
@@ -565,11 +637,16 @@ fn load_orca_mscene(
         if let Some(ref pl) = ent.components.point_light {
             point_light_count += 1;
             let pt_mul = if is_night {
-                0.68
+                // Keep hero shadow-casting streetlamps bold while keeping secondary unshadowed
+                // string-lights subtle so real streetlamp & moonlight shadows carve crisp contrast.
+                if pl.intensity >= 20.0 { 1.32 } else { 0.08 }
             } else if is_bistro_day {
-                1.25
+                1.15
+            } else if is_suntemple_interior {
+                // Warm firepit accent without staining Winged Victory's silver belly bright orange
+                0.52
             } else {
-                1.05
+                0.85
             };
             app.world.spawn((
                 SceneName(ent.name.clone()),
@@ -584,92 +661,116 @@ fn load_orca_mscene(
         }
 
         if let Some(ref env) = ent.components.env_light {
-            if let Some(hdr_path) = resolve_asset_rel(&assets_dir, &env.texture)
-                && let Some((w, h, mut rgba32f)) = decode_hdr_rgba32f(&hdr_path)
-            {
-                if is_night {
-                    for px in rgba32f.chunks_exact_mut(4) {
-                        px[0] *= 0.025;
-                        px[1] *= 0.042;
-                        px[2] *= 0.11;
-                    }
+            if let Some(hdr_path) = resolve_asset_rel(&assets_dir, &env.texture) {
+                let mode_tag = if is_night {
+                    "hdr_v4_bistro_night"
                 } else if is_suntemple_interior {
-                    // Simulate UE4 indoor rotunda reflection capture: replace muddy outdoor
-                    // ground hemisphere with warm travertine temple bounce and warm up blue zenith
-                    // so polished silver/gold reflects clean temple light instead of blue/brown dirt.
-                    let wu = w as usize;
-                    let hu = h as usize;
-                    for y in 0..hu {
-                        let v = (y as f32 + 0.5) / hu as f32; // 0 = zenith, 0.5 = horizon, 1.0 = nadir
-                        for x in 0..wu {
-                            let i = (y * wu + x) * 4;
-                            let r = rgba32f[i];
-                            let g = rgba32f[i + 1];
-                            let b = rgba32f[i + 2];
-                            let luma = (0.2126 * r + 0.7152 * g + 0.0722 * b).clamp(0.0, 12.0);
-                            if v > 0.46 {
-                                let t = ((v - 0.46) / 0.16).clamp(0.0, 1.0);
-                                let floor_bounce = [0.68, 0.58, 0.46];
-                                rgba32f[i] = r * (1.0 - t) + floor_bounce[0] * t;
-                                rgba32f[i + 1] = g * (1.0 - t) + floor_bounce[1] * t;
-                                rgba32f[i + 2] = b * (1.0 - t) + floor_bounce[2] * t;
+                    "hdr_v4_suntemple_rotunda"
+                } else if is_bistro_day {
+                    "hdr_v4_bistro_day"
+                } else {
+                    "hdr_v4_exterior"
+                };
+                if let Some(hdr_f16) = load_or_prepare_hdr_f16(&cache_root, &hdr_path, mode_tag, |w, h, rgba32f| {
+                    if is_night {
+                        for px in rgba32f.chunks_exact_mut(4) {
+                            px[0] *= 0.018;
+                            px[1] *= 0.032;
+                            px[2] *= 0.088;
+                        }
+                    } else if is_suntemple_interior {
+                        // Clean, continuous UE4 rotunda reflection capture: bright sunlit dome
+                        // zenith -> luminous warm travertine walls -> soft marble floor bounce,
+                        // eliminating dark sky/horizon bands on Winged Victory's silver chest.
+                        let wu = w as usize;
+                        let hu = h as usize;
+                        for y in 0..hu {
+                            let v = (y as f32 + 0.5) / hu as f32; // 0=zenith, 0.5=equator, 1=nadir
+                            let theta = v * std::f32::consts::PI;
+                            let up = theta.cos(); // +1 zenith .. 0 horizon .. -1 nadir
+                            let rotunda = if up >= 0.0 {
+                                let t = up.powf(0.65);
+                                [
+                                    1.02 * (1.0 - t) + 1.42 * t,
+                                    0.96 * (1.0 - t) + 1.36 * t,
+                                    0.88 * (1.0 - t) + 1.28 * t,
+                                ]
                             } else {
-                                // Desaturate harsh outdoor cyan-blue into warm Mediterranean sunlight
-                                let warm = [luma * 1.06, luma * 1.00, luma * 0.90];
-                                rgba32f[i] = r * 0.45 + warm[0] * 0.55;
-                                rgba32f[i + 1] = g * 0.45 + warm[1] * 0.55;
-                                rgba32f[i + 2] = b * 0.45 + warm[2] * 0.55;
+                                let t = (-up).powf(0.75);
+                                [
+                                    1.02 * (1.0 - t) + 0.62 * t,
+                                    0.96 * (1.0 - t) + 0.55 * t,
+                                    0.88 * (1.0 - t) + 0.47 * t,
+                                ]
+                            };
+                            for x in 0..wu {
+                                let i = (y * wu + x) * 4;
+                                let r = rgba32f[i];
+                                let g = rgba32f[i + 1];
+                                let b = rgba32f[i + 2];
+                                let luma = (0.2126 * r + 0.7152 * g + 0.0722 * b).clamp(0.0, 6.0);
+                                // Soft neutral-warm HDRI detail blended smoothly into rotunda radiance
+                                let hr = luma * 1.03;
+                                let hg = luma * 1.00;
+                                let hb = luma * 0.94;
+                                rgba32f[i] = rotunda[0] * 0.76 + hr * 0.24;
+                                rgba32f[i + 1] = rotunda[1] * 0.76 + hg * 0.24;
+                                rgba32f[i + 2] = rotunda[2] * 0.76 + hb * 0.24;
                             }
                         }
                     }
-                } else if is_bistro_day {
-                    // Warm up Parisian afternoon lower-hemisphere bounce so shadowed walls stay rich & warm
-                    let wu = w as usize;
-                    let hu = h as usize;
-                    for y in (hu / 2)..hu {
-                        let t = ((y as f32 / hu as f32 - 0.5) * 2.5).clamp(0.0, 1.0);
-                        for x in 0..wu {
-                            let i = (y * wu + x) * 4;
-                            rgba32f[i] = rgba32f[i] * (1.0 - t * 0.5) + 0.52 * (t * 0.5);
-                            rgba32f[i + 1] = rgba32f[i + 1] * (1.0 - t * 0.5) + 0.46 * (t * 0.5);
-                            rgba32f[i + 2] = rgba32f[i + 2] * (1.0 - t * 0.5) + 0.38 * (t * 0.5);
-                        }
-                    }
+                }) {
+                    renderer.upload_environment_hdr_f16(&hdr_f16);
+                    uploaded_hdr = true;
                 }
-                renderer.upload_environment_hdr_rgba32f(w, h, &rgba32f);
-                uploaded_hdr = true;
             }
             ambient_intensity = if is_night {
-                0.09
+                0.018
             } else if is_bistro_day {
-                0.56
+                1.45
             } else if is_suntemple_interior {
-                0.24
+                0.095
             } else {
-                (env.diffuse_intensity * 1.85).clamp(0.18, 1.2)
+                (env.diffuse_intensity * 0.65).clamp(0.08, 0.45)
             };
             ibl_intensity = if is_night {
-                0.22
+                0.16
             } else if is_bistro_day {
-                1.15
+                0.42
             } else if is_suntemple_interior {
-                1.18
+                0.96
             } else {
-                (env.specular_intensity * 1.55).clamp(0.55, 2.2)
+                (env.specular_intensity * 1.10).clamp(0.35, 1.4)
             };
             exposure_ev = if is_bistro_day {
-                0.05
+                0.06
             } else if is_night {
                 0.08
+            } else if is_suntemple_interior {
+                -0.04
             } else {
                 env.exposure
             };
             bloom_intensity = if is_night {
-                0.52
+                0.34
             } else if is_bistro_day {
-                0.45
+                0.32
             } else {
-                0.22
+                0.18
+            };
+            bloom_threshold = if is_night {
+                1.02
+            } else if is_bistro_day {
+                1.06
+            } else {
+                1.22
+            };
+            ssao_radius = if is_night {
+                0.48
+            } else if is_suntemple_interior {
+                0.36
+            } else {
+                0.42
             };
         }
 
@@ -698,7 +799,7 @@ fn load_orca_mscene(
                         "standard" => 3,
                         _ => 0,
                     };
-                    let em_mul = if is_night { m.emissive_strength * 1.35 } else { m.emissive_strength };
+                    let em_mul = if is_night { m.emissive_strength * 1.25 } else { m.emissive_strength };
                     let em = [
                         m.emissive[0] * em_mul,
                         m.emissive[1] * em_mul,
@@ -771,6 +872,12 @@ fn load_orca_mscene(
     }
 
     app.tick(0.0);
+    let t_spawn_ms = t_spawn.elapsed().as_secs_f64() * 1000.0;
+    let load_ms = t_total.elapsed().as_secs_f64() * 1000.0;
+    tracing::info!(
+        target: "me_editor::load",
+        "Loaded {sample_rel}/{scene_file} in {load_ms:.0}ms (manifest={t_manifest_ms:.0}ms, meshes={t_mesh_ms:.0}ms, textures={t_tex_ms:.0}ms, gpu={t_gpu_ms:.0}ms, spawn+hdr={t_spawn_ms:.0}ms)"
+    );
 
     Ok(LoadedOrcaScene {
         title: if parsed.name.is_empty() {
@@ -781,7 +888,6 @@ fn load_orca_mscene(
         count,
         total_tris,
         point_light_count,
-        is_night,
         cam_pos,
         cam_rot,
         cam_fov,
@@ -789,6 +895,9 @@ fn load_orca_mscene(
         ibl_intensity,
         exposure_ev,
         bloom_intensity,
+        bloom_threshold,
+        ssao_radius,
+        load_ms,
         first_mesh_name,
         assets_dir,
     })

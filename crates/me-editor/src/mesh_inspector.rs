@@ -438,7 +438,7 @@ pub fn sync_selected_glb_preview(state: &EditorState, renderer: &mut me_render::
     }
     let stem = path.file_stem().map(|s| s.to_string_lossy().to_string()).unwrap_or_else(|| "Model".into());
     if let Ok(raw) = std::fs::read(path)
-        && let Ok(cache) = CookCache::new(state.project_root.join(".mengine/cache"), 512 * 1024 * 1024)
+        && let Ok(cache) = CookCache::new(state.project_root.join("Library/Cache"), 512 * 1024 * 1024)
         && let Ok(cooked) = cook_gltf_mesh(&cache, CookKey::compute(&raw, &[], b"gltf_mesh_v2"), path)
         && let Some(mid) = renderer.upload_named_mesh(stem, Some(rel), &cooked)
         && let Some(meta) = renderer.mesh_metadata(mid).cloned()
@@ -458,7 +458,7 @@ fn cached_glb_metadata(state: &EditorState, path: &Path) -> MeshMetadata {
         return reg.clone();
     }
     let meta = if let Ok(raw) = std::fs::read(path)
-        && let Ok(cache) = CookCache::new(state.project_root.join(".mengine/cache"), 512 * 1024 * 1024)
+        && let Ok(cache) = CookCache::new(state.project_root.join("Library/Cache"), 512 * 1024 * 1024)
         && let Ok(cooked) = cook_gltf_mesh(&cache, CookKey::compute(&raw, &[], b"gltf_mesh_v2"), path)
     {
         MeshMetadata::from_cooked(1, stem, Some(state.asset_rel(path)), false, &cooked)

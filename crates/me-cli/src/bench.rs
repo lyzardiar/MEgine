@@ -294,7 +294,7 @@ fn run_aaa_scene_gpu_bench(
     }
 
     let cache = me_asset::CookCache::new(
-        scene_dir.join(".mengine").join("cache"),
+        scene_dir.join("Library").join("Cache"),
         4 * 1024 * 1024 * 1024,
     )
     .map_err(|e| e.to_string())?;

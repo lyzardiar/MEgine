@@ -137,6 +137,29 @@ impl MaterialTextureBank {
         upload_layer_with_mips(gpu, &self.normal_texture, 0, self.normal_size, &flat_n, false, true);
     }
 
+    pub fn target_sizes_for_scene(
+        gpu: &GpuDevice,
+        need_albedo: u32,
+        need_normal: u32,
+        need_orm: u32,
+        need_emissive: u32,
+    ) -> (u32, u32, u32, u32) {
+        let device_max = gpu.device.limits().max_texture_array_layers;
+        let a_layers = (need_albedo + 4).clamp(16, device_max.min(320));
+        let n_layers = (need_normal + 4).clamp(16, device_max.min(320));
+        let o_layers = (need_orm + 4).clamp(16, device_max.min(320));
+        let e_layers = (need_emissive + 4).clamp(8, device_max.min(128));
+        if gpu.caps.is_software {
+            (256u32, 256u32, 256u32, 128u32)
+        } else {
+            let a_sz = if a_layers <= 260 { 1024 } else { 512 };
+            let n_sz = if n_layers <= 80 { 1024 } else { 512 };
+            let o_sz = if o_layers <= 80 { 1024 } else { 512 };
+            let e_sz = if e_layers <= 32 { 512 } else { 256 };
+            (a_sz, n_sz, o_sz, e_sz)
+        }
+    }
+
     /// Reallocate texture arrays sized specifically for the incoming scene's unique texture counts,
     /// granting native 1024x1024 crispness wherever VRAM allows.
     pub fn configure_for_scene(
@@ -152,16 +175,8 @@ impl MaterialTextureBank {
         let n_layers = (need_normal + 4).clamp(16, device_max.min(320));
         let o_layers = (need_orm + 4).clamp(16, device_max.min(320));
         let e_layers = (need_emissive + 4).clamp(8, device_max.min(128));
-
-        let (a_size, n_size, o_size, e_size) = if gpu.caps.is_software {
-            (256u32, 256u32, 256u32, 128u32)
-        } else {
-            let a_sz = if a_layers <= 260 { 1024 } else { 512 };
-            let n_sz = if n_layers <= 80 { 1024 } else { 512 };
-            let o_sz = if o_layers <= 80 { 1024 } else { 512 };
-            let e_sz = if e_layers <= 32 { 512 } else { 256 };
-            (a_sz, n_sz, o_sz, e_sz)
-        };
+        let (a_size, n_size, o_size, e_size) =
+            Self::target_sizes_for_scene(gpu, need_albedo, need_normal, need_orm, need_emissive);
 
         if a_size != self.albedo_size || a_layers > self.albedo_max_layers {
             let (tex, view) = create_array_tex(gpu, "me-render-albedo-array", a_size, a_layers, wgpu::TextureFormat::Rgba8UnormSrgb);
@@ -206,44 +221,79 @@ impl MaterialTextureBank {
         if self.next_albedo_layer >= self.albedo_max_layers || w == 0 || h == 0 {
             return 0;
         }
-        let layer = self.next_albedo_layer;
-        self.next_albedo_layer += 1;
-        let resized = resample_rgba_bilinear(w, h, rgba, self.albedo_size);
-        upload_layer_with_mips(gpu, &self.albedo_texture, layer, self.albedo_size, &resized, true, false);
-        layer
+        let blob = prepare_texture_mips_rgba(w, h, rgba, self.albedo_size, true, false);
+        self.upload_albedo_prepared(gpu, &blob)
     }
 
     pub fn upload_normal_rgba(&mut self, gpu: &GpuDevice, w: u32, h: u32, rgba: &[u8]) -> u32 {
         if self.next_normal_layer >= self.normal_max_layers || w == 0 || h == 0 {
             return 0;
         }
-        let layer = self.next_normal_layer;
-        self.next_normal_layer += 1;
-        let mut resized = resample_rgba_bilinear(w, h, rgba, self.normal_size);
-        renormalize_normals(&mut resized);
-        upload_layer_with_mips(gpu, &self.normal_texture, layer, self.normal_size, &resized, false, true);
-        layer
+        let blob = prepare_texture_mips_rgba(w, h, rgba, self.normal_size, false, true);
+        self.upload_normal_prepared(gpu, &blob)
     }
 
     pub fn upload_orm_rgba(&mut self, gpu: &GpuDevice, w: u32, h: u32, rgba: &[u8]) -> u32 {
         if self.next_orm_layer >= self.orm_max_layers || w == 0 || h == 0 {
             return 0;
         }
-        let layer = self.next_orm_layer;
-        self.next_orm_layer += 1;
-        let resized = resample_rgba_bilinear(w, h, rgba, self.orm_size);
-        upload_layer_with_mips(gpu, &self.orm_texture, layer, self.orm_size, &resized, false, false);
-        layer
+        let blob = prepare_texture_mips_rgba(w, h, rgba, self.orm_size, false, false);
+        self.upload_orm_prepared(gpu, &blob)
     }
 
     pub fn upload_emissive_rgba(&mut self, gpu: &GpuDevice, w: u32, h: u32, rgba: &[u8]) -> u32 {
         if self.next_emissive_layer >= self.emissive_max_layers || w == 0 || h == 0 {
             return 0;
         }
+        let blob = prepare_texture_mips_rgba(w, h, rgba, self.emissive_size, true, false);
+        self.upload_emissive_prepared(gpu, &blob)
+    }
+
+    pub fn upload_albedo_prepared(&mut self, gpu: &GpuDevice, mip_blob: &[u8]) -> u32 {
+        if self.next_albedo_layer >= self.albedo_max_layers
+            || mip_blob.len() < prepared_mip_chain_byte_len(self.albedo_size)
+        {
+            return 0;
+        }
+        let layer = self.next_albedo_layer;
+        self.next_albedo_layer += 1;
+        upload_prepared_mips(gpu, &self.albedo_texture, layer, self.albedo_size, mip_blob);
+        layer
+    }
+
+    pub fn upload_normal_prepared(&mut self, gpu: &GpuDevice, mip_blob: &[u8]) -> u32 {
+        if self.next_normal_layer >= self.normal_max_layers
+            || mip_blob.len() < prepared_mip_chain_byte_len(self.normal_size)
+        {
+            return 0;
+        }
+        let layer = self.next_normal_layer;
+        self.next_normal_layer += 1;
+        upload_prepared_mips(gpu, &self.normal_texture, layer, self.normal_size, mip_blob);
+        layer
+    }
+
+    pub fn upload_orm_prepared(&mut self, gpu: &GpuDevice, mip_blob: &[u8]) -> u32 {
+        if self.next_orm_layer >= self.orm_max_layers
+            || mip_blob.len() < prepared_mip_chain_byte_len(self.orm_size)
+        {
+            return 0;
+        }
+        let layer = self.next_orm_layer;
+        self.next_orm_layer += 1;
+        upload_prepared_mips(gpu, &self.orm_texture, layer, self.orm_size, mip_blob);
+        layer
+    }
+
+    pub fn upload_emissive_prepared(&mut self, gpu: &GpuDevice, mip_blob: &[u8]) -> u32 {
+        if self.next_emissive_layer >= self.emissive_max_layers
+            || mip_blob.len() < prepared_mip_chain_byte_len(self.emissive_size)
+        {
+            return 0;
+        }
         let layer = self.next_emissive_layer;
         self.next_emissive_layer += 1;
-        let resized = resample_rgba_bilinear(w, h, rgba, self.emissive_size);
-        upload_layer_with_mips(gpu, &self.emissive_texture, layer, self.emissive_size, &resized, true, false);
+        upload_prepared_mips(gpu, &self.emissive_texture, layer, self.emissive_size, mip_blob);
         layer
     }
 
@@ -256,29 +306,21 @@ impl MaterialTextureBank {
         h: u32,
         rgba32f: &[f32],
     ) {
-        if w == 0 || h == 0 || rgba32f.len() < (w * h * 4) as usize {
+        if let Some(blob) = prepare_environment_hdr_f16(w, h, rgba32f) {
+            self.upload_environment_hdr_f16(gpu, &blob);
+        }
+    }
+
+    /// Upload a pre-convolved `Rgba16Float` 9-mip HDRI pyramid produced by `prepare_environment_hdr_f16`.
+    pub fn upload_environment_hdr_f16(&mut self, gpu: &GpuDevice, f16_mip_blob: &[u8]) {
+        if f16_mip_blob.len() < prepared_env_hdr_byte_len() {
             return;
         }
-        let base = resample_hdr_equirect(w, h, rgba32f, ENV_HDR_WIDTH, ENV_HDR_HEIGHT);
-        let mut level = base;
         let mut lw = ENV_HDR_WIDTH;
         let mut lh = ENV_HDR_HEIGHT;
+        let mut off = 0usize;
         for mip in 0..ENV_HDR_MIPS {
-            // Apply separable spherical-wrap Gaussian blur on specular/irradiance mips so smooth
-            // metals get clean, silky reflections instead of high-frequency photo horizon blotches.
-            let upload_buf = if mip == 0 {
-                level.clone()
-            } else {
-                let passes = match mip {
-                    1 => 2,
-                    2 => 3,
-                    3 => 4,
-                    4 => 5,
-                    _ => 6,
-                };
-                blur_hdr_equirect(&level, lw, lh, passes)
-            };
-            let f16_bytes = pack_rgba32f_to_f16_bytes(&upload_buf);
+            let len = (lw * lh * 8) as usize;
             gpu.queue.write_texture(
                 wgpu::TexelCopyTextureInfo {
                     texture: &self.env_hdr_texture,
@@ -286,7 +328,7 @@ impl MaterialTextureBank {
                     origin: wgpu::Origin3d::ZERO,
                     aspect: wgpu::TextureAspect::All,
                 },
-                &f16_bytes,
+                &f16_mip_blob[off..off + len],
                 wgpu::TexelCopyBufferLayout {
                     offset: 0,
                     bytes_per_row: Some(lw * 8),
@@ -298,12 +340,9 @@ impl MaterialTextureBank {
                     depth_or_array_layers: 1,
                 },
             );
-            if mip + 1 < ENV_HDR_MIPS {
-                let (nw, nh) = ((lw / 2).max(1), (lh / 2).max(1));
-                level = downsample_hdr_2x2(&upload_buf, lw, lh, nw, nh);
-                lw = nw;
-                lh = nh;
-            }
+            off += len;
+            lw = (lw / 2).max(1);
+            lh = (lh / 2).max(1);
         }
     }
 
@@ -426,22 +465,114 @@ fn renormalize_normals(rgba: &mut [u8]) {
     }
 }
 
-fn upload_layer_with_mips(
+/// Total byte length of a flat RGBA8 full mipmap chain starting at square `base_size`.
+pub fn prepared_mip_chain_byte_len(base_size: u32) -> usize {
+    let mut s = base_size;
+    let mut total = 0usize;
+    loop {
+        total += (s * s * 4) as usize;
+        if s <= 1 {
+            break;
+        }
+        s = (s / 2).max(1);
+    }
+    total
+}
+
+/// CPU-parallel-safe helper: resizes an RGBA8 image to `target_size`, optionally renormalizes
+/// normal vectors, and generates the entire mip chain into one contiguous byte buffer.
+pub fn prepare_texture_mips_rgba(
+    w: u32,
+    h: u32,
+    rgba: &[u8],
+    target_size: u32,
+    srgb: bool,
+    is_normal: bool,
+) -> Vec<u8> {
+    let mut cur = resample_rgba_bilinear(w, h, rgba, target_size);
+    if is_normal {
+        renormalize_normals(&mut cur);
+    }
+    let mut out = Vec::with_capacity(prepared_mip_chain_byte_len(target_size));
+    let s2l = if srgb { Some(srgb_to_linear_lut()) } else { None };
+    let l2s = if srgb { Some(linear_to_srgb_lut()) } else { None };
+    let mut cur_size = target_size;
+    loop {
+        out.extend_from_slice(&cur);
+        if cur_size <= 1 {
+            break;
+        }
+        let next_size = (cur_size / 2).max(1);
+        cur = downsample_rgba_2x2(&cur, cur_size as usize, next_size as usize, s2l, l2s);
+        if is_normal {
+            renormalize_normals(&mut cur);
+        }
+        cur_size = next_size;
+    }
+    out
+}
+
+/// Total byte length of a pre-convolved `Rgba16Float` 9-mip equirectangular HDRI pyramid.
+pub fn prepared_env_hdr_byte_len() -> usize {
+    let mut lw = ENV_HDR_WIDTH;
+    let mut lh = ENV_HDR_HEIGHT;
+    let mut total = 0usize;
+    for _ in 0..ENV_HDR_MIPS {
+        total += (lw * lh * 8) as usize;
+        lw = (lw / 2).max(1);
+        lh = (lh / 2).max(1);
+    }
+    total
+}
+
+/// CPU-parallel-safe helper: resamples and GGX-convolves an equirectangular RGBA32F HDRI into a
+/// contiguous 9-mip `Rgba16Float` pyramid ready for instant GPU upload or disk caching.
+pub fn prepare_environment_hdr_f16(w: u32, h: u32, rgba32f: &[f32]) -> Option<Vec<u8>> {
+    if w == 0 || h == 0 || rgba32f.len() < (w * h * 4) as usize {
+        return None;
+    }
+    let mut out = Vec::with_capacity(prepared_env_hdr_byte_len());
+    let mut level = resample_hdr_equirect(w, h, rgba32f, ENV_HDR_WIDTH, ENV_HDR_HEIGHT);
+    let mut lw = ENV_HDR_WIDTH;
+    let mut lh = ENV_HDR_HEIGHT;
+    for mip in 0..ENV_HDR_MIPS {
+        let upload_buf = if mip == 0 {
+            level.clone()
+        } else {
+            // Progressive GGX-matched spherical blur so mid-roughness metals (0.35..0.60) reflect
+            // silky smooth broad light lobes instead of sharp photo horizon artifacts.
+            let passes = match mip {
+                1 => 3,
+                2 => 6,
+                3 => 9,
+                4 => 12,
+                _ => 14,
+            };
+            blur_hdr_equirect(&level, lw, lh, passes)
+        };
+        out.extend_from_slice(&pack_rgba32f_to_f16_bytes(&upload_buf));
+        if mip + 1 < ENV_HDR_MIPS {
+            let (nw, nh) = ((lw / 2).max(1), (lh / 2).max(1));
+            level = downsample_hdr_2x2(&upload_buf, lw, lh, nw, nh);
+            lw = nw;
+            lh = nh;
+        }
+    }
+    Some(out)
+}
+
+fn upload_prepared_mips(
     gpu: &GpuDevice,
     texture: &wgpu::Texture,
     layer: u32,
     base_size: u32,
-    base_rgba: &[u8],
-    srgb: bool,
-    is_normal: bool,
+    mip_blob: &[u8],
 ) {
     let mip_count = base_size.ilog2() + 1;
     let mut cur_size = base_size;
-    let mut cur_data = base_rgba.to_vec();
-    let s2l = if srgb { Some(srgb_to_linear_lut()) } else { None };
-    let l2s = if srgb { Some(linear_to_srgb_lut()) } else { None };
-
+    let mut off = 0usize;
     for mip in 0..mip_count {
+        let len = (cur_size * cur_size * 4) as usize;
         gpu.queue.write_texture(
             wgpu::TexelCopyTextureInfo {
                 texture,
@@ -449,7 +580,7 @@ fn upload_layer_with_mips(
                 origin: wgpu::Origin3d { x: 0, y: 0, z: layer },
                 aspect: wgpu::TextureAspect::All,
             },
-            &cur_data,
+            &mip_blob[off..off + len],
             wgpu::TexelCopyBufferLayout {
                 offset: 0,
                 bytes_per_row: Some(cur_size * 4),
@@ -461,16 +592,25 @@ fn upload_layer_with_mips(
                 depth_or_array_layers: 1,
             },
         );
-        if cur_size == 1 {
+        off += len;
+        if cur_size <= 1 {
             break;
         }
-        let next_size = (cur_size / 2).max(1);
-        cur_data = downsample_rgba_2x2(&cur_data, cur_size as usize, next_size as usize, s2l, l2s);
-        if is_normal {
-            renormalize_normals(&mut cur_data);
-        }
-        cur_size = next_size;
+        cur_size = (cur_size / 2).max(1);
     }
+}
+
+fn upload_layer_with_mips(
+    gpu: &GpuDevice,
+    texture: &wgpu::Texture,
+    layer: u32,
+    base_size: u32,
+    base_rgba: &[u8],
+    srgb: bool,
+    is_normal: bool,
+) {
+    let blob = prepare_texture_mips_rgba(base_size, base_size, base_rgba, base_size, srgb, is_normal);
+    upload_prepared_mips(gpu, texture, layer, base_size, &blob);
 }
 
 fn downsample_rgba_2x2(

@@ -15,9 +15,9 @@ pub mod meta;
 pub mod server;
 
 pub use cooker::{
-    cook_gltf_mesh, cook_texture_bc7, cook_texture_bc5_normal, load_cooked_mesh,
-    load_cooked_texture, CookCache, CookKey, CookedMesh, CookedTexture, CookedTextureFormat,
-    CookedVertex, MipSlice,
+    cook_gltf_mesh, cook_gltf_mesh_uncached, cook_texture_bc7, cook_texture_bc5_normal,
+    load_cooked_mesh, load_cooked_texture, CookCache, CookKey, CookedMesh, CookedTexture,
+    CookedTextureFormat, CookedVertex, MipSlice,
 };
 pub use material::{AlphaMode, MaterialAsset, ShadingModel};
 pub use meta::{AssetDatabase, AssetMeta, ImporterKind, TextureImportSettings};
