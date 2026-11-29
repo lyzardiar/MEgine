@@ -58,8 +58,18 @@ pub fn run_capture_editor(out_path: &Path, args: &[String]) {
             "mesh" => state::OpenMenu::MeshPick,
             "shading" => state::OpenMenu::Shading,
             "aspect" => state::OpenMenu::GameAspect,
+            "hierctx" => {
+                editor_state.context_pos = [160.0, 220.0];
+                state::OpenMenu::HierContext
+            }
             _ => state::OpenMenu::None,
         };
+    }
+    if let Some(hq) = arg_value(args, "--hier-search") {
+        editor_state.hierarchy_search = hq.to_owned();
+    }
+    if args.iter().any(|a| a == "--hier-rename") {
+        editor_state.begin_rename_selected(&app);
     }
     if let Some(h) = arg_value(args, "--hover") {
         editor_state.hovered = h.to_owned();

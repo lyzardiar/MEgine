@@ -10,7 +10,8 @@ pub mod transaction;
 pub use format::{
     capture_scene_snapshot, instantiate_prefab, load_scene_bin, load_scene_ron,
     restore_scene_snapshot, save_scene_bin, save_scene_ron, EntityRecord, PrefabAsset,
-    PrefabOverride, SceneAsset, SceneName, SceneTag, SCENE_SCHEMA_VERSION,
+    PrefabOverride, SceneActive, SceneAsset, SceneLayer, SceneName, SceneStatic, SceneTag,
+    SCENE_SCHEMA_VERSION,
 };
 pub use transaction::{
     CommittedTransaction, DryRunReport, SceneOp, TransactionBatch, TransactionLog, TxError,

@@ -226,6 +226,8 @@ pub fn handle_unity_command(
         "CreateAudioBtn" => state.spawn_gameobject("audio_source", None, app),
         "AlignWithViewBtn" => state.align_selected_with_view(app),
         "MoveToViewBtn" => state.move_selected_to_view(app),
+        "ToggleActiveBtn" => state.toggle_active_selected(app),
+        "HierRenameBtn" => state.begin_rename_selected(app),
         "UnparentBtn" => state.unparent_selected(app),
 
         // Component menu & Add Component
@@ -272,6 +274,10 @@ pub fn route_dynamic_click(
         }
     } else if let Some(bits) = other.strip_prefix("Fold_Ent_").and_then(|s| s.parse::<u64>().ok()) {
         toggle_set(&mut state.collapsed_nodes, bits);
+    } else if let Some(bits) = other.strip_prefix("HierVis_").and_then(|s| s.parse::<u64>().ok()) {
+        toggle_set(&mut state.hidden_entities, bits);
+    } else if let Some(bits) = other.strip_prefix("HierLock_").and_then(|s| s.parse::<u64>().ok()) {
+        toggle_set(&mut state.locked_entities, bits);
     } else if let Some(i) = other.strip_prefix("AssetFold_").and_then(|s| s.parse::<usize>().ok()) {
         if let Some(e) = state.asset_index.get(i) {
             toggle_dir(state, e.path.clone());

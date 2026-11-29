@@ -96,6 +96,7 @@ pub fn attach_active_popover(
                 MenuEntry::Separator,
                 MenuEntry::Item { id: "AlignWithViewBtn", icon: Some(ic::CROSSHAIR), label: "Align With View", shortcut: "Ctrl+Shift+F", enabled: has_sel, checked: false },
                 MenuEntry::Item { id: "MoveToViewBtn", icon: Some(ic::LOCATE_FIXED), label: "Move To View", shortcut: "Ctrl+Alt+F", enabled: has_sel, checked: false },
+                MenuEntry::Item { id: "ToggleActiveBtn", icon: Some(ic::EYE), label: "Toggle Active State", shortcut: "Alt+Shift+A", enabled: has_sel, checked: false },
                 MenuEntry::Item { id: "UnparentBtn", icon: Some(ic::ARROW_LEFT), label: "Unparent", shortcut: "", enabled: has_parent, checked: false },
             ],
         ),
@@ -169,6 +170,24 @@ pub fn attach_active_popover(
                 item("CreateAudioBtn", Some(ic::MUSIC), "Audio Source", ""),
             ],
         ),
+        OpenMenu::HierContext => (
+            "__CONTEXT__",
+            vec![
+                MenuEntry::Item { id: "HierRenameBtn", icon: Some(ic::FILE_TEXT), label: "Rename", shortcut: "F2", enabled: has_sel, checked: false },
+                MenuEntry::Item { id: "HierDupBtn", icon: Some(ic::COPY), label: "Duplicate", shortcut: "Ctrl+D", enabled: has_sel, checked: false },
+                MenuEntry::Item { id: "HierDelBtn", icon: Some(ic::TRASH_2), label: "Delete", shortcut: "Del", enabled: has_sel, checked: false },
+                MenuEntry::Separator,
+                MenuEntry::Item { id: "ToggleActiveBtn", icon: Some(ic::EYE), label: "Toggle Active", shortcut: "Alt+Shift+A", enabled: has_sel, checked: false },
+                MenuEntry::Item { id: "CreateChildBtn", icon: Some(ic::PLUS), label: "Create Empty Child", shortcut: "", enabled: has_sel, checked: false },
+                MenuEntry::Item { id: "UnparentBtn", icon: Some(ic::ARROW_LEFT), label: "Unparent", shortcut: "", enabled: has_parent, checked: false },
+                MenuEntry::Item { id: "InspFocusBtn", icon: Some(ic::CROSSHAIR), label: "Focus", shortcut: "F", enabled: has_sel, checked: false },
+                MenuEntry::Separator,
+                item("CreateEmptyBtn", Some(ic::BOX), "Create Empty", ""),
+                item("CreateCubeBtn", Some(ic::BOX), "3D Object: Cube", ""),
+                item("CreateSphereBtn", Some(ic::CIRCLE), "3D Object: Sphere", ""),
+                item("CreateLightBtn", Some(ic::LIGHTBULB), "Light: Point Light", ""),
+            ],
+        ),
         OpenMenu::AddComponent => (
             "OpenAddCompBtn",
             vec![
@@ -231,6 +250,10 @@ pub fn attach_active_popover(
             ],
         ),
     };
-    let r = find_rect(tree, anchor).unwrap_or(UiRect { x: 100.0, y: TITLE_H, width: 0.0, height: 0.0 });
+    let r = if anchor == "__CONTEXT__" {
+        UiRect { x: state.context_pos[0], y: state.context_pos[1], width: 0.0, height: 0.0 }
+    } else {
+        find_rect(tree, anchor).unwrap_or(UiRect { x: 100.0, y: TITLE_H, width: 0.0, height: 0.0 })
+    };
     kit::menu_popover(tree, state, root, [r.x, r.y, r.width, r.height], [win_w, win_h], &entries);
 }

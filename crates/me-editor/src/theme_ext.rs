@@ -57,6 +57,9 @@ pub mod pk {
     pub const IC_LIGHT: [f32; 4] = hex(0xE8C547);
     pub const IC_MESH: [f32; 4] = hex(0xC792EA);
     pub const IC_NODE: [f32; 4] = hex(0xB0B0B0);
+    pub const IC_PHYSICS: [f32; 4] = hex(0x4FC1A6);
+    pub const IC_AUDIO: [f32; 4] = hex(0xF5A524);
+    pub const IC_ANIM: [f32; 4] = hex(0x56B8F5);
     pub const IC_FOLDER: [f32; 4] = hex(0x3E9BFA);
     pub const IC_FOLDER_TEX: [f32; 4] = hex(0x5BBF5B);
     pub const IC_DB: [f32; 4] = hex(0xE8B53D);
@@ -189,6 +192,8 @@ pub enum OpenMenu {
     Layout,
     /// Hierarchy `+` create menu.
     Create,
+    /// Hierarchy right-click context menu.
+    HierContext,
     /// Inspector `Add Component`.
     AddComponent,
     /// Inspector MeshRenderer `Mesh` field picker.

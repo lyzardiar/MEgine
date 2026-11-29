@@ -11,6 +11,7 @@ mod controls;
 mod gizmo_drag;
 mod headless;
 mod inspector_panel;
+mod keyboard;
 mod kit;
 mod menus;
 mod panels;
@@ -123,10 +124,21 @@ pub(crate) fn overlay_cfg(app: &App, state: &EditorState) -> ViewportOverlayConf
 }
 
 /// Build the `ExtractedScene` for the currently active viewport tab:
-/// `Scene` uses the independent editor camera; `Game` renders through `MainCamera`.
+/// `Scene` uses the independent editor camera and hides `hidden_entities`;
+/// `Game` renders through `MainCamera`. Both skip `SceneActive(false)` entities.
 pub(crate) fn active_viewport_scene(app: &App, state: &EditorState, aspect: f32) -> ExtractedScene {
     let mut scene = app.world.resource::<ExtractedScene>().clone();
-    if state.viewport_tab == state::ViewportTab::Scene {
+    let is_scene = state.viewport_tab == state::ViewportTab::Scene;
+    scene.draws.retain(|d| {
+        if !EditorState::is_entity_active(app, d.entity) {
+            return false;
+        }
+        if is_scene && state.hidden_entities.contains(&d.entity.to_bits()) {
+            return false;
+        }
+        true
+    });
+    if is_scene {
         scene.camera = state.build_scene_camera(aspect);
     }
     scene

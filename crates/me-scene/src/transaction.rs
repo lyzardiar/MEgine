@@ -371,6 +371,14 @@ fn apply_single_op(
                     if world.get_entity(pe).is_err() {
                         return Err(TxError::UnknownEntity(p));
                     }
+                    // Reject ancestor -> descendant parenting cycles
+                    let mut walk = Some(pe);
+                    while let Some(cur) = walk {
+                        if cur == e {
+                            return Err(TxError::InvalidParent(*entity_bits));
+                        }
+                        walk = world.get::<ParentEntity>(cur).map(|par| par.0);
+                    }
                     Some(pe)
                 }
                 None => None,

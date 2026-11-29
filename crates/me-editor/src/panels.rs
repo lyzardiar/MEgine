@@ -1,22 +1,29 @@
-//! PinK GAME SIDEBAR: `HIERARCHY` (real `ParentEntity` tree, virtualized) + `ASSETS` (asset-DB tree).
+//! Unity-aligned Hierarchy + optional Assets sidebar:
+//! - Real `ParentEntity` tree with Scene Root dirty `*` & count badge, virtualized rows
+//! - Left-gutter Scene Visibility (Eye) & Picking Lock toggles, inactive entity dimming
+//! - Unity `t:` type search (`t:Light`, `t:Camera`, `t:Mesh`, `t:Physics`, `t:Audio`, `t:Timeline`)
+//! - Inline `F2` Rename input + Drag-and-drop reparent highlight.
 
 use crate::kit::{self, TreeRowSpec, ROW_H};
 use crate::state::{DiskAssetEntry, EditorState, FocusPanel, FocusedInput};
 use crate::theme_ext::pk;
 use crate::workspace::h_splitter;
+use me_anim::TimelinePlayer;
 use me_app::App;
+use me_audio::{AudioListener, AudioSource};
 use me_ecs::{Entity, LocalTransform, ParentEntity};
+use me_physics::{Collider3D, RigidBody3D};
 use me_render::{Camera3D, DirectionalLight, MeshRenderer, PointLight};
 use me_scene::SceneName;
 use me_ui::icons::lucide as ic;
-use me_ui::{FlexDir, FontKind, UiNodeId, UiStyle, UiTree, WidgetKind};
+use me_ui::{Align, FlexDir, FontKind, TextAlign, UiNodeId, UiStyle, UiTree, WidgetKind};
 use std::collections::HashMap;
 use std::path::Path;
 
-pub const SIDEBAR_HEADER_H: f32 = 36.0;
+pub const SIDEBAR_HEADER_H: f32 = 34.0;
 const SECTION_HDR_H: f32 = 24.0;
 const TOOLBAR_H: f32 = 30.0;
-/// Sentinel key for the scene root row in `collapsed_nodes`.
+/// Sentinel key for the scene root row in `collapsed_nodes` / `hier_drop_target`.
 pub const SCENE_ROOT_KEY: u64 = u64::MAX;
 
 pub fn build_sidebar(tree: &mut UiTree, app: &mut App, state: &EditorState, w: f32, h: f32) -> UiNodeId {
@@ -82,6 +89,8 @@ struct HierNode {
     name: String,
     icon: char,
     color: [f32; 4],
+    active: bool,
+    type_tags: &'static str,
     children: Vec<Entity>,
 }
 
@@ -101,45 +110,51 @@ fn build_hierarchy_section(tree: &mut UiTree, app: &mut App, state: &EditorState
     let add = kit::icon_btn(tree, state, "Hier_Create", ic::PLUS, 24.0, 16.0, state.open_menu == crate::state::OpenMenu::Create, pk::TEXT);
     tree.add_child(bar, add);
     let focused = state.focused_input == FocusedInput::HierarchySearch;
-    let search = kit::search_box(tree, "HierarchySearchInput", &state.hierarchy_search, "Search Name", focused, &state.ime_preedit);
+    let search = kit::search_box(tree, "HierarchySearchInput", &state.hierarchy_search, "Search or t:Light", focused, &state.ime_preedit);
     tree.add_child(bar, search);
     let collapse = kit::icon_btn(tree, state, "HierCollapseAll", ic::COPY_MINUS, 24.0, 14.0, false, pk::TEXT);
     tree.add_child(bar, collapse);
     tree.add_child(sec, bar);
 
-    // Gather nodes + real parent/child links.
+    // Gather nodes + real parent/child links + component types.
     let mut nodes: HashMap<Entity, HierNode> = HashMap::new();
     let mut parent_of: Vec<(Entity, Entity)> = Vec::new();
     let mut roots: Vec<Entity> = Vec::new();
-    let mut q = app.world.query_filtered::<(
-        Entity,
-        &SceneName,
-        Option<&ParentEntity>,
-        Option<&Camera3D>,
-        Option<&DirectionalLight>,
-        Option<&PointLight>,
-        Option<&MeshRenderer>,
-    ), me_ecs::With<LocalTransform>>();
-    for (e, name, parent, cam, sun, pt, mesh) in q.iter(&app.world) {
-        let (icon, color) = if cam.is_some() {
-            (ic::VIDEO, pk::IC_CAMERA)
-        } else if sun.is_some() {
-            (ic::SUN, pk::IC_LIGHT)
-        } else if pt.is_some() {
-            (ic::LIGHTBULB, pk::IC_LIGHT)
+    let entities: Vec<Entity> = app
+        .world
+        .query_filtered::<Entity, me_ecs::With<LocalTransform>>()
+        .iter(&app.world)
+        .collect();
+    for e in entities {
+        let name = app.world.get::<SceneName>(e).map(|n| n.0.clone()).unwrap_or_else(|| format!("Entity#{}", e.index()));
+        let active = EditorState::is_entity_active(app, e);
+        let cam = app.world.get::<Camera3D>(e).is_some();
+        let sun = app.world.get::<DirectionalLight>(e).is_some();
+        let pt = app.world.get::<PointLight>(e).is_some();
+        let mesh = app.world.get::<MeshRenderer>(e);
+        let phys = app.world.get::<RigidBody3D>(e).is_some() || app.world.get::<Collider3D>(e).is_some();
+        let audio = app.world.get::<AudioSource>(e).is_some() || app.world.get::<AudioListener>(e).is_some();
+        let anim = app.world.get::<TimelinePlayer>(e).is_some();
+        let (icon, color, type_tags) = if cam {
+            (ic::VIDEO, pk::IC_CAMERA, "camera")
+        } else if sun {
+            (ic::SUN, pk::IC_LIGHT, "light directional")
+        } else if pt {
+            (ic::LIGHTBULB, pk::IC_LIGHT, "light point")
+        } else if phys {
+            (ic::PACKAGE, pk::IC_PHYSICS, "physics rigidbody collider mesh")
+        } else if audio {
+            (ic::MUSIC, pk::IC_AUDIO, "audio")
+        } else if anim {
+            (ic::ACTIVITY, pk::IC_ANIM, "timeline animation")
         } else if let Some(m) = mesh {
-            let g = match m.mesh_id {
-                0 => ic::BOX,
-                1 => ic::CIRCLE,
-                2 => ic::SQUARE,
-                _ => ic::HEXAGON,
-            };
-            (g, pk::IC_MESH)
+            let g = match m.mesh_id { 0 => ic::BOX, 1 => ic::CIRCLE, 2 => ic::SQUARE, _ => ic::HEXAGON };
+            (g, pk::IC_MESH, "mesh renderer")
         } else {
-            (ic::BOX, pk::IC_NODE)
+            (ic::BOX, pk::IC_NODE, "empty")
         };
-        nodes.insert(e, HierNode { name: name.0.clone(), icon, color, children: Vec::new() });
-        match parent {
+        nodes.insert(e, HierNode { name, icon, color, active, type_tags, children: Vec::new() });
+        match app.world.get::<ParentEntity>(e) {
             Some(p) => parent_of.push((e, p.0)),
             None => roots.push(e),
         }
@@ -151,21 +166,26 @@ fn build_hierarchy_section(tree: &mut UiTree, app: &mut App, state: &EditorState
             roots.push(child);
         }
     }
-    let order = |v: &mut Vec<Entity>| v.sort_by_key(|e| e.index());
-    order(&mut roots);
+    roots.sort_by_key(|e| e.index());
     for n in nodes.values_mut() {
         n.children.sort_by_key(|e| e.index());
     }
 
-    // Flatten (scene root + DFS of expanded nodes, or flat search results).
-    struct Flat {
-        e: Option<Entity>,
-        depth: usize,
-    }
+    // Flatten (scene root + DFS of expanded nodes, or Unity `t:` + name search).
+    struct Flat { e: Option<Entity>, depth: usize }
     let mut flat: Vec<Flat> = Vec::new();
-    let filter = state.hierarchy_search.trim().to_ascii_lowercase();
-    if !filter.is_empty() {
-        let mut hits: Vec<Entity> = nodes.iter().filter(|(_, n)| n.name.to_ascii_lowercase().contains(&filter)).map(|(e, _)| *e).collect();
+    let raw_filter = state.hierarchy_search.trim().to_ascii_lowercase();
+    if !raw_filter.is_empty() {
+        let (type_q, name_q) = parse_unity_search(&raw_filter);
+        let mut hits: Vec<Entity> = nodes
+            .iter()
+            .filter(|(_, n)| {
+                let type_ok = type_q.is_empty() || n.type_tags.contains(&type_q);
+                let name_ok = name_q.is_empty() || n.name.to_ascii_lowercase().contains(&name_q);
+                type_ok && name_ok
+            })
+            .map(|(e, _)| *e)
+            .collect();
         hits.sort_by_key(|e| e.index());
         flat.extend(hits.into_iter().map(|e| Flat { e: Some(e), depth: 0 }));
     } else {
@@ -185,6 +205,13 @@ fn build_hierarchy_section(tree: &mut UiTree, app: &mut App, state: &EditorState
         }
     }
 
+    // Publish visible entity order for Up/Down keyboard navigation.
+    {
+        let mut ord = state.visible_hier_order.borrow_mut();
+        ord.clear();
+        ord.extend(flat.iter().filter_map(|f| f.e));
+    }
+
     let body_h = (h - hdr_h - TOOLBAR_H).max(0.0);
     let body = kit::grow_col(tree, "HierarchyBody", pk::CLEAR);
     let visible = (body_h / ROW_H).ceil() as usize + 1;
@@ -192,7 +219,10 @@ fn build_hierarchy_section(tree: &mut UiTree, app: &mut App, state: &EditorState
     set_scroll_max(state, 0, max_start as f32 * ROW_H);
     let start = ((state.hier_scroll / ROW_H).floor() as usize).min(max_start);
     let focused_panel = state.focus_panel == FocusPanel::Hierarchy;
-    let scene_label = state.active_scene_name.trim_end_matches(".ron").trim_end_matches(".mscene").to_owned();
+    let dirty = if state.scene_dirty { "*" } else { "" };
+    let scene_label = format!("{}{dirty}", state.active_scene_name.trim_end_matches(".ron").trim_end_matches(".mscene"));
+    let count_badge = nodes.len().to_string();
+
     for f in flat.iter().skip(start).take(visible) {
         let row = match f.e {
             None => kit::tree_row(
@@ -206,34 +236,16 @@ fn build_hierarchy_section(tree: &mut UiTree, app: &mut App, state: &EditorState
                     icon: ic::FLAME,
                     icon_color: pk::PINK,
                     label: &scene_label,
-                    label_color: pk::TEXT,
+                    label_color: pk::HI,
                     suffix: None,
-                    badge: None,
-                    selected: false,
-                    focused_panel,
+                    badge: Some((&count_badge, pk::MUTED)),
+                    selected: state.hier_drop_target == Some(SCENE_ROOT_KEY),
+                    focused_panel: true,
                 },
             ),
             Some(e) => {
                 let Some(n) = nodes.get(&e) else { continue };
-                let has_kids = !n.children.is_empty();
-                kit::tree_row(
-                    tree,
-                    state,
-                    TreeRowSpec {
-                        id: format!("EntityRow_{}", e.to_bits()),
-                        depth: f.depth,
-                        expanded: has_kids.then(|| !state.collapsed_nodes.contains(&e.to_bits())),
-                        fold_id: format!("Fold_Ent_{}", e.to_bits()),
-                        icon: n.icon,
-                        icon_color: n.color,
-                        label: &n.name,
-                        label_color: pk::TEXT,
-                        suffix: None,
-                        badge: None,
-                        selected: state.selected == Some(e),
-                        focused_panel,
-                    },
-                )
+                build_entity_row(tree, state, e, n, f.depth, focused_panel)
             }
         };
         tree.add_child(body, row);
@@ -242,12 +254,157 @@ fn build_hierarchy_section(tree: &mut UiTree, app: &mut App, state: &EditorState
     sec
 }
 
+fn parse_unity_search(q: &str) -> (String, String) {
+    let mut ty = String::new();
+    let mut name_parts = Vec::new();
+    for tok in q.split_whitespace() {
+        if let Some(rest) = tok.strip_prefix("t:") {
+            ty = rest.to_owned();
+        } else {
+            name_parts.push(tok);
+        }
+    }
+    (ty, name_parts.join(" "))
+}
+
+fn build_entity_row(
+    tree: &mut UiTree,
+    state: &EditorState,
+    e: Entity,
+    n: &HierNode,
+    depth: usize,
+    focused_panel: bool,
+) -> UiNodeId {
+    let bits = e.to_bits();
+    let id = format!("EntityRow_{bits}");
+    let hidden = state.hidden_entities.contains(&bits);
+    let locked = state.locked_entities.contains(&bits);
+    let is_drop = state.hier_drop_target == Some(bits);
+    let selected = state.selected == Some(e) || is_drop;
+    let renaming = state.focused_input == FocusedInput::HierarchyRename && state.rename_entity == Some(e);
+    let hovered_row = state.hovered == id || state.hovered == format!("HierVis_{bits}") || state.hovered == format!("HierLock_{bits}");
+
+    let (fill, bw, bc) = if is_drop {
+        (pk::SEL, 1.0, pk::PINK)
+    } else {
+        kit::row_fill(state, &id, selected, focused_panel)
+    };
+    let r = tree.spawn(
+        id.clone(),
+        WidgetKind::Button { label: String::new(), hovered: false, pressed: false },
+        UiStyle {
+            direction: FlexDir::Row,
+            height: Some(ROW_H),
+            gap: 4.0,
+            pad: Some([4.0, 0.0, 8.0, 0.0]),
+            corner_radius: 0.0,
+            border_width: bw,
+            border_color: bc,
+            fill_color: fill,
+            align_items: Some(Align::Center),
+            flex_shrink: 0.0,
+            clip_children: true,
+            ..Default::default()
+        },
+    );
+
+    // Unity left-gutter: Scene Visibility (Eye) + Picking Lock
+    let vis_col = if hidden { pk::PINK } else if hovered_row { pk::MUTED } else { [0.0; 4] };
+    let vis = tree.spawn(
+        format!("HierVis_{bits}"),
+        WidgetKind::Button { label: String::new(), hovered: false, pressed: false },
+        UiStyle { width: Some(15.0), height: Some(ROW_H), align_items: Some(Align::Center), justify: Some(Align::Center), flex_shrink: 0.0, ..Default::default() },
+    );
+    if vis_col[3] > 0.01 {
+        let i = kit::icon(tree, format!("HierVis_{bits}::ic"), ic::EYE, 11.0, vis_col);
+        tree.add_child(vis, i);
+    }
+    tree.add_child(r, vis);
+
+    let lock_col = if locked { pk::WARN } else if hovered_row { pk::MUTED } else { [0.0; 4] };
+    let lck = tree.spawn(
+        format!("HierLock_{bits}"),
+        WidgetKind::Button { label: String::new(), hovered: false, pressed: false },
+        UiStyle { width: Some(15.0), height: Some(ROW_H), align_items: Some(Align::Center), justify: Some(Align::Center), flex_shrink: 0.0, ..Default::default() },
+    );
+    if lock_col[3] > 0.01 {
+        let i = kit::icon(tree, format!("HierLock_{bits}::ic"), if locked { ic::LOCK } else { ic::LOCK_OPEN }, 11.0, lock_col);
+        tree.add_child(lck, i);
+    }
+    tree.add_child(r, lck);
+
+    // Tree indent + chevron
+    if depth > 0 {
+        let ind = kit::fixed(tree, format!("{id}::ind"), depth as f32 * 14.0, ROW_H);
+        tree.add_child(r, ind);
+    }
+    if !n.children.is_empty() {
+        let open = !state.collapsed_nodes.contains(&bits);
+        let chev = tree.spawn(
+            format!("Fold_Ent_{bits}"),
+            WidgetKind::Button { label: String::new(), hovered: false, pressed: false },
+            UiStyle { width: Some(14.0), height: Some(ROW_H), align_items: Some(Align::Center), justify: Some(Align::Center), flex_shrink: 0.0, ..Default::default() },
+        );
+        let g = if open { ic::CHEVRON_DOWN } else { ic::CHEVRON_RIGHT };
+        let ci = kit::icon(tree, format!("Fold_Ent_{bits}::ic"), g, 12.0, pk::TEXT);
+        tree.add_child(chev, ci);
+        tree.add_child(r, chev);
+    } else {
+        let pad = kit::fixed(tree, format!("{id}::pad"), 14.0, ROW_H);
+        tree.add_child(r, pad);
+    }
+
+    let ic_col = if !n.active || hidden { pk::DIM } else { n.color };
+    let icn = kit::icon(tree, format!("{id}::ic"), n.icon, 13.5, ic_col);
+    tree.add_child(r, icn);
+
+    if renaming {
+        let inp = tree.spawn(
+            "HierRenameInput",
+            WidgetKind::TextInput {
+                value: state.rename_draft.clone(),
+                placeholder: "Name".into(),
+                focused: true,
+                ime_preedit: state.ime_preedit.clone(),
+            },
+            UiStyle {
+                flex_grow: 1.0,
+                width: Some(0.0),
+                height: Some(19.0),
+                corner_radius: 3.0,
+                border_width: 1.0,
+                border_color: pk::PINK,
+                fill_color: pk::INPUT,
+                text_color: pk::WHITE,
+                text_align: TextAlign::Left,
+                font_size: 12.5,
+                pad: Some([4.0, 0.0, 4.0, 0.0]),
+                ..Default::default()
+            },
+        );
+        tree.add_child(r, inp);
+    } else {
+        let lbl_col = if !n.active || hidden {
+            pk::MUTED
+        } else if selected && focused_panel {
+            pk::WHITE
+        } else {
+            pk::TEXT
+        };
+        let t = kit::text_grow(tree, format!("{id}::lbl"), &n.name, 12.5, lbl_col, FontKind::Sans);
+        tree.add_child(r, t);
+    }
+    r
+}
+
 pub fn asset_icon(e: &DiskAssetEntry, expanded: bool) -> (char, [f32; 4]) {
     if e.is_dir {
         let tex = e.name.to_ascii_lowercase().contains("textur");
         (if expanded { ic::FOLDER_OPEN } else { ic::FOLDER }, if tex { pk::IC_FOLDER_TEX } else { pk::IC_FOLDER })
     } else if e.name.ends_with(".mscene.ron") || e.ext == "mscene" {
         (ic::FLAME, pk::PINK)
+    } else if e.name.ends_with(".mat.ron") || e.ext == "mat" {
+        (ic::CIRCLE, pk::IC_MESH)
     } else {
         match e.ext.as_str() {
             "glb" | "gltf" | "fbx" | "obj" => (ic::BOX, pk::IC_MODEL),
@@ -288,7 +445,6 @@ fn build_assets_section(tree: &mut UiTree, state: &EditorState, h: f32) -> UiNod
     tree.add_child(bar, collapse);
     tree.add_child(sec, bar);
 
-    // Flatten: root + DFS over expanded dirs (or flat search hits).
     let mut flat: Vec<(Option<usize>, usize)> = Vec::new();
     let filter = state.asset_search.trim().to_ascii_lowercase();
     if !filter.is_empty() {

@@ -6,30 +6,31 @@
 //! - Click routing by stable node IDs; decorative `parent::part` children resolve to their parent.
 
 use crate::control_actions::{
-    apply_slider_value, handle_unity_command, route_dynamic_click, set_view_mode, toggle_bottom,
-    toggle_dir, toggle_filter, toggle_play, toggle_right, toggle_set, zoom_camera,
+    apply_slider_value, handle_unity_command, route_dynamic_click, toggle_bottom,
+    toggle_dir, toggle_filter, toggle_right, toggle_set, zoom_camera,
 };
 use crate::gizmo_drag::{apply_gizmo_drag, scene_ray, try_begin_gizmo_drag, update_gizmo_hover, GizmoDragState};
 use crate::panels::SCENE_ROOT_KEY;
 use crate::project_panel::ZOOM_MIN;
 use crate::state::{
     euler_deg_to_quat, quat_to_euler_deg, AssetFavorite, BottomTab, ConsoleFilter, EditorState,
-    FocusPanel, FocusedInput, OpenMenu, RightTab, ViewportTab, WindowAction,
+    FocusPanel, FocusedInput, OpenMenu, RightTab, WindowAction,
 };
 use me_agent::{AgentRunState, ContextAttachment};
 use me_app::App;
 use me_base::{Quat, Vec3};
 use me_ecs::{Entity, LocalTransform};
-use me_render::{pick_entity_ray, DebugViewMode, GizmoMode, SceneRenderer};
+use me_render::{pick_entity_ray_filtered, GizmoMode, SceneRenderer};
 use me_ui::{UiNodeId, UiRect, UiTree};
-use winit::event::{ElementState, KeyEvent, MouseButton, MouseScrollDelta};
-use winit::keyboard::{KeyCode, ModifiersState, PhysicalKey};
+use winit::event::{ElementState, MouseButton, MouseScrollDelta};
+use winit::keyboard::ModifiersState;
 
 #[derive(Clone, Debug)]
-enum ActiveDrag {
+pub(crate) enum ActiveDrag {
     Orbit,
     Pan,
     Gizmo(GizmoDragState),
+    HierReparent { entity: Entity, start_y: f32, active: bool },
     ScrubTransform { kind: String, start_x: f32, initial: LocalTransform },
     Slider { id: String, rect: UiRect },
     Splitter { id: String, start_pos: [f32; 2], start_val: f32 },
@@ -40,7 +41,7 @@ pub struct EditorInputController {
     pub modifiers: ModifiersState,
     pub cursor_px: [f32; 2],
     pub move_axes: [f32; 3],
-    active_drag: Option<ActiveDrag>,
+    pub(crate) active_drag: Option<ActiveDrag>,
 }
 
 /// Climb from the hit node to the first interactive ancestor (names without `::`).
@@ -71,130 +72,7 @@ fn region_at(tree: &UiTree, x: f32, y: f32, regions: &[&str]) -> Option<String> 
     }
 }
 
-fn push_text(state: &mut EditorState, s: &str) {
-    match state.focused_input {
-        FocusedInput::AgentPrompt => state.agent_draft.push_str(s),
-        FocusedInput::HierarchySearch => state.hierarchy_search.push_str(s),
-        FocusedInput::AssetSearch => state.asset_search.push_str(s),
-        FocusedInput::ProjectSearch => state.project_search.push_str(s),
-        FocusedInput::ConsoleSearch => state.console_search.push_str(s),
-        FocusedInput::None => {}
-    }
-}
-
 impl EditorInputController {
-    pub fn handle_key_event(&mut self, event: &KeyEvent, state: &mut EditorState, app: &mut App, renderer: Option<&mut SceneRenderer>) {
-        let pressed = event.state.is_pressed();
-        let ctrl = self.modifiers.control_key();
-        let code = match event.physical_key {
-            PhysicalKey::Code(c) => Some(c),
-            PhysicalKey::Unidentified(_) => None,
-        };
-
-        if state.focused_input != FocusedInput::None {
-            if !pressed {
-                return;
-            }
-            match code {
-                Some(KeyCode::Escape) => {
-                    state.focused_input = FocusedInput::None;
-                    state.ime_preedit.clear();
-                    return;
-                }
-                Some(KeyCode::Backspace) => {
-                    match state.focused_input {
-                        FocusedInput::AgentPrompt => { state.agent_draft.pop(); }
-                        FocusedInput::HierarchySearch => { state.hierarchy_search.pop(); state.hier_scroll = 0.0; }
-                        FocusedInput::AssetSearch => { state.asset_search.pop(); state.assets_scroll = 0.0; }
-                        FocusedInput::ProjectSearch => { state.project_search.pop(); state.project_scroll = 0.0; }
-                        FocusedInput::ConsoleSearch => { state.console_search.pop(); }
-                        FocusedInput::None => {}
-                    }
-                    return;
-                }
-                Some(KeyCode::Enter) => {
-                    if state.focused_input == FocusedInput::AgentPrompt {
-                        let prompt = std::mem::take(&mut state.agent_draft);
-                        state.submit_agent_prompt(prompt, app, renderer);
-                    }
-                    return;
-                }
-                _ => {}
-            }
-            if !ctrl
-                && let Some(text) = &event.text
-            {
-                let clean: String = text.chars().filter(|c| !c.is_control()).collect();
-                if !clean.is_empty() {
-                    push_text(state, &clean);
-                    state.hier_scroll = 0.0;
-                    state.assets_scroll = 0.0;
-                    state.project_scroll = 0.0;
-                }
-            }
-            return;
-        }
-
-        let Some(code) = code else { return };
-        let shift = self.modifiers.shift_key();
-        let alt = self.modifiers.alt_key();
-        match code {
-            KeyCode::Escape if pressed => state.open_menu = OpenMenu::None,
-            KeyCode::KeyZ if pressed && ctrl => { let _ = state.undo(app); }
-            KeyCode::KeyY if pressed && ctrl => { let _ = state.redo(app); }
-            KeyCode::KeyD if pressed && ctrl => state.duplicate_selected(app),
-            KeyCode::KeyS if pressed && ctrl => state.save_current_scene(app),
-            KeyCode::KeyN if pressed && ctrl && shift => state.spawn_gameobject("empty", None, app),
-            KeyCode::KeyN if pressed && alt && shift => state.spawn_gameobject("child", state.selected, app),
-            KeyCode::KeyN if pressed && ctrl => state.reset_default_scene(app),
-            KeyCode::KeyF if pressed && ctrl && shift => state.align_selected_with_view(app),
-            KeyCode::KeyF if pressed && ctrl && alt => state.move_selected_to_view(app),
-            KeyCode::KeyP if pressed && ctrl && alt => state.step_play_frame(app),
-            KeyCode::KeyP if pressed && ctrl && shift => state.toggle_pause(),
-            KeyCode::KeyP if pressed && ctrl => toggle_play(state, app),
-            KeyCode::KeyR if pressed && ctrl => { state.refresh_assets(); state.log("INFO", "Refreshed Asset Database"); }
-            KeyCode::KeyC if pressed && ctrl && shift => toggle_bottom(state, BottomTab::Console, false),
-            KeyCode::Digit1 if pressed && ctrl => state.viewport_tab = ViewportTab::Scene,
-            KeyCode::Digit2 if pressed && ctrl => state.viewport_tab = ViewportTab::Game,
-            KeyCode::Digit7 if pressed && ctrl => toggle_bottom(state, BottomTab::Profiler, false),
-            KeyCode::KeyB if pressed && ctrl => state.show_sidebar = !state.show_sidebar,
-            KeyCode::KeyJ if pressed && ctrl => state.show_bottom = !state.show_bottom,
-            KeyCode::Delete if pressed => state.delete_selected(app),
-            KeyCode::KeyF if pressed && !ctrl => state.focus_selected(app),
-            KeyCode::KeyW if !ctrl => {
-                if pressed { state.gizmo_mode = GizmoMode::Translate; }
-                self.move_axes[2] = if pressed { -1.0 } else { 0.0 };
-            }
-            KeyCode::KeyS if !ctrl => self.move_axes[2] = if pressed { 1.0 } else { 0.0 },
-            KeyCode::KeyA if !ctrl => self.move_axes[0] = if pressed { -1.0 } else { 0.0 },
-            KeyCode::KeyD if !ctrl => self.move_axes[0] = if pressed { 1.0 } else { 0.0 },
-            KeyCode::KeyQ if !ctrl => {
-                if pressed && !matches!(self.active_drag, Some(ActiveDrag::Orbit)) {
-                    state.gizmo_mode = GizmoMode::View;
-                }
-                self.move_axes[1] = if pressed { -1.0 } else { 0.0 };
-            }
-            KeyCode::KeyE if !ctrl => {
-                if pressed { state.gizmo_mode = GizmoMode::Rotate; }
-                self.move_axes[1] = if pressed { 1.0 } else { 0.0 };
-            }
-            KeyCode::KeyR if pressed && !ctrl => state.gizmo_mode = GizmoMode::Scale,
-            KeyCode::Space if pressed => toggle_play(state, app),
-            KeyCode::Digit1 if pressed && !ctrl => set_view_mode(app, DebugViewMode::Lit),
-            KeyCode::Digit2 if pressed && !ctrl => set_view_mode(app, DebugViewMode::Normal),
-            KeyCode::Digit3 if pressed && !ctrl => set_view_mode(app, DebugViewMode::Albedo),
-            KeyCode::Digit4 if pressed && !ctrl => set_view_mode(app, DebugViewMode::Wireframe),
-            KeyCode::Digit5 if pressed && !ctrl => set_view_mode(app, DebugViewMode::Depth),
-            KeyCode::Digit6 if pressed && !ctrl => set_view_mode(app, DebugViewMode::Overdraw),
-            _ => {}
-        }
-    }
-
-    pub fn handle_ime_commit(&self, text: &str, state: &mut EditorState) {
-        state.ime_preedit.clear();
-        push_text(state, text);
-    }
-
     pub fn handle_cursor_moved(&mut self, x: f32, y: f32, tree: Option<&UiTree>, state: &mut EditorState, app: &mut App) {
         let dx = x - self.cursor_px[0];
         let dy = y - self.cursor_px[1];
@@ -221,6 +99,23 @@ impl EditorInputController {
             }
             ActiveDrag::Gizmo(g) => {
                 apply_gizmo_drag(&g, [x, y], self.modifiers.control_key(), state, app);
+            }
+            ActiveDrag::HierReparent { entity, start_y, mut active } => {
+                if !active && (y - start_y).abs() > 5.0 {
+                    active = true;
+                    state.hier_drag_entity = Some(entity);
+                    self.active_drag = Some(ActiveDrag::HierReparent { entity, start_y, active });
+                }
+                if active && let Some(t) = tree {
+                    let over = hover_name(t, x, y);
+                    state.hier_drop_target = if over == "HierSceneRoot" {
+                        Some(SCENE_ROOT_KEY)
+                    } else {
+                        over.strip_prefix("EntityRow_")
+                            .and_then(|s| s.parse::<u64>().ok())
+                            .filter(|&b| b != entity.to_bits())
+                    };
+                }
             }
             ActiveDrag::ScrubTransform { kind, start_x, initial } => {
                 let delta = (x - start_x) * 0.02;
@@ -301,6 +196,16 @@ impl EditorInputController {
     ) {
         if btn_state == ElementState::Released {
             let released = self.active_drag.take();
+            if let Some(ActiveDrag::HierReparent { entity, active: true, .. }) = released {
+                if let Some(target) = state.hier_drop_target.take() {
+                    let new_parent = if target == SCENE_ROOT_KEY { None } else { Some(Entity::from_bits(target)) };
+                    state.reparent_entity(entity, new_parent, app);
+                }
+                state.hier_drag_entity = None;
+                return;
+            }
+            state.hier_drag_entity = None;
+            state.hier_drop_target = None;
             let commit_initial = match released {
                 Some(ActiveDrag::ScrubTransform { initial, .. }) => Some((initial, "scrub_transform")),
                 Some(ActiveDrag::Gizmo(g)) => Some((g.initial, "gizmo_transform")),
@@ -330,15 +235,38 @@ impl EditorInputController {
             self.active_drag = Some(if button == MouseButton::Right { ActiveDrag::Orbit } else { ActiveDrag::Pan });
             return;
         }
+        if button == MouseButton::Right {
+            if let Some(bits) = name.strip_prefix("EntityRow_").and_then(|s| s.parse::<u64>().ok()) {
+                state.focus_panel = FocusPanel::Hierarchy;
+                state.select_entity(Some(Entity::from_bits(bits)), app);
+                state.context_pos = self.cursor_px;
+                state.open_menu = OpenMenu::HierContext;
+            } else if name == "HierSceneRoot" || name == "HierarchyBody" || name == "HierarchySection" {
+                state.focus_panel = FocusPanel::Hierarchy;
+                state.context_pos = self.cursor_px;
+                state.open_menu = OpenMenu::HierContext;
+            }
+            return;
+        }
         if button != MouseButton::Left {
             return;
         }
 
         if !matches!(
             name.as_str(),
-            "AgentPromptInput" | "HierarchySearchInput" | "AssetSearchInput" | "ProjectSearchInput" | "ConsoleSearchInput"
+            "AgentPromptInput" | "HierarchySearchInput" | "HierRenameInput" | "AssetSearchInput" | "ProjectSearchInput" | "ConsoleSearchInput"
         ) {
+            if state.focused_input == FocusedInput::HierarchyRename {
+                state.commit_rename(app);
+            }
             state.focused_input = FocusedInput::None;
+        }
+        if let Some(bits) = name.strip_prefix("EntityRow_").and_then(|s| s.parse::<u64>().ok()) {
+            self.active_drag = Some(ActiveDrag::HierReparent {
+                entity: Entity::from_bits(bits),
+                start_y: self.cursor_px[1],
+                active: false,
+            });
         }
 
         if name.starts_with("Splitter_") {
@@ -451,7 +379,14 @@ impl EditorInputController {
                     self.active_drag = Some(ActiveDrag::Gizmo(g));
                 } else {
                     let ray = scene_ray(state, self.cursor_px, rect);
-                    let picked = pick_entity_ray(&mut app.world, ray).map(|h| h.entity);
+                    let hidden = &state.hidden_entities;
+                    let locked = &state.locked_entities;
+                    let picked = pick_entity_ray_filtered(&mut app.world, ray, |e| {
+                        let b = e.to_bits();
+                        !hidden.contains(&b) && !locked.contains(&b)
+                    })
+                    .map(|h| h.entity)
+                    .filter(|&e| EditorState::is_entity_active(app, e));
                     state.select_entity(picked, app);
                 }
             }

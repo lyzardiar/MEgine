@@ -17,6 +17,28 @@ pub struct SceneName(pub String);
 #[derive(Component, Clone, Debug, Default, Eq, PartialEq, Serialize, Deserialize)]
 pub struct SceneTag(pub String);
 
+/// Unity-equivalent GameObject active flag (inactive entities are skipped during rendering & picking).
+#[derive(Component, Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize)]
+pub struct SceneActive(pub bool);
+
+impl Default for SceneActive {
+    fn default() -> Self {
+        Self(true)
+    }
+}
+
+/// Unity-equivalent 0..31 Layer index (0 = Default, 1 = TransparentFX, 2 = Ignore Raycast, 4 = Water, 5 = UI, ...).
+#[derive(Component, Clone, Copy, Debug, Default, Eq, PartialEq, Serialize, Deserialize)]
+pub struct SceneLayer(pub u8);
+
+/// Unity-equivalent Static flag for batching/lightmapping hints.
+#[derive(Component, Clone, Copy, Debug, Default, Eq, PartialEq, Serialize, Deserialize)]
+pub struct SceneStatic(pub bool);
+
+fn default_true() -> bool {
+    true
+}
+
 #[derive(
     Clone, Debug, PartialEq, Serialize, Deserialize, Archive, RkyvSerialize, RkyvDeserialize,
 )]
@@ -65,6 +87,12 @@ pub struct EntityRecord {
     pub stable_id: u64,
     pub name: String,
     pub tag: String,
+    #[serde(default = "default_true")]
+    pub active: bool,
+    #[serde(default)]
+    pub layer: u8,
+    #[serde(default)]
+    pub is_static: bool,
     pub parent_id: Option<u64>,
     pub translation: [f32; 3],
     pub rotation: [f32; 4],
@@ -116,6 +144,9 @@ pub fn capture_scene_snapshot(world: &mut World, name: impl Into<String>) -> Sce
         Entity,
         Option<&SceneName>,
         Option<&SceneTag>,
+        Option<&SceneActive>,
+        Option<&SceneLayer>,
+        Option<&SceneStatic>,
         Option<&ParentEntity>,
         &LocalTransform,
         Option<&MeshRenderer>,
@@ -124,11 +155,14 @@ pub fn capture_scene_snapshot(world: &mut World, name: impl Into<String>) -> Sce
         Option<&PointLight>,
     )>();
     let mut entities = Vec::new();
-    for (e, sname, stag, parent, local, mesh, cam, dlight, plight) in query.iter(world) {
+    for (e, sname, stag, sact, slay, sstat, parent, local, mesh, cam, dlight, plight) in query.iter(world) {
         entities.push(EntityRecord {
             stable_id: e.to_bits(),
             name: sname.map(|s| s.0.clone()).unwrap_or_else(|| format!("Entity_{}", e.index_u32())),
             tag: stag.map(|t| t.0.clone()).unwrap_or_default(),
+            active: sact.map(|a| a.0).unwrap_or(true),
+            layer: slay.map(|l| l.0).unwrap_or(0),
+            is_static: sstat.map(|s| s.0).unwrap_or(false),
             parent_id: parent.map(|p| p.0.to_bits()),
             translation: local.translation,
             rotation: local.rotation,
@@ -224,6 +258,9 @@ fn spawn_records(
         let mut cmd = world.spawn((
             SceneName(rec.name.clone()),
             SceneTag(rec.tag.clone()),
+            SceneActive(rec.active),
+            SceneLayer(rec.layer),
+            SceneStatic(rec.is_static),
             LocalTransform::from_trs(
                 t,
                 Quat::from_array(rec.rotation),

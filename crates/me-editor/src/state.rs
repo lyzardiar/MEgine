@@ -26,6 +26,7 @@ pub enum FocusedInput {
     None,
     AgentPrompt,
     HierarchySearch,
+    HierarchyRename,
     AssetSearch,
     ProjectSearch,
     ConsoleSearch,
@@ -146,6 +147,14 @@ pub struct EditorState {
 
     // Hierarchy
     pub collapsed_nodes: HashSet<u64>,
+    pub hidden_entities: HashSet<u64>,
+    pub locked_entities: HashSet<u64>,
+    pub rename_entity: Option<Entity>,
+    pub rename_draft: String,
+    pub context_pos: [f32; 2],
+    pub hier_drag_entity: Option<Entity>,
+    pub hier_drop_target: Option<u64>,
+    pub visible_hier_order: std::cell::RefCell<Vec<Entity>>,
 
     // Assets (sidebar tree + Unity-style Project panel)
     pub project_root: PathBuf,
@@ -250,6 +259,14 @@ impl Default for EditorState {
             agent_draft: String::new(),
             ime_preedit: String::new(),
             collapsed_nodes: HashSet::new(),
+            hidden_entities: HashSet::new(),
+            locked_entities: HashSet::new(),
+            rename_entity: None,
+            rename_draft: String::new(),
+            context_pos: [120.0, 120.0],
+            hier_drag_entity: None,
+            hier_drop_target: None,
+            visible_hier_order: std::cell::RefCell::new(Vec::new()),
             project_root: root,
             current_dir: assets_root.clone(),
             assets_root,

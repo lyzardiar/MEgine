@@ -2,7 +2,7 @@
 //! for `EditorState`. Kept separate from `state.rs` so both modules stay compact and readable.
 
 use crate::asset_import;
-use crate::state::{EditorState, ViewportTab};
+use crate::state::{EditorState, FocusedInput, ViewportTab};
 use me_anim::TimelinePlayer;
 use me_app::{App, Time};
 use me_audio::{AudioListener, AudioSource};
@@ -11,8 +11,8 @@ use me_ecs::{Entity, LocalTransform, ParentEntity};
 use me_physics::{BodyKind, Collider3D, ColliderShape3D, PhysicsWorld2D, PhysicsWorld3D, RigidBody3D};
 use me_render::{Camera3D, DirectionalLight, MeshRenderer, PointLight, SceneRenderer};
 use me_scene::{
-    capture_scene_snapshot, restore_scene_snapshot, save_scene_ron, SceneName, SceneOp,
-    TransactionBatch, TransactionLog,
+    capture_scene_snapshot, restore_scene_snapshot, save_scene_ron, SceneActive, SceneName,
+    SceneOp, TransactionBatch, TransactionLog,
 };
 
 impl EditorState {
@@ -223,14 +223,95 @@ impl EditorState {
         if app.world.get::<ParentEntity>(e).is_none() {
             return;
         }
+        self.reparent_entity(e, None, app);
+    }
+
+    pub fn reparent_entity(&mut self, child: Entity, new_parent: Option<Entity>, app: &mut App) {
+        if new_parent == Some(child) {
+            return;
+        }
         let batch = TransactionBatch {
-            label: "unparent".into(),
+            label: if new_parent.is_some() { "reparent".into() } else { "unparent".into() },
             ops: vec![SceneOp::SetParent {
+                entity_bits: child.to_bits(),
+                parent_bits: new_parent.map(|p| p.to_bits()),
+            }],
+        };
+        if self.commit_tx(app, batch).is_some()
+            && let Some(p) = new_parent
+        {
+            self.collapsed_nodes.remove(&p.to_bits());
+        }
+    }
+
+    /// True if `e` and all its ancestors are active (Unity `activeInHierarchy`).
+    pub fn is_entity_active(app: &App, e: Entity) -> bool {
+        let mut cur = Some(e);
+        let mut guard = 0usize;
+        while let Some(id) = cur {
+            if app.world.get::<SceneActive>(id).is_some_and(|a| !a.0) {
+                return false;
+            }
+            cur = app.world.get::<ParentEntity>(id).map(|p| p.0);
+            guard += 1;
+            if guard > 64 {
+                break;
+            }
+        }
+        true
+    }
+
+    pub fn toggle_active_selected(&mut self, app: &mut App) {
+        let Some(e) = self.selected else { return };
+        let next = !app.world.get::<SceneActive>(e).map(|a| a.0).unwrap_or(true);
+        app.world.entity_mut(e).insert(SceneActive(next));
+        self.scene_dirty = true;
+        app.tick_edit_only();
+        self.log("INFO", if next { "Activated GameObject" } else { "Deactivated GameObject" });
+    }
+
+    pub fn begin_rename_selected(&mut self, app: &App) {
+        let Some(e) = self.selected else { return };
+        let cur = app
+            .world
+            .get::<SceneName>(e)
+            .map(|n| n.0.clone())
+            .unwrap_or_else(|| format!("Entity#{}", e.index()));
+        self.rename_entity = Some(e);
+        self.rename_draft = cur;
+        self.focused_input = FocusedInput::HierarchyRename;
+    }
+
+    pub fn commit_rename(&mut self, app: &mut App) {
+        let Some(e) = self.rename_entity.take() else { return };
+        let new_name = self.rename_draft.trim().to_owned();
+        self.focused_input = FocusedInput::None;
+        if new_name.is_empty() {
+            return;
+        }
+        let batch = TransactionBatch {
+            label: "rename_entity".into(),
+            ops: vec![SceneOp::SetName {
                 entity_bits: e.to_bits(),
-                parent_bits: None,
+                name: new_name,
             }],
         };
         let _ = self.commit_tx(app, batch);
+    }
+
+    pub fn step_hierarchy_selection(&mut self, delta: i32, app: &App) {
+        let order = self.visible_hier_order.borrow().clone();
+        if order.is_empty() {
+            return;
+        }
+        let next = match self.selected.and_then(|s| order.iter().position(|&e| e == s)) {
+            Some(idx) => {
+                let target = (idx as i32 + delta).clamp(0, order.len() as i32 - 1) as usize;
+                order[target]
+            }
+            None => order[0],
+        };
+        self.select_entity(Some(next), app);
     }
 
     pub fn duplicate_selected(&mut self, app: &mut App) {
