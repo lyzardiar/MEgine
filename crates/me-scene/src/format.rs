@@ -1,0 +1,309 @@
+//! `.mscene.ron` + `rkyv` `.mscene.bin` scene serialization, Prefabs, and World snapshot/restore.
+
+use bevy_ecs::prelude::*;
+use me_base::{Quat, Vec3};
+use me_ecs::{LocalTransform, ParentEntity, WorldTransform};
+use me_render::{Camera3D, DirectionalLight, MeshRenderer, PointLight};
+use rkyv::{Archive, Deserialize as RkyvDeserialize, Serialize as RkyvSerialize};
+use serde::{Deserialize, Serialize};
+use std::collections::HashMap;
+use std::path::Path;
+
+pub const SCENE_SCHEMA_VERSION: u32 = 2;
+
+#[derive(Component, Clone, Debug, Default, Eq, PartialEq, Serialize, Deserialize)]
+pub struct SceneName(pub String);
+
+#[derive(Component, Clone, Debug, Default, Eq, PartialEq, Serialize, Deserialize)]
+pub struct SceneTag(pub String);
+
+#[derive(
+    Clone, Debug, PartialEq, Serialize, Deserialize, Archive, RkyvSerialize, RkyvDeserialize,
+)]
+pub struct SerializedMeshRenderer {
+    pub mesh_id: u32,
+    pub base_color: [f32; 4],
+    pub metallic: f32,
+    pub roughness: f32,
+    pub emissive: [f32; 3],
+    pub shading_model: u32,
+}
+
+#[derive(
+    Clone, Debug, PartialEq, Serialize, Deserialize, Archive, RkyvSerialize, RkyvDeserialize,
+)]
+pub struct SerializedCamera3D {
+    pub fov_y_degrees: f32,
+    pub near: f32,
+    pub far: f32,
+    pub clear_color: [f32; 4],
+    pub active: bool,
+}
+
+#[derive(
+    Clone, Debug, PartialEq, Serialize, Deserialize, Archive, RkyvSerialize, RkyvDeserialize,
+)]
+pub struct SerializedDirLight {
+    pub color: [f32; 3],
+    pub intensity: f32,
+    pub cast_shadows: bool,
+}
+
+#[derive(
+    Clone, Debug, PartialEq, Serialize, Deserialize, Archive, RkyvSerialize, RkyvDeserialize,
+)]
+pub struct SerializedPointLight {
+    pub color: [f32; 3],
+    pub intensity: f32,
+    pub range: f32,
+}
+
+#[derive(
+    Clone, Debug, PartialEq, Serialize, Deserialize, Archive, RkyvSerialize, RkyvDeserialize,
+)]
+pub struct EntityRecord {
+    pub stable_id: u64,
+    pub name: String,
+    pub tag: String,
+    pub parent_id: Option<u64>,
+    pub translation: [f32; 3],
+    pub rotation: [f32; 4],
+    pub scale: [f32; 3],
+    pub mesh: Option<SerializedMeshRenderer>,
+    pub camera: Option<SerializedCamera3D>,
+    pub dir_light: Option<SerializedDirLight>,
+    pub point_light: Option<SerializedPointLight>,
+}
+
+#[derive(
+    Clone, Debug, PartialEq, Serialize, Deserialize, Archive, RkyvSerialize, RkyvDeserialize,
+)]
+pub struct SceneAsset {
+    pub schema_version: u32,
+    pub name: String,
+    pub entities: Vec<EntityRecord>,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct PrefabOverride {
+    pub target_name: String,
+    pub translation: Option<[f32; 3]>,
+    pub base_color: Option<[f32; 4]>,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct PrefabAsset {
+    pub schema_version: u32,
+    pub name: String,
+    pub entities: Vec<EntityRecord>,
+}
+
+#[derive(Debug, thiserror::Error)]
+pub enum SceneFormatError {
+    #[error("io error: {0}")]
+    Io(#[from] std::io::Error),
+    #[error("ron parse error: {0}")]
+    RonDe(#[from] ron::error::SpannedError),
+    #[error("ron serialize error: {0}")]
+    RonSer(#[from] ron::Error),
+    #[error("binary scene decode error: {0}")]
+    Binary(String),
+}
+
+/// Snapshot all live scene entities from `World` into a deterministic `SceneAsset`.
+pub fn capture_scene_snapshot(world: &mut World, name: impl Into<String>) -> SceneAsset {
+    let mut query = world.query::<(
+        Entity,
+        Option<&SceneName>,
+        Option<&SceneTag>,
+        Option<&ParentEntity>,
+        &LocalTransform,
+        Option<&MeshRenderer>,
+        Option<&Camera3D>,
+        Option<&DirectionalLight>,
+        Option<&PointLight>,
+    )>();
+    let mut entities = Vec::new();
+    for (e, sname, stag, parent, local, mesh, cam, dlight, plight) in query.iter(world) {
+        entities.push(EntityRecord {
+            stable_id: e.to_bits(),
+            name: sname.map(|s| s.0.clone()).unwrap_or_else(|| format!("Entity_{}", e.index_u32())),
+            tag: stag.map(|t| t.0.clone()).unwrap_or_default(),
+            parent_id: parent.map(|p| p.0.to_bits()),
+            translation: local.translation,
+            rotation: local.rotation,
+            scale: local.scale,
+            mesh: mesh.map(|m| SerializedMeshRenderer {
+                mesh_id: m.mesh_id,
+                base_color: m.base_color,
+                metallic: m.metallic,
+                roughness: m.roughness,
+                emissive: m.emissive,
+                shading_model: m.shading_model,
+            }),
+            camera: cam.map(|c| SerializedCamera3D {
+                fov_y_degrees: c.fov_y_degrees,
+                near: c.near,
+                far: c.far,
+                clear_color: c.clear_color,
+                active: c.active,
+            }),
+            dir_light: dlight.map(|l| SerializedDirLight {
+                color: l.color,
+                intensity: l.intensity,
+                cast_shadows: l.cast_shadows,
+            }),
+            point_light: plight.map(|l| SerializedPointLight {
+                color: l.color,
+                intensity: l.intensity,
+                range: l.range,
+            }),
+        });
+    }
+    SceneAsset {
+        schema_version: SCENE_SCHEMA_VERSION,
+        name: name.into(),
+        entities,
+    }
+}
+
+/// Clear scene entities in `World` and restore from a `SceneAsset` snapshot.
+pub fn restore_scene_snapshot(world: &mut World, scene: &SceneAsset) -> HashMap<u64, Entity> {
+    let existing: Vec<Entity> = world
+        .query_filtered::<Entity, With<LocalTransform>>()
+        .iter(world)
+        .collect();
+    for e in existing {
+        world.despawn(e);
+    }
+    spawn_records(world, &scene.entities, None)
+}
+
+pub fn instantiate_prefab(
+    world: &mut World,
+    prefab: &PrefabAsset,
+    root_offset: Vec3,
+    overrides: &[PrefabOverride],
+) -> Vec<Entity> {
+    let map = spawn_records(world, &prefab.entities, Some(root_offset));
+    for ov in overrides {
+        for &e in map.values() {
+            let matches = world
+                .get::<SceneName>(e)
+                .is_some_and(|n| n.0 == ov.target_name);
+            if matches {
+                if let Some(t) = ov.translation
+                    && let Some(mut lt) = world.get_mut::<LocalTransform>(e)
+                {
+                    lt.translation = t;
+                }
+                if let Some(c) = ov.base_color
+                    && let Some(mut mr) = world.get_mut::<MeshRenderer>(e)
+                {
+                    mr.base_color = c;
+                }
+            }
+        }
+    }
+    map.into_values().collect()
+}
+
+fn spawn_records(
+    world: &mut World,
+    records: &[EntityRecord],
+    root_offset: Option<Vec3>,
+) -> HashMap<u64, Entity> {
+    let mut id_map = HashMap::with_capacity(records.len());
+    for rec in records {
+        let mut t = Vec3::from_array(rec.translation);
+        if rec.parent_id.is_none()
+            && let Some(off) = root_offset
+        {
+            t += off;
+        }
+        let mut cmd = world.spawn((
+            SceneName(rec.name.clone()),
+            SceneTag(rec.tag.clone()),
+            LocalTransform::from_trs(
+                t,
+                Quat::from_array(rec.rotation),
+                Vec3::from_array(rec.scale),
+            ),
+            WorldTransform::IDENTITY,
+        ));
+        if let Some(m) = &rec.mesh {
+            cmd.insert(MeshRenderer {
+                mesh_id: m.mesh_id,
+                base_color: m.base_color,
+                metallic: m.metallic,
+                roughness: m.roughness,
+                emissive: m.emissive,
+                shading_model: m.shading_model,
+            });
+        }
+        if let Some(c) = &rec.camera {
+            cmd.insert(Camera3D {
+                fov_y_degrees: c.fov_y_degrees,
+                near: c.near,
+                far: c.far,
+                clear_color: c.clear_color,
+                active: c.active,
+            });
+        }
+        if let Some(l) = &rec.dir_light {
+            cmd.insert(DirectionalLight {
+                color: l.color,
+                intensity: l.intensity,
+                cast_shadows: l.cast_shadows,
+            });
+        }
+        if let Some(l) = &rec.point_light {
+            cmd.insert(PointLight {
+                color: l.color,
+                intensity: l.intensity,
+                range: l.range,
+            });
+        }
+        id_map.insert(rec.stable_id, cmd.id());
+    }
+    for rec in records {
+        if let Some(pid) = rec.parent_id
+            && let (Some(&child), Some(&parent)) = (id_map.get(&rec.stable_id), id_map.get(&pid))
+        {
+            world.entity_mut(child).insert(ParentEntity(parent));
+        }
+    }
+    id_map
+}
+
+pub fn save_scene_ron(path: &Path, scene: &SceneAsset) -> Result<(), SceneFormatError> {
+    let text = ron::ser::to_string_pretty(scene, ron::ser::PrettyConfig::default())?;
+    if let Some(p) = path.parent() {
+        std::fs::create_dir_all(p)?;
+    }
+    std::fs::write(path, text)?;
+    Ok(())
+}
+
+pub fn load_scene_ron(path: &Path) -> Result<SceneAsset, SceneFormatError> {
+    let text = std::fs::read_to_string(path)?;
+    Ok(ron::from_str(&text)?)
+}
+
+pub fn save_scene_bin(path: &Path, scene: &SceneAsset) -> Result<(), SceneFormatError> {
+    let bytes = rkyv::to_bytes::<rkyv::rancor::Error>(scene)
+        .map_err(|e| SceneFormatError::Binary(e.to_string()))?;
+    if let Some(p) = path.parent() {
+        std::fs::create_dir_all(p)?;
+    }
+    std::fs::write(path, &bytes)?;
+    Ok(())
+}
+
+pub fn load_scene_bin(path: &Path) -> Result<SceneAsset, SceneFormatError> {
+    let bytes = std::fs::read(path)?;
+    let archived = rkyv::access::<ArchivedSceneAsset, rkyv::rancor::Error>(&bytes)
+        .map_err(|e| SceneFormatError::Binary(e.to_string()))?;
+    rkyv::deserialize::<SceneAsset, rkyv::rancor::Error>(archived)
+        .map_err(|e| SceneFormatError::Binary(e.to_string()))
+}

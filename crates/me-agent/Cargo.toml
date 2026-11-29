@@ -1,0 +1,23 @@
+[package]
+name = "me-agent"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+authors.workspace = true
+description = "MEngine v2 Layer-4 headless-first AI-Native control plane (orthogonal Reflect/Transaction/Spatial/Capture primitives, ToolProvider trait, secure localhost MCP server)"
+
+[dependencies]
+me-base.workspace = true
+me-ecs.workspace = true
+me-app.workspace = true
+me-asset.workspace = true
+me-gpu.workspace = true
+me-render.workspace = true
+me-scene.workspace = true
+image.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+tiny_http.workspace = true
+base64.workspace = true
+thiserror.workspace = true
+tracing.workspace = true

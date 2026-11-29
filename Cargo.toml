@@ -9,6 +9,8 @@ members = [
     "crates/me-asset",
     "crates/me-gpu",
     "crates/me-render",
+    "crates/me-scene",
+    "crates/me-agent",
     "crates/me-player",
 ]
 
@@ -28,6 +30,8 @@ me-platform = { path = "crates/me-platform" }
 me-asset    = { path = "crates/me-asset" }
 me-gpu      = { path = "crates/me-gpu" }
 me-render   = { path = "crates/me-render" }
+me-scene    = { path = "crates/me-scene" }
+me-agent    = { path = "crates/me-agent" }
 
 # Locked Dependency Version Matrix (M0 + M1)
 glam               = { version = "0.33.2", features = ["serde", "bytemuck"] }
@@ -54,6 +58,9 @@ zstd               = "0.14.5"
 memmap2            = "0.9.12"
 gltf               = "1.4.1"
 image              = { version = "0.25.10", default-features = false, features = ["png", "jpeg", "hdr", "tga", "webp"] }
+serde_json         = "1"
+tiny_http          = "0.12"
+base64             = "0.22"
 
 [profile.release]
 lto = "thin"

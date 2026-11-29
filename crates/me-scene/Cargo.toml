@@ -1,0 +1,20 @@
+[package]
+name = "me-scene"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+authors.workspace = true
+description = "MEngine v2 Layer-3 scene serialization (.mscene.ron & rkyv .mscene.bin), Prefabs, and single source-of-truth TransactionLog"
+
+[dependencies]
+me-base.workspace = true
+me-ecs.workspace = true
+me-app.workspace = true
+me-asset.workspace = true
+me-render.workspace = true
+bevy_ecs.workspace = true
+rkyv.workspace = true
+ron.workspace = true
+serde.workspace = true
+thiserror.workspace = true
+tracing.workspace = true

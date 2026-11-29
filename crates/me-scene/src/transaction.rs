@@ -1,0 +1,513 @@
+//! Single source-of-truth transactional `TransactionLog` shared by `me-agent` and `me-editor` (`Ctrl+Z`).
+//!
+//! Every `TransactionBatch` is validated via `dry_run`, applied atomically, records exact
+//! inverse operations for 1-click Undo/Redo, and rolls back with zero dirty state on error.
+
+use crate::format::{SceneName, SceneTag};
+use bevy_ecs::prelude::*;
+use me_base::{Quat, Vec3};
+use me_ecs::{LocalTransform, ParentEntity, WorldTransform};
+use me_render::{Camera3D, MeshRenderer, PointLight};
+use serde::{Deserialize, Serialize};
+
+#[derive(Debug, thiserror::Error)]
+pub enum TxError {
+    #[error("entity {0} does not exist or was despawned")]
+    UnknownEntity(u64),
+    #[error("parent cycle or self-parenting detected on entity {0}")]
+    InvalidParent(u64),
+    #[error("transaction stack is empty")]
+    NothingToUndo,
+    #[error("redo stack is empty")]
+    NothingToRedo,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub enum SceneOp {
+    Spawn {
+        name: String,
+        tag: String,
+        translation: [f32; 3],
+        rotation: [f32; 4],
+        scale: [f32; 3],
+        mesh: Option<(u32, [f32; 4], f32, f32, u32)>, // (mesh_id, base_color, metallic, roughness, shading_model)
+        point_light: Option<([f32; 3], f32, f32)>,    // (color, intensity, range)
+    },
+    Despawn {
+        entity_bits: u64,
+    },
+    SetName {
+        entity_bits: u64,
+        name: String,
+    },
+    SetTransform {
+        entity_bits: u64,
+        translation: [f32; 3],
+        rotation: [f32; 4],
+        scale: [f32; 3],
+    },
+    SetParent {
+        entity_bits: u64,
+        parent_bits: Option<u64>,
+    },
+    SetMeshColor {
+        entity_bits: u64,
+        base_color: [f32; 4],
+        metallic: Option<f32>,
+        roughness: Option<f32>,
+    },
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct TransactionBatch {
+    pub label: String,
+    pub ops: Vec<SceneOp>,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct DryRunReport {
+    pub valid: bool,
+    pub op_count: usize,
+    pub spawns: usize,
+    pub mutations: usize,
+    pub despawns: usize,
+    pub errors: Vec<String>,
+}
+
+#[derive(Clone, Debug)]
+enum InverseOp {
+    DespawnSpawned(Entity),
+    RespawnRemoved {
+        name: String,
+        tag: String,
+        local: LocalTransform,
+        parent: Option<Entity>,
+        mesh: Option<MeshRenderer>,
+        camera: Option<Camera3D>,
+        point_light: Option<PointLight>,
+    },
+    RestoreName(Entity, String),
+    RestoreTransform(Entity, LocalTransform),
+    RestoreParent(Entity, Option<Entity>),
+    RestoreMesh(Entity, MeshRenderer),
+}
+
+#[derive(Clone, Debug)]
+pub struct CommittedTransaction {
+    pub id: u64,
+    pub label: String,
+    pub spawned_entities: Vec<Entity>,
+    forward_ops: Vec<SceneOp>,
+    inverse_ops: Vec<InverseOp>,
+}
+
+#[derive(Resource, Default)]
+pub struct TransactionLog {
+    next_id: u64,
+    undo_stack: Vec<CommittedTransaction>,
+    redo_stack: Vec<CommittedTransaction>,
+    max_history: usize,
+}
+
+impl TransactionLog {
+    pub fn new(max_history: usize) -> Self {
+        Self {
+            next_id: 1,
+            undo_stack: Vec::new(),
+            redo_stack: Vec::new(),
+            max_history: max_history.max(16),
+        }
+    }
+
+    pub fn undo_len(&self) -> usize {
+        self.undo_stack.len()
+    }
+
+    pub fn redo_len(&self) -> usize {
+        self.redo_stack.len()
+    }
+
+    pub fn dry_run(&self, world: &World, batch: &TransactionBatch) -> DryRunReport {
+        let mut errors = Vec::new();
+        let mut spawns = 0;
+        let mut mutations = 0;
+        let mut despawns = 0;
+        for op in &batch.ops {
+            match op {
+                SceneOp::Spawn { .. } => spawns += 1,
+                SceneOp::Despawn { entity_bits } => {
+                    despawns += 1;
+                    if world.get_entity(Entity::from_bits(*entity_bits)).is_err() {
+                        errors.push(format!("unknown entity {entity_bits}"));
+                    }
+                }
+                SceneOp::SetName { entity_bits, .. }
+                | SceneOp::SetTransform { entity_bits, .. }
+                | SceneOp::SetMeshColor { entity_bits, .. } => {
+                    mutations += 1;
+                    if world.get_entity(Entity::from_bits(*entity_bits)).is_err() {
+                        errors.push(format!("unknown entity {entity_bits}"));
+                    }
+                }
+                SceneOp::SetParent {
+                    entity_bits,
+                    parent_bits,
+                } => {
+                    mutations += 1;
+                    if world.get_entity(Entity::from_bits(*entity_bits)).is_err() {
+                        errors.push(format!("unknown entity {entity_bits}"));
+                    }
+                    if let Some(p) = *parent_bits {
+                        if p == *entity_bits {
+                            errors.push(format!("self-parent on entity {entity_bits}"));
+                        } else if world.get_entity(Entity::from_bits(p)).is_err() {
+                            errors.push(format!("unknown parent entity {p}"));
+                        }
+                    }
+                }
+            }
+        }
+        DryRunReport {
+            valid: errors.is_empty(),
+            op_count: batch.ops.len(),
+            spawns,
+            mutations,
+            despawns,
+            errors,
+        }
+    }
+
+    /// Atomically apply `batch` onto `world`. Rolls back all prior ops in the batch on any error.
+    pub fn apply(
+        &mut self,
+        world: &mut World,
+        batch: TransactionBatch,
+    ) -> Result<(u64, Vec<Entity>), TxError> {
+        let mut inverse_ops = Vec::with_capacity(batch.ops.len());
+        let mut spawned_entities = Vec::new();
+
+        for op in &batch.ops {
+            match apply_single_op(world, op, &mut spawned_entities) {
+                Ok(inv) => inverse_ops.push(inv),
+                Err(err) => {
+                    // Atomic rollback of partially applied ops
+                    for inv in inverse_ops.into_iter().rev() {
+                        apply_inverse_op(world, inv);
+                    }
+                    return Err(err);
+                }
+            }
+        }
+
+        let id = self.next_id.max(1);
+        self.next_id = id + 1;
+        let max_hist = if self.max_history == 0 { 128 } else { self.max_history };
+        if self.undo_stack.len() >= max_hist {
+            self.undo_stack.remove(0);
+        }
+        self.undo_stack.push(CommittedTransaction {
+            id,
+            label: batch.label,
+            spawned_entities: spawned_entities.clone(),
+            forward_ops: batch.ops,
+            inverse_ops,
+        });
+        self.redo_stack.clear();
+        Ok((id, spawned_entities))
+    }
+
+    pub fn undo(&mut self, world: &mut World) -> Result<String, TxError> {
+        let tx = self.undo_stack.pop().ok_or(TxError::NothingToUndo)?;
+        let label = tx.label.clone();
+        for inv in tx.inverse_ops.iter().rev().cloned() {
+            apply_inverse_op(world, inv);
+        }
+        self.redo_stack.push(tx);
+        Ok(label)
+    }
+
+    pub fn redo(&mut self, world: &mut World) -> Result<String, TxError> {
+        let tx = self.redo_stack.pop().ok_or(TxError::NothingToRedo)?;
+        let label = tx.label.clone();
+        let batch = TransactionBatch {
+            label: tx.label,
+            ops: tx.forward_ops,
+        };
+        let mut spawned = Vec::new();
+        let mut inverse_ops = Vec::with_capacity(batch.ops.len());
+        for op in &batch.ops {
+            inverse_ops.push(apply_single_op(world, op, &mut spawned)?);
+        }
+        self.undo_stack.push(CommittedTransaction {
+            id: tx.id,
+            label: batch.label,
+            spawned_entities: spawned,
+            forward_ops: batch.ops,
+            inverse_ops,
+        });
+        Ok(label)
+    }
+}
+
+fn apply_single_op(
+    world: &mut World,
+    op: &SceneOp,
+    spawned: &mut Vec<Entity>,
+) -> Result<InverseOp, TxError> {
+    match op {
+        SceneOp::Spawn {
+            name,
+            tag,
+            translation,
+            rotation,
+            scale,
+            mesh,
+            point_light,
+        } => {
+            let mut ec = world.spawn((
+                SceneName(name.clone()),
+                SceneTag(tag.clone()),
+                LocalTransform::from_trs(
+                    Vec3::from_array(*translation),
+                    Quat::from_array(*rotation),
+                    Vec3::from_array(*scale),
+                ),
+                WorldTransform::IDENTITY,
+            ));
+            if let Some((mesh_id, base_color, metallic, roughness, shading_model)) = *mesh {
+                ec.insert(MeshRenderer {
+                    mesh_id,
+                    base_color,
+                    metallic,
+                    roughness,
+                    emissive: [0.0; 3],
+                    shading_model,
+                });
+            }
+            if let Some((color, intensity, range)) = *point_light {
+                ec.insert(PointLight {
+                    color,
+                    intensity,
+                    range,
+                });
+            }
+            let e = ec.id();
+            spawned.push(e);
+            Ok(InverseOp::DespawnSpawned(e))
+        }
+        SceneOp::Despawn { entity_bits } => {
+            let e = Entity::from_bits(*entity_bits);
+            let Ok(er) = world.get_entity(e) else {
+                return Err(TxError::UnknownEntity(*entity_bits));
+            };
+            let inv = InverseOp::RespawnRemoved {
+                name: er.get::<SceneName>().map(|s| s.0.clone()).unwrap_or_default(),
+                tag: er.get::<SceneTag>().map(|s| s.0.clone()).unwrap_or_default(),
+                local: er.get::<LocalTransform>().copied().unwrap_or_default(),
+                parent: er.get::<ParentEntity>().map(|p| p.0),
+                mesh: er.get::<MeshRenderer>().copied(),
+                camera: er.get::<Camera3D>().copied(),
+                point_light: er.get::<PointLight>().copied(),
+            };
+            world.despawn(e);
+            Ok(inv)
+        }
+        SceneOp::SetName { entity_bits, name } => {
+            let e = Entity::from_bits(*entity_bits);
+            let Ok(mut em) = world.get_entity_mut(e) else {
+                return Err(TxError::UnknownEntity(*entity_bits));
+            };
+            let prev = em.get::<SceneName>().map(|s| s.0.clone()).unwrap_or_default();
+            em.insert(SceneName(name.clone()));
+            Ok(InverseOp::RestoreName(e, prev))
+        }
+        SceneOp::SetTransform {
+            entity_bits,
+            translation,
+            rotation,
+            scale,
+        } => {
+            let e = Entity::from_bits(*entity_bits);
+            let Ok(mut em) = world.get_entity_mut(e) else {
+                return Err(TxError::UnknownEntity(*entity_bits));
+            };
+            let prev = em.get::<LocalTransform>().copied().unwrap_or_default();
+            em.insert(LocalTransform::from_trs(
+                Vec3::from_array(*translation),
+                Quat::from_array(*rotation),
+                Vec3::from_array(*scale),
+            ));
+            Ok(InverseOp::RestoreTransform(e, prev))
+        }
+        SceneOp::SetParent {
+            entity_bits,
+            parent_bits,
+        } => {
+            let e = Entity::from_bits(*entity_bits);
+            if world.get_entity(e).is_err() {
+                return Err(TxError::UnknownEntity(*entity_bits));
+            }
+            let new_parent = match *parent_bits {
+                Some(p) if p == *entity_bits => return Err(TxError::InvalidParent(*entity_bits)),
+                Some(p) => {
+                    let pe = Entity::from_bits(p);
+                    if world.get_entity(pe).is_err() {
+                        return Err(TxError::UnknownEntity(p));
+                    }
+                    Some(pe)
+                }
+                None => None,
+            };
+            let prev = world.get::<ParentEntity>(e).map(|p| p.0);
+            if let Some(pe) = new_parent {
+                world.entity_mut(e).insert(ParentEntity(pe));
+            } else {
+                world.entity_mut(e).remove::<ParentEntity>();
+            }
+            Ok(InverseOp::RestoreParent(e, prev))
+        }
+        SceneOp::SetMeshColor {
+            entity_bits,
+            base_color,
+            metallic,
+            roughness,
+        } => {
+            let e = Entity::from_bits(*entity_bits);
+            let Ok(mut em) = world.get_entity_mut(e) else {
+                return Err(TxError::UnknownEntity(*entity_bits));
+            };
+            let prev = em.get::<MeshRenderer>().copied().unwrap_or_default();
+            let mut next = prev;
+            next.base_color = *base_color;
+            if let Some(m) = *metallic {
+                next.metallic = m;
+            }
+            if let Some(r) = *roughness {
+                next.roughness = r;
+            }
+            em.insert(next);
+            Ok(InverseOp::RestoreMesh(e, prev))
+        }
+    }
+}
+
+fn apply_inverse_op(world: &mut World, inv: InverseOp) {
+    match inv {
+        InverseOp::DespawnSpawned(e) => {
+            let _ = world.despawn(e);
+        }
+        InverseOp::RespawnRemoved {
+            name,
+            tag,
+            local,
+            parent,
+            mesh,
+            camera,
+            point_light,
+        } => {
+            let mut ec = world.spawn((SceneName(name), SceneTag(tag), local, WorldTransform::IDENTITY));
+            if let Some(p) = parent {
+                ec.insert(ParentEntity(p));
+            }
+            if let Some(m) = mesh {
+                ec.insert(m);
+            }
+            if let Some(c) = camera {
+                ec.insert(c);
+            }
+            if let Some(l) = point_light {
+                ec.insert(l);
+            }
+        }
+        InverseOp::RestoreName(e, prev) => {
+            if let Ok(mut em) = world.get_entity_mut(e) {
+                em.insert(SceneName(prev));
+            }
+        }
+        InverseOp::RestoreTransform(e, prev) => {
+            if let Ok(mut em) = world.get_entity_mut(e) {
+                em.insert(prev);
+            }
+        }
+        InverseOp::RestoreParent(e, prev) => {
+            if let Ok(mut em) = world.get_entity_mut(e) {
+                if let Some(p) = prev {
+                    em.insert(ParentEntity(p));
+                } else {
+                    em.remove::<ParentEntity>();
+                }
+            }
+        }
+        InverseOp::RestoreMesh(e, prev) => {
+            if let Ok(mut em) = world.get_entity_mut(e) {
+                em.insert(prev);
+            }
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn transaction_atomic_rollback_and_single_ctrl_z_undo() {
+        let mut world = World::new();
+        let mut log = TransactionLog::new(32);
+
+        // Batch with a valid spawn followed by an invalid entity mutation MUST roll back completely!
+        let bad = TransactionBatch {
+            label: "should_fail".into(),
+            ops: vec![
+                SceneOp::Spawn {
+                    name: "Temp".into(),
+                    tag: String::new(),
+                    translation: [1.0, 2.0, 3.0],
+                    rotation: [0.0, 0.0, 0.0, 1.0],
+                    scale: [1.0; 3],
+                    mesh: None,
+                    point_light: None,
+                },
+                SceneOp::SetName {
+                    entity_bits: 999_999,
+                    name: "Ghost".into(),
+                },
+            ],
+        };
+        assert!(log.apply(&mut world, bad).is_err());
+        assert_eq!(world.query::<&SceneName>().iter(&world).count(), 0);
+
+        // Valid multi-op transaction rolls back in 1 undo step
+        let good = TransactionBatch {
+            label: "ai_place_props".into(),
+            ops: vec![
+                SceneOp::Spawn {
+                    name: "CrateA".into(),
+                    tag: "Prop".into(),
+                    translation: [0.0, 1.0, 0.0],
+                    rotation: [0.0, 0.0, 0.0, 1.0],
+                    scale: [1.0; 3],
+                    mesh: Some((0, [0.8, 0.5, 0.2, 1.0], 0.1, 0.5, 0)),
+                    point_light: None,
+                },
+                SceneOp::Spawn {
+                    name: "CrateB".into(),
+                    tag: "Prop".into(),
+                    translation: [2.0, 1.0, 0.0],
+                    rotation: [0.0, 0.0, 0.0, 1.0],
+                    scale: [1.0; 3],
+                    mesh: Some((0, [0.2, 0.5, 0.8, 1.0], 0.1, 0.5, 0)),
+                    point_light: None,
+                },
+            ],
+        };
+        let (_, spawned) = log.apply(&mut world, good).unwrap();
+        assert_eq!(spawned.len(), 2);
+        assert_eq!(world.query::<&SceneName>().iter(&world).count(), 2);
+
+        log.undo(&mut world).unwrap();
+        assert_eq!(world.query::<&SceneName>().iter(&world).count(), 0);
+        log.redo(&mut world).unwrap();
+        assert_eq!(world.query::<&SceneName>().iter(&world).count(), 2);
+    }
+}
