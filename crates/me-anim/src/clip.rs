@@ -1,9 +1,39 @@
-//! Keyframe `AnimationClip` sampling, cross-fading `AnimatorStateMachine`, and `TimelinePlayer`.
+//! Keyframe `AnimationClip` sampling, cross-fading `AnimatorStateMachine`, and multi-curve `TimelinePlayer`.
 
 use crate::skeleton::JointPose;
 use me_base::{Quat, Vec3};
-use me_ecs::{bevy_ecs, Component};
+use me_ecs::{bevy_ecs, Component, LocalTransform};
+use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
+
+/// Unity Animation Curve tangent interpolation mode (`Smooth` Hermite, `Linear`, or `Stepped` constant hold).
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq, Serialize, Deserialize)]
+pub enum CurveInterpMode {
+    #[default]
+    Smooth,
+    Linear,
+    Stepped,
+}
+
+impl CurveInterpMode {
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::Smooth => "Smooth",
+            Self::Linear => "Linear",
+            Self::Stepped => "Constant",
+        }
+    }
+
+    #[inline]
+    pub fn remap_alpha(self, a: f32) -> f32 {
+        let t = a.clamp(0.0, 1.0);
+        match self {
+            Self::Smooth => t * t * (3.0 - 2.0 * t),
+            Self::Linear => t,
+            Self::Stepped => 0.0,
+        }
+    }
+}
 
 #[derive(Clone, Debug)]
 pub struct JointTrack {
@@ -158,8 +188,8 @@ impl AnimatorStateMachine {
     }
 }
 
-/// Multi-track deterministic timeline player driving transform & scalar keyframes.
-#[derive(Component, Clone, Debug, Default)]
+/// Multi-track deterministic timeline player driving Position, Rotation, and Scale keyframes.
+#[derive(Component, Clone, Debug, Default, Serialize, Deserialize)]
 pub struct TimelinePlayer {
     pub duration: f32,
     pub time: f32,
@@ -167,15 +197,73 @@ pub struct TimelinePlayer {
     pub looping: bool,
     pub translation_keys: Vec<(f32, Vec3)>,
     pub rotation_keys: Vec<(f32, Quat)>,
+    #[serde(default)]
+    pub scale_keys: Vec<(f32, Vec3)>,
+    #[serde(default)]
+    pub curve_mode: CurveInterpMode,
 }
 
 impl TimelinePlayer {
     pub fn evaluate_translation(&self) -> Option<Vec3> {
-        sample_vec3_keys(&self.translation_keys, self.time)
+        self.evaluate_translation_at(self.time)
     }
 
     pub fn evaluate_rotation(&self) -> Option<Quat> {
-        sample_quat_keys(&self.rotation_keys, self.time)
+        self.evaluate_rotation_at(self.time)
+    }
+
+    pub fn evaluate_scale(&self) -> Option<Vec3> {
+        self.evaluate_scale_at(self.time)
+    }
+
+    pub fn evaluate_translation_at(&self, time: f32) -> Option<Vec3> {
+        sample_vec3_keys(&self.translation_keys, time, self.curve_mode)
+    }
+
+    pub fn evaluate_rotation_at(&self, time: f32) -> Option<Quat> {
+        sample_quat_keys(&self.rotation_keys, time, self.curve_mode)
+    }
+
+    pub fn evaluate_scale_at(&self, time: f32) -> Option<Vec3> {
+        sample_vec3_keys(&self.scale_keys, time, self.curve_mode)
+    }
+
+    pub fn apply_to_transform(&self, tr: &mut LocalTransform) {
+        if let Some(p) = self.evaluate_translation() {
+            tr.translation = p.to_array();
+        }
+        if let Some(r) = self.evaluate_rotation() {
+            tr.rotation = r.to_array();
+        }
+        if let Some(s) = self.evaluate_scale() {
+            tr.scale = s.to_array();
+        }
+    }
+
+    pub fn record_transform(&mut self, tr: &LocalTransform) {
+        let t = self.time.clamp(0.0, self.duration.max(0.5));
+        upsert_key(&mut self.translation_keys, t, Vec3::from_array(tr.translation));
+        upsert_key(&mut self.rotation_keys, t, Quat::from_array(tr.rotation));
+        upsert_key(&mut self.scale_keys, t, Vec3::from_array(tr.scale));
+    }
+
+    pub fn move_key(&mut self, track: u8, idx: usize, new_time: f32) -> Option<usize> {
+        let clamped = new_time.clamp(0.0, self.duration.max(0.5));
+        match track {
+            0 => relocate_key(&mut self.translation_keys, idx, clamped),
+            1 => relocate_key(&mut self.rotation_keys, idx, clamped),
+            2 => relocate_key(&mut self.scale_keys, idx, clamped),
+            _ => None,
+        }
+    }
+
+    pub fn delete_key(&mut self, track: u8, idx: usize) -> bool {
+        match track {
+            0 if idx < self.translation_keys.len() => { self.translation_keys.remove(idx); true }
+            1 if idx < self.rotation_keys.len() => { self.rotation_keys.remove(idx); true }
+            2 if idx < self.scale_keys.len() => { self.scale_keys.remove(idx); true }
+            _ => false,
+        }
     }
 
     pub fn advance(&mut self, dt: f32) {
@@ -192,7 +280,28 @@ impl TimelinePlayer {
     }
 }
 
-fn sample_vec3_keys(keys: &[(f32, Vec3)], time: f32) -> Option<Vec3> {
+pub fn upsert_key<T: Copy>(keys: &mut Vec<(f32, T)>, time: f32, val: T) {
+    if let Some((_, existing)) = keys.iter_mut().find(|(kt, _)| (*kt - time).abs() < 0.03) {
+        *existing = val;
+        return;
+    }
+    keys.push((time, val));
+    keys.sort_by(|a, b| a.0.partial_cmp(&b.0).unwrap_or(std::cmp::Ordering::Equal));
+}
+
+fn relocate_key<T: Copy>(keys: &mut [(f32, T)], idx: usize, new_time: f32) -> Option<usize> {
+    let (_, val) = *keys.get(idx)?;
+    keys[idx].0 = new_time;
+    keys.sort_by(|a, b| a.0.partial_cmp(&b.0).unwrap_or(std::cmp::Ordering::Equal));
+    keys.iter()
+        .position(|(t, _)| (*t - new_time).abs() < 1e-5)
+        .or(Some(idx))
+        .inspect(|&pos| {
+            keys[pos].1 = val;
+        })
+}
+
+fn sample_vec3_keys(keys: &[(f32, Vec3)], time: f32, mode: CurveInterpMode) -> Option<Vec3> {
     if keys.is_empty() {
         return None;
     }
@@ -206,11 +315,11 @@ fn sample_vec3_keys(keys: &[(f32, Vec3)], time: f32) -> Option<Vec3> {
     let idx = keys.partition_point(|(t, _)| *t <= time).saturating_sub(1);
     let (t0, v0) = keys[idx];
     let (t1, v1) = keys[idx + 1];
-    let a = ((time - t0) / (t1 - t0).max(1e-6)).clamp(0.0, 1.0);
+    let a = mode.remap_alpha((time - t0) / (t1 - t0).max(1e-6));
     Some(v0.lerp(v1, a))
 }
 
-fn sample_quat_keys(keys: &[(f32, Quat)], time: f32) -> Option<Quat> {
+fn sample_quat_keys(keys: &[(f32, Quat)], time: f32, mode: CurveInterpMode) -> Option<Quat> {
     if keys.is_empty() {
         return None;
     }
@@ -224,6 +333,6 @@ fn sample_quat_keys(keys: &[(f32, Quat)], time: f32) -> Option<Quat> {
     let idx = keys.partition_point(|(t, _)| *t <= time).saturating_sub(1);
     let (t0, q0) = keys[idx];
     let (t1, q1) = keys[idx + 1];
-    let a = ((time - t0) / (t1 - t0).max(1e-6)).clamp(0.0, 1.0);
+    let a = mode.remap_alpha((time - t0) / (t1 - t0).max(1e-6));
     Some(q0.slerp(q1, a))
 }

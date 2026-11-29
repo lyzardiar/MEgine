@@ -8,7 +8,7 @@ use crate::mesh_inspector::build_glb_model_inspector;
 use crate::panels::asset_icon;
 use crate::state::{EditorState, OpenMenu};
 use crate::theme_ext::pk;
-use me_anim::TimelinePlayer;
+use me_anim::{AnimatorController, TimelinePlayer};
 use me_app::App;
 use me_audio::{AudioListener, AudioSource};
 use me_ecs::Entity;
@@ -142,10 +142,50 @@ pub fn build_extended_components(tree: &mut UiTree, app: &App, state: &EditorSta
             checkbox_row(tree, sec, "TlPlayToggle", "Playing", tl.playing);
             checkbox_row(tree, sec, "TlLoopToggle", "Looping", tl.looping);
             let kr = prop_row(tree, sec, "TlKeysRow", "Keyframes");
-            let kl = kit::text_grow(tree, "TlKeys::lbl", &format!("{} pos · {} rot", tl.translation_keys.len(), tl.rotation_keys.len()), 12.0, pk::MUTED, FontKind::Mono);
+            let kl = kit::text_grow(
+                tree,
+                "TlKeys::lbl",
+                &format!("{}p · {}r · {}s", tl.translation_keys.len(), tl.rotation_keys.len(), tl.scale_keys.len()),
+                11.5,
+                pk::MUTED,
+                FontKind::Mono,
+            );
             let open_tl = kit::text_btn(tree, state, "Win_Timeline", None, "Open", false, 22.0, true, false, pk::PINK);
             tree.add_child(kr, kl);
             tree.add_child(kr, open_tl);
+            tree.add_child(content, sec);
+        }
+    }
+
+    if let Some(ctrl) = app.world.get::<AnimatorController>(e) {
+        let open = !state.fold_animator;
+        component_header(
+            tree,
+            state,
+            content,
+            "Fold_Animator",
+            Some((ic::GIT_BRANCH, pk::IC_ANIM)),
+            "Animator Controller",
+            open,
+            Some(("CompMenu_Animator", ic::MORE_VERTICAL)),
+        );
+        if open {
+            let sec = section_body(tree, "InspAnimBody");
+            let cr = prop_row(tree, sec, "AnimCtrlRow", "Controller");
+            let cl = kit::text_grow(tree, "AnimCtrlRow::v", &format!("{}.controller", ctrl.controller_name), 11.5, pk::HI, FontKind::Sans);
+            let open_an = kit::text_btn(tree, state, "Win_Animator", None, "Open Graph", false, 22.0, true, false, pk::PINK);
+            tree.add_child(cr, cl);
+            tree.add_child(cr, open_an);
+            let sr = prop_row(tree, sec, "AnimStateRow", "Active State");
+            let sl = kit::text_grow(
+                tree,
+                "AnimStateRow::v",
+                &format!("{} ({:.0}%) · {} params", ctrl.current_state, ctrl.normalized_time * 100.0, ctrl.parameters.len()),
+                11.0,
+                pk::OK,
+                FontKind::Mono,
+            );
+            tree.add_child(sr, sl);
             tree.add_child(content, sec);
         }
     }

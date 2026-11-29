@@ -166,8 +166,11 @@ pub fn attach_active_popover(
                 submenu(
                     "win-sequencing",
                     Some(ic::HISTORY),
-                    "Sequencing",
-                    vec![item_ex("Win_Timeline", Some(ic::HISTORY), "Timeline", "", true, state.dock.is_tab_active("timeline"))],
+                    "Animation & Sequencing",
+                    vec![
+                        item_ex("Win_Timeline", Some(ic::HISTORY), "Timeline / Animation", "Ctrl+6", true, state.dock.is_tab_active("timeline")),
+                        item_ex("Win_Animator", Some(ic::GIT_BRANCH), "Animator Controller", "Ctrl+9", true, state.dock.is_tab_active("animator")),
+                    ],
                 ),
                 item_ex("Win_Chat", Some(ic::SPARKLES), "AI Chat (Copilot)", "", true, state.dock.is_tab_active("copilot")),
                 MenuEntry::Separator,
@@ -214,6 +217,7 @@ pub fn attach_active_popover(
         OpenMenu::SceneContext => ("__CONTEXT__", build_scene_context_menu(app, state)),
         OpenMenu::DockTabContext => ("__ANCHOR__", build_dock_tab_context_menu(state)),
         OpenMenu::ConsoleContext => ("__CONTEXT__", build_console_context_menu(state)),
+        OpenMenu::AnimatorContext => ("__CONTEXT__", crate::context_menus::build_animator_context_menu(state)),
         OpenMenu::AddComponent => ("OpenAddCompBtn", build_component_menu_tree(true)),
         OpenMenu::MeshPick => {
             let cur = mesh.map(|m| m.mesh_id).unwrap_or(u32::MAX);
@@ -266,6 +270,7 @@ pub fn attach_active_popover(
                 Some(ColorTarget::CameraClear) => "OpenColor_Camera",
                 Some(ColorTarget::SunColor) => "OpenColor_Sun",
                 Some(ColorTarget::SkyColor) => "OpenColor_Sky",
+                Some(ColorTarget::FogColor) => "OpenColor_Fog",
                 None => "InspectorBody",
             };
             let r = find_rect(tree, anchor_id).unwrap_or(UiRect { x: win_w - 340.0, y: 200.0, width: 120.0, height: 24.0 });
@@ -412,7 +417,10 @@ fn build_component_menu_tree(enabled: bool) -> Vec<MenuEntry> {
             "comp-anim",
             Some(ic::ACTIVITY),
             "Animation",
-            vec![item("AddComp_Timeline", Some(ic::HISTORY), "Timeline Player", "")],
+            vec![
+                item("AddComp_Timeline", Some(ic::HISTORY), "Timeline Player", ""),
+                item("AddComp_Animator", Some(ic::GIT_BRANCH), "Animator Controller", ""),
+            ],
         ),
     ]
 }

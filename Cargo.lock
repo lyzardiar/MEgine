@@ -1718,6 +1718,7 @@ dependencies = [
  "me-app",
  "me-base",
  "me-ecs",
+ "serde",
  "tracing",
 ]
 

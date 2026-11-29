@@ -8,6 +8,7 @@ pub use crate::theme_ext::{
     BuildTarget, ColorTarget, CompKind, EditorLayout, GameAspect, HandlePivot, HandleSpace,
     OpenMenu, PreviewMode, SettingsCategory, ViewportTab, UNITY_LAYERS, UNITY_TAGS,
 };
+use crate::tool_state::ToolWindowState;
 use me_agent::{
     AgentHost, AgentKernel, AgentOrchestrator, AgentSandboxConfig, ContextAttachment, StepOutcome,
 };
@@ -47,6 +48,8 @@ pub enum FocusPanel {
     Game,
     Inspector,
     Console,
+    Timeline,
+    Animator,
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -137,6 +140,7 @@ pub struct EditorState {
     pub fold_collider: bool,
     pub fold_audio: bool,
     pub fold_timeline: bool,
+    pub fold_animator: bool,
     pub inspector_locked: bool,
     pub locked_entity: Option<Entity>,
     pub uniform_scale_lock: bool,
@@ -223,6 +227,7 @@ pub struct EditorState {
     pub frame_ms_history: VecDeque<f32>,
     pub profiler_recording: bool,
     pub profiler_target_fps: f32,
+    pub tools: ToolWindowState,
     pub active_modal: ActiveModal,
     pub settings_category: SettingsCategory,
     pub build_target: BuildTarget,
@@ -301,6 +306,7 @@ impl Default for EditorState {
             fold_collider: false,
             fold_audio: false,
             fold_timeline: false,
+            fold_animator: false,
             inspector_locked: false,
             locked_entity: None,
             uniform_scale_lock: false,
@@ -380,6 +386,7 @@ impl Default for EditorState {
             frame_ms_history: VecDeque::with_capacity(64),
             profiler_recording: true,
             profiler_target_fps: 60.0,
+            tools: ToolWindowState::default(),
             active_modal: ActiveModal::None,
             settings_category: SettingsCategory::Physics,
             build_target: BuildTarget::WindowsX64,
@@ -442,6 +449,8 @@ impl EditorState {
             FocusPanel::Project | FocusPanel::Assets => ("project", "Project"),
             FocusPanel::Inspector => ("inspector", "Inspector"),
             FocusPanel::Console => ("console", "Console"),
+            FocusPanel::Timeline => ("timeline", "Timeline"),
+            FocusPanel::Animator => ("animator", "Animator"),
         };
         self.dock.toggle_maximize(DockTab::new(id, title, id != "scene_view"));
         self.log(

@@ -5,6 +5,7 @@
 //! - Live 5-way Dock Drop Preview overlay + dragged tab ghost.
 
 use crate::agent_panel::build_chat_panel;
+use crate::animator_panel::build_animator_body;
 use crate::console_panel::build_console_body;
 use crate::inspector_panel::build_inspector;
 use crate::kit;
@@ -39,6 +40,7 @@ pub fn panel_icon(id: &str) -> (char, [f32; 4]) {
         "lighting" => (ic::SUN, pk::IC_LIGHT),
         "profiler" => (ic::ACTIVITY, pk::WARN),
         "timeline" => (ic::HISTORY, pk::IC_ANIM),
+        "animator" => (ic::GIT_BRANCH, pk::IC_ANIM),
         "copilot" => (ic::SPARKLES, pk::PINK),
         _ => (ic::BOX, pk::TEXT),
     }
@@ -431,6 +433,7 @@ pub fn build_panel_content(
         "console" => build_console_body(tree, state, w, h),
         "profiler" => build_profiler_body(tree, app, state, w, h),
         "timeline" => build_timeline_body(tree, app, state, w, h),
+        "animator" => build_animator_body(tree, app, state, w, h),
         "inspector" => build_inspector(tree, app, state, w, h),
         "lighting" => build_lighting_panel(tree, app, state, w, h),
         "copilot" => build_chat_panel(tree, state, w, h),

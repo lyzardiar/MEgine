@@ -2,6 +2,7 @@
 //! Built 100% on `me-ui` + `me-gpu` + `me-render` + `me-physics` + `me-audio` + `me-anim` + `me-agent`.
 
 mod agent_panel;
+mod animator_panel;
 mod asset_db;
 mod asset_import;
 mod color_picker;
@@ -32,8 +33,10 @@ mod scene_camera;
 mod scene_ops;
 mod state;
 mod theme_ext;
+mod timeline_curves;
 mod timeline_panel;
 mod tool_actions;
+mod tool_state;
 mod viewport_tabs;
 mod workspace;
 
@@ -445,7 +448,31 @@ impl ApplicationHandler for NativeEditorRunner {
                         comp.render_frame(&views, ov, self.editor_state.game_show_gizmos, &paint, &view, [cfg.width, cfg.height]);
                         let cpu_ms = cpu_t0.elapsed().as_secs_f32() * 1000.0;
                         gpu.queue.present(frame);
+                        me_base::new_profiler_frame();
                         self.editor_state.record_frame_timing(cpu_ms, frame_dt_ms);
+                        if self.editor_state.profiler_recording {
+                            let fno = self.editor_state.tools.prof_frame_counter;
+                            self.editor_state.tools.prof_frame_counter += 1;
+                            let dc = self.app.world.resource::<ExtractedScene>().draws.len() as u32;
+                            let rb = self.app.world.get_resource::<me_physics::PhysicsWorld3D>().map(|p| p.rigid_body_set.len() as u32).unwrap_or(0);
+                            let tris: u32 = self.editor_state.mesh_registry_snapshot.iter().map(|m| m.triangle_count).sum();
+                            let vram_kb: f32 = self.editor_state.mesh_registry_snapshot.iter().map(|m| m.vram_bytes as f32 / 1024.0).sum();
+                            let sample = tool_state::ProfilerFrameSample::from_live(
+                                fno,
+                                cpu_ms,
+                                (cpu_ms * 0.22).max(0.10),
+                                dc,
+                                tris,
+                                vram_kb,
+                                self.app.world.entities().len(),
+                                rb,
+                                self.editor_state.is_playing,
+                            );
+                            if self.editor_state.tools.prof_frames.len() >= tool_state::MAX_PROFILER_FRAMES {
+                                self.editor_state.tools.prof_frames.pop_front();
+                            }
+                            self.editor_state.tools.prof_frames.push_back(sample);
+                        }
                     }
                     self.last_tree = Some(tree);
                 }

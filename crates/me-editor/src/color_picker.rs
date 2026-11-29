@@ -36,6 +36,7 @@ pub fn current_color(app: &App, state: &EditorState) -> [f32; 4] {
             .and_then(|e| app.world.get::<Camera3D>(e))
             .map(|c| c.clear_color)
             .unwrap_or([0.07, 0.08, 0.11, 1.0]),
+        Some(ColorTarget::FogColor) => state.tools.fog_color,
         _ => {
             let Some(e) = state.inspected_entity() else {
                 return [1.0; 4];
@@ -75,6 +76,9 @@ pub fn apply_color(app: &mut App, state: &mut EditorState, rgba: [f32; 4]) {
             {
                 c.clear_color = rgba;
             }
+        }
+        Some(ColorTarget::FogColor) => {
+            state.tools.fog_color = rgba;
         }
         other => {
             let Some(e) = state.inspected_entity() else { return };
@@ -150,6 +154,7 @@ pub fn attach_color_picker(
         Some(ColorTarget::CameraClear) => "Color · Camera Clear",
         Some(ColorTarget::SunColor) => "Color · Sun Light",
         Some(ColorTarget::SkyColor) => "Color · Sky Clear",
+        Some(ColorTarget::FogColor) => "Color · Atmospheric Fog",
         None => "Color",
     };
     let hex_str = format!(

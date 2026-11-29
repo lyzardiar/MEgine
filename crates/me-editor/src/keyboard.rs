@@ -163,7 +163,9 @@ impl EditorInputController {
             KeyCode::Digit3 if pressed && ctrl => state.open_dock_panel("inspector", "Inspector", &["lighting"]),
             KeyCode::Digit4 if pressed && ctrl => state.open_dock_panel("hierarchy", "Hierarchy", &["scene_view"]),
             KeyCode::Digit5 if pressed && ctrl => state.open_dock_panel("project", "Project", &["console"]),
+            KeyCode::Digit6 if pressed && ctrl => state.open_dock_panel("timeline", "Timeline", &["console", "project"]),
             KeyCode::Digit7 if pressed && ctrl => state.open_dock_panel("profiler", "Profiler", &["console", "project"]),
+            KeyCode::Digit9 if pressed && ctrl => state.open_dock_panel("animator", "Animator", &["scene_view", "timeline"]),
             KeyCode::F2 if pressed => {
                 if in_project {
                     state.begin_rename_selected_asset();
@@ -185,7 +187,18 @@ impl EditorInputController {
                 }
             }
             KeyCode::Delete if pressed => {
-                if in_project {
+                if state.focus_panel == FocusPanel::Timeline
+                    && let Some(sk) = state.tools.tl_selected_key.take()
+                {
+                    if let Some(e) = state.inspected_entity()
+                        && let Some(mut tl) = app.world.get_mut::<me_anim::TimelinePlayer>(e)
+                    {
+                        tl.delete_key(sk.track, sk.index);
+                        state.scene_dirty = true;
+                    }
+                } else if state.focus_panel == FocusPanel::Animator {
+                    let _ = crate::tool_actions::handle_tool_command("AnimDelStateBtn", state, app);
+                } else if in_project {
                     state.delete_selected_asset();
                 } else {
                     state.delete_selected(app);

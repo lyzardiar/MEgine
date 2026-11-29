@@ -129,18 +129,41 @@ pub fn run_capture_editor(out_path: &Path, args: &[String]) {
         editor_state.log("ERR", "Missing AudioClip reference on AudioSource_1");
         editor_state.console_selected = Some(3);
     }
-    if args.iter().any(|a| a == "--profiler-demo") {
+    if args.iter().any(|a| a == "--profiler-demo" || a == "--prof-freeze") {
         editor_state.open_dock_panel("profiler", "Profiler", &["project", "console"]);
         editor_state.fps_ewma = 144.0;
         editor_state.render_cpu_ms = 2.4;
-        for i in 0..48 {
-            let phase = i as f32 * 0.28;
-            let sample = 1.8 + (phase.sin() * 0.5 + 0.5) * 4.5 + if i == 31 { 11.2 } else { 0.0 };
+        for i in 0..64usize {
+            let phase = i as f32 * 0.24;
+            let sample = 2.2 + (phase.sin() * 0.5 + 0.5) * 4.2 + if i == 38 { 9.8 } else { 0.0 };
             editor_state.frame_ms_history.push_back(sample);
+            editor_state.tools.prof_frames.push_back(crate::tool_state::ProfilerFrameSample::from_live(
+                100 + i as u64,
+                sample,
+                sample * 0.21,
+                if i == 38 { 48 } else { 4 },
+                if i == 38 { 606_376 } else { 2_480 },
+                8_680.0,
+                24,
+                6,
+                true,
+            ));
+        }
+        if args.iter().any(|a| a == "--prof-freeze") {
+            editor_state.dock.set_split_ratio("r01", 0.43);
+            editor_state.profiler_recording = false;
+            editor_state.tools.prof_selected_frame = Some(38);
         }
     }
-    if args.iter().any(|a| a == "--timeline-demo") {
+    if args.iter().any(|a| a == "--timeline-demo" || a == "--curves-demo") {
         editor_state.open_dock_panel("timeline", "Timeline", &["project", "console"]);
+        editor_state.dock.set_split_ratio("r01", 0.52);
+        editor_state.tools.tl_auto_key = true;
+        editor_state.tools.tl_expand_pos = true;
+        editor_state.tools.tl_selected_key = Some(crate::tool_state::SelectedKeyframe { track: 0, index: 1 });
+        if args.iter().any(|a| a == "--curves-demo") {
+            editor_state.tools.tl_view = crate::tool_state::TimelineViewMode::Curves;
+        }
         if let Some(e) = editor_state.selected {
             app.world.entity_mut(e).insert(me_anim::TimelinePlayer {
                 duration: 4.0,
@@ -148,18 +171,39 @@ pub fn run_capture_editor(out_path: &Path, args: &[String]) {
                 playing: false,
                 looping: true,
                 translation_keys: vec![
-                    (0.0, Vec3::new(0.0, 0.85, 0.0)),
-                    (1.2, Vec3::new(1.5, 1.4, 0.0)),
-                    (2.6, Vec3::new(-1.2, 1.1, 0.8)),
-                    (4.0, Vec3::new(0.0, 0.85, 0.0)),
+                    (0.0, Vec3::new(-0.8, 0.45, 0.0)),
+                    (1.2, Vec3::new(1.35, 1.55, -0.55)),
+                    (2.6, Vec3::new(-1.1, 0.85, 0.95)),
+                    (4.0, Vec3::new(-0.8, 0.45, 0.0)),
                 ],
                 rotation_keys: vec![
                     (0.0, me_base::Quat::IDENTITY),
                     (2.0, me_base::Quat::from_rotation_y(std::f32::consts::PI)),
                     (4.0, me_base::Quat::IDENTITY),
                 ],
+                scale_keys: vec![
+                    (0.0, Vec3::ONE),
+                    (2.0, Vec3::new(1.25, 0.85, 1.25)),
+                    (4.0, Vec3::ONE),
+                ],
+                curve_mode: me_anim::CurveInterpMode::Smooth,
             });
         }
+    }
+    if args.iter().any(|a| a == "--animator-demo") {
+        if let Some(e) = editor_state.selected {
+            let mut ctrl = me_anim::AnimatorController::default_locomotion();
+            ctrl.set_float("Speed", 0.72);
+            let _ = ctrl.advance(0.08, None);
+            ctrl.normalized_time = 0.58;
+            app.world.entity_mut(e).insert(ctrl);
+        }
+        editor_state.open_dock_panel("animator", "Animator", &["scene_view", "game_view"]);
+        editor_state.tools.anim_selected = crate::tool_state::AnimatorSelection::State(1);
+    }
+    if args.iter().any(|a| a == "--lighting-post") {
+        editor_state.open_dock_panel("lighting", "Lighting", &["inspector"]);
+        editor_state.tools.light_tab = crate::tool_state::LightingTab::PostProcessing;
     }
     if let Some(m) = arg_value(args, "--modal") {
         editor_state.active_modal = match m {

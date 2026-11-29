@@ -486,6 +486,16 @@ impl EditorState {
             }],
         };
         let _ = self.commit_tx(app, batch);
+        if self.tools.tl_auto_key {
+            if app.world.get::<TimelinePlayer>(e).is_none() {
+                app.world.entity_mut(e).insert(TimelinePlayer { duration: 4.0, looping: true, ..Default::default() });
+            }
+            if let Some(mut tl) = app.world.get_mut::<TimelinePlayer>(e) {
+                tl.record_transform(&tr);
+                let kt = tl.time;
+                self.log("INFO", format!("Auto-Key recorded Transform @ {kt:.2}s"));
+            }
+        }
     }
 
     pub fn add_component_selected(&mut self, app: &mut App, kind: &str) {
@@ -507,6 +517,7 @@ impl EditorState {
             "audio_source" => { em.insert(AudioSource { clip_id: "chime".into(), ..Default::default() }); "AudioSource" }
             "audio_listener" => { em.insert(AudioListener); "AudioListener" }
             "timeline" => { em.insert(TimelinePlayer { duration: 4.0, looping: true, ..Default::default() }); "TimelinePlayer" }
+            "animator" => { em.insert(me_anim::AnimatorController::default_locomotion()); "AnimatorController" }
             _ => return,
         };
         self.scene_dirty = true;

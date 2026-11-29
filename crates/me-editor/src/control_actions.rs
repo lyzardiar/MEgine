@@ -1,12 +1,14 @@
 //! Click / drag action helpers and Unity menu/toolbar/Dock command routing used by `controls.rs`.
 
 use crate::inspector_actions::{apply_inspector_slider, handle_inspector_command};
+use crate::panels::SCENE_ROOT_KEY;
 use crate::project_panel::{LIST_MODE_ZOOM, ZOOM_MAX, ZOOM_MIN};
 use crate::state::{
-    AssetTypeFilter, EditorLayout, EditorState, FocusPanel, GameAspect, HandlePivot, HandleSpace,
-    OpenMenu, ViewportTab,
+    AssetFavorite, AssetTypeFilter, EditorLayout, EditorState, FocusPanel, GameAspect, HandlePivot,
+    HandleSpace, OpenMenu, ViewportTab,
 };
 use crate::tool_actions::{apply_tool_slider, handle_tool_command};
+use me_agent::{AgentRunState, ContextAttachment};
 use me_app::App;
 use me_base::Vec3;
 use me_ecs::Entity;
@@ -124,6 +126,7 @@ pub fn handle_unity_command(
         "Win_Console" | "StatusProblemsBtn" => state.open_dock_panel("console", "Console", &["project", "profiler"]),
         "Win_Profiler" => state.open_dock_panel("profiler", "Profiler", &["console", "project"]),
         "Win_Timeline" => state.open_dock_panel("timeline", "Timeline", &["console", "project"]),
+        "Win_Animator" => state.open_dock_panel("animator", "Animator", &["scene_view", "timeline"]),
         "Win_Inspector" => state.open_dock_panel("inspector", "Inspector", &["lighting", "copilot"]),
         "Win_Lighting" => state.open_dock_panel("lighting", "Lighting", &["inspector", "copilot"]),
         "Win_Chat" => state.open_dock_panel("copilot", "AI Chat", &["inspector", "lighting"]),
@@ -288,6 +291,7 @@ pub fn handle_unity_command(
         "AddComp_AudioSrc" => state.add_component_selected(app, "audio_source"),
         "AddComp_AudioLst" => state.add_component_selected(app, "audio_listener"),
         "AddComp_Timeline" => state.add_component_selected(app, "timeline"),
+        "AddComp_Animator" => state.add_component_selected(app, "animator"),
 
         // Shading modes (including Shaded Wireframe!)
         "ViewMode_Lit" => set_view_mode(app, DebugViewMode::Lit),
@@ -345,6 +349,7 @@ fn handle_dock_widget_command(name: &str, state: &mut EditorState) -> bool {
             "lighting" => "Lighting",
             "profiler" => "Profiler",
             "timeline" => "Timeline",
+            "animator" => "Animator",
             "copilot" => "AI Chat",
             _ => return false,
         };
@@ -386,6 +391,86 @@ pub fn route_dynamic_click(
     app: &mut App,
     renderer: Option<&mut SceneRenderer>,
 ) {
+    match other {
+        "Fold_Hierarchy" => { state.fold_hierarchy = !state.fold_hierarchy; return; }
+        "Fold_SceneRoot" => { toggle_set(&mut state.collapsed_nodes, SCENE_ROOT_KEY); return; }
+        "HierSceneRoot" => { state.focus_panel = FocusPanel::Hierarchy; state.select_entity(None, app); return; }
+        "HierCollapseAll" => {
+            let all: Vec<u64> = app.world.query_filtered::<Entity, me_ecs::With<me_ecs::ParentEntity>>().iter(&app.world).filter_map(|e| app.world.get::<me_ecs::ParentEntity>(e).map(|p| p.0.to_bits())).collect();
+            state.collapsed_nodes.extend(all);
+            state.hier_scroll = 0.0;
+            return;
+        }
+        "Fold_Assets" => { state.fold_assets = !state.fold_assets; return; }
+        "AssetRefreshBtn" => {
+            state.refresh_assets();
+            state.log("INFO", format!("Asset database refreshed ({} entries)", state.asset_index.len()));
+            return;
+        }
+        "AssetCollapseAll" => {
+            let root = state.assets_root.clone();
+            state.expanded_dirs.clear();
+            state.expanded_dirs.insert(root);
+            state.assets_scroll = 0.0;
+            return;
+        }
+        "AssetFold_Root" => { toggle_dir(state, state.assets_root.clone()); return; }
+        "AssetDir_Root" | "ProjDir_Root" => {
+            state.focus_panel = if other == "AssetDir_Root" { FocusPanel::Assets } else { FocusPanel::Project };
+            state.selected_asset = None;
+            let root = state.assets_root.clone();
+            state.open_folder(root);
+            return;
+        }
+        "Fav_Models" | "Fav_Textures" | "Fav_Scenes" | "Fav_Materials" | "Fav_Scripts" => {
+            state.focus_panel = FocusPanel::Project;
+            state.project_favorite = Some(match other {
+                "Fav_Models" => AssetFavorite::AllModels,
+                "Fav_Textures" => AssetFavorite::AllTextures,
+                "Fav_Scenes" => AssetFavorite::AllScenes,
+                "Fav_Materials" => AssetFavorite::AllMaterials,
+                _ => AssetFavorite::AllScripts,
+            });
+            state.project_scroll = 0.0;
+            state.selected_asset = None;
+            return;
+        }
+        "ProjZoomList" => { state.project_zoom = ZOOM_MIN; return; }
+        "ProjZoomGrid" => { state.project_zoom = 96.0; return; }
+        "ConsoleClearBtn" => { state.clear_console(); return; }
+        "AgentNewChatBtn" => {
+            let model = state.agent.sessions.active().model_id.clone();
+            state.agent.sessions.new_session(model);
+            state.show_sessions_drawer = false;
+            return;
+        }
+        "AgentHistoryBtn" => { state.show_sessions_drawer = !state.show_sessions_drawer; return; }
+        "AgentModeBtn" => {
+            let next = state.agent.sessions.active().mode.next();
+            state.agent.sessions.active_mut().mode = next;
+            return;
+        }
+        "AgentModelBtn" => {
+            let cur = state.agent.sessions.active().model_id.clone();
+            let next = state.agent.providers.next_model_id(&cur);
+            state.agent.sessions.active_mut().model_id = next;
+            return;
+        }
+        "AgentAttachBtn" => { state.agent.sessions.active_mut().attach(ContextAttachment::ActiveScene); return; }
+        "AgentSendBtn" => {
+            if state.agent.run_state == AgentRunState::Running {
+                state.agent.cancel_run();
+            } else {
+                let prompt = std::mem::take(&mut state.agent_draft);
+                if !prompt.trim().is_empty() {
+                    state.submit_agent_prompt(prompt, app, renderer);
+                }
+            }
+            return;
+        }
+        _ => {}
+    }
+
     if let Some(bits) = other.strip_prefix("EntityRow_").and_then(|s| s.parse::<u64>().ok()) {
         state.focus_panel = FocusPanel::Hierarchy;
         state.select_entity(Some(Entity::from_bits(bits)), app);

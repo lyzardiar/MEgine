@@ -97,3 +97,18 @@
   - `.\target\release\me-editor.exe --capture-editor tmp/docs-artifacts/unity-realign/05_dock_drag_and_float.png --float-profiler --dock-drag-demo`
   - `.\target\release\me-editor.exe --capture-editor tmp/docs-artifacts/unity-realign/06_comp_ctx_and_shaded_wire.png --open-menu comp-ctx --shaded-wire --wire-preview`
   - `.\target\release\me-editor.exe --capture-editor tmp/docs-artifacts/unity-realign/07_glb_model_importer.png --project-dir Models --inspect-asset Models/suntemple_m00.glb --wire-preview`
+
+---
+
+## 7. Phase 2 专业工具窗深度对齐验证结论与复现命令
+
+- **新增与升级范围**：
+  1. **Profiler 深度对齐**（`profiler_panel.rs`、`tool_state.rs`）：64 帧五分类堆叠柱状图（`Render / Scripts / Physics / Anim / UI`）、点击任意帧冻结暂停（Frame Freeze + `◄`/`►`/`Current`）、`Hierarchy | Timeline Breakdown` 双视图与按 `Total % / Self ms / Calls` 排序的可折叠调用耗时树表。
+  2. **Timeline & Animation 深度对齐**（`me-anim/src/clip.rs`、`timeline_panel.rs`、`timeline_curves.rs`）：`🔴 Auto-Key ON` 自动录制模式（联动 Gizmo 与 Inspector 变换编辑自动写关键帧）、`Position.x/y/z` 通道展开与 `Scale` 轨道、关键帧钻石横向拖拽平移与 `Delete` 删除、`Smooth / Linear / Constant` 三种切线插值、136 段连续采样 `Curves` 三通道曲线编辑器及 `.timeline.ron` 导出。
+  3. **Animator 状态机节点图窗口与三页签 Lighting**（`me-anim/src/controller.rs`、`animator_panel.rs`、`lighting_panel.rs`）：新增第 11 个可停靠窗口 `Animator`（`Ctrl+9`，含 `Entry / Any State / Exit / Default / States` 蓝图画布、参数驱动转移与实时进度条、状态拖拽与右键建连线），并将 `Lighting` 扩展为 `Environment`（含指数雾效）、`Realtime Lights`、`Post-Processing`（IBL / AgX Exposure / HDR Bloom / Compute SSAO）三页签。
+- **静态门禁与实机指标**：`python scripts/check-arch.py` **19 crate 0 错 0 警**；`cargo clippy --workspace --all-targets -- -D warnings` **0 警**；定向单测 **17/17 全部通过**（新增 `animator_controller_evaluates_parameter_and_trigger_transitions` 与 `profiler_frame_freeze_and_timeline_auto_key_record_work`）；Release @1440p 整帧 **`1.505 ms`（664.2 FPS）**，10k Play 快照 **`1.486 ms`**。
+- **Phase 2 复现命令**（产物保留于 `tmp/docs-artifacts/unity-realign/`）：
+  - `.\target\release\me-editor.exe --capture-editor tmp/docs-artifacts/unity-realign/08_profiler_freeze_and_calltree.png --prof-freeze`
+  - `.\target\release\me-editor.exe --capture-editor tmp/docs-artifacts/unity-realign/09_timeline_auto_key_dopesheet.png --timeline-demo`
+  - `.\target\release\me-editor.exe --capture-editor tmp/docs-artifacts/unity-realign/10_timeline_curves_editor.png --curves-demo`
+  - `.\target\release\me-editor.exe --capture-editor tmp/docs-artifacts/unity-realign/11_animator_graph_and_postfx.png --animator-demo --lighting-post`

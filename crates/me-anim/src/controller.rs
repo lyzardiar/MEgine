@@ -1,0 +1,361 @@
+//! Unity-equivalent `AnimatorController` state-machine graph component:
+//! - Parameters (`Float`, `Int`, `Bool`, `Trigger`)
+//! - Positioned Graph States (`Entry`, `Any State`, `Exit`, `Default` orange state, custom states)
+//! - Conditional & Exit-Time Transitions with real-time crossfade progress & locomotion evaluation.
+
+use me_base::Quat;
+use me_ecs::{bevy_ecs, Component, LocalTransform};
+use serde::{Deserialize, Serialize};
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub enum AnimatorParamValue {
+    Float(f32),
+    Int(i32),
+    Bool(bool),
+    Trigger(bool),
+}
+
+impl AnimatorParamValue {
+    pub fn kind_badge(&self) -> &'static str {
+        match self {
+            Self::Float(_) => "Float",
+            Self::Int(_) => "Int",
+            Self::Bool(_) => "Bool",
+            Self::Trigger(_) => "Trig",
+        }
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct AnimatorParam {
+    pub name: String,
+    pub value: AnimatorParamValue,
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize)]
+pub enum ConditionOp {
+    Greater,
+    Less,
+    Equals,
+    IfTrue,
+    IfFalse,
+}
+
+impl ConditionOp {
+    pub fn symbol(self) -> &'static str {
+        match self {
+            Self::Greater => ">",
+            Self::Less => "<",
+            Self::Equals => "==",
+            Self::IfTrue => "== true",
+            Self::IfFalse => "== false",
+        }
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct ParamCondition {
+    pub param: String,
+    pub op: ConditionOp,
+    pub threshold: f32,
+}
+
+impl ParamCondition {
+    pub fn summary(&self) -> String {
+        match self.op {
+            ConditionOp::IfTrue | ConditionOp::IfFalse => format!("{} {}", self.param, self.op.symbol()),
+            ConditionOp::Equals => format!("{} == {:.0}", self.param, self.threshold),
+            _ => format!("{} {} {:.2}", self.param, self.op.symbol(), self.threshold),
+        }
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct AnimatorStateNode {
+    pub name: String,
+    pub motion: String,
+    pub speed: f32,
+    pub duration: f32,
+    pub looping: bool,
+    pub position: [f32; 2],
+    pub bob_amp: f32,
+    pub spin_deg: f32,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct AnimatorTransition {
+    pub from_state: String,
+    pub to_state: String,
+    pub duration: f32,
+    pub has_exit_time: bool,
+    pub exit_time: f32,
+    pub condition: Option<ParamCondition>,
+}
+
+/// Complete Unity Animator Controller graph component.
+#[derive(Component, Clone, Debug, Serialize, Deserialize)]
+pub struct AnimatorController {
+    pub controller_name: String,
+    pub entry_pos: [f32; 2],
+    pub any_state_pos: [f32; 2],
+    pub exit_pos: [f32; 2],
+    pub default_state: String,
+    pub states: Vec<AnimatorStateNode>,
+    pub transitions: Vec<AnimatorTransition>,
+    pub parameters: Vec<AnimatorParam>,
+    pub current_state: String,
+    pub state_time: f32,
+    pub normalized_time: f32,
+    /// `(transition_index, progress_0_to_1)` while blending between states.
+    pub active_transition: Option<(usize, f32)>,
+    #[serde(skip)]
+    pub base_y: Option<f32>,
+}
+
+impl Default for AnimatorController {
+    fn default() -> Self {
+        Self::default_locomotion()
+    }
+}
+
+impl AnimatorController {
+    /// Authentic 4-state Unity Locomotion Controller (`Idle`, `Walk`, `Run`, `Jump` + `Entry` / `Any State` / `Exit`).
+    pub fn default_locomotion() -> Self {
+        Self {
+            controller_name: "HeroLocomotion".into(),
+            entry_pos: [18.0, 96.0],
+            any_state_pos: [18.0, 226.0],
+            exit_pos: [524.0, 226.0],
+            default_state: "Idle".into(),
+            states: vec![
+                AnimatorStateNode {
+                    name: "Idle".into(),
+                    motion: "Clips/Idle_Breathe.anim".into(),
+                    speed: 1.0,
+                    duration: 2.0,
+                    looping: true,
+                    position: [172.0, 92.0],
+                    bob_amp: 0.04,
+                    spin_deg: 0.0,
+                },
+                AnimatorStateNode {
+                    name: "Walk".into(),
+                    motion: "Clips/Walk_Forward.anim".into(),
+                    speed: 1.15,
+                    duration: 1.2,
+                    looping: true,
+                    position: [348.0, 38.0],
+                    bob_amp: 0.12,
+                    spin_deg: 35.0,
+                },
+                AnimatorStateNode {
+                    name: "Run".into(),
+                    motion: "Clips/Run_Sprint.anim".into(),
+                    speed: 1.5,
+                    duration: 0.75,
+                    looping: true,
+                    position: [524.0, 92.0],
+                    bob_amp: 0.22,
+                    spin_deg: 95.0,
+                },
+                AnimatorStateNode {
+                    name: "Jump".into(),
+                    motion: "Clips/Jump_Arc.anim".into(),
+                    speed: 1.0,
+                    duration: 0.90,
+                    looping: false,
+                    position: [348.0, 222.0],
+                    bob_amp: 0.65,
+                    spin_deg: 180.0,
+                },
+            ],
+            transitions: vec![
+                AnimatorTransition {
+                    from_state: "Idle".into(),
+                    to_state: "Walk".into(),
+                    duration: 0.20,
+                    has_exit_time: false,
+                    exit_time: 0.0,
+                    condition: Some(ParamCondition { param: "Speed".into(), op: ConditionOp::Greater, threshold: 0.10 }),
+                },
+                AnimatorTransition {
+                    from_state: "Walk".into(),
+                    to_state: "Idle".into(),
+                    duration: 0.20,
+                    has_exit_time: false,
+                    exit_time: 0.0,
+                    condition: Some(ParamCondition { param: "Speed".into(), op: ConditionOp::Less, threshold: 0.08 }),
+                },
+                AnimatorTransition {
+                    from_state: "Walk".into(),
+                    to_state: "Run".into(),
+                    duration: 0.15,
+                    has_exit_time: false,
+                    exit_time: 0.0,
+                    condition: Some(ParamCondition { param: "IsRunning".into(), op: ConditionOp::IfTrue, threshold: 1.0 }),
+                },
+                AnimatorTransition {
+                    from_state: "Run".into(),
+                    to_state: "Walk".into(),
+                    duration: 0.18,
+                    has_exit_time: false,
+                    exit_time: 0.0,
+                    condition: Some(ParamCondition { param: "IsRunning".into(), op: ConditionOp::IfFalse, threshold: 0.0 }),
+                },
+                AnimatorTransition {
+                    from_state: "Any State".into(),
+                    to_state: "Jump".into(),
+                    duration: 0.10,
+                    has_exit_time: false,
+                    exit_time: 0.0,
+                    condition: Some(ParamCondition { param: "Jump".into(), op: ConditionOp::IfTrue, threshold: 1.0 }),
+                },
+                AnimatorTransition {
+                    from_state: "Jump".into(),
+                    to_state: "Idle".into(),
+                    duration: 0.22,
+                    has_exit_time: true,
+                    exit_time: 0.92,
+                    condition: None,
+                },
+            ],
+            parameters: vec![
+                AnimatorParam { name: "Speed".into(), value: AnimatorParamValue::Float(0.0) },
+                AnimatorParam { name: "IsRunning".into(), value: AnimatorParamValue::Bool(false) },
+                AnimatorParam { name: "Jump".into(), value: AnimatorParamValue::Trigger(false) },
+                AnimatorParam { name: "ComboStep".into(), value: AnimatorParamValue::Int(0) },
+            ],
+            current_state: "Idle".into(),
+            state_time: 0.0,
+            normalized_time: 0.0,
+            active_transition: None,
+            base_y: None,
+        }
+    }
+
+    pub fn set_float(&mut self, name: &str, v: f32) {
+        if let Some(p) = self.parameters.iter_mut().find(|p| p.name == name) {
+            p.value = AnimatorParamValue::Float(v);
+        }
+    }
+
+    pub fn set_bool(&mut self, name: &str, v: bool) {
+        if let Some(p) = self.parameters.iter_mut().find(|p| p.name == name) {
+            p.value = AnimatorParamValue::Bool(v);
+        }
+    }
+
+    pub fn fire_trigger(&mut self, name: &str) {
+        if let Some(p) = self.parameters.iter_mut().find(|p| p.name == name) {
+            p.value = AnimatorParamValue::Trigger(true);
+        }
+    }
+
+    pub fn evaluate_transitions(&mut self) -> Option<(String, f32)> {
+        let norm = self.normalized_time;
+        let cur = self.current_state.clone();
+        let mut fired_idx: Option<usize> = None;
+        let mut consume_trigger: Option<String> = None;
+
+        for (i, tr) in self.transitions.iter().enumerate() {
+            let matches_src = tr.from_state == cur || (tr.from_state == "Any State" && tr.to_state != cur);
+            if !matches_src {
+                continue;
+            }
+            if tr.has_exit_time && norm < tr.exit_time {
+                continue;
+            }
+            let cond_ok = match &tr.condition {
+                None => tr.has_exit_time,
+                Some(c) => self.check_condition(c),
+            };
+            if cond_ok {
+                if let Some(c) = &tr.condition
+                    && self.parameters.iter().any(|p| p.name == c.param && matches!(p.value, AnimatorParamValue::Trigger(true)))
+                {
+                    consume_trigger = Some(c.param.clone());
+                }
+                fired_idx = Some(i);
+                break;
+            }
+        }
+
+        if let Some(trig) = consume_trigger
+            && let Some(p) = self.parameters.iter_mut().find(|p| p.name == trig)
+        {
+            p.value = AnimatorParamValue::Trigger(false);
+        }
+
+        if let Some(idx) = fired_idx {
+            let next = self.transitions[idx].to_state.clone();
+            let dur = self.transitions[idx].duration;
+            self.current_state = next.clone();
+            self.state_time = 0.0;
+            self.normalized_time = 0.0;
+            self.active_transition = Some((idx, 0.0));
+            return Some((next, dur));
+        }
+        None
+    }
+
+    pub fn advance(&mut self, dt: f32, tr: Option<&mut LocalTransform>) -> Option<(String, f32)> {
+        if self.current_state.is_empty() {
+            self.current_state = self.default_state.clone();
+        }
+        let (spd, dur, looping, bob, spin) = self
+            .states
+            .iter()
+            .find(|s| s.name == self.current_state)
+            .map(|s| (s.speed, s.duration.max(0.1), s.looping, s.bob_amp, s.spin_deg))
+            .unwrap_or((1.0, 1.0, true, 0.0, 0.0));
+
+        self.state_time += dt * spd;
+        self.normalized_time = if looping {
+            (self.state_time / dur).fract()
+        } else {
+            (self.state_time / dur).min(1.0)
+        };
+
+        if let Some((idx, prog)) = self.active_transition {
+            let tdur = self.transitions.get(idx).map(|t| t.duration.max(0.05)).unwrap_or(0.15);
+            let next_p = prog + dt / tdur;
+            self.active_transition = if next_p >= 1.0 { None } else { Some((idx, next_p)) };
+        }
+
+        let switched = self.evaluate_transitions();
+
+        if let Some(t) = tr {
+            let base = *self.base_y.get_or_insert(t.translation[1]);
+            let phase = self.normalized_time * std::f32::consts::TAU;
+            let dy = if !looping {
+                (self.normalized_time * std::f32::consts::PI).sin() * bob
+            } else {
+                phase.sin().abs() * bob
+            };
+            t.translation[1] = base + dy;
+            if spin.abs() > 0.1 {
+                let cur_q = Quat::from_array(t.rotation);
+                let dq = Quat::from_rotation_y((spin * dt).to_radians());
+                t.rotation = (dq * cur_q).normalize().to_array();
+            }
+        }
+        switched
+    }
+
+    fn check_condition(&self, cond: &ParamCondition) -> bool {
+        let Some(p) = self.parameters.iter().find(|p| p.name == cond.param) else {
+            return false;
+        };
+        match (&p.value, cond.op) {
+            (AnimatorParamValue::Float(v), ConditionOp::Greater) => *v > cond.threshold,
+            (AnimatorParamValue::Float(v), ConditionOp::Less) => *v < cond.threshold,
+            (AnimatorParamValue::Float(v), ConditionOp::Equals) => (*v - cond.threshold).abs() < 1e-3,
+            (AnimatorParamValue::Int(v), ConditionOp::Greater) => (*v as f32) > cond.threshold,
+            (AnimatorParamValue::Int(v), ConditionOp::Less) => (*v as f32) < cond.threshold,
+            (AnimatorParamValue::Int(v), ConditionOp::Equals) => *v == cond.threshold.round() as i32,
+            (AnimatorParamValue::Bool(b) | AnimatorParamValue::Trigger(b), ConditionOp::IfTrue) => *b,
+            (AnimatorParamValue::Bool(b) | AnimatorParamValue::Trigger(b), ConditionOp::IfFalse) => !*b,
+            _ => false,
+        }
+    }
+}

@@ -129,6 +129,7 @@ pub enum CompKind {
     AudioSource,
     AudioListener,
     Timeline,
+    Animator,
 }
 
 impl CompKind {
@@ -146,6 +147,7 @@ impl CompKind {
             Self::AudioSource => "Audio Source",
             Self::AudioListener => "Audio Listener",
             Self::Timeline => "Timeline Player",
+            Self::Animator => "Animator Controller",
         }
     }
 }
@@ -216,6 +218,7 @@ pub enum OpenMenu {
     CompContext,
     DockTabContext,
     ConsoleContext,
+    AnimatorContext,
     AddComponent,
     MeshPick,
     ShaderPick,
@@ -242,6 +245,7 @@ pub enum ColorTarget {
     CameraClear,
     SunColor,
     SkyColor,
+    FogColor,
 }
 
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]

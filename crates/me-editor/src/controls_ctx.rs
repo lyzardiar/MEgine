@@ -172,7 +172,7 @@ pub(crate) fn dispatch_right_click(
         tree,
         cursor_px[0],
         cursor_px[1],
-        &["ProjectBody", "AssetsSection", "HierarchySection", "ConsoleBody"],
+        &["ProjectBody", "AssetsSection", "HierarchySection", "ConsoleBody", "AnimatorCanvas"],
     )
     .as_deref()
     {
@@ -189,6 +189,10 @@ pub(crate) fn dispatch_right_click(
         Some("ConsoleBody") => {
             state.focus_panel = FocusPanel::Console;
             state.open_menu = OpenMenu::ConsoleContext;
+        }
+        Some("AnimatorCanvas") => {
+            state.focus_panel = FocusPanel::Animator;
+            state.open_menu = OpenMenu::AnimatorContext;
         }
         _ => state.close_menus(),
     }
@@ -219,8 +223,72 @@ pub(crate) fn sync_focus_panel_from_tab(state: &mut EditorState, tab_id: &str) {
         "project" => FocusPanel::Project,
         "console" => FocusPanel::Console,
         "inspector" => FocusPanel::Inspector,
+        "timeline" => FocusPanel::Timeline,
+        "animator" => FocusPanel::Animator,
         _ => state.focus_panel,
     };
+}
+
+pub(crate) fn apply_timeline_key_drag(
+    track: u8,
+    idx: usize,
+    x: f32,
+    lane_x: f32,
+    lane_w: f32,
+    state: &mut EditorState,
+    app: &mut App,
+) -> usize {
+    let Some(e) = state.inspected_entity() else { return idx };
+    let mut new_idx = idx;
+    if let Some(mut tl) = app.world.get_mut::<me_anim::TimelinePlayer>(e) {
+        let frac = ((x - lane_x) / lane_w.max(1.0)).clamp(0.0, 1.0);
+        let new_t = frac * tl.duration.max(0.5);
+        if let Some(ni) = tl.move_key(track, idx, new_t) {
+            new_idx = ni;
+        }
+        tl.time = new_t;
+    }
+    if let Some(tl) = app.world.get::<me_anim::TimelinePlayer>(e).cloned()
+        && let Some(mut tr) = app.world.get_mut::<LocalTransform>(e)
+    {
+        tl.apply_to_transform(&mut tr);
+    }
+    state.tools.tl_selected_key = Some(crate::tool_state::SelectedKeyframe { track, index: new_idx });
+    state.scene_dirty = true;
+    app.tick_edit_only();
+    new_idx
+}
+
+pub(crate) fn apply_anim_node_drag(
+    state_idx: usize,
+    cursor_px: [f32; 2],
+    start_cursor: [f32; 2],
+    start_pos: [f32; 2],
+    state: &EditorState,
+    app: &mut App,
+) {
+    if let Some(e) = state.inspected_entity()
+        && let Some(mut ctrl) = app.world.get_mut::<me_anim::AnimatorController>(e)
+        && let Some(st) = ctrl.states.get_mut(state_idx)
+    {
+        st.position = [
+            (start_pos[0] + cursor_px[0] - start_cursor[0]).clamp(-200.0, 1800.0),
+            (start_pos[1] + cursor_px[1] - start_cursor[1]).clamp(-200.0, 1200.0),
+        ];
+    }
+}
+
+pub(crate) fn find_named_rect(tree: &UiTree, target: &str) -> Option<UiRect> {
+    let root = tree.root()?;
+    let mut stack = vec![root];
+    while let Some(id) = stack.pop() {
+        let n = tree.get(id)?;
+        if n.name == target {
+            return Some(n.computed_rect);
+        }
+        stack.extend_from_slice(&n.children);
+    }
+    None
 }
 
 pub(crate) fn apply_scrub_transform(kind: &str, x: f32, start_x: f32, initial: LocalTransform, state: &EditorState, app: &mut App) {
@@ -361,5 +429,38 @@ mod tests {
         assert!(tmp.join("Villain.mat.ron").exists());
         assert!(tmp.join("Villain.mat.ron.meta").exists());
         let _ = std::fs::remove_dir_all(&tmp);
+    }
+
+    #[test]
+    fn profiler_frame_freeze_and_timeline_auto_key_record_work() {
+        let mut app = crate::build_editor_app(true);
+        let mut state = EditorState::default();
+        state.select_by_name(&mut app, "HeroSphere");
+
+        // 1. Auto-Keying Record Mode records Transform edits directly into TimelinePlayer
+        state.tools.tl_auto_key = true;
+        state.edit_selected_transform(&mut app, |tr| tr.translation[1] = 2.25, "lift_hero");
+        let e = state.selected.expect("HeroSphere selected");
+        let tl = app.world.get::<me_anim::TimelinePlayer>(e).expect("auto-attached TimelinePlayer");
+        assert_eq!(tl.translation_keys.len(), 1);
+        assert!((tl.translation_keys[0].1.y - 2.25).abs() < 1e-4);
+
+        // 2. Clicking a Profiler frame bar freezes recording and locks `prof_selected_frame`
+        for f in 0..8 {
+            state.tools.prof_frames.push_back(crate::tool_state::ProfilerFrameSample::from_live(
+                f + 1,
+                1.5 + f as f32 * 0.4,
+                0.25,
+                3,
+                2400,
+                128.0,
+                8,
+                0,
+                false,
+            ));
+        }
+        assert!(crate::tool_actions::handle_tool_command("ProfBar_5", &mut state, &mut app));
+        assert!(!state.profiler_recording);
+        assert_eq!(state.tools.prof_selected_frame, Some(5));
     }
 }

@@ -195,6 +195,7 @@ pub fn build_dock_tab_context_menu(state: &EditorState) -> Vec<MenuEntry> {
         item("DockAdd_lighting", Some(ic::SUN), "Lighting", ""),
         item("DockAdd_profiler", Some(ic::ACTIVITY), "Profiler", ""),
         item("DockAdd_timeline", Some(ic::HISTORY), "Timeline", ""),
+        item("DockAdd_animator", Some(ic::GIT_BRANCH), "Animator", ""),
         item("DockAdd_copilot", Some(ic::SPARKLES), "AI Chat", ""),
     ];
     vec![
@@ -217,5 +218,17 @@ pub fn build_console_context_menu(state: &EditorState) -> Vec<MenuEntry> {
         item_ex("ConsoleCopyFullBtn", Some(ic::CLIPBOARD), "Copy With Timestamp", "", has_logs, false),
         MenuEntry::Separator,
         item_ex("ConsoleClearBtn", Some(ic::TRASH_2), "Clear Console", "", has_logs, false),
+    ]
+}
+
+pub fn build_animator_context_menu(state: &EditorState) -> Vec<MenuEntry> {
+    let has_state = matches!(state.tools.anim_selected, crate::tool_state::AnimatorSelection::State(_));
+    vec![
+        item("AnimAddStateBtn", Some(ic::PLUS), "Create Empty State", ""),
+        item_ex("AnimBeginTransBtn", Some(ic::ARROW_RIGHT), "Make Transition", "", has_state, false),
+        item_ex("AnimSetDefaultBtn", Some(ic::STAR), "Set as Layer Default State", "", has_state, false),
+        MenuEntry::Separator,
+        item_ex("AnimDelStateBtn", Some(ic::TRASH_2), "Delete State", "Del", has_state, false),
+        item("AnimResetViewBtn", Some(ic::CROSSHAIR), "Frame / Reset Graph Pan", ""),
     ]
 }

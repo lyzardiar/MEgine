@@ -9,4 +9,5 @@ me-base  = { workspace = true }
 me-ecs   = { workspace = true }
 me-app   = { workspace = true }
 bytemuck = { workspace = true }
+serde    = { workspace = true }
 tracing  = { workspace = true }

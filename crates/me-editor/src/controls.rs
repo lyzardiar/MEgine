@@ -5,24 +5,22 @@
 //! - Interactive 3D Preview orbit/zoom + Transform/UV drag scrub + Gizmo ray picking.
 
 use crate::control_actions::{
-    apply_slider_value, handle_unity_command, parse_dock_tab_id, route_dynamic_click, toggle_dir,
-    toggle_set,
+    apply_slider_value, handle_unity_command, parse_dock_tab_id, route_dynamic_click,
 };
 pub use crate::controls_ctx::{hover_name, resolve_hit};
 use crate::controls_ctx::{
-    apply_scrub_transform, apply_scrub_uv, commit_transform_drag, compute_dock_drop,
-    dispatch_right_click, route_wheel_scroll, sync_focus_panel_from_tab, update_menu_hover,
+    apply_anim_node_drag, apply_scrub_transform, apply_scrub_uv, apply_timeline_key_drag,
+    commit_transform_drag, compute_dock_drop, dispatch_right_click, find_named_rect,
+    route_wheel_scroll, sync_focus_panel_from_tab, update_menu_hover,
 };
 use crate::gizmo_drag::{apply_gizmo_drag, scene_ray, try_begin_gizmo_drag, update_gizmo_hover, GizmoDragState};
 use crate::insp_widgets::fmt_num;
 use crate::inspector_actions::{commit_inspector_name, commit_inspector_number};
 use crate::panels::SCENE_ROOT_KEY;
-use crate::project_panel::ZOOM_MIN;
 use crate::state::{
-    quat_to_euler_deg, AssetFavorite, DockDragPreview, EditorState, FocusPanel, FocusedInput,
-    OpenMenu, WindowAction,
+    quat_to_euler_deg, DockDragPreview, EditorState, FocusPanel, FocusedInput, OpenMenu,
+    WindowAction,
 };
-use me_agent::{AgentRunState, ContextAttachment};
 use me_app::App;
 use me_base::{Quat, Vec3};
 use me_ecs::{Entity, LocalTransform};
@@ -46,6 +44,9 @@ pub(crate) enum ActiveDrag {
     ScrubUv { kind: String, start_x: f32, initial: [f32; 4] },
     Slider { id: String, rect: UiRect },
     LeftSplitV { start_y: f32, start_val: f32 },
+    TimelineKey { track: u8, idx: usize, lane_x: f32, lane_w: f32 },
+    AnimNode { state_idx: usize, start_cursor: [f32; 2], start_pos: [f32; 2] },
+    AnimRmb { start_pos: [f32; 2], panning: bool },
 }
 
 #[derive(Default)]
@@ -163,6 +164,23 @@ impl EditorInputController {
                 let t = ((x - rect.x) / rect.width.max(1.0)).clamp(0.0, 1.0);
                 apply_slider_value(&id, t, state, app);
             }
+            ActiveDrag::TimelineKey { track, idx, lane_x, lane_w } => {
+                let new_idx = apply_timeline_key_drag(track, idx, x, lane_x, lane_w, state, app);
+                self.active_drag = Some(ActiveDrag::TimelineKey { track, idx: new_idx, lane_x, lane_w });
+            }
+            ActiveDrag::AnimNode { state_idx, start_cursor, start_pos } => {
+                apply_anim_node_drag(state_idx, [x, y], start_cursor, start_pos, state, app);
+            }
+            ActiveDrag::AnimRmb { start_pos, mut panning } => {
+                if !panning && (x - start_pos[0]).hypot(y - start_pos[1]) >= 3.5 {
+                    panning = true;
+                    self.active_drag = Some(ActiveDrag::AnimRmb { start_pos, panning });
+                }
+                if panning {
+                    state.tools.anim_pan[0] += dx;
+                    state.tools.anim_pan[1] += dy;
+                }
+            }
         }
     }
 
@@ -200,6 +218,12 @@ impl EditorInputController {
                     state.context_pos = self.cursor_px;
                     state.submenu_id = None;
                     state.open_menu = OpenMenu::SceneContext;
+                    return;
+                }
+                Some(ActiveDrag::AnimRmb { panning: false, .. }) => {
+                    state.context_pos = self.cursor_px;
+                    state.submenu_id = None;
+                    state.open_menu = OpenMenu::AnimatorContext;
                     return;
                 }
                 Some(ActiveDrag::DockTab { active: true, .. }) => {
@@ -290,6 +314,15 @@ impl EditorInputController {
             return;
         }
 
+        if name == "AnimatorCanvas" && button != MouseButton::Left {
+            state.close_menus();
+            state.focus_panel = FocusPanel::Animator;
+            self.active_drag = Some(ActiveDrag::AnimRmb {
+                start_pos: self.cursor_px,
+                panning: button == MouseButton::Middle,
+            });
+            return;
+        }
         if button == MouseButton::Right {
             self.handle_right_click(&name, tree, state, app);
             return;
@@ -402,6 +435,34 @@ impl EditorInputController {
             return;
         }
 
+        if let Some(rest) = name.strip_prefix("TlKey_")
+            && let Some((tr_s, idx_s)) = rest.split_once('_')
+            && let (Ok(track), Ok(idx)) = (tr_s.parse::<u8>(), idx_s.parse::<usize>())
+        {
+            state.close_menus();
+            state.focus_panel = FocusPanel::Timeline;
+            state.tools.tl_selected_key = Some(crate::tool_state::SelectedKeyframe { track, index: idx });
+            if let Some(lr) = find_named_rect(tree, &format!("TlLane_{track}")) {
+                self.active_drag = Some(ActiveDrag::TimelineKey { track, idx, lane_x: lr.x, lane_w: lr.width });
+            }
+            return;
+        }
+        if let Some(si) = name.strip_prefix("AnimState_").and_then(|s| s.parse::<usize>().ok()) {
+            state.close_menus();
+            let _ = handle_unity_command(&name, state, app, renderer.as_deref_mut());
+            if let Some(e) = state.inspected_entity()
+                && let Some(ctrl) = app.world.get::<me_anim::AnimatorController>(e)
+                && let Some(st) = ctrl.states.get(si)
+            {
+                self.active_drag = Some(ActiveDrag::AnimNode {
+                    state_idx: si,
+                    start_cursor: self.cursor_px,
+                    start_pos: st.position,
+                });
+            }
+            return;
+        }
+
         if name.starts_with("Slider_") {
             let t = ((self.cursor_px[0] - rect.x) / rect.width.max(1.0)).clamp(0.0, 1.0);
             apply_slider_value(&name, t, state, app);
@@ -497,75 +558,6 @@ impl EditorInputController {
                 }
             }
 
-            "Fold_Hierarchy" => state.fold_hierarchy = !state.fold_hierarchy,
-            "Fold_SceneRoot" => toggle_set(&mut state.collapsed_nodes, SCENE_ROOT_KEY),
-            "HierSceneRoot" => { state.focus_panel = FocusPanel::Hierarchy; state.select_entity(None, app); }
-            "HierCollapseAll" => {
-                let all: Vec<u64> = app.world.query_filtered::<Entity, me_ecs::With<me_ecs::ParentEntity>>().iter(&app.world).filter_map(|e| app.world.get::<me_ecs::ParentEntity>(e).map(|p| p.0.to_bits())).collect();
-                state.collapsed_nodes.extend(all);
-                state.hier_scroll = 0.0;
-            }
-
-            "Fold_Assets" => state.fold_assets = !state.fold_assets,
-            "AssetRefreshBtn" => {
-                state.refresh_assets();
-                state.log("INFO", format!("Asset database refreshed ({} entries)", state.asset_index.len()));
-            }
-            "AssetCollapseAll" => {
-                let root = state.assets_root.clone();
-                state.expanded_dirs.clear();
-                state.expanded_dirs.insert(root);
-                state.assets_scroll = 0.0;
-            }
-            "AssetFold_Root" => toggle_dir(state, state.assets_root.clone()),
-            "AssetDir_Root" | "ProjDir_Root" => {
-                state.focus_panel = if name == "AssetDir_Root" { FocusPanel::Assets } else { FocusPanel::Project };
-                state.selected_asset = None;
-                let root = state.assets_root.clone();
-                state.open_folder(root);
-            }
-            "Fav_Models" | "Fav_Textures" | "Fav_Scenes" | "Fav_Materials" | "Fav_Scripts" => {
-                state.focus_panel = FocusPanel::Project;
-                state.project_favorite = Some(match name.as_str() {
-                    "Fav_Models" => AssetFavorite::AllModels,
-                    "Fav_Textures" => AssetFavorite::AllTextures,
-                    "Fav_Scenes" => AssetFavorite::AllScenes,
-                    "Fav_Materials" => AssetFavorite::AllMaterials,
-                    _ => AssetFavorite::AllScripts,
-                });
-                state.project_scroll = 0.0;
-                state.selected_asset = None;
-            }
-            "ProjZoomList" => state.project_zoom = ZOOM_MIN,
-            "ProjZoomGrid" => state.project_zoom = 96.0,
-            "ConsoleClearBtn" => state.clear_console(),
-
-            "AgentNewChatBtn" => {
-                let model = state.agent.sessions.active().model_id.clone();
-                state.agent.sessions.new_session(model);
-                state.show_sessions_drawer = false;
-            }
-            "AgentHistoryBtn" => state.show_sessions_drawer = !state.show_sessions_drawer,
-            "AgentModeBtn" => {
-                let next = state.agent.sessions.active().mode.next();
-                state.agent.sessions.active_mut().mode = next;
-            }
-            "AgentModelBtn" => {
-                let cur = state.agent.sessions.active().model_id.clone();
-                let next = state.agent.providers.next_model_id(&cur);
-                state.agent.sessions.active_mut().model_id = next;
-            }
-            "AgentAttachBtn" => state.agent.sessions.active_mut().attach(ContextAttachment::ActiveScene),
-            "AgentSendBtn" => {
-                if state.agent.run_state == AgentRunState::Running {
-                    state.agent.cancel_run();
-                } else {
-                    let prompt = std::mem::take(&mut state.agent_draft);
-                    if !prompt.trim().is_empty() {
-                        state.submit_agent_prompt(prompt, app, renderer);
-                    }
-                }
-            }
             other => route_dynamic_click(other, dbl, state, app, renderer),
         }
     }

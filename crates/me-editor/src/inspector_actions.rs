@@ -7,7 +7,7 @@ use crate::state::{
     euler_deg_to_quat, quat_to_euler_deg, ColorTarget, CompKind, EditorState, FocusedInput,
     OpenMenu, PreviewMode, UNITY_LAYERS, UNITY_TAGS,
 };
-use me_anim::TimelinePlayer;
+use me_anim::{AnimatorController, TimelinePlayer};
 use me_app::App;
 use me_audio::{AudioListener, AudioSource};
 use me_base::Vec3;
@@ -33,6 +33,7 @@ pub fn comp_from_trigger(name: &str) -> Option<CompKind> {
         "CompMenu_AudioSrc" | "Fold_Audio" => Some(CompKind::AudioSource),
         "CompMenu_AudioLst" | "Fold_AudioLst" => Some(CompKind::AudioListener),
         "CompMenu_Timeline" | "Fold_Timeline" => Some(CompKind::Timeline),
+        "CompMenu_Animator" | "Fold_Animator" => Some(CompKind::Animator),
         _ => None,
     }
 }
@@ -243,6 +244,7 @@ pub fn handle_inspector_command(
         "Fold_Collider" => { state.fold_collider = !state.fold_collider; return true; }
         "Fold_Audio" => { state.fold_audio = !state.fold_audio; return true; }
         "Fold_Timeline" => { state.fold_timeline = !state.fold_timeline; return true; }
+        "Fold_Animator" => { state.fold_animator = !state.fold_animator; return true; }
         "CompCtx_ExpandAll" => { set_all_folds(state, false); return true; }
         "CompCtx_CollapseAll" => { set_all_folds(state, true); return true; }
         "AssetOpenSelectedBtn" => {
@@ -395,6 +397,7 @@ fn set_all_folds(state: &mut EditorState, collapsed: bool) {
     state.fold_collider = collapsed;
     state.fold_audio = collapsed;
     state.fold_timeline = collapsed;
+    state.fold_animator = collapsed;
 }
 
 fn reset_component(state: &mut EditorState, app: &mut App, e: me_ecs::Entity) {
@@ -416,6 +419,7 @@ fn reset_component(state: &mut EditorState, app: &mut App, e: me_ecs::Entity) {
         CompKind::AudioSource => { app.world.entity_mut(e).insert(AudioSource { clip_id: "chime".into(), ..Default::default() }); }
         CompKind::AudioListener => {}
         CompKind::Timeline => { app.world.entity_mut(e).insert(TimelinePlayer { duration: 4.0, looping: true, ..Default::default() }); }
+        CompKind::Animator => { app.world.entity_mut(e).insert(AnimatorController::default_locomotion()); }
     }
     state.log("INFO", format!("Reset {}", kind.label()));
 }
@@ -466,6 +470,7 @@ fn remove_component(state: &mut EditorState, app: &mut App, e: me_ecs::Entity) {
         CompKind::AudioSource => { app.world.entity_mut(e).remove::<AudioSource>(); }
         CompKind::AudioListener => { app.world.entity_mut(e).remove::<AudioListener>(); }
         CompKind::Timeline => { app.world.entity_mut(e).remove::<TimelinePlayer>(); }
+        CompKind::Animator => { app.world.entity_mut(e).remove::<AnimatorController>(); }
         CompKind::Transform | CompKind::Material => return,
     }
     state.log("INFO", format!("Removed {}", kind.label()));
