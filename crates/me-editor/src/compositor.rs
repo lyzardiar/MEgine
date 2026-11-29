@@ -1,5 +1,8 @@
-//! Zero-copy multi-viewport GPU compositor (Scene PBR + 3D World Grid & XYZ Gizmo Overlay +
-//! `me-ui` SDF UI + zero-copy `ViewportBlitRenderer` + cached `cosmic-text` `UiTextRenderer`).
+//! Zero-copy multi-viewport GPU compositor:
+//! - Simultaneous `Scene` (`view_id: 0`), `Preview` (`view_id: 1`), `Game` (`view_id: 2`), and extra views
+//! - Per-viewport `Depth32Float` attachment so `Scene` world grid & real-AABB selection lines are hardware depth-tested
+//! - Dynamic per-slot `ViewportBlitRenderer` pool (zero uniform aliasing across N viewports in one encoder)
+//! - Three-tier UI compositing: Base UI -> 3D Viewports -> Floating HUD/Dock Overlays -> Topmost Cascading Popups/Modals.
 
 use me_gpu::{
     wgpu, BlitParams, GlyphAtlas, GpuDevice, SdfUiRenderer, UiTextRenderer, ViewportBlitRenderer,
@@ -14,6 +17,8 @@ pub struct ViewportRenderTarget {
     pub height: u32,
     pub _texture: wgpu::Texture,
     pub view: wgpu::TextureView,
+    pub _depth_texture: wgpu::Texture,
+    pub depth_view: wgpu::TextureView,
 }
 
 pub type ViewportOverlayConfig = OverlayDrawDesc;
@@ -29,8 +34,7 @@ pub struct EditorCompositor {
     pub text_renderer: UiTextRenderer,
     pub overlay_text_renderer: UiTextRenderer,
     pub popup_text_renderer: UiTextRenderer,
-    pub viewport_blitter: ViewportBlitRenderer,
-    pub preview_blitter: ViewportBlitRenderer,
+    blitters: Vec<(u32, ViewportBlitRenderer)>,
     pub glyph_atlas: GlyphAtlas,
     pub text_engine: TextEngine,
     viewports: Vec<ViewportRenderTarget>,
@@ -40,14 +44,17 @@ impl EditorCompositor {
     pub fn new(gpu: Arc<GpuDevice>, output_format: wgpu::TextureFormat) -> Self {
         let scene_renderer = SceneRenderer::new(Arc::clone(&gpu), output_format);
         let overlay_renderer = EditorOverlayRenderer::new(&gpu, output_format);
-        let ui_renderer = SdfUiRenderer::new(&gpu, output_format, 4096);
-        let overlay_ui_renderer = SdfUiRenderer::new(&gpu, output_format, 512);
-        let popup_ui_renderer = SdfUiRenderer::new(&gpu, output_format, 512);
+        let ui_renderer = SdfUiRenderer::new(&gpu, output_format, 8192);
+        let overlay_ui_renderer = SdfUiRenderer::new(&gpu, output_format, 2048);
+        let popup_ui_renderer = SdfUiRenderer::new(&gpu, output_format, 2048);
         let text_renderer = UiTextRenderer::new(&gpu, output_format, 16_384);
         let overlay_text_renderer = UiTextRenderer::new(&gpu, output_format, 4096);
-        let popup_text_renderer = UiTextRenderer::new(&gpu, output_format, 4096);
-        let viewport_blitter = ViewportBlitRenderer::new(&gpu, output_format);
-        let preview_blitter = ViewportBlitRenderer::new(&gpu, output_format);
+        let popup_text_renderer = UiTextRenderer::new(&gpu, output_format, 8192);
+        let blitters = vec![
+            (0, ViewportBlitRenderer::new(&gpu, output_format)),
+            (1, ViewportBlitRenderer::new(&gpu, output_format)),
+            (2, ViewportBlitRenderer::new(&gpu, output_format)),
+        ];
         let glyph_atlas = GlyphAtlas::new(&gpu, 2048);
         let text_engine = TextEngine::new();
         Self {
@@ -61,8 +68,7 @@ impl EditorCompositor {
             text_renderer,
             overlay_text_renderer,
             popup_text_renderer,
-            viewport_blitter,
-            preview_blitter,
+            blitters,
             glyph_atlas,
             text_engine,
             viewports: Vec::new(),
@@ -73,11 +79,16 @@ impl EditorCompositor {
         UiPainter::collect_with_text(tree, &self.gpu, &mut self.glyph_atlas, &mut self.text_engine)
     }
 
+    fn ensure_blitter(&mut self, view_id: u32) {
+        if !self.blitters.iter().any(|(id, _)| *id == view_id) {
+            self.blitters.push((view_id, ViewportBlitRenderer::new(&self.gpu, self.output_format)));
+        }
+    }
+
     pub fn ensure_viewport(&mut self, view_id: u32, width: u32, height: u32) -> &ViewportRenderTarget {
         let w = width.max(64);
         let h = height.max(64);
-        let existing_idx = self.viewports.iter().position(|v| v.view_id == view_id);
-        if let Some(idx) = existing_idx {
+        if let Some(idx) = self.viewports.iter().position(|v| v.view_id == view_id) {
             if self.viewports[idx].width == w && self.viewports[idx].height == h {
                 return &self.viewports[idx];
             }
@@ -90,13 +101,10 @@ impl EditorCompositor {
     }
 
     fn create_target(&self, view_id: u32, width: u32, height: u32) -> ViewportRenderTarget {
+        let size = wgpu::Extent3d { width, height, depth_or_array_layers: 1 };
         let texture = self.gpu.device.create_texture(&wgpu::TextureDescriptor {
             label: Some("me-editor-viewport-rt"),
-            size: wgpu::Extent3d {
-                width,
-                height,
-                depth_or_array_layers: 1,
-            },
+            size,
             mip_level_count: 1,
             sample_count: 1,
             dimension: wgpu::TextureDimension::D2,
@@ -107,12 +115,25 @@ impl EditorCompositor {
             view_formats: &[],
         });
         let view = texture.create_view(&Default::default());
+        let depth_texture = self.gpu.device.create_texture(&wgpu::TextureDescriptor {
+            label: Some("me-editor-viewport-depth"),
+            size,
+            mip_level_count: 1,
+            sample_count: 1,
+            dimension: wgpu::TextureDimension::D2,
+            format: wgpu::TextureFormat::Depth32Float,
+            usage: wgpu::TextureUsages::RENDER_ATTACHMENT,
+            view_formats: &[],
+        });
+        let depth_view = depth_texture.create_view(&Default::default());
         ViewportRenderTarget {
             view_id,
             width,
             height,
             _texture: texture,
             view,
+            _depth_texture: depth_texture,
+            depth_view,
         }
     }
 
@@ -120,22 +141,53 @@ impl EditorCompositor {
         &mut self,
         scenes: &[(u32, &ExtractedScene, u32, u32)],
         overlay: ViewportOverlayConfig,
+        game_gizmos: bool,
         paint: &PaintOutput,
         swapchain_view: &wgpu::TextureView,
         swapchain_size: [u32; 2],
     ) {
         me_base::profile_function!();
         for &(view_id, scene, w, h) in scenes {
+            self.ensure_blitter(view_id);
             let _ = self.ensure_viewport(view_id, w, h);
             if let Some(rt) = self.viewports.iter().find(|v| v.view_id == view_id) {
-                self.scene_renderer
-                    .render_to_view(scene, &rt.view, rt.width, rt.height, self.output_format);
+                self.scene_renderer.render_to_view_with_depth(
+                    scene,
+                    &rt.view,
+                    Some(&rt.depth_view),
+                    rt.width,
+                    rt.height,
+                    self.output_format,
+                );
                 if view_id == 0 && (overlay.show_grid || overlay.show_gizmos) {
                     let vp = scene.camera.proj * scene.camera.view;
-                    self.overlay_renderer.render_desc(&self.gpu, &rt.view, vp, overlay);
+                    self.overlay_renderer.render_desc_with_depth(
+                        &self.gpu,
+                        &rt.view,
+                        Some(&rt.depth_view),
+                        vp,
+                        overlay,
+                    );
+                } else if view_id == 2 && game_gizmos {
+                    let vp = scene.camera.proj * scene.camera.view;
+                    let mut g_ov = overlay;
+                    g_ov.show_grid = false;
+                    g_ov.show_gizmos = true;
+                    g_ov.gizmo_mode = me_render::GizmoMode::View;
+                    self.overlay_renderer.render_desc_with_depth(
+                        &self.gpu,
+                        &rt.view,
+                        Some(&rt.depth_view),
+                        vp,
+                        g_ov,
+                    );
                 }
             }
         }
+        for slot in &paint.viewports {
+            self.ensure_blitter(slot.view_id);
+        }
+
         let mut enc = self.gpu.device.create_command_encoder(&wgpu::CommandEncoderDescriptor {
             label: Some("me-editor-ui-composite"),
         });
@@ -145,12 +197,7 @@ impl EditorCompositor {
             swapchain_view,
             swapchain_size,
             &paint.sdf_rects,
-            Some(wgpu::Color {
-                r: 0.0025,
-                g: 0.003,
-                b: 0.0045,
-                a: 1.0,
-            }),
+            Some(wgpu::Color { r: 0.0025, g: 0.003, b: 0.0045, a: 1.0 }),
         );
         self.text_renderer.render(
             &self.gpu,
@@ -161,12 +208,9 @@ impl EditorCompositor {
             &paint.text_quads,
         );
         for slot in &paint.viewports {
-            if let Some(rt) = self.viewports.iter().find(|v| v.view_id == slot.view_id) {
-                let blitter = if slot.view_id == 0 {
-                    &self.viewport_blitter
-                } else {
-                    &self.preview_blitter
-                };
+            if let Some(rt) = self.viewports.iter().find(|v| v.view_id == slot.view_id)
+                && let Some((_, blitter)) = self.blitters.iter().find(|(id, _)| *id == slot.view_id)
+            {
                 blitter.blit(
                     &self.gpu,
                     &mut enc,
@@ -174,58 +218,23 @@ impl EditorCompositor {
                     swapchain_view,
                     BlitParams {
                         dst_size: swapchain_size,
-                        rect_px: [
-                            slot.rect.x,
-                            slot.rect.y,
-                            slot.rect.width.max(2.0),
-                            slot.rect.height.max(2.0),
-                        ],
+                        rect_px: [slot.rect.x, slot.rect.y, slot.rect.width.max(2.0), slot.rect.height.max(2.0)],
                         corner_radius: 0.0,
                     },
                 );
             }
         }
-        // Top overlay layer ABOVE 3D viewports: uses dedicated buffers so write_buffer never aliases base layer!
         if !paint.overlay_sdf_rects.is_empty() {
-            self.overlay_ui_renderer.render(
-                &self.gpu,
-                &mut enc,
-                swapchain_view,
-                swapchain_size,
-                &paint.overlay_sdf_rects,
-                None,
-            );
+            self.overlay_ui_renderer.render(&self.gpu, &mut enc, swapchain_view, swapchain_size, &paint.overlay_sdf_rects, None);
         }
         if !paint.overlay_text_quads.is_empty() {
-            self.overlay_text_renderer.render(
-                &self.gpu,
-                &mut enc,
-                swapchain_view,
-                swapchain_size,
-                &self.glyph_atlas,
-                &paint.overlay_text_quads,
-            );
+            self.overlay_text_renderer.render(&self.gpu, &mut enc, swapchain_view, swapchain_size, &self.glyph_atlas, &paint.overlay_text_quads);
         }
-        // Topmost popup layer ABOVE both 3D viewports and floating HUD overlays (menus, modals, color pickers).
         if !paint.popup_sdf_rects.is_empty() {
-            self.popup_ui_renderer.render(
-                &self.gpu,
-                &mut enc,
-                swapchain_view,
-                swapchain_size,
-                &paint.popup_sdf_rects,
-                None,
-            );
+            self.popup_ui_renderer.render(&self.gpu, &mut enc, swapchain_view, swapchain_size, &paint.popup_sdf_rects, None);
         }
         if !paint.popup_text_quads.is_empty() {
-            self.popup_text_renderer.render(
-                &self.gpu,
-                &mut enc,
-                swapchain_view,
-                swapchain_size,
-                &self.glyph_atlas,
-                &paint.popup_text_quads,
-            );
+            self.popup_text_renderer.render(&self.gpu, &mut enc, swapchain_view, swapchain_size, &self.glyph_atlas, &paint.popup_text_quads);
         }
         self.gpu.queue.submit(Some(enc.finish()));
     }

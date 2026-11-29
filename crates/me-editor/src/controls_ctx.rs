@@ -1,0 +1,365 @@
+//! Hit-testing, cascading menu hover routing, 5-way Dock drop-zone math, and zero-blind-spot right-click dispatch.
+
+use crate::control_actions::{parse_dock_tab_id, zoom_camera};
+use crate::dock_host::DOCK_TAB_H;
+use crate::inspector_actions::comp_from_trigger;
+use crate::state::{euler_deg_to_quat, quat_to_euler_deg, EditorState, FocusPanel, OpenMenu};
+use me_app::App;
+use me_ecs::{Entity, LocalTransform};
+use me_render::MeshRenderer;
+use me_ui::{DockDropZone, UiNodeId, UiRect, UiTree};
+use winit::event::MouseScrollDelta;
+
+pub fn resolve_hit(tree: &UiTree, mut id: UiNodeId) -> Option<(String, UiRect)> {
+    loop {
+        let n = tree.get(id)?;
+        if !n.name.contains("::") {
+            return Some((n.name.clone(), n.computed_rect));
+        }
+        id = n.parent?;
+    }
+}
+
+pub fn hover_name(tree: &UiTree, x: f32, y: f32) -> String {
+    tree.hit_test(x, y)
+        .and_then(|id| resolve_hit(tree, id))
+        .map(|(n, _)| n)
+        .unwrap_or_default()
+}
+
+pub fn region_at(tree: &UiTree, x: f32, y: f32, regions: &[&str]) -> Option<String> {
+    let mut id = tree.hit_test(x, y)?;
+    loop {
+        let n = tree.get(id)?;
+        if regions.contains(&n.name.as_str()) {
+            return Some(n.name.clone());
+        }
+        id = n.parent?;
+    }
+}
+
+pub(crate) fn compute_dock_drop(
+    state: &EditorState,
+    x: f32,
+    y: f32,
+) -> (Option<(String, UiRect, DockDropZone)>, bool) {
+    for (path, rect) in state.dock_leaf_rects.borrow().iter() {
+        if rect.contains(x, y) {
+            if y - rect.y <= DOCK_TAB_H + 4.0 {
+                return (Some((path.clone(), *rect, DockDropZone::Center)), false);
+            }
+            let rx = (x - rect.x) / rect.width.max(1.0);
+            let ry = (y - rect.y - DOCK_TAB_H) / (rect.height - DOCK_TAB_H).max(1.0);
+            let zone = if rx < 0.22 {
+                DockDropZone::Left
+            } else if rx > 0.78 {
+                DockDropZone::Right
+            } else if ry < 0.25 {
+                DockDropZone::Top
+            } else if ry > 0.75 {
+                DockDropZone::Bottom
+            } else {
+                DockDropZone::Center
+            };
+            return (Some((path.clone(), *rect, zone)), false);
+        }
+    }
+    (None, true)
+}
+
+pub(crate) fn update_menu_hover(tree: &UiTree, x: f32, y: f32, state: &mut EditorState) {
+    let over = hover_name(tree, x, y);
+    if matches!(
+        state.open_menu,
+        OpenMenu::File
+            | OpenMenu::Edit
+            | OpenMenu::Assets
+            | OpenMenu::GameObject
+            | OpenMenu::Component
+            | OpenMenu::Window
+            | OpenMenu::Help
+    ) {
+        let next = match over.as_str() {
+            "Menu_File" => Some(OpenMenu::File),
+            "Menu_Edit" => Some(OpenMenu::Edit),
+            "Menu_Assets" => Some(OpenMenu::Assets),
+            "Menu_GameObject" => Some(OpenMenu::GameObject),
+            "Menu_Component" => Some(OpenMenu::Component),
+            "Menu_Window" => Some(OpenMenu::Window),
+            "Menu_Help" => Some(OpenMenu::Help),
+            _ => None,
+        };
+        if let Some(m) = next
+            && m != state.open_menu
+        {
+            state.open_menu = m;
+            state.submenu_id = None;
+        }
+    }
+    if state.open_menu != OpenMenu::None {
+        if let Some(sub) = over.strip_prefix("MenuSub_") {
+            state.submenu_id = Some(sub.to_owned());
+        } else if region_at(tree, x, y, &["ActivePopoverMenu"]).is_some()
+            && region_at(tree, x, y, &["ActiveSubPopoverMenu"]).is_none()
+            && over != "ActivePopoverMenu"
+        {
+            state.submenu_id = None;
+        }
+    }
+}
+
+pub(crate) fn dispatch_right_click(
+    cursor_px: [f32; 2],
+    name: &str,
+    tree: &UiTree,
+    state: &mut EditorState,
+    app: &mut App,
+) {
+    state.submenu_id = None;
+    state.context_pos = cursor_px;
+
+    if let Some((path, idx)) = parse_dock_tab_id(name, "DockTab_") {
+        state.dock.activate_tab(&path, idx);
+        state.context_dock_target = Some((path, idx));
+        state.context_anchor_id.clear();
+        state.open_menu = OpenMenu::DockTabContext;
+        return;
+    }
+    if let Some(comp) = comp_from_trigger(name) {
+        state.focus_panel = FocusPanel::Inspector;
+        state.context_comp = Some(comp);
+        state.context_anchor_id.clear();
+        state.open_menu = OpenMenu::CompContext;
+        return;
+    }
+    if let Some(i) = name.strip_prefix("ProjItem_").and_then(|s| s.parse::<usize>().ok()) {
+        state.focus_panel = FocusPanel::Project;
+        if let Some(e) = state.project_items().get(i).cloned() {
+            state.selected_asset = Some(e.path);
+        }
+        state.open_menu = OpenMenu::ProjectContext;
+        return;
+    }
+    if let Some(i) = name
+        .strip_prefix("ProjDir_")
+        .or_else(|| name.strip_prefix("AssetRow_"))
+        .and_then(|s| s.parse::<usize>().ok())
+    {
+        state.focus_panel = FocusPanel::Project;
+        if let Some(e) = state.asset_index.get(i).cloned() {
+            if e.is_dir {
+                state.open_folder(e.path.clone());
+            }
+            state.selected_asset = Some(e.path);
+        }
+        state.open_menu = OpenMenu::ProjectContext;
+        return;
+    }
+    if let Some(bits) = name.strip_prefix("EntityRow_").and_then(|s| s.parse::<u64>().ok()) {
+        state.focus_panel = FocusPanel::Hierarchy;
+        state.select_entity(Some(Entity::from_bits(bits)), app);
+        state.open_menu = OpenMenu::HierContext;
+        return;
+    }
+    if let Some(idx) = name.strip_prefix("ConsoleRow_").and_then(|s| s.parse::<usize>().ok()) {
+        state.focus_panel = FocusPanel::Console;
+        state.console_selected = Some(idx);
+        state.open_menu = OpenMenu::ConsoleContext;
+        return;
+    }
+
+    match region_at(
+        tree,
+        cursor_px[0],
+        cursor_px[1],
+        &["ProjectBody", "AssetsSection", "HierarchySection", "ConsoleBody"],
+    )
+    .as_deref()
+    {
+        Some("ProjectBody" | "AssetsSection") => {
+            state.focus_panel = FocusPanel::Project;
+            state.selected_asset = None;
+            state.open_menu = OpenMenu::ProjectContext;
+        }
+        Some("HierarchySection") => {
+            state.focus_panel = FocusPanel::Hierarchy;
+            state.select_entity(None, app);
+            state.open_menu = OpenMenu::HierContext;
+        }
+        Some("ConsoleBody") => {
+            state.focus_panel = FocusPanel::Console;
+            state.open_menu = OpenMenu::ConsoleContext;
+        }
+        _ => state.close_menus(),
+    }
+}
+
+pub(crate) fn commit_transform_drag(
+    state: &mut EditorState,
+    app: &mut App,
+    initial: LocalTransform,
+    label: &str,
+) {
+    if let Some(e) = state.selected
+        && let Some(final_tr) = app.world.get::<LocalTransform>(e).copied()
+        && final_tr != initial
+    {
+        if let Some(mut cur) = app.world.get_mut::<LocalTransform>(e) {
+            *cur = initial;
+        }
+        state.edit_selected_transform(app, |t| *t = final_tr, label);
+    }
+}
+
+pub(crate) fn sync_focus_panel_from_tab(state: &mut EditorState, tab_id: &str) {
+    state.focus_panel = match tab_id {
+        "scene_view" => FocusPanel::Scene,
+        "game_view" => FocusPanel::Game,
+        "hierarchy" => FocusPanel::Hierarchy,
+        "project" => FocusPanel::Project,
+        "console" => FocusPanel::Console,
+        "inspector" => FocusPanel::Inspector,
+        _ => state.focus_panel,
+    };
+}
+
+pub(crate) fn apply_scrub_transform(kind: &str, x: f32, start_x: f32, initial: LocalTransform, state: &EditorState, app: &mut App) {
+    if (x - start_x).abs() < 3.0 {
+        return;
+    }
+    let delta = (x - start_x) * 0.02;
+    let rot_delta = (x - start_x) * 0.5;
+    if let Some(e) = state.inspected_entity()
+        && let Some(mut tr) = app.world.get_mut::<LocalTransform>(e)
+    {
+        *tr = initial;
+        let rot = |axis: usize| {
+            let mut deg = quat_to_euler_deg(initial.rotation);
+            deg[axis] += rot_delta;
+            euler_deg_to_quat(deg)
+        };
+        match kind {
+            "Pos_X" => tr.translation[0] += delta,
+            "Pos_Y" => tr.translation[1] += delta,
+            "Pos_Z" => tr.translation[2] += delta,
+            "Rot_X" => tr.rotation = rot(0),
+            "Rot_Y" => tr.rotation = rot(1),
+            "Rot_Z" => tr.rotation = rot(2),
+            "Scale_X" | "Scale_Y" | "Scale_Z" => {
+                let idx = match kind { "Scale_X" => 0, "Scale_Y" => 1, _ => 2 };
+                let v = (tr.scale[idx] + delta).max(0.05);
+                if state.uniform_scale_lock { tr.scale = [v; 3]; } else { tr.scale[idx] = v; }
+            }
+            _ => {}
+        }
+    }
+}
+
+pub(crate) fn apply_scrub_uv(kind: &str, x: f32, start_x: f32, initial: [f32; 4], state: &mut EditorState, app: &mut App) {
+    if (x - start_x).abs() < 3.0 {
+        return;
+    }
+    let delta = (x - start_x) * 0.01;
+    if let Some(e) = state.inspected_entity()
+        && let Some(mut mr) = app.world.get_mut::<MeshRenderer>(e)
+    {
+        mr.uv_tiling = [initial[0], initial[1]];
+        mr.uv_offset = [initial[2], initial[3]];
+        match kind {
+            "UvTile_X" => mr.uv_tiling[0] = (initial[0] + delta).max(0.05),
+            "UvTile_Y" => mr.uv_tiling[1] = (initial[1] + delta).max(0.05),
+            "UvOff_X" => mr.uv_offset[0] = initial[2] + delta,
+            "UvOff_Y" => mr.uv_offset[1] = initial[3] + delta,
+            _ => {}
+        }
+        state.scene_dirty = true;
+    }
+}
+
+pub(crate) fn route_wheel_scroll(cursor_px: [f32; 2], delta: MouseScrollDelta, tree: Option<&UiTree>, state: &mut EditorState, app: &mut App) {
+    let lines = match delta {
+        MouseScrollDelta::LineDelta(_, y) => y,
+        MouseScrollDelta::PixelDelta(p) => (p.y as f32) / 40.0,
+    };
+    let region = tree.and_then(|t| {
+        region_at(
+            t,
+            cursor_px[0],
+            cursor_px[1],
+            &["MaterialPreviewViewport", "scene_view", "HierarchySection", "AssetsSection", "ProjectMain", "ConsoleBody", "InspectorBody"],
+        )
+    });
+    let max = state.scroll_max.get();
+    let step = lines * 3.0 * 22.0;
+    match region.as_deref() {
+        Some("MaterialPreviewViewport") => state.preview_zoom = (state.preview_zoom * (1.0 - lines * 0.10)).clamp(0.45, 3.0),
+        Some("HierarchySection") => state.hier_scroll = (state.hier_scroll - step).clamp(0.0, max[0]),
+        Some("AssetsSection") => state.assets_scroll = (state.assets_scroll - step).clamp(0.0, max[1]),
+        Some("ProjectMain") => state.project_scroll = (state.project_scroll - step).clamp(0.0, max[2]),
+        Some("InspectorBody") => state.insp_scroll = (state.insp_scroll - step).clamp(0.0, max[3]),
+        Some("ConsoleBody") => state.console_scroll = (state.console_scroll + lines * 3.0).clamp(0.0, state.console_logs.len() as f32),
+        Some("scene_view") => zoom_camera(state, app, lines),
+        None if tree.is_none() => zoom_camera(state, app, lines),
+        _ => {}
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use me_ui::{DockWorkspace, UiStyle, WidgetKind};
+
+    #[test]
+    fn dock_workspace_ron_roundtrip_and_project_empty_right_click() {
+        let mut ws = DockWorkspace::unity_two_by_three_layout();
+        ws.float_existing_tab("r011", 1, [120.0, 90.0], [520.0, 320.0]);
+        let encoded = ron::to_string(&ws).expect("serialize DockWorkspace");
+        let decoded: DockWorkspace = ron::from_str(&encoded).expect("deserialize DockWorkspace");
+        assert_eq!(decoded.floating.len(), 1);
+        assert!(decoded.is_tab_present("scene_view"));
+        assert!(decoded.is_tab_present("game_view"));
+
+        // Verify decorative `ProjectGrid::row_0` passes right-click up to `ProjectBody`
+        let mut tree = UiTree::new();
+        let root = tree.spawn("ProjectBody", WidgetKind::Panel, UiStyle { width: Some(600.0), height: Some(300.0), ..Default::default() });
+        let row = tree.spawn("ProjectGrid::row_0", WidgetKind::Panel, UiStyle { width: Some(600.0), height: Some(90.0), ..Default::default() });
+        tree.add_child(root, row);
+        tree.set_root(root);
+        tree.compute_layout(600.0, 300.0);
+
+        let hit = tree.hit_test(320.0, 40.0).and_then(|id| resolve_hit(&tree, id)).map(|(n, _)| n).unwrap_or_default();
+        assert_eq!(hit, "ProjectBody");
+
+        let mut app = App::new();
+        let mut state = EditorState::default();
+        state.selected_asset = Some(state.assets_root.join("dummy.mat"));
+        dispatch_right_click([320.0, 40.0], &hit, &tree, &mut state, &mut app);
+        assert_eq!(state.open_menu, OpenMenu::ProjectContext);
+        assert!(state.selected_asset.is_none());
+    }
+
+    #[test]
+    fn asset_rename_preserves_paired_meta_sidecar() {
+        let tmp = std::env::temp_dir().join(format!("mengine_proj_rename_{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&tmp);
+        std::fs::create_dir_all(&tmp).unwrap();
+        let mat = tmp.join("Hero.mat.ron");
+        let meta = tmp.join("Hero.mat.ron.meta");
+        std::fs::write(&mat, "()").unwrap();
+        std::fs::write(&meta, "guid: \"abc-123\"").unwrap();
+
+        let mut state = EditorState::default();
+        state.assets_root = tmp.clone();
+        state.current_dir = tmp.clone();
+        state.selected_asset = Some(mat.clone());
+        state.begin_rename_selected_asset();
+        state.asset_rename_draft = "Villain.mat.ron".into();
+        state.commit_asset_rename();
+
+        assert!(!mat.exists());
+        assert!(!meta.exists());
+        assert!(tmp.join("Villain.mat.ron").exists());
+        assert!(tmp.join("Villain.mat.ron.meta").exists());
+        let _ = std::fs::remove_dir_all(&tmp);
+    }
+}

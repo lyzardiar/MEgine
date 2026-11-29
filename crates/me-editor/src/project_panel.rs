@@ -1,112 +1,39 @@
-//! Bottom panel: `PROJECT` (Unity one/two-column asset browser) | `CONSOLE` | `PROFILER` | `TIMELINE`.
+//! Unity-aligned `Project` dockable panel (one/two-column asset browser):
+//! - Left pane: Favorites + `assets` directory tree
+//! - Toolbar: `+` Create cascading menu, Breadcrumbs, Type Filter, Refresh, Scoped Search
+//! - Grid / List view with decorative `ProjectGrid::row_{r}` rows (100% zero-blind-spot right-click!)
+//!   and inline `F2` asset rename (`ProjRenameInput`).
 
-use crate::console_panel::build_console_body;
 use crate::kit::{self, TreeRowSpec, ROW_H};
 use crate::panels::{asset_icon, push_dir, set_scroll_max, split_ext};
-use crate::profiler_panel::build_profiler_body;
 use crate::state::{
-    AssetFavorite, AssetTypeFilter, BottomTab, DiskAssetEntry, EditorState, FocusPanel,
-    FocusedInput, OpenMenu,
+    AssetFavorite, AssetTypeFilter, DiskAssetEntry, EditorState, FocusPanel, FocusedInput, OpenMenu,
 };
 use crate::theme_ext::pk;
-use crate::timeline_panel::build_timeline_body;
-use me_app::App;
 use me_ui::icons::lucide as ic;
 use me_ui::{Align, FlexDir, FontKind, TextAlign, UiNodeId, UiStyle, UiTree, WidgetKind};
 
-const TABS_H: f32 = 34.0;
-const FOLDER_PANE_W: f32 = 200.0;
+const FOLDER_PANE_W: f32 = 196.0;
 const BAR_H: f32 = 32.0;
 const FOOT_H: f32 = 26.0;
 pub const ZOOM_MIN: f32 = 32.0;
 pub const ZOOM_MAX: f32 = 112.0;
-/// Below this tile size the grid collapses into a one-line list (Unity behaviour).
 pub const LIST_MODE_ZOOM: f32 = 40.0;
 
-pub fn build_bottom_panel(tree: &mut UiTree, app: &App, state: &EditorState, w: f32, h: f32) -> UiNodeId {
-    let p = tree.spawn(
-        "BottomPanel",
-        WidgetKind::Panel,
-        UiStyle { direction: FlexDir::Column, width: Some(w), height: Some(h), gap: 0.0, corner_radius: 0.0, fill_color: pk::EDITOR, clip_children: true, flex_shrink: 0.0, ..Default::default() },
-    );
-    let tabs = kit::row(tree, "BottomTabs", TABS_H, 20.0, [16.0, 8.0]);
-    for (id, label, tab) in [
-        ("Tab_Project", "PROJECT", BottomTab::Project),
-        ("Tab_Console", "CONSOLE", BottomTab::Console),
-        ("Tab_Profiler", "PROFILER", BottomTab::Profiler),
-        ("Tab_Timeline", "TIMELINE", BottomTab::Timeline),
-    ] {
-        let active = state.bottom_tab == tab;
-        let tw = kit::measure(label, 11.0, FontKind::Sans) + 2.0;
-        let b = tree.spawn(
-            id,
-            WidgetKind::Button { label: String::new(), hovered: false, pressed: false },
-            UiStyle { direction: FlexDir::Row, width: Some(tw), height: Some(TABS_H), corner_radius: 0.0, align_items: Some(Align::Center), flex_shrink: 0.0, ..Default::default() },
-        );
-        let color = if active || state.hovered == id { pk::HI } else { pk::MUTED };
-        let t = kit::text(tree, format!("{id}::lbl"), label, 11.0, color, FontKind::Sans, Some(tw));
-        tree.add_child(b, t);
-        if active {
-            let u = tree.spawn(
-                format!("{id}::underline"),
-                WidgetKind::Panel,
-                UiStyle { width: Some(tw), height: Some(1.0), fill_color: pk::PINK, corner_radius: 0.0, absolute_pos: Some([0.0, TABS_H - 7.0]), ..Default::default() },
-            );
-            tree.add_child(b, u);
-        }
-        tree.add_child(tabs, b);
-    }
-    let sp = kit::spacer(tree, "BottomTabs::sp");
-    tree.add_child(tabs, sp);
-    if state.bottom_tab == BottomTab::Project {
-        let col_btn = kit::icon_btn(
-            tree,
-            state,
-            "ProjColumnsToggle",
-            ic::COLUMNS_2,
-            24.0,
-            13.5,
-            state.project_two_column,
-            if state.project_two_column { pk::PINK } else { pk::MUTED },
-        );
-        tree.add_child(tabs, col_btn);
-    }
-    let close = kit::icon_btn(tree, state, "ToggleBottomBtn", ic::X, 24.0, 14.0, false, pk::TEXT);
-    tree.add_child(tabs, close);
-    tree.add_child(p, tabs);
-
-    let body_h = (h - TABS_H).max(40.0);
-    match state.bottom_tab {
-        BottomTab::Project => {
-            let b = build_project_body(tree, state, w, body_h);
-            tree.add_child(p, b);
-        }
-        BottomTab::Console => {
-            let b = build_console_body(tree, state, w, body_h);
-            tree.add_child(p, b);
-        }
-        BottomTab::Profiler => {
-            let b = build_profiler_body(tree, app, state, w, body_h);
-            tree.add_child(p, b);
-        }
-        BottomTab::Timeline => {
-            let b = build_timeline_body(tree, app, state, w, body_h);
-            tree.add_child(p, b);
-        }
-    }
-    p
-}
-
-fn build_project_body(tree: &mut UiTree, state: &EditorState, w: f32, h: f32) -> UiNodeId {
+pub fn build_project_body(tree: &mut UiTree, state: &EditorState, w: f32, h: f32) -> UiNodeId {
     let body = tree.spawn(
         "ProjectBody",
         WidgetKind::Panel,
-        UiStyle { direction: FlexDir::Row, width: Some(w), height: Some(h), gap: 0.0, corner_radius: 0.0, flex_shrink: 0.0, ..Default::default() },
+        UiStyle { direction: FlexDir::Row, width: Some(w), height: Some(h), gap: 0.0, corner_radius: 0.0, fill_color: pk::EDITOR, clip_children: true, flex_shrink: 0.0, ..Default::default() },
     );
-    if state.project_two_column {
+    if state.project_two_column && w >= 420.0 {
         let pane = build_folder_pane(tree, state, h);
         tree.add_child(body, pane);
-        let line = tree.spawn("ProjectBody::split", WidgetKind::Panel, UiStyle { width: Some(1.0), height: Some(h), fill_color: pk::LINE, corner_radius: 0.0, flex_shrink: 0.0, ..Default::default() });
+        let line = tree.spawn(
+            "ProjectBody::split",
+            WidgetKind::Panel,
+            UiStyle { width: Some(1.0), height: Some(h), fill_color: pk::LINE, corner_radius: 0.0, flex_shrink: 0.0, ..Default::default() },
+        );
         tree.add_child(body, line);
         let main_w = (w - FOLDER_PANE_W - 1.0).max(160.0);
         let main = build_project_main(tree, state, main_w, h);
@@ -125,7 +52,7 @@ fn build_folder_pane(tree: &mut UiTree, state: &EditorState, h: f32) -> UiNodeId
         UiStyle { direction: FlexDir::Column, width: Some(FOLDER_PANE_W), height: Some(h), gap: 0.0, pad: Some([0.0, 2.0, 0.0, 0.0]), corner_radius: 0.0, clip_children: true, flex_shrink: 0.0, ..Default::default() },
     );
     let focused_panel = state.focus_panel == FocusPanel::Project;
-    let fav_hdr = kit::row(tree, "ProjFavHeader", ROW_H, 4.0, [6.0, 6.0]);
+    let fav_hdr = kit::row(tree, "ProjFavHeader", ROW_H, 4.0, [8.0, 6.0]);
     let i = kit::icon(tree, "ProjFavHeader::ic", ic::STAR, 12.5, pk::IC_DB);
     tree.add_child(fav_hdr, i);
     let t = kit::text_grow(tree, "ProjFavHeader::lbl", "Favorites", 12.0, pk::HI, FontKind::SansSemibold);
@@ -158,7 +85,7 @@ fn build_folder_pane(tree: &mut UiTree, state: &EditorState, h: f32) -> UiNodeId
         );
         tree.add_child(pane, r);
     }
-    let gap = kit::fixed(tree, "ProjFolders::gap", 1.0, 4.0);
+    let gap = kit::fixed(tree, "ProjectFolders::gap", 1.0, 4.0);
     tree.add_child(pane, gap);
 
     let mut flat: Vec<(Option<usize>, usize)> = vec![(None, 0)];
@@ -222,7 +149,6 @@ fn build_project_main(tree: &mut UiTree, state: &EditorState, w: f32, h: f32) ->
         UiStyle { direction: FlexDir::Column, width: Some(w), height: Some(h), gap: 0.0, corner_radius: 0.0, clip_children: true, flex_shrink: 0.0, ..Default::default() },
     );
 
-    // Unity Project Toolbar: `+` Create | Breadcrumb | Type Filter | Refresh | Scoped Search.
     let bar = kit::row(tree, "ProjectBar", BAR_H, 5.0, [8.0, 8.0]);
     let add = kit::icon_btn(tree, state, "ProjCreateBtn", ic::PLUS, 24.0, 15.0, state.open_menu == OpenMenu::ProjectCreate, pk::TEXT);
     tree.add_child(bar, add);
@@ -239,8 +165,8 @@ fn build_project_main(tree: &mut UiTree, state: &EditorState, w: f32, h: f32) ->
                 AssetFavorite::AllScripts => "All Scripts",
             };
             let i = kit::icon(tree, "ProjectBar::fav", ic::SEARCH, 13.0, pk::MUTED);
-            tree.add_child(bar, i);
             let t = kit::text(tree, "ProjectBar::favlbl", label, 12.5, pk::HI, FontKind::SansSemibold, None);
+            tree.add_child(bar, i);
             tree.add_child(bar, t);
         }
         None => {
@@ -298,7 +224,7 @@ fn build_project_main(tree: &mut UiTree, state: &EditorState, w: f32, h: f32) ->
     let sbox = tree.spawn(
         "ProjectSearchWrap",
         WidgetKind::Panel,
-        UiStyle { direction: FlexDir::Row, width: Some((w * 0.28).clamp(130.0, 220.0)), height: Some(24.0), flex_shrink: 0.0, ..Default::default() },
+        UiStyle { direction: FlexDir::Row, width: Some((w * 0.28).clamp(110.0, 220.0)), height: Some(24.0), flex_shrink: 0.0, ..Default::default() },
     );
     let focused = state.focused_input == FocusedInput::ProjectSearch;
     let scope = if state.project_favorite.is_some() {
@@ -313,7 +239,6 @@ fn build_project_main(tree: &mut UiTree, state: &EditorState, w: f32, h: f32) ->
     let l = kit::hline(tree, "ProjectBar::line");
     tree.add_child(main, l);
 
-    // Grid / list.
     let items = state.project_items();
     let grid_h = (h - BAR_H - 1.0 - FOOT_H - 1.0).max(20.0);
     let grid = tree.spawn(
@@ -323,7 +248,15 @@ fn build_project_main(tree: &mut UiTree, state: &EditorState, w: f32, h: f32) ->
     );
     let focused_panel = state.focus_panel == FocusPanel::Project;
     if items.is_empty() {
-        let t = kit::text(tree, "ProjectGrid::empty", if state.project_search.is_empty() && !filt_active { "This folder is empty" } else { "No matching assets" }, 12.5, pk::MUTED, FontKind::Sans, None);
+        let t = kit::text(
+            tree,
+            "ProjectGrid::empty",
+            if state.project_search.is_empty() && !filt_active { "This folder is empty (Right-click -> Create)" } else { "No matching assets" },
+            12.0,
+            pk::MUTED,
+            FontKind::Sans,
+            None,
+        );
         tree.add_child(grid, t);
     } else if state.project_zoom < LIST_MODE_ZOOM || !state.project_two_column {
         let visible = (grid_h / ROW_H).ceil() as usize + 1;
@@ -331,27 +264,38 @@ fn build_project_main(tree: &mut UiTree, state: &EditorState, w: f32, h: f32) ->
         let start = ((state.project_scroll / ROW_H) as usize).min(items.len().saturating_sub(1));
         tree.set_style(grid, UiStyle { gap: 0.0, pad: Some([4.0, 4.0, 4.0, 0.0]), ..tree.get(grid).unwrap().style });
         for (i, e) in items.iter().enumerate().skip(start).take(visible) {
-            let (glyph, color) = asset_icon(e, false);
-            let (stem, ext) = if e.is_dir { (e.name.as_str(), "") } else { split_ext(&e.name) };
-            let r = kit::tree_row(
-                tree,
-                state,
-                TreeRowSpec {
-                    id: format!("ProjItem_{i}"),
-                    depth: 0,
-                    expanded: None,
-                    fold_id: String::new(),
-                    icon: glyph,
-                    icon_color: color,
-                    label: stem,
-                    label_color: pk::TEXT,
-                    suffix: (!ext.is_empty()).then_some(ext),
-                    badge: None,
-                    selected: state.selected_asset.as_ref() == Some(&e.path),
-                    focused_panel,
-                },
-            );
-            tree.add_child(grid, r);
+            let renaming = state.focused_input == FocusedInput::ProjectRename && state.rename_asset_path.as_ref() == Some(&e.path);
+            if renaming {
+                let row = kit::row(tree, format!("ProjItem_{i}"), ROW_H, 6.0, [24.0, 10.0]);
+                let (glyph, color) = asset_icon(e, false);
+                let ic_n = kit::icon(tree, format!("ProjItem_{i}::ic"), glyph, 14.0, color);
+                let inp = spawn_asset_rename_input(tree, state, None);
+                tree.add_child(row, ic_n);
+                tree.add_child(row, inp);
+                tree.add_child(grid, row);
+            } else {
+                let (glyph, color) = asset_icon(e, false);
+                let (stem, ext) = if e.is_dir { (e.name.as_str(), "") } else { split_ext(&e.name) };
+                let r = kit::tree_row(
+                    tree,
+                    state,
+                    TreeRowSpec {
+                        id: format!("ProjItem_{i}"),
+                        depth: 0,
+                        expanded: None,
+                        fold_id: String::new(),
+                        icon: glyph,
+                        icon_color: color,
+                        label: stem,
+                        label_color: pk::TEXT,
+                        suffix: (!ext.is_empty()).then_some(ext),
+                        badge: None,
+                        selected: state.selected_asset.as_ref() == Some(&e.path),
+                        focused_panel,
+                    },
+                );
+                tree.add_child(grid, r);
+            }
         }
     } else {
         let z = state.project_zoom;
@@ -363,8 +307,9 @@ fn build_project_main(tree: &mut UiTree, state: &EditorState, w: f32, h: f32) ->
         set_scroll_max(state, 2, (total_rows as f32 * (tile_h + 6.0) - grid_h + 10.0).max(0.0));
         let start_row = ((state.project_scroll / (tile_h + 6.0)) as usize).min(total_rows.saturating_sub(1));
         for r in start_row..(start_row + rows_visible).min(total_rows) {
+            // Decorative `::` suffix ensures empty space in the row bubbles directly to `ProjectGrid`!
             let row = tree.spawn(
-                format!("ProjectGridRow_{r}"),
+                format!("ProjectGrid::row_{r}"),
                 WidgetKind::Panel,
                 UiStyle { direction: FlexDir::Row, height: Some(tile_h), gap: 6.0, corner_radius: 0.0, flex_shrink: 0.0, ..Default::default() },
             );
@@ -377,7 +322,6 @@ fn build_project_main(tree: &mut UiTree, state: &EditorState, w: f32, h: f32) ->
     }
     tree.add_child(main, grid);
 
-    // Footer: selected path + zoom slider.
     let l2 = kit::hline(tree, "ProjectFoot::line");
     tree.add_child(main, l2);
     let foot = kit::row(tree, "ProjectFoot", FOOT_H, 6.0, [12.0, 10.0]);
@@ -385,8 +329,8 @@ fn build_project_main(tree: &mut UiTree, state: &EditorState, w: f32, h: f32) ->
         let e = state.asset_index.iter().find(|e| &e.path == p);
         let (g, c) = e.map(|e| asset_icon(e, false)).unwrap_or((ic::FILE, pk::MUTED));
         let i = kit::icon(tree, "ProjectFoot::ic", g, 13.0, c);
-        tree.add_child(foot, i);
         let t = kit::text_grow(tree, "ProjectFoot::path", &state.asset_rel(p), 12.0, pk::TEXT, FontKind::Sans);
+        tree.add_child(foot, i);
         tree.add_child(foot, t);
     } else {
         let t = kit::text_grow(tree, "ProjectFoot::path", &format!("{} items", items.len()), 12.0, pk::MUTED, FontKind::Sans);
@@ -407,9 +351,36 @@ fn build_project_main(tree: &mut UiTree, state: &EditorState, w: f32, h: f32) ->
     main
 }
 
+fn spawn_asset_rename_input(tree: &mut UiTree, state: &EditorState, fixed_w: Option<f32>) -> UiNodeId {
+    tree.spawn(
+        "ProjRenameInput",
+        WidgetKind::TextInput {
+            value: state.asset_rename_draft.clone(),
+            placeholder: "AssetName".into(),
+            focused: true,
+            ime_preedit: state.ime_preedit.clone(),
+        },
+        UiStyle {
+            flex_grow: if fixed_w.is_none() { 1.0 } else { 0.0 },
+            width: Some(fixed_w.unwrap_or(0.0)),
+            height: Some(18.0),
+            corner_radius: 3.0,
+            border_width: 1.0,
+            border_color: pk::PINK,
+            fill_color: pk::INPUT,
+            text_color: pk::WHITE,
+            text_align: if fixed_w.is_some() { TextAlign::Center } else { TextAlign::Left },
+            font_size: 11.5,
+            pad: Some([4.0, 0.0, 4.0, 0.0]),
+            ..Default::default()
+        },
+    )
+}
+
 fn asset_tile(tree: &mut UiTree, state: &EditorState, i: usize, e: &DiskAssetEntry, z: f32, focused_panel: bool) -> UiNodeId {
     let id = format!("ProjItem_{i}");
     let selected = state.selected_asset.as_ref() == Some(&e.path);
+    let renaming = state.focused_input == FocusedInput::ProjectRename && state.rename_asset_path.as_ref() == Some(&e.path);
     let fill = if selected {
         if focused_panel { pk::SEL } else { pk::SEL_UNFOCUSED }
     } else if state.hovered == id {
@@ -465,18 +436,23 @@ fn asset_tile(tree: &mut UiTree, state: &EditorState, i: usize, e: &DiskAssetEnt
         tree.add_child(thumb, badge);
     }
     tree.add_child(tile, thumb);
-    let label = tree.spawn(
-        format!("{id}::lbl"),
-        WidgetKind::Label { text: e.name.clone(), font_size: 12.0 },
-        UiStyle {
-            width: Some(z + 12.0),
-            height: Some(16.0),
-            text_color: if selected && focused_panel { pk::WHITE } else { pk::TEXT },
-            text_align: TextAlign::Center,
-            ellipsis: true,
-            ..Default::default()
-        },
-    );
-    tree.add_child(tile, label);
+    if renaming {
+        let inp = spawn_asset_rename_input(tree, state, Some(z + 12.0));
+        tree.add_child(tile, inp);
+    } else {
+        let label = tree.spawn(
+            format!("{id}::lbl"),
+            WidgetKind::Label { text: e.name.clone(), font_size: 12.0 },
+            UiStyle {
+                width: Some(z + 12.0),
+                height: Some(16.0),
+                text_color: if selected && focused_panel { pk::WHITE } else { pk::TEXT },
+                text_align: TextAlign::Center,
+                ellipsis: true,
+                ..Default::default()
+            },
+        );
+        tree.add_child(tile, label);
+    }
     tile
 }

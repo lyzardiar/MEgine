@@ -1,18 +1,24 @@
-//! Unity-aligned top menu bar popovers, Layout menu, Hierarchy `+` menu, Add Component menu,
-//! and Scene/Game viewport picker popovers.
+//! Unity-aligned top menu bar popovers (with real cascading `Submenu`s), field pickers,
+//! and delegation to `context_menus` for all 6 right-click / kebab menus.
 
 use crate::color_picker::attach_color_picker;
-use crate::kit::{self, item, MenuEntry};
+use crate::context_menus::{
+    build_component_context_menu, build_console_context_menu, build_dock_tab_context_menu,
+    build_hierarchy_context_menu, build_project_context_menu, build_scene_context_menu,
+    create_3d_object_entries, create_asset_entries, create_audio_entries, create_light_entries,
+    shading_mode_entries,
+};
+use crate::menu_engine::{item, item_ex, menu_popover, submenu, MenuEntry};
 use crate::state::{
-    AssetTypeFilter, BottomTab, ColorTarget, EditorLayout, EditorState, GameAspect, OpenMenu,
-    RightTab, ViewportTab, UNITY_LAYERS, UNITY_TAGS,
+    AssetTypeFilter, ColorTarget, EditorLayout, EditorState, GameAspect, OpenMenu, UNITY_LAYERS,
+    UNITY_TAGS,
 };
 use crate::workspace::{find_rect, TITLE_H};
 use me_app::App;
 use me_audio::AudioSource;
 use me_ecs::ParentEntity;
 use me_physics::{BodyKind, Collider3D, ColliderShape3D, RigidBody3D};
-use me_render::{DebugViewMode, ExtractedScene, MeshRenderer};
+use me_render::{ExtractedScene, MeshRenderer, ShadowCastingMode};
 use me_scene::{SceneLayer, SceneTag, TransactionLog};
 use me_ui::icons::lucide as ic;
 use me_ui::{UiNodeId, UiRect, UiTree};
@@ -29,24 +35,17 @@ pub fn attach_active_popover(
     win_h: f32,
 ) {
     let has_sel = state.selected.is_some();
-    let has_parent = state
-        .selected
-        .is_some_and(|e| app.world.get::<ParentEntity>(e).is_some());
+    let has_clip = state.copied_entity.is_some();
+    let has_parent = state.selected.is_some_and(|e| app.world.get::<ParentEntity>(e).is_some());
     let debug = app.world.resource::<ExtractedScene>().debug_mode;
-    let mesh = state.selected.and_then(|e| app.world.get::<MeshRenderer>(e)).copied();
+    let mesh = state.inspected_entity().and_then(|e| app.world.get::<MeshRenderer>(e)).copied();
     let tx_log = app.world.get_resource::<TransactionLog>();
-    let undo_lbl = tx_log
-        .and_then(|l| l.last_undo_label())
-        .map(|s| format!("Undo {s}"))
-        .unwrap_or_else(|| "Undo".into());
-    let redo_lbl = tx_log
-        .and_then(|l| l.last_redo_label())
-        .map(|s| format!("Redo {s}"))
-        .unwrap_or_else(|| "Redo".into());
+    let undo_lbl = tx_log.and_then(|l| l.last_undo_label()).map(|s| format!("Undo {s}")).unwrap_or_else(|| "Undo".into());
+    let redo_lbl = tx_log.and_then(|l| l.last_redo_label()).map(|s| format!("Redo {s}")).unwrap_or_else(|| "Redo".into());
     let can_undo = tx_log.is_some_and(|l| l.undo_len() > 0);
     let can_redo = tx_log.is_some_and(|l| l.redo_len() > 0);
 
-    let (anchor, entries): (&str, Vec<MenuEntry<'_>>) = match state.open_menu {
+    let (anchor, entries): (&str, Vec<MenuEntry>) = match state.open_menu {
         OpenMenu::None => return,
         OpenMenu::File => (
             "Menu_File",
@@ -54,7 +53,7 @@ pub fn attach_active_popover(
                 item("ResetDefaultSceneBtn", Some(ic::FILE), "New Scene", "Ctrl+N"),
                 item("LoadSunTempleBtn", Some(ic::FOLDER_OPEN), "Open Sample: Sun Temple", ""),
                 MenuEntry::Separator,
-                item("SaveSceneBtn", Some(ic::SAVE), "Save", "Ctrl+S"),
+                item("SaveSceneBtn", Some(ic::SAVE), "Save Scene", "Ctrl+S"),
                 MenuEntry::Separator,
                 item("OpenBuildSettingsBtn", Some(ic::PACKAGE), "Build Settings...", "Ctrl+Shift+B"),
                 MenuEntry::Separator,
@@ -64,17 +63,20 @@ pub fn attach_active_popover(
         OpenMenu::Edit => (
             "Menu_Edit",
             vec![
-                MenuEntry::Item { id: "UndoButton", icon: Some(ic::UNDO_2), label: &undo_lbl, shortcut: "Ctrl+Z", enabled: can_undo, checked: false },
-                MenuEntry::Item { id: "RedoButton", icon: Some(ic::REDO_2), label: &redo_lbl, shortcut: "Ctrl+Y", enabled: can_redo, checked: false },
-                item("OpenUndoHistoryBtn", Some(ic::HISTORY), "Undo History", ""),
+                item_ex("UndoButton", Some(ic::UNDO_2), undo_lbl, "Ctrl+Z", can_undo, false),
+                item_ex("RedoButton", Some(ic::REDO_2), redo_lbl, "Ctrl+Y", can_redo, false),
+                item("OpenUndoHistoryBtn", Some(ic::HISTORY), "Undo History...", ""),
                 MenuEntry::Separator,
-                MenuEntry::Item { id: "HierDupBtn", icon: Some(ic::COPY), label: "Duplicate", shortcut: "Ctrl+D", enabled: has_sel, checked: false },
-                MenuEntry::Item { id: "HierDelBtn", icon: Some(ic::TRASH_2), label: "Delete", shortcut: "Del", enabled: has_sel, checked: false },
+                item_ex("HierCutBtn", Some(ic::SCISSORS), "Cut", "Ctrl+X", has_sel, false),
+                item_ex("HierCopyBtn", Some(ic::COPY), "Copy", "Ctrl+C", has_sel, false),
+                item_ex("HierPasteBtn", Some(ic::CLIPBOARD), "Paste", "Ctrl+V", has_clip, false),
+                item_ex("HierDupBtn", Some(ic::COPY_PLUS), "Duplicate", "Ctrl+D", has_sel, false),
+                item_ex("HierDelBtn", Some(ic::TRASH_2), "Delete", "Del", has_sel, false),
                 MenuEntry::Separator,
-                MenuEntry::Item { id: "InspFocusBtn", icon: Some(ic::CROSSHAIR), label: "Frame Selected", shortcut: "F", enabled: has_sel, checked: false },
+                item_ex("InspFocusBtn", Some(ic::CROSSHAIR), "Frame Selected", "F", has_sel, false),
                 MenuEntry::Separator,
-                MenuEntry::Item { id: "PlayButton", icon: Some(ic::PLAY), label: if state.is_playing { "Stop Play Mode" } else { "Play" }, shortcut: "Ctrl+P", enabled: true, checked: state.is_playing },
-                MenuEntry::Item { id: "PauseButton", icon: Some(ic::PAUSE), label: "Pause", shortcut: "Ctrl+Shift+P", enabled: true, checked: state.is_paused },
+                item_ex("PlayButton", Some(ic::PLAY), if state.is_playing { "Stop Play Mode" } else { "Play" }, "Ctrl+P", true, state.is_playing),
+                item_ex("PauseButton", Some(ic::PAUSE), "Pause", "Ctrl+Shift+P", true, state.is_paused),
                 item("StepButton", Some(ic::ARROW_RIGHT), "Step Frame", "Ctrl+Alt+P"),
                 MenuEntry::Separator,
                 item("OpenProjectSettingsBtn", Some(ic::SETTINGS), "Project Settings...", ""),
@@ -83,85 +85,108 @@ pub fn attach_active_popover(
         OpenMenu::Assets => (
             "Menu_Assets",
             vec![
-                item("AssetCreate_Folder", Some(ic::FOLDER), "Create Folder", ""),
-                item("AssetCreate_Scene", Some(ic::FLAME), "Create Scene", ""),
-                item("AssetCreate_Material", Some(ic::CIRCLE), "Create Material", ""),
-                item("AssetCreate_Script", Some(ic::FILE_CODE_2), "Create JS Script", ""),
+                submenu("assets-create", Some(ic::PLUS), "Create", create_asset_entries()),
                 MenuEntry::Separator,
-                item("AssetRefreshBtn", Some(ic::REFRESH_CW), "Refresh", "Ctrl+R"),
                 item("AssetRevealBtn", Some(ic::FOLDER_OPEN), "Show in Explorer", ""),
+                item_ex("AssetOpenSelectedBtn", Some(ic::IMPORT), "Open / Import", "", state.selected_asset.is_some(), false),
+                item_ex("AssetDelBtn", Some(ic::TRASH_2), "Delete", "Del", state.selected_asset.is_some(), false),
+                item_ex("AssetRenameBtn", Some(ic::PENCIL), "Rename", "F2", state.selected_asset.is_some(), false),
+                item("AssetCopyPathBtn", Some(ic::LINK), "Copy Path", "Ctrl+Alt+C"),
+                MenuEntry::Separator,
+                item_ex("AssetReimportBtn", Some(ic::ROTATE_CW), "Reimport", "", state.selected_asset.is_some(), false),
+                item("AssetRefreshBtn", Some(ic::REFRESH_CW), "Refresh", "Ctrl+R"),
             ],
         ),
         OpenMenu::GameObject => (
             "Menu_GameObject",
             vec![
                 item("CreateEmptyBtn", Some(ic::BOX), "Create Empty", "Ctrl+Shift+N"),
-                MenuEntry::Item { id: "CreateChildBtn", icon: Some(ic::PLUS), label: "Create Empty Child", shortcut: "Alt+Shift+N", enabled: has_sel, checked: false },
+                item_ex("CreateParentBtn", Some(ic::FOLDER_PLUS), "Create Empty Parent", "", has_sel, false),
+                item_ex("CreateChildBtn", Some(ic::PLUS), "Create Empty Child", "Alt+Shift+N", has_sel, false),
                 MenuEntry::Separator,
-                item("CreateCubeBtn", Some(ic::BOX), "3D Object: Cube", ""),
-                item("CreateSphereBtn", Some(ic::CIRCLE), "3D Object: Sphere", ""),
-                item("CreatePlaneBtn", Some(ic::SQUARE), "3D Object: Plane", ""),
-                item("CreatePhysicsBoxBtn", Some(ic::PACKAGE), "3D Object: Physics Cube", ""),
-                MenuEntry::Separator,
-                item("CreateDirLightBtn", Some(ic::SUN), "Light: Directional Light", ""),
-                item("CreateLightBtn", Some(ic::LIGHTBULB), "Light: Point Light", ""),
+                submenu("go-3d", Some(ic::HEXAGON), "3D Object", create_3d_object_entries()),
+                submenu("go-light", Some(ic::SUN), "Light", create_light_entries()),
+                submenu("go-audio", Some(ic::MUSIC), "Audio", create_audio_entries()),
                 item("CreateCameraBtn", Some(ic::VIDEO), "Camera", ""),
-                item("CreateAudioBtn", Some(ic::MUSIC), "Audio: Audio Source", ""),
                 MenuEntry::Separator,
-                MenuEntry::Item { id: "AlignWithViewBtn", icon: Some(ic::CROSSHAIR), label: "Align With View", shortcut: "Ctrl+Shift+F", enabled: has_sel, checked: false },
-                MenuEntry::Item { id: "MoveToViewBtn", icon: Some(ic::LOCATE_FIXED), label: "Move To View", shortcut: "Ctrl+Alt+F", enabled: has_sel, checked: false },
-                MenuEntry::Item { id: "ToggleActiveBtn", icon: Some(ic::EYE), label: "Toggle Active State", shortcut: "Alt+Shift+A", enabled: has_sel, checked: false },
-                MenuEntry::Item { id: "UnparentBtn", icon: Some(ic::ARROW_LEFT), label: "Unparent", shortcut: "", enabled: has_parent, checked: false },
+                item_ex("AlignWithViewBtn", Some(ic::COMPASS), "Align With View", "Ctrl+Shift+F", has_sel, false),
+                item_ex("MoveToViewBtn", Some(ic::LOCATE_FIXED), "Move To View", "Ctrl+Alt+F", has_sel, false),
+                item_ex("ToggleActiveBtn", Some(ic::EYE), "Toggle Active State", "Alt+Shift+A", has_sel, false),
+                item_ex("UnparentBtn", Some(ic::ARROW_LEFT), "Unparent", "", has_parent, false),
             ],
         ),
         OpenMenu::Component => (
             "Menu_Component",
-            vec![
-                MenuEntry::Item { id: "AddComp_Mesh", icon: Some(ic::HEXAGON), label: "Mesh: Mesh Renderer", shortcut: "", enabled: has_sel, checked: false },
-                MenuEntry::Item { id: "AddComp_Camera", icon: Some(ic::VIDEO), label: "Rendering: Camera", shortcut: "", enabled: has_sel, checked: false },
-                MenuEntry::Item { id: "AddComp_DirLight", icon: Some(ic::SUN), label: "Rendering: Directional Light", shortcut: "", enabled: has_sel, checked: false },
-                MenuEntry::Item { id: "AddComp_Light", icon: Some(ic::LIGHTBULB), label: "Rendering: Point Light", shortcut: "", enabled: has_sel, checked: false },
-                MenuEntry::Separator,
-                MenuEntry::Item { id: "AddComp_RigidBody", icon: Some(ic::PACKAGE), label: "Physics: Rigidbody 3D", shortcut: "", enabled: has_sel, checked: false },
-                MenuEntry::Item { id: "AddComp_BoxCol", icon: Some(ic::BOX), label: "Physics: Box Collider", shortcut: "", enabled: has_sel, checked: false },
-                MenuEntry::Item { id: "AddComp_SphereCol", icon: Some(ic::CIRCLE), label: "Physics: Sphere Collider", shortcut: "", enabled: has_sel, checked: false },
-                MenuEntry::Item { id: "AddComp_CapsuleCol", icon: Some(ic::SHAPES), label: "Physics: Capsule Collider", shortcut: "", enabled: has_sel, checked: false },
-                MenuEntry::Separator,
-                MenuEntry::Item { id: "AddComp_AudioSrc", icon: Some(ic::MUSIC), label: "Audio: Audio Source", shortcut: "", enabled: has_sel, checked: false },
-                MenuEntry::Item { id: "AddComp_AudioLst", icon: Some(ic::BELL), label: "Audio: Audio Listener", shortcut: "", enabled: has_sel, checked: false },
-                MenuEntry::Item { id: "AddComp_Timeline", icon: Some(ic::ACTIVITY), label: "Animation: Timeline Player", shortcut: "", enabled: has_sel, checked: false },
-            ],
+            build_component_menu_tree(has_sel),
         ),
         OpenMenu::Window => (
             "Menu_Window",
             vec![
-                MenuEntry::Item { id: "VpTab_Scene", icon: Some(ic::GLOBE), label: "Scene", shortcut: "Ctrl+1", enabled: true, checked: state.viewport_tab == ViewportTab::Scene },
-                MenuEntry::Item { id: "VpTab_Game", icon: Some(ic::GAMEPAD_2), label: "Game", shortcut: "Ctrl+2", enabled: true, checked: state.viewport_tab == ViewportTab::Game },
+                submenu(
+                    "win-layouts",
+                    Some(ic::COLUMNS_2),
+                    "Layouts",
+                    vec![
+                        item_ex("Layout_Default", None, "Default", "", true, state.layout == EditorLayout::Default),
+                        item_ex("Layout_TwoByThree", None, "2 by 3 (Dual Scene+Game)", "", true, state.layout == EditorLayout::TwoByThree),
+                        item_ex("Layout_Tall", None, "Tall", "", true, state.layout == EditorLayout::Tall),
+                        item_ex("Layout_Wide", None, "Wide", "", true, state.layout == EditorLayout::Wide),
+                        MenuEntry::Separator,
+                        item("SaveCustomLayoutBtn", Some(ic::SAVE), "Save Layout...", ""),
+                    ],
+                ),
+                submenu(
+                    "win-panels",
+                    Some(ic::LAYOUT_GRID),
+                    "General",
+                    vec![
+                        item_ex("Win_Scene", Some(ic::GLOBE), "Scene", "Ctrl+1", true, state.dock.is_tab_active("scene_view")),
+                        item_ex("Win_Game", Some(ic::GAMEPAD_2), "Game", "Ctrl+2", true, state.dock.is_tab_active("game_view")),
+                        item_ex("Win_Hierarchy", Some(ic::LIST), "Hierarchy", "Ctrl+4", true, state.dock.is_tab_active("hierarchy")),
+                        item_ex("Win_Project", Some(ic::FOLDER), "Project", "Ctrl+5", true, state.dock.is_tab_active("project")),
+                        item_ex("Win_Inspector", Some(ic::SETTINGS), "Inspector", "Ctrl+3", true, state.dock.is_tab_active("inspector")),
+                        item_ex("Win_Console", Some(ic::TERMINAL), "Console", "Ctrl+Shift+C", true, state.dock.is_tab_active("console")),
+                        MenuEntry::Separator,
+                        item_ex("ToggleActivityBarBtn", None, "Show Activity Strip", "", true, state.show_activity_bar),
+                        item_ex("ToggleSidebarAssetsBtn", None, "Hierarchy Assets Split", "", true, state.show_sidebar_assets),
+                    ],
+                ),
+                submenu(
+                    "win-rendering",
+                    Some(ic::SUN),
+                    "Rendering",
+                    vec![item_ex("Win_Lighting", Some(ic::SUN), "Lighting", "", true, state.dock.is_tab_active("lighting"))],
+                ),
+                submenu(
+                    "win-analysis",
+                    Some(ic::ACTIVITY),
+                    "Analysis",
+                    vec![item_ex("Win_Profiler", Some(ic::ACTIVITY), "Profiler", "Ctrl+7", true, state.dock.is_tab_active("profiler"))],
+                ),
+                submenu(
+                    "win-sequencing",
+                    Some(ic::HISTORY),
+                    "Sequencing",
+                    vec![item_ex("Win_Timeline", Some(ic::HISTORY), "Timeline", "", true, state.dock.is_tab_active("timeline"))],
+                ),
+                item_ex("Win_Chat", Some(ic::SPARKLES), "AI Chat (Copilot)", "", true, state.dock.is_tab_active("copilot")),
                 MenuEntry::Separator,
-                MenuEntry::Item { id: "ToggleSidebarBtn", icon: Some(ic::LIST), label: "Hierarchy", shortcut: "Ctrl+B", enabled: true, checked: state.show_sidebar },
-                MenuEntry::Item { id: "ToggleSidebarAssetsBtn", icon: Some(ic::FOLDER), label: "Sidebar Assets Split", shortcut: "", enabled: true, checked: state.show_sidebar_assets },
-                MenuEntry::Separator,
-                MenuEntry::Item { id: "Win_Project", icon: Some(ic::FILES), label: "Project", shortcut: "", enabled: true, checked: state.show_bottom && state.bottom_tab == BottomTab::Project },
-                MenuEntry::Item { id: "Win_Console", icon: Some(ic::TERMINAL), label: "Console", shortcut: "Ctrl+Shift+C", enabled: true, checked: state.show_bottom && state.bottom_tab == BottomTab::Console },
-                MenuEntry::Item { id: "Win_Profiler", icon: Some(ic::ACTIVITY), label: "Analysis: Profiler", shortcut: "Ctrl+7", enabled: true, checked: state.show_bottom && state.bottom_tab == BottomTab::Profiler },
-                MenuEntry::Item { id: "Win_Timeline", icon: Some(ic::HISTORY), label: "Animation: Timeline", shortcut: "", enabled: true, checked: state.show_bottom && state.bottom_tab == BottomTab::Timeline },
-                MenuEntry::Separator,
-                MenuEntry::Item { id: "Win_Inspector", icon: Some(ic::SETTINGS), label: "Inspector", shortcut: "", enabled: true, checked: state.show_right && state.right_tab == RightTab::Inspector },
-                MenuEntry::Item { id: "Win_Lighting", icon: Some(ic::SUN), label: "Rendering: Lighting", shortcut: "", enabled: true, checked: state.show_right && state.right_tab == RightTab::Lighting },
-                MenuEntry::Item { id: "Win_Chat", icon: Some(ic::SPARKLES), label: "AI Copilot", shortcut: "", enabled: true, checked: state.show_right && state.right_tab == RightTab::Chat },
+                item_ex("DockCtx_Maximize", Some(ic::MAXIMIZE_2), "Maximize Active Panel", "Shift+Space", true, state.dock.maximized.is_some()),
                 MenuEntry::Separator,
                 item("OpenProjectSettingsBtn", Some(ic::SETTINGS), "Project Settings...", ""),
                 item("OpenBuildSettingsBtn", Some(ic::PACKAGE), "Build Settings...", "Ctrl+Shift+B"),
-                item("OpenUndoHistoryBtn", Some(ic::HISTORY), "Undo History", ""),
+                item("OpenUndoHistoryBtn", Some(ic::HISTORY), "Undo History...", ""),
             ],
         ),
         OpenMenu::Layout => (
             "LayoutMenuBtn",
             vec![
-                MenuEntry::Item { id: "Layout_Default", icon: Some(ic::COLUMNS_2), label: "Default", shortcut: "", enabled: true, checked: state.layout == EditorLayout::Default },
-                MenuEntry::Item { id: "Layout_TwoByThree", icon: Some(ic::LAYOUT_GRID), label: "2 by 3", shortcut: "", enabled: true, checked: state.layout == EditorLayout::TwoByThree },
-                MenuEntry::Item { id: "Layout_Tall", icon: Some(ic::COLUMNS_2), label: "Tall", shortcut: "", enabled: true, checked: state.layout == EditorLayout::Tall },
-                MenuEntry::Item { id: "Layout_Wide", icon: Some(ic::MAXIMIZE_2), label: "Wide", shortcut: "", enabled: true, checked: state.layout == EditorLayout::Wide },
+                item_ex("Layout_Default", Some(ic::COLUMNS_2), "Default", "", true, state.layout == EditorLayout::Default),
+                item_ex("Layout_TwoByThree", Some(ic::LAYOUT_GRID), "2 by 3 (Scene + Game)", "", true, state.layout == EditorLayout::TwoByThree),
+                item_ex("Layout_Tall", Some(ic::COLUMNS_2), "Tall", "", true, state.layout == EditorLayout::Tall),
+                item_ex("Layout_Wide", Some(ic::MAXIMIZE_2), "Wide", "", true, state.layout == EditorLayout::Wide),
+                MenuEntry::Separator,
+                item("SaveCustomLayoutBtn", Some(ic::SAVE), "Save Layout...", ""),
             ],
         ),
         OpenMenu::Help => (
@@ -175,77 +200,64 @@ pub fn attach_active_popover(
             "Hier_Create",
             vec![
                 item("CreateEmptyBtn", Some(ic::BOX), "Create Empty", ""),
-                MenuEntry::Item { id: "CreateChildBtn", icon: Some(ic::PLUS), label: "Create Empty Child", shortcut: "", enabled: has_sel, checked: false },
+                item_ex("CreateChildBtn", Some(ic::PLUS), "Create Empty Child", "", has_sel, false),
                 MenuEntry::Separator,
-                item("CreateCubeBtn", Some(ic::BOX), "3D Cube", ""),
-                item("CreateSphereBtn", Some(ic::CIRCLE), "3D Sphere", ""),
-                item("CreatePlaneBtn", Some(ic::SQUARE), "3D Plane", ""),
-                item("CreatePhysicsBoxBtn", Some(ic::PACKAGE), "Physics Cube", ""),
-                MenuEntry::Separator,
-                item("CreateDirLightBtn", Some(ic::SUN), "Directional Light", ""),
-                item("CreateLightBtn", Some(ic::LIGHTBULB), "Point Light", ""),
+                submenu("create-3d", Some(ic::HEXAGON), "3D Object", create_3d_object_entries()),
+                submenu("create-light", Some(ic::SUN), "Light", create_light_entries()),
+                submenu("create-audio", Some(ic::MUSIC), "Audio", create_audio_entries()),
                 item("CreateCameraBtn", Some(ic::VIDEO), "Camera", ""),
-                item("CreateAudioBtn", Some(ic::MUSIC), "Audio Source", ""),
             ],
         ),
-        OpenMenu::HierContext => (
-            "__CONTEXT__",
-            vec![
-                MenuEntry::Item { id: "HierRenameBtn", icon: Some(ic::FILE_TEXT), label: "Rename", shortcut: "F2", enabled: has_sel, checked: false },
-                MenuEntry::Item { id: "HierDupBtn", icon: Some(ic::COPY), label: "Duplicate", shortcut: "Ctrl+D", enabled: has_sel, checked: false },
-                MenuEntry::Item { id: "HierDelBtn", icon: Some(ic::TRASH_2), label: "Delete", shortcut: "Del", enabled: has_sel, checked: false },
-                MenuEntry::Separator,
-                MenuEntry::Item { id: "ToggleActiveBtn", icon: Some(ic::EYE), label: "Toggle Active", shortcut: "Alt+Shift+A", enabled: has_sel, checked: false },
-                MenuEntry::Item { id: "CreateChildBtn", icon: Some(ic::PLUS), label: "Create Empty Child", shortcut: "", enabled: has_sel, checked: false },
-                MenuEntry::Item { id: "UnparentBtn", icon: Some(ic::ARROW_LEFT), label: "Unparent", shortcut: "", enabled: has_parent, checked: false },
-                MenuEntry::Item { id: "InspFocusBtn", icon: Some(ic::CROSSHAIR), label: "Focus", shortcut: "F", enabled: has_sel, checked: false },
-                MenuEntry::Separator,
-                item("CreateEmptyBtn", Some(ic::BOX), "Create Empty", ""),
-                item("CreateCubeBtn", Some(ic::BOX), "3D Object: Cube", ""),
-                item("CreateSphereBtn", Some(ic::CIRCLE), "3D Object: Sphere", ""),
-                item("CreateLightBtn", Some(ic::LIGHTBULB), "Light: Point Light", ""),
-            ],
-        ),
-        OpenMenu::AddComponent => (
-            "OpenAddCompBtn",
-            vec![
-                item("AddComp_Mesh", Some(ic::HEXAGON), "MeshRenderer", ""),
-                item("AddComp_Camera", Some(ic::VIDEO), "Camera", ""),
-                item("AddComp_DirLight", Some(ic::SUN), "DirectionalLight", ""),
-                item("AddComp_Light", Some(ic::LIGHTBULB), "PointLight", ""),
-                MenuEntry::Separator,
-                item("AddComp_RigidBody", Some(ic::PACKAGE), "Rigidbody 3D", ""),
-                item("AddComp_BoxCol", Some(ic::BOX), "Box Collider", ""),
-                item("AddComp_SphereCol", Some(ic::CIRCLE), "Sphere Collider", ""),
-                item("AddComp_CapsuleCol", Some(ic::SHAPES), "Capsule Collider", ""),
-                MenuEntry::Separator,
-                item("AddComp_AudioSrc", Some(ic::MUSIC), "Audio Source", ""),
-                item("AddComp_AudioLst", Some(ic::BELL), "Audio Listener", ""),
-                item("AddComp_Timeline", Some(ic::ACTIVITY), "Timeline Player", ""),
-            ],
-        ),
+        OpenMenu::HierContext => ("__CONTEXT__", build_hierarchy_context_menu(app, state)),
+        OpenMenu::ProjectContext => ("__CONTEXT__", build_project_context_menu(state)),
+        OpenMenu::CompContext => ("__ANCHOR__", build_component_context_menu(state)),
+        OpenMenu::SceneContext => ("__CONTEXT__", build_scene_context_menu(app, state)),
+        OpenMenu::DockTabContext => ("__ANCHOR__", build_dock_tab_context_menu(state)),
+        OpenMenu::ConsoleContext => ("__CONTEXT__", build_console_context_menu(state)),
+        OpenMenu::AddComponent => ("OpenAddCompBtn", build_component_menu_tree(true)),
         OpenMenu::MeshPick => {
             let cur = mesh.map(|m| m.mesh_id).unwrap_or(u32::MAX);
-            (
-                "InspMeshField",
-                vec![
-                    MenuEntry::Item { id: "MatMesh_0", icon: Some(ic::BOX), label: "Cube", shortcut: "", enabled: true, checked: cur == 0 },
-                    MenuEntry::Item { id: "MatMesh_1", icon: Some(ic::CIRCLE), label: "Sphere", shortcut: "", enabled: true, checked: cur == 1 },
-                    MenuEntry::Item { id: "MatMesh_2", icon: Some(ic::SQUARE), label: "Plane", shortcut: "", enabled: true, checked: cur == 2 },
-                ],
-            )
+            let mut list = Vec::new();
+            if state.mesh_registry_snapshot.is_empty() {
+                for (id, lbl) in [(0, "Cube"), (1, "Sphere"), (2, "Plane"), (3, "Capsule"), (4, "Cylinder"), (5, "Quad")] {
+                    list.push(item_ex(format!("MatMesh_{id}"), Some(ic::HEXAGON), lbl, "", true, cur == id));
+                }
+            } else {
+                for m in &state.mesh_registry_snapshot {
+                    if m.mesh_id == 6 {
+                        list.push(MenuEntry::Separator);
+                    }
+                    let stats = format!("{} tris", m.triangle_count);
+                    list.push(item_ex(format!("MatMesh_{}", m.mesh_id), Some(ic::HEXAGON), m.name.clone(), stats, true, cur == m.mesh_id));
+                }
+            }
+            ("InspMeshField", list)
         }
         OpenMenu::ShaderPick => {
             let cur = mesh.map(|m| m.shading_model).unwrap_or(u32::MAX);
             (
                 "CycleShaderBtn",
                 vec![
-                    MenuEntry::Item { id: "Shader_0", icon: None, label: "Standard PBR", shortcut: "", enabled: true, checked: cur == 0 },
-                    MenuEntry::Item { id: "Shader_1", icon: None, label: "Toon", shortcut: "", enabled: true, checked: cur == 1 },
-                    MenuEntry::Item { id: "Shader_2", icon: None, label: "Unlit", shortcut: "", enabled: true, checked: cur == 2 },
+                    item_ex("Shader_0", None, "Standard (PBR)", "", true, cur == 0),
+                    item_ex("Shader_1", None, "Stylized Toon", "", true, cur == 1),
+                    item_ex("Shader_2", None, "Unlit", "", true, cur == 2),
                 ],
             )
         }
+        OpenMenu::ShadowModePick => {
+            let cur = mesh.map(|m| m.cast_shadows).unwrap_or(ShadowCastingMode::On);
+            (
+                "ShadowModePickBtn",
+                vec![
+                    item_ex("ShadowMode_0", None, "Off", "", true, cur == ShadowCastingMode::Off),
+                    item_ex("ShadowMode_1", None, "On", "", true, cur == ShadowCastingMode::On),
+                    item_ex("ShadowMode_2", None, "Two Sided", "", true, cur == ShadowCastingMode::TwoSided),
+                    item_ex("ShadowMode_3", None, "Shadows Only", "", true, cur == ShadowCastingMode::ShadowsOnly),
+                ],
+            )
+        }
+        OpenMenu::AlbedoTexPick => ("AlbedoTexPickBtn", build_texture_pick_entries(state, false, mesh.map(|m| m.albedo_tex).unwrap_or(0))),
+        OpenMenu::NormalTexPick => ("NormalTexPickBtn", build_texture_pick_entries(state, true, mesh.map(|m| m.normal_tex).unwrap_or(0))),
         OpenMenu::ColorPicker => {
             let anchor_id = match state.color_target {
                 Some(ColorTarget::BaseColor) => "OpenColor_Base",
@@ -254,7 +266,7 @@ pub fn attach_active_popover(
                 Some(ColorTarget::CameraClear) => "OpenColor_Camera",
                 Some(ColorTarget::SunColor) => "OpenColor_Sun",
                 Some(ColorTarget::SkyColor) => "OpenColor_Sky",
-                None => "RightPanel",
+                None => "InspectorBody",
             };
             let r = find_rect(tree, anchor_id).unwrap_or(UiRect { x: win_w - 340.0, y: 200.0, width: 120.0, height: 24.0 });
             attach_color_picker(tree, root, app, state, r, [win_w, win_h]);
@@ -262,33 +274,19 @@ pub fn attach_active_popover(
         }
         OpenMenu::TagPick => {
             let cur = state.inspected_entity().and_then(|e| app.world.get::<SceneTag>(e)).map(|t| t.0.as_str()).unwrap_or("Untagged");
-            let items: Vec<MenuEntry<'_>> = UNITY_TAGS
+            let items = UNITY_TAGS
                 .iter()
                 .enumerate()
-                .map(|(i, &lbl)| MenuEntry::Item {
-                    id: TAG_IDS[i],
-                    icon: Some(ic::TAG),
-                    label: lbl,
-                    shortcut: "",
-                    enabled: true,
-                    checked: cur == lbl || (cur.is_empty() && i == 0),
-                })
+                .map(|(i, &lbl)| item_ex(TAG_IDS[i], Some(ic::TAG), lbl, "", true, cur == lbl || (cur.is_empty() && i == 0)))
                 .collect();
             ("InspTagPick", items)
         }
         OpenMenu::LayerPick => {
             let cur = state.inspected_entity().and_then(|e| app.world.get::<SceneLayer>(e)).map(|l| l.0).unwrap_or(0);
-            let items: Vec<MenuEntry<'_>> = UNITY_LAYERS
+            let items = UNITY_LAYERS
                 .iter()
                 .enumerate()
-                .map(|(i, &(lid, lbl))| MenuEntry::Item {
-                    id: LAYER_IDS[i],
-                    icon: None,
-                    label: lbl,
-                    shortcut: "",
-                    enabled: true,
-                    checked: cur == lid,
-                })
+                .map(|(i, &(lid, lbl))| item_ex(LAYER_IDS[i], None, lbl, format!("Layer {lid}"), true, cur == lid))
                 .collect();
             ("InspLayerPick", items)
         }
@@ -297,9 +295,9 @@ pub fn attach_active_popover(
             (
                 "RbKindPickBtn",
                 vec![
-                    MenuEntry::Item { id: "RbKind_Dynamic", icon: None, label: "Dynamic", shortcut: "", enabled: true, checked: cur == Some(BodyKind::Dynamic) },
-                    MenuEntry::Item { id: "RbKind_Fixed", icon: None, label: "Static (Fixed)", shortcut: "", enabled: true, checked: cur == Some(BodyKind::Fixed) },
-                    MenuEntry::Item { id: "RbKind_Kinematic", icon: None, label: "Kinematic", shortcut: "", enabled: true, checked: cur == Some(BodyKind::KinematicPosition) },
+                    item_ex("RbKind_Dynamic", None, "Dynamic", "", true, cur == Some(BodyKind::Dynamic)),
+                    item_ex("RbKind_Fixed", None, "Static (Fixed)", "", true, cur == Some(BodyKind::Fixed)),
+                    item_ex("RbKind_Kinematic", None, "Kinematic", "", true, cur == Some(BodyKind::KinematicPosition)),
                 ],
             )
         }
@@ -308,9 +306,9 @@ pub fn attach_active_popover(
             (
                 "ColShapePickBtn",
                 vec![
-                    MenuEntry::Item { id: "ColShape_Box", icon: Some(ic::BOX), label: "Box Collider", shortcut: "", enabled: true, checked: matches!(cur, Some(ColliderShape3D::Cuboid { .. })) },
-                    MenuEntry::Item { id: "ColShape_Sphere", icon: Some(ic::CIRCLE), label: "Sphere Collider", shortcut: "", enabled: true, checked: matches!(cur, Some(ColliderShape3D::Ball { .. })) },
-                    MenuEntry::Item { id: "ColShape_Capsule", icon: Some(ic::SHAPES), label: "Capsule Collider", shortcut: "", enabled: true, checked: matches!(cur, Some(ColliderShape3D::CapsuleY { .. })) },
+                    item_ex("ColShape_Box", Some(ic::BOX), "Box Collider", "", true, matches!(cur, Some(ColliderShape3D::Cuboid { .. }))),
+                    item_ex("ColShape_Sphere", Some(ic::CIRCLE), "Sphere Collider", "", true, matches!(cur, Some(ColliderShape3D::Ball { .. }))),
+                    item_ex("ColShape_Capsule", Some(ic::SHAPES), "Capsule Collider", "", true, matches!(cur, Some(ColliderShape3D::CapsuleY { .. }))),
                 ],
             )
         }
@@ -319,82 +317,142 @@ pub fn attach_active_popover(
             (
                 "AudioClipPickBtn",
                 vec![
-                    MenuEntry::Item { id: "AudioClip_chime", icon: Some(ic::MUSIC), label: "chime (built-in)", shortcut: "", enabled: true, checked: cur == "chime" },
-                    MenuEntry::Item { id: "AudioClip_beep", icon: Some(ic::MUSIC), label: "beep (built-in)", shortcut: "", enabled: true, checked: cur == "beep" },
+                    item_ex("AudioClip_chime", Some(ic::MUSIC), "chime (built-in)", "", true, cur == "chime"),
+                    item_ex("AudioClip_beep", Some(ic::MUSIC), "beep (built-in)", "", true, cur == "beep"),
                 ],
             )
         }
-        OpenMenu::ProjectCreate => (
-            "ProjCreateBtn",
-            vec![
-                item("AssetCreate_Folder", Some(ic::FOLDER), "Folder", ""),
-                MenuEntry::Separator,
-                item("AssetCreate_Scene", Some(ic::FLAME), "Scene (.mscene.ron)", ""),
-                item("AssetCreate_Material", Some(ic::CIRCLE), "Material (.mat.ron)", ""),
-                item("AssetCreate_Script", Some(ic::FILE_CODE_2), "JS Script (.js)", ""),
-            ],
-        ),
+        OpenMenu::ProjectCreate => ("ProjCreateBtn", create_asset_entries()),
         OpenMenu::ProjectTypeFilter => {
             let cur = state.project_type_filter;
             (
                 "ProjTypeFilterBtn",
                 vec![
-                    MenuEntry::Item { id: "ProjType_All", icon: None, label: "All Types", shortcut: "", enabled: true, checked: cur == AssetTypeFilter::All },
+                    item_ex("ProjType_All", None, "All Types", "", true, cur == AssetTypeFilter::All),
                     MenuEntry::Separator,
-                    MenuEntry::Item { id: "ProjType_Models", icon: Some(ic::BOX), label: "Models", shortcut: "", enabled: true, checked: cur == AssetTypeFilter::Models },
-                    MenuEntry::Item { id: "ProjType_Textures", icon: Some(ic::IMAGE), label: "Textures", shortcut: "", enabled: true, checked: cur == AssetTypeFilter::Textures },
-                    MenuEntry::Item { id: "ProjType_Scenes", icon: Some(ic::FLAME), label: "Scenes", shortcut: "", enabled: true, checked: cur == AssetTypeFilter::Scenes },
-                    MenuEntry::Item { id: "ProjType_Materials", icon: Some(ic::CIRCLE), label: "Materials", shortcut: "", enabled: true, checked: cur == AssetTypeFilter::Materials },
-                    MenuEntry::Item { id: "ProjType_Scripts", icon: Some(ic::FILE_CODE_2), label: "Scripts", shortcut: "", enabled: true, checked: cur == AssetTypeFilter::Scripts },
-                    MenuEntry::Item { id: "ProjType_Audio", icon: Some(ic::MUSIC), label: "Audio", shortcut: "", enabled: true, checked: cur == AssetTypeFilter::Audio },
+                    item_ex("ProjType_Models", Some(ic::BOX), "Models", "", true, cur == AssetTypeFilter::Models),
+                    item_ex("ProjType_Textures", Some(ic::IMAGE), "Textures", "", true, cur == AssetTypeFilter::Textures),
+                    item_ex("ProjType_Scenes", Some(ic::FLAME), "Scenes", "", true, cur == AssetTypeFilter::Scenes),
+                    item_ex("ProjType_Materials", Some(ic::CIRCLE), "Materials", "", true, cur == AssetTypeFilter::Materials),
+                    item_ex("ProjType_Scripts", Some(ic::FILE_CODE_2), "Scripts", "", true, cur == AssetTypeFilter::Scripts),
+                    item_ex("ProjType_Audio", Some(ic::MUSIC), "Audio", "", true, cur == AssetTypeFilter::Audio),
                 ],
             )
         }
-        OpenMenu::ProjectContext => {
-            let has_asset = state.selected_asset.is_some();
-            (
-                "__CONTEXT__",
-                vec![
-                    item("AssetCreate_Folder", Some(ic::FOLDER), "Create Folder", ""),
-                    item("AssetCreate_Scene", Some(ic::FLAME), "Create Scene", ""),
-                    item("AssetCreate_Material", Some(ic::CIRCLE), "Create Material", ""),
-                    item("AssetCreate_Script", Some(ic::FILE_CODE_2), "Create JS Script", ""),
-                    MenuEntry::Separator,
-                    MenuEntry::Item { id: "AssetOpenSelectedBtn", icon: Some(ic::IMPORT), label: "Open / Import", shortcut: "", enabled: has_asset, checked: false },
-                    MenuEntry::Item { id: "AssetDupBtn", icon: Some(ic::COPY), label: "Duplicate", shortcut: "", enabled: has_asset, checked: false },
-                    MenuEntry::Item { id: "AssetDelBtn", icon: Some(ic::TRASH_2), label: "Delete", shortcut: "", enabled: has_asset, checked: false },
-                    MenuEntry::Separator,
-                    item("AssetRevealBtn", Some(ic::FOLDER_OPEN), "Show in Explorer", ""),
-                    item("AssetRefreshBtn", Some(ic::REFRESH_CW), "Refresh", "Ctrl+R"),
-                ],
-            )
-        }
-        OpenMenu::Shading => (
-            "ShadingBtn",
-            vec![
-                MenuEntry::Item { id: "ViewMode_Lit", icon: None, label: "Shaded (Lit)", shortcut: "1", enabled: true, checked: debug == DebugViewMode::Lit },
-                MenuEntry::Item { id: "ViewMode_Wireframe", icon: None, label: "Wireframe", shortcut: "4", enabled: true, checked: debug == DebugViewMode::Wireframe },
-                MenuEntry::Item { id: "ViewMode_Normal", icon: None, label: "Normals", shortcut: "2", enabled: true, checked: debug == DebugViewMode::Normal },
-                MenuEntry::Item { id: "ViewMode_Albedo", icon: None, label: "Albedo", shortcut: "3", enabled: true, checked: debug == DebugViewMode::Albedo },
-                MenuEntry::Item { id: "ViewMode_Depth", icon: None, label: "Depth", shortcut: "5", enabled: true, checked: debug == DebugViewMode::Depth },
-                MenuEntry::Item { id: "ViewMode_Overdraw", icon: None, label: "Overdraw", shortcut: "6", enabled: true, checked: debug == DebugViewMode::Overdraw },
-            ],
-        ),
+        OpenMenu::Shading => ("ShadingBtn", shading_mode_entries(debug)),
         OpenMenu::GameAspect => (
             "GameAspectBtn",
             vec![
-                MenuEntry::Item { id: "Aspect_Free", icon: None, label: "Free Aspect", shortcut: "", enabled: true, checked: state.game_aspect == GameAspect::Free },
-                MenuEntry::Item { id: "Aspect_16x9", icon: None, label: "16:9 Aspect", shortcut: "", enabled: true, checked: state.game_aspect == GameAspect::Ratio16x9 },
-                MenuEntry::Item { id: "Aspect_16x10", icon: None, label: "16:10 Aspect", shortcut: "", enabled: true, checked: state.game_aspect == GameAspect::Ratio16x10 },
-                MenuEntry::Item { id: "Aspect_4x3", icon: None, label: "4:3 Aspect", shortcut: "", enabled: true, checked: state.game_aspect == GameAspect::Ratio4x3 },
-                MenuEntry::Item { id: "Aspect_9x16", icon: None, label: "9:16 Portrait", shortcut: "", enabled: true, checked: state.game_aspect == GameAspect::Ratio9x16 },
+                item_ex("Aspect_Free", None, "Free Aspect", "", true, state.game_aspect == GameAspect::Free),
+                item_ex("Aspect_16x9", None, "16:9 Aspect", "", true, state.game_aspect == GameAspect::Ratio16x9),
+                item_ex("Aspect_16x10", None, "16:10 Aspect", "", true, state.game_aspect == GameAspect::Ratio16x10),
+                item_ex("Aspect_4x3", None, "4:3 Aspect", "", true, state.game_aspect == GameAspect::Ratio4x3),
+                item_ex("Aspect_9x16", None, "9:16 Portrait", "", true, state.game_aspect == GameAspect::Ratio9x16),
             ],
         ),
     };
+
     let r = if anchor == "__CONTEXT__" {
         UiRect { x: state.context_pos[0], y: state.context_pos[1], width: 0.0, height: 0.0 }
+    } else if anchor == "__ANCHOR__" {
+        if state.context_anchor_id.is_empty() {
+            UiRect { x: state.context_pos[0], y: state.context_pos[1], width: 0.0, height: 0.0 }
+        } else {
+            find_rect(tree, &state.context_anchor_id)
+                .unwrap_or(UiRect { x: state.context_pos[0], y: state.context_pos[1], width: 0.0, height: 0.0 })
+        }
     } else {
         find_rect(tree, anchor).unwrap_or(UiRect { x: 100.0, y: TITLE_H, width: 0.0, height: 0.0 })
     };
-    kit::menu_popover(tree, state, root, [r.x, r.y, r.width, r.height], [win_w, win_h], &entries);
+    menu_popover(tree, state, root, [r.x, r.y, r.width, r.height], [win_w, win_h], &entries);
+}
+
+fn build_component_menu_tree(enabled: bool) -> Vec<MenuEntry> {
+    if !enabled {
+        return vec![item_ex("AddComp_Mesh", Some(ic::HEXAGON), "Select a GameObject first", "", false, false)];
+    }
+    vec![
+        submenu(
+            "comp-mesh",
+            Some(ic::HEXAGON),
+            "Mesh",
+            vec![item("AddComp_Mesh", Some(ic::HEXAGON), "Mesh Filter + Mesh Renderer", "")],
+        ),
+        submenu(
+            "comp-render",
+            Some(ic::SUN),
+            "Rendering",
+            vec![
+                item("AddComp_Camera", Some(ic::VIDEO), "Camera", ""),
+                item("AddComp_DirLight", Some(ic::SUN), "Directional Light", ""),
+                item("AddComp_Light", Some(ic::LIGHTBULB), "Point Light", ""),
+            ],
+        ),
+        submenu(
+            "comp-physics",
+            Some(ic::PACKAGE),
+            "Physics 3D",
+            vec![
+                item("AddComp_RigidBody", Some(ic::PACKAGE), "Rigidbody 3D", ""),
+                item("AddComp_BoxCol", Some(ic::BOX), "Box Collider", ""),
+                item("AddComp_SphereCol", Some(ic::CIRCLE), "Sphere Collider", ""),
+                item("AddComp_CapsuleCol", Some(ic::SHAPES), "Capsule Collider", ""),
+            ],
+        ),
+        submenu(
+            "comp-audio",
+            Some(ic::MUSIC),
+            "Audio",
+            vec![
+                item("AddComp_AudioSrc", Some(ic::MUSIC), "Audio Source", ""),
+                item("AddComp_AudioLst", Some(ic::BELL), "Audio Listener", ""),
+            ],
+        ),
+        submenu(
+            "comp-anim",
+            Some(ic::ACTIVITY),
+            "Animation",
+            vec![item("AddComp_Timeline", Some(ic::HISTORY), "Timeline Player", "")],
+        ),
+    ]
+}
+
+fn build_texture_pick_entries(state: &EditorState, is_normal: bool, current_layer: u32) -> Vec<MenuEntry> {
+    let prefix = if is_normal { "PickNormTex" } else { "PickAlbTex" };
+    let mut out = vec![item_ex(
+        format!("{prefix}_None"),
+        Some(ic::X),
+        if is_normal { "None (Flat Normal)" } else { "None (White)" },
+        "",
+        true,
+        current_layer == 0,
+    )];
+    let mut tex_files: Vec<(usize, &str)> = state
+        .asset_index
+        .iter()
+        .enumerate()
+        .filter(|(_, e)| !e.is_dir && matches!(e.ext.as_str(), "png" | "jpg" | "jpeg" | "webp"))
+        .map(|(i, e)| (i, e.name.as_str()))
+        .take(12)
+        .collect();
+    tex_files.sort_by(|a, b| a.1.cmp(b.1));
+    if !tex_files.is_empty() {
+        out.push(MenuEntry::Separator);
+        for (asset_idx, name) in tex_files {
+            let loaded_layer = state
+                .custom_textures
+                .iter()
+                .find(|(n, _, nrm)| n == name && *nrm == is_normal)
+                .map(|(_, lid, _)| *lid);
+            out.push(item_ex(
+                format!("{prefix}_Asset_{asset_idx}"),
+                Some(ic::IMAGE),
+                name,
+                "",
+                true,
+                loaded_layer.is_some_and(|l| l == current_layer && l > 0),
+            ));
+        }
+    }
+    out
 }

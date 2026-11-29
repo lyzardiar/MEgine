@@ -1,16 +1,24 @@
-//! Click / drag action helpers and Unity menu/toolbar command routing used by `controls.rs`.
+//! Click / drag action helpers and Unity menu/toolbar/Dock command routing used by `controls.rs`.
 
 use crate::inspector_actions::{apply_inspector_slider, handle_inspector_command};
 use crate::project_panel::{LIST_MODE_ZOOM, ZOOM_MAX, ZOOM_MIN};
 use crate::state::{
-    AssetTypeFilter, BottomTab, EditorLayout, EditorState, FocusPanel, GameAspect, HandlePivot,
-    HandleSpace, RightTab, ViewportTab,
+    AssetTypeFilter, EditorLayout, EditorState, FocusPanel, GameAspect, HandlePivot, HandleSpace,
+    OpenMenu, ViewportTab,
 };
 use crate::tool_actions::{apply_tool_slider, handle_tool_command};
 use me_app::App;
+use me_base::Vec3;
 use me_ecs::Entity;
 use me_render::{DebugViewMode, ExtractedScene, GizmoMode, SceneRenderer};
+use me_ui::{DockDropZone, DockTab};
 use std::path::PathBuf;
+
+pub fn parse_dock_tab_id(name: &str, prefix: &str) -> Option<(String, usize)> {
+    let rest = name.strip_prefix(prefix)?;
+    let (path, idx_s) = rest.rsplit_once('_')?;
+    Some((path.to_owned(), idx_s.parse().ok()?))
+}
 
 pub fn zoom_camera(state: &mut EditorState, app: &mut App, lines: f32) {
     state.cam_distance = (state.cam_distance * (1.0 - lines * 0.12)).clamp(1.2, 220.0);
@@ -41,25 +49,6 @@ pub fn toggle_dir(state: &mut EditorState, dir: PathBuf) {
     }
 }
 
-pub fn toggle_bottom(state: &mut EditorState, tab: BottomTab, from_activity: bool) {
-    if from_activity && state.show_bottom && state.bottom_tab == tab {
-        state.show_bottom = false;
-    } else {
-        state.show_bottom = true;
-        state.bottom_tab = tab;
-    }
-}
-
-pub fn toggle_right(state: &mut EditorState, tab: RightTab, from_activity: bool) {
-    if from_activity && state.show_right && state.right_tab == tab {
-        state.right_tab = RightTab::Inspector;
-    } else {
-        state.show_right = true;
-        state.right_tab = tab;
-    }
-}
-
-/// Single click selects (folders also open in the Project panel); double click opens / expands.
 pub fn click_asset(
     state: &mut EditorState,
     path: PathBuf,
@@ -98,15 +87,14 @@ pub fn apply_slider_value(id: &str, t: f32, state: &mut EditorState, app: &mut A
     }
 }
 
-/// Dispatch Unity menu, layout, GameObject, Component, Inspector, and viewport-tab commands.
-/// Returns `true` when `name` was handled.
 pub fn handle_unity_command(
     name: &str,
     state: &mut EditorState,
     app: &mut App,
     mut renderer: Option<&mut SceneRenderer>,
 ) -> bool {
-    if handle_inspector_command(name, state, app, renderer.as_deref_mut())
+    if handle_dock_widget_command(name, state)
+        || handle_inspector_command(name, state, app, renderer.as_deref_mut())
         || handle_tool_command(name, state, app)
     {
         return true;
@@ -122,9 +110,27 @@ pub fn handle_unity_command(
             }
         }
 
-        // Viewport Tabs & Game Toolbar
-        "VpTab_Scene" => state.viewport_tab = ViewportTab::Scene,
-        "VpTab_Game" => state.viewport_tab = ViewportTab::Game,
+        // Window / Dock Panel focus & open
+        "VpTab_Scene" | "Win_Scene" => {
+            state.viewport_tab = ViewportTab::Scene;
+            state.open_dock_panel("scene_view", "Scene", &["game_view"]);
+        }
+        "VpTab_Game" | "Win_Game" => {
+            state.viewport_tab = ViewportTab::Game;
+            state.open_dock_panel("game_view", "Game", &["scene_view"]);
+        }
+        "Win_Hierarchy" | "ToggleSidebarBtn" => state.open_dock_panel("hierarchy", "Hierarchy", &["scene_view"]),
+        "Win_Project" => state.open_dock_panel("project", "Project", &["console", "profiler"]),
+        "Win_Console" | "StatusProblemsBtn" => state.open_dock_panel("console", "Console", &["project", "profiler"]),
+        "Win_Profiler" => state.open_dock_panel("profiler", "Profiler", &["console", "project"]),
+        "Win_Timeline" => state.open_dock_panel("timeline", "Timeline", &["console", "project"]),
+        "Win_Inspector" => state.open_dock_panel("inspector", "Inspector", &["lighting", "copilot"]),
+        "Win_Lighting" => state.open_dock_panel("lighting", "Lighting", &["inspector", "copilot"]),
+        "Win_Chat" => state.open_dock_panel("copilot", "AI Chat", &["inspector", "lighting"]),
+        "ToggleActivityBarBtn" => state.show_activity_bar = !state.show_activity_bar,
+        "ToggleSidebarAssetsBtn" => state.show_sidebar_assets = !state.show_sidebar_assets,
+
+        // Game Toolbar
         "Aspect_Free" => state.game_aspect = GameAspect::Free,
         "Aspect_16x9" => state.game_aspect = GameAspect::Ratio16x9,
         "Aspect_16x10" => state.game_aspect = GameAspect::Ratio16x10,
@@ -135,7 +141,7 @@ pub fn handle_unity_command(
         "GameMuteBtn" => state.game_mute_audio = !state.game_mute_audio,
         "GameGizmosBtn" => state.game_show_gizmos = !state.game_show_gizmos,
 
-        // Scene View Tools / Handle Space / Pivot / Snap / 2D / Iso / Gizmos
+        // Scene View Tools & Context actions
         "GizmoViewBtn" => state.gizmo_mode = GizmoMode::View,
         "HandlePivotBtn" => {
             state.handle_pivot = match state.handle_pivot {
@@ -171,32 +177,46 @@ pub fn handle_unity_command(
             } else {
                 state.scene_is_iso = !state.scene_is_iso;
             }
-            state.log("INFO", if state.scene_is_iso { "Scene camera -> Isometric" } else { "Scene camera -> Perspective" });
+        }
+        "SceneCtx_SelectHit" => {
+            if let Some((e, _)) = state.scene_ctx_hit {
+                state.select_entity(Some(e), app);
+            }
+        }
+        "SceneCtx_ResetCam" => {
+            state.cam_target = Vec3::new(-0.3, 0.7, 0.0);
+            state.cam_yaw = 0.30;
+            state.cam_pitch = -0.32;
+            state.cam_distance = 5.8;
+            state.apply_camera_to_world(app);
+            state.log("INFO", "Reset Scene View camera");
         }
 
-        // Layouts & Window toggles
+        // Layouts
         "Layout_Default" => state.apply_layout(EditorLayout::Default),
         "Layout_TwoByThree" => state.apply_layout(EditorLayout::TwoByThree),
         "Layout_Tall" => state.apply_layout(EditorLayout::Tall),
         "Layout_Wide" => state.apply_layout(EditorLayout::Wide),
-        "ToggleSidebarAssetsBtn" => state.show_sidebar_assets = !state.show_sidebar_assets,
-        "Act_Profiler" | "Win_Profiler" => toggle_bottom(state, BottomTab::Profiler, name == "Act_Profiler"),
-        "Win_Timeline" => toggle_bottom(state, BottomTab::Timeline, false),
-        "Tab_Profiler" => state.bottom_tab = BottomTab::Profiler,
-        "Tab_Timeline" => state.bottom_tab = BottomTab::Timeline,
-        "Act_Lighting" | "Win_Lighting" => toggle_right(state, RightTab::Lighting, name == "Act_Lighting"),
-        "RightTab_Lighting" => state.right_tab = RightTab::Lighting,
+        "SaveCustomLayoutBtn" => state.save_custom_layout(),
 
-        // File / Assets
+        // File & Project Asset actions
         "SaveSceneBtn" => state.save_current_scene(app),
         "ResetDefaultSceneBtn" => state.reset_default_scene(app),
         "LoadSunTempleBtn" => state.load_suntemple_into_viewport(app, renderer),
         "AssetCreate_Folder" => state.create_asset_file("folder"),
         "AssetCreate_Scene" => state.create_asset_file("scene"),
         "AssetCreate_Material" => state.create_asset_file("material"),
+        "AssetCreate_Shader" => state.create_asset_file("shader"),
         "AssetCreate_Script" => state.create_asset_file("script"),
+        "AssetCreate_Prefab" => state.create_asset_file("prefab"),
+        "AssetCreate_PhysMat" => state.create_asset_file("physmat"),
+        "AssetCreate_Timeline" => state.create_asset_file("timeline"),
         "AssetDupBtn" => state.duplicate_selected_asset(),
         "AssetDelBtn" => state.delete_selected_asset(),
+        "AssetRenameBtn" => state.begin_rename_selected_asset(),
+        "AssetCopyPathBtn" => state.copy_selected_asset_path(),
+        "AssetReimportBtn" => state.reimport_selected_asset(),
+        "AssetFindRefsBtn" => state.find_references_in_scene(app),
         "AssetRevealBtn" => state.show_in_explorer(),
         "ProjColumnsToggle" => state.project_two_column = !state.project_two_column,
         "ProjType_All" => state.project_type_filter = AssetTypeFilter::All,
@@ -207,25 +227,49 @@ pub fn handle_unity_command(
         "ProjType_Scripts" => state.project_type_filter = AssetTypeFilter::Scripts,
         "ProjType_Audio" => state.project_type_filter = AssetTypeFilter::Audio,
 
-        // Console toggles
+        // Console actions
         "ConsoleCollapseBtn" => state.console_collapse = !state.console_collapse,
         "ConsoleClearOnPlayBtn" => state.console_clear_on_play = !state.console_clear_on_play,
         "ConsoleErrorPauseBtn" => state.console_error_pause = !state.console_error_pause,
         "ConsoleFilter_Info" => { state.console_show_info = !state.console_show_info; state.console_scroll = 0.0; }
         "ConsoleFilter_Warn" => { state.console_show_warn = !state.console_show_warn; state.console_scroll = 0.0; }
         "ConsoleFilter_Err" => { state.console_show_err = !state.console_show_err; state.console_scroll = 0.0; }
+        "ConsoleCopyMsgBtn" | "ConsoleCopyFullBtn" => {
+            if let Some(entry) = state.console_selected.and_then(|i| state.console_logs.get(i)).or_else(|| state.console_logs.back()).cloned() {
+                state.clipboard_text = if name == "ConsoleCopyFullBtn" {
+                    format!("[{}] {}: {}", entry.time, entry.level, entry.message)
+                } else {
+                    entry.message
+                };
+                state.status_message = "Copied log entry to clipboard".into();
+            }
+        }
 
-        // GameObject menu
+        // Hierarchy & GameObject actions (all 6 primitives, lights, audio, timeline, clipboard, prefab)
+        "HierCutBtn" => state.cut_selected_entity(app),
+        "HierCopyBtn" => state.copy_selected_entity(app),
+        "HierPasteBtn" => state.paste_entity(false, app),
+        "HierPasteChildBtn" => state.paste_entity(true, app),
+        "HierCopyPathBtn" => state.copy_hierarchy_path(app),
+        "HierSelectChildrenBtn" => state.select_first_child(app),
+        "CreateParentBtn" => state.create_empty_parent_selected(app),
+        "SavePrefabBtn" => state.save_selected_as_prefab(app),
         "CreateEmptyBtn" => state.spawn_gameobject("empty", None, app),
         "CreateChildBtn" => state.spawn_gameobject("child", state.selected, app),
         "CreateCubeBtn" => state.spawn_gameobject("cube", None, app),
         "CreateSphereBtn" => state.spawn_gameobject("sphere", None, app),
+        "CreateCapsuleBtn" => state.spawn_gameobject("capsule", None, app),
+        "CreateCylinderBtn" => state.spawn_gameobject("cylinder", None, app),
         "CreatePlaneBtn" => state.spawn_gameobject("plane", None, app),
+        "CreateQuadBtn" => state.spawn_gameobject("quad", None, app),
         "CreatePhysicsBoxBtn" => state.spawn_gameobject("physics_box", None, app),
         "CreateDirLightBtn" => state.spawn_gameobject("dir_light", None, app),
         "CreateLightBtn" => state.spawn_gameobject("point_light", None, app),
+        "CreateSpotLightBtn" => state.spawn_gameobject("spot_light", None, app),
         "CreateCameraBtn" => state.spawn_gameobject("camera", None, app),
         "CreateAudioBtn" => state.spawn_gameobject("audio_source", None, app),
+        "CreateAudioListenerBtn" => state.spawn_gameobject("audio_listener", None, app),
+        "CreateTimelineDirectorBtn" => state.spawn_gameobject("timeline_director", None, app),
         "AlignWithViewBtn" => state.align_selected_with_view(app),
         "MoveToViewBtn" => state.move_selected_to_view(app),
         "ToggleActiveBtn" => state.toggle_active_selected(app),
@@ -245,20 +289,94 @@ pub fn handle_unity_command(
         "AddComp_AudioLst" => state.add_component_selected(app, "audio_listener"),
         "AddComp_Timeline" => state.add_component_selected(app, "timeline"),
 
-        // Shading modes (all 6 DebugViewModes)
+        // Shading modes (including Shaded Wireframe!)
         "ViewMode_Lit" => set_view_mode(app, DebugViewMode::Lit),
+        "ViewMode_ShadedWire" => set_view_mode(app, DebugViewMode::ShadedWireframe),
         "ViewMode_Normal" => set_view_mode(app, DebugViewMode::Normal),
         "ViewMode_Albedo" => set_view_mode(app, DebugViewMode::Albedo),
         "ViewMode_Depth" => set_view_mode(app, DebugViewMode::Depth),
         "ViewMode_Wireframe" => set_view_mode(app, DebugViewMode::Wireframe),
         "ViewMode_Overdraw" => set_view_mode(app, DebugViewMode::Overdraw),
 
-        // Help
         "HelpAboutBtn" => state.log("INFO", format!("MEngine v{} · Unity-aligned Native Editor", env!("CARGO_PKG_VERSION"))),
-        "HelpShortcutsBtn" => state.log("INFO", "Shortcuts: Q/W/E/R tools · F frame · Ctrl+P Play · Ctrl+Shift+P Pause · Ctrl+Alt+P Step · Ctrl+Z/Y Undo/Redo · Ctrl+D Dup · Ctrl+Shift+N Empty · 1-6 Shading"),
+        "HelpShortcutsBtn" => state.log("INFO", "Shortcuts: Shift+Space Maximize · Q/W/E/R Tools · F Frame · F2 Rename · Ctrl+X/C/V/D · Ctrl+P Play · 1-7 Shading"),
         _ => return false,
     }
     true
+}
+
+fn handle_dock_widget_command(name: &str, state: &mut EditorState) -> bool {
+    if let Some((path, idx)) = parse_dock_tab_id(name, "DockClose_") {
+        if let Some(removed) = state.dock.close_tab(&path, idx) {
+            state.log("INFO", format!("Closed '{}' tab", removed.title));
+        }
+        return true;
+    }
+    if let Some((path, idx)) = parse_dock_tab_id(name, "DockMax_") {
+        if let Some(tab) = state.dock.get_tab(&path, idx) {
+            state.dock.toggle_maximize(tab);
+        }
+        return true;
+    }
+    if let Some((path, idx)) = parse_dock_tab_id(name, "DockMenu_") {
+        state.context_dock_target = Some((path, idx));
+        state.context_anchor_id = name.to_owned();
+        state.submenu_id = None;
+        state.open_menu = OpenMenu::DockTabContext;
+        return true;
+    }
+    if let Some(wid) = name.strip_prefix("FloatClose_").and_then(|s| s.parse::<u64>().ok()) {
+        state.dock.floating.retain(|f| f.window_id != wid);
+        return true;
+    }
+    if let Some(wid) = name.strip_prefix("FloatRedock_").and_then(|s| s.parse::<u64>().ok()) {
+        let src_path = format!("f{wid}_r");
+        let _ = state.dock.dock_drop(&src_path, 0, "r", DockDropZone::Center);
+        return true;
+    }
+    if let Some(panel_id) = name.strip_prefix("DockAdd_") {
+        let title = match panel_id {
+            "scene_view" => "Scene",
+            "game_view" => "Game",
+            "hierarchy" => "Hierarchy",
+            "project" => "Project",
+            "console" => "Console",
+            "inspector" => "Inspector",
+            "lighting" => "Lighting",
+            "profiler" => "Profiler",
+            "timeline" => "Timeline",
+            "copilot" => "AI Chat",
+            _ => return false,
+        };
+        let target_path = state.context_dock_target.as_ref().map(|(p, _)| p.clone()).unwrap_or_else(|| "r".into());
+        state.dock.add_tab_to_group(&target_path, DockTab::new(panel_id, title, panel_id != "scene_view"));
+        return true;
+    }
+    match name {
+        "DockCtx_Maximize" => {
+            if let Some((ref path, idx)) = state.context_dock_target
+                && let Some(tab) = state.dock.get_tab(path, idx)
+            {
+                state.dock.toggle_maximize(tab);
+            } else {
+                state.toggle_maximize_focused_panel();
+            }
+            true
+        }
+        "DockCtx_Float" => {
+            if let Some((path, idx)) = state.context_dock_target.clone() {
+                let _ = state.dock.float_existing_tab(&path, idx, [360.0, 140.0], [480.0, 340.0]);
+            }
+            true
+        }
+        "DockCtx_Close" => {
+            if let Some((path, idx)) = state.context_dock_target.clone() {
+                let _ = state.dock.close_tab(&path, idx);
+            }
+            true
+        }
+        _ => false,
+    }
 }
 
 pub fn route_dynamic_click(
@@ -316,11 +434,8 @@ pub fn route_dynamic_click(
         }
         state.selected_asset = None;
         state.open_folder(dir);
-    } else if let Some(mid) = other.strip_prefix("MatMesh_").and_then(|s| s.parse::<u32>().ok()) {
-        state.edit_selected_mesh(app, |m| m.mesh_id = mid);
-    } else if let Some(sm) = other.strip_prefix("Shader_").and_then(|s| s.parse::<u32>().ok()) {
-        state.edit_selected_mesh(app, |m| m.shading_model = sm);
     } else if let Some(idx) = other.strip_prefix("ConsoleRow_").and_then(|s| s.parse::<usize>().ok()) {
+        state.focus_panel = FocusPanel::Console;
         state.console_selected = Some(idx);
     } else if let Some(idx) = other.strip_prefix("AgentChip_").and_then(|s| s.parse::<usize>().ok()) {
         state.agent.sessions.active_mut().detach(idx);

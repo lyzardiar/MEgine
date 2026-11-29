@@ -1,9 +1,10 @@
 //! Extended Unity Inspector sections:
-//! - Real `RigidBody3D`, `Collider3D`, `AudioSource`, `AudioListener`, `TimelinePlayer` components
-//! - Real Asset Inspector (textures, scenes, GLB models, materials, scripts, folders).
+//! - Real `RigidBody3D`, `Collider3D`, `AudioSource`, `AudioListener`, `TimelinePlayer` components (with `⋮` menu)
+//! - Asset Inspector (delegates `.glb`/`.gltf` models to `mesh_inspector::build_glb_model_inspector`).
 
 use crate::insp_widgets::{checkbox_row, component_header, picker_field, prop_row, section_body, slider_row};
 use crate::kit;
+use crate::mesh_inspector::build_glb_model_inspector;
 use crate::panels::asset_icon;
 use crate::state::{EditorState, OpenMenu};
 use crate::theme_ext::pk;
@@ -27,7 +28,7 @@ pub fn build_extended_components(tree: &mut UiTree, app: &App, state: &EditorSta
             Some((ic::PACKAGE, pk::IC_PHYSICS)),
             "Rigidbody 3D",
             open,
-            Some(("RemComp_RigidBody", ic::TRASH_2)),
+            Some(("CompMenu_RigidBody", ic::MORE_VERTICAL)),
         );
         if open {
             let sec = section_body(tree, "InspRbBody");
@@ -61,7 +62,7 @@ pub fn build_extended_components(tree: &mut UiTree, app: &App, state: &EditorSta
             Some((ic::BOX, pk::IC_PHYSICS)),
             shape_name,
             open,
-            Some(("RemComp_Collider", ic::TRASH_2)),
+            Some(("CompMenu_Collider", ic::MORE_VERTICAL)),
         );
         if open {
             let sec = section_body(tree, "InspColBody");
@@ -91,7 +92,7 @@ pub fn build_extended_components(tree: &mut UiTree, app: &App, state: &EditorSta
             Some((ic::MUSIC, pk::IC_AUDIO)),
             "Audio Source",
             open,
-            Some(("RemComp_AudioSrc", ic::TRASH_2)),
+            Some(("CompMenu_AudioSrc", ic::MORE_VERTICAL)),
         );
         if open {
             let sec = section_body(tree, "InspAudioBody");
@@ -118,7 +119,7 @@ pub fn build_extended_components(tree: &mut UiTree, app: &App, state: &EditorSta
             Some((ic::BELL, pk::IC_AUDIO)),
             "Audio Listener",
             false,
-            Some(("RemComp_AudioLst", ic::TRASH_2)),
+            Some(("CompMenu_AudioLst", ic::MORE_VERTICAL)),
         );
     }
 
@@ -132,7 +133,7 @@ pub fn build_extended_components(tree: &mut UiTree, app: &App, state: &EditorSta
             Some((ic::ACTIVITY, pk::IC_ANIM)),
             "Timeline Player",
             open,
-            Some(("RemComp_Timeline", ic::TRASH_2)),
+            Some(("CompMenu_Timeline", ic::MORE_VERTICAL)),
         );
         if open {
             let sec = section_body(tree, "InspTlBody");
@@ -150,12 +151,16 @@ pub fn build_extended_components(tree: &mut UiTree, app: &App, state: &EditorSta
     }
 }
 
-/// Unity-style Asset Inspector when a file/folder is selected in the Project panel.
 pub fn build_asset_inspector(tree: &mut UiTree, state: &EditorState, path: &Path, w: f32, h: f32) -> UiNodeId {
+    let ext = path.extension().and_then(|e| e.to_str()).unwrap_or("").to_ascii_lowercase();
+    if matches!(ext.as_str(), "glb" | "gltf") && path.is_file() {
+        return build_glb_model_inspector(tree, state, path, w, h);
+    }
+
     let body = tree.spawn(
         "InspectorBody",
         WidgetKind::Panel,
-        UiStyle { direction: FlexDir::Column, width: Some(w), height: Some(h), gap: 0.0, corner_radius: 0.0, clip_children: true, flex_shrink: 0.0, ..Default::default() },
+        UiStyle { direction: FlexDir::Column, width: Some(w), height: Some(h), gap: 0.0, corner_radius: 0.0, fill_color: pk::SIDE, clip_children: true, flex_shrink: 0.0, ..Default::default() },
     );
     let content = tree.spawn(
         "InspectorContent",
@@ -163,7 +168,6 @@ pub fn build_asset_inspector(tree: &mut UiTree, state: &EditorState, path: &Path
         UiStyle { direction: FlexDir::Column, gap: 0.0, width: Some(w), ..Default::default() },
     );
     let name = path.file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_default();
-    let ext = path.extension().and_then(|e| e.to_str()).unwrap_or("").to_ascii_lowercase();
     let is_dir = path.is_dir();
     let fake_entry = crate::state::DiskAssetEntry { name: name.clone(), path: path.to_path_buf(), is_dir, ext: ext.clone() };
     let (glyph, color) = asset_icon(&fake_entry, false);
@@ -178,9 +182,23 @@ pub fn build_asset_inspector(tree: &mut UiTree, state: &EditorState, path: &Path
     tree.add_child(content, sep);
 
     let sec = section_body(tree, "AssetInspMeta");
-    let rel = state.asset_rel(path);
-    meta_row(tree, sec, "Path", &rel);
-    meta_row(tree, sec, "Type", if is_dir { "Folder" } else if name.ends_with(".mscene.ron") { "MEngine Scene" } else if name.ends_with(".mat.ron") { "Material" } else { &ext });
+    meta_row(tree, sec, "Path", &state.asset_rel(path));
+    meta_row(
+        tree,
+        sec,
+        "Type",
+        if is_dir {
+            "Folder"
+        } else if name.ends_with(".mscene.ron") {
+            "MEngine Scene"
+        } else if name.ends_with(".mat.ron") {
+            "Material"
+        } else if name.ends_with(".prefab.ron") {
+            "Prefab"
+        } else {
+            &ext
+        },
+    );
     if let Ok(md) = std::fs::metadata(path)
         && !is_dir
     {
@@ -200,19 +218,16 @@ pub fn build_asset_inspector(tree: &mut UiTree, state: &EditorState, path: &Path
     }
     tree.add_child(content, sec);
 
-    // Action bar
     let act = kit::row(tree, "AssetInspActions", 38.0, 8.0, [14.0, 14.0]);
-    if name.ends_with(".mscene.ron") || ext == "glb" || ext == "gltf" {
-        let lbl = if name.ends_with(".mscene.ron") { "Open Scene" } else { "Import to Scene" };
-        let b = kit::text_btn(tree, state, "AssetOpenSelectedBtn", Some(ic::IMPORT), lbl, false, 26.0, true, false, pk::PINK);
+    if name.ends_with(".mscene.ron") {
+        let b = kit::text_btn(tree, state, "AssetOpenSelectedBtn", Some(ic::IMPORT), "Open Scene", false, 26.0, true, false, pk::PINK);
         tree.add_child(act, b);
     }
     let rev = kit::text_btn(tree, state, "AssetRevealBtn", Some(ic::FOLDER_OPEN), "Show in Explorer", false, 26.0, true, false, pk::TEXT);
     tree.add_child(act, rev);
     tree.add_child(content, act);
 
-    // Code / RON snippet preview for text assets
-    if matches!(ext.as_str(), "ron" | "js" | "ts" | "rs" | "json" | "toml" | "md")
+    if matches!(ext.as_str(), "ron" | "js" | "ts" | "rs" | "wgsl" | "json" | "toml" | "md")
         && let Ok(raw) = std::fs::read_to_string(path)
     {
         let sep2 = kit::hline(tree, "AssetInsp::sep2");

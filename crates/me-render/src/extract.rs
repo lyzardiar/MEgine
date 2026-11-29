@@ -1,6 +1,6 @@
 //! Incremental ECS -> RenderWorld extraction (`Camera3D`, `MeshRenderer`, lights, `DebugViewMode`).
 
-use me_base::{Mat4, Vec3, Vec4};
+use me_base::{Mat4, Quat, Vec3, Vec4};
 use me_ecs::{Component, Entity, Query, ResMut, Resource, WorldTransform};
 
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
@@ -13,6 +13,38 @@ pub enum DebugViewMode {
     Depth = 3,
     Wireframe = 4,
     Overdraw = 5,
+    ShadedWireframe = 6,
+}
+
+/// Unity-aligned shadow casting mode on `MeshRenderer`.
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+#[repr(u8)]
+pub enum ShadowCastingMode {
+    Off = 0,
+    #[default]
+    On = 1,
+    TwoSided = 2,
+    ShadowsOnly = 3,
+}
+
+impl ShadowCastingMode {
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::Off => "Off",
+            Self::On => "On",
+            Self::TwoSided => "Two Sided",
+            Self::ShadowsOnly => "Shadows Only",
+        }
+    }
+
+    pub fn from_u8(v: u8) -> Self {
+        match v {
+            0 => Self::Off,
+            2 => Self::TwoSided,
+            3 => Self::ShadowsOnly,
+            _ => Self::On,
+        }
+    }
 }
 
 #[derive(Component, Clone, Copy, Debug)]
@@ -70,10 +102,11 @@ impl Default for PointLight {
     }
 }
 
-/// Identifies a mesh slot registered in `SceneRenderer`'s `MegaBuffer` + PBR material parameters.
-#[derive(Component, Clone, Copy, Debug)]
+/// Identifies a mesh slot registered in `SceneRenderer`'s `MegaBuffer` + Unity MeshRenderer & Material parameters.
+#[derive(Component, Clone, Copy, Debug, PartialEq)]
 pub struct MeshRenderer {
     pub mesh_id: u32,
+    pub enabled: bool,
     pub base_color: [f32; 4],
     pub metallic: f32,
     pub roughness: f32,
@@ -81,12 +114,19 @@ pub struct MeshRenderer {
     pub shading_model: u32, // 0=PBR, 1=Toon, 2=Unlit
     pub albedo_tex: u32,    // Layer index into MaterialTextureBank (0 = solid white)
     pub normal_tex: u32,    // Layer index into MaterialTextureBank (0 = flat normal)
+    pub normal_scale: f32,
+    pub uv_tiling: [f32; 2],
+    pub uv_offset: [f32; 2],
+    pub cast_shadows: ShadowCastingMode,
+    pub receive_shadows: bool,
+    pub dynamic_occlusion: bool,
 }
 
 impl Default for MeshRenderer {
     fn default() -> Self {
         Self {
             mesh_id: 0,
+            enabled: true,
             base_color: [0.8, 0.8, 0.85, 1.0],
             metallic: 0.1,
             roughness: 0.45,
@@ -94,6 +134,12 @@ impl Default for MeshRenderer {
             shading_model: 0,
             albedo_tex: 0,
             normal_tex: 0,
+            normal_scale: 1.0,
+            uv_tiling: [1.0, 1.0],
+            uv_offset: [0.0, 0.0],
+            cast_shadows: ShadowCastingMode::On,
+            receive_shadows: true,
+            dynamic_occlusion: true,
         }
     }
 }
@@ -153,6 +199,8 @@ pub struct ExtractedMeshDraw {
     pub base_color: [f32; 4],
     pub metallic_roughness_model: [f32; 4],
     pub emissive: [f32; 4],
+    pub uv_scale_offset: [f32; 4],
+    pub render_flags: [f32; 4], // x=receive_shadows(1/0), y=normal_scale, z=cast_shadows_mode, w=0
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -183,19 +231,41 @@ pub struct ExtractedScene {
 impl ExtractedScene {
     /// Standalone 3D PBR Material Preview Sphere scene for the Inspector `Preview` viewport.
     pub fn material_preview(mr: Option<MeshRenderer>, aspect: f32) -> Self {
+        Self::interactive_preview(1, mr, 0.0, 0.18, 1.0, 0.5, Vec3::ZERO, DebugViewMode::Lit, aspect)
+    }
+
+    /// Interactive orbitable 3D Mesh / Material Preview scene auto-framed to `(center, radius)`.
+    #[allow(clippy::too_many_arguments)]
+    pub fn interactive_preview(
+        mesh_id: u32,
+        mr: Option<MeshRenderer>,
+        yaw: f32,
+        pitch: f32,
+        zoom: f32,
+        radius: f32,
+        center: Vec3,
+        debug_mode: DebugViewMode,
+        aspect: f32,
+    ) -> Self {
         let mat = mr.unwrap_or(MeshRenderer {
-            mesh_id: 1,
+            mesh_id,
             base_color: [0.85, 0.84, 0.80, 1.0],
             metallic: 0.15,
             roughness: 0.42,
             ..Default::default()
         });
-        let eye = Vec3::new(0.0, 0.16, 2.30);
+        let norm_scale = 0.58 / radius.max(0.05);
+        let model = Mat4::from_scale(Vec3::splat(norm_scale))
+            * Mat4::from_rotation_y(yaw)
+            * Mat4::from_rotation_x(pitch)
+            * Mat4::from_translation(-center);
+        let dist = (2.25 * zoom).clamp(0.9, 8.0);
+        let eye = Vec3::new(0.0, 0.16, dist);
         let view = glam::camera::rh::view::look_at_mat4(eye, Vec3::ZERO, Vec3::Y);
         let proj = glam::camera::rh::proj::directx::perspective(
             34.0f32.to_radians(),
             aspect.max(0.25),
-            0.1,
+            0.05,
             50.0,
         );
         Self {
@@ -206,7 +276,7 @@ impl ExtractedScene {
                 clear_color: [0.0012, 0.0015, 0.0022, 1.0],
             },
             aspect: aspect.max(0.25),
-            debug_mode: DebugViewMode::Lit,
+            debug_mode,
             dir_light: Some(ExtractedDirLight {
                 direction: Vec3::new(-0.55, -0.72, -0.42).normalize(),
                 color: Vec3::new(1.0, 0.97, 0.92),
@@ -228,8 +298,8 @@ impl ExtractedScene {
             ],
             draws: vec![ExtractedMeshDraw {
                 entity: Entity::PLACEHOLDER,
-                mesh_id: 1,
-                model: Mat4::from_scale(Vec3::splat(1.15)),
+                mesh_id,
+                model,
                 base_color: mat.base_color,
                 metallic_roughness_model: [
                     mat.metallic.clamp(0.0, 1.0),
@@ -237,11 +307,13 @@ impl ExtractedScene {
                     mat.shading_model as f32,
                     mat.albedo_tex as f32,
                 ],
-                emissive: [
-                    mat.emissive[0],
-                    mat.emissive[1],
-                    mat.emissive[2],
-                    mat.normal_tex as f32,
+                emissive: [mat.emissive[0], mat.emissive[1], mat.emissive[2], mat.normal_tex as f32],
+                uv_scale_offset: [mat.uv_tiling[0], mat.uv_tiling[1], mat.uv_offset[0], mat.uv_offset[1]],
+                render_flags: [
+                    if mat.receive_shadows { 1.0 } else { 0.0 },
+                    mat.normal_scale,
+                    ShadowCastingMode::On as u8 as f32,
+                    0.0,
                 ],
             }],
         }
@@ -249,33 +321,29 @@ impl ExtractedScene {
 }
 
 pub fn extract_scene_system(
-    mut extracted: ResMut<ExtractedScene>,
+    mut out: ResMut<ExtractedScene>,
     q_cams: Query<(&Camera3D, &WorldTransform)>,
     q_dir: Query<(&DirectionalLight, &WorldTransform)>,
     q_pts: Query<(&PointLight, &WorldTransform)>,
     q_meshes: Query<(Entity, &MeshRenderer, &WorldTransform)>,
 ) {
     me_base::profile_function!();
-    let aspect = if extracted.aspect > 0.01 {
-        extracted.aspect
-    } else {
-        16.0 / 9.0
-    };
-
-    for (cam, wt) in q_cams.iter() {
+    let aspect = if out.aspect > 0.05 { out.aspect } else { 16.0 / 9.0 };
+    for (cam, wt) in &q_cams {
         if !cam.active {
             continue;
         }
-        let mat = wt.to_mat4();
-        let pos = wt.translation();
-        let forward = (mat * Vec4::new(0.0, 0.0, -1.0, 0.0)).truncate().normalize_or_zero();
-        let up = (mat * Vec4::new(0.0, 1.0, 0.0, 0.0)).truncate().normalize_or_zero();
-        let forward = if forward.length_squared() < 1e-4 { -Vec3::Z } else { forward };
-        let up = if up.length_squared() < 1e-4 { Vec3::Y } else { up };
-        extracted.camera = ExtractedCamera {
-            view: glam::camera::rh::view::look_at_mat4(pos, pos + forward, up),
+        let m = wt.to_mat4();
+        let pos = m.w_axis.truncate();
+        let forward = -(m * Vec4::new(0.0, 0.0, 1.0, 0.0)).truncate().normalize_or_zero();
+        let up = (m * Vec4::new(0.0, 1.0, 0.0, 0.0)).truncate().normalize_or_zero();
+        let f = if forward.length_squared() < 1e-4 { -Vec3::Z } else { forward };
+        let u = if up.length_squared() < 1e-4 { Vec3::Y } else { up };
+        let _ = Quat::IDENTITY;
+        out.camera = ExtractedCamera {
+            view: glam::camera::rh::view::look_at_mat4(pos, pos + f, u),
             proj: glam::camera::rh::proj::directx::perspective(
-                cam.fov_y_degrees.clamp(10.0, 150.0).to_radians(),
+                cam.fov_y_degrees.to_radians(),
                 aspect,
                 cam.near.max(0.01),
                 cam.far.max(cam.near + 1.0),
@@ -286,34 +354,37 @@ pub fn extract_scene_system(
         break;
     }
 
-    extracted.dir_light = q_dir.iter().next().map(|(l, wt)| {
-        let dir = (wt.to_mat4() * Vec4::new(0.0, 0.0, -1.0, 0.0))
-            .truncate()
-            .normalize_or_zero();
+    out.dir_light = q_dir.iter().next().map(|(dl, wt)| {
+        let m = wt.to_mat4();
+        let d = (m * Vec4::new(0.0, 0.0, -1.0, 0.0)).truncate();
+        let dir = if d.length_squared() < 1e-4 || (d.x.abs() < 1e-3 && d.y.abs() < 1e-3) {
+            Vec3::new(-0.45, -0.82, -0.35).normalize()
+        } else {
+            d.normalize()
+        };
         ExtractedDirLight {
-            direction: if dir.length_squared() < 1e-4 {
-                Vec3::new(-0.4, -0.8, -0.4).normalize()
-            } else {
-                dir
-            },
-            color: Vec3::from_array(l.color),
-            intensity: l.intensity,
+            direction: dir,
+            color: Vec3::from_array(dl.color),
+            intensity: if dl.cast_shadows { dl.intensity } else { dl.intensity * 0.9999 },
         }
     });
 
-    extracted.point_lights.clear();
-    for (pt, wt) in q_pts.iter() {
-        extracted.point_lights.push(ExtractedPointLight {
+    out.point_lights.clear();
+    for (pl, wt) in &q_pts {
+        out.point_lights.push(ExtractedPointLight {
             position: wt.translation(),
-            range: pt.range.max(0.1),
-            color: Vec3::from_array(pt.color),
-            intensity: pt.intensity,
+            range: pl.range,
+            color: Vec3::from_array(pl.color),
+            intensity: pl.intensity,
         });
     }
 
-    extracted.draws.clear();
-    for (entity, mr, wt) in q_meshes.iter() {
-        extracted.draws.push(ExtractedMeshDraw {
+    out.draws.clear();
+    for (entity, mr, wt) in &q_meshes {
+        if !mr.enabled {
+            continue;
+        }
+        out.draws.push(ExtractedMeshDraw {
             entity,
             mesh_id: mr.mesh_id,
             model: wt.to_mat4(),
@@ -324,11 +395,13 @@ pub fn extract_scene_system(
                 mr.shading_model as f32,
                 mr.albedo_tex as f32,
             ],
-            emissive: [
-                mr.emissive[0],
-                mr.emissive[1],
-                mr.emissive[2],
-                mr.normal_tex as f32,
+            emissive: [mr.emissive[0], mr.emissive[1], mr.emissive[2], mr.normal_tex as f32],
+            uv_scale_offset: [mr.uv_tiling[0], mr.uv_tiling[1], mr.uv_offset[0], mr.uv_offset[1]],
+            render_flags: [
+                if mr.receive_shadows { 1.0 } else { 0.0 },
+                mr.normal_scale,
+                mr.cast_shadows as u8 as f32,
+                0.0,
             ],
         });
     }

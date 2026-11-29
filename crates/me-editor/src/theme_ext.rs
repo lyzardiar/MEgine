@@ -1,4 +1,4 @@
-//! PinK × Unity workspace design tokens + editor layout/tool enums + Euler <-> Quaternion helpers.
+//! PinK × Unity workspace design tokens + editor layout/tool/menu enums + Euler <-> Quaternion helpers.
 
 use me_base::Quat;
 use me_ui::Theme;
@@ -35,7 +35,7 @@ pub mod pk {
     pub const TITLE_BOX: [f32; 4] = hex(0x222222);
     pub const CLOSE_HOVER: [f32; 4] = hex(0xC42B1C);
     pub const FLOAT_BG: [f32; 4] = hex(0x1E1E1E);
-    pub const FLOAT_BORDER: [f32; 4] = hex(0x333333);
+    pub const FLOAT_BORDER: [f32; 4] = hex(0x38383E);
     pub const COMPOSER: [f32; 4] = hex(0x252525);
     pub const ZEBRA: [f32; 4] = hex(0x1B1B1B);
     pub const TEXT: [f32; 4] = hex(0xCCCCCC);
@@ -45,9 +45,10 @@ pub mod pk {
     pub const ACTIVITY_ICON: [f32; 4] = hex(0x858585);
 
     pub const PINK: [f32; 4] = hex(0xF0507A);
-    pub const SEL: [f32; 4] = with_alpha(PINK, 0.20);
-    pub const SEL_BORDER: [f32; 4] = with_alpha(PINK, 0.55);
+    pub const SEL: [f32; 4] = with_alpha(PINK, 0.22);
+    pub const SEL_BORDER: [f32; 4] = with_alpha(PINK, 0.62);
     pub const SEL_UNFOCUSED: [f32; 4] = hex(0x2C2C2C);
+    pub const DOCK_PREVIEW: [f32; 4] = with_alpha(PINK, 0.24);
 
     pub const AXIS_X: [f32; 4] = hex(0xE5484D);
     pub const AXIS_Y: [f32; 4] = hex(0x3DAA5C);
@@ -82,6 +83,7 @@ pub enum EditorLayout {
     TwoByThree,
     Tall,
     Wide,
+    Custom,
 }
 
 impl EditorLayout {
@@ -91,16 +93,61 @@ impl EditorLayout {
             Self::TwoByThree => "2 by 3",
             Self::Tall => "Tall",
             Self::Wide => "Wide",
+            Self::Custom => "Custom",
         }
     }
 }
 
-/// Active viewport tab in the center panel.
+/// Active viewport tab fallback when switching to Play Mode.
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
 pub enum ViewportTab {
     #[default]
     Scene,
     Game,
+}
+
+/// Dual-mode 3D Preview drawer at the bottom of the Inspector (`Mesh` geometry vs `Material` sphere).
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+pub enum PreviewMode {
+    #[default]
+    Mesh,
+    Material,
+}
+
+/// Inspector component identifier for the `⋮` / right-click Component Context Menu.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum CompKind {
+    Transform,
+    MeshFilter,
+    MeshRenderer,
+    Material,
+    DirectionalLight,
+    PointLight,
+    Camera,
+    RigidBody,
+    Collider,
+    AudioSource,
+    AudioListener,
+    Timeline,
+}
+
+impl CompKind {
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::Transform => "Transform",
+            Self::MeshFilter => "Mesh Filter",
+            Self::MeshRenderer => "Mesh Renderer",
+            Self::Material => "Material",
+            Self::DirectionalLight => "Directional Light",
+            Self::PointLight => "Point Light",
+            Self::Camera => "Camera",
+            Self::RigidBody => "Rigidbody 3D",
+            Self::Collider => "Collider 3D",
+            Self::AudioSource => "Audio Source",
+            Self::AudioListener => "Audio Listener",
+            Self::Timeline => "Timeline Player",
+        }
+    }
 }
 
 /// Unity Game View aspect ratio presets.
@@ -136,7 +183,6 @@ impl GameAspect {
     }
 }
 
-/// Unity Transform handle coordinate space (`Global` vs `Local`).
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
 pub enum HandleSpace {
     #[default]
@@ -144,29 +190,11 @@ pub enum HandleSpace {
     Local,
 }
 
-/// Unity Transform handle pivot mode (`Pivot` vs `Center`).
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
 pub enum HandlePivot {
     #[default]
     Pivot,
     Center,
-}
-
-#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
-pub enum RightTab {
-    #[default]
-    Inspector,
-    Lighting,
-    Chat,
-}
-
-#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
-pub enum BottomTab {
-    #[default]
-    Project,
-    Console,
-    Profiler,
-    Timeline,
 }
 
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
@@ -181,37 +209,28 @@ pub enum OpenMenu {
     Window,
     Help,
     Layout,
-    /// Hierarchy `+` create menu.
     Create,
-    /// Hierarchy right-click context menu.
     HierContext,
-    /// Inspector `Add Component`.
-    AddComponent,
-    /// Inspector MeshRenderer `Mesh` field picker.
-    MeshPick,
-    /// Inspector shading-model picker.
-    ShaderPick,
-    /// Inspector Tag picker.
-    TagPick,
-    /// Inspector Layer picker.
-    LayerPick,
-    /// Inspector Color Picker popover.
-    ColorPicker,
-    /// Inspector Rigidbody BodyKind picker.
-    BodyKindPick,
-    /// Inspector Collider shape picker.
-    ColliderShapePick,
-    /// Inspector AudioClip picker.
-    AudioClipPick,
-    /// Project `+` create asset menu.
-    ProjectCreate,
-    /// Project type filter menu.
-    ProjectTypeFilter,
-    /// Project right-click context menu.
     ProjectContext,
-    /// Scene-view shading (Lit / Wireframe / Albedo / Normal / Depth / Overdraw) picker.
+    SceneContext,
+    CompContext,
+    DockTabContext,
+    ConsoleContext,
+    AddComponent,
+    MeshPick,
+    ShaderPick,
+    ShadowModePick,
+    AlbedoTexPick,
+    NormalTexPick,
+    TagPick,
+    LayerPick,
+    ColorPicker,
+    BodyKindPick,
+    ColliderShapePick,
+    AudioClipPick,
+    ProjectCreate,
+    ProjectTypeFilter,
     Shading,
-    /// Game-view aspect ratio picker.
     GameAspect,
 }
 
@@ -225,7 +244,6 @@ pub enum ColorTarget {
     SkyColor,
 }
 
-/// Centered Unity tool modal overlays rendered on the topmost popup layer.
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
 pub enum ActiveModal {
     #[default]
@@ -307,7 +325,6 @@ pub fn layer_name(layer: u8) -> &'static str {
         .unwrap_or("Default")
 }
 
-/// Which asset favorite (saved search) is active in the Project panel.
 #[allow(clippy::enum_variant_names)]
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum AssetFavorite {
@@ -318,7 +335,6 @@ pub enum AssetFavorite {
     AllScripts,
 }
 
-/// Optional type filter in the Project panel toolbar (`t:Model`, `t:Texture`, etc.).
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
 pub enum AssetTypeFilter {
     #[default]
@@ -345,7 +361,6 @@ impl AssetTypeFilter {
     }
 }
 
-/// Kept for `me_ui::Theme` consumers (agent automation snapshot, legacy helpers).
 pub fn build_ide_theme() -> Theme {
     Theme {
         bg_canvas: pk::TITLE,

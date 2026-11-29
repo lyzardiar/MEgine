@@ -1,181 +1,106 @@
-//! Unity-aligned Center Viewport Workspace:
-//! - `Scene | Game` tabs + scene path breadcrumb (with `*` dirty marker)
-//! - `Scene` View: floating Unity toolbars (Q/W/E/R tools, Pivot/Center, Global/Local, Grid Snap,
-//!   2D mode, 6 Shading modes, Grid/Gizmos/Frame toggles) + live 3D Orientation Gizmo (`Persp/Iso`)
-//! - `Game` View: Unity Game toolbar (Display 1, Aspect Ratio selector with letterbox framing,
-//!   Maximize on Play, Mute Audio, Stats overlay toggle, Gizmos toggle) + translucent Stats HUD
-//! - Bottom `PROJECT | CONSOLE | PROFILER | TIMELINE` dock panel.
+//! Unity-aligned `Scene` (`view_id: 0`) and `Game` (`view_id: 2`) dockable viewport panes:
+//! - `Scene` View: breadcrumb, floating Q/W/E/R + Pivot/Space + Snap bar, 2D + 7 Shading modes
+//!   (including `Shaded Wireframe`) + Grid/Gizmos/Frame toggles, and live 3D Orientation Gizmo
+//! - `Game` View: independent `view_id: 2` (can run simultaneously side-by-side with `Scene`!),
+//!   Display 1, Aspect Ratio letterbox framing, Maximize on Play, Mute Audio, Stats HUD, Gizmos toggle.
 
 use crate::kit;
-use crate::project_panel::build_bottom_panel;
-use crate::state::{EditorState, HandlePivot, HandleSpace, OpenMenu, ViewportTab};
+use crate::state::{EditorState, HandlePivot, HandleSpace, OpenMenu};
 use crate::theme_ext::pk;
-use crate::workspace::{h_splitter, SPLIT};
-use me_app::App;
 use me_base::Vec3;
 use me_render::{DebugViewMode, ExtractedScene, GizmoMode};
 use me_ui::icons::lucide as ic;
 use me_ui::{Align, FlexDir, FontKind, TextAlign, UiNodeId, UiStyle, UiTree, WidgetKind};
 
-const TABS_H: f32 = 34.0;
 const CRUMB_H: f32 = 24.0;
 const GAME_BAR_H: f32 = 28.0;
 
-pub fn build_viewport_only(tree: &mut UiTree, scene: &ExtractedScene, state: &EditorState, w: f32, h: f32) -> UiNodeId {
-    let col = tree.spawn(
-        "EditorViewportCol",
+pub fn build_scene_pane(
+    tree: &mut UiTree,
+    scene: &ExtractedScene,
+    state: &EditorState,
+    w: f32,
+    h: f32,
+) -> UiNodeId {
+    let wrap = tree.spawn(
+        "ScenePane",
         WidgetKind::Panel,
         UiStyle { direction: FlexDir::Column, width: Some(w), height: Some(h), gap: 0.0, corner_radius: 0.0, fill_color: pk::EDITOR, clip_children: true, flex_shrink: 0.0, ..Default::default() },
     );
-    let tabs = build_vp_tabs(tree, state, w);
-    tree.add_child(col, tabs);
-    build_active_viewport(tree, col, scene, state, w, (h - TABS_H).max(120.0));
-    col
+    let crumb = build_vp_breadcrumb(tree, state);
+    tree.add_child(wrap, crumb);
+    let vp_h = (h - CRUMB_H).max(80.0);
+    let vp = tree.spawn(
+        "scene_view",
+        WidgetKind::ViewportSlot { view_id: 0, title: "Scene".into() },
+        UiStyle { width: Some(w), height: Some(vp_h), corner_radius: 0.0, fill_color: pk::CANVAS, clip_children: true, flex_shrink: 0.0, ..Default::default() },
+    );
+    build_scene_overlays(tree, vp, scene, state, w);
+    tree.add_child(wrap, vp);
+    wrap
 }
 
-pub fn build_editor_column(tree: &mut UiTree, app: &App, state: &EditorState, w: f32, h: f32) -> UiNodeId {
-    let scene = app.world.resource::<ExtractedScene>();
-    let col = tree.spawn(
-        "EditorColumn",
+pub fn build_game_pane(
+    tree: &mut UiTree,
+    scene: &ExtractedScene,
+    state: &EditorState,
+    w: f32,
+    h: f32,
+) -> UiNodeId {
+    let wrap = tree.spawn(
+        "GamePane",
         WidgetKind::Panel,
         UiStyle { direction: FlexDir::Column, width: Some(w), height: Some(h), gap: 0.0, corner_radius: 0.0, fill_color: pk::EDITOR, clip_children: true, flex_shrink: 0.0, ..Default::default() },
     );
+    let bar = build_game_toolbar(tree, state);
+    tree.add_child(wrap, bar);
+    let l = kit::hline(tree, "GameBar::line");
+    tree.add_child(wrap, l);
 
-    let tabs = build_vp_tabs(tree, state, w);
-    tree.add_child(col, tabs);
-
-    let bottom_h = if state.show_bottom { state.bottom_h.clamp(120.0, (h - TABS_H - 180.0).max(120.0)) } else { 0.0 };
-    let vp_area_h = (h - TABS_H - bottom_h - if state.show_bottom { SPLIT } else { 0.0 }).max(140.0);
-    build_active_viewport(tree, col, scene, state, w, vp_area_h);
-
-    if state.show_bottom {
-        let sp = h_splitter(tree, "Splitter_Bottom", pk::EDITOR);
-        tree.add_child(col, sp);
-        let bottom = build_bottom_panel(tree, app, state, w, bottom_h);
-        tree.add_child(col, bottom);
-    }
-    col
-}
-
-fn build_active_viewport(tree: &mut UiTree, parent: UiNodeId, scene: &ExtractedScene, state: &EditorState, w: f32, h: f32) {
-    match state.viewport_tab {
-        ViewportTab::Scene => {
-            let crumb = build_vp_breadcrumb(tree, state);
-            tree.add_child(parent, crumb);
-            let vp_h = (h - CRUMB_H).max(100.0);
-            let vp = tree.spawn(
-                "scene_view",
-                WidgetKind::ViewportSlot { view_id: 0, title: "Scene".into() },
-                UiStyle { width: Some(w), height: Some(vp_h), corner_radius: 0.0, fill_color: pk::CANVAS, clip_children: true, flex_shrink: 0.0, ..Default::default() },
-            );
-            build_scene_overlays(tree, vp, scene, state, w);
-            tree.add_child(parent, vp);
-        }
-        ViewportTab::Game => {
-            let bar = build_game_toolbar(tree, state);
-            tree.add_child(parent, bar);
-            let l = kit::hline(tree, "GameBar::line");
-            tree.add_child(parent, l);
-            let area_h = (h - GAME_BAR_H - 1.0).max(100.0);
-            let stage = tree.spawn(
-                "GameViewportStage",
-                WidgetKind::Panel,
-                UiStyle {
-                    direction: FlexDir::Column,
-                    width: Some(w),
-                    height: Some(area_h),
-                    fill_color: [0.05, 0.05, 0.06, 1.0],
-                    align_items: Some(Align::Center),
-                    justify: Some(Align::Center),
-                    clip_children: true,
-                    flex_shrink: 0.0,
-                    ..Default::default()
-                },
-            );
-            let (gw, gh) = match state.game_aspect.ratio() {
-                Some(r) => {
-                    if w / area_h > r {
-                        ((area_h * r).floor().max(64.0), area_h)
-                    } else {
-                        (w, (w / r).floor().max(64.0))
-                    }
-                }
-                None => (w, area_h),
-            };
-            let vp = tree.spawn(
-                "game_view",
-                WidgetKind::ViewportSlot { view_id: 0, title: "Game".into() },
-                UiStyle { width: Some(gw), height: Some(gh), corner_radius: 0.0, fill_color: pk::CANVAS, clip_children: true, flex_shrink: 0.0, ..Default::default() },
-            );
-            tree.add_child(stage, vp);
-            if state.game_show_stats {
-                build_game_stats_overlay(tree, stage, scene, state, w, gw as u32, gh as u32);
+    let area_h = (h - GAME_BAR_H - 1.0).max(80.0);
+    let stage = tree.spawn(
+        "GameViewportStage",
+        WidgetKind::Panel,
+        UiStyle {
+            direction: FlexDir::Column,
+            width: Some(w),
+            height: Some(area_h),
+            fill_color: [0.05, 0.05, 0.06, 1.0],
+            align_items: Some(Align::Center),
+            justify: Some(Align::Center),
+            clip_children: true,
+            flex_shrink: 0.0,
+            ..Default::default()
+        },
+    );
+    let (gw, gh) = match state.game_aspect.ratio() {
+        Some(r) => {
+            if w / area_h > r {
+                ((area_h * r).floor().max(64.0), area_h)
+            } else {
+                (w, (w / r).floor().max(64.0))
             }
-            tree.add_child(parent, stage);
         }
-    }
-}
-
-fn build_vp_tabs(tree: &mut UiTree, state: &EditorState, w: f32) -> UiNodeId {
-    let tabs = tree.spawn(
-        "EditorTabs",
-        WidgetKind::Panel,
-        UiStyle { direction: FlexDir::Row, height: Some(TABS_H), gap: 0.0, corner_radius: 0.0, fill_color: pk::TITLE, flex_shrink: 0.0, ..Default::default() },
+        None => (w, area_h),
+    };
+    let vp = tree.spawn(
+        "game_view",
+        WidgetKind::ViewportSlot { view_id: 2, title: "Game".into() },
+        UiStyle { width: Some(gw), height: Some(gh), corner_radius: 0.0, fill_color: pk::CANVAS, clip_children: true, flex_shrink: 0.0, ..Default::default() },
     );
-    for (id, glyph, label, tab) in [
-        ("VpTab_Scene", ic::GLOBE, "Scene", ViewportTab::Scene),
-        ("VpTab_Game", ic::GAMEPAD_2, "Game", ViewportTab::Game),
-    ] {
-        let active = state.viewport_tab == tab;
-        let tab_w = (56.0 + kit::measure(label, 12.5, FontKind::Sans)).max(92.0);
-        let b = tree.spawn(
-            id,
-            WidgetKind::Button { label: String::new(), hovered: false, pressed: false },
-            UiStyle {
-                direction: FlexDir::Row,
-                width: Some(tab_w),
-                height: Some(TABS_H),
-                gap: 7.0,
-                pad: Some([12.0, 0.0, 12.0, 0.0]),
-                corner_radius: 0.0,
-                fill_color: if active { pk::EDITOR } else if state.hovered == id { pk::HOVER } else { pk::TITLE },
-                align_items: Some(Align::Center),
-                flex_shrink: 0.0,
-                ..Default::default()
-            },
-        );
-        let ti = kit::icon(tree, format!("{id}::ic"), glyph, 14.0, if active { pk::PINK } else { pk::MUTED });
-        tree.add_child(b, ti);
-        let tt = kit::text_grow(tree, format!("{id}::lbl"), label, 12.5, if active { pk::HI } else { pk::MUTED }, FontKind::Sans);
-        tree.add_child(b, tt);
-        if active {
-            let top_bar = tree.spawn(
-                format!("{id}::top"),
-                WidgetKind::Panel,
-                UiStyle { width: Some(tab_w), height: Some(2.0), fill_color: pk::PINK, corner_radius: 0.0, absolute_pos: Some([0.0, 0.0]), ..Default::default() },
-            );
-            tree.add_child(b, top_bar);
-        }
-        tree.add_child(tabs, b);
-        let sep = tree.spawn(format!("{id}::sep"), WidgetKind::Panel, UiStyle { width: Some(1.0), height: Some(TABS_H), fill_color: pk::LINE, corner_radius: 0.0, flex_shrink: 0.0, ..Default::default() });
-        tree.add_child(tabs, sep);
+    tree.add_child(stage, vp);
+    if state.game_show_stats {
+        build_game_stats_overlay(tree, stage, scene, state, w, gw as u32, gh as u32);
     }
-    let fill = tree.spawn("EditorTabs::fill", WidgetKind::Panel, UiStyle { flex_grow: 1.0, height: Some(TABS_H), corner_radius: 0.0, ..Default::default() });
-    let fill_line = tree.spawn(
-        "EditorTabs::fill_line",
-        WidgetKind::Panel,
-        UiStyle { height: Some(1.0), fill_color: pk::LINE, corner_radius: 0.0, absolute_pos: Some([0.0, TABS_H - 1.0]), width: Some(w), ..Default::default() },
-    );
-    tree.add_child(fill, fill_line);
-    tree.add_child(tabs, fill);
-    tabs
+    tree.add_child(wrap, stage);
+    wrap
 }
 
 fn build_vp_breadcrumb(tree: &mut UiTree, state: &EditorState) -> UiNodeId {
     let crumb = kit::row(tree, "SceneBreadcrumb", CRUMB_H, 5.0, [14.0, 8.0]);
     let segs: Vec<String> = match state.asset_index.iter().find(|e| e.name == state.active_scene_name) {
         Some(e) => state.asset_rel(&e.path).split('/').map(|s| s.to_owned()).collect(),
-        None => vec!["scene".into(), state.active_scene_name.clone()],
+        None => vec!["assets".into(), "scenes".into(), state.active_scene_name.clone()],
     };
     for (i, s) in segs.iter().enumerate() {
         let last = i + 1 == segs.len();
@@ -235,7 +160,7 @@ fn build_game_stats_overlay(
     gw: u32,
     gh: u32,
 ) {
-    let box_w = 220.0f32;
+    let box_w = 224.0f32;
     let panel = tree.spawn(
         "GameStatsOverlay",
         WidgetKind::Panel,
@@ -302,7 +227,6 @@ fn float_bar(tree: &mut UiTree, name: &str, x: f32, w: f32) -> UiNodeId {
 }
 
 fn build_scene_overlays(tree: &mut UiTree, vp: UiNodeId, scene: &ExtractedScene, state: &EditorState, w: f32) {
-    // Top-left Unity Tools + Handle Pivot/Space + Grid Snap floating toolbar.
     let pivot_lbl = match state.handle_pivot { HandlePivot::Pivot => "Pivot", HandlePivot::Center => "Center" };
     let space_lbl = match state.handle_space { HandleSpace::Global => "Global", HandleSpace::Local => "Local" };
     let snap_lbl = format!("{:.2}", state.snap_increment).trim_end_matches('0').trim_end_matches('.').to_owned();
@@ -337,12 +261,12 @@ fn build_scene_overlays(tree: &mut UiTree, vp: UiNodeId, scene: &ExtractedScene,
     tree.add_child(left, step);
     tree.add_child(vp, left);
 
-    // Top-right Unity Scene View controls: 2D | Shading | Grid | Gizmos | Frame.
     let shade = match scene.debug_mode {
         DebugViewMode::Normal => "Normals",
         DebugViewMode::Albedo => "Albedo",
         DebugViewMode::Depth => "Depth",
         DebugViewMode::Wireframe => "Wireframe",
+        DebugViewMode::ShadedWireframe => "Shaded Wire",
         DebugViewMode::Overdraw => "Overdraw",
         DebugViewMode::Lit => "Shaded",
     };
@@ -365,12 +289,11 @@ fn build_scene_overlays(tree: &mut UiTree, vp: UiNodeId, scene: &ExtractedScene,
     tree.add_child(right, f);
     tree.add_child(vp, right);
 
-    // Orientation gizmo: world axes projected through the live editor camera rotation + Persp/Iso toggle.
     let size = 76.0f32;
     let gz = tree.spawn(
         "OrientationGizmo",
         WidgetKind::Panel,
-        UiStyle { width: Some(size), height: Some(size + 18.0), overlay: true, absolute_pos: Some([w - size - 14.0, 50.0]), ..Default::default() },
+        UiStyle { width: Some(size), height: Some(size + 18.0), overlay: true, absolute_pos: Some([(w - size - 14.0).max(8.0), 50.0]), ..Default::default() },
     );
     let (_, cam_rot) = state.scene_camera_pose();
     let inv = cam_rot.inverse();
@@ -389,14 +312,7 @@ fn build_scene_overlays(tree: &mut UiTree, vp: UiNodeId, scene: &ExtractedScene,
             let dot = tree.spawn(
                 format!("{id}::dot{k}"),
                 WidgetKind::Panel,
-                UiStyle {
-                    width: Some(3.0),
-                    height: Some(3.0),
-                    corner_radius: 1.5,
-                    fill_color: *color,
-                    absolute_pos: Some([c + dx * t - 1.5, c + dy * t - 1.5]),
-                    ..Default::default()
-                },
+                UiStyle { width: Some(3.0), height: Some(3.0), corner_radius: 1.5, fill_color: *color, absolute_pos: Some([c + dx * t - 1.5, c + dy * t - 1.5]), ..Default::default() },
             );
             tree.add_child(gz, dot);
         }

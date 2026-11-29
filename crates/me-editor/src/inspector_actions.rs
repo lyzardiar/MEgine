@@ -1,10 +1,11 @@
-//! Inspector interaction handlers: sliders (mesh/light/camera/physics/audio/timeline/color),
-//! component toggles & removals, Tag/Layer/BodyKind/Shape/Clip pickers, and numeric/name commits.
+//! Inspector interaction handlers: sliders, 3-part MeshFilter/MeshRenderer/Material controls,
+//! Component `⋮` Context Menu (`Reset / Copy / Paste / Remove / Collapse / Expand`),
+//! Dual-mode 3D Preview controls, Tag/Layer/Physics/Audio pickers, and numeric/name commits.
 
 use crate::color_picker::{apply_color, current_color, SWATCHES};
 use crate::state::{
-    euler_deg_to_quat, quat_to_euler_deg, ColorTarget, EditorState, FocusedInput, OpenMenu,
-    UNITY_LAYERS, UNITY_TAGS,
+    euler_deg_to_quat, quat_to_euler_deg, ColorTarget, CompKind, EditorState, FocusedInput,
+    OpenMenu, PreviewMode, UNITY_LAYERS, UNITY_TAGS,
 };
 use me_anim::TimelinePlayer;
 use me_app::App;
@@ -12,12 +13,31 @@ use me_audio::{AudioListener, AudioSource};
 use me_base::Vec3;
 use me_ecs::LocalTransform;
 use me_physics::{BodyKind, Collider3D, ColliderShape3D, RigidBody3D};
-use me_render::{Camera3D, DirectionalLight, MeshRenderer, PointLight, SceneRenderer};
+use me_render::{
+    Camera3D, DebugViewMode, DirectionalLight, MeshRenderer, PointLight, SceneRenderer,
+    ShadowCastingMode,
+};
 use me_scene::{SceneActive, SceneLayer, SceneName, SceneOp, SceneStatic, SceneTag, TransactionBatch};
 
-/// Handle all Inspector & Color Picker sliders. Returns `true` if handled.
+pub fn comp_from_trigger(name: &str) -> Option<CompKind> {
+    match name {
+        "CompMenu_Transform" | "Fold_Transform" => Some(CompKind::Transform),
+        "CompMenu_MeshFilter" | "Fold_MeshFilter" => Some(CompKind::MeshFilter),
+        "CompMenu_MeshRenderer" | "Fold_Mesh" => Some(CompKind::MeshRenderer),
+        "CompMenu_Material" | "Fold_Material" => Some(CompKind::Material),
+        "CompMenu_DirLight" => Some(CompKind::DirectionalLight),
+        "CompMenu_PointLight" => Some(CompKind::PointLight),
+        "CompMenu_Camera" | "Fold_Camera" => Some(CompKind::Camera),
+        "CompMenu_RigidBody" | "Fold_RigidBody" => Some(CompKind::RigidBody),
+        "CompMenu_Collider" | "Fold_Collider" => Some(CompKind::Collider),
+        "CompMenu_AudioSrc" | "Fold_Audio" => Some(CompKind::AudioSource),
+        "CompMenu_AudioLst" | "Fold_AudioLst" => Some(CompKind::AudioListener),
+        "CompMenu_Timeline" | "Fold_Timeline" => Some(CompKind::Timeline),
+        _ => None,
+    }
+}
+
 pub fn apply_inspector_slider(id: &str, t: f32, state: &mut EditorState, app: &mut App) -> bool {
-    // Color picker R/G/B/A sliders
     if matches!(id, "Slider_ColorR" | "Slider_ColorG" | "Slider_ColorB" | "Slider_ColorA") {
         let mut c = current_color(app, state);
         match id {
@@ -39,7 +59,12 @@ pub fn apply_inspector_slider(id: &str, t: f32, state: &mut EditorState, app: &m
         }
         "Slider_Roughness" => {
             if let Some(mut m) = app.world.get_mut::<MeshRenderer>(e) {
-                m.roughness = 0.05 + t * 0.95;
+                m.roughness = 0.04 + t * 0.96;
+            }
+        }
+        "Slider_NormalScale" => {
+            if let Some(mut m) = app.world.get_mut::<MeshRenderer>(e) {
+                m.normal_scale = t * 2.0;
             }
         }
         "Slider_LightIntensity" => {
@@ -137,14 +162,21 @@ pub fn apply_inspector_slider(id: &str, t: f32, state: &mut EditorState, app: &m
     true
 }
 
-/// Handle Inspector buttons, checkboxes, color swatches, component removals, and pickers.
 pub fn handle_inspector_command(
     name: &str,
     state: &mut EditorState,
     app: &mut App,
     renderer: Option<&mut SceneRenderer>,
 ) -> bool {
-    // Color picker triggers
+    if name.starts_with("CompMenu_")
+        && let Some(kind) = comp_from_trigger(name)
+    {
+        state.context_comp = Some(kind);
+        state.context_anchor_id = name.to_owned();
+        state.open_menu = OpenMenu::CompContext;
+        return true;
+    }
+
     if let Some(target) = match name {
         "OpenColor_Base" => Some(ColorTarget::BaseColor),
         "OpenColor_Emissive" => Some(ColorTarget::Emissive),
@@ -183,28 +215,63 @@ pub fn handle_inspector_command(
             state.show_material_preview = !state.show_material_preview;
             return true;
         }
+        "PreviewMode_Mesh" => { state.preview_mode = PreviewMode::Mesh; return true; }
+        "PreviewMode_Mat" => { state.preview_mode = PreviewMode::Material; return true; }
+        "PrevShade_Lit" => { state.preview_debug = DebugViewMode::Lit; return true; }
+        "PrevShade_Wire" => {
+            state.preview_debug = if state.preview_debug == DebugViewMode::ShadedWireframe {
+                DebugViewMode::Wireframe
+            } else {
+                DebugViewMode::ShadedWireframe
+            };
+            return true;
+        }
+        "PrevShade_Norm" => { state.preview_debug = DebugViewMode::Normal; return true; }
+        "PrevResetOrbitBtn" => {
+            state.preview_yaw = 0.42;
+            state.preview_pitch = -0.22;
+            state.preview_zoom = 1.0;
+            return true;
+        }
+        "Fold_Transform" => { state.fold_transform = !state.fold_transform; return true; }
+        "Fold_MeshFilter" => { state.fold_mesh_filter = !state.fold_mesh_filter; return true; }
+        "Fold_Mesh" => { state.fold_mesh = !state.fold_mesh; return true; }
+        "Fold_Material" => { state.fold_material = !state.fold_material; return true; }
+        "Fold_Light" => { state.fold_light = !state.fold_light; return true; }
+        "Fold_Camera" => { state.fold_camera = !state.fold_camera; return true; }
         "Fold_RigidBody" => { state.fold_rigidbody = !state.fold_rigidbody; return true; }
         "Fold_Collider" => { state.fold_collider = !state.fold_collider; return true; }
         "Fold_Audio" => { state.fold_audio = !state.fold_audio; return true; }
         "Fold_Timeline" => { state.fold_timeline = !state.fold_timeline; return true; }
+        "CompCtx_ExpandAll" => { set_all_folds(state, false); return true; }
+        "CompCtx_CollapseAll" => { set_all_folds(state, true); return true; }
         "AssetOpenSelectedBtn" => {
             if let Some(p) = state.selected_asset.clone() {
                 state.open_asset(&p, app, renderer);
             }
             return true;
         }
+        "SaveMatAssetBtn" => {
+            state.save_material_from_entity(app);
+            return true;
+        }
         "InspEntityName" => {
             if let Some(e) = state.inspected_entity() {
-                state.insp_name_draft = app
-                    .world
-                    .get::<SceneName>(e)
-                    .map(|n| n.0.clone())
-                    .unwrap_or_default();
+                state.insp_name_draft = app.world.get::<SceneName>(e).map(|n| n.0.clone()).unwrap_or_default();
                 state.focused_input = FocusedInput::InspectorName;
             }
             return true;
         }
         _ => {}
+    }
+
+    if let Some(idx) = name.strip_prefix("PickAlbTex_Asset_").and_then(|s| s.parse::<usize>().ok()) {
+        state.assign_project_texture(idx, false, app, renderer);
+        return true;
+    }
+    if let Some(idx) = name.strip_prefix("PickNormTex_Asset_").and_then(|s| s.parse::<usize>().ok()) {
+        state.assign_project_texture(idx, true, app, renderer);
+        return true;
     }
 
     let Some(e) = state.inspected_entity() else { return false };
@@ -216,6 +283,43 @@ pub fn handle_inspector_command(
         "InspStaticToggle" => {
             let next = !app.world.get::<SceneStatic>(e).map(|s| s.0).unwrap_or(false);
             app.world.entity_mut(e).insert(SceneStatic(next));
+        }
+        "MrEnabledToggle" => {
+            if let Some(mut mr) = app.world.get_mut::<MeshRenderer>(e) {
+                mr.enabled = !mr.enabled;
+            }
+        }
+        "MrRecvShadowsToggle" => {
+            if let Some(mut mr) = app.world.get_mut::<MeshRenderer>(e) {
+                mr.receive_shadows = !mr.receive_shadows;
+            }
+        }
+        "MrDynOccToggle" => {
+            if let Some(mut mr) = app.world.get_mut::<MeshRenderer>(e) {
+                mr.dynamic_occlusion = !mr.dynamic_occlusion;
+            }
+        }
+        "PickAlbTex_None" => {
+            if let Some(mut mr) = app.world.get_mut::<MeshRenderer>(e) {
+                mr.albedo_tex = 0;
+            }
+        }
+        "PickNormTex_None" => {
+            if let Some(mut mr) = app.world.get_mut::<MeshRenderer>(e) {
+                mr.normal_tex = 0;
+            }
+        }
+        "Shader_0" | "Shader_1" | "Shader_2" => {
+            let sid = name.strip_prefix("Shader_").and_then(|s| s.parse::<u32>().ok()).unwrap_or(0);
+            if let Some(mut mr) = app.world.get_mut::<MeshRenderer>(e) {
+                mr.shading_model = sid;
+            }
+        }
+        "ShadowMode_0" | "ShadowMode_1" | "ShadowMode_2" | "ShadowMode_3" => {
+            let sm = name.strip_prefix("ShadowMode_").and_then(|s| s.parse::<u8>().ok()).unwrap_or(1);
+            if let Some(mut mr) = app.world.get_mut::<MeshRenderer>(e) {
+                mr.cast_shadows = ShadowCastingMode::from_u8(sm);
+            }
         }
         "DirLightShadowsToggle" => {
             if let Some(mut dl) = app.world.get_mut::<DirectionalLight>(e) {
@@ -243,27 +347,12 @@ pub fn handle_inspector_command(
             }
             state.log("INFO", "Triggered AudioSource preview playback");
         }
-        "TlPlayToggle" => {
-            if let Some(mut tl) = app.world.get_mut::<TimelinePlayer>(e) {
-                tl.playing = !tl.playing;
-            }
-        }
-        "TlLoopToggle" => {
-            if let Some(mut tl) = app.world.get_mut::<TimelinePlayer>(e) {
-                tl.looping = !tl.looping;
-            }
-        }
-        // Component removals
-        "RemComp_Mesh" => { app.world.entity_mut(e).remove::<MeshRenderer>(); state.log("INFO", "Removed MeshRenderer"); }
-        "RemComp_DirLight" => { app.world.entity_mut(e).remove::<DirectionalLight>(); state.log("INFO", "Removed DirectionalLight"); }
-        "RemComp_PointLight" => { app.world.entity_mut(e).remove::<PointLight>(); state.log("INFO", "Removed PointLight"); }
-        "RemComp_Camera" => { app.world.entity_mut(e).remove::<Camera3D>(); state.log("INFO", "Removed Camera"); }
-        "RemComp_RigidBody" => { app.world.entity_mut(e).remove::<RigidBody3D>(); state.log("INFO", "Removed RigidBody3D"); }
-        "RemComp_Collider" => { app.world.entity_mut(e).remove::<Collider3D>(); state.log("INFO", "Removed Collider3D"); }
-        "RemComp_AudioSrc" => { app.world.entity_mut(e).remove::<AudioSource>(); state.log("INFO", "Removed AudioSource"); }
-        "RemComp_AudioLst" => { app.world.entity_mut(e).remove::<AudioListener>(); state.log("INFO", "Removed AudioListener"); }
-        "RemComp_Timeline" => { app.world.entity_mut(e).remove::<TimelinePlayer>(); state.log("INFO", "Removed TimelinePlayer"); }
-        // Picker selections
+        "TlPlayToggle" => { if let Some(mut tl) = app.world.get_mut::<TimelinePlayer>(e) { tl.playing = !tl.playing; } }
+        "TlLoopToggle" => { if let Some(mut tl) = app.world.get_mut::<TimelinePlayer>(e) { tl.looping = !tl.looping; } }
+        "CompCtx_Reset" => reset_component(state, app, e),
+        "CompCtx_Copy" => copy_component(state, app, e),
+        "CompCtx_Paste" => paste_component(state, app, e),
+        "CompCtx_Remove" => remove_component(state, app, e),
         "RbKind_Dynamic" => { if let Some(mut rb) = app.world.get_mut::<RigidBody3D>(e) { rb.kind = BodyKind::Dynamic; } }
         "RbKind_Fixed" => { if let Some(mut rb) = app.world.get_mut::<RigidBody3D>(e) { rb.kind = BodyKind::Fixed; } }
         "RbKind_Kinematic" => { if let Some(mut rb) = app.world.get_mut::<RigidBody3D>(e) { rb.kind = BodyKind::KinematicPosition; } }
@@ -273,7 +362,11 @@ pub fn handle_inspector_command(
         "AudioClip_chime" => { if let Some(mut s) = app.world.get_mut::<AudioSource>(e) { s.clip_id = "chime".into(); } }
         "AudioClip_beep" => { if let Some(mut s) = app.world.get_mut::<AudioSource>(e) { s.clip_id = "beep".into(); } }
         other => {
-            if let Some(i) = other.strip_prefix("SetTag_").and_then(|s| s.parse::<usize>().ok())
+            if let Some(mid) = other.strip_prefix("MatMesh_").and_then(|s| s.parse::<u32>().ok()) {
+                if let Some(mut mr) = app.world.get_mut::<MeshRenderer>(e) {
+                    mr.mesh_id = mid;
+                }
+            } else if let Some(i) = other.strip_prefix("SetTag_").and_then(|s| s.parse::<usize>().ok())
                 && let Some(&tag) = UNITY_TAGS.get(i)
             {
                 app.world.entity_mut(e).insert(SceneTag(tag.into()));
@@ -289,6 +382,93 @@ pub fn handle_inspector_command(
     state.scene_dirty = true;
     app.tick_edit_only();
     true
+}
+
+fn set_all_folds(state: &mut EditorState, collapsed: bool) {
+    state.fold_transform = collapsed;
+    state.fold_mesh_filter = collapsed;
+    state.fold_mesh = collapsed;
+    state.fold_material = collapsed;
+    state.fold_light = collapsed;
+    state.fold_camera = collapsed;
+    state.fold_rigidbody = collapsed;
+    state.fold_collider = collapsed;
+    state.fold_audio = collapsed;
+    state.fold_timeline = collapsed;
+}
+
+fn reset_component(state: &mut EditorState, app: &mut App, e: me_ecs::Entity) {
+    let Some(kind) = state.context_comp else { return };
+    match kind {
+        CompKind::Transform => state.edit_selected_transform(app, |t| *t = LocalTransform::IDENTITY, "reset_transform"),
+        CompKind::MeshFilter => { if let Some(mut m) = app.world.get_mut::<MeshRenderer>(e) { m.mesh_id = 0; } }
+        CompKind::MeshRenderer | CompKind::Material => {
+            if let Some(mut m) = app.world.get_mut::<MeshRenderer>(e) {
+                let keep_id = m.mesh_id;
+                *m = MeshRenderer { mesh_id: keep_id, ..Default::default() };
+            }
+        }
+        CompKind::DirectionalLight => { app.world.entity_mut(e).insert(DirectionalLight::default()); }
+        CompKind::PointLight => { app.world.entity_mut(e).insert(PointLight::default()); }
+        CompKind::Camera => { app.world.entity_mut(e).insert(Camera3D::default()); }
+        CompKind::RigidBody => { app.world.entity_mut(e).insert(RigidBody3D::default()); }
+        CompKind::Collider => { app.world.entity_mut(e).insert(Collider3D::default()); }
+        CompKind::AudioSource => { app.world.entity_mut(e).insert(AudioSource { clip_id: "chime".into(), ..Default::default() }); }
+        CompKind::AudioListener => {}
+        CompKind::Timeline => { app.world.entity_mut(e).insert(TimelinePlayer { duration: 4.0, looping: true, ..Default::default() }); }
+    }
+    state.log("INFO", format!("Reset {}", kind.label()));
+}
+
+fn copy_component(state: &mut EditorState, app: &App, e: me_ecs::Entity) {
+    match state.context_comp {
+        Some(CompKind::Transform) => {
+            state.copied_transform = app.world.get::<LocalTransform>(e).copied();
+            state.log("INFO", "Copied Transform values");
+        }
+        Some(CompKind::MeshRenderer | CompKind::Material) => {
+            state.copied_mesh_renderer = app.world.get::<MeshRenderer>(e).copied();
+            state.log("INFO", "Copied MeshRenderer / Material values");
+        }
+        _ => {}
+    }
+}
+
+fn paste_component(state: &mut EditorState, app: &mut App, e: me_ecs::Entity) {
+    match state.context_comp {
+        Some(CompKind::Transform) => {
+            if let Some(cp) = state.copied_transform {
+                state.edit_selected_transform(app, |t| *t = cp, "paste_transform");
+            }
+        }
+        Some(CompKind::MeshRenderer | CompKind::Material) => {
+            if let Some(cp) = state.copied_mesh_renderer
+                && let Some(mut mr) = app.world.get_mut::<MeshRenderer>(e)
+            {
+                let keep_mesh = mr.mesh_id;
+                *mr = MeshRenderer { mesh_id: keep_mesh, ..cp };
+                state.log("INFO", "Pasted Material / MeshRenderer values");
+            }
+        }
+        _ => {}
+    }
+}
+
+fn remove_component(state: &mut EditorState, app: &mut App, e: me_ecs::Entity) {
+    let Some(kind) = state.context_comp else { return };
+    match kind {
+        CompKind::MeshFilter | CompKind::MeshRenderer => { app.world.entity_mut(e).remove::<MeshRenderer>(); }
+        CompKind::DirectionalLight => { app.world.entity_mut(e).remove::<DirectionalLight>(); }
+        CompKind::PointLight => { app.world.entity_mut(e).remove::<PointLight>(); }
+        CompKind::Camera => { app.world.entity_mut(e).remove::<Camera3D>(); }
+        CompKind::RigidBody => { app.world.entity_mut(e).remove::<RigidBody3D>(); }
+        CompKind::Collider => { app.world.entity_mut(e).remove::<Collider3D>(); }
+        CompKind::AudioSource => { app.world.entity_mut(e).remove::<AudioSource>(); }
+        CompKind::AudioListener => { app.world.entity_mut(e).remove::<AudioListener>(); }
+        CompKind::Timeline => { app.world.entity_mut(e).remove::<TimelinePlayer>(); }
+        CompKind::Transform | CompKind::Material => return,
+    }
+    state.log("INFO", format!("Removed {}", kind.label()));
 }
 
 pub fn commit_inspector_name(state: &mut EditorState, app: &mut App) {
@@ -310,6 +490,22 @@ pub fn commit_inspector_number(state: &mut EditorState, app: &mut App) {
     let Some(field) = state.numeric_field.take() else { return };
     let Ok(val) = state.numeric_draft.trim().parse::<f32>() else { return };
     if !val.is_finite() {
+        return;
+    }
+    if matches!(field.as_str(), "UvTile_X" | "UvTile_Y" | "UvOff_X" | "UvOff_Y") {
+        if let Some(e) = state.inspected_entity()
+            && let Some(mut mr) = app.world.get_mut::<MeshRenderer>(e)
+        {
+            match field.as_str() {
+                "UvTile_X" => mr.uv_tiling[0] = val.clamp(0.05, 64.0),
+                "UvTile_Y" => mr.uv_tiling[1] = val.clamp(0.05, 64.0),
+                "UvOff_X" => mr.uv_offset[0] = val,
+                "UvOff_Y" => mr.uv_offset[1] = val,
+                _ => {}
+            }
+            state.scene_dirty = true;
+            app.tick_edit_only();
+        }
         return;
     }
     let uniform = state.uniform_scale_lock;

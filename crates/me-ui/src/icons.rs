@@ -83,4 +83,18 @@ pub mod lucide {
     pub const REDO_2: char = '\u{e29f}';
     pub const SAVE: char = '\u{e150}';
     pub const PACKAGE: char = '\u{e12c}';
+    pub const MORE_VERTICAL: char = '\u{e0bb}';
+    pub const SCISSORS: char = '\u{e151}';
+    pub const CLIPBOARD: char = '\u{e089}';
+    pub const CORNER_DOWN_RIGHT: char = '\u{e0a6}';
+    pub const PENCIL: char = '\u{e1f8}';
+    pub const COPY_PLUS: char = '\u{e401}';
+    pub const LINK: char = '\u{e107}';
+    pub const LIST_TREE: char = '\u{e40c}';
+    pub const FOLDER_PLUS: char = '\u{e0de}';
+    pub const COMPASS: char = '\u{e09f}';
+    pub const APP_WINDOW: char = '\u{e42a}';
+    pub const ROTATE_CW: char = '\u{e14c}';
+    pub const ROTATE_CCW: char = '\u{e14b}';
+    pub const LAYERS: char = '\u{e52d}';
 }

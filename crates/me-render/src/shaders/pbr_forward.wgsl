@@ -6,7 +6,7 @@ struct FrameGlobals {
     camera_pos: vec4<f32>,
     dir_light_dir: vec4<f32>,
     dir_light_color: vec4<f32>,
-    params: vec4<u32>,
+    params: vec4<u32>, // x=point_light_count, y=debug_mode, z=wire_overlay_pass
 };
 struct GpuPointLight {
     pos_range: vec4<f32>,
@@ -17,6 +17,8 @@ struct GpuDrawObject {
     base_color: vec4<f32>,
     mr_model: vec4<f32>, // x=metallic, y=roughness, z=shading_model, w=albedo_tex_layer
     emissive: vec4<f32>, // xyz=emissive, w=normal_tex_layer
+    uv_st: vec4<f32>,    // xy=tiling, zw=offset
+    flags: vec4<f32>,    // x=receive_shadows(1/0), y=normal_scale, z=cast_shadows_mode
 };
 
 @group(0) @binding(0) var<uniform> globals: FrameGlobals;
@@ -37,14 +39,7 @@ struct VsOut {
     @location(4) world_tangent: vec4<f32>,
 };
 
-@vertex
-fn vs_main(
-    @location(0) pos: vec3<f32>,
-    @location(1) normal: vec3<f32>,
-    @location(2) uv: vec2<f32>,
-    @location(3) tangent: vec4<f32>,
-    @builtin(instance_index) inst: u32,
-) -> VsOut {
+fn build_vout(pos: vec3<f32>, normal: vec3<f32>, uv: vec2<f32>, tangent: vec4<f32>, inst: u32) -> VsOut {
     let obj = objects[inst];
     let world = obj.model * vec4<f32>(pos, 1.0);
     let n = normalize((obj.model * vec4<f32>(normal, 0.0)).xyz);
@@ -53,10 +48,42 @@ fn vs_main(
     out.clip_pos = globals.view_proj * world;
     out.world_pos = world.xyz;
     out.world_normal = n;
-    out.uv = uv;
+    out.uv = uv * obj.uv_st.xy + obj.uv_st.zw;
     out.obj_idx = inst;
     out.world_tangent = vec4<f32>(t, tangent.w);
     return out;
+}
+
+@vertex
+fn vs_main(
+    @location(0) pos: vec3<f32>,
+    @location(1) normal: vec3<f32>,
+    @location(2) uv: vec2<f32>,
+    @location(3) tangent: vec4<f32>,
+    @builtin(instance_index) inst: u32,
+) -> VsOut {
+    return build_vout(pos, normal, uv, tangent, inst);
+}
+
+@vertex
+fn vs_wire(
+    @location(0) pos: vec3<f32>,
+    @location(1) normal: vec3<f32>,
+    @location(2) uv: vec2<f32>,
+    @location(3) tangent: vec4<f32>,
+    @builtin(instance_index) inst: u32,
+) -> VsOut {
+    var out = build_vout(pos, normal, uv, tangent, inst);
+    out.clip_pos.z = max(out.clip_pos.z - 0.00025 * out.clip_pos.w, 0.0);
+    return out;
+}
+
+@fragment
+fn fs_wire(in: VsOut) -> @location(0) vec4<f32> {
+    if (globals.params.y == 4u) {
+        return vec4<f32>(0.78, 0.86, 0.98, 1.0);
+    }
+    return vec4<f32>(0.04, 0.06, 0.10, 0.82);
 }
 
 fn distribution_ggx(n_dot_h: f32, roughness: f32) -> f32 {
@@ -117,7 +144,9 @@ fn fs_main(in: VsOut) -> @location(0) vec4<f32> {
     let albedo_layer = i32(obj.mr_model.w + 0.5);
     let normal_layer = i32(obj.emissive.w + 0.5);
     let tex_albedo = textureSample(albedo_array, mat_sampler, in.uv, albedo_layer);
-    let tex_normal = textureSample(normal_array, mat_sampler, in.uv, normal_layer).xyz * 2.0 - vec3<f32>(1.0);
+    let raw_normal = textureSample(normal_array, mat_sampler, in.uv, normal_layer).xyz * 2.0 - vec3<f32>(1.0);
+    let n_scale = obj.flags.y;
+    let tex_normal = vec3<f32>(raw_normal.x * n_scale, raw_normal.y * n_scale, raw_normal.z);
 
     let albedo = obj.base_color.rgb * tex_albedo.rgb;
     let metallic = obj.mr_model.x;
@@ -148,7 +177,7 @@ fn fs_main(in: VsOut) -> @location(0) vec4<f32> {
 
     let v = normalize(globals.camera_pos.xyz - in.world_pos);
     let l_dir = normalize(-globals.dir_light_dir.xyz);
-    let shadow = sample_shadow(in.world_pos, ng);
+    let shadow = select(1.0, sample_shadow(in.world_pos, ng), obj.flags.x > 0.5);
 
     var radiance = vec3<f32>(0.0);
     if (model_id == 1u) {

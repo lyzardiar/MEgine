@@ -1,0 +1,148 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1280" height="700" viewBox="0 0 1280 700" font-family="Segoe UI, Inter, system-ui, sans-serif">
+  <rect width="1280" height="700" fill="#111217"/>
+
+  <!-- Header -->
+  <rect x="0" y="0" width="1280" height="44" fill="#191b22"/>
+  <text x="24" y="28" fill="#ffffff" font-size="15" font-weight="700">Unity 全编辑器级联右键菜单规范（多级子菜单 ▸ · 全区域零盲区命中 · 焦点感知快捷键）</text>
+
+  <!-- ================= COLUMN 1: HIERARCHY ================= -->
+  <rect x="16" y="58" width="405" height="624" rx="8" fill="#171920" stroke="#2d3140"/>
+  <text x="32" y="84" fill="#ff7aa8" font-size="13" font-weight="700">① Hierarchy 右键菜单（节点 / 空白区通用 + 级联子菜单）</text>
+
+  <!-- Main Menu -->
+  <rect x="28" y="98" width="212" height="534" rx="6" fill="#21232d" stroke="#454a5e"/>
+  <g font-size="11.5" fill="#e4e7f0">
+    <text x="42" y="120">✂  Cut</text><text x="228" y="120" fill="#8b90a0" text-anchor="end">Ctrl+X</text>
+    <text x="42" y="142">📋 Copy</text><text x="228" y="142" fill="#8b90a0" text-anchor="end">Ctrl+C</text>
+    <text x="42" y="164">📄 Paste</text><text x="228" y="164" fill="#8b90a0" text-anchor="end">Ctrl+V</text>
+    <text x="42" y="186">↳  Paste As Child</text><text x="228" y="186" fill="#8b90a0" text-anchor="end">Ctrl+Shift+V</text>
+    <line x1="36" y1="196" x2="232" y2="196" stroke="#353948"/>
+    <text x="42" y="216">✏  Rename</text><text x="228" y="216" fill="#8b90a0" text-anchor="end">F2</text>
+    <text x="42" y="238">⧉  Duplicate</text><text x="228" y="238" fill="#8b90a0" text-anchor="end">Ctrl+D</text>
+    <text x="42" y="260" fill="#ff8b8b">🗑 Delete</text><text x="228" y="260" fill="#8b90a0" text-anchor="end">Del</text>
+    <line x1="36" y1="270" x2="232" y2="270" stroke="#353948"/>
+    <text x="42" y="290">👁 Toggle Active</text><text x="228" y="290" fill="#8b90a0" text-anchor="end">Alt+Shift+A</text>
+    <text x="42" y="312">⊕  Focus Selected</text><text x="228" y="312" fill="#8b90a0" text-anchor="end">F</text>
+    <text x="42" y="334">🔗 Copy Hierarchy Path</text>
+    <text x="42" y="356">▾  Select Children</text>
+    <text x="42" y="378">←  Unparent</text>
+    <line x1="36" y1="388" x2="232" y2="388" stroke="#353948"/>
+    <text x="42" y="408">□  Create Empty</text><text x="228" y="408" fill="#8b90a0" text-anchor="end">Ctrl+Shift+N</text>
+    <text x="42" y="430">⊞  Create Empty Parent</text>
+    <text x="42" y="452">+  Create Empty Child</text><text x="228" y="452" fill="#8b90a0" text-anchor="end">Alt+Shift+N</text>
+    <!-- Active Hovered Submenu Trigger -->
+    <rect x="32" y="460" width="204" height="22" rx="4" fill="#e8457c55"/>
+    <text x="42" y="476" fill="#ffffff" font-weight="600">🧊 3D Object</text><text x="228" y="476" fill="#ffffff" text-anchor="end">▸</text>
+    <text x="42" y="498">💡 Light</text><text x="228" y="498" fill="#c8cde0" text-anchor="end">▸</text>
+    <text x="42" y="520">🔊 Audio</text><text x="228" y="520" fill="#c8cde0" text-anchor="end">▸</text>
+    <text x="42" y="542">🎬 Animation</text><text x="228" y="542" fill="#c8cde0" text-anchor="end">▸</text>
+    <text x="42" y="564">🎥 Camera</text>
+    <line x1="36" y1="574" x2="232" y2="574" stroke="#353948"/>
+    <text x="42" y="594">📦 Save As Prefab...</text>
+    <text x="42" y="616">⚙  Properties...</text>
+  </g>
+
+  <!-- Cascading Submenu: 3D Object -->
+  <rect x="242" y="458" width="168" height="192" rx="6" fill="#252836" stroke="#e8457c" stroke-width="1.2"/>
+  <g font-size="11.5" fill="#ffffff">
+    <text x="256" y="480">🟦 Cube</text>
+    <text x="256" y="504">🟣 Sphere</text>
+    <text x="256" y="528">💊 Capsule (新增图元)</text>
+    <text x="256" y="552">🛢 Cylinder (新增图元)</text>
+    <text x="256" y="576">⬜ Plane</text>
+    <text x="256" y="600">▫  Quad (新增图元)</text>
+    <line x1="250" y1="612" x2="402" y2="612" stroke="#3b4054"/>
+    <text x="256" y="634" fill="#9bd6ff">📦 Physics Cube</text>
+  </g>
+
+  <!-- ================= COLUMN 2: PROJECT ================= -->
+  <rect x="436" y="58" width="415" height="624" rx="8" fill="#171920" stroke="#2d3140"/>
+  <text x="452" y="84" fill="#63a4ff" font-size="13" font-weight="700">② Project 右键菜单（空白区/行间隙/目录树/收藏夹 100% 响应）</text>
+
+  <!-- Main Project Menu -->
+  <rect x="448" y="98" width="210" height="430" rx="6" fill="#21232d" stroke="#454a5e"/>
+  <g font-size="11.5" fill="#e4e7f0">
+    <rect x="452" y="104" width="202" height="24" rx="4" fill="#3b82f655"/>
+    <text x="462" y="120" fill="#ffffff" font-weight="600">➕ Create</text><text x="646" y="120" fill="#ffffff" text-anchor="end">▸</text>
+    <line x1="456" y1="134" x2="650" y2="134" stroke="#353948"/>
+    <text x="462" y="154">📂 Show in Explorer</text>
+    <text x="462" y="176">📥 Open / Import to Scene</text>
+    <text x="462" y="198" fill="#ff8b8b">🗑 Delete</text><text x="646" y="198" fill="#8b90a0" text-anchor="end">Del</text>
+    <text x="462" y="220">✏  Rename (行内重命名)</text><text x="646" y="220" fill="#8b90a0" text-anchor="end">F2</text>
+    <text x="462" y="242">🔗 Copy Asset Path</text><text x="646" y="242" fill="#8b90a0" text-anchor="end">Ctrl+Alt+C</text>
+    <text x="462" y="264">⧉  Duplicate</text><text x="646" y="264" fill="#8b90a0" text-anchor="end">Ctrl+D</text>
+    <line x1="456" y1="276" x2="650" y2="276" stroke="#353948"/>
+    <text x="462" y="298">🔄 Reimport (重烘焙缓存)</text>
+    <text x="462" y="320">↻  Refresh Database</text><text x="646" y="320" fill="#8b90a0" text-anchor="end">Ctrl+R</text>
+    <line x1="456" y1="332" x2="650" y2="332" stroke="#353948"/>
+    <text x="462" y="354">🔍 Find References In Scene</text>
+    <text x="462" y="376">📌 Pin Folder to Favorites</text>
+    <line x1="456" y1="388" x2="650" y2="388" stroke="#353948"/>
+    <text x="462" y="410">⚙  Properties...</text><text x="646" y="410" fill="#8b90a0" text-anchor="end">Alt+P</text>
+  </g>
+
+  <!-- Cascading Submenu: Assets > Create -->
+  <rect x="660" y="98" width="178" height="236" rx="6" fill="#252836" stroke="#63a4ff" stroke-width="1.2"/>
+  <g font-size="11.5" fill="#ffffff">
+    <text x="674" y="122">📁 Folder</text>
+    <line x1="668" y1="132" x2="830" y2="132" stroke="#3b4054"/>
+    <text x="674" y="152">📜 JS Script (.js)</text>
+    <text x="674" y="176">🎨 Material (.mat.ron)</text>
+    <text x="674" y="200">✨ PBR Shader (.wgsl)</text>
+    <line x1="668" y1="210" x2="830" y2="210" stroke="#3b4054"/>
+    <text x="674" y="230">🔥 Scene (.mscene.ron)</text>
+    <text x="674" y="254">📦 Prefab (.prefab.ron)</text>
+    <text x="674" y="278">🏀 Physics Material</text>
+    <text x="674" y="302">⏱ Timeline (.timeline)</text>
+  </g>
+
+  <!-- Bug Root Cause Fix Box -->
+  <rect x="448" y="544" width="390" height="122" rx="6" fill="#1e2430" stroke="#3b82f6"/>
+  <text x="462" y="566" fill="#9bd6ff" font-size="12" font-weight="700">根因修复说明（红框 ③ 空白区失灵原因）：</text>
+  <text x="462" y="588" fill="#d0d5e4" font-size="11">• 旧版 ProjectGridRow_0 未带 "::" 装饰后缀且撑满整行，</text>
+  <text x="462" y="606" fill="#d0d5e4" font-size="11">  导致点击文件夹右侧空白处命中 ProjectGridRow_0 而被丢弃。</text>
+  <text x="462" y="626" fill="#7ee787" font-size="11">• 新方案：用祖先区域 region_at("ProjectPanel") 统一兜底，</text>
+  <text x="462" y="644" fill="#7ee787" font-size="11">  空白处自动清空选中并弹出目录级菜单；节点上弹出资产级菜单。</text>
+
+  <!-- ================= COLUMN 3: INSPECTOR & SCENE ================= -->
+  <rect x="866" y="58" width="398" height="624" rx="8" fill="#171920" stroke="#2d3140"/>
+  <text x="882" y="84" fill="#ffb84d" font-size="13" font-weight="700">③ Inspector 组件头 (⋮ / 右键) 与 Scene 视口右键菜单</text>
+
+  <!-- Inspector Component Context Menu -->
+  <rect x="882" y="100" width="366" height="26" rx="4" fill="#252834" stroke="#3b4054"/>
+  <text x="894" y="118" fill="#ffffff" font-size="12" font-weight="600">▾ ⬡ Mesh Renderer</text>
+  <text x="1234" y="118" fill="#ffb84d" font-size="14" font-weight="700" text-anchor="end">⋮</text>
+
+  <rect x="1018" y="128" width="230" height="226" rx="6" fill="#21232d" stroke="#ffb84d"/>
+  <g font-size="11.5" fill="#e4e7f0">
+    <text x="1032" y="150">↺  Reset Component</text>
+    <line x1="1026" y1="160" x2="1240" y2="160" stroke="#353948"/>
+    <text x="1032" y="180">▲  Move Up</text>
+    <text x="1032" y="202">▼  Move Down</text>
+    <text x="1032" y="224">📋 Copy Component</text>
+    <text x="1032" y="246">📄 Paste Component Values</text>
+    <text x="1032" y="268">➕ Paste Component As New</text>
+    <line x1="1026" y1="278" x2="1240" y2="278" stroke="#353948"/>
+    <text x="1032" y="298" fill="#ff8b8b">🗑 Remove Component</text>
+    <line x1="1026" y1="308" x2="1240" y2="308" stroke="#353948"/>
+    <text x="1032" y="328">▾  Collapse / Expand All</text>
+  </g>
+
+  <!-- Scene View Context Menu -->
+  <text x="882" y="388" fill="#7ee787" font-size="12.5" font-weight="700">④ Scene 视口：右键拖拽(&gt;3px)=漫游，原地短按右键=快捷菜单</text>
+  <rect x="882" y="402" width="246" height="258" rx="6" fill="#21232d" stroke="#45b880"/>
+  <g font-size="11.5" fill="#e4e7f0">
+    <text x="896" y="424" fill="#7ee787" font-weight="600">🎯 Hit: HeroSphere (点击即选中)</text>
+    <line x1="890" y1="434" x2="1120" y2="434" stroke="#353948"/>
+    <text x="896" y="454">⊕  Frame Selected</text><text x="1114" y="454" fill="#8b90a0" text-anchor="end">F</text>
+    <text x="896" y="476">📍 Move Selected To Cursor</text>
+    <text x="896" y="498">🎥 Align Selected With View</text>
+    <line x1="890" y1="508" x2="1120" y2="508" stroke="#353948"/>
+    <text x="896" y="528">➕ Create Object At Hit</text><text x="1114" y="528" fill="#ffffff" text-anchor="end">▸</text>
+    <text x="896" y="550">🌗 Shading Mode</text><text x="1114" y="550" fill="#ffffff" text-anchor="end">▸</text>
+    <line x1="890" y1="560" x2="1120" y2="560" stroke="#353948"/>
+    <text x="896" y="580">⧉  Duplicate</text><text x="1114" y="580" fill="#8b90a0" text-anchor="end">Ctrl+D</text>
+    <text x="896" y="602" fill="#ff8b8b">🗑 Delete</text><text x="1114" y="602" fill="#8b90a0" text-anchor="end">Del</text>
+    <text x="896" y="624">↺  Reset Scene Camera</text>
+  </g>
+</svg>

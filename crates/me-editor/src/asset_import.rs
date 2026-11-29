@@ -86,14 +86,15 @@ pub fn import_single_glb(
     let raw = std::fs::read(path).map_err(|e| e.to_string())?;
     let key = CookKey::compute(&raw, &[], b"gltf_mesh_v2");
     let mesh = cook_gltf_mesh(&cache, key, path).map_err(|e| e.to_string())?;
-    let mesh_id = renderer
-        .upload_mesh(&mesh)
-        .ok_or_else(|| "MegaBuffer full".to_string())?;
     let name = path
         .file_stem()
         .and_then(|s| s.to_str())
         .unwrap_or("ImportedMesh")
         .to_string();
+    let rel = path.strip_prefix(project_root).unwrap_or(path).to_string_lossy().replace('\\', "/");
+    let mesh_id = renderer
+        .upload_named_mesh(name.clone(), Some(rel), &mesh)
+        .ok_or_else(|| "MegaBuffer full".to_string())?;
     let tris = mesh.indices.len() / 3;
     let e = app
         .world
@@ -160,7 +161,13 @@ pub fn load_suntemple_scene(
         let Ok(mesh) = cook_gltf_mesh(&cache, key, p) else {
             continue;
         };
-        let Some(mesh_id) = renderer.upload_mesh(&mesh) else {
+        let stem = p
+            .file_stem()
+            .and_then(|s| s.to_str())
+            .map(|s| s.to_owned())
+            .unwrap_or_else(|| format!("SunTemple_{idx:02}"));
+        let rel = p.strip_prefix(project_root).unwrap_or(p).to_string_lossy().replace('\\', "/");
+        let Some(mesh_id) = renderer.upload_named_mesh(stem, Some(rel), &mesh) else {
             continue;
         };
         for axis in 0..3 {

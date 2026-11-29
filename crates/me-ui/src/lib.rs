@@ -9,13 +9,14 @@
 //! - OS Accessibility & AI UI automation tree via `accesskit`
 
 pub mod dock;
+mod dock_presets;
 pub mod icons;
 pub mod paint;
 pub mod text;
 pub mod tree;
 pub mod widgets;
 
-pub use dock::{DockNode, DockTab, DockWorkspace, FloatingDockWindow, SplitAxis};
+pub use dock::{DockDropZone, DockNode, DockTab, DockWorkspace, FloatingDockWindow, SplitAxis};
 pub use paint::{PaintOutput, UiPainter, ViewportSlotRect};
 pub use text::{FontKind, ShapedTextMetrics, TextAlign, TextEngine, TextRun};
 pub use tree::{Align, FlexDir, UiNode, UiNodeId, UiRect, UiStyle, UiTree, WidgetKind};

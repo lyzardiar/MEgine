@@ -1,0 +1,263 @@
+//! Multi-level cascading popover menu engine (`MenuEntry::Submenu` with `▸` chevron, hover-to-open,
+//! and automatic left/right/up/down viewport edge flipping).
+
+use crate::kit::{fixed, hline, icon, measure, text, text_grow};
+use crate::state::EditorState;
+use crate::theme_ext::pk;
+use me_ui::icons::lucide as ic;
+use me_ui::{Align, FlexDir, FontKind, UiNodeId, UiStyle, UiTree, WidgetKind};
+
+pub enum MenuEntry {
+    Item {
+        id: String,
+        icon: Option<char>,
+        label: String,
+        shortcut: String,
+        enabled: bool,
+        checked: bool,
+    },
+    Submenu {
+        id: String,
+        icon: Option<char>,
+        label: String,
+        enabled: bool,
+        children: Vec<MenuEntry>,
+    },
+    Separator,
+}
+
+pub fn item(id: impl Into<String>, icon: Option<char>, label: impl Into<String>, shortcut: impl Into<String>) -> MenuEntry {
+    MenuEntry::Item {
+        id: id.into(),
+        icon,
+        label: label.into(),
+        shortcut: shortcut.into(),
+        enabled: true,
+        checked: false,
+    }
+}
+
+pub fn item_ex(
+    id: impl Into<String>,
+    icon: Option<char>,
+    label: impl Into<String>,
+    shortcut: impl Into<String>,
+    enabled: bool,
+    checked: bool,
+) -> MenuEntry {
+    MenuEntry::Item {
+        id: id.into(),
+        icon,
+        label: label.into(),
+        shortcut: shortcut.into(),
+        enabled,
+        checked,
+    }
+}
+
+pub fn submenu(
+    id: impl Into<String>,
+    icon: Option<char>,
+    label: impl Into<String>,
+    children: Vec<MenuEntry>,
+) -> MenuEntry {
+    MenuEntry::Submenu {
+        id: id.into(),
+        icon,
+        label: label.into(),
+        enabled: !children.is_empty(),
+        children,
+    }
+}
+
+fn measure_menu_box(entries: &[MenuEntry]) -> (f32, f32) {
+    let mut w = 188.0f32;
+    let mut h = 8.0f32;
+    for e in entries {
+        match e {
+            MenuEntry::Item { label, shortcut, .. } => {
+                let sw = if shortcut.is_empty() { 0.0 } else { 24.0 + measure(shortcut, 11.0, FontKind::Sans) };
+                w = w.max(46.0 + measure(label, 12.0, FontKind::Sans) + sw + 14.0);
+                h += 25.0;
+            }
+            MenuEntry::Submenu { label, .. } => {
+                w = w.max(46.0 + measure(label, 12.0, FontKind::Sans) + 30.0);
+                h += 25.0;
+            }
+            MenuEntry::Separator => h += 9.0,
+        }
+    }
+    (w, h)
+}
+
+/// Render a primary popover menu plus its active cascading submenu flyout (if any).
+pub fn menu_popover(
+    tree: &mut UiTree,
+    state: &EditorState,
+    root: UiNodeId,
+    anchor: [f32; 4],
+    win: [f32; 2],
+    entries: &[MenuEntry],
+) {
+    let (w, h) = measure_menu_box(entries);
+    let x = anchor[0].min((win[0] - w - 6.0).max(4.0)).max(4.0);
+    let below = anchor[1] + anchor[3] + 2.0;
+    let y = if below + h <= win[1] - 6.0 {
+        below
+    } else if anchor[3] > 0.0 && anchor[1] >= h + 6.0 {
+        anchor[1] - h - 2.0
+    } else {
+        (win[1] - h - 28.0).max(4.0)
+    };
+
+    let (menu, active_sub) = spawn_menu_card(tree, state, "ActivePopoverMenu", [x, y, w, h], entries, 0);
+    tree.add_child(root, menu);
+
+    if let Some((sub_y, children)) = active_sub {
+        let (sw, sh) = measure_menu_box(children);
+        let right_x = x + w - 2.0;
+        let sx = if right_x + sw <= win[0] - 4.0 {
+            right_x
+        } else {
+            (x - sw + 2.0).max(4.0)
+        };
+        let sy = sub_y.min((win[1] - sh - 6.0).max(4.0)).max(4.0);
+        let (sub_card, _) = spawn_menu_card(tree, state, "ActiveSubPopoverMenu", [sx, sy, sw, sh], children, 1);
+        tree.add_child(root, sub_card);
+    }
+}
+
+fn spawn_menu_card<'a>(
+    tree: &mut UiTree,
+    state: &EditorState,
+    card_id: &str,
+    rect: [f32; 4],
+    entries: &'a [MenuEntry],
+    depth: usize,
+) -> (UiNodeId, Option<(f32, &'a [MenuEntry])>) {
+    let [x, y, w, h] = rect;
+    let menu = tree.spawn(
+        card_id,
+        WidgetKind::Panel,
+        UiStyle {
+            direction: FlexDir::Column,
+            width: Some(w),
+            height: Some(h),
+            padding: 4.0,
+            gap: 0.0,
+            corner_radius: 6.0,
+            border_width: 1.0,
+            shadow_blur: 18.0,
+            fill_color: pk::POPOVER,
+            border_color: if depth > 0 { pk::SEL_BORDER } else { pk::INPUT_BORDER },
+            popup: true,
+            absolute_pos: Some([x, y]),
+            ..Default::default()
+        },
+    );
+
+    let mut cur_y = y + 4.0;
+    let mut open_sub: Option<(f32, &'a [MenuEntry])> = None;
+
+    for (i, e) in entries.iter().enumerate() {
+        match e {
+            MenuEntry::Separator => {
+                let sid = format!("{card_id}::sep_{i}");
+                let s = tree.spawn(
+                    sid.clone(),
+                    WidgetKind::Panel,
+                    UiStyle { height: Some(9.0), pad: Some([6.0, 4.0, 6.0, 4.0]), flex_shrink: 0.0, ..Default::default() },
+                );
+                let l = hline(tree, format!("{sid}::line"));
+                tree.add_child(s, l);
+                tree.add_child(menu, s);
+                cur_y += 9.0;
+            }
+            MenuEntry::Item { id, icon: ic_opt, label, shortcut, enabled, checked } => {
+                let hov = *enabled && state.hovered == *id;
+                let fg = if !enabled { pk::DIM } else if hov { pk::WHITE } else { pk::HI };
+                let node_id = if *enabled { id.clone() } else { format!("{card_id}_Disabled_{i}") };
+                let r = tree.spawn(
+                    node_id,
+                    WidgetKind::Button { label: String::new(), hovered: false, pressed: false },
+                    UiStyle {
+                        direction: FlexDir::Row,
+                        height: Some(25.0),
+                        gap: 7.0,
+                        pad: Some([8.0, 0.0, 10.0, 0.0]),
+                        corner_radius: 4.0,
+                        fill_color: if hov { pk::PINK } else { pk::CLEAR },
+                        align_items: Some(Align::Center),
+                        flex_shrink: 0.0,
+                        ..Default::default()
+                    },
+                );
+                let glyph = if *checked { Some(ic::CHECK) } else { *ic_opt };
+                let icn = match glyph {
+                    Some(g) => icon(
+                        tree,
+                        format!("{card_id}_{i}::ic"),
+                        g,
+                        12.5,
+                        if !enabled { pk::DIM } else if hov { pk::WHITE } else if *checked { pk::PINK } else { pk::MUTED },
+                    ),
+                    None => fixed(tree, format!("{card_id}_{i}::ic"), 16.5, 16.5),
+                };
+                tree.add_child(r, icn);
+                let t = text_grow(tree, format!("{card_id}_{i}::lbl"), label, 12.0, fg, FontKind::Sans);
+                tree.add_child(r, t);
+                if !shortcut.is_empty() {
+                    let k = text(
+                        tree,
+                        format!("{card_id}_{i}::key"),
+                        shortcut,
+                        11.0,
+                        if hov { pk::WHITE } else { pk::MUTED },
+                        FontKind::Sans,
+                        None,
+                    );
+                    tree.add_child(r, k);
+                }
+                tree.add_child(menu, r);
+                cur_y += 25.0;
+            }
+            MenuEntry::Submenu { id, icon: ic_opt, label, enabled, children } => {
+                let sub_id = format!("MenuSub_{id}");
+                let is_open = depth == 0 && state.submenu_id.as_deref() == Some(id.as_str());
+                let hov = *enabled && (state.hovered == sub_id || is_open);
+                let fg = if !enabled { pk::DIM } else if hov { pk::WHITE } else { pk::HI };
+                let r = tree.spawn(
+                    if *enabled { sub_id.clone() } else { format!("{card_id}_SubDis_{i}") },
+                    WidgetKind::Button { label: String::new(), hovered: false, pressed: false },
+                    UiStyle {
+                        direction: FlexDir::Row,
+                        height: Some(25.0),
+                        gap: 7.0,
+                        pad: Some([8.0, 0.0, 8.0, 0.0]),
+                        corner_radius: 4.0,
+                        fill_color: if hov { if state.hovered == sub_id { pk::PINK } else { pk::SEL } } else { pk::CLEAR },
+                        align_items: Some(Align::Center),
+                        flex_shrink: 0.0,
+                        ..Default::default()
+                    },
+                );
+                let icn = match ic_opt {
+                    Some(g) => icon(tree, format!("{sub_id}::ic"), *g, 12.5, if hov { pk::WHITE } else { pk::MUTED }),
+                    None => fixed(tree, format!("{sub_id}::ic"), 16.5, 16.5),
+                };
+                tree.add_child(r, icn);
+                let t = text_grow(tree, format!("{sub_id}::lbl"), label, 12.0, fg, FontKind::Sans);
+                tree.add_child(r, t);
+                let chev = icon(tree, format!("{sub_id}::chev"), ic::CHEVRON_RIGHT, 12.0, if hov { pk::WHITE } else { pk::TEXT });
+                tree.add_child(r, chev);
+                tree.add_child(menu, r);
+
+                if is_open && *enabled {
+                    open_sub = Some((cur_y - 4.0, children.as_slice()));
+                }
+                cur_y += 25.0;
+            }
+        }
+    }
+    (menu, open_sub)
+}

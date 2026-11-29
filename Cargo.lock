@@ -1843,6 +1843,8 @@ dependencies = [
  "me-ui",
  "me-ui-bridge",
  "parking_lot",
+ "ron",
+ "serde",
  "serde_json",
  "tracing",
  "winit",

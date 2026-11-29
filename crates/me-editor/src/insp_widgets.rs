@@ -47,9 +47,54 @@ pub fn component_header(
     let t = kit::text_grow(tree, format!("{fold_id}::lbl"), title, 12.0, pk::HI, FontKind::SansSemibold);
     tree.add_child(h, t);
     if let Some((id, g)) = action {
-        let b = kit::icon_btn(tree, state, id, g, 22.0, 12.5, false, pk::MUTED);
+        let b = kit::icon_btn(tree, state, id, g, 22.0, 13.0, false, pk::TEXT);
         tree.add_child(h, b);
     }
+    tree.add_child(parent, h);
+}
+
+#[allow(clippy::too_many_arguments)]
+pub fn component_header_checkable(
+    tree: &mut UiTree,
+    state: &EditorState,
+    parent: UiNodeId,
+    fold_id: &str,
+    check_id: &str,
+    checked: bool,
+    icon_spec: Option<(char, [f32; 4])>,
+    title: &str,
+    open: bool,
+    menu_id: &str,
+) {
+    let line = kit::hline(tree, format!("{fold_id}::top"));
+    tree.add_child(parent, line);
+    let h = tree.spawn(
+        fold_id,
+        WidgetKind::Button { label: String::new(), hovered: false, pressed: false },
+        UiStyle {
+            direction: FlexDir::Row,
+            height: Some(28.0),
+            gap: 6.0,
+            pad: Some([6.0, 0.0, 8.0, 0.0]),
+            corner_radius: 0.0,
+            fill_color: if state.hovered == fold_id { pk::HOVER } else { pk::CLEAR },
+            align_items: Some(Align::Center),
+            flex_shrink: 0.0,
+            ..Default::default()
+        },
+    );
+    let chev = kit::icon(tree, format!("{fold_id}::chev"), if open { ic::CHEVRON_DOWN } else { ic::CHEVRON_RIGHT }, 12.0, pk::MUTED);
+    tree.add_child(h, chev);
+    let cb = checkbox_box(tree, check_id, checked);
+    tree.add_child(h, cb);
+    if let Some((g, c)) = icon_spec {
+        let i = kit::icon(tree, format!("{fold_id}::ic"), g, 13.5, if checked { c } else { pk::DIM });
+        tree.add_child(h, i);
+    }
+    let t = kit::text_grow(tree, format!("{fold_id}::lbl"), title, 12.0, if checked { pk::HI } else { pk::MUTED }, FontKind::SansSemibold);
+    tree.add_child(h, t);
+    let b = kit::icon_btn(tree, state, menu_id, ic::MORE_VERTICAL, 22.0, 13.0, false, pk::TEXT);
+    tree.add_child(h, b);
     tree.add_child(parent, h);
 }
 
@@ -121,25 +166,15 @@ pub fn field_box(tree: &mut UiTree, id: &str, hover: bool) -> UiNodeId {
 }
 
 pub fn picker_field(tree: &mut UiTree, state: &EditorState, id: &str, lead: Option<(char, [f32; 4])>, value: &str, open: bool) -> UiNodeId {
-    field_with(tree, state, id, lead, value, open, true)
-}
-
-pub fn readonly_field(tree: &mut UiTree, state: &EditorState, id: &str, lead: Option<(char, [f32; 4])>, value: &str) -> UiNodeId {
-    field_with(tree, state, id, lead, value, false, false)
-}
-
-fn field_with(tree: &mut UiTree, state: &EditorState, id: &str, lead: Option<(char, [f32; 4])>, value: &str, open: bool, chevron: bool) -> UiNodeId {
-    let f = field_box(tree, id, open || (chevron && state.hovered == id));
+    let f = field_box(tree, id, open || state.hovered == id);
     if let Some((g, c)) = lead {
         let i = kit::icon(tree, format!("{id}::ic"), g, 13.0, c);
         tree.add_child(f, i);
     }
     let t = kit::text_grow(tree, format!("{id}::lbl"), value, 12.0, pk::HI, FontKind::Sans);
     tree.add_child(f, t);
-    if chevron {
-        let chev = kit::icon(tree, format!("{id}::chev"), ic::CHEVRON_DOWN, 11.5, pk::MUTED);
-        tree.add_child(f, chev);
-    }
+    let chev = kit::icon(tree, format!("{id}::chev"), ic::CHEVRON_DOWN, 11.5, pk::MUTED);
+    tree.add_child(f, chev);
     f
 }
 

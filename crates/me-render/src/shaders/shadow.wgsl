@@ -11,6 +11,8 @@ struct GpuDrawObject {
     base_color: vec4<f32>,
     mr_model: vec4<f32>,
     emissive: vec4<f32>,
+    uv_st: vec4<f32>,
+    flags: vec4<f32>,
 };
 @group(0) @binding(0) var<uniform> globals: FrameGlobals;
 @group(0) @binding(1) var<storage, read> objects: array<GpuDrawObject>;

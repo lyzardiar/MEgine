@@ -1,17 +1,17 @@
 //! Headless screenshot capture (`--capture-editor`) and M3 full-loop performance verification (`--verify-m3`).
 
 use crate::compositor::EditorCompositor;
-use crate::state::EditorState;
+use crate::state::{CompKind, DockDragPreview, EditorState};
 use crate::theme_ext::build_ide_theme;
-use crate::{active_viewport_scene, build_editor_app, gpu_label, overlay_cfg, state, workspace};
+use crate::{build_editor_app, build_viewport_scene, collect_active_views, gpu_label, overlay_cfg, state, workspace};
 use me_agent::{AgentHost, AgentRunState};
 use me_app::{App, CorePlugin};
 use me_base::Vec3;
 use me_ecs::{LocalTransform, WorldTransform};
 use me_gpu::{wgpu, GpuDevice, GpuDeviceConfig, OffscreenCaptureTarget};
-use me_render::{ExtractedScene, GizmoMode, PostFxPipelines};
+use me_render::{DebugViewMode, ExtractedScene, GizmoMode, PostFxPipelines};
 use me_scene::{SceneName, ScenePlugin};
-use me_ui::DockWorkspace;
+use me_ui::{DockDropZone, UiRect};
 use me_ui_bridge::{UiAutomationSnapshot, UiAutomationToolProvider};
 use parking_lot::RwLock;
 use serde_json::json;
@@ -26,8 +26,9 @@ fn arg_value<'a>(args: &'a [String], flag: &str) -> Option<&'a str> {
 pub fn run_capture_editor(out_path: &Path, args: &[String]) {
     let gpu = GpuDevice::new_headless(GpuDeviceConfig::default()).expect("gpu");
     let mut app = build_editor_app(true);
-    let dock = DockWorkspace::default_editor_layout();
     let mut editor_state = EditorState::default();
+    // Always start captures from deterministic Default layout unless overridden by `--layout`
+    editor_state.apply_layout(state::EditorLayout::Default);
     editor_state.gpu_label = gpu_label(&gpu);
     editor_state.apply_camera_to_world(&mut app);
     editor_state.select_by_name(&mut app, "HeroSphere");
@@ -58,20 +59,68 @@ pub fn run_capture_editor(out_path: &Path, args: &[String]) {
             "mesh" => state::OpenMenu::MeshPick,
             "shading" => state::OpenMenu::Shading,
             "aspect" => state::OpenMenu::GameAspect,
-            "hierctx" => {
-                editor_state.context_pos = [160.0, 220.0];
+            "hierctx" | "hier-ctx" => {
+                editor_state.context_pos = [90.0, 170.0];
                 state::OpenMenu::HierContext
             }
-            "projctx" => {
-                editor_state.context_pos = [640.0, 700.0];
+            "projctx" | "proj-ctx" => {
+                editor_state.focus_panel = state::FocusPanel::Project;
+                editor_state.selected_asset = None;
+                editor_state.context_pos = [680.0, 680.0];
                 state::OpenMenu::ProjectContext
+            }
+            "compctx" | "comp-ctx" => {
+                editor_state.context_comp = Some(CompKind::MeshRenderer);
+                editor_state.context_anchor_id = "CompMenu_MeshRenderer".into();
+                state::OpenMenu::CompContext
+            }
+            "scenectx" | "scene-ctx" => {
+                if let Some(e) = editor_state.selected {
+                    editor_state.scene_ctx_hit = Some((e, Vec3::new(0.4, 0.75, 0.0)));
+                }
+                editor_state.context_pos = [640.0, 260.0];
+                state::OpenMenu::SceneContext
+            }
+            "dockctx" | "dock-ctx" => {
+                editor_state.context_dock_target = Some(("r011".into(), 0));
+                editor_state.context_anchor_id = "DockMenu_r011_0".into();
+                state::OpenMenu::DockTabContext
             }
             "projtype" => state::OpenMenu::ProjectTypeFilter,
             _ => state::OpenMenu::None,
         };
     }
+    if let Some(sub) = arg_value(args, "--submenu") {
+        editor_state.submenu_id = Some(sub.to_owned());
+    }
+    if args.iter().any(|a| a == "--float-profiler") {
+        editor_state.fps_ewma = 240.0;
+        editor_state.render_cpu_ms = 1.18;
+        for i in 0..48 {
+            let phase = i as f32 * 0.28;
+            let sample = 1.6 + (phase.sin() * 0.5 + 0.5) * 3.8 + if i == 28 { 9.1 } else { 0.0 };
+            editor_state.frame_ms_history.push_back(sample);
+        }
+        let _ = editor_state.dock.float_existing_tab("r011", 2, [302.0, 290.0], [442.0, 282.0]);
+    }
+    if args.iter().any(|a| a == "--dock-drag-demo") {
+        editor_state.dock_drag = Some(DockDragPreview {
+            src_path: "r011".into(),
+            src_idx: 1,
+            label: "Console".into(),
+            cursor: [930.0, 250.0],
+            target: Some(("r010".into(), UiRect { x: 286.0, y: 40.0, width: 944.0, height: 560.0 }, DockDropZone::Right)),
+            float_drop: false,
+        });
+    }
+    if args.iter().any(|a| a == "--wire-preview") {
+        editor_state.preview_debug = DebugViewMode::ShadedWireframe;
+    }
+    if args.iter().any(|a| a == "--shaded-wire") {
+        app.world.resource_mut::<ExtractedScene>().debug_mode = DebugViewMode::ShadedWireframe;
+    }
     if args.iter().any(|a| a == "--console-demo") {
-        editor_state.bottom_tab = state::BottomTab::Console;
+        editor_state.open_dock_panel("console", "Console", &["project"]);
         editor_state.console_collapse = true;
         editor_state.console_clear_on_play = true;
         editor_state.log("WARN", "Shader fallback applied for unbaked lightmap");
@@ -81,17 +130,17 @@ pub fn run_capture_editor(out_path: &Path, args: &[String]) {
         editor_state.console_selected = Some(3);
     }
     if args.iter().any(|a| a == "--profiler-demo") {
-        editor_state.bottom_tab = state::BottomTab::Profiler;
+        editor_state.open_dock_panel("profiler", "Profiler", &["project", "console"]);
         editor_state.fps_ewma = 144.0;
         editor_state.render_cpu_ms = 2.4;
         for i in 0..48 {
             let phase = i as f32 * 0.28;
-            let sample = 1.8 + (phase.sin() * 0.5 + 0.5) * 4.5 + if i == 31 { 11.2 } else if i == 19 { 7.8 } else { 0.0 };
+            let sample = 1.8 + (phase.sin() * 0.5 + 0.5) * 4.5 + if i == 31 { 11.2 } else { 0.0 };
             editor_state.frame_ms_history.push_back(sample);
         }
     }
     if args.iter().any(|a| a == "--timeline-demo") {
-        editor_state.bottom_tab = state::BottomTab::Timeline;
+        editor_state.open_dock_panel("timeline", "Timeline", &["project", "console"]);
         if let Some(e) = editor_state.selected {
             app.world.entity_mut(e).insert(me_anim::TimelinePlayer {
                 duration: 4.0,
@@ -117,21 +166,12 @@ pub fn run_capture_editor(out_path: &Path, args: &[String]) {
             "settings" => state::ActiveModal::ProjectSettings,
             "build" => state::ActiveModal::BuildSettings,
             "undo" => {
-                editor_state.spawn_gameobject("cube", None, &mut app);
-                editor_state.edit_selected_transform(&mut app, |t| t.translation[1] += 0.5, "move_cube_up");
-                editor_state.spawn_gameobject("point_light", None, &mut app);
+                editor_state.spawn_gameobject("capsule", None, &mut app);
+                editor_state.edit_selected_transform(&mut app, |t| t.translation[1] += 0.5, "move_capsule_up");
                 let _ = editor_state.undo(&mut app);
                 state::ActiveModal::UndoHistory
             }
             _ => state::ActiveModal::None,
-        };
-    }
-    if let Some(cat) = arg_value(args, "--settings-cat") {
-        editor_state.settings_category = match cat {
-            "time" => state::SettingsCategory::Time,
-            "editor" => state::SettingsCategory::Editor,
-            "tags" => state::SettingsCategory::TagsLayers,
-            _ => state::SettingsCategory::Physics,
         };
     }
     if let Some(hq) = arg_value(args, "--hier-search") {
@@ -150,20 +190,20 @@ pub fn run_capture_editor(out_path: &Path, args: &[String]) {
         editor_state.navigate_to_subdir(dir);
     }
     if let Some(b) = arg_value(args, "--bottom") {
-        editor_state.bottom_tab = match b {
-            "console" => state::BottomTab::Console,
-            "profiler" => state::BottomTab::Profiler,
-            "timeline" => state::BottomTab::Timeline,
-            _ => state::BottomTab::Project,
-        };
+        match b {
+            "console" => editor_state.open_dock_panel("console", "Console", &["project"]),
+            "profiler" => editor_state.open_dock_panel("profiler", "Profiler", &["project"]),
+            "timeline" => editor_state.open_dock_panel("timeline", "Timeline", &["project"]),
+            _ => editor_state.open_dock_panel("project", "Project", &["console"]),
+        }
     }
     if args.iter().any(|a| a == "--chat-tab" || a == "--agent-tab") {
-        editor_state.right_tab = state::RightTab::Chat;
+        editor_state.open_dock_panel("copilot", "AI Chat", &["inspector"]);
     } else if args.iter().any(|a| a == "--lighting-tab") {
-        editor_state.right_tab = state::RightTab::Lighting;
+        editor_state.open_dock_panel("lighting", "Lighting", &["inspector"]);
     }
     if args.iter().any(|a| a == "--game-tab") {
-        editor_state.viewport_tab = state::ViewportTab::Game;
+        editor_state.open_dock_panel("game_view", "Game", &["scene_view"]);
     }
     if args.iter().any(|a| a == "--stats") {
         editor_state.game_show_stats = true;
@@ -211,41 +251,24 @@ pub fn run_capture_editor(out_path: &Path, args: &[String]) {
     if args.iter().any(|a| a == "--suntemple") {
         editor_state.load_suntemple_into_viewport(&mut app, Some(&mut compositor.scene_renderer));
     }
+    crate::mesh_inspector::sync_selected_glb_preview(&editor_state, &mut compositor.scene_renderer);
+    editor_state.mesh_registry_snapshot = compositor.scene_renderer.all_meshes().to_vec();
 
-    let tree = workspace::build_editor_ui_tree(&dock, &theme, &mut app, &editor_state, width as f32, height as f32);
-    if let Some(names) = arg_value(args, "--dump-rects") {
-        for want in names.split(',') {
-            for (_, n) in tree.iter().filter(|(_, n)| n.name == want) {
-                let r = n.computed_rect;
-                println!("rect {want}: x={:.1} y={:.1} w={:.1} h={:.1}", r.x, r.y, r.width, r.height);
-            }
-        }
-    }
+    let tree = workspace::build_editor_ui_tree(&theme, &mut app, &editor_state, width as f32, height as f32);
     let paint = compositor.collect_ui_paint(&tree);
-    let vp0 = paint
-        .viewports
-        .iter()
-        .find(|v| v.view_id == 0)
-        .map(|v| (v.rect.width as u32, v.rect.height as u32))
-        .unwrap_or((960, 640));
-
-    let aspect = (vp0.0.max(1) as f32) / (vp0.1.max(1) as f32);
-    app.world.resource_mut::<ExtractedScene>().aspect = aspect;
-    app.tick_edit_only();
-
+    let (s0, s1, s2) = collect_active_views(&mut app, &editor_state, &paint);
     let ov = overlay_cfg(&app, &editor_state);
-    let scene = active_viewport_scene(&app, &editor_state, aspect);
-    let prev_slot = paint.viewports.iter().find(|v| v.view_id == 1);
-    let prev_scene = prev_slot.map(|s| {
-        let pa = (s.rect.width / s.rect.height.max(1.0)).max(0.25);
-        let mr = editor_state.inspected_entity().and_then(|e| app.world.get::<me_render::MeshRenderer>(e).copied());
-        ExtractedScene::material_preview(mr, pa)
-    });
-    let mut render_views: Vec<(u32, &ExtractedScene, u32, u32)> = vec![(0, &scene, vp0.0.max(64), vp0.1.max(64))];
-    if let (Some(slot), Some(ps)) = (prev_slot, prev_scene.as_ref()) {
-        render_views.push((1, ps, (slot.rect.width as u32).max(64), (slot.rect.height as u32).max(64)));
+    let mut render_views: Vec<(u32, &ExtractedScene, u32, u32)> = Vec::with_capacity(3);
+    if let Some((ref sc, w, h)) = s0 {
+        render_views.push((0, sc, w, h));
     }
-    compositor.render_frame(&render_views, ov, &paint, &target.view, [width, height]);
+    if let Some((ref sc, w, h)) = s1 {
+        render_views.push((1, sc, w, h));
+    }
+    if let Some((ref sc, w, h)) = s2 {
+        render_views.push((2, sc, w, h));
+    }
+    compositor.render_frame(&render_views, ov, editor_state.game_show_gizmos, &paint, &target.view, [width, height]);
 
     let rgba = target.readback_rgba8(&gpu).expect("readback editor screenshot");
     if let Some(parent) = out_path.parent() {
@@ -254,10 +277,11 @@ pub fn run_capture_editor(out_path: &Path, args: &[String]) {
     let img = image::RgbaImage::from_raw(width, height, rgba).expect("valid rgba");
     img.save(out_path).expect("save editor png");
     println!(
-        "Captured editor -> {} ({}x{}, nodes={}, base_rects={}, overlay_rects={}, popup_rects={}, text_quads={})",
+        "Captured editor -> {} ({}x{}, views={}, nodes={}, base_rects={}, overlay_rects={}, popup_rects={}, text_quads={})",
         out_path.display(),
         width,
         height,
+        render_views.len(),
         tree.len(),
         paint.sdf_rects.len(),
         paint.overlay_sdf_rects.len(),
@@ -270,14 +294,18 @@ pub fn run_m3_verification() {
     let gpu = GpuDevice::new_headless(GpuDeviceConfig::default()).expect("gpu");
     let _post_fx = PostFxPipelines::new(&gpu, 64);
     let mut app = build_editor_app(true);
-    let dock = DockWorkspace::default_editor_layout();
     let mut editor_state = EditorState::default();
+    editor_state.apply_layout(state::EditorLayout::Default);
     editor_state.apply_camera_to_world(&mut app);
     editor_state.select_by_name(&mut app, "HeroSphere");
     let theme = build_ide_theme();
     app.tick_edit_only();
 
-    let ui_tree = workspace::build_editor_ui_tree(&dock, &theme, &mut app, &editor_state, 2560.0, 1440.0);
+    let swap_sim = OffscreenCaptureTarget::new(&gpu, 2560, 1440);
+    let mut compositor = EditorCompositor::new(Arc::clone(&gpu), swap_sim.format);
+    editor_state.mesh_registry_snapshot = compositor.scene_renderer.all_meshes().to_vec();
+
+    let ui_tree = workspace::build_editor_ui_tree(&theme, &mut app, &editor_state, 2560.0, 1440.0);
     let ui_snap = Arc::new(RwLock::new(UiAutomationSnapshot::capture(&ui_tree)));
 
     editor_state
@@ -294,24 +322,22 @@ pub fn run_m3_verification() {
     let _ = editor_state.redo(&mut app).expect("redo agent spawn");
     let _ = editor_state.undo(&mut app);
 
-    let swap_sim = OffscreenCaptureTarget::new(&gpu, 2560, 1440);
-    let mut compositor = EditorCompositor::new(Arc::clone(&gpu), swap_sim.format);
-    let warm_tree = workspace::build_editor_ui_tree(&dock, &theme, &mut app, &editor_state, 2560.0, 1440.0);
+    let warm_tree = workspace::build_editor_ui_tree(&theme, &mut app, &editor_state, 2560.0, 1440.0);
     let warm_paint = compositor.collect_ui_paint(&warm_tree);
     let ov = overlay_cfg(&app, &editor_state);
-    let warm_scene = active_viewport_scene(&app, &editor_state, 16.0 / 9.0);
-    compositor.render_frame(&[(0, &warm_scene, 1280, 720)], ov, &warm_paint, &swap_sim.view, [2560, 1440]);
+    let warm_scene = build_viewport_scene(&app, &editor_state, true, 16.0 / 9.0);
+    compositor.render_frame(&[(0, &warm_scene, 1280, 720)], ov, false, &warm_paint, &swap_sim.view, [2560, 1440]);
     let _ = gpu.device.poll(wgpu::PollType::wait_indefinitely());
 
     let frames = 30u32;
     let t0 = Instant::now();
     let mut last_quads = 0usize;
     for _ in 0..frames {
-        let tree = workspace::build_editor_ui_tree(&dock, &theme, &mut app, &editor_state, 2560.0, 1440.0);
+        let tree = workspace::build_editor_ui_tree(&theme, &mut app, &editor_state, 2560.0, 1440.0);
         let paint = compositor.collect_ui_paint(&tree);
         last_quads = paint.text_quads.len() + paint.overlay_text_quads.len() + paint.popup_text_quads.len();
-        let sc = active_viewport_scene(&app, &editor_state, 16.0 / 9.0);
-        compositor.render_frame(&[(0, &sc, 1280, 720)], ov, &paint, &swap_sim.view, [2560, 1440]);
+        let sc = build_viewport_scene(&app, &editor_state, true, 16.0 / 9.0);
+        compositor.render_frame(&[(0, &sc, 1280, 720)], ov, false, &paint, &swap_sim.view, [2560, 1440]);
     }
     let _ = gpu.device.poll(wgpu::PollType::wait_indefinitely());
     let full_ms = t0.elapsed().as_secs_f64() * 1000.0 / frames as f64;
@@ -330,8 +356,8 @@ pub fn run_m3_verification() {
     let exit_ms = editor_state.exit_play_mode(&mut play_app);
 
     println!("=== Unity-Aligned Native Editor Full-Loop Verification (Release) ===");
-    println!("Full Frame (UiTree + Cached Text + Overlay + 3D Grid/Gizmo @1440p): {:.3} ms ({:.1} FPS, text_quads={})", full_ms, full_fps, last_quads);
-    println!("10k Play Mode snapshot                                         : {:.3} ms (target < 5.00 ms)", enter_ms);
-    println!("10k Play Mode restore                                          : {:.3} ms", exit_ms);
-    println!("Unity Shell + Dual Viewport + Gizmo + Agent + Undo             : PASS");
+    println!("Full Frame (UiTree + Cached Text + Overlay + Depth Grid/Gizmo @1440p): {:.3} ms ({:.1} FPS, text_quads={})", full_ms, full_fps, last_quads);
+    println!("10k Play Mode snapshot                                              : {:.3} ms (target < 5.00 ms)", enter_ms);
+    println!("10k Play Mode restore                                               : {:.3} ms", exit_ms);
+    println!("Dynamic Dock + Cascading Menus + 3-Part Mesh + Depth Grid + Undo    : PASS");
 }

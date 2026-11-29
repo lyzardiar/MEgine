@@ -3,7 +3,7 @@
 use bevy_ecs::prelude::*;
 use me_base::{Quat, Vec3};
 use me_ecs::{LocalTransform, ParentEntity, WorldTransform};
-use me_render::{Camera3D, DirectionalLight, MeshRenderer, PointLight};
+use me_render::{Camera3D, DirectionalLight, MeshRenderer, PointLight, ShadowCastingMode};
 use rkyv::{Archive, Deserialize as RkyvDeserialize, Serialize as RkyvSerialize};
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
@@ -39,16 +39,40 @@ fn default_true() -> bool {
     true
 }
 
+fn default_one() -> f32 {
+    1.0
+}
+
+fn default_tiling() -> [f32; 2] {
+    [1.0, 1.0]
+}
+
+fn default_cast_on() -> u8 {
+    1
+}
+
 #[derive(
     Clone, Debug, PartialEq, Serialize, Deserialize, Archive, RkyvSerialize, RkyvDeserialize,
 )]
 pub struct SerializedMeshRenderer {
     pub mesh_id: u32,
+    #[serde(default = "default_true")]
+    pub enabled: bool,
     pub base_color: [f32; 4],
     pub metallic: f32,
     pub roughness: f32,
     pub emissive: [f32; 3],
     pub shading_model: u32,
+    #[serde(default = "default_cast_on")]
+    pub cast_shadows: u8,
+    #[serde(default = "default_true")]
+    pub receive_shadows: bool,
+    #[serde(default = "default_one")]
+    pub normal_scale: f32,
+    #[serde(default = "default_tiling")]
+    pub uv_tiling: [f32; 2],
+    #[serde(default)]
+    pub uv_offset: [f32; 2],
 }
 
 #[derive(
@@ -169,11 +193,17 @@ pub fn capture_scene_snapshot(world: &mut World, name: impl Into<String>) -> Sce
             scale: local.scale,
             mesh: mesh.map(|m| SerializedMeshRenderer {
                 mesh_id: m.mesh_id,
+                enabled: m.enabled,
                 base_color: m.base_color,
                 metallic: m.metallic,
                 roughness: m.roughness,
                 emissive: m.emissive,
                 shading_model: m.shading_model,
+                cast_shadows: m.cast_shadows as u8,
+                receive_shadows: m.receive_shadows,
+                normal_scale: m.normal_scale,
+                uv_tiling: m.uv_tiling,
+                uv_offset: m.uv_offset,
             }),
             camera: cam.map(|c| SerializedCamera3D {
                 fov_y_degrees: c.fov_y_degrees,
@@ -271,11 +301,17 @@ fn spawn_records(
         if let Some(m) = &rec.mesh {
             cmd.insert(MeshRenderer {
                 mesh_id: m.mesh_id,
+                enabled: m.enabled,
                 base_color: m.base_color,
                 metallic: m.metallic,
                 roughness: m.roughness,
                 emissive: m.emissive,
                 shading_model: m.shading_model,
+                cast_shadows: ShadowCastingMode::from_u8(m.cast_shadows),
+                receive_shadows: m.receive_shadows,
+                normal_scale: m.normal_scale,
+                uv_tiling: m.uv_tiling,
+                uv_offset: m.uv_offset,
                 ..Default::default()
             });
         }

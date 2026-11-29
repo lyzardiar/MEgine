@@ -12,7 +12,7 @@ pub mod textures;
 pub use extract::{
     extract_scene_system, Camera3D, DebugViewMode, DirectionalLight, ExtractedCamera,
     ExtractedDirLight, ExtractedMeshDraw, ExtractedPointLight, ExtractedScene, MeshRenderer,
-    PointLight,
+    PointLight, ShadowCastingMode,
 };
 pub use gizmo::{
     pick_entity_ray, pick_entity_ray_filtered, pick_gizmo_axis, ray_line_closest,
@@ -21,7 +21,11 @@ pub use gizmo::{
 pub use overlay::{EditorOverlayRenderer, OverlayDrawDesc};
 pub use pbr_pipeline::{CaptureStats, SceneRenderer};
 pub use post_fx::{PostFxPipelines, PostFxSettings};
-pub use primitives::{create_cube_mesh, create_plane_mesh, create_sphere_mesh};
+pub use primitives::{
+    builtin_mesh_aabb, create_capsule_mesh, create_cube_mesh, create_cylinder_mesh,
+    create_plane_mesh, create_quad_mesh, create_sphere_mesh, extract_wireframe_indices,
+    MeshMetadata,
+};
 pub use textures::MaterialTextureBank;
 
 use me_app::{App, Plugin, Stage};

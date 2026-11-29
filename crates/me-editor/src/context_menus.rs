@@ -1,0 +1,221 @@
+//! All 6 Unity-aligned right-click / kebab (`⋮`) context menus with real cascading submenus:
+//! 1. `HierContext`: Cut/Copy/Paste/Paste As Child, Rename/Dup/Del, Select Children, Unparent,
+//!    Create Empty / Empty Parent / Empty Child, `3D Object ▸`, `Light ▸`, `Audio ▸`, `Animation ▸`, `Camera`, `Save As Prefab...`
+//! 2. `ProjectContext`: `Create ▸` (8 templates), Show in Explorer, Open/Import, Delete, Rename (F2),
+//!    Copy Path, Duplicate, Reimport, Refresh, Find References In Scene, Properties
+//! 3. `CompContext`: Reset, Copy Component, Paste Component Values, Remove Component, Expand/Collapse All
+//! 4. `SceneContext`: Hit selection header, Frame Selected, Move/Align to View, `Create Here ▸`, `Shading ▸`, Reset Camera
+//! 5. `DockTabContext`: Maximize (`Shift+Space`), Float Window, Close Tab, `Add Tab ▸` (10 panels), Lock, Save/Reset Layout
+//! 6. `ConsoleContext`: Copy Message, Copy With Timestamp, Clear Console.
+
+use crate::menu_engine::{item, item_ex, submenu, MenuEntry};
+use crate::state::{CompKind, EditorState};
+use me_app::App;
+use me_ecs::ParentEntity;
+use me_render::{DebugViewMode, ExtractedScene};
+use me_scene::SceneName;
+use me_ui::icons::lucide as ic;
+
+pub fn create_3d_object_entries() -> Vec<MenuEntry> {
+    vec![
+        item("CreateCubeBtn", Some(ic::BOX), "Cube", ""),
+        item("CreateSphereBtn", Some(ic::CIRCLE), "Sphere", ""),
+        item("CreateCapsuleBtn", Some(ic::SHAPES), "Capsule", ""),
+        item("CreateCylinderBtn", Some(ic::DATABASE), "Cylinder", ""),
+        item("CreatePlaneBtn", Some(ic::SQUARE), "Plane", ""),
+        item("CreateQuadBtn", Some(ic::MAXIMIZE_2), "Quad", ""),
+        MenuEntry::Separator,
+        item("CreatePhysicsBoxBtn", Some(ic::PACKAGE), "Physics Cube", ""),
+    ]
+}
+
+pub fn create_light_entries() -> Vec<MenuEntry> {
+    vec![
+        item("CreateDirLightBtn", Some(ic::SUN), "Directional Light", ""),
+        item("CreateLightBtn", Some(ic::LIGHTBULB), "Point Light", ""),
+        item("CreateSpotLightBtn", Some(ic::SPARKLES), "Spot Light", ""),
+    ]
+}
+
+pub fn create_audio_entries() -> Vec<MenuEntry> {
+    vec![
+        item("CreateAudioBtn", Some(ic::MUSIC), "Audio Source", ""),
+        item("CreateAudioListenerBtn", Some(ic::BELL), "Audio Listener", ""),
+    ]
+}
+
+pub fn create_asset_entries() -> Vec<MenuEntry> {
+    vec![
+        item("AssetCreate_Folder", Some(ic::FOLDER), "Folder", ""),
+        MenuEntry::Separator,
+        item("AssetCreate_Script", Some(ic::FILE_CODE_2), "JS Script (.js)", ""),
+        item("AssetCreate_Material", Some(ic::CIRCLE), "Material (.mat.ron)", ""),
+        item("AssetCreate_Shader", Some(ic::SPARKLES), "PBR Shader (.wgsl)", ""),
+        MenuEntry::Separator,
+        item("AssetCreate_Scene", Some(ic::FLAME), "Scene (.mscene.ron)", ""),
+        item("AssetCreate_Prefab", Some(ic::PACKAGE), "Prefab (.prefab.ron)", ""),
+        item("AssetCreate_PhysMat", Some(ic::SHAPES), "Physics Material (.physmat.ron)", ""),
+        item("AssetCreate_Timeline", Some(ic::HISTORY), "Timeline (.timeline.ron)", ""),
+    ]
+}
+
+pub fn shading_mode_entries(debug: DebugViewMode) -> Vec<MenuEntry> {
+    vec![
+        item_ex("ViewMode_Lit", None, "Shaded (Lit)", "1", true, debug == DebugViewMode::Lit),
+        item_ex("ViewMode_ShadedWire", None, "Shaded Wireframe", "7", true, debug == DebugViewMode::ShadedWireframe),
+        item_ex("ViewMode_Wireframe", None, "Wireframe", "4", true, debug == DebugViewMode::Wireframe),
+        MenuEntry::Separator,
+        item_ex("ViewMode_Normal", None, "Normals", "2", true, debug == DebugViewMode::Normal),
+        item_ex("ViewMode_Albedo", None, "Albedo", "3", true, debug == DebugViewMode::Albedo),
+        item_ex("ViewMode_Depth", None, "Depth", "5", true, debug == DebugViewMode::Depth),
+        item_ex("ViewMode_Overdraw", None, "Overdraw", "6", true, debug == DebugViewMode::Overdraw),
+    ]
+}
+
+pub fn build_hierarchy_context_menu(app: &App, state: &EditorState) -> Vec<MenuEntry> {
+    let has_sel = state.selected.is_some();
+    let has_clip = state.copied_entity.is_some();
+    let has_parent = state.selected.is_some_and(|e| app.world.get::<ParentEntity>(e).is_some());
+    let has_child = state.selected.is_some_and(|sel| {
+        app.world
+            .archetypes()
+            .iter()
+            .flat_map(|a| a.entities())
+            .any(|er| app.world.get::<ParentEntity>(er.id()).is_some_and(|p| p.0 == sel))
+    });
+
+    vec![
+        item_ex("HierCutBtn", Some(ic::SCISSORS), "Cut", "Ctrl+X", has_sel, false),
+        item_ex("HierCopyBtn", Some(ic::COPY), "Copy", "Ctrl+C", has_sel, false),
+        item_ex("HierPasteBtn", Some(ic::CLIPBOARD), "Paste", "Ctrl+V", has_clip, false),
+        item_ex("HierPasteChildBtn", Some(ic::CORNER_DOWN_RIGHT), "Paste As Child", "Ctrl+Shift+V", has_clip && has_sel, false),
+        MenuEntry::Separator,
+        item_ex("HierRenameBtn", Some(ic::PENCIL), "Rename", "F2", has_sel, false),
+        item_ex("HierDupBtn", Some(ic::COPY_PLUS), "Duplicate", "Ctrl+D", has_sel, false),
+        item_ex("HierDelBtn", Some(ic::TRASH_2), "Delete", "Del", has_sel, false),
+        MenuEntry::Separator,
+        item_ex("ToggleActiveBtn", Some(ic::EYE), "Toggle Active", "Alt+Shift+A", has_sel, false),
+        item_ex("InspFocusBtn", Some(ic::CROSSHAIR), "Focus Selected", "F", has_sel, false),
+        item_ex("HierCopyPathBtn", Some(ic::LINK), "Copy Hierarchy Path", "", has_sel, false),
+        item_ex("HierSelectChildrenBtn", Some(ic::LIST_TREE), "Select Child", "", has_child, false),
+        item_ex("UnparentBtn", Some(ic::ARROW_LEFT), "Unparent", "", has_parent, false),
+        MenuEntry::Separator,
+        item("CreateEmptyBtn", Some(ic::BOX), "Create Empty", "Ctrl+Shift+N"),
+        item_ex("CreateParentBtn", Some(ic::FOLDER_PLUS), "Create Empty Parent", "", has_sel, false),
+        item_ex("CreateChildBtn", Some(ic::PLUS), "Create Empty Child", "Alt+Shift+N", has_sel, false),
+        submenu("3d-object", Some(ic::HEXAGON), "3D Object", create_3d_object_entries()),
+        submenu("light", Some(ic::SUN), "Light", create_light_entries()),
+        submenu("audio", Some(ic::MUSIC), "Audio", create_audio_entries()),
+        submenu("anim", Some(ic::ACTIVITY), "Animation", vec![item("CreateTimelineDirectorBtn", Some(ic::HISTORY), "Timeline Director", "")]),
+        item("CreateCameraBtn", Some(ic::VIDEO), "Camera", ""),
+        MenuEntry::Separator,
+        item_ex("SavePrefabBtn", Some(ic::PACKAGE), "Save As Prefab...", "", has_sel, false),
+        item_ex("Win_Inspector", Some(ic::SETTINGS), "Properties...", "", has_sel, false),
+    ]
+}
+
+pub fn build_project_context_menu(state: &EditorState) -> Vec<MenuEntry> {
+    let has_asset = state.selected_asset.is_some();
+    let is_file = state.selected_asset.as_ref().is_some_and(|p| p.is_file());
+    vec![
+        submenu("create", Some(ic::PLUS), "Create", create_asset_entries()),
+        MenuEntry::Separator,
+        item("AssetRevealBtn", Some(ic::FOLDER_OPEN), "Show in Explorer", ""),
+        item_ex("AssetOpenSelectedBtn", Some(ic::IMPORT), "Open / Import to Scene", "", has_asset, false),
+        item_ex("AssetDelBtn", Some(ic::TRASH_2), "Delete", "Del", has_asset, false),
+        item_ex("AssetRenameBtn", Some(ic::PENCIL), "Rename", "F2", has_asset, false),
+        item("AssetCopyPathBtn", Some(ic::LINK), "Copy Asset Path", "Ctrl+Alt+C"),
+        item_ex("AssetDupBtn", Some(ic::COPY), "Duplicate", "Ctrl+D", is_file, false),
+        MenuEntry::Separator,
+        item_ex("AssetReimportBtn", Some(ic::ROTATE_CW), "Reimport", "", has_asset, false),
+        item("AssetRefreshBtn", Some(ic::REFRESH_CW), "Refresh Database", "Ctrl+R"),
+        MenuEntry::Separator,
+        item_ex("AssetFindRefsBtn", Some(ic::SEARCH), "Find References In Scene", "", is_file, false),
+        item_ex("Win_Inspector", Some(ic::SETTINGS), "Properties...", "Alt+P", has_asset, false),
+    ]
+}
+
+pub fn build_component_context_menu(state: &EditorState) -> Vec<MenuEntry> {
+    let kind = state.context_comp.unwrap_or(CompKind::Transform);
+    let can_remove = !matches!(kind, CompKind::Transform | CompKind::Material);
+    let can_copy = matches!(kind, CompKind::Transform | CompKind::MeshRenderer | CompKind::Material);
+    let can_paste = match kind {
+        CompKind::Transform => state.copied_transform.is_some(),
+        CompKind::MeshRenderer | CompKind::Material => state.copied_mesh_renderer.is_some(),
+        _ => false,
+    };
+    vec![
+        item("CompCtx_Reset", Some(ic::ROTATE_CCW), format!("Reset {}", kind.label()), ""),
+        MenuEntry::Separator,
+        item_ex("CompCtx_Copy", Some(ic::COPY), "Copy Component", "", can_copy, false),
+        item_ex("CompCtx_Paste", Some(ic::CLIPBOARD), "Paste Component Values", "", can_paste, false),
+        MenuEntry::Separator,
+        item_ex("CompCtx_Remove", Some(ic::TRASH_2), "Remove Component", "", can_remove, false),
+        MenuEntry::Separator,
+        item("CompCtx_ExpandAll", Some(ic::CHEVRON_DOWN), "Expand All Components", ""),
+        item("CompCtx_CollapseAll", Some(ic::CHEVRON_RIGHT), "Collapse All Components", ""),
+    ]
+}
+
+pub fn build_scene_context_menu(app: &App, state: &EditorState) -> Vec<MenuEntry> {
+    let has_sel = state.selected.is_some();
+    let debug = app.world.resource::<ExtractedScene>().debug_mode;
+    let hit_label = match state.scene_ctx_hit {
+        Some((e, _)) => {
+            let n = app.world.get::<SceneName>(e).map(|s| s.0.as_str()).unwrap_or("Entity");
+            format!("Hit: {n}")
+        }
+        None => "Scene Viewport".into(),
+    };
+    vec![
+        item_ex("SceneCtx_SelectHit", Some(ic::MOUSE_POINTER_2), hit_label, "", state.scene_ctx_hit.is_some(), false),
+        MenuEntry::Separator,
+        item_ex("InspFocusBtn", Some(ic::CROSSHAIR), "Frame Selected", "F", has_sel, false),
+        item_ex("MoveToViewBtn", Some(ic::LOCATE_FIXED), "Move Selected To View", "Ctrl+Alt+F", has_sel, false),
+        item_ex("AlignWithViewBtn", Some(ic::COMPASS), "Align Selected With View", "Ctrl+Shift+F", has_sel, false),
+        MenuEntry::Separator,
+        submenu("scene-create", Some(ic::PLUS), "Create Object Here", create_3d_object_entries()),
+        submenu("scene-shading", Some(ic::SUN), "Shading Mode", shading_mode_entries(debug)),
+        MenuEntry::Separator,
+        item_ex("HierDupBtn", Some(ic::COPY), "Duplicate", "Ctrl+D", has_sel, false),
+        item_ex("HierDelBtn", Some(ic::TRASH_2), "Delete", "Del", has_sel, false),
+        item("SceneCtx_ResetCam", Some(ic::ROTATE_CCW), "Reset Scene Camera", ""),
+    ]
+}
+
+pub fn build_dock_tab_context_menu(state: &EditorState) -> Vec<MenuEntry> {
+    let can_close = state.dock.total_main_tabs() > 1 || !state.dock.floating.is_empty();
+    let add_tabs = vec![
+        item("DockAdd_scene_view", Some(ic::GLOBE), "Scene", ""),
+        item("DockAdd_game_view", Some(ic::GAMEPAD_2), "Game", ""),
+        item("DockAdd_hierarchy", Some(ic::LIST), "Hierarchy", ""),
+        item("DockAdd_project", Some(ic::FOLDER), "Project", ""),
+        item("DockAdd_console", Some(ic::TERMINAL), "Console", ""),
+        item("DockAdd_inspector", Some(ic::SETTINGS), "Inspector", ""),
+        item("DockAdd_lighting", Some(ic::SUN), "Lighting", ""),
+        item("DockAdd_profiler", Some(ic::ACTIVITY), "Profiler", ""),
+        item("DockAdd_timeline", Some(ic::HISTORY), "Timeline", ""),
+        item("DockAdd_copilot", Some(ic::SPARKLES), "AI Chat", ""),
+    ];
+    vec![
+        item_ex("DockCtx_Maximize", Some(ic::MAXIMIZE_2), "Maximize Tab", "Shift+Space", true, state.dock.maximized.is_some()),
+        item_ex("DockCtx_Float", Some(ic::APP_WINDOW), "Float Window", "", can_close, false),
+        item_ex("DockCtx_Close", Some(ic::X), "Close Tab", "Ctrl+W", can_close, false),
+        MenuEntry::Separator,
+        submenu("add-tab", Some(ic::PLUS), "Add Tab", add_tabs),
+        item_ex("InspLockBtn", Some(ic::LOCK), "Lock Inspector", "", true, state.inspector_locked),
+        MenuEntry::Separator,
+        item("SaveCustomLayoutBtn", Some(ic::SAVE), "Save Layout...", ""),
+        item("Layout_Default", Some(ic::ROTATE_CCW), "Reset Factory Layout", ""),
+    ]
+}
+
+pub fn build_console_context_menu(state: &EditorState) -> Vec<MenuEntry> {
+    let has_logs = !state.console_logs.is_empty();
+    vec![
+        item_ex("ConsoleCopyMsgBtn", Some(ic::COPY), "Copy Message", "", has_logs, false),
+        item_ex("ConsoleCopyFullBtn", Some(ic::CLIPBOARD), "Copy With Timestamp", "", has_logs, false),
+        MenuEntry::Separator,
+        item_ex("ConsoleClearBtn", Some(ic::TRASH_2), "Clear Console", "", has_logs, false),
+    ]
+}

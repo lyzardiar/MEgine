@@ -20,13 +20,12 @@ use me_ui::{Align, FlexDir, FontKind, TextAlign, UiNodeId, UiStyle, UiTree, Widg
 use std::collections::HashMap;
 use std::path::Path;
 
-pub const SIDEBAR_HEADER_H: f32 = 34.0;
 const SECTION_HDR_H: f32 = 24.0;
 const TOOLBAR_H: f32 = 30.0;
 /// Sentinel key for the scene root row in `collapsed_nodes` / `hier_drop_target`.
 pub const SCENE_ROOT_KEY: u64 = u64::MAX;
 
-pub fn build_sidebar(tree: &mut UiTree, app: &mut App, state: &EditorState, w: f32, h: f32) -> UiNodeId {
+pub fn build_hierarchy_pane(tree: &mut UiTree, app: &mut App, state: &EditorState, w: f32, h: f32) -> UiNodeId {
     let side = tree.spawn(
         "GameSidebar",
         WidgetKind::Panel,
@@ -43,28 +42,19 @@ pub fn build_sidebar(tree: &mut UiTree, app: &mut App, state: &EditorState, w: f
         },
     );
     if !state.show_sidebar_assets {
-        let hdr = kit::row(tree, "SidebarHeader", SIDEBAR_HEADER_H, 0.0, [14.0, 10.0]);
-        let t = kit::text_grow(tree, "SidebarHeader::lbl", "HIERARCHY", 11.0, pk::HI, FontKind::SansSemibold);
-        tree.add_child(hdr, t);
-        tree.add_child(side, hdr);
-        let hier = build_hierarchy_section(tree, app, state, h - SIDEBAR_HEADER_H, false);
+        let hier = build_hierarchy_section(tree, app, state, h, false);
         tree.add_child(side, hier);
         return side;
     }
 
-    let hdr = kit::row(tree, "SidebarHeader", SIDEBAR_HEADER_H, 0.0, [14.0, 10.0]);
-    let t = kit::text_grow(tree, "SidebarHeader::lbl", "HIERARCHY & ASSETS", 11.0, pk::TEXT, FontKind::SansSemibold);
-    tree.add_child(hdr, t);
-    tree.add_child(side, hdr);
-
-    let avail = h - SIDEBAR_HEADER_H;
+    let avail = h;
     let (hier_h, assets_h) = match (state.fold_hierarchy, state.fold_assets) {
         (true, true) => (SECTION_HDR_H, SECTION_HDR_H),
-        (true, false) => (SECTION_HDR_H, avail - SECTION_HDR_H - 3.0),
-        (false, true) => (avail - SECTION_HDR_H - 3.0, SECTION_HDR_H),
+        (true, false) => (SECTION_HDR_H, (avail - SECTION_HDR_H - 3.0).max(SECTION_HDR_H)),
+        (false, true) => ((avail - SECTION_HDR_H - 3.0).max(SECTION_HDR_H), SECTION_HDR_H),
         (false, false) => {
             let hh = ((avail - 3.0) * state.left_split_ratio.clamp(0.2, 0.8)).round();
-            (hh, avail - 3.0 - hh)
+            (hh, (avail - 3.0 - hh).max(SECTION_HDR_H))
         }
     };
 
@@ -148,7 +138,15 @@ fn build_hierarchy_section(tree: &mut UiTree, app: &mut App, state: &EditorState
         } else if anim {
             (ic::ACTIVITY, pk::IC_ANIM, "timeline animation")
         } else if let Some(m) = mesh {
-            let g = match m.mesh_id { 0 => ic::BOX, 1 => ic::CIRCLE, 2 => ic::SQUARE, _ => ic::HEXAGON };
+            let g = match m.mesh_id {
+                0 => ic::BOX,
+                1 => ic::CIRCLE,
+                2 => ic::SQUARE,
+                3 => ic::SHAPES,
+                4 => ic::DATABASE,
+                5 => ic::MAXIMIZE_2,
+                _ => ic::HEXAGON,
+            };
             (g, pk::IC_MESH, "mesh renderer")
         } else {
             (ic::BOX, pk::IC_NODE, "empty")

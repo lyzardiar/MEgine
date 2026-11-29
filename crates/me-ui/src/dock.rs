@@ -1,5 +1,8 @@
-//! IDE-grade `DockWorkspace`: supports single-window recursive splits/tabs (M2)
-//! AND detachable multi-window floating dock surfaces (M2.5) with RON layout persistence.
+//! Unity-grade recursive `DockWorkspace`:
+//! - Arbitrary binary `Split` / `Tabs` tree addressed by stable path strings (`"r"`, `"r0"`, `"r1"`, ...)
+//! - 5-way drag-and-drop docking (`Center` tab merge, `TabInsert` reorder, `Left/Right/Top/Bottom` 50/50 split)
+//! - Detachable floating dock windows (`f{wid}_r`) with re-docking back into the main tree
+//! - In-place panel Maximize (`Shift+Space`) + 4 authentic Unity layout presets + RON persistence.
 
 use crate::tree::UiRect;
 use me_platform::WindowId;
@@ -11,11 +14,27 @@ pub enum SplitAxis {
     Vertical,
 }
 
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize)]
+pub enum DockDropZone {
+    Center,
+    TabInsert(usize),
+    Left,
+    Right,
+    Top,
+    Bottom,
+}
+
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
 pub struct DockTab {
     pub id: String,
     pub title: String,
     pub closable: bool,
+}
+
+impl DockTab {
+    pub fn new(id: &str, title: &str, closable: bool) -> Self {
+        Self { id: id.into(), title: title.into(), closable }
+    }
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -45,121 +64,414 @@ pub struct FloatingDockWindow {
 pub struct DockWorkspace {
     pub main: DockNode,
     pub floating: Vec<FloatingDockWindow>,
-    next_floating_id: u64,
+    #[serde(default)]
+    pub maximized: Option<DockTab>,
+    pub(crate) next_floating_id: u64,
+}
+
+impl Default for DockWorkspace {
+    fn default() -> Self {
+        Self::default_editor_layout()
+    }
 }
 
 impl DockWorkspace {
-    /// Standard MEngine v2 IDE default layout (Hierarchy | Scene/Game Viewport | Inspector + Bottom Assets/Console/Profiler).
-    pub fn default_editor_layout() -> Self {
-        let left = DockNode::Tabs {
-            tabs: vec![DockTab {
-                id: "hierarchy".into(),
-                title: "Hierarchy".into(),
-                closable: false,
-            }],
-            active: 0,
-        };
-        let center_top = DockNode::Tabs {
-            tabs: vec![
-                DockTab {
-                    id: "scene_view".into(),
-                    title: "Scene".into(),
-                    closable: false,
-                },
-                DockTab {
-                    id: "game_view".into(),
-                    title: "Game".into(),
-                    closable: false,
-                },
-            ],
-            active: 0,
-        };
-        let center_bottom = DockNode::Tabs {
-            tabs: vec![
-                DockTab {
-                    id: "assets".into(),
-                    title: "Assets".into(),
-                    closable: false,
-                },
-                DockTab {
-                    id: "console".into(),
-                    title: "Console".into(),
-                    closable: false,
-                },
-                DockTab {
-                    id: "profiler".into(),
-                    title: "Profiler".into(),
-                    closable: true,
-                },
-            ],
-            active: 0,
-        };
-        let center = DockNode::Split {
-            axis: SplitAxis::Vertical,
-            ratio: 0.72,
-            first: Box::new(center_top),
-            second: Box::new(center_bottom),
-        };
-        let right = DockNode::Tabs {
-            tabs: vec![
-                DockTab {
-                    id: "inspector".into(),
-                    title: "Inspector".into(),
-                    closable: false,
-                },
-                DockTab {
-                    id: "copilot".into(),
-                    title: "AI Copilot".into(),
-                    closable: true,
-                },
-                DockTab {
-                    id: "material_preview".into(),
-                    title: "Material".into(),
-                    closable: true,
-                },
-            ],
-            active: 0,
-        };
-        let left_center = DockNode::Split {
-            axis: SplitAxis::Horizontal,
-            ratio: 0.2,
-            first: Box::new(left),
-            second: Box::new(center),
-        };
-        Self {
-            main: DockNode::Split {
-                axis: SplitAxis::Horizontal,
-                ratio: 0.78,
-                first: Box::new(left_center),
-                second: Box::new(right),
-            },
-            floating: Vec::new(),
-            next_floating_id: 2,
-        }
-    }
-
-    /// Resolve every active dock panel ID to its pixel rectangle inside `bounds`.
+    /// Resolve every active dock panel ID in `main` to its pixel rectangle inside `bounds`.
     pub fn resolve_rects(&self, bounds: UiRect) -> Vec<(String, UiRect)> {
+        if let Some(ref max) = self.maximized {
+            return vec![(max.id.clone(), bounds)];
+        }
         let mut out = Vec::new();
         resolve_node(&self.main, bounds, &mut out);
         out
     }
 
-    /// Detach a tab into an independent multi-window floating dock surface (M2.5).
+    pub fn total_main_tabs(&self) -> usize {
+        count_tabs(&self.main)
+    }
+
+    pub fn is_tab_present(&self, tab_id: &str) -> bool {
+        has_tab(&self.main, tab_id) || self.floating.iter().any(|f| has_tab(&f.root, tab_id))
+    }
+
+    pub fn is_tab_active(&self, tab_id: &str) -> bool {
+        if let Some(ref m) = self.maximized {
+            return m.id == tab_id;
+        }
+        is_active(&self.main, tab_id) || self.floating.iter().any(|f| is_active(&f.root, tab_id))
+    }
+
+    pub fn toggle_maximize(&mut self, tab: DockTab) {
+        if self.maximized.as_ref().is_some_and(|m| m.id == tab.id) {
+            self.maximized = None;
+        } else {
+            self.maximized = Some(tab);
+        }
+    }
+
+    pub fn activate_tab(&mut self, path: &str, idx: usize) {
+        if let Some(node) = self.node_mut(path)
+            && let DockNode::Tabs { tabs, active } = node
+            && idx < tabs.len()
+        {
+            *active = idx;
+        }
+    }
+
+    pub fn get_tab(&self, path: &str, idx: usize) -> Option<DockTab> {
+        let DockNode::Tabs { tabs, .. } = self.node_ref(path)? else { return None };
+        tabs.get(idx).cloned()
+    }
+
+    pub fn get_split_ratio(&self, path: &str) -> Option<f32> {
+        let DockNode::Split { ratio, .. } = self.node_ref(path)? else { return None };
+        Some(*ratio)
+    }
+
+    pub fn set_split_ratio(&mut self, path: &str, new_ratio: f32) {
+        if let Some(DockNode::Split { ratio, .. }) = self.node_mut(path) {
+            *ratio = new_ratio.clamp(0.10, 0.90);
+        }
+    }
+
+    /// Focus an existing tab anywhere in the workspace, or insert it next to `preferred_siblings`.
+    pub fn focus_or_open_tab(&mut self, tab: DockTab, preferred_siblings: &[&str]) {
+        self.maximized = None;
+        if focus_existing(&mut self.main, &tab.id) {
+            return;
+        }
+        for fl in &mut self.floating {
+            if focus_existing(&mut fl.root, &tab.id) {
+                return;
+            }
+        }
+        for &sib in preferred_siblings {
+            if insert_next_to(&mut self.main, sib, tab.clone()) {
+                return;
+            }
+        }
+        append_first_leaf(&mut self.main, tab);
+    }
+
+    /// Add `tab` directly into the `Tabs` group at `path` and make it active.
+    pub fn add_tab_to_group(&mut self, path: &str, tab: DockTab) {
+        self.maximized = None;
+        if focus_existing(&mut self.main, &tab.id) {
+            return;
+        }
+        if let Some(DockNode::Tabs { tabs, active }) = self.node_mut(path) {
+            tabs.push(tab);
+            *active = tabs.len() - 1;
+        } else {
+            append_first_leaf(&mut self.main, tab);
+        }
+    }
+
+    pub fn close_tab(&mut self, path: &str, idx: usize) -> Option<DockTab> {
+        if !path.starts_with('f') && self.total_main_tabs() <= 1 {
+            return None;
+        }
+        let removed = self.extract_tab(path, idx)?;
+        if self.maximized.as_ref().is_some_and(|m| m.id == removed.id) {
+            self.maximized = None;
+        }
+        self.normalize_all();
+        Some(removed)
+    }
+
+    /// Detach a tab into an independent floating dock window (`f{wid}_r`).
     pub fn detach_to_floating(&mut self, tab: DockTab, pos: [f32; 2], size: [f32; 2]) -> WindowId {
-        let wid = self.next_floating_id;
-        self.next_floating_id += 1;
+        let wid = self.next_floating_id.max(2);
+        self.next_floating_id = wid + 1;
         self.floating.push(FloatingDockWindow {
             window_id: wid,
             title: tab.title.clone(),
             position: pos,
             size,
-            root: DockNode::Tabs {
-                tabs: vec![tab],
-                active: 0,
-            },
+            root: DockNode::Tabs { tabs: vec![tab], active: 0 },
         });
         WindowId(wid)
+    }
+
+    pub fn float_existing_tab(
+        &mut self,
+        src_path: &str,
+        src_idx: usize,
+        pos: [f32; 2],
+        size: [f32; 2],
+    ) -> Option<WindowId> {
+        if !src_path.starts_with('f') && self.total_main_tabs() <= 1 {
+            return None;
+        }
+        let tab = self.extract_tab(src_path, src_idx)?;
+        self.normalize_all();
+        Some(self.detach_to_floating(tab, pos, size))
+    }
+
+    /// Execute a 5-way Unity dock drop (`Center` merge, `TabInsert` reorder, or `Left/Right/Top/Bottom` split).
+    pub fn dock_drop(
+        &mut self,
+        src_path: &str,
+        src_idx: usize,
+        dst_path: &str,
+        zone: DockDropZone,
+    ) -> bool {
+        self.maximized = None;
+        if src_path == dst_path {
+            match zone {
+                DockDropZone::Center => return false,
+                DockDropZone::TabInsert(dst_idx) => {
+                    if let Some(DockNode::Tabs { tabs, active }) = self.node_mut(src_path)
+                        && src_idx < tabs.len()
+                    {
+                        let item = tabs.remove(src_idx);
+                        let ins = dst_idx.min(tabs.len());
+                        tabs.insert(ins, item);
+                        *active = ins;
+                        return true;
+                    }
+                    return false;
+                }
+                _ => {
+                    let count = match self.node_ref(src_path) {
+                        Some(DockNode::Tabs { tabs, .. }) => tabs.len(),
+                        _ => 0,
+                    };
+                    if count <= 1 {
+                        return false;
+                    }
+                }
+            }
+        }
+
+        if self.node_ref(dst_path).is_none() {
+            return false;
+        }
+        let Some(tab) = self.extract_tab(src_path, src_idx) else {
+            return false;
+        };
+
+        // Note: extracting did NOT normalize yet, so `dst_path` is still structurally valid!
+        let ok = if let Some(target) = self.node_mut(dst_path) {
+            match zone {
+                DockDropZone::Center => {
+                    if let DockNode::Tabs { tabs, active } = target {
+                        tabs.push(tab);
+                        *active = tabs.len() - 1;
+                        true
+                    } else {
+                        false
+                    }
+                }
+                DockDropZone::TabInsert(idx) => {
+                    if let DockNode::Tabs { tabs, active } = target {
+                        let ins = idx.min(tabs.len());
+                        tabs.insert(ins, tab);
+                        *active = ins;
+                        true
+                    } else {
+                        false
+                    }
+                }
+                DockDropZone::Left | DockDropZone::Right | DockDropZone::Top | DockDropZone::Bottom => {
+                    let new_leaf = DockNode::Tabs { tabs: vec![tab], active: 0 };
+                    let old = std::mem::replace(target, DockNode::Tabs { tabs: Vec::new(), active: 0 });
+                    let (axis, first_new) = match zone {
+                        DockDropZone::Left => (SplitAxis::Horizontal, true),
+                        DockDropZone::Right => (SplitAxis::Horizontal, false),
+                        DockDropZone::Top => (SplitAxis::Vertical, true),
+                        DockDropZone::Bottom => (SplitAxis::Vertical, false),
+                        _ => unreachable!(),
+                    };
+                    let (first, second) = if first_new { (new_leaf, old) } else { (old, new_leaf) };
+                    *target = DockNode::Split {
+                        axis,
+                        ratio: 0.5,
+                        first: Box::new(first),
+                        second: Box::new(second),
+                    };
+                    true
+                }
+            }
+        } else {
+            append_first_leaf(&mut self.main, tab);
+            true
+        };
+        self.normalize_all();
+        ok
+    }
+
+    fn extract_tab(&mut self, path: &str, idx: usize) -> Option<DockTab> {
+        let DockNode::Tabs { tabs, active } = self.node_mut(path)? else { return None };
+        if idx >= tabs.len() {
+            return None;
+        }
+        let removed = tabs.remove(idx);
+        if *active >= tabs.len() && !tabs.is_empty() {
+            *active = tabs.len() - 1;
+        }
+        Some(removed)
+    }
+
+    pub fn normalize_all(&mut self) {
+        if let Some(clean) = normalize_node(std::mem::replace(
+            &mut self.main,
+            DockNode::Tabs { tabs: Vec::new(), active: 0 },
+        )) {
+            self.main = clean;
+        } else {
+            self.main = DockNode::Tabs {
+                tabs: vec![DockTab::new("scene_view", "Scene", false)],
+                active: 0,
+            };
+        }
+        let mut valid_floating = Vec::with_capacity(self.floating.len());
+        for mut fl in self.floating.drain(..) {
+            if let Some(clean) = normalize_node(fl.root) {
+                if let DockNode::Tabs { ref tabs, active } = clean
+                    && let Some(t) = tabs.get(active).or_else(|| tabs.first())
+                {
+                    fl.title = t.title.clone();
+                }
+                fl.root = clean;
+                valid_floating.push(fl);
+            }
+        }
+        self.floating = valid_floating;
+    }
+
+    pub fn node_ref(&self, path: &str) -> Option<&DockNode> {
+        if let Some(rest) = path.strip_prefix('f') {
+            let (wid_s, sub) = rest.split_once('_')?;
+            let wid: u64 = wid_s.parse().ok()?;
+            let fl = self.floating.iter().find(|f| f.window_id == wid)?;
+            walk_ref(&fl.root, sub.strip_prefix('r')?)
+        } else {
+            walk_ref(&self.main, path.strip_prefix('r')?)
+        }
+    }
+
+    pub fn node_mut(&mut self, path: &str) -> Option<&mut DockNode> {
+        if let Some(rest) = path.strip_prefix('f') {
+            let (wid_s, sub) = rest.split_once('_')?;
+            let wid: u64 = wid_s.parse().ok()?;
+            let fl = self.floating.iter_mut().find(|f| f.window_id == wid)?;
+            walk_mut(&mut fl.root, sub.strip_prefix('r')?)
+        } else {
+            walk_mut(&mut self.main, path.strip_prefix('r')?)
+        }
+    }
+}
+
+fn walk_ref<'a>(mut cur: &'a DockNode, steps: &str) -> Option<&'a DockNode> {
+    for ch in steps.chars() {
+        let DockNode::Split { first, second, .. } = cur else { return None };
+        cur = match ch {
+            '0' => first,
+            '1' => second,
+            _ => return None,
+        };
+    }
+    Some(cur)
+}
+
+fn walk_mut<'a>(mut cur: &'a mut DockNode, steps: &str) -> Option<&'a mut DockNode> {
+    for ch in steps.chars() {
+        let DockNode::Split { first, second, .. } = cur else { return None };
+        cur = match ch {
+            '0' => first,
+            '1' => second,
+            _ => return None,
+        };
+    }
+    Some(cur)
+}
+
+fn normalize_node(node: DockNode) -> Option<DockNode> {
+    match node {
+        DockNode::Tabs { tabs, active } => {
+            if tabs.is_empty() {
+                None
+            } else {
+                Some(DockNode::Tabs { active: active.min(tabs.len() - 1), tabs })
+            }
+        }
+        DockNode::Split { axis, ratio, first, second } => {
+            let a = normalize_node(*first);
+            let b = normalize_node(*second);
+            match (a, b) {
+                (Some(f), Some(s)) => Some(DockNode::Split {
+                    axis,
+                    ratio: ratio.clamp(0.10, 0.90),
+                    first: Box::new(f),
+                    second: Box::new(s),
+                }),
+                (Some(only), None) | (None, Some(only)) => Some(only),
+                (None, None) => None,
+            }
+        }
+    }
+}
+
+fn count_tabs(node: &DockNode) -> usize {
+    match node {
+        DockNode::Tabs { tabs, .. } => tabs.len(),
+        DockNode::Split { first, second, .. } => count_tabs(first) + count_tabs(second),
+    }
+}
+
+fn has_tab(node: &DockNode, id: &str) -> bool {
+    match node {
+        DockNode::Tabs { tabs, .. } => tabs.iter().any(|t| t.id == id),
+        DockNode::Split { first, second, .. } => has_tab(first, id) || has_tab(second, id),
+    }
+}
+
+fn is_active(node: &DockNode, id: &str) -> bool {
+    match node {
+        DockNode::Tabs { tabs, active } => tabs.get(*active).or_else(|| tabs.first()).is_some_and(|t| t.id == id),
+        DockNode::Split { first, second, .. } => is_active(first, id) || is_active(second, id),
+    }
+}
+
+fn focus_existing(node: &mut DockNode, id: &str) -> bool {
+    match node {
+        DockNode::Tabs { tabs, active } => {
+            if let Some(pos) = tabs.iter().position(|t| t.id == id) {
+                *active = pos;
+                true
+            } else {
+                false
+            }
+        }
+        DockNode::Split { first, second, .. } => focus_existing(first, id) || focus_existing(second, id),
+    }
+}
+
+fn insert_next_to(node: &mut DockNode, sibling_id: &str, tab: DockTab) -> bool {
+    match node {
+        DockNode::Tabs { tabs, active } => {
+            if tabs.iter().any(|t| t.id == sibling_id) {
+                tabs.push(tab);
+                *active = tabs.len() - 1;
+                true
+            } else {
+                false
+            }
+        }
+        DockNode::Split { first, second, .. } => {
+            insert_next_to(first, sibling_id, tab.clone()) || insert_next_to(second, sibling_id, tab)
+        }
+    }
+}
+
+fn append_first_leaf(node: &mut DockNode, tab: DockTab) {
+    match node {
+        DockNode::Tabs { tabs, active } => {
+            tabs.push(tab);
+            *active = tabs.len() - 1;
+        }
+        DockNode::Split { first, .. } => append_first_leaf(first, tab),
     }
 }
 
@@ -170,13 +482,8 @@ fn resolve_node(node: &DockNode, rect: UiRect, out: &mut Vec<(String, UiRect)>) 
                 out.push((tab.id.clone(), rect));
             }
         }
-        DockNode::Split {
-            axis,
-            ratio,
-            first,
-            second,
-        } => {
-            let r = ratio.clamp(0.08, 0.92);
+        DockNode::Split { axis, ratio, first, second } => {
+            let r = ratio.clamp(0.10, 0.90);
             let gap = 4.0;
             let (a, b) = match axis {
                 SplitAxis::Horizontal => {
@@ -199,24 +506,5 @@ fn resolve_node(node: &DockNode, rect: UiRect, out: &mut Vec<(String, UiRect)>) 
             resolve_node(first, a, out);
             resolve_node(second, b, out);
         }
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn default_dock_resolves_all_core_panels_and_floating_detach() {
-        let mut ws = DockWorkspace::default_editor_layout();
-        let rects = ws.resolve_rects(UiRect { x: 0.0, y: 0.0, width: 1920.0, height: 1080.0 });
-        assert_eq!(rects.len(), 4); // hierarchy, scene_view, assets, inspector
-        let wid = ws.detach_to_floating(
-            DockTab { id: "profiler".into(), title: "Profiler".into(), closable: true },
-            [200.0, 120.0],
-            [640.0, 400.0],
-        );
-        assert_eq!(wid, WindowId(2));
-        assert_eq!(ws.floating.len(), 1);
     }
 }

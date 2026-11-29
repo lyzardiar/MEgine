@@ -1,21 +1,21 @@
 //! Asset database half of `EditorState`: path helpers, cached directory scan / recursive index,
-//! Project-panel folder navigation + favorites/search, and opening assets (scenes, models, scripts).
+//! Unity `Assets > Create` (8 templates), `F2` rename with `.meta` sidecar preservation,
+//! `Copy Path`, `Reimport`, `Find References In Scene`, `Save .mat`, and live project texture loading.
 
 use crate::asset_import;
-use crate::state::{AssetFavorite, AssetTypeFilter, DiskAssetEntry, EditorState};
+use crate::state::{AssetFavorite, AssetTypeFilter, DiskAssetEntry, EditorState, FocusedInput};
 use me_agent::ContextAttachment;
 use me_app::App;
-use me_render::SceneRenderer;
-use me_scene::{load_scene_ron, restore_scene_snapshot};
+use me_ecs::Entity;
+use me_render::{MeshRenderer, SceneRenderer};
+use me_scene::{load_scene_ron, restore_scene_snapshot, SceneName};
 use std::path::{Path, PathBuf};
 
 impl EditorState {
-    /// `project_root`-relative display path with forward slashes.
     pub fn rel_path(&self, p: &Path) -> String {
         p.strip_prefix(&self.project_root).unwrap_or(p).to_string_lossy().replace('\\', "/")
     }
 
-    /// Path relative to the asset DB root, prefixed with `assets` (e.g. `assets/Models/x.glb`).
     pub fn asset_rel(&self, p: &Path) -> String {
         match p.strip_prefix(&self.assets_root) {
             Ok(r) if r.as_os_str().is_empty() => "assets".into(),
@@ -37,7 +37,9 @@ impl EditorState {
         for entry in rd.flatten() {
             let p = entry.path();
             let name = entry.file_name().to_string_lossy().to_string();
-            if name.starts_with('.') || name == "target" || name.ends_with(".meta") { continue; }
+            if name.starts_with('.') || name == "target" || name.ends_with(".meta") {
+                continue;
+            }
             let is_dir = p.is_dir();
             let ext = p.extension().and_then(|e| e.to_str()).unwrap_or("").to_ascii_lowercase();
             out.push(DiskAssetEntry { name, path: p, is_dir, ext });
@@ -46,7 +48,6 @@ impl EditorState {
         out
     }
 
-    /// Cached directory listing (filled lazily; cleared by `refresh_assets`).
     pub fn dir_entries(&mut self, dir: &Path) -> Vec<DiskAssetEntry> {
         if let Some(v) = self.dir_cache.get(dir) {
             return v.clone();
@@ -56,7 +57,6 @@ impl EditorState {
         v
     }
 
-    /// Re-scan the asset DB: clears listing cache and rebuilds the recursive index (favorites / search).
     pub fn refresh_assets(&mut self) {
         self.dir_cache.clear();
         self.asset_index.clear();
@@ -84,7 +84,6 @@ impl EditorState {
         self.disk_entries = self.dir_entries(&dir);
     }
 
-    /// Show `dir` in the Project panel and expand it (and its ancestors) in both trees.
     pub fn open_folder(&mut self, dir: PathBuf) {
         let mut p = dir.as_path();
         while p.starts_with(&self.assets_root) {
@@ -100,7 +99,6 @@ impl EditorState {
         self.refresh_disk_entries();
     }
 
-    /// Entries shown in the Project grid (current folder, favorite query, type filter, or search results).
     pub fn project_items(&self) -> Vec<DiskAssetEntry> {
         let q = self.project_search.trim().to_ascii_lowercase();
         let fav_match = |e: &DiskAssetEntry| match self.project_favorite {
@@ -108,7 +106,7 @@ impl EditorState {
             Some(AssetFavorite::AllTextures) => matches!(e.ext.as_str(), "png" | "jpg" | "jpeg" | "hdr" | "ktx2" | "dds" | "webp"),
             Some(AssetFavorite::AllScenes) => e.name.ends_with(".mscene.ron") || e.ext == "mscene",
             Some(AssetFavorite::AllMaterials) => e.name.ends_with(".mat.ron") || e.ext == "mat",
-            Some(AssetFavorite::AllScripts) => matches!(e.ext.as_str(), "js" | "ts" | "rs"),
+            Some(AssetFavorite::AllScripts) => matches!(e.ext.as_str(), "js" | "ts" | "rs" | "wgsl"),
             None => true,
         };
         let type_match = |e: &DiskAssetEntry| match self.project_type_filter {
@@ -117,7 +115,7 @@ impl EditorState {
             AssetTypeFilter::Textures => !e.is_dir && matches!(e.ext.as_str(), "png" | "jpg" | "jpeg" | "hdr" | "ktx2" | "dds" | "webp"),
             AssetTypeFilter::Scenes => !e.is_dir && (e.name.ends_with(".mscene.ron") || e.ext == "mscene"),
             AssetTypeFilter::Materials => !e.is_dir && (e.name.ends_with(".mat.ron") || e.ext == "mat"),
-            AssetTypeFilter::Scripts => !e.is_dir && matches!(e.ext.as_str(), "js" | "ts" | "rs"),
+            AssetTypeFilter::Scripts => !e.is_dir && matches!(e.ext.as_str(), "js" | "ts" | "rs" | "wgsl"),
             AssetTypeFilter::Audio => !e.is_dir && matches!(e.ext.as_str(), "wav" | "ogg" | "mp3"),
         };
         if self.project_favorite.is_some() || !q.is_empty() || self.project_type_filter != AssetTypeFilter::All {
@@ -134,6 +132,93 @@ impl EditorState {
                 .collect();
         }
         self.disk_entries.clone()
+    }
+
+    pub fn begin_rename_selected_asset(&mut self) {
+        let Some(ref p) = self.selected_asset else { return };
+        if p == &self.assets_root {
+            return;
+        }
+        let name = p.file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_default();
+        self.rename_asset_path = Some(p.clone());
+        self.asset_rename_draft = name;
+        self.focused_input = FocusedInput::ProjectRename;
+    }
+
+    /// Commit inline `F2` asset rename, moving any paired `.meta` sidecar to preserve GUID integrity.
+    pub fn commit_asset_rename(&mut self) {
+        self.focused_input = FocusedInput::None;
+        let Some(old_path) = self.rename_asset_path.take() else { return };
+        let new_name = self.asset_rename_draft.trim().replace(['/', '\\', ':', '*', '?', '"', '<', '>', '|'], "_");
+        if new_name.is_empty() {
+            return;
+        }
+        let Some(parent) = old_path.parent() else { return };
+        let new_path = parent.join(&new_name);
+        if new_path == old_path {
+            return;
+        }
+        if new_path.exists() {
+            self.log("WARN", format!("Rename skipped: '{new_name}' already exists"));
+            return;
+        }
+        match std::fs::rename(&old_path, &new_path) {
+            Ok(()) => {
+                let old_meta = PathBuf::from(format!("{}.meta", old_path.display()));
+                if old_meta.exists() {
+                    let new_meta = PathBuf::from(format!("{}.meta", new_path.display()));
+                    let _ = std::fs::rename(&old_meta, &new_meta);
+                }
+                self.selected_asset = Some(new_path.clone());
+                self.refresh_assets();
+                self.log("INFO", format!("Renamed asset -> '{}'", self.asset_rel(&new_path)));
+            }
+            Err(e) => self.log("ERR", format!("Rename failed: {e}")),
+        }
+    }
+
+    pub fn copy_selected_asset_path(&mut self) {
+        let target = self.selected_asset.as_deref().unwrap_or(&self.current_dir);
+        let rel = self.asset_rel(target);
+        self.clipboard_text = rel.clone();
+        self.log("INFO", format!("Copied asset path: {rel}"));
+    }
+
+    pub fn reimport_selected_asset(&mut self) {
+        self.inspected_glb_meta.borrow_mut().take();
+        self.refresh_assets();
+        let label = self.selected_asset.as_deref().map(|p| self.asset_rel(p)).unwrap_or_else(|| "assets".into());
+        self.log("INFO", format!("Reimported '{label}' & refreshed cache"));
+    }
+
+    pub fn find_references_in_scene(&mut self, app: &App) {
+        let Some(ref path) = self.selected_asset else { return };
+        let stem = path.file_stem().map(|s| s.to_string_lossy().to_string()).unwrap_or_default();
+        let rel = self.asset_rel(path);
+        let matching_mesh_ids: Vec<u32> = self
+            .mesh_registry_snapshot
+            .iter()
+            .filter(|m| m.name == stem || m.source_path.as_deref() == Some(rel.as_str()))
+            .map(|m| m.mesh_id)
+            .collect();
+
+        let mut hits: Vec<Entity> = Vec::new();
+        for arch in app.world.archetypes().iter() {
+            for er in arch.entities() {
+                let e = er.id();
+                let name_hit = app.world.get::<SceneName>(e).is_some_and(|n| !stem.is_empty() && n.0.contains(&stem));
+                let mesh_hit = app.world.get::<MeshRenderer>(e).is_some_and(|mr| matching_mesh_ids.contains(&mr.mesh_id));
+                if name_hit || mesh_hit {
+                    hits.push(e);
+                }
+            }
+        }
+        if let Some(&first) = hits.first() {
+            self.select_entity(Some(first), app);
+            self.log("INFO", format!("Found {} scene reference(s) to '{stem}'", hits.len()));
+        } else {
+            self.log("INFO", format!("0 scene entities reference '{stem}'"));
+        }
     }
 
     pub fn duplicate_selected_asset(&mut self) {
@@ -175,6 +260,8 @@ impl EditorState {
         };
         match res {
             Ok(()) => {
+                let meta = PathBuf::from(format!("{}.meta", target.display()));
+                let _ = std::fs::remove_file(meta);
                 self.selected_asset = None;
                 self.refresh_assets();
                 self.log("INFO", format!("Deleted asset '{}'", self.asset_rel(&target)));
@@ -183,8 +270,134 @@ impl EditorState {
         }
     }
 
-    /// Open an asset (double-click in Assets tree / Project grid): folders navigate, scenes load,
-    /// models import into the scene, scripts attach to the Agent context.
+    pub fn create_asset_file(&mut self, kind: &str) {
+        let base = if self.current_dir.is_dir() { self.current_dir.clone() } else { self.assets_root.clone() };
+        let (stem, ext, content) = match kind {
+            "folder" => {
+                let mut idx = 1usize;
+                loop {
+                    let candidate = base.join(if idx == 1 { "NewFolder".into() } else { format!("NewFolder_{idx}") });
+                    if !candidate.exists() {
+                        match std::fs::create_dir_all(&candidate) {
+                            Ok(()) => {
+                                self.refresh_assets();
+                                self.selected_asset = Some(candidate.clone());
+                                self.log("INFO", format!("Created folder '{}'", self.asset_rel(&candidate)));
+                            }
+                            Err(e) => self.log("ERR", format!("Create folder failed: {e}")),
+                        }
+                        return;
+                    }
+                    idx += 1;
+                }
+            }
+            "scene" => ("NewScene", "mscene.ron", "(\n    schema_version: 2,\n    name: \"NewScene\",\n    entities: [],\n)\n"),
+            "material" => ("NewMaterial", "mat.ron", "(\n    base_color: (0.85, 0.85, 0.88, 1.0),\n    metallic: 0.1,\n    roughness: 0.45,\n    shading_model: 0,\n)\n"),
+            "shader" => ("CustomSurface", "wgsl", "// MEngine Surface WGSL Template\n@fragment\nfn fs_custom(@location(2) uv: vec2<f32>) -> @location(0) vec4<f32> {\n    return vec4<f32>(uv.x, uv.y, 0.6, 1.0);\n}\n"),
+            "script" => ("NewBehaviour", "js", "// MEngine QuickJS script\nglobalThis.onBatchUpdate = function(dt, count, inBuf, cmdBuf) {\n    return 0;\n};\n"),
+            "prefab" => ("NewPrefab", "prefab.ron", "(\n    schema_version: 2,\n    name: \"NewPrefab\",\n    entities: [],\n)\n"),
+            "physmat" => ("NewPhysicsMaterial", "physmat.ron", "(\n    dynamic_friction: 0.6,\n    static_friction: 0.6,\n    bounciness: 0.1,\n)\n"),
+            "timeline" => ("NewTimeline", "timeline.ron", "(\n    duration: 4.0,\n    looping: true,\n    tracks: [],\n)\n"),
+            _ => return,
+        };
+        let mut idx = 1usize;
+        loop {
+            let fname = if idx == 1 { format!("{stem}.{ext}") } else { format!("{stem}_{idx}.{ext}") };
+            let candidate = base.join(&fname);
+            if !candidate.exists() {
+                match std::fs::write(&candidate, content) {
+                    Ok(()) => {
+                        self.refresh_assets();
+                        self.selected_asset = Some(candidate);
+                        self.log("INFO", format!("Created asset '{fname}'"));
+                    }
+                    Err(e) => self.log("ERR", format!("Create asset failed: {e}")),
+                }
+                return;
+            }
+            idx += 1;
+        }
+    }
+
+    pub fn save_material_from_entity(&mut self, app: &App) {
+        let Some(e) = self.inspected_entity() else { return };
+        let Some(mr) = app.world.get::<MeshRenderer>(e) else { return };
+        let ent_name = app.world.get::<SceneName>(e).map(|n| n.0.as_str()).unwrap_or("Material");
+        let dir = self.assets_root.join("Materials");
+        let _ = std::fs::create_dir_all(&dir);
+        let out = dir.join(format!("{ent_name}.mat.ron"));
+        let body = format!(
+            "(\n    base_color: ({:.3}, {:.3}, {:.3}, {:.3}),\n    metallic: {:.3},\n    roughness: {:.3},\n    emissive: ({:.3}, {:.3}, {:.3}),\n    shading_model: {},\n    uv_tiling: ({:.3}, {:.3}),\n    uv_offset: ({:.3}, {:.3}),\n)\n",
+            mr.base_color[0], mr.base_color[1], mr.base_color[2], mr.base_color[3],
+            mr.metallic, mr.roughness,
+            mr.emissive[0], mr.emissive[1], mr.emissive[2],
+            mr.shading_model,
+            mr.uv_tiling[0], mr.uv_tiling[1], mr.uv_offset[0], mr.uv_offset[1],
+        );
+        match std::fs::write(&out, body) {
+            Ok(()) => {
+                self.refresh_assets();
+                self.selected_asset = Some(out.clone());
+                self.log("INFO", format!("Saved material -> '{}'", self.asset_rel(&out)));
+            }
+            Err(err) => self.log("ERR", format!("Save material failed: {err}")),
+        }
+    }
+
+    pub fn assign_project_texture(
+        &mut self,
+        asset_idx: usize,
+        is_normal: bool,
+        app: &mut App,
+        renderer: Option<&mut SceneRenderer>,
+    ) {
+        let Some(entry) = self.asset_index.get(asset_idx).cloned() else { return };
+        let Some(e) = self.inspected_entity() else { return };
+        let existing = self
+            .custom_textures
+            .iter()
+            .find(|(n, _, nrm)| *n == entry.name && *nrm == is_normal)
+            .map(|(_, lid, _)| *lid);
+        let layer_id = if let Some(lid) = existing {
+            lid
+        } else if let Some(r) = renderer
+            && let Ok(img) = image::open(&entry.path)
+        {
+            let rgba = img.to_rgba8();
+            let (w, h) = rgba.dimensions();
+            let lid = if is_normal {
+                r.upload_normal_rgba(w, h, rgba.as_raw())
+            } else {
+                r.upload_albedo_rgba(w, h, rgba.as_raw())
+            };
+            self.custom_textures.push((entry.name.clone(), lid, is_normal));
+            lid
+        } else {
+            return;
+        };
+        if let Some(mut mr) = app.world.get_mut::<MeshRenderer>(e) {
+            if is_normal {
+                mr.normal_tex = layer_id;
+            } else {
+                mr.albedo_tex = layer_id;
+            }
+            self.scene_dirty = true;
+            app.tick_edit_only();
+            self.log("INFO", format!("Assigned texture '{}' (layer #{layer_id})", entry.name));
+        }
+    }
+
+    pub fn show_in_explorer(&mut self) {
+        let target = self.selected_asset.clone().unwrap_or_else(|| self.current_dir.clone());
+        #[cfg(target_os = "windows")]
+        {
+            let _ = std::process::Command::new("explorer")
+                .arg(format!("/select,{}", target.display()))
+                .spawn();
+        }
+        self.log("INFO", format!("Revealed in Explorer: {}", self.rel_path(&target)));
+    }
+
     pub fn open_asset(&mut self, path: &Path, app: &mut App, renderer: Option<&mut SceneRenderer>) {
         let name = path.file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_default();
         let ext = path.extension().and_then(|e| e.to_str()).unwrap_or("").to_ascii_lowercase();
@@ -213,12 +426,12 @@ impl EditorState {
                     Err(err) => self.log("ERR", format!("GLB import failed: {err}")),
                 }
             }
-        } else if matches!(ext.as_str(), "js" | "ts" | "rs") {
+        } else if matches!(ext.as_str(), "js" | "ts" | "rs" | "wgsl") {
             let rel = self.rel_path(path);
             self.agent.sessions.active_mut().attach(ContextAttachment::File { path: rel.clone() });
             self.log("INFO", format!("Attached '{rel}' to AI Agent context"));
         } else {
-            self.log("INFO", format!("No editor registered for '{name}'"));
+            self.log("INFO", format!("Selected '{name}' in Inspector"));
         }
     }
 }

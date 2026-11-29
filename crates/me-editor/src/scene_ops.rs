@@ -1,5 +1,6 @@
-//! Scene CRUD, Play/Pause/Step simulation control, GameObject spawning, and Component ops
-//! for `EditorState`. Kept separate from `state.rs` so both modules stay compact and readable.
+//! Scene CRUD, Play/Pause/Step simulation control, Unity GameObject factory (all 6 primitives,
+//! lights, camera, audio, timeline), entity Cut/Copy/Paste/Paste-As-Child clipboard, Prefab export,
+//! and Component ops for `EditorState`.
 
 use crate::asset_import;
 use crate::state::{EditorState, FocusedInput, ViewportTab};
@@ -11,9 +12,10 @@ use me_ecs::{Entity, LocalTransform, ParentEntity};
 use me_physics::{BodyKind, Collider3D, ColliderShape3D, PhysicsWorld2D, PhysicsWorld3D, RigidBody3D};
 use me_render::{Camera3D, DirectionalLight, MeshRenderer, PointLight, SceneRenderer};
 use me_scene::{
-    capture_scene_snapshot, restore_scene_snapshot, save_scene_ron, SceneActive, SceneName,
-    SceneOp, TransactionBatch, TransactionLog,
+    capture_scene_snapshot, restore_scene_snapshot, save_scene_ron, PrefabAsset, SceneActive,
+    SceneName, SceneOp, TransactionBatch, TransactionLog, SCENE_SCHEMA_VERSION,
 };
+use me_ui::DockTab;
 
 impl EditorState {
     pub fn select_by_name(&mut self, app: &mut App, target: &str) {
@@ -59,6 +61,11 @@ impl EditorState {
         self.edit_snapshot = Some(capture_scene_snapshot(&mut app.world, "EditWorldBackup"));
         self.pre_play_viewport_tab = self.viewport_tab;
         self.viewport_tab = ViewportTab::Game;
+        if self.game_maximize_on_play {
+            self.dock.maximized = Some(DockTab::new("game_view", "Game", true));
+        } else if !self.dock.is_tab_active("game_view") {
+            self.open_dock_panel("game_view", "Game", &["scene_view"]);
+        }
         self.is_playing = true;
         self.is_paused = false;
         self.play_step_count = 0;
@@ -69,17 +76,9 @@ impl EditorState {
 
     pub fn toggle_pause(&mut self) {
         self.is_paused = !self.is_paused;
-        self.log(
-            "INFO",
-            if self.is_paused {
-                "Simulation paused"
-            } else {
-                "Simulation resumed"
-            },
-        );
+        self.log("INFO", if self.is_paused { "Simulation paused" } else { "Simulation resumed" });
     }
 
-    /// Unity `Step` button: enters Play Mode (paused) if stopped, then advances exactly 1 fixed step.
     pub fn step_play_frame(&mut self, app: &mut App) {
         if !self.is_playing {
             self.enter_play_mode(app);
@@ -88,10 +87,7 @@ impl EditorState {
         let step_dt = app.world.resource::<Time>().fixed_dt.max(1.0 / 120.0);
         app.tick(step_dt);
         self.play_step_count += 1;
-        self.log(
-            "INFO",
-            format!("Stepped 1 frame ({:.2} ms, step #{})", step_dt * 1000.0, self.play_step_count),
-        );
+        self.log("INFO", format!("Stepped 1 frame ({:.2} ms, step #{})", step_dt * 1000.0, self.play_step_count));
     }
 
     pub fn exit_play_mode(&mut self, app: &mut App) -> f64 {
@@ -106,6 +102,12 @@ impl EditorState {
         self.is_playing = false;
         self.is_paused = false;
         self.viewport_tab = self.pre_play_viewport_tab;
+        if self.game_maximize_on_play {
+            self.dock.maximized = None;
+        }
+        if self.pre_play_viewport_tab == ViewportTab::Scene && !self.dock.is_tab_active("scene_view") {
+            self.open_dock_panel("scene_view", "Scene", &["game_view"]);
+        }
         self.selected = None;
         app.tick_edit_only();
         let ms = t0.elapsed().as_secs_f64() * 1000.0;
@@ -156,12 +158,14 @@ impl EditorState {
         res
     }
 
-    /// Unity-complete GameObject factory: Empty, Child, 3D Primitives, Lights, Camera, Audio, Physics Box.
+    /// Unity-complete GameObject factory: Empty, Child, 6 3D Primitives, Lights, Camera, Audio, Timeline, Physics.
     pub fn spawn_gameobject(&mut self, kind: &str, parent: Option<Entity>, app: &mut App) {
         let count = app.world.entities().len();
         let offset_x = ((count % 5) as f32 - 2.0) * 1.1;
         let translation = if parent.is_some() {
             [0.0, 0.5, 0.0]
+        } else if let Some((_, hit_pt)) = self.scene_ctx_hit.take() {
+            [hit_pt.x, hit_pt.y + 0.5, hit_pt.z]
         } else {
             [offset_x, if kind == "physics_box" { 3.0 } else { 1.0 }, 0.0]
         };
@@ -169,10 +173,16 @@ impl EditorState {
             "empty" | "child" => (format!("GameObject_{count}"), None, None),
             "sphere" => (format!("Sphere_{count}"), Some((1, [0.92, 0.45, 0.24, 1.0], 0.5, 0.25, 0)), None),
             "plane" => (format!("Plane_{count}"), Some((2, [0.42, 0.46, 0.52, 1.0], 0.05, 0.8, 0)), None),
+            "capsule" => (format!("Capsule_{count}"), Some((3, [0.40, 0.82, 0.65, 1.0], 0.2, 0.32, 0)), None),
+            "cylinder" => (format!("Cylinder_{count}"), Some((4, [0.76, 0.58, 0.92, 1.0], 0.25, 0.35, 0)), None),
+            "quad" => (format!("Quad_{count}"), Some((5, [0.88, 0.88, 0.92, 1.0], 0.05, 0.6, 0)), None),
             "light" | "point_light" => (format!("PointLight_{count}"), None, Some(([1.0, 0.82, 0.52], 12.0, 14.0))),
+            "spot_light" => (format!("SpotLight_{count}"), None, Some(([0.75, 0.88, 1.0], 18.0, 18.0))),
             "dir_light" => (format!("DirectionalLight_{count}"), None, None),
             "camera" => (format!("Camera_{count}"), None, None),
             "audio_source" => (format!("AudioSource_{count}"), None, None),
+            "audio_listener" => (format!("AudioListener_{count}"), None, None),
+            "timeline_director" => (format!("TimelineDirector_{count}"), None, None),
             "physics_box" => (format!("PhysicsCube_{count}"), Some((0, [0.30, 0.78, 0.62, 1.0], 0.15, 0.4, 0)), None),
             _ => (format!("Cube_{count}"), Some((0, [0.28, 0.62, 0.96, 1.0], 0.2, 0.35, 0)), None),
         };
@@ -194,30 +204,146 @@ impl EditorState {
             if let Some(p) = parent {
                 let reparent = TransactionBatch {
                     label: "set_parent".into(),
-                    ops: vec![SceneOp::SetParent {
-                        entity_bits: e.to_bits(),
-                        parent_bits: Some(p.to_bits()),
-                    }],
+                    ops: vec![SceneOp::SetParent { entity_bits: e.to_bits(), parent_bits: Some(p.to_bits()) }],
                 };
                 let _ = self.commit_tx(app, reparent);
             }
             match kind {
-                "dir_light" => {
-                    app.world.entity_mut(e).insert(DirectionalLight::default());
-                }
-                "camera" => {
-                    app.world.entity_mut(e).insert(Camera3D { active: false, ..Default::default() });
-                }
-                "audio_source" => {
-                    app.world.entity_mut(e).insert(AudioSource { clip_id: "chime".into(), ..Default::default() });
-                }
-                "physics_box" => {
-                    app.world.entity_mut(e).insert((RigidBody3D::default(), Collider3D::default()));
-                }
+                "dir_light" => { app.world.entity_mut(e).insert(DirectionalLight::default()); }
+                "camera" => { app.world.entity_mut(e).insert(Camera3D { active: false, ..Default::default() }); }
+                "audio_source" => { app.world.entity_mut(e).insert(AudioSource { clip_id: "chime".into(), ..Default::default() }); }
+                "audio_listener" => { app.world.entity_mut(e).insert(AudioListener); }
+                "timeline_director" => { app.world.entity_mut(e).insert(TimelinePlayer { duration: 5.0, looping: true, ..Default::default() }); }
+                "physics_box" => { app.world.entity_mut(e).insert((RigidBody3D::default(), Collider3D::default())); }
                 _ => {}
             }
             app.tick_edit_only();
             self.select_entity(Some(e), app);
+        }
+    }
+
+    /// Unity `Create Empty Parent`: wraps selected entity under a new parent at its current origin.
+    pub fn create_empty_parent_selected(&mut self, app: &mut App) {
+        let Some(child) = self.selected else { return };
+        let tr = app.world.get::<LocalTransform>(child).copied().unwrap_or(LocalTransform::IDENTITY);
+        let old_parent = app.world.get::<ParentEntity>(child).map(|p| p.0);
+        let cname = app.world.get::<SceneName>(child).map(|n| n.0.clone()).unwrap_or_else(|| "Object".into());
+        let batch = TransactionBatch {
+            label: "create_empty_parent".into(),
+            ops: vec![SceneOp::Spawn {
+                name: format!("{cname}_Parent"),
+                tag: "Untagged".into(),
+                translation: tr.translation,
+                rotation: [0.0, 0.0, 0.0, 1.0],
+                scale: [1.0, 1.0, 1.0],
+                mesh: None,
+                point_light: None,
+            }],
+        };
+        if let Some(spawned) = self.commit_tx(app, batch)
+            && let Some(&parent_e) = spawned.first()
+        {
+            if let Some(op) = old_parent {
+                self.reparent_entity(parent_e, Some(op), app);
+            }
+            if let Some(mut c_tr) = app.world.get_mut::<LocalTransform>(child) {
+                c_tr.translation = [0.0; 3];
+            }
+            self.reparent_entity(child, Some(parent_e), app);
+            self.select_entity(Some(parent_e), app);
+        }
+    }
+
+    pub fn select_first_child(&mut self, app: &App) {
+        let Some(sel) = self.selected else { return };
+        for arch in app.world.archetypes().iter() {
+            for er in arch.entities() {
+                let e = er.id();
+                if app.world.get::<ParentEntity>(e).is_some_and(|p| p.0 == sel) {
+                    self.collapsed_nodes.remove(&sel.to_bits());
+                    self.select_entity(Some(e), app);
+                    return;
+                }
+            }
+        }
+    }
+
+    pub fn copy_hierarchy_path(&mut self, app: &App) {
+        let Some(mut cur) = self.selected else { return };
+        let mut parts = Vec::new();
+        for _ in 0..32 {
+            let n = app.world.get::<SceneName>(cur).map(|s| s.0.clone()).unwrap_or_else(|| format!("Entity#{}", cur.index()));
+            parts.push(n);
+            match app.world.get::<ParentEntity>(cur) {
+                Some(p) => cur = p.0,
+                None => break,
+            }
+        }
+        parts.reverse();
+        let path = parts.join("/");
+        self.clipboard_text = path.clone();
+        self.log("INFO", format!("Copied Hierarchy path: {path}"));
+    }
+
+    pub fn copy_selected_entity(&mut self, app: &mut App) {
+        let Some(e) = self.selected else { return };
+        let snap = capture_scene_snapshot(&mut app.world, "Clipboard");
+        if let Some(rec) = snap.entities.into_iter().find(|r| r.stable_id == e.to_bits()) {
+            let name = rec.name.clone();
+            self.copied_entity = Some(rec);
+            self.log("INFO", format!("Copied GameObject '{name}'"));
+        }
+    }
+
+    pub fn cut_selected_entity(&mut self, app: &mut App) {
+        self.copy_selected_entity(app);
+        self.delete_selected(app);
+    }
+
+    pub fn paste_entity(&mut self, as_child: bool, app: &mut App) {
+        let Some(rec) = self.copied_entity.clone() else { return };
+        let parent = if as_child { self.selected } else { None };
+        let offset = if as_child { [0.0, 0.0, 0.0] } else { [rec.translation[0] + 0.8, rec.translation[1], rec.translation[2]] };
+        let mesh = rec.mesh.as_ref().map(|m| (m.mesh_id, m.base_color, m.metallic, m.roughness, m.shading_model));
+        let point_light = rec.point_light.as_ref().map(|l| (l.color, l.intensity, l.range));
+        let batch = TransactionBatch {
+            label: "paste_entity".into(),
+            ops: vec![SceneOp::Spawn {
+                name: format!("{}_Paste", rec.name),
+                tag: rec.tag.clone(),
+                translation: offset,
+                rotation: rec.rotation,
+                scale: rec.scale,
+                mesh,
+                point_light,
+            }],
+        };
+        if let Some(spawned) = self.commit_tx(app, batch)
+            && let Some(&ne) = spawned.first()
+        {
+            if let Some(p) = parent {
+                self.reparent_entity(ne, Some(p), app);
+            }
+            self.select_entity(Some(ne), app);
+        }
+    }
+
+    pub fn save_selected_as_prefab(&mut self, app: &mut App) {
+        let Some(e) = self.selected else { return };
+        let snap = capture_scene_snapshot(&mut app.world, "PrefabCapture");
+        let Some(mut rec) = snap.entities.into_iter().find(|r| r.stable_id == e.to_bits()) else { return };
+        rec.parent_id = None;
+        let name = rec.name.clone();
+        let prefab = PrefabAsset { schema_version: SCENE_SCHEMA_VERSION, name: name.clone(), entities: vec![rec] };
+        let dir = self.assets_root.join("Prefabs");
+        let _ = std::fs::create_dir_all(&dir);
+        let out = dir.join(format!("{name}.prefab.ron"));
+        if let Ok(txt) = ron::ser::to_string_pretty(&prefab, ron::ser::PrettyConfig::default())
+            && std::fs::write(&out, txt).is_ok()
+        {
+            self.refresh_assets();
+            self.selected_asset = Some(out.clone());
+            self.log("INFO", format!("Saved Prefab -> '{}'", self.asset_rel(&out)));
         }
     }
 
@@ -247,7 +373,6 @@ impl EditorState {
         }
     }
 
-    /// True if `e` and all its ancestors are active (Unity `activeInHierarchy`).
     pub fn is_entity_active(app: &App, e: Entity) -> bool {
         let mut cur = Some(e);
         let mut guard = 0usize;
@@ -275,11 +400,7 @@ impl EditorState {
 
     pub fn begin_rename_selected(&mut self, app: &App) {
         let Some(e) = self.selected else { return };
-        let cur = app
-            .world
-            .get::<SceneName>(e)
-            .map(|n| n.0.clone())
-            .unwrap_or_else(|| format!("Entity#{}", e.index()));
+        let cur = app.world.get::<SceneName>(e).map(|n| n.0.clone()).unwrap_or_else(|| format!("Entity#{}", e.index()));
         self.rename_entity = Some(e);
         self.rename_draft = cur;
         self.focused_input = FocusedInput::HierarchyRename;
@@ -294,10 +415,7 @@ impl EditorState {
         }
         let batch = TransactionBatch {
             label: "rename_entity".into(),
-            ops: vec![SceneOp::SetName {
-                entity_bits: e.to_bits(),
-                name: new_name,
-            }],
+            ops: vec![SceneOp::SetName { entity_bits: e.to_bits(), name: new_name }],
         };
         let _ = self.commit_tx(app, batch);
     }
@@ -308,10 +426,7 @@ impl EditorState {
             return;
         }
         let next = match self.selected.and_then(|s| order.iter().position(|&e| e == s)) {
-            Some(idx) => {
-                let target = (idx as i32 + delta).clamp(0, order.len() as i32 - 1) as usize;
-                order[target]
-            }
+            Some(idx) => order[(idx as i32 + delta).clamp(0, order.len() as i32 - 1) as usize],
             None => order[0],
         };
         self.select_entity(Some(next), app);
@@ -320,11 +435,7 @@ impl EditorState {
     pub fn duplicate_selected(&mut self, app: &mut App) {
         let Some(e) = self.selected else { return };
         let Some(tr) = app.world.get::<LocalTransform>(e).copied() else { return };
-        let name = app
-            .world
-            .get::<SceneName>(e)
-            .map(|n| format!("{}_Copy", n.0))
-            .unwrap_or_else(|| "Entity_Copy".into());
+        let name = app.world.get::<SceneName>(e).map(|n| format!("{}_Copy", n.0)).unwrap_or_else(|| "Entity_Copy".into());
         let mesh = app.world.get::<MeshRenderer>(e).map(|m| (m.mesh_id, m.base_color, m.metallic, m.roughness, m.shading_model));
         let point_light = app.world.get::<PointLight>(e).map(|l| (l.color, l.intensity, l.range));
         let batch = TransactionBatch {
@@ -377,16 +488,6 @@ impl EditorState {
         let _ = self.commit_tx(app, batch);
     }
 
-    pub fn edit_selected_mesh(&mut self, app: &mut App, f: impl FnOnce(&mut MeshRenderer)) {
-        let Some(e) = self.selected else { return };
-        if let Some(mut mr) = app.world.get_mut::<MeshRenderer>(e) {
-            f(&mut mr);
-            self.scene_dirty = true;
-            app.tick_edit_only();
-        }
-    }
-
-    /// Add any real MEngine component (`me-render`, `me-physics`, `me-audio`, `me-anim`) to selected entity.
     pub fn add_component_selected(&mut self, app: &mut App, kind: &str) {
         let Some(e) = self.selected else {
             self.log("WARN", "Select a GameObject first before adding a Component");
@@ -394,57 +495,18 @@ impl EditorState {
         };
         let mut em = app.world.entity_mut(e);
         let label = match kind {
-            "mesh" => {
-                em.insert(MeshRenderer::default());
-                "MeshRenderer"
-            }
-            "camera" => {
-                em.insert(Camera3D { active: false, ..Default::default() });
-                "Camera"
-            }
-            "dir_light" => {
-                em.insert(DirectionalLight::default());
-                "DirectionalLight"
-            }
-            "light" | "point_light" => {
-                em.insert(PointLight::default());
-                "PointLight"
-            }
-            "rigidbody" => {
-                em.insert(RigidBody3D::default());
-                "RigidBody3D"
-            }
-            "rigidbody_static" => {
-                em.insert(RigidBody3D { kind: BodyKind::Fixed, ..Default::default() });
-                "RigidBody3D (Static)"
-            }
-            "collider_box" => {
-                em.insert(Collider3D::default());
-                "BoxCollider3D"
-            }
-            "collider_sphere" => {
-                em.insert(Collider3D { shape: ColliderShape3D::Ball { radius: 0.5 }, ..Default::default() });
-                "SphereCollider3D"
-            }
-            "collider_capsule" => {
-                em.insert(Collider3D {
-                    shape: ColliderShape3D::CapsuleY { half_height: 0.5, radius: 0.35 },
-                    ..Default::default()
-                });
-                "CapsuleCollider3D"
-            }
-            "audio_source" => {
-                em.insert(AudioSource { clip_id: "chime".into(), ..Default::default() });
-                "AudioSource"
-            }
-            "audio_listener" => {
-                em.insert(AudioListener);
-                "AudioListener"
-            }
-            "timeline" => {
-                em.insert(TimelinePlayer { duration: 4.0, looping: true, ..Default::default() });
-                "TimelinePlayer"
-            }
+            "mesh" => { em.insert(MeshRenderer::default()); "MeshFilter + MeshRenderer" }
+            "camera" => { em.insert(Camera3D { active: false, ..Default::default() }); "Camera" }
+            "dir_light" => { em.insert(DirectionalLight::default()); "DirectionalLight" }
+            "light" | "point_light" => { em.insert(PointLight::default()); "PointLight" }
+            "rigidbody" => { em.insert(RigidBody3D::default()); "RigidBody3D" }
+            "rigidbody_static" => { em.insert(RigidBody3D { kind: BodyKind::Fixed, ..Default::default() }); "RigidBody3D (Static)" }
+            "collider_box" => { em.insert(Collider3D::default()); "BoxCollider3D" }
+            "collider_sphere" => { em.insert(Collider3D { shape: ColliderShape3D::Ball { radius: 0.5 }, ..Default::default() }); "SphereCollider3D" }
+            "collider_capsule" => { em.insert(Collider3D { shape: ColliderShape3D::CapsuleY { half_height: 0.5, radius: 0.35 }, ..Default::default() }); "CapsuleCollider3D" }
+            "audio_source" => { em.insert(AudioSource { clip_id: "chime".into(), ..Default::default() }); "AudioSource" }
+            "audio_listener" => { em.insert(AudioListener); "AudioListener" }
+            "timeline" => { em.insert(TimelinePlayer { duration: 4.0, looping: true, ..Default::default() }); "TimelinePlayer" }
             _ => return,
         };
         self.scene_dirty = true;
@@ -484,78 +546,10 @@ impl EditorState {
             Err(err) => self.log("WARN", err),
         }
     }
-
-    pub fn create_asset_file(&mut self, kind: &str) {
-        let base = self.current_dir.clone();
-        let (stem, ext, content) = match kind {
-            "folder" => {
-                let mut idx = 1usize;
-                loop {
-                    let candidate = base.join(if idx == 1 { "NewFolder".into() } else { format!("NewFolder_{idx}") });
-                    if !candidate.exists() {
-                        match std::fs::create_dir_all(&candidate) {
-                            Ok(()) => {
-                                self.refresh_assets();
-                                self.open_folder(candidate);
-                                self.log("INFO", "Created new folder in Project");
-                            }
-                            Err(e) => self.log("ERR", format!("Create folder failed: {e}")),
-                        }
-                        return;
-                    }
-                    idx += 1;
-                }
-            }
-            "scene" => ("NewScene", "mscene.ron", "(\n    schema_version: 2,\n    name: \"NewScene\",\n    entities: [],\n)\n"),
-            "material" => ("NewMaterial", "mat.ron", "(\n    base_color: (0.85, 0.85, 0.88, 1.0),\n    metallic: 0.1,\n    roughness: 0.45,\n    shading_model: 0,\n)\n"),
-            "script" => ("NewBehaviour", "js", "// MEngine QuickJS script\nglobalThis.onBatchUpdate = function(dt, count, inBuf, cmdBuf) {\n    return 0;\n};\n"),
-            _ => return,
-        };
-        let mut idx = 1usize;
-        loop {
-            let fname = if idx == 1 {
-                format!("{stem}.{ext}")
-            } else {
-                format!("{stem}_{idx}.{ext}")
-            };
-            let candidate = base.join(&fname);
-            if !candidate.exists() {
-                match std::fs::write(&candidate, content) {
-                    Ok(()) => {
-                        self.refresh_assets();
-                        self.selected_asset = Some(candidate);
-                        self.log("INFO", format!("Created asset '{fname}'"));
-                    }
-                    Err(e) => self.log("ERR", format!("Create asset failed: {e}")),
-                }
-                return;
-            }
-            idx += 1;
-        }
-    }
-
-    pub fn show_in_explorer(&mut self) {
-        let target = self
-            .selected_asset
-            .clone()
-            .unwrap_or_else(|| self.current_dir.clone());
-        #[cfg(target_os = "windows")]
-        {
-            let _ = std::process::Command::new("explorer")
-                .arg(format!("/select,{}", target.display()))
-                .spawn();
-        }
-        self.log("INFO", format!("Revealed in Explorer: {}", self.rel_path(&target)));
-    }
 }
 
 fn reset_physics_worlds(app: &mut App) {
-    let gravity = app
-        .world
-        .get_resource::<PhysicsWorld3D>()
-        .map(|p| p.gravity)
-        .unwrap_or(Vec3::new(0.0, -9.81, 0.0));
-    let pw3 = PhysicsWorld3D { gravity, ..Default::default() };
-    app.world.insert_resource(pw3);
+    let gravity = app.world.get_resource::<PhysicsWorld3D>().map(|p| p.gravity).unwrap_or(Vec3::new(0.0, -9.81, 0.0));
+    app.world.insert_resource(PhysicsWorld3D { gravity, ..Default::default() });
     app.world.insert_resource(PhysicsWorld2D::default());
 }

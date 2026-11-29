@@ -1,9 +1,12 @@
-//! Keyboard & IME input routing for `EditorInputController` (text inputs + Unity shortcuts).
+//! Panel-aware keyboard & IME input routing:
+//! - `Shift+Space`: Toggle Maximize on the focused Dock panel (Unity signature shortcut!)
+//! - Panel-aware `F2` (Rename asset in Project vs GameObject in Hierarchy), `Delete` (Delete asset vs GameObject),
+//!   `Ctrl+D` (Duplicate asset vs GameObject), `Ctrl+X/C/V` & `Ctrl+Shift+V` (Entity clipboard), `Ctrl+Alt+C` (Copy Asset Path).
 
-use crate::control_actions::{set_view_mode, toggle_bottom, toggle_play};
+use crate::control_actions::{set_view_mode, toggle_play};
 use crate::controls::{ActiveDrag, EditorInputController};
 use crate::inspector_actions::{commit_inspector_name, commit_inspector_number};
-use crate::state::{ActiveModal, BottomTab, EditorState, FocusPanel, FocusedInput, OpenMenu, ViewportTab};
+use crate::state::{ActiveModal, EditorState, FocusPanel, FocusedInput, OpenMenu, ViewportTab};
 use me_app::App;
 use me_render::{DebugViewMode, GizmoMode, SceneRenderer};
 use winit::event::KeyEvent;
@@ -14,6 +17,7 @@ pub fn push_text(state: &mut EditorState, s: &str) {
         FocusedInput::AgentPrompt => state.agent_draft.push_str(s),
         FocusedInput::HierarchySearch => state.hierarchy_search.push_str(s),
         FocusedInput::HierarchyRename => state.rename_draft.push_str(s),
+        FocusedInput::ProjectRename => state.asset_rename_draft.push_str(s),
         FocusedInput::InspectorName => state.insp_name_draft.push_str(s),
         FocusedInput::InspectorNumber => {
             for ch in s.chars() {
@@ -52,6 +56,7 @@ impl EditorInputController {
                 Some(KeyCode::Escape) => {
                     state.focused_input = FocusedInput::None;
                     state.rename_entity = None;
+                    state.rename_asset_path = None;
                     state.numeric_field = None;
                     state.ime_preedit.clear();
                     return;
@@ -61,6 +66,7 @@ impl EditorInputController {
                         FocusedInput::AgentPrompt => { state.agent_draft.pop(); }
                         FocusedInput::HierarchySearch => { state.hierarchy_search.pop(); state.hier_scroll = 0.0; }
                         FocusedInput::HierarchyRename => { state.rename_draft.pop(); }
+                        FocusedInput::ProjectRename => { state.asset_rename_draft.pop(); }
                         FocusedInput::InspectorName => { state.insp_name_draft.pop(); }
                         FocusedInput::InspectorNumber => { state.numeric_draft.pop(); }
                         FocusedInput::AssetSearch => { state.asset_search.pop(); state.assets_scroll = 0.0; }
@@ -71,15 +77,16 @@ impl EditorInputController {
                     return;
                 }
                 Some(KeyCode::Enter) => {
-                    if state.focused_input == FocusedInput::AgentPrompt {
-                        let prompt = std::mem::take(&mut state.agent_draft);
-                        state.submit_agent_prompt(prompt, app, renderer);
-                    } else if state.focused_input == FocusedInput::HierarchyRename {
-                        state.commit_rename(app);
-                    } else if state.focused_input == FocusedInput::InspectorName {
-                        commit_inspector_name(state, app);
-                    } else if state.focused_input == FocusedInput::InspectorNumber {
-                        commit_inspector_number(state, app);
+                    match state.focused_input {
+                        FocusedInput::AgentPrompt => {
+                            let prompt = std::mem::take(&mut state.agent_draft);
+                            state.submit_agent_prompt(prompt, app, renderer);
+                        }
+                        FocusedInput::HierarchyRename => state.commit_rename(app),
+                        FocusedInput::ProjectRename => state.commit_asset_rename(),
+                        FocusedInput::InspectorName => commit_inspector_name(state, app),
+                        FocusedInput::InspectorNumber => commit_inspector_number(state, app),
+                        _ => state.focused_input = FocusedInput::None,
                     }
                     return;
                 }
@@ -102,20 +109,36 @@ impl EditorInputController {
         let Some(code) = code else { return };
         let shift = self.modifiers.shift_key();
         let alt = self.modifiers.alt_key();
+        let in_project = matches!(state.focus_panel, FocusPanel::Project | FocusPanel::Assets);
+
         match code {
             KeyCode::Escape if pressed => {
                 if state.open_menu != OpenMenu::None {
-                    state.open_menu = OpenMenu::None;
+                    state.close_menus();
                 } else if state.active_modal != ActiveModal::None {
                     state.active_modal = ActiveModal::None;
+                } else if state.dock_drag.is_some() {
+                    state.dock_drag = None;
+                    self.active_drag = None;
                 }
             }
-            KeyCode::KeyB if pressed && ctrl && shift => {
-                state.active_modal = ActiveModal::BuildSettings;
-            }
+            KeyCode::Space if pressed && shift => state.toggle_maximize_focused_panel(),
+            KeyCode::KeyB if pressed && ctrl && shift => state.active_modal = ActiveModal::BuildSettings,
             KeyCode::KeyZ if pressed && ctrl => { let _ = state.undo(app); }
             KeyCode::KeyY if pressed && ctrl => { let _ = state.redo(app); }
-            KeyCode::KeyD if pressed && ctrl => state.duplicate_selected(app),
+            KeyCode::KeyX if pressed && ctrl && !in_project => state.cut_selected_entity(app),
+            KeyCode::KeyC if pressed && ctrl && alt => state.copy_selected_asset_path(),
+            KeyCode::KeyC if pressed && ctrl && shift => state.open_dock_panel("console", "Console", &["project", "profiler"]),
+            KeyCode::KeyC if pressed && ctrl && !in_project => state.copy_selected_entity(app),
+            KeyCode::KeyV if pressed && ctrl && shift && !in_project => state.paste_entity(true, app),
+            KeyCode::KeyV if pressed && ctrl && !in_project => state.paste_entity(false, app),
+            KeyCode::KeyD if pressed && ctrl => {
+                if in_project {
+                    state.duplicate_selected_asset();
+                } else {
+                    state.duplicate_selected(app);
+                }
+            }
             KeyCode::KeyS if pressed && ctrl => state.save_current_scene(app),
             KeyCode::KeyN if pressed && ctrl && shift => state.spawn_gameobject("empty", None, app),
             KeyCode::KeyN if pressed && alt && shift => state.spawn_gameobject("child", state.selected, app),
@@ -129,20 +152,28 @@ impl EditorInputController {
                 state.refresh_assets();
                 state.log("INFO", "Refreshed Asset Database");
             }
-            KeyCode::KeyC if pressed && ctrl && shift => toggle_bottom(state, BottomTab::Console, false),
-            KeyCode::Digit1 if pressed && ctrl => state.viewport_tab = ViewportTab::Scene,
-            KeyCode::Digit2 if pressed && ctrl => state.viewport_tab = ViewportTab::Game,
-            KeyCode::Digit7 if pressed && ctrl => toggle_bottom(state, BottomTab::Profiler, false),
-            KeyCode::KeyB if pressed && ctrl => state.show_sidebar = !state.show_sidebar,
-            KeyCode::KeyJ if pressed && ctrl => state.show_bottom = !state.show_bottom,
-            KeyCode::F2 if pressed => state.begin_rename_selected(app),
+            KeyCode::Digit1 if pressed && ctrl => {
+                state.viewport_tab = ViewportTab::Scene;
+                state.open_dock_panel("scene_view", "Scene", &["game_view"]);
+            }
+            KeyCode::Digit2 if pressed && ctrl => {
+                state.viewport_tab = ViewportTab::Game;
+                state.open_dock_panel("game_view", "Game", &["scene_view"]);
+            }
+            KeyCode::Digit3 if pressed && ctrl => state.open_dock_panel("inspector", "Inspector", &["lighting"]),
+            KeyCode::Digit4 if pressed && ctrl => state.open_dock_panel("hierarchy", "Hierarchy", &["scene_view"]),
+            KeyCode::Digit5 if pressed && ctrl => state.open_dock_panel("project", "Project", &["console"]),
+            KeyCode::Digit7 if pressed && ctrl => state.open_dock_panel("profiler", "Profiler", &["console", "project"]),
+            KeyCode::F2 if pressed => {
+                if in_project {
+                    state.begin_rename_selected_asset();
+                } else {
+                    state.begin_rename_selected(app);
+                }
+            }
             KeyCode::KeyA if pressed && alt && shift => state.toggle_active_selected(app),
-            KeyCode::ArrowDown if pressed && state.focus_panel == FocusPanel::Hierarchy => {
-                state.step_hierarchy_selection(1, app);
-            }
-            KeyCode::ArrowUp if pressed && state.focus_panel == FocusPanel::Hierarchy => {
-                state.step_hierarchy_selection(-1, app);
-            }
+            KeyCode::ArrowDown if pressed && state.focus_panel == FocusPanel::Hierarchy => state.step_hierarchy_selection(1, app),
+            KeyCode::ArrowUp if pressed && state.focus_panel == FocusPanel::Hierarchy => state.step_hierarchy_selection(-1, app),
             KeyCode::ArrowLeft if pressed && state.focus_panel == FocusPanel::Hierarchy => {
                 if let Some(e) = state.selected {
                     state.collapsed_nodes.insert(e.to_bits());
@@ -153,33 +184,44 @@ impl EditorInputController {
                     state.collapsed_nodes.remove(&e.to_bits());
                 }
             }
-            KeyCode::Delete if pressed => state.delete_selected(app),
+            KeyCode::Delete if pressed => {
+                if in_project {
+                    state.delete_selected_asset();
+                } else {
+                    state.delete_selected(app);
+                }
+            }
             KeyCode::KeyF if pressed && !ctrl => state.focus_selected(app),
             KeyCode::KeyW if !ctrl => {
-                if pressed { state.gizmo_mode = GizmoMode::Translate; }
+                if pressed && !matches!(self.active_drag, Some(ActiveDrag::SceneRmb { orbiting: true, .. })) {
+                    state.gizmo_mode = GizmoMode::Translate;
+                }
                 self.move_axes[2] = if pressed { -1.0 } else { 0.0 };
             }
             KeyCode::KeyS if !ctrl => self.move_axes[2] = if pressed { 1.0 } else { 0.0 },
             KeyCode::KeyA if !ctrl => self.move_axes[0] = if pressed { -1.0 } else { 0.0 },
             KeyCode::KeyD if !ctrl => self.move_axes[0] = if pressed { 1.0 } else { 0.0 },
             KeyCode::KeyQ if !ctrl => {
-                if pressed && !matches!(self.active_drag, Some(ActiveDrag::Orbit)) {
+                if pressed && !matches!(self.active_drag, Some(ActiveDrag::SceneRmb { orbiting: true, .. })) {
                     state.gizmo_mode = GizmoMode::View;
                 }
                 self.move_axes[1] = if pressed { -1.0 } else { 0.0 };
             }
             KeyCode::KeyE if !ctrl => {
-                if pressed { state.gizmo_mode = GizmoMode::Rotate; }
+                if pressed && !matches!(self.active_drag, Some(ActiveDrag::SceneRmb { orbiting: true, .. })) {
+                    state.gizmo_mode = GizmoMode::Rotate;
+                }
                 self.move_axes[1] = if pressed { 1.0 } else { 0.0 };
             }
             KeyCode::KeyR if pressed && !ctrl => state.gizmo_mode = GizmoMode::Scale,
-            KeyCode::Space if pressed => toggle_play(state, app),
+            KeyCode::Space if pressed && !shift => toggle_play(state, app),
             KeyCode::Digit1 if pressed && !ctrl => set_view_mode(app, DebugViewMode::Lit),
             KeyCode::Digit2 if pressed && !ctrl => set_view_mode(app, DebugViewMode::Normal),
             KeyCode::Digit3 if pressed && !ctrl => set_view_mode(app, DebugViewMode::Albedo),
             KeyCode::Digit4 if pressed && !ctrl => set_view_mode(app, DebugViewMode::Wireframe),
             KeyCode::Digit5 if pressed && !ctrl => set_view_mode(app, DebugViewMode::Depth),
             KeyCode::Digit6 if pressed && !ctrl => set_view_mode(app, DebugViewMode::Overdraw),
+            KeyCode::Digit7 if pressed && !ctrl => set_view_mode(app, DebugViewMode::ShadedWireframe),
             _ => {}
         }
     }

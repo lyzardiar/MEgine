@@ -2,6 +2,7 @@
 //! axis-line/ring drag projection, and scene entity BVH ray picking.
 
 use crate::extract::MeshRenderer;
+use crate::primitives::builtin_mesh_aabb;
 use me_base::{Mat4, Quat, Vec2, Vec3, Vec4};
 use me_ecs::spatial_bvh::{Aabb3, Bvh3D, BvhItem, Ray3, RayHit3};
 use me_ecs::{Entity, World, WorldTransform};
@@ -165,16 +166,14 @@ pub fn pick_entity_ray_filtered(
         .filter(|(e, _, _)| allow(*e))
         .map(|(e, wt, mr)| {
             let mat = wt.to_mat4();
-            let c = wt.translation();
-            let base_half = if mr.mesh_id == 2 {
-                Vec3::new(10.0, 0.06, 10.0)
-            } else {
-                Vec3::splat(0.55)
-            };
+            let (mn, mx) = builtin_mesh_aabb(mr.mesh_id);
+            let local_half = (Vec3::from_array(mx) - Vec3::from_array(mn)).abs() * 0.5;
+            let local_center = (Vec3::from_array(mn) + Vec3::from_array(mx)) * 0.5;
+            let c = mat.transform_point3(local_center);
             let sx = mat.x_axis.truncate().length().max(0.1);
             let sy = mat.y_axis.truncate().length().max(0.1);
             let sz = mat.z_axis.truncate().length().max(0.1);
-            let half = Vec3::new(base_half.x * sx, base_half.y * sy, base_half.z * sz);
+            let half = Vec3::new(local_half.x * sx, local_half.y * sy, local_half.z * sz);
             BvhItem {
                 entity: e,
                 bounds: Aabb3::new(c - half, c + half),

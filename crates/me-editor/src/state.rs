@@ -1,22 +1,23 @@
 //! Full interactive editor state:
-//! - Orbit/FPS 3D camera + `F` focus + axis presets + World Grid / XYZ Gizmo toggles
-//! - Unity Play / Pause / Step simulation state, Layout presets, Handle Space / Pivot / Snap
-//! - Sidebar (real parent/child Hierarchy + optional Assets tree) + Unity Project/Console/Profiler/Timeline
-//! - Timestamped filterable Console, Agent chat, hover / double-click / scroll state for the UI kit.
+//! - True recursive `DockWorkspace` (all 10 panels dockable, splittable, floatable, maximizable, RON-persisted)
+//! - Cascading submenu state, entity & component clipboards, Project inline `F2` rename, and custom texture bank
+//! - Dual-mode interactive 3D Mesh / Material Preview orbit state & live `MeshMetadata` snapshot.
 
 pub use crate::theme_ext::{
     euler_deg_to_quat, layer_name, quat_to_euler_deg, ActiveModal, AssetFavorite, AssetTypeFilter,
-    BottomTab, BuildTarget, ColorTarget, EditorLayout, GameAspect, HandlePivot, HandleSpace,
-    OpenMenu, RightTab, SettingsCategory, ViewportTab, UNITY_LAYERS, UNITY_TAGS,
+    BuildTarget, ColorTarget, CompKind, EditorLayout, GameAspect, HandlePivot, HandleSpace,
+    OpenMenu, PreviewMode, SettingsCategory, ViewportTab, UNITY_LAYERS, UNITY_TAGS,
 };
 use me_agent::{
     AgentHost, AgentKernel, AgentOrchestrator, AgentSandboxConfig, ContextAttachment, StepOutcome,
 };
 use me_app::App;
 use me_base::Vec3;
-use me_ecs::Entity;
-use me_render::{GizmoAxis, GizmoMode, SceneRenderer};
-use me_scene::{SceneAsset, SceneName};
+use me_ecs::{Entity, LocalTransform};
+use me_render::{DebugViewMode, GizmoAxis, GizmoMode, MeshMetadata, MeshRenderer, SceneRenderer};
+use me_scene::{EntityRecord, SceneAsset, SceneName};
+use me_ui::{DockDropZone, DockTab, DockWorkspace, SplitAxis, UiRect};
+use std::cell::{Cell, RefCell};
 use std::collections::{HashMap, HashSet, VecDeque};
 use std::path::PathBuf;
 use std::time::Instant;
@@ -28,6 +29,7 @@ pub enum FocusedInput {
     AgentPrompt,
     HierarchySearch,
     HierarchyRename,
+    ProjectRename,
     InspectorName,
     InspectorNumber,
     AssetSearch,
@@ -35,7 +37,6 @@ pub enum FocusedInput {
     ConsoleSearch,
 }
 
-/// Which panel last received a click (drives focused vs. unfocused selection colors).
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
 pub enum FocusPanel {
     #[default]
@@ -45,9 +46,9 @@ pub enum FocusPanel {
     Scene,
     Game,
     Inspector,
+    Console,
 }
 
-/// Window chrome actions requested by the custom title bar (consumed by `main.rs`).
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum WindowAction {
     Minimize,
@@ -71,7 +72,24 @@ pub struct ConsoleEntry {
     pub message: String,
 }
 
+#[derive(Clone, Debug)]
+pub struct DockDragPreview {
+    pub src_path: String,
+    pub src_idx: usize,
+    pub label: String,
+    pub cursor: [f32; 2],
+    pub target: Option<(String, UiRect, DockDropZone)>,
+    pub float_drop: bool,
+}
+
 pub struct EditorState {
+    pub dock: DockWorkspace,
+    pub show_activity_bar: bool,
+    pub dock_drag: Option<DockDragPreview>,
+    pub dock_leaf_rects: RefCell<Vec<(String, UiRect)>>,
+    pub dock_split_rects: RefCell<Vec<(String, SplitAxis, UiRect)>>,
+    pub context_dock_target: Option<(String, usize)>,
+
     pub selected: Option<Entity>,
     pub gizmo_mode: GizmoMode,
     pub handle_space: HandleSpace,
@@ -91,7 +109,6 @@ pub struct EditorState {
     pub scene_dirty: bool,
     pub(crate) edit_snapshot: Option<SceneAsset>,
 
-    // Unity × PinK workspace layout
     pub layout: EditorLayout,
     pub viewport_tab: ViewportTab,
     pub(crate) pre_play_viewport_tab: ViewportTab,
@@ -100,22 +117,20 @@ pub struct EditorState {
     pub game_maximize_on_play: bool,
     pub game_mute_audio: bool,
     pub game_show_gizmos: bool,
-    pub right_tab: RightTab,
-    pub bottom_tab: BottomTab,
     pub open_menu: OpenMenu,
+    pub submenu_id: Option<String>,
+    pub context_anchor_id: String,
     pub focus_panel: FocusPanel,
-    pub left_w: f32,
+
+    // Legacy sidebar split + component fold states
     pub left_split_ratio: f32,
-    pub insp_w: f32,
-    pub bottom_h: f32,
-    pub show_sidebar: bool,
     pub show_sidebar_assets: bool,
-    pub show_bottom: bool,
-    pub show_right: bool,
     pub fold_hierarchy: bool,
     pub fold_assets: bool,
     pub fold_transform: bool,
+    pub fold_mesh_filter: bool,
     pub fold_mesh: bool,
+    pub fold_material: bool,
     pub fold_light: bool,
     pub fold_camera: bool,
     pub fold_rigidbody: bool,
@@ -126,13 +141,27 @@ pub struct EditorState {
     pub locked_entity: Option<Entity>,
     pub uniform_scale_lock: bool,
     pub show_material_preview: bool,
+    pub preview_mode: PreviewMode,
+    pub preview_debug: DebugViewMode,
+    pub preview_yaw: f32,
+    pub preview_pitch: f32,
+    pub preview_zoom: f32,
+    pub mesh_registry_snapshot: Vec<MeshMetadata>,
+    pub inspected_glb_meta: RefCell<Option<(PathBuf, MeshMetadata)>>,
+    pub custom_textures: Vec<(String, u32, bool)>,
+
     pub color_target: Option<ColorTarget>,
+    pub context_comp: Option<CompKind>,
+    pub copied_entity: Option<EntityRecord>,
+    pub copied_transform: Option<LocalTransform>,
+    pub copied_mesh_renderer: Option<MeshRenderer>,
+    pub clipboard_text: String,
+    pub scene_ctx_hit: Option<(Entity, Vec3)>,
     pub insp_name_draft: String,
     pub numeric_field: Option<String>,
     pub numeric_draft: String,
     pub active_scene_name: String,
 
-    // Interaction (hover / scroll / double-click)
     pub hovered: String,
     pub hier_scroll: f32,
     pub assets_scroll: f32,
@@ -140,18 +169,15 @@ pub struct EditorState {
     pub console_scroll: f32,
     pub insp_scroll: f32,
     pub last_click: Option<(String, Instant)>,
-    /// Max scroll offsets published by the builders: [hierarchy, assets, project, inspector].
-    pub scroll_max: std::cell::Cell<[f32; 4]>,
+    pub scroll_max: Cell<[f32; 4]>,
     pub window_action: Option<WindowAction>,
     pub gpu_label: String,
 
-    // 3D Orbit / Fly camera state
     pub cam_target: Vec3,
     pub cam_yaw: f32,
     pub cam_pitch: f32,
     pub cam_distance: f32,
 
-    // Text focus & drafts
     pub focused_input: FocusedInput,
     pub hierarchy_search: String,
     pub asset_search: String,
@@ -160,18 +186,18 @@ pub struct EditorState {
     pub agent_draft: String,
     pub ime_preedit: String,
 
-    // Hierarchy
     pub collapsed_nodes: HashSet<u64>,
     pub hidden_entities: HashSet<u64>,
     pub locked_entities: HashSet<u64>,
     pub rename_entity: Option<Entity>,
     pub rename_draft: String,
+    pub rename_asset_path: Option<PathBuf>,
+    pub asset_rename_draft: String,
     pub context_pos: [f32; 2],
     pub hier_drag_entity: Option<Entity>,
     pub hier_drop_target: Option<u64>,
-    pub visible_hier_order: std::cell::RefCell<Vec<Entity>>,
+    pub visible_hier_order: RefCell<Vec<Entity>>,
 
-    // Assets (sidebar tree + Unity-style Project panel)
     pub project_root: PathBuf,
     pub assets_root: PathBuf,
     pub current_dir: PathBuf,
@@ -179,7 +205,6 @@ pub struct EditorState {
     pub expanded_dirs: HashSet<PathBuf>,
     pub dir_cache: HashMap<PathBuf, Vec<DiskAssetEntry>>,
     pub asset_index: Vec<DiskAssetEntry>,
-    /// Directory -> indices into `asset_index` (already sorted dirs-first, by name).
     pub asset_children: HashMap<PathBuf, Vec<usize>>,
     pub project_favorite: Option<AssetFavorite>,
     pub project_type_filter: AssetTypeFilter,
@@ -187,7 +212,6 @@ pub struct EditorState {
     pub selected_asset: Option<PathBuf>,
     pub project_zoom: f32,
 
-    // Console (1:1 Unity: independent toggles, Collapse, Clear on Play, Error Pause, detail pane)
     pub console_show_info: bool,
     pub console_show_warn: bool,
     pub console_show_err: bool,
@@ -205,7 +229,6 @@ pub struct EditorState {
     pub build_dev: bool,
     started_at: Instant,
 
-    // Agent
     pub agent: AgentOrchestrator,
     pub agent_kernel: AgentKernel,
     pub show_sessions_drawer: bool,
@@ -220,7 +243,20 @@ impl Default for EditorState {
         let root = std::env::current_dir().unwrap_or_else(|_| PathBuf::from("."));
         let sample_assets = root.join("samples-v2/orca-suntemple/assets");
         let assets_root = if sample_assets.is_dir() { sample_assets } else { root.clone() };
+        let saved_dock = std::fs::read_to_string(root.join(".mengine/layouts/custom.ron"))
+            .ok()
+            .and_then(|s| ron::from_str::<DockWorkspace>(&s).ok());
+        let (dock, layout) = match saved_dock {
+            Some(ws) => (ws, EditorLayout::Custom),
+            None => (DockWorkspace::default_editor_layout(), EditorLayout::Default),
+        };
         let mut s = Self {
+            dock,
+            show_activity_bar: false,
+            dock_drag: None,
+            dock_leaf_rects: RefCell::new(Vec::new()),
+            dock_split_rects: RefCell::new(Vec::new()),
+            context_dock_target: None,
             selected: None,
             gizmo_mode: GizmoMode::Translate,
             handle_space: HandleSpace::Global,
@@ -239,7 +275,7 @@ impl Default for EditorState {
             time_scale: 1.0,
             scene_dirty: false,
             edit_snapshot: None,
-            layout: EditorLayout::Default,
+            layout,
             viewport_tab: ViewportTab::Scene,
             pre_play_viewport_tab: ViewportTab::Scene,
             game_aspect: GameAspect::Free,
@@ -247,22 +283,18 @@ impl Default for EditorState {
             game_maximize_on_play: false,
             game_mute_audio: false,
             game_show_gizmos: false,
-            right_tab: RightTab::Inspector,
-            bottom_tab: BottomTab::Project,
             open_menu: OpenMenu::None,
+            submenu_id: None,
+            context_anchor_id: String::new(),
             focus_panel: FocusPanel::Hierarchy,
-            left_w: 280.0,
             left_split_ratio: 0.56,
-            insp_w: 340.0,
-            bottom_h: 270.0,
-            show_sidebar: true,
             show_sidebar_assets: false,
-            show_bottom: true,
-            show_right: true,
             fold_hierarchy: false,
             fold_assets: false,
             fold_transform: false,
+            fold_mesh_filter: false,
             fold_mesh: false,
+            fold_material: false,
             fold_light: false,
             fold_camera: false,
             fold_rigidbody: false,
@@ -273,7 +305,21 @@ impl Default for EditorState {
             locked_entity: None,
             uniform_scale_lock: false,
             show_material_preview: true,
+            preview_mode: PreviewMode::Mesh,
+            preview_debug: DebugViewMode::Lit,
+            preview_yaw: 0.42,
+            preview_pitch: -0.22,
+            preview_zoom: 1.0,
+            mesh_registry_snapshot: Vec::new(),
+            inspected_glb_meta: RefCell::new(None),
+            custom_textures: Vec::new(),
             color_target: None,
+            context_comp: None,
+            copied_entity: None,
+            copied_transform: None,
+            copied_mesh_renderer: None,
+            clipboard_text: String::new(),
+            scene_ctx_hit: None,
             insp_name_draft: String::new(),
             numeric_field: None,
             numeric_draft: String::new(),
@@ -285,7 +331,7 @@ impl Default for EditorState {
             console_scroll: 0.0,
             insp_scroll: 0.0,
             last_click: None,
-            scroll_max: std::cell::Cell::new([0.0; 4]),
+            scroll_max: Cell::new([0.0; 4]),
             window_action: None,
             gpu_label: String::new(),
             cam_target: Vec3::new(-0.3, 0.7, 0.0),
@@ -304,10 +350,12 @@ impl Default for EditorState {
             locked_entities: HashSet::new(),
             rename_entity: None,
             rename_draft: String::new(),
+            rename_asset_path: None,
+            asset_rename_draft: String::new(),
             context_pos: [120.0, 120.0],
             hier_drag_entity: None,
             hier_drop_target: None,
-            visible_hier_order: std::cell::RefCell::new(Vec::new()),
+            visible_hier_order: RefCell::new(Vec::new()),
             project_root: root,
             current_dir: assets_root.clone(),
             assets_root,
@@ -348,7 +396,7 @@ impl Default for EditorState {
         let root_dir = s.assets_root.clone();
         s.expanded_dirs.insert(root_dir);
         s.refresh_assets();
-        s.log("INFO", "MEngine v2 editor started");
+        s.log("INFO", "MEngine v2 Unity-aligned native editor ready");
         s.log("INFO", format!("Asset database mounted at {}", s.rel_path(&s.assets_root.clone())));
         s
     }
@@ -357,36 +405,58 @@ impl Default for EditorState {
 impl EditorState {
     pub fn apply_layout(&mut self, layout: EditorLayout) {
         self.layout = layout;
-        self.show_sidebar = true;
-        self.show_bottom = true;
-        self.show_right = true;
-        match layout {
-            EditorLayout::Default => {
-                self.left_w = 280.0;
-                self.insp_w = 340.0;
-                self.bottom_h = 270.0;
-                self.show_sidebar_assets = false;
-            }
-            EditorLayout::TwoByThree => {
-                self.left_w = 250.0;
-                self.insp_w = 320.0;
-                self.bottom_h = 280.0;
-                self.show_sidebar_assets = true;
-            }
-            EditorLayout::Tall => {
-                self.left_w = 270.0;
-                self.insp_w = 340.0;
-                self.bottom_h = 240.0;
-                self.show_sidebar_assets = true;
-            }
-            EditorLayout::Wide => {
-                self.left_w = 260.0;
-                self.insp_w = 340.0;
-                self.bottom_h = 250.0;
-                self.show_sidebar_assets = false;
-            }
+        self.dock = match layout {
+            EditorLayout::Default | EditorLayout::Custom => DockWorkspace::default_editor_layout(),
+            EditorLayout::TwoByThree => DockWorkspace::unity_two_by_three_layout(),
+            EditorLayout::Tall => DockWorkspace::unity_tall_layout(),
+            EditorLayout::Wide => DockWorkspace::unity_wide_layout(),
+        };
+        self.log("INFO", format!("Switched Unity layout -> {}", layout.label()));
+    }
+
+    pub fn save_custom_layout(&mut self) {
+        let dir = self.project_root.join(".mengine/layouts");
+        let _ = std::fs::create_dir_all(&dir);
+        let out = dir.join("custom.ron");
+        match ron::ser::to_string_pretty(&self.dock, ron::ser::PrettyConfig::default()) {
+            Ok(txt) => match std::fs::write(&out, txt) {
+                Ok(()) => {
+                    self.layout = EditorLayout::Custom;
+                    self.log("INFO", "Saved custom Dock layout -> .mengine/layouts/custom.ron");
+                }
+                Err(e) => self.log("ERR", format!("Save layout failed: {e}")),
+            },
+            Err(e) => self.log("ERR", format!("Serialize layout failed: {e}")),
         }
-        self.log("INFO", format!("Switched layout -> {}", layout.label()));
+    }
+
+    pub fn open_dock_panel(&mut self, id: &str, title: &str, siblings: &[&str]) {
+        self.dock.focus_or_open_tab(DockTab::new(id, title, id != "scene_view"), siblings);
+    }
+
+    pub fn toggle_maximize_focused_panel(&mut self) {
+        let (id, title) = match self.focus_panel {
+            FocusPanel::Scene => ("scene_view", "Scene"),
+            FocusPanel::Game => ("game_view", "Game"),
+            FocusPanel::Hierarchy => ("hierarchy", "Hierarchy"),
+            FocusPanel::Project | FocusPanel::Assets => ("project", "Project"),
+            FocusPanel::Inspector => ("inspector", "Inspector"),
+            FocusPanel::Console => ("console", "Console"),
+        };
+        self.dock.toggle_maximize(DockTab::new(id, title, id != "scene_view"));
+        self.log(
+            "INFO",
+            if self.dock.maximized.is_some() {
+                format!("Maximized '{title}' (Shift+Space to restore)")
+            } else {
+                "Restored Dock layout".into()
+            },
+        );
+    }
+
+    pub fn close_menus(&mut self) {
+        self.open_menu = OpenMenu::None;
+        self.submenu_id = None;
     }
 
     pub fn log(&mut self, level: &'static str, msg: impl Into<String>) {
@@ -404,7 +474,6 @@ impl EditorState {
         }
     }
 
-    /// Returns true when `id` was clicked twice within 400 ms (and records this click).
     pub fn register_click(&mut self, id: &str) -> bool {
         let now = Instant::now();
         let dbl = matches!(&self.last_click, Some((prev, t)) if prev == id && now.duration_since(*t).as_millis() < 400);
@@ -433,7 +502,6 @@ impl EditorState {
         }
     }
 
-    /// Entity currently displayed by the Inspector (respects Inspector Lock padlock).
     pub fn inspected_entity(&self) -> Option<Entity> {
         if self.inspector_locked {
             self.locked_entity.or(self.selected)
