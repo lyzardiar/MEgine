@@ -507,21 +507,31 @@ pub fn build_agent_panel(
     }
     tree.add_child(composer, chips_row);
 
-    // 3c. Prompt Input Box (`Chat with Copilot`)
+    // 3c. Prompt Input Box (`Chat with Copilot`) — live typing + IME + focus ring
+    let prompt_focused = state.focused_input == crate::state::FocusedInput::AgentPrompt;
+    let display_draft = if prompt_focused && !state.ime_preedit.is_empty() {
+        format!("{}{}", state.agent_draft, state.ime_preedit)
+    } else if prompt_focused && !state.agent_draft.is_empty() {
+        format!("{}|", state.agent_draft)
+    } else {
+        state.agent_draft.clone()
+    };
     let input = tree.spawn(
         "AgentPromptInput",
         WidgetKind::TextInput {
-            value: state.agent_draft.clone(),
-            placeholder: "Chat with Copilot".into(),
-            focused: true,
-            ime_preedit: String::new(),
+            value: display_draft,
+            placeholder: "Chat with Copilot (click to type, Enter to send)".into(),
+            focused: prompt_focused,
+            ime_preedit: state.ime_preedit.clone(),
         },
         UiStyle {
             width: Some(cw),
             height: Some(38.0),
             padding: 4.0,
             corner_radius: 5.0,
-            fill_color: [0.095, 0.10, 0.115, 1.0],
+            border_width: 1.0,
+            fill_color: [0.085, 0.092, 0.108, 1.0],
+            border_color: if prompt_focused { ACCENT_BLUE } else { BORDER_SUBTLE },
             text_color: TEXT_PRIMARY,
             ..Default::default()
         },

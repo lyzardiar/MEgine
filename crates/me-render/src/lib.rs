@@ -2,6 +2,7 @@
 
 pub mod extract;
 pub mod gizmo;
+pub mod overlay;
 mod passes;
 pub mod pbr_pipeline;
 pub mod post_fx;
@@ -13,6 +14,7 @@ pub use extract::{
     ExtractedMeshDraw, ExtractedPointLight, ExtractedScene, MeshRenderer, PointLight,
 };
 pub use gizmo::{pick_entity_ray, screen_to_world_ray, GizmoAxis, GizmoMode};
+pub use overlay::EditorOverlayRenderer;
 pub use pbr_pipeline::{CaptureStats, SceneRenderer};
 pub use post_fx::{PostFxPipelines, PostFxSettings};
 pub use primitives::{create_cube_mesh, create_plane_mesh, create_sphere_mesh};

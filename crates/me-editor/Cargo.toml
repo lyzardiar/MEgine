@@ -11,6 +11,7 @@ me-base.workspace = true
 me-ecs.workspace = true
 me-app.workspace = true
 me-platform.workspace = true
+me-asset.workspace = true
 me-gpu.workspace = true
 me-ui.workspace = true
 me-ui-bridge.workspace = true

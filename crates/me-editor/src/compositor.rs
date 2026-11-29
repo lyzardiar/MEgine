@@ -1,11 +1,11 @@
-//! Zero-copy multi-viewport GPU compositor (Scene View + Game View + `me-ui` SDF UI +
-//! zero-copy `ViewportBlitRenderer` + `cosmic-text` `GlyphAtlas` `UiTextRenderer`)
-//! sharing ONE `Arc<GpuDevice>` with ZERO CPU pixel readback for display.
+//! Zero-copy multi-viewport GPU compositor (Scene PBR + 3D World Grid & XYZ Gizmo Overlay +
+//! `me-ui` SDF UI + zero-copy `ViewportBlitRenderer` + cached `cosmic-text` `UiTextRenderer`).
 
+use me_base::Vec3;
 use me_gpu::{
     wgpu, BlitParams, GlyphAtlas, GpuDevice, SdfUiRenderer, UiTextRenderer, ViewportBlitRenderer,
 };
-use me_render::{ExtractedScene, SceneRenderer};
+use me_render::{EditorOverlayRenderer, ExtractedScene, SceneRenderer};
 use me_ui::{PaintOutput, TextEngine, UiPainter, UiTree};
 use std::sync::Arc;
 
@@ -17,11 +17,18 @@ pub struct ViewportRenderTarget {
     pub view: wgpu::TextureView,
 }
 
-/// Owns GPU-resident multi-viewport textures composited directly on the GPU — 0 bytes CPU readback.
+#[derive(Clone, Copy, Debug, Default)]
+pub struct ViewportOverlayConfig {
+    pub show_grid: bool,
+    pub gizmo_origin: Option<Vec3>,
+    pub gizmo_scale: f32,
+}
+
 pub struct EditorCompositor {
     gpu: Arc<GpuDevice>,
     pub output_format: wgpu::TextureFormat,
     pub scene_renderer: SceneRenderer,
+    pub overlay_renderer: EditorOverlayRenderer,
     pub ui_renderer: SdfUiRenderer,
     pub text_renderer: UiTextRenderer,
     pub viewport_blitter: ViewportBlitRenderer,
@@ -33,6 +40,7 @@ pub struct EditorCompositor {
 impl EditorCompositor {
     pub fn new(gpu: Arc<GpuDevice>, output_format: wgpu::TextureFormat) -> Self {
         let scene_renderer = SceneRenderer::new(Arc::clone(&gpu), output_format);
+        let overlay_renderer = EditorOverlayRenderer::new(&gpu, output_format);
         let ui_renderer = SdfUiRenderer::new(&gpu, output_format, 4096);
         let text_renderer = UiTextRenderer::new(&gpu, output_format, 16_384);
         let viewport_blitter = ViewportBlitRenderer::new(&gpu, output_format);
@@ -42,6 +50,7 @@ impl EditorCompositor {
             gpu,
             output_format,
             scene_renderer,
+            overlay_renderer,
             ui_renderer,
             text_renderer,
             viewport_blitter,
@@ -98,11 +107,10 @@ impl EditorCompositor {
         }
     }
 
-    /// Render all 3D viewports into GPU textures, composite SDF panels, zero-copy blit 3D
-    /// viewports into their `UiTree` slots, and draw crisp rasterized glyphs on top!
     pub fn render_frame(
         &mut self,
         scenes: &[(u32, &ExtractedScene, u32, u32)],
+        overlay: ViewportOverlayConfig,
         paint: &PaintOutput,
         swapchain_view: &wgpu::TextureView,
         swapchain_size: [u32; 2],
@@ -113,6 +121,17 @@ impl EditorCompositor {
             if let Some(rt) = self.viewports.iter().find(|v| v.view_id == view_id) {
                 self.scene_renderer
                     .render_to_view(scene, &rt.view, rt.width, rt.height, self.output_format);
+                if view_id == 0 {
+                    let vp = scene.camera.proj * scene.camera.view;
+                    self.overlay_renderer.render(
+                        &self.gpu,
+                        &rt.view,
+                        vp,
+                        overlay.show_grid,
+                        overlay.gizmo_origin,
+                        overlay.gizmo_scale,
+                    );
+                }
             }
         }
         let mut enc = self.gpu.device.create_command_encoder(&wgpu::CommandEncoderDescriptor {
