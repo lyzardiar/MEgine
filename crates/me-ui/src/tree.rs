@@ -1,5 +1,6 @@
 //! Retained UI node tree backed by `me_base::FlatSlotPool` + `taffy` incremental Flexbox/Grid layout.
 
+use crate::text::{FontKind, TextAlign};
 use me_base::{FlatSlotPool, Handle};
 use taffy::prelude::*;
 
@@ -27,6 +28,16 @@ pub enum FlexDir {
     Row,
 }
 
+/// Cross-axis (`align-items`) / main-axis (`justify-content`) alignment.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum Align {
+    Start,
+    Center,
+    End,
+    Stretch,
+    SpaceBetween,
+}
+
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct UiStyle {
     pub direction: FlexDir,
@@ -48,6 +59,23 @@ pub struct UiStyle {
     pub absolute_pos: Option<[f32; 2]>,
     /// When true, left-align button text instead of centering (for hierarchy trees, menus, fold headers).
     pub text_align_left: bool,
+    /// Explicit text alignment (overrides `text_align_left` unless `Auto`). Explicit modes use
+    /// `pad`/`padding` as the inset and vertically center the line.
+    pub text_align: TextAlign,
+    /// Font role for Label / Button / TextInput text.
+    pub font: FontKind,
+    /// Button / TextInput font size (0 = default 12px). Labels use their own `font_size`.
+    pub font_size: f32,
+    /// Single-line text truncated with `…` instead of wrapping.
+    pub ellipsis: bool,
+    /// `align-items` for children (None = taffy default stretch).
+    pub align_items: Option<Align>,
+    /// `justify-content` for children.
+    pub justify: Option<Align>,
+    /// Per-side padding `[left, top, right, bottom]`, overrides `padding` when set.
+    pub pad: Option<[f32; 4]>,
+    /// Allow shrinking below the fixed size when the parent is too small.
+    pub flex_shrink: f32,
 }
 
 impl Default for UiStyle {
@@ -69,7 +97,22 @@ impl Default for UiStyle {
             overlay: false,
             absolute_pos: None,
             text_align_left: false,
+            text_align: TextAlign::Auto,
+            font: FontKind::Sans,
+            font_size: 0.0,
+            ellipsis: false,
+            align_items: None,
+            justify: None,
+            pad: None,
+            flex_shrink: 1.0,
         }
+    }
+}
+
+impl UiStyle {
+    /// Effective `[left, top, right, bottom]` padding.
+    pub fn padding_sides(&self) -> [f32; 4] {
+        self.pad.unwrap_or([self.padding; 4])
     }
 }
 
@@ -83,6 +126,8 @@ pub enum WidgetKind {
     TextInput { value: String, placeholder: String, focused: bool, ime_preedit: String },
     /// Zero-copy GPU viewport surface slot ID bound directly to a `me-gpu` `ViewTarget`.
     ViewportSlot { view_id: u32, title: String },
+    /// Single glyph from the embedded Lucide icon font, centered in the rect.
+    Icon { glyph: char, size: f32 },
 }
 
 pub struct UiNode {
@@ -285,6 +330,20 @@ fn to_taffy_style(s: &UiStyle) -> Style {
     } else {
         (Position::Relative, Rect::auto())
     };
+    let map_align = |a: Align| match a {
+        Align::Start => AlignItems::FLEX_START,
+        Align::Center => AlignItems::CENTER,
+        Align::End => AlignItems::FLEX_END,
+        Align::Stretch | Align::SpaceBetween => AlignItems::STRETCH,
+    };
+    let map_justify = |a: Align| match a {
+        Align::Start | Align::Stretch => JustifyContent::FLEX_START,
+        Align::Center => JustifyContent::CENTER,
+        Align::End => JustifyContent::FLEX_END,
+        Align::SpaceBetween => JustifyContent::SPACE_BETWEEN,
+    };
+    let [pl, pt, pr, pb] = s.padding_sides();
+    let base: Style = Style::default();
     Style {
         display: Display::Flex,
         position,
@@ -294,11 +353,23 @@ fn to_taffy_style(s: &UiStyle) -> Style {
             FlexDir::Row => FlexDirection::Row,
         },
         flex_grow: s.flex_grow,
+        flex_shrink: s.flex_shrink,
+        align_items: s.align_items.map(map_align).unwrap_or(base.align_items),
+        justify_content: s.justify.map(map_justify).unwrap_or(base.justify_content),
         size: Size {
             width: s.width.map(Dimension::length).unwrap_or_else(Dimension::auto),
             height: s.height.map(Dimension::length).unwrap_or_else(Dimension::auto),
         },
-        padding: Rect::length(s.padding),
+        min_size: Size {
+            width: if s.flex_shrink > 1.5 { LengthPercentageAuto::length(0.0) } else { LengthPercentageAuto::auto() },
+            height: if s.flex_shrink > 1.5 { LengthPercentageAuto::length(0.0) } else { LengthPercentageAuto::auto() },
+        },
+        padding: Rect {
+            left: LengthPercentage::length(pl),
+            right: LengthPercentage::length(pr),
+            top: LengthPercentage::length(pt),
+            bottom: LengthPercentage::length(pb),
+        },
         gap: Size::length(s.gap),
         ..Default::default()
     }

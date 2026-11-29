@@ -1,24 +1,23 @@
-//! Full interactive input controller for `me-editor`:
-//! - Real typing + Backspace + Enter + Windows IME (Agent / Hierarchy / Assets / Console search)
-//! - RMB Orbit / MMB Pan / Wheel Zoom / F Focus / WASD+QE Fly Camera
-//! - Live horizontal drag Scrub on Inspector Transform Position / Rotation / Scale + inline Sliders
-//! - Draggable Panel Splitters (`Splitter_Left`, `Splitter_LeftV`, `Splitter_Insp`, `Splitter_Agent`, `Splitter_Bottom`)
-//! - Full UI routing across Two-Tier Top Chrome, Activity Rail, Viewport Sub-Toolbar, Inspector & Agent.
+//! Interactive input controller for the PinK editor:
+//! - Typing + Backspace + Enter + Windows IME for every search box and the Agent composer
+//! - RMB orbit / MMB pan / wheel zoom (scene only) / F focus / WASD+QE fly camera
+//! - Wheel scrolling routed to the panel under the cursor (Hierarchy, Assets, Project, Console, Inspector)
+//! - Drag scrub on Transform fields, sliders, panel splitters
+//! - Click routing by stable node IDs; decorative `parent::part` children resolve to their parent.
 
-use crate::inspector_panel::COLOR_SWATCHES;
+use crate::control_actions::{apply_slider_value, click_asset, set_view_mode, toggle_bottom, toggle_dir, toggle_filter, toggle_play, toggle_right, toggle_set, zoom_camera};
+use crate::project_panel::ZOOM_MIN;
 use crate::state::{
-    euler_deg_to_quat, quat_to_euler_deg, BottomTab, CenterTab, ConsoleFilter, EditorState,
-    FocusedInput, OpenMenu, RailTab, RightTab,
+    euler_deg_to_quat, quat_to_euler_deg, AssetFavorite, BottomTab, ConsoleFilter, EditorState, FocusPanel,
+    FocusedInput, OpenMenu, RightTab, WindowAction,
 };
+use crate::panels::SCENE_ROOT_KEY;
 use me_agent::{AgentRunState, ContextAttachment};
 use me_app::App;
 use me_base::{Quat, Vec2, Vec3};
 use me_ecs::{Entity, LocalTransform};
-use me_render::{
-    pick_entity_ray, screen_to_world_ray, Camera3D, DebugViewMode, ExtractedScene, GizmoMode,
-    SceneRenderer,
-};
-use me_ui::{UiRect, UiTree};
+use me_render::{pick_entity_ray, screen_to_world_ray, DebugViewMode, ExtractedScene, GizmoMode, SceneRenderer};
+use me_ui::{UiNodeId, UiRect, UiTree};
 use winit::event::{ElementState, KeyEvent, MouseButton, MouseScrollDelta};
 use winit::keyboard::{KeyCode, ModifiersState, PhysicalKey};
 
@@ -26,20 +25,9 @@ use winit::keyboard::{KeyCode, ModifiersState, PhysicalKey};
 enum ActiveDrag {
     Orbit,
     Pan,
-    ScrubTransform {
-        kind: String,
-        start_x: f32,
-        initial: LocalTransform,
-    },
-    Slider {
-        id: String,
-        rect: UiRect,
-    },
-    Splitter {
-        id: String,
-        start_pos: [f32; 2],
-        start_val: f32,
-    },
+    ScrubTransform { kind: String, start_x: f32, initial: LocalTransform },
+    Slider { id: String, rect: UiRect },
+    Splitter { id: String, start_pos: [f32; 2], start_val: f32 },
 }
 
 #[derive(Default)]
@@ -50,14 +38,47 @@ pub struct EditorInputController {
     active_drag: Option<ActiveDrag>,
 }
 
+/// Climb from the hit node to the first interactive ancestor (names without `::`).
+pub fn resolve_hit(tree: &UiTree, mut id: UiNodeId) -> Option<(String, UiRect)> {
+    loop {
+        let n = tree.get(id)?;
+        if !n.name.contains("::") {
+            return Some((n.name.clone(), n.computed_rect));
+        }
+        id = n.parent?;
+    }
+}
+
+/// Name of the interactive node under the cursor (used for hover styling).
+pub fn hover_name(tree: &UiTree, x: f32, y: f32) -> String {
+    tree.hit_test(x, y).and_then(|id| resolve_hit(tree, id)).map(|(n, _)| n).unwrap_or_default()
+}
+
+/// First ancestor (inclusive) whose name is one of `regions`.
+fn region_at(tree: &UiTree, x: f32, y: f32, regions: &[&str]) -> Option<String> {
+    let mut id = tree.hit_test(x, y)?;
+    loop {
+        let n = tree.get(id)?;
+        if regions.contains(&n.name.as_str()) {
+            return Some(n.name.clone());
+        }
+        id = n.parent?;
+    }
+}
+
+fn push_text(state: &mut EditorState, s: &str) {
+    match state.focused_input {
+        FocusedInput::AgentPrompt => state.agent_draft.push_str(s),
+        FocusedInput::HierarchySearch => state.hierarchy_search.push_str(s),
+        FocusedInput::AssetSearch => state.asset_search.push_str(s),
+        FocusedInput::ProjectSearch => state.project_search.push_str(s),
+        FocusedInput::ConsoleSearch => state.console_search.push_str(s),
+        FocusedInput::None => {}
+    }
+}
+
 impl EditorInputController {
-    pub fn handle_key_event(
-        &mut self,
-        event: &KeyEvent,
-        state: &mut EditorState,
-        app: &mut App,
-        renderer: Option<&mut SceneRenderer>,
-    ) {
+    pub fn handle_key_event(&mut self, event: &KeyEvent, state: &mut EditorState, app: &mut App, renderer: Option<&mut SceneRenderer>) {
         let pressed = event.state.is_pressed();
         let ctrl = self.modifiers.control_key();
         let code = match event.physical_key {
@@ -78,8 +99,9 @@ impl EditorInputController {
                 Some(KeyCode::Backspace) => {
                     match state.focused_input {
                         FocusedInput::AgentPrompt => { state.agent_draft.pop(); }
-                        FocusedInput::HierarchySearch => { state.hierarchy_search.pop(); }
-                        FocusedInput::AssetSearch => { state.asset_search.pop(); }
+                        FocusedInput::HierarchySearch => { state.hierarchy_search.pop(); state.hier_scroll = 0.0; }
+                        FocusedInput::AssetSearch => { state.asset_search.pop(); state.assets_scroll = 0.0; }
+                        FocusedInput::ProjectSearch => { state.project_search.pop(); state.project_scroll = 0.0; }
                         FocusedInput::ConsoleSearch => { state.console_search.pop(); }
                         FocusedInput::None => {}
                     }
@@ -99,13 +121,10 @@ impl EditorInputController {
             {
                 let clean: String = text.chars().filter(|c| !c.is_control()).collect();
                 if !clean.is_empty() {
-                    match state.focused_input {
-                        FocusedInput::AgentPrompt => state.agent_draft.push_str(&clean),
-                        FocusedInput::HierarchySearch => state.hierarchy_search.push_str(&clean),
-                        FocusedInput::AssetSearch => state.asset_search.push_str(&clean),
-                        FocusedInput::ConsoleSearch => state.console_search.push_str(&clean),
-                        FocusedInput::None => {}
-                    }
+                    push_text(state, &clean);
+                    state.hier_scroll = 0.0;
+                    state.assets_scroll = 0.0;
+                    state.project_scroll = 0.0;
                 }
             }
             return;
@@ -118,6 +137,8 @@ impl EditorInputController {
             KeyCode::KeyY if pressed && ctrl => { let _ = state.redo(app); }
             KeyCode::KeyD if pressed && ctrl => state.duplicate_selected(app),
             KeyCode::KeyS if pressed && ctrl => state.save_current_scene(app),
+            KeyCode::KeyB if pressed && ctrl => state.show_sidebar = !state.show_sidebar,
+            KeyCode::KeyJ if pressed && ctrl => state.show_bottom = !state.show_bottom,
             KeyCode::Delete if pressed => state.delete_selected(app),
             KeyCode::KeyF if pressed && !ctrl => state.focus_selected(app),
             KeyCode::KeyW if !ctrl => {
@@ -133,35 +154,24 @@ impl EditorInputController {
                 self.move_axes[1] = if pressed { 1.0 } else { 0.0 };
             }
             KeyCode::KeyR if pressed && !ctrl => state.gizmo_mode = GizmoMode::Scale,
-            KeyCode::Space if pressed => {
-                if state.is_playing { state.exit_play_mode(app); } else { state.enter_play_mode(app); }
-            }
-            KeyCode::Digit1 if pressed => app.world.resource_mut::<ExtractedScene>().debug_mode = DebugViewMode::Lit,
-            KeyCode::Digit2 if pressed => app.world.resource_mut::<ExtractedScene>().debug_mode = DebugViewMode::Normal,
-            KeyCode::Digit3 if pressed => app.world.resource_mut::<ExtractedScene>().debug_mode = DebugViewMode::Albedo,
+            KeyCode::Space if pressed => toggle_play(state, app),
+            KeyCode::Digit1 if pressed => set_view_mode(app, DebugViewMode::Lit),
+            KeyCode::Digit2 if pressed => set_view_mode(app, DebugViewMode::Normal),
+            KeyCode::Digit3 if pressed => set_view_mode(app, DebugViewMode::Albedo),
             _ => {}
         }
     }
 
     pub fn handle_ime_commit(&self, text: &str, state: &mut EditorState) {
         state.ime_preedit.clear();
-        match state.focused_input {
-            FocusedInput::AgentPrompt => state.agent_draft.push_str(text),
-            FocusedInput::HierarchySearch => state.hierarchy_search.push_str(text),
-            FocusedInput::AssetSearch => state.asset_search.push_str(text),
-            FocusedInput::ConsoleSearch => state.console_search.push_str(text),
-            FocusedInput::None => {}
-        }
+        push_text(state, text);
     }
 
     pub fn handle_cursor_moved(&mut self, x: f32, y: f32, state: &mut EditorState, app: &mut App) {
         let dx = x - self.cursor_px[0];
         let dy = y - self.cursor_px[1];
         self.cursor_px = [x, y];
-
-        let Some(drag) = self.active_drag.clone() else {
-            return;
-        };
+        let Some(drag) = self.active_drag.clone() else { return };
         match drag {
             ActiveDrag::Orbit => {
                 state.cam_yaw -= dx * 0.006;
@@ -183,25 +193,18 @@ impl EditorInputController {
                     && let Some(mut tr) = app.world.get_mut::<LocalTransform>(e)
                 {
                     *tr = initial;
+                    let rot = |axis: usize| {
+                        let mut deg = quat_to_euler_deg(initial.rotation);
+                        deg[axis] += rot_delta;
+                        euler_deg_to_quat(deg)
+                    };
                     match kind.as_str() {
                         "Pos_X" => tr.translation[0] += delta,
                         "Pos_Y" => tr.translation[1] += delta,
                         "Pos_Z" => tr.translation[2] += delta,
-                        "Rot_X" => {
-                            let mut deg = quat_to_euler_deg(initial.rotation);
-                            deg[0] += rot_delta;
-                            tr.rotation = euler_deg_to_quat(deg);
-                        }
-                        "Rot_Y" => {
-                            let mut deg = quat_to_euler_deg(initial.rotation);
-                            deg[1] += rot_delta;
-                            tr.rotation = euler_deg_to_quat(deg);
-                        }
-                        "Rot_Z" => {
-                            let mut deg = quat_to_euler_deg(initial.rotation);
-                            deg[2] += rot_delta;
-                            tr.rotation = euler_deg_to_quat(deg);
-                        }
+                        "Rot_X" => tr.rotation = rot(0),
+                        "Rot_Y" => tr.rotation = rot(1),
+                        "Rot_Z" => tr.rotation = rot(2),
                         "Scale_X" => tr.scale[0] = (tr.scale[0] + delta).max(0.05),
                         "Scale_Y" => tr.scale[1] = (tr.scale[1] + delta).max(0.05),
                         "Scale_Z" => tr.scale[2] = (tr.scale[2] + delta).max(0.05),
@@ -214,23 +217,41 @@ impl EditorInputController {
                 apply_slider_value(&id, t, state, app);
             }
             ActiveDrag::Splitter { id, start_pos, start_val } => match id.as_str() {
-                "Splitter_Left" => state.left_w = (start_val + (x - start_pos[0])).clamp(175.0, 360.0),
-                "Splitter_LeftV" => state.left_split_ratio = (start_val + (y - start_pos[1]) / 780.0).clamp(0.32, 0.78),
-                "Splitter_Insp" => state.insp_w = (start_val - (x - start_pos[0])).clamp(260.0, 420.0),
-                "Splitter_Agent" => state.agent_w = (start_val - (x - start_pos[0])).clamp(250.0, 460.0),
-                "Splitter_Bottom" => state.bottom_h = (start_val - (y - start_pos[1])).clamp(120.0, 380.0),
+                "Splitter_Left" => state.left_w = (start_val + (x - start_pos[0])).clamp(200.0, 520.0),
+                "Splitter_LeftV" => state.left_split_ratio = (start_val + (y - start_pos[1]) / 700.0).clamp(0.2, 0.8),
+                "Splitter_Insp" => state.insp_w = (start_val - (x - start_pos[0])).clamp(260.0, 560.0),
+                "Splitter_Bottom" => state.bottom_h = (start_val - (y - start_pos[1])).clamp(120.0, 640.0),
                 _ => {}
             },
         }
     }
 
-    pub fn handle_wheel(&self, delta: MouseScrollDelta, state: &mut EditorState, app: &mut App) {
+    /// Wheel: scroll the panel under the cursor; zoom the camera only over the scene viewport.
+    pub fn handle_wheel(&self, delta: MouseScrollDelta, tree: Option<&UiTree>, state: &mut EditorState, app: &mut App) {
         let lines = match delta {
             MouseScrollDelta::LineDelta(_, y) => y,
             MouseScrollDelta::PixelDelta(p) => (p.y as f32) / 40.0,
         };
-        state.cam_distance = (state.cam_distance * (1.0 - lines * 0.12)).clamp(1.2, 220.0);
-        state.apply_camera_to_world(app);
+        let region = tree.and_then(|t| {
+            region_at(
+                t,
+                self.cursor_px[0],
+                self.cursor_px[1],
+                &["scene_view", "HierarchySection", "AssetsSection", "ProjectMain", "ConsoleBody", "InspectorBody", "ProjectFolders"],
+            )
+        });
+        let max = state.scroll_max.get();
+        let step = lines * 3.0 * 22.0;
+        match region.as_deref() {
+            Some("HierarchySection") => state.hier_scroll = (state.hier_scroll - step).clamp(0.0, max[0]),
+            Some("AssetsSection") => state.assets_scroll = (state.assets_scroll - step).clamp(0.0, max[1]),
+            Some("ProjectMain") => state.project_scroll = (state.project_scroll - step).clamp(0.0, max[2]),
+            Some("InspectorBody") => state.insp_scroll = (state.insp_scroll - step).clamp(0.0, max[3]),
+            Some("ConsoleBody") => state.console_scroll = (state.console_scroll + lines * 3.0).clamp(0.0, state.console_logs.len() as f32),
+            Some("scene_view") => zoom_camera(state, app, lines),
+            None if tree.is_none() => zoom_camera(state, app, lines),
+            _ => {}
+        }
     }
 
     pub fn handle_mouse_button(
@@ -257,32 +278,15 @@ impl EditorInputController {
             return;
         }
 
-        let Some(hit_id) = tree.hit_test(self.cursor_px[0], self.cursor_px[1]) else {
+        let Some((name, rect)) = tree.hit_test(self.cursor_px[0], self.cursor_px[1]).and_then(|id| resolve_hit(tree, id)) else {
             state.open_menu = OpenMenu::None;
             return;
-        };
-        let Some(node) = tree.get(hit_id) else { return };
-        let is_sub = node.name.ends_with("_Fill")
-            || node.name.ends_with("_Track")
-            || node.name.ends_with("_Thumb")
-            || node.name.ends_with("_Stripe");
-        let (name, rect) = if is_sub
-            && let Some(pid) = node.parent
-            && let Some(parent) = tree.get(pid)
-        {
-            (parent.name.clone(), parent.computed_rect)
-        } else {
-            (node.name.clone(), node.computed_rect)
         };
 
-        if button == MouseButton::Right && name == "scene_view" {
-            self.active_drag = Some(ActiveDrag::Orbit);
+        if name == "scene_view" && button != MouseButton::Left {
             state.open_menu = OpenMenu::None;
-            return;
-        }
-        if button == MouseButton::Middle && name == "scene_view" {
-            self.active_drag = Some(ActiveDrag::Pan);
-            state.open_menu = OpenMenu::None;
+            state.focus_panel = FocusPanel::Scene;
+            self.active_drag = Some(if button == MouseButton::Right { ActiveDrag::Orbit } else { ActiveDrag::Pan });
             return;
         }
         if button != MouseButton::Left {
@@ -291,7 +295,7 @@ impl EditorInputController {
 
         if !matches!(
             name.as_str(),
-            "AgentPromptInput" | "HierarchySearchInput" | "AssetSearchInput" | "ConsoleSearchInput"
+            "AgentPromptInput" | "HierarchySearchInput" | "AssetSearchInput" | "ProjectSearchInput" | "ConsoleSearchInput"
         ) {
             state.focused_input = FocusedInput::None;
         }
@@ -301,21 +305,20 @@ impl EditorInputController {
                 "Splitter_Left" => state.left_w,
                 "Splitter_LeftV" => state.left_split_ratio,
                 "Splitter_Insp" => state.insp_w,
-                "Splitter_Agent" => state.agent_w,
                 "Splitter_Bottom" => state.bottom_h,
-                _ => 200.0,
+                _ => 0.0,
             };
             self.active_drag = Some(ActiveDrag::Splitter { id: name, start_pos: self.cursor_px, start_val });
             state.open_menu = OpenMenu::None;
             return;
         }
-
         if let Some(kind) = name.strip_prefix("Scrub_")
             && let Some(e) = state.selected
             && let Some(initial) = app.world.get::<LocalTransform>(e).copied()
         {
             self.active_drag = Some(ActiveDrag::ScrubTransform { kind: kind.to_string(), start_x: self.cursor_px[0], initial });
             state.open_menu = OpenMenu::None;
+            state.focus_panel = FocusPanel::Inspector;
             return;
         }
         if name.starts_with("Slider_") {
@@ -326,163 +329,88 @@ impl EditorInputController {
             return;
         }
 
-        // Top-Bar Menu & Add Component Popover Triggers
-        let toggle_menu = |cur: OpenMenu, target: OpenMenu| if cur == target { OpenMenu::None } else { target };
-        match name.as_str() {
-            "Menu_File" => { state.open_menu = toggle_menu(state.open_menu, OpenMenu::File); return; }
-            "Menu_Edit" => { state.open_menu = toggle_menu(state.open_menu, OpenMenu::Edit); return; }
-            "Menu_Assets" => { state.open_menu = toggle_menu(state.open_menu, OpenMenu::Assets); return; }
-            "Menu_GameObject" => { state.open_menu = toggle_menu(state.open_menu, OpenMenu::GameObject); return; }
-            "Menu_Component" => { state.open_menu = toggle_menu(state.open_menu, OpenMenu::Component); return; }
-            "Menu_Window" => { state.open_menu = toggle_menu(state.open_menu, OpenMenu::Window); return; }
-            "Menu_Help" => { state.open_menu = toggle_menu(state.open_menu, OpenMenu::Help); return; }
-            "Menu_Layout" => { state.open_menu = toggle_menu(state.open_menu, OpenMenu::Layout); return; }
-            "OpenAddCompBtn" => {
-                state.last_add_comp_pos = [rect.x, rect.y];
-                state.open_menu = toggle_menu(state.open_menu, OpenMenu::AddComponent);
-                return;
-            }
-            _ => state.open_menu = OpenMenu::None,
+        // Popover triggers (toggle).
+        let menu_for = match name.as_str() {
+            "Menu_File" => Some(OpenMenu::File),
+            "Menu_Edit" => Some(OpenMenu::Edit),
+            "Menu_View" => Some(OpenMenu::View),
+            "Menu_Window" => Some(OpenMenu::Window),
+            "Menu_Help" => Some(OpenMenu::Help),
+            "Hier_Create" => Some(OpenMenu::Create),
+            "OpenAddCompBtn" => Some(OpenMenu::AddComponent),
+            "InspMeshField" => Some(OpenMenu::MeshPick),
+            "CycleShaderBtn" => Some(OpenMenu::ShaderPick),
+            "ShadingBtn" => Some(OpenMenu::Shading),
+            _ => None,
+        };
+        if let Some(m) = menu_for {
+            state.open_menu = if state.open_menu == m { OpenMenu::None } else { m };
+            return;
         }
+        state.open_menu = OpenMenu::None;
+        let dbl = state.register_click(&name);
 
         match name.as_str() {
+            // Window chrome
+            "WinMinBtn" => state.window_action = Some(WindowAction::Minimize),
+            "WinMaxBtn" => state.window_action = Some(WindowAction::ToggleMaximize),
+            "WinCloseBtn" => state.window_action = Some(WindowAction::Close),
+            "TitleDragArea" => state.window_action = Some(if dbl { WindowAction::ToggleMaximize } else { WindowAction::Drag }),
+
+            // Text inputs
             "AgentPromptInput" => state.focused_input = FocusedInput::AgentPrompt,
-            "HierarchySearchInput" => state.focused_input = FocusedInput::HierarchySearch,
-            "AssetSearchInput" => state.focused_input = FocusedInput::AssetSearch,
+            "HierarchySearchInput" => { state.focused_input = FocusedInput::HierarchySearch; state.focus_panel = FocusPanel::Hierarchy; }
+            "AssetSearchInput" => { state.focused_input = FocusedInput::AssetSearch; state.focus_panel = FocusPanel::Assets; }
+            "ProjectSearchInput" => { state.focused_input = FocusedInput::ProjectSearch; state.focus_panel = FocusPanel::Project; }
             "ConsoleSearchInput" => state.focused_input = FocusedInput::ConsoleSearch,
+
+            // Activity bar / layout
+            "Act_Sidebar" | "ToggleSidebarBtn" => state.show_sidebar = !state.show_sidebar,
+            "Act_Search" => {
+                state.show_sidebar = true;
+                state.fold_hierarchy = false;
+                state.focused_input = FocusedInput::HierarchySearch;
+            }
+            "Act_Project" | "Win_Project" => toggle_bottom(state, BottomTab::Project, name == "Act_Project"),
+            "Act_Console" | "Win_Console" | "StatusProblemsBtn" => toggle_bottom(state, BottomTab::Console, name == "Act_Console"),
+            "Act_Chat" | "Win_Chat" => toggle_right(state, RightTab::Chat, name == "Act_Chat"),
+            "Win_Inspector" => toggle_right(state, RightTab::Inspector, false),
+            "ToggleBottomBtn" => state.show_bottom = !state.show_bottom,
+            "ToggleRightBtn" => state.show_right = !state.show_right,
+            "RightTab_Inspector" => state.right_tab = RightTab::Inspector,
+            "RightTab_Chat" => state.right_tab = RightTab::Chat,
+            "Tab_Project" => state.bottom_tab = BottomTab::Project,
+            "Tab_Console" => state.bottom_tab = BottomTab::Console,
+
+            // File / Edit / Help
             "SaveSceneBtn" => state.save_current_scene(app),
             "ResetDefaultSceneBtn" => state.reset_default_scene(app),
             "LoadSunTempleBtn" => state.load_suntemple_into_viewport(app, renderer),
-            "AccentBtn" => {
-                state.accent = state.accent.next();
-                state.log("INFO", format!("Theme accent -> {}", state.accent.label()));
-            }
-            "TogglePivotBtn" => state.pivot_center = !state.pivot_center,
-            "ToggleSpaceBtn" => state.space_world = !state.space_world,
-            "CycleSnapBtn" => state.snap_step = if state.snap_step < 0.4 { 0.5 } else if state.snap_step < 0.9 { 1.0 } else { 0.25 },
-            "CycleShadingBtn" => {
-                let sc = &mut app.world.resource_mut::<ExtractedScene>().debug_mode;
-                *sc = match *sc {
-                    DebugViewMode::Lit => DebugViewMode::Normal,
-                    DebugViewMode::Normal => DebugViewMode::Albedo,
-                    _ => DebugViewMode::Lit,
-                };
-            }
-            "CycleShaderBtn" => state.edit_selected_mesh(app, |m| m.shading_model = (m.shading_model + 1) % 3),
-            "ToggleCastShadowsBtn" => state.cast_shadows = !state.cast_shadows,
-            "ToggleRecvShadowsBtn" => state.receive_shadows = !state.receive_shadows,
-            "Layout_Default" => state.show_agent_panel = false,
-            "Layout_SplitAI" => state.show_agent_panel = true,
-            "RightTab_Inspector" => state.right_tab = RightTab::Inspector,
-            "RightTab_Agent" => state.right_tab = RightTab::Agent,
-            "PlayButton" => {
-                if state.is_playing { state.exit_play_mode(app); } else { state.enter_play_mode(app); }
-            }
-            "CenterTab_Scene" => state.center_tab = CenterTab::Scene,
-            "CenterTab_Game" => state.center_tab = CenterTab::Game,
-            "CenterTab_Animator" => state.center_tab = CenterTab::Animator,
-            "CenterTab_Timeline" => state.center_tab = CenterTab::Timeline,
-            "CamPreset_X" => state.set_camera_preset("X", app),
-            "CamPreset_Y" => state.set_camera_preset("Y", app),
-            "CamPreset_Z" => state.set_camera_preset("Z", app),
-            "CamPreset_Persp" => state.set_camera_preset("Persp", app),
-            "Rail_Scene" => { state.rail_tab = RailTab::Scene; state.center_tab = CenterTab::Scene; }
-            "Rail_Assets" => state.rail_tab = RailTab::Assets,
-            "Rail_Console" => { state.rail_tab = RailTab::Console; state.bottom_tab = BottomTab::Console; }
-            "Rail_Profiler" => { state.rail_tab = RailTab::Profiler; state.bottom_tab = BottomTab::Profiler; }
-            "Fold_HierLights" => state.fold_hier_lights = !state.fold_hier_lights,
-            "Fold_HierGeom" => state.fold_hier_geom = !state.fold_hier_geom,
-            "Fold_Transform" => state.fold_transform = !state.fold_transform,
-            "Fold_MeshFilter" => state.fold_mesh_filter = !state.fold_mesh_filter,
-            "Fold_Mesh" => state.fold_mesh = !state.fold_mesh,
-            "Fold_Material" => state.fold_material = !state.fold_material,
-            "Fold_Light" => state.fold_light = !state.fold_light,
-            "Fold_Preview" => state.fold_preview = !state.fold_preview,
+            "UndoButton" => { let _ = state.undo(app); }
+            "RedoButton" => { let _ = state.redo(app); }
+            "HierDupBtn" => state.duplicate_selected(app),
+            "HierDelBtn" => state.delete_selected(app),
+            "InspFocusBtn" => state.focus_selected(app),
+            "HelpAboutBtn" => state.log("INFO", format!("MEngine v{} · PinK workspace", env!("CARGO_PKG_VERSION"))),
+
+            // Run
+            "PlayButton" => toggle_play(state, app),
+            "StopButton" => { if state.is_playing { state.exit_play_mode(app); } }
+
+            // Scene view
             "GizmoMoveBtn" => state.gizmo_mode = GizmoMode::Translate,
             "GizmoRotBtn" => state.gizmo_mode = GizmoMode::Rotate,
             "GizmoScaleBtn" => state.gizmo_mode = GizmoMode::Scale,
             "ToggleGridBtn" => state.show_grid = !state.show_grid,
-            "UndoButton" => { let _ = state.undo(app); }
-            "RedoButton" => { let _ = state.redo(app); }
-            "ViewLitBtn" => app.world.resource_mut::<ExtractedScene>().debug_mode = DebugViewMode::Lit,
-            "ViewNormBtn" => app.world.resource_mut::<ExtractedScene>().debug_mode = DebugViewMode::Normal,
-            "ViewAlbBtn" => app.world.resource_mut::<ExtractedScene>().debug_mode = DebugViewMode::Albedo,
-            "CopilotButton" => {
-                if state.right_tab == RightTab::Agent {
-                    state.right_tab = RightTab::Inspector;
-                } else {
-                    state.right_tab = RightTab::Agent;
-                }
-            }
-            "AgentCloseBtn" => {
-                state.show_agent_panel = false;
-                state.right_tab = RightTab::Inspector;
-            }
-            "CreateCubeBtn" => state.spawn_primitive("cube", app),
-            "CreateSphereBtn" => state.spawn_primitive("sphere", app),
-            "CreatePlaneBtn" => state.spawn_primitive("plane", app),
-            "CreateLightBtn" => state.spawn_primitive("light", app),
-            "HierDupBtn" | "InspDupBtn" => state.duplicate_selected(app),
-            "HierDelBtn" | "InspDelBtn" => state.delete_selected(app),
-            "InspFocusBtn" => state.focus_selected(app),
-            "InspResetTransformBtn" => state.edit_selected_transform(app, |t| *t = LocalTransform::IDENTITY, "reset_transform"),
-            "AddComp_Mesh" => state.add_component_selected(app, "mesh"),
-            "AddComp_Light" => state.add_component_selected(app, "light"),
-            "Tab_Console" => state.bottom_tab = BottomTab::Console,
-            "Tab_Profiler" => state.bottom_tab = BottomTab::Profiler,
-            "Tab_History" => state.bottom_tab = BottomTab::History,
-            "ConsoleClearBtn" => state.clear_console(),
-            "ConsoleFilter_All" => state.console_filter = ConsoleFilter::All,
-            "ConsoleFilter_Info" => state.console_filter = ConsoleFilter::Info,
-            "ConsoleFilter_Warn" => state.console_filter = ConsoleFilter::Warn,
-            "ConsoleFilter_Err" => state.console_filter = ConsoleFilter::Error,
-            "AssetDir_Root" => state.navigate_to_subdir(""),
-            "AssetDir_Samples" => state.navigate_to_subdir("samples-v2"),
-            "AssetDir_Sun" => state.navigate_to_subdir("samples-v2/orca-suntemple"),
-            "AssetDir_Crates" => state.navigate_to_subdir("crates"),
-            "AssetDir_Plugins" => state.navigate_to_subdir("plugins"),
-            "AssetUpBtn" => {
-                if let Some(p) = state.current_dir.parent() {
-                    state.current_dir = p.to_path_buf();
-                    state.refresh_disk_entries();
-                }
-            }
-            "AgentNewChatBtn" => {
-                let model = state.agent.sessions.active().model_id.clone();
-                state.agent.sessions.new_session(model);
-                state.log("INFO", "Started new Agent session");
-            }
-            "AgentHistoryBtn" => state.show_sessions_drawer = !state.show_sessions_drawer,
-            "AgentMaxBtn" => state.show_agent_panel = !state.show_agent_panel,
-            "AgentModeBtn" => {
-                let next = state.agent.sessions.active().mode.next();
-                state.agent.sessions.active_mut().mode = next;
-                state.log("INFO", format!("Agent mode -> {}", next.label()));
-            }
-            "AgentModelBtn" => {
-                let cur = state.agent.sessions.active().model_id.clone();
-                let next = state.agent.providers.next_model_id(&cur);
-                state.agent.sessions.active_mut().model_id = next.clone();
-                state.log("INFO", format!("Agent model -> {next}"));
-            }
-            "AgentAttachBtn" => {
-                state.agent.sessions.active_mut().attach(ContextAttachment::ActiveScene);
-                state.log("INFO", "Attached ActiveScene context chip");
-            }
-            "AgentSendBtn" => {
-                if state.agent.run_state == AgentRunState::Running {
-                    state.agent.cancel_run();
-                } else {
-                    let prompt = std::mem::take(&mut state.agent_draft);
-                    if !prompt.trim().is_empty() {
-                        state.submit_agent_prompt(prompt, app, renderer);
-                    }
-                }
-            }
-            "StarterBtn_Spawn" => state.submit_agent_prompt("spawn red cube & ground snap".into(), app, renderer),
-            "StarterBtn_Perf" => state.submit_agent_prompt("/perf".into(), app, renderer),
-            "StarterBtn_Capture" => state.submit_agent_prompt("/capture".into(), app, renderer),
+            "ViewMode_Lit" => set_view_mode(app, DebugViewMode::Lit),
+            "ViewMode_Normal" => set_view_mode(app, DebugViewMode::Normal),
+            "ViewMode_Albedo" => set_view_mode(app, DebugViewMode::Albedo),
+            "CamPreset_X" => state.set_camera_preset("X", app),
+            "CamPreset_Y" => state.set_camera_preset("Y", app),
+            "CamPreset_Z" => state.set_camera_preset("Z", app),
+            "CamPreset_Persp" => state.set_camera_preset("Persp", app),
             "scene_view" => {
+                state.focus_panel = FocusPanel::Scene;
                 let cam = app.world.resource::<ExtractedScene>().camera;
                 let ray = screen_to_world_ray(
                     self.cursor_px[0] - rect.x,
@@ -495,24 +423,154 @@ impl EditorInputController {
                 let picked = pick_entity_ray(&mut app.world, ray).map(|h| h.entity);
                 state.select_entity(picked, app);
             }
-            other => {
-                if let Some(bits) = other.strip_prefix("EntityRow_").and_then(|s| s.parse::<u64>().ok()) {
-                    state.select_entity(Some(Entity::from_bits(bits)), app);
-                } else if let Some(idx) = other.strip_prefix("AssetEntry_").and_then(|s| s.parse::<usize>().ok()) {
-                    state.open_disk_entry(idx, app, renderer);
-                } else if let Some(mid) = other.strip_prefix("MatMesh_").and_then(|s| s.parse::<u32>().ok()) {
-                    state.edit_selected_mesh(app, |m| m.mesh_id = mid);
-                } else if let Some(cid) = other.strip_prefix("MatColor_").and_then(|s| s.parse::<usize>().ok())
-                    && let Some(&(_, rgba)) = COLOR_SWATCHES.get(cid)
-                {
-                    state.edit_selected_mesh(app, |m| m.base_color = rgba);
-                } else if let Some(idx) = other.strip_prefix("AgentChip_").and_then(|s| s.parse::<usize>().ok()) {
-                    state.agent.sessions.active_mut().detach(idx);
-                } else if let Some(sid) = other.strip_prefix("SessionSwitch_") {
-                    state.agent.sessions.switch_to(sid);
-                    state.show_sessions_drawer = false;
+
+            // Hierarchy
+            "Fold_Hierarchy" => state.fold_hierarchy = !state.fold_hierarchy,
+            "Fold_SceneRoot" => toggle_set(&mut state.collapsed_nodes, SCENE_ROOT_KEY),
+            "HierSceneRoot" => { state.focus_panel = FocusPanel::Hierarchy; state.select_entity(None, app); }
+            "HierCollapseAll" => {
+                let all: Vec<u64> = app.world.query_filtered::<Entity, me_ecs::With<me_ecs::ParentEntity>>().iter(&app.world).filter_map(|e| app.world.get::<me_ecs::ParentEntity>(e).map(|p| p.0.to_bits())).collect();
+                state.collapsed_nodes.extend(all);
+                state.hier_scroll = 0.0;
+            }
+            "CreateCubeBtn" => state.spawn_primitive("cube", app),
+            "CreateSphereBtn" => state.spawn_primitive("sphere", app),
+            "CreatePlaneBtn" => state.spawn_primitive("plane", app),
+            "CreateLightBtn" => state.spawn_primitive("light", app),
+
+            // Inspector
+            "Fold_Transform" => state.fold_transform = !state.fold_transform,
+            "Fold_Mesh" => state.fold_mesh = !state.fold_mesh,
+            "Fold_Light" => state.fold_light = !state.fold_light,
+            "Fold_Camera" => state.fold_camera = !state.fold_camera,
+            "InspResetTransformBtn" => state.edit_selected_transform(app, |t| *t = LocalTransform::IDENTITY, "reset_transform"),
+            "AddComp_Mesh" => state.add_component_selected(app, "mesh"),
+            "AddComp_Light" => state.add_component_selected(app, "light"),
+
+            // Assets / Project
+            "Fold_Assets" => state.fold_assets = !state.fold_assets,
+            "AssetRefreshBtn" => {
+                state.refresh_assets();
+                state.log("INFO", format!("Asset database refreshed ({} entries)", state.asset_index.len()));
+            }
+            "AssetCollapseAll" => {
+                let root = state.assets_root.clone();
+                state.expanded_dirs.clear();
+                state.expanded_dirs.insert(root);
+                state.assets_scroll = 0.0;
+            }
+            "AssetFold_Root" => toggle_dir(state, state.assets_root.clone()),
+            "AssetDir_Root" | "ProjDir_Root" => {
+                state.focus_panel = if name == "AssetDir_Root" { FocusPanel::Assets } else { FocusPanel::Project };
+                state.selected_asset = None;
+                let root = state.assets_root.clone();
+                state.open_folder(root);
+            }
+            "Fav_Models" | "Fav_Textures" | "Fav_Scenes" => {
+                state.focus_panel = FocusPanel::Project;
+                state.project_favorite = Some(match name.as_str() {
+                    "Fav_Models" => AssetFavorite::AllModels,
+                    "Fav_Textures" => AssetFavorite::AllTextures,
+                    _ => AssetFavorite::AllScenes,
+                });
+                state.project_scroll = 0.0;
+                state.selected_asset = None;
+            }
+            "ProjZoomList" => state.project_zoom = ZOOM_MIN,
+            "ProjZoomGrid" => state.project_zoom = 96.0,
+
+            // Console
+            "ConsoleClearBtn" => state.clear_console(),
+            "ConsoleFilter_Info" => toggle_filter(state, ConsoleFilter::Info),
+            "ConsoleFilter_Warn" => toggle_filter(state, ConsoleFilter::Warn),
+            "ConsoleFilter_Err" => toggle_filter(state, ConsoleFilter::Error),
+
+            // Agent
+            "AgentNewChatBtn" => {
+                let model = state.agent.sessions.active().model_id.clone();
+                state.agent.sessions.new_session(model);
+                state.show_sessions_drawer = false;
+            }
+            "AgentHistoryBtn" => state.show_sessions_drawer = !state.show_sessions_drawer,
+            "AgentModeBtn" => {
+                let next = state.agent.sessions.active().mode.next();
+                state.agent.sessions.active_mut().mode = next;
+            }
+            "AgentModelBtn" => {
+                let cur = state.agent.sessions.active().model_id.clone();
+                let next = state.agent.providers.next_model_id(&cur);
+                state.agent.sessions.active_mut().model_id = next;
+            }
+            "AgentAttachBtn" => state.agent.sessions.active_mut().attach(ContextAttachment::ActiveScene),
+            "AgentSendBtn" => {
+                if state.agent.run_state == AgentRunState::Running {
+                    state.agent.cancel_run();
+                } else {
+                    let prompt = std::mem::take(&mut state.agent_draft);
+                    if !prompt.trim().is_empty() {
+                        state.submit_agent_prompt(prompt, app, renderer);
+                    }
                 }
             }
+
+            other => self.route_dynamic(other, dbl, state, app, renderer),
+        }
+    }
+
+    fn route_dynamic(&mut self, other: &str, dbl: bool, state: &mut EditorState, app: &mut App, renderer: Option<&mut SceneRenderer>) {
+        if let Some(bits) = other.strip_prefix("EntityRow_").and_then(|s| s.parse::<u64>().ok()) {
+            state.focus_panel = FocusPanel::Hierarchy;
+            state.select_entity(Some(Entity::from_bits(bits)), app);
+            if dbl {
+                state.focus_selected(app);
+            }
+        } else if let Some(bits) = other.strip_prefix("Fold_Ent_").and_then(|s| s.parse::<u64>().ok()) {
+            toggle_set(&mut state.collapsed_nodes, bits);
+        } else if let Some(i) = other.strip_prefix("AssetFold_").and_then(|s| s.parse::<usize>().ok()) {
+            if let Some(e) = state.asset_index.get(i) {
+                toggle_dir(state, e.path.clone());
+            }
+        } else if let Some(i) = other.strip_prefix("AssetRow_").and_then(|s| s.parse::<usize>().ok()) {
+            state.focus_panel = FocusPanel::Assets;
+            if let Some(e) = state.asset_index.get(i).cloned() {
+                click_asset(state, e.path, e.is_dir, dbl, app, renderer);
+            }
+        } else if let Some(i) = other.strip_prefix("ProjDir_").and_then(|s| s.parse::<usize>().ok()) {
+            state.focus_panel = FocusPanel::Project;
+            if let Some(e) = state.asset_index.get(i).cloned() {
+                state.selected_asset = None;
+                state.open_folder(e.path);
+                if dbl {
+                    let p = state.current_dir.clone();
+                    toggle_dir(state, p);
+                }
+            }
+        } else if let Some(i) = other.strip_prefix("ProjItem_").and_then(|s| s.parse::<usize>().ok()) {
+            state.focus_panel = FocusPanel::Project;
+            if let Some(e) = state.project_items().get(i).cloned() {
+                if dbl {
+                    state.open_asset(&e.path, app, renderer);
+                } else {
+                    state.selected_asset = Some(e.path);
+                }
+            }
+        } else if let Some(i) = other.strip_prefix("Crumb_").and_then(|s| s.parse::<usize>().ok()) {
+            let rel = state.current_dir.strip_prefix(&state.assets_root).map(|p| p.to_path_buf()).unwrap_or_default();
+            let mut dir = state.assets_root.clone();
+            for comp in rel.components().take(i) {
+                dir.push(comp);
+            }
+            state.selected_asset = None;
+            state.open_folder(dir);
+        } else if let Some(mid) = other.strip_prefix("MatMesh_").and_then(|s| s.parse::<u32>().ok()) {
+            state.edit_selected_mesh(app, |m| m.mesh_id = mid);
+        } else if let Some(sm) = other.strip_prefix("Shader_").and_then(|s| s.parse::<u32>().ok()) {
+            state.edit_selected_mesh(app, |m| m.shading_model = sm);
+        } else if let Some(idx) = other.strip_prefix("AgentChip_").and_then(|s| s.parse::<usize>().ok()) {
+            state.agent.sessions.active_mut().detach(idx);
+        } else if let Some(sid) = other.strip_prefix("SessionSwitch_") {
+            state.agent.sessions.switch_to(sid);
+            state.show_sessions_drawer = false;
         }
     }
 
@@ -525,25 +583,7 @@ impl EditorInputController {
             return;
         }
         let rot = Quat::from_rotation_y(state.cam_yaw) * Quat::from_rotation_x(state.cam_pitch);
-        let world_delta = rot * delta * (7.0 * dt);
-        state.cam_target += world_delta;
+        state.cam_target += rot * delta * (7.0 * dt);
         state.apply_camera_to_world(app);
-    }
-}
-
-fn apply_slider_value(id: &str, t: f32, state: &mut EditorState, app: &mut App) {
-    match id {
-        "Slider_Metallic" => state.edit_selected_mesh(app, |m| m.metallic = t),
-        "Slider_Roughness" => state.edit_selected_mesh(app, |m| m.roughness = 0.05 + t * 0.95),
-        "Slider_LightIntensity" => state.edit_selected_light(app, t * 20.0),
-        "Slider_CamFov" => {
-            if let Some(e) = state.selected
-                && let Some(mut cam) = app.world.get_mut::<Camera3D>(e)
-            {
-                cam.fov_y_degrees = 25.0 + t * 85.0;
-                app.tick(0.0);
-            }
-        }
-        _ => {}
     }
 }

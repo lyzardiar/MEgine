@@ -144,9 +144,7 @@ impl AgentSession {
             title: "New Chat".into(),
             mode: AgentMode::Agent,
             model_id: model_id.into(),
-            attachments: vec![ContextAttachment::File {
-                path: "crates/me-editor/src/main.rs".into(),
-            }],
+            attachments: Vec::new(),
             turns: Vec::new(),
             pinned: false,
             next_turn_id: 1,

@@ -1,28 +1,30 @@
-//! Reference-matched Cocos PinK × Unity Flagship IDE Workspace Shell (keeping OLED + PinK palette):
-//! - Row 1 (28px Menu Bar): PinK `M` mark + `MEngine v2` + `File/Edit/Assets/GameObject/Component/Window/Help`
-//! - Row 2 (32px Tool Strip): Gizmo tools (`Select/Move/Rotate/Scale`) + `Pivot`/`Local` + green `Play/Pause/Step` + `Layers/Layout`
-//! - Flush Docked Body: 38px Activity Rail + Left split (`Hierarchy` top / `Assets` bottom)
-//!   + Center (`Scene/Game/Animator/Timeline` + 28px docked viewport toolbar + 3D viewport + `Console/Profiler/Undo`)
-//!   + Right (`Inspector | Agent` tabs + live 3D GPU Material `Preview` sphere)
-//! - 22px Bottom IDE Status Bar + Floating Overlay Popover Menus.
+//! PinK workspace shell:
+//! - 40px title bar: logo + `File Edit View Window Help`, centered title + Play/Stop, window controls
+//! - 44px activity bar | GAME SIDEBAR (Hierarchy + Assets) | editor column (scene + PROJECT/CONSOLE)
+//!   | right panel (INSPECTOR / CHAT)
+//! - 24px status bar (errors / warnings / status / GPU backend)
+//! - Popover menus anchored to the trigger's laid-out rect (second layout pass).
 
-use crate::agent_panel::build_agent_panel;
-use crate::console_panel::build_bottom_console_panel;
-use crate::inspector_panel::build_right_inspector_dock;
-use crate::panels::{build_assets_tree_panel, build_hierarchy_panel};
-use crate::state::{EditorState, OpenMenu, RailTab};
-use crate::viewport_tabs::{attach_active_popover, build_center_viewport_panel};
+use crate::agent_panel::build_chat_panel;
+use crate::inspector_panel::build_right_panel;
+use crate::kit::{self, item, MenuEntry};
+use crate::panels::build_sidebar;
+use crate::state::{BottomTab, EditorState, OpenMenu, RightTab};
+use crate::theme_ext::pk;
+use crate::viewport_tabs::build_editor_column;
 use me_app::App;
-use me_render::{ExtractedScene, GizmoMode};
-use me_ui::{DockWorkspace, FlexDir, Theme, UiNodeId, UiStyle, UiTree, WidgetKind};
+use me_render::{DebugViewMode, ExtractedScene, MeshRenderer};
+use me_ui::icons::lucide as ic;
+use me_ui::{Align, DockWorkspace, FlexDir, FontKind, TextAlign, Theme, UiNodeId, UiRect, UiStyle, UiTree, WidgetKind};
 
-const MENU_BG: [f32; 4] = [0.052, 0.056, 0.074, 1.0];
-const RAIL_BG: [f32; 4] = [0.058, 0.064, 0.084, 1.0];
-const STATUS_BG: [f32; 4] = [0.048, 0.052, 0.068, 1.0];
+pub const TITLE_H: f32 = 40.0;
+pub const STATUS_H: f32 = 24.0;
+pub const ACT_W: f32 = 44.0;
+pub const SPLIT: f32 = 3.0;
 
 pub fn build_editor_ui_tree(
     _dock: &DockWorkspace,
-    theme: &Theme,
+    _theme: &Theme,
     app: &mut App,
     state: &EditorState,
     width: f32,
@@ -36,456 +38,472 @@ pub fn build_editor_ui_tree(
             direction: FlexDir::Column,
             width: Some(width),
             height: Some(height),
-            padding: 0.0,
             gap: 0.0,
-            fill_color: theme.bg_canvas,
+            corner_radius: 0.0,
+            fill_color: pk::TITLE,
             ..Default::default()
         },
     );
 
-    // 1. Two-Tier Top IDE Chrome (28px Menu Bar + 32px Main Tool Strip)
-    let menubar = build_menu_bar(&mut tree, theme, state, width);
-    let toolbar = build_tool_strip(&mut tree, theme, state, width);
-    tree.add_child(root, menubar);
-    tree.add_child(root, toolbar);
+    let title = build_title_bar(&mut tree, state, width);
+    tree.add_child(root, title);
 
-    // 2. Main Flush Docked Body
-    let status_h = 22.0;
-    let body_h = (height - 28.0 - 32.0 - status_h).max(200.0);
+    let body_h = (height - TITLE_H - STATUS_H).max(200.0);
     let body = tree.spawn(
         "DockBody",
         WidgetKind::Panel,
-        UiStyle {
-            direction: FlexDir::Row,
-            width: Some(width),
-            height: Some(body_h),
-            gap: 0.0,
-            ..Default::default()
-        },
+        UiStyle { direction: FlexDir::Row, width: Some(width), height: Some(body_h), gap: 0.0, corner_radius: 0.0, ..Default::default() },
     );
 
-    // 2a. Slim 38px Left Activity Rail
-    let rail_w = 38.0f32;
-    let rail = build_activity_rail(&mut tree, theme, state, rail_w, body_h);
-    tree.add_child(body, rail);
+    let act = build_activity_bar(&mut tree, state, body_h);
+    tree.add_child(body, act);
 
-    let agent_w = if state.show_agent_panel {
-        state.agent_w.clamp(250.0, 460.0)
-    } else {
-        0.0
-    };
-    let left_w = state.left_w.clamp(175.0, 360.0);
-    let insp_w = state.insp_w.clamp(260.0, 420.0);
-    let split_total = if state.show_agent_panel { 9.0 } else { 6.0 };
-    let center_w = (width - rail_w - left_w - insp_w - agent_w - split_total).max(320.0);
+    let left_w = if state.show_sidebar { state.left_w.clamp(200.0, 520.0) } else { 0.0 };
+    let right_w = if state.show_right { state.insp_w.clamp(260.0, 560.0) } else { 0.0 };
+    let splits = (state.show_sidebar as u8 + state.show_right as u8) as f32 * SPLIT;
+    let center_w = (width - ACT_W - left_w - right_w - splits).max(320.0);
 
-    // 2b. Left Column: Top Hierarchy Tree + Bottom Assets Tree (just like reference!)
-    let left_col = tree.spawn(
-        "LeftTreeColumn",
-        WidgetKind::Panel,
-        UiStyle {
-            direction: FlexDir::Column,
-            width: Some(left_w),
-            height: Some(body_h),
-            gap: 0.0,
-            ..Default::default()
-        },
-    );
-    let hier_h = ((body_h - 3.0) * state.left_split_ratio.clamp(0.32, 0.78)).round();
-    let asset_h = (body_h - hier_h - 3.0).max(120.0);
-    let hier = build_hierarchy_panel(&mut tree, theme, app, state, left_w, hier_h);
-    let sp_left_v = h_splitter(&mut tree, "Splitter_LeftV", left_w, theme);
-    let assets = build_assets_tree_panel(&mut tree, theme, state, left_w, asset_h);
-    tree.add_child(left_col, hier);
-    tree.add_child(left_col, sp_left_v);
-    tree.add_child(left_col, assets);
-    tree.add_child(body, left_col);
+    if state.show_sidebar {
+        let side = build_sidebar(&mut tree, app, state, left_w, body_h);
+        tree.add_child(body, side);
+        let sp = v_splitter(&mut tree, "Splitter_Left", body_h);
+        tree.add_child(body, sp);
+    }
 
-    // Vertical Splitter between Left Trees and Center
-    let sp_left = v_splitter(&mut tree, "Splitter_Left", body_h, theme);
-    tree.add_child(body, sp_left);
-
-    // 2c. Center Column: Scene/Game/Animator/Timeline Viewport + Bottom Console/Profiler/Undo
-    let center_col = tree.spawn(
-        "CenterColumn",
-        WidgetKind::Panel,
-        UiStyle {
-            direction: FlexDir::Column,
-            width: Some(center_w),
-            height: Some(body_h),
-            gap: 0.0,
-            ..Default::default()
-        },
-    );
-    let bottom_h = state.bottom_h.clamp(120.0, (body_h - 220.0).max(130.0));
-    let vp_h = (body_h - bottom_h - 3.0).max(200.0);
     let scene_ref = app.world.resource::<ExtractedScene>();
-    let center_vp = build_center_viewport_panel(&mut tree, theme, scene_ref, state, center_w, vp_h);
-    let sp_bottom = h_splitter(&mut tree, "Splitter_Bottom", center_w, theme);
-    let bottom = build_bottom_console_panel(&mut tree, theme, app, state, center_w, bottom_h);
-    tree.add_child(center_col, center_vp);
-    tree.add_child(center_col, sp_bottom);
-    tree.add_child(center_col, bottom);
-    tree.add_child(body, center_col);
+    let center = build_editor_column(&mut tree, scene_ref, state, center_w, body_h);
+    tree.add_child(body, center);
 
-    // Vertical Splitter between Center and Right Inspector/Agent Dock
-    let sp_insp = v_splitter(&mut tree, "Splitter_Insp", body_h, theme);
-    tree.add_child(body, sp_insp);
-
-    // 2d. Right Column: Tabbed `Inspector | Agent` + Live 3D GPU Material `Preview` Sphere
-    let right_dock = build_right_inspector_dock(&mut tree, theme, app, state, insp_w, body_h);
-    tree.add_child(body, right_dock);
-
-    // Optional Split Side-by-Side AI Agent Panel (when toggled via Layout -> Split AI)
-    if state.show_agent_panel {
-        let sp_agent = v_splitter(&mut tree, "Splitter_Agent", body_h, theme);
-        let agent_panel = build_agent_panel(&mut tree, state, agent_w, body_h);
-        tree.add_child(body, sp_agent);
-        tree.add_child(body, agent_panel);
+    if state.show_right {
+        let sp = v_splitter(&mut tree, "Splitter_Insp", body_h);
+        tree.add_child(body, sp);
+        let right = if state.right_tab == RightTab::Chat {
+            build_right_panel(&mut tree, app, state, right_w, body_h, Some(build_chat_panel))
+        } else {
+            build_right_panel(&mut tree, app, state, right_w, body_h, None)
+        };
+        tree.add_child(body, right);
     }
     tree.add_child(root, body);
 
-    // 3. 22px Bottom Full-Width Status Bar
-    let status_bar = build_status_bar(&mut tree, theme, state, width, status_h);
-    tree.add_child(root, status_bar);
-
-    // 4. Floating Overlay Popover Menus
-    attach_active_popover(&mut tree, root, theme, state);
+    let status = build_status_bar(&mut tree, state, width);
+    tree.add_child(root, status);
 
     tree.set_root(root);
+    tree.compute_layout(width, height);
+
+    // Second pass: slider fills (need laid-out widths), inspector scroll range, popovers anchored
+    // to the real rect of their trigger.
+    crate::inspector_panel::finalize_sliders(&mut tree);
+    if let (Some(c), Some(b)) = (find_rect(&tree, "InspectorContent"), find_rect(&tree, "InspectorBody")) {
+        crate::panels::set_scroll_max(state, 3, c.height - b.height + 16.0);
+    }
+    if state.open_menu != OpenMenu::None {
+        attach_active_popover(&mut tree, root, app, state, width, height);
+    }
     tree.compute_layout(width, height);
     tree
 }
 
-fn build_menu_bar(tree: &mut UiTree, theme: &Theme, state: &EditorState, w: f32) -> UiNodeId {
+pub fn find_rect(tree: &UiTree, name: &str) -> Option<UiRect> {
+    tree.iter().find(|(_, n)| n.name == name).map(|(_, n)| n.computed_rect)
+}
+
+fn v_splitter(tree: &mut UiTree, id: &str, h: f32) -> UiNodeId {
+    let s = tree.spawn(
+        id,
+        WidgetKind::Panel,
+        UiStyle { width: Some(SPLIT), height: Some(h), fill_color: pk::TITLE, corner_radius: 0.0, flex_shrink: 0.0, align_items: Some(Align::Center), ..Default::default() },
+    );
+    let line = tree.spawn(
+        format!("{id}::line"),
+        WidgetKind::Panel,
+        UiStyle { width: Some(1.0), height: Some(h), fill_color: pk::LINE, corner_radius: 0.0, ..Default::default() },
+    );
+    tree.add_child(s, line);
+    s
+}
+
+pub fn h_splitter(tree: &mut UiTree, id: &str, fill: [f32; 4]) -> UiNodeId {
+    let s = tree.spawn(
+        id,
+        WidgetKind::Panel,
+        UiStyle { height: Some(SPLIT), fill_color: fill, corner_radius: 0.0, flex_shrink: 0.0, justify: Some(Align::Center), ..Default::default() },
+    );
+    let line = tree.spawn(
+        format!("{id}::line"),
+        WidgetKind::Panel,
+        UiStyle { height: Some(1.0), fill_color: pk::LINE, corner_radius: 0.0, ..Default::default() },
+    );
+    tree.add_child(s, line);
+    s
+}
+
+fn build_title_bar(tree: &mut UiTree, state: &EditorState, w: f32) -> UiNodeId {
     let bar = tree.spawn(
-        "TopMenuBar",
+        "TitleBar",
         WidgetKind::Panel,
         UiStyle {
             direction: FlexDir::Row,
             width: Some(w),
-            height: Some(28.0),
-            padding: 4.0,
+            height: Some(TITLE_H),
             gap: 2.0,
-            border_width: 1.0,
-            fill_color: MENU_BG,
-            border_color: theme.bg_canvas,
+            pad: Some([10.0, 0.0, 0.0, 0.0]),
+            corner_radius: 0.0,
+            fill_color: pk::TITLE,
+            align_items: Some(Align::Center),
+            flex_shrink: 0.0,
             ..Default::default()
         },
     );
-    // Signature PinK `M` Logo Mark + `MEngine v2`
-    let mark = tree.spawn(
-        "BrandLogoMark",
+    let logo = tree.spawn(
+        "BrandLogo",
         WidgetKind::Button { label: "M".into(), hovered: false, pressed: false },
         UiStyle {
             width: Some(20.0),
             height: Some(20.0),
-            corner_radius: 4.0,
-            fill_color: theme.accent,
-            text_color: [1.0, 1.0, 1.0, 1.0],
+            corner_radius: 5.0,
+            fill_color: pk::PINK,
+            text_color: pk::WHITE,
+            font: FontKind::SansSemibold,
+            flex_shrink: 0.0,
             ..Default::default()
         },
     );
-    let brand_txt = tree.spawn(
-        "BrandTitle",
-        WidgetKind::Label { text: "MEngine v2".into(), font_size: 12.0 },
-        UiStyle { width: Some(74.0), height: Some(20.0), text_color: theme.text_primary, ..Default::default() },
-    );
-    tree.add_child(bar, mark);
-    tree.add_child(bar, brand_txt);
-
-    for (id, lbl, mw, menu_kind) in [
-        ("Menu_File", "File", 38.0, OpenMenu::File),
-        ("Menu_Edit", "Edit", 38.0, OpenMenu::Edit),
-        ("Menu_Assets", "Assets", 52.0, OpenMenu::Assets),
-        ("Menu_GameObject", "GameObject", 82.0, OpenMenu::GameObject),
-        ("Menu_Component", "Component", 78.0, OpenMenu::Component),
-        ("Menu_Window", "Window", 58.0, OpenMenu::Window),
-        ("Menu_Help", "Help", 42.0, OpenMenu::Help),
+    tree.add_child(bar, logo);
+    let gap = kit::fixed(tree, "BrandGap", 6.0, 1.0);
+    tree.add_child(bar, gap);
+    for (id, label, menu) in [
+        ("Menu_File", "File", OpenMenu::File),
+        ("Menu_Edit", "Edit", OpenMenu::Edit),
+        ("Menu_View", "View", OpenMenu::View),
+        ("Menu_Window", "Window", OpenMenu::Window),
+        ("Menu_Help", "Help", OpenMenu::Help),
     ] {
-        let open = state.open_menu == menu_kind;
-        let b = tree.spawn(
-            id,
-            WidgetKind::Button { label: lbl.into(), hovered: false, pressed: false },
-            UiStyle {
-                width: Some(mw),
-                height: Some(20.0),
-                corner_radius: 3.0,
-                fill_color: if open { state.accent.soft_tint() } else { [0.0; 4] },
-                text_color: if open { [1.0, 1.0, 1.0, 1.0] } else { [0.80, 0.83, 0.89, 1.0] },
-                ..Default::default()
-            },
-        );
+        let b = kit::text_btn(tree, state, id, None, label, false, 26.0, false, state.open_menu == menu, pk::TEXT);
         tree.add_child(bar, b);
     }
+    let drag = tree.spawn("TitleDragArea", WidgetKind::Panel, UiStyle { flex_grow: 1.0, height: Some(TITLE_H), ..Default::default() });
+    tree.add_child(bar, drag);
 
-    let left_used = 20.0 + 74.0 + 388.0 + 32.0;
-    let right_used = 174.0;
-    let mid_w = (w - left_used - right_used).max(120.0);
-    let title = tree.spawn(
-        "WindowSceneTitle",
-        WidgetKind::Button {
-            label: format!("{}  ·  Scene Editor", state.active_scene_name),
-            hovered: false,
-            pressed: false,
-        },
-        UiStyle {
-            width: Some(mid_w),
-            height: Some(20.0),
-            fill_color: [0.0; 4],
-            text_color: theme.text_muted,
-            ..Default::default()
-        },
-    );
-    tree.add_child(bar, title);
-
-    let sun_btn = tree.spawn(
-        "LoadSunTempleBtn",
-        WidgetKind::Button { label: "SunTemple 606k".into(), hovered: false, pressed: false },
-        UiStyle {
-            width: Some(106.0),
-            height: Some(20.0),
-            corner_radius: 3.0,
-            border_width: 1.0,
-            fill_color: theme.bg_surface,
-            border_color: theme.border,
-            text_color: theme.text_primary,
-            ..Default::default()
-        },
-    );
-    let accent_btn = tree.spawn(
-        "AccentBtn",
-        WidgetKind::Button { label: state.accent.label().into(), hovered: false, pressed: false },
-        UiStyle {
-            width: Some(52.0),
-            height: Some(20.0),
-            corner_radius: 3.0,
-            border_width: 1.0,
-            fill_color: state.accent.soft_tint(),
-            border_color: theme.accent,
-            text_color: [1.0, 1.0, 1.0, 1.0],
-            ..Default::default()
-        },
-    );
-    tree.add_child(bar, sun_btn);
-    tree.add_child(bar, accent_btn);
-    bar
-}
-
-fn build_tool_strip(tree: &mut UiTree, theme: &Theme, state: &EditorState, w: f32) -> UiNodeId {
-    let bar = tree.spawn(
-        "MainToolStrip",
+    // Centered command title + run controls (absolute so it is centered on the window).
+    let scene = state.active_scene_name.trim_end_matches(".ron").trim_end_matches(".mscene");
+    let title_w = 420.0f32;
+    let group_w = title_w + 8.0 + 26.0 * 2.0 + 4.0;
+    let group = tree.spawn(
+        "TitleCenterGroup",
         WidgetKind::Panel,
         UiStyle {
             direction: FlexDir::Row,
-            width: Some(w),
-            height: Some(32.0),
-            padding: 4.0,
+            width: Some(group_w),
+            height: Some(26.0),
             gap: 4.0,
-            border_width: 1.0,
-            fill_color: theme.bg_panel,
-            border_color: theme.bg_canvas,
+            absolute_pos: Some([((w - group_w) * 0.5).max(360.0), 7.0]),
+            align_items: Some(Align::Center),
             ..Default::default()
         },
     );
-    // Left Gizmo Tool Cluster (`Hand`, `Move`, `Rot`, `Scale`) + `Pivot v` + `Local v`
-    for (id, lbl, tw, active) in [
-        ("GizmoMoveBtn", "Move", 48.0, state.gizmo_mode == GizmoMode::Translate),
-        ("GizmoRotBtn", "Rot", 40.0, state.gizmo_mode == GizmoMode::Rotate),
-        ("GizmoScaleBtn", "Scale", 46.0, state.gizmo_mode == GizmoMode::Scale),
-        ("ToggleGridBtn", "Grid", 42.0, state.show_grid),
-    ] {
+    let title = tree.spawn(
+        "TitleDragArea",
+        WidgetKind::Label { text: format!("{scene} — MEngine"), font_size: 12.5 },
+        UiStyle {
+            width: Some(title_w),
+            height: Some(26.0),
+            corner_radius: 6.0,
+            border_width: 1.0,
+            fill_color: pk::TITLE_BOX,
+            border_color: pk::INPUT_BORDER,
+            text_color: pk::TEXT,
+            text_align: TextAlign::Center,
+            ellipsis: true,
+            ..Default::default()
+        },
+    );
+    tree.add_child(group, title);
+    let g = kit::fixed(tree, "TitleRunGap", 4.0, 1.0);
+    tree.add_child(group, g);
+    let play = kit::icon_btn(
+        tree,
+        state,
+        "PlayButton",
+        ic::PLAY,
+        26.0,
+        15.0,
+        state.is_playing,
+        if state.is_playing { pk::PINK } else { pk::TEXT },
+    );
+    tree.add_child(group, play);
+    let stop = kit::icon_btn(tree, state, "StopButton", ic::SQUARE, 26.0, 13.0, false, if state.is_playing { pk::TEXT } else { pk::DIM });
+    tree.add_child(group, stop);
+    tree.add_child(bar, group);
+
+    for (id, glyph) in [("WinMinBtn", ic::MINUS), ("WinMaxBtn", ic::SQUARE), ("WinCloseBtn", ic::X)] {
+        let hov = state.hovered == id;
         let b = tree.spawn(
             id,
-            WidgetKind::Button { label: lbl.into(), hovered: false, pressed: false },
+            WidgetKind::Button { label: String::new(), hovered: false, pressed: false },
             UiStyle {
-                width: Some(tw),
-                height: Some(22.0),
-                corner_radius: 3.0,
-                border_width: if active { 0.0 } else { 1.0 },
-                fill_color: if active { theme.accent } else { theme.bg_surface },
-                border_color: theme.border,
-                text_color: if active { [1.0, 1.0, 1.0, 1.0] } else { theme.text_primary },
+                width: Some(46.0),
+                height: Some(TITLE_H),
+                corner_radius: 0.0,
+                fill_color: if hov { if id == "WinCloseBtn" { pk::CLOSE_HOVER } else { pk::HOVER } } else { pk::CLEAR },
+                align_items: Some(Align::Center),
+                justify: Some(Align::Center),
+                flex_shrink: 0.0,
                 ..Default::default()
             },
         );
+        let i = kit::icon(tree, format!("{id}::ic"), glyph, if glyph == ic::SQUARE { 12.0 } else { 15.0 }, pk::TEXT);
+        tree.add_child(b, i);
         tree.add_child(bar, b);
     }
-    let pivot_btn = flat_dd_btn(tree, "TogglePivotBtn", if state.pivot_center { "Center v" } else { "Pivot v" }, 66.0, theme);
-    let space_btn = flat_dd_btn(tree, "ToggleSpaceBtn", if state.space_world { "World v" } else { "Local v" }, 66.0, theme);
-    tree.add_child(bar, pivot_btn);
-    tree.add_child(bar, space_btn);
-
-    let left_used = 176.0 + 144.0 + 28.0;
-    let center_w = 186.0;
-    let right_w = 166.0;
-    let sp_l_w = ((w - left_used - center_w - right_w) * 0.45).max(8.0);
-    let sp_l = tree.spawn("ToolSpacerL", WidgetKind::Panel, UiStyle { width: Some(sp_l_w), height: Some(22.0), ..Default::default() });
-    tree.add_child(bar, sp_l);
-
-    // Center Green Play / Stop + Pause + Undo / Redo Capsule
-    let play_btn = tree.spawn(
-        "PlayButton",
-        WidgetKind::Button {
-            label: if state.is_playing { "[] Stop" } else { "> Play" }.into(),
-            hovered: false,
-            pressed: false,
-        },
-        UiStyle {
-            width: Some(66.0),
-            height: Some(22.0),
-            corner_radius: 3.0,
-            border_width: 1.0,
-            fill_color: if state.is_playing { theme.accent } else { [0.11, 0.24, 0.16, 1.0] },
-            border_color: if state.is_playing { theme.accent } else { [0.22, 0.72, 0.44, 1.0] },
-            text_color: if state.is_playing { [1.0, 1.0, 1.0, 1.0] } else { [0.35, 0.94, 0.56, 1.0] },
-            ..Default::default()
-        },
+    // bottom hairline
+    let line = tree.spawn(
+        "TitleBar::line",
+        WidgetKind::Panel,
+        UiStyle { width: Some(w), height: Some(1.0), fill_color: pk::LINE, corner_radius: 0.0, absolute_pos: Some([0.0, TITLE_H - 1.0]), ..Default::default() },
     );
-    let undo_btn = flat_dd_btn(tree, "UndoButton", "Undo", 48.0, theme);
-    let redo_btn = flat_dd_btn(tree, "RedoButton", "Redo", 48.0, theme);
-    tree.add_child(bar, play_btn);
-    tree.add_child(bar, undo_btn);
-    tree.add_child(bar, redo_btn);
-
-    let sp_r_w = (w - left_used - sp_l_w - center_w - right_w).max(8.0);
-    let sp_r = tree.spawn("ToolSpacerR", WidgetKind::Panel, UiStyle { width: Some(sp_r_w), height: Some(22.0), ..Default::default() });
-    tree.add_child(bar, sp_r);
-
-    // Right: Save + `Layout v` (Default / Split AI)
-    let save_btn = flat_dd_btn(tree, "SaveSceneBtn", "Save", 48.0, theme);
-    let layout_btn = flat_dd_btn(tree, "Menu_Layout", if state.show_agent_panel { "Split AI v" } else { "Layout v" }, 84.0, theme);
-    tree.add_child(bar, save_btn);
-    tree.add_child(bar, layout_btn);
+    tree.add_child(bar, line);
     bar
 }
 
-fn build_activity_rail(tree: &mut UiTree, theme: &Theme, state: &EditorState, w: f32, h: f32) -> UiNodeId {
-    let rail = tree.spawn(
-        "ActivityRail",
+fn build_activity_bar(tree: &mut UiTree, state: &EditorState, h: f32) -> UiNodeId {
+    let bar = tree.spawn(
+        "ActivityBar",
         WidgetKind::Panel,
         UiStyle {
             direction: FlexDir::Column,
-            width: Some(w),
+            width: Some(ACT_W),
             height: Some(h),
-            padding: 3.0,
-            gap: 5.0,
-            border_width: 1.0,
-            fill_color: RAIL_BG,
-            border_color: theme.bg_canvas,
+            gap: 2.0,
+            pad: Some([0.0, 4.0, 0.0, 0.0]),
+            corner_radius: 0.0,
+            fill_color: pk::TITLE,
+            align_items: Some(Align::Center),
+            flex_shrink: 0.0,
             ..Default::default()
         },
     );
-    for (id, lbl, active) in [
-        ("Rail_Scene", "SCN", state.rail_tab == RailTab::Scene),
-        ("Rail_Assets", "AST", state.rail_tab == RailTab::Assets),
-        ("Rail_Console", "LOG", state.rail_tab == RailTab::Console),
-        ("Rail_Profiler", "PRF", state.rail_tab == RailTab::Profiler),
-        ("CopilotButton", "AI", state.show_agent_panel || state.right_tab == crate::state::RightTab::Agent),
+    for (id, glyph, active) in [
+        ("Act_Sidebar", ic::GAMEPAD_2, state.show_sidebar),
+        ("Act_Search", ic::SEARCH, state.focused_input == crate::state::FocusedInput::HierarchySearch),
+        ("Act_Project", ic::FILES, state.show_bottom && state.bottom_tab == BottomTab::Project),
+        ("Act_Console", ic::TERMINAL, state.show_bottom && state.bottom_tab == BottomTab::Console),
+        ("Act_Chat", ic::SPARKLES, state.show_right && state.right_tab == RightTab::Chat),
     ] {
-        let btn = tree.spawn(
+        let hov = state.hovered == id;
+        let b = tree.spawn(
             id,
-            WidgetKind::Button { label: lbl.into(), hovered: false, pressed: false },
+            WidgetKind::Button { label: String::new(), hovered: false, pressed: false },
             UiStyle {
-                width: Some(w - 6.0),
-                height: Some(32.0),
-                corner_radius: 4.0,
-                fill_color: if active { state.accent.soft_tint() } else { [0.0; 4] },
-                text_color: if active { theme.accent } else { theme.text_muted },
-                clip_children: true,
+                width: Some(ACT_W),
+                height: Some(44.0),
+                corner_radius: 0.0,
+                align_items: Some(Align::Center),
+                justify: Some(Align::Center),
+                flex_shrink: 0.0,
                 ..Default::default()
             },
         );
+        let color = if active { pk::PINK } else if hov { pk::HI } else { pk::ACTIVITY_ICON };
+        let i = kit::icon(tree, format!("{id}::ic"), glyph, 20.0, color);
+        tree.add_child(b, i);
         if active {
             let stripe = tree.spawn(
-                format!("{id}_Stripe"),
+                format!("{id}::bar"),
                 WidgetKind::Panel,
-                UiStyle {
-                    width: Some(2.5),
-                    height: Some(20.0),
-                    fill_color: theme.accent,
-                    absolute_pos: Some([0.0, 6.0]),
-                    ..Default::default()
-                },
+                UiStyle { width: Some(2.0), height: Some(24.0), fill_color: pk::PINK, corner_radius: 0.0, absolute_pos: Some([0.0, 10.0]), ..Default::default() },
             );
-            tree.add_child(btn, stripe);
+            tree.add_child(b, stripe);
         }
-        tree.add_child(rail, btn);
+        tree.add_child(bar, b);
     }
-    rail
+    // right hairline
+    let line = tree.spawn(
+        "ActivityBar::line",
+        WidgetKind::Panel,
+        UiStyle { width: Some(1.0), height: Some(h), fill_color: pk::LINE, corner_radius: 0.0, absolute_pos: Some([ACT_W - 1.0, 0.0]), ..Default::default() },
+    );
+    tree.add_child(bar, line);
+    bar
 }
 
-fn build_status_bar(tree: &mut UiTree, theme: &Theme, state: &EditorState, w: f32, h: f32) -> UiNodeId {
+fn build_status_bar(tree: &mut UiTree, state: &EditorState, w: f32) -> UiNodeId {
     let bar = tree.spawn(
-        "IdeStatusBar",
+        "StatusBar",
         WidgetKind::Panel,
         UiStyle {
             direction: FlexDir::Row,
             width: Some(w),
-            height: Some(h),
-            padding: 3.0,
-            gap: 8.0,
-            border_width: 1.0,
-            fill_color: STATUS_BG,
-            border_color: theme.bg_canvas,
+            height: Some(STATUS_H),
+            gap: 6.0,
+            pad: Some([10.0, 0.0, 12.0, 0.0]),
+            corner_radius: 0.0,
+            fill_color: pk::TITLE,
+            align_items: Some(Align::Center),
+            flex_shrink: 0.0,
             ..Default::default()
         },
     );
-    let dot = tree.spawn(
-        "StatusHealthDot",
+    let line = tree.spawn(
+        "StatusBar::line",
         WidgetKind::Panel,
+        UiStyle { width: Some(w), height: Some(1.0), fill_color: pk::LINE, corner_radius: 0.0, absolute_pos: Some([0.0, 0.0]), ..Default::default() },
+    );
+    tree.add_child(bar, line);
+
+    let (mut n_warn, mut n_err) = (0usize, 0usize);
+    for e in &state.console_logs {
+        match e.level {
+            "ERR" => n_err += 1,
+            "WARN" => n_warn += 1,
+            _ => {}
+        }
+    }
+    let probs = tree.spawn(
+        "StatusProblemsBtn",
+        WidgetKind::Button { label: String::new(), hovered: false, pressed: false },
         UiStyle {
-            width: Some(7.0),
-            height: Some(7.0),
-            corner_radius: 3.5,
-            fill_color: [0.22, 0.84, 0.50, 1.0],
-            absolute_pos: Some([10.0, 7.5]),
+            direction: FlexDir::Row,
+            width: Some(80.0),
+            height: Some(20.0),
+            gap: 4.0,
+            pad: Some([4.0, 0.0, 4.0, 0.0]),
+            corner_radius: 3.0,
+            fill_color: if state.hovered == "StatusProblemsBtn" { pk::HOVER } else { pk::CLEAR },
+            align_items: Some(Align::Center),
+            flex_shrink: 0.0,
             ..Default::default()
         },
     );
-    let left_lbl = tree.spawn(
-        "StatusLeftMsg",
-        WidgetKind::Label {
-            text: format!("     Ready   |   {}", state.status_message),
-            font_size: 11.0,
-        },
-        UiStyle { width: Some((w - 260.0).max(160.0)), height: Some(16.0), text_color: theme.text_muted, ..Default::default() },
-    );
-    let right_lbl = tree.spawn(
-        "StatusRightPerf",
-        WidgetKind::Label {
-            text: format!("{:.0} FPS ({:.2} ms CPU)   |   Vulkan", state.fps_ewma, state.render_cpu_ms),
-            font_size: 11.0,
-        },
-        UiStyle { width: Some(235.0), height: Some(16.0), text_color: theme.text_muted, ..Default::default() },
-    );
-    tree.add_child(bar, dot);
-    tree.add_child(bar, left_lbl);
-    tree.add_child(bar, right_lbl);
+    let c_err = if n_err > 0 { pk::ERR } else { pk::TEXT };
+    let c_warn = if n_warn > 0 { pk::WARN } else { pk::TEXT };
+    for (part, node) in [
+        ("e_ic", kit::icon(tree, "StatusProblemsBtn::e_ic", ic::CIRCLE_X, 13.0, c_err)),
+        ("e_n", kit::text(tree, "StatusProblemsBtn::e_n", &n_err.to_string(), 12.0, pk::TEXT, FontKind::Sans, None)),
+        ("w_ic", kit::icon(tree, "StatusProblemsBtn::w_ic", ic::TRIANGLE_ALERT, 13.0, c_warn)),
+        ("w_n", kit::text(tree, "StatusProblemsBtn::w_n", &n_warn.to_string(), 12.0, pk::TEXT, FontKind::Sans, None)),
+    ] {
+        let _ = part;
+        tree.add_child(probs, node);
+    }
+    tree.add_child(bar, probs);
+    let msg = kit::text_grow(tree, "StatusMessage", &state.status_message, 12.0, pk::MUTED, FontKind::Sans);
+    tree.add_child(bar, msg);
+    if state.is_playing {
+        let p = kit::text(tree, "StatusPlaying", "Playing", 12.0, pk::PINK, FontKind::SansSemibold, None);
+        tree.add_child(bar, p);
+    }
+    if state.fps_ewma > 1.0 {
+        let fps = kit::text(tree, "StatusFps", &format!("{:.0} FPS  {:.2} ms", state.fps_ewma, state.render_cpu_ms), 12.0, pk::MUTED, FontKind::Sans, None);
+        tree.add_child(bar, fps);
+    }
+    if !state.gpu_label.is_empty() {
+        let g = kit::text(tree, "StatusGpu", &state.gpu_label, 12.0, pk::TEXT, FontKind::Sans, None);
+        tree.add_child(bar, g);
+    }
     bar
 }
 
-fn flat_dd_btn(tree: &mut UiTree, id: &str, label: &str, w: f32, theme: &Theme) -> UiNodeId {
-    tree.spawn(
-        id,
-        WidgetKind::Button { label: label.into(), hovered: false, pressed: false },
-        UiStyle {
-            width: Some(w),
-            height: Some(22.0),
-            corner_radius: 3.0,
-            border_width: 1.0,
-            fill_color: theme.bg_surface,
-            border_color: theme.border,
-            text_color: theme.text_primary,
-            ..Default::default()
-        },
-    )
-}
-
-fn v_splitter(tree: &mut UiTree, id: &str, h: f32, theme: &Theme) -> UiNodeId {
-    tree.spawn(id, WidgetKind::Panel, UiStyle { width: Some(3.0), height: Some(h), fill_color: theme.bg_canvas, ..Default::default() })
-}
-
-fn h_splitter(tree: &mut UiTree, id: &str, w: f32, theme: &Theme) -> UiNodeId {
-    tree.spawn(id, WidgetKind::Panel, UiStyle { width: Some(w), height: Some(3.0), fill_color: theme.bg_canvas, ..Default::default() })
+fn attach_active_popover(tree: &mut UiTree, root: UiNodeId, app: &App, state: &EditorState, win_w: f32, win_h: f32) {
+    let has_sel = state.selected.is_some();
+    let debug = app.world.resource::<ExtractedScene>().debug_mode;
+    let mesh = state.selected.and_then(|e| app.world.get::<MeshRenderer>(e)).copied();
+    let (anchor, entries): (&str, Vec<MenuEntry<'_>>) = match state.open_menu {
+        OpenMenu::None => return,
+        OpenMenu::File => (
+            "Menu_File",
+            vec![
+                item("ResetDefaultSceneBtn", Some(ic::FILE), "New Scene", ""),
+                item("LoadSunTempleBtn", Some(ic::FOLDER_OPEN), "Open Sample: Sun Temple", ""),
+                MenuEntry::Separator,
+                item("SaveSceneBtn", Some(ic::SAVE), "Save Scene", "Ctrl+S"),
+                MenuEntry::Separator,
+                item("WinCloseBtn", None, "Exit", "Alt+F4"),
+            ],
+        ),
+        OpenMenu::Edit => (
+            "Menu_Edit",
+            vec![
+                item("UndoButton", Some(ic::UNDO_2), "Undo", "Ctrl+Z"),
+                item("RedoButton", Some(ic::REDO_2), "Redo", "Ctrl+Y"),
+                MenuEntry::Separator,
+                MenuEntry::Item { id: "HierDupBtn", icon: Some(ic::COPY), label: "Duplicate", shortcut: "Ctrl+D", enabled: has_sel, checked: false },
+                MenuEntry::Item { id: "HierDelBtn", icon: Some(ic::TRASH_2), label: "Delete", shortcut: "Del", enabled: has_sel, checked: false },
+                MenuEntry::Separator,
+                MenuEntry::Item { id: "InspFocusBtn", icon: Some(ic::CROSSHAIR), label: "Frame Selected", shortcut: "F", enabled: has_sel, checked: false },
+            ],
+        ),
+        OpenMenu::View => (
+            "Menu_View",
+            vec![
+                MenuEntry::Item { id: "ViewMode_Lit", icon: None, label: "Shading: Lit", shortcut: "1", enabled: true, checked: debug == DebugViewMode::Lit },
+                MenuEntry::Item { id: "ViewMode_Normal", icon: None, label: "Shading: Normal", shortcut: "2", enabled: true, checked: debug == DebugViewMode::Normal },
+                MenuEntry::Item { id: "ViewMode_Albedo", icon: None, label: "Shading: Albedo", shortcut: "3", enabled: true, checked: debug == DebugViewMode::Albedo },
+                MenuEntry::Separator,
+                MenuEntry::Item { id: "ToggleGridBtn", icon: Some(ic::GRID_3X3), label: "Grid", shortcut: "", enabled: true, checked: state.show_grid },
+                MenuEntry::Separator,
+                MenuEntry::Item { id: "ToggleSidebarBtn", icon: None, label: "Sidebar", shortcut: "Ctrl+B", enabled: true, checked: state.show_sidebar },
+                MenuEntry::Item { id: "ToggleBottomBtn", icon: None, label: "Bottom Panel", shortcut: "Ctrl+J", enabled: true, checked: state.show_bottom },
+                MenuEntry::Item { id: "ToggleRightBtn", icon: None, label: "Right Panel", shortcut: "", enabled: true, checked: state.show_right },
+            ],
+        ),
+        OpenMenu::Window => (
+            "Menu_Window",
+            vec![
+                item("Win_Project", Some(ic::FILES), "Project", ""),
+                item("Win_Console", Some(ic::TERMINAL), "Console", ""),
+                MenuEntry::Separator,
+                item("Win_Inspector", Some(ic::LIST), "Inspector", ""),
+                item("Win_Chat", Some(ic::SPARKLES), "Chat", ""),
+            ],
+        ),
+        OpenMenu::Help => ("Menu_Help", vec![item("HelpAboutBtn", Some(ic::INFO), "About MEngine", "")]),
+        OpenMenu::Create => (
+            "Hier_Create",
+            vec![
+                item("CreateCubeBtn", Some(ic::BOX), "Cube", ""),
+                item("CreateSphereBtn", Some(ic::CIRCLE), "Sphere", ""),
+                item("CreatePlaneBtn", Some(ic::SQUARE), "Plane", ""),
+                MenuEntry::Separator,
+                item("CreateLightBtn", Some(ic::LIGHTBULB), "Point Light", ""),
+            ],
+        ),
+        OpenMenu::AddComponent => (
+            "OpenAddCompBtn",
+            vec![item("AddComp_Mesh", Some(ic::HEXAGON), "MeshRenderer", ""), item("AddComp_Light", Some(ic::LIGHTBULB), "PointLight", "")],
+        ),
+        OpenMenu::MeshPick => {
+            let cur = mesh.map(|m| m.mesh_id).unwrap_or(u32::MAX);
+            (
+                "InspMeshField",
+                vec![
+                    MenuEntry::Item { id: "MatMesh_0", icon: Some(ic::BOX), label: "Cube", shortcut: "", enabled: true, checked: cur == 0 },
+                    MenuEntry::Item { id: "MatMesh_1", icon: Some(ic::CIRCLE), label: "Sphere", shortcut: "", enabled: true, checked: cur == 1 },
+                    MenuEntry::Item { id: "MatMesh_2", icon: Some(ic::SQUARE), label: "Plane", shortcut: "", enabled: true, checked: cur == 2 },
+                ],
+            )
+        }
+        OpenMenu::ShaderPick => {
+            let cur = mesh.map(|m| m.shading_model).unwrap_or(u32::MAX);
+            (
+                "CycleShaderBtn",
+                vec![
+                    MenuEntry::Item { id: "Shader_0", icon: None, label: "Standard PBR", shortcut: "", enabled: true, checked: cur == 0 },
+                    MenuEntry::Item { id: "Shader_1", icon: None, label: "Toon", shortcut: "", enabled: true, checked: cur == 1 },
+                    MenuEntry::Item { id: "Shader_2", icon: None, label: "Unlit", shortcut: "", enabled: true, checked: cur == 2 },
+                ],
+            )
+        }
+        OpenMenu::Shading => (
+            "ShadingBtn",
+            vec![
+                MenuEntry::Item { id: "ViewMode_Lit", icon: None, label: "Lit", shortcut: "1", enabled: true, checked: debug == DebugViewMode::Lit },
+                MenuEntry::Item { id: "ViewMode_Normal", icon: None, label: "Normal", shortcut: "2", enabled: true, checked: debug == DebugViewMode::Normal },
+                MenuEntry::Item { id: "ViewMode_Albedo", icon: None, label: "Albedo", shortcut: "3", enabled: true, checked: debug == DebugViewMode::Albedo },
+            ],
+        ),
+    };
+    let r = find_rect(tree, anchor).unwrap_or(UiRect { x: 100.0, y: TITLE_H, width: 0.0, height: 0.0 });
+    kit::menu_popover(tree, state, root, [r.x, r.y, r.width, r.height], [win_w, win_h], &entries);
 }

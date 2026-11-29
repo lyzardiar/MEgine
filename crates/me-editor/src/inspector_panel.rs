@@ -1,526 +1,446 @@
-//! Reference-matched Right Dock (`Inspector | Agent` tabs + flat dense Unity/PinK properties
-//! + bottom real 3D GPU Material Sphere `Preview` viewport `view_id: 1`).
+//! Right panel: `INSPECTOR | CHAT` tabs (PinK underline) + Cocos-style property inspector.
+//! Every field is bound to real component data; no placeholder Tag/Layer/swatch rows.
 
-use crate::agent_panel::build_agent_panel;
-use crate::state::{quat_to_euler_deg, EditorState, RightTab};
-use crate::viewport_tabs::top_accent_tab;
+use crate::kit::{self};
+use crate::state::{quat_to_euler_deg, EditorState, OpenMenu, RightTab};
+use crate::theme_ext::pk;
 use me_app::App;
 use me_ecs::LocalTransform;
 use me_render::{Camera3D, DirectionalLight, MeshRenderer, PointLight};
 use me_scene::SceneName;
-use me_ui::{FlexDir, Theme, UiNodeId, UiStyle, UiTree, WidgetKind};
+use me_ui::icons::lucide as ic;
+use me_ui::{Align, FlexDir, FontKind, TextAlign, UiNodeId, UiStyle, UiTree, WidgetKind};
 
-pub const COLOR_SWATCHES: [(&str, [f32; 4]); 6] = [
-    ("Rose", [0.91, 0.24, 0.54, 1.0]),
-    ("Cobalt", [0.24, 0.56, 0.96, 1.0]),
-    ("Emerald", [0.18, 0.78, 0.48, 1.0]),
-    ("Gold", [0.95, 0.72, 0.24, 1.0]),
-    ("Marble", [0.88, 0.87, 0.84, 1.0]),
-    ("Obsidian", [0.20, 0.23, 0.29, 1.0]),
-];
+const TABS_H: f32 = 36.0;
+const LABEL_W: f32 = 108.0;
+const FIELD_H: f32 = 24.0;
 
-const TAB_BAR_BG: [f32; 4] = [0.056, 0.062, 0.082, 1.0];
-const SEC_HDR_BG: [f32; 4] = [0.095, 0.104, 0.136, 1.0];
-const INPUT_BG: [f32; 4] = [0.046, 0.052, 0.070, 1.0];
+pub type ChatBuilder = fn(&mut UiTree, &EditorState, f32, f32) -> UiNodeId;
 
-pub fn build_right_inspector_dock(
-    tree: &mut UiTree,
-    theme: &Theme,
-    app: &App,
-    state: &EditorState,
-    w: f32,
-    h: f32,
-) -> UiNodeId {
-    let dock = tree.spawn(
-        "RightInspectorDock",
+pub fn build_right_panel(tree: &mut UiTree, app: &App, state: &EditorState, w: f32, h: f32, chat: Option<ChatBuilder>) -> UiNodeId {
+    let p = tree.spawn(
+        "RightPanel",
         WidgetKind::Panel,
-        UiStyle {
-            direction: FlexDir::Column,
-            width: Some(w),
-            height: Some(h),
-            fill_color: theme.bg_panel,
-            clip_children: true,
-            ..Default::default()
-        },
+        UiStyle { direction: FlexDir::Column, width: Some(w), height: Some(h), gap: 0.0, corner_radius: 0.0, fill_color: pk::SIDE, clip_children: true, flex_shrink: 0.0, ..Default::default() },
     );
-
-    let tab_bar = tree.spawn(
-        "RightTabBar",
-        WidgetKind::Panel,
-        UiStyle { direction: FlexDir::Row, width: Some(w), height: Some(28.0), gap: 1.0, fill_color: TAB_BAR_BG, ..Default::default() },
-    );
-    let t_insp = top_accent_tab(tree, "RightTab_Inspector", "Inspector", 86.0, 28.0, state.right_tab == RightTab::Inspector, theme);
-    let t_agent = top_accent_tab(tree, "RightTab_Agent", "Agent", 70.0, 28.0, state.right_tab == RightTab::Agent, theme);
-    let sp = tree.spawn("RightTabSpacer", WidgetKind::Panel, UiStyle { width: Some((w - 186.0).max(8.0)), height: Some(28.0), ..Default::default() });
-    let focus_btn = tree.spawn(
-        "InspFocusBtn",
-        WidgetKind::Button { label: "F".into(), hovered: false, pressed: false },
-        UiStyle { width: Some(24.0), height: Some(22.0), fill_color: [0.0; 4], text_color: theme.text_muted, ..Default::default() },
-    );
-    for c in [t_insp, t_agent, sp, focus_btn] {
-        tree.add_child(tab_bar, c);
-    }
-    tree.add_child(dock, tab_bar);
-
-    let avail_h = (h - 28.0).max(120.0);
-    if state.right_tab == RightTab::Agent {
-        let agent = build_agent_panel(tree, state, w, avail_h);
-        tree.add_child(dock, agent);
-        return dock;
-    }
-
-    let preview_h = if state.fold_preview { 24.0 } else { 184.0f32.min((avail_h * 0.28).max(130.0)) };
-    let props_h = (avail_h - preview_h).max(160.0);
-    let props = tree.spawn(
-        "InspectorPropsScroll",
-        WidgetKind::Panel,
-        UiStyle { direction: FlexDir::Column, width: Some(w), height: Some(props_h), gap: 0.0, clip_children: true, ..Default::default() },
-    );
-
-    if let Some(entity) = state.selected {
-        build_entity_properties(tree, props, theme, app, state, entity, w);
-    } else {
-        let empty = tree.spawn(
-            "InspEmpty",
-            WidgetKind::Label { text: "  Select an entity in Hierarchy or Viewport.".into(), font_size: 12.0 },
-            UiStyle { width: Some(w), height: Some(36.0), padding: 8.0, text_color: theme.text_muted, ..Default::default() },
+    let tabs = kit::row(tree, "RightTabs", TABS_H, 18.0, [12.0, 8.0]);
+    for (id, label, tab) in [("RightTab_Inspector", "INSPECTOR", RightTab::Inspector), ("RightTab_Chat", "CHAT", RightTab::Chat)] {
+        let active = state.right_tab == tab;
+        let tw = kit::measure(label, 11.0, FontKind::Sans) + 2.0;
+        let b = tree.spawn(
+            id,
+            WidgetKind::Button { label: String::new(), hovered: false, pressed: false },
+            UiStyle { direction: FlexDir::Row, width: Some(tw), height: Some(TABS_H), corner_radius: 0.0, align_items: Some(Align::Center), flex_shrink: 0.0, ..Default::default() },
         );
-        tree.add_child(props, empty);
+        let color = if active || state.hovered == id { pk::HI } else { pk::MUTED };
+        let t = kit::text(tree, format!("{id}::lbl"), label, 11.0, color, FontKind::Sans, Some(tw));
+        tree.add_child(b, t);
+        if active {
+            let u = tree.spawn(
+                format!("{id}::underline"),
+                WidgetKind::Panel,
+                UiStyle { width: Some(tw), height: Some(1.0), fill_color: pk::PINK, corner_radius: 0.0, absolute_pos: Some([0.0, TABS_H - 8.0]), ..Default::default() },
+            );
+            tree.add_child(b, u);
+        }
+        tree.add_child(tabs, b);
     }
-    tree.add_child(dock, props);
+    let sp = kit::spacer(tree, "RightTabs::sp");
+    tree.add_child(tabs, sp);
+    if state.right_tab == RightTab::Chat {
+        let n = kit::icon_btn(tree, state, "AgentNewChatBtn", ic::PLUS, 24.0, 15.0, false, pk::TEXT);
+        tree.add_child(tabs, n);
+        let hst = kit::icon_btn(tree, state, "AgentHistoryBtn", ic::HISTORY, 24.0, 14.0, state.show_sessions_drawer, pk::TEXT);
+        tree.add_child(tabs, hst);
+        let v = kit::vsep(tree, "RightTabs::vsep", 16.0);
+        tree.add_child(tabs, v);
+    }
+    let close = kit::icon_btn(tree, state, "ToggleRightBtn", ic::X, 24.0, 14.0, false, pk::TEXT);
+    tree.add_child(tabs, close);
+    tree.add_child(p, tabs);
 
-    let prev_box = tree.spawn(
-        "MaterialPreviewDock",
-        WidgetKind::Panel,
-        UiStyle {
-            direction: FlexDir::Column,
-            width: Some(w),
-            height: Some(preview_h),
-            border_width: 1.0,
-            fill_color: theme.bg_panel,
-            border_color: theme.bg_canvas,
-            clip_children: true,
-            ..Default::default()
-        },
-    );
-    let prev_hdr = tree.spawn(
-        "Fold_Preview",
-        WidgetKind::Button {
-            label: if state.fold_preview { ">  Preview" } else { "v  Preview" }.into(),
-            hovered: false,
-            pressed: false,
-        },
-        UiStyle {
-            width: Some(w),
-            height: Some(24.0),
-            fill_color: SEC_HDR_BG,
-            text_color: theme.text_primary,
-            text_align_left: true,
-            ..Default::default()
-        },
-    );
-    tree.add_child(prev_box, prev_hdr);
-    if !state.fold_preview {
-        let vp_slot = tree.spawn(
-            "material_preview_view",
-            WidgetKind::ViewportSlot { view_id: 1, title: "Preview".into() },
-            UiStyle { width: Some(w), height: Some((preview_h - 24.0).max(64.0)), fill_color: INPUT_BG, ..Default::default() },
-        );
-        tree.add_child(prev_box, vp_slot);
-    }
-    tree.add_child(dock, prev_box);
-    dock
+    let body_h = (h - TABS_H).max(60.0);
+    let body = match chat {
+        Some(f) => f(tree, state, w, body_h),
+        None => build_inspector(tree, app, state, w, body_h),
+    };
+    tree.add_child(p, body);
+    p
 }
 
-fn build_entity_properties(
-    tree: &mut UiTree,
-    parent: UiNodeId,
-    theme: &Theme,
-    app: &App,
-    state: &EditorState,
-    entity: me_ecs::Entity,
-    w: f32,
-) {
-    let ename = app
-        .world
-        .get::<SceneName>(entity)
-        .map(|n| n.0.clone())
-        .unwrap_or_else(|| format!("Entity#{}", entity.index()));
-    let iw = (w - 14.0).max(180.0);
-
-    // 1. Entity Identity Header (`[v]` + Name + Tag / Layer)
-    let id_sec = flat_section_body(tree, "InspIdentitySec", w, 52.0);
-    let r1 = row(tree, "InspNameRow", iw, 20.0, 5.0);
-    add_checkbox(tree, r1, "InspActiveChk", true, theme);
-    let name_box = tree.spawn(
-        "InspEntityName",
-        WidgetKind::Label { text: format!(" {ename}"), font_size: 12.0 },
-        UiStyle {
-            width: Some((iw - 24.0).max(90.0)),
-            height: Some(20.0),
-            corner_radius: 3.0,
-            border_width: 1.0,
-            fill_color: INPUT_BG,
-            border_color: theme.border,
-            text_color: theme.text_primary,
-            ..Default::default()
-        },
+fn build_inspector(tree: &mut UiTree, app: &App, state: &EditorState, w: f32, h: f32) -> UiNodeId {
+    let body = tree.spawn(
+        "InspectorBody",
+        WidgetKind::Panel,
+        UiStyle { direction: FlexDir::Column, width: Some(w), height: Some(h), gap: 0.0, corner_radius: 0.0, clip_children: true, flex_shrink: 0.0, ..Default::default() },
     );
-    tree.add_child(r1, name_box);
-    tree.add_child(id_sec, r1);
-
-    let r2 = row(tree, "InspTagLayerRow", iw, 20.0, 6.0);
-    let half_v = ((iw - 76.0) * 0.5).max(52.0);
-    add_muted_lbl(tree, r2, "TagLbl", "Tag", 24.0, theme);
-    add_field_chip(tree, r2, "TagVal", "Prop v", half_v, theme);
-    add_muted_lbl(tree, r2, "LayerLbl", "Layer", 34.0, theme);
-    add_field_chip(tree, r2, "LayerVal", "Default v", half_v, theme);
-    tree.add_child(id_sec, r2);
-    tree.add_child(parent, id_sec);
-
-    // 2. Transform (`Position` / `Rotation` / `Scale`)
-    if let Some(tr) = app.world.get::<LocalTransform>(entity) {
-        let open = !state.fold_transform;
-        add_section_header(tree, parent, "Fold_Transform", "Transform", open, Some(("InspResetTransformBtn", "Reset")), w, theme);
-        if open {
-            let sec = flat_section_body(tree, "InspTransformBody", w, 74.0);
-            let rot_deg = quat_to_euler_deg(tr.rotation);
-            add_vec3_line(tree, sec, "Pos", "Position", tr.translation, iw, theme);
-            add_vec3_line(tree, sec, "Rot", "Rotation", rot_deg, iw, theme);
-            add_vec3_line(tree, sec, "Scale", "Scale", tr.scale, iw, theme);
-            tree.add_child(parent, sec);
-        }
-    }
-
-    // 3. Mesh Filter + Mesh Renderer + Embedded Material Surface Inputs
-    if let Some(mr) = app.world.get::<MeshRenderer>(entity) {
-        let open_mf = !state.fold_mesh_filter;
-        add_section_header(tree, parent, "Fold_MeshFilter", "Mesh Filter", open_mf, None, w, theme);
-        if open_mf {
-            let sec = flat_section_body(tree, "InspMeshFilterBody", w, 28.0);
-            let r = row(tree, "InspMeshRow", iw, 20.0, 4.0);
-            add_muted_lbl(tree, r, "MeshLbl", "Mesh", 52.0, theme);
-            let bw = ((iw - 64.0) / 3.0).max(40.0);
-            for (id, lbl, mid) in [("MatMesh_0", "Cube", 0), ("MatMesh_1", "Sphere", 1), ("MatMesh_2", "Plane", 2)] {
-                let active = mr.mesh_id == mid;
-                let b = tree.spawn(
-                    id,
-                    WidgetKind::Button { label: lbl.into(), hovered: false, pressed: false },
-                    UiStyle {
-                        width: Some(bw),
-                        height: Some(20.0),
-                        corner_radius: 3.0,
-                        border_width: 1.0,
-                        fill_color: if active { state.accent.soft_tint() } else { INPUT_BG },
-                        border_color: if active { theme.accent } else { theme.border },
-                        text_color: if active { [1.0, 1.0, 1.0, 1.0] } else { theme.text_muted },
-                        ..Default::default()
-                    },
-                );
-                tree.add_child(r, b);
-            }
-            tree.add_child(sec, r);
-            tree.add_child(parent, sec);
-        }
-
-        let open_mr = !state.fold_mesh;
-        add_section_header(tree, parent, "Fold_Mesh", "Mesh Renderer", open_mr, None, w, theme);
-        if open_mr {
-            let sec = flat_section_body(tree, "InspMeshRendBody", w, 72.0);
-            let r1 = row(tree, "CastRow", iw, 20.0, 6.0);
-            add_muted_lbl(tree, r1, "CastLbl", "Cast Shadows", 96.0, theme);
-            add_field_chip(tree, r1, "ToggleCastShadowsBtn", if state.cast_shadows { "On v" } else { "Off v" }, iw - 102.0, theme);
-            tree.add_child(sec, r1);
-
-            let r2 = row(tree, "RecvRow", iw, 20.0, 6.0);
-            add_muted_lbl(tree, r2, "RecvLbl", "Receive Shadows", 96.0, theme);
-            add_checkbox(tree, r2, "ToggleRecvShadowsBtn", state.receive_shadows, theme);
-            tree.add_child(sec, r2);
-
-            let r3 = row(tree, "MatElRow", iw, 20.0, 6.0);
-            add_muted_lbl(tree, r3, "MatElLbl", "Element 0", 96.0, theme);
-            let mat_name = if mr.albedo_tex > 0 { format!("TexMat_{:02}.mat", mr.albedo_tex) } else { "Standard_PBR.mat".into() };
-            add_field_chip(tree, r3, "CycleShaderBtn", &mat_name, iw - 102.0, theme);
-            tree.add_child(sec, r3);
-            tree.add_child(parent, sec);
-        }
-
-        let open_mat = !state.fold_material;
-        let shader_name = match mr.shading_model {
-            1 => "Toon Cel v",
-            2 => "Unlit v",
-            _ => "Standard PBR v",
-        };
-        add_section_header(tree, parent, "Fold_Material", "Surface Inputs (Material)", open_mat, None, w, theme);
-        if open_mat {
-            let sec = flat_section_body(tree, "InspMatBody", w, 138.0);
-            let sr = row(tree, "ShaderRow", iw, 20.0, 6.0);
-            add_muted_lbl(tree, sr, "ShaderLbl", "Shader", 72.0, theme);
-            add_field_chip(tree, sr, "CycleShaderBtn", shader_name, iw - 78.0, theme);
-            tree.add_child(sec, sr);
-
-            let ar = row(tree, "AlbedoRow", iw, 18.0, 6.0);
-            add_muted_lbl(tree, ar, "AlbedoLbl", "Albedo", 72.0, theme);
-            let bar = tree.spawn(
-                "InspAlbedoBar",
-                WidgetKind::Panel,
-                UiStyle {
-                    width: Some((iw - 78.0).max(50.0)),
-                    height: Some(17.0),
-                    corner_radius: 3.0,
-                    border_width: 1.0,
-                    fill_color: mr.base_color,
-                    border_color: [0.85, 0.88, 0.94, 0.45],
-                    ..Default::default()
-                },
+    let Some(e) = state.selected.filter(|e| app.world.get_entity(*e).is_ok()) else {
+        let pad = kit::fixed(tree, "InspEmpty::pad", 1.0, (h * 0.32).max(20.0));
+        tree.add_child(body, pad);
+        for (id, s, c) in [("InspEmpty::t", "No selection", pk::TEXT), ("InspEmpty::s", "Select a node in the Hierarchy or Scene", pk::MUTED)] {
+            let t = tree.spawn(
+                id,
+                WidgetKind::Label { text: s.into(), font_size: 12.5 },
+                UiStyle { height: Some(22.0), text_color: c, text_align: TextAlign::Center, ellipsis: true, flex_shrink: 0.0, ..Default::default() },
             );
-            tree.add_child(ar, bar);
-            tree.add_child(sec, ar);
+            tree.add_child(body, t);
+        }
+        return body;
+    };
 
-            let swr = row(tree, "SwatchesRow", iw, 15.0, 4.0);
-            add_muted_lbl(tree, swr, "SwatchPad", "", 72.0, theme);
-            let sw = ((iw - 78.0 - 20.0) / 6.0).max(16.0);
-            for (idx, &(_, rgba)) in COLOR_SWATCHES.iter().enumerate() {
-                let s = tree.spawn(
-                    format!("MatColor_{idx}"),
-                    WidgetKind::Button { label: String::new(), hovered: false, pressed: false },
-                    UiStyle { width: Some(sw), height: Some(14.0), corner_radius: 2.0, border_width: 1.0, fill_color: rgba, border_color: theme.border, ..Default::default() },
-                );
-                tree.add_child(swr, s);
+    // Content column offset by the inspector scroll.
+    let content = tree.spawn(
+        "InspectorContent",
+        WidgetKind::Panel,
+        UiStyle { direction: FlexDir::Column, gap: 0.0, corner_radius: 0.0, absolute_pos: Some([0.0, -state.insp_scroll.max(0.0)]), width: Some(w), ..Default::default() },
+    );
+
+    // Node name header.
+    let name = app.world.get::<SceneName>(e).map(|n| n.0.clone()).unwrap_or_else(|| format!("Entity#{}", e.index()));
+    let hdr = kit::row(tree, "InspNameRow", 40.0, 8.0, [12.0, 12.0]);
+    let (glyph, color) = node_icon(app, e);
+    let i = kit::icon(tree, "InspNameRow::ic", glyph, 15.0, color);
+    tree.add_child(hdr, i);
+    let field = field_box(tree, "InspEntityName", false);
+    let t = kit::text_grow(tree, "InspEntityName::lbl", &name, 12.5, pk::HI, FontKind::Sans);
+    tree.add_child(field, t);
+    tree.add_child(hdr, field);
+    tree.add_child(content, hdr);
+
+    if let Some(tr) = app.world.get::<LocalTransform>(e) {
+        let open = !state.fold_transform;
+        component_header(tree, state, content, "Fold_Transform", None, "Node", open, Some(("InspResetTransformBtn", ic::REFRESH_CW)));
+        if open {
+            let sec = section_body(tree, "InspTransformBody");
+            vec3_row(tree, sec, "Pos", "Position", tr.translation);
+            vec3_row(tree, sec, "Rot", "Rotation", quat_to_euler_deg(tr.rotation));
+            vec3_row(tree, sec, "Scale", "Scale", tr.scale);
+            tree.add_child(content, sec);
+        }
+    }
+
+    if let Some(mr) = app.world.get::<MeshRenderer>(e) {
+        let open = !state.fold_mesh;
+        component_header(tree, state, content, "Fold_Mesh", Some(ic::HEXAGON), "MeshRenderer", open, None);
+        if open {
+            let sec = section_body(tree, "InspMeshBody");
+            let mesh_name = match mr.mesh_id {
+                0 => "Cube".to_owned(),
+                1 => "Sphere".to_owned(),
+                2 => "Plane".to_owned(),
+                n => format!("Mesh #{n}"),
+            };
+            let r = prop_row(tree, sec, "MeshRow", "Mesh");
+            let f = picker_field(tree, state, "InspMeshField", Some((ic::HEXAGON, pk::IC_MESH)), &mesh_name, state.open_menu == OpenMenu::MeshPick);
+            tree.add_child(r, f);
+            let shader = match mr.shading_model {
+                1 => "Toon",
+                2 => "Unlit",
+                _ => "Standard PBR",
+            };
+            let r = prop_row(tree, sec, "ShaderRow", "Shader");
+            let f = picker_field(tree, state, "CycleShaderBtn", None, shader, state.open_menu == OpenMenu::ShaderPick);
+            tree.add_child(r, f);
+            let r = prop_row(tree, sec, "AlbedoRow", "Base Color");
+            let sw = color_swatch(tree, "InspAlbedoSwatch", mr.base_color);
+            tree.add_child(r, sw);
+            if mr.albedo_tex > 0 {
+                let r = prop_row(tree, sec, "AlbedoTexRow", "Albedo Map");
+                let f = readonly_field(tree, state, "InspAlbedoTex", Some((ic::IMAGE, pk::IC_IMAGE)), &format!("Texture #{}", mr.albedo_tex));
+                tree.add_child(r, f);
             }
-            tree.add_child(sec, swr);
-
-            add_inline_slider(tree, sec, "Slider_Metallic", "Metallic", mr.metallic, 0.0, 1.0, iw, theme);
-            add_inline_slider(tree, sec, "Slider_Roughness", "Roughness", mr.roughness, 0.05, 1.0, iw, theme);
-
-            let nr = row(tree, "NormalRow", iw, 20.0, 6.0);
-            add_muted_lbl(tree, nr, "NormLbl", "Normal Map", 72.0, theme);
-            let norm_txt = if mr.normal_tex > 0 { format!("Normal_Tex_{:02}", mr.normal_tex) } else { "Flat_Normal (Default)".into() };
-            add_field_chip(tree, nr, "NormalSlot", &norm_txt, iw - 78.0, theme);
-            tree.add_child(sec, nr);
-            tree.add_child(parent, sec);
+            if mr.normal_tex > 0 {
+                let r = prop_row(tree, sec, "NormalTexRow", "Normal Map");
+                let f = readonly_field(tree, state, "InspNormalTex", Some((ic::IMAGE, pk::IC_IMAGE)), &format!("Texture #{}", mr.normal_tex));
+                tree.add_child(r, f);
+            }
+            slider_row(tree, sec, "Slider_Metallic", "Metallic", mr.metallic, 0.0, 1.0);
+            slider_row(tree, sec, "Slider_Roughness", "Roughness", mr.roughness, 0.05, 1.0);
+            tree.add_child(content, sec);
         }
     }
 
-    // 4. Light / Camera sections
-    if let Some(dl) = app.world.get::<DirectionalLight>(entity) {
+    let light = app.world.get::<DirectionalLight>(e).map(|l| ("DirectionalLight", l.intensity, 10.0, l.color)).or_else(|| app.world.get::<PointLight>(e).map(|l| ("PointLight", l.intensity, 40.0, l.color)));
+    if let Some((title, intensity, max, color)) = light {
         let open = !state.fold_light;
-        add_section_header(tree, parent, "Fold_Light", "Directional Light", open, None, w, theme);
+        component_header(tree, state, content, "Fold_Light", Some(ic::LIGHTBULB), title, open, None);
         if open {
-            let sec = flat_section_body(tree, "InspDirLightBody", w, 30.0);
-            add_inline_slider(tree, sec, "Slider_LightIntensity", "Intensity", dl.intensity, 0.0, 10.0, iw, theme);
-            tree.add_child(parent, sec);
+            let sec = section_body(tree, "InspLightBody");
+            let r = prop_row(tree, sec, "LightColorRow", "Color");
+            let sw = color_swatch(tree, "InspLightSwatch", [color[0], color[1], color[2], 1.0]);
+            tree.add_child(r, sw);
+            slider_row(tree, sec, "Slider_LightIntensity", "Intensity", intensity, 0.0, max);
+            tree.add_child(content, sec);
         }
-    } else if let Some(pl) = app.world.get::<PointLight>(entity) {
-        let open = !state.fold_light;
-        add_section_header(tree, parent, "Fold_Light", "Point Light", open, None, w, theme);
-        if open {
-            let sec = flat_section_body(tree, "InspPtLightBody", w, 30.0);
-            add_inline_slider(tree, sec, "Slider_LightIntensity", "Intensity", pl.intensity, 0.0, 40.0, iw, theme);
-            tree.add_child(parent, sec);
-        }
-    }
-    if let Some(cam) = app.world.get::<Camera3D>(entity) {
-        add_section_header(tree, parent, "Fold_Light", "Camera 3D", true, None, w, theme);
-        let sec = flat_section_body(tree, "InspCamBody", w, 30.0);
-        add_inline_slider(tree, sec, "Slider_CamFov", "Field of View", cam.fov_y_degrees, 25.0, 110.0, iw, theme);
-        tree.add_child(parent, sec);
     }
 
-    // 5. Flat Understated Unity `Add Component` Button
-    let add_wrap = flat_section_body(tree, "InspAddWrap", w, 34.0);
-    let add_btn = tree.spawn(
+    if let Some(cam) = app.world.get::<Camera3D>(e) {
+        let open = !state.fold_camera;
+        component_header(tree, state, content, "Fold_Camera", Some(ic::VIDEO), "Camera", open, None);
+        if open {
+            let sec = section_body(tree, "InspCamBody");
+            slider_row(tree, sec, "Slider_CamFov", "Field of View", cam.fov_y_degrees, 25.0, 110.0);
+            tree.add_child(content, sec);
+        }
+    }
+
+    let sep = kit::hline(tree, "InspAddSep");
+    tree.add_child(content, sep);
+    let wrap = kit::row(tree, "InspAddWrap", 52.0, 0.0, [12.0, 12.0]);
+    let add = tree.spawn(
         "OpenAddCompBtn",
-        WidgetKind::Button { label: "Add Component".into(), hovered: false, pressed: false },
+        WidgetKind::Button { label: String::new(), hovered: false, pressed: false },
         UiStyle {
-            width: Some(iw),
-            height: Some(24.0),
-            corner_radius: 3.0,
+            direction: FlexDir::Row,
+            flex_grow: 1.0,
+            height: Some(28.0),
+            gap: 6.0,
+            corner_radius: 5.0,
             border_width: 1.0,
-            fill_color: theme.bg_surface,
-            border_color: theme.border,
-            text_color: theme.text_primary,
+            border_color: pk::INPUT_BORDER,
+            fill_color: if state.hovered == "OpenAddCompBtn" || state.open_menu == OpenMenu::AddComponent { pk::HOVER } else { pk::CLEAR },
+            align_items: Some(Align::Center),
+            justify: Some(Align::Center),
             ..Default::default()
         },
     );
-    tree.add_child(add_wrap, add_btn);
-    tree.add_child(parent, add_wrap);
+    let pi = kit::icon(tree, "OpenAddCompBtn::ic", ic::PLUS, 13.0, pk::HI);
+    tree.add_child(add, pi);
+    let pt = kit::text(tree, "OpenAddCompBtn::lbl", "Add Component", 12.5, pk::HI, FontKind::Sans, None);
+    tree.add_child(add, pt);
+    tree.add_child(wrap, add);
+    tree.add_child(content, wrap);
+    tree.add_child(body, content);
+    body
+}
+
+fn node_icon(app: &App, e: me_ecs::Entity) -> (char, [f32; 4]) {
+    if app.world.get::<Camera3D>(e).is_some() {
+        (ic::VIDEO, pk::IC_CAMERA)
+    } else if app.world.get::<DirectionalLight>(e).is_some() {
+        (ic::SUN, pk::IC_LIGHT)
+    } else if app.world.get::<PointLight>(e).is_some() {
+        (ic::LIGHTBULB, pk::IC_LIGHT)
+    } else if let Some(m) = app.world.get::<MeshRenderer>(e) {
+        (match m.mesh_id { 0 => ic::BOX, 1 => ic::CIRCLE, 2 => ic::SQUARE, _ => ic::HEXAGON }, pk::IC_MESH)
+    } else {
+        (ic::BOX, pk::IC_NODE)
+    }
 }
 
 #[allow(clippy::too_many_arguments)]
-fn add_section_header(
-    tree: &mut UiTree,
-    parent: UiNodeId,
-    fold_id: &str,
-    title: &str,
-    open: bool,
-    right_action: Option<(&str, &str)>,
-    w: f32,
-    theme: &Theme,
-) {
-    let hdr = tree.spawn(
-        format!("{fold_id}_Bar"),
-        WidgetKind::Panel,
+fn component_header(tree: &mut UiTree, state: &EditorState, parent: UiNodeId, fold_id: &str, glyph: Option<char>, title: &str, open: bool, action: Option<(&str, char)>) {
+    let line = kit::hline(tree, format!("{fold_id}::top"));
+    tree.add_child(parent, line);
+    let h = tree.spawn(
+        fold_id,
+        WidgetKind::Button { label: String::new(), hovered: false, pressed: false },
         UiStyle {
             direction: FlexDir::Row,
-            width: Some(w),
-            height: Some(24.0),
-            padding: 3.0,
-            gap: 4.0,
-            border_width: 1.0,
-            fill_color: SEC_HDR_BG,
-            border_color: theme.bg_canvas,
+            height: Some(30.0),
+            gap: 6.0,
+            pad: Some([6.0, 0.0, 8.0, 0.0]),
+            corner_radius: 0.0,
+            fill_color: if state.hovered == fold_id { pk::HOVER } else { pk::CLEAR },
+            align_items: Some(Align::Center),
+            flex_shrink: 0.0,
             ..Default::default()
         },
     );
-    let caret = if open { "v" } else { ">" };
-    let tw = if right_action.is_some() { (w - 58.0).max(90.0) } else { (w - 10.0).max(90.0) };
-    let btn = tree.spawn(
-        fold_id,
-        WidgetKind::Button { label: format!("{caret}  {title}"), hovered: false, pressed: false },
-        UiStyle { width: Some(tw), height: Some(18.0), fill_color: [0.0; 4], text_color: theme.text_primary, text_align_left: true, ..Default::default() },
-    );
-    tree.add_child(hdr, btn);
-    if let Some((aid, albl)) = right_action {
-        let rb = tree.spawn(
-            aid,
-            WidgetKind::Button { label: albl.into(), hovered: false, pressed: false },
-            UiStyle { width: Some(44.0), height: Some(18.0), corner_radius: 3.0, fill_color: theme.bg_surface, text_color: theme.text_muted, ..Default::default() },
-        );
-        tree.add_child(hdr, rb);
+    let chev = kit::icon(tree, format!("{fold_id}::chev"), if open { ic::CHEVRON_DOWN } else { ic::CHEVRON_RIGHT }, 13.0, pk::MUTED);
+    tree.add_child(h, chev);
+    if let Some(g) = glyph {
+        let i = kit::icon(tree, format!("{fold_id}::ic"), g, 14.0, pk::IC_MESH);
+        tree.add_child(h, i);
     }
-    tree.add_child(parent, hdr);
+    let t = kit::text_grow(tree, format!("{fold_id}::lbl"), title, 12.5, pk::HI, FontKind::SansSemibold);
+    tree.add_child(h, t);
+    if let Some((id, g)) = action {
+        let b = kit::icon_btn(tree, state, id, g, 22.0, 13.0, false, pk::MUTED);
+        tree.add_child(h, b);
+    }
+    tree.add_child(parent, h);
 }
 
-fn add_vec3_line(tree: &mut UiTree, parent: UiNodeId, prefix: &str, label: &str, val: [f32; 3], w: f32, theme: &Theme) {
-    let r = row(tree, &format!("{prefix}_Row"), w, 20.0, 4.0);
-    add_muted_lbl(tree, r, &format!("{prefix}_Lbl"), label, 52.0, theme);
-    let pair_w = ((w - 52.0 - 12.0) / 3.0).max(52.0);
-    let box_w = (pair_w - 16.0).max(36.0);
-    for (ax, col, v) in [
-        ("X", [0.86, 0.28, 0.30, 1.0], val[0]),
-        ("Y", [0.22, 0.78, 0.42, 1.0], val[1]),
-        ("Z", [0.26, 0.56, 0.96, 1.0], val[2]),
-    ] {
-        let ax_lbl = tree.spawn(
-            format!("{prefix}_{ax}_Ax"),
-            WidgetKind::Label { text: ax.into(), font_size: 11.0 },
-            UiStyle { width: Some(14.0), height: Some(20.0), text_color: col, ..Default::default() },
-        );
-        let slot = tree.spawn(
-            format!("Scrub_{prefix}_{ax}"),
-            WidgetKind::Button { label: format!("{v:.2}"), hovered: false, pressed: false },
+fn section_body(tree: &mut UiTree, name: &str) -> UiNodeId {
+    tree.spawn(
+        name,
+        WidgetKind::Panel,
+        UiStyle { direction: FlexDir::Column, gap: 6.0, pad: Some([28.0, 2.0, 12.0, 12.0]), corner_radius: 0.0, flex_shrink: 0.0, ..Default::default() },
+    )
+}
+
+fn prop_row(tree: &mut UiTree, parent: UiNodeId, name: &str, label: &str) -> UiNodeId {
+    let r = kit::row(tree, name, FIELD_H, 8.0, [0.0, 0.0]);
+    let l = kit::text(tree, format!("{name}::lbl"), label, 12.5, pk::TEXT, FontKind::Sans, Some(LABEL_W));
+    tree.add_child(r, l);
+    tree.add_child(parent, r);
+    r
+}
+
+fn field_box(tree: &mut UiTree, id: &str, hover: bool) -> UiNodeId {
+    tree.spawn(
+        id,
+        WidgetKind::Button { label: String::new(), hovered: false, pressed: false },
+        UiStyle {
+            direction: FlexDir::Row,
+            flex_grow: 1.0,
+            width: Some(0.0),
+            height: Some(FIELD_H),
+            gap: 6.0,
+            pad: Some([8.0, 0.0, 6.0, 0.0]),
+            corner_radius: 4.0,
+            border_width: 1.0,
+            border_color: if hover { pk::MUTED } else { pk::INPUT_BORDER },
+            fill_color: pk::INPUT,
+            align_items: Some(Align::Center),
+            ..Default::default()
+        },
+    )
+}
+
+fn picker_field(tree: &mut UiTree, state: &EditorState, id: &str, lead: Option<(char, [f32; 4])>, value: &str, open: bool) -> UiNodeId {
+    field_with(tree, state, id, lead, value, open, true)
+}
+
+/// Read-only reference field (no dropdown chevron, no hover affordance).
+fn readonly_field(tree: &mut UiTree, state: &EditorState, id: &str, lead: Option<(char, [f32; 4])>, value: &str) -> UiNodeId {
+    field_with(tree, state, id, lead, value, false, false)
+}
+
+fn field_with(tree: &mut UiTree, state: &EditorState, id: &str, lead: Option<(char, [f32; 4])>, value: &str, open: bool, chevron: bool) -> UiNodeId {
+    let f = field_box(tree, id, open || (chevron && state.hovered == id));
+    if let Some((g, c)) = lead {
+        let i = kit::icon(tree, format!("{id}::ic"), g, 13.0, c);
+        tree.add_child(f, i);
+    }
+    let t = kit::text_grow(tree, format!("{id}::lbl"), value, 12.5, pk::HI, FontKind::Sans);
+    tree.add_child(f, t);
+    if chevron {
+        let chev = kit::icon(tree, format!("{id}::chev"), ic::CHEVRON_DOWN, 12.0, pk::MUTED);
+        tree.add_child(f, chev);
+    }
+    f
+}
+
+fn color_swatch(tree: &mut UiTree, id: &str, rgba: [f32; 4]) -> UiNodeId {
+    let f = tree.spawn(
+        id,
+        WidgetKind::Panel,
+        UiStyle { flex_grow: 1.0, width: Some(0.0), height: Some(FIELD_H), padding: 3.0, corner_radius: 4.0, border_width: 1.0, border_color: pk::INPUT_BORDER, fill_color: pk::INPUT, ..Default::default() },
+    );
+    let s = tree.spawn(
+        format!("{id}::fill"),
+        WidgetKind::Panel,
+        UiStyle { flex_grow: 1.0, corner_radius: 2.0, fill_color: [rgba[0], rgba[1], rgba[2], 1.0], ..Default::default() },
+    );
+    tree.add_child(f, s);
+    f
+}
+
+fn vec3_row(tree: &mut UiTree, parent: UiNodeId, prefix: &str, label: &str, v: [f32; 3]) {
+    let r = prop_row(tree, parent, &format!("{prefix}_Row"), label);
+    for (ax, color, val) in [("X", pk::AXIS_X, v[0]), ("Y", pk::AXIS_Y, v[1]), ("Z", pk::AXIS_Z, v[2])] {
+        let id = format!("Scrub_{prefix}_{ax}");
+        let f = tree.spawn(
+            id.clone(),
+            WidgetKind::Button { label: String::new(), hovered: false, pressed: false },
             UiStyle {
-                width: Some(box_w),
-                height: Some(20.0),
-                corner_radius: 3.0,
+                direction: FlexDir::Row,
+                flex_grow: 1.0,
+                width: Some(0.0),
+                height: Some(FIELD_H),
+                gap: 5.0,
+                pad: Some([6.0, 0.0, 4.0, 0.0]),
+                corner_radius: 4.0,
                 border_width: 1.0,
-                fill_color: INPUT_BG,
-                border_color: theme.border,
-                text_color: theme.text_primary,
+                border_color: pk::INPUT_BORDER,
+                fill_color: pk::INPUT,
+                align_items: Some(Align::Center),
                 ..Default::default()
             },
         );
-        tree.add_child(r, ax_lbl);
-        tree.add_child(r, slot);
+        let a = kit::text(tree, format!("{id}::ax"), ax, 11.0, color, FontKind::SansSemibold, None);
+        tree.add_child(f, a);
+        let txt = fmt_num(val);
+        let t = kit::text_grow(tree, format!("{id}::v"), &txt, 12.5, pk::HI, FontKind::Sans);
+        tree.add_child(f, t);
+        tree.add_child(r, f);
     }
-    tree.add_child(parent, r);
 }
 
-#[allow(clippy::too_many_arguments)]
-fn add_inline_slider(
-    tree: &mut UiTree,
-    parent: UiNodeId,
-    id: &str,
-    label: &str,
-    value: f32,
-    min: f32,
-    max: f32,
-    w: f32,
-    theme: &Theme,
-) {
-    let t = ((value - min) / (max - min).max(1e-4)).clamp(0.0, 1.0);
-    let r = row(tree, &format!("{id}_Row"), w, 20.0, 6.0);
-    add_muted_lbl(tree, r, &format!("{id}_Lbl"), label, 72.0, theme);
+/// Compact numeric display (`0.4`, `35`, `-3.25`).
+pub fn fmt_num(v: f32) -> String {
+    let v = if v.abs() < 0.0005 { 0.0 } else { v };
+    let s = format!("{v:.3}");
+    let s = s.trim_end_matches('0').trim_end_matches('.');
+    if s == "-0" { "0".into() } else { s.into() }
+}
 
-    let slider_w = (w - 72.0 - 44.0 - 12.0).max(60.0);
-    let hit = tree.spawn(id, WidgetKind::Panel, UiStyle { width: Some(slider_w), height: Some(20.0), ..Default::default() });
+fn slider_row(tree: &mut UiTree, parent: UiNodeId, id: &str, label: &str, value: f32, min: f32, max: f32) {
+    let r = prop_row(tree, parent, &format!("{id}_Row"), label);
+    let t = ((value - min) / (max - min).max(1e-4)).clamp(0.0, 1.0);
+    let hit = tree.spawn(
+        id,
+        WidgetKind::Panel,
+        UiStyle { direction: FlexDir::Row, flex_grow: 1.0, width: Some(0.0), height: Some(FIELD_H), corner_radius: 0.0, align_items: Some(Align::Center), ..Default::default() },
+    );
     let track = tree.spawn(
-        format!("{id}_Track"),
+        format!("{id}::track"),
         WidgetKind::Panel,
-        UiStyle { width: Some(slider_w), height: Some(4.0), corner_radius: 2.0, fill_color: INPUT_BG, border_width: 1.0, border_color: theme.border, absolute_pos: Some([0.0, 8.0]), ..Default::default() },
-    );
-    let fill = tree.spawn(
-        format!("{id}_Fill"),
-        WidgetKind::Panel,
-        UiStyle { width: Some((slider_w * t).max(3.0)), height: Some(4.0), corner_radius: 2.0, fill_color: theme.accent, absolute_pos: Some([0.0, 8.0]), ..Default::default() },
-    );
-    let thumb_x = (t * (slider_w - 10.0)).clamp(0.0, (slider_w - 10.0).max(0.0));
-    let thumb = tree.spawn(
-        format!("{id}_Thumb"),
-        WidgetKind::Panel,
-        UiStyle { width: Some(10.0), height: Some(10.0), corner_radius: 5.0, fill_color: [0.97, 0.98, 1.0, 1.0], absolute_pos: Some([thumb_x, 5.0]), ..Default::default() },
+        UiStyle { flex_grow: 1.0, height: Some(3.0), corner_radius: 1.5, fill_color: pk::INPUT_BORDER, ..Default::default() },
     );
     tree.add_child(hit, track);
-    tree.add_child(hit, fill);
-    tree.add_child(hit, thumb);
     tree.add_child(r, hit);
-
-    let val_box = tree.spawn(
+    let num = tree.spawn(
         format!("{id}_Val"),
-        WidgetKind::Button { label: format!("{value:.2}"), hovered: false, pressed: false },
-        UiStyle { width: Some(44.0), height: Some(20.0), corner_radius: 3.0, border_width: 1.0, fill_color: INPUT_BG, border_color: theme.border, text_color: theme.text_primary, ..Default::default() },
-    );
-    tree.add_child(r, val_box);
-    tree.add_child(parent, r);
-}
-
-fn flat_section_body(tree: &mut UiTree, name: &str, w: f32, h: f32) -> UiNodeId {
-    tree.spawn(name, WidgetKind::Panel, UiStyle { direction: FlexDir::Column, width: Some(w), height: Some(h), padding: 6.0, gap: 4.0, ..Default::default() })
-}
-
-fn add_checkbox(tree: &mut UiTree, parent: UiNodeId, id: &str, checked: bool, theme: &Theme) {
-    let n = tree.spawn(
-        id,
-        WidgetKind::Button { label: if checked { "v" } else { "" }.into(), hovered: false, pressed: false },
+        WidgetKind::Label { text: format!("{value:.2}"), font_size: 12.5 },
         UiStyle {
-            width: Some(18.0),
-            height: Some(18.0),
-            corner_radius: 3.0,
+            width: Some(52.0),
+            height: Some(FIELD_H),
+            corner_radius: 4.0,
             border_width: 1.0,
-            fill_color: if checked { [0.22, 0.10, 0.16, 1.0] } else { INPUT_BG },
-            border_color: if checked { theme.accent } else { theme.border },
-            text_color: theme.accent,
+            border_color: pk::INPUT_BORDER,
+            fill_color: pk::INPUT,
+            text_color: pk::HI,
+            text_align: TextAlign::Right,
+            pad: Some([4.0, 0.0, 6.0, 0.0]),
+            flex_shrink: 0.0,
             ..Default::default()
         },
     );
-    tree.add_child(parent, n);
+    tree.add_child(r, num);
+    // Fill + thumb are positioned after layout via fractional absolute offsets on the hit area.
+    SLIDER_FRACTIONS.with(|s| s.borrow_mut().push((id.to_owned(), t)));
 }
 
-fn add_muted_lbl(tree: &mut UiTree, parent: UiNodeId, id: &str, text: &str, w: f32, theme: &Theme) {
-    let n = tree.spawn(id, WidgetKind::Label { text: text.into(), font_size: 11.0 }, UiStyle { width: Some(w), height: Some(20.0), text_color: theme.text_muted, ..Default::default() });
-    tree.add_child(parent, n);
+thread_local! {
+    /// Slider fractions registered during build; `finalize_sliders` places fill/thumb after layout.
+    pub static SLIDER_FRACTIONS: std::cell::RefCell<Vec<(String, f32)>> = const { std::cell::RefCell::new(Vec::new()) };
 }
 
-fn add_field_chip(tree: &mut UiTree, parent: UiNodeId, id: &str, label: &str, w: f32, theme: &Theme) {
-    let n = tree.spawn(
-        id,
-        WidgetKind::Button { label: label.into(), hovered: false, pressed: false },
-        UiStyle {
-            width: Some(w),
-            height: Some(20.0),
-            corner_radius: 3.0,
-            border_width: 1.0,
-            fill_color: INPUT_BG,
-            border_color: theme.border,
-            text_color: theme.text_primary,
-            text_align_left: true,
-            ..Default::default()
-        },
-    );
-    tree.add_child(parent, n);
-}
-
-fn row(tree: &mut UiTree, name: &str, w: f32, h: f32, gap: f32) -> UiNodeId {
-    tree.spawn(name, WidgetKind::Panel, UiStyle { direction: FlexDir::Row, width: Some(w), height: Some(h), gap, ..Default::default() })
+/// Second-pass helper: add pink fill + thumb to every registered slider using its laid-out width.
+pub fn finalize_sliders(tree: &mut UiTree) {
+    let list: Vec<(String, f32)> = SLIDER_FRACTIONS.with(|s| std::mem::take(&mut *s.borrow_mut()));
+    if list.is_empty() {
+        return;
+    }
+    let ids: Vec<(me_ui::UiNodeId, f32, f32)> = list
+        .iter()
+        .filter_map(|(name, t)| tree.iter().find(|(_, n)| &n.name == name).map(|(id, n)| (id, n.computed_rect.width, *t)))
+        .collect();
+    for (id, w, t) in ids {
+        let fill = tree.spawn(
+            "SliderFill::fill",
+            WidgetKind::Panel,
+            UiStyle { width: Some((w * t).max(2.0)), height: Some(3.0), corner_radius: 1.5, fill_color: pk::PINK, absolute_pos: Some([0.0, FIELD_H * 0.5 - 1.5]), ..Default::default() },
+        );
+        let thumb = tree.spawn(
+            "SliderFill::thumb",
+            WidgetKind::Panel,
+            UiStyle { width: Some(12.0), height: Some(12.0), corner_radius: 6.0, fill_color: pk::HI, absolute_pos: Some([(w * t - 6.0).clamp(0.0, (w - 12.0).max(0.0)), FIELD_H * 0.5 - 6.0]), ..Default::default() },
+        );
+        tree.add_child(id, fill);
+        tree.add_child(id, thumb);
+    }
 }

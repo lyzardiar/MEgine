@@ -1,0 +1,86 @@
+//! Lucide icon codepoints (subset used by the editor) for `WidgetKind::Icon`.
+//! Generated from `lucide-static@0.469.0/font/info.json`; the font is embedded by `TextEngine`.
+
+#![allow(dead_code)]
+
+pub mod lucide {
+    pub const GAMEPAD_2: char = '\u{e0e2}';
+    pub const FILES: char = '\u{e0d3}';
+    pub const SEARCH: char = '\u{e154}';
+    pub const GIT_BRANCH: char = '\u{e0e5}';
+    pub const BLOCKS: char = '\u{e4fe}';
+    pub const CIRCLE_USER: char = '\u{e465}';
+    pub const SETTINGS: char = '\u{e157}';
+    pub const ELLIPSIS: char = '\u{e0ba}';
+    pub const CHEVRON_DOWN: char = '\u{e071}';
+    pub const CHEVRON_RIGHT: char = '\u{e073}';
+    pub const CHEVRON_UP: char = '\u{e074}';
+    pub const REFRESH_CW: char = '\u{e148}';
+    pub const PLUS: char = '\u{e140}';
+    pub const FILTER: char = '\u{e0d5}';
+    pub const COPY_MINUS: char = '\u{e400}';
+    pub const FLAME: char = '\u{e0d7}';
+    pub const VIDEO: char = '\u{e1a4}';
+    pub const SUN: char = '\u{e17b}';
+    pub const FILE_CODE_2: char = '\u{e462}';
+    pub const BOX: char = '\u{e065}';
+    pub const SQUARE: char = '\u{e16a}';
+    pub const CIRCLE: char = '\u{e07a}';
+    pub const LIGHTBULB: char = '\u{e1c1}';
+    pub const DATABASE: char = '\u{e0b1}';
+    pub const FOLDER: char = '\u{e0dc}';
+    pub const FOLDER_OPEN: char = '\u{e246}';
+    pub const LOCK: char = '\u{e10e}';
+    pub const LOCK_OPEN: char = '\u{e10f}';
+    pub const IMPORT: char = '\u{e22e}';
+    pub const X: char = '\u{e1b1}';
+    pub const COLUMNS_2: char = '\u{e09c}';
+    pub const MOUSE_POINTER_2: char = '\u{e1c2}';
+    pub const MOVE: char = '\u{e124}';
+    pub const ROTATE_3D: char = '\u{e2e9}';
+    pub const SCALING: char = '\u{e2eb}';
+    pub const SQUARE_DASHED: char = '\u{e1ca}';
+    pub const LOCATE_FIXED: char = '\u{e1da}';
+    pub const GLOBE: char = '\u{e0eb}';
+    pub const MAGNET: char = '\u{e2b4}';
+    pub const GRID_3X3: char = '\u{e0ec}';
+    pub const MAXIMIZE_2: char = '\u{e116}';
+    pub const CHECK: char = '\u{e070}';
+    pub const CIRCLE_HELP: char = '\u{e082}';
+    pub const HEXAGON: char = '\u{e0f6}';
+    pub const CROSSHAIR: char = '\u{e0b0}';
+    pub const SEND: char = '\u{e155}';
+    pub const SEND_HORIZONTAL: char = '\u{e4f6}';
+    pub const AT_SIGN: char = '\u{e052}';
+    pub const SHIELD_CHECK: char = '\u{e1fe}';
+    pub const CIRCLE_X: char = '\u{e088}';
+    pub const TRIANGLE_ALERT: char = '\u{e192}';
+    pub const BELL: char = '\u{e05d}';
+    pub const ARROW_LEFT: char = '\u{e04c}';
+    pub const ARROW_RIGHT: char = '\u{e04d}';
+    pub const MONITOR_UP: char = '\u{e426}';
+    pub const PLAY: char = '\u{e13f}';
+    pub const PAUSE: char = '\u{e131}';
+    pub const LAYOUT_GRID: char = '\u{e104}';
+    pub const MINUS: char = '\u{e11f}';
+    pub const INFO: char = '\u{e0fe}';
+    pub const LIST: char = '\u{e10b}';
+    pub const STAR: char = '\u{e179}';
+    pub const TAG: char = '\u{e182}';
+    pub const SHAPES: char = '\u{e4b7}';
+    pub const IMAGE: char = '\u{e0f9}';
+    pub const FILE_TEXT: char = '\u{e0d0}';
+    pub const FILE: char = '\u{e0c4}';
+    pub const TRASH_2: char = '\u{e18d}';
+    pub const COPY: char = '\u{e0a2}';
+    pub const EYE: char = '\u{e0be}';
+    pub const MUSIC: char = '\u{e125}';
+    pub const SPARKLES: char = '\u{e416}';
+    pub const TERMINAL: char = '\u{e184}';
+    pub const HISTORY: char = '\u{e1f4}';
+    pub const ACTIVITY: char = '\u{e038}';
+    pub const UNDO_2: char = '\u{e2a0}';
+    pub const REDO_2: char = '\u{e29f}';
+    pub const SAVE: char = '\u{e150}';
+    pub const PACKAGE: char = '\u{e12c}';
+}

@@ -1,23 +1,90 @@
-//! Cocos PinK × Unity design token palette (OLED obsidian + PinK / Cobalt / Mint)
-//! plus IDE layout enums and Euler <-> Quaternion helpers.
+//! PinK workspace design tokens + editor layout enums + Euler <-> Quaternion helpers.
+//!
+//! Palette follows the Cocos PinK IDE: neutral VS Code-style dark greys with a single pink accent
+//! reserved for the active activity icon, selection, checkboxes and active tab underline.
 
 use me_base::Quat;
 use me_ui::Theme;
 
-#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
-pub enum CenterTab {
-    #[default]
-    Scene,
-    Game,
-    Animator,
-    Timeline,
+/// sRGB hex -> `[r, g, b, a]` in 0..1 (UI colors are authored as display values).
+pub const fn hex(rgb: u32) -> [f32; 4] {
+    [
+        ((rgb >> 16) & 0xFF) as f32 / 255.0,
+        ((rgb >> 8) & 0xFF) as f32 / 255.0,
+        (rgb & 0xFF) as f32 / 255.0,
+        1.0,
+    ]
+}
+
+pub const fn with_alpha(c: [f32; 4], a: f32) -> [f32; 4] {
+    [c[0], c[1], c[2], a]
+}
+
+/// PinK design tokens.
+pub mod pk {
+    use super::{hex, with_alpha};
+
+    pub const TITLE: [f32; 4] = hex(0x181818);
+    pub const SIDE: [f32; 4] = hex(0x1F1F1F);
+    pub const EDITOR: [f32; 4] = hex(0x1F1F1F);
+    pub const CANVAS: [f32; 4] = hex(0x262626);
+    pub const LINE: [f32; 4] = hex(0x2B2B2B);
+    pub const INPUT: [f32; 4] = hex(0x2A2A2A);
+    pub const INPUT_BORDER: [f32; 4] = hex(0x3A3A3A);
+    pub const HOVER: [f32; 4] = hex(0x2A2D2E);
+    pub const PRESSED: [f32; 4] = hex(0x37373D);
+    pub const POPOVER: [f32; 4] = hex(0x252526);
+    pub const TITLE_BOX: [f32; 4] = hex(0x222222);
+    pub const CLOSE_HOVER: [f32; 4] = hex(0xC42B1C);
+    pub const FLOAT_BG: [f32; 4] = hex(0x1E1E1E);
+    pub const FLOAT_BORDER: [f32; 4] = hex(0x333333);
+    pub const COMPOSER: [f32; 4] = hex(0x252525);
+    pub const ZEBRA: [f32; 4] = hex(0x1B1B1B);
+    pub const TEXT: [f32; 4] = hex(0xCCCCCC);
+    pub const HI: [f32; 4] = hex(0xE7E7E7);
+    pub const MUTED: [f32; 4] = hex(0x8B8B8B);
+    pub const DIM: [f32; 4] = hex(0x5E5E5E);
+    pub const ACTIVITY_ICON: [f32; 4] = hex(0x858585);
+
+    pub const PINK: [f32; 4] = hex(0xF0507A);
+    pub const SEL: [f32; 4] = with_alpha(PINK, 0.20);
+    pub const SEL_BORDER: [f32; 4] = with_alpha(PINK, 0.55);
+    pub const SEL_UNFOCUSED: [f32; 4] = hex(0x2C2C2C);
+
+    pub const AXIS_X: [f32; 4] = hex(0xE5484D);
+    pub const AXIS_Y: [f32; 4] = hex(0x3DAA5C);
+    pub const AXIS_Z: [f32; 4] = hex(0x3E7BFA);
+
+    pub const IC_CAMERA: [f32; 4] = hex(0xE8A33D);
+    pub const IC_LIGHT: [f32; 4] = hex(0xE8C547);
+    pub const IC_MESH: [f32; 4] = hex(0xC792EA);
+    pub const IC_NODE: [f32; 4] = hex(0xB0B0B0);
+    pub const IC_FOLDER: [f32; 4] = hex(0x3E9BFA);
+    pub const IC_FOLDER_TEX: [f32; 4] = hex(0x5BBF5B);
+    pub const IC_DB: [f32; 4] = hex(0xE8B53D);
+    pub const IC_MODEL: [f32; 4] = hex(0x56B8F5);
+    pub const IC_IMAGE: [f32; 4] = hex(0x4FC1A6);
+
+    pub const INFO: [f32; 4] = hex(0x5AA9FF);
+    pub const WARN: [f32; 4] = hex(0xF5A524);
+    pub const ERR: [f32; 4] = hex(0xF04D58);
+    pub const OK: [f32; 4] = hex(0x2FBF71);
+    pub const WHITE: [f32; 4] = [1.0, 1.0, 1.0, 1.0];
+    pub const CLEAR: [f32; 4] = [0.0; 4];
 }
 
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
 pub enum RightTab {
     #[default]
     Inspector,
-    Agent,
+    Chat,
+}
+
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+pub enum BottomTab {
+    #[default]
+    Project,
+    Console,
 }
 
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
@@ -35,74 +102,40 @@ pub enum OpenMenu {
     None,
     File,
     Edit,
-    Assets,
-    GameObject,
-    Component,
+    View,
     Window,
     Help,
-    Layout,
+    /// Hierarchy `+` create menu.
+    Create,
+    /// Inspector `Add Component`.
     AddComponent,
+    /// Inspector MeshRenderer `Mesh` field picker.
+    MeshPick,
+    /// Inspector shading-model picker.
+    ShaderPick,
+    /// Scene-view shading (Lit / Albedo / Normal) picker.
+    Shading,
 }
 
-#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
-pub enum RailTab {
-    #[default]
-    Scene,
-    Assets,
-    Console,
-    Profiler,
+/// Which asset favorite (saved search) is active in the Project panel.
+#[allow(clippy::enum_variant_names)]
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum AssetFavorite {
+    AllModels,
+    AllTextures,
+    AllScenes,
 }
 
-#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
-pub enum AccentPreset {
-    #[default]
-    Pink,
-    Cobalt,
-    Emerald,
-}
-
-impl AccentPreset {
-    pub fn label(self) -> &'static str {
-        match self {
-            Self::Pink => "PinK",
-            Self::Cobalt => "Cobalt",
-            Self::Emerald => "Mint",
-        }
-    }
-
-    pub fn next(self) -> Self {
-        match self {
-            Self::Pink => Self::Cobalt,
-            Self::Cobalt => Self::Emerald,
-            Self::Emerald => Self::Pink,
-        }
-    }
-
-    pub fn color(self) -> [f32; 4] {
-        match self {
-            Self::Pink => [0.91, 0.24, 0.54, 1.0],    // Signature Cocos PinK #E83E8C
-            Self::Cobalt => [0.23, 0.51, 0.96, 1.0],  // #3B82F6
-            Self::Emerald => [0.06, 0.72, 0.51, 1.0], // #10B981
-        }
-    }
-
-    /// Deep flat selection bar tint (matching the reference Hierarchy active row highlight).
-    pub fn soft_tint(self) -> [f32; 4] {
-        let c = self.color();
-        [c[0] * 0.36 + 0.04, c[1] * 0.24 + 0.04, c[2] * 0.30 + 0.06, 1.0]
-    }
-}
-
-/// Keeps our OLED obsidian + PinK color palette, tuned for crisp flush docked panels.
-pub fn build_ide_theme(accent: AccentPreset) -> Theme {
+/// Kept for `me_ui::Theme` consumers (agent automation snapshot, legacy helpers).
+pub fn build_ide_theme() -> Theme {
     Theme {
-        bg_canvas: [0.043, 0.047, 0.063, 1.0],   // #0B0C10 OLED obsidian base / 1px seams
-        bg_panel: [0.075, 0.082, 0.106, 1.0],    // #13151B docked panel surface
-        bg_surface: [0.106, 0.118, 0.153, 1.0],  // #1B1E27 elevated control / active tab
-        border: [0.165, 0.184, 0.235, 1.0],      // #2A2F3C crisp 1px hairline
-        accent: accent.color(),
-        text_primary: [0.93, 0.94, 0.97, 1.0],
-        text_muted: [0.54, 0.58, 0.67, 1.0],
+        bg_canvas: pk::TITLE,
+        bg_panel: pk::SIDE,
+        bg_surface: pk::INPUT,
+        border: pk::LINE,
+        accent: pk::PINK,
+        text_primary: pk::HI,
+        text_muted: pk::MUTED,
         corner_radius: 4.0,
     }
 }

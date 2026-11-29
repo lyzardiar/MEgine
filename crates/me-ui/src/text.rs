@@ -1,18 +1,60 @@
 //! Multi-script CJK/Latin/Emoji text shaping + glyph rasterization via `cosmic-text`,
 //! with layout-run caching so steady-state editor frames do ZERO re-shaping (<0.05ms/frame).
+//!
+//! Font roles (`FontKind`): UI sans (Segoe UI on Windows, CJK via system fallback), semibold
+//! sans for headers, monospace for logs, and the embedded Lucide outline icon font (ISC).
 
 use crate::tree::UiRect;
-use cosmic_text::{Attrs, Buffer, Family, FontSystem, Metrics, Shaping, SwashCache};
+use cosmic_text::{Attrs, Buffer, Family, FontSystem, Metrics, Shaping, SwashCache, Weight, Wrap};
 use me_gpu::{GlyphAtlas, GlyphRegion, GpuDevice, TextQuadInstance};
 use std::collections::HashMap;
 
-const MAX_LAYOUT_CACHE_ENTRIES: usize = 2048;
+const MAX_LAYOUT_CACHE_ENTRIES: usize = 4096;
+
+/// Embedded Lucide icon font (ISC license, see `assets/fonts/LUCIDE-LICENSE.txt`).
+static LUCIDE_TTF: &[u8] = include_bytes!("../assets/fonts/lucide.ttf");
+const ICON_FAMILY: &str = "lucide";
+
+/// Which font role a text run uses.
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq, Hash)]
+pub enum FontKind {
+    #[default]
+    Sans,
+    SansSemibold,
+    Mono,
+    Icon,
+}
+
+/// Horizontal text alignment inside the widget rect.
+/// `Auto` keeps the legacy behaviour (labels left with a 6px inset, buttons centered).
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq, Hash)]
+pub enum TextAlign {
+    #[default]
+    Auto,
+    Left,
+    Center,
+    Right,
+}
 
 #[derive(Clone, Copy, Debug)]
 pub struct ShapedTextMetrics {
     pub width: f32,
     pub height: f32,
     pub glyph_count: usize,
+}
+
+/// Parameters for [`TextEngine::emit_text`].
+#[derive(Clone, Copy, Debug)]
+pub struct TextRun<'a> {
+    pub text: &'a str,
+    pub font_size: f32,
+    pub font: FontKind,
+    pub color: [f32; 4],
+    pub rect: UiRect,
+    pub clip: [f32; 4],
+    pub align: TextAlign,
+    /// Single line, truncated with `…` when wider than the rect.
+    pub ellipsis: bool,
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Hash)]
@@ -33,6 +75,8 @@ struct LayoutKey {
     font_size_q: u32,
     max_width_q: u32,
     max_height_q: u32,
+    font: FontKind,
+    single_line: bool,
 }
 
 #[derive(Clone, Debug)]
@@ -61,10 +105,39 @@ impl Default for TextEngine {
     }
 }
 
+fn attrs_for(font: FontKind) -> Attrs<'static> {
+    match font {
+        FontKind::Sans => Attrs::new().family(Family::SansSerif),
+        FontKind::SansSemibold => Attrs::new().family(Family::SansSerif).weight(Weight::SEMIBOLD),
+        FontKind::Mono => Attrs::new().family(Family::Monospace),
+        FontKind::Icon => Attrs::new().family(Family::Name(ICON_FAMILY)),
+    }
+}
+
 impl TextEngine {
     pub fn new() -> Self {
+        let mut font_system = FontSystem::new();
+        {
+            let db = font_system.db_mut();
+            db.load_font_data(LUCIDE_TTF.to_vec());
+            let has = |db: &cosmic_text::fontdb::Database, fam: &str| {
+                db.faces().any(|f| f.families.iter().any(|(n, _)| n == fam))
+            };
+            for fam in ["Segoe UI", "Inter", "Noto Sans", "DejaVu Sans"] {
+                if has(db, fam) {
+                    db.set_sans_serif_family(fam);
+                    break;
+                }
+            }
+            for fam in ["Cascadia Mono", "Consolas", "JetBrains Mono", "DejaVu Sans Mono"] {
+                if has(db, fam) {
+                    db.set_monospace_family(fam);
+                    break;
+                }
+            }
+        }
         Self {
-            font_system: FontSystem::new(),
+            font_system,
             swash_cache: SwashCache::new(),
             glyph_cache: HashMap::new(),
             layout_cache: HashMap::new(),
@@ -72,15 +145,14 @@ impl TextEngine {
     }
 
     pub fn measure(&mut self, text: &str, font_size: f32, max_width: f32) -> ShapedTextMetrics {
+        self.measure_with(text, font_size, FontKind::Sans, max_width)
+    }
+
+    pub fn measure_with(&mut self, text: &str, font_size: f32, font: FontKind, max_width: f32) -> ShapedTextMetrics {
         let line_height = (font_size * 1.35).max(font_size + 2.0);
         let mut buffer = Buffer::new(&mut self.font_system, Metrics::new(font_size, line_height));
         buffer.set_size(Some(max_width.max(16.0)), None);
-        buffer.set_text(
-            text,
-            &Attrs::new().family(Family::SansSerif),
-            Shaping::Advanced,
-            None,
-        );
+        buffer.set_text(text, &attrs_for(font), Shaping::Advanced, None);
         buffer.shape_until_scroll(&mut self.font_system, false);
 
         let mut max_w = 0.0f32;
@@ -145,35 +217,16 @@ impl TextEngine {
         Some(cached)
     }
 
-    fn shape_cached(
-        &mut self,
-        text: &str,
-        font_size: f32,
-        max_w: f32,
-        max_h: f32,
-    ) -> CachedLayout {
-        let key = LayoutKey {
-            text: text.to_owned(),
-            font_size_q: (font_size * 10.0).round() as u32,
-            max_width_q: max_w.round() as u32,
-            max_height_q: max_h.round() as u32,
-        };
-        if let Some(hit) = self.layout_cache.get(&key) {
-            return hit.clone();
-        }
-        if self.layout_cache.len() >= MAX_LAYOUT_CACHE_ENTRIES {
-            self.layout_cache.clear();
-        }
-
+    fn shape_raw(&mut self, text: &str, font_size: f32, font: FontKind, max_w: f32, max_h: f32, single_line: bool) -> CachedLayout {
         let line_height = (font_size * 1.35).max(font_size + 2.0);
         let mut buffer = Buffer::new(&mut self.font_system, Metrics::new(font_size, line_height));
-        buffer.set_size(Some(max_w.max(16.0)), Some(max_h.max(line_height)));
-        buffer.set_text(
-            text,
-            &Attrs::new().family(Family::SansSerif),
-            Shaping::Advanced,
-            None,
-        );
+        if single_line {
+            buffer.set_wrap(Wrap::None);
+            buffer.set_size(None, Some(line_height * 1.5));
+        } else {
+            buffer.set_size(Some(max_w.max(16.0)), Some(max_h.max(line_height)));
+        }
+        buffer.set_text(text, &attrs_for(font), Shaping::Advanced, None);
         buffer.shape_until_scroll(&mut self.font_system, false);
 
         let mut runs = Vec::new();
@@ -188,13 +241,61 @@ impl TextEngine {
                 line_w: run.line_w,
                 glyphs,
             });
+            if single_line {
+                break;
+            }
         }
-        let layout = CachedLayout { line_height, runs };
+        CachedLayout { line_height, runs }
+    }
+
+    fn shape_cached(
+        &mut self,
+        text: &str,
+        font_size: f32,
+        font: FontKind,
+        max_w: f32,
+        max_h: f32,
+        ellipsis: bool,
+    ) -> CachedLayout {
+        let key = LayoutKey {
+            text: text.to_owned(),
+            font_size_q: (font_size * 10.0).round() as u32,
+            max_width_q: max_w.round() as u32,
+            max_height_q: if ellipsis { 0 } else { max_h.round() as u32 },
+            font,
+            single_line: ellipsis,
+        };
+        if let Some(hit) = self.layout_cache.get(&key) {
+            return hit.clone();
+        }
+        if self.layout_cache.len() >= MAX_LAYOUT_CACHE_ENTRIES {
+            self.layout_cache.clear();
+        }
+
+        let mut layout = self.shape_raw(text, font_size, font, max_w, max_h, ellipsis);
+        if ellipsis && layout.runs.first().is_some_and(|r| r.line_w > max_w) {
+            // Binary-search the longest prefix that fits together with a trailing ellipsis.
+            let chars: Vec<char> = text.chars().collect();
+            let (mut lo, mut hi) = (0usize, chars.len());
+            let mut best = self.shape_raw("…", font_size, font, max_w, max_h, true);
+            while lo < hi {
+                let mid = (lo + hi).div_ceil(2);
+                let candidate: String = chars[..mid].iter().collect::<String>().trim_end().to_owned() + "…";
+                let l = self.shape_raw(&candidate, font_size, font, max_w, max_h, true);
+                if l.runs.first().is_none_or(|r| r.line_w <= max_w) {
+                    best = l;
+                    lo = mid;
+                } else {
+                    hi = mid - 1;
+                }
+            }
+            layout = best;
+        }
         self.layout_cache.insert(key, layout.clone());
         layout
     }
 
-    /// Shape text (O(1) cached after first frame), upload missing glyphs, and emit `TextQuadInstance`s.
+    /// Legacy entry point (sans font, `center_in_rect` → Center, otherwise Auto-left with 6px inset).
     #[allow(clippy::too_many_arguments)]
     pub fn emit_text_quads(
         &mut self,
@@ -208,27 +309,50 @@ impl TextEngine {
         center_in_rect: bool,
         out_quads: &mut Vec<TextQuadInstance>,
     ) {
-        if text.is_empty() || rect.width < 4.0 || rect.height < 4.0 {
+        self.emit_text(
+            gpu,
+            atlas,
+            TextRun {
+                text,
+                font_size,
+                font: FontKind::Sans,
+                color,
+                rect,
+                clip,
+                align: if center_in_rect { TextAlign::Center } else { TextAlign::Auto },
+                ellipsis: false,
+            },
+            out_quads,
+        );
+    }
+
+    /// Shape text (O(1) cached after first frame), upload missing glyphs, and emit `TextQuadInstance`s.
+    pub fn emit_text(&mut self, gpu: &GpuDevice, atlas: &mut GlyphAtlas, run: TextRun<'_>, out_quads: &mut Vec<TextQuadInstance>) {
+        let rect = run.rect;
+        if run.text.is_empty() || rect.width < 4.0 || rect.height < 4.0 {
             return;
         }
-        let layout = self.shape_cached(text, font_size, (rect.width - 4.0).max(16.0), rect.height);
+        let legacy = run.align == TextAlign::Auto;
+        let max_w = if legacy { (rect.width - 4.0).max(16.0) } else { rect.width.max(4.0) };
+        let layout = self.shape_cached(run.text, run.font_size, run.font, max_w, rect.height, run.ellipsis);
         let total_h = (layout.runs.len().max(1) as f32) * layout.line_height;
-        let base_y = if center_in_rect {
-            rect.y + ((rect.height - total_h) * 0.5).max(0.0)
-        } else {
+        let base_y = if legacy {
             rect.y + ((rect.height - total_h) * 0.5).clamp(2.0, 6.0)
+        } else {
+            rect.y + ((rect.height - total_h) * 0.5).max(0.0)
         };
 
-        for run in &layout.runs {
-            let base_x = if center_in_rect {
-                rect.x + ((rect.width - run.line_w) * 0.5).max(2.0)
-            } else {
-                rect.x + 6.0
+        for line in &layout.runs {
+            let base_x = match run.align {
+                TextAlign::Auto => rect.x + 6.0,
+                TextAlign::Left => rect.x,
+                TextAlign::Center => rect.x + ((rect.width - line.line_w) * 0.5).max(0.0),
+                TextAlign::Right => rect.x + (rect.width - line.line_w).max(0.0),
             };
-            for &(cache_key, gx, gy) in &run.glyphs {
+            for &(cache_key, gx, gy) in &line.glyphs {
                 if let Some(cached) = self.fetch_or_upload(gpu, atlas, cache_key) {
                     let x = (base_x + gx + cached.left as f32).round();
-                    let y = (base_y + run.line_y + gy - cached.top as f32).round();
+                    let y = (base_y + line.line_y + gy - cached.top as f32).round();
                     out_quads.push(TextQuadInstance {
                         bounds: [x, y, cached.region.width as f32, cached.region.height as f32],
                         uv_rect: [
@@ -237,8 +361,8 @@ impl TextEngine {
                             cached.region.uv_max[0],
                             cached.region.uv_max[1],
                         ],
-                        color,
-                        clip_rect: clip,
+                        color: run.color,
+                        clip_rect: run.clip,
                     });
                 }
             }
@@ -256,5 +380,22 @@ mod tests {
         let m = engine.measure("MEngine v2 原生编辑器", 14.0, 400.0);
         assert!(m.width > 20.0);
         assert!(m.glyph_count >= 10);
+    }
+
+    #[test]
+    fn embedded_icon_font_shapes_lucide_glyph() {
+        let mut engine = TextEngine::new();
+        let m = engine.measure_with("\u{e154}", 16.0, FontKind::Icon, 64.0);
+        assert_eq!(m.glyph_count, 1);
+        assert!(m.width > 8.0, "lucide search glyph should have real advance, got {}", m.width);
+    }
+
+    #[test]
+    fn ellipsis_truncates_to_fit_width() {
+        let mut engine = TextEngine::new();
+        let full = engine.shape_cached("sun-temple-very-long-asset-name.mscene", 12.0, FontKind::Sans, 1000.0, 20.0, true);
+        let cut = engine.shape_cached("sun-temple-very-long-asset-name.mscene", 12.0, FontKind::Sans, 80.0, 20.0, true);
+        assert!(full.runs[0].line_w > 80.0);
+        assert!(cut.runs[0].line_w <= 80.0);
     }
 }

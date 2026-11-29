@@ -5,7 +5,7 @@
 //!
 //! Also emits an `accesskit::TreeUpdate` accessibility/automation snapshot.
 
-use crate::text::TextEngine;
+use crate::text::{FontKind, TextAlign, TextEngine, TextRun};
 use crate::tree::{UiNodeId, UiRect, UiTree, WidgetKind};
 use accesskit::{Node, NodeId as AkNodeId, Rect as AkRect, Role, TreeId, TreeInfo, TreeUpdate};
 use me_gpu::{GlyphAtlas, GpuDevice, SdfRectInstance, TextQuadInstance};
@@ -68,6 +68,15 @@ impl UiPainter {
         let is_overlay = in_overlay || node.style.overlay;
         let r = node.computed_rect;
 
+        // Cull subtrees entirely outside the active clip. (An empty intersection would otherwise
+        // produce a zero-sized clip rect, which the shaders treat as "unclipped".)
+        if clip[2] > 0.0
+            && clip[3] > 0.0
+            && (r.x >= clip[0] + clip[2] || r.y >= clip[1] + clip[3] || r.x + r.width <= clip[0] || r.y + r.height <= clip[1])
+        {
+            return;
+        }
+
         if let WidgetKind::ViewportSlot { view_id, .. } = &node.kind {
             out.viewports.push(ViewportSlotRect {
                 view_id: *view_id,
@@ -105,42 +114,57 @@ impl UiPainter {
             } else {
                 &mut out.text_quads
             };
+            let st = &node.style;
+            let [pl, _, pr, _] = st.padding_sides();
+            let inset = UiRect {
+                x: r.x + pl,
+                y: r.y,
+                width: (r.width - pl - pr).max(0.0),
+                height: r.height,
+            };
+            let mut run = |text: &str, font: FontKind, size: f32, align: TextAlign, rect: UiRect, color: [f32; 4], tq: &mut Vec<TextQuadInstance>| {
+                ctx.text_engine.emit_text(
+                    ctx.gpu,
+                    ctx.atlas,
+                    TextRun {
+                        text,
+                        font_size: size,
+                        font,
+                        color,
+                        rect,
+                        clip: effective_clip,
+                        align,
+                        ellipsis: st.ellipsis,
+                    },
+                    tq,
+                );
+            };
+            let explicit = st.text_align != TextAlign::Auto;
+            let btn_size = if st.font_size > 0.0 { st.font_size } else { 12.0 };
             match &node.kind {
                 WidgetKind::Label { text, font_size } => {
-                    ctx.text_engine.emit_text_quads(
-                        ctx.gpu,
-                        ctx.atlas,
-                        text,
-                        *font_size,
-                        r,
-                        node.style.text_color,
-                        effective_clip,
-                        false,
-                        target_text,
-                    );
+                    let rect = if explicit { inset } else { r };
+                    run(text, st.font, *font_size, st.text_align, rect, st.text_color, target_text);
                 }
                 WidgetKind::Button { label, .. } => {
-                    let text_rect = if node.style.text_align_left {
-                        UiRect {
+                    if explicit {
+                        run(label, st.font, btn_size, st.text_align, inset, st.text_color, target_text);
+                    } else if st.text_align_left {
+                        let text_rect = UiRect {
                             x: r.x + 10.0,
                             y: r.y,
                             width: (r.width - 14.0).max(4.0),
                             height: r.height,
-                        }
+                        };
+                        run(label, st.font, btn_size, TextAlign::Auto, text_rect, st.text_color, target_text);
                     } else {
-                        r
-                    };
-                    ctx.text_engine.emit_text_quads(
-                        ctx.gpu,
-                        ctx.atlas,
-                        label,
-                        12.0,
-                        text_rect,
-                        node.style.text_color,
-                        effective_clip,
-                        !node.style.text_align_left,
-                        target_text,
-                    );
+                        run(label, st.font, btn_size, TextAlign::Center, r, st.text_color, target_text);
+                    }
+                }
+                WidgetKind::Icon { glyph, size } => {
+                    let mut buf = [0u8; 4];
+                    let s: &str = glyph.encode_utf8(&mut buf);
+                    run(s, FontKind::Icon, *size, TextAlign::Center, r, st.text_color, target_text);
                 }
                 WidgetKind::Toggle { label, checked } => {
                     let display = if *checked {
@@ -148,40 +172,24 @@ impl UiPainter {
                     } else {
                         format!("[ ] {label}")
                     };
-                    ctx.text_engine.emit_text_quads(
-                        ctx.gpu,
-                        ctx.atlas,
-                        &display,
-                        12.0,
-                        r,
-                        node.style.text_color,
-                        effective_clip,
-                        false,
-                        target_text,
-                    );
+                    run(&display, st.font, 12.0, TextAlign::Auto, r, st.text_color, target_text);
                 }
                 WidgetKind::TextInput {
                     value,
                     placeholder,
                     ime_preedit,
-                    ..
+                    focused,
                 } => {
                     let (shown, color) = if value.is_empty() && ime_preedit.is_empty() {
-                        (placeholder.as_str(), [0.46, 0.50, 0.58, 1.0])
+                        (placeholder.clone(), [0.46, 0.50, 0.58, 1.0])
+                    } else if *focused && explicit {
+                        (format!("{value}{ime_preedit}|"), st.text_color)
                     } else {
-                        (value.as_str(), node.style.text_color)
+                        (value.clone(), st.text_color)
                     };
-                    ctx.text_engine.emit_text_quads(
-                        ctx.gpu,
-                        ctx.atlas,
-                        shown,
-                        12.5,
-                        r,
-                        color,
-                        effective_clip,
-                        false,
-                        target_text,
-                    );
+                    let size = if st.font_size > 0.0 { st.font_size } else { 12.5 };
+                    let rect = if explicit { inset } else { r };
+                    run(&shown, st.font, size, st.text_align, rect, color, target_text);
                 }
                 _ => {}
             }
@@ -220,6 +228,7 @@ impl UiPainter {
                 WidgetKind::Slider { .. } => Role::Slider,
                 WidgetKind::TextInput { .. } => Role::TextInput,
                 WidgetKind::ViewportSlot { .. } => Role::Canvas,
+                WidgetKind::Icon { .. } => Role::Image,
             };
             let mut ak = Node::new(role);
             ak.set_label(node.name.clone());
