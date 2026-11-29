@@ -200,10 +200,59 @@ pub enum OpenMenu {
     MeshPick,
     /// Inspector shading-model picker.
     ShaderPick,
+    /// Inspector Tag picker.
+    TagPick,
+    /// Inspector Layer picker.
+    LayerPick,
+    /// Inspector Color Picker popover.
+    ColorPicker,
+    /// Inspector Rigidbody BodyKind picker.
+    BodyKindPick,
+    /// Inspector Collider shape picker.
+    ColliderShapePick,
+    /// Inspector AudioClip picker.
+    AudioClipPick,
     /// Scene-view shading (Lit / Wireframe / Albedo / Normal / Depth / Overdraw) picker.
     Shading,
     /// Game-view aspect ratio picker.
     GameAspect,
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum ColorTarget {
+    BaseColor,
+    Emissive,
+    LightColor,
+    CameraClear,
+}
+
+pub const UNITY_TAGS: &[&str] = &[
+    "Untagged",
+    "MainCamera",
+    "Player",
+    "Respawn",
+    "Finish",
+    "EditorOnly",
+    "GameController",
+];
+
+pub const UNITY_LAYERS: &[(u8, &str)] = &[
+    (0, "Default"),
+    (1, "TransparentFX"),
+    (2, "Ignore Raycast"),
+    (4, "Water"),
+    (5, "UI"),
+    (6, "Environment"),
+    (7, "Player"),
+    (8, "Enemy"),
+];
+
+pub fn layer_name(layer: u8) -> &'static str {
+    UNITY_LAYERS
+        .iter()
+        .find(|(id, _)| *id == layer)
+        .map(|(_, n)| *n)
+        .unwrap_or("Default")
 }
 
 /// Which asset favorite (saved search) is active in the Project panel.

@@ -5,8 +5,9 @@
 //! - Timestamped filterable Console, Agent chat, hover / double-click / scroll state for the UI kit.
 
 pub use crate::theme_ext::{
-    euler_deg_to_quat, quat_to_euler_deg, AssetFavorite, BottomTab, ConsoleFilter, EditorLayout,
-    GameAspect, HandlePivot, HandleSpace, OpenMenu, RightTab, ViewportTab,
+    euler_deg_to_quat, layer_name, quat_to_euler_deg, AssetFavorite, BottomTab, ColorTarget,
+    ConsoleFilter, EditorLayout, GameAspect, HandlePivot, HandleSpace, OpenMenu, RightTab,
+    ViewportTab, UNITY_LAYERS, UNITY_TAGS,
 };
 use me_agent::{
     AgentHost, AgentKernel, AgentOrchestrator, AgentSandboxConfig, ContextAttachment, StepOutcome,
@@ -27,6 +28,8 @@ pub enum FocusedInput {
     AgentPrompt,
     HierarchySearch,
     HierarchyRename,
+    InspectorName,
+    InspectorNumber,
     AssetSearch,
     ProjectSearch,
     ConsoleSearch,
@@ -115,6 +118,18 @@ pub struct EditorState {
     pub fold_mesh: bool,
     pub fold_light: bool,
     pub fold_camera: bool,
+    pub fold_rigidbody: bool,
+    pub fold_collider: bool,
+    pub fold_audio: bool,
+    pub fold_timeline: bool,
+    pub inspector_locked: bool,
+    pub locked_entity: Option<Entity>,
+    pub uniform_scale_lock: bool,
+    pub show_material_preview: bool,
+    pub color_target: Option<ColorTarget>,
+    pub insp_name_draft: String,
+    pub numeric_field: Option<String>,
+    pub numeric_draft: String,
     pub active_scene_name: String,
 
     // Interaction (hover / scroll / double-click)
@@ -236,6 +251,18 @@ impl Default for EditorState {
             fold_mesh: false,
             fold_light: false,
             fold_camera: false,
+            fold_rigidbody: false,
+            fold_collider: false,
+            fold_audio: false,
+            fold_timeline: false,
+            inspector_locked: false,
+            locked_entity: None,
+            uniform_scale_lock: false,
+            show_material_preview: true,
+            color_target: None,
+            insp_name_draft: String::new(),
+            numeric_field: None,
+            numeric_draft: String::new(),
             active_scene_name: "Main.mscene.ron".into(),
             hovered: String::new(),
             hier_scroll: 0.0,
@@ -370,6 +397,15 @@ impl EditorState {
             self.frame_ms_history.pop_front();
         }
         self.frame_ms_history.push_back(cpu_ms);
+    }
+
+    /// Entity currently displayed by the Inspector (respects Inspector Lock padlock).
+    pub fn inspected_entity(&self) -> Option<Entity> {
+        if self.inspector_locked {
+            self.locked_entity.or(self.selected)
+        } else {
+            self.selected
+        }
     }
 
     pub fn select_entity(&mut self, entity: Option<Entity>, app: &App) {

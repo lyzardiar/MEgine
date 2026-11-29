@@ -1,0 +1,222 @@
+//! Interactive Unity-style Color Picker popover (popup layer):
+//! - Live dual preview swatch + Hex readout
+//! - Draggable R / G / B / A sliders updating the 3D scene & Material Preview sphere in real time
+//! - 12 curated studio quick-pick swatches.
+
+use crate::kit;
+use crate::state::{ColorTarget, EditorState};
+use crate::theme_ext::pk;
+use me_app::App;
+use me_render::{Camera3D, DirectionalLight, MeshRenderer, PointLight};
+use me_ui::{Align, FlexDir, FontKind, TextAlign, UiNodeId, UiRect, UiStyle, UiTree, WidgetKind};
+
+pub const SWATCHES: [[f32; 4]; 12] = [
+    [0.95, 0.95, 0.96, 1.0],
+    [0.55, 0.58, 0.64, 1.0],
+    [0.14, 0.15, 0.18, 1.0],
+    [0.92, 0.32, 0.42, 1.0],
+    [0.96, 0.52, 0.22, 1.0],
+    [0.96, 0.80, 0.24, 1.0],
+    [0.24, 0.78, 0.48, 1.0],
+    [0.20, 0.76, 0.82, 1.0],
+    [0.24, 0.58, 0.94, 1.0],
+    [0.58, 0.42, 0.94, 1.0],
+    [0.86, 0.40, 0.78, 1.0],
+    [0.82, 0.68, 0.46, 1.0],
+];
+
+pub fn current_color(app: &App, state: &EditorState) -> [f32; 4] {
+    let Some(e) = state.inspected_entity() else {
+        return [1.0; 4];
+    };
+    match state.color_target {
+        Some(ColorTarget::BaseColor) => app.world.get::<MeshRenderer>(e).map(|m| m.base_color).unwrap_or([1.0; 4]),
+        Some(ColorTarget::Emissive) => app
+            .world
+            .get::<MeshRenderer>(e)
+            .map(|m| [m.emissive[0], m.emissive[1], m.emissive[2], 1.0])
+            .unwrap_or([0.0, 0.0, 0.0, 1.0]),
+        Some(ColorTarget::LightColor) => app
+            .world
+            .get::<DirectionalLight>(e)
+            .map(|l| [l.color[0], l.color[1], l.color[2], 1.0])
+            .or_else(|| app.world.get::<PointLight>(e).map(|l| [l.color[0], l.color[1], l.color[2], 1.0]))
+            .unwrap_or([1.0; 4]),
+        Some(ColorTarget::CameraClear) => app.world.get::<Camera3D>(e).map(|c| c.clear_color).unwrap_or([0.06, 0.08, 0.12, 1.0]),
+        None => [1.0; 4],
+    }
+}
+
+pub fn apply_color(app: &mut App, state: &mut EditorState, rgba: [f32; 4]) {
+    let Some(e) = state.inspected_entity() else { return };
+    match state.color_target {
+        Some(ColorTarget::BaseColor) => {
+            if let Some(mut m) = app.world.get_mut::<MeshRenderer>(e) {
+                m.base_color = rgba;
+            }
+        }
+        Some(ColorTarget::Emissive) => {
+            if let Some(mut m) = app.world.get_mut::<MeshRenderer>(e) {
+                m.emissive = [rgba[0], rgba[1], rgba[2]];
+            }
+        }
+        Some(ColorTarget::LightColor) => {
+            if let Some(mut l) = app.world.get_mut::<DirectionalLight>(e) {
+                l.color = [rgba[0], rgba[1], rgba[2]];
+            } else if let Some(mut l) = app.world.get_mut::<PointLight>(e) {
+                l.color = [rgba[0], rgba[1], rgba[2]];
+            }
+        }
+        Some(ColorTarget::CameraClear) => {
+            if let Some(mut c) = app.world.get_mut::<Camera3D>(e) {
+                c.clear_color = rgba;
+            }
+        }
+        None => return,
+    }
+    state.scene_dirty = true;
+    app.tick_edit_only();
+}
+
+pub fn attach_color_picker(
+    tree: &mut UiTree,
+    root: UiNodeId,
+    app: &App,
+    state: &EditorState,
+    anchor: UiRect,
+    win: [f32; 2],
+) {
+    let rgba = current_color(app, state);
+    let w = 248.0f32;
+    let h = 232.0f32;
+    let x = (anchor.x - w - 8.0).max(8.0).min(win[0] - w - 8.0);
+    let y = anchor.y.clamp(44.0, (win[1] - h - 28.0).max(44.0));
+
+    let pop = tree.spawn(
+        "ColorPickerPopover",
+        WidgetKind::Panel,
+        UiStyle {
+            direction: FlexDir::Column,
+            width: Some(w),
+            height: Some(h),
+            gap: 8.0,
+            pad: Some([12.0, 10.0, 12.0, 10.0]),
+            corner_radius: 7.0,
+            border_width: 1.0,
+            shadow_blur: 18.0,
+            fill_color: pk::POPOVER,
+            border_color: pk::INPUT_BORDER,
+            popup: true,
+            absolute_pos: Some([x, y]),
+            ..Default::default()
+        },
+    );
+
+    let title = match state.color_target {
+        Some(ColorTarget::BaseColor) => "Color · Base Color",
+        Some(ColorTarget::Emissive) => "Color · Emissive",
+        Some(ColorTarget::LightColor) => "Color · Light",
+        Some(ColorTarget::CameraClear) => "Color · Camera Clear",
+        None => "Color",
+    };
+    let hex_str = format!(
+        "#{:02X}{:02X}{:02X}",
+        (rgba[0].clamp(0.0, 1.0) * 255.0).round() as u8,
+        (rgba[1].clamp(0.0, 1.0) * 255.0).round() as u8,
+        (rgba[2].clamp(0.0, 1.0) * 255.0).round() as u8,
+    );
+    let hdr = kit::row(tree, "ColorPicker::hdr", 20.0, 6.0, [0.0, 0.0]);
+    let tl = kit::text_grow(tree, "ColorPicker::title", title, 12.0, pk::HI, FontKind::SansSemibold);
+    let hx = kit::text(tree, "ColorPicker::hex", &hex_str, 11.5, pk::MUTED, FontKind::Mono, None);
+    tree.add_child(hdr, tl);
+    tree.add_child(hdr, hx);
+    tree.add_child(pop, hdr);
+
+    // Live preview bar
+    let prev = tree.spawn(
+        "ColorPicker::preview",
+        WidgetKind::Panel,
+        UiStyle {
+            height: Some(24.0),
+            corner_radius: 4.0,
+            border_width: 1.0,
+            border_color: pk::INPUT_BORDER,
+            fill_color: [rgba[0], rgba[1], rgba[2], 1.0],
+            flex_shrink: 0.0,
+            ..Default::default()
+        },
+    );
+    tree.add_child(pop, prev);
+
+    // R / G / B / A sliders
+    for (id, ch_lbl, col, val) in [
+        ("Slider_ColorR", "R", pk::AXIS_X, rgba[0]),
+        ("Slider_ColorG", "G", pk::AXIS_Y, rgba[1]),
+        ("Slider_ColorB", "B", pk::AXIS_Z, rgba[2]),
+        ("Slider_ColorA", "A", pk::MUTED, rgba[3]),
+    ] {
+        let row = kit::row(tree, format!("{id}_Row"), 20.0, 6.0, [0.0, 0.0]);
+        let l = kit::text(tree, format!("{id}::l"), ch_lbl, 11.0, col, FontKind::SansSemibold, Some(14.0));
+        tree.add_child(row, l);
+        let track_w = 160.0f32;
+        let hit = tree.spawn(
+            id,
+            WidgetKind::Panel,
+            UiStyle { width: Some(track_w), height: Some(18.0), flex_shrink: 0.0, ..Default::default() },
+        );
+        let bg = tree.spawn(
+            format!("{id}::bg"),
+            WidgetKind::Panel,
+            UiStyle { width: Some(track_w), height: Some(4.0), corner_radius: 2.0, fill_color: pk::INPUT_BORDER, absolute_pos: Some([0.0, 7.0]), ..Default::default() },
+        );
+        let fill = tree.spawn(
+            format!("{id}::fill"),
+            WidgetKind::Panel,
+            UiStyle { width: Some((track_w * val.clamp(0.0, 1.0)).max(2.0)), height: Some(4.0), corner_radius: 2.0, fill_color: col, absolute_pos: Some([0.0, 7.0]), ..Default::default() },
+        );
+        let thumb = tree.spawn(
+            format!("{id}::th"),
+            WidgetKind::Panel,
+            UiStyle { width: Some(11.0), height: Some(11.0), corner_radius: 5.5, fill_color: pk::HI, absolute_pos: Some([(track_w * val.clamp(0.0, 1.0) - 5.5).clamp(0.0, track_w - 11.0), 3.5]), ..Default::default() },
+        );
+        tree.add_child(hit, bg);
+        tree.add_child(hit, fill);
+        tree.add_child(hit, thumb);
+        tree.add_child(row, hit);
+        let vtxt = format!("{}", (val.clamp(0.0, 1.0) * 255.0).round() as u8);
+        let vn = tree.spawn(
+            format!("{id}::v"),
+            WidgetKind::Label { text: vtxt, font_size: 11.0 },
+            UiStyle { width: Some(30.0), height: Some(18.0), text_color: pk::TEXT, text_align: TextAlign::Right, font: FontKind::Mono, flex_shrink: 0.0, ..Default::default() },
+        );
+        tree.add_child(row, vn);
+        tree.add_child(pop, row);
+    }
+
+    // Swatch palette (2 rows of 6)
+    for row_i in 0..2 {
+        let sr = kit::row(tree, format!("ColorSwRow_{row_i}"), 20.0, 6.0, [0.0, 0.0]);
+        for col_i in 0..6 {
+            let idx = row_i * 6 + col_i;
+            let sw = SWATCHES[idx];
+            let b = tree.spawn(
+                format!("ColorSwatch_{idx}"),
+                WidgetKind::Button { label: String::new(), hovered: false, pressed: false },
+                UiStyle {
+                    flex_grow: 1.0,
+                    height: Some(18.0),
+                    corner_radius: 3.0,
+                    border_width: 1.0,
+                    border_color: if state.hovered == format!("ColorSwatch_{idx}") { pk::WHITE } else { pk::INPUT_BORDER },
+                    fill_color: sw,
+                    align_items: Some(Align::Center),
+                    ..Default::default()
+                },
+            );
+            tree.add_child(sr, b);
+        }
+        tree.add_child(pop, sr);
+    }
+
+    tree.add_child(root, pop);
+}

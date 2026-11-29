@@ -1,5 +1,6 @@
 //! Click / drag action helpers and Unity menu/toolbar command routing used by `controls.rs`.
 
+use crate::inspector_actions::{apply_inspector_slider, handle_inspector_command};
 use crate::project_panel::{LIST_MODE_ZOOM, ZOOM_MAX, ZOOM_MIN};
 use crate::state::{
     BottomTab, ConsoleFilter, EditorLayout, EditorState, FocusPanel, GameAspect, HandlePivot,
@@ -7,7 +8,7 @@ use crate::state::{
 };
 use me_app::App;
 use me_ecs::Entity;
-use me_render::{Camera3D, DebugViewMode, ExtractedScene, GizmoMode, SceneRenderer};
+use me_render::{DebugViewMode, ExtractedScene, GizmoMode, SceneRenderer};
 use std::path::PathBuf;
 
 pub fn zoom_camera(state: &mut EditorState, app: &mut App, lines: f32) {
@@ -90,43 +91,28 @@ pub fn click_asset(
 }
 
 pub fn apply_slider_value(id: &str, t: f32, state: &mut EditorState, app: &mut App) {
-    match id {
-        "Slider_Metallic" => state.edit_selected_mesh(app, |m| m.metallic = t),
-        "Slider_Roughness" => state.edit_selected_mesh(app, |m| m.roughness = 0.05 + t * 0.95),
-        "Slider_LightIntensity" => {
-            let max = state
-                .selected
-                .map(|e| if app.world.get::<me_render::DirectionalLight>(e).is_some() { 10.0 } else { 40.0 })
-                .unwrap_or(10.0);
-            state.edit_selected_light(app, t * max);
+    if apply_inspector_slider(id, t, state, app) {
+        return;
+    }
+    if id == "Slider_ProjZoom" {
+        state.project_zoom = ZOOM_MIN + t * (ZOOM_MAX - ZOOM_MIN);
+        if state.project_zoom < LIST_MODE_ZOOM {
+            state.project_zoom = ZOOM_MIN;
         }
-        "Slider_CamFov" => {
-            if let Some(e) = state.selected
-                && let Some(mut cam) = app.world.get_mut::<Camera3D>(e)
-            {
-                cam.fov_y_degrees = 25.0 + t * 85.0;
-                state.scene_dirty = true;
-                app.tick_edit_only();
-            }
-        }
-        "Slider_ProjZoom" => {
-            state.project_zoom = ZOOM_MIN + t * (ZOOM_MAX - ZOOM_MIN);
-            if state.project_zoom < LIST_MODE_ZOOM {
-                state.project_zoom = ZOOM_MIN;
-            }
-        }
-        _ => {}
     }
 }
 
-/// Dispatch Unity menu, layout, GameObject, Component, and viewport-tab commands.
+/// Dispatch Unity menu, layout, GameObject, Component, Inspector, and viewport-tab commands.
 /// Returns `true` when `name` was handled.
 pub fn handle_unity_command(
     name: &str,
     state: &mut EditorState,
     app: &mut App,
-    renderer: Option<&mut SceneRenderer>,
+    mut renderer: Option<&mut SceneRenderer>,
 ) -> bool {
+    if handle_inspector_command(name, state, app, renderer.as_deref_mut()) {
+        return true;
+    }
     match name {
         // Play / Pause / Step
         "PlayButton" => toggle_play(state, app),

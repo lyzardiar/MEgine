@@ -10,6 +10,8 @@ use crate::control_actions::{
     toggle_dir, toggle_filter, toggle_right, toggle_set, zoom_camera,
 };
 use crate::gizmo_drag::{apply_gizmo_drag, scene_ray, try_begin_gizmo_drag, update_gizmo_hover, GizmoDragState};
+use crate::inspector_actions::{commit_inspector_name, commit_inspector_number};
+use crate::insp_widgets::fmt_num;
 use crate::panels::SCENE_ROOT_KEY;
 use crate::project_panel::ZOOM_MIN;
 use crate::state::{
@@ -118,9 +120,12 @@ impl EditorInputController {
                 }
             }
             ActiveDrag::ScrubTransform { kind, start_x, initial } => {
+                if (x - start_x).abs() < 3.0 {
+                    return;
+                }
                 let delta = (x - start_x) * 0.02;
                 let rot_delta = (x - start_x) * 0.5;
-                if let Some(e) = state.selected
+                if let Some(e) = state.inspected_entity()
                     && let Some(mut tr) = app.world.get_mut::<LocalTransform>(e)
                 {
                     *tr = initial;
@@ -136,9 +141,18 @@ impl EditorInputController {
                         "Rot_X" => tr.rotation = rot(0),
                         "Rot_Y" => tr.rotation = rot(1),
                         "Rot_Z" => tr.rotation = rot(2),
-                        "Scale_X" => tr.scale[0] = (tr.scale[0] + delta).max(0.05),
-                        "Scale_Y" => tr.scale[1] = (tr.scale[1] + delta).max(0.05),
-                        "Scale_Z" => tr.scale[2] = (tr.scale[2] + delta).max(0.05),
+                        "Scale_X" => {
+                            let v = (tr.scale[0] + delta).max(0.05);
+                            if state.uniform_scale_lock { tr.scale = [v; 3]; } else { tr.scale[0] = v; }
+                        }
+                        "Scale_Y" => {
+                            let v = (tr.scale[1] + delta).max(0.05);
+                            if state.uniform_scale_lock { tr.scale = [v; 3]; } else { tr.scale[1] = v; }
+                        }
+                        "Scale_Z" => {
+                            let v = (tr.scale[2] + delta).max(0.05);
+                            if state.uniform_scale_lock { tr.scale = [v; 3]; } else { tr.scale[2] = v; }
+                        }
                         _ => {}
                     }
                 }
@@ -207,7 +221,28 @@ impl EditorInputController {
             state.hier_drag_entity = None;
             state.hier_drop_target = None;
             let commit_initial = match released {
-                Some(ActiveDrag::ScrubTransform { initial, .. }) => Some((initial, "scrub_transform")),
+                Some(ActiveDrag::ScrubTransform { kind, start_x, initial }) => {
+                    if (self.cursor_px[0] - start_x).abs() < 3.0 {
+                        // Click without drag -> focus numeric text input!
+                        let cur_val = match kind.as_str() {
+                            "Pos_X" => initial.translation[0],
+                            "Pos_Y" => initial.translation[1],
+                            "Pos_Z" => initial.translation[2],
+                            "Rot_X" => quat_to_euler_deg(initial.rotation)[0],
+                            "Rot_Y" => quat_to_euler_deg(initial.rotation)[1],
+                            "Rot_Z" => quat_to_euler_deg(initial.rotation)[2],
+                            "Scale_X" => initial.scale[0],
+                            "Scale_Y" => initial.scale[1],
+                            "Scale_Z" => initial.scale[2],
+                            _ => 0.0,
+                        };
+                        state.numeric_field = Some(kind);
+                        state.numeric_draft = fmt_num(cur_val);
+                        state.focused_input = FocusedInput::InspectorNumber;
+                        return;
+                    }
+                    Some((initial, "scrub_transform"))
+                }
                 Some(ActiveDrag::Gizmo(g)) => Some((g.initial, "gizmo_transform")),
                 _ => None,
             };
@@ -254,10 +289,14 @@ impl EditorInputController {
 
         if !matches!(
             name.as_str(),
-            "AgentPromptInput" | "HierarchySearchInput" | "HierRenameInput" | "AssetSearchInput" | "ProjectSearchInput" | "ConsoleSearchInput"
-        ) {
-            if state.focused_input == FocusedInput::HierarchyRename {
-                state.commit_rename(app);
+            "AgentPromptInput" | "HierarchySearchInput" | "HierRenameInput" | "InspEntityName" | "AssetSearchInput" | "ProjectSearchInput" | "ConsoleSearchInput"
+        ) && !name.starts_with("Scrub_")
+        {
+            match state.focused_input {
+                FocusedInput::HierarchyRename => state.commit_rename(app),
+                FocusedInput::InspectorName => commit_inspector_name(state, app),
+                FocusedInput::InspectorNumber => commit_inspector_number(state, app),
+                _ => {}
             }
             state.focused_input = FocusedInput::None;
         }
@@ -293,8 +332,13 @@ impl EditorInputController {
         if name.starts_with("Slider_") {
             let t = ((self.cursor_px[0] - rect.x) / rect.width.max(1.0)).clamp(0.0, 1.0);
             apply_slider_value(&name, t, state, app);
-            self.active_drag = Some(ActiveDrag::Slider { id: name, rect });
-            state.open_menu = OpenMenu::None;
+            self.active_drag = Some(ActiveDrag::Slider { id: name.clone(), rect });
+            if !name.starts_with("Slider_Color") {
+                state.open_menu = OpenMenu::None;
+            }
+            return;
+        }
+        if name == "ColorPickerPopover" {
             return;
         }
 
@@ -312,6 +356,11 @@ impl EditorInputController {
             "OpenAddCompBtn" => Some(OpenMenu::AddComponent),
             "InspMeshField" => Some(OpenMenu::MeshPick),
             "CycleShaderBtn" => Some(OpenMenu::ShaderPick),
+            "InspTagPick" => Some(OpenMenu::TagPick),
+            "InspLayerPick" => Some(OpenMenu::LayerPick),
+            "RbKindPickBtn" => Some(OpenMenu::BodyKindPick),
+            "ColShapePickBtn" => Some(OpenMenu::ColliderShapePick),
+            "AudioClipPickBtn" => Some(OpenMenu::AudioClipPick),
             "ShadingBtn" => Some(OpenMenu::Shading),
             "GameAspectBtn" => Some(OpenMenu::GameAspect),
             _ => None,

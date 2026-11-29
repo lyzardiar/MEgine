@@ -4,12 +4,16 @@
 mod agent_panel;
 mod asset_db;
 mod asset_import;
+mod color_picker;
 mod compositor;
 mod console_panel;
 mod control_actions;
 mod controls;
 mod gizmo_drag;
 mod headless;
+mod insp_widgets;
+mod inspector_actions;
+mod inspector_components;
 mod inspector_panel;
 mod keyboard;
 mod kit;
@@ -349,7 +353,16 @@ impl ApplicationHandler for NativeEditorRunner {
                     if let Some(frame) = frame_opt {
                         let view = frame.texture.create_view(&Default::default());
                         let scene = active_viewport_scene(&self.app, &self.editor_state, aspect);
-                        let views = vec![(0, &scene, vp0.0.max(64), vp0.1.max(64))];
+                        let prev_slot = paint.viewports.iter().find(|v| v.view_id == 1);
+                        let prev_scene = prev_slot.map(|s| {
+                            let pa = (s.rect.width / s.rect.height.max(1.0)).max(0.25);
+                            let mr = self.editor_state.inspected_entity().and_then(|e| self.app.world.get::<MeshRenderer>(e).copied());
+                            ExtractedScene::material_preview(mr, pa)
+                        });
+                        let mut views: Vec<(u32, &ExtractedScene, u32, u32)> = vec![(0, &scene, vp0.0.max(64), vp0.1.max(64))];
+                        if let (Some(slot), Some(ps)) = (prev_slot, prev_scene.as_ref()) {
+                            views.push((1, ps, (slot.rect.width as u32).max(64), (slot.rect.height as u32).max(64)));
+                        }
                         comp.render_frame(&views, ov, &paint, &view, [cfg.width, cfg.height]);
                         let cpu_ms = cpu_t0.elapsed().as_secs_f32() * 1000.0;
                         gpu.queue.present(frame);

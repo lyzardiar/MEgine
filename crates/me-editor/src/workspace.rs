@@ -76,7 +76,7 @@ pub fn build_editor_ui_tree(
     tree.set_root(root);
     tree.compute_layout(width, height);
 
-    crate::inspector_panel::finalize_sliders(&mut tree);
+    crate::insp_widgets::finalize_sliders(&mut tree);
     if let (Some(c), Some(b)) = (find_rect(&tree, "InspectorContent"), find_rect(&tree, "InspectorBody")) {
         crate::panels::set_scroll_max(state, 3, c.height - b.height + 16.0);
     }

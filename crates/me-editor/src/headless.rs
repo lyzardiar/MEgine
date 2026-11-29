@@ -119,6 +119,20 @@ pub fn run_capture_editor(out_path: &Path, args: &[String]) {
     if let Some(sel) = arg_value(args, "--select") {
         editor_state.select_by_name(&mut app, sel);
     }
+    if args.iter().any(|a| a == "--add-physics") {
+        editor_state.add_component_selected(&mut app, "rigidbody");
+        editor_state.add_component_selected(&mut app, "collider_sphere");
+        editor_state.add_component_selected(&mut app, "audio_source");
+    }
+    if args.iter().any(|a| a == "--color-picker") {
+        editor_state.color_target = Some(state::ColorTarget::BaseColor);
+        editor_state.open_menu = state::OpenMenu::ColorPicker;
+    }
+    if let Some(rel) = arg_value(args, "--inspect-asset") {
+        let p = editor_state.assets_root.join(rel);
+        editor_state.focus_panel = state::FocusPanel::Project;
+        editor_state.selected_asset = Some(p);
+    }
 
     let theme = build_ide_theme();
     let width = arg_value(args, "--width").and_then(|v| v.parse().ok()).unwrap_or(1600u32);
@@ -152,7 +166,16 @@ pub fn run_capture_editor(out_path: &Path, args: &[String]) {
 
     let ov = overlay_cfg(&app, &editor_state);
     let scene = active_viewport_scene(&app, &editor_state, aspect);
-    let render_views = vec![(0, &scene, vp0.0.max(64), vp0.1.max(64))];
+    let prev_slot = paint.viewports.iter().find(|v| v.view_id == 1);
+    let prev_scene = prev_slot.map(|s| {
+        let pa = (s.rect.width / s.rect.height.max(1.0)).max(0.25);
+        let mr = editor_state.inspected_entity().and_then(|e| app.world.get::<me_render::MeshRenderer>(e).copied());
+        ExtractedScene::material_preview(mr, pa)
+    });
+    let mut render_views: Vec<(u32, &ExtractedScene, u32, u32)> = vec![(0, &scene, vp0.0.max(64), vp0.1.max(64))];
+    if let (Some(slot), Some(ps)) = (prev_slot, prev_scene.as_ref()) {
+        render_views.push((1, ps, (slot.rect.width as u32).max(64), (slot.rect.height as u32).max(64)));
+    }
     compositor.render_frame(&render_views, ov, &paint, &target.view, [width, height]);
 
     let rgba = target.readback_rgba8(&gpu).expect("readback editor screenshot");

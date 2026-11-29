@@ -383,19 +383,6 @@ impl EditorState {
         }
     }
 
-    pub fn edit_selected_light(&mut self, app: &mut App, intensity: f32) {
-        let Some(e) = self.selected else { return };
-        if let Some(mut dl) = app.world.get_mut::<DirectionalLight>(e) {
-            dl.intensity = intensity;
-            self.scene_dirty = true;
-            app.tick_edit_only();
-        } else if let Some(mut pl) = app.world.get_mut::<PointLight>(e) {
-            pl.intensity = intensity;
-            self.scene_dirty = true;
-            app.tick_edit_only();
-        }
-    }
-
     /// Add any real MEngine component (`me-render`, `me-physics`, `me-audio`, `me-anim`) to selected entity.
     pub fn add_component_selected(&mut self, app: &mut App, kind: &str) {
         let Some(e) = self.selected else {

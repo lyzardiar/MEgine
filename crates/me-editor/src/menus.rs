@@ -1,15 +1,24 @@
 //! Unity-aligned top menu bar popovers, Layout menu, Hierarchy `+` menu, Add Component menu,
 //! and Scene/Game viewport picker popovers.
 
+use crate::color_picker::attach_color_picker;
 use crate::kit::{self, item, MenuEntry};
-use crate::state::{BottomTab, EditorLayout, EditorState, GameAspect, OpenMenu, RightTab, ViewportTab};
+use crate::state::{
+    BottomTab, ColorTarget, EditorLayout, EditorState, GameAspect, OpenMenu, RightTab,
+    ViewportTab, UNITY_LAYERS, UNITY_TAGS,
+};
 use crate::workspace::{find_rect, TITLE_H};
 use me_app::App;
+use me_audio::AudioSource;
 use me_ecs::ParentEntity;
+use me_physics::{BodyKind, Collider3D, ColliderShape3D, RigidBody3D};
 use me_render::{DebugViewMode, ExtractedScene, MeshRenderer};
-use me_scene::TransactionLog;
+use me_scene::{SceneLayer, SceneTag, TransactionLog};
 use me_ui::icons::lucide as ic;
 use me_ui::{UiNodeId, UiRect, UiTree};
+
+const TAG_IDS: &[&str] = &["SetTag_0", "SetTag_1", "SetTag_2", "SetTag_3", "SetTag_4", "SetTag_5", "SetTag_6"];
+const LAYER_IDS: &[&str] = &["SetLayer_0", "SetLayer_1", "SetLayer_2", "SetLayer_3", "SetLayer_4", "SetLayer_5", "SetLayer_6", "SetLayer_7"];
 
 pub fn attach_active_popover(
     tree: &mut UiTree,
@@ -225,6 +234,82 @@ pub fn attach_active_popover(
                     MenuEntry::Item { id: "Shader_0", icon: None, label: "Standard PBR", shortcut: "", enabled: true, checked: cur == 0 },
                     MenuEntry::Item { id: "Shader_1", icon: None, label: "Toon", shortcut: "", enabled: true, checked: cur == 1 },
                     MenuEntry::Item { id: "Shader_2", icon: None, label: "Unlit", shortcut: "", enabled: true, checked: cur == 2 },
+                ],
+            )
+        }
+        OpenMenu::ColorPicker => {
+            let anchor_id = match state.color_target {
+                Some(ColorTarget::BaseColor) => "OpenColor_Base",
+                Some(ColorTarget::Emissive) => "OpenColor_Emissive",
+                Some(ColorTarget::LightColor) => "OpenColor_Light",
+                Some(ColorTarget::CameraClear) => "OpenColor_Camera",
+                None => "RightPanel",
+            };
+            let r = find_rect(tree, anchor_id).unwrap_or(UiRect { x: win_w - 340.0, y: 200.0, width: 120.0, height: 24.0 });
+            attach_color_picker(tree, root, app, state, r, [win_w, win_h]);
+            return;
+        }
+        OpenMenu::TagPick => {
+            let cur = state.inspected_entity().and_then(|e| app.world.get::<SceneTag>(e)).map(|t| t.0.as_str()).unwrap_or("Untagged");
+            let items: Vec<MenuEntry<'_>> = UNITY_TAGS
+                .iter()
+                .enumerate()
+                .map(|(i, &lbl)| MenuEntry::Item {
+                    id: TAG_IDS[i],
+                    icon: Some(ic::TAG),
+                    label: lbl,
+                    shortcut: "",
+                    enabled: true,
+                    checked: cur == lbl || (cur.is_empty() && i == 0),
+                })
+                .collect();
+            ("InspTagPick", items)
+        }
+        OpenMenu::LayerPick => {
+            let cur = state.inspected_entity().and_then(|e| app.world.get::<SceneLayer>(e)).map(|l| l.0).unwrap_or(0);
+            let items: Vec<MenuEntry<'_>> = UNITY_LAYERS
+                .iter()
+                .enumerate()
+                .map(|(i, &(lid, lbl))| MenuEntry::Item {
+                    id: LAYER_IDS[i],
+                    icon: None,
+                    label: lbl,
+                    shortcut: "",
+                    enabled: true,
+                    checked: cur == lid,
+                })
+                .collect();
+            ("InspLayerPick", items)
+        }
+        OpenMenu::BodyKindPick => {
+            let cur = state.inspected_entity().and_then(|e| app.world.get::<RigidBody3D>(e)).map(|r| r.kind);
+            (
+                "RbKindPickBtn",
+                vec![
+                    MenuEntry::Item { id: "RbKind_Dynamic", icon: None, label: "Dynamic", shortcut: "", enabled: true, checked: cur == Some(BodyKind::Dynamic) },
+                    MenuEntry::Item { id: "RbKind_Fixed", icon: None, label: "Static (Fixed)", shortcut: "", enabled: true, checked: cur == Some(BodyKind::Fixed) },
+                    MenuEntry::Item { id: "RbKind_Kinematic", icon: None, label: "Kinematic", shortcut: "", enabled: true, checked: cur == Some(BodyKind::KinematicPosition) },
+                ],
+            )
+        }
+        OpenMenu::ColliderShapePick => {
+            let cur = state.inspected_entity().and_then(|e| app.world.get::<Collider3D>(e)).map(|c| c.shape);
+            (
+                "ColShapePickBtn",
+                vec![
+                    MenuEntry::Item { id: "ColShape_Box", icon: Some(ic::BOX), label: "Box Collider", shortcut: "", enabled: true, checked: matches!(cur, Some(ColliderShape3D::Cuboid { .. })) },
+                    MenuEntry::Item { id: "ColShape_Sphere", icon: Some(ic::CIRCLE), label: "Sphere Collider", shortcut: "", enabled: true, checked: matches!(cur, Some(ColliderShape3D::Ball { .. })) },
+                    MenuEntry::Item { id: "ColShape_Capsule", icon: Some(ic::SHAPES), label: "Capsule Collider", shortcut: "", enabled: true, checked: matches!(cur, Some(ColliderShape3D::CapsuleY { .. })) },
+                ],
+            )
+        }
+        OpenMenu::AudioClipPick => {
+            let cur = state.inspected_entity().and_then(|e| app.world.get::<AudioSource>(e)).map(|s| s.clip_id.as_str()).unwrap_or("");
+            (
+                "AudioClipPickBtn",
+                vec![
+                    MenuEntry::Item { id: "AudioClip_chime", icon: Some(ic::MUSIC), label: "chime (built-in)", shortcut: "", enabled: true, checked: cur == "chime" },
+                    MenuEntry::Item { id: "AudioClip_beep", icon: Some(ic::MUSIC), label: "beep (built-in)", shortcut: "", enabled: true, checked: cur == "beep" },
                 ],
             )
         }

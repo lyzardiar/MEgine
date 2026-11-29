@@ -2,6 +2,7 @@
 
 use crate::control_actions::{set_view_mode, toggle_bottom, toggle_play};
 use crate::controls::{ActiveDrag, EditorInputController};
+use crate::inspector_actions::{commit_inspector_name, commit_inspector_number};
 use crate::state::{BottomTab, EditorState, FocusPanel, FocusedInput, OpenMenu, ViewportTab};
 use me_app::App;
 use me_render::{DebugViewMode, GizmoMode, SceneRenderer};
@@ -13,6 +14,14 @@ pub fn push_text(state: &mut EditorState, s: &str) {
         FocusedInput::AgentPrompt => state.agent_draft.push_str(s),
         FocusedInput::HierarchySearch => state.hierarchy_search.push_str(s),
         FocusedInput::HierarchyRename => state.rename_draft.push_str(s),
+        FocusedInput::InspectorName => state.insp_name_draft.push_str(s),
+        FocusedInput::InspectorNumber => {
+            for ch in s.chars() {
+                if ch.is_ascii_digit() || matches!(ch, '.' | '-' | '+') {
+                    state.numeric_draft.push(ch);
+                }
+            }
+        }
         FocusedInput::AssetSearch => state.asset_search.push_str(s),
         FocusedInput::ProjectSearch => state.project_search.push_str(s),
         FocusedInput::ConsoleSearch => state.console_search.push_str(s),
@@ -43,6 +52,7 @@ impl EditorInputController {
                 Some(KeyCode::Escape) => {
                     state.focused_input = FocusedInput::None;
                     state.rename_entity = None;
+                    state.numeric_field = None;
                     state.ime_preedit.clear();
                     return;
                 }
@@ -51,6 +61,8 @@ impl EditorInputController {
                         FocusedInput::AgentPrompt => { state.agent_draft.pop(); }
                         FocusedInput::HierarchySearch => { state.hierarchy_search.pop(); state.hier_scroll = 0.0; }
                         FocusedInput::HierarchyRename => { state.rename_draft.pop(); }
+                        FocusedInput::InspectorName => { state.insp_name_draft.pop(); }
+                        FocusedInput::InspectorNumber => { state.numeric_draft.pop(); }
                         FocusedInput::AssetSearch => { state.asset_search.pop(); state.assets_scroll = 0.0; }
                         FocusedInput::ProjectSearch => { state.project_search.pop(); state.project_scroll = 0.0; }
                         FocusedInput::ConsoleSearch => { state.console_search.pop(); }
@@ -64,6 +76,10 @@ impl EditorInputController {
                         state.submit_agent_prompt(prompt, app, renderer);
                     } else if state.focused_input == FocusedInput::HierarchyRename {
                         state.commit_rename(app);
+                    } else if state.focused_input == FocusedInput::InspectorName {
+                        commit_inspector_name(state, app);
+                    } else if state.focused_input == FocusedInput::InspectorNumber {
+                        commit_inspector_number(state, app);
                     }
                     return;
                 }
