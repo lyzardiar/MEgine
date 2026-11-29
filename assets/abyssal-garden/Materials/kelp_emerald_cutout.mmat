@@ -1,0 +1,23 @@
+{
+  "version": 10,
+  "name": "kelp_emerald_cutout",
+  "shader": "pbr",
+  "surface": "cutout",
+  "base_color": [
+    0.29,
+    0.54,
+    0.17,
+    1
+  ],
+  "metallic": 0,
+  "roughness": 0.53,
+  "double_sided": true,
+  "emissive": [
+    0.03,
+    0.056,
+    0.016
+  ],
+  "emissive_texture": "Assets/Textures/kelp_veined_rgba.png",
+  "alpha_cutoff": 0.42,
+  "base_color_texture": "Assets/Textures/kelp_veined_rgba.png"
+}

@@ -2253,3 +2253,14 @@ GPU可见集选取Amazonia两个原始sheep节点，2实例／1pose／2绘制对
 待批次验证（1/3，未执行真实 Tauri 运行验收）：
 - 场景：在真实编辑器（含运行中的 `pelican-island-ride` 等跟随相机场景）进入 Play 并选中 `Main Camera`，观察 Scene 视口右下角 `Camera Preview` 连续运行不闪黑／不退回 `Preparing camera…`；验证 Pause 下调整 FOV／Transform、切换其他相机实体、取消选中、切换 `gameResolution`／`gameDisplay` 与 Stop 后恢复正常。
 - 风险：未重跑编辑器前端打包与原生 Tauri 集成测试；若当前已在运行旧版 dev/release 编辑器，需刷新前端或重新构建后生效。
+
+## 原生样例场景批次 1/3 · 深海花园（`task_ec5169d7`）
+
+变更包括 `assets/abyssal-garden/` 的原生场景、原创模型、材质、纹理及配对侧车，`scripts/build-abyssal-garden.py` 的生成与包内只读检查，以及 `crates/me-editor/src/inspector_components.rs` 的原生场景 **Open Scene** 按钮。固定机位复现命令见 `assets/abyssal-garden/README.md`。本任务按制作人要求即时完成场景验收。
+
+- `cargo build --locked --release -p me-editor` 和 `python scripts/build-abyssal-garden.py --check` 通过。51 个资产的引用、侧车、GUID 配对正确；452 个网格实例共 829,208 个三角面，22 个唯一网格占 4,587,120 顶点字节、2,025,216 索引字节。全部 PNG 可解码。场景/材质引用失效、缺失/孤立侧车、无效/重复 GUID 六项故障注入均返回 1，检查未改写资产或侧车。
+- Windows 上使用 Radeon RX 6800 XT / Vulkan，在 Project 面板选择 `Main.mscene`，点击 Inspector 的 **Open Scene**，从出生视角前进穿过岩拱后转向紫洞。编辑器加载 452 个网格实例、12 盏点光，日志无场景资源或材质告警。启动时有系统字体 `mstmc.ttf` 格式告警。
+- 同一份 `Main.mscene` 的出生、海带林、岩拱和紫洞四张 1920×1080 视口图已目视检查。顺序对应的平均亮度为 0.284、0.204、0.273、0.249，过曝与暗像素占比均为 0.000（日志精度），每张 452 个绘制包。出生和岩拱图可见拱后紫光，海带图可见上方蝠鲼剪影，紫洞图保留青色光束与紫色入口层次。
+- 构图调整将蝠鲼移至 `(-12.5, 17.8, -15.7)`，让轮廓从岩拱西肩上方露出。水面顶棚在可漫游海床外继续延伸，遮住出生取景里的水面网格边缘。
+
+证据位于 `tmp/docs-artifacts/abyssal-garden/`，包括 `00-spawn.png` 至 `03-purple-cave.png` 及同名日志、`editor-open-scene-button.png`、`editor-spawn.png`、`editor-roam-{arch,cave}.png`、`editor-live-stdout.log`、`build.log` 和 `check-validation.log`。后续同类任务合批覆盖低档或软件适配器的透明层和纹理降采样。当前仅验证 Windows 硬件路径。

@@ -1,0 +1,22 @@
+{
+  "version": 10,
+  "name": "kelp_violet_cutout",
+  "shader": "pbr",
+  "surface": "cutout",
+  "base_color": [
+    0.38,
+    0.22,
+    0.52,
+    1
+  ],
+  "metallic": 0,
+  "roughness": 0.55,
+  "double_sided": true,
+  "emissive": [
+    0.058,
+    0.015,
+    0.086
+  ],
+  "alpha_cutoff": 0.42,
+  "base_color_texture": "Assets/Textures/kelp_veined_rgba.png"
+}

@@ -1,0 +1,24 @@
+{
+  "version": 10,
+  "name": "cave_basalt_violet_pbr",
+  "shader": "pbr",
+  "surface": "opaque",
+  "base_color": [
+    0.19,
+    0.14,
+    0.27,
+    1
+  ],
+  "metallic": 0,
+  "roughness": 0.82,
+  "double_sided": false,
+  "emissive": [
+    0,
+    0,
+    0
+  ],
+  "base_color_texture": "Assets/Textures/basalt_strata_base.png",
+  "normal_texture": "Assets/Textures/basalt_fissure_normal.png",
+  "metallic_roughness_texture": "Assets/Textures/basalt_orm.png",
+  "normal_scale": 0.86
+}

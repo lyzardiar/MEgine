@@ -1,0 +1,21 @@
+{
+  "version": 10,
+  "name": "tyndall_shaft_unlit",
+  "shader": "unlit",
+  "surface": "transparent",
+  "base_color": [
+    0.33,
+    0.68,
+    0.72,
+    0.15
+  ],
+  "metallic": 0,
+  "roughness": 0.75,
+  "double_sided": false,
+  "emissive": [
+    0.066,
+    0.13,
+    0.14
+  ],
+  "base_color_texture": "Assets/Textures/beam_falloff_rgba.png"
+}

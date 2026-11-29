@@ -1,0 +1,20 @@
+{
+  "version": 10,
+  "name": "coral_pink_pbr",
+  "shader": "pbr",
+  "surface": "opaque",
+  "base_color": [
+    0.62,
+    0.28,
+    0.41,
+    1
+  ],
+  "metallic": 0,
+  "roughness": 0.59,
+  "double_sided": false,
+  "emissive": [
+    0.058,
+    0.017,
+    0.031
+  ]
+}

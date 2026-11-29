@@ -1,0 +1,22 @@
+{
+  "version": 10,
+  "name": "seabed_sand_moss_pbr",
+  "shader": "pbr",
+  "surface": "opaque",
+  "base_color": [
+    0.28,
+    0.42,
+    0.4,
+    1
+  ],
+  "metallic": 0,
+  "roughness": 0.84,
+  "double_sided": false,
+  "emissive": [
+    0,
+    0,
+    0
+  ],
+  "base_color_texture": "Assets/Textures/sand_moss_base.png",
+  "normal_texture": "Assets/Textures/sand_ripple_normal.png"
+}

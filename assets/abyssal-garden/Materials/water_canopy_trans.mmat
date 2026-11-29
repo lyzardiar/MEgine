@@ -1,0 +1,22 @@
+{
+  "version": 10,
+  "name": "water_canopy_trans",
+  "shader": "pbr",
+  "surface": "transparent",
+  "base_color": [
+    0.16,
+    0.65,
+    0.74,
+    0.39
+  ],
+  "metallic": 0,
+  "roughness": 0.18,
+  "double_sided": false,
+  "emissive": [
+    0.11,
+    0.37,
+    0.46
+  ],
+  "emissive_texture": "Assets/Textures/water_caustics.png",
+  "base_color_texture": "Assets/Textures/water_caustics.png"
+}

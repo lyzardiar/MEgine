@@ -1,0 +1,24 @@
+{
+  "version": 10,
+  "name": "basalt_arch_rock_pbr",
+  "shader": "pbr",
+  "surface": "opaque",
+  "base_color": [
+    0.24,
+    0.33,
+    0.35,
+    1
+  ],
+  "metallic": 0,
+  "roughness": 0.84,
+  "double_sided": false,
+  "emissive": [
+    0,
+    0,
+    0
+  ],
+  "base_color_texture": "Assets/Textures/basalt_strata_base.png",
+  "normal_texture": "Assets/Textures/basalt_fissure_normal.png",
+  "metallic_roughness_texture": "Assets/Textures/basalt_orm.png",
+  "normal_scale": 0.86
+}

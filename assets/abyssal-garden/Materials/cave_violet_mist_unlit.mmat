@@ -1,0 +1,21 @@
+{
+  "version": 10,
+  "name": "cave_violet_mist_unlit",
+  "shader": "unlit",
+  "surface": "transparent",
+  "base_color": [
+    0.41,
+    0.055,
+    0.54,
+    0.125
+  ],
+  "metallic": 0,
+  "roughness": 0.75,
+  "double_sided": false,
+  "emissive": [
+    0.09,
+    0.014,
+    0.16
+  ],
+  "base_color_texture": "Assets/Textures/beam_falloff_rgba.png"
+}

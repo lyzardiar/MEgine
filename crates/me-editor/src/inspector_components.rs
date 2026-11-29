@@ -229,7 +229,7 @@ pub fn build_asset_inspector(tree: &mut UiTree, state: &EditorState, path: &Path
         "Type",
         if is_dir {
             "Folder"
-        } else if name.ends_with(".mscene.ron") {
+        } else if ext == "mscene" || name.ends_with(".mscene.ron") {
             "MEngine Scene"
         } else if name.ends_with(".mat.ron") {
             "Material"
@@ -259,7 +259,7 @@ pub fn build_asset_inspector(tree: &mut UiTree, state: &EditorState, path: &Path
     tree.add_child(content, sec);
 
     let act = kit::row(tree, "AssetInspActions", 38.0, 8.0, [14.0, 14.0]);
-    if name.ends_with(".mscene.ron") {
+    if !is_dir && (ext == "mscene" || name.ends_with(".mscene.ron")) {
         let b = kit::text_btn(tree, state, "AssetOpenSelectedBtn", Some(ic::IMPORT), "Open Scene", false, 26.0, true, false, pk::PINK);
         tree.add_child(act, b);
     }

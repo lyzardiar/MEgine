@@ -1,0 +1,20 @@
+{
+  "version": 10,
+  "name": "fish_scales_pbr",
+  "shader": "pbr",
+  "surface": "opaque",
+  "base_color": [
+    0.36,
+    0.55,
+    0.62,
+    1
+  ],
+  "metallic": 0.21,
+  "roughness": 0.43,
+  "double_sided": true,
+  "emissive": [
+    0.037,
+    0.064,
+    0.07
+  ]
+}

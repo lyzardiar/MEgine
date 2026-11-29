@@ -1,0 +1,23 @@
+{
+  "version": 10,
+  "name": "magenta_turf_emissive",
+  "shader": "pbr",
+  "surface": "cutout",
+  "base_color": [
+    0.78,
+    0.1,
+    0.49,
+    1
+  ],
+  "metallic": 0,
+  "roughness": 0.75,
+  "double_sided": true,
+  "emissive": [
+    0.56,
+    0.041,
+    0.37
+  ],
+  "alpha_cutoff": 0.38,
+  "emissive_strength": 1.6,
+  "emissive_texture": "Assets/Textures/turf_emission.png"
+}
