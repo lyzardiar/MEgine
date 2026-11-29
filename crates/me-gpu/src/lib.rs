@@ -11,6 +11,8 @@ pub mod graph;
 pub mod quad_batch;
 pub mod resources;
 pub mod sdf_ui;
+pub mod ui_text;
+pub mod viewport_blit;
 
 pub use device::{GpuCapabilities, GpuDevice, GpuDeviceConfig};
 pub use glyph_atlas::{GlyphAtlas, GlyphRegion};
@@ -23,6 +25,8 @@ pub use resources::{
     BindlessTextureTable, MegaBuffer, MeshAllocation, OffscreenCaptureTarget, StagingRing,
 };
 pub use sdf_ui::{SdfRectInstance, SdfUiRenderer};
+pub use ui_text::{TextQuadInstance, UiTextRenderer};
+pub use viewport_blit::{BlitParams, ViewportBlitRenderer};
 pub use wgpu;
 
 #[derive(Debug, thiserror::Error)]

@@ -304,6 +304,7 @@ fn run_aaa_scene_gpu_bench(
     let mut app = App::new();
     app.add_plugin(CorePlugin).add_plugin(RenderPlugin);
 
+    let tex_dir = scene_dir.join("assets").join("Textures");
     let mut min = [f32::INFINITY; 3];
     let mut max = [f32::NEG_INFINITY; 3];
     let mut uploaded = 0usize;
@@ -322,13 +323,29 @@ fn run_aaa_scene_gpu_bench(
             min[axis] = min[axis].min(mesh.aabb_min[axis]);
             max[axis] = max[axis].max(mesh.aabb_max[axis]);
         }
-        let tint = 0.72 + ((idx % 7) as f32) * 0.035;
+
+        // Load matching real PBR albedo & normal textures when present (e.g. st_m00_base.jpg).
+        let albedo_tex = load_tex_variant(&tex_dir, idx, "base")
+            .map(|(w, h, rgba)| renderer.upload_albedo_rgba(w, h, &rgba))
+            .unwrap_or(0);
+        let normal_tex = load_tex_variant(&tex_dir, idx, "norm")
+            .map(|(w, h, rgba)| renderer.upload_normal_rgba(w, h, &rgba))
+            .unwrap_or(0);
+
+        let base_color = if albedo_tex > 0 {
+            [1.0, 1.0, 1.0, 1.0]
+        } else {
+            let tint = 0.72 + ((idx % 7) as f32) * 0.035;
+            [tint, tint * 0.95, tint * 0.88, 1.0]
+        };
         app.world.spawn((
             MeshRenderer {
                 mesh_id,
-                base_color: [tint, tint * 0.95, tint * 0.88, 1.0],
+                base_color,
                 metallic: 0.08,
                 roughness: 0.62,
+                albedo_tex,
+                normal_tex,
                 ..Default::default()
             },
             LocalTransform::IDENTITY,
@@ -340,12 +357,13 @@ fn run_aaa_scene_gpu_bench(
     let extent = ((Vec3::from_array(max) - Vec3::from_array(min)) * 0.5).length().max(5.0);
     app.world.spawn((
         Camera3D {
-            fov_y_degrees: 55.0,
+            fov_y_degrees: 50.0,
             near: 0.2,
             far: extent * 8.0,
+            clear_color: [0.11, 0.27, 0.54, 1.0],
             ..Default::default()
         },
-        LocalTransform::from_translation(center + Vec3::new(0.0, extent * 0.35, extent * 0.9)),
+        LocalTransform::from_translation(center + Vec3::new(0.0, extent * 0.14, extent * 0.42)),
         WorldTransform::IDENTITY,
     ));
     app.world.spawn((
@@ -408,4 +426,18 @@ fn run_aaa_scene_gpu_bench(
         mean_luma: cap_stats.mean_luma,
         capture_png: png_path.display().to_string(),
     }))
+}
+
+fn load_tex_variant(tex_dir: &Path, idx: usize, suffix: &str) -> Option<(u32, u32, Vec<u8>)> {
+    for ext in ["jpg", "png", "jpeg"] {
+        let candidate = tex_dir.join(format!("st_m{idx:02}_{suffix}.{ext}"));
+        if candidate.is_file()
+            && let Ok(img) = image::open(&candidate)
+        {
+            let rgba = img.to_rgba8();
+            let (w, h) = rgba.dimensions();
+            return Some((w, h, rgba.into_raw()));
+        }
+    }
+    None
 }

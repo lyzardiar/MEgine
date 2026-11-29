@@ -17,6 +17,7 @@ me-ui-bridge.workspace = true
 me-render.workspace = true
 me-scene.workspace = true
 me-agent.workspace = true
+image.workspace = true
 parking_lot.workspace = true
 serde_json.workspace = true
 winit.workspace = true

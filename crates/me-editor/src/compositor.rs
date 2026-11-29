@@ -1,9 +1,12 @@
-//! Zero-copy multi-viewport GPU compositor (Scene View + Game View + Material Preview + `me-ui` SDF UI)
+//! Zero-copy multi-viewport GPU compositor (Scene View + Game View + `me-ui` SDF UI +
+//! zero-copy `ViewportBlitRenderer` + `cosmic-text` `GlyphAtlas` `UiTextRenderer`)
 //! sharing ONE `Arc<GpuDevice>` with ZERO CPU pixel readback for display.
 
-use me_gpu::{wgpu, GpuDevice, SdfUiRenderer};
+use me_gpu::{
+    wgpu, BlitParams, GlyphAtlas, GpuDevice, SdfUiRenderer, UiTextRenderer, ViewportBlitRenderer,
+};
 use me_render::{ExtractedScene, SceneRenderer};
-use me_ui::PaintOutput;
+use me_ui::{PaintOutput, TextEngine, UiPainter, UiTree};
 use std::sync::Arc;
 
 pub struct ViewportRenderTarget {
@@ -20,6 +23,10 @@ pub struct EditorCompositor {
     pub output_format: wgpu::TextureFormat,
     pub scene_renderer: SceneRenderer,
     pub ui_renderer: SdfUiRenderer,
+    pub text_renderer: UiTextRenderer,
+    pub viewport_blitter: ViewportBlitRenderer,
+    pub glyph_atlas: GlyphAtlas,
+    pub text_engine: TextEngine,
     viewports: Vec<ViewportRenderTarget>,
 }
 
@@ -27,13 +34,25 @@ impl EditorCompositor {
     pub fn new(gpu: Arc<GpuDevice>, output_format: wgpu::TextureFormat) -> Self {
         let scene_renderer = SceneRenderer::new(Arc::clone(&gpu), output_format);
         let ui_renderer = SdfUiRenderer::new(&gpu, output_format, 4096);
+        let text_renderer = UiTextRenderer::new(&gpu, output_format, 16_384);
+        let viewport_blitter = ViewportBlitRenderer::new(&gpu, output_format);
+        let glyph_atlas = GlyphAtlas::new(&gpu, 2048);
+        let text_engine = TextEngine::new();
         Self {
             gpu,
             output_format,
             scene_renderer,
             ui_renderer,
+            text_renderer,
+            viewport_blitter,
+            glyph_atlas,
+            text_engine,
             viewports: Vec::new(),
         }
+    }
+
+    pub fn collect_ui_paint(&mut self, tree: &UiTree) -> PaintOutput {
+        UiPainter::collect_with_text(tree, &self.gpu, &mut self.glyph_atlas, &mut self.text_engine)
     }
 
     pub fn ensure_viewport(&mut self, view_id: u32, width: u32, height: u32) -> &ViewportRenderTarget {
@@ -79,7 +98,8 @@ impl EditorCompositor {
         }
     }
 
-    /// Render all active 3D viewports directly into GPU textures + composite `me-ui` SDF panels to Swapchain.
+    /// Render all 3D viewports into GPU textures, composite SDF panels, zero-copy blit 3D
+    /// viewports into their `UiTree` slots, and draw crisp rasterized glyphs on top!
     pub fn render_frame(
         &mut self,
         scenes: &[(u32, &ExtractedScene, u32, u32)],
@@ -104,7 +124,40 @@ impl EditorCompositor {
             swapchain_view,
             swapchain_size,
             &paint.sdf_rects,
-            Some(wgpu::Color { r: 0.05, g: 0.055, b: 0.07, a: 1.0 }),
+            Some(wgpu::Color {
+                r: 0.004,
+                g: 0.005,
+                b: 0.007,
+                a: 1.0,
+            }),
+        );
+        for slot in &paint.viewports {
+            if let Some(rt) = self.viewports.iter().find(|v| v.view_id == slot.view_id) {
+                self.viewport_blitter.blit(
+                    &self.gpu,
+                    &mut enc,
+                    &rt.view,
+                    swapchain_view,
+                    BlitParams {
+                        dst_size: swapchain_size,
+                        rect_px: [
+                            slot.rect.x + 1.0,
+                            slot.rect.y + 1.0,
+                            (slot.rect.width - 2.0).max(2.0),
+                            (slot.rect.height - 2.0).max(2.0),
+                        ],
+                        corner_radius: 7.0,
+                    },
+                );
+            }
+        }
+        self.text_renderer.render(
+            &self.gpu,
+            &mut enc,
+            swapchain_view,
+            swapchain_size,
+            &self.glyph_atlas,
+            &paint.text_quads,
         );
         self.gpu.queue.submit(Some(enc.finish()));
     }

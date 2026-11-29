@@ -80,6 +80,10 @@ fn sd_rounded_box(p: vec2<f32>, b: vec2<f32>, r: vec4<f32>) -> f32 {
     return min(max(q.x, q.y), 0.0) + length(max(q, vec2<f32>(0.0))) - rad;
 }
 
+fn srgb_to_lin(c: vec3<f32>) -> vec3<f32> {
+    return pow(max(c, vec3<f32>(0.0)), vec3<f32>(2.2));
+}
+
 @fragment
 fn fs_main(in: VsOut) -> @location(0) vec4<f32> {
     if (in.clip_rect.z > 0.0 && in.clip_rect.w > 0.0) {
@@ -96,7 +100,9 @@ fn fs_main(in: VsOut) -> @location(0) vec4<f32> {
     let outer_alpha = 1.0 - smoothstep(-aa, aa, d);
     let bw = in.params.x;
     let inner_alpha = 1.0 - smoothstep(-aa, aa, d + bw);
-    var col = mix(in.border, in.fill, inner_alpha);
+    let fill_lin = vec4<f32>(srgb_to_lin(in.fill.rgb), in.fill.a);
+    let border_lin = vec4<f32>(srgb_to_lin(in.border.rgb), in.border.a);
+    var col = mix(border_lin, fill_lin, inner_alpha);
     col.a *= outer_alpha;
 
     if (in.params.y > 0.5 && outer_alpha < 1.0) {

@@ -1,8 +1,9 @@
 //! Forward+ PBR + 4-Cascade CSM + AgX ToneMap + `debug_views` executed strictly via `me_gpu::RenderGraph`.
 
 use crate::extract::ExtractedScene;
-use crate::passes::{ForwardPbrPassNode, ShadowPassNode, ToneMapPassNode};
+use crate::passes::{create_pbr_bind_group_layout, ForwardPbrPassNode, ShadowPassNode, ToneMapPassNode};
 use crate::primitives::{create_cube_mesh, create_plane_mesh, create_sphere_mesh};
+use crate::textures::MaterialTextureBank;
 use bytemuck::{Pod, Zeroable};
 use me_asset::{CookedMesh, CookedVertex};
 use me_base::Vec3;
@@ -67,6 +68,9 @@ pub(crate) struct SharedPipelines {
     pub(crate) tonemap_bgl: wgpu::BindGroupLayout,
     pub(crate) shadow_sampler: wgpu::Sampler,
     pub(crate) linear_sampler: wgpu::Sampler,
+    pub(crate) albedo_array_view: wgpu::TextureView,
+    pub(crate) normal_array_view: wgpu::TextureView,
+    pub(crate) mat_sampler: wgpu::Sampler,
     pub(crate) globals_buf: wgpu::Buffer,
     pub(crate) objects_buf: wgpu::Buffer,
     pub(crate) lights_buf: wgpu::Buffer,
@@ -76,6 +80,7 @@ pub(crate) struct SharedPipelines {
 pub struct SceneRenderer {
     gpu: Arc<GpuDevice>,
     pipelines: Arc<SharedPipelines>,
+    textures: MaterialTextureBank,
     mega_buffer: Arc<MegaBuffer>,
     meshes: Vec<MeshAllocation>,
     pool: TransientTexturePool,
@@ -133,45 +138,7 @@ impl SceneRenderer {
             ],
         });
 
-        let pbr_bgl = gpu.device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
-            label: Some("me-render-pbr-bgl"),
-            entries: &[
-                wgpu::BindGroupLayoutEntry {
-                    binding: 0,
-                    visibility: wgpu::ShaderStages::VERTEX_FRAGMENT,
-                    ty: wgpu::BindingType::Buffer { ty: wgpu::BufferBindingType::Uniform, has_dynamic_offset: false, min_binding_size: None },
-                    count: None,
-                },
-                wgpu::BindGroupLayoutEntry {
-                    binding: 1,
-                    visibility: wgpu::ShaderStages::VERTEX_FRAGMENT,
-                    ty: wgpu::BindingType::Buffer { ty: wgpu::BufferBindingType::Storage { read_only: true }, has_dynamic_offset: false, min_binding_size: None },
-                    count: None,
-                },
-                wgpu::BindGroupLayoutEntry {
-                    binding: 2,
-                    visibility: wgpu::ShaderStages::FRAGMENT,
-                    ty: wgpu::BindingType::Buffer { ty: wgpu::BufferBindingType::Storage { read_only: true }, has_dynamic_offset: false, min_binding_size: None },
-                    count: None,
-                },
-                wgpu::BindGroupLayoutEntry {
-                    binding: 3,
-                    visibility: wgpu::ShaderStages::FRAGMENT,
-                    ty: wgpu::BindingType::Texture {
-                        sample_type: wgpu::TextureSampleType::Depth,
-                        view_dimension: wgpu::TextureViewDimension::D2,
-                        multisampled: false,
-                    },
-                    count: None,
-                },
-                wgpu::BindGroupLayoutEntry {
-                    binding: 4,
-                    visibility: wgpu::ShaderStages::FRAGMENT,
-                    ty: wgpu::BindingType::Sampler(wgpu::SamplerBindingType::Comparison),
-                    count: None,
-                },
-            ],
-        });
+        let pbr_bgl = create_pbr_bind_group_layout(&gpu);
 
         let tonemap_bgl = gpu.device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
             label: Some("me-render-tm-bgl"),
@@ -341,6 +308,28 @@ impl SceneRenderer {
             meshes.push(alloc);
         }
 
+        let textures = MaterialTextureBank::new(&gpu);
+        let albedo_array_view = textures
+            .albedo_texture
+            .create_view(&wgpu::TextureViewDescriptor {
+                dimension: Some(wgpu::TextureViewDimension::D2Array),
+                ..Default::default()
+            });
+        let normal_array_view = textures
+            .normal_texture
+            .create_view(&wgpu::TextureViewDescriptor {
+                dimension: Some(wgpu::TextureViewDimension::D2Array),
+                ..Default::default()
+            });
+        let mat_sampler = gpu.device.create_sampler(&wgpu::SamplerDescriptor {
+            label: Some("me-render-mat-sampler"),
+            address_mode_u: wgpu::AddressMode::Repeat,
+            address_mode_v: wgpu::AddressMode::Repeat,
+            mag_filter: wgpu::FilterMode::Linear,
+            min_filter: wgpu::FilterMode::Linear,
+            ..Default::default()
+        });
+
         Self {
             gpu,
             pipelines: Arc::new(SharedPipelines {
@@ -352,14 +341,26 @@ impl SceneRenderer {
                 tonemap_bgl,
                 shadow_sampler,
                 linear_sampler,
+                albedo_array_view,
+                normal_array_view,
+                mat_sampler,
                 globals_buf,
                 objects_buf,
                 lights_buf,
             }),
+            textures,
             mega_buffer: Arc::new(mega),
             meshes,
             pool: TransientTexturePool::new(),
         }
+    }
+
+    pub fn upload_albedo_rgba(&mut self, w: u32, h: u32, rgba: &[u8]) -> u32 {
+        self.textures.upload_albedo_rgba(&self.gpu, w, h, rgba)
+    }
+
+    pub fn upload_normal_rgba(&mut self, w: u32, h: u32, rgba: &[u8]) -> u32 {
+        self.textures.upload_normal_rgba(&self.gpu, w, h, rgba)
     }
 
     pub fn upload_mesh(&mut self, mesh: &CookedMesh) -> Option<u32> {

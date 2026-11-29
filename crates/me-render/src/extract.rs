@@ -79,6 +79,8 @@ pub struct MeshRenderer {
     pub roughness: f32,
     pub emissive: [f32; 3],
     pub shading_model: u32, // 0=PBR, 1=Toon, 2=Unlit
+    pub albedo_tex: u32,    // Layer index into MaterialTextureBank (0 = solid white)
+    pub normal_tex: u32,    // Layer index into MaterialTextureBank (0 = flat normal)
 }
 
 impl Default for MeshRenderer {
@@ -90,6 +92,8 @@ impl Default for MeshRenderer {
             roughness: 0.45,
             emissive: [0.0; 3],
             shading_model: 0,
+            albedo_tex: 0,
+            normal_tex: 0,
         }
     }
 }
@@ -223,9 +227,14 @@ pub fn extract_scene_system(
                 mr.metallic.clamp(0.0, 1.0),
                 mr.roughness.clamp(0.04, 1.0),
                 mr.shading_model as f32,
-                0.0,
+                mr.albedo_tex as f32,
             ],
-            emissive: [mr.emissive[0], mr.emissive[1], mr.emissive[2], 0.0],
+            emissive: [
+                mr.emissive[0],
+                mr.emissive[1],
+                mr.emissive[2],
+                mr.normal_tex as f32,
+            ],
         });
     }
 }

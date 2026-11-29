@@ -239,6 +239,7 @@ fn spawn_records(
                 roughness: m.roughness,
                 emissive: m.emissive,
                 shading_model: m.shading_model,
+                ..Default::default()
             });
         }
         if let Some(c) = &rec.camera {

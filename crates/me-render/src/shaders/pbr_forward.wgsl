@@ -15,8 +15,8 @@ struct GpuPointLight {
 struct GpuDrawObject {
     model: mat4x4<f32>,
     base_color: vec4<f32>,
-    mr_model: vec4<f32>,
-    emissive: vec4<f32>,
+    mr_model: vec4<f32>, // x=metallic, y=roughness, z=shading_model, w=albedo_tex_layer
+    emissive: vec4<f32>, // xyz=emissive, w=normal_tex_layer
 };
 
 @group(0) @binding(0) var<uniform> globals: FrameGlobals;
@@ -24,6 +24,9 @@ struct GpuDrawObject {
 @group(0) @binding(2) var<storage, read> point_lights: array<GpuPointLight>;
 @group(0) @binding(3) var shadow_tex: texture_depth_2d;
 @group(0) @binding(4) var shadow_sampler: sampler_comparison;
+@group(0) @binding(5) var albedo_array: texture_2d_array<f32>;
+@group(0) @binding(6) var normal_array: texture_2d_array<f32>;
+@group(0) @binding(7) var mat_sampler: sampler;
 
 struct VsOut {
     @builtin(position) clip_pos: vec4<f32>,
@@ -31,6 +34,7 @@ struct VsOut {
     @location(1) world_normal: vec3<f32>,
     @location(2) uv: vec2<f32>,
     @location(3) @interpolate(flat) obj_idx: u32,
+    @location(4) world_tangent: vec4<f32>,
 };
 
 @vertex
@@ -38,18 +42,20 @@ fn vs_main(
     @location(0) pos: vec3<f32>,
     @location(1) normal: vec3<f32>,
     @location(2) uv: vec2<f32>,
-    @location(3) _tangent: vec4<f32>,
+    @location(3) tangent: vec4<f32>,
     @builtin(instance_index) inst: u32,
 ) -> VsOut {
     let obj = objects[inst];
     let world = obj.model * vec4<f32>(pos, 1.0);
     let n = normalize((obj.model * vec4<f32>(normal, 0.0)).xyz);
+    let t = normalize((obj.model * vec4<f32>(tangent.xyz, 0.0)).xyz);
     var out: VsOut;
     out.clip_pos = globals.view_proj * world;
     out.world_pos = world.xyz;
     out.world_normal = n;
     out.uv = uv;
     out.obj_idx = inst;
+    out.world_tangent = vec4<f32>(t, tangent.w);
     return out;
 }
 
@@ -108,12 +114,28 @@ fn sample_shadow(world_pos: vec3<f32>, n: vec3<f32>) -> f32 {
 @fragment
 fn fs_main(in: VsOut) -> @location(0) vec4<f32> {
     let obj = objects[in.obj_idx];
-    let albedo = obj.base_color.rgb;
+    let albedo_layer = i32(obj.mr_model.w + 0.5);
+    let normal_layer = i32(obj.emissive.w + 0.5);
+    let tex_albedo = textureSample(albedo_array, mat_sampler, in.uv, albedo_layer);
+    let tex_normal = textureSample(normal_array, mat_sampler, in.uv, normal_layer).xyz * 2.0 - vec3<f32>(1.0);
+
+    let albedo = obj.base_color.rgb * tex_albedo.rgb;
     let metallic = obj.mr_model.x;
     let roughness = obj.mr_model.y;
     let model_id = u32(obj.mr_model.z + 0.5);
     let debug_mode = globals.params.y;
-    let n = normalize(in.world_normal);
+
+    let ng = normalize(in.world_normal);
+    var n = ng;
+    if (normal_layer > 0) {
+        let t_raw = in.world_tangent.xyz - ng * dot(in.world_tangent.xyz, ng);
+        let t_len = length(t_raw);
+        if (t_len > 1e-4) {
+            let t = t_raw / t_len;
+            let b = cross(ng, t) * select(1.0, in.world_tangent.w, abs(in.world_tangent.w) > 0.5);
+            n = normalize(t * tex_normal.x + b * tex_normal.y + ng * max(tex_normal.z, 0.05));
+        }
+    }
 
     if (debug_mode == 1u) { return vec4<f32>(albedo, 1.0); }
     if (debug_mode == 2u) { return vec4<f32>(n * 0.5 + 0.5, 1.0); }
@@ -122,11 +144,11 @@ fn fs_main(in: VsOut) -> @location(0) vec4<f32> {
         return vec4<f32>(d, d, d, 1.0);
     }
     if (debug_mode == 5u) { return vec4<f32>(0.15, 0.35, 0.05, 1.0); }
-    if (model_id == 2u) { return vec4<f32>(albedo + obj.emissive.rgb, obj.base_color.a); }
+    if (model_id == 2u) { return vec4<f32>(albedo + obj.emissive.rgb, obj.base_color.a * tex_albedo.a); }
 
     let v = normalize(globals.camera_pos.xyz - in.world_pos);
     let l_dir = normalize(-globals.dir_light_dir.xyz);
-    let shadow = sample_shadow(in.world_pos, n);
+    let shadow = sample_shadow(in.world_pos, ng);
 
     var radiance = vec3<f32>(0.0);
     if (model_id == 1u) {
@@ -152,6 +174,6 @@ fn fs_main(in: VsOut) -> @location(0) vec4<f32> {
     }
 
     let sky_t = n.y * 0.5 + 0.5;
-    let ambient = mix(vec3<f32>(0.06, 0.05, 0.04), vec3<f32>(0.18, 0.24, 0.36), sky_t) * albedo;
-    return vec4<f32>(radiance + ambient + obj.emissive.rgb, obj.base_color.a);
+    let ambient = mix(vec3<f32>(0.08, 0.07, 0.06), vec3<f32>(0.24, 0.32, 0.46), sky_t) * albedo;
+    return vec4<f32>(radiance + ambient + obj.emissive.rgb, obj.base_color.a * tex_albedo.a);
 }

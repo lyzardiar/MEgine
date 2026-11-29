@@ -1826,6 +1826,7 @@ dependencies = [
 name = "me-editor"
 version = "2.0.0-alpha.0"
 dependencies = [
+ "image",
  "me-agent",
  "me-app",
  "me-base",

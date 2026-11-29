@@ -1,9 +1,10 @@
-//! Translates `UiTree` into `me_gpu::SdfRectInstance` batches, zero-copy `ViewportSlotRect`s,
-//! and an `accesskit::TreeUpdate` accessibility/automation snapshot.
+//! Translates `UiTree` into `me_gpu::SdfRectInstance` batches, `TextQuadInstance` glyph batches,
+//! zero-copy `ViewportSlotRect`s, and an `accesskit::TreeUpdate` accessibility snapshot.
 
+use crate::text::TextEngine;
 use crate::tree::{UiNodeId, UiRect, UiTree, WidgetKind};
 use accesskit::{Node, NodeId as AkNodeId, Rect as AkRect, Role, TreeId, TreeInfo, TreeUpdate};
-use me_gpu::SdfRectInstance;
+use me_gpu::{GlyphAtlas, GpuDevice, SdfRectInstance, TextQuadInstance};
 
 #[derive(Clone, Copy, Debug)]
 pub struct ViewportSlotRect {
@@ -14,21 +15,48 @@ pub struct ViewportSlotRect {
 #[derive(Default)]
 pub struct PaintOutput {
     pub sdf_rects: Vec<SdfRectInstance>,
+    pub text_quads: Vec<TextQuadInstance>,
     pub viewports: Vec<ViewportSlotRect>,
 }
 
 pub struct UiPainter;
 
 impl UiPainter {
+    /// Collect analytical SDF rects and viewport slots (headless / zero-GPU path).
     pub fn collect(tree: &UiTree) -> PaintOutput {
         let mut out = PaintOutput::default();
         if let Some(root) = tree.root() {
-            Self::walk(tree, root, [0.0; 4], &mut out);
+            Self::walk(tree, root, [0.0; 4], None, &mut out);
         }
         out
     }
 
-    fn walk(tree: &UiTree, id: UiNodeId, clip: [f32; 4], out: &mut PaintOutput) {
+    /// Collect SDF rects, viewport slots, AND rasterized `cosmic-text` GPU glyph quads!
+    pub fn collect_with_text(
+        tree: &UiTree,
+        gpu: &GpuDevice,
+        atlas: &mut GlyphAtlas,
+        text_engine: &mut TextEngine,
+    ) -> PaintOutput {
+        let mut out = PaintOutput::default();
+        if let Some(root) = tree.root() {
+            let mut ctx = TextEmitCtx {
+                gpu,
+                atlas,
+                text_engine,
+            };
+            Self::walk(tree, root, [0.0; 4], Some(&mut ctx), &mut out);
+        }
+        out
+    }
+
+    fn walk(
+        tree: &UiTree,
+        id: UiNodeId,
+        clip: [f32; 4],
+        mut text_ctx: Option<&mut TextEmitCtx<'_>>,
+        out: &mut PaintOutput,
+    ) {
         let Some(node) = tree.get(id) else {
             return;
         };
@@ -52,13 +80,93 @@ impl UiPainter {
                 shadow_offset_y: if node.style.shadow_blur > 0.5 { 3.0 } else { 0.0 },
             });
         }
+
+        let effective_clip = if r.width > 0.0 && r.height > 0.0 {
+            intersect_clip(clip, [r.x, r.y, r.width, r.height])
+        } else {
+            clip
+        };
+
+        if let Some(ctx) = text_ctx.as_deref_mut() {
+            match &node.kind {
+                WidgetKind::Label { text, font_size } => {
+                    ctx.text_engine.emit_text_quads(
+                        ctx.gpu,
+                        ctx.atlas,
+                        text,
+                        *font_size,
+                        r,
+                        node.style.text_color,
+                        effective_clip,
+                        false,
+                        &mut out.text_quads,
+                    );
+                }
+                WidgetKind::Button { label, .. } => {
+                    ctx.text_engine.emit_text_quads(
+                        ctx.gpu,
+                        ctx.atlas,
+                        label,
+                        12.5,
+                        r,
+                        node.style.text_color,
+                        effective_clip,
+                        true,
+                        &mut out.text_quads,
+                    );
+                }
+                WidgetKind::Toggle { label, checked } => {
+                    let display = if *checked {
+                        format!("[x] {label}")
+                    } else {
+                        format!("[ ] {label}")
+                    };
+                    ctx.text_engine.emit_text_quads(
+                        ctx.gpu,
+                        ctx.atlas,
+                        &display,
+                        12.5,
+                        r,
+                        node.style.text_color,
+                        effective_clip,
+                        false,
+                        &mut out.text_quads,
+                    );
+                }
+                WidgetKind::TextInput {
+                    value,
+                    placeholder,
+                    ime_preedit,
+                    ..
+                } => {
+                    let (shown, color) = if value.is_empty() && ime_preedit.is_empty() {
+                        (placeholder.as_str(), [0.52, 0.56, 0.64, 1.0])
+                    } else {
+                        (value.as_str(), node.style.text_color)
+                    };
+                    ctx.text_engine.emit_text_quads(
+                        ctx.gpu,
+                        ctx.atlas,
+                        shown,
+                        13.0,
+                        r,
+                        color,
+                        effective_clip,
+                        false,
+                        &mut out.text_quads,
+                    );
+                }
+                _ => {}
+            }
+        }
+
         let child_clip = if node.style.clip_children {
-            [r.x, r.y, r.width, r.height]
+            effective_clip
         } else {
             clip
         };
         for &child in &node.children {
-            Self::walk(tree, child, child_clip, out);
+            Self::walk(tree, child, child_clip, text_ctx.as_deref_mut(), out);
         }
     }
 
@@ -106,4 +214,21 @@ impl UiPainter {
             focus: focus.map(|f| AkNodeId(f.to_raw_u64())).unwrap_or(root_ak),
         }
     }
+}
+
+struct TextEmitCtx<'a> {
+    gpu: &'a GpuDevice,
+    atlas: &'a mut GlyphAtlas,
+    text_engine: &'a mut TextEngine,
+}
+
+fn intersect_clip(parent: [f32; 4], child: [f32; 4]) -> [f32; 4] {
+    if parent[2] <= 0.0 || parent[3] <= 0.0 {
+        return child;
+    }
+    let x0 = parent[0].max(child[0]);
+    let y0 = parent[1].max(child[1]);
+    let x1 = (parent[0] + parent[2]).min(child[0] + child[2]);
+    let y1 = (parent[1] + parent[3]).min(child[1] + child[3]);
+    [x0, y0, (x1 - x0).max(0.0), (y1 - y0).max(0.0)]
 }

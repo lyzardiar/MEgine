@@ -6,7 +6,22 @@
 //! - Enforces 4-tier capability sandbox (`ReadOnly`, `SceneMutate`, `AssetWrite`, `Exec` off by default).
 
 pub mod mcp;
+pub mod orchestrator;
+pub mod provider;
+pub mod session;
+pub mod steering;
 pub mod tools;
+
+pub use orchestrator::{AgentOrchestrator, StepOutcome};
+pub use provider::{
+    AgentPlan, AgentPlanner, BuiltInEnginePlanner, ModelDescriptor, PlannedToolStep,
+    ProviderConfig, ProviderKind, ProviderRegistry,
+};
+pub use session::{
+    AgentMode, AgentSession, AgentSessionStore, ChatTurn, ContextAttachment, ToolCallRecord,
+    ToolCallStatus, TurnRole,
+};
+pub use steering::{AgentRunState, PendingSteer, SteerQueue};
 
 use me_app::App;
 use me_render::SceneRenderer;

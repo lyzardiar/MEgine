@@ -1,8 +1,9 @@
 //! Multi-script CJK/Latin/Emoji text shaping + glyph rasterization via `cosmic-text`
-//! uploading incrementally into `me_gpu::GlyphAtlas`.
+//! uploading incrementally into `me_gpu::GlyphAtlas` and emitting GPU `TextQuadInstance`s.
 
+use crate::tree::UiRect;
 use cosmic_text::{Attrs, Buffer, Family, FontSystem, Metrics, Shaping, SwashCache};
-use me_gpu::{GlyphAtlas, GlyphRegion, GpuDevice};
+use me_gpu::{GlyphAtlas, GlyphRegion, GpuDevice, TextQuadInstance};
 use std::collections::HashMap;
 
 #[derive(Clone, Copy, Debug)]
@@ -17,10 +18,17 @@ struct GlyphCacheKey {
     cache_key: cosmic_text::CacheKey,
 }
 
+#[derive(Clone, Copy, Debug)]
+struct CachedGlyph {
+    region: GlyphRegion,
+    left: i32,
+    top: i32,
+}
+
 pub struct TextEngine {
     font_system: FontSystem,
     swash_cache: SwashCache,
-    glyph_cache: HashMap<GlyphCacheKey, GlyphRegion>,
+    glyph_cache: HashMap<GlyphCacheKey, CachedGlyph>,
 }
 
 impl Default for TextEngine {
@@ -31,7 +39,6 @@ impl Default for TextEngine {
 
 impl TextEngine {
     pub fn new() -> Self {
-        // `FontSystem::new()` automatically loads system CJK / Latin / Emoji fallback chains on Windows.
         Self {
             font_system: FontSystem::new(),
             swash_cache: SwashCache::new(),
@@ -39,7 +46,6 @@ impl TextEngine {
         }
     }
 
-    /// Measure shaped multi-script text (CJK + English + IME preedit) within `max_width`.
     pub fn measure(&mut self, text: &str, font_size: f32, max_width: f32) -> ShapedTextMetrics {
         let line_height = (font_size * 1.35).max(font_size + 2.0);
         let mut buffer = Buffer::new(&mut self.font_system, Metrics::new(font_size, line_height));
@@ -67,18 +73,73 @@ impl TextEngine {
         }
     }
 
-    /// Rasterize any uncached glyphs into `me_gpu::GlyphAtlas` (incremental Skyline packing).
-    pub fn ensure_glyphs_in_atlas(
+    fn fetch_or_upload(
+        &mut self,
+        gpu: &GpuDevice,
+        atlas: &mut GlyphAtlas,
+        cache_key: cosmic_text::CacheKey,
+    ) -> Option<CachedGlyph> {
+        let key = GlyphCacheKey { cache_key };
+        if let Some(&cached) = self.glyph_cache.get(&key) {
+            return Some(cached);
+        }
+        let img = self
+            .swash_cache
+            .get_image(&mut self.font_system, cache_key)
+            .as_ref()?;
+        let w = img.placement.width;
+        let h = img.placement.height;
+        if w == 0 || h == 0 {
+            return None;
+        }
+        let rgba = match img.content {
+            cosmic_text::SwashContent::Mask => {
+                let mut out = Vec::with_capacity((w * h * 4) as usize);
+                for &a in &img.data {
+                    out.extend_from_slice(&[255, 255, 255, a]);
+                }
+                out
+            }
+            cosmic_text::SwashContent::Color => img.data.clone(),
+            cosmic_text::SwashContent::SubpixelMask => {
+                let mut out = Vec::with_capacity((w * h * 4) as usize);
+                for rgb in img.data.as_chunks::<3>().0 {
+                    let a = ((rgb[0] as u16 + rgb[1] as u16 + rgb[2] as u16) / 3) as u8;
+                    out.extend_from_slice(&[255, 255, 255, a]);
+                }
+                out
+            }
+        };
+        let region = atlas.allocate_and_upload(gpu, w, h, &rgba)?;
+        let cached = CachedGlyph {
+            region,
+            left: img.placement.left,
+            top: img.placement.top,
+        };
+        self.glyph_cache.insert(key, cached);
+        Some(cached)
+    }
+
+    /// Shape text within `rect`, upload any missing glyphs into `atlas`, and emit `TextQuadInstance`s.
+    #[allow(clippy::too_many_arguments)]
+    pub fn emit_text_quads(
         &mut self,
         gpu: &GpuDevice,
         atlas: &mut GlyphAtlas,
         text: &str,
         font_size: f32,
-        max_width: f32,
-    ) -> usize {
+        rect: UiRect,
+        color: [f32; 4],
+        clip: [f32; 4],
+        center_in_rect: bool,
+        out_quads: &mut Vec<TextQuadInstance>,
+    ) {
+        if text.is_empty() || rect.width < 4.0 || rect.height < 4.0 {
+            return;
+        }
         let line_height = (font_size * 1.35).max(font_size + 2.0);
         let mut buffer = Buffer::new(&mut self.font_system, Metrics::new(font_size, line_height));
-        buffer.set_size(Some(max_width.max(16.0)), None);
+        buffer.set_size(Some((rect.width - 4.0).max(16.0)), Some(rect.height.max(line_height)));
         buffer.set_text(
             text,
             &Attrs::new().family(Family::SansSerif),
@@ -87,51 +148,56 @@ impl TextEngine {
         );
         buffer.shape_until_scroll(&mut self.font_system, false);
 
-        let mut uploaded = 0usize;
+        struct ShapedRun {
+            line_y: f32,
+            line_w: f32,
+            glyphs: Vec<(cosmic_text::CacheKey, f32, f32)>,
+        }
+        let mut runs: Vec<ShapedRun> = Vec::new();
         for run in buffer.layout_runs() {
-            for glyph in run.glyphs {
-                let phys = glyph.physical((0.0, 0.0), 1.0);
-                let key = GlyphCacheKey {
-                    cache_key: phys.cache_key,
-                };
-                if self.glyph_cache.contains_key(&key) {
-                    continue;
-                }
-                if let Some(img) = self
-                    .swash_cache
-                    .get_image(&mut self.font_system, phys.cache_key)
-                {
-                    let w = img.placement.width;
-                    let h = img.placement.height;
-                    if w == 0 || h == 0 {
-                        continue;
-                    }
-                    let rgba = match img.content {
-                        cosmic_text::SwashContent::Mask => {
-                            let mut out = Vec::with_capacity((w * h * 4) as usize);
-                            for &a in &img.data {
-                                out.extend_from_slice(&[255, 255, 255, a]);
-                            }
-                            out
-                        }
-                        cosmic_text::SwashContent::Color => img.data.clone(),
-                        cosmic_text::SwashContent::SubpixelMask => {
-                            let mut out = Vec::with_capacity((w * h * 4) as usize);
-                            for rgb in img.data.as_chunks::<3>().0 {
-                                let a = ((rgb[0] as u16 + rgb[1] as u16 + rgb[2] as u16) / 3) as u8;
-                                out.extend_from_slice(&[255, 255, 255, a]);
-                            }
-                            out
-                        }
-                    };
-                    if let Some(region) = atlas.allocate_and_upload(gpu, w, h, &rgba) {
-                        self.glyph_cache.insert(key, region);
-                        uploaded += 1;
-                    }
+            let mut glyphs = Vec::with_capacity(run.glyphs.len());
+            for g in run.glyphs {
+                let phys = g.physical((0.0, 0.0), 1.0);
+                glyphs.push((phys.cache_key, phys.x as f32, phys.y as f32));
+            }
+            runs.push(ShapedRun {
+                line_y: run.line_y,
+                line_w: run.line_w,
+                glyphs,
+            });
+        }
+
+        let total_h = (runs.len().max(1) as f32) * line_height;
+        let base_y = if center_in_rect {
+            rect.y + ((rect.height - total_h) * 0.5).max(0.0)
+        } else {
+            rect.y + 2.0
+        };
+
+        for run in runs {
+            let base_x = if center_in_rect {
+                rect.x + ((rect.width - run.line_w) * 0.5).max(2.0)
+            } else {
+                rect.x + 4.0
+            };
+            for (cache_key, gx, gy) in run.glyphs {
+                if let Some(cached) = self.fetch_or_upload(gpu, atlas, cache_key) {
+                    let x = (base_x + gx + cached.left as f32).round();
+                    let y = (base_y + run.line_y + gy - cached.top as f32).round();
+                    out_quads.push(TextQuadInstance {
+                        bounds: [x, y, cached.region.width as f32, cached.region.height as f32],
+                        uv_rect: [
+                            cached.region.uv_min[0],
+                            cached.region.uv_min[1],
+                            cached.region.uv_max[0],
+                            cached.region.uv_max[1],
+                        ],
+                        color,
+                        clip_rect: clip,
+                    });
                 }
             }
         }
-        uploaded
     }
 }
 

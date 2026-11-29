@@ -282,6 +282,7 @@ fn apply_single_op(
                     roughness,
                     emissive: [0.0; 3],
                     shading_model,
+                    ..Default::default()
                 });
             }
             if let Some((color, intensity, range)) = *point_light {

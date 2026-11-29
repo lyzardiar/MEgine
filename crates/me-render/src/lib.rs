@@ -6,6 +6,7 @@ mod passes;
 pub mod pbr_pipeline;
 pub mod post_fx;
 pub mod primitives;
+pub mod textures;
 
 pub use extract::{
     extract_scene_system, Camera3D, DebugViewMode, DirectionalLight, ExtractedCamera,
@@ -15,6 +16,7 @@ pub use gizmo::{pick_entity_ray, screen_to_world_ray, GizmoAxis, GizmoMode};
 pub use pbr_pipeline::{CaptureStats, SceneRenderer};
 pub use post_fx::{PostFxPipelines, PostFxSettings};
 pub use primitives::{create_cube_mesh, create_plane_mesh, create_sphere_mesh};
+pub use textures::MaterialTextureBank;
 
 use me_app::{App, Plugin, Stage};
 
