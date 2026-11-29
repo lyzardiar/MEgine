@@ -6,20 +6,21 @@
 //! - Click routing by stable node IDs; decorative `parent::part` children resolve to their parent.
 
 use crate::control_actions::{
-    apply_slider_value, click_asset, handle_unity_command, set_view_mode, toggle_bottom,
+    apply_slider_value, handle_unity_command, route_dynamic_click, set_view_mode, toggle_bottom,
     toggle_dir, toggle_filter, toggle_play, toggle_right, toggle_set, zoom_camera,
 };
+use crate::gizmo_drag::{apply_gizmo_drag, scene_ray, try_begin_gizmo_drag, update_gizmo_hover, GizmoDragState};
+use crate::panels::SCENE_ROOT_KEY;
 use crate::project_panel::ZOOM_MIN;
 use crate::state::{
     euler_deg_to_quat, quat_to_euler_deg, AssetFavorite, BottomTab, ConsoleFilter, EditorState,
     FocusPanel, FocusedInput, OpenMenu, RightTab, ViewportTab, WindowAction,
 };
-use crate::panels::SCENE_ROOT_KEY;
 use me_agent::{AgentRunState, ContextAttachment};
 use me_app::App;
-use me_base::{Quat, Vec2, Vec3};
+use me_base::{Quat, Vec3};
 use me_ecs::{Entity, LocalTransform};
-use me_render::{pick_entity_ray, screen_to_world_ray, DebugViewMode, ExtractedScene, GizmoMode, SceneRenderer};
+use me_render::{pick_entity_ray, DebugViewMode, GizmoMode, SceneRenderer};
 use me_ui::{UiNodeId, UiRect, UiTree};
 use winit::event::{ElementState, KeyEvent, MouseButton, MouseScrollDelta};
 use winit::keyboard::{KeyCode, ModifiersState, PhysicalKey};
@@ -28,6 +29,7 @@ use winit::keyboard::{KeyCode, ModifiersState, PhysicalKey};
 enum ActiveDrag {
     Orbit,
     Pan,
+    Gizmo(GizmoDragState),
     ScrubTransform { kind: String, start_x: f32, initial: LocalTransform },
     Slider { id: String, rect: UiRect },
     Splitter { id: String, start_pos: [f32; 2], start_val: f32 },
@@ -166,7 +168,12 @@ impl EditorInputController {
             KeyCode::KeyS if !ctrl => self.move_axes[2] = if pressed { 1.0 } else { 0.0 },
             KeyCode::KeyA if !ctrl => self.move_axes[0] = if pressed { -1.0 } else { 0.0 },
             KeyCode::KeyD if !ctrl => self.move_axes[0] = if pressed { 1.0 } else { 0.0 },
-            KeyCode::KeyQ if !ctrl => self.move_axes[1] = if pressed { -1.0 } else { 0.0 },
+            KeyCode::KeyQ if !ctrl => {
+                if pressed && !matches!(self.active_drag, Some(ActiveDrag::Orbit)) {
+                    state.gizmo_mode = GizmoMode::View;
+                }
+                self.move_axes[1] = if pressed { -1.0 } else { 0.0 };
+            }
             KeyCode::KeyE if !ctrl => {
                 if pressed { state.gizmo_mode = GizmoMode::Rotate; }
                 self.move_axes[1] = if pressed { 1.0 } else { 0.0 };
@@ -188,24 +195,32 @@ impl EditorInputController {
         push_text(state, text);
     }
 
-    pub fn handle_cursor_moved(&mut self, x: f32, y: f32, state: &mut EditorState, app: &mut App) {
+    pub fn handle_cursor_moved(&mut self, x: f32, y: f32, tree: Option<&UiTree>, state: &mut EditorState, app: &mut App) {
         let dx = x - self.cursor_px[0];
         let dy = y - self.cursor_px[1];
         self.cursor_px = [x, y];
-        let Some(drag) = self.active_drag.clone() else { return };
+        let Some(drag) = self.active_drag.clone() else {
+            if let Some(t) = tree {
+                update_gizmo_hover(t, [x, y], state, app);
+            }
+            return;
+        };
         match drag {
             ActiveDrag::Orbit => {
-                state.cam_yaw -= dx * 0.006;
-                state.cam_pitch = (state.cam_pitch - dy * 0.006).clamp(-1.45, 1.45);
-                state.apply_camera_to_world(app);
+                if !state.scene_is_2d {
+                    state.cam_yaw -= dx * 0.006;
+                    state.cam_pitch = (state.cam_pitch - dy * 0.006).clamp(-1.45, 1.45);
+                }
             }
             ActiveDrag::Pan => {
-                let rot = Quat::from_rotation_y(state.cam_yaw) * Quat::from_rotation_x(state.cam_pitch);
+                let (_, rot) = state.scene_camera_pose();
                 let right = rot * Vec3::X;
                 let up = rot * Vec3::Y;
                 let speed = state.cam_distance * 0.0018;
                 state.cam_target += (-right * dx + up * dy) * speed;
-                state.apply_camera_to_world(app);
+            }
+            ActiveDrag::Gizmo(g) => {
+                apply_gizmo_drag(&g, [x, y], self.modifiers.control_key(), state, app);
             }
             ActiveDrag::ScrubTransform { kind, start_x, initial } => {
                 let delta = (x - start_x) * 0.02;
@@ -285,7 +300,13 @@ impl EditorInputController {
         mut renderer: Option<&mut SceneRenderer>,
     ) {
         if btn_state == ElementState::Released {
-            if let Some(ActiveDrag::ScrubTransform { initial, .. }) = self.active_drag.take()
+            let released = self.active_drag.take();
+            let commit_initial = match released {
+                Some(ActiveDrag::ScrubTransform { initial, .. }) => Some((initial, "scrub_transform")),
+                Some(ActiveDrag::Gizmo(g)) => Some((g.initial, "gizmo_transform")),
+                _ => None,
+            };
+            if let Some((initial, label)) = commit_initial
                 && let Some(e) = state.selected
                 && let Some(final_tr) = app.world.get::<LocalTransform>(e).copied()
                 && final_tr != initial
@@ -293,9 +314,8 @@ impl EditorInputController {
                 if let Some(mut cur) = app.world.get_mut::<LocalTransform>(e) {
                     *cur = initial;
                 }
-                state.edit_selected_transform(app, |t| *t = final_tr, "scrub_transform");
+                state.edit_selected_transform(app, |t| *t = final_tr, label);
             }
-            self.active_drag = None;
             return;
         }
 
@@ -422,19 +442,18 @@ impl EditorInputController {
             "CamPreset_Y" => state.set_camera_preset("Y", app),
             "CamPreset_Z" => state.set_camera_preset("Z", app),
             "CamPreset_Persp" => state.set_camera_preset("Persp", app),
+            "game_view" => state.focus_panel = FocusPanel::Game,
             "scene_view" => {
                 state.focus_panel = FocusPanel::Scene;
-                let cam = app.world.resource::<ExtractedScene>().camera;
-                let ray = screen_to_world_ray(
-                    self.cursor_px[0] - rect.x,
-                    self.cursor_px[1] - rect.y,
-                    Vec2::new(rect.width, rect.height),
-                    cam.view,
-                    cam.proj,
-                    cam.position,
-                );
-                let picked = pick_entity_ray(&mut app.world, ray).map(|h| h.entity);
-                state.select_entity(picked, app);
+                if state.gizmo_mode == GizmoMode::View {
+                    self.active_drag = Some(ActiveDrag::Pan);
+                } else if let Some(g) = try_begin_gizmo_drag(self.cursor_px, rect, state, app) {
+                    self.active_drag = Some(ActiveDrag::Gizmo(g));
+                } else {
+                    let ray = scene_ray(state, self.cursor_px, rect);
+                    let picked = pick_entity_ray(&mut app.world, ray).map(|h| h.entity);
+                    state.select_entity(picked, app);
+                }
             }
 
             // Hierarchy
@@ -520,64 +539,7 @@ impl EditorInputController {
                 }
             }
 
-            other => self.route_dynamic(other, dbl, state, app, renderer),
-        }
-    }
-
-    fn route_dynamic(&mut self, other: &str, dbl: bool, state: &mut EditorState, app: &mut App, renderer: Option<&mut SceneRenderer>) {
-        if let Some(bits) = other.strip_prefix("EntityRow_").and_then(|s| s.parse::<u64>().ok()) {
-            state.focus_panel = FocusPanel::Hierarchy;
-            state.select_entity(Some(Entity::from_bits(bits)), app);
-            if dbl {
-                state.focus_selected(app);
-            }
-        } else if let Some(bits) = other.strip_prefix("Fold_Ent_").and_then(|s| s.parse::<u64>().ok()) {
-            toggle_set(&mut state.collapsed_nodes, bits);
-        } else if let Some(i) = other.strip_prefix("AssetFold_").and_then(|s| s.parse::<usize>().ok()) {
-            if let Some(e) = state.asset_index.get(i) {
-                toggle_dir(state, e.path.clone());
-            }
-        } else if let Some(i) = other.strip_prefix("AssetRow_").and_then(|s| s.parse::<usize>().ok()) {
-            state.focus_panel = FocusPanel::Assets;
-            if let Some(e) = state.asset_index.get(i).cloned() {
-                click_asset(state, e.path, e.is_dir, dbl, app, renderer);
-            }
-        } else if let Some(i) = other.strip_prefix("ProjDir_").and_then(|s| s.parse::<usize>().ok()) {
-            state.focus_panel = FocusPanel::Project;
-            if let Some(e) = state.asset_index.get(i).cloned() {
-                state.selected_asset = None;
-                state.open_folder(e.path);
-                if dbl {
-                    let p = state.current_dir.clone();
-                    toggle_dir(state, p);
-                }
-            }
-        } else if let Some(i) = other.strip_prefix("ProjItem_").and_then(|s| s.parse::<usize>().ok()) {
-            state.focus_panel = FocusPanel::Project;
-            if let Some(e) = state.project_items().get(i).cloned() {
-                if dbl {
-                    state.open_asset(&e.path, app, renderer);
-                } else {
-                    state.selected_asset = Some(e.path);
-                }
-            }
-        } else if let Some(i) = other.strip_prefix("Crumb_").and_then(|s| s.parse::<usize>().ok()) {
-            let rel = state.current_dir.strip_prefix(&state.assets_root).map(|p| p.to_path_buf()).unwrap_or_default();
-            let mut dir = state.assets_root.clone();
-            for comp in rel.components().take(i) {
-                dir.push(comp);
-            }
-            state.selected_asset = None;
-            state.open_folder(dir);
-        } else if let Some(mid) = other.strip_prefix("MatMesh_").and_then(|s| s.parse::<u32>().ok()) {
-            state.edit_selected_mesh(app, |m| m.mesh_id = mid);
-        } else if let Some(sm) = other.strip_prefix("Shader_").and_then(|s| s.parse::<u32>().ok()) {
-            state.edit_selected_mesh(app, |m| m.shading_model = sm);
-        } else if let Some(idx) = other.strip_prefix("AgentChip_").and_then(|s| s.parse::<usize>().ok()) {
-            state.agent.sessions.active_mut().detach(idx);
-        } else if let Some(sid) = other.strip_prefix("SessionSwitch_") {
-            state.agent.sessions.switch_to(sid);
-            state.show_sessions_drawer = false;
+            other => route_dynamic_click(other, dbl, state, app, renderer),
         }
     }
 

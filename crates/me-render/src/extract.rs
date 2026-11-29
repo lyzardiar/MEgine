@@ -106,6 +106,33 @@ pub struct ExtractedCamera {
     pub clear_color: [f32; 4],
 }
 
+impl ExtractedCamera {
+    pub fn from_pose_perspective(pos: Vec3, forward: Vec3, up: Vec3, fov_deg: f32, aspect: f32, near: f32, far: f32) -> Self {
+        Self {
+            view: glam::camera::rh::view::look_at_mat4(pos, pos + forward, up),
+            proj: glam::camera::rh::proj::directx::perspective(
+                fov_deg.clamp(15.0, 140.0).to_radians(),
+                aspect.clamp(0.25, 4.0),
+                near.max(0.01),
+                far.max(near + 1.0),
+            ),
+            position: pos,
+            clear_color: [0.0, 0.0, 0.0, 0.0],
+        }
+    }
+
+    pub fn from_pose_ortho(pos: Vec3, forward: Vec3, up: Vec3, half_h: f32, aspect: f32) -> Self {
+        let hh = half_h.max(0.2);
+        let hw = hh * aspect.clamp(0.25, 4.0);
+        Self {
+            view: glam::camera::rh::view::look_at_mat4(pos, pos + forward, up),
+            proj: glam::camera::rh::proj::directx::orthographic(-hw, hw, -hh, hh, -200.0, 500.0),
+            position: pos,
+            clear_color: [0.0, 0.0, 0.0, 0.0],
+        }
+    }
+}
+
 impl Default for ExtractedCamera {
     fn default() -> Self {
         let eye = Vec3::new(4.0, 3.0, 6.0);
@@ -143,7 +170,7 @@ pub struct ExtractedPointLight {
     pub intensity: f32,
 }
 
-#[derive(Resource, Default)]
+#[derive(Resource, Clone, Default)]
 pub struct ExtractedScene {
     pub camera: ExtractedCamera,
     pub aspect: f32,

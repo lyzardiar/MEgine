@@ -6,7 +6,7 @@
 
 pub use crate::theme_ext::{
     euler_deg_to_quat, quat_to_euler_deg, AssetFavorite, BottomTab, ConsoleFilter, EditorLayout,
-    GameAspect, OpenMenu, RightTab, ViewportTab,
+    GameAspect, HandlePivot, HandleSpace, OpenMenu, RightTab, ViewportTab,
 };
 use me_agent::{
     AgentHost, AgentKernel, AgentOrchestrator, AgentSandboxConfig, ContextAttachment, StepOutcome,
@@ -14,7 +14,7 @@ use me_agent::{
 use me_app::App;
 use me_base::Vec3;
 use me_ecs::Entity;
-use me_render::{GizmoMode, SceneRenderer};
+use me_render::{GizmoAxis, GizmoMode, SceneRenderer};
 use me_scene::{SceneAsset, SceneName};
 use std::collections::{HashMap, HashSet, VecDeque};
 use std::path::PathBuf;
@@ -39,6 +39,7 @@ pub enum FocusPanel {
     Assets,
     Project,
     Scene,
+    Game,
     Inspector,
 }
 
@@ -69,7 +70,16 @@ pub struct ConsoleEntry {
 pub struct EditorState {
     pub selected: Option<Entity>,
     pub gizmo_mode: GizmoMode,
+    pub handle_space: HandleSpace,
+    pub handle_pivot: HandlePivot,
+    pub snap_enabled: bool,
+    pub snap_increment: f32,
     pub show_grid: bool,
+    pub show_gizmos: bool,
+    pub scene_is_2d: bool,
+    pub scene_is_iso: bool,
+    pub scene_cam_fov: f32,
+    pub hovered_gizmo_axis: Option<GizmoAxis>,
     pub is_playing: bool,
     pub is_paused: bool,
     pub play_step_count: u64,
@@ -80,7 +90,12 @@ pub struct EditorState {
     // Unity × PinK workspace layout
     pub layout: EditorLayout,
     pub viewport_tab: ViewportTab,
+    pub(crate) pre_play_viewport_tab: ViewportTab,
     pub game_aspect: GameAspect,
+    pub game_show_stats: bool,
+    pub game_maximize_on_play: bool,
+    pub game_mute_audio: bool,
+    pub game_show_gizmos: bool,
     pub right_tab: RightTab,
     pub bottom_tab: BottomTab,
     pub open_menu: OpenMenu,
@@ -170,7 +185,16 @@ impl Default for EditorState {
         let mut s = Self {
             selected: None,
             gizmo_mode: GizmoMode::Translate,
+            handle_space: HandleSpace::Global,
+            handle_pivot: HandlePivot::Pivot,
+            snap_enabled: false,
+            snap_increment: 0.5,
             show_grid: true,
+            show_gizmos: true,
+            scene_is_2d: false,
+            scene_is_iso: false,
+            scene_cam_fov: 55.0,
+            hovered_gizmo_axis: None,
             is_playing: false,
             is_paused: false,
             play_step_count: 0,
@@ -179,7 +203,12 @@ impl Default for EditorState {
             edit_snapshot: None,
             layout: EditorLayout::Default,
             viewport_tab: ViewportTab::Scene,
+            pre_play_viewport_tab: ViewportTab::Scene,
             game_aspect: GameAspect::Free,
+            game_show_stats: false,
+            game_maximize_on_play: false,
+            game_mute_audio: false,
+            game_show_gizmos: false,
             right_tab: RightTab::Inspector,
             bottom_tab: BottomTab::Project,
             open_menu: OpenMenu::None,

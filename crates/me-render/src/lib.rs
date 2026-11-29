@@ -14,8 +14,11 @@ pub use extract::{
     ExtractedDirLight, ExtractedMeshDraw, ExtractedPointLight, ExtractedScene, MeshRenderer,
     PointLight,
 };
-pub use gizmo::{pick_entity_ray, screen_to_world_ray, GizmoAxis, GizmoMode};
-pub use overlay::EditorOverlayRenderer;
+pub use gizmo::{
+    pick_entity_ray, pick_entity_ray_filtered, pick_gizmo_axis, ray_line_closest,
+    ray_plane_intersect, screen_to_world_ray, GizmoAxis, GizmoMode,
+};
+pub use overlay::{EditorOverlayRenderer, OverlayDrawDesc};
 pub use pbr_pipeline::{CaptureStats, SceneRenderer};
 pub use post_fx::{PostFxPipelines, PostFxSettings};
 pub use primitives::{create_cube_mesh, create_plane_mesh, create_sphere_mesh};

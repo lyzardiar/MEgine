@@ -2,11 +2,11 @@
 //! for `EditorState`. Kept separate from `state.rs` so both modules stay compact and readable.
 
 use crate::asset_import;
-use crate::state::EditorState;
+use crate::state::{EditorState, ViewportTab};
 use me_anim::TimelinePlayer;
 use me_app::{App, Time};
 use me_audio::{AudioListener, AudioSource};
-use me_base::{Quat, Vec3};
+use me_base::Vec3;
 use me_ecs::{Entity, LocalTransform, ParentEntity};
 use me_physics::{BodyKind, Collider3D, ColliderShape3D, PhysicsWorld2D, PhysicsWorld3D, RigidBody3D};
 use me_render::{Camera3D, DirectionalLight, MeshRenderer, PointLight, SceneRenderer};
@@ -14,76 +14,8 @@ use me_scene::{
     capture_scene_snapshot, restore_scene_snapshot, save_scene_ron, SceneName, SceneOp,
     TransactionBatch, TransactionLog,
 };
-use std::f32::consts::FRAC_PI_2;
 
 impl EditorState {
-    pub fn apply_camera_to_world(&self, app: &mut App) {
-        let pitch = self.cam_pitch.clamp(-1.45, 1.45);
-        let rot = Quat::from_rotation_y(self.cam_yaw) * Quat::from_rotation_x(pitch);
-        let offset = rot * Vec3::new(0.0, 0.0, self.cam_distance.max(0.5));
-        let pos = self.cam_target + offset;
-        let mut q = app.world.query_filtered::<&mut LocalTransform, me_ecs::With<Camera3D>>();
-        for mut tr in q.iter_mut(&mut app.world) {
-            tr.translation = pos.to_array();
-            tr.rotation = rot.to_array();
-        }
-    }
-
-    /// World-space position & rotation of the current editor scene view camera.
-    pub fn scene_camera_pose(&self) -> (Vec3, Quat) {
-        let pitch = self.cam_pitch.clamp(-1.45, 1.45);
-        let rot = Quat::from_rotation_y(self.cam_yaw) * Quat::from_rotation_x(pitch);
-        let pos = self.cam_target + rot * Vec3::new(0.0, 0.0, self.cam_distance.max(0.5));
-        (pos, rot)
-    }
-
-    pub fn set_camera_preset(&mut self, preset: &str, app: &mut App) {
-        let (yaw, pitch) = match preset {
-            "X" => (FRAC_PI_2, -0.02),
-            "Y" => (0.0, -1.42),
-            "Z" => (0.0, -0.02),
-            _ => (0.30, -0.32),
-        };
-        self.cam_yaw = yaw;
-        self.cam_pitch = pitch;
-        self.apply_camera_to_world(app);
-        self.log("INFO", format!("Viewport camera -> {preset} axis preset"));
-    }
-
-    pub fn focus_selected(&mut self, app: &mut App) {
-        if let Some(e) = self.selected
-            && let Some(tr) = app.world.get::<LocalTransform>(e)
-        {
-            self.cam_target = Vec3::from_array(tr.translation);
-            self.cam_distance = self.cam_distance.clamp(2.5, 14.0);
-            self.apply_camera_to_world(app);
-            self.log("INFO", "Focused camera on selected entity");
-        }
-    }
-
-    pub fn align_selected_with_view(&mut self, app: &mut App) {
-        let (pos, rot) = self.scene_camera_pose();
-        self.edit_selected_transform(
-            app,
-            |t| {
-                t.translation = pos.to_array();
-                t.rotation = rot.to_array();
-            },
-            "align_with_view",
-        );
-    }
-
-    pub fn move_selected_to_view(&mut self, app: &mut App) {
-        let target = self.cam_target;
-        self.edit_selected_transform(
-            app,
-            |t| {
-                t.translation = target.to_array();
-            },
-            "move_to_view",
-        );
-    }
-
     pub fn select_by_name(&mut self, app: &mut App, target: &str) {
         let mut q = app.world.query::<(Entity, &SceneName)>();
         if let Some((e, _)) = q.iter(&app.world).find(|(_, n)| n.0 == target) {
@@ -122,6 +54,8 @@ impl EditorState {
         }
         let t0 = std::time::Instant::now();
         self.edit_snapshot = Some(capture_scene_snapshot(&mut app.world, "EditWorldBackup"));
+        self.pre_play_viewport_tab = self.viewport_tab;
+        self.viewport_tab = ViewportTab::Game;
         self.is_playing = true;
         self.is_paused = false;
         self.play_step_count = 0;
@@ -168,6 +102,7 @@ impl EditorState {
         reset_physics_worlds(app);
         self.is_playing = false;
         self.is_paused = false;
+        self.viewport_tab = self.pre_play_viewport_tab;
         self.selected = None;
         app.tick_edit_only();
         let ms = t0.elapsed().as_secs_f64() * 1000.0;

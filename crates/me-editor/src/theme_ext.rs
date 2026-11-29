@@ -111,6 +111,44 @@ pub enum GameAspect {
     Ratio9x16,
 }
 
+impl GameAspect {
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::Free => "Free Aspect",
+            Self::Ratio16x9 => "16:9",
+            Self::Ratio16x10 => "16:10",
+            Self::Ratio4x3 => "4:3",
+            Self::Ratio9x16 => "9:16",
+        }
+    }
+
+    pub fn ratio(self) -> Option<f32> {
+        match self {
+            Self::Free => None,
+            Self::Ratio16x9 => Some(16.0 / 9.0),
+            Self::Ratio16x10 => Some(16.0 / 10.0),
+            Self::Ratio4x3 => Some(4.0 / 3.0),
+            Self::Ratio9x16 => Some(9.0 / 16.0),
+        }
+    }
+}
+
+/// Unity Transform handle coordinate space (`Global` vs `Local`).
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+pub enum HandleSpace {
+    #[default]
+    Global,
+    Local,
+}
+
+/// Unity Transform handle pivot mode (`Pivot` vs `Center`).
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+pub enum HandlePivot {
+    #[default]
+    Pivot,
+    Center,
+}
+
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
 pub enum RightTab {
     #[default]

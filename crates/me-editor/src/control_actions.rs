@@ -2,10 +2,12 @@
 
 use crate::project_panel::{LIST_MODE_ZOOM, ZOOM_MAX, ZOOM_MIN};
 use crate::state::{
-    BottomTab, ConsoleFilter, EditorLayout, EditorState, GameAspect, RightTab, ViewportTab,
+    BottomTab, ConsoleFilter, EditorLayout, EditorState, FocusPanel, GameAspect, HandlePivot,
+    HandleSpace, RightTab, ViewportTab,
 };
 use me_app::App;
-use me_render::{Camera3D, DebugViewMode, ExtractedScene, SceneRenderer};
+use me_ecs::Entity;
+use me_render::{Camera3D, DebugViewMode, ExtractedScene, GizmoMode, SceneRenderer};
 use std::path::PathBuf;
 
 pub fn zoom_camera(state: &mut EditorState, app: &mut App, lines: f32) {
@@ -136,7 +138,7 @@ pub fn handle_unity_command(
             }
         }
 
-        // Viewport Tabs & Game Aspect
+        // Viewport Tabs & Game Toolbar
         "VpTab_Scene" => state.viewport_tab = ViewportTab::Scene,
         "VpTab_Game" => state.viewport_tab = ViewportTab::Game,
         "Aspect_Free" => state.game_aspect = GameAspect::Free,
@@ -144,6 +146,49 @@ pub fn handle_unity_command(
         "Aspect_16x10" => state.game_aspect = GameAspect::Ratio16x10,
         "Aspect_4x3" => state.game_aspect = GameAspect::Ratio4x3,
         "Aspect_9x16" => state.game_aspect = GameAspect::Ratio9x16,
+        "GameStatsBtn" => state.game_show_stats = !state.game_show_stats,
+        "GameMaxOnPlayBtn" => state.game_maximize_on_play = !state.game_maximize_on_play,
+        "GameMuteBtn" => state.game_mute_audio = !state.game_mute_audio,
+        "GameGizmosBtn" => state.game_show_gizmos = !state.game_show_gizmos,
+
+        // Scene View Tools / Handle Space / Pivot / Snap / 2D / Iso / Gizmos
+        "GizmoViewBtn" => state.gizmo_mode = GizmoMode::View,
+        "HandlePivotBtn" => {
+            state.handle_pivot = match state.handle_pivot {
+                HandlePivot::Pivot => HandlePivot::Center,
+                HandlePivot::Center => HandlePivot::Pivot,
+            };
+        }
+        "HandleSpaceBtn" => {
+            state.handle_space = match state.handle_space {
+                HandleSpace::Global => HandleSpace::Local,
+                HandleSpace::Local => HandleSpace::Global,
+            };
+        }
+        "SnapToggleBtn" => state.snap_enabled = !state.snap_enabled,
+        "SnapStepBtn" => {
+            state.snap_increment = if (state.snap_increment - 0.25).abs() < 0.01 {
+                0.5
+            } else if (state.snap_increment - 0.5).abs() < 0.01 {
+                1.0
+            } else {
+                0.25
+            };
+            state.log("INFO", format!("Grid snap step -> {}", state.snap_increment));
+        }
+        "Scene2DBtn" => {
+            state.scene_is_2d = !state.scene_is_2d;
+            state.log("INFO", if state.scene_is_2d { "Scene View -> 2D mode" } else { "Scene View -> 3D mode" });
+        }
+        "ToggleGizmosBtn" => state.show_gizmos = !state.show_gizmos,
+        "CamPreset_Iso" => {
+            if state.scene_is_2d {
+                state.scene_is_2d = false;
+            } else {
+                state.scene_is_iso = !state.scene_is_iso;
+            }
+            state.log("INFO", if state.scene_is_iso { "Scene camera -> Isometric" } else { "Scene camera -> Perspective" });
+        }
 
         // Layouts & Window toggles
         "Layout_Default" => state.apply_layout(EditorLayout::Default),
@@ -210,4 +255,67 @@ pub fn handle_unity_command(
         _ => return false,
     }
     true
+}
+
+pub fn route_dynamic_click(
+    other: &str,
+    dbl: bool,
+    state: &mut EditorState,
+    app: &mut App,
+    renderer: Option<&mut SceneRenderer>,
+) {
+    if let Some(bits) = other.strip_prefix("EntityRow_").and_then(|s| s.parse::<u64>().ok()) {
+        state.focus_panel = FocusPanel::Hierarchy;
+        state.select_entity(Some(Entity::from_bits(bits)), app);
+        if dbl {
+            state.focus_selected(app);
+        }
+    } else if let Some(bits) = other.strip_prefix("Fold_Ent_").and_then(|s| s.parse::<u64>().ok()) {
+        toggle_set(&mut state.collapsed_nodes, bits);
+    } else if let Some(i) = other.strip_prefix("AssetFold_").and_then(|s| s.parse::<usize>().ok()) {
+        if let Some(e) = state.asset_index.get(i) {
+            toggle_dir(state, e.path.clone());
+        }
+    } else if let Some(i) = other.strip_prefix("AssetRow_").and_then(|s| s.parse::<usize>().ok()) {
+        state.focus_panel = FocusPanel::Assets;
+        if let Some(e) = state.asset_index.get(i).cloned() {
+            click_asset(state, e.path, e.is_dir, dbl, app, renderer);
+        }
+    } else if let Some(i) = other.strip_prefix("ProjDir_").and_then(|s| s.parse::<usize>().ok()) {
+        state.focus_panel = FocusPanel::Project;
+        if let Some(e) = state.asset_index.get(i).cloned() {
+            state.selected_asset = None;
+            state.open_folder(e.path);
+            if dbl {
+                let p = state.current_dir.clone();
+                toggle_dir(state, p);
+            }
+        }
+    } else if let Some(i) = other.strip_prefix("ProjItem_").and_then(|s| s.parse::<usize>().ok()) {
+        state.focus_panel = FocusPanel::Project;
+        if let Some(e) = state.project_items().get(i).cloned() {
+            if dbl {
+                state.open_asset(&e.path, app, renderer);
+            } else {
+                state.selected_asset = Some(e.path);
+            }
+        }
+    } else if let Some(i) = other.strip_prefix("Crumb_").and_then(|s| s.parse::<usize>().ok()) {
+        let rel = state.current_dir.strip_prefix(&state.assets_root).map(|p| p.to_path_buf()).unwrap_or_default();
+        let mut dir = state.assets_root.clone();
+        for comp in rel.components().take(i) {
+            dir.push(comp);
+        }
+        state.selected_asset = None;
+        state.open_folder(dir);
+    } else if let Some(mid) = other.strip_prefix("MatMesh_").and_then(|s| s.parse::<u32>().ok()) {
+        state.edit_selected_mesh(app, |m| m.mesh_id = mid);
+    } else if let Some(sm) = other.strip_prefix("Shader_").and_then(|s| s.parse::<u32>().ok()) {
+        state.edit_selected_mesh(app, |m| m.shading_model = sm);
+    } else if let Some(idx) = other.strip_prefix("AgentChip_").and_then(|s| s.parse::<usize>().ok()) {
+        state.agent.sessions.active_mut().detach(idx);
+    } else if let Some(sid) = other.strip_prefix("SessionSwitch_") {
+        state.agent.sessions.switch_to(sid);
+        state.show_sessions_drawer = false;
+    }
 }

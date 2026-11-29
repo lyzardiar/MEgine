@@ -1,11 +1,10 @@
 //! Zero-copy multi-viewport GPU compositor (Scene PBR + 3D World Grid & XYZ Gizmo Overlay +
 //! `me-ui` SDF UI + zero-copy `ViewportBlitRenderer` + cached `cosmic-text` `UiTextRenderer`).
 
-use me_base::Vec3;
 use me_gpu::{
     wgpu, BlitParams, GlyphAtlas, GpuDevice, SdfUiRenderer, UiTextRenderer, ViewportBlitRenderer,
 };
-use me_render::{EditorOverlayRenderer, ExtractedScene, SceneRenderer};
+use me_render::{EditorOverlayRenderer, ExtractedScene, OverlayDrawDesc, SceneRenderer};
 use me_ui::{PaintOutput, TextEngine, UiPainter, UiTree};
 use std::sync::Arc;
 
@@ -17,12 +16,7 @@ pub struct ViewportRenderTarget {
     pub view: wgpu::TextureView,
 }
 
-#[derive(Clone, Copy, Debug, Default)]
-pub struct ViewportOverlayConfig {
-    pub show_grid: bool,
-    pub gizmo_origin: Option<Vec3>,
-    pub gizmo_scale: f32,
-}
+pub type ViewportOverlayConfig = OverlayDrawDesc;
 
 pub struct EditorCompositor {
     gpu: Arc<GpuDevice>,
@@ -136,16 +130,9 @@ impl EditorCompositor {
             if let Some(rt) = self.viewports.iter().find(|v| v.view_id == view_id) {
                 self.scene_renderer
                     .render_to_view(scene, &rt.view, rt.width, rt.height, self.output_format);
-                if view_id == 0 {
+                if view_id == 0 && (overlay.show_grid || overlay.show_gizmos) {
                     let vp = scene.camera.proj * scene.camera.view;
-                    self.overlay_renderer.render(
-                        &self.gpu,
-                        &rt.view,
-                        vp,
-                        overlay.show_grid,
-                        overlay.gizmo_origin,
-                        overlay.gizmo_scale,
-                    );
+                    self.overlay_renderer.render_desc(&self.gpu, &rt.view, vp, overlay);
                 }
             }
         }

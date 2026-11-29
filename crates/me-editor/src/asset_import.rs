@@ -17,10 +17,11 @@ pub struct ImportedSceneBounds {
 
 /// Spawn default studio scene entities (Camera with alpha=0 sky gradient + Lights + PBR Props).
 pub fn populate_default_scene(app: &mut App) {
+    let cam_rot = me_base::Quat::from_rotation_y(0.18) * me_base::Quat::from_rotation_x(-0.26);
     app.world.spawn((
         SceneName("MainCamera".into()),
         Camera3D { clear_color: [0.0, 0.0, 0.0, 0.0], ..Default::default() },
-        LocalTransform::from_translation(Vec3::new(0.4, 2.3, 5.4)),
+        LocalTransform::from_trs(Vec3::new(0.6, 2.2, 5.2), cam_rot, Vec3::ONE),
         WorldTransform::IDENTITY,
     ));
     app.world.spawn((
