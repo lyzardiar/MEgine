@@ -30,7 +30,9 @@ pub struct EditorCompositor {
     pub scene_renderer: SceneRenderer,
     pub overlay_renderer: EditorOverlayRenderer,
     pub ui_renderer: SdfUiRenderer,
+    pub overlay_ui_renderer: SdfUiRenderer,
     pub text_renderer: UiTextRenderer,
+    pub overlay_text_renderer: UiTextRenderer,
     pub viewport_blitter: ViewportBlitRenderer,
     pub glyph_atlas: GlyphAtlas,
     pub text_engine: TextEngine,
@@ -42,7 +44,9 @@ impl EditorCompositor {
         let scene_renderer = SceneRenderer::new(Arc::clone(&gpu), output_format);
         let overlay_renderer = EditorOverlayRenderer::new(&gpu, output_format);
         let ui_renderer = SdfUiRenderer::new(&gpu, output_format, 4096);
+        let overlay_ui_renderer = SdfUiRenderer::new(&gpu, output_format, 512);
         let text_renderer = UiTextRenderer::new(&gpu, output_format, 16_384);
+        let overlay_text_renderer = UiTextRenderer::new(&gpu, output_format, 4096);
         let viewport_blitter = ViewportBlitRenderer::new(&gpu, output_format);
         let glyph_atlas = GlyphAtlas::new(&gpu, 2048);
         let text_engine = TextEngine::new();
@@ -52,7 +56,9 @@ impl EditorCompositor {
             scene_renderer,
             overlay_renderer,
             ui_renderer,
+            overlay_ui_renderer,
             text_renderer,
+            overlay_text_renderer,
             viewport_blitter,
             glyph_atlas,
             text_engine,
@@ -144,11 +150,19 @@ impl EditorCompositor {
             swapchain_size,
             &paint.sdf_rects,
             Some(wgpu::Color {
-                r: 0.004,
-                g: 0.005,
-                b: 0.007,
+                r: 0.0025,
+                g: 0.003,
+                b: 0.0045,
                 a: 1.0,
             }),
+        );
+        self.text_renderer.render(
+            &self.gpu,
+            &mut enc,
+            swapchain_view,
+            swapchain_size,
+            &self.glyph_atlas,
+            &paint.text_quads,
         );
         for slot in &paint.viewports {
             if let Some(rt) = self.viewports.iter().find(|v| v.view_id == slot.view_id) {
@@ -165,19 +179,32 @@ impl EditorCompositor {
                             (slot.rect.width - 2.0).max(2.0),
                             (slot.rect.height - 2.0).max(2.0),
                         ],
-                        corner_radius: 7.0,
+                        corner_radius: 6.0,
                     },
                 );
             }
         }
-        self.text_renderer.render(
-            &self.gpu,
-            &mut enc,
-            swapchain_view,
-            swapchain_size,
-            &self.glyph_atlas,
-            &paint.text_quads,
-        );
+        // Top overlay layer ABOVE 3D viewports: uses dedicated buffers so write_buffer never aliases base layer!
+        if !paint.overlay_sdf_rects.is_empty() {
+            self.overlay_ui_renderer.render(
+                &self.gpu,
+                &mut enc,
+                swapchain_view,
+                swapchain_size,
+                &paint.overlay_sdf_rects,
+                None,
+            );
+        }
+        if !paint.overlay_text_quads.is_empty() {
+            self.overlay_text_renderer.render(
+                &self.gpu,
+                &mut enc,
+                swapchain_view,
+                swapchain_size,
+                &self.glyph_atlas,
+                &paint.overlay_text_quads,
+            );
+        }
         self.gpu.queue.submit(Some(enc.finish()));
     }
 }

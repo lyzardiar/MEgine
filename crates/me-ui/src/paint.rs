@@ -1,5 +1,9 @@
-//! Translates `UiTree` into `me_gpu::SdfRectInstance` batches, `TextQuadInstance` glyph batches,
-//! zero-copy `ViewportSlotRect`s, and an `accesskit::TreeUpdate` accessibility snapshot.
+//! Translates `UiTree` into layered GPU batches:
+//! 1. Base SDF rects + base text (below 3D viewports)
+//! 2. Zero-copy 3D `ViewportSlotRect`s
+//! 3. Overlay SDF rects + overlay text (floating viewport HUDs, dropdown menus, popovers ABOVE 3D viewports)
+//!
+//! Also emits an `accesskit::TreeUpdate` accessibility/automation snapshot.
 
 use crate::text::TextEngine;
 use crate::tree::{UiNodeId, UiRect, UiTree, WidgetKind};
@@ -17,21 +21,21 @@ pub struct PaintOutput {
     pub sdf_rects: Vec<SdfRectInstance>,
     pub text_quads: Vec<TextQuadInstance>,
     pub viewports: Vec<ViewportSlotRect>,
+    pub overlay_sdf_rects: Vec<SdfRectInstance>,
+    pub overlay_text_quads: Vec<TextQuadInstance>,
 }
 
 pub struct UiPainter;
 
 impl UiPainter {
-    /// Collect analytical SDF rects and viewport slots (headless / zero-GPU path).
     pub fn collect(tree: &UiTree) -> PaintOutput {
         let mut out = PaintOutput::default();
         if let Some(root) = tree.root() {
-            Self::walk(tree, root, [0.0; 4], None, &mut out);
+            Self::walk(tree, root, [0.0; 4], false, None, &mut out);
         }
         out
     }
 
-    /// Collect SDF rects, viewport slots, AND rasterized `cosmic-text` GPU glyph quads!
     pub fn collect_with_text(
         tree: &UiTree,
         gpu: &GpuDevice,
@@ -45,7 +49,7 @@ impl UiPainter {
                 atlas,
                 text_engine,
             };
-            Self::walk(tree, root, [0.0; 4], Some(&mut ctx), &mut out);
+            Self::walk(tree, root, [0.0; 4], false, Some(&mut ctx), &mut out);
         }
         out
     }
@@ -54,13 +58,16 @@ impl UiPainter {
         tree: &UiTree,
         id: UiNodeId,
         clip: [f32; 4],
+        in_overlay: bool,
         mut text_ctx: Option<&mut TextEmitCtx<'_>>,
         out: &mut PaintOutput,
     ) {
         let Some(node) = tree.get(id) else {
             return;
         };
+        let is_overlay = in_overlay || node.style.overlay;
         let r = node.computed_rect;
+
         if let WidgetKind::ViewportSlot { view_id, .. } = &node.kind {
             out.viewports.push(ViewportSlotRect {
                 view_id: *view_id,
@@ -68,7 +75,7 @@ impl UiPainter {
             });
         }
         if node.style.fill_color[3] > 0.001 || node.style.border_width > 0.0 {
-            out.sdf_rects.push(SdfRectInstance {
+            let inst = SdfRectInstance {
                 bounds: [r.x, r.y, r.width, r.height],
                 corner_radii: [node.style.corner_radius; 4],
                 fill_color: node.style.fill_color,
@@ -77,8 +84,13 @@ impl UiPainter {
                 border_width: node.style.border_width,
                 shadow_blur: node.style.shadow_blur,
                 shadow_offset_x: 0.0,
-                shadow_offset_y: if node.style.shadow_blur > 0.5 { 3.0 } else { 0.0 },
-            });
+                shadow_offset_y: if node.style.shadow_blur > 0.5 { 4.0 } else { 0.0 },
+            };
+            if is_overlay {
+                out.overlay_sdf_rects.push(inst);
+            } else {
+                out.sdf_rects.push(inst);
+            }
         }
 
         let effective_clip = if r.width > 0.0 && r.height > 0.0 {
@@ -88,6 +100,11 @@ impl UiPainter {
         };
 
         if let Some(ctx) = text_ctx.as_deref_mut() {
+            let target_text = if is_overlay {
+                &mut out.overlay_text_quads
+            } else {
+                &mut out.text_quads
+            };
             match &node.kind {
                 WidgetKind::Label { text, font_size } => {
                     ctx.text_engine.emit_text_quads(
@@ -99,20 +116,30 @@ impl UiPainter {
                         node.style.text_color,
                         effective_clip,
                         false,
-                        &mut out.text_quads,
+                        target_text,
                     );
                 }
                 WidgetKind::Button { label, .. } => {
+                    let text_rect = if node.style.text_align_left {
+                        UiRect {
+                            x: r.x + 10.0,
+                            y: r.y,
+                            width: (r.width - 14.0).max(4.0),
+                            height: r.height,
+                        }
+                    } else {
+                        r
+                    };
                     ctx.text_engine.emit_text_quads(
                         ctx.gpu,
                         ctx.atlas,
                         label,
-                        12.5,
-                        r,
+                        12.0,
+                        text_rect,
                         node.style.text_color,
                         effective_clip,
-                        true,
-                        &mut out.text_quads,
+                        !node.style.text_align_left,
+                        target_text,
                     );
                 }
                 WidgetKind::Toggle { label, checked } => {
@@ -125,12 +152,12 @@ impl UiPainter {
                         ctx.gpu,
                         ctx.atlas,
                         &display,
-                        12.5,
+                        12.0,
                         r,
                         node.style.text_color,
                         effective_clip,
                         false,
-                        &mut out.text_quads,
+                        target_text,
                     );
                 }
                 WidgetKind::TextInput {
@@ -140,7 +167,7 @@ impl UiPainter {
                     ..
                 } => {
                     let (shown, color) = if value.is_empty() && ime_preedit.is_empty() {
-                        (placeholder.as_str(), [0.52, 0.56, 0.64, 1.0])
+                        (placeholder.as_str(), [0.46, 0.50, 0.58, 1.0])
                     } else {
                         (value.as_str(), node.style.text_color)
                     };
@@ -148,12 +175,12 @@ impl UiPainter {
                         ctx.gpu,
                         ctx.atlas,
                         shown,
-                        13.0,
+                        12.5,
                         r,
                         color,
                         effective_clip,
                         false,
-                        &mut out.text_quads,
+                        target_text,
                     );
                 }
                 _ => {}
@@ -166,11 +193,17 @@ impl UiPainter {
             clip
         };
         for &child in &node.children {
-            Self::walk(tree, child, child_clip, text_ctx.as_deref_mut(), out);
+            Self::walk(
+                tree,
+                child,
+                child_clip,
+                is_overlay,
+                text_ctx.as_deref_mut(),
+                out,
+            );
         }
     }
 
-    /// Build an `accesskit::TreeUpdate` snapshot for Windows UIA accessibility & `me-agent` `ui.*`.
     pub fn build_accesskit_update(tree: &UiTree, focus: Option<UiNodeId>) -> TreeUpdate {
         let mut ak_nodes = Vec::with_capacity(tree.len());
         let root_ak = tree

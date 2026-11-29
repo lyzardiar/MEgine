@@ -42,6 +42,12 @@ pub struct UiStyle {
     pub border_color: [f32; 4],
     pub text_color: [f32; 4],
     pub clip_children: bool,
+    /// When true, renders in the top overlay layer ABOVE 3D viewports (for floating HUDs, menus, popovers).
+    pub overlay: bool,
+    /// Optional absolute `(x, y)` offset within parent (for floating HUDs, dropdowns, popovers).
+    pub absolute_pos: Option<[f32; 2]>,
+    /// When true, left-align button text instead of centering (for hierarchy trees, menus, fold headers).
+    pub text_align_left: bool,
 }
 
 impl Default for UiStyle {
@@ -60,6 +66,9 @@ impl Default for UiStyle {
             border_color: [0.0; 4],
             text_color: [0.92, 0.94, 0.98, 1.0],
             clip_children: false,
+            overlay: false,
+            absolute_pos: None,
+            text_align_left: false,
         }
     }
 }
@@ -225,29 +234,61 @@ impl UiTree {
         }
     }
 
-    /// Depth-first hit test returning the topmost interactive widget under `(px, py)`.
+    /// Depth-first hit test prioritizing `overlay` subtrees (floating HUDs/menus) above base panels.
     pub fn hit_test(&self, px: f32, py: f32) -> Option<UiNodeId> {
         let root = self.root?;
-        self.hit_test_recursive(root, px, py)
+        if let Some(hit) = self.hit_test_layer(root, px, py, false, true) {
+            return Some(hit);
+        }
+        self.hit_test_layer(root, px, py, false, false)
     }
 
-    fn hit_test_recursive(&self, id: UiNodeId, px: f32, py: f32) -> Option<UiNodeId> {
+    fn hit_test_layer(
+        &self,
+        id: UiNodeId,
+        px: f32,
+        py: f32,
+        in_overlay: bool,
+        want_overlay: bool,
+    ) -> Option<UiNodeId> {
         let node = self.nodes.get(id)?;
-        if !node.computed_rect.contains(px, py) {
+        let is_overlay = in_overlay || node.style.overlay;
+        let inside = node.computed_rect.contains(px, py);
+        // For overlay pass, keep descending even if parent rect doesn't clip absolute overlay children.
+        if !inside && (!want_overlay || is_overlay) {
             return None;
         }
         for &child in node.children.iter().rev() {
-            if let Some(hit) = self.hit_test_recursive(child, px, py) {
+            if let Some(hit) = self.hit_test_layer(child, px, py, is_overlay, want_overlay) {
                 return Some(hit);
             }
         }
-        Some(id)
+        if inside && is_overlay == want_overlay {
+            Some(id)
+        } else {
+            None
+        }
     }
 }
 
 fn to_taffy_style(s: &UiStyle) -> Style {
+    let (position, inset) = if let Some([x, y]) = s.absolute_pos {
+        (
+            Position::Absolute,
+            Rect {
+                left: LengthPercentageAuto::length(x),
+                top: LengthPercentageAuto::length(y),
+                right: LengthPercentageAuto::auto(),
+                bottom: LengthPercentageAuto::auto(),
+            },
+        )
+    } else {
+        (Position::Relative, Rect::auto())
+    };
     Style {
         display: Display::Flex,
+        position,
+        inset,
         flex_direction: match s.direction {
             FlexDir::Column => FlexDirection::Column,
             FlexDir::Row => FlexDirection::Row,

@@ -12,14 +12,13 @@ use crate::state::EditorState;
 use me_agent::{AgentRunState, ToolCallStatus, TurnRole};
 use me_ui::{FlexDir, UiNodeId, UiStyle, UiTree, WidgetKind};
 
-const BG_CHAT: [f32; 4] = [0.094, 0.098, 0.106, 1.0]; // #18191b VS Code dark panel
-const BG_COMPOSER: [f32; 4] = [0.118, 0.125, 0.141, 1.0];
-const BG_TIP: [f32; 4] = [0.135, 0.142, 0.162, 1.0];
-const BG_CHIP: [f32; 4] = [0.16, 0.17, 0.195, 1.0];
-const BORDER_SUBTLE: [f32; 4] = [0.22, 0.235, 0.265, 1.0];
-const TEXT_PRIMARY: [f32; 4] = [0.92, 0.94, 0.97, 1.0];
-const TEXT_MUTED: [f32; 4] = [0.56, 0.60, 0.67, 1.0];
-const ACCENT_BLUE: [f32; 4] = [0.24, 0.54, 0.96, 1.0];
+const BG_CHAT: [f32; 4] = [0.075, 0.082, 0.106, 1.0]; // Harmonized with OLED IDE panel
+const BG_COMPOSER: [f32; 4] = [0.106, 0.118, 0.153, 1.0];
+const BG_TIP: [f32; 4] = [0.130, 0.142, 0.180, 1.0];
+const BG_CHIP: [f32; 4] = [0.145, 0.160, 0.205, 1.0];
+const BORDER_SUBTLE: [f32; 4] = [0.165, 0.184, 0.235, 1.0];
+const TEXT_PRIMARY: [f32; 4] = [0.93, 0.94, 0.97, 1.0];
+const TEXT_MUTED: [f32; 4] = [0.54, 0.58, 0.67, 1.0];
 
 fn pill_style(w: f32, h: f32, fill: [f32; 4], text: [f32; 4]) -> UiStyle {
     UiStyle {
@@ -184,8 +183,8 @@ pub fn build_agent_panel(
                     height: Some(22.0),
                     corner_radius: 4.0,
                     border_width: if is_active { 1.0 } else { 0.0 },
-                    fill_color: if is_active { [0.16, 0.24, 0.36, 1.0] } else { BG_CHIP },
-                    border_color: ACCENT_BLUE,
+                    fill_color: if is_active { state.accent.soft_tint() } else { BG_CHIP },
+                    border_color: state.accent.color(),
                     text_color: TEXT_PRIMARY,
                     ..Default::default()
                 },
@@ -419,7 +418,7 @@ pub fn build_agent_panel(
 
     // 3a. Mid-task Steering Tip / Active Queue Banner
     let tip_text = if state.agent.steer_queue.is_empty() {
-        "Tip: Steer mid-task with follow-up messages (queued in order).".to_string()
+        "Tip: Send follow-ups mid-task to steer in order.".to_string()
     } else {
         format!(
             "Queued follow-ups ({}): {}",
@@ -531,7 +530,7 @@ pub fn build_agent_panel(
             corner_radius: 5.0,
             border_width: 1.0,
             fill_color: [0.085, 0.092, 0.108, 1.0],
-            border_color: if prompt_focused { ACCENT_BLUE } else { BORDER_SUBTLE },
+            border_color: if prompt_focused { state.accent.color() } else { BORDER_SUBTLE },
             text_color: TEXT_PRIMARY,
             ..Default::default()
         },
@@ -578,7 +577,7 @@ pub fn build_agent_panel(
     let send_btn = tree.spawn(
         "AgentSendBtn",
         WidgetKind::Button { label: send_label.into(), hovered: false, pressed: false },
-        pill_style(46.0, 24.0, ACCENT_BLUE, [1.0, 1.0, 1.0, 1.0]),
+        pill_style(46.0, 24.0, state.accent.color(), [1.0, 1.0, 1.0, 1.0]),
     );
     tree.add_child(footer, mode_btn);
     tree.add_child(footer, model_btn);

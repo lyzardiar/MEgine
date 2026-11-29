@@ -1,11 +1,14 @@
 //! Full interactive input controller for `me-editor`:
 //! - Real typing + Backspace + Enter + Windows IME into Agent Chat & Hierarchy Search
 //! - RMB Orbit / MMB Pan / Wheel Zoom / F Focus / WASD+QE Fly Camera
-//! - Live horizontal drag Scrub on Inspector Transform XYZ & clickable/draggable Material/Light Sliders
-//! - Full UI click routing across Toolbar, Hierarchy, Assets, Inspector, and VS Code Agent Panel.
+//! - Live horizontal drag Scrub on Inspector Transform XYZ & fine-track Sliders
+//! - Draggable Panel Splitters (`Splitter_Left`, `Splitter_Insp`, `Splitter_Agent`, `Splitter_Bottom`)
+//! - Full UI routing across Top-Bar Dropdown Menus, Activity Rail, Viewport HUD, Inspector, Assets & Agent.
 
 use crate::inspector_panel::COLOR_SWATCHES;
-use crate::state::{AssetFilter, BottomTab, EditorState, FocusedInput};
+use crate::state::{
+    AssetFilter, BottomTab, CenterTab, EditorState, FocusedInput, OpenMenu, RailTab,
+};
 use me_agent::{AgentRunState, ContextAttachment};
 use me_app::App;
 use me_base::{Quat, Vec2, Vec3};
@@ -23,13 +26,18 @@ enum ActiveDrag {
     Orbit,
     Pan,
     ScrubTransform {
-        kind: String, // "Pos_X", "Scale_Y", etc.
+        kind: String,
         start_x: f32,
         initial: LocalTransform,
     },
     Slider {
         id: String,
         rect: UiRect,
+    },
+    Splitter {
+        id: String,
+        start_pos: [f32; 2],
+        start_val: f32,
     },
 }
 
@@ -56,7 +64,6 @@ impl EditorInputController {
             PhysicalKey::Unidentified(_) => None,
         };
 
-        // 1. When a text input is focused, route typing/Backspace/Enter/Escape cleanly!
         if state.focused_input != FocusedInput::None {
             if !pressed {
                 return;
@@ -103,54 +110,36 @@ impl EditorInputController {
             return;
         }
 
-        // 2. Global editor shortcuts when no text input is focused
         let Some(code) = code else { return };
         match code {
+            KeyCode::Escape if pressed => state.open_menu = OpenMenu::None,
             KeyCode::KeyZ if pressed && ctrl => {
                 let _ = state.undo(app);
             }
             KeyCode::KeyY if pressed && ctrl => {
                 let _ = state.redo(app);
             }
-            KeyCode::KeyD if pressed && ctrl => {
-                state.duplicate_selected(app);
-            }
-            KeyCode::KeyS if pressed && ctrl => {
-                state.save_current_scene(app);
-            }
-            KeyCode::Delete if pressed => {
-                state.delete_selected(app);
-            }
-            KeyCode::KeyF if pressed && !ctrl => {
-                state.focus_selected(app);
-            }
+            KeyCode::KeyD if pressed && ctrl => state.duplicate_selected(app),
+            KeyCode::KeyS if pressed && ctrl => state.save_current_scene(app),
+            KeyCode::Delete if pressed => state.delete_selected(app),
+            KeyCode::KeyF if pressed && !ctrl => state.focus_selected(app),
             KeyCode::KeyW if !ctrl => {
                 if pressed {
                     state.gizmo_mode = GizmoMode::Translate;
                 }
                 self.move_axes[2] = if pressed { -1.0 } else { 0.0 };
             }
-            KeyCode::KeyS if !ctrl => {
-                self.move_axes[2] = if pressed { 1.0 } else { 0.0 };
-            }
-            KeyCode::KeyA if !ctrl => {
-                self.move_axes[0] = if pressed { -1.0 } else { 0.0 };
-            }
-            KeyCode::KeyD if !ctrl => {
-                self.move_axes[0] = if pressed { 1.0 } else { 0.0 };
-            }
-            KeyCode::KeyQ if !ctrl => {
-                self.move_axes[1] = if pressed { -1.0 } else { 0.0 };
-            }
+            KeyCode::KeyS if !ctrl => self.move_axes[2] = if pressed { 1.0 } else { 0.0 },
+            KeyCode::KeyA if !ctrl => self.move_axes[0] = if pressed { -1.0 } else { 0.0 },
+            KeyCode::KeyD if !ctrl => self.move_axes[0] = if pressed { 1.0 } else { 0.0 },
+            KeyCode::KeyQ if !ctrl => self.move_axes[1] = if pressed { -1.0 } else { 0.0 },
             KeyCode::KeyE if !ctrl => {
                 if pressed {
                     state.gizmo_mode = GizmoMode::Rotate;
                 }
                 self.move_axes[1] = if pressed { 1.0 } else { 0.0 };
             }
-            KeyCode::KeyR if pressed && !ctrl => {
-                state.gizmo_mode = GizmoMode::Scale;
-            }
+            KeyCode::KeyR if pressed && !ctrl => state.gizmo_mode = GizmoMode::Scale,
             KeyCode::Space if pressed => {
                 if state.is_playing {
                     state.exit_play_mode(app);
@@ -158,15 +147,9 @@ impl EditorInputController {
                     state.enter_play_mode(app);
                 }
             }
-            KeyCode::Digit1 if pressed => {
-                app.world.resource_mut::<ExtractedScene>().debug_mode = DebugViewMode::Lit;
-            }
-            KeyCode::Digit2 if pressed => {
-                app.world.resource_mut::<ExtractedScene>().debug_mode = DebugViewMode::Normal;
-            }
-            KeyCode::Digit3 if pressed => {
-                app.world.resource_mut::<ExtractedScene>().debug_mode = DebugViewMode::Albedo;
-            }
+            KeyCode::Digit1 if pressed => app.world.resource_mut::<ExtractedScene>().debug_mode = DebugViewMode::Lit,
+            KeyCode::Digit2 if pressed => app.world.resource_mut::<ExtractedScene>().debug_mode = DebugViewMode::Normal,
+            KeyCode::Digit3 if pressed => app.world.resource_mut::<ExtractedScene>().debug_mode = DebugViewMode::Albedo,
             _ => {}
         }
     }
@@ -223,6 +206,13 @@ impl EditorInputController {
                 let t = ((x - rect.x) / rect.width.max(1.0)).clamp(0.0, 1.0);
                 apply_slider_value(&id, t, state, app);
             }
+            ActiveDrag::Splitter { id, start_pos, start_val } => match id.as_str() {
+                "Splitter_Left" => state.left_w = (start_val + (x - start_pos[0])).clamp(165.0, 360.0),
+                "Splitter_Insp" => state.insp_w = (start_val - (x - start_pos[0])).clamp(220.0, 420.0),
+                "Splitter_Agent" => state.agent_w = (start_val - (x - start_pos[0])).clamp(240.0, 520.0),
+                "Splitter_Bottom" => state.bottom_h = (start_val - (y - start_pos[1])).clamp(115.0, 360.0),
+                _ => {}
+            },
         }
     }
 
@@ -245,7 +235,6 @@ impl EditorInputController {
         renderer: Option<&mut SceneRenderer>,
     ) {
         if btn_state == ElementState::Released {
-            // If releasing a transform scrub, commit final transform into TransactionLog for Undo!
             if let Some(ActiveDrag::ScrubTransform { initial, .. }) = self.active_drag.take()
                 && let Some(e) = state.selected
                 && let Some(final_tr) = app.world.get::<LocalTransform>(e).copied()
@@ -261,12 +250,17 @@ impl EditorInputController {
         }
 
         let Some(hit_id) = tree.hit_test(self.cursor_px[0], self.cursor_px[1]) else {
+            state.open_menu = OpenMenu::None;
             return;
         };
         let Some(node) = tree.get(hit_id) else {
             return;
         };
-        let (name, rect) = if node.name.ends_with("_Fill")
+        let is_sub_part = node.name.ends_with("_Fill")
+            || node.name.ends_with("_Track")
+            || node.name.ends_with("_Thumb")
+            || node.name.ends_with("_Stripe");
+        let (name, rect) = if is_sub_part
             && let Some(pid) = node.parent
             && let Some(parent) = tree.get(pid)
         {
@@ -275,22 +269,40 @@ impl EditorInputController {
             (node.name.clone(), node.computed_rect)
         };
 
-        // RMB / MMB inside 3D viewport start Orbit / Pan
         if button == MouseButton::Right && name == "scene_view" {
             self.active_drag = Some(ActiveDrag::Orbit);
+            state.open_menu = OpenMenu::None;
             return;
         }
         if button == MouseButton::Middle && name == "scene_view" {
             self.active_drag = Some(ActiveDrag::Pan);
+            state.open_menu = OpenMenu::None;
             return;
         }
         if button != MouseButton::Left {
             return;
         }
 
-        // Unfocus text inputs unless clicking directly on them
         if name != "AgentPromptInput" && name != "HierarchySearchInput" {
             state.focused_input = FocusedInput::None;
+        }
+
+        // Draggable Panel Splitters
+        if name.starts_with("Splitter_") {
+            let start_val = match name.as_str() {
+                "Splitter_Left" => state.left_w,
+                "Splitter_Insp" => state.insp_w,
+                "Splitter_Agent" => state.agent_w,
+                "Splitter_Bottom" => state.bottom_h,
+                _ => 200.0,
+            };
+            self.active_drag = Some(ActiveDrag::Splitter {
+                id: name,
+                start_pos: self.cursor_px,
+                start_val,
+            });
+            state.open_menu = OpenMenu::None;
+            return;
         }
 
         // Inspector Drag Scrub / Sliders
@@ -303,20 +315,59 @@ impl EditorInputController {
                 start_x: self.cursor_px[0],
                 initial,
             });
+            state.open_menu = OpenMenu::None;
             return;
         }
         if name.starts_with("Slider_") {
             let t = ((self.cursor_px[0] - rect.x) / rect.width.max(1.0)).clamp(0.0, 1.0);
             apply_slider_value(&name, t, state, app);
             self.active_drag = Some(ActiveDrag::Slider { id: name, rect });
+            state.open_menu = OpenMenu::None;
             return;
+        }
+
+        // Top-Bar Menu & Add Component Popover Triggers
+        match name.as_str() {
+            "Menu_File" => {
+                state.open_menu = if state.open_menu == OpenMenu::File { OpenMenu::None } else { OpenMenu::File };
+                return;
+            }
+            "Menu_Edit" => {
+                state.open_menu = if state.open_menu == OpenMenu::Edit { OpenMenu::None } else { OpenMenu::Edit };
+                return;
+            }
+            "Menu_GameObject" => {
+                state.open_menu = if state.open_menu == OpenMenu::GameObject { OpenMenu::None } else { OpenMenu::GameObject };
+                return;
+            }
+            "Menu_Window" => {
+                state.open_menu = if state.open_menu == OpenMenu::Window { OpenMenu::None } else { OpenMenu::Window };
+                return;
+            }
+            "OpenAddCompBtn" => {
+                state.last_add_comp_pos = [rect.x, rect.y];
+                state.open_menu = if state.open_menu == OpenMenu::AddComponent {
+                    OpenMenu::None
+                } else {
+                    OpenMenu::AddComponent
+                };
+                return;
+            }
+            _ => {
+                state.open_menu = OpenMenu::None;
+            }
         }
 
         match name.as_str() {
             "AgentPromptInput" => state.focused_input = FocusedInput::AgentPrompt,
             "HierarchySearchInput" => state.focused_input = FocusedInput::HierarchySearch,
             "SaveSceneBtn" => state.save_current_scene(app),
+            "ResetDefaultSceneBtn" => state.reset_default_scene(app),
             "LoadSunTempleBtn" => state.load_suntemple_into_viewport(app, renderer),
+            "AccentBtn" => {
+                state.accent = state.accent.next();
+                state.log("THEME", format!("Theme accent -> {}", state.accent.label()));
+            }
             "PlayButton" => {
                 if state.is_playing {
                     state.exit_play_mode(app);
@@ -324,6 +375,33 @@ impl EditorInputController {
                     state.enter_play_mode(app);
                 }
             }
+            "CenterTab_Scene" => state.center_tab = CenterTab::Scene,
+            "CenterTab_Game" => state.center_tab = CenterTab::Game,
+            "CenterTab_Animator" => state.center_tab = CenterTab::Animator,
+            "CenterTab_Timeline" => state.center_tab = CenterTab::Timeline,
+            "CamPreset_X" => state.set_camera_preset("X", app),
+            "CamPreset_Y" => state.set_camera_preset("Y", app),
+            "CamPreset_Z" => state.set_camera_preset("Z", app),
+            "CamPreset_Persp" => state.set_camera_preset("Persp", app),
+            "Rail_Scene" => {
+                state.rail_tab = RailTab::Scene;
+                state.center_tab = CenterTab::Scene;
+            }
+            "Rail_Assets" => {
+                state.rail_tab = RailTab::Assets;
+                state.bottom_tab = BottomTab::Assets;
+            }
+            "Rail_Console" => {
+                state.rail_tab = RailTab::Console;
+                state.bottom_tab = BottomTab::Console;
+            }
+            "Rail_Profiler" => {
+                state.rail_tab = RailTab::Profiler;
+                state.bottom_tab = BottomTab::Profiler;
+            }
+            "Fold_Transform" => state.fold_transform = !state.fold_transform,
+            "Fold_Mesh" => state.fold_mesh = !state.fold_mesh,
+            "Fold_Light" => state.fold_light = !state.fold_light,
             "GizmoMoveBtn" => state.gizmo_mode = GizmoMode::Translate,
             "GizmoRotBtn" => state.gizmo_mode = GizmoMode::Rotate,
             "GizmoScaleBtn" => state.gizmo_mode = GizmoMode::Scale,
@@ -340,6 +418,7 @@ impl EditorInputController {
             "CopilotButton" | "AgentCloseBtn" => state.show_agent_panel = !state.show_agent_panel,
             "CreateCubeBtn" => state.spawn_primitive("cube", app),
             "CreateSphereBtn" => state.spawn_primitive("sphere", app),
+            "CreatePlaneBtn" => state.spawn_primitive("plane", app),
             "CreateLightBtn" => state.spawn_primitive("light", app),
             "HierDupBtn" | "InspDupBtn" => state.duplicate_selected(app),
             "HierDelBtn" | "InspDelBtn" => state.delete_selected(app),
@@ -353,6 +432,11 @@ impl EditorInputController {
             "Tab_Console" => state.bottom_tab = BottomTab::Console,
             "Tab_Profiler" => state.bottom_tab = BottomTab::Profiler,
             "Tab_History" => state.bottom_tab = BottomTab::History,
+            "AssetDir_Root" => state.navigate_to_subdir(""),
+            "AssetDir_Samples" => state.navigate_to_subdir("samples-v2"),
+            "AssetDir_Sun" => state.navigate_to_subdir("samples-v2/orca-suntemple"),
+            "AssetDir_Crates" => state.navigate_to_subdir("crates"),
+            "AssetDir_Plugins" => state.navigate_to_subdir("plugins"),
             "AssetUpBtn" => {
                 if let Some(p) = state.current_dir.parent() {
                     state.current_dir = p.to_path_buf();

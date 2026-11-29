@@ -4,7 +4,7 @@ use me_app::App;
 use me_asset::{cook_gltf_mesh, CookCache, CookKey};
 use me_base::Vec3;
 use me_ecs::{Entity, LocalTransform, WorldTransform};
-use me_render::{MeshRenderer, SceneRenderer};
+use me_render::{Camera3D, DirectionalLight, MeshRenderer, PointLight, SceneRenderer};
 use me_scene::{SceneName, SceneTag};
 use std::path::{Path, PathBuf};
 
@@ -13,6 +13,65 @@ pub struct ImportedSceneBounds {
     pub total_tris: usize,
     pub center: Vec3,
     pub extent: f32,
+}
+
+/// Spawn default studio scene entities (Camera with alpha=0 sky gradient + Lights + PBR Props).
+pub fn populate_default_scene(app: &mut App) {
+    app.world.spawn((
+        SceneName("MainCamera".into()),
+        Camera3D { clear_color: [0.0, 0.0, 0.0, 0.0], ..Default::default() },
+        LocalTransform::from_translation(Vec3::new(0.4, 2.3, 5.4)),
+        WorldTransform::IDENTITY,
+    ));
+    app.world.spawn((
+        SceneName("Sun".into()),
+        DirectionalLight::default(),
+        LocalTransform::IDENTITY,
+        WorldTransform::IDENTITY,
+    ));
+    app.world.spawn((
+        SceneName("WarmKeyLight".into()),
+        PointLight { color: [1.0, 0.78, 0.45], intensity: 14.0, range: 14.0 },
+        LocalTransform::from_translation(Vec3::new(2.5, 2.8, 2.2)),
+        WorldTransform::IDENTITY,
+    ));
+    app.world.spawn((
+        SceneName("Ground".into()),
+        MeshRenderer {
+            mesh_id: 2,
+            base_color: [0.055, 0.062, 0.082, 1.0],
+            metallic: 0.15,
+            roughness: 0.62,
+            ..Default::default()
+        },
+        LocalTransform::IDENTITY,
+        WorldTransform::IDENTITY,
+    ));
+    app.world.spawn((
+        SceneName("HeroSphere".into()),
+        MeshRenderer {
+            mesh_id: 1,
+            base_color: [0.92, 0.32, 0.42, 1.0],
+            metallic: 0.78,
+            roughness: 0.20,
+            ..Default::default()
+        },
+        LocalTransform::from_translation(Vec3::new(0.4, 0.75, 0.0)),
+        WorldTransform::IDENTITY,
+    ));
+    app.world.spawn((
+        SceneName("AccentCube".into()),
+        MeshRenderer {
+            mesh_id: 0,
+            base_color: [0.24, 0.58, 0.94, 1.0],
+            metallic: 0.30,
+            roughness: 0.32,
+            ..Default::default()
+        },
+        LocalTransform::from_translation(Vec3::new(-1.5, 0.55, -0.4)),
+        WorldTransform::IDENTITY,
+    ));
+    app.tick(0.0);
 }
 
 pub fn import_single_glb(

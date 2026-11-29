@@ -41,6 +41,19 @@ fn tonemap_agx(val: vec3<f32>) -> vec3<f32> {
 
 @fragment
 fn fs_tonemap(in: VsOut) -> @location(0) vec4<f32> {
-    let hdr = textureSample(hdr_tex, hdr_sampler, in.uv).rgb;
-    return vec4<f32>(tonemap_agx(hdr), 1.0);
+    let hdr = textureSample(hdr_tex, hdr_sampler, in.uv);
+    var col = hdr.rgb;
+    if (hdr.a < 0.995) {
+        let t = clamp(in.uv.y, 0.0, 1.0);
+        let zenith = vec3<f32>(0.004, 0.007, 0.016);
+        let horizon = vec3<f32>(0.014, 0.020, 0.036);
+        let nadir = vec3<f32>(0.004, 0.005, 0.009);
+        let sky = select(
+            mix(horizon, nadir, clamp((t - 0.56) / 0.44, 0.0, 1.0)),
+            mix(zenith, horizon, pow(clamp(t / 0.56, 0.0, 1.0), 1.4)),
+            t < 0.56,
+        );
+        col = mix(sky, col, clamp(hdr.a, 0.0, 1.0));
+    }
+    return vec4<f32>(tonemap_agx(col), 1.0);
 }

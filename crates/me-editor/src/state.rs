@@ -1,10 +1,12 @@
 //! Full interactive editor state:
-//! - Orbit/FPS 3D camera + `F` focus + World Grid / XYZ Gizmo toggles
+//! - Orbit/FPS 3D camera + `F` focus + `+X/+Y/+Z/3D` presets + World Grid / XYZ Gizmo toggles
 //! - Real scene CRUD (spawn/duplicate/delete/edit transform/material/light) backed by `TransactionLog`
 //! - Real disk asset browser + live Console log stream + Profiler frame-time ring
-//! - VS Code-style `AgentOrchestrator` + focused text input routing (Chat / Search).
+//! - VS Code-style `AgentOrchestrator` + focused text input routing (Chat / Search)
+//! - Cocos PinK × Unity IDE shell state (theme accent, tabs, dropdown menus, splitters, folds).
 
 use crate::asset_import;
+pub use crate::theme_ext::{AccentPreset, CenterTab, OpenMenu, RailTab};
 use me_agent::{
     AgentHost, AgentKernel, AgentOrchestrator, AgentSandboxConfig, ContextAttachment, StepOutcome,
 };
@@ -17,6 +19,7 @@ use me_scene::{
     SceneName, SceneOp, TransactionBatch, TransactionLog,
 };
 use std::collections::VecDeque;
+use std::f32::consts::FRAC_PI_2;
 use std::path::PathBuf;
 
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
@@ -67,6 +70,21 @@ pub struct EditorState {
     pub is_playing: bool,
     edit_snapshot: Option<SceneAsset>,
 
+    // IDE Shell & Cocos PinK × Unity Layout State
+    pub accent: AccentPreset,
+    pub center_tab: CenterTab,
+    pub open_menu: OpenMenu,
+    pub rail_tab: RailTab,
+    pub left_w: f32,
+    pub insp_w: f32,
+    pub agent_w: f32,
+    pub bottom_h: f32,
+    pub fold_transform: bool,
+    pub fold_mesh: bool,
+    pub fold_light: bool,
+    pub last_add_comp_pos: [f32; 2],
+    pub active_scene_name: String,
+
     // 3D Orbit / Fly camera state
     pub cam_target: Vec3,
     pub cam_yaw: f32,
@@ -96,6 +114,8 @@ pub struct EditorState {
     pub agent_panel_maximized: bool,
     pub status_message: String,
     pub last_frame_ms: f32,
+    pub render_cpu_ms: f32,
+    pub fps_ewma: f32,
 }
 
 impl Default for EditorState {
@@ -112,10 +132,23 @@ impl Default for EditorState {
             show_grid: true,
             is_playing: false,
             edit_snapshot: None,
+            accent: AccentPreset::Pink,
+            center_tab: CenterTab::Scene,
+            open_menu: OpenMenu::None,
+            rail_tab: RailTab::Scene,
+            left_w: 224.0,
+            insp_w: 282.0,
+            agent_w: 334.0,
+            bottom_h: 162.0,
+            fold_transform: false,
+            fold_mesh: false,
+            fold_light: false,
+            last_add_comp_pos: [1040.0, 620.0],
+            active_scene_name: "Main.mscene.ron".into(),
             cam_target: Vec3::new(-0.3, 0.7, 0.0),
-            cam_yaw: 0.25,
+            cam_yaw: 0.30,
             cam_pitch: -0.32,
-            cam_distance: 6.2,
+            cam_distance: 5.8,
             focused_input: FocusedInput::None,
             hierarchy_search: String::new(),
             agent_draft: String::new(),
@@ -132,12 +165,13 @@ impl Default for EditorState {
             show_agent_panel: true,
             show_sessions_drawer: false,
             agent_panel_maximized: false,
-            status_message: "Ready · RMB Orbit | MMB Pan | Wheel Zoom | W/E/R Gizmo | F Focus"
-                .into(),
-            last_frame_ms: 0.0,
+            status_message: "MEngine v2 · PinK Studio ready (Vulkan Zero-Copy)".into(),
+            last_frame_ms: 1.4,
+            render_cpu_ms: 1.4,
+            fps_ewma: 240.0,
         };
         s.refresh_disk_entries();
-        s.log("INFO", "MEngine v2 Native Editor ready (wgpu 30 · Zero-Copy)");
+        s.log("INFO", "MEngine v2 PinK Studio initialized (wgpu 30 · Zero-Copy)");
         s
     }
 }
@@ -152,12 +186,17 @@ impl EditorState {
         self.console_logs.push_back(ConsoleEntry { level, message });
     }
 
-    pub fn push_frame_ms(&mut self, ms: f32) {
-        self.last_frame_ms = ms;
+    pub fn record_frame_timing(&mut self, cpu_ms: f32, frame_dt_ms: f32) {
+        self.render_cpu_ms = self.render_cpu_ms * 0.85 + cpu_ms * 0.15;
+        self.last_frame_ms = cpu_ms;
+        if frame_dt_ms > 0.05 && frame_dt_ms < 500.0 {
+            let inst_fps = 1000.0 / frame_dt_ms;
+            self.fps_ewma = self.fps_ewma * 0.88 + inst_fps * 0.12;
+        }
         if self.frame_ms_history.len() >= 40 {
             self.frame_ms_history.pop_front();
         }
-        self.frame_ms_history.push_back(ms);
+        self.frame_ms_history.push_back(cpu_ms);
     }
 
     pub fn apply_camera_to_world(&self, app: &mut App) {
@@ -172,6 +211,29 @@ impl EditorState {
         }
     }
 
+    pub fn set_camera_preset(&mut self, preset: &str, app: &mut App) {
+        match preset {
+            "X" => {
+                self.cam_yaw = FRAC_PI_2;
+                self.cam_pitch = -0.02;
+            }
+            "Y" => {
+                self.cam_yaw = 0.0;
+                self.cam_pitch = -1.42;
+            }
+            "Z" => {
+                self.cam_yaw = 0.0;
+                self.cam_pitch = -0.02;
+            }
+            _ => {
+                self.cam_yaw = 0.30;
+                self.cam_pitch = -0.32;
+            }
+        }
+        self.apply_camera_to_world(app);
+        self.log("CAM", format!("Viewport camera -> {preset} view"));
+    }
+
     pub fn focus_selected(&mut self, app: &mut App) {
         if let Some(e) = self.selected
             && let Some(tr) = app.world.get::<LocalTransform>(e)
@@ -180,6 +242,25 @@ impl EditorState {
             self.cam_distance = self.cam_distance.clamp(2.5, 14.0);
             self.apply_camera_to_world(app);
             self.log("INFO", "Focused camera on selected entity");
+        }
+    }
+
+    pub fn select_by_name(&mut self, app: &mut App, target: &str) {
+        let mut q = app.world.query::<(Entity, &SceneName)>();
+        if let Some((e, _)) = q.iter(&app.world).find(|(_, n)| n.0 == target) {
+            self.select_entity(Some(e), app);
+        }
+    }
+
+    pub fn navigate_to_subdir(&mut self, rel: &str) {
+        let dir = if rel.is_empty() {
+            self.project_root.clone()
+        } else {
+            self.project_root.join(rel)
+        };
+        if dir.is_dir() {
+            self.current_dir = dir;
+            self.refresh_disk_entries();
         }
     }
 
@@ -195,30 +276,41 @@ impl EditorState {
                 continue;
             }
             let is_dir = p.is_dir();
-            let ext = p
-                .extension()
-                .and_then(|e| e.to_str())
-                .unwrap_or("")
-                .to_ascii_lowercase();
+            let ext = p.extension().and_then(|e| e.to_str()).unwrap_or("").to_ascii_lowercase();
             let pass = is_dir
                 || match self.asset_filter {
                     AssetFilter::All => true,
                     AssetFilter::Scenes => name.ends_with(".mscene.ron") || ext == "ron",
                     AssetFilter::Models => ext == "glb" || ext == "gltf",
-                    AssetFilter::Scripts => ext == "js" || ext == "ts",
+                    AssetFilter::Scripts => ext == "js" || ext == "ts" || ext == "rs",
                     AssetFilter::Textures => matches!(ext.as_str(), "png" | "jpg" | "jpeg" | "hdr"),
                 };
             if pass {
-                self.disk_entries.push(DiskAssetEntry {
-                    name,
-                    path: p,
-                    is_dir,
-                    ext,
-                });
+                self.disk_entries.push(DiskAssetEntry { name, path: p, is_dir, ext });
             }
         }
         self.disk_entries
             .sort_by(|a, b| b.is_dir.cmp(&a.is_dir).then_with(|| a.name.cmp(&b.name)));
+    }
+
+    pub fn reset_default_scene(&mut self, app: &mut App) {
+        let existing: Vec<Entity> = app
+            .world
+            .query_filtered::<Entity, me_ecs::With<LocalTransform>>()
+            .iter(&app.world)
+            .collect();
+        for e in existing {
+            let _ = app.world.despawn(e);
+        }
+        asset_import::populate_default_scene(app);
+        self.active_scene_name = "Main.mscene.ron".into();
+        self.cam_target = Vec3::new(-0.3, 0.7, 0.0);
+        self.cam_yaw = 0.30;
+        self.cam_pitch = -0.32;
+        self.cam_distance = 5.8;
+        self.apply_camera_to_world(app);
+        self.select_by_name(app, "HeroSphere");
+        self.log("SCENE", "Reset to default studio scene");
     }
 
     pub fn enter_play_mode(&mut self, app: &mut App) -> f64 {
@@ -297,13 +389,10 @@ impl EditorState {
                 .get::<SceneName>(e)
                 .map(|n| n.0.clone())
                 .unwrap_or_else(|| format!("Entity#{}", e.index()));
-            self.agent
-                .sessions
-                .active_mut()
-                .attach(ContextAttachment::Entity {
-                    name: name.clone(),
-                    entity_bits: e.to_bits(),
-                });
+            self.agent.sessions.active_mut().attach(ContextAttachment::Entity {
+                name: name.clone(),
+                entity_bits: e.to_bits(),
+            });
             self.status_message = format!("Selected `{name}`");
         }
     }
@@ -312,26 +401,10 @@ impl EditorState {
         let count = app.world.entities().len();
         let offset_x = ((count % 5) as f32 - 2.0) * 1.1;
         let (name, mesh, light) = match kind {
-            "sphere" => (
-                format!("Sphere_{count}"),
-                Some((1, [0.92, 0.45, 0.24, 1.0], 0.5, 0.25, 0)),
-                None,
-            ),
-            "plane" => (
-                format!("Plane_{count}"),
-                Some((2, [0.42, 0.46, 0.52, 1.0], 0.05, 0.8, 0)),
-                None,
-            ),
-            "light" => (
-                format!("PointLight_{count}"),
-                None,
-                Some(([1.0, 0.82, 0.52], 12.0, 14.0)),
-            ),
-            _ => (
-                format!("Cube_{count}"),
-                Some((0, [0.28, 0.62, 0.96, 1.0], 0.2, 0.35, 0)),
-                None,
-            ),
+            "sphere" => (format!("Sphere_{count}"), Some((1, [0.92, 0.45, 0.24, 1.0], 0.5, 0.25, 0)), None),
+            "plane" => (format!("Plane_{count}"), Some((2, [0.42, 0.46, 0.52, 1.0], 0.05, 0.8, 0)), None),
+            "light" => (format!("PointLight_{count}"), None, Some(([1.0, 0.82, 0.52], 12.0, 14.0))),
+            _ => (format!("Cube_{count}"), Some((0, [0.28, 0.62, 0.96, 1.0], 0.2, 0.35, 0)), None),
         };
         let batch = TransactionBatch {
             label: format!("create_{kind}"),
@@ -354,27 +427,10 @@ impl EditorState {
 
     pub fn duplicate_selected(&mut self, app: &mut App) {
         let Some(e) = self.selected else { return };
-        let Some(tr) = app.world.get::<LocalTransform>(e).copied() else {
-            return;
-        };
-        let name = app
-            .world
-            .get::<SceneName>(e)
-            .map(|n| format!("{}_Copy", n.0))
-            .unwrap_or_else(|| "Entity_Copy".into());
-        let mesh = app.world.get::<MeshRenderer>(e).map(|m| {
-            (
-                m.mesh_id,
-                m.base_color,
-                m.metallic,
-                m.roughness,
-                m.shading_model,
-            )
-        });
-        let point_light = app
-            .world
-            .get::<PointLight>(e)
-            .map(|l| (l.color, l.intensity, l.range));
+        let Some(tr) = app.world.get::<LocalTransform>(e).copied() else { return };
+        let name = app.world.get::<SceneName>(e).map(|n| format!("{}_Copy", n.0)).unwrap_or_else(|| "Entity_Copy".into());
+        let mesh = app.world.get::<MeshRenderer>(e).map(|m| (m.mesh_id, m.base_color, m.metallic, m.roughness, m.shading_model));
+        let point_light = app.world.get::<PointLight>(e).map(|l| (l.color, l.intensity, l.range));
         let batch = TransactionBatch {
             label: format!("duplicate_{name}"),
             ops: vec![SceneOp::Spawn {
@@ -402,25 +458,16 @@ impl EditorState {
         }
         let batch = TransactionBatch {
             label: "delete_entity".into(),
-            ops: vec![SceneOp::Despawn {
-                entity_bits: e.to_bits(),
-            }],
+            ops: vec![SceneOp::Despawn { entity_bits: e.to_bits() }],
         };
         if self.commit_tx(app, batch).is_some() {
             self.selected = None;
         }
     }
 
-    pub fn edit_selected_transform(
-        &mut self,
-        app: &mut App,
-        mut f: impl FnMut(&mut LocalTransform),
-        label: &str,
-    ) {
+    pub fn edit_selected_transform(&mut self, app: &mut App, mut f: impl FnMut(&mut LocalTransform), label: &str) {
         let Some(e) = self.selected else { return };
-        let Some(mut tr) = app.world.get::<LocalTransform>(e).copied() else {
-            return;
-        };
+        let Some(mut tr) = app.world.get::<LocalTransform>(e).copied() else { return };
         f(&mut tr);
         let batch = TransactionBatch {
             label: label.into(),
@@ -481,15 +528,8 @@ impl EditorState {
         }
     }
 
-    pub fn open_disk_entry(
-        &mut self,
-        idx: usize,
-        app: &mut App,
-        renderer: Option<&mut SceneRenderer>,
-    ) {
-        let Some(entry) = self.disk_entries.get(idx).cloned() else {
-            return;
-        };
+    pub fn open_disk_entry(&mut self, idx: usize, app: &mut App, renderer: Option<&mut SceneRenderer>) {
+        let Some(entry) = self.disk_entries.get(idx).cloned() else { return };
         if entry.is_dir {
             self.current_dir = entry.path;
             self.refresh_disk_entries();
@@ -499,6 +539,7 @@ impl EditorState {
             match load_scene_ron(&entry.path) {
                 Ok(scene) => {
                     let _ = restore_scene_snapshot(&mut app.world, &scene);
+                    self.active_scene_name = entry.name.clone();
                     self.selected = None;
                     app.tick(0.0);
                     self.log("OPEN", format!("Loaded scene `{}`", entry.name));
@@ -515,29 +556,18 @@ impl EditorState {
                     Err(err) => self.log("ERR", format!("GLB import failed: {err}")),
                 }
             }
-        } else if entry.ext == "js" || entry.ext == "ts" || entry.ext == "rs" {
-            let rel = entry
-                .path
-                .strip_prefix(&self.project_root)
-                .unwrap_or(&entry.path)
-                .to_string_lossy()
-                .replace('\\', "/");
-            self.agent
-                .sessions
-                .active_mut()
-                .attach(ContextAttachment::File { path: rel.clone() });
+        } else if matches!(entry.ext.as_str(), "js" | "ts" | "rs") {
+            let rel = entry.path.strip_prefix(&self.project_root).unwrap_or(&entry.path).to_string_lossy().replace('\\', "/");
+            self.agent.sessions.active_mut().attach(ContextAttachment::File { path: rel.clone() });
             self.log("AGENT", format!("Attached `{rel}` to AI Agent context"));
         }
     }
 
-    pub fn load_suntemple_into_viewport(
-        &mut self,
-        app: &mut App,
-        renderer: Option<&mut SceneRenderer>,
-    ) {
+    pub fn load_suntemple_into_viewport(&mut self, app: &mut App, renderer: Option<&mut SceneRenderer>) {
         let Some(r) = renderer else { return };
         match asset_import::load_suntemple_scene(&self.project_root, app, r) {
             Ok(b) => {
+                self.active_scene_name = "SunTemple_606k.glb".into();
                 self.cam_target = b.center;
                 self.cam_yaw = 0.0;
                 self.cam_pitch = -0.22;
@@ -549,12 +579,7 @@ impl EditorState {
         }
     }
 
-    pub fn submit_agent_prompt(
-        &mut self,
-        prompt: String,
-        app: &mut App,
-        renderer: Option<&mut SceneRenderer>,
-    ) {
+    pub fn submit_agent_prompt(&mut self, prompt: String, app: &mut App, renderer: Option<&mut SceneRenderer>) {
         if prompt.trim().is_empty() {
             return;
         }
@@ -562,14 +587,10 @@ impl EditorState {
         self.agent.submit_or_steer(prompt, &mut host);
         self.agent.run_to_completion(&self.agent_kernel, &mut host, 12);
         app.tick(0.0);
-        self.log("AGENT", "Agent turn completed (Ctrl+Z or Undo Turn to revert)");
+        self.log("AGENT", "Agent turn completed (Ctrl+Z to revert)");
     }
 
-    pub fn step_agent_if_running(
-        &mut self,
-        app: &mut App,
-        renderer: Option<&mut SceneRenderer>,
-    ) -> StepOutcome {
+    pub fn step_agent_if_running(&mut self, app: &mut App, renderer: Option<&mut SceneRenderer>) -> StepOutcome {
         let mut host = AgentHost { app, renderer };
         self.agent.step_once(&self.agent_kernel, &mut host)
     }
