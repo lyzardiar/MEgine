@@ -23,6 +23,8 @@ pub struct PaintOutput {
     pub viewports: Vec<ViewportSlotRect>,
     pub overlay_sdf_rects: Vec<SdfRectInstance>,
     pub overlay_text_quads: Vec<TextQuadInstance>,
+    pub popup_sdf_rects: Vec<SdfRectInstance>,
+    pub popup_text_quads: Vec<TextQuadInstance>,
 }
 
 pub struct UiPainter;
@@ -31,7 +33,7 @@ impl UiPainter {
     pub fn collect(tree: &UiTree) -> PaintOutput {
         let mut out = PaintOutput::default();
         if let Some(root) = tree.root() {
-            Self::walk(tree, root, [0.0; 4], false, None, &mut out);
+            Self::walk(tree, root, [0.0; 4], 0, None, &mut out);
         }
         out
     }
@@ -49,7 +51,7 @@ impl UiPainter {
                 atlas,
                 text_engine,
             };
-            Self::walk(tree, root, [0.0; 4], false, Some(&mut ctx), &mut out);
+            Self::walk(tree, root, [0.0; 4], 0, Some(&mut ctx), &mut out);
         }
         out
     }
@@ -58,14 +60,20 @@ impl UiPainter {
         tree: &UiTree,
         id: UiNodeId,
         clip: [f32; 4],
-        in_overlay: bool,
+        cur_layer: u8,
         mut text_ctx: Option<&mut TextEmitCtx<'_>>,
         out: &mut PaintOutput,
     ) {
         let Some(node) = tree.get(id) else {
             return;
         };
-        let is_overlay = in_overlay || node.style.overlay;
+        let layer = if node.style.popup {
+            2
+        } else if node.style.overlay {
+            cur_layer.max(1)
+        } else {
+            cur_layer
+        };
         let r = node.computed_rect;
 
         // Cull subtrees entirely outside the active clip. (An empty intersection would otherwise
@@ -95,10 +103,10 @@ impl UiPainter {
                 shadow_offset_x: 0.0,
                 shadow_offset_y: if node.style.shadow_blur > 0.5 { 4.0 } else { 0.0 },
             };
-            if is_overlay {
-                out.overlay_sdf_rects.push(inst);
-            } else {
-                out.sdf_rects.push(inst);
+            match layer {
+                2 => out.popup_sdf_rects.push(inst),
+                1 => out.overlay_sdf_rects.push(inst),
+                _ => out.sdf_rects.push(inst),
             }
         }
 
@@ -109,10 +117,10 @@ impl UiPainter {
         };
 
         if let Some(ctx) = text_ctx.as_deref_mut() {
-            let target_text = if is_overlay {
-                &mut out.overlay_text_quads
-            } else {
-                &mut out.text_quads
+            let target_text = match layer {
+                2 => &mut out.popup_text_quads,
+                1 => &mut out.overlay_text_quads,
+                _ => &mut out.text_quads,
             };
             let st = &node.style;
             let [pl, _, pr, _] = st.padding_sides();
@@ -205,7 +213,7 @@ impl UiPainter {
                 tree,
                 child,
                 child_clip,
-                is_overlay,
+                layer,
                 text_ctx.as_deref_mut(),
                 out,
             );

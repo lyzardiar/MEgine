@@ -53,8 +53,10 @@ pub struct UiStyle {
     pub border_color: [f32; 4],
     pub text_color: [f32; 4],
     pub clip_children: bool,
-    /// When true, renders in the top overlay layer ABOVE 3D viewports (for floating HUDs, menus, popovers).
+    /// When true, renders in the top overlay layer ABOVE 3D viewports (for floating HUDs).
     pub overlay: bool,
+    /// When true, renders in the topmost popup layer ABOVE both 3D viewports and floating HUDs (menus, modals, color pickers).
+    pub popup: bool,
     /// Optional absolute `(x, y)` offset within parent (for floating HUDs, dropdowns, popovers).
     pub absolute_pos: Option<[f32; 2]>,
     /// When true, left-align button text instead of centering (for hierarchy trees, menus, fold headers).
@@ -95,6 +97,7 @@ impl Default for UiStyle {
             text_color: [0.92, 0.94, 0.98, 1.0],
             clip_children: false,
             overlay: false,
+            popup: false,
             absolute_pos: None,
             text_align_left: false,
             text_align: TextAlign::Auto,
@@ -279,13 +282,16 @@ impl UiTree {
         }
     }
 
-    /// Depth-first hit test prioritizing `overlay` subtrees (floating HUDs/menus) above base panels.
+    /// Depth-first hit test prioritizing `popup` > `overlay` > base panels.
     pub fn hit_test(&self, px: f32, py: f32) -> Option<UiNodeId> {
         let root = self.root?;
-        if let Some(hit) = self.hit_test_layer(root, px, py, false, true) {
+        if let Some(hit) = self.hit_test_layer(root, px, py, 0, 2) {
             return Some(hit);
         }
-        self.hit_test_layer(root, px, py, false, false)
+        if let Some(hit) = self.hit_test_layer(root, px, py, 0, 1) {
+            return Some(hit);
+        }
+        self.hit_test_layer(root, px, py, 0, 0)
     }
 
     fn hit_test_layer(
@@ -293,22 +299,28 @@ impl UiTree {
         id: UiNodeId,
         px: f32,
         py: f32,
-        in_overlay: bool,
-        want_overlay: bool,
+        cur_layer: u8,
+        want_layer: u8,
     ) -> Option<UiNodeId> {
         let node = self.nodes.get(id)?;
-        let is_overlay = in_overlay || node.style.overlay;
+        let layer = if node.style.popup {
+            2
+        } else if node.style.overlay {
+            cur_layer.max(1)
+        } else {
+            cur_layer
+        };
         let inside = node.computed_rect.contains(px, py);
-        // For overlay pass, keep descending even if parent rect doesn't clip absolute overlay children.
-        if !inside && (!want_overlay || is_overlay) {
+        // For overlay/popup passes, keep descending even if parent rect doesn't clip absolute children.
+        if !inside && (want_layer == 0 || layer >= want_layer) {
             return None;
         }
         for &child in node.children.iter().rev() {
-            if let Some(hit) = self.hit_test_layer(child, px, py, is_overlay, want_overlay) {
+            if let Some(hit) = self.hit_test_layer(child, px, py, layer, want_layer) {
                 return Some(hit);
             }
         }
-        if inside && is_overlay == want_overlay {
+        if inside && layer == want_layer {
             Some(id)
         } else {
             None

@@ -1,10 +1,13 @@
-//! Click / drag action helpers used by `controls.rs` (layout toggles, asset clicks, slider binding).
+//! Click / drag action helpers and Unity menu/toolbar command routing used by `controls.rs`.
 
 use crate::project_panel::{LIST_MODE_ZOOM, ZOOM_MAX, ZOOM_MIN};
-use crate::state::{BottomTab, ConsoleFilter, EditorState, RightTab};
+use crate::state::{
+    BottomTab, ConsoleFilter, EditorLayout, EditorState, GameAspect, RightTab, ViewportTab,
+};
 use me_app::App;
 use me_render::{Camera3D, DebugViewMode, ExtractedScene, SceneRenderer};
 use std::path::PathBuf;
+
 pub fn zoom_camera(state: &mut EditorState, app: &mut App, lines: f32) {
     state.cam_distance = (state.cam_distance * (1.0 - lines * 0.12)).clamp(1.2, 220.0);
     state.apply_camera_to_world(app);
@@ -58,7 +61,14 @@ pub fn toggle_filter(state: &mut EditorState, f: ConsoleFilter) {
 }
 
 /// Single click selects (folders also open in the Project panel); double click opens / expands.
-pub fn click_asset(state: &mut EditorState, path: PathBuf, is_dir: bool, dbl: bool, app: &mut App, renderer: Option<&mut SceneRenderer>) {
+pub fn click_asset(
+    state: &mut EditorState,
+    path: PathBuf,
+    is_dir: bool,
+    dbl: bool,
+    app: &mut App,
+    renderer: Option<&mut SceneRenderer>,
+) {
     if is_dir {
         state.selected_asset = None;
         state.open_folder(path.clone());
@@ -82,7 +92,10 @@ pub fn apply_slider_value(id: &str, t: f32, state: &mut EditorState, app: &mut A
         "Slider_Metallic" => state.edit_selected_mesh(app, |m| m.metallic = t),
         "Slider_Roughness" => state.edit_selected_mesh(app, |m| m.roughness = 0.05 + t * 0.95),
         "Slider_LightIntensity" => {
-            let max = state.selected.map(|e| if app.world.get::<me_render::DirectionalLight>(e).is_some() { 10.0 } else { 40.0 }).unwrap_or(10.0);
+            let max = state
+                .selected
+                .map(|e| if app.world.get::<me_render::DirectionalLight>(e).is_some() { 10.0 } else { 40.0 })
+                .unwrap_or(10.0);
             state.edit_selected_light(app, t * max);
         }
         "Slider_CamFov" => {
@@ -90,7 +103,8 @@ pub fn apply_slider_value(id: &str, t: f32, state: &mut EditorState, app: &mut A
                 && let Some(mut cam) = app.world.get_mut::<Camera3D>(e)
             {
                 cam.fov_y_degrees = 25.0 + t * 85.0;
-                app.tick(0.0);
+                state.scene_dirty = true;
+                app.tick_edit_only();
             }
         }
         "Slider_ProjZoom" => {
@@ -101,4 +115,99 @@ pub fn apply_slider_value(id: &str, t: f32, state: &mut EditorState, app: &mut A
         }
         _ => {}
     }
+}
+
+/// Dispatch Unity menu, layout, GameObject, Component, and viewport-tab commands.
+/// Returns `true` when `name` was handled.
+pub fn handle_unity_command(
+    name: &str,
+    state: &mut EditorState,
+    app: &mut App,
+    renderer: Option<&mut SceneRenderer>,
+) -> bool {
+    match name {
+        // Play / Pause / Step
+        "PlayButton" => toggle_play(state, app),
+        "PauseButton" => state.toggle_pause(),
+        "StepButton" => state.step_play_frame(app),
+        "StopButton" => {
+            if state.is_playing {
+                state.exit_play_mode(app);
+            }
+        }
+
+        // Viewport Tabs & Game Aspect
+        "VpTab_Scene" => state.viewport_tab = ViewportTab::Scene,
+        "VpTab_Game" => state.viewport_tab = ViewportTab::Game,
+        "Aspect_Free" => state.game_aspect = GameAspect::Free,
+        "Aspect_16x9" => state.game_aspect = GameAspect::Ratio16x9,
+        "Aspect_16x10" => state.game_aspect = GameAspect::Ratio16x10,
+        "Aspect_4x3" => state.game_aspect = GameAspect::Ratio4x3,
+        "Aspect_9x16" => state.game_aspect = GameAspect::Ratio9x16,
+
+        // Layouts & Window toggles
+        "Layout_Default" => state.apply_layout(EditorLayout::Default),
+        "Layout_TwoByThree" => state.apply_layout(EditorLayout::TwoByThree),
+        "Layout_Tall" => state.apply_layout(EditorLayout::Tall),
+        "Layout_Wide" => state.apply_layout(EditorLayout::Wide),
+        "ToggleSidebarAssetsBtn" => state.show_sidebar_assets = !state.show_sidebar_assets,
+        "Act_Profiler" | "Win_Profiler" => toggle_bottom(state, BottomTab::Profiler, name == "Act_Profiler"),
+        "Win_Timeline" => toggle_bottom(state, BottomTab::Timeline, false),
+        "Tab_Profiler" => state.bottom_tab = BottomTab::Profiler,
+        "Tab_Timeline" => state.bottom_tab = BottomTab::Timeline,
+        "Act_Lighting" | "Win_Lighting" => toggle_right(state, RightTab::Lighting, name == "Act_Lighting"),
+        "RightTab_Lighting" => state.right_tab = RightTab::Lighting,
+
+        // File / Assets
+        "SaveSceneBtn" => state.save_current_scene(app),
+        "ResetDefaultSceneBtn" => state.reset_default_scene(app),
+        "LoadSunTempleBtn" => state.load_suntemple_into_viewport(app, renderer),
+        "AssetCreate_Folder" => state.create_asset_file("folder"),
+        "AssetCreate_Scene" => state.create_asset_file("scene"),
+        "AssetCreate_Material" => state.create_asset_file("material"),
+        "AssetCreate_Script" => state.create_asset_file("script"),
+        "AssetRevealBtn" => state.show_in_explorer(),
+
+        // GameObject menu
+        "CreateEmptyBtn" => state.spawn_gameobject("empty", None, app),
+        "CreateChildBtn" => state.spawn_gameobject("child", state.selected, app),
+        "CreateCubeBtn" => state.spawn_gameobject("cube", None, app),
+        "CreateSphereBtn" => state.spawn_gameobject("sphere", None, app),
+        "CreatePlaneBtn" => state.spawn_gameobject("plane", None, app),
+        "CreatePhysicsBoxBtn" => state.spawn_gameobject("physics_box", None, app),
+        "CreateDirLightBtn" => state.spawn_gameobject("dir_light", None, app),
+        "CreateLightBtn" => state.spawn_gameobject("point_light", None, app),
+        "CreateCameraBtn" => state.spawn_gameobject("camera", None, app),
+        "CreateAudioBtn" => state.spawn_gameobject("audio_source", None, app),
+        "AlignWithViewBtn" => state.align_selected_with_view(app),
+        "MoveToViewBtn" => state.move_selected_to_view(app),
+        "UnparentBtn" => state.unparent_selected(app),
+
+        // Component menu & Add Component
+        "AddComp_Mesh" => state.add_component_selected(app, "mesh"),
+        "AddComp_Camera" => state.add_component_selected(app, "camera"),
+        "AddComp_DirLight" => state.add_component_selected(app, "dir_light"),
+        "AddComp_Light" => state.add_component_selected(app, "point_light"),
+        "AddComp_RigidBody" => state.add_component_selected(app, "rigidbody"),
+        "AddComp_BoxCol" => state.add_component_selected(app, "collider_box"),
+        "AddComp_SphereCol" => state.add_component_selected(app, "collider_sphere"),
+        "AddComp_CapsuleCol" => state.add_component_selected(app, "collider_capsule"),
+        "AddComp_AudioSrc" => state.add_component_selected(app, "audio_source"),
+        "AddComp_AudioLst" => state.add_component_selected(app, "audio_listener"),
+        "AddComp_Timeline" => state.add_component_selected(app, "timeline"),
+
+        // Shading modes (all 6 DebugViewModes)
+        "ViewMode_Lit" => set_view_mode(app, DebugViewMode::Lit),
+        "ViewMode_Normal" => set_view_mode(app, DebugViewMode::Normal),
+        "ViewMode_Albedo" => set_view_mode(app, DebugViewMode::Albedo),
+        "ViewMode_Depth" => set_view_mode(app, DebugViewMode::Depth),
+        "ViewMode_Wireframe" => set_view_mode(app, DebugViewMode::Wireframe),
+        "ViewMode_Overdraw" => set_view_mode(app, DebugViewMode::Overdraw),
+
+        // Help
+        "HelpAboutBtn" => state.log("INFO", format!("MEngine v{} · Unity-aligned Native Editor", env!("CARGO_PKG_VERSION"))),
+        "HelpShortcutsBtn" => state.log("INFO", "Shortcuts: Q/W/E/R tools · F frame · Ctrl+P Play · Ctrl+Shift+P Pause · Ctrl+Alt+P Step · Ctrl+Z/Y Undo/Redo · Ctrl+D Dup · Ctrl+Shift+N Empty · 1-6 Shading"),
+        _ => return false,
+    }
+    true
 }

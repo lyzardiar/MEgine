@@ -1,7 +1,4 @@
-//! PinK workspace design tokens + editor layout enums + Euler <-> Quaternion helpers.
-//!
-//! Palette follows the Cocos PinK IDE: neutral VS Code-style dark greys with a single pink accent
-//! reserved for the active activity icon, selection, checkboxes and active tab underline.
+//! PinK × Unity workspace design tokens + editor layout/tool enums + Euler <-> Quaternion helpers.
 
 use me_base::Quat;
 use me_ui::Theme;
@@ -20,11 +17,12 @@ pub const fn with_alpha(c: [f32; 4], a: f32) -> [f32; 4] {
     [c[0], c[1], c[2], a]
 }
 
-/// PinK design tokens.
+/// PinK design tokens (neutral dark greys + crisp Pink accent + Unity semantic accents).
 pub mod pk {
     use super::{hex, with_alpha};
 
     pub const TITLE: [f32; 4] = hex(0x181818);
+    pub const TITLE_PLAY: [f32; 4] = hex(0x281720);
     pub const SIDE: [f32; 4] = hex(0x1F1F1F);
     pub const EDITOR: [f32; 4] = hex(0x1F1F1F);
     pub const CANVAS: [f32; 4] = hex(0x262626);
@@ -73,10 +71,51 @@ pub mod pk {
     pub const CLEAR: [f32; 4] = [0.0; 4];
 }
 
+/// Unity workspace layout presets.
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+pub enum EditorLayout {
+    #[default]
+    Default,
+    TwoByThree,
+    Tall,
+    Wide,
+}
+
+impl EditorLayout {
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::Default => "Default",
+            Self::TwoByThree => "2 by 3",
+            Self::Tall => "Tall",
+            Self::Wide => "Wide",
+        }
+    }
+}
+
+/// Active viewport tab in the center panel.
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+pub enum ViewportTab {
+    #[default]
+    Scene,
+    Game,
+}
+
+/// Unity Game View aspect ratio presets.
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+pub enum GameAspect {
+    #[default]
+    Free,
+    Ratio16x9,
+    Ratio16x10,
+    Ratio4x3,
+    Ratio9x16,
+}
+
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
 pub enum RightTab {
     #[default]
     Inspector,
+    Lighting,
     Chat,
 }
 
@@ -85,6 +124,8 @@ pub enum BottomTab {
     #[default]
     Project,
     Console,
+    Profiler,
+    Timeline,
 }
 
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
@@ -102,9 +143,12 @@ pub enum OpenMenu {
     None,
     File,
     Edit,
-    View,
+    Assets,
+    GameObject,
+    Component,
     Window,
     Help,
+    Layout,
     /// Hierarchy `+` create menu.
     Create,
     /// Inspector `Add Component`.
@@ -113,8 +157,10 @@ pub enum OpenMenu {
     MeshPick,
     /// Inspector shading-model picker.
     ShaderPick,
-    /// Scene-view shading (Lit / Albedo / Normal) picker.
+    /// Scene-view shading (Lit / Wireframe / Albedo / Normal / Depth / Overdraw) picker.
     Shading,
+    /// Game-view aspect ratio picker.
+    GameAspect,
 }
 
 /// Which asset favorite (saved search) is active in the Project panel.

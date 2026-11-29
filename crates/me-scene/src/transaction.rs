@@ -127,6 +127,22 @@ impl TransactionLog {
         self.redo_stack.len()
     }
 
+    pub fn last_undo_label(&self) -> Option<&str> {
+        self.undo_stack.last().map(|t| t.label.as_str())
+    }
+
+    pub fn last_redo_label(&self) -> Option<&str> {
+        self.redo_stack.last().map(|t| t.label.as_str())
+    }
+
+    pub fn undo_labels(&self) -> Vec<(u64, String)> {
+        self.undo_stack.iter().map(|t| (t.id, t.label.clone())).collect()
+    }
+
+    pub fn redo_labels(&self) -> Vec<(u64, String)> {
+        self.redo_stack.iter().map(|t| (t.id, t.label.clone())).collect()
+    }
+
     pub fn dry_run(&self, world: &World, batch: &TransactionBatch) -> DryRunReport {
         let mut errors = Vec::new();
         let mut spawns = 0;

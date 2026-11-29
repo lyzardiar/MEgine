@@ -23,8 +23,12 @@ pub fn build_right_panel(tree: &mut UiTree, app: &App, state: &EditorState, w: f
         WidgetKind::Panel,
         UiStyle { direction: FlexDir::Column, width: Some(w), height: Some(h), gap: 0.0, corner_radius: 0.0, fill_color: pk::SIDE, clip_children: true, flex_shrink: 0.0, ..Default::default() },
     );
-    let tabs = kit::row(tree, "RightTabs", TABS_H, 18.0, [12.0, 8.0]);
-    for (id, label, tab) in [("RightTab_Inspector", "INSPECTOR", RightTab::Inspector), ("RightTab_Chat", "CHAT", RightTab::Chat)] {
+    let tabs = kit::row(tree, "RightTabs", TABS_H, 16.0, [12.0, 8.0]);
+    for (id, label, tab) in [
+        ("RightTab_Inspector", "INSPECTOR", RightTab::Inspector),
+        ("RightTab_Lighting", "LIGHTING", RightTab::Lighting),
+        ("RightTab_Chat", "CHAT", RightTab::Chat),
+    ] {
         let active = state.right_tab == tab;
         let tw = kit::measure(label, 11.0, FontKind::Sans) + 2.0;
         let b = tree.spawn(

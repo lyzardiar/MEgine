@@ -24,7 +24,12 @@ pub fn build_bottom_panel(tree: &mut UiTree, state: &EditorState, w: f32, h: f32
         UiStyle { direction: FlexDir::Column, width: Some(w), height: Some(h), gap: 0.0, corner_radius: 0.0, fill_color: pk::EDITOR, clip_children: true, flex_shrink: 0.0, ..Default::default() },
     );
     let tabs = kit::row(tree, "BottomTabs", TABS_H, 20.0, [18.0, 8.0]);
-    for (id, label, tab) in [("Tab_Project", "PROJECT", BottomTab::Project), ("Tab_Console", "CONSOLE", BottomTab::Console)] {
+    for (id, label, tab) in [
+        ("Tab_Project", "PROJECT", BottomTab::Project),
+        ("Tab_Console", "CONSOLE", BottomTab::Console),
+        ("Tab_Profiler", "PROFILER", BottomTab::Profiler),
+        ("Tab_Timeline", "TIMELINE", BottomTab::Timeline),
+    ] {
         let active = state.bottom_tab == tab;
         let tw = kit::measure(label, 11.0, FontKind::Sans) + 2.0;
         let b = tree.spawn(
@@ -58,6 +63,10 @@ pub fn build_bottom_panel(tree: &mut UiTree, state: &EditorState, w: f32, h: f32
             tree.add_child(p, b);
         }
         BottomTab::Console => {
+            let b = build_console_body(tree, state, w, body_h);
+            tree.add_child(p, b);
+        }
+        BottomTab::Profiler | BottomTab::Timeline => {
             let b = build_console_body(tree, state, w, body_h);
             tree.add_child(p, b);
         }

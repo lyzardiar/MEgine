@@ -13,8 +13,10 @@ mod control_actions;
 mod controls;
 mod inspector_panel;
 mod kit;
+mod menus;
 mod panels;
 mod project_panel;
+mod scene_ops;
 mod state;
 mod theme_ext;
 mod viewport_tabs;
@@ -24,12 +26,16 @@ use asset_import::populate_default_scene;
 use compositor::{EditorCompositor, ViewportOverlayConfig};
 use controls::{hover_name, EditorInputController};
 use me_agent::{AgentHost, AgentRunState};
+use me_anim::AnimPlugin;
 use me_app::{App, CorePlugin, FrameExecutionMode};
+use me_audio::{generate_sine_clip, AudioEngine, AudioPlugin};
 use me_base::Vec3;
 use me_ecs::{LocalTransform, WorldTransform};
 use me_gpu::{wgpu, GpuDevice, GpuDeviceConfig, OffscreenCaptureTarget};
+use me_physics::PhysicsPlugin;
 use me_render::{ExtractedScene, MeshRenderer, PostFxPipelines, RenderPlugin};
 use me_scene::{SceneName, ScenePlugin};
+use me_script::ScriptPlugin;
 use me_ui::{DockWorkspace, UiTree};
 use me_ui_bridge::{UiAutomationSnapshot, UiAutomationToolProvider};
 use parking_lot::RwLock;
@@ -44,12 +50,20 @@ use winit::event::{ElementState, Ime, MouseButton, WindowEvent};
 use winit::event_loop::{ActiveEventLoop, EventLoop};
 use winit::window::{CursorIcon, ResizeDirection, Window, WindowId};
 
-fn build_editor_app() -> App {
+fn build_editor_app(headless_audio: bool) -> App {
     let mut app = App::new();
     app.add_plugin(CorePlugin)
         .add_plugin(RenderPlugin)
         .add_plugin(ScenePlugin)
+        .add_plugin(PhysicsPlugin)
+        .add_plugin(AudioPlugin { headless: headless_audio })
+        .add_plugin(AnimPlugin)
+        .add_plugin(ScriptPlugin)
         .insert_resource(FrameExecutionMode::EditorLowLatency);
+    if let Some(mut audio) = app.world.get_non_send_mut::<AudioEngine>() {
+        audio.register_clip("chime", generate_sine_clip(523.25, 0.25, 48_000));
+        audio.register_clip("beep", generate_sine_clip(440.0, 0.15, 48_000));
+    }
     populate_default_scene(&mut app);
     app
 }
@@ -77,23 +91,39 @@ fn arg_value<'a>(args: &'a [String], flag: &str) -> Option<&'a str> {
 
 fn run_capture_editor(out_path: &Path, args: &[String]) {
     let gpu = GpuDevice::new_headless(GpuDeviceConfig::default()).expect("gpu");
-    let mut app = build_editor_app();
+    let mut app = build_editor_app(true);
     let dock = DockWorkspace::default_editor_layout();
     let mut editor_state = EditorState::default();
     editor_state.gpu_label = gpu_label(&gpu);
     editor_state.apply_camera_to_world(&mut app);
     editor_state.select_by_name(&mut app, "HeroSphere");
 
+    if let Some(l) = arg_value(args, "--layout") {
+        match l {
+            "wide" => editor_state.apply_layout(state::EditorLayout::Wide),
+            "tall" => editor_state.apply_layout(state::EditorLayout::Tall),
+            "2by3" => editor_state.apply_layout(state::EditorLayout::TwoByThree),
+            _ => editor_state.apply_layout(state::EditorLayout::Default),
+        }
+    }
+    if args.iter().any(|a| a == "--playing") {
+        editor_state.enter_play_mode(&mut app);
+    }
     if let Some(m) = arg_value(args, "--open-menu") {
         editor_state.open_menu = match m {
             "file" => state::OpenMenu::File,
             "edit" => state::OpenMenu::Edit,
-            "view" => state::OpenMenu::View,
+            "assets" => state::OpenMenu::Assets,
+            "gameobject" => state::OpenMenu::GameObject,
+            "component" => state::OpenMenu::Component,
             "window" => state::OpenMenu::Window,
+            "help" => state::OpenMenu::Help,
+            "layout" => state::OpenMenu::Layout,
             "create" => state::OpenMenu::Create,
             "addcomp" => state::OpenMenu::AddComponent,
             "mesh" => state::OpenMenu::MeshPick,
             "shading" => state::OpenMenu::Shading,
+            "aspect" => state::OpenMenu::GameAspect,
             _ => state::OpenMenu::None,
         };
     }
@@ -106,11 +136,21 @@ fn run_capture_editor(out_path: &Path, args: &[String]) {
     if let Some(dir) = arg_value(args, "--project-dir") {
         editor_state.navigate_to_subdir(dir);
     }
-    if arg_value(args, "--bottom") == Some("console") {
-        editor_state.bottom_tab = state::BottomTab::Console;
+    if let Some(b) = arg_value(args, "--bottom") {
+        editor_state.bottom_tab = match b {
+            "console" => state::BottomTab::Console,
+            "profiler" => state::BottomTab::Profiler,
+            "timeline" => state::BottomTab::Timeline,
+            _ => state::BottomTab::Project,
+        };
     }
     if args.iter().any(|a| a == "--chat-tab" || a == "--agent-tab") {
         editor_state.right_tab = state::RightTab::Chat;
+    } else if args.iter().any(|a| a == "--lighting-tab") {
+        editor_state.right_tab = state::RightTab::Lighting;
+    }
+    if args.iter().any(|a| a == "--game-tab") {
+        editor_state.viewport_tab = state::ViewportTab::Game;
     }
 
     let theme = build_ide_theme();
@@ -168,7 +208,7 @@ fn run_capture_editor(out_path: &Path, args: &[String]) {
 fn run_m3_verification() {
     let gpu = GpuDevice::new_headless(GpuDeviceConfig::default()).expect("gpu");
     let _post_fx = PostFxPipelines::new(&gpu, 64);
-    let mut app = build_editor_app();
+    let mut app = build_editor_app(true);
     let dock = DockWorkspace::default_editor_layout();
     let mut editor_state = EditorState::default();
     editor_state.apply_camera_to_world(&mut app);
@@ -410,7 +450,11 @@ impl ApplicationHandler for NativeEditorRunner {
                     // Measure true CPU frame work AFTER swapchain acquisition (excludes VSync wait!)
                     let cpu_t0 = Instant::now();
                     self.controls.apply_camera_fly(&mut self.editor_state, &mut self.app, dt_sec);
-                    self.app.tick(dt_sec);
+                    if self.editor_state.is_playing && !self.editor_state.is_paused {
+                        self.app.tick(dt_sec * self.editor_state.time_scale.clamp(0.0, 4.0));
+                    } else {
+                        self.app.tick_edit_only();
+                    }
                     let _ = self.editor_state.step_agent_if_running(&mut self.app, Some(&mut comp.scene_renderer));
                     let theme = build_ide_theme();
                     let tree = workspace::build_editor_ui_tree(&self.dock, &theme, &mut self.app, &self.editor_state, cfg.width as f32, cfg.height as f32);
@@ -458,7 +502,7 @@ fn main() {
     }
     let event_loop = EventLoop::new().expect("event loop");
     let mut runner = NativeEditorRunner {
-        app: build_editor_app(),
+        app: build_editor_app(false),
         dock: DockWorkspace::default_editor_layout(),
         editor_state: EditorState::default(),
         controls: EditorInputController::default(),

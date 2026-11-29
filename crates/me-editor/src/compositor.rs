@@ -31,8 +31,10 @@ pub struct EditorCompositor {
     pub overlay_renderer: EditorOverlayRenderer,
     pub ui_renderer: SdfUiRenderer,
     pub overlay_ui_renderer: SdfUiRenderer,
+    pub popup_ui_renderer: SdfUiRenderer,
     pub text_renderer: UiTextRenderer,
     pub overlay_text_renderer: UiTextRenderer,
+    pub popup_text_renderer: UiTextRenderer,
     pub viewport_blitter: ViewportBlitRenderer,
     pub preview_blitter: ViewportBlitRenderer,
     pub glyph_atlas: GlyphAtlas,
@@ -46,8 +48,10 @@ impl EditorCompositor {
         let overlay_renderer = EditorOverlayRenderer::new(&gpu, output_format);
         let ui_renderer = SdfUiRenderer::new(&gpu, output_format, 4096);
         let overlay_ui_renderer = SdfUiRenderer::new(&gpu, output_format, 512);
+        let popup_ui_renderer = SdfUiRenderer::new(&gpu, output_format, 512);
         let text_renderer = UiTextRenderer::new(&gpu, output_format, 16_384);
         let overlay_text_renderer = UiTextRenderer::new(&gpu, output_format, 4096);
+        let popup_text_renderer = UiTextRenderer::new(&gpu, output_format, 4096);
         let viewport_blitter = ViewportBlitRenderer::new(&gpu, output_format);
         let preview_blitter = ViewportBlitRenderer::new(&gpu, output_format);
         let glyph_atlas = GlyphAtlas::new(&gpu, 2048);
@@ -59,8 +63,10 @@ impl EditorCompositor {
             overlay_renderer,
             ui_renderer,
             overlay_ui_renderer,
+            popup_ui_renderer,
             text_renderer,
             overlay_text_renderer,
+            popup_text_renderer,
             viewport_blitter,
             preview_blitter,
             glyph_atlas,
@@ -211,6 +217,27 @@ impl EditorCompositor {
                 swapchain_size,
                 &self.glyph_atlas,
                 &paint.overlay_text_quads,
+            );
+        }
+        // Topmost popup layer ABOVE both 3D viewports and floating HUD overlays (menus, modals, color pickers).
+        if !paint.popup_sdf_rects.is_empty() {
+            self.popup_ui_renderer.render(
+                &self.gpu,
+                &mut enc,
+                swapchain_view,
+                swapchain_size,
+                &paint.popup_sdf_rects,
+                None,
+            );
+        }
+        if !paint.popup_text_quads.is_empty() {
+            self.popup_text_renderer.render(
+                &self.gpu,
+                &mut enc,
+                swapchain_view,
+                swapchain_size,
+                &self.glyph_atlas,
+                &paint.popup_text_quads,
             );
         }
         self.gpu.queue.submit(Some(enc.finish()));

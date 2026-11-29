@@ -5,11 +5,14 @@
 //! - Drag scrub on Transform fields, sliders, panel splitters
 //! - Click routing by stable node IDs; decorative `parent::part` children resolve to their parent.
 
-use crate::control_actions::{apply_slider_value, click_asset, set_view_mode, toggle_bottom, toggle_dir, toggle_filter, toggle_play, toggle_right, toggle_set, zoom_camera};
+use crate::control_actions::{
+    apply_slider_value, click_asset, handle_unity_command, set_view_mode, toggle_bottom,
+    toggle_dir, toggle_filter, toggle_play, toggle_right, toggle_set, zoom_camera,
+};
 use crate::project_panel::ZOOM_MIN;
 use crate::state::{
-    euler_deg_to_quat, quat_to_euler_deg, AssetFavorite, BottomTab, ConsoleFilter, EditorState, FocusPanel,
-    FocusedInput, OpenMenu, RightTab, WindowAction,
+    euler_deg_to_quat, quat_to_euler_deg, AssetFavorite, BottomTab, ConsoleFilter, EditorState,
+    FocusPanel, FocusedInput, OpenMenu, RightTab, ViewportTab, WindowAction,
 };
 use crate::panels::SCENE_ROOT_KEY;
 use me_agent::{AgentRunState, ContextAttachment};
@@ -131,12 +134,27 @@ impl EditorInputController {
         }
 
         let Some(code) = code else { return };
+        let shift = self.modifiers.shift_key();
+        let alt = self.modifiers.alt_key();
         match code {
             KeyCode::Escape if pressed => state.open_menu = OpenMenu::None,
             KeyCode::KeyZ if pressed && ctrl => { let _ = state.undo(app); }
             KeyCode::KeyY if pressed && ctrl => { let _ = state.redo(app); }
             KeyCode::KeyD if pressed && ctrl => state.duplicate_selected(app),
             KeyCode::KeyS if pressed && ctrl => state.save_current_scene(app),
+            KeyCode::KeyN if pressed && ctrl && shift => state.spawn_gameobject("empty", None, app),
+            KeyCode::KeyN if pressed && alt && shift => state.spawn_gameobject("child", state.selected, app),
+            KeyCode::KeyN if pressed && ctrl => state.reset_default_scene(app),
+            KeyCode::KeyF if pressed && ctrl && shift => state.align_selected_with_view(app),
+            KeyCode::KeyF if pressed && ctrl && alt => state.move_selected_to_view(app),
+            KeyCode::KeyP if pressed && ctrl && alt => state.step_play_frame(app),
+            KeyCode::KeyP if pressed && ctrl && shift => state.toggle_pause(),
+            KeyCode::KeyP if pressed && ctrl => toggle_play(state, app),
+            KeyCode::KeyR if pressed && ctrl => { state.refresh_assets(); state.log("INFO", "Refreshed Asset Database"); }
+            KeyCode::KeyC if pressed && ctrl && shift => toggle_bottom(state, BottomTab::Console, false),
+            KeyCode::Digit1 if pressed && ctrl => state.viewport_tab = ViewportTab::Scene,
+            KeyCode::Digit2 if pressed && ctrl => state.viewport_tab = ViewportTab::Game,
+            KeyCode::Digit7 if pressed && ctrl => toggle_bottom(state, BottomTab::Profiler, false),
             KeyCode::KeyB if pressed && ctrl => state.show_sidebar = !state.show_sidebar,
             KeyCode::KeyJ if pressed && ctrl => state.show_bottom = !state.show_bottom,
             KeyCode::Delete if pressed => state.delete_selected(app),
@@ -155,9 +173,12 @@ impl EditorInputController {
             }
             KeyCode::KeyR if pressed && !ctrl => state.gizmo_mode = GizmoMode::Scale,
             KeyCode::Space if pressed => toggle_play(state, app),
-            KeyCode::Digit1 if pressed => set_view_mode(app, DebugViewMode::Lit),
-            KeyCode::Digit2 if pressed => set_view_mode(app, DebugViewMode::Normal),
-            KeyCode::Digit3 if pressed => set_view_mode(app, DebugViewMode::Albedo),
+            KeyCode::Digit1 if pressed && !ctrl => set_view_mode(app, DebugViewMode::Lit),
+            KeyCode::Digit2 if pressed && !ctrl => set_view_mode(app, DebugViewMode::Normal),
+            KeyCode::Digit3 if pressed && !ctrl => set_view_mode(app, DebugViewMode::Albedo),
+            KeyCode::Digit4 if pressed && !ctrl => set_view_mode(app, DebugViewMode::Wireframe),
+            KeyCode::Digit5 if pressed && !ctrl => set_view_mode(app, DebugViewMode::Depth),
+            KeyCode::Digit6 if pressed && !ctrl => set_view_mode(app, DebugViewMode::Overdraw),
             _ => {}
         }
     }
@@ -261,7 +282,7 @@ impl EditorInputController {
         tree: &UiTree,
         state: &mut EditorState,
         app: &mut App,
-        renderer: Option<&mut SceneRenderer>,
+        mut renderer: Option<&mut SceneRenderer>,
     ) {
         if btn_state == ElementState::Released {
             if let Some(ActiveDrag::ScrubTransform { initial, .. }) = self.active_drag.take()
@@ -333,14 +354,18 @@ impl EditorInputController {
         let menu_for = match name.as_str() {
             "Menu_File" => Some(OpenMenu::File),
             "Menu_Edit" => Some(OpenMenu::Edit),
-            "Menu_View" => Some(OpenMenu::View),
+            "Menu_Assets" => Some(OpenMenu::Assets),
+            "Menu_GameObject" => Some(OpenMenu::GameObject),
+            "Menu_Component" => Some(OpenMenu::Component),
             "Menu_Window" => Some(OpenMenu::Window),
             "Menu_Help" => Some(OpenMenu::Help),
+            "LayoutMenuBtn" => Some(OpenMenu::Layout),
             "Hier_Create" => Some(OpenMenu::Create),
             "OpenAddCompBtn" => Some(OpenMenu::AddComponent),
             "InspMeshField" => Some(OpenMenu::MeshPick),
             "CycleShaderBtn" => Some(OpenMenu::ShaderPick),
             "ShadingBtn" => Some(OpenMenu::Shading),
+            "GameAspectBtn" => Some(OpenMenu::GameAspect),
             _ => None,
         };
         if let Some(m) = menu_for {
@@ -349,6 +374,10 @@ impl EditorInputController {
         }
         state.open_menu = OpenMenu::None;
         let dbl = state.register_click(&name);
+
+        if handle_unity_command(&name, state, app, renderer.as_deref_mut()) {
+            return;
+        }
 
         match name.as_str() {
             // Window chrome
@@ -366,11 +395,6 @@ impl EditorInputController {
 
             // Activity bar / layout
             "Act_Sidebar" | "ToggleSidebarBtn" => state.show_sidebar = !state.show_sidebar,
-            "Act_Search" => {
-                state.show_sidebar = true;
-                state.fold_hierarchy = false;
-                state.focused_input = FocusedInput::HierarchySearch;
-            }
             "Act_Project" | "Win_Project" => toggle_bottom(state, BottomTab::Project, name == "Act_Project"),
             "Act_Console" | "Win_Console" | "StatusProblemsBtn" => toggle_bottom(state, BottomTab::Console, name == "Act_Console"),
             "Act_Chat" | "Win_Chat" => toggle_right(state, RightTab::Chat, name == "Act_Chat"),
@@ -382,29 +406,18 @@ impl EditorInputController {
             "Tab_Project" => state.bottom_tab = BottomTab::Project,
             "Tab_Console" => state.bottom_tab = BottomTab::Console,
 
-            // File / Edit / Help
-            "SaveSceneBtn" => state.save_current_scene(app),
-            "ResetDefaultSceneBtn" => state.reset_default_scene(app),
-            "LoadSunTempleBtn" => state.load_suntemple_into_viewport(app, renderer),
+            // Edit
             "UndoButton" => { let _ = state.undo(app); }
             "RedoButton" => { let _ = state.redo(app); }
             "HierDupBtn" => state.duplicate_selected(app),
             "HierDelBtn" => state.delete_selected(app),
             "InspFocusBtn" => state.focus_selected(app),
-            "HelpAboutBtn" => state.log("INFO", format!("MEngine v{} · PinK workspace", env!("CARGO_PKG_VERSION"))),
-
-            // Run
-            "PlayButton" => toggle_play(state, app),
-            "StopButton" => { if state.is_playing { state.exit_play_mode(app); } }
 
             // Scene view
             "GizmoMoveBtn" => state.gizmo_mode = GizmoMode::Translate,
             "GizmoRotBtn" => state.gizmo_mode = GizmoMode::Rotate,
             "GizmoScaleBtn" => state.gizmo_mode = GizmoMode::Scale,
             "ToggleGridBtn" => state.show_grid = !state.show_grid,
-            "ViewMode_Lit" => set_view_mode(app, DebugViewMode::Lit),
-            "ViewMode_Normal" => set_view_mode(app, DebugViewMode::Normal),
-            "ViewMode_Albedo" => set_view_mode(app, DebugViewMode::Albedo),
             "CamPreset_X" => state.set_camera_preset("X", app),
             "CamPreset_Y" => state.set_camera_preset("Y", app),
             "CamPreset_Z" => state.set_camera_preset("Z", app),
@@ -433,10 +446,6 @@ impl EditorInputController {
                 state.collapsed_nodes.extend(all);
                 state.hier_scroll = 0.0;
             }
-            "CreateCubeBtn" => state.spawn_primitive("cube", app),
-            "CreateSphereBtn" => state.spawn_primitive("sphere", app),
-            "CreatePlaneBtn" => state.spawn_primitive("plane", app),
-            "CreateLightBtn" => state.spawn_primitive("light", app),
 
             // Inspector
             "Fold_Transform" => state.fold_transform = !state.fold_transform,
@@ -444,8 +453,6 @@ impl EditorInputController {
             "Fold_Light" => state.fold_light = !state.fold_light,
             "Fold_Camera" => state.fold_camera = !state.fold_camera,
             "InspResetTransformBtn" => state.edit_selected_transform(app, |t| *t = LocalTransform::IDENTITY, "reset_transform"),
-            "AddComp_Mesh" => state.add_component_selected(app, "mesh"),
-            "AddComp_Light" => state.add_component_selected(app, "light"),
 
             // Assets / Project
             "Fold_Assets" => state.fold_assets = !state.fold_assets,

@@ -14,6 +14,27 @@ use me_ui::{Align, FlexDir, FontKind, TextAlign, UiNodeId, UiStyle, UiTree, Widg
 const TABS_H: f32 = 36.0;
 const CRUMB_H: f32 = 24.0;
 
+pub fn build_viewport_only(tree: &mut UiTree, scene: &ExtractedScene, state: &EditorState, w: f32, h: f32) -> UiNodeId {
+    let col = tree.spawn(
+        "EditorViewportCol",
+        WidgetKind::Panel,
+        UiStyle { direction: FlexDir::Column, width: Some(w), height: Some(h), gap: 0.0, corner_radius: 0.0, fill_color: pk::EDITOR, clip_children: true, flex_shrink: 0.0, ..Default::default() },
+    );
+    let tabs = build_vp_tabs(tree, state, w);
+    tree.add_child(col, tabs);
+    let crumb = build_vp_breadcrumb(tree, state);
+    tree.add_child(col, crumb);
+    let vp_h = (h - TABS_H - CRUMB_H).max(120.0);
+    let vp = tree.spawn(
+        "scene_view",
+        WidgetKind::ViewportSlot { view_id: 0, title: "Scene".into() },
+        UiStyle { width: Some(w), height: Some(vp_h), corner_radius: 0.0, fill_color: pk::CANVAS, clip_children: true, flex_shrink: 0.0, ..Default::default() },
+    );
+    build_scene_overlays(tree, vp, scene, state, w);
+    tree.add_child(col, vp);
+    col
+}
+
 pub fn build_editor_column(tree: &mut UiTree, scene: &ExtractedScene, state: &EditorState, w: f32, h: f32) -> UiNodeId {
     let col = tree.spawn(
         "EditorColumn",
@@ -21,67 +42,9 @@ pub fn build_editor_column(tree: &mut UiTree, scene: &ExtractedScene, state: &Ed
         UiStyle { direction: FlexDir::Column, width: Some(w), height: Some(h), gap: 0.0, corner_radius: 0.0, fill_color: pk::EDITOR, clip_children: true, flex_shrink: 0.0, ..Default::default() },
     );
 
-    // 1. Editor tab strip (single scene document, PinK style).
-    let tabs = tree.spawn(
-        "EditorTabs",
-        WidgetKind::Panel,
-        UiStyle { direction: FlexDir::Row, height: Some(TABS_H), gap: 0.0, corner_radius: 0.0, fill_color: pk::TITLE, flex_shrink: 0.0, ..Default::default() },
-    );
-    let scene_name = state.active_scene_name.trim_end_matches(".ron").to_owned();
-    let tab_w = 52.0 + kit::measure(&scene_name, 13.0, FontKind::Sans);
-    let tab = tree.spawn(
-        "SceneTab",
-        WidgetKind::Button { label: String::new(), hovered: false, pressed: false },
-        UiStyle {
-            direction: FlexDir::Row,
-            width: Some(tab_w),
-            height: Some(TABS_H),
-            gap: 8.0,
-            pad: Some([12.0, 0.0, 12.0, 0.0]),
-            corner_radius: 0.0,
-            fill_color: pk::EDITOR,
-            align_items: Some(Align::Center),
-            flex_shrink: 0.0,
-            ..Default::default()
-        },
-    );
-    let ti = kit::icon(tree, "SceneTab::ic", ic::FLAME, 14.0, pk::PINK);
-    tree.add_child(tab, ti);
-    let tt = kit::text_grow(tree, "SceneTab::lbl", &scene_name, 13.0, pk::HI, FontKind::Sans);
-    tree.add_child(tab, tt);
-    tree.add_child(tabs, tab);
-    let tab_line = tree.spawn("SceneTab::sep", WidgetKind::Panel, UiStyle { width: Some(1.0), height: Some(TABS_H), fill_color: pk::LINE, corner_radius: 0.0, flex_shrink: 0.0, ..Default::default() });
-    tree.add_child(tabs, tab_line);
-    let fill = tree.spawn("EditorTabs::fill", WidgetKind::Panel, UiStyle { flex_grow: 1.0, height: Some(TABS_H), corner_radius: 0.0, ..Default::default() });
-    let fill_line = tree.spawn(
-        "EditorTabs::fill_line",
-        WidgetKind::Panel,
-        UiStyle { height: Some(1.0), fill_color: pk::LINE, corner_radius: 0.0, absolute_pos: Some([0.0, TABS_H - 1.0]), width: Some(w), ..Default::default() },
-    );
-    tree.add_child(fill, fill_line);
-    tree.add_child(tabs, fill);
+    let tabs = build_vp_tabs(tree, state, w);
     tree.add_child(col, tabs);
-
-    // 2. Breadcrumb (`assets > scenes > sun-temple`).
-    let crumb = kit::row(tree, "SceneBreadcrumb", CRUMB_H, 5.0, [16.0, 8.0]);
-    let segs: Vec<String> = match state.asset_index.iter().find(|e| e.name == state.active_scene_name) {
-        Some(e) => state.asset_rel(&e.path).split('/').map(|s| s.to_owned()).collect(),
-        None => vec!["scene".into(), state.active_scene_name.clone()],
-    };
-    for (i, s) in segs.iter().enumerate() {
-        let last = i + 1 == segs.len();
-        if i > 0 {
-            let c = kit::icon(tree, format!("SceneBreadcrumb::sep{i}"), ic::CHEVRON_RIGHT, 12.0, pk::MUTED);
-            tree.add_child(crumb, c);
-        }
-        if last {
-            let fi = kit::icon(tree, "SceneBreadcrumb::ic", ic::FLAME, 12.0, pk::PINK);
-            tree.add_child(crumb, fi);
-        }
-        let label = if last { s.trim_end_matches(".ron").to_owned() } else { s.clone() };
-        let t = kit::text(tree, format!("SceneBreadcrumb::s{i}"), &label, 12.5, pk::TEXT, FontKind::Sans, None);
-        tree.add_child(crumb, t);
-    }
+    let crumb = build_vp_breadcrumb(tree, state);
     tree.add_child(col, crumb);
 
     // 3. Viewport + floating overlays.
@@ -102,6 +65,85 @@ pub fn build_editor_column(tree: &mut UiTree, scene: &ExtractedScene, state: &Ed
         tree.add_child(col, bottom);
     }
     col
+}
+
+fn build_vp_tabs(tree: &mut UiTree, state: &EditorState, w: f32) -> UiNodeId {
+    let tabs = tree.spawn(
+        "EditorTabs",
+        WidgetKind::Panel,
+        UiStyle { direction: FlexDir::Row, height: Some(TABS_H), gap: 0.0, corner_radius: 0.0, fill_color: pk::TITLE, flex_shrink: 0.0, ..Default::default() },
+    );
+    for (id, glyph, label, tab) in [
+        ("VpTab_Scene", ic::GLOBE, "Scene", crate::state::ViewportTab::Scene),
+        ("VpTab_Game", ic::GAMEPAD_2, "Game", crate::state::ViewportTab::Game),
+    ] {
+        let active = state.viewport_tab == tab;
+        let tab_w = (56.0 + kit::measure(label, 12.5, FontKind::Sans)).max(92.0);
+        let b = tree.spawn(
+            id,
+            WidgetKind::Button { label: String::new(), hovered: false, pressed: false },
+            UiStyle {
+                direction: FlexDir::Row,
+                width: Some(tab_w),
+                height: Some(TABS_H),
+                gap: 7.0,
+                pad: Some([12.0, 0.0, 12.0, 0.0]),
+                corner_radius: 0.0,
+                fill_color: if active { pk::EDITOR } else if state.hovered == id { pk::HOVER } else { pk::TITLE },
+                align_items: Some(Align::Center),
+                flex_shrink: 0.0,
+                ..Default::default()
+            },
+        );
+        let ti = kit::icon(tree, format!("{id}::ic"), glyph, 14.0, if active { pk::PINK } else { pk::MUTED });
+        tree.add_child(b, ti);
+        let tt = kit::text_grow(tree, format!("{id}::lbl"), label, 12.5, if active { pk::HI } else { pk::MUTED }, FontKind::Sans);
+        tree.add_child(b, tt);
+        if active {
+            let top_bar = tree.spawn(
+                format!("{id}::top"),
+                WidgetKind::Panel,
+                UiStyle { width: Some(tab_w), height: Some(2.0), fill_color: pk::PINK, corner_radius: 0.0, absolute_pos: Some([0.0, 0.0]), ..Default::default() },
+            );
+            tree.add_child(b, top_bar);
+        }
+        tree.add_child(tabs, b);
+        let sep = tree.spawn(format!("{id}::sep"), WidgetKind::Panel, UiStyle { width: Some(1.0), height: Some(TABS_H), fill_color: pk::LINE, corner_radius: 0.0, flex_shrink: 0.0, ..Default::default() });
+        tree.add_child(tabs, sep);
+    }
+    let fill = tree.spawn("EditorTabs::fill", WidgetKind::Panel, UiStyle { flex_grow: 1.0, height: Some(TABS_H), corner_radius: 0.0, ..Default::default() });
+    let fill_line = tree.spawn(
+        "EditorTabs::fill_line",
+        WidgetKind::Panel,
+        UiStyle { height: Some(1.0), fill_color: pk::LINE, corner_radius: 0.0, absolute_pos: Some([0.0, TABS_H - 1.0]), width: Some(w), ..Default::default() },
+    );
+    tree.add_child(fill, fill_line);
+    tree.add_child(tabs, fill);
+    tabs
+}
+
+fn build_vp_breadcrumb(tree: &mut UiTree, state: &EditorState) -> UiNodeId {
+    let crumb = kit::row(tree, "SceneBreadcrumb", CRUMB_H, 5.0, [14.0, 8.0]);
+    let segs: Vec<String> = match state.asset_index.iter().find(|e| e.name == state.active_scene_name) {
+        Some(e) => state.asset_rel(&e.path).split('/').map(|s| s.to_owned()).collect(),
+        None => vec!["scene".into(), state.active_scene_name.clone()],
+    };
+    for (i, s) in segs.iter().enumerate() {
+        let last = i + 1 == segs.len();
+        if i > 0 {
+            let c = kit::icon(tree, format!("SceneBreadcrumb::sep{i}"), ic::CHEVRON_RIGHT, 12.0, pk::MUTED);
+            tree.add_child(crumb, c);
+        }
+        if last {
+            let fi = kit::icon(tree, "SceneBreadcrumb::ic", ic::FLAME, 12.0, pk::PINK);
+            tree.add_child(crumb, fi);
+        }
+        let dirty = if last && state.scene_dirty { "*" } else { "" };
+        let label = if last { format!("{}{dirty}", s.trim_end_matches(".ron")) } else { s.clone() };
+        let t = kit::text(tree, format!("SceneBreadcrumb::s{i}"), &label, 12.0, pk::TEXT, FontKind::Sans, None);
+        tree.add_child(crumb, t);
+    }
+    crumb
 }
 
 fn float_bar(tree: &mut UiTree, name: &str, x: f32, w: f32) -> UiNodeId {

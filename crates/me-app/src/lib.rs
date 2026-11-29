@@ -215,6 +215,15 @@ impl App {
         self.schedules[Self::stage_index(Stage::RenderExtract)].run(&mut self.world);
         self.schedules[Self::stage_index(Stage::Last)].run(&mut self.world);
     }
+
+    /// Editor-only presentation refresh: propagates transforms and extracts the render scene
+    /// without advancing `Time`, `FixedUpdate` physics, `ScriptUpdate`, or `Animation`.
+    pub fn tick_edit_only(&mut self) {
+        me_base::new_profiler_frame();
+        me_base::profile_scope!("me_app::tick_edit_only");
+        self.schedules[Self::stage_index(Stage::PostUpdate)].run(&mut self.world);
+        self.schedules[Self::stage_index(Stage::RenderExtract)].run(&mut self.world);
+    }
 }
 
 /// Core default plugin confirming core ECS components are registered.

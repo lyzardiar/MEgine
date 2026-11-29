@@ -427,7 +427,7 @@ pub fn menu_popover(tree: &mut UiTree, state: &EditorState, root: UiNodeId, anch
             shadow_blur: 16.0,
             fill_color: pk::POPOVER,
             border_color: pk::INPUT_BORDER,
-            overlay: true,
+            popup: true,
             absolute_pos: Some([x, y]),
             ..Default::default()
         },

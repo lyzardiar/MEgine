@@ -1,19 +1,22 @@
-//! PinK workspace shell:
-//! - 40px title bar: logo + `File Edit View Window Help`, centered title + Play/Stop, window controls
-//! - 44px activity bar | GAME SIDEBAR (Hierarchy + Assets) | editor column (scene + PROJECT/CONSOLE)
-//!   | right panel (INSPECTOR / CHAT)
-//! - 24px status bar (errors / warnings / status / GPU backend)
+//! Unity × PinK workspace shell:
+//! - 40px title bar: logo + Unity menu bar (`File Edit Assets GameObject Component Window Help`),
+//!   centered Unity `Play | Pause | Step` transport + scene title (`*` dirty marker),
+//!   Layout preset picker (`Default / 2 by 3 / Tall / Wide`), and window controls
+//! - 44px activity bar + Unity layout engine (`Default`, `Wide`, `Tall`, `2 by 3`)
+//! - 24px status bar (errors / warnings / status / Play badge / FPS / GPU backend)
 //! - Popover menus anchored to the trigger's laid-out rect (second layout pass).
 
 use crate::agent_panel::build_chat_panel;
 use crate::inspector_panel::build_right_panel;
-use crate::kit::{self, item, MenuEntry};
+use crate::kit;
+use crate::menus::attach_active_popover;
 use crate::panels::build_sidebar;
-use crate::state::{BottomTab, EditorState, OpenMenu, RightTab};
+use crate::project_panel::build_bottom_panel;
+use crate::state::{BottomTab, EditorLayout, EditorState, OpenMenu, RightTab};
 use crate::theme_ext::pk;
-use crate::viewport_tabs::build_editor_column;
+use crate::viewport_tabs::{build_editor_column, build_viewport_only};
 use me_app::App;
-use me_render::{DebugViewMode, ExtractedScene, MeshRenderer};
+use me_render::ExtractedScene;
 use me_ui::icons::lucide as ic;
 use me_ui::{Align, DockWorkspace, FlexDir, FontKind, TextAlign, Theme, UiNodeId, UiRect, UiStyle, UiTree, WidgetKind};
 
@@ -58,31 +61,12 @@ pub fn build_editor_ui_tree(
     let act = build_activity_bar(&mut tree, state, body_h);
     tree.add_child(body, act);
 
-    let left_w = if state.show_sidebar { state.left_w.clamp(200.0, 520.0) } else { 0.0 };
-    let right_w = if state.show_right { state.insp_w.clamp(260.0, 560.0) } else { 0.0 };
-    let splits = (state.show_sidebar as u8 + state.show_right as u8) as f32 * SPLIT;
-    let center_w = (width - ACT_W - left_w - right_w - splits).max(320.0);
-
-    if state.show_sidebar {
-        let side = build_sidebar(&mut tree, app, state, left_w, body_h);
-        tree.add_child(body, side);
-        let sp = v_splitter(&mut tree, "Splitter_Left", body_h);
-        tree.add_child(body, sp);
-    }
-
-    let scene_ref = app.world.resource::<ExtractedScene>();
-    let center = build_editor_column(&mut tree, scene_ref, state, center_w, body_h);
-    tree.add_child(body, center);
-
-    if state.show_right {
-        let sp = v_splitter(&mut tree, "Splitter_Insp", body_h);
-        tree.add_child(body, sp);
-        let right = if state.right_tab == RightTab::Chat {
-            build_right_panel(&mut tree, app, state, right_w, body_h, Some(build_chat_panel))
-        } else {
-            build_right_panel(&mut tree, app, state, right_w, body_h, None)
-        };
-        tree.add_child(body, right);
+    let work_w = (width - ACT_W).max(320.0);
+    match state.layout {
+        EditorLayout::Wide => build_wide_layout(&mut tree, body, app, state, work_w, body_h),
+        EditorLayout::Tall => build_tall_layout(&mut tree, body, app, state, work_w, body_h),
+        EditorLayout::TwoByThree => build_two_by_three_layout(&mut tree, body, app, state, work_w, body_h),
+        EditorLayout::Default => build_default_layout(&mut tree, body, app, state, work_w, body_h),
     }
     tree.add_child(root, body);
 
@@ -92,8 +76,6 @@ pub fn build_editor_ui_tree(
     tree.set_root(root);
     tree.compute_layout(width, height);
 
-    // Second pass: slider fills (need laid-out widths), inspector scroll range, popovers anchored
-    // to the real rect of their trigger.
     crate::inspector_panel::finalize_sliders(&mut tree);
     if let (Some(c), Some(b)) = (find_rect(&tree, "InspectorContent"), find_rect(&tree, "InspectorBody")) {
         crate::panels::set_scroll_max(state, 3, c.height - b.height + 16.0);
@@ -103,6 +85,135 @@ pub fn build_editor_ui_tree(
     }
     tree.compute_layout(width, height);
     tree
+}
+
+fn spawn_right(tree: &mut UiTree, app: &App, state: &EditorState, w: f32, h: f32) -> UiNodeId {
+    if state.right_tab == RightTab::Chat {
+        build_right_panel(tree, app, state, w, h, Some(build_chat_panel))
+    } else {
+        build_right_panel(tree, app, state, w, h, None)
+    }
+}
+
+/// Unity `Default`: Left Hierarchy | Center (Scene/Game + Bottom Project/Console) | Right Inspector.
+fn build_default_layout(tree: &mut UiTree, body: UiNodeId, app: &mut App, state: &EditorState, work_w: f32, body_h: f32) {
+    let left_w = if state.show_sidebar { state.left_w.clamp(200.0, 520.0) } else { 0.0 };
+    let right_w = if state.show_right { state.insp_w.clamp(260.0, 560.0) } else { 0.0 };
+    let splits = (state.show_sidebar as u8 + state.show_right as u8) as f32 * SPLIT;
+    let center_w = (work_w - left_w - right_w - splits).max(320.0);
+
+    if state.show_sidebar {
+        let side = build_sidebar(tree, app, state, left_w, body_h);
+        tree.add_child(body, side);
+        let sp = v_splitter(tree, "Splitter_Left", body_h);
+        tree.add_child(body, sp);
+    }
+
+    let scene_ref = app.world.resource::<ExtractedScene>();
+    let center = build_editor_column(tree, scene_ref, state, center_w, body_h);
+    tree.add_child(body, center);
+
+    if state.show_right {
+        let sp = v_splitter(tree, "Splitter_Insp", body_h);
+        tree.add_child(body, sp);
+        let right = spawn_right(tree, app, state, right_w, body_h);
+        tree.add_child(body, right);
+    }
+}
+
+/// Unity `Wide`: Top row (Hierarchy | Scene/Game | Inspector) + Full-width Bottom (Project/Console).
+fn build_wide_layout(tree: &mut UiTree, body: UiNodeId, app: &mut App, state: &EditorState, work_w: f32, body_h: f32) {
+    let col = tree.spawn(
+        "WideRootCol",
+        WidgetKind::Panel,
+        UiStyle { direction: FlexDir::Column, width: Some(work_w), height: Some(body_h), gap: 0.0, corner_radius: 0.0, ..Default::default() },
+    );
+    let bottom_h = if state.show_bottom { state.bottom_h.clamp(120.0, (body_h - 220.0).max(120.0)) } else { 0.0 };
+    let top_h = (body_h - bottom_h - if state.show_bottom { SPLIT } else { 0.0 }).max(180.0);
+    let top = tree.spawn(
+        "WideTopRow",
+        WidgetKind::Panel,
+        UiStyle { direction: FlexDir::Row, width: Some(work_w), height: Some(top_h), gap: 0.0, corner_radius: 0.0, ..Default::default() },
+    );
+    let left_w = if state.show_sidebar { state.left_w.clamp(200.0, 480.0) } else { 0.0 };
+    let right_w = if state.show_right { state.insp_w.clamp(260.0, 520.0) } else { 0.0 };
+    let splits = (state.show_sidebar as u8 + state.show_right as u8) as f32 * SPLIT;
+    let vp_w = (work_w - left_w - right_w - splits).max(320.0);
+
+    if state.show_sidebar {
+        let side = build_sidebar(tree, app, state, left_w, top_h);
+        tree.add_child(top, side);
+        let sp = v_splitter(tree, "Splitter_Left", top_h);
+        tree.add_child(top, sp);
+    }
+    let scene_ref = app.world.resource::<ExtractedScene>();
+    let vp = build_viewport_only(tree, scene_ref, state, vp_w, top_h);
+    tree.add_child(top, vp);
+    if state.show_right {
+        let sp = v_splitter(tree, "Splitter_Insp", top_h);
+        tree.add_child(top, sp);
+        let right = spawn_right(tree, app, state, right_w, top_h);
+        tree.add_child(top, right);
+    }
+    tree.add_child(col, top);
+
+    if state.show_bottom {
+        let sp = h_splitter(tree, "Splitter_Bottom", pk::EDITOR);
+        tree.add_child(col, sp);
+        let bottom = build_bottom_panel(tree, state, work_w, bottom_h);
+        tree.add_child(col, bottom);
+    }
+    tree.add_child(body, col);
+}
+
+/// Unity `Tall`: Left full-height Viewport | Middle Hierarchy + Project/Console | Right Inspector.
+fn build_tall_layout(tree: &mut UiTree, body: UiNodeId, app: &mut App, state: &EditorState, work_w: f32, body_h: f32) {
+    let mid_w = if state.show_sidebar { state.left_w.clamp(220.0, 460.0) } else { 0.0 };
+    let right_w = if state.show_right { state.insp_w.clamp(260.0, 520.0) } else { 0.0 };
+    let splits = (state.show_sidebar as u8 + state.show_right as u8) as f32 * SPLIT;
+    let vp_w = (work_w - mid_w - right_w - splits).max(320.0);
+
+    let scene_ref = app.world.resource::<ExtractedScene>();
+    let vp = build_viewport_only(tree, scene_ref, state, vp_w, body_h);
+    tree.add_child(body, vp);
+
+    if state.show_sidebar {
+        let sp = v_splitter(tree, "Splitter_Left", body_h);
+        tree.add_child(body, sp);
+        let mid = build_sidebar(tree, app, state, mid_w, body_h);
+        tree.add_child(body, mid);
+    }
+    if state.show_right {
+        let sp = v_splitter(tree, "Splitter_Insp", body_h);
+        tree.add_child(body, sp);
+        let right = spawn_right(tree, app, state, right_w, body_h);
+        tree.add_child(body, right);
+    }
+}
+
+/// Unity `2 by 3`: Left Viewport+Bottom | Middle Hierarchy+Assets | Right Inspector.
+fn build_two_by_three_layout(tree: &mut UiTree, body: UiNodeId, app: &mut App, state: &EditorState, work_w: f32, body_h: f32) {
+    let mid_w = if state.show_sidebar { state.left_w.clamp(220.0, 440.0) } else { 0.0 };
+    let right_w = if state.show_right { state.insp_w.clamp(260.0, 520.0) } else { 0.0 };
+    let splits = (state.show_sidebar as u8 + state.show_right as u8) as f32 * SPLIT;
+    let vp_w = (work_w - mid_w - right_w - splits).max(320.0);
+
+    let scene_ref = app.world.resource::<ExtractedScene>();
+    let left_col = build_editor_column(tree, scene_ref, state, vp_w, body_h);
+    tree.add_child(body, left_col);
+
+    if state.show_sidebar {
+        let sp = v_splitter(tree, "Splitter_Left", body_h);
+        tree.add_child(body, sp);
+        let mid = build_sidebar(tree, app, state, mid_w, body_h);
+        tree.add_child(body, mid);
+    }
+    if state.show_right {
+        let sp = v_splitter(tree, "Splitter_Insp", body_h);
+        tree.add_child(body, sp);
+        let right = spawn_right(tree, app, state, right_w, body_h);
+        tree.add_child(body, right);
+    }
 }
 
 pub fn find_rect(tree: &UiTree, name: &str) -> Option<UiRect> {
@@ -140,6 +251,7 @@ pub fn h_splitter(tree: &mut UiTree, id: &str, fill: [f32; 4]) -> UiNodeId {
 }
 
 fn build_title_bar(tree: &mut UiTree, state: &EditorState, w: f32) -> UiNodeId {
+    let bg = if state.is_playing { pk::TITLE_PLAY } else { pk::TITLE };
     let bar = tree.spawn(
         "TitleBar",
         WidgetKind::Panel,
@@ -147,10 +259,10 @@ fn build_title_bar(tree: &mut UiTree, state: &EditorState, w: f32) -> UiNodeId {
             direction: FlexDir::Row,
             width: Some(w),
             height: Some(TITLE_H),
-            gap: 2.0,
+            gap: 1.0,
             pad: Some([10.0, 0.0, 0.0, 0.0]),
             corner_radius: 0.0,
-            fill_color: pk::TITLE,
+            fill_color: bg,
             align_items: Some(Align::Center),
             flex_shrink: 0.0,
             ..Default::default()
@@ -173,23 +285,31 @@ fn build_title_bar(tree: &mut UiTree, state: &EditorState, w: f32) -> UiNodeId {
     tree.add_child(bar, logo);
     let gap = kit::fixed(tree, "BrandGap", 6.0, 1.0);
     tree.add_child(bar, gap);
+
+    // Full Unity menu bar: File | Edit | Assets | GameObject | Component | Window | Help
     for (id, label, menu) in [
         ("Menu_File", "File", OpenMenu::File),
         ("Menu_Edit", "Edit", OpenMenu::Edit),
-        ("Menu_View", "View", OpenMenu::View),
+        ("Menu_Assets", "Assets", OpenMenu::Assets),
+        ("Menu_GameObject", "GameObject", OpenMenu::GameObject),
+        ("Menu_Component", "Component", OpenMenu::Component),
         ("Menu_Window", "Window", OpenMenu::Window),
         ("Menu_Help", "Help", OpenMenu::Help),
     ] {
         let b = kit::text_btn(tree, state, id, None, label, false, 26.0, false, state.open_menu == menu, pk::TEXT);
         tree.add_child(bar, b);
     }
+
     let drag = tree.spawn("TitleDragArea", WidgetKind::Panel, UiStyle { flex_grow: 1.0, height: Some(TITLE_H), ..Default::default() });
     tree.add_child(bar, drag);
 
-    // Centered command title + run controls (absolute so it is centered on the window).
+    // Centered Unity Play | Pause | Step transport + scene title capsule
     let scene = state.active_scene_name.trim_end_matches(".ron").trim_end_matches(".mscene");
-    let title_w = 420.0f32;
-    let group_w = title_w + 8.0 + 26.0 * 2.0 + 4.0;
+    let dirty = if state.scene_dirty { "*" } else { "" };
+    let title_w = 240.0f32;
+    let transport_w = 90.0f32;
+    let group_w = title_w + 10.0 + transport_w;
+    let group_x = ((w - group_w) * 0.5).max(460.0).min((w - group_w - 245.0).max(460.0));
     let group = tree.spawn(
         "TitleCenterGroup",
         WidgetKind::Panel,
@@ -197,22 +317,22 @@ fn build_title_bar(tree: &mut UiTree, state: &EditorState, w: f32) -> UiNodeId {
             direction: FlexDir::Row,
             width: Some(group_w),
             height: Some(26.0),
-            gap: 4.0,
-            absolute_pos: Some([((w - group_w) * 0.5).max(360.0), 7.0]),
+            gap: 10.0,
+            absolute_pos: Some([group_x, 7.0]),
             align_items: Some(Align::Center),
             ..Default::default()
         },
     );
     let title = tree.spawn(
         "TitleDragArea",
-        WidgetKind::Label { text: format!("{scene} — MEngine"), font_size: 12.5 },
+        WidgetKind::Label { text: format!("{scene}{dirty} — MEngine"), font_size: 12.0 },
         UiStyle {
             width: Some(title_w),
             height: Some(26.0),
             corner_radius: 6.0,
             border_width: 1.0,
             fill_color: pk::TITLE_BOX,
-            border_color: pk::INPUT_BORDER,
+            border_color: if state.is_playing { pk::SEL_BORDER } else { pk::INPUT_BORDER },
             text_color: pk::TEXT,
             text_align: TextAlign::Center,
             ellipsis: true,
@@ -220,22 +340,81 @@ fn build_title_bar(tree: &mut UiTree, state: &EditorState, w: f32) -> UiNodeId {
         },
     );
     tree.add_child(group, title);
-    let g = kit::fixed(tree, "TitleRunGap", 4.0, 1.0);
-    tree.add_child(group, g);
+
+    // Unity Play / Pause / Step segmented pill
+    let pill = tree.spawn(
+        "PlayTransportPill",
+        WidgetKind::Panel,
+        UiStyle {
+            direction: FlexDir::Row,
+            width: Some(transport_w),
+            height: Some(26.0),
+            gap: 2.0,
+            pad: Some([3.0, 0.0, 3.0, 0.0]),
+            corner_radius: 6.0,
+            border_width: 1.0,
+            fill_color: pk::TITLE_BOX,
+            border_color: if state.is_playing { pk::PINK } else { pk::INPUT_BORDER },
+            align_items: Some(Align::Center),
+            justify: Some(Align::Center),
+            ..Default::default()
+        },
+    );
     let play = kit::icon_btn(
         tree,
         state,
         "PlayButton",
-        ic::PLAY,
+        if state.is_playing { ic::SQUARE } else { ic::PLAY },
         26.0,
-        15.0,
+        13.0,
         state.is_playing,
         if state.is_playing { pk::PINK } else { pk::TEXT },
     );
-    tree.add_child(group, play);
-    let stop = kit::icon_btn(tree, state, "StopButton", ic::SQUARE, 26.0, 13.0, false, if state.is_playing { pk::TEXT } else { pk::DIM });
-    tree.add_child(group, stop);
+    tree.set_style(play, UiStyle { height: Some(22.0), ..tree.get(play).unwrap().style });
+    tree.add_child(pill, play);
+    let pause = kit::icon_btn(
+        tree,
+        state,
+        "PauseButton",
+        ic::PAUSE,
+        26.0,
+        13.0,
+        state.is_paused,
+        if state.is_paused { pk::PINK } else { pk::TEXT },
+    );
+    tree.set_style(pause, UiStyle { height: Some(22.0), ..tree.get(pause).unwrap().style });
+    tree.add_child(pill, pause);
+    let step = kit::icon_btn(
+        tree,
+        state,
+        "StepButton",
+        ic::ARROW_RIGHT,
+        26.0,
+        13.0,
+        false,
+        if state.is_playing { pk::HI } else { pk::TEXT },
+    );
+    tree.set_style(step, UiStyle { height: Some(22.0), ..tree.get(step).unwrap().style });
+    tree.add_child(pill, step);
+    tree.add_child(group, pill);
     tree.add_child(bar, group);
+
+    // Right side: Unity Layout preset dropdown + window chrome
+    let layout_btn = kit::text_btn(
+        tree,
+        state,
+        "LayoutMenuBtn",
+        Some(ic::COLUMNS_2),
+        state.layout.label(),
+        true,
+        24.0,
+        true,
+        state.open_menu == OpenMenu::Layout,
+        pk::TEXT,
+    );
+    tree.add_child(bar, layout_btn);
+    let rgap = kit::fixed(tree, "TitleRightGap", 8.0, 1.0);
+    tree.add_child(bar, rgap);
 
     for (id, glyph) in [("WinMinBtn", ic::MINUS), ("WinMaxBtn", ic::SQUARE), ("WinCloseBtn", ic::X)] {
         let hov = state.hovered == id;
@@ -257,11 +436,17 @@ fn build_title_bar(tree: &mut UiTree, state: &EditorState, w: f32) -> UiNodeId {
         tree.add_child(b, i);
         tree.add_child(bar, b);
     }
-    // bottom hairline
     let line = tree.spawn(
         "TitleBar::line",
         WidgetKind::Panel,
-        UiStyle { width: Some(w), height: Some(1.0), fill_color: pk::LINE, corner_radius: 0.0, absolute_pos: Some([0.0, TITLE_H - 1.0]), ..Default::default() },
+        UiStyle {
+            width: Some(w),
+            height: Some(1.0),
+            fill_color: if state.is_playing { pk::PINK } else { pk::LINE },
+            corner_radius: 0.0,
+            absolute_pos: Some([0.0, TITLE_H - 1.0]),
+            ..Default::default()
+        },
     );
     tree.add_child(bar, line);
     bar
@@ -285,10 +470,11 @@ fn build_activity_bar(tree: &mut UiTree, state: &EditorState, h: f32) -> UiNodeI
         },
     );
     for (id, glyph, active) in [
-        ("Act_Sidebar", ic::GAMEPAD_2, state.show_sidebar),
-        ("Act_Search", ic::SEARCH, state.focused_input == crate::state::FocusedInput::HierarchySearch),
+        ("Act_Sidebar", ic::LIST, state.show_sidebar),
         ("Act_Project", ic::FILES, state.show_bottom && state.bottom_tab == BottomTab::Project),
         ("Act_Console", ic::TERMINAL, state.show_bottom && state.bottom_tab == BottomTab::Console),
+        ("Act_Profiler", ic::ACTIVITY, state.show_bottom && state.bottom_tab == BottomTab::Profiler),
+        ("Act_Lighting", ic::SUN, state.show_right && state.right_tab == RightTab::Lighting),
         ("Act_Chat", ic::SPARKLES, state.show_right && state.right_tab == RightTab::Chat),
     ] {
         let hov = state.hovered == id;
@@ -297,7 +483,7 @@ fn build_activity_bar(tree: &mut UiTree, state: &EditorState, h: f32) -> UiNodeI
             WidgetKind::Button { label: String::new(), hovered: false, pressed: false },
             UiStyle {
                 width: Some(ACT_W),
-                height: Some(44.0),
+                height: Some(42.0),
                 corner_radius: 0.0,
                 align_items: Some(Align::Center),
                 justify: Some(Align::Center),
@@ -306,19 +492,18 @@ fn build_activity_bar(tree: &mut UiTree, state: &EditorState, h: f32) -> UiNodeI
             },
         );
         let color = if active { pk::PINK } else if hov { pk::HI } else { pk::ACTIVITY_ICON };
-        let i = kit::icon(tree, format!("{id}::ic"), glyph, 20.0, color);
+        let i = kit::icon(tree, format!("{id}::ic"), glyph, 19.0, color);
         tree.add_child(b, i);
         if active {
             let stripe = tree.spawn(
                 format!("{id}::bar"),
                 WidgetKind::Panel,
-                UiStyle { width: Some(2.0), height: Some(24.0), fill_color: pk::PINK, corner_radius: 0.0, absolute_pos: Some([0.0, 10.0]), ..Default::default() },
+                UiStyle { width: Some(2.0), height: Some(22.0), fill_color: pk::PINK, corner_radius: 0.0, absolute_pos: Some([0.0, 10.0]), ..Default::default() },
             );
             tree.add_child(b, stripe);
         }
         tree.add_child(bar, b);
     }
-    // right hairline
     let line = tree.spawn(
         "ActivityBar::line",
         WidgetKind::Panel,
@@ -339,7 +524,7 @@ fn build_status_bar(tree: &mut UiTree, state: &EditorState, w: f32) -> UiNodeId 
             gap: 6.0,
             pad: Some([10.0, 0.0, 12.0, 0.0]),
             corner_radius: 0.0,
-            fill_color: pk::TITLE,
+            fill_color: if state.is_playing { pk::TITLE_PLAY } else { pk::TITLE },
             align_items: Some(Align::Center),
             flex_shrink: 0.0,
             ..Default::default()
@@ -378,20 +563,20 @@ fn build_status_bar(tree: &mut UiTree, state: &EditorState, w: f32) -> UiNodeId 
     );
     let c_err = if n_err > 0 { pk::ERR } else { pk::TEXT };
     let c_warn = if n_warn > 0 { pk::WARN } else { pk::TEXT };
-    for (part, node) in [
-        ("e_ic", kit::icon(tree, "StatusProblemsBtn::e_ic", ic::CIRCLE_X, 13.0, c_err)),
-        ("e_n", kit::text(tree, "StatusProblemsBtn::e_n", &n_err.to_string(), 12.0, pk::TEXT, FontKind::Sans, None)),
-        ("w_ic", kit::icon(tree, "StatusProblemsBtn::w_ic", ic::TRIANGLE_ALERT, 13.0, c_warn)),
-        ("w_n", kit::text(tree, "StatusProblemsBtn::w_n", &n_warn.to_string(), 12.0, pk::TEXT, FontKind::Sans, None)),
+    for node in [
+        kit::icon(tree, "StatusProblemsBtn::e_ic", ic::CIRCLE_X, 13.0, c_err),
+        kit::text(tree, "StatusProblemsBtn::e_n", &n_err.to_string(), 12.0, pk::TEXT, FontKind::Sans, None),
+        kit::icon(tree, "StatusProblemsBtn::w_ic", ic::TRIANGLE_ALERT, 13.0, c_warn),
+        kit::text(tree, "StatusProblemsBtn::w_n", &n_warn.to_string(), 12.0, pk::TEXT, FontKind::Sans, None),
     ] {
-        let _ = part;
         tree.add_child(probs, node);
     }
     tree.add_child(bar, probs);
     let msg = kit::text_grow(tree, "StatusMessage", &state.status_message, 12.0, pk::MUTED, FontKind::Sans);
     tree.add_child(bar, msg);
     if state.is_playing {
-        let p = kit::text(tree, "StatusPlaying", "Playing", 12.0, pk::PINK, FontKind::SansSemibold, None);
+        let lbl = if state.is_paused { "PLAY · PAUSED" } else { "PLAYING" };
+        let p = kit::text(tree, "StatusPlaying", lbl, 11.5, pk::PINK, FontKind::SansSemibold, None);
         tree.add_child(bar, p);
     }
     if state.fps_ewma > 1.0 {
@@ -403,107 +588,4 @@ fn build_status_bar(tree: &mut UiTree, state: &EditorState, w: f32) -> UiNodeId 
         tree.add_child(bar, g);
     }
     bar
-}
-
-fn attach_active_popover(tree: &mut UiTree, root: UiNodeId, app: &App, state: &EditorState, win_w: f32, win_h: f32) {
-    let has_sel = state.selected.is_some();
-    let debug = app.world.resource::<ExtractedScene>().debug_mode;
-    let mesh = state.selected.and_then(|e| app.world.get::<MeshRenderer>(e)).copied();
-    let (anchor, entries): (&str, Vec<MenuEntry<'_>>) = match state.open_menu {
-        OpenMenu::None => return,
-        OpenMenu::File => (
-            "Menu_File",
-            vec![
-                item("ResetDefaultSceneBtn", Some(ic::FILE), "New Scene", ""),
-                item("LoadSunTempleBtn", Some(ic::FOLDER_OPEN), "Open Sample: Sun Temple", ""),
-                MenuEntry::Separator,
-                item("SaveSceneBtn", Some(ic::SAVE), "Save Scene", "Ctrl+S"),
-                MenuEntry::Separator,
-                item("WinCloseBtn", None, "Exit", "Alt+F4"),
-            ],
-        ),
-        OpenMenu::Edit => (
-            "Menu_Edit",
-            vec![
-                item("UndoButton", Some(ic::UNDO_2), "Undo", "Ctrl+Z"),
-                item("RedoButton", Some(ic::REDO_2), "Redo", "Ctrl+Y"),
-                MenuEntry::Separator,
-                MenuEntry::Item { id: "HierDupBtn", icon: Some(ic::COPY), label: "Duplicate", shortcut: "Ctrl+D", enabled: has_sel, checked: false },
-                MenuEntry::Item { id: "HierDelBtn", icon: Some(ic::TRASH_2), label: "Delete", shortcut: "Del", enabled: has_sel, checked: false },
-                MenuEntry::Separator,
-                MenuEntry::Item { id: "InspFocusBtn", icon: Some(ic::CROSSHAIR), label: "Frame Selected", shortcut: "F", enabled: has_sel, checked: false },
-            ],
-        ),
-        OpenMenu::View => (
-            "Menu_View",
-            vec![
-                MenuEntry::Item { id: "ViewMode_Lit", icon: None, label: "Shading: Lit", shortcut: "1", enabled: true, checked: debug == DebugViewMode::Lit },
-                MenuEntry::Item { id: "ViewMode_Normal", icon: None, label: "Shading: Normal", shortcut: "2", enabled: true, checked: debug == DebugViewMode::Normal },
-                MenuEntry::Item { id: "ViewMode_Albedo", icon: None, label: "Shading: Albedo", shortcut: "3", enabled: true, checked: debug == DebugViewMode::Albedo },
-                MenuEntry::Separator,
-                MenuEntry::Item { id: "ToggleGridBtn", icon: Some(ic::GRID_3X3), label: "Grid", shortcut: "", enabled: true, checked: state.show_grid },
-                MenuEntry::Separator,
-                MenuEntry::Item { id: "ToggleSidebarBtn", icon: None, label: "Sidebar", shortcut: "Ctrl+B", enabled: true, checked: state.show_sidebar },
-                MenuEntry::Item { id: "ToggleBottomBtn", icon: None, label: "Bottom Panel", shortcut: "Ctrl+J", enabled: true, checked: state.show_bottom },
-                MenuEntry::Item { id: "ToggleRightBtn", icon: None, label: "Right Panel", shortcut: "", enabled: true, checked: state.show_right },
-            ],
-        ),
-        OpenMenu::Window => (
-            "Menu_Window",
-            vec![
-                item("Win_Project", Some(ic::FILES), "Project", ""),
-                item("Win_Console", Some(ic::TERMINAL), "Console", ""),
-                MenuEntry::Separator,
-                item("Win_Inspector", Some(ic::LIST), "Inspector", ""),
-                item("Win_Chat", Some(ic::SPARKLES), "Chat", ""),
-            ],
-        ),
-        OpenMenu::Help => ("Menu_Help", vec![item("HelpAboutBtn", Some(ic::INFO), "About MEngine", "")]),
-        OpenMenu::Create => (
-            "Hier_Create",
-            vec![
-                item("CreateCubeBtn", Some(ic::BOX), "Cube", ""),
-                item("CreateSphereBtn", Some(ic::CIRCLE), "Sphere", ""),
-                item("CreatePlaneBtn", Some(ic::SQUARE), "Plane", ""),
-                MenuEntry::Separator,
-                item("CreateLightBtn", Some(ic::LIGHTBULB), "Point Light", ""),
-            ],
-        ),
-        OpenMenu::AddComponent => (
-            "OpenAddCompBtn",
-            vec![item("AddComp_Mesh", Some(ic::HEXAGON), "MeshRenderer", ""), item("AddComp_Light", Some(ic::LIGHTBULB), "PointLight", "")],
-        ),
-        OpenMenu::MeshPick => {
-            let cur = mesh.map(|m| m.mesh_id).unwrap_or(u32::MAX);
-            (
-                "InspMeshField",
-                vec![
-                    MenuEntry::Item { id: "MatMesh_0", icon: Some(ic::BOX), label: "Cube", shortcut: "", enabled: true, checked: cur == 0 },
-                    MenuEntry::Item { id: "MatMesh_1", icon: Some(ic::CIRCLE), label: "Sphere", shortcut: "", enabled: true, checked: cur == 1 },
-                    MenuEntry::Item { id: "MatMesh_2", icon: Some(ic::SQUARE), label: "Plane", shortcut: "", enabled: true, checked: cur == 2 },
-                ],
-            )
-        }
-        OpenMenu::ShaderPick => {
-            let cur = mesh.map(|m| m.shading_model).unwrap_or(u32::MAX);
-            (
-                "CycleShaderBtn",
-                vec![
-                    MenuEntry::Item { id: "Shader_0", icon: None, label: "Standard PBR", shortcut: "", enabled: true, checked: cur == 0 },
-                    MenuEntry::Item { id: "Shader_1", icon: None, label: "Toon", shortcut: "", enabled: true, checked: cur == 1 },
-                    MenuEntry::Item { id: "Shader_2", icon: None, label: "Unlit", shortcut: "", enabled: true, checked: cur == 2 },
-                ],
-            )
-        }
-        OpenMenu::Shading => (
-            "ShadingBtn",
-            vec![
-                MenuEntry::Item { id: "ViewMode_Lit", icon: None, label: "Lit", shortcut: "1", enabled: true, checked: debug == DebugViewMode::Lit },
-                MenuEntry::Item { id: "ViewMode_Normal", icon: None, label: "Normal", shortcut: "2", enabled: true, checked: debug == DebugViewMode::Normal },
-                MenuEntry::Item { id: "ViewMode_Albedo", icon: None, label: "Albedo", shortcut: "3", enabled: true, checked: debug == DebugViewMode::Albedo },
-            ],
-        ),
-    };
-    let r = find_rect(tree, anchor).unwrap_or(UiRect { x: 100.0, y: TITLE_H, width: 0.0, height: 0.0 });
-    kit::menu_popover(tree, state, root, [r.x, r.y, r.width, r.height], [win_w, win_h], &entries);
 }

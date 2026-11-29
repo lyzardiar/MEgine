@@ -35,8 +35,18 @@ pub fn build_sidebar(tree: &mut UiTree, app: &mut App, state: &EditorState, w: f
             ..Default::default()
         },
     );
-    let hdr = kit::row(tree, "SidebarHeader", SIDEBAR_HEADER_H, 0.0, [20.0, 12.0]);
-    let t = kit::text_grow(tree, "SidebarHeader::lbl", "GAME SIDEBAR", 11.0, pk::TEXT, FontKind::Sans);
+    if !state.show_sidebar_assets {
+        let hdr = kit::row(tree, "SidebarHeader", SIDEBAR_HEADER_H, 0.0, [14.0, 10.0]);
+        let t = kit::text_grow(tree, "SidebarHeader::lbl", "HIERARCHY", 11.0, pk::HI, FontKind::SansSemibold);
+        tree.add_child(hdr, t);
+        tree.add_child(side, hdr);
+        let hier = build_hierarchy_section(tree, app, state, h - SIDEBAR_HEADER_H, false);
+        tree.add_child(side, hier);
+        return side;
+    }
+
+    let hdr = kit::row(tree, "SidebarHeader", SIDEBAR_HEADER_H, 0.0, [14.0, 10.0]);
+    let t = kit::text_grow(tree, "SidebarHeader::lbl", "HIERARCHY & ASSETS", 11.0, pk::TEXT, FontKind::SansSemibold);
     tree.add_child(hdr, t);
     tree.add_child(side, hdr);
 
@@ -51,7 +61,7 @@ pub fn build_sidebar(tree: &mut UiTree, app: &mut App, state: &EditorState, w: f
         }
     };
 
-    let hier = build_hierarchy_section(tree, app, state, hier_h);
+    let hier = build_hierarchy_section(tree, app, state, hier_h, true);
     tree.add_child(side, hier);
     let sp = h_splitter(tree, "Splitter_LeftV", pk::SIDE);
     tree.add_child(side, sp);
@@ -75,14 +85,17 @@ struct HierNode {
     children: Vec<Entity>,
 }
 
-fn build_hierarchy_section(tree: &mut UiTree, app: &mut App, state: &EditorState, h: f32) -> UiNodeId {
+fn build_hierarchy_section(tree: &mut UiTree, app: &mut App, state: &EditorState, h: f32, show_fold_hdr: bool) -> UiNodeId {
     let sec = section(tree, "HierarchySection", h);
-    let open = !state.fold_hierarchy;
-    let hdr = kit::section_header(tree, state, "Fold_Hierarchy", "HIERARCHY", open, &[]);
-    tree.add_child(sec, hdr);
+    let open = !show_fold_hdr || !state.fold_hierarchy;
+    if show_fold_hdr {
+        let hdr = kit::section_header(tree, state, "Fold_Hierarchy", "HIERARCHY", open, &[]);
+        tree.add_child(sec, hdr);
+    }
     if !open {
         return sec;
     }
+    let hdr_h = if show_fold_hdr { SECTION_HDR_H } else { 0.0 };
 
     let bar = kit::row(tree, "HierarchyToolbar", TOOLBAR_H, 6.0, [8.0, 10.0]);
     let add = kit::icon_btn(tree, state, "Hier_Create", ic::PLUS, 24.0, 16.0, state.open_menu == crate::state::OpenMenu::Create, pk::TEXT);
@@ -172,7 +185,7 @@ fn build_hierarchy_section(tree: &mut UiTree, app: &mut App, state: &EditorState
         }
     }
 
-    let body_h = (h - SECTION_HDR_H - TOOLBAR_H).max(0.0);
+    let body_h = (h - hdr_h - TOOLBAR_H).max(0.0);
     let body = kit::grow_col(tree, "HierarchyBody", pk::CLEAR);
     let visible = (body_h / ROW_H).ceil() as usize + 1;
     let max_start = flat.len().saturating_sub((body_h / ROW_H).floor() as usize);
