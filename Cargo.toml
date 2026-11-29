@@ -6,6 +6,10 @@ members = [
     "crates/me-ecs",
     "crates/me-app",
     "crates/me-platform",
+    "crates/me-asset",
+    "crates/me-gpu",
+    "crates/me-render",
+    "crates/me-player",
 ]
 
 [workspace.package]
@@ -16,11 +20,16 @@ authors = ["MiYu"]
 
 [workspace.dependencies]
 # Internal workspace crates
-me-base = { path = "crates/me-base" }
-me-jobs = { path = "crates/me-jobs" }
-me-ecs  = { path = "crates/me-ecs" }
+me-base     = { path = "crates/me-base" }
+me-jobs     = { path = "crates/me-jobs" }
+me-ecs      = { path = "crates/me-ecs" }
+me-app      = { path = "crates/me-app" }
+me-platform = { path = "crates/me-platform" }
+me-asset    = { path = "crates/me-asset" }
+me-gpu      = { path = "crates/me-gpu" }
+me-render   = { path = "crates/me-render" }
 
-# Locked M0 Dependency Version Matrix
+# Locked Dependency Version Matrix (M0 + M1)
 glam               = { version = "0.33.2", features = ["serde", "bytemuck"] }
 bevy_ecs           = { version = "0.20.1", default-features = false, features = ["std", "multi_threaded"] }
 bevy_tasks         = { version = "0.20.1", default-features = false, features = ["multi_threaded", "async_executor"] }
@@ -29,6 +38,7 @@ slotmap            = "1.1.1"
 bumpalo            = { version = "3.20.3", features = ["collections"] }
 blake3             = "1.8.8"
 rkyv               = { version = "0.8.18", features = ["bytecheck"] }
+ron                = "0.12.3"
 serde              = { version = "1", features = ["derive"] }
 thiserror          = "2"
 parking_lot        = "0.12.5"
@@ -36,6 +46,14 @@ tracing            = "0.1.44"
 tracing-subscriber = { version = "0.3", features = ["env-filter"] }
 puffin             = "0.20.0"
 winit              = "0.30.13"
+wgpu               = "30.0.2"
+pollster           = "0.4"
+etagere            = "0.3.0"
+intel_tex_2        = "0.5.0"
+zstd               = "0.14.5"
+memmap2            = "0.9.12"
+gltf               = "1.4.1"
+image              = { version = "0.25.10", default-features = false, features = ["png", "jpeg", "hdr", "tga", "webp"] }
 
 [profile.release]
 lto = "thin"

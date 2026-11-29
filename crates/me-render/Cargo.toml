@@ -1,0 +1,18 @@
+[package]
+name = "me-render"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+authors.workspace = true
+description = "MEngine v2 Layer-3 scene renderer: ECS extract + Forward+ PBR + 4-CSM + AgX + debug_views wired directly into me-gpu RenderGraph"
+
+[dependencies]
+me-base.workspace = true
+me-ecs.workspace = true
+bevy_ecs.workspace = true
+me-app.workspace = true
+me-asset.workspace = true
+me-gpu.workspace = true
+bytemuck.workspace = true
+glam.workspace = true
+tracing.workspace = true

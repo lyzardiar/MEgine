@@ -1,0 +1,430 @@
+//! GPU resource pools: MegaBuffer (shared vertex/index allocator), StagingRing (per-frame upload budget),
+//! BindlessTextureTable (DX12 TEXTURE_BINDING_ARRAY), and deterministic OffscreenCaptureTarget.
+
+use crate::{GpuDevice, GpuError};
+use me_asset::{CookedTexture, CookedTextureFormat};
+use std::num::NonZeroU32;
+use std::sync::mpsc;
+
+#[derive(Clone, Copy, Debug)]
+pub struct MeshAllocation {
+    pub vertex_offset_bytes: u64,
+    pub vertex_count: u32,
+    pub index_offset_bytes: u64,
+    pub index_count: u32,
+}
+
+/// Unified GPU Mega-Buffer so draws share one vertex/index binding without thrashing pipeline state.
+pub struct MegaBuffer {
+    pub vertex_buffer: wgpu::Buffer,
+    pub index_buffer: wgpu::Buffer,
+    vertex_cursor: u64,
+    vertex_capacity: u64,
+    index_cursor: u64,
+    index_capacity: u64,
+}
+
+impl MegaBuffer {
+    pub fn new(gpu: &GpuDevice, vertex_bytes: u64, index_bytes: u64) -> Self {
+        let vertex_buffer = gpu.device.create_buffer(&wgpu::BufferDescriptor {
+            label: Some("me-gpu-mega-vertex"),
+            size: vertex_bytes,
+            usage: wgpu::BufferUsages::VERTEX | wgpu::BufferUsages::COPY_DST,
+            mapped_at_creation: false,
+        });
+        let index_buffer = gpu.device.create_buffer(&wgpu::BufferDescriptor {
+            label: Some("me-gpu-mega-index"),
+            size: index_bytes,
+            usage: wgpu::BufferUsages::INDEX | wgpu::BufferUsages::COPY_DST,
+            mapped_at_creation: false,
+        });
+        Self {
+            vertex_buffer,
+            index_buffer,
+            vertex_cursor: 0,
+            vertex_capacity: vertex_bytes,
+            index_cursor: 0,
+            index_capacity: index_bytes,
+        }
+    }
+
+    pub fn allocate_mesh(
+        &mut self,
+        gpu: &GpuDevice,
+        vertices: &[u8],
+        vertex_stride: usize,
+        indices: &[u32],
+    ) -> Option<MeshAllocation> {
+        let v_len = (vertices.len() as u64).next_multiple_of(16);
+        let i_bytes = bytemuck::cast_slice(indices);
+        let i_len = (i_bytes.len() as u64).next_multiple_of(16);
+
+        if self.vertex_cursor + v_len > self.vertex_capacity
+            || self.index_cursor + i_len > self.index_capacity
+        {
+            return None;
+        }
+        let alloc = MeshAllocation {
+            vertex_offset_bytes: self.vertex_cursor,
+            vertex_count: (vertices.len() / vertex_stride.max(1)) as u32,
+            index_offset_bytes: self.index_cursor,
+            index_count: indices.len() as u32,
+        };
+        gpu.queue
+            .write_buffer(&self.vertex_buffer, self.vertex_cursor, vertices);
+        gpu.queue
+            .write_buffer(&self.index_buffer, self.index_cursor, i_bytes);
+        self.vertex_cursor += v_len;
+        self.index_cursor += i_len;
+        Some(alloc)
+    }
+}
+
+/// Enforces a strict per-frame GPU streaming upload budget (default 16 MiB/frame) to prevent hitches.
+pub struct StagingRing {
+    budget_bytes_per_frame: u64,
+    uploaded_this_frame: u64,
+}
+
+impl StagingRing {
+    pub fn new(budget_bytes_per_frame: u64) -> Self {
+        Self {
+            budget_bytes_per_frame,
+            uploaded_this_frame: 0,
+        }
+    }
+
+    pub fn begin_frame(&mut self) {
+        self.uploaded_this_frame = 0;
+    }
+
+    pub fn remaining_budget(&self) -> u64 {
+        self.budget_bytes_per_frame
+            .saturating_sub(self.uploaded_this_frame)
+    }
+
+    pub fn try_consume_budget(&mut self, bytes: u64) -> bool {
+        if self.uploaded_this_frame + bytes > self.budget_bytes_per_frame && self.uploaded_this_frame > 0 {
+            return false;
+        }
+        self.uploaded_this_frame += bytes;
+        true
+    }
+}
+
+/// Manages resident GPU textures & exposes a DX12 `TEXTURE_BINDING_ARRAY` bind group (slot 0 = white fallback).
+pub struct BindlessTextureTable {
+    max_textures: u32,
+    textures: Vec<(wgpu::Texture, wgpu::TextureView)>,
+    pub layout: wgpu::BindGroupLayout,
+    pub sampler: wgpu::Sampler,
+    bind_group: Option<wgpu::BindGroup>,
+    dirty: bool,
+}
+
+impl BindlessTextureTable {
+    pub fn new(gpu: &GpuDevice, max_textures: u32) -> Self {
+        let count = if gpu.caps.supports_bindless_textures {
+            max_textures.clamp(16, gpu.caps.max_binding_array_elements)
+        } else {
+            1
+        };
+
+        let layout = gpu
+            .device
+            .create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
+                label: Some("me-gpu-bindless-tex-layout"),
+                entries: &[
+                    wgpu::BindGroupLayoutEntry {
+                        binding: 0,
+                        visibility: wgpu::ShaderStages::FRAGMENT,
+                        ty: wgpu::BindingType::Texture {
+                            sample_type: wgpu::TextureSampleType::Float { filterable: true },
+                            view_dimension: wgpu::TextureViewDimension::D2,
+                            multisampled: false,
+                        },
+                        count: if gpu.caps.supports_bindless_textures {
+                            NonZeroU32::new(count)
+                        } else {
+                            None
+                        },
+                    },
+                    wgpu::BindGroupLayoutEntry {
+                        binding: 1,
+                        visibility: wgpu::ShaderStages::FRAGMENT,
+                        ty: wgpu::BindingType::Sampler(wgpu::SamplerBindingType::Filtering),
+                        count: None,
+                    },
+                ],
+            });
+
+        let sampler = gpu.device.create_sampler(&wgpu::SamplerDescriptor {
+            label: Some("me-gpu-default-sampler"),
+            address_mode_u: wgpu::AddressMode::Repeat,
+            address_mode_v: wgpu::AddressMode::Repeat,
+            address_mode_w: wgpu::AddressMode::Repeat,
+            mag_filter: wgpu::FilterMode::Linear,
+            min_filter: wgpu::FilterMode::Linear,
+            mipmap_filter: wgpu::MipmapFilterMode::Linear,
+            anisotropy_clamp: 8,
+            ..Default::default()
+        });
+
+        let mut table = Self {
+            max_textures: count,
+            textures: Vec::new(),
+            layout,
+            sampler,
+            bind_group: None,
+            dirty: true,
+        };
+        // Slot 0 is always 1x1 opaque white fallback.
+        table.upload_rgba8(gpu, 1, 1, &[255, 255, 255, 255], true);
+        table
+    }
+
+    pub fn upload_rgba8(&mut self, gpu: &GpuDevice, width: u32, height: u32, rgba: &[u8], srgb: bool) -> u16 {
+        let format = if srgb {
+            wgpu::TextureFormat::Rgba8UnormSrgb
+        } else {
+            wgpu::TextureFormat::Rgba8Unorm
+        };
+        let tex = gpu.device.create_texture(&wgpu::TextureDescriptor {
+            label: Some("me-gpu-rgba8-tex"),
+            size: wgpu::Extent3d {
+                width: width.max(1),
+                height: height.max(1),
+                depth_or_array_layers: 1,
+            },
+            mip_level_count: 1,
+            sample_count: 1,
+            dimension: wgpu::TextureDimension::D2,
+            format,
+            usage: wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST,
+            view_formats: &[],
+        });
+        gpu.queue.write_texture(
+            tex.as_image_copy(),
+            rgba,
+            wgpu::TexelCopyBufferLayout {
+                offset: 0,
+                bytes_per_row: Some(width * 4),
+                rows_per_image: Some(height),
+            },
+            wgpu::Extent3d {
+                width,
+                height,
+                depth_or_array_layers: 1,
+            },
+        );
+        let view = tex.create_view(&wgpu::TextureViewDescriptor::default());
+        let id = self.textures.len() as u16;
+        self.textures.push((tex, view));
+        self.dirty = true;
+        id
+    }
+
+    pub fn upload_cooked(&mut self, gpu: &GpuDevice, cooked: &CookedTexture) -> u16 {
+        let (format, block_bytes) = match cooked.format {
+            CookedTextureFormat::Bc7RgbaSrgb => (wgpu::TextureFormat::Bc7RgbaUnormSrgb, 16u32),
+            CookedTextureFormat::Bc7RgbaUnorm => (wgpu::TextureFormat::Bc7RgbaUnorm, 16u32),
+            CookedTextureFormat::Bc5RgUnorm => (wgpu::TextureFormat::Bc5RgUnorm, 16u32),
+            CookedTextureFormat::Rgba8Srgb => (wgpu::TextureFormat::Rgba8UnormSrgb, 4u32),
+        };
+        let tex = gpu.device.create_texture(&wgpu::TextureDescriptor {
+            label: Some("me-gpu-cooked-tex"),
+            size: wgpu::Extent3d {
+                width: cooked.width.max(4),
+                height: cooked.height.max(4),
+                depth_or_array_layers: 1,
+            },
+            mip_level_count: cooked.mips.len().max(1) as u32,
+            sample_count: 1,
+            dimension: wgpu::TextureDimension::D2,
+            format,
+            usage: wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST,
+            view_formats: &[],
+        });
+        for (mip_level, mip) in cooked.mips.iter().enumerate() {
+            let start = mip.offset as usize;
+            let end = start + mip.byte_len as usize;
+            let bytes_per_row = if block_bytes == 16 {
+                mip.width.div_ceil(4) * 16
+            } else {
+                mip.width * 4
+            };
+            gpu.queue.write_texture(
+                wgpu::TexelCopyTextureInfo {
+                    texture: &tex,
+                    mip_level: mip_level as u32,
+                    origin: wgpu::Origin3d::ZERO,
+                    aspect: wgpu::TextureAspect::All,
+                },
+                &cooked.data[start..end],
+                wgpu::TexelCopyBufferLayout {
+                    offset: 0,
+                    bytes_per_row: Some(bytes_per_row),
+                    rows_per_image: Some(if block_bytes == 16 {
+                        mip.height.div_ceil(4)
+                    } else {
+                        mip.height
+                    }),
+                },
+                wgpu::Extent3d {
+                    width: mip.width,
+                    height: mip.height,
+                    depth_or_array_layers: 1,
+                },
+            );
+        }
+        let view = tex.create_view(&wgpu::TextureViewDescriptor::default());
+        let id = self.textures.len() as u16;
+        self.textures.push((tex, view));
+        self.dirty = true;
+        id
+    }
+
+    pub fn bind_group(&mut self, gpu: &GpuDevice) -> &wgpu::BindGroup {
+        if self.dirty || self.bind_group.is_none() {
+            let fallback = &self.textures[0].1;
+            let bg = if gpu.caps.supports_bindless_textures {
+                let mut view_refs: Vec<&wgpu::TextureView> =
+                    Vec::with_capacity(self.max_textures as usize);
+                for i in 0..self.max_textures as usize {
+                    view_refs.push(self.textures.get(i).map(|t| &t.1).unwrap_or(fallback));
+                }
+                gpu.device.create_bind_group(&wgpu::BindGroupDescriptor {
+                    label: Some("me-gpu-bindless-tex-bg"),
+                    layout: &self.layout,
+                    entries: &[
+                        wgpu::BindGroupEntry {
+                            binding: 0,
+                            resource: wgpu::BindingResource::TextureViewArray(&view_refs),
+                        },
+                        wgpu::BindGroupEntry {
+                            binding: 1,
+                            resource: wgpu::BindingResource::Sampler(&self.sampler),
+                        },
+                    ],
+                })
+            } else {
+                gpu.device.create_bind_group(&wgpu::BindGroupDescriptor {
+                    label: Some("me-gpu-single-tex-bg"),
+                    layout: &self.layout,
+                    entries: &[
+                        wgpu::BindGroupEntry {
+                            binding: 0,
+                            resource: wgpu::BindingResource::TextureView(fallback),
+                        },
+                        wgpu::BindGroupEntry {
+                            binding: 1,
+                            resource: wgpu::BindingResource::Sampler(&self.sampler),
+                        },
+                    ],
+                })
+            };
+            self.bind_group = Some(bg);
+            self.dirty = false;
+        }
+        self.bind_group.as_ref().unwrap()
+    }
+}
+
+/// Offscreen render target ONLY for explicit headless `render.capture` & golden verification
+/// (live editor viewports NEVER read pixels back to CPU!).
+pub struct OffscreenCaptureTarget {
+    pub width: u32,
+    pub height: u32,
+    pub format: wgpu::TextureFormat,
+    pub texture: wgpu::Texture,
+    pub view: wgpu::TextureView,
+    padded_bytes_per_row: u32,
+    readback_buffer: wgpu::Buffer,
+}
+
+impl OffscreenCaptureTarget {
+    pub fn new(gpu: &GpuDevice, width: u32, height: u32) -> Self {
+        let format = wgpu::TextureFormat::Rgba8UnormSrgb;
+        let texture = gpu.device.create_texture(&wgpu::TextureDescriptor {
+            label: Some("me-gpu-capture-target"),
+            size: wgpu::Extent3d {
+                width,
+                height,
+                depth_or_array_layers: 1,
+            },
+            mip_level_count: 1,
+            sample_count: 1,
+            dimension: wgpu::TextureDimension::D2,
+            format,
+            usage: wgpu::TextureUsages::RENDER_ATTACHMENT
+                | wgpu::TextureUsages::COPY_SRC
+                | wgpu::TextureUsages::TEXTURE_BINDING,
+            view_formats: &[],
+        });
+        let view = texture.create_view(&wgpu::TextureViewDescriptor::default());
+        let padded_bytes_per_row = (width * 4).next_multiple_of(wgpu::COPY_BYTES_PER_ROW_ALIGNMENT);
+        let readback_buffer = gpu.device.create_buffer(&wgpu::BufferDescriptor {
+            label: Some("me-gpu-capture-readback"),
+            size: padded_bytes_per_row as u64 * height as u64,
+            usage: wgpu::BufferUsages::COPY_DST | wgpu::BufferUsages::MAP_READ,
+            mapped_at_creation: false,
+        });
+        Self {
+            width,
+            height,
+            format,
+            texture,
+            view,
+            padded_bytes_per_row,
+            readback_buffer,
+        }
+    }
+
+    pub fn readback_rgba8(&self, gpu: &GpuDevice) -> Result<Vec<u8>, GpuError> {
+        let mut enc = gpu
+            .device
+            .create_command_encoder(&wgpu::CommandEncoderDescriptor {
+                label: Some("me-gpu-capture-copy"),
+            });
+        enc.copy_texture_to_buffer(
+            self.texture.as_image_copy(),
+            wgpu::TexelCopyBufferInfo {
+                buffer: &self.readback_buffer,
+                layout: wgpu::TexelCopyBufferLayout {
+                    offset: 0,
+                    bytes_per_row: Some(self.padded_bytes_per_row),
+                    rows_per_image: Some(self.height),
+                },
+            },
+            wgpu::Extent3d {
+                width: self.width,
+                height: self.height,
+                depth_or_array_layers: 1,
+            },
+        );
+        gpu.queue.submit(Some(enc.finish()));
+
+        let slice = self.readback_buffer.slice(..);
+        let (tx, rx) = mpsc::channel();
+        slice.map_async(wgpu::MapMode::Read, move |res| {
+            let _ = tx.send(res);
+        });
+        let _ = gpu.device.poll(wgpu::PollType::wait_indefinitely());
+        rx.recv()
+            .map_err(|e| GpuError::Readback(e.to_string()))?
+            .map_err(|e| GpuError::Readback(format!("{e:?}")))?;
+
+        let mapped = slice
+            .get_mapped_range()
+            .map_err(|e| GpuError::Readback(e.to_string()))?;
+        let row_bytes = (self.width * 4) as usize;
+        let mut rgba = Vec::with_capacity(row_bytes * self.height as usize);
+        for y in 0..self.height as usize {
+            let start = y * self.padded_bytes_per_row as usize;
+            rgba.extend_from_slice(&mapped[start..start + row_bytes]);
+        }
+        drop(mapped);
+        self.readback_buffer.unmap();
+        Ok(rgba)
+    }
+}

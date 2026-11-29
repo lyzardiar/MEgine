@@ -1,0 +1,17 @@
+[package]
+name = "me-player"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+authors.workspace = true
+description = "MEngine v2 Layer-5 Windows desktop player (windowed DX12 + headless capture verification)"
+
+[dependencies]
+me-base.workspace = true
+me-ecs.workspace = true
+me-app.workspace = true
+me-gpu.workspace = true
+me-render.workspace = true
+image.workspace = true
+winit.workspace = true
+tracing.workspace = true

@@ -1,0 +1,40 @@
+//! MEngine v2 Layer-2 GPU Kernel (physically zero ECS dependency).
+//!
+//! Owns the single process-wide `Arc<GpuDevice>`, executable DAG `RenderGraph` with
+//! dead-pass culling and transient RenderTarget memory aliasing, Mega-Buffer / StagingRing /
+//! Bindless resource managers, 48B Bindless `QuadBatchRenderer`, analytical `SdfUiRenderer`,
+//! and `etagere` incremental `GlyphAtlas`.
+
+pub mod device;
+pub mod glyph_atlas;
+pub mod graph;
+pub mod quad_batch;
+pub mod resources;
+pub mod sdf_ui;
+
+pub use device::{GpuCapabilities, GpuDevice, GpuDeviceConfig};
+pub use glyph_atlas::{GlyphAtlas, GlyphRegion};
+pub use graph::{
+    CompiledGraph, GraphError, GraphResourceId, PassAccess, RenderGraph, RenderNode,
+    RenderPassContext, ResourceDesc, TransientTexturePool,
+};
+pub use quad_batch::{QuadBatchRenderer, QuadInstance};
+pub use resources::{
+    BindlessTextureTable, MegaBuffer, MeshAllocation, OffscreenCaptureTarget, StagingRing,
+};
+pub use sdf_ui::{SdfRectInstance, SdfUiRenderer};
+pub use wgpu;
+
+#[derive(Debug, thiserror::Error)]
+pub enum GpuError {
+    #[error("no suitable GPU adapter found (DX12 / Vulkan / WARP)")]
+    NoAdapter,
+    #[error("failed to request GPU device: {0}")]
+    RequestDevice(String),
+    #[error("surface creation failed: {0}")]
+    Surface(String),
+    #[error("render graph error: {0}")]
+    Graph(#[from] GraphError),
+    #[error("buffer readback failed: {0}")]
+    Readback(String),
+}

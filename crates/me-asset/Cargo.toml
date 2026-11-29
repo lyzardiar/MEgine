@@ -1,0 +1,25 @@
+[package]
+name = "me-asset"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+authors.workspace = true
+description = "MEngine v2 Layer-2 cooked asset pipeline (.meta GUIDs, dependency-aware BLAKE3 BC7/glTF cooker, rkyv mmap cache + GC, async AssetServer — zero ECS dependency)"
+
+[dependencies]
+me-base.workspace = true
+me-jobs.workspace = true
+me-platform.workspace = true
+bytemuck.workspace = true
+blake3.workspace = true
+rkyv.workspace = true
+ron.workspace = true
+serde.workspace = true
+thiserror.workspace = true
+parking_lot.workspace = true
+tracing.workspace = true
+intel_tex_2.workspace = true
+zstd.workspace = true
+memmap2.workspace = true
+gltf.workspace = true
+image.workspace = true

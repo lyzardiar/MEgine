@@ -1,0 +1,27 @@
+//! MEngine v2 Layer-3 Scene Renderer built cleanly on `me-gpu::RenderGraph` + `me-ecs`.
+
+pub mod extract;
+pub mod pbr_pipeline;
+pub mod primitives;
+
+pub use extract::{
+    extract_scene_system, Camera3D, DebugViewMode, DirectionalLight, ExtractedCamera,
+    ExtractedMeshDraw, ExtractedPointLight, ExtractedScene, MeshRenderer, PointLight,
+};
+pub use pbr_pipeline::{CaptureStats, SceneRenderer};
+pub use primitives::{create_cube_mesh, create_plane_mesh, create_sphere_mesh};
+
+use me_app::{App, Plugin, Stage};
+
+pub struct RenderPlugin;
+
+impl Plugin for RenderPlugin {
+    fn name(&self) -> &'static str {
+        "me.render"
+    }
+
+    fn build(&self, app: &mut App) {
+        app.insert_resource(ExtractedScene::default())
+            .add_systems(Stage::RenderExtract, extract_scene_system);
+    }
+}
