@@ -8,6 +8,7 @@
 mod agent_panel;
 mod asset_import;
 mod compositor;
+mod console_panel;
 mod controls;
 mod inspector_panel;
 mod panels;
@@ -24,7 +25,7 @@ use me_app::{App, CorePlugin, FrameExecutionMode};
 use me_base::Vec3;
 use me_ecs::{LocalTransform, WorldTransform};
 use me_gpu::{wgpu, GpuDevice, GpuDeviceConfig, OffscreenCaptureTarget};
-use me_render::{ExtractedScene, PostFxPipelines, RenderPlugin};
+use me_render::{ExtractedScene, MeshRenderer, PostFxPipelines, RenderPlugin};
 use me_scene::{SceneName, ScenePlugin};
 use me_ui::{DockWorkspace, UiTree};
 use me_ui_bridge::{UiAutomationSnapshot, UiAutomationToolProvider};
@@ -89,6 +90,12 @@ fn run_capture_editor(out_path: &Path, args: &[String]) {
     let height = 900u32;
     let target = OffscreenCaptureTarget::new(&gpu, width, height);
     let mut compositor = EditorCompositor::new(Arc::clone(&gpu), target.format);
+    if args.iter().any(|a| a == "--suntemple") {
+        editor_state.load_suntemple_into_viewport(&mut app, Some(&mut compositor.scene_renderer));
+    }
+    if args.iter().any(|a| a == "--agent-tab") {
+        editor_state.right_tab = state::RightTab::Agent;
+    }
 
     let tree = workspace::build_editor_ui_tree(
         &dock,
@@ -99,20 +106,35 @@ fn run_capture_editor(out_path: &Path, args: &[String]) {
         height as f32,
     );
     let paint = compositor.collect_ui_paint(&tree);
-    let vp_rect = paint
+    let vp0 = paint
         .viewports
-        .first()
+        .iter()
+        .find(|v| v.view_id == 0)
         .map(|v| (v.rect.width as u32, v.rect.height as u32))
         .unwrap_or((960, 640));
+    let vp1 = paint
+        .viewports
+        .iter()
+        .find(|v| v.view_id == 1)
+        .map(|v| (v.rect.width as u32, v.rect.height as u32));
 
     app.world.resource_mut::<ExtractedScene>().aspect =
-        (vp_rect.0.max(1) as f32) / (vp_rect.1.max(1) as f32);
+        (vp0.0.max(1) as f32) / (vp0.1.max(1) as f32);
     app.tick(0.0);
 
     let ov = overlay_cfg(&app, &editor_state);
+    let sel_mr = editor_state
+        .selected
+        .and_then(|e| app.world.get::<MeshRenderer>(e).copied());
+    let prev_aspect = vp1.map(|(w, h)| w.max(1) as f32 / h.max(1) as f32).unwrap_or(1.6);
+    let preview_scene = ExtractedScene::material_preview(sel_mr, prev_aspect);
     let scene = app.world.resource::<ExtractedScene>();
+    let mut render_views = vec![(0, scene, vp0.0.max(64), vp0.1.max(64))];
+    if let Some((pw, ph)) = vp1 {
+        render_views.push((1, &preview_scene, pw.max(64), ph.max(64)));
+    }
     compositor.render_frame(
-        &[(0, scene, vp_rect.0.max(64), vp_rect.1.max(64))],
+        &render_views,
         ov,
         &paint,
         &target.view,
@@ -377,19 +399,35 @@ impl ApplicationHandler for NativeEditorRunner {
                         cfg.height as f32,
                     );
                     let paint = comp.collect_ui_paint(&tree);
-                    let vp = paint
+                    let vp0 = paint
                         .viewports
-                        .first()
+                        .iter()
+                        .find(|v| v.view_id == 0)
                         .map(|v| (v.rect.width as u32, v.rect.height as u32))
                         .unwrap_or((640, 360));
+                    let vp1 = paint
+                        .viewports
+                        .iter()
+                        .find(|v| v.view_id == 1)
+                        .map(|v| (v.rect.width as u32, v.rect.height as u32));
                     self.app.world.resource_mut::<ExtractedScene>().aspect =
-                        (vp.0.max(1) as f32) / (vp.1.max(1) as f32);
+                        (vp0.0.max(1) as f32) / (vp0.1.max(1) as f32);
                     let ov = overlay_cfg(&self.app, &self.editor_state);
+                    let sel_mr = self
+                        .editor_state
+                        .selected
+                        .and_then(|e| self.app.world.get::<MeshRenderer>(e).copied());
+                    let prev_aspect = vp1.map(|(w, h)| w.max(1) as f32 / h.max(1) as f32).unwrap_or(1.6);
+                    let preview_scene = ExtractedScene::material_preview(sel_mr, prev_aspect);
                     if let Some(frame) = frame_opt {
                         let view = frame.texture.create_view(&Default::default());
                         let scene = self.app.world.resource::<ExtractedScene>();
+                        let mut views = vec![(0, scene, vp0.0.max(64), vp0.1.max(64))];
+                        if let Some((pw, ph)) = vp1 {
+                            views.push((1, &preview_scene, pw.max(64), ph.max(64)));
+                        }
                         comp.render_frame(
-                            &[(0, scene, vp.0.max(64), vp.1.max(64))],
+                            &views,
                             ov,
                             &paint,
                             &view,

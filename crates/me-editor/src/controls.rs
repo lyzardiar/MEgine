@@ -1,13 +1,14 @@
 //! Full interactive input controller for `me-editor`:
-//! - Real typing + Backspace + Enter + Windows IME into Agent Chat & Hierarchy Search
+//! - Real typing + Backspace + Enter + Windows IME (Agent / Hierarchy / Assets / Console search)
 //! - RMB Orbit / MMB Pan / Wheel Zoom / F Focus / WASD+QE Fly Camera
-//! - Live horizontal drag Scrub on Inspector Transform XYZ & fine-track Sliders
-//! - Draggable Panel Splitters (`Splitter_Left`, `Splitter_Insp`, `Splitter_Agent`, `Splitter_Bottom`)
-//! - Full UI routing across Top-Bar Dropdown Menus, Activity Rail, Viewport HUD, Inspector, Assets & Agent.
+//! - Live horizontal drag Scrub on Inspector Transform Position / Rotation / Scale + inline Sliders
+//! - Draggable Panel Splitters (`Splitter_Left`, `Splitter_LeftV`, `Splitter_Insp`, `Splitter_Agent`, `Splitter_Bottom`)
+//! - Full UI routing across Two-Tier Top Chrome, Activity Rail, Viewport Sub-Toolbar, Inspector & Agent.
 
 use crate::inspector_panel::COLOR_SWATCHES;
 use crate::state::{
-    AssetFilter, BottomTab, CenterTab, EditorState, FocusedInput, OpenMenu, RailTab,
+    euler_deg_to_quat, quat_to_euler_deg, BottomTab, CenterTab, ConsoleFilter, EditorState,
+    FocusedInput, OpenMenu, RailTab, RightTab,
 };
 use me_agent::{AgentRunState, ContextAttachment};
 use me_app::App;
@@ -76,12 +77,10 @@ impl EditorInputController {
                 }
                 Some(KeyCode::Backspace) => {
                     match state.focused_input {
-                        FocusedInput::AgentPrompt => {
-                            state.agent_draft.pop();
-                        }
-                        FocusedInput::HierarchySearch => {
-                            state.hierarchy_search.pop();
-                        }
+                        FocusedInput::AgentPrompt => { state.agent_draft.pop(); }
+                        FocusedInput::HierarchySearch => { state.hierarchy_search.pop(); }
+                        FocusedInput::AssetSearch => { state.asset_search.pop(); }
+                        FocusedInput::ConsoleSearch => { state.console_search.pop(); }
                         FocusedInput::None => {}
                     }
                     return;
@@ -103,6 +102,8 @@ impl EditorInputController {
                     match state.focused_input {
                         FocusedInput::AgentPrompt => state.agent_draft.push_str(&clean),
                         FocusedInput::HierarchySearch => state.hierarchy_search.push_str(&clean),
+                        FocusedInput::AssetSearch => state.asset_search.push_str(&clean),
+                        FocusedInput::ConsoleSearch => state.console_search.push_str(&clean),
                         FocusedInput::None => {}
                     }
                 }
@@ -113,20 +114,14 @@ impl EditorInputController {
         let Some(code) = code else { return };
         match code {
             KeyCode::Escape if pressed => state.open_menu = OpenMenu::None,
-            KeyCode::KeyZ if pressed && ctrl => {
-                let _ = state.undo(app);
-            }
-            KeyCode::KeyY if pressed && ctrl => {
-                let _ = state.redo(app);
-            }
+            KeyCode::KeyZ if pressed && ctrl => { let _ = state.undo(app); }
+            KeyCode::KeyY if pressed && ctrl => { let _ = state.redo(app); }
             KeyCode::KeyD if pressed && ctrl => state.duplicate_selected(app),
             KeyCode::KeyS if pressed && ctrl => state.save_current_scene(app),
             KeyCode::Delete if pressed => state.delete_selected(app),
             KeyCode::KeyF if pressed && !ctrl => state.focus_selected(app),
             KeyCode::KeyW if !ctrl => {
-                if pressed {
-                    state.gizmo_mode = GizmoMode::Translate;
-                }
+                if pressed { state.gizmo_mode = GizmoMode::Translate; }
                 self.move_axes[2] = if pressed { -1.0 } else { 0.0 };
             }
             KeyCode::KeyS if !ctrl => self.move_axes[2] = if pressed { 1.0 } else { 0.0 },
@@ -134,18 +129,12 @@ impl EditorInputController {
             KeyCode::KeyD if !ctrl => self.move_axes[0] = if pressed { 1.0 } else { 0.0 },
             KeyCode::KeyQ if !ctrl => self.move_axes[1] = if pressed { -1.0 } else { 0.0 },
             KeyCode::KeyE if !ctrl => {
-                if pressed {
-                    state.gizmo_mode = GizmoMode::Rotate;
-                }
+                if pressed { state.gizmo_mode = GizmoMode::Rotate; }
                 self.move_axes[1] = if pressed { 1.0 } else { 0.0 };
             }
             KeyCode::KeyR if pressed && !ctrl => state.gizmo_mode = GizmoMode::Scale,
             KeyCode::Space if pressed => {
-                if state.is_playing {
-                    state.exit_play_mode(app);
-                } else {
-                    state.enter_play_mode(app);
-                }
+                if state.is_playing { state.exit_play_mode(app); } else { state.enter_play_mode(app); }
             }
             KeyCode::Digit1 if pressed => app.world.resource_mut::<ExtractedScene>().debug_mode = DebugViewMode::Lit,
             KeyCode::Digit2 if pressed => app.world.resource_mut::<ExtractedScene>().debug_mode = DebugViewMode::Normal,
@@ -159,6 +148,8 @@ impl EditorInputController {
         match state.focused_input {
             FocusedInput::AgentPrompt => state.agent_draft.push_str(text),
             FocusedInput::HierarchySearch => state.hierarchy_search.push_str(text),
+            FocusedInput::AssetSearch => state.asset_search.push_str(text),
+            FocusedInput::ConsoleSearch => state.console_search.push_str(text),
             FocusedInput::None => {}
         }
     }
@@ -187,6 +178,7 @@ impl EditorInputController {
             }
             ActiveDrag::ScrubTransform { kind, start_x, initial } => {
                 let delta = (x - start_x) * 0.02;
+                let rot_delta = (x - start_x) * 0.5;
                 if let Some(e) = state.selected
                     && let Some(mut tr) = app.world.get_mut::<LocalTransform>(e)
                 {
@@ -195,6 +187,21 @@ impl EditorInputController {
                         "Pos_X" => tr.translation[0] += delta,
                         "Pos_Y" => tr.translation[1] += delta,
                         "Pos_Z" => tr.translation[2] += delta,
+                        "Rot_X" => {
+                            let mut deg = quat_to_euler_deg(initial.rotation);
+                            deg[0] += rot_delta;
+                            tr.rotation = euler_deg_to_quat(deg);
+                        }
+                        "Rot_Y" => {
+                            let mut deg = quat_to_euler_deg(initial.rotation);
+                            deg[1] += rot_delta;
+                            tr.rotation = euler_deg_to_quat(deg);
+                        }
+                        "Rot_Z" => {
+                            let mut deg = quat_to_euler_deg(initial.rotation);
+                            deg[2] += rot_delta;
+                            tr.rotation = euler_deg_to_quat(deg);
+                        }
                         "Scale_X" => tr.scale[0] = (tr.scale[0] + delta).max(0.05),
                         "Scale_Y" => tr.scale[1] = (tr.scale[1] + delta).max(0.05),
                         "Scale_Z" => tr.scale[2] = (tr.scale[2] + delta).max(0.05),
@@ -207,10 +214,11 @@ impl EditorInputController {
                 apply_slider_value(&id, t, state, app);
             }
             ActiveDrag::Splitter { id, start_pos, start_val } => match id.as_str() {
-                "Splitter_Left" => state.left_w = (start_val + (x - start_pos[0])).clamp(165.0, 360.0),
-                "Splitter_Insp" => state.insp_w = (start_val - (x - start_pos[0])).clamp(220.0, 420.0),
-                "Splitter_Agent" => state.agent_w = (start_val - (x - start_pos[0])).clamp(240.0, 520.0),
-                "Splitter_Bottom" => state.bottom_h = (start_val - (y - start_pos[1])).clamp(115.0, 360.0),
+                "Splitter_Left" => state.left_w = (start_val + (x - start_pos[0])).clamp(175.0, 360.0),
+                "Splitter_LeftV" => state.left_split_ratio = (start_val + (y - start_pos[1]) / 780.0).clamp(0.32, 0.78),
+                "Splitter_Insp" => state.insp_w = (start_val - (x - start_pos[0])).clamp(260.0, 420.0),
+                "Splitter_Agent" => state.agent_w = (start_val - (x - start_pos[0])).clamp(250.0, 460.0),
+                "Splitter_Bottom" => state.bottom_h = (start_val - (y - start_pos[1])).clamp(120.0, 380.0),
                 _ => {}
             },
         }
@@ -253,14 +261,12 @@ impl EditorInputController {
             state.open_menu = OpenMenu::None;
             return;
         };
-        let Some(node) = tree.get(hit_id) else {
-            return;
-        };
-        let is_sub_part = node.name.ends_with("_Fill")
+        let Some(node) = tree.get(hit_id) else { return };
+        let is_sub = node.name.ends_with("_Fill")
             || node.name.ends_with("_Track")
             || node.name.ends_with("_Thumb")
             || node.name.ends_with("_Stripe");
-        let (name, rect) = if is_sub_part
+        let (name, rect) = if is_sub
             && let Some(pid) = node.parent
             && let Some(parent) = tree.get(pid)
         {
@@ -283,38 +289,32 @@ impl EditorInputController {
             return;
         }
 
-        if name != "AgentPromptInput" && name != "HierarchySearchInput" {
+        if !matches!(
+            name.as_str(),
+            "AgentPromptInput" | "HierarchySearchInput" | "AssetSearchInput" | "ConsoleSearchInput"
+        ) {
             state.focused_input = FocusedInput::None;
         }
 
-        // Draggable Panel Splitters
         if name.starts_with("Splitter_") {
             let start_val = match name.as_str() {
                 "Splitter_Left" => state.left_w,
+                "Splitter_LeftV" => state.left_split_ratio,
                 "Splitter_Insp" => state.insp_w,
                 "Splitter_Agent" => state.agent_w,
                 "Splitter_Bottom" => state.bottom_h,
                 _ => 200.0,
             };
-            self.active_drag = Some(ActiveDrag::Splitter {
-                id: name,
-                start_pos: self.cursor_px,
-                start_val,
-            });
+            self.active_drag = Some(ActiveDrag::Splitter { id: name, start_pos: self.cursor_px, start_val });
             state.open_menu = OpenMenu::None;
             return;
         }
 
-        // Inspector Drag Scrub / Sliders
         if let Some(kind) = name.strip_prefix("Scrub_")
             && let Some(e) = state.selected
             && let Some(initial) = app.world.get::<LocalTransform>(e).copied()
         {
-            self.active_drag = Some(ActiveDrag::ScrubTransform {
-                kind: kind.to_string(),
-                start_x: self.cursor_px[0],
-                initial,
-            });
+            self.active_drag = Some(ActiveDrag::ScrubTransform { kind: kind.to_string(), start_x: self.cursor_px[0], initial });
             state.open_menu = OpenMenu::None;
             return;
         }
@@ -327,53 +327,56 @@ impl EditorInputController {
         }
 
         // Top-Bar Menu & Add Component Popover Triggers
+        let toggle_menu = |cur: OpenMenu, target: OpenMenu| if cur == target { OpenMenu::None } else { target };
         match name.as_str() {
-            "Menu_File" => {
-                state.open_menu = if state.open_menu == OpenMenu::File { OpenMenu::None } else { OpenMenu::File };
-                return;
-            }
-            "Menu_Edit" => {
-                state.open_menu = if state.open_menu == OpenMenu::Edit { OpenMenu::None } else { OpenMenu::Edit };
-                return;
-            }
-            "Menu_GameObject" => {
-                state.open_menu = if state.open_menu == OpenMenu::GameObject { OpenMenu::None } else { OpenMenu::GameObject };
-                return;
-            }
-            "Menu_Window" => {
-                state.open_menu = if state.open_menu == OpenMenu::Window { OpenMenu::None } else { OpenMenu::Window };
-                return;
-            }
+            "Menu_File" => { state.open_menu = toggle_menu(state.open_menu, OpenMenu::File); return; }
+            "Menu_Edit" => { state.open_menu = toggle_menu(state.open_menu, OpenMenu::Edit); return; }
+            "Menu_Assets" => { state.open_menu = toggle_menu(state.open_menu, OpenMenu::Assets); return; }
+            "Menu_GameObject" => { state.open_menu = toggle_menu(state.open_menu, OpenMenu::GameObject); return; }
+            "Menu_Component" => { state.open_menu = toggle_menu(state.open_menu, OpenMenu::Component); return; }
+            "Menu_Window" => { state.open_menu = toggle_menu(state.open_menu, OpenMenu::Window); return; }
+            "Menu_Help" => { state.open_menu = toggle_menu(state.open_menu, OpenMenu::Help); return; }
+            "Menu_Layout" => { state.open_menu = toggle_menu(state.open_menu, OpenMenu::Layout); return; }
             "OpenAddCompBtn" => {
                 state.last_add_comp_pos = [rect.x, rect.y];
-                state.open_menu = if state.open_menu == OpenMenu::AddComponent {
-                    OpenMenu::None
-                } else {
-                    OpenMenu::AddComponent
-                };
+                state.open_menu = toggle_menu(state.open_menu, OpenMenu::AddComponent);
                 return;
             }
-            _ => {
-                state.open_menu = OpenMenu::None;
-            }
+            _ => state.open_menu = OpenMenu::None,
         }
 
         match name.as_str() {
             "AgentPromptInput" => state.focused_input = FocusedInput::AgentPrompt,
             "HierarchySearchInput" => state.focused_input = FocusedInput::HierarchySearch,
+            "AssetSearchInput" => state.focused_input = FocusedInput::AssetSearch,
+            "ConsoleSearchInput" => state.focused_input = FocusedInput::ConsoleSearch,
             "SaveSceneBtn" => state.save_current_scene(app),
             "ResetDefaultSceneBtn" => state.reset_default_scene(app),
             "LoadSunTempleBtn" => state.load_suntemple_into_viewport(app, renderer),
             "AccentBtn" => {
                 state.accent = state.accent.next();
-                state.log("THEME", format!("Theme accent -> {}", state.accent.label()));
+                state.log("INFO", format!("Theme accent -> {}", state.accent.label()));
             }
+            "TogglePivotBtn" => state.pivot_center = !state.pivot_center,
+            "ToggleSpaceBtn" => state.space_world = !state.space_world,
+            "CycleSnapBtn" => state.snap_step = if state.snap_step < 0.4 { 0.5 } else if state.snap_step < 0.9 { 1.0 } else { 0.25 },
+            "CycleShadingBtn" => {
+                let sc = &mut app.world.resource_mut::<ExtractedScene>().debug_mode;
+                *sc = match *sc {
+                    DebugViewMode::Lit => DebugViewMode::Normal,
+                    DebugViewMode::Normal => DebugViewMode::Albedo,
+                    _ => DebugViewMode::Lit,
+                };
+            }
+            "CycleShaderBtn" => state.edit_selected_mesh(app, |m| m.shading_model = (m.shading_model + 1) % 3),
+            "ToggleCastShadowsBtn" => state.cast_shadows = !state.cast_shadows,
+            "ToggleRecvShadowsBtn" => state.receive_shadows = !state.receive_shadows,
+            "Layout_Default" => state.show_agent_panel = false,
+            "Layout_SplitAI" => state.show_agent_panel = true,
+            "RightTab_Inspector" => state.right_tab = RightTab::Inspector,
+            "RightTab_Agent" => state.right_tab = RightTab::Agent,
             "PlayButton" => {
-                if state.is_playing {
-                    state.exit_play_mode(app);
-                } else {
-                    state.enter_play_mode(app);
-                }
+                if state.is_playing { state.exit_play_mode(app); } else { state.enter_play_mode(app); }
             }
             "CenterTab_Scene" => state.center_tab = CenterTab::Scene,
             "CenterTab_Game" => state.center_tab = CenterTab::Game,
@@ -383,39 +386,38 @@ impl EditorInputController {
             "CamPreset_Y" => state.set_camera_preset("Y", app),
             "CamPreset_Z" => state.set_camera_preset("Z", app),
             "CamPreset_Persp" => state.set_camera_preset("Persp", app),
-            "Rail_Scene" => {
-                state.rail_tab = RailTab::Scene;
-                state.center_tab = CenterTab::Scene;
-            }
-            "Rail_Assets" => {
-                state.rail_tab = RailTab::Assets;
-                state.bottom_tab = BottomTab::Assets;
-            }
-            "Rail_Console" => {
-                state.rail_tab = RailTab::Console;
-                state.bottom_tab = BottomTab::Console;
-            }
-            "Rail_Profiler" => {
-                state.rail_tab = RailTab::Profiler;
-                state.bottom_tab = BottomTab::Profiler;
-            }
+            "Rail_Scene" => { state.rail_tab = RailTab::Scene; state.center_tab = CenterTab::Scene; }
+            "Rail_Assets" => state.rail_tab = RailTab::Assets,
+            "Rail_Console" => { state.rail_tab = RailTab::Console; state.bottom_tab = BottomTab::Console; }
+            "Rail_Profiler" => { state.rail_tab = RailTab::Profiler; state.bottom_tab = BottomTab::Profiler; }
+            "Fold_HierLights" => state.fold_hier_lights = !state.fold_hier_lights,
+            "Fold_HierGeom" => state.fold_hier_geom = !state.fold_hier_geom,
             "Fold_Transform" => state.fold_transform = !state.fold_transform,
+            "Fold_MeshFilter" => state.fold_mesh_filter = !state.fold_mesh_filter,
             "Fold_Mesh" => state.fold_mesh = !state.fold_mesh,
+            "Fold_Material" => state.fold_material = !state.fold_material,
             "Fold_Light" => state.fold_light = !state.fold_light,
+            "Fold_Preview" => state.fold_preview = !state.fold_preview,
             "GizmoMoveBtn" => state.gizmo_mode = GizmoMode::Translate,
             "GizmoRotBtn" => state.gizmo_mode = GizmoMode::Rotate,
             "GizmoScaleBtn" => state.gizmo_mode = GizmoMode::Scale,
             "ToggleGridBtn" => state.show_grid = !state.show_grid,
-            "UndoButton" => {
-                let _ = state.undo(app);
-            }
-            "RedoButton" => {
-                let _ = state.redo(app);
-            }
+            "UndoButton" => { let _ = state.undo(app); }
+            "RedoButton" => { let _ = state.redo(app); }
             "ViewLitBtn" => app.world.resource_mut::<ExtractedScene>().debug_mode = DebugViewMode::Lit,
             "ViewNormBtn" => app.world.resource_mut::<ExtractedScene>().debug_mode = DebugViewMode::Normal,
             "ViewAlbBtn" => app.world.resource_mut::<ExtractedScene>().debug_mode = DebugViewMode::Albedo,
-            "CopilotButton" | "AgentCloseBtn" => state.show_agent_panel = !state.show_agent_panel,
+            "CopilotButton" => {
+                if state.right_tab == RightTab::Agent {
+                    state.right_tab = RightTab::Inspector;
+                } else {
+                    state.right_tab = RightTab::Agent;
+                }
+            }
+            "AgentCloseBtn" => {
+                state.show_agent_panel = false;
+                state.right_tab = RightTab::Inspector;
+            }
             "CreateCubeBtn" => state.spawn_primitive("cube", app),
             "CreateSphereBtn" => state.spawn_primitive("sphere", app),
             "CreatePlaneBtn" => state.spawn_primitive("plane", app),
@@ -423,15 +425,17 @@ impl EditorInputController {
             "HierDupBtn" | "InspDupBtn" => state.duplicate_selected(app),
             "HierDelBtn" | "InspDelBtn" => state.delete_selected(app),
             "InspFocusBtn" => state.focus_selected(app),
-            "InspResetTransformBtn" => {
-                state.edit_selected_transform(app, |t| *t = LocalTransform::IDENTITY, "reset_transform");
-            }
+            "InspResetTransformBtn" => state.edit_selected_transform(app, |t| *t = LocalTransform::IDENTITY, "reset_transform"),
             "AddComp_Mesh" => state.add_component_selected(app, "mesh"),
             "AddComp_Light" => state.add_component_selected(app, "light"),
-            "Tab_Assets" => state.bottom_tab = BottomTab::Assets,
             "Tab_Console" => state.bottom_tab = BottomTab::Console,
             "Tab_Profiler" => state.bottom_tab = BottomTab::Profiler,
             "Tab_History" => state.bottom_tab = BottomTab::History,
+            "ConsoleClearBtn" => state.clear_console(),
+            "ConsoleFilter_All" => state.console_filter = ConsoleFilter::All,
+            "ConsoleFilter_Info" => state.console_filter = ConsoleFilter::Info,
+            "ConsoleFilter_Warn" => state.console_filter = ConsoleFilter::Warn,
+            "ConsoleFilter_Err" => state.console_filter = ConsoleFilter::Error,
             "AssetDir_Root" => state.navigate_to_subdir(""),
             "AssetDir_Samples" => state.navigate_to_subdir("samples-v2"),
             "AssetDir_Sun" => state.navigate_to_subdir("samples-v2/orca-suntemple"),
@@ -443,47 +447,27 @@ impl EditorInputController {
                     state.refresh_disk_entries();
                 }
             }
-            "Filter_All" => {
-                state.asset_filter = AssetFilter::All;
-                state.refresh_disk_entries();
-            }
-            "Filter_Scenes" => {
-                state.asset_filter = AssetFilter::Scenes;
-                state.refresh_disk_entries();
-            }
-            "Filter_Models" => {
-                state.asset_filter = AssetFilter::Models;
-                state.refresh_disk_entries();
-            }
-            "Filter_Scripts" => {
-                state.asset_filter = AssetFilter::Scripts;
-                state.refresh_disk_entries();
-            }
-            "Filter_Tex" => {
-                state.asset_filter = AssetFilter::Textures;
-                state.refresh_disk_entries();
-            }
             "AgentNewChatBtn" => {
                 let model = state.agent.sessions.active().model_id.clone();
                 state.agent.sessions.new_session(model);
-                state.log("AGENT", "Started new Agent session");
+                state.log("INFO", "Started new Agent session");
             }
             "AgentHistoryBtn" => state.show_sessions_drawer = !state.show_sessions_drawer,
-            "AgentMaxBtn" => state.agent_panel_maximized = !state.agent_panel_maximized,
+            "AgentMaxBtn" => state.show_agent_panel = !state.show_agent_panel,
             "AgentModeBtn" => {
                 let next = state.agent.sessions.active().mode.next();
                 state.agent.sessions.active_mut().mode = next;
-                state.log("AGENT", format!("Agent mode -> {}", next.label()));
+                state.log("INFO", format!("Agent mode -> {}", next.label()));
             }
             "AgentModelBtn" => {
                 let cur = state.agent.sessions.active().model_id.clone();
                 let next = state.agent.providers.next_model_id(&cur);
                 state.agent.sessions.active_mut().model_id = next.clone();
-                state.log("AGENT", format!("Agent model -> {next}"));
+                state.log("INFO", format!("Agent model -> {next}"));
             }
             "AgentAttachBtn" => {
                 state.agent.sessions.active_mut().attach(ContextAttachment::ActiveScene);
-                state.log("AGENT", "Attached ActiveScene context chip");
+                state.log("INFO", "Attached ActiveScene context chip");
             }
             "AgentSendBtn" => {
                 if state.agent.run_state == AgentRunState::Running {
@@ -518,8 +502,6 @@ impl EditorInputController {
                     state.open_disk_entry(idx, app, renderer);
                 } else if let Some(mid) = other.strip_prefix("MatMesh_").and_then(|s| s.parse::<u32>().ok()) {
                     state.edit_selected_mesh(app, |m| m.mesh_id = mid);
-                } else if let Some(sid) = other.strip_prefix("MatShade_").and_then(|s| s.parse::<u32>().ok()) {
-                    state.edit_selected_mesh(app, |m| m.shading_model = sid);
                 } else if let Some(cid) = other.strip_prefix("MatColor_").and_then(|s| s.parse::<usize>().ok())
                     && let Some(&(_, rgba)) = COLOR_SWATCHES.get(cid)
                 {

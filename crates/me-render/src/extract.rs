@@ -153,6 +153,74 @@ pub struct ExtractedScene {
     pub draws: Vec<ExtractedMeshDraw>,
 }
 
+impl ExtractedScene {
+    /// Standalone 3D PBR Material Preview Sphere scene for the Inspector `Preview` viewport.
+    pub fn material_preview(mr: Option<MeshRenderer>, aspect: f32) -> Self {
+        let mat = mr.unwrap_or(MeshRenderer {
+            mesh_id: 1,
+            base_color: [0.85, 0.84, 0.80, 1.0],
+            metallic: 0.15,
+            roughness: 0.42,
+            ..Default::default()
+        });
+        let eye = Vec3::new(0.0, 0.16, 2.30);
+        let view = glam::camera::rh::view::look_at_mat4(eye, Vec3::ZERO, Vec3::Y);
+        let proj = glam::camera::rh::proj::directx::perspective(
+            34.0f32.to_radians(),
+            aspect.max(0.25),
+            0.1,
+            50.0,
+        );
+        Self {
+            camera: ExtractedCamera {
+                view,
+                proj,
+                position: eye,
+                clear_color: [0.0012, 0.0015, 0.0022, 1.0],
+            },
+            aspect: aspect.max(0.25),
+            debug_mode: DebugViewMode::Lit,
+            dir_light: Some(ExtractedDirLight {
+                direction: Vec3::new(-0.55, -0.72, -0.42).normalize(),
+                color: Vec3::new(1.0, 0.97, 0.92),
+                intensity: 3.4,
+            }),
+            point_lights: vec![
+                ExtractedPointLight {
+                    position: Vec3::new(-2.2, 1.2, 1.8),
+                    range: 10.0,
+                    color: Vec3::new(0.45, 0.68, 1.0),
+                    intensity: 5.5,
+                },
+                ExtractedPointLight {
+                    position: Vec3::new(2.0, -0.8, 1.5),
+                    range: 10.0,
+                    color: Vec3::new(1.0, 0.72, 0.52),
+                    intensity: 4.2,
+                },
+            ],
+            draws: vec![ExtractedMeshDraw {
+                entity: Entity::PLACEHOLDER,
+                mesh_id: 1,
+                model: Mat4::from_scale(Vec3::splat(1.15)),
+                base_color: mat.base_color,
+                metallic_roughness_model: [
+                    mat.metallic.clamp(0.0, 1.0),
+                    mat.roughness.clamp(0.04, 1.0),
+                    mat.shading_model as f32,
+                    mat.albedo_tex as f32,
+                ],
+                emissive: [
+                    mat.emissive[0],
+                    mat.emissive[1],
+                    mat.emissive[2],
+                    mat.normal_tex as f32,
+                ],
+            }],
+        }
+    }
+}
+
 pub fn extract_scene_system(
     mut extracted: ResMut<ExtractedScene>,
     q_cams: Query<(&Camera3D, &WorldTransform)>,

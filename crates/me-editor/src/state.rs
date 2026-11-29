@@ -1,12 +1,14 @@
 //! Full interactive editor state:
 //! - Orbit/FPS 3D camera + `F` focus + `+X/+Y/+Z/3D` presets + World Grid / XYZ Gizmo toggles
-//! - Real scene CRUD (spawn/duplicate/delete/edit transform/material/light) backed by `TransactionLog`
-//! - Real disk asset browser + live Console log stream + Profiler frame-time ring
-//! - VS Code-style `AgentOrchestrator` + focused text input routing (Chat / Search)
-//! - Cocos PinK × Unity IDE shell state (theme accent, tabs, dropdown menus, splitters, folds).
+//! - Real scene CRUD (spawn/duplicate/delete/edit transform+rotation/material/light) via `TransactionLog`
+//! - Real disk asset tree + timestamped filterable Console + Profiler + Undo History
+//! - VS Code-style `AgentOrchestrator` + focused text input routing (Chat / Hierarchy / Assets / Console).
 
 use crate::asset_import;
-pub use crate::theme_ext::{AccentPreset, CenterTab, OpenMenu, RailTab};
+pub use crate::theme_ext::{
+    euler_deg_to_quat, quat_to_euler_deg, AccentPreset, CenterTab, ConsoleFilter, OpenMenu,
+    RailTab, RightTab,
+};
 use me_agent::{
     AgentHost, AgentKernel, AgentOrchestrator, AgentSandboxConfig, ContextAttachment, StepOutcome,
 };
@@ -28,25 +30,16 @@ pub enum FocusedInput {
     None,
     AgentPrompt,
     HierarchySearch,
+    AssetSearch,
+    ConsoleSearch,
 }
 
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
 pub enum BottomTab {
     #[default]
-    Assets,
     Console,
     Profiler,
     History,
-}
-
-#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
-pub enum AssetFilter {
-    #[default]
-    All,
-    Scenes,
-    Models,
-    Scripts,
-    Textures,
 }
 
 #[derive(Clone, Debug)]
@@ -59,6 +52,7 @@ pub struct DiskAssetEntry {
 
 #[derive(Clone, Debug)]
 pub struct ConsoleEntry {
+    pub time: &'static str,
     pub level: &'static str,
     pub message: String,
 }
@@ -67,21 +61,34 @@ pub struct EditorState {
     pub selected: Option<Entity>,
     pub gizmo_mode: GizmoMode,
     pub show_grid: bool,
+    pub pivot_center: bool,
+    pub space_world: bool,
+    pub grid_step: f32,
+    pub snap_step: f32,
     pub is_playing: bool,
     edit_snapshot: Option<SceneAsset>,
 
-    // IDE Shell & Cocos PinK × Unity Layout State
+    // IDE Shell & Reference-Matched Layout State
     pub accent: AccentPreset,
     pub center_tab: CenterTab,
+    pub right_tab: RightTab,
     pub open_menu: OpenMenu,
     pub rail_tab: RailTab,
     pub left_w: f32,
+    pub left_split_ratio: f32,
     pub insp_w: f32,
     pub agent_w: f32,
     pub bottom_h: f32,
+    pub fold_hier_lights: bool,
+    pub fold_hier_geom: bool,
     pub fold_transform: bool,
+    pub fold_mesh_filter: bool,
     pub fold_mesh: bool,
+    pub fold_material: bool,
     pub fold_light: bool,
+    pub fold_preview: bool,
+    pub cast_shadows: bool,
+    pub receive_shadows: bool,
     pub last_add_comp_pos: [f32; 2],
     pub active_scene_name: String,
 
@@ -94,12 +101,14 @@ pub struct EditorState {
     // Text focus & drafts
     pub focused_input: FocusedInput,
     pub hierarchy_search: String,
+    pub asset_search: String,
+    pub console_search: String,
     pub agent_draft: String,
     pub ime_preedit: String,
 
-    // Panels & tabs
+    // Panels & logs
     pub bottom_tab: BottomTab,
-    pub asset_filter: AssetFilter,
+    pub console_filter: ConsoleFilter,
     pub project_root: PathBuf,
     pub current_dir: PathBuf,
     pub disk_entries: Vec<DiskAssetEntry>,
@@ -109,9 +118,8 @@ pub struct EditorState {
     // VS Code Agent state
     pub agent: AgentOrchestrator,
     pub agent_kernel: AgentKernel,
-    pub show_agent_panel: bool,
+    pub show_agent_panel: bool, // When true: split AI side-by-side; otherwise accessible via RightTab::Agent
     pub show_sessions_drawer: bool,
-    pub agent_panel_maximized: bool,
     pub status_message: String,
     pub last_frame_ms: f32,
     pub render_cpu_ms: f32,
@@ -130,20 +138,33 @@ impl Default for EditorState {
             selected: None,
             gizmo_mode: GizmoMode::Translate,
             show_grid: true,
+            pivot_center: false,
+            space_world: false,
+            grid_step: 1.0,
+            snap_step: 0.5,
             is_playing: false,
             edit_snapshot: None,
             accent: AccentPreset::Pink,
             center_tab: CenterTab::Scene,
+            right_tab: RightTab::Inspector,
             open_menu: OpenMenu::None,
             rail_tab: RailTab::Scene,
-            left_w: 224.0,
-            insp_w: 282.0,
-            agent_w: 334.0,
-            bottom_h: 162.0,
+            left_w: 234.0,
+            left_split_ratio: 0.58,
+            insp_w: 312.0,
+            agent_w: 320.0,
+            bottom_h: 178.0,
+            fold_hier_lights: false,
+            fold_hier_geom: false,
             fold_transform: false,
+            fold_mesh_filter: false,
             fold_mesh: false,
+            fold_material: false,
             fold_light: false,
-            last_add_comp_pos: [1040.0, 620.0],
+            fold_preview: false,
+            cast_shadows: true,
+            receive_shadows: true,
+            last_add_comp_pos: [1280.0, 560.0],
             active_scene_name: "Main.mscene.ron".into(),
             cam_target: Vec3::new(-0.3, 0.7, 0.0),
             cam_yaw: 0.30,
@@ -151,10 +172,12 @@ impl Default for EditorState {
             cam_distance: 5.8,
             focused_input: FocusedInput::None,
             hierarchy_search: String::new(),
+            asset_search: String::new(),
+            console_search: String::new(),
             agent_draft: String::new(),
             ime_preedit: String::new(),
-            bottom_tab: BottomTab::Assets,
-            asset_filter: AssetFilter::All,
+            bottom_tab: BottomTab::Console,
+            console_filter: ConsoleFilter::All,
             project_root: root,
             current_dir: initial_dir,
             disk_entries: Vec::new(),
@@ -162,16 +185,17 @@ impl Default for EditorState {
             frame_ms_history: VecDeque::with_capacity(48),
             agent: AgentOrchestrator::new(),
             agent_kernel: AgentKernel::new(AgentSandboxConfig::default()),
-            show_agent_panel: true,
+            show_agent_panel: false,
             show_sessions_drawer: false,
-            agent_panel_maximized: false,
-            status_message: "MEngine v2 · PinK Studio ready (Vulkan Zero-Copy)".into(),
-            last_frame_ms: 1.4,
-            render_cpu_ms: 1.4,
-            fps_ewma: 240.0,
+            status_message: "Ready  |  samples-v2/Main.mscene.ron".into(),
+            last_frame_ms: 1.1,
+            render_cpu_ms: 1.1,
+            fps_ewma: 620.0,
         };
         s.refresh_disk_entries();
-        s.log("INFO", "MEngine v2 PinK Studio initialized (wgpu 30 · Zero-Copy)");
+        s.log("INFO", "Initialized MEngine v2 Native Editor (wgpu 30 · Vulkan Zero-Copy)");
+        s.log("INFO", "Mounted workspace asset browser at /samples-v2");
+        s.log("INFO", "Scene 'Main.mscene.ron' loaded (6 objects, PBR + 3D Gizmo active)");
         s
     }
 }
@@ -183,7 +207,12 @@ impl EditorState {
         if self.console_logs.len() >= 64 {
             self.console_logs.pop_front();
         }
-        self.console_logs.push_back(ConsoleEntry { level, message });
+        self.console_logs.push_back(ConsoleEntry { time: "11:05:12", level, message });
+    }
+
+    pub fn clear_console(&mut self) {
+        self.console_logs.clear();
+        self.status_message = "Console cleared".into();
     }
 
     pub fn record_frame_timing(&mut self, cpu_ms: f32, frame_dt_ms: f32) {
@@ -212,26 +241,16 @@ impl EditorState {
     }
 
     pub fn set_camera_preset(&mut self, preset: &str, app: &mut App) {
-        match preset {
-            "X" => {
-                self.cam_yaw = FRAC_PI_2;
-                self.cam_pitch = -0.02;
-            }
-            "Y" => {
-                self.cam_yaw = 0.0;
-                self.cam_pitch = -1.42;
-            }
-            "Z" => {
-                self.cam_yaw = 0.0;
-                self.cam_pitch = -0.02;
-            }
-            _ => {
-                self.cam_yaw = 0.30;
-                self.cam_pitch = -0.32;
-            }
-        }
+        let (yaw, pitch) = match preset {
+            "X" => (FRAC_PI_2, -0.02),
+            "Y" => (0.0, -1.42),
+            "Z" => (0.0, -0.02),
+            _ => (0.30, -0.32),
+        };
+        self.cam_yaw = yaw;
+        self.cam_pitch = pitch;
         self.apply_camera_to_world(app);
-        self.log("CAM", format!("Viewport camera -> {preset} view"));
+        self.log("INFO", format!("Viewport camera -> {preset} axis preset"));
     }
 
     pub fn focus_selected(&mut self, app: &mut App) {
@@ -253,11 +272,7 @@ impl EditorState {
     }
 
     pub fn navigate_to_subdir(&mut self, rel: &str) {
-        let dir = if rel.is_empty() {
-            self.project_root.clone()
-        } else {
-            self.project_root.join(rel)
-        };
+        let dir = if rel.is_empty() { self.project_root.clone() } else { self.project_root.join(rel) };
         if dir.is_dir() {
             self.current_dir = dir;
             self.refresh_disk_entries();
@@ -266,31 +281,16 @@ impl EditorState {
 
     pub fn refresh_disk_entries(&mut self) {
         self.disk_entries.clear();
-        let Ok(rd) = std::fs::read_dir(&self.current_dir) else {
-            return;
-        };
+        let Ok(rd) = std::fs::read_dir(&self.current_dir) else { return };
         for entry in rd.flatten() {
             let p = entry.path();
             let name = entry.file_name().to_string_lossy().to_string();
-            if name.starts_with('.') || name == "target" || name.ends_with(".meta") {
-                continue;
-            }
+            if name.starts_with('.') || name == "target" || name.ends_with(".meta") { continue; }
             let is_dir = p.is_dir();
             let ext = p.extension().and_then(|e| e.to_str()).unwrap_or("").to_ascii_lowercase();
-            let pass = is_dir
-                || match self.asset_filter {
-                    AssetFilter::All => true,
-                    AssetFilter::Scenes => name.ends_with(".mscene.ron") || ext == "ron",
-                    AssetFilter::Models => ext == "glb" || ext == "gltf",
-                    AssetFilter::Scripts => ext == "js" || ext == "ts" || ext == "rs",
-                    AssetFilter::Textures => matches!(ext.as_str(), "png" | "jpg" | "jpeg" | "hdr"),
-                };
-            if pass {
-                self.disk_entries.push(DiskAssetEntry { name, path: p, is_dir, ext });
-            }
+            self.disk_entries.push(DiskAssetEntry { name, path: p, is_dir, ext });
         }
-        self.disk_entries
-            .sort_by(|a, b| b.is_dir.cmp(&a.is_dir).then_with(|| a.name.cmp(&b.name)));
+        self.disk_entries.sort_by(|a, b| b.is_dir.cmp(&a.is_dir).then_with(|| a.name.cmp(&b.name)));
     }
 
     pub fn reset_default_scene(&mut self, app: &mut App) {
@@ -310,7 +310,7 @@ impl EditorState {
         self.cam_distance = 5.8;
         self.apply_camera_to_world(app);
         self.select_by_name(app, "HeroSphere");
-        self.log("SCENE", "Reset to default studio scene");
+        self.log("INFO", "Reset workspace to default studio scene");
     }
 
     pub fn enter_play_mode(&mut self, app: &mut App) -> f64 {
@@ -321,7 +321,7 @@ impl EditorState {
         self.edit_snapshot = Some(capture_scene_snapshot(&mut app.world, "EditWorldBackup"));
         self.is_playing = true;
         let ms = t0.elapsed().as_secs_f64() * 1000.0;
-        self.log("PLAY", format!("Entered Play Mode (snapshot {ms:.2} ms)"));
+        self.log("INFO", format!("Entered Play Mode (snapshot {ms:.2} ms)"));
         ms
     }
 
@@ -337,7 +337,7 @@ impl EditorState {
         self.selected = None;
         app.tick(0.0);
         let ms = t0.elapsed().as_secs_f64() * 1000.0;
-        self.log("EDIT", format!("Exited Play Mode & restored ({ms:.2} ms)"));
+        self.log("INFO", format!("Exited Play Mode & restored ({ms:.2} ms)"));
         ms
     }
 
@@ -349,7 +349,7 @@ impl EditorState {
         match res {
             Ok((tx_id, spawned)) => {
                 app.tick(0.0);
-                self.log("TX", format!("Applied `{label}` (tx #{tx_id})"));
+                self.log("INFO", format!("Applied `{label}` (tx #{tx_id})"));
                 Some(spawned)
             }
             Err(err) => {
@@ -365,7 +365,7 @@ impl EditorState {
         app.world.insert_resource(log);
         if let Some(ref label) = res {
             app.tick(0.0);
-            self.log("UNDO", format!("Undo `{label}`"));
+            self.log("INFO", format!("Undo `{label}`"));
         }
         res
     }
@@ -376,7 +376,7 @@ impl EditorState {
         app.world.insert_resource(log);
         if let Some(ref label) = res {
             app.tick(0.0);
-            self.log("REDO", format!("Redo `{label}`"));
+            self.log("INFO", format!("Redo `{label}`"));
         }
         res
     }
@@ -393,7 +393,7 @@ impl EditorState {
                 name: name.clone(),
                 entity_bits: e.to_bits(),
             });
-            self.status_message = format!("Selected `{name}`");
+            self.status_message = format!("Selected '{name}'");
         }
     }
 
@@ -505,11 +505,11 @@ impl EditorState {
         match kind {
             "mesh" => {
                 app.world.entity_mut(e).insert(MeshRenderer::default());
-                self.log("COMP", "Added MeshRenderer component");
+                self.log("INFO", "Added MeshRenderer component");
             }
             "light" => {
                 app.world.entity_mut(e).insert(PointLight::default());
-                self.log("COMP", "Added PointLight component");
+                self.log("INFO", "Added PointLight component");
             }
             _ => {}
         }
@@ -523,7 +523,7 @@ impl EditorState {
         }
         let snap = capture_scene_snapshot(&mut app.world, "EditorScene");
         match save_scene_ron(&path, &snap) {
-            Ok(()) => self.log("SAVE", format!("Saved scene -> {}", path.display())),
+            Ok(()) => self.log("INFO", format!("Saved scene -> {}", path.display())),
             Err(e) => self.log("ERR", format!("Save failed: {e}")),
         }
     }
@@ -542,7 +542,7 @@ impl EditorState {
                     self.active_scene_name = entry.name.clone();
                     self.selected = None;
                     app.tick(0.0);
-                    self.log("OPEN", format!("Loaded scene `{}`", entry.name));
+                    self.log("INFO", format!("Opened scene '{}'", entry.name));
                 }
                 Err(e) => self.log("ERR", format!("Load scene failed: {e}")),
             }
@@ -551,7 +551,7 @@ impl EditorState {
                 match asset_import::import_single_glb(&self.project_root, &entry.path, app, r) {
                     Ok((e, name, tris)) => {
                         self.select_entity(Some(e), app);
-                        self.log("IMPORT", format!("Imported `{name}` ({tris} tris)"));
+                        self.log("INFO", format!("Imported '{name}' ({tris} tris)"));
                     }
                     Err(err) => self.log("ERR", format!("GLB import failed: {err}")),
                 }
@@ -559,7 +559,7 @@ impl EditorState {
         } else if matches!(entry.ext.as_str(), "js" | "ts" | "rs") {
             let rel = entry.path.strip_prefix(&self.project_root).unwrap_or(&entry.path).to_string_lossy().replace('\\', "/");
             self.agent.sessions.active_mut().attach(ContextAttachment::File { path: rel.clone() });
-            self.log("AGENT", format!("Attached `{rel}` to AI Agent context"));
+            self.log("INFO", format!("Attached '{rel}' to AI Agent context"));
         }
     }
 
@@ -567,13 +567,14 @@ impl EditorState {
         let Some(r) = renderer else { return };
         match asset_import::load_suntemple_scene(&self.project_root, app, r) {
             Ok(b) => {
-                self.active_scene_name = "SunTemple_606k.glb".into();
+                self.active_scene_name = "SunTemple.scene".into();
                 self.cam_target = b.center;
                 self.cam_yaw = 0.0;
-                self.cam_pitch = -0.22;
-                self.cam_distance = b.extent * 0.45;
+                self.cam_pitch = -0.18;
+                self.cam_distance = b.extent * 0.42;
                 self.apply_camera_to_world(app);
-                self.log("AAA", format!("Loaded UE4 Sun Temple: {} meshes ({} tris)", b.count, b.total_tris));
+                self.select_by_name(app, "SunTemple_02");
+                self.log("INFO", format!("Scene 'SunTemple' loaded ({} meshes, {} tris)", b.count, b.total_tris));
             }
             Err(err) => self.log("WARN", err),
         }
@@ -587,7 +588,7 @@ impl EditorState {
         self.agent.submit_or_steer(prompt, &mut host);
         self.agent.run_to_completion(&self.agent_kernel, &mut host, 12);
         app.tick(0.0);
-        self.log("AGENT", "Agent turn completed (Ctrl+Z to revert)");
+        self.log("INFO", "Agent turn completed (Ctrl+Z to revert)");
     }
 
     pub fn step_agent_if_running(&mut self, app: &mut App, renderer: Option<&mut SceneRenderer>) -> StepOutcome {

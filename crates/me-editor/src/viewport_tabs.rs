@@ -1,17 +1,16 @@
-//! Center multi-tab workspace views (`Scene` / `Game` / `Animator` / `Timeline`),
-//! floating frosted-glass 3D Viewport HUD + 3D Axis orientation buttons,
-//! and floating Top-Bar Dropdown Menus & `+ Add Component` popover.
+//! Center multi-tab workspace (`Scene` / `Game` / `Animator` / `Timeline`),
+//! docked 28px Viewport Sub-Toolbar (`Shaded v | Grid 1.0 | Snap 0.5 | Gizmos`),
+//! sleek top-right 3D Axis Orientation HUD (`+X/+Y/+Z/3D`), and floating Dropdown Popovers.
 
 use crate::state::{CenterTab, EditorState, OpenMenu};
-use me_render::{DebugViewMode, ExtractedScene, GizmoMode};
+use me_render::{DebugViewMode, ExtractedScene};
 use me_ui::{FlexDir, Theme, UiNodeId, UiStyle, UiTree, WidgetKind};
 
-const GLASS_BG: [f32; 4] = [0.075, 0.085, 0.115, 0.84];
-const GLASS_BORDER: [f32; 4] = [0.26, 0.30, 0.38, 0.85];
-const POPOVER_BG: [f32; 4] = [0.095, 0.105, 0.135, 0.98];
+const TAB_BAR_BG: [f32; 4] = [0.056, 0.062, 0.082, 1.0];
+const SUB_BAR_BG: [f32; 4] = [0.088, 0.096, 0.124, 1.0];
+const GLASS_BG: [f32; 4] = [0.065, 0.072, 0.098, 0.78];
+const POPOVER_BG: [f32; 4] = [0.092, 0.100, 0.132, 0.98];
 
-/// Build the Center Viewport container with Tab bar (`Scene | Game | Animator | Timeline`)
-/// and either the zero-copy 3D Viewport + floating HUD or visual Animator / Timeline panels.
 pub fn build_center_viewport_panel(
     tree: &mut UiTree,
     theme: &Theme,
@@ -27,84 +26,83 @@ pub fn build_center_viewport_panel(
             direction: FlexDir::Column,
             width: Some(w),
             height: Some(h),
-            corner_radius: theme.corner_radius,
-            border_width: 1.0,
             fill_color: theme.bg_panel,
-            border_color: theme.border,
             clip_children: true,
             ..Default::default()
         },
     );
 
-    // Panel Tab Strip (`Scene | Game | Animator | Timeline`)
+    // 1. 28px Scene Tab Bar with crisp 2px TOP PinK indicator (matching reference!)
     let tab_bar = tree.spawn(
         "ViewportTabBar",
         WidgetKind::Panel,
         UiStyle {
             direction: FlexDir::Row,
             width: Some(w),
-            height: Some(30.0),
-            padding: 4.0,
-            gap: 4.0,
-            fill_color: [0.058, 0.064, 0.084, 1.0],
+            height: Some(28.0),
+            gap: 1.0,
+            fill_color: TAB_BAR_BG,
             ..Default::default()
         },
     );
+    let scene_tab_lbl = format!("{}  x", state.active_scene_name);
     for (id, label, tab, tw) in [
-        ("CenterTab_Scene", "Scene", CenterTab::Scene, 68.0),
-        ("CenterTab_Game", "Game", CenterTab::Game, 64.0),
+        ("CenterTab_Scene", scene_tab_lbl.as_str(), CenterTab::Scene, 148.0),
+        ("CenterTab_Game", "Game", CenterTab::Game, 68.0),
         ("CenterTab_Animator", "Animator", CenterTab::Animator, 82.0),
         ("CenterTab_Timeline", "Timeline", CenterTab::Timeline, 82.0),
     ] {
         let active = state.center_tab == tab;
-        let btn = tree.spawn(
-            id,
-            WidgetKind::Button {
-                label: label.into(),
-                hovered: false,
-                pressed: false,
-            },
-            UiStyle {
-                width: Some(tw),
-                height: Some(22.0),
-                corner_radius: 5.0,
-                border_width: if active { 1.0 } else { 0.0 },
-                fill_color: if active { theme.bg_surface } else { [0.0; 4] },
-                border_color: if active { theme.accent } else { theme.border },
-                text_color: if active { theme.text_primary } else { theme.text_muted },
-                ..Default::default()
-            },
-        );
+        let btn = top_accent_tab(tree, id, label, tw, 28.0, active, theme);
         tree.add_child(tab_bar, btn);
     }
-    let hint = tree.spawn(
-        "ViewportHint",
-        WidgetKind::Label {
-            text: "RMB Orbit · MMB Pan · Wheel Zoom · F Focus".into(),
-            font_size: 11.0,
-        },
+    tree.add_child(container, tab_bar);
+
+    // 2. 28px Docked Viewport Sub-Toolbar ABOVE the 3D canvas (zero clutter on 3D view!)
+    let sub_bar = tree.spawn(
+        "ViewportSubToolbar",
+        WidgetKind::Panel,
         UiStyle {
-            width: Some((w - 320.0).max(60.0)),
-            height: Some(22.0),
-            text_color: theme.text_muted,
+            direction: FlexDir::Row,
+            width: Some(w),
+            height: Some(28.0),
+            padding: 3.0,
+            gap: 5.0,
+            border_width: 1.0,
+            fill_color: SUB_BAR_BG,
+            border_color: theme.bg_canvas,
             ..Default::default()
         },
     );
-    tree.add_child(tab_bar, hint);
-    tree.add_child(container, tab_bar);
+    let shade_lbl = match scene.debug_mode {
+        DebugViewMode::Lit => "Shaded v",
+        DebugViewMode::Normal => "Normal v",
+        DebugViewMode::Albedo => "Albedo v",
+        _ => "Shaded v",
+    };
+    let shade_btn = sub_pill(tree, "CycleShadingBtn", shade_lbl, 76.0, false, theme);
+    let lit_btn = sub_pill(tree, "ViewLitBtn", "Lit", 34.0, scene.debug_mode == DebugViewMode::Lit, theme);
+    let norm_btn = sub_pill(tree, "ViewNormBtn", "Norm", 44.0, scene.debug_mode == DebugViewMode::Normal, theme);
+    let alb_btn = sub_pill(tree, "ViewAlbBtn", "Alb", 34.0, scene.debug_mode == DebugViewMode::Albedo, theme);
+    let grid_btn = sub_pill(tree, "ToggleGridBtn", &format!("Grid  {:.1}", state.grid_step), 66.0, state.show_grid, theme);
+    let snap_btn = sub_pill(tree, "CycleSnapBtn", &format!("Snap  {:.1}", state.snap_step), 66.0, false, theme);
+    let sp_w = (w - 360.0 - 118.0).max(8.0);
+    let sp = tree.spawn("VpSubSpacer", WidgetKind::Panel, UiStyle { width: Some(sp_w), height: Some(20.0), ..Default::default() });
+    let gizmo_btn = sub_pill(tree, "InspFocusBtn", "Focus (F)", 66.0, false, theme);
+    let giz_lbl = sub_pill(tree, "GizmoMoveBtn", "Gizmos", 54.0, true, theme);
+    for child in [shade_btn, lit_btn, norm_btn, alb_btn, grid_btn, snap_btn, sp, gizmo_btn, giz_lbl] {
+        tree.add_child(sub_bar, child);
+    }
+    tree.add_child(container, sub_bar);
 
-    let inner_h = (h - 30.0).max(120.0);
+    let inner_h = (h - 56.0).max(140.0);
     match state.center_tab {
         CenterTab::Scene | CenterTab::Game => {
             let vp_slot = tree.spawn(
                 "scene_view",
                 WidgetKind::ViewportSlot {
                     view_id: 0,
-                    title: if state.center_tab == CenterTab::Game {
-                        "Game".into()
-                    } else {
-                        "Scene".into()
-                    },
+                    title: if state.center_tab == CenterTab::Game { "Game".into() } else { "Scene".into() },
                 },
                 UiStyle {
                     width: Some(w),
@@ -115,99 +113,48 @@ pub fn build_center_viewport_panel(
                 },
             );
 
-            // Floating Frosted-Glass HUD OVERLAY (renders ABOVE the blitted 3D Viewport!)
+            // Compact Top-Right 3D Axis Orientation Widget ONLY (clean unobstructed 3D viewport!)
             if state.center_tab == CenterTab::Scene {
-                let top_menu_open = matches!(
-                    state.open_menu,
-                    OpenMenu::File | OpenMenu::Edit | OpenMenu::GameObject | OpenMenu::Window
-                );
-                if !top_menu_open {
-                    let left_hud = tree.spawn(
-                        "ViewportHudLeft",
-                        WidgetKind::Panel,
-                        UiStyle {
-                            direction: FlexDir::Row,
-                            width: Some(274.0),
-                            height: Some(30.0),
-                            padding: 3.0,
-                            gap: 3.0,
-                            corner_radius: 7.0,
-                            border_width: 1.0,
-                            shadow_blur: 8.0,
-                            fill_color: GLASS_BG,
-                            border_color: GLASS_BORDER,
-                            overlay: true,
-                            absolute_pos: Some([10.0, 10.0]),
-                            ..Default::default()
-                        },
-                    );
-                    for (id, lbl, bw, active) in [
-                        ("GizmoMoveBtn", "W Move", 58.0, state.gizmo_mode == GizmoMode::Translate),
-                        ("GizmoRotBtn", "E Rot", 50.0, state.gizmo_mode == GizmoMode::Rotate),
-                        ("GizmoScaleBtn", "R Scale", 56.0, state.gizmo_mode == GizmoMode::Scale),
-                        ("ToggleGridBtn", "Grid", 44.0, state.show_grid),
-                        ("InspFocusBtn", "F", 26.0, false),
-                    ] {
-                        let b = hud_pill(tree, id, lbl, bw, active, theme);
-                        tree.add_child(left_hud, b);
-                    }
-                    tree.add_child(vp_slot, left_hud);
-                }
-
-                // Top-Right Floating Render View + 3D Axis Orientation HUD
-                let right_w = 278.0f32;
-                let right_hud = tree.spawn(
-                    "ViewportHudRight",
+                let axis_w = 132.0f32;
+                let axis_hud = tree.spawn(
+                    "ViewportAxisHud",
                     WidgetKind::Panel,
                     UiStyle {
                         direction: FlexDir::Row,
-                        width: Some(right_w),
-                        height: Some(30.0),
+                        width: Some(axis_w),
+                        height: Some(26.0),
                         padding: 3.0,
                         gap: 3.0,
-                        corner_radius: 7.0,
+                        corner_radius: 5.0,
                         border_width: 1.0,
-                        shadow_blur: 8.0,
                         fill_color: GLASS_BG,
-                        border_color: GLASS_BORDER,
+                        border_color: theme.border,
                         overlay: true,
-                        absolute_pos: Some([(w - right_w - 10.0).max(292.0), 10.0]),
+                        absolute_pos: Some([(w - axis_w - 10.0).max(12.0), 10.0]),
                         ..Default::default()
                     },
                 );
-                for (id, lbl, bw, active) in [
-                    ("ViewLitBtn", "Lit", 36.0, scene.debug_mode == DebugViewMode::Lit),
-                    ("ViewNormBtn", "Norm", 44.0, scene.debug_mode == DebugViewMode::Normal),
-                    ("ViewAlbBtn", "Alb", 36.0, scene.debug_mode == DebugViewMode::Albedo),
-                ] {
-                    let b = hud_pill(tree, id, lbl, bw, active, theme);
-                    tree.add_child(right_hud, b);
-                }
                 for (id, lbl, col) in [
-                    ("CamPreset_X", "+X", [0.82, 0.22, 0.24, 1.0]),
-                    ("CamPreset_Y", "+Y", [0.18, 0.72, 0.36, 1.0]),
-                    ("CamPreset_Z", "+Z", [0.22, 0.48, 0.92, 1.0]),
-                    ("CamPreset_Persp", "3D", [0.24, 0.27, 0.34, 1.0]),
+                    ("CamPreset_X", "+X", [0.84, 0.24, 0.26, 0.92]),
+                    ("CamPreset_Y", "+Y", [0.20, 0.74, 0.38, 0.92]),
+                    ("CamPreset_Z", "+Z", [0.24, 0.50, 0.94, 0.92]),
+                    ("CamPreset_Persp", "3D", [0.20, 0.22, 0.28, 0.92]),
                 ] {
                     let b = tree.spawn(
                         id,
-                        WidgetKind::Button {
-                            label: lbl.into(),
-                            hovered: false,
-                            pressed: false,
-                        },
+                        WidgetKind::Button { label: lbl.into(), hovered: false, pressed: false },
                         UiStyle {
-                            width: Some(32.0),
-                            height: Some(22.0),
-                            corner_radius: 4.0,
+                            width: Some(29.0),
+                            height: Some(18.0),
+                            corner_radius: 3.0,
                             fill_color: col,
                             text_color: [1.0, 1.0, 1.0, 1.0],
                             ..Default::default()
                         },
                     );
-                    tree.add_child(right_hud, b);
+                    tree.add_child(axis_hud, b);
                 }
-                tree.add_child(vp_slot, right_hud);
+                tree.add_child(vp_slot, axis_hud);
             }
             tree.add_child(container, vp_slot);
         }
@@ -221,6 +168,61 @@ pub fn build_center_viewport_panel(
         }
     }
     container
+}
+
+pub fn top_accent_tab(
+    tree: &mut UiTree,
+    id: &str,
+    label: &str,
+    w: f32,
+    h: f32,
+    active: bool,
+    theme: &Theme,
+) -> UiNodeId {
+    let tab = tree.spawn(
+        id,
+        WidgetKind::Button { label: label.into(), hovered: false, pressed: false },
+        UiStyle {
+            width: Some(w),
+            height: Some(h),
+            fill_color: if active { theme.bg_panel } else { [0.0; 4] },
+            text_color: if active { theme.text_primary } else { theme.text_muted },
+            clip_children: true,
+            ..Default::default()
+        },
+    );
+    if active {
+        let bar = tree.spawn(
+            format!("{id}_Stripe"),
+            WidgetKind::Panel,
+            UiStyle {
+                width: Some(w),
+                height: Some(2.0),
+                fill_color: theme.accent,
+                absolute_pos: Some([0.0, 0.0]),
+                ..Default::default()
+            },
+        );
+        tree.add_child(tab, bar);
+    }
+    tab
+}
+
+fn sub_pill(tree: &mut UiTree, id: &str, label: &str, w: f32, active: bool, theme: &Theme) -> UiNodeId {
+    tree.spawn(
+        id,
+        WidgetKind::Button { label: label.into(), hovered: false, pressed: false },
+        UiStyle {
+            width: Some(w),
+            height: Some(20.0),
+            corner_radius: 3.0,
+            border_width: 1.0,
+            fill_color: if active { theme.bg_surface } else { [0.068, 0.074, 0.096, 1.0] },
+            border_color: if active { theme.accent } else { theme.border },
+            text_color: if active { theme.text_primary } else { theme.text_muted },
+            ..Default::default()
+        },
+    )
 }
 
 fn build_animator_view(tree: &mut UiTree, theme: &Theme, w: f32, h: f32) -> UiNodeId {
@@ -238,16 +240,8 @@ fn build_animator_view(tree: &mut UiTree, theme: &Theme, w: f32, h: f32) -> UiNo
     );
     let title = tree.spawn(
         "AnimGraphTitle",
-        WidgetKind::Label {
-            text: "ANIMATOR STATE MACHINE  (me-anim · Cross-Fade Blend Graph)".into(),
-            font_size: 12.0,
-        },
-        UiStyle {
-            width: Some(w - 32.0),
-            height: Some(22.0),
-            text_color: theme.text_muted,
-            ..Default::default()
-        },
+        WidgetKind::Label { text: "ANIMATOR STATE MACHINE  (me-anim · Cross-Fade Blend Graph)".into(), font_size: 12.0 },
+        UiStyle { width: Some(w - 32.0), height: Some(22.0), text_color: theme.text_muted, ..Default::default() },
     );
     tree.add_child(canvas, title);
 
@@ -259,17 +253,13 @@ fn build_animator_view(tree: &mut UiTree, theme: &Theme, w: f32, h: f32) -> UiNo
     ] {
         let card = tree.spawn(
             id,
-            WidgetKind::Button {
-                label: lbl.into(),
-                hovered: false,
-                pressed: false,
-            },
+            WidgetKind::Button { label: lbl.into(), hovered: false, pressed: false },
             UiStyle {
                 width: Some(152.0),
-                height: Some(54.0),
-                corner_radius: 8.0,
+                height: Some(50.0),
+                corner_radius: 6.0,
                 border_width: if active { 2.0 } else { 1.0 },
-                shadow_blur: 10.0,
+                shadow_blur: 8.0,
                 fill_color: if active { [0.16, 0.12, 0.18, 1.0] } else { theme.bg_surface },
                 border_color: border,
                 text_color: theme.text_primary,
@@ -299,16 +289,8 @@ fn build_timeline_view(tree: &mut UiTree, theme: &Theme, w: f32, h: f32) -> UiNo
     );
     let hdr = tree.spawn(
         "TimelineHeader",
-        WidgetKind::Label {
-            text: "TIMELINE SEQUENCER  00:00.00 ──── 00:01.00 ──── 00:02.00 ──── 00:03.00".into(),
-            font_size: 12.0,
-        },
-        UiStyle {
-            width: Some(w - 24.0),
-            height: Some(22.0),
-            text_color: theme.text_muted,
-            ..Default::default()
-        },
+        WidgetKind::Label { text: "TIMELINE SEQUENCER  00:00.00 ──── 00:01.00 ──── 00:02.00 ──── 00:03.00".into(), font_size: 12.0 },
+        UiStyle { width: Some(w - 24.0), height: Some(22.0), text_color: theme.text_muted, ..Default::default() },
     );
     tree.add_child(panel, hdr);
 
@@ -327,8 +309,8 @@ fn build_timeline_view(tree: &mut UiTree, theme: &Theme, w: f32, h: f32) -> UiNo
             UiStyle {
                 direction: FlexDir::Row,
                 width: Some(w - 24.0),
-                height: Some(32.0),
-                corner_radius: 5.0,
+                height: Some(30.0),
+                corner_radius: 4.0,
                 border_width: 1.0,
                 fill_color: theme.bg_panel,
                 border_color: theme.border,
@@ -337,28 +319,16 @@ fn build_timeline_view(tree: &mut UiTree, theme: &Theme, w: f32, h: f32) -> UiNo
         );
         let lbl = tree.spawn(
             format!("TlLbl_{i}"),
-            WidgetKind::Label {
-                text: track_name.into(),
-                font_size: 11.5,
-            },
-            UiStyle {
-                width: Some(150.0),
-                height: Some(30.0),
-                text_color: theme.text_primary,
-                ..Default::default()
-            },
+            WidgetKind::Label { text: track_name.into(), font_size: 11.5 },
+            UiStyle { width: Some(150.0), height: Some(28.0), text_color: theme.text_primary, ..Default::default() },
         );
         let clip = tree.spawn(
             format!("TlClip_{i}"),
-            WidgetKind::Button {
-                label: "◆ Keyframe Clip ◆".into(),
-                hovered: false,
-                pressed: false,
-            },
+            WidgetKind::Button { label: "Keyframe Clip".into(), hovered: false, pressed: false },
             UiStyle {
                 width: Some(clip_w),
-                height: Some(22.0),
-                corner_radius: 4.0,
+                height: Some(20.0),
+                corner_radius: 3.0,
                 fill_color: bar_col,
                 text_color: [1.0, 1.0, 1.0, 1.0],
                 absolute_pos: Some([clip_x, 4.0]),
@@ -373,79 +343,79 @@ fn build_timeline_view(tree: &mut UiTree, theme: &Theme, w: f32, h: f32) -> UiNo
 }
 
 /// Render active Top-Bar Dropdown Menu OR `+ Add Component` Floating Popover on the overlay layer.
-pub fn attach_active_popover(
-    tree: &mut UiTree,
-    root: UiNodeId,
-    theme: &Theme,
-    state: &EditorState,
-) {
+pub fn attach_active_popover(tree: &mut UiTree, root: UiNodeId, theme: &Theme, state: &EditorState) {
     let (x, y, items): (f32, f32, Vec<(&str, &str)>) = match state.open_menu {
         OpenMenu::None => return,
-        OpenMenu::File => (
-            106.0,
-            44.0,
-            vec![
-                ("SaveSceneBtn", "Save Scene (Ctrl+S)"),
-                ("LoadSunTempleBtn", "Open UE4 Sun Temple (606k)"),
-                ("ResetDefaultSceneBtn", "New Default Scene"),
-            ],
-        ),
-        OpenMenu::Edit => (
-            154.0,
-            44.0,
-            vec![
-                ("UndoButton", "Undo (Ctrl+Z)"),
-                ("RedoButton", "Redo (Ctrl+Y)"),
-                ("HierDupBtn", "Duplicate Entity (Ctrl+D)"),
-                ("HierDelBtn", "Delete Entity (Del)"),
-            ],
-        ),
-        OpenMenu::GameObject => (
-            204.0,
-            44.0,
-            vec![
-                ("CreateCubeBtn", "3D Cube"),
-                ("CreateSphereBtn", "3D Sphere"),
-                ("CreatePlaneBtn", "Ground Plane"),
-                ("CreateLightBtn", "Point Light"),
-            ],
-        ),
-        OpenMenu::Window => (
-            286.0,
-            44.0,
-            vec![
-                ("CenterTab_Scene", "Scene Viewport"),
-                ("CenterTab_Game", "Game View"),
-                ("CenterTab_Animator", "Animator Graph"),
-                ("CenterTab_Timeline", "Timeline Sequencer"),
-                ("CopilotButton", "Toggle AI Agent Panel"),
-            ],
-        ),
+        OpenMenu::File => (100.0, 29.0, vec![
+            ("SaveSceneBtn", "Save Scene (Ctrl+S)"),
+            ("LoadSunTempleBtn", "Open UE4 Sun Temple (606k)"),
+            ("ResetDefaultSceneBtn", "New Default Scene"),
+        ]),
+        OpenMenu::Edit => (140.0, 29.0, vec![
+            ("UndoButton", "Undo (Ctrl+Z)"),
+            ("RedoButton", "Redo (Ctrl+Y)"),
+            ("HierDupBtn", "Duplicate Entity (Ctrl+D)"),
+            ("HierDelBtn", "Delete Entity (Del)"),
+        ]),
+        OpenMenu::Assets => (182.0, 29.0, vec![
+            ("AssetDir_Root", "Browse Workspace Root"),
+            ("AssetDir_Samples", "Open /samples-v2"),
+            ("AssetDir_Sun", "Open /orca-suntemple"),
+            ("LoadSunTempleBtn", "Import Sun Temple GLB"),
+        ]),
+        OpenMenu::GameObject => (236.0, 29.0, vec![
+            ("CreateCubeBtn", "3D Cube"),
+            ("CreateSphereBtn", "3D Sphere"),
+            ("CreatePlaneBtn", "Ground Plane"),
+            ("CreateLightBtn", "Point Light"),
+        ]),
+        OpenMenu::Component => (320.0, 29.0, vec![
+            ("AddComp_Mesh", "MeshRenderer (PBR / Toon)"),
+            ("AddComp_Light", "PointLight"),
+        ]),
+        OpenMenu::Window => (400.0, 29.0, vec![
+            ("CenterTab_Scene", "Scene Viewport"),
+            ("CenterTab_Game", "Game View"),
+            ("CenterTab_Animator", "Animator Graph"),
+            ("CenterTab_Timeline", "Timeline Sequencer"),
+            ("RightTab_Agent", "AI Agent Tab"),
+            ("CopilotButton", "Toggle Split AI Sidebar"),
+        ]),
+        OpenMenu::Help => (458.0, 29.0, vec![
+            ("AccentBtn", "Cycle Accent Theme (PinK/Cobalt/Mint)"),
+            ("ResetDefaultSceneBtn", "Reset Studio Workspace"),
+        ]),
+        OpenMenu::Layout => (1360.0, 60.0, vec![
+            ("Layout_Default", "Default (Tabbed Inspector / Agent)"),
+            ("Layout_SplitAI", "Wide Split (Side-by-Side AI Agent)"),
+            ("RightTab_Inspector", "Focus Inspector Tab"),
+            ("RightTab_Agent", "Focus AI Agent Tab"),
+        ]),
         OpenMenu::AddComponent => (
-            state.last_add_comp_pos[0],
-            (state.last_add_comp_pos[1] - 110.0).max(52.0),
+            state.last_add_comp_pos[0].min(1360.0),
+            (state.last_add_comp_pos[1] - 90.0).max(62.0),
             vec![
-                ("AddComp_Mesh", "MeshRenderer (PBR/Toon)"),
+                ("AddComp_Mesh", "MeshRenderer (PBR / Toon)"),
                 ("AddComp_Light", "PointLight"),
             ],
         ),
     };
 
-    let h = 12.0 + items.len() as f32 * 28.0;
+    let h = 10.0 + items.len() as f32 * 26.0;
     let menu = tree.spawn(
         "ActivePopoverMenu",
         WidgetKind::Panel,
         UiStyle {
             direction: FlexDir::Column,
-            width: Some(218.0),
+            width: Some(228.0),
             height: Some(h),
-            padding: 6.0,
-            gap: 4.0,
-            corner_radius: 7.0,
+            padding: 5.0,
+            gap: 2.0,
+            corner_radius: 5.0,
             border_width: 1.0,
             shadow_blur: 14.0,
             fill_color: POPOVER_BG,
-            border_color: GLASS_BORDER,
+            border_color: theme.border,
             overlay: true,
             absolute_pos: Some([x, y]),
             ..Default::default()
@@ -454,15 +424,11 @@ pub fn attach_active_popover(
     for (id, label) in items {
         let item = tree.spawn(
             id,
-            WidgetKind::Button {
-                label: label.into(),
-                hovered: false,
-                pressed: false,
-            },
+            WidgetKind::Button { label: label.into(), hovered: false, pressed: false },
             UiStyle {
-                width: Some(206.0),
+                width: Some(218.0),
                 height: Some(24.0),
-                corner_radius: 4.0,
+                corner_radius: 3.0,
                 fill_color: theme.bg_surface,
                 text_color: theme.text_primary,
                 text_align_left: true,
@@ -472,30 +438,4 @@ pub fn attach_active_popover(
         tree.add_child(menu, item);
     }
     tree.add_child(root, menu);
-}
-
-fn hud_pill(
-    tree: &mut UiTree,
-    id: &str,
-    label: &str,
-    w: f32,
-    active: bool,
-    theme: &Theme,
-) -> UiNodeId {
-    tree.spawn(
-        id,
-        WidgetKind::Button {
-            label: label.into(),
-            hovered: false,
-            pressed: false,
-        },
-        UiStyle {
-            width: Some(w),
-            height: Some(22.0),
-            corner_radius: 5.0,
-            fill_color: if active { theme.accent } else { [0.14, 0.16, 0.21, 0.9] },
-            text_color: [0.95, 0.96, 0.99, 1.0],
-            ..Default::default()
-        },
-    )
 }

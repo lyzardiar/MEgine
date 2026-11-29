@@ -11,7 +11,8 @@ pub mod textures;
 
 pub use extract::{
     extract_scene_system, Camera3D, DebugViewMode, DirectionalLight, ExtractedCamera,
-    ExtractedMeshDraw, ExtractedPointLight, ExtractedScene, MeshRenderer, PointLight,
+    ExtractedDirLight, ExtractedMeshDraw, ExtractedPointLight, ExtractedScene, MeshRenderer,
+    PointLight,
 };
 pub use gizmo::{pick_entity_ray, screen_to_world_ray, GizmoAxis, GizmoMode};
 pub use overlay::EditorOverlayRenderer;

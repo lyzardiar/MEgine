@@ -34,6 +34,7 @@ pub struct EditorCompositor {
     pub text_renderer: UiTextRenderer,
     pub overlay_text_renderer: UiTextRenderer,
     pub viewport_blitter: ViewportBlitRenderer,
+    pub preview_blitter: ViewportBlitRenderer,
     pub glyph_atlas: GlyphAtlas,
     pub text_engine: TextEngine,
     viewports: Vec<ViewportRenderTarget>,
@@ -48,6 +49,7 @@ impl EditorCompositor {
         let text_renderer = UiTextRenderer::new(&gpu, output_format, 16_384);
         let overlay_text_renderer = UiTextRenderer::new(&gpu, output_format, 4096);
         let viewport_blitter = ViewportBlitRenderer::new(&gpu, output_format);
+        let preview_blitter = ViewportBlitRenderer::new(&gpu, output_format);
         let glyph_atlas = GlyphAtlas::new(&gpu, 2048);
         let text_engine = TextEngine::new();
         Self {
@@ -60,6 +62,7 @@ impl EditorCompositor {
             text_renderer,
             overlay_text_renderer,
             viewport_blitter,
+            preview_blitter,
             glyph_atlas,
             text_engine,
             viewports: Vec::new(),
@@ -166,7 +169,12 @@ impl EditorCompositor {
         );
         for slot in &paint.viewports {
             if let Some(rt) = self.viewports.iter().find(|v| v.view_id == slot.view_id) {
-                self.viewport_blitter.blit(
+                let blitter = if slot.view_id == 0 {
+                    &self.viewport_blitter
+                } else {
+                    &self.preview_blitter
+                };
+                blitter.blit(
                     &self.gpu,
                     &mut enc,
                     &rt.view,
@@ -174,12 +182,12 @@ impl EditorCompositor {
                     BlitParams {
                         dst_size: swapchain_size,
                         rect_px: [
-                            slot.rect.x + 1.0,
-                            slot.rect.y + 1.0,
-                            (slot.rect.width - 2.0).max(2.0),
-                            (slot.rect.height - 2.0).max(2.0),
+                            slot.rect.x,
+                            slot.rect.y,
+                            slot.rect.width.max(2.0),
+                            slot.rect.height.max(2.0),
                         ],
-                        corner_radius: 6.0,
+                        corner_radius: 0.0,
                     },
                 );
             }
