@@ -1,14 +1,18 @@
 //! MEngine v2 Layer-3 Scene Renderer built cleanly on `me-gpu::RenderGraph` + `me-ecs`.
 
 pub mod extract;
+pub mod gizmo;
 pub mod pbr_pipeline;
+pub mod post_fx;
 pub mod primitives;
 
 pub use extract::{
     extract_scene_system, Camera3D, DebugViewMode, DirectionalLight, ExtractedCamera,
     ExtractedMeshDraw, ExtractedPointLight, ExtractedScene, MeshRenderer, PointLight,
 };
+pub use gizmo::{pick_entity_ray, screen_to_world_ray, GizmoAxis, GizmoMode};
 pub use pbr_pipeline::{CaptureStats, SceneRenderer};
+pub use post_fx::{PostFxPipelines, PostFxSettings};
 pub use primitives::{create_cube_mesh, create_plane_mesh, create_sphere_mesh};
 
 use me_app::{App, Plugin, Stage};

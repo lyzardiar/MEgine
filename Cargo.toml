@@ -14,6 +14,7 @@ members = [
     "crates/me-ui-bridge",
     "crates/me-agent",
     "crates/me-player",
+    "crates/me-editor",
 ]
 
 [workspace.package]
@@ -32,6 +33,7 @@ me-platform = { path = "crates/me-platform" }
 me-asset    = { path = "crates/me-asset" }
 me-gpu      = { path = "crates/me-gpu" }
 me-ui       = { path = "crates/me-ui" }
+me-ui-bridge = { path = "crates/me-ui-bridge" }
 me-render   = { path = "crates/me-render" }
 me-scene    = { path = "crates/me-scene" }
 me-agent    = { path = "crates/me-agent" }
