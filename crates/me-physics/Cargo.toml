@@ -1,0 +1,13 @@
+[package]
+name = "me-physics"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+me-base  = { workspace = true }
+me-ecs   = { workspace = true }
+me-app   = { workspace = true }
+rapier3d = { workspace = true }
+rapier2d = { workspace = true }
+tracing  = { workspace = true }

@@ -13,6 +13,10 @@ members = [
     "crates/me-scene",
     "crates/me-ui-bridge",
     "crates/me-agent",
+    "crates/me-script",
+    "crates/me-physics",
+    "crates/me-audio",
+    "crates/me-anim",
     "crates/me-player",
     "crates/me-editor",
 ]
@@ -37,6 +41,10 @@ me-ui-bridge = { path = "crates/me-ui-bridge" }
 me-render   = { path = "crates/me-render" }
 me-scene    = { path = "crates/me-scene" }
 me-agent    = { path = "crates/me-agent" }
+me-script   = { path = "crates/me-script" }
+me-physics  = { path = "crates/me-physics" }
+me-audio    = { path = "crates/me-audio" }
+me-anim     = { path = "crates/me-anim" }
 
 # Locked Dependency Version Matrix (M0 + M1)
 glam               = { version = "0.33.2", features = ["serde", "bytemuck"] }
@@ -69,6 +77,10 @@ base64             = "0.22"
 taffy              = "0.16.0"
 cosmic-text        = "0.19.0"
 accesskit          = "0.25.2"
+rquickjs           = { version = "0.15.0", features = ["array-buffer"] }
+rapier3d           = "0.36.1"
+rapier2d           = "0.36.1"
+kira               = { version = "0.12.6", default-features = false, features = ["cpal"] }
 
 [profile.release]
 lto = "thin"
