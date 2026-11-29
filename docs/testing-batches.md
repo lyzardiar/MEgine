@@ -6,6 +6,8 @@ Author: MiYu。2026-10-23起执行，规则入口为[AGENTS.md](../AGENTS.md)。
 
 ## MEngine v2（`rewrite/v2` 分支）
 
+当前批次 4 已执行合并验证，严格 Clippy 与桌面验收仍待关闭。批次 5 候选为 3/3，详见 [v2 批次 4 验证记录](#v2-批次-4-验证记录2026-11-30)。
+
 | 里程碑 / 任务 | 变更路径 | 验证范围与命令 | 实机结论与产物路径（Ultra 7 265K / RX 6800 XT, Release） | 状态 |
 | --- | --- | --- | --- | --- |
 | M0 底座与 M0.1 ECS Spike | `Cargo.toml`、`package.json`、`.gitignore`、`.githooks/pre-commit`、`scripts/check-arch.py`、`crates/{me-base,me-jobs,me-ecs,me-app,me-platform}/**` | `python scripts/check-arch.py`；`cargo clippy --workspace --all-targets -- -D warnings`；`cargo test --workspace --lib`；`cargo run --release -p me-ecs --example m0_ecs_spike` | `check-arch` 5 crate 0 告警通过；`clippy -D warnings` 0 告警通过；单测 13/13 全通；M0.1 Spike 全项达标：100k 静止 `0.0880ms`（<0.10）、100k 层级并行 Transform `0.8148ms`（<1.00）、10k 安全 Pod 打包 `0.0269ms`（<0.05）/ 写回 `0.0439ms`、100k `SpaceGrid2D` + 10k `RingDiffuse` `1.2256ms`（<1.50）；锁定 `bevy_ecs 0.20.1` + `bevy_tasks 0.20.1`。本地产物：`tmp/docs-artifacts/M0/m0_ecs_spike.json` | **M0 里程碑验收通过** |
@@ -185,6 +187,44 @@ cargo build -p mengine-editor-tauri --release --features custom-protocol
 ## 结算记录
 
 每批结束追加：批次号、实际提交范围、任务列表、合并后的执行项、通过／失败及未执行原因、证据目录、遗留问题。已通过的任务归入结算；失败或未执行的任务继续保留并关联后续修复，不能清零隐藏。当前批次所需覆盖全部完成后建立下一批。
+
+### v2 批次 4 验证记录（2026-11-30）
+
+验证任务 `task_b4d9287d` 覆盖 V2-ORCA-01～03，提交范围 `f34ae3c..9652b3d`，共 `3566c90`、`9652b3d` 两个实现提交。01 由 `3566c90` 引入，02 的切线、阴影与缓存变更随 03 一同进入 `9652b3d`。测试固定在干净的分离工作树 `9652b3de0291fe0b68d40540a0b6e1bc3add2419`，使用该提交的 `Cargo.lock` 与 `assets/`。环境为 Windows 10 19045、Ultra 7 265K、RX 6800 XT/Vulkan、rustc 1.100.1 与 Clippy 0.1.100。下列产物均相对于 `tmp/docs-artifacts/testing-batches/v2-batch-4/`。提交、资产树、锁文件与 Release EXE 摘要见 `integration.json`。
+
+| 合并执行项 | 实际结果 | 证据 |
+| --- | --- | --- |
+| `python scripts/check-arch.py` | 19 crate，0 错误，7 条文件长度软警告 | `architecture.log` |
+| `cargo test --locked --workspace` | 46 通过，0 失败，1 忽略（批次 3 手动 Release 抓图）。含 GPU PBR/阴影/AgX、IBL/Bloom/SSAO、烘焙网格拾取、Gizmo 三模式选轴与 Play→Stop 字段恢复 | `workspace-test.log` |
+| `cargo clippy --locked --workspace --all-targets -- -D warnings` | **失败**，退出 101，首个错误在 `me-asset`。用 `cargo clippy --locked --workspace --all-targets` 补采完整诊断，退出 0，去重后为 `me-asset` 1、`me-render` 12、`me-editor` 1 条警告 | `clippy.log`、`clippy-diagnostic.log`、`repro-orca02-clippy.log` |
+| `cargo build --locked --release -p me-editor` | 一次构建通过，所有离屏采集和原生启动共用此 EXE | `editor-build.log`、`cargo-exits.json` |
+| `me-editor.exe --capture-editor <输出.png> <预设> --viewport-only --width 1280 --height 720` | `--suntemple`、`--suntemple-ext`、`--bistro`、`--bistro-night` 退出 0 且出图。两套 Sun Temple 均 48 绘制包，两套 Bistro 均 254。目视核对室内外阴影、Bistro 日景立面与夜景街灯和暗部 | `captures.json`、`orca-contact.png`、各预设同名 PNG/日志 |
+| Sun Temple 室内和 Bistro 日景的磁盘缓存复采，沿用上一行命令 | 采用独立进程与同一工作树的 `Library/Cache/fast_v4`，首次→磁盘温缓存的场景加载采样分别为 1,206→853 ms、3,031→1,673 ms。Bistro 夜景在已建立磁盘缓存后为 1,594 ms。两组冷温图逐像素一致 | `*-warm.log`、`warm-captures.json`、`pixel-check.log` |
+| `me-editor.exe --capture-editor <输出.png> --open-menu file --width 1600 --height 900`，以及直接启动该 EXE | 固定版的 File 菜单确实缺少四个预设入口。原生窗口已启动，Windows 会话处于 `Disc`，普通及强制重绘后的窗口采集均为纯黑，点击尝试无可核对的加载记录 | `file-menu.png`、`file-menu.log`、`gui-session.txt`、`gui-*.png`、`gui-stdout.log`、`gui-actions.jsonl` |
+
+| 任务 | 已验证 | 失败与待执行 |
+| --- | --- | --- |
+| V2-ORCA-01 | Sun Temple 室内外、Bistro 日夜均出图，GPU 渲染相关用例通过 | 固定版缺少 File 入口。待在包含 `caf1956` 的候选上实测四预设菜单和实时 FPS |
+| V2-ORCA-02 | 胜利女神躯干近景目视通过。复现沿用室内命令，加 `--cam-pos 0.1,2.8,-13.5 --cam-target 0.0,4.0,-18.5`，见 `suntemple-statue-torso.png` 与日志。Bistro 日夜和两套磁盘温缓存采样通过 | 切线代码触发严格 Clippy。Bistro 日→夜→日同进程 GPU 资源复用、切换时延和稳态 FPS 待测 |
+| V2-ORCA-03 | 烘焙网格精确拾取、Gizmo 选轴、Play→Stop 恢复 8 个表面/贴图字段均有用例通过。根目录 `assets/` 预设能载入，实测生成 `Library/Cache/fast_v4` | 待在可显示桌面上验证实际点选、视口导航、三轴/三平面/中心缩放拖拽、Play→Stop 画面恢复及 Project 树和网格双击资产。严格 Clippy 的渲染器和编辑器余项见完整诊断 |
+
+**阻断复现与派修**
+
+- 严格 Clippy：在 `9652b3d` 运行 `cargo clippy --locked -p me-asset --lib -- -D clippy::chunks_exact_to_as_chunks`，退出 101，报 `crates/me-asset/src/cooker.rs:568:24`。该文件在队列候选 `6278548` 上内容一致。派修同时查看 `clippy-diagnostic.log` 中的 `gizmo.rs`、`gizmo_mesh.rs`、`overlay.rs`、`textures.rs` 和 `asset_import.rs`。修复后重跑严格 Clippy，并回归受影响的切线、拾取和纹理用例。
+- ORCA 菜单：在 `9652b3d` 运行上表 File 菜单抓图命令。预期出现 `assets/README.md` 列出的四项，实际仅有 New Scene、Save Scene、Build Settings 和 Exit。`caf1956` 在 `crates/me-editor/src/menus.rs` 加回四个 action ID，位于 `File > Open Sample Scene`。在下一次可显示的 Windows 桌面优先回归这条入口，共用一次场景切换覆盖 01 和 02。
+- 桌面验收环境：`query user` 显示会话断开，同一构建的原生窗口截图为全黑，离屏采集正常。补测时用活动 Windows 会话从 File 菜单或 Project 面板打开样例，记录切图、交互结果与窗口 FPS。帧率未执行，本次只记录加载时延。
+
+**批次状态：3/3 已执行合并检查，验收未通过。** 严格 Clippy 修复和桌面补测留在批次 4。已通过的 GPU 场景与用例可按代码和输入变动范围复用。批次 4 关闭后放行下一批和新功能开发。
+
+#### v2 批次 5 候选队列（3/3，待批次 4 关闭）
+
+| 任务与提交 | 沿用的已有证据 | 合并验证余项 |
+| --- | --- | --- |
+| V2-SAMPLES-04 · `caf1956` | `tmp/docs-artifacts/demos-pbr-forest/` 五张快检图和 260 组资产侧车配对记录对应原提交。到 `6278548` 仅三份样例 `.mscene` 内容变化，未变化的资产与侧车沿用配对证据，运行画面按原版本引用 | 在统一的 Release EXE 上核对 PBR 展厅、校准矩阵、松林日景与迷雾，连同前述 ORCA 四预设一次完成八组菜单切换和漫游 |
+| V2-URP-05 · `ff43f7b` | `tmp/docs-artifacts/urp-4k-upgrade/` 的五组 RX 6800 XT 画面及定向用例沿用。到 `6278548`，URP 渲染代码、锁文件与这些样例输入相同，编辑器另有原生场景按钮改动 | 原生 4K 窗口实测 Low/Medium/High/Ultra 4K 切换，记录 FPS 和视觉结果，覆盖 Scene/Game、Lighting 和 Quality |
+| 深海花园 · `6278548`（`task_ec5169d7`） | 沿用同提交的 51 个资产及六项故障注入、四个 1080p 机位、Project/Inspector Open Scene、穿拱入洞的 Windows Vulkan 实测，见文末场景验收记录 | 与 URP 共用构建，补低档或软件适配器下的透明层和纹理降采样。已通过的四机位、静态资产与高档漫游无需再跑 |
+
+深海花园原登记的“原生样例场景批次 1/3”计入 v2 批次 5 的第三项，原即时验收结论继续有效。开批时固定候选提交，先核对相关源码和输入差异，合并一次 `cargo test --locked --workspace`、严格 Clippy 和 Release Editor 构建，菜单、画质档位与场景验证共用同一 EXE。若批次 4 在候选版补测了相同菜单或场景，直接引用相同构建和输入上的结果。
 
 ### B001 合并验证进度（2026-10-23）
 
@@ -2254,7 +2294,7 @@ GPU可见集选取Amazonia两个原始sheep节点，2实例／1pose／2绘制对
 - 场景：在真实编辑器（含运行中的 `pelican-island-ride` 等跟随相机场景）进入 Play 并选中 `Main Camera`，观察 Scene 视口右下角 `Camera Preview` 连续运行不闪黑／不退回 `Preparing camera…`；验证 Pause 下调整 FOV／Transform、切换其他相机实体、取消选中、切换 `gameResolution`／`gameDisplay` 与 Stop 后恢复正常。
 - 风险：未重跑编辑器前端打包与原生 Tauri 集成测试；若当前已在运行旧版 dev/release 编辑器，需刷新前端或重新构建后生效。
 
-## 原生样例场景批次 1/3 · 深海花园（`task_ec5169d7`）
+## 深海花园即时验收（`task_ec5169d7`，归入 v2 批次 5 候选）
 
 变更包括 `assets/abyssal-garden/` 的原生场景、原创模型、材质、纹理及配对侧车，`scripts/build-abyssal-garden.py` 的生成与包内只读检查，以及 `crates/me-editor/src/inspector_components.rs` 的原生场景 **Open Scene** 按钮。固定机位复现命令见 `assets/abyssal-garden/README.md`。本任务按制作人要求即时完成场景验收。
 
