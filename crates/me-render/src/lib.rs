@@ -12,7 +12,7 @@ pub mod textures;
 pub use extract::{
     extract_scene_system, Camera3D, DebugViewMode, DirectionalLight, ExtractedCamera,
     ExtractedDirLight, ExtractedMeshDraw, ExtractedPointLight, ExtractedScene, MeshRenderer,
-    PointLight, ShadowCastingMode,
+    PointLight, SceneEnvironment, ShadowCastingMode,
 };
 pub use gizmo::{
     pick_entity_ray, pick_entity_ray_filtered, pick_gizmo_axis, ray_line_closest,

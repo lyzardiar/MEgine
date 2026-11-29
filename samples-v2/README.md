@@ -1,19 +1,26 @@
 # MEngine v2 Samples (`samples-v2/`)
 
-Native MEngine v2 benchmark scenes using `.meta` GUID sidecars, `.mscene.ron` / `.mscene.bin` scenes, and content-addressed `.mengine/cache/*.mcook` (BC7/BC5 + `rkyv` + `zstd`) cooking via `me-cli`.
+Native MEngine v2 AAA benchmark scenes using `.meta` GUID sidecars, full PBR `.mmat` manifests (Albedo + Normal + ORM + Emissive + Alpha Cutout + Double-Sided), equirectangular HDRI IBL, `.mscene` lighting/camera presets, and content-addressed `.mengine/cache/*.mcook` cooking via `me-asset` / `me-cli`.
 
-## Included Benchmark Scene
+## Included Benchmark Scenes
 
-### `orca-suntemple/` — UE4 Sun Temple (Epic Games / NVIDIA ORCA)
-- **Source & License**: Epic Games' Unreal Engine 4 Sun Temple distributed through NVIDIA Open Research Content Archive (ORCA) under Creative Commons CC-BY 4.0. All original `.glb` meshes (48 meshes, 606,376 triangles), PBR texture sets (148 textures), and `.meta` GUID sidecars are preserved directly from `v1-archive`.
-- **Cook & Benchmark**:
+### 1. `orca-suntemple/` — UE4 Sun Temple (Epic Games / NVIDIA ORCA, CC-BY 4.0)
+- **Scale**: 48 `.glb` meshes (606,376 triangles), 48 PBR `.mmat` sets (Albedo / Normal / ORM / Emissive), 19 dynamic firepit PointLights, `kloofendal_48d_partly_cloudy_puresky_2k.hdr` IBL.
+- **Presets in `me-editor`**:
+  - `File -> Open Sample: Sun Temple (Interior)` (`assets/scenes/Main.mscene`) — Rotunda interior with Winged Victory metallic statue & sunlit arch shadows
+  - `File -> Open Sample: Sun Temple (Exterior)` (`assets/scenes/Exterior.mscene`) — Ocean balcony exterior
+- **Headless Capture**:
   ```powershell
-  cargo run --release -p me-cli -- cook samples-v2/orca-suntemple
-  cargo run --release -p me-cli -- bench --scene samples-v2/orca-suntemple --out tmp/docs-artifacts/M5/m5_bench.json
+  cargo run -p me-editor -- --capture-editor tmp/docs-artifacts/v2-orca-review/suntemple-interior.png --suntemple --viewport-only --width 1280 --height 720
   ```
 
-### Optional: Restoring Amazon Lumberyard Bistro (270 MB, 4.2M triangles) from `v1-archive`
-To keep the default checkout lightweight, Amazon Lumberyard Bistro (NVIDIA ORCA CC-BY 4.0) remains archived in Git tag `v1-archive` and can be materialized locally on demand:
-```powershell
-git archive v1-archive samples/orca-bistro/Assets/Models samples/orca-bistro/Assets/Textures | tar -x -C tmp/
-```
+### 2. `orca-bistro/` — Amazon Lumberyard Bistro (NVIDIA ORCA, CC-BY 4.0)
+- **Scale**: 254 `.glb` meshes (4,209,000 triangles), 254 Spec-Gloss→Metal-Rough PBR `.mmat` sets (230 unique Albedo, 119 Normal, 108 ORM, 10 Emissive), 60 dynamic street & cafe PointLights, HDRI IBL.
+- **Presets in `me-editor`**:
+  - `File -> Open Sample: Bistro (Daylight)` (`assets/scenes/Main.mscene`) — Crisp Parisian afternoon sunlight
+  - `File -> Open Sample: Bistro (Night)` (`assets/scenes/Night.mscene`) — Warm Parisian night street & cafe glow
+- **Headless Capture**:
+  ```powershell
+  cargo run -p me-editor -- --capture-editor tmp/docs-artifacts/v2-orca-review/bistro-day.png --bistro --viewport-only --width 1280 --height 720
+  cargo run -p me-editor -- --capture-editor tmp/docs-artifacts/v2-orca-review/bistro-night.png --bistro-night --viewport-only --width 1280 --height 720
+  ```

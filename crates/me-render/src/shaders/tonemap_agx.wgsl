@@ -1,5 +1,26 @@
+const INV_PI: f32 = 0.31830988618;
+const INV_TAU: f32 = 0.15915494309;
+
+struct FrameGlobals {
+    view_proj: mat4x4<f32>,
+    inv_view_proj: mat4x4<f32>,
+    light_vp: mat4x4<f32>,
+    camera_pos: vec4<f32>,
+    dir_light_dir: vec4<f32>,
+    dir_light_color: vec4<f32>,
+    fog_color: vec4<f32>,
+    env_post: vec4<f32>, // x=exposure_ev, y=bloom_intensity, z=bloom_threshold, w=ssao_radius
+    amb_ibl: vec4<f32>,  // x=ambient_intensity, y=ibl_intensity, z=shadow_texel_size, w=sky_exposure
+    params: vec4<u32>,   // x=point_light_count, y=debug_mode, z=wire_overlay_pass, w=output_is_srgb
+};
+
 @group(0) @binding(0) var hdr_tex: texture_2d<f32>;
 @group(0) @binding(1) var hdr_sampler: sampler;
+@group(0) @binding(2) var<uniform> globals: FrameGlobals;
+@group(0) @binding(3) var env_hdr_tex: texture_2d<f32>;
+@group(0) @binding(4) var env_sampler: sampler;
+@group(0) @binding(5) var bloom_tex: texture_2d<f32>;
+@group(0) @binding(6) var ssao_tex: texture_2d<f32>;
 
 struct VsOut {
     @builtin(position) clip_pos: vec4<f32>,
@@ -22,7 +43,7 @@ fn agx_default_contrast(x: vec3<f32>) -> vec3<f32> {
     return 15.5 * x4 * x2 - 40.14 * x4 * x + 31.96 * x4 - 6.868 * x2 * x + 0.4298 * x2 + 0.1191 * x - 0.00232;
 }
 
-fn tonemap_agx(val: vec3<f32>) -> vec3<f32> {
+fn tonemap_agx_srgb(val: vec3<f32>) -> vec3<f32> {
     let m1 = mat3x3<f32>(
         vec3<f32>(0.84247906, 0.04232824, 0.04237565),
         vec3<f32>(0.07843360, 0.87846864, 0.07843360),
@@ -39,21 +60,70 @@ fn tonemap_agx(val: vec3<f32>) -> vec3<f32> {
     return clamp(m2 * v, vec3<f32>(0.0), vec3<f32>(1.0));
 }
 
+fn srgb_to_linear_channel(c: f32) -> f32 {
+    let x = clamp(c, 0.0, 1.0);
+    if (x <= 0.04045) {
+        return x / 12.92;
+    }
+    return pow((x + 0.055) / 1.055, 2.4);
+}
+
+fn srgb_to_linear(c: vec3<f32>) -> vec3<f32> {
+    return vec3<f32>(
+        srgb_to_linear_channel(c.r),
+        srgb_to_linear_channel(c.g),
+        srgb_to_linear_channel(c.b),
+    );
+}
+
+fn dir_to_equirect_uv(dir: vec3<f32>) -> vec2<f32> {
+    let d = normalize(dir);
+    let u = atan2(d.z, d.x) * INV_TAU + 0.5;
+    let v = acos(clamp(d.y, -1.0, 1.0)) * INV_PI;
+    return vec2<f32>(u, v);
+}
+
 @fragment
 fn fs_tonemap(in: VsOut) -> @location(0) vec4<f32> {
     let hdr = textureSample(hdr_tex, hdr_sampler, in.uv);
+    let ssao_s = textureSample(ssao_tex, hdr_sampler, in.uv);
     var col = hdr.rgb;
-    if (hdr.a < 0.995) {
-        let t = clamp(in.uv.y, 0.0, 1.0);
-        let zenith = vec3<f32>(0.004, 0.007, 0.016);
-        let horizon = vec3<f32>(0.014, 0.020, 0.036);
-        let nadir = vec3<f32>(0.004, 0.005, 0.009);
-        let sky = select(
-            mix(horizon, nadir, clamp((t - 0.56) / 0.44, 0.0, 1.0)),
-            mix(zenith, horizon, pow(clamp(t / 0.56, 0.0, 1.0), 1.4)),
-            t < 0.56,
-        );
-        col = mix(sky, col, clamp(hdr.a, 0.0, 1.0));
+    if (hdr.a > 0.5 && ssao_s.a > 0.2 && globals.env_post.w > 0.001) {
+        let ao = ssao_s.r;
+        // Apply contact SSAO gently to scene geometry while preserving bright emissives & dense fog
+        let luma = dot(col, vec3<f32>(0.2126, 0.7152, 0.0722));
+        let emissive_protect = clamp(luma / 2.2, 0.0, 1.0);
+        let fog_fade = clamp(globals.fog_color.w * 5.0, 0.0, 0.90);
+        let ao_factor = mix(mix(1.0, ao, 0.72), 1.0, max(emissive_protect, fog_fade));
+        col *= ao_factor;
     }
-    return vec4<f32>(tonemap_agx(col), 1.0);
+
+    let fog_d = globals.fog_color.w;
+    if (hdr.a < 0.995) {
+        let ndc = vec2<f32>(in.uv.x * 2.0 - 1.0, 1.0 - in.uv.y * 2.0);
+        let wp = globals.inv_view_proj * vec4<f32>(ndc, 1.0, 1.0);
+        let ray_dir = normalize(wp.xyz / max(abs(wp.w), 1e-5) - globals.camera_pos.xyz);
+        let sky_exp = globals.amb_ibl.w;
+        var sky = textureSampleLevel(env_hdr_tex, env_sampler, dir_to_equirect_uv(ray_dir), 0.0).rgb * sky_exp;
+        if (fog_d > 0.0001) {
+            let hz_band = 1.0 - clamp(abs(ray_dir.y) / 0.55, 0.0, 1.0);
+            let sky_fog = clamp(fog_d * 14.0, 0.0, 0.95) * (0.55 + 0.45 * hz_band);
+            sky = mix(sky, globals.fog_color.rgb, sky_fog);
+        }
+        col = mix(sky, col, clamp(hdr.a, 0.0, 1.0));
+    } else if (ssao_s.a < 0.15 && fog_d > 0.0001) {
+        let sky_fog = clamp(fog_d * 8.0, 0.0, 0.92);
+        col = mix(col, globals.fog_color.rgb, sky_fog);
+    }
+
+    let bloom_i = globals.env_post.y;
+    if (bloom_i > 0.001) {
+        let bloom = textureSample(bloom_tex, hdr_sampler, in.uv).rgb;
+        col += bloom * bloom_i * 0.85;
+    }
+
+    col *= exp2(globals.env_post.x);
+    let agx_srgb = tonemap_agx_srgb(col);
+    let out_rgb = select(agx_srgb, srgb_to_linear(agx_srgb), globals.params.w != 0u);
+    return vec4<f32>(out_rgb, 1.0);
 }

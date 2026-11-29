@@ -88,3 +88,29 @@ kira               = { version = "0.12.6", default-features = false, features = 
 [profile.release]
 lto = "thin"
 codegen-units = 16
+
+# Keep debug builds snappy when decoding large ORCA GLB/JPEG/PNG/HDR assets.
+[profile.dev.package.me-asset]
+opt-level = 2
+[profile.dev.package.me-render]
+opt-level = 2
+[profile.dev.package.image]
+opt-level = 2
+[profile.dev.package.zune-jpeg]
+opt-level = 2
+[profile.dev.package.zune-core]
+opt-level = 2
+[profile.dev.package.png]
+opt-level = 2
+[profile.dev.package.fdeflate]
+opt-level = 2
+[profile.dev.package.flate2]
+opt-level = 2
+[profile.dev.package.miniz_oxide]
+opt-level = 2
+[profile.dev.package.gltf]
+opt-level = 2
+[profile.dev.package.blake3]
+opt-level = 2
+[profile.dev.package.bytemuck]
+opt-level = 2

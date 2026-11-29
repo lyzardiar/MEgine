@@ -78,6 +78,15 @@ impl MegaBuffer {
         self.index_cursor += i_len;
         Some(alloc)
     }
+
+    pub fn cursors(&self) -> (u64, u64) {
+        (self.vertex_cursor, self.index_cursor)
+    }
+
+    pub fn reset_cursors(&mut self, vertex_cursor: u64, index_cursor: u64) {
+        self.vertex_cursor = vertex_cursor.min(self.vertex_capacity);
+        self.index_cursor = index_cursor.min(self.index_capacity);
+    }
 }
 
 /// Enforces a strict per-frame GPU streaming upload budget (default 16 MiB/frame) to prevent hitches.

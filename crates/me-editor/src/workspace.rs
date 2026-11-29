@@ -84,6 +84,9 @@ pub fn build_editor_ui_tree(
     if let (Some(c), Some(b)) = (find_rect(&tree, "InspectorContent"), find_rect(&tree, "InspectorBody")) {
         crate::panels::set_scroll_max(state, 3, c.height - b.height + 16.0);
     }
+    if let (Some(c), Some(b)) = (find_rect(&tree, "LightingContent"), find_rect(&tree, "LightingScroll")) {
+        state.tools.light_scroll_max.set((c.height - b.height + 14.0).max(0.0));
+    }
     if state.open_menu != OpenMenu::None {
         attach_active_popover(&mut tree, root, app, state, width, height);
     }

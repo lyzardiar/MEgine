@@ -188,14 +188,28 @@ impl AnimatorStateMachine {
     }
 }
 
+fn default_clip_dur() -> f32 {
+    4.0
+}
+
+fn default_true() -> bool {
+    true
+}
+
 /// Multi-track deterministic timeline player driving Position, Rotation, and Scale keyframes.
 #[derive(Component, Clone, Debug, Default, Serialize, Deserialize)]
 pub struct TimelinePlayer {
+    #[serde(default = "default_clip_dur")]
     pub duration: f32,
+    #[serde(default)]
     pub time: f32,
+    #[serde(default)]
     pub playing: bool,
+    #[serde(default = "default_true")]
     pub looping: bool,
+    #[serde(default)]
     pub translation_keys: Vec<(f32, Vec3)>,
+    #[serde(default)]
     pub rotation_keys: Vec<(f32, Quat)>,
     #[serde(default)]
     pub scale_keys: Vec<(f32, Vec3)>,

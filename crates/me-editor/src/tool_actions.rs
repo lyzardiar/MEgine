@@ -309,9 +309,14 @@ pub fn handle_tool_command(name: &str, state: &mut EditorState, app: &mut App) -
         }
 
         // Lighting 3-Tab Window
-        "LightTab_Env" => state.tools.light_tab = LightingTab::Environment,
-        "LightTab_Real" => state.tools.light_tab = LightingTab::RealtimeLights,
-        "LightTab_Post" => state.tools.light_tab = LightingTab::PostProcessing,
+        "LightSec_Env" | "LightSec_Fog" | "LightSec_Sun" | "LightSec_Points" | "PostSec_Ibl" | "PostSec_Bloom" | "PostSec_Ssao" => {
+            if !state.tools.light_folded.remove(name) {
+                state.tools.light_folded.insert(name.to_owned());
+            }
+        }
+        "LightTab_Env" => { state.tools.light_tab = LightingTab::Environment; state.tools.light_scroll = 0.0; }
+        "LightTab_Real" => { state.tools.light_tab = LightingTab::RealtimeLights; state.tools.light_scroll = 0.0; }
+        "LightTab_Post" => { state.tools.light_tab = LightingTab::PostProcessing; state.tools.light_scroll = 0.0; }
         "LightFogToggle" => state.tools.fog_enabled = !state.tools.fog_enabled,
         "LightBloomToggle" => state.tools.bloom_enabled = !state.tools.bloom_enabled,
         "LightSsaoToggle" => state.tools.ssao_enabled = !state.tools.ssao_enabled,
@@ -338,26 +343,41 @@ pub fn handle_tool_command(name: &str, state: &mut EditorState, app: &mut App) -
         }
 
         // Project Settings & Build Settings Modal actions
-        "SetCat_Physics" => state.settings_category = SettingsCategory::Physics,
-        "SetCat_Time" => state.settings_category = SettingsCategory::Time,
-        "SetCat_Editor" => state.settings_category = SettingsCategory::Editor,
-        "SetCat_TagsLayers" => state.settings_category = SettingsCategory::TagsLayers,
-        "ResetGravityBtn" => {
+        "SettingsCat_Physics" | "SetCat_Physics" => state.settings_category = SettingsCategory::Physics,
+        "SettingsCat_Time" | "SetCat_Time" => state.settings_category = SettingsCategory::Time,
+        "SettingsCat_Editor" | "SetCat_Editor" => state.settings_category = SettingsCategory::Editor,
+        "SettingsCat_Tags" | "SetCat_TagsLayers" => state.settings_category = SettingsCategory::TagsLayers,
+        "ResetGravityBtn" | "MoonGravityBtn" | "ZeroGravityBtn" => {
+            let gy = match name { "MoonGravityBtn" => -1.62, "ZeroGravityBtn" => 0.0, _ => -9.81 };
             if let Some(mut phys) = app.world.get_resource_mut::<PhysicsWorld3D>() {
-                phys.gravity = me_base::Vec3::new(0.0, -9.81, 0.0);
+                phys.gravity = me_base::Vec3::new(0.0, gy, 0.0);
             }
         }
-        "FixedHz_50" | "FixedHz_60" | "FixedHz_120" => {
-            let dt = match name { "FixedHz_50" => 1.0 / 50.0, "FixedHz_120" => 1.0 / 120.0, _ => 1.0 / 60.0 };
+        "FixedHz_30" | "FixedHz_50" | "FixedHz_60" | "FixedHz_120" => {
+            let dt = match name {
+                "FixedHz_30" => 1.0 / 30.0,
+                "FixedHz_50" => 1.0 / 50.0,
+                "FixedHz_120" => 1.0 / 120.0,
+                _ => 1.0 / 60.0,
+            };
             if let Some(mut tm) = app.world.get_resource_mut::<Time>() {
                 tm.fixed_dt = dt;
             }
         }
-        "Target_Win64" => state.build_target = BuildTarget::WindowsX64,
-        "Target_WebWasm" => state.build_target = BuildTarget::WebWasm,
-        "Target_Android" => state.build_target = BuildTarget::AndroidApk,
+        "ResetTimeScaleBtn" => state.time_scale = 1.0,
+        "SnapPreset_025" | "SnapPreset_05" | "SnapPreset_10" => {
+            state.snap_increment = match name {
+                "SnapPreset_025" => 0.25,
+                "SnapPreset_10" => 1.0,
+                _ => 0.5,
+            };
+            state.snap_enabled = true;
+        }
+        "BuildTarget_Win" | "Target_Win64" => state.build_target = BuildTarget::WindowsX64,
+        "BuildTarget_Wasm" | "Target_WebWasm" => state.build_target = BuildTarget::WebWasm,
+        "BuildTarget_Android" | "Target_Android" => state.build_target = BuildTarget::AndroidApk,
         "BuildDevToggle" => state.build_dev = !state.build_dev,
-        "RunBuildExportBtn" => export_build_manifest(state),
+        "RunBuildBtn" | "RunBuildExportBtn" => export_build_manifest(state),
         _ => return false,
     }
     true

@@ -8,7 +8,7 @@ use crate::kit;
 use crate::state::EditorState;
 use crate::theme_ext::{pk, with_alpha};
 use crate::tool_state::{AnimatorSelection, AnimatorSidebarTab};
-use me_anim::{AnimatorController, AnimatorParamValue};
+use me_anim::{AnimatorController, AnimatorParamValue, ConditionOp};
 use me_app::App;
 use me_scene::SceneName;
 use me_ui::icons::lucide as ic;
@@ -16,8 +16,10 @@ use me_ui::{Align, FlexDir, FontKind, TextAlign, UiNodeId, UiStyle, UiTree, Widg
 
 const BAR_H: f32 = 30.0;
 const SIDE_W: f32 = 228.0;
-const NODE_W: f32 = 136.0;
+const NODE_W: f32 = 124.0;
 const NODE_H: f32 = 48.0;
+const SPEC_W: f32 = 114.0;
+const SPEC_H: f32 = 40.0;
 
 const COL_ENTRY: [f32; 4] = [0.10, 0.56, 0.28, 1.0];
 const COL_ANY: [f32; 4] = [0.06, 0.52, 0.49, 1.0];
@@ -350,32 +352,31 @@ fn build_graph_canvas(
         hj += 1;
     }
 
-    let node_center = |name: &str| -> Option<[f32; 2]> {
-        let p = match name {
-            "Entry" => ctrl.entry_pos,
-            "Any State" => ctrl.any_state_pos,
-            "Exit" => ctrl.exit_pos,
-            other => ctrl.states.iter().find(|s| s.name == other)?.position,
-        };
-        Some([p[0] + pan[0] + NODE_W * 0.5, p[1] + pan[1] + NODE_H * 0.5])
+    let node_box = |name: &str| -> Option<[f32; 4]> {
+        match name {
+            "Entry" => Some([ctrl.entry_pos[0] + pan[0], ctrl.entry_pos[1] + pan[1] + 4.0, SPEC_W, SPEC_H]),
+            "Any State" => Some([ctrl.any_state_pos[0] + pan[0], ctrl.any_state_pos[1] + pan[1] + 4.0, SPEC_W, SPEC_H]),
+            "Exit" => Some([ctrl.exit_pos[0] + pan[0], ctrl.exit_pos[1] + pan[1] + 4.0, SPEC_W, SPEC_H]),
+            other => {
+                let p = ctrl.states.iter().find(|s| s.name == other)?.position;
+                Some([p[0] + pan[0], p[1] + pan[1], NODE_W, NODE_H])
+            }
+        }
     };
 
     // Entry -> Default State orange wire
-    if let (Some(a), Some(b)) = (node_center("Entry"), node_center(&ctrl.default_state)) {
+    if let (Some(ra), Some(rb)) = (node_box("Entry"), node_box(&ctrl.default_state)) {
+        let (a, b) = edge_ports(ra, rb, 0.0);
         draw_wire(tree, canvas, "AnimWire_Entry", a, b, COL_DEFAULT, None, false, state);
     }
 
-    // All Transitions (offset bidirectional pairs by +/-7px so parallel arrows never overlap!)
+    // All Transitions (anchored cleanly to box borders + right-hand lane separation for bidirectional pairs!)
     for (ti, tr) in ctrl.transitions.iter().enumerate() {
-        let (Some(mut a), Some(mut b)) = (node_center(&tr.from_state), node_center(&tr.to_state)) else {
+        let (Some(ra), Some(rb)) = (node_box(&tr.from_state), node_box(&tr.to_state)) else {
             continue;
         };
         let has_reverse = ctrl.transitions.iter().any(|o| o.from_state == tr.to_state && o.to_state == tr.from_state);
-        if has_reverse {
-            let sign = if tr.from_state < tr.to_state { -7.0 } else { 7.0 };
-            a[1] += sign;
-            b[1] += sign;
-        }
+        let (a, b) = edge_ports(ra, rb, if has_reverse { 10.5 } else { 0.0 });
         let is_blending = ctrl.active_transition.is_some_and(|(idx, _)| idx == ti);
         let is_sel = state.tools.anim_selected == AnimatorSelection::Transition(ti);
         let wire_col = if is_blending {
@@ -388,7 +389,11 @@ fn build_graph_canvas(
         let pill_txt = tr
             .condition
             .as_ref()
-            .map(|c| format!("{} {}", c.param, c.op.symbol()))
+            .map(|c| match c.op {
+                ConditionOp::IfTrue => c.param.clone(),
+                ConditionOp::IfFalse => format!("!{}", c.param),
+                _ => format!("{} {} {:.1}", c.param, c.op.symbol(), c.threshold),
+            })
             .unwrap_or_else(|| format!("Exit {:.0}%", tr.exit_time * 100.0));
         draw_wire(tree, canvas, &format!("AnimTrans_{ti}"), a, b, wire_col, Some(&pill_txt), is_sel || is_blending, state);
     }
@@ -469,9 +474,9 @@ fn spawn_special_node(tree: &mut UiTree, canvas: UiNodeId, id: &str, title: &str
         WidgetKind::Panel,
         UiStyle {
             direction: FlexDir::Column,
-            width: Some(128.0),
-            height: Some(42.0),
-            corner_radius: 21.0,
+            width: Some(SPEC_W),
+            height: Some(SPEC_H),
+            corner_radius: SPEC_H * 0.5,
             border_width: 1.5,
             border_color: with_alpha(pk::WHITE, 0.45),
             shadow_blur: 8.0,
@@ -487,6 +492,27 @@ fn spawn_special_node(tree: &mut UiTree, canvas: UiNodeId, id: &str, title: &str
     tree.add_child(card, t1);
     tree.add_child(card, t2);
     tree.add_child(canvas, card);
+}
+
+fn edge_ports(ra: [f32; 4], rb: [f32; 4], lane_offset: f32) -> ([f32; 2], [f32; 2]) {
+    let ca = [ra[0] + ra[2] * 0.5, ra[1] + ra[3] * 0.5];
+    let cb = [rb[0] + rb[2] * 0.5, rb[1] + rb[3] * 0.5];
+    let dx = cb[0] - ca[0];
+    let dy = cb[1] - ca[1];
+    let len = dx.hypot(dy).max(1.0);
+    let (ux, uy) = (dx / len, dy / len);
+    let (ox, oy) = (-uy * lane_offset, ux * lane_offset);
+    let clip_dist = |w: f32, h: f32| {
+        let tx = if ux.abs() > 1e-4 { (w * 0.5 + 3.0) / ux.abs() } else { 1e9 };
+        let ty = if uy.abs() > 1e-4 { (h * 0.5 + 3.0) / uy.abs() } else { 1e9 };
+        tx.min(ty)
+    };
+    let da = clip_dist(ra[2], ra[3]);
+    let db = clip_dist(rb[2], rb[3]);
+    if da + db >= len - 8.0 {
+        return ([ca[0] + ox, ca[1] + oy], [cb[0] + ox, cb[1] + oy]);
+    }
+    ([ca[0] + ox + ux * da, ca[1] + oy + uy * da], [cb[0] + ox - ux * db, cb[1] + oy - uy * db])
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -517,22 +543,22 @@ fn draw_wire(
     if let Some(txt) = badge {
         let mx = (a[0] + b[0]) * 0.5;
         let my = (a[1] + b[1]) * 0.5;
-        let pw = (kit::measure(txt, 9.5, FontKind::Mono) + 14.0).max(54.0);
+        let pw = (kit::measure(txt, 9.0, FontKind::Mono) + 12.0).max(46.0);
         let pill = tree.spawn(
             id,
             WidgetKind::Button { label: txt.into(), hovered: false, pressed: false },
             UiStyle {
                 width: Some(pw),
-                height: Some(18.0),
-                corner_radius: 9.0,
+                height: Some(17.0),
+                corner_radius: 8.5,
                 border_width: 1.0,
                 border_color: if highlight { pk::WHITE } else { col },
                 fill_color: if state.hovered == id { pk::HOVER } else { [0.09, 0.11, 0.15, 0.95] },
                 text_color: if highlight { pk::WARN } else { pk::HI },
                 font: FontKind::Mono,
-                font_size: 9.5,
+                font_size: 9.0,
                 text_align: TextAlign::Center,
-                absolute_pos: Some([mx - pw * 0.5, my - 9.0]),
+                absolute_pos: Some([mx - pw * 0.5, my - 8.5]),
                 ..Default::default()
             },
         );

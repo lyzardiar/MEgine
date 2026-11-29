@@ -146,6 +146,19 @@ pub(crate) fn overlay_cfg(app: &App, state: &EditorState) -> ViewportOverlayConf
 pub(crate) fn build_viewport_scene(app: &App, state: &EditorState, is_scene_view: bool, aspect: f32) -> ExtractedScene {
     let mut scene = app.world.resource::<ExtractedScene>().clone();
     scene.aspect = aspect;
+    scene.env = me_render::SceneEnvironment {
+        ambient_intensity: state.tools.ambient_intensity,
+        ibl_intensity: state.tools.ibl_intensity,
+        fog_enabled: state.tools.fog_enabled,
+        fog_color: [state.tools.fog_color[0], state.tools.fog_color[1], state.tools.fog_color[2]],
+        fog_density: state.tools.fog_density,
+        exposure_ev: state.tools.exposure_ev,
+        bloom_enabled: state.tools.bloom_enabled,
+        bloom_intensity: state.tools.bloom_intensity,
+        bloom_threshold: state.tools.bloom_threshold,
+        ssao_enabled: state.tools.ssao_enabled,
+        ssao_radius: state.tools.ssao_radius,
+    };
     scene.draws.retain(|d| {
         if !EditorState::is_entity_active(app, d.entity) {
             return false;

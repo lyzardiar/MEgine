@@ -354,7 +354,7 @@ pub(crate) fn route_wheel_scroll(cursor_px: [f32; 2], delta: MouseScrollDelta, t
             t,
             cursor_px[0],
             cursor_px[1],
-            &["MaterialPreviewViewport", "scene_view", "HierarchySection", "AssetsSection", "ProjectMain", "ConsoleBody", "InspectorBody"],
+            &["MaterialPreviewViewport", "scene_view", "HierarchySection", "AssetsSection", "ProjectMain", "ConsoleBody", "InspectorBody", "LightingScroll"],
         )
     });
     let max = state.scroll_max.get();
@@ -365,6 +365,7 @@ pub(crate) fn route_wheel_scroll(cursor_px: [f32; 2], delta: MouseScrollDelta, t
         Some("AssetsSection") => state.assets_scroll = (state.assets_scroll - step).clamp(0.0, max[1]),
         Some("ProjectMain") => state.project_scroll = (state.project_scroll - step).clamp(0.0, max[2]),
         Some("InspectorBody") => state.insp_scroll = (state.insp_scroll - step).clamp(0.0, max[3]),
+        Some("LightingScroll") => state.tools.light_scroll = (state.tools.light_scroll - step).clamp(0.0, state.tools.light_scroll_max.get()),
         Some("ConsoleBody") => state.console_scroll = (state.console_scroll + lines * 3.0).clamp(0.0, state.console_logs.len() as f32),
         Some("scene_view") => zoom_camera(state, app, lines),
         None if tree.is_none() => zoom_camera(state, app, lines),
@@ -462,5 +463,99 @@ mod tests {
         assert!(crate::tool_actions::handle_tool_command("ProfBar_5", &mut state, &mut app));
         assert!(!state.profiler_recording);
         assert_eq!(state.tools.prof_selected_frame, Some(5));
+    }
+
+    #[test]
+    fn play_stop_preserves_runtime_components_and_selection() {
+        let mut app = crate::build_editor_app(true);
+        let mut state = EditorState::default();
+        state.select_by_name(&mut app, "HeroSphere");
+        state.add_component_selected(&mut app, "rigidbody");
+        state.add_component_selected(&mut app, "collider_sphere");
+        state.add_component_selected(&mut app, "audio_source");
+        state.add_component_selected(&mut app, "timeline");
+        state.add_component_selected(&mut app, "animator");
+        let pre_pos = app.world.get::<LocalTransform>(state.selected.unwrap()).unwrap().translation;
+
+        state.enter_play_mode(&mut app);
+        for _ in 0..8 {
+            app.tick(1.0 / 60.0);
+        }
+        state.exit_play_mode(&mut app);
+
+        let restored = state.selected.expect("selection restored after Stop");
+        let post_pos = app.world.get::<LocalTransform>(restored).unwrap().translation;
+        assert!((post_pos[1] - pre_pos[1]).abs() < 1e-4, "transform restored on Stop");
+        assert!(app.world.get::<me_physics::RigidBody3D>(restored).is_some());
+        assert!(app.world.get::<me_physics::Collider3D>(restored).is_some());
+        assert!(app.world.get::<me_audio::AudioSource>(restored).is_some());
+        assert!(app.world.get::<me_anim::TimelinePlayer>(restored).is_some());
+        assert!(app.world.get::<me_anim::AnimatorController>(restored).is_some());
+    }
+
+    #[test]
+    fn modal_buttons_and_open_asset_ron_roundtrip() {
+        let mut app = crate::build_editor_app(true);
+        let mut state = EditorState::default();
+        state.select_by_name(&mut app, "HeroSphere");
+
+        assert!(crate::tool_actions::handle_tool_command("SettingsCat_Time", &mut state, &mut app));
+        assert_eq!(state.settings_category, crate::state::SettingsCategory::Time);
+        assert!(crate::tool_actions::handle_tool_command("MoonGravityBtn", &mut state, &mut app));
+        let gy = app.world.resource::<me_physics::PhysicsWorld3D>().gravity.y;
+        assert!((gy - (-1.62)).abs() < 1e-4);
+        assert!(crate::tool_actions::handle_tool_command("FixedHz_30", &mut state, &mut app));
+        assert!((app.world.resource::<me_app::Time>().fixed_dt - 1.0 / 30.0).abs() < 1e-5);
+        assert!(crate::tool_actions::handle_tool_command("SnapPreset_025", &mut state, &mut app));
+        assert!((state.snap_increment - 0.25).abs() < 1e-4 && state.snap_enabled);
+        assert!(crate::tool_actions::handle_tool_command("BuildTarget_Wasm", &mut state, &mut app));
+        assert_eq!(state.build_target, crate::state::BuildTarget::WebWasm);
+
+        let tmp = std::env::temp_dir().join(format!("mengine_open_ron_{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&tmp);
+        std::fs::create_dir_all(&tmp).unwrap();
+        state.assets_root = tmp.clone();
+        state.current_dir = tmp.clone();
+
+        state.create_asset_file("material");
+        let mat_path = state.selected_asset.clone().unwrap();
+        state.open_asset(&mat_path, &mut app, None);
+        let mr = app.world.get::<MeshRenderer>(state.selected.unwrap()).unwrap();
+        assert!((mr.base_color[0] - 0.85).abs() < 1e-3);
+
+        state.create_asset_file("timeline");
+        let tl_path = state.selected_asset.clone().unwrap();
+        state.open_asset(&tl_path, &mut app, None);
+        assert!(app.world.get::<me_anim::TimelinePlayer>(state.selected.unwrap()).is_some());
+        assert!(state.dock.is_tab_active("timeline"));
+
+        state.save_selected_as_prefab(&mut app);
+        let prefab_path = state.selected_asset.clone().unwrap();
+        let before = app.world.entities().len();
+        state.open_asset(&prefab_path, &mut app, None);
+        assert!(app.world.entities().len() > before);
+        let _ = std::fs::remove_dir_all(&tmp);
+    }
+
+    #[test]
+    fn inspector_scroll_overflow_and_selection_reset() {
+        let mut app = crate::build_editor_app(true);
+        let mut state = EditorState::default();
+        state.apply_layout(crate::state::EditorLayout::Default);
+        state.select_by_name(&mut app, "HeroSphere");
+        let theme = crate::theme_ext::build_ide_theme();
+        let tree = crate::workspace::build_editor_ui_tree(&theme, &mut app, &state, 1280.0, 620.0);
+        assert!(state.scroll_max.get()[3] > 60.0, "3-part Mesh Inspector must report overflow scroll_max");
+        let insp_rect = crate::workspace::find_rect(&tree, "InspectorBody").expect("InspectorBody");
+        route_wheel_scroll(
+            [insp_rect.x + 40.0, insp_rect.y + 40.0],
+            MouseScrollDelta::LineDelta(0.0, -2.0),
+            Some(&tree),
+            &mut state,
+            &mut app,
+        );
+        assert!(state.insp_scroll > 50.0);
+        state.select_by_name(&mut app, "Sun");
+        assert_eq!(state.insp_scroll, 0.0, "switching selection resets Inspector scroll");
     }
 }

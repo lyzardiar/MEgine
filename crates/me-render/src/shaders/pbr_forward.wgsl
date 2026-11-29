@@ -1,12 +1,18 @@
 const PI: f32 = 3.14159265359;
+const INV_PI: f32 = 0.31830988618;
+const INV_TAU: f32 = 0.15915494309;
 
 struct FrameGlobals {
     view_proj: mat4x4<f32>,
+    inv_view_proj: mat4x4<f32>,
     light_vp: mat4x4<f32>,
     camera_pos: vec4<f32>,
     dir_light_dir: vec4<f32>,
     dir_light_color: vec4<f32>,
-    params: vec4<u32>, // x=point_light_count, y=debug_mode, z=wire_overlay_pass
+    fog_color: vec4<f32>, // rgb=linear fog color, w=fog_density (0=disabled)
+    env_post: vec4<f32>,  // x=exposure_ev, y=bloom_intensity, z=bloom_threshold, w=ssao_radius
+    amb_ibl: vec4<f32>,   // x=ambient_intensity, y=ibl_intensity, z=shadow_texel_size, w=sky_exposure
+    params: vec4<u32>,    // x=point_light_count, y=debug_mode, z=wire_overlay_pass, w=output_is_srgb
 };
 struct GpuPointLight {
     pos_range: vec4<f32>,
@@ -15,10 +21,11 @@ struct GpuPointLight {
 struct GpuDrawObject {
     model: mat4x4<f32>,
     base_color: vec4<f32>,
-    mr_model: vec4<f32>, // x=metallic, y=roughness, z=shading_model, w=albedo_tex_layer
-    emissive: vec4<f32>, // xyz=emissive, w=normal_tex_layer
-    uv_st: vec4<f32>,    // xy=tiling, zw=offset
-    flags: vec4<f32>,    // x=receive_shadows(1/0), y=normal_scale, z=cast_shadows_mode
+    mr_model: vec4<f32>,  // x=metallic, y=roughness, z=shading_model, w=albedo_tex_layer
+    emissive: vec4<f32>,  // xyz=emissive, w=normal_tex_layer
+    uv_st: vec4<f32>,     // xy=tiling, zw=offset
+    flags: vec4<f32>,     // x=receive_shadows(1/0), y=normal_scale, z=cast_shadows_mode, w=reserved
+    tex_extra: vec4<f32>, // x=orm_tex_layer, y=emissive_tex_layer, z=alpha_cutoff, w=double_sided
 };
 
 @group(0) @binding(0) var<uniform> globals: FrameGlobals;
@@ -29,6 +36,10 @@ struct GpuDrawObject {
 @group(0) @binding(5) var albedo_array: texture_2d_array<f32>;
 @group(0) @binding(6) var normal_array: texture_2d_array<f32>;
 @group(0) @binding(7) var mat_sampler: sampler;
+@group(0) @binding(8) var orm_array: texture_2d_array<f32>;
+@group(0) @binding(9) var emissive_array: texture_2d_array<f32>;
+@group(0) @binding(10) var env_hdr_tex: texture_2d<f32>;
+@group(0) @binding(11) var env_sampler: sampler;
 
 struct VsOut {
     @builtin(position) clip_pos: vec4<f32>,
@@ -86,6 +97,26 @@ fn fs_wire(in: VsOut) -> @location(0) vec4<f32> {
     return vec4<f32>(0.04, 0.06, 0.10, 0.82);
 }
 
+fn dir_to_equirect_uv(dir: vec3<f32>) -> vec2<f32> {
+    let d = normalize(dir);
+    let u = atan2(d.z, d.x) * INV_TAU + 0.5;
+    let v = acos(clamp(d.y, -1.0, 1.0)) * INV_PI;
+    return vec2<f32>(u, v);
+}
+
+fn sample_env_hdr(dir: vec3<f32>, mip: f32) -> vec3<f32> {
+    return textureSampleLevel(env_hdr_tex, env_sampler, dir_to_equirect_uv(dir), mip).rgb;
+}
+
+// Lazarov / Karis analytical GGX split-sum DFG approximation (fast & physically calibrated)
+fn env_brdf_approx(roughness: f32, n_dot_v: f32) -> vec2<f32> {
+    let c0 = vec4<f32>(-1.0, -0.0275, -0.572, 0.022);
+    let c1 = vec4<f32>( 1.0,  0.0425,  1.04, -0.04);
+    let r = roughness * c0 + c1;
+    let a004 = min(r.x * r.x, exp2(-9.28 * n_dot_v)) * r.x + r.y;
+    return vec2<f32>(-1.04, 1.04) * a004 + r.zw;
+}
+
 fn distribution_ggx(n_dot_h: f32, roughness: f32) -> f32 {
     let a = roughness * roughness;
     let a2 = a * a;
@@ -105,7 +136,15 @@ fn fresnel_schlick(cos_theta: f32, f0: vec3<f32>) -> vec3<f32> {
     return f0 + (vec3<f32>(1.0) - f0) * pow(clamp(1.0 - cos_theta, 0.0, 1.0), 5.0);
 }
 
-fn eval_pbr(n: vec3<f32>, v: vec3<f32>, l: vec3<f32>, albedo: vec3<f32>, metallic: f32, roughness: f32) -> vec3<f32> {
+fn eval_pbr(
+    n: vec3<f32>,
+    v: vec3<f32>,
+    l: vec3<f32>,
+    albedo: vec3<f32>,
+    metallic: f32,
+    roughness: f32,
+    energy_comp: vec3<f32>,
+) -> vec3<f32> {
     let n_dot_l = max(dot(n, l), 0.0);
     if (n_dot_l <= 0.0) { return vec3<f32>(0.0); }
     let n_dot_v = max(dot(n, v), 1e-4);
@@ -116,45 +155,84 @@ fn eval_pbr(n: vec3<f32>, v: vec3<f32>, l: vec3<f32>, albedo: vec3<f32>, metalli
     let d = distribution_ggx(n_dot_h, roughness);
     let g = geometry_smith(n_dot_v, n_dot_l, roughness);
     let f = fresnel_schlick(h_dot_v, f0);
-    let spec = (d * g * f) / max(4.0 * n_dot_v * n_dot_l, 1e-4);
+    let spec = ((d * g * f) / max(4.0 * n_dot_v * n_dot_l, 1e-4)) * energy_comp;
     let kd = (vec3<f32>(1.0) - f) * (1.0 - metallic);
-    return (kd * albedo / PI + spec) * n_dot_l;
+    return (kd * albedo * INV_PI + spec) * n_dot_l;
 }
 
-fn sample_shadow(world_pos: vec3<f32>, n: vec3<f32>) -> f32 {
-    let lp = globals.light_vp * vec4<f32>(world_pos + n * 0.03, 1.0);
+fn eval_standard_blinn(n: vec3<f32>, v: vec3<f32>, l: vec3<f32>, albedo: vec3<f32>, metallic: f32, roughness: f32) -> vec3<f32> {
+    let n_dot_l = max(dot(n, l), 0.0);
+    if (n_dot_l <= 0.0) { return vec3<f32>(0.0); }
+    let h = normalize(v + l);
+    let shininess = mix(128.0, 6.0, roughness);
+    let spec_tint = mix(vec3<f32>(0.25), albedo, metallic);
+    let spec = pow(max(dot(n, h), 0.0), shininess) * spec_tint * (1.0 - roughness * 0.75);
+    return (albedo * (1.0 - metallic * 0.5) * INV_PI + spec) * n_dot_l;
+}
+
+fn sample_shadow(world_pos: vec3<f32>, n: vec3<f32>, l_dir: vec3<f32>) -> f32 {
+    let ndl = max(dot(n, l_dir), 0.0);
+    let normal_bias = mix(0.06, 0.015, ndl);
+    let lp = globals.light_vp * vec4<f32>(world_pos + n * normal_bias, 1.0);
     let ndc = lp.xyz / max(lp.w, 1e-5);
     let uv = vec2<f32>(ndc.x * 0.5 + 0.5, 0.5 - ndc.y * 0.5);
-    if (uv.x < 0.0 || uv.x > 1.0 || uv.y < 0.0 || uv.y > 1.0 || ndc.z > 1.0) {
+    if (uv.x <= 0.002 || uv.x >= 0.998 || uv.y <= 0.002 || uv.y >= 0.998 || ndc.z <= 0.0 || ndc.z >= 1.0) {
         return 1.0;
     }
+    let texel = max(globals.amb_ibl.z, 1.0 / 2048.0) * 1.45;
+    let depth_bias = mix(0.0022, 0.0005, ndl);
+    let poisson = array<vec2<f32>, 16>(
+        vec2<f32>(-0.94201624, -0.39906216), vec2<f32>( 0.94558609, -0.76890725),
+        vec2<f32>(-0.09418410, -0.92938870), vec2<f32>( 0.34495938,  0.29387760),
+        vec2<f32>(-0.91588581,  0.45771432), vec2<f32>(-0.81544232, -0.87912464),
+        vec2<f32>(-0.38277543,  0.27676845), vec2<f32>( 0.97484398,  0.75648379),
+        vec2<f32>( 0.44323325, -0.97511554), vec2<f32>( 0.53742981, -0.47373420),
+        vec2<f32>(-0.26496911, -0.41893023), vec2<f32>( 0.79197514,  0.19090188),
+        vec2<f32>(-0.24188840,  0.99706507), vec2<f32>(-0.81409955,  0.91437590),
+        vec2<f32>( 0.19984126,  0.78641367), vec2<f32>( 0.14383161, -0.14100790),
+    );
     var sum = 0.0;
-    let texel = 1.0 / 1024.0;
-    for (var y = -1; y <= 1; y++) {
-        for (var x = -1; x <= 1; x++) {
-            sum += textureSampleCompare(shadow_tex, shadow_sampler, uv + vec2<f32>(f32(x), f32(y)) * texel, ndc.z - 0.002);
-        }
+    for (var i = 0; i < 16; i++) {
+        sum += textureSampleCompare(shadow_tex, shadow_sampler, uv + poisson[i] * texel, ndc.z - depth_bias);
     }
-    return sum / 9.0;
+    return sum * 0.0625;
 }
 
 @fragment
-fn fs_main(in: VsOut) -> @location(0) vec4<f32> {
+fn fs_main(in: VsOut, @builtin(front_facing) front_facing: bool) -> @location(0) vec4<f32> {
     let obj = objects[in.obj_idx];
     let albedo_layer = i32(obj.mr_model.w + 0.5);
     let normal_layer = i32(obj.emissive.w + 0.5);
+    let orm_layer = i32(obj.tex_extra.x + 0.5);
+    let emissive_layer = i32(obj.tex_extra.y + 0.5);
+    let alpha_cutoff = obj.tex_extra.z;
+
     let tex_albedo = textureSample(albedo_array, mat_sampler, in.uv, albedo_layer);
+    let alpha = obj.base_color.a * tex_albedo.a;
+    if (alpha_cutoff > 0.001 && alpha < alpha_cutoff) {
+        discard;
+    }
+
     let raw_normal = textureSample(normal_array, mat_sampler, in.uv, normal_layer).xyz * 2.0 - vec3<f32>(1.0);
     let n_scale = obj.flags.y;
     let tex_normal = vec3<f32>(raw_normal.x * n_scale, raw_normal.y * n_scale, raw_normal.z);
 
+    let orm = textureSample(orm_array, mat_sampler, in.uv, orm_layer).rgb;
+    let ao_map = orm.r;
+    let roughness = clamp(obj.mr_model.y * orm.g, 0.045, 1.0);
+    let metallic = clamp(obj.mr_model.x * orm.b, 0.0, 1.0);
+
+    let tex_emissive = textureSample(emissive_array, mat_sampler, in.uv, emissive_layer).rgb;
+    let emissive = obj.emissive.rgb * tex_emissive;
+
     let albedo = obj.base_color.rgb * tex_albedo.rgb;
-    let metallic = obj.mr_model.x;
-    let roughness = obj.mr_model.y;
     let model_id = u32(obj.mr_model.z + 0.5);
     let debug_mode = globals.params.y;
 
-    let ng = normalize(in.world_normal);
+    var ng = normalize(in.world_normal);
+    if (!front_facing) {
+        ng = -ng;
+    }
     var n = ng;
     if (normal_layer > 0) {
         let t_raw = in.world_tangent.xyz - ng * dot(in.world_tangent.xyz, ng);
@@ -173,20 +251,29 @@ fn fs_main(in: VsOut) -> @location(0) vec4<f32> {
         return vec4<f32>(d, d, d, 1.0);
     }
     if (debug_mode == 5u) { return vec4<f32>(0.15, 0.35, 0.05, 1.0); }
-    if (model_id == 2u) { return vec4<f32>(albedo + obj.emissive.rgb, obj.base_color.a * tex_albedo.a); }
+    if (model_id == 2u) { return vec4<f32>(albedo + emissive, alpha); }
 
     let v = normalize(globals.camera_pos.xyz - in.world_pos);
+    let n_dot_v = max(dot(n, v), 1e-4);
+    let f0 = mix(vec3<f32>(0.04), albedo, metallic);
+    let dfg = env_brdf_approx(roughness, n_dot_v);
+    let energy_comp = vec3<f32>(1.0) + f0 * (1.0 / max(dfg.x + dfg.y, 0.05) - 1.0);
+
     let l_dir = normalize(-globals.dir_light_dir.xyz);
-    let shadow = select(1.0, sample_shadow(in.world_pos, ng), obj.flags.x > 0.5);
+    let shadow = select(1.0, sample_shadow(in.world_pos, ng, l_dir), obj.flags.x > 0.5);
 
     var radiance = vec3<f32>(0.0);
     if (model_id == 1u) {
         let ndl = dot(n, l_dir) * shadow;
-        let band = smoothstep(0.05, 0.12, ndl) * 0.7 + smoothstep(0.55, 0.62, ndl) * 0.3;
-        let rim = pow(1.0 - max(dot(n, v), 0.0), 3.0) * 0.35;
-        radiance += albedo * globals.dir_light_color.rgb * globals.dir_light_color.w * (0.25 + band) + vec3<f32>(rim);
+        let band = smoothstep(0.05, 0.12, ndl) * 0.65 + smoothstep(0.55, 0.62, ndl) * 0.35;
+        let rim = pow(1.0 - n_dot_v, 3.0) * 0.32;
+        radiance += albedo * globals.dir_light_color.rgb * globals.dir_light_color.w * (0.20 + band * 0.80) * INV_PI
+            + vec3<f32>(rim) * albedo;
+    } else if (model_id == 3u) {
+        radiance += eval_standard_blinn(n, v, l_dir, albedo, metallic, roughness)
+            * globals.dir_light_color.rgb * globals.dir_light_color.w * shadow;
     } else {
-        radiance += eval_pbr(n, v, l_dir, albedo, metallic, roughness)
+        radiance += eval_pbr(n, v, l_dir, albedo, metallic, roughness, energy_comp)
             * globals.dir_light_color.rgb * globals.dir_light_color.w * shadow;
     }
 
@@ -194,15 +281,58 @@ fn fs_main(in: VsOut) -> @location(0) vec4<f32> {
     for (var i = 0u; i < pt_count; i++) {
         let pt = point_lights[i];
         let to_l = pt.pos_range.xyz - in.world_pos;
-        let dist = length(to_l);
-        if (dist < pt.pos_range.w) {
-            let atten = pow(clamp(1.0 - dist / pt.pos_range.w, 0.0, 1.0), 2.0) / max(dist * dist, 0.25);
-            radiance += eval_pbr(n, v, to_l / max(dist, 1e-4), albedo, metallic, roughness)
-                * pt.color_intensity.rgb * pt.color_intensity.w * atten;
+        let dist2 = dot(to_l, to_l);
+        let range = pt.pos_range.w;
+        if (dist2 < range * range) {
+            let dist = sqrt(max(dist2, 1e-6));
+            let ratio = dist / max(range, 1e-4);
+            let window = clamp(1.0 - ratio * ratio * ratio * ratio, 0.0, 1.0);
+            let atten = (window * window) / (dist2 + 0.35);
+            let l_pt = to_l / dist;
+            if (model_id == 3u) {
+                radiance += eval_standard_blinn(n, v, l_pt, albedo, metallic, roughness)
+                    * pt.color_intensity.rgb * pt.color_intensity.w * atten;
+            } else {
+                radiance += eval_pbr(n, v, l_pt, albedo, metallic, roughness, energy_comp)
+                    * pt.color_intensity.rgb * pt.color_intensity.w * atten;
+            }
         }
     }
 
-    let sky_t = n.y * 0.5 + 0.5;
-    let ambient = mix(vec3<f32>(0.08, 0.07, 0.06), vec3<f32>(0.24, 0.32, 0.46), sky_t) * albedo;
-    return vec4<f32>(radiance + ambient + obj.emissive.rgb, obj.base_color.a * tex_albedo.a);
+    // Contact AO combined with baked ORM occlusion map
+    let ssao_r = globals.env_post.w;
+    var contact_ao = 1.0;
+    if (ssao_r > 0.001) {
+        let down_pocket = clamp(-n.y * 0.55 + 0.35, 0.0, 1.0);
+        contact_ao = clamp(1.0 - down_pocket * 0.28 * clamp(ssao_r, 0.0, 1.0), 0.55, 1.0);
+    }
+    let total_ao = clamp(ao_map * contact_ao, 0.08, 1.0);
+    // Lagarde specular occlusion preserves dark crevices on metallic surfaces
+    let spec_ao = clamp(pow(n_dot_v + total_ao, exp2(-16.0 * roughness - 1.0)) - 1.0 + total_ao, 0.12, 1.0);
+
+    // Real mipmapped HDRI Image-Based Lighting (diffuse irradiance + roughness-blurred specular)
+    let f_ibl = f0 + (max(vec3<f32>(1.0 - roughness), f0) - f0) * pow(clamp(1.0 - n_dot_v, 0.0, 1.0), 5.0);
+    let kd_ibl = (vec3<f32>(1.0) - f_ibl) * (1.0 - metallic);
+    let env_irradiance = sample_env_hdr(n, 7.6);
+    let ibl_diffuse = kd_ibl * albedo * INV_PI * env_irradiance * globals.amb_ibl.x * total_ao;
+
+    let r_dir = reflect(-v, n);
+    let spec_mip = clamp(roughness * 6.4 + 0.55, 0.55, 7.4);
+    let env_spec = sample_env_hdr(r_dir, spec_mip);
+    let ibl_spec = env_spec * (f0 * dfg.x + vec3<f32>(dfg.y)) * energy_comp * globals.amb_ibl.y * spec_ao;
+
+    var lit = radiance + ibl_diffuse + ibl_spec + emissive;
+    let fog_d = globals.fog_color.w;
+    if (fog_d > 0.0001) {
+        let view_dist = length(globals.camera_pos.xyz - in.world_pos);
+        let fog_f = clamp(1.0 - exp(-pow(view_dist * fog_d, 2.0)), 0.0, 1.0);
+        lit = mix(lit, globals.fog_color.rgb, fog_f);
+    }
+    let is_transparent = obj.flags.w > 0.5;
+    if (is_transparent) {
+        let fresnel_a = pow(clamp(1.0 - n_dot_v, 0.0, 1.0), 4.0);
+        let out_a = clamp(mix(alpha, max(alpha, 0.68), fresnel_a * 0.65), 0.04, 0.96);
+        return vec4<f32>(lit, out_a);
+    }
+    return vec4<f32>(lit, 1.0);
 }

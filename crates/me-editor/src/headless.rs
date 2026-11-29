@@ -205,6 +205,18 @@ pub fn run_capture_editor(out_path: &Path, args: &[String]) {
         editor_state.open_dock_panel("lighting", "Lighting", &["inspector"]);
         editor_state.tools.light_tab = crate::tool_state::LightingTab::PostProcessing;
     }
+    if args.iter().any(|a| a == "--fog-bloom-demo") {
+        editor_state.open_dock_panel("lighting", "Lighting", &["inspector"]);
+        editor_state.tools.light_tab = crate::tool_state::LightingTab::Environment;
+        editor_state.tools.fog_enabled = true;
+        editor_state.tools.fog_color = [0.46, 0.56, 0.72, 1.0];
+        editor_state.tools.fog_density = 0.052;
+        editor_state.tools.ibl_intensity = 1.65;
+        editor_state.tools.bloom_enabled = true;
+        editor_state.tools.bloom_intensity = 0.85;
+        editor_state.tools.bloom_threshold = 0.75;
+        editor_state.tools.exposure_ev = 0.35;
+    }
     if let Some(m) = arg_value(args, "--modal") {
         editor_state.active_modal = match m {
             "settings" => state::ActiveModal::ProjectSettings,
@@ -294,6 +306,36 @@ pub fn run_capture_editor(out_path: &Path, args: &[String]) {
     let mut compositor = EditorCompositor::new(Arc::clone(&gpu), target.format);
     if args.iter().any(|a| a == "--suntemple") {
         editor_state.load_suntemple_into_viewport(&mut app, Some(&mut compositor.scene_renderer));
+    } else if args.iter().any(|a| a == "--suntemple-ext") {
+        editor_state.load_suntemple_exterior_into_viewport(&mut app, Some(&mut compositor.scene_renderer));
+    } else if args.iter().any(|a| a == "--bistro") {
+        editor_state.load_bistro_day_into_viewport(&mut app, Some(&mut compositor.scene_renderer));
+    } else if args.iter().any(|a| a == "--bistro-night") {
+        editor_state.load_bistro_night_into_viewport(&mut app, Some(&mut compositor.scene_renderer));
+    }
+    if args.iter().any(|a| a == "--viewport-only") {
+        app.tick_edit_only();
+        let scene = crate::build_viewport_scene(&app, &editor_state, false, width as f32 / height as f32);
+        let (rgba, stats) = compositor
+            .scene_renderer
+            .render_headless_capture(&scene, width, height)
+            .expect("viewport capture");
+        if let Some(parent) = out_path.parent() {
+            let _ = std::fs::create_dir_all(parent);
+        }
+        let img = image::RgbaImage::from_raw(width, height, rgba).expect("valid rgba");
+        img.save(out_path).expect("save viewport png");
+        println!(
+            "Captured viewport -> {} ({}x{}, draws={}, luma={:.3}, clipped={:.3}, dark={:.3})",
+            out_path.display(),
+            width,
+            height,
+            stats.draw_count,
+            stats.mean_luma,
+            stats.clipped_white_ratio,
+            stats.dark_pixel_ratio,
+        );
+        return;
     }
     crate::mesh_inspector::sync_selected_glb_preview(&editor_state, &mut compositor.scene_renderer);
     editor_state.mesh_registry_snapshot = compositor.scene_renderer.all_meshes().to_vec();
@@ -404,4 +446,35 @@ pub fn run_m3_verification() {
     println!("10k Play Mode snapshot                                              : {:.3} ms (target < 5.00 ms)", enter_ms);
     println!("10k Play Mode restore                                               : {:.3} ms", exit_ms);
     println!("Dynamic Dock + Cascading Menus + 3-Part Mesh + Depth Grid + Undo    : PASS");
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    #[ignore]
+    fn batch3_release_verify_and_captures() {
+        let ws_root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+        let _ = std::env::set_current_dir(&ws_root);
+        run_m3_verification();
+        let shots: &[(&str, &[&str])] = &[
+            (
+                "tmp/docs-artifacts/unity-realign/11_animator_graph_and_postfx.png",
+                &["--animator-demo", "--lighting-post"],
+            ),
+            (
+                "tmp/docs-artifacts/unity-realign/12_fog_bloom_exposure_postfx.png",
+                &["--layout", "2by3", "--fog-bloom-demo", "--stats", "--aspect", "16:9"],
+            ),
+            (
+                "tmp/docs-artifacts/unity-realign/13_project_settings_modal.png",
+                &["--modal", "settings"],
+            ),
+        ];
+        for (path, flags) in shots {
+            let args: Vec<String> = flags.iter().map(|s| (*s).to_owned()).collect();
+            run_capture_editor(Path::new(path), &args);
+        }
+    }
 }

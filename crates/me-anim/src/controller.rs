@@ -123,9 +123,9 @@ impl AnimatorController {
     pub fn default_locomotion() -> Self {
         Self {
             controller_name: "HeroLocomotion".into(),
-            entry_pos: [18.0, 96.0],
-            any_state_pos: [18.0, 226.0],
-            exit_pos: [524.0, 226.0],
+            entry_pos: [12.0, 96.0],
+            any_state_pos: [12.0, 224.0],
+            exit_pos: [568.0, 224.0],
             default_state: "Idle".into(),
             states: vec![
                 AnimatorStateNode {
@@ -134,7 +134,7 @@ impl AnimatorController {
                     speed: 1.0,
                     duration: 2.0,
                     looping: true,
-                    position: [172.0, 92.0],
+                    position: [158.0, 92.0],
                     bob_amp: 0.04,
                     spin_deg: 0.0,
                 },
@@ -144,7 +144,7 @@ impl AnimatorController {
                     speed: 1.15,
                     duration: 1.2,
                     looping: true,
-                    position: [348.0, 38.0],
+                    position: [364.0, 32.0],
                     bob_amp: 0.12,
                     spin_deg: 35.0,
                 },
@@ -154,7 +154,7 @@ impl AnimatorController {
                     speed: 1.5,
                     duration: 0.75,
                     looping: true,
-                    position: [524.0, 92.0],
+                    position: [568.0, 92.0],
                     bob_amp: 0.22,
                     spin_deg: 95.0,
                 },
@@ -164,7 +164,7 @@ impl AnimatorController {
                     speed: 1.0,
                     duration: 0.90,
                     looping: false,
-                    position: [348.0, 222.0],
+                    position: [364.0, 222.0],
                     bob_amp: 0.65,
                     spin_deg: 180.0,
                 },

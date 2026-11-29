@@ -3,13 +3,34 @@
 //! `Copy Path`, `Reimport`, `Find References In Scene`, `Save .mat`, and live project texture loading.
 
 use crate::asset_import;
-use crate::state::{AssetFavorite, AssetTypeFilter, DiskAssetEntry, EditorState, FocusedInput};
+use crate::state::{AssetFavorite, AssetTypeFilter, DiskAssetEntry, EditorState, FocusPanel, FocusedInput};
 use me_agent::ContextAttachment;
+use me_anim::{AnimatorController, TimelinePlayer};
 use me_app::App;
+use me_base::Vec3;
 use me_ecs::Entity;
 use me_render::{MeshRenderer, SceneRenderer};
-use me_scene::{load_scene_ron, restore_scene_snapshot, SceneName};
+use me_scene::{instantiate_prefab, load_scene_ron, restore_scene_snapshot, PrefabAsset, SceneName};
 use std::path::{Path, PathBuf};
+
+fn default_tiling() -> [f32; 2] {
+    [1.0, 1.0]
+}
+
+#[derive(serde::Deserialize)]
+struct MaterialRonAsset {
+    base_color: [f32; 4],
+    metallic: f32,
+    roughness: f32,
+    #[serde(default)]
+    emissive: [f32; 3],
+    #[serde(default)]
+    shading_model: u32,
+    #[serde(default = "default_tiling")]
+    uv_tiling: [f32; 2],
+    #[serde(default)]
+    uv_offset: [f32; 2],
+}
 
 impl EditorState {
     pub fn rel_path(&self, p: &Path) -> String {
@@ -297,7 +318,7 @@ impl EditorState {
             "script" => ("NewBehaviour", "js", "// MEngine QuickJS script\nglobalThis.onBatchUpdate = function(dt, count, inBuf, cmdBuf) {\n    return 0;\n};\n"),
             "prefab" => ("NewPrefab", "prefab.ron", "(\n    schema_version: 2,\n    name: \"NewPrefab\",\n    entities: [],\n)\n"),
             "physmat" => ("NewPhysicsMaterial", "physmat.ron", "(\n    dynamic_friction: 0.6,\n    static_friction: 0.6,\n    bounciness: 0.1,\n)\n"),
-            "timeline" => ("NewTimeline", "timeline.ron", "(\n    duration: 4.0,\n    looping: true,\n    tracks: [],\n)\n"),
+            "timeline" => ("NewTimeline", "timeline.ron", "(\n    duration: 4.0,\n    looping: true,\n    translation_keys: [],\n    rotation_keys: [],\n    scale_keys: [],\n    curve_mode: Smooth,\n)\n"),
             _ => return,
         };
         let mut idx = 1usize;
@@ -415,6 +436,73 @@ impl EditorState {
                     self.log("INFO", format!("Opened scene '{name}'"));
                 }
                 Err(e) => self.log("ERR", format!("Load scene failed: {e}")),
+            }
+        } else if name.ends_with(".prefab.ron") {
+            match std::fs::read_to_string(path).ok().and_then(|s| ron::from_str::<PrefabAsset>(&s).ok()) {
+                Some(prefab) => {
+                    let spawned = instantiate_prefab(&mut app.world, &prefab, Vec3::new(0.6, 0.0, 0.4), &[]);
+                    self.scene_dirty = true;
+                    app.tick_edit_only();
+                    if let Some(&root) = spawned.first() {
+                        self.select_entity(Some(root), app);
+                    }
+                    self.log("INFO", format!("Instantiated Prefab '{}' ({} entities)", prefab.name, spawned.len()));
+                }
+                None => self.log("ERR", format!("Invalid Prefab RON '{name}'")),
+            }
+        } else if name.ends_with(".mat.ron") {
+            match std::fs::read_to_string(path).ok().and_then(|s| ron::from_str::<MaterialRonAsset>(&s).ok()) {
+                Some(mat) => {
+                    if let Some(e) = self.inspected_entity()
+                        && let Some(mut mr) = app.world.get_mut::<MeshRenderer>(e)
+                    {
+                        mr.base_color = mat.base_color;
+                        mr.metallic = mat.metallic;
+                        mr.roughness = mat.roughness;
+                        mr.emissive = mat.emissive;
+                        mr.shading_model = mat.shading_model;
+                        mr.uv_tiling = mat.uv_tiling;
+                        mr.uv_offset = mat.uv_offset;
+                        self.scene_dirty = true;
+                        app.tick_edit_only();
+                        self.log("INFO", format!("Applied material '{name}' to selected MeshRenderer"));
+                    } else {
+                        self.log("WARN", format!("Select a Mesh GameObject first to apply '{name}'"));
+                    }
+                }
+                None => self.log("ERR", format!("Invalid Material RON '{name}'")),
+            }
+        } else if name.ends_with(".timeline.ron") {
+            match std::fs::read_to_string(path).ok().and_then(|s| ron::from_str::<TimelinePlayer>(&s).ok()) {
+                Some(tl) => {
+                    if let Some(e) = self.inspected_entity() {
+                        app.world.entity_mut(e).insert(tl);
+                        self.scene_dirty = true;
+                        self.open_dock_panel("timeline", "Timeline", &["project", "console"]);
+                        self.focus_panel = FocusPanel::Timeline;
+                        app.tick_edit_only();
+                        self.log("INFO", format!("Loaded Timeline clip '{name}' onto selected entity"));
+                    } else {
+                        self.log("WARN", format!("Select a GameObject first to attach '{name}'"));
+                    }
+                }
+                None => self.log("ERR", format!("Invalid Timeline RON '{name}'")),
+            }
+        } else if name.ends_with(".controller.ron") {
+            match std::fs::read_to_string(path).ok().and_then(|s| ron::from_str::<AnimatorController>(&s).ok()) {
+                Some(ctrl) => {
+                    if let Some(e) = self.inspected_entity() {
+                        app.world.entity_mut(e).insert(ctrl);
+                        self.scene_dirty = true;
+                        self.open_dock_panel("animator", "Animator", &["scene_view", "game_view"]);
+                        self.focus_panel = FocusPanel::Animator;
+                        app.tick_edit_only();
+                        self.log("INFO", format!("Loaded AnimatorController '{name}' onto selected entity"));
+                    } else {
+                        self.log("WARN", format!("Select a GameObject first to attach '{name}'"));
+                    }
+                }
+                None => self.log("ERR", format!("Invalid AnimatorController RON '{name}'")),
             }
         } else if ext == "glb" || ext == "gltf" {
             if let Some(r) = renderer {

@@ -59,6 +59,10 @@ impl EditorState {
             self.clear_console();
         }
         self.edit_snapshot = Some(capture_scene_snapshot(&mut app.world, "EditWorldBackup"));
+        self.tools.play_backup = Some(crate::tool_state::PlayModeRuntimeBackup::capture(app, self.selected));
+        for mut tl in app.world.query::<&mut TimelinePlayer>().iter_mut(&mut app.world) {
+            tl.playing = true;
+        }
         self.pre_play_viewport_tab = self.viewport_tab;
         self.viewport_tab = ViewportTab::Game;
         if self.game_maximize_on_play {
@@ -95,10 +99,17 @@ impl EditorState {
             return 0.0;
         }
         let t0 = std::time::Instant::now();
-        if let Some(snap) = self.edit_snapshot.take() {
-            let _ = restore_scene_snapshot(&mut app.world, &snap);
-        }
         reset_physics_worlds(app);
+        let id_map = self
+            .edit_snapshot
+            .take()
+            .map(|snap| restore_scene_snapshot(&mut app.world, &snap))
+            .unwrap_or_default();
+        let restored_sel = self
+            .tools
+            .play_backup
+            .take()
+            .and_then(|b| b.restore(app, &id_map));
         self.is_playing = false;
         self.is_paused = false;
         self.viewport_tab = self.pre_play_viewport_tab;
@@ -109,6 +120,7 @@ impl EditorState {
             self.open_dock_panel("scene_view", "Scene", &["game_view"]);
         }
         self.selected = None;
+        self.select_entity(restored_sel, app);
         app.tick_edit_only();
         let ms = t0.elapsed().as_secs_f64() * 1000.0;
         self.log("INFO", format!("Exited Play Mode & restored ({ms:.2} ms)"));
@@ -540,20 +552,80 @@ impl EditorState {
         }
     }
 
+    fn apply_loaded_orca_scene(&mut self, app: &mut App, loaded: asset_import::LoadedOrcaScene) {
+        self.active_scene_name = loaded.title.clone();
+        self.scene_dirty = false;
+        self.assets_root = loaded.assets_dir.clone();
+        self.selected_asset = None;
+        self.tools.ambient_intensity = loaded.ambient_intensity;
+        self.tools.ibl_intensity = loaded.ibl_intensity;
+        self.tools.exposure_ev = loaded.exposure_ev;
+        self.tools.bloom_enabled = true;
+        self.tools.bloom_intensity = loaded.bloom_intensity;
+        self.tools.bloom_threshold = 0.95;
+        self.tools.ssao_enabled = true;
+        self.tools.ssao_radius = if loaded.is_night { 0.65 } else { 0.55 };
+        if loaded.is_night {
+            self.tools.fog_enabled = true;
+            self.tools.fog_color = [0.02, 0.028, 0.05, 1.0];
+            self.tools.fog_density = 0.003;
+        } else {
+            self.tools.fog_enabled = false;
+            self.tools.fog_density = 0.0;
+        }
+        self.scene_is_2d = false;
+        self.scene_is_iso = false;
+        self.scene_cam_fov = loaded.cam_fov;
+
+        // Align Scene View camera 1:1 with the scene's Main Camera pose
+        let forward = (loaded.cam_rot * Vec3::NEG_Z).normalize_or_zero();
+        let orbit_dist = 6.0f32;
+        self.cam_yaw = (-forward.x).atan2(-forward.z);
+        self.cam_pitch = forward.y.clamp(-0.98, 0.98).asin();
+        self.cam_distance = orbit_dist;
+        self.cam_target = loaded.cam_pos + forward * orbit_dist;
+        self.apply_camera_to_world(app);
+        self.selected = None;
+        if let Some(ref first) = loaded.first_mesh_name {
+            self.select_by_name(app, first);
+        }
+        self.log(
+            "INFO",
+            format!(
+                "Loaded '{}' ({} meshes, {} tris, {} point lights)",
+                loaded.title, loaded.count, loaded.total_tris, loaded.point_light_count
+            ),
+        );
+    }
+
     pub fn load_suntemple_into_viewport(&mut self, app: &mut App, renderer: Option<&mut SceneRenderer>) {
         let Some(r) = renderer else { return };
         match asset_import::load_suntemple_scene(&self.project_root, app, r) {
-            Ok(b) => {
-                self.active_scene_name = "SunTemple.scene".into();
-                self.scene_dirty = false;
-                self.cam_target = b.center;
-                self.cam_yaw = 0.0;
-                self.cam_pitch = -0.18;
-                self.cam_distance = b.extent * 0.42;
-                self.apply_camera_to_world(app);
-                self.select_by_name(app, "SunTemple_02");
-                self.log("INFO", format!("Scene 'SunTemple' loaded ({} meshes, {} tris)", b.count, b.total_tris));
-            }
+            Ok(loaded) => self.apply_loaded_orca_scene(app, loaded),
+            Err(err) => self.log("WARN", err),
+        }
+    }
+
+    pub fn load_suntemple_exterior_into_viewport(&mut self, app: &mut App, renderer: Option<&mut SceneRenderer>) {
+        let Some(r) = renderer else { return };
+        match asset_import::load_suntemple_exterior_scene(&self.project_root, app, r) {
+            Ok(loaded) => self.apply_loaded_orca_scene(app, loaded),
+            Err(err) => self.log("WARN", err),
+        }
+    }
+
+    pub fn load_bistro_day_into_viewport(&mut self, app: &mut App, renderer: Option<&mut SceneRenderer>) {
+        let Some(r) = renderer else { return };
+        match asset_import::load_bistro_day_scene(&self.project_root, app, r) {
+            Ok(loaded) => self.apply_loaded_orca_scene(app, loaded),
+            Err(err) => self.log("WARN", err),
+        }
+    }
+
+    pub fn load_bistro_night_into_viewport(&mut self, app: &mut App, renderer: Option<&mut SceneRenderer>) {
+        let Some(r) = renderer else { return };
+        match asset_import::load_bistro_night_scene(&self.project_root, app, r) {
+            Ok(loaded) => self.apply_loaded_orca_scene(app, loaded),
             Err(err) => self.log("WARN", err),
         }
     }

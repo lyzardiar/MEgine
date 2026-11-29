@@ -111,9 +111,14 @@ pub struct MeshRenderer {
     pub metallic: f32,
     pub roughness: f32,
     pub emissive: [f32; 3],
-    pub shading_model: u32, // 0=PBR, 1=Toon, 2=Unlit
+    pub shading_model: u32, // 0=PBR, 1=Toon, 2=Unlit, 3=Standard
     pub albedo_tex: u32,    // Layer index into MaterialTextureBank (0 = solid white)
     pub normal_tex: u32,    // Layer index into MaterialTextureBank (0 = flat normal)
+    pub orm_tex: u32,       // Layer index into MaterialTextureBank (0 = AO=1, Rough=1, Metal=1)
+    pub emissive_tex: u32,  // Layer index into MaterialTextureBank (0 = solid white)
+    pub alpha_cutoff: f32,  // 0.0 = opaque; >0.0 = alpha cutout threshold (e.g. 0.5)
+    pub double_sided: bool, // true = disable backface culling & flip back normal
+    pub transparent: bool,  // true = alpha-blended pass (depth write off, sorted after opaques)
     pub normal_scale: f32,
     pub uv_tiling: [f32; 2],
     pub uv_offset: [f32; 2],
@@ -134,6 +139,11 @@ impl Default for MeshRenderer {
             shading_model: 0,
             albedo_tex: 0,
             normal_tex: 0,
+            orm_tex: 0,
+            emissive_tex: 0,
+            alpha_cutoff: 0.0,
+            double_sided: false,
+            transparent: false,
             normal_scale: 1.0,
             uv_tiling: [1.0, 1.0],
             uv_offset: [0.0, 0.0],
@@ -201,6 +211,7 @@ pub struct ExtractedMeshDraw {
     pub emissive: [f32; 4],
     pub uv_scale_offset: [f32; 4],
     pub render_flags: [f32; 4], // x=receive_shadows(1/0), y=normal_scale, z=cast_shadows_mode, w=0
+    pub tex_extra: [f32; 4],    // x=orm_tex, y=emissive_tex, z=alpha_cutoff, w=double_sided(1/0)
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -218,11 +229,45 @@ pub struct ExtractedPointLight {
     pub intensity: f32,
 }
 
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct SceneEnvironment {
+    pub ambient_intensity: f32,
+    pub ibl_intensity: f32,
+    pub fog_enabled: bool,
+    pub fog_color: [f32; 3],
+    pub fog_density: f32,
+    pub exposure_ev: f32,
+    pub bloom_enabled: bool,
+    pub bloom_intensity: f32,
+    pub bloom_threshold: f32,
+    pub ssao_enabled: bool,
+    pub ssao_radius: f32,
+}
+
+impl Default for SceneEnvironment {
+    fn default() -> Self {
+        Self {
+            ambient_intensity: 1.0,
+            ibl_intensity: 0.45,
+            fog_enabled: false,
+            fog_color: [0.42, 0.48, 0.58],
+            fog_density: 0.015,
+            exposure_ev: 0.0,
+            bloom_enabled: true,
+            bloom_intensity: 0.25,
+            bloom_threshold: 1.10,
+            ssao_enabled: true,
+            ssao_radius: 0.45,
+        }
+    }
+}
+
 #[derive(Resource, Clone, Default)]
 pub struct ExtractedScene {
     pub camera: ExtractedCamera,
     pub aspect: f32,
     pub debug_mode: DebugViewMode,
+    pub env: SceneEnvironment,
     pub dir_light: Option<ExtractedDirLight>,
     pub point_lights: Vec<ExtractedPointLight>,
     pub draws: Vec<ExtractedMeshDraw>,
@@ -277,6 +322,12 @@ impl ExtractedScene {
             },
             aspect: aspect.max(0.25),
             debug_mode,
+            env: SceneEnvironment {
+                ibl_intensity: 0.55,
+                bloom_enabled: false,
+                fog_enabled: false,
+                ..SceneEnvironment::default()
+            },
             dir_light: Some(ExtractedDirLight {
                 direction: Vec3::new(-0.55, -0.72, -0.42).normalize(),
                 color: Vec3::new(1.0, 0.97, 0.92),
@@ -313,7 +364,13 @@ impl ExtractedScene {
                     if mat.receive_shadows { 1.0 } else { 0.0 },
                     mat.normal_scale,
                     ShadowCastingMode::On as u8 as f32,
-                    0.0,
+                    if mat.transparent { 1.0 } else { 0.0 },
+                ],
+                tex_extra: [
+                    mat.orm_tex as f32,
+                    mat.emissive_tex as f32,
+                    mat.alpha_cutoff,
+                    if mat.double_sided { 1.0 } else { 0.0 },
                 ],
             }],
         }
@@ -401,7 +458,13 @@ pub fn extract_scene_system(
                 if mr.receive_shadows { 1.0 } else { 0.0 },
                 mr.normal_scale,
                 mr.cast_shadows as u8 as f32,
-                0.0,
+                if mr.transparent { 1.0 } else { 0.0 },
+            ],
+            tex_extra: [
+                mr.orm_tex as f32,
+                mr.emissive_tex as f32,
+                mr.alpha_cutoff,
+                if mr.double_sided { 1.0 } else { 0.0 },
             ],
         });
     }

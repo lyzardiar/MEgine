@@ -466,10 +466,19 @@ pub fn cook_gltf_mesh(
                 .read_tex_coords(0)
                 .map(|tc| tc.into_f32().collect())
                 .unwrap_or_else(|| vec![[0.0, 0.0]; pos_vec.len()]);
-            let tan_vec: Vec<[f32; 4]> = reader
+            let has_tangents = reader.read_tangents().is_some();
+            let mut tan_vec: Vec<[f32; 4]> = reader
                 .read_tangents()
                 .map(|it| it.collect())
-                .unwrap_or_else(|| vec![[1.0, 0.0, 0.0, 1.0]; pos_vec.len()]);
+                .unwrap_or_else(|| vec![[0.0, 0.0, 0.0, 1.0]; pos_vec.len()]);
+            let prim_indices: Vec<u32> = if let Some(read_idx) = reader.read_indices() {
+                read_idx.into_u32().collect()
+            } else {
+                (0..pos_vec.len() as u32).collect()
+            };
+            if !has_tangents {
+                compute_uv_tangents(&pos_vec, &norm_vec, &uv_vec, &prim_indices, &mut tan_vec);
+            }
 
             for (i, &p) in pos_vec.iter().enumerate() {
                 for axis in 0..3 {
@@ -483,14 +492,8 @@ pub fn cook_gltf_mesh(
                     tangent: *tan_vec.get(i).unwrap_or(&[1.0, 0.0, 0.0, 1.0]),
                 });
             }
-            if let Some(read_idx) = reader.read_indices() {
-                for idx in read_idx.into_u32() {
-                    indices.push(base + idx);
-                }
-            } else {
-                for i in 0..pos_vec.len() as u32 {
-                    indices.push(base + i);
-                }
+            for idx in prim_indices {
+                indices.push(base + idx);
             }
         }
     }
@@ -538,6 +541,80 @@ pub fn cook_gltf_mesh(
         sphere_center: center,
         sphere_radius: header.sphere_radius,
     })
+}
+
+fn compute_uv_tangents(
+    positions: &[[f32; 3]],
+    normals: &[[f32; 3]],
+    uvs: &[[f32; 2]],
+    indices: &[u32],
+    out_tangents: &mut [[f32; 4]],
+) {
+    let n_verts = positions.len();
+    let mut tan1 = vec![[0.0f32; 3]; n_verts];
+    let mut tan2 = vec![[0.0f32; 3]; n_verts];
+    for tri in indices.chunks_exact(3) {
+        let (i0, i1, i2) = (tri[0] as usize, tri[1] as usize, tri[2] as usize);
+        if i0 >= n_verts || i1 >= n_verts || i2 >= n_verts {
+            continue;
+        }
+        let p0 = positions[i0];
+        let p1 = positions[i1];
+        let p2 = positions[i2];
+        let uv0 = uvs.get(i0).copied().unwrap_or([0.0, 0.0]);
+        let uv1 = uvs.get(i1).copied().unwrap_or([0.0, 0.0]);
+        let uv2 = uvs.get(i2).copied().unwrap_or([0.0, 0.0]);
+        let (x1, y1, z1) = (p1[0] - p0[0], p1[1] - p0[1], p1[2] - p0[2]);
+        let (x2, y2, z2) = (p2[0] - p0[0], p2[1] - p0[1], p2[2] - p0[2]);
+        let (s1, t1) = (uv1[0] - uv0[0], uv1[1] - uv0[1]);
+        let (s2, t2) = (uv2[0] - uv0[0], uv2[1] - uv0[1]);
+        let denom = s1 * t2 - s2 * t1;
+        if denom.abs() < 1e-8 {
+            continue;
+        }
+        let r = 1.0 / denom;
+        let sdir = [(t2 * x1 - t1 * x2) * r, (t2 * y1 - t1 * y2) * r, (t2 * z1 - t1 * z2) * r];
+        let tdir = [(s1 * x2 - s2 * x1) * r, (s1 * y2 - s2 * y1) * r, (s1 * z2 - s2 * z1) * r];
+        for idx in [i0, i1, i2] {
+            tan1[idx][0] += sdir[0];
+            tan1[idx][1] += sdir[1];
+            tan1[idx][2] += sdir[2];
+            tan2[idx][0] += tdir[0];
+            tan2[idx][1] += tdir[1];
+            tan2[idx][2] += tdir[2];
+        }
+    }
+    for i in 0..n_verts {
+        let n = normals.get(i).copied().unwrap_or([0.0, 1.0, 0.0]);
+        let n_len = (n[0] * n[0] + n[1] * n[1] + n[2] * n[2]).sqrt().max(1e-6);
+        let (nx, ny, nz) = (n[0] / n_len, n[1] / n_len, n[2] / n_len);
+        let t = tan1[i];
+        let dot = nx * t[0] + ny * t[1] + nz * t[2];
+        let (mut tx, mut ty, mut tz) = (t[0] - nx * dot, t[1] - ny * dot, t[2] - nz * dot);
+        let t_len = (tx * tx + ty * ty + tz * tz).sqrt();
+        if t_len > 1e-6 {
+            tx /= t_len;
+            ty /= t_len;
+            tz /= t_len;
+            let cx = ny * tz - nz * ty;
+            let cy = nz * tx - nx * tz;
+            let cz = nx * ty - ny * tx;
+            let b = tan2[i];
+            let w = if cx * b[0] + cy * b[1] + cz * b[2] < 0.0 { -1.0 } else { 1.0 };
+            out_tangents[i] = [tx, ty, tz, w];
+        } else {
+            // Clean orthonormal fallback perpendicular to N when UV is degenerate
+            let (ux, uy, uz) = if ny.abs() < 0.9 { (0.0, 1.0, 0.0) } else { (1.0, 0.0, 0.0) };
+            let mut fx = uy * nz - uz * ny;
+            let mut fy = uz * nx - ux * nz;
+            let mut fz = ux * ny - uy * nx;
+            let fl = (fx * fx + fy * fy + fz * fz).sqrt().max(1e-6);
+            fx /= fl;
+            fy /= fl;
+            fz /= fl;
+            out_tangents[i] = [fx, fy, fz, 1.0];
+        }
+    }
 }
 
 pub fn load_cooked_mesh(path: &Path) -> Result<CookedMesh, AssetError> {

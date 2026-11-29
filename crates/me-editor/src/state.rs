@@ -520,6 +520,9 @@ impl EditorState {
     }
 
     pub fn select_entity(&mut self, entity: Option<Entity>, app: &App) {
+        if self.selected != entity && !self.inspector_locked {
+            self.insp_scroll = 0.0;
+        }
         self.selected = entity;
         if let Some(e) = entity {
             let name = app

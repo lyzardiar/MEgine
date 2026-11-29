@@ -76,16 +76,47 @@ pub fn build_lighting_panel(tree: &mut UiTree, app: &App, state: &EditorState, w
     let tl = kit::hline(tree, "LightingSubTabs::l");
     tree.add_child(body, tl);
 
+    let scroll_h = (h - 31.0).max(60.0);
+    let scroll_box = tree.spawn(
+        "LightingScroll",
+        WidgetKind::Panel,
+        UiStyle {
+            direction: FlexDir::Column,
+            width: Some(w),
+            height: Some(scroll_h),
+            gap: 0.0,
+            corner_radius: 0.0,
+            clip_children: true,
+            flex_shrink: 0.0,
+            ..Default::default()
+        },
+    );
+    let content = tree.spawn(
+        "LightingContent",
+        WidgetKind::Panel,
+        UiStyle {
+            direction: FlexDir::Column,
+            width: Some(w),
+            gap: 0.0,
+            corner_radius: 0.0,
+            absolute_pos: Some([0.0, -state.tools.light_scroll.max(0.0)]),
+            ..Default::default()
+        },
+    );
     match state.tools.light_tab {
-        LightingTab::Environment => build_env_tab(tree, body, app, state),
-        LightingTab::RealtimeLights => build_realtime_lights_tab(tree, body, app, state),
-        LightingTab::PostProcessing => build_post_fx_tab(tree, body, state),
+        LightingTab::Environment => build_env_tab(tree, content, app, state),
+        LightingTab::RealtimeLights => build_realtime_lights_tab(tree, content, app, state),
+        LightingTab::PostProcessing => build_post_fx_tab(tree, content, state),
     }
+    tree.add_child(scroll_box, content);
+    tree.add_child(body, scroll_box);
     body
 }
 
 fn build_env_tab(tree: &mut UiTree, body: UiNodeId, app: &App, state: &EditorState) {
-    component_header(tree, state, body, "LightSec_Env", Some((ic::GLOBE, pk::INFO)), "Sky & Ambient Lighting", true, None);
+    let open_env = !state.tools.light_folded.contains("LightSec_Env");
+    component_header(tree, state, body, "LightSec_Env", Some((ic::GLOBE, pk::INFO)), "Sky & Ambient Lighting", open_env, None);
+    if open_env {
     let env = section_body(tree, "LightEnvBody");
     let sky = find_main_camera(app)
         .and_then(|e| app.world.get::<Camera3D>(e))
@@ -138,19 +169,25 @@ fn build_env_tab(tree: &mut UiTree, body: UiNodeId, app: &App, state: &EditorSta
         tree.add_child(env, mr);
     }
     tree.add_child(body, env);
+    }
 
-    component_header(tree, state, body, "LightSec_Fog", Some((ic::SPARKLES, pk::TEXT)), "Atmospheric Exponential Fog", true, None);
-    let fog = section_body(tree, "LightFogBody");
-    checkbox_row(tree, fog, "LightFogToggle", "Fog Enabled", state.tools.fog_enabled);
-    let fr = prop_row(tree, fog, "FogColorRow", "Fog Color");
-    let fsw = color_swatch_btn(tree, state, "OpenColor_Fog", state.tools.fog_color);
-    tree.add_child(fr, fsw);
-    slider_row(tree, fog, "Slider_FogDensity", "Fog Density", state.tools.fog_density, 0.0, 0.15);
-    tree.add_child(body, fog);
+    let open_fog = !state.tools.light_folded.contains("LightSec_Fog");
+    component_header(tree, state, body, "LightSec_Fog", Some((ic::SPARKLES, pk::TEXT)), "Atmospheric Exponential Fog", open_fog, None);
+    if open_fog {
+        let fog = section_body(tree, "LightFogBody");
+        checkbox_row(tree, fog, "LightFogToggle", "Fog Enabled", state.tools.fog_enabled);
+        let fr = prop_row(tree, fog, "FogColorRow", "Fog Color");
+        let fsw = color_swatch_btn(tree, state, "OpenColor_Fog", state.tools.fog_color);
+        tree.add_child(fr, fsw);
+        slider_row(tree, fog, "Slider_FogDensity", "Fog Density", state.tools.fog_density, 0.0, 0.15);
+        tree.add_child(body, fog);
+    }
 }
 
 fn build_realtime_lights_tab(tree: &mut UiTree, body: UiNodeId, app: &App, state: &EditorState) {
-    component_header(tree, state, body, "LightSec_Sun", Some((ic::SUN, pk::IC_LIGHT)), "Sun Source (Directional)", true, None);
+    let open_sun = !state.tools.light_folded.contains("LightSec_Sun");
+    component_header(tree, state, body, "LightSec_Sun", Some((ic::SUN, pk::IC_LIGHT)), "Sun Source (Directional)", open_sun, None);
+    if open_sun {
     let sun_sec = section_body(tree, "LightSunBody");
     if let Some(sun_e) = find_sun_entity(app)
         && let Some(dl) = app.world.get::<DirectionalLight>(sun_e)
@@ -177,6 +214,7 @@ fn build_realtime_lights_tab(tree: &mut UiTree, body: UiNodeId, app: &App, state
         tree.add_child(sun_sec, add);
     }
     tree.add_child(body, sun_sec);
+    }
 
     let mut pts: Vec<(Entity, String, PointLight)> = Vec::new();
     for arch in app.world.archetypes().iter() {
@@ -191,7 +229,9 @@ fn build_realtime_lights_tab(tree: &mut UiTree, body: UiNodeId, app: &App, state
     pts.sort_by(|a, b| a.1.cmp(&b.1));
 
     let hdr_lbl = format!("Realtime Point Lights ({})", pts.len());
-    component_header(tree, state, body, "LightSec_Points", Some((ic::LIGHTBULB, pk::IC_LIGHT)), &hdr_lbl, true, Some(("CreateLightBtn", ic::PLUS)));
+    let open_pts = !state.tools.light_folded.contains("LightSec_Points");
+    component_header(tree, state, body, "LightSec_Points", Some((ic::LIGHTBULB, pk::IC_LIGHT)), &hdr_lbl, open_pts, Some(("CreateLightBtn", ic::PLUS)));
+    if open_pts {
     let psec = section_body(tree, "LightPointsBody");
     if pts.is_empty() {
         let emp = kit::text(tree, "LightPoints::empty", "No PointLights in scene", 11.5, pk::MUTED, FontKind::Sans, None);
@@ -227,27 +267,37 @@ fn build_realtime_lights_tab(tree: &mut UiTree, body: UiNodeId, app: &App, state
         }
     }
     tree.add_child(body, psec);
+    }
 }
 
 fn build_post_fx_tab(tree: &mut UiTree, body: UiNodeId, state: &EditorState) {
-    component_header(tree, state, body, "PostSec_Ibl", Some((ic::GLOBE, pk::INFO)), "Compute Cubemap IBL & AgX Exposure", true, None);
-    let ibl = section_body(tree, "PostIblBody");
-    slider_row(tree, ibl, "Slider_IblIntensity", "IBL Reflections", state.tools.ibl_intensity, 0.0, 2.5);
-    slider_row(tree, ibl, "Slider_ExposureEv", "Exposure (EV)", state.tools.exposure_ev, -3.0, 3.0);
-    tree.add_child(body, ibl);
+    let open_ibl = !state.tools.light_folded.contains("PostSec_Ibl");
+    component_header(tree, state, body, "PostSec_Ibl", Some((ic::GLOBE, pk::INFO)), "Compute Cubemap IBL & AgX Exposure", open_ibl, None);
+    if open_ibl {
+        let ibl = section_body(tree, "PostIblBody");
+        slider_row(tree, ibl, "Slider_IblIntensity", "IBL Reflections", state.tools.ibl_intensity, 0.0, 2.5);
+        slider_row(tree, ibl, "Slider_ExposureEv", "Exposure (EV)", state.tools.exposure_ev, -3.0, 3.0);
+        tree.add_child(body, ibl);
+    }
 
-    component_header(tree, state, body, "PostSec_Bloom", Some((ic::SPARKLES, pk::PINK)), "Dual-Kawase HDR Bloom", true, None);
-    let blm = section_body(tree, "PostBloomBody");
-    checkbox_row(tree, blm, "LightBloomToggle", "Bloom Enabled", state.tools.bloom_enabled);
-    slider_row(tree, blm, "Slider_BloomIntensity", "Intensity", state.tools.bloom_intensity, 0.0, 2.0);
-    slider_row(tree, blm, "Slider_BloomThreshold", "HDR Threshold", state.tools.bloom_threshold, 0.2, 3.0);
-    tree.add_child(body, blm);
+    let open_blm = !state.tools.light_folded.contains("PostSec_Bloom");
+    component_header(tree, state, body, "PostSec_Bloom", Some((ic::SPARKLES, pk::PINK)), "Dual-Kawase HDR Bloom", open_blm, None);
+    if open_blm {
+        let blm = section_body(tree, "PostBloomBody");
+        checkbox_row(tree, blm, "LightBloomToggle", "Bloom Enabled", state.tools.bloom_enabled);
+        slider_row(tree, blm, "Slider_BloomIntensity", "Intensity", state.tools.bloom_intensity, 0.0, 2.0);
+        slider_row(tree, blm, "Slider_BloomThreshold", "HDR Threshold", state.tools.bloom_threshold, 0.2, 3.0);
+        tree.add_child(body, blm);
+    }
 
-    component_header(tree, state, body, "PostSec_Ssao", Some((ic::LAYERS, pk::OK)), "Half-Res Compute SSAO", true, None);
-    let ao = section_body(tree, "PostSsaoBody");
-    checkbox_row(tree, ao, "LightSsaoToggle", "SSAO Enabled", state.tools.ssao_enabled);
-    slider_row(tree, ao, "Slider_SsaoRadius", "AO Radius (m)", state.tools.ssao_radius, 0.05, 1.5);
-    let rst = kit::text_btn(tree, state, "ResetPostFxBtn", Some(ic::ROTATE_CCW), "Reset Post-Processing Defaults", false, 24.0, true, false, pk::TEXT);
-    tree.add_child(ao, rst);
-    tree.add_child(body, ao);
+    let open_ao = !state.tools.light_folded.contains("PostSec_Ssao");
+    component_header(tree, state, body, "PostSec_Ssao", Some((ic::LAYERS, pk::OK)), "Half-Res Compute SSAO", open_ao, None);
+    if open_ao {
+        let ao = section_body(tree, "PostSsaoBody");
+        checkbox_row(tree, ao, "LightSsaoToggle", "SSAO Enabled", state.tools.ssao_enabled);
+        slider_row(tree, ao, "Slider_SsaoRadius", "AO Radius (m)", state.tools.ssao_radius, 0.05, 1.5);
+        let rst = kit::text_btn(tree, state, "ResetPostFxBtn", Some(ic::ROTATE_CCW), "Reset Post-Processing Defaults", false, 24.0, true, false, pk::TEXT);
+        tree.add_child(ao, rst);
+        tree.add_child(body, ao);
+    }
 }

@@ -140,6 +140,7 @@ impl GpuDevice {
 
         let mut required_limits = wgpu::Limits {
             max_texture_dimension_2d: adapter_limits.max_texture_dimension_2d.min(8192),
+            max_texture_array_layers: adapter_limits.max_texture_array_layers.min(512),
             max_storage_buffer_binding_size: adapter_limits
                 .max_storage_buffer_binding_size
                 .min(256 * 1024 * 1024),

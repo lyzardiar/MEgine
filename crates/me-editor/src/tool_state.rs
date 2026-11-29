@@ -4,7 +4,13 @@
 //! - `Animator`: Blueprint state-machine pan/selection, `Layers | Parameters` sidebar, interactive transition authoring
 //! - `Lighting`: 3-tab `Environment | Realtime Lights | Post-Processing` controls (Fog, IBL, Bloom, SSAO, Exposure).
 
-use std::collections::{HashSet, VecDeque};
+use me_anim::{AnimatorController, TimelinePlayer};
+use me_app::App;
+use me_audio::{AudioListener, AudioSource};
+use me_ecs::Entity;
+use me_physics::{Collider3D, RigidBody3D};
+use std::cell::Cell;
+use std::collections::{HashMap, HashSet, VecDeque};
 
 pub const MAX_PROFILER_FRAMES: usize = 64;
 
@@ -260,6 +266,85 @@ pub enum LightingTab {
     PostProcessing,
 }
 
+#[derive(Default)]
+pub struct PlayModeRuntimeBackup {
+    pub selected_stable_id: Option<u64>,
+    pub rigid_bodies: Vec<(u64, RigidBody3D)>,
+    pub colliders: Vec<(u64, Collider3D)>,
+    pub audio_sources: Vec<(u64, AudioSource)>,
+    pub audio_listeners: Vec<u64>,
+    pub timelines: Vec<(u64, TimelinePlayer)>,
+    pub animators: Vec<(u64, AnimatorController)>,
+}
+
+impl PlayModeRuntimeBackup {
+    pub fn capture(app: &App, selected: Option<Entity>) -> Self {
+        let mut out = Self {
+            selected_stable_id: selected.map(|e| e.to_bits()),
+            ..Default::default()
+        };
+        for arch in app.world.archetypes().iter() {
+            for ent in arch.entities() {
+                let e = ent.id();
+                let bits = e.to_bits();
+                if let Some(&rb) = app.world.get::<RigidBody3D>(e) {
+                    out.rigid_bodies.push((bits, rb));
+                }
+                if let Some(&col) = app.world.get::<Collider3D>(e) {
+                    out.colliders.push((bits, col));
+                }
+                if let Some(src) = app.world.get::<AudioSource>(e) {
+                    out.audio_sources.push((bits, src.clone()));
+                }
+                if app.world.get::<AudioListener>(e).is_some() {
+                    out.audio_listeners.push(bits);
+                }
+                if let Some(tl) = app.world.get::<TimelinePlayer>(e) {
+                    out.timelines.push((bits, tl.clone()));
+                }
+                if let Some(ctrl) = app.world.get::<AnimatorController>(e) {
+                    out.animators.push((bits, ctrl.clone()));
+                }
+            }
+        }
+        out
+    }
+
+    pub fn restore(self, app: &mut App, id_map: &HashMap<u64, Entity>) -> Option<Entity> {
+        for (bits, rb) in self.rigid_bodies {
+            if let Some(&e) = id_map.get(&bits) {
+                app.world.entity_mut(e).insert(rb);
+            }
+        }
+        for (bits, col) in self.colliders {
+            if let Some(&e) = id_map.get(&bits) {
+                app.world.entity_mut(e).insert(col);
+            }
+        }
+        for (bits, src) in self.audio_sources {
+            if let Some(&e) = id_map.get(&bits) {
+                app.world.entity_mut(e).insert(src);
+            }
+        }
+        for bits in self.audio_listeners {
+            if let Some(&e) = id_map.get(&bits) {
+                app.world.entity_mut(e).insert(AudioListener);
+            }
+        }
+        for (bits, tl) in self.timelines {
+            if let Some(&e) = id_map.get(&bits) {
+                app.world.entity_mut(e).insert(tl);
+            }
+        }
+        for (bits, ctrl) in self.animators {
+            if let Some(&e) = id_map.get(&bits) {
+                app.world.entity_mut(e).insert(ctrl);
+            }
+        }
+        self.selected_stable_id.and_then(|b| id_map.get(&b).copied())
+    }
+}
+
 pub struct ToolWindowState {
     // Profiler
     pub prof_frame_counter: u64,
@@ -290,6 +375,9 @@ pub struct ToolWindowState {
 
     // Lighting Environment & PostFX
     pub light_tab: LightingTab,
+    pub light_scroll: f32,
+    pub light_scroll_max: Cell<f32>,
+    pub light_folded: HashSet<String>,
     pub ambient_intensity: f32,
     pub fog_enabled: bool,
     pub fog_color: [f32; 4],
@@ -301,6 +389,7 @@ pub struct ToolWindowState {
     pub ssao_enabled: bool,
     pub ssao_radius: f32,
     pub exposure_ev: f32,
+    pub play_backup: Option<PlayModeRuntimeBackup>,
 }
 
 impl Default for ToolWindowState {
@@ -328,6 +417,9 @@ impl Default for ToolWindowState {
             anim_live_link: true,
             anim_pending_src: None,
             light_tab: LightingTab::Environment,
+            light_scroll: 0.0,
+            light_scroll_max: Cell::new(0.0),
+            light_folded: HashSet::new(),
             ambient_intensity: 1.0,
             fog_enabled: true,
             fog_color: [0.42, 0.48, 0.58, 1.0],
@@ -339,6 +431,7 @@ impl Default for ToolWindowState {
             ssao_enabled: true,
             ssao_radius: 0.45,
             exposure_ev: 0.0,
+            play_backup: None,
         }
     }
 }
