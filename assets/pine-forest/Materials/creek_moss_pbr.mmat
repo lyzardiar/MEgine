@@ -1,0 +1,27 @@
+{
+  "version": 10,
+  "name": "Wet Mossy Streambed",
+  "shader": "pbr",
+  "surface": "opaque",
+  "alpha_cutoff": 0.45,
+  "base_color": [
+    0.68,
+    0.76,
+    0.64,
+    1.0
+  ],
+  "metallic": 0.0,
+  "roughness": 0.4,
+  "emissive": [
+    0.0,
+    0.0,
+    0.0
+  ],
+  "emissive_strength": 1.0,
+  "double_sided": false,
+  "base_color_texture": "Assets/Textures/creek_moss_base.jpg",
+  "normal_texture": "Assets/Textures/creek_moss_norm.jpg",
+  "normal_scale": 1.15,
+  "metallic_roughness_texture": "Assets/Textures/creek_moss_orm.jpg",
+  "emissive_texture": ""
+}

@@ -1,0 +1,27 @@
+{
+  "version": 10,
+  "name": "Polished Dark Gallery Floor",
+  "shader": "pbr",
+  "surface": "opaque",
+  "alpha_cutoff": 0.5,
+  "base_color": [
+    0.052,
+    0.056,
+    0.066,
+    1.0
+  ],
+  "metallic": 0.12,
+  "roughness": 0.19,
+  "emissive": [
+    0.0,
+    0.0,
+    0.0
+  ],
+  "emissive_strength": 1.0,
+  "double_sided": false,
+  "base_color_texture": "",
+  "normal_texture": "Assets/Textures/slate_norm.jpg",
+  "normal_scale": 0.18,
+  "metallic_roughness_texture": "",
+  "emissive_texture": ""
+}

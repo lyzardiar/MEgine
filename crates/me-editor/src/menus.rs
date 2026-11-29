@@ -52,6 +52,23 @@ pub fn attach_active_popover(
             vec![
                 item("ResetDefaultSceneBtn", Some(ic::FILE), "New Scene", "Ctrl+N"),
                 item("SaveSceneBtn", Some(ic::SAVE), "Save Scene", "Ctrl+S"),
+                submenu(
+                    "file-samples",
+                    Some(ic::SPARKLES),
+                    "Open Sample Scene",
+                    vec![
+                        item("LoadPbrGalleryBtn", Some(ic::SHAPES), "PBR Showcase (Gallery)", ""),
+                        item("LoadPbrCalibBtn", Some(ic::GRID_3X3), "PBR Showcase (Calibration)", ""),
+                        MenuEntry::Separator,
+                        item("LoadForestMorningBtn", Some(ic::GLOBE), "Pine Forest (Golden Morning)", ""),
+                        item("LoadForestMistyBtn", Some(ic::FLAME), "Pine Forest (Misty Twilight)", ""),
+                        MenuEntry::Separator,
+                        item("LoadSunTempleBtn", Some(ic::SUN), "ORCA Sun Temple (Interior)", ""),
+                        item("LoadSunTempleExtBtn", Some(ic::COMPASS), "ORCA Sun Temple (Exterior)", ""),
+                        item("LoadBistroDayBtn", Some(ic::STAR), "ORCA Bistro (Daylight)", ""),
+                        item("LoadBistroNightBtn", Some(ic::LIGHTBULB), "ORCA Bistro (Night)", ""),
+                    ],
+                ),
                 MenuEntry::Separator,
                 item("OpenBuildSettingsBtn", Some(ic::PACKAGE), "Build Settings...", "Ctrl+Shift+B"),
                 MenuEntry::Separator,

@@ -32,6 +32,9 @@ pub struct LoadedOrcaScene {
     pub bloom_intensity: f32,
     pub bloom_threshold: f32,
     pub ssao_radius: f32,
+    pub fog_enabled: bool,
+    pub fog_color: [f32; 4],
+    pub fog_density: f32,
     pub load_ms: f64,
     pub first_mesh_name: Option<String>,
     pub assets_dir: PathBuf,
@@ -123,6 +126,22 @@ struct V1EnvLight {
     texture: String,
     #[serde(default)]
     exposure: f32,
+    #[serde(default)]
+    ambient_intensity: Option<f32>,
+    #[serde(default)]
+    ibl_intensity: Option<f32>,
+    #[serde(default)]
+    bloom_intensity: Option<f32>,
+    #[serde(default)]
+    bloom_threshold: Option<f32>,
+    #[serde(default)]
+    ssao_radius: Option<f32>,
+    #[serde(default)]
+    fog_color: Option<[f32; 4]>,
+    #[serde(default)]
+    fog_density: Option<f32>,
+    #[serde(default)]
+    hdr_mode: String,
 }
 
 #[derive(Deserialize)]
@@ -568,13 +587,17 @@ fn load_orca_mscene(
     let mut bloom_intensity = 0.16f32;
     let mut bloom_threshold = 1.25f32;
     let mut ssao_radius = 0.42f32;
+    let mut fog_enabled = false;
+    let mut fog_color = [0.46, 0.56, 0.72, 1.0];
+    let mut fog_density = 0.0f32;
     let mut uploaded_hdr = false;
     let mut total_tris = 0usize;
     let mut count = 0usize;
     let mut point_light_count = 0usize;
     let mut first_mesh_name: Option<String> = None;
 
-    let is_night = scene_file.eq_ignore_ascii_case("Night.mscene");
+    let is_orca = sample_rel.contains("suntemple") || sample_rel.contains("bistro");
+    let is_night = is_orca && scene_file.eq_ignore_ascii_case("Night.mscene");
     let is_suntemple_interior =
         sample_rel.contains("suntemple") && scene_file.eq_ignore_ascii_case("Main.mscene");
     let is_bistro_day = sample_rel.contains("bistro") && !is_night;
@@ -619,8 +642,10 @@ fn load_orca_mscene(
                 (dl.intensity * 4.2).clamp(0.75, 0.98)
             } else if is_bistro_day {
                 dl.intensity * 0.88
-            } else {
+            } else if is_orca {
                 dl.intensity * 0.72
+            } else {
+                dl.intensity
             };
             app.world.spawn((
                 SceneName(ent.name.clone()),
@@ -637,16 +662,15 @@ fn load_orca_mscene(
         if let Some(ref pl) = ent.components.point_light {
             point_light_count += 1;
             let pt_mul = if is_night {
-                // Keep hero shadow-casting streetlamps bold while keeping secondary unshadowed
-                // string-lights subtle so real streetlamp & moonlight shadows carve crisp contrast.
                 if pl.intensity >= 20.0 { 1.32 } else { 0.08 }
             } else if is_bistro_day {
                 1.15
             } else if is_suntemple_interior {
-                // Warm firepit accent without staining Winged Victory's silver belly bright orange
                 0.52
-            } else {
+            } else if is_orca {
                 0.85
+            } else {
+                1.0
             };
             app.world.spawn((
                 SceneName(ent.name.clone()),
@@ -661,9 +685,12 @@ fn load_orca_mscene(
         }
 
         if let Some(ref env) = ent.components.env_light {
+            let is_forest_misty = env.hdr_mode == "forest_misty";
             if let Some(hdr_path) = resolve_asset_rel(&assets_dir, &env.texture) {
                 let mode_tag = if is_night {
                     "hdr_v4_bistro_night"
+                } else if is_forest_misty {
+                    "hdr_v4_forest_misty"
                 } else if is_suntemple_interior {
                     "hdr_v4_suntemple_rotunda"
                 } else if is_bistro_day {
@@ -673,10 +700,16 @@ fn load_orca_mscene(
                 };
                 if let Some(hdr_f16) = load_or_prepare_hdr_f16(&cache_root, &hdr_path, mode_tag, |w, h, rgba32f| {
                     if is_night {
-                        for px in rgba32f.chunks_exact_mut(4) {
+                        for px in rgba32f.as_chunks_mut::<4>().0 {
                             px[0] *= 0.018;
                             px[1] *= 0.032;
                             px[2] *= 0.088;
+                        }
+                    } else if is_forest_misty {
+                        for px in rgba32f.as_chunks_mut::<4>().0 {
+                            px[0] *= 0.042;
+                            px[1] *= 0.095;
+                            px[2] *= 0.165;
                         }
                     } else if is_suntemple_interior {
                         // Clean, continuous UE4 rotunda reflection capture: bright sunlit dome
@@ -772,6 +805,16 @@ fn load_orca_mscene(
             } else {
                 0.42
             };
+            if let Some(v) = env.ambient_intensity { ambient_intensity = v; }
+            if let Some(v) = env.ibl_intensity { ibl_intensity = v; }
+            if let Some(v) = env.bloom_intensity { bloom_intensity = v; }
+            if let Some(v) = env.bloom_threshold { bloom_threshold = v; }
+            if let Some(v) = env.ssao_radius { ssao_radius = v; }
+            if let Some(fc) = env.fog_color { fog_color = fc; }
+            if let Some(fd) = env.fog_density {
+                fog_density = fd.max(0.0);
+                fog_enabled = fog_density > 0.0001;
+            }
         }
 
         if let Some(ref mr) = ent.components.mesh_renderer
@@ -897,6 +940,9 @@ fn load_orca_mscene(
         bloom_intensity,
         bloom_threshold,
         ssao_radius,
+        fog_enabled,
+        fog_color,
+        fog_density,
         load_ms,
         first_mesh_name,
         assets_dir,

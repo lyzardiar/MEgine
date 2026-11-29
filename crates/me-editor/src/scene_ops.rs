@@ -595,8 +595,9 @@ impl EditorState {
         self.tools.bloom_threshold = loaded.bloom_threshold;
         self.tools.ssao_enabled = true;
         self.tools.ssao_radius = loaded.ssao_radius;
-        self.tools.fog_enabled = false;
-        self.tools.fog_density = 0.0;
+        self.tools.fog_enabled = loaded.fog_enabled;
+        self.tools.fog_color = loaded.fog_color;
+        self.tools.fog_density = loaded.fog_density;
         self.scene_is_2d = false;
         self.scene_is_iso = false;
         self.scene_cam_fov = loaded.cam_fov;
@@ -665,6 +666,16 @@ impl EditorState {
             Ok(loaded) => self.apply_loaded_orca_scene(app, loaded),
             Err(err) => self.log("ERR", err),
         }
+    }
+
+    pub fn load_sample_preset(
+        &mut self,
+        rel_scene: &str,
+        app: &mut App,
+        renderer: Option<&mut SceneRenderer>,
+    ) {
+        let p = self.project_root.join(rel_scene);
+        self.load_mscene_path_into_viewport(&p, app, renderer);
     }
 }
 

@@ -312,6 +312,16 @@ pub fn run_capture_editor(out_path: &Path, args: &[String]) {
         editor_state.load_bistro_day_into_viewport(&mut app, Some(&mut compositor.scene_renderer));
     } else if args.iter().any(|a| a == "--bistro-night") {
         editor_state.load_bistro_night_into_viewport(&mut app, Some(&mut compositor.scene_renderer));
+    } else if args.iter().any(|a| a == "--pbr-showcase") {
+        editor_state.load_sample_preset("assets/pbr-showcase/scenes/Main.mscene", &mut app, Some(&mut compositor.scene_renderer));
+    } else if args.iter().any(|a| a == "--pbr-calibration") {
+        editor_state.load_sample_preset("assets/pbr-showcase/scenes/Calibration.mscene", &mut app, Some(&mut compositor.scene_renderer));
+    } else if args.iter().any(|a| a == "--forest") {
+        editor_state.load_sample_preset("assets/pine-forest/scenes/Main.mscene", &mut app, Some(&mut compositor.scene_renderer));
+    } else if args.iter().any(|a| a == "--forest-misty") {
+        editor_state.load_sample_preset("assets/pine-forest/scenes/Misty.mscene", &mut app, Some(&mut compositor.scene_renderer));
+    } else if let Some(sc_rel) = arg_value(args, "--mscene") {
+        editor_state.load_sample_preset(sc_rel, &mut app, Some(&mut compositor.scene_renderer));
     }
     let mut use_editor_cam = false;
     if let (Some(p), Some(t)) = (arg_value(args, "--cam-pos"), arg_value(args, "--cam-target")) {

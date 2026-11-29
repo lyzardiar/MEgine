@@ -1,0 +1,1671 @@
+{
+  "version": 2,
+  "name": "Khronos PBR Showcase (Calibration Matrix)",
+  "world": {
+    "entities": [
+      {
+        "entity": 1,
+        "name": "Main Camera",
+        "parent": null,
+        "siblingIndex": 0,
+        "active": true,
+        "components": {
+          "Transform": {
+            "position": [
+              0.0,
+              2.35,
+              6.35
+            ],
+            "rotation": [
+              -0.039279,
+              -0.0,
+              -0.0,
+              0.999228
+            ],
+            "scale": [
+              1.0,
+              1.0,
+              1.0
+            ]
+          },
+          "Camera3D": {
+            "fov_y_degrees": 42.0,
+            "near": 0.1,
+            "far": 300.0,
+            "primary": true,
+            "clear_flags": "skybox"
+          },
+          "AudioListener": {
+            "primary": true
+          }
+        }
+      },
+      {
+        "entity": 2,
+        "name": "Studio Calibration Key",
+        "parent": null,
+        "siblingIndex": 1,
+        "active": true,
+        "components": {
+          "Transform": {
+            "position": [
+              0.0,
+              25.0,
+              0.0
+            ],
+            "rotation": [
+              -0.315897,
+              -0.228742,
+              -0.078762,
+              0.917433
+            ],
+            "scale": [
+              1.0,
+              1.0,
+              1.0
+            ]
+          },
+          "DirectionalLight": {
+            "color": [
+              1.0,
+              0.98,
+              0.95,
+              1.0
+            ],
+            "intensity": 3.2,
+            "cast_shadows": true
+          }
+        }
+      },
+      {
+        "entity": 3,
+        "name": "Studio Softbox HDRI",
+        "parent": null,
+        "siblingIndex": 2,
+        "active": true,
+        "components": {
+          "Transform": {
+            "position": [
+              0.0,
+              0.0,
+              0.0
+            ],
+            "rotation": [
+              0.0,
+              0.0,
+              0.0,
+              1.0
+            ],
+            "scale": [
+              1.0,
+              1.0,
+              1.0
+            ]
+          },
+          "EnvironmentLight": {
+            "texture": "Assets/Textures/studio_small_09_2k.hdr",
+            "diffuse_intensity": 0.3,
+            "specular_intensity": 1.05,
+            "exposure": 0.04,
+            "ambient_intensity": 0.26,
+            "ibl_intensity": 1.12,
+            "bloom_intensity": 0.18,
+            "bloom_threshold": 1.2,
+            "ssao_radius": 0.38
+          }
+        }
+      },
+      {
+        "entity": 4,
+        "name": "Studio_Floor",
+        "parent": null,
+        "siblingIndex": 3,
+        "active": true,
+        "components": {
+          "Transform": {
+            "position": [
+              0.0,
+              -0.08,
+              0.0
+            ],
+            "rotation": [
+              0.0,
+              0.0,
+              0.0,
+              1.0
+            ],
+            "scale": [
+              1.0,
+              1.0,
+              1.0
+            ]
+          },
+          "MeshRenderer": {
+            "mesh": "Assets/Models/studio_floor.glb",
+            "material": "Assets/Materials/studio_floor_pbr.mmat",
+            "cast_shadows": false,
+            "receive_shadows": true
+          }
+        }
+      },
+      {
+        "entity": 5,
+        "name": "Sphere_gold_R0",
+        "parent": null,
+        "siblingIndex": 4,
+        "active": true,
+        "components": {
+          "Transform": {
+            "position": [
+              -2.46,
+              3.36,
+              -0.35
+            ],
+            "rotation": [
+              0.0,
+              0.0,
+              0.0,
+              1.0
+            ],
+            "scale": [
+              0.92,
+              0.92,
+              0.92
+            ]
+          },
+          "MeshRenderer": {
+            "mesh": "Assets/Models/calib_sphere.glb",
+            "material": "Assets/Materials/calib_gold_r0.mmat",
+            "cast_shadows": true,
+            "receive_shadows": true
+          }
+        }
+      },
+      {
+        "entity": 6,
+        "name": "Sphere_gold_R1",
+        "parent": null,
+        "siblingIndex": 5,
+        "active": true,
+        "components": {
+          "Transform": {
+            "position": [
+              -1.64,
+              3.36,
+              -0.35
+            ],
+            "rotation": [
+              0.0,
+              0.0,
+              0.0,
+              1.0
+            ],
+            "scale": [
+              0.92,
+              0.92,
+              0.92
+            ]
+          },
+          "MeshRenderer": {
+            "mesh": "Assets/Models/calib_sphere.glb",
+            "material": "Assets/Materials/calib_gold_r1.mmat",
+            "cast_shadows": true,
+            "receive_shadows": true
+          }
+        }
+      },
+      {
+        "entity": 7,
+        "name": "Sphere_gold_R2",
+        "parent": null,
+        "siblingIndex": 6,
+        "active": true,
+        "components": {
+          "Transform": {
+            "position": [
+              -0.82,
+              3.36,
+              -0.35
+            ],
+            "rotation": [
+              0.0,
+              0.0,
+              0.0,
+              1.0
+            ],
+            "scale": [
+              0.92,
+              0.92,
+              0.92
+            ]
+          },
+          "MeshRenderer": {
+            "mesh": "Assets/Models/calib_sphere.glb",
+            "material": "Assets/Materials/calib_gold_r2.mmat",
+            "cast_shadows": true,
+            "receive_shadows": true
+          }
+        }
+      },
+      {
+        "entity": 8,
+        "name": "Sphere_gold_R3",
+        "parent": null,
+        "siblingIndex": 7,
+        "active": true,
+        "components": {
+          "Transform": {
+            "position": [
+              0.0,
+              3.36,
+              -0.35
+            ],
+            "rotation": [
+              0.0,
+              0.0,
+              0.0,
+              1.0
+            ],
+            "scale": [
+              0.92,
+              0.92,
+              0.92
+            ]
+          },
+          "MeshRenderer": {
+            "mesh": "Assets/Models/calib_sphere.glb",
+            "material": "Assets/Materials/calib_gold_r3.mmat",
+            "cast_shadows": true,
+            "receive_shadows": true
+          }
+        }
+      },
+      {
+        "entity": 9,
+        "name": "Sphere_gold_R4",
+        "parent": null,
+        "siblingIndex": 8,
+        "active": true,
+        "components": {
+          "Transform": {
+            "position": [
+              0.82,
+              3.36,
+              -0.35
+            ],
+            "rotation": [
+              0.0,
+              0.0,
+              0.0,
+              1.0
+            ],
+            "scale": [
+              0.92,
+              0.92,
+              0.92
+            ]
+          },
+          "MeshRenderer": {
+            "mesh": "Assets/Models/calib_sphere.glb",
+            "material": "Assets/Materials/calib_gold_r4.mmat",
+            "cast_shadows": true,
+            "receive_shadows": true
+          }
+        }
+      },
+      {
+        "entity": 10,
+        "name": "Sphere_gold_R5",
+        "parent": null,
+        "siblingIndex": 9,
+        "active": true,
+        "components": {
+          "Transform": {
+            "position": [
+              1.64,
+              3.36,
+              -0.35
+            ],
+            "rotation": [
+              0.0,
+              0.0,
+              0.0,
+              1.0
+            ],
+            "scale": [
+              0.92,
+              0.92,
+              0.92
+            ]
+          },
+          "MeshRenderer": {
+            "mesh": "Assets/Models/calib_sphere.glb",
+            "material": "Assets/Materials/calib_gold_r5.mmat",
+            "cast_shadows": true,
+            "receive_shadows": true
+          }
+        }
+      },
+      {
+        "entity": 11,
+        "name": "Sphere_gold_R6",
+        "parent": null,
+        "siblingIndex": 10,
+        "active": true,
+        "components": {
+          "Transform": {
+            "position": [
+              2.46,
+              3.36,
+              -0.35
+            ],
+            "rotation": [
+              0.0,
+              0.0,
+              0.0,
+              1.0
+            ],
+            "scale": [
+              0.92,
+              0.92,
+              0.92
+            ]
+          },
+          "MeshRenderer": {
+            "mesh": "Assets/Models/calib_sphere.glb",
+            "material": "Assets/Materials/calib_gold_r6.mmat",
+            "cast_shadows": true,
+            "receive_shadows": true
+          }
+        }
+      },
+      {
+        "entity": 12,
+        "name": "Sphere_chrome_R0",
+        "parent": null,
+        "siblingIndex": 11,
+        "active": true,
+        "components": {
+          "Transform": {
+            "position": [
+              -2.46,
+              2.6,
+              -0.35
+            ],
+            "rotation": [
+              0.0,
+              0.0,
+              0.0,
+              1.0
+            ],
+            "scale": [
+              0.92,
+              0.92,
+              0.92
+            ]
+          },
+          "MeshRenderer": {
+            "mesh": "Assets/Models/calib_sphere.glb",
+            "material": "Assets/Materials/calib_chrome_r0.mmat",
+            "cast_shadows": true,
+            "receive_shadows": true
+          }
+        }
+      },
+      {
+        "entity": 13,
+        "name": "Sphere_chrome_R1",
+        "parent": null,
+        "siblingIndex": 12,
+        "active": true,
+        "components": {
+          "Transform": {
+            "position": [
+              -1.64,
+              2.6,
+              -0.35
+            ],
+            "rotation": [
+              0.0,
+              0.0,
+              0.0,
+              1.0
+            ],
+            "scale": [
+              0.92,
+              0.92,
+              0.92
+            ]
+          },
+          "MeshRenderer": {
+            "mesh": "Assets/Models/calib_sphere.glb",
+            "material": "Assets/Materials/calib_chrome_r1.mmat",
+            "cast_shadows": true,
+            "receive_shadows": true
+          }
+        }
+      },
+      {
+        "entity": 14,
+        "name": "Sphere_chrome_R2",
+        "parent": null,
+        "siblingIndex": 13,
+        "active": true,
+        "components": {
+          "Transform": {
+            "position": [
+              -0.82,
+              2.6,
+              -0.35
+            ],
+            "rotation": [
+              0.0,
+              0.0,
+              0.0,
+              1.0
+            ],
+            "scale": [
+              0.92,
+              0.92,
+              0.92
+            ]
+          },
+          "MeshRenderer": {
+            "mesh": "Assets/Models/calib_sphere.glb",
+            "material": "Assets/Materials/calib_chrome_r2.mmat",
+            "cast_shadows": true,
+            "receive_shadows": true
+          }
+        }
+      },
+      {
+        "entity": 15,
+        "name": "Sphere_chrome_R3",
+        "parent": null,
+        "siblingIndex": 14,
+        "active": true,
+        "components": {
+          "Transform": {
+            "position": [
+              0.0,
+              2.6,
+              -0.35
+            ],
+            "rotation": [
+              0.0,
+              0.0,
+              0.0,
+              1.0
+            ],
+            "scale": [
+              0.92,
+              0.92,
+              0.92
+            ]
+          },
+          "MeshRenderer": {
+            "mesh": "Assets/Models/calib_sphere.glb",
+            "material": "Assets/Materials/calib_chrome_r3.mmat",
+            "cast_shadows": true,
+            "receive_shadows": true
+          }
+        }
+      },
+      {
+        "entity": 16,
+        "name": "Sphere_chrome_R4",
+        "parent": null,
+        "siblingIndex": 15,
+        "active": true,
+        "components": {
+          "Transform": {
+            "position": [
+              0.82,
+              2.6,
+              -0.35
+            ],
+            "rotation": [
+              0.0,
+              0.0,
+              0.0,
+              1.0
+            ],
+            "scale": [
+              0.92,
+              0.92,
+              0.92
+            ]
+          },
+          "MeshRenderer": {
+            "mesh": "Assets/Models/calib_sphere.glb",
+            "material": "Assets/Materials/calib_chrome_r4.mmat",
+            "cast_shadows": true,
+            "receive_shadows": true
+          }
+        }
+      },
+      {
+        "entity": 17,
+        "name": "Sphere_chrome_R5",
+        "parent": null,
+        "siblingIndex": 16,
+        "active": true,
+        "components": {
+          "Transform": {
+            "position": [
+              1.64,
+              2.6,
+              -0.35
+            ],
+            "rotation": [
+              0.0,
+              0.0,
+              0.0,
+              1.0
+            ],
+            "scale": [
+              0.92,
+              0.92,
+              0.92
+            ]
+          },
+          "MeshRenderer": {
+            "mesh": "Assets/Models/calib_sphere.glb",
+            "material": "Assets/Materials/calib_chrome_r5.mmat",
+            "cast_shadows": true,
+            "receive_shadows": true
+          }
+        }
+      },
+      {
+        "entity": 18,
+        "name": "Sphere_chrome_R6",
+        "parent": null,
+        "siblingIndex": 17,
+        "active": true,
+        "components": {
+          "Transform": {
+            "position": [
+              2.46,
+              2.6,
+              -0.35
+            ],
+            "rotation": [
+              0.0,
+              0.0,
+              0.0,
+              1.0
+            ],
+            "scale": [
+              0.92,
+              0.92,
+              0.92
+            ]
+          },
+          "MeshRenderer": {
+            "mesh": "Assets/Models/calib_sphere.glb",
+            "material": "Assets/Materials/calib_chrome_r6.mmat",
+            "cast_shadows": true,
+            "receive_shadows": true
+          }
+        }
+      },
+      {
+        "entity": 19,
+        "name": "Sphere_copper_R0",
+        "parent": null,
+        "siblingIndex": 18,
+        "active": true,
+        "components": {
+          "Transform": {
+            "position": [
+              -2.46,
+              1.84,
+              -0.35
+            ],
+            "rotation": [
+              0.0,
+              0.0,
+              0.0,
+              1.0
+            ],
+            "scale": [
+              0.92,
+              0.92,
+              0.92
+            ]
+          },
+          "MeshRenderer": {
+            "mesh": "Assets/Models/calib_sphere.glb",
+            "material": "Assets/Materials/calib_copper_r0.mmat",
+            "cast_shadows": true,
+            "receive_shadows": true
+          }
+        }
+      },
+      {
+        "entity": 20,
+        "name": "Sphere_copper_R1",
+        "parent": null,
+        "siblingIndex": 19,
+        "active": true,
+        "components": {
+          "Transform": {
+            "position": [
+              -1.64,
+              1.84,
+              -0.35
+            ],
+            "rotation": [
+              0.0,
+              0.0,
+              0.0,
+              1.0
+            ],
+            "scale": [
+              0.92,
+              0.92,
+              0.92
+            ]
+          },
+          "MeshRenderer": {
+            "mesh": "Assets/Models/calib_sphere.glb",
+            "material": "Assets/Materials/calib_copper_r1.mmat",
+            "cast_shadows": true,
+            "receive_shadows": true
+          }
+        }
+      },
+      {
+        "entity": 21,
+        "name": "Sphere_copper_R2",
+        "parent": null,
+        "siblingIndex": 20,
+        "active": true,
+        "components": {
+          "Transform": {
+            "position": [
+              -0.82,
+              1.84,
+              -0.35
+            ],
+            "rotation": [
+              0.0,
+              0.0,
+              0.0,
+              1.0
+            ],
+            "scale": [
+              0.92,
+              0.92,
+              0.92
+            ]
+          },
+          "MeshRenderer": {
+            "mesh": "Assets/Models/calib_sphere.glb",
+            "material": "Assets/Materials/calib_copper_r2.mmat",
+            "cast_shadows": true,
+            "receive_shadows": true
+          }
+        }
+      },
+      {
+        "entity": 22,
+        "name": "Sphere_copper_R3",
+        "parent": null,
+        "siblingIndex": 21,
+        "active": true,
+        "components": {
+          "Transform": {
+            "position": [
+              0.0,
+              1.84,
+              -0.35
+            ],
+            "rotation": [
+              0.0,
+              0.0,
+              0.0,
+              1.0
+            ],
+            "scale": [
+              0.92,
+              0.92,
+              0.92
+            ]
+          },
+          "MeshRenderer": {
+            "mesh": "Assets/Models/calib_sphere.glb",
+            "material": "Assets/Materials/calib_copper_r3.mmat",
+            "cast_shadows": true,
+            "receive_shadows": true
+          }
+        }
+      },
+      {
+        "entity": 23,
+        "name": "Sphere_copper_R4",
+        "parent": null,
+        "siblingIndex": 22,
+        "active": true,
+        "components": {
+          "Transform": {
+            "position": [
+              0.82,
+              1.84,
+              -0.35
+            ],
+            "rotation": [
+              0.0,
+              0.0,
+              0.0,
+              1.0
+            ],
+            "scale": [
+              0.92,
+              0.92,
+              0.92
+            ]
+          },
+          "MeshRenderer": {
+            "mesh": "Assets/Models/calib_sphere.glb",
+            "material": "Assets/Materials/calib_copper_r4.mmat",
+            "cast_shadows": true,
+            "receive_shadows": true
+          }
+        }
+      },
+      {
+        "entity": 24,
+        "name": "Sphere_copper_R5",
+        "parent": null,
+        "siblingIndex": 23,
+        "active": true,
+        "components": {
+          "Transform": {
+            "position": [
+              1.64,
+              1.84,
+              -0.35
+            ],
+            "rotation": [
+              0.0,
+              0.0,
+              0.0,
+              1.0
+            ],
+            "scale": [
+              0.92,
+              0.92,
+              0.92
+            ]
+          },
+          "MeshRenderer": {
+            "mesh": "Assets/Models/calib_sphere.glb",
+            "material": "Assets/Materials/calib_copper_r5.mmat",
+            "cast_shadows": true,
+            "receive_shadows": true
+          }
+        }
+      },
+      {
+        "entity": 25,
+        "name": "Sphere_copper_R6",
+        "parent": null,
+        "siblingIndex": 24,
+        "active": true,
+        "components": {
+          "Transform": {
+            "position": [
+              2.46,
+              1.84,
+              -0.35
+            ],
+            "rotation": [
+              0.0,
+              0.0,
+              0.0,
+              1.0
+            ],
+            "scale": [
+              0.92,
+              0.92,
+              0.92
+            ]
+          },
+          "MeshRenderer": {
+            "mesh": "Assets/Models/calib_sphere.glb",
+            "material": "Assets/Materials/calib_copper_r6.mmat",
+            "cast_shadows": true,
+            "receive_shadows": true
+          }
+        }
+      },
+      {
+        "entity": 26,
+        "name": "Sphere_cobalt_R0",
+        "parent": null,
+        "siblingIndex": 25,
+        "active": true,
+        "components": {
+          "Transform": {
+            "position": [
+              -2.46,
+              1.08,
+              -0.35
+            ],
+            "rotation": [
+              0.0,
+              0.0,
+              0.0,
+              1.0
+            ],
+            "scale": [
+              0.92,
+              0.92,
+              0.92
+            ]
+          },
+          "MeshRenderer": {
+            "mesh": "Assets/Models/calib_sphere.glb",
+            "material": "Assets/Materials/calib_cobalt_r0.mmat",
+            "cast_shadows": true,
+            "receive_shadows": true
+          }
+        }
+      },
+      {
+        "entity": 27,
+        "name": "Sphere_cobalt_R1",
+        "parent": null,
+        "siblingIndex": 26,
+        "active": true,
+        "components": {
+          "Transform": {
+            "position": [
+              -1.64,
+              1.08,
+              -0.35
+            ],
+            "rotation": [
+              0.0,
+              0.0,
+              0.0,
+              1.0
+            ],
+            "scale": [
+              0.92,
+              0.92,
+              0.92
+            ]
+          },
+          "MeshRenderer": {
+            "mesh": "Assets/Models/calib_sphere.glb",
+            "material": "Assets/Materials/calib_cobalt_r1.mmat",
+            "cast_shadows": true,
+            "receive_shadows": true
+          }
+        }
+      },
+      {
+        "entity": 28,
+        "name": "Sphere_cobalt_R2",
+        "parent": null,
+        "siblingIndex": 27,
+        "active": true,
+        "components": {
+          "Transform": {
+            "position": [
+              -0.82,
+              1.08,
+              -0.35
+            ],
+            "rotation": [
+              0.0,
+              0.0,
+              0.0,
+              1.0
+            ],
+            "scale": [
+              0.92,
+              0.92,
+              0.92
+            ]
+          },
+          "MeshRenderer": {
+            "mesh": "Assets/Models/calib_sphere.glb",
+            "material": "Assets/Materials/calib_cobalt_r2.mmat",
+            "cast_shadows": true,
+            "receive_shadows": true
+          }
+        }
+      },
+      {
+        "entity": 29,
+        "name": "Sphere_cobalt_R3",
+        "parent": null,
+        "siblingIndex": 28,
+        "active": true,
+        "components": {
+          "Transform": {
+            "position": [
+              0.0,
+              1.08,
+              -0.35
+            ],
+            "rotation": [
+              0.0,
+              0.0,
+              0.0,
+              1.0
+            ],
+            "scale": [
+              0.92,
+              0.92,
+              0.92
+            ]
+          },
+          "MeshRenderer": {
+            "mesh": "Assets/Models/calib_sphere.glb",
+            "material": "Assets/Materials/calib_cobalt_r3.mmat",
+            "cast_shadows": true,
+            "receive_shadows": true
+          }
+        }
+      },
+      {
+        "entity": 30,
+        "name": "Sphere_cobalt_R4",
+        "parent": null,
+        "siblingIndex": 29,
+        "active": true,
+        "components": {
+          "Transform": {
+            "position": [
+              0.82,
+              1.08,
+              -0.35
+            ],
+            "rotation": [
+              0.0,
+              0.0,
+              0.0,
+              1.0
+            ],
+            "scale": [
+              0.92,
+              0.92,
+              0.92
+            ]
+          },
+          "MeshRenderer": {
+            "mesh": "Assets/Models/calib_sphere.glb",
+            "material": "Assets/Materials/calib_cobalt_r4.mmat",
+            "cast_shadows": true,
+            "receive_shadows": true
+          }
+        }
+      },
+      {
+        "entity": 31,
+        "name": "Sphere_cobalt_R5",
+        "parent": null,
+        "siblingIndex": 30,
+        "active": true,
+        "components": {
+          "Transform": {
+            "position": [
+              1.64,
+              1.08,
+              -0.35
+            ],
+            "rotation": [
+              0.0,
+              0.0,
+              0.0,
+              1.0
+            ],
+            "scale": [
+              0.92,
+              0.92,
+              0.92
+            ]
+          },
+          "MeshRenderer": {
+            "mesh": "Assets/Models/calib_sphere.glb",
+            "material": "Assets/Materials/calib_cobalt_r5.mmat",
+            "cast_shadows": true,
+            "receive_shadows": true
+          }
+        }
+      },
+      {
+        "entity": 32,
+        "name": "Sphere_cobalt_R6",
+        "parent": null,
+        "siblingIndex": 31,
+        "active": true,
+        "components": {
+          "Transform": {
+            "position": [
+              2.46,
+              1.08,
+              -0.35
+            ],
+            "rotation": [
+              0.0,
+              0.0,
+              0.0,
+              1.0
+            ],
+            "scale": [
+              0.92,
+              0.92,
+              0.92
+            ]
+          },
+          "MeshRenderer": {
+            "mesh": "Assets/Models/calib_sphere.glb",
+            "material": "Assets/Materials/calib_cobalt_r6.mmat",
+            "cast_shadows": true,
+            "receive_shadows": true
+          }
+        }
+      },
+      {
+        "entity": 33,
+        "name": "Sphere_crimson_R0",
+        "parent": null,
+        "siblingIndex": 32,
+        "active": true,
+        "components": {
+          "Transform": {
+            "position": [
+              -2.46,
+              0.32,
+              -0.35
+            ],
+            "rotation": [
+              0.0,
+              0.0,
+              0.0,
+              1.0
+            ],
+            "scale": [
+              0.92,
+              0.92,
+              0.92
+            ]
+          },
+          "MeshRenderer": {
+            "mesh": "Assets/Models/calib_sphere.glb",
+            "material": "Assets/Materials/calib_crimson_r0.mmat",
+            "cast_shadows": true,
+            "receive_shadows": true
+          }
+        }
+      },
+      {
+        "entity": 34,
+        "name": "Sphere_crimson_R1",
+        "parent": null,
+        "siblingIndex": 33,
+        "active": true,
+        "components": {
+          "Transform": {
+            "position": [
+              -1.64,
+              0.32,
+              -0.35
+            ],
+            "rotation": [
+              0.0,
+              0.0,
+              0.0,
+              1.0
+            ],
+            "scale": [
+              0.92,
+              0.92,
+              0.92
+            ]
+          },
+          "MeshRenderer": {
+            "mesh": "Assets/Models/calib_sphere.glb",
+            "material": "Assets/Materials/calib_crimson_r1.mmat",
+            "cast_shadows": true,
+            "receive_shadows": true
+          }
+        }
+      },
+      {
+        "entity": 35,
+        "name": "Sphere_crimson_R2",
+        "parent": null,
+        "siblingIndex": 34,
+        "active": true,
+        "components": {
+          "Transform": {
+            "position": [
+              -0.82,
+              0.32,
+              -0.35
+            ],
+            "rotation": [
+              0.0,
+              0.0,
+              0.0,
+              1.0
+            ],
+            "scale": [
+              0.92,
+              0.92,
+              0.92
+            ]
+          },
+          "MeshRenderer": {
+            "mesh": "Assets/Models/calib_sphere.glb",
+            "material": "Assets/Materials/calib_crimson_r2.mmat",
+            "cast_shadows": true,
+            "receive_shadows": true
+          }
+        }
+      },
+      {
+        "entity": 36,
+        "name": "Sphere_crimson_R3",
+        "parent": null,
+        "siblingIndex": 35,
+        "active": true,
+        "components": {
+          "Transform": {
+            "position": [
+              0.0,
+              0.32,
+              -0.35
+            ],
+            "rotation": [
+              0.0,
+              0.0,
+              0.0,
+              1.0
+            ],
+            "scale": [
+              0.92,
+              0.92,
+              0.92
+            ]
+          },
+          "MeshRenderer": {
+            "mesh": "Assets/Models/calib_sphere.glb",
+            "material": "Assets/Materials/calib_crimson_r3.mmat",
+            "cast_shadows": true,
+            "receive_shadows": true
+          }
+        }
+      },
+      {
+        "entity": 37,
+        "name": "Sphere_crimson_R4",
+        "parent": null,
+        "siblingIndex": 36,
+        "active": true,
+        "components": {
+          "Transform": {
+            "position": [
+              0.82,
+              0.32,
+              -0.35
+            ],
+            "rotation": [
+              0.0,
+              0.0,
+              0.0,
+              1.0
+            ],
+            "scale": [
+              0.92,
+              0.92,
+              0.92
+            ]
+          },
+          "MeshRenderer": {
+            "mesh": "Assets/Models/calib_sphere.glb",
+            "material": "Assets/Materials/calib_crimson_r4.mmat",
+            "cast_shadows": true,
+            "receive_shadows": true
+          }
+        }
+      },
+      {
+        "entity": 38,
+        "name": "Sphere_crimson_R5",
+        "parent": null,
+        "siblingIndex": 37,
+        "active": true,
+        "components": {
+          "Transform": {
+            "position": [
+              1.64,
+              0.32,
+              -0.35
+            ],
+            "rotation": [
+              0.0,
+              0.0,
+              0.0,
+              1.0
+            ],
+            "scale": [
+              0.92,
+              0.92,
+              0.92
+            ]
+          },
+          "MeshRenderer": {
+            "mesh": "Assets/Models/calib_sphere.glb",
+            "material": "Assets/Materials/calib_crimson_r5.mmat",
+            "cast_shadows": true,
+            "receive_shadows": true
+          }
+        }
+      },
+      {
+        "entity": 39,
+        "name": "Sphere_crimson_R6",
+        "parent": null,
+        "siblingIndex": 38,
+        "active": true,
+        "components": {
+          "Transform": {
+            "position": [
+              2.46,
+              0.32,
+              -0.35
+            ],
+            "rotation": [
+              0.0,
+              0.0,
+              0.0,
+              1.0
+            ],
+            "scale": [
+              0.92,
+              0.92,
+              0.92
+            ]
+          },
+          "MeshRenderer": {
+            "mesh": "Assets/Models/calib_sphere.glb",
+            "material": "Assets/Materials/calib_crimson_r6.mmat",
+            "cast_shadows": true,
+            "receive_shadows": true
+          }
+        }
+      },
+      {
+        "entity": 40,
+        "name": "Plinth_Ref_DamagedHelmet",
+        "parent": null,
+        "siblingIndex": 39,
+        "active": true,
+        "components": {
+          "Transform": {
+            "position": [
+              -3.55,
+              0.0,
+              0.45
+            ],
+            "rotation": [
+              0.0,
+              0.0,
+              0.0,
+              1.0
+            ],
+            "scale": [
+              0.78,
+              1.025,
+              0.78
+            ]
+          },
+          "MeshRenderer": {
+            "mesh": "Assets/Models/gallery_plinth.glb",
+            "material": "Assets/Materials/gallery_plinth_pbr.mmat",
+            "cast_shadows": true,
+            "receive_shadows": true
+          }
+        }
+      },
+      {
+        "entity": 41,
+        "name": "PlinthRing_Ref_DamagedHelmet",
+        "parent": null,
+        "siblingIndex": 40,
+        "active": true,
+        "components": {
+          "Transform": {
+            "position": [
+              -3.55,
+              0.79,
+              0.45
+            ],
+            "rotation": [
+              0.0,
+              0.0,
+              0.0,
+              1.0
+            ],
+            "scale": [
+              0.78,
+              1.0,
+              0.78
+            ]
+          },
+          "MeshRenderer": {
+            "mesh": "Assets/Models/plinth_brass_ring.glb",
+            "material": "Assets/Materials/plinth_brass_pbr.mmat",
+            "cast_shadows": false,
+            "receive_shadows": true
+          }
+        }
+      },
+      {
+        "entity": 42,
+        "name": "damaged_helmet",
+        "parent": null,
+        "siblingIndex": 41,
+        "active": true,
+        "components": {
+          "Transform": {
+            "position": [
+              -3.55,
+              0.82,
+              0.45
+            ],
+            "rotation": [
+              0.0,
+              0.275637,
+              -0.0,
+              0.961262
+            ],
+            "scale": [
+              0.92,
+              0.92,
+              0.92
+            ]
+          },
+          "MeshRenderer": {
+            "mesh": "Assets/Models/damaged_helmet.glb",
+            "material": "Assets/Materials/damaged_helmet_pbr.mmat",
+            "cast_shadows": true,
+            "receive_shadows": true
+          }
+        }
+      },
+      {
+        "entity": 43,
+        "name": "Plinth_Ref_FlightHelmet",
+        "parent": null,
+        "siblingIndex": 42,
+        "active": true,
+        "components": {
+          "Transform": {
+            "position": [
+              3.55,
+              0.0,
+              0.45
+            ],
+            "rotation": [
+              0.0,
+              0.0,
+              0.0,
+              1.0
+            ],
+            "scale": [
+              0.78,
+              1.025,
+              0.78
+            ]
+          },
+          "MeshRenderer": {
+            "mesh": "Assets/Models/gallery_plinth.glb",
+            "material": "Assets/Materials/gallery_plinth_pbr.mmat",
+            "cast_shadows": true,
+            "receive_shadows": true
+          }
+        }
+      },
+      {
+        "entity": 44,
+        "name": "PlinthRing_Ref_FlightHelmet",
+        "parent": null,
+        "siblingIndex": 43,
+        "active": true,
+        "components": {
+          "Transform": {
+            "position": [
+              3.55,
+              0.79,
+              0.45
+            ],
+            "rotation": [
+              0.0,
+              0.0,
+              0.0,
+              1.0
+            ],
+            "scale": [
+              0.78,
+              1.0,
+              0.78
+            ]
+          },
+          "MeshRenderer": {
+            "mesh": "Assets/Models/plinth_brass_ring.glb",
+            "material": "Assets/Materials/plinth_brass_pbr.mmat",
+            "cast_shadows": false,
+            "receive_shadows": true
+          }
+        }
+      },
+      {
+        "entity": 45,
+        "name": "flight_helmet_hosemat",
+        "parent": null,
+        "siblingIndex": 44,
+        "active": true,
+        "components": {
+          "Transform": {
+            "position": [
+              3.55,
+              0.82,
+              0.45
+            ],
+            "rotation": [
+              0.0,
+              -0.241922,
+              0.0,
+              0.970296
+            ],
+            "scale": [
+              0.98,
+              0.98,
+              0.98
+            ]
+          },
+          "MeshRenderer": {
+            "mesh": "Assets/Models/flight_helmet_hosemat.glb",
+            "material": "Assets/Materials/flight_helmet_hosemat_pbr.mmat",
+            "cast_shadows": true,
+            "receive_shadows": true
+          }
+        }
+      },
+      {
+        "entity": 46,
+        "name": "flight_helmet_rubberwoodmat",
+        "parent": null,
+        "siblingIndex": 45,
+        "active": true,
+        "components": {
+          "Transform": {
+            "position": [
+              3.55,
+              0.82,
+              0.45
+            ],
+            "rotation": [
+              0.0,
+              -0.241922,
+              0.0,
+              0.970296
+            ],
+            "scale": [
+              0.98,
+              0.98,
+              0.98
+            ]
+          },
+          "MeshRenderer": {
+            "mesh": "Assets/Models/flight_helmet_rubberwoodmat.glb",
+            "material": "Assets/Materials/flight_helmet_rubberwoodmat_pbr.mmat",
+            "cast_shadows": true,
+            "receive_shadows": true
+          }
+        }
+      },
+      {
+        "entity": 47,
+        "name": "flight_helmet_glassplasticmat",
+        "parent": null,
+        "siblingIndex": 46,
+        "active": true,
+        "components": {
+          "Transform": {
+            "position": [
+              3.55,
+              0.82,
+              0.45
+            ],
+            "rotation": [
+              0.0,
+              -0.241922,
+              0.0,
+              0.970296
+            ],
+            "scale": [
+              0.98,
+              0.98,
+              0.98
+            ]
+          },
+          "MeshRenderer": {
+            "mesh": "Assets/Models/flight_helmet_glassplasticmat.glb",
+            "material": "Assets/Materials/flight_helmet_glassplasticmat_pbr.mmat",
+            "cast_shadows": true,
+            "receive_shadows": true
+          }
+        }
+      },
+      {
+        "entity": 48,
+        "name": "flight_helmet_metalpartsmat",
+        "parent": null,
+        "siblingIndex": 47,
+        "active": true,
+        "components": {
+          "Transform": {
+            "position": [
+              3.55,
+              0.82,
+              0.45
+            ],
+            "rotation": [
+              0.0,
+              -0.241922,
+              0.0,
+              0.970296
+            ],
+            "scale": [
+              0.98,
+              0.98,
+              0.98
+            ]
+          },
+          "MeshRenderer": {
+            "mesh": "Assets/Models/flight_helmet_metalpartsmat.glb",
+            "material": "Assets/Materials/flight_helmet_metalpartsmat_pbr.mmat",
+            "cast_shadows": true,
+            "receive_shadows": true
+          }
+        }
+      },
+      {
+        "entity": 49,
+        "name": "flight_helmet_leatherpartsmat",
+        "parent": null,
+        "siblingIndex": 48,
+        "active": true,
+        "components": {
+          "Transform": {
+            "position": [
+              3.55,
+              0.82,
+              0.45
+            ],
+            "rotation": [
+              0.0,
+              -0.241922,
+              0.0,
+              0.970296
+            ],
+            "scale": [
+              0.98,
+              0.98,
+              0.98
+            ]
+          },
+          "MeshRenderer": {
+            "mesh": "Assets/Models/flight_helmet_leatherpartsmat.glb",
+            "material": "Assets/Materials/flight_helmet_leatherpartsmat_pbr.mmat",
+            "cast_shadows": true,
+            "receive_shadows": true
+          }
+        }
+      },
+      {
+        "entity": 50,
+        "name": "flight_helmet_lensesmat",
+        "parent": null,
+        "siblingIndex": 49,
+        "active": true,
+        "components": {
+          "Transform": {
+            "position": [
+              3.55,
+              0.82,
+              0.45
+            ],
+            "rotation": [
+              0.0,
+              -0.241922,
+              0.0,
+              0.970296
+            ],
+            "scale": [
+              0.98,
+              0.98,
+              0.98
+            ]
+          },
+          "MeshRenderer": {
+            "mesh": "Assets/Models/flight_helmet_lensesmat.glb",
+            "material": "Assets/Materials/flight_helmet_lensesmat_pbr.mmat",
+            "cast_shadows": true,
+            "receive_shadows": true
+          }
+        }
+      }
+    ]
+  }
+}
