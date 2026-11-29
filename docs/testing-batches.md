@@ -6,7 +6,7 @@ Author: MiYu。2026-10-23起执行，规则入口为[AGENTS.md](../AGENTS.md)。
 
 ## MEngine v2（`rewrite/v2` 分支）
 
-当前批次 4 已执行合并验证，严格 Clippy 与桌面验收仍待关闭。批次 5 候选为 3/3，详见 [v2 批次 4 验证记录](#v2-批次-4-验证记录2026-11-30)。
+当前批次 4 已执行合并验证和部分桌面补测，严格 Clippy、Gizmo 平移和剩余桌面验收仍待关闭。批次 5 候选为 3/3，详见 [v2 批次 4 验证记录](#v2-批次-4-验证记录2026-11-30)。
 
 | 里程碑 / 任务 | 变更路径 | 验证范围与命令 | 实机结论与产物路径（Ultra 7 265K / RX 6800 XT, Release） | 状态 |
 | --- | --- | --- | --- | --- |
@@ -204,17 +204,24 @@ cargo build -p mengine-editor-tauri --release --features custom-protocol
 
 | 任务 | 已验证 | 失败与待执行 |
 | --- | --- | --- |
-| V2-ORCA-01 | Sun Temple 室内外、Bistro 日夜均出图，GPU 渲染相关用例通过 | 固定版缺少 File 入口。待在包含 `caf1956` 的候选上实测四预设菜单和实时 FPS |
-| V2-ORCA-02 | 胜利女神躯干近景目视通过。复现沿用室内命令，加 `--cam-pos 0.1,2.8,-13.5 --cam-target 0.0,4.0,-18.5`，见 `suntemple-statue-torso.png` 与日志。Bistro 日夜和两套磁盘温缓存采样通过 | 切线代码触发严格 Clippy。Bistro 日→夜→日同进程 GPU 资源复用、切换时延和稳态 FPS 待测 |
-| V2-ORCA-03 | 烘焙网格精确拾取、Gizmo 选轴、Play→Stop 恢复 8 个表面/贴图字段均有用例通过。根目录 `assets/` 预设能载入，实测生成 `Library/Cache/fast_v4` | 待在可显示桌面上验证实际点选、视口导航、三轴/三平面/中心缩放拖拽、Play→Stop 画面恢复及 Project 树和网格双击资产。严格 Clippy 的渲染器和编辑器余项见完整诊断 |
+| V2-ORCA-01 | Sun Temple 室内外、Bistro 日夜均出图，GPU 渲染相关用例通过。固定版的 Bistro 日夜已从 Project 打开并采到窗口 FPS | 固定版缺少 File 入口。候选版离屏确认入口恢复，原生菜单四预设切换、Sun Temple 桌面画面与 FPS 待测 |
+| V2-ORCA-02 | 胜利女神躯干近景目视通过。复现沿用室内命令，加 `--cam-pos 0.1,2.8,-13.5 --cam-target 0.0,4.0,-18.5`，见 `suntemple-statue-torso.png` 与日志。两套磁盘温缓存和 Bistro 日→夜→日的原生同进程复用通过 | 切线代码触发严格 Clippy。窗口 FPS 有点采样，持续帧率回归待测 |
+| V2-ORCA-03 | 烘焙网格拾取、Gizmo 选轴、Play→Stop 恢复 8 个表面/贴图字段的用例通过。Bistro 原生拾取、Play→Stop 画面恢复、Project 树导航与场景网格双击通过 | Bistro Gizmo 的 Y 轴平移把网格中心写入位置，产生 X/Z 跳变。其余轴、平面、中心缩放、视口导航、Sun Temple 点选和其他资产类型的双击待测。严格 Clippy 余项见完整诊断 |
 
 **阻断复现与派修**
 
 - 严格 Clippy：在 `9652b3d` 运行 `cargo clippy --locked -p me-asset --lib -- -D clippy::chunks_exact_to_as_chunks`，退出 101，报 `crates/me-asset/src/cooker.rs:568:24`。该文件在队列候选 `6278548` 上内容一致。派修同时查看 `clippy-diagnostic.log` 中的 `gizmo.rs`、`gizmo_mesh.rs`、`overlay.rs`、`textures.rs` 和 `asset_import.rs`。修复后重跑严格 Clippy，并回归受影响的切线、拾取和纹理用例。
-- ORCA 菜单：在 `9652b3d` 运行上表 File 菜单抓图命令。预期出现 `assets/README.md` 列出的四项，实际仅有 New Scene、Save Scene、Build Settings 和 Exit。`caf1956` 在 `crates/me-editor/src/menus.rs` 加回四个 action ID，位于 `File > Open Sample Scene`。在下一次可显示的 Windows 桌面优先回归这条入口，共用一次场景切换覆盖 01 和 02。
-- 桌面验收环境：`query user` 显示会话断开，同一构建的原生窗口截图为全黑，离屏采集正常。补测时用活动 Windows 会话从 File 菜单或 Project 面板打开样例，记录切图、交互结果与窗口 FPS。帧率未执行，本次只记录加载时延。
+- ORCA 菜单：在 `9652b3d` 运行上表 File 菜单抓图命令。预期出现 `assets/README.md` 列出的四项，实际仅有 New Scene、Save Scene、Build Settings 和 Exit。`caf1956` 在 `crates/me-editor/src/menus.rs` 加回四个入口。用候选版运行 `me-editor.exe --capture-editor <输出.png> --open-menu file --submenu file-samples --width 1600 --height 900`，离屏确认四项均出现，见 `desktop-candidate-file-samples.png` 与同名日志。原生点击回归留待活动桌面。
+- Gizmo 平移：在 `9652b3d` 启动 Release 编辑器，Project 打开 `assets/orca-bistro/scenes/Main.mscene`，在 Scene 左键点选蓝色摩托车 `Bistro/LMBR_00000c2_vespa`。保持 Move / Global，在 1600×900 客户区将绿色 Y 轴从 `(655,396)` 向上拖到 `(655,343)`。预期只有 Y 变化，实际 Inspector 位置从 `(0,0,0)` 变为 `(-15.878,1.794,12.515)`，摩托车车身跳离两轮。见 `desktop-baseline-12-stopped.png`、`desktop-baseline-13-gizmo-y.png`。定位到 `crates/me-editor/src/gizmo_drag.rs:164`、`:169`：平面和轴分支都把网格的世界 Gizmo 原点加偏移写入局部位置，该文件到 `6278548` 内容一致。修复后使用同一摩托车验证三轴、三平面，再补带父级变换的平移。
 
-**批次状态：3/3 已执行合并检查，验收未通过。** 严格 Clippy 修复和桌面补测留在批次 4。已通过的 GPU 场景与用例可按代码和输入变动范围复用。批次 4 关闭后放行下一批和新功能开发。
+#### 批次 4 桌面补测（2026-11-30）
+
+- 复用 `9652b3d` 的原 Release EXE，以 Windows 活动会话和 `gui-window.ps1` 向该测试窗口发送鼠标消息。Project 树进入 `orca-bistro/scenes`，选择日景后从 Assets > Open / Import 打开，再双击夜景与日景。场景日志为 1,697→15→16 ms，后两次 GPU 上传均为 0 ms。1600×900 窗口状态栏三次点采样为 112 / 96 / 158 FPS。证据为 `desktop-baseline-stdout.log`、`desktop-baseline-07-day.png` 至 `desktop-baseline-09-day-return.png` 和 `gui-actions.jsonl`。
+- 左键点中摩托车，Inspector 选中正确实体，Gizmo 显示在网格中心。点击 Play 与 Stop 后，场景视口采样区域 `(286,135)-(1228,604)` 与 Play 前逐像素相同。证据为 `desktop-baseline-10-bistro-pick.png` 至 `desktop-baseline-12-stopped.png`、`desktop-play-pixels.log`。
+- 后续会话再次变为 `Disc`，视口飞行与切 Sun Temple 的尝试只得到纯黑画面，见 `desktop-reconnect-session.txt` 和 `desktop-baseline-14-*.png`、`desktop-baseline-15-*.png`。同一轮的 `desktop-baseline-stderr.log` 保留 Kira/CPAL 停止音频流 panic，此处为单次观测。尚无活动桌面上的独立复现。
+- 菜单恢复探针使用 `4700dcb` 的 Release EXE。该提交的引擎、依赖和资产与 `6278548` 一致。共享构建目录下 `cargo build --locked --release -p me-editor` 通过并复用缓存，EXE 摘要和版本见 `desktop-candidate-exe.json`、`desktop-candidate-sha.txt`。固定版既有 workspace 测试和离屏场景结果继续沿用。
+
+**批次状态：3/3 已执行合并检查及部分桌面验证，验收未通过。** 严格 Clippy、Gizmo 平移修复和剩余桌面验证留在批次 4。复测按修复影响复用已通过的场景与用例。批次 4 关闭后放行下一批和新功能开发。
 
 #### v2 批次 5 候选队列（3/3，待批次 4 关闭）
 
