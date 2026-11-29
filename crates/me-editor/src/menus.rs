@@ -4,8 +4,8 @@
 use crate::color_picker::attach_color_picker;
 use crate::kit::{self, item, MenuEntry};
 use crate::state::{
-    BottomTab, ColorTarget, EditorLayout, EditorState, GameAspect, OpenMenu, RightTab,
-    ViewportTab, UNITY_LAYERS, UNITY_TAGS,
+    AssetTypeFilter, BottomTab, ColorTarget, EditorLayout, EditorState, GameAspect, OpenMenu,
+    RightTab, ViewportTab, UNITY_LAYERS, UNITY_TAGS,
 };
 use crate::workspace::{find_rect, TITLE_H};
 use me_app::App;
@@ -310,6 +310,51 @@ pub fn attach_active_popover(
                 vec![
                     MenuEntry::Item { id: "AudioClip_chime", icon: Some(ic::MUSIC), label: "chime (built-in)", shortcut: "", enabled: true, checked: cur == "chime" },
                     MenuEntry::Item { id: "AudioClip_beep", icon: Some(ic::MUSIC), label: "beep (built-in)", shortcut: "", enabled: true, checked: cur == "beep" },
+                ],
+            )
+        }
+        OpenMenu::ProjectCreate => (
+            "ProjCreateBtn",
+            vec![
+                item("AssetCreate_Folder", Some(ic::FOLDER), "Folder", ""),
+                MenuEntry::Separator,
+                item("AssetCreate_Scene", Some(ic::FLAME), "Scene (.mscene.ron)", ""),
+                item("AssetCreate_Material", Some(ic::CIRCLE), "Material (.mat.ron)", ""),
+                item("AssetCreate_Script", Some(ic::FILE_CODE_2), "JS Script (.js)", ""),
+            ],
+        ),
+        OpenMenu::ProjectTypeFilter => {
+            let cur = state.project_type_filter;
+            (
+                "ProjTypeFilterBtn",
+                vec![
+                    MenuEntry::Item { id: "ProjType_All", icon: None, label: "All Types", shortcut: "", enabled: true, checked: cur == AssetTypeFilter::All },
+                    MenuEntry::Separator,
+                    MenuEntry::Item { id: "ProjType_Models", icon: Some(ic::BOX), label: "Models", shortcut: "", enabled: true, checked: cur == AssetTypeFilter::Models },
+                    MenuEntry::Item { id: "ProjType_Textures", icon: Some(ic::IMAGE), label: "Textures", shortcut: "", enabled: true, checked: cur == AssetTypeFilter::Textures },
+                    MenuEntry::Item { id: "ProjType_Scenes", icon: Some(ic::FLAME), label: "Scenes", shortcut: "", enabled: true, checked: cur == AssetTypeFilter::Scenes },
+                    MenuEntry::Item { id: "ProjType_Materials", icon: Some(ic::CIRCLE), label: "Materials", shortcut: "", enabled: true, checked: cur == AssetTypeFilter::Materials },
+                    MenuEntry::Item { id: "ProjType_Scripts", icon: Some(ic::FILE_CODE_2), label: "Scripts", shortcut: "", enabled: true, checked: cur == AssetTypeFilter::Scripts },
+                    MenuEntry::Item { id: "ProjType_Audio", icon: Some(ic::MUSIC), label: "Audio", shortcut: "", enabled: true, checked: cur == AssetTypeFilter::Audio },
+                ],
+            )
+        }
+        OpenMenu::ProjectContext => {
+            let has_asset = state.selected_asset.is_some();
+            (
+                "__CONTEXT__",
+                vec![
+                    item("AssetCreate_Folder", Some(ic::FOLDER), "Create Folder", ""),
+                    item("AssetCreate_Scene", Some(ic::FLAME), "Create Scene", ""),
+                    item("AssetCreate_Material", Some(ic::CIRCLE), "Create Material", ""),
+                    item("AssetCreate_Script", Some(ic::FILE_CODE_2), "Create JS Script", ""),
+                    MenuEntry::Separator,
+                    MenuEntry::Item { id: "AssetOpenSelectedBtn", icon: Some(ic::IMPORT), label: "Open / Import", shortcut: "", enabled: has_asset, checked: false },
+                    MenuEntry::Item { id: "AssetDupBtn", icon: Some(ic::COPY), label: "Duplicate", shortcut: "", enabled: has_asset, checked: false },
+                    MenuEntry::Item { id: "AssetDelBtn", icon: Some(ic::TRASH_2), label: "Delete", shortcut: "", enabled: has_asset, checked: false },
+                    MenuEntry::Separator,
+                    item("AssetRevealBtn", Some(ic::FOLDER_OPEN), "Show in Explorer", ""),
+                    item("AssetRefreshBtn", Some(ic::REFRESH_CW), "Refresh", "Ctrl+R"),
                 ],
             )
         }

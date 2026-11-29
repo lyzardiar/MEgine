@@ -53,6 +53,9 @@ impl EditorState {
             return 0.0;
         }
         let t0 = std::time::Instant::now();
+        if self.console_clear_on_play {
+            self.clear_console();
+        }
         self.edit_snapshot = Some(capture_scene_snapshot(&mut app.world, "EditWorldBackup"));
         self.pre_play_viewport_tab = self.viewport_tab;
         self.viewport_tab = ViewportTab::Game;

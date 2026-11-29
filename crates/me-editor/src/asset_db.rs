@@ -2,7 +2,7 @@
 //! Project-panel folder navigation + favorites/search, and opening assets (scenes, models, scripts).
 
 use crate::asset_import;
-use crate::state::{AssetFavorite, DiskAssetEntry, EditorState};
+use crate::state::{AssetFavorite, AssetTypeFilter, DiskAssetEntry, EditorState};
 use me_agent::ContextAttachment;
 use me_app::App;
 use me_render::SceneRenderer;
@@ -100,16 +100,27 @@ impl EditorState {
         self.refresh_disk_entries();
     }
 
-    /// Entries shown in the Project grid (current folder, favorite query, or search results).
+    /// Entries shown in the Project grid (current folder, favorite query, type filter, or search results).
     pub fn project_items(&self) -> Vec<DiskAssetEntry> {
         let q = self.project_search.trim().to_ascii_lowercase();
         let fav_match = |e: &DiskAssetEntry| match self.project_favorite {
             Some(AssetFavorite::AllModels) => matches!(e.ext.as_str(), "glb" | "gltf" | "fbx" | "obj"),
-            Some(AssetFavorite::AllTextures) => matches!(e.ext.as_str(), "png" | "jpg" | "jpeg" | "hdr" | "ktx2" | "dds"),
+            Some(AssetFavorite::AllTextures) => matches!(e.ext.as_str(), "png" | "jpg" | "jpeg" | "hdr" | "ktx2" | "dds" | "webp"),
             Some(AssetFavorite::AllScenes) => e.name.ends_with(".mscene.ron") || e.ext == "mscene",
+            Some(AssetFavorite::AllMaterials) => e.name.ends_with(".mat.ron") || e.ext == "mat",
+            Some(AssetFavorite::AllScripts) => matches!(e.ext.as_str(), "js" | "ts" | "rs"),
             None => true,
         };
-        if self.project_favorite.is_some() || !q.is_empty() {
+        let type_match = |e: &DiskAssetEntry| match self.project_type_filter {
+            AssetTypeFilter::All => true,
+            AssetTypeFilter::Models => !e.is_dir && matches!(e.ext.as_str(), "glb" | "gltf" | "fbx" | "obj"),
+            AssetTypeFilter::Textures => !e.is_dir && matches!(e.ext.as_str(), "png" | "jpg" | "jpeg" | "hdr" | "ktx2" | "dds" | "webp"),
+            AssetTypeFilter::Scenes => !e.is_dir && (e.name.ends_with(".mscene.ron") || e.ext == "mscene"),
+            AssetTypeFilter::Materials => !e.is_dir && (e.name.ends_with(".mat.ron") || e.ext == "mat"),
+            AssetTypeFilter::Scripts => !e.is_dir && matches!(e.ext.as_str(), "js" | "ts" | "rs"),
+            AssetTypeFilter::Audio => !e.is_dir && matches!(e.ext.as_str(), "wav" | "ogg" | "mp3"),
+        };
+        if self.project_favorite.is_some() || !q.is_empty() || self.project_type_filter != AssetTypeFilter::All {
             let scope: Vec<&DiskAssetEntry> = if self.project_favorite.is_some() {
                 self.asset_index.iter().filter(|e| !e.is_dir && fav_match(e)).collect()
             } else {
@@ -117,11 +128,59 @@ impl EditorState {
             };
             return scope
                 .into_iter()
+                .filter(|e| type_match(e))
                 .filter(|e| q.is_empty() || e.name.to_ascii_lowercase().contains(&q))
                 .cloned()
                 .collect();
         }
         self.disk_entries.clone()
+    }
+
+    pub fn duplicate_selected_asset(&mut self) {
+        let Some(src) = self.selected_asset.clone() else { return };
+        if !src.is_file() || !src.starts_with(&self.assets_root) {
+            return;
+        }
+        let stem = src.file_stem().map(|s| s.to_string_lossy().to_string()).unwrap_or_else(|| "Copy".into());
+        let ext = src.extension().map(|e| format!(".{}", e.to_string_lossy())).unwrap_or_default();
+        let parent = src.parent().unwrap_or(&self.current_dir);
+        let mut idx = 1usize;
+        loop {
+            let dst = parent.join(format!("{stem}_Copy{idx}{ext}"));
+            if !dst.exists() {
+                match std::fs::copy(&src, &dst) {
+                    Ok(_) => {
+                        self.refresh_assets();
+                        self.selected_asset = Some(dst);
+                        self.log("INFO", format!("Duplicated asset '{stem}_Copy{idx}{ext}'"));
+                    }
+                    Err(e) => self.log("ERR", format!("Duplicate failed: {e}")),
+                }
+                return;
+            }
+            idx += 1;
+        }
+    }
+
+    pub fn delete_selected_asset(&mut self) {
+        let Some(target) = self.selected_asset.clone() else { return };
+        if target == self.assets_root || !target.starts_with(&self.assets_root) {
+            self.log("WARN", "Cannot delete asset root directory");
+            return;
+        }
+        let res = if target.is_dir() {
+            std::fs::remove_dir_all(&target)
+        } else {
+            std::fs::remove_file(&target)
+        };
+        match res {
+            Ok(()) => {
+                self.selected_asset = None;
+                self.refresh_assets();
+                self.log("INFO", format!("Deleted asset '{}'", self.asset_rel(&target)));
+            }
+            Err(e) => self.log("ERR", format!("Delete failed: {e}")),
+        }
     }
 
     /// Open an asset (double-click in Assets tree / Project grid): folders navigate, scenes load,

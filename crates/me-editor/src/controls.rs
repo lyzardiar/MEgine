@@ -7,15 +7,15 @@
 
 use crate::control_actions::{
     apply_slider_value, handle_unity_command, route_dynamic_click, toggle_bottom,
-    toggle_dir, toggle_filter, toggle_right, toggle_set, zoom_camera,
+    toggle_dir, toggle_right, toggle_set, zoom_camera,
 };
 use crate::gizmo_drag::{apply_gizmo_drag, scene_ray, try_begin_gizmo_drag, update_gizmo_hover, GizmoDragState};
-use crate::inspector_actions::{commit_inspector_name, commit_inspector_number};
 use crate::insp_widgets::fmt_num;
+use crate::inspector_actions::{commit_inspector_name, commit_inspector_number};
 use crate::panels::SCENE_ROOT_KEY;
 use crate::project_panel::ZOOM_MIN;
 use crate::state::{
-    euler_deg_to_quat, quat_to_euler_deg, AssetFavorite, BottomTab, ConsoleFilter, EditorState,
+    euler_deg_to_quat, quat_to_euler_deg, AssetFavorite, BottomTab, EditorState,
     FocusPanel, FocusedInput, OpenMenu, RightTab, WindowAction,
 };
 use me_agent::{AgentRunState, ContextAttachment};
@@ -280,6 +280,17 @@ impl EditorInputController {
                 state.focus_panel = FocusPanel::Hierarchy;
                 state.context_pos = self.cursor_px;
                 state.open_menu = OpenMenu::HierContext;
+            } else if let Some(i) = name.strip_prefix("ProjItem_").and_then(|s| s.parse::<usize>().ok()) {
+                state.focus_panel = FocusPanel::Project;
+                if let Some(e) = state.project_items().get(i).cloned() {
+                    state.selected_asset = Some(e.path);
+                }
+                state.context_pos = self.cursor_px;
+                state.open_menu = OpenMenu::ProjectContext;
+            } else if name == "ProjectGrid" || name == "ProjectMain" || name == "ProjectBody" {
+                state.focus_panel = FocusPanel::Project;
+                state.context_pos = self.cursor_px;
+                state.open_menu = OpenMenu::ProjectContext;
             }
             return;
         }
@@ -361,6 +372,8 @@ impl EditorInputController {
             "RbKindPickBtn" => Some(OpenMenu::BodyKindPick),
             "ColShapePickBtn" => Some(OpenMenu::ColliderShapePick),
             "AudioClipPickBtn" => Some(OpenMenu::AudioClipPick),
+            "ProjCreateBtn" => Some(OpenMenu::ProjectCreate),
+            "ProjTypeFilterBtn" => Some(OpenMenu::ProjectTypeFilter),
             "ShadingBtn" => Some(OpenMenu::Shading),
             "GameAspectBtn" => Some(OpenMenu::GameAspect),
             _ => None,
@@ -476,12 +489,14 @@ impl EditorInputController {
                 let root = state.assets_root.clone();
                 state.open_folder(root);
             }
-            "Fav_Models" | "Fav_Textures" | "Fav_Scenes" => {
+            "Fav_Models" | "Fav_Textures" | "Fav_Scenes" | "Fav_Materials" | "Fav_Scripts" => {
                 state.focus_panel = FocusPanel::Project;
                 state.project_favorite = Some(match name.as_str() {
                     "Fav_Models" => AssetFavorite::AllModels,
                     "Fav_Textures" => AssetFavorite::AllTextures,
-                    _ => AssetFavorite::AllScenes,
+                    "Fav_Scenes" => AssetFavorite::AllScenes,
+                    "Fav_Materials" => AssetFavorite::AllMaterials,
+                    _ => AssetFavorite::AllScripts,
                 });
                 state.project_scroll = 0.0;
                 state.selected_asset = None;
@@ -491,9 +506,6 @@ impl EditorInputController {
 
             // Console
             "ConsoleClearBtn" => state.clear_console(),
-            "ConsoleFilter_Info" => toggle_filter(state, ConsoleFilter::Info),
-            "ConsoleFilter_Warn" => toggle_filter(state, ConsoleFilter::Warn),
-            "ConsoleFilter_Err" => toggle_filter(state, ConsoleFilter::Error),
 
             // Agent
             "AgentNewChatBtn" => {

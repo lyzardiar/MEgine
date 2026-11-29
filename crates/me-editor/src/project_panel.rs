@@ -1,15 +1,18 @@
-//! Bottom panel: `PROJECT` (Unity-style two-column asset browser) | `CONSOLE`.
+//! Bottom panel: `PROJECT` (Unity one/two-column asset browser) | `CONSOLE` | `PROFILER` | `TIMELINE`.
 
 use crate::console_panel::build_console_body;
 use crate::kit::{self, TreeRowSpec, ROW_H};
 use crate::panels::{asset_icon, push_dir, set_scroll_max, split_ext};
-use crate::state::{AssetFavorite, BottomTab, DiskAssetEntry, EditorState, FocusPanel, FocusedInput};
+use crate::state::{
+    AssetFavorite, AssetTypeFilter, BottomTab, DiskAssetEntry, EditorState, FocusPanel,
+    FocusedInput, OpenMenu,
+};
 use crate::theme_ext::pk;
 use me_ui::icons::lucide as ic;
 use me_ui::{Align, FlexDir, FontKind, TextAlign, UiNodeId, UiStyle, UiTree, WidgetKind};
 
-const TABS_H: f32 = 35.0;
-const FOLDER_PANE_W: f32 = 210.0;
+const TABS_H: f32 = 34.0;
+const FOLDER_PANE_W: f32 = 200.0;
 const BAR_H: f32 = 32.0;
 const FOOT_H: f32 = 26.0;
 pub const ZOOM_MIN: f32 = 32.0;
@@ -23,7 +26,7 @@ pub fn build_bottom_panel(tree: &mut UiTree, state: &EditorState, w: f32, h: f32
         WidgetKind::Panel,
         UiStyle { direction: FlexDir::Column, width: Some(w), height: Some(h), gap: 0.0, corner_radius: 0.0, fill_color: pk::EDITOR, clip_children: true, flex_shrink: 0.0, ..Default::default() },
     );
-    let tabs = kit::row(tree, "BottomTabs", TABS_H, 20.0, [18.0, 8.0]);
+    let tabs = kit::row(tree, "BottomTabs", TABS_H, 20.0, [16.0, 8.0]);
     for (id, label, tab) in [
         ("Tab_Project", "PROJECT", BottomTab::Project),
         ("Tab_Console", "CONSOLE", BottomTab::Console),
@@ -52,6 +55,19 @@ pub fn build_bottom_panel(tree: &mut UiTree, state: &EditorState, w: f32, h: f32
     }
     let sp = kit::spacer(tree, "BottomTabs::sp");
     tree.add_child(tabs, sp);
+    if state.bottom_tab == BottomTab::Project {
+        let col_btn = kit::icon_btn(
+            tree,
+            state,
+            "ProjColumnsToggle",
+            ic::COLUMNS_2,
+            24.0,
+            13.5,
+            state.project_two_column,
+            if state.project_two_column { pk::PINK } else { pk::MUTED },
+        );
+        tree.add_child(tabs, col_btn);
+    }
     let close = kit::icon_btn(tree, state, "ToggleBottomBtn", ic::X, 24.0, 14.0, false, pk::TEXT);
     tree.add_child(tabs, close);
     tree.add_child(p, tabs);
@@ -80,13 +96,18 @@ fn build_project_body(tree: &mut UiTree, state: &EditorState, w: f32, h: f32) ->
         WidgetKind::Panel,
         UiStyle { direction: FlexDir::Row, width: Some(w), height: Some(h), gap: 0.0, corner_radius: 0.0, flex_shrink: 0.0, ..Default::default() },
     );
-    let pane = build_folder_pane(tree, state, h);
-    tree.add_child(body, pane);
-    let line = tree.spawn("ProjectBody::split", WidgetKind::Panel, UiStyle { width: Some(1.0), height: Some(h), fill_color: pk::LINE, corner_radius: 0.0, flex_shrink: 0.0, ..Default::default() });
-    tree.add_child(body, line);
-    let main_w = (w - FOLDER_PANE_W - 1.0).max(160.0);
-    let main = build_project_main(tree, state, main_w, h);
-    tree.add_child(body, main);
+    if state.project_two_column {
+        let pane = build_folder_pane(tree, state, h);
+        tree.add_child(body, pane);
+        let line = tree.spawn("ProjectBody::split", WidgetKind::Panel, UiStyle { width: Some(1.0), height: Some(h), fill_color: pk::LINE, corner_radius: 0.0, flex_shrink: 0.0, ..Default::default() });
+        tree.add_child(body, line);
+        let main_w = (w - FOLDER_PANE_W - 1.0).max(160.0);
+        let main = build_project_main(tree, state, main_w, h);
+        tree.add_child(body, main);
+    } else {
+        let main = build_project_main(tree, state, w, h);
+        tree.add_child(body, main);
+    }
     body
 }
 
@@ -98,15 +119,17 @@ fn build_folder_pane(tree: &mut UiTree, state: &EditorState, h: f32) -> UiNodeId
     );
     let focused_panel = state.focus_panel == FocusPanel::Project;
     let fav_hdr = kit::row(tree, "ProjFavHeader", ROW_H, 4.0, [6.0, 6.0]);
-    let i = kit::icon(tree, "ProjFavHeader::ic", ic::STAR, 13.0, pk::IC_DB);
+    let i = kit::icon(tree, "ProjFavHeader::ic", ic::STAR, 12.5, pk::IC_DB);
     tree.add_child(fav_hdr, i);
-    let t = kit::text_grow(tree, "ProjFavHeader::lbl", "Favorites", 12.5, pk::HI, FontKind::SansSemibold);
+    let t = kit::text_grow(tree, "ProjFavHeader::lbl", "Favorites", 12.0, pk::HI, FontKind::SansSemibold);
     tree.add_child(fav_hdr, t);
     tree.add_child(pane, fav_hdr);
     for (id, label, fav) in [
         ("Fav_Models", "All Models", AssetFavorite::AllModels),
         ("Fav_Textures", "All Textures", AssetFavorite::AllTextures),
         ("Fav_Scenes", "All Scenes", AssetFavorite::AllScenes),
+        ("Fav_Materials", "All Materials", AssetFavorite::AllMaterials),
+        ("Fav_Scripts", "All Scripts", AssetFavorite::AllScripts),
     ] {
         let r = kit::tree_row(
             tree,
@@ -128,7 +151,7 @@ fn build_folder_pane(tree: &mut UiTree, state: &EditorState, h: f32) -> UiNodeId
         );
         tree.add_child(pane, r);
     }
-    let gap = kit::fixed(tree, "ProjFolders::gap", 1.0, 6.0);
+    let gap = kit::fixed(tree, "ProjFolders::gap", 1.0, 4.0);
     tree.add_child(pane, gap);
 
     let mut flat: Vec<(Option<usize>, usize)> = vec![(None, 0)];
@@ -192,14 +215,21 @@ fn build_project_main(tree: &mut UiTree, state: &EditorState, w: f32, h: f32) ->
         UiStyle { direction: FlexDir::Column, width: Some(w), height: Some(h), gap: 0.0, corner_radius: 0.0, clip_children: true, flex_shrink: 0.0, ..Default::default() },
     );
 
-    // Toolbar: breadcrumb + scoped search.
-    let bar = kit::row(tree, "ProjectBar", BAR_H, 4.0, [12.0, 8.0]);
+    // Unity Project Toolbar: `+` Create | Breadcrumb | Type Filter | Refresh | Scoped Search.
+    let bar = kit::row(tree, "ProjectBar", BAR_H, 5.0, [8.0, 8.0]);
+    let add = kit::icon_btn(tree, state, "ProjCreateBtn", ic::PLUS, 24.0, 15.0, state.open_menu == OpenMenu::ProjectCreate, pk::TEXT);
+    tree.add_child(bar, add);
+    let sep = kit::vsep(tree, "ProjectBar::v1", 16.0);
+    tree.add_child(bar, sep);
+
     match state.project_favorite {
         Some(f) => {
             let label = match f {
                 AssetFavorite::AllModels => "All Models",
                 AssetFavorite::AllTextures => "All Textures",
                 AssetFavorite::AllScenes => "All Scenes",
+                AssetFavorite::AllMaterials => "All Materials",
+                AssetFavorite::AllScripts => "All Scripts",
             };
             let i = kit::icon(tree, "ProjectBar::fav", ic::SEARCH, 13.0, pk::MUTED);
             tree.add_child(bar, i);
@@ -216,7 +246,7 @@ fn build_project_main(tree: &mut UiTree, state: &EditorState, w: f32, h: f32) ->
                 }
                 let last = i + 1 == segs.len();
                 let id = format!("Crumb_{i}");
-                let tw = kit::measure(s, 12.5, if last { FontKind::SansSemibold } else { FontKind::Sans }) + 10.0;
+                let tw = kit::measure(s, 12.0, if last { FontKind::SansSemibold } else { FontKind::Sans }) + 10.0;
                 let b = tree.spawn(
                     id.clone(),
                     WidgetKind::Button { label: (*s).into(), hovered: false, pressed: false },
@@ -227,7 +257,7 @@ fn build_project_main(tree: &mut UiTree, state: &EditorState, w: f32, h: f32) ->
                         fill_color: if state.hovered == id { pk::HOVER } else { pk::CLEAR },
                         text_color: if last { pk::HI } else { pk::TEXT },
                         font: if last { FontKind::SansSemibold } else { FontKind::Sans },
-                        font_size: 12.5,
+                        font_size: 12.0,
                         text_align: TextAlign::Center,
                         flex_shrink: 0.0,
                         ..Default::default()
@@ -239,10 +269,36 @@ fn build_project_main(tree: &mut UiTree, state: &EditorState, w: f32, h: f32) ->
     }
     let sp = kit::spacer(tree, "ProjectBar::sp");
     tree.add_child(bar, sp);
-    let sbox = kit::fixed(tree, "ProjectSearchWrap", 240.0, 24.0);
-    tree.set_style(sbox, UiStyle { direction: FlexDir::Row, width: Some(240.0), height: Some(24.0), flex_shrink: 0.0, ..Default::default() });
+
+    let filt_active = state.project_type_filter != AssetTypeFilter::All;
+    let filt_lbl = if filt_active { state.project_type_filter.label() } else { "Type" };
+    let filt = kit::text_btn(
+        tree,
+        state,
+        "ProjTypeFilterBtn",
+        Some(ic::FILTER),
+        filt_lbl,
+        true,
+        24.0,
+        true,
+        state.open_menu == OpenMenu::ProjectTypeFilter || filt_active,
+        if filt_active { pk::PINK } else { pk::TEXT },
+    );
+    tree.add_child(bar, filt);
+    let ref_btn = kit::icon_btn(tree, state, "AssetRefreshBtn", ic::REFRESH_CW, 24.0, 13.0, false, pk::TEXT);
+    tree.add_child(bar, ref_btn);
+
+    let sbox = tree.spawn(
+        "ProjectSearchWrap",
+        WidgetKind::Panel,
+        UiStyle { direction: FlexDir::Row, width: Some((w * 0.28).clamp(130.0, 220.0)), height: Some(24.0), flex_shrink: 0.0, ..Default::default() },
+    );
     let focused = state.focused_input == FocusedInput::ProjectSearch;
-    let scope = if state.project_favorite.is_some() { "results".to_owned() } else { state.current_dir.file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_else(|| "assets".into()) };
+    let scope = if state.project_favorite.is_some() {
+        "results".to_owned()
+    } else {
+        state.current_dir.file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_else(|| "assets".into())
+    };
     let search = kit::search_box(tree, "ProjectSearchInput", &state.project_search, &format!("Search in {scope}"), focused, &state.ime_preedit);
     tree.add_child(sbox, search);
     tree.add_child(bar, sbox);
@@ -260,9 +316,9 @@ fn build_project_main(tree: &mut UiTree, state: &EditorState, w: f32, h: f32) ->
     );
     let focused_panel = state.focus_panel == FocusPanel::Project;
     if items.is_empty() {
-        let t = kit::text(tree, "ProjectGrid::empty", if state.project_search.is_empty() { "This folder is empty" } else { "No matching assets" }, 12.5, pk::MUTED, FontKind::Sans, None);
+        let t = kit::text(tree, "ProjectGrid::empty", if state.project_search.is_empty() && !filt_active { "This folder is empty" } else { "No matching assets" }, 12.5, pk::MUTED, FontKind::Sans, None);
         tree.add_child(grid, t);
-    } else if state.project_zoom < LIST_MODE_ZOOM {
+    } else if state.project_zoom < LIST_MODE_ZOOM || !state.project_two_column {
         let visible = (grid_h / ROW_H).ceil() as usize + 1;
         set_scroll_max(state, 2, (items.len() as f32 * ROW_H - grid_h + 8.0).max(0.0));
         let start = ((state.project_scroll / ROW_H) as usize).min(items.len().saturating_sub(1));
@@ -314,7 +370,7 @@ fn build_project_main(tree: &mut UiTree, state: &EditorState, w: f32, h: f32) ->
     }
     tree.add_child(main, grid);
 
-    // Footer: selected path + zoom slider (left end = list mode).
+    // Footer: selected path + zoom slider.
     let l2 = kit::hline(tree, "ProjectFoot::line");
     tree.add_child(main, l2);
     let foot = kit::row(tree, "ProjectFoot", FOOT_H, 6.0, [12.0, 10.0]);
@@ -332,21 +388,9 @@ fn build_project_main(tree: &mut UiTree, state: &EditorState, w: f32, h: f32) ->
     let lb = kit::icon_btn(tree, state, "ProjZoomList", ic::LIST, 20.0, 13.0, state.project_zoom < LIST_MODE_ZOOM, pk::MUTED);
     tree.add_child(foot, lb);
     let t = ((state.project_zoom - ZOOM_MIN) / (ZOOM_MAX - ZOOM_MIN)).clamp(0.0, 1.0);
-    let slider = tree.spawn(
-        "Slider_ProjZoom",
-        WidgetKind::Panel,
-        UiStyle { width: Some(96.0), height: Some(16.0), corner_radius: 0.0, flex_shrink: 0.0, ..Default::default() },
-    );
-    let track = tree.spawn(
-        "Slider_ProjZoom::track",
-        WidgetKind::Panel,
-        UiStyle { width: Some(96.0), height: Some(2.0), corner_radius: 1.0, fill_color: pk::INPUT_BORDER, absolute_pos: Some([0.0, 7.0]), ..Default::default() },
-    );
-    let thumb = tree.spawn(
-        "Slider_ProjZoom::thumb",
-        WidgetKind::Panel,
-        UiStyle { width: Some(12.0), height: Some(12.0), corner_radius: 6.0, fill_color: pk::HI, absolute_pos: Some([t * 84.0, 2.0]), ..Default::default() },
-    );
+    let slider = tree.spawn("Slider_ProjZoom", WidgetKind::Panel, UiStyle { width: Some(96.0), height: Some(16.0), corner_radius: 0.0, flex_shrink: 0.0, ..Default::default() });
+    let track = tree.spawn("Slider_ProjZoom::track", WidgetKind::Panel, UiStyle { width: Some(96.0), height: Some(2.0), corner_radius: 1.0, fill_color: pk::INPUT_BORDER, absolute_pos: Some([0.0, 7.0]), ..Default::default() });
+    let thumb = tree.spawn("Slider_ProjZoom::thumb", WidgetKind::Panel, UiStyle { width: Some(12.0), height: Some(12.0), corner_radius: 6.0, fill_color: pk::HI, absolute_pos: Some([t * 84.0, 2.0]), ..Default::default() });
     tree.add_child(slider, track);
     tree.add_child(slider, thumb);
     tree.add_child(foot, slider);

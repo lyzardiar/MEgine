@@ -5,8 +5,8 @@
 //! - Timestamped filterable Console, Agent chat, hover / double-click / scroll state for the UI kit.
 
 pub use crate::theme_ext::{
-    euler_deg_to_quat, layer_name, quat_to_euler_deg, AssetFavorite, BottomTab, ColorTarget,
-    ConsoleFilter, EditorLayout, GameAspect, HandlePivot, HandleSpace, OpenMenu, RightTab,
+    euler_deg_to_quat, layer_name, quat_to_euler_deg, AssetFavorite, AssetTypeFilter, BottomTab,
+    ColorTarget, EditorLayout, GameAspect, HandlePivot, HandleSpace, OpenMenu, RightTab,
     ViewportTab, UNITY_LAYERS, UNITY_TAGS,
 };
 use me_agent::{
@@ -182,11 +182,19 @@ pub struct EditorState {
     /// Directory -> indices into `asset_index` (already sorted dirs-first, by name).
     pub asset_children: HashMap<PathBuf, Vec<usize>>,
     pub project_favorite: Option<AssetFavorite>,
+    pub project_type_filter: AssetTypeFilter,
+    pub project_two_column: bool,
     pub selected_asset: Option<PathBuf>,
     pub project_zoom: f32,
 
-    // Console
-    pub console_filter: ConsoleFilter,
+    // Console (1:1 Unity: independent toggles, Collapse, Clear on Play, Error Pause, detail pane)
+    pub console_show_info: bool,
+    pub console_show_warn: bool,
+    pub console_show_err: bool,
+    pub console_collapse: bool,
+    pub console_clear_on_play: bool,
+    pub console_error_pause: bool,
+    pub console_selected: Option<usize>,
     pub console_logs: VecDeque<ConsoleEntry>,
     pub frame_ms_history: VecDeque<f32>,
     started_at: Instant,
@@ -303,9 +311,17 @@ impl Default for EditorState {
             asset_index: Vec::new(),
             asset_children: HashMap::new(),
             project_favorite: None,
+            project_type_filter: AssetTypeFilter::All,
+            project_two_column: true,
             selected_asset: None,
             project_zoom: 72.0,
-            console_filter: ConsoleFilter::All,
+            console_show_info: true,
+            console_show_warn: true,
+            console_show_err: true,
+            console_collapse: false,
+            console_clear_on_play: false,
+            console_error_pause: false,
+            console_selected: None,
             console_logs: VecDeque::with_capacity(256),
             frame_ms_history: VecDeque::with_capacity(64),
             started_at: Instant::now(),
@@ -371,6 +387,9 @@ impl EditorState {
         let secs = t.as_secs();
         let time = format!("{:02}:{:02}:{:02}.{:03}", secs / 3600, (secs / 60) % 60, secs % 60, t.subsec_millis());
         self.console_logs.push_back(ConsoleEntry { time, level, message });
+        if level == "ERR" && self.is_playing && self.console_error_pause {
+            self.is_paused = true;
+        }
     }
 
     /// Returns true when `id` was clicked twice within 400 ms (and records this click).
@@ -383,6 +402,7 @@ impl EditorState {
 
     pub fn clear_console(&mut self) {
         self.console_logs.clear();
+        self.console_selected = None;
         self.status_message = "Console cleared".into();
     }
 

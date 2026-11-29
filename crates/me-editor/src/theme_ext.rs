@@ -170,15 +170,6 @@ pub enum BottomTab {
 }
 
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
-pub enum ConsoleFilter {
-    #[default]
-    All,
-    Info,
-    Warn,
-    Error,
-}
-
-#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
 pub enum OpenMenu {
     #[default]
     None,
@@ -212,6 +203,12 @@ pub enum OpenMenu {
     ColliderShapePick,
     /// Inspector AudioClip picker.
     AudioClipPick,
+    /// Project `+` create asset menu.
+    ProjectCreate,
+    /// Project type filter menu.
+    ProjectTypeFilter,
+    /// Project right-click context menu.
+    ProjectContext,
     /// Scene-view shading (Lit / Wireframe / Albedo / Normal / Depth / Overdraw) picker.
     Shading,
     /// Game-view aspect ratio picker.
@@ -262,6 +259,35 @@ pub enum AssetFavorite {
     AllModels,
     AllTextures,
     AllScenes,
+    AllMaterials,
+    AllScripts,
+}
+
+/// Optional type filter in the Project panel toolbar (`t:Model`, `t:Texture`, etc.).
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+pub enum AssetTypeFilter {
+    #[default]
+    All,
+    Models,
+    Textures,
+    Scenes,
+    Materials,
+    Scripts,
+    Audio,
+}
+
+impl AssetTypeFilter {
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::All => "All",
+            Self::Models => "Models",
+            Self::Textures => "Textures",
+            Self::Scenes => "Scenes",
+            Self::Materials => "Materials",
+            Self::Scripts => "Scripts",
+            Self::Audio => "Audio",
+        }
+    }
 }
 
 /// Kept for `me_ui::Theme` consumers (agent automation snapshot, legacy helpers).

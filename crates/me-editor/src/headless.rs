@@ -62,8 +62,23 @@ pub fn run_capture_editor(out_path: &Path, args: &[String]) {
                 editor_state.context_pos = [160.0, 220.0];
                 state::OpenMenu::HierContext
             }
+            "projctx" => {
+                editor_state.context_pos = [640.0, 700.0];
+                state::OpenMenu::ProjectContext
+            }
+            "projtype" => state::OpenMenu::ProjectTypeFilter,
             _ => state::OpenMenu::None,
         };
+    }
+    if args.iter().any(|a| a == "--console-demo") {
+        editor_state.bottom_tab = state::BottomTab::Console;
+        editor_state.console_collapse = true;
+        editor_state.console_clear_on_play = true;
+        editor_state.log("WARN", "Shader fallback applied for unbaked lightmap");
+        editor_state.log("WARN", "Shader fallback applied for unbaked lightmap");
+        editor_state.log("WARN", "Shader fallback applied for unbaked lightmap");
+        editor_state.log("ERR", "Missing AudioClip reference on AudioSource_1");
+        editor_state.console_selected = Some(3);
     }
     if let Some(hq) = arg_value(args, "--hier-search") {
         editor_state.hierarchy_search = hq.to_owned();

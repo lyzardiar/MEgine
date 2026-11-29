@@ -3,7 +3,7 @@
 use crate::inspector_actions::{apply_inspector_slider, handle_inspector_command};
 use crate::project_panel::{LIST_MODE_ZOOM, ZOOM_MAX, ZOOM_MIN};
 use crate::state::{
-    BottomTab, ConsoleFilter, EditorLayout, EditorState, FocusPanel, GameAspect, HandlePivot,
+    AssetTypeFilter, BottomTab, EditorLayout, EditorState, FocusPanel, GameAspect, HandlePivot,
     HandleSpace, RightTab, ViewportTab,
 };
 use me_app::App;
@@ -56,11 +56,6 @@ pub fn toggle_right(state: &mut EditorState, tab: RightTab, from_activity: bool)
         state.show_right = true;
         state.right_tab = tab;
     }
-}
-
-pub fn toggle_filter(state: &mut EditorState, f: ConsoleFilter) {
-    state.console_filter = if state.console_filter == f { ConsoleFilter::All } else { f };
-    state.console_scroll = 0.0;
 }
 
 /// Single click selects (folders also open in the Project panel); double click opens / expands.
@@ -197,7 +192,25 @@ pub fn handle_unity_command(
         "AssetCreate_Scene" => state.create_asset_file("scene"),
         "AssetCreate_Material" => state.create_asset_file("material"),
         "AssetCreate_Script" => state.create_asset_file("script"),
+        "AssetDupBtn" => state.duplicate_selected_asset(),
+        "AssetDelBtn" => state.delete_selected_asset(),
         "AssetRevealBtn" => state.show_in_explorer(),
+        "ProjColumnsToggle" => state.project_two_column = !state.project_two_column,
+        "ProjType_All" => state.project_type_filter = AssetTypeFilter::All,
+        "ProjType_Models" => state.project_type_filter = AssetTypeFilter::Models,
+        "ProjType_Textures" => state.project_type_filter = AssetTypeFilter::Textures,
+        "ProjType_Scenes" => state.project_type_filter = AssetTypeFilter::Scenes,
+        "ProjType_Materials" => state.project_type_filter = AssetTypeFilter::Materials,
+        "ProjType_Scripts" => state.project_type_filter = AssetTypeFilter::Scripts,
+        "ProjType_Audio" => state.project_type_filter = AssetTypeFilter::Audio,
+
+        // Console toggles
+        "ConsoleCollapseBtn" => state.console_collapse = !state.console_collapse,
+        "ConsoleClearOnPlayBtn" => state.console_clear_on_play = !state.console_clear_on_play,
+        "ConsoleErrorPauseBtn" => state.console_error_pause = !state.console_error_pause,
+        "ConsoleFilter_Info" => { state.console_show_info = !state.console_show_info; state.console_scroll = 0.0; }
+        "ConsoleFilter_Warn" => { state.console_show_warn = !state.console_show_warn; state.console_scroll = 0.0; }
+        "ConsoleFilter_Err" => { state.console_show_err = !state.console_show_err; state.console_scroll = 0.0; }
 
         // GameObject menu
         "CreateEmptyBtn" => state.spawn_gameobject("empty", None, app),
@@ -304,6 +317,8 @@ pub fn route_dynamic_click(
         state.edit_selected_mesh(app, |m| m.mesh_id = mid);
     } else if let Some(sm) = other.strip_prefix("Shader_").and_then(|s| s.parse::<u32>().ok()) {
         state.edit_selected_mesh(app, |m| m.shading_model = sm);
+    } else if let Some(idx) = other.strip_prefix("ConsoleRow_").and_then(|s| s.parse::<usize>().ok()) {
+        state.console_selected = Some(idx);
     } else if let Some(idx) = other.strip_prefix("AgentChip_").and_then(|s| s.parse::<usize>().ok()) {
         state.agent.sessions.active_mut().detach(idx);
     } else if let Some(sid) = other.strip_prefix("SessionSwitch_") {
