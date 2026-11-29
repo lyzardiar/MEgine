@@ -388,7 +388,7 @@ impl Default for EditorState {
             profiler_target_fps: 60.0,
             tools: ToolWindowState::default(),
             active_modal: ActiveModal::None,
-            settings_category: SettingsCategory::Physics,
+            settings_category: SettingsCategory::QualityUrp,
             build_target: BuildTarget::WindowsX64,
             build_dev: true,
             started_at: Instant::now(),

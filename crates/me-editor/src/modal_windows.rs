@@ -40,7 +40,7 @@ pub fn attach_active_modal(
     );
 
     let (title, glyph, mw, mh) = match state.active_modal {
-        ActiveModal::ProjectSettings => ("Project Settings", ic::SETTINGS, 680.0f32, 430.0f32),
+        ActiveModal::ProjectSettings => ("Project Settings", ic::SETTINGS, 720.0f32, 470.0f32),
         ActiveModal::BuildSettings => ("Build Settings", ic::PACKAGE, 620.0f32, 430.0f32),
         ActiveModal::UndoHistory => ("Undo History", ic::HISTORY, 460.0f32, 430.0f32),
         ActiveModal::None => return,
@@ -107,6 +107,7 @@ fn build_project_settings(tree: &mut UiTree, dlg: UiNodeId, app: &App, state: &E
         UiStyle { direction: FlexDir::Column, width: Some(nav_w), height: Some(h), gap: 3.0, pad: Some([8.0, 10.0, 8.0, 10.0]), fill_color: pk::TITLE, flex_shrink: 0.0, ..Default::default() },
     );
     for (id, glyph, lbl, cat) in [
+        ("SettingsCat_Quality", ic::SPARKLES, "Quality (URP)", SettingsCategory::QualityUrp),
         ("SettingsCat_Physics", ic::PACKAGE, "Physics 3D", SettingsCategory::Physics),
         ("SettingsCat_Time", ic::HISTORY, "Time", SettingsCategory::Time),
         ("SettingsCat_Editor", ic::GRID_3X3, "Editor & Grid", SettingsCategory::Editor),
@@ -157,6 +158,9 @@ fn build_project_settings(tree: &mut UiTree, dlg: UiNodeId, app: &App, state: &E
     );
 
     match state.settings_category {
+        SettingsCategory::QualityUrp => {
+            crate::urp_settings::build_urp_project_settings(tree, pane, app, state);
+        }
         SettingsCategory::Physics => {
             let hdr = kit::text(tree, "SetPhys::hdr", "Physics 3D (Rapier)", 13.0, pk::HI, FontKind::SansSemibold, None);
             tree.add_child(pane, hdr);

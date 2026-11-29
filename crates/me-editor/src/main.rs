@@ -38,6 +38,7 @@ mod timeline_curves;
 mod timeline_panel;
 mod tool_actions;
 mod tool_state;
+mod urp_settings;
 mod viewport_tabs;
 mod workspace;
 
@@ -53,7 +54,7 @@ use me_gpu::{wgpu, GpuDevice, GpuDeviceConfig};
 use me_physics::PhysicsPlugin;
 use me_render::{
     builtin_mesh_aabb, Camera3D, DirectionalLight, ExtractedScene, MeshRenderer, PointLight,
-    RenderPlugin,
+    RenderPipelineAsset, RenderPlugin,
 };
 use me_scene::ScenePlugin;
 use me_script::ScriptPlugin;
@@ -152,6 +153,9 @@ pub(crate) fn overlay_cfg(app: &App, state: &EditorState) -> ViewportOverlayConf
 pub(crate) fn build_viewport_scene(app: &App, state: &EditorState, is_scene_view: bool, aspect: f32) -> ExtractedScene {
     let mut scene = app.world.resource::<ExtractedScene>().clone();
     scene.aspect = aspect;
+    if let Some(urp) = app.world.get_resource::<RenderPipelineAsset>() {
+        scene.pipeline = *urp;
+    }
     scene.env = me_render::SceneEnvironment {
         ambient_intensity: state.tools.ambient_intensity,
         ibl_intensity: state.tools.ibl_intensity,
@@ -230,20 +234,30 @@ pub(crate) fn collect_active_views(
         app.world.resource_mut::<ExtractedScene>().aspect = sa;
     }
 
+    let render_scale = app
+        .world
+        .get_resource::<RenderPipelineAsset>()
+        .map(|p| p.render_scale.clamp(0.5, 2.0))
+        .unwrap_or(1.25);
+
     let s0 = vp0.map(|s| {
-        let w = (s.rect.width as u32).max(64);
-        let h = (s.rect.height as u32).max(64);
-        (build_viewport_scene(app, state, true, w as f32 / h as f32), w, h)
+        let lw = s.rect.width.round().max(64.0);
+        let lh = s.rect.height.round().max(64.0);
+        let w = ((lw * render_scale).round() as u32).clamp(64, 4096);
+        let h = ((lh * render_scale).round() as u32).clamp(64, 4096);
+        (build_viewport_scene(app, state, true, lw / lh), w, h)
     });
     let s1 = vp1.map(|s| {
-        let w = (s.rect.width as u32).max(64);
-        let h = (s.rect.height as u32).max(64);
+        let w = (s.rect.width.round() as u32).max(64);
+        let h = (s.rect.height.round() as u32).max(64);
         (build_preview_scene(app, state, w as f32 / h as f32), w, h)
     });
     let s2 = vp2.map(|s| {
-        let w = (s.rect.width as u32).max(64);
-        let h = (s.rect.height as u32).max(64);
-        (build_viewport_scene(app, state, false, w as f32 / h as f32), w, h)
+        let lw = s.rect.width.round().max(64.0);
+        let lh = s.rect.height.round().max(64.0);
+        let w = ((lw * render_scale).round() as u32).clamp(64, 4096);
+        let h = ((lh * render_scale).round() as u32).clamp(64, 4096);
+        (build_viewport_scene(app, state, false, lw / lh), w, h)
     });
     (s0, s1, s2)
 }

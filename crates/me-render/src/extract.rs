@@ -1,7 +1,8 @@
 //! Incremental ECS -> RenderWorld extraction (`Camera3D`, `MeshRenderer`, lights, `DebugViewMode`).
 
+use crate::pipeline_asset::RenderPipelineAsset;
 use me_base::{Mat4, Quat, Vec3, Vec4};
-use me_ecs::{Component, Entity, Query, ResMut, Resource, WorldTransform};
+use me_ecs::{Component, Entity, Query, Res, ResMut, Resource, WorldTransform};
 
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
 #[repr(u32)]
@@ -254,10 +255,10 @@ impl Default for SceneEnvironment {
             fog_density: 0.015,
             exposure_ev: 0.0,
             bloom_enabled: true,
-            bloom_intensity: 0.25,
-            bloom_threshold: 1.10,
+            bloom_intensity: 0.18,
+            bloom_threshold: 1.45,
             ssao_enabled: true,
-            ssao_radius: 0.45,
+            ssao_radius: 0.38,
         }
     }
 }
@@ -268,6 +269,7 @@ pub struct ExtractedScene {
     pub aspect: f32,
     pub debug_mode: DebugViewMode,
     pub env: SceneEnvironment,
+    pub pipeline: RenderPipelineAsset,
     pub dir_light: Option<ExtractedDirLight>,
     pub point_lights: Vec<ExtractedPointLight>,
     pub draws: Vec<ExtractedMeshDraw>,
@@ -328,6 +330,13 @@ impl ExtractedScene {
                 fog_enabled: false,
                 ..SceneEnvironment::default()
             },
+            pipeline: RenderPipelineAsset {
+                render_scale: 1.0,
+                main_light_shadow_resolution: crate::pipeline_asset::ShadowResolution::Res1024,
+                additional_light_shadows: false,
+                ssao_full_resolution: false,
+                ..RenderPipelineAsset::default()
+            },
             dir_light: Some(ExtractedDirLight {
                 direction: Vec3::new(-0.55, -0.72, -0.42).normalize(),
                 color: Vec3::new(1.0, 0.97, 0.92),
@@ -379,12 +388,16 @@ impl ExtractedScene {
 
 pub fn extract_scene_system(
     mut out: ResMut<ExtractedScene>,
+    pipe: Option<Res<RenderPipelineAsset>>,
     q_cams: Query<(&Camera3D, &WorldTransform)>,
     q_dir: Query<(&DirectionalLight, &WorldTransform)>,
     q_pts: Query<(&PointLight, &WorldTransform)>,
     q_meshes: Query<(Entity, &MeshRenderer, &WorldTransform)>,
 ) {
     me_base::profile_function!();
+    if let Some(p) = pipe {
+        out.pipeline = *p;
+    }
     let aspect = if out.aspect > 0.05 { out.aspect } else { 16.0 / 9.0 };
     for (cam, wt) in &q_cams {
         if !cam.active {

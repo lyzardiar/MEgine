@@ -785,18 +785,16 @@ fn load_orca_mscene(
                 env.exposure
             };
             bloom_intensity = if is_night {
-                0.34
+                0.28
             } else if is_bistro_day {
-                0.32
-            } else {
                 0.18
+            } else {
+                0.16
             };
             bloom_threshold = if is_night {
-                1.02
-            } else if is_bistro_day {
-                1.06
+                1.18
             } else {
-                1.22
+                1.45
             };
             ssao_radius = if is_night {
                 0.48

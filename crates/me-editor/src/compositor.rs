@@ -221,7 +221,12 @@ impl EditorCompositor {
                     swapchain_view,
                     BlitParams {
                         dst_size: swapchain_size,
-                        rect_px: [slot.rect.x, slot.rect.y, slot.rect.width.max(2.0), slot.rect.height.max(2.0)],
+                        rect_px: [
+                            slot.rect.x.round(),
+                            slot.rect.y.round(),
+                            slot.rect.width.round().max(2.0),
+                            slot.rect.height.round().max(2.0),
+                        ],
                         corner_radius: 0.0,
                     },
                 );

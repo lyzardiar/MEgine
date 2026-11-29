@@ -1,4 +1,7 @@
-// Real 5-Mip Dual-Kawase / Jimenez Anti-Flicker HDR Bloom + Half-Res Depth SSAO + Bilateral Blur.
+// Unity URP Post-Processing & Renderer Features:
+// 1. 5-Mip Dual-Kawase / Jimenez Anti-Flicker HDR Bloom (tight knee, zero midtone veiling haze)
+// 2. Full-Resolution Depth-Continuity SSAO + True 16-bit Linear-Depth Bilateral 5x5 Blur
+// 3. Final Perceptual FXAA Quality Subpixel Anti-Aliasing + AMD FidelityFX CAS Sharpening.
 
 struct FrameGlobals {
     view_proj: mat4x4<f32>,
@@ -8,14 +11,13 @@ struct FrameGlobals {
     dir_light_dir: vec4<f32>,
     dir_light_color: vec4<f32>,
     fog_color: vec4<f32>,
-    env_post: vec4<f32>, // x=exposure_ev, y=bloom_intensity, z=bloom_threshold, w=ssao_radius
+    env_post: vec4<f32>,   // x=exposure_ev, y=bloom_intensity, z=bloom_threshold, w=ssao_radius
     amb_ibl: vec4<f32>,
-    params: vec4<u32>,
-    local_shadow_vp0: mat4x4<f32>,
-    local_shadow_vp1: mat4x4<f32>,
-    local_shadow_vp2: mat4x4<f32>,
-    local_shadow_vp3: mat4x4<f32>,
-    local_shadow_indices: vec4<i32>,
+    params: vec4<u32>,     // x=point_light_count, y=debug_mode, z=tonemap_mode, w=output_is_srgb
+    urp_params: vec4<f32>, // x=mip_lod_bias, y=ssao_intensity, z=ssao_direct_strength, w=cas_sharpness
+    urp_extra: vec4<f32>,  // x=shadow_softness, y=aa_enabled, z=0, w=0
+    local_shadow_vp: array<mat4x4<f32>, 8>,
+    local_shadow_indices: array<vec4<i32>, 2>,
 };
 
 struct VsOut {
@@ -33,16 +35,15 @@ fn vs_full(@builtin(vertex_index) vid: u32) -> VsOut {
     return out;
 }
 
-// --- Bind Group for Bloom Passes (src_tex + sampler + globals) ---
 @group(0) @binding(0) var src_tex: texture_2d<f32>;
 @group(0) @binding(1) var src_sampler: sampler;
 @group(0) @binding(2) var<uniform> globals: FrameGlobals;
 
 fn soft_threshold(c: vec3<f32>, threshold: f32) -> vec3<f32> {
-    // Clamp extreme fireflies (e.g., 350-intensity bulbs) cleanly while preserving vivid hue
     let safe_c = min(c, vec3<f32>(12.0));
     let luma = max(safe_c.r, max(safe_c.g, safe_c.b));
-    let knee = threshold * 0.35;
+    // Tight URP knee (0.16) so ordinary sunlit diffuse surfaces never bleed milky haze
+    let knee = threshold * 0.16;
     let soft = clamp(luma - threshold + knee, 0.0, 2.0 * knee);
     let contrib = max(luma - threshold, (soft * soft) / max(4.0 * knee, 1e-4));
     return safe_c * (contrib / max(luma, 1e-4));
@@ -53,7 +54,6 @@ fn karis_weight(c: vec3<f32>) -> f32 {
     return 1.0 / (1.0 + l);
 }
 
-// Jimenez 13-tap Karis-weighted prefilter + first downsample (eliminates firefly flickering & star petals)
 @fragment
 fn fs_bloom_prefilter(in: VsOut) -> @location(0) vec4<f32> {
     let dims = vec2<f32>(textureDimensions(src_tex));
@@ -89,7 +89,6 @@ fn fs_bloom_prefilter(in: VsOut) -> @location(0) vec4<f32> {
     return vec4<f32>(col, 1.0);
 }
 
-// Smooth 13-tap Dual-Kawase / Jimenez pyramid downsample
 @fragment
 fn fs_bloom_down(in: VsOut) -> @location(0) vec4<f32> {
     let dims = vec2<f32>(textureDimensions(src_tex));
@@ -114,12 +113,10 @@ fn fs_bloom_down(in: VsOut) -> @location(0) vec4<f32> {
     return vec4<f32>(col, 1.0);
 }
 
-// Smooth 9-tap tent upsample with per-level scatter decay (0.68) so bulbs get rich vibrant halos
-// matching reference without washing the entire frame in wide milky fog.
 @fragment
 fn fs_bloom_up(in: VsOut) -> @location(0) vec4<f32> {
     let dims = vec2<f32>(textureDimensions(src_tex));
-    let t = 1.00 / max(dims, vec2<f32>(1.0));
+    let t = 1.0 / max(dims, vec2<f32>(1.0));
     var col = textureSample(src_tex, src_sampler, in.uv).rgb * 4.0;
     col += textureSample(src_tex, src_sampler, in.uv + vec2<f32>(-t.x,  0.0)).rgb * 2.0;
     col += textureSample(src_tex, src_sampler, in.uv + vec2<f32>( t.x,  0.0)).rgb * 2.0;
@@ -129,7 +126,7 @@ fn fs_bloom_up(in: VsOut) -> @location(0) vec4<f32> {
     col += textureSample(src_tex, src_sampler, in.uv + vec2<f32>( t.x, -t.y)).rgb;
     col += textureSample(src_tex, src_sampler, in.uv + vec2<f32>(-t.x,  t.y)).rgb;
     col += textureSample(src_tex, src_sampler, in.uv + vec2<f32>( t.x,  t.y)).rgb;
-    return vec4<f32>(col * (0.68 / 16.0), 1.0);
+    return vec4<f32>(col * (0.54 / 16.0), 1.0);
 }
 
 // --- Bind Group for Depth SSAO Pass ---
@@ -146,29 +143,48 @@ fn reconstruct_world_pos(uv: vec2<f32>, depth: f32) -> vec3<f32> {
 @fragment
 fn fs_ssao(in: VsOut) -> @location(0) vec4<f32> {
     let dims = vec2<f32>(textureDimensions(depth_tex));
-    let px = vec2<i32>(clamp(in.uv * dims, vec2<f32>(0.0), dims - vec2<f32>(1.0)));
+    let max_px = vec2<i32>(dims) - vec2<i32>(1);
+    let px = clamp(vec2<i32>(in.uv * dims), vec2<i32>(0), max_px);
     let center_d = textureLoad(depth_tex, px, 0);
     if (center_d >= 0.99995) {
-        return vec4<f32>(1.0, 1.0, 1.0, 0.0);
+        return vec4<f32>(1.0, 1000.0, 0.0, 0.0);
     }
     let radius = globals.env_post.w;
-    if (radius <= 0.001) {
-        return vec4<f32>(1.0, 1.0, 1.0, 1.0);
-    }
     let center_pos = reconstruct_world_pos(in.uv, center_d);
     let view_dist = length(center_pos - globals.camera_pos.xyz);
+    if (radius <= 0.001) {
+        return vec4<f32>(1.0, view_dist, 0.0, 1.0);
+    }
     let inv_dims = 1.0 / max(dims, vec2<f32>(1.0));
 
-    // Estimate surface normal from neighboring depth samples
-    let px_r = min(px + vec2<i32>(1, 0), vec2<i32>(dims) - vec2<i32>(1));
-    let px_d = min(px + vec2<i32>(0, 1), vec2<i32>(dims) - vec2<i32>(1));
-    let pos_r = reconstruct_world_pos((vec2<f32>(px_r) + 0.5) * inv_dims, textureLoad(depth_tex, px_r, 0));
-    let pos_d = reconstruct_world_pos((vec2<f32>(px_d) + 0.5) * inv_dims, textureLoad(depth_tex, px_d, 0));
-    let n = normalize(cross(pos_d - center_pos, pos_r - center_pos));
+    // Symmetric min-delta normal reconstruction (picks continuous depth side at every silhouette/leaf edge!)
+    let px_l = max(px - vec2<i32>(1, 0), vec2<i32>(0));
+    let px_r = min(px + vec2<i32>(1, 0), max_px);
+    let px_u = max(px - vec2<i32>(0, 1), vec2<i32>(0));
+    let px_d = min(px + vec2<i32>(0, 1), max_px);
+    let dl = textureLoad(depth_tex, px_l, 0);
+    let dr = textureLoad(depth_tex, px_r, 0);
+    let du = textureLoad(depth_tex, px_u, 0);
+    let dd = textureLoad(depth_tex, px_d, 0);
 
-    // Screen-space radius scaled gently with distance (tight contact grounding, zero wide smudges)
-    let screen_r = clamp((radius * 0.34) / max(view_dist, 0.45), 0.003, 0.028);
-    let angle = fract(sin(dot(floor(in.uv * dims), vec2<f32>(12.9898, 78.233))) * 43758.5453) * 6.2831853;
+    var dpdx: vec3<f32>;
+    if (abs(dr - center_d) < abs(center_d - dl)) {
+        dpdx = reconstruct_world_pos((vec2<f32>(px_r) + 0.5) * inv_dims, dr) - center_pos;
+    } else {
+        dpdx = center_pos - reconstruct_world_pos((vec2<f32>(px_l) + 0.5) * inv_dims, dl);
+    }
+    var dpdy: vec3<f32>;
+    if (abs(dd - center_d) < abs(center_d - du)) {
+        dpdy = reconstruct_world_pos((vec2<f32>(px_d) + 0.5) * inv_dims, dd) - center_pos;
+    } else {
+        dpdy = center_pos - reconstruct_world_pos((vec2<f32>(px_u) + 0.5) * inv_dims, du);
+    }
+    let n = normalize(cross(dpdy, dpdx));
+
+    let screen_r = clamp((radius * 0.30) / max(view_dist, 0.55), 0.002, 0.022);
+    // Jimenez Interleaved Gradient Noise (clean high-frequency blue-like distribution, zero blotches!)
+    let ign = fract(52.9829189 * fract(dot(floor(in.clip_pos.xy), vec2<f32>(0.06711056, 0.00583715))));
+    let angle = ign * 6.2831853;
     let ca = cos(angle);
     let sa = sin(angle);
     let rot = mat2x2<f32>(vec2<f32>(ca, sa), vec2<f32>(-sa, ca));
@@ -182,43 +198,142 @@ fn fs_ssao(in: VsOut) -> @location(0) vec4<f32> {
     for (var i = 0; i < 12; i++) {
         let off = rot * taps[i] * screen_r;
         let suv = clamp(in.uv + off, vec2<f32>(0.002), vec2<f32>(0.998));
-        let spx = vec2<i32>(clamp(suv * dims, vec2<f32>(0.0), dims - vec2<f32>(1.0)));
+        let spx = clamp(vec2<i32>(suv * dims), vec2<i32>(0), max_px);
         let sd = textureLoad(depth_tex, spx, 0);
         if (sd >= 0.99995) { continue; }
         let spos = reconstruct_world_pos(suv, sd);
         let diff = spos - center_pos;
         let dist = length(diff);
-        if (dist > 0.015 && dist < radius * 1.15) {
+        if (dist > 0.02 && dist < radius * 1.1) {
             let dir = diff / dist;
             let nd = dot(n, dir);
-            let range_fade = clamp(1.0 - dist / (radius * 1.15), 0.0, 1.0);
-            occ += max(nd - 0.16, 0.0) * range_fade * range_fade;
+            let range_fade = clamp(1.0 - dist / (radius * 1.1), 0.0, 1.0);
+            occ += max(nd - 0.18, 0.0) * range_fade * range_fade;
         }
     }
-    let ao = clamp(1.0 - (occ / 12.0) * 1.35, 0.48, 1.0);
-    return vec4<f32>(ao, ao, ao, 1.0);
+    let ao = clamp(1.0 - (occ / 12.0) * 1.25, 0.52, 1.0);
+    return vec4<f32>(ao, view_dist, 0.0, 1.0);
 }
 
-// Bilateral 5x5 blur on SSAO texture to remove noise while keeping architectural edges crisp
+// True 16-bit Linear-Depth-Aware 5x5 Bilateral Blur (`src_tex.r = ao`, `src_tex.g = view_dist`)
 @fragment
 fn fs_ssao_blur(in: VsOut) -> @location(0) vec4<f32> {
     let dims = vec2<f32>(textureDimensions(src_tex));
     let t = 1.0 / max(dims, vec2<f32>(1.0));
     let center_s = textureSample(src_tex, src_sampler, in.uv);
-    let center = center_s.r;
-    var sum = center * 0.25;
-    var wsum = 0.25;
-    let offs = array<vec2<f32>, 8>(
-        vec2<f32>(-1.5, -1.5), vec2<f32>( 0.0, -1.5), vec2<f32>( 1.5, -1.5),
-        vec2<f32>(-1.5,  0.0),                        vec2<f32>( 1.5,  0.0),
-        vec2<f32>(-1.5,  1.5), vec2<f32>( 0.0,  1.5), vec2<f32>( 1.5,  1.5),
-    );
-    for (var i = 0; i < 8; i++) {
-        let s = textureSample(src_tex, src_sampler, clamp(in.uv + offs[i] * t, vec2<f32>(0.001), vec2<f32>(0.999))).r;
-        let w = exp(-abs(s - center) * 6.0) * 0.125;
-        sum += s * w;
-        wsum += w;
+    if (center_s.a < 0.2) {
+        return center_s;
     }
-    let ao = sum / max(wsum, 1e-4);
-    return vec4<f32>(ao, ao, ao, center_s.a);
+    let center_ao = center_s.r;
+    let center_z = max(center_s.g, 0.05);
+    let z_thresh = max(center_z * 0.045, 0.035);
+
+    var sum = 0.0;
+    var wsum = 0.0;
+    for (var dy = -2; dy <= 2; dy++) {
+        for (var dx = -2; dx <= 2; dx++) {
+            let uv = clamp(in.uv + vec2<f32>(f32(dx), f32(dy)) * t, vec2<f32>(0.001), vec2<f32>(0.999));
+            let s = textureSample(src_tex, src_sampler, uv);
+            if (s.a < 0.2) { continue; }
+            let spatial = exp(-f32(dx * dx + dy * dy) * 0.32);
+            let dz = (s.g - center_z) / z_thresh;
+            let w = spatial * exp(-dz * dz * 2.5);
+            sum += s.r * w;
+            wsum += w;
+        }
+    }
+    let ao = select(center_ao, sum / wsum, wsum > 1e-4);
+    return vec4<f32>(ao, center_z, 0.0, center_s.a);
+}
+
+// --- Final URP Resolve Pass: Perceptual FXAA Quality + AMD FidelityFX CAS + Output Encoding ---
+fn luma_rec709(c: vec3<f32>) -> f32 {
+    return dot(c, vec3<f32>(0.2126, 0.7152, 0.0722));
+}
+
+fn srgb_to_linear_ch(c: f32) -> f32 {
+    let x = clamp(c, 0.0, 1.0);
+    if (x <= 0.04045) {
+        return x / 12.92;
+    }
+    return pow((x + 0.055) / 1.055, 2.4);
+}
+
+fn sample_fxaa_quality(uv: vec2<f32>, t: vec2<f32>) -> vec3<f32> {
+    let rgb_m = textureSample(src_tex, src_sampler, uv).rgb;
+    if (globals.urp_extra.y < 0.5) {
+        return rgb_m;
+    }
+    let rgb_n = textureSample(src_tex, src_sampler, uv + vec2<f32>( 0.0, -t.y)).rgb;
+    let rgb_s = textureSample(src_tex, src_sampler, uv + vec2<f32>( 0.0,  t.y)).rgb;
+    let rgb_w = textureSample(src_tex, src_sampler, uv + vec2<f32>(-t.x,  0.0)).rgb;
+    let rgb_e = textureSample(src_tex, src_sampler, uv + vec2<f32>( t.x,  0.0)).rgb;
+
+    let l_m = luma_rec709(rgb_m);
+    let l_n = luma_rec709(rgb_n);
+    let l_s = luma_rec709(rgb_s);
+    let l_w = luma_rec709(rgb_w);
+    let l_e = luma_rec709(rgb_e);
+
+    let l_min = min(l_m, min(min(l_n, l_s), min(l_w, l_e)));
+    let l_max = max(l_m, max(max(l_n, l_s), max(l_w, l_e)));
+    let l_range = l_max - l_min;
+    if (l_range < max(0.0312, l_max * 0.085)) {
+        return rgb_m;
+    }
+
+    let l_nw = luma_rec709(textureSample(src_tex, src_sampler, uv + vec2<f32>(-t.x, -t.y)).rgb);
+    let l_ne = luma_rec709(textureSample(src_tex, src_sampler, uv + vec2<f32>( t.x, -t.y)).rgb);
+    let l_sw = luma_rec709(textureSample(src_tex, src_sampler, uv + vec2<f32>(-t.x,  t.y)).rgb);
+    let l_se = luma_rec709(textureSample(src_tex, src_sampler, uv + vec2<f32>( t.x,  t.y)).rgb);
+
+    let dir_x = -((l_nw + l_ne) - (l_sw + l_se));
+    let dir_y =  ((l_nw + l_sw) - (l_ne + l_se));
+    let dir_reduce = max((l_nw + l_ne + l_sw + l_se) * (0.25 * 0.125), 1.0 / 128.0);
+    let rcp_dir = 1.0 / (min(abs(dir_x), abs(dir_y)) + dir_reduce);
+    let dir = clamp(vec2<f32>(dir_x, dir_y) * rcp_dir, vec2<f32>(-6.0), vec2<f32>(6.0)) * t;
+
+    let rgb_a = 0.5 * (
+        textureSample(src_tex, src_sampler, uv + dir * (1.0 / 3.0 - 0.5)).rgb +
+        textureSample(src_tex, src_sampler, uv + dir * (2.0 / 3.0 - 0.5)).rgb
+    );
+    let rgb_b = rgb_a * 0.5 + 0.25 * (
+        textureSample(src_tex, src_sampler, uv + dir * -0.5).rgb +
+        textureSample(src_tex, src_sampler, uv + dir *  0.5).rgb
+    );
+    let l_b = luma_rec709(rgb_b);
+    if (l_b < l_min || l_b > l_max) {
+        return rgb_a;
+    }
+    return rgb_b;
+}
+
+@fragment
+fn fs_cas_fxaa(in: VsOut) -> @location(0) vec4<f32> {
+    let dims = vec2<f32>(textureDimensions(src_tex));
+    let t = 1.0 / max(dims, vec2<f32>(1.0));
+    var col = sample_fxaa_quality(in.uv, t);
+
+    // AMD FidelityFX Contrast Adaptive Sharpening (CAS)
+    let sharp = globals.urp_params.w;
+    if (sharp > 0.001) {
+        let n = textureSample(src_tex, src_sampler, in.uv + vec2<f32>( 0.0, -t.y)).rgb;
+        let s = textureSample(src_tex, src_sampler, in.uv + vec2<f32>( 0.0,  t.y)).rgb;
+        let w = textureSample(src_tex, src_sampler, in.uv + vec2<f32>(-t.x,  0.0)).rgb;
+        let e = textureSample(src_tex, src_sampler, in.uv + vec2<f32>( t.x,  0.0)).rgb;
+
+        let mn = min(col, min(min(n, s), min(w, e)));
+        let mx = max(col, max(max(n, s), max(w, e)));
+        // CAS adaptive lobe weight: boosts low-contrast micro-detail while tapering to 0 on hard edges!
+        let amp = clamp(min(mn, vec3<f32>(2.0) - mx) / max(mx, vec3<f32>(1e-4)), vec3<f32>(0.0), vec3<f32>(1.0));
+        let peak = -1.0 / mix(8.0, 5.0, clamp(sharp, 0.0, 1.0));
+        let wt = sqrt(amp) * peak;
+        let rcp_wt = 1.0 / (vec3<f32>(1.0) + 4.0 * wt);
+        col = clamp(((n + s + w + e) * wt + col) * rcp_wt, vec3<f32>(0.0), vec3<f32>(1.0));
+    }
+
+    if (globals.params.w != 0u) {
+        col = vec3<f32>(srgb_to_linear_ch(col.r), srgb_to_linear_ch(col.g), srgb_to_linear_ch(col.b));
+    }
+    return vec4<f32>(col, 1.0);
 }

@@ -513,6 +513,20 @@ mod tests {
         let mut state = EditorState::default();
         state.select_by_name(&mut app, "HeroSphere");
 
+        assert_eq!(state.settings_category, crate::state::SettingsCategory::QualityUrp);
+        assert_eq!(
+            app.world.resource::<me_render::RenderPipelineAsset>().quality_tier,
+            me_render::UrpQualityTier::Ultra
+        );
+        assert!(crate::tool_actions::handle_tool_command("UrpTier_Low", &mut state, &mut app));
+        assert_eq!(
+            app.world.resource::<me_render::RenderPipelineAsset>().main_light_shadow_resolution,
+            me_render::ShadowResolution::Res1024
+        );
+        assert!(crate::tool_actions::handle_tool_command("UrpTier_Ultra", &mut state, &mut app));
+        assert!(crate::tool_actions::apply_tool_slider("Slider_UrpCasSharp", 0.75, &mut state, &mut app));
+        assert!((app.world.resource::<me_render::RenderPipelineAsset>().cas_sharpness - 0.75).abs() < 1e-4);
+
         assert!(crate::tool_actions::handle_tool_command("SettingsCat_Time", &mut state, &mut app));
         assert_eq!(state.settings_category, crate::state::SettingsCategory::Time);
         assert!(crate::tool_actions::handle_tool_command("MoonGravityBtn", &mut state, &mut app));
@@ -545,9 +559,10 @@ mod tests {
 
         state.save_selected_as_prefab(&mut app);
         let prefab_path = state.selected_asset.clone().unwrap();
-        let before = app.world.entities().len();
+        let before = app.world.query::<&me_scene::SceneName>().iter(&app.world).count();
         state.open_asset(&prefab_path, &mut app, None);
-        assert!(app.world.entities().len() > before);
+        let after = app.world.query::<&me_scene::SceneName>().iter(&app.world).count();
+        assert_eq!(after, before + 1);
         let _ = std::fs::remove_dir_all(&tmp);
     }
 

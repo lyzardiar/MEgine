@@ -9,9 +9,9 @@
 use me_gpu::{wgpu, GpuDevice};
 use std::sync::OnceLock;
 
-pub const ENV_HDR_WIDTH: u32 = 512;
-pub const ENV_HDR_HEIGHT: u32 = 256;
-pub const ENV_HDR_MIPS: u32 = 9; // mip 0 = sharp skybox, mip 1..7 = GGX specular, mip 8 = diffuse irradiance
+pub const ENV_HDR_WIDTH: u32 = 2048;
+pub const ENV_HDR_HEIGHT: u32 = 1024;
+pub const ENV_HDR_MIPS: u32 = 11; // mip 0 = sharp 2K skybox, mip 1..9 = GGX specular, mip 10 = diffuse irradiance
 
 pub struct MaterialTextureBank {
     pub albedo_size: u32,
@@ -78,7 +78,7 @@ impl MaterialTextureBank {
             mag_filter: wgpu::FilterMode::Linear,
             min_filter: wgpu::FilterMode::Linear,
             mipmap_filter: wgpu::MipmapFilterMode::Linear,
-            anisotropy_clamp: if gpu.caps.is_software { 1 } else { 8 },
+            anisotropy_clamp: if gpu.caps.is_software { 1 } else { 16 },
             ..Default::default()
         });
         let env_sampler = gpu.device.create_sampler(&wgpu::SamplerDescriptor {
@@ -144,6 +144,18 @@ impl MaterialTextureBank {
         need_orm: u32,
         need_emissive: u32,
     ) -> (u32, u32, u32, u32) {
+        Self::target_sizes_for_scene_with_cap(gpu, need_albedo, need_normal, need_orm, need_emissive, 2048)
+    }
+
+    pub fn target_sizes_for_scene_with_cap(
+        gpu: &GpuDevice,
+        need_albedo: u32,
+        need_normal: u32,
+        need_orm: u32,
+        need_emissive: u32,
+        max_cap: u32,
+    ) -> (u32, u32, u32, u32) {
+        let cap = max_cap.clamp(256, 2048);
         let device_max = gpu.device.limits().max_texture_array_layers;
         let a_layers = (need_albedo + 4).clamp(16, device_max.min(320));
         let n_layers = (need_normal + 4).clamp(16, device_max.min(320));
@@ -152,11 +164,11 @@ impl MaterialTextureBank {
         if gpu.caps.is_software {
             (256u32, 256u32, 256u32, 128u32)
         } else {
-            let a_sz = if a_layers <= 260 { 1024 } else { 512 };
-            let n_sz = if n_layers <= 80 { 1024 } else { 512 };
-            let o_sz = if o_layers <= 80 { 1024 } else { 512 };
-            let e_sz = if e_layers <= 32 { 512 } else { 256 };
-            (a_sz, n_sz, o_sz, e_sz)
+            let a_sz = if a_layers <= 40 { 2048 } else if a_layers <= 260 { 1024 } else { 512 };
+            let n_sz = if n_layers <= 40 { 2048 } else if n_layers <= 180 { 1024 } else { 512 };
+            let o_sz = if o_layers <= 40 { 2048 } else if o_layers <= 180 { 1024 } else { 512 };
+            let e_sz = if e_layers <= 24 { 1024 } else if e_layers <= 64 { 512 } else { 256 };
+            (a_sz.min(cap), n_sz.min(cap), o_sz.min(cap), e_sz.min(cap))
         }
     }
 
@@ -347,16 +359,18 @@ impl MaterialTextureBank {
     }
 
     pub fn upload_default_studio_environment(&mut self, gpu: &GpuDevice) {
-        let mut pixels = vec![0.0f32; (ENV_HDR_WIDTH * ENV_HDR_HEIGHT * 4) as usize];
+        const DEF_W: u32 = 256;
+        const DEF_H: u32 = 128;
+        let mut pixels = vec![0.0f32; (DEF_W * DEF_H * 4) as usize];
         let sun_dir = me_base::Vec3::new(0.45, 0.55, 0.70).normalize();
         let fill_dir = me_base::Vec3::new(-0.75, 0.30, -0.58).normalize();
-        for y in 0..ENV_HDR_HEIGHT {
-            let v = (y as f32 + 0.5) / ENV_HDR_HEIGHT as f32;
+        for y in 0..DEF_H {
+            let v = (y as f32 + 0.5) / DEF_H as f32;
             let theta = v * std::f32::consts::PI;
             let sin_t = theta.sin();
             let cos_t = theta.cos();
-            for x in 0..ENV_HDR_WIDTH {
-                let u = (x as f32 + 0.5) / ENV_HDR_WIDTH as f32;
+            for x in 0..DEF_W {
+                let u = (x as f32 + 0.5) / DEF_W as f32;
                 let phi = (u - 0.5) * std::f32::consts::TAU;
                 let dir = me_base::Vec3::new(sin_t * phi.cos(), cos_t, sin_t * phi.sin());
                 let up = dir.y;
@@ -372,14 +386,14 @@ impl MaterialTextureBank {
                 col += me_base::Vec3::new(1.0, 0.92, 0.78) * (sun_dot.powf(120.0) * 14.0 + sun_dot.powf(12.0) * 1.3);
                 let fill_dot = dir.dot(fill_dir).max(0.0);
                 col += me_base::Vec3::new(0.65, 0.78, 1.0) * fill_dot.powf(8.0) * 0.8;
-                let i = ((y * ENV_HDR_WIDTH + x) * 4) as usize;
+                let i = ((y * DEF_W + x) * 4) as usize;
                 pixels[i] = col.x;
                 pixels[i + 1] = col.y;
                 pixels[i + 2] = col.z;
                 pixels[i + 3] = 1.0;
             }
         }
-        self.upload_environment_hdr_rgba32f(gpu, ENV_HDR_WIDTH, ENV_HDR_HEIGHT, &pixels);
+        self.upload_environment_hdr_rgba32f(gpu, DEF_W, DEF_H, &pixels);
     }
 
     pub fn albedo_count(&self) -> u32 {
@@ -536,17 +550,18 @@ pub fn prepare_environment_hdr_f16(w: u32, h: u32, rgba32f: &[f32]) -> Option<Ve
     let mut lw = ENV_HDR_WIDTH;
     let mut lh = ENV_HDR_HEIGHT;
     for mip in 0..ENV_HDR_MIPS {
-        let upload_buf = if mip == 0 {
+        let upload_buf = if mip <= 1 {
+            // Mip 0 (2048x1024) = sharp skybox & mirror reflection; Mip 1 (1024x512) = crisp clearcoat/low-roughness
             level.clone()
         } else {
-            // Progressive GGX-matched spherical blur so mid-roughness metals (0.35..0.60) reflect
-            // silky smooth broad light lobes instead of sharp photo horizon artifacts.
+            // Progressive GGX-matched spherical blur from 512x256 downward so mid-roughness metals
+            // reflect silky smooth broad light lobes while keeping CPU pre-bake < 25ms.
             let passes = match mip {
-                1 => 3,
-                2 => 6,
-                3 => 9,
-                4 => 12,
-                _ => 14,
+                2 => 2,
+                3 => 4,
+                4 => 7,
+                5 => 10,
+                _ => 13,
             };
             blur_hdr_equirect(&level, lw, lh, passes)
         };

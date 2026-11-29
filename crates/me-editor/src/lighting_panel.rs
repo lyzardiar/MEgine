@@ -106,7 +106,7 @@ pub fn build_lighting_panel(tree: &mut UiTree, app: &App, state: &EditorState, w
     match state.tools.light_tab {
         LightingTab::Environment => build_env_tab(tree, content, app, state),
         LightingTab::RealtimeLights => build_realtime_lights_tab(tree, content, app, state),
-        LightingTab::PostProcessing => build_post_fx_tab(tree, content, state),
+        LightingTab::PostProcessing => crate::urp_settings::build_urp_lighting_postfx_sections(tree, content, app, state),
     }
     tree.add_child(scroll_box, content);
     tree.add_child(body, scroll_box);
@@ -267,37 +267,5 @@ fn build_realtime_lights_tab(tree: &mut UiTree, body: UiNodeId, app: &App, state
         }
     }
     tree.add_child(body, psec);
-    }
-}
-
-fn build_post_fx_tab(tree: &mut UiTree, body: UiNodeId, state: &EditorState) {
-    let open_ibl = !state.tools.light_folded.contains("PostSec_Ibl");
-    component_header(tree, state, body, "PostSec_Ibl", Some((ic::GLOBE, pk::INFO)), "Compute Cubemap IBL & AgX Exposure", open_ibl, None);
-    if open_ibl {
-        let ibl = section_body(tree, "PostIblBody");
-        slider_row(tree, ibl, "Slider_IblIntensity", "IBL Reflections", state.tools.ibl_intensity, 0.0, 2.5);
-        slider_row(tree, ibl, "Slider_ExposureEv", "Exposure (EV)", state.tools.exposure_ev, -3.0, 3.0);
-        tree.add_child(body, ibl);
-    }
-
-    let open_blm = !state.tools.light_folded.contains("PostSec_Bloom");
-    component_header(tree, state, body, "PostSec_Bloom", Some((ic::SPARKLES, pk::PINK)), "Dual-Kawase HDR Bloom", open_blm, None);
-    if open_blm {
-        let blm = section_body(tree, "PostBloomBody");
-        checkbox_row(tree, blm, "LightBloomToggle", "Bloom Enabled", state.tools.bloom_enabled);
-        slider_row(tree, blm, "Slider_BloomIntensity", "Intensity", state.tools.bloom_intensity, 0.0, 2.0);
-        slider_row(tree, blm, "Slider_BloomThreshold", "HDR Threshold", state.tools.bloom_threshold, 0.2, 3.0);
-        tree.add_child(body, blm);
-    }
-
-    let open_ao = !state.tools.light_folded.contains("PostSec_Ssao");
-    component_header(tree, state, body, "PostSec_Ssao", Some((ic::LAYERS, pk::OK)), "Half-Res Compute SSAO", open_ao, None);
-    if open_ao {
-        let ao = section_body(tree, "PostSsaoBody");
-        checkbox_row(tree, ao, "LightSsaoToggle", "SSAO Enabled", state.tools.ssao_enabled);
-        slider_row(tree, ao, "Slider_SsaoRadius", "AO Radius (m)", state.tools.ssao_radius, 0.05, 1.5);
-        let rst = kit::text_btn(tree, state, "ResetPostFxBtn", Some(ic::ROTATE_CCW), "Reset Post-Processing Defaults", false, 24.0, true, false, pk::TEXT);
-        tree.add_child(ao, rst);
-        tree.add_child(body, ao);
     }
 }

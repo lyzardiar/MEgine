@@ -757,6 +757,48 @@ impl RenderNode for ToneMapPassNode {
     }
 }
 
+pub(crate) struct PostResolvePassNode {
+    pub(crate) pipelines: Arc<SharedPipelines>,
+    pub(crate) ldr_id: GraphResourceId,
+    pub(crate) out_id: GraphResourceId,
+}
+
+impl RenderNode for PostResolvePassNode {
+    fn name(&self) -> &str {
+        "resolve_cas_fxaa"
+    }
+
+    fn execute(&self, ctx: &mut RenderPassContext<'_>) {
+        let ldr_view = ctx.view(self.ldr_id).expect("ldr view");
+        let out_view = ctx.view(self.out_id).expect("out view");
+        let bg = ctx.gpu.device.create_bind_group(&wgpu::BindGroupDescriptor {
+            label: Some("me-render-resolve-bg"),
+            layout: &self.pipelines.post_tex_bgl,
+            entries: &[
+                wgpu::BindGroupEntry { binding: 0, resource: wgpu::BindingResource::TextureView(ldr_view) },
+                wgpu::BindGroupEntry { binding: 1, resource: wgpu::BindingResource::Sampler(&self.pipelines.linear_sampler) },
+                wgpu::BindGroupEntry { binding: 2, resource: self.pipelines.globals_buf.as_entire_binding() },
+            ],
+        });
+        let mut pass = ctx.encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
+            label: Some("resolve_cas_fxaa_pass"),
+            color_attachments: &[Some(wgpu::RenderPassColorAttachment {
+                view: out_view,
+                depth_slice: None,
+                resolve_target: None,
+                ops: wgpu::Operations { load: wgpu::LoadOp::Clear(wgpu::Color::BLACK), store: wgpu::StoreOp::Store },
+            })],
+            depth_stencil_attachment: None,
+            timestamp_writes: None,
+            occlusion_query_set: None,
+            multiview_mask: None,
+        });
+        pass.set_pipeline(&self.pipelines.resolve_pipeline);
+        pass.set_bind_group(0, &bg, &[]);
+        pass.draw(0..3, 0..1);
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use crate::extract::{Camera3D, DirectionalLight, ExtractedScene, MeshRenderer};

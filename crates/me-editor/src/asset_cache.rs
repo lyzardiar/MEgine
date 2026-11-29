@@ -16,8 +16,8 @@ use std::sync::{Mutex, OnceLock};
 use std::time::UNIX_EPOCH;
 
 const MESH_MAGIC: &[u8; 8] = b"MEMSH004";
-const TEX_MAGIC: &[u8; 8] = b"METEX004";
-const HDR_MAGIC: &[u8; 8] = b"MEHDR004";
+const TEX_MAGIC: &[u8; 8] = b"METEX005";
+const HDR_MAGIC: &[u8; 8] = b"MEHDR005";
 
 #[derive(Clone)]
 pub struct GpuSampleReuse {
@@ -198,7 +198,7 @@ where
     F: FnOnce(u32, u32, &mut [f32]),
 {
     let expected = prepared_env_hdr_byte_len();
-    let key = fast_meta_hash(hdr_path, mode_tag);
+    let key = fast_meta_hash(hdr_path, &format!("{mode_tag}_2k_v5"));
     let cache_path: PathBuf = cache_root.join("fast_v4").join(format!("h_{key}.bin"));
     if let Ok(bytes) = std::fs::read(&cache_path)
         && bytes.len() == 12 + expected

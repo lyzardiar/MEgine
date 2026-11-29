@@ -109,9 +109,9 @@
             "exposure": 0.04,
             "ambient_intensity": 0.26,
             "ibl_intensity": 1.12,
-            "bloom_intensity": 0.18,
-            "bloom_threshold": 1.2,
-            "ssao_radius": 0.38
+            "bloom_intensity": 0.14,
+            "bloom_threshold": 1.45,
+            "ssao_radius": 0.36
           }
         }
       },

@@ -1,0 +1,251 @@
+//! Unity URP (`UniversalRenderPipelineAsset` + `UniversalRendererData` SSAO + `Volume` Post-FX)
+//! UI builders and interactive command/slider handlers for `Project Settings > Quality (URP)`
+//! and `Lighting > Post-Processing`.
+
+use crate::insp_widgets::{checkbox_row, component_header, section_body, slider_row};
+use crate::kit;
+use crate::state::EditorState;
+use crate::theme_ext::pk;
+use me_app::App;
+use me_render::{
+    AnisotropicMode, AntiAliasingMode, RenderPipelineAsset, ShadowResolution, TonemapMode,
+    UpscalingFilter, UrpQualityTier,
+};
+use me_ui::icons::lucide as ic;
+use me_ui::{FontKind, UiNodeId, UiTree};
+
+fn pill_row<const N: usize>(
+    tree: &mut UiTree,
+    parent: UiNodeId,
+    state: &EditorState,
+    row_id: &str,
+    label: &str,
+    options: [(&str, &str, bool); N],
+) {
+    let row = kit::row(tree, row_id, 24.0, 5.0, [0.0, 0.0]);
+    let lbl = kit::text(tree, format!("{row_id}::lbl"), label, 11.5, pk::TEXT, FontKind::Sans, Some(108.0));
+    tree.add_child(row, lbl);
+    for (id, text, active) in options {
+        let b = kit::text_btn(
+            tree,
+            state,
+            id,
+            None,
+            text,
+            false,
+            22.0,
+            true,
+            active,
+            if active { pk::PINK } else { pk::TEXT },
+        );
+        tree.add_child(row, b);
+    }
+    tree.add_child(parent, row);
+}
+
+/// Build the `Edit > Project Settings > Quality (URP)` inspector pane modeled after Unity URP.
+pub fn build_urp_project_settings(tree: &mut UiTree, pane: UiNodeId, app: &App, state: &EditorState) {
+    let urp = app
+        .world
+        .get_resource::<RenderPipelineAsset>()
+        .copied()
+        .unwrap_or_default();
+
+    let hdr = kit::text(
+        tree,
+        "SetUrp::hdr",
+        "Universal Render Pipeline Asset (Unity URP)",
+        13.0,
+        pk::HI,
+        FontKind::SansSemibold,
+        None,
+    );
+    tree.add_child(pane, hdr);
+
+    pill_row(
+        tree,
+        pane,
+        state,
+        "UrpRow_Tier",
+        "Quality Tier",
+        [
+            ("UrpTier_Low", "Low", urp.quality_tier == UrpQualityTier::Performant),
+            ("UrpTier_Med", "Medium", urp.quality_tier == UrpQualityTier::Balanced),
+            ("UrpTier_High", "High", urp.quality_tier == UrpQualityTier::HighFidelity),
+            ("UrpTier_Ultra", "Ultra 4K", urp.quality_tier == UrpQualityTier::Ultra),
+        ],
+    );
+
+    slider_row(tree, pane, "Slider_UrpRenderScale", "Render Scale", urp.render_scale, 0.5, 2.0);
+
+    pill_row(
+        tree,
+        pane,
+        state,
+        "UrpRow_Upscale",
+        "Upscaling & AA",
+        [
+            ("UrpUpscale_Linear", "Linear", urp.upscaling_filter == UpscalingFilter::Bilinear),
+            ("UrpUpscale_Cas", "FidelityFX CAS", urp.upscaling_filter == UpscalingFilter::FidelityFxCas),
+            ("UrpAa_Toggle", if urp.anti_aliasing == AntiAliasingMode::FxaaQuality { "FXAA: ON" } else { "FXAA: OFF" }, urp.anti_aliasing == AntiAliasingMode::FxaaQuality),
+        ],
+    );
+
+    slider_row(tree, pane, "Slider_UrpCasSharp", "CAS Sharpness", urp.cas_sharpness, 0.0, 1.0);
+    slider_row(tree, pane, "Slider_UrpMipBias", "Mip LOD Bias", urp.texture_mip_bias, -1.0, 0.5);
+
+    pill_row(
+        tree,
+        pane,
+        state,
+        "UrpRow_ShadowRes",
+        "Main Shadow",
+        [
+            ("UrpShadow_1024", "1024", urp.main_light_shadow_resolution == ShadowResolution::Res1024),
+            ("UrpShadow_2048", "2048", urp.main_light_shadow_resolution == ShadowResolution::Res2048),
+            ("UrpShadow_4096", "4096 (4K)", urp.main_light_shadow_resolution == ShadowResolution::Res4096),
+        ],
+    );
+
+    slider_row(tree, pane, "Slider_UrpShadowDist", "Shadow Dist (m)", urp.shadow_distance, 15.0, 90.0);
+
+    let flags = kit::row(tree, "UrpRow_Flags", 24.0, 8.0, [0.0, 0.0]);
+    for (id, txt, on) in [
+        ("UrpSoftShadowsBtn", "Soft Shadows", urp.soft_shadows),
+        ("UrpLocalShadowsBtn", "8-Light Shadows", urp.additional_light_shadows),
+        ("UrpSsaoFullBtn", "Full-Res SSAO", urp.ssao_full_resolution),
+    ] {
+        let b = kit::text_btn(tree, state, id, None, txt, false, 22.0, true, on, if on { pk::PINK } else { pk::TEXT });
+        tree.add_child(flags, b);
+    }
+    tree.add_child(pane, flags);
+
+    let summary = format!(
+        "Active: {} · {} · MaxTex {} · Skybox 2K · {}",
+        urp.quality_tier.short_label(),
+        urp.anisotropic_filtering.label(),
+        urp.max_texture_size,
+        urp.tonemap_mode.label(),
+    );
+    let info = kit::text(tree, "SetUrp::info", &summary, 11.0, pk::MUTED, FontKind::Sans, None);
+    tree.add_child(pane, info);
+}
+
+/// Build the Unity URP Post-Processing Volume & Renderer Feature controls inside `Lighting > Post-FX`.
+pub fn build_urp_lighting_postfx_sections(tree: &mut UiTree, body: UiNodeId, app: &App, state: &EditorState) {
+    let urp = app
+        .world
+        .get_resource::<RenderPipelineAsset>()
+        .copied()
+        .unwrap_or_default();
+
+    let open_tm = !state.tools.light_folded.contains("PostSec_Ibl");
+    component_header(tree, state, body, "PostSec_Ibl", Some((ic::GLOBE, pk::INFO)), "Tonemapping & HDRI Reflections (URP)", open_tm, None);
+    if open_tm {
+        let sec = section_body(tree, "PostIblBody");
+        pill_row(
+            tree,
+            sec,
+            state,
+            "UrpPost_Tonemap",
+            "Tonemapping",
+            [
+                ("UrpTm_Neutral", "Neutral", urp.tonemap_mode == TonemapMode::Neutral),
+                ("UrpTm_AgxBase", "AgX Base", urp.tonemap_mode == TonemapMode::AgxBase),
+                ("UrpTm_AgxPunchy", "AgX Punchy", urp.tonemap_mode == TonemapMode::AgxPunchy),
+            ],
+        );
+        slider_row(tree, sec, "Slider_IblIntensity", "IBL Reflections", state.tools.ibl_intensity, 0.0, 2.5);
+        slider_row(tree, sec, "Slider_ExposureEv", "Exposure (EV)", state.tools.exposure_ev, -3.0, 3.0);
+        slider_row(tree, sec, "Slider_UrpRenderScale", "Render Scale", urp.render_scale, 0.5, 2.0);
+        slider_row(tree, sec, "Slider_UrpCasSharp", "CAS Sharpness", urp.cas_sharpness, 0.0, 1.0);
+        tree.add_child(body, sec);
+    }
+
+    let open_blm = !state.tools.light_folded.contains("PostSec_Bloom");
+    component_header(tree, state, body, "PostSec_Bloom", Some((ic::SPARKLES, pk::PINK)), "Bloom (URP Dual-Kawase HDR)", open_blm, None);
+    if open_blm {
+        let blm = section_body(tree, "PostBloomBody");
+        checkbox_row(tree, blm, "LightBloomToggle", "Bloom Enabled", state.tools.bloom_enabled);
+        slider_row(tree, blm, "Slider_BloomIntensity", "Intensity", state.tools.bloom_intensity, 0.0, 1.5);
+        slider_row(tree, blm, "Slider_BloomThreshold", "HDR Threshold", state.tools.bloom_threshold, 0.4, 3.0);
+        tree.add_child(body, blm);
+    }
+
+    let open_ao = !state.tools.light_folded.contains("PostSec_Ssao");
+    component_header(tree, state, body, "PostSec_Ssao", Some((ic::LAYERS, pk::OK)), "Screen Space Ambient Occlusion (URP)", open_ao, None);
+    if open_ao {
+        let ao = section_body(tree, "PostSsaoBody");
+        checkbox_row(tree, ao, "LightSsaoToggle", "SSAO Enabled", state.tools.ssao_enabled);
+        checkbox_row(tree, ao, "UrpSsaoFullBtn", "Full Resolution", urp.ssao_full_resolution);
+        slider_row(tree, ao, "Slider_SsaoRadius", "Radius (m)", state.tools.ssao_radius, 0.05, 1.2);
+        slider_row(tree, ao, "Slider_UrpSsaoIntensity", "Intensity", urp.ssao_intensity, 0.0, 1.5);
+        slider_row(tree, ao, "Slider_UrpSsaoDirect", "Direct Strength", urp.ssao_direct_lighting_strength, 0.0, 1.0);
+        let rst = kit::text_btn(tree, state, "ResetPostFxBtn", Some(ic::ROTATE_CCW), "Reset URP Ultra 4K Defaults", false, 24.0, true, false, pk::TEXT);
+        tree.add_child(ao, rst);
+        tree.add_child(body, ao);
+    }
+}
+
+pub fn apply_urp_slider(id: &str, t: f32, app: &mut App) -> bool {
+    let Some(mut urp) = app.world.get_resource_mut::<RenderPipelineAsset>() else {
+        return false;
+    };
+    match id {
+        "Slider_UrpRenderScale" => urp.render_scale = (0.5 + t * 1.5).clamp(0.5, 2.0),
+        "Slider_UrpCasSharp" => {
+            urp.cas_sharpness = t.clamp(0.0, 1.0);
+            if urp.cas_sharpness > 0.01 {
+                urp.upscaling_filter = UpscalingFilter::FidelityFxCas;
+            }
+        }
+        "Slider_UrpMipBias" => urp.texture_mip_bias = -1.0 + t * 1.5,
+        "Slider_UrpShadowDist" => urp.shadow_distance = 15.0 + t * 75.0,
+        "Slider_UrpSsaoIntensity" => urp.ssao_intensity = t * 1.5,
+        "Slider_UrpSsaoDirect" => urp.ssao_direct_lighting_strength = t.clamp(0.0, 1.0),
+        _ => return false,
+    }
+    true
+}
+
+pub fn handle_urp_command(name: &str, state: &mut EditorState, app: &mut App) -> bool {
+    if name == "SettingsCat_Quality" || name == "SetCat_Quality" {
+        state.settings_category = crate::state::SettingsCategory::QualityUrp;
+        return true;
+    }
+    let Some(mut urp) = app.world.get_resource_mut::<RenderPipelineAsset>() else {
+        return false;
+    };
+    match name {
+        "UrpTier_Low" => *urp = RenderPipelineAsset::from_tier(UrpQualityTier::Performant),
+        "UrpTier_Med" => *urp = RenderPipelineAsset::from_tier(UrpQualityTier::Balanced),
+        "UrpTier_High" => *urp = RenderPipelineAsset::from_tier(UrpQualityTier::HighFidelity),
+        "UrpTier_Ultra" => *urp = RenderPipelineAsset::from_tier(UrpQualityTier::Ultra),
+        "UrpUpscale_Linear" => urp.upscaling_filter = UpscalingFilter::Bilinear,
+        "UrpUpscale_Cas" => urp.upscaling_filter = UpscalingFilter::FidelityFxCas,
+        "UrpAa_Toggle" => {
+            urp.anti_aliasing = match urp.anti_aliasing {
+                AntiAliasingMode::Disabled => AntiAliasingMode::FxaaQuality,
+                AntiAliasingMode::FxaaQuality => AntiAliasingMode::Disabled,
+            };
+        }
+        "UrpShadow_1024" => urp.main_light_shadow_resolution = ShadowResolution::Res1024,
+        "UrpShadow_2048" => urp.main_light_shadow_resolution = ShadowResolution::Res2048,
+        "UrpShadow_4096" => urp.main_light_shadow_resolution = ShadowResolution::Res4096,
+        "UrpSoftShadowsBtn" => urp.soft_shadows = !urp.soft_shadows,
+        "UrpLocalShadowsBtn" => urp.additional_light_shadows = !urp.additional_light_shadows,
+        "UrpSsaoFullBtn" => urp.ssao_full_resolution = !urp.ssao_full_resolution,
+        "UrpTm_Neutral" => urp.tonemap_mode = TonemapMode::Neutral,
+        "UrpTm_AgxBase" => urp.tonemap_mode = TonemapMode::AgxBase,
+        "UrpTm_AgxPunchy" => urp.tonemap_mode = TonemapMode::AgxPunchy,
+        "UrpAniso_Cycle" => {
+            urp.anisotropic_filtering = match urp.anisotropic_filtering {
+                AnisotropicMode::Disabled => AnisotropicMode::PerTexture8x,
+                AnisotropicMode::PerTexture8x => AnisotropicMode::Forced16x,
+                AnisotropicMode::Forced16x => AnisotropicMode::Disabled,
+            };
+        }
+        _ => return false,
+    }
+    true
+}

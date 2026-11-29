@@ -9,9 +9,11 @@ struct FrameGlobals {
     dir_light_dir: vec4<f32>,
     dir_light_color: vec4<f32>,
     fog_color: vec4<f32>,
-    env_post: vec4<f32>, // x=exposure_ev, y=bloom_intensity, z=bloom_threshold, w=ssao_radius
-    amb_ibl: vec4<f32>,  // x=ambient_intensity, y=ibl_intensity, z=shadow_texel_size, w=sky_exposure
-    params: vec4<u32>,   // x=point_light_count, y=debug_mode, z=wire_overlay_pass, w=output_is_srgb
+    env_post: vec4<f32>,   // x=exposure_ev, y=bloom_intensity, z=bloom_threshold, w=ssao_radius
+    amb_ibl: vec4<f32>,    // x=ambient_intensity, y=ibl_intensity, z=shadow_texel_size, w=sky_exposure
+    params: vec4<u32>,     // x=point_light_count, y=debug_mode, z=tonemap_mode, w=output_is_srgb
+    urp_params: vec4<f32>, // x=mip_lod_bias, y=ssao_intensity, z=ssao_direct_strength, w=cas_sharpness
+    urp_extra: vec4<f32>,  // x=shadow_softness, y=aa_enabled, z=0, w=0
     local_shadow_vp: array<mat4x4<f32>, 8>,
     local_shadow_indices: array<vec4<i32>, 2>,
 };
@@ -45,7 +47,7 @@ fn agx_default_contrast(x: vec3<f32>) -> vec3<f32> {
     return 15.5 * x4 * x2 - 40.14 * x4 * x + 31.96 * x4 - 6.868 * x2 * x + 0.4298 * x2 + 0.1191 * x - 0.00232;
 }
 
-fn tonemap_agx_srgb(val: vec3<f32>) -> vec3<f32> {
+fn tonemap_agx_base(val: vec3<f32>) -> vec3<f32> {
     let m1 = mat3x3<f32>(
         vec3<f32>(0.84247906, 0.04232824, 0.04237565),
         vec3<f32>(0.07843360, 0.87846864, 0.07843360),
@@ -62,20 +64,31 @@ fn tonemap_agx_srgb(val: vec3<f32>) -> vec3<f32> {
     return clamp(m2 * v, vec3<f32>(0.0), vec3<f32>(1.0));
 }
 
-fn srgb_to_linear_channel(c: f32) -> f32 {
-    let x = clamp(c, 0.0, 1.0);
-    if (x <= 0.04045) {
-        return x / 12.92;
-    }
-    return pow((x + 0.055) / 1.055, 2.4);
+// Blender 4.x / Sobotka AgX Punchy look: deep crisp blacks + rich midtone chroma saturation
+fn tonemap_agx_punchy(val: vec3<f32>) -> vec3<f32> {
+    let base = tonemap_agx_base(val);
+    let sloped = pow(max(base, vec3<f32>(0.0)), vec3<f32>(1.24));
+    let luma = dot(sloped, vec3<f32>(0.2126, 0.7152, 0.0722));
+    return clamp(vec3<f32>(luma) + (sloped - vec3<f32>(luma)) * 1.20, vec3<f32>(0.0), vec3<f32>(1.0));
 }
 
-fn srgb_to_linear(c: vec3<f32>) -> vec3<f32> {
-    return vec3<f32>(
-        srgb_to_linear_channel(c.r),
-        srgb_to_linear_channel(c.g),
-        srgb_to_linear_channel(c.b),
-    );
+// Khronos PBR Neutral / Unity URP Neutral tonemapper (zero hue shift, crisp sRGBencoding)
+fn tonemap_urp_neutral(color: vec3<f32>) -> vec3<f32> {
+    let start_compression = 0.8 - 0.04;
+    let desaturation = 0.15;
+    var c = max(color, vec3<f32>(0.0));
+    let x = min(c.r, min(c.g, c.b));
+    let offset = select(0.04, x - 6.25 * x * x, x < 0.08);
+    c -= vec3<f32>(offset);
+    let peak = max(c.r, max(c.g, c.b));
+    if (peak >= start_compression) {
+        let d = 1.0 - start_compression;
+        let new_peak = 1.0 - d * d / (peak + d - start_compression);
+        c *= new_peak / max(peak, 1e-5);
+        let g = 1.0 - 1.0 / (desaturation * (peak - new_peak) + 1.0);
+        c = mix(c, vec3<f32>(new_peak), g);
+    }
+    return pow(clamp(c, vec3<f32>(0.0), vec3<f32>(1.0)), vec3<f32>(1.0 / 2.2));
 }
 
 fn dir_to_equirect_uv(dir: vec3<f32>) -> vec2<f32> {
@@ -90,14 +103,16 @@ fn fs_tonemap(in: VsOut) -> @location(0) vec4<f32> {
     let hdr = textureSample(hdr_tex, hdr_sampler, in.uv);
     let ssao_s = textureSample(ssao_tex, hdr_sampler, in.uv);
     var col = hdr.rgb;
-    if (hdr.a > 0.5 && ssao_s.a > 0.2 && globals.env_post.w > 0.001) {
+
+    // Unity URP SSAO: occlude Indirect/IBL diffuse cleanly; protect direct sunlight & specular!
+    if (hdr.a >= 0.995 && ssao_s.a > 0.2 && globals.env_post.w > 0.001) {
         let ao = ssao_s.r;
-        // Ground contact corners cleanly while protecting bright metallic specular & emissives
-        let luma = dot(col, vec3<f32>(0.2126, 0.7152, 0.0722));
-        let highlight_protect = clamp(luma / 1.35, 0.0, 1.0);
+        let indirect_ratio = clamp(hdr.a - 1.0, 0.0, 1.0);
+        let ssao_intensity = globals.urp_params.y;
+        let direct_strength = globals.urp_params.z;
         let fog_fade = clamp(globals.fog_color.w * 5.0, 0.0, 0.90);
-        let ao_factor = mix(mix(1.0, ao, 0.58), 1.0, max(highlight_protect, fog_fade));
-        col *= ao_factor;
+        let weight = clamp(mix(indirect_ratio, 1.0, direct_strength) * ssao_intensity * (1.0 - fog_fade), 0.0, 1.0);
+        col *= mix(1.0, ao, weight);
     }
 
     let fog_d = globals.fog_color.w;
@@ -121,11 +136,18 @@ fn fs_tonemap(in: VsOut) -> @location(0) vec4<f32> {
     let bloom_i = globals.env_post.y;
     if (bloom_i > 0.001) {
         let bloom = textureSample(bloom_tex, hdr_sampler, in.uv).rgb;
-        col += bloom * bloom_i * 0.85;
+        col += bloom * bloom_i * 0.80;
     }
 
     col *= exp2(globals.env_post.x);
-    let agx_srgb = tonemap_agx_srgb(col);
-    let out_rgb = select(agx_srgb, srgb_to_linear(agx_srgb), globals.params.w != 0u);
-    return vec4<f32>(out_rgb, 1.0);
+    let tm_mode = globals.params.z;
+    var out_srgb: vec3<f32>;
+    if (tm_mode == 0u) {
+        out_srgb = tonemap_urp_neutral(col);
+    } else if (tm_mode == 1u) {
+        out_srgb = tonemap_agx_base(col);
+    } else {
+        out_srgb = tonemap_agx_punchy(col);
+    }
+    return vec4<f32>(out_srgb, 1.0);
 }

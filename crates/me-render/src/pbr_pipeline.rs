@@ -4,13 +4,14 @@
 
 use crate::extract::ExtractedScene;
 use crate::passes::{
-    BloomPyramidPassNode, DrawPacket, ForwardPbrPassNode, SceneTextureViews, ShadowPassNode,
-    SsaoBlurPassNode, SsaoPassNode, ToneMapPassNode,
+    BloomPyramidPassNode, DrawPacket, ForwardPbrPassNode, PostResolvePassNode, SceneTextureViews,
+    ShadowPassNode, SsaoBlurPassNode, SsaoPassNode, ToneMapPassNode,
 };
 use crate::pbr_resources::{
     FrameGlobals, GpuDrawObject, GpuPointLight, ShadowPassUniform, SharedPipelines, MAX_DRAWS,
-    MAX_LIGHTS, MAX_LOCAL_SHADOWS, SHADOW_SIZE_HW, SHADOW_SIZE_SW,
+    MAX_LIGHTS, MAX_LOCAL_SHADOWS, SHADOW_SIZE_SW,
 };
+use crate::pipeline_asset::{AntiAliasingMode, UpscalingFilter};
 use crate::primitives::{
     create_capsule_mesh, create_cube_mesh, create_cylinder_mesh, create_plane_mesh,
     create_quad_mesh, create_sphere_mesh, extract_wireframe_indices, MeshMetadata,
@@ -293,8 +294,13 @@ impl SceneRenderer {
         output_format: wgpu::TextureFormat,
     ) {
         me_base::profile_function!();
+        let urp = &scene.pipeline;
         let draw_count = scene.draws.len().min(MAX_DRAWS);
-        let shadow_size = if self.gpu.caps.is_software { SHADOW_SIZE_SW } else { SHADOW_SIZE_HW };
+        let shadow_size = if self.gpu.caps.is_software {
+            SHADOW_SIZE_SW
+        } else {
+            urp.main_light_shadow_resolution.size()
+        };
         let dir_light = scene.dir_light.unwrap_or(crate::extract::ExtractedDirLight {
             direction: Vec3::new(-0.4, -0.8, -0.4).normalize(),
             color: Vec3::new(1.0, 0.96, 0.88),
@@ -302,10 +308,11 @@ impl SceneRenderer {
         });
         let row2 = scene.camera.view.row(2);
         let cam_forward = Vec3::new(-row2.x, -row2.y, -row2.z).normalize_or_zero();
+        let half_cfg = (urp.shadow_distance * 0.5).clamp(8.0, 60.0);
         let (shadow_center, shadow_half) = if draw_count > 12 {
-            (scene.camera.position + cam_forward * 14.0, 26.0f32)
+            (scene.camera.position + cam_forward * (half_cfg * 0.52), half_cfg)
         } else {
-            (Vec3::ZERO, 16.0f32)
+            (Vec3::ZERO, half_cfg.min(16.0))
         };
         let up_ref = if dir_light.direction.y.abs() > 0.96 { Vec3::Z } else { Vec3::Y };
         let light_pos = shadow_center - dir_light.direction * 55.0;
@@ -347,8 +354,9 @@ impl SceneRenderer {
         let mut local_indices = [[-1i32; 4]; 2];
         let mut local_active = [false; MAX_LOCAL_SHADOWS];
         let mut chosen_pos: Vec<Vec3> = Vec::with_capacity(MAX_LOCAL_SHADOWS);
+        let max_local_slots = if urp.additional_light_shadows { MAX_LOCAL_SHADOWS } else { 0 };
         for &(_, pl_idx) in &local_candidates {
-            if chosen_pos.len() >= MAX_LOCAL_SHADOWS {
+            if chosen_pos.len() >= max_local_slots {
                 break;
             }
             let pl = scene.point_lights[pl_idx];
@@ -411,8 +419,24 @@ impl SceneRenderer {
             params: [
                 pt_count as u32,
                 scene.debug_mode as u32,
-                0,
+                urp.tonemap_mode as u32,
                 u32::from(output_format.is_srgb()),
+            ],
+            urp_params: [
+                urp.texture_mip_bias.clamp(-1.5, 1.0),
+                urp.ssao_intensity.clamp(0.0, 2.0),
+                urp.ssao_direct_lighting_strength.clamp(0.0, 1.0),
+                if urp.upscaling_filter == UpscalingFilter::FidelityFxCas {
+                    urp.cas_sharpness.clamp(0.0, 1.0)
+                } else {
+                    0.0
+                },
+            ],
+            urp_extra: [
+                if urp.soft_shadows { urp.shadow_softness.clamp(0.2, 2.0) } else { 0.18 },
+                if urp.anti_aliasing == AntiAliasingMode::FxaaQuality { 1.0 } else { 0.0 },
+                0.0,
+                0.0,
             ],
             local_shadow_vp: local_vps,
             local_shadow_indices: local_indices,
@@ -476,6 +500,11 @@ impl SceneRenderer {
         let tex_desc = |w, h, format, usage| ResourceDesc { width: w, height: h, format, usage, sample_count: 1 };
         let half_w = (width / 2).max(16);
         let half_h = (height / 2).max(16);
+        let (ao_w, ao_h) = if urp.ssao_full_resolution && !self.gpu.caps.is_software {
+            (width.max(16), height.max(16))
+        } else {
+            (half_w, half_h)
+        };
 
         let shadow_id = graph.create_transient(tex_desc(
             shadow_size, shadow_size, wgpu::TextureFormat::Depth32Float,
@@ -491,15 +520,19 @@ impl SceneRenderer {
             wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::TEXTURE_BINDING,
         ));
         let ssao_raw_id = graph.create_transient(tex_desc(
-            half_w, half_h, wgpu::TextureFormat::Rgba8Unorm,
+            ao_w, ao_h, wgpu::TextureFormat::Rgba16Float,
             wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::TEXTURE_BINDING,
         ));
         let ssao_id = graph.create_transient(tex_desc(
-            half_w, half_h, wgpu::TextureFormat::Rgba8Unorm,
+            ao_w, ao_h, wgpu::TextureFormat::Rgba16Float,
             wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::TEXTURE_BINDING,
         ));
         let bloom_id = graph.create_transient(tex_desc(
             half_w, half_h, wgpu::TextureFormat::Rgba16Float,
+            wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::TEXTURE_BINDING,
+        ));
+        let ldr_id = graph.create_transient(tex_desc(
+            width, height, wgpu::TextureFormat::Rgba16Float,
             wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::TEXTURE_BINDING,
         ));
         let out_id = graph.import_external(tex_desc(width, height, output_format, wgpu::TextureUsages::RENDER_ATTACHMENT));
@@ -562,9 +595,17 @@ impl SceneRenderer {
                 hdr_id,
                 bloom_id,
                 ssao_id,
+                out_id: ldr_id,
+            }),
+            &[PassAccess::Read(hdr_id), PassAccess::Read(bloom_id), PassAccess::Read(ssao_id), PassAccess::Write(ldr_id)],
+        );
+        graph.add_pass(
+            Box::new(PostResolvePassNode {
+                pipelines: Arc::clone(&self.pipelines),
+                ldr_id,
                 out_id,
             }),
-            &[PassAccess::Read(hdr_id), PassAccess::Read(bloom_id), PassAccess::Read(ssao_id), PassAccess::Write(out_id)],
+            &[PassAccess::Read(ldr_id), PassAccess::Write(out_id)],
         );
         graph.mark_output(out_id);
 

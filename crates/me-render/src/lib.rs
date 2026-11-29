@@ -7,6 +7,7 @@ pub mod overlay;
 mod passes;
 pub mod pbr_pipeline;
 mod pbr_resources;
+pub mod pipeline_asset;
 pub mod post_fx;
 pub mod primitives;
 pub mod textures;
@@ -22,6 +23,10 @@ pub use gizmo::{
 };
 pub use overlay::{EditorOverlayRenderer, OverlayDrawDesc};
 pub use pbr_pipeline::{CaptureStats, SceneRenderer};
+pub use pipeline_asset::{
+    AnisotropicMode, AntiAliasingMode, RenderPipelineAsset, ShadowResolution, TonemapMode,
+    UpscalingFilter, UrpQualityTier,
+};
 pub use post_fx::{PostFxPipelines, PostFxSettings};
 pub use primitives::{
     builtin_mesh_aabb, create_capsule_mesh, create_cube_mesh, create_cylinder_mesh,
@@ -43,7 +48,8 @@ impl Plugin for RenderPlugin {
     }
 
     fn build(&self, app: &mut App) {
-        app.insert_resource(ExtractedScene::default())
+        app.insert_resource(RenderPipelineAsset::default())
+            .insert_resource(ExtractedScene::default())
             .add_systems(Stage::RenderExtract, extract_scene_system);
     }
 }

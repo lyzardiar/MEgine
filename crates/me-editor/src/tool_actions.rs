@@ -23,6 +23,9 @@ use me_physics::PhysicsWorld3D;
 use me_render::DirectionalLight;
 
 pub fn apply_tool_slider(id: &str, t: f32, state: &mut EditorState, app: &mut App) -> bool {
+    if crate::urp_settings::apply_urp_slider(id, t, app) {
+        return true;
+    }
     if let Some(pi) = id.strip_prefix("Slider_AnimParam_").and_then(|s| s.parse::<usize>().ok()) {
         if let Some(e) = state.inspected_entity()
             && let Some(mut ctrl) = app.world.get_mut::<AnimatorController>(e)
@@ -88,15 +91,15 @@ pub fn apply_tool_slider(id: &str, t: f32, state: &mut EditorState, app: &mut Ap
             true
         }
         "Slider_BloomIntensity" => {
-            state.tools.bloom_intensity = t * 2.0;
+            state.tools.bloom_intensity = t * 1.5;
             true
         }
         "Slider_BloomThreshold" => {
-            state.tools.bloom_threshold = 0.2 + t * 2.8;
+            state.tools.bloom_threshold = 0.4 + t * 2.6;
             true
         }
         "Slider_SsaoRadius" => {
-            state.tools.ssao_radius = 0.05 + t * 1.45;
+            state.tools.ssao_radius = 0.05 + t * 1.15;
             true
         }
         "Slider_PhysGravity" => {
@@ -187,7 +190,9 @@ pub fn handle_tool_command(name: &str, state: &mut EditorState, app: &mut App) -
         state.tools.tl_selected_key = Some(SelectedKeyframe { track, index });
         return true;
     }
-    if handle_animator_dynamic_command(name, state, app) {
+    if crate::urp_settings::handle_urp_command(name, state, app)
+        || handle_animator_dynamic_command(name, state, app)
+    {
         return true;
     }
 
@@ -321,13 +326,14 @@ pub fn handle_tool_command(name: &str, state: &mut EditorState, app: &mut App) -
         "LightBloomToggle" => state.tools.bloom_enabled = !state.tools.bloom_enabled,
         "LightSsaoToggle" => state.tools.ssao_enabled = !state.tools.ssao_enabled,
         "ResetPostFxBtn" => {
+            app.world.insert_resource(me_render::RenderPipelineAsset::default());
             state.tools.ibl_intensity = 1.0;
             state.tools.exposure_ev = 0.0;
             state.tools.bloom_enabled = true;
-            state.tools.bloom_intensity = 0.35;
-            state.tools.bloom_threshold = 1.10;
+            state.tools.bloom_intensity = 0.18;
+            state.tools.bloom_threshold = 1.45;
             state.tools.ssao_enabled = true;
-            state.tools.ssao_radius = 0.45;
+            state.tools.ssao_radius = 0.38;
         }
         "OpenColor_Sun" => { state.color_target = Some(ColorTarget::SunColor); state.open_menu = OpenMenu::ColorPicker; }
         "OpenColor_Sky" => { state.color_target = Some(ColorTarget::SkyColor); state.open_menu = OpenMenu::ColorPicker; }

@@ -9,7 +9,6 @@ use me_gpu::{wgpu, GpuDevice};
 pub(crate) const MAX_LIGHTS: usize = 256;
 pub(crate) const MAX_DRAWS: usize = 16_384;
 pub(crate) const MAX_LOCAL_SHADOWS: usize = 8;
-pub(crate) const SHADOW_SIZE_HW: u32 = 2048;
 pub(crate) const SHADOW_SIZE_SW: u32 = 1024;
 pub(crate) const LOCAL_SHADOW_SIZE_HW: u32 = 1024;
 pub(crate) const LOCAL_SHADOW_SIZE_SW: u32 = 512;
@@ -33,6 +32,8 @@ pub(crate) struct FrameGlobals {
     pub(crate) env_post: [f32; 4],
     pub(crate) amb_ibl: [f32; 4],
     pub(crate) params: [u32; 4],
+    pub(crate) urp_params: [f32; 4],
+    pub(crate) urp_extra: [f32; 4],
     pub(crate) local_shadow_vp: [[[f32; 4]; 4]; MAX_LOCAL_SHADOWS],
     pub(crate) local_shadow_indices: [[i32; 4]; 2],
 }
@@ -74,6 +75,7 @@ pub(crate) struct SharedPipelines {
     pub(crate) bloom_down_pipeline: wgpu::RenderPipeline,
     pub(crate) bloom_up_pipeline: wgpu::RenderPipeline,
     pub(crate) tonemap_pipeline: wgpu::RenderPipeline,
+    pub(crate) resolve_pipeline: wgpu::RenderPipeline,
     pub(crate) shadow_bgl: wgpu::BindGroupLayout,
     pub(crate) pbr_bgl: wgpu::BindGroupLayout,
     pub(crate) post_tex_bgl: wgpu::BindGroupLayout,
@@ -353,11 +355,12 @@ impl SharedPipelines {
             },
             alpha: wgpu::BlendComponent::OVER,
         };
-        let ssao_pipeline = make_fullscreen_pipe("me-render-ssao-pipe", &ssao_pl, "fs_ssao", wgpu::TextureFormat::Rgba8Unorm, None);
-        let ssao_blur_pipeline = make_fullscreen_pipe("me-render-ssao-blur-pipe", &post_pl, "fs_ssao_blur", wgpu::TextureFormat::Rgba8Unorm, None);
+        let ssao_pipeline = make_fullscreen_pipe("me-render-ssao-pipe", &ssao_pl, "fs_ssao", wgpu::TextureFormat::Rgba16Float, None);
+        let ssao_blur_pipeline = make_fullscreen_pipe("me-render-ssao-blur-pipe", &post_pl, "fs_ssao_blur", wgpu::TextureFormat::Rgba16Float, None);
         let bloom_prefilter_pipeline = make_fullscreen_pipe("me-render-bloom-pre", &post_pl, "fs_bloom_prefilter", wgpu::TextureFormat::Rgba16Float, None);
         let bloom_down_pipeline = make_fullscreen_pipe("me-render-bloom-down", &post_pl, "fs_bloom_down", wgpu::TextureFormat::Rgba16Float, None);
         let bloom_up_pipeline = make_fullscreen_pipe("me-render-bloom-up", &post_pl, "fs_bloom_up", wgpu::TextureFormat::Rgba16Float, Some(additive_blend));
+        let resolve_pipeline = make_fullscreen_pipe("me-render-resolve-cas-fxaa", &post_pl, "fs_cas_fxaa", output_format, None);
 
         let tm_pl = gpu.device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
             label: Some("me-render-tm-pl"),
@@ -381,7 +384,7 @@ impl SharedPipelines {
                 entry_point: Some("fs_tonemap"),
                 compilation_options: Default::default(),
                 targets: &[Some(wgpu::ColorTargetState {
-                    format: output_format,
+                    format: wgpu::TextureFormat::Rgba16Float,
                     blend: None,
                     write_mask: wgpu::ColorWrites::ALL,
                 })],
@@ -417,7 +420,7 @@ impl SharedPipelines {
             pbr_pipeline, pbr_double_sided_pipeline, pbr_transparent_pipeline,
             wire_pipeline, ssao_pipeline, ssao_blur_pipeline,
             bloom_prefilter_pipeline, bloom_down_pipeline, bloom_up_pipeline,
-            tonemap_pipeline, shadow_bgl, pbr_bgl, post_tex_bgl, ssao_bgl, tonemap_bgl,
+            tonemap_pipeline, resolve_pipeline, shadow_bgl, pbr_bgl, post_tex_bgl, ssao_bgl, tonemap_bgl,
             shadow_sampler, linear_sampler, point_sampler, mat_sampler, env_sampler,
             globals_buf, objects_buf, lights_buf,
             dir_shadow_vp_buf, local_shadow_vp_bufs,

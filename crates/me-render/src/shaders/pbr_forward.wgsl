@@ -12,7 +12,9 @@ struct FrameGlobals {
     fog_color: vec4<f32>, // rgb=linear fog color, w=fog_density (0=disabled)
     env_post: vec4<f32>,  // x=exposure_ev, y=bloom_intensity, z=bloom_threshold, w=ssao_radius
     amb_ibl: vec4<f32>,   // x=ambient_intensity, y=ibl_intensity, z=shadow_texel_size, w=sky_exposure
-    params: vec4<u32>,    // x=point_light_count, y=debug_mode, z=wire_overlay_pass, w=output_is_srgb
+    params: vec4<u32>,    // x=point_light_count, y=debug_mode, z=tonemap_mode, w=output_is_srgb
+    urp_params: vec4<f32>,// x=mip_lod_bias, y=ssao_intensity, z=ssao_direct_strength, w=cas_sharpness
+    urp_extra: vec4<f32>, // x=shadow_softness, y=aa_enabled, z=0, w=0
     local_shadow_vp: array<mat4x4<f32>, 8>,
     local_shadow_indices: array<vec4<i32>, 2>, // point light index per local shadow layer (-1 = inactive)
 };
@@ -182,8 +184,9 @@ fn sample_shadow(world_pos: vec3<f32>, n: vec3<f32>, l_dir: vec3<f32>) -> f32 {
     if (uv.x <= 0.002 || uv.x >= 0.998 || uv.y <= 0.002 || uv.y >= 0.998 || ndc.z <= 0.0 || ndc.z >= 1.0) {
         return 1.0;
     }
-    let texel = max(globals.amb_ibl.z, 1.0 / 2048.0) * 1.15;
-    let depth_bias = mix(0.0014, 0.00035, ndl);
+    let softness = max(globals.urp_extra.x, 0.15);
+    let texel = max(globals.amb_ibl.z, 1.0 / 4096.0) * 1.15 * softness;
+    let depth_bias = mix(0.00085, 0.00022, ndl);
     let poisson = array<vec2<f32>, 16>(
         vec2<f32>(-0.94201624, -0.39906216), vec2<f32>( 0.94558609, -0.76890725),
         vec2<f32>(-0.09418410, -0.92938870), vec2<f32>( 0.34495938,  0.29387760),
@@ -254,22 +257,23 @@ fn fs_main(in: VsOut, @builtin(front_facing) front_facing: bool) -> @location(0)
     let emissive_layer = i32(obj.tex_extra.y + 0.5);
     let alpha_cutoff = obj.tex_extra.z;
 
-    let tex_albedo = textureSample(albedo_array, mat_sampler, in.uv, albedo_layer);
+    let mip_bias = globals.urp_params.x;
+    let tex_albedo = textureSampleBias(albedo_array, mat_sampler, in.uv, albedo_layer, mip_bias);
+    let raw_normal = textureSampleBias(normal_array, mat_sampler, in.uv, normal_layer, mip_bias).xyz * 2.0 - vec3<f32>(1.0);
+    let orm = textureSampleBias(orm_array, mat_sampler, in.uv, orm_layer, mip_bias).rgb;
+    let tex_emissive = textureSampleBias(emissive_array, mat_sampler, in.uv, emissive_layer, mip_bias).rgb;
+
     let alpha = obj.base_color.a * tex_albedo.a;
     if (alpha_cutoff > 0.001 && alpha < alpha_cutoff) {
         discard;
     }
 
-    let raw_normal = textureSample(normal_array, mat_sampler, in.uv, normal_layer).xyz * 2.0 - vec3<f32>(1.0);
     let n_scale = obj.flags.y;
     let tex_normal = vec3<f32>(raw_normal.x * n_scale, raw_normal.y * n_scale, raw_normal.z);
 
-    let orm = textureSample(orm_array, mat_sampler, in.uv, orm_layer).rgb;
     let ao_map = orm.r;
     let roughness = clamp(obj.mr_model.y * orm.g, 0.045, 1.0);
     let metallic = clamp(obj.mr_model.x * orm.b, 0.0, 1.0);
-
-    let tex_emissive = textureSample(emissive_array, mat_sampler, in.uv, emissive_layer).rgb;
     let emissive = obj.emissive.rgb * tex_emissive;
 
     let albedo = obj.base_color.rgb * tex_albedo.rgb;
@@ -354,31 +358,27 @@ fn fs_main(in: VsOut, @builtin(front_facing) front_facing: bool) -> @location(0)
         }
     }
 
-    // Contact AO combined with baked ORM occlusion map
-    let ssao_r = globals.env_post.w;
-    var contact_ao = 1.0;
-    if (ssao_r > 0.001) {
-        let down_pocket = clamp(-n.y * 0.45 + 0.25, 0.0, 1.0);
-        contact_ao = clamp(1.0 - down_pocket * 0.20 * clamp(ssao_r, 0.0, 1.0), 0.68, 1.0);
-    }
-    let total_ao = clamp(ao_map * contact_ao, 0.16, 1.0);
+    // Pure baked ORM occlusion (screen-space SSAO is applied cleanly to indirect lighting in PostFX!)
+    let total_ao = clamp(ao_map, 0.16, 1.0);
     // Lagarde specular occlusion preserves sculpted crevices without muddying clean bright metals
     let spec_ao = clamp(pow(n_dot_v + total_ao, exp2(-16.0 * roughness - 1.0)) - 1.0 + total_ao, 0.28, 1.0);
 
-    // Real mipmapped HDRI Image-Based Lighting (diffuse irradiance + roughness-blurred specular).
-    // Note: `sample_env_hdr(n, 7.6)` returns cosine-weighted average radiance L_avg (= irradiance / PI),
-    // so Lambertian diffuse IBL is `kd * albedo * L_avg` with NO extra `INV_PI` factor!
+    // Real 2K mipmapped HDRI Image-Based Lighting (diffuse irradiance + crisp roughness-matched specular).
+    let max_mip = f32(max(textureNumLevels(env_hdr_tex), 2u) - 1u);
+    let irr_mip = max(max_mip - 1.4, 0.0);
     let f_ibl = f0 + (max(vec3<f32>(1.0 - roughness), f0) - f0) * pow(clamp(1.0 - n_dot_v, 0.0, 1.0), 5.0);
     let kd_ibl = (vec3<f32>(1.0) - f_ibl) * (1.0 - metallic);
-    let env_irradiance = sample_env_hdr(n, 7.6);
+    let env_irradiance = sample_env_hdr(n, irr_mip);
     let ibl_diffuse = kd_ibl * albedo * env_irradiance * globals.amb_ibl.x * total_ao;
 
     let r_dir = reflect(-v, n);
-    let spec_mip = clamp(roughness * 6.8 + 0.35, 0.35, 7.6);
+    let spec_mip = clamp(roughness * (max_mip - 1.8), 0.0, irr_mip);
     let env_spec = sample_env_hdr(r_dir, spec_mip);
     let ibl_spec = env_spec * (f0 * dfg.x + vec3<f32>(dfg.y)) * energy_comp * globals.amb_ibl.y * spec_ao;
 
     var lit = radiance + ibl_diffuse + ibl_spec + emissive;
+    let luma_w = vec3<f32>(0.2126, 0.7152, 0.0722);
+    let indirect_ratio = clamp(dot(ibl_diffuse, luma_w) / max(dot(lit, luma_w), 1e-4), 0.0, 1.0);
     let fog_d = globals.fog_color.w;
     if (fog_d > 0.0001) {
         let view_dist = length(globals.camera_pos.xyz - in.world_pos);
@@ -391,5 +391,7 @@ fn fs_main(in: VsOut, @builtin(front_facing) front_facing: bool) -> @location(0)
         let out_a = clamp(mix(alpha, max(alpha, 0.68), fresnel_a * 0.65), 0.04, 0.96);
         return vec4<f32>(lit, out_a);
     }
-    return vec4<f32>(lit, 1.0);
+    // Encode exact indirect diffuse ratio in `1.0 + indirect_ratio` (`Rgba16Float`) so URP SSAO
+    // occludes ambient IBL cleanly without smearing dark soot over sunlit surfaces or highlights!
+    return vec4<f32>(lit, 1.0 + indirect_ratio);
 }
