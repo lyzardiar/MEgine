@@ -10,9 +10,10 @@ use crate::agent_panel::build_chat_panel;
 use crate::inspector_panel::build_right_panel;
 use crate::kit;
 use crate::menus::attach_active_popover;
+use crate::modal_windows::attach_active_modal;
 use crate::panels::build_sidebar;
 use crate::project_panel::build_bottom_panel;
-use crate::state::{BottomTab, EditorLayout, EditorState, OpenMenu, RightTab};
+use crate::state::{ActiveModal, BottomTab, EditorLayout, EditorState, OpenMenu, RightTab};
 use crate::theme_ext::pk;
 use crate::viewport_tabs::{build_editor_column, build_viewport_only};
 use me_app::App;
@@ -72,6 +73,9 @@ pub fn build_editor_ui_tree(
 
     let status = build_status_bar(&mut tree, state, width);
     tree.add_child(root, status);
+    if state.active_modal != ActiveModal::None {
+        attach_active_modal(&mut tree, root, app, state, width, height);
+    }
 
     tree.set_root(root);
     tree.compute_layout(width, height);
@@ -109,8 +113,7 @@ fn build_default_layout(tree: &mut UiTree, body: UiNodeId, app: &mut App, state:
         tree.add_child(body, sp);
     }
 
-    let scene_ref = app.world.resource::<ExtractedScene>();
-    let center = build_editor_column(tree, scene_ref, state, center_w, body_h);
+    let center = build_editor_column(tree, app, state, center_w, body_h);
     tree.add_child(body, center);
 
     if state.show_right {
@@ -160,7 +163,7 @@ fn build_wide_layout(tree: &mut UiTree, body: UiNodeId, app: &mut App, state: &E
     if state.show_bottom {
         let sp = h_splitter(tree, "Splitter_Bottom", pk::EDITOR);
         tree.add_child(col, sp);
-        let bottom = build_bottom_panel(tree, state, work_w, bottom_h);
+        let bottom = build_bottom_panel(tree, app, state, work_w, bottom_h);
         tree.add_child(col, bottom);
     }
     tree.add_child(body, col);
@@ -198,8 +201,7 @@ fn build_two_by_three_layout(tree: &mut UiTree, body: UiNodeId, app: &mut App, s
     let splits = (state.show_sidebar as u8 + state.show_right as u8) as f32 * SPLIT;
     let vp_w = (work_w - mid_w - right_w - splits).max(320.0);
 
-    let scene_ref = app.world.resource::<ExtractedScene>();
-    let left_col = build_editor_column(tree, scene_ref, state, vp_w, body_h);
+    let left_col = build_editor_column(tree, app, state, vp_w, body_h);
     tree.add_child(body, left_col);
 
     if state.show_sidebar {

@@ -6,6 +6,7 @@ use crate::state::{
     AssetTypeFilter, BottomTab, EditorLayout, EditorState, FocusPanel, GameAspect, HandlePivot,
     HandleSpace, RightTab, ViewportTab,
 };
+use crate::tool_actions::{apply_tool_slider, handle_tool_command};
 use me_app::App;
 use me_ecs::Entity;
 use me_render::{DebugViewMode, ExtractedScene, GizmoMode, SceneRenderer};
@@ -86,7 +87,7 @@ pub fn click_asset(
 }
 
 pub fn apply_slider_value(id: &str, t: f32, state: &mut EditorState, app: &mut App) {
-    if apply_inspector_slider(id, t, state, app) {
+    if apply_inspector_slider(id, t, state, app) || apply_tool_slider(id, t, state, app) {
         return;
     }
     if id == "Slider_ProjZoom" {
@@ -105,7 +106,9 @@ pub fn handle_unity_command(
     app: &mut App,
     mut renderer: Option<&mut SceneRenderer>,
 ) -> bool {
-    if handle_inspector_command(name, state, app, renderer.as_deref_mut()) {
+    if handle_inspector_command(name, state, app, renderer.as_deref_mut())
+        || handle_tool_command(name, state, app)
+    {
         return true;
     }
     match name {

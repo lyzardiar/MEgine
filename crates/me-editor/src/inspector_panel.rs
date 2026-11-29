@@ -11,6 +11,7 @@ use crate::insp_widgets::{
 };
 use crate::inspector_components::{build_asset_inspector, build_extended_components};
 use crate::kit;
+use crate::lighting_panel::build_lighting_panel;
 use crate::state::{
     layer_name, quat_to_euler_deg, EditorState, FocusPanel, FocusedInput, OpenMenu, RightTab,
 };
@@ -106,6 +107,7 @@ pub fn build_right_panel(
     let body_h = (h - TABS_H).max(60.0);
     let body = match chat {
         Some(f) => f(tree, state, w, body_h),
+        None if state.right_tab == RightTab::Lighting => build_lighting_panel(tree, app, state, w, body_h),
         None => build_inspector(tree, app, state, w, body_h),
     };
     tree.add_child(p, body);

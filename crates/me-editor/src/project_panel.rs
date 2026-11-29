@@ -3,11 +3,14 @@
 use crate::console_panel::build_console_body;
 use crate::kit::{self, TreeRowSpec, ROW_H};
 use crate::panels::{asset_icon, push_dir, set_scroll_max, split_ext};
+use crate::profiler_panel::build_profiler_body;
 use crate::state::{
     AssetFavorite, AssetTypeFilter, BottomTab, DiskAssetEntry, EditorState, FocusPanel,
     FocusedInput, OpenMenu,
 };
 use crate::theme_ext::pk;
+use crate::timeline_panel::build_timeline_body;
+use me_app::App;
 use me_ui::icons::lucide as ic;
 use me_ui::{Align, FlexDir, FontKind, TextAlign, UiNodeId, UiStyle, UiTree, WidgetKind};
 
@@ -20,7 +23,7 @@ pub const ZOOM_MAX: f32 = 112.0;
 /// Below this tile size the grid collapses into a one-line list (Unity behaviour).
 pub const LIST_MODE_ZOOM: f32 = 40.0;
 
-pub fn build_bottom_panel(tree: &mut UiTree, state: &EditorState, w: f32, h: f32) -> UiNodeId {
+pub fn build_bottom_panel(tree: &mut UiTree, app: &App, state: &EditorState, w: f32, h: f32) -> UiNodeId {
     let p = tree.spawn(
         "BottomPanel",
         WidgetKind::Panel,
@@ -82,8 +85,12 @@ pub fn build_bottom_panel(tree: &mut UiTree, state: &EditorState, w: f32, h: f32
             let b = build_console_body(tree, state, w, body_h);
             tree.add_child(p, b);
         }
-        BottomTab::Profiler | BottomTab::Timeline => {
-            let b = build_console_body(tree, state, w, body_h);
+        BottomTab::Profiler => {
+            let b = build_profiler_body(tree, app, state, w, body_h);
+            tree.add_child(p, b);
+        }
+        BottomTab::Timeline => {
+            let b = build_timeline_body(tree, app, state, w, body_h);
             tree.add_child(p, b);
         }
     }

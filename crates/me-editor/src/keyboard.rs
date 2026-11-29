@@ -3,7 +3,7 @@
 use crate::control_actions::{set_view_mode, toggle_bottom, toggle_play};
 use crate::controls::{ActiveDrag, EditorInputController};
 use crate::inspector_actions::{commit_inspector_name, commit_inspector_number};
-use crate::state::{BottomTab, EditorState, FocusPanel, FocusedInput, OpenMenu, ViewportTab};
+use crate::state::{ActiveModal, BottomTab, EditorState, FocusPanel, FocusedInput, OpenMenu, ViewportTab};
 use me_app::App;
 use me_render::{DebugViewMode, GizmoMode, SceneRenderer};
 use winit::event::KeyEvent;
@@ -103,7 +103,16 @@ impl EditorInputController {
         let shift = self.modifiers.shift_key();
         let alt = self.modifiers.alt_key();
         match code {
-            KeyCode::Escape if pressed => state.open_menu = OpenMenu::None,
+            KeyCode::Escape if pressed => {
+                if state.open_menu != OpenMenu::None {
+                    state.open_menu = OpenMenu::None;
+                } else if state.active_modal != ActiveModal::None {
+                    state.active_modal = ActiveModal::None;
+                }
+            }
+            KeyCode::KeyB if pressed && ctrl && shift => {
+                state.active_modal = ActiveModal::BuildSettings;
+            }
             KeyCode::KeyZ if pressed && ctrl => { let _ = state.undo(app); }
             KeyCode::KeyY if pressed && ctrl => { let _ = state.redo(app); }
             KeyCode::KeyD if pressed && ctrl => state.duplicate_selected(app),

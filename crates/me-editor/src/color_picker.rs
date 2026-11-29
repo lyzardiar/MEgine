@@ -4,6 +4,7 @@
 //! - 12 curated studio quick-pick swatches.
 
 use crate::kit;
+use crate::lighting_panel::{find_main_camera, find_sun_entity};
 use crate::state::{ColorTarget, EditorState};
 use crate::theme_ext::pk;
 use me_app::App;
@@ -26,53 +27,83 @@ pub const SWATCHES: [[f32; 4]; 12] = [
 ];
 
 pub fn current_color(app: &App, state: &EditorState) -> [f32; 4] {
-    let Some(e) = state.inspected_entity() else {
-        return [1.0; 4];
-    };
     match state.color_target {
-        Some(ColorTarget::BaseColor) => app.world.get::<MeshRenderer>(e).map(|m| m.base_color).unwrap_or([1.0; 4]),
-        Some(ColorTarget::Emissive) => app
-            .world
-            .get::<MeshRenderer>(e)
-            .map(|m| [m.emissive[0], m.emissive[1], m.emissive[2], 1.0])
-            .unwrap_or([0.0, 0.0, 0.0, 1.0]),
-        Some(ColorTarget::LightColor) => app
-            .world
-            .get::<DirectionalLight>(e)
+        Some(ColorTarget::SunColor) => find_sun_entity(app)
+            .and_then(|e| app.world.get::<DirectionalLight>(e))
             .map(|l| [l.color[0], l.color[1], l.color[2], 1.0])
-            .or_else(|| app.world.get::<PointLight>(e).map(|l| [l.color[0], l.color[1], l.color[2], 1.0]))
             .unwrap_or([1.0; 4]),
-        Some(ColorTarget::CameraClear) => app.world.get::<Camera3D>(e).map(|c| c.clear_color).unwrap_or([0.06, 0.08, 0.12, 1.0]),
-        None => [1.0; 4],
+        Some(ColorTarget::SkyColor) => find_main_camera(app)
+            .and_then(|e| app.world.get::<Camera3D>(e))
+            .map(|c| c.clear_color)
+            .unwrap_or([0.07, 0.08, 0.11, 1.0]),
+        _ => {
+            let Some(e) = state.inspected_entity() else {
+                return [1.0; 4];
+            };
+            match state.color_target {
+                Some(ColorTarget::BaseColor) => app.world.get::<MeshRenderer>(e).map(|m| m.base_color).unwrap_or([1.0; 4]),
+                Some(ColorTarget::Emissive) => app
+                    .world
+                    .get::<MeshRenderer>(e)
+                    .map(|m| [m.emissive[0], m.emissive[1], m.emissive[2], 1.0])
+                    .unwrap_or([0.0, 0.0, 0.0, 1.0]),
+                Some(ColorTarget::LightColor) => app
+                    .world
+                    .get::<DirectionalLight>(e)
+                    .map(|l| [l.color[0], l.color[1], l.color[2], 1.0])
+                    .or_else(|| app.world.get::<PointLight>(e).map(|l| [l.color[0], l.color[1], l.color[2], 1.0]))
+                    .unwrap_or([1.0; 4]),
+                Some(ColorTarget::CameraClear) => app.world.get::<Camera3D>(e).map(|c| c.clear_color).unwrap_or([0.06, 0.08, 0.12, 1.0]),
+                _ => [1.0; 4],
+            }
+        }
     }
 }
 
 pub fn apply_color(app: &mut App, state: &mut EditorState, rgba: [f32; 4]) {
-    let Some(e) = state.inspected_entity() else { return };
     match state.color_target {
-        Some(ColorTarget::BaseColor) => {
-            if let Some(mut m) = app.world.get_mut::<MeshRenderer>(e) {
-                m.base_color = rgba;
-            }
-        }
-        Some(ColorTarget::Emissive) => {
-            if let Some(mut m) = app.world.get_mut::<MeshRenderer>(e) {
-                m.emissive = [rgba[0], rgba[1], rgba[2]];
-            }
-        }
-        Some(ColorTarget::LightColor) => {
-            if let Some(mut l) = app.world.get_mut::<DirectionalLight>(e) {
-                l.color = [rgba[0], rgba[1], rgba[2]];
-            } else if let Some(mut l) = app.world.get_mut::<PointLight>(e) {
+        Some(ColorTarget::SunColor) => {
+            if let Some(sun) = find_sun_entity(app)
+                && let Some(mut l) = app.world.get_mut::<DirectionalLight>(sun)
+            {
                 l.color = [rgba[0], rgba[1], rgba[2]];
             }
         }
-        Some(ColorTarget::CameraClear) => {
-            if let Some(mut c) = app.world.get_mut::<Camera3D>(e) {
+        Some(ColorTarget::SkyColor) => {
+            if let Some(cam) = find_main_camera(app)
+                && let Some(mut c) = app.world.get_mut::<Camera3D>(cam)
+            {
                 c.clear_color = rgba;
             }
         }
-        None => return,
+        other => {
+            let Some(e) = state.inspected_entity() else { return };
+            match other {
+                Some(ColorTarget::BaseColor) => {
+                    if let Some(mut m) = app.world.get_mut::<MeshRenderer>(e) {
+                        m.base_color = rgba;
+                    }
+                }
+                Some(ColorTarget::Emissive) => {
+                    if let Some(mut m) = app.world.get_mut::<MeshRenderer>(e) {
+                        m.emissive = [rgba[0], rgba[1], rgba[2]];
+                    }
+                }
+                Some(ColorTarget::LightColor) => {
+                    if let Some(mut l) = app.world.get_mut::<DirectionalLight>(e) {
+                        l.color = [rgba[0], rgba[1], rgba[2]];
+                    } else if let Some(mut l) = app.world.get_mut::<PointLight>(e) {
+                        l.color = [rgba[0], rgba[1], rgba[2]];
+                    }
+                }
+                Some(ColorTarget::CameraClear) => {
+                    if let Some(mut c) = app.world.get_mut::<Camera3D>(e) {
+                        c.clear_color = rgba;
+                    }
+                }
+                _ => return,
+            }
+        }
     }
     state.scene_dirty = true;
     app.tick_edit_only();
@@ -117,6 +148,8 @@ pub fn attach_color_picker(
         Some(ColorTarget::Emissive) => "Color · Emissive",
         Some(ColorTarget::LightColor) => "Color · Light",
         Some(ColorTarget::CameraClear) => "Color · Camera Clear",
+        Some(ColorTarget::SunColor) => "Color · Sun Light",
+        Some(ColorTarget::SkyColor) => "Color · Sky Clear",
         None => "Color",
     };
     let hex_str = format!(

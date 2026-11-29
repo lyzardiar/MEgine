@@ -56,6 +56,8 @@ pub fn attach_active_popover(
                 MenuEntry::Separator,
                 item("SaveSceneBtn", Some(ic::SAVE), "Save", "Ctrl+S"),
                 MenuEntry::Separator,
+                item("OpenBuildSettingsBtn", Some(ic::PACKAGE), "Build Settings...", "Ctrl+Shift+B"),
+                MenuEntry::Separator,
                 item("WinCloseBtn", None, "Exit", "Alt+F4"),
             ],
         ),
@@ -64,6 +66,7 @@ pub fn attach_active_popover(
             vec![
                 MenuEntry::Item { id: "UndoButton", icon: Some(ic::UNDO_2), label: &undo_lbl, shortcut: "Ctrl+Z", enabled: can_undo, checked: false },
                 MenuEntry::Item { id: "RedoButton", icon: Some(ic::REDO_2), label: &redo_lbl, shortcut: "Ctrl+Y", enabled: can_redo, checked: false },
+                item("OpenUndoHistoryBtn", Some(ic::HISTORY), "Undo History", ""),
                 MenuEntry::Separator,
                 MenuEntry::Item { id: "HierDupBtn", icon: Some(ic::COPY), label: "Duplicate", shortcut: "Ctrl+D", enabled: has_sel, checked: false },
                 MenuEntry::Item { id: "HierDelBtn", icon: Some(ic::TRASH_2), label: "Delete", shortcut: "Del", enabled: has_sel, checked: false },
@@ -73,6 +76,8 @@ pub fn attach_active_popover(
                 MenuEntry::Item { id: "PlayButton", icon: Some(ic::PLAY), label: if state.is_playing { "Stop Play Mode" } else { "Play" }, shortcut: "Ctrl+P", enabled: true, checked: state.is_playing },
                 MenuEntry::Item { id: "PauseButton", icon: Some(ic::PAUSE), label: "Pause", shortcut: "Ctrl+Shift+P", enabled: true, checked: state.is_paused },
                 item("StepButton", Some(ic::ARROW_RIGHT), "Step Frame", "Ctrl+Alt+P"),
+                MenuEntry::Separator,
+                item("OpenProjectSettingsBtn", Some(ic::SETTINGS), "Project Settings...", ""),
             ],
         ),
         OpenMenu::Assets => (
@@ -144,6 +149,10 @@ pub fn attach_active_popover(
                 MenuEntry::Item { id: "Win_Inspector", icon: Some(ic::SETTINGS), label: "Inspector", shortcut: "", enabled: true, checked: state.show_right && state.right_tab == RightTab::Inspector },
                 MenuEntry::Item { id: "Win_Lighting", icon: Some(ic::SUN), label: "Rendering: Lighting", shortcut: "", enabled: true, checked: state.show_right && state.right_tab == RightTab::Lighting },
                 MenuEntry::Item { id: "Win_Chat", icon: Some(ic::SPARKLES), label: "AI Copilot", shortcut: "", enabled: true, checked: state.show_right && state.right_tab == RightTab::Chat },
+                MenuEntry::Separator,
+                item("OpenProjectSettingsBtn", Some(ic::SETTINGS), "Project Settings...", ""),
+                item("OpenBuildSettingsBtn", Some(ic::PACKAGE), "Build Settings...", "Ctrl+Shift+B"),
+                item("OpenUndoHistoryBtn", Some(ic::HISTORY), "Undo History", ""),
             ],
         ),
         OpenMenu::Layout => (
@@ -243,6 +252,8 @@ pub fn attach_active_popover(
                 Some(ColorTarget::Emissive) => "OpenColor_Emissive",
                 Some(ColorTarget::LightColor) => "OpenColor_Light",
                 Some(ColorTarget::CameraClear) => "OpenColor_Camera",
+                Some(ColorTarget::SunColor) => "OpenColor_Sun",
+                Some(ColorTarget::SkyColor) => "OpenColor_Sky",
                 None => "RightPanel",
             };
             let r = find_rect(tree, anchor_id).unwrap_or(UiRect { x: win_w - 340.0, y: 200.0, width: 120.0, height: 24.0 });

@@ -1,0 +1,444 @@
+//! Unity-aligned centered modal windows rendered on the topmost `popup: true` layer:
+//! - `Project Settings` (`Edit > Project Settings...`): Physics gravity, Time fixed_dt/scale, Editor/Grid, Tags & Layers
+//! - `Build Settings` (`File > Build Settings...`): Scenes in Build, Platform target, Development toggle, Build action
+//! - `Undo History` (`Edit > Undo History`): live `TransactionLog` undo/redo stacks with action controls.
+
+use crate::insp_widgets::{checkbox_box, checkbox_row, slider_row};
+use crate::kit;
+use crate::state::{ActiveModal, BuildTarget, EditorState, SettingsCategory, UNITY_LAYERS, UNITY_TAGS};
+use crate::theme_ext::pk;
+use me_app::{App, Time};
+use me_physics::PhysicsWorld3D;
+use me_scene::TransactionLog;
+use me_ui::icons::lucide as ic;
+use me_ui::{Align, FlexDir, FontKind, TextAlign, UiNodeId, UiStyle, UiTree, WidgetKind};
+
+const MODAL_HDR_H: f32 = 38.0;
+
+pub fn attach_active_modal(
+    tree: &mut UiTree,
+    root: UiNodeId,
+    app: &App,
+    state: &EditorState,
+    win_w: f32,
+    win_h: f32,
+) {
+    if state.active_modal == ActiveModal::None {
+        return;
+    }
+    let backdrop = tree.spawn(
+        "ModalBackdrop",
+        WidgetKind::Panel,
+        UiStyle {
+            width: Some(win_w),
+            height: Some(win_h),
+            fill_color: [0.0, 0.0, 0.0, 0.56],
+            popup: true,
+            absolute_pos: Some([0.0, 0.0]),
+            ..Default::default()
+        },
+    );
+
+    let (title, glyph, mw, mh) = match state.active_modal {
+        ActiveModal::ProjectSettings => ("Project Settings", ic::SETTINGS, 680.0f32, 430.0f32),
+        ActiveModal::BuildSettings => ("Build Settings", ic::PACKAGE, 620.0f32, 430.0f32),
+        ActiveModal::UndoHistory => ("Undo History", ic::HISTORY, 460.0f32, 430.0f32),
+        ActiveModal::None => return,
+    };
+    let mw = mw.min((win_w - 40.0).max(320.0));
+    let mh = mh.min((win_h - 60.0).max(260.0));
+    let mx = ((win_w - mw) * 0.5).max(16.0);
+    let my = ((win_h - mh) * 0.5).max(44.0);
+
+    let dlg = tree.spawn(
+        "ModalDialog",
+        WidgetKind::Panel,
+        UiStyle {
+            direction: FlexDir::Column,
+            width: Some(mw),
+            height: Some(mh),
+            gap: 0.0,
+            corner_radius: 8.0,
+            border_width: 1.0,
+            shadow_blur: 24.0,
+            fill_color: pk::SIDE,
+            border_color: pk::FLOAT_BORDER,
+            clip_children: true,
+            absolute_pos: Some([mx, my]),
+            ..Default::default()
+        },
+    );
+
+    // Header
+    let hdr = kit::row(tree, "ModalHeader", MODAL_HDR_H, 8.0, [14.0, 10.0]);
+    tree.set_style(hdr, UiStyle { fill_color: pk::TITLE, ..tree.get(hdr).unwrap().style });
+    let ic_n = kit::icon(tree, "ModalHeader::ic", glyph, 15.0, pk::PINK);
+    let t_n = kit::text_grow(tree, "ModalHeader::title", title, 13.0, pk::HI, FontKind::SansSemibold);
+    let close = kit::icon_btn(tree, state, "CloseModalBtn", ic::X, 24.0, 14.0, false, pk::TEXT);
+    tree.add_child(hdr, ic_n);
+    tree.add_child(hdr, t_n);
+    tree.add_child(hdr, close);
+    tree.add_child(dlg, hdr);
+    let hline = kit::hline(tree, "ModalHeader::line");
+    tree.add_child(dlg, hline);
+
+    let body_h = (mh - MODAL_HDR_H - 1.0).max(120.0);
+    match state.active_modal {
+        ActiveModal::ProjectSettings => build_project_settings(tree, dlg, app, state, mw, body_h),
+        ActiveModal::BuildSettings => build_build_settings(tree, dlg, state, mw, body_h),
+        ActiveModal::UndoHistory => build_undo_history(tree, dlg, app, state, mw, body_h),
+        ActiveModal::None => {}
+    }
+
+    tree.add_child(backdrop, dlg);
+    tree.add_child(root, backdrop);
+}
+
+fn build_project_settings(tree: &mut UiTree, dlg: UiNodeId, app: &App, state: &EditorState, mw: f32, h: f32) {
+    let split = tree.spawn(
+        "SettingsSplit",
+        WidgetKind::Panel,
+        UiStyle { direction: FlexDir::Row, width: Some(mw), height: Some(h), gap: 0.0, flex_shrink: 0.0, ..Default::default() },
+    );
+    let nav_w = 166.0f32;
+    let nav = tree.spawn(
+        "SettingsNav",
+        WidgetKind::Panel,
+        UiStyle { direction: FlexDir::Column, width: Some(nav_w), height: Some(h), gap: 3.0, pad: Some([8.0, 10.0, 8.0, 10.0]), fill_color: pk::TITLE, flex_shrink: 0.0, ..Default::default() },
+    );
+    for (id, glyph, lbl, cat) in [
+        ("SettingsCat_Physics", ic::PACKAGE, "Physics 3D", SettingsCategory::Physics),
+        ("SettingsCat_Time", ic::HISTORY, "Time", SettingsCategory::Time),
+        ("SettingsCat_Editor", ic::GRID_3X3, "Editor & Grid", SettingsCategory::Editor),
+        ("SettingsCat_Tags", ic::TAG, "Tags & Layers", SettingsCategory::TagsLayers),
+    ] {
+        let active = state.settings_category == cat;
+        let b = tree.spawn(
+            id,
+            WidgetKind::Button { label: String::new(), hovered: false, pressed: false },
+            UiStyle {
+                direction: FlexDir::Row,
+                height: Some(28.0),
+                gap: 8.0,
+                pad: Some([10.0, 0.0, 8.0, 0.0]),
+                corner_radius: 5.0,
+                border_width: if active { 1.0 } else { 0.0 },
+                border_color: pk::SEL_BORDER,
+                fill_color: if active { pk::SEL } else if state.hovered == id { pk::HOVER } else { pk::CLEAR },
+                align_items: Some(Align::Center),
+                flex_shrink: 0.0,
+                ..Default::default()
+            },
+        );
+        let i = kit::icon(tree, format!("{id}::ic"), glyph, 13.5, if active { pk::PINK } else { pk::MUTED });
+        let t = kit::text_grow(tree, format!("{id}::lbl"), lbl, 12.0, if active { pk::WHITE } else { pk::TEXT }, FontKind::Sans);
+        tree.add_child(b, i);
+        tree.add_child(b, t);
+        tree.add_child(nav, b);
+    }
+    tree.add_child(split, nav);
+
+    let sep = tree.spawn("SettingsSplit::line", WidgetKind::Panel, UiStyle { width: Some(1.0), height: Some(h), fill_color: pk::LINE, flex_shrink: 0.0, ..Default::default() });
+    tree.add_child(split, sep);
+
+    let pane = tree.spawn(
+        "SettingsPane",
+        WidgetKind::Panel,
+        UiStyle {
+            direction: FlexDir::Column,
+            width: Some((mw - nav_w - 1.0).max(180.0)),
+            height: Some(h),
+            gap: 10.0,
+            pad: Some([18.0, 14.0, 18.0, 14.0]),
+            clip_children: true,
+            flex_shrink: 0.0,
+            ..Default::default()
+        },
+    );
+
+    match state.settings_category {
+        SettingsCategory::Physics => {
+            let hdr = kit::text(tree, "SetPhys::hdr", "Physics 3D (Rapier)", 13.0, pk::HI, FontKind::SansSemibold, None);
+            tree.add_child(pane, hdr);
+            let (gy, rbs, cols) = app
+                .world
+                .get_resource::<PhysicsWorld3D>()
+                .map(|p| (p.gravity.y, p.rigid_body_set.len(), p.collider_set.len()))
+                .unwrap_or((-9.81, 0, 0));
+            slider_row(tree, pane, "Slider_PhysGravity", "Gravity Y", gy, -25.0, 0.0);
+            let row = kit::row(tree, "SetPhys::acts", 28.0, 8.0, [0.0, 0.0]);
+            let reset = kit::text_btn(tree, state, "ResetGravityBtn", Some(ic::REFRESH_CW), "Reset Earth (-9.81)", false, 24.0, true, false, pk::TEXT);
+            let moon = kit::text_btn(tree, state, "MoonGravityBtn", None, "Moon (-1.62)", false, 24.0, true, false, pk::TEXT);
+            let zero = kit::text_btn(tree, state, "ZeroGravityBtn", None, "Zero-G (0.0)", false, 24.0, true, false, pk::TEXT);
+            tree.add_child(row, reset);
+            tree.add_child(row, moon);
+            tree.add_child(row, zero);
+            tree.add_child(pane, row);
+            let info = kit::text(tree, "SetPhys::info", &format!("Live Simulation: {rbs} rigid bodies, {cols} colliders active in PhysicsWorld3D"), 11.5, pk::MUTED, FontKind::Sans, None);
+            tree.add_child(pane, info);
+        }
+        SettingsCategory::Time => {
+            let hdr = kit::text(tree, "SetTime::hdr", "Simulation Time & Fixed Timestep", 13.0, pk::HI, FontKind::SansSemibold, None);
+            tree.add_child(pane, hdr);
+            let fixed_dt = app.world.get_resource::<Time>().map(|t| t.fixed_dt).unwrap_or(1.0 / 60.0);
+            let cur_hz = (1.0 / fixed_dt.max(1e-4)).round() as i32;
+            let frow = kit::row(tree, "SetTime::hz", 26.0, 6.0, [0.0, 0.0]);
+            let flbl = kit::text(tree, "SetTime::hzl", "Fixed Tick", 12.0, pk::TEXT, FontKind::Sans, Some(96.0));
+            tree.add_child(frow, flbl);
+            for (id, lbl, hz) in [("FixedHz_30", "30 Hz", 30), ("FixedHz_60", "60 Hz", 60), ("FixedHz_120", "120 Hz", 120)] {
+                let active = (cur_hz - hz).abs() <= 2;
+                let b = kit::text_btn(tree, state, id, None, lbl, false, 24.0, true, active, if active { pk::PINK } else { pk::TEXT });
+                tree.add_child(frow, b);
+            }
+            tree.add_child(pane, frow);
+            slider_row(tree, pane, "Slider_TimeScale", "Time Scale", state.time_scale, 0.0, 2.0);
+            let rrow = kit::row(tree, "SetTime::rst", 26.0, 8.0, [0.0, 0.0]);
+            let rb = kit::text_btn(tree, state, "ResetTimeScaleBtn", Some(ic::REFRESH_CW), "Reset Scale (1.0x)", false, 24.0, true, false, pk::TEXT);
+            tree.add_child(rrow, rb);
+            tree.add_child(pane, rrow);
+        }
+        SettingsCategory::Editor => {
+            let hdr = kit::text(tree, "SetEd::hdr", "Editor Camera & Grid Snapping", 13.0, pk::HI, FontKind::SansSemibold, None);
+            tree.add_child(pane, hdr);
+            slider_row(tree, pane, "Slider_SceneFov", "Scene FOV", state.scene_cam_fov, 30.0, 100.0);
+            let srow = kit::row(tree, "SetEd::snap", 26.0, 6.0, [0.0, 0.0]);
+            let slbl = kit::text(tree, "SetEd::slbl", "Snap Step", 12.0, pk::TEXT, FontKind::Sans, Some(96.0));
+            tree.add_child(srow, slbl);
+            for (id, lbl, val) in [("SnapPreset_025", "0.25 m", 0.25f32), ("SnapPreset_05", "0.50 m", 0.5), ("SnapPreset_10", "1.00 m", 1.0)] {
+                let active = (state.snap_increment - val).abs() < 0.02;
+                let b = kit::text_btn(tree, state, id, None, lbl, false, 24.0, true, active, if active { pk::PINK } else { pk::TEXT });
+                tree.add_child(srow, b);
+            }
+            tree.add_child(pane, srow);
+            checkbox_row(tree, pane, "SnapToggleBtn", "Enable Grid Snap", state.snap_enabled);
+            checkbox_row(tree, pane, "ToggleGridBtn", "Show World Grid", state.show_grid);
+            checkbox_row(tree, pane, "ToggleGizmosBtn", "Show 3D Gizmos", state.show_gizmos);
+        }
+        SettingsCategory::TagsLayers => {
+            let hdr = kit::text(tree, "SetTL::hdr", "Built-in Tags & Layers", 13.0, pk::HI, FontKind::SansSemibold, None);
+            tree.add_child(pane, hdr);
+            let cols = tree.spawn("SetTL::cols", WidgetKind::Panel, UiStyle { direction: FlexDir::Row, gap: 16.0, flex_grow: 1.0, ..Default::default() });
+            let tc = tree.spawn("SetTL::tags", WidgetKind::Panel, UiStyle { direction: FlexDir::Column, flex_grow: 1.0, gap: 3.0, ..Default::default() });
+            let th = kit::text(tree, "SetTL::th", "TAGS", 10.5, pk::MUTED, FontKind::SansSemibold, None);
+            tree.add_child(tc, th);
+            for (i, tag) in UNITY_TAGS.iter().enumerate() {
+                let r = kit::text(tree, format!("SetTL::t{i}"), &format!("{i}: {tag}"), 12.0, pk::TEXT, FontKind::Mono, None);
+                tree.add_child(tc, r);
+            }
+            let lc = tree.spawn("SetTL::layers", WidgetKind::Panel, UiStyle { direction: FlexDir::Column, flex_grow: 1.0, gap: 3.0, ..Default::default() });
+            let lh = kit::text(tree, "SetTL::lh", "LAYERS", 10.5, pk::MUTED, FontKind::SansSemibold, None);
+            tree.add_child(lc, lh);
+            for &(lid, name) in UNITY_LAYERS {
+                let r = kit::text(tree, format!("SetTL::l{lid}"), &format!("Layer {lid}: {name}"), 12.0, pk::TEXT, FontKind::Mono, None);
+                tree.add_child(lc, r);
+            }
+            tree.add_child(cols, tc);
+            tree.add_child(cols, lc);
+            tree.add_child(pane, cols);
+        }
+    }
+
+    tree.add_child(split, pane);
+    tree.add_child(dlg, split);
+}
+
+fn build_build_settings(tree: &mut UiTree, dlg: UiNodeId, state: &EditorState, mw: f32, h: f32) {
+    let pane = tree.spawn(
+        "BuildSettingsPane",
+        WidgetKind::Panel,
+        UiStyle {
+            direction: FlexDir::Column,
+            width: Some(mw),
+            height: Some(h),
+            gap: 10.0,
+            pad: Some([16.0, 14.0, 16.0, 14.0]),
+            flex_shrink: 0.0,
+            ..Default::default()
+        },
+    );
+
+    let sh = kit::text(tree, "Build::sh", "SCENES IN BUILD", 10.5, pk::MUTED, FontKind::SansSemibold, None);
+    tree.add_child(pane, sh);
+    let slist = tree.spawn(
+        "BuildScenesBox",
+        WidgetKind::Panel,
+        UiStyle {
+            direction: FlexDir::Column,
+            height: Some(102.0),
+            gap: 2.0,
+            pad: Some([8.0, 6.0, 8.0, 6.0]),
+            corner_radius: 5.0,
+            border_width: 1.0,
+            border_color: pk::LINE,
+            fill_color: pk::TITLE,
+            clip_children: true,
+            flex_shrink: 0.0,
+            ..Default::default()
+        },
+    );
+    let mut scenes = vec![state.active_scene_name.clone()];
+    for e in &state.asset_index {
+        if !e.is_dir && e.name.ends_with(".mscene.ron") && !scenes.contains(&e.name) {
+            scenes.push(e.name.clone());
+        }
+    }
+    for (i, s) in scenes.iter().take(4).enumerate() {
+        let r = kit::row(tree, format!("BuildScene_{i}"), 22.0, 8.0, [4.0, 4.0]);
+        let ck = kit::icon(tree, format!("BuildScene_{i}::ck"), ic::CHECK, 12.0, pk::OK);
+        let fl = kit::icon(tree, format!("BuildScene_{i}::fl"), ic::FLAME, 12.0, pk::PINK);
+        let nm = kit::text_grow(tree, format!("BuildScene_{i}::n"), s, 12.0, pk::HI, FontKind::Sans);
+        let idx = kit::text(tree, format!("BuildScene_{i}::i"), &format!("{i}"), 11.0, pk::MUTED, FontKind::Mono, None);
+        tree.add_child(r, ck);
+        tree.add_child(r, fl);
+        tree.add_child(r, nm);
+        tree.add_child(r, idx);
+        tree.add_child(slist, r);
+    }
+    tree.add_child(pane, slist);
+
+    let ph = kit::text(tree, "Build::ph", "PLATFORM TARGET", 10.5, pk::MUTED, FontKind::SansSemibold, None);
+    tree.add_child(pane, ph);
+    let plat_row = kit::row(tree, "BuildPlatRow", 66.0, 8.0, [0.0, 0.0]);
+    for (id, glyph, target) in [
+        ("BuildTarget_Win", ic::MONITOR_UP, BuildTarget::WindowsX64),
+        ("BuildTarget_Wasm", ic::GLOBE, BuildTarget::WebWasm),
+        ("BuildTarget_Android", ic::GAMEPAD_2, BuildTarget::AndroidApk),
+    ] {
+        let active = state.build_target == target;
+        let card = tree.spawn(
+            id,
+            WidgetKind::Button { label: String::new(), hovered: false, pressed: false },
+            UiStyle {
+                direction: FlexDir::Column,
+                flex_grow: 1.0,
+                width: Some(0.0),
+                height: Some(64.0),
+                gap: 5.0,
+                pad: Some([8.0, 8.0, 8.0, 8.0]),
+                corner_radius: 6.0,
+                border_width: 1.0,
+                border_color: if active { pk::PINK } else { pk::INPUT_BORDER },
+                fill_color: if active { pk::SEL } else if state.hovered == id { pk::HOVER } else { pk::INPUT },
+                align_items: Some(Align::Center),
+                justify: Some(Align::Center),
+                ..Default::default()
+            },
+        );
+        let gi = kit::icon(tree, format!("{id}::ic"), glyph, 18.0, if active { pk::PINK } else { pk::TEXT });
+        let gl = tree.spawn(
+            format!("{id}::lbl"),
+            WidgetKind::Label { text: target.label().into(), font_size: 11.5 },
+            UiStyle { width: Some(170.0), height: Some(16.0), text_color: if active { pk::WHITE } else { pk::TEXT }, text_align: TextAlign::Center, ellipsis: true, ..Default::default() },
+        );
+        tree.add_child(card, gi);
+        tree.add_child(card, gl);
+        tree.add_child(plat_row, card);
+    }
+    tree.add_child(pane, plat_row);
+
+    let dev_row = kit::row(tree, "BuildDevRow", 24.0, 8.0, [0.0, 0.0]);
+    let dev_cb = checkbox_box(tree, "BuildDevToggle", state.build_dev);
+    let dev_lbl = kit::text_grow(tree, "BuildDevRow::lbl", "Development Build (Debug Symbols & Live Profiler)", 12.0, pk::HI, FontKind::Sans);
+    tree.add_child(dev_row, dev_cb);
+    tree.add_child(dev_row, dev_lbl);
+    tree.add_child(pane, dev_row);
+    let stem = state.active_scene_name.trim_end_matches(".ron").trim_end_matches(".mscene");
+    let out = format!("Output: target/dist/{}/{}.{}", state.build_target.cli_name(), stem, state.build_target.artifact_ext());
+    let out_lbl = kit::text(tree, "Build::out", &out, 11.5, pk::MUTED, FontKind::Mono, None);
+    tree.add_child(pane, out_lbl);
+
+    let sp = kit::spacer(tree, "Build::sp");
+    tree.add_child(pane, sp);
+    let foot = kit::row(tree, "BuildFoot", 32.0, 8.0, [0.0, 0.0]);
+    let fsp = kit::spacer(tree, "BuildFoot::sp");
+    tree.add_child(foot, fsp);
+    let cancel = kit::text_btn(tree, state, "CloseModalBtn", None, "Close", false, 28.0, true, false, pk::TEXT);
+    let build = tree.spawn(
+        "RunBuildBtn",
+        WidgetKind::Button { label: "Build Player".into(), hovered: false, pressed: false },
+        UiStyle {
+            width: Some(124.0),
+            height: Some(28.0),
+            corner_radius: 5.0,
+            fill_color: pk::PINK,
+            text_color: pk::WHITE,
+            font: FontKind::SansSemibold,
+            font_size: 12.0,
+            text_align: TextAlign::Center,
+            flex_shrink: 0.0,
+            ..Default::default()
+        },
+    );
+    tree.add_child(foot, cancel);
+    tree.add_child(foot, build);
+    tree.add_child(pane, foot);
+    tree.add_child(dlg, pane);
+}
+
+fn build_undo_history(tree: &mut UiTree, dlg: UiNodeId, app: &App, state: &EditorState, mw: f32, h: f32) {
+    let pane = tree.spawn(
+        "UndoHistoryPane",
+        WidgetKind::Panel,
+        UiStyle { direction: FlexDir::Column, width: Some(mw), height: Some(h), gap: 8.0, pad: Some([14.0, 12.0, 14.0, 12.0]), flex_shrink: 0.0, ..Default::default() },
+    );
+    let (undo_labels, redo_labels) = app
+        .world
+        .get_resource::<TransactionLog>()
+        .map(|l| (l.undo_labels(), l.redo_labels()))
+        .unwrap_or_default();
+
+    let bar = kit::row(tree, "UndoHistBar", 28.0, 6.0, [0.0, 0.0]);
+    let cnt = kit::text_grow(tree, "UndoHistBar::cnt", &format!("{} undo  ·  {} redo", undo_labels.len(), redo_labels.len()), 12.0, pk::MUTED, FontKind::Mono);
+    let ub = kit::text_btn(tree, state, "UndoButton", Some(ic::UNDO_2), "Undo", false, 24.0, true, false, if undo_labels.is_empty() { pk::DIM } else { pk::HI });
+    let rb = kit::text_btn(tree, state, "RedoButton", Some(ic::REDO_2), "Redo", false, 24.0, true, false, if redo_labels.is_empty() { pk::DIM } else { pk::HI });
+    tree.add_child(bar, cnt);
+    tree.add_child(bar, ub);
+    tree.add_child(bar, rb);
+    tree.add_child(pane, bar);
+
+    let list = tree.spawn(
+        "UndoHistList",
+        WidgetKind::Panel,
+        UiStyle {
+            direction: FlexDir::Column,
+            flex_grow: 1.0,
+            gap: 2.0,
+            pad: Some([8.0, 6.0, 8.0, 6.0]),
+            corner_radius: 5.0,
+            border_width: 1.0,
+            border_color: pk::LINE,
+            fill_color: pk::TITLE,
+            clip_children: true,
+            ..Default::default()
+        },
+    );
+    if undo_labels.is_empty() && redo_labels.is_empty() {
+        let empty = kit::text(tree, "UndoHist::empty", "No transactions recorded yet — edit transforms or spawn objects to see Undo steps.", 12.0, pk::MUTED, FontKind::Sans, None);
+        tree.add_child(list, empty);
+    } else {
+        for (i, (tx_id, lbl)) in undo_labels.iter().rev().take(10).enumerate() {
+            let latest = i == 0;
+            let r = kit::row(tree, format!("UndoStep_{i}"), 24.0, 8.0, [8.0, 8.0]);
+            tree.set_style(r, UiStyle { corner_radius: 4.0, fill_color: if latest { pk::SEL } else { pk::CLEAR }, ..tree.get(r).unwrap().style });
+            let ic_n = kit::icon(tree, format!("UndoStep_{i}::ic"), ic::UNDO_2, 12.0, if latest { pk::PINK } else { pk::TEXT });
+            let t = kit::text_grow(tree, format!("UndoStep_{i}::lbl"), &format!("#{tx_id}  {lbl}"), 12.0, if latest { pk::WHITE } else { pk::TEXT }, FontKind::Sans);
+            let tag = kit::text(tree, format!("UndoStep_{i}::tag"), if latest { "CURRENT" } else { "UNDO" }, 10.0, if latest { pk::PINK } else { pk::MUTED }, FontKind::Mono, None);
+            tree.add_child(r, ic_n);
+            tree.add_child(r, t);
+            tree.add_child(r, tag);
+            tree.add_child(list, r);
+        }
+        for (i, (tx_id, lbl)) in redo_labels.iter().rev().take(4).enumerate() {
+            let r = kit::row(tree, format!("RedoStep_{i}"), 22.0, 8.0, [8.0, 8.0]);
+            let ic_n = kit::icon(tree, format!("RedoStep_{i}::ic"), ic::REDO_2, 12.0, pk::DIM);
+            let t = kit::text_grow(tree, format!("RedoStep_{i}::lbl"), &format!("#{tx_id}  {lbl}"), 12.0, pk::DIM, FontKind::Sans);
+            let tag = kit::text(tree, format!("RedoStep_{i}::tag"), "REDO", 10.0, pk::DIM, FontKind::Mono, None);
+            tree.add_child(r, ic_n);
+            tree.add_child(r, t);
+            tree.add_child(r, tag);
+            tree.add_child(list, r);
+        }
+    }
+    tree.add_child(pane, list);
+    tree.add_child(dlg, pane);
+}

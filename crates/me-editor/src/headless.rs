@@ -80,6 +80,60 @@ pub fn run_capture_editor(out_path: &Path, args: &[String]) {
         editor_state.log("ERR", "Missing AudioClip reference on AudioSource_1");
         editor_state.console_selected = Some(3);
     }
+    if args.iter().any(|a| a == "--profiler-demo") {
+        editor_state.bottom_tab = state::BottomTab::Profiler;
+        editor_state.fps_ewma = 144.0;
+        editor_state.render_cpu_ms = 2.4;
+        for i in 0..48 {
+            let phase = i as f32 * 0.28;
+            let sample = 1.8 + (phase.sin() * 0.5 + 0.5) * 4.5 + if i == 31 { 11.2 } else if i == 19 { 7.8 } else { 0.0 };
+            editor_state.frame_ms_history.push_back(sample);
+        }
+    }
+    if args.iter().any(|a| a == "--timeline-demo") {
+        editor_state.bottom_tab = state::BottomTab::Timeline;
+        if let Some(e) = editor_state.selected {
+            app.world.entity_mut(e).insert(me_anim::TimelinePlayer {
+                duration: 4.0,
+                time: 1.45,
+                playing: false,
+                looping: true,
+                translation_keys: vec![
+                    (0.0, Vec3::new(0.0, 0.85, 0.0)),
+                    (1.2, Vec3::new(1.5, 1.4, 0.0)),
+                    (2.6, Vec3::new(-1.2, 1.1, 0.8)),
+                    (4.0, Vec3::new(0.0, 0.85, 0.0)),
+                ],
+                rotation_keys: vec![
+                    (0.0, me_base::Quat::IDENTITY),
+                    (2.0, me_base::Quat::from_rotation_y(std::f32::consts::PI)),
+                    (4.0, me_base::Quat::IDENTITY),
+                ],
+            });
+        }
+    }
+    if let Some(m) = arg_value(args, "--modal") {
+        editor_state.active_modal = match m {
+            "settings" => state::ActiveModal::ProjectSettings,
+            "build" => state::ActiveModal::BuildSettings,
+            "undo" => {
+                editor_state.spawn_gameobject("cube", None, &mut app);
+                editor_state.edit_selected_transform(&mut app, |t| t.translation[1] += 0.5, "move_cube_up");
+                editor_state.spawn_gameobject("point_light", None, &mut app);
+                let _ = editor_state.undo(&mut app);
+                state::ActiveModal::UndoHistory
+            }
+            _ => state::ActiveModal::None,
+        };
+    }
+    if let Some(cat) = arg_value(args, "--settings-cat") {
+        editor_state.settings_category = match cat {
+            "time" => state::SettingsCategory::Time,
+            "editor" => state::SettingsCategory::Editor,
+            "tags" => state::SettingsCategory::TagsLayers,
+            _ => state::SettingsCategory::Physics,
+        };
+    }
     if let Some(hq) = arg_value(args, "--hier-search") {
         editor_state.hierarchy_search = hq.to_owned();
     }

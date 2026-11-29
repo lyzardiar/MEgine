@@ -221,6 +221,61 @@ pub enum ColorTarget {
     Emissive,
     LightColor,
     CameraClear,
+    SunColor,
+    SkyColor,
+}
+
+/// Centered Unity tool modal overlays rendered on the topmost popup layer.
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+pub enum ActiveModal {
+    #[default]
+    None,
+    ProjectSettings,
+    BuildSettings,
+    UndoHistory,
+}
+
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+pub enum SettingsCategory {
+    #[default]
+    Physics,
+    Time,
+    Editor,
+    TagsLayers,
+}
+
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+pub enum BuildTarget {
+    #[default]
+    WindowsX64,
+    WebWasm,
+    AndroidApk,
+}
+
+impl BuildTarget {
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::WindowsX64 => "Windows x64 (Standalone)",
+            Self::WebWasm => "WebAssembly (WebGPU)",
+            Self::AndroidApk => "Android (APK / Vulkan)",
+        }
+    }
+
+    pub fn cli_name(self) -> &'static str {
+        match self {
+            Self::WindowsX64 => "windows-x64",
+            Self::WebWasm => "wasm32-webgpu",
+            Self::AndroidApk => "android-arm64",
+        }
+    }
+
+    pub fn artifact_ext(self) -> &'static str {
+        match self {
+            Self::WindowsX64 => "exe",
+            Self::WebWasm => "wasm",
+            Self::AndroidApk => "apk",
+        }
+    }
 }
 
 pub const UNITY_TAGS: &[&str] = &[

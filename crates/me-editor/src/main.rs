@@ -17,13 +17,18 @@ mod inspector_components;
 mod inspector_panel;
 mod keyboard;
 mod kit;
+mod lighting_panel;
 mod menus;
+mod modal_windows;
 mod panels;
+mod profiler_panel;
 mod project_panel;
 mod scene_camera;
 mod scene_ops;
 mod state;
 mod theme_ext;
+mod timeline_panel;
+mod tool_actions;
 mod viewport_tabs;
 mod workspace;
 

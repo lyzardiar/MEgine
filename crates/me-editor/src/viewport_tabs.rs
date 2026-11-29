@@ -11,6 +11,7 @@ use crate::project_panel::build_bottom_panel;
 use crate::state::{EditorState, HandlePivot, HandleSpace, OpenMenu, ViewportTab};
 use crate::theme_ext::pk;
 use crate::workspace::{h_splitter, SPLIT};
+use me_app::App;
 use me_base::Vec3;
 use me_render::{DebugViewMode, ExtractedScene, GizmoMode};
 use me_ui::icons::lucide as ic;
@@ -32,7 +33,8 @@ pub fn build_viewport_only(tree: &mut UiTree, scene: &ExtractedScene, state: &Ed
     col
 }
 
-pub fn build_editor_column(tree: &mut UiTree, scene: &ExtractedScene, state: &EditorState, w: f32, h: f32) -> UiNodeId {
+pub fn build_editor_column(tree: &mut UiTree, app: &App, state: &EditorState, w: f32, h: f32) -> UiNodeId {
+    let scene = app.world.resource::<ExtractedScene>();
     let col = tree.spawn(
         "EditorColumn",
         WidgetKind::Panel,
@@ -49,7 +51,7 @@ pub fn build_editor_column(tree: &mut UiTree, scene: &ExtractedScene, state: &Ed
     if state.show_bottom {
         let sp = h_splitter(tree, "Splitter_Bottom", pk::EDITOR);
         tree.add_child(col, sp);
-        let bottom = build_bottom_panel(tree, state, w, bottom_h);
+        let bottom = build_bottom_panel(tree, app, state, w, bottom_h);
         tree.add_child(col, bottom);
     }
     col

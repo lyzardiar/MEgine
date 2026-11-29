@@ -5,9 +5,9 @@
 //! - Timestamped filterable Console, Agent chat, hover / double-click / scroll state for the UI kit.
 
 pub use crate::theme_ext::{
-    euler_deg_to_quat, layer_name, quat_to_euler_deg, AssetFavorite, AssetTypeFilter, BottomTab,
-    ColorTarget, EditorLayout, GameAspect, HandlePivot, HandleSpace, OpenMenu, RightTab,
-    ViewportTab, UNITY_LAYERS, UNITY_TAGS,
+    euler_deg_to_quat, layer_name, quat_to_euler_deg, ActiveModal, AssetFavorite, AssetTypeFilter,
+    BottomTab, BuildTarget, ColorTarget, EditorLayout, GameAspect, HandlePivot, HandleSpace,
+    OpenMenu, RightTab, SettingsCategory, ViewportTab, UNITY_LAYERS, UNITY_TAGS,
 };
 use me_agent::{
     AgentHost, AgentKernel, AgentOrchestrator, AgentSandboxConfig, ContextAttachment, StepOutcome,
@@ -197,6 +197,12 @@ pub struct EditorState {
     pub console_selected: Option<usize>,
     pub console_logs: VecDeque<ConsoleEntry>,
     pub frame_ms_history: VecDeque<f32>,
+    pub profiler_recording: bool,
+    pub profiler_target_fps: f32,
+    pub active_modal: ActiveModal,
+    pub settings_category: SettingsCategory,
+    pub build_target: BuildTarget,
+    pub build_dev: bool,
     started_at: Instant,
 
     // Agent
@@ -324,6 +330,12 @@ impl Default for EditorState {
             console_selected: None,
             console_logs: VecDeque::with_capacity(256),
             frame_ms_history: VecDeque::with_capacity(64),
+            profiler_recording: true,
+            profiler_target_fps: 60.0,
+            active_modal: ActiveModal::None,
+            settings_category: SettingsCategory::Physics,
+            build_target: BuildTarget::WindowsX64,
+            build_dev: true,
             started_at: Instant::now(),
             agent: AgentOrchestrator::new(),
             agent_kernel: AgentKernel::new(AgentSandboxConfig::default()),
@@ -413,10 +425,12 @@ impl EditorState {
             let inst_fps = 1000.0 / frame_dt_ms;
             self.fps_ewma = self.fps_ewma * 0.88 + inst_fps * 0.12;
         }
-        if self.frame_ms_history.len() >= 60 {
-            self.frame_ms_history.pop_front();
+        if self.profiler_recording {
+            if self.frame_ms_history.len() >= 60 {
+                self.frame_ms_history.pop_front();
+            }
+            self.frame_ms_history.push_back(cpu_ms);
         }
-        self.frame_ms_history.push_back(cpu_ms);
     }
 
     /// Entity currently displayed by the Inspector (respects Inspector Lock padlock).
