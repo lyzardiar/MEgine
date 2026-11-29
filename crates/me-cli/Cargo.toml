@@ -22,6 +22,7 @@ me-script          = { workspace = true }
 me-physics         = { workspace = true }
 me-audio           = { workspace = true }
 me-anim            = { workspace = true }
+blake3             = { workspace = true }
 image              = { workspace = true }
 serde              = { workspace = true }
 serde_json         = { workspace = true }

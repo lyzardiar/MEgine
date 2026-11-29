@@ -323,7 +323,7 @@ impl SceneRenderer {
             ..Default::default()
         });
 
-        let mut mega = MegaBuffer::new(&gpu, 64 * 1024 * 1024, 16 * 1024 * 1024);
+        let mut mega = MegaBuffer::new(&gpu, 128 * 1024 * 1024, 32 * 1024 * 1024);
         let mut meshes = Vec::new();
         for builtin in [
             create_cube_mesh(0.5),

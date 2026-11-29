@@ -21,6 +21,7 @@ members = [
     "crates/me-editor",
     "crates/me-cli",
     "plugins/me-plugin-sample",
+    "plugins/me-plugin-gltf-scene",
 ]
 
 [workspace.package]

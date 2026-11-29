@@ -5,9 +5,11 @@
 
 pub mod codegen;
 pub mod vm;
+pub mod watcher;
 
 pub use codegen::generate_sdk_dts;
 pub use vm::{QuickJsVm, ScriptError, ScriptTickMetrics, ScriptVm, TRANSFORM_CMD_STRIDE_BYTES};
+pub use watcher::ScriptWatcher;
 
 use me_app::{App, Plugin, Stage, Time};
 use me_ecs::World;

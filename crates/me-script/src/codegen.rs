@@ -14,8 +14,10 @@ pub fn generate_sdk_dts(registry: &TypeRegistry) -> String {
     out.push_str("  readonly hi: number;\n");
     out.push_str("}\n\n");
     out.push_str("export declare const ME_OP_SET_LOCAL_TRANSFORM: number;\n");
+    out.push_str("export declare const ME_OP_SET_LOCAL_POSITION: number;\n");
     out.push_str("export declare const ME_PACKED_TRANSFORM_STRIDE: number;\n");
     out.push_str("export declare const ME_CMD_TRANSFORM_PAYLOAD_BYTES: number;\n");
+    out.push_str("export declare const ME_CMD_POSITION_PAYLOAD_BYTES: number;\n");
     out.push_str("export declare const ME_CMD_TRANSFORM_STRIDE: number;\n\n");
     out.push_str(
         "export type BatchTransformSystem = (\n  dt: number,\n  count: number,\n  transformsBuf: ArrayBuffer,\n  cmdBuf: ArrayBuffer,\n) => number;\n\n",

@@ -4,6 +4,7 @@
 mod bench;
 mod build_cmd;
 mod cook;
+mod export;
 
 use me_agent::mcp::{handle_mcp_jsonrpc, serve_http_once};
 use me_agent::{AgentHost, AgentKernel, AgentSandboxConfig};
@@ -18,7 +19,7 @@ fn print_usage() {
     println!("Usage:");
     println!("  me-cli new <dir>                      Scaffold a new MEngine v2 project");
     println!("  me-cli cook <project> [--clean]       Parallel BC7/BC5/glTF cook into .mengine/cache");
-    println!("  me-cli build <project> --out <dir>    Cook and package standalone Player build");
+    println!("  me-cli build <project> [--target windows|web-wasm|android] --out <dir>");
     println!("  me-cli bench [--scene <dir>] [--out <json>]");
     println!("  me-cli agent-serve [--stdio | --http 127.0.0.1:47890 --token <secret>]");
 }
@@ -134,15 +135,27 @@ fn main() {
                 .get(1)
                 .map(PathBuf::from)
                 .ok_or_else(|| "missing <project>".to_string());
+            let target_str = args
+                .iter()
+                .position(|a| a == "--target")
+                .and_then(|i| args.get(i + 1))
+                .map(|s| s.as_str())
+                .unwrap_or("windows");
             let out_idx = args.iter().position(|a| a == "--out");
             let out_dir = out_idx
                 .and_then(|i| args.get(i + 1))
                 .map(PathBuf::from)
-                .unwrap_or_else(|| PathBuf::from("tmp/docs-artifacts/M5/player-build"));
+                .unwrap_or_else(|| PathBuf::from("tmp/docs-artifacts/M6/player-build"));
             project.and_then(|p| {
-                let (s, manifest) = build_cmd::build_project(&p, &out_dir)?;
+                let target = export::ExportTarget::parse(target_str)?;
+                let (s, manifest) = match target {
+                    export::ExportTarget::Windows => build_cmd::build_project(&p, &out_dir)?,
+                    export::ExportTarget::WebWasm => export::export_web_wasm(&p, &out_dir)?,
+                    export::ExportTarget::Android => export::export_android(&p, &out_dir)?,
+                };
                 println!(
-                    "Built standalone package at {} ({} textures, {} meshes, manifest: {})",
+                    "Built {:?} package at {} ({} textures, {} meshes, manifest: {})",
+                    target,
                     out_dir.display(),
                     s.textures_cooked,
                     s.meshes_cooked,
@@ -175,6 +188,17 @@ fn main() {
                         c.cook_seconds,
                         c.throughput_mb_s,
                         c.warm_load_ms
+                    );
+                }
+                if let Some(a) = &r.aaa_gpu_1440p {
+                    println!(
+                        "AAA GPU @1440p     : {} meshes ({} tris) -> {:.3} ms ({:.1} FPS, mean_luma={:.3}, png={})",
+                        a.meshes_uploaded,
+                        a.total_triangles,
+                        a.render_1440p_avg_ms,
+                        a.render_1440p_fps,
+                        a.mean_luma,
+                        a.capture_png
                     );
                 }
                 println!(

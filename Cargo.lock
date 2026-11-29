@@ -1786,6 +1786,7 @@ dependencies = [
 name = "me-cli"
 version = "2.0.0-alpha.0"
 dependencies = [
+ "blake3",
  "image",
  "me-agent",
  "me-anim",
@@ -1900,6 +1901,22 @@ dependencies = [
  "me-render",
  "tracing",
  "winit",
+]
+
+[[package]]
+name = "me-plugin-gltf-scene"
+version = "2.0.0-alpha.0"
+dependencies = [
+ "me-agent",
+ "me-app",
+ "me-asset",
+ "me-base",
+ "me-ecs",
+ "me-jobs",
+ "me-render",
+ "me-scene",
+ "serde_json",
+ "tracing",
 ]
 
 [[package]]

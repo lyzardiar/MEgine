@@ -3,10 +3,12 @@
 //! Supports `--verify-m3` automated real-GPU verification (3-viewport FPS, 10k PlayMode snapshot, Copilot+Undo).
 
 mod compositor;
+mod controls;
 mod state;
 mod workspace;
 
 use compositor::EditorCompositor;
+use controls::EditorInputController;
 use me_agent::{AgentHost, AgentKernel, AgentSandboxConfig};
 use me_app::{App, CorePlugin, FrameExecutionMode};
 use me_base::Vec3;
@@ -183,6 +185,8 @@ struct NativeEditorRunner {
     app: App,
     dock: DockWorkspace,
     theme: Theme,
+    editor_state: EditorState,
+    controls: EditorInputController,
     window: Option<Arc<Window>>,
     gpu: Option<Arc<GpuDevice>>,
     surface: Option<wgpu::Surface<'static>>,
@@ -233,10 +237,38 @@ impl ApplicationHandler for NativeEditorRunner {
                     surface.configure(&gpu.device, cfg);
                 }
             }
+            WindowEvent::ModifiersChanged(mods) => {
+                self.controls.modifiers = mods.state();
+            }
+            WindowEvent::CursorMoved { position, .. } => {
+                self.controls.cursor_px = [position.x as f32, position.y as f32];
+            }
+            WindowEvent::KeyboardInput { event, .. } => {
+                if let Some(code) = EditorInputController::key_code(event.physical_key) {
+                    self.controls.handle_key(
+                        code,
+                        event.state.is_pressed(),
+                        &mut self.editor_state,
+                        &mut self.app,
+                    );
+                }
+            }
+            WindowEvent::MouseInput { state, button, .. } => {
+                if let Some(cfg) = &self.config {
+                    self.controls.handle_mouse_button(
+                        button,
+                        state,
+                        [cfg.width as f32, cfg.height as f32],
+                        &mut self.editor_state,
+                        &mut self.app,
+                    );
+                }
+            }
             WindowEvent::RedrawRequested => {
                 if let (Some(gpu), Some(surface), Some(cfg), Some(comp)) =
                     (&self.gpu, &self.surface, &self.config, &mut self.compositor)
                 {
+                    self.controls.apply_camera_fly(&mut self.app, 1.0 / 60.0);
                     self.app.tick(1.0 / 60.0);
                     let tree = workspace::build_editor_ui_tree(
                         &self.dock,
@@ -282,6 +314,8 @@ fn main() {
         app: build_editor_app(),
         dock: DockWorkspace::default_editor_layout(),
         theme: Theme::default(),
+        editor_state: EditorState::default(),
+        controls: EditorInputController::default(),
         window: None,
         gpu: None,
         surface: None,

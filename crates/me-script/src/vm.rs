@@ -5,7 +5,7 @@
 
 use me_ecs::{
     apply_pod_transform_commands, pack_pod_transforms, LocalTransform, PackedEntityTransform,
-    SetTransformCommand, World, OP_SET_LOCAL_TRANSFORM,
+    SetPositionCommand, SetTransformCommand, World, OP_SET_LOCAL_POSITION, OP_SET_LOCAL_TRANSFORM,
 };
 use rquickjs::{ArrayBuffer, Context, Function, Runtime, Value};
 use std::time::Instant;
@@ -92,6 +92,9 @@ impl QuickJsVm {
                 .set("ME_OP_SET_LOCAL_TRANSFORM", OP_SET_LOCAL_TRANSFORM as u32)
                 .map_err(|e| ScriptError::Js(e.to_string()))?;
             globals
+                .set("ME_OP_SET_LOCAL_POSITION", OP_SET_LOCAL_POSITION as u32)
+                .map_err(|e| ScriptError::Js(e.to_string()))?;
+            globals
                 .set(
                     "ME_PACKED_TRANSFORM_STRIDE",
                     std::mem::size_of::<PackedEntityTransform>() as u32,
@@ -101,6 +104,12 @@ impl QuickJsVm {
                 .set(
                     "ME_CMD_TRANSFORM_PAYLOAD_BYTES",
                     std::mem::size_of::<SetTransformCommand>() as u32,
+                )
+                .map_err(|e| ScriptError::Js(e.to_string()))?;
+            globals
+                .set(
+                    "ME_CMD_POSITION_PAYLOAD_BYTES",
+                    std::mem::size_of::<SetPositionCommand>() as u32,
                 )
                 .map_err(|e| ScriptError::Js(e.to_string()))?;
             globals

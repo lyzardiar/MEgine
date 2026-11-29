@@ -16,10 +16,21 @@ use std::path::Path;
 use std::time::Instant;
 
 #[derive(Serialize)]
+pub struct AaaGpuStats {
+    pub meshes_uploaded: usize,
+    pub total_triangles: u64,
+    pub render_1440p_avg_ms: f64,
+    pub render_1440p_fps: f64,
+    pub mean_luma: f32,
+    pub capture_png: String,
+}
+
+#[derive(Serialize)]
 pub struct BenchReport {
     pub adapter: String,
     pub backend: String,
     pub sample_cook: Option<CookSummary>,
+    pub aaa_gpu_1440p: Option<AaaGpuStats>,
     pub pbr_1440p_avg_ms: f64,
     pub pbr_1440p_fps: f64,
     pub pbr_1440p_draw_count: usize,
@@ -125,6 +136,15 @@ pub fn run_benchmark(scene_dir: Option<&Path>, out_path: &Path) -> Result<BenchR
     let pbr_1440p_avg_ms = (t_gpu.elapsed().as_secs_f64() * 1000.0) / GPU_FRAMES as f64;
     let pbr_1440p_fps = 1000.0 / pbr_1440p_avg_ms.max(1e-6);
 
+    // 1b. Real AAA cooked GLB scene rendering @1440p (e.g. 48 Sun Temple meshes / 606k tris)
+    let aaa_gpu_1440p = if let Some(dir) = scene_dir
+        && dir.exists()
+    {
+        run_aaa_scene_gpu_bench(dir, &gpu_ref, out_path)?
+    } else {
+        None
+    };
+
     // 2. Full-stack integrated simulation (ECS + QuickJS + Rapier3D + Kira + Anim)
     let mut sim_app = App::new();
     sim_app
@@ -225,6 +245,7 @@ pub fn run_benchmark(scene_dir: Option<&Path>, out_path: &Path) -> Result<BenchR
         adapter,
         backend,
         sample_cook,
+        aaa_gpu_1440p,
         pbr_1440p_avg_ms,
         pbr_1440p_fps,
         pbr_1440p_draw_count: stats.draw_count,
@@ -239,4 +260,152 @@ pub fn run_benchmark(scene_dir: Option<&Path>, out_path: &Path) -> Result<BenchR
     let json = serde_json::to_string_pretty(&report).map_err(|e| e.to_string())?;
     std::fs::write(out_path, json).map_err(|e| e.to_string())?;
     Ok(report)
+}
+
+fn collect_glbs(dir: &Path, out: &mut Vec<std::path::PathBuf>) {
+    let Ok(entries) = std::fs::read_dir(dir) else {
+        return;
+    };
+    for entry in entries.flatten() {
+        let p = entry.path();
+        if p.is_dir() {
+            let name = p.file_name().and_then(|s| s.to_str()).unwrap_or("");
+            if !name.starts_with('.') {
+                collect_glbs(&p, out);
+            }
+        } else if let Some(ext) = p.extension().and_then(|e| e.to_str())
+            && (ext.eq_ignore_ascii_case("glb") || ext.eq_ignore_ascii_case("gltf"))
+        {
+            out.push(p);
+        }
+    }
+}
+
+fn run_aaa_scene_gpu_bench(
+    scene_dir: &Path,
+    gpu: &std::sync::Arc<GpuDevice>,
+    out_path: &Path,
+) -> Result<Option<AaaGpuStats>, String> {
+    let mut glbs = Vec::new();
+    collect_glbs(scene_dir, &mut glbs);
+    glbs.sort();
+    if glbs.is_empty() {
+        return Ok(None);
+    }
+
+    let cache = me_asset::CookCache::new(
+        scene_dir.join(".mengine").join("cache"),
+        4 * 1024 * 1024 * 1024,
+    )
+    .map_err(|e| e.to_string())?;
+
+    let mut renderer =
+        SceneRenderer::new(std::sync::Arc::clone(gpu), wgpu::TextureFormat::Rgba8UnormSrgb);
+    let mut app = App::new();
+    app.add_plugin(CorePlugin).add_plugin(RenderPlugin);
+
+    let mut min = [f32::INFINITY; 3];
+    let mut max = [f32::NEG_INFINITY; 3];
+    let mut uploaded = 0usize;
+    let mut total_tris = 0u64;
+
+    for (idx, path) in glbs.iter().enumerate() {
+        let raw = std::fs::read(path).map_err(|e| e.to_string())?;
+        let key = me_asset::CookKey::compute(&raw, &[], b"gltf_mesh_v2");
+        let mesh = me_asset::cook_gltf_mesh(&cache, key, path).map_err(|e| e.to_string())?;
+        let Some(mesh_id) = renderer.upload_mesh(&mesh) else {
+            continue;
+        };
+        uploaded += 1;
+        total_tris += (mesh.indices.len() / 3) as u64;
+        for axis in 0..3 {
+            min[axis] = min[axis].min(mesh.aabb_min[axis]);
+            max[axis] = max[axis].max(mesh.aabb_max[axis]);
+        }
+        let tint = 0.72 + ((idx % 7) as f32) * 0.035;
+        app.world.spawn((
+            MeshRenderer {
+                mesh_id,
+                base_color: [tint, tint * 0.95, tint * 0.88, 1.0],
+                metallic: 0.08,
+                roughness: 0.62,
+                ..Default::default()
+            },
+            LocalTransform::IDENTITY,
+            WorldTransform::IDENTITY,
+        ));
+    }
+
+    let center = (Vec3::from_array(min) + Vec3::from_array(max)) * 0.5;
+    let extent = ((Vec3::from_array(max) - Vec3::from_array(min)) * 0.5).length().max(5.0);
+    app.world.spawn((
+        Camera3D {
+            fov_y_degrees: 55.0,
+            near: 0.2,
+            far: extent * 8.0,
+            ..Default::default()
+        },
+        LocalTransform::from_translation(center + Vec3::new(0.0, extent * 0.35, extent * 0.9)),
+        WorldTransform::IDENTITY,
+    ));
+    app.world.spawn((
+        DirectionalLight {
+            color: [1.0, 0.95, 0.86],
+            intensity: 3.6,
+            cast_shadows: true,
+        },
+        LocalTransform::IDENTITY,
+        WorldTransform::IDENTITY,
+    ));
+    app.tick(1.0 / 60.0);
+    let extracted = app.world.resource::<ExtractedScene>();
+
+    let (rgba, cap_stats) = renderer
+        .render_headless_capture(extracted, 1280, 720)
+        .map_err(|e| e.to_string())?;
+    let png_path = out_path
+        .parent()
+        .unwrap_or_else(|| Path::new("tmp/docs-artifacts/M6"))
+        .join("aaa_scene_pbr.png");
+    if let Some(p) = png_path.parent() {
+        let _ = std::fs::create_dir_all(p);
+    }
+    if let Some(img) = image::RgbaImage::from_raw(1280, 720, rgba) {
+        let _ = img.save(&png_path);
+    }
+
+    let offscreen = me_gpu::OffscreenCaptureTarget::new(gpu, 2560, 1440);
+    // Warmup
+    renderer.render_to_view(
+        extracted,
+        &offscreen.view,
+        2560,
+        1440,
+        wgpu::TextureFormat::Rgba8UnormSrgb,
+    );
+    let _ = gpu.device.poll(wgpu::PollType::wait_indefinitely());
+
+    const FRAMES: usize = 30;
+    let t0 = Instant::now();
+    for _ in 0..FRAMES {
+        renderer.render_to_view(
+            extracted,
+            &offscreen.view,
+            2560,
+            1440,
+            wgpu::TextureFormat::Rgba8UnormSrgb,
+        );
+    }
+    let _ = gpu.device.poll(wgpu::PollType::wait_indefinitely());
+    let avg_ms = (t0.elapsed().as_secs_f64() * 1000.0) / FRAMES as f64;
+    let fps = 1000.0 / avg_ms.max(1e-6);
+
+    Ok(Some(AaaGpuStats {
+        meshes_uploaded: uploaded,
+        total_triangles: total_tris,
+        render_1440p_avg_ms: avg_ms,
+        render_1440p_fps: fps,
+        mean_luma: cap_stats.mean_luma,
+        capture_png: png_path.display().to_string(),
+    }))
 }

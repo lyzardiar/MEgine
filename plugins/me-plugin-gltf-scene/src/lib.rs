@@ -1,0 +1,294 @@
+//! External zero-core-coupling glTF/GLB AAA Scene Importer plugin (`plugins/me-plugin-gltf-scene`).
+//!
+//! Demonstrates importing real multi-mesh glTF/GLB directories (such as Epic Games UE4 Sun Temple)
+//! into `me-asset::CookCache`, uploading cooked meshes to `me-render::SceneRenderer`, spawning
+//! `MeshRenderer` entities in ECS, and exposing `gltf.import_dir` / `gltf.scene_stats` via `me-agent`.
+
+use me_agent::{AgentError, AgentHost, PermissionLevel, ToolProvider, ToolSpec};
+use me_app::{App, Plugin};
+use me_asset::{cook_gltf_mesh, CookCache, CookKey, CookedMesh};
+use me_base::Vec3;
+use me_ecs::{bevy_ecs, Component, LocalTransform, WorldTransform};
+use me_render::{MeshRenderer, SceneRenderer};
+use me_scene::SceneName;
+use serde_json::{json, Value};
+use std::path::{Path, PathBuf};
+use std::sync::{Arc, Mutex};
+
+#[derive(Component, Clone, Debug)]
+pub struct ImportedGltfMesh {
+    pub source_file: String,
+    pub triangle_count: usize,
+}
+
+#[derive(Clone, Debug, Default)]
+pub struct GltfImportReport {
+    pub files_imported: usize,
+    pub total_vertices: usize,
+    pub total_triangles: usize,
+    pub aabb_min: [f32; 3],
+    pub aabb_max: [f32; 3],
+}
+
+impl GltfImportReport {
+    pub fn center(&self) -> Vec3 {
+        (Vec3::from_array(self.aabb_min) + Vec3::from_array(self.aabb_max)) * 0.5
+    }
+
+    pub fn radius(&self) -> f32 {
+        ((Vec3::from_array(self.aabb_max) - Vec3::from_array(self.aabb_min)) * 0.5)
+            .length()
+            .max(1.0)
+    }
+}
+
+/// Discover, parallel-cook (with disk cache), upload to `SceneRenderer`, and spawn all `.glb`/`.gltf`
+/// files inside `dir`.
+pub fn import_gltf_directory(
+    app: &mut App,
+    mut renderer: Option<&mut SceneRenderer>,
+    dir: &Path,
+    cache_dir: &Path,
+) -> Result<GltfImportReport, String> {
+    me_jobs::init_task_pools(me_jobs::TaskPoolConfig::default());
+    let mut glb_files: Vec<PathBuf> = Vec::new();
+    collect_gltf_files(dir, &mut glb_files);
+    glb_files.sort();
+    if glb_files.is_empty() {
+        return Err(format!("no .glb/.gltf files found under {}", dir.display()));
+    }
+
+    let cache = Arc::new(
+        CookCache::new(cache_dir, 4 * 1024 * 1024 * 1024).map_err(|e| e.to_string())?,
+    );
+    let cooked: Arc<Mutex<Vec<(String, CookedMesh)>>> = Arc::new(Mutex::new(Vec::new()));
+    let pool = me_jobs::compute_pool();
+    pool.scope(|s| {
+        for path in &glb_files {
+            let cache = Arc::clone(&cache);
+            let cooked = Arc::clone(&cooked);
+            let path = path.clone();
+            s.spawn(async move {
+                let Ok(raw) = std::fs::read(&path) else {
+                    return;
+                };
+                let key = CookKey::compute(&raw, &[], b"gltf_mesh_v2");
+                if let Ok(mesh) = cook_gltf_mesh(&cache, key, &path) {
+                    let name = path
+                        .file_stem()
+                        .and_then(|s| s.to_str())
+                        .unwrap_or("mesh")
+                        .to_string();
+                    cooked.lock().unwrap().push((name, mesh));
+                }
+            });
+        }
+    });
+
+    let mut list = Arc::try_unwrap(cooked)
+        .map_err(|_| "cook thread lock still held".to_string())?
+        .into_inner()
+        .unwrap();
+    list.sort_by(|a, b| a.0.cmp(&b.0));
+
+    let mut min = [f32::INFINITY; 3];
+    let mut max = [f32::NEG_INFINITY; 3];
+    let mut total_vertices = 0usize;
+    let mut total_triangles = 0usize;
+
+    for (idx, (name, mesh)) in list.iter().enumerate() {
+        let tris = mesh.indices.len() / 3;
+        total_vertices += mesh.vertices.len();
+        total_triangles += tris;
+        for axis in 0..3 {
+            min[axis] = min[axis].min(mesh.aabb_min[axis]);
+            max[axis] = max[axis].max(mesh.aabb_max[axis]);
+        }
+
+        let mesh_id = if let Some(r) = renderer.as_deref_mut() {
+            r.upload_mesh(mesh).unwrap_or(0)
+        } else {
+            0
+        };
+        // Subtle warm stone/marble albedo variation so untextured geometry reads clearly under PBR.
+        let tint = 0.72 + ((idx % 7) as f32) * 0.035;
+        app.world.spawn((
+            SceneName(name.clone()),
+            ImportedGltfMesh {
+                source_file: name.clone(),
+                triangle_count: tris,
+            },
+            MeshRenderer {
+                mesh_id,
+                base_color: [tint, tint * 0.96, tint * 0.90, 1.0],
+                metallic: 0.08,
+                roughness: 0.62,
+                ..Default::default()
+            },
+            LocalTransform::IDENTITY,
+            WorldTransform::IDENTITY,
+        ));
+    }
+
+    if !min[0].is_finite() {
+        min = [0.0; 3];
+        max = [1.0; 3];
+    }
+
+    Ok(GltfImportReport {
+        files_imported: list.len(),
+        total_vertices,
+        total_triangles,
+        aabb_min: min,
+        aabb_max: max,
+    })
+}
+
+fn collect_gltf_files(dir: &Path, out: &mut Vec<PathBuf>) {
+    let Ok(entries) = std::fs::read_dir(dir) else {
+        return;
+    };
+    for entry in entries.flatten() {
+        let p = entry.path();
+        if p.is_dir() {
+            let name = p.file_name().and_then(|s| s.to_str()).unwrap_or("");
+            if !name.starts_with('.') {
+                collect_gltf_files(&p, out);
+            }
+        } else if let Some(ext) = p.extension().and_then(|e| e.to_str())
+            && (ext.eq_ignore_ascii_case("glb") || ext.eq_ignore_ascii_case("gltf"))
+        {
+            out.push(p);
+        }
+    }
+}
+
+pub struct GltfScenePlugin;
+
+impl Plugin for GltfScenePlugin {
+    fn name(&self) -> &'static str {
+        "plugin.gltf_scene"
+    }
+
+    fn build(&self, _app: &mut App) {
+        tracing::debug!("installed external plugin.gltf_scene");
+    }
+}
+
+pub struct GltfImportToolProvider {
+    pub cache_dir: PathBuf,
+}
+
+impl ToolProvider for GltfImportToolProvider {
+    fn namespace(&self) -> &str {
+        "gltf"
+    }
+
+    fn specs(&self) -> Vec<ToolSpec> {
+        vec![
+            ToolSpec {
+                name: "gltf.import_dir".into(),
+                description: "Parallel-cook and import all .glb/.gltf meshes from a directory into the active World".into(),
+                permission: PermissionLevel::SceneMutate,
+            },
+            ToolSpec {
+                name: "gltf.scene_stats".into(),
+                description: "Report count and total triangles of ImportedGltfMesh entities".into(),
+                permission: PermissionLevel::ReadOnly,
+            },
+        ]
+    }
+
+    fn invoke(
+        &self,
+        tool_name: &str,
+        params: Value,
+        host: &mut AgentHost<'_>,
+    ) -> Result<Value, AgentError> {
+        match tool_name {
+            "gltf.import_dir" => {
+                let dir_str = params
+                    .get("dir")
+                    .and_then(Value::as_str)
+                    .ok_or_else(|| AgentError::InvalidParams("missing string `dir`".into()))?;
+                let report = import_gltf_directory(
+                    host.app,
+                    host.renderer.as_deref_mut(),
+                    Path::new(dir_str),
+                    &self.cache_dir,
+                )
+                .map_err(AgentError::Execution)?;
+                Ok(json!({
+                    "filesImported": report.files_imported,
+                    "totalVertices": report.total_vertices,
+                    "totalTriangles": report.total_triangles,
+                    "aabbMin": report.aabb_min,
+                    "aabbMax": report.aabb_max
+                }))
+            }
+            "gltf.scene_stats" => {
+                let mut q = host.app.world.query::<&ImportedGltfMesh>();
+                let mut count = 0usize;
+                let mut tris = 0usize;
+                for m in q.iter(&host.app.world) {
+                    count += 1;
+                    tris += m.triangle_count;
+                }
+                Ok(json!({ "meshEntities": count, "totalTriangles": tris }))
+            }
+            other => Err(AgentError::UnknownTool(other.to_string())),
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use me_agent::{AgentKernel, AgentSandboxConfig};
+    use me_app::CorePlugin;
+
+    #[test]
+    fn external_gltf_plugin_imports_suntemple_models_via_mcp() {
+        let models_dir = Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../../samples-v2/orca-suntemple/assets/Models");
+        if !models_dir.exists() {
+            return;
+        }
+        let cache_dir = Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../../tmp/docs-artifacts/M6/gltf-plugin-test-cache");
+
+        let mut app = App::new();
+        app.add_plugin(CorePlugin).add_plugin(GltfScenePlugin);
+
+        let mut kernel = AgentKernel::new(AgentSandboxConfig::default());
+        kernel.register_provider(Box::new(GltfImportToolProvider { cache_dir }));
+
+        let res = {
+            let mut host = AgentHost {
+                app: &mut app,
+                renderer: None,
+            };
+            kernel
+                .dispatch(
+                    "gltf.import_dir",
+                    json!({ "dir": models_dir.display().to_string() }),
+                    &mut host,
+                )
+                .expect("gltf.import_dir")
+        };
+        assert_eq!(res["filesImported"].as_u64(), Some(48));
+        assert_eq!(res["totalTriangles"].as_u64(), Some(606_376));
+
+        let stats = {
+            let mut host = AgentHost {
+                app: &mut app,
+                renderer: None,
+            };
+            kernel
+                .dispatch("gltf.scene_stats", json!({}), &mut host)
+                .expect("gltf.scene_stats")
+        };
+        assert_eq!(stats["meshEntities"].as_u64(), Some(48));
+        assert_eq!(stats["totalTriangles"].as_u64(), Some(606_376));
+    }
+}

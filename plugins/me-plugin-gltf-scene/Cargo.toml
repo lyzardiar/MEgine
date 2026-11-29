@@ -1,0 +1,17 @@
+[package]
+name = "me-plugin-gltf-scene"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+me-base    = { workspace = true }
+me-jobs    = { workspace = true }
+me-ecs     = { workspace = true }
+me-app     = { workspace = true }
+me-asset   = { workspace = true }
+me-render  = { workspace = true }
+me-scene   = { workspace = true }
+me-agent   = { workspace = true }
+serde_json = { workspace = true }
+tracing    = { workspace = true }

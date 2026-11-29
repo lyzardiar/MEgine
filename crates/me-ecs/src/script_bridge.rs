@@ -12,6 +12,35 @@ use bytemuck::{Pod, Zeroable};
 use me_base::{PodCommandReader, PodFrameError};
 
 pub const OP_SET_LOCAL_TRANSFORM: u16 = 1;
+pub const OP_SET_LOCAL_POSITION: u16 = 2;
+
+/// 20-byte compact command payload for high-frequency position-only batch script updates.
+/// Total framed command record = 8B header + 20B payload = 28 bytes (7 u32/f32 lanes).
+#[repr(C)]
+#[derive(Clone, Copy, Debug, PartialEq, Pod, Zeroable)]
+pub struct SetPositionCommand {
+    pub entity_lo: u32,
+    pub entity_hi: u32,
+    pub translation: [f32; 3],
+}
+
+impl SetPositionCommand {
+    #[inline]
+    pub fn from_entity(entity: Entity, translation: [f32; 3]) -> Self {
+        let bits = entity.to_bits();
+        Self {
+            entity_lo: bits as u32,
+            entity_hi: (bits >> 32) as u32,
+            translation,
+        }
+    }
+
+    #[inline]
+    pub fn entity(&self) -> Entity {
+        let bits = (self.entity_lo as u64) | ((self.entity_hi as u64) << 32);
+        Entity::from_bits(bits)
+    }
+}
 
 /// 56-byte strictly 4-byte aligned packed record for JS `Uint32Array`/`Float32Array` reading.
 /// `Entity(u64)` is split into `(entity_lo, entity_hi)` u32 lanes so JS never loses 53-bit precision.
@@ -75,14 +104,26 @@ pub fn apply_pod_transform_commands(
     let mut reader = PodCommandReader::new(command_bytes);
     let mut applied = 0usize;
     while let Some((header, payload)) = reader.next_frame()? {
-        if header.opcode == OP_SET_LOCAL_TRANSFORM {
-            let cmd = PodCommandReader::decode_pod::<SetTransformCommand>(payload)?;
-            if let Ok(mut entity_mut) = world.get_entity_mut(cmd.entity())
-                && let Some(mut local) = entity_mut.get_mut::<LocalTransform>()
-            {
-                *local = cmd.transform;
-                applied += 1;
+        match header.opcode {
+            OP_SET_LOCAL_TRANSFORM => {
+                let cmd = PodCommandReader::decode_pod::<SetTransformCommand>(payload)?;
+                if let Ok(mut entity_mut) = world.get_entity_mut(cmd.entity())
+                    && let Some(mut local) = entity_mut.get_mut::<LocalTransform>()
+                {
+                    *local = cmd.transform;
+                    applied += 1;
+                }
             }
+            OP_SET_LOCAL_POSITION => {
+                let cmd = PodCommandReader::decode_pod::<SetPositionCommand>(payload)?;
+                if let Ok(mut entity_mut) = world.get_entity_mut(cmd.entity())
+                    && let Some(mut local) = entity_mut.get_mut::<LocalTransform>()
+                {
+                    local.translation = cmd.translation;
+                    applied += 1;
+                }
+            }
+            _ => {}
         }
     }
     Ok(applied)
