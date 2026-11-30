@@ -1,12 +1,12 @@
 //! Extract ECS sprites and build painter-ordered world-space quads.
 
+use crate::lighting_2d::{LightMode2D, sorting_layer_rank};
 use me_asset::SpriteFilterMode;
 use me_base::{AssetGuid, Mat4, SpriteDrawMode, Vec3};
 use me_base::sprite_geometry::{SpriteGeometry, SpriteGeometryIssue, warn_sprite_geometry};
 use me_ecs::{Component, Entity, HierarchyOrder, LocalTransform, Query, SceneHierarchy, WorldTransform};
 use me_gpu::{OrderedQuad, QuadFilter};
-use std::collections::{HashMap, HashSet};
-use std::sync::{Mutex, OnceLock};
+use std::collections::HashMap;
 
 #[derive(Component, Clone, Debug, PartialEq, serde::Serialize, serde::Deserialize, rkyv::Archive, rkyv::Serialize, rkyv::Deserialize)]
 #[require(LocalTransform, WorldTransform)]
@@ -24,12 +24,14 @@ pub struct SpriteRenderer {
     pub flip_y: bool,
     pub sorting_layer: String,
     pub order_in_layer: i32,
+    #[serde(default, skip_serializing_if = "LightMode2D::is_lit")]
+    pub light_mode: LightMode2D,
 }
 
 impl Default for SpriteRenderer {
     fn default() -> Self {
         Self { enabled: true, sprite_guid: None, sprite_path: String::new(), sprite_slice_id: 0, draw_mode: SpriteDrawMode::Simple, size: None, color: [1.0; 4],
-            flip_x: false, flip_y: false, sorting_layer: "Default".into(), order_in_layer: 0 }
+            flip_x: false, flip_y: false, sorting_layer: "Default".into(), order_in_layer: 0, light_mode: LightMode2D::Lit }
     }
 }
 
@@ -50,26 +52,6 @@ pub struct ExtractedSprite {
     pub color: [f32; 4],
     pub flip_x: bool,
     pub flip_y: bool,
-}
-
-fn sorting_layer_rank(layer: &str) -> i32 {
-    match layer {
-        "Background" => -100,
-        "Default" => 0,
-        "Gameplay" => 100,
-        "Foreground" => 200,
-        "Overlay2D" => 300,
-        unknown => {
-            static WARNED: OnceLock<Mutex<HashSet<String>>> = OnceLock::new();
-            let mut warned = WARNED.get_or_init(Mutex::default).lock().unwrap_or_else(|e| e.into_inner());
-            if !warned.contains(unknown) {
-                warned.insert(unknown.to_owned());
-                drop(warned);
-                tracing::warn!(sorting_layer = unknown, "unknown sprite sorting layer; using Default");
-            }
-            0
-        }
-    }
 }
 
 pub(crate) type SpriteQuery<'w, 's> = Query<'w, 's, (Entity, &'static SpriteRenderer, &'static WorldTransform, Option<&'static HierarchyOrder>)>;

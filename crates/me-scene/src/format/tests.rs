@@ -4,7 +4,7 @@ use me_base::{AssetGuid, SpriteDrawMode};
 use me_render::{CameraClearFlags, CameraProjection, PixelPerfectCamera2D};
 
 #[test]
-fn v5_roundtrip_and_play_restore_preserve_authored_components_and_order() {
+fn v6_roundtrip_and_play_restore_preserve_authored_components_and_order() {
     let mut world = World::new();
     let guid = AssetGuid::from_hash(b"sprite");
     let mut canvas = UiCanvas {
@@ -39,7 +39,7 @@ fn v5_roundtrip_and_play_restore_preserve_authored_components_and_order() {
     assert_eq!(ron_scene, expected);
     let path = path.with_extension("bin");
     save_scene_bin(&path, &unnormalized).unwrap();
-    assert!(std::fs::read(&path).unwrap().starts_with(b"MSCENE05"));
+    assert!(std::fs::read(&path).unwrap().starts_with(b"MSCENE06"));
     let binary_scene = load_scene_bin(&path).unwrap();
     std::fs::remove_file(&path).unwrap();
     assert_eq!(binary_scene, expected);
@@ -75,19 +75,29 @@ fn v5_roundtrip_and_play_restore_preserve_authored_components_and_order() {
 }
 
 #[test]
-fn frozen_v2_v3_v4_archives_match_ron_migrations() {
+fn frozen_v2_through_v5_archives_match_ron_migrations() {
     let root = Path::new(env!("CARGO_MANIFEST_DIR"));
-    for (version, ron_path) in [(2, "../../assets/pbr-showcase/scenes/Main.mscene.ron"), (3, "../../assets/canvas-2d-mvp/scenes/Main.mscene.ron"), (4, "tests/fixtures/legacy-v4.ron")] {
+    for (version, ron_path) in [(2, "../../assets/pbr-showcase/scenes/Main.mscene.ron"), (3, "../../assets/canvas-2d-mvp/scenes/Main.mscene.ron"), (4, "tests/fixtures/legacy-v4.ron"), (5, "tests/fixtures/legacy-v5.ron")] {
         let binary = load_scene_bin(&root.join(format!("tests/fixtures/legacy-v{version}.bin"))).unwrap();
         let ron = load_scene_ron(&root.join(ron_path)).unwrap();
         assert_eq!(binary, ron);
         assert_eq!(binary.schema_version, SCENE_SCHEMA_VERSION);
-        assert!(binary.entities.iter().filter_map(|entity| entity.ui_canvas).all(|canvas| {
-            canvas.render_mode == CanvasRenderMode::ScreenSpaceOverlay && canvas.camera_binding == CanvasCameraBinding::Unassigned
-                && canvas.plane_distance == 1.0 && canvas.world_pixels_per_unit == 100.0
-        }));
-        assert!(binary.entities.iter().filter_map(|entity| entity.rect_transform).all(|rect| rect.rotation_degrees == 0.0));
-        if version == 4 {
+        assert!(binary.entities.iter().all(|entity| entity.light_2d.is_none() && entity.shadow_caster_2d.is_none()));
+        assert!(binary.entities.iter().filter_map(|entity| entity.sprite.as_ref()).all(|sprite| sprite.light_mode.is_lit()));
+        if version < 5 {
+            assert!(binary.entities.iter().filter_map(|entity| entity.ui_canvas).all(|canvas| {
+                canvas.render_mode == CanvasRenderMode::ScreenSpaceOverlay && canvas.camera_binding == CanvasCameraBinding::Unassigned
+                    && canvas.plane_distance == 1.0 && canvas.world_pixels_per_unit == 100.0
+            }));
+            assert!(binary.entities.iter().filter_map(|entity| entity.rect_transform).all(|rect| rect.rotation_degrees == 0.0));
+        } else {
+            let canvas = binary.entities.iter().find_map(|entity| entity.ui_canvas).unwrap();
+            assert_eq!(canvas.camera_binding, CanvasCameraBinding::Entity(4294967294));
+            assert_eq!(canvas.render_mode, CanvasRenderMode::ScreenSpaceCamera);
+            assert_eq!((canvas.plane_distance, canvas.world_pixels_per_unit), (2.5, 64.0));
+            assert!(binary.entities.iter().filter_map(|entity| entity.rect_transform).any(|rect| rect.rotation_degrees == 45.0));
+        }
+        if version >= 4 {
             let camera = binary.entities.iter().find_map(|entity| entity.camera).unwrap();
             assert_eq!(camera.pixel_perfect_2d, Some(PixelPerfectCamera2D { reference_resolution: [320, 181], assets_pixels_per_unit: 32 }));
             let sprite = binary.entities.iter().find_map(|entity| entity.sprite.as_ref()).unwrap();
@@ -105,7 +115,7 @@ fn frozen_v2_v3_v4_archives_match_ron_migrations() {
 #[test]
 fn scene_binary_rejects_unknown_headers_and_truncated_known_archives() {
     let path = std::env::temp_dir().join(format!("mengine-canvas-invalid-{}.mscene.bin", std::process::id()));
-    for header in [b"MSCENE03", b"MSCENE04", b"MSCENE05", b"MSCENE99"] {
+    for header in [b"MSCENE03", b"MSCENE04", b"MSCENE05", b"MSCENE06", b"MSCENE99"] {
         std::fs::write(&path, header).unwrap();
         assert!(matches!(load_scene_bin(&path), Err(SceneFormatError::Binary(_))));
     }
@@ -252,3 +262,5 @@ fn canvas_sample_uses_authored_sprite_sidecars() {
     assert!(world.get::<UiCanvas>(restored[&10]).is_some());
     assert_eq!(world.get::<CanvasScaler>(restored[&10]).unwrap().reference_resolution, [1920.0, 1080.0]);
 }
+
+mod lighting_2d;

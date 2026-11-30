@@ -5,6 +5,7 @@ mod frame_2d;
 mod frame_camera;
 pub mod gizmo;
 mod gizmo_mesh;
+pub mod lighting_2d;
 pub mod overlay;
 mod passes;
 pub mod pbr_pipeline;
@@ -28,6 +29,7 @@ pub use gizmo::{
     pick_entity_ray, pick_entity_ray_filtered, pick_gizmo_axis, ray_line_closest,
     ray_plane_intersect, screen_to_world_ray, GizmoAxis, GizmoMode,
 };
+pub use lighting_2d::{Light2D, Light2DIssue, Light2DKind, LightMode2D, ShadowCaster2D, ShadowCaster2DIssue, ShadowShape2D, SortingLayerMask2D, SORTING_LAYERS_2D, sorting_layer_bit, sorting_layer_rank};
 pub use overlay::{EditorOverlayRenderer, OverlayDrawDesc};
 pub use pbr_pipeline::{CaptureStats, SceneRenderer};
 pub use pipeline_asset::{
@@ -57,6 +59,7 @@ impl Plugin for RenderPlugin {
     }
 
     fn build(&self, app: &mut App) {
+        lighting_2d::register_reflection(app);
         app.insert_resource(RenderPipelineAsset::default())
             .insert_resource(ExtractedScene::default())
             .add_systems(Stage::RenderExtract, extract_scene_system);

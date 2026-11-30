@@ -54,8 +54,8 @@ pub(super) fn verify(output: &Path) -> VerifyResult {
     assert!(!editor.state.scene_dirty);
     assert_eq!(fs::read(sidecar(&main))?, original_meta);
     let authored = load_scene_ron(&source)?;
-    let saved = load_scene_ron(&main)?;
-    assert_eq!(saved.schema_version, 5);
+    let saved: me_scene::SceneAsset = ron::from_str(&fs::read_to_string(&main)?)?;
+    assert_eq!(saved.schema_version, me_scene::SCENE_SCHEMA_VERSION);
     for asset in &authored.entities {
         let record = saved.entities.iter().find(|e| e.name == asset.name).unwrap();
         assert_eq!((record.sibling_index, record.translation, record.rotation, record.scale), (asset.sibling_index, asset.translation, asset.rotation, asset.scale), "{}", asset.name);
@@ -71,7 +71,7 @@ pub(super) fn verify(output: &Path) -> VerifyResult {
         assert_eq!(canvas(&mut editor, name).camera_binding.target(), Some(camera));
     }
     assert_eq!(fs::read(sidecar(&main))?, original_meta);
-    println!("Save/reopen schema=5 records={} sidecar={} bytes identical", saved.entities.len(), original_meta.len());
+    println!("Save/reopen schema={} records={} sidecar={} bytes identical", saved.schema_version, saved.entities.len(), original_meta.len());
 
     game::verify(&mut editor, &output)?;
     let entity = editor.entity("CameraCanvas");

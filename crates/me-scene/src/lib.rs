@@ -14,7 +14,7 @@ pub use format::{
     capture_scene_snapshot, instantiate_prefab, load_scene_bin, load_scene_ron,
     restore_scene_snapshot, save_scene_bin, save_scene_ron, EntityRecord, PrefabAsset,
     PrefabOverride, SceneActive, SceneAsset, SceneLayer, SceneName, SceneStatic, SceneTag,
-    SCENE_SCHEMA_VERSION, SerializedCamera3D, SerializedRectTransform, SerializedSpriteRenderer, SerializedUiButton,
+    SCENE_SCHEMA_VERSION, SerializedCamera3D, SerializedLight2D, SerializedRectTransform, SerializedShadowCaster2D, SerializedSpriteRenderer, SerializedUiButton,
     SerializedUiCanvas, SerializedUiImage, SerializedUiText,
 };
 pub use me_ecs::{HierarchyOrder, SiblingIndex, SiblingOrdinal, sibling_sort_key};

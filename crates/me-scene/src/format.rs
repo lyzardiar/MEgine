@@ -7,7 +7,7 @@ use bevy_ecs::query::QueryData;
 use me_base::{Quat, Vec3};
 use me_ecs::{LocalTransform, ParentEntity, SiblingIndex, SiblingOrdinal, WorldTransform, sibling_sort_key};
 pub use me_ecs::SceneActive;
-use me_render::{Camera3D, DirectionalLight, MeshRenderer, PointLight, ShadowCastingMode, SpriteRenderer};
+use me_render::{Camera3D, DirectionalLight, Light2D, MeshRenderer, PointLight, ShadowCaster2D, ShadowCastingMode, SpriteRenderer};
 use rkyv::{Archive, Deserialize as RkyvDeserialize, Serialize as RkyvSerialize};
 use serde::{Deserialize, Serialize};
 use std::borrow::Cow;
@@ -19,14 +19,15 @@ mod legacy;
 mod tests;
 
 pub use me_render::Camera3D as SerializedCamera3D;
-pub use me_render::SpriteRenderer as SerializedSpriteRenderer;
+pub use me_render::{Light2D as SerializedLight2D, ShadowCaster2D as SerializedShadowCaster2D, SpriteRenderer as SerializedSpriteRenderer};
 pub type SerializedRectTransform = RectTransform;
 pub type SerializedUiImage = UiImage;
 pub type SerializedUiText = UiText;
 pub type SerializedUiButton = UiButton;
 
-pub const SCENE_SCHEMA_VERSION: u32 = 5;
-const SCENE_BIN_MAGIC: &[u8; 8] = b"MSCENE05";
+pub const SCENE_SCHEMA_VERSION: u32 = 6;
+const SCENE_BIN_MAGIC: &[u8; 8] = b"MSCENE06";
+const SCENE_BIN_MAGIC_V5: &[u8; 8] = b"MSCENE05";
 const SCENE_BIN_MAGIC_V4: &[u8; 8] = b"MSCENE04";
 const SCENE_BIN_MAGIC_V3: &[u8; 8] = b"MSCENE03";
 
@@ -160,6 +161,10 @@ pub struct EntityRecord {
     pub ui_text: Option<SerializedUiText>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub ui_button: Option<SerializedUiButton>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub light_2d: Option<SerializedLight2D>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub shadow_caster_2d: Option<SerializedShadowCaster2D>,
 }
 
 #[derive(
@@ -215,7 +220,7 @@ type SceneRecordData = (
     Option<&'static SiblingIndex>,
     Option<&'static SiblingOrdinal>,
     (Option<&'static SpriteRenderer>, Option<&'static RectTransform>, Option<&'static UiCanvas>, Option<&'static CanvasScaler>,
-     Option<&'static UiImage>, Option<&'static UiText>, Option<&'static UiButton>),
+     Option<&'static UiImage>, Option<&'static UiText>, Option<&'static UiButton>, Option<&'static Light2D>, Option<&'static ShadowCaster2D>),
 );
 
 /// Snapshot all live scene entities from `World` into a deterministic `SceneAsset`.
@@ -237,7 +242,7 @@ pub(crate) fn capture_entity_record(world: &mut World, entity: Entity) -> Option
 }
 
 fn snapshot_record(world: &World, row: <SceneRecordData as QueryData>::Item<'_, '_>) -> ((u32, usize, u32), EntityRecord) {
-    let (e, sname, stag, sact, slay, sstat, parent, local, mesh, cam, dlight, plight, sibling, ordinal, (sprite, rect, canvas, scaler, image, text, button)) = row;
+    let (e, sname, stag, sact, slay, sstat, parent, local, mesh, cam, dlight, plight, sibling, ordinal, (sprite, rect, canvas, scaler, image, text, button, light_2d, shadow_caster_2d)) = row;
     let key = sibling_sort_key(e, sibling, ordinal);
     let local = local.copied().unwrap_or_default();
     let record = EntityRecord {
@@ -295,6 +300,8 @@ fn snapshot_record(world: &World, row: <SceneRecordData as QueryData>::Item<'_, 
         ui_image: image.cloned(),
         ui_text: text.cloned(),
         ui_button: button.cloned(),
+        light_2d: light_2d.cloned(),
+        shadow_caster_2d: shadow_caster_2d.cloned(),
     };
     (key, record)
 }
@@ -439,6 +446,8 @@ pub(crate) fn spawn_record(world: &mut World, rec: &EntityRecord, sibling_index:
     if let Some(image) = &rec.ui_image { cmd.insert(image.clone()); }
     if let Some(text) = &rec.ui_text { cmd.insert(text.clone()); }
     if let Some(button) = &rec.ui_button { cmd.insert(button.clone()); }
+    if let Some(light) = &rec.light_2d { cmd.insert(light.clone()); }
+    if let Some(caster) = &rec.shadow_caster_2d { cmd.insert(caster.clone()); }
     cmd.id()
 }
 
@@ -452,7 +461,7 @@ fn next_legacy_index(siblings: &mut HashMap<Option<u64>, u32>, parent_id: Option
 fn upgrade_scene(mut scene: SceneAsset) -> Result<SceneAsset, SceneFormatError> {
     match scene.schema_version {
         SCENE_SCHEMA_VERSION => {}
-        3 | 4 => scene.schema_version = SCENE_SCHEMA_VERSION,
+        3..=5 => scene.schema_version = SCENE_SCHEMA_VERSION,
         2 => {
             let mut siblings = HashMap::new();
             for record in &mut scene.entities {
@@ -504,6 +513,9 @@ pub fn save_scene_bin(path: &Path, scene: &SceneAsset) -> Result<(), SceneFormat
 
 pub fn load_scene_bin(path: &Path) -> Result<SceneAsset, SceneFormatError> {
     let bytes = std::fs::read(path)?;
+    if let Some(payload) = bytes.strip_prefix(SCENE_BIN_MAGIC_V5) {
+        return upgrade_scene(legacy::decode_bin_v5(payload)?);
+    }
     if let Some(payload) = bytes.strip_prefix(SCENE_BIN_MAGIC_V4) {
         return upgrade_scene(legacy::decode_bin_v4(payload)?);
     }

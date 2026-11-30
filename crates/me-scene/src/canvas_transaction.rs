@@ -5,13 +5,15 @@ use std::collections::HashMap;
 use crate::{CanvasScaler, RectTransform, RuntimeCanvasCameraBinding, SceneLayer, SceneName, SiblingIndex, UiButton, UiCanvas, UiImage, UiText};
 use bevy_ecs::prelude::*;
 use me_ecs::{LocalTransform, ParentEntity, WorldTransform};
-use me_render::{Camera3D, SpriteRenderer};
+use me_render::{Camera3D, Light2D, ShadowCaster2D, SpriteRenderer};
 
 #[derive(Clone, Debug)]
 pub enum CanvasComponentEdit {
     Sibling(Option<u32>),
     Camera(Option<Camera3D>),
     Sprite(Option<SpriteRenderer>),
+    Light2D(Option<Light2D>),
+    ShadowCaster2D(Option<ShadowCaster2D>),
     Rect(Option<RectTransform>),
     Canvas(Option<UiCanvas>),
     Scaler(Option<CanvasScaler>),
@@ -35,6 +37,8 @@ impl CanvasComponentEdit {
             Self::Sibling(index) => Self::Sibling(swap(&mut entity, &index.map(SiblingIndex)).map(|i| i.0)),
             Self::Camera(value) => Self::Camera(swap(&mut entity, value)),
             Self::Sprite(value) => Self::Sprite(swap(&mut entity, value)),
+            Self::Light2D(value) => Self::Light2D(swap(&mut entity, value)),
+            Self::ShadowCaster2D(value) => Self::ShadowCaster2D(swap(&mut entity, value)),
             Self::Rect(value) => Self::Rect(swap(&mut entity, &value.map(RectTransform::normalized))),
             Self::Canvas(value) => Self::Canvas(swap(&mut entity, value)),
             Self::Scaler(value) => Self::Scaler(swap(&mut entity, value)),
