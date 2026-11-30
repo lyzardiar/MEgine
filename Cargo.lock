@@ -1906,10 +1906,16 @@ version = "2.0.0-alpha.0"
 dependencies = [
  "image",
  "me-app",
+ "me-asset",
  "me-base",
  "me-ecs",
  "me-gpu",
+ "me-platform",
  "me-render",
+ "me-scene",
+ "me-script",
+ "me-ui",
+ "me-ui-bridge",
  "tracing",
  "winit",
 ]

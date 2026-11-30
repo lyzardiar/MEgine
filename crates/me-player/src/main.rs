@@ -1,25 +1,50 @@
 //! MEngine v2 Desktop Player (`me-player`).
-//! Supports `--headless-capture <png_path>` for automated CI/M1 visual verification and
-//! native Windows DX12 `winit` interactive playback.
+//! Runs a scene in a native window or captures it to PNG in a background process.
 
+mod args;
+mod presentation;
+
+use args::{Options, USAGE};
 use me_app::{App, CorePlugin};
 use me_base::{Quat, Vec3};
 use me_ecs::{LocalTransform, WorldTransform};
 use me_gpu::{wgpu, GpuDevice, GpuDeviceConfig};
+use me_platform::MouseButton;
 use me_render::{
-    Camera3D, DebugViewMode, DirectionalLight, ExtractedScene, MeshRenderer, PointLight,
-    RenderPlugin, SceneRenderer,
+    Camera3D, DirectionalLight, ExtractedScene, FrameTarget, MeshRenderer, PointLight, RenderPlugin,
 };
+use me_scene::{load_scene_bin, load_scene_ron, restore_scene_snapshot, SceneName};
+use me_script::ScriptPlugin;
+use me_ui_bridge::{CanvasClick, CanvasRuntime, CanvasViewport, GameUiBridgePlugin, PointerAction};
+use presentation::Presentation;
+use std::path::{Path, PathBuf};
+use std::process::ExitCode;
 use std::sync::Arc;
 use winit::application::ApplicationHandler;
 use winit::event::WindowEvent;
 use winit::event_loop::{ActiveEventLoop, EventLoop};
 use winit::window::{Window, WindowId};
 
-fn build_demo_app() -> App {
+fn build_app(project: &Path, scene_path: Option<&Path>) -> Result<App, String> {
     let mut app = App::new();
-    app.add_plugin(CorePlugin).add_plugin(RenderPlugin);
+    app.add_plugin(CorePlugin).add_plugin(RenderPlugin).add_plugin(ScriptPlugin).add_plugin(GameUiBridgePlugin);
+    if let Some(path) = scene_path {
+        let path = project.join(path);
+        let name = path.file_name().and_then(|name| name.to_str()).unwrap_or("");
+        let load = match name {
+            _ if name.ends_with(".mscene.ron") => load_scene_ron,
+            _ if name.ends_with(".mscene.bin") => load_scene_bin,
+            _ => return Err(format!("expected a .mscene.ron or .mscene.bin scene: {}", path.display())),
+        };
+        let scene = load(&path).map_err(|err| format!("load scene {}: {err}", path.display()))?;
+        restore_scene_snapshot(&mut app.world, &scene);
+    } else {
+        spawn_demo(&mut app);
+    }
+    Ok(app)
+}
 
+fn spawn_demo(app: &mut App) {
     // Camera looking at origin from (3.2, 2.2, 5.2)
     let eye = Vec3::new(3.2, 2.2, 5.2);
     let rot = Quat::from_rotation_y(0.55) * Quat::from_rotation_x(-0.35);
@@ -91,16 +116,21 @@ fn build_demo_app() -> App {
         ),
         WorldTransform::IDENTITY,
     ));
-    app
 }
 
 struct PlayerWindowApp {
     app: App,
+    project: PathBuf,
+    width: u32,
+    height: u32,
+    cursor: Option<[f32; 2]>,
+    pointer: Vec<(PointerAction, Option<[f32; 2]>)>,
     window: Option<Arc<Window>>,
     gpu: Option<Arc<GpuDevice>>,
     surface: Option<wgpu::Surface<'static>>,
     surface_config: Option<wgpu::SurfaceConfiguration>,
-    renderer: Option<SceneRenderer>,
+    presentation: Option<Presentation>,
+    error: Option<String>,
 }
 
 impl ApplicationHandler for PlayerWindowApp {
@@ -110,7 +140,7 @@ impl ApplicationHandler for PlayerWindowApp {
         }
         let attrs = Window::default_attributes()
             .with_title("MEngine v2 Player")
-            .with_inner_size(winit::dpi::LogicalSize::new(1280u32, 720u32));
+            .with_inner_size(winit::dpi::PhysicalSize::new(self.width, self.height));
         let window = Arc::new(event_loop.create_window(attrs).expect("create window"));
         let size = window.inner_size();
         let (gpu, surface) =
@@ -129,18 +159,47 @@ impl ApplicationHandler for PlayerWindowApp {
         config.format = format;
         config.present_mode = wgpu::PresentMode::AutoVsync;
         surface.configure(&gpu.device, &config);
-        let renderer = SceneRenderer::new(Arc::clone(&gpu), format);
+        let presentation = match Presentation::new(&mut self.app, Arc::clone(&gpu), format, &self.project) {
+            Ok(presentation) => presentation,
+            Err(err) => {
+                self.error = Some(err);
+                event_loop.exit();
+                return;
+            }
+        };
 
         self.window = Some(window);
         self.gpu = Some(gpu);
         self.surface = Some(surface);
         self.surface_config = Some(config);
-        self.renderer = Some(renderer);
+        self.presentation = Some(presentation);
     }
 
     fn window_event(&mut self, event_loop: &ActiveEventLoop, _id: WindowId, event: WindowEvent) {
         match event {
             WindowEvent::CloseRequested => event_loop.exit(),
+            WindowEvent::CursorMoved { position, .. } => {
+                self.cursor = Some([position.x as f32, position.y as f32]);
+                self.pointer.push((PointerAction::Move, self.cursor));
+            }
+            WindowEvent::CursorLeft { .. } => {
+                self.cursor = None;
+                self.pointer.push((PointerAction::Move, None));
+            }
+            WindowEvent::MouseInput { state, button, .. } => {
+                use winit::event::MouseButton as NativeButton;
+                let action = match (button, state.is_pressed()) {
+                    (NativeButton::Left, true) => PointerAction::Press(MouseButton::Left),
+                    (NativeButton::Left, false) => PointerAction::Release(MouseButton::Left),
+                    _ => PointerAction::Cancel,
+                };
+                self.pointer.push((action, self.cursor));
+            }
+            WindowEvent::Focused(false) => {
+                self.cursor = None;
+                self.pointer.clear();
+                self.pointer.push((PointerAction::Cancel, None));
+            }
             WindowEvent::Resized(new_size) => {
                 if let (Some(gpu), Some(surface), Some(cfg)) =
                     (&self.gpu, &self.surface, &mut self.surface_config)
@@ -153,12 +212,12 @@ impl ApplicationHandler for PlayerWindowApp {
                 }
             }
             WindowEvent::RedrawRequested => {
-                if let (Some(gpu), Some(surface), Some(cfg), Some(renderer)) =
-                    (&self.gpu, &self.surface, &self.surface_config, &mut self.renderer)
+                if let (Some(gpu), Some(surface), Some(cfg), Some(presentation)) =
+                    (&self.gpu, &self.surface, &self.surface_config, &mut self.presentation)
                 {
-                    self.app.world.resource_mut::<ExtractedScene>().aspect =
-                        cfg.width as f32 / cfg.height.max(1) as f32;
-                    self.app.tick(1.0 / 60.0);
+                    let dpi = self.window.as_ref().map_or(1.0, |window| window.scale_factor() as f32);
+                    let viewport = CanvasViewport::from_target(cfg.width, cfg.height, dpi);
+                    tick(&mut self.app, viewport, self.pointer.drain(..));
                     let frame_opt = match surface.get_current_texture() {
                         wgpu::CurrentSurfaceTexture::Success(f)
                         | wgpu::CurrentSurfaceTexture::Suboptimal(f) => Some(f),
@@ -166,8 +225,8 @@ impl ApplicationHandler for PlayerWindowApp {
                     };
                     if let Some(frame) = frame_opt {
                         let view = frame.texture.create_view(&Default::default());
-                        let scene = self.app.world.resource::<ExtractedScene>();
-                        renderer.render_to_view(scene, &view, cfg.width, cfg.height, cfg.format);
+                        let target = FrameTarget { color: &view, depth: None, size: [cfg.width, cfg.height], format: cfg.format };
+                        presentation.render(&self.app, gpu, target);
                         gpu.queue.present(frame);
                     }
                 }
@@ -180,45 +239,94 @@ impl ApplicationHandler for PlayerWindowApp {
     }
 }
 
-fn main() {
-    me_base::init_telemetry(false);
-    let args: Vec<String> = std::env::args().collect();
-    if let Some(pos) = args.iter().position(|a| a == "--headless-capture") {
-        let out_path = args
-            .get(pos + 1)
-            .cloned()
-            .unwrap_or_else(|| "tmp/docs-artifacts/M1/player_pbr.png".to_owned());
-        let gpu = GpuDevice::new_headless(GpuDeviceConfig::default()).expect("headless gpu");
-        let mut renderer = SceneRenderer::new(gpu, wgpu::TextureFormat::Rgba8UnormSrgb);
-        let mut app = build_demo_app();
-        app.world.resource_mut::<ExtractedScene>().aspect = 1280.0 / 720.0;
-        app.world.resource_mut::<ExtractedScene>().debug_mode = DebugViewMode::Lit;
-        app.tick(1.0 / 60.0);
-
-        let scene = app.world.resource::<ExtractedScene>();
-        let (rgba, stats) = renderer
-            .render_headless_capture(scene, 1280, 720)
-            .expect("headless capture");
-        if let Some(parent) = std::path::Path::new(&out_path).parent() {
-            let _ = std::fs::create_dir_all(parent);
+fn tick(app: &mut App, viewport: CanvasViewport, pointer: impl IntoIterator<Item = (PointerAction, Option<[f32; 2]>)>) -> Vec<CanvasClick> {
+    let [width, height] = viewport.target_size;
+    app.world.resource_mut::<ExtractedScene>().aspect = width as f32 / height as f32;
+    let mut pointer = pointer.into_iter().peekable();
+    let clicks = app.world.resource_scope(|world, mut canvas: me_ecs::Mut<CanvasRuntime>| {
+        let mut clicks = Vec::new();
+        if pointer.peek().is_some() {
+            canvas.layout_frame(world, viewport);
+            for (action, position) in pointer {
+                clicks.extend(canvas.handle_pointer(world, position, action));
+            }
         }
-        image::save_buffer(&out_path, &rgba, 1280, 720, image::ColorType::Rgba8)
-            .expect("save png");
-        println!(
-            "me-player headless capture OK -> {out_path} (draws={}, mean_luma={:.3})",
-            stats.draw_count, stats.mean_luma
-        );
-        return;
-    }
+        clicks
+    });
+    app.tick(1.0 / 60.0);
+    app.world.resource_scope(|world, mut canvas: me_ecs::Mut<CanvasRuntime>| { canvas.layout_frame(world, viewport); });
+    clicks
+}
 
-    let event_loop = EventLoop::new().expect("event loop");
+fn capture(app: &mut App, project: &Path, options: &Options, path: &Path) -> Result<(), String> {
+    let gpu = GpuDevice::new_headless(GpuDeviceConfig::default()).map_err(|err| format!("initialize headless GPU: {err}"))?;
+    let (width, height) = (options.width, options.height);
+    let max_side = gpu.device.limits().max_texture_dimension_2d;
+    if width > max_side || height > max_side {
+        return Err(format!("requested capture {width}x{height} exceeds GPU limit {max_side}"));
+    }
+    let mut presentation = Presentation::new(app, Arc::clone(&gpu), wgpu::TextureFormat::Rgba8UnormSrgb, project)?;
+    let viewport = CanvasViewport::from_target(width, height, 1.0);
+    tick(app, viewport, []);
+    for click in &options.clicks {
+        let position = Some(click.to_array());
+        tick(app, viewport, [(PointerAction::Press(MouseButton::Left), position)]);
+        let clicks = tick(app, viewport, [(PointerAction::Release(MouseButton::Left), position)]);
+        for click in clicks {
+            let button = app.world.get::<SceneName>(click.button).map_or("", |name| name.0.as_str());
+            println!("Canvas click: button={button:?} count={}", click.count);
+        }
+    }
+    let (rgba, stats) = presentation.capture(app, &gpu, width, height)
+        .map_err(|err| format!("capture {width}x{height}: {err}"))?;
+    if let Some(parent) = path.parent().filter(|parent| !parent.as_os_str().is_empty()) {
+        std::fs::create_dir_all(parent).map_err(|err| format!("create {}: {err}", parent.display()))?;
+    }
+    image::save_buffer_with_format(path, &rgba, width, height, image::ColorType::Rgba8, image::ImageFormat::Png)
+        .map_err(|err| format!("save {}: {err}", path.display()))?;
+    println!("me-player headless capture OK -> {} ({width}x{height}, draws={}, mean_luma={:.3})", path.display(), stats.draw_count, stats.mean_luma);
+    Ok(())
+}
+
+fn run() -> Result<(), String> {
+    let Some(options) = Options::parse(std::env::args_os().skip(1))? else {
+        println!("{USAGE}");
+        return Ok(());
+    };
+    me_base::init_telemetry(false);
+    let project = options.project.canonicalize().map_err(|err| format!("open project {}: {err}", options.project.display()))?;
+    if !project.is_dir() {
+        return Err(format!("project is not a directory: {}", project.display()));
+    }
+    let mut app = build_app(&project, options.scene.as_deref())?;
+    if let Some(path) = &options.capture {
+        return capture(&mut app, &project, &options, path);
+    }
+    let event_loop = EventLoop::new().map_err(|err| err.to_string())?;
     let mut runner = PlayerWindowApp {
-        app: build_demo_app(),
+        app,
+        project,
+        width: options.width,
+        height: options.height,
+        cursor: None,
+        pointer: Vec::new(),
         window: None,
         gpu: None,
         surface: None,
         surface_config: None,
-        renderer: None,
+        presentation: None,
+        error: None,
     };
-    let _ = event_loop.run_app(&mut runner);
+    event_loop.run_app(&mut runner).map_err(|err| err.to_string())?;
+    runner.error.map_or(Ok(()), Err)
+}
+
+fn main() -> ExitCode {
+    match run() {
+        Ok(()) => ExitCode::SUCCESS,
+        Err(err) => {
+            eprintln!("me-player: {err}");
+            ExitCode::FAILURE
+        }
+    }
 }

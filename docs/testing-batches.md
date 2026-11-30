@@ -290,6 +290,7 @@ cargo build -p mengine-editor-tauri --release --features custom-protocol
 | 任务 | 变更路径 | 快速检查 | 待批次验证 | 风险与状态 |
 | --- | --- | --- | --- | --- |
 | `subtask_aa236e72` 正交相机、精灵排序与保序 Quad | `crates/me-render/`、`crates/me-gpu/`、`crates/me-ecs/src/{lib,scene_hierarchy}.rs`、`crates/me-scene/src/format.rs`、`crates/me-editor/src/asset_import.rs`、`Cargo.lock` | `cargo test -p me-render --test canvas_2d`、`cargo test -p me-gpu --test ordered_quad`、`cargo test -p me-render --lib` 共 9 通过。覆盖跨层、负序、Z 量化与层级决胜、祖先失活、纯正交清屏与 URP 混合、两种采样、裁剪和同帧重复编码。两 crate 严格 Clippy 和架构检查通过。Player 640×360 离屏单击换序，交叠像素由 `(6,182,212)` 切到 `(255,196,97)`，清屏像素保持 `(20,26,38)`。产物位于 `tmp/docs-artifacts/testing-batches/canvas-2d-render/` | 集成版本用 Editor 无窗口捕获复测 Game 与 Player 的同尺寸输出、多视口重复绘制、重排后保存重载，并复验批次 5 纹理上限 | 本地实现与定向检查完成，待合并验证。重点关注不同适配器和透明图元的合成结果 |
+| `subtask_c8c8c13f` 独立 Player 与原创样例 | `crates/me-player/`、`assets/canvas-2d-mvp/`、`Cargo.lock` | `cargo build --locked --release -p me-player` 和 `cargo clippy --locked -p me-player --no-deps -- -D warnings` 通过。按[样例命令](../assets/canvas-2d-mvp/README.md)在 RX 6800 XT / Vulkan 后台运行 Release Player，1280×720 与 1024×768 各通过初始、单击、双击和框外点击检查。计数 0→1→2，交叠采样 `#06B6D4 → #F59E0B → #06B6D4`，金色前景层逐像素采样一致。5 组资产侧车与引用 GUID 校验通过，原有 3D 演示离屏抓图通过 | 从 `File > Open Sample Scene > Canvas 2D MVP` 打开并验证 Game 视口、Play／Stop；检查原生窗口悬停、移出取消与调整宽高比，合并回归旧 3D 场景 | Player 离屏已验证。待合并验证实际编辑器入口及其他适配器。证据位于 `tmp/docs-artifacts/testing-batches/v2-batch-6/canvas-2d-mvp/` |
 
 ### B001 合并验证进度（2026-10-23）
 
