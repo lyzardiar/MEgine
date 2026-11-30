@@ -32,7 +32,9 @@ pub(crate) fn run_if_requested(args: &[String]) -> Option<Result> {
         require(args.iter().any(|arg| arg == "--nographics"), "--verify-lighting-2d requires --nographics")?;
         let output = args.get(index + 1).filter(|arg| !arg.is_empty() && !arg.starts_with("--")).ok_or("expected --verify-lighting-2d <output directory>")?;
         std::thread::Builder::new().name("lighting-2d-verification".into()).stack_size(8 * 1024 * 1024)
-            .spawn(move || verify(Path::new(&output)))?.join().map_err(|_| "Lighting 2D verification thread panicked")?
+            .spawn(move || verify(Path::new(&output)).map_err(|error| error.to_string()))?
+            .join().map_err(|_| "Lighting 2D verification thread panicked")??;
+        Ok(())
     })())
 }
 
