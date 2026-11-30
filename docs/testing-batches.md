@@ -368,6 +368,32 @@ python tmp/docs-artifacts/task_ca428ff9/verify-release.py
 
 `tmp/docs-artifacts/task_ca428ff9/final/integration.json` 记录候选、三个 EXE 的 SHA-256、23 条命令及退出码、缓存哈希、实际页绑定与像素断言。原始截图及日志与清单同目录，定向测试和架构日志位于 `tmp/docs-artifacts/testing-batches/sprite-atlas-pixel-perfect/`。本任务后台定向验收通过。批次继续跟踪完整 UE 故障矩阵、窄栏与键盘焦点、原生拖拽及跨屏 DPI、其他适配器。
 
+##### Canvas 窄窗整改集成（`task_5396ff2f`）
+
+在 `rewrite/v2` 的图集基线 `3007ddb` 上合入 `task_43fee63a` 已验收的 `dbab9dc`。集成提交 `791b7dd`，固定验证候选 `c74d42790917c838c12d27a4f554a994e6e1c5c1`。编辑器输入、Inspector、RectTool、视口和后台入口位于 `crates/me-editor/src/`。`crates/me-gpu/src/ordered_quad.rs` 与 `crates/me-render/src/frame_2d.rs` 向 Game Stats 提供实际 world／overlay 提交数，保留图集页和像素整倍合成。`crates/me-gpu/tests/ordered_quad.rs` 覆盖图集 UV clamp 夹具的 4 次提交／7 个 Quad。此项计入 Canvas 首版整改补充，批次 6 保持 **2/3**。
+
+| 定向检查 | 结果 |
+| --- | --- |
+| Canvas 窄窗 | AMD Radeon RX 6800 XT／Vulkan 上，1024×720 和 880×640 各自通过 Default／2 by 3。四种组合均覆盖锚点网格、Shift／Alt、边距往返与撤销、零宽拖动恢复，以及 Game 捕获中的 Shift+Space、Ctrl+1–5、重复／释放和 Esc。四组 Stats 均为世界 1 批／4 Quad、UI 1 批／65 primitive。离屏脚本 5 个进程均退出 0，校验 39 张 PNG，含 4:3／9:16／Free，另完成原 Canvas 后台回归。 |
+| 图集、切片与像素相机 | Editor 作业验证图集创建、Pack、切片重绑与撤销／重做及保存重开。CLI 烘焙与 Player 页回退、九宫格和像素相机通过 18 条检查，含 2 次预期错误退出。7 张输出和图集基线逐像素一致。四种物理目标验证整数倍、奇数留边和 1:1 裁切。880×640 的 2 by 3 Game 离屏捕获同时验证了像素相机在 380×217 目标上的 1× 合成和 world／UI Stats。 |
+| 编译与定向测试 | Editor／Player／CLI Release 构建通过。严格 Clippy 退出 0，Editor、OrderedQuad、Canvas 渲染和像素相机测试合计 **20 通过、0 失败、1 忽略**。 |
+
+在仓库根目录执行，`$proof/bin-c74d427/manifest.json` 记录固定 Release EXE 的 SHA-256。
+
+```powershell
+$proof = 'tmp/docs-artifacts/task_5396ff2f'
+cargo clippy --locked --offline -p me-editor -p me-player -p me-cli -p me-render -p me-gpu --all-targets -- -D warnings
+cargo test --locked --offline -p me-editor --bin me-editor
+cargo test --locked --offline -p me-gpu --test ordered_quad -p me-render --test canvas_2d --test pixel_perfect_frame
+cargo build --locked --offline --release -p me-editor -p me-player -p me-cli
+python "$proof/verify-narrow.py" --bin "$proof/bin-c74d427" --candidate c74d427
+python "$proof/verify-atlas.py" --bin "$proof/bin-c74d427" --candidate c74d427
+```
+
+证据位于 `tmp/docs-artifacts/task_5396ff2f/` 的 `narrow-20261130-052753-077893/integration.json`、`atlas-20261130-052753-100356/integration.json`、`*-final.log`。窄窗像素相机叠加 Stats 的捕获和日志为后者目录下的 `pixel-editor-narrow-stats.{png,log}`，在其中的 `editor/project` 运行固定 Editor，参数为 `--nographics --capture-editor <输出.png> --mscene assets/sprite-atlas-pixel-perfect/scenes/Main.mscene.ron --width 880 --height 640 --layout 2by3 --game-tab --aspect free --stats`，使用 `RUST_LOG=info,me_render::frame_2d=trace` 记录整数合成。
+
+后台定向验收通过。原生待测沿用 NATIVE-01 窗口拖边、Dock 调整和系统 DPI，NATIVE-02 实际锚点修饰键、跨视口拖动恢复及图集拖放，NATIVE-03 Windows 中文 IME 与系统焦点，以及 NATIVE-04 实际 Game 捕获、系统键盘重复和跨窗焦点切换。
+
 ### B001 合并验证进度（2026-10-23）
 
 实现提交为 `4bf357b`、`9183cbf`、`a750f1b`；批次期间的解析性能修正、TCP测试夹具修正与验收脚本为同批补充，不增加任务数。原始证据位于 `tmp/docs-artifacts/testing-batches/B001/`；早期脚本库日志位于上一级 `B001-script-v8-tests.log`。原生编辑器报告为 `tmp/docs-artifacts/editor-performance-risk/b001-editor.json`，地形对照为 `tmp/docs-artifacts/frost-original-terrain/b001-booty-terrain.json`。
