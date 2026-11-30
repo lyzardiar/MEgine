@@ -2706,6 +2706,14 @@ GPU可见集选取Amazonia两个原始sheep节点，2实例／1pose／2绘制对
 
 Windows RX 6800 XT／Vulkan，动画抓图目标为 sRGB、DPI 1。证据位于 `tmp/docs-artifacts/testing-batches/sprite-canvas-animation/task_a1b6a4e8/`，含 `fixed-03/` 的候选及 EXE 哈希、Editor 命令和对比结果，`fixed-01/player/` 的 Player 命令、进程退出码、图集和故障注入证据，以及 `fixed-targeted-tests.log`。本任务的定向验收已完成。原生窗口实时计时和鼠标交互走查待批次验证。集成风险集中在场景归档版本、窗口与离屏的时钟来源和叠层点击顺序。
 
+### 动画预览、切片浮窗和 Animator 窄窗整改（`task_8534820e`）
+
+原代码候选 `dd77d2f`、原验证记录 `bb098a9`。共享集成 `task_ba18aa94` 的固定代码为 `ee65883bbc8818661f1dd342289ad76ff5215f4c`，以 `5114309` 为基线。逐文件核对原补丁，Animator、时间轴动作、切片浮窗和相应回放的六个文件内容沿用原候选，动画夹具和侧车的树哈希为 `7cca264fc40c8e75ba3ffeca056a7da988b4b220`。原记录中的双端固定帧结果继续归其对应候选。本补充随原任务登记。
+
+- `crates/me-editor/src/workspace.rs` 沿用共享叠层布局和辅助线收尾，动画横幅避让 Scene 工具条、Canvas 和自动布局标注。`keyboard.rs`、`controls.rs` 和 `tile_brush.rs` 共用切片浮窗锚点状态。`crates/me-gpu/src/ordered_quad.rs` 将世界缺图占位初始化为不透明，兼容共享着色器的透明度乘算。
+- `cargo build --locked --offline --release -p me-editor --message-format=short` 及 `me-editor --nographics --verify-animation-2d-editor <out>`、`--verify-canvas-auto-layout <out>`、`--verify-canvas-editor <out>` 均退出 0。RX 6800 XT／Vulkan 下，1600×900 和 880×640 都通过 Scene 工具点击、辅助标注和动画横幅互不遮挡、退出预览、切片 #11 拾取与关闭及 Animator Save 保存重开。窄窗 Inspector 实测 200 px，切片浮窗高 165 px，Save 为 64×21 px，`Has Exit Time` 标签宽 73 px。自动布局通过 16 项，缺切片占位实测 156 个品红像素。
+- Editor SHA-256 为 `e0b4ae9a242116a642950a7dd1cd01dde36f6805f494f41ead0c33e109b9cd4e`，命令、退出码与几何记录见 `tmp/docs-artifacts/task_ba18aa94-receipt.json`。架构门禁通过，保留 14 个既有行数软警告。原生窗口停靠／缩放、系统拖放、失焦和实时预览帧钟随原任务待批次验证。
+
 ## Canvas 自动布局与双端共享求解（`task_ef8c85c1`）
 
 - 固定代码候选 `0ebdf705d7e18ef818e23d320d8b3ccbdc1056b6`，分支 `codex/task-ef8c85c1-integration`，基线 `b781698`。七个子项合计一项功能。变更位于 `crates/me-ui/src/auto_layout*`、`crates/me-ui-bridge/src/canvas*`、`crates/me-scene/src/{canvas_layout,canvas_transaction,format*}`、`crates/me-editor/src/{canvas_layout*,rect_tool*,headless_canvas*}` 及编辑器入口、`assets/canvas-auto-layout/scenes/`、`scripts/verify-canvas-auto-layout.ps1`。
