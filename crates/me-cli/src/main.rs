@@ -125,6 +125,15 @@ fn main() {
                 if s.sprite_atlases_cooked != 0 {
                     println!("Sprite Atlas catalog: {} atlas(es), {} page(s)", s.sprite_atlases_cooked, s.sprite_atlas_pages);
                 }
+                if !s.tile_dependencies.is_empty() {
+                    println!("Validated {} Tile -> Sprite dependencies", s.tile_dependencies.len());
+                    for dep in &s.tile_dependencies {
+                        tracing::debug!(tile_guid = %dep.tile_guid, tile_path = %dep.tile_path, sprite_guid = %dep.sprite.guid, slice = dep.sprite.slice_id, sprite_path = %dep.sprite_path, "Tile -> Sprite");
+                        if dep.stale_sprite_path_hint {
+                            eprintln!("Tile {} has a stale Sprite path hint; Sprite {} #{} now resolves to {}", dep.tile_path, dep.sprite.guid, dep.sprite.slice_id, dep.sprite_path);
+                        }
+                    }
+                }
                 println!(
                     "Cooked {} textures, {} meshes ({} tris, {:.2} MB) in {:.2}s ({:.1} MB/s) | warm rkyv+mmap load: {:.2} ms",
                     s.textures_cooked,

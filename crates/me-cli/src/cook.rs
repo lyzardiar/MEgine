@@ -1,7 +1,7 @@
 //! Parallel project asset cooker (`me-cli cook`) powered by `me_jobs` and `me_asset::CookCache`.
 
 use me_asset::{
-    AssetMeta, CookCache, CookKey, ImporterKind, SpriteAtlasCatalog, bake_sprite_atlases, cook_gltf_mesh,
+    AssetMeta, CookCache, CookKey, ImporterKind, SpriteAssetIndex, SpriteAtlasCatalog, TileAssetIndex, TileSpriteDependency, bake_sprite_atlases, cook_gltf_mesh,
     cook_texture_bc5_normal, cook_texture_bc7, import_sprite, load_cooked_mesh, load_cooked_texture,
 };
 use serde::Serialize;
@@ -16,6 +16,7 @@ pub struct CookSummary {
     pub meshes_cooked: usize,
     pub sprite_atlases_cooked: usize,
     pub sprite_atlas_pages: usize,
+    pub tile_dependencies: Vec<TileSpriteDependency>,
     pub total_triangles: u64,
     pub source_bytes: u64,
     pub cook_seconds: f64,
@@ -123,6 +124,10 @@ fn clean_cache_except_atlases(cache_dir: &Path, atlas_dir: &Path) -> std::io::Re
 }
 
 pub fn cook_project(project_dir: &Path, clean_cache: bool) -> Result<CookSummary, String> {
+    let t_cook = Instant::now();
+    let tiles = TileAssetIndex::scan(project_dir).map_err(|err| err.to_string())?;
+    let sprites = SpriteAssetIndex::scan(project_dir).map_err(|err| err.to_string())?;
+    let tile_dependencies = tiles.validate_sprite_dependencies(&sprites).map_err(|err| err.to_string())?;
     me_jobs::init_task_pools(me_jobs::TaskPoolConfig::default());
     let cache_dir = project_dir.join("Library").join("Cache");
     if clean_cache {
@@ -143,9 +148,8 @@ pub fn cook_project(project_dir: &Path, clean_cache: bool) -> Result<CookSummary
     let src_bytes = Arc::new(AtomicU64::new(0));
     let cooked_keys = Arc::new(std::sync::Mutex::new(Vec::<(bool, CookKey)>::new()));
     let errors = Arc::new(std::sync::Mutex::new(Vec::<String>::new()));
-    let sprite_errors = Arc::new(std::sync::Mutex::new(Vec::<String>::new()));
+    let sprite_errors = Arc::new(std::sync::Mutex::new(Vec::<(String, String)>::new()));
 
-    let t_cook = Instant::now();
     let pool = me_jobs::compute_pool();
     pool.scope(|s| {
         for item in &items {
@@ -172,7 +176,7 @@ pub fn cook_project(project_dir: &Path, clean_cache: bool) -> Result<CookSummary
                             cooked_keys.lock().unwrap().push((true, key));
                             Ok(())
                         })() {
-                            sprite_errors.lock().unwrap().push(format!("{relative}: {error}"));
+                            sprite_errors.lock().unwrap().push((relative, error.to_string()));
                         }
                     }
                     SourceItem::Texture { path, is_normal } => {
@@ -243,7 +247,12 @@ pub fn cook_project(project_dir: &Path, clean_cache: bool) -> Result<CookSummary
     let mut sprite_failures = sprite_errors.lock().unwrap();
     if !sprite_failures.is_empty() {
         sprite_failures.sort_unstable();
-        return Err(sprite_failures.join("; "));
+        let errors: Vec<_> = sprite_failures.iter().map(|(relative, error)| {
+            let dependents: Vec<_> = tile_dependencies.iter().filter(|dep| dep.sprite_path == *relative)
+                .map(|dep| format!("Tile {} (GUID {}) -> Sprite {} #{}", dep.tile_path, dep.tile_guid, dep.sprite.guid, dep.sprite.slice_id)).collect();
+            if dependents.is_empty() { format!("{relative}: {error}") } else { format!("{} ({relative}): {error}", dependents.join(", ")) }
+        }).collect();
+        return Err(errors.join("; "));
     }
     let atlases = bake_sprite_atlases(project_dir, clean_cache).map_err(|error| error.to_string())?;
     let cook_seconds = t_cook.elapsed().as_secs_f64();
@@ -277,6 +286,7 @@ pub fn cook_project(project_dir: &Path, clean_cache: bool) -> Result<CookSummary
         meshes_cooked: mesh_count.load(Ordering::Relaxed),
         sprite_atlases_cooked: atlases.len(),
         sprite_atlas_pages: atlases.iter().map(|atlas| atlas.pages.len()).sum(),
+        tile_dependencies,
         total_triangles: tri_count.load(Ordering::Relaxed),
         source_bytes: total_src,
         cook_seconds,

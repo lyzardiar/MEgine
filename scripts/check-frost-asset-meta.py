@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Author: MiYu. Verify that staged Frostbound assets include valid, portable metadata."""
+"""Author: MiYu. Verify Frostbound metadata and staged native Tile asset pairs."""
 import argparse
 import json
 import pathlib
@@ -8,6 +8,7 @@ import uuid
 
 ROOT = pathlib.Path(__file__).resolve().parents[1]
 PREFIX = 'samples/frostbound-realms/Assets/'
+NATIVE_PREFIX = 'assets/'
 IMPORTERS = {suffix: kind for kind, suffixes in {
     'scene': ['mscene'], 'script': ['ts', 'js', 'mjs'], 'sprite-atlas': ['matlas'],
     'animation': ['manim'], 'animator-controller': ['mcontroller'], 'avatar-mask': ['mavatar'], 'timeline': ['mtimeline'], 'particle': ['mparticle'],
@@ -22,6 +23,8 @@ def asset_kind(relative):
     path = pathlib.PurePosixPath(relative)
     if any(part.startswith('.') for part in path.parts) or path.name.lower().endswith('.sprite.json'):
         return None
+    if relative.startswith(NATIVE_PREFIX):
+        return 'tile' if path.name.lower().endswith('.tile.ron') else None
     return IMPORTERS.get(path.suffix.lower().lstrip('.'))
 
 
@@ -43,9 +46,12 @@ def validate_metadata(raw):
 
 def check(root, write=False):
     root = pathlib.Path(root).resolve()
-    tracked = set(subprocess.check_output(['git', 'ls-files', '-z', '--', PREFIX], cwd=root).decode('utf-8').split('\0'))
+    tracked = set(subprocess.check_output(['git', 'ls-files', '-z', '--', PREFIX, NATIVE_PREFIX], cwd=root).decode('utf-8').split('\0'))
     assets = sorted(path for path in tracked if path and asset_kind(path))
     report = dict(assets=len(assets), created=[], missing=[], untracked=[], errors=[], byImporter={})
+    for relative in sorted(tracked):
+        if relative.endswith('.meta') and asset_kind(relative[:-5]) == 'tile' and relative[:-5] not in tracked:
+            report['errors'].append(dict(path=relative, error='Tile sidecar has no staged asset'))
     with subprocess.Popen(['git', 'cat-file', '--batch'], cwd=root, stdin=subprocess.PIPE, stdout=subprocess.PIPE) as git:
         try:
             for asset in assets:
@@ -63,7 +69,7 @@ def check(root, write=False):
                         target = root / relative
                         if target.is_symlink() or any(parent.is_symlink() for parent in target.parents if parent != root):
                             raise ValueError('metadata path must not traverse symlinks')
-                        if not target.exists() and write:
+                        if not target.exists() and write and kind != 'tile':
                             target.parent.mkdir(parents=True, exist_ok=True)
                             identity = 'mengine/frostbound-realms/' + asset[len('samples/frostbound-realms/'):]
                             data = dict(schemaVersion=1, guid=str(uuid.uuid5(uuid.NAMESPACE_URL, identity)), importer=kind)
@@ -75,7 +81,10 @@ def check(root, write=False):
                             continue
                         raw = target.read_bytes()
                         report['untracked'].append(relative)
-                    validate_metadata(raw)
+                    if kind != 'tile':
+                        validate_metadata(raw)
+                    elif not raw.strip():
+                        raise ValueError('empty Tile sidecar')
                 except (OSError, ValueError, KeyError, TypeError, AttributeError) as error:
                     report['errors'].append(dict(path=relative, error=str(error)))
         finally:
