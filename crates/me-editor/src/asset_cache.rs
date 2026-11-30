@@ -167,6 +167,8 @@ pub fn load_or_prepare_tex_mips(
     if let Ok(bytes) = std::fs::read(&cache_path)
         && bytes.len() == 16 + expected
         && &bytes[0..8] == TEX_MAGIC
+        && bytes[8..12] == target_size.to_le_bytes()
+        && bytes[12..16] == (expected as u32).to_le_bytes()
     {
         return Some(bytes[16..].to_vec());
     }

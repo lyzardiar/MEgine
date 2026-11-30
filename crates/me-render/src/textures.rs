@@ -137,16 +137,6 @@ impl MaterialTextureBank {
         upload_layer_with_mips(gpu, &self.normal_texture, 0, self.normal_size, &flat_n, false, true);
     }
 
-    pub fn target_sizes_for_scene(
-        gpu: &GpuDevice,
-        need_albedo: u32,
-        need_normal: u32,
-        need_orm: u32,
-        need_emissive: u32,
-    ) -> (u32, u32, u32, u32) {
-        Self::target_sizes_for_scene_with_cap(gpu, need_albedo, need_normal, need_orm, need_emissive, 2048)
-    }
-
     pub fn target_sizes_for_scene_with_cap(
         gpu: &GpuDevice,
         need_albedo: u32,
@@ -155,14 +145,14 @@ impl MaterialTextureBank {
         need_emissive: u32,
         max_cap: u32,
     ) -> (u32, u32, u32, u32) {
-        let cap = max_cap.clamp(256, 2048);
+        let cap = max_cap.clamp(1, 2048);
         let device_max = gpu.device.limits().max_texture_array_layers;
         let a_layers = (need_albedo + 4).clamp(16, device_max.min(320));
         let n_layers = (need_normal + 4).clamp(16, device_max.min(320));
         let o_layers = (need_orm + 4).clamp(16, device_max.min(320));
         let e_layers = (need_emissive + 4).clamp(8, device_max.min(128));
         if gpu.caps.is_software {
-            (256u32, 256u32, 256u32, 128u32)
+            (256.min(cap), 256.min(cap), 256.min(cap), 128.min(cap))
         } else {
             let a_sz = if a_layers <= 40 { 2048 } else if a_layers <= 260 { 1024 } else { 512 };
             let n_sz = if n_layers <= 40 { 2048 } else if n_layers <= 180 { 1024 } else { 512 };
@@ -172,8 +162,7 @@ impl MaterialTextureBank {
         }
     }
 
-    /// Reallocate texture arrays sized specifically for the incoming scene's unique texture counts,
-    /// granting native 1024x1024 crispness wherever VRAM allows.
+    /// Allocate the same dimensions used by the baker, even when a source failed to decode.
     pub fn configure_for_scene(
         &mut self,
         gpu: &GpuDevice,
@@ -181,15 +170,13 @@ impl MaterialTextureBank {
         need_normal: u32,
         need_orm: u32,
         need_emissive: u32,
+        (a_size, n_size, o_size, e_size): (u32, u32, u32, u32),
     ) {
         let device_max = gpu.device.limits().max_texture_array_layers;
         let a_layers = (need_albedo + 4).clamp(16, device_max.min(320));
         let n_layers = (need_normal + 4).clamp(16, device_max.min(320));
         let o_layers = (need_orm + 4).clamp(16, device_max.min(320));
         let e_layers = (need_emissive + 4).clamp(8, device_max.min(128));
-        let (a_size, n_size, o_size, e_size) =
-            Self::target_sizes_for_scene(gpu, need_albedo, need_normal, need_orm, need_emissive);
-
         if a_size != self.albedo_size || a_layers > self.albedo_max_layers {
             let (tex, view) = create_array_tex(gpu, "me-render-albedo-array", a_size, a_layers, wgpu::TextureFormat::Rgba8UnormSrgb);
             self.albedo_texture = tex;

@@ -16,6 +16,7 @@ mod controls_ctx;
 mod dock_host;
 mod gizmo_drag;
 mod headless;
+mod headless_urp;
 mod insp_widgets;
 mod inspector_actions;
 mod inspector_components;
@@ -521,6 +522,13 @@ impl ApplicationHandler for NativeEditorRunner {
 fn main() {
     me_base::init_telemetry(true);
     let args: Vec<String> = std::env::args().skip(1).collect();
+    if args.iter().any(|a| a == "--verify-urp-materials") {
+        if let Err(error) = headless_urp::verify(&args) {
+            eprintln!("{error}");
+            std::process::exit(1);
+        }
+        return;
+    }
     if args.iter().any(|a| a == "--verify-m3") {
         headless::run_m3_verification();
         return;
@@ -528,6 +536,10 @@ fn main() {
     if let Some(i) = args.iter().position(|a| a == "--capture-editor") {
         let out = args.get(i + 1).map(|s| s.as_str()).unwrap_or("tmp/docs-artifacts/unity-realign/editor.png");
         headless::run_capture_editor(Path::new(out), &args);
+        return;
+    }
+    if args.iter().any(|a| a == "--nographics" || a == "-nographics") {
+        build_editor_app(true).tick_edit_only();
         return;
     }
     let event_loop = EventLoop::new().expect("event loop");

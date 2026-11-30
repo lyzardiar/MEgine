@@ -211,8 +211,14 @@ pub struct ExtractedMeshDraw {
     pub metallic_roughness_model: [f32; 4],
     pub emissive: [f32; 4],
     pub uv_scale_offset: [f32; 4],
-    pub render_flags: [f32; 4], // x=receive_shadows(1/0), y=normal_scale, z=cast_shadows_mode, w=0
+    pub render_flags: [f32; 4], // x=receive_shadows(1/0), y=normal_scale, z=cast_shadows_mode, w=transparent(1/0)
     pub tex_extra: [f32; 4],    // x=orm_tex, y=emissive_tex, z=alpha_cutoff, w=double_sided(1/0)
+}
+
+impl ExtractedMeshDraw {
+    pub fn is_transparent(&self) -> bool {
+        self.render_flags[3] > 0.5
+    }
 }
 
 #[derive(Clone, Copy, Debug)]

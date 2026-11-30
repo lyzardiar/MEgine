@@ -456,6 +456,9 @@ fn load_orca_mscene(
         }
     }
     let t_manifest_ms = t_total.elapsed().as_secs_f64() * 1000.0;
+    let texture_counts = [unique_albedos.len() as u32, unique_normals.len() as u32, unique_orms.len() as u32, unique_emissives.len() as u32];
+    let max_texture_size = app.world.get_resource::<me_render::RenderPipelineAsset>().copied().unwrap_or_default().max_texture_size;
+    let texture_sizes = renderer.texture_target_sizes(texture_counts, max_texture_size);
 
     // Fast path: switching Day <-> Night or Interior <-> Exterior within the same sample reuses
     // already-uploaded GPU MegaBuffer meshes and texture arrays without re-decoding or re-uploading.
@@ -463,7 +466,8 @@ fn load_orca_mscene(
         .mesh_metadata(6)
         .and_then(|m| m.source_path.as_deref());
     let (mesh_ids, mesh_tris, albedo_layers, normal_layers, orm_layers, emissive_layers, t_mesh_ms, t_tex_ms, t_gpu_ms) =
-        if let Some(reused) = get_gpu_sample_reuse(sample_rel, renderer.all_meshes().len(), first_custom_source)
+        if renderer.material_texture_sizes() == texture_sizes
+            && let Some(reused) = get_gpu_sample_reuse(sample_rel, renderer.all_meshes().len(), first_custom_source)
             && unique_meshes.iter().all(|(k, _)| reused.mesh_ids.contains_key(k))
             && unique_albedos.iter().all(|(k, _)| reused.albedo_layers.contains_key(k))
             && unique_normals.iter().all(|(k, _)| reused.normal_layers.contains_key(k))
@@ -496,12 +500,7 @@ fn load_orca_mscene(
 
             // 3. Parallel decode + resize + normal-renormalize + mip-chain generation (cached on disk!).
             let t_tex = Instant::now();
-            let (a_sz, n_sz, o_sz, e_sz) = renderer.texture_target_sizes(
-                unique_albedos.len() as u32,
-                unique_normals.len() as u32,
-                unique_orms.len() as u32,
-                unique_emissives.len() as u32,
-            );
+            let (a_sz, n_sz, o_sz, e_sz) = texture_sizes;
             let prep_albedos = parallel_map(&unique_albedos, workers, |(k, p)| {
                 load_or_prepare_tex_mips(&cache_root, p, a_sz, true, false).map(|b| (k.clone(), b))
             });
@@ -519,12 +518,7 @@ fn load_orca_mscene(
             // 4. Upload prepared meshes & mip chains straight to GPU (zero CPU math on main thread!).
             let t_gpu = Instant::now();
             renderer.clear_custom_assets();
-            renderer.configure_textures_for_scene(
-                prep_albedos.len() as u32,
-                prep_normals.len() as u32,
-                prep_orms.len() as u32,
-                prep_emissives.len() as u32,
-            );
+            renderer.configure_textures_for_scene(texture_counts, texture_sizes);
             let mut mesh_ids: HashMap<String, u32> = HashMap::with_capacity(cooked_meshes.len());
             let mut mesh_tris: HashMap<String, usize> = HashMap::with_capacity(cooked_meshes.len());
             for (k, p, mesh) in &cooked_meshes {

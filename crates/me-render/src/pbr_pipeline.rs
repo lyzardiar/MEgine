@@ -132,22 +132,28 @@ impl SceneRenderer {
 
     pub fn texture_target_sizes(
         &self,
-        need_albedo: u32,
-        need_normal: u32,
-        need_orm: u32,
-        need_emissive: u32,
+        [need_albedo, need_normal, need_orm, need_emissive]: [u32; 4],
+        max_size: u32,
     ) -> (u32, u32, u32, u32) {
-        MaterialTextureBank::target_sizes_for_scene(&self.gpu, need_albedo, need_normal, need_orm, need_emissive)
+        MaterialTextureBank::target_sizes_for_scene_with_cap(&self.gpu, need_albedo, need_normal, need_orm, need_emissive, max_size)
     }
 
     pub fn configure_textures_for_scene(
         &mut self,
-        need_albedo: u32,
-        need_normal: u32,
-        need_orm: u32,
-        need_emissive: u32,
+        [need_albedo, need_normal, need_orm, need_emissive]: [u32; 4],
+        sizes: (u32, u32, u32, u32),
     ) {
-        self.textures.configure_for_scene(&self.gpu, need_albedo, need_normal, need_orm, need_emissive);
+        self.textures.configure_for_scene(&self.gpu, need_albedo, need_normal, need_orm, need_emissive, sizes);
+    }
+
+    pub fn material_texture_sizes(&self) -> (u32, u32, u32, u32) {
+        let t = &self.textures;
+        (t.albedo_texture.width(), t.normal_texture.width(), t.orm_texture.width(), t.emissive_texture.width())
+    }
+
+    pub fn environment_texture_size(&self) -> (u32, u32, u32) {
+        let t = &self.textures.env_hdr_texture;
+        (t.width(), t.height(), t.mip_level_count())
     }
 
     pub fn upload_albedo_rgba(&mut self, w: u32, h: u32, rgba: &[u8]) -> u32 {
@@ -466,7 +472,7 @@ impl SceneRenderer {
                     wire,
                     cast_shadows: d.render_flags[2].round() as u8,
                     double_sided: d.tex_extra[3] > 0.5,
-                    transparent: d.render_flags[3] > 0.5,
+                    transparent: d.is_transparent(),
                 });
             }
         }

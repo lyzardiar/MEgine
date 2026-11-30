@@ -573,7 +573,7 @@ impl EditorState {
         self.log("INFO", format!("Mounted project assets -> {}", self.assets_root.display()));
     }
 
-    fn apply_loaded_orca_scene(&mut self, app: &mut App, loaded: asset_import::LoadedOrcaScene) {
+    pub(crate) fn apply_loaded_orca_scene(&mut self, app: &mut App, loaded: asset_import::LoadedOrcaScene) {
         self.active_scene_name = loaded.title.clone();
         self.scene_dirty = false;
         // Keep the root `assets` directory mounted whenever it already encloses the loaded scene;
