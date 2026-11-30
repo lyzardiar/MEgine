@@ -1,8 +1,10 @@
 //! MEngine v2 Layer-3 Scene Renderer built cleanly on `me-gpu::RenderGraph` + `me-ecs`.
 
 pub mod extract;
+mod extract_lighting_2d;
 mod frame_2d;
 mod frame_camera;
+mod lighting_frame_2d;
 pub mod gizmo;
 mod gizmo_mesh;
 pub mod lighting_2d;
@@ -23,6 +25,8 @@ pub use extract::{
     ExtractedDirLight, ExtractedMeshDraw, ExtractedPointLight, ExtractedScene, MeshRenderer,
     PointLight, SceneEnvironment, ShadowCastingMode,
 };
+pub use extract_lighting_2d::{ExtractedLighting2D, LightingDiagnostics2D};
+pub use lighting_frame_2d::{Lighting2DPreview, Lighting2DStats};
 pub use frame_2d::{CanvasDraw, CanvasOverlay, Frame2dStats, FrameTarget};
 pub use frame_camera::FrameCamera;
 pub use gizmo::{
