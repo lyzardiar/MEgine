@@ -26,6 +26,7 @@ mod game_input;
 mod gizmo_drag;
 mod headless;
 mod headless_canvas;
+mod headless_frame_debugger;
 mod headless_urp;
 mod project_startup;
 mod insp_widgets;
@@ -647,8 +648,15 @@ fn main() {
         me_project::print_engine_info(me_project::Role::Editor);
         return;
     }
-    me_base::init_telemetry(true);
     let args: Vec<_> = args_os.iter().map(|arg| arg.to_string_lossy().into_owned()).collect();
+    if let Some(result) = headless_frame_debugger::run_if_requested(&args) {
+        if let Err(error) = result {
+            eprintln!("Frame Debugger verification failed: {error}");
+            std::process::exit(1);
+        }
+        return;
+    }
+    me_base::init_telemetry(true);
     if headless_canvas::anim2d::run_if_requested(&args) || headless_canvas::run_if_requested(&args) { return; }
     if args.iter().any(|a| a == "--verify-urp-materials") {
         if let Err(error) = headless_urp::verify(&args) {

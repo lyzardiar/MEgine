@@ -519,7 +519,7 @@ fn copy_sample(from: &Path, to: &Path) -> std::io::Result<()> {
     copy_fixture(&from.join(&pack), &to.join(&pack))
 }
 
-fn copy_fixture(from: &Path, to: &Path) -> std::io::Result<()> {
+pub(crate) fn copy_fixture(from: &Path, to: &Path) -> std::io::Result<()> {
     std::fs::create_dir_all(to)?;
     for entry in std::fs::read_dir(from)? {
         let entry = entry?;
