@@ -134,6 +134,7 @@ pub trait FrameDebug3d {
     fn begin_submit(&mut self, label: &'static str);
     fn begin_pass(&mut self, pass: &DebugPass<'_>) -> Option<wgpu::RenderPassTimestampWrites<'_>>;
     fn event(&mut self, event: DebugEvent);
+    fn ordered_draw(&mut self, _stage: &'static str, _draw: me_gpu::OrderedDrawInfo) {}
     /// Called after the render pass closes, while its attachments are still valid for preview.
     fn end_pass(&mut self, gpu: &GpuDevice, encoder: &mut wgpu::CommandEncoder, pass: &DebugPass<'_>);
     fn end_submit(&mut self, encoder: &mut wgpu::CommandEncoder);

@@ -6,6 +6,7 @@
 //! and `etagere` incremental `GlyphAtlas`.
 
 pub mod device;
+mod draw_truncate;
 pub mod glyph_atlas;
 pub mod graph;
 mod ordered_quad;
@@ -17,12 +18,13 @@ pub mod ui_text;
 pub mod viewport_blit;
 
 pub use device::{GpuCapabilities, GpuDevice, GpuDeviceConfig};
+pub use draw_truncate::{DrawTruncateCursor, OrderedDrawInfo, OrderedDrawObserver};
 pub use glyph_atlas::{GlyphAtlas, GlyphRegion};
 pub use graph::{
     CompiledGraph, GraphError, GraphResourceId, PassAccess, RenderGraph, RenderNode,
     RenderPassContext, ResourceDesc, TransientTexturePool,
 };
-pub use ordered_quad::{needs_srgb_encoding, OrderedPrimitive, OrderedPrimitivePass, OrderedQuad, OrderedQuadPass, OrderedQuadRenderer, OrderedQuadSpace, OrderedQuadStats, QuadFilter};
+pub use ordered_quad::{needs_srgb_encoding, OrderedPassTrace, OrderedPrimitive, OrderedPrimitivePass, OrderedQuad, OrderedQuadPass, OrderedQuadRenderer, OrderedQuadSpace, OrderedQuadStats, QuadFilter};
 pub use projected_quad::{OrientedClip, ProjectedQuad};
 pub use quad_batch::{QuadBatchRenderer, QuadInstance};
 pub use resources::{
