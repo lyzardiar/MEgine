@@ -326,12 +326,30 @@ pub(crate) fn attach_banner(tree: &mut UiTree, root: UiNodeId, state: &EditorSta
     let Some(clip) = state.anim2d.documents.get(&preview.guid).map(|doc| &doc.value) else { return };
     for (view, id) in [("scene_view", "Btn_Tl2dExitPreview"), ("game_view", "Btn_Tl2dExitPreviewGame")] {
         let Some(rect) = crate::workspace::find_rect(tree, view) else { continue };
-        let rich = rect.width >= 356.0;
+        let x = rect.x + 5.0;
+        let mut y = rect.y + 5.0;
+        let mut right = rect.x + rect.width - 5.0;
+        if view == "scene_view" {
+            let mut occupied: Vec<_> = tree.iter().filter(|(_, node)| matches!(node.name.as_str(), "SceneToolsOverlay" | "SceneViewOverlay")
+                || node.name.starts_with("scene_view::canvas::")).map(|(_, node)| node.computed_rect).collect();
+            occupied.sort_unstable_by(|a, b| a.y.total_cmp(&b.y));
+            for block in occupied {
+                let bottom = block.y + block.height;
+                if y < bottom && y + 26.0 > block.y && x < block.x + block.width && x + 355.0 > block.x {
+                    y = (bottom + 5.0).min((rect.y + rect.height - 26.0).max(y));
+                }
+            }
+            if let Some(gizmo) = crate::workspace::find_rect(tree, "OrientationGizmo")
+                && y < gizmo.y + gizmo.height && y + 26.0 > gizmo.y { right = right.min(gizmo.x - 5.0); }
+        }
+        let width = right - x;
+        let rich = width >= 355.0;
         let text_value = if rich { format!("TIMELINE 2D PREVIEW · Tick {} / {} ({})", preview.tick, clip.duration_ticks, if preview.playing { "Playing" } else { "Paused" }) }
             else { format!("2D Preview · T{}", preview.tick) };
-        let banner = row(tree, root, &format!("Anim2dPreviewBanner_{view}"), rect.y + 5.0, rect.width.min(if rich { 355.0 } else { 235.0 }));
-        tree.set_style(banner, UiStyle { absolute_pos: Some([rect.x + 5.0, rect.y + 5.0]), fill_color: hex(0x142E38), overlay: true, ..tree.get(banner).unwrap().style });
-        text(tree, banner, "Anim2dPreviewBanner::label", &text_value, CYAN, None);
+        let banner = row(tree, root, &format!("Anim2dPreviewBanner_{view}"), y, width.min(if rich { 355.0 } else { 235.0 }));
+        tree.set_style(banner, UiStyle { absolute_pos: Some([x, y]), fill_color: hex(0x142E38), overlay: true, ..tree.get(banner).unwrap().style });
+        let label = kit::text_grow(tree, "Anim2dPreviewBanner::label", &text_value, 11.0, CYAN, FontKind::Sans);
+        tree.add_child(banner, label);
         button(tree, state, banner, id, "Exit Preview", CYAN);
     }
 }

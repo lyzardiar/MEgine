@@ -318,8 +318,8 @@ impl EditorInputController {
                 } else if state.dock_drag.is_some() {
                     state.dock_drag = None;
                     self.active_drag = None;
-                } else if state.anim2d.slice_picker {
-                    state.anim2d.slice_picker = false;
+                } else if state.anim2d.slice_picker_anchor.is_some() {
+                    state.anim2d.slice_picker_anchor = None;
                 } else if state.game_input.captured {
                     state.release_game_input();
                 }
