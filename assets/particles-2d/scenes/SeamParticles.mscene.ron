@@ -1,5 +1,5 @@
 (
-    schema_version: 14, name: "SeamParticles", entities: [
+    schema_version: 17, name: "SeamParticles", entities: [
         (
             stable_id: 1, name: "MainCamera", tag: "", parent_id: None, sibling_index: 1, active: true,
             translation: (0.0, 0.0, 10.0), rotation: (0.0, 0.0, 0.0, 1.0), scale: (1.0, 1.0, 1.0),
@@ -36,8 +36,8 @@
             shadow_caster_2d: Some((enabled: true, shape: TilemapSolidCells, self_shadows: false, target_sorting_layers: Layers(["Gameplay"]))),
         ),
         (
-            stable_id: 8, name: "BrightAlpha", parent_id: None, sibling_index: 8,
-            translation: (0.6875, -1.5, 0.0),
+            stable_id: 8, name: "BrightAlpha", tag: "", parent_id: None, sibling_index: 8,
+            translation: (0.6875, -1.5, 0.0), rotation: (0.0, 0.0, 0.0, 1.0), scale: (1.0, 1.0, 1.0),
             particle_system_2d: Some((
                 looping: false, rate_per_second: 0.0, bursts: [(time_seconds: 0.0, count: 1)],
                 start_speed: (0.0, 0.0), start_size: (0.375, 0.375), start_color: (0.0, 0.0, 1.0, 0.5),
@@ -45,8 +45,8 @@
             )),
         ),
         (
-            stable_id: 9, name: "BrightAdditive", parent_id: None, sibling_index: 9,
-            translation: (0.6875, -2.0, 0.0),
+            stable_id: 9, name: "BrightAdditive", tag: "", parent_id: None, sibling_index: 9,
+            translation: (0.6875, -2.0, 0.0), rotation: (0.0, 0.0, 0.0, 1.0), scale: (1.0, 1.0, 1.0),
             particle_system_2d: Some((
                 looping: false, rate_per_second: 0.0, bursts: [(time_seconds: 0.0, count: 1)],
                 start_speed: (0.0, 0.0), start_size: (0.375, 0.375), start_color: (1.0, 0.0, 0.0, 0.5),
@@ -54,8 +54,8 @@
             )),
         ),
         (
-            stable_id: 10, name: "ShadowAlpha", parent_id: None, sibling_index: 10,
-            translation: (0.6875, 1.375, 0.0),
+            stable_id: 10, name: "ShadowAlpha", tag: "", parent_id: None, sibling_index: 10,
+            translation: (0.6875, 1.375, 0.0), rotation: (0.0, 0.0, 0.0, 1.0), scale: (1.0, 1.0, 1.0),
             particle_system_2d: Some((
                 looping: false, rate_per_second: 0.0, bursts: [(time_seconds: 0.0, count: 1)],
                 start_speed: (0.0, 0.0), start_size: (0.375, 0.375), start_color: (0.0, 0.0, 1.0, 0.5),
@@ -63,8 +63,8 @@
             )),
         ),
         (
-            stable_id: 11, name: "ShadowAdditive", parent_id: None, sibling_index: 11,
-            translation: (0.6875, 1.875, 0.0),
+            stable_id: 11, name: "ShadowAdditive", tag: "", parent_id: None, sibling_index: 11,
+            translation: (0.6875, 1.875, 0.0), rotation: (0.0, 0.0, 0.0, 1.0), scale: (1.0, 1.0, 1.0),
             particle_system_2d: Some((
                 looping: false, rate_per_second: 0.0, bursts: [(time_seconds: 0.0, count: 1)],
                 start_speed: (0.0, 0.0), start_size: (0.375, 0.375), start_color: (1.0, 0.0, 0.0, 0.5),
@@ -72,8 +72,8 @@
             )),
         ),
         (
-            stable_id: 12, name: "PointFilteredAlpha", parent_id: None, sibling_index: 12,
-            translation: (2.6875, -1.5, 0.0),
+            stable_id: 12, name: "PointFilteredAlpha", tag: "", parent_id: None, sibling_index: 12,
+            translation: (2.6875, -1.5, 0.0), rotation: (0.0, 0.0, 0.0, 1.0), scale: (1.0, 1.0, 1.0),
             particle_system_2d: Some((
                 looping: false, rate_per_second: 0.0, bursts: [(time_seconds: 0.0, count: 1)],
                 start_speed: (0.0, 0.0), start_size: (0.375, 0.375), start_color: (0.0, 0.0, 1.0, 0.5),
@@ -81,8 +81,8 @@
             )),
         ),
         (
-            stable_id: 13, name: "PointFilteredAdditive", parent_id: None, sibling_index: 13,
-            translation: (2.6875, -2.0, 0.0),
+            stable_id: 13, name: "PointFilteredAdditive", tag: "", parent_id: None, sibling_index: 13,
+            translation: (2.6875, -2.0, 0.0), rotation: (0.0, 0.0, 0.0, 1.0), scale: (1.0, 1.0, 1.0),
             particle_system_2d: Some((
                 looping: false, rate_per_second: 0.0, bursts: [(time_seconds: 0.0, count: 1)],
                 start_speed: (0.0, 0.0), start_size: (0.375, 0.375), start_color: (1.0, 0.0, 0.0, 0.5),
@@ -90,8 +90,8 @@
             )),
         ),
         (
-            stable_id: 14, name: "AllFilteredAlpha", parent_id: None, sibling_index: 14,
-            translation: (-2.6875, -1.5, 0.0),
+            stable_id: 14, name: "AllFilteredAlpha", tag: "", parent_id: None, sibling_index: 14,
+            translation: (-2.6875, -1.5, 0.0), rotation: (0.0, 0.0, 0.0, 1.0), scale: (1.0, 1.0, 1.0),
             particle_system_2d: Some((
                 looping: false, rate_per_second: 0.0, bursts: [(time_seconds: 0.0, count: 1)],
                 start_speed: (0.0, 0.0), start_size: (0.375, 0.375), start_color: (0.0, 0.0, 1.0, 0.5),
@@ -99,8 +99,8 @@
             )),
         ),
         (
-            stable_id: 15, name: "AllFilteredAdditive", parent_id: None, sibling_index: 15,
-            translation: (-2.6875, -2.0, 0.0),
+            stable_id: 15, name: "AllFilteredAdditive", tag: "", parent_id: None, sibling_index: 15,
+            translation: (-2.6875, -2.0, 0.0), rotation: (0.0, 0.0, 0.0, 1.0), scale: (1.0, 1.0, 1.0),
             particle_system_2d: Some((
                 looping: false, rate_per_second: 0.0, bursts: [(time_seconds: 0.0, count: 1)],
                 start_speed: (0.0, 0.0), start_size: (0.375, 0.375), start_color: (1.0, 0.0, 0.0, 0.5),
@@ -108,8 +108,8 @@
             )),
         ),
         (
-            stable_id: 16, name: "UnlitAlpha", parent_id: None, sibling_index: 16,
-            translation: (-0.6875, 1.375, 0.0),
+            stable_id: 16, name: "UnlitAlpha", tag: "", parent_id: None, sibling_index: 16,
+            translation: (-0.6875, 1.375, 0.0), rotation: (0.0, 0.0, 0.0, 1.0), scale: (1.0, 1.0, 1.0),
             particle_system_2d: Some((
                 looping: false, rate_per_second: 0.0, bursts: [(time_seconds: 0.0, count: 1)],
                 start_speed: (0.0, 0.0), start_size: (0.375, 0.375), start_color: (0.0, 0.0, 1.0, 0.5),
@@ -117,8 +117,8 @@
             )),
         ),
         (
-            stable_id: 17, name: "UnlitAdditive", parent_id: None, sibling_index: 17,
-            translation: (-0.6875, 1.875, 0.0),
+            stable_id: 17, name: "UnlitAdditive", tag: "", parent_id: None, sibling_index: 17,
+            translation: (-0.6875, 1.875, 0.0), rotation: (0.0, 0.0, 0.0, 1.0), scale: (1.0, 1.0, 1.0),
             particle_system_2d: Some((
                 looping: false, rate_per_second: 0.0, bursts: [(time_seconds: 0.0, count: 1)],
                 start_speed: (0.0, 0.0), start_size: (0.375, 0.375), start_color: (1.0, 0.0, 0.0, 0.5),

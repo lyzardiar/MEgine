@@ -1,5 +1,5 @@
 (
-    schema_version: 14, name: "MixedLit", entities: [
+    schema_version: 17, name: "MixedLit", entities: [
         (
             stable_id: 1, name: "MainCamera", tag: "MainCamera", parent_id: None, sibling_index: 1,
             translation: (0.0, 0.0, 10.0), rotation: (0.0, 0.0, 0.0, 1.0), scale: (1.0, 1.0, 1.0),
@@ -50,7 +50,8 @@
             )),
         ),
         (
-            stable_id: 7, name: "HalfWhiteAmbient", parent_id: None, sibling_index: 6,
+            stable_id: 7, name: "HalfWhiteAmbient", tag: "", parent_id: None, sibling_index: 6,
+            translation: (0.0, 0.0, 0.0), rotation: (0.0, 0.0, 0.0, 1.0), scale: (1.0, 1.0, 1.0),
             light_2d: Some((kind: Global, color: (1.0, 1.0, 1.0), intensity: 0.5, target_sorting_layers: Layers(["Default"]))),
         ),
     ],
