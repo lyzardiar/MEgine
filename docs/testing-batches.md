@@ -2589,3 +2589,11 @@ GPU可见集选取Amazonia两个原始sheep节点，2实例／1pose／2绘制对
 必要检查已通过。执行 `cargo test --locked -p me-gpu --lib render_graph_culls_dead_passes_and_aliases_transient_rts` 和 `cargo test --locked -p me-render --lib frame_debug_3d_truncates_live_gpu_passes_and_preserves_final_color -- --nocapture`。局部 GPU 夹具采到 7 个存活节点、9 个 Bloom 子 Pass 和 23 条事件。主／局部深度、Forward 首网格、Bloom 中间级和 Overlay 截断通过，Resolve 末步与同夹具的实时输出最大通道差为 0。
 
 待集成后按 [Frame Debugger 技术规格 §6](designs/frame-debugger.md#6-两组后台夹具可复现验收canvassprite-与旧-3d) 运行 Editor 与 Player 的固定夹具，核对全帧提交序、硬件时间戳／显式禁用、附件预览、退出恢复和 FD-06 至 FD-08。集成风险为共享游标须跨 URP、2D 和 Overlay 保持连续，且预览须在 `end_pass` 使用当前附件。接口交接位于 `tmp/docs-artifacts/testing-batches/frame-debugger/subtask_f4d37a44/handoff.md`。
+
+## 3D GPU 蒙皮资产烘焙（`subtask_61e8af60`，归入 3D GPU 蒙皮集成批次）
+
+范围为 `crates/me-asset/src/{cooker.rs,cooker/gltf_mesh.rs,cooker/gltf_mesh/skin_cache.rs,gltf_skin.rs,gltf_skin/,lib.rs}` 与 `crates/me-asset/tests/gltf_skin.rs`。资产子任务随功能集成计数。
+
+快速检查通过。`cargo test --locked -p me-asset --test gltf_skin` 9 通过、0 失败，覆盖 48B/24B 双流、多 primitive、指定 skin、1–256 关节、关节与 IBM 重排、祖先链、u8/u16 与量化权重、四影响截断、逐通道插值、无效权重和骨架的 Slot 0 回退、第二个 primitive 的坏 accessor 定位、外部缓冲变更、坏缓存重建和定点 Reimport。`cargo clippy --locked -p me-asset --lib --test gltf_skin -- -D warnings` 通过。本地接口和日志位于 `tmp/docs-artifacts/subtask_61e8af60/`。
+
+集成验证待执行。按 [3D GPU 蒙皮规格 §5.3](designs/gpu-skinning-3d.md#53-双端验收项目与复现命令) 执行 Editor/Player 双端夹具与旧静态场景回归，并按 [UE 规格 §6](designs/gpu-skinning-3d-ue.md#6-双端无窗口复现流程与逐项走查检查表) 走查 GS-01 至 GS-12。集成风险为动画求值需先采样原始局部 T/R/S，再左乘 `parent_transform`，以及 Editor 静态回退与 Player 启动预检需消费同一诊断。

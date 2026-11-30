@@ -11,6 +11,7 @@
 
 pub mod cooker;
 mod file;
+pub mod gltf_skin;
 pub mod material;
 pub mod meta;
 pub mod server;
@@ -18,10 +19,12 @@ pub mod sprite_atlas;
 mod sprite_index;
 
 pub use cooker::{
+    cook_gltf_mesh_with_skin, cook_gltf_mesh_with_skin_uncached, gltf_mesh_cook_key, invalidate_gltf_mesh, reimport_gltf_mesh_with_skin,
     cook_gltf_mesh, cook_gltf_mesh_uncached, cook_sprite, cook_texture_bc7, cook_texture_bc5_normal, import_sprite,
     load_cooked_mesh, load_cooked_texture, CookCache, CookKey, CookedMesh, CookedTexture,
     CookedTextureFormat, CookedVertex, MipSlice,
 };
+pub use gltf_skin::{CookedAnimChannel, CookedAnimClip, CookedGltfMesh, CookedJoint, CookedJointPose, CookedJointTrack, CookedSkeleton, CookedSkin, CurveInterpMode, GltfSkinDiagnostic, GltfSkinDiagnosticCode, MAX_SKIN_JOINTS, SkinVertexData};
 pub use material::{AlphaMode, MaterialAsset, ShadingModel};
 pub use meta::{AssetDatabase, AssetMeta, ImporterKind, SpriteFilterMode, SpriteImportSettings, SpriteMode, SpriteRegion, SpriteSlice, TextureImportSettings};
 pub use server::{AssetEvent, AssetServer, AssetState, LoadedAsset};
