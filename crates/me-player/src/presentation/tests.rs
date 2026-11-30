@@ -71,3 +71,45 @@ fn player_startup_checks_a_disabled_offscreen_tile_and_recovers() {
     println!("Player Presentation startup: disabled offscreen reference failed for missing Tile and slice; both recovered; missing atlas page allowed");
 
 }
+
+#[test]
+fn player_startup_checks_every_enabled_rule_in_a_disabled_offscreen_layer() {
+    use me_asset::{NeighborCondition, RuleTileAsset};
+    use me_scene::{SceneName, capture_scene_snapshot, save_scene_ron};
+    let name = format!("me-player-rule-preflight-{}", std::process::id());
+    let project = Project(std::env::temp_dir().join(name));
+    fs::create_dir_all(project.0.join("assets")).unwrap();
+    let path = "assets/RuleSource.png";
+    image::RgbaImage::from_pixel(4, 4, image::Rgba([255, 0, 0, 255])).save(project.0.join(path)).unwrap();
+    let mut meta = AssetMeta::for_path(path, ImporterKind::Sprite);
+    meta.sprite.mode = SpriteMode::Multiple;
+    let default = meta.sprite.add_slice("Default".into(), [0, 0, 2, 2]).unwrap();
+    let output = meta.sprite.add_slice("Rule".into(), [2, 0, 2, 2]).unwrap();
+    meta.write(&project.0.join(path)).unwrap();
+    let mut asset = RuleTileAsset::new(SpriteKey { guid: meta.guid, slice_id: default }, path);
+    let id = asset.add_rule().unwrap();
+    asset.rules[0].neighbors[0] = NeighborCondition::This;
+    asset.rules[0].sprite_slice_id = output;
+    let source = asset.create(&project.0, "assets/Offscreen.ruletile.ron").unwrap();
+
+    let mut app = App::new();
+    let mut layer = Tilemap::default();
+    layer.enabled = false;
+    layer.set_tile(CellCoord::new(-320, 80), Some(TileRef { tile_guid: source.meta.guid, tile_path: source.relative.clone() })).unwrap();
+    let grid = app.world.spawn((me_ecs::tilemap::Grid2D::default(), me_ecs::LocalTransform::IDENTITY)).id();
+    app.world.spawn((layer, me_ecs::ParentEntity(grid), me_ecs::LocalTransform::IDENTITY, SceneActive(false), SceneName("Hidden probe".into())));
+    let scene = "assets/Proof.mscene.ron";
+    let snapshot = capture_scene_snapshot(&mut app.world, "Proof");
+    save_scene_ron(&project.0.join(scene), &snapshot).unwrap();
+    assert!(crate::build_app(&project.0, Some(Path::new(scene)), None).is_ok());
+
+    meta.sprite.slices.retain(|slice| slice.id != output);
+    meta.write(&project.0.join(path)).unwrap();
+    let failure = crate::build_app(&project.0, Some(Path::new(scene)), None).err().unwrap();
+    for text in [scene.replace('/', std::path::MAIN_SEPARATOR_STR), "Hidden probe".into(), "cell (-320,80)".into(), format!("rule ID {id}"), source.meta.guid.to_string(), meta.guid.to_string(), format!("missing slice ID {output}")] {
+        assert!(failure.replace('\\', "/").contains(&text.replace('\\', "/")), "{failure}");
+    }
+    asset.rules[0].enabled = false;
+    asset.update(&project.0, &source.relative, source.meta.guid).unwrap();
+    assert!(crate::build_app(&project.0, Some(Path::new(scene)), None).is_ok());
+}

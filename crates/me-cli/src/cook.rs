@@ -1,10 +1,11 @@
 //! Parallel project asset cooker (`me-cli cook`) powered by `me_jobs` and `me_asset::CookCache`.
 
 use me_asset::{
-    AssetMeta, CookCache, CookKey, ImporterKind, SpriteAssetIndex, SpriteAtlasCatalog, TileAssetIndex, TileSpriteDependency, bake_sprite_atlases, cook_gltf_mesh,
+    AssetMeta, CookCache, CookKey, ImporterKind, RuleTileSpriteDependency, SpriteAssetIndex, SpriteAtlas, SpriteAtlasCatalog, TileAssetIndex, TileSpriteDependency, bake_sprite_atlases, cook_gltf_mesh,
     cook_texture_bc5_normal, cook_texture_bc7, import_sprite, load_cooked_mesh, load_cooked_texture,
 };
 use serde::Serialize;
+use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
 use std::sync::Arc;
@@ -17,6 +18,9 @@ pub struct CookSummary {
     pub sprite_atlases_cooked: usize,
     pub sprite_atlas_pages: usize,
     pub tile_dependencies: Vec<TileSpriteDependency>,
+    pub rule_tile_dependencies: Vec<RuleTileSpriteDependency>,
+    #[serde(skip)]
+    pub(crate) tile_payload: BTreeSet<String>,
     pub total_triangles: u64,
     pub source_bytes: u64,
     pub cook_seconds: f64,
@@ -30,11 +34,12 @@ enum SourceItem {
     Texture { path: PathBuf, is_normal: bool },
     Sprite { path: PathBuf, relative: String },
     Mesh { path: PathBuf },
+    Atlas { path: PathBuf, relative: String },
 }
 
 impl SourceItem {
     fn path(&self) -> &Path {
-        match self { Self::Texture { path, .. } | Self::Sprite { path, .. } | Self::Mesh { path } => path }
+        match self { Self::Texture { path, .. } | Self::Sprite { path, .. } | Self::Mesh { path } | Self::Atlas { path, .. } => path }
     }
 }
 
@@ -77,6 +82,10 @@ fn collect_sources(project: &Path, dir: &Path, cache_dir: &Path, out: &mut Vec<S
                 }
                 "glb" | "gltf" => {
                     out.push(SourceItem::Mesh { path: p });
+                }
+                "ron" if SpriteAtlas::is_asset_path(&p) => {
+                    let relative = p.strip_prefix(project).unwrap_or(&p).to_string_lossy().replace('\\', "/");
+                    out.push(SourceItem::Atlas { path: p, relative });
                 }
                 _ => {}
             }
@@ -128,6 +137,7 @@ pub fn cook_project(project_dir: &Path, clean_cache: bool) -> Result<CookSummary
     let tiles = TileAssetIndex::scan(project_dir).map_err(|err| err.to_string())?;
     let sprites = SpriteAssetIndex::scan(project_dir).map_err(|err| err.to_string())?;
     let tile_dependencies = tiles.validate_sprite_dependencies(&sprites).map_err(|err| err.to_string())?;
+    let rule_tile_dependencies = tiles.validate_rule_tile_sprite_dependencies(&sprites).map_err(|err| err.to_string())?;
     me_jobs::init_task_pools(me_jobs::TaskPoolConfig::default());
     let cache_dir = project_dir.join("Library").join("Cache");
     if clean_cache {
@@ -165,6 +175,7 @@ pub fn cook_project(project_dir: &Path, clean_cache: bool) -> Result<CookSummary
 
             s.spawn(async move {
                 match item {
+                    SourceItem::Atlas { .. } => {}
                     SourceItem::Sprite { path, relative } => {
                         if let Err(error) = (|| -> Result<(), me_asset::AssetError> {
                             let size = std::fs::metadata(&path)?.len();
@@ -249,7 +260,10 @@ pub fn cook_project(project_dir: &Path, clean_cache: bool) -> Result<CookSummary
         sprite_failures.sort_unstable();
         let errors: Vec<_> = sprite_failures.iter().map(|(relative, error)| {
             let dependents: Vec<_> = tile_dependencies.iter().filter(|dep| dep.sprite_path == *relative)
-                .map(|dep| format!("Tile {} (GUID {}) -> Sprite {} #{}", dep.tile_path, dep.tile_guid, dep.sprite.guid, dep.sprite.slice_id)).collect();
+                .map(|dep| format!("Tile {} (GUID {}) -> Sprite {} #{}", dep.tile_path, dep.tile_guid, dep.sprite.guid, dep.sprite.slice_id))
+                .chain(rule_tile_dependencies.iter().filter(|dep| dep.sprite_path == *relative).map(|dep| {
+                    format!("RuleTile {} (GUID {}, {}) -> Sprite {} #{}", dep.tile_path, dep.tile_guid, rule_label(dep.rule_id), dep.sprite.guid, dep.sprite.slice_id)
+                })).collect();
             if dependents.is_empty() { format!("{relative}: {error}") } else { format!("{} ({relative}): {error}", dependents.join(", ")) }
         }).collect();
         return Err(errors.join("; "));
@@ -291,12 +305,38 @@ pub fn cook_project(project_dir: &Path, clean_cache: bool) -> Result<CookSummary
         }
     }
 
+    if !rule_tile_dependencies.is_empty() {
+        println!("Validated {} RuleTile -> Sprite dependencies", rule_tile_dependencies.len());
+        for dep in &rule_tile_dependencies {
+            tracing::debug!(tile_guid = %dep.tile_guid, tile_path = %dep.tile_path, rule_id = ?dep.rule_id, sprite_guid = %dep.sprite.guid, slice = dep.sprite.slice_id, sprite_path = %dep.sprite_path, "RuleTile -> Sprite");
+            if dep.stale_sprite_path_hint {
+                eprintln!("RuleTile {} {} has a stale Sprite path hint; Sprite {} #{} now resolves to {}", dep.tile_path, rule_label(dep.rule_id), dep.sprite.guid, dep.sprite.slice_id, dep.sprite_path);
+            }
+        }
+    }
+
+    let mut tile_payload: BTreeSet<_> = tile_dependencies.iter().flat_map(|dep| [dep.tile_path.clone(), dep.sprite_path.clone()])
+        .chain(rule_tile_dependencies.iter().flat_map(|dep| [dep.tile_path.clone(), dep.sprite_path.clone()])).collect();
+    if !tile_payload.is_empty() && !atlases.is_empty() {
+        // Runtime validates the packed pages against their atlas authoring inputs.
+        tile_payload.extend(items.iter().filter_map(|item| match item {
+            SourceItem::Atlas { path, relative } if AssetMeta::sidecar_path(path).is_file() => Some(relative.clone()),
+            _ => None,
+        }));
+        for entry in atlases.iter().flat_map(|atlas| &atlas.entries) {
+            let source = sprites.resolve(Some(entry.key.guid), "").map_err(|error| error.to_string())?;
+            tile_payload.insert(source.relative.clone());
+        }
+    }
+
     Ok(CookSummary {
         textures_cooked: tex_count.load(Ordering::Relaxed),
         meshes_cooked: mesh_count.load(Ordering::Relaxed),
         sprite_atlases_cooked: atlases.len(),
         sprite_atlas_pages: atlases.iter().map(|atlas| atlas.pages.len()).sum(),
         tile_dependencies,
+        rule_tile_dependencies,
+        tile_payload,
         total_triangles: tri_count.load(Ordering::Relaxed),
         source_bytes: total_src,
         cook_seconds,
@@ -304,4 +344,8 @@ pub fn cook_project(project_dir: &Path, clean_cache: bool) -> Result<CookSummary
         warm_load_ms,
         cache_dir: cache_dir.display().to_string(),
     })
+}
+
+fn rule_label(id: Option<u32>) -> String {
+    id.map_or_else(|| "default Sprite".to_owned(), |id| format!("rule ID {id}"))
 }

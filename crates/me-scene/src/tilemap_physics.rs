@@ -1,14 +1,15 @@
 //! Derives Tilemap-local collision shapes immediately before Rapier synchronizes.
 
+mod assets;
 mod geometry;
 mod outline;
 mod shadow;
 #[cfg(test)]
 mod tests;
 
+use assets::{AssetChanges, CollisionAssets};
 use geometry::{cell_in_chunk, merged_rectangles, representable};
 use me_app::{App, Plugin, Stage};
-use me_asset::{TileAssetIndex, TileCollision};
 use me_base::{AssetGuid, Mat4, Vec3};
 use me_ecs::bevy_ecs::{lifecycle::Discard, observer::On};
 use me_ecs::tilemap::{CHUNK_CAPACITY, CellCoord, Grid2D, Tilemap};
@@ -80,8 +81,7 @@ struct TilePhysicsAssets {
     project: Option<PathBuf>,
     revision: u64,
     dirty: bool,
-    index: Option<TileAssetIndex>,
-    solids: HashSet<AssetGuid>,
+    collision_assets: CollisionAssets,
     next_shape_revision: u64,
     layers: HashMap<Entity, TileCollisionCache>,
 }
@@ -110,28 +110,10 @@ pub fn sync_edit_tilemap_physics(world: &mut World) {
     }
 }
 
-impl TilePhysicsAssets {
-    fn refresh(&mut self) -> HashSet<AssetGuid> {
-        if !std::mem::take(&mut self.dirty) { return HashSet::new(); }
-        self.index = self.project.as_deref().and_then(|root| match TileAssetIndex::scan(root) {
-            Ok(index) => Some(index),
-            Err(error) => {
-                tracing::warn!(project = %root.display(), %error, "Tilemap collision asset scan failed");
-                None
-            }
-        });
-        let solids = self.index.iter().flat_map(TileAssetIndex::iter)
-            .filter(|source| source.asset.collision == TileCollision::SolidCell)
-            .map(|source| source.meta.guid).collect::<HashSet<_>>();
-        let changed = self.solids.symmetric_difference(&solids).copied().collect();
-        self.solids = solids;
-        changed
-    }
-}
-
 struct SourceChunk {
     revision: u64,
     tile_guids: HashSet<AssetGuid>,
+    neighbor_guids: HashSet<AssetGuid>,
     solid: SolidMask,
     representable: bool,
 }
@@ -165,8 +147,8 @@ pub fn refresh_tilemap_geometry(world: &mut World) {
     let candidates = candidates(world);
     let mut active = HashSet::new();
     world.resource_scope(|world, mut assets: me_ecs::Mut<TilePhysicsAssets>| {
-        let changed_assets = if candidates.is_empty() { HashSet::new() } else { assets.refresh() };
-        let TilePhysicsAssets { index, next_shape_revision, layers, .. } = &mut *assets;
+        let TilePhysicsAssets { project, dirty, collision_assets, next_shape_revision, layers, .. } = &mut *assets;
+        let changed_assets = if candidates.is_empty() { AssetChanges::default() } else { collision_assets.refresh(project.as_deref(), std::mem::take(dirty)) };
         for (entity, mode, outlines) in candidates {
             let Some((grid, grid_world)) = eligible_grid(world, entity) else { continue };
             active.insert(entity);
@@ -177,7 +159,7 @@ pub fn refresh_tilemap_geometry(world: &mut World) {
             let transform_changed = cache.grid_world != grid_world;
             cache.mode = mode;
             let map = world.get::<Tilemap>(entity).unwrap();
-            let (rectangles, rings) = cache.update(map, grid, grid_world, mode_changed, outlines, index.as_ref(), &changed_assets);
+            let (rectangles, rings) = cache.update(map, grid, grid_world, mode_changed, outlines, collision_assets, &changed_assets);
             let collider_changes = if mode == Some(TileColliderGeometryMode::OutlinePolylines) {
                 rings.iter().map(|(coords, rings)| (*coords, rings.clone().map(TileChunkCollisionShape2D::Polylines))).collect()
             } else {
@@ -259,8 +241,8 @@ fn eligible_grid(world: &World, entity: Entity) -> Option<(Grid2D, Mat4)> {
 
 impl TileCollisionCache {
     fn update(
-        &mut self, map: &Tilemap, grid: Grid2D, grid_world: Mat4, mode_changed: bool, need_outlines: bool, assets: Option<&TileAssetIndex>,
-        changed_assets: &HashSet<AssetGuid>,
+        &mut self, map: &Tilemap, grid: Grid2D, grid_world: Mat4, mode_changed: bool, need_outlines: bool, assets: &CollisionAssets,
+        changed_assets: &AssetChanges,
     ) -> (Vec<ChunkChange>, Vec<RingChange>) {
         let geometry = grid.geometry(grid_world).expect("validated live grid");
         let local_geometry = grid.geometry(Mat4::IDENTITY).expect("validated grid size");
@@ -287,19 +269,25 @@ impl TileCollisionCache {
         });
         for (coords, chunk) in map.chunks() {
             let cached = self.chunks.entry(coords).or_insert_with(|| SourceChunk {
-                revision: 0, tile_guids: HashSet::new(), solid: EMPTY, representable: true,
+                revision: 0, tile_guids: HashSet::new(), neighbor_guids: HashSet::new(), solid: EMPTY, representable: true,
             });
-            let resolve = source_replaced || cached.revision != chunk.revision() || !cached.tile_guids.is_disjoint(changed_assets);
+            let resolve = source_replaced || cached.revision != chunk.revision() || !cached.tile_guids.is_disjoint(&changed_assets.tiles)
+                || !cached.neighbor_guids.is_disjoint(&changed_assets.groups);
             if !resolve && !grid_changed { continue; }
             let before = cached.effective();
             if resolve {
                 cached.revision = chunk.revision();
                 cached.tile_guids.clear();
+                cached.neighbor_guids.clear();
                 cached.solid = EMPTY;
                 for (index, tile) in chunk.cells() {
                     cached.tile_guids.insert(tile.tile_guid);
-                    cached.solid[usize::from(index)] = assets.and_then(|assets| assets.resolve(tile.tile_guid, &tile.tile_path).ok())
-                        .is_some_and(|tile| tile.source.asset.collision == TileCollision::SolidCell);
+                    let cell = cell_in_chunk(coords, usize::from(index));
+                    cached.solid[usize::from(index)] = assets.solid_at(tile, cell, |neighbor| {
+                        let guid = map.tile_at(neighbor)?.tile_guid;
+                        cached.neighbor_guids.insert(guid);
+                        Some(guid)
+                    });
                 }
             }
             cached.representable = representable(coords, &cached.solid, geometry) && representable(coords, &cached.solid, local_geometry);

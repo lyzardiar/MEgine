@@ -3,7 +3,7 @@
 mod pass;
 
 use crate::LightMode2D;
-pub use pass::{TileSamplingStats, TileSurface, TileSurfaceRevision, TilemapStats};
+pub use pass::{TileSamplingStats, TileSurface, TileSurfaceRevision, TilemapStats, tile_quad, tile_quad_from_corners};
 pub(crate) use pass::{TilemapCache, WorldStream};
 
 use crate::sprite_pass::{World2dDrawKind, World2dOrder, World2dSortKey, world_sort_key};
@@ -78,6 +78,15 @@ impl ExtractedChunk {
             (index, tile.clone())
         }).collect();
         Self { revision: chunk.revision(), cells, references, bounds }
+    }
+}
+
+impl ExtractedTilemap {
+    pub fn tile_at(&self, cell: CellCoord) -> Option<&TileRef> {
+        let ([x, y], index) = cell.split()?;
+        let chunk = self.chunks.get(&(y, x))?;
+        let slot = chunk.cells.binary_search_by_key(&index, |&(index, _)| index).ok()?;
+        Some(&chunk.cells[slot].1)
     }
 }
 
