@@ -115,6 +115,7 @@ pub(crate) fn build(tree: &mut UiTree, app: &App, state: &EditorState, parent: U
         }
         checkbox_row(tree, body, "UiImgRaycastToggle", "Raycast Target", image.raycast_target);
         checkbox_row(tree, body, "UiImgClipToggle", "Clip Children", image.clip_children);
+        if image.clip_children { clip_hints(tree, body, world, entity); }
     }
     if let Some(value) = world.get::<UiText>(entity)
         && let Some(body) = section(tree, state, parent, FOLDS[5], "UI Text", ic::FILE_TEXT, pk::IC_UI_WIDGET)
@@ -279,8 +280,32 @@ fn inspector_parent_rect(world: &World, entity: Entity, viewport: CanvasViewport
         if let Some(rect) = world.get::<RectTransform>(current) { ancestors.push(rect); }
         current = world.get::<ParentEntity>(current)?.0;
     }
-    let root = me_ui_bridge::canvas_layout(world, canvas, viewport).root();
+    let root = if world.get::<UiCanvas>(canvas)?.render_mode == me_scene::CanvasRenderMode::WorldSpace {
+        let rect = world.get::<RectTransform>(canvas)?;
+        let size = me_base::Vec2::from_array(rect.size_delta);
+        let pivot = me_base::Vec2::from_array(rect.pivot);
+        CanvasRect { min: (-pivot * size).to_array(), max: ((me_base::Vec2::ONE - pivot) * size).to_array() }
+    } else { me_ui_bridge::canvas_layout(world, canvas, viewport).root() };
     Some(ancestors.into_iter().rev().fold(root, |parent, rect| me_ui_bridge::rect_spec(rect).solve(parent)))
+}
+
+fn clip_hints(tree: &mut UiTree, body: UiNodeId, world: &World, entity: Entity) {
+    let world_root = world.get::<UiCanvas>(entity).is_some_and(|canvas| canvas.render_mode == me_scene::CanvasRenderMode::WorldSpace);
+    let wrap = (crate::insp_widgets::inspector_available_width(tree, body) - 16.0).max(120.0);
+    if world_root {
+        crate::canvas_binding_ui::wrapped_label(tree, body, "UiImageWorldRootClipHint", "World root boundary clipping enabled", pk::MUTED, wrap);
+    }
+    let Some(rect) = world.get::<RectTransform>(entity) else { return };
+    let frame = world.resource::<me_ui_bridge::CanvasRuntime>().frame();
+    let size = frame.node(entity).map(|node| node.local_rect.size().to_array()).or_else(|| {
+        if world_root { return Some(rect.size_delta); }
+        let viewport = frame.view().map_or_else(|| CanvasViewport::from_target(1920, 1080, 1.0), |view| view.viewport);
+        let parent = inspector_parent_rect(world, entity, viewport)?;
+        Some(me_ui_bridge::rect_spec(rect).solve(parent).size().to_array())
+    });
+    if size.is_some_and(|size| size.into_iter().any(|side| !side.is_finite() || side <= 0.0)) {
+        crate::canvas_binding_ui::wrapped_label(tree, body, "UiImageZeroClipWarn", "⚠ Zero-size clip hides all descendants", pk::WARN, wrap);
+    }
 }
 
 pub(crate) fn camera_fields(tree: &mut UiTree, app: &App, state: &EditorState, body: UiNodeId, camera: &Camera3D, entity: Entity) {

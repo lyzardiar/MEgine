@@ -364,22 +364,26 @@ pub(crate) fn draw(tree: &mut UiTree, parent: UiNodeId, app: &mut App, state: &E
         decorate(tree, parent, [top_left.x, top_left.y, bottom_right.x - top_left.x, bottom_right.y - top_left.y], [0.91, 0.64, 0.24, 0.8], true);
     }
     let frame = viewport_frame(app, viewport, state);
+    let selected_root = state.selected.and_then(|entity| crate::canvas_ops::canvas_ancestor(&app.world, entity));
+    let mut occupied = Vec::new();
     for root in &frame.roots {
         let Some(node) = frame.node(root.entity) else { continue; };
         let camera_plane = scene_camera_plane(&app.world, &frame, root.entity, state.scene_is_2d);
         let quad = corners(node.local_rect).map(|p| node_point(&frame, node.entity, p, camera_plane));
-        outline(tree, parent, viewport, quad, pk::IC_CANVAS, true);
+        let selected = selected_root == Some(root.entity);
+        let color = if selected { pk::RECT_OUTLINE } else { pk::IC_CANVAS };
+        outline(tree, parent, viewport, quad, color, true);
         if let Some(origin) = camera_plane.and_then(CameraCanvasPlane::source_position) {
             for corner in quad.into_iter().flatten() {
                 segment(tree, parent, viewport, origin, corner, pk::WARN, true);
             }
         }
-        if let Some(p) = quad[0] {
+        if let Some(p) = quad.into_iter().flatten().next() {
             let name = app.world.get::<me_scene::SceneName>(root.entity).map_or("Canvas", |name| &name.0);
-            guide_label(tree, parent, p, name, pk::IC_CANVAS);
+            guide_label(tree, parent, viewport, &mut occupied, p, (root.entity, name), (color, selected));
         }
     }
-    if let Some(selected) = state.selected && let Some(root) = crate::canvas_ops::canvas_ancestor(&app.world, selected)
+    if let Some(root) = selected_root
         && let Some(reason) = crate::canvas_binding_ui::issue(&app.world, root) && frame.root(root).is_none()
     {
         let camera = frame.view().and_then(|view| view.world_preview);
@@ -395,7 +399,8 @@ pub(crate) fn draw(tree: &mut UiTree, parent: UiNodeId, app: &mut App, state: &E
         let quad = [[-24.0, -16.0], [24.0, -16.0], [24.0, 16.0], [-24.0, 16.0]].map(|offset| Some(p + Vec2::from_array(offset)));
         let color = crate::canvas_binding_ui::issue_color(reason);
         outline(tree, parent, viewport, quad, color, true);
-        guide_label(tree, parent, p - Vec2::new(24.0, 16.0), &format!("{reason:?}"), color);
+        let name = app.world.get::<me_scene::SceneName>(root).map_or("Canvas", |name| &name.0);
+        guide_label(tree, parent, viewport, &mut occupied, p - Vec2::new(24.0, 16.0), (root, &format!("{name} · {reason:?}")), (color, true));
     }
     if !state.rect_tool { return; }
     let Some(entity) = state.selected.filter(|&e| visible(state, e)) else { return };
@@ -491,10 +496,24 @@ fn draw_projected(tree: &mut UiTree, parent: UiNodeId, app: &App, frame: &Canvas
     }
 }
 
-fn guide_label(tree: &mut UiTree, parent: UiNodeId, position: Vec2, label: &str, color: [f32; 4]) {
-    let title = kit::text(tree, "scene_view::canvas", label, 11.0, color, FontKind::Sans, None);
+fn guide_label(tree: &mut UiTree, parent: UiNodeId, viewport: UiRect, occupied: &mut Vec<UiRect>, position: Vec2, (entity, label): (Entity, &str), (color, selected): ([f32; 4], bool)) {
+    const HEIGHT: f32 = 14.0;
+    let font = if selected { FontKind::SansSemibold } else { FontKind::Sans };
+    let width = (kit::measure(label, 11.0, font).max(24.0) + 4.0).min(viewport.width - 8.0);
+    let bottom = viewport.height - 4.0 - HEIGHT;
+    if width <= 0.0 || bottom < 4.0 || !position.is_finite() { return; }
+    let x = (position.x + 6.0).clamp(4.0, (viewport.width - 4.0 - width).max(4.0));
+    let above = (position.y - 15.0).min(bottom);
+    let below = (position.y + 4.0).clamp(4.0, bottom);
+    let free = |y: &f32| occupied.iter().all(|r| x >= r.x + r.width || x + width <= r.x || (y - r.y).abs() >= HEIGHT);
+    let limit = (viewport.height / HEIGHT).ceil() as usize;
+    let y = (0..limit).map(|i| above - i as f32 * HEIGHT).take_while(|y| *y >= 4.0).find(free)
+        .or_else(|| (0..limit).map(|i| below + i as f32 * HEIGHT).take_while(|y| *y <= bottom).find(free));
+    let Some(y) = y else { return };
+    occupied.push(UiRect { x, y, width, height: HEIGHT });
+    let title = kit::text(tree, format!("scene_view::canvas::{}", entity.to_bits()), label, 11.0, color, font, Some(width));
     let style = tree.get(title).unwrap().style;
-    tree.set_style(title, UiStyle { absolute_pos: Some([position.x + 6.0, position.y - 15.0]), overlay: true, ..style });
+    tree.set_style(title, UiStyle { absolute_pos: Some([x, y]), height: Some(HEIGHT), overlay: true, ..style });
     tree.add_child(parent, title);
 }
 
