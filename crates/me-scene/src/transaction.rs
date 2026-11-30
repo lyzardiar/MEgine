@@ -9,17 +9,25 @@ mod canvas_transaction;
 mod removed_entity;
 #[path = "scene_copy.rs"]
 mod scene_copy;
+#[path = "tilemap_transaction.rs"]
+mod tilemap_transaction;
+#[cfg(test)]
+#[path = "tilemap_transaction_tests.rs"]
+mod tilemap_transaction_tests;
 #[cfg(test)]
 #[path = "canvas_binding_tests.rs"]
 mod canvas_binding_tests;
 pub use canvas_transaction::{CanvasComponentEdit, CanvasSpawn, CanvasSpawnParent};
 pub use scene_copy::{SceneSubtree, capture_scene_subtree};
+pub use tilemap_transaction::{TileCellsChanged, TilemapStyle, tilemap_target_geometry};
 use canvas_transaction::{validate_canvas_spawn, validate_physics_settings_2d};
 use removed_entity::RemovedEntity;
 use crate::format::{SceneName, SceneTag};
+use tilemap_transaction::{PatchEffects, PatchPreview, entity_from_bits};
 use bevy_ecs::prelude::*;
 use me_base::{Quat, Vec3};
 use me_ecs::{LocalTransform, ParentEntity, WorldTransform};
+use me_ecs::tilemap::{Grid2D, TileCellEdit, Tilemap, TilemapError};
 use me_physics::{PhysicsSettings2D, set_physics_settings_2d};
 use me_render::{MeshRenderer, PointLight};
 use serde::{Deserialize, Serialize};
@@ -39,6 +47,12 @@ pub enum TxError {
     NothingToUndo,
     #[error("redo stack is empty")]
     NothingToRedo,
+    #[error("entity {entity}: {reason}")]
+    InvalidTileLayer { entity: u64, reason: String },
+    #[error(transparent)]
+    TilePatch(#[from] TilemapError),
+    #[error(transparent)]
+    SceneFormat(#[from] crate::format::SceneFormatError),
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -82,6 +96,16 @@ pub enum SceneOp {
         roughness: Option<f32>,
     },
     SetPhysicsSettings2D(PhysicsSettings2D),
+    /// With no target Grid, create a default Grid and its first layer in one undo step.
+    #[serde(skip)]
+    SpawnTilemap { grid: Option<Entity> },
+    #[serde(skip)]
+    SetGridCellSize { entity_bits: u64, cell_size: [f32; 2] },
+    #[serde(skip)]
+    SetTilemapStyle { entity_bits: u64, style: TilemapStyle },
+    /// Packed Bevy entity identity (including generation) and one ordered brush stroke.
+    #[serde(skip)]
+    PatchTileCells { entity_bits: u64, edits: Vec<TileCellEdit> },
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -102,6 +126,7 @@ pub struct DryRunReport {
 
 #[derive(Clone, Debug)]
 enum InverseOp {
+    Noop,
     DespawnCanvas(Vec<Entity>),
     RestoreCanvasComponent(Entity, Box<CanvasComponentEdit>),
     DespawnSpawned(Entity),
@@ -111,6 +136,9 @@ enum InverseOp {
     RestoreParent(Entity, Option<Entity>),
     RestoreMesh(Entity, MeshRenderer),
     RestorePhysicsSettings2D(PhysicsSettings2D),
+    RestoreGrid2D(Entity, Grid2D),
+    RestoreTilemapStyle(Entity, TilemapStyle),
+    PatchTileCells(Entity, Vec<TileCellEdit>),
 }
 
 #[derive(Clone, Debug)]
@@ -129,6 +157,9 @@ pub struct TransactionLog {
     redo_stack: Vec<CommittedTransaction>,
     max_history: usize,
 }
+
+/// Successful no-op; callers can leave the scene dirty flag and redo stack untouched.
+pub const NOOP_TRANSACTION_ID: u64 = 0;
 
 impl TransactionLog {
     pub fn new(max_history: usize) -> Self {
@@ -169,8 +200,36 @@ impl TransactionLog {
         let mut spawns = 0;
         let mut mutations = 0;
         let mut despawns = 0;
+        let mut preview = batch.ops.iter().any(is_tile_patch).then(|| PatchPreview::forward(world, &batch.ops, false));
         for op in &batch.ops {
+            if let Some(preview) = &mut preview {
+                match preview.step(op) {
+                    Ok(changed) => mutations += usize::from(changed),
+                    Err(err) => errors.push(err.to_string()),
+                }
+            }
             match op {
+                SceneOp::PatchTileCells { .. } => {}
+                SceneOp::SpawnTilemap { grid } => {
+                    spawns += if grid.is_some() { 1 } else { 2 };
+                    if let Err(err) = tilemap_transaction::validate_spawn(world, *grid) { errors.push(err.to_string()); }
+                }
+                SceneOp::SetGridCellSize { entity_bits, cell_size } => {
+                    mutations += 1;
+                    let validate = entity_from_bits(*entity_bits).and_then(|entity| {
+                        let grid = get_grid(world, entity)?;
+                        tilemap_transaction::grid_cell_size(grid, entity, *cell_size)
+                    });
+                    if let Err(err) = validate { errors.push(err.to_string()); }
+                }
+                SceneOp::SetTilemapStyle { entity_bits, style } => {
+                    mutations += 1;
+                    let validate = entity_from_bits(*entity_bits).and_then(|entity| {
+                        get_tilemap(world, entity)?;
+                        tilemap_transaction::validate_style(entity, style)
+                    });
+                    if let Err(err) = validate { errors.push(err.to_string()); }
+                }
                 SceneOp::Spawn { .. } => spawns += 1,
                 SceneOp::SpawnCanvas(records) => {
                     spawns += records.len();
@@ -192,12 +251,20 @@ impl TransactionLog {
                 }
                 SceneOp::SetName { entity_bits, .. }
                 | SceneOp::SetCanvasComponent { entity_bits, .. }
-                | SceneOp::SetTransform { entity_bits, .. }
                 | SceneOp::SetMeshColor { entity_bits, .. } => {
                     mutations += 1;
                     if world.get_entity(Entity::from_bits(*entity_bits)).is_err() {
                         errors.push(format!("unknown entity {entity_bits}"));
                     }
+                }
+                SceneOp::SetTransform { entity_bits, translation, rotation, scale } => {
+                    mutations += 1;
+                    let validate = entity_from_bits(*entity_bits).and_then(|entity| {
+                        world.get_entity(entity).map_err(|_| TxError::UnknownEntity(*entity_bits))?;
+                        let local = LocalTransform { translation: *translation, rotation: *rotation, scale: *scale, ..LocalTransform::IDENTITY };
+                        tilemap_transaction::validate_transform_edit(world, entity, local)
+                    });
+                    if let Err(err) = validate { errors.push(err.to_string()); }
                 }
                 SceneOp::SetPhysicsSettings2D(settings) => {
                     mutations += 1;
@@ -235,23 +302,33 @@ impl TransactionLog {
     pub fn apply(
         &mut self,
         world: &mut World,
-        batch: TransactionBatch,
+        mut batch: TransactionBatch,
     ) -> Result<(u64, Vec<Entity>), TxError> {
+        preflight_mixed_patches(world, &batch.ops, false)?;
         let mut inverse_ops = Vec::with_capacity(batch.ops.len());
         let mut spawned_entities = Vec::new();
+        let mut effects = PatchEffects::new(batch.ops.len(), false);
 
         for op in &batch.ops {
-            match apply_single_op(world, op, &mut spawned_entities) {
+            match apply_single_op(world, op, &mut spawned_entities, &mut effects) {
                 Ok(inv) => inverse_ops.push(inv),
                 Err(err) => {
                     // Atomic rollback of partially applied ops
-                    let remapped = reverse_ops(world, inverse_ops);
+                    let remapped = reverse_ops(world, inverse_ops, None);
+                    effects.rollback(world, &remapped);
                     self.rebind_scene_entities(&remapped);
                     return Err(err);
                 }
             }
         }
 
+        if inverse_ops.iter().all(|op| matches!(op, InverseOp::Noop)) {
+            return Ok((NOOP_TRANSACTION_ID, spawned_entities));
+        }
+        for op in &mut batch.ops {
+            if let SceneOp::PatchTileCells { edits, .. } = op { edits.retain(|edit| edit.before != edit.after); }
+        }
+        batch.ops.retain(|op| !matches!(op, SceneOp::PatchTileCells { edits, .. } if edits.is_empty()));
         let id = self.next_id.max(1);
         self.next_id = id + 1;
         let max_hist = if self.max_history == 0 { 128 } else { self.max_history };
@@ -266,20 +343,29 @@ impl TransactionLog {
             inverse_ops,
         });
         self.redo_stack.clear();
+        effects.publish(world);
         Ok((id, spawned_entities))
     }
 
     pub fn undo(&mut self, world: &mut World) -> Result<String, TxError> {
+        let tx = self.undo_stack.last().ok_or(TxError::NothingToUndo)?;
+        if tx.inverse_ops.iter().any(|op| matches!(op, InverseOp::PatchTileCells(..))) {
+            PatchPreview::reverse(world, &tx.inverse_ops)?;
+        }
         let mut tx = self.undo_stack.pop().ok_or(TxError::NothingToUndo)?;
         let label = tx.label.clone();
-        let remapped = reverse_ops(world, tx.inverse_ops.iter().cloned());
+        let mut effects = PatchEffects::default();
+        let remapped = reverse_ops(world, tx.inverse_ops.iter().cloned(), Some(&mut effects));
         self.rebind_scene_entities(&remapped);
         tx.rebind(&remapped);
         self.redo_stack.push(tx);
+        effects.publish(world);
         Ok(label)
     }
 
     pub fn redo(&mut self, world: &mut World) -> Result<String, TxError> {
+        let tx = self.redo_stack.last().ok_or(TxError::NothingToRedo)?;
+        preflight_mixed_patches(world, &tx.forward_ops, true)?;
         let tx = self.redo_stack.pop().ok_or(TxError::NothingToRedo)?;
         let label = tx.label.clone();
         let batch = TransactionBatch {
@@ -288,12 +374,14 @@ impl TransactionLog {
         };
         let mut spawned = Vec::new();
         let mut inverse_ops = Vec::with_capacity(batch.ops.len());
+        let mut effects = PatchEffects::new(batch.ops.len(), true);
         for op in &batch.ops {
-            match apply_single_op(world, op, &mut spawned) {
+            match apply_single_op(world, op, &mut spawned, &mut effects) {
                 Ok(inverse) => inverse_ops.push(inverse),
                 Err(err) => {
                     self.redo_stack.push(CommittedTransaction { label: batch.label, forward_ops: batch.ops, ..tx });
-                    let remapped = reverse_ops(world, inverse_ops);
+                    let remapped = reverse_ops(world, inverse_ops, None);
+                    effects.rollback(world, &remapped);
                     self.rebind_scene_entities(&remapped);
                     return Err(err);
                 }
@@ -310,16 +398,60 @@ impl TransactionLog {
             forward_ops: batch.ops,
             inverse_ops,
         });
+        effects.publish(world);
         Ok(label)
     }
+}
+
+fn is_tile_patch(op: &SceneOp) -> bool { matches!(op, SceneOp::PatchTileCells { .. }) }
+
+fn preflight_mixed_patches(world: &World, ops: &[SceneOp], replay: bool) -> Result<(), TxError> {
+    if ops.len() > 1 && ops.iter().any(is_tile_patch) {
+        let mut preview = PatchPreview::forward(world, ops, replay);
+        for op in ops { preview.step(op)?; }
+    }
+    Ok(())
+}
+
+fn get_grid(world: &World, entity: Entity) -> Result<Grid2D, TxError> {
+    let live = world.get_entity(entity).map_err(|_| TxError::UnknownEntity(entity.to_bits()))?;
+    live.get::<Grid2D>().copied().ok_or_else(|| tilemap_transaction::invalid(entity, "missing Grid2D"))
+}
+
+fn get_tilemap(world: &World, entity: Entity) -> Result<&Tilemap, TxError> {
+    let live = world.get_entity(entity).map_err(|_| TxError::UnknownEntity(entity.to_bits()))?;
+    world.get::<Tilemap>(live.id()).ok_or_else(|| tilemap_transaction::invalid(entity, "missing Tilemap"))
 }
 
 fn apply_single_op(
     world: &mut World,
     op: &SceneOp,
     spawned: &mut Vec<Entity>,
+    effects: &mut PatchEffects,
 ) -> Result<InverseOp, TxError> {
     match op {
+        SceneOp::PatchTileCells { entity_bits, edits } => effects.apply(world, entity_from_bits(*entity_bits)?, edits),
+        SceneOp::SpawnTilemap { grid } => {
+            let created = tilemap_transaction::spawn(world, *grid)?;
+            spawned.extend(&created);
+            Ok(InverseOp::DespawnCanvas(created))
+        }
+        SceneOp::SetGridCellSize { entity_bits, cell_size } => {
+            let entity = entity_from_bits(*entity_bits)?;
+            let previous = get_grid(world, entity)?;
+            let next = tilemap_transaction::grid_cell_size(previous, entity, *cell_size)?;
+            if next == previous { return Ok(InverseOp::Noop); }
+            *world.get_mut::<Grid2D>(entity).expect("validated Grid2D") = next;
+            Ok(InverseOp::RestoreGrid2D(entity, previous))
+        }
+        SceneOp::SetTilemapStyle { entity_bits, style } => {
+            let entity = entity_from_bits(*entity_bits)?;
+            let previous = TilemapStyle::from(get_tilemap(world, entity)?);
+            tilemap_transaction::validate_style(entity, style)?;
+            if style == &previous { return Ok(InverseOp::Noop); }
+            style.apply_to(&mut world.get_mut::<Tilemap>(entity).expect("validated Tilemap"));
+            Ok(InverseOp::RestoreTilemapStyle(entity, previous))
+        }
         SceneOp::SpawnCanvas(records) => {
             validate_canvas_spawn(world, records)?;
             let mut created = Vec::with_capacity(records.len());
@@ -401,15 +533,13 @@ fn apply_single_op(
             scale,
         } => {
             let e = Entity::from_bits(*entity_bits);
+            let local = LocalTransform { translation: *translation, rotation: *rotation, scale: *scale, ..LocalTransform::IDENTITY };
+            tilemap_transaction::validate_transform_edit(world, e, local)?;
             let Ok(mut em) = world.get_entity_mut(e) else {
                 return Err(TxError::UnknownEntity(*entity_bits));
             };
             let prev = em.get::<LocalTransform>().copied().unwrap_or_default();
-            em.insert(LocalTransform::from_trs(
-                Vec3::from_array(*translation),
-                Quat::from_array(*rotation),
-                Vec3::from_array(*scale),
-            ));
+            em.insert(local);
             Ok(InverseOp::RestoreTransform(e, prev))
         }
         SceneOp::SetParent {
@@ -472,10 +602,16 @@ fn apply_single_op(
     }
 }
 
-fn reverse_ops(world: &mut World, inverses: impl IntoIterator<Item = InverseOp, IntoIter: DoubleEndedIterator>) -> HashMap<u64, Entity> {
+fn reverse_ops(world: &mut World, inverses: impl IntoIterator<Item = InverseOp, IntoIter: DoubleEndedIterator>, mut effects: Option<&mut PatchEffects>) -> HashMap<u64, Entity> {
     let mut remapped = HashMap::new();
     for mut inverse in inverses.into_iter().rev() {
         inverse.rebind(&remapped);
+        if let InverseOp::PatchTileCells(entity, edits) = inverse {
+            if let Some(effects) = &mut effects {
+                effects.write_inverse(world, entity, &edits).expect("preflighted inverse Tilemap patch");
+            }
+            continue;
+        }
         if let Some((before, restored)) = apply_inverse_op(world, inverse) {
             remapped.insert(before.to_bits(), restored);
         }
@@ -489,6 +625,13 @@ fn rebind_entity(entities: &HashMap<u64, Entity>, entity: &mut Entity) {
 
 fn apply_inverse_op(world: &mut World, inv: InverseOp) -> Option<(Entity, Entity)> {
     match inv {
+        InverseOp::Noop | InverseOp::PatchTileCells(..) => {}
+        InverseOp::RestoreGrid2D(entity, grid) => {
+            if let Some(mut live) = world.get_mut::<Grid2D>(entity) { *live = grid; }
+        }
+        InverseOp::RestoreTilemapStyle(entity, style) => {
+            if let Some(mut live) = world.get_mut::<Tilemap>(entity) { style.apply_to(&mut live); }
+        }
         InverseOp::DespawnCanvas(entities) => {
             for entity in entities.into_iter().rev() {
                 world.despawn(entity);

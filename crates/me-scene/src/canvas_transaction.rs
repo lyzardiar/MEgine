@@ -141,6 +141,9 @@ impl CommittedTransaction {
         for op in &mut self.forward_ops {
             match op {
                 SceneOp::Spawn { .. } | SceneOp::SetPhysicsSettings2D(_) => {}
+                SceneOp::SpawnTilemap { grid } => {
+                    if let Some(grid) = grid { rebind_entity(entities, grid); }
+                }
                 SceneOp::SpawnCanvas(records) => {
                     for record in records {
                         if let Some(CanvasSpawnParent::Existing(entity)) = &mut record.parent { rebind_entity(entities, entity); }
@@ -152,7 +155,8 @@ impl CommittedTransaction {
                     subtree.rebind_scene_entities(entities);
                 }
                 SceneOp::Despawn { entity_bits } | SceneOp::SetName { entity_bits, .. } | SceneOp::SetTransform { entity_bits, .. }
-                | SceneOp::SetMeshColor { entity_bits, .. } => rebind_bits(entity_bits),
+                | SceneOp::SetMeshColor { entity_bits, .. } | SceneOp::PatchTileCells { entity_bits, .. }
+                | SceneOp::SetGridCellSize { entity_bits, .. } | SceneOp::SetTilemapStyle { entity_bits, .. } => rebind_bits(entity_bits),
                 SceneOp::SetCanvasComponent { entity_bits, component } => {
                     rebind_bits(entity_bits);
                     component.rebind(entities);
@@ -172,7 +176,8 @@ impl InverseOp {
         let rebind = |entity: &mut Entity| rebind_entity(entities, entity);
         match self {
             Self::DespawnSpawned(entity) | Self::RestoreName(entity, _) | Self::RestoreTransform(entity, _)
-            | Self::RestoreMesh(entity, _) => rebind(entity),
+            | Self::RestoreMesh(entity, _) | Self::RestoreGrid2D(entity, _) | Self::RestoreTilemapStyle(entity, _)
+            | Self::PatchTileCells(entity, _) => rebind(entity),
             Self::RestoreCanvasComponent(entity, component) => {
                 rebind(entity);
                 component.rebind(entities);
@@ -183,7 +188,7 @@ impl InverseOp {
                 if let Some(parent) = parent { rebind(parent); }
             }
             Self::RespawnRemoved(removed) => removed.rebind(entities),
-            Self::RestorePhysicsSettings2D(_) => {}
+            Self::RestorePhysicsSettings2D(_) | Self::Noop => {}
         }
     }
 }

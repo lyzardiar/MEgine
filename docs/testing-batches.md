@@ -2705,3 +2705,9 @@ Windows RX 6800 XT／Vulkan，动画抓图目标为 sRGB、DPI 1。证据位于 
 | 兼容性与门禁 | 新 Player 以 `--frames 15` 打开两份候选 `MSCENE07` 二进制，分别与原 RON 的 320×180 RGBA 完全一致。架构门禁、Git 差异及资产元数据门禁通过，另核对两对原创 RON 夹具的 `.meta`、Scene Importer 和原 GUID。 |
 
 证据汇总 `tmp/docs-artifacts/testing-batches/canvas-auto-layout/task_ef8c85c1/receipt.md`。最终双端运行位于 `tmp/task-ef8c85c1-integration/tmp/docs-artifacts/testing-batches/canvas-auto-layout/14be9b432b0d4625a130ea00b51443bf/`。GPU 为 RX 6800 XT／Vulkan。定向离屏已完成。原生窗口拖拽、物理键鼠、跨屏 DPI 及其他显卡待批次验证。
+
+## Tilemap 场景迁移与事务（`subtask_badbba7b`）
+
+- 变更位于 `crates/me-scene/src/{format.rs,format/,transaction.rs,tilemap_transaction*.rs,canvas_transaction.rs,removed_entity.rs,scene_copy.rs}` 和历史夹具 `crates/me-scene/tests/fixtures/legacy-v8.bin`。基线 `79e73c4`，依赖 Tilemap ECS 模型 `979257a`。场景独立候选写 RON v9 和二进制 `MSCENE09`，集成时按脚本组件与 Tilemap 的实际顺序锁定各自版本号和魔数。
+- 快速检查运行 `cargo check -q -p me-scene --message-format=short` 和 `cargo test -q -p me-scene -- --test-threads=1`，37 通过、0 失败。覆盖 RON／二进制确定性、场景侧车、v2–v8 冻结归档、坏记录整景拒绝、34 格跨 4 块单笔回放、空块回收、冲突零写入、Grid／层属性编辑、清空与删除恢复、复制和 Play／Stop 后的事务重绑。
+- 双端集成待验证。用同一集成构建执行 `me-editor --nographics --verify-tilemap-editor <out>`，重点核对 TP-01、TP-05、TP-06、TP-08、TP-12 的创建、跨块笔划、冲突与空笔划脏标记、保存重开及 Play／Stop。按 Tilemap 固定夹具运行 Player 离屏验收，并在 Editor 从项目入口打开一份旧 3D JSON `.mscene`。关注版本合入顺序、场景切换后缓存失效、路径提示压缩后的回放，以及调用方按事务 ID `0` 跳过脏标记。双端证据目录为 `tmp/docs-artifacts/testing-batches/tilemap-grid/`。本子项随 Tilemap 功能计入批次。
