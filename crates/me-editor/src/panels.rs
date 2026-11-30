@@ -158,11 +158,13 @@ fn build_hierarchy_section(tree: &mut UiTree, app: &mut App, state: &EditorState
         } else {
             (ic::BOX, pk::IC_NODE, "empty")
         };
-        let badge = if let Some(sprite) = sprite {
+        let badge = crate::canvas_binding_ui::badge(&app.world, e)
+            .or_else(|| crate::canvas_nav_ui::badge(app, e).map(|(name, color)| (name.into(), color)));
+        let badge = badge.or_else(|| if let Some(sprite) = sprite {
             let layer = match sprite.sorting_layer.as_str() { "Background" => "BG", "Gameplay" => "GP", "Foreground" => "FG", "Overlay2D" => "OV", _ => "DF" };
             Some((format!("{layer}:{}", sprite.order_in_layer), pk::DIM))
         } else if type_tags == "camera camera2d" { Some(("2D".into(), pk::DIM)) }
-        else { crate::canvas_binding_ui::badge(&app.world, e) };
+        else { None });
         nodes.insert(e, HierNode { name, icon, color, active, type_tags, badge, controls: crate::inspector_canvas_controls::badges(&app.world, e), children: Vec::new() });
         match app.world.get::<ParentEntity>(e) {
             Some(p) => parent_of.push((e, p.0)),

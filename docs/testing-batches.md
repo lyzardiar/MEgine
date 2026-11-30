@@ -2899,3 +2899,10 @@ npm.cmd run check:asset-meta
 - `cargo test --offline --locked -q -p me-render --lib particle_2d_assets` 通过 3 项。GPU 离屏定向读回检查 Sprite／图集回退、保序 Quad、Alpha／Additive 混合和不可见粒子容量统计。 `cargo test --offline --locked -q -p me-scene -p me-editor particle -- --test-threads=1` 通过 21 项，覆盖固定步内层级序更新、非法和同值编辑无脏标记及历史副作用、曲线草稿一次 Apply 与撤销、窄栏输入、暂停/单步/Restart、Scrub 和真实 Editor Play/Stop 入口的 F0 启动及编辑预览恢复（F2、种子 7、3 个 Quad）。合计 45 通过、0 失败。
 - `cargo check --offline --locked -q -p me-vfx -p me-editor -p me-player --message-format=short`、`python scripts/check-arch.py`（22 crate、0 错、14 个文件尺寸软告警）与 `git diff --check 266ba95 f19c0db` 通过。本地证据 `tmp/docs-artifacts/testing-batches/task-a0b0b69f/`。
 - 已提交内核和编辑预览，待既有后续任务完成双端验收。后续从 `ParticlePlugin2D` 与 `initialize_particle_simulation_2d` 接入 Player，使用 `ParticleRuntime2D::simulation` 和 `particle_2d_assets` 接入 Game/Player 绘制。场景、Prefab 与导出归档、双端固定帧像素对齐及原生桌面走查均进入后续集成验证。重点风险为固定时钟顺序、版本归档和实际输出色空间。
+
+## Canvas 焦点 Inspector 与 Scene 2D 流向（`subtask_adf65239`）
+
+- 范围为 `crates/me-editor/src/canvas_nav_{ui,actions,gizmos}.rs`、定向用例 `canvas_nav_actions/tests.rs`、Inspector／Hierarchy／Scene 控件入口与按钮调色事务。
+- 快速检查覆盖 FN-02 至 FN-06、FN-12 和 FN-13 的作者侧行为。四组定向断言覆盖五种模式保留隐藏字段、三通道拾取与拒绝反馈、拖色合为一笔撤销、删除／Undo／Redo 重连、200 px 槽位与准星矩形、三档窗口工具栏和 Scene／Game 树隔离。另有四组既有 Canvas 控件回归通过。
+- 隔离校验命令为 `cargo check --locked -p me-editor --message-format=short`、`cargo test --offline --locked -q -p me-editor canvas_nav_ -- --test-threads=1` 和同一命令使用筛选 `canvas_control_editor`。编译和定向断言以共用焦点运行时 `0dcaf69` 为基线，Scene 预览复用正式的裁剪矩形接口及方向几何。
+- 已提交，待集成验证。合入 Canvas 场景与输入前置、共用焦点运行时和 Editor 宿主后，执行 `me-editor --nographics --verify-canvas-focus <dir>` 并按 UE 规格核对 FN-02 至 FN-06、FN-12 和 FN-13。实机视觉复核关注旋转、裁剪与跨画布箭头位置，以及 Play／Stop 后撤销栈和作者配置恢复。

@@ -69,6 +69,7 @@ impl EditorInputController {
         let ctrl = self.modifiers.control_key();
         let shift = self.modifiers.shift_key();
         let alt = self.modifiers.alt_key();
+        if matches!(code, Some(KeyCode::AltLeft | KeyCode::AltRight)) { state.canvas_nav.alt = pressed; }
         let modifiers = me_platform::Modifiers { ctrl, shift, alt, super_key: self.modifiers.super_key() };
         if let Some(code) = code {
             // Capture ownership follows the physical key even if modifiers or panels change before release.
@@ -79,6 +80,20 @@ impl EditorInputController {
             }
         }
         if state.route_game_text_key(app, input, modifiers) { return; }
+        if code == Some(KeyCode::Escape) && pressed && !repeat {
+            if crate::canvas_nav_actions::active_pick(state, &app.world).is_some() {
+                state.canvas_nav.pick = None;
+                self.editor_shortcut_keys.insert(KeyCode::Escape);
+                return;
+            }
+            if state.canvas_nav.focus_color.is_some() {
+                crate::color_picker::finish_input_color_drag(app, state, true);
+                state.close_menus();
+                self.active_drag = None;
+                self.editor_shortcut_keys.insert(KeyCode::Escape);
+                return;
+            }
+        }
         if pressed && let Some(code) = code && crate::inspector_particle_2d::key(code, ctrl, shift, alt, state, app) { return; }
         if crate::particle_preview::input::key(state, EditorKeyInput { code, pressed, repeat, text }, [ctrl, shift, alt]) { return; }
         if pressed && !repeat && let Some(code) = code && self.handle_global_shortcut(code, state, app) {

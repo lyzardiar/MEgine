@@ -197,7 +197,9 @@ pub fn handle_unity_command(
             };
             state.log("INFO", format!("Grid snap step -> {}", state.snap_increment));
         }
+        "SceneNavFlowBtn" => { state.canvas_nav.visualize = !state.canvas_nav.visualize; }
         "Scene2DBtn" => {
+            state.canvas_nav.pick = None;
             state.scene_is_2d = !state.scene_is_2d;
             if !state.scene_is_2d { crate::tile_palette::deactivate_tool(state, "Tool changed"); state.set_rect_tool(false); }
             state.log("INFO", if state.scene_is_2d { "Scene View -> 2D mode" } else { "Scene View -> 3D mode" });

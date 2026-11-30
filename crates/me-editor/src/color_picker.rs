@@ -27,6 +27,7 @@ pub const SWATCHES: [[f32; 4]; 12] = [
 ];
 
 pub fn current_color(app: &App, state: &EditorState) -> [f32; 4] {
+    if let Some((_, color)) = state.canvas_nav.focus_color { return color; }
     if crate::inspector_particle_2d::color_target(state) { return crate::inspector_particle_2d::picker_color(state); }
     match &state.color_target {
         Some(ColorTarget::ScriptField { .. }) => crate::inspector_panel::script_actions::color(state, app),
@@ -114,6 +115,11 @@ pub fn apply_color(app: &mut App, state: &mut EditorState, rgba: [f32; 4]) {
                     }
                 }
                 Some(ColorTarget::Canvas(target)) => {
+                    if target == crate::canvas_color::CanvasColor::Focus {
+                        if let Some((_, draft)) = &mut state.canvas_nav.focus_color { *draft = rgba; }
+                        else { set_button_focus_color(app, state, e, rgba); }
+                        return;
+                    }
                     if target.is_input() {
                         set_input_color(app, state, e, target, rgba);
                         return;
@@ -130,12 +136,17 @@ pub fn apply_color(app: &mut App, state: &mut EditorState, rgba: [f32; 4]) {
 }
 
 pub(crate) fn begin_input_color_drag(app: &App, state: &mut EditorState) {
-    if let Some(ColorTarget::Canvas(target)) = state.color_target && target.is_input() && let Some(e) = state.inspected_entity() {
-        state.canvas_controls.color_drag = Some((e, target, target.get(&app.world, e)));
+    if let Some(ColorTarget::Canvas(target)) = state.color_target && let Some(e) = state.inspected_entity() {
+        if target == crate::canvas_color::CanvasColor::Focus { state.canvas_nav.focus_color = Some((e, target.get(&app.world, e))); }
+        else if target.is_input() { state.canvas_controls.color_drag = Some((e, target, target.get(&app.world, e))); }
     }
 }
 
 pub(crate) fn finish_input_color_drag(app: &mut App, state: &mut EditorState, commit: bool) -> bool {
+    if let Some((e, color)) = state.canvas_nav.focus_color.take() {
+        if commit { set_button_focus_color(app, state, e, color); }
+        return true;
+    }
     let Some((e, target, before)) = state.canvas_controls.color_drag.take() else { return false; };
     let color = target.get(&app.world, e);
     if color != before {
@@ -143,6 +154,13 @@ pub(crate) fn finish_input_color_drag(app: &mut App, state: &mut EditorState, co
         if commit { set_input_color(app, state, e, target, color); }
     }
     true
+}
+
+fn set_button_focus_color(app: &mut App, state: &mut EditorState, e: me_ecs::Entity, color: [f32; 4]) {
+    if let Some(mut button) = app.world.get::<me_scene::UiButton>(e).cloned() && button.focused_color != color {
+        button.focused_color = color;
+        crate::canvas_ops::edit_components(state, app, e, "Edit Button Focused Color", [me_scene::transaction::CanvasComponentEdit::Button(Some(button))]);
+    }
 }
 
 fn set_input_color(app: &mut App, state: &mut EditorState, e: me_ecs::Entity, target: crate::canvas_color::CanvasColor, color: [f32; 4]) {
