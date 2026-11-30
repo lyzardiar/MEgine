@@ -298,6 +298,31 @@ impl AnimatorController {
         None
     }
 
+    /// Resolve a graph state to the embedded clip name in its Motion field.
+    /// An empty motion selects the bind pose.
+    pub fn skinned_motion(&self, state: &str) -> Option<&str> {
+        self.states.iter().find(|node| node.name == state).map(|node| node.motion.as_str())
+    }
+
+    pub(crate) fn skinned_state(&self) -> Option<&AnimatorStateNode> {
+        let name = if self.current_state.is_empty() { &self.default_state } else { &self.current_state };
+        self.states.iter().find(|node| node.name == *name)
+    }
+
+    pub(crate) fn reset_skinned(&mut self) {
+        self.current_state.clone_from(&self.default_state);
+        self.state_time = 0.0;
+        self.normalized_time = 0.0;
+        self.active_transition = None;
+        self.base_y = None;
+    }
+
+    pub(crate) fn set_skinned_progress(&mut self, time: f32, duration: f32, blend_weight: Option<f32>) {
+        self.state_time = time;
+        self.normalized_time = if duration > 0.0 { (time / duration).clamp(0.0, 1.0) } else { 0.0 };
+        self.active_transition = self.active_transition.zip(blend_weight).map(|((index, _), weight)| (index, weight));
+    }
+
     pub fn advance(&mut self, dt: f32, tr: Option<&mut LocalTransform>) -> Option<(String, f32)> {
         if self.current_state.is_empty() {
             self.current_state = self.default_state.clone();
