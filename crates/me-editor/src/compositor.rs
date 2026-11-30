@@ -49,7 +49,7 @@ pub struct EditorCompositor {
     pub glyph_atlas: GlyphAtlas,
     pub text_engine: TextEngine,
     viewports: Vec<ViewportRenderTarget>,
-    canvas: CanvasPreview,
+    pub(crate) canvas: CanvasPreview,
     frame_debug_capture: Option<Capture>,
     frame_debug_blitters: Option<DebugBlitters>,
     animation_preview: Option<me_app::App>,

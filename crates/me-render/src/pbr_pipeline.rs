@@ -27,6 +27,7 @@ pub struct CaptureStats {
     pub clipped_white_ratio: f32,
     pub dark_pixel_ratio: f32,
     pub draw_count: usize,
+    pub frame_2d: crate::Frame2dStats,
 }
 
 struct BloomMipPyramid {
@@ -289,7 +290,7 @@ impl SceneRenderer {
         &mut self, scene: &ExtractedScene, width: u32, height: u32, canvas: CanvasPaint<'_>,
     ) -> Result<(Vec<u8>, CaptureStats), GpuError> {
         let target = OffscreenCaptureTarget::new(&self.gpu, width, height);
-        self.render_composed_frame(scene, FrameTarget { color: &target.view, depth: None, size: [width, height], format: target.format }, canvas);
+        let frame_2d = self.render_composed_frame(scene, FrameTarget { color: &target.view, depth: None, size: [width, height], format: target.format }, canvas);
         let rgba = target.readback_rgba8(&self.gpu)?;
         let pixel_count = (width * height).max(1) as f32;
         let mut luma_sum = 0.0f64;
@@ -314,6 +315,7 @@ impl SceneRenderer {
                 clipped_white_ratio: clipped as f32 / pixel_count,
                 dark_pixel_ratio: dark as f32 / pixel_count,
                 draw_count: scene.draws.len(),
+                frame_2d,
             },
         ))
     }
