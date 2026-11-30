@@ -1,0 +1,23 @@
+[
+  {"step": 0, "engine_frame": 0, "values": [25, 25, 0, 0], "callbacks": [0, 0, 0, 0], "popup": null, "under": [0, 0]},
+  {"step": 2, "engine_frame": 2, "values": [50, 25, 0, 0], "callbacks": [1, 0, 0, 0], "focus": "Slider_Interact"},
+  {"step": 3, "engine_frame": 3, "values": [75, 25, 0, 0], "callbacks": [2, 0, 0, 0], "invalid": 1, "lost_focus": "Slider_Interact"},
+  {"step": 4, "engine_frame": 4, "values": [75, 25, 0, 0], "callbacks": [2, 0, 0, 0], "under": [0, 0]},
+  {"step": 9, "engine_frame": 9, "values": [75, 50, 0, 0], "callbacks": [2, 1, 0, 0], "focus": "Slider_Raycast"},
+  {"step": 10, "engine_frame": 10, "values": [75, 75, 0, 0], "callbacks": [2, 2, 0, 0], "invalid": 1, "focus": "Slider_Raycast"},
+  {"step": 11, "engine_frame": 11, "values": [75, 75, 0, 0], "callbacks": [2, 2, 0, 0], "focus": "Slider_Raycast"},
+  {"step": 13, "engine_frame": 13, "values": [75, 50, 0, 0], "callbacks": [2, 3, 0, 0], "focus": "Slider_Raycast"},
+  {"step": 14, "engine_frame": 14, "popup": "Dropdown_Interact", "focus": "Dropdown_Interact"},
+  {"step": 16, "engine_frame": 16, "popup": "Dropdown_Interact", "focus": "Dropdown_Interact"},
+  {"step": 17, "engine_frame": 17, "popup": null, "invalid": 1, "lost_focus": "Dropdown_Interact", "values": [75, 50, 0, 0], "callbacks": [2, 3, 0, 0], "under": [0, 0]},
+  {"step": 18, "engine_frame": 18, "popup": null, "values": [75, 50, 0, 0], "callbacks": [2, 3, 0, 0], "under": [0, 0]},
+  {"step": 19, "engine_frame": 19, "popup": null, "focus": "Under_Interact", "under": [1, 0]},
+  {"step": 20, "engine_frame": 20, "popup": "Dropdown_Raycast", "focus": "Dropdown_Raycast"},
+  {"step": 23, "engine_frame": 23, "popup": "Dropdown_Raycast", "focus": "Dropdown_Raycast", "values": [75, 50, 0, 0], "callbacks": [2, 3, 0, 0], "under": [1, 0]},
+  {"step": 24, "engine_frame": 24, "popup": "Dropdown_Raycast", "focus": "Dropdown_Raycast", "invalid": 1, "values": [75, 50, 0, 0], "callbacks": [2, 3, 0, 0], "under": [1, 0]},
+  {"step": 25, "engine_frame": 25, "popup": "Dropdown_Raycast", "focus": "Dropdown_Raycast", "values": [75, 50, 0, 0], "callbacks": [2, 3, 0, 0], "under": [1, 0]},
+  {"step": 27, "engine_frame": 27, "popup": "Dropdown_Raycast", "focus": "Dropdown_Raycast", "highlight": 2},
+  {"step": 29, "engine_frame": 29, "popup": null, "focus": "Dropdown_Raycast", "values": [75, 50, 0, 2], "callbacks": [2, 3, 0, 1], "under": [1, 0]},
+  {"step": 30, "engine_frame": 30, "popup": "Dropdown_Raycast", "focus": "Dropdown_Raycast"},
+  {"step": 31, "engine_frame": 31, "focus": "Under_Raycast", "values": [75, 50, 0, 2], "callbacks": [2, 3, 0, 1], "under": [1, 1]}
+]

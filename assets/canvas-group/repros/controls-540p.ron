@@ -1,0 +1,34 @@
+// Run Player with --frames 0. The initial layout is step 0; every entry advances one engine frame.
+[
+    Frame([Press(120.0, 96.0), Release(120.0, 96.0)]), // C1
+    Press(180.0, 96.0), // C2
+    Move(240.0, 96.0), // C3
+    Frame([Move(300.0, 96.0), Release(300.0, 96.0)]), // C4
+    StepMs(16), // C5
+    StepMs(16), // C6
+    StepMs(16), // C7
+    Frame([Press(120.0, 198.0), Release(120.0, 198.0)]), // C8
+    Press(180.0, 198.0), // C9
+    Move(240.0, 198.0), // C10
+    Frame([Move(60.0, 198.0), Release(60.0, 198.0)]), // C11
+    GamepadButton(DPadLeft, true), // C12
+    GamepadButton(DPadLeft, false), // C13
+    Frame([Press(600.0, 96.0), Release(600.0, 96.0)]), // C14
+    GamepadButton(DPadDown, true), // C15
+    Frame([GamepadButton(DPadDown, false), Press(600.0, 147.0)]), // C16
+    StepMs(16), // C17
+    Release(600.0, 147.0), // C18
+    Frame([Press(600.0, 147.0), Release(600.0, 147.0)]), // C19
+    Frame([Press(600.0, 273.0), Release(600.0, 273.0)]), // C20
+    GamepadButton(DPadDown, true), // C21
+    GamepadButton(DPadDown, false), // C22
+    Press(600.0, 321.0), // C23
+    StepMs(16), // C24
+    Release(600.0, 321.0), // C25
+    GamepadButton(DPadDown, true), // C26
+    GamepadButton(DPadDown, false), // C27
+    GamepadButton(South, true), // C28
+    GamepadButton(South, false), // C29
+    Key(Enter), // C30
+    Frame([Press(600.0, 321.0), Release(600.0, 321.0)]), // C31
+]
