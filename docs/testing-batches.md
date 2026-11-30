@@ -3126,3 +3126,38 @@ python scripts/verify-rule-tile.py --binary-dir target/release --candidate 11230
   - **已验合成与源码接线**：`CursorLeft` 断线保捕获（`tile_brush_tests.rs:169`）、`Focused(false)` 失焦取消笔划并提示 `"Stroke canceled · Window lost focus"`（`controls.rs:137`、`tile_brush_tests.rs:195`）、三档窗口下 `DockSplit_` 实测拖至 `200 ± 2 px`（`headless_canvas/rule_tile/ui.rs:390`）、三处 `RuleTile*` 文本框 `ime_anchor` 逻辑坐标换算与中文 `"城墙"` `trim()` 提交（`rule_tile_ui.rs:335`、`tile_palette_tests.rs:378`）、`dpi_scale = 1.5` 射线落格及最小化跳过渲染均已核实。
   - **代码级观察（P3 非阻塞，随桌面批次一并复核）**：① `controls.rs:134` `handle_window_focus_lost` 已取消画笔笔划，但未同步清空通用 `active_drag`（如 `DockSplitter` 拖栏中途 `Alt+Tab` 在窗外松键）；② `TilePaletteSearch` 未单独接入 `ime_anchor` 矩形，回退使用点击坐标定位候选窗；③ `CELL = 26.0` 为物理像素常量，需在 `150% / 200%` 高 DPI 屏确认实机点击舒适度。
   - **独立桌面会话复现命令与待测队列**：保留 `DESK-RT-01`（跨窗边界物理鼠标释放）、`DESK-RT-02`（真实 `Alt+Tab` 笔刷与拖栏切窗）、`DESK-RT-03`（物理鼠标连续往返拖栏）、`DESK-RT-04`（Windows 微软拼音候选浮窗跟随与 `Esc` 取消预编辑）、`DESK-RT-05`（`100% ↔ 150% / 200%` 跨显示器混合 DPI 拖动）、`DESK-RT-06`（有窗口 Vulkan/DX12 最大化／最小化恢复／无边框拖边呈现）。独立会话复现入口：`.\scripts\run-editor.bat --project . --scene assets/tilemap-rule-tile/scenes/Main.mscene.ron`，逐步操作与完整逐项矩阵见 `tmp/docs-artifacts/testing-batches/tilemap-rule-tile/task-0f11d7a2/task_39ba9d13-walkthrough-receipt.md`。此项为走查回执登记，不新增功能任务批次计数。
+
+## v2 批次 10 · Canvas 内容自适应与滚动范围更新（`task_6da3ef43`）
+
+固定候选 `f1f34447eedcde60f93beb1209cf059deda66909`，通过 `3d4b9c6` 合入 `rewrite/v2`。共享基线 `2e4ef06` 使用 `MSCENE14`。归档 `bffc788`、文字缓存 `de92fd9`（来自 `a77c6f7`）、逐轴求解 `e5ae6fe`、Inspector 与 Scene 编辑 `40ad04d`、夹具 `28f9565` 合计一个功能。`28f9565` 已包含 `d55910d` 的生产输入回放和窄栏断言。依据 [Fitter 系统规格](designs/canvas-content-fit.md) 与 [Fitter 界面交互规格](designs/canvas-content-fit-ue.md)。
+
+- `crates/me-scene/src/format*` 写入 `MSCENE15`，读取 v2～v14。冻结 v14 粒子夹具迁移并写成 v15 后重开，与内存中的迁移结果逐字段一致。Fitter 配置与原 `RectTransform` 在 RON、二进制、快照和 Prefab 反序列化及实例化中保留。旧布局、光照、焦点、Tilemap 和粒子等场景格式定向共 61 项通过。
+- `crates/me-ui/src/{text,auto_layout}.rs` 与 `crates/me-ui-bridge/src/canvas_{content_fit,fit_scroll,input,draw}.rs` 共用整形度量，按 X 测量／排布、Y 测量／排布和滚动钳制更新同一布局帧。父组按轴优先，分别诊断冲突、拉伸环路和 ScreenSpace 根 Fitter。双端绘制、裁剪和命中均消费求解结果。
+- `crates/me-editor/src/{canvas_content_fit_ui,canvas_layout_actions,rect_tool_layout,headless_canvas}.rs` 接通挂载、快捷设置、逐轴锁定、修复、停用和原子烘焙。`assets/canvas-content-fit/` 的资产与 `.meta` 14 对，GUID 唯一。`scripts/verify-canvas-content-fit.py` 验证固定场景及旧入口。
+
+| 验收范围 | 固定候选实测 |
+| --- | --- |
+| F1～F4 | Editor F1～F11 均通过。字形为 1／2／4 行，Content 高度为 250／270／310 px。停在顶部时增减尾项偏移稳定，视口缩放保留作者尺寸。 |
+| F5～F6 | 当帧 `110 → 40` 后 `(160,170)` 从蓝色 `Item_2` 切为绿色 `Item_1`。当帧 `110 → 0` 后 `(160,120)` 命中红色 `Item_0`，`(160,170)` 无命中。窄窗裁剪边界 `(100,209)` 红色，`(100,210)` 黑色。 |
+| F7～F11 | 冲突及环路修复、ScreenSpace 根阻断和 WorldSpace 根适配通过。关闭 Fitter 恢复作者尺寸，烘焙前／后／单次撤销的屏幕矩形一致。固定锚点 `size_delta.y` 为 `300 → 270 → 300`，拉伸锚点为 `140 → 110 → 140`。Play／Stop 恢复文本、激活态、滚动、RectTransform、选中、脏标记和撤销历史。`880×640` 下 Inspector 实测 `200 px`，保存重开及侧车通过。 |
+| 双端及旧入口 | Windows dev，AMD Radeon RX 6800 XT／Vulkan。验收脚本 20 项通过、0 失败，含 Player 14 次回放和 7 组 RGB 像素零差异。旧自动布局 Editor 16 项及 Player 像素与点击通过，旧 Canvas 遮罩输入 Editor 9 项、Player 4 项通过。 |
+
+在固定候选检出中执行下列命令。`MENGINE_BUILD_ID` 为完整候选 SHA，`CARGO_PROFILE_DEV_DEBUG` 与 `CARGO_PROFILE_TEST_DEBUG` 均为 `0`。
+
+```powershell
+cargo build --locked --offline -p me-editor -p me-player -p me-cli --message-format=short
+python scripts/verify-canvas-content-fit.py target/debug/me-editor.exe target/debug/me-player.exe
+cargo test --locked --offline -q -p me-scene --lib format -- --test-threads=1
+cargo test --locked --offline -q -p me-ui -p me-ui-bridge --lib -- --test-threads=1
+cargo test --locked --offline -q -p me-editor canvas_content_fit -- --test-threads=1
+cargo test --locked --offline -q -p me-editor rect_tool::layout_tests -- --test-threads=1
+cargo test --locked --offline -q -p me-cli --test particle_build -- --test-threads=1
+python assets/particles-2d/verify.py --editor target/debug/me-editor.exe --player target/debug/me-player.exe --output tmp/docs-artifacts/task_6da3ef43-particles --skip-legacy
+python scripts/verify-rule-tile.py --binary-dir target/debug --candidate $env:MENGINE_BUILD_ID --build-number $env:MENGINE_BUILD_ID
+```
+
+上述命令均退出 `0`。共享 UI 测试 44＋42 通过，Editor Fitter 与手柄筛选分别为 8 与 7 通过（交集 1 项），CLI 粒子打包 1 项通过。架构检查 22 个 crate、0 错、13 条既有行数软提示，提交门禁及夹具侧车检查通过。
+
+**批次 10 正式计数 3/3，受影响的后台自动化回归通过。** 范围为粒子双端集成 `f3926be`、RuleTile `7deffe0` 和本次 Fitter `f1f3444`。同候选粒子 Editor 8 项通过，16 组双端抓帧零差异，旧 Canvas／3D 路径复用本批其他入口。RuleTile 双端像素、坏切片拒绝、静态瓦片及 Windows 包通过，包内 Player 从 `MSCENE15` 启动。原生键鼠、跨窗焦点和 DPI、系统 IME、人工视觉、其他 GPU／后端及旧瓦片附加探针 ARC-01／GPU-01 保留待测。
+
+证据目录 `tmp/docs-artifacts/task_6da3ef43/` 内的 `binaries.json` 记录三端 SHA-256 和构建 ID，`steps.jsonl` 记录命令与退出码，`fit/report.json`、`particle/summary.json`、`rule-tile/summary.json` 保存结果。临时编译、原始抓帧与导出包已回收。
