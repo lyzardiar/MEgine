@@ -204,9 +204,11 @@ fn build_vp_breadcrumb(tree: &mut UiTree, state: &EditorState) -> UiNodeId {
 }
 
 fn build_game_toolbar(tree: &mut UiTree, state: &EditorState, pixel: &Result<Option<me_render::PixelPerfectLayout>, &'static str>, width: f32, hidden: usize) -> UiNodeId {
-    let compact = width < 520.0;
+    let has_pixel_status = !matches!(pixel, Ok(None));
+    let compact = width < if hidden == 0 { 520.0 } else if has_pixel_status { 720.0 } else { 640.0 };
     let narrow = width < 360.0;
-    let bar = kit::row(tree, "GameToolbar", GAME_BAR_H, if narrow { 4.0 } else { 6.0 }, [8.0, 8.0]);
+    let gap = if narrow { 4.0 } else if hidden > 0 && width < 440.0 { 5.0 } else { 6.0 };
+    let bar = kit::row(tree, "GameToolbar", GAME_BAR_H, gap, [8.0, 8.0]);
     if !compact {
         let disp = kit::text(tree, "GameDisplayLbl", "Display 1", 11.5, pk::MUTED, FontKind::Sans, None);
         tree.add_child(bar, disp);
@@ -225,26 +227,28 @@ fn build_game_toolbar(tree: &mut UiTree, state: &EditorState, pixel: &Result<Opt
     );
     tree.add_child(bar, aspect);
     if hidden > 0 {
-        let caption = if width < 380.0 { format!("⚠ {hidden}") } else { format!("⚠ {hidden} Canvas Hidden") };
+        let caption = if width < 440.0 { format!("⚠ {hidden}") } else if compact { format!("⚠ {hidden} Hidden") } else { format!("⚠ {hidden} Canvas Hidden") };
         let badge = kit::text_btn(tree, state, "GameCanvasDiagBtn", None, &caption, false, 22.0, true, false, pk::WARN);
         tree.add_child(bar, badge);
     }
+    let compact_pixel = if hidden > 0 { compact } else { width < 480.0 };
     let badge = match pixel {
-        Ok(Some(layout)) => Some((if width < 480.0 { format!("{}×", layout.scale) } else { format!("Pixel Perfect {}×", layout.scale) }, pk::IC_CANVAS)),
-        Err(_) => Some((if width < 480.0 { "PP unavailable".into() } else { "Pixel Perfect unavailable".into() }, pk::WARN)),
+        Ok(Some(layout)) => Some((if compact_pixel { format!("{}×", layout.scale) } else { format!("Pixel Perfect {}×", layout.scale) }, pk::IC_CANVAS)),
+        Err(_) => Some((if compact_pixel { "PP unavailable".into() } else { "Pixel Perfect unavailable".into() }, pk::WARN)),
         Ok(None) => None,
     };
-    if let Some((caption, color)) = badge.filter(|_| hidden == 0 || width >= 300.0) {
+    if let Some((caption, color)) = badge.filter(|_| hidden == 0 || width >= 380.0) {
         let label = kit::text(tree, "GamePixelPerfectStatus", &caption, 11.0, color, FontKind::SansSemibold, None);
         tree.add_child(bar, label);
     }
     let sp = kit::spacer(tree, "GameToolbar::sp");
     tree.add_child(bar, sp);
+    let icon_only = width < if hidden > 0 { 260.0 } else { 220.0 };
     for (id, label, icon, active) in [
         ("GameMaxOnPlayBtn", if compact { "Max" } else { "Maximize On Play" }, narrow.then_some(ic::MAXIMIZE_2), state.game_maximize_on_play),
         ("GameMuteBtn", "Mute Audio", compact.then_some(ic::BELL), state.game_mute_audio),
-        ("GameStatsBtn", "Stats", (width < 220.0).then_some(ic::ACTIVITY), state.game_show_stats),
-        ("GameGizmosBtn", "Gizmos", (width < 220.0).then_some(ic::EYE), state.game_show_gizmos),
+        ("GameStatsBtn", "Stats", icon_only.then_some(ic::ACTIVITY), state.game_show_stats),
+        ("GameGizmosBtn", "Gizmos", icon_only.then_some(ic::EYE), state.game_show_gizmos),
     ] {
         if narrow && id == "GameMuteBtn" { continue; }
         let color = if active { pk::PINK } else { pk::TEXT };

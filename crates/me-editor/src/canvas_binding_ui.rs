@@ -133,19 +133,25 @@ pub(crate) fn build_canvas(tree: &mut UiTree, app: &App, state: &EditorState, bo
         CanvasIssue::InvalidCanvasTransform => ("Check world size, scale and PPU.", Some(("CanvasFixWorldSizeBtn", "Set 200 × 120"))),
         CanvasIssue::InvalidProjection => ("Check the camera projection.", None),
     };
-    let wrap_width = inspector_available_width(tree, body) - 20.0;
+    wrapped_label(tree, banner, "CanvasStatusBanner::help", message, pk::TEXT, inspector_available_width(tree, body) - 20.0);
+    if let Some((id, caption)) = fix { action(tree, state, banner, id, caption); }
+}
+
+pub(crate) fn wrapped_label(tree: &mut UiTree, parent: UiNodeId, id: &str, message: &str, color: [f32; 4], wrap_width: f32) {
     let mut line = String::new();
+    let mut index = 0;
+    let line_id = |index| if index == 0 { id.to_owned() } else { format!("{id}::line_{index}") };
     for word in message.split_whitespace() {
         let next = if line.is_empty() { word.to_owned() } else { format!("{line} {word}") };
         if !line.is_empty() && kit::measure(&next, 11.0, FontKind::Sans) > wrap_width {
-            label(tree, banner, "CanvasStatusBanner::help", &line, pk::TEXT);
+            label(tree, parent, &line_id(index), &line, color);
+            index += 1;
             line = word.to_owned();
         } else {
             line = next;
         }
     }
-    label(tree, banner, "CanvasStatusBanner::help", &line, pk::TEXT);
-    if let Some((id, caption)) = fix { action(tree, state, banner, id, caption); }
+    label(tree, parent, &line_id(index), &line, color);
 }
 
 pub(crate) fn rotation(tree: &mut UiTree, state: &EditorState, body: UiNodeId, rect: RectTransform, continuous: bool) {

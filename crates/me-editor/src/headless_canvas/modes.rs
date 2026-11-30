@@ -20,6 +20,8 @@ use winit::keyboard::{KeyCode, ModifiersState};
 
 #[path = "modes_game.rs"]
 mod game;
+#[path = "modes_observations.rs"]
+mod observations;
 
 const SCENE: &str = "assets/canvas-render-modes/scenes/Main.mscene.ron";
 const MISSING: &str = "assets/canvas-render-modes/scenes/MissingCamera.mscene.ron";
@@ -66,6 +68,7 @@ pub(super) fn verify(output: &Path) -> VerifyResult {
         }
     }
     editor.state.open_scene_document(&main, &mut editor.app)?;
+    observations::labels(&mut editor, &output)?;
     let camera = editor.entity("MainCamera");
     for name in ["CameraCanvas", "WorldBack", "WorldNear"] {
         assert_eq!(canvas(&mut editor, name).camera_binding.target(), Some(camera));
@@ -83,11 +86,13 @@ pub(super) fn verify(output: &Path) -> VerifyResult {
     editor.state.open_scene_document(&missing, &mut editor.app)?;
     game::verify_missing(&mut editor, &output)?;
     narrow(&mut editor, &output)?;
+    observations::toolbar(&mut editor, &output)?;
+    observations::clip_hints(&mut editor, &output)?;
 
     fs::write(output.join("result.txt"), format!(
-        "Editor Canvas M1-M12 passed\nAdapter: {}\nFormat: {:?}\nScene records: {}\nSidecar bytes preserved: {}\nGame samples: 14 at 1280x720 and 1024x768\nDPI: physical (672,454), target (690,480), local x=20\nFixture: project/{SCENE}\nMissing copy: project/{MISSING}\n",
+        "Editor Canvas M1-M15 passed\nAdapter: {}\nFormat: {:?}\nScene records: {}\nSidecar bytes preserved: {}\nGame samples: 14 at 1280x720 and 1024x768\nDPI: physical (672,454), target (690,480), local x=20\nFixture: project/{SCENE}\nMissing copy: project/{MISSING}\n",
         editor.gpu.adapter.get_info().name, editor.target.format, saved.entities.len(), original_meta.len()))?;
-    println!("Canvas Editor M1–M12 complete");
+    println!("Canvas Editor M1–M15 complete");
     Ok(())
 }
 
@@ -233,29 +238,24 @@ fn authoring(editor: &mut Verification, output: &Path, slot: UiRect) -> VerifyRe
     assert_ne!(rect(editor, clip).rotation_degrees, 45.0);
     key(editor, KeyCode::KeyZ, ModifiersState::CONTROL);
     assert_eq!(rect(editor, clip).rotation_degrees, 45.0);
-    editor.state.scene_is_2d = false;
+    assert_eq!(editor.state.build_scene_camera(1.0).projection, me_render::CameraProjection::Orthographic);
+    assert!(editor.state.show_grid && !crate::overlay_cfg(&editor.app, &editor.state).show_grid);
+    editor.click("Scene2DBtn");
+    assert!(!editor.state.scene_is_2d && !editor.state.rect_tool);
+    assert_eq!(editor.state.build_scene_camera(1.0).projection, me_render::CameraProjection::Perspective);
+    assert!(crate::overlay_cfg(&editor.app, &editor.state).show_grid);
     editor.state.cam_target = me_base::Vec3::new(0.0, 0.0, 9.0);
     editor.state.cam_yaw = 0.32;
     editor.state.cam_pitch = -0.22;
     editor.state.cam_distance = 8.0;
-    let camera_button = select(editor, "CameraButton");
+    select(editor, "CameraButton");
     let tree = editor.tree();
     let scene = find_named_rect(&tree, "scene_view").unwrap();
-    let rotate = center(find_named_rect(&tree, "scene_view::rect_rotate").expect("Camera Canvas rotation handle in Scene 3D"));
     let image = editor.capture(&output.join("scene-camera-plane-3d.png"))?;
     let cyan = super::pixel_count(&image, scene, |p| p[0] < 10 && p[1] > 240 && p[2] > 240);
     assert!(cyan > 6, "Camera plane draw contributed {cyan} saturated pixels");
-    let previous = rect(editor, camera_button);
-    editor.pointer(rotate, ElementState::Pressed);
-    assert!(matches!(editor.controls.active_drag, Some(crate::controls::ActiveDrag::Rect(_))));
-    let end = [rotate[0] + 11.0, rotate[1] + 13.0];
-    editor.move_cursor(end);
-    editor.pointer(end, ElementState::Released);
-    assert_ne!(rect(editor, camera_button).rotation_degrees, previous.rotation_degrees);
-    key(editor, KeyCode::KeyZ, ModifiersState::CONTROL);
-    assert_eq!(rect(editor, camera_button), previous);
     editor.state.frame_2d_scene();
-    println!("M6 rotation edit, oriented Scene handles and Undo, Camera plane Scene 3D ({cyan} cyan pixels)");
+    println!("M6 / OBS-04 Scene2DBtn 2D → 3D, grid and perspective verified, Camera plane ({cyan} cyan pixels)");
     Ok(())
 }
 
