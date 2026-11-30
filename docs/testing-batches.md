@@ -462,6 +462,12 @@ python "$proof/../../task_126ce689/verify-atlas.py" --bin $bin --candidate c85a7
 
 沿用 NATIVE-01～04 队列验证实际焦点、跨屏 DPI、窗口／Dock 拖动、物理键鼠及 IME。DX12／FXC 旧 PBR 路径保留在相应后端验证队列。
 
+##### Sprite 切片与导入器界面补充（`subtask_2b835b45`）
+
+变更位于 `crates/me-editor/src/` 的 Sprite Importer、Sprite Editor、Dock／Project 输入、草稿确认和后台验收入口。覆盖 200 逻辑像素 Inspector、697／464 逻辑像素切片页、150% DPI 物理 1:1、键盘焦点和草稿退出动作。RX 6800 XT／Vulkan 后台验收中，两处预览实测 48×32 源图占 48×32 物理像素，红色测试条保持 8 像素。切换资产、两条 Dock 关闭路径、侧车冲突保留及无效输入禁用 Apply 通过，保存保持源 GUID、切片 ID 和分配高水位。
+
+在本地分支运行 `cargo run --locked --offline -p me-editor -- --nographics --verify-sprite-slice-ue ../slice/run`，以及 `--verify-sprite-atlas-editor`、`--verify-project-sprite-slices`、`--verify-canvas-narrow`，均退出 0。Editor 严格 Clippy 通过，Game 键盘捕获测试 3 通过、0 失败。复现命令和证据在 `tmp/docs-artifacts/task_5d03f881/slice/receipt.md`。作为 `task_5d03f881` 的切片侧补充记录，待统一候选合并后复验图集共用草稿入口、Windows 原生跨屏 DPI 和物理输入。
+
 ### v2 批次 7 · 原生 Hub 工程管理与启动（`task_d874b949`）
 
 - 实现候选 `9e0cef104c1bb05abfe23456b66d5e16c357cc69`，Windows x64 构建 ID `hub-d874b949-win64-r1`。变更位于 `crates/me-hub/`、`crates/me-project/`、`crates/me-cli/src/`、`crates/me-editor/src/`、`crates/me-player/src/` 及 `crates/me-asset/src/sprite_index.rs`。切片索引与 Editor 资产树接入旧工程平铺挂载。引擎清单由同构建的 `me-hub engine describe` 生成。

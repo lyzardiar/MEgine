@@ -196,10 +196,11 @@ impl CanvasPreview {
         let image = preview.texture;
         let (pivot, filter) = state.sprite_import.as_ref().filter(|draft| draft.path() == path)
             .map_or((preview.pivot, preview.filter), |draft| (draft.settings.pivot, draft.settings.filter_mode));
-        let rect = crate::sprite_importer::preview_image_rect(state, path, image.size, size, is_editor);
+        let rect = crate::sprite_importer::physical_image_rect(state, path, image.size, size, is_editor);
         let output = self.views.entry(id).or_default();
         checkerboard(output, size);
-        output.push(OrderedQuad::sprite(rect, [0.0, 0.0, 1.0, 1.0], [1.0; 4], image.texture, sprite_filter(filter), None));
+        let one_to_one = state.sprite_import.as_ref().is_some_and(|draft| draft.path() == path && draft.preview(is_editor).zoom == Some(1.0));
+        output.push(OrderedQuad::sprite(rect, [0.0, 0.0, 1.0, 1.0], [1.0; 4], image.texture, if one_to_one { QuadFilter::Nearest } else { sprite_filter(filter) }, None));
         if !is_editor {
             let [x, y, w, h] = rect;
             let pivot = [x + pivot[0] * w, y + (1.0 - pivot[1]) * h];

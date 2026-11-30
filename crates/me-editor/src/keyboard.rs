@@ -40,6 +40,7 @@ pub fn push_text(state: &mut EditorState, s: &str) {
         FocusedInput::AssetSearch => state.asset_search.push_str(s),
         FocusedInput::ProjectSearch => state.project_search.push_str(s),
         FocusedInput::ConsoleSearch => state.console_search.push_str(s),
+        FocusedInput::SpriteSliceSearch => if let Some(draft) = &mut state.sprite_import { draft.search.push_str(s); draft.list_scroll = 0.0; },
         FocusedInput::None => {}
     }
 }
@@ -59,11 +60,25 @@ impl EditorInputController {
         self.route_key(EditorKeyInput { code, pressed: event.state.is_pressed(), repeat: event.repeat, text: event.text.as_deref() }, state, app, renderer);
     }
 
-    pub(crate) fn route_key(&mut self, input: EditorKeyInput<'_>, state: &mut EditorState, app: &mut App, renderer: Option<&mut SceneRenderer>) {
+    pub(crate) fn route_key(&mut self, input: EditorKeyInput<'_>, state: &mut EditorState, app: &mut App, mut renderer: Option<&mut SceneRenderer>) {
         let EditorKeyInput { code, pressed, repeat, text } = input;
         let ctrl = self.modifiers.control_key();
         let shift = self.modifiers.shift_key();
         let alt = self.modifiers.alt_key();
+        if state.sprite_pending.is_some() {
+            if pressed && !repeat {
+                match code {
+                    Some(KeyCode::Escape) => crate::sprite_draft_navigation::stay(state),
+                    Some(KeyCode::Tab) if !ctrl && !alt => { crate::sprite_slice_layout::tab_target(state, shift); }
+                    Some(KeyCode::Enter | KeyCode::Space) => {
+                        let name = state.sprite_focus.clone().unwrap_or_else(|| "SpriteDraftStay".into());
+                        crate::sprite_draft_navigation::command(&name, state, app, renderer);
+                    }
+                    _ => {}
+                }
+            }
+            return;
+        }
         if let Some(code) = code {
             // Capture ownership follows the physical key even if modifiers or panels change before release.
             if repeat && self.editor_shortcut_keys.contains(&code) { return; }
@@ -89,6 +104,23 @@ impl EditorInputController {
             return;
         }
 
+        if code == Some(KeyCode::Tab) && !ctrl && !alt && matches!(state.focus_panel, FocusPanel::SpriteEditor | FocusPanel::SpriteImporter) {
+            if pressed && state.open_menu != OpenMenu::None && state.sprite_focus.is_some() { state.close_menus(); }
+            if pressed {
+                finish_text_focus(state, app);
+                if let Some(name) = crate::sprite_slice_layout::tab_target(state, shift)
+                    && (name.starts_with("CanvasEdit_") || name == "SpriteSliceSearchInput")
+                { crate::sprite_importer::handle_command(&name, state, app); }
+                self.editor_shortcut_keys.insert(KeyCode::Tab);
+            }
+            return;
+        }
+        if matches!(code, Some(KeyCode::Enter | KeyCode::Space)) && pressed && !repeat && !ctrl && !alt
+            && state.focused_input == FocusedInput::None && state.open_menu == OpenMenu::None
+            && matches!(state.focus_panel, FocusPanel::SpriteEditor | FocusPanel::SpriteImporter)
+            && let Some(name) = state.sprite_focus.clone()
+            && crate::control_actions::handle_unity_command(&name, state, app, renderer.as_deref_mut())
+        { return; }
         if code == Some(KeyCode::Tab) && pressed && !ctrl && !alt && state.open_menu == OpenMenu::None
             && state.focus_panel == FocusPanel::Inspector
             && matches!(state.focused_input, FocusedInput::None | FocusedInput::InspectorCanvas)
@@ -116,6 +148,7 @@ impl EditorInputController {
                         FocusedInput::AssetSearch => { state.asset_search.pop(); state.assets_scroll = 0.0; }
                         FocusedInput::ProjectSearch => { state.project_search.pop(); state.project_scroll = 0.0; }
                         FocusedInput::ConsoleSearch => { state.console_search.pop(); }
+                        FocusedInput::SpriteSliceSearch => if let Some(draft) = &mut state.sprite_import { draft.search.pop(); draft.list_scroll = 0.0; },
                         FocusedInput::None => {}
                     }
                     return;
@@ -292,6 +325,11 @@ impl EditorInputController {
             KeyCode::Space if shift && state.focused_input == FocusedInput::None => state.toggle_maximize_focused_panel(),
             KeyCode::Escape => {
                 if self.cancel_sprite_asset_drag(state) { return true; }
+                if matches!(self.active_drag, Some(ActiveDrag::SpriteSlice(_))) {
+                    if let Some(ActiveDrag::SpriteSlice(drag)) = self.active_drag.take() { crate::sprite_slice_editor::cancel_drag(state, &drag); }
+                    return true;
+                }
+                if !state.game_input.captured && crate::sprite_slice_editor::cancel_tool(state) { return true; }
                 if state.focused_input != FocusedInput::None {
                     state.focused_input = FocusedInput::None;
                     state.rename_entity = None;
@@ -354,7 +392,7 @@ fn focus_panel(state: &mut EditorState, app: &mut App, panel: FocusPanel, id: &s
         _ => {}
     }
     if panel != FocusPanel::Game && state.game_input.captured { state.release_game_input(); }
-    state.focus_panel = panel;
+    state.focus_panel = if panel == FocusPanel::Inspector && crate::sprite_importer::inspector_has_sprite(state) { FocusPanel::SpriteImporter } else { panel };
     state.open_dock_panel(id, title, siblings);
 }
 

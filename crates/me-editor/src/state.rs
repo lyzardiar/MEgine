@@ -37,6 +37,7 @@ pub enum FocusedInput {
     AssetSearch,
     ProjectSearch,
     ConsoleSearch,
+    SpriteSliceSearch,
 }
 
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
@@ -51,6 +52,8 @@ pub enum FocusPanel {
     Console,
     Timeline,
     Animator,
+    SpriteEditor,
+    SpriteImporter,
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -133,6 +136,12 @@ pub struct EditorState {
     pub(crate) canvas_picker_page: usize,
     pub(crate) canvas_pick_modifiers: [bool; 2],
     pub(crate) canvas_replace_draft: bool,
+    pub(crate) sprite_pending: Option<crate::sprite_draft_navigation::PendingDraft>,
+    pub(crate) sprite_focus: Option<String>,
+    pub(crate) sprite_import_scroll: f32,
+    pub(crate) sprite_import_scroll_max: Cell<f32>,
+    pub(crate) sprite_dpi: Cell<f32>,
+    pub(crate) sprite_tab_order: RefCell<Vec<crate::sprite_slice_layout::FocusTarget>>,
     pub(crate) sprite_import: Option<crate::sprite_importer::SpriteImportDraft>,
     pub(crate) sprite_atlas: Option<crate::sprite_atlas_ui::AtlasDraft>,
     pub(crate) project_sprite_slice: u32,
@@ -330,6 +339,12 @@ impl EditorState {
             canvas_picker_page: 0,
             canvas_pick_modifiers: [false; 2],
             canvas_replace_draft: false,
+            sprite_pending: None,
+            sprite_focus: None,
+            sprite_import_scroll: 0.0,
+            sprite_import_scroll_max: Cell::new(0.0),
+            sprite_dpi: Cell::new(1.0),
+            sprite_tab_order: RefCell::new(Vec::new()),
             sprite_import: None,
             sprite_atlas: None,
             project_sprite_slice: 0,
@@ -515,10 +530,11 @@ impl EditorState {
             FocusPanel::Game => ("game_view", "Game"),
             FocusPanel::Hierarchy => ("hierarchy", "Hierarchy"),
             FocusPanel::Project | FocusPanel::Assets => ("project", "Project"),
-            FocusPanel::Inspector => ("inspector", "Inspector"),
+            FocusPanel::Inspector | FocusPanel::SpriteImporter => ("inspector", "Inspector"),
             FocusPanel::Console => ("console", "Console"),
             FocusPanel::Timeline => ("timeline", "Timeline"),
             FocusPanel::Animator => ("animator", "Animator"),
+            FocusPanel::SpriteEditor => ("sprite_editor", "Sprite Editor"),
         };
         self.dock.toggle_maximize(DockTab::new(id, title, id != "scene_view"));
         self.log(

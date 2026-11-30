@@ -140,11 +140,9 @@ pub(crate) fn dispatch_right_click(
         return;
     }
     if let Some(i) = name.strip_prefix("ProjItem_").and_then(|s| s.parse::<usize>().ok()) {
-        state.focus_panel = FocusPanel::Project;
         if let Some(e) = state.project_items().get(i).cloned() {
-            crate::control_actions::inspect_asset(state, e.path);
+            select_asset_context(state, app, e.path, e.is_dir);
         }
-        state.open_menu = OpenMenu::ProjectContext;
         return;
     }
     if let Some(i) = name
@@ -152,14 +150,9 @@ pub(crate) fn dispatch_right_click(
         .or_else(|| name.strip_prefix("AssetRow_"))
         .and_then(|s| s.parse::<usize>().ok())
     {
-        state.focus_panel = FocusPanel::Project;
         if let Some(e) = state.asset_index.get(i).cloned() {
-            if e.is_dir {
-                state.open_folder(e.path.clone());
-            }
-            crate::control_actions::inspect_asset(state, e.path);
+            select_asset_context(state, app, e.path, e.is_dir);
         }
-        state.open_menu = OpenMenu::ProjectContext;
         return;
     }
     if let Some(bits) = name.strip_prefix("EntityRow_").and_then(|s| s.parse::<u64>().ok()) {
@@ -222,6 +215,11 @@ pub(crate) fn commit_transform_drag(
     }
 }
 
+fn select_asset_context(state: &mut EditorState, app: &mut App, path: std::path::PathBuf, folder: bool) {
+    use crate::sprite_draft_navigation::{AssetSelection, PendingAction, request};
+    request(state, app, None, PendingAction::Select { path, mode: AssetSelection::Context { folder }, slice: 0, focus: FocusPanel::Project });
+}
+
 pub(crate) fn sync_focus_panel_from_tab(state: &mut EditorState, tab_id: &str) {
     state.focus_panel = match tab_id {
         "scene_view" => FocusPanel::Scene,
@@ -229,9 +227,11 @@ pub(crate) fn sync_focus_panel_from_tab(state: &mut EditorState, tab_id: &str) {
         "hierarchy" => FocusPanel::Hierarchy,
         "project" => FocusPanel::Project,
         "console" => FocusPanel::Console,
+        "inspector" if crate::sprite_importer::inspector_has_sprite(state) => FocusPanel::SpriteImporter,
         "inspector" => FocusPanel::Inspector,
         "timeline" => FocusPanel::Timeline,
         "animator" => FocusPanel::Animator,
+        "sprite_editor" => FocusPanel::SpriteEditor,
         _ => state.focus_panel,
     };
 }

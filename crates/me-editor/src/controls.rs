@@ -122,6 +122,7 @@ impl EditorInputController {
         let dx = x - self.cursor_px[0];
         let dy = y - self.cursor_px[1];
         self.cursor_px = [x, y];
+        if state.sprite_pending.is_some() { return; }
 
         if let Some(t) = tree {
             update_menu_hover(t, x, y, state);
@@ -138,6 +139,7 @@ impl EditorInputController {
         };
 
         match drag {
+            ActiveDrag::SpriteSlice(drag) => crate::sprite_slice_editor::update_drag(state, &drag, [x, y]),
             ActiveDrag::SceneRmbFly { start_pos, rect, mut moved } => {
                 if !moved && ((x - start_pos[0]).hypot(y - start_pos[1]) >= 3.5) {
                     moved = true;
@@ -185,7 +187,6 @@ impl EditorInputController {
                 if let Some(ActiveDrag::SpriteAsset { moved, .. }) = &mut self.active_drag { *moved = crossed; }
                 state.sprite_drop_hint = crossed && state.scene_is_2d && tree.is_some_and(|tree| hover_name(tree, x, y) == "scene_view");
             }
-            ActiveDrag::SpriteSlice(_) => {}
             ActiveDrag::HierReparent { entity, start, mut active, camera_canvas } => {
                 if !active && (y - start[1]).hypot(x - start[0]) > 5.0 {
                     active = true;
@@ -279,14 +280,31 @@ impl EditorInputController {
     }
 
     pub fn handle_wheel(&mut self, delta: MouseScrollDelta, tree: Option<&UiTree>, state: &mut EditorState, app: &mut App) {
+        if state.sprite_pending.is_some() { return; }
         let scroll = match delta { MouseScrollDelta::LineDelta(_, y) => y, MouseScrollDelta::PixelDelta(p) => p.y as f32 / 36.0 };
         if let Some(tree) = tree {
             let [x, y] = self.cursor_px;
-            if let Some(rect) = find_named_rect(tree, "SpriteSliceCanvas").filter(|rect| rect.contains(x, y)) {
-                crate::sprite_slice_editor::zoom(state, rect, self.cursor_px, scroll);
+            for (id, editor) in [("SpriteSliceCanvas", true), ("SpritePreviewBox", false)] {
+                if let Some(rect) = find_named_rect(tree, id).filter(|rect| rect.contains(x, y)) {
+                    crate::sprite_importer::zoom_preview(state, rect, self.cursor_px, scroll, editor);
+                    return;
+                }
+            }
+            if find_named_rect(tree, "SpriteImporterBody").is_some_and(|rect| rect.contains(x, y)) {
+                state.sprite_import_scroll = (state.sprite_import_scroll - scroll * 24.0).clamp(0.0, state.sprite_import_scroll_max.get());
                 return;
             }
-            if ["SpriteSliceProperties", "SpriteAtlasBody", "SpriteImporterBody"].iter().any(|name| find_named_rect(tree, name).is_some_and(|rect| rect.contains(x, y))) {
+            if let Some(draft) = &mut state.sprite_import {
+                if find_named_rect(tree, "SpriteSliceProperties").is_some_and(|rect| rect.contains(x, y)) {
+                    draft.property_scroll = (draft.property_scroll - scroll * 24.0).clamp(0.0, draft.property_scroll_max.get());
+                    return;
+                }
+                if find_named_rect(tree, "SpriteSliceRows").is_some_and(|rect| rect.contains(x, y)) {
+                    draft.list_scroll = (draft.list_scroll - scroll * 22.0).clamp(0.0, draft.list_scroll_max.get());
+                    return;
+                }
+            }
+            if find_named_rect(tree, "SpriteAtlasBody").is_some_and(|rect| rect.contains(x, y)) {
                 let max = state.scroll_max.get()[3];
                 state.insp_scroll = (state.insp_scroll - scroll * 24.0).clamp(0.0, max);
                 return;
@@ -321,6 +339,14 @@ impl EditorInputController {
         app: &mut App,
         mut renderer: Option<&mut SceneRenderer>,
     ) {
+        if state.sprite_pending.is_some() {
+            self.active_drag = None;
+            state.sprite_drop_hint = false;
+            if button == MouseButton::Left && btn_state.is_pressed()
+                && let Some((name, _)) = tree.hit_test(self.cursor_px[0], self.cursor_px[1]).and_then(|id| resolve_hit(tree, id))
+            { crate::sprite_draft_navigation::command(&name, state, app, renderer); }
+            return;
+        }
         let sprite_drag = matches!(self.active_drag, Some(ActiveDrag::SpriteAsset { .. }));
         if sprite_drag && button != MouseButton::Left { return; }
         let sprite_release = sprite_drag && btn_state == ElementState::Released;
@@ -472,9 +498,8 @@ impl EditorInputController {
                     } else if let Some(key) = key
                         && state.project_slice_at(&hit) == Some((path.as_path(), key))
                     {
-                        state.focus_panel = FocusPanel::Project;
-                        crate::control_actions::inspect_asset(state, path);
-                        state.project_sprite_slice = key.slice_id;
+                        use crate::sprite_draft_navigation::{AssetSelection, PendingAction, request};
+                        request(state, app, renderer, PendingAction::Select { path, mode: AssetSelection::Inspect, slice: key.slice_id, focus: FocusPanel::Project });
                     }
                 }
                 _ => {}
@@ -489,10 +514,14 @@ impl EditorInputController {
             return;
         };
 
-        if name == "SpriteSliceCanvas" && matches!(button, MouseButton::Left | MouseButton::Middle) {
-            if state.focused_input == FocusedInput::InspectorCanvas { crate::inspector_2d_actions::commit_field(state, app); }
+        if matches!(name.as_str(), "SpriteSliceCanvas" | "SpritePreviewBox") && matches!(button, MouseButton::Left | MouseButton::Middle) {
+            crate::keyboard::finish_text_focus(state, app);
+            let editor = name == "SpriteSliceCanvas";
+            state.focus_panel = if editor { FocusPanel::SpriteEditor } else { FocusPanel::SpriteImporter };
+            state.sprite_focus = Some(name);
             state.close_menus();
-            self.active_drag = crate::sprite_slice_editor::begin_drag(state, rect, self.cursor_px, button == MouseButton::Middle).map(|drag| ActiveDrag::SpriteSlice(Box::new(drag)));
+            if state.game_input.captured { state.release_game_input(); }
+            self.active_drag = crate::sprite_slice_editor::begin_drag(state, rect, self.cursor_px, button == MouseButton::Middle, editor).map(|drag| ActiveDrag::SpriteSlice(Box::new(drag)));
             return;
         }
 
@@ -532,7 +561,7 @@ impl EditorInputController {
 
         if !matches!(
             name.as_str(),
-            "AgentPromptInput" | "HierarchySearchInput" | "HierRenameInput" | "ProjRenameInput" | "InspEntityName" | "AssetSearchInput" | "ProjectSearchInput" | "ConsoleSearchInput"
+            "AgentPromptInput" | "HierarchySearchInput" | "HierRenameInput" | "ProjRenameInput" | "InspEntityName" | "AssetSearchInput" | "ProjectSearchInput" | "ConsoleSearchInput" | "SpriteSliceSearchInput"
         ) && !name.starts_with("Scrub_") && !(name.strip_prefix("CanvasEdit_").is_some_and(|field| state.numeric_field.as_deref() == Some(field)))
         {
             crate::keyboard::finish_text_focus(state, app);

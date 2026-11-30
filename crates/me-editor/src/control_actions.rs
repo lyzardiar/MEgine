@@ -3,6 +3,7 @@
 use crate::inspector_actions::{apply_inspector_slider, handle_inspector_command};
 use crate::panels::SCENE_ROOT_KEY;
 use crate::project_panel::{LIST_MODE_ZOOM, ZOOM_MAX, ZOOM_MIN};
+use crate::sprite_draft_navigation::{AssetSelection, PendingAction, request};
 use crate::state::{
     AssetFavorite, AssetTypeFilter, EditorLayout, EditorState, FocusPanel, FocusedInput, GameAspect, HandlePivot,
     HandleSpace, OpenMenu, ViewportTab,
@@ -56,25 +57,12 @@ pub fn click_asset(
     path: PathBuf,
     is_dir: bool,
     dbl: bool,
+    focus: FocusPanel,
     app: &mut App,
     renderer: Option<&mut SceneRenderer>,
 ) {
-    if is_dir {
-        state.selected_asset = None;
-        state.open_folder(path.clone());
-        if dbl {
-            toggle_dir(state, path);
-        }
-    } else if dbl {
-        state.open_asset(&path, app, renderer);
-    } else {
-        if let Some(parent) = path.parent()
-            && state.current_dir != parent
-        {
-            state.open_folder(parent.to_path_buf());
-        }
-        inspect_asset(state, path);
-    }
+    let mode = if is_dir { AssetSelection::Folder { toggle: dbl } } else if dbl { AssetSelection::Open } else { AssetSelection::Inspect };
+    request(state, app, renderer, PendingAction::Select { path, mode, slice: 0, focus });
 }
 
 pub(crate) fn inspect_asset(state: &mut EditorState, path: PathBuf) {
@@ -101,7 +89,8 @@ pub fn handle_unity_command(
     app: &mut App,
     mut renderer: Option<&mut SceneRenderer>,
 ) -> bool {
-    if handle_dock_widget_command(name, state)
+    if crate::sprite_draft_navigation::command(name, state, app, renderer.as_deref_mut())
+        || handle_dock_widget_command(name, state, app)
         || handle_inspector_command(name, state, app, renderer.as_deref_mut())
         || crate::sprite_importer::handle_command(name, state, app)
         || crate::sprite_atlas_ui::handle_command(name, state)
@@ -361,11 +350,9 @@ pub fn handle_unity_command(
     true
 }
 
-fn handle_dock_widget_command(name: &str, state: &mut EditorState) -> bool {
+fn handle_dock_widget_command(name: &str, state: &mut EditorState, app: &mut App) -> bool {
     if let Some((path, idx)) = parse_dock_tab_id(name, "DockClose_") {
-        if let Some(removed) = state.dock.close_tab(&path, idx) {
-            state.log("INFO", format!("Closed '{}' tab", removed.title));
-        }
+        request_close_tab(state, app, path, idx);
         return true;
     }
     if let Some((path, idx)) = parse_dock_tab_id(name, "DockMax_") {
@@ -382,7 +369,7 @@ fn handle_dock_widget_command(name: &str, state: &mut EditorState) -> bool {
         return true;
     }
     if let Some(wid) = name.strip_prefix("FloatClose_").and_then(|s| s.parse::<u64>().ok()) {
-        state.dock.floating.retain(|f| f.window_id != wid);
+        request(state, app, None, PendingAction::CloseFloating(wid));
         return true;
     }
     if let Some(wid) = name.strip_prefix("FloatRedock_").and_then(|s| s.parse::<u64>().ok()) {
@@ -428,11 +415,18 @@ fn handle_dock_widget_command(name: &str, state: &mut EditorState) -> bool {
         }
         "DockCtx_Close" => {
             if let Some((path, idx)) = state.context_dock_target.clone() {
-                let _ = state.dock.close_tab(&path, idx);
+                request_close_tab(state, app, path, idx);
             }
             true
         }
         _ => false,
+    }
+}
+
+fn request_close_tab(state: &mut EditorState, app: &mut App, group: String, index: usize) {
+    if !group.starts_with('f') && state.dock.total_main_tabs() <= 1 { return; }
+    if let Some(tab) = state.dock.get_tab(&group, index) {
+        request(state, app, None, PendingAction::CloseTab { group, index, tab: tab.id });
     }
 }
 
@@ -443,6 +437,12 @@ pub fn route_dynamic_click(
     app: &mut App,
     renderer: Option<&mut SceneRenderer>,
 ) {
+    if state.sprite_import.is_some()
+        && (matches!(other, "AssetDir_Root" | "ProjDir_Root" | "Fav_Models" | "Fav_Textures" | "Fav_Scenes" | "Fav_Materials" | "Fav_Scripts") || other.starts_with("Crumb_"))
+    {
+        request(state, app, renderer, PendingAction::ProjectCommand { name: other.into(), double: dbl });
+        return;
+    }
     match other {
         "Fold_Hierarchy" => { state.fold_hierarchy = !state.fold_hierarchy; return; }
         "Fold_SceneRoot" => { toggle_set(&mut state.collapsed_nodes, SCENE_ROOT_KEY); return; }
@@ -540,38 +540,16 @@ pub fn route_dynamic_click(
             toggle_dir(state, e.path.clone());
         }
     } else if let Some(i) = other.strip_prefix("AssetRow_").and_then(|s| s.parse::<usize>().ok()) {
-        state.focus_panel = FocusPanel::Assets;
         if let Some(e) = state.asset_index.get(i).cloned() {
-            click_asset(state, e.path, e.is_dir, dbl, app, renderer);
+            click_asset(state, e.path, e.is_dir, dbl, FocusPanel::Assets, app, renderer);
         }
     } else if let Some(i) = other.strip_prefix("ProjDir_").and_then(|s| s.parse::<usize>().ok()) {
-        state.focus_panel = FocusPanel::Project;
         if let Some(e) = state.asset_index.get(i).cloned() {
-            if e.is_dir {
-                state.selected_asset = None;
-                state.open_folder(e.path.clone());
-                if dbl {
-                    toggle_dir(state, e.path);
-                }
-            } else {
-                if let Some(parent) = e.path.parent()
-                    && parent.is_dir()
-                {
-                    state.open_folder(parent.to_path_buf());
-                }
-                inspect_asset(state, e.path.clone());
-                if dbl {
-                    state.open_asset(&e.path, app, renderer);
-                }
-            }
+            click_asset(state, e.path, e.is_dir, dbl, FocusPanel::Project, app, renderer);
         }
     } else if let Some(i) = other.strip_prefix("ProjItem_").and_then(|s| s.parse::<usize>().ok()) {
-        state.focus_panel = FocusPanel::Project;
         if let Some(e) = state.project_items().get(i).cloned() {
-            inspect_asset(state, e.path.clone());
-            if dbl {
-                state.open_asset(&e.path, app, renderer);
-            }
+            click_asset(state, e.path, e.is_dir, dbl, FocusPanel::Project, app, renderer);
         }
     } else if let Some(i) = other.strip_prefix("Crumb_").and_then(|s| s.parse::<usize>().ok()) {
         let rel = state.current_dir.strip_prefix(&state.assets_root).map(|p| p.to_path_buf()).unwrap_or_default();

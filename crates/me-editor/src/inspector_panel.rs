@@ -26,17 +26,17 @@ use me_ui::icons::lucide as ic;
 use me_ui::{Align, FlexDir, FontKind, TextAlign, UiNodeId, UiStyle, UiTree, WidgetKind};
 
 pub fn build_inspector(tree: &mut UiTree, app: &App, state: &EditorState, w: f32, h: f32) -> UiNodeId {
-    if !state.inspector_locked
-        && matches!(state.focus_panel, FocusPanel::Project | FocusPanel::Assets)
-        && let Some(ref asset_path) = state.selected_asset
-    {
-        if crate::canvas_ops::image_asset(asset_path) {
+    if !state.inspector_locked && let Some(ref asset_path) = state.selected_asset {
+        let project = matches!(state.focus_panel, FocusPanel::Project | FocusPanel::Assets);
+        if (project || matches!(state.focus_panel, FocusPanel::SpriteEditor | FocusPanel::SpriteImporter))
+            && crate::canvas_ops::image_asset(asset_path)
+        {
             return crate::sprite_importer::build(tree, state, asset_path, w, h);
         }
-        if crate::sprite_atlas_ui::is_atlas(asset_path) {
-            return crate::sprite_atlas_ui::build(tree, state, asset_path, w, h);
+        if project {
+            if crate::sprite_atlas_ui::is_atlas(asset_path) { return crate::sprite_atlas_ui::build(tree, state, asset_path, w, h); }
+            return build_asset_inspector(tree, state, asset_path, w, h);
         }
-        return build_asset_inspector(tree, state, asset_path, w, h);
     }
 
     let sel = state.inspected_entity().filter(|e| app.world.get_entity(*e).is_ok());

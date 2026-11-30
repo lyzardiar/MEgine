@@ -34,6 +34,7 @@ pub fn build_editor_ui_tree(
         let view = crate::game_input::sync_game_view(app, state, slot).1;
         app.world.resource_scope(|world, mut runtime: me_ecs::Mut<me_ui_bridge::CanvasRuntime>| { runtime.layout_frame(world, view); });
     }
+    state.sprite_dpi.set(crate::game_input::game_viewport_metrics(&app.world).dpi_scale.clamp(0.5, 4.0));
     let mut tree = UiTree::new();
     let root = tree.spawn(
         "EditorRoot",
@@ -86,16 +87,19 @@ pub fn build_editor_ui_tree(
 
     tree.set_root(root);
     tree.compute_layout(width, height);
-    if crate::inspector_2d::finalize_rect_clamp(&mut tree, app, state) { tree.compute_layout(width, height); }
+    let update_rect_clamp = crate::inspector_2d::finalize_rect_clamp(&mut tree, app, state);
+    let update_sprite_guides = crate::sprite_slice_editor::finalize_guides(&mut tree, state);
+    if update_rect_clamp || update_sprite_guides { tree.compute_layout(width, height); }
 
     crate::insp_widgets::finalize_sliders(&mut tree);
+    crate::sprite_slice_layout::collect_focus(&tree, state);
     let mut tab_order = state.canvas_tab_order.borrow_mut();
     let (viewport, fields) = &mut *tab_order;
     fields.clear();
     if let Some(body) = find_rect(&tree, "InspectorBody") {
         *viewport = body;
         fields.extend(tree.iter().filter_map(|(_, node)| {
-            let field = node.name.strip_prefix("CanvasEdit_").filter(|name| !name.contains("::"))?;
+            let field = node.name.strip_prefix("CanvasEdit_").filter(|name| !name.contains("::") && !name.starts_with("Slice") && !name.starts_with("Import"))?;
             Some((field.to_owned(), node.computed_rect))
         }));
         fields.sort_by(|a, b| a.1.y.total_cmp(&b.1.y).then(a.1.x.total_cmp(&b.1.x)));
