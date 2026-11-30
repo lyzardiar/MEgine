@@ -439,8 +439,28 @@ python "$proof/verify-narrow.py" --bin $bin --candidate a1eb00a
 ##### 进阶 Canvas 投影、裁剪与输入（`task_1b3d126a`）
 
 - 变更位于 `crates/me-{scene,render,gpu,ui,ui-bridge,editor,player}/`、`Cargo.lock`、`crates/me-scene/tests/fixtures/legacy-v4.*` 和 `assets/canvas-render-modes/scenes/Main.mscene.ron{,.meta}`。场景写入 v5，兼容读取 v2／v3／v4。共享运行时以同帧出图相机计算 World／Camera／Overlay 并保序绘制，按绘制逆序处理有向裁剪和指针命中。相机绑定随保存、删除撤销及 Play／Stop 恢复。
-- 待验证 1280×720、1024×768 的 Editor／Player 双端色样、按钮点击和状态标记，覆盖相机缺失、旋转裁剪、顺序 Resize、模拟 DPI、保存重开、Play／Stop 和 Phase 2A 回归。风险集中在投影矩形与可见范围、宿主事件顺序及相机句柄生命周期。
-- 执行 `cargo build --locked --offline --release -p me-editor -p me-player -p me-cli`，以 `me-editor --nographics --verify-canvas-render-modes` 和 Player `--headless-capture`／`--canvas-event-script` 运行固定夹具，证据位于 `tmp/docs-artifacts/testing-batches/canvas-render-modes/`。本项提交后批次 6 累计 **3/3，待合并验证**。
+- 固定实现与 Release 候选为 `c85a7648413821287e6f19ed6ef47bf6539fd408`。批次 6 达 **3/3，后台合并验证通过**，覆盖 Canvas 2D MVP、Sprite 图集／切片与像素相机、进阶 Canvas 三项，以及 HUD、窄窗和 Project 切片补充。
+
+| 验收项 | 固定候选实测 |
+| --- | --- |
+| 三模式绘制、命中及状态 | AMD Radeon RX 6800 XT／Vulkan、`Rgba8UnormSrgb`。1280×720 与 1024×768 的 Editor Game／Player 首帧 RGBA 逐像素一致。14 组实色取样及点击均匹配规格，Player 检查每次点击只改变对应标记。Editor 另覆盖 World 排序／深度决胜、旋转和多级 Clip、文字绘制顺序、透视近远裁面。 |
+| 相机、宿主与事务 | Editor 完成 M1–M12 后台验证。保存重开核对 v5 的 19 条记录，133 字节侧车完全一致。覆盖改绑、删除／撤销、Play／Pause／Stop、模拟 DPI=2、非零 Resize 保留捕获，以及零尺寸、暂停、Esc、失焦和断相机取消。缺失相机副本在两端同点为黄色并命中 Center，Player 仅记录一次 `CameraMissing`。Player Resize 脚本输出一次 Camera 点击和一次 `ZeroViewport` 取消。 |
+| 旧功能回归 | 旧 Overlay 与像素相机的 11 张 Player RGBA 与 `c74d427` 逐像素一致。Editor 原 Canvas、两尺寸双布局窄窗及五个 Project 切片拖放目标通过。图集复验 18 条命令达到预期，含两条预期错误退出，7 张图与 Phase 2A 基准逐像素一致。 |
+| 构建、检查与测试 | Editor／Player／CLI Release 及受影响 crate 严格 Clippy 通过。七个 crate 定向串行测试 **68 通过、0 失败、1 忽略**，包括 Gizmo 平移的轴／平面和不可逆父级用例。并发首轮的旧 DX12／FXC PBR `X3511` 见 `integration-tests.log`，串行复验通过。架构检查 19 个 crate、0 错、11 条行数软提示。 |
+
+```powershell
+$proof = 'G:/work/github/MEgine/tmp/docs-artifacts/testing-batches/canvas-render-modes'
+$bin = "$proof/bin-c85a764"
+cargo build --locked --offline --release -p me-editor -p me-player -p me-cli
+cargo clippy --locked --offline -p me-scene -p me-render -p me-gpu -p me-ui -p me-ui-bridge -p me-editor -p me-player -p me-cli --all-targets -- -D warnings
+cargo test --locked --offline --no-fail-fast -p me-scene -p me-ui -p me-ui-bridge -p me-editor -p me-player -p me-render -p me-gpu --lib --bins --tests -- --test-threads=1
+python "$proof/verify-integration.py" --bin $bin --candidate c85a764 --reference "$proof/run-20261130-053330-504936/integration.json"
+python "$proof/../../task_126ce689/verify-atlas.py" --bin $bin --candidate c85a764
+```
+
+`$proof/run-20261130-064431-316240/integration.json` 记录 33 次后台命令、双端二进制与画面 SHA-256、采样及侧车摘要。同目录含抓图、事件脚本、Editor 保存副本和日志。`$proof/final-{build,clippy,tests}.log` 保存编译和测试输出。图集日志与图像对照位于 `tmp/docs-artifacts/task_126ce689/atlas-20261130-064603-555965/integration.json`。
+
+沿用 NATIVE-01～04 队列验证实际焦点、跨屏 DPI、窗口／Dock 拖动、物理键鼠及 IME。DX12／FXC 旧 PBR 路径保留在相应后端验证队列。
 
 ### B001 合并验证进度（2026-10-23）
 
