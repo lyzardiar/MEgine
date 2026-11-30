@@ -26,11 +26,7 @@ impl EditorInputController {
                 crate::tile_palette::scroll(state, scroll);
                 return;
             }
-            if ["SpriteSliceProperties", "SpriteAtlasBody", "SpriteImporterBody"].iter().any(|name| find_named_rect(tree, name).is_some_and(|rect| rect.contains(x, y))) {
-                let max = state.scroll_max.get()[3];
-                state.insp_scroll = (state.insp_scroll - scroll * 24.0).clamp(0.0, max);
-                return;
-            }
+            if crate::sprite_authoring_ui::scroll(state, tree, self.cursor_px, scroll) { return; }
         }
         if !state.scene_is_2d && matches!(self.active_drag, Some(ActiveDrag::SceneRmbFly { .. })) {
             let dy = match delta {

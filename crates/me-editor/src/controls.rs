@@ -569,6 +569,10 @@ impl EditorInputController {
             state.tile_brush.pointer_left();
             return;
         }
+        if state.sprite_ui.leave.is_some() && !name.starts_with("SpriteLeave") { return; }
+        if button == MouseButton::Left || button == MouseButton::Middle {
+            crate::sprite_authoring_ui::pointer(tree, state, self.cursor_px, &name);
+        }
         if crate::rule_tile_actions::press_dialog(button, &name, state, app) { return; }
         if crate::rule_tile_actions::is_selected(state) && crate::controls_ctx::region_at(tree, self.cursor_px[0], self.cursor_px[1], &["RuleTileInspector"]).is_some() {
             state.focus_panel = FocusPanel::Inspector;
@@ -684,6 +688,7 @@ impl EditorInputController {
         // Dock Tab click / double-click Maximize / drag start
         if let Some((path, idx)) = parse_dock_tab_id(&name, "DockTab_") {
             state.close_menus();
+            if crate::sprite_authoring_ui::leave::request_switch(state, &path, idx) { return; }
             state.dock.activate_tab(&path, idx);
             if let Some(tab) = state.dock.get_tab(&path, idx) {
                 sync_focus_panel_from_tab(state, &tab.id);
@@ -861,6 +866,7 @@ impl EditorInputController {
         if !keep_group_menu && !keep_joint_menu && !crate::script_debug_ui::keep_menu(state, &name) && !crate::lighting_2d_input::keep_menu(state, &name) { state.close_menus(); }
         state.canvas_pick_modifiers = [self.modifiers.shift_key(), self.modifiers.alt_key()];
         if handle_unity_command(&name, state, app, renderer.as_deref_mut()) {
+            crate::sprite_authoring_ui::capture_input(state, &name);
             crate::lighting_2d_input::after_command(state, app, &name, self.cursor_px[0]);
             if name == "RectEditPrefSizeBtn" { crate::canvas_layout_ui::reveal_preferred(state, app, tree); }
             return;

@@ -3,7 +3,7 @@
 use crate::canvas_preview::{PreviewCamera, PreviewTransform};
 use me_ui::UiRect;
 use crate::inspector_2d::{action, picker};
-use crate::sprite_draft_feedback::{FileStamp, edit_field, file_stamp, guarded_action, issue, read_optional};
+use crate::sprite_draft_feedback::{FileStamp, edit_field, file_stamp, issue, read_optional};
 use crate::kit;
 use crate::menu_engine::{MenuEntry, item};
 use crate::state::{EditorState, FocusPanel, FocusedInput, OpenMenu};
@@ -227,20 +227,19 @@ pub(crate) fn build(tree: &mut UiTree, state: &EditorState, path: &Path, w: f32,
         &fallback
     };
     let root = tree.spawn("SpriteAtlasInspector", WidgetKind::Panel, UiStyle { direction: FlexDir::Column, width: Some(w), height: Some(h), clip_children: true, fill_color: pk::SIDE, ..Default::default() });
-    let body = crate::insp_widgets::section_body(tree, "SpriteAtlasBody");
-    tree.add_child(root, body);
-    text(tree, body, "SpriteAtlasTitle", &path.file_name().unwrap_or_default().to_string_lossy(), pk::HI, w);
+    use crate::sprite_authoring_ui as layout;
+    let body = layout::content(tree, root, "SpriteAtlasBody", w, state.insp_scroll, 8.0);
+    layout::title(tree, state, body, "SpriteAtlasTitle", &path.file_name().unwrap_or_default().to_string_lossy(), path);
+    let width = layout::inner_width(tree, body);
     picker(tree, state, body, "SpriteAtlasSizePickBtn", "Max Page Size", &draft.author.max_page_size.to_string());
     edit_field(tree, state, body, "AtlasPadding", "Padding (px)", &draft.padding_value(), draft.invalid_padding.is_some());
     members::build(tree, state, body, draft, [w, h]);
-    let actions = kit::row(tree, "SpriteAtlasActions", 27.0, 3.0, [0.0; 2]);
-    guarded_action(tree, state, actions, "SpriteAtlasRevertBtn", "Revert", !draft.packing());
     let can_submit = draft.can_apply();
-    guarded_action(tree, state, actions, "SpriteAtlasApplyBtn", "Apply", can_submit);
     let pack_label = if draft.packing() { "Packing…" } else if draft.packed.is_some() { "Repack" } else { "Pack" };
-    guarded_action(tree, state, actions, "SpriteAtlasPackBtn", pack_label, can_submit && !draft.author.entries.is_empty());
-    tree.add_child(body, actions);
-    let width = (w - 20.0).max(20.0);
+    layout::buttons_enabled(tree, state, body, "SpriteAtlasActions", width, [
+        ("SpriteAtlasRevertBtn", "Revert", !draft.packing()), ("SpriteAtlasApplyBtn", "Apply", can_submit),
+        ("SpriteAtlasPackBtn", pack_label, can_submit && !draft.author.entries.is_empty()),
+    ]);
     if let Some(error) = draft.load_error.as_deref().or(draft.error.as_deref()).or(draft.publication_error.as_deref()) {
         issue(tree, body, "AtlasError", error, width);
         if error.contains("Ownership conflict:") {
@@ -262,18 +261,14 @@ pub(crate) fn build(tree: &mut UiTree, state: &EditorState, path: &Path, w: f32,
     tree.add_child(body, pagers);
     let count = manifest.entries.iter().filter(|entry| entry.page_index == page.page_index).count();
     let usage = page.occupied_pixels as f64 / (f64::from(page.width) * f64::from(page.height)) * 100.0;
-    text(tree, body, "AtlasPageSummary", &format!("{} · {} × {} px · {count} entries · {usage:.0}%", if page.srgb { "sRGB" } else { "Linear" }, page.width, page.height), pk::MUTED, w);
-    let tools = kit::row(tree, "AtlasPreviewTools", 26.0, 3.0, [0.0; 2]);
-    for (id, name) in [("SpriteAtlasFitBtn", "Fit"), ("SpriteAtlasOneToOneBtn", "1:1"), ("SpriteAtlasPaddingToggle", "Padding"), ("SpriteAtlasInspectEntryBtn", "Entries")] {
-        action(tree, state, tools, id, name);
-    }
-    tree.add_child(body, tools);
+    layout::message(tree, body, "AtlasPageSummary", &format!("{} · {} × {} px · {count} entries · {usage:.0}%", if page.srgb { "sRGB" } else { "Linear" }, page.width, page.height), pk::MUTED);
+    layout::buttons(tree, state, body, "AtlasPreviewTools", width, &[("SpriteAtlasFitBtn", "Fit"), ("SpriteAtlasOneToOneBtn", "1:1"), ("SpriteAtlasPaddingToggle", "Padding"), ("SpriteAtlasInspectEntryBtn", "Entries")]);
     if let Some(reason) = draft.page_preview_error(page.page_index) {
         issue(tree, body, "AtlasPageFallback", &format!("Source fallback · page_index {} · {count} affected entries (see Entries). {reason}", page.page_index), width);
     } else if draft.stale && draft.publication_error.is_some() {
         issue(tree, body, "AtlasPageFallback", &format!("Runtime Source fallback · page_index {} · {count} entries (see Entries).", page.page_index), width);
     }
-    let view_w = (w - 30.0).max(24.0).round();
+    let view_w = width.round().max(1.0);
     let view_h = (h * 0.35).clamp(100.0, 320.0).round();
     let view = tree.spawn("SpriteAtlasPagePreview", WidgetKind::ViewportSlot { view_id: ATLAS_VIEW_ID, title: "Sprite atlas page".into() }, UiStyle {
         width: Some(view_w), height: Some(view_h), clip_children: true, flex_shrink: 0.0, fill_color: pk::INPUT, ..Default::default()
@@ -301,7 +296,7 @@ pub(crate) fn build(tree: &mut UiTree, state: &EditorState, path: &Path, w: f32,
     tree.add_child(body, view);
     if let Some(entry) = draft.selected.and_then(|key| manifest.entries.iter().find(|entry| entry.key == key)) {
         let caption = region_name(state, entry.key);
-        text(tree, body, "AtlasEntryDetail", &format!("{caption} · {:?} px · {:?}", entry.content_rect_px, entry.filter_mode), pk::HI, w);
+        layout::message(tree, body, "AtlasEntryDetail", &format!("{caption} · {:?} px · {:?}", entry.content_rect_px, entry.filter_mode), pk::HI);
     }
     root
 }

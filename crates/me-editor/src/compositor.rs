@@ -313,13 +313,8 @@ impl EditorCompositor {
             if let Some(rt) = self.viewports.iter().find(|v| v.view_id == slot.view_id)
                 && let Some(blitter) = blitter
             {
-                blitter.blit(
-                    &self.gpu,
-                    &mut enc,
-                    &rt.view,
-                    swapchain_view,
-                    BlitParams {
-                        dst_size: swapchain_size,
+                let params = BlitParams {
+                    dst_size: swapchain_size,
                         rect_px: [
                             dst.x.round(),
                             dst.y.round(),
@@ -327,8 +322,15 @@ impl EditorCompositor {
                             if slot.view_id == 2 { dst.height } else { dst.height.round().max(2.0) },
                         ],
                         corner_radius: 0.0,
-                    },
-                );
+                };
+                let clip = matches!(slot.view_id, crate::sprite_importer::VIEW_ID | crate::sprite_atlas_ui::ATLAS_VIEW_ID)
+                    .then(|| paint.viewport_clips.iter().find(|(id, _)| *id == slot.view_id)).flatten();
+                if let Some((_, clip)) = clip {
+                    let Some(scissor) = frame_debugger_view::scissor(*clip, swapchain_size) else { continue; };
+                    blitter.blit_preview(&self.gpu, &mut enc, &rt.view, swapchain_view, params, me_gpu::viewport_blit::BlitPreviewOptions { scissor, checker: None });
+                } else {
+                    blitter.blit(&self.gpu, &mut enc, &rt.view, swapchain_view, params);
+                }
             }
         }
         if !paint.overlay_sdf_rects.is_empty() {

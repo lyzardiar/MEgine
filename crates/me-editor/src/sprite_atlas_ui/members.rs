@@ -84,22 +84,16 @@ fn author_caption(entry: &SpriteAtlasEntry, snapshot: &MemberSnapshot) -> String
     }
 }
 
-pub(super) fn build(tree: &mut UiTree, state: &EditorState, body: UiNodeId, draft: &AtlasDraft, [w, h]: [f32; 2]) {
+pub(super) fn build(tree: &mut UiTree, state: &EditorState, body: UiNodeId, draft: &AtlasDraft, [w, _]: [f32; 2]) {
     let area = tree.spawn("SpriteAtlasMembers", WidgetKind::Panel, UiStyle { direction: FlexDir::Column, gap: 2.0, flex_shrink: 0.0, ..Default::default() });
     tree.add_child(body, area);
     let header = kit::row(tree, "SpriteAtlasMembers::Header", ROW_HEIGHT, 3.0, [0.0; 2]);
     let label = kit::text_grow(tree, "AtlasMemberCount", &format!("Members ({})", draft.author.entries.len()), 12.0, pk::HI, FontKind::SansSemibold);
     tree.add_child(header, label);
-    let add = kit::text_btn(tree, state, "SpriteAtlasAddBtn", None, "Add", true, ROW_HEIGHT, false, false, pk::TEXT);
-    tree.add_child(header, add);
+    crate::sprite_authoring_ui::action_enabled(tree, state, header, "SpriteAtlasAddBtn", "Add", !draft.packing());
     tree.add_child(area, header);
 
     let snapshot = draft.members.snapshot(state, &draft.author.entries);
-    let row_count = draft.author.entries.len() + draft.members.expanded.iter().filter_map(|&row| snapshot.rows.get(row)?.as_ref().ok()).map(Vec::len).sum::<usize>();
-    let limit = ((h * 0.20 / ROW_HEIGHT) as usize).clamp(3, 6);
-    let max_scroll = row_count.saturating_sub(limit);
-    crate::panels::set_scroll_max(state, 3, max_scroll as f32 * ROW_HEIGHT);
-    let first = ((state.insp_scroll / ROW_HEIGHT) as usize).min(max_scroll);
     let list = tree.spawn("InspectorBody", WidgetKind::Panel, UiStyle { direction: FlexDir::Column, clip_children: true, flex_shrink: 0.0, ..Default::default() });
     tree.add_child(area, list);
 
@@ -107,7 +101,7 @@ pub(super) fn build(tree: &mut UiTree, state: &EditorState, body: UiNodeId, draf
         let keys = snapshot.rows[row].as_ref().ok().filter(|_| draft.members.expanded.contains(&row));
         std::iter::once((row, entry, None)).chain(keys.into_iter().flatten().enumerate().map(move |(child, key)| (row, entry, Some((child, *key)))))
     });
-    for (row, entry, child) in rows.skip(first).take(limit) {
+    for (row, entry, child) in rows {
         let row_node = kit::row(tree, format!("AtlasMemberRow{row}{}", child.map_or_else(String::new, |(id, _)| format!("_{id}"))), ROW_HEIGHT, 2.0, [0.0; 2]);
         let folder = child.is_none() && matches!(entry, SpriteAtlasEntry::Folder { .. });
         let fold_id = format!("{FOLD}{row}");
@@ -124,6 +118,8 @@ pub(super) fn build(tree: &mut UiTree, state: &EditorState, body: UiNodeId, draf
         } else {
             (format!("{MENU}{row}"), author_caption(entry, &snapshot), snapshot.rows[row].is_err())
         };
+        let source = child.and_then(|(_, key)| snapshot.sprite(key)).map_or(member_path(entry), |sprite| &sprite.relative);
+        crate::sprite_authoring_ui::hint(state, &id, &label, &state.project_root.join(source));
         let active = state.open_menu == OpenMenu::CanvasPicker && state.canvas_picker.as_deref() == Some(&id);
         let (fill_color, _, _) = kit::row_fill(state, &id, active, true);
         let button = tree.spawn(&id, WidgetKind::Button { label: String::new(), hovered: false, pressed: false }, UiStyle {
@@ -309,6 +305,7 @@ pub(super) fn handle_command(name: &str, state: &mut EditorState) -> bool {
             draft.members.expanded = draft.members.expanded.iter().filter(|&&other| other != row).map(|&other| other - usize::from(other > row)).collect();
             draft.members.snapshot.take();
             draft.members.error = None;
+            draft.error = None;
         }
     } else if let Some(value) = name.strip_prefix("SpriteAtlasLocate_") {
         if let Some((row, child)) = keyed_row(value) { locate(state, row, Some(child)); }
@@ -366,6 +363,7 @@ pub(crate) fn add_entry(state: &mut EditorState, entry: SpriteAtlasEntry) -> boo
 fn validate_and_add(state: &mut EditorState, path: &str, slice: Option<u32>, guid: Option<me_base::AssetGuid>) -> bool {
     let Some(atlas) = active_path(state) else { return false };
     super::inspect(state, &atlas);
+    if state.sprite_atlas.as_ref().is_none_or(|draft| draft.path() != atlas || draft.packing()) { return false; }
     let path = path.replace('\\', "/");
     let canonical = path.split('/').next() == Some("assets") && !path.contains(':') && path.split('/').all(|part| !part.is_empty() && !part.starts_with('.'));
     if !canonical { return reject(state, format!("Expected a relative assets path: {path:?}")); }
@@ -392,6 +390,7 @@ fn validate_and_add(state: &mut EditorState, path: &str, slice: Option<u32>, gui
     if !duplicate { draft.author.entries.push(entry); }
     draft.members.update(&state.project_root, state.asset_index_revision, &draft.author.entries, Ok(index));
     draft.members.error = None;
+    draft.error = None;
     true
 }
 

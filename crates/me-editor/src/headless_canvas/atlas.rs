@@ -18,6 +18,7 @@ mod preview_navigation;
 pub(super) mod project_slices;
 #[cfg(test)]
 mod sprite_recovery;
+mod layout_focus;
 
 const PACK: &str = "assets/sprite-atlas-pixel-perfect";
 const ATLAS: &str = "assets/sprite-atlas-pixel-perfect/Fixture.spriteatlas.ron";
@@ -43,7 +44,7 @@ pub(super) fn verify(output: &Path) -> VerifyResult {
     verify_pixel_game(&mut editor, &project, &output)?;
     verify_atlas_create(&output)?;
     preview_navigation::verify(&mut editor, &project, &output)?;
-    Ok(())
+    layout_focus::run(&std::env::current_dir()?, &output.join("layout-focus"))
 }
 
 fn verify_cold_preview(editor: &mut Verification, project: &Path, output: &Path) -> VerifyResult {

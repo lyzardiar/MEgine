@@ -2,8 +2,9 @@
 
 use crate::canvas_preview::{PreviewCamera, PreviewTransform};
 use crate::inspector_2d::{action, picker};
-use crate::sprite_draft_feedback::{edit_field, guarded_action, issue};
+use crate::sprite_draft_feedback::{edit_field, guarded_action};
 use crate::kit;
+use crate::sprite_authoring_ui::leave::{self, Leave};
 use crate::sprite_importer::{EDITOR_VIEW_ID, SpriteImportDraft, apply_draft};
 use crate::state::{EditorState, FocusedInput, OpenMenu};
 use crate::theme_ext::pk;
@@ -20,63 +21,80 @@ const PIVOT_FIELDS: [&str; 2] = ["SlicePivotX", "SlicePivotY"];
 const PIVOTS: &[&str] = &["Inherit", "Bottom Left", "Bottom Center", "Bottom Right", "Middle Left", "Center", "Middle Right", "Top Left", "Top Center", "Top Right", "Custom"];
 
 pub(crate) fn build(tree: &mut UiTree, app: &App, state: &EditorState, w: f32, h: f32) -> UiNodeId {
-    let panel = tree.spawn("SpriteEditorPane", WidgetKind::Panel, UiStyle { direction: FlexDir::Column, width: Some(w), height: Some(h), clip_children: true, fill_color: pk::SIDE, ..Default::default() });
+    use crate::sprite_authoring_ui as layout;
+    let panel = tree.spawn("SpriteEditorPane", WidgetKind::Panel, UiStyle { direction: FlexDir::Column, width: Some(w), height: Some(h), gap: 0.0, clip_children: true, fill_color: pk::SIDE, ..Default::default() });
     let Some(draft) = &state.sprite_import else { return panel };
-    let title = kit::row(tree, "SpriteEditorHeader", 30.0, 6.0, [6.0; 2]);
-    let label = kit::text_grow(tree, "SpriteEditorTitle", &draft.path().file_name().unwrap_or_default().to_string_lossy(), 12.0, pk::HI, FontKind::SansSemibold);
-    tree.add_child(title, label);
-    guarded_action(tree, state, title, "SpriteEditorApplyBtn", "Apply", draft.can_apply());
+    let settings = &draft.settings;
+    let selected = settings.slices.iter().find(|slice| slice.id == draft.selected_slice);
+    let wide = w >= 760.0;
+    let compact = w < 520.0;
+
+    let title = kit::row(tree, "SpriteEditorHeader", layout::HEADER, 6.0, [6.0; 2]);
+    layout::title(tree, state, title, "SpriteEditorTitle", &draft.path().file_name().unwrap_or_default().to_string_lossy(), draft.path());
+    layout::action_enabled(tree, state, title, "SpriteEditorApplyBtn", "Apply", draft.can_apply());
     action(tree, state, title, "SpriteEditorCancelBtn", "Cancel");
     tree.add_child(panel, title);
-    let toolbar = kit::row(tree, "SpriteEditorToolbar", 29.0, 3.0, [6.0; 2]);
-    for (id, caption) in [("SpriteSliceCreateBtn", if draft.create_rect { "Drag to Create" } else { "Create Rect" }), ("SpriteSliceGridBtn", "Grid Slice…"), ("SpriteSliceFitBtn", "Fit"), ("SpriteSliceOneToOneBtn", "1:1")] {
-        action(tree, state, toolbar, id, caption);
+
+    let mut used_h = layout::HEADER;
+    if state.sprite_ui.leave.is_some() {
+        let leave = kit::row(tree, "SpriteEditorLeave", layout::HEADER, 3.0, [6.0; 2]);
+        let note = kit::text_grow(tree, "SpriteEditorLeaveNote", "Unapplied changes", 11.0, pk::WARN, FontKind::Sans);
+        tree.add_child(leave, note);
+        layout::action_enabled(tree, state, leave, "SpriteLeaveApply", "Apply", validation.is_none());
+        action(tree, state, leave, "SpriteLeaveDiscard", "Discard");
+        action(tree, state, leave, "SpriteLeaveStay", "Stay");
+        tree.add_child(panel, leave);
+        used_h += layout::HEADER;
     }
-    if w >= 475.0 { action(tree, state, toolbar, "SpriteSliceBorderToggle", if draft.show_border { "Hide Border" } else { "Show Border" }); }
-    if w >= 635.0 {
-        action(tree, state, toolbar, "SpriteSliceUndoBtn", "Undo");
-        action(tree, state, toolbar, "SpriteSliceRedoBtn", "Redo");
+
+    let toolbar = kit::row(tree, "SpriteEditorToolbar", layout::HEADER, 3.0, [6.0; 2]);
+    if !wide {
+        let caption = selected.map_or_else(|| "Slices".into(), |slice| format!("Slices · {} #{}", slice.name, slice.id));
+        let button = crate::insp_widgets::picker_field(tree, state, "SpriteSliceListPickBtn", None, &caption, state.open_menu == OpenMenu::CanvasPicker && state.canvas_picker.as_deref() == Some("SpriteSliceListPickBtn"));
+        tree.add_child(toolbar, button);
+        layout::hint(state, "SpriteSliceListPickBtn", &caption, draft.path());
+    }
+    if wide { tools(tree, state, toolbar, draft); }
+    action(tree, state, toolbar, "SpriteSliceFitBtn", "Fit");
+    action(tree, state, toolbar, "SpriteSliceOneToOneBtn", "1:1");
+    if compact {
+        let more = kit::text_btn(tree, state, "SpriteSliceMoreBtn", None, "…", false, layout::ROW, true, false, pk::HI);
+        tree.add_child(toolbar, more);
     }
     tree.add_child(panel, toolbar);
-
+    used_h += layout::HEADER;
+    if !compact && !wide {
+        let second = kit::row(tree, "SpriteEditorTools", layout::HEADER, 3.0, [6.0; 2]);
+        tools(tree, state, second, draft);
+        tree.add_child(panel, second);
+        used_h += layout::HEADER;
+    }
     if let Some([cw, ch]) = draft.grid {
-        let grid = kit::row(tree, "SpriteGridOptions", 29.0, 4.0, [6.0; 2]);
-        for (id, label, value) in [("SliceCellW", "Cell W (px)", cw), ("SliceCellH", "Cell H (px)", ch)] {
-            let invalid = draft.field_raw(id);
-            edit_field(tree, state, grid, id, label, invalid.unwrap_or(&value.to_string()), invalid.is_some());
-        }
-        guarded_action(tree, state, grid, "SpriteSliceUseGridBtn", "Use Grid", ["SliceCellW", "SliceCellH"].into_iter().all(|id| draft.field_raw(id).is_none()));
-        action(tree, state, grid, "SpriteSliceCancelGridBtn", "Cancel Grid");
-        tree.add_child(panel, grid);
-        let [iw, ih] = draft.source_size;
-        let desc = format!("{} columns × {} rows · right margin {} px · bottom margin {} px", iw / cw, ih / ch, iw % cw, ih % ch);
-        let text = kit::text(tree, "SpriteGridSummary", &desc, 11.0, pk::MUTED, FontKind::Sans, None);
-        tree.add_child(panel, text);
+        used_h += grid_options(tree, state, panel, w, draft, [cw, ch]);
     }
 
-    let settings = &draft.settings;
-    for (i, error) in draft.diagnostics().enumerate() {
-        issue(tree, panel, &format!("SpriteSliceValidation_{i}"), &error, w - 16.0);
-    }
-    let wide = w >= 630.0;
-    let side = if wide { 228.0 } else { w };
-    let list = if w >= 760.0 { 152.0 } else { 0.0 };
-    let view_w = (w - if wide { side + list } else { 0.0 }).max(40.0).round();
-    let free_h = (h - if draft.grid.is_some() { 128.0 } else { 88.0 }).max(100.0);
-    let view_h = (if wide { free_h } else { (free_h * 0.46).clamp(95.0, 220.0) }).round();
-    let body = tree.spawn("SpriteEditorBody", WidgetKind::Panel, UiStyle { direction: if wide { FlexDir::Row } else { FlexDir::Column }, width: Some(w), height: Some(free_h), clip_children: true, ..Default::default() });
-    let selected = settings.slices.iter().find(|slice| slice.id == draft.selected_slice);
-    if list > 0.0 {
-        let sidebar = tree.spawn("SpriteSliceList", WidgetKind::Panel, UiStyle { direction: FlexDir::Column, width: Some(list), height: Some(free_h), clip_children: true, ..Default::default() });
-        let title = kit::text(tree, "SpriteSliceListTitle", "Slices", 12.0, pk::MUTED, FontKind::SansSemibold, None);
-        tree.add_child(sidebar, title);
-        let take = ((free_h - 56.0) / 24.0).max(1.0) as usize;
-        let offset = settings.slices.iter().position(|slice| slice.id == draft.selected_slice).unwrap_or(0).saturating_sub(take / 2);
-        for slice in settings.slices.iter().skip(offset).take(take) {
-            let button = kit::text_btn(tree, state, &format!("SpriteSliceSelect_{}", slice.id), None, &format!("{} #{}", slice.name, slice.id), false, 23.0, false, slice.id == draft.selected_slice, pk::HI);
-            tree.add_child(sidebar, button);
-        }
+    let side = if wide { 240.0 } else { w };
+    let list = if wide { 160.0 } else { 0.0 };
+    let view_w = if wide { w - side - list } else { w };
+    let free_h = (h - used_h).max(0.0);
+    let view_h = if wide { free_h } else { free_h * 0.48 };
+    let body = tree.spawn("SpriteEditorBody", WidgetKind::Panel, UiStyle { direction: if wide { FlexDir::Row } else { FlexDir::Column }, width: Some(w), height: Some(free_h), gap: 0.0, flex_shrink: 0.0, clip_children: true, ..Default::default() });
+    tree.add_child(panel, body);
+    if wide {
+        let sidebar = tree.spawn(layout::SLICE_LIST, WidgetKind::Panel, UiStyle { width: Some(list), height: Some(free_h), flex_shrink: 0.0, clip_children: true, border_color: pk::LINE, border_width: 1.0, ..Default::default() });
         tree.add_child(body, sidebar);
+        let list_content = layout::content(tree, sidebar, "SpriteSliceListContent", list, state.sprite_ui.list_scroll, 5.0);
+        let heading = kit::text(tree, "SpriteSliceListTitle", "Slices", 12.0, pk::MUTED, FontKind::SansSemibold, None);
+        tree.add_child(list_content, heading);
+        for slice in &settings.slices {
+            let id = format!("SpriteSliceSelect_{}", slice.id);
+            let label = format!("{} #{}", slice.name, slice.id);
+            let button = kit::text_btn(tree, state, &id, None, &label, false, layout::LIST_ROW, false, slice.id == draft.selected_slice, pk::HI);
+            let style = tree.get(button).unwrap().style;
+            tree.set_style(button, UiStyle { width: Some(list - 10.0), ..style });
+            tree.add_child(list_content, button);
+            layout::hint(state, &id, &label, draft.path());
+        }
     }
     let view = tree.spawn("SpriteSliceCanvas", WidgetKind::ViewportSlot { view_id: EDITOR_VIEW_ID, title: "Sprite source".into() }, UiStyle { width: Some(view_w), height: Some(view_h), clip_children: true, flex_shrink: 0.0, fill_color: pk::INPUT, ..Default::default() });
     let canvas = UiRect { x: 0.0, y: 0.0, width: view_w, height: view_h };
@@ -95,41 +113,102 @@ pub(crate) fn build(tree: &mut UiTree, app: &App, state: &EditorState, w: f32, h
         }
     }
     tree.add_child(body, view);
-    let props = tree.spawn("SpriteSliceProperties", WidgetKind::Panel, UiStyle { direction: FlexDir::Column, width: Some(side), pad: Some([5.0, 2.0, 5.0, 2.0]), height: Some(if wide { free_h } else { (free_h - view_h).max(80.0) }), clip_children: true, ..Default::default() });
-    picker(tree, state, props, "SpriteSliceListPickBtn", "Slices", &selected.map_or_else(|| "None".into(), |s| format!("{} #{}", s.name, s.id)));
-    if let Some(slice) = selected {
-        let mut rows = vec![("SliceName", "Name", slice.name.clone())];
-        rows.extend(RECT_FIELDS.into_iter().zip(["X (px)", "Y (px)", "Width (px)", "Height (px)"]).zip(slice.rect_px).map(|((id, label), v)| (id, label, v.to_string())));
-        let pivot = slice.pivot.unwrap_or(settings.pivot);
-        let border = slice.border.unwrap_or(settings.border);
-        rows.extend(PIVOT_FIELDS.into_iter().zip(["Pivot X (0–1)", "Pivot Y (0–1)"]).zip(pivot).map(|((id, label), v)| (id, label, v.to_string())));
-        rows.extend(BORDER_FIELDS.into_iter().zip(["Left (px)", "Bottom (px)", "Right (px)", "Top (px)"]).zip(border).map(|((id, label), v)| (id, label, v.to_string())));
-        let top = kit::row(tree, "SlicePropertyActions", 26.0, 3.0, [0.0; 2]);
-        action(tree, state, top, "SpriteSliceDeleteBtn", "Remove");
-        let saved = crate::canvas_preview::asset_meta(draft.path()).is_some_and(|meta| meta.sprite.slices.iter().any(|saved| saved.id == slice.id));
-        let creation = kit::row(tree, "SpriteSliceCreation", 26.0, 3.0, [0.0; 2]);
-        for (id, label) in [("SpriteSliceCreateTileBtn", "Create Tile…"), ("SpriteSliceCreateRuleTileBtn", "Create Rule Tile…")] {
-            if !state.is_playing && saved { action(tree, state, creation, id, label); }
-            else {
-                let disabled = kit::text(tree, format!("{id}::disabled"), label, 11.0, pk::DIM, me_ui::FontKind::Sans, None);
-                tree.add_child(creation, disabled);
-            }
-        }
-        tree.add_child(props, creation);
-        action(tree, state, top, "SpriteSliceBorderInheritBtn", if slice.border.is_none() { "Custom Border" } else { "Inherit Border" });
-        tree.add_child(props, top);
-        picker(tree, state, props, "SpriteSlicePivotPickBtn", "Pivot", if slice.pivot.is_some() { "Custom / Preset" } else { "Inherit" });
-        let viewport_h = (if wide { free_h } else { free_h - view_h } - 102.0).max(26.0);
-        crate::panels::set_scroll_max(state, 1, (rows.len() as f32 * 24.0 - viewport_h + 6.0).max(0.0));
-        let start = (state.insp_scroll / 24.0) as usize;
-        for (id, label, value) in rows.into_iter().skip(start) {
+    let props = tree.spawn(layout::SLICE_PROPERTIES, WidgetKind::Panel, UiStyle { width: Some(side), height: Some(free_h - if wide { 0.0 } else { view_h }), flex_shrink: 0.0, clip_children: true, border_width: 1.0, border_color: pk::LINE, ..Default::default() });
+    tree.add_child(body, props);
+    let content = layout::content(tree, props, "SpriteSlicePropertyContent", side, state.sprite_ui.properties_scroll, 6.0);
+    for (i, error) in draft.diagnostics().enumerate() {
+        layout::error(tree, content, &format!("SpriteSliceValidation_{i}"), &error);
+    }
+    if let Some(slice) = selected { properties(tree, state, content, slice, draft, !wide && !compact); }
+    panel
+}
+
+fn tools(tree: &mut UiTree, state: &EditorState, row: UiNodeId, draft: &SpriteImportDraft) {
+    for (id, label, enabled) in tool_actions(draft) {
+        crate::sprite_authoring_ui::action_enabled(tree, state, row, id, label, enabled);
+    }
+}
+
+fn tool_actions(draft: &SpriteImportDraft) -> [(&'static str, &'static str, bool); 5] {
+    [
+        ("SpriteSliceCreateBtn", if draft.create_rect { "Drag to Create" } else { "Create Rect" }, true),
+        ("SpriteSliceGridBtn", "Grid Slice…", true),
+        ("SpriteSliceBorderToggle", if draft.show_border { "Hide Border" } else { "Show Border" }, true),
+        ("SpriteSliceUndoBtn", "Undo", !draft.undo.is_empty()),
+        ("SpriteSliceRedoBtn", "Redo", !draft.redo.is_empty()),
+    ]
+}
+
+fn grid_options(tree: &mut UiTree, state: &EditorState, panel: UiNodeId, width: f32, draft: &SpriteImportDraft, [cw, ch]: [u32; 2]) -> f32 {
+    let [iw, ih] = draft.source_size;
+    let compact = width < 520.0;
+    let height = if compact { 79.0 } else { 61.0 };
+    let grid = tree.spawn("SpriteGridOptions", WidgetKind::Panel, UiStyle { direction: FlexDir::Column, width: Some(width), height: Some(height), gap: 2.0, pad: Some([6.0, 2.0, 6.0, 2.0]), fill_color: pk::INPUT, flex_shrink: 0.0, ..Default::default() });
+    tree.add_child(panel, grid);
+    let inputs = columns(tree, grid, "SpriteGridFields", 2);
+    for (cell, (id, label, value)) in inputs.into_iter().zip([("SliceCellW", "Cell W", cw), ("SliceCellH", "Cell H", ch)]) {
+        let invalid = draft.field_raw(id);
+        edit_field(tree, state, cell, id, label, invalid.unwrap_or(&value.to_string()), invalid.is_some());
+    }
+    let actions = kit::row(tree, "SpriteGridActions", 24.0, 3.0, [0.0; 2]);
+    guarded_action(tree, state, actions, "SpriteSliceUseGridBtn", "Use Grid", ["SliceCellW", "SliceCellH"].into_iter().all(|id| draft.field_raw(id).is_none()));
+    action(tree, state, actions, "SpriteSliceCancelGridBtn", "Cancel Grid");
+    let desc = format!("{} columns × {} rows · right margin {} px · bottom margin {} px", iw / cw, ih / ch, iw % cw, ih % ch);
+    if !compact {
+        let summary = kit::text_grow(tree, "SpriteGridSummary", &desc, 11.0, pk::MUTED, FontKind::Sans);
+        tree.add_child(actions, summary);
+    }
+    tree.add_child(grid, actions);
+    if compact {
+        let summary = kit::text(tree, "SpriteGridSummary", &desc, 11.0, pk::MUTED, FontKind::Sans, Some((width - 12.0).max(1.0)));
+        tree.add_child(grid, summary);
+    }
+    height
+}
+
+fn columns(tree: &mut UiTree, parent: UiNodeId, id: &str, count: usize) -> Vec<UiNodeId> {
+    let width = (crate::sprite_authoring_ui::inner_width(tree, parent) - 6.0 * (count - 1) as f32) / count as f32;
+    let row = tree.spawn(id, WidgetKind::Panel, UiStyle { direction: FlexDir::Row, gap: 6.0, flex_shrink: 0.0, ..Default::default() });
+    tree.add_child(parent, row);
+    (0..count).map(|_| {
+        let cell = tree.spawn(format!("{id}::cell"), WidgetKind::Panel, UiStyle { width: Some(width), flex_shrink: 0.0, ..Default::default() });
+        tree.add_child(row, cell);
+        cell
+    }).collect()
+}
+
+fn properties(tree: &mut UiTree, state: &EditorState, props: UiNodeId, slice: &SpriteSlice, draft: &SpriteImportDraft, two_columns: bool) {
+    use crate::sprite_authoring_ui as layout;
+    let width = layout::inner_width(tree, props);
+    let name = draft.field_raw("SliceName");
+    edit_field(tree, state, props, "SliceName", "Name", name.unwrap_or(&slice.name), name.is_some());
+    let mut rows = Vec::new();
+    rows.extend(RECT_FIELDS.into_iter().zip(["X (px)", "Y (px)", "Width (px)", "Height (px)"]).zip(slice.rect_px).map(|((id, label), v)| (id, label, v.to_string())));
+    let pivot = slice.pivot.unwrap_or(draft.settings.pivot);
+    let border = slice.border.unwrap_or(draft.settings.border);
+    picker(tree, state, props, "SpriteSlicePivotPickBtn", "Pivot", if slice.pivot.is_some() { "Custom / Preset" } else { "Inherit" });
+    rows.extend(PIVOT_FIELDS.into_iter().zip(["Pivot X", "Pivot Y"]).zip(pivot).map(|((id, label), v)| (id, label, v.to_string())));
+    rows.extend(BORDER_FIELDS.into_iter().zip(["Left (px)", "Bottom (px)", "Right (px)", "Top (px)"]).zip(border).map(|((id, label), v)| (id, label, v.to_string())));
+    for pair in rows.chunks(if two_columns { 2 } else { 1 }) {
+        let cells = if two_columns { columns(tree, props, pair[0].0, 2) } else { vec![props] };
+        for (cell, (id, label, value)) in cells.into_iter().zip(pair) {
             let invalid = draft.field_raw(id);
-            edit_field(tree, state, props, id, label, invalid.unwrap_or(&value), invalid.is_some());
+            edit_field(tree, state, cell, id, label, invalid.unwrap_or(value), invalid.is_some());
         }
     }
-    tree.add_child(body, props);
-    tree.add_child(panel, body);
-    panel
+    layout::buttons(tree, state, props, "SlicePropertyActions", width, &[
+        ("SpriteSliceBorderInheritBtn", if slice.border.is_none() { "Custom Border" } else { "Inherit Border" }),
+        ("SpriteSliceDeleteBtn", "Remove"),
+    ]);
+    let saved = crate::canvas_preview::asset_meta(draft.path()).is_some_and(|meta| meta.sprite.slices.iter().any(|saved| saved.id == slice.id));
+    if !state.is_playing && saved {
+        layout::buttons(tree, state, props, "SpriteSliceCreation", width, &[("SpriteSliceCreateTileBtn", "Create Tile…"), ("SpriteSliceCreateRuleTileBtn", "Create Rule Tile…")]);
+    } else {
+        let row = kit::row(tree, "SpriteSliceCreation", 24.0, 3.0, [0.0; 2]);
+        tree.add_child(props, row);
+        layout::action_enabled(tree, state, row, "SpriteSliceCreateTileBtn", "Create Tile…", false);
+        layout::action_enabled(tree, state, row, "SpriteSliceCreateRuleTileBtn", "Create Rule Tile…", false);
+    }
 }
 
 fn overlay(tree: &mut UiTree, parent: UiNodeId, name: &str, [x, y, w, h]: [f32; 4], color: [f32; 4], border: bool) {
@@ -216,27 +295,37 @@ pub(crate) fn picker_entries(state: &EditorState, picker: &str) -> Option<Vec<cr
     use crate::menu_engine::item;
     let draft = state.sprite_import.as_ref()?;
     match picker {
-        "SpriteSliceListPickBtn" => Some(draft.settings.slices.iter().map(|s| item(format!("SpriteSliceSelect_{}", s.id), None, &s.name, "")).collect()),
+        "SpriteSliceListPickBtn" => {
+            let page = state.canvas_picker_page;
+            let start = page * 14;
+            let mut entries: Vec<_> = draft.settings.slices.iter().skip(start).take(14).map(|s| item(format!("SpriteSliceSelect_{}", s.id), None, format!("{} #{}", s.name, s.id), "")).collect();
+            if page > 0 { entries.push(item("CanvasPickerPrevious", None, "Previous", "")); }
+            if start + 14 < draft.settings.slices.len() { entries.push(item("CanvasPickerNext", None, "Next", "")); }
+            Some(entries)
+        }
+        "SpriteSliceMoreBtn" => Some(tool_actions(draft).into_iter().map(|(id, label, enabled)| crate::menu_engine::item_ex(id, None, label, "", enabled, false)).collect()),
         "SpriteSlicePivotPickBtn" => Some(PIVOTS.iter().enumerate().map(|(i, text)| item(format!("SpriteSlicePivot_{i}"), None, *text, "")).collect()),
         _ => None,
     }
 }
 
 pub(crate) fn handle_command(name: &str, state: &mut EditorState, app: &mut App) -> bool {
-    let Some(draft) = state.sprite_import.as_mut() else { return false };
+    if leave::command(name, state, app) { return true; }
     if name == "SpriteEditorApplyBtn" {
-        let path = draft.path().to_owned();
-        apply_checked(state, app, &path);
+        if !apply(state, app) { state.sprite_ui.properties_scroll = 0.0; }
         return true;
     }
     if name == "SpriteEditorCancelBtn" {
-        crate::sprite_importer::revert(state);
-        state.open_dock_panel("scene_view", "Scene", &["game_view", "sprite_editor"]);
+        leave::finish(state, Leave::Close);
+        state.open_dock_panel("scene_view", "Scene", &["game_view"]);
+        state.focus_panel = crate::state::FocusPanel::Scene;
+        state.viewport_tab = crate::state::ViewportTab::Scene;
         return true;
     }
+    let Some(draft) = state.sprite_import.as_mut() else { return false };
     if let Some(raw_id) = name.strip_prefix("SpriteSliceSelect_") && let Ok(id) = raw_id.parse() {
         draft.selected_slice = id;
-        state.insp_scroll = 0.0;
+        state.sprite_ui.properties_scroll = 0.0;
         return true;
     }
     if let Some(index) = name.strip_prefix("SpriteSlicePivot_").and_then(|s| s.parse::<usize>().ok()) {
@@ -261,14 +350,21 @@ pub(crate) fn handle_command(name: &str, state: &mut EditorState, app: &mut App)
         return true;
     }
     match name {
-        "SpriteSliceListPickBtn" | "SpriteSlicePivotPickBtn" => {
+        "SpriteSliceListPickBtn" | "SpriteSlicePivotPickBtn" | "SpriteSliceMoreBtn" => {
             state.open_menu = OpenMenu::CanvasPicker;
             state.canvas_picker = Some(name.into());
+            state.canvas_picker_page = 0;
         }
         "SpriteSliceCreateBtn" => { draft.create_rect = !draft.create_rect; draft.grid = None; draft.clear_grid_fields(); }
-        "SpriteSliceGridBtn" => { draft.grid = Some([16, 12]); draft.create_rect = false; }
-        "SpriteSliceCancelGridBtn" => { draft.grid = None; draft.clear_grid_fields(); draft.error = None; }
-        "SpriteSliceUseGridBtn" => apply_grid(draft),
+        "SpriteSliceGridBtn" => {
+            draft.grid = Some([16, 12]);
+            draft.create_rect = false;
+            state.sprite_ui.grid_anchor = state.sprite_ui.target.clone();
+        }
+        "SpriteSliceCancelGridBtn" | "SpriteSliceUseGridBtn" => {
+            if name == "SpriteSliceUseGridBtn" { apply_grid(draft); } else { draft.grid = None; draft.clear_grid_fields(); draft.error = None; }
+            state.sprite_ui.target = state.sprite_ui.grid_anchor.take();
+        }
         "SpriteSliceFitBtn" => draft.preview = PreviewCamera::default(),
         "SpriteSliceOneToOneBtn" => draft.preview = PreviewCamera::one_to_one(),
         "SpriteSliceBorderToggle" => draft.show_border = !draft.show_border,
@@ -293,6 +389,11 @@ pub(crate) fn handle_command(name: &str, state: &mut EditorState, app: &mut App)
         _ => return false,
     }
     true
+}
+
+pub(crate) fn apply(state: &mut EditorState, app: &mut App) -> bool {
+    let Some(path) = state.sprite_import.as_ref().map(|draft| draft.path().to_owned()) else { return false };
+    apply_checked(state, app, &path)
 }
 
 pub(crate) fn apply_checked(state: &mut EditorState, app: &mut App, path: &std::path::Path) -> bool {

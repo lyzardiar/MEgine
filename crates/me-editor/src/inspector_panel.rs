@@ -47,7 +47,7 @@ pub fn build_inspector(tree: &mut UiTree, app: &App, state: &EditorState, w: f32
         return crate::rule_tile_ui::build(tree, state, path, w, h);
     }
     if state.script_debug.paused.is_none() && !state.inspector_locked
-        && (matches!(state.focus_panel, FocusPanel::Project | FocusPanel::Assets) || state.anim2d.read_only && state.selected.is_none())
+        && (matches!(state.focus_panel, FocusPanel::Project | FocusPanel::Assets | FocusPanel::SpriteAssetInspector | FocusPanel::SpriteEditor) || state.anim2d.read_only && state.selected.is_none())
         && let Some(ref asset_path) = state.selected_asset
     {
         if crate::timeline_2d_actions::is_clip(asset_path) {
@@ -246,6 +246,7 @@ pub fn build_inspector(tree: &mut UiTree, app: &App, state: &EditorState, w: f32
         component_header(tree, state, content, "Fold_Camera", Some((ic::VIDEO, pk::IC_CAMERA)), "Camera", open, Some(("CompMenu_Camera", ic::MORE_VERTICAL)));
         if open {
             let sec = section_body(tree, "InspCamBody");
+            tree.add_child(content, sec);
             checkbox_row(tree, sec, "CamActiveToggle", "Main Active", cam.active);
             let r = prop_row(tree, sec, "CamClearRow", "Background");
             let sw = color_swatch_btn(tree, state, "OpenColor_Camera", cam.clear_color);
@@ -256,7 +257,6 @@ pub fn build_inspector(tree: &mut UiTree, app: &App, state: &EditorState, w: f32
             }
             slider_row(tree, sec, "Slider_CamNear", "Near Clip", cam.near, 0.02, 5.0);
             slider_row(tree, sec, "Slider_CamFar", "Far Clip", cam.far, 20.0, 2000.0);
-            tree.add_child(content, sec);
         }
     }
 

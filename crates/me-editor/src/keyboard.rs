@@ -86,12 +86,17 @@ impl EditorInputController {
             if !crate::rule_tile_actions::key(code, ctrl, state, app) && !ctrl && !alt && let Some(text) = text { push_text(state, text); }
             return;
         }
-        if code == Some(KeyCode::Escape) && pressed && !repeat && self.dismiss_canvas_authoring_escape(state, app) {
+        if code == Some(KeyCode::Escape) && pressed && !repeat
+            && (crate::sprite_authoring_ui::escape(self, state) || self.dismiss_canvas_authoring_escape(state, app)) {
             self.editor_shortcut_keys.insert(KeyCode::Escape);
             return;
         }
         if pressed && let Some(code) = code && (crate::physics_2d::connected_search_key(code, shift, ctrl, state, app) || crate::inspector_particle_2d::key(code, ctrl, shift, alt, state, app)) { return; }
         if crate::particle_preview::input::key(state, EditorKeyInput { code, pressed, repeat, text }, [ctrl, shift, alt]) { return; }
+        if pressed && !ctrl && !alt && !self.modifiers.super_key() && let Some(code) = code
+            && (code != KeyCode::Space || !shift) && crate::sprite_authoring_ui::key(code, shift, state, app) { return; }
+        if crate::sprite_authoring_ui::editing(state) && (alt || self.modifiers.super_key() || ctrl && code != Some(KeyCode::KeyA)) { return; }
+        if state.sprite_ui.leave.is_some() { return; }
         if pressed && ctrl && matches!(code, Some(KeyCode::KeyS | KeyCode::KeyZ | KeyCode::KeyY | KeyCode::KeyP)) {
             if self.cancel_joint_drag_for_history(code.unwrap(), state, app) { return; }
             self.cancel_canvas_field_drag(state, app);
@@ -328,6 +333,10 @@ impl EditorInputController {
                 crate::inspector_panel::script_actions::prepare_play(state, app);
                 if !crate::timeline_2d_actions::key(code, ctrl, state, app) && !crate::inspector_anim2d::key(code, ctrl, state, app) { state.save_current_scene(app); }
             }
+            KeyCode::KeyW if ctrl && state.focus_panel == FocusPanel::SpriteEditor => {
+                finish_text_focus(state, app);
+                crate::sprite_authoring_ui::leave::request(state, crate::sprite_authoring_ui::leave::Leave::Close);
+            }
             KeyCode::Space if shift && state.focused_input == FocusedInput::None => state.toggle_maximize_focused_panel(),
             KeyCode::Escape => { if !self.dismiss_editor_escape(state, app) && state.game_input.captured { state.release_game_input(); } }
             KeyCode::KeyC if ctrl && shift => focus_panel(state, app, FocusPanel::Console, "console", "Console", &["project", "profiler"]),
@@ -433,6 +442,7 @@ pub(crate) fn finish_text_focus(state: &mut EditorState, app: &mut App) {
 
 fn focus_panel(state: &mut EditorState, app: &mut App, panel: FocusPanel, id: &str, title: &str, siblings: &[&str]) {
     finish_text_focus(state, app);
+    if matches!(panel, FocusPanel::Scene | FocusPanel::Game) && crate::sprite_authoring_ui::leave::request_switch_to(state, id) { return; }
     match panel {
         FocusPanel::Scene => state.viewport_tab = ViewportTab::Scene,
         FocusPanel::Game => state.viewport_tab = ViewportTab::Game,
