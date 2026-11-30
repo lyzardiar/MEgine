@@ -2646,3 +2646,9 @@ GPU可见集选取Amazonia两个原始sheep节点，2实例／1pose／2绘制对
 | 共用入口回归 | `me-editor --nographics --verify-canvas-editor <out>` 与 `--verify-physics-2d <out>` 均退出 0。Player 两种分辨率的旧 Canvas 点击、脚本事件、透明 UiImage 命中及 Hub 后台回执通过。架构门禁和 Git 空白检查通过，另逐对核对 15 个夹具侧车、Importer 和 GUID。 |
 
 Windows RX 6800 XT／Vulkan，动画抓图目标为 sRGB、DPI 1。证据位于 `tmp/docs-artifacts/testing-batches/sprite-canvas-animation/task_a1b6a4e8/`，含 `fixed-03/` 的候选及 EXE 哈希、Editor 命令和对比结果，`fixed-01/player/` 的 Player 命令、进程退出码、图集和故障注入证据，以及 `fixed-targeted-tests.log`。本任务的定向验收已完成。原生窗口实时计时和鼠标交互走查待批次验证。集成风险集中在场景归档版本、窗口与离屏的时钟来源和叠层点击顺序。
+
+## 动画预览、切片浮窗和 Animator 窄窗整改（`task_8534820e`）
+
+- 代码候选 `dd77d2f`，基线 `b781698`。变更范围为 `crates/me-editor/src/{timeline_2d_panel.rs,timeline_2d_panel/slice_picker.rs,timeline_2d_actions.rs,timeline_2d_actions/commands.rs,workspace.rs,keyboard.rs,animator_panel.rs,headless_anim2d.rs,headless_anim2d/layout_fixes.rs}`。
+- `cargo build --locked --offline --release -p me-editor`、`me-editor --nographics --verify-animation-2d-editor <out>`、`me-editor --nographics --verify-canvas-editor <out>` 均退出 0。RX 6800 XT／Vulkan 下，1600×900 与 880×640 均通过 Scene 工具及退出预览点击、切片选择和关闭、播放栏边界和命中、`Has Exit Time` 完整标签与 Save 保存重开检查。880×640 浮窗使用单排分页，后续切片仍可访问；Save 为 64×21 px，标签宽 73 px。保留真实图集页命中、旧动画和旧 Canvas 回归。
+- 复现命令、二进制哈希、离屏日志和截图位于 `tmp/docs-artifacts/testing-batches/sprite-canvas-animation/task_8534820e/`。待批次验证原生窗口的停靠／缩放、系统级鼠标拖放、失焦恢复和实时预览帧钟，重点观察 DPI 或停靠边界改变后的叠层命中。
