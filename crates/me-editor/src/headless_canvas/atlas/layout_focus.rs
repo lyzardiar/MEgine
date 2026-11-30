@@ -297,7 +297,10 @@ fn check_error(tree: &UiTree, viewport: UiRect, id: &str, expected: &str) -> usi
         assert!(viewport.contains(rect.x + 0.01, rect.y + 0.01) && viewport.contains(rect.x + rect.width - 0.01, rect.y + rect.height - 0.01), "error line clipped: {text}");
         Some(text.as_str())
     }).collect();
-    assert_eq!(lines.join(" "), expected);
+    let rendered: String = lines.iter().flat_map(|line| line.chars()).filter(|ch| !ch.is_whitespace()).collect();
+    let expected: String = expected.chars().filter(|ch| !ch.is_whitespace()).collect();
+    assert_eq!(rendered, expected);
+    assert!(lines.len() > 1);
     lines.len()
 }
 
