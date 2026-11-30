@@ -1,0 +1,158 @@
+//! Scene-only collision outlines based on the effective Rapier geometry.
+
+use super::{SENSOR, SOLID};
+use crate::state::EditorState;
+use me_app::App;
+use me_base::{Vec2, Vec3};
+use me_ecs::{Entity, LocalTransform, WorldTransform};
+use me_physics::{Collider2D, ColliderShape2D, effective_collider_2d};
+use me_ui::{UiNodeId, UiStyle, UiTree, WidgetKind};
+use std::f32::consts::{FRAC_PI_2, PI, TAU};
+
+pub(crate) fn draw(tree: &mut UiTree, parent: UiNodeId, app: &mut App, state: &EditorState, [w, h]: [f32; 2]) {
+    if !state.scene_is_2d || w <= 0.0 || h <= 0.0 { return; }
+    let viewport = Vec2::new(w, h);
+    let [rw, rh] = crate::viewport_dimensions(&app.world, [w, h]);
+    if rw == 0 || rh == 0 { return; }
+    let camera = state.build_scene_camera(rw as f32 / rh as f32);
+    let matrix = camera.proj * camera.view;
+    let mut query = app.world.query::<(Entity, &Collider2D, &LocalTransform, &WorldTransform)>();
+    let mut outlines = Vec::new();
+    for (entity, collider, local, world) in query.iter(&app.world) {
+        let selected = state.selected == Some(entity);
+        if !collider.enabled || (!selected && !state.show_gizmos) || state.hidden_entities.contains(&entity.to_bits())
+            || !EditorState::is_entity_active(app, entity) { continue; }
+        let Some(effective) = effective_collider_2d(collider, local, world) else { continue; };
+        let points = boundary(effective.shape).into_iter().map(|point| {
+            let position = effective.center + Vec2::from_angle(effective.angle).rotate(point);
+            let clip = matrix * Vec3::new(position.x, position.y, world.to_mat4().w_axis.z).extend(1.0);
+            let ndc = clip.truncate() / clip.w;
+            (ndc.is_finite() && (0.0..=1.0).contains(&ndc.z)).then(|| Vec2::new(1.0 + ndc.x, 1.0 - ndc.y) * viewport * 0.5)
+        }).collect::<Option<Vec<_>>>();
+        if let Some(points) = points { outlines.push((selected, entity, collider.is_sensor, points)); }
+    }
+    outlines.sort_unstable_by_key(|(selected, entity, ..)| (*selected, entity.to_bits()));
+    for (selected, _, sensor, points) in outlines {
+        let line = Outline { parent, viewport, width: if selected { 2.0 } else { 1.0 }, color: if sensor { SENSOR } else { SOLID }, dashed: sensor };
+        let mut travelled = 0.0;
+        for (&start, &end) in points.iter().zip(points.iter().cycle().skip(1)) {
+            line.draw(tree, start, end, travelled);
+            travelled += start.distance(end);
+        }
+    }
+}
+
+fn boundary(shape: ColliderShape2D) -> Vec<Vec2> {
+    match shape {
+        ColliderShape2D::Cuboid { half_extents: [x, y] } => vec![Vec2::new(-x, -y), Vec2::new(x, -y), Vec2::new(x, y), Vec2::new(-x, y)],
+        ColliderShape2D::Ball { radius } => (0..64).map(|i| Vec2::from_angle(TAU * i as f32 / 64.0) * radius).collect(),
+        ColliderShape2D::CapsuleX { half_height, radius } | ColliderShape2D::CapsuleY { half_height, radius } => {
+            let axis = if matches!(shape, ColliderShape2D::CapsuleX { .. }) { -FRAC_PI_2 } else { 0.0 };
+            let mut points = Vec::with_capacity(66);
+            for (start, y) in [(0.0, half_height), (PI, -half_height)] {
+                for i in 0..=32 {
+                    let p = Vec2::from_angle(start + PI * i as f32 / 32.0) * radius + Vec2::new(0.0, y);
+                    points.push(Vec2::from_angle(axis).rotate(p));
+                }
+            }
+            points
+        }
+    }
+}
+
+struct Outline {
+    parent: UiNodeId,
+    viewport: Vec2,
+    width: f32,
+    color: [f32; 4],
+    dashed: bool,
+}
+
+impl Outline {
+    fn draw(&self, tree: &mut UiTree, start: Vec2, end: Vec2, offset: f32) {
+        let delta = end - start;
+        let length = delta.length();
+        if !length.is_finite() || length <= f32::EPSILON { return; }
+        let unit = delta / length;
+        let Some([first, last]) = clip_segment(start, delta, self.viewport) else { return; };
+        if !self.dashed {
+            self.stroke(tree, start + delta * first, start + delta * last);
+            return;
+        }
+        const DASH: f32 = 5.0;
+        const PERIOD: f32 = 9.0;
+        let mut cursor = first * length;
+        let end = last * length;
+        let mut phase = (offset + cursor).rem_euclid(PERIOD);
+        while cursor < end {
+            if phase < DASH {
+                let until = (cursor + DASH - phase).min(end);
+                self.stroke(tree, start + unit * cursor, start + unit * until);
+            }
+            let next = cursor + PERIOD - phase;
+            if next <= cursor { break; }
+            cursor = next;
+            phase = 0.0;
+        }
+    }
+
+    fn stroke(&self, tree: &mut UiTree, start: Vec2, end: Vec2) {
+        let span = end - start;
+        let radius = self.width * 0.5;
+        if span.x.abs() < 0.05 || span.y.abs() < 0.05 {
+            self.rect(tree, start.min(end) - Vec2::splat(radius), span.abs() + Vec2::splat(self.width));
+        } else {
+            let steps = (span.length() / radius).ceil().max(1.0) as u32;
+            for i in 0..=steps {
+                let point = start + span * (i as f32 / steps as f32);
+                self.rect(tree, point - Vec2::splat(radius), Vec2::splat(self.width));
+            }
+        }
+    }
+
+    fn rect(&self, tree: &mut UiTree, origin: Vec2, size: Vec2) {
+        let min = origin.max(Vec2::ZERO);
+        let max = (origin + size).min(self.viewport);
+        if max.x <= min.x || max.y <= min.y { return; }
+        let node = tree.spawn("scene_view::physics_outline", WidgetKind::Panel, UiStyle {
+            absolute_pos: Some(min.to_array()), width: Some(max.x - min.x), height: Some(max.y - min.y),
+            overlay: true, fill_color: self.color, corner_radius: 0.0, ..Default::default()
+        });
+        tree.add_child(self.parent, node);
+    }
+}
+
+fn clip_segment(start: Vec2, delta: Vec2, viewport: Vec2) -> Option<[f32; 2]> {
+    let (mut entry, mut exit) = (0.0_f32, 1.0_f32);
+    for i in 0..2 {
+        if delta[i].abs() < 1e-6 {
+            if !(0.0..=viewport[i]).contains(&start[i]) { return None; }
+        } else {
+            let a = -start[i] / delta[i];
+            let b = (viewport[i] - start[i]) / delta[i];
+            entry = entry.max(a.min(b));
+            exit = exit.min(a.max(b));
+        }
+    }
+    (entry <= exit).then_some([entry, exit])
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn capsule_wireframes_follow_effective_dimensions() {
+        for (shape, expected) in [
+            (ColliderShape2D::CapsuleX { half_height: 1.0, radius: 1.5 }, Vec2::new(2.5, 1.5)),
+            (ColliderShape2D::CapsuleY { half_height: 1.5, radius: 1.0 }, Vec2::new(1.0, 2.5)),
+        ] {
+            let points = boundary(shape);
+            let min = points.iter().copied().reduce(Vec2::min).unwrap();
+            let max = points.iter().copied().reduce(Vec2::max).unwrap();
+            assert!((min + expected).length() < 1e-5);
+            assert!((max - expected).length() < 1e-5);
+        }
+        assert_eq!(clip_segment(Vec2::new(-10.0, 1.0), Vec2::new(40.0, 0.0), Vec2::splat(20.0)), Some([0.25, 0.75]));
+    }
+}

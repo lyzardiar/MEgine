@@ -92,6 +92,7 @@ pub struct EditorState {
     pub dock_drag: Option<DockDragPreview>,
     pub dock_leaf_rects: RefCell<Vec<(String, UiRect)>>,
     pub dock_split_rects: RefCell<Vec<(String, SplitAxis, UiRect)>>,
+    pub(crate) physics_ui: crate::physics_2d::PhysicsUi,
     pub(crate) canvas_tab_order: RefCell<(UiRect, Vec<(String, UiRect)>)>,
     pub context_dock_target: Option<(String, usize)>,
 
@@ -285,6 +286,7 @@ impl Default for EditorState {
             dock_drag: None,
             dock_leaf_rects: RefCell::new(Vec::new()),
             dock_split_rects: RefCell::new(Vec::new()),
+            physics_ui: Default::default(),
             canvas_tab_order: RefCell::default(),
             context_dock_target: None,
             selected: None,

@@ -101,7 +101,8 @@ pub fn handle_unity_command(
     app: &mut App,
     mut renderer: Option<&mut SceneRenderer>,
 ) -> bool {
-    if handle_dock_widget_command(name, state)
+    if crate::physics_2d::handle_command(name, state, app)
+        || handle_dock_widget_command(name, state)
         || handle_inspector_command(name, state, app, renderer.as_deref_mut())
         || crate::sprite_importer::handle_command(name, state, app)
         || crate::sprite_atlas_ui::handle_command(name, state)
@@ -240,6 +241,7 @@ pub fn handle_unity_command(
             state.create_canvas_object(app, kind, None, position, None);
         }
         "LoadCanvas2DMvpBtn" => state.load_sample_preset(crate::scene_document::CANVAS_SAMPLE, app, renderer),
+        "LoadPhysics2DMvpBtn" => crate::physics_2d::open_sample(state, app),
         "ResetDefaultSceneBtn" => state.reset_default_scene(app),
         "LoadSunTempleBtn" => state.load_suntemple_into_viewport(app, renderer),
         "LoadSunTempleExtBtn" => state.load_suntemple_exterior_into_viewport(app, renderer),

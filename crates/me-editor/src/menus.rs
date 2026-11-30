@@ -47,6 +47,10 @@ pub fn attach_active_popover(
 
     let (anchor, entries): (&str, Vec<MenuEntry>) = match state.open_menu {
         OpenMenu::None => return,
+        OpenMenu::PhysicsLayers => {
+            crate::physics_2d::attach_popup(tree, root, state, app, [win_w, win_h]);
+            return;
+        }
         OpenMenu::AnchorPreset => {
             if let Some(rect) = state.inspected_entity().and_then(|entity| app.world.get::<me_scene::RectTransform>(entity))
                 && let Some(anchor) = find_rect(tree, "RectAnchorPresetBtn")
@@ -68,6 +72,7 @@ pub fn attach_active_popover(
                     "Open Sample Scene",
                     vec![
                         item("LoadCanvas2DMvpBtn", Some(ic::LAYOUT_GRID), "Canvas 2D MVP", ""),
+                        item("LoadPhysics2DMvpBtn", Some(ic::PACKAGE), "Physics 2D MVP", ""),
                         item("LoadPbrGalleryBtn", Some(ic::SHAPES), "PBR Showcase (Gallery)", ""),
                         item("LoadPbrCalibBtn", Some(ic::GRID_3X3), "PBR Showcase (Calibration)", ""),
                         MenuEntry::Separator,
@@ -131,7 +136,7 @@ pub fn attach_active_popover(
                 item_ex("CreateChildBtn", Some(ic::PLUS), "Create Empty Child", "Alt+Shift+N", has_sel, false),
                 MenuEntry::Separator,
                 submenu("go-3d", Some(ic::HEXAGON), "3D Object", create_3d_object_entries()),
-                crate::canvas_menus::sprite_menu(),
+                crate::canvas_menus::sprite_menu(state.is_playing),
                 crate::canvas_menus::ui_menu(),
                 submenu("go-light", Some(ic::SUN), "Light", create_light_entries()),
                 submenu("go-audio", Some(ic::MUSIC), "Audio", create_audio_entries()),
@@ -145,7 +150,7 @@ pub fn attach_active_popover(
         ),
         OpenMenu::Component => (
             "Menu_Component",
-            build_component_menu_tree(has_sel),
+            build_component_menu_tree(state, app, has_sel),
         ),
         OpenMenu::Window => (
             "Menu_Window",
@@ -234,7 +239,7 @@ pub fn attach_active_popover(
                 item_ex("CreateChildBtn", Some(ic::PLUS), "Create Empty Child", "", has_sel, false),
                 MenuEntry::Separator,
                 submenu("create-3d", Some(ic::HEXAGON), "3D Object", create_3d_object_entries()),
-                crate::canvas_menus::sprite_menu(),
+                crate::canvas_menus::sprite_menu(state.is_playing),
                 crate::canvas_menus::ui_menu(),
                 submenu("create-light", Some(ic::SUN), "Light", create_light_entries()),
                 submenu("create-audio", Some(ic::MUSIC), "Audio", create_audio_entries()),
@@ -248,7 +253,7 @@ pub fn attach_active_popover(
         OpenMenu::DockTabContext => ("__ANCHOR__", build_dock_tab_context_menu(state)),
         OpenMenu::ConsoleContext => ("__CONTEXT__", build_console_context_menu(state)),
         OpenMenu::AnimatorContext => ("__CONTEXT__", crate::context_menus::build_animator_context_menu(state)),
-        OpenMenu::AddComponent => ("OpenAddCompBtn", build_component_menu_tree(true)),
+        OpenMenu::AddComponent => ("OpenAddCompBtn", build_component_menu_tree(state, app, state.inspected_entity().is_some())),
         OpenMenu::MeshPick => {
             let cur = mesh.map(|m| m.mesh_id).unwrap_or(u32::MAX);
             let mut list = Vec::new();
@@ -404,9 +409,9 @@ pub fn attach_active_popover(
     menu_popover(tree, state, root, [r.x, r.y, r.width, r.height], [win_w, win_h], &entries);
 }
 
-fn build_component_menu_tree(enabled: bool) -> Vec<MenuEntry> {
+fn build_component_menu_tree(state: &EditorState, app: &App, enabled: bool) -> Vec<MenuEntry> {
     if !enabled {
-        return vec![item_ex("AddComp_Mesh", Some(ic::HEXAGON), "Select a GameObject first", "", false, false)];
+        return vec![crate::physics_2d::component_menu(state, app), item_ex("AddComp_Mesh", Some(ic::HEXAGON), "Select a GameObject first", "", false, false)];
     }
     let mut entries = vec![
         submenu(
@@ -455,6 +460,7 @@ fn build_component_menu_tree(enabled: bool) -> Vec<MenuEntry> {
             ],
         ),
     ];
+    entries.push(crate::physics_2d::component_menu(state, app));
     entries.extend(crate::canvas_menus::component_entries(enabled));
     entries
 }

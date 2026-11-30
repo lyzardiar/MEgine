@@ -49,6 +49,7 @@ pub fn build_scene_pane(
         WidgetKind::ViewportSlot { view_id: 0, title: "Scene".into() },
         UiStyle { width: Some(w), height: Some(vp_h), corner_radius: 0.0, fill_color: pk::CANVAS, clip_children: true, flex_shrink: 0.0, ..Default::default() },
     );
+    crate::physics_2d::draw(tree, vp, app, state, [w, vp_h]);
     crate::rect_tool::draw(tree, vp, app, state, [w, vp_h]);
     if tools_h == 0.0 { build_scene_tools(tree, vp, app.world.resource::<ExtractedScene>(), state, w); }
     if !state.scene_is_2d { build_orientation_gizmo(tree, vp, state, w, if tools_h > 0.0 { 10.0 } else { 50.0 }); }

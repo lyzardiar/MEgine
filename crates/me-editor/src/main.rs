@@ -39,6 +39,7 @@ mod menus;
 mod mesh_inspector;
 mod modal_windows;
 mod panels;
+mod physics_2d;
 mod profiler_panel;
 mod project_panel;
 mod rect_tool;
@@ -540,6 +541,7 @@ impl ApplicationHandler for NativeEditorRunner {
                     } else {
                         self.app.tick_edit_only();
                     }
+                    physics_2d::report_diagnostics(&mut self.editor_state, &mut self.app);
                     let _ = self.editor_state.step_agent_if_running(&mut self.app, Some(&mut comp.scene_renderer));
                     mesh_inspector::sync_selected_glb_preview(&self.editor_state, &mut comp.scene_renderer);
                     self.editor_state.mesh_registry_snapshot = comp.scene_renderer.all_meshes().to_vec();

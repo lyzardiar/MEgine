@@ -9,7 +9,7 @@ use me_app::{App, Time};
 use me_audio::{AudioListener, AudioSource};
 use me_base::Vec3;
 use me_ecs::{Entity, LocalTransform, ParentEntity};
-use me_physics::{BodyKind, Collider3D, ColliderShape3D, PhysicsWorld2D, PhysicsWorld3D, RigidBody3D};
+use me_physics::{BodyKind, Collider3D, ColliderShape3D, PhysicsSettings2D, PhysicsWorld3D, RigidBody3D, reset_physics_2d, sync_bodies_and_colliders_2d};
 use me_render::{Camera3D, DirectionalLight, MeshRenderer, PointLight, SceneRenderer};
 use me_scene::{
     capture_scene_snapshot, restore_scene_snapshot, PrefabAsset, SceneActive,
@@ -61,7 +61,11 @@ impl EditorState {
         if self.console_clear_on_play {
             self.clear_console();
         }
-        self.edit_snapshot = Some(capture_scene_snapshot(&mut app.world, "EditWorldBackup"));
+        crate::physics_2d::commit_field(self, app, false);
+        let snapshot = capture_scene_snapshot(&mut app.world, "EditWorldBackup");
+        reset_physics_2d(&mut app.world, snapshot.physics_2d);
+        sync_bodies_and_colliders_2d(&mut app.world);
+        self.edit_snapshot = Some(snapshot);
         self.edit_transactions = app.world.remove_resource::<TransactionLog>();
         app.world.insert_resource(TransactionLog::default());
         self.pre_play_dirty = self.scene_dirty;
@@ -104,7 +108,9 @@ impl EditorState {
         self.is_paused = true;
         self.release_game_input();
         self.flush_game_input(app);
-        let step_dt = app.world.resource::<Time>().fixed_dt.max(1.0 / 120.0);
+        let mut time = app.world.resource_mut::<Time>();
+        time.fixed_accumulator = 0.0;
+        let step_dt = time.fixed_dt;
         app.tick(step_dt);
         self.play_step_count += 1;
         self.log("INFO", format!("Stepped 1 frame ({:.2} ms, step #{})", step_dt * 1000.0, self.play_step_count));
@@ -499,6 +505,7 @@ impl EditorState {
 
     pub fn delete_selected(&mut self, app: &mut App) {
         let Some(e) = self.selected else { return };
+        if self.is_playing && crate::physics_2d::has_physics(&app.world, e) { return; }
         let batch = TransactionBatch {
             label: "delete_entity".into(),
             ops: vec![SceneOp::Despawn { entity_bits: e.to_bits() }],
@@ -584,6 +591,7 @@ impl EditorState {
 
     pub(crate) fn apply_loaded_orca_scene(&mut self, app: &mut App, loaded: asset_import::LoadedOrcaScene) {
         self.warn_scene_replacement();
+        reset_physics_2d(&mut app.world, PhysicsSettings2D::default());
         self.reset_scene_editor_state(app);
         self.active_scene_name = loaded.title.clone();
         self.active_scene_path = None;
@@ -704,5 +712,5 @@ impl EditorState {
 pub(crate) fn reset_physics_worlds(app: &mut App) {
     let gravity = app.world.get_resource::<PhysicsWorld3D>().map(|p| p.gravity).unwrap_or(Vec3::new(0.0, -9.81, 0.0));
     app.world.insert_resource(PhysicsWorld3D { gravity, ..Default::default() });
-    app.world.insert_resource(PhysicsWorld2D::default());
+    reset_physics_2d(&mut app.world, PhysicsSettings2D::default());
 }

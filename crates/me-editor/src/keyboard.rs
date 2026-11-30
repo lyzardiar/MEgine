@@ -89,8 +89,11 @@ impl EditorInputController {
             return;
         }
 
+        if pressed && !ctrl && !alt && let Some(code) = code
+            && (crate::physics_2d::popup_key(code, shift, state, app) || crate::physics_2d::navigate_focus(code, shift, state, app)) { return; }
+
         if code == Some(KeyCode::Tab) && pressed && !ctrl && !alt && state.open_menu == OpenMenu::None
-            && state.focus_panel == FocusPanel::Inspector
+            && (state.focus_panel == FocusPanel::Inspector || state.active_modal == ActiveModal::ProjectSettings)
             && matches!(state.focused_input, FocusedInput::None | FocusedInput::InspectorCanvas)
             && crate::inspector_2d_actions::tab_field(state, app, shift)
         { return; }
@@ -293,6 +296,7 @@ impl EditorInputController {
             KeyCode::Escape => {
                 if self.cancel_sprite_asset_drag(state) { return true; }
                 if state.focused_input != FocusedInput::None {
+                    crate::physics_2d::cancel_draft(state);
                     state.focused_input = FocusedInput::None;
                     state.rename_entity = None;
                     state.rename_asset_path = None;
@@ -331,10 +335,12 @@ impl EditorInputController {
 }
 
 fn commit_canvas_draft(state: &mut EditorState, app: &mut App) {
+    if crate::physics_2d::commit_field(state, app, false) { return; }
     if state.focused_input == FocusedInput::InspectorCanvas { crate::inspector_2d_actions::commit_field(state, app); }
 }
 
 pub(crate) fn finish_text_focus(state: &mut EditorState, app: &mut App) {
+    if crate::physics_2d::commit_field(state, app, false) { return; }
     match state.focused_input {
         FocusedInput::HierarchyRename => state.commit_rename(app),
         FocusedInput::ProjectRename => state.commit_asset_rename(),
