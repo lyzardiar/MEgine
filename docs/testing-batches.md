@@ -3911,3 +3911,9 @@ git diff --cached --check
      - **具体阻塞原因**：当前机器仅有单一共用活动桌面 `Session 1`，触发真实 Win32 `Alt+Tab` 跨顶层窗口焦点切换（`WM_KILLFOCUS`）会打断用户当前前台活动窗口。
      - **恢复条件与复验操作**：当具备独立交互式 Windows 桌面会话与匹配候选构建 `target/release/me-editor.exe`（SHA-256 `04a3b3ca7bcfffd8f1f4a96781b06ea473856ff026731307ae13c075bd1ff942`）时，分别在干净场景与预脏场景按住拖拽 `Scene 2D` 关节锚点或铰链角限手柄不松手，按下物理 `Alt+Tab` 切换至另一窗口后再切回 Editor，核实手柄捕获已释放、锚点／角限已回到拖拽前初值、`scene_dirty` 未被误改且撤销栈无新增记录。
 - **批次计数说明**：本条挂接批次 13 条目 `task_94564d50`（固定候选 `8727670`），属实现后界面与交互走查回执，不增加功能测试批次计数（批次 13 保持 **2/3**）。
+
+## Tilemap 四拓扑坐标、邻接与画笔插值（`subtask_aa53196b`）
+
+- 变更范围为 `crates/me-ecs/src/tilemap.rs` 与 `crates/me-ecs/src/tilemap/{grid,isometric,hexagonal,stroke,topology_tests}.rs`。系统规格和 UE 以 `dc9bd3d` 为基准。
+- 定向验证通过。`cargo check --locked -p me-ecs --message-format=short` 退出 0，`cargo test --locked -q -p me-ecs tilemap` 为 15 通过、0 失败。表 A 单位和非单位 TRS 共 82/82，另有镜像 41/41，同时验证射线拾取、位级共享顶点与坐标极限。表 B 的路径、分块和末格擦除回收分别符合 34 格／4 块与 35 格／5 块。
+- 待集成批次验证。与场景归档枚举、渲染、物理和编辑器画笔接线一并合入后，按规格 §6.3 执行 Editor 的 `--nographics --verify-tilemap-topologies` 和 Player 离屏采样，再验证表 B 的单笔撤销／重做与保存重开。重点风险为旧矩形兼容、跨块排序、镜像拾取及蜂窝边界。子项随四拓扑功能一起计入批次。
