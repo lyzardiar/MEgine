@@ -8,6 +8,7 @@
 pub mod device;
 pub mod glyph_atlas;
 pub mod graph;
+pub mod lightmap_2d;
 mod ordered_quad;
 mod projected_quad;
 pub mod quad_batch;
