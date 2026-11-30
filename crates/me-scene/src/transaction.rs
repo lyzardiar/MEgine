@@ -5,6 +5,11 @@
 
 #[path = "canvas_transaction.rs"]
 mod canvas_transaction;
+#[path = "lighting_transaction.rs"]
+mod lighting_transaction;
+#[cfg(test)]
+#[path = "lighting_transaction_tests.rs"]
+mod lighting_2d_transaction_tests;
 #[path = "removed_entity.rs"]
 mod removed_entity;
 #[path = "scene_copy.rs"]
@@ -15,13 +20,14 @@ mod canvas_binding_tests;
 pub use canvas_transaction::{CanvasComponentEdit, CanvasSpawn, CanvasSpawnParent};
 pub use scene_copy::{SceneSubtree, capture_scene_subtree};
 use canvas_transaction::{validate_canvas_spawn, validate_physics_settings_2d};
+use lighting_transaction::{LightingComponentBefore, LightingDryRun, LightingOp};
 use removed_entity::RemovedEntity;
 use crate::format::{SceneName, SceneTag};
 use bevy_ecs::prelude::*;
 use me_base::{Quat, Vec3};
 use me_ecs::{LocalTransform, ParentEntity, WorldTransform};
 use me_physics::{PhysicsSettings2D, set_physics_settings_2d};
-use me_render::{MeshRenderer, PointLight};
+use me_render::{Light2D, LightMode2D, MeshRenderer, PointLight, ShadowCaster2D, SpriteRenderer};
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
 
@@ -35,6 +41,10 @@ pub enum TxError {
     InvalidSpawnParent,
     #[error("2D gravity must contain only finite values")]
     InvalidPhysicsGravity,
+    #[error("entity {entity_bits} has no {component}")]
+    MissingLightingComponent { entity_bits: u64, component: &'static str },
+    #[error("entity {entity_bits} already has {component}")]
+    DuplicateLightingComponent { entity_bits: u64, component: &'static str },
     #[error("transaction stack is empty")]
     NothingToUndo,
     #[error("redo stack is empty")]
@@ -81,6 +91,13 @@ pub enum SceneOp {
         metallic: Option<f32>,
         roughness: Option<f32>,
     },
+    AddLight2D { entity_bits: u64, light: Light2D },
+    UpdateLight2D { entity_bits: u64, light: Light2D },
+    RemoveLight2D { entity_bits: u64 },
+    AddShadowCaster2D { entity_bits: u64, caster: ShadowCaster2D },
+    UpdateShadowCaster2D { entity_bits: u64, caster: ShadowCaster2D },
+    RemoveShadowCaster2D { entity_bits: u64 },
+    SetSpriteLightMode { entity_bits: u64, light_mode: LightMode2D },
     SetPhysicsSettings2D(PhysicsSettings2D),
 }
 
@@ -104,6 +121,8 @@ pub struct DryRunReport {
 enum InverseOp {
     DespawnCanvas(Vec<Entity>),
     RestoreCanvasComponent(Entity, Box<CanvasComponentEdit>),
+    RestoreLightingComponent(Entity, Box<LightingComponentBefore>),
+    RestoreSpriteLightMode(Entity, LightMode2D),
     DespawnSpawned(Entity),
     RespawnRemoved(Box<RemovedEntity>),
     RestoreName(Entity, String),
@@ -169,6 +188,7 @@ impl TransactionLog {
         let mut spawns = 0;
         let mut mutations = 0;
         let mut despawns = 0;
+        let mut lighting = LightingDryRun::default();
         for op in &batch.ops {
             match op {
                 SceneOp::Spawn { .. } => spawns += 1,
@@ -186,12 +206,24 @@ impl TransactionLog {
                 }
                 SceneOp::Despawn { entity_bits } => {
                     despawns += 1;
+                    lighting.despawn(Entity::from_bits(*entity_bits));
                     if world.get_entity(Entity::from_bits(*entity_bits)).is_err() {
                         errors.push(format!("unknown entity {entity_bits}"));
                     }
                 }
+                SceneOp::AddLight2D { .. } | SceneOp::UpdateLight2D { .. } | SceneOp::RemoveLight2D { .. }
+                | SceneOp::AddShadowCaster2D { .. } | SceneOp::UpdateShadowCaster2D { .. } | SceneOp::RemoveShadowCaster2D { .. }
+                | SceneOp::SetSpriteLightMode { .. } => {
+                    mutations += 1;
+                    if let Err(err) = lighting.check(world, LightingOp::from_scene_op(op)) { errors.push(err.to_string()); }
+                }
+                SceneOp::SetCanvasComponent { entity_bits, component } => {
+                    mutations += 1;
+                    let entity = Entity::from_bits(*entity_bits);
+                    if world.get_entity(entity).is_err() { errors.push(format!("unknown entity {entity_bits}")); }
+                    lighting.canvas_edit(entity, component);
+                }
                 SceneOp::SetName { entity_bits, .. }
-                | SceneOp::SetCanvasComponent { entity_bits, .. }
                 | SceneOp::SetTransform { entity_bits, .. }
                 | SceneOp::SetMeshColor { entity_bits, .. } => {
                     mutations += 1;
@@ -270,13 +302,20 @@ impl TransactionLog {
     }
 
     pub fn undo(&mut self, world: &mut World) -> Result<String, TxError> {
+        self.undo_with_restored(world).map(|(label, _)| label)
+    }
+
+    /// Returns the freshly allocated handles for entities restored by Undo.
+    pub fn undo_with_restored(&mut self, world: &mut World) -> Result<(String, Vec<Entity>), TxError> {
         let mut tx = self.undo_stack.pop().ok_or(TxError::NothingToUndo)?;
         let label = tx.label.clone();
         let remapped = reverse_ops(world, tx.inverse_ops.iter().cloned());
         self.rebind_scene_entities(&remapped);
         tx.rebind(&remapped);
         self.redo_stack.push(tx);
-        Ok(label)
+        let mut restored: Vec<_> = remapped.into_iter().collect();
+        restored.sort_unstable_by_key(|(old, _)| *old);
+        Ok((label, restored.into_iter().map(|(_, entity)| entity).collect()))
     }
 
     pub fn redo(&mut self, world: &mut World) -> Result<String, TxError> {
@@ -337,8 +376,14 @@ fn apply_single_op(
         SceneOp::SetCanvasComponent { entity_bits, component } => {
             let entity = Entity::from_bits(*entity_bits);
             let live = world.get_entity_mut(entity).map_err(|_| TxError::UnknownEntity(*entity_bits))?;
+            if matches!(component.as_ref(), CanvasComponentEdit::Light2D(_) | CanvasComponentEdit::ShadowCaster2D(_) | CanvasComponentEdit::Sprite(_)) {
+                return Ok(lighting_transaction::exchange_component(live, component));
+            }
             Ok(InverseOp::RestoreCanvasComponent(entity, Box::new(component.exchange(live))))
         }
+        SceneOp::AddLight2D { .. } | SceneOp::UpdateLight2D { .. } | SceneOp::RemoveLight2D { .. }
+        | SceneOp::AddShadowCaster2D { .. } | SceneOp::UpdateShadowCaster2D { .. } | SceneOp::RemoveShadowCaster2D { .. }
+        | SceneOp::SetSpriteLightMode { .. } => LightingOp::from_scene_op(op).apply(world),
         SceneOp::SetPhysicsSettings2D(settings) => canvas_transaction::apply_physics_settings_2d(world, *settings),
         SceneOp::Spawn {
             name,
@@ -498,6 +543,10 @@ fn apply_inverse_op(world: &mut World, inv: InverseOp) -> Option<(Entity, Entity
             if let Ok(entity) = world.get_entity_mut(entity) {
                 component.exchange(entity);
             }
+        }
+        InverseOp::RestoreLightingComponent(entity, before) => before.restore(world, entity),
+        InverseOp::RestoreSpriteLightMode(entity, light_mode) => {
+            if let Some(mut sprite) = world.get_mut::<SpriteRenderer>(entity) { sprite.light_mode = light_mode; }
         }
         InverseOp::RestorePhysicsSettings2D(settings) => set_physics_settings_2d(world, settings),
         InverseOp::DespawnSpawned(e) => {

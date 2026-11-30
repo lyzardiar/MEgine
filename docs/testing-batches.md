@@ -204,6 +204,12 @@ cargo build -p mengine-editor-tauri --release --features custom-protocol
 
 发布或打包交付前完成相关待测项。只因批次未满而结束一次对话时，保留当前计数和台账，下一次接续，不自动把每轮对话当成完整验证批次。
 
+### 2D 光照场景归档与事务（`subtask_402f4f18`）
+
+- 变更路径：`crates/me-scene/src/format{.rs,/}`、`crates/me-scene/src/{canvas_transaction,lighting_transaction,lighting_transaction_tests,transaction,lib}.rs`、`crates/me-scene/tests/fixtures/lighting-legacy-v8.{bin,ron}`。
+- 快查通过：以 `c19f4f1` 原写入器生成 MSCENE08 夹具，在接入渲染作者类型的隔离候选运行 `cargo check -q -p me-scene --message-format=short` 与 `cargo test -q -p me-scene --lib lighting_2d`（7/7）。补跑 `frozen_`、`scene_binary_rejects` 和 `v2_ron`（8/8）。覆盖旧档零光、Sprite 引用与 Canvas 布局、显式保存侧车、坏值保留、成组回滚、删除恢复和 Play 快照句柄重绑。
+- 待批次验证：在主程序确定的集成魔数上重跑上述场景测试。按 `docs/designs/lighting-2d.md` §5.3 执行 Editor 无窗口光照验证和 Player 样例，核对拖拽取消与单步撤销、删除恢复选中、Play／Stop 的脏标记、保存重开侧车及旧 3D JSON／Sprite 零光直通。合入风险为在途 Canvas／粒子变更与最终旧档冻结布局的冲突。
+
 ## 结算记录
 
 每批结束追加：批次号、实际提交范围、任务列表、合并后的执行项、通过／失败及未执行原因、证据目录、遗留问题。已通过的任务归入结算；失败或未执行的任务继续保留并关联后续修复，不能清零隐藏。当前批次所需覆盖全部完成后建立下一批。

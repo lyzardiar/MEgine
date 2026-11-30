@@ -136,7 +136,7 @@ fn frozen_v7_animation_migrates_and_roundtrips_with_v8_layout() {
     let artifact_dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../tmp/docs-artifacts/testing-batches/canvas-auto-layout");
     let path = artifact_dir.join(format!("migrated-animation-{}.mscene.bin", std::process::id()));
     save_scene_bin(&path, &scene).unwrap();
-    assert!(std::fs::read(&path).unwrap().starts_with(b"MSCENE08"));
+    assert!(std::fs::read(&path).unwrap().starts_with(SCENE_BIN_MAGIC));
     assert_eq!(load_scene_bin(&path).unwrap(), scene);
     std::fs::remove_file(path).unwrap();
 }

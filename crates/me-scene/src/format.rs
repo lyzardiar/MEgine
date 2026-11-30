@@ -20,6 +20,9 @@ use std::collections::HashMap;
 use std::path::Path;
 
 mod legacy;
+mod lighting_2d;
+#[cfg(test)]
+mod lighting_2d_tests;
 #[cfg(test)]
 mod layout_tests;
 #[cfg(test)]
@@ -28,14 +31,15 @@ mod physics_tests;
 mod tests;
 
 pub use me_render::Camera3D as SerializedCamera3D;
-pub use me_render::SpriteRenderer as SerializedSpriteRenderer;
+pub use me_render::{Light2D as SerializedLight2D, ShadowCaster2D as SerializedShadowCaster2D, SpriteRenderer as SerializedSpriteRenderer};
 pub type SerializedRectTransform = RectTransform;
 pub type SerializedUiImage = UiImage;
 pub type SerializedUiText = UiText;
 pub type SerializedUiButton = UiButton;
 
-pub const SCENE_SCHEMA_VERSION: u32 = 8;
-const SCENE_BIN_MAGIC: &[u8; 8] = b"MSCENE08";
+pub const SCENE_SCHEMA_VERSION: u32 = 9;
+const SCENE_BIN_MAGIC: &[u8; 8] = b"MSCENE09";
+const SCENE_BIN_MAGIC_V8: &[u8; 8] = b"MSCENE08";
 const SCENE_BIN_MAGIC_V7: &[u8; 8] = b"MSCENE07";
 const SCENE_BIN_MAGIC_V6: &[u8; 8] = b"MSCENE06";
 const SCENE_BIN_MAGIC_V5: &[u8; 8] = b"MSCENE05";
@@ -180,6 +184,10 @@ pub struct EntityRecord {
     pub layout_group: Option<UiLayoutGroup>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub layout_element: Option<UiLayoutElement>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub light_2d: Option<SerializedLight2D>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub shadow_caster_2d: Option<SerializedShadowCaster2D>,
 }
 
 #[derive(
@@ -325,6 +333,8 @@ fn snapshot_record(world: &World, row: <SceneRecordData as QueryData>::Item<'_, 
         animation_player_2d: animation.map(|player| player.serialize(world)),
         layout_group: layout_group.copied(),
         layout_element: layout_element.copied(),
+        light_2d: world.get::<SerializedLight2D>(e).cloned(),
+        shadow_caster_2d: world.get::<SerializedShadowCaster2D>(e).cloned(),
     };
     if let Some(runtime) = world.get_resource::<AnimationRuntime2D>() { runtime.capture_authored_channels(e, &mut record); }
     (key, record)
@@ -471,6 +481,8 @@ pub(crate) fn spawn_record(world: &mut World, rec: &EntityRecord, sibling_index:
         });
     }
     if let Some(sprite) = &rec.sprite { cmd.insert(sprite.clone()); }
+    if let Some(light) = &rec.light_2d { cmd.insert(light.clone()); }
+    if let Some(caster) = &rec.shadow_caster_2d { cmd.insert(caster.clone()); }
     if let Some(ordinal) = ordinal { cmd.insert(SiblingOrdinal(ordinal)); }
     if let Some(rect) = rec.rect_transform { cmd.insert(rect.normalized()); }
     if let Some(canvas) = rec.ui_canvas { cmd.insert(canvas.into_components()); }
@@ -496,7 +508,7 @@ fn next_legacy_index(siblings: &mut HashMap<Option<u64>, u32>, parent_id: Option
 fn upgrade_scene(mut scene: SceneAsset) -> Result<SceneAsset, SceneFormatError> {
     match scene.schema_version {
         SCENE_SCHEMA_VERSION => {}
-        3..=7 => scene.schema_version = SCENE_SCHEMA_VERSION,
+        3..=8 => scene.schema_version = SCENE_SCHEMA_VERSION,
         2 => {
             let mut siblings = HashMap::new();
             for record in &mut scene.entities {
@@ -521,12 +533,13 @@ fn upgrade_scene(mut scene: SceneAsset) -> Result<SceneAsset, SceneFormatError> 
             }
         }
     }
+    scene.entities.iter_mut().for_each(lighting_2d::normalize_layer_masks);
     Ok(scene)
 }
 
 fn scene_for_save(scene: &SceneAsset) -> Result<Cow<'_, SceneAsset>, SceneFormatError> {
     let normalize = scene.entities.iter().any(|record| record.rect_transform.is_some_and(RectTransform::rotation_needs_normalization));
-    if scene.schema_version == SCENE_SCHEMA_VERSION && !normalize && scene.entities.iter().all(|record| record.animation_player_2d.is_none()) { return Ok(Cow::Borrowed(scene)); }
+    if scene.schema_version == SCENE_SCHEMA_VERSION && !normalize && scene.entities.iter().all(|record| record.animation_player_2d.is_none() && !lighting_2d::needs_mask_normalization(record)) { return Ok(Cow::Borrowed(scene)); }
     let mut scene = upgrade_scene(scene.clone())?;
     for record in &mut scene.entities {
         record.rect_transform = record.rect_transform.map(RectTransform::normalized);
@@ -563,6 +576,9 @@ pub fn save_scene_bin(path: &Path, scene: &SceneAsset) -> Result<(), SceneFormat
 
 pub fn load_scene_bin(path: &Path) -> Result<SceneAsset, SceneFormatError> {
     let bytes = std::fs::read(path)?;
+    if let Some(payload) = bytes.strip_prefix(SCENE_BIN_MAGIC_V8) {
+        return upgrade_scene(legacy::decode_bin_v8(payload)?);
+    }
     if let Some(payload) = bytes.strip_prefix(SCENE_BIN_MAGIC_V7) {
         return upgrade_scene(legacy::decode_bin_v7(payload)?);
     }

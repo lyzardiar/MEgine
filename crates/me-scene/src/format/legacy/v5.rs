@@ -110,7 +110,7 @@ impl From<EntityV5> for EntityRecord {
             rect_transform: entity.rect_transform.map(Into::into), ui_canvas: entity.ui_canvas.map(Into::into),
             canvas_scaler: entity.canvas_scaler.map(Into::into), ui_image: entity.ui_image.map(Into::into),
             ui_text: entity.ui_text.map(Into::into), ui_button: entity.ui_button.map(Into::into),
-            rigid_body_2d: None, collider_2d: None, tilemap_collider_2d: None, animation_player_2d: None, layout_group: None, layout_element: None,
+            rigid_body_2d: None, collider_2d: None, tilemap_collider_2d: None, animation_player_2d: None, layout_group: None, layout_element: None, light_2d: None, shadow_caster_2d: None,
         }
     }
 }

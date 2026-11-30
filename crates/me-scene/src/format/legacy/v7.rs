@@ -37,7 +37,7 @@ struct AnimationBindingV7 {
 }
 
 #[derive(Archive, Deserialize)]
-struct AnimationPlayerV7 {
+pub(super) struct AnimationPlayerV7 {
     driver: AnimationDriverV7,
     enabled: bool,
     play_on_awake: bool,
@@ -104,7 +104,7 @@ impl From<EntityV7> for EntityRecord {
             canvas_scaler: entity.canvas_scaler.map(Into::into), ui_image: entity.ui_image.map(Into::into), ui_text: entity.ui_text.map(Into::into),
             ui_button: entity.ui_button.map(Into::into), rigid_body_2d: entity.rigid_body_2d.map(Into::into),
             collider_2d: entity.collider_2d.map(Into::into), tilemap_collider_2d: entity.tilemap_collider_2d.map(Into::into),
-            animation_player_2d: entity.animation_player_2d.map(Into::into), layout_group: None, layout_element: None,
+            animation_player_2d: entity.animation_player_2d.map(Into::into), layout_group: None, layout_element: None, light_2d: None, shadow_caster_2d: None,
         }
     }
 }
