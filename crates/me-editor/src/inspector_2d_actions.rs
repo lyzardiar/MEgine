@@ -47,6 +47,7 @@ pub(crate) fn picker_entries(state: &EditorState, app: &App) -> Vec<MenuEntry> {
     if let Some(entries) = crate::sprite_importer::picker_entries(picker) { return entries; }
     if let Some(entries) = crate::sprite_slice_editor::picker_entries(state, picker) { return entries; }
     if let Some(entries) = crate::sprite_atlas_ui::picker_entries(state, picker) { return entries; }
+    if let Some(entries) = crate::inspector_standard_control_actions::picker_entries(state, app, picker) { return entries; }
     if let Some(entries) = crate::inspector_canvas_control_actions::picker_entries(state, app, picker) { return entries; }
     let values: &[&str] = if let Some(values) = crate::canvas_layout_actions::picker_entries(picker) { values } else { match picker {
         "SortingLayerPickBtn" | "TilemapSortingLayerPickBtn" => &SORTING_LAYERS,
@@ -372,7 +373,7 @@ pub(crate) fn tab_field(state: &mut EditorState, app: &mut App, reverse: bool) -
     };
     let (field, rect) = next;
     use crate::inspector_canvas_control_actions as controls;
-    let direct = controls::is_field(&field) || controls::CHECKS.contains(&field.as_str());
+    let direct = controls::is_field(&field) || controls::is_check(&field);
     let command = if direct { field.clone() } else { format!("CanvasEdit_{field}") };
     if state.focused_input == FocusedInput::InspectorCanvas && !crate::physics_2d::same_draft_group(state, &command) {
         commit_field(state, app);
@@ -381,7 +382,7 @@ pub(crate) fn tab_field(state: &mut EditorState, app: &mut App, reverse: bool) -
     let offset = if rect.y < body.y { rect.y - body.y } else { (rect.y + rect.height - body.y - body.height).max(0.0) };
     if field.starts_with("P2_Gravity_") { state.physics_ui.settings_scroll = (state.physics_ui.settings_scroll + offset).max(0.0); }
     else { state.insp_scroll = (state.insp_scroll + offset).max(0.0); }
-    state.canvas_controls.focus = controls::CHECKS.contains(&command.as_str()).then_some(command.clone());
+    state.canvas_controls.focus = controls::is_check(&command).then_some(command.clone());
     if state.canvas_controls.focus.is_none() && !crate::physics_2d::begin_field(&command, state, app) { handle_command(&command, state, app); }
     true
 }

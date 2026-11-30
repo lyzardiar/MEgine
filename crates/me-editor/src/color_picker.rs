@@ -126,7 +126,7 @@ pub fn apply_color(app: &mut App, state: &mut EditorState, rgba: [f32; 4]) {
                         else { set_button_focus_color(app, state, e, rgba); }
                         return;
                     }
-                    if target.is_input() {
+                    if target.is_input() || matches!(target, crate::canvas_color::CanvasColor::Standard(_)) {
                         set_input_color(app, state, e, target, rgba);
                         return;
                     }
@@ -144,7 +144,7 @@ pub fn apply_color(app: &mut App, state: &mut EditorState, rgba: [f32; 4]) {
 pub(crate) fn begin_input_color_drag(app: &App, state: &mut EditorState) {
     if let Some(ColorTarget::Canvas(target)) = state.color_target && let Some(e) = state.inspected_entity() {
         if target == crate::canvas_color::CanvasColor::Focus { state.canvas_nav.focus_color = Some((e, target.get(&app.world, e))); }
-        else if target.is_input() { state.canvas_controls.color_drag = Some((e, target, target.get(&app.world, e))); }
+        else if target.is_input() || matches!(target, crate::canvas_color::CanvasColor::Standard(_)) { state.canvas_controls.color_drag = Some((e, target, target.get(&app.world, e))); }
     }
 }
 
@@ -173,6 +173,8 @@ fn set_input_color(app: &mut App, state: &mut EditorState, e: me_ecs::Entity, ta
     use crate::canvas_color::CanvasColor;
     if state.canvas_controls.color_drag.is_some() {
         target.set(&mut app.world, e, color);
+    } else if let CanvasColor::Standard(target) = target {
+        target.commit(state, app, e, color);
     } else if target.get(&app.world, e) != color && let Some(mut field) = app.world.get::<me_scene::UiInputField>(e).cloned() {
         match target { CanvasColor::InputNormal => field.normal_color = color, CanvasColor::InputFocused => field.focused_color = color, _ => field.disabled_color = color }
         crate::canvas_ops::edit_components(state, app, e, "Change Input Field Color", [me_scene::transaction::CanvasComponentEdit::InputField(Some(field))]);

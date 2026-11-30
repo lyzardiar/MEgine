@@ -48,6 +48,8 @@ mod inspector_anim2d;
 mod inspector_2d_actions;
 mod inspector_canvas_controls;
 mod inspector_canvas_control_actions;
+mod inspector_standard_controls;
+mod inspector_standard_control_actions;
 mod inspector_components;
 mod inspector_panel;
 use inspector_panel::script_ui;

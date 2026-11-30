@@ -90,7 +90,10 @@ impl EditorInputController {
         }
         if pressed && let Some(code) = code && crate::inspector_particle_2d::key(code, ctrl, shift, alt, state, app) { return; }
         if crate::particle_preview::input::key(state, EditorKeyInput { code, pressed, repeat, text }, [ctrl, shift, alt]) { return; }
-        if pressed && ctrl && matches!(code, Some(KeyCode::KeyS | KeyCode::KeyZ | KeyCode::KeyY | KeyCode::KeyP)) && crate::lighting_2d_input::finish(state, app, false) { self.active_drag = None; }
+        if pressed && ctrl && matches!(code, Some(KeyCode::KeyS | KeyCode::KeyZ | KeyCode::KeyY | KeyCode::KeyP)) {
+            self.cancel_canvas_field_drag(state, app);
+            if crate::lighting_2d_input::finish(state, app, false) { self.active_drag = None; }
+        }
         if pressed && !repeat && let Some(code) = code && self.handle_global_shortcut(code, state, app) {
             self.editor_shortcut_keys.insert(code);
             return;
@@ -336,7 +339,15 @@ impl EditorInputController {
         true
     }
 
+    pub(crate) fn cancel_canvas_field_drag(&mut self, state: &mut EditorState, app: &mut App) -> bool {
+        use crate::controls::ActiveDrag;
+        if !matches!(self.active_drag, Some(ActiveDrag::CanvasField(_))) { return false; }
+        if let Some(ActiveDrag::CanvasField(drag)) = self.active_drag.take() { drag.finish(self.cursor_px[0], state, app, false); }
+        true
+    }
+
     fn dismiss_canvas_authoring_escape(&mut self, state: &mut EditorState, app: &mut App) -> bool {
+        if self.cancel_canvas_field_drag(state, app) { return true; }
         if crate::canvas_nav_actions::active_pick(state, &app.world).is_some() {
             state.canvas_nav.pick = None;
             return true;

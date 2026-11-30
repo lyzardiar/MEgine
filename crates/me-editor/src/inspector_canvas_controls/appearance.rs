@@ -38,7 +38,7 @@ impl ControlUi {
     pub fn order(&self, entity: Entity) -> [Control; 3] { self.orders.get(&entity).copied().unwrap_or(Control::ALL) }
 }
 
-pub(super) fn highlight_check(tree: &mut UiTree, state: &EditorState, id: &str) {
+pub(crate) fn highlight_check(tree: &mut UiTree, state: &EditorState, id: &str) {
     if state.canvas_controls.focus.as_deref() != Some(id) { return; }
     let widget = tree.iter().find(|(_, node)| node.name == id).map(|(widget, _)| widget);
     if let Some(widget) = widget {
@@ -46,7 +46,7 @@ pub(super) fn highlight_check(tree: &mut UiTree, state: &EditorState, id: &str) 
     }
 }
 
-pub(super) fn wrap_caption(text: &str, width: f32) -> String {
+pub(crate) fn wrap_caption(text: &str, width: f32) -> String {
     let mut output = String::new();
     for (i, paragraph) in text.split('\n').enumerate() {
         if i > 0 { output.push('\n'); }

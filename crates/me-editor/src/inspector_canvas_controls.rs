@@ -14,12 +14,12 @@ use me_ui::{Align, FontKind, UiNodeId, UiStyle, UiTree, WidgetKind};
 
 const GREEN: [f32; 4] = [63.0 / 255.0, 185.0 / 255.0, 80.0 / 255.0, 1.0];
 const RED: [f32; 4] = [224.0 / 255.0, 108.0 / 255.0, 117.0 / 255.0, 1.0];
-const AMBER: [f32; 4] = [210.0 / 255.0, 153.0 / 255.0, 34.0 / 255.0, 1.0];
+pub(crate) const AMBER: [f32; 4] = [210.0 / 255.0, 153.0 / 255.0, 34.0 / 255.0, 1.0];
 
-struct Form<'a> { tree: &'a mut UiTree, app: &'a App, state: &'a EditorState, e: Entity, body: UiNodeId, width: f32 }
+pub(crate) struct Form<'a> { pub tree: &'a mut UiTree, pub app: &'a App, pub state: &'a EditorState, pub e: Entity, pub body: UiNodeId, pub width: f32 }
 
 mod appearance;
-pub(crate) use appearance::{ControlUi, attach_tooltip, badge, badges};
+pub(crate) use appearance::{ControlUi, attach_tooltip, badge, badges, highlight_check, wrap_caption};
 
 pub(crate) fn build(tree: &mut UiTree, app: &App, state: &EditorState, parent: UiNodeId, e: Entity) {
     for kind in state.canvas_controls.order(e) {
@@ -53,10 +53,15 @@ pub(crate) fn build(tree: &mut UiTree, app: &App, state: &EditorState, parent: U
 }
 
 impl Form<'_> {
-    fn narrow(&self) -> bool { self.width < 260.0 }
+    pub(crate) fn narrow(&self) -> bool { self.width < 260.0 }
 
-    fn row(&mut self, id: &str, title: &str, height: f32, stacked: bool) -> UiNodeId {
-        let group = if stacked {
+    pub(crate) fn inner_width(&self) -> f32 {
+        let [left, _, right, _] = self.tree.get(self.body).unwrap().style.padding_sides();
+        self.width - left - right
+    }
+
+    pub(crate) fn row(&mut self, id: &str, title: &str, height: f32, stacked: bool) -> UiNodeId {
+        let group = if stacked && !title.is_empty() {
             let group = self.tree.spawn(format!("{id}::group"), WidgetKind::Panel, UiStyle { gap: 2.0, flex_shrink: 0.0, ..Default::default() });
             let label = kit::text(self.tree, format!("{id}::caption"), title, 11.0, pk::MUTED, FontKind::Sans, None);
             self.tree.add_child(group, label);
@@ -66,13 +71,13 @@ impl Form<'_> {
         let row = kit::row(self.tree, format!("{id}::row"), height, 4.0, [0.0; 2]);
         self.tree.add_child(group, row);
         if !stacked && !title.is_empty() {
-            let label = kit::text(self.tree, format!("{id}::caption"), title, 11.0, pk::TEXT, FontKind::Sans, Some((self.width - 30.0) * 0.38));
+            let label = kit::text(self.tree, format!("{id}::caption"), title, 11.0, pk::TEXT, FontKind::Sans, Some((self.inner_width() - 4.0) * 0.38));
             self.tree.add_child(row, label);
         }
         row
     }
 
-    fn caption(&mut self, id: &str, text: &str, color: [f32; 4]) {
+    pub(crate) fn caption(&mut self, id: &str, text: &str, color: [f32; 4]) {
         let width = (self.width - if self.narrow() { 18.0 } else { 32.0 }).max(24.0);
         let wrapped = appearance::wrap_caption(text, width);
         let label = kit::text(self.tree, id, &wrapped, 11.0, color, FontKind::Sans, Some(width));
@@ -85,12 +90,12 @@ impl Form<'_> {
         self.tree.add_child(self.body, label);
     }
 
-    fn field(&mut self, id: &str, title: &str) {
+    pub(crate) fn field(&mut self, id: &str, title: &str) {
         let row = self.row(id, title, 24.0, self.narrow());
         self.field_box(row, id, "", None, None, 24.0);
     }
 
-    fn field_box(&mut self, row: UiNodeId, id: &str, axis: &str, display: Option<&str>, disabled: Option<&str>, height: f32) {
+    pub(crate) fn field_box(&mut self, row: UiNodeId, id: &str, axis: &str, display: Option<&str>, disabled: Option<&str>, height: f32) {
         let active = self.state.focused_input == FocusedInput::InspectorCanvas && self.state.numeric_field.as_deref() == Some(id) && disabled.is_none();
         let stored = actions::value(&self.app.world, self.e, id).unwrap_or_default();
         let button = field_box(self.tree, id, self.state.hovered == id);
@@ -122,7 +127,7 @@ impl Form<'_> {
         self.tree.add_child(row, b);
     }
 
-    fn buttons(&mut self, entries: &[(&str, &str)]) {
+    pub(crate) fn buttons(&mut self, entries: &[(&str, &str)]) {
         for group in entries.chunks(if self.narrow() || self.width < 310.0 { 1 } else { 2 }) {
             let row = self.row(group[0].0, "", 24.0, false);
             for &(id, label) in group { self.button(row, id, label, true); }
@@ -136,37 +141,42 @@ impl Form<'_> {
         self.tree.add_child(row, picker);
     }
 
-    fn check(&mut self, row: UiNodeId, id: &str, name: &str, checked: bool) {
+    pub(crate) fn check(&mut self, row: UiNodeId, id: &str, name: &str, checked: bool) {
         let group = self.tree.spawn(format!("{id}::Group"), WidgetKind::Panel, UiStyle {
             direction: me_ui::FlexDir::Row, gap: 4.0, align_items: Some(Align::Center), flex_grow: 1.0, width: Some(0.0), ..Default::default()
         });
         let toggle = checkbox_box(self.tree, id, checked);
         self.tree.add_child(group, toggle);
         appearance::highlight_check(self.tree, self.state, id);
-        let lbl = kit::text_grow(self.tree, format!("{id}::Label"), name, 11.0, pk::TEXT, FontKind::Sans);
-        self.tree.add_child(group, lbl);
+        if !name.is_empty() {
+            let label = kit::text_grow(self.tree, format!("{id}::Label"), name, 11.0, pk::TEXT, FontKind::Sans);
+            self.tree.add_child(group, label);
+        }
         self.tree.add_child(row, group);
     }
 
-    fn slot(&mut self, index: usize, label: &str) -> Result<Entity, Error> {
-        let (slot, id, pick, clear) = SLOTS[index];
+    pub(crate) fn slot(&mut self, (slot, id, pick, clear): (Slot, &str, &str, &str), label: &str, optional: bool, locate: bool) -> Result<Entity, Error> {
         let world = &self.app.world;
         let result = slot.resolve(world, self.e);
         let binding = slot.binding(world, self.e).unwrap_or_default();
         let target = binding.resolve(world);
         let missing = match binding.status(world) { me_scene::CanvasEntityBinding::Missing(id) => Some(id), _ => None };
         let mut text = match (missing, target) {
+            (Some(id), _) if locate => format!("Missing(#{id})"),
             (Some(id), _) => actions::issue(Error::Missing(id)),
             (_, Some(target)) => actions::path(world, target),
-            _ => match slot { Slot::ScrollViewport => "None (Fallback: Self)", Slot::InputPlaceholder => "None (Optional)", _ => "None (Required)" }.into()
+            _ if optional => "None (Optional)".into(),
+            _ => match slot { Slot::ScrollViewport => "None (Fallback: Self)", _ => "None (Required)" }.into()
         };
         let row = self.row(id, label, 24.0, self.narrow());
         let field = field_box(self.tree, id, self.state.hovered == id);
         let style = self.tree.get(field).unwrap().style;
-        let width = if self.narrow() { self.width - 78.0 } else { (self.width - 30.0) * 0.62 - 56.0 };
+        let width = if locate {
+            if self.narrow() { self.inner_width() - 48.0 } else { (self.inner_width() - 4.0) * 0.62 - 48.0 }
+        } else if self.narrow() { self.width - 78.0 } else { (self.width - 30.0) * 0.62 - 56.0 };
         text = middle_ellipsis(&text, width.max(28.0) - 10.0);
         let mut color = match result {
-            Err(Error::Unassigned) if slot != Slot::InputPlaceholder => AMBER,
+            Err(Error::Unassigned) if !optional => AMBER,
             Err(Error::InvalidTarget | Error::Missing(_)) => RED,
             _ => style.border_color,
         };
@@ -177,7 +187,10 @@ impl Form<'_> {
         self.tree.add_child(row, field);
         for (key, icon) in [(pick, ic::LOCATE_FIXED), (clear, ic::X)] {
             let button = kit::icon_btn(self.tree, self.state, key, icon, 20.0, 12.0, false, pk::TEXT);
-            self.tree.set_style(button, UiStyle { height: Some(24.0), ..self.tree.get(button).unwrap().style });
+            self.tree.set_style(button, UiStyle { height: Some(if locate { 22.0 } else { 24.0 }), ..self.tree.get(button).unwrap().style });
+            if locate && ((key == pick && target.is_none()) || (key == clear && binding == me_scene::RuntimeCanvasEntityBinding::Unassigned)) {
+                self.tree.get_mut(button).unwrap().kind = WidgetKind::Panel;
+            }
             self.tree.add_child(row, button);
         }
         result
@@ -214,8 +227,8 @@ impl Form<'_> {
     }
 
     fn scroll(&mut self, scroll: &ScrollRect) {
-        let viewport = self.slot(0, "Viewport");
-        let content = self.slot(1, "Content");
+        let viewport = self.slot(SLOTS[0], "Viewport", false, false);
+        let content = self.slot(SLOTS[1], "Content", false, false);
         if crate::canvas_layout_actions::content_fit::setup_target(&self.app.world, self.e).is_some() {
             let id = crate::canvas_layout_actions::content_fit::SETUP;
             let caption = if self.width < 260.0 { "+ Setup Vertical Auto-Fit" } else { "+ Setup Vertical Auto-Fit on Content" };
@@ -327,8 +340,8 @@ impl Form<'_> {
         }
         let row = self.row("Drop_FieldContentType", "Content Type", 24.0, self.narrow());
         self.picker(row, "Drop_FieldContentType", input.content_type as usize);
-        let text = self.slot(2, "Text Component");
-        let placeholder = self.slot(3, "Placeholder");
+        let text = self.slot(SLOTS[2], "Text Component", false, false);
+        let placeholder = self.slot(SLOTS[3], "Placeholder", true, false);
         if let Err(error) = text {
             self.caption("Lbl_InputTextMissing", "Text target is missing; input text cannot be displayed.", if matches!(error, Error::Unassigned) { AMBER } else { RED });
             if actions::candidates(&self.app.world, self.e, Slot::InputText).is_empty() {

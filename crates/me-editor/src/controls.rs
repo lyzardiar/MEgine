@@ -114,7 +114,8 @@ fn drop_sprite(tree: &UiTree, state: &mut EditorState, app: &mut App, [x, y]: [f
         } else {
             crate::inspector_2d_actions::bind_asset(state, app, &picker, path, 0);
         }
-    } else if crate::controls_ctx::region_at(tree, x, y, &["SpriteAtlasMembers"]).is_some() {
+    } else if !crate::inspector_standard_control_actions::drop_sprite(state, app, hit, path, key)
+        && crate::controls_ctx::region_at(tree, x, y, &["SpriteAtlasMembers"]).is_some() {
         if let Some(key) = key {
             crate::sprite_atlas_ui::add_entry(state, me_asset::SpriteAtlasEntry::Sprite { guid: key.guid, path: state.rel_path(path), slice_id: key.slice_id });
         } else {
@@ -132,6 +133,7 @@ impl EditorInputController {
     }
 
     pub(crate) fn handle_window_focus_lost(&mut self, state: &mut EditorState, app: &mut App) {
+        self.cancel_canvas_field_drag(state, app);
         crate::inspector_particle_2d::window_unfocus(state, app);
         crate::particle_preview::input::window_blur(&mut state.particle_preview);
         state.tile_brush.cancel("Window lost focus");
@@ -815,7 +817,7 @@ impl EditorInputController {
             self.active_drag = Some(ActiveDrag::CanvasField(drag));
             return;
         }
-        if name.starts_with("Slider_") {
+        if name.starts_with("Slider_") && name != "Slider_SliderValue" {
             let t = ((self.cursor_px[0] - rect.x) / rect.width.max(1.0)).clamp(0.0, 1.0);
             if name.starts_with("Slider_Anim") { crate::inspector_anim2d::begin_controller_drag(state); }
             if name.starts_with("Slider_Color") {
