@@ -4,7 +4,9 @@ use crate::canvas_scene_camera::CameraCanvasPlane;
 use crate::kit;
 use crate::rect_tool::{HANDLES, RectHandle, snap_delta};
 use crate::rect_tool_projection::{corners, node_point, plane_point, rect_point};
+use crate::state::EditorState;
 use crate::theme_ext::pk;
+use crate::viewport_tabs::SCENE_COMPACT_W;
 use me_base::Vec2;
 use me_ecs::{Entity, World};
 use me_scene::{LayoutGroupKind, RectTransform, SceneName, UiImage, UiLayoutGroup};
@@ -123,13 +125,83 @@ pub(crate) fn draw_pivot(tree: &mut UiTree, parent: UiNodeId, point: Vec2) {
     tree.add_child(parent, id);
 }
 
-pub(crate) fn draw_position_hint(tree: &mut UiTree, parent: UiNodeId, viewport: UiRect, world: &World, driver: Entity) {
+pub(crate) fn draw_position_hint(tree: &mut UiTree, parent: UiNodeId, viewport: UiRect, world: &World, driver: Entity, state: &EditorState, occupied: &mut Vec<UiRect>) {
+    if !state.rect_tool || !state.show_gizmos || state.is_playing { return; }
+    let Some(entity) = state.selected else { return };
+    if state.hidden_entities.contains(&entity.to_bits()) || state.locked_entities.contains(&entity.to_bits()) { return; }
     let name = world.get::<SceneName>(driver).map_or("Layout Group", |name| name.0.as_str());
-    let text = format!("Position driven by '{name}' — Reorder in Hierarchy or enable Ignore Layout");
-    let id = kit::text(tree, "scene_view::layout::position_hint", &text, 11.0, pk::WARN, FontKind::Sans, Some((viewport.width - 16.0).max(0.0)));
-    let style = tree.get(id).unwrap().style;
-    tree.set_style(id, UiStyle { absolute_pos: Some([8.0, (viewport.height - 22.0).max(0.0)]), overlay: true, ..style });
-    tree.add_child(parent, id);
+    let mut top_safe_y: f32 = if viewport.width >= SCENE_COMPACT_W { 44.0 } else { 6.0 };
+    if state.anim2d.preview.is_some() { top_safe_y = top_safe_y.max(38.0); }
+    if top_safe_y > 6.0 {
+        occupied.push(UiRect { x: 0.0, y: 0.0, width: viewport.width, height: top_safe_y });
+    }
+    let available_h = viewport.height - top_safe_y;
+    let Some((first, second)) = position_hint_lines(name, viewport.width, viewport.height, available_h) else {
+        crate::workspace::show_layout_status(tree, full_position_hint(name));
+        return;
+    };
+    let (width, height) = if second.is_some() { (viewport.width - 16.0, 34.0) } else { (hint_width(&first) + 16.0, 20.0) };
+    let drop_offset = if state.sprite_drop_hint { 24.0 } else { 0.0 };
+    let rect = UiRect { x: 8.0, y: viewport.height - height - 6.0 - drop_offset, width, height };
+    occupied.push(rect);
+    let bar = tree.spawn("scene_view::layout::position_hint_bar", WidgetKind::Panel, UiStyle {
+        absolute_pos: Some([rect.x, rect.y]), width: Some(width), height: Some(height), overlay: true,
+        fill_color: [0.09, 0.10, 0.13, 0.88], border_color: [0.96, 0.65, 0.14, 0.45], border_width: 1.0,
+        corner_radius: 4.0, pad: Some([8.0, 3.0, 8.0, 3.0]), gap: 0.0, ..Default::default()
+    });
+    tree.add_child(parent, bar);
+    for (id, text) in [("scene_view::layout::position_hint", Some(first)), ("scene_view::layout::position_hint::line_1", second)] {
+        let Some(text) = text else { continue };
+        let line = kit::text(tree, id, &text, 11.0, pk::WARN, FontKind::Sans, Some(width - 16.0));
+        tree.set_style(line, UiStyle { height: Some(14.0), flex_shrink: 0.0, ellipsis: false, ..tree.get(line).unwrap().style });
+        tree.add_child(bar, line);
+    }
+}
+
+fn full_position_hint(name: &str) -> String {
+    format!("Position driven by '{name}' — Reorder in Hierarchy or enable Ignore Layout")
+}
+
+fn hint_width(line: &str) -> f32 { kit::measure(line, 11.0, FontKind::Sans) }
+
+fn position_hint_lines(name: &str, width: f32, height: f32, available_h: f32) -> Option<(String, Option<String>)> {
+    if width < 160.0 || available_h < 56.0 { return None; }
+    let max_width = width - 32.0;
+    let compact = |name: &str| format!("Position driven by '{name}' (Hierarchy / Ignore Layout)");
+    let fits = |line: String| (hint_width(&line) <= max_width).then_some(line);
+    if width >= 460.0 {
+        let line = fits(full_position_hint(name)).or_else(|| fit_parent_name(name, |name| fits(full_position_hint(name))));
+        return line.map(|line| (line, None));
+    }
+    if width >= 180.0 && height >= 132.0 && available_h >= 70.0 {
+        let lines = fit_parent_name(name, |name| wrap_position_hint(&full_position_hint(name), max_width))
+            .or_else(|| fit_parent_name(name, |name| wrap_position_hint(&format!("Driven by '{name}' · Reorder in Hierarchy / Ignore Layout"), max_width)));
+        if let Some((first, second)) = lines { return Some((first, Some(second))); }
+    }
+    let line = fits(compact(name)).or_else(|| fit_parent_name(name, |name| fits(format!("Driven by '{name}'"))))?;
+    Some((line, None))
+}
+
+fn fit_parent_name<T>(name: &str, fit: impl Fn(&str) -> Option<T>) -> Option<T> {
+    let chars: Vec<_> = name.chars().collect();
+    if chars.len() <= 18 && let Some(result) = fit(name) { return Some(result); }
+    for len in (3..=18.min(chars.len().saturating_sub(1))).rev() {
+        let head = len / 2;
+        let tail = (len - 1) / 2;
+        let short: String = chars[..head].iter().copied().chain(['…']).chain(chars[chars.len() - tail..].iter().copied()).collect();
+        if let Some(result) = fit(&short) { return Some(result); }
+    }
+    None
+}
+
+fn wrap_position_hint(text: &str, width: f32) -> Option<(String, String)> {
+    text.match_indices(' ').filter_map(|(split, _)| {
+        let (first, second) = (text[..split].trim_end(), text[split + 1..].trim_start());
+        let left = hint_width(first);
+        if left > width { return None; }
+        let right = hint_width(second);
+        (right <= width).then_some(((left - right).abs(), first, second))
+    }).min_by(|a, b| a.0.total_cmp(&b.0)).map(|(_, first, second)| (first.to_owned(), second.to_owned()))
 }
 
 pub(crate) fn guide_label(tree: &mut UiTree, parent: UiNodeId, viewport: UiRect, occupied: &mut Vec<UiRect>, position: Vec2, (entity, label): (Entity, &str), (color, selected): ([f32; 4], bool)) {

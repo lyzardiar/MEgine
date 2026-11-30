@@ -71,10 +71,10 @@ pub fn build_editor_ui_tree(
     };
 
     let work_w = (width - act_offset).max(320.0);
-    build_dock_area(&mut tree, body, app, state, [act_offset, TITLE_H], work_w, body_h);
     tree.add_child(root, body);
 
     let status = build_status_bar(&mut tree, app, state, width);
+    build_dock_area(&mut tree, body, app, state, [act_offset, TITLE_H], work_w, body_h);
     tree.add_child(root, status);
 
     if !state.dock.floating.is_empty() {
@@ -330,6 +330,13 @@ fn build_title_bar(tree: &mut UiTree, state: &EditorState, w: f32) -> UiNodeId {
     );
     tree.add_child(bar, line);
     bar
+}
+
+pub(crate) fn show_layout_status(tree: &mut UiTree, message: String) {
+    let status = tree.iter().find_map(|(id, node)| (node.name == "StatusMsg").then_some(id));
+    let Some(status) = status.and_then(|id| tree.get_mut(id)) else { return };
+    if let WidgetKind::Label { text, .. } = &mut status.kind { *text = message; }
+    status.style.text_color = pk::WARN;
 }
 
 fn build_activity_bar(tree: &mut UiTree, state: &EditorState, h: f32) -> UiNodeId {
