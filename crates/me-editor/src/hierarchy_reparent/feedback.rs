@@ -37,7 +37,7 @@ pub(crate) struct RowLayout {
 
 impl RowLayout {
     pub fn new(width: f32) -> Self {
-        if width < 200.0 { Self { width, step: 7.0, gap: 1.5, gutter: 13.0, chevron: 10.0 } }
+        if width < 200.0 { Self { width, step: 7.0, gap: 1.0, gutter: 12.0, chevron: 10.0 } }
         else if width < 260.0 { Self { width, step: 10.0, gap: 3.0, gutter: 12.0, chevron: 12.0 } }
         else { Self { width, step: 14.0, gap: 4.0, gutter: 15.0, chevron: 14.0 } }
     }

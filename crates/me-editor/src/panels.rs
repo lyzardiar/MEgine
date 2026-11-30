@@ -354,7 +354,7 @@ fn build_entity_row(
             direction: FlexDir::Row,
             height: Some(ROW_H),
             gap: layout.gap,
-            pad: Some(if layout.width < 200.0 { [3.0, 0.0, 5.0, 0.0] } else { [4.0, 0.0, 8.0, 0.0] }),
+            pad: Some(if layout.width < 200.0 { [2.0, 0.0, 2.0, 0.0] } else { [4.0, 0.0, 8.0, 0.0] }),
             corner_radius: 0.0,
             border_width: bw,
             border_color: bc,
