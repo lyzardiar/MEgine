@@ -16,7 +16,7 @@ use me_physics::PhysicsSettings2D;
 use rkyv::{Archive, Deserialize};
 
 #[derive(Archive, Deserialize)]
-struct CanvasV13 {
+pub(super) struct CanvasV13 {
     render_mode: RenderModeV5,
     sorting_order: i32,
     pixel_perfect: bool,
@@ -54,7 +54,7 @@ enum NavigationModeV13 {
 }
 
 #[derive(Archive, Deserialize)]
-struct NavigationV13 {
+pub(super) struct NavigationV13 {
     mode: NavigationModeV13,
     select_on_up: CameraBindingV5,
     select_on_down: CameraBindingV5,
@@ -90,7 +90,7 @@ enum ClickBindingV13 {
 }
 
 #[derive(Archive, Deserialize)]
-struct ButtonV13 {
+pub(super) struct ButtonV13 {
     interactable: bool,
     normal_color: [f32; 4],
     hovered_color: [f32; 4],

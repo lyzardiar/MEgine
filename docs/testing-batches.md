@@ -3002,6 +3002,13 @@ npm run check:asset-meta
 
 状态为已提交、固定候选后台验收通过。原生外设、系统输入法、真实窗口焦点和界面走查保留在批次验收队列。
 
+## v2 待集成 · 粒子受光场景持久化（`subtask_f9de9882`）
+
+- 基线 `f9712ec`，接入 PL2D_RUNTIME 的公开接口提交 `6f035a8`。变更涉及 `crates/me-scene/src/format.rs`、`crates/me-scene/src/format/`、`crates/me-scene/tests/fixtures/particle-lighting-v14.bin` 与 `crates/me-cli/tests/particle_build.rs`。固定夹具由基线的原版 `save_scene_bin` 写出，包含粒子、Tilemap、Sprite、2D 光影和 Canvas 焦点配置。
+- 风险集中在 rkyv 归档布局和并行修改的版本号。候选写 `MSCENE15`。集成时按实际写入顺序分配魔数，若已有另一种 `MSCENE15`，保留其真实布局读取器并将组合写入器升至下一版。
+- 独立候选的 `cargo check --offline --locked -p me-scene -p me-cli --message-format=short` 通过。场景粒子、其余场景格式和 Windows 打包定向测试分别通过 10、54、1 项，失败 0。
+- 待批次验证。在固定集成版本执行 `cargo test --offline --locked -q -p me-scene --lib -- --test-threads=1` 和 `cargo test --offline --locked -q -p me-cli --test particle_build -- --test-threads=1`。用新 Scene 和 Prefab 保存重开显式 `Lit`，恢复快照并检查粒子受光配置。核对旧版粒子 `Unlit`、旧 Tilemap `Lit`、Canvas 导航绑定、场景及 Sprite 侧车字节。用 `me-cli build <project> --target windows --out <package>`，再从包内 Player 启动集成候选场景。
+
 ## v2 批次 9 · 粒子场景持久化与双端保序渲染（`task_c34c3c62`）
 
 固定候选 `f3926be88f7d7873ee95ac8537283ca3b4dd1511`，集成基线 `ac3d1cd` 已含 CPU 内核 `f19c0db` 与台账 `10997f0`。合入来源为 `08e62cb`／`708710f`／`1d4d861`。本交付与 CPU 内核、Inspector 和预览合计一个粒子功能，供批次 9 固定候选复用。

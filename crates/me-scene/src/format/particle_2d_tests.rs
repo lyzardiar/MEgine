@@ -2,11 +2,11 @@ use super::*;
 use me_asset::{AssetMeta, ImporterKind, SpriteKey};
 use me_base::AssetGuid;
 use me_render::{LightMode2D, ShadowShape2D};
-use me_vfx::{ParticleBurst, ParticleRuntime2D, ParticleSeed, ParticleShape, initialize_particle_simulation_2d};
+use me_vfx::{ParticleBurst, ParticleLightMode2D, ParticleRuntime2D, ParticleSeed, ParticleShape, initialize_particle_simulation_2d};
 use std::path::PathBuf;
 
 const PARTICLE_RON: &str = r#"(
-    schema_version: 12, name: "Particles",
+    schema_version: 14, name: "Particles",
     entities: [(
         stable_id: 19, name: "Emitter", tag: "", parent_id: None,
         translation: (0.0, 0.0, 0.0), rotation: (0.0, 0.0, 0.0, 1.0), scale: (1.0, 1.0, 1.0),
@@ -51,7 +51,12 @@ fn particle_scene_prefab_and_snapshot_restore_author_data_only() {
     let meta_bytes = std::fs::read(&sidecar).unwrap();
     std::fs::write(&ron, PARTICLE_RON).unwrap();
 
-    let scene = load_scene_ron(&ron).unwrap();
+    let mut scene = load_scene_ron(&ron).unwrap();
+    let particle = scene.entities[0].particle_system_2d.as_mut().unwrap();
+    assert_eq!(particle.light_mode, ParticleLightMode2D::Unlit);
+    let legacy_prefab: PrefabAsset = ron::from_str(PARTICLE_RON).unwrap();
+    assert_eq!(legacy_prefab.entities[0].particle_system_2d.as_ref(), Some(&*particle));
+    particle.light_mode = ParticleLightMode2D::Lit;
     let authored = scene.entities[0].particle_system_2d.as_ref().unwrap();
     let sprite_key = SpriteKey { guid: authored.sprite_guid.unwrap(), slice_id: authored.sprite_slice_id };
     assert_eq!(sprite_key, SpriteKey { guid: AssetGuid::from_bytes([23; 16]), slice_id: 23 });
@@ -90,11 +95,46 @@ fn particle_scene_prefab_and_snapshot_restore_author_data_only() {
 
     save_scene_ron(&ron, &document).unwrap();
     save_scene_bin(&bin, &document).unwrap();
+    assert!(std::fs::read_to_string(&ron).unwrap().contains("light_mode: Lit"));
     assert!(std::fs::read(&bin).unwrap().starts_with(SCENE_BIN_MAGIC));
     assert_eq!(load_scene_ron(&ron).unwrap(), scene);
     assert_eq!(load_scene_bin(&bin).unwrap(), scene);
     assert_eq!(std::fs::read(&sidecar).unwrap(), meta_bytes);
     assert_eq!(AssetMeta::read(&ron, "assets/scenes/Scene.mscene.ron", ImporterKind::Scene).unwrap().guid, meta.guid);
+}
+
+#[test]
+fn particle_frozen_v14_preserves_author_data_with_unlit_default() {
+    // f9712ec's original writer saved selected v13 focus records plus the Particle Main and TilemapSeam scenes.
+    let root = Path::new(env!("CARGO_MANIFEST_DIR"));
+    let path = root.join("tests/fixtures/particle-lighting-v14.bin");
+    let bytes = std::fs::read(&path).unwrap();
+    assert!(bytes.starts_with(binary::SCENE_BIN_MAGIC_V14));
+    let scene = load_scene_bin(&path).unwrap();
+    assert_eq!(scene.schema_version, SCENE_SCHEMA_VERSION);
+
+    let mut expected = load_scene_bin(&root.join("tests/fixtures/canvas-navigation-v13.bin")).unwrap();
+    expected.name = "Particle lighting migration v14".into();
+    expected.entities.retain(|record| [10, 11, 21, 22, 100, 200].contains(&record.stable_id));
+    for (path, offset) in [("../../assets/particles-2d/scenes/Main.mscene.ron", 1000), ("../../assets/lighting-2d-mvp/scenes/TilemapSeam.mscene.ron", 2000)] {
+        let source = load_scene_ron(&root.join(path)).unwrap();
+        for mut record in source.entities.into_iter().filter(|record| record.camera.is_none()) {
+            record.stable_id += offset;
+            record.parent_id = record.parent_id.map(|id| id + offset);
+            expected.entities.push(record);
+        }
+    }
+    assert_eq!(scene, expected);
+    let particle = scene.entities.iter().find_map(|record| record.particle_system_2d.as_ref()).unwrap();
+    assert_eq!(particle.light_mode, ParticleLightMode2D::Unlit);
+    assert!(scene.entities.iter().any(|record| record.tilemap.as_ref().is_some_and(|map| map.light_mode == LightMode2D::Lit)));
+    assert!(scene.entities.iter().any(|record| record.sprite.as_ref().is_some_and(|sprite| sprite.light_mode == LightMode2D::Lit)));
+    let mut world = World::new();
+    let ids = try_restore_scene_snapshot(&mut world, &scene).unwrap();
+    let navigation = world.get::<crate::UiNavigation>(ids[&21]).unwrap();
+    assert_eq!(navigation.select_on_right.resolve(&world), Some(ids[&22]));
+    assert_eq!(navigation.select_on_up, crate::RuntimeCanvasEntityBinding::Missing(99999));
+    assert_eq!(std::fs::read(&path).unwrap(), bytes);
 }
 
 #[test]

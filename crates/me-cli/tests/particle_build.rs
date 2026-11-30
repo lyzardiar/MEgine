@@ -51,7 +51,7 @@ fn particle_build_archives_startup_and_packages_only_referenced_sprite_sources()
         entities: [(
             stable_id: 1, name: "Emitter", tag: "", parent_id: None,
             translation: (0.0, 0.0, 0.0), rotation: (0.0, 0.0, 0.0, 1.0), scale: (1.0, 1.0, 1.0),
-            particle_system_2d: Some((duration: 1.25, seed: Fixed(99), shape: Box(half_extents: (2.0, 3.0)))),
+            particle_system_2d: Some((duration: 1.25, seed: Fixed(99), shape: Box(half_extents: (2.0, 3.0)), light_mode: Lit)),
         )],
     )"#).unwrap();
     let particle = scene.entities[0].particle_system_2d.as_mut().unwrap();
@@ -74,6 +74,9 @@ fn particle_build_archives_startup_and_packages_only_referenced_sprite_sources()
     let original_meta = fs::read(&scene_meta).unwrap();
     let legacy = fs::read(root.join("../../assets/pbr-showcase/scenes/Main.mscene")).unwrap();
     fs::write(project.join("assets/scenes/Legacy.mscene"), &legacy).unwrap();
+    let legacy_bin = "assets/scenes/Frozen.mscene.bin";
+    let legacy_archive = fs::read(root.join("../me-scene/tests/fixtures/particle-lighting-v14.bin")).unwrap();
+    fs::write(project.join(legacy_bin), &legacy_archive).unwrap();
 
     let result = build(&project, &package);
     assert!(result.status.success(), "{}", String::from_utf8_lossy(&result.stderr));
@@ -84,6 +87,10 @@ fn particle_build_archives_startup_and_packages_only_referenced_sprite_sources()
     assert!(fs::read_to_string(package.join("build-manifest.ron")).unwrap().contains("assets/Scenes2D/Emit.mscene.bin"));
     let loaded = load_scene_bin(&startup.absolute).unwrap();
     assert_eq!(loaded.entities, scene.entities);
+    let frozen = load_scene_bin(&package.join(legacy_bin)).unwrap();
+    let old_particle = frozen.entities.iter().find_map(|record| record.particle_system_2d.as_ref()).unwrap();
+    assert_eq!(old_particle.light_mode, Default::default());
+    assert_eq!(fs::read(package.join(legacy_bin)).unwrap(), legacy_archive);
     assert_eq!(load_scene_bin(&package.join(secondary_bin)).unwrap().entities, secondary.entities);
     let mut world = me_ecs::World::new();
     assert_eq!(try_restore_scene_snapshot(&mut world, &loaded).unwrap().len(), 1);
