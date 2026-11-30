@@ -9,6 +9,7 @@ pub struct GpuDeviceConfig {
     pub prefer_dx12: bool,
     pub force_software_warp: bool,
     pub enable_validation: bool,
+    pub disable_timestamp_query: bool,
 }
 
 impl Default for GpuDeviceConfig {
@@ -17,6 +18,7 @@ impl Default for GpuDeviceConfig {
             prefer_dx12: cfg!(windows),
             force_software_warp: false,
             enable_validation: cfg!(debug_assertions),
+            disable_timestamp_query: false,
         }
     }
 }
@@ -30,6 +32,7 @@ pub struct GpuCapabilities {
     pub supports_non_uniform_indexing: bool,
     pub supports_bc_compression: bool,
     pub supports_timestamp_query: bool,
+    pub timestamp_query_disabled_by_config: bool,
     pub supports_multi_draw_indirect: bool,
     pub max_binding_array_elements: u32,
 }
@@ -109,7 +112,7 @@ impl GpuDevice {
             wgpu::Features::SAMPLED_TEXTURE_AND_STORAGE_BUFFER_ARRAY_NON_UNIFORM_INDEXING,
         );
         let want_bc = avail.contains(wgpu::Features::TEXTURE_COMPRESSION_BC);
-        let want_ts = avail.contains(wgpu::Features::TIMESTAMP_QUERY);
+        let want_ts = !config.disable_timestamp_query && avail.contains(wgpu::Features::TIMESTAMP_QUERY);
         let want_mdi = avail.contains(wgpu::Features::MULTI_DRAW_INDIRECT_COUNT);
 
         let mut required_features = wgpu::Features::empty();
@@ -172,6 +175,7 @@ impl GpuDevice {
             supports_non_uniform_indexing: want_non_uniform,
             supports_bc_compression: want_bc,
             supports_timestamp_query: want_ts,
+            timestamp_query_disabled_by_config: config.disable_timestamp_query,
             supports_multi_draw_indirect: want_mdi,
             max_binding_array_elements: max_binding_array,
         };

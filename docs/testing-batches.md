@@ -2664,6 +2664,14 @@ GPU可见集选取Amazonia两个原始sheep节点，2实例／1pose／2绘制对
 
 待集成后按 [Frame Debugger 技术规格 §6](designs/frame-debugger.md#6-两组后台夹具可复现验收canvassprite-与旧-3d) 运行 Editor 与 Player 的固定夹具，核对全帧提交序、硬件时间戳／显式禁用、附件预览、退出恢复和 FD-06 至 FD-08。集成风险为共享游标须跨 URP、2D 和 Overlay 保持连续，且预览须在 `end_pass` 使用当前附件。接口交接位于 `tmp/docs-artifacts/testing-batches/frame-debugger/subtask_f4d37a44/handoff.md`。
 
+### Frame Debugger 实际 Pass GPU 时间戳（`subtask_fd69d938`）
+
+- 变更覆盖 `crates/me-gpu/src/{timestamp,device,lib}.rs` 和 `crates/me-render/src/frame_debugger/timing.rs`，随 Frame Debugger 集成任务计数。
+- FD_CORE 挂载 `mod timing` 并重导出 `GpuTimingMode` 与 `TimestampUnavailable`。捕获开始时用采集设备和该设备的可选采集器调用 `PassTiming::begin`。`mode()` 由设备特性及禁用配置决定。`begin_pass` 将报告使用的全局 Pass 索引传给 `pass_writes`，`end_submit` 将实际 Pass 的累计数传给 `resolve_passes`。末次提交后读取 `pool_exhausted()`，再调用 `finish` 并用 `gpu_time_ms(pass_index)`、`total_gpu_time_ms()` 填报告。采集槽耗尽或读回出错时，计时层返回 `GpuError` 供观察者记录，已采集的事件可继续用于报告和回放。回放沿用独立游标与实际 CPU 编码计时。
+- 快速检查在 AMD Radeon RX 6800 XT／Vulkan 上完成。`cargo test --locked -q -p me-gpu timestamp` 通过 2 项，退出码 `0`。临时挂载适配层后运行 `cargo test --locked -q -p me-render --lib frame_debugger::timing::tests::timestamp`，通过 2 项，退出码 `0`。跨两次提交编码 130 个实际 Pass，前 128 个耗时为有限非负数，尾 2 个为空，GPU 总耗时等于实测项之和。禁用和缺特性分支均未分配采集器，逐 Pass 与总耗时为空。缺特性分支使用实际未启用 `TIMESTAMP_QUERY` 的设备并模拟适配器能力报告。
+- `cargo clippy --locked -p me-gpu --all-targets -- -D warnings` 退出码 `101`，阻塞项为既有 `viewport_blit.rs:195`、`:202` 的 `too_many_arguments`。命令附加 `-A clippy::too_many_arguments` 后退出码 `0`。
+- **已实现，待集成批次验证。** FD_CORE 接入后按 [帧调试器 UE §5](designs/frame-debugger-ue.md#5-可复现后台走查步骤与实现后界面验收清单) 运行 Editor 和 Player 的硬件与 `--no-gpu-timestamps` 路径。核对 2D、3D、Overlay 跨提交的全局 Pass 索引，比较两种模式的事件顺序、截断回放和实测 CPU 编码时间字段，并核对 128 Pass 后的单次提示。
+
 ## Sprite／Canvas 2D 动画共享运行时（subtask_dec95f01）
 
 - 变更范围覆盖 `crates/me-scene/src/animation_2d/`、场景归档与事务、`crates/me-asset/src/animation_index.rs`、Sprite 解析与世界／Canvas Quad 绘制。Editor 旧 Animator 创建状态补齐缺省 `motion_2d` 字段。归档开发版使用 `MSCENE06`，父任务按合入顺序定版，保留冻结的 `MSCENE05` 解码。
