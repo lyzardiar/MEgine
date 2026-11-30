@@ -1,10 +1,11 @@
 //! One painter-ordered stream for world sprites and pixel-space Canvas primitives.
 
-use crate::quad_batch::{begin_quad_pass, quad_instances, quad_primitive, quad_uniform};
+use crate::quad_batch::{quad_instances, quad_primitive, quad_uniform, with_quad_pass_descriptor};
 use crate::projected_quad::{ProjectedQuad, ProjectedTriangle};
 use crate::{BindlessTextureTable, GlyphAtlas, GpuDevice};
 use bytemuck::{Pod, Zeroable};
 use me_base::Mat4;
+use std::time::Instant;
 
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
 #[repr(u32)]
@@ -187,6 +188,39 @@ pub struct OrderedQuadStats {
     pub quads: usize,
 }
 
+/// One actual GPU draw, with ranges relative to the bound instance buffer.
+#[derive(Clone, Copy, Debug)]
+pub struct OrderedQuadBatch {
+    pub space: OrderedQuadSpace,
+    pub texture_page: usize,
+    pub vertices: (u32, u32),
+    pub instances: (u32, u32),
+    pub solid_quads: u32,
+    pub sprite_quads: u32,
+    pub glyph_quads: u32,
+    pub missing_quads: u32,
+    pub pipeline_label: &'static str,
+    pub topology: wgpu::PrimitiveTopology,
+    pub cpu_encode_us: f64,
+}
+
+impl OrderedQuadBatch {
+    pub fn instance_count(&self) -> u32 { self.instances.1 - self.instances.0 }
+}
+
+/// Observes the same pass descriptor and draws used by normal rendering.
+pub trait OrderedQuadDebug {
+    fn begin_pass(&mut self, desc: &wgpu::RenderPassDescriptor<'_>) -> Option<wgpu::RenderPassTimestampWrites<'_>>;
+    fn clear(&mut self, cpu_encode_us: f64);
+    /// Return true to close this pass after the draw just encoded.
+    fn draw(&mut self, batch: OrderedQuadBatch) -> bool;
+    fn end_pass(&mut self, encoder: &mut wgpu::CommandEncoder, desc: &wgpu::RenderPassDescriptor<'_>);
+}
+
+const QUAD_PASS: &str = "me-gpu-quad-batch-pass";
+const QUAD_PIPELINE: &str = "me-gpu-ordered-quad-pipeline";
+const PROJECTED_PIPELINE: &str = "me-gpu-ordered-projected-pipeline";
+
 pub struct OrderedQuadRenderer {
     pipeline: wgpu::RenderPipeline,
     projected_pipeline: wgpu::RenderPipeline,
@@ -256,59 +290,66 @@ impl OrderedQuadRenderer {
             }),
             multiview_mask: None, cache: None,
         });
-        let pipeline = pipeline_for("me-gpu-ordered-quad-pipeline", "vs_main", std::mem::size_of::<OrderedQuad>() as u64, &ATTRS, quad_primitive());
-        let projected_pipeline = pipeline_for("me-gpu-ordered-projected-pipeline", "vs_projected", std::mem::size_of::<ProjectedTriangle>() as u64, &PROJECTED_ATTRS, Default::default());
+        let pipeline = pipeline_for(QUAD_PIPELINE, "vs_main", std::mem::size_of::<OrderedQuad>() as u64, &ATTRS, quad_primitive());
+        let projected_pipeline = pipeline_for(PROJECTED_PIPELINE, "vs_projected", std::mem::size_of::<ProjectedTriangle>() as u64, &PROJECTED_ATTRS, Default::default());
         Self { pipeline, projected_pipeline, uniform_layout, glyph_layout }
     }
 
     pub fn clear_target(encoder: &mut wgpu::CommandEncoder, target: &wgpu::TextureView, color: wgpu::Color, depth: Option<&wgpu::TextureView>) {
-        begin_quad_pass(encoder, target, Some(color), depth);
+        Self::clear_target_with_debug(encoder, target, color, depth, QUAD_PASS, None);
+    }
+
+    pub fn clear_target_with_debug(encoder: &mut wgpu::CommandEncoder, target: &wgpu::TextureView, color: wgpu::Color, depth: Option<&wgpu::TextureView>, label: &str, debug: Option<&mut dyn OrderedQuadDebug>) {
+        encode_quad_pass(encoder, label, target, Some(color), depth, debug, false, |_, _| OrderedQuadStats::default());
     }
 
     /// Submit in slice order, splitting only at consecutive texture page boundaries.
     pub fn render(&self, gpu: &GpuDevice, encoder: &mut wgpu::CommandEncoder, textures: &mut BindlessTextureTable, frame: OrderedQuadPass<'_>) -> OrderedQuadStats {
-        if frame.quads.is_empty() && frame.clear.is_none() {
-            return OrderedQuadStats::default();
-        }
-        let mut pass = begin_quad_pass(encoder, frame.target, frame.clear, None);
-        if frame.quads.is_empty() {
-            return OrderedQuadStats::default();
-        }
-        self.bind_shared(gpu, textures, &mut pass, frame.space, frame.glyph_atlas);
-        pass.set_pipeline(&self.pipeline);
-        let mut stats = OrderedQuadStats::default();
-        draw_instances(gpu, textures, &mut pass, &mut stats, 4, frame.quads.iter().map(|&quad| (quad, 1)), |quad| &mut quad.material);
-        stats
+        self.render_with_debug(gpu, encoder, textures, frame, QUAD_PASS, None)
+    }
+
+    pub fn render_with_debug(&self, gpu: &GpuDevice, encoder: &mut wgpu::CommandEncoder, textures: &mut BindlessTextureTable, frame: OrderedQuadPass<'_>, label: &str, debug: Option<&mut dyn OrderedQuadDebug>) -> OrderedQuadStats {
+        encode_quad_pass(encoder, label, frame.target, frame.clear, None, debug, !frame.quads.is_empty(), |pass, debug| {
+            self.bind_shared(gpu, textures, pass, frame.space, frame.glyph_atlas);
+            pass.set_pipeline(&self.pipeline);
+            let mut stats = OrderedQuadStats::default();
+            draw_instances(gpu, textures, pass, &mut stats, debug, frame.space, 4, frame.quads.iter().map(|&quad| (quad, 1)), |quad| &mut quad.material);
+            stats
+        })
     }
 
     /// Submit both geometry types in slice order, batching only consecutive compatible primitives.
     pub fn render_primitives(&self, gpu: &GpuDevice, encoder: &mut wgpu::CommandEncoder, textures: &mut BindlessTextureTable, frame: OrderedPrimitivePass<'_>) -> OrderedQuadStats {
-        if frame.primitives.is_empty() && frame.clear.is_none() { return OrderedQuadStats::default(); }
-        let mut pass = begin_quad_pass(encoder, frame.target, frame.clear, None);
-        if frame.primitives.is_empty() { return OrderedQuadStats::default(); }
-        self.bind_shared(gpu, textures, &mut pass, frame.space, frame.glyph_atlas);
-        let mut stats = OrderedQuadStats::default();
-        for run in frame.primitives.chunk_by(|a, b| std::mem::discriminant(a) == std::mem::discriminant(b)) {
-            match &run[0] {
-                OrderedPrimitive::Quad(_) => {
-                    pass.set_pipeline(&self.pipeline);
-                    let quads = run.iter().map(|item| match item {
-                        OrderedPrimitive::Quad(quad) => (*quad, 1),
-                        _ => unreachable!(),
-                    });
-                    draw_instances(gpu, textures, &mut pass, &mut stats, 4, quads, |quad| &mut quad.material);
-                }
-                OrderedPrimitive::Projected(_) => {
-                    pass.set_pipeline(&self.projected_pipeline);
-                    let triangles = run.iter().flat_map(|item| match item {
-                        OrderedPrimitive::Projected(quad) => quad.triangles().enumerate().map(|(i, tri)| (tri, usize::from(i == 0))),
-                        _ => unreachable!(),
-                    });
-                    draw_instances(gpu, textures, &mut pass, &mut stats, 3, triangles, |tri| &mut tri.material);
-                }
+        self.render_primitives_with_debug(gpu, encoder, textures, frame, QUAD_PASS, None)
+    }
+
+    pub fn render_primitives_with_debug(&self, gpu: &GpuDevice, encoder: &mut wgpu::CommandEncoder, textures: &mut BindlessTextureTable, frame: OrderedPrimitivePass<'_>, label: &str, debug: Option<&mut dyn OrderedQuadDebug>) -> OrderedQuadStats {
+        encode_quad_pass(encoder, label, frame.target, frame.clear, None, debug, !frame.primitives.is_empty(), |pass, debug| {
+            self.bind_shared(gpu, textures, pass, frame.space, frame.glyph_atlas);
+            let mut stats = OrderedQuadStats::default();
+            for run in frame.primitives.chunk_by(|a, b| std::mem::discriminant(a) == std::mem::discriminant(b)) {
+                let stopped = match &run[0] {
+                    OrderedPrimitive::Quad(_) => {
+                        pass.set_pipeline(&self.pipeline);
+                        let quads = run.iter().map(|item| match item {
+                            OrderedPrimitive::Quad(quad) => (*quad, 1),
+                            _ => unreachable!(),
+                        });
+                        draw_instances(gpu, textures, pass, &mut stats, debug, frame.space, 4, quads, |quad| &mut quad.material)
+                    }
+                    OrderedPrimitive::Projected(_) => {
+                        pass.set_pipeline(&self.projected_pipeline);
+                        let triangles = run.iter().flat_map(|item| match item {
+                            OrderedPrimitive::Projected(quad) => quad.triangles().enumerate().map(|(i, tri)| (tri, usize::from(i == 0))),
+                            _ => unreachable!(),
+                        });
+                        draw_instances(gpu, textures, pass, &mut stats, debug, frame.space, 3, triangles, |tri| &mut tri.material)
+                    }
+                };
+                if stopped { break; }
             }
-        }
-        stats
+            stats
+        })
     }
 
     fn bind_shared(&self, gpu: &GpuDevice, textures: &BindlessTextureTable, pass: &mut wgpu::RenderPass<'_>, space: OrderedQuadSpace, glyph_atlas: Option<&GlyphAtlas>) {
@@ -323,36 +364,89 @@ impl OrderedQuadRenderer {
     }
 }
 
-fn draw_instances<T: Pod>(gpu: &GpuDevice, textures: &mut BindlessTextureTable, pass: &mut wgpu::RenderPass<'_>, stats: &mut OrderedQuadStats,
-    vertices: u32, mut source: impl Iterator<Item = (T, usize)>, material: impl Fn(&mut T) -> &mut QuadMaterial,
-) {
+fn encode_quad_pass(encoder: &mut wgpu::CommandEncoder, label: &str, target: &wgpu::TextureView, clear: Option<wgpu::Color>, depth: Option<&wgpu::TextureView>, mut debug: Option<&mut dyn OrderedQuadDebug>,
+    has_draws: bool, draw: impl FnOnce(&mut wgpu::RenderPass<'_>, &mut Option<&mut dyn OrderedQuadDebug>) -> OrderedQuadStats,
+) -> OrderedQuadStats {
+    if !has_draws && clear.is_none() { return OrderedQuadStats::default(); }
+    with_quad_pass_descriptor(label, target, clear, depth, |desc| {
+        let time_clear = debug.is_some() && !has_draws;
+        let timestamp_writes = debug.as_deref_mut().and_then(|debug| debug.begin_pass(&desc));
+        let started = time_clear.then(Instant::now);
+        let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor { timestamp_writes, ..desc.clone() });
+        let stats = if has_draws {
+            draw(&mut pass, &mut debug)
+        } else {
+            if let (Some(debug), Some(started)) = (debug.as_deref_mut(), started) {
+                debug.clear(started.elapsed().as_secs_f64() * 1_000_000.0);
+            }
+            OrderedQuadStats::default()
+        };
+        drop(pass);
+        if let Some(debug) = debug {
+            debug.end_pass(encoder, &desc);
+        }
+        stats
+    })
+}
+
+#[derive(Default)]
+struct TextureRun {
+    page: Option<usize>,
+    start: u32,
+    quads: usize,
+    material_counts: [u32; 4],
+}
+
+fn draw_instances<T: Pod>(gpu: &GpuDevice, textures: &mut BindlessTextureTable, pass: &mut wgpu::RenderPass<'_>, stats: &mut OrderedQuadStats, debug: &mut Option<&mut dyn OrderedQuadDebug>,
+    space: OrderedQuadSpace, vertices: u32, mut source: impl Iterator<Item = (T, usize)>, material: impl Fn(&mut T) -> &mut QuadMaterial,
+) -> bool {
     let chunk_limit = (gpu.device.limits().max_buffer_size as usize / std::mem::size_of::<T>()).min(u32::MAX as usize);
     let mut instances = Vec::new();
     let mut runs = Vec::new();
     loop {
         instances.clear();
         runs.clear();
+        let mut run = TextureRun::default();
         for (mut instance, quads) in source.by_ref().take(chunk_limit) {
             let material = material(&mut instance);
             if let Some(texture) = material.texture() {
                 let page = textures.batch_key(texture);
-                if runs.last().is_none_or(|&(last, _)| last != page) {
-                    runs.push((page, instances.len() as u32));
+                if run.page.is_some_and(|last| last != page) {
+                    runs.push(run);
+                    run = TextureRun { start: instances.len() as u32, ..Default::default() };
                 }
+                run.page = Some(page);
                 material.kind_texture_filter[1] = textures.batch_slot(texture);
             }
+            // A projected quad can span buffers. Count it in each draw that contains its triangles.
+            if debug.is_some() && (quads != 0 || run.start as usize == instances.len()) {
+                run.material_counts[material.kind_texture_filter[0] as usize] += 1;
+            }
             instances.push(instance);
-            stats.quads += quads;
+            run.quads += quads;
         }
         if instances.is_empty() { break; }
-        if let Some(first) = runs.first_mut() { first.1 = 0; } else { runs.push((0, 0)); }
+        runs.push(run);
         let buffer = quad_instances(gpu, &instances);
         pass.set_vertex_buffer(0, buffer.slice(..));
-        for (i, &(page, start)) in runs.iter().enumerate() {
-            let end = runs.get(i + 1).map_or(instances.len() as u32, |&(_, start)| start);
+        for (i, run) in runs.iter().enumerate() {
+            let page = run.page.unwrap_or(0);
+            let start = run.start;
+            let end = runs.get(i + 1).map_or(instances.len() as u32, |next| next.start);
             pass.set_bind_group(1, textures.page_bind_group(gpu, page), &[]);
+            let started = debug.as_ref().map(|_| Instant::now());
             pass.draw(0..vertices, start..end);
             stats.batches += 1;
+            stats.quads += run.quads;
+            if let (Some(debug), Some(started)) = (debug.as_deref_mut(), started) {
+                let cpu_encode_us = started.elapsed().as_secs_f64() * 1_000_000.0;
+                let [solid_quads, sprite_quads, glyph_quads, missing_quads] = run.material_counts;
+                let (pipeline_label, topology) = if vertices == 4 { (QUAD_PIPELINE, quad_primitive().topology) }
+                    else { (PROJECTED_PIPELINE, wgpu::PrimitiveTopology::TriangleList) };
+                if debug.draw(OrderedQuadBatch { space, texture_page: page, vertices: (0, vertices), instances: (start, end), solid_quads, sprite_quads, glyph_quads,
+                    missing_quads, pipeline_label, topology, cpu_encode_us }) { return true; }
+            }
         }
     }
+    false
 }

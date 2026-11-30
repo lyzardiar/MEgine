@@ -2613,6 +2613,12 @@ GPU可见集选取Amazonia两个原始sheep节点，2实例／1pose／2绘制对
 
 待集成后按 [Frame Debugger 技术规格 §6](designs/frame-debugger.md#6-两组后台夹具可复现验收canvassprite-与旧-3d) 运行 Editor 与 Player 的固定夹具，核对全帧提交序、硬件时间戳／显式禁用、附件预览、退出恢复和 FD-06 至 FD-08。集成风险为共享游标须跨 URP、2D 和 Overlay 保持连续，且预览须在 `end_pass` 使用当前附件。接口交接位于 `tmp/docs-artifacts/testing-batches/frame-debugger/subtask_f4d37a44/handoff.md`。
 
+## Frame Debugger 2D 编码接入（`subtask_2c44a875`，归入 `task_4ace28ed`）
+
+- 变更覆盖 `crates/me-gpu/src/{lib,ordered_quad,quad_batch}.rs` 和 `crates/me-render/src/{frame_2d,pixel_perfect,pbr_pipeline/frame_debug_3d,pbr_pipeline/frame_debug_2d_tests,pbr_pipeline/frame_debug_3d_tests}.rs`。纯正交按清屏、世界 Sprite、像素相机放大、Canvas 编码。混合帧从 URP 的同一游标接续，Quad 与投影三角形按实际绑定页和实例范围记录。
+- 快检通过 `cargo check --locked -p me-gpu -p me-render --message-format=short` 与 `cargo test --locked -q -p me-render frame_debug_3d`，3 通过、0 失败。RX 6800 XT／Vulkan 覆盖单槽和绑定数组、参考附件、清屏及 Pass 内逐 Draw 截断。纯 2D 的四种组合采到 9～12 条事件，混合帧采到 2 次提交、17 个 Pass、17 条事件。末步回放与实时输出最大通道差为 0。
+- 待集成按 [Frame Debugger 技术规格 §6](designs/frame-debugger.md#6-两组后台夹具可复现验收canvassprite-与旧-3d) 复验两个宿主的冻结报告、像素参考附件和显式禁用硬件计时。像素相机路径的 4 个 Pass 已通过分开提交的时间戳回读核验。在同一编码器内 resolve 后立即 copy 的探针与直接 WGPU 对照均读到异常值，待共享计时收集器集成时复验。此编码子任务随父功能计数。
+
 ## Sprite／Canvas 2D 动画共享运行时（subtask_dec95f01）
 
 - 变更范围覆盖 `crates/me-scene/src/animation_2d/`、场景归档与事务、`crates/me-asset/src/animation_index.rs`、Sprite 解析与世界／Canvas Quad 绘制。Editor 旧 Animator 创建状态补齐缺省 `motion_2d` 字段。归档开发版使用 `MSCENE06`，父任务按合入顺序定版，保留冻结的 `MSCENE05` 解码。

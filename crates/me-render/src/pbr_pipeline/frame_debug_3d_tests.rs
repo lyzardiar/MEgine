@@ -70,7 +70,7 @@ impl FrameDebug3d for Trace<'_> {
 }
 
 // Small GPU probe, using the exact view handed off at the end of the truncated pass.
-fn sample_attachment(gpu: &GpuDevice, enc: &mut wgpu::CommandEncoder, src: &wgpu::TextureView, dst: &wgpu::TextureView, depth: bool) {
+pub(super) fn sample_attachment(gpu: &GpuDevice, enc: &mut wgpu::CommandEncoder, src: &wgpu::TextureView, dst: &wgpu::TextureView, depth: bool) {
     let (texture_type, value) = if depth { ("texture_depth_2d", "vec4f(vec3f(sample), 1.0)") }
         else { ("texture_2d<f32>", "sample") };
     let shader = gpu.device.create_shader_module(wgpu::ShaderModuleDescriptor {

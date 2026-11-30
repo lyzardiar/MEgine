@@ -4,9 +4,14 @@ use me_ecs::Entity;
 use me_gpu::{graph::GraphNodeInfo, wgpu, GpuDevice};
 use std::time::Instant;
 
+pub use me_gpu::OrderedQuadBatch as DebugQuadBatch;
+
 #[cfg(test)]
 #[path = "frame_debug_3d_tests.rs"]
 mod tests;
+#[cfg(test)]
+#[path = "frame_debug_2d_tests.rs"]
+mod tests_2d;
 
 #[derive(Clone, Copy, Debug)]
 pub struct DebugPipelineState {
@@ -134,6 +139,11 @@ pub trait FrameDebug3d {
     fn begin_submit(&mut self, label: &'static str);
     fn begin_pass(&mut self, pass: &DebugPass<'_>) -> Option<wgpu::RenderPassTimestampWrites<'_>>;
     fn event(&mut self, event: DebugEvent);
+    /// The batch describes the actual instance range and contributing quad sources.
+    /// Observers overriding this hook must advance the same cursor as in `event`.
+    fn quad_event(&mut self, event: DebugEvent, _batch: DebugQuadBatch) {
+        self.event(event);
+    }
     /// Called after the render pass closes, while its attachments are still valid for preview.
     fn end_pass(&mut self, gpu: &GpuDevice, encoder: &mut wgpu::CommandEncoder, pass: &DebugPass<'_>);
     fn end_submit(&mut self, encoder: &mut wgpu::CommandEncoder);

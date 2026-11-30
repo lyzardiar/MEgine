@@ -224,8 +224,12 @@ pub(crate) fn quad_uniform<T: Pod>(gpu: &GpuDevice, layout: &wgpu::BindGroupLayo
 }
 
 pub(crate) fn begin_quad_pass<'a>(encoder: &'a mut wgpu::CommandEncoder, target: &wgpu::TextureView, clear: Option<wgpu::Color>, clear_depth: Option<&wgpu::TextureView>) -> wgpu::RenderPass<'a> {
-    encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
-        label: Some("me-gpu-quad-batch-pass"),
+    with_quad_pass_descriptor("me-gpu-quad-batch-pass", target, clear, clear_depth, |desc| encoder.begin_render_pass(&desc))
+}
+
+pub(crate) fn with_quad_pass_descriptor<T>(label: &str, target: &wgpu::TextureView, clear: Option<wgpu::Color>, clear_depth: Option<&wgpu::TextureView>, encode: impl FnOnce(wgpu::RenderPassDescriptor<'_>) -> T) -> T {
+    encode(wgpu::RenderPassDescriptor {
+        label: Some(label),
         color_attachments: &[Some(wgpu::RenderPassColorAttachment {
             view: target,
             depth_slice: None,

@@ -22,7 +22,7 @@ pub use graph::{
     CompiledGraph, GraphError, GraphResourceId, PassAccess, RenderGraph, RenderNode,
     RenderPassContext, ResourceDesc, TransientTexturePool,
 };
-pub use ordered_quad::{needs_srgb_encoding, OrderedPrimitive, OrderedPrimitivePass, OrderedQuad, OrderedQuadPass, OrderedQuadRenderer, OrderedQuadSpace, OrderedQuadStats, QuadFilter};
+pub use ordered_quad::{needs_srgb_encoding, OrderedPrimitive, OrderedPrimitivePass, OrderedQuad, OrderedQuadBatch, OrderedQuadDebug, OrderedQuadPass, OrderedQuadRenderer, OrderedQuadSpace, OrderedQuadStats, QuadFilter};
 pub use projected_quad::{OrientedClip, ProjectedQuad};
 pub use quad_batch::{QuadBatchRenderer, QuadInstance};
 pub use resources::{
