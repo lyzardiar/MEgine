@@ -4,7 +4,7 @@ use me_base::{AssetGuid, SpriteDrawMode};
 use me_render::{CameraClearFlags, CameraProjection, PixelPerfectCamera2D};
 
 #[test]
-fn v6_roundtrip_and_play_restore_preserve_canvas_components_and_order() {
+fn v7_roundtrip_and_play_restore_preserve_canvas_components_and_order() {
     let mut world = World::new();
     let guid = AssetGuid::from_hash(b"sprite");
     let mut canvas = UiCanvas {
@@ -32,14 +32,14 @@ fn v6_roundtrip_and_play_restore_preserve_canvas_components_and_order() {
     let mut unnormalized = expected.clone();
     unnormalized.entities.iter_mut().find(|record| record.stable_id == child.to_bits()).unwrap().rect_transform.as_mut().unwrap().rotation_degrees = 405.0;
 
-    let path = std::env::temp_dir().join(format!("mengine-canvas-v6-{}.mscene.ron", std::process::id()));
+    let path = std::env::temp_dir().join(format!("mengine-canvas-v7-{}.mscene.ron", std::process::id()));
     save_scene_ron(&path, &unnormalized).unwrap();
     let ron_scene = load_scene_ron(&path).unwrap();
     std::fs::remove_file(&path).unwrap();
     assert_eq!(ron_scene, expected);
     let path = path.with_extension("bin");
     save_scene_bin(&path, &unnormalized).unwrap();
-    assert!(std::fs::read(&path).unwrap().starts_with(b"MSCENE06"));
+    assert!(std::fs::read(&path).unwrap().starts_with(b"MSCENE07"));
     let binary_scene = load_scene_bin(&path).unwrap();
     std::fs::remove_file(&path).unwrap();
     assert_eq!(binary_scene, expected);
@@ -84,6 +84,7 @@ fn frozen_v2_v3_v4_archives_match_ron_migrations() {
         assert_eq!(binary.schema_version, SCENE_SCHEMA_VERSION);
         assert_eq!(binary.physics_2d, PhysicsSettings2D::default());
         assert!(binary.entities.iter().all(|record| record.rigid_body_2d.is_none() && record.collider_2d.is_none() && record.tilemap_collider_2d.is_none()));
+        assert!(binary.entities.iter().all(|record| record.layout_group.is_none() && record.layout_element.is_none()));
         assert!(binary.entities.iter().filter_map(|entity| entity.ui_canvas).all(|canvas| {
             canvas.render_mode == CanvasRenderMode::ScreenSpaceOverlay && canvas.camera_binding == CanvasCameraBinding::Unassigned
                 && canvas.plane_distance == 1.0 && canvas.world_pixels_per_unit == 100.0
@@ -114,6 +115,7 @@ fn frozen_v5_archive_keeps_projected_canvas_fields() {
     assert_eq!(binary.entities.len(), 19);
     assert_eq!(binary.physics_2d, PhysicsSettings2D::default());
     assert!(binary.entities.iter().all(|record| record.rigid_body_2d.is_none() && record.collider_2d.is_none() && record.tilemap_collider_2d.is_none()));
+    assert!(binary.entities.iter().all(|record| record.layout_group.is_none() && record.layout_element.is_none()));
 
     let canvas = binary.entities.iter().find(|record| record.name == "CameraCanvas").unwrap().ui_canvas.unwrap();
     assert_eq!(canvas.render_mode, CanvasRenderMode::ScreenSpaceCamera);
@@ -128,7 +130,7 @@ fn frozen_v5_archive_keeps_projected_canvas_fields() {
 #[test]
 fn scene_binary_rejects_unknown_headers_and_truncated_known_archives() {
     let path = std::env::temp_dir().join(format!("mengine-canvas-invalid-{}.mscene.bin", std::process::id()));
-    for header in [b"MSCENE03", b"MSCENE04", b"MSCENE05", b"MSCENE06", b"MSCENE99"] {
+    for header in [b"MSCENE03", b"MSCENE04", b"MSCENE05", b"MSCENE06", b"MSCENE07", b"MSCENE99"] {
         std::fs::write(&path, header).unwrap();
         assert!(matches!(load_scene_bin(&path), Err(SceneFormatError::Binary(_))));
     }

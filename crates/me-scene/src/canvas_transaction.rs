@@ -2,7 +2,7 @@
 
 use super::{CommittedTransaction, InverseOp, SceneOp, TransactionLog, TxError, rebind_entity};
 use std::collections::HashMap;
-use crate::{CanvasScaler, RectTransform, RuntimeCanvasCameraBinding, SceneLayer, SceneName, SiblingIndex, UiButton, UiCanvas, UiImage, UiText};
+use crate::{CanvasScaler, RectTransform, RuntimeCanvasCameraBinding, SceneLayer, SceneName, SiblingIndex, UiButton, UiCanvas, UiImage, UiLayoutElement, UiLayoutGroup, UiText};
 use bevy_ecs::prelude::*;
 use me_ecs::{LocalTransform, ParentEntity, WorldTransform};
 use me_physics::{Collider2D, PhysicsSettings2D, RigidBody2D, TilemapCollider2D, set_physics_settings_2d};
@@ -23,6 +23,8 @@ pub enum CanvasComponentEdit {
     RigidBody2D(Option<RigidBody2D>),
     Collider2D(Option<Collider2D>),
     TilemapCollider2D(Option<TilemapCollider2D>),
+    LayoutGroup(Option<UiLayoutGroup>),
+    LayoutElement(Option<UiLayoutElement>),
 }
 
 impl CanvasComponentEdit {
@@ -50,6 +52,8 @@ impl CanvasComponentEdit {
             Self::RigidBody2D(value) => Self::RigidBody2D(swap(&mut entity, value)),
             Self::Collider2D(value) => Self::Collider2D(swap(&mut entity, value)),
             Self::TilemapCollider2D(value) => Self::TilemapCollider2D(swap(&mut entity, value)),
+            Self::LayoutGroup(value) => Self::LayoutGroup(swap(&mut entity, value)),
+            Self::LayoutElement(value) => Self::LayoutElement(swap(&mut entity, value)),
         }
     }
 

@@ -7,10 +7,12 @@ mod common;
 mod v3;
 mod v4;
 mod v5;
+mod v6;
 use common::{DirLightRecord, MeshRecord, PointLightRecord};
 pub(super) use v3::decode_bin_v3;
 pub(super) use v4::decode_bin_v4;
 pub(super) use v5::decode_bin_v5;
+pub(super) use v6::decode_bin_v6;
 
 #[derive(Archive, Deserialize, Serialize)]
 struct CameraV2 {
@@ -86,6 +88,8 @@ pub(super) fn decode_bin_v2(bytes: &[u8]) -> Result<SceneAsset, SceneFormatError
             rigid_body_2d: None,
             collider_2d: None,
             tilemap_collider_2d: None,
+            layout_group: None,
+            layout_element: None,
         }).collect(),
     })
 }
