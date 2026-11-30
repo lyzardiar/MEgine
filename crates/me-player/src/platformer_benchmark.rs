@@ -290,7 +290,7 @@ foreach ($name in 'me-player.exe', 'me-editor.exe', 'me-cli.exe') {
     logical_cores = $computer.NumberOfLogicalProcessors
     memory_bytes = $computer.TotalPhysicalMemory
     sha256 = $hashes
-} | ConvertTo-Json -Compress
+} | ConvertTo-Json -Compress -Depth 5
 "#;
     Command::new("powershell.exe").args(["-NoProfile", "-NonInteractive", "-Command", script])
         .env("ME_PLAYER_BENCH_EXE", executable).creation_flags(0x08000000).output().ok()

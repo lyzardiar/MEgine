@@ -131,9 +131,19 @@ def main():
                   and hud.get("inventory_active") is False and hud.get("settings_active") is False
                   and abs(level - 0.28) <= 1e-5 and state.get("faulted_script_slots") == 0 and state.get("script_exceptions") == [])
         main_checks[device] = {"passed": passed, "terminal_report": str(path.relative_to(output))}
-    passed = all(row["exit"] == 0 for row in commands) and all(row["passed"] for row in parity) and all(row["passed"] for row in main_checks.values())
+    benchmark_identity = {}
+    if not args.skip_benchmark:
+        for side, directory in (("editor", editor), ("player", player)):
+            path = directory / "bench-1440p.txt"
+            metadata = read(path).get("candidate", {}) if path.is_file() else {}
+            details = metadata.get("host_and_binary_details") or {}
+            reported = details.get("sha256", {})
+            benchmark_identity[side] = metadata.get("working_directory_git_commit") == candidate and all(
+                str(reported.get(f"me-{host}.exe", "")).lower() == digest for host, digest in hashes.items())
+    passed = (all(row["exit"] == 0 for row in commands) and all(row["passed"] for row in parity)
+              and all(row["passed"] for row in main_checks.values()) and all(benchmark_identity.values()))
     summary = {"candidate": candidate, "checkout_clean": clean, "sha256": hashes, "commands": commands,
-               "parity": parity, "player_main": main_checks, "passed": passed}
+               "parity": parity, "player_main": main_checks, "benchmark_identity": benchmark_identity, "passed": passed}
     path = output / "summary.json"
     path.write_text(json.dumps(summary, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
     print(f"Platformer {'PASS' if passed else 'FAIL'}: {sum(row['passed'] for row in parity)}/{len(FRAMES)} paired frames -> {path}")
