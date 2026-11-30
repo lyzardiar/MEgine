@@ -5,9 +5,12 @@ use crate::kit;
 use crate::menu_engine::{MenuEntry, item};
 use crate::state::{EditorState, FocusPanel, FocusedInput, OpenMenu};
 use crate::theme_ext::pk;
-use me_asset::{AssetMeta, ImporterKind, SpriteAssetIndex, SpriteAtlas, SpriteAtlasCatalog, SpriteAtlasEntry, SpriteAtlasManifest, SpriteKey, bake_sprite_atlases};
+use me_asset::{AssetMeta, ImporterKind, SpriteAssetIndex, SpriteAtlas, SpriteAtlasCatalog, SpriteAtlasManifest, SpriteKey, bake_sprite_atlases};
 use me_ui::{FlexDir, FontKind, UiNodeId, UiStyle, UiTree, WidgetKind};
 use std::path::{Path, PathBuf};
+
+mod members;
+pub(crate) use members::{add, add_entry, attach_tooltip};
 
 pub(crate) const ATLAS_VIEW_ID: u32 = 5;
 
@@ -15,6 +18,7 @@ pub(crate) struct AtlasDraft {
     path: PathBuf,
     applied: SpriteAtlas,
     author: SpriteAtlas,
+    members: members::MemberView,
     original: Option<Vec<u8>>,
     packed: Option<SpriteAtlasManifest>,
     selected: Option<SpriteKey>,
@@ -31,7 +35,7 @@ impl AtlasDraft {
         let error = author.as_ref().err().map(ToString::to_string);
         let author = author.unwrap_or_default();
         Self {
-            path: path.to_owned(), applied: author.clone(), author, original: std::fs::read(path).ok(), packed: None,
+            path: path.to_owned(), applied: author.clone(), author, members: Default::default(), original: std::fs::read(path).ok(), packed: None,
             selected: None, page: 0, padding_overlay: false, one_to_one: false, error, stale: false,
         }
     }
@@ -56,8 +60,9 @@ fn active_path(state: &EditorState) -> Option<PathBuf> { state.selected_asset.as
 pub(crate) fn inspect(state: &mut EditorState, path: &Path) {
     if !is_atlas(path) || state.sprite_atlas.as_ref().is_some_and(|draft| draft.path == path) { return; }
     let mut draft = AtlasDraft::load(path);
-    if let Ok(index) = SpriteAssetIndex::scan(&state.project_root)
-        && let Ok(catalog) = SpriteAtlasCatalog::open(&state.project_root, &index)
+    let index = SpriteAssetIndex::scan(&state.project_root);
+    if let Ok(index) = &index
+        && let Ok(catalog) = SpriteAtlasCatalog::open(&state.project_root, index)
         && let Some(meta) = crate::canvas_preview::asset_meta(path)
     {
         draft.set_manifest(catalog.manifest(meta.guid).cloned());
@@ -66,6 +71,7 @@ pub(crate) fn inspect(state: &mut EditorState, path: &Path) {
             draft.stale = true;
         }
     }
+    draft.members.update(&state.project_root, state.asset_index_revision, &draft.author.entries, index.map_err(|error| error.to_string()));
     state.sprite_atlas = Some(draft);
 }
 
@@ -93,23 +99,7 @@ pub(crate) fn build(tree: &mut UiTree, state: &EditorState, path: &Path, w: f32,
     text(tree, body, "SpriteAtlasTitle", &path.file_name().unwrap_or_default().to_string_lossy(), pk::HI, w);
     picker(tree, state, body, "SpriteAtlasSizePickBtn", "Max Page Size", &draft.author.max_page_size.to_string());
     field(tree, state, body, "AtlasPadding", "Padding (px)", &draft.author.padding_px.to_string(), 24.0);
-    let members = kit::row(tree, "SpriteAtlasMembers", 25.0, 3.0, [0.0; 2]);
-    let label = kit::text_grow(tree, "AtlasMemberCount", &format!("Members ({})", draft.author.entries.len()), 12.0, pk::HI, FontKind::SansSemibold);
-    tree.add_child(members, label);
-    action(tree, state, members, "SpriteAtlasAddBtn", "Add");
-    tree.add_child(body, members);
-    for (index, entry) in draft.author.entries.iter().enumerate().skip((state.insp_scroll / 24.0) as usize).take(7) {
-        let row = kit::row(tree, format!("AtlasMemberRow{index}"), 24.0, 4.0, [0.0; 2]);
-        let (asset, kind) = match entry {
-            SpriteAtlasEntry::Folder { path } => (filename(path).to_owned(), "Folder"),
-            SpriteAtlasEntry::Sprite { path, slice_id, .. } => (format!("{} #{slice_id}", filename(path)), "Sprite"),
-        };
-        let label = kit::text_grow(tree, format!("AtlasMemberName{index}"), &format!("{kind} · {asset}"), 11.0, pk::TEXT, FontKind::Sans);
-        tree.add_child(row, label);
-        if w >= 240.0 { action(tree, state, row, &format!("SpriteAtlasLocate_{index}"), "Locate"); }
-        action(tree, state, row, &format!("SpriteAtlasRemove_{index}"), "Remove");
-        tree.add_child(body, row);
-    }
+    members::build(tree, state, body, draft, [w, h]);
     let actions = kit::row(tree, "SpriteAtlasActions", 27.0, 3.0, [0.0; 2]);
     action(tree, state, actions, "SpriteAtlasRevertBtn", "Revert");
     action(tree, state, actions, "SpriteAtlasApplyBtn", "Apply");
@@ -160,7 +150,6 @@ pub(crate) fn build(tree: &mut UiTree, state: &EditorState, path: &Path, w: f32,
         let caption = region_name(state, entry.key);
         text(tree, body, "AtlasEntryDetail", &format!("{caption} · {:?} px · {:?}", entry.content_rect_px, entry.filter_mode), pk::HI, w);
     }
-    crate::panels::set_scroll_max(state, 1, (draft.author.entries.len().saturating_sub(4) as f32 * 24.0).max(0.0));
     root
 }
 
@@ -168,8 +157,6 @@ fn text(tree: &mut UiTree, parent: UiNodeId, id: &str, value: &str, color: [f32;
     let label = kit::text(tree, id, value, 11.0, color, FontKind::Sans, Some(width));
     tree.add_child(parent, label);
 }
-
-fn filename(path: &str) -> &str { path.rsplit('/').next().unwrap_or(path) }
 
 fn region_name(state: &EditorState, key: SpriteKey) -> String {
     for entry in state.asset_index.iter().filter(|entry| crate::canvas_ops::image_asset(&entry.path)) {
@@ -182,26 +169,9 @@ fn region_name(state: &EditorState, key: SpriteKey) -> String {
 }
 
 pub(crate) fn picker_entries(state: &EditorState, id: &str) -> Option<Vec<MenuEntry>> {
+    if let Some(entries) = members::picker_entries(state, id) { return Some(entries); }
     Some(match id {
         "SpriteAtlasSizePickBtn" => [2048, 4096].into_iter().map(|size| item(format!("SpriteAtlasSize_{size}"), None, size.to_string(), "")).collect(),
-        "SpriteAtlasAddBtn" => vec![item("SpriteAtlasAddSpriteBtn", None, "Sprite", ""), item("SpriteAtlasAddFolderBtn", None, "Folder", "")],
-        "SpriteAtlasAddSpriteBtn" => {
-            let choices = crate::inspector_2d_actions::sprite_choices(state);
-            let page = state.canvas_picker_page.min(choices.len().saturating_sub(1) / 14);
-            let mut entries: Vec<_> = choices.iter().skip(page * 14).take(14).map(|(index, id, name)| item(format!("SpriteAtlasSprite_{index}-{id}"), None, name, "")).collect();
-            if page > 0 { entries.push(item("CanvasPickerPrevious", None, "Previous", "")); }
-            if (page + 1) * 14 < choices.len() { entries.push(item("CanvasPickerNext", None, "Next", "")); }
-            entries
-        }
-        "SpriteAtlasAddFolderBtn" => {
-            let folders: Vec<_> = state.asset_index.iter().enumerate().filter(|(_, entry)| entry.is_dir).collect();
-            let page = state.canvas_picker_page.min(folders.len().saturating_sub(1) / 13);
-            let mut entries = vec![item("SpriteAtlasFolder_current", None, "Current Folder", "")];
-            entries.extend(folders.iter().skip(page * 13).take(13).map(|(index, entry)| item(format!("SpriteAtlasFolder_{index}"), None, state.rel_path(&entry.path), "")));
-            if page > 0 { entries.push(item("CanvasPickerPrevious", None, "Previous", "")); }
-            if (page + 1) * 13 < folders.len() { entries.push(item("CanvasPickerNext", None, "Next", "")); }
-            entries
-        }
         "SpriteAtlasInspectEntryBtn" => {
             let draft = state.sprite_atlas.as_ref()?;
             let entries: Vec<_> = draft.packed.as_ref()?.entries.iter().enumerate().filter(|(_, entry)| entry.page_index == draft.page).collect();
@@ -220,7 +190,8 @@ pub(crate) fn handle_command(name: &str, state: &mut EditorState) -> bool {
     if !name.starts_with("SpriteAtlas") && name != "CanvasEdit_AtlasPadding" { return false; }
     let Some(path) = active_path(state) else { return false };
     inspect(state, &path);
-    if matches!(name, "SpriteAtlasSizePickBtn" | "SpriteAtlasAddBtn" | "SpriteAtlasAddSpriteBtn" | "SpriteAtlasAddFolderBtn" | "SpriteAtlasInspectEntryBtn") {
+    if members::handle_command(name, state) { return true; }
+    if matches!(name, "SpriteAtlasSizePickBtn" | "SpriteAtlasInspectEntryBtn") {
         state.canvas_picker = Some(name.into());
         state.canvas_picker_page = 0;
         state.open_menu = OpenMenu::CanvasPicker;
@@ -236,39 +207,16 @@ pub(crate) fn handle_command(name: &str, state: &mut EditorState) -> bool {
         return true;
     }
     if matches!(name, "SpriteAtlasApplyBtn" | "SpriteAtlasPackBtn") { save(state, name == "SpriteAtlasPackBtn"); return true; }
-    if let Some(id) = name.strip_prefix("SpriteAtlasSprite_") && let Some((index, slice)) = pair_index(id)
-        && let Some(asset) = state.asset_index.get(index).cloned() {
-        add(state, &asset.path, Some(slice));
-        return true;
-    }
-    if let Some(id) = name.strip_prefix("SpriteAtlasFolder_") {
-        if id == "current" { add(state, &state.current_dir.clone(), None); }
-        else if let Some(entry) = id.parse::<usize>().ok().and_then(|index| state.asset_index.get(index)).cloned() { add(state, &entry.path, None); }
-        return true;
-    }
     let draft = state.sprite_atlas.as_mut().unwrap();
     if let Some(size) = name.strip_prefix("SpriteAtlasSize_").and_then(|raw| raw.parse::<u32>().ok()).filter(|size| matches!(size, 2048 | 4096)) {
         draft.author.max_page_size = size;
-    } else if let Some(index) = name.strip_prefix("SpriteAtlasRemove_").and_then(|raw| raw.parse::<usize>().ok()).filter(|&index| index < draft.author.entries.len()) {
-        draft.author.entries.remove(index);
-    } else if let Some(index) = name.strip_prefix("SpriteAtlasLocate_").and_then(|raw| raw.parse::<usize>().ok())
-        && let Some(entry) = draft.author.entries.get(index) {
-        let (relative, slice) = match entry { SpriteAtlasEntry::Folder { path } => (path, None), SpriteAtlasEntry::Sprite { path, slice_id, .. } => (path, Some(*slice_id)) };
-        let source = state.project_root.join(relative);
-        if slice.is_none() && source.is_dir() { state.open_folder(source); }
-        else if let Some(dir) = source.parent() {
-            state.open_folder(dir.to_owned());
-            state.selected_asset = Some(source);
-            state.project_sprite_slice = slice.unwrap_or(0);
-            state.focus_panel = FocusPanel::Project;
-        }
     } else if let Some(index) = name.strip_prefix("SpriteAtlasEntry_").and_then(|raw| raw.parse::<usize>().ok())
         && let Some(entry) = draft.packed.as_ref().and_then(|manifest| manifest.entries.get(index)) {
         draft.selected = Some(entry.key);
         draft.page = entry.page_index;
     } else {
         match name {
-            "SpriteAtlasRevertBtn" => { draft.author = draft.applied.clone(); draft.error = None; }
+            "SpriteAtlasRevertBtn" => { draft.author = draft.applied.clone(); draft.members = Default::default(); draft.error = None; }
             "SpriteAtlasPrevPageBtn" => draft.page = draft.page.saturating_sub(1),
             "SpriteAtlasNextPageBtn" => if let Some(manifest) = &draft.packed { draft.page = (draft.page + 1).min(manifest.pages.len().saturating_sub(1) as u32); },
             "SpriteAtlasPaddingToggle" => draft.padding_overlay = !draft.padding_overlay,
@@ -277,31 +225,6 @@ pub(crate) fn handle_command(name: &str, state: &mut EditorState) -> bool {
             _ => return false,
         }
     }
-    true
-}
-
-fn pair_index(id: &str) -> Option<(usize, u32)> {
-    let (index, slice) = id.split_once('-')?;
-    Some((index.parse().ok()?, slice.parse().ok()?))
-}
-
-pub(crate) fn add(state: &mut EditorState, path: &Path, slice: Option<u32>) -> bool {
-    let relative = state.rel_path(path);
-    let entry = if let Some(slice_id) = slice {
-        let Some(meta) = crate::canvas_preview::asset_meta(path).filter(|meta| meta.importer == ImporterKind::Sprite) else {
-            if let Some(draft) = state.sprite_atlas.as_mut() { draft.error = Some("Select an imported Sprite with a Sprite sidecar".into()); }
-            return false;
-        };
-        if slice_id != 0 && !meta.sprite.slices.iter().any(|slice| slice.id == slice_id) { return false; }
-        SpriteAtlasEntry::Sprite { guid: meta.guid, path: relative, slice_id }
-    } else { SpriteAtlasEntry::Folder { path: relative } };
-    add_entry(state, entry)
-}
-
-pub(crate) fn add_entry(state: &mut EditorState, entry: SpriteAtlasEntry) -> bool {
-    let Some(draft) = state.sprite_atlas.as_mut() else { return false };
-    if !draft.author.entries.contains(&entry) { draft.author.entries.push(entry); }
-    draft.error = None;
     true
 }
 

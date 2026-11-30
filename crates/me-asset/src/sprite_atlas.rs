@@ -32,6 +32,39 @@ pub enum SpriteAtlasEntry {
     Sprite { guid: AssetGuid, path: String, #[serde(default)] slice_id: u32 },
 }
 
+impl SpriteAtlasEntry {
+    /// Resolve one author entry using the same source and slice rules as atlas packing.
+    pub fn resolve_keys(&self, project: &Path, index: &SpriteAssetIndex) -> Result<Vec<SpriteKey>, AssetError> {
+        match self {
+            Self::Sprite { guid, path, slice_id } => {
+                if guid.is_zero() { return Err(invalid(format!("{path}: Sprite GUID must be nonzero"))); }
+                let source = index.resolve(Some(*guid), path)?;
+                if *slice_id != 0 && !source.meta.sprite.slices.iter().any(|slice| slice.id == *slice_id) {
+                    return Err(invalid(format!("{}: missing slice ID {slice_id}", source.relative)));
+                }
+                Ok(vec![SpriteKey { guid: *guid, slice_id: *slice_id }])
+            }
+            Self::Folder { path } => {
+                let prefix = format!("{}/", checked_folder(project, path)?);
+                let mut keys = Vec::new();
+                for source in index.iter().filter(|source| source.relative.starts_with(&prefix)) {
+                    let guid = source.meta.guid;
+                    if guid.is_zero() { return Err(invalid(format!("{}: Sprite GUID must be nonzero", source.relative))); }
+                    index.resolve(Some(guid), &source.relative)?;
+                    let settings = &source.meta.sprite;
+                    if settings.mode == SpriteMode::Multiple {
+                        if settings.slices.is_empty() { return Err(invalid(format!("{}: Multiple requires at least one slice", source.relative))); }
+                        keys.extend(settings.slices.iter().map(|slice| SpriteKey { guid, slice_id: slice.id }));
+                    } else {
+                        keys.push(SpriteKey { guid, slice_id: 0 });
+                    }
+                }
+                Ok(keys)
+            }
+        }
+    }
+}
+
 impl Default for SpriteAtlas {
     fn default() -> Self { Self { schema_version: VERSION, max_page_size: 2048, padding_px: 2, entries: Vec::new() } }
 }
@@ -321,28 +354,7 @@ fn snapshot(project: &Path) -> Result<Vec<PreparedAtlas>, AssetError> {
 
 fn prepare(project: &Path, index: &SpriteAssetIndex, guid: AssetGuid, atlas: &SpriteAtlas) -> Result<PreparedAtlas, AssetError> {
     let mut keys = BTreeSet::new();
-    for entry in &atlas.entries {
-        match entry {
-            SpriteAtlasEntry::Sprite { guid, path, slice_id } => {
-                index.resolve(Some(*guid), path)?;
-                keys.insert(SpriteKey { guid: *guid, slice_id: *slice_id });
-            }
-            SpriteAtlasEntry::Folder { path } => {
-                let prefix = format!("{}/", checked_folder(project, path)?);
-                for source in index.iter().filter(|source| source.relative.starts_with(&prefix)) {
-                    let guid = source.meta.guid;
-                    index.resolve(Some(guid), &source.relative)?;
-                    let settings = &source.meta.sprite;
-                    if settings.mode == SpriteMode::Multiple {
-                        if settings.slices.is_empty() { return Err(invalid(format!("{}: Multiple requires at least one slice", source.relative))); }
-                        keys.extend(settings.slices.iter().map(|slice| SpriteKey { guid, slice_id: slice.id }));
-                    } else {
-                        keys.insert(SpriteKey { guid, slice_id: 0 });
-                    }
-                }
-            }
-        }
-    }
+    for entry in &atlas.entries { keys.extend(entry.resolve_keys(project, index)?); }
     if keys.is_empty() { return Err(invalid("atlas has no Sprite entries")); }
 
     let mut hasher = blake3::Hasher::new();

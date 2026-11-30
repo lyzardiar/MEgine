@@ -46,7 +46,7 @@ pub(crate) enum ActiveDrag {
     Rect(crate::rect_tool::RectDrag),
     Mask(crate::canvas_clip_gizmos::MaskDrag),
     CanvasField(crate::inspector_canvas_control_actions::FieldDrag),
-    SpriteAsset { path: std::path::PathBuf, key: Option<me_asset::SpriteKey>, start: [f32; 2], moved: bool },
+    SpriteAsset { path: std::path::PathBuf, key: Option<me_asset::SpriteKey>, folder: bool, deferred_click: Option<bool>, start: [f32; 2], moved: bool },
     SpriteSlice(Box<crate::sprite_slice_editor::SliceDrag>),
     HierReparent { entity: Entity, start: [f32; 2], active: bool, camera_canvas: Option<Entity>, preserve_inspector: bool },
     DockTab { src_path: String, src_idx: usize, label: String, start_pos: [f32; 2], active: bool },
@@ -115,13 +115,8 @@ fn drop_sprite(tree: &UiTree, state: &mut EditorState, app: &mut App, [x, y]: [f
         } else {
             crate::inspector_2d_actions::bind_asset(state, app, &picker, path, 0);
         }
-    } else if !crate::inspector_standard_control_actions::drop_sprite(state, app, hit, path, key)
-        && crate::controls_ctx::region_at(tree, x, y, &["SpriteAtlasMembers"]).is_some() {
-        if let Some(key) = key {
-            crate::sprite_atlas_ui::add_entry(state, me_asset::SpriteAtlasEntry::Sprite { guid: key.guid, path: state.rel_path(path), slice_id: key.slice_id });
-        } else {
-            crate::sprite_atlas_ui::add(state, path, Some(0));
-        }
+    } else {
+        crate::inspector_standard_control_actions::drop_sprite(state, app, hit, path, key);
     }
 }
 
@@ -224,7 +219,7 @@ impl EditorInputController {
             ActiveDrag::SpriteAsset { start, moved, .. } => {
                 let crossed = moved || (x - start[0]).hypot(y - start[1]) >= 5.0;
                 if let Some(ActiveDrag::SpriteAsset { moved, .. }) = &mut self.active_drag { *moved = crossed; }
-                state.sprite_drop_hint = crossed && state.scene_is_2d && matches!(self.active_drag.as_ref(), Some(ActiveDrag::SpriteAsset { path, .. }) if crate::canvas_ops::image_asset(path)) && tree.is_some_and(|tree| hover_name(tree, x, y) == "scene_view");
+                state.sprite_drop_hint = crossed && state.scene_is_2d && matches!(self.active_drag.as_ref(), Some(ActiveDrag::SpriteAsset { path, folder: false, .. }) if crate::canvas_ops::image_asset(path)) && tree.is_some_and(|tree| hover_name(tree, x, y) == "scene_view");
             }
             ActiveDrag::SpriteSlice(_) => {}
             ActiveDrag::Timeline2d(drag) => crate::timeline_2d_actions::move_pointer(drag, x, state),
@@ -516,16 +511,27 @@ impl EditorInputController {
                 Some(ActiveDrag::Rect(drag)) => crate::rect_tool::finish(drag, state, app),
                 Some(ActiveDrag::Timeline2d(drag)) => crate::timeline_2d_actions::finish_pointer(drag, state),
                 Some(ActiveDrag::SpriteSlice(drag)) => crate::sprite_slice_editor::finish_drag(state, *drag, self.cursor_px),
-                Some(ActiveDrag::SpriteAsset { path, key, start, moved }) => {
+                Some(ActiveDrag::SpriteAsset { path, key, folder, deferred_click, start, moved }) => {
                     state.sprite_drop_hint = false;
-                    if key.is_some_and(|key| !state.project_slice_is_current(&path, key)) { return; }
                     let [x, y] = self.cursor_px;
                     let hit = hover_name(tree, x, y);
                     if moved || (x - start[0]).hypot(y - start[1]) >= 5.0 {
-                        if !crate::inspector_panel::script_assets::drop_asset(tree, state, app, self.cursor_px, &path) && !crate::timeline_2d_actions::drop_motion(state, app, &hit, &path) && crate::canvas_ops::image_asset(&path) {
-                            drop_sprite(tree, state, app, self.cursor_px, &hit, &path, key);
+                        if crate::controls_ctx::region_at(tree, x, y, &["SpriteAtlasMembers"]).is_some() {
+                            if let Some(key) = key {
+                                crate::sprite_atlas_ui::add_entry(state, me_asset::SpriteAtlasEntry::Sprite { guid: key.guid, path: state.rel_path(&path), slice_id: key.slice_id });
+                            } else {
+                                crate::sprite_atlas_ui::add(state, &path, (!folder).then_some(0));
+                            }
+                        } else if !folder && !key.is_some_and(|key| key.slice_id != 0 && !state.project_slice_is_current(&path, key))
+                            && !crate::inspector_panel::script_assets::drop_asset(tree, state, app, self.cursor_px, &path)
+                            && !crate::timeline_2d_actions::drop_motion(state, app, &hit, &path) && crate::canvas_ops::image_asset(&path) {
+                            drop_sprite(tree, state, app, self.cursor_px, &hit, &path, key.filter(|key| key.slice_id != 0));
                         }
-                    } else if let Some(key) = key
+                    } else if let Some(dbl) = deferred_click {
+                        let same = if hit == "ProjDir_Root" { path == state.assets_root }
+                            else { crate::canvas_ops::project_drag_asset(state, &hit).is_some_and(|asset| asset.path == path && asset.is_dir == folder) };
+                        if same { route_dynamic_click(&hit, dbl, state, app, renderer); }
+                    } else if let Some(key) = key && state.project_slice_is_current(&path, key)
                         && state.project_slice_at(&hit) == Some((path.as_path(), key))
                     {
                         state.focus_panel = FocusPanel::Project;
@@ -870,12 +876,21 @@ impl EditorInputController {
         }
         if let Some((path, key)) = state.project_slice_at(&name) {
             if state.project_slice_is_current(path, key) {
-                self.active_drag = Some(ActiveDrag::SpriteAsset { path: path.to_owned(), key: Some(key), start: self.cursor_px, moved: false });
+                self.active_drag = Some(ActiveDrag::SpriteAsset { path: path.to_owned(), key: Some(key), folder: false, deferred_click: None, start: self.cursor_px, moved: false });
             }
             return;
         }
-        if let Some(asset) = crate::canvas_ops::project_drag_asset(state, &name) && !asset.is_dir {
-            self.active_drag = Some(ActiveDrag::SpriteAsset { path: asset.path, key: None, start: self.cursor_px, moved: false });
+        let preserve_atlas = name.starts_with("Proj") && find_named_rect(tree, "SpriteAtlasMembers").is_some();
+        if preserve_atlas && name == "ProjDir_Root" {
+            self.active_drag = Some(ActiveDrag::SpriteAsset { path: state.assets_root.clone(), key: None, folder: true, deferred_click: Some(dbl), start: self.cursor_px, moved: false });
+            return;
+        }
+        if let Some(asset) = crate::canvas_ops::project_drag_asset(state, &name) && (!asset.is_dir || preserve_atlas) {
+            let key = if preserve_atlas && !asset.is_dir && crate::canvas_ops::image_asset(&asset.path) {
+                crate::canvas_preview::asset_meta(&asset.path).map(|meta| me_asset::SpriteKey { guid: meta.guid, slice_id: 0 })
+            } else { None };
+            self.active_drag = Some(ActiveDrag::SpriteAsset { path: asset.path, key, folder: asset.is_dir, deferred_click: preserve_atlas.then_some(dbl), start: self.cursor_px, moved: false });
+            if preserve_atlas { return; }
         }
 
         match name.as_str() {
