@@ -7,7 +7,7 @@ use me_app::App;
 use me_asset::{AssetMeta, CookCache, ImporterKind, SpriteAtlasCatalog, SpriteFilterMode};
 use me_base::AssetGuid;
 use me_gpu::{GlyphAtlas, GpuDevice, OrderedPrimitive, OrderedQuad, QuadFilter};
-use me_render::particle_2d_assets::{ParticleSpritePolicy, append_particle_quads, particle_sprite_reference};
+use me_render::particle_2d_assets::{ParticleSpritePolicy, particle_sprite_reference};
 use me_render::particle_2d_frame::{ExtractedParticles2D, ParticleDrawFrame2D, resolve_frame_sprite};
 use me_render::SceneRenderer;
 use me_render::tile_assets::TileAssets;
@@ -78,13 +78,10 @@ impl CanvasPreview {
 
     fn prepare_preview_particles(&mut self, app: &App, state: &EditorState, renderer: &mut SceneRenderer) -> ParticleDrawFrame2D {
         let Some(preview) = crate::particle_preview::scene_quads(state, app, 0) else { return ParticleDrawFrame2D::default(); };
-        if preview.quads.is_empty() { return ParticleDrawFrame2D::default(); }
         let reference = particle_sprite_reference(preview.config);
         let sprite = resolve_frame_sprite(renderer, &mut self.assets, &state.project_root, preview.entity, &reference, ParticleSpritePolicy::Editor)
             .expect("Editor particle assets use the missing Sprite fallback");
-        let mut quads = Vec::new();
-        let blend = append_particle_quads(&mut quads, preview.quads, preview.config.blend_mode, &sprite).map(|batch| batch.blend);
-        blend.map_or_else(ParticleDrawFrame2D::default, |blend| ParticleDrawFrame2D::from_preview(quads, preview.order, blend))
+        preview.draw_frame(&sprite)
     }
 
     pub(crate) fn prepare(&mut self, app: &mut App, state: &mut EditorState, paint: &PaintOutput, scenes: [Option<&mut crate::ViewportSceneSlot>; 2], mut resources: CanvasResources<'_>) {

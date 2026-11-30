@@ -8,7 +8,8 @@ use crate::state::{EditorState, FocusPanel};
 use me_app::{App, Stage, Time};
 use me_ecs::{bevy_ecs, LocalTransform, ParentEntity, ResMut, Resource, SceneActive, WorldTransform};
 use me_ui::{UiRect, UiTree, WidgetKind};
-use me_vfx::{ParticleBurst, ParticleShape};
+use me_render::{LightMode2D, particle_2d_assets::ParticleSpriteState};
+use me_vfx::{ParticleBurst, ParticleLightMode2D, ParticleShape};
 use winit::event::{ElementState, MouseButton, MouseScrollDelta};
 use winit::keyboard::KeyCode;
 
@@ -264,6 +265,30 @@ fn change_target_pose_author_active_or_scene_discards_the_old_request() {
     sync(&mut state, &app, now);
     state.particle_preview.reset();
     assert!(state.particle_preview.target.is_none());
+}
+
+#[test]
+fn scene_particle_light_mode_follows_the_scene_lighting_session() {
+    let config = ParticleSystem2D { light_mode: ParticleLightMode2D::Lit, ..seed_probe(ParticleSeed::Fixed(7)) };
+    let (mut state, mut app, entity, now) = fixture(config.clone());
+    state.particle_preview.step(no_seed);
+    for enabled in [true, false, true] {
+        assert_eq!(crate::lighting_2d_panel::preview(&state).enabled(), enabled);
+        let preview = scene_quads(&state, &app, 0).unwrap();
+        let frame = preview.draw_frame(&ParticleSpriteState::Solid);
+        let draw = frame.draws().next().unwrap();
+        assert_eq!((draw.order, draw.light_mode), (preview.order, Some(LightMode2D::Lit)));
+        assert_eq!(state.particle_preview.frame(), 1);
+        assert_eq!(app.world.get::<ParticleSystem2D>(entity), Some(&config));
+        assert!(scene_quads(&state, &app, 2).is_none());
+        assert!(crate::lighting_2d_actions::command("Btn_SceneToggle2dLighting", &mut state, &mut app));
+        sync(&mut state, &app, now);
+    }
+    app.world.get_mut::<ParticleSystem2D>(entity).unwrap().light_mode = ParticleLightMode2D::Unlit;
+    sync(&mut state, &app, now);
+    state.particle_preview.step(no_seed);
+    let frame = scene_quads(&state, &app, 0).unwrap().draw_frame(&ParticleSpriteState::Solid);
+    assert_eq!(frame.draws().next().unwrap().light_mode, Some(LightMode2D::Unlit));
 }
 
 #[test]

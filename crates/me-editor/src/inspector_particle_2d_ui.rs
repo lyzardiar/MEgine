@@ -1,10 +1,10 @@
 //! Particle Inspector sections and responsive property rows.
 
-use super::{COLOR, FOLDS, Issue, MENU, SPRITE, fields, settings, sprite_ref};
+use super::{COLOR, FOLDS, Issue, LIGHT_MODE_LIT, LIGHT_MODE_UNLIT, MENU, SPRITE, fields, settings, sprite_ref};
 use crate::{
     canvas_preview::SpriteAssetProblem,
     insp_widgets::{checkbox_box, color_swatch_btn, component_header, component_header_checkable, field_box, picker_field, section_body},
-    kit, state::{EditorState, OpenMenu}, theme_ext::pk,
+    kit, lighting_2d_actions, state::{EditorState, OpenMenu}, theme_ext::pk,
 };
 use me_app::App;
 use me_ecs::Entity;
@@ -55,7 +55,7 @@ pub(crate) fn build(tree: &mut UiTree, app: &App, state: &EditorState, parent: U
             crate::insp_widgets::compact_inspector_section(tree, body, width);
             let [left, _, right, _] = tree.get(body).unwrap().style.padding_sides();
             tree.add_child(parent, body);
-            build(&mut Form { tree, state, body, width, inner: width - left - right, editable, issue }, value);
+            build(&mut Form { tree, app, state, body, width, inner: width - left - right, editable, issue }, value);
         }
     }
 }
@@ -70,6 +70,7 @@ fn group_of(field: &str) -> usize {
 
 struct Form<'a> {
     tree: &'a mut UiTree,
+    app: &'a App,
     state: &'a EditorState,
     body: UiNodeId,
     width: f32,
@@ -223,8 +224,27 @@ fn rendering(form: &mut Form, value: &ParticleSystem2D) {
     }
     form.pick("Particle2DLayer", "Sorting Layer", &value.sorting_layer, None);
     form.field("Order in Layer", "order_in_layer", value.order_in_layer);
+    light_mode(form, value);
     form.pick("Particle2DSort", "Sort Mode", if value.sort_mode == ParticleSortMode::OldestFirst { "Oldest First" } else { "Youngest First" }, None);
     form.pick("Particle2DBlend", "Blend", if value.blend_mode == ParticleBlendMode::Alpha { "Alpha" } else { "Additive" }, None);
+}
+
+fn light_mode(form: &mut Form, value: &ParticleSystem2D) {
+    let row = property(form.tree, form.body, "Particle2DLightMode", "Light Mode", form.width);
+    let lit = !value.light_mode.is_unlit();
+    for (id, label, active) in [(LIGHT_MODE_LIT, "Lit", lit), (LIGHT_MODE_UNLIT, "Unlit", !lit)] {
+        crate::inspector_lighting_2d::button(form.tree, form.state, row, id, label, active, pk::PINK, form.editable);
+        if !form.editable { lock(form.tree, id); }
+    }
+    if !lit { return; }
+    let mut active = lighting_2d_actions::lights(&form.app.world).filter(|(entity, light)| lighting_2d_actions::active(form.app, *entity, light)).peekable();
+    let layer = &value.sorting_layer;
+    let bit = me_render::lighting_2d::sorting_layer_bit(layer);
+    if active.peek().is_none() {
+        form.note("lightMode", "Zero-Light Passthrough active: renders at 100% albedo until a Light 2D is enabled.", pk::MUTED, false);
+    } else if !active.any(|(_, light)| light.intensity > 0.0 && light.color.iter().any(|v| *v > 0.0) && light.target_sorting_layers.bits() & bit != 0) {
+        form.note("lightMode", &format!("Sorting layer '{layer}' receives 0 light (renders pitch black)."), pk::WARN, false);
+    }
 }
 
 fn lock(tree: &mut UiTree, name: &str) {
