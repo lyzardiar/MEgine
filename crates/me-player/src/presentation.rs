@@ -10,7 +10,6 @@ use me_render::tile_assets::TileAssets;
 use me_render::tilemap::authored_tile_references;
 use me_scene::animation_2d::{AnimationAssets2D, AnimationRuntime2D};
 use me_scene::{SceneName, UiImage};
-use me_ui::TextEngine;
 use me_ui_bridge::CanvasRuntime;
 use me_vfx::ParticleSystem2D;
 use std::collections::{BTreeSet, HashMap};
@@ -22,7 +21,7 @@ pub const HEADLESS_FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Rgba8Unorm
 pub struct Presentation {
     renderer: SceneRenderer,
     sprites: HashMap<(Option<AssetGuid>, u32), HashMap<String, SpriteSample>>,
-    text: Option<(GlyphAtlas, TextEngine)>,
+    text: Option<GlyphAtlas>,
     primitives: Vec<OrderedPrimitive>,
     assets: Option<Result<SpriteAssets, String>>,
     project: PathBuf,
@@ -92,11 +91,11 @@ impl Presentation {
         if canvas.frame().nodes.is_empty() {
             return;
         }
-        let (atlas, text) = self.text.get_or_insert_with(|| (GlyphAtlas::new(gpu, 2048), TextEngine::new()));
+        let atlas = self.text.get_or_insert_with(|| GlyphAtlas::new(gpu, 2048));
         let sprites = &self.sprites;
-        canvas.append_primitives(&app.world, gpu, atlas, text, |guid, path, slice_id| {
+        canvas.frame().with_layout_text(|text| canvas.append_primitives(&app.world, gpu, atlas, text, |guid, path, slice_id| {
             sprites.get(&(guid, slice_id)).and_then(|paths| paths.get(path)).map(|sample| sample.sprite.texture)
-        }, &mut self.primitives);
+        }, &mut self.primitives));
     }
 
     fn prepare_frame(&mut self, app: &mut App, gpu: &GpuDevice) -> Result<(), String> {
@@ -109,14 +108,14 @@ impl Presentation {
 
     pub fn render(&mut self, app: &mut App, gpu: &GpuDevice, target: FrameTarget<'_>) -> Result<(), String> {
         self.prepare_frame(app, gpu)?;
-        let canvas = CanvasDraw { primitives: &self.primitives, glyph_atlas: self.text.as_ref().map(|(atlas, _)| atlas) };
+        let canvas = CanvasDraw { primitives: &self.primitives, glyph_atlas: self.text.as_ref() };
         self.renderer.render_frame_with_draws(app.world.resource::<ExtractedScene>(), target, canvas);
         Ok(())
     }
 
     pub fn capture(&mut self, app: &mut App, gpu: &GpuDevice, width: u32, height: u32) -> Result<(Vec<u8>, me_render::CaptureStats), String> {
         self.prepare_frame(app, gpu)?;
-        let canvas = CanvasDraw { primitives: &self.primitives, glyph_atlas: self.text.as_ref().map(|(atlas, _)| atlas) };
+        let canvas = CanvasDraw { primitives: &self.primitives, glyph_atlas: self.text.as_ref() };
         self.renderer.render_headless_capture_with_draws(app.world.resource::<ExtractedScene>(), width, height, canvas)
             .map_err(|err| format!("capture {width}x{height}: {err}"))
     }
@@ -124,7 +123,7 @@ impl Presentation {
     pub fn capture_frame_debug(&mut self, app: &mut App, gpu: &GpuDevice, size: [u32; 2], requested: Option<u32>, dir: &Path) -> Result<(), String> {
         if size.contains(&0) { return Err(format!("Frame Debugger requires a nonzero render target ({}x{})", size[0], size[1])); }
         self.prepare_frame(app, gpu)?;
-        let canvas = CanvasDraw { primitives: &self.primitives, glyph_atlas: self.text.as_ref().map(|(atlas, _)| atlas) };
+        let canvas = CanvasDraw { primitives: &self.primitives, glyph_atlas: self.text.as_ref() };
         let mut session = FrozenFrameSession::capture(FrameCaptureInput {
             gpu, renderer: &mut self.renderer, overlay_renderer: None, overlay: None, scene: app.world.resource::<ExtractedScene>(),
             canvas, target: FrameDebugTarget::GameView, size, format: HEADLESS_FORMAT,

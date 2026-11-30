@@ -1,0 +1,8 @@
+CanvasAcceptance(
+    frames: [
+        (checks: [(
+                id: "F10-stretch",
+                rects: [("Content", (20, -30, 280, 270))],
+            )]),
+    ],
+)

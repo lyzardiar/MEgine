@@ -1,0 +1,9 @@
+CanvasAcceptance(
+    frames: [
+        (checks: [(
+                id: "F7-fixed",
+                fit_issues: Some([]),
+                rects: [("StoryText", (30, 60, 260, 20))],
+            )]),
+    ],
+)

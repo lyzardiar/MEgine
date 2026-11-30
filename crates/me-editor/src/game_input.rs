@@ -120,7 +120,7 @@ impl EditorState {
         let scene = app.world.resource::<me_render::ExtractedScene>();
         let mut view = game_view(&app.world, viewport.window_slot, viewport.target_size, scene);
         view.viewport.dpi_scale = viewport.dpi_scale;
-        app.world.resource_scope(|world, mut canvas: me_ecs::Mut<CanvasRuntime>| { canvas.layout_frame(world, view); });
+        app.world.resource_scope(|world, mut canvas: me_ecs::Mut<CanvasRuntime>| { canvas.layout_frame_with_text(world, view, None); });
     }
 
     pub(crate) fn sync_after_scene_edit(&mut self, app: &mut App) {
@@ -138,7 +138,7 @@ impl EditorState {
 
     pub(crate) fn sync_game_slot(&mut self, app: &mut App, slot: UiRect) {
         let view = sync_game_view(app, self, slot).1;
-        app.world.resource_scope(|world, mut canvas: me_ecs::Mut<CanvasRuntime>| { canvas.layout_frame(world, view); });
+        app.world.resource_scope(|world, mut canvas: me_ecs::Mut<CanvasRuntime>| { canvas.layout_frame_with_text(world, view, None); });
         if !self.remember_game_view(view.viewport) {
             if self.game_input.captured {
                 self.release_game_input();
@@ -173,7 +173,10 @@ impl EditorState {
     pub(crate) fn route_game_pointer(&mut self, app: &mut App, slot: UiRect, position: Option<[f32; 2]>, action: PointerAction) -> CanvasPointerEvent {
         let view = sync_game_view(app, self, slot).1;
         let sample = CanvasPointerSample { pointer_id: MOUSE_POINTER_ID, action, position, time: self.game_input.next_sequence() };
-        let event = app.world.resource_scope(|world, mut canvas: me_ecs::Mut<CanvasRuntime>| canvas.route_pointer_in_view(world, view, sample));
+        let event = app.world.resource_scope(|world, mut canvas: me_ecs::Mut<CanvasRuntime>| {
+            canvas.layout_frame_with_text(world, view, None);
+            canvas.route_pointer(world, sample)
+        });
         self.game_input.last_hit = event.hit.map(|hit| hit.entity);
         if event.layout_changed { self.sync_game_slot(app, slot); }
         self.log_canvas_diagnostics(app);
@@ -185,6 +188,7 @@ impl EditorState {
         let diagnostics = runtime.take_diagnostics();
         let cancels = runtime.take_pointer_cancels();
         let controls = runtime.take_control_diagnostics();
+        let content_fit = runtime.take_content_fit_diagnostics();
         for issue in diagnostics {
             self.log("WARN", format!("Canvas view={} canvas={:?} entity={} mode={:?} binding={:?} reason={:?}",
                 issue.view_id, issue.name, issue.entity.to_bits(), issue.mode, issue.binding_id(), issue.reason));
@@ -192,8 +196,15 @@ impl EditorState {
         for issue in controls {
             self.log("WARN", format!("Canvas view={} entity={} control={:?}", issue.view_id, issue.entity.to_bits(), issue.issue));
         }
+        self.log_content_fit_diagnostics(content_fit);
         for event in cancels {
             self.log("INFO", format!("Canvas pointer canceled in Game: {:?}", event.cancel_reason));
+        }
+    }
+
+    pub(crate) fn log_content_fit_diagnostics(&mut self, content_fit: Vec<(u64, me_ui_bridge::ContentFitIssue)>) {
+        for (view, issue) in content_fit {
+            self.log("WARN", format!("Canvas view={view} canvas={} entity={} axis={} issue={:?} parent={:?}", issue.canvas.to_bits(), issue.entity.to_bits(), issue.axis, issue.kind, issue.parent));
         }
     }
 
@@ -264,7 +275,7 @@ impl EditorState {
         };
         let sample = CanvasWheelSample { pointer_id: MOUSE_POINTER_ID, position, delta, shift, time: self.game_input.next_sequence() };
         let result = app.world.resource_scope(|world, mut canvas: me_ecs::Mut<CanvasRuntime>| {
-            canvas.layout_frame(world, view);
+            canvas.layout_frame_with_text(world, view, None);
             canvas.route_wheel(world, sample)
         });
         self.log_canvas_diagnostics(app);

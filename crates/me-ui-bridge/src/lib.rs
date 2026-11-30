@@ -16,8 +16,10 @@ use std::sync::Arc;
 mod canvas;
 mod canvas_actions;
 mod canvas_controls;
+mod canvas_content_fit;
 mod canvas_draw;
 mod canvas_focus;
+mod canvas_fit_scroll;
 pub mod canvas_replay;
 pub mod canvas_replay_trace;
 mod canvas_focus_geometry;
@@ -30,6 +32,8 @@ mod canvas_scroll;
 #[cfg(test)]
 mod canvas_controls_tests;
 #[cfg(test)]
+mod canvas_content_fit_tests;
+#[cfg(test)]
 mod canvas_focus_tests;
 #[cfg(test)]
 mod canvas_layout_tests;
@@ -38,9 +42,10 @@ mod canvas_modes_tests;
 #[cfg(test)]
 mod canvas_tests;
 
-pub use canvas::{CanvasDiagnostic, CanvasFrame, CanvasHit, CanvasHitDetail, CanvasIssue, CanvasLocalPoint, CanvasNode, CanvasRoot, CanvasView, canvas_layout, first_active_overlay, layout_frame, rect_spec};
+pub use canvas::{CanvasDiagnostic, CanvasFrame, CanvasHit, CanvasHitDetail, CanvasIssue, CanvasLocalPoint, CanvasNode, CanvasRoot, CanvasView, canvas_layout, first_active_overlay, layout_frame, layout_frame_with_text, rect_spec};
 pub use canvas_projection::overlay_plane;
 pub use canvas_actions::CanvasClick;
+pub use canvas_content_fit::{CanvasLayoutAxis, CanvasLayoutAxisSource, CanvasTextIntrinsic, ContentFitIssue, ContentFitIssueKind};
 pub use canvas_controls::{CanvasControlDiagnostic, CanvasControlIssue};
 pub use canvas_draw::{CanvasDrawCommand, CanvasPrimitive, CanvasSprite};
 pub use canvas_focus::{CanvasFocusDiagnostic, CanvasFocusIssue, CanvasFocusState};

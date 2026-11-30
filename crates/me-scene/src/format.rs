@@ -6,7 +6,7 @@ use crate::canvas::{CanvasScaler, RectTransform, UiButton, UiCanvas, UiImage, Ui
 use crate::{RectMask2D, RuntimeCanvasEntityBinding, ScrollRect, UiInputField, UiNavigation};
 use crate::record_keys::{SceneRecordId, assign_document_ids, record_id};
 pub use crate::canvas::SerializedUiCanvas;
-use crate::{UiLayoutElement, UiLayoutGroup};
+use crate::{ContentSizeFitter, UiLayoutElement, UiLayoutGroup};
 pub use crate::canvas_controls::{SerializedScrollRect, SerializedUiInputField};
 pub use crate::SerializedUiNavigation;
 use bevy_ecs::prelude::*;
@@ -44,6 +44,8 @@ mod particle_2d_tests;
 #[cfg(test)]
 mod layout_tests;
 #[cfg(test)]
+mod content_fit_tests;
+#[cfg(test)]
 mod navigation_tests;
 #[cfg(test)]
 mod physics_tests;
@@ -65,7 +67,7 @@ pub type SerializedUiText = UiText;
 pub type SerializedUiButton = UiButton;
 pub type SerializedRectMask2D = RectMask2D;
 
-pub const SCENE_SCHEMA_VERSION: u32 = 14;
+pub const SCENE_SCHEMA_VERSION: u32 = 15;
 
 #[derive(Component, Clone, Debug, Default, Eq, PartialEq, Serialize, Deserialize)]
 pub struct SceneName(pub String);
@@ -228,6 +230,8 @@ pub struct EntityRecord {
     pub shadow_caster_2d: Option<SerializedShadowCaster2D>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub particle_system_2d: Option<SerializedParticleSystem2D>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub content_size_fitter: Option<ContentSizeFitter>,
 }
 
 #[derive(
@@ -388,6 +392,7 @@ fn snapshot_record(world: &World, row: <SceneRecordData as QueryData>::Item<'_, 
         animation_player_2d: animation.map(|player| player.serialize_with(target_id)),
         layout_group: layout_group.copied(),
         layout_element: layout_element.copied(),
+        content_size_fitter: world.get::<ContentSizeFitter>(e).copied(),
         grid_2d: world.get::<Grid2D>(e).copied().map(Into::into),
         tilemap: world.get::<Tilemap>(e).map(|map| SerializedTilemap {
             light_mode: world.get::<me_render::LightMode2D>(e).copied().unwrap_or_default(), ..map.into()
@@ -615,6 +620,7 @@ pub(crate) fn spawn_record(world: &mut World, rec: &EntityRecord, sibling_index:
     if let Some(tilemap) = rec.tilemap_collider_2d { cmd.insert(tilemap); }
     if let Some(group) = rec.layout_group { cmd.insert(group); }
     if let Some(element) = rec.layout_element { cmd.insert(element); }
+    if let Some(fitter) = rec.content_size_fitter { cmd.insert(fitter); }
     if let Some(grid) = rec.grid_2d { cmd.insert(Grid2D::from(grid)); }
     if let Some(tilemap) = tilemap {
         cmd.insert(tilemap);

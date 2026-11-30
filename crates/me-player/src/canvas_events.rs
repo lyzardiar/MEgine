@@ -1,4 +1,163 @@
-pub use me_ui_bridge::canvas_replay::{CanvasEvent, ImeEvent, KeyPhase, load_event_script};
+//! Player acceptance checkpoints for the shared Canvas input replay.
+
+pub use me_ui_bridge::canvas_replay::{CanvasEvent, ImeEvent, KeyPhase};
+use crate::canvas::PlayerCanvas;
+use crate::presentation::Presentation;
+use me_app::App;
+use me_gpu::GpuDevice;
+use me_scene::SceneName;
+use me_ui_bridge::{CanvasRuntime, canvas_replay::parse_event_script};
+use serde::Deserialize;
+use std::path::Path;
+
+#[derive(Default)]
+pub struct ScriptFrame {
+    pub events: Vec<CanvasEvent>,
+    pub checks: Vec<Checkpoint>,
+}
+
+#[derive(Deserialize)]
+struct CanvasAcceptance {
+    frames: Vec<AcceptanceFrame>,
+}
+
+#[derive(Deserialize)]
+struct AcceptanceFrame {
+    #[serde(default)]
+    input: String,
+    checks: Vec<Checkpoint>,
+}
+
+pub fn load_event_script(path: &Path) -> Result<Vec<ScriptFrame>, String> {
+    let source = std::fs::read_to_string(path).map_err(|err| format!("read Canvas event script {}: {err}", path.display()))?;
+    let source = source.trim_start_matches('\u{feff}').trim_start();
+    if !source.starts_with("CanvasAcceptance(") {
+        return Ok(parse_event_script(source, path)?.into_iter().map(|events| ScriptFrame { events, checks: Vec::new() }).collect());
+    }
+    let acceptance: CanvasAcceptance = ron::from_str(source).map_err(|err| format!("parse Canvas acceptance {} at {}", path.display(), err.span))?;
+    acceptance.frames.into_iter().map(|frame| {
+        let events = if frame.input.is_empty() { Vec::new() } else { parse_event_script(&frame.input, path)?.into_iter().flatten().collect() };
+        Ok(ScriptFrame { events, checks: frame.checks })
+    }).collect()
+}
+
+#[derive(Deserialize)]
+pub struct Checkpoint {
+    id: String,
+    #[serde(default)]
+    rects: Vec<(String, [f32; 4])>,
+    #[serde(default)]
+    roots: Vec<(String, [f32; 2])>,
+    #[serde(default)]
+    sizes: Vec<(String, [f32; 2])>,
+    #[serde(default)]
+    fit_issues: Option<Vec<(String, String, usize)>>,
+    #[serde(default)]
+    scroll: Option<(String, f32, f32, f32)>,
+    #[serde(default)]
+    clicks: Vec<(String, u32)>,
+    #[serde(default)]
+    pixels: Vec<(u32, u32, [u8; 3])>,
+    #[serde(default)]
+    text_rows: Option<(u32, u32, u32, u32, u32)>,
+}
+
+impl Checkpoint {
+    pub fn verify(&self, app: &mut App, canvas: &PlayerCanvas, presentation: &mut Presentation, gpu: &GpuDevice, capture: Option<&Path>) -> Result<(), String> {
+        self.check(app, canvas, presentation, gpu, capture).map_err(|error| format!("Canvas checkpoint {}: {error}", self.id))?;
+        println!("Canvas checkpoint {} PASS", self.id);
+        if let Some((_, overflow, offset, norm)) = self.scroll {
+            println!("Canvas metrics {}: {} rectangles, {} click counts, {} pixels, overflow={overflow} offset={offset} normalized={norm}",
+                self.id, self.rects.len(), self.clicks.len(), self.pixels.len());
+        }
+        Ok(())
+    }
+
+    fn check(&self, app: &mut App, canvas: &PlayerCanvas, presentation: &mut Presentation, gpu: &GpuDevice, capture: Option<&Path>) -> Result<(), String> {
+        if self.id.is_empty() || !self.id.bytes().all(|c| c.is_ascii_alphanumeric() || c == b'-') {
+            return Err("checkpoint id must use letters, digits or hyphens".into());
+        }
+        let entities: Vec<_> = app.world.query::<(me_ecs::Entity, &SceneName)>().iter(&app.world).collect();
+        let entity = |name: &str| {
+            let mut found = entities.iter().filter(|(_, candidate)| candidate.0 == name);
+            match (found.next(), found.next()) {
+                (Some(&(entity, _)), None) => Ok(entity),
+                _ => Err(format!("expected exactly one entity named {name}")),
+            }
+        };
+        let runtime = app.world.resource::<CanvasRuntime>();
+        for (name, expected) in &self.rects {
+            let node = runtime.frame().node(entity(name)?).ok_or_else(|| format!("{name} has no solved rectangle"))?;
+            let r = node.target_rect;
+            equal(&format!("{name} rectangle"), [r.x, r.y, r.width, r.height], *expected)?;
+        }
+        for (name, expected) in &self.roots {
+            let root = runtime.frame().root(entity(name)?).ok_or_else(|| format!("{name} has no Canvas root"))?;
+            equal(&format!("{name} root size"), root.local_rect.size().to_array(), *expected)?;
+        }
+        for (name, expected) in &self.sizes {
+            let node = runtime.frame().node(entity(name)?).ok_or_else(|| format!("{name} has no solved rectangle"))?;
+            equal(&format!("{name} size"), [node.target_rect.width, node.target_rect.height], *expected)?;
+        }
+        if let Some(expected) = &self.fit_issues {
+            let mut observed: Vec<_> = runtime.frame().content_fit_issues().iter().map(|issue| {
+                let name = app.world.get::<SceneName>(issue.entity).map_or("", |name| name.0.as_str());
+                (name.to_owned(), format!("{:?}", issue.kind), issue.axis)
+            }).collect();
+            observed.sort_unstable();
+            let mut expected = expected.clone();
+            expected.sort_unstable();
+            equal("content fit issues", observed, expected)?;
+        }
+        if let Some((name, overflow, top, normalized)) = &self.scroll {
+            let status = runtime.scroll_status(&app.world, entity(name)?).ok_or_else(|| format!("{name} has no scroll status"))?;
+            let frame = runtime.frame();
+            let viewport = frame.node(status.viewport).ok_or("missing viewport")?.target_rect;
+            let content = frame.node(status.content).ok_or("missing content")?.target_rect;
+            let actual = [status.overflow[1], viewport.y - content.y, status.normalized_position[1]];
+            equal(&format!("{name} overflow/offset/normalized"), actual, [*overflow, *top, *normalized])?;
+        }
+        for (name, count) in &self.clicks {
+            equal(&format!("{name} dispatched clicks"), runtime.click_count(entity(name)?), *count)?;
+        }
+        if self.pixels.is_empty() && self.text_rows.is_none() { return Ok(()); }
+        let [width, height] = canvas.target_size();
+        if width == 0 || height == 0 { return Err("checkpoint needs a nonzero capture target".into()); }
+        let (rgba, _) = presentation.capture(app, gpu, width, height).map_err(|err| err.to_string())?;
+        let image = image::RgbaImage::from_raw(width, height, rgba).ok_or("invalid capture size")?;
+        for &(x, y, expected) in &self.pixels {
+            let actual = image.get_pixel_checked(x, y).ok_or_else(|| format!("pixel ({x},{y}) outside {width}x{height}"))?.0;
+            equal(&format!("pixel ({x},{y})"), [actual[0], actual[1], actual[2]], expected)?;
+        }
+        if let Some((x, y, width, band_height, count)) = self.text_rows {
+            if width == 0 || band_height == 0 || !x.checked_add(width).is_some_and(|end| end <= image.width())
+                || !band_height.checked_mul(4).and_then(|h| y.checked_add(h)).is_some_and(|end| end <= image.height()) {
+                return Err("text row probe is outside the capture".into());
+            }
+            let bands = (0..4).map(|band| {
+                let start = y + band * band_height;
+                (start..start + band_height).any(|row| (x..x + width).any(|col| {
+                    let [r, g, b, _] = image.get_pixel(col, row).0;
+                    r > 128 && r == g && g == b
+                }))
+            }).collect::<Vec<_>>();
+            equal("visible glyph bands", bands, (0..4).map(|band| band < count).collect())?;
+        }
+        if let Some(path) = capture {
+            let stem = path.file_stem().unwrap_or_default().to_string_lossy();
+            let checkpoint = path.with_file_name(format!("{stem}-{}.png", self.id));
+            if let Some(parent) = checkpoint.parent().filter(|parent| !parent.as_os_str().is_empty()) {
+                std::fs::create_dir_all(parent).map_err(|err| format!("create {}: {err}", parent.display()))?;
+            }
+            image.save(&checkpoint).map_err(|err| format!("save {}: {err}", checkpoint.display()))?;
+        }
+        Ok(())
+    }
+}
+
+fn equal<T: PartialEq + std::fmt::Debug>(label: &str, actual: T, expected: T) -> Result<(), String> {
+    if actual == expected { Ok(()) } else { Err(format!("{label}: {actual:?}, expected {expected:?}")) }
+}
 
 #[cfg(test)]
 mod tests {

@@ -220,9 +220,11 @@ impl EditorState {
 
     pub(crate) fn canvas_control_menu(&mut self, app: &mut App, command: &str) -> bool {
         match command {
-            "Menu_CreateUiScrollView" | "Menu_CreateUiInputField" => {
+            "Menu_CreateUiScrollView" | "Menu_CreateUiInputField" | crate::canvas_layout_actions::content_fit::CREATE => {
+                let auto_fit = command == crate::canvas_layout_actions::content_fit::CREATE;
+                if auto_fit && self.is_playing { return true; }
                 self.scene_ctx_point_2d.take();
-                self.create_canvas_control(app, command == "Menu_CreateUiScrollView");
+                self.create_canvas_control(app, command != "Menu_CreateUiInputField", auto_fit);
             }
             "Btn_SceneToggleMaskClip" => self.scene_mask_clip = !self.scene_mask_clip,
             _ => return false,
@@ -230,7 +232,7 @@ impl EditorState {
         true
     }
 
-    fn create_canvas_control(&mut self, app: &mut App, scroll: bool) {
+    fn create_canvas_control(&mut self, app: &mut App, scroll: bool, auto_fit: bool) {
         use me_scene::{CanvasBindingSlot as Slot, RectMask2D, SceneName, ScrollRect, UiInputField};
         use me_scene::transaction::CanvasEntityTarget::Spawned;
         let world = &app.world;
@@ -248,7 +250,7 @@ impl EditorState {
             records.push(CanvasSpawn { name: "EventSystem".into(), sibling_index: next_sibling(world, None).saturating_add(u32::from(existing_parent.is_none())), ..Default::default() });
         }
         let owner = records.len();
-        let title = if scroll { "Scroll View" } else { "InputField" };
+        let title = if auto_fit { "Auto-Fit Scroll View" } else if scroll { "Scroll View" } else { "InputField" };
         let (size, color, control) = if scroll {
             ([240.0, 180.0], rgba(0x1B1F27D9), Edit::ScrollRect(Some(ScrollRect::default())))
         } else {
@@ -259,7 +261,12 @@ impl EditorState {
         let mut bindings = Vec::new();
         if scroll {
             records.push(control_node("Viewport", Parent::Earlier(owner), stretch_rect(), vec![Edit::RectMask2D(Some(RectMask2D::default()))]));
-            records.push(scroll_content(Parent::Earlier(owner + 1)));
+            let mut content = scroll_content(Parent::Earlier(owner + 1));
+            if auto_fit {
+                use crate::canvas_layout_actions::content_fit as fit;
+                content.components.extend([Edit::LayoutGroup(Some(fit::auto_content_group())), Edit::ContentSizeFitter(Some(fit::AUTO_CONTENT_FITTER))]);
+            }
+            records.push(content);
             bindings.extend([(Slot::ScrollViewport, owner + 1), (Slot::ScrollContent, owner + 2)]);
         } else {
             records.push(input_text_area(Parent::Earlier(owner)));

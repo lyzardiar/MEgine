@@ -121,7 +121,7 @@ fn expect_rects(editor: &mut Verification, expected: &[(&str, [f32; 4])]) {
     for &(name, dimensions) in expected { expect_rect(editor, name, dimensions); }
 }
 
-fn select(editor: &mut Verification, name: &str) -> Entity {
+pub(super) fn select(editor: &mut Verification, name: &str) -> Entity {
     let entity = editor.entity(name);
     let id = format!("EntityRow_{}", entity.to_bits());
     let tree = editor.tree();
@@ -138,11 +138,11 @@ fn select(editor: &mut Verification, name: &str) -> Entity {
     entity
 }
 
-fn node<'a>(tree: &'a UiTree, id: &str) -> &'a me_ui::UiNode {
+pub(super) fn node<'a>(tree: &'a UiTree, id: &str) -> &'a me_ui::UiNode {
     tree.iter().find(|(_, n)| n.name == id).unwrap_or_else(|| panic!("missing UiTree node {id}")).1
 }
 
-fn label(tree: &UiTree, id: &str) -> String {
+pub(super) fn label(tree: &UiTree, id: &str) -> String {
     let text = |id: &str| match &node(tree, id).kind {
         WidgetKind::Label { text, .. } => text.clone(),
         _ => panic!("{id} is not a label"),
@@ -157,9 +157,9 @@ fn label(tree: &UiTree, id: &str) -> String {
     value
 }
 
-fn center(rect: UiRect) -> [f32; 2] { [rect.x + rect.width * 0.5, rect.y + rect.height * 0.5] }
+pub(super) fn center(rect: UiRect) -> [f32; 2] { [rect.x + rect.width * 0.5, rect.y + rect.height * 0.5] }
 
-fn click(editor: &mut Verification, id: &str) {
+pub(super) fn click(editor: &mut Verification, id: &str) {
     let mut tree = editor.tree();
     let rect = node(&tree, id).computed_rect;
     let mut ancestor = node(&tree, id).parent;
@@ -193,7 +193,7 @@ fn click_presented(editor: &mut Verification, tree: &UiTree, id: &str) {
     }
 }
 
-fn key(editor: &mut Verification, code: KeyCode, modifiers: ModifiersState) {
+pub(super) fn key(editor: &mut Verification, code: KeyCode, modifiers: ModifiersState) {
     editor.controls.modifiers = modifiers;
     for pressed in [true, false] {
         editor.controls.route_key(EditorKeyInput { code: Some(code), pressed, repeat: false, text: None }, &mut editor.state, &mut editor.app, Some(&mut editor.compositor.scene_renderer));
@@ -201,17 +201,17 @@ fn key(editor: &mut Verification, code: KeyCode, modifiers: ModifiersState) {
     editor.controls.modifiers = ModifiersState::empty();
 }
 
-fn undo(editor: &mut Verification) { key(editor, KeyCode::KeyZ, ModifiersState::CONTROL); }
-fn redo(editor: &mut Verification) { key(editor, KeyCode::KeyY, ModifiersState::CONTROL); }
+pub(super) fn undo(editor: &mut Verification) { key(editor, KeyCode::KeyZ, ModifiersState::CONTROL); }
+pub(super) fn redo(editor: &mut Verification) { key(editor, KeyCode::KeyY, ModifiersState::CONTROL); }
 
-fn input(editor: &mut Verification, field: &str, value: &str) {
+pub(super) fn input(editor: &mut Verification, field: &str, value: &str) {
     click(editor, &format!("CanvasEdit_{field}"));
     assert_eq!(editor.state.focused_input, FocusedInput::InspectorCanvas);
     editor.controls.handle_ime_commit(value, &mut editor.state);
     key(editor, KeyCode::Enter, ModifiersState::empty());
 }
 
-fn pick(editor: &mut Verification, field: &str, index: u32) {
+pub(super) fn pick(editor: &mut Verification, field: &str, index: u32) {
     click(editor, field);
     click(editor, &format!("CanvasPick_{field}_{index}"));
 }
@@ -219,13 +219,13 @@ fn pick(editor: &mut Verification, field: &str, index: u32) {
 fn group(editor: &Verification, entity: Entity) -> UiLayoutGroup { *editor.app.world.get(entity).unwrap() }
 fn element(editor: &Verification, entity: Entity) -> UiLayoutElement { *editor.app.world.get(entity).unwrap() }
 fn rect(editor: &Verification, entity: Entity) -> RectTransform { *editor.app.world.get(entity).unwrap() }
-fn history(editor: &Verification) -> &TransactionLog { editor.app.world.resource::<TransactionLog>() }
+pub(super) fn history(editor: &Verification) -> &TransactionLog { editor.app.world.resource::<TransactionLog>() }
 
 fn authored(editor: &mut Verification) -> BTreeMap<String, RectTransform> {
     editor.app.world.query::<(&SceneName, &RectTransform)>().iter(&editor.app.world).map(|(name, rect)| (name.0.clone(), *rect)).collect()
 }
 
-fn drag(editor: &mut Verification, start: [f32; 2], end: [f32; 2]) {
+pub(super) fn drag(editor: &mut Verification, start: [f32; 2], end: [f32; 2]) {
     editor.pointer(start, ElementState::Pressed);
     editor.move_cursor(end);
     editor.pointer(end, ElementState::Released);

@@ -1,0 +1,19 @@
+CanvasAcceptance(
+    frames: [
+        (input: r#"[Press(40, 23), Release(40, 23), Wheel(160, 145, 0, -20), Press(160, 170), Release(160, 170)]"#, checks: [(
+                id: "F5-bottom",
+                rects: [("Viewport", (20, 50, 280, 160)), ("Content", (20, -60, 280, 270)), ("StoryText", (30, -50, 260, 40)), ("Item_2", (30, 140, 260, 60))],
+                scroll: Some(("Scroll_Root", 110, 110, 0)),
+                clicks: [("Item_2", 1)],
+                pixels: [(160, 170, (0, 0, 255)), (160, 199, (0, 0, 255)), (160, 200, (0, 0, 0)), (160, 210, (0, 0, 0))],
+            )]),
+        (input: r#"[Press(280, 23), Release(280, 23), Press(160, 120), Release(160, 120), Press(160, 170), Release(160, 170)]"#, checks: [(
+                id: "F6-under",
+                rects: [("Viewport", (20, 50, 280, 160)), ("Content", (20, 50, 280, 110)), ("StoryText", (30, 60, 260, 20)), ("Item_0", (30, 90, 260, 60))],
+                scroll: Some(("Scroll_Root", 0, 0, 1)),
+                clicks: [("Btn_ShortenUnder", 1), ("Item_0", 1), ("Item_1", 0), ("Item_2", 1), ("Item_3", 0)],
+                pixels: [(160, 120, (255, 0, 0)), (160, 149, (255, 0, 0)), (160, 150, (0, 0, 0)), (160, 170, (0, 0, 0)), (160, 210, (0, 0, 0))],
+                text_rows: Some((30, 60, 260, 20, 1)),
+            )]),
+    ],
+)
