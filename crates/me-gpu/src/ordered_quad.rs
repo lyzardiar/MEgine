@@ -180,7 +180,7 @@ impl OrderedQuad {
     pub fn world_missing_sprite(origin: [f32; 3], [axis_x, axis_y]: [[f32; 3]; 2]) -> Self {
         Self { instance: QuadInstance { _padding: 0,
             origin, axis_x, axis_y,
-            material: QuadMaterial { clip_edges: QuadMaterial::UNCLIPPED, kind_texture_filter: [QuadMaterial::MISSING_SPRITE, 0, 0], ..QuadMaterial::zeroed() },
+            material: QuadMaterial { color: [1.0; 4], clip_edges: QuadMaterial::UNCLIPPED, kind_texture_filter: [QuadMaterial::MISSING_SPRITE, 0, 0], ..QuadMaterial::zeroed() },
         }, source: None }
     }
 }

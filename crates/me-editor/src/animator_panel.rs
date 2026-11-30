@@ -3,7 +3,7 @@
 //! - Right interactive Blueprint Graph Canvas: `Entry` (green), `Any State` (teal), `Exit` (red), `Default` (Unity orange), and custom State cards
 //! - Directed transition links with clickable condition badges, live state progress bars, LMB state node dragging, & MMB/RMB canvas panning.
 
-use crate::insp_widgets::{checkbox_row, slider_row};
+use crate::insp_widgets::{checkbox_box, checkbox_row, slider_row};
 use crate::kit;
 use crate::state::EditorState;
 use crate::theme_ext::{pk, with_alpha};
@@ -66,6 +66,7 @@ pub fn build_animator_body(tree: &mut UiTree, app: &App, state: &EditorState, w:
     let ctrl = live.as_ref().unwrap_or(ctrl);
 
     // 1. Top Toolbar
+    let compact = w < 680.0;
     let bar = kit::row(tree, "AnimatorBar", BAR_H, 5.0, [8.0, 8.0]);
     for (id, lbl, tab) in [
         ("AnimTab_Params", "Parameters", AnimatorSidebarTab::Parameters),
@@ -77,30 +78,22 @@ pub fn build_animator_body(tree: &mut UiTree, app: &App, state: &EditorState, w:
     }
     let v1 = kit::vsep(tree, "AnimatorBar::v1", 16.0);
     tree.add_child(bar, v1);
-    let badge = kit::text(
-        tree,
-        "AnimatorBar::ctrl",
-        &format!("{ent_name} · {}.controller{}", ctrl.controller_name, if crate::inspector_anim2d::controller_dirty(state) { " · Clip *" } else { "" }),
-        11.5,
-        pk::HI,
-        FontKind::SansSemibold,
-        None,
-    );
+    let title = if compact { ctrl.controller_name.clone() } else { format!("{ent_name} · {}.controller", ctrl.controller_name) };
+    let (name, title, color) = state.tools.anim_pending_src.as_ref().map_or(("AnimatorBar::ctrl", title, pk::HI),
+        |src| ("AnimatorBar::pend", format!("Click target state for '{src} → ...'"), pk::WARN));
+    let badge = kit::text_grow(tree, name, &title, 11.5, color, FontKind::SansSemibold);
     tree.add_child(bar, badge);
-
-    if let Some(ref src) = state.tools.anim_pending_src {
-        let hint = kit::text(tree, "AnimatorBar::pend", &format!("Click target state for '{src} → ...'"), 11.0, pk::WARN, FontKind::SansSemibold, None);
-        tree.add_child(bar, hint);
+    if crate::inspector_anim2d::controller_dirty(state) {
+        let dirty = kit::text(tree, "AnimatorBar::dirty", "Clip *", 11.0, pk::HI, FontKind::SansSemibold, None);
+        tree.add_child(bar, dirty);
     }
 
-    let sp = kit::spacer(tree, "AnimatorBar::sp");
-    tree.add_child(bar, sp);
     let live_b = kit::text_btn(
         tree,
         state,
         "AnimLiveLinkBtn",
         Some(ic::ACTIVITY),
-        "Auto Live Link",
+        if compact { "Live Link" } else { "Auto Live Link" },
         false,
         21.0,
         true,
@@ -297,7 +290,12 @@ fn build_animator_sidebar(
             tree.add_child(side, cl);
             if state.animator2d.active.is_some() { crate::inspector_anim2d::animator_transition(tree, side); }
             else { slider_row(tree, side, "Slider_AnimTransDur", "Blend (s)", tr.duration, 0.02, 1.0); }
-            checkbox_row(tree, side, "AnimTransExitToggle", "Has Exit Time", tr.has_exit_time);
+            let exit = kit::row(tree, "AnimTransExitToggle_Row", 22.0, 5.0, [0.0, 0.0]);
+            let label = kit::text(tree, "AnimTransExitToggle_Row::lbl", "Has Exit Time", 12.0, pk::TEXT, FontKind::Sans, None);
+            let toggle = checkbox_box(tree, "AnimTransExitToggle", tr.has_exit_time);
+            tree.add_child(exit, label);
+            tree.add_child(exit, toggle);
+            tree.add_child(side, exit);
         }
         _ => {
             let tip = kit::text(tree, "AnimSel::none", "Click a State or Transition pill to edit", 10.0, pk::MUTED, FontKind::Sans, None);

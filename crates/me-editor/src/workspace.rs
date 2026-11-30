@@ -132,7 +132,7 @@ pub fn build_editor_ui_tree(
     }
     crate::timeline_2d_panel::attach_banner(&mut tree, root, state);
     crate::timeline_2d_panel::attach_picker(&mut tree, root, state, width, height);
-    if state.anim2d.slice_picker && state.open_menu != OpenMenu::None { tree.compute_layout(width, height); }
+    if state.anim2d.slice_picker_anchor.is_some() && state.open_menu != OpenMenu::None { tree.compute_layout(width, height); }
     if state.open_menu != OpenMenu::None {
         attach_active_popover(&mut tree, root, app, state, width, height);
     }
@@ -141,7 +141,7 @@ pub fn build_editor_ui_tree(
     let palette_tooltip = crate::tile_palette::attach_tooltip(&mut tree, root, state, [width, height]);
     let canvas_tooltip = crate::inspector_canvas_controls::attach_tooltip(&mut tree, root, app, state, [width, height]);
     if crate::tool_state::frame_debugger_panel::attach_tooltip(&mut tree, root, state, [width, height]) || palette_tooltip || rule_tooltip || canvas_tooltip || lighting_tooltip
-        || state.open_menu != OpenMenu::None || state.anim2d.slice_picker || state.anim2d.preview.is_some()
+        || state.open_menu != OpenMenu::None || state.anim2d.slice_picker_anchor.is_some() || state.anim2d.preview.is_some()
     {
         tree.compute_layout(width, height);
     }

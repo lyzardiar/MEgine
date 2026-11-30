@@ -553,7 +553,7 @@ impl EditorInputController {
             crate::keyboard::finish_text_focus(state, app);
             state.ime_preedit.clear();
             state.close_menus();
-            state.anim2d.slice_picker = false;
+            state.anim2d.slice_picker_anchor = None;
             state.focus_panel = FocusPanel::Scene;
             state.tile_brush.pointer_left();
             return;

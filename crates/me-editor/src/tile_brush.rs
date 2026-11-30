@@ -279,7 +279,7 @@ pub(crate) fn validate(state: &mut EditorState, app: &App) {
 
 pub(crate) fn blocked(state: &EditorState) -> bool {
     state.focused_input != FocusedInput::None || state.open_menu != OpenMenu::None
-        || state.active_modal != ActiveModal::None || state.rule_tile.create.is_some() || state.anim2d.slice_picker || state.tile_brush.menu_open
+        || state.active_modal != ActiveModal::None || state.rule_tile.create.is_some() || state.anim2d.slice_picker_anchor.is_some() || state.tile_brush.menu_open
 }
 
 fn scene_rect(tree: &UiTree, [x, y]: [f32; 2]) -> Option<UiRect> {
