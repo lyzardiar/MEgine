@@ -148,7 +148,7 @@ impl Form<'_> {
         self.standard_pick("Drop_SliderOnChanged", "On Value Changed (Single)", actions::enum_labels("Drop_SliderOnChanged").unwrap()[actions::float_choice(&value.on_value_changed)], true);
         match value.on_value_changed {
             Float::SyncText { .. } => for (id, label) in [("Input_SliderTarget", "Target"), ("Input_SliderPrefix", "Prefix"), ("Input_SliderDecimals", "Decimals")] { self.field(id, label); },
-            Float::SetSpriteAlpha { .. } => self.field("Input_SliderTarget", "Target"),
+            Float::SetSpriteAlpha { .. } | Float::SetCanvasGroupAlpha { .. } => self.field("Input_SliderTarget", "Target"),
             Float::ScriptCallback { .. } => self.field("Input_SliderScript", "Function"),
             Float::None => {}
         }
@@ -189,7 +189,7 @@ impl Form<'_> {
         self.standard_pick("Drop_ToggleOnChanged", "On Value Changed (Boolean)", actions::enum_labels("Drop_ToggleOnChanged").unwrap()[actions::bool_choice(&value.on_value_changed)], true);
         match value.on_value_changed {
             Bool::SyncText { .. } => for (id, label) in [("Input_ToggleTarget", "Target"), ("Input_ToggleOnText", "On Text"), ("Input_ToggleOffText", "Off Text")] { self.field(id, label); },
-            Bool::SetEntityActive { invert, .. } => { self.field("Input_ToggleTarget", "Target"); self.bool_row("Chk_ToggleInvert", "Invert", invert); }
+            Bool::SetEntityActive { invert, .. } | Bool::SetCanvasGroupInteractable { invert, .. } | Bool::SetCanvasGroupBlocksRaycasts { invert, .. } => { self.field("Input_ToggleTarget", "Target"); self.bool_row("Chk_ToggleInvert", "Invert", invert); }
             Bool::ScriptCallback { .. } => self.field("Input_ToggleScript", "Function"),
             Bool::None => {}
         }

@@ -108,6 +108,7 @@ fn mask_preview_allows(state: &EditorState, world: &me_ecs::World, mut entity: E
 }
 
 pub(crate) fn pick_in_frame(world: &me_ecs::World, state: &EditorState, frame: &CanvasFrame, cursor: [f32; 2], accepts: impl Fn(Entity) -> bool) -> Option<Entity> {
+    // Scene authoring picks geometry even when a CanvasGroup disables runtime input or alpha.
     frame.nodes.iter().rev().find(|node| {
         accepts(node.entity) && visible(state, node.entity)
             && (node.entity != node.canvas || world.get::<UiCanvas>(node.entity).is_some_and(|c| c.render_mode == CanvasRenderMode::WorldSpace))
@@ -435,7 +436,9 @@ pub(crate) fn draw(tree: &mut UiTree, parent: UiNodeId, app: &mut App, state: &E
     let Some(entity) = selected else { return };
     let group = frame.layout_group_info(entity);
     let editing = state.rect_tool && !state.is_playing && app.world.get::<UiCanvas>(entity).is_none_or(|c| c.render_mode == CanvasRenderMode::WorldSpace);
-    if !editing && group.is_none() {
+    let group_feedback = state.scene_is_2d.then(|| crate::inspector_canvas_group::feedback(&app.world, entity));
+    let group_feedback = group_feedback.filter(|group| group.effective != crate::inspector_canvas_group::IDENTITY || group.local.is_some_and(|local| local.ignore_parent_groups));
+    if !editing && group.is_none() && group_feedback.is_none() {
         crate::canvas_clip_gizmos::draw(tree, parent, &frame, &app.world, state, viewport);
         return;
     }
@@ -444,7 +447,12 @@ pub(crate) fn draw(tree: &mut UiTree, parent: UiNodeId, app: &mut App, state: &E
         let projected = GuideProjection { frame: &frame, node, viewport, camera_plane };
         if let Some(group) = group { projected.draw_group(tree, parent, &app.world, group, &mut occupied); }
         let color = if group.is_some() || driver.is_some() || !missing_sprite(app, state, entity) { pk::RECT_OUTLINE } else { pk::ERR };
-        outline(tree, parent, viewport, projected.quad(node.local_rect), color, false);
+        let quad = projected.quad(node.local_rect);
+        outline(tree, parent, viewport, quad, color, false);
+        if let Some(group) = group_feedback {
+            let top_left = quad.into_iter().flatten().reduce(Vec2::min);
+            if let Some(p) = top_left { crate::inspector_canvas_group::scene_tag(tree, parent, &group, p.to_array(), viewport); }
+        }
         projected.draw_clips(tree, parent, &app.world);
         if editing {
             draw_projected(tree, parent, app, projected, driver.map(|driver| driver.control_axes), color);

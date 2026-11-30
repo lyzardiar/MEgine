@@ -27,7 +27,8 @@ pub(crate) fn draw(tree: &mut UiTree, parent: UiNodeId, app: &mut App, state: &E
         for root in &frame.roots {
             let Some(canvas) = world.get::<UiCanvas>(root.entity) else { continue };
             let Some(target) = canvas.first_selected.resolve(world) else { continue };
-            if nav::first_issue(app, root.entity, canvas.first_selected).is_some() { continue; }
+            if nav::first_issue(app, root.entity, canvas.first_selected).is_some()
+                || !frame.effective_group(target).effective_interactable { continue; }
             let Some(rect) = area(target) else { continue };
             let mut pos = Vec2::new(rect.x, rect.y - 16.0);
             if state.show_gizmos && let Some(root_rect) = area(root.entity) {
@@ -39,14 +40,14 @@ pub(crate) fn draw(tree: &mut UiTree, parent: UiNodeId, app: &mut App, state: &E
         let candidates: Vec<_> = frame.nodes.iter().enumerate().filter_map(|(hierarchy_order, node)| {
             let id = node.entity;
             if node.entity == node.canvas || state.hidden_entities.contains(&id.to_bits()) || nav::kind(world, id).is_none()
-                || nav::activity(app, id).is_some() || !world.get::<UiCanvas>(node.canvas)?.send_navigation_events { return None; }
+                || !node.effective_group.effective_interactable || nav::activity(app, id).is_some() || !world.get::<UiCanvas>(node.canvas)?.send_navigation_events { return None; }
             Some(Candidate { id, rect: area(id)?, hierarchy_order, canvas_priority: (), stable_id: id.to_bits() })
         }).collect();
         let selected = state.selected;
         let group = selected.and_then(|entity| nav::canvas_ancestor(world, entity));
         for source in &candidates {
             if selected != Some(source.id) && !(state.canvas_nav.alt && frame.node(source.id).is_some_and(|node| Some(node.canvas) == group)) { continue; }
-            draw_edges(tree, parent, viewport, world, source, &candidates);
+            draw_edges(tree, parent, viewport, world, source, &candidates, &frame);
         }
     }
     if let Some(pick) = pick {
@@ -76,7 +77,7 @@ pub(crate) fn draw(tree: &mut UiTree, parent: UiNodeId, app: &mut App, state: &E
     }
 }
 
-fn draw_edges(tree: &mut UiTree, parent: UiNodeId, viewport: UiRect, world: &World, source: &Candidate, candidates: &[Candidate]) {
+fn draw_edges(tree: &mut UiTree, parent: UiNodeId, viewport: UiRect, world: &World, source: &Candidate, candidates: &[Candidate], frame: &me_ui_bridge::CanvasFrame) {
     let navigation = world.get::<UiNavigation>(source.id).copied().unwrap_or_default();
     for dir in DIRECTIONS {
         let axis = vector(dir.axis);
@@ -91,6 +92,12 @@ fn draw_edges(tree: &mut UiTree, parent: UiNodeId, viewport: UiRect, world: &Wor
                             && DIRECTIONS.into_iter().any(|d| d.binding(*other).resolve(world) == Some(source.id)));
                         let side = (center(target.rect) - center(source.rect)).normalize_or_zero().perp() * if reciprocal { 3.5 } else { 0.0 };
                         arrow(tree, parent, viewport, from + side, edge(target.rect, from - center(target.rect)) + side, pk::OK, false);
+                    } else if !frame.effective_group(target).effective_interactable
+                        && let Some(rect) = frame.clipped_screen_rect(target).and_then(|rect| intersect_rect(rect, viewport))
+                    {
+                        let end = edge(rect, from - center(rect));
+                        arrow(tree, parent, viewport, from, end, pk::WARN, true);
+                        caption(tree, parent, viewport, "scene_view::nav_group_disabled", "Disabled by Group", end + Vec2::new(2.0, -16.0), pk::WARN, pk::EDITOR);
                     } else { lock(tree, parent, viewport, from, axis); }
                 }
                 CanvasEntityBinding::Missing(id) => {

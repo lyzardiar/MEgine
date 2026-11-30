@@ -486,7 +486,7 @@ fn build_component_menu_tree(state: &EditorState, app: &App, enabled: bool) -> V
     ];
     entries.push(effects);
     entries.push(crate::physics_2d::component_menu(state, app));
-    entries.extend(crate::canvas_menus::component_entries(app, state.inspected_entity(), enabled));
+    entries.extend(crate::canvas_menus::component_entries(app, state.inspected_entity(), enabled, state));
     entries
 }
 

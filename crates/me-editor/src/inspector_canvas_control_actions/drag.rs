@@ -1,10 +1,44 @@
 use super::*;
+use crate::inspector_canvas_group_actions::{AlphaDragSession, SLIDER as GROUP_ALPHA};
 use me_scene::transaction::TransactionLog;
 use me_ui::UiRect;
 use std::{cell::RefCell, rc::Rc};
 
 #[derive(Clone)]
-pub(crate) struct FieldDrag {
+pub(crate) enum FieldDrag {
+    GroupAlpha,
+    Other(ScalarDrag),
+}
+
+impl std::fmt::Debug for FieldDrag {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self { Self::GroupAlpha => f.write_str("CanvasGroupAlphaDrag"), Self::Other(drag) => drag.fmt(f) }
+    }
+}
+
+impl FieldDrag {
+    pub fn begin(name: &str, rect: UiRect, x: f32, state: &EditorState, app: &App) -> Option<Self> {
+        if name == GROUP_ALPHA { AlphaDragSession::begin(state, app, state.inspected_entity()?, rect).map(|_| Self::GroupAlpha) }
+        else { ScalarDrag::begin(name, rect, x, state, app).map(Self::Other) }
+    }
+
+    pub fn update(&self, x: f32, state: &EditorState, app: &mut App) {
+        match self { Self::GroupAlpha => AlphaDragSession::update(state, app, x), Self::Other(drag) => drag.update(x, state, app) }
+    }
+
+    pub fn finish(self, x: f32, state: &mut EditorState, app: &mut App, save: bool) {
+        match self { Self::GroupAlpha => AlphaDragSession::finish(state, app, x, save), Self::Other(drag) => drag.finish(x, state, app, save) }
+    }
+}
+
+impl crate::controls::EditorInputController {
+    pub(crate) fn group_alpha_drag(&self) -> bool {
+        matches!(self.active_drag, Some(crate::controls::ActiveDrag::CanvasField(FieldDrag::GroupAlpha)))
+    }
+}
+
+#[derive(Clone)]
+pub(crate) struct ScalarDrag {
     owner: Entity,
     id: &'static str,
     initial: f32,
@@ -14,12 +48,12 @@ pub(crate) struct FieldDrag {
     preview: Rc<RefCell<TransactionLog>>,
 }
 
-impl std::fmt::Debug for FieldDrag {
+impl std::fmt::Debug for ScalarDrag {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result { f.debug_struct("CanvasFieldDrag").field("id", &self.id).finish() }
 }
 
-impl FieldDrag {
-    pub fn begin(name: &str, rect: UiRect, start: f32, state: &EditorState, app: &App) -> Option<Self> {
+impl ScalarDrag {
+    fn begin(name: &str, rect: UiRect, start: f32, state: &EditorState, app: &App) -> Option<Self> {
         let owner = state.inspected_entity()?;
         let preview = Rc::new(RefCell::new(TransactionLog::default()));
         if let Some((id, initial, step)) = standard::drag_initial(&app.world, owner, name) {

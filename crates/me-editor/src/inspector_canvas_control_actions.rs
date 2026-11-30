@@ -47,7 +47,7 @@ pub(crate) const PADDING: [&str; 4] = ["Input_MaskPadLeft", "Input_MaskPadBottom
 pub(crate) const SOFTNESS: [&str; 2] = ["Input_MaskSoftnessX", "Input_MaskSoftnessY"];
 pub(crate) const NORM: [&str; 2] = ["Input_ScrollNormX", "Input_ScrollNormY"];
 pub(crate) const CHECKS: [&str; 6] = ["Chk_RectMaskEnabled", "Chk_ScrollEnabled", "Chk_ScrollHorizontal", "Chk_ScrollVertical", "Chk_InputInteractable", "Chk_InputReadOnly"];
-pub(crate) fn is_check(id: &str) -> bool { CHECKS.contains(&id) || standard::is_check(id) }
+pub(crate) fn is_check(id: &str) -> bool { CHECKS.contains(&id) || standard::is_check(id) || crate::inspector_canvas_group_actions::is_check(id) }
 
 pub(crate) const SLOTS: [(Slot, &str, &str, &str); 4] = [
     (Slot::ScrollViewport, "Slot_ScrollViewport", "Btn_ScrollPickViewport", "Btn_ScrollClearViewport"),

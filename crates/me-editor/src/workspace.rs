@@ -27,6 +27,7 @@ pub fn build_editor_ui_tree(
     width: f32,
     height: f32,
 ) -> UiTree {
+    crate::inspector_canvas_group_actions::AlphaDragSession::cancel_if_stale(state, app);
     if app.world.resource::<me_ui_bridge::CanvasRuntime>().frame().view().is_none()
         && app.world.query::<&me_scene::UiCanvas>().iter(&app.world).next().is_some()
     {

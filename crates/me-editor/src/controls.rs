@@ -192,7 +192,7 @@ impl EditorInputController {
 
         if let Some(t) = tree {
             update_menu_hover(t, x, y, state);
-            if state.game_pointer(t, self.cursor_px, PointerAction::Move) {
+            if !self.group_alpha_drag() && state.game_pointer(t, self.cursor_px, PointerAction::Move) {
                 return;
             }
         }
@@ -370,6 +370,7 @@ impl EditorInputController {
         app: &mut App,
         mut renderer: Option<&mut SceneRenderer>,
     ) {
+        if self.group_alpha_drag() && button != MouseButton::Left { return; }
         if btn_state.is_pressed() && state.game_input.captured && !crate::game_input::game_view_hit(tree, self.cursor_px) {
             state.release_game_input();
             state.flush_game_pointer(app);
@@ -387,7 +388,7 @@ impl EditorInputController {
         if sprite_drag && button != MouseButton::Left { return; }
         if self.active_drag.is_none() && crate::particle_preview::input::pointer(state, app, tree, self.cursor_px, button, btn_state) { return; }
         let sprite_release = sprite_drag && btn_state == ElementState::Released;
-        if !sprite_release && let Some(button) = crate::game_input::mouse_button(button) {
+        if !sprite_release && !self.group_alpha_drag() && let Some(button) = crate::game_input::mouse_button(button) {
             let pressed = btn_state.is_pressed();
             let action = if pressed { PointerAction::Press(button) } else { PointerAction::Release(button) };
             if state.game_pointer(tree, self.cursor_px, action) {
@@ -875,7 +876,7 @@ impl EditorInputController {
             return;
         }
         if state.open_menu != OpenMenu::SceneContext { state.scene_ctx_point_2d = None; }
-        if !crate::lighting_2d_input::keep_menu(state, &name) { state.close_menus(); }
+        if !crate::lighting_2d_input::keep_menu(state, &name) && !(state.open_menu == OpenMenu::Component && name == crate::inspector_canvas_group_actions::ADD) { state.close_menus(); }
         state.canvas_pick_modifiers = [self.modifiers.shift_key(), self.modifiers.alt_key()];
         if handle_unity_command(&name, state, app, renderer.as_deref_mut()) {
             crate::lighting_2d_input::after_command(state, app, &name, self.cursor_px[0]);

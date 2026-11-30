@@ -1,6 +1,7 @@
 //! Shared Canvas and Sprite creation menus for the native editor.
 
 use crate::canvas_ops::standard_controls::StandardControl;
+use crate::state::{EditorState, OpenMenu};
 use crate::menu_engine::{MenuEntry, item, item_ex, submenu};
 use crate::canvas_layout_actions::content_fit as fit;
 use me_app::App;
@@ -52,7 +53,9 @@ pub(crate) fn scene_create_entries(playing: bool, is_2d: bool) -> Vec<MenuEntry>
     entries
 }
 
-pub(crate) fn component_entries(app: &App, entity: Option<Entity>, enabled: bool) -> [MenuEntry; 3] {
+pub(crate) fn component_entries(app: &App, entity: Option<Entity>, enabled: bool, state: &EditorState) -> [MenuEntry; 3] {
+    let group_target = if state.open_menu == OpenMenu::Component { state.selected } else { entity };
+    let group_editable = enabled && !state.is_playing && group_target.is_some_and(|e| !state.locked_entities.contains(&e.to_bits()));
     let fitter_reason = fit::add_reason(&app.world, entity);
     let has_rect = enabled && entity.is_some_and(|e| app.world.get::<RectTransform>(e).is_some());
     let navigation = entity.is_some_and(|e| app.world.get::<me_scene::UiNavigation>(e).is_some());
@@ -72,6 +75,7 @@ pub(crate) fn component_entries(app: &App, entity: Option<Entity>, enabled: bool
             let mut entries = vec![
                 entry("Canvas", "Add2D_Canvas", ic::LAYOUT_GRID), entry("Image", "Add2D_Image", ic::IMAGE),
                 entry("Text", "Add2D_Text", ic::FILE_TEXT), entry("Button", "Add2D_Button", ic::MOUSE_POINTER_2),
+                crate::inspector_canvas_group_actions::add_entry(&app.world, group_target, group_editable),
                 MenuEntry::Separator,
                 control(crate::inspector_canvas_control_actions::Control::Mask), control(crate::inspector_canvas_control_actions::Control::Scroll),
                 control(crate::inspector_canvas_control_actions::Control::Input),

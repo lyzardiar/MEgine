@@ -14,11 +14,9 @@ use me_ui::icons::lucide as ic;
 use me_ui::rect_layout::{CanvasRect, CanvasViewport};
 use me_ui::{Align, FlexDir, FontKind, TextAlign, UiNodeId, UiRect, UiStyle, UiTree, WidgetKind};
 
-pub(crate) const FOLDS: [&str; 9] = ["Fold_Rect", "Fold_Sprite", "Fold_Canvas", "Fold_CanvasScaler", "Fold_UiImage", "Fold_UiText", "Fold_UiButton", "Fold_PixelPerfect2D", crate::canvas_nav_actions::FOLD];
+pub(crate) const FOLDS: [&str; 10] = ["Fold_Rect", "Fold_Sprite", "Fold_Canvas", "Fold_CanvasScaler", "Fold_UiImage", "Fold_UiText", "Fold_UiButton", "Fold_PixelPerfect2D", crate::canvas_nav_actions::FOLD, crate::inspector_canvas_group_actions::FOLD];
 
 pub(crate) fn build(tree: &mut UiTree, app: &App, state: &EditorState, parent: UiNodeId, entity: Entity) {
-    crate::inspector_canvas_controls::build(tree, app, state, parent, entity);
-    crate::inspector_standard_controls::build(tree, app, state, parent, entity);
     let world = &app.world;
     if crate::timeline_2d_actions::driven(state, world, entity, &crate::timeline_2d_actions::PROPERTIES) {
         label(tree, parent, "Anim2dDrivenPreview", "● Driven by Timeline Preview", crate::inspector_anim2d::CYAN);
@@ -29,7 +27,7 @@ pub(crate) fn build(tree: &mut UiTree, app: &App, state: &EditorState, parent: U
         if let Some(&canvas) = world.get::<UiCanvas>(entity) {
             crate::canvas_binding_ui::build_rect(tree, app, state, body, entity, canvas, *rect);
         } else {
-            if canvas_ancestor(world, entity).is_none() {
+            if canvas_ancestor(world, entity).is_none() && world.get::<me_scene::CanvasGroup>(entity).is_none() {
                 label(tree, body, "RectNoCanvas", "UI element has no parent Canvas", pk::WARN);
                 action(tree, state, body, "FixOrphanUiBtn", "Move Under Canvas");
             }
@@ -44,6 +42,9 @@ pub(crate) fn build(tree: &mut UiTree, app: &App, state: &EditorState, parent: U
     } else if let Some(root) = canvas_ancestor(world, entity) && root != entity && world.get::<RectTransform>(entity).is_none() {
         label(tree, parent, "CanvasPassThrough::label", "Pass-through UI container", pk::MUTED);
     }
+    crate::inspector_canvas_group::build(tree, state, parent, world, entity);
+    crate::inspector_canvas_controls::build(tree, app, state, parent, entity);
+    crate::inspector_standard_controls::build(tree, app, state, parent, entity);
     crate::canvas_layout_ui::build(tree, app, state, parent, entity);
     if let Some(sprite) = world.get::<SpriteRenderer>(entity)
         && let Some(body) = section(tree, state, parent, FOLDS[1], "Sprite Renderer", ic::IMAGE, pk::IC_IMAGE)
@@ -147,6 +148,7 @@ pub(crate) fn build(tree: &mut UiTree, app: &App, state: &EditorState, parent: U
                 field(tree, state, body, "ActionTarget", "Target Entity", target_name, 24.0);
                 crate::canvas_nav_ui::toggle(tree, body, "UiBtnActionInteractableToggle", "Set Interactable", *interactable);
             }
+            binding @ ButtonClickBinding::SetCanvasGroupState { .. } => crate::inspector_canvas_group::button_binding(tree, state, body, world, entity, binding),
             ButtonClickBinding::ScriptCallback { fn_name } => { field(tree, state, body, "ActionScript", "JS Function", fn_name, 24.0); }
             ButtonClickBinding::None => {}
         }

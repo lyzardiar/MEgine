@@ -209,7 +209,7 @@ fn spawn_menu_card<'a>(
                         format!("{card_id}_{i}::ic"),
                         g,
                         12.5,
-                        if !enabled { pk::DIM } else if hov { pk::WHITE } else if *checked { pk::PINK } else { pk::MUTED },
+                        if !enabled { pk::DIM } else if hov { pk::WHITE } else if *checked { pk::PINK } else if id == crate::inspector_canvas_group_actions::ADD { pk::IC_CANVAS } else { pk::MUTED },
                     ),
                     None => fixed(tree, format!("{card_id}_{i}::ic"), 16.5, 16.5),
                 };

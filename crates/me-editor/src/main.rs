@@ -48,6 +48,8 @@ mod inspector_anim2d;
 mod inspector_2d_actions;
 mod inspector_canvas_controls;
 mod inspector_canvas_control_actions;
+mod inspector_canvas_group;
+mod inspector_canvas_group_actions;
 mod inspector_standard_controls;
 mod inspector_standard_control_actions;
 mod inspector_components;
@@ -286,6 +288,9 @@ impl ApplicationHandler for NativeEditorRunner {
             WindowEvent::Focused(true) => self.editor_state.game_window_focus(&mut self.app, true),
             WindowEvent::Focused(false) => {
                 self.controls.cancel_canvas_drag(&mut self.editor_state, &mut self.app);
+                if self.editor_state.numeric_field.as_deref().is_some_and(crate::inspector_canvas_group_actions::is_alpha_field) {
+                    crate::keyboard::finish_text_focus(&mut self.editor_state, &mut self.app);
+                }
                 if crate::color_picker::finish_input_color_drag(&mut self.app, &mut self.editor_state, false) { self.controls.active_drag = None; }
                 self.controls.handle_window_focus_lost(&mut self.editor_state, &mut self.app);
             }

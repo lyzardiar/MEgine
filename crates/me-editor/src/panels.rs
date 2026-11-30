@@ -83,6 +83,7 @@ struct HierNode {
     type_tags: &'static str,
     badge: Option<(String, [f32; 4])>,
     lighting_badges: crate::lighting_2d_panel::Badges,
+    group_badge: Option<(String, [u32; 3])>,
     controls: Vec<(&'static str, [u32; 3])>,
     children: Vec<Entity>,
 }
@@ -173,7 +174,8 @@ fn build_hierarchy_section(tree: &mut UiTree, app: &mut App, state: &EditorState
         } else if type_tags == "camera camera2d" { Some(("2D".into(), pk::DIM)) }
         else { None });
         let lighting_badges = crate::lighting_2d_panel::hierarchy_badges(app, state, e, active);
-        nodes.insert(e, HierNode { name, icon, color, active, type_tags, badge, lighting_badges, controls: crate::inspector_canvas_controls::badges(&app.world, e).into_iter().chain(crate::inspector_standard_controls::badges(&app.world, e)).collect(), children: Vec::new() });
+        let group_badge = app.world.get::<me_scene::CanvasGroup>(e).map(|group| crate::inspector_canvas_group::hierarchy_badge(*group, w < 220.0));
+        nodes.insert(e, HierNode { name, icon, color, active, type_tags, badge, lighting_badges, group_badge, controls: crate::inspector_canvas_controls::badges(&app.world, e).into_iter().chain(crate::inspector_standard_controls::badges(&app.world, e)).collect(), children: Vec::new() });
         match app.world.get::<ParentEntity>(e) {
             Some(p) => parent_of.push((e, p.0)),
             None => roots.push(e),
@@ -440,6 +442,7 @@ fn build_entity_row(
         };
         let t = kit::text_grow(tree, format!("{id}::lbl"), &n.name, 12.5, lbl_col, FontKind::Sans);
         tree.add_child(r, t);
+        if let Some((name, colors)) = &n.group_badge { crate::inspector_canvas_controls::badge(tree, r, &id, name, *colors); }
         for &(name, colors) in &n.controls { crate::inspector_canvas_controls::badge(tree, r, &id, name, colors); }
         crate::lighting_2d_panel::draw_hierarchy_badges(tree, r, &id, &n.lighting_badges);
         if n.lighting_badges.iter().all(Option::is_none) && let Some((badge, color)) = &n.badge {

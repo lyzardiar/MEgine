@@ -72,8 +72,8 @@ pub(crate) fn is_check(name: &str) -> bool {
 pub(crate) fn enum_labels(id: &str) -> Option<&'static [&'static str]> {
     Some(match id {
         "Drop_SliderDirection" => &DIRECTION_LABELS,
-        "Drop_SliderOnChanged" => &["None", "Sync Text", "Set Sprite Alpha", "Script Callback"],
-        "Drop_ToggleOnChanged" => &["None", "Sync Text", "Set Entity Active", "Script Callback"],
+        "Drop_SliderOnChanged" => &["None", "Sync Text", "Set Sprite Alpha", "Script Callback", "Set Canvas Group Alpha"],
+        "Drop_ToggleOnChanged" => &["None", "Sync Text", "Set Entity Active", "Script Callback", "Set Canvas Group Interactable", "Set Canvas Group Blocks Raycasts"],
         "Drop_DropdownOnChanged" => &["None", "Sync Text", "Script Callback"],
         _ => return None,
     })

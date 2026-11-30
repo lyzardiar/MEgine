@@ -26,6 +26,7 @@ pub(crate) fn badge(tree: &mut UiTree, row: UiNodeId, id: &str, text: &str, colo
 #[derive(Default)]
 pub(crate) struct ControlUi {
     pub mask_drag_side: Option<usize>,
+    pub alpha_drag: std::cell::Cell<Option<crate::inspector_canvas_group_actions::AlphaDragSession>>,
     pub flash: Option<(Entity, String, std::time::Instant)>,
     pub show_password: Option<Entity>,
     pub focus: Option<String>,

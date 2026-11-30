@@ -286,7 +286,7 @@ fn standard_inspector_callbacks_colors_and_focus_capture_are_typed() {
     let slider = ed.create("Menu_CreateUiSlider");
     ed.command("Drop_SliderOnChanged");
     let menu = crate::inspector_2d_actions::picker_entries(&ed.state, &ed.app);
-    assert_eq!(menu.len(), 4);
+    assert_eq!(menu.len(), 5);
     ed.state.close_menus();
     ed.command("StandardCanvasPick_Drop_SliderOnChanged_1");
     ed.field("Input_SliderTarget", "Counter");
@@ -294,6 +294,9 @@ fn standard_inspector_callbacks_colors_and_focus_capture_are_typed() {
     ed.field("Input_SliderDecimals", "3");
     assert_eq!(ed.app.world.get::<UiSlider>(slider).unwrap().on_value_changed,
         Float::SyncText { target_name: "Counter".into(), prefix: "Value ".into(), decimals: 3 });
+    ed.command("StandardCanvasPick_Drop_SliderOnChanged_4");
+    ed.field("Input_SliderTarget", "Panel");
+    assert_eq!(ed.app.world.get::<UiSlider>(slider).unwrap().on_value_changed, Float::SetCanvasGroupAlpha { target_name: "Panel".into() });
     let base = ed.app.world.get::<UiSlider>(slider).unwrap().focused_color;
     ed.command("Color_SliderFocused");
     crate::color_picker::begin_input_color_drag(&ed.app, &mut ed.state);
@@ -315,6 +318,14 @@ fn standard_inspector_callbacks_colors_and_focus_capture_are_typed() {
     ed.command("Chk_ToggleInvert");
     assert_eq!(ed.app.world.get::<UiToggle>(toggle).unwrap().on_value_changed,
         Bool::SetEntityActive { target_name: "Marker".into(), invert: true });
+    for (id, expected) in [(4, Bool::SetCanvasGroupInteractable { target_name: "Panel".into(), invert: true }),
+        (5, Bool::SetCanvasGroupBlocksRaycasts { target_name: "Panel".into(), invert: true })]
+    {
+        ed.command(&format!("StandardCanvasPick_Drop_ToggleOnChanged_{id}"));
+        ed.field("Input_ToggleTarget", "Panel");
+        ed.command("Chk_ToggleInvert");
+        assert_eq!(ed.app.world.get::<UiToggle>(toggle).unwrap().on_value_changed, expected);
+    }
     assert!(crate::inspector_standard_controls::badges(&ed.app.world, toggle).contains(&("Toggle", [0x193226FF, 0x3FB950FF, 0x7EE787FF])));
 
     let dropdown = ed.create("Menu_CreateUiDropdown");

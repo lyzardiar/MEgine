@@ -197,7 +197,7 @@ fn standard_control_creation_add_component_duplicate_and_roundtrip() {
         assert_eq!(editor.app.world.get::<RectTransform>(owner).is_some(), needs_rect);
         assert_eq!(editor.object_count(), count);
 
-        let [_, ui, _] = crate::canvas_menus::component_entries(&editor.app, Some(owner), true);
+        let [_, ui, _] = crate::canvas_menus::component_entries(&editor.app, Some(owner), true, &editor.state);
         let MenuEntry::Submenu { children, .. } = ui else { panic!("missing UI submenu"); };
         assert!(children.iter().any(|entry| matches!(entry, MenuEntry::Item { id, enabled: false, shortcut, .. } if id == kind.add_id() && shortcut == "Already added")));
         editor.command(kind.add_id());
