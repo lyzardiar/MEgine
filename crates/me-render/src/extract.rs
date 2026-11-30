@@ -357,6 +357,7 @@ pub struct ExtractedScene {
     pub point_lights: Vec<ExtractedPointLight>,
     pub draws: Vec<ExtractedMeshDraw>,
     pub sprites: Vec<ExtractedSprite>,
+    pub particle_draws_2d: crate::particle_2d_frame::ParticleDrawFrame2D,
     pub tilemaps: ExtractedTilemaps,
     pub lighting_2d: ExtractedLighting2D,
 }
@@ -447,6 +448,7 @@ impl ExtractedScene {
                 },
             ],
             sprites: Vec::new(),
+            particle_draws_2d: Default::default(),
             tilemaps: ExtractedTilemaps::default(),
             lighting_2d: ExtractedLighting2D::default(),
             draws: vec![ExtractedMeshDraw {
@@ -560,6 +562,7 @@ pub fn extract_scene_system(
         });
     }
     extract_sprites(&mut out.sprites, &q_sprites, &hierarchy, visuals.as_deref());
+    out.particle_draws_2d = Default::default();
     tilemaps.extract(&mut out.tilemaps, &hierarchy);
     lighting.extract(&mut out.lighting_2d, &hierarchy);
 }

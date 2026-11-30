@@ -28,12 +28,16 @@ impl Drop for Fixture {
     fn drop(&mut self) { let _ = fs::remove_dir_all(&self.0); }
 }
 
-fn render(renderer: &mut SceneRenderer, target: &OffscreenCaptureTarget, draws: &[World2dDraw<'_>]) -> (Vec<u8>, OrderedQuadStats) {
+fn transparent_scene() -> ExtractedScene {
     let mut scene = ExtractedScene::default();
     scene.camera = ExtractedCamera::from_pose_ortho(Vec3::new(0.0, 0.0, 10.0), Vec3::NEG_Z, Vec3::Y, 2.0, 1.0);
     scene.camera.clear_flags = CameraClearFlags::SolidColor;
     scene.camera.clear_color = [0.0, 0.0, 0.0, 0.0];
-    let stats = renderer.render_frame_with_world_draws(&scene, FrameTarget { color: &target.view, depth: None, size: [SIDE; 2], format: target.format },
+    scene
+}
+
+fn render(renderer: &mut SceneRenderer, target: &OffscreenCaptureTarget, draws: &[World2dDraw<'_>]) -> (Vec<u8>, OrderedQuadStats) {
+    let stats = renderer.render_frame_with_world_draws(&transparent_scene(), FrameTarget { color: &target.view, depth: None, size: [SIDE; 2], format: target.format },
         CanvasDraw::default(), draws);
     (target.readback_rgba8(&renderer.gpu).unwrap(), stats)
 }
@@ -199,9 +203,73 @@ fn particle_draw_omission_keeps_simulation_capacity_counts() {
         simulation.step();
         let stats = simulation.stats(1).unwrap();
         assert_eq!((stats.alive, stats.dropped_capacity), (1, 1));
+        assert_eq!(simulation.alive_ordinals(1), Some([0, 0]));
         let mut quads = Vec::new();
         assert!(append_particle_quads(&mut quads, &simulation.quads(1), system.blend_mode, &ParticleSpriteState::Solid).is_none());
         assert!(quads.is_empty());
         assert_eq!(simulation.stats(1), Some(stats));
     }
+}
+
+#[test]
+fn particle_world_segments_keep_paint_order_and_blend_on_manual_srgb_targets() {
+    use me_gpu::{BindlessTextureTable, OrderedQuadBuffer, wgpu};
+    let gpu = GpuDevice::new_headless(GpuDeviceConfig::default()).unwrap();
+    let srgb = OffscreenCaptureTarget::new(&gpu, SIDE, SIDE);
+    let mut manual = OffscreenCaptureTarget::new(&gpu, SIDE, SIDE);
+    manual.format = wgpu::TextureFormat::Rgba8Unorm;
+    manual.texture = gpu.device.create_texture(&wgpu::TextureDescriptor {
+        label: Some("particle manual sRGB test"), size: wgpu::Extent3d { width: SIDE, height: SIDE, depth_or_array_layers: 1 },
+        mip_level_count: 1, sample_count: 1, dimension: wgpu::TextureDimension::D2, format: manual.format,
+        usage: wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::COPY_SRC, view_formats: &[],
+    });
+    manual.view = manual.texture.create_view(&Default::default());
+    let mut renderer = SceneRenderer::new(Arc::clone(&gpu), srgb.format);
+    let textures = renderer.frame_2d.textures.get_or_insert_with(|| BindlessTextureTable::new(&gpu, 128));
+    let mut world = me_ecs::World::new();
+    let entity = world.spawn_empty().id();
+    let key = (0, i32::MAX, 1, 0);
+    let tile = ordered_quad(&geometry([0.0, 0.0, 1.0, 0.5]), &ParticleSpriteState::Solid).unwrap();
+    let tile = OrderedQuadBuffer::upload(&gpu, textures, &[tile]);
+    let sprite = [ordered_quad(&geometry([1.0, 0.0, 0.0, 0.5]), &ParticleSpriteState::Solid).unwrap()];
+    let green = [ordered_quad(&geometry([0.0, 1.0, 0.0, 0.5]), &ParticleSpriteState::Solid).unwrap()];
+    let white = [ordered_quad(&geometry([1.0, 1.0, 1.0, 0.5]), &ParticleSpriteState::Solid).unwrap()];
+    let draws = [
+        World2dDraw { order: World2dOrder::new(key, entity, World2dDrawKind::Particle), draw: OrderedQuadDraw::Additive(&green) },
+        World2dDraw { order: World2dOrder::new(key, entity, World2dDrawKind::Sprite), draw: OrderedQuadDraw::Stream(&sprite) },
+        World2dDraw { order: World2dOrder::new(key, entity, World2dDrawKind::Tilemap), draw: OrderedQuadDraw::Cached(&tile) },
+        World2dDraw { order: World2dOrder::new(key, entity, World2dDrawKind::Particle), draw: OrderedQuadDraw::Stream(&white) },
+    ];
+    let (expected, srgb_stats) = render(&mut renderer, &srgb, &draws);
+    let (actual, manual_stats) = render(&mut renderer, &manual, &draws);
+    assert_eq!(srgb_stats, OrderedQuadStats { quads: 4, batches: 4 });
+    assert_eq!(manual_stats, srgb_stats);
+    assert_pixels(&actual, &expected);
+    assert_pixel(pixel(&actual, 8, 5), [225, 225, 207, 223]);
+    assert_eq!(pixel(&actual, 5, 8), [0; 4]);
+
+    let empty = World2dDraw { order: draws[0].order, draw: OrderedQuadDraw::Additive(&[]) };
+    assert!(crate::frame_2d::requires_srgb_world(manual.format, &draws));
+    assert!(!crate::frame_2d::requires_srgb_world(srgb.format, &draws));
+    assert!(!crate::frame_2d::requires_srgb_world(manual.format, &[empty, draws[1], draws[2]]));
+    let (empty_pixels, empty_stats) = render(&mut renderer, &manual, &[empty]);
+    assert_eq!(empty_stats, OrderedQuadStats::default());
+    assert!(empty_pixels.iter().all(|&channel| channel == 0));
+
+    let mut scene = transparent_scene();
+    scene.active_camera = Some(entity);
+    scene.camera.pixel_perfect_2d = Some(crate::PixelPerfectCamera2D { reference_resolution: [SIDE / 2; 2], assets_pixels_per_unit: 2 });
+    scene.particle_draws_2d = crate::particle_2d_frame::ParticleDrawFrame2D::from_preview(white.to_vec(), draws[3].order, QuadBlend::Alpha);
+    let canvas = [me_gpu::OrderedPrimitive::Quad(OrderedQuad::solid([0.0, 0.0, 2.0, 2.0], [1.0, 0.0, 0.0, 1.0], 0.0, None))];
+    let canvas = || CanvasDraw { primitives: &canvas, glyph_atlas: None };
+    let frame = renderer.render_frame_with_draws(&scene, FrameTarget { color: &manual.view, depth: None, size: [SIDE; 2], format: manual.format }, canvas());
+    assert_eq!((frame.world.quads, frame.overlay.quads), (1, 1));
+    let live = manual.readback_rgba8(&gpu).unwrap();
+    assert_eq!(pixel(&live, 0, 0), [255, 0, 0, 255]);
+    assert_pixel(pixel(&live, 8, 5), [188, 188, 188, 128]);
+    let frozen = renderer.capture_frame_debug(crate::FrameDebugCaptureInput { target: crate::FrameDebugTarget::GameView,
+        size: [SIDE; 2], format: manual.format, scene: &scene, canvas: canvas(), overlay: None }, None).unwrap();
+    assert_eq!(frozen.report().passes.iter().map(|pass| pass.pass_label.as_str()).collect::<Vec<_>>(),
+        ["clear_pixel_perfect_ref", "world_sprites_2d", "pixel_perfect_upscale", "world_srgb_resolve", "canvas_overlay_2d"]);
+    assert_pixels(&live, &frozen.preview().read_rgba8(&gpu).unwrap());
 }

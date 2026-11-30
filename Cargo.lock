@@ -1944,6 +1944,7 @@ dependencies = [
  "me-script",
  "me-ui",
  "me-ui-bridge",
+ "me-vfx",
  "ron",
  "serde",
  "serde_json",

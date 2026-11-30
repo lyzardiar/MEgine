@@ -129,6 +129,7 @@ struct CompositePipeline {
 #[derive(Default)]
 pub(crate) struct PixelPerfectRenderer {
     reference: Option<ReferenceTarget>,
+    srgb_world: Option<ReferenceTarget>,
     pipelines: HashMap<wgpu::TextureFormat, CompositePipeline>,
 }
 
@@ -152,9 +153,42 @@ impl PixelPerfectRenderer {
     pub(crate) fn composite(&mut self, gpu: &GpuDevice, encoder: &mut wgpu::CommandEncoder, inter: &wgpu::TextureView, target: &wgpu::TextureView, layout: PixelPerfectLayout, format: wgpu::TextureFormat,
         debug: &mut Option<&mut dyn FrameDebug3d>,
     ) {
+        self.blit(gpu, encoder, inter, target, format, CompositeUniform { offset: layout.offset.map(|v| v as i32), scale: layout.scale as i32, padding: 0 },
+            "pixel_perfect_upscale", "pixel_perfect_blit", &["Integer offset and scale", "pixel-perfect reference color"], debug);
+    }
+
+    /// Render in an sRGB view for linear-light blending, then read the encoded bytes through its UNORM view.
+    pub(crate) fn srgb_world_target(&mut self, gpu: &GpuDevice, size: [u32; 2], format: wgpu::TextureFormat) -> (wgpu::TextureView, wgpu::TextureView) {
+        let srgb = format.add_srgb_suffix();
+        if self.srgb_world.as_ref().is_none_or(|target| target.size != size || target.format != srgb) {
+            let texture = gpu.device.create_texture(&wgpu::TextureDescriptor {
+                label: Some("world sRGB composition"), size: wgpu::Extent3d { width: size[0], height: size[1], depth_or_array_layers: 1 },
+                mip_level_count: 1, sample_count: 1, dimension: wgpu::TextureDimension::D2, format: srgb,
+                usage: wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::TEXTURE_BINDING, view_formats: &[format],
+            });
+            let view = texture.create_view(&Default::default());
+            self.srgb_world = Some(ReferenceTarget { _texture: texture, view, size, format: srgb });
+        }
+        let world = self.srgb_world.as_ref().unwrap();
+        let encoded = world._texture.create_view(&wgpu::TextureViewDescriptor {
+            label: Some("encoded world color"), format: Some(format), usage: Some(wgpu::TextureUsages::TEXTURE_BINDING), ..Default::default()
+        });
+        (world.view.clone(), encoded)
+    }
+
+    pub(crate) fn resolve_srgb_world(&mut self, gpu: &GpuDevice, encoder: &mut wgpu::CommandEncoder, encoded: &wgpu::TextureView,
+        target: &wgpu::TextureView, format: wgpu::TextureFormat, debug: &mut Option<&mut dyn FrameDebug3d>,
+    ) {
+        self.blit(gpu, encoder, encoded, target, format, CompositeUniform { offset: [0, 0], scale: 1, padding: 0 },
+            "world_srgb_resolve", "world_srgb_blit", &["Integer offset and scale", "encoded world color"], debug);
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn blit(&mut self, gpu: &GpuDevice, encoder: &mut wgpu::CommandEncoder, inter: &wgpu::TextureView, target: &wgpu::TextureView, format: wgpu::TextureFormat,
+        uniforms: CompositeUniform, label: &'static str, draw: &'static str, inputs: &'static [&'static str], debug: &mut Option<&mut dyn FrameDebug3d>,
+    ) {
         use wgpu::util::DeviceExt;
         let pipeline = self.pipelines.entry(format).or_insert_with(|| CompositePipeline::new(gpu, format));
-        let uniforms = CompositeUniform { offset: layout.offset.map(|v| v as i32), scale: layout.scale as i32, padding: 0 };
         let buffer = gpu.device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
             label: Some("pixel-perfect composition uniforms"), contents: bytemuck::bytes_of(&uniforms), usage: wgpu::BufferUsages::UNIFORM,
         });
@@ -165,9 +199,9 @@ impl PixelPerfectRenderer {
                 wgpu::BindGroupEntry { binding: 1, resource: wgpu::BindingResource::TextureView(inter) },
             ],
         });
-        let info = debug.is_some().then(|| crate::frame_2d::color_pass("pixel_perfect_upscale", "target_color", target, wgpu::LoadOp::Clear(wgpu::Color::BLACK)));
+        let info = debug.is_some().then(|| crate::frame_2d::color_pass(label, "target_color", target, wgpu::LoadOp::Clear(wgpu::Color::BLACK)));
         let mut pass = begin_pass(encoder, debug, wgpu::RenderPassDescriptor {
-            label: Some("pixel_perfect_upscale"),
+            label: Some(label),
             color_attachments: &[Some(wgpu::RenderPassColorAttachment {
                 view: target, depth_slice: None, resolve_target: None,
                 ops: wgpu::Operations { load: wgpu::LoadOp::Clear(wgpu::Color::BLACK), store: wgpu::StoreOp::Store },
@@ -177,7 +211,7 @@ impl PixelPerfectRenderer {
         pass.set_pipeline(&pipeline.pipeline.raw);
         pass.set_bind_group(0, &bindings, &[]);
         encode_draw(debug, &mut pass, DebugEventKind::Draw { vertices: (0, 3), instances: (0, 1) },
-            "pixel_perfect_blit", "pixel-perfect reference color", Some(&pipeline.pipeline), &["Integer offset and scale", "pixel-perfect reference color"], None);
+            draw, inputs[1], Some(&pipeline.pipeline), inputs, None);
         close_pass(pass, info.as_ref());
         if let (Some(debug), Some(info)) = (debug, info.as_ref()) {
             debug.end_pass(gpu, encoder, info);

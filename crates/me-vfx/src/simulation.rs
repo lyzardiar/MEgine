@@ -184,6 +184,12 @@ impl ParticleSimulation2D {
     pub fn stats(&self, key: u64) -> Option<ParticleStats2D> { self.emitter(key).map(|emitter| emitter.stats) }
     pub fn is_playing(&self, key: u64) -> bool { self.emitters.get(&key).is_some_and(Emitter::running) }
 
+    /// Bounds of the surviving spawn ordinals, including particles with no visible quad.
+    pub fn alive_ordinals(&self, key: u64) -> Option<[u64; 2]> {
+        let particles = &self.emitters.get(&key)?.session.as_ref()?.particles;
+        Some([particles.first()?.ordinal, particles.last()?.ordinal])
+    }
+
     /// Extract visible quads for an emitter in the configured painter order.
     pub fn quads(&self, key: u64) -> Vec<ParticleQuad2D> {
         let Some(emitter) = self.emitters.get(&key) else { return Vec::new() };

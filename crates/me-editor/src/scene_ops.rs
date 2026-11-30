@@ -4,6 +4,7 @@
 
 use crate::asset_import;
 use crate::state::{EditorState, FocusedInput, ViewportTab};
+use me_ecs::bevy_ecs::system::RunSystemOnce;
 use me_anim::TimelinePlayer;
 use me_app::{App, Time};
 use me_audio::{AudioListener, AudioSource};
@@ -105,11 +106,13 @@ impl EditorState {
             self.open_dock_panel("game_view", "Game", &["scene_view"]);
         }
         crate::timeline_2d_actions::begin_play(self, app);
-        app.tick_edit_only();
+        app.world.run_system_once(me_ecs::propagate_transforms_system).expect("propagate the initial Play hierarchy");
         if let Err(error) = me_vfx::initialize_particle_simulation_2d(&mut app.world) { self.log("ERR", error.to_string()); }
+        app.tick_edit_only();
         self.is_playing = true;
         self.is_paused = false;
         self.play_step_count = 0;
+        self.play_clock = None;
         crate::script_ui::consume_diagnostics(self, app);
         let ms = t0.elapsed().as_secs_f64() * 1000.0;
         self.log("INFO", format!("Entered Play Mode (snapshot {ms:.2} ms)"));
@@ -122,6 +125,7 @@ impl EditorState {
         }
         self.frame_debug_pause_override();
         self.is_paused = !self.is_paused;
+        self.play_clock = None;
         self.release_game_input();
         self.log("INFO", if self.is_paused { "Simulation paused" } else { "Simulation resumed" });
     }
@@ -132,6 +136,7 @@ impl EditorState {
         }
         self.frame_debug_pause_override();
         self.is_paused = true;
+        self.play_clock = None;
         self.release_game_input();
         self.flush_game_input(app);
         let step_dt = app.world.resource::<Time>().fixed_dt;
@@ -177,6 +182,7 @@ impl EditorState {
             .and_then(|b| b.restore(app, &id_map));
         self.is_playing = false;
         self.is_paused = false;
+        self.play_clock = None;
         self.release_game_input();
         self.game_input.pointer.clear();
         app.world.resource_mut::<me_ui_bridge::CanvasRuntime>().reset_interaction();

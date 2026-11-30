@@ -6,9 +6,9 @@ use crate::state::EditorState;
 use me_app::App;
 use me_asset::{AssetMeta, CookCache, ImporterKind, SpriteAtlasCatalog, SpriteFilterMode};
 use me_base::AssetGuid;
-use me_gpu::{GlyphAtlas, GpuDevice, OrderedPrimitive, OrderedQuad, OrderedQuadDraw, QuadBlend, QuadFilter};
-use me_render::particle_2d_assets::{ParticleSpriteError, ParticleSpritePolicy, ParticleSpriteState, append_particle_quads, particle_sprite_reference, resolve_particle_sprite};
-use me_render::{World2dDraw, World2dOrder};
+use me_gpu::{GlyphAtlas, GpuDevice, OrderedPrimitive, OrderedQuad, QuadFilter};
+use me_render::particle_2d_assets::{ParticleSpritePolicy, append_particle_quads, particle_sprite_reference};
+use me_render::particle_2d_frame::{ExtractedParticles2D, ParticleDrawFrame2D, resolve_frame_sprite};
 use me_render::SceneRenderer;
 use me_render::tile_assets::TileAssets;
 use me_render::sprite_assets::{AtlasPageTexture, LoadedSprite, SpriteAssets, SpriteReference, SpriteSampling, cook_source, sprite_filter};
@@ -22,8 +22,6 @@ use std::time::{Duration, Instant, SystemTime};
 
 #[derive(Default)]
 pub(crate) struct CanvasPreview {
-    scene_particles: Vec<OrderedQuad>,
-    scene_particle_order: Option<(World2dOrder, QuadBlend)>,
     views: HashMap<u32, Vec<OrderedQuad>>,
     textures: HashMap<(Option<AssetGuid>, u32), HashMap<String, SpriteCacheEntry>>,
     scene_runtime: CanvasRuntime,
@@ -78,34 +76,19 @@ impl CanvasPreview {
         self.canvas_primitives.get(&view_id).map_or(&[], Vec::as_slice)
     }
 
-    pub(crate) fn scene_particle_draw(&self, view_id: u32) -> Option<World2dDraw<'_>> {
-        if view_id != 0 { return None; }
-        let (order, blend) = self.scene_particle_order?;
-        Some(World2dDraw { order, draw: OrderedQuadDraw::stream(&self.scene_particles, blend) })
-    }
-
-    fn prepare_scene_particles(&mut self, app: &App, state: &EditorState, renderer: &mut SceneRenderer) {
-        self.scene_particles.clear();
-        self.scene_particle_order = None;
-        let Some(preview) = crate::particle_preview::scene_quads(state, app, 0) else { return };
+    fn prepare_preview_particles(&mut self, app: &App, state: &EditorState, renderer: &mut SceneRenderer) -> ParticleDrawFrame2D {
+        let Some(preview) = crate::particle_preview::scene_quads(state, app, 0) else { return ParticleDrawFrame2D::default(); };
+        if preview.quads.is_empty() { return ParticleDrawFrame2D::default(); }
         let reference = particle_sprite_reference(preview.config);
-        let sprite = if reference.is_empty() {
-            ParticleSpriteState::Solid
-        } else {
-            let assets = self.assets.get_or_insert_with(|| SpriteAssets::open(&state.project_root));
-            match assets {
-                Ok(assets) => resolve_particle_sprite(assets, renderer, preview.entity, preview.config, ParticleSpritePolicy::Editor)
-                    .unwrap_or_else(ParticleSpriteState::Missing),
-                Err(reason) => ParticleSpriteState::Missing(ParticleSpriteError { entity: preview.entity, reference, reason: reason.clone() }),
-            }
-        };
-        self.scene_particle_order = append_particle_quads(&mut self.scene_particles, preview.quads, preview.config.blend_mode, &sprite)
-            .map(|batch| (preview.order, batch.blend));
+        let sprite = resolve_frame_sprite(renderer, &mut self.assets, &state.project_root, preview.entity, &reference, ParticleSpritePolicy::Editor)
+            .expect("Editor particle assets use the missing Sprite fallback");
+        let mut quads = Vec::new();
+        let blend = append_particle_quads(&mut quads, preview.quads, preview.config.blend_mode, &sprite).map(|batch| batch.blend);
+        blend.map_or_else(ParticleDrawFrame2D::default, |blend| ParticleDrawFrame2D::from_preview(quads, preview.order, blend))
     }
 
     pub(crate) fn prepare(&mut self, app: &mut App, state: &mut EditorState, paint: &PaintOutput, scenes: [Option<&mut crate::ViewportSceneSlot>; 2], mut resources: CanvasResources<'_>) {
         self.refresh_assets_if_changed(state, resources.renderer);
-        self.prepare_scene_particles(app, state, resources.renderer);
         for quads in self.views.values_mut() { quads.clear(); }
         for primitives in self.canvas_primitives.values_mut() { primitives.clear(); }
         self.prepare_asset_previews(state, paint, resources.renderer);
@@ -149,11 +132,27 @@ impl CanvasPreview {
         references.sort_unstable();
         references.dedup();
         for reference in references { self.sync_sprite(state, resources.renderer, reference); }
+        let playing_particles = if state.is_playing {
+            ParticleDrawFrame2D::prepare(app.world.resource::<ExtractedParticles2D>(), resources.renderer, &mut self.assets,
+                &state.project_root, ParticleSpritePolicy::Editor, |_| true).expect("Editor particle assets use the missing Sprite fallback")
+        } else { ParticleDrawFrame2D::default() };
+        let mut preview_particles = None;
+        if scenes[0].as_ref().is_some_and(|scene| scene.is_some()) {
+            if !state.is_playing {
+                preview_particles = Some(self.prepare_preview_particles(app, state, resources.renderer));
+            } else if !state.hidden_entities.is_empty() {
+                preview_particles = Some(ParticleDrawFrame2D::prepare(app.world.resource::<ExtractedParticles2D>(), resources.renderer, &mut self.assets,
+                    &state.project_root, ParticleSpritePolicy::Editor, |entity| !state.hidden_entities.contains(&entity.to_bits()))
+                    .expect("Editor particle assets use the missing Sprite fallback"));
+            }
+        }
         if let Some(Ok(assets)) = &mut self.assets {
             for warning in assets.take_warnings() { state.log("WARN", warning); }
         }
         for (index, slot) in scenes.into_iter().enumerate() {
             let Some((scene, width, height)) = slot.and_then(Option::as_mut) else { continue };
+            scene.particle_draws_2d = if index == 0 { preview_particles.take().unwrap_or_else(|| playing_particles.clone()) }
+                else if scene.active_camera.is_some() { playing_particles.clone() } else { ParticleDrawFrame2D::default() };
             if index == 0 {
                 for layer in &mut scene.tilemaps.layers {
                     if state.hidden_entities.contains(&layer.entity.to_bits()) || layer.grid_entity.is_some_and(|grid| state.hidden_entities.contains(&grid.to_bits())) {

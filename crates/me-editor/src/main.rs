@@ -564,7 +564,7 @@ impl ApplicationHandler for NativeEditorRunner {
                 if self.window.as_ref().is_some_and(|window| {
                     let size = window.inner_size();
                     size.width == 0 || size.height == 0 || window.is_minimized() == Some(true)
-                }) { return; }
+                }) { self.editor_state.play_clock = None; return; }
                 let now = Instant::now();
                 let frame_dt_ms = (now - self.last_frame_instant).as_secs_f32() * 1000.0;
                 self.last_frame_instant = now;
@@ -581,9 +581,14 @@ impl ApplicationHandler for NativeEditorRunner {
                     script_ui::consume_diagnostics(&mut self.editor_state, &mut self.app);
                     me_scene::tilemap_physics::set_tilemap_physics_project(&mut self.app.world, &self.editor_state.project_root, self.editor_state.asset_index_revision);
                     if self.editor_state.is_playing && !self.editor_state.is_paused {
-                        self.app.tick(dt_sec * self.editor_state.time_scale.clamp(0.0, 4.0));
+                        if let Some(last) = self.editor_state.play_clock.replace(now) {
+                            self.app.tick(now.duration_since(last).as_secs_f32() * self.editor_state.time_scale.clamp(0.0, 4.0));
+                        } else {
+                            self.app.tick_edit_only();
+                        }
                         script_ui::consume_diagnostics(&mut self.editor_state, &mut self.app);
                     } else {
+                        self.editor_state.play_clock = None;
                         self.app.tick_edit_only();
                     }
                     physics_2d::report_diagnostics(&mut self.editor_state, &mut self.app);

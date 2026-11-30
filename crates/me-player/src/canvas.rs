@@ -105,6 +105,13 @@ impl PlayerCanvas {
         self.sync_layout(app);
     }
 
+    pub fn tick_fixed(&self, app: &mut App) -> bool {
+        let stepped = self.viewport.is_valid();
+        if stepped { app.tick_fixed_once(); }
+        self.sync_layout(app);
+        stepped
+    }
+
     pub fn refresh(&self, app: &mut App) {
         // Re-extract after a resize or an action that changes visibility, without advancing simulation.
         if self.viewport.is_valid() { app.tick_edit_only(); }

@@ -14,9 +14,10 @@ mod tilemap_capture;
 use args::{Options, USAGE};
 use canvas::PlayerCanvas;
 use canvas_events::{CanvasEvent, load_event_script};
-use me_app::{App, CorePlugin, Time};
+use me_app::{App, CorePlugin};
 use me_base::{Quat, Vec3};
 use me_ecs::{LocalTransform, WorldTransform};
+use me_ecs::bevy_ecs::system::RunSystemOnce;
 use me_gpu::{wgpu, GpuDevice, GpuDeviceConfig};
 use me_physics::{PhysicsPlugin, sync_bodies_and_colliders_2d};
 use me_render::{
@@ -40,7 +41,7 @@ use winit::window::{Window, WindowId};
 
 fn build_app(project: &Path, scene_path: Option<&Path>, script_entry: Option<String>) -> Result<App, String> {
     let mut app = App::new();
-    app.add_plugin(CorePlugin).add_plugin(RenderPlugin).add_plugin(PhysicsPlugin).add_plugin(me_scene::tilemap_physics::TilemapPhysicsPlugin).add_plugin(ScriptPlugin).add_plugin(GameUiBridgePlugin).add_plugin(AnimationPlugin2D);
+    app.add_plugin(CorePlugin).add_plugin(RenderPlugin).add_plugin(PhysicsPlugin).add_plugin(me_scene::tilemap_physics::TilemapPhysicsPlugin).add_plugin(ScriptPlugin).add_plugin(GameUiBridgePlugin).add_plugin(AnimationPlugin2D).add_plugin(me_vfx::ParticlePlugin2D);
     if let Some(path) = scene_path.filter(|path| !legacy_scene::is_legacy(path)) {
         let path = project.join(path);
         let name = path.file_name().and_then(|name| name.to_str()).unwrap_or("");
@@ -59,6 +60,10 @@ fn build_app(project: &Path, scene_path: Option<&Path>, script_entry: Option<Str
     app.world.resource_scope(|world, mut canvas: me_ecs::Mut<CanvasRuntime>| canvas.begin_play(world));
     me_scene::tilemap_physics::set_tilemap_physics_project(&mut app.world, project, 0);
     sync_bodies_and_colliders_2d(&mut app.world);
+    if app.world.query::<&me_vfx::ParticleSystem2D>().iter(&app.world).next().is_some() {
+        app.world.run_system_once(me_ecs::propagate_transforms_system).map_err(|error| error.to_string())?;
+    }
+    me_vfx::initialize_particle_simulation_2d(&mut app.world).map_err(|error| error.to_string())?;
     Ok(app)
 }
 
@@ -235,7 +240,7 @@ impl ApplicationHandler for PlayerWindowApp {
                     (&self.gpu, &self.surface, &mut self.surface_config, &mut self.presentation, &self.canvas)
                 {
                     let [width, height] = canvas.target_size();
-                    if width == 0 || height == 0 { return; }
+                    if width == 0 || height == 0 { self.last_frame = None; return; }
                     if [cfg.width, cfg.height] != [width, height] {
                         cfg.width = width;
                         cfg.height = height;
@@ -253,7 +258,11 @@ impl ApplicationHandler for PlayerWindowApp {
                     if let Some(frame) = frame_opt {
                         let view = frame.texture.create_view(&Default::default());
                         let target = FrameTarget { color: &view, depth: None, size: [cfg.width, cfg.height], format: cfg.format };
-                        presentation.render(&self.app, gpu, target);
+                        if let Err(err) = presentation.render(&mut self.app, gpu, target) {
+                            self.error = Some(err);
+                            event_loop.exit();
+                            return;
+                        }
                         gpu.queue.present(frame);
                         if let Err(err) = self.reporter.ready() {
                             self.error = Some(err.to_string());
@@ -267,7 +276,8 @@ impl ApplicationHandler for PlayerWindowApp {
             }
             event => {
                 if let (Some(window), Some(canvas)) = (&self.window, &mut self.canvas) {
-                    if matches!(&event, WindowEvent::Resized(size) if size.width == 0 || size.height == 0) { self.last_frame = None; }
+                    if matches!(&event, WindowEvent::Resized(size) if size.width == 0 || size.height == 0)
+                        || matches!(&event, WindowEvent::Occluded(true)) { self.last_frame = None; }
                     let resize = matches!(event, WindowEvent::Resized(_) | WindowEvent::ScaleFactorChanged { .. });
                     if let Err(err) = self.canvas_input.handle(window, canvas, &mut self.app, event) {
                         self.error = Some(err);
@@ -297,16 +307,16 @@ fn capture(app: &mut App, project: &Path, legacy: Option<&Path>, options: &Optio
     let gpu = GpuDevice::new_headless(config).map_err(|err| format!("initialize headless GPU: {err}"))?;
     let mut canvas = PlayerCanvas::new(app, options.width, options.height, 1.0, gpu.device.limits().max_texture_dimension_2d)?;
     let mut presentation = Presentation::new(app, Arc::clone(&gpu), HEADLESS_FORMAT, project, legacy)?;
-    let fixed_dt = app.world.resource::<Time>().fixed_dt;
     if options.frames == 0 { canvas.refresh(app); }
-    for _ in 0..options.frames { canvas.tick(app, fixed_dt); }
+    let mut fixed_steps = 0u64;
+    for _ in 0..options.frames { fixed_steps += u64::from(canvas.tick_fixed(app)); }
     for event in events {
         if let CanvasEvent::Resize(width, height) = event {
             let [old_width, old_height] = canvas.target_size();
             println!("Canvas resize: {old_width}x{old_height} -> {width}x{height}");
         }
         canvas.apply(app, event)?;
-        canvas.tick(app, fixed_dt);
+        fixed_steps += u64::from(canvas.tick_fixed(app));
     }
     let [width, height] = canvas.target_size();
     if let Some(dir) = &options.frame_debug_capture {
@@ -317,8 +327,7 @@ fn capture(app: &mut App, project: &Path, legacy: Option<&Path>, options: &Optio
         println!("me-player headless capture suspended ({width}x{height})");
         return Ok(());
     }
-    let (rgba, stats) = presentation.capture(app, &gpu, width, height)
-        .map_err(|err| format!("capture {width}x{height}: {err}"))?;
+    let (rgba, stats) = presentation.capture(app, &gpu, width, height)?;
     if let Some(parent) = path.parent().filter(|parent| !parent.as_os_str().is_empty()) {
         std::fs::create_dir_all(parent).map_err(|err| format!("create {}: {err}", parent.display()))?;
     }
@@ -328,6 +337,7 @@ fn capture(app: &mut App, project: &Path, legacy: Option<&Path>, options: &Optio
     tilemap_capture::report_adapter(scene, &gpu);
     tilemap_capture::report_frame(scene, &gpu, &stats);
     animation_capture::report(app, &presentation);
+    presentation::report_particles(app, fixed_steps);
     println!("me-player headless capture OK -> {} ({width}x{height}, draws={}, mean_luma={:.3})", path.display(), stats.draw_count, stats.mean_luma);
     Ok(())
 }
