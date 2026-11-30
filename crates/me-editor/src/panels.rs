@@ -81,7 +81,7 @@ struct HierNode {
     color: [f32; 4],
     active: bool,
     type_tags: &'static str,
-    badge: Option<String>,
+    badge: Option<(String, [f32; 4])>,
     children: Vec<Entity>,
 }
 
@@ -127,7 +127,6 @@ fn build_hierarchy_section(tree: &mut UiTree, app: &mut App, state: &EditorState
         let audio = app.world.get::<AudioSource>(e).is_some() || app.world.get::<AudioListener>(e).is_some();
         let anim = app.world.get::<TimelinePlayer>(e).is_some();
         let sprite = app.world.get::<me_render::SpriteRenderer>(e);
-        let canvas = app.world.get::<me_scene::UiCanvas>(e);
         let (icon, color, type_tags) = if cam.is_some_and(|cam| cam.projection == me_render::CameraProjection::Orthographic) {
             (ic::VIDEO, pk::IC_CAMERA, "camera camera2d")
         } else if cam.is_some() {
@@ -160,12 +159,9 @@ fn build_hierarchy_section(tree: &mut UiTree, app: &mut App, state: &EditorState
         };
         let badge = if let Some(sprite) = sprite {
             let layer = match sprite.sorting_layer.as_str() { "Background" => "BG", "Gameplay" => "GP", "Foreground" => "FG", "Overlay2D" => "OV", _ => "DF" };
-            Some(format!("{layer}:{}", sprite.order_in_layer))
-        } else if let Some(canvas) = canvas {
-            Some(if canvas.sorting_order == 0 { "Overlay".into() } else { format!("Ord:{}", canvas.sorting_order) })
-        } else if type_tags == "camera camera2d" { Some("2D".into()) }
-        else if app.world.get::<me_scene::UiImage>(e).is_some_and(|image| image.clip_children) { Some("Clip".into()) }
-        else { None };
+            Some((format!("{layer}:{}", sprite.order_in_layer), pk::DIM))
+        } else if type_tags == "camera camera2d" { Some(("2D".into(), pk::DIM)) }
+        else { crate::canvas_binding_ui::badge(&app.world, e) };
         nodes.insert(e, HierNode { name, icon, color, active, type_tags, badge, children: Vec::new() });
         match app.world.get::<ParentEntity>(e) {
             Some(p) => parent_of.push((e, p.0)),
@@ -429,8 +425,8 @@ fn build_entity_row(
         };
         let t = kit::text_grow(tree, format!("{id}::lbl"), &n.name, 12.5, lbl_col, FontKind::Sans);
         tree.add_child(r, t);
-        if let Some(badge) = &n.badge {
-            let badge = kit::text(tree, format!("{id}::badge"), badge, 10.5, pk::DIM, FontKind::Mono, None);
+        if let Some((badge, color)) = &n.badge {
+            let badge = kit::text(tree, format!("{id}::badge"), badge, 10.5, *color, FontKind::Mono, None);
             tree.add_child(r, badge);
         }
     }

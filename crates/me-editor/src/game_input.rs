@@ -8,7 +8,7 @@ use me_ecs::bevy_ecs;
 use me_platform::{InputState, KeyCode, MouseButton};
 use me_ui::pointer::PointerAction;
 use me_ui::{UiRect, UiTree};
-use me_ui_bridge::{CanvasRuntime, CanvasViewport};
+use me_ui_bridge::{CanvasPointerEvent, CanvasPointerSample, CanvasRuntime, CanvasView, CanvasViewport};
 
 /// Input exposed to game systems during the simulation tick.
 #[derive(me_ecs::Resource, Default)]
@@ -28,27 +28,67 @@ pub(crate) fn game_viewport_metrics(world: &me_ecs::World) -> GameViewportMetric
 pub(crate) struct GameInput {
     pub captured: bool,
     pub platform: InputState,
-    pub pointer: Vec<(PointerAction, Option<[f32; 2]>, [f32; 2])>,
+    pub pointer: Vec<(PointerAction, Option<[f32; 2]>, UiRect)>,
+    sequence: u64,
+    pub last_hit: Option<me_ecs::Entity>,
 }
 
 impl EditorState {
     pub(crate) fn flush_game_input(&mut self, app: &mut App) {
         app.world.resource_mut::<GameInputState>().0 = self.game_input.platform.clone();
         self.game_input.platform.begin_frame();
-        if self.game_input.pointer.is_empty() {
-            return;
-        }
-        app.world.resource_scope(|world, mut canvas: me_ecs::Mut<CanvasRuntime>| {
-            for (action, position, size) in self.game_input.pointer.drain(..) {
-                if let PointerAction::Cancel = action {
-                    canvas.cancel_pointer();
-                } else {
-                    let viewport = game_canvas_viewport(world, size, game_viewport_dimensions(world, size));
-                    canvas.layout_frame(world, viewport);
-                    canvas.handle_pointer(world, position, action);
-                }
+        self.flush_game_pointer(app);
+    }
+
+    pub(crate) fn flush_game_pointer(&mut self, app: &mut App) {
+        for (action, position, slot) in std::mem::take(&mut self.game_input.pointer) {
+            if action == PointerAction::Cancel {
+                app.world.resource_mut::<CanvasRuntime>().cancel_pointer();
+                self.game_input.last_hit = None;
+            } else {
+                self.route_game_pointer(app, slot, position, action);
             }
-        });
+        }
+        self.log_canvas_diagnostics(app);
+    }
+
+    pub(crate) fn sync_after_scene_edit(&mut self, app: &mut App) {
+        let view = app.world.resource::<CanvasRuntime>().frame().view();
+        if let Some(view) = view.filter(|view| view.id == 2) {
+            self.sync_game_slot(app, view.viewport.window_slot);
+        } else {
+            app.tick_edit_only();
+        }
+    }
+
+    pub(crate) fn sync_game_slot(&mut self, app: &mut App, slot: UiRect) {
+        let view = sync_game_view(app, self, slot).1;
+        app.world.resource_scope(|world, mut canvas: me_ecs::Mut<CanvasRuntime>| { canvas.layout_frame(world, view); });
+        self.log_canvas_diagnostics(app);
+    }
+
+    pub(crate) fn route_game_pointer(&mut self, app: &mut App, slot: UiRect, position: Option<[f32; 2]>, action: PointerAction) -> CanvasPointerEvent {
+        let view = sync_game_view(app, self, slot).1;
+        self.game_input.sequence += 1;
+        let sample = CanvasPointerSample { pointer_id: 0, action, position, time: self.game_input.sequence };
+        let event = app.world.resource_scope(|world, mut canvas: me_ecs::Mut<CanvasRuntime>| canvas.route_pointer_in_view(world, view, sample));
+        self.game_input.last_hit = event.hit.map(|hit| hit.entity);
+        if event.layout_changed { self.sync_game_slot(app, slot); }
+        self.log_canvas_diagnostics(app);
+        event
+    }
+
+    pub(crate) fn log_canvas_diagnostics(&mut self, app: &mut App) {
+        let mut runtime = app.world.resource_mut::<CanvasRuntime>();
+        let diagnostics = runtime.take_diagnostics();
+        let cancels = runtime.take_pointer_cancels();
+        for issue in diagnostics {
+            self.log("WARN", format!("Canvas view={} canvas={:?} entity={} mode={:?} binding={:?} reason={:?}",
+                issue.view_id, issue.name, issue.entity.to_bits(), issue.mode, issue.binding_id(), issue.reason));
+        }
+        for event in cancels {
+            self.log("INFO", format!("Canvas pointer canceled in Game: {:?}", event.cancel_reason));
+        }
     }
 
     pub(crate) fn release_game_input(&mut self) {
@@ -60,7 +100,7 @@ impl EditorState {
 
     pub(crate) fn game_cursor_left(&mut self) {
         if self.game_input.pointer.last().is_none_or(|event| event.0 != PointerAction::Cancel) {
-            self.game_input.pointer.push((PointerAction::Cancel, None, [0.0; 2]));
+            self.game_input.pointer.push((PointerAction::Cancel, None, UiRect::default()));
         }
     }
 
@@ -84,9 +124,9 @@ impl EditorState {
             self.release_game_input();
             return false;
         };
-        let position = inside.then(|| local_position(cursor, slot));
+        let position = (inside || !me_ui::rect_layout::contains_pixel(slot, cursor)).then_some(cursor);
         if let Some(position) = position {
-            let cursor = Vec2::from_array(position);
+            let cursor = Vec2::from_array(position) - Vec2::new(slot.x, slot.y);
             self.game_input.platform.cursor_delta += cursor - self.game_input.platform.cursor_position;
             self.game_input.platform.cursor_position = cursor;
         }
@@ -96,12 +136,7 @@ impl EditorState {
             _ => {}
         }
         if matches!(action, PointerAction::Move | PointerAction::Press(MouseButton::Left) | PointerAction::Release(MouseButton::Left)) {
-            let sample = (action, position, [slot.width, slot.height]);
-            if action == PointerAction::Move && let Some(last) = self.game_input.pointer.last_mut() && last.0 == PointerAction::Move {
-                *last = sample;
-            } else {
-                self.game_input.pointer.push(sample);
-            }
+            self.game_input.pointer.push((action, position, slot));
         }
         true
     }
@@ -117,16 +152,13 @@ pub(crate) fn viewport_dimensions(world: &me_ecs::World, size: [f32; 2]) -> [u32
 }
 
 pub(crate) fn game_viewport_dimensions(world: &me_ecs::World, size: [f32; 2]) -> [u32; 2] {
+    if size.into_iter().any(|axis| !axis.is_finite() || axis <= 0.0) { return [0; 2]; }
     let physical = physical_size(size);
     if game_has_pixel_viewport(world, physical) { physical } else { viewport_dimensions(world, size) }
 }
 
 pub(crate) fn game_canvas_viewport(world: &me_ecs::World, size: [f32; 2], target: [u32; 2]) -> CanvasViewport {
-    let mut viewport = canvas_viewport(size, target);
-    if game_has_pixel_viewport(world, physical_size(size)) {
-        viewport.dpi_scale = game_viewport_metrics(world).dpi_scale;
-    }
-    viewport
+    CanvasViewport { dpi_scale: game_viewport_metrics(world).dpi_scale, ..canvas_viewport(size, target) }
 }
 
 fn game_has_pixel_viewport(world: &me_ecs::World, physical: [u32; 2]) -> bool {
@@ -139,8 +171,24 @@ pub(crate) fn physical_size(size: [f32; 2]) -> [u32; 2] {
     size.map(|value| value.round().max(1.0) as u32)
 }
 
-fn local_position(cursor: [f32; 2], slot: UiRect) -> [f32; 2] {
-    [cursor[0] - slot.x, cursor[1] - slot.y]
+pub(crate) fn game_view(world: &me_ecs::World, slot: UiRect, target_size: [u32; 2], scene: &me_render::ExtractedScene) -> CanvasView {
+    let metrics = game_viewport_metrics(world);
+    let viewport = CanvasViewport { window_slot: slot, target_size, dpi_scale: metrics.dpi_scale };
+    CanvasView::from_extracted(2, viewport, scene, metrics.texture_limit)
+}
+
+pub(crate) fn sync_game_view(app: &mut App, state: &EditorState, slot: UiRect) -> (crate::ViewportSceneSlot, CanvasView) {
+    let size = [slot.width, slot.height];
+    let aspect = slot.width.max(1.0) / slot.height.max(1.0);
+    app.world.resource_mut::<me_render::ExtractedScene>().aspect = aspect;
+    app.tick_edit_only();
+    let [w, h] = game_viewport_dimensions(&app.world, size);
+    let mut scene = crate::build_viewport_scene(app, state, false, aspect);
+    if physical_size(size).into_iter().any(|side| side > game_viewport_metrics(&app.world).texture_limit) {
+        scene.camera.pixel_perfect_2d = None;
+    }
+    let view = game_view(&app.world, slot, [w, h], &scene);
+    ((![w, h].contains(&0)).then_some((scene, w, h)), view)
 }
 
 pub(crate) fn mouse_button(button: winit::event::MouseButton) -> Option<MouseButton> {
@@ -202,6 +250,6 @@ mod tests {
         world.resource_mut::<ExtractedScene>().camera.pixel_perfect_2d = None;
         let scaled = game_viewport_dimensions(&world, slot);
         assert_eq!(scaled, [1281, 961]);
-        assert_eq!(game_canvas_viewport(&world, slot, scaled).dpi_scale, 1.0);
+        assert_eq!(game_canvas_viewport(&world, slot, scaled).dpi_scale, 1.5);
     }
 }

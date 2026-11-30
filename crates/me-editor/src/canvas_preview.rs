@@ -1,11 +1,11 @@
 //! Per-viewport Canvas paint packets and Sprite asset resolution for the editor compositor.
 
-use crate::game_input::canvas_viewport;
+use crate::game_input::game_view;
 use crate::state::EditorState;
 use me_app::App;
 use me_asset::{AssetMeta, CookCache, ImporterKind, SpriteAtlasCatalog, SpriteFilterMode};
 use me_base::AssetGuid;
-use me_gpu::{GlyphAtlas, GpuDevice, OrderedQuad, QuadFilter};
+use me_gpu::{GlyphAtlas, GpuDevice, OrderedPrimitive, OrderedQuad, QuadFilter};
 use me_render::SceneRenderer;
 use me_render::sprite_assets::{AtlasPageTexture, LoadedSprite, SpriteAssets, SpriteReference, cook_source, sprite_filter};
 use me_scene::UiImage;
@@ -20,6 +20,9 @@ pub(crate) struct CanvasPreview {
     views: HashMap<u32, Vec<OrderedQuad>>,
     textures: HashMap<(Option<AssetGuid>, u32), HashMap<String, SpriteCacheEntry>>,
     scene_runtime: CanvasRuntime,
+    camera_scene_runtime: CanvasRuntime,
+    overlay_scene_runtime: CanvasRuntime,
+    canvas_primitives: HashMap<u32, Vec<OrderedPrimitive>>,
     assets: Option<Result<SpriteAssets, String>>,
     asset_index_revision: u64,
     catalog_stamp: Option<SystemTime>,
@@ -50,9 +53,14 @@ impl CanvasPreview {
         self.views.get(&view_id).map_or(&[], Vec::as_slice)
     }
 
-    pub(crate) fn prepare(&mut self, app: &mut App, state: &mut EditorState, paint: &PaintOutput, scenes: [Option<&mut crate::ViewportSceneSlot>; 2], resources: CanvasResources<'_>) {
+    pub(crate) fn primitives(&self, view_id: u32) -> &[OrderedPrimitive] {
+        self.canvas_primitives.get(&view_id).map_or(&[], Vec::as_slice)
+    }
+
+    pub(crate) fn prepare(&mut self, app: &mut App, state: &mut EditorState, paint: &PaintOutput, scenes: [Option<&mut crate::ViewportSceneSlot>; 2], mut resources: CanvasResources<'_>) {
         self.refresh_assets_if_changed(state, resources.renderer);
         for quads in self.views.values_mut() { quads.clear(); }
+        for primitives in self.canvas_primitives.values_mut() { primitives.clear(); }
         self.prepare_asset_previews(state, paint, resources.renderer);
         let mut references = Vec::new();
         for scene in scenes.iter().flatten().filter_map(|s| s.as_ref()) {
@@ -78,24 +86,49 @@ impl CanvasPreview {
                 }
             }
             let id = [0, 2][index];
-            if id == 0 && !state.scene_is_2d { continue; }
             let Some(view) = paint.viewports.iter().find(|slot| slot.view_id == id) else { continue };
-            let size = [view.rect.width, view.rect.height];
-            let viewport = if id == 2 { crate::game_input::game_canvas_viewport(&app.world, size, [*width, *height]) } else { canvas_viewport(size, [*width, *height]) };
-            let quads = self.views.entry(id).or_default();
+            let target = [*width, *height];
+            let primitives = self.canvas_primitives.entry(id).or_default();
             let resolve = |guid, path: &str, slice_id| self.textures.get(&(guid, slice_id)).and_then(|paths| paths.get(path)).and_then(|entry| entry.sprite.map(|sprite| sprite.texture));
             if id == 0 {
-                let local = me_ui::UiRect { x: 0.0, y: 0.0, width: view.rect.width, height: view.rect.height };
-                let (bounds, viewport) = crate::rect_tool::scene_canvas_viewport(state, local, [*width, *height]);
-                self.scene_runtime.layout_frame(&mut app.world, viewport);
-                self.scene_runtime.append_quads(&app.world, resources.gpu, resources.atlas, resources.text, resolve, quads);
-                let offset = [bounds.x * *width as f32 / view.rect.width.max(1.0), bounds.y * *height as f32 / view.rect.height.max(1.0)];
-                for quad in quads { quad.offset_screen(offset); }
+                let local = me_ui::UiRect { x: 0.0, y: 0.0, ..view.rect };
+                let authoring = crate::rect_tool_projection::scene_view(&app.world, state, local, target, scene);
+                let show_camera_planes = !state.scene_is_2d && authoring.camera.is_some()
+                    && app.world.query::<&me_scene::UiCanvas>().iter(&app.world).any(|canvas| canvas.render_mode == me_scene::CanvasRenderMode::ScreenSpaceCamera);
+                if !show_camera_planes {
+                    self.scene_runtime.layout_frame(&mut app.world, authoring);
+                    self.scene_runtime.append_primitives(&app.world, resources.gpu, resources.atlas, resources.text, resolve, primitives);
+                } else {
+                    // Build the World/Overlay stream separately so Camera falls between both bands.
+                    let mut without_camera_planes = authoring;
+                    if let Some(camera) = &mut without_camera_planes.camera { camera.visible_rect = [0; 4]; }
+                    self.scene_runtime.layout_frame(&mut app.world, without_camera_planes);
+                    self.scene_runtime.append_primitives(&app.world, resources.gpu, resources.atlas, resources.text, resolve, primitives);
+                    // A zero-visible reference view leaves only the unchanged Overlay suffix.
+                    let mut overlay_only = without_camera_planes;
+                    overlay_only.world_preview = None;
+                    self.overlay_scene_runtime.layout_frame(&mut app.world, overlay_only);
+                    let mut suffix = Vec::new();
+                    self.overlay_scene_runtime.append_primitives(&app.world, resources.gpu, resources.atlas, resources.text, resolve, &mut suffix);
+                    primitives.truncate(primitives.len().saturating_sub(suffix.len()));
+                    self.camera_scene_runtime.layout_frame(&mut app.world, authoring);
+                    crate::canvas_scene_camera::append(&self.camera_scene_runtime, &app.world, &mut resources, resolve, primitives);
+                    primitives.extend(suffix);
+                }
+                let slot = authoring.viewport.window_slot;
+                let offset = [slot.x * *width as f32 / local.width.max(1.0), slot.y * *height as f32 / local.height.max(1.0)];
+                if slot != local {
+                    for prim in primitives {
+                        if let OrderedPrimitive::Quad(quad) = prim { quad.offset_screen(offset); }
+                    }
+                }
             } else {
+                let view = game_view(&app.world, view.rect, target, scene);
                 app.world.resource_scope(|world, mut runtime: me_ecs::Mut<CanvasRuntime>| {
-                    runtime.layout_frame(world, viewport);
-                    runtime.append_quads(world, resources.gpu, resources.atlas, resources.text, resolve, quads);
+                    runtime.layout_frame(world, view);
+                    runtime.append_primitives(world, resources.gpu, resources.atlas, resources.text, resolve, primitives);
                 });
+                state.log_canvas_diagnostics(app);
             }
         }
     }

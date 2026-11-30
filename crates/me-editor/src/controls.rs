@@ -41,7 +41,7 @@ pub(crate) enum ActiveDrag {
     Rect(crate::rect_tool::RectDrag),
     SpriteAsset { path: std::path::PathBuf, slice: u32, start: [f32; 2] },
     SpriteSlice(Box<crate::sprite_slice_editor::SliceDrag>),
-    HierReparent { entity: Entity, start_y: f32, active: bool },
+    HierReparent { entity: Entity, start: [f32; 2], active: bool, camera_canvas: Option<Entity> },
     DockTab { src_path: String, src_idx: usize, label: String, start_pos: [f32; 2], active: bool },
     DockSplitter { path: String, axis: SplitAxis, parent_rect: UiRect },
     FloatMove { wid: u64, offset: [f32; 2] },
@@ -147,11 +147,11 @@ impl EditorInputController {
                     && tree.is_some_and(|tree| hover_name(tree, x, y) == "scene_view");
             }
             ActiveDrag::SpriteSlice(_) => {}
-            ActiveDrag::HierReparent { entity, start_y, mut active } => {
-                if !active && (y - start_y).abs() > 5.0 {
+            ActiveDrag::HierReparent { entity, start, mut active, camera_canvas } => {
+                if !active && (y - start[1]).hypot(x - start[0]) > 5.0 {
                     active = true;
                     state.hier_drag_entity = Some(entity);
-                    self.active_drag = Some(ActiveDrag::HierReparent { entity, start_y, active });
+                    self.active_drag = Some(ActiveDrag::HierReparent { entity, start, active, camera_canvas });
                 }
                 if active
                     && let Some(t) = tree
@@ -359,8 +359,13 @@ impl EditorInputController {
                     state.dock_drag = None;
                     return;
                 }
-                Some(ActiveDrag::HierReparent { entity, active: true, .. }) => {
-                    if let Some(target) = state.hier_drop_target.take() {
+                Some(ActiveDrag::HierReparent { entity, active: true, camera_canvas, .. }) => {
+                    if hover_name(tree, self.cursor_px[0], self.cursor_px[1]) == "CanvasCameraPickBtn"
+                        && let Some(canvas) = camera_canvas
+                    {
+                        crate::canvas_binding_ui::bind_camera(state, app, canvas, Some(entity));
+                        state.hier_drop_target = None;
+                    } else if let Some(target) = state.hier_drop_target.take() {
                         if target != SCENE_ROOT_KEY && state.hier_drop_edge != 0 {
                             state.drop_sibling(app, entity, Entity::from_bits(target), state.hier_drop_edge > 0);
                         } else {
@@ -370,6 +375,11 @@ impl EditorInputController {
                     }
                     state.hier_drag_entity = None;
                     state.hier_drop_edge = 0;
+                    return;
+                }
+                Some(ActiveDrag::HierReparent { entity, active: false, camera_canvas: Some(_), .. }) => {
+                    state.focus_panel = FocusPanel::Hierarchy;
+                    state.select_entity(Some(entity), app);
                     return;
                 }
                 Some(ActiveDrag::ScrubUv { kind, start_x, initial }) => {
@@ -561,7 +571,13 @@ impl EditorInputController {
         }
 
         if let Some(bits) = name.strip_prefix("EntityRow_").and_then(|s| s.parse::<u64>().ok()) {
-            self.active_drag = Some(ActiveDrag::HierReparent { entity: Entity::from_bits(bits), start_y: self.cursor_px[1], active: false });
+            let entity = Entity::from_bits(bits);
+            let camera_canvas = state.inspected_entity().filter(|&canvas| {
+                app.world.get::<me_render::Camera3D>(entity).is_some() && app.world.get::<me_scene::UiCanvas>(canvas)
+                    .is_some_and(|canvas| canvas.render_mode != me_scene::CanvasRenderMode::ScreenSpaceOverlay)
+            });
+            self.active_drag = Some(ActiveDrag::HierReparent { entity, start: self.cursor_px, active: false, camera_canvas });
+            if camera_canvas.is_some() { return; }
         }
 
         if let Some(kind) = name.strip_prefix("Scrub_")
@@ -717,7 +733,7 @@ impl EditorInputController {
                     self.active_drag = Some(ActiveDrag::Rect(drag));
                 } else if !state.rect_tool && let Some(g) = try_begin_gizmo_drag(self.cursor_px, rect, state, app) {
                     self.active_drag = Some(ActiveDrag::Gizmo(g));
-                } else if state.scene_is_2d && let Some(hit) = crate::rect_tool::pick(app, state, self.cursor_px, rect) {
+                } else if let Some(hit) = crate::rect_tool::pick(app, state, self.cursor_px, rect) {
                     state.select_entity(Some(hit), app);
                 } else {
                     let ray = scene_ray(state, self.cursor_px, rect);

@@ -20,6 +20,7 @@ use winit::event::{ElementState, MouseButton};
 
 mod atlas;
 mod narrow;
+mod modes;
 
 const DIMENSIONS: [u32; 2] = [1600, 900];
 const BUTTON: &str = "BottomCenter_SwapBtn";
@@ -27,6 +28,12 @@ const TEXT: &str = "Status_CounterText";
 const CRATE: &str = "Sprite_Crate";
 
 pub(crate) fn run_if_requested(args: &[String]) -> bool {
+    if let Some(index) = args.iter().position(|arg| arg == "--verify-canvas-render-modes") {
+        assert!(args.iter().any(|a| a == "--nographics"), "--verify-canvas-render-modes requires --nographics");
+        let output = args.get(index + 1).filter(|arg| !arg.starts_with("--")).expect("--verify-canvas-render-modes requires an output directory");
+        modes::verify(Path::new(output)).expect("Canvas render modes editor verification");
+        return true;
+    }
     if let Some(index) = args.iter().position(|arg| arg == "--verify-sprite-atlas-editor") {
         let output = args.get(index + 1).map_or("tmp/docs-artifacts/sprite-atlas-editor", String::as_str);
         atlas::verify(Path::new(output)).expect("Sprite Atlas editor verification");

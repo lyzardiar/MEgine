@@ -21,9 +21,8 @@ pub(crate) fn build(tree: &mut UiTree, app: &App, state: &EditorState, parent: U
     if let Some(rect) = world.get::<RectTransform>(entity)
         && let Some(body) = section(tree, state, parent, FOLDS[0], "Rect Transform", ic::LAYOUT_GRID, pk::IC_CANVAS)
     {
-        if let Some(canvas) = world.get::<CanvasScaler>(entity).filter(|_| world.get::<UiCanvas>(entity).is_some()) {
-            label(tree, body, "RectDriven", "Driven by Canvas & Canvas Scaler", pk::MUTED);
-            label(tree, body, "RectReference", &format!("{} × {}", canvas.reference_resolution[0], canvas.reference_resolution[1]), pk::HI);
+        if let Some(&canvas) = world.get::<UiCanvas>(entity) {
+            crate::canvas_binding_ui::build_rect(tree, app, state, body, entity, canvas, *rect);
         } else {
             if canvas_ancestor(world, entity).is_none() {
                 label(tree, body, "RectNoCanvas", "UI element has no parent Canvas", pk::WARN);
@@ -50,7 +49,12 @@ pub(crate) fn build(tree: &mut UiTree, app: &App, state: &EditorState, parent: U
             pair(tree, state, body, ["AnchorMinX", "AnchorMinY"], "Anchor Min", rect.anchor_min);
             pair(tree, state, body, ["AnchorMaxX", "AnchorMaxY"], "Anchor Max", rect.anchor_max);
             pair(tree, state, body, ["PivotX", "PivotY"], "Pivot", rect.pivot);
+            let continuous = rect.rotation_degrees.rem_euclid(90.0) != 0.0 && canvas_ancestor(world, entity).and_then(|root| world.get::<UiCanvas>(root))
+                .is_some_and(|canvas| canvas.pixel_perfect && canvas.render_mode != me_scene::CanvasRenderMode::WorldSpace);
+            crate::canvas_binding_ui::rotation(tree, state, body, *rect, continuous);
         }
+    } else if let Some(root) = canvas_ancestor(world, entity) && root != entity && world.get::<RectTransform>(entity).is_none() {
+        label(tree, parent, "CanvasPassThrough::label", "Pass-through UI container", pk::MUTED);
     }
     if let Some(sprite) = world.get::<SpriteRenderer>(entity)
         && let Some(body) = section(tree, state, parent, FOLDS[1], "Sprite Renderer", ic::IMAGE, pk::IC_IMAGE)
@@ -76,13 +80,18 @@ pub(crate) fn build(tree: &mut UiTree, app: &App, state: &EditorState, parent: U
     if let Some(canvas) = world.get::<UiCanvas>(entity)
         && let Some(body) = section(tree, state, parent, FOLDS[2], "Canvas", ic::LAYOUT_GRID, pk::IC_CANVAS)
     {
-        label(tree, body, "CanvasMode", "Screen Space - Overlay", pk::HI);
-        checkbox_row(tree, body, "CanvasPixelPerfectToggle", "Pixel Perfect", canvas.pixel_perfect);
+        crate::canvas_binding_ui::build_canvas(tree, app, state, body, entity, *canvas);
+        if canvas.render_mode != me_scene::CanvasRenderMode::WorldSpace {
+            checkbox_row(tree, body, "CanvasPixelPerfectToggle", "Pixel Perfect", canvas.pixel_perfect);
+        }
         field(tree, state, body, "CanvasSortOrder", "Sort Order", &canvas.sorting_order.to_string(), 24.0);
     }
     if let Some(scaler) = world.get::<CanvasScaler>(entity)
         && let Some(body) = section(tree, state, parent, FOLDS[3], "Canvas Scaler", ic::SCALING, pk::IC_CANVAS)
     {
+        if world.get::<UiCanvas>(entity).is_some_and(|c| c.render_mode == me_scene::CanvasRenderMode::WorldSpace) {
+            label(tree, body, "CanvasScalerIgnored::label", "Ignored in World Space", pk::MUTED);
+        } else {
         let mode = if scaler.scale_mode == CanvasScaleMode::ScaleWithScreenSize { "Scale With Screen Size" } else { "Constant Pixel Size" };
         picker(tree, state, body, "CanvasScaleModePickBtn", "UI Scale Mode", mode);
         if scaler.scale_mode == CanvasScaleMode::ScaleWithScreenSize {
@@ -90,6 +99,7 @@ pub(crate) fn build(tree: &mut UiTree, app: &App, state: &EditorState, parent: U
             number(tree, state, body, "CanvasMatch", "Match W ↔ H", scaler.match_width_or_height);
         } else {
             number(tree, state, body, "CanvasFactor", "Scale Factor", scaler.scale_factor);
+        }
         }
     }
     if let Some(image) = world.get::<UiImage>(entity)
@@ -317,7 +327,7 @@ fn section(tree: &mut UiTree, state: &EditorState, parent: UiNodeId, id: &'stati
     })
 }
 
-fn label(tree: &mut UiTree, parent: UiNodeId, id: &str, value: &str, color: [f32; 4]) {
+pub(crate) fn label(tree: &mut UiTree, parent: UiNodeId, id: &str, value: &str, color: [f32; 4]) {
     let node = kit::text(tree, id, value, 11.0, color, FontKind::Sans, None);
     tree.add_child(parent, node);
 }
@@ -334,7 +344,9 @@ fn swatch(tree: &mut UiTree, state: &EditorState, parent: UiNodeId, id: &str, ti
 }
 
 pub(crate) fn picker(tree: &mut UiTree, state: &EditorState, parent: UiNodeId, id: &str, title: &str, value: &str) -> UiNodeId {
-    let row = prop_row(tree, parent, &format!("{id}Row"), title);
+    let row = if matches!(id, "CanvasRenderModePickBtn" | "CanvasScaleModePickBtn") {
+        crate::canvas_binding_ui::property_row(tree, parent, &format!("{id}Row"), title)
+    } else { prop_row(tree, parent, &format!("{id}Row"), title) };
     let field = picker_field(tree, state, id, None, value, state.open_menu == OpenMenu::CanvasPicker && state.canvas_picker.as_deref() == Some(id));
     tree.add_child(row, field);
     row
@@ -347,6 +359,12 @@ pub(crate) fn number(tree: &mut UiTree, state: &EditorState, parent: UiNodeId, i
 pub(crate) fn pair(tree: &mut UiTree, state: &EditorState, parent: UiNodeId, ids: [&str; 2], title: &str, values: [f32; 2]) {
     let name = format!("{}Row", ids[0]);
     let width = crate::insp_widgets::inspector_available_width(tree, parent);
+    if width < 220.0 && (matches!(ids[0], "RectWidth" | "RefResX") || ids[0] == "PivotX" && title == "World Pivot") {
+        for (i, (id, value)) in ids.into_iter().zip(values).enumerate() {
+            number(tree, state, parent, id, &format!("{title} {}", ["X", "Y"][i]), value);
+        }
+        return;
+    }
     let row = if width < 226.0 {
         crate::insp_widgets::compact_inspector_section(tree, parent, width);
         let group = tree.spawn(format!("{name}Group"), WidgetKind::Panel, UiStyle { gap: 2.0, flex_shrink: 0.0, ..Default::default() });
@@ -361,7 +379,9 @@ pub(crate) fn pair(tree: &mut UiTree, state: &EditorState, parent: UiNodeId, ids
 }
 
 pub(crate) fn field(tree: &mut UiTree, state: &EditorState, parent: UiNodeId, id: &str, title: &str, value: &str, height: f32) -> UiNodeId {
-    let row = prop_row(tree, parent, &format!("{id}Row"), title);
+    let row = if matches!(id, "RectRotZ" | "PlaneDistance" | "WorldPpu" | "RectWidth" | "RectHeight" | "RefResX" | "RefResY") {
+        crate::canvas_binding_ui::property_row(tree, parent, &format!("{id}Row"), title)
+    } else { prop_row(tree, parent, &format!("{id}Row"), title) };
     if height > 24.0 { tree.set_style(row, UiStyle { height: Some(height), ..tree.get(row).unwrap().style }); }
     field_in_row(tree, state, row, id, value, height);
     row
@@ -373,7 +393,8 @@ fn field_in_row(tree: &mut UiTree, state: &EditorState, row: UiNodeId, field: &s
     let style = UiStyle { height: Some(height), ..tree.get(button).unwrap().style };
     tree.set_style(button, style);
     let node = if state.focused_input == FocusedInput::InspectorCanvas && state.numeric_field.as_deref() == Some(field) {
-        tree.set_style(button, UiStyle { border_color: pk::PINK, ..style });
+        let invalid = field == "RectRotZ" && state.numeric_draft.trim().parse::<f32>().ok().is_none_or(|angle| !angle.is_finite());
+        tree.set_style(button, UiStyle { border_color: if invalid { pk::ERR } else { pk::PINK }, ..style });
         tree.spawn(format!("{id}::draft"), WidgetKind::TextInput {
             value: state.numeric_draft.clone(), placeholder: String::new(), focused: true, ime_preedit: state.ime_preedit.clone(),
         }, UiStyle { flex_grow: 1.0, height: Some(height), text_color: pk::HI, font_size: 12.0, ..Default::default() })

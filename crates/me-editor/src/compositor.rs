@@ -94,6 +94,23 @@ impl EditorCompositor {
         self.canvas.prepare(app, state, paint, [Some(scene), Some(game)], resources);
     }
 
+    pub(crate) fn capture_game(&mut self, app: &mut me_app::App, state: &mut crate::state::EditorState, slot: me_ui::UiRect) -> Result<image::RgbaImage, Box<dyn std::error::Error>> {
+        let (mut game, view) = crate::game_input::sync_game_view(app, state, slot);
+        let [w, h] = view.viewport.target_size;
+        let mut paint = PaintOutput::default();
+        paint.viewports.push(me_ui::paint::ViewportSlotRect { view_id: 2, rect: slot });
+        self.prepare_canvas(app, state, &paint, &mut None, &mut game);
+        let (scene, _, _) = game.ok_or("Game viewport unavailable")?;
+        let target = me_gpu::OffscreenCaptureTarget::new(&self.gpu, w, h);
+        self.ensure_viewport_size(2, w, h);
+        let depth = &self.viewports.iter().find(|vp| vp.view_id == 2).unwrap().depth_view;
+        let primitives = self.canvas.primitives(2);
+        self.scene_renderer.render_frame_with_draws(&scene, me_render::FrameTarget { color: &target.view, depth: Some(depth), size: [w, h], format: target.format },
+            me_render::CanvasDraw { primitives, glyph_atlas: Some(&self.glyph_atlas) });
+        let pixels = target.readback_rgba8(&self.gpu)?;
+        Ok(image::RgbaImage::from_raw(w, h, pixels).ok_or("Invalid Game readback size")?)
+    }
+
     fn ensure_blitter(&mut self, view_id: u32) {
         if !self.blitters.iter().any(|(id, _)| *id == view_id) {
             self.blitters.push((view_id, ViewportBlitRenderer::new(&self.gpu, self.output_format)));
@@ -179,8 +196,8 @@ impl EditorCompositor {
             }
             if let Some(rt) = self.viewports.iter().find(|v| v.view_id == view_id) {
                 let target = me_render::FrameTarget { color: &rt.view, depth: Some(&rt.depth_view), size: [rt.width, rt.height], format: self.output_format };
-                let quads = self.canvas.quads(view_id);
-                let stats = self.scene_renderer.render_frame(scene, target, me_render::CanvasOverlay { quads, glyph_atlas: (!quads.is_empty()).then_some(&self.glyph_atlas) });
+                let primitives = self.canvas.primitives(view_id);
+                let stats = self.scene_renderer.render_frame_with_draws(scene, target, me_render::CanvasDraw { primitives, glyph_atlas: (!primitives.is_empty()).then_some(&self.glyph_atlas) });
                 if view_id == 2 { game_stats = Some(stats); }
                 if view_id == 0 && (overlay.show_grid || overlay.show_gizmos) {
                     let vp = scene.camera.proj * scene.camera.view;

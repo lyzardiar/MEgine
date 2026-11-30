@@ -400,6 +400,12 @@ python "$proof/verify-atlas.py" --bin "$proof/bin-c74d427" --candidate c74d427
 - 快速检查运行 `cargo test --locked --offline -p me-scene`，13 通过、0 失败。覆盖 v5 RON／归档往返、v2／v3／v4 读取、相机代际复用、删除撤销重做、快照恢复和跨场景复制。严格 Clippy 和架构检查通过，日志见 `tmp/docs-artifacts/testing-batches/canvas-render-modes/subtask_4517cf64/`。
 - 待在集成候选执行 `me-editor --nographics --verify-canvas-render-modes <输出目录>`，并用 Player 验证两种分辨率的像素、点击和 MissingCamera 副本。重点核对运行时相机选择、旋转裁剪、保存重开、源侧车字节和宿主复制入口。场景子任务随 Canvas 多模式整体计入批次。
 
+##### Canvas 多模式 Editor 制作与离屏验收（`subtask_ae39e02c`）
+
+- 变更范围为 `crates/me-editor/src/`。Inspector 和 Hierarchy 接入模式、Camera 绑定、失效修复、World 尺寸与子节点旋转。Scene 视口验证有向 RectTool 与独立相机预览，Game 视口按输入顺序同步内容槽、DPI 和出图相机。
+- Editor 离屏入口 `me-editor --nographics --verify-canvas-render-modes <输出目录>` 覆盖 M1–M12 的 Editor 场景。GPU 取样使用两个 Game 尺寸，核对 14 组颜色与命中、零尺寸及失焦取消、像素相机留边和 202px Inspector。保存重开核对 19 条 v5 场景记录及 133 字节侧车。证据和 `project/` 夹具位于 `tmp/docs-artifacts/testing-batches/canvas-render-modes/editor/`。
+- 待集成批次用 Player 核对两端采样、点击与 MissingCamera 回退，并在 Windows 原生窗口确认焦点、DPI 和 Dock 各项交互。重点风险为投影来源、DPI/尺寸事件顺序及诊断遮挡。Editor 子任务随 Canvas 多模式整体计入批次。
+
 ### B001 合并验证进度（2026-10-23）
 
 实现提交为 `4bf357b`、`9183cbf`、`a750f1b`；批次期间的解析性能修正、TCP测试夹具修正与验收脚本为同批补充，不增加任务数。原始证据位于 `tmp/docs-artifacts/testing-batches/B001/`；早期脚本库日志位于上一级 `B001-script-v8-tests.log`。原生编辑器报告为 `tmp/docs-artifacts/editor-performance-risk/b001-editor.json`，地形对照为 `tmp/docs-artifacts/frost-original-terrain/b001-booty-terrain.json`。
