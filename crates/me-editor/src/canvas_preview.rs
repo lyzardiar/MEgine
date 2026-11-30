@@ -109,6 +109,11 @@ impl CanvasPreview {
         if let Some(Ok(assets)) = &mut self.assets {
             for warning in assets.take_warnings() { state.log("WARN", warning); }
         }
+        if let Some(Some((_, width, height))) = scenes[1].as_deref()
+            && let Some(view) = paint.viewports.iter().find(|slot| slot.view_id == 2)
+        {
+            state.remember_game_view(crate::game_input::game_target_viewport(&app.world, view.rect, [*width, *height]));
+        }
         for (index, slot) in scenes.into_iter().enumerate() {
             let Some((scene, width, height)) = slot.and_then(Option::as_mut) else { continue };
             if index == 0 {
@@ -134,7 +139,7 @@ impl CanvasPreview {
             let resolve = |guid, path: &str, slice_id| self.textures.get(&(guid, slice_id)).and_then(|paths| paths.get(path)).and_then(|entry| entry.sprite.map(|sprite| sprite.texture));
             if id == 0 {
                 let local = me_ui::UiRect { x: 0.0, y: 0.0, ..view.rect };
-                let authoring = crate::rect_tool_projection::scene_view(&app.world, state, local, target, scene);
+                let authoring = crate::rect_tool_projection::scene_view(&mut app.world, state, local, target, scene);
                 let show_camera_planes = !state.scene_is_2d && authoring.camera.is_some()
                     && app.world.query::<&me_scene::UiCanvas>().iter(&app.world).any(|canvas| canvas.render_mode == me_scene::CanvasRenderMode::ScreenSpaceCamera);
                 if !show_camera_planes {
@@ -149,7 +154,7 @@ impl CanvasPreview {
                     if let Some(camera) = &mut without_camera_planes.camera { camera.visible_rect = [0; 4]; }
                     self.scene_runtime.layout_frame(&mut app.world, without_camera_planes);
                     self.scene_runtime.append_primitives(&app.world, resources.gpu, resources.atlas, resources.text, resolve, primitives);
-                    // A zero-visible reference view leaves only the unchanged Overlay suffix.
+                    // A zero-visible camera and disabled World preview leave the Overlay suffix.
                     let mut overlay_only = without_camera_planes;
                     overlay_only.world_preview = None;
                     self.overlay_scene_runtime.layout_frame(&mut app.world, overlay_only);
@@ -159,13 +164,6 @@ impl CanvasPreview {
                     self.camera_scene_runtime.layout_frame(&mut app.world, authoring);
                     crate::canvas_scene_camera::append(&self.camera_scene_runtime, &app.world, &mut resources, resolve, primitives);
                     primitives.extend(suffix);
-                }
-                let slot = authoring.viewport.window_slot;
-                let offset = [slot.x * *width as f32 / local.width.max(1.0), slot.y * *height as f32 / local.height.max(1.0)];
-                if slot != local {
-                    for prim in primitives.iter_mut() {
-                        if let OrderedPrimitive::Quad(quad) = prim { quad.offset_screen(offset); }
-                    }
                 }
                 tile_brush::overlay::append(app, state, view.rect, target, scene, primitives);
             } else {

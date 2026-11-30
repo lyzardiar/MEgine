@@ -1,7 +1,7 @@
 //! Layout and projection shared by Canvas drawing, hit testing and editing tools.
 
 use crate::canvas_layout::{CanvasAutoLayout, LayoutDiagnostic, LayoutDriver, LayoutElementFallback, LayoutGroupInfo, MeasuredGroup, authored_preferred_size};
-use crate::canvas_projection::{CanvasProjection, ScreenMap, axis_aligned, bounds, snap_to_screen};
+use crate::canvas_projection::{CanvasProjection, ScreenMap, bounds, paint_geometry};
 use crate::{CanvasControlDiagnostic, CanvasControlIssue};
 use bevy_ecs::prelude::*;
 use me_base::{Mat3, Mat4, Vec2, Vec3};
@@ -23,11 +23,13 @@ pub struct CanvasView {
     pub presented_camera: Option<Entity>,
     /// Optional Scene camera for editing World canvases independently of the Game binding.
     pub world_preview: Option<FrameCamera>,
+    /// Layout reference and independent Scene camera for Overlay authoring.
+    pub overlay_preview: Option<(CanvasViewport, Option<FrameCamera>)>,
 }
 
 impl CanvasView {
     pub fn new(id: u64, viewport: CanvasViewport, camera: Option<FrameCamera>) -> Self {
-        Self { id, viewport, camera, presented_camera: camera.and_then(|camera| camera.entity), world_preview: None }
+        Self { id, viewport, camera, presented_camera: camera.and_then(|camera| camera.entity), world_preview: None, overlay_preview: None }
     }
 
     pub fn from_extracted(id: u64, viewport: CanvasViewport, scene: &ExtractedScene, max_texture_side: u32) -> Self {
@@ -160,11 +162,16 @@ pub struct CanvasFrame {
     auto_layout: CanvasAutoLayout,
 }
 
+impl CanvasRoot {
+    pub(crate) fn is_projected_overlay(self) -> bool { self.mode == CanvasRenderMode::ScreenSpaceOverlay && self.projection.screen.is_none() }
+}
+
 impl CanvasFrame {
     pub fn view(&self) -> Option<CanvasView> { self.view }
     pub fn node(&self, entity: Entity) -> Option<&CanvasNode> { self.nodes.get(*self.node_indices.get(&entity)?) }
     pub fn root(&self, entity: Entity) -> Option<&CanvasRoot> { self.roots.iter().find(|root| root.entity == entity) }
     pub fn layout(&self, canvas: Entity) -> Option<CanvasLayout> { Some(self.root(canvas)?.layout) }
+    pub fn plane_to_clip(&self, canvas: Entity) -> Option<Mat4> { Some(self.root(canvas)?.projection.plane_to_clip) }
     pub fn clips(&self) -> &CanvasClip { &self.clips }
     pub fn diagnostics(&self) -> &[CanvasDiagnostic] { &self.diagnostics }
     pub fn layout_diagnostics(&self) -> &[LayoutDiagnostic] { &self.auto_layout.diagnostics }
@@ -217,7 +224,9 @@ impl CanvasFrame {
     }
 
     fn local_at(&self, node: &CanvasNode, target: [f32; 2], old_target: Option<[f32; 2]>, (plane, in_frustum): (Vec2, bool)) -> Option<CanvasLocalPoint> {
-        let projection = self.roots[node.root_index].projection;
+        let root = self.roots[node.root_index];
+        let projection = root.projection;
+        let in_frustum = in_frustum && (!root.is_projected_overlay() || root.local_rect.contains(plane));
         let local = node.local_from_plane?.transform_point2(plane);
         if !local.is_finite() { return None; }
         let (in_view, in_rect, in_clip) = if node.legacy {
@@ -326,7 +335,8 @@ impl CanvasFrame {
                     self.report(world, view.id, root.entity, entity, authored, CanvasIssue::InvalidCanvasTransform);
                     continue;
                 }
-                let legacy = branch.legacy && angle == 0.0;
+                let axis_aligned = branch.legacy && angle == 0.0;
+                let legacy = axis_aligned && !root.is_projected_overlay();
                 let slot = self.auto_layout.slots.get(&entity).map(|&(mut slot, _)| {
                     // Layout owns the slot and its size. A bound ScrollRect translates its content from that slot.
                     if let Some(rect) = authored_rect.filter(|_| scroll_contents.contains(&entity)) {
@@ -340,7 +350,7 @@ impl CanvasFrame {
                     (root.local_rect, root.local_rect, Mat3::IDENTITY),
                     |rect| place_node(branch, rect, angle, slot.unwrap_or_else(|| rect_spec(rect).solve(branch.parent_local))),
                 );
-                let logical_rect = if !legacy {
+                let logical_rect = if !axis_aligned {
                     placed
                 } else if let Some(slot) = slot {
                     // The legacy overlay's target conversion consumes root coordinates.
@@ -377,9 +387,10 @@ impl CanvasFrame {
                     let exact_target = (padded == Some(local_rect)).then_some(target_rect);
                     child.push_clip(&mut self.clips, root.projection, padded, paint_to_plane, exact_target, mask.is_none());
                 }
+                child.legacy = axis_aligned;
                 self.node_indices.insert(entity, self.nodes.len());
                 self.nodes.push(CanvasNode {
-                    entity, canvas: root.entity, logical_rect, parent_rect: if legacy { branch.parent_logical } else { branch.parent_local }, parent_local_rect: branch.parent_local,
+                    entity, canvas: root.entity, logical_rect, parent_rect: if axis_aligned { branch.parent_logical } else { branch.parent_local }, parent_local_rect: branch.parent_local,
                     target_rect, clip, clip_chain: branch.chain, children_clip_chain: child.chain, children_clipped_out: child.clipped_out,
                     clipped_out: branch.clipped_out,
                     local_rect, plane_from_parent: branch.plane_from_parent, plane_from_local,
@@ -417,9 +428,12 @@ fn prepare_root(world: &World, hierarchy: &CanvasHierarchy, view: CanvasView, en
     let target_size = viewport.target_size;
     let mode = canvas.render_mode;
     let (layout, local_rect, projection, depth) = if mode == CanvasRenderMode::ScreenSpaceOverlay {
-        let layout = canvas_layout(world, entity, viewport);
+        let layout = canvas_layout(world, entity, view.overlay_preview.map_or(viewport, |(reference, _)| reference));
         let screen = ScreenMap { rect: viewport.target_rect(), size: valid_size(layout.logical_size)? };
-        (layout, layout.root(), CanvasProjection::overlay(target_size, screen), 0.0)
+        let projection = if let Some((reference, camera)) = view.overlay_preview {
+            CanvasProjection::scene_overlay(target_size, camera.ok_or(CanvasIssue::InvalidProjection)?, reference, screen.size).ok_or(CanvasIssue::InvalidProjection)?
+        } else { CanvasProjection::overlay(target_size, screen) };
+        (layout, layout.root(), projection, 0.0)
     } else {
         let camera = match view.world_preview {
             Some(camera) if mode == CanvasRenderMode::WorldSpace => camera,
@@ -522,27 +536,6 @@ fn place_node(branch: Branch, rect: &RectTransform, angle: f32, placed: CanvasRe
     (local_rect, placed, branch.plane_from_parent * Mat3::from_scale_angle_translation(Vec2::ONE, angle.to_radians(), origin))
 }
 
-fn paint_geometry(root: CanvasRoot, authored: UiCanvas, local: CanvasRect, logical: CanvasRect, plane_from_local: Mat3, legacy: bool) -> (Mat3, UiRect) {
-    let screen = root.projection.screen;
-    if legacy {
-        let rect = root.layout.to_target(logical, authored.pixel_perfect);
-        let screen = screen.unwrap();
-        let local_size = local.size();
-        if local_size.min_element() <= 0.0 { return (plane_from_local, rect); }
-        let min = screen.to_plane(Vec2::new(rect.x, rect.y + rect.height));
-        let max = screen.to_plane(Vec2::new(rect.x + rect.width, rect.y));
-        let scale = (max - min) / local_size;
-        let transform = Mat3::from_scale_angle_translation(scale, 0.0, min - scale * Vec2::from_array(local.min));
-        (transform, rect)
-    } else {
-        let transform = if let Some(screen) = screen && authored.pixel_perfect && axis_aligned(plane_from_local) {
-            snap_to_screen(local, plane_from_local, screen)
-        } else { plane_from_local };
-        let rect = bounds(local, |p| root.projection.project(transform.transform_point2(p))).unwrap_or_default();
-        (transform, rect)
-    }
-}
-
 pub(crate) struct CanvasHierarchy {
     children: HashMap<Entity, Vec<Child>>,
     active_preorder: Vec<Entity>,
@@ -583,6 +576,11 @@ impl CanvasHierarchy {
         }
         Self { children, active_preorder, active }
     }
+}
+
+/// The first active Overlay in hierarchy order, including inherited activation.
+pub fn first_active_overlay(world: &mut World) -> Option<Entity> {
+    CanvasHierarchy::extract(world).active_preorder.into_iter().find(|entity| world.get::<UiCanvas>(*entity).is_some_and(|canvas| canvas.render_mode == CanvasRenderMode::ScreenSpaceOverlay))
 }
 
 /// Resolve authored Canvas scaling for a viewport, independently of runtime activation.

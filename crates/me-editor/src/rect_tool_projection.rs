@@ -3,28 +3,31 @@
 use crate::canvas_scene_camera::CameraCanvasPlane;
 use crate::game_input::game_viewport_metrics;
 use crate::state::EditorState;
-use me_base::Vec2;
+use me_base::{Mat4, Vec2, Vec3};
 use me_ecs::{Entity, World};
 use me_render::ExtractedScene;
-use me_scene::{CanvasRenderMode, RectTransform, UiCanvas};
 use me_ui::rect_layout::CanvasRect;
 use me_ui::UiRect;
 use me_ui_bridge::{CanvasFrame, CanvasView, CanvasViewport};
 
-pub(crate) fn scene_view(world: &World, state: &EditorState, slot: UiRect, target: [u32; 2], scene: &ExtractedScene) -> CanvasView {
-    let legacy = state.scene_is_2d && world.archetypes().iter().flat_map(|a| a.entities()).all(|e| {
-        world.get::<UiCanvas>(e.id()).is_none_or(|c| c.render_mode == CanvasRenderMode::ScreenSpaceOverlay)
-            && world.get::<RectTransform>(e.id()).is_none_or(|r| r.rotation_degrees == 0.0)
-    });
-    if legacy {
-        let (bounds, viewport) = crate::rect_tool::scene_canvas_viewport(state, slot, target);
-        return CanvasView::new(0, CanvasViewport { window_slot: bounds, ..viewport }, None);
-    }
+pub(crate) fn scene_view(world: &mut World, state: &EditorState, slot: UiRect, target: [u32; 2], scene: &ExtractedScene) -> CanvasView {
+    let reference = state.canvas_reference(world);
     let limit = game_viewport_metrics(world).texture_limit;
     let viewport = CanvasViewport { window_slot: slot, target_size: target, dpi_scale: 1.0 };
     let game = world.resource::<ExtractedScene>();
     let mut view = CanvasView::from_extracted(0, viewport, game, limit);
     view.world_preview = scene.frame_camera(target, limit);
+    let overlay_camera = view.world_preview.map(|mut camera| {
+        if state.scene_is_2d {
+            // The texture is rounded or clamped independently of the Scene UI slot.
+            let render_aspect = (target[0] as f32 / target[1] as f32).max(0.05);
+            let scale_x = render_aspect / (slot.width / slot.height);
+            camera.view_proj = Mat4::from_scale(Vec3::new(scale_x, 1.0, 1.0)) * camera.view_proj;
+            camera.inv_view_proj *= Mat4::from_scale(Vec3::new(scale_x.recip(), 1.0, 1.0));
+        }
+        camera
+    });
+    view.overlay_preview = Some((reference, overlay_camera));
     view
 }
 
@@ -86,3 +89,6 @@ pub(crate) fn rotation_handle(frame: &CanvasFrame, entity: Entity, rect: CanvasR
 pub(crate) fn corners(rect: CanvasRect) -> [[f32; 2]; 4] {
     [rect_point(rect, -1, 1), rect_point(rect, 1, 1), rect_point(rect, 1, -1), rect_point(rect, -1, -1)]
 }
+
+#[cfg(test)]
+mod tests;

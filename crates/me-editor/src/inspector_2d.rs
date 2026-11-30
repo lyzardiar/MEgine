@@ -248,17 +248,9 @@ pub(crate) fn finalize_rect_clamp(tree: &mut UiTree, app: &App, state: &EditorSt
     let Some(rect) = app.world.get::<RectTransform>(entity).copied() else { return false };
     let [Some(horizontal), Some(vertical)] = [node_named(tree, "RectHorizontalFields"), node_named(tree, "RectVerticalFields")] else { return false };
 
-    let find_rect = |id| crate::workspace::find_rect(tree, id);
-    let viewport = if let Some(scene) = find_rect("scene_view").filter(|_| state.scene_is_2d) {
-        crate::rect_tool::scene_canvas_viewport(state, scene, crate::viewport_dimensions(&app.world, [scene.width, scene.height])).1
-    } else if let Some(game) = find_rect("game_view") {
-        let size = [game.width, game.height];
-        let target = crate::game_input::game_viewport_dimensions(&app.world, size);
-        crate::game_input::game_canvas_viewport(&app.world, size, target)
-    } else {
-        CanvasViewport::from_target(1920, 1080, 1.0)
-    };
-    let parent = inspector_parent_rect(&app.world, entity, viewport);
+    let frame = app.world.resource::<me_ui_bridge::CanvasRuntime>().frame();
+    let viewport = frame.view().map_or(CanvasViewport::from_target(1280, 720, 1.0), |view| view.viewport);
+    let parent = frame.node(entity).map(|node| node.parent_local_rect).or_else(|| inspector_parent_rect(&app.world, entity, viewport));
     let raw_size = parent.map_or(rect.size_delta, |parent| me_ui_bridge::rect_spec(&rect).unclamped_size(parent));
     let mut changed = false;
     for (axis, body) in [horizontal, vertical].into_iter().enumerate() {
