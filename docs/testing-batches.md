@@ -2887,3 +2887,21 @@ npm.cmd run check:asset-meta
 - `cargo test --offline --locked -q -p me-render --lib particle_2d_assets` 通过 3 项。GPU 离屏定向读回检查 Sprite／图集回退、保序 Quad、Alpha／Additive 混合和不可见粒子容量统计。 `cargo test --offline --locked -q -p me-scene -p me-editor particle -- --test-threads=1` 通过 21 项，覆盖固定步内层级序更新、非法和同值编辑无脏标记及历史副作用、曲线草稿一次 Apply 与撤销、窄栏输入、暂停/单步/Restart、Scrub 和真实 Editor Play/Stop 入口的 F0 启动及编辑预览恢复（F2、种子 7、3 个 Quad）。合计 45 通过、0 失败。
 - `cargo check --offline --locked -q -p me-vfx -p me-editor -p me-player --message-format=short`、`python scripts/check-arch.py`（22 crate、0 错、14 个文件尺寸软告警）与 `git diff --check 266ba95 f19c0db` 通过。本地证据 `tmp/docs-artifacts/testing-batches/task-a0b0b69f/`。
 - 已提交内核和编辑预览，待既有后续任务完成双端验收。后续从 `ParticlePlugin2D` 与 `initialize_particle_simulation_2d` 接入 Player，使用 `ParticleRuntime2D::simulation` 和 `particle_2d_assets` 接入 Game/Player 绘制。场景、Prefab 与导出归档、双端固定帧像素对齐及原生桌面走查均进入后续集成验证。重点风险为固定时钟顺序、版本归档和实际输出色空间。
+
+## 2D 光照、Sprite 硬阴影与编辑入口（`task_21c2b121`）
+
+- 固定 Release 候选 `965faf9f5996e8d9b05f36fd68a26dbf6afd5855`，基线 `10997f0bbc1160768e31614b3cda51c2739b8f99`。GPU、渲染、场景、Editor 和夹具子项并入本功能统一结算。范围为 `crates/me-base/src/shadow_2d*`、`crates/me-gpu/src/{lightmap_2d,ordered_quad}*`、`crates/me-render/src/{extract_lighting_2d,lighting_2d,lighting_frame_2d,lighting_frame_debug,frame_2d,tilemap}*`、`crates/me-scene/src/{format,transaction,tilemap_physics}*`、`crates/me-editor/src/{lighting_2d*,inspector_lighting_2d,inspector_tilemap,compositor,headless_lighting_2d*}`、`assets/lighting-2d-mvp/` 与 `scripts/verify-lighting-2d.py`。
+- 场景显式保存写出 v12／`MSCENE12`。v2–v11 归档读取覆盖开启前零光原色。真实 v11 夹具 `crates/me-scene/tests/fixtures/legacy-v11.bin` 来自基线写入器与原版脚本样例，SHA-256 为 `7ad44661c737b77df1773cbef6a072a5107539273eb0daf5751d7bfabaa7f56f`。校验脚本槽 1／2、字段与实体引用重绑、打开时文档及归档字节不变、保存重开与侧车字节保留。创建 Redo 保留作者 ID，删除 Undo 恢复光照组件和选中态。
+- Windows Release 构建通过，采用 AMD Radeon RX 6800 XT／Vulkan。双端验收 **39 通过、0 失败、0 跳过**，其中 Editor 16 项。六个基础变体覆盖十点表，三种 Canvas 在零强度环境保持标准色。跨块实心格阴影在接缝两侧均为 RGB 137，墙面仍为红色。源图和烘焙页绑定、透明边缘、4× 像素块、3× 黑边及 Overlay 均通过。Frame Debugger 的 Main 捕获含 3 个 HDR 光图片段、1 个模板事件和 1 个点光累加事件，全关光源时光图事件为 0。
+- 旧 Canvas、旧图集、v11 脚本场景与默认 3D 逐字节匹配基线。真实旧版 JSON `assets/pbr-showcase/scenes/Calibration.mscene` 额外比对 320×180 全帧，57,600 像素一致。Editor `--verify-script-lifecycle` 通过槽、字段、引用、侧车保存与 Play／Stop 回归。定向测试 **132 通过、0 失败**，包括场景 82、基础几何 10、GPU 光图 4、共享渲染 10、Frame Debugger 3、Tilemap 保序流 1、Editor 光照 6、粒子编辑预览回归 16。
+- `World2dDraw` 组默认保持原色，后续生产者可在源实体设置 `LightMode2D::Lit`，按保序组的层序取样。`TilemapShadowOutlines2D` 接收按块修订的轮廓发布，保留镜像绕序、孔洞和实心区域。静态检查通过 `git diff --check`、`python scripts/check-arch.py`（22 crate，0 错误，14 个既有文件尺寸软告警）、`npm run check:asset-meta` 及固定夹具的 6 组侧车配对。
+- Release SHA-256 按 Editor／Player／CLI／基线 Player 顺序为 `f13da68c28b075b3abdffcce0ed34d393a1306a45983b9fb0c27cbf3c053204b`、`6411043fe4fce693a7dff2afd69eff130c8e81a56d55959763e6061e9377ebfd`、`328d62c560f6589713f2f5813939ed31cf41af4f218aace1bd1c07eeae6e0247`、`a0a3857665a3dfea4dc06df693fda38bc1cf66b2a358af5d368316c186041a4e`。运行时报告路径为 `tmp/docs-artifacts/testing-batches/lighting-2d/run-829881a43588434884d1d2d9299860f8/summary.json`，临时构建和抓图随工作树回收。
+
+```powershell
+cargo build --offline --locked --release -p me-editor -p me-player -p me-cli
+python scripts/verify-lighting-2d.py --bin-dir target/release --baseline-player <基线工作树的-me-player.exe>
+cargo test --offline --locked -q -p me-scene --lib -- --test-threads=1
+cargo test --offline --locked -q -p me-editor lighting_2d -- --include-ignored --test-threads=1
+```
+
+状态为已提交及定向双端验收完成。物理鼠标拖拽、桌面视觉和其他 GPU 适配器留待原生批次，风险集中在驱动与真实输入差异。
