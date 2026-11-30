@@ -347,6 +347,27 @@ cargo build --locked --offline --release -p me-editor -p me-player
 & target/release/me-player.exe --project "$proof/editor/project" --scene assets/canvas-2d-mvp/scenes/Main.mscene.ron --width 1024 --height 768 --simulate-click '626,713' --headless-capture "$proof/player-1024x768.png"
 ```
 
+##### Sprite 图集、切片与像素相机（`task_ca428ff9`）
+
+实现候选 `3007ddb4bf490169f9f818d1b7476aaf7d83317a`。新增图集页确定性烘焙、原子发布与按条目回退，场景用源 GUID 和稳定子图 ID 引用。世界 Sprite 与 Canvas Image 共用九宫分块及采样边界规则。Editor 的 Sprite Editor、Project Inspector 和 Game 接入图集、切片及像素相机，Player 复用世界整数合成，Canvas 仍使用输出槽布局与命中。场景写入 v4，兼容 v2／v3 RON 与冻结归档。实现分布在 `crates/me-{asset,base,cli,editor,gpu,player,render,scene,ui-bridge}/`，固定夹具及 9 组资产侧车位于 [assets/sprite-atlas-pixel-perfect](../assets/sprite-atlas-pixel-perfect/README.md)。本项为独立功能，批次 6 累计 **2/3**。
+
+| 检查 | 结果 |
+| --- | --- |
+| 编译、迁移与几何 | Release Editor／CLI／Player 构建通过。资产、基础几何、Editor、场景与 Canvas Bridge 定向测试及三组 GPU 集成测试合计 **42 通过、0 失败、1 忽略**。严格 Clippy 通过，架构检查 19 个 crate、0 错、8 条文件行数提示。 |
+| Editor 制作与保存 | 用正常菜单创建图集及侧车、添加目录、Pack 并重新加载。Sprite Editor 应用切片改名，保留 GUID、ID 和矩形。两类组件的子图引用与绘制模式保存重开，覆盖撤销／重做，以及相机编辑、Play／Pause／Stop。 |
+| 图集烘焙与故障 | 两次冷烘焙与热烘焙的三页清单和载荷哈希一致。实际纹理页提交为 `0→1→0`，Quad 数为 `1→1→9`。图集、散图与缺页回退截图逐像素一致。源图连同侧车移动后仍命中原 GUID 与内容键。无效 Padding 拒绝发布且旧缓存哈希一致，删除引用切片后 Player 返回非零并诊断原键。 |
+| Editor／Player 画面与输入 | 960×540、1280×720、1025×769 和 240×135 的世界采样区逐像素一致。倍率依次为 3、4、3、1，后两项验证奇数留边及 1:1 居中裁切。Editor 另以模拟 150% DPI 和 Render Scale 1.25 验证。世界 Sprite 和 Canvas Image 的 31×21 Tiled 区块在两端一致，四角和尾块采样通过。世界黑边上的 HUD 点击命中，按钮外点按保持原画面。 |
+| 旧 Canvas 回归 | `--verify-canvas-editor` 退出 0。以固定旧 Player 加载同一 v3 保存副本作对照，1280×720 与 1024×768 单击后的输出 RGBA 逐像素一致。 |
+
+在仓库根目录执行。候选在 AMD Radeon RX 6800 XT／Vulkan 上后台运行，冻结的 Release EXE 位于 `tmp/docs-artifacts/task_ca428ff9/bin/`。脚本使用 Pillow，旧 Canvas 对照复用 `tmp/docs-artifacts/task_fe2879b3/bin/me-player.exe` 与 `tmp/docs-artifacts/task_e0f2a180/editor/project`。
+
+```powershell
+cargo build --locked --offline --release -p me-editor -p me-player -p me-cli
+python tmp/docs-artifacts/task_ca428ff9/verify-release.py
+```
+
+`tmp/docs-artifacts/task_ca428ff9/final/integration.json` 记录候选、三个 EXE 的 SHA-256、23 条命令及退出码、缓存哈希、实际页绑定与像素断言。原始截图及日志与清单同目录，定向测试和架构日志位于 `tmp/docs-artifacts/testing-batches/sprite-atlas-pixel-perfect/`。本任务后台定向验收通过。批次继续跟踪完整 UE 故障矩阵、窄栏与键盘焦点、原生拖拽及跨屏 DPI、其他适配器。
+
 ### B001 合并验证进度（2026-10-23）
 
 实现提交为 `4bf357b`、`9183cbf`、`a750f1b`；批次期间的解析性能修正、TCP测试夹具修正与验收脚本为同批补充，不增加任务数。原始证据位于 `tmp/docs-artifacts/testing-batches/B001/`；早期脚本库日志位于上一级 `B001-script-v8-tests.log`。原生编辑器报告为 `tmp/docs-artifacts/editor-performance-risk/b001-editor.json`，地形对照为 `tmp/docs-artifacts/frost-original-terrain/b001-booty-terrain.json`。
