@@ -16,7 +16,7 @@ use me_physics::PhysicsSettings2D;
 use rkyv::{Archive, Deserialize};
 
 #[derive(Archive, Deserialize)]
-struct CanvasV13 {
+pub(super) struct CanvasV13 {
     render_mode: RenderModeV5,
     sorting_order: i32,
     pixel_perfect: bool,
@@ -54,7 +54,7 @@ enum NavigationModeV13 {
 }
 
 #[derive(Archive, Deserialize)]
-struct NavigationV13 {
+pub(super) struct NavigationV13 {
     mode: NavigationModeV13,
     select_on_up: CameraBindingV5,
     select_on_down: CameraBindingV5,
@@ -90,7 +90,7 @@ enum ClickBindingV13 {
 }
 
 #[derive(Archive, Deserialize)]
-struct ButtonV13 {
+pub(super) struct ButtonV13 {
     interactable: bool,
     normal_color: [f32; 4],
     hovered_color: [f32; 4],
@@ -176,7 +176,7 @@ impl From<EntityV13> for EntityRecord {
             ui_rect_mask_2d: entity.ui_rect_mask_2d.map(Into::into), ui_scroll_rect: entity.ui_scroll_rect.map(Into::into), ui_input_field: entity.ui_input_field.map(Into::into),
             scripts: entity.scripts.into_iter().map(Into::into).collect(), scripts_next_slot_id: entity.scripts_next_slot_id,
             light_2d: entity.light_2d.map(Into::into), shadow_caster_2d: entity.shadow_caster_2d.map(Into::into),
-            ui_navigation: entity.ui_navigation.map(Into::into), particle_system_2d: None,
+            ui_navigation: entity.ui_navigation.map(Into::into), particle_system_2d: None, content_size_fitter: None,
         }
     }
 }
