@@ -1,0 +1,55 @@
+(
+    schema_version: 20,
+    name: "S1_CrossLayer",
+    entities: [
+        (
+            stable_id: 1, name: "MainCamera2D", tag: "MainCamera", parent_id: None, sibling_index: 0,
+            translation: (0.0, 0.0, 10.0), rotation: (0.0, 0.0, 0.0, 1.0), scale: (1.0, 1.0, 1.0),
+            camera: Some((
+                projection: Orthographic, orthographic_size: 3.0, clear_flags: SolidColor,
+                clear_color: (0.0, 0.0, 0.0, 1.0), fov_y_degrees: 60.0, near: 0.1, far: 100.0, active: true,
+            )),
+        ),
+        (
+            stable_id: 2, name: "BgProp", tag: "", parent_id: None, sibling_index: 1,
+            translation: (-0.75, 0.0, 0.0), rotation: (0.0, 0.0, 0.0, 1.0), scale: (1.0, 1.0, 1.0),
+            sprite: Some((
+                sprite_guid: Some(((83, 71, 50, 68, 174, 91, 74, 129, 150, 42, 199, 18, 88, 204, 0, 1))), sprite_path: "assets/sprite-sorting-group/Textures/Atlas/AtlasSprites.png",
+                sprite_slice_id: 3, draw_mode: Simple, color: (1.0, 1.0, 1.0, 1.0),
+                sorting_layer: "Background", order_in_layer: 99,
+            )),
+        ),
+        (
+            stable_id: 3, name: "HeroGroup", tag: "", parent_id: None, sibling_index: 2,
+            translation: (0.0, 0.0, 0.0), rotation: (0.0, 0.0, 0.0, 1.0), scale: (1.0, 1.0, 1.0),
+            sorting_group: Some((enabled: true, sorting_layer: "Gameplay", order_in_layer: 0, sort_at_root: false)),
+        ),
+        (
+            stable_id: 4, name: "Cloak", tag: "", parent_id: Some(3), sibling_index: 0,
+            translation: (-0.25, 0.0, 0.0), rotation: (0.0, 0.0, 0.0, 1.0), scale: (1.0, 1.0, 1.0),
+            sprite: Some((
+                sprite_guid: Some(((83, 71, 50, 68, 174, 91, 74, 129, 150, 42, 199, 18, 88, 204, 0, 1))), sprite_path: "assets/sprite-sorting-group/Textures/Atlas/AtlasSprites.png",
+                sprite_slice_id: 1, draw_mode: Simple, color: (1.0, 1.0, 1.0, 1.0),
+                sorting_layer: "Background", order_in_layer: -50,
+            )),
+        ),
+        (
+            stable_id: 5, name: "Armor", tag: "", parent_id: Some(3), sibling_index: 1,
+            translation: (0.25, 0.0, 0.0), rotation: (0.0, 0.0, 0.0, 1.0), scale: (1.0, 1.0, 1.0),
+            sprite: Some((
+                sprite_guid: Some(((83, 71, 50, 68, 174, 91, 74, 129, 150, 42, 199, 18, 88, 204, 0, 1))), sprite_path: "assets/sprite-sorting-group/Textures/Atlas/AtlasSprites.png",
+                sprite_slice_id: 2, draw_mode: Simple, color: (1.0, 1.0, 1.0, 1.0),
+                sorting_layer: "Foreground", order_in_layer: 50,
+            )),
+        ),
+        (
+            stable_id: 6, name: "FgObstruction", tag: "", parent_id: None, sibling_index: 3,
+            translation: (0.75, 0.0, 0.0), rotation: (0.0, 0.0, 0.0, 1.0), scale: (1.0, 1.0, 1.0),
+            sprite: Some((
+                sprite_guid: Some(((83, 71, 50, 68, 174, 91, 74, 129, 150, 42, 199, 18, 88, 204, 0, 1))), sprite_path: "assets/sprite-sorting-group/Textures/Atlas/AtlasSprites.png",
+                sprite_slice_id: 4, draw_mode: Simple, color: (1.0, 1.0, 1.0, 1.0),
+                sorting_layer: "Gameplay", order_in_layer: 1,
+            )),
+        ),
+    ],
+)

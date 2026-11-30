@@ -31,6 +31,8 @@ mod focus_nav;
 mod modes;
 mod physics;
 mod rule_tile;
+#[path = "headless_sorting_group_evidence.rs"]
+mod sorting_group;
 mod tilemap;
 
 const DIMENSIONS: [u32; 2] = [1600, 900];
@@ -39,6 +41,13 @@ const TEXT: &str = "Status_CounterText";
 const CRATE: &str = "Sprite_Crate";
 
 pub(crate) fn run_if_requested(args: &[String]) -> bool {
+    if let Some(result) = sorting_group::run_if_requested(args) {
+        if let Err(error) = result {
+            eprintln!("Sorting Group Editor: {error}");
+            std::process::exit(1);
+        }
+        return true;
+    }
     if let Some(index) = args.iter().position(|arg| arg == "--verify-canvas-group") { return canvas_group::run(args, index); }
     if let Some(index) = args.iter().position(|arg| arg == "--verify-canvas-content-fit") {
         assert!(args.iter().any(|arg| arg == "--nographics"), "--verify-canvas-content-fit requires --nographics");

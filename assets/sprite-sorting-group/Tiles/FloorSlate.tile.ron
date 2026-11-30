@@ -1,0 +1,6 @@
+(
+    version: 1,
+    sprite_guid: ((83, 71, 50, 68, 174, 91, 74, 129, 150, 42, 199, 18, 88, 204, 0, 1)), sprite_slice_id: 6,
+    sprite_path: "assets/sprite-sorting-group/Textures/Atlas/AtlasSprites.png",
+    tint: (1.0, 1.0, 1.0, 1.0), collision: None,
+)
