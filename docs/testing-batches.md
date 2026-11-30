@@ -3403,3 +3403,38 @@ $env:ME_HUB_VERIFY_CANDIDATE = 'd9926fc836488532a15278a67c844a0eabe72804'
     3. **无边框实拖与边缘缩放（`DESK-HUB-02`，代码＋离屏四档断点已验，待独立桌面会话实拖）**：`window.rs` 已接线 `HubDragTitle` 拖移、`5.0 * scale_factor` 八向边缘 `drag_resize_window` 及 `640×480` 最小内尺寸限制，离屏已验 `1120×720`～`640×480` 布局；真实鼠标拖拽移动与连续缩边至 `640×480` 下限待独立桌面会话确认。
     4. **跨屏动态 DPI 切换（`DESK-HUB-03`，`150% DPI` 离屏已验，待多屏独立桌面会话实测）**：当前主机仅单屏 `3840×2160`；离屏已验 `1260×900 @ 1.5 DPI` 逻辑断点、状态栏悬停与物理滚轮分区，跨 `100% ↔ 150% / 200%` 双屏拖移触发 `WindowEvent::ScaleFactorChanged` 重配表面待多屏独立桌面会话验证。
     5. **系统中文 IME（`DESK-HUB-04`，合成预编辑与中文路径已验，待独立桌面会话实测）**：`window.rs` 已启用 `set_ime_allowed(true)` 并处理 `Ime::Preedit / Commit / Disabled`（`input.rs` 在 `ime.composing` 期间屏蔽非 `Tab` 快捷键），离屏已验中文空格输入与预编辑渲染；真实微软拼音候选窗定位、选词提交及 `Esc` 取消预编辑不误关弹窗待独立桌面会话验证（桌面复现入口：`target/debug/me-hub.exe --state-dir tmp/docs-artifacts/hub-desktop-check`）。本条为视觉与交互复验回执记录，不新增功能批次计数（批次 11 保持 `3/3` 已通过）。
+
+## v2 批次 12 · 原创横版样例《萤石矿脉》（`task_7ec1ce7d`）
+
+本项为一个功能，批次 12 累计 **1/3**。样例实现提交 `5daad89`，固定 Release 候选 `54ef5c7514c8b92b4059683530f0674b4a00e4ec`。合入原创资产、双场景、三份玩法脚本及双端准出入口，沿用现有 Rust 依赖。变更位于 `assets/canvas-platformer-sample/`、`crates/me-{physics,scene,script,ui-bridge,editor,player}/`、`scripts/verify-canvas-platformer-sample.py` 和 [正式规格](designs/canvas-platformer-sample.md)。界面走查按[已验收 UE](designs/canvas-platformer-sample-ue.md)执行。
+
+**即时后台验证通过。** 固定候选干净检出，Editor／Cook／Player 以同一代码候选构建。验证脚本的 9 个子进程均退出 0，双端基准内的提交及三端 SHA-256 均与脚本独立计算一致。架构检查通过，资产侧车检查零错误，16 对样例资产与侧车入库，场景与纹理重生成一致。Cook 验证单张 sRGB 图集页和 19 个切片。
+
+- Editor 后台 44 项通过、0 失败。覆盖键盘／手柄通关、跳跃碰撞与动画、拾取和充能、背包格间命中与滚动、窄窗布局、调光与硬阴影、暂停恢复、局内重开、保存重开和 Play／Stop 的快照、选择、脏标记及 Undo／Redo 还原。设置抬升暗场砖面亮度 `16.651`，顶栏前景 RGB 零变化。Player 的 `Main` 使用同一 Canvas 路由分别完成键盘和手柄通关。
+- `BenchmarkRun` 的 `F0／F75／F115／F210` 四帧均通过。坐标最大差为 `0`，UI、动画、拾取、光照与终态一致。四帧不同 RGB 像素数 `0／0／0／1056`，最大通道差 `0／0／0／1`，满足 `≤ 1`。`F115 x=1.125028` 时第 2 枚水晶已拾取，`F119 x=1.425028` 进入规格原坐标区间 `[1.4, 2.0]`。校核保留 4.5 m/s 与 60 Hz 固定步。
+
+**硬件 GPU 准出通过。** `AMD Radeon RX 6800 XT`／`Vulkan`，`is_software=false`，支持 bindless 与 GPU 时间戳。宿主 Windows `10.0.19045`、Intel(R) Core(TM) Ultra 7 265K、20 逻辑核、68044128256 字节内存。两端固定 `2560×1440 Rgba8UnormSrgb` 离屏目标，8× 像素相机，预热 120 帧、采样 600 帧，每帧等待 GPU 完成，F240～F360 的 121 帧均绘制完整背包。GPU Pass 时间戳各覆盖 600 帧，原始值见两份报告。
+
+| 准出项 | Editor | Player | 门槛 |
+| --- | ---: | ---: | --- |
+| 平均 FPS | 729.585 | 865.987 | ≥ 240，两端通过 |
+| 平均帧耗时 ms | 1.371 | 1.155 | ≤ 4.167，两端通过 |
+| P50 ms | 1.364 | 1.129 | ≤ 4.167，两端通过 |
+| P95 ms | 1.676 | 1.398 | Editor ≤ 6.00，Player ≤ 5.50，两端通过 |
+| P99 ms | 1.838 | 1.538 | 记录 |
+| 世界 DrawCall 最大值 | 7 | 7 | ≤ 8，两端通过 |
+| 稳态瓦片块重上传 | 0 | 0 | = 0，两端通过 |
+| Canvas DrawCall／顶点数最大值 | 1／1380 | 1／1380 | 记录 |
+| 通关终帧平均亮度 | 40.131 | 40.131 | > 8，两端通过 |
+| 脚本故障槽 | 0 | 0 | = 0，两端通过 |
+
+`PS-12` 留待独立 Windows 桌面会话。范围包括物理 Xbox／DualSense 与鼠标键盘、`Alt+Tab` 和最小化、跨屏混合 DPI、窗口化 Immediate 帧率与呈现、人工视觉走查。其他 GPU／后端沿用批次待测队列。以上性能结论覆盖本机 Vulkan 离屏路径。
+
+在仓库根目录复现：
+
+```powershell
+cargo build --locked --release -p me-cli -p me-editor -p me-player
+python scripts/verify-canvas-platformer-sample.py
+```
+
+本地证据 `tmp/docs-artifacts/testing-batches/canvas-platformer-sample/task_7ec1ce7d/fixed-54ef5c7/` 中，`summary.json` 含复现命令、退出码、三端指纹与四帧对账，`editor/verify-platformer-sample.json` 保存功能断言，两端各有 `bench-1440p.txt`、终态与关键帧。集中批次待达到 3/3 后执行。
