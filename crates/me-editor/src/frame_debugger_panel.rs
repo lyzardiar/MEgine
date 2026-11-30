@@ -258,7 +258,7 @@ fn preview(tree: &mut UiTree, parent: UiNodeId, state: &EditorState, report: &Re
     tree.add_child(pane, viewport);
     let footer = bar(tree, pane, "FdPreviewPane::Meta", 24.0, pk::ZEBRA);
     if let Some(a) = fd.attachment(fd.options.attachment) {
-        caption(tree, footer, "FdPreviewPane::Meta::Label", &format!("Target: {} · {}×{} · {:?} · {}", a.name, a.size[0], a.size[1], a.format, a.color_note), pk::MUTED, None, FontKind::Sans);
+        caption(tree, footer, "FdPreviewPane::Meta::Label", &format!("Target: {} · {}×{} · {} · {}", a.name, a.size[0], a.size[1], a.format, a.color_note), pk::MUTED, None, FontKind::Sans);
     }
 }
 
@@ -276,7 +276,7 @@ fn details(tree: &mut UiTree, parent: UiNodeId, state: &EditorState, app: &App, 
         format!("Pass GPU Time: {timing}"), format!("Event CPU Encode: {:.1} µs", event.cpu_us), "WGPU timestamps measure RenderPass boundaries.".into()];
     let mut pipeline = vec![format!("Pipeline: {}", event.pipeline)];
     pipeline.extend(event.pipeline_state.iter().cloned());
-    let attach = |kind| fd.attachment(kind).map(|a| format!("{}×{} {:?}", a.size[0], a.size[1], a.format));
+    let attach = |kind| fd.attachment(kind).map(|a| format!("{}×{} {}", a.size[0], a.size[1], a.format));
     if let Some(size) = attach(fd.options.attachment) { pipeline.push(format!("Target: {size}")); }
     let mut graph = vec![format!("Reads: {}", list(&pass.reads)), format!("Writes: {}", list(&pass.writes)), format!("Bindings: {}", list(&event.bindings))];
     graph.push(format!("Attachments: {}", [Attachment::Color, Attachment::Depth].into_iter().filter(|&kind| fd.attachment(kind).is_some())

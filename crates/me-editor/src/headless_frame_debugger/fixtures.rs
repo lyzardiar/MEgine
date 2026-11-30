@@ -1,5 +1,5 @@
 use super::*;
-use crate::tool_state::frame_debugger_actions::{AttachmentInfo, Report, Target, Timing};
+use crate::tool_state::frame_debugger_actions::{Report, Target, Timing};
 use serde::Serialize;
 use std::ops::Range;
 
@@ -161,94 +161,13 @@ fn accept_report(editor: &Editor, report: &Report, path: &Path) -> Result<EventO
         Timing::Disabled => caps.timestamp_query_disabled_by_config && report.passes.iter().all(|p| p.gpu_ms.is_none()),
     };
     require(timing_ok, "GPU timing report is inconsistent with real adapter/flag state")?;
-    write_ron(path, &ReportFile::from_editor(report))?;
+    let shared = editor.state.tools.frame_dbg.session.as_ref().and_then(|session| session.shared_report())
+        .ok_or("missing shared Frame Debugger report")?;
+    require(shared.target_viewport == me_render::frame_debugger::FrameDebugTarget::GameView
+        && shared.events.len() == report.events.len() && shared.passes.len() == report.passes.len(), "shared report differs from the Editor report")?;
+    write_ron(path, shared)?;
     Ok(EventOrder {
         passes: report.passes.iter().map(|p| (p.submit, p.label.clone(), p.graph.clone(), p.range.clone())).collect(),
         events: report.events.iter().enumerate().map(|(i, e)| (i, e.kind.clone(), e.stage.clone())).collect(),
     })
-}
-
-#[derive(Serialize)]
-struct ReportFile<'a> {
-    schema_version: u32,
-    target_viewport: &'static str,
-    target_size: [u32; 2],
-    adapter_name: &'a str,
-    backend: &'a str,
-    bindless_slots_per_page: u32,
-    culled_graph_passes: usize,
-    gpu_timing_mode: TimingFile,
-    total_gpu_time_ms: Option<f64>,
-    total_cpu_encode_us: f64,
-    submits: &'a [String],
-    passes: Vec<PassFile<'a>>,
-    events: Vec<EventFile<'a>>,
-}
-
-#[derive(Serialize)]
-enum TimingFile { Hardware { timestamp_period_ns: f32 }, Unsupported { reason: UnsupportedReason } }
-
-#[derive(Serialize)]
-enum UnsupportedReason { AdapterFeatureMissing, DisabledByFlag }
-
-#[derive(Serialize)]
-struct PassFile<'a> {
-    pass_index: usize,
-    submit_index: usize,
-    pass_label: &'a str,
-    graph_node: Option<&'a str>,
-    event_range: (usize, usize),
-    color_target: Option<AttachmentFile<'a>>,
-    depth_target: Option<AttachmentFile<'a>>,
-    gpu_time_ms: Option<f64>,
-    reads: &'a [String],
-    writes: &'a [String],
-}
-
-#[derive(Serialize)]
-struct AttachmentFile<'a> {
-    name: &'a str,
-    size: [u32; 2],
-    format: String,
-}
-
-impl<'a> From<&'a AttachmentInfo> for AttachmentFile<'a> {
-    fn from(info: &'a AttachmentInfo) -> Self {
-        Self { name: &info.name, size: info.size, format: format!("{:?}", info.format) }
-    }
-}
-
-#[derive(Serialize)]
-struct EventFile<'a> {
-    event_id: usize,
-    pass_index: usize,
-    submit_index: usize,
-    kind: &'a str,
-    stage_tag: &'a str,
-    pipeline_label: &'a str,
-    cpu_encode_us: f64,
-    source: &'a [String],
-    pipeline_state: &'a [String],
-    bindings: &'a [String],
-}
-
-impl<'a> ReportFile<'a> {
-    fn from_editor(report: &'a Report) -> Self {
-        let (gpu_timing_mode, total_gpu_time_ms) = match report.timing {
-            Timing::Hardware { period_ns, total_ms } => (TimingFile::Hardware { timestamp_period_ns: period_ns }, total_ms),
-            Timing::Unsupported => (TimingFile::Unsupported { reason: UnsupportedReason::AdapterFeatureMissing }, None),
-            Timing::Disabled => (TimingFile::Unsupported { reason: UnsupportedReason::DisabledByFlag }, None),
-        };
-        Self { schema_version: 1, target_viewport: "GameView", target_size: report.target_size, adapter_name: &report.adapter,
-            backend: &report.backend, bindless_slots_per_page: report.slots_per_page, culled_graph_passes: report.culled,
-            gpu_timing_mode, total_gpu_time_ms, total_cpu_encode_us: report.cpu_us, submits: &report.submits,
-            passes: report.passes.iter().enumerate().map(|(i, p)| PassFile { pass_index: i, submit_index: p.submit, pass_label: &p.label,
-                graph_node: p.graph.as_deref(), event_range: (p.range.start, p.range.end), gpu_time_ms: p.gpu_ms,
-                color_target: p.attachments[0].as_ref().map(Into::into), depth_target: p.attachments[1].as_ref().map(Into::into),
-                reads: &p.reads, writes: &p.writes }).collect(),
-            events: report.events.iter().enumerate().map(|(i, e)| EventFile { event_id: i, pass_index: e.pass,
-                submit_index: report.passes[e.pass].submit, kind: &e.kind, stage_tag: &e.stage, pipeline_label: &e.pipeline,
-                cpu_encode_us: e.cpu_us, source: &e.source, pipeline_state: &e.pipeline_state, bindings: &e.bindings }).collect(),
-        }
-    }
 }

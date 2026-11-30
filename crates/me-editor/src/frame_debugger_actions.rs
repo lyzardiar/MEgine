@@ -1,9 +1,9 @@
 use crate::state::{EditorState, FocusPanel, FocusedInput};
 use me_app::App;
 use me_ecs::Entity;
-use me_gpu::{wgpu, GlyphAtlas, GpuDevice};
-use me_render::{CanvasDraw, EditorOverlayRenderer, ExtractedScene, OverlayDrawDesc, SceneRenderer};
-use std::{collections::HashSet, sync::Arc};
+use me_gpu::{wgpu, GpuDevice};
+use me_render::{EditorOverlayRenderer, SceneRenderer, frame_debugger::{FrameCaptureInput, FrameCaptureReport}};
+use std::collections::HashSet;
 pub(crate) use super::frame_debugger_panel::FrameDebuggerUiState;
 use winit::keyboard::KeyCode;
 
@@ -39,7 +39,7 @@ pub(crate) struct PreviewOptions {
 }
 
 pub(crate) struct AttachmentInfo {
-    pub(crate) name: String, pub(crate) size: [u32; 2], pub(crate) format: wgpu::TextureFormat, pub(crate) color_note: &'static str,
+    pub(crate) name: String, pub(crate) size: [u32; 2], pub(crate) format: String, pub(crate) color_note: &'static str,
 }
 pub(crate) struct Event {
     pub(crate) pass: usize, pub(crate) kind: String, pub(crate) short_name: String, pub(crate) stage: String,
@@ -58,16 +58,12 @@ pub(crate) struct Report {
 
 pub(crate) trait FrozenCapture {
     fn report(&self) -> &Report;
+    fn shared_report(&self) -> Option<&FrameCaptureReport> { None }
+    fn resources_valid(&self, renderer: &SceneRenderer) -> bool;
     fn replay(&mut self, gpu: &GpuDevice, renderer: &mut SceneRenderer, overlay: &mut EditorOverlayRenderer, step: usize, options: PreviewOptions) -> Result<wgpu::TextureView, String>;
 }
 
-pub(crate) struct CaptureInput<'a> {
-    pub(crate) gpu: &'a Arc<GpuDevice>, pub(crate) renderer: &'a mut SceneRenderer, pub(crate) overlay_renderer: &'a mut EditorOverlayRenderer,
-    pub(crate) overlay: Option<OverlayDrawDesc>, pub(crate) overlay_projection: me_base::Mat4, pub(crate) overlay_depth: bool,
-    pub(crate) target: Target, pub(crate) size: [u32; 2], pub(crate) format: wgpu::TextureFormat,
-    pub(crate) scene: &'a ExtractedScene, pub(crate) canvas: CanvasDraw<'a>, pub(crate) glyphs: &'a GlyphAtlas,
-}
-pub(crate) type Capture = for<'a> fn(CaptureInput<'a>) -> Result<Box<dyn FrozenCapture>, String>;
+pub(crate) type Capture = for<'a> fn(FrameCaptureInput<'a>) -> Result<Box<dyn FrozenCapture>, String>;
 
 impl FrameDebuggerUiState {
     pub(crate) fn report(&self) -> Option<&Report> { self.session.as_ref().map(|session| session.report()) }

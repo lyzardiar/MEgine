@@ -370,8 +370,8 @@ fn frame_debug_core_replays_pixel_camera_and_optional_overlay_submits() {
     scene.camera.clear_color = [0.0, 0.25, 0.0, 1.0];
     scene.camera.view = Mat4::from_translation(me_base::Vec3::new(0.0, 0.0, -10.0));
     scene.camera.pixel_perfect_2d = Some(crate::PixelPerfectCamera2D { reference_resolution: [30, 20], assets_pixels_per_unit: 10 });
-    let overlay = FrameDebugOverlay { draw: OverlayDrawDesc { show_grid: false, selection_model: Some(Mat4::IDENTITY), ..Default::default() },
-        view_proj: Mat4::IDENTITY, use_depth: false };
+    let overlay = FrameDebugOverlay { desc: OverlayDrawDesc { show_grid: false, selection_model: Some(Mat4::IDENTITY), ..Default::default() },
+        projection: Mat4::IDENTITY, depth: false };
     let mut frozen = renderer.capture_frame_debug(FrameDebugCaptureInput { target: FrameDebugTarget::SceneView, overlay: Some(overlay),
         ..capture_input(&scene, CanvasDraw::default()) }, Some(&overlay_renderer)).unwrap();
     assert_eq!(frozen.report().submits, ["me-render-2d-frame", "me-render-overlay-enc"]);

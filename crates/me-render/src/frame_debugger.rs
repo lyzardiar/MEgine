@@ -42,6 +42,8 @@ pub struct FrameDebugPreviewOptions {
     pub depth: DepthMapping,
 }
 
+pub use FrameDebugPreviewOptions as PreviewOptions;
+
 impl FrameDebugPreviewOptions {
     fn effective(mut self, kind: InspectAttachmentKind) -> Self {
         self.attachment = kind;
@@ -189,7 +191,19 @@ impl FrameCaptureReport {
 }
 
 #[derive(Clone, Copy)]
-pub struct FrameDebugOverlay { pub draw: OverlayDrawDesc, pub view_proj: Mat4, pub use_depth: bool }
+pub struct FrameDebugOverlay { pub desc: OverlayDrawDesc, pub projection: Mat4, pub depth: bool }
+
+pub struct FrameCaptureInput<'a> {
+    pub gpu: &'a GpuDevice,
+    pub renderer: &'a mut SceneRenderer,
+    pub overlay_renderer: Option<&'a mut EditorOverlayRenderer>,
+    pub overlay: Option<FrameDebugOverlay>,
+    pub scene: &'a ExtractedScene,
+    pub canvas: CanvasDraw<'a>,
+    pub target: FrameDebugTarget,
+    pub size: [u32; 2],
+    pub format: wgpu::TextureFormat,
+}
 
 pub struct FrameDebugCaptureInput<'a> {
     pub target: FrameDebugTarget,
@@ -243,6 +257,21 @@ struct FrozenFrameInputs {
 }
 
 impl FrozenFrameSession {
+    pub fn capture(input: FrameCaptureInput<'_>) -> Result<Self, String> {
+        let FrameCaptureInput { gpu, renderer, overlay_renderer, overlay, scene, canvas, target, size, format } = input;
+        if gpu.device != renderer.gpu.device { return Err("Frame Debugger GPU does not match the scene renderer".into()); }
+        renderer.capture_frame_debug(FrameDebugCaptureInput { target, size, format, scene, canvas, overlay }, overlay_renderer.as_deref())
+            .map_err(|error| error.to_string())
+    }
+
+    pub fn replay(&mut self, gpu: &GpuDevice, renderer: &mut SceneRenderer, overlay_renderer: Option<&mut EditorOverlayRenderer>,
+        step: usize, options: PreviewOptions) -> Result<wgpu::TextureView, String> {
+        if gpu.device != renderer.gpu.device { return Err("Frame Debugger GPU does not match the scene renderer".into()); }
+        let step = u32::try_from(step).map_err(|_| format!("Frame Debugger replay step {step} is outside 0..={}", self.last_step()))?;
+        renderer.replay_frame_debug(self, overlay_renderer.as_deref(), step, options)
+            .map(|preview| preview.view().clone()).map_err(|error| error.to_string())
+    }
+
     pub fn report(&self) -> &FrameCaptureReport { &self.report }
     pub fn last_step(&self) -> u32 { self.report.events.len().saturating_sub(1) as u32 }
     pub fn preview(&self) -> &FrameDebugPreview { &self.preview }
@@ -258,8 +287,8 @@ impl FrozenFrameInputs {
         renderer.render_composed_frame_with_debug(&self.scene, target, CanvasPaint::Ordered(canvas), Some(&mut trace));
         if let (Some(overlay), Some(overlay_renderer)) = (self.overlay, overlay_renderer) && !trace.stopped() {
             let target = self.target.view_id();
-            overlay_renderer.render_desc_with_debug(&renderer.gpu, &self.color, overlay.use_depth.then_some(&self.depth),
-                overlay.view_proj, overlay.draw, target, target, true, &mut trace);
+            overlay_renderer.render_desc_with_debug(&renderer.gpu, &self.color, overlay.depth.then_some(&self.depth),
+                overlay.projection, overlay.desc, target, target, true, &mut trace);
         }
     }
 }
