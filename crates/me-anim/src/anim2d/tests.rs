@@ -1,6 +1,6 @@
 use super::*;
 use crate::{AnimatorController, AnimatorParamValue, AnimatorTransition, ConditionOp, CurveInterpMode, ParamCondition, TimelinePlayer};
-use me_base::{AssetGuid, Quat, Vec3};
+use me_base::{AssetGuid, JointPose2D, Mat4, Quat, Vec3};
 
 fn frame(id: u32) -> SpriteFrameRef {
     SpriteFrameRef { sprite_guid: AssetGuid::from_bytes([17; 16]), sprite_path: "assets/Frames.png".into(), sprite_slice_id: id }
@@ -84,6 +84,7 @@ fn v1_defaults_and_all_nine_tracks_round_trip() {
                 Property::SpriteRgb | Property::ImageRgb | Property::TextRgb => TrackValue2D::Rgb([0.25, 0.5, 0.75]),
                 Property::SpriteOpacity | Property::ImageOpacity | Property::TextOpacity => TrackValue2D::Opacity(0.25),
                 Property::AnchoredPosition => TrackValue2D::AnchoredPosition([120.0, 60.0]),
+                Property::BonePose2D(_) => unreachable!("dynamic joint properties are not in ALL"),
             };
             track(0, property, [(14, value)])
         }).collect(),
@@ -101,6 +102,104 @@ fn v1_defaults_and_all_nine_tracks_round_trip() {
     let reference = decoded.sprite_frames().next().unwrap();
     assert_eq!(reference.sprite_slice_id, 0);
     assert_eq!(reference.sprite_path, "");
+}
+
+fn bone_pose(rotation_deg: f32) -> TrackValue2D {
+    TrackValue2D::BonePose2D(JointPose2D { translation: [rotation_deg, -rotation_deg], rotation_deg, scale: [1.0 + rotation_deg / 90.0, 1.0] })
+}
+
+#[test]
+fn bone_pose_samples_fixed_steps_and_preserves_adjacent_keys() {
+    let mut clip = motion_clip(WrapMode2D::Once);
+    let root = TrackProperty2D::BonePose2D(1);
+    let forearm = TrackProperty2D::BonePose2D(2);
+    clip.tracks.push(track(1, root, [(15, bone_pose(3.0)), (14, bone_pose(2.0))]));
+    clip.tracks.push(track(1, forearm, [(0, bone_pose(0.0)), (30, bone_pose(90.0))]));
+    let source = clip.to_ron().unwrap();
+    let (clip, diagnostics) = AnimationClip2D::from_ron(&source).unwrap();
+    assert!(diagnostics.is_empty());
+    assert_eq!(clip.version, 1);
+    assert_eq!(clip.tracks[4].kind.key_ticks(), [14, 15]);
+    assert_eq!(clip.tracks[4].kind.sample_at_tick(14.0), Some(bone_pose(2.0)));
+    assert_eq!(clip.tracks[4].kind.sample_at_tick(15.0), Some(bone_pose(3.0)));
+
+    let mut clock = fixed_clock();
+    for step in 0..=30 {
+        let tick = clip.timing().playback_tick(clock.seconds());
+        if let Some((rotation, frame_id)) = match step { 0 => Some((0.0, 3)), 15 => Some((45.0, 7)), 30 => Some((90.0, 11)), _ => None } {
+            let samples: Vec<_> = clip.sample_at_tick(tick).collect();
+            assert_eq!(samples[0].value, TrackValue2D::SpriteFrame(frame(frame_id)));
+            assert_eq!((samples[5].slot, samples[5].property, &samples[5].value), (1, forearm, &bone_pose(rotation)));
+        }
+        clock.advance(1.0);
+    }
+
+    let mut kind = clip.tracks[4].kind.clone();
+    assert!(kind.move_key(14, 15));
+    assert_eq!(kind.key_ticks(), [15]);
+    assert_eq!(kind.sample_at_tick(15.0), Some(bone_pose(2.0)));
+    assert!(kind.delete_key(15));
+    assert_eq!(kind.sample_at_tick(15.0), None);
+}
+
+#[test]
+fn bone_pose_interpolates_shortest_arc_with_shared_curve_modes() {
+    let left = JointPose2D { translation: [0.0, 8.0], rotation_deg: 170.0, scale: [1.0, 2.0] };
+    let right = JointPose2D { translation: [16.0, 0.0], rotation_deg: -170.0, scale: [5.0, 10.0] };
+    for (interpolation, weight) in [(CurveInterpMode::Stepped, 0.0), (CurveInterpMode::Linear, 0.25), (CurveInterpMode::Smooth, 0.15625)] {
+        let kind = TrackKind2D::BonePose2D { joint_id: 2, interpolation, keys: vec![BonePoseKey2D::new(0, left), BonePoseKey2D::new(20, right)] };
+        let pose = JointPose2D { translation: [16.0 * weight, 8.0 - 8.0 * weight], rotation_deg: 170.0 + 20.0 * weight, scale: [1.0 + 4.0 * weight, 2.0 + 8.0 * weight] };
+        assert_eq!(kind.sample_at_tick(5.0), Some(TrackValue2D::BonePose2D(pose)));
+        assert_eq!(kind.sample_at_tick(20.0), Some(TrackValue2D::BonePose2D(right)));
+    }
+    assert_eq!(shortest_angle_delta_deg(-170.0, 170.0), -20.0);
+    assert_eq!(shortest_angle_delta_deg(0.0, 180.0), -180.0);
+    assert_eq!(shortest_angle_delta_deg(170.0, -170.0), 20.0);
+}
+
+#[test]
+fn bone_pose_feeds_shared_skin_matrices_with_bind_fallback() {
+    use crate::{Joint, JointPose, Skeleton, SkinMatrices};
+
+    let rest = JointPose2D { translation: [1.0, 0.0], rotation_deg: 0.0, scale: [1.0; 2] };
+    let root = JointPose::default();
+    let forearm = JointPose::from(rest);
+    let skeleton = Skeleton { joints: vec![
+        Joint { name: "Root".into(), parent: None, inverse_bind_matrix: Mat4::IDENTITY, rest_pose: root },
+        Joint { name: "Forearm".into(), parent: Some(0), inverse_bind_matrix: forearm.to_mat4().inverse(), rest_pose: forearm },
+    ] };
+    let mut matrices = SkinMatrices::default();
+    let tip = Vec3::new(2.0, 0.0, 0.0);
+    matrices.evaluate(&skeleton, &[root, JointPose::from(JointPose2D { rotation_deg: 450.0, ..rest })]);
+    let bent = Mat4::from_cols_array_2d(&matrices.palette[1].cols).transform_point3(tip);
+    assert!(bent.abs_diff_eq(Vec3::new(1.0, 1.0, 0.0), 1.0e-5));
+    matrices.evaluate(&skeleton, &[root]);
+    let bind = Mat4::from_cols_array_2d(&matrices.palette[1].cols).transform_point3(tip);
+    assert!(bind.abs_diff_eq(tip, 1.0e-5));
+}
+
+#[test]
+fn bone_pose_load_validates_ids_and_keys_and_scopes_duplicates_to_slot() {
+    let source = r#"(tracks: [
+        (slot: 1, kind: BonePose2D(joint_id: 0, keys: [])),
+        (slot: 1, kind: BonePose2D(joint_id: 2, keys: [(tick: 0, translation: (0.0, 0.0), rotation_deg: NaN, scale: (1.0, 1.0))])),
+        (slot: 1, kind: BonePose2D(joint_id: 2, keys: [(tick: 14, translation: (0.0, 0.0), rotation_deg: 45.0, scale: (1.0, 1.0))])),
+        (slot: 1, kind: BonePose2D(joint_id: 2, keys: [])),
+        (slot: 1, kind: BonePose2D(joint_id: 3, keys: [(tick: 61, translation: (0.0, 0.0), rotation_deg: 0.0, scale: (1.0, 1.0))])),
+        (slot: 1, kind: BonePose2D(joint_id: 3, keys: [(tick: 4, translation: (0.0, 0.0), rotation_deg: 0.0, scale: (1.0, 1.0)), (tick: 4, translation: (0.0, 0.0), rotation_deg: 90.0, scale: (1.0, 1.0))])),
+        (slot: 2, kind: BonePose2D(joint_id: 2, keys: [])),
+        (slot: 1, kind: BonePose2D(joint_id: 3, keys: [])),
+    ])"#;
+    let raw: AnimationClip2D = ron::from_str(source).unwrap();
+    assert!(matches!(raw.to_ron(), Err(ClipError2D::InvalidTrack(TrackDiagnostic2D { reason: TrackError2D::InvalidJointId, .. }))));
+    let (clip, diagnostics) = AnimationClip2D::from_ron(source).unwrap();
+    assert_eq!(diagnostics.iter().map(|diag| diag.reason).collect::<Vec<_>>(), [
+        TrackError2D::InvalidJointId, TrackError2D::InvalidValue(0), TrackError2D::DuplicateTrack,
+        TrackError2D::TickOutOfBounds(61), TrackError2D::KeysNotStrictlyIncreasing(4),
+    ]);
+    assert_eq!(clip.tracks.iter().map(|track| (track.slot, track.kind.property())).collect::<Vec<_>>(), [(1, TrackProperty2D::BonePose2D(2)), (2, TrackProperty2D::BonePose2D(2)), (1, TrackProperty2D::BonePose2D(3))]);
+    assert!(clip.to_ron().is_ok());
+    assert!(matches!(AnimationClip2D::from_ron(&source.replace("tick: 14", "tick: 14.5")), Err(ClipError2D::Decode(_))));
 }
 
 #[test]

@@ -1,7 +1,7 @@
 //! Skeletal hierarchy, joint poses, and GPU-ready skinning matrix palette evaluation.
 
 use bytemuck::{Pod, Zeroable};
-use me_base::{Mat4, Quat, Vec3};
+use me_base::{JointPose2D, Mat4, Quat, Vec3};
 use me_ecs::{bevy_ecs, Component};
 
 #[derive(Clone, Debug)]
@@ -26,6 +26,14 @@ impl Default for JointPose {
             rotation: Quat::IDENTITY,
             scale: Vec3::ONE,
         }
+    }
+}
+
+impl From<JointPose2D> for JointPose {
+    fn from(pose: JointPose2D) -> Self {
+        let [x, y] = pose.translation;
+        let [sx, sy] = pose.scale;
+        Self { translation: Vec3::new(x, y, 0.0), rotation: Quat::from_rotation_z(pose.rotation_deg.rem_euclid(360.0).to_radians()), scale: Vec3::new(sx, sy, 1.0) }
     }
 }
 
