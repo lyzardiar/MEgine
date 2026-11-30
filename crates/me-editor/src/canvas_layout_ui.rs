@@ -8,9 +8,15 @@ use crate::state::{EditorState, OpenMenu};
 use crate::theme_ext::pk;
 use me_app::App;
 use me_ecs::{Entity, ParentEntity};
-use me_scene::{GridLayout, GridStartAxis, GridStartCorner, LayoutGroupKind, LinearLayout, RectTransform, SceneName, UiLayoutElement, UiLayoutGroup};
+use me_scene::{GridLayout, GridStartAxis, GridStartCorner, LayoutGroupKind, LinearLayout, UiLayoutElement, UiLayoutGroup};
 use me_ui::icons::lucide as ic;
 use me_ui::{Align, FlexDir, FontKind, UiNodeId, UiStyle, UiTree, WidgetKind};
+use me_ui_bridge::CanvasLayoutAxisSource as Source;
+
+#[path = "canvas_content_fit_ui.rs"]
+pub(crate) mod content_fit;
+mod driven_rect;
+pub(crate) use driven_rect::build_driven_rect;
 
 const DRIVEN_BG: [f32; 4] = [24.0 / 255.0, 26.0 / 255.0, 34.0 / 255.0, 1.0];
 
@@ -32,6 +38,9 @@ pub(crate) fn build(tree: &mut UiTree, app: &App, state: &EditorState, parent: U
             let body = component_body(tree, parent, actions::ELEMENT_FOLD);
             build_element(tree, app, state, body, entity, element);
         }
+    }
+    if let Some(&fitter) = app.world.get::<me_scene::ContentSizeFitter>(entity) {
+        content_fit::build(tree, app, state, parent, entity, fitter);
     }
 }
 
@@ -88,11 +97,18 @@ fn hint(tree: &mut UiTree, body: UiNodeId, id: &str, text: &str, color: [f32; 4]
 }
 
 fn display_field(tree: &mut UiTree, parent: UiNodeId, id: &str, value: &str, driven: bool) {
-    let color = if driven { pk::WARN } else { pk::MUTED };
+    display_field_source(tree, parent, id, value, if driven { Source::ParentGroup } else { Source::AuthoredRect });
+}
+
+fn display_field_source(tree: &mut UiTree, parent: UiNodeId, id: &str, value: &str, source: Source) {
+    let (color, fill_color, border_color) = match source {
+        Source::SelfFitter => (pk::IC_CANVAS, content_fit::FIT_BG, pk::IC_CANVAS),
+        Source::ParentGroup => (pk::WARN, DRIVEN_BG, pk::WARN),
+        _ => (pk::MUTED, pk::INPUT, pk::INPUT_BORDER),
+    };
     let node = tree.spawn(id, WidgetKind::Panel, UiStyle {
         direction: FlexDir::Row, flex_grow: 1.0, width: Some(0.0), height: Some(24.0), pad: Some([7.0, 0.0, 6.0, 0.0]),
-        align_items: Some(Align::Center), fill_color: if driven { DRIVEN_BG } else { pk::INPUT },
-        border_color: if driven { pk::WARN } else { pk::INPUT_BORDER }, border_width: 1.0, corner_radius: 4.0, ..Default::default()
+        align_items: Some(Align::Center), fill_color, border_color, border_width: 1.0, corner_radius: 4.0, ..Default::default()
     });
     let value = kit::text_grow(tree, format!("{id}::value"), value, 11.0, color, FontKind::Sans);
     tree.add_child(node, value);
@@ -304,114 +320,6 @@ fn build_element(tree: &mut UiTree, app: &App, state: &EditorState, body: UiNode
         }
     }
     clamp_hint(tree, state, body, entity, true);
-}
-
-fn button(tree: &mut UiTree, state: &EditorState, parent: UiNodeId, id: &str, title: &str, enabled: bool, color: [f32; 4]) {
-    let node = kit::text_btn(tree, state, id, None, title, false, 24.0, true, false, if enabled { color } else { pk::MUTED });
-    if !enabled {
-        tree.get_mut(node).unwrap().kind = WidgetKind::Panel;
-        tree.set_style(node, UiStyle { fill_color: pk::INPUT, ..tree.get(node).unwrap().style });
-    }
-    tree.add_child(parent, node);
-}
-
-pub(crate) fn build_driven_rect(tree: &mut UiTree, app: &App, state: &EditorState, body: UiNodeId, entity: Entity, rect: RectTransform) -> bool {
-    let Some((parent, group)) = actions::driven_parent(app, entity) else { return false };
-    let world = &app.world;
-    let frame = actions::frame(world);
-    let live_driver = frame.and_then(|frame| frame.layout_driver(entity)).filter(|driver| driver.parent == parent);
-    let [width, height] = group.kind.control_axes();
-    let parent_name = world.get::<SceneName>(parent).map_or("Layout Group", |name| name.0.as_str());
-    let kind = actions::KINDS[actions::kind_index(group.kind)];
-    let fields = match [width, height] {
-        [true, true] => "Pos X/Y, Width, Height",
-        [false, true] => "Locked: Pos X/Y, Height · Editable: Width",
-        [true, false] => "Locked: Pos X/Y, Width · Editable: Height",
-        [false, false] => "Locked: Pos X/Y · Editable: Width, Height",
-    };
-    compact(tree, body);
-    let banner = tree.spawn("RectDrivenBanner::frame", WidgetKind::Panel, UiStyle {
-        gap: 3.0, padding: 5.0, flex_shrink: 0.0, fill_color: DRIVEN_BG, border_width: 1.0, border_color: pk::WARN, corner_radius: 4.0, ..Default::default()
-    });
-    tree.add_child(body, banner);
-    let banner_width = (inspector_available_width(tree, body) - 26.0).max(120.0);
-    crate::canvas_binding_ui::wrapped_label(tree, banner, "RectDrivenBanner", &format!("🔗 Driven by '{parent_name}' ({kind}) — {fields}"), pk::WARN, banner_width);
-    let narrow = inspector_available_width(tree, body) < 240.0;
-    let buttons = if narrow { banner } else { row(tree, banner, "RectDrivenBanner::actions") };
-    button(tree, state, buttons, "RectSelectLayoutParentBtn", "Select Parent", true, pk::IC_CANVAS);
-    if !matches!(group.kind, LayoutGroupKind::Grid(_)) && (width || height) {
-        button(tree, state, buttons, "RectEditPrefSizeBtn", if narrow { "Edit Pref Size" } else { "Edit Preferred Size" }, true, pk::PINK);
-    }
-    if let Some(driver) = live_driver {
-        let line = row(tree, banner, "LayoutSiblingOrderRow");
-        label(tree, line, "LayoutSiblingOrderRow::slot", &format!("Slot #{} of {}", driver.slot_index + 1, driver.slot_count), pk::MUTED);
-        let buttons = if inspector_available_width(tree, body) < 300.0 { row(tree, banner, "LayoutSiblingOrderRow::actions") } else { line };
-        button(tree, state, buttons, "LayoutMovePrevBtn", "↑ Earlier", driver.slot_index > 0, pk::TEXT);
-        button(tree, state, buttons, "LayoutMoveNextBtn", "↓ Later", driver.slot_index + 1 < driver.slot_count, pk::TEXT);
-    }
-
-    let slot = live_driver.and_then(|_| frame?.layout_slot(entity));
-    let node = live_driver.and_then(|_| frame?.node(entity));
-    let runtime = slot.zip(node).map(|(slot, node)| actions::rect_for_slot(rect, slot, node.parent_local_rect));
-    let size = slot.map(|slot| slot.size().to_array());
-    let anchor = prop_row(tree, body, "RectAnchorPresetRow", "Anchor");
-    display_field(tree, anchor, "RectAnchorPresetBtn", "🔗 Layout Slot", true);
-    let mut stretched = false;
-    for (axis, controlled) in [width, height].into_iter().enumerate() {
-        let pos = runtime.map(|r| r.anchored_position[axis]);
-        driven_number(tree, body, ["RectPosX", "RectPosY"][axis], ["Pos X", "Pos Y"][axis], pos);
-        if rect.anchor_min[axis] < rect.anchor_max[axis] {
-            let offsets = runtime.map(|r| [r.anchored_position[axis] - r.pivot[axis] * r.size_delta[axis], -r.anchored_position[axis] - (1.0 - r.pivot[axis]) * r.size_delta[axis]]);
-            driven_number(tree, body, ["RectLeft", "RectBottom"][axis], ["Left", "Bottom"][axis], offsets.map(|v| v[0]));
-            driven_number(tree, body, ["RectRight", "RectTop"][axis], ["Right", "Top"][axis], offsets.map(|v| v[1]));
-        }
-        let id = ["RectWidth", "RectHeight"][axis];
-        let title = ["Width", "Height"][axis];
-        let stretch = rect.anchor_min[axis] < rect.anchor_max[axis];
-        if controlled {
-            driven_number(tree, body, id, title, size.map(|v| v[axis]));
-        } else if stretch {
-            let line = prop_row(tree, body, &format!("{id}Row"), title);
-            let value = size.map_or_else(|| "—".to_owned(), |size| format!("{} px", fmt_num(size[axis])));
-            display_field(tree, line, &format!("CanvasEdit_{id}"), &value, false);
-            stretched = true;
-        } else {
-            number(tree, state, body, id, title, rect.size_delta[axis]);
-        }
-    }
-    if stretched { button(tree, state, body, "RectConvertPointAnchorBtn", "Use Fixed Size", size.is_some(), pk::OK); }
-    let anchors = slot.zip(node).map(|(slot, node)| {
-        let parent = node.parent_local_rect;
-        let size = parent.size().to_array();
-        [slot.min, slot.max].map(|edge| std::array::from_fn::<_, 2, _>(|axis| {
-            (size[axis] > 0.0).then(|| (edge[axis] - parent.min[axis]) / size[axis])
-        }))
-    });
-    for (index, (ids, caption)) in [
-        (["AnchorMinX", "AnchorMinY"], "Anchor Min"),
-        (["AnchorMaxX", "AnchorMaxY"], "Anchor Max"),
-    ].into_iter().enumerate() {
-        let line = property(tree, body, &format!("{}Row", ids[0]), caption);
-        for (axis, id) in ids.into_iter().enumerate() {
-            let value = anchors.and_then(|values| values[index][axis]);
-            display_field(tree, line, &format!("CanvasEdit_{id}"), &locked_value(value), true);
-        }
-    }
-    let [px, py] = rect.anchored_position.map(fmt_num);
-    let [sw, sh] = rect.size_delta.map(fmt_num);
-    let wrap = (inspector_available_width(tree, body) - 16.0).max(120.0);
-    crate::canvas_binding_ui::wrapped_label_size(tree, body, "RectAuthoredSummary", &format!("Authored Rect preserved: Pos ({px}, {py}) · Size ({sw}, {sh})"), pk::MUTED, wrap, 10.5);
-    pair(tree, state, body, ["PivotX", "PivotY"], "Pivot", rect.pivot);
-    true
-}
-
-fn driven_number(tree: &mut UiTree, body: UiNodeId, id: &str, title: &str, value: Option<f32>) {
-    let line = prop_row(tree, body, &format!("{id}Row"), title);
-    display_field(tree, line, &format!("CanvasEdit_{id}"), &locked_value(value), true);
-}
-
-fn locked_value(value: Option<f32>) -> String {
-    value.map_or_else(|| "🔗 —".to_owned(), |value| format!("🔗 {}", fmt_num(value)))
 }
 
 pub(crate) fn reveal_preferred(state: &mut EditorState, app: &mut App, previous: &UiTree) {

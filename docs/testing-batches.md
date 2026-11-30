@@ -8,6 +8,12 @@ Author: MiYu。2026-10-23起执行，规则入口为[AGENTS.md](../AGENTS.md)。
 
 批次 4、批次 5 已结算通过，Canvas 2D 进入下一批。详见 [v2 批次 4 验证记录](#v2-批次-4-验证记录2026-11-30)。
 
+### Canvas Content Size Fitter 编辑器（subtask_4da3d32b）
+
+- 变更范围包括 `crates/me-editor/src/canvas_{content_fit_ui,layout_ui,layout_actions,menus,ops,binding_ui,clip_gizmos}.rs`、布局子模块、ScrollRect 与 UiText 检视器和 `rect_tool{,_layout}.rs`。风险集中在拉伸锚点和滚动中的 Bake、混合逐轴锁定、200 px 控件命中和 Play 改动拦截。
+- FIT_FIXTURE 使用生产入口 `EditorInputController`，或直接调用 `inspector_2d_actions::handle_command` 与 `EditorState::canvas_control_menu`。添加与创建为 `Add2D_ContentSizeFitter`、`Menu_CreateUiAutoScrollView`、`Btn_ScrollSetupAutoContent`、`Btn_TextAddFitter`。选择模式为 `FitterHorizPickBtn` / `FitterVertPickBtn` 及 `CanvasPick_<picker>_0/1/2`。组件动作是 `FitterEnableToggle`、`CompMenu_ContentSizeFitter`、`FitterMenu_Reset`、`FitterMenu_Bake`、`FitterMenu_Remove`。诊断动作是 `Btn_FitterSetUnconstrained`、`Btn_FitterSelectParent`、`Btn_FitterSelectCycleChild`、`Btn_FitterFixChildAnchor`、`Btn_FitterSelectCycleParent`、`Btn_FitterUseFixedAnchor`、`Btn_FitterDisable`。同一动作出现多次时，第二项起带 `_1`、`_2` 后缀。
+- 定向检查命令为 `cargo test --locked -q -p me-editor canvas_content_fit`、`cargo check --locked --message-format=short -p me-editor` 和 `python scripts/check-arch.py`。待批次在集成候选上执行 `me-editor --nographics --verify-canvas-content-fit <out>`、Player 事件脚本及旧 Canvas 回归入口，核对 F1～F11、保存重开及双端同帧绘制与裁剪命中。
+
 | 里程碑 / 任务 | 变更路径 | 验证范围与命令 | 实机结论与产物路径（Ultra 7 265K / RX 6800 XT, Release） | 状态 |
 | --- | --- | --- | --- | --- |
 | M0 底座与 M0.1 ECS Spike | `Cargo.toml`、`package.json`、`.gitignore`、`.githooks/pre-commit`、`scripts/check-arch.py`、`crates/{me-base,me-jobs,me-ecs,me-app,me-platform}/**` | `python scripts/check-arch.py`；`cargo clippy --workspace --all-targets -- -D warnings`；`cargo test --workspace --lib`；`cargo run --release -p me-ecs --example m0_ecs_spike` | `check-arch` 5 crate 0 告警通过；`clippy -D warnings` 0 告警通过；单测 13/13 全通；M0.1 Spike 全项达标：100k 静止 `0.0880ms`（<0.10）、100k 层级并行 Transform `0.8148ms`（<1.00）、10k 安全 Pod 打包 `0.0269ms`（<0.05）/ 写回 `0.0439ms`、100k `SpaceGrid2D` + 10k `RingDiffuse` `1.2256ms`（<1.50）；锁定 `bevy_ecs 0.20.1` + `bevy_tasks 0.20.1`。本地产物：`tmp/docs-artifacts/M0/m0_ecs_spike.json` | **M0 里程碑验收通过** |

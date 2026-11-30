@@ -6,6 +6,45 @@ use winit::event::{ElementState, MouseButton};
 
 const VP: UiRect = UiRect { x: 0.0, y: 0.0, width: 640.0, height: 360.0 };
 
+#[test]
+fn canvas_content_fit_scene_only_resizes_authored_axis() {
+    use me_scene::{ContentFitMode, ContentSizeFitter, UiLayoutElement};
+    let mut test = SceneToolTest::new(LayoutGroupKind::Vertical(LinearLayout::default()), LayoutPadding::default());
+    test.app.world.get_mut::<UiLayoutGroup>(test.group).unwrap().enabled = false;
+    let child = test.children[0];
+    test.app.world.entity_mut(child).insert((
+        ContentSizeFitter { vertical_fit: ContentFitMode::PreferredSize, ..Default::default() },
+        UiLayoutElement { preferred_height: Some(90.0), ..Default::default() },
+    ));
+    let mut authored = test.rect(child);
+    authored.pivot[1] = 1.0;
+    test.app.world.entity_mut(child).insert(authored);
+    test.select(child);
+    let tree = test.tree();
+    let count = |name| tree.iter().filter(|(_, node)| node.name == name).count();
+    assert_eq!(count("scene_view::rect_resize"), 2);
+    assert_eq!(count("scene_view::fit_locked"), 2);
+    assert_eq!(count("scene_view::fit_arrow"), 1);
+    assert_eq!(count("scene_view::rect_pivot"), 1);
+    assert_eq!(count("scene_view::rect_rotate"), 1);
+    for (_, node) in tree.iter().filter(|(_, node)| node.name == "scene_view::fit_locked") {
+        assert_eq!([node.computed_rect.width, node.computed_rect.height, node.style.corner_radius], [6.0, 6.0, 0.0]);
+    }
+    let bottom = test.point(child, 0, -1);
+    assert_eq!(test.press(bottom), None);
+    test.button(bottom, ElementState::Released);
+    let center = test.point(child, 0, 0);
+    assert_eq!(test.press(center), Some(RectHandle::Move));
+    test.button(center, ElementState::Released);
+    let right = test.point(child, 1, 0);
+    assert_eq!(test.press(right), Some(RectHandle::Resize(1, 0)));
+    test.controls.modifiers = winit::keyboard::ModifiersState::SHIFT;
+    test.button(right + Vec2::new(12.0, 0.0), ElementState::Released);
+    let next = test.rect(child);
+    assert!(next.size_delta[0] > authored.size_delta[0]);
+    assert_eq!(next.size_delta[1], authored.size_delta[1]);
+}
+
 struct SceneToolTest {
     app: App,
     state: EditorState,

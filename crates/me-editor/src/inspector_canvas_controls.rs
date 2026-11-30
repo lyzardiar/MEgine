@@ -216,6 +216,11 @@ impl Form<'_> {
     fn scroll(&mut self, scroll: &ScrollRect) {
         let viewport = self.slot(0, "Viewport");
         let content = self.slot(1, "Content");
+        if crate::canvas_layout_actions::content_fit::setup_target(&self.app.world, self.e).is_some() {
+            let id = crate::canvas_layout_actions::content_fit::SETUP;
+            let caption = if self.width < 260.0 { "+ Setup Vertical Auto-Fit" } else { "+ Setup Vertical Auto-Fit on Content" };
+            crate::canvas_layout_ui::content_fit::shortcut(self.tree, self.state, self.body, id, caption);
+        }
         if let Err(error) = viewport {
             let reason = Slot::ScrollViewport.binding(&self.app.world, self.e).and_then(|b| b.resolve(&self.app.world))
                 .and_then(|target| actions::validate(&self.app.world, self.e, Slot::ScrollViewport, target).err());
@@ -244,24 +249,38 @@ impl Form<'_> {
         self.field("Input_ScrollSensitivity", "Scroll Sensitivity");
         self.field("Input_ScrollDragThreshold", "Drag Threshold (px)");
         let geometry = self.state.canvas_controls.frame.borrow().as_ref().and_then(|frame| Geometry::measure(frame, &self.app.world, self.e));
-        let overflow = geometry.as_ref().map_or([0.0; 2], |g| g.math([true; 2], scroll.movement_type).overflow().to_array());
-        let row = self.row("ScrollNorm", "Normalized Position", 24.0, self.narrow());
+        let status = self.app.world.get_resource::<me_ui_bridge::CanvasRuntime>().and_then(|runtime| runtime.scroll_status(&self.app.world, self.e));
+        let overflow = status.map(|status| status.overflow).or_else(|| geometry.as_ref().map(|g| g.math([true; 2], scroll.movement_type).overflow().to_array())).unwrap_or_default();
+        let norm = status.map_or(scroll.normalized_position, |status| status.normalized_position);
+        let stacked = self.narrow() || overflow[1] == 0.0;
+        let row = self.row("ScrollNorm", "Normalized Position", 24.0, stacked);
         for (i, id) in NORM.into_iter().enumerate() {
-            let disabled = (overflow[i] <= 0.0).then_some(if i == 0 { "0.00 (No Overflow)" } else { "1.00 (Top Pinned)" });
-            self.field_box(row, id, ["X", "Y"][i], None, disabled, 24.0);
+            let target = if stacked && i == 1 { self.row("ScrollNormY", "", 24.0, false) } else { row };
+            let pinned = (overflow[i] <= 0.0).then_some(if i == 0 { "0.00 (No Overflow)" } else { "1.00 (Top Pinned · Δy = 0)" });
+            let current = format!("{:.2}", norm[i]);
+            let drafting = self.state.numeric_field.as_deref() == Some(id);
+            self.field_box(target, id, ["X", "Y"][i], (!drafting).then_some(current.as_str()), pinned, 24.0);
         }
         if scroll.movement_type == ScrollMovementType::Clamped && !self.narrow() {
             let sliders = self.row("ScrollNormSliders", "", 16.0, false);
             for i in 0..2 {
                 if overflow[i] <= 0.0 { continue; }
-                let slider = self.tree.spawn(format!("Slider_CanvasScrollNorm{i}"), WidgetKind::Slider { label: ["X", "Y"][i].into(), value: scroll.normalized_position[i], min: 0.0, max: 1.0 },
+                let slider = self.tree.spawn(format!("Slider_CanvasScrollNorm{i}"), WidgetKind::Slider { label: ["X", "Y"][i].into(), value: norm[i], min: 0.0, max: 1.0 },
                     UiStyle { width: Some(0.0), height: Some(16.0), flex_grow: 1.0, corner_radius: 3.0, ..Default::default() });
                 self.tree.add_child(sliders, slider);
             }
         }
         let row = self.row("ScrollJump", "", 24.0, false);
         for (id, label) in [("Btn_ScrollJumpTop", "Top"), ("Btn_ScrollJumpCenter", if self.narrow() { "Ctr" } else { "Center" }), ("Btn_ScrollJumpBottom", if self.narrow() { "Btm" } else { "Bottom" })] { self.button(row, id, label, true); }
-        if let Some(g) = geometry {
+        if let Some(status) = status {
+            let [vw, vh] = status.viewport_size;
+            let [cw, ch] = status.content_size;
+            let [dx, dy] = status.overflow;
+            let [left, top] = status.offset;
+            let [nx, ny] = status.normalized_position;
+            let fit = if status.fitted { " [Fit]" } else { "" };
+            self.caption("Lbl_ScrollMetrics", &format!("VP: {vw:.0}×{vh:.0} | Content: {cw:.0}×{ch:.0}{fit} | Δ: ({dx:.0}, {dy:.0}) | Offset: ({left:.0}, {top:.0}) · Norm: ({nx:.2}, {ny:.2})"), pk::MUTED);
+        } else if let Some(g) = geometry {
             let [v, c] = [g.view.size(), g.bounds.size()];
             let sep = if self.narrow() { "\n" } else { " · " };
             self.caption("Lbl_ScrollMetrics", &format!("Viewport: {:.0}×{:.0}{sep}Content: {:.0}×{:.0}{sep}Overflow: X {:.0}, Y {:.0}", v.x, v.y, c.x, c.y, overflow[0], overflow[1]), pk::MUTED);

@@ -12,7 +12,10 @@ use me_ecs::{Entity, World};
 use me_scene::{LayoutGroupKind, RectTransform, SceneName, UiImage, UiLayoutGroup};
 use me_ui::rect_layout::CanvasRect;
 use me_ui::{FontKind, UiNodeId, UiRect, UiStyle, UiTree, WidgetKind};
-use me_ui_bridge::{CanvasFrame, CanvasNode, LayoutGroupInfo};
+use me_ui_bridge::{CanvasFrame, CanvasLayoutAxisSource, CanvasNode, LayoutGroupInfo};
+
+#[path = "rect_tool_layout/content_fit.rs"]
+mod content_fit;
 
 #[derive(Clone, Copy)]
 pub(crate) struct GuideProjection<'a> {
@@ -28,13 +31,15 @@ impl GuideProjection<'_> {
     pub fn quad(self, rect: CanvasRect) -> [Option<Vec2>; 4] { corners(rect).map(|p| self.point(p)) }
 
     pub fn resize_points(self, control: Option<[bool; 2]>, collapsed: [bool; 2]) -> impl Iterator<Item = (i8, i8, Vec2)> {
+        let fitted = self.fitted_axes();
         HANDLES.into_iter().filter_map(move |(x, y)| {
-            let locked = control.unwrap_or(collapsed);
+            let locked = control.unwrap_or(if fitted.contains(&true) { [false; 2] } else { collapsed });
+            let locked = [0, 1].map(|axis| locked[axis] || fitted[axis]);
             if (x != 0 && locked[0]) || (y != 0 && locked[1]) { return None; }
             let local = rect_point(self.node.local_rect, x, y);
             let mut point = self.point(local)?;
             // Keep editable edges reachable when an axis collapses or the pivot sits on a grip.
-            let near_pivot = control.is_some() && self.point([0.0; 2]).is_some_and(|p| p.distance(point) < 8.0);
+            let near_pivot = (control.is_some() || fitted.contains(&true)) && self.point([0.0; 2]).is_some_and(|p| p.distance(point) < 8.0);
             let offset = Vec2::new(if near_pivot || collapsed[0] { f32::from(x) } else { 0.0 }, if near_pivot || collapsed[1] { f32::from(y) } else { 0.0 });
             if offset != Vec2::ZERO {
                 let projected_step = self.point((Vec2::from_array(local) + offset).to_array())?;
