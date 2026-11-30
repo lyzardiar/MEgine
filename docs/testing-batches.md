@@ -526,6 +526,50 @@ python tmp/docs-artifacts/testing-batches/native-hub/verify.py
 
 本任务计为批次 7 的一项，累计 **2/3**。后台验收已通过。真实窗口帧推进、窗外鼠标捕获、系统 IME 与混合 DPI 仍在桌面验证队列。
 
+### v2 批次 7 · 合并验收结论（`task_36acf132`／`task_93d935cc`）
+
+固定候选 `b781698cf6a07121b14c004e64c9776ff72fa735`。Windows x64 Release 构建 `batch7-b781698-win64-qa1` 退出 0。后台合并验收 **27 通过／0 失败**，定向 Rust 测试 **55 通过／0 失败／0 忽略**（Anim 15、Physics 14、Player 1、Scene 25）。批次 7 的三项功能（**3/3**）后台验收已结算。此次台账登记的功能计数为 0。
+
+| 范围 | 固定候选实测 |
+| --- | --- |
+| 原生 Hub · `9e0cef1^..9e0cef1` | 中文含空格的 2D／3D 工程分别后台启动 Editor 和 Player，四份 `Ready` 的工程、场景、角色与构建 ID 均匹配。两次 Player 启动均产出 1280×720 抓图。 |
+| 2D 物理 · `0290e70..0ae2d55`，经 `14e44d1` 合入 | 双端验证 0／36／90 固定步，木箱 Y 为 `3.000 → 1.222 → −2.500`。Editor 保存重开及侧车字节保持通过。Hub Player 回读冻结 `MSCENE06` 及新写 `MSCENE07` 均返回 `Ready`，v6 RON 与二进制 F36 的 320×180 RGBA 最大通道差为 0。 |
+| Sprite／Canvas 动画 · `6741828..5e69046`，`b781698` 补台账 | Loop、Once、Animator、MissingTarget 共 12 对 320×180 固定帧的 RGBA 最大通道差为 0。六项 Stop 恢复、再次 Play 的 F0、移动后命中及 `MSCENE07` 缺失目标 `Missing(9999)` 和切片 `#7` 回读通过。 |
+
+QA 从 `git archive b781698` 导出源码，使用隔离的 `CARGO_TARGET_DIR` 与临时目录。工具链为 Rust／Cargo 1.100.1，离屏设备为 RX 6800 XT／Vulkan。构建和验收实际使用以下命令，完整参数、工作目录及退出码见逐项结果。
+
+```powershell
+$env:MENGINE_BUILD_ID = 'batch7-b781698-win64-qa1'
+cargo build --locked --offline --release --message-format=short -j 8 -p me-hub -p me-cli -p me-editor -p me-player
+cargo test --locked --offline --release -q -j 6 -p me-scene -p me-physics -p me-anim -p me-player
+me-hub --state-dir <state> engine describe
+me-hub --state-dir <state> engine add <install>
+me-hub --state-dir <state> project new <project> --template <2d-or-3d> --name <name> --engine <install>
+me-hub --state-dir <state> project open <project> --target <editor-or-player> --headless
+me-hub --state-dir <state> project open <project> --target player --scene <relative-bin> --headless
+me-cli --engine-info
+me-editor --engine-info
+me-player --engine-info
+me-editor --nographics --verify-physics-2d <out>
+me-editor --nographics --verify-animation-2d-editor <out>
+me-player --project <project> --scene <scene> --width <w> --height <h> --frames <N> --headless-capture <png>
+```
+
+| Release 程序 | SHA-256 |
+| --- | --- |
+| `me-hub.exe` | `19f244e54a6f4557959f33fa81882a5c0cc4335e185cd1f06cf05b03369f416b` |
+| `me-cli.exe` | `0f6b0198e57f23a89be00b6423a733306937e784887150b09d0aef608d45f343` |
+| `me-editor.exe` | `3bd78dbc77ee4870f0700c50c4d44c3dcb355bfdd81e0ec0d54a5b452a743a94` |
+| `me-player.exe` | `2daa707dc22f816da80f2a4c0867966fc56737da40187f1a84fa1a234015a15c` |
+
+首轮 v6 冻结夹具因缺少 `assets/Legacy.png` 返回 `CaptureFailed`（Hub 退出 5）。补齐隔离工程的 Sprite 和侧车后，原归档字节保持且复验返回 `Ready`。Windows 扩展路径、颜色阈值和 F36 受推动木箱参考值造成的首轮脚本判定失败，在同一构建上只复核了受影响项。首次和复核记录均保留。
+
+`5e69046..b781698` 仅修改台账，复用动画专项的图集缺页／旧代际回退、缺切片拒绝启动、旧 Canvas 输入脚本结论。早期 Hub 工程登记、去重、重定位和故障矩阵及早期物理专项可按各自候选追溯。历史原始日志在台账所记路径不可用，复用依据为正式台账和提交差异。共享宿主的启动、固定步和场景归档风险由本候选补测。
+
+原生桌面继续待测，包括 Windows 系统文件选择器、IME、跨屏混合 DPI、物理键鼠及窗外捕获、窗口模式 `Ready`、窗口实时固定步和动画时钟。QA 环境只确认到共享控制台。
+
+证据目录为 `tmp/docs-artifacts/task_36acf132-batch7-b781698/`。`build.log`、`targeted-tests.log` 和 `provenance.log` 记录构建、测试和提交树。`results-first-pass.json`、`results-retry-pass.json` 分别保留首轮和复核，`verify.py`、`retry.py`、`finalize.py` 可复现。 [QA 回执](../tmp/docs-artifacts/task_36acf132-batch7-b781698/receipt.md) · [逐项结果](../tmp/docs-artifacts/task_36acf132-batch7-b781698/results.json)
+
 ### B001 合并验证进度（2026-10-23）
 
 实现提交为 `4bf357b`、`9183cbf`、`a750f1b`；批次期间的解析性能修正、TCP测试夹具修正与验收脚本为同批补充，不增加任务数。原始证据位于 `tmp/docs-artifacts/testing-batches/B001/`；早期脚本库日志位于上一级 `B001-script-v8-tests.log`。原生编辑器报告为 `tmp/docs-artifacts/editor-performance-risk/b001-editor.json`，地形对照为 `tmp/docs-artifacts/frost-original-terrain/b001-booty-terrain.json`。
