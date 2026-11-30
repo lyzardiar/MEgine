@@ -45,6 +45,12 @@ Author: MiYu。2026-10-23起执行，规则入口为[AGENTS.md](../AGENTS.md)。
 - 样例 Player 离屏：`cargo build --locked -p me-player` 后用 `target/debug/me-player.exe --project . --scene assets/canvas-2d-mvp/scenes/Main.mscene.ron --width <宽> --height <高> --headless-capture <PNG>`。1280×720 使用 `--simulate-click 640,666`，1024×768 使用 `--simulate-click 512,717`。每次触发计数 1，Sprite 重叠采样均由 RGB `(6,182,212)` 变为 `(245,158,11)`，状态文本像素变化，徽章区域逐像素一致。本地产物位于 `tmp/docs-artifacts/canvas-2d-mvp/subtask_a6b63391/`。
 - 待批次验证：在同一集成版本上按规格 §7 验证 Editor 离屏 Game 视口的不同宽高比与渲染倍率、Play／Pause／Stop 状态恢复和现有 3D 场景兼容。重点风险为视口黑边输入、场景切换残留交互状态和透明图元混排。
 
+### Phase 2B Canvas 控件共享运行时快检（`subtask_90ec52ee`）
+
+- 变更路径包括 `crates/me-ui-bridge/Cargo.toml`、`crates/me-ui-bridge/src/` 与 `crates/me-script/src/vm.rs`。覆盖三模式遮罩求交和逆序命中、6 px 物理阈值和嵌套轴分流、输入框焦点与中文预编辑、脚本回调去重及密码脱敏。随父任务 `task_00ba9657` 统一计数。
+- `cargo test --locked --offline -p me-ui-bridge --lib -- --test-threads=1` 通过 22 项。RX 6800 XT／Vulkan 在三模式下通过 18 组像素、命中和点击对照。`cargo clippy --locked --offline -p me-ui-bridge -p me-script --all-targets -- -D warnings` 通过。宿主编译使用 `cargo check --locked --offline -p me-editor -p me-player`。定向日志位于 `tmp/docs-artifacts/subtask_90ec52ee/`。
+- 待批次验证按 [Canvas 控件技术规格](designs/canvas-mask-scroll-input.md) 运行 Editor `--nographics --verify-canvas-controls` 与 Player `--canvas-event-script`，核对 1280×720 和 960×540 的固定夹具。另在 Windows 桌面按 [UE 规格](designs/canvas-mask-scroll-input-ue.md) 验证系统候选窗、DPI、停靠黑边、编辑器焦点交接及合成期按键顺序。
+
 ## 当前批次 B001
 
 - 计数起点：`f90ccb1ac6fede47ff1b7a4909ecc93babed7d95`之后的新功能／修复任务。

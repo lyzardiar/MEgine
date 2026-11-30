@@ -17,7 +17,11 @@ mod canvas;
 mod canvas_actions;
 mod canvas_draw;
 mod canvas_input;
+mod canvas_input_field;
 mod canvas_projection;
+mod canvas_scroll;
+#[cfg(test)]
+mod canvas_controls_tests;
 #[cfg(test)]
 mod canvas_modes_tests;
 #[cfg(test)]
@@ -27,9 +31,35 @@ pub use canvas::{CanvasDiagnostic, CanvasFrame, CanvasHit, CanvasHitDetail, Canv
 pub use canvas_actions::CanvasClick;
 pub use canvas_draw::{CanvasDrawCommand, CanvasPrimitive, CanvasSprite};
 pub use canvas_input::{CanvasCancelReason, CanvasPointerEvent, CanvasPointerSample, CanvasReceiver, CanvasRuntime, MOUSE_POINTER_ID};
+pub use canvas_input_field::{CanvasImeEvent, CanvasInputHistory, CanvasKeySample, CanvasTextResult};
+pub use canvas_scroll::{CanvasScrollStatus, CanvasWheelDelta, CanvasWheelResult, CanvasWheelSample};
 pub use me_ui::canvas_clip::{CanvasClip, ClipChainId, ClipRect};
 pub use me_ui::pointer::{ButtonState, PointerAction};
 pub use me_ui::rect_layout::CanvasViewport;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum CanvasControlIssue {
+    InvalidMaskPadding,
+    EmptyMask,
+    ScrollContentUnassigned,
+    InvalidScrollViewport(me_scene::CanvasBindingError),
+    InvalidScrollContent(me_scene::CanvasBindingError),
+    InputTextTargetMissing(me_scene::CanvasBindingError),
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct CanvasControlDiagnostic {
+    pub view_id: u64,
+    pub canvas: Entity,
+    pub entity: Entity,
+    pub issue: CanvasControlIssue,
+}
+
+impl CanvasControlDiagnostic {
+    pub(crate) fn new(view_id: u64, canvas: Entity, entity: Entity, issue: CanvasControlIssue) -> Self {
+        Self { view_id, canvas, entity, issue }
+    }
+}
 
 #[derive(Component, Clone, Debug)]
 pub struct GameUiCanvas {
@@ -51,6 +81,9 @@ impl Plugin for GameUiBridgePlugin {
         app.world.register_component::<me_scene::UiImage>();
         app.world.register_component::<me_scene::UiText>();
         app.world.register_component::<me_scene::UiButton>();
+        app.world.register_component::<me_scene::RectMask2D>();
+        app.world.register_component::<me_scene::ScrollRect>();
+        app.world.register_component::<me_scene::UiInputField>();
         app.world.init_resource::<CanvasRuntime>();
     }
 }

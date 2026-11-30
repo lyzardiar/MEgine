@@ -33,6 +33,8 @@ pub(crate) fn sync_demo_counters(world: &mut World) {
 }
 
 impl ButtonHistory {
+    pub(crate) fn count(&self) -> u32 { self.count }
+
     pub(crate) fn dispatch(&mut self, world: &mut World, button: Entity) -> (CanvasClick, bool) {
         self.count = self.count.saturating_add(1);
         let click = CanvasClick { button, count: self.count };
@@ -93,7 +95,7 @@ fn set_demo_counter(world: &mut World, counter: Entity, count: u32, order: i32, 
     world.get_mut::<UiText>(counter).expect("target query requires UiText").text = format!("Clicks: {count} | Crate Order: {order} ({side})");
 }
 
-fn named_target<C: Component>(world: &mut World, name: &str) -> Option<Entity> {
+pub(crate) fn named_target<C: Component>(world: &mut World, name: &str) -> Option<Entity> {
     world.query_filtered::<(Entity, &SceneName, Option<&SiblingIndex>, Option<&SiblingOrdinal>), With<C>>()
         .iter(world)
         .filter(|(_, scene_name, ..)| scene_name.0 == name)

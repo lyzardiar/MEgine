@@ -99,6 +99,19 @@ impl QuickJsVm {
         })
     }
 
+    /// Dispatch a Canvas input event with the entity halves, display value and event count.
+    pub fn call_canvas_input(&self, fn_name: &str, entity: me_ecs::Entity, text: &str, count: u32) -> Result<(), ScriptError> {
+        let bits = entity.to_bits();
+        self.context.with(|ctx| {
+            let globals = ctx.globals();
+            let call = || {
+                let callback: Function<'_> = globals.get(fn_name)?;
+                callback.call::<_, ()>((rquickjs::function::This(globals), f64::from(bits as u32), f64::from((bits >> 32) as u32), text, f64::from(count)))
+            };
+            call().map_err(|err| ScriptError::Js(format_js_error(&ctx, err)))
+        })
+    }
+
     fn install_sdk_constants(&self) -> Result<(), ScriptError> {
         self.context.with(|ctx| {
             let globals = ctx.globals();
