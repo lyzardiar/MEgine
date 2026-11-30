@@ -204,14 +204,14 @@ cargo build -p mengine-editor-tauri --release --features custom-protocol
 
 | 任务 | 已验证 | 失败与待执行 |
 | --- | --- | --- |
-| V2-ORCA-01 | Sun Temple 室内外、Bistro 日夜均出图，GPU 渲染相关用例通过。固定版的 Bistro 日夜已从 Project 打开并采到窗口 FPS | 固定版缺少 File 入口。候选版离屏确认入口恢复，原生菜单四预设切换、Sun Temple 桌面画面与 FPS 待测 |
-| V2-ORCA-02 | 胜利女神躯干近景目视通过。复现沿用室内命令，加 `--cam-pos 0.1,2.8,-13.5 --cam-target 0.0,4.0,-18.5`，见 `suntemple-statue-torso.png` 与日志。两套磁盘温缓存和 Bistro 日→夜→日的原生同进程复用通过 | 切线代码触发严格 Clippy。窗口 FPS 有点采样，持续帧率回归待测 |
-| V2-ORCA-03 | 烘焙网格拾取、Gizmo 选轴、Play→Stop 恢复 8 个表面/贴图字段的用例通过。Bistro 原生拾取、Play→Stop 画面恢复、Project 树导航与场景网格双击通过 | Bistro Gizmo 的 Y 轴平移把网格中心写入位置，产生 X/Z 跳变。其余轴、平面、中心缩放、视口导航、Sun Temple 点选和其他资产类型的双击待测。严格 Clippy 余项见完整诊断 |
+| V2-ORCA-01 | Sun Temple 室内外、Bistro 日夜的 GPU 离屏和固定版 Project 打开均通过，均有原生窗口 FPS 点采样。包含菜单修复的候选版通过四预设 File 菜单实测 | 固定版缺少 File 入口，候选版原生入口已回归通过 |
+| V2-ORCA-02 | 胜利女神躯干近景目视通过。复现沿用室内命令，加 `--cam-pos 0.1,2.8,-13.5 --cam-target 0.0,4.0,-18.5`，见 `suntemple-statue-torso.png` 与日志。两套磁盘温缓存、Bistro 日→夜→日原生同进程复用和窗口 FPS 点采样完成 | 切线代码触发严格 Clippy。持续帧率对照待测 |
+| V2-ORCA-03 | 烘焙网格拾取、Gizmo 选轴、Play→Stop 恢复 8 个表面/贴图字段的用例通过。Bistro 原生拾取与 Play→Stop 画面恢复通过，Sun Temple 原生拾取及右键加 W 漫游、中心均匀缩放、Project 树导航及场景/GLB/材质/贴图网格双击通过 | Bistro Gizmo 的 Y 轴平移把网格中心写入位置，产生 X/Z 跳变。修复后回归平移三轴、三平面和父级变换。严格 Clippy 余项见完整诊断 |
 
 **阻断复现与派修**
 
 - 严格 Clippy：在 `9652b3d` 运行 `cargo clippy --locked -p me-asset --lib -- -D clippy::chunks_exact_to_as_chunks`，退出 101，报 `crates/me-asset/src/cooker.rs:568:24`。该文件在队列候选 `6278548` 上内容一致。派修同时查看 `clippy-diagnostic.log` 中的 `gizmo.rs`、`gizmo_mesh.rs`、`overlay.rs`、`textures.rs` 和 `asset_import.rs`。修复后重跑严格 Clippy，并回归受影响的切线、拾取和纹理用例。
-- ORCA 菜单：在 `9652b3d` 运行上表 File 菜单抓图命令。预期出现 `assets/README.md` 列出的四项，实际仅有 New Scene、Save Scene、Build Settings 和 Exit。`caf1956` 在 `crates/me-editor/src/menus.rs` 加回四个入口。用候选版运行 `me-editor.exe --capture-editor <输出.png> --open-menu file --submenu file-samples --width 1600 --height 900`，离屏确认四项均出现，见 `desktop-candidate-file-samples.png` 与同名日志。原生点击回归留待活动桌面。
+- ORCA 菜单：在 `9652b3d` 运行上表 File 菜单抓图命令。预期出现 `assets/README.md` 列出的四项，实际仅有 New Scene、Save Scene、Build Settings 和 Exit。`caf1956` 在 `crates/me-editor/src/menus.rs` 加回四个入口。候选版离屏命令 `me-editor.exe --capture-editor <输出.png> --open-menu file --submenu file-samples --width 1600 --height 900` 和活动桌面原生点击均验证通过，见 `desktop-candidate-file-samples.png` 及下方控制台补测。
 - Gizmo 平移：在 `9652b3d` 启动 Release 编辑器，Project 打开 `assets/orca-bistro/scenes/Main.mscene`，在 Scene 左键点选蓝色摩托车 `Bistro/LMBR_00000c2_vespa`。保持 Move / Global，在 1600×900 客户区将绿色 Y 轴从 `(655,396)` 向上拖到 `(655,343)`。预期只有 Y 变化，实际 Inspector 位置从 `(0,0,0)` 变为 `(-15.878,1.794,12.515)`，摩托车车身跳离两轮。见 `desktop-baseline-12-stopped.png`、`desktop-baseline-13-gizmo-y.png`。定位到 `crates/me-editor/src/gizmo_drag.rs:164`、`:169`：平面和轴分支都把网格的世界 Gizmo 原点加偏移写入局部位置，该文件到 `6278548` 内容一致。修复后使用同一摩托车验证三轴、三平面，再补带父级变换的平移。
 
 #### 批次 4 桌面补测（2026-11-30）
@@ -221,13 +221,21 @@ cargo build -p mengine-editor-tauri --release --features custom-protocol
 - 后续会话再次变为 `Disc`，视口飞行与切 Sun Temple 的尝试只得到纯黑画面，见 `desktop-reconnect-session.txt` 和 `desktop-baseline-14-*.png`、`desktop-baseline-15-*.png`。同一轮的 `desktop-baseline-stderr.log` 保留 Kira/CPAL 停止音频流 panic，此处为单次观测。尚无活动桌面上的独立复现。
 - 菜单恢复探针使用 `4700dcb` 的 Release EXE。该提交的引擎、依赖和资产与 `6278548` 一致。共享构建目录下 `cargo build --locked --release -p me-editor` 通过并复用缓存，EXE 摘要和版本见 `desktop-candidate-exe.json`、`desktop-candidate-sha.txt`。固定版既有 workspace 测试和离屏场景结果继续沿用。
 
-**批次状态：3/3 已执行合并检查及部分桌面验证，验收未通过。** 严格 Clippy、Gizmo 平移修复和剩余桌面验证留在批次 4。复测按修复影响复用已通过的场景与用例。批次 4 关闭后放行下一批和新功能开发。
+#### 批次 4 Windows 控制台补测（2026-11-30）
+
+复用既有固定版 `9652b3d` 和候选版 `4700dcb` 的 Release EXE，候选版 SHA-256 与 `desktop-candidate-exe.json` 一致，验证时 `1624711` 的运行输入与候选版一致。依次直接启动两份 EXE，使用 `gui-window.ps1` 按指定进程发送窗口消息和截取客户端。真实画面由 RX 6800 XT/Vulkan 输出，客户区 2400×1350。证据位于 `console-follow-up/`，操作坐标见 `gui-actions.jsonl`。
+
+- **候选版 File 菜单**：从 File > Open Sample Scene 逐一打开 Sun Temple 室内、室外、Bistro 日景、夜景，四项标题、画面和加载日志相符。日志加载依次为 952 / 15 / 2,278 / 27 ms。窗口状态栏依次为 138 / 140 / 109 / 69 FPS，均为点采样。见 `candidate-01-file-menu.png` 至 `candidate-05-bistro-night.png`、`candidate-stdout.log`、`desktop-scenes-contact.png`。批次 5 若采用相同构建与输入，四个 ORCA 菜单场景可引用本结果。
+- **固定版 Sun Temple**：从 Project 资产入口打开室内和室外，加载日志为 727 / 4 ms，窗口分别采到 133 / 146 FPS。室内点击胜利女神正确选中 `M_Statue_Inst`，按住右键加 W 后相机前移，选中保持。见 `baseline-04-interior.png`、`baseline-05-statue-picked.png`、`baseline-06-rmb-w-fly.png`、`baseline-08-exterior-open.png` 与 `baseline-stdout.log`。
+- **固定版资产与中心缩放**：Project 网格双击导入 `suntemple_m00.glb`（56,576 三角面）、应用 `st_m00_pbr.mmat`、给选中网格赋 `st_m00_base.jpg`，均获得对应状态反馈。默认场景 `HeroSphere` 的 Scale 中心拖拽将三轴同步从 1 调到 1.4，位置仍为 `(0.4,0.75,0)`。见 `baseline-10-glb-open.png`、`baseline-12-material-open.png`、`baseline-14-texture-open.png`、`baseline-16-uniform-scale.png`。两个验证进程均经窗口关闭，stderr 为空。
+
+**批次状态：3/3 已执行合并检查和桌面补测，验收未通过。** 严格 Clippy、Gizmo 平移修复与定向回归、持续帧率对照留在批次 4。复测按修复影响复用已通过的场景与用例。批次 4 关闭后放行下一批和新功能开发。
 
 #### v2 批次 5 候选队列（3/3，待批次 4 关闭）
 
 | 任务与提交 | 沿用的已有证据 | 合并验证余项 |
 | --- | --- | --- |
-| V2-SAMPLES-04 · `caf1956` | `tmp/docs-artifacts/demos-pbr-forest/` 五张快检图和 260 组资产侧车配对记录对应原提交。到 `6278548` 仅三份样例 `.mscene` 内容变化，未变化的资产与侧车沿用配对证据，运行画面按原版本引用 | 在统一的 Release EXE 上核对 PBR 展厅、校准矩阵、松林日景与迷雾，连同前述 ORCA 四预设一次完成八组菜单切换和漫游 |
+| V2-SAMPLES-04 · `caf1956` | `tmp/docs-artifacts/demos-pbr-forest/` 五张快检图和 260 组资产侧车配对记录对应原提交。到 `6278548` 仅三份样例 `.mscene` 内容变化，未变化的资产与侧车沿用配对证据，运行画面按原版本引用 | 在统一的 Release EXE 上核对 PBR 展厅、校准矩阵、松林日景与迷雾的四组菜单切换和漫游。ORCA 四组菜单场景与批次 4 共用证据，开批时按构建和输入差异确定是否补测 |
 | V2-URP-05 · `ff43f7b` | `tmp/docs-artifacts/urp-4k-upgrade/` 的五组 RX 6800 XT 画面及定向用例沿用。到 `6278548`，URP 渲染代码、锁文件与这些样例输入相同，编辑器另有原生场景按钮改动 | 原生 4K 窗口实测 Low/Medium/High/Ultra 4K 切换，记录 FPS 和视觉结果，覆盖 Scene/Game、Lighting 和 Quality |
 | 深海花园 · `6278548`（`task_ec5169d7`） | 沿用同提交的 51 个资产及六项故障注入、四个 1080p 机位、Project/Inspector Open Scene、穿拱入洞的 Windows Vulkan 实测，见文末场景验收记录 | 与 URP 共用构建，补低档或软件适配器下的透明层和纹理降采样。已通过的四机位、静态资产与高档漫游无需再跑 |
 
