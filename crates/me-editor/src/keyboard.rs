@@ -66,17 +66,19 @@ impl EditorInputController {
         let ctrl = self.modifiers.control_key();
         let shift = self.modifiers.shift_key();
         let alt = self.modifiers.alt_key();
+        let modifiers = me_platform::Modifiers { ctrl, shift, alt, super_key: self.modifiers.super_key() };
         if let Some(code) = code {
             // Capture ownership follows the physical key even if modifiers or panels change before release.
             if repeat && self.editor_shortcut_keys.contains(&code) { return; }
             if !repeat {
                 let was_editor_key = self.editor_shortcut_keys.remove(&code);
                 if !pressed && was_editor_key { return; }
-                if pressed && self.handle_global_shortcut(code, state, app) {
-                    self.editor_shortcut_keys.insert(code);
-                    return;
-                }
             }
+        }
+        if state.route_game_text_key(app, input, modifiers) { return; }
+        if pressed && !repeat && let Some(code) = code && self.handle_global_shortcut(code, state, app) {
+            self.editor_shortcut_keys.insert(code);
+            return;
         }
 
         if state.is_playing && !state.is_paused && state.game_input.captured && state.focus_panel == FocusPanel::Game {
@@ -85,7 +87,7 @@ impl EditorInputController {
                 // A repeat after capture changes cannot introduce a press the game never owned.
                 if repeat && !state.game_input.platform.is_key_down(key) { return; }
                 state.game_input.platform.set_key(key, pressed);
-                state.game_input.platform.modifiers = me_platform::Modifiers { ctrl, shift, alt, super_key: self.modifiers.super_key() };
+                state.game_input.platform.modifiers = modifiers;
                 if pressed && !ctrl && let Some(text) = text { state.game_input.platform.typed_chars.push_str(text); }
             }
             return;
@@ -336,11 +338,6 @@ impl EditorInputController {
     }
 
     pub fn handle_ime_commit(&self, text: &str, state: &mut EditorState) {
-        if state.game_input.captured {
-            state.game_input.platform.ime = me_platform::ImeState { committed: text.into(), ..Default::default() };
-            state.game_input.platform.typed_chars.push_str(text);
-            return;
-        }
         state.ime_preedit.clear();
         push_text(state, text);
     }

@@ -2667,3 +2667,10 @@ Windows RX 6800 XT／Vulkan，动画抓图目标为 sRGB、DPI 1。证据位于 
 | 兼容性与门禁 | 新 Player 以 `--frames 15` 打开两份候选 `MSCENE07` 二进制，分别与原 RON 的 320×180 RGBA 完全一致。架构门禁、Git 差异及资产元数据门禁通过，另核对两对原创 RON 夹具的 `.meta`、Scene Importer 和原 GUID。 |
 
 证据汇总 `tmp/docs-artifacts/testing-batches/canvas-auto-layout/task_ef8c85c1/receipt.md`。最终双端运行位于 `tmp/task-ef8c85c1-integration/tmp/docs-artifacts/testing-batches/canvas-auto-layout/14be9b432b0d4625a130ea00b51443bf/`。GPU 为 RX 6800 XT／Vulkan。定向离屏已完成。原生窗口拖拽、物理键鼠、跨屏 DPI 及其他显卡待批次验证。
+
+## Canvas 双端文本焦点、滚轮与原生 IME（`subtask_e275bbcd`）
+
+- 变更覆盖 `crates/me-editor/src/{game_input,controls,keyboard,main}`、`crates/me-player/src/{args,canvas,canvas_events,native_canvas,main}.rs`、`crates/me-platform/src/` 与 `crates/me-ui-bridge/src/` 的宿主接线和共享运行时集成。随 Canvas 控件父任务统一计数。
+- 双端编译使用 `cargo check --locked -p me-editor -p me-player --message-format=short`。定向通过 Editor `game_canvas` 3 项及 `game_capture_` 3 项、Player `cargo test --locked -q -p me-player --bin me-player` 6 项、桥接库 `cargo test --locked -q -p me-ui-bridge --lib canvas_controls` 8 项。覆盖输入焦点交接、同次外部点击与两段式 Esc、6 px 阈值、滚轮隔离、相机黑边和 100%／150%／200% 坐标换算、CJK 合成取消与字数截断，以及脚本事件与固定步进共存。
+- Player 使用 `2ef3f6c` 里的原夹具，运行 `me-player --project <夹具目录> --nographics --out <输出目录> --frames 0 --canvas-event-script <夹具目录>/repros/controls_flow.ron`。从 1280×720 缩放到 960×540，拖拽仅一次 `ScrollCapture`，`ItemBtn_2` 1 次、`ItemBtn_3` 2 次、`Confirm_Btn` 1 次，结束图像的 3 个指定 RGB 采样全部匹配。验证产物生成于 `tmp/docs-artifacts/subtask_e275bbcd/qa/` 并在交接前清理。
+- 待父任务批次执行 Editor 固定场景验收。系统输入法实测状态均为未执行，分别是 IME-01 系统候选窗跟随、IME-02 组合与 Esc、IME-03 真机选词截断、IME-04 候选框打开时的外点与交接、IME-05 黑边及换行跟随。需独立 Windows 桌面会话验证系统事件时序和候选窗显示。

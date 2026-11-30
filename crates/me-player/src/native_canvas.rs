@@ -2,14 +2,12 @@
 
 use crate::canvas::PlayerCanvas;
 use crate::canvas_events::{CanvasEvent, ImeEvent};
-use crate::clipboard;
+use me_platform::{clipboard, text_input::{ImeSession, logical_candidate_area, set_ime_cursor_area}};
 use me_app::App;
 use me_ecs::Entity;
 use me_platform::{KeyCode, Modifiers};
 use me_scene::UiInputField;
-use me_ui::UiRect;
 use me_ui_bridge::{CanvasRuntime, CanvasWheelDelta, PointerAction};
-use winit::dpi::{LogicalPosition, LogicalSize};
 use winit::event::{Ime, MouseButton, MouseScrollDelta, WindowEvent};
 use winit::keyboard::{Key, NamedKey, PhysicalKey};
 use winit::window::{CursorIcon, Window};
@@ -20,7 +18,7 @@ pub struct NativeCanvasInput {
     last_cursor: Option<[f32; 2]>,
     modifiers: Modifiers,
     focus: Option<Entity>,
-    ime: ImeSession,
+    ime: ImeSession<Entity>,
     batch_time: Option<u64>,
     pending_keys: Vec<CanvasEvent>,
     candidate_area: Option<([f64; 2], [f64; 2])>,
@@ -55,6 +53,8 @@ impl NativeCanvasInput {
             }
             WindowEvent::Focused(false) => {
                 self.modifiers = Modifiers::default();
+                self.pending_keys.clear();
+                self.batch_time = None;
                 CanvasEvent::FocusLost
             }
             WindowEvent::ModifiersChanged(modifiers) => {
@@ -78,7 +78,7 @@ impl NativeCanvasInput {
                 };
                 if event == Ime::Enabled { self.candidate_area = None; }
                 tracing::trace!(phase, focused = self.focus.is_some(), "Canvas native IME notification");
-                if let Some(event) = self.ime.route(self.focus, event) {
+                if let Some(event) = ime_event(&mut self.ime, self.focus, event) {
                     // Winit may deliver the selection/cancel key alongside the IME event.
                     // Apply composition first and share the runtime's guard timestamp.
                     let time = *self.batch_time.get_or_insert_with(|| canvas.next_sample_time());
@@ -125,11 +125,11 @@ impl NativeCanvasInput {
             if focus.is_some() { window.set_ime_allowed(true); }
             self.focus = focus;
         }
-        let caret = canvas.ime_cursor_area(&app.world).map(|area| logical_candidate_area(area, window.scale_factor()));
+        let caret = canvas.ime_cursor_area(&app.world).map(|area| logical_candidate_area([area.x, area.y, area.width, area.height], window.scale_factor()));
         if self.candidate_area != caret {
             self.candidate_area = caret;
             if let Some(([x, y], [width, height])) = caret {
-                window.set_ime_cursor_area(LogicalPosition::new(x, y), LogicalSize::new(width, height));
+                set_ime_cursor_area(window, ([x, y], [width, height]));
                 tracing::trace!(x, y, width, height, dpi = window.scale_factor(), "Canvas IME cursor area");
             }
         }
@@ -141,26 +141,14 @@ impl NativeCanvasInput {
     }
 }
 
-#[derive(Default)]
-struct ImeSession(Option<Entity>);
-
-impl ImeSession {
-    fn route(&mut self, focus: Option<Entity>, event: Ime) -> Option<ImeEvent> {
-        if event == Ime::Enabled {
-            self.0 = focus;
-            return None;
-        }
-        if focus.is_none() || self.0 != focus { return None; }
-        Some(match event {
-            Ime::Preedit(text, cursor) => ImeEvent::Preedit(text, cursor),
-            Ime::Commit(text) => ImeEvent::Commit(text),
-            Ime::Disabled => {
-                self.0 = None;
-                ImeEvent::Disabled
-            }
-            Ime::Enabled => unreachable!(),
-        })
-    }
+fn ime_event(session: &mut ImeSession<Entity>, focus: Option<Entity>, event: Ime) -> Option<ImeEvent> {
+    if !session.accepts(focus, &event) { return None; }
+    Some(match event {
+        Ime::Preedit(text, cursor) => ImeEvent::Preedit(text, cursor),
+        Ime::Commit(text) => ImeEvent::Commit(text),
+        Ime::Disabled => ImeEvent::Disabled,
+        Ime::Enabled => unreachable!(),
+    })
 }
 
 fn keyboard_event(logical: &Key, physical: PhysicalKey, text: Option<&str>, modifiers: Modifiers) -> Option<CanvasEvent> {
@@ -186,11 +174,6 @@ fn keyboard_event(logical: &Key, physical: PhysicalKey, text: Option<&str>, modi
     (!text.is_empty()).then_some(CanvasEvent::Text(text))
 }
 
-fn logical_candidate_area(area: UiRect, dpi: f64) -> ([f64; 2], [f64; 2]) {
-    // Runtime already projects through the camera and maps RT pixels into the client area.
-    ([f64::from(area.x) / dpi, f64::from(area.y) / dpi], [(f64::from(area.width) / dpi).max(2.0), (f64::from(area.height) / dpi).max(16.0)])
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -213,18 +196,18 @@ mod tests {
         let first = Entity::from_raw_u32(1).unwrap();
         let second = Entity::from_raw_u32(2).unwrap();
         let mut session = ImeSession::default();
-        session.route(Some(first), Ime::Enabled);
-        assert!(session.route(Some(first), Ime::Preedit("zhang".into(), Some((0, 5)))).is_some());
-        assert!(session.route(Some(second), Ime::Commit("张".into())).is_none());
-        session.route(Some(second), Ime::Enabled);
-        assert!(matches!(session.route(Some(second), Ime::Commit("三".into())), Some(ImeEvent::Commit(text)) if text == "三"));
-        assert!(matches!(session.route(Some(second), Ime::Disabled), Some(ImeEvent::Disabled)));
-        assert!(session.route(Some(second), Ime::Preedit("old".into(), None)).is_none());
+        ime_event(&mut session, Some(first), Ime::Enabled);
+        assert!(ime_event(&mut session, Some(first), Ime::Preedit("zhang".into(), Some((0, 5)))).is_some());
+        assert!(ime_event(&mut session, Some(second), Ime::Commit("张".into())).is_none());
+        ime_event(&mut session, Some(second), Ime::Enabled);
+        assert!(matches!(ime_event(&mut session, Some(second), Ime::Commit("三".into())), Some(ImeEvent::Commit(text)) if text == "三"));
+        assert!(matches!(ime_event(&mut session, Some(second), Ime::Disabled), Some(ImeEvent::Disabled)));
+        assert!(ime_event(&mut session, Some(second), Ime::Preedit("old".into(), None)).is_none());
     }
 
     #[test]
     fn candidate_rect_preserves_projected_offset_and_scales_once() {
-        let area = UiRect { x: 240.0, y: 72.0, width: 2.0, height: 36.0 };
+        let area = [240.0, 72.0, 2.0, 36.0];
         assert_eq!(logical_candidate_area(area, 1.0), ([240.0, 72.0], [2.0, 36.0]));
         assert_eq!(logical_candidate_area(area, 1.5), ([160.0, 48.0], [2.0, 24.0]));
         assert_eq!(logical_candidate_area(area, 2.0), ([120.0, 36.0], [2.0, 18.0]));

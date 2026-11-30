@@ -91,7 +91,7 @@ use std::sync::Arc;
 use std::time::Instant;
 use theme_ext::build_ide_theme;
 use winit::application::ApplicationHandler;
-use winit::event::{ElementState, Ime, MouseButton, WindowEvent};
+use winit::event::{ElementState, MouseButton, WindowEvent};
 use winit::event_loop::{ActiveEventLoop, EventLoop};
 use winit::window::{CursorIcon, ResizeDirection, Window, WindowId};
 
@@ -385,7 +385,7 @@ impl ApplicationHandler for NativeEditorRunner {
             Ok(window) => Arc::new(window),
             Err(err) => return self.fail_startup(event_loop, me_project::ProjectError::new("GraphicsInitFailed", err.to_string())),
         };
-        window.set_ime_allowed(true);
+        self.editor_state.game_window_focus(&mut self.app, window.has_focus());
         let size = window.inner_size();
         let (gpu, surface) = match GpuDevice::new_for_surface(GpuDeviceConfig::default(), Arc::clone(&window)) {
             Ok(resources) => resources,
@@ -432,10 +432,10 @@ impl ApplicationHandler for NativeEditorRunner {
     fn window_event(&mut self, event_loop: &ActiveEventLoop, _id: WindowId, event: WindowEvent) {
         match event {
             WindowEvent::CloseRequested => event_loop.exit(),
+            WindowEvent::Focused(true) => self.editor_state.game_window_focus(&mut self.app, true),
             WindowEvent::Focused(false) => {
                 self.controls.cancel_sprite_asset_drag(&mut self.editor_state);
-                self.editor_state.release_game_input();
-                self.editor_state.flush_game_pointer(&mut self.app);
+                self.editor_state.game_window_focus(&mut self.app, false);
             }
             WindowEvent::Resized(new_size) => {
                 if let (Some(gpu), Some(surface), Some(cfg)) = (&self.gpu, &self.surface, &mut self.config)
@@ -485,9 +485,6 @@ impl ApplicationHandler for NativeEditorRunner {
                         }
                     }
                 };
-                if let Some(w) = &self.window {
-                    w.set_cursor(icon);
-                }
                 self.controls.handle_cursor_moved(
                     position.x as f32,
                     position.y as f32,
@@ -496,6 +493,7 @@ impl ApplicationHandler for NativeEditorRunner {
                     &mut self.app,
                 );
                 self.editor_state.flush_game_pointer(&mut self.app);
+                if let Some(w) = &self.window { w.set_cursor(self.editor_state.game_cursor_icon(&self.app).unwrap_or(icon)); }
                 if let Some(tree) = &self.last_tree {
                     self.editor_state.hovered = hover_name(tree, position.x as f32, position.y as f32);
                 }
@@ -504,37 +502,28 @@ impl ApplicationHandler for NativeEditorRunner {
                 self.controls.cancel_sprite_asset_drag(&mut self.editor_state);
                 self.editor_state.hovered.clear();
                 self.editor_state.hovered_gizmo_axis = None;
-                if self.editor_state.game_input.captured {
-                    self.editor_state.game_cursor_left();
-                    self.editor_state.flush_game_pointer(&mut self.app);
-                }
+                self.editor_state.game_pointer_left(&mut self.app);
             }
             WindowEvent::MouseWheel { delta, .. } => {
                 self.controls.handle_wheel(delta, self.last_tree.as_ref(), &mut self.editor_state, &mut self.app);
             }
-            WindowEvent::Ime(ime) => match ime {
-                Ime::Preedit(text, cursor) if self.editor_state.game_input.captured => {
-                    let ime = &mut self.editor_state.game_input.platform.ime;
-                    ime.composing = !text.is_empty();
-                    ime.preedit = text;
-                    ime.cursor_range = cursor;
-                }
-                Ime::Preedit(text, _) => self.editor_state.ime_preedit = text,
-                Ime::Commit(text) => self.controls.handle_ime_commit(&text, &mut self.editor_state),
-                _ => {}
-            },
+            WindowEvent::Ime(ime) => self.editor_state.route_native_ime(&mut self.app, ime),
             WindowEvent::KeyboardInput { event, .. } => {
                 let renderer = self.compositor.as_mut().map(|c| &mut c.scene_renderer);
                 self.controls.handle_key_event(&event, &mut self.editor_state, &mut self.app, renderer);
                 self.editor_state.flush_game_pointer(&mut self.app);
             }
             WindowEvent::MouseInput { state, button, .. } => {
+                self.editor_state.flush_game_text(&mut self.app, self.window.as_deref());
                 if state == ElementState::Pressed
                     && button == MouseButton::Left
                     && let Some(dir) = self.resize_direction()
                     && let Some(w) = &self.window
                 {
+                    self.editor_state.release_game_input();
+                    self.editor_state.flush_game_pointer(&mut self.app);
                     let _ = w.drag_resize_window(dir);
+                    self.sync_game_text_window();
                     return;
                 }
                 if let Some(tree) = &self.last_tree {
@@ -545,6 +534,7 @@ impl ApplicationHandler for NativeEditorRunner {
                 self.apply_window_action(event_loop);
             }
             WindowEvent::RedrawRequested => {
+                self.editor_state.flush_game_text(&mut self.app, self.window.as_deref());
                 if self.window.as_ref().is_some_and(|window| {
                     let size = window.inner_size();
                     size.width == 0 || size.height == 0 || window.is_minimized() == Some(true)
@@ -638,6 +628,12 @@ impl ApplicationHandler for NativeEditorRunner {
             }
             _ => {}
         }
+        self.sync_game_text_window();
+    }
+
+    fn about_to_wait(&mut self, _event_loop: &ActiveEventLoop) {
+        self.editor_state.flush_game_text(&mut self.app, self.window.as_deref());
+        self.sync_game_text_window();
     }
 }
 

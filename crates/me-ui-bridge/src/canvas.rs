@@ -187,23 +187,6 @@ impl CanvasFrame {
     }
     pub fn control_diagnostics(&self) -> &[CanvasControlDiagnostic] { &self.control_diagnostics }
 
-    pub(crate) fn active_in_world(&self, world: &World, entity: Entity, canvas: Entity) -> bool {
-        if self.owners.get(&entity) != Some(&canvas) { return false; }
-        let mut ancestor = entity;
-        let mut reached_canvas = false;
-        for _ in 0..=world.entities().len() {
-            if world.get_entity(ancestor).is_err() || world.get::<SceneActive>(ancestor).is_some_and(|active| !active.0) { return false; }
-            if !reached_canvas && world.get::<UiCanvas>(ancestor).is_some() {
-                if ancestor != canvas { return false; }
-                reached_canvas = true;
-            }
-            let Some(parent) = world.get::<ParentEntity>(ancestor) else { return reached_canvas; };
-            if world.get_entity(parent.0).is_err() { return reached_canvas; }
-            ancestor = parent.0;
-        }
-        false
-    }
-
     /// Project from the node's Y-up local space to final target pixels, including edge snapping.
     pub fn project_local(&self, entity: Entity, local: [f32; 2]) -> Option<[f32; 2]> {
         let node = self.node(entity)?;

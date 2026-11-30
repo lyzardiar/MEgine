@@ -119,4 +119,45 @@ mod tests {
         let Err(error) = parse_event_script("[Wheel(1,2,0,NaN)]", path) else { panic!("nonfinite wheel accepted"); };
         assert!(error.contains("event #1"));
     }
+
+    #[test]
+    fn canvas_events_replay_text_and_focus_alongside_fixed_steps() {
+        use crate::canvas::PlayerCanvas;
+        use me_app::Time;
+        use me_ecs::ParentEntity;
+        use me_scene::{CanvasScaleMode, CanvasScaler, RectTransform, UiButton, UiCanvas, UiImage, UiInputField};
+        use me_ui_bridge::CanvasRuntime;
+        let mut app = crate::build_app(Path::new("."), None).unwrap();
+        let world = &mut app.world;
+        let root = world.spawn((UiCanvas::default(), CanvasScaler { scale_mode: CanvasScaleMode::ConstantPixelSize, ..Default::default() })).id();
+        let field = world.spawn((ParentEntity(root), RectTransform { anchored_position: [-50.0, 0.0], size_delta: [90.0, 32.0], ..Default::default() },
+            UiInputField { character_limit: 5, ..Default::default() })).id();
+        let confirm = world.spawn((ParentEntity(root), RectTransform { anchored_position: [50.0, 0.0], size_delta: [90.0, 32.0], ..Default::default() },
+            UiButton::default(), UiImage::default())).id();
+        let mut canvas = PlayerCanvas::new(&mut app, 300, 180, 1.0, 4096).unwrap();
+        canvas.refresh(&mut app);
+        assert_eq!(app.world.resource::<Time>().frame_count, 0);
+
+        let source = r#"[
+            Press(100,90), Release(100,90), Text("AB"),
+            ImePreedit("quxiao",None), ImePreedit("",None),
+            ImePreedit("zhong",Some((0,5))), ImeCommit("中文输入"),
+            ImePreedit("discard",None), Press(200,90), Release(200,90),
+            Press(100,90), Release(100,90), FocusLost, ImeCommit("旧")
+        ]"#;
+        let events = parse_event_script(source, Path::new("controls.ron")).unwrap();
+        let frame_count = events.len() as u64;
+        let fixed_dt = app.world.resource::<Time>().fixed_dt;
+        for event in events {
+            canvas.apply(&mut app, event).unwrap();
+            canvas.tick(&mut app, fixed_dt);
+            assert_eq!(app.world.resource::<Time>().fixed_steps_this_frame, 1);
+        }
+        let runtime = app.world.resource::<CanvasRuntime>();
+        assert_eq!(app.world.resource::<Time>().frame_count, frame_count);
+        assert_eq!(app.world.get::<UiInputField>(field).unwrap().text, "AB中文输");
+        assert_eq!(runtime.input_history(&app.world, field).value_changed, 2);
+        assert_eq!(runtime.focused_input(), None);
+        assert_eq!(runtime.click_count(confirm), 1);
+    }
 }

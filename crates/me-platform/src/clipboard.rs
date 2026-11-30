@@ -1,4 +1,4 @@
-//! Unicode system clipboard for the Windows desktop Player.
+//! Unicode system clipboard for the Windows desktop hosts.
 
 #[cfg(windows)]
 mod windows {

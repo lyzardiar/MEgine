@@ -295,6 +295,7 @@ impl EditorInputController {
     }
 
     pub fn handle_wheel(&mut self, delta: MouseScrollDelta, tree: Option<&UiTree>, state: &mut EditorState, app: &mut App) {
+        if tree.is_some_and(|tree| state.game_wheel(tree, self.cursor_px, delta, self.modifiers.shift_key(), app)) { return; }
         let scroll = match delta { MouseScrollDelta::LineDelta(_, y) => y, MouseScrollDelta::PixelDelta(p) => p.y as f32 / 36.0 };
         if let Some(tree) = tree {
             if crate::physics_2d::scroll(state, tree, self.cursor_px, scroll) { return; }
@@ -308,14 +309,6 @@ impl EditorInputController {
                 state.insp_scroll = (state.insp_scroll - scroll * 24.0).clamp(0.0, max);
                 return;
             }
-        }
-        if state.game_input.captured && tree.is_some_and(|tree| hover_name(tree, self.cursor_px[0], self.cursor_px[1]) == "game_view") {
-            let scroll = match delta {
-                MouseScrollDelta::LineDelta(x, y) => me_base::Vec2::new(x, y),
-                MouseScrollDelta::PixelDelta(delta) => me_base::Vec2::new(delta.x as f32, delta.y as f32),
-            };
-            state.game_input.platform.scroll_delta += scroll;
-            return;
         }
         if !state.scene_is_2d && matches!(self.active_drag, Some(ActiveDrag::SceneRmbFly { .. })) {
             let dy = match delta {
@@ -347,13 +340,16 @@ impl EditorInputController {
             if state.game_pointer(tree, self.cursor_px, action) {
                 if pressed {
                     crate::keyboard::finish_text_focus(state, app);
+                    state.ime_preedit.clear();
                     self.active_drag = None;
                     self.move_axes = [0.0; 3];
                     self.space_held = false;
                     state.close_menus();
                 }
+                state.flush_game_pointer(app);
                 return;
             }
+            if pressed { state.flush_game_pointer(app); }
         }
         if btn_state == ElementState::Released {
             let released = self.active_drag.take();

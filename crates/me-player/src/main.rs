@@ -5,7 +5,6 @@ mod animation_capture;
 mod args;
 mod canvas;
 mod canvas_events;
-mod clipboard;
 mod native_canvas;
 mod presentation;
 

@@ -7,8 +7,9 @@ use crate::canvas_input_field::{CanvasImeEvent, CanvasInputFields, CanvasInputHi
 use crate::canvas_scroll::{self, CanvasScrollStatus, CanvasWheelResult, CanvasWheelSample, ScrollGesture, ScrollLayout, ScrollTarget};
 use crate::CanvasControlDiagnostic;
 use bevy_ecs::prelude::*;
+use me_ecs::{ParentEntity, SceneActive};
 use me_platform::MouseButton::Left;
-use me_scene::UiButton;
+use me_scene::{UiButton, UiCanvas};
 use me_ui::UiRect;
 use me_ui::pointer::{ButtonPointer, ButtonState, PointerAction};
 use std::collections::{HashMap, HashSet};
@@ -113,6 +114,25 @@ pub struct CanvasRuntime {
     pub(crate) inputs: CanvasInputFields,
     initialize_scrolls: bool,
     initialized_scrolls: HashMap<Entity, ScrollLayout>,
+}
+
+impl CanvasFrame {
+    pub(crate) fn active_in_world(&self, world: &World, entity: Entity, canvas: Entity) -> bool {
+        if self.owners.get(&entity) != Some(&canvas) { return false; }
+        let mut ancestor = entity;
+        let mut reached_canvas = false;
+        for _ in 0..=world.entities().len() {
+            if world.get_entity(ancestor).is_err() || world.get::<SceneActive>(ancestor).is_some_and(|active| !active.0) { return false; }
+            if !reached_canvas && world.get::<UiCanvas>(ancestor).is_some() {
+                if ancestor != canvas { return false; }
+                reached_canvas = true;
+            }
+            let Some(parent) = world.get::<ParentEntity>(ancestor) else { return reached_canvas; };
+            if world.get_entity(parent.0).is_err() { return reached_canvas; }
+            ancestor = parent.0;
+        }
+        false
+    }
 }
 
 impl CanvasRuntime {
