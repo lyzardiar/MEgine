@@ -2831,3 +2831,37 @@ v2 批次 8 累计 3/3，自动化合并验证完成。Windows 系统中文 IME-
 - 范围为 `crates/me-gpu/src/{lightmap_2d.rs,lightmap_2d.wgsl,lightmap_2d/tests.rs,ordered_quad.rs,ordered_quad.wgsl,ordered_quad/stream.rs,resources.rs,lib.rs}`。`LightMap2DRenderer::render` 接受世界目标尺寸、相同 view-proj、切片与可选 `LightMap2DObserver`。世界图元用 `OrderedQuad::with_light_slice` 标记，经 `render_lit_with_trace` 或对应 stream／primitives 入口传入光图。捕获可用 `LightMap2D::snapshot` 将纹理冻结在当前命令流。
 - 快检 `cargo test -q --locked -p me-gpu --lib lightmap_2d -- --nocapture` 在 RX 6800 XT／Vulkan 为 4 通过、0 失败。左右 sRGB8 样点的全阴影、关闭阴影、半强度、逐灯隔离和 255→1 续段分别为 `[137,255]`、`[255,255]`、`[207,255]`、`[188,255]`、`[137,187]`。等距衰减中心、中点和截止为 `[255,137,0]`。图集半透明像素在白色回退和 HDR 光图下的 Alpha 均为 128，透明边缘为 `[0,0,0,0]`。覆盖零光无 Pass、回放截断、光图冻结、缺图直通及跨页保序。`me-gpu` 定向 Clippy 与架构检查均退出 0。本次仅输出控制台摘要。
 - 已完成 GPU 子任务，随 `task_21c2b121` 计入批次。待集成版运行 `me-editor --nographics --verify-lighting-2d <输出目录>` 和规格 §5 的 Player 离屏用例，核对排序层切片、像素完美参考目标、Canvas 及 Frame Debugger 的 Color0 回放。重点核对调用端在捕获时冻结光源与模板几何，以及缓存世界图元随切片映射重建。
+
+## v2 批次 9 · 脚本组件与双端生命周期（`task_db13cd39`）
+
+集成实现为 `cbc3eb4`，固定 Release 候选为 `3bbe8f5f92f1adad6d16836f9c2a873c657c3440`，含主线的 2D 光照 GPU 更新。接入数据侧 `2ed338a`／`91e327a`、QuickJS 宿主 `6bdd861`、Inspector 与 Console `87179de`，以及由 `6defd81` 应用为 `30accdd` 的后台夹具。
+
+- 变更涉及 `crates/me-{asset,app,editor,physics,player,project,scene,script,ui-bridge}/`、`Cargo.lock`、`assets/script-lifecycle-mvp/` 和 `scripts/verify-script-lifecycle.py`。脚本资产按 GUID 解析，九类字段和实体内稳定槽号随场景保存，槽号高水位、失效引用与孤立字段随撤销保留。场景写出 v11／`MSCENE11`，读取 v2–v10 冻结归档。v10 回归夹具来自 `f144555` 的原版写入器。
+- 两端共用场景宿主适配器、QuickJS 会话、物理前的脚本固定步与回调写入缓冲。Canvas 保持原按钮绑定签名并按原绑定、槽回调的顺序派发，文本全局回调也使用同一看门狗和写入提交路径。Inspector 支持多槽挂载、字段事务和 Console 故障定位。
+
+| 验证范围 | 实测结果 |
+|---|---|
+| Rust 定向检查 | 在 `cbc3eb4` 上 121 项通过、0 失败。包括场景 68、脚本 7、Canvas 桥 28、脚本资产 1、Inspector 4、Player 13。覆盖 v10 归档对照、稳定引用、撤销、OOM 与旧回调签名。 |
+| Editor 后台 | 字段 `0.10→0.20→0.10→0.20→0.10`，孤立字段保留，RON／二进制重开引用与侧车保持一致。两轮 Play／Stop 恢复选中对象和编辑态。故障帧只报一次 `BoomFrame2`，`Fault:F1_OK` 保留，健康槽继续更新。看门狗用例在 51.3 ms 完成单步。 |
+| Player 离屏 | AMD Radeon RX 6800 XT／Vulkan。绿色方块的中心由 F0 的 424 px 移至 F30 的 640 px。两次点击后为 669 px，组件 HUD 与旧全局 HUD 收到各一次回调，故障 HUD 与 F1 像素一致。旧 RON 和 v8 归档均触发原 Canvas 计数和换层。显式清单入口与无清单 `scripts/main.js` 均调用旧全局回调。缺失组件脚本预检退出 1，输出实体和缺失路径。 |
+| Inspector 与 Console | 5 个离屏状态覆盖 1600×900、1024×720、880×640。确认 Error Pause、完整堆栈和跳转。在 200px Inspector 下实测 28 个脚本控件和 8 个 Console 控件，横向零越界，交互节点零重叠。窄停靠区的 Console 按实际内容宽度分两行。 |
+| 提交完整性 | 架构检查通过，22 个 crate，14 条文件行数软提示。资产侧车门禁通过，并核对固定夹具 6 组资产与侧车均已跟踪、原 GUID 和 blob 保持一致。 |
+
+在固定候选的干净检出中执行下列命令。
+
+```powershell
+$env:CARGO_PROFILE_DEV_DEBUG = '0'
+$env:CARGO_PROFILE_TEST_DEBUG = '0'
+cargo test --locked --offline -q -p me-script -p me-scene -p me-ui-bridge --lib -- --test-threads=1
+cargo test --locked --offline -q -p me-asset --lib script -- --test-threads=1
+cargo test --locked --offline -q -p me-editor script_inspector_ -- --test-threads=1
+cargo test --locked --offline -q -p me-player -- --test-threads=1
+cargo build --locked --offline --release -p me-editor -p me-player --message-format=short
+python scripts/verify-script-lifecycle.py --build-dir target/release --candidate 3bbe8f5 --output tmp/docs-artifacts/task_db13cd39
+python scripts/check-arch.py
+npm.cmd run check:asset-meta
+```
+
+双端后台程序共运行 18 次，17 次正常退出，1 次预期预检失败。Release SHA-256 为 Editor `94700d16e72752b51ed8c17f68f0c62030d2e8fd1a09a477219145f148f1ef83`、Player `fc9ad8877f68eee067463bb3117219053c44a9f2754fa46bcec0bcf1d98933aa`。逐命令与退出码见 `tmp/docs-artifacts/task_db13cd39/run-v2q3zl50/result.json`，构建、Rust 和运行日志同在任务证据目录。
+
+本功能计入 v2 批次 9 的 1/3。后台验收已完成，Windows 桌面物理输入、系统 IME 与人工视觉走查留待后续批次。风险集中在跨窗焦点、外部脚本编辑器定位及其他 GPU 的画面一致性。
