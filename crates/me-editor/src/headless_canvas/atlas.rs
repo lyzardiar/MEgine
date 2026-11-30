@@ -8,7 +8,7 @@ use me_base::SpriteDrawMode;
 use me_gpu::OffscreenCaptureTarget;
 use me_render::{Camera3D, ExtractedScene, RenderPipelineAsset, SpriteRenderer};
 use me_scene::{SceneActive, UiImage};
-use me_ui::{UiStyle, UiTree, WidgetKind};
+use me_ui::{UiRect, UiStyle, UiTree, WidgetKind};
 use std::path::Path;
 use winit::event::{ElementState, MouseButton};
 
@@ -23,10 +23,12 @@ pub(super) fn verify(output: &Path) -> VerifyResult {
     let output = output.canonicalize()?;
     let project = output.join("project");
     copy_fixture(&std::env::current_dir()?.join(PACK), &project.join(PACK))?;
+    me_asset::bake_sprite_atlases(&project, false)?;
     let mut editor = Verification::new(&project)?;
     editor.state.apply_layout(EditorLayout::TwoByThree);
     let gpu_limit = editor.gpu.device.limits().max_texture_dimension_2d;
     editor.app.world.insert_resource(GameViewportMetrics { texture_limit: gpu_limit, dpi_scale: 1.0 });
+    verify_cold_preview(&mut editor, &project, &output)?;
     verify_authoring(&mut editor, &project, &output)?;
     open_scene(&mut editor, &project.join(SLICING));
     editor.app.world.resource_mut::<RenderPipelineAsset>().render_scale = 1.0;
@@ -34,6 +36,45 @@ pub(super) fn verify(output: &Path) -> VerifyResult {
     verify_pixel_game(&mut editor, &project, &output)?;
     verify_atlas_create(&output)?;
     Ok(())
+}
+
+fn verify_cold_preview(editor: &mut Verification, project: &Path, output: &Path) -> VerifyResult {
+    let atlas_path = project.join(ATLAS);
+    let guid = crate::canvas_preview::asset_meta(&atlas_path).unwrap().guid;
+    let panel = crate::canvas_preview::asset_meta(&project.join(PANEL)).unwrap().guid;
+    let catalog = me_asset::SpriteAtlasCatalog::open(project, &me_asset::SpriteAssetIndex::scan(project)?)?;
+    let manifest = catalog.manifest(guid).unwrap();
+    assert_eq!(manifest.pages.len(), 3);
+    let (index, entry) = manifest.entries.iter().enumerate().find(|(_, entry)| entry.key.guid == panel && entry.key.slice_id == 3).unwrap();
+    assert!(editor.state.sprite_atlas.is_none());
+    select_asset(editor, &atlas_path);
+    let tree = editor.tree();
+    assert!(tree.iter().any(|(_, node)| node.name == "AtlasPageNumber" && matches!(&node.kind, WidgetKind::Label { text, .. } if text == "Page 1 of 3")));
+    assert_eq!(crate::sprite_atlas_ui::preview_atlas_page(&editor.state), Some((atlas_path.clone(), 0)));
+    let first = editor.capture(&output.join("atlas-cold-page-1.png"))?;
+    let view = find_named_rect(&tree, "SpriteAtlasPagePreview").expect("cold atlas preview slot");
+    assert!(preview_pixels(&first, view, |[r, g, b, _]| r.abs_diff(g).max(g.abs_diff(b)) > 35) > 100, "cold atlas page must contain texture pixels");
+    for _ in 0..entry.page_index { editor.click("SpriteAtlasNextPageBtn"); }
+    let before = editor.capture(&output.join("atlas-small-entry-unselected.png"))?;
+    editor.click("SpriteAtlasInspectEntryBtn");
+    editor.click(&format!("SpriteAtlasEntry_{index}"));
+    let highlight = find_named_rect(&editor.tree(), "SpriteAtlasPagePreview::region").expect("selected Sprite outline");
+    assert!(highlight.width >= 4.0 && highlight.height >= 4.0);
+    let after = editor.capture(&output.join("atlas-small-entry-selected.png"))?;
+    let warm = |[r, g, b, _]: [u8; 4]| r > 180 && r > g && g.saturating_sub(b) > 28;
+    let highlight_pixels = preview_pixels(&after, highlight, warm).saturating_sub(preview_pixels(&before, highlight, warm));
+    assert!(highlight_pixels > 0, "selected outline must be visible in the captured pixels");
+    editor.click("SpriteAtlasPackBtn");
+    assert_eq!(crate::sprite_atlas_ui::preview_atlas_page(&editor.state), Some((atlas_path, entry.page_index)));
+    assert!(find_named_rect(&editor.tree(), "AtlasEntryDetail").is_some());
+    println!("Cold Sprite Atlas: 3 published pages, first page texture visible, {highlight_pixels} new highlight pixels for slice #3, selection retained after Repack");
+    Ok(())
+}
+
+fn preview_pixels(image: &image::RgbaImage, rect: UiRect, mut matches: impl FnMut([u8; 4]) -> bool) -> usize {
+    let x = rect.x.floor() as u32..((rect.x + rect.width).ceil() as u32).min(image.width());
+    let y = rect.y.floor() as u32..((rect.y + rect.height).ceil() as u32).min(image.height());
+    y.flat_map(|y| x.clone().map(move |x| (x, y))).filter(|&(x, y)| matches(image.get_pixel(x, y).0)).count()
 }
 
 fn open_scene(editor: &mut Verification, path: &Path) {
@@ -75,7 +116,21 @@ fn verify_authoring(editor: &mut Verification, project: &Path, output: &Path) ->
     assert_eq!(meta.sprite.slices[0].id, 3);
     assert_eq!(meta.sprite.slices[0].rect_px, [2, 2, 16, 12]);
     assert_eq!(meta.sprite.slices[0].name, "Verified Panel");
-    editor.capture(&output.join("01-sprite-editor.png"))?;
+    let guide_tree = editor.tree();
+    let guides = editor.capture(&output.join("01-sprite-editor.png"))?;
+    let mut painted_lines = std::collections::BTreeSet::new();
+    for (_, node) in guide_tree.iter().filter(|(_, node)| matches!(node.name.as_str(), "SpriteSliceCanvas::BorderV" | "SpriteSliceCanvas::BorderH")) {
+        let rect = node.computed_rect;
+        if preview_pixels(&guides, rect, |[r, g, b, _]| g.saturating_sub(r) > 25 && b.saturating_sub(g) > 12 && b > 175) > 0 {
+            let coordinate = if node.name.ends_with('V') { rect.x } else { rect.y };
+            painted_lines.insert((&node.name, coordinate.round() as i32));
+        }
+    }
+    assert_eq!(painted_lines.len(), 4, "four nine-slice guides must be visible in the captured pixels: {painted_lines:?}");
+    for edge in ["L", "B", "R", "T"] {
+        assert!(find_named_rect(&guide_tree, &format!("SpriteSliceCanvas::Border{edge}Label")).is_some());
+    }
+    println!("Sprite Editor: captured pixels on all four nine-slice guides and all edge labels present");
     editor.click("SpriteEditorCancelBtn");
 
     select_asset(editor, &project.join(ATLAS));

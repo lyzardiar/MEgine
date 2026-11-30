@@ -143,11 +143,15 @@ pub(crate) fn build(tree: &mut UiTree, state: &EditorState, path: &Path, w: f32,
     let [px, py, pw, ph] = preview_page_rect(state, [page.width, page.height], [view_w, view_h]);
     let [sx, sy] = [pw / page.width as f32, ph / page.height as f32];
     for entry in manifest.entries.iter().filter(|entry| entry.page_index == page.page_index) {
-        let pad = if draft.padding_overlay { draft.applied.padding_px as f32 } else if Some(entry.key) == draft.selected { 0.0 } else { continue };
+        let selected = Some(entry.key) == draft.selected;
+        let pad = if draft.padding_overlay { draft.applied.padding_px as f32 } else if selected { 0.0 } else { continue };
         let [x, y, width, height] = entry.content_rect_px.map(|n| n as f32);
+        let size = [(width + 2.0 * pad) * sx, (height + 2.0 * pad) * sy];
+        let [w, h] = if selected { size.map(|side| side.max(4.0)) } else { size };
         let outline = tree.spawn("SpriteAtlasPagePreview::region", WidgetKind::Panel, UiStyle {
-            absolute_pos: Some([px + (x - pad) * sx, py + (y - pad) * sy]), width: Some((width + 2.0 * pad) * sx), height: Some((height + 2.0 * pad) * sy), overlay: true,
-            border_color: if Some(entry.key) == draft.selected { pk::WARN } else { pk::IC_CANVAS }, border_width: 1.0, ..Default::default()
+            absolute_pos: Some([px + (x - pad) * sx + (size[0] - w) * 0.5, py + (y - pad) * sy + (size[1] - h) * 0.5]),
+            width: Some(w), height: Some(h), overlay: true, corner_radius: 0.0,
+            border_color: if selected { pk::WARN } else { pk::IC_CANVAS }, border_width: 1.0, ..Default::default()
         });
         tree.add_child(view, outline);
     }

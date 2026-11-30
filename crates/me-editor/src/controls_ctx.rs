@@ -142,7 +142,7 @@ pub(crate) fn dispatch_right_click(
     if let Some(i) = name.strip_prefix("ProjItem_").and_then(|s| s.parse::<usize>().ok()) {
         state.focus_panel = FocusPanel::Project;
         if let Some(e) = state.project_items().get(i).cloned() {
-            state.selected_asset = Some(e.path);
+            crate::control_actions::inspect_asset(state, e.path);
         }
         state.open_menu = OpenMenu::ProjectContext;
         return;
@@ -157,7 +157,7 @@ pub(crate) fn dispatch_right_click(
             if e.is_dir {
                 state.open_folder(e.path.clone());
             }
-            state.selected_asset = Some(e.path);
+            crate::control_actions::inspect_asset(state, e.path);
         }
         state.open_menu = OpenMenu::ProjectContext;
         return;

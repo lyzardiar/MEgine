@@ -294,12 +294,6 @@ pub fn run_capture_editor(out_path: &Path, args: &[String]) {
         editor_state.color_target = Some(state::ColorTarget::BaseColor);
         editor_state.open_menu = state::OpenMenu::ColorPicker;
     }
-    if let Some(rel) = arg_value(args, "--inspect-asset") {
-        let p = editor_state.assets_root.join(rel);
-        editor_state.focus_panel = state::FocusPanel::Project;
-        editor_state.selected_asset = Some(p);
-    }
-
     let theme = build_ide_theme();
     let width = arg_value(args, "--width").and_then(|v| v.parse().ok()).unwrap_or(1600u32);
     let height = arg_value(args, "--height").and_then(|v| v.parse().ok()).unwrap_or(900u32);
@@ -323,6 +317,11 @@ pub fn run_capture_editor(out_path: &Path, args: &[String]) {
         editor_state.load_sample_preset("assets/pine-forest/scenes/Misty.mscene", &mut app, Some(&mut compositor.scene_renderer));
     } else if let Some(sc_rel) = arg_value(args, "--mscene") {
         editor_state.load_sample_preset(sc_rel, &mut app, Some(&mut compositor.scene_renderer));
+    }
+    if let Some(rel) = arg_value(args, "--inspect-asset") {
+        let path = editor_state.assets_root.join(rel);
+        editor_state.focus_panel = state::FocusPanel::Project;
+        crate::control_actions::inspect_asset(&mut editor_state, path);
     }
     if let Some(sel) = arg_value(args, "--select") { editor_state.select_by_name(&mut app, sel); }
     if args.iter().any(|a| a == "--playing") { editor_state.enter_play_mode(&mut app); }

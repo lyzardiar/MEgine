@@ -73,8 +73,14 @@ pub fn click_asset(
         {
             state.open_folder(parent.to_path_buf());
         }
-        state.selected_asset = Some(path);
+        inspect_asset(state, path);
     }
+}
+
+pub(crate) fn inspect_asset(state: &mut EditorState, path: PathBuf) {
+    crate::sprite_atlas_ui::inspect(state, &path);
+    state.selected_asset = Some(path);
+    state.project_sprite_slice = 0;
 }
 
 pub fn apply_slider_value(id: &str, t: f32, state: &mut EditorState, app: &mut App) {
@@ -543,7 +549,7 @@ pub fn route_dynamic_click(
                 {
                     state.open_folder(parent.to_path_buf());
                 }
-                state.selected_asset = Some(e.path.clone());
+                inspect_asset(state, e.path.clone());
                 if dbl {
                     state.open_asset(&e.path, app, renderer);
                 }
@@ -552,7 +558,7 @@ pub fn route_dynamic_click(
     } else if let Some(i) = other.strip_prefix("ProjItem_").and_then(|s| s.parse::<usize>().ok()) {
         state.focus_panel = FocusPanel::Project;
         if let Some(e) = state.project_items().get(i).cloned() {
-            state.selected_asset = Some(e.path.clone());
+            inspect_asset(state, e.path.clone());
             if dbl {
                 state.open_asset(&e.path, app, renderer);
             }

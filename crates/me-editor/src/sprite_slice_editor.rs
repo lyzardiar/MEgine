@@ -114,7 +114,7 @@ pub(crate) fn build(tree: &mut UiTree, state: &EditorState, w: f32, h: f32) -> U
 }
 
 fn overlay(tree: &mut UiTree, parent: UiNodeId, name: &str, [x, y, w, h]: [f32; 4], color: [f32; 4], border: bool) {
-    let node = tree.spawn(format!("SpriteSliceCanvas::{name}"), WidgetKind::Panel, UiStyle { absolute_pos: Some([x, y]), width: Some(w.max(0.0)), height: Some(h.max(0.0)), overlay: true, fill_color: if border { [0.0; 4] } else { color }, border_color: color, border_width: if border { 1.0 } else { 0.0 }, ..Default::default() });
+    let node = tree.spawn(format!("SpriteSliceCanvas::{name}"), WidgetKind::Panel, UiStyle { absolute_pos: Some([x, y]), width: Some(w.max(0.0)), height: Some(h.max(0.0)), overlay: true, corner_radius: 0.0, fill_color: if border { [0.0; 4] } else { color }, border_color: color, border_width: if border { 1.0 } else { 0.0 }, ..Default::default() });
     tree.add_child(parent, node);
 }
 
@@ -130,17 +130,29 @@ fn draw_handles(tree: &mut UiTree, view: UiNodeId, [x, y, w, h]: [f32; 4], slice
         let [l, b, r, t] = slice.border.unwrap_or(settings.border);
         let sx = w / slice.rect_px[2].max(1) as f32;
         let sy = h / slice.rect_px[3].max(1) as f32;
-        for xx in [x + l * sx, x + w - r * sx] {
+        for (edge, xx, yy, value) in [("L", x + l * sx, y + 2.0, l), ("R", x + w - r * sx, y + h - 18.0, r)] {
             for dy in (0..h.ceil().max(0.0) as usize).step_by(8).take(512) {
                 overlay(tree, view, "BorderV", [xx, y + dy as f32, 1.0, (h - dy as f32).clamp(0.0, 4.0)], pk::IC_CANVAS, false);
             }
+            border_label(tree, view, edge, value, [xx + 3.0, yy]);
         }
-        for yy in [y + t * sy, y + h - b * sy] {
+        for (edge, xx, yy, value) in [("T", x + w * 0.75, y + t * sy, t), ("B", x + w * 0.25, y + h - b * sy, b)] {
             for dx in (0..w.ceil().max(0.0) as usize).step_by(8).take(512) {
                 overlay(tree, view, "BorderH", [x + dx as f32, yy, (w - dx as f32).clamp(0.0, 4.0), 1.0], pk::IC_CANVAS, false);
             }
+            border_label(tree, view, edge, value, [xx, yy + 3.0]);
         }
     }
+}
+
+fn border_label(tree: &mut UiTree, view: UiNodeId, edge: &str, value: f32, position: [f32; 2]) {
+    let label = kit::text(tree, format!("SpriteSliceCanvas::Border{edge}Label"), &format!("{edge} {value} px"), 10.0, pk::IC_CANVAS, me_ui::FontKind::SansSemibold, None);
+    let viewport = &tree.get(view).unwrap().style;
+    let [width, height] = [viewport.width, viewport.height].map(|side| side.unwrap_or(0.0));
+    let style = &mut tree.get_mut(label).unwrap().style;
+    style.absolute_pos = Some([(width - style.width.unwrap_or(0.0)).max(0.0).min(position[0].max(0.0)), (height - 15.0).max(0.0).min(position[1].max(0.0))]);
+    style.overlay = true;
+    tree.add_child(view, label);
 }
 
 fn dest_rect(rect: [f32; 4], [iw, ih]: [u32; 2], [x, y, w, h]: [u32; 4]) -> [f32; 4] {
