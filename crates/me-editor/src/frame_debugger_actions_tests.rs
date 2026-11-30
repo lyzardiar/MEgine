@@ -1,0 +1,100 @@
+use super::*;
+use me_ui::WidgetKind;
+
+struct Fixture(Report);
+impl FrozenCapture for Fixture {
+    fn report(&self) -> &Report { &self.0 }
+    fn replay(&mut self, _: &GpuDevice, _: &mut SceneRenderer, _: &mut EditorOverlayRenderer, _: usize, _: PreviewOptions) -> Result<wgpu::TextureView, String> {
+        unreachable!("test only exercises Editor state and layout")
+    }
+}
+
+fn fixture() -> Box<dyn FrozenCapture> {
+    fn attachment(kind: &str) -> AttachmentInfo {
+        AttachmentInfo { name: kind.into(), size: [640, 360], format: wgpu::TextureFormat::Rgba8UnormSrgb, color_note: "sRGB" }
+    }
+    let mut passes = Vec::new();
+    let mut events = Vec::new();
+    for (index, label) in ["shadow_csm_pass", "forward_pbr_pass", "canvas_overlay_2d"].into_iter().enumerate() {
+        passes.push(Pass {
+            submit: usize::from(index == 2), label: label.into(), graph: None, range: index..index+1,
+            attachments: [(index > 0).then(|| attachment("Color0")), (index < 2).then(|| attachment("Depth"))],
+            gpu_ms: None, reads: vec![], writes: vec![],
+        });
+        events.push(Event { pass: index, kind: "DrawIndexed".into(), short_name: label.into(), stage: "pbr_opaque".into(),
+            pipeline: "test".into(), cpu_us: 1.0, entity: None, source_name: "test".into(), source: vec![], pipeline_state: vec![], bindings: vec![] });
+    }
+    Box::new(Fixture(Report {
+        target_size: [640, 360], adapter: "test".into(), backend: "test".into(), timing: Timing::Unsupported, cpu_us: 3.0,
+        culled: 0, slots_per_page: 1, submits: vec!["urp".into(), "2d".into()], passes, events,
+    }))
+}
+
+#[test]
+fn frame_debugger_pause_override_and_unavailable_restore_play_intent() {
+    let mut state = EditorState::default();
+    state.is_playing = true;
+    state.arm_frame_debugger();
+    assert!(state.is_paused && state.tools.frame_dbg.auto_paused);
+    state.frame_debug_missed();
+    state.frame_debug_missed();
+    assert!(state.tools.frame_dbg.status == Status::Armed);
+    state.frame_debug_missed();
+    assert!(state.tools.frame_dbg.status == Status::Unavailable && !state.is_paused);
+    state.arm_frame_debugger();
+    state.toggle_pause();
+    state.toggle_pause();
+    state.close_frame_debugger(Some("Scene changed"));
+    assert!(state.is_paused && state.tools.frame_dbg.session.is_none());
+    assert_eq!(state.tools.frame_dbg.notice.as_deref(), Some("Scene changed"));
+}
+
+#[test]
+fn frame_debugger_preserves_preferred_attachment_and_recapture_offset() {
+    let mut state = EditorState::default();
+    state.arm_frame_debugger();
+    state.tools.frame_dbg.accept(fixture()).unwrap();
+    assert_eq!(state.tools.frame_dbg.selected, 2);
+    key(KeyCode::Home, &mut state, false, false, false);
+    assert!(state.tools.frame_dbg.options.attachment == Attachment::Depth);
+    assert!(state.tools.frame_dbg.preferred == Attachment::Color);
+    key(KeyCode::PageDown, &mut state, false, false, false);
+    assert_eq!(state.tools.frame_dbg.selected, 1);
+    assert!(state.tools.frame_dbg.options.attachment == Attachment::Color);
+    key(KeyCode::KeyD, &mut state, false, false, false);
+    assert!(state.tools.frame_dbg.preferred == Attachment::Depth);
+    state.arm_frame_debugger();
+    state.tools.frame_dbg.accept(fixture()).unwrap();
+    assert_eq!(state.tools.frame_dbg.selected, 1);
+    assert!(state.tools.frame_dbg.options.attachment == Attachment::Depth);
+    state.focused_input = FocusedInput::FrameDebugSearch;
+    state.tools.frame_dbg.insert_search("伦A");
+    search_key(Some(KeyCode::ArrowLeft), &mut state);
+    search_key(Some(KeyCode::Backspace), &mut state);
+    assert_eq!(state.tools.frame_dbg.search, "A");
+    search_key(Some(KeyCode::Escape), &mut state);
+    assert!(state.tools.frame_dbg.search.is_empty() && state.tools.frame_dbg.status == Status::Frozen);
+}
+
+#[test]
+fn frame_debugger_widget_layout_and_hit_targets_at_all_breakpoints() {
+    let mut state = EditorState::default();
+    state.tools.frame_dbg.accept(fixture()).unwrap();
+    let app = App::new();
+    for (width, stacked, columns) in [(900.0, false, true), (650.0, false, false), (340.0, true, false)] {
+        let mut tree = me_ui::UiTree::new();
+        let root = super::super::frame_debugger_panel::build(&mut tree, &app, &state, width, 450.0);
+        tree.set_root(root);
+        tree.compute_layout(width, 450.0);
+        let rect = |id| crate::workspace::find_rect(&tree, id).unwrap();
+        let (toolbar, event_tree, preview) = (rect("FdToolbar"), rect("FdTreePane"), rect("FdPreviewPane"));
+        assert_eq!(toolbar.height, if stacked { 26.0 } else { 32.0 });
+        if stacked { assert!(preview.y >= event_tree.y + event_tree.height); }
+        else { assert!(preview.x >= event_tree.x + event_tree.width); }
+        assert_eq!(crate::workspace::find_rect(&tree, "FdStatePane").is_some(), columns);
+        let label = rect("Btn_FdStepPrev::Label");
+        assert_eq!(crate::controls::hover_name(&tree, label.x + label.width * 0.5, label.y + label.height * 0.5), "Btn_FdStepPrev");
+        assert!(tree.iter().any(|(_, n)| matches!(n.kind, WidgetKind::ViewportSlot { view_id: PREVIEW_VIEW_ID, .. })));
+        assert!(!tree.iter().any(|(_, n)| n.name.ends_with("::TimingFill")));
+    }
+}

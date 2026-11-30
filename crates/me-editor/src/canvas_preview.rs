@@ -135,7 +135,10 @@ impl CanvasPreview {
 
     fn refresh_assets_if_changed(&mut self, state: &mut EditorState, renderer: &mut SceneRenderer) {
         if self.project_root != state.project_root {
-            if !self.project_root.as_os_str().is_empty() { renderer.reset_sprite_assets(); }
+            if !self.project_root.as_os_str().is_empty() {
+                if state.tools.frame_dbg.session.is_some() { state.close_frame_debugger(Some("Project assets changed")); }
+                renderer.reset_sprite_assets();
+            }
             self.project_root.clone_from(&state.project_root);
             self.textures.clear();
             self.assets = None;
@@ -152,6 +155,7 @@ impl CanvasPreview {
         let source_changed = self.textures.values().flat_map(HashMap::values).any(|entry| entry.stamp != sprite_stamp(&entry.path));
         let atlas_pages_changed = self.assets.as_ref().and_then(|assets| assets.as_ref().ok()).is_some_and(SpriteAssets::atlas_pages_changed);
         if revision_changed || catalog_stamp != self.catalog_stamp || source_changed || atlas_pages_changed {
+            if state.tools.frame_dbg.session.is_some() { state.close_frame_debugger(Some("Render assets reloaded")); }
             self.asset_index_revision = state.asset_index_revision;
             self.catalog_stamp = catalog_stamp;
             self.textures.clear();

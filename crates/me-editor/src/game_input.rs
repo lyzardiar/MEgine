@@ -105,7 +105,7 @@ impl EditorState {
     }
 
     pub(crate) fn game_pointer(&mut self, tree: &UiTree, cursor: [f32; 2], action: PointerAction) -> bool {
-        if !self.is_playing || self.is_paused {
+        if !self.is_playing || self.is_paused || self.tools.frame_dbg.frozen(2) {
             return false;
         }
         let inside = hover_name(tree, cursor[0], cursor[1]) == "game_view";

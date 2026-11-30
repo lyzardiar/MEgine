@@ -58,6 +58,7 @@ impl EditorState {
             return 0.0;
         }
         let t0 = std::time::Instant::now();
+        self.close_frame_debugger(Some("Play mode changed"));
         if self.console_clear_on_play {
             self.clear_console();
         }
@@ -92,6 +93,7 @@ impl EditorState {
         if !self.is_playing {
             return;
         }
+        self.frame_debug_pause_override();
         self.is_paused = !self.is_paused;
         self.release_game_input();
         self.log("INFO", if self.is_paused { "Simulation paused" } else { "Simulation resumed" });
@@ -101,6 +103,7 @@ impl EditorState {
         if !self.is_playing {
             self.enter_play_mode(app);
         }
+        self.frame_debug_pause_override();
         self.is_paused = true;
         self.release_game_input();
         self.flush_game_input(app);
@@ -116,6 +119,7 @@ impl EditorState {
         }
         let t0 = std::time::Instant::now();
         self.release_game_input();
+        self.close_frame_debugger(Some("Play mode changed"));
         self.flush_game_pointer(app);
         reset_physics_worlds(app);
         let id_map = self

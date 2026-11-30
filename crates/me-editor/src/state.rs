@@ -23,35 +23,7 @@ use std::collections::{HashMap, HashSet, VecDeque};
 use std::path::PathBuf;
 use std::time::Instant;
 
-#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
-pub enum FocusedInput {
-    #[default]
-    None,
-    AgentPrompt,
-    HierarchySearch,
-    HierarchyRename,
-    ProjectRename,
-    InspectorName,
-    InspectorNumber,
-    InspectorCanvas,
-    AssetSearch,
-    ProjectSearch,
-    ConsoleSearch,
-}
-
-#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
-pub enum FocusPanel {
-    #[default]
-    Hierarchy,
-    Assets,
-    Project,
-    Scene,
-    Game,
-    Inspector,
-    Console,
-    Timeline,
-    Animator,
-}
+pub use crate::tool_state::{FocusPanel, FocusedInput};
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum WindowAction {
@@ -519,6 +491,7 @@ impl EditorState {
             FocusPanel::Console => ("console", "Console"),
             FocusPanel::Timeline => ("timeline", "Timeline"),
             FocusPanel::Animator => ("animator", "Animator"),
+            FocusPanel::FrameDebugger => ("frame_debugger", "Frame Debugger"),
         };
         self.dock.toggle_maximize(DockTab::new(id, title, id != "scene_view"));
         self.log(

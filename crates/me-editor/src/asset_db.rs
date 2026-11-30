@@ -272,6 +272,7 @@ impl EditorState {
     }
 
     pub fn reimport_selected_asset(&mut self) {
+        if self.tools.frame_dbg.session.is_some() { self.close_frame_debugger(Some("Render assets reimported")); }
         self.inspected_glb_meta.borrow_mut().take();
         self.refresh_assets();
         let label = self.selected_asset.as_deref().map(|p| self.asset_rel(p)).unwrap_or_else(|| "assets".into());
