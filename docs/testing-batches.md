@@ -3243,3 +3243,16 @@ python scripts/verify-rule-tile.py --binary-dir target/debug --candidate $env:ME
 **SC-01～SC-14 走查接续**。离屏自动化已覆盖 `SC-01～04` 的架构、菜单、保存与原子撤销，`SC-05～12` 的值域、焦点、合成键鼠／手柄、禁用、滚动和 E01～E10，`SC-13～14` 的 200 px 窄栏几何、相同事件序及 Pause／Stop 还原。剩余风险集中于真实桌面事件顺序和设备差异。待在独立 Windows 桌面会话按获批 UE 逐项查看，并实测 Xbox／DualSense 热插拔与摇杆微漂、`Alt+Tab`、跨屏 DPI、系统键盘连发和中文 IME。启动 `assets/canvas-standard-controls/scenes/Main.mscene.ron` 复现。
 
 本地精简回执 `tmp/docs-artifacts/task_3930978f-receipt.json` 保存固定候选、构建哈希、命令退出码、逐步结果及旧路径回归摘要。临时工作树、构建和原始抓帧已回收。
+
+## QuickJS 调试运行时（`subtask_4654bcb5`）
+
+本项基于 `598cc44`，随脚本断点调试总任务一并计入功能批次。变更集中在 `crates/me-script/src/debug_*.rs`、`debug_*.js`、`vm.rs`、`vm_runtime.rs`、`session.rs`、`lifecycle.rs`、`diagnostics.rs`、`host_api.rs` 和纯 Rust 接口导出。使用 `Cargo.lock` 锁定的 `rquickjs 0.15.0`，Tree-sitter 仅在调试改写与求值语法检查时使用。
+
+| 局部验证 | 结果 |
+| --- | --- |
+| `cargo check --locked --offline -p me-script --message-format=short` | 通过 |
+| `cargo test --locked --offline -q -p me-script debug_ -- --nocapture --test-threads=1` | 8 项通过。覆盖插桩语义、同函数吸附、跨模块 Step Into／Over／Out、TDZ、调用者与 this、对象／TypedArray／Map 分页、条件、命中计数、异常、运行中 Pause、断连续跑，以及 Player 固定未插桩 |
+| 同一轮内存客户端时序 | 求值 25.11 ms 中断且原暂停帧仍可读。维持暂停至少 250 ms 后正确提交本帧写入，收到 16 次保活回调。常规死循环 51.14 ms 被看门狗终止。Stop 至 QuickJS 退栈 0.07 ms，暂存写入丢弃，JS catch／finally 和后续槽位及 teardown 钩子均未执行 |
+| `cargo test --locked --offline -q -p me-script lifecycle_tests -- --test-threads=1` | 10 项通过，含既有 Canvas 宿主及生命周期事务 |
+
+合并批次待测项目为实际 TypeScript 转译与 SourceMap v3、真实 DAP 回环、编辑器保活输入及 Stop 快照恢复、独立 Player。风险集中于映射接入、连接跨 Play 重放断点、编辑器收到 `SessionStopped` 后的快照与撤销还原。当前验证使用内存命令客户端及映射测试替身。同步 JS 使用语句插桩，异步／生成器函数体与 legacy `with` 体保留原样。求值限于安全的只读表达式。

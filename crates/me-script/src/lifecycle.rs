@@ -63,6 +63,7 @@ impl PlaySession {
     }
 
     pub fn synchronize(&mut self, world: &mut World, vm: &mut QuickJsVm, diagnostics: &mut ScriptDiagnostics) {
+        if vm.debugger_stopped() { return; }
         let slots = world_slots(world);
         let present: HashMap<_, _> = slots.iter().filter(|(_, slot)| !is_unassigned(slot)).map(|(key, slot)| (*key, slot)).collect();
         let previous = std::mem::take(&mut self.order);
@@ -71,6 +72,7 @@ impl PlaySession {
                 self.slots.get(&key).is_some_and(|running| running.assignment.0 == slot.script_guid && running.assignment.1 == slot.script_path)
             });
             if !keep { self.destroy(world, vm, diagnostics, key); }
+            if vm.debugger_stopped() { return; }
         }
 
         let mut live = None;
@@ -78,6 +80,7 @@ impl PlaySession {
         for (key, slot) in slots {
             if is_unassigned(&slot) || !seen.insert(key) { continue; }
             if !self.slots.contains_key(&key) { self.register(world, vm, diagnostics, key, &slot); }
+            if vm.debugger_stopped() { return; }
             self.order.push(key);
             let running = self.slots.get_mut(&key).unwrap();
             running.enabled = slot.enabled;
@@ -127,15 +130,14 @@ impl PlaySession {
         match result {
             Ok(module) => {
                 let path = module.module_specifier.clone();
-                let lines = module.executable_js.lines().count() as u32;
                 running.origin.script_path = path.clone();
                 if slot.script_guid.is_some() && !slot.script_path.is_empty() && slot.script_path.replace('\\', "/") != path {
                     diagnostics.diagnostic(running.origin.clone(), ScriptLogLevel::Info, format!("Moved -> {path} (updates on Save)"));
                 }
-                let (result, first) = vm.load_behavior(module);
+                let (result, _) = vm.load_behavior(module);
+                if vm.debugger_stopped() { return; }
                 match result {
                     Ok(behavior) => {
-                        if first { diagnostics.module_evaluated(&path, lines); }
                         match vm.instantiate(&behavior) {
                             Ok(instance) => running.instance = Some((behavior, instance)),
                             Err(fault) => {
@@ -160,6 +162,7 @@ impl PlaySession {
     }
 
     fn reconcile(&mut self, world: &mut World, vm: &mut QuickJsVm, diagnostics: &mut ScriptDiagnostics) {
+        if vm.debugger_stopped() { return; }
         let mut disabled = HashSet::new();
         let mut enabled = HashSet::new();
         let order = self.order.clone();
@@ -167,6 +170,7 @@ impl PlaySession {
         loop {
             let mut changed = false;
             for &key in order.iter().rev() {
+                if vm.debugger_stopped() { return; }
                 let slot = &self.slots[&key];
                 if slot.status.currently_enabled && (!slot.eligible() || !active.contains(&key.0)) && disabled.insert(key) {
                     self.slots.get_mut(&key).unwrap().status.currently_enabled = false;
@@ -177,6 +181,7 @@ impl PlaySession {
                 }
             }
             for &key in &order {
+                if vm.debugger_stopped() { return; }
                 let slot = &self.slots[&key];
                 if slot.status.currently_enabled || !slot.eligible() || !active.contains(&key.0) || !enabled.insert(key) { continue; }
                 if !slot.status.awake_called {
@@ -206,6 +211,7 @@ impl PlaySession {
         let order = self.order.clone();
         let mut active = active_slots(world, &order);
         for &key in &order {
+            if vm.debugger_stopped() { return; }
             if !self.slots[&key].status.currently_enabled || !active.contains(&key.0) { continue; }
             let changed_start = !self.slots[&key].status.start_called && {
                 self.slots.get_mut(&key).unwrap().status.start_called = true;
@@ -228,12 +234,13 @@ impl PlaySession {
 
     pub fn update(&mut self, world: &mut World, vm: &mut QuickJsVm, diagnostics: &mut ScriptDiagnostics) -> crate::ScriptTickMetrics {
         self.run_phase(world, vm, diagnostics, Hook::Update);
+        if vm.debugger_stopped() { return Default::default(); }
         let origin = origin(world, self.adapter.as_ref(), &self.global_path, None, None, "onBatchUpdate");
         let dt = ScriptTime::read(world).dt;
         let metrics = match vm.tick_batch(world, dt, self.adapter.as_ref(), &self.global_path, |invocation| diagnostics.callback_logs(&origin, invocation)) {
             Ok(metrics) => metrics,
             Err(error) => {
-                diagnostics.fault(origin, to_fault(error, &self.global_path), true, false);
+                if !vm.debugger_stopped() { diagnostics.fault(origin, to_fault(error, &self.global_path), true, false); }
                 crate::ScriptTickMetrics::default()
             }
         };
@@ -251,6 +258,7 @@ impl PlaySession {
     }
 
     fn call(&mut self, world: &mut World, vm: &mut QuickJsVm, diagnostics: &mut ScriptDiagnostics, key: SlotKey, args: SlotArgs<'_>) -> bool {
+        if vm.debugger_stopped() { return false; }
         let slot = self.slots.get_mut(&key).unwrap();
         if slot.status.fault.is_some() { return false; }
         let Some((behavior, instance)) = &slot.instance else { return false; };
@@ -266,6 +274,7 @@ impl PlaySession {
         let token = vm.script.host.begin(world, adapter, Some(entity));
         let result = vm.call_behavior(instance, behavior, SlotCallback { args, token, entity, slot_id, time });
         let invocation = vm.script.host.finish();
+        if vm.debugger_stopped() { return false; }
         match finish_callback(world, vm, diagnostics, adapter, origin.clone(), invocation, result, true) {
             Ok(changed) => changed,
             Err(fault) => {
@@ -288,6 +297,7 @@ impl PlaySession {
     }
 
     pub fn stop(&mut self, world: &mut World, vm: &mut QuickJsVm, diagnostics: &mut ScriptDiagnostics) {
+        if vm.debugger_stopped() { return; }
         let current: Vec<_> = world_slots(world).into_iter().map(|(key, _)| key).collect();
         let present: HashSet<_> = current.iter().copied().collect();
         for key in std::mem::take(&mut self.order).into_iter().rev().filter(|key| !present.contains(key)).chain(current.into_iter().rev()) {

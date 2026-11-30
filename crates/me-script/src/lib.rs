@@ -5,6 +5,13 @@
 
 mod canvas_controls;
 pub mod codegen;
+mod debug_control;
+mod debug_eval;
+mod debug_hook;
+mod debug_inspect;
+mod debug_protocol;
+mod debug_rewrite;
+mod debug_watchdog;
 mod diagnostics;
 mod host_api;
 mod lifecycle;
@@ -18,6 +25,8 @@ pub mod watcher;
 
 pub use canvas_controls::{CanvasControlCommand, CanvasControlValue, CanvasValueChange, CanvasValueEvent, MAX_SCRIPT_DROPDOWN_OPTIONS, MAX_UI_CALLBACK_DEPTH, ScriptDropdownOption};
 pub use codegen::generate_sdk_dts;
+pub use debug_protocol::*;
+pub use debug_rewrite::{DebugFunction, DebugModule, DebugRewrite, StatementSite, rewrite_script_module};
 pub use diagnostics::{DebugResumeAction, JsStackInspector, ScriptDebugHook, ScriptFault, ScriptFaultKind, ScriptLog, ScriptLogLevel, ScriptLogOrigin, SourceLocation, StackFrameMapper};
 pub use host_api::{NoScriptHostAdapter, ScriptHostAdapter};
 pub use lifecycle::ScriptSlotStatus;
@@ -68,6 +77,9 @@ impl ScriptHost {
 
     pub fn drain_logs(&mut self) -> Vec<ScriptLog> { self.diagnostics.drain() }
 
+    /// The play owner can now finish Stop and restore its authoring snapshot.
+    pub fn debugger_stopped(&self) -> bool { self.vm.debugger_stopped() }
+
     /// Consume a runtime-slot fault signal for the Editor's Error Pause toggle.
     pub fn take_error_pause_request(&mut self) -> bool { std::mem::take(&mut self.diagnostics.pause_requested) }
 }
@@ -116,6 +128,11 @@ impl Plugin for ScriptPlugin {
 
 #[cfg(test)]
 mod lifecycle_tests;
+
+#[cfg(test)]
+mod debug_tests;
+#[cfg(test)]
+mod debug_rewrite_tests;
 
 #[cfg(test)]
 mod tests {

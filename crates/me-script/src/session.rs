@@ -1,5 +1,5 @@
 use crate::{
-    CanvasValueEvent, JsStackInspector, MAX_UI_CALLBACK_DEPTH, NoScriptHostAdapter, QuickJsVm, RawJsSourceLoader, ScriptDebugHook, ScriptError, ScriptFault, ScriptFaultKind,
+    CanvasValueEvent, MAX_UI_CALLBACK_DEPTH, NoScriptHostAdapter, QuickJsVm, RawJsSourceLoader, ScriptDebugHook, ScriptError, ScriptFault, ScriptFaultKind,
     ScriptHost, ScriptHostAdapter, ScriptLog, ScriptLogLevel, ScriptLogOrigin, ScriptSourceLoader, StackFrameMapper,
     host_api::{Invocation, LOGS_PER_FRAME, ScriptTime},
     lifecycle::{PlaySession, SlotKey, world_slots},
@@ -108,6 +108,9 @@ pub fn begin_play_session(world: &mut World, options: ScriptSessionOptions) -> R
     let loader = options.source_loader()?;
     if options.mode == ScriptSessionMode::Player { preflight_with(world, &options, loader.as_ref())?; }
     let mut next = ScriptHost::new()?;
+    if options.mode == ScriptSessionMode::Editor {
+        if let Some(hook) = options.debug_hook { next.vm.enable_debugger(hook, options.stack_mapper.clone())?; }
+    }
     if let Some(mut previous) = world.remove_non_send::<ScriptHost>() {
         shutdown(world, &mut previous);
         next.diagnostics.queue = std::mem::take(&mut previous.diagnostics.queue);
@@ -116,15 +119,14 @@ pub fn begin_play_session(world: &mut World, options: ScriptSessionOptions) -> R
     next.vm.configure_loader(loader.clone());
     let mut session = PlaySession::new(options.adapter, loader);
     next.diagnostics.mapper = options.stack_mapper;
-    next.diagnostics.debug_hook = options.debug_hook;
     next.diagnostics.begin_frame(ScriptTime::read(world).frame);
     if let Some(entry) = options.script_entry.as_deref().filter(|entry| !entry.is_empty()) {
         session.global_path = entry.to_owned();
         let result = session.loader.load(None, entry).and_then(|source| {
-            session.global_path = source.module_specifier;
-            next.vm.eval_named(&source.executable_js, &session.global_path).map_err(Into::into)
+            session.global_path.clone_from(&source.module_specifier);
+            next.vm.eval_loaded_entry(&source).map_err(Into::into)
         });
-        if let Err(error) = result {
+        if let Err(error) = result && !next.vm.debugger_stopped() {
             let origin = origin(world, session.adapter.as_ref(), &session.global_path, None, None, "script_entry");
             next.diagnostics.fault(origin, to_fault(error, &session.global_path), true, false);
         }
@@ -149,7 +151,6 @@ pub fn end_play_session(world: &mut World) {
             host.enabled = false;
             host.last_metrics = Default::default();
             host.diagnostics.mapper = None;
-            host.diagnostics.debug_hook = None;
             world.insert_non_send(host);
         }
         Err(error) => tracing::error!(%error, "failed to recreate idle script host"),
@@ -254,7 +255,7 @@ fn invoke_canvas_global(
 
 pub(crate) fn with_host<T>(world: &mut World, call: impl FnOnce(&mut ScriptHost, &mut World) -> T) -> Option<T> {
     let mut host = world.remove_non_send::<ScriptHost>()?;
-    let result = if host.enabled {
+    let result = if host.enabled && !host.vm.debugger_stopped() {
         host.vm.script.host.invalidate_snapshot();
         host.diagnostics.begin_frame(ScriptTime::read(world).frame);
         Some(call(&mut host, world))
@@ -308,7 +309,6 @@ pub(crate) struct ScriptDiagnostics {
     frame: u64,
     log_counts: HashMap<(Option<u64>, Option<u32>), usize>,
     pub mapper: Option<Rc<dyn StackFrameMapper>>,
-    pub debug_hook: Option<Rc<RefCell<dyn ScriptDebugHook>>>,
 }
 
 impl ScriptDiagnostics {
@@ -353,29 +353,22 @@ impl ScriptDiagnostics {
     pub fn fault(&mut self, origin: ScriptLogOrigin, mut fault: ScriptFault, emit: bool, pause: bool) -> ScriptFault {
         if let Some(mapper) = &self.mapper { fault.map_stack(mapper.as_ref()); }
         if emit {
-            if let Some(hook) = &self.debug_hook {
-                // Debugger callbacks run outside the watchdog's JS execution interval.
-                hook.borrow_mut().on_exception_thrown(fault.location.as_ref(), &fault.message, true, &UnavailableStack);
-            }
             self.push(fault_log(origin, &fault));
         }
         self.pause_requested |= pause;
         fault
     }
 
-    pub fn module_evaluated(&mut self, path: &str, line_count: u32) {
-        if let Some(hook) = &self.debug_hook { hook.borrow_mut().on_module_evaluated(path, (1, line_count.max(1))); }
-    }
 }
-
-struct UnavailableStack;
-impl JsStackInspector for UnavailableStack {}
 
 pub(crate) fn finish_callback(
     world: &mut World, vm: &mut QuickJsVm, diagnostics: &mut ScriptDiagnostics,
     adapter: &dyn ScriptHostAdapter, origin: ScriptLogOrigin, mut invocation: Invocation,
     result: Result<(), ScriptFault>, pause: bool,
 ) -> Result<bool, ScriptFault> {
+    if vm.debugger_stopped() {
+        return Err(ScriptFault::new(ScriptFaultKind::DebuggerStopped, &origin.script_path, "Script execution stopped by debugger"));
+    }
     diagnostics.callback_logs(&origin, &mut invocation);
     let result = result.and_then(|_| match invocation.invalid() {
         Some(reason) => Err(ScriptFault::new(ScriptFaultKind::RuntimeException, &origin.script_path, reason)),
