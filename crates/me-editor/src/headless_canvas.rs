@@ -21,6 +21,8 @@ use winit::event::{ElementState, MouseButton};
 mod atlas;
 mod narrow;
 mod modes;
+#[path = "headless_lighting_2d.rs"]
+mod lighting_2d;
 
 const DIMENSIONS: [u32; 2] = [1600, 900];
 const BUTTON: &str = "BottomCenter_SwapBtn";
@@ -28,6 +30,7 @@ const TEXT: &str = "Status_CounterText";
 const CRATE: &str = "Sprite_Crate";
 
 pub(crate) fn run_if_requested(args: &[String]) -> bool {
+    if lighting_2d::run_if_requested(args) { return true; }
     if let Some(index) = args.iter().position(|arg| arg == "--verify-canvas-render-modes") {
         assert!(args.iter().any(|a| a == "--nographics"), "--verify-canvas-render-modes requires --nographics");
         let output = args.get(index + 1).filter(|arg| !arg.starts_with("--")).expect("--verify-canvas-render-modes requires an output directory");

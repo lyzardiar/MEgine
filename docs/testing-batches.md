@@ -475,6 +475,12 @@ python "$proof/../../task_126ce689/verify-atlas.py" --bin $bin --candidate c85a7
 - 后台验收复用 `control_actions::handle_unity_command` 接收菜单和控件 ID，`EditorInputController` 接收光标、鼠标和键盘事件，`inspector_2d_actions::commit_field` 提交输入草稿。组装离屏视口时对同一会话先调用 `EditorCompositor::prepare_canvas`，再渲染 Scene 和 Game。场景变更通过正式事务与保存接口写入隔离项目。
 - 联合批次在固定候选中执行 [L2D-01～L2D-12](designs/lighting-2d-ue.md#52-实现后界面审核逐项检查表-l2d-01--l2d-12)，覆盖 `--verify-lighting-2d` 样例、双分辨率 Player、旧 2D／3D 回归、Frame Debugger 捕获和原生窗口焦点。Frame Debugger 通过共享渲染的 `LightMap2DObserver` 收集 `lightmap_2d`，复核全关时 Pass 消失。Tilemap 合并环和粒子受光依赖对应原生运行模块，当前 `TilemapSolidCells` 缺数据时显示诊断和 Rect 修复入口。子项随 2D 光照功能合批，单独计数为零。
 
+##### Light2D Editor 后台验收（`subtask_7b7608b0`，并入 `task_e6505ca2`）
+
+- 范围为 `crates/me-editor/src/{headless_canvas,headless_lighting_2d}.rs`。执行 `me-editor --nographics --verify-lighting-2d <out>`，将 `assets/lighting-2d-mvp` 复制到 `<out>/project`，从真实 UI、事务、场景保存和 Game 渲染入口生成六个派生场景、侧车、截图与像素回执。
+- Release 构建与架构检查通过。指定基线和 Editor 光照接线候选上，用规格 §5.1 临时输入执行，退出 0。Game 固定采样及像素相机共 73 项通过，含 256 个恒等 RGBA 块。Scene 开关使编辑视口内部 29,518 像素变化，Game 零差异。通过创建挂载、双向半径钳制、自交轮廓跳过与修复、删除撤销、保存重开、Play/Stop 快照／脏标／双栈恢复及 200 px Inspector 命中。证据位于 `tmp/docs-artifacts/testing-batches/lighting-2d/subtask_7b7608b0/`。
+- 待固定候选以正式资产复跑 Editor 和 Player，覆盖图集 cook、旧场景及原生窗口。L2D-10 的 Lighting 面板分栏已取证，真实 `lightmap_2d` 捕获留待 Frame Debugger 与光照接入同一候选。本子项随 2D 光照功能合批。
+
 ### v2 批次 7 · 原生 Hub 工程管理与启动（`task_d874b949`）
 
 - 实现候选 `9e0cef104c1bb05abfe23456b66d5e16c357cc69`，Windows x64 构建 ID `hub-d874b949-win64-r1`。变更位于 `crates/me-hub/`、`crates/me-project/`、`crates/me-cli/src/`、`crates/me-editor/src/`、`crates/me-player/src/` 及 `crates/me-asset/src/sprite_index.rs`。切片索引与 Editor 资产树接入旧工程平铺挂载。引擎清单由同构建的 `me-hub engine describe` 生成。
