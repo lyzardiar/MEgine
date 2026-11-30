@@ -1,7 +1,7 @@
 use super::*;
 use crate::{CameraClearFlags, CameraProjection, CanvasOverlay, ExtractedSprite, SpriteTexture};
 use me_base::Vec3;
-use me_gpu::{BindlessTextureTable, GpuDeviceConfig, OffscreenCaptureTarget, OrderedQuad, OrderedQuadSource, OrderedQuadSpace, ProjectedQuad, QuadFilter};
+use me_gpu::{BindlessTextureTable, GpuDeviceConfig, OffscreenCaptureTarget, OrderedQuad, OrderedQuadSource, OrderedQuadSpace, ProjectedQuad, QuadFilter, MAX_TIMESTAMP_PASSES};
 
 const SIZE: [u32; 2] = [64, 48];
 const FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Rgba8UnormSrgb;
@@ -189,7 +189,9 @@ fn frame_debug_2d_legacy_overlay_preserves_mixed_depth_and_stops_at_submit_bound
         report.submits.clear();
         report.passes.clear();
         report.events.clear();
-        let mut debug = FrameTrace { run: CaptureRun::Capture { report: &mut report, timestamps: None },
+        let mut collector = None;
+        let mut timing = PassTiming::begin(&gpu, &mut collector).unwrap();
+        let mut debug = FrameTrace { run: CaptureRun::Capture { report: &mut report, timing: &mut timing },
             cursor: DrawTruncateCursor::through(limit), pass_started: None, projection: scene.camera.proj };
         let stats = renderer.render_composed_frame_with_debug(&scene, FrameTarget { color: &target.view, depth: None, size: SIZE, format: target.format },
             CanvasPaint::Overlay(CanvasOverlay { quads: &hud, glyph_atlas: None }), Some(&mut debug));
@@ -401,9 +403,9 @@ fn frame_debug_core_timestamp_limit_retains_tail_passes() {
     report.events.clear();
     report.submits.clear();
     report.total_gpu_time_ms = None;
-    let mut collector = GpuTimestampCollector::new(&gpu);
-    let mut timestamp = collector.as_mut().and_then(GpuTimestampCollector::begin_frame);
-    let mut trace = FrameTrace { run: CaptureRun::Capture { report: &mut report, timestamps: timestamp.as_mut() },
+    let mut collector = None;
+    let mut timing = PassTiming::begin(&gpu, &mut collector).unwrap();
+    let mut trace = FrameTrace { run: CaptureRun::Capture { report: &mut report, timing: &mut timing },
         cursor: DrawTruncateCursor::default(), pass_started: None, projection: Mat4::IDENTITY };
     let mut encoder = gpu.device.create_command_encoder(&Default::default());
     trace.begin_submit("test-overflow");
@@ -416,13 +418,38 @@ fn frame_debug_core_timestamp_limit_retains_tail_passes() {
     }
     trace.end_submit(&mut encoder);
     gpu.queue.submit(Some(encoder.finish()));
-    if let Some(pending) = timestamp.and_then(GpuTimestampFrame::request_readback) {
-        report.apply_timestamps(pending.wait(&gpu).unwrap());
-    }
+    report.timestamp_pool_exhausted = timing.pool_exhausted();
+    let durations = timing.finish(&gpu).unwrap();
+    for pass in &mut report.passes { pass.gpu_time_ms = durations.gpu_time_ms(pass.pass_index); }
     assert_eq!(report.events.len(), MAX_TIMESTAMP_PASSES as usize + 2);
     assert_eq!(report.passes.len(), MAX_TIMESTAMP_PASSES as usize + 2);
     assert!(report.passes[MAX_TIMESTAMP_PASSES as usize..].iter().all(|p| p.gpu_time_ms.is_none()));
     assert_eq!(report.timestamp_pool_exhausted, gpu.caps.supports_timestamp_query);
     assert_eq!(report.passes.iter().filter(|p| p.gpu_time_ms.is_some()).count(), if gpu.caps.supports_timestamp_query { MAX_TIMESTAMP_PASSES as usize } else { 0 });
     eprintln!("timestamp overflow: {} pass reports, {} timed", report.passes.len(), report.passes.iter().filter(|p| p.gpu_time_ms.is_some()).count());
+}
+
+#[test]
+fn frame_debug_core_replays_without_adapter_timestamp_feature() {
+    let mut gpu = GpuDevice::new_headless(GpuDeviceConfig { disable_timestamp_query: true, ..Default::default() }).unwrap();
+    assert!(!gpu.device.features().contains(wgpu::Features::TIMESTAMP_QUERY));
+    // Use an actual device without the feature and model adapter omission instead of the CLI flag.
+    Arc::get_mut(&mut gpu).unwrap().caps.timestamp_query_disabled_by_config = false;
+    let mut renderer = SceneRenderer::new(gpu.clone(), FORMAT);
+    let mut world = me_ecs::World::new();
+    let scenes = [ortho_scene(&mut world), ExtractedScene::material_preview(None, SIZE[0] as f32 / SIZE[1] as f32)];
+    for (scene, first_pass) in scenes.iter().zip(["clear_2d_target", "shadow_csm_pass"]) {
+        let (live, _) = renderer.render_headless_capture_with_draws(scene, SIZE[0], SIZE[1], CanvasDraw::default()).unwrap();
+        let mut frozen = renderer.capture_frame_debug(capture_input(scene, CanvasDraw::default()), None).unwrap();
+        let report = frozen.report();
+        assert_eq!(report.gpu_timing_mode, GpuTimingMode::Unsupported { reason: TimestampUnavailable::AdapterFeatureMissing });
+        assert_eq!(report.passes[0].pass_label, first_pass);
+        assert!(report.total_gpu_time_ms.is_none() && report.passes.iter().all(|pass| pass.gpu_time_ms.is_none()));
+        assert_contiguous(report);
+        let first = renderer.replay_frame_debug(&mut frozen, None, 0, Default::default()).unwrap();
+        assert!(first.attachment().is_some());
+        let last = frozen.last_step();
+        let final_preview = renderer.replay_frame_debug(&mut frozen, None, last, Default::default()).unwrap().read_rgba8(&gpu).unwrap();
+        assert_eq!(max_diff(&live, &final_preview), 0);
+    }
 }

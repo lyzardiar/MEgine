@@ -150,12 +150,12 @@ fn accept_report(editor: &Editor, report: &Report, path: &Path) -> Result<EventO
         && report.submits.iter().all(|label| label != "me-editor-ui-composite" && label != "me-render-overlay-enc"),
         "capture must contain only the target Game viewport")?;
     let caps = &editor.gpu.caps;
-    let measured = |ms: f64| ms.is_finite() && ms >= 0.0;
+    let measured = |ms: f64| (0.0..10_000.0).contains(&ms);
     let device_timestamps = editor.gpu.device.features().contains(wgpu::Features::TIMESTAMP_QUERY);
     require(caps.supports_timestamp_query == device_timestamps, "timestamp capability differs from enabled device feature")?;
     let timing_ok = match report.timing {
         Timing::Hardware { period_ns, total_ms } => caps.supports_timestamp_query && period_ns.is_finite() && period_ns > 0.0
-            && total_ms.is_some_and(measured) && report.passes.iter().take(128).all(|p| p.gpu_ms.is_some_and(measured))
+            && total_ms.is_some_and(|ms| ms > 0.0 && measured(ms)) && report.passes.iter().take(128).all(|p| p.gpu_ms.is_some_and(measured))
             && report.passes.iter().skip(128).all(|p| p.gpu_ms.is_none()),
         Timing::Unsupported => !caps.supports_timestamp_query && !caps.timestamp_query_disabled_by_config && report.passes.iter().all(|p| p.gpu_ms.is_none()),
         Timing::Disabled => caps.timestamp_query_disabled_by_config && report.passes.iter().all(|p| p.gpu_ms.is_none()),

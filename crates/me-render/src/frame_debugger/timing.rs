@@ -79,7 +79,7 @@ impl<'a> PassTiming<'a> {
     /// Call once after the final submit, on the capture device. Readback errors are returned
     /// separately so the owner can report the failure and retain the already recorded events.
     pub(crate) fn finish(self, gpu: &GpuDevice) -> Result<PassDurations, GpuError> {
-        let values_ms = match self.frame.and_then(GpuTimestampFrame::request_readback) {
+        let values_ms = match self.frame.and_then(|frame| frame.request_readback(gpu)) {
             Some(readback) => readback.wait(gpu)?,
             None => Vec::new(),
         };

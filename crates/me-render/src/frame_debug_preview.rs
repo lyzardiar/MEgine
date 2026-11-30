@@ -1,6 +1,7 @@
 use crate::frame_debugger::{DepthMapping, FrameDebugPreviewOptions, InspectAttachmentKind};
 use bytemuck::{Pod, Zeroable};
 use me_gpu::{GpuDevice, GpuError, OffscreenCaptureTarget, needs_srgb_encoding, wgpu};
+use std::{future::Future, task::{Context, Poll, Waker}};
 use wgpu::util::DeviceExt;
 
 const FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Rgba8UnormSrgb;
@@ -19,6 +20,7 @@ struct PreviewUniform {
 
 pub struct FrameDebugPreview {
     target: OffscreenCaptureTarget,
+    pub(crate) error: Option<String>,
     pub(crate) attachment: Option<InspectAttachmentKind>,
     shader: wgpu::ShaderModule,
     color: Option<PreviewPipeline>,
@@ -31,7 +33,7 @@ impl FrameDebugPreview {
             label: Some("Frame Debugger preview shader"),
             source: wgpu::ShaderSource::Wgsl(include_str!("shaders/frame_debug_preview.wgsl").into()),
         });
-        Self { target: OffscreenCaptureTarget::new(gpu, size[0], size[1]), attachment: None, shader, color: None, depth: None }
+        Self { target: OffscreenCaptureTarget::new(gpu, size[0], size[1]), attachment: None, error: None, shader, color: None, depth: None }
     }
 
     pub fn view(&self) -> &wgpu::TextureView { &self.target.view }
@@ -53,6 +55,8 @@ impl FrameDebugPreview {
         let buffer = gpu.device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
             label: Some("Frame Debugger preview uniform"), contents: bytemuck::bytes_of(&uniform), usage: wgpu::BufferUsages::UNIFORM,
         });
+        // The parent texture may support sampling while this particular view does not.
+        let scope = gpu.device.push_error_scope(wgpu::ErrorFilter::Validation);
         let group = gpu.device.create_bind_group(&wgpu::BindGroupDescriptor {
             label: Some("Frame Debugger preview source"), layout: &pipeline.layout,
             entries: &[
@@ -60,6 +64,16 @@ impl FrameDebugPreview {
                 wgpu::BindGroupEntry { binding: if depth { 2 } else { 1 }, resource: wgpu::BindingResource::TextureView(source) },
             ],
         });
+        match std::pin::pin!(scope.pop()).poll(&mut Context::from_waker(Waker::noop())) {
+            Poll::Ready(None) => {}
+            outcome => {
+                self.error = Some(match outcome {
+                    Poll::Ready(Some(error)) => error.to_string(),
+                    _ => "texture binding validation is pending".into(),
+                });
+                return;
+            }
+        }
         let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
             label: Some("FrameDebugPreviewBlit"),
             color_attachments: &[Some(wgpu::RenderPassColorAttachment { view: &self.target.view, depth_slice: None,

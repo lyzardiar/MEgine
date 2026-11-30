@@ -158,6 +158,8 @@ fn verify_keyboard(editor: &mut Editor, out: &Path) -> Result {
 }
 
 fn verify_isolation_and_recovery(editor: &mut Editor, out: &Path) -> Result {
+    // Let the compositor publish the restored Dock size before measuring the preview slot.
+    editor.frame()?;
     let game = editor.slot("game_view")?;
     let scene = editor.slot("scene_view")?;
     let preview = editor.slot("FdAttachmentViewport")?;

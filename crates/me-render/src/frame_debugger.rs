@@ -5,9 +5,13 @@ pub use crate::frame_debug_preview::FrameDebugPreview;
 use crate::pbr_pipeline::frame_debug_3d::{DebugAttachment, DebugEvent, DebugEventKind, DebugPass, FrameDebug3d};
 use crate::{CanvasDraw, EditorOverlayRenderer, ExtractedScene, FrameTarget, OverlayDrawDesc, SceneRenderer};
 use me_base::{AssetGuid, Mat4, Vec4};
-use me_gpu::{DrawTruncateCursor, GlyphAtlas, GpuDevice, GpuTimestampCollector, GpuTimestampFrame, MAX_TIMESTAMP_PASSES, OrderedDrawInfo, OrderedPrimitive, wgpu};
+use me_gpu::{DrawTruncateCursor, GlyphAtlas, GpuDevice, OrderedDrawInfo, OrderedPrimitive, wgpu};
 use serde::{Deserialize, Serialize};
 use std::{fmt, sync::Arc, time::Instant};
+
+mod timing;
+pub use timing::{GpuTimingMode, TimestampUnavailable};
+use timing::PassTiming;
 
 #[cfg(test)]
 #[path = "frame_debugger_tests.rs"]
@@ -66,12 +70,6 @@ impl FrameDebugPreviewOptions {
         self
     }
 }
-
-#[derive(Clone, Copy, Debug, Deserialize, PartialEq, Serialize)]
-pub enum TimestampUnavailable { AdapterFeatureMissing, DisabledByFlag }
-
-#[derive(Clone, Copy, Debug, Deserialize, PartialEq, Serialize)]
-pub enum GpuTimingMode { Hardware { timestamp_period_ns: f32 }, Unsupported { reason: TimestampUnavailable } }
 
 #[derive(Clone, Copy, Debug, Deserialize, PartialEq, Serialize)]
 pub enum AttachmentLoad { Load, ClearColor([f64; 4]), ClearDepth(f32) }
@@ -179,17 +177,6 @@ pub struct FrameCaptureReport {
     pub events: Vec<FrameDebugEvent>,
 }
 
-impl FrameCaptureReport {
-    fn apply_timestamps(&mut self, times: Vec<f64>) {
-        let mut total = 0.0;
-        for (pass, value) in self.passes.iter_mut().zip(times) {
-            pass.gpu_time_ms = Some(value);
-            total += value;
-            self.total_gpu_time_ms = Some(total);
-        }
-    }
-}
-
 #[derive(Clone, Copy)]
 pub struct FrameDebugOverlay { pub desc: OverlayDrawDesc, pub projection: Mat4, pub depth: bool }
 
@@ -217,7 +204,7 @@ pub struct FrameDebugCaptureInput<'a> {
 #[derive(Debug)]
 pub enum FrameDebugError {
     TargetViewportUnavailable([u32; 2]), UnsupportedTargetFormat(wgpu::TextureFormat), OverlayRendererMissing,
-    ResourcesChanged, EmptyCapture, StepOutOfRange { step: u32, last: u32 }, MissingAttachment(u32),
+    ResourcesChanged, EmptyCapture, StepOutOfRange { step: u32, last: u32 }, MissingAttachment(u32), Timing(me_gpu::GpuError), InvalidPreview(String),
 }
 
 impl fmt::Display for FrameDebugError {
@@ -229,6 +216,8 @@ impl fmt::Display for FrameDebugError {
             Self::ResourcesChanged => f.write_str("Frame Debugger render resources changed"),
             Self::EmptyCapture => f.write_str("Frame Debugger capture encoded no draw or clear"),
             Self::StepOutOfRange { step, last } => write!(f, "Frame Debugger replay step {step} is outside 0..={last}"),
+            Self::Timing(error) => write!(f, "Frame Debugger timing initialization failed: {error}"),
+            Self::InvalidPreview(error) => write!(f, "Frame Debugger attachment preview failed: {error}"),
             Self::MissingAttachment(step) => write!(f, "Frame Debugger step {step} has no available attachment"),
         }
     }
@@ -309,11 +298,9 @@ impl SceneRenderer {
             return Err(FrameDebugError::UnsupportedTargetFormat(format));
         }
         if frozen_overlay.is_some() && overlay.is_none() { return Err(FrameDebugError::OverlayRendererMissing); }
-        let mut collector = GpuTimestampCollector::new(&gpu);
-        let gpu_timing_mode = if collector.is_some() { GpuTimingMode::Hardware { timestamp_period_ns: gpu.queue.get_timestamp_period() } } else {
-            GpuTimingMode::Unsupported { reason: if gpu.caps.timestamp_query_disabled_by_config { TimestampUnavailable::DisabledByFlag }
-                else { TimestampUnavailable::AdapterFeatureMissing } }
-        };
+        let mut collector = None;
+        let mut timing = PassTiming::begin(&gpu, &mut collector).map_err(FrameDebugError::Timing)?;
+        let gpu_timing_mode = timing.mode();
         let mut report = FrameCaptureReport { schema_version: 1, target_viewport: target, target_size: size, target_format: format!("{format:?}"),
             adapter_name: gpu.caps.adapter_name.clone(), backend: format!("{:?}", gpu.caps.backend), bindless_slots_per_page: 1,
             gpu_timing_mode, total_gpu_time_ms: None, total_cpu_encode_us: 0.0, culled_graph_passes: 0, timestamp_pool_exhausted: false,
@@ -327,15 +314,16 @@ impl SceneRenderer {
         let inputs = FrozenFrameInputs { target, size, format, scene: scene.clone(),
             primitives: canvas.primitives.to_vec(), glyphs, overlay: frozen_overlay,
             color: target_view("Frame Debugger frozen scene color", format), depth: target_view("Frame Debugger frozen scene depth", wgpu::TextureFormat::Depth32Float) };
-        let mut timestamps = collector.as_mut().and_then(GpuTimestampCollector::begin_frame);
-        inputs.encode(self, overlay, CaptureRun::Capture { report: &mut report, timestamps: timestamps.as_mut() });
+        inputs.encode(self, overlay, CaptureRun::Capture { report: &mut report, timing: &mut timing });
         if report.events.is_empty() { return Err(FrameDebugError::EmptyCapture); }
         report.bindless_slots_per_page = self.frame_2d.textures.as_ref().map_or(1, |table| table.slots_per_page());
-        if let Some(readback) = timestamps.and_then(GpuTimestampFrame::request_readback) {
-            match readback.wait(&gpu) {
-                Ok(times) => report.apply_timestamps(times),
-                Err(error) => tracing::warn!(%error, "Frame Debugger timestamp readback failed"),
+        report.timestamp_pool_exhausted = timing.pool_exhausted();
+        match timing.finish(&gpu) {
+            Ok(durations) => {
+                for pass in &mut report.passes { pass.gpu_time_ms = durations.gpu_time_ms(pass.pass_index); }
+                report.total_gpu_time_ms = durations.total_gpu_time_ms();
             }
+            Err(error) => tracing::warn!(%error, "Frame Debugger timestamp readback failed"),
         }
         let mut session = FrozenFrameSession { report, resources: Arc::clone(&self.frame_debug_resources), inputs,
             preview: FrameDebugPreview::new(&gpu, size), last_preview: None };
@@ -353,8 +341,11 @@ impl SceneRenderer {
         let kind = event.preferred_attachment(options.attachment).ok_or(FrameDebugError::MissingAttachment(step))?;
         let options = options.effective(kind);
         if session.last_preview != Some((step, options)) {
+            session.last_preview = None;
             session.preview.attachment = None;
+            session.preview.error = None;
             session.inputs.encode(self, overlay, CaptureRun::Replay { step, options, preview: &mut session.preview });
+            if let Some(error) = session.preview.error.take() { return Err(FrameDebugError::InvalidPreview(error)); }
             if session.preview.attachment().is_none() { return Err(FrameDebugError::MissingAttachment(step)); }
             session.last_preview = Some((step, options));
         }
@@ -363,7 +354,7 @@ impl SceneRenderer {
 }
 
 enum CaptureRun<'a, 'gpu> {
-    Capture { report: &'a mut FrameCaptureReport, timestamps: Option<&'a mut GpuTimestampFrame<'gpu>> },
+    Capture { report: &'a mut FrameCaptureReport, timing: &'a mut PassTiming<'gpu> },
     Replay { step: u32, options: FrameDebugPreviewOptions, preview: &'a mut FrameDebugPreview },
 }
 
@@ -398,7 +389,7 @@ impl FrameDebug3d for FrameTrace<'_, '_> {
         if let CaptureRun::Capture { report, .. } = &mut self.run { report.submits.push(label.into()); }
     }
     fn begin_pass(&mut self, pass: &DebugPass<'_>) -> Option<wgpu::RenderPassTimestampWrites<'_>> {
-        let CaptureRun::Capture { report, timestamps } = &mut self.run else { return None; };
+        let CaptureRun::Capture { report, timing } = &mut self.run else { return None; };
         self.pass_started = Some(Instant::now());
         let pass_index = report.passes.len() as u32;
         let graph_resources = |writes| pass.graph.map(|graph| {
@@ -413,11 +404,7 @@ impl FrameDebug3d for FrameTrace<'_, '_> {
             depth_target: pass.depth.as_ref().map(|a| attachment_meta(a, InspectAttachmentKind::Depth, AttachmentLoad::ClearDepth)),
             event_range: (self.cursor.next_event(), self.cursor.next_event()), gpu_time_ms: None, cpu_encode_us: 0.0,
             reads: graph_resources(false), writes: graph_resources(true) });
-        if timestamps.is_some() && pass_index >= MAX_TIMESTAMP_PASSES && !report.timestamp_pool_exhausted {
-            report.timestamp_pool_exhausted = true;
-            tracing::warn!(limit = MAX_TIMESTAMP_PASSES, "TimestampPoolExhausted");
-        }
-        timestamps.as_ref()?.pass_writes(pass_index)
+        timing.pass_writes(pass_index)
     }
     fn event(&mut self, event: DebugEvent) {
         let kind = match event.kind {
@@ -485,8 +472,8 @@ impl FrameDebug3d for FrameTrace<'_, '_> {
         }
     }
     fn end_submit(&mut self, encoder: &mut wgpu::CommandEncoder) {
-        if let CaptureRun::Capture { report, timestamps: Some(timestamps) } = &mut self.run {
-            timestamps.resolve_passes(encoder, report.passes.len() as u32);
+        if let CaptureRun::Capture { report, timing } = &mut self.run {
+            timing.resolve_passes(encoder, report.passes.len() as u32);
         }
     }
 }

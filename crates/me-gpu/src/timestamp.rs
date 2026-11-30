@@ -4,6 +4,8 @@ use std::sync::{mpsc, Arc};
 pub const MAX_TIMESTAMP_PASSES: u32 = 128;
 const QUERIES_PER_PASS: u32 = 2;
 const BYTES_PER_PASS: u64 = QUERIES_PER_PASS as u64 * size_of::<u64>() as u64;
+const RESOLVE_ALIGNMENT: u64 = wgpu::QUERY_RESOLVE_BUFFER_ALIGNMENT;
+const RESOLVE_BYTES: u64 = MAX_TIMESTAMP_PASSES as u64 * RESOLVE_ALIGNMENT;
 const BUFFER_BYTES: u64 = MAX_TIMESTAMP_PASSES as u64 * BYTES_PER_PASS;
 
 /// Allocated only while a supported device is capturing a frame.
@@ -20,16 +22,16 @@ impl GpuTimestampCollector {
         if gpu.caps.timestamp_query_disabled_by_config || !gpu.caps.supports_timestamp_query {
             return None;
         }
-        let buffer = |label, usage| gpu.device.create_buffer(&wgpu::BufferDescriptor {
-            label: Some(label), size: BUFFER_BYTES, usage, mapped_at_creation: false,
+        let buffer = |label, size, usage| gpu.device.create_buffer(&wgpu::BufferDescriptor {
+            label: Some(label), size, usage, mapped_at_creation: false,
         });
         Some(Self {
             queries: gpu.device.create_query_set(&wgpu::QuerySetDescriptor {
                 label: Some("me-frame-debug-timestamps"), ty: wgpu::QueryType::Timestamp,
                 count: MAX_TIMESTAMP_PASSES * QUERIES_PER_PASS,
             }),
-            resolve: buffer("me-frame-debug-timestamp-resolve", wgpu::BufferUsages::QUERY_RESOLVE | wgpu::BufferUsages::COPY_SRC),
-            readbacks: std::array::from_fn(|_| Arc::new(buffer("me-frame-debug-timestamp-readback", wgpu::BufferUsages::COPY_DST | wgpu::BufferUsages::MAP_READ))),
+            resolve: buffer("me-frame-debug-timestamp-resolve", RESOLVE_BYTES, wgpu::BufferUsages::QUERY_RESOLVE | wgpu::BufferUsages::COPY_SRC),
+            readbacks: std::array::from_fn(|_| Arc::new(buffer("me-frame-debug-timestamp-readback", BUFFER_BYTES, wgpu::BufferUsages::COPY_DST | wgpu::BufferUsages::MAP_READ))),
             next_slot: 0,
             period_ns: gpu.queue.get_timestamp_period(),
         })
@@ -41,7 +43,7 @@ impl GpuTimestampCollector {
         self.next_slot = 1 - index;
         Some(GpuTimestampFrame {
             queries: &self.queries, resolve: &self.resolve, readback: self.readbacks[index].clone(),
-            period_ns: self.period_ns, resolved_passes: 0,
+            period_ns: self.period_ns, resolved_ends: Vec::new(),
         })
     }
 }
@@ -51,7 +53,7 @@ pub struct GpuTimestampFrame<'a> {
     resolve: &'a wgpu::Buffer,
     readback: Arc<wgpu::Buffer>,
     period_ns: f32,
-    resolved_passes: u32,
+    resolved_ends: Vec<u32>,
 }
 
 impl<'a> GpuTimestampFrame<'a> {
@@ -69,21 +71,26 @@ impl<'a> GpuTimestampFrame<'a> {
     /// Resolve newly encoded passes before submitting this encoder. `pass_count` is cumulative.
     pub fn resolve_passes(&mut self, encoder: &mut wgpu::CommandEncoder, pass_count: u32) {
         let end = pass_count.min(MAX_TIMESTAMP_PASSES);
-        let start = self.resolved_passes;
+        let start = self.resolved_ends.last().copied().unwrap_or(0);
         if end <= start {
             return;
         }
-        encoder.resolve_query_set(self.queries, start * QUERIES_PER_PASS..end * QUERIES_PER_PASS, self.resolve, 0);
-        encoder.copy_buffer_to_buffer(self.resolve, 0, &self.readback, u64::from(start) * BYTES_PER_PASS, u64::from(end - start) * BYTES_PER_PASS);
-        self.resolved_passes = end;
+        encoder.resolve_query_set(self.queries, start * QUERIES_PER_PASS..end * QUERIES_PER_PASS, self.resolve, u64::from(start) * RESOLVE_ALIGNMENT);
+        self.resolved_ends.push(end);
     }
 
-    /// Start mapping after submitting all encoders with resolved timestamps.
-    pub fn request_readback(self) -> Option<GpuTimestampReadback> {
-        let bytes = u64::from(self.resolved_passes) * BYTES_PER_PASS;
-        if bytes == 0 {
-            return None;
+    /// Copy resolved segments to compact staging after all render encoders have been submitted.
+    /// A separate submission orders these reads after the Vulkan query resolve writes.
+    pub fn request_readback(self, gpu: &GpuDevice) -> Option<GpuTimestampReadback> {
+        let bytes = u64::from(*self.resolved_ends.last()?) * BYTES_PER_PASS;
+        let mut encoder = gpu.device.create_command_encoder(&wgpu::CommandEncoderDescriptor { label: Some("me-frame-debug-timestamp-copy") });
+        let mut start = 0;
+        for end in self.resolved_ends {
+            encoder.copy_buffer_to_buffer(self.resolve, u64::from(start) * RESOLVE_ALIGNMENT, &self.readback,
+                u64::from(start) * BYTES_PER_PASS, u64::from(end - start) * BYTES_PER_PASS);
+            start = end;
         }
+        gpu.queue.submit(Some(encoder.finish()));
         let (tx, rx) = mpsc::channel();
         self.readback.slice(..bytes).map_async(wgpu::MapMode::Read, move |result| {
             let _ = tx.send(result);
@@ -208,13 +215,14 @@ mod tests {
                 frame.resolve_passes(&mut encoder, pass_count);
                 gpu.queue.submit(Some(encoder.finish()));
             }
-            pending.push(frame.request_readback().unwrap());
+            pending.push(frame.request_readback(&gpu).unwrap());
         }
         assert!(collector.begin_frame().is_none());
         for (readback, expected_count) in pending.into_iter().zip([MAX_TIMESTAMP_PASSES as usize, 1]) {
             let durations = readback.wait(&gpu).unwrap();
             assert_eq!(durations.len(), expected_count);
-            assert!(durations.iter().all(|ms| ms.is_finite() && *ms >= 0.0));
+            assert!(durations.iter().all(|ms| (0.0..1_000.0).contains(ms)), "invalid durations on {} ({:?})", gpu.caps.adapter_name, gpu.caps.backend);
+            assert!(durations.iter().any(|&ms| ms > 0.0), "no timestamp progress on {} ({:?})", gpu.caps.adapter_name, gpu.caps.backend);
         }
         assert!(collector.begin_frame().is_some());
         eprintln!("timestamp readback verified on {} ({:?})", gpu.caps.adapter_name, gpu.caps.backend);
