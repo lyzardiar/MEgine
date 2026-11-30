@@ -512,6 +512,14 @@ python tmp/docs-artifacts/testing-batches/native-hub/verify.py
 
 四个程序的 SHA-256、逐命令退出码、启动回执、日志和截图存于 `tmp/docs-artifacts/testing-batches/native-hub/run-977a34a5ce29/`，摘要为 `summary.json`，构建和 Clippy 日志存于上一级。批次 7 累计 **1/3**。Windows 原生文件选择器、物理键鼠、跨屏 DPI／IME 及窗口模式就绪留待独立桌面会话复验。工程发现、安装核验和启动服务由本次后台验证覆盖。
 
+### 原生 Hub 精修后台验证（`subtask_714120dc`，父任务 `task_e59a517d`）
+
+- `crates/me-hub/src/{headless_ui,headless_polish}.rs` 扩展 [HP-01～HP-07](designs/native-hub-polish-ue.md#3-逐项复验步骤与验收矩阵hp-01hp-07)。HP-01～HP-05 覆盖 680×560／640×480 抽屉、中文深路径与诊断、双向焦点和五类行状态、引擎改绑／重新核验、一次性场景覆盖／错配回执、1260×900 @150% DPI 滚轮与菜单。HP-06 保留 H1～H10，执行实际 CLI 的 0／3／4／5 退出码用例。
+- 本次冒烟以 `cc00902`、`985224a`、`b1dfb1a` 组装调试版 Hub，使用现有 `batch7-b781698-win64-qa1` CLI／Editor／Player。HP-01～HP-06 共 7 项检查通过，退出 0，输出 29 张离屏截图。结果摘要及四程序 SHA-256 保存在 `tmp/docs-artifacts/testing-batches/native-hub-polish/subtask-714120dc-smoke/`。测试夹具遇到 Windows 发布拒绝访问且目标尚不存在时，最多重试两次。
+- HP-02 的工程根建议用工程根下的场景验证。冒烟发现现有 `detected_root` 只检查两级祖先，标准 `assets/scenes/Main.mscene.ron` 仍无法给出工程根建议，交由父任务评估。
+- 固定候选待父任务统一执行。运行 `cargo build --locked --release -p me-hub -p me-cli -p me-editor -p me-player`，生成配套 `me-engine.ron` 后运行 `target/release/me-hub.exe --verify-hub-ui --output-dir tmp/docs-artifacts/testing-batches/native-hub-polish`。用 `ME_HUB_VERIFY_CANDIDATE` 写入候选提交和二进制 SHA-256 证据索引，`run-*/hp-results.txt` 记录逐组通过或失败及版本。风险集中在裁切后的命中、Windows 路径表现与异步 Ready 回执排序。
+- HP-07 待桌面复验。覆盖原生文件对话框、无边框拖动与缩放至 640×480、跨屏动态 DPI、系统中文 IME 候选窗、有窗口的 Editor／Player 首帧 Ready。
+
 ### v2 批次 7 · 2D 物理与场景持久化（`task_36cdc9e9`）
 
 基于 `0290e70` 集成到固定候选 `0ae2d55856b4908d9b06e9a25f285ef1f2e12937`。变更涉及 `crates/{me-app,me-physics,me-scene,me-editor,me-player}/`、`Cargo.lock` 和 `assets/physics-2d-mvp/scenes/Main.mscene.ron` 及其侧车。引擎以 60 Hz 固定步进运行 Rapier2D，提供同步查询、32 层双向过滤、实体级事件及清理。Tilemap 分块按坐标和修订号更新碰撞句柄。场景写出 `MSCENE06`，保留 v2～v5 冻结解码和 RON 往返。Inspector、重力与线框遵循 [Physics 2D UE](designs/physics-2d-ue.md)。冻结的 Frame Debugger 视口保持其捕获内容，场景切换同时复位物理表单和调试器。
