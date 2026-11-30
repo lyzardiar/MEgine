@@ -11,3 +11,5 @@ me-app   = { workspace = true }
 rapier3d = { workspace = true }
 rapier2d = { workspace = true }
 tracing  = { workspace = true }
+rkyv     = { workspace = true }
+serde    = { workspace = true }

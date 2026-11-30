@@ -462,6 +462,12 @@ python "$proof/../../task_126ce689/verify-atlas.py" --bin $bin --candidate c85a7
 
 沿用 NATIVE-01～04 队列验证实际焦点、跨屏 DPI、窗口／Dock 拖动、物理键鼠及 IME。DX12／FXC 旧 PBR 路径保留在相应后端验证队列。
 
+#### v2 · 2D 物理运行时子模块快检（`subtask_8a8c4712`）
+
+- 范围为 `crates/me-physics/`、`crates/me-app/src/lib.rs` 和 `Cargo.lock`。固定步进、层级位姿、双向层过滤、按帧事件、零步查询和 Tilemap 分块几何已接通。停用刚体后仍启用的碰撞体转为独立静态对象。
+- `cargo test --locked --offline -p me-physics -p me-app` **16 通过、0 失败**，含既有 3D 下落与射线基线。 `cargo clippy --locked --offline -p me-physics -p me-app --all-targets -- -D warnings` 退出 0。原始日志和接口回执位于 `tmp/docs-artifacts/subtask_8a8c4712/`。
+- 待集成验证按物理规格第 8 节执行。Editor 用 `--nographics --verify-physics-2d` 验证保存重开、Play／Pause／Step／Stop 与线框，Player 用 `--frames 0/36/90 --headless-capture` 核对同场景输出。集成时让 `me-scene::SceneLayer` 重导出 `me_physics::SceneLayer`，确保存盘层编号和运行层掩码使用同一 ECS 组件。此为 Phase 2C 子模块记录，功能批次由集成任务统一计数。
+
 ### B001 合并验证进度（2026-10-23）
 
 实现提交为 `4bf357b`、`9183cbf`、`a750f1b`；批次期间的解析性能修正、TCP测试夹具修正与验收脚本为同批补充，不增加任务数。原始证据位于 `tmp/docs-artifacts/testing-batches/B001/`；早期脚本库日志位于上一级 `B001-script-v8-tests.log`。原生编辑器报告为 `tmp/docs-artifacts/editor-performance-risk/b001-editor.json`，地形对照为 `tmp/docs-artifacts/frost-original-terrain/b001-booty-terrain.json`。

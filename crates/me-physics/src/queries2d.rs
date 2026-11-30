@@ -1,0 +1,89 @@
+use crate::{PhysicsWorld2D, events2d::order_key, world2d::ColliderOwner};
+use me_base::Vec2;
+use me_ecs::Entity;
+use rapier2d::prelude::{Collider, ColliderHandle, QueryFilter, Ray};
+use std::collections::HashSet;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct QueryFilter2D {
+    pub layer_mask: u32,
+    pub include_sensors: bool,
+    pub include_solids: bool,
+    pub exclude_entity: Option<Entity>,
+}
+
+impl Default for QueryFilter2D {
+    fn default() -> Self {
+        Self { layer_mask: u32::MAX, include_sensors: false, include_solids: true, exclude_entity: None }
+    }
+}
+
+impl QueryFilter2D {
+    fn accepts(self, owner: ColliderOwner) -> bool {
+        owner.group & self.layer_mask != 0
+            && self.exclude_entity != Some(owner.entity)
+            && if owner.is_sensor { self.include_sensors } else { self.include_solids }
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct PhysicsRayHit2D {
+    pub entity: Entity,
+    pub toi: f32,
+    pub point: Vec2,
+    pub normal: Vec2,
+    pub is_sensor: bool,
+}
+
+impl PhysicsWorld2D {
+    pub fn raycast(&self, origin: Vec2, dir: Vec2, max_toi: f32, solid: bool, filter: QueryFilter2D) -> Option<PhysicsRayHit2D> {
+        let hits = self.raycast_all(origin, dir, max_toi, solid, filter);
+        let earliest = hits.first()?.toi;
+        hits.into_iter().take_while(|hit| hit.toi - earliest <= 1e-6).min_by_key(|hit| order_key(&self.orders, hit.entity))
+    }
+
+    pub fn raycast_all(&self, origin: Vec2, dir: Vec2, max_toi: f32, solid: bool, filter: QueryFilter2D) -> Vec<PhysicsRayHit2D> {
+        if !origin.is_finite() || !dir.is_finite() || !max_toi.is_finite() || max_toi < 0.0 || dir.length_squared() < 1e-12 {
+            return Vec::new();
+        }
+        // Rescale before normalization so finite directions near f32::MAX work too.
+        let dir = (dir / dir.abs().max_element()).normalize();
+        let ray = Ray::new(origin, dir);
+        let predicate = |handle, _: &Collider| self.accepts_query(handle, filter);
+        let queries = self.broad_phase.as_query_pipeline(self.narrow_phase.query_dispatcher(), &self.rigid_body_set,
+            &self.collider_set, QueryFilter { predicate: Some(&predicate), ..Default::default() });
+        let mut hits: Vec<_> = queries.intersect_ray(ray, max_toi, solid).filter_map(|(handle, _, intersection)| {
+            let toi = intersection.time_of_impact;
+            let point = ray.point_at(toi);
+            if !(0.0..=max_toi).contains(&toi) || !point.is_finite() {
+                return None;
+            }
+            let owner = self.collider_to_entity[&handle];
+            let normal = if solid && toi == 0.0 { -dir } else { intersection.normal };
+            Some((handle, PhysicsRayHit2D { entity: owner.entity, toi, point, normal, is_sensor: owner.is_sensor }))
+        }).collect();
+        hits.sort_unstable_by(|(a_handle, a), (b_handle, b)| {
+            a.toi.total_cmp(&b.toi).then_with(|| order_key(&self.orders, a.entity).cmp(&order_key(&self.orders, b.entity)))
+                .then_with(|| a_handle.into_raw_parts().cmp(&b_handle.into_raw_parts()))
+        });
+        let mut seen = HashSet::new();
+        hits.into_iter().filter_map(|(_, hit)| seen.insert(hit.entity).then_some(hit)).collect()
+    }
+
+    pub fn intersect_point(&self, point: Vec2, filter: QueryFilter2D) -> Vec<Entity> {
+        if !point.is_finite() {
+            return Vec::new();
+        }
+        let predicate = |handle, _: &Collider| self.accepts_query(handle, filter);
+        let queries = self.broad_phase.as_query_pipeline(self.narrow_phase.query_dispatcher(), &self.rigid_body_set,
+            &self.collider_set, QueryFilter { predicate: Some(&predicate), ..Default::default() });
+        let mut hits: Vec<_> = queries.intersect_point(point).map(|(handle, _)| self.collider_to_entity[&handle].entity).collect();
+        hits.sort_unstable_by_key(|&entity| order_key(&self.orders, entity));
+        hits.dedup();
+        hits
+    }
+
+    fn accepts_query(&self, handle: ColliderHandle, filter: QueryFilter2D) -> bool {
+        self.collider_to_entity.get(&handle).is_some_and(|owner| filter.accepts(*owner))
+    }
+}

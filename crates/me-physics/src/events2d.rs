@@ -1,0 +1,248 @@
+use crate::world2d::ColliderOwner;
+use me_base::Vec2;
+use me_ecs::{Entity, Resource, World, bevy_ecs};
+use rapier2d::prelude::{ColliderHandle, ColliderSet, CollisionEvent, CollisionEventFlags, ContactPair, EventHandler, NarrowPhase, RigidBodySet, SoftBodySet, SoftBodyTearEvent};
+use std::collections::{HashMap, HashSet};
+use std::sync::Mutex;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub enum PhysicsEventKind {
+    Enter,
+    Exit,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct CollisionEvent2D {
+    pub kind: PhysicsEventKind,
+    pub entity_a: Entity,
+    pub entity_b: Entity,
+    pub point: Vec2,
+    pub normal_a_to_b: Vec2,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct TriggerEvent2D {
+    pub kind: PhysicsEventKind,
+    pub sensor: Entity,
+    pub other: Entity,
+}
+
+#[derive(Resource, Default, Debug)]
+pub struct PhysicsEvents2D {
+    pub collisions: Vec<CollisionEvent2D>,
+    pub triggers: Vec<TriggerEvent2D>,
+}
+
+impl PhysicsEvents2D {
+    pub fn clear(&mut self) {
+        self.collisions.clear();
+        self.triggers.clear();
+    }
+
+    pub(crate) fn append_sorted(&mut self, mut events: Self, orders: &HashMap<Entity, u32>) {
+        events.collisions.sort_by_key(|e| (e.kind, order_key(orders, e.entity_a), order_key(orders, e.entity_b)));
+        events.triggers.sort_by_key(|e| (e.kind, order_key(orders, e.sensor), order_key(orders, e.other)));
+        self.collisions.append(&mut events.collisions);
+        self.triggers.append(&mut events.triggers);
+    }
+}
+
+pub(crate) fn order_key(orders: &HashMap<Entity, u32>, entity: Entity) -> (u32, u64) {
+    (orders.get(&entity).copied().unwrap_or(u32::MAX), entity.to_bits())
+}
+
+#[derive(Clone, Copy, Default)]
+struct Contact {
+    point: Vec2,
+    normal: Vec2,
+}
+
+#[derive(Clone, Copy)]
+struct RawEvent {
+    event: CollisionEvent,
+    contact: Contact,
+}
+
+#[derive(Default)]
+pub(crate) struct EventCollector(Mutex<Vec<RawEvent>>);
+
+impl EventHandler for EventCollector {
+    fn handle_collision_event(&self, bodies: &RigidBodySet, _: &ColliderSet, event: CollisionEvent, pair: Option<&ContactPair>) {
+        let contact = pair.filter(|_| event.started()).and_then(|pair| {
+            pair.manifolds().iter().find_map(|manifold| {
+                let normal = manifold.data.normal.try_normalize()?;
+                let normal = if pair.collider1 == event.collider1() { normal } else { -normal };
+                manifold.data.solver_contacts.iter().find_map(|contact| {
+                    let (a, b) = manifold.data.solver_contact_world_points(contact, bodies);
+                    let point = a * 0.5 + b * 0.5;
+                    point.is_finite().then_some(Contact { point, normal })
+                })
+            })
+        }).unwrap_or_default();
+        self.0.lock().unwrap().push(RawEvent { event, contact });
+    }
+
+    fn handle_contact_force_event(&self, _: f32, _: &RigidBodySet, _: &ColliderSet, _: &ContactPair, _: f32) {}
+
+    fn handle_soft_body_tear_event(&self, _: &SoftBodySet, _: &SoftBodyTearEvent) {}
+}
+
+pub(crate) type ColliderPair = (ColliderHandle, ColliderHandle);
+
+fn pair_key(a: ColliderHandle, b: ColliderHandle) -> ColliderPair {
+    if a.into_raw_parts() < b.into_raw_parts() { (a, b) } else { (b, a) }
+}
+
+impl EventCollector {
+    pub fn restore_intersections(&self, narrow_phase: &NarrowPhase, pairs: Vec<ColliderPair>) {
+        let mut events = self.0.lock().unwrap();
+        for (a, b) in pairs {
+            if narrow_phase.intersection_pair(a, b) == Some(true) {
+                events.push(RawEvent { event: CollisionEvent::Started(a, b, CollisionEventFlags::SENSOR), contact: Contact::default() });
+            }
+        }
+    }
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, Hash)]
+enum PairKind {
+    Solid,
+    Trigger,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, Hash)]
+struct EntityPair {
+    first: Entity,
+    second: Entity,
+    kind: PairKind,
+}
+
+impl EntityPair {
+    fn new(a: ColliderOwner, b: ColliderOwner, orders: &HashMap<Entity, u32>) -> Self {
+        let (kind, swap) = match (a.is_sensor, b.is_sensor) {
+            (true, false) => (PairKind::Trigger, false),
+            (false, true) => (PairKind::Trigger, true),
+            (true, true) => (PairKind::Trigger, order_key(orders, a.entity) > order_key(orders, b.entity)),
+            (false, false) => (PairKind::Solid, a.entity.to_bits() > b.entity.to_bits()),
+        };
+        let (first, second) = if swap { (b.entity, a.entity) } else { (a.entity, b.entity) };
+        Self { first, second, kind }
+    }
+
+    fn emit(self, events: &mut PhysicsEvents2D, orders: &HashMap<Entity, u32>, kind: PhysicsEventKind, contact: Contact, normal_from: Entity) {
+        let (mut a, mut b) = (self.first, self.second);
+        if self.kind == PairKind::Solid && order_key(orders, b) < order_key(orders, a) {
+            (a, b) = (b, a);
+        }
+        if self.kind == PairKind::Solid {
+            let normal = if normal_from == a { contact.normal } else { -contact.normal };
+            events.collisions.push(CollisionEvent2D { kind, entity_a: a, entity_b: b, point: contact.point, normal_a_to_b: normal });
+        } else {
+            events.triggers.push(TriggerEvent2D { kind, sensor: a, other: b });
+        }
+    }
+}
+
+#[derive(Default)]
+pub(crate) struct Overlaps {
+    pairs: HashMap<ColliderPair, EntityPair>,
+    neighbors: HashMap<ColliderHandle, HashSet<ColliderHandle>>,
+    counts: HashMap<EntityPair, u32>,
+}
+
+impl Overlaps {
+    pub fn reclassify_sensors(
+        &mut self, changed: &HashSet<ColliderHandle>, owners: &HashMap<ColliderHandle, ColliderOwner>,
+        orders: &HashMap<Entity, u32>, events: &mut PhysicsEvents2D,
+    ) -> Vec<ColliderPair> {
+        let candidates: HashSet<_> = changed.iter().flat_map(|&handle| {
+            self.neighbors.get(&handle).into_iter().flatten().map(move |&other| pair_key(handle, other))
+        }).collect();
+        let mut intersections = Vec::new();
+        for handles in candidates {
+            let (Some(&a), Some(&b)) = (owners.get(&handles.0), owners.get(&handles.1)) else { continue };
+            let next = EntityPair::new(a, b, orders);
+            let previous = self.pairs[&handles];
+            if previous != next {
+                if let Some(pair) = self.remove_pair(handles) {
+                    pair.emit(events, orders, PhysicsEventKind::Exit, Contact::default(), pair.first);
+                }
+                // Rapier keeps the same intersection edge if it was already a trigger.
+                // Recheck those pairs after stepping so a changed sensor owner can enter.
+                if previous.kind == PairKind::Trigger && next.kind == PairKind::Trigger {
+                    intersections.push(handles);
+                }
+            }
+        }
+        intersections
+    }
+
+    pub fn collect(&mut self, incoming: EventCollector, owners: &HashMap<ColliderHandle, ColliderOwner>, orders: &HashMap<Entity, u32>, events: &mut PhysicsEvents2D) {
+        let mut incoming = incoming.0.into_inner().unwrap();
+        incoming.sort_by_key(|raw| {
+            let (a, b) = pair_key(raw.event.collider1(), raw.event.collider2());
+            (a.into_raw_parts(), b.into_raw_parts())
+        });
+        let mut stopped = Vec::new();
+        for group in incoming.chunk_by(|a, b| {
+            pair_key(a.event.collider1(), a.event.collider2()) == pair_key(b.event.collider1(), b.event.collider2())
+        }) {
+            let last = group.last().unwrap().event;
+            let handles = pair_key(last.collider1(), last.collider2());
+            if !self.pairs.contains_key(&handles)
+                && let Some(raw) = group.iter().find(|raw| raw.event.started())
+                && let (Some(&a), Some(&b)) = (owners.get(&raw.event.collider1()), owners.get(&raw.event.collider2()))
+                && a.entity != b.entity
+            {
+                let pair = EntityPair::new(a, b, orders);
+                self.pairs.insert(handles, pair);
+                self.neighbors.entry(handles.0).or_default().insert(handles.1);
+                self.neighbors.entry(handles.1).or_default().insert(handles.0);
+                let count = self.counts.entry(pair).or_default();
+                if *count == 0 {
+                    pair.emit(events, orders, PhysicsEventKind::Enter, raw.contact, a.entity);
+                }
+                *count += 1;
+            }
+            if last.stopped() && owners.contains_key(&handles.0) && owners.contains_key(&handles.1) {
+                stopped.push(handles);
+            }
+        }
+        // Count starts before stops across distinct handles to keep one entity-level
+        // overlap when Rapier switches chunk contacts during the same substep.
+        for pair in stopped {
+            if let Some(pair) = self.remove_pair(pair) {
+                pair.emit(events, orders, PhysicsEventKind::Exit, Contact::default(), pair.first);
+            }
+        }
+    }
+
+    pub fn remove_collider(&mut self, handle: ColliderHandle, world: &World, orders: &HashMap<Entity, u32>, events: &mut PhysicsEvents2D) {
+        for other in self.neighbors.remove(&handle).unwrap_or_default() {
+            if let Some(pair) = self.remove_pair(pair_key(handle, other))
+                && (world.get_entity(pair.first).is_ok() || world.get_entity(pair.second).is_ok())
+            {
+                pair.emit(events, orders, PhysicsEventKind::Exit, Contact::default(), pair.first);
+            }
+        }
+    }
+
+    fn remove_pair(&mut self, (a, b): ColliderPair) -> Option<EntityPair> {
+        let pair = self.pairs.remove(&(a, b))?;
+        for (handle, other) in [(a, b), (b, a)] {
+            if let Some(neighbors) = self.neighbors.get_mut(&handle) {
+                neighbors.remove(&other);
+                if neighbors.is_empty() {
+                    self.neighbors.remove(&handle);
+                }
+            }
+        }
+        let count = self.counts.get_mut(&pair).unwrap();
+        *count -= 1;
+        if *count != 0 {
+            return None;
+        }
+        self.counts.remove(&pair);
+        Some(pair)
+    }
+}
