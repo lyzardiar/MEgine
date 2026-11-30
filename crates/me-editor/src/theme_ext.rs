@@ -19,7 +19,7 @@ pub const fn with_alpha(c: [f32; 4], a: f32) -> [f32; 4] {
 
 /// PinK design tokens (neutral dark greys + crisp Pink accent + Unity semantic accents).
 pub mod pk {
-    pub const IC_CANVAS: [f32; 4] = [0.22, 0.74, 0.97, 1.0];
+    pub const IC_CANVAS: [f32; 4] = hex(0x38BDF8);
     pub const IC_UI_WIDGET: [f32; 4] = [0.38, 0.65, 0.98, 1.0];
     pub const RECT_OUTLINE: [f32; 4] = [1.0, 0.56, 0.15, 1.0];
     use super::{hex, with_alpha};
@@ -126,6 +126,8 @@ pub enum CompKind {
     Material,
     DirectionalLight,
     PointLight,
+    Light2D,
+    ShadowCaster2D,
     Camera,
     RigidBody,
     Collider,
@@ -144,6 +146,8 @@ impl CompKind {
             Self::Material => "Material",
             Self::DirectionalLight => "Directional Light",
             Self::PointLight => "Point Light",
+            Self::Light2D => "Light 2D",
+            Self::ShadowCaster2D => "Shadow Caster 2D",
             Self::Camera => "Camera",
             Self::RigidBody => "Rigidbody 3D",
             Self::Collider => "Collider 3D",

@@ -261,13 +261,17 @@ impl TransactionLog {
     }
 
     pub fn undo(&mut self, world: &mut World) -> Result<String, TxError> {
+        self.undo_with_restored(world).map(|(label, _)| label)
+    }
+
+    pub fn undo_with_restored(&mut self, world: &mut World) -> Result<(String, Vec<Entity>), TxError> {
         let mut tx = self.undo_stack.pop().ok_or(TxError::NothingToUndo)?;
         let label = tx.label.clone();
         let remapped = reverse_ops(world, tx.inverse_ops.iter().cloned());
         self.rebind_scene_entities(&remapped);
         tx.rebind(&remapped);
         self.redo_stack.push(tx);
-        Ok(label)
+        Ok((label, remapped.into_values().collect()))
     }
 
     pub fn redo(&mut self, world: &mut World) -> Result<String, TxError> {

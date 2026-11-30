@@ -43,6 +43,12 @@ mod panels;
 mod profiler_panel;
 mod project_panel;
 mod rect_tool;
+mod inspector_lighting_2d;
+mod lighting_2d_actions;
+mod lighting_2d_gizmos;
+mod lighting_2d_panel;
+#[cfg(test)]
+mod lighting_2d_tests;
 mod rect_tool_projection;
 mod scene_camera;
 mod scene_document;
@@ -426,6 +432,7 @@ impl ApplicationHandler for NativeEditorRunner {
             WindowEvent::CloseRequested => event_loop.exit(),
             WindowEvent::Focused(false) => {
                 self.controls.cancel_sprite_asset_drag(&mut self.editor_state);
+                self.controls.cancel_lighting_drag(&mut self.editor_state, &mut self.app);
                 self.editor_state.release_game_input();
                 self.editor_state.flush_game_pointer(&mut self.app);
             }
@@ -587,6 +594,7 @@ impl ApplicationHandler for NativeEditorRunner {
                             views.push((2, sc, w, h));
                         }
                         let stats = comp.render_frame(&views, ov, self.editor_state.game_show_gizmos, &paint, &view, [cfg.width, cfg.height]);
+                        self.editor_state.lighting_stats = comp.lighting_stats;
                         self.app.world.insert_resource(compositor::GameFrameStats(stats));
                         let cpu_ms = cpu_t0.elapsed().as_secs_f32() * 1000.0;
                         gpu.queue.present(frame);

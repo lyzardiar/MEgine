@@ -468,6 +468,13 @@ python "$proof/../../task_126ce689/verify-atlas.py" --bin $bin --candidate c85a7
 - `cargo test --locked -p me-render --lib --test canvas_2d --test pixel_perfect_frame -- --test-threads=1` 共 19 通过、0 失败。固定 10 点采样、移动遮挡、自阴影、空匹配与全关直通通过，Scene 预览覆盖与 Game 独立，真实光照 Pass 与模板事件可观察。1280×720 的 4×4、1024×768 的 3×3 参考像素块通过。严格 `me-render` Clippy 与 `cargo check --locked -p me-editor -p me-player` 通过，日志位于 `tmp/docs-artifacts/testing-batches/lighting-2d/shared-render/`。
 - 联合批次按 [光照规格 §5.3](designs/lighting-2d.md#53-editor-与-player-无窗口复现命令含旧-spriteoverlay-与-3d-回归) 复验固定资产、Editor 保存重开和 Play／Stop、独立 Player 双分辨率、图集 cook 前后及 Frame Debugger 附件。TilemapSolidCells 缺数据跳过并诊断，真实瓦片几何与粒子受光随相应运行模块联测。本条归入 `task_e6505ca2` 待测记录。
 
+##### Light2D 编辑器交互（`subtask_bd8b1a07`，并入 `task_e6505ca2`）
+
+- 变更位于 `crates/me-editor/src/` 的光照 Inspector、Lighting 混音台、Hierarchy、菜单、Scene 工具栏、输入路由与合成器，另在 `crates/me-scene/src/transaction.rs` 取得撤销恢复的实体，用于恢复编辑器选中态。界面按 [光照 UE §1–4](designs/lighting-2d-ue.md) 的固定控件 ID 和 PinK 色板实现。
+- 定向验证 `cargo test --locked -p me-editor lighting_2d -- --include-ignored --test-threads=1`，5 通过、0 失败。覆盖创建与重复挂载、双向半径联动、未知层与无效轮廓恢复、拖动与 Esc、顶点 Delete 隔离、Undo／Redo、保存侧车与 Play／Stop。离屏用例比较 `1600×900` 和 `880×640` 的 Scene 和 Game。Scene 中心黑→白，Game 内容区 RGBA 完全一致，产物在 `tmp/docs-artifacts/testing-batches/lighting-2d/editor-viewport/`，日志在同级 `editor-local/`。
+- 后台验收复用 `control_actions::handle_unity_command` 接收菜单和控件 ID，`EditorInputController` 接收光标、鼠标和键盘事件，`inspector_2d_actions::commit_field` 提交输入草稿。组装离屏视口时对同一会话先调用 `EditorCompositor::prepare_canvas`，再渲染 Scene 和 Game。场景变更通过正式事务与保存接口写入隔离项目。
+- 联合批次在固定候选中执行 [L2D-01～L2D-12](designs/lighting-2d-ue.md#52-实现后界面审核逐项检查表-l2d-01--l2d-12)，覆盖 `--verify-lighting-2d` 样例、双分辨率 Player、旧 2D／3D 回归、Frame Debugger 捕获和原生窗口焦点。Frame Debugger 通过共享渲染的 `LightMap2DObserver` 收集 `lightmap_2d`，复核全关时 Pass 消失。Tilemap 合并环和粒子受光依赖对应原生运行模块，当前 `TilemapSolidCells` 缺数据时显示诊断和 Rect 修复入口。子项随 2D 光照功能合批，单独计数为零。
+
 ### v2 批次 7 · 原生 Hub 工程管理与启动（`task_d874b949`）
 
 - 实现候选 `9e0cef104c1bb05abfe23456b66d5e16c357cc69`，Windows x64 构建 ID `hub-d874b949-win64-r1`。变更位于 `crates/me-hub/`、`crates/me-project/`、`crates/me-cli/src/`、`crates/me-editor/src/`、`crates/me-player/src/` 及 `crates/me-asset/src/sprite_index.rs`。切片索引与 Editor 资产树接入旧工程平铺挂载。引擎清单由同构建的 `me-hub engine describe` 生成。

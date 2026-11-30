@@ -268,4 +268,5 @@ fn build_realtime_lights_tab(tree: &mut UiTree, body: UiNodeId, app: &App, state
     }
     tree.add_child(body, psec);
     }
+    crate::lighting_2d_panel::build(tree, body, app, state);
 }

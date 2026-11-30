@@ -225,6 +225,7 @@ pub fn build_inspector(tree: &mut UiTree, app: &App, state: &EditorState, w: f32
     }
 
     crate::inspector_2d::build(tree, app, state, content, e);
+    crate::inspector_lighting_2d::build(tree, app, state, content, e);
     build_extended_components(tree, app, state, content, e);
 
     // + Add Component button

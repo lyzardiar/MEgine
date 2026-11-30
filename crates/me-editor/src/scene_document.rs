@@ -17,6 +17,11 @@ pub(crate) fn is_scene_document(path: &Path) -> bool {
 
 impl EditorState {
     pub fn select_entity(&mut self, entity: Option<me_ecs::Entity>, app: &App) {
+        if self.selected != entity {
+            self.lighting_gizmo.polygon = None;
+            self.lighting_gizmo.vertex = None;
+            self.lighting_poly_scroll = 0.0;
+        }
         if self.selected != entity && !self.inspector_locked {
             self.insp_scroll = 0.0;
             if self.focused_input == crate::state::FocusedInput::InspectorCanvas {
@@ -95,6 +100,10 @@ impl EditorState {
         self.scene_is_2d = false;
         self.scene_is_iso = false;
         self.rect_tool = false;
+        self.lighting_gizmo = Default::default();
+        self.lighting_poly_scroll = 0.0;
+        self.lighting_slider = None;
+        self.lighting_stats = None;
         self.hidden_entities.clear();
         self.locked_entities.clear();
         self.collapsed_nodes.clear();

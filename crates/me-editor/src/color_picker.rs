@@ -63,6 +63,13 @@ pub fn current_color(app: &App, state: &EditorState) -> [f32; 4] {
 }
 
 pub fn apply_color(app: &mut App, state: &mut EditorState, rgba: [f32; 4]) {
+    if state.color_target == Some(ColorTarget::Canvas(crate::canvas_color::CanvasColor::Light2D)) {
+        if let Some(e) = state.inspected_entity() {
+            if state.lighting_slider.is_some() { crate::canvas_color::CanvasColor::Light2D.set(&mut app.world, e, rgba); }
+            else { crate::lighting_2d_actions::edit_light(state, app, e, |light| light.color = [rgba[0], rgba[1], rgba[2]]); }
+        }
+        return;
+    }
     match state.color_target {
         Some(ColorTarget::SunColor) => {
             if let Some(sun) = find_sun_entity(app)
@@ -125,7 +132,8 @@ pub fn attach_color_picker(
 ) {
     let rgba = current_color(app, state);
     let w = 248.0f32;
-    let h = 232.0f32;
+    let rgb_only = state.color_target == Some(ColorTarget::Canvas(crate::canvas_color::CanvasColor::Light2D));
+    let h = if rgb_only { 206.0 } else { 232.0 };
     let x = (anchor.x - w - 8.0).max(8.0).min(win[0] - w - 8.0);
     let y = anchor.y.clamp(44.0, (win[1] - h - 28.0).max(44.0));
 
@@ -157,6 +165,7 @@ pub fn attach_color_picker(
         Some(ColorTarget::SunColor) => "Color · Sun Light",
         Some(ColorTarget::SkyColor) => "Color · Sky Clear",
         Some(ColorTarget::FogColor) => "Color · Atmospheric Fog",
+        Some(ColorTarget::Canvas(crate::canvas_color::CanvasColor::Light2D)) => "Color · Light 2D (sRGB)",
         Some(ColorTarget::Canvas(_)) | None => "Color",
     };
     let hex_str = format!(
@@ -195,6 +204,7 @@ pub fn attach_color_picker(
         ("Slider_ColorB", "B", pk::AXIS_Z, rgba[2]),
         ("Slider_ColorA", "A", pk::MUTED, rgba[3]),
     ] {
+        if rgb_only && id == "Slider_ColorA" { continue; }
         let row = kit::row(tree, format!("{id}_Row"), 20.0, 6.0, [0.0, 0.0]);
         let l = kit::text(tree, format!("{id}::l"), ch_lbl, 11.0, col, FontKind::SansSemibold, Some(14.0));
         tree.add_child(row, l);

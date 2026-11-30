@@ -46,6 +46,8 @@ pub struct EditorCompositor {
     pub text_engine: TextEngine,
     viewports: Vec<ViewportRenderTarget>,
     canvas: CanvasPreview,
+    scene_lighting_preview: me_render::Lighting2DPreview,
+    pub(crate) lighting_stats: Option<me_render::Lighting2DStats>,
 }
 
 impl EditorCompositor {
@@ -82,6 +84,8 @@ impl EditorCompositor {
             text_engine,
             viewports: Vec::new(),
             canvas: CanvasPreview::default(),
+            scene_lighting_preview: Default::default(),
+            lighting_stats: None,
         }
     }
 
@@ -90,6 +94,7 @@ impl EditorCompositor {
     }
 
     pub(crate) fn prepare_canvas(&mut self, app: &mut me_app::App, state: &mut crate::state::EditorState, paint: &PaintOutput, scene: &mut crate::ViewportSceneSlot, game: &mut crate::ViewportSceneSlot) {
+        self.scene_lighting_preview = me_render::Lighting2DPreview::Scene { enabled: !state.scene_is_2d || state.scene_lighting_2d };
         let resources = CanvasResources { gpu: &self.gpu, renderer: &mut self.scene_renderer, atlas: &mut self.glyph_atlas, text: &mut self.text_engine };
         self.canvas.prepare(app, state, paint, [Some(scene), Some(game)], resources);
     }
@@ -184,6 +189,7 @@ impl EditorCompositor {
         let texture_limit = self.gpu.device.limits().max_texture_dimension_2d;
         let mut pixel_game = false;
         let mut game_stats = None;
+        self.lighting_stats = None;
         for &(view_id, scene, w, h) in scenes {
             self.ensure_blitter(view_id);
             let layout = if view_id == 2 { scene.pixel_perfect_layout([w, h], texture_limit).ok().flatten() } else { None };
@@ -197,7 +203,9 @@ impl EditorCompositor {
             if let Some(rt) = self.viewports.iter().find(|v| v.view_id == view_id) {
                 let target = me_render::FrameTarget { color: &rt.view, depth: Some(&rt.depth_view), size: [rt.width, rt.height], format: self.output_format };
                 let primitives = self.canvas.primitives(view_id);
-                let stats = self.scene_renderer.render_frame_with_draws(scene, target, me_render::CanvasDraw { primitives, glyph_atlas: (!primitives.is_empty()).then_some(&self.glyph_atlas) });
+                let preview = if view_id == 0 { self.scene_lighting_preview } else { me_render::Lighting2DPreview::Enabled };
+                let stats = self.scene_renderer.render_frame_with_draws_lighting(scene, target, me_render::CanvasDraw { primitives, glyph_atlas: (!primitives.is_empty()).then_some(&self.glyph_atlas) }, preview, None);
+                if preview.enabled() && (view_id == 0 || view_id == 2 && scene.active_camera.is_some()) { self.lighting_stats = Some(stats.lighting); }
                 if view_id == 2 { game_stats = Some(stats); }
                 if view_id == 0 && (overlay.show_grid || overlay.show_gizmos) {
                     let vp = scene.camera.proj * scene.camera.view;

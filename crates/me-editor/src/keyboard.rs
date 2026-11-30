@@ -64,6 +64,9 @@ impl EditorInputController {
         let ctrl = self.modifiers.control_key();
         let shift = self.modifiers.shift_key();
         let alt = self.modifiers.alt_key();
+        if pressed && ctrl && matches!(code, Some(KeyCode::KeyS | KeyCode::KeyZ | KeyCode::KeyY | KeyCode::KeyP)) {
+            self.cancel_lighting_drag(state, app);
+        }
         if let Some(code) = code {
             // Capture ownership follows the physical key even if modifiers or panels change before release.
             if repeat && self.editor_shortcut_keys.contains(&code) { return; }
@@ -207,6 +210,7 @@ impl EditorInputController {
                 }
             }
             KeyCode::Delete if pressed => {
+                if crate::lighting_2d_gizmos::delete_vertex(state, app) { return; }
                 if state.focus_panel == FocusPanel::Timeline
                     && let Some(sk) = state.tools.tl_selected_key.take()
                 {
@@ -291,6 +295,7 @@ impl EditorInputController {
             }
             KeyCode::Space if shift && state.focused_input == FocusedInput::None => state.toggle_maximize_focused_panel(),
             KeyCode::Escape => {
+                if self.cancel_lighting_drag(state, app) { return true; }
                 if self.cancel_sprite_asset_drag(state) { return true; }
                 if state.focused_input != FocusedInput::None {
                     state.focused_input = FocusedInput::None;
@@ -307,6 +312,8 @@ impl EditorInputController {
                     self.active_drag = None;
                 } else if state.game_input.captured {
                     state.release_game_input();
+                } else if state.lighting_gizmo.polygon.take().is_some() {
+                    state.lighting_gizmo.vertex = None;
                 }
             }
             KeyCode::Digit1 if ctrl => focus_panel(state, app, FocusPanel::Scene, "scene_view", "Scene", &["game_view"]),

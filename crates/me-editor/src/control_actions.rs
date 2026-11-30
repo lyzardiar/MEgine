@@ -84,7 +84,7 @@ pub(crate) fn inspect_asset(state: &mut EditorState, path: PathBuf) {
 }
 
 pub fn apply_slider_value(id: &str, t: f32, state: &mut EditorState, app: &mut App) {
-    if apply_inspector_slider(id, t, state, app) || apply_tool_slider(id, t, state, app) {
+    if crate::lighting_2d_actions::slider(id, t, state, app) || apply_inspector_slider(id, t, state, app) || apply_tool_slider(id, t, state, app) {
         return;
     }
     if id == "Slider_ProjZoom" {
@@ -105,6 +105,7 @@ pub fn handle_unity_command(
         || handle_inspector_command(name, state, app, renderer.as_deref_mut())
         || crate::sprite_importer::handle_command(name, state, app)
         || crate::sprite_atlas_ui::handle_command(name, state)
+        || crate::lighting_2d_actions::command(name, state, app)
         || crate::inspector_2d_actions::handle_command(name, state, app)
         || handle_tool_command(name, state, app)
     {

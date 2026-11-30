@@ -145,7 +145,7 @@ pub fn attach_active_popover(
         ),
         OpenMenu::Component => (
             "Menu_Component",
-            build_component_menu_tree(has_sel),
+            build_component_menu_tree(app, state, has_sel),
         ),
         OpenMenu::Window => (
             "Menu_Window",
@@ -248,7 +248,7 @@ pub fn attach_active_popover(
         OpenMenu::DockTabContext => ("__ANCHOR__", build_dock_tab_context_menu(state)),
         OpenMenu::ConsoleContext => ("__CONTEXT__", build_console_context_menu(state)),
         OpenMenu::AnimatorContext => ("__CONTEXT__", crate::context_menus::build_animator_context_menu(state)),
-        OpenMenu::AddComponent => ("OpenAddCompBtn", build_component_menu_tree(true)),
+        OpenMenu::AddComponent => ("OpenAddCompBtn", build_component_menu_tree(app, state, state.inspected_entity().is_some())),
         OpenMenu::MeshPick => {
             let cur = mesh.map(|m| m.mesh_id).unwrap_or(u32::MAX);
             let mut list = Vec::new();
@@ -404,7 +404,7 @@ pub fn attach_active_popover(
     menu_popover(tree, state, root, [r.x, r.y, r.width, r.height], [win_w, win_h], &entries);
 }
 
-fn build_component_menu_tree(enabled: bool) -> Vec<MenuEntry> {
+fn build_component_menu_tree(app: &App, state: &EditorState, enabled: bool) -> Vec<MenuEntry> {
     if !enabled {
         return vec![item_ex("AddComp_Mesh", Some(ic::HEXAGON), "Select a GameObject first", "", false, false)];
     }
@@ -455,7 +455,7 @@ fn build_component_menu_tree(enabled: bool) -> Vec<MenuEntry> {
             ],
         ),
     ];
-    entries.extend(crate::canvas_menus::component_entries(enabled));
+    entries.extend(crate::canvas_menus::component_entries(enabled, &app.world, state.inspected_entity()));
     entries
 }
 

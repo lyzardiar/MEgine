@@ -39,6 +39,7 @@ pub(crate) fn picker_entries(state: &EditorState, app: &App) -> Vec<MenuEntry> {
     if let Some(entries) = crate::sprite_importer::picker_entries(picker) { return entries; }
     if let Some(entries) = crate::sprite_slice_editor::picker_entries(state, picker) { return entries; }
     if let Some(entries) = crate::sprite_atlas_ui::picker_entries(state, picker) { return entries; }
+    if let Some(entries) = crate::lighting_2d_actions::picker_entries(state, app, picker) { return entries; }
     let values: &[&str] = match picker {
         "SortingLayerPickBtn" => &SORTING_LAYERS,
         "CamProjPickBtn" => &["Perspective", "Orthographic"],
@@ -89,6 +90,7 @@ pub(crate) fn handle_command(name: &str, state: &mut EditorState, app: &mut App)
         state.open_menu = OpenMenu::CanvasPicker;
         return true;
     }
+    if let Some(field) = name.strip_prefix("CanvasEdit_") && crate::lighting_2d_actions::focus_field(state, app, field) { return true; }
     let Some(entity) = state.inspected_entity() else { return false };
     if crate::canvas_binding_ui::handle_command(name, state, app, entity) { return true; }
     if let Some(kind) = name.strip_prefix("Add2D_") {
@@ -356,6 +358,7 @@ pub(crate) fn commit_field(state: &mut EditorState, app: &mut App) {
     let Some(field) = state.numeric_field.take() else { return };
     state.canvas_replace_draft = false;
     if crate::sprite_importer::commit_field(state, &field) || crate::sprite_atlas_ui::commit_field(state, &field) { return; }
+    if crate::lighting_2d_actions::commit_field(state, app, &field) { return; }
     let Some(entity) = state.inspected_entity() else { return };
     if let Some((old, edit)) = field_edit(&app.world, entity, &field, Some(&state.numeric_draft)) {
         if old != state.numeric_draft { edit_components(state, app, entity, "Edit 2D Component", [edit]); }

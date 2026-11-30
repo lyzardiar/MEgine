@@ -68,6 +68,7 @@ pub fn build_editor_ui_tree(
     };
 
     let work_w = (width - act_offset).max(320.0);
+    state.lighting_game_tooltip.set(None);
     build_dock_area(&mut tree, body, app, state, [act_offset, TITLE_H], work_w, body_h);
     tree.add_child(root, body);
 
@@ -89,13 +90,15 @@ pub fn build_editor_ui_tree(
     if crate::inspector_2d::finalize_rect_clamp(&mut tree, app, state) { tree.compute_layout(width, height); }
 
     crate::insp_widgets::finalize_sliders(&mut tree);
+    if let Some(rect) = find_rect(&tree, "scene_view") { state.lighting_view_origin.set([rect.x, rect.y]); }
     let mut tab_order = state.canvas_tab_order.borrow_mut();
     let (viewport, fields) = &mut *tab_order;
     fields.clear();
     if let Some(body) = find_rect(&tree, "InspectorBody") {
         *viewport = body;
         fields.extend(tree.iter().filter_map(|(_, node)| {
-            let field = node.name.strip_prefix("CanvasEdit_").filter(|name| !name.contains("::"))?;
+            let field = node.name.strip_prefix("CanvasEdit_").or_else(|| crate::lighting_2d_actions::input_id(&node.name)).filter(|name| !name.contains("::"))?;
+            if field.starts_with("Lighting2dIntensity@") { return None; }
             Some((field.to_owned(), node.computed_rect))
         }));
         fields.sort_by(|a, b| a.1.y.total_cmp(&b.1.y).then(a.1.x.total_cmp(&b.1.x)));
@@ -107,6 +110,7 @@ pub fn build_editor_ui_tree(
     if let (Some(c), Some(b)) = (find_rect(&tree, "LightingContent"), find_rect(&tree, "LightingScroll")) {
         state.tools.light_scroll_max.set((c.height - b.height + 14.0).max(0.0));
     }
+    if state.open_menu == OpenMenu::None { crate::lighting_2d_panel::attach_tooltip(&mut tree, root, state, width, height); }
     if state.open_menu != OpenMenu::None {
         attach_active_popover(&mut tree, root, app, state, width, height);
     }

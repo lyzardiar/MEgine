@@ -39,6 +39,8 @@ pub(crate) enum ActiveDrag {
     PreviewOrbit,
     Gizmo(GizmoDragState),
     Rect(crate::rect_tool::RectDrag),
+    Lighting2d,
+    LightingNumber(Box<crate::lighting_2d_actions::NumberDrag>),
     SpriteAsset { path: std::path::PathBuf, key: Option<me_asset::SpriteKey>, start: [f32; 2], moved: bool },
     SpriteSlice(Box<crate::sprite_slice_editor::SliceDrag>),
     HierReparent { entity: Entity, start: [f32; 2], active: bool, camera_canvas: Option<Entity> },
@@ -118,10 +120,31 @@ impl EditorInputController {
         true
     }
 
+    pub(crate) fn cancel_lighting_drag(&mut self, state: &mut EditorState, app: &mut App) -> bool {
+        let gizmo = crate::lighting_2d_gizmos::finish(state, app, false);
+        let slider = crate::lighting_2d_actions::finish_slider(state, app, false);
+        let number = if matches!(self.active_drag, Some(ActiveDrag::LightingNumber(_))) {
+            let Some(ActiveDrag::LightingNumber(drag)) = self.active_drag.take() else { unreachable!() };
+            drag.finish(state, app, false)
+        } else { false };
+        if gizmo || slider || number { self.active_drag = None; app.tick_edit_only(); }
+        gizmo || slider || number
+    }
+
     pub fn handle_cursor_moved(&mut self, x: f32, y: f32, tree: Option<&UiTree>, state: &mut EditorState, app: &mut App) {
         let dx = x - self.cursor_px[0];
         let dy = y - self.cursor_px[1];
         self.cursor_px = [x, y];
+        state.lighting_gizmo_cursor = [x, y];
+        if matches!(self.active_drag, Some(ActiveDrag::Lighting2d)) {
+            crate::lighting_2d_gizmos::motion(state, app, [x, y]);
+            return;
+        }
+
+        if let Some(ActiveDrag::LightingNumber(drag)) = &mut self.active_drag {
+            drag.motion(state, app, x);
+            return;
+        }
 
         if let Some(t) = tree {
             update_menu_hover(t, x, y, state);
@@ -179,6 +202,7 @@ impl EditorInputController {
                 state.preview_pitch = (state.preview_pitch + dy * 0.012).clamp(-1.35, 1.35);
             }
             ActiveDrag::Gizmo(g) => apply_gizmo_drag(&g, [x, y], self.modifiers.control_key(), state, app),
+            ActiveDrag::Lighting2d | ActiveDrag::LightingNumber(_) => unreachable!("lighting drags are routed before Game input"),
             ActiveDrag::Rect(drag) => crate::rect_tool::update(&drag, [x, y], self.modifiers.shift_key(), self.modifiers.control_key(), app),
             ActiveDrag::SpriteAsset { start, moved, .. } => {
                 let crossed = moved || (x - start[0]).hypot(y - start[1]) >= 5.0;
@@ -321,6 +345,26 @@ impl EditorInputController {
         app: &mut App,
         mut renderer: Option<&mut SceneRenderer>,
     ) {
+        if matches!(self.active_drag, Some(ActiveDrag::Lighting2d)) {
+            if button == MouseButton::Left && !btn_state.is_pressed() {
+                crate::lighting_2d_gizmos::finish(state, app, true);
+                self.active_drag = None;
+            }
+            return;
+        }
+        if matches!(self.active_drag, Some(ActiveDrag::LightingNumber(_))) {
+            if button == MouseButton::Left && !btn_state.is_pressed() && let Some(ActiveDrag::LightingNumber(drag)) = self.active_drag.take() {
+                drag.finish(state, app, true);
+            }
+            return;
+        }
+        if state.lighting_slider.is_some() {
+            if button == MouseButton::Left && !btn_state.is_pressed() {
+                crate::lighting_2d_actions::finish_slider(state, app, true);
+                self.active_drag = None;
+            }
+            return;
+        }
         let sprite_drag = matches!(self.active_drag, Some(ActiveDrag::SpriteAsset { .. }));
         if sprite_drag && button != MouseButton::Left { return; }
         let sprite_release = sprite_drag && btn_state == ElementState::Released;
@@ -533,7 +577,7 @@ impl EditorInputController {
         if !matches!(
             name.as_str(),
             "AgentPromptInput" | "HierarchySearchInput" | "HierRenameInput" | "ProjRenameInput" | "InspEntityName" | "AssetSearchInput" | "ProjectSearchInput" | "ConsoleSearchInput"
-        ) && !name.starts_with("Scrub_") && !(name.strip_prefix("CanvasEdit_").is_some_and(|field| state.numeric_field.as_deref() == Some(field)))
+        ) && !name.starts_with("Scrub_") && !(name.strip_prefix("CanvasEdit_").or_else(|| crate::lighting_2d_actions::input_id(&name)).is_some_and(|field| state.numeric_field.as_deref() == Some(field)))
         {
             crate::keyboard::finish_text_focus(state, app);
         }
@@ -668,6 +712,9 @@ impl EditorInputController {
 
         if name.starts_with("Slider_") {
             let t = ((self.cursor_px[0] - rect.x) / rect.width.max(1.0)).clamp(0.0, 1.0);
+            if name.starts_with("Slider_Color") && state.color_target == Some(crate::state::ColorTarget::Canvas(crate::canvas_color::CanvasColor::Light2D))
+                && let Some(e) = state.inspected_entity() && let Some(light) = app.world.get::<me_render::Light2D>(e)
+            { state.lighting_slider = Some((e, light.clone())); }
             apply_slider_value(&name, t, state, app);
             self.active_drag = Some(ActiveDrag::Slider { id: name.clone(), rect });
             if !name.starts_with("Slider_Color") {
@@ -711,9 +758,15 @@ impl EditorInputController {
             return;
         }
         if state.open_menu != OpenMenu::SceneContext { state.scene_ctx_point_2d = None; }
-        state.close_menus();
+        let hier_caster = name == "Create_ShadowCaster2D" && state.open_menu == OpenMenu::HierContext;
+        let layers_picker = state.open_menu == OpenMenu::CanvasPicker && (name.starts_with("Chk_Light2dLayer_") || name.starts_with("Chk_Shadow2dLayer_"));
+        if !hier_caster && !layers_picker { state.close_menus(); }
         state.canvas_pick_modifiers = [self.modifiers.shift_key(), self.modifiers.alt_key()];
         if handle_unity_command(&name, state, app, renderer.as_deref_mut()) {
+            if hier_caster { state.close_menus(); }
+            if let Some(field) = crate::lighting_2d_actions::input_id(&name)
+                && let Some(drag) = crate::lighting_2d_actions::begin_number_drag(state, app, field, self.cursor_px[0])
+            { self.active_drag = Some(ActiveDrag::LightingNumber(Box::new(drag))); }
             return;
         }
         if name.starts_with("ProjSlice") && crate::controls_ctx::region_at(tree, self.cursor_px[0], self.cursor_px[1], &[&crate::project_panel::project_grid_id(state)]).is_none() {
@@ -772,6 +825,8 @@ impl EditorInputController {
                 if alt && !state.scene_is_2d {
                     // Unity Alt + LMB: Orbit around pivot
                     self.active_drag = Some(ActiveDrag::SceneAltOrbit);
+                } else if !self.space_held && crate::lighting_2d_gizmos::press(state, app, self.cursor_px, rect, self.modifiers.control_key()) {
+                    if crate::lighting_2d_gizmos::dragging(state) { self.active_drag = Some(ActiveDrag::Lighting2d); }
                 } else if self.space_held || (!state.rect_tool && state.gizmo_mode == GizmoMode::View) {
                     // Unity Space+LMB or Q (Hand/View) tool: Pan
                     self.active_drag = Some(ActiveDrag::Pan);

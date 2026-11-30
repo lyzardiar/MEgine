@@ -82,7 +82,7 @@ pub(crate) fn focus(state: &mut EditorState, app: &mut App) -> bool {
     true
 }
 
-fn screen_at(state: &EditorState, point: Vec3, viewport: UiRect) -> Vec2 {
+pub(crate) fn screen_at(state: &EditorState, point: Vec3, viewport: UiRect) -> Vec2 {
     let relative = point - state.cam_target;
     let scale = viewport.height / ortho_height(state);
     Vec2::new(viewport.x + viewport.width * 0.5 + relative.x * scale, viewport.y + viewport.height * 0.5 - relative.y * scale)
@@ -507,6 +507,16 @@ fn outline(tree: &mut UiTree, parent: UiNodeId, viewport: UiRect, quad: [Option<
 }
 
 fn segment(tree: &mut UiTree, parent: UiNodeId, viewport: UiRect, a: Vec2, b: Vec2, color: [f32; 4], dashed: bool) {
+    segment_styled(tree, parent, viewport, a, b, color, dashed, [2.0, 1.5, 6.0, 0.9]);
+}
+
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn segment_width(tree: &mut UiTree, parent: UiNodeId, viewport: UiRect, a: Vec2, b: Vec2, color: [f32; 4], dashed: bool, width: f32) {
+    segment_styled(tree, parent, viewport, a, b, color, dashed, [width, width, 4.0, width * 0.5]);
+}
+
+#[allow(clippy::too_many_arguments)]
+fn segment_styled(tree: &mut UiTree, parent: UiNodeId, viewport: UiRect, a: Vec2, b: Vec2, color: [f32; 4], dashed: bool, [width, straight_width, dash_half, center]: [f32; 4]) {
     let delta = b - a;
     let length = delta.length();
     if !length.is_finite() || length <= f32::EPSILON { return; }
@@ -530,14 +540,14 @@ fn segment(tree: &mut UiTree, parent: UiNodeId, viewport: UiRect, a: Vec2, b: Ve
     let span = end - start;
     if !dashed && (span.x.abs() < 0.1 || span.y.abs() < 0.1) {
         let inner = start.min(end);
-        decorate(tree, parent, [inner.x, inner.y, span.x.abs().max(1.5), span.y.abs().max(1.5)], color, false);
+        decorate(tree, parent, [inner.x, inner.y, span.x.abs().max(straight_width), span.y.abs().max(straight_width)], color, false);
         return;
     }
-    let steps = (span.length() / 2.0).ceil().max(1.0) as u32;
+    let steps = (span.length() / width).ceil().max(1.0) as u32;
     for i in 0..=steps {
-        if dashed && i % 6 >= 3 { continue; }
+        if dashed && (i as f32 * width) % (2.0 * dash_half) >= dash_half { continue; }
         let p = start + span * (i as f32 / steps as f32);
-        decorate(tree, parent, [p.x - 0.9, p.y - 0.9, 2.0, 2.0], color, false);
+        decorate(tree, parent, [p.x - center, p.y - center, width, width], color, false);
     }
 }
 
