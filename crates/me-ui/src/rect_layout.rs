@@ -1,4 +1,4 @@
-//! Axis-aligned Canvas layout, viewport mapping, and pointer capture without ECS.
+//! Canvas rectangle layout and viewport mapping without ECS.
 
 use crate::UiRect;
 use me_base::Vec2;
@@ -8,6 +8,19 @@ use me_base::Vec2;
 pub struct CanvasRect {
     pub min: [f32; 2],
     pub max: [f32; 2],
+}
+
+impl CanvasRect {
+    pub fn size(self) -> Vec2 { Vec2::from_array(self.max) - Vec2::from_array(self.min) }
+
+    pub fn contains(self, point: Vec2) -> bool {
+        point.x >= self.min[0] && point.x < self.max[0] && point.y > self.min[1] && point.y <= self.max[1]
+    }
+
+    pub fn top_down(self) -> UiRect {
+        let size = self.size();
+        UiRect { x: self.min[0], y: -self.max[1], width: size.x, height: size.y }
+    }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -76,6 +89,27 @@ impl CanvasViewport {
 
     pub fn target_rect(self) -> UiRect {
         UiRect { x: 0.0, y: 0.0, width: self.target_size[0] as f32, height: self.target_size[1] as f32 }
+    }
+
+    pub fn is_valid(self) -> bool {
+        let slot = self.window_slot;
+        [slot.x, slot.y, slot.width, slot.height, self.dpi_scale].into_iter().all(f32::is_finite)
+            && slot.width > 0.0 && slot.height > 0.0 && !self.target_size.contains(&0)
+    }
+
+    /// Unbounded mapping for captured pointers. Test containment separately.
+    pub fn window_to_target_unbounded(self, position: [f32; 2]) -> Option<[f32; 2]> {
+        if !self.is_valid() || !position.into_iter().all(f32::is_finite) { return None; }
+        let slot = self.window_slot;
+        let point = [(position[0] - slot.x) / slot.width, (position[1] - slot.y) / slot.height];
+        let mapped = [point[0] * self.target_size[0] as f32, point[1] * self.target_size[1] as f32];
+        mapped.into_iter().all(f32::is_finite).then_some(mapped)
+    }
+
+    pub fn target_to_window(self, target: [f32; 2]) -> Option<[f32; 2]> {
+        if !self.is_valid() || !target.into_iter().all(f32::is_finite) { return None; }
+        let slot = self.window_slot;
+        Some([slot.x + target[0] / self.target_size[0] as f32 * slot.width, slot.y + target[1] / self.target_size[1] as f32 * slot.height])
     }
 
     fn window_fraction(self, position: [f32; 2]) -> Option<[f32; 2]> {

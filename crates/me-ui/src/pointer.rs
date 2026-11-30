@@ -1,4 +1,4 @@
-//! Pointer capture for axis-aligned Canvas controls.
+//! Pointer capture for Canvas controls.
 
 use me_platform::MouseButton;
 
@@ -63,6 +63,15 @@ impl<T: Copy + Eq> ButtonPointer<T> {
     pub fn retain_capture(&mut self, is_enabled: impl FnOnce(T) -> bool) {
         self.press = self.press.filter(|target| is_enabled(*target));
     }
+
+    pub fn captured(&self) -> Option<T> { self.press }
+
+    pub fn capture(&mut self, target: T) {
+        self.press = Some(target);
+        self.left_down = true;
+    }
+
+    pub fn release_capture(&mut self) -> Option<T> { self.press.take() }
 
     pub fn state(&self, id: T, interactable: bool) -> ButtonState {
         if !interactable {

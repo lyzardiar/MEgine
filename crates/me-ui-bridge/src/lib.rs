@@ -16,12 +16,18 @@ use std::sync::Arc;
 mod canvas;
 mod canvas_actions;
 mod canvas_draw;
+mod canvas_input;
+mod canvas_projection;
+#[cfg(test)]
+mod canvas_modes_tests;
 #[cfg(test)]
 mod canvas_tests;
 
-pub use canvas::{CanvasFrame, CanvasHit, CanvasNode, CanvasRuntime, canvas_layout, rect_spec};
+pub use canvas::{CanvasDiagnostic, CanvasFrame, CanvasHit, CanvasHitDetail, CanvasIssue, CanvasLocalPoint, CanvasNode, CanvasRoot, CanvasView, canvas_layout, layout_frame, rect_spec};
 pub use canvas_actions::CanvasClick;
 pub use canvas_draw::{CanvasDrawCommand, CanvasPrimitive, CanvasSprite};
+pub use canvas_input::{CanvasCancelReason, CanvasPointerEvent, CanvasPointerSample, CanvasReceiver, CanvasRuntime, MOUSE_POINTER_ID};
+pub use me_ui::canvas_clip::{CanvasClip, ClipChainId, ClipRect};
 pub use me_ui::pointer::{ButtonState, PointerAction};
 pub use me_ui::rect_layout::CanvasViewport;
 
