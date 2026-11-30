@@ -2,10 +2,11 @@
 
 use crate::canvas::{CanvasDiagnostic, CanvasFrame, CanvasHitDetail, CanvasIssue, CanvasLocalPoint, CanvasView};
 use crate::canvas_actions::{ButtonHistory, CanvasClick, sync_demo_counters};
+use crate::canvas_layout::LayoutDiagnostic;
 use bevy_ecs::prelude::*;
 use me_scene::UiButton;
 use me_ui::pointer::{ButtonPointer, ButtonState, PointerAction};
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 
 pub const MOUSE_POINTER_ID: u64 = 0;
 
@@ -82,6 +83,7 @@ pub struct CanvasRuntime {
     cancels: Vec<CanvasPointerEvent>,
     new_diagnostics: Vec<CanvasDiagnostic>,
     previous_diagnostics: Vec<CanvasDiagnostic>,
+    previous_layout_diagnostics: HashSet<LayoutDiagnostic>,
 }
 
 impl CanvasRuntime {
@@ -127,6 +129,15 @@ impl CanvasRuntime {
             self.new_diagnostics.push(now.clone());
         }
         self.previous_diagnostics.clone_from(&self.frame.diagnostics);
+
+        let mut current = HashSet::new();
+        for &warning in self.frame.layout_diagnostics() {
+            if current.insert(warning) && !self.previous_layout_diagnostics.contains(&warning) {
+                tracing::warn!(view_id = warning.view_id, canvas_id = warning.canvas.to_bits(), node_id = warning.entity.to_bits(),
+                    field = warning.field, clamped_to = warning.clamped_to, "Canvas auto layout clamped an invalid value");
+            }
+        }
+        self.previous_layout_diagnostics = current;
     }
 
     pub fn take_diagnostics(&mut self) -> Vec<CanvasDiagnostic> { std::mem::take(&mut self.new_diagnostics) }
@@ -218,6 +229,7 @@ impl CanvasRuntime {
         self.history.clear();
         self.frame = CanvasFrame::default();
         self.previous_diagnostics.clear();
+        self.previous_layout_diagnostics.clear();
         self.new_diagnostics.clear();
     }
 

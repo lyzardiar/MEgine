@@ -1,11 +1,12 @@
 //! Layout and projection shared by Canvas drawing, hit testing and editing tools.
 
+use crate::canvas_layout::{CanvasAutoLayout, LayoutDiagnostic, LayoutDriver, LayoutElementFallback, LayoutGroupInfo, MeasuredGroup, authored_preferred_size};
 use crate::canvas_projection::{CanvasProjection, ScreenMap, axis_aligned, bounds, snap_to_screen};
 use bevy_ecs::prelude::*;
 use me_base::{Mat3, Mat4, Vec2, Vec3};
 use me_ecs::{ParentEntity, SceneActive, SiblingIndex, SiblingOrdinal, WorldTransform, sibling_sort_key};
 use me_render::{Camera3D, ExtractedScene, FrameCamera};
-use me_scene::{CanvasRenderMode, CanvasScaleMode, CanvasScaler, RectTransform, RuntimeCanvasCameraBinding, SceneName, UiButton, UiCanvas, UiImage, UiText};
+use me_scene::{CanvasRenderMode, CanvasScaleMode, CanvasScaler, RectTransform, RuntimeCanvasCameraBinding, SceneName, UiButton, UiCanvas, UiImage, UiLayoutElement, UiLayoutGroup, UiText};
 use me_ui::UiRect;
 use me_ui::canvas_clip::{CanvasClip, ClipChainId};
 use me_ui::rect_layout::{CanvasLayout, CanvasRect, CanvasScaleSpec, CanvasViewport, RectTransformSpec, contains_pixel, intersect_rect};
@@ -103,6 +104,7 @@ pub struct CanvasNode {
     pub(crate) legacy: bool,
     pub(crate) target_scale_y: f32,
     pub(crate) pixel_perfect: bool,
+    authored_preferred: [f32; 2],
     raycast_target: bool,
     button: Option<Entity>,
     button_interactable: bool,
@@ -145,6 +147,7 @@ pub struct CanvasFrame {
     pub(crate) owners: HashMap<Entity, Entity>,
     pub(crate) diagnostics: Vec<CanvasDiagnostic>,
     node_indices: HashMap<Entity, usize>,
+    auto_layout: CanvasAutoLayout,
 }
 
 impl CanvasFrame {
@@ -154,6 +157,24 @@ impl CanvasFrame {
     pub fn layout(&self, canvas: Entity) -> Option<CanvasLayout> { Some(self.root(canvas)?.layout) }
     pub fn clips(&self) -> &CanvasClip { &self.clips }
     pub fn diagnostics(&self) -> &[CanvasDiagnostic] { &self.diagnostics }
+    pub fn layout_diagnostics(&self) -> &[LayoutDiagnostic] { &self.auto_layout.diagnostics }
+    pub fn layout_driver(&self, child: Entity) -> Option<LayoutDriver> {
+        self.node(child)?;
+        self.auto_layout.slots.get(&child).map(|&(_, driver)| driver)
+    }
+    /// Unrotated slot in the direct parent's Y-up local coordinates.
+    pub fn layout_slot(&self, child: Entity) -> Option<CanvasRect> {
+        self.node(child)?;
+        self.auto_layout.slots.get(&child).map(|&(slot, _)| slot)
+    }
+    pub fn layout_group_info(&self, parent: Entity) -> Option<LayoutGroupInfo> { self.auto_layout.groups.get(&parent).copied() }
+    pub fn layout_element_fallback(&self, entity: Entity) -> Option<LayoutElementFallback> {
+        let node = self.node(entity)?;
+        if node.entity == node.canvas { return None; }
+        Some(self.auto_layout.fallbacks.get(&entity).copied().unwrap_or(LayoutElementFallback {
+            min: [0.0; 2], preferred: node.authored_preferred, flexible: [0.0; 2], measured: false,
+        }))
+    }
 
     /// Project from the node's Y-up local space to final target pixels, including edge snapping.
     pub fn project_local(&self, entity: Entity, local: [f32; 2]) -> Option<[f32; 2]> {
@@ -234,6 +255,7 @@ impl CanvasFrame {
         self.clips.clear();
         self.node_indices.clear();
         self.diagnostics.clear();
+        self.auto_layout.clear();
         self.view = Some(view);
         if !view.viewport.is_valid() || world.query::<&UiCanvas>().iter(world).next().is_none() { return; }
         let hierarchy = CanvasHierarchy::extract(world);
@@ -251,8 +273,10 @@ impl CanvasFrame {
                 .then_with(|| b.depth.partial_cmp(&a.depth).unwrap_or(std::cmp::Ordering::Equal))
         });
         self.roots = roots;
+        let has_auto_layout = world.query_filtered::<Entity, Or<(With<UiLayoutGroup>, With<UiLayoutElement>)>>().iter(world).next().is_some();
         for index in 0..self.roots.len() {
-            self.append_root(world, &hierarchy, view, index);
+            let groups = if has_auto_layout { self.auto_layout.measure_root(world, &hierarchy, self.roots[index].entity, view.id) } else { HashMap::new() };
+            self.append_root(world, &hierarchy, view, index, groups);
         }
     }
 
@@ -263,7 +287,7 @@ impl CanvasFrame {
         });
     }
 
-    fn append_root(&mut self, world: &World, hierarchy: &CanvasHierarchy, view: CanvasView, root_index: usize) {
+    fn append_root(&mut self, world: &World, hierarchy: &CanvasHierarchy, view: CanvasView, root_index: usize, mut groups: HashMap<Entity, MeasuredGroup>) {
         let root = self.roots[root_index];
         let authored = *world.get::<UiCanvas>(root.entity).unwrap();
         let overlay = root.mode == CanvasRenderMode::ScreenSpaceOverlay;
@@ -274,22 +298,31 @@ impl CanvasFrame {
         while let Some(branch) = stack.pop() {
             let entity = branch.entity;
             let is_root = entity == root.entity;
-            if !is_root && (world.get::<UiCanvas>(entity).is_some() || !hierarchy.active.contains(&entity)) { continue; }
+            if !is_root && !hierarchy.in_canvas(world, entity) { continue; }
             let button = if world.get::<UiButton>(entity).is_some() { Some(entity) } else { branch.button };
             let authored_rect = world.get::<RectTransform>(entity).filter(|_| !is_root);
             let mut child = Branch { button, ..branch };
             if is_root || authored_rect.is_some() {
                 let angle = authored_rect.map_or(0.0, |rect| rect.rotation_degrees % 360.0);
-                if !angle.is_finite() || authored_rect.is_some_and(|r| ![r.anchor_min, r.anchor_max, r.pivot, r.anchored_position, r.size_delta].into_iter().flatten().all(f32::is_finite)) {
+                if authored_rect.is_some_and(|rect| !rect_is_finite(rect)) {
                     self.report(world, view.id, root.entity, entity, authored, CanvasIssue::InvalidCanvasTransform);
                     continue;
                 }
                 let legacy = branch.legacy && angle == 0.0;
+                let slot = self.auto_layout.slots.get(&entity).map(|&(slot, _)| slot);
                 let (local_rect, placed, plane_from_local) = authored_rect.map_or(
                     (root.local_rect, root.local_rect, Mat3::IDENTITY),
-                    |rect| place_node(branch, rect, angle),
+                    |rect| place_node(branch, rect, angle, slot.unwrap_or_else(|| rect_spec(rect).solve(branch.parent_local))),
                 );
-                let logical_rect = if legacy { authored_rect.map_or(root.local_rect, |rect| rect_spec(rect).solve(branch.parent_logical)) } else { placed };
+                let logical_rect = if !legacy {
+                    placed
+                } else if let Some(slot) = slot {
+                    // The legacy overlay's target conversion consumes root coordinates.
+                    let offset = Vec2::from_array(branch.parent_logical.min) - Vec2::from_array(branch.parent_local.min);
+                    CanvasRect { min: (Vec2::from_array(slot.min) + offset).to_array(), max: (Vec2::from_array(slot.max) + offset).to_array() }
+                } else {
+                    authored_rect.map_or(root.local_rect, |rect| rect_spec(rect).solve(branch.parent_logical))
+                };
                 if !plane_from_local.is_finite() || !local_rect.size().is_finite() || !logical_rect.size().is_finite() {
                     self.report(world, view.id, root.entity, entity, authored, CanvasIssue::InvalidCanvasTransform);
                     continue;
@@ -306,17 +339,19 @@ impl CanvasFrame {
                     target_rect, clip, clip_chain: branch.chain, local_rect, plane_from_parent: branch.plane_from_parent, plane_from_local,
                     local_from_plane, paint_to_plane, root_index, legacy, pixel_perfect: legacy && authored.pixel_perfect,
                     target_scale_y: if legacy { root.layout.target_scale()[1] } else { 1.0 }, raycast_target, button, button_interactable,
+                    authored_preferred: authored_rect.map_or([0.0; 2], authored_preferred_size),
                 });
                 child = Branch { parent_local: local_rect, parent_logical: logical_rect, plane_from_parent: plane_from_local, legacy, ..child };
                 if image.is_some_and(|image| image.clip_children) {
                     child.chain = Some(self.clips.push_rect(branch.chain, local_rect, local_from_plane));
                     if legacy { child.clip = branch.clip.and_then(|clip| intersect_rect(clip, target_rect)); }
                 }
+                if let Some(group) = groups.remove(&entity) {
+                    self.auto_layout.arrange_group(world, entity, group, local_rect, child.chain.is_some());
+                }
             }
             self.owners.insert(entity, root.entity);
-            if let Some(children) = hierarchy.children.get(&entity) {
-                stack.extend(children.iter().rev().map(|&(_, entity)| Branch { entity, ..child }));
-            }
+            stack.extend(hierarchy.children_of(entity).rev().map(|entity| Branch { entity, ..child }));
         }
     }
 }
@@ -410,8 +445,11 @@ struct Branch {
     legacy: bool,
 }
 
-fn place_node(branch: Branch, rect: &RectTransform, angle: f32) -> (CanvasRect, CanvasRect, Mat3) {
-    let placed = rect_spec(rect).solve(branch.parent_local);
+pub(crate) fn rect_is_finite(rect: &RectTransform) -> bool {
+    rect.rotation_degrees.is_finite() && [rect.anchor_min, rect.anchor_max, rect.pivot, rect.anchored_position, rect.size_delta].into_iter().flatten().all(f32::is_finite)
+}
+
+fn place_node(branch: Branch, rect: &RectTransform, angle: f32, placed: CanvasRect) -> (CanvasRect, CanvasRect, Mat3) {
     let size = placed.size();
     let pivot = Vec2::from_array(rect.pivot) * size;
     let origin = Vec2::from_array(placed.min) + pivot;
@@ -440,7 +478,7 @@ fn paint_geometry(root: CanvasRoot, authored: UiCanvas, local: CanvasRect, logic
     }
 }
 
-struct CanvasHierarchy {
+pub(crate) struct CanvasHierarchy {
     children: HashMap<Entity, Vec<Child>>,
     active_preorder: Vec<Entity>,
     active: HashSet<Entity>,
@@ -449,6 +487,14 @@ struct CanvasHierarchy {
 type Child = ((u32, usize, u32), Entity);
 
 impl CanvasHierarchy {
+    pub fn children_of(&self, entity: Entity) -> impl DoubleEndedIterator<Item = Entity> + ExactSizeIterator + '_ {
+        self.children.get(&entity).map_or(&[][..], Vec::as_slice).iter().map(|&(_, child)| child)
+    }
+
+    pub fn is_active(&self, entity: Entity) -> bool { self.active.contains(&entity) }
+
+    pub fn in_canvas(&self, world: &World, entity: Entity) -> bool { self.is_active(entity) && world.get::<UiCanvas>(entity).is_none() }
+
     fn extract(world: &mut World) -> Self {
         let mut roots = Vec::new();
         let mut children: HashMap<Entity, Vec<_>> = HashMap::new();
