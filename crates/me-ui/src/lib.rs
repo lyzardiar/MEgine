@@ -15,7 +15,9 @@ pub mod icons;
 pub mod paint;
 pub mod rect_layout;
 pub mod pointer;
+pub mod scroll_math;
 pub mod text;
+pub mod text_edit;
 pub mod tree;
 pub mod widgets;
 
