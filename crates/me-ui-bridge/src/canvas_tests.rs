@@ -140,11 +140,12 @@ fn set_text_and_toggle_active_apply_in_the_click_frame() {
 }
 
 #[test]
-fn demo_action_immediately_updates_runtime_text_and_sprite_order() {
+fn demo_hud_uses_saved_sprite_order_at_play_start_and_after_clicks() {
     let mut world = World::new();
     let canvas = world.spawn(UiCanvas::default()).id();
-    let crate_sprite = world.spawn((SceneName("Sprite_Crate".into()), SpriteRenderer { order_in_layer: 1, ..Default::default() })).id();
-    let status = world.spawn((ParentEntity(canvas), SceneName("Status_CounterText".into()), UiText::default())).id();
+    let crate_sprite = world.spawn((SceneName("Sprite_Crate".into()), SpriteRenderer { order_in_layer: 2, ..Default::default() })).id();
+    let authored_text = "Clicks: 0 | Crate Order: 1 (Behind)";
+    let status = world.spawn((ParentEntity(canvas), SceneName("Status_CounterText".into()), UiText { text: authored_text.into(), ..Default::default() })).id();
     let button = world.spawn((
         ParentEntity(canvas),
         RectTransform { anchor_min: [0.5, 0.0], anchor_max: [0.5, 0.0], pivot: [0.5, 0.0], size_delta: [320.0, 68.0], anchored_position: [0.0, 48.0] },
@@ -152,9 +153,15 @@ fn demo_action_immediately_updates_runtime_text_and_sprite_order() {
         UiButton { on_click: ButtonClickBinding::DemoCounterAndSwapSpriteOrder { counter_text_name: "Status_CounterText".into(), sprite_entity_name: "Sprite_Crate".into(), alt_order: 10 }, ..Default::default() },
     )).id();
     let mut runtime = CanvasRuntime::default();
-    runtime.layout_frame(&mut world, CanvasViewport::from_target(1280, 720, 1.0));
-    for (count, order, side) in [(1, 10, "Front"), (2, 1, "Behind")] {
-        assert_eq!(click(&mut runtime, &mut world, [640.0, 666.0]), Some(crate::CanvasClick { button, count }));
+    let viewport = CanvasViewport::from_target(1280, 720, 1.0);
+    runtime.layout_frame(&mut world, viewport);
+    assert_eq!(world.get::<UiText>(status).unwrap().text, authored_text);
+    runtime.begin_play(&mut world);
+    runtime.layout_frame(&mut world, viewport);
+    for (count, order, side) in [(0, 2, "Behind"), (1, 10, "Front"), (2, 2, "Behind")] {
+        if count > 0 {
+            assert_eq!(click(&mut runtime, &mut world, [640.0, 666.0]), Some(crate::CanvasClick { button, count }));
+        }
         assert_eq!(world.get::<SpriteRenderer>(crate_sprite).unwrap().order_in_layer, order);
         let expected = format!("Clicks: {count} | Crate Order: {order} ({side})");
         let commands = runtime.draw_commands(&world, |_, _| None);

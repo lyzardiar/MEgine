@@ -1,6 +1,6 @@
 //! Scene hierarchy extraction, Canvas frame layout and pixel pointer routing.
 
-use crate::canvas_actions::{ButtonHistory, CanvasClick};
+use crate::canvas_actions::{ButtonHistory, CanvasClick, sync_demo_counters};
 use bevy_ecs::prelude::*;
 use me_ecs::{ParentEntity, SceneActive, SiblingIndex, SiblingOrdinal, sibling_sort_key};
 use me_scene::{CanvasRenderMode, CanvasScaleMode, CanvasScaler, RectTransform, UiButton, UiCanvas, UiImage, UiText};
@@ -63,6 +63,12 @@ pub struct CanvasRuntime {
 }
 
 impl CanvasRuntime {
+    /// Start a play session after the host has loaded the scene or captured its edit snapshot.
+    pub fn begin_play(&mut self, world: &mut World) {
+        self.reset_interaction();
+        sync_demo_counters(world);
+    }
+
     pub fn frame(&self) -> &CanvasFrame {
         &self.frame
     }

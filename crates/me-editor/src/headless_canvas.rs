@@ -91,14 +91,18 @@ fn verify(output: &Path) -> Result<(), Box<dyn std::error::Error>> {
 
     editor.click("PlayButton");
     assert!(editor.state.is_playing);
+    let first_play_text = "Clicks: 0 | Crate Order: 2 (Behind)";
+    assert_eq!(editor.counter(), first_play_text);
+    editor.capture(&output.join("00-play-initial.png"))?;
     let pixel = editor.button_position("game_view");
     editor.pointer(pixel, ElementState::Pressed);
     editor.pointer([0.0, 0.0], ElementState::Released);
-    assert_eq!(editor.counter(), initial_text);
+    assert_eq!(editor.counter(), first_play_text);
     assert_eq!(editor.sprite_order(), 2);
     editor.click_position(pixel);
     assert!(editor.state.game_input.captured);
-    assert!(editor.counter().contains("Clicks: 1"));
+    let one_click_text = "Clicks: 1 | Crate Order: 10 (Front)";
+    assert_eq!(editor.counter(), one_click_text);
     assert_eq!(editor.sprite_order(), 10);
     let play_view = editor.capture(&output.join("02-play-after-click.png"))?;
     let stage = find_named_rect(&editor.tree(), "game_view").unwrap();
@@ -115,13 +119,15 @@ fn verify(output: &Path) -> Result<(), Box<dyn std::error::Error>> {
     editor.click("PauseButton");
     editor.click_position(pixel);
     assert_eq!(editor.sprite_order(), 2);
-    assert!(editor.counter().contains("Clicks: 2"));
+    let two_click_text = "Clicks: 2 | Crate Order: 2 (Behind)";
+    assert_eq!(editor.counter(), two_click_text);
     editor.click("PlayButton");
     let restored_button = editor.entity(BUTTON);
     assert_eq!(editor.state.selected, Some(restored_button));
     assert!(!editor.state.is_playing);
     assert_eq!(editor.snapshot(), edit_pose);
     assert_eq!(editor.counter(), initial_text);
+    println!("Canvas HUD: {first_play_text} -> {one_click_text} -> {two_click_text}; Stop restored {initial_text:?}");
     assert!(editor.state.undo(&mut editor.app).is_some());
     assert_eq!(editor.sprite_order(), 3);
     assert!(editor.state.redo(&mut editor.app).is_some());

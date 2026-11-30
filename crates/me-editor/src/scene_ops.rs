@@ -68,7 +68,7 @@ impl EditorState {
         self.pre_play_insp_scroll = self.insp_scroll;
         self.release_game_input();
         self.game_input.pointer.clear();
-        app.world.resource_mut::<me_ui_bridge::CanvasRuntime>().reset_interaction();
+        app.world.resource_scope(|world, mut canvas: me_ecs::Mut<me_ui_bridge::CanvasRuntime>| canvas.begin_play(world));
         self.tools.play_backup = Some(crate::tool_state::PlayModeRuntimeBackup::capture(app, self.selected));
         for mut tl in app.world.query::<&mut TimelinePlayer>().iter_mut(&mut app.world) {
             tl.playing = true;

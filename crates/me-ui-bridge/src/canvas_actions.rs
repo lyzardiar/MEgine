@@ -18,6 +18,20 @@ pub(crate) struct ButtonHistory {
     base_order: Option<(Entity, i32)>,
 }
 
+pub(crate) fn sync_demo_counters(world: &mut World) {
+    let bindings: Vec<_> = world.query::<&UiButton>().iter(world).filter_map(|button| match &button.on_click {
+        ButtonClickBinding::DemoCounterAndSwapSpriteOrder { counter_text_name, sprite_entity_name, alt_order } => {
+            Some((counter_text_name.clone(), sprite_entity_name.clone(), *alt_order))
+        }
+        _ => None,
+    }).collect();
+    for (counter_name, sprite_name, alt_order) in bindings {
+        let Some((counter, sprite)) = demo_targets(world, &counter_name, &sprite_name) else { continue };
+        let order = world.get::<SpriteRenderer>(sprite).expect("target query requires SpriteRenderer").order_in_layer;
+        set_demo_counter(world, counter, 0, order, order == alt_order);
+    }
+}
+
 impl ButtonHistory {
     pub(crate) fn dispatch(&mut self, world: &mut World, button: Entity) -> (CanvasClick, bool) {
         self.count = self.count.saturating_add(1);
@@ -53,8 +67,7 @@ impl ButtonHistory {
     }
 
     fn swap_demo_sprite(&mut self, world: &mut World, counter_name: &str, sprite_name: &str, alt_order: i32) {
-        let Some(counter) = named_target::<UiText>(world, counter_name) else { return };
-        let Some(sprite) = named_target::<SpriteRenderer>(world, sprite_name) else { return };
+        let Some((counter, sprite)) = demo_targets(world, counter_name, sprite_name) else { return };
         let mut renderer = world.get_mut::<SpriteRenderer>(sprite).expect("target query requires SpriteRenderer");
         let base = match self.base_order {
             Some((target, base)) if target == sprite => base,
@@ -67,9 +80,17 @@ impl ButtonHistory {
         let front = renderer.order_in_layer != alt_order;
         let order = if front { alt_order } else { base };
         renderer.order_in_layer = order;
-        let side = if front { "Front" } else { "Behind" };
-        world.get_mut::<UiText>(counter).expect("target query requires UiText").text = format!("Clicks: {} | Crate Order: {order} ({side})", self.count);
+        set_demo_counter(world, counter, self.count, order, front);
     }
+}
+
+fn demo_targets(world: &mut World, counter_name: &str, sprite_name: &str) -> Option<(Entity, Entity)> {
+    Some((named_target::<UiText>(world, counter_name)?, named_target::<SpriteRenderer>(world, sprite_name)?))
+}
+
+fn set_demo_counter(world: &mut World, counter: Entity, count: u32, order: i32, front: bool) {
+    let side = if front { "Front" } else { "Behind" };
+    world.get_mut::<UiText>(counter).expect("target query requires UiText").text = format!("Clicks: {count} | Crate Order: {order} ({side})");
 }
 
 fn named_target<C: Component>(world: &mut World, name: &str) -> Option<Entity> {

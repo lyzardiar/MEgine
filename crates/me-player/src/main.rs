@@ -41,6 +41,7 @@ fn build_app(project: &Path, scene_path: Option<&Path>) -> Result<App, String> {
     } else {
         spawn_demo(&mut app);
     }
+    app.world.resource_scope(|world, mut canvas: me_ecs::Mut<CanvasRuntime>| canvas.begin_play(world));
     Ok(app)
 }
 
