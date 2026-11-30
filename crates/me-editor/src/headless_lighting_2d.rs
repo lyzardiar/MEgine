@@ -63,7 +63,7 @@ fn verify(output: &Path) -> Result {
         run(name, editor.variant(name, case, &output));
     }
     run("PixelPerfect", editor.pixel_perfect(&output));
-    run("Scene preview and Game isolation", editor.preview_isolation());
+    run("Scene preview and Game isolation", editor.preview_isolation(&output));
     run("Create from menus, Undo/Redo and deletion", editor.menu_undo());
     run("Inspector radius and polygon recovery", editor.diagnostics());
     run("Play/Pause/Stop snapshot and history", editor.play_stop());
@@ -303,18 +303,55 @@ impl Editor {
         Ok(())
     }
 
-    fn preview_isolation(&mut self) -> Result {
+    fn preview_isolation(&mut self, output: &Path) -> Result {
         self.open("Main")?;
         let snapshot = self.snapshot();
-        let scene = viewport_tree(0, [320, 180]);
-        let original = self.render(&scene, [320, 180])?;
-        let game = self.game()?;
-        self.click(PREVIEW)?;
-        let unlit = self.render(&scene, [320, 180])?;
-        let same_game = self.game()? == game && self.snapshot() == snapshot && !self.state.scene_dirty;
-        self.click(PREVIEW)?;
-        require(unlit != original && same_game && self.render(&scene, [320, 180])? == original
-            && self.game()? == game && !self.state.scene_dirty && self.history() == (0, 0), "Scene preview leaked into Game, dirty state or Undo, or did not toggle Scene")
+        let size = [320, 180];
+        let scene = viewport_tree(0, size);
+        // Scene's Overlay Canvas uses the last Game viewport size, including captures from earlier checks.
+        self.game()?;
+        let capture = |editor: &mut Self| -> Result<PreviewFrame> {
+            let canvas_reference = editor.state.canvas_reference(&mut editor.app.world);
+            Ok(PreviewFrame {
+                enabled: editor.state.scene_lighting_2d, scene_is_2d: editor.state.scene_is_2d,
+                scene: editor.render(&scene, size)?, game: editor.game()?, canvas_reference,
+                snapshot: editor.snapshot(), dirty: editor.state.scene_dirty, history: editor.history(),
+            })
+        };
+        let on = capture(self)?;
+        let click_off = self.click(PREVIEW).err().map(|error| error.to_string());
+        let off = capture(self)?;
+        let click_restore = self.click(PREVIEW).err().map(|error| error.to_string());
+        let restored = capture(self)?;
+
+        let mut checks = Vec::from([
+            ("Scene starts in 2D mode", on.scene_is_2d), ("preview starts ON", on.enabled),
+            ("baseline scene snapshot", on.snapshot == snapshot), ("scene starts clean", !on.dirty),
+            ("Undo starts empty", on.history.0 == 0), ("Redo starts empty", on.history.1 == 0),
+        ].map(|(name, passed)| (name.to_owned(), passed)));
+        for (label, click, frame, enabled) in [("off", &click_off, &off, false), ("restored", &click_restore, &restored, true)] {
+            checks.extend([
+                ("toolbar click", click.is_none()), ("preview state", frame.enabled == enabled),
+                ("Scene pixels", frame.scene.dimensions() == on.scene.dimensions() && (frame.scene == on.scene) == enabled),
+                ("Game pixels", frame.game == on.game), ("scene snapshot", frame.snapshot == on.snapshot), ("scene dirty", frame.dirty == on.dirty),
+                ("Undo depth", frame.history.0 == on.history.0), ("Redo depth", frame.history.1 == on.history.1),
+            ].map(|(name, passed)| (format!("{label}: {name}"), passed)));
+        }
+        let failed: Vec<_> = checks.iter().filter_map(|(name, passed)| (!passed).then_some(name.as_str())).collect();
+        let report = json!({
+            "frames": {"on": on.report()?, "off": off.report()?, "restored": restored.report()?},
+            "pixel_diffs_from_on": {
+                "off": {"scene": pixel_diff(&on.scene, &off.scene), "game": pixel_diff(&on.game, &off.game)},
+                "restored": {"scene": pixel_diff(&on.scene, &restored.scene), "game": pixel_diff(&on.game, &restored.game)},
+            },
+            "click_errors": {"off": click_off, "restored": click_restore}, "checks": checks,
+            "first_failed_check": failed.first(), "failed_checks": failed,
+        });
+        fs::write(output.join("preview-isolation.json"), serde_json::to_vec_pretty(&report)?)?;
+        for (name, frame) in [("on", on), ("off", off), ("restored", restored)] {
+            frame.scene.save(output.join(format!("preview-scene-{name}.png")))?;
+        }
+        require(failed.is_empty(), format!("{}; see preview-isolation.json", failed.join(", ")))
     }
 
     fn play_stop(&mut self) -> Result {
@@ -381,6 +418,47 @@ impl Editor {
         atlas.save(output.join("atlas-Main.png"))?;
         Ok(())
     }
+}
+
+struct PreviewFrame {
+    enabled: bool,
+    scene_is_2d: bool,
+    scene: image::RgbaImage,
+    game: image::RgbaImage,
+    canvas_reference: me_ui_bridge::CanvasViewport,
+    snapshot: SceneAsset,
+    dirty: bool,
+    history: (usize, usize),
+}
+
+impl PreviewFrame {
+    fn report(&self) -> Result<serde_json::Value> {
+        let center = |frame: &image::RgbaImage| frame.get_pixel(frame.width() / 2, frame.height() / 2).0;
+        let reference = self.canvas_reference;
+        Ok(json!({
+            "preview_enabled": self.enabled, "scene_is_2d": self.scene_is_2d,
+            "scene_center_rgba": center(&self.scene), "game_center_rgba": center(&self.game),
+            "scene_canvas_reference": {
+                "slot_size": [reference.window_slot.width, reference.window_slot.height],
+                "target_size": reference.target_size, "dpi_scale": reference.dpi_scale,
+            },
+            "snapshot_blake3": blake3::hash(ron::to_string(&self.snapshot)?.as_bytes()).to_hex().to_string(),
+            "scene_dirty": self.dirty, "undo_depth": self.history.0, "redo_depth": self.history.1,
+        }))
+    }
+}
+
+fn pixel_diff(before: &image::RgbaImage, after: &image::RgbaImage) -> serde_json::Value {
+    let (mut changed, mut first) = (0, None);
+    let same_size = before.dimensions() == after.dimensions();
+    if same_size {
+        for ((x, y, a), b) in before.enumerate_pixels().zip(after.pixels()) {
+            if a == b { continue; }
+            changed += 1;
+            first.get_or_insert_with(|| json!({"xy": [x, y], "before_rgba": a.0, "after_rgba": b.0}));
+        }
+    }
+    json!({"before_size": before.dimensions(), "after_size": after.dimensions(), "changed_pixels": same_size.then_some(changed), "first_difference": first})
 }
 
 fn require(ok: bool, message: impl Into<String>) -> Result { if ok { Ok(()) } else { Err(message.into().into()) } }
