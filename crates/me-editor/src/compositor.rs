@@ -315,13 +315,13 @@ impl EditorCompositor {
             {
                 let params = BlitParams {
                     dst_size: swapchain_size,
-                        rect_px: [
-                            dst.x.round(),
-                            dst.y.round(),
-                            if slot.view_id == 2 { dst.width } else { dst.width.round().max(2.0) },
-                            if slot.view_id == 2 { dst.height } else { dst.height.round().max(2.0) },
-                        ],
-                        corner_radius: 0.0,
+                    rect_px: [
+                        dst.x.round(),
+                        dst.y.round(),
+                        if slot.view_id == 2 { dst.width } else { dst.width.round().max(2.0) },
+                        if slot.view_id == 2 { dst.height } else { dst.height.round().max(2.0) },
+                    ],
+                    corner_radius: 0.0,
                 };
                 let clip = matches!(slot.view_id, crate::sprite_importer::VIEW_ID | crate::sprite_atlas_ui::ATLAS_VIEW_ID)
                     .then(|| paint.viewport_clips.iter().find(|(id, _)| *id == slot.view_id)).flatten();

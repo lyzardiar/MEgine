@@ -9,7 +9,7 @@ use crate::theme_ext::pk;
 use me_app::App;
 use me_asset::{AssetMeta, ImporterKind, SpriteFilterMode, SpriteImportSettings, SpriteMode};
 use crate::canvas_preview::{PreviewCamera, PreviewTransform};
-use me_ui::{FlexDir, FontKind, UiNodeId, UiRect, UiStyle, UiTree, WidgetKind};
+use me_ui::{FlexDir, UiNodeId, UiRect, UiStyle, UiTree, WidgetKind};
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
@@ -305,8 +305,6 @@ pub(crate) fn apply_draft(state: &mut EditorState, path: &Path) -> bool {
             let mut loaded = SpriteImportDraft::load(path);
             loaded.preview = draft.preview;
             if loaded.settings.slices.iter().any(|slice| slice.id == selected) { loaded.selected_slice = selected; }
-            loaded.zoom = draft.zoom;
-            loaded.pan = draft.pan;
             loaded.show_border = draft.show_border;
             state.sprite_import = Some(loaded);
             state.refresh_assets();
@@ -340,6 +338,8 @@ pub(crate) fn inspect(state: &mut EditorState, path: &Path) {
 pub(crate) fn revert(state: &mut EditorState) {
     let Some(draft) = state.sprite_import.take() else { return };
     let mut loaded = SpriteImportDraft::load(draft.path());
+    loaded.preview = draft.preview;
+    loaded.show_border = draft.show_border;
     if loaded.settings.slices.iter().any(|slice| slice.id == draft.selected_slice) { loaded.selected_slice = draft.selected_slice; }
     state.sprite_import = Some(loaded);
 }

@@ -41,7 +41,7 @@ pub(crate) fn build(tree: &mut UiTree, app: &App, state: &EditorState, w: f32, h
         let leave = kit::row(tree, "SpriteEditorLeave", layout::HEADER, 3.0, [6.0; 2]);
         let note = kit::text_grow(tree, "SpriteEditorLeaveNote", "Unapplied changes", 11.0, pk::WARN, FontKind::Sans);
         tree.add_child(leave, note);
-        layout::action_enabled(tree, state, leave, "SpriteLeaveApply", "Apply", validation.is_none());
+        layout::action_enabled(tree, state, leave, "SpriteLeaveApply", "Apply", draft.can_apply());
         action(tree, state, leave, "SpriteLeaveDiscard", "Discard");
         action(tree, state, leave, "SpriteLeaveStay", "Stay");
         tree.add_child(panel, leave);
