@@ -3911,3 +3911,11 @@ git diff --cached --check
      - **具体阻塞原因**：当前机器仅有单一共用活动桌面 `Session 1`，触发真实 Win32 `Alt+Tab` 跨顶层窗口焦点切换（`WM_KILLFOCUS`）会打断用户当前前台活动窗口。
      - **恢复条件与复验操作**：当具备独立交互式 Windows 桌面会话与匹配候选构建 `target/release/me-editor.exe`（SHA-256 `04a3b3ca7bcfffd8f1f4a96781b06ea473856ff026731307ae13c075bd1ff942`）时，分别在干净场景与预脏场景按住拖拽 `Scene 2D` 关节锚点或铰链角限手柄不松手，按下物理 `Alt+Tab` 切换至另一窗口后再切回 Editor，核实手柄捕获已释放、锚点／角限已回到拖拽前初值、`scene_dirty` 未被误改且撤销栈无新增记录。
 - **批次计数说明**：本条挂接批次 13 条目 `task_94564d50`（固定候选 `8727670`），属实现后界面与交互走查回执，不增加功能测试批次计数（批次 13 保持 **2/3**）。
+
+## 3D GPU 蒙皮资产烘焙（`subtask_61e8af60`，归入 3D GPU 蒙皮集成批次）
+
+范围为 `crates/me-asset/src/{cooker.rs,cooker/gltf_mesh.rs,cooker/gltf_mesh/skin_cache.rs,gltf_skin.rs,gltf_skin/,lib.rs}` 与 `crates/me-asset/tests/gltf_skin.rs`。资产子任务随功能集成计数。
+
+快速检查通过。`cargo test --locked -p me-asset --test gltf_skin` 9 通过、0 失败，覆盖 48B/24B 双流、多 primitive、指定 skin、1–256 关节、关节与 IBM 重排、祖先链、u8/u16 与量化权重、四影响截断、逐通道插值、无效权重和骨架的 Slot 0 回退、第二个 primitive 的坏 accessor 定位、外部缓冲变更、坏缓存重建和定点 Reimport。`cargo clippy --locked -p me-asset --lib --test gltf_skin -- -D warnings` 通过。本地接口和日志位于 `tmp/docs-artifacts/subtask_61e8af60/`。
+
+集成验证待执行。按 [3D GPU 蒙皮规格 §5.3](designs/gpu-skinning-3d.md#53-双端验收项目与复现命令) 执行 Editor/Player 双端夹具与旧静态场景回归，并按 [UE 规格 §6](designs/gpu-skinning-3d-ue.md#6-双端无窗口复现流程与逐项走查检查表) 走查 GS-01 至 GS-12。集成风险为动画求值需先采样原始局部 T/R/S，再左乘 `parent_transform`，以及 Editor 静态回退与 Player 启动预检需消费同一诊断。
