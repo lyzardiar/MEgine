@@ -130,6 +130,27 @@ pub(crate) fn reset_scene(state: &mut EditorState) {
     state.tile_palette.deactivate();
 }
 
+pub(crate) fn rule_play_brush(state: &EditorState) -> Option<(Entity, TileRef, TileTool)> {
+    let reference = state.tile_palette.chosen.as_ref()?;
+    if !crate::rule_tile_actions::is_asset(std::path::Path::new(&reference.tile_path)) { return None; }
+    Some((state.tile_palette.target.get()?, reference.clone(), state.tile_palette.active_tool()?))
+}
+
+pub(crate) fn restore_rule_play_brush(state: &mut EditorState, app: &App, id_map: &std::collections::HashMap<u64, Entity>) {
+    let Some((layer, reference, tool)) = state.rule_tile.play_brush.take() else { return };
+    let Some(&layer) = id_map.get(&layer.to_bits()) else { return };
+    set_target(state, &app.world, layer);
+    pick_tile(state, Some(reference));
+    activate_tool(state, app, tool);
+}
+
+pub(crate) fn choose_created_rule(state: &mut EditorState, reference: TileRef) {
+    pick_tile(state, Some(reference));
+    if !state.dock.is_tab_active(ID) { open(state); }
+}
+
+pub(crate) use assets::{ping as ping_path, resolve_rule, rule_atlas_fallback, rule_default_key, rule_sprite_available, with_tile_assets};
+
 pub(crate) fn pick_tile(state: &mut EditorState, reference: Option<TileRef>) {
     let from_scene = state.focus_panel == FocusPanel::Scene;
     state.tile_brush.set_tile(reference.clone());
@@ -178,9 +199,10 @@ fn diagnose(state: &mut EditorState) -> bool {
     };
     let Some(error) = error else { state.tile_palette.reported_errors.remove(&reference.tile_guid); return false; };
     if state.tile_palette.reported_errors.get(&reference.tile_guid).is_none_or(|(_, previous)| *previous != error) {
-        let message = format!("Tile {} · {} · {error}", reference.tile_guid, reference.tile_path);
+        let rule = crate::rule_tile_actions::is_asset(std::path::Path::new(&reference.tile_path));
+        let message = format!("{} {} · {} · {error}", if rule { "RuleTile" } else { "Tile" }, reference.tile_guid, reference.tile_path);
         state.tile_palette.reported_errors.insert(reference.tile_guid, (reference, error));
-        state.log("WARN", message);
+        if rule { state.status_message = message; } else { state.log("WARN", message); }
     }
     true
 }
@@ -393,15 +415,16 @@ pub(crate) fn command(name: &str, state: &mut EditorState, app: &mut App) -> boo
             state.open_dock_panel("project", "Project", &[ID, "console"]);
             state.focus_panel = FocusPanel::Project;
         }
-        "TilePalettePing" | "TilePaletteReimport" | "TilePaletteAtlas" => {
+        "TilePalettePing" | "TilePaletteReimport" | "TilePaletteAtlas" | "RuleTileOpenAtlasBtn" | "TilePaletteEditRulesBtn" => {
             let Some(reference) = &state.tile_palette.chosen else { return true };
             let path = {
                 let mut catalog = state.tile_palette.catalog.borrow_mut();
                 catalog.update(state);
-                if name == "TilePaletteAtlas" { catalog.details(reference).fallback }
+                if matches!(name, "TilePaletteAtlas" | "RuleTileOpenAtlasBtn") { catalog.details(reference).fallback }
                 else { catalog.ping_path(state, reference) }
             };
             if let Some(path) = path {
+                if name == "TilePaletteEditRulesBtn" { crate::rule_tile_actions::edit_rules(state, path); return true; }
                 assets::ping(state, path);
                 if name == "TilePaletteReimport" && !state.is_playing {
                     state.reimport_selected_asset();

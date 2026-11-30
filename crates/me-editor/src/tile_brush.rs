@@ -45,6 +45,7 @@ struct StrokeLock {
     mode: Mode,
     tile: Option<TileRef>,
     sample: Option<Arc<ReadyTile>>,
+    rule_revision: Option<u64>,
 }
 
 struct Stroke {
@@ -109,6 +110,7 @@ pub(crate) struct TileBrush {
     pub(crate) menu_open: bool,
     generation: u64,
     sample: Option<Arc<ReadyTile>>,
+    rule_revision: Option<u64>,
     pub(super) hover: Option<CellCoord>,
     stroke: Option<Stroke>,
     pointer: Option<[f32; 2]>,
@@ -119,6 +121,8 @@ pub(crate) struct TileBrush {
 impl TileBrush {
     pub(crate) fn target(&self) -> Option<Entity> { self.target }
     pub(crate) fn tile(&self) -> Option<&TileRef> { self.tile.as_ref() }
+    pub(crate) fn can_paint(&self) -> bool { self.sample.is_some() || self.rule_revision.is_some() }
+    pub(crate) fn set_rule_state(&mut self, revision: Option<u64>) { self.rule_revision = revision; }
     pub(crate) fn mode(&self) -> Option<Mode> { self.mode }
     pub(crate) fn clear_feedback(&mut self) { self.feedback = None; }
     #[cfg(test)]
@@ -139,6 +143,7 @@ impl TileBrush {
         self.cancel("Tile reference changed");
         self.tile = tile;
         self.sample = None;
+        self.rule_revision = None;
         self.feedback = self.feedback.take().filter(|message| message.starts_with("Stroke canceled"));
     }
 
@@ -222,11 +227,15 @@ impl TileBrush {
         if let Some(cell) = self.hover {
             let ([x, y], _) = cell.split()?;
             text.push_str(&format!(" · Cell ({},{}) · Chunk ({x},{y})", cell.x, cell.y));
-            let occupied = self.target.and_then(|layer| app.world.get::<Tilemap>(layer)).and_then(|layer| layer.tile_at(cell)).is_some();
+            let map = self.target.and_then(|layer| app.world.get::<Tilemap>(layer));
+            let occupied = map.and_then(|layer| layer.tile_at(cell)).is_some();
             match mode {
                 Mode::Paint if self.tile.is_none() => text.push_str(" · Select a Tile to paint"),
-                Mode::Paint if self.sample.is_none() => text.push_str(" · Tile reference unavailable"),
+                Mode::Paint if !self.can_paint() => text.push_str(" · Tile reference unavailable"),
                 Mode::Erase | Mode::Pick if !occupied => text.push_str(" · Empty cell"),
+                Mode::Pick => if let Some(result) = map.and_then(|map| crate::tile_brush_rule_preview::pick(state, map, cell)) {
+                    text.push_str(&format!(" · {}", crate::tile_brush_rule_preview::summary(result)));
+                },
                 _ => {}
             }
         }
@@ -234,7 +243,7 @@ impl TileBrush {
     }
 
     fn lock(&self, target: Target, mode: Mode) -> StrokeLock {
-        StrokeLock { generation: self.generation, target, mode, tile: self.tile.clone(), sample: (mode == Mode::Paint).then(|| self.sample.clone()).flatten() }
+        StrokeLock { generation: self.generation, target, mode, tile: self.tile.clone(), sample: (mode == Mode::Paint).then(|| self.sample.clone()).flatten(), rule_revision: (mode == Mode::Paint).then_some(self.rule_revision).flatten() }
     }
 }
 
@@ -270,7 +279,7 @@ pub(crate) fn validate(state: &mut EditorState, app: &App) {
 
 pub(crate) fn blocked(state: &EditorState) -> bool {
     state.focused_input != FocusedInput::None || state.open_menu != OpenMenu::None
-        || state.active_modal != ActiveModal::None || state.anim2d.slice_picker || state.tile_brush.menu_open
+        || state.active_modal != ActiveModal::None || state.rule_tile.create.is_some() || state.anim2d.slice_picker || state.tile_brush.menu_open
 }
 
 fn scene_rect(tree: &UiTree, [x, y]: [f32; 2]) -> Option<UiRect> {
@@ -327,7 +336,7 @@ pub(crate) fn press(state: &mut EditorState, app: &App, cursor: [f32; 2], rect: 
             crate::tile_palette::pick_tile(state, tile);
             state.tile_brush.hover = Some(cell);
         }
-        Mode::Paint if brush.sample.is_none() => {}
+        Mode::Paint if !brush.can_paint() => {}
         _ => {
             let mut stroke = Stroke::new(brush.lock(target, mode));
             stroke.extend(Some(cell), tilemap);

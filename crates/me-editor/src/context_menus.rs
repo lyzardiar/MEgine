@@ -47,7 +47,7 @@ pub fn create_audio_entries() -> Vec<MenuEntry> {
     ]
 }
 
-pub fn create_asset_entries() -> Vec<MenuEntry> {
+pub fn create_asset_entries(is_playing: bool) -> Vec<MenuEntry> {
     vec![
         item("AssetCreate_Folder", Some(ic::FOLDER), "Folder", ""),
         MenuEntry::Separator,
@@ -57,7 +57,7 @@ pub fn create_asset_entries() -> Vec<MenuEntry> {
         MenuEntry::Separator,
         item("AssetCreate_Scene", Some(ic::FLAME), "Scene (.mscene.ron)", ""),
         item("AssetCreate_Scene2D", Some(ic::FLAME), "2D Scene (.mscene.ron)", ""),
-        submenu("assets-create-2d", Some(ic::IMAGE), "2D", vec![item("AssetCreate_SpriteAtlas", Some(ic::LAYOUT_GRID), "Sprite Atlas", "")]),
+        submenu("assets-create-2d", Some(ic::IMAGE), "2D", vec![item("AssetCreate_SpriteAtlas", Some(ic::LAYOUT_GRID), "Sprite Atlas", ""), item_ex("AssetCreate_RuleTile", Some(ic::LAYOUT_GRID), "Rule Tile", "", !is_playing, false)]),
         item("AssetCreate_Prefab", Some(ic::PACKAGE), "Prefab (.prefab.ron)", ""),
         item("AssetCreate_PhysMat", Some(ic::SHAPES), "Physics Material (.physmat.ron)", ""),
         item("AssetCreate_Timeline", Some(ic::HISTORY), "Timeline (.timeline.ron)", ""),
@@ -128,7 +128,7 @@ pub fn build_project_context_menu(state: &EditorState) -> Vec<MenuEntry> {
     let has_asset = state.selected_asset.is_some();
     let is_file = state.selected_asset.as_ref().is_some_and(|p| p.is_file());
     let mut entries = vec![
-        submenu("create", Some(ic::PLUS), "Create", create_asset_entries()),
+        submenu("create", Some(ic::PLUS), "Create", create_asset_entries(state.is_playing)),
         MenuEntry::Separator,
         item("AssetRevealBtn", Some(ic::FOLDER_OPEN), "Show in Explorer", ""),
         item_ex("AssetOpenSelectedBtn", Some(ic::IMPORT), "Open / Import to Scene", "", has_asset, false),
@@ -144,7 +144,10 @@ pub fn build_project_context_menu(state: &EditorState) -> Vec<MenuEntry> {
         item_ex("AssetFindRefsBtn", Some(ic::SEARCH), "Find References In Scene", "", is_file, false),
         item_ex("Win_Inspector", Some(ic::SETTINGS), "Properties...", "Alt+P", has_asset, false),
     ];
-    if let Some(entry) = crate::tile_palette::project_entry(state) { entries.insert(5, entry); }
+    if let Some(entry) = crate::tile_palette::project_entry(state) {
+        entries.insert(5, entry);
+        entries.insert(6, item_ex("AssetCreateRuleTileBtn", None, "Create Rule Tile…", "", !state.is_playing, false));
+    }
     entries
 }
 

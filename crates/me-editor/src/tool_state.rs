@@ -369,6 +369,9 @@ pub enum FocusedInput {
     FrameDebugSearch,
     TilePaletteSearch,
     TileCreateName,
+    RuleTileCreateName,
+    RuleTileMatchGroup,
+    RuleTileConditionGroup,
 }
 
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]

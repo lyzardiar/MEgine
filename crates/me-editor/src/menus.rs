@@ -63,7 +63,12 @@ pub fn attach_active_popover(
             }
             return;
         }
-        OpenMenu::CanvasPicker => (state.canvas_picker.as_deref().unwrap_or(""), crate::inspector_2d_actions::picker_entries(state, app)),
+        OpenMenu::CanvasPicker => {
+            let picker = state.canvas_picker.as_deref().unwrap_or("");
+            let anchor = if picker == "RuleSpecificPicker" { state.rule_tile.condition_target.as_ref().map_or(picker, |(_, _, anchor)| anchor) }
+                else if picker.starts_with("Rule") { state.rule_tile.picker_anchor.as_deref().unwrap_or(picker) } else { picker };
+            (anchor, crate::inspector_2d_actions::picker_entries(state, app))
+        },
         OpenMenu::File => (
             "Menu_File",
             vec![
@@ -120,7 +125,7 @@ pub fn attach_active_popover(
         OpenMenu::Assets => (
             "Menu_Assets",
             vec![
-                submenu("assets-create", Some(ic::PLUS), "Create", create_asset_entries()),
+                submenu("assets-create", Some(ic::PLUS), "Create", create_asset_entries(state.is_playing)),
                 MenuEntry::Separator,
                 item("AssetRevealBtn", Some(ic::FOLDER_OPEN), "Show in Explorer", ""),
                 item_ex("AssetOpenSelectedBtn", Some(ic::IMPORT), "Open / Import", "", state.selected_asset.is_some(), false),
@@ -315,6 +320,7 @@ pub fn attach_active_popover(
                 Some(ColorTarget::ScriptField { .. }) => script_anchor.as_deref().unwrap_or("InspectorBody"),
                 Some(ColorTarget::ParticleStart) => "Particle2DStartColor",
                 Some(ColorTarget::ParticleGradient) => "Particle2DGradientColor",
+                Some(ColorTarget::RuleTileTint) => "OpenColor_RuleTileTint",
                 Some(ColorTarget::SunColor) => "OpenColor_Sun",
                 Some(ColorTarget::SkyColor) => "OpenColor_Sky",
                 Some(ColorTarget::FogColor) => "OpenColor_Fog",
@@ -374,7 +380,7 @@ pub fn attach_active_popover(
                 ],
             )
         }
-        OpenMenu::ProjectCreate => ("ProjCreateBtn", create_asset_entries()),
+        OpenMenu::ProjectCreate => ("ProjCreateBtn", create_asset_entries(state.is_playing)),
         OpenMenu::ProjectTypeFilter => {
             let cur = state.project_type_filter;
             (
