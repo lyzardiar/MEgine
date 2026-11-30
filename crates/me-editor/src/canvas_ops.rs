@@ -80,6 +80,7 @@ pub(crate) fn project_drag_asset(state: &EditorState, node: &str) -> Option<crat
 
 impl EditorState {
     pub(crate) fn set_rect_tool(&mut self, on: bool) {
+        self.tile_brush.deactivate("Scene tool changed");
         self.rect_tool = on;
         if on { self.scene_is_2d = true; }
     }

@@ -93,6 +93,7 @@ impl EditorState {
     }
 
     pub(crate) fn reset_scene_editor_state(&mut self, app: &mut App) {
+        self.tile_brush.replace_scene();
         crate::physics_2d::cancel_draft(self);
         self.physics_ui = Default::default();
         self.close_frame_debugger(Some("Scene changed"));

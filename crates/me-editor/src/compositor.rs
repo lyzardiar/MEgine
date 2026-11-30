@@ -112,6 +112,10 @@ impl EditorCompositor {
         self.canvas.resolved_sprite(reference)
     }
 
+    pub(crate) fn tile_asset_state(&self, reference: &me_ecs::tilemap::TileRef) -> Option<&me_render::tile_assets::TileAssetState> {
+        self.canvas.tiles.state(&(reference.tile_guid, reference.tile_path.clone()))
+    }
+
     pub(crate) fn prepare_canvas(&mut self, app: &mut me_app::App, state: &mut crate::state::EditorState, paint: &PaintOutput, scene: &mut crate::ViewportSceneSlot, game: &mut crate::ViewportSceneSlot) {
         let resources = CanvasResources { gpu: &self.gpu, renderer: &mut self.scene_renderer, atlas: &mut self.glyph_atlas, text: &mut self.text_engine };
         self.canvas.prepare(app, state, paint, [Some(scene), Some(game)], resources);
@@ -210,6 +214,8 @@ impl EditorCompositor {
         debug: Option<DebugBlit<'_>>,
     ) -> Option<Frame2dStats> {
         me_base::profile_function!();
+        let mut overlay = overlay;
+        overlay.show_gizmos &= !self.canvas.tile_brush_active;
         let texture_limit = self.gpu.device.limits().max_texture_dimension_2d;
         let mut pixel_game = false;
         let mut game_stats = None;

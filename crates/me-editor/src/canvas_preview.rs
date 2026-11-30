@@ -1,5 +1,6 @@
 //! Per-viewport Canvas paint packets and Sprite asset resolution for the editor compositor.
 
+use crate::controls::tile_brush;
 use crate::game_input::game_view;
 use crate::state::EditorState;
 use me_app::App;
@@ -12,6 +13,7 @@ use me_render::sprite_assets::{AtlasPageTexture, LoadedSprite, SpriteAssets, Spr
 use me_scene::UiImage;
 use me_ui::{PaintOutput, TextEngine};
 use me_ui_bridge::CanvasRuntime;
+use std::borrow::Cow;
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant, SystemTime};
@@ -26,6 +28,7 @@ pub(crate) struct CanvasPreview {
     canvas_primitives: HashMap<u32, Vec<OrderedPrimitive>>,
     assets: Option<Result<SpriteAssets, String>>,
     pub(crate) tiles: TileAssets,
+    pub(crate) tile_brush_active: bool,
     asset_index_revision: u64,
     catalog_stamp: Option<SystemTime>,
     refresh_check: Option<Instant>,
@@ -75,10 +78,24 @@ impl CanvasPreview {
         let tilemaps = &app.world.resource::<me_render::ExtractedScene>().tilemaps;
         resources.renderer.sync_tilemap_scene(tilemaps);
         for warning in resources.renderer.take_tilemap_warnings() { state.log("WARN", warning); }
-        let used_tiles = tilemaps.used_references();
+        let selected = state.tile_brush.tile().map(|tile| (tile.tile_guid, tile.tile_path.clone()));
+        let mut used_tiles = Cow::Borrowed(tilemaps.used_references());
+        if let Some(reference) = &selected && !used_tiles.contains_key(reference) {
+            used_tiles.to_mut().insert(reference.clone(), me_render::tilemap::TileUse {
+                layer: state.tile_brush.target().unwrap_or(me_ecs::Entity::PLACEHOLDER),
+                cell: me_ecs::tilemap::CellCoord::new(0, 0),
+            });
+        }
         if !used_tiles.is_empty() || self.assets.is_some() {
             let assets = self.assets.get_or_insert_with(|| SpriteAssets::open(&state.project_root));
-            for message in self.tiles.sync(&state.project_root, resources.renderer, assets, used_tiles) { state.log("WARN", message); }
+            for message in self.tiles.sync(&state.project_root, resources.renderer, assets, &used_tiles) { state.log("WARN", message); }
+        }
+        state.tile_brush.set_asset_state(selected.as_ref().and_then(|reference| self.tiles.state(reference)));
+        tile_brush::validate(state, app);
+        self.tile_brush_active = state.tile_brush.mode().is_some();
+        if !paint.viewports.iter().any(|slot| slot.view_id == 0) || state.tools.frame_dbg.frozen(0) {
+            state.tile_brush.cancel("Scene view closed");
+            state.tile_brush.pointer_left();
         }
         if !scenes.iter().flatten().any(|scene| scene.is_some()) { return; }
         references.extend(app.world.query::<&UiImage>().iter(&app.world).map(|image| SpriteReference { guid: image.sprite_guid, path: image.sprite_path.clone(), slice_id: image.sprite_slice_id }));
@@ -140,10 +157,11 @@ impl CanvasPreview {
                 let slot = authoring.viewport.window_slot;
                 let offset = [slot.x * *width as f32 / local.width.max(1.0), slot.y * *height as f32 / local.height.max(1.0)];
                 if slot != local {
-                    for prim in primitives {
+                    for prim in primitives.iter_mut() {
                         if let OrderedPrimitive::Quad(quad) = prim { quad.offset_screen(offset); }
                     }
                 }
+                tile_brush::overlay::append(app, state, view.rect, target, scene, primitives);
             } else {
                 let view = game_view(&app.world, view.rect, target, scene);
                 app.world.resource_scope(|world, mut runtime: me_ecs::Mut<CanvasRuntime>| {

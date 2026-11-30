@@ -203,6 +203,20 @@ impl TilemapCache {
                     stats.culled_chunks += 1;
                     continue;
                 }
+                if let Some((entity, mask)) = &stream.layers.preview_mask
+                    && *entity == layer.entity && let Some(hidden) = mask.get(&key.coord)
+                {
+                    let cells = chunk.cells.iter().filter(|(index, _)| !hidden.contains(index));
+                    if let Some((geometry, sampling)) = cell_quads(key.coord, cells, grid, layer.color, &self.samples) && !geometry.is_empty() {
+                        let start = quads.len();
+                        stats.visible_chunks += 1;
+                        stats.quads += geometry.len();
+                        stats.sampling.add(sampling);
+                        quads.extend(geometry);
+                        self.batches.push(WorldBatch::Sprites(start..quads.len()));
+                    }
+                    continue;
+                }
                 let block = self.blocks.entry(key).or_insert_with(|| CachedBlock {
                     source: Arc::clone(chunk), grid, grid_entity: layer.grid_entity, color: layer.color, samples: Vec::new(),
                     sample_revision: self.sample_revision, buffer: None, sampling: TileSamplingStats::default(),
@@ -302,8 +316,12 @@ fn cell_quad(coord: [i32; 2], index: u8, grid: GridGeometry2D) -> Option<(CellCo
 }
 
 fn chunk_quads(coord: [i32; 2], chunk: &ExtractedChunk, grid: GridGeometry2D, color: [f32; 4], samples: &SamplesByGuid) -> Option<(Vec<OrderedQuad>, TileSamplingStats)> {
+    cell_quads(coord, chunk.cells.iter(), grid, color, samples)
+}
+
+fn cell_quads<'a>(coord: [i32; 2], cells: impl Iterator<Item = &'a (u8, TileRef)>, grid: GridGeometry2D, color: [f32; 4], samples: &SamplesByGuid) -> Option<(Vec<OrderedQuad>, TileSamplingStats)> {
     let mut stats = TileSamplingStats::default();
-    let quads = chunk.cells.iter().map(|(index, tile)| {
+    let quads = cells.map(|(index, tile)| {
         let (_, corners, axes) = cell_quad(coord, *index, grid)?;
         let origin = corners[3].to_array();
         let Some(sample) = sample_for(samples, tile) else {

@@ -64,6 +64,7 @@ pub struct EditorState {
     pub dock_drag: Option<DockDragPreview>,
     pub dock_leaf_rects: RefCell<Vec<(String, UiRect)>>,
     pub dock_split_rects: RefCell<Vec<(String, SplitAxis, UiRect)>>,
+    pub(crate) tile_brush: crate::controls::tile_brush::TileBrush,
     pub(crate) physics_ui: crate::physics_2d::PhysicsUi,
     pub(crate) canvas_tab_order: RefCell<(UiRect, Vec<(String, UiRect)>)>,
     pub context_dock_target: Option<(String, usize)>,
@@ -267,6 +268,7 @@ impl EditorState {
             dock_drag: None,
             dock_leaf_rects: RefCell::new(Vec::new()),
             dock_split_rects: RefCell::new(Vec::new()),
+            tile_brush: Default::default(),
             physics_ui: Default::default(),
             canvas_tab_order: RefCell::default(),
             context_dock_target: None,
@@ -513,6 +515,7 @@ impl EditorState {
     }
 
     pub fn close_menus(&mut self) {
+        self.tile_brush.menu_open = false;
         self.open_menu = OpenMenu::None;
         self.submenu_id = None;
         self.nested_submenu_id = None;

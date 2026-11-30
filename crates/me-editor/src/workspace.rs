@@ -71,7 +71,7 @@ pub fn build_editor_ui_tree(
     build_dock_area(&mut tree, body, app, state, [act_offset, TITLE_H], work_w, body_h);
     tree.add_child(root, body);
 
-    let status = build_status_bar(&mut tree, state, width);
+    let status = build_status_bar(&mut tree, app, state, width);
     tree.add_child(root, status);
 
     if !state.dock.floating.is_empty() {
@@ -359,7 +359,7 @@ fn build_activity_bar(tree: &mut UiTree, state: &EditorState, h: f32) -> UiNodeI
     bar
 }
 
-fn build_status_bar(tree: &mut UiTree, state: &EditorState, w: f32) -> UiNodeId {
+fn build_status_bar(tree: &mut UiTree, app: &App, state: &EditorState, w: f32) -> UiNodeId {
     let bg = if state.is_playing { pk::TITLE_PLAY } else { pk::TITLE };
     let bar = tree.spawn(
         "StatusBar",
@@ -417,7 +417,8 @@ fn build_status_bar(tree: &mut UiTree, state: &EditorState, w: f32) -> UiNodeId 
     }
     tree.add_child(bar, prob);
 
-    let msg = kit::text_grow(tree, "StatusMsg", &state.status_message, 11.5, pk::TEXT, FontKind::Sans);
+    let brush_status = state.tile_brush.status(app, state);
+    let msg = kit::text_grow(tree, "StatusMsg", brush_status.as_deref().unwrap_or(&state.status_message), 11.5, pk::TEXT, FontKind::Sans);
     tree.add_child(bar, msg);
 
     if state.is_playing {

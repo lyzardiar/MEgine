@@ -4,6 +4,7 @@
 //! - `Game` View: independent `view_id: 2` (can run simultaneously side-by-side with `Scene`!),
 //!   Display 1, Aspect Ratio letterbox framing, Maximize on Play, Mute Audio, Stats HUD, Gizmos toggle.
 
+use crate::controls::tile_brush::toolbar as tile_brush;
 use crate::kit;
 use crate::state::{EditorState, HandlePivot, HandleSpace, OpenMenu};
 use crate::theme_ext::pk;
@@ -34,8 +35,9 @@ pub fn build_scene_pane(
     );
     let crumb = build_vp_breadcrumb(tree, state);
     tree.add_child(wrap, crumb);
-    let tools_h = if w < SCENE_STACKED_W { 84.0 } else if w < SCENE_COMPACT_W { 48.0 } else { 0.0 };
-    let vp_h = (h - CRUMB_H - tools_h).max(1.0);
+    let brush_h = if tile_brush::visible(state) { tile_brush::HEIGHT } else { 0.0 };
+    let tools_h = if w < SCENE_STACKED_W { 84.0 } else if w < SCENE_COMPACT_W || brush_h > 0.0 { 48.0 } else { 0.0 };
+    let vp_h = (h - CRUMB_H - tools_h - brush_h).max(1.0);
     let scene = app.world.resource::<ExtractedScene>();
     if tools_h > 0.0 {
         let rail = tree.spawn("SceneToolRail", WidgetKind::Panel, UiStyle {
@@ -43,6 +45,10 @@ pub fn build_scene_pane(
         });
         build_scene_tools(tree, rail, scene, state, w);
         tree.add_child(wrap, rail);
+    }
+    if brush_h > 0.0 {
+        let row = tile_brush::row(tree, app, state, w);
+        tree.add_child(wrap, row);
     }
     let vp = tree.spawn(
         "scene_view",
@@ -69,6 +75,7 @@ pub fn build_scene_pane(
         tree.add_child(vp, outline);
     }
     tree.add_child(wrap, vp);
+    if brush_h > 0.0 { tile_brush::popup(tree, wrap, app, state, w, CRUMB_H + tools_h + brush_h); }
     wrap
 }
 
@@ -383,7 +390,7 @@ fn build_scene_tools(tree: &mut UiTree, parent: UiNodeId, scene: &ExtractedScene
         ("GizmoRotBtn", ic::ROTATE_3D, GizmoMode::Rotate),
         ("GizmoScaleBtn", ic::SCALING, GizmoMode::Scale),
     ] {
-        let active = state.gizmo_mode == mode && !state.rect_tool;
+        let active = state.gizmo_mode == mode && !state.rect_tool && state.tile_brush.mode().is_none();
         let b = kit::icon_btn(tree, state, id, glyph, tool_box, 14.0, active, if active { pk::PINK } else { pk::TEXT });
         tree.set_style(b, UiStyle { height: Some(24.0), ..tree.get(b).unwrap().style });
         tree.add_child(left, b);
