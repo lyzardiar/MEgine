@@ -2705,3 +2705,13 @@ Windows RX 6800 XT／Vulkan，动画抓图目标为 sRGB、DPI 1。证据位于 
 | 兼容性与门禁 | 新 Player 以 `--frames 15` 打开两份候选 `MSCENE07` 二进制，分别与原 RON 的 320×180 RGBA 完全一致。架构门禁、Git 差异及资产元数据门禁通过，另核对两对原创 RON 夹具的 `.meta`、Scene Importer 和原 GUID。 |
 
 证据汇总 `tmp/docs-artifacts/testing-batches/canvas-auto-layout/task_ef8c85c1/receipt.md`。最终双端运行位于 `tmp/task-ef8c85c1-integration/tmp/docs-artifacts/testing-batches/canvas-auto-layout/14be9b432b0d4625a130ea00b51443bf/`。GPU 为 RX 6800 XT／Vulkan。定向离屏已完成。原生窗口拖拽、物理键鼠、跨屏 DPI 及其他显卡待批次验证。
+
+
+## Tilemap 分块渲染迁移（subtask_12b62e8e）
+
+- 范围为 `crates/me-render/src/{extract,frame_2d,pbr_pipeline,sprite_assets,sprite_pass,tile_assets*,tilemap*}`、`crates/me-gpu/src/{ordered_quad,resources}.rs`、保序 Quad 测试、Editor Canvas 预览以及 Player Presentation。以 `79e73c4` 为工作树基线，局部验证叠加模型／Tile 资产提交 `dc870c3` 与 `707b98f` 的 `crates/me-asset/src/sprite_atlas.rs` 编目差异。
+- 粒子以 `world_sort_key` 和 `World2dOrder::new` 构造发射器组顺序，将已经按粒子序整理的 Quad 包装为 `World2dDraw`，使用 `OrderedQuadDraw::stream` 选择 `QuadBlend::Alpha` 或 `QuadBlend::Additive`，传入 `SceneRenderer::render_frame_with_world_draws`。同实体同键顺序为 Tilemap、Sprite、粒子。手动 sRGB 编码目标上的粒子线性中间合成由粒子宿主接入。
+- 光照在 `TileAssets::sync` 后调用 `SceneRenderer::visit_tile_surfaces`，用场景实例、代际实体、格坐标做表面身份，以 `TileSurfaceRevision` 判定内容变化。接口提供世界四角、保序键、Tile 引用、实际采样及线性颜色，独立于相机剔除。物理消费自己的 SolidCell 轮廓接口。
+- 主程序接线可用 `git show d1565df -- crates/me-editor/src/main.rs crates/me-player/src/main.rs` 查看旧差异。Editor Scene 独立隐藏层和 Grid 已接到 `CanvasPreview::prepare`。Player 抓图日志从 `CaptureStats.frame_2d` 输出 Tile 块、Quad、段、采样计数及 `sprite_stats()`。在复用 ECS World 的场景替换入口调用 `ExtractedScene.tilemaps.begin_scene()` 可显式刷新场景实例。
+- 局部检查通过。命令为 `cargo check --locked --offline -p me-render -p me-gpu -p me-player -p me-editor --message-format=short`、`cargo test -q --locked --offline -p me-gpu --test ordered_quad`、`cargo test -q --locked --offline -p me-render --lib tile`、`cargo test -q --locked --offline -p me-player player_startup_checks_a_disabled_offscreen_tile_and_recovers`。RX 6800 XT／Vulkan 合计 7 通过、0 失败。基准帧 8 可见块、1 剔除块、40 Quad、8 段，稳态及相机移动 0 次驻留块上传，单格编辑上传 1 块。实际绑定页 1→2→1 提交三段且像素为红、蓝、红。源图、图集、缺页／坏页／过期页回退和同 GUID 移动逐像素一致，禁用且屏外缺引用的启动诊断含格位置。
+- 状态为局部验证通过，待统一候选验证。合入风险集中在场景归档实例刷新、双端宿主日志、图集编目字段和帧捕获分支合流。固定候选执行规格第 6 节的仓库级 Editor 保存／重开、Play／Stop、Pixel Perfect 与 Player 抓图矩阵。离屏读回在测试进程内断言，局部验证结束后清理临时产物。
