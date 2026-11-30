@@ -1,8 +1,8 @@
 //! Author settings and the geometry contract for Tilemap collision providers.
 
-use crate::{MIN_COLLIDER_SIZE_2D, transforms2d::TransformFrame};
+use crate::transforms2d::TransformFrame;
 use me_base::Vec2;
-use me_ecs::{Component, LocalTransform, WorldTransform, bevy_ecs};
+use me_ecs::{Component, LocalTransform, Resource, World, WorldTransform, bevy_ecs};
 use rapier2d::prelude::{Pose, SharedShape};
 use rkyv::{Archive, Deserialize as RkyvDeserialize, Serialize as RkyvSerialize};
 use serde::{Deserialize, Serialize};
@@ -64,6 +64,10 @@ pub struct ComputedTileColliderChunks2D {
     pub chunks: BTreeMap<[i32; 2], TileColliderChunk2D>,
 }
 
+/// Invoked before every fixed-step or zero-step synchronization to publish live Tilemap geometry.
+#[derive(Resource)]
+pub struct TileColliderProvider2D(pub fn(&mut World));
+
 impl TileChunkCollisionShape2D {
     pub(crate) fn build(&self, mode: TileColliderGeometryMode, frame: TransformFrame) -> Option<SharedShape> {
         match (self, mode) {
@@ -72,7 +76,7 @@ impl TileChunkCollisionShape2D {
                     let center = Vec2::from_array(center) * frame.signed_scale;
                     let local_extents = Vec2::from_array(extents);
                     let half = local_extents * frame.scale;
-                    (center.is_finite() && half.is_finite() && local_extents.is_finite() && local_extents.min_element() >= MIN_COLLIDER_SIZE_2D)
+                    (center.is_finite() && half.is_finite() && half.min_element() > 0.0)
                         .then(|| (Pose::translation(center.x, center.y), SharedShape::cuboid(half.x, half.y)))
                 }).collect();
                 (!parts.is_empty()).then(|| SharedShape::compound(parts))

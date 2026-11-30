@@ -15,9 +15,9 @@ pub use components2d::{Collider2D, ColliderShape2D, MIN_COLLIDER_SIZE_2D, Physic
 pub use events2d::{CollisionEvent2D, PhysicsEventKind, PhysicsEvents2D, TriggerEvent2D};
 pub use queries2d::{PhysicsRayHit2D, QueryFilter2D};
 pub use tilemap_contract::{
-    ComputedTileColliderChunks2D, SerializedTilemapCollider2D, TileChunkCollisionShape2D, TileColliderChunk2D, TileColliderGeometryMode, TilemapCollider2D,
+    ComputedTileColliderChunks2D, SerializedTilemapCollider2D, TileChunkCollisionShape2D, TileColliderChunk2D, TileColliderGeometryMode, TileColliderProvider2D, TilemapCollider2D,
 };
-pub use transforms2d::{EffectiveCollider2D, effective_collider_2d};
+pub use transforms2d::{EffectiveCollider2D, effective_collider_2d, live_physics_transform_2d};
 pub use world2d::{PhysicsWorld2D, reset_physics_2d, set_physics_settings_2d, sync_bodies_and_colliders_2d};
 pub use world3d::{
     BodyKind, Collider3D, ColliderShape3D, PhysicsHandle3D, PhysicsRayHit3D, PhysicsWorld3D,

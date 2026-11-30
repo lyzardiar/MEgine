@@ -2705,3 +2705,9 @@ Windows RX 6800 XT／Vulkan，动画抓图目标为 sRGB、DPI 1。证据位于 
 | 兼容性与门禁 | 新 Player 以 `--frames 15` 打开两份候选 `MSCENE07` 二进制，分别与原 RON 的 320×180 RGBA 完全一致。架构门禁、Git 差异及资产元数据门禁通过，另核对两对原创 RON 夹具的 `.meta`、Scene Importer 和原 GUID。 |
 
 证据汇总 `tmp/docs-artifacts/testing-batches/canvas-auto-layout/task_ef8c85c1/receipt.md`。最终双端运行位于 `tmp/task-ef8c85c1-integration/tmp/docs-artifacts/testing-batches/canvas-auto-layout/14be9b432b0d4625a130ea00b51443bf/`。GPU 为 RX 6800 XT／Vulkan。定向离屏已完成。原生窗口拖拽、物理键鼠、跨屏 DPI 及其他显卡待批次验证。
+
+## Tilemap SolidCell 合并碰撞与轮廓（`subtask_94a8bcd2`）
+
+- 基线 `79e73c4`，迁移自 `c6f6361`。变更位于 `crates/me-scene/src/tilemap_physics.rs`、`crates/me-scene/src/tilemap_physics/` 及 `crates/me-physics/src/{colliders2d,events2d,lib,tilemap_contract,transforms2d,world2d}.rs`。
+- 定向实测使用 Tilemap 网格和资产前置 `dc870c3`，并临时导出场景模块。执行 `cargo check -p me-scene -p me-physics --message-format=short`、`cargo test -q -p me-scene --lib tilemap_physics` 和 `cargo test -q -p me-physics --lib`。编译通过，场景派生 13 项和 Rapier 回归 14 项通过，0 失败。覆盖跨块环与孔洞、所有者转移、透明 Sprite、图集缺页、Tile 缺失与恢复、镜像及尺寸、快照恢复后的派生、接缝滑行与重叠引用计数。
+- 待双端批次在集成候选上构建 `me-editor`、`me-player`，用同一 Tilemap 场景分别验证打开后的首步查询、Editor Play／Stop、RON 和二进制重开、资源重导入及跨块滑行。集成风险为宿主项目修订传递、快照归档的 Grid／Tilemap 恢复，以及光照提取前的轮廓刷新时序。
