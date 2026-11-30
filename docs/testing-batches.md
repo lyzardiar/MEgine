@@ -3207,3 +3207,25 @@ python scripts/verify-rule-tile.py --binary-dir target/debug --candidate $env:ME
     2. `DESK-P2D-02`（**待独立桌面会话验证** · 最小化恢复与 `Alt+Tab` 失焦）：局部／全局粒子播放期间窗口最小化 `5 s` 恢复确认零墙钟爆炸补跑，拖拽中途 `Alt+Tab` 切窗触发 `window_unfocus` 暂停清理。
     3. `DESK-P2D-03`（**待独立桌面会话验证** · `150% / 200%` 高 DPI 与窄窗人工目视）：目视核查曲线棋盘格渐变、`23×23` Sprite 缩略图与窄窗停靠预览条清晰度。
     4. `DESK-P2D-04`（**待独立桌面会话验证** · 其他 GPU 后端一致性）：在 Windows 图形设置绑定核显 `Intel(R) Graphics` 并核对有窗口 `DX12` 后端，重跑 `python assets/particles-2d/verify.py` 验证线性空间 Alpha／Additive 保序混合一致性。此项为走查回执登记，不新增功能任务批次计数。
+
+## v2 批次 11 · Canvas 双端标准控件（`task_3930978f`）
+
+固定候选 `e1681701f4b4b318b7c3d3f0969069b6df765f98`，主线起点 `cf139b4`，集成提交 `6e4ba19`。按 `docs/designs/canvas-standard-controls.md` 和 `266ba95` 的 [标准控件 UE 规格](designs/canvas-standard-controls-ue.md) 交付。本项为一个功能，批次 11 累计 **1/3**，以下定向验证已完成。
+
+- **运行与输入**。`crates/me-ui-bridge/src/canvas_{slider,toggle,dropdown,standard_controls,pointer,nav_input,draw}.rs` 由 Editor Game 与 Player 共用。Slider `6d08e6a` 已接入现有焦点、摇杆连发和 `ScrollRect`，派生框参与同一布局帧。Toggle 先提交互斥组，再按旧项关闭、新项开启顺序派发。Dropdown 浮层与裁剪、输入使用同一画布根投影，遮罩逃逸和 `Blocker` 防穿透在同一视图处理。`crates/me-script/src/canvas_controls.rs`、`crates/me-scene/src/script_host.rs` 接通 QuickJS 类型化读写、静默写入和受深度保护的通知。
+- **编辑与归档**。`crates/me-editor/src/canvas_ops/standard_controls.rs` 和 `inspector_standard_controls.rs` 覆盖创建、五态编辑、绑定、自愈和联动撤销。`crates/me-scene/src/format/{binary,legacy/v15}.rs` 写 `MSCENE16`，保留 v2–v15 读取。用 `f1f3444` 原写入器生成 `crates/me-scene/tests/fixtures/fitter-particle-v15.bin`，证明 v15 Fitter 和 v14 继承的粒子作者值可迁移至 v16 并保存重开。旧版 RON Prefab 实例化、标准控件 Prefab 往返、引用删除与撤销重连通过。
+
+| 验证入口 | 固定候选结果 |
+| --- | --- |
+| `cargo build --locked --offline -p me-editor -p me-player -p me-cli --message-format=short` | Windows dev 三端退出 `0`，二进制构建 ID 和 SHA-256 已登记 |
+| `python scripts/check-canvas-standard-controls.py --editor target/debug/me-editor.exe --player target/debug/me-player.exe` | 退出 `0`，14 个子进程均退出 `0`，Editor 六组通过。`assets/canvas-standard-controls/` 双端各跑 720p、540p 的 33 步与 68 个输入帧。每轮 29 行事件逐字一致，Slider／Toggle／Dropdown／Button 回调 `8/4/2/1`。第 17、27 步遮罩逃逸与上翻像素通过，Player 非零／零尺寸重投影、收起和恢复点击通过。E06 Tab／Shift+Tab 按既有屏幕阅读顺序断言 |
+| `python scripts/check-canvas-focus.py target/debug/me-editor.exe target/debug/me-player.exe <证据目录>` | 退出 `0`，旧夹具双端各 51 步通过，四组首末帧跨端像素差为 `0` |
+| `python scripts/verify-canvas-content-fit.py target/debug/me-editor.exe target/debug/me-player.exe` | 退出 `0`，20 项通过，覆盖 Fitter、旧布局、按钮、矩形裁剪、滚动、文本焦点和捕获取消 |
+| `cargo test --locked --offline -q -p me-scene -p me-ui -p me-ui-bridge -p me-script --lib -- --test-threads=1` | 退出 `0`，222 项通过，包含冻结归档、四向 Slider、互斥、浮层和真实 QuickJS 宿主的级联顺序 |
+| `cargo test --locked --offline -q -p me-editor standard_ -- --test-threads=1` | 退出 `0`，9 项通过，覆盖创建、联动事务、绑定恢复和窄栏几何 |
+| `cargo test --locked --offline -q -p me-cli --test particle_build -- --test-threads=1` | 退出 `0`，1 项通过，归档及粒子和 Dropdown 独立 Sprite／切片资源打包通过 |
+| `python scripts/check-arch.py` 与 `npm run check:asset-meta` | 均退出 `0`，22 个 crate 检查通过，资产门禁 0 错。固定夹具 6 对资产侧车在回放脚本核对 |
+
+**SC-01～SC-14 走查接续**。离屏自动化已覆盖 `SC-01～04` 的架构、菜单、保存与原子撤销，`SC-05～12` 的值域、焦点、合成键鼠／手柄、禁用、滚动和 E01～E10，`SC-13～14` 的 200 px 窄栏几何、相同事件序及 Pause／Stop 还原。剩余风险集中于真实桌面事件顺序和设备差异。待在独立 Windows 桌面会话按获批 UE 逐项查看，并实测 Xbox／DualSense 热插拔与摇杆微漂、`Alt+Tab`、跨屏 DPI、系统键盘连发和中文 IME。启动 `assets/canvas-standard-controls/scenes/Main.mscene.ron` 复现。
+
+本地精简回执 `tmp/docs-artifacts/task_3930978f-receipt.json` 保存固定候选、构建哈希、命令退出码、逐步结果及旧路径回归摘要。临时工作树、构建和原始抓帧已回收。
