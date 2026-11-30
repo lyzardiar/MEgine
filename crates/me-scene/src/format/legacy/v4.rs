@@ -59,7 +59,7 @@ struct PixelCameraV4 {
 }
 
 #[derive(Archive, Deserialize)]
-struct CameraV4 {
+pub(super) struct CameraV4 {
     projection: ProjectionV4,
     orthographic_size: f32,
     clear_flags: ClearFlagsV4,
@@ -84,7 +84,7 @@ impl From<CameraV4> for Camera3D {
 }
 
 #[derive(Archive, Deserialize)]
-struct SpriteV4 {
+pub(super) struct SpriteV4 {
     enabled: bool,
     sprite_guid: Option<AssetGuid>,
     sprite_path: String,
@@ -103,13 +103,13 @@ impl From<SpriteV4> for SpriteRenderer {
         Self {
             enabled: sprite.enabled, sprite_guid: sprite.sprite_guid, sprite_path: sprite.sprite_path, sprite_slice_id: sprite.sprite_slice_id,
             draw_mode: sprite.draw_mode.into(), size: sprite.size, color: sprite.color, flip_x: sprite.flip_x, flip_y: sprite.flip_y,
-            sorting_layer: sprite.sorting_layer, order_in_layer: sprite.order_in_layer,
+            sorting_layer: sprite.sorting_layer, order_in_layer: sprite.order_in_layer, light_mode: me_render::LightMode2D::Lit,
         }
     }
 }
 
 #[derive(Archive, Deserialize)]
-struct ImageV4 {
+pub(super) struct ImageV4 {
     sprite_guid: Option<AssetGuid>,
     sprite_path: String,
     sprite_slice_id: u32,
@@ -165,7 +165,7 @@ impl From<EntityV4> for EntityRecord {
             rotation: entity.rotation, scale: entity.scale, mesh: entity.mesh.map(Into::into), camera: entity.camera.map(Into::into), dir_light: entity.dir_light.map(Into::into),
             point_light: entity.point_light.map(Into::into), sprite: entity.sprite.map(Into::into), rect_transform: entity.rect_transform.map(Into::into),
             ui_canvas: entity.ui_canvas.map(Into::into), canvas_scaler: entity.canvas_scaler.map(Into::into), ui_image: entity.ui_image.map(Into::into),
-            ui_text: entity.ui_text.map(Into::into), ui_button: entity.ui_button.map(Into::into),
+            ui_text: entity.ui_text.map(Into::into), ui_button: entity.ui_button.map(Into::into), light_2d: None, shadow_caster_2d: None,
         }
     }
 }
