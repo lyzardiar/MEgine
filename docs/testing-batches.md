@@ -2905,3 +2905,11 @@ cargo test --offline --locked -q -p me-editor lighting_2d -- --include-ignored -
 ```
 
 状态为已提交及定向双端验收完成。物理鼠标拖拽、桌面视觉和其他 GPU 适配器留待原生批次，风险集中在驱动与真实输入差异。
+
+## RuleTile 固定夹具与双端后台入口（`subtask_15b1c6c4`）
+
+- 变更路径为 `assets/tilemap-rule-tile/`、`scripts/verify-rule-tile.py`、`crates/me-editor/src/headless_canvas.rs`、`crates/me-editor/src/headless_canvas/rule_tile.rs` 和 `crates/me-editor/src/headless_canvas/rule_tile/ui.rs`。夹具含六个原创切片、五对稳定资产侧车、四象限缺口、同分探针、默认走廊、静态金瓦与一页图集描述。
+- 快速检查执行 `python -m py_compile scripts/verify-rule-tile.py`、`python scripts/verify-rule-tile.py --fixture-only` 和 `python scripts/check-arch.py`。对照 384 个纹理像素、20 个逻辑格、4 块、六条有序规则及资产 GUID 引用。使用仓库版本 RON 0.12.3 解析 9 份 RON／侧车文本，并用 Rust 语法解析检查三个修改的 Rust 文件。
+- 固定候选待合入后执行 `cargo build --locked --release -p me-editor -p me-player -p me-cli`，随后执行 `python scripts/verify-rule-tile.py --binary-dir target/release --candidate <提交>`。脚本记录三个构建身份和 SHA-256、同机 GPU／后端、原生进程退出码及 RT-01–12 回执。验证十个 RGBA 测点与全帧一致性、预览取消零块重上传、补擦与双轨撤销、场景保存重开、图集缺页回退、坏切片隔离及静态 TP-01–12／PL-01–07 回归。本地产物位于 `tmp/docs-artifacts/testing-batches/tilemap-rule-tile/`。
+- 金瓦书面验收为 `#FFD900`。风险是现有线性乘色 `0.85` 在 sRGB 输出端可能编码为 `#FFED00`。脚本保留资产乘色，记录同机 Editor／Player 和三种采样路径的实测值，并在已知色差成立时将书面真值标为失败。
+- 状态为待父任务固定候选验证，随父功能计数。物理鼠标跨窗捕获、中文 IME、混合 DPI 和窗口化呈现由独立原生桌面走查覆盖。

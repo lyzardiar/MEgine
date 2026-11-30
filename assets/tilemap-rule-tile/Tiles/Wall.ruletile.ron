@@ -1,0 +1,48 @@
+(
+    version: 1,
+    default_sprite_guid: ((154, 174, 13, 111, 13, 19, 72, 125, 159, 116, 13, 153, 196, 55, 1, 1)),
+    default_sprite_path: "assets/tilemap-rule-tile/Textures/RuleSwatches.png",
+    default_sprite_slice_id: 1,
+    tint: (1.0, 1.0, 1.0, 1.0),
+    default_collision: SolidCell,
+    match_group: "StoneWall",
+    next_rule_id: 7,
+    rules: [
+        (
+            id: 1, enabled: true,
+            neighbors: (DontCare, NotThis, DontCare, NotThis, NotThis, DontCare, NotThis, DontCare),
+            symmetry: Fixed, sprite_guid: None, sprite_path: "", sprite_slice_id: 6,
+            apply_symmetry_to_output: true, collision_override: None,
+        ),
+        (
+            id: 2, enabled: true,
+            neighbors: (DontCare, NotThis, DontCare, NotThis, NotThis, DontCare, NotThis, DontCare),
+            symmetry: Fixed, sprite_guid: None, sprite_path: "", sprite_slice_id: 5,
+            apply_symmetry_to_output: true, collision_override: None,
+        ),
+        (
+            id: 3, enabled: true,
+            neighbors: (DontCare, NotThis, DontCare, NotThis, This, DontCare, This, DontCare),
+            symmetry: Rotate90, sprite_guid: None, sprite_path: "", sprite_slice_id: 3,
+            apply_symmetry_to_output: true, collision_override: None,
+        ),
+        (
+            id: 4, enabled: true,
+            neighbors: (DontCare, NotThis, DontCare, This, This, DontCare, This, DontCare),
+            symmetry: Rotate90, sprite_guid: None, sprite_path: "", sprite_slice_id: 2,
+            apply_symmetry_to_output: true, collision_override: None,
+        ),
+        (
+            id: 5, enabled: true,
+            neighbors: (DontCare, This, NotThis, This, This, DontCare, This, DontCare),
+            symmetry: Rotate90, sprite_guid: None, sprite_path: "", sprite_slice_id: 4,
+            apply_symmetry_to_output: true, collision_override: None,
+        ),
+        (
+            id: 6, enabled: true,
+            neighbors: (This, This, This, This, This, This, This, This),
+            symmetry: Rotate90, sprite_guid: None, sprite_path: "", sprite_slice_id: 5,
+            apply_symmetry_to_output: true, collision_override: None,
+        ),
+    ],
+)

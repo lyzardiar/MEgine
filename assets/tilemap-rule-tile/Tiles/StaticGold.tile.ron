@@ -1,0 +1,8 @@
+(
+    version: 1,
+    sprite_guid: ((154, 174, 13, 111, 13, 19, 72, 125, 159, 116, 13, 153, 196, 55, 1, 1)),
+    sprite_slice_id: 1,
+    sprite_path: "assets/tilemap-rule-tile/Textures/RuleSwatches.png",
+    tint: (1.0, 0.85, 0.0, 1.0),
+    collision: None,
+)
