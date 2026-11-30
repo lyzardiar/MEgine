@@ -27,7 +27,7 @@ impl Drop for ArtifactDir {
 
 fn assert_zero_light_defaults(scene: &SceneAsset) {
     assert_eq!(scene.schema_version, SCENE_SCHEMA_VERSION);
-    assert!(scene.entities.iter().all(|record| record.light_2d.is_none() && record.shadow_caster_2d.is_none()
+    assert!(scene.entities.iter().all(|record| record.light_2d.is_none() && record.shadow_caster_2d.is_none() && record.particle_system_2d.is_none()
         && record.sprite.as_ref().is_none_or(|sprite| sprite.light_mode == LightMode2D::Lit)));
 }
 
@@ -212,8 +212,8 @@ fn actual_v11_script_scene_keeps_authoring_data_and_only_upgrades_on_save() {
     assert_eq!(std::fs::read(&bin).unwrap(), v11_bin);
     save_scene_ron(&ron, &scene).unwrap();
     save_scene_bin(&bin, &scene).unwrap();
-    assert!(std::fs::read(&bin).unwrap().starts_with(b"MSCENE12"));
-    assert!(std::fs::read_to_string(&ron).unwrap().contains("schema_version: 12"));
+    assert!(std::fs::read(&bin).unwrap().starts_with(SCENE_BIN_MAGIC));
+    assert!(std::fs::read_to_string(&ron).unwrap().contains(&format!("schema_version: {SCENE_SCHEMA_VERSION}")));
     assert_eq!(std::fs::read(&sidecar).unwrap(), meta_bytes);
     assert_eq!(load_scene_ron(&ron).unwrap(), scene);
     assert_eq!(load_scene_bin(&bin).unwrap(), scene);

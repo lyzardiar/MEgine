@@ -132,7 +132,7 @@ fn frozen_v5_archive_keeps_projected_canvas_fields() {
 #[test]
 fn scene_binary_rejects_unknown_headers_and_truncated_known_archives() {
     let path = std::env::temp_dir().join(format!("mengine-canvas-invalid-{}.mscene.bin", std::process::id()));
-    for header in [b"MSCENE03", b"MSCENE04", b"MSCENE05", b"MSCENE06", binary::SCENE_BIN_MAGIC_V7, binary::SCENE_BIN_MAGIC_V8, binary::SCENE_BIN_MAGIC_V9, binary::SCENE_BIN_MAGIC_V10, binary::SCENE_BIN_MAGIC_V11, SCENE_BIN_MAGIC, b"MSCENE99"] {
+    for header in [b"MSCENE03", b"MSCENE04", b"MSCENE05", b"MSCENE06", binary::SCENE_BIN_MAGIC_V7, binary::SCENE_BIN_MAGIC_V8, binary::SCENE_BIN_MAGIC_V9, binary::SCENE_BIN_MAGIC_V10, binary::SCENE_BIN_MAGIC_V11, binary::SCENE_BIN_MAGIC_V12, SCENE_BIN_MAGIC, b"MSCENE99"] {
         std::fs::write(&path, header).unwrap();
         assert!(matches!(load_scene_bin(&path), Err(SceneFormatError::Binary(_))));
     }

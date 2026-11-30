@@ -1,0 +1,160 @@
+use super::*;
+use me_asset::{AssetMeta, ImporterKind, SpriteKey};
+use me_base::AssetGuid;
+use me_render::{LightMode2D, ShadowShape2D};
+use me_vfx::{ParticleBurst, ParticleRuntime2D, ParticleSeed, ParticleShape, initialize_particle_simulation_2d};
+use std::path::PathBuf;
+
+const PARTICLE_RON: &str = r#"(
+    schema_version: 12, name: "Particles",
+    entities: [(
+        stable_id: 19, name: "Emitter", tag: "", parent_id: None,
+        translation: (0.0, 0.0, 0.0), rotation: (0.0, 0.0, 0.0, 1.0), scale: (1.0, 1.0, 1.0),
+        particle_system_2d: Some((
+            duration: 0.1, looping: false, rate_per_second: 0.0,
+            bursts: [(time_seconds: 0.0, count: 2)], max_particles: 3,
+            shape: Disk(inner_radius: 0.25, radius: 1.0), lifetime: (2.0, 2.0),
+            size_curve: [(t: 0.0, value: 1.0), (t: 1.0, value: 0.0)],
+            color_gradient: [(t: 0.0, value: (1.0, 0.0, 0.0, 1.0)), (t: 1.0, value: (0.0, 0.0, 1.0, 1.0))],
+            seed: Fixed(7),
+            sprite_guid: Some(((23, 23, 23, 23, 23, 23, 23, 23, 23, 23, 23, 23, 23, 23, 23, 23))),
+            sprite_path: "assets/Particles/Sheet.png", sprite_slice_id: 23,
+        )),
+    )],
+)"#;
+
+struct ArtifactDir(PathBuf);
+
+impl ArtifactDir {
+    fn new(case: &str) -> Self {
+        let path = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../tmp/docs-artifacts/subtask-a8117f50")
+            .join(format!("{case}-{}", std::process::id()));
+        std::fs::create_dir_all(&path).unwrap();
+        Self(path)
+    }
+
+    fn join(&self, name: &str) -> PathBuf { self.0.join(name) }
+}
+
+impl Drop for ArtifactDir {
+    fn drop(&mut self) { let _ = std::fs::remove_dir_all(&self.0); }
+}
+
+#[test]
+fn particle_scene_prefab_and_snapshot_restore_author_data_only() {
+    let dir = ArtifactDir::new("round-trip");
+    let ron = dir.join("Scene.mscene.ron");
+    let bin = dir.join("Scene.mscene.bin");
+    let meta = AssetMeta::for_path("assets/scenes/Scene.mscene.ron", ImporterKind::Scene);
+    let sidecar = AssetMeta::sidecar_path(&ron);
+    meta.write(&ron).unwrap();
+    let meta_bytes = std::fs::read(&sidecar).unwrap();
+    std::fs::write(&ron, PARTICLE_RON).unwrap();
+
+    let scene = load_scene_ron(&ron).unwrap();
+    let authored = scene.entities[0].particle_system_2d.as_ref().unwrap();
+    let sprite_key = SpriteKey { guid: authored.sprite_guid.unwrap(), slice_id: authored.sprite_slice_id };
+    assert_eq!(sprite_key, SpriteKey { guid: AssetGuid::from_bytes([23; 16]), slice_id: 23 });
+    assert_eq!(authored.sprite_path, "assets/Particles/Sheet.png");
+    assert_eq!(authored.shape, ParticleShape::Disk { inner_radius: 0.25, radius: 1.0 });
+    assert_eq!(authored.bursts, [ParticleBurst { time_seconds: 0.0, count: 2 }]);
+    assert_eq!(authored.seed, ParticleSeed::Fixed(7));
+    assert_eq!(authored.acceleration, [0.0; 2]);
+    assert!(authored.play_on_awake);
+
+    let mut world = World::new();
+    world.init_resource::<me_app::Time>();
+    let entity = try_restore_scene_snapshot(&mut world, &scene).unwrap()[&19];
+    initialize_particle_simulation_2d(&mut world).unwrap();
+    let mut runtime = world.resource_mut::<ParticleRuntime2D>();
+    runtime.simulation_mut().step();
+    assert_eq!(runtime.simulation().stats(entity.to_bits()).unwrap().alive, 2);
+    let snapshot = capture_scene_snapshot(&mut world, "Particles");
+    let document = capture_scene_document(&mut world, "Particles");
+    assert_eq!(document, scene);
+    assert_eq!(snapshot.entities[0].particle_system_2d.as_ref(), Some(authored));
+
+    let prefab = PrefabAsset { schema_version: snapshot.schema_version, name: "Emitter".into(), entities: snapshot.entities.clone() };
+    let prefab: PrefabAsset = ron::from_str(&ron::to_string(&prefab).unwrap()).unwrap();
+    let mut prefab_world = World::new();
+    let instance = instantiate_prefab(&mut prefab_world, &prefab, Vec3::X, &[])[0];
+    assert_eq!(prefab_world.get::<SerializedParticleSystem2D>(instance), Some(authored));
+    assert_eq!(prefab_world.get::<LocalTransform>(instance).unwrap().translation, [1.0, 0.0, 0.0]);
+    assert!(!prefab_world.contains_resource::<ParticleRuntime2D>());
+
+    let restored = try_restore_scene_snapshot(&mut world, &snapshot).unwrap()[&entity.to_bits()];
+    assert_eq!(world.get::<SerializedParticleSystem2D>(restored), Some(authored));
+    assert!(!world.contains_resource::<ParticleRuntime2D>());
+    initialize_particle_simulation_2d(&mut world).unwrap();
+    assert_eq!(world.resource::<ParticleRuntime2D>().simulation().stats(restored.to_bits()).unwrap().alive, 0);
+
+    save_scene_ron(&ron, &document).unwrap();
+    save_scene_bin(&bin, &document).unwrap();
+    assert!(std::fs::read(&bin).unwrap().starts_with(SCENE_BIN_MAGIC));
+    assert_eq!(load_scene_ron(&ron).unwrap(), scene);
+    assert_eq!(load_scene_bin(&bin).unwrap(), scene);
+    assert_eq!(std::fs::read(&sidecar).unwrap(), meta_bytes);
+    assert_eq!(AssetMeta::read(&ron, "assets/scenes/Scene.mscene.ron", ImporterKind::Scene).unwrap().guid, meta.guid);
+}
+
+#[test]
+fn particle_invalid_authored_ron_loads_inactive_and_rejects_writes_and_prefabs() {
+    let dir = ArtifactDir::new("invalid");
+    let path = dir.join("Invalid.mscene.ron");
+    let text = PARTICLE_RON.replace("duration: 0.1", "duration: 0.0");
+    std::fs::write(&path, &text).unwrap();
+    let scene = load_scene_ron(&path).unwrap();
+    let error = save_scene_ron(&path, &scene).unwrap_err();
+    assert!(matches!(error, SceneFormatError::InvalidParticleSettings { entity: 19, name, source } if name == "Emitter" && source.field == "duration"));
+    assert_eq!(std::fs::read_to_string(&path).unwrap(), text);
+    let bin = dir.join("Invalid.mscene.bin");
+    assert!(save_scene_bin(&bin, &scene).is_err());
+    assert!(!bin.exists());
+
+    let mut world = World::new();
+    world.init_resource::<me_app::Time>();
+    let valid: SceneAsset = ron::from_str(PARTICLE_RON).unwrap();
+    let existing = try_restore_scene_snapshot(&mut world, &valid).unwrap()[&19];
+    initialize_particle_simulation_2d(&mut world).unwrap();
+    let mut prefab = PrefabAsset { schema_version: scene.schema_version, name: "Invalid".into(), entities: valid.entities };
+    prefab.entities.extend(scene.entities.iter().cloned().map(|mut record| { record.stable_id = 20; record }));
+    assert!(instantiate_prefab(&mut world, &prefab, Vec3::ZERO, &[]).is_empty());
+    assert_eq!(world.query_filtered::<Entity, With<LocalTransform>>().iter(&world).count(), 1);
+    assert!(world.get::<LocalTransform>(existing).is_some());
+    assert!(world.contains_resource::<ParticleRuntime2D>());
+
+    let emitter = try_restore_scene_snapshot(&mut world, &scene).unwrap()[&19];
+    assert_eq!(world.get::<SerializedParticleSystem2D>(emitter).unwrap().duration, 0.0);
+    initialize_particle_simulation_2d(&mut world).unwrap();
+    let mut runtime = world.resource_mut::<ParticleRuntime2D>();
+    runtime.simulation_mut().step();
+    let emitter = runtime.simulation().emitter(emitter.to_bits()).unwrap();
+    assert!(matches!(emitter.diagnostic, Some(me_vfx::ParticleDiagnostic2D::InvalidParameters(err)) if err.field == "duration"));
+    assert_eq!(emitter.stats.alive, 0);
+}
+
+#[test]
+fn particle_schema_reads_actual_v12_lights_sprite_and_tilemap() {
+    // 4b1d2a4 wrote this archive from Main and the Grid/SeamWall records of TilemapSeam.
+    let root = Path::new(env!("CARGO_MANIFEST_DIR"));
+    let source = root.join("../../assets/lighting-2d-mvp/scenes");
+    let mut expected = load_scene_ron(&source.join("Main.mscene.ron")).unwrap();
+    let layer = load_scene_ron(&source.join("TilemapSeam.mscene.ron")).unwrap();
+    for mut record in layer.entities.into_iter().filter(|record| record.grid_2d.is_some() || record.tilemap.is_some()) {
+        record.stable_id += 100;
+        record.parent_id = record.parent_id.map(|id| id + 100);
+        if let Some(tilemap) = &mut record.tilemap { tilemap.light_mode = LightMode2D::Unlit; }
+        expected.entities.push(record);
+    }
+    let path = root.join("tests/fixtures/legacy-v12.bin");
+    let bytes = std::fs::read(&path).unwrap();
+    assert!(bytes.starts_with(b"MSCENE12"));
+    let scene = load_scene_bin(&path).unwrap();
+    assert_eq!(scene, expected);
+    assert_eq!(std::fs::read(&path).unwrap(), bytes);
+    assert!(scene.entities.iter().all(|record| record.particle_system_2d.is_none()));
+    assert!(scene.entities.iter().any(|record| record.light_2d.is_some()));
+    assert!(scene.entities.iter().any(|record| matches!(record.shadow_caster_2d.as_ref().map(|caster| &caster.shape), Some(ShadowShape2D::TilemapSolidCells))));
+    assert!(scene.entities.iter().any(|record| record.sprite.as_ref().is_some_and(|sprite| sprite.light_mode == LightMode2D::Unlit)));
+    assert!(scene.entities.iter().any(|record| record.tilemap.as_ref().is_some_and(|map| map.light_mode == LightMode2D::Unlit)));
+}

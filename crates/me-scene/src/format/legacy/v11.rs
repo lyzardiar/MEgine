@@ -15,7 +15,7 @@ use me_script::model::{ScriptEntityRef, ScriptFieldEntry, ScriptFieldValue, Scri
 use rkyv::{Archive, Deserialize};
 
 #[derive(Archive, Deserialize)]
-struct SlotV11 {
+pub(super) struct SlotV11 {
     slot_id: u32,
     enabled: bool,
     script_guid: Option<AssetGuid>,
@@ -134,7 +134,7 @@ impl From<EntityV11> for EntityRecord {
             grid_2d: entity.grid_2d.map(Into::into), tilemap: entity.tilemap.map(Into::into),
             ui_rect_mask_2d: entity.ui_rect_mask_2d.map(Into::into), ui_scroll_rect: entity.ui_scroll_rect.map(Into::into), ui_input_field: entity.ui_input_field.map(Into::into),
             scripts: entity.scripts.into_iter().map(Into::into).collect(), scripts_next_slot_id: entity.scripts_next_slot_id,
-            light_2d: None, shadow_caster_2d: None,
+            light_2d: None, shadow_caster_2d: None, particle_system_2d: None,
         }
     }
 }
