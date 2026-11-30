@@ -7,6 +7,7 @@
 pub mod id;
 pub mod pod_ring;
 pub mod reflect;
+pub mod shadow_2d;
 pub mod sprite_geometry;
 pub mod telemetry;
 
