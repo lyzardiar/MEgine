@@ -17,7 +17,10 @@ pub(crate) fn is_scene_document(path: &Path) -> bool {
 
 impl EditorState {
     pub fn select_entity(&mut self, entity: Option<me_ecs::Entity>, app: &App) {
-        if self.selected != entity { crate::inspector_particle_2d::on_selection(self); }
+        if self.selected != entity {
+            crate::inspector_particle_2d::on_selection(self);
+            crate::lighting_2d_input::clear_selection(self);
+        }
         if self.selected != entity && !self.inspector_locked {
             self.insp_scroll = 0.0;
             self.script_ui.reveal.set(None);
@@ -113,6 +116,7 @@ impl EditorState {
         app.world.insert_resource(me_ui_bridge::CanvasRuntime::default());
         self.scene_dirty = false;
         self.scene_is_2d = false;
+        crate::lighting_2d_input::reset_document(self);
         self.scene_is_iso = false;
         self.rect_tool = false;
         self.canvas_controls = Default::default();

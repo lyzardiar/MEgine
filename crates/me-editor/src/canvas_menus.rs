@@ -11,6 +11,7 @@ pub(crate) fn sprite_menu(playing: bool) -> MenuEntry {
         item_ex("CreateTilemapBtn", Some(ic::LAYOUT_GRID), "Tilemap", "", !playing, false)];
     entries.push(crate::particle_2d_ops::creation_entry(playing));
     entries.extend(crate::physics_2d::creation_entries(playing));
+    entries.push(item("Create_ShadowCaster2D", Some(ic::SQUARE), "Shadow Caster 2D", ""));
     submenu("go-2d", Some(ic::IMAGE), "2D Object", entries)
 }
 
@@ -37,9 +38,10 @@ pub(crate) fn camera_menu() -> MenuEntry {
     ])
 }
 
-pub(crate) fn scene_create_entries(playing: bool) -> Vec<MenuEntry> {
+pub(crate) fn scene_create_entries(playing: bool, is_2d: bool) -> Vec<MenuEntry> {
     let mut entries = crate::context_menus::create_3d_object_entries();
     entries.extend([MenuEntry::Separator, sprite_menu(playing), camera_menu(), ui_menu()]);
+    if is_2d { entries.push(submenu("scene-create-light", Some(ic::SUN), "Light", crate::context_menus::create_light_entries())); }
     entries
 }
 
@@ -52,7 +54,11 @@ pub(crate) fn component_entries(app: &App, entity: Option<Entity>, enabled: bool
         item_ex(kind.add_id(), Some(kind.icon()), kind.title(), if added { "Already added" } else { "" }, enabled && !added, false)
     };
     [
-        submenu("comp-render-2d", Some(ic::IMAGE), "Rendering 2D", vec![entry("Sprite Renderer", "Add2D_Sprite", ic::IMAGE)]),
+        submenu("comp-render-2d", Some(ic::IMAGE), "Rendering 2D", {
+            let mut entries = vec![entry("Sprite Renderer", "Add2D_Sprite", ic::IMAGE)];
+            entries.extend(crate::lighting_2d_actions::component_entries(&app.world, entity));
+            entries
+        }),
         submenu("comp-ui", Some(ic::LAYOUT_GRID), "UI", vec![
             entry("Canvas", "Add2D_Canvas", ic::LAYOUT_GRID), entry("Image", "Add2D_Image", ic::IMAGE),
             entry("Text", "Add2D_Text", ic::FILE_TEXT), entry("Button", "Add2D_Button", ic::MOUSE_POINTER_2),

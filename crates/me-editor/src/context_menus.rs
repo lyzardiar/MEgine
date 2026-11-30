@@ -34,6 +34,9 @@ pub fn create_light_entries() -> Vec<MenuEntry> {
         item("CreateDirLightBtn", Some(ic::SUN), "Directional Light", ""),
         item("CreateLightBtn", Some(ic::LIGHTBULB), "Point Light", ""),
         item("CreateSpotLightBtn", Some(ic::SPARKLES), "Spot Light", ""),
+        MenuEntry::Separator,
+        item("Create_GlobalLight2D", Some(ic::GLOBE), "Global Light 2D", ""),
+        item("Create_PointLight2D", Some(ic::LIGHTBULB), "Point Light 2D", ""),
     ]
 }
 
@@ -184,7 +187,7 @@ pub fn build_scene_context_menu(app: &App, state: &EditorState) -> Vec<MenuEntry
         item_ex("MoveToViewBtn", Some(ic::LOCATE_FIXED), "Move Selected To View", "Ctrl+Alt+F", has_sel, false),
         item_ex("AlignWithViewBtn", Some(ic::COMPASS), "Align Selected With View", "Ctrl+Shift+F", has_sel, false),
         MenuEntry::Separator,
-        submenu("scene-create", Some(ic::PLUS), "Create Object Here", crate::canvas_menus::scene_create_entries(state.is_playing)),
+        submenu("scene-create", Some(ic::PLUS), "Create Object Here", crate::canvas_menus::scene_create_entries(state.is_playing, state.scene_is_2d)),
         submenu("scene-shading", Some(ic::SUN), "Shading Mode", shading_mode_entries(debug)),
         MenuEntry::Separator,
         item_ex("HierDupBtn", Some(ic::COPY), "Duplicate", "Ctrl+D", has_sel, false),

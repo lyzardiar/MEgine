@@ -82,6 +82,7 @@ struct HierNode {
     active: bool,
     type_tags: &'static str,
     badge: Option<(String, [f32; 4])>,
+    lighting_badges: crate::lighting_2d_panel::Badges,
     controls: Vec<(&'static str, [u32; 3])>,
     children: Vec<Entity>,
 }
@@ -132,6 +133,10 @@ fn build_hierarchy_section(tree: &mut UiTree, app: &mut App, state: &EditorState
             (ic::VIDEO, pk::IC_CAMERA, "camera camera2d")
         } else if cam.is_some() {
             (ic::VIDEO, pk::IC_CAMERA, "camera")
+        } else if let Some(light) = app.world.get::<me_render::Light2D>(e) {
+            let (glyph, mut color) = crate::lighting_2d_actions::light_icon(light.kind);
+            if !light.enabled { color[3] = 0.48; }
+            (glyph, color, "light light2d")
         } else if let Some(icon) = canvas_icon(app, e) {
             icon
         } else if sun {
@@ -155,6 +160,8 @@ fn build_hierarchy_section(tree: &mut UiTree, app: &mut App, state: &EditorState
                 _ => ic::HEXAGON,
             };
             (g, pk::IC_MESH, "mesh renderer")
+        } else if app.world.get::<me_render::ShadowCaster2D>(e).is_some() {
+            (ic::SQUARE, pk::IC_CANVAS, "shadow caster2d")
         } else {
             (ic::BOX, pk::IC_NODE, "empty")
         };
@@ -163,7 +170,8 @@ fn build_hierarchy_section(tree: &mut UiTree, app: &mut App, state: &EditorState
             Some((format!("{layer}:{}", sprite.order_in_layer), pk::DIM))
         } else if type_tags == "camera camera2d" { Some(("2D".into(), pk::DIM)) }
         else { crate::canvas_binding_ui::badge(&app.world, e) };
-        nodes.insert(e, HierNode { name, icon, color, active, type_tags, badge, controls: crate::inspector_canvas_controls::badges(&app.world, e), children: Vec::new() });
+        let lighting_badges = crate::lighting_2d_panel::hierarchy_badges(app, state, e, active);
+        nodes.insert(e, HierNode { name, icon, color, active, type_tags, badge, lighting_badges, controls: crate::inspector_canvas_controls::badges(&app.world, e), children: Vec::new() });
         match app.world.get::<ParentEntity>(e) {
             Some(p) => parent_of.push((e, p.0)),
             None => roots.push(e),
@@ -431,7 +439,8 @@ fn build_entity_row(
         let t = kit::text_grow(tree, format!("{id}::lbl"), &n.name, 12.5, lbl_col, FontKind::Sans);
         tree.add_child(r, t);
         for &(name, colors) in &n.controls { crate::inspector_canvas_controls::badge(tree, r, &id, name, colors); }
-        if let Some((badge, color)) = &n.badge {
+        crate::lighting_2d_panel::draw_hierarchy_badges(tree, r, &id, &n.lighting_badges);
+        if n.lighting_badges.iter().all(Option::is_none) && let Some((badge, color)) = &n.badge {
             let badge = kit::text(tree, format!("{id}::badge"), badge, 10.5, *color, FontKind::Mono, None);
             tree.add_child(r, badge);
         }

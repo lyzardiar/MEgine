@@ -82,7 +82,7 @@ pub(crate) fn focus(state: &mut EditorState, app: &mut App) -> bool {
     true
 }
 
-fn screen_at(state: &EditorState, point: Vec3, viewport: UiRect) -> Vec2 {
+pub(crate) fn screen_at(state: &EditorState, point: Vec3, viewport: UiRect) -> Vec2 {
     let relative = point - state.cam_target;
     let scale = viewport.height / ortho_height(state);
     Vec2::new(viewport.x + viewport.width * 0.5 + relative.x * scale, viewport.y + viewport.height * 0.5 - relative.y * scale)

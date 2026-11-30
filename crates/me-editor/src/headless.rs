@@ -378,6 +378,7 @@ pub fn run_capture_editor(out_path: &Path, args: &[String]) {
         let render_views: Vec<_> = [s0.as_ref(), s1.as_ref(), s2.as_ref()].into_iter().enumerate()
             .filter_map(|(id, slot)| slot.map(|(scene, w, h)| (id as u32, scene, *w, *h))).collect();
         let stats = compositor.render_frame(&render_views, ov, editor_state.game_show_gizmos, &paint, &target.view, [width, height]);
+        editor_state.lighting_stats = compositor.lighting_stats;
         if needs_stats && stats.is_some() {
             app.world.insert_resource(crate::compositor::GameFrameStats(stats));
             needs_stats = false;

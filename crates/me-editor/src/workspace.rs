@@ -71,6 +71,7 @@ pub fn build_editor_ui_tree(
     };
 
     let work_w = (width - act_offset).max(320.0);
+    state.lighting_game_tooltip.set(None);
     build_dock_area(&mut tree, body, app, state, [act_offset, TITLE_H], work_w, body_h);
     tree.add_child(root, body);
 
@@ -97,6 +98,7 @@ pub fn build_editor_ui_tree(
     crate::inspector_panel::script_input::register_tab_order(&mut tree, state);
     if crate::inspector_panel::script_console::place_inspector_reveal(&mut tree, state) { tree.compute_layout(width, height); }
     crate::insp_widgets::finalize_sliders(&mut tree);
+    if let Some(rect) = find_rect(&tree, "scene_view") { state.lighting_view_origin.set([rect.x, rect.y]); }
     crate::physics_2d::register_focus(&mut tree, app, state);
     let mut tab_order = state.canvas_tab_order.borrow_mut();
     let (viewport, fields) = &mut *tab_order;
@@ -110,7 +112,8 @@ pub fn build_editor_ui_tree(
             if !settings && matches!(node.kind, WidgetKind::Button { .. }) && (canvas::is_field(&node.name) || canvas::CHECKS.contains(&node.name.as_str())) {
                 return Some((node.name.clone(), node.computed_rect));
             }
-            let field = node.name.strip_prefix("CanvasEdit_").filter(|name| !name.contains("::"))?;
+            let field = node.name.strip_prefix("CanvasEdit_").or_else(|| crate::lighting_2d_actions::input_id(&node.name)).filter(|name| !name.contains("::"))?;
+            if field.starts_with("Lighting2dIntensity@") { return None; }
             if matches!(node.kind, WidgetKind::Panel) && (field.starts_with("Layout") || field.starts_with("Rect") || field.starts_with("Anchor")) { return None; }
             if settings != field.starts_with("P2_Gravity_") { return None; }
             Some((field.to_owned(), node.computed_rect))
@@ -130,9 +133,10 @@ pub fn build_editor_ui_tree(
     if state.open_menu != OpenMenu::None {
         attach_active_popover(&mut tree, root, app, state, width, height);
     }
+    let lighting_tooltip = state.open_menu == OpenMenu::None && crate::lighting_2d_panel::attach_tooltip(&mut tree, root, app, state, width, height);
     let palette_tooltip = crate::tile_palette::attach_tooltip(&mut tree, root, state, [width, height]);
     let canvas_tooltip = crate::inspector_canvas_controls::attach_tooltip(&mut tree, root, app, state, [width, height]);
-    if crate::tool_state::frame_debugger_panel::attach_tooltip(&mut tree, root, state, [width, height]) || palette_tooltip || canvas_tooltip
+    if crate::tool_state::frame_debugger_panel::attach_tooltip(&mut tree, root, state, [width, height]) || palette_tooltip || canvas_tooltip || lighting_tooltip
         || state.open_menu != OpenMenu::None || state.anim2d.slice_picker || state.anim2d.preview.is_some()
     {
         tree.compute_layout(width, height);
