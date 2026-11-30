@@ -82,6 +82,7 @@ struct HierNode {
     active: bool,
     type_tags: &'static str,
     badge: Option<(String, [f32; 4])>,
+    controls: Vec<(&'static str, [u32; 3])>,
     children: Vec<Entity>,
 }
 
@@ -162,7 +163,7 @@ fn build_hierarchy_section(tree: &mut UiTree, app: &mut App, state: &EditorState
             Some((format!("{layer}:{}", sprite.order_in_layer), pk::DIM))
         } else if type_tags == "camera camera2d" { Some(("2D".into(), pk::DIM)) }
         else { crate::canvas_binding_ui::badge(&app.world, e) };
-        nodes.insert(e, HierNode { name, icon, color, active, type_tags, badge, children: Vec::new() });
+        nodes.insert(e, HierNode { name, icon, color, active, type_tags, badge, controls: crate::inspector_canvas_controls::badges(&app.world, e), children: Vec::new() });
         match app.world.get::<ParentEntity>(e) {
             Some(p) => parent_of.push((e, p.0)),
             None => roots.push(e),
@@ -425,6 +426,7 @@ fn build_entity_row(
         };
         let t = kit::text_grow(tree, format!("{id}::lbl"), &n.name, 12.5, lbl_col, FontKind::Sans);
         tree.add_child(r, t);
+        for &(name, colors) in &n.controls { crate::inspector_canvas_controls::badge(tree, r, &id, name, colors); }
         if let Some((badge, color)) = &n.badge {
             let badge = kit::text(tree, format!("{id}::badge"), badge, 10.5, *color, FontKind::Mono, None);
             tree.add_child(r, badge);

@@ -2661,3 +2661,9 @@ Windows RX 6800 XT／Vulkan，动画抓图目标为 sRGB、DPI 1。证据位于 
 | 兼容性与门禁 | 新 Player 以 `--frames 15` 打开两份候选 `MSCENE07` 二进制，分别与原 RON 的 320×180 RGBA 完全一致。架构门禁、Git 差异及资产元数据门禁通过，另核对两对原创 RON 夹具的 `.meta`、Scene Importer 和原 GUID。 |
 
 证据汇总 `tmp/docs-artifacts/testing-batches/canvas-auto-layout/task_ef8c85c1/receipt.md`。最终双端运行位于 `tmp/task-ef8c85c1-integration/tmp/docs-artifacts/testing-batches/canvas-auto-layout/14be9b432b0d4625a130ea00b51443bf/`。GPU 为 RX 6800 XT／Vulkan。定向离屏已完成。原生窗口拖拽、物理键鼠、跨屏 DPI 及其他显卡待批次验证。
+
+### 待批次验证 · Canvas 控件制作工具（subtask_713ada28）
+
+- 范围为 `crates/me-editor/src/` 的 Canvas 创建、Hierarchy 徽章、Inspector、Scene 2D 裁剪和撤销接线。依赖场景 Canvas 控件模型、共享 Canvas 运行时和其平台按键接口。
+- 单任务快检使用 `cargo check --locked -p me-editor --message-format=short`、`python scripts/check-arch.py`、`cargo test --locked -q -p me-editor canvas_control_editor` 和 `cargo test --locked -q -p me-editor ghost_disjoint_fragments`。定向用例走生产菜单与指针路由，覆盖模板色、命中、恢复、滚动换算及单步撤销。
+- 集成后在 1600×900、1024×720、880×640 和 200 px Inspector 下验证四处创建入口、键盘遍历、跨 Canvas 拒绝、引用拾取／拖放、Reset／Remove、Top／Center／Bottom、滚动轴越界夹紧及 Play 态配置；在 Scene 2D 检查嵌套／旋转裁剪、25% 透视层、溢出量及自动布局 Guides 共存。风险集中在投影模式混合与实际主题可读性。状态为**待集成批次验证**。

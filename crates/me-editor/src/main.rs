@@ -8,6 +8,8 @@ mod asset_db;
 mod asset_import;
 mod canvas_binding_ui;
 mod canvas_color;
+mod canvas_clip_gizmos;
+mod canvas_clip_ghost;
 mod canvas_layout_actions;
 mod canvas_layout_ui;
 mod canvas_menus;
@@ -33,6 +35,8 @@ mod inspector_actions;
 mod inspector_2d;
 mod inspector_anim2d;
 mod inspector_2d_actions;
+mod inspector_canvas_controls;
+mod inspector_canvas_control_actions;
 mod inspector_components;
 mod inspector_panel;
 mod keyboard;
@@ -433,6 +437,8 @@ impl ApplicationHandler for NativeEditorRunner {
         match event {
             WindowEvent::CloseRequested => event_loop.exit(),
             WindowEvent::Focused(false) => {
+                self.controls.cancel_canvas_drag(&mut self.editor_state, &mut self.app);
+                if crate::color_picker::finish_input_color_drag(&mut self.app, &mut self.editor_state, false) { self.controls.active_drag = None; }
                 self.controls.cancel_sprite_asset_drag(&mut self.editor_state);
                 self.editor_state.release_game_input();
                 self.editor_state.flush_game_pointer(&mut self.app);

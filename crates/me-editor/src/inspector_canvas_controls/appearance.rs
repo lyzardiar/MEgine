@@ -1,0 +1,105 @@
+use super::*;
+
+pub(crate) fn badges(world: &World, e: Entity) -> Vec<(&'static str, [u32; 3])> {
+    let warning = [0x3B2E1AFF, 0xD29922FF, 0xF2CC60FF];
+    let mut out = Vec::new();
+    if let Some(mask) = world.get::<RectMask2D>(e) {
+        out.push(("Mask", if mask.enabled { [0x193226FF, 0x3FB950FF, 0x7EE787FF] } else { [0x23272EFF, 0x4B5263FF, 0x7F8796FF] }));
+    }
+    if world.get::<ScrollRect>(e).is_some() {
+        out.push(if Slot::ScrollContent.resolve(world, e).is_ok() { ("Scroll", [0x1A2E44FF, 0x61AFEFFF, 0x79C0FFFF]) } else { ("!Scroll", warning) });
+    }
+    if world.get::<UiInputField>(e).is_some() {
+        out.push(if Slot::InputText.resolve(world, e).is_ok() { ("Input", [0x2B2144FF, 0xA371F7FF, 0xD2A8FFFF]) } else { ("!Input", warning) });
+    }
+    out
+}
+
+pub(crate) fn badge(tree: &mut UiTree, row: UiNodeId, id: &str, text: &str, colors: [u32; 3]) {
+    let [fill_color, border_color, text_color] = colors.map(rgba);
+    let node = kit::text(tree, format!("{id}::Badge::{text}"), text, 10.0, text_color, FontKind::Mono, Some(kit::measure(text, 10.0, FontKind::Mono) + 8.0));
+    tree.set_style(node, UiStyle { height: Some(15.0), fill_color, border_color, border_width: 1.0, corner_radius: 5.0,
+        text_align: me_ui::TextAlign::Center, ..tree.get(node).unwrap().style });
+    tree.add_child(row, node);
+}
+
+#[derive(Default)]
+pub(crate) struct ControlUi {
+    pub mask_drag_side: Option<usize>,
+    pub flash: Option<(Entity, String, std::time::Instant)>,
+    pub show_password: Option<Entity>,
+    pub focus: Option<String>,
+    pub frame: std::cell::RefCell<Option<me_ui_bridge::CanvasFrame>>,
+    pub color_drag: Option<(Entity, crate::canvas_color::CanvasColor, [f32; 4])>,
+    pub orders: std::collections::HashMap<Entity, [Control; 3]>,
+}
+
+impl ControlUi {
+    pub fn order(&self, entity: Entity) -> [Control; 3] { self.orders.get(&entity).copied().unwrap_or(Control::ALL) }
+}
+
+pub(super) fn highlight_check(tree: &mut UiTree, state: &EditorState, id: &str) {
+    if state.canvas_controls.focus.as_deref() != Some(id) { return; }
+    let widget = tree.iter().find(|(_, node)| node.name == id).map(|(widget, _)| widget);
+    if let Some(widget) = widget {
+        tree.set_style(widget, UiStyle { border_width: 2.0, border_color: pk::HI, ..tree.get(widget).unwrap().style });
+    }
+}
+
+pub(super) fn wrap_caption(text: &str, width: f32) -> String {
+    let mut output = String::new();
+    for (i, paragraph) in text.split('\n').enumerate() {
+        if i > 0 { output.push('\n'); }
+        let mut line = String::new();
+        for word in paragraph.split_whitespace() {
+            if !line.is_empty() {
+                if kit::measure(&format!("{line} {word}"), 11.0, FontKind::Sans) + 3.0 > width {
+                    output.push_str(&line);
+                    output.push('\n');
+                    line.clear();
+                } else { line.push(' '); }
+            }
+            line.push_str(word);
+        }
+        output.push_str(&line);
+    }
+    output
+}
+
+pub(super) fn constraint_column(tree: &mut UiTree, row: UiNodeId, label: &str, weight: f32) -> UiNodeId {
+    let group = tree.spawn(format!("InputConstraints::{label}"), WidgetKind::Panel, UiStyle {
+        width: Some(0.0), flex_grow: weight, gap: 2.0, ..Default::default()
+    });
+    let caption = kit::text(tree, format!("InputConstraints::{label}::caption"), label, 11.0, pk::MUTED, FontKind::Sans, None);
+    tree.add_child(group, caption);
+    let controls = kit::row(tree, format!("InputConstraints::{label}::row"), 24.0, 0.0, [0.0; 2]);
+    tree.add_child(group, controls);
+    tree.add_child(row, group);
+    controls
+}
+
+pub(crate) fn attach_tooltip(tree: &mut UiTree, root: UiNodeId, app: &App, state: &EditorState, [w, h]: [f32; 2]) -> bool {
+    if state.open_menu != OpenMenu::None { return false; }
+    let id = state.hovered.as_str();
+    let tip = if id == "Btn_SceneToggleMaskClip" {
+        "Mask Clip · Toggle 25% overflow preview".into()
+    } else {
+        let Some((slot, owner)) = actions::slot_by_id(id).zip(state.inspected_entity()) else { return false; };
+        if let Some(target) = state.hier_drag_entity {
+            let Err(reason) = actions::validate(&app.world, owner, slot, target) else { return false; };
+            reason.into()
+        } else {
+            let Some(target) = slot.binding(&app.world, owner).and_then(|binding| binding.resolve(&app.world)) else { return false; };
+            actions::path(&app.world, target)
+        }
+    };
+    let Some(anchor) = crate::workspace::find_rect(tree, id) else { return false; };
+    let width = (kit::measure(&tip, 11.0, FontKind::Sans) + 14.0).clamp(20.0, (w - 8.0).max(20.0));
+    let x = anchor.x.clamp(4.0, (w - width - 4.0).max(4.0));
+    let y = if anchor.y + anchor.height + 26.0 < h { anchor.y + anchor.height + 3.0 } else { (anchor.y - 25.0).max(0.0) };
+    let node = kit::text(tree, "CanvasControls::Tooltip", &tip, 11.0, pk::HI, FontKind::Sans, Some(width));
+    tree.set_style(node, UiStyle { absolute_pos: Some([x, y]), popup: true, height: Some(22.0), padding: 5.0, fill_color: pk::INPUT,
+        border_color: pk::INPUT_BORDER, border_width: 1.0, corner_radius: 4.0, ..tree.get(node).unwrap().style });
+    tree.add_child(root, node);
+    true
+}

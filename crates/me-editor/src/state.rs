@@ -65,6 +65,8 @@ pub struct EditorState {
     pub dock_leaf_rects: RefCell<Vec<(String, UiRect)>>,
     pub dock_split_rects: RefCell<Vec<(String, SplitAxis, UiRect)>>,
     pub(crate) physics_ui: crate::physics_2d::PhysicsUi,
+    pub(crate) scene_mask_clip: bool,
+    pub(crate) canvas_controls: crate::inspector_canvas_controls::ControlUi,
     pub(crate) canvas_tab_order: RefCell<(UiRect, Vec<(String, UiRect)>)>,
     pub context_dock_target: Option<(String, usize)>,
 
@@ -268,6 +270,8 @@ impl EditorState {
             dock_leaf_rects: RefCell::new(Vec::new()),
             dock_split_rects: RefCell::new(Vec::new()),
             physics_ui: Default::default(),
+            scene_mask_clip: true,
+            canvas_controls: Default::default(),
             canvas_tab_order: RefCell::default(),
             context_dock_target: None,
             selected: None,

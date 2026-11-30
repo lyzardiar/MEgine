@@ -103,6 +103,7 @@ impl EditorState {
         self.scene_is_2d = false;
         self.scene_is_iso = false;
         self.rect_tool = false;
+        self.canvas_controls = Default::default();
         self.hidden_entities.clear();
         self.locked_entities.clear();
         self.collapsed_nodes.clear();

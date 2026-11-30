@@ -1,0 +1,246 @@
+use super::*;
+use crate::controls::{EditorInputController, hover_name};
+use crate::keyboard::EditorKeyInput;
+use crate::workspace::{build_editor_ui_tree, find_rect};
+use me_scene::{CanvasEntityBinding, UiCanvas, UiImage};
+use me_ui::{UiRect, UiStyle, UiTree, WidgetKind};
+use winit::event::{ElementState, MouseButton};
+use winit::keyboard::{KeyCode, ModifiersState};
+
+struct Editor { app: App, state: EditorState, ctrl: EditorInputController }
+
+impl Editor {
+    fn new() -> Self {
+        let mut app = crate::build_editor_app(true);
+        let mut state = EditorState::default();
+        state.apply_layout(crate::state::EditorLayout::Default);
+        state.new_2d_scene(&mut app);
+        Self { app, state, ctrl: EditorInputController::default() }
+    }
+
+    fn tree(&mut self) -> UiTree { build_editor_ui_tree(&crate::theme_ext::build_ide_theme(), &mut self.app, &self.state, 1600.0, 900.0) }
+
+    fn mouse(&mut self, name: &str, button: MouseButton) {
+        let mut tree = self.tree();
+        let mut rect = find_rect(&tree, name).unwrap_or_else(|| panic!("missing {name}"));
+        if let Some(body) = find_rect(&tree, "InspectorBody") {
+            let y = rect.y + rect.height * 0.5;
+            let in_inspector = rect.x >= body.x && rect.x + rect.width <= body.x + body.width && self.state.open_menu == OpenMenu::None;
+            if in_inspector && y > body.y + body.height - 4.0 {
+                self.state.insp_scroll += y - body.y - body.height * 0.5;
+                tree = self.tree();
+                rect = find_rect(&tree, name).unwrap();
+            }
+        }
+        let [x, y] = center(rect);
+        assert_eq!(hover_name(&tree, x, y), name, "center of {name}");
+        self.ctrl.handle_cursor_moved(x, y, Some(&tree), &mut self.state, &mut self.app);
+        for action in [ElementState::Pressed, ElementState::Released] {
+            self.ctrl.handle_mouse_button(button, action, &tree, &mut self.state, &mut self.app, None);
+        }
+    }
+
+    fn click(&mut self, name: &str) { self.mouse(name, MouseButton::Left); }
+    fn select(&mut self, e: Entity) { self.state.select_entity(Some(e), &self.app); }
+    fn command(&mut self, name: &str) { assert!(crate::control_actions::handle_unity_command(name, &mut self.state, &mut self.app, None), "{name}"); }
+    fn entity(&mut self, name: &str) -> Entity { self.app.world.query::<(Entity, &SceneName)>().iter(&self.app.world).find(|(_, n)| n.0 == name).unwrap().0 }
+    fn field(&mut self, name: &str, text: &str) {
+        self.click(name);
+        self.ctrl.handle_ime_commit(text, &mut self.state);
+        self.key(KeyCode::Enter, ModifiersState::empty());
+    }
+    fn key(&mut self, code: KeyCode, modifiers: ModifiersState) {
+        self.ctrl.modifiers = modifiers;
+        self.ctrl.route_key(EditorKeyInput { code: Some(code), pressed: true, repeat: false, text: None }, &mut self.state, &mut self.app, None);
+        self.ctrl.modifiers = ModifiersState::empty();
+    }
+}
+
+fn center(r: UiRect) -> [f32; 2] { [r.x + r.width * 0.5, r.y + r.height * 0.5] }
+
+#[test]
+fn canvas_control_editor_creation_entry_points_and_binding_undo() {
+    let mut editor = Editor::new();
+    editor.click("Menu_GameObject");
+    editor.click("MenuSub_go-ui");
+    editor.click("Menu_CreateUiScrollView");
+    let scroll = editor.state.selected.unwrap();
+    let view = Slot::ScrollViewport.resolve(&editor.app.world, scroll).unwrap();
+    let content = Slot::ScrollContent.resolve(&editor.app.world, scroll).unwrap();
+    assert_eq!(editor.app.world.get::<RectTransform>(scroll).unwrap().size_delta, [240.0, 180.0]);
+    assert_eq!(editor.app.world.get::<UiImage>(scroll).unwrap().color, crate::canvas_ops::rgba(0x1B1F27D9));
+    assert_eq!(editor.app.world.get::<RectTransform>(content).unwrap().pivot, [0.5, 1.0]);
+    assert!(!editor.state.collapsed_nodes.contains(&view.to_bits()));
+    let event = editor.entity("EventSystem");
+    let canvas = canvas_ancestor(&editor.app.world, scroll).unwrap();
+    assert!(editor.app.world.get::<UiCanvas>(canvas).is_some());
+    assert!(editor.state.undo(&mut editor.app).is_some());
+    for e in [scroll, view, content, event, canvas] { assert!(editor.app.world.get_entity(e).is_err()); }
+    assert!(editor.state.redo(&mut editor.app).is_some());
+    let scroll = editor.entity("Scroll View");
+    let content = Slot::ScrollContent.resolve(&editor.app.world, scroll).unwrap();
+    editor.select(content);
+    editor.state.delete_selected(&mut editor.app);
+    assert!(matches!(Slot::ScrollContent.binding(&editor.app.world, scroll).unwrap().status(&editor.app.world), CanvasEntityBinding::Missing(_)));
+    assert!(editor.state.undo(&mut editor.app).is_some());
+    assert!(Slot::ScrollContent.resolve(&editor.app.world, scroll).is_ok());
+
+    editor.click("Hier_Create");
+    editor.click("MenuSub_go-ui");
+    editor.click("Menu_CreateUiInputField");
+    let input = editor.state.selected.unwrap();
+    let e = Slot::InputText.resolve(&editor.app.world, input).unwrap();
+    let placeholder = Slot::InputPlaceholder.resolve(&editor.app.world, input).unwrap();
+    let area = editor.app.world.get::<ParentEntity>(e).unwrap().0;
+    assert_eq!(editor.app.world.get::<RectTransform>(area).unwrap().size_delta, [-20.0, -12.0]);
+    assert_eq!(editor.app.world.get::<UiText>(e).unwrap().color, crate::canvas_ops::rgba(0xE6EDF3FF));
+    assert_eq!(editor.app.world.get::<UiText>(placeholder).unwrap().color, crate::canvas_ops::rgba(0x8B949ECC));
+    assert_eq!(editor.app.world.get::<UiImage>(input).unwrap().color, crate::canvas_ops::rgba(0x14171CF2));
+    editor.mouse(&format!("EntityRow_{}", input.to_bits()), MouseButton::Right);
+    editor.click("MenuSub_go-ui");
+    editor.click("Menu_CreateUiInputField");
+    assert_ne!(editor.state.selected, Some(input));
+
+    editor.state.spawn_gameobject("Empty", None, &mut editor.app);
+    let plain = editor.state.selected.unwrap();
+    editor.click("OpenAddCompBtn");
+    editor.click("MenuSub_comp-ui");
+    editor.click("AddComp_RectMask2D");
+    assert_eq!(editor.app.world.get::<RectTransform>(plain).unwrap().size_delta, [100.0; 2]);
+    editor.command("AddComp_RectMask2D");
+    assert!(editor.state.undo(&mut editor.app).is_some());
+    assert!(editor.app.world.get::<RectMask2D>(plain).is_none() && editor.app.world.get::<RectTransform>(plain).is_none());
+    assert!(editor.state.redo(&mut editor.app).is_some());
+    assert!(editor.app.world.get::<RectMask2D>(plain).is_some());
+}
+
+#[test]
+fn canvas_control_editor_inspector_recovery_and_narrow_hits() {
+    let mut editor = Editor::new();
+    editor.command("Menu_CreateUiInputField");
+    let input = editor.state.selected.unwrap();
+    editor.field("Input_FieldInitialText", "测试ab");
+    let text = Slot::InputText.resolve(&editor.app.world, input).unwrap();
+    assert_eq!(editor.app.world.get::<UiText>(text).unwrap().text, "测试ab");
+    editor.field("Input_FieldCharLimit", "2");
+    assert_eq!(editor.app.world.get::<UiInputField>(input).unwrap().text, "测试ab");
+    editor.click("Btn_InputApplyLimit");
+    assert_eq!(editor.app.world.get::<UiText>(text).unwrap().text, "测试");
+    assert!(editor.state.undo(&mut editor.app).is_some());
+    assert_eq!(editor.app.world.get::<UiText>(text).unwrap().text, "测试ab");
+    let before = editor.app.world.get::<UiInputField>(input).unwrap().normal_color;
+    editor.click("Color_InputNormal");
+    editor.click("ColorSwatch_4");
+    assert_ne!(editor.app.world.get::<UiInputField>(input).unwrap().normal_color, before);
+    assert!(editor.state.undo(&mut editor.app).is_some());
+    assert_eq!(editor.app.world.get::<UiInputField>(input).unwrap().normal_color, before);
+    editor.state.close_menus();
+    editor.command("Btn_InputClearText");
+    editor.command("Btn_InputAutoBindText");
+    assert_eq!(Slot::InputText.resolve(&editor.app.world, input), Ok(text));
+
+    editor.command("Menu_CreateUiScrollView");
+    let scroll = editor.state.selected.unwrap();
+    let view = Slot::ScrollViewport.resolve(&editor.app.world, scroll).unwrap();
+    let content = Slot::ScrollContent.resolve(&editor.app.world, scroll).unwrap();
+    editor.click("Btn_ScrollJumpBottom");
+    assert_eq!(editor.app.world.get::<RectTransform>(content).unwrap().anchored_position[1], 120.0);
+    assert!(editor.state.undo(&mut editor.app).is_some());
+    assert_eq!(editor.app.world.get::<RectTransform>(content).unwrap().anchored_position[1], 0.0);
+    editor.command("Btn_ScrollClearContent");
+    editor.command("Btn_ScrollCreateContent");
+    let new = Slot::ScrollContent.resolve(&editor.app.world, scroll).unwrap();
+    assert_ne!(new, content);
+    assert!(editor.state.undo(&mut editor.app).is_some());
+    assert!(editor.app.world.get_entity(new).is_err());
+    assert_eq!(Slot::ScrollContent.resolve(&editor.app.world, scroll), Err(CanvasBindingError::Unassigned));
+    editor.command("Btn_ScrollBindFirstChild");
+    assert_eq!(Slot::ScrollContent.resolve(&editor.app.world, scroll), Ok(content));
+
+    editor.select(view);
+    editor.click(PADDING[0]);
+    editor.key(KeyCode::Tab, ModifiersState::empty());
+    assert_eq!(editor.state.numeric_field.as_deref(), Some(PADDING[1]));
+    editor.ctrl.handle_ime_commit("42", &mut editor.state);
+    editor.key(KeyCode::Escape, ModifiersState::empty());
+    assert_eq!(editor.app.world.get::<RectMask2D>(view).unwrap().padding[1], 0.0);
+    editor.field(PADDING[0], "NaN");
+    assert_eq!(editor.app.world.get::<RectMask2D>(view).unwrap().padding, [0.0; 4]);
+    let mut tree = UiTree::new();
+    let root = tree.spawn("TestInspector", WidgetKind::Panel, UiStyle { width: Some(200.0), ..Default::default() });
+    crate::inspector_canvas_controls::build(&mut tree, &editor.app, &editor.state, root, view);
+    tree.set_root(root);
+    tree.compute_layout(200.0, 640.0);
+    for id in PADDING {
+        let rect = find_rect(&tree, id).unwrap();
+        assert!(rect.width >= 84.0 && rect.x + rect.width <= 200.0, "{id} {rect:?}");
+        let [x, y] = center(rect);
+        assert_eq!(hover_name(&tree, x, y), id);
+    }
+}
+
+#[test]
+fn canvas_control_editor_alt_handle_and_single_undo() {
+    let mut editor = Editor::new();
+    editor.command("Menu_CreateUiScrollView");
+    let view = Slot::ScrollViewport.resolve(&editor.app.world, editor.state.selected.unwrap()).unwrap();
+    editor.select(view);
+    let tree = editor.tree();
+    let handle = find_rect(&tree, "scene_view::MaskPadLeft").unwrap();
+    let [x, y] = center(handle);
+    assert_eq!(hover_name(&tree, x, y), "scene_view");
+    editor.ctrl.modifiers = ModifiersState::ALT;
+    editor.ctrl.handle_cursor_moved(x, y, Some(&tree), &mut editor.state, &mut editor.app);
+    editor.ctrl.handle_mouse_button(MouseButton::Left, ElementState::Pressed, &tree, &mut editor.state, &mut editor.app, None);
+    assert_eq!(editor.state.canvas_controls.mask_drag_side, Some(0));
+    editor.ctrl.handle_cursor_moved(x + 8.0, y, Some(&tree), &mut editor.state, &mut editor.app);
+    editor.ctrl.handle_mouse_button(MouseButton::Left, ElementState::Released, &tree, &mut editor.state, &mut editor.app, None);
+    let value = editor.app.world.get::<RectMask2D>(view).unwrap().padding[0];
+    assert!(value > 0.0);
+    assert!(editor.state.undo(&mut editor.app).is_some());
+    assert_eq!(editor.app.world.get::<RectMask2D>(view).unwrap().padding[0], 0.0);
+    assert!(editor.state.redo(&mut editor.app).is_some());
+    assert_eq!(editor.app.world.get::<RectMask2D>(view).unwrap().padding[0], value);
+}
+
+#[test]
+fn canvas_control_editor_mask_toolbar_picking_and_scrub() {
+    let mut editor = Editor::new();
+    editor.command("Menu_CreateUiScrollView");
+    let scroll = editor.state.selected.unwrap();
+    let viewport = Slot::ScrollViewport.resolve(&editor.app.world, scroll).unwrap();
+    let content = Slot::ScrollContent.resolve(&editor.app.world, scroll).unwrap();
+    editor.select(viewport);
+    let tree = editor.tree();
+    let [x, y] = center(find_rect(&tree, PADDING[0]).unwrap());
+    editor.ctrl.handle_cursor_moved(x, y, Some(&tree), &mut editor.state, &mut editor.app);
+    editor.ctrl.handle_mouse_button(MouseButton::Left, ElementState::Pressed, &tree, &mut editor.state, &mut editor.app, None);
+    editor.ctrl.handle_cursor_moved(x + 9.0, y, Some(&tree), &mut editor.state, &mut editor.app);
+    assert_eq!(editor.app.world.get::<RectMask2D>(viewport).unwrap().padding[0], 3.0);
+    editor.ctrl.handle_cursor_moved(x + 15.0, y, Some(&tree), &mut editor.state, &mut editor.app);
+    editor.ctrl.handle_mouse_button(MouseButton::Left, ElementState::Released, &tree, &mut editor.state, &mut editor.app, None);
+    assert_eq!(editor.app.world.get::<RectMask2D>(viewport).unwrap().padding[0], 5.0);
+    assert!(editor.state.undo(&mut editor.app).is_some());
+    assert_eq!(editor.app.world.get::<RectMask2D>(viewport).unwrap().padding[0], 0.0);
+    assert!(editor.state.redo(&mut editor.app).is_some());
+    assert_eq!(editor.app.world.get::<RectMask2D>(viewport).unwrap().padding[0], 5.0);
+
+    for w in [380.0, 445.0, 550.0, 690.0, 720.0] {
+        let mut tree = UiTree::new();
+        let root = crate::viewport_tabs::build_scene_pane(&mut tree, &mut editor.app, &editor.state, w, 500.0);
+        tree.set_root(root);
+        tree.compute_layout(w, 500.0);
+        let rect = find_rect(&tree, "Btn_SceneToggleMaskClip").unwrap();
+        let [x, y] = center(rect);
+        assert_eq!(hover_name(&tree, x, y), "Btn_SceneToggleMaskClip", "Scene width {w}");
+    }
+
+    let tree = editor.tree();
+    let scene = find_rect(&tree, "scene_view").unwrap();
+    let frame = crate::rect_tool::viewport_frame(&mut editor.app, scene, &editor.state);
+    let point = crate::rect_tool_projection::node_point(&frame, content, [0.0, -230.0], None).unwrap().to_array();
+    assert_ne!(crate::rect_tool::pick(&mut editor.app, &editor.state, point, scene), Some(content));
+    editor.click("Btn_SceneToggleMaskClip");
+    assert!(!editor.state.scene_mask_clip);
+    assert_eq!(crate::rect_tool::pick(&mut editor.app, &editor.state, point, scene), Some(content));
+}

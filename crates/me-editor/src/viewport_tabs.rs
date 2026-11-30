@@ -18,6 +18,8 @@ const GAME_BAR_H: f32 = 28.0;
 const GAME_CAMERA_WARNING_H: f32 = 76.0;
 const SCENE_COMPACT_W: f32 = 580.0;
 const SCENE_STACKED_W: f32 = 420.0;
+const SCENE_CLIP_STACKED_W: f32 = 540.0;
+const SCENE_CLIP_COMPACT_W: f32 = 700.0;
 pub(crate) const GAME_STAGE_COLOR: [f32; 4] = [0.05, 0.05, 0.06, 1.0];
 
 pub fn build_scene_pane(
@@ -34,7 +36,8 @@ pub fn build_scene_pane(
     );
     let crumb = build_vp_breadcrumb(tree, state);
     tree.add_child(wrap, crumb);
-    let tools_h = if w < SCENE_STACKED_W { 84.0 } else if w < SCENE_COMPACT_W { 48.0 } else { 0.0 };
+    let (stack, compact) = scene_tools_layout(w, state.scene_is_2d);
+    let tools_h = if stack { 84.0 } else if compact { 48.0 } else { 0.0 };
     let vp_h = (h - CRUMB_H - tools_h).max(1.0);
     let scene = app.world.resource::<ExtractedScene>();
     if tools_h > 0.0 {
@@ -366,8 +369,13 @@ fn float_bar(tree: &mut UiTree, name: &str, x: f32, w: f32) -> UiNodeId {
     )
 }
 
+fn scene_tools_layout(w: f32, is_2d: bool) -> (bool, bool) {
+    if is_2d { (w < SCENE_CLIP_STACKED_W, w < SCENE_CLIP_COMPACT_W) }
+    else { (w < SCENE_STACKED_W, w < SCENE_COMPACT_W) }
+}
+
 fn build_scene_tools(tree: &mut UiTree, parent: UiNodeId, scene: &ExtractedScene, state: &EditorState, w: f32) {
-    let compact = w < SCENE_COMPACT_W;
+    let (stack, compact) = scene_tools_layout(w, state.scene_is_2d);
     let tool_box = if compact { 22.0 } else { 26.0 };
     let pivot_lbl = match state.handle_pivot { HandlePivot::Pivot => "Pivot", HandlePivot::Center => "Center" };
     let space_lbl = match state.handle_space { HandleSpace::Global => "Global", HandleSpace::Local => "Local" };
@@ -419,14 +427,19 @@ fn build_scene_tools(tree: &mut UiTree, parent: UiNodeId, scene: &ExtractedScene
     };
     let d2_w = 18.0 + kit::measure("2D", 12.0, FontKind::Sans);
     let shade_w = 18.0 + 21.0 + kit::measure(shade, 12.0, FontKind::Sans) + 20.0;
-    let right_w = d2_w + if compact { tool_box } else { shade_w } + 3.0 * tool_box + 18.0;
-    let stack = w < SCENE_STACKED_W;
+    let clip_w = if w < SCENE_STACKED_W { 48.0 } else { 88.0 };
+    let right_w = d2_w + if compact { tool_box } else { shade_w } + 3.0 * tool_box + 18.0 + if state.scene_is_2d { clip_w } else { 0.0 };
     let right = float_bar(tree, "SceneViewOverlay", if stack { 12.0 } else { w - right_w - 12.0 }, right_w);
     if stack {
         tree.set_style(right, UiStyle { absolute_pos: Some([12.0, 46.0]), ..tree.get(right).unwrap().style });
     }
     let d2 = kit::text_btn(tree, state, "Scene2DBtn", None, "2D", false, 24.0, false, state.scene_is_2d, if state.scene_is_2d { pk::PINK } else { pk::TEXT });
     tree.add_child(right, d2);
+    if state.scene_is_2d {
+        let color = if state.scene_mask_clip { crate::canvas_ops::rgba(0x3FB950FF) } else { pk::MUTED };
+        let clip = kit::text_btn(tree, state, "Btn_SceneToggleMaskClip", None, if w < SCENE_STACKED_W { "● Clip" } else { "● Mask Clip" }, false, 24.0, false, state.scene_mask_clip, color);
+        tree.add_child(right, clip);
+    }
     let sh = if compact { kit::icon_btn(tree, state, "ShadingBtn", ic::SUN, tool_box, 14.0, state.open_menu == OpenMenu::Shading, pk::TEXT) } else { kit::text_btn(tree, state, "ShadingBtn", Some(ic::SUN), shade, true, 24.0, false, state.open_menu == OpenMenu::Shading, pk::TEXT) };
     tree.add_child(right, sh);
     let g = kit::icon_btn(tree, state, "ToggleGridBtn", ic::GRID_3X3, tool_box, 14.0, state.show_grid, if state.show_grid { pk::WHITE } else { pk::MUTED });

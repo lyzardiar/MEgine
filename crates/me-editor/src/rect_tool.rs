@@ -37,7 +37,7 @@ impl std::fmt::Debug for DragProjection {
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub(crate) enum RectHandle { Move, Pivot, Rotate, Resize(i8, i8), Recover([bool; 2]) }
 
-fn viewport_frame(app: &mut App, viewport: UiRect, state: &EditorState) -> CanvasFrame {
+pub(crate) fn viewport_frame(app: &mut App, viewport: UiRect, state: &EditorState) -> CanvasFrame {
     let target = crate::viewport_dimensions(&app.world, [viewport.width, viewport.height]);
     let scene = crate::build_viewport_scene(app, state, true, viewport.width / viewport.height.max(1.0));
     let view = scene_view(&app.world, state, viewport, target, &scene);
@@ -97,7 +97,7 @@ pub(crate) fn pick(app: &mut App, state: &EditorState, cursor: [f32; 2], vp: UiR
     if let Some(node) = frame.nodes.iter().rev().find(|node| {
         visible(state, node.entity) && (node.entity != node.canvas || app.world.get::<UiCanvas>(node.entity).is_some_and(|c| c.render_mode == CanvasRenderMode::WorldSpace))
             && scene_cursor(scene_camera_plane(&app.world, &frame, node.canvas, state.scene_is_2d), cursor).is_some_and(|(cursor, depth)| {
-                depth && frame.window_to_local(node.entity, cursor).is_some_and(|point| point.in_view && point.in_frustum && point.in_rect && point.in_clip)
+                depth && frame.window_to_local(node.entity, cursor).is_some_and(|point| point.in_view && point.in_frustum && point.in_rect && (point.in_clip || state.scene_is_2d && !state.scene_mask_clip))
             })
     })
     {
@@ -417,7 +417,10 @@ pub(crate) fn draw(tree: &mut UiTree, parent: UiNodeId, app: &mut App, state: &E
     let Some(entity) = state.selected.filter(|&e| visible(state, e)) else { return };
     let group = frame.layout_group_info(entity);
     let editing = state.rect_tool && !state.is_playing && app.world.get::<UiCanvas>(entity).is_none_or(|c| c.render_mode == CanvasRenderMode::WorldSpace);
-    if !editing && group.is_none() { return; }
+    if !editing && group.is_none() {
+        crate::canvas_clip_gizmos::draw(tree, parent, &frame, &app.world, state, viewport);
+        return;
+    }
     if let Some(node) = frame.node(entity) {
         let camera_plane = scene_camera_plane(&app.world, &frame, node.canvas, state.scene_is_2d);
         let projected = GuideProjection { frame: &frame, node, viewport, camera_plane };
@@ -430,6 +433,7 @@ pub(crate) fn draw(tree: &mut UiTree, parent: UiNodeId, app: &mut App, state: &E
             if let Some(driver) = driver { rect_tool_layout::draw_position_hint(tree, parent, viewport, &app.world, driver.parent); }
             draw_projected(tree, parent, app, projected, driver.map(|driver| driver.control_axes), color);
         }
+        crate::canvas_clip_gizmos::draw(tree, parent, &frame, &app.world, state, viewport);
         return;
     }
     if !state.scene_is_2d { return; }

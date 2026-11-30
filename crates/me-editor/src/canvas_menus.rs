@@ -19,6 +19,8 @@ pub(crate) fn ui_menu() -> MenuEntry {
         item("CreateUiImageBtn", Some(ic::IMAGE), "Image", ""),
         item("CreateUiTextBtn", Some(ic::FILE_TEXT), "Text", ""),
         item("CreateUiButtonBtn", Some(ic::MOUSE_POINTER_2), "Button", ""),
+        item("Menu_CreateUiScrollView", Some(ic::LAYOUT_GRID), "Scroll View", ""),
+        item("Menu_CreateUiInputField", Some(ic::FILE_TEXT), "Input Field", ""),
         MenuEntry::Separator,
         item("CreateUiHBoxBtn", Some(ic::LAYOUT_GRID), "Horizontal Group", ""),
         item("CreateUiVBoxBtn", Some(ic::LAYOUT_GRID), "Vertical Group", ""),
@@ -43,11 +45,18 @@ pub(crate) fn component_entries(app: &App, entity: Option<Entity>, enabled: bool
     let has_rect = enabled && entity.is_some_and(|e| app.world.get::<RectTransform>(e).is_some());
     let canvas_root = entity.is_some_and(|e| app.world.get::<UiCanvas>(e).is_some());
     let entry = |name: &str, id: &str, glyph| item_ex(id, Some(glyph), name, "", enabled, false);
+    let control = |kind: crate::inspector_canvas_control_actions::Control| {
+        let added = entity.is_some_and(|e| kind.present(&app.world, e));
+        item_ex(kind.add_id(), Some(kind.icon()), kind.title(), if added { "Already added" } else { "" }, enabled && !added, false)
+    };
     [
         submenu("comp-render-2d", Some(ic::IMAGE), "Rendering 2D", vec![entry("Sprite Renderer", "Add2D_Sprite", ic::IMAGE)]),
         submenu("comp-ui", Some(ic::LAYOUT_GRID), "UI", vec![
             entry("Canvas", "Add2D_Canvas", ic::LAYOUT_GRID), entry("Image", "Add2D_Image", ic::IMAGE),
             entry("Text", "Add2D_Text", ic::FILE_TEXT), entry("Button", "Add2D_Button", ic::MOUSE_POINTER_2),
+            MenuEntry::Separator,
+            control(crate::inspector_canvas_control_actions::Control::Mask), control(crate::inspector_canvas_control_actions::Control::Scroll),
+            control(crate::inspector_canvas_control_actions::Control::Input),
         ]),
         submenu("comp-layout", Some(ic::LAYOUT_GRID), "Layout", vec![
             item_ex("Add2D_LayoutHorizontal", Some(ic::LAYOUT_GRID), "Horizontal Layout Group", "", has_rect, false),
