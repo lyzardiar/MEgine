@@ -3845,3 +3845,10 @@ git diff --cached --check
   3. **`DESK-CG-03` 实体手柄在 `blocks_raycasts = false` 下的 `Slider / Dropdown` 操作（`XInput`／DualSense 轮询与 `C12..C29` 合成回放已验证，待接入实体手柄的独立会话实测）**：本机当前无物理 Xbox／DualSense 控制器连接，待连接实体硬件后在前台窗口复核方向步进、`South` 确认与鼠标穿透并存体验。
   4. **图像 Alpha 遮罩跨特性边界**：`RectMask2D` 与 `UiImage.clip_children` 在父组 `effective_alpha == 0.0` 下对豁免子节点的裁剪正交性已核对通过；源纹理 Alpha `UiMask` 与 `Stencil8` 模板裁剪联动待 [canvas-image-mask.md](designs/canvas-image-mask.md) 对应实现合入 `rewrite/v2` 后验证。
 - **批次计数说明**：本条为固定候选 `37cbd94`（批次 13 `task_79893066`）的配置与输入反馈走查回执，不单独增加功能测试批次计数（批次 13 保持 **1/3**）。
+
+## 动画瓦片创建与资产 Inspector（`subtask_8b05d152`，归入 `task_5240ef4f`）
+
+- **变更路径**　`crates/me-editor/src/tile_inspector_*.rs`、`inspector_panel.rs`、`context_menus.rs`、`sprite_slice_editor.rs`、`tile_palette.rs` 和 Inspector 命令、焦点、文本及选色接线。动画采样与资产编辑 API 依赖 `8ee8902`。
+- **本地检查通过**　`cargo check --locked --offline -p me-editor --message-format=short`、`cargo test --locked --offline -q -p me-editor tile_inspector_actions::tests`、`python scripts/check-arch.py`、`npm run check:asset-meta`。定向用例 4 通过、0 失败，覆盖 UiTree 命中、创建与重名、原字节保存、独立撤销和缺帧恢复。测试从隔离工作树的 `tmp/docs-artifacts/tile-inspector-tests/` 创建临时工程，随回执清理。
+- **待集成验证**　应用隔离工作树的 `tmp/docs-artifacts/subtask-8b05d152/shared-hooks.patch`（Palette/Scene 指针与创建弹窗接线）后执行 `AT-01～04、AT-08、AT-10～12`。重点核对 Project 源图拖入保留被检视瓦片、200 px 窄栏控件命中、资产与场景撤销隔离、图集缺页回退及跨端场景采样。完整验收使用 `--nographics --verify-animated-tiles` 和独立 `me-player` 离屏；物理输入、IME、混合 DPI 与窗口化预览帧率登记为 `DESK-AT-01～04`。
+- **批次状态**　子项待父任务集成与验证。父任务统一登记功能批次计数，此子项计数 `+0`。

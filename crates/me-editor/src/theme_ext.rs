@@ -268,6 +268,7 @@ pub enum ColorTarget {
     ParticleStart,
     ParticleGradient,
     RuleTileTint,
+    TileTint,
 }
 
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]

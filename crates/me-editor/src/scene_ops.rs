@@ -59,6 +59,7 @@ impl EditorState {
     }
 
     pub(crate) fn enter_play_mode_with(&mut self, app: &mut App, start_scripts: impl FnOnce(&mut Self, &mut App, me_script::ScriptSessionOptions) -> Result<(), me_script::ScriptSessionStartError>) -> f64 {
+        crate::inspector_panel::tile_inspector_actions::input::suspend(self);
         if self.is_playing { return 0.0; }
         crate::inspector_canvas_group_actions::AlphaDragSession::cancel(self, app);
         self.rule_tile.play_inspector = self.rule_tile.show_inspector;

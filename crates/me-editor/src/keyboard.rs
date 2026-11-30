@@ -85,6 +85,7 @@ impl EditorInputController {
             if !crate::rule_tile_actions::key(code, ctrl, state, app) && !ctrl && !alt && let Some(text) = text { push_text(state, text); }
             return;
         }
+        if pressed && let Some(code) = code && crate::inspector_panel::tile_inspector_actions::input::key(code, ctrl, shift, state, app) { return; }
         if code == Some(KeyCode::Escape) && pressed && !repeat && self.dismiss_canvas_authoring_escape(state, app) {
             self.editor_shortcut_keys.insert(KeyCode::Escape);
             return;
@@ -411,7 +412,7 @@ pub(crate) fn handle_ime_commit(state: &mut EditorState, text: &str) {
 }
 
 pub(crate) fn finish_text_focus(state: &mut EditorState, app: &mut App) {
-    if crate::rule_tile_actions::commit_text(state) { return; }
+    if crate::inspector_panel::tile_inspector_actions::input::commit_text(state) || crate::rule_tile_actions::commit_text(state) { return; }
     if crate::inspector_particle_2d::fields::finish(state, app, false) { return; }
     if crate::physics_2d::commit_field(state, app, false) { return; }
     match state.focused_input {

@@ -2,6 +2,10 @@
 
 #[path = "tile_palette_assets.rs"]
 mod assets;
+#[path = "tile_inspector_create_dialog.rs"]
+mod inspector_create;
+use inspector_create::{cancel_create, confirm_create};
+pub(crate) use inspector_create::{begin_tile, begin_empty_tile, tile_create_name, set_tile_create_name, tile_sprite_details};
 #[path = "tile_palette_ui.rs"]
 mod ui;
 #[cfg(test)]
@@ -177,7 +181,7 @@ pub(crate) fn escape(state: &mut EditorState) -> bool {
         return true;
     }
     if state.open_menu != OpenMenu::None { return false; }
-    if state.tile_palette.create.is_some() { assets::cancel(state); return true; }
+    if state.tile_palette.create.is_some() { cancel_create(state); return true; }
     if state.focused_input == FocusedInput::TilePaletteSearch {
         state.focused_input = FocusedInput::None;
         state.ime_preedit.clear();
@@ -443,8 +447,8 @@ pub(crate) fn command(name: &str, state: &mut EditorState, app: &mut App) -> boo
         }
         "TileCreateFolderPick" => assets::open_folder_picker(state),
         "TileCreateName" => state.focused_input = FocusedInput::TileCreateName,
-        "TileCreateConfirm" => assets::create(state),
-        "TileCreateCancel" => assets::cancel(state),
+        "TileCreateConfirm" => confirm_create(state),
+        "TileCreateCancel" => cancel_create(state),
         _ => return false,
     }
     true
@@ -526,8 +530,8 @@ pub(crate) fn key(code: KeyCode, ctrl: bool, shift: bool, alt: bool, state: &mut
     if state.tile_palette.create.is_some() {
         let palette = &mut state.tile_palette;
         match code {
-            KeyCode::Escape => assets::cancel(state),
-            KeyCode::Enter | KeyCode::NumpadEnter => assets::create(state),
+            KeyCode::Escape => cancel_create(state),
+            KeyCode::Enter | KeyCode::NumpadEnter => confirm_create(state),
             KeyCode::KeyA if ctrl => palette.replace_text = true,
             KeyCode::Backspace => if let Some(draft) = &mut palette.create {
                 if std::mem::take(&mut palette.replace_text) { draft.name.clear(); } else { draft.name.pop(); }

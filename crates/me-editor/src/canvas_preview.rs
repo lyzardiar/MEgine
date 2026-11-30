@@ -2,6 +2,7 @@
 
 use crate::controls::tile_brush;
 use crate::game_input::game_view;
+use crate::inspector_panel::tile_inspector_actions::preview as tile_preview;
 use crate::state::EditorState;
 use me_app::App;
 use me_asset::{AssetMeta, CookCache, ImporterKind, SpriteAtlasCatalog, SpriteFilterMode};
@@ -261,9 +262,11 @@ impl CanvasPreview {
             let id = slot.view_id;
             let size = [slot.rect.width.round(), slot.rect.height.round()];
             let is_editor = id == crate::sprite_importer::EDITOR_VIEW_ID;
-            if let Some((path, slice_id)) = crate::timeline_2d_panel::thumbnail(state, id) {
+            let sprite_preview = if id == tile_preview::VIEW_ID { tile_preview::sprite(state) } else {
+                crate::timeline_2d_panel::thumbnail(state, id).map(|(path, slice_id)| (SpriteReference { guid: None, path: state.rel_path(path), slice_id }, [1.0; 4]))
+            };
+            if let Some((reference, tint)) = sprite_preview {
                 if self.views.get(&id).is_some_and(|quads| !quads.is_empty()) { continue; }
-                let reference = SpriteReference { guid: None, path: state.rel_path(path), slice_id };
                 let assets = self.assets.get_or_insert_with(|| SpriteAssets::open(&state.project_root));
                 let Ok(sprite) = assets.as_mut().map_err(|_| ()).and_then(|assets| assets.resolve(renderer, &reference).map_err(|_| ())) else { continue };
                 let (uv, source_size) = (sprite.texture.uv_rect(), sprite.texture.size());
@@ -271,7 +274,7 @@ impl CanvasPreview {
                 let [w, h] = source_size.map(|axis| axis as f32 * scale);
                 let quads = self.views.entry(id).or_default();
                 checkerboard(quads, size);
-                quads.push(OrderedQuad::sprite([(size[0] - w) * 0.5, (size[1] - h) * 0.5, w, h], uv, [1.0; 4], sprite.texture.texture, QuadFilter::Nearest, None));
+                quads.push(OrderedQuad::sprite([(size[0] - w) * 0.5, (size[1] - h) * 0.5, w, h], uv, tint, sprite.texture.texture, QuadFilter::Nearest, None));
             } else if id == crate::sprite_atlas_ui::ATLAS_VIEW_ID {
                 let Some((path, page_index)) = crate::sprite_atlas_ui::preview_atlas_page(state) else { continue };
                 let Some(meta) = asset_meta(&path) else { continue };

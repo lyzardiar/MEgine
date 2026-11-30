@@ -31,6 +31,7 @@ pub fn current_color(app: &App, state: &EditorState) -> [f32; 4] {
     if crate::inspector_particle_2d::color_target(state) { return crate::inspector_particle_2d::picker_color(state); }
     match &state.color_target {
         Some(ColorTarget::RuleTileTint) => crate::rule_tile_actions::draft(state).map_or([1.0; 4], |draft| draft.author.tint),
+        Some(ColorTarget::TileTint) => crate::inspector_panel::tile_inspector_actions::draft(state).map_or([1.0; 4], |draft| draft.asset.tint),
         Some(ColorTarget::ScriptField { .. }) => crate::inspector_panel::script_actions::color(state, app),
         Some(ColorTarget::SunColor) => find_sun_entity(app)
             .and_then(|e| app.world.get::<DirectionalLight>(e))
@@ -69,6 +70,7 @@ pub fn current_color(app: &App, state: &EditorState) -> [f32; 4] {
 
 pub fn apply_color(app: &mut App, state: &mut EditorState, rgba: [f32; 4]) {
     if crate::inspector_particle_2d::color_target(state) { crate::inspector_particle_2d::stage_color(state, rgba); return; }
+    if state.color_target == Some(ColorTarget::TileTint) { crate::inspector_panel::tile_inspector_actions::input::tint(state, rgba); return; }
     if state.color_target == Some(ColorTarget::RuleTileTint) { crate::rule_tile_actions::stage_tint(state, rgba); return; }
     if state.color_target == Some(ColorTarget::Canvas(crate::canvas_color::CanvasColor::Light2D)) {
         crate::lighting_2d_actions::apply_color(app, state, rgba);
@@ -228,6 +230,7 @@ pub fn attach_color_picker(
         Some(ColorTarget::Canvas(crate::canvas_color::CanvasColor::Light2D)) => "Color · Light 2D (sRGB)",
         Some(ColorTarget::Timeline2dRgb) => "Color · Timeline RGB",
         Some(ColorTarget::RuleTileTint) => "Rule Tile Tint · Linear RGBA",
+        Some(ColorTarget::TileTint) => "Tile Tint · Linear RGBA",
         Some(ColorTarget::ScriptField { .. }) => "Color · Script Field",
         Some(ColorTarget::ParticleStart | ColorTarget::ParticleGradient) => "Linear RGBA",
         Some(ColorTarget::Canvas(_)) | None => "Color",

@@ -67,6 +67,7 @@ impl EditorState {
     pub(crate) fn game_window_focus(&mut self, app: &mut App, focused: bool) {
         self.game_input.text.window_focused = Some(focused);
         if !focused {
+            crate::inspector_panel::tile_inspector_actions::input::suspend(self);
             self.ime_preedit.clear();
             self.game_input.held_keys.clear();
             self.release_game_input();

@@ -67,7 +67,7 @@ pub fn attach_active_popover(
         OpenMenu::CanvasPicker => {
             let picker = state.canvas_picker.as_deref().unwrap_or("");
             let anchor = if picker == "RuleSpecificPicker" { state.rule_tile.condition_target.as_ref().map_or(picker, |(_, _, anchor)| anchor) }
-                else if picker.starts_with("Rule") { state.rule_tile.picker_anchor.as_deref().unwrap_or(picker) } else { picker };
+                else if picker.starts_with("Rule") { state.rule_tile.picker_anchor.as_deref().unwrap_or(picker) } else { state.tile_asset_draft.picker_anchor.as_deref().unwrap_or(picker) };
             (anchor, crate::inspector_2d_actions::picker_entries(state, app))
         },
         OpenMenu::File => (
@@ -327,6 +327,7 @@ pub fn attach_active_popover(
                 Some(ColorTarget::ParticleStart) => "Particle2DStartColor",
                 Some(ColorTarget::ParticleGradient) => "Particle2DGradientColor",
                 Some(ColorTarget::RuleTileTint) => "OpenColor_RuleTileTint",
+                Some(ColorTarget::TileTint) => "OpenColor_TileTint",
                 Some(ColorTarget::SunColor) => "OpenColor_Sun",
                 Some(ColorTarget::SkyColor) => "OpenColor_Sky",
                 Some(ColorTarget::FogColor) => "OpenColor_Fog",
