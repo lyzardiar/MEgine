@@ -33,3 +33,27 @@ pub(crate) fn is_link(metadata: &std::fs::Metadata) -> bool {
     #[cfg(not(windows))]
     metadata.file_type().is_symlink()
 }
+
+pub(crate) fn publish_pair(asset: &Path, asset_bytes: &[u8], sidecar: &Path, sidecar_bytes: &[u8]) -> std::io::Result<()> {
+    let name = crate::file::unique_name();
+    let staged_asset = asset.with_file_name(format!(".asset-{name}.tmp"));
+    let staged_sidecar = asset.with_file_name(format!(".asset-{name}.meta.tmp"));
+    let mut staged = Vec::new();
+    let result = (|| {
+        for (path, bytes) in [(&staged_asset, asset_bytes), (&staged_sidecar, sidecar_bytes)] {
+            let mut file = std::fs::OpenOptions::new().write(true).create_new(true).open(path)?;
+            staged.push(path);
+            file.write_all(bytes)?;
+            file.sync_all()?;
+        }
+        // Hard links publish complete files with atomic no-clobber behavior.
+        std::fs::hard_link(&staged_sidecar, sidecar)?;
+        if let Err(error) = std::fs::hard_link(&staged_asset, asset) {
+            std::fs::remove_file(sidecar)?;
+            return Err(error);
+        }
+        Ok(())
+    })();
+    for path in staged { let _ = std::fs::remove_file(path); }
+    result
+}
