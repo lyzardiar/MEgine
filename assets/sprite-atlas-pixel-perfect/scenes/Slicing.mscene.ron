@@ -1,0 +1,27 @@
+(
+    schema_version: 4, name: "Slicing", entities: [
+        (
+            stable_id: 1, name: "Camera", tag: "", parent_id: None, sibling_index: 1, active: true,
+            translation: (0.0, 0.0, 10.0), rotation: (0.0, 0.0, 0.0, 1.0), scale: (1.0, 1.0, 1.0),
+            camera: Some((projection: Orthographic, orthographic_size: 2.7, clear_flags: SolidColor,
+                fov_y_degrees: 60.0, near: 0.1, far: 100.0, clear_color: (0.0625, 0.0625, 0.0625, 1.0), active: true)),
+        ),
+        (
+            stable_id: 2, name: "World Panel", tag: "", parent_id: None, sibling_index: 2, active: true,
+            translation: (-3.645, 1.395, 0.0), rotation: (0.0, 0.0, 0.0, 1.0), scale: (1.0, 1.0, 1.0),
+            sprite: Some((sprite_guid: Some(((154, 174, 13, 111, 13, 19, 72, 125, 159, 116, 13, 153, 196, 55, 0, 3))), sprite_path: "assets/sprite-atlas-pixel-perfect/Textures/Panel.png", sprite_slice_id: 3, draw_mode: Tiled, size: Some((0.31, 0.21)))),
+        ),
+        (
+            stable_id: 10, name: "Overlay", tag: "", parent_id: None, sibling_index: 10, active: true,
+            translation: (0.0, 0.0, 0.0), rotation: (0.0, 0.0, 0.0, 1.0), scale: (1.0, 1.0, 1.0),
+            rect_transform: Some((anchor_min: (0.0, 0.0), anchor_max: (1.0, 1.0), size_delta: (0.0, 0.0))),
+            ui_canvas: Some((scale_mode: ConstantPixelSize, scale_factor: 1.0, pixel_perfect: true)),
+        ),
+        (
+            stable_id: 11, name: "Canvas Panel", tag: "", parent_id: Some(10), sibling_index: 11, active: true,
+            translation: (0.0, 0.0, 0.0), rotation: (0.0, 0.0, 0.0, 1.0), scale: (1.0, 1.0, 1.0),
+            rect_transform: Some((anchor_min: (0.0, 1.0), anchor_max: (0.0, 1.0), pivot: (0.0, 1.0), anchored_position: (200.0, -120.0), size_delta: (31.0, 21.0))),
+            ui_image: Some((sprite_guid: Some(((154, 174, 13, 111, 13, 19, 72, 125, 159, 116, 13, 153, 196, 55, 0, 3))), sprite_path: "assets/sprite-atlas-pixel-perfect/Textures/Panel.png", sprite_slice_id: 3, draw_mode: Tiled)),
+        ),
+    ],
+)

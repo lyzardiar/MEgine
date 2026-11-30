@@ -39,7 +39,8 @@ pub(crate) enum ActiveDrag {
     PreviewOrbit,
     Gizmo(GizmoDragState),
     Rect(crate::rect_tool::RectDrag),
-    SpriteAsset { path: std::path::PathBuf, start: [f32; 2] },
+    SpriteAsset { path: std::path::PathBuf, slice: u32, start: [f32; 2] },
+    SpriteSlice(Box<crate::sprite_slice_editor::SliceDrag>),
     HierReparent { entity: Entity, start_y: f32, active: bool },
     DockTab { src_path: String, src_idx: usize, label: String, start_pos: [f32; 2], active: bool },
     DockSplitter { path: String, axis: SplitAxis, parent_rect: UiRect },
@@ -143,6 +144,7 @@ impl EditorInputController {
                 state.sprite_drop_hint = (x - start[0]).hypot(y - start[1]) >= 5.0 && state.scene_is_2d
                     && tree.is_some_and(|tree| hover_name(tree, x, y) == "scene_view");
             }
+            ActiveDrag::SpriteSlice(_) => {}
             ActiveDrag::HierReparent { entity, start_y, mut active } => {
                 if !active && (y - start_y).abs() > 5.0 {
                     active = true;
@@ -236,6 +238,19 @@ impl EditorInputController {
     }
 
     pub fn handle_wheel(&mut self, delta: MouseScrollDelta, tree: Option<&UiTree>, state: &mut EditorState, app: &mut App) {
+        let scroll = match delta { MouseScrollDelta::LineDelta(_, y) => y, MouseScrollDelta::PixelDelta(p) => p.y as f32 / 36.0 };
+        if let Some(tree) = tree {
+            let [x, y] = self.cursor_px;
+            if let Some(rect) = find_named_rect(tree, "SpriteSliceCanvas").filter(|rect| rect.contains(x, y)) {
+                crate::sprite_slice_editor::zoom(state, rect, self.cursor_px, scroll);
+                return;
+            }
+            if ["SpriteSliceProperties", "SpriteAtlasBody", "SpriteImporterBody"].iter().any(|name| find_named_rect(tree, name).is_some_and(|rect| rect.contains(x, y))) {
+                let max = state.scroll_max.get()[3];
+                state.insp_scroll = (state.insp_scroll - scroll * 24.0).clamp(0.0, max);
+                return;
+            }
+        }
         if state.game_input.captured && tree.is_some_and(|tree| hover_name(tree, self.cursor_px[0], self.cursor_px[1]) == "game_view") {
             let scroll = match delta {
                 MouseScrollDelta::LineDelta(x, y) => me_base::Vec2::new(x, y),
@@ -391,17 +406,22 @@ impl EditorInputController {
                 }
                 Some(ActiveDrag::Gizmo(g)) => commit_transform_drag(state, app, g.initial, "gizmo_transform"),
                 Some(ActiveDrag::Rect(drag)) => crate::rect_tool::finish(drag, state, app),
-                Some(ActiveDrag::SpriteAsset { path, start }) => {
+                Some(ActiveDrag::SpriteSlice(drag)) => crate::sprite_slice_editor::finish_drag(state, *drag, self.cursor_px),
+                Some(ActiveDrag::SpriteAsset { path, slice, start }) => {
                     state.sprite_drop_hint = false;
                     let [x, y] = self.cursor_px;
                     if (x - start[0]).hypot(y - start[1]) >= 5.0 {
                         let hit = hover_name(tree, x, y);
                         if hit == "scene_view" && state.scene_is_2d && let Some(rect) = find_named_rect(tree, "scene_view") {
                             let point = crate::rect_tool::world_at(state, self.cursor_px, rect);
-                            state.place_sprite(app, &path, Some(point), None);
+                            state.place_sprite_slice(app, &path, Some(point), None, slice);
                         } else if crate::controls_ctx::region_at(tree, x, y, &["HierarchyBody", "HierarchySection"]).is_some() {
                             let parent = hit.strip_prefix("EntityRow_").and_then(|bits| bits.parse().ok()).map(Entity::from_bits);
-                            state.place_sprite(app, &path, Some(Vec3::ZERO), parent);
+                            state.place_sprite_slice(app, &path, Some(Vec3::ZERO), parent, slice);
+                        } else if let Some(picker) = ["SpriteAssetPickBtn", "UiImgSpritePickBtn"].into_iter().find(|id| find_named_rect(tree, id).is_some_and(|rect| rect.contains(x, y))) {
+                            crate::inspector_2d_actions::bind_asset(state, app, picker, &path, slice);
+                        } else if find_named_rect(tree, "SpriteAtlasMembers").is_some_and(|rect| rect.contains(x, y)) {
+                            crate::sprite_atlas_ui::add(state, &path, Some(slice));
                         }
                     }
                 }
@@ -416,6 +436,13 @@ impl EditorInputController {
             state.close_menus();
             return;
         };
+
+        if name == "SpriteSliceCanvas" && matches!(button, MouseButton::Left | MouseButton::Middle) {
+            if state.focused_input == FocusedInput::InspectorCanvas { crate::inspector_2d_actions::commit_field(state, app); }
+            state.close_menus();
+            self.active_drag = crate::sprite_slice_editor::begin_drag(state, rect, self.cursor_px, button == MouseButton::Middle).map(|drag| ActiveDrag::SpriteSlice(Box::new(drag)));
+            return;
+        }
 
         if name == "scene_view" && button != MouseButton::Left {
             state.close_menus();
@@ -638,10 +665,20 @@ impl EditorInputController {
         if handle_unity_command(&name, state, app, renderer.as_deref_mut()) {
             return;
         }
+        if let Some((raw, slice)) = name.strip_prefix("ProjSlice_").and_then(|key| key.split_once('-'))
+            && let Ok(slice) = slice.parse::<u32>() && let Ok(index) = raw.parse::<usize>()
+            && let Some(asset) = state.asset_index.get(index).cloned()
+        {
+            state.focus_panel = FocusPanel::Project;
+            state.selected_asset = Some(asset.path.clone());
+            state.project_sprite_slice = slice;
+            self.active_drag = Some(ActiveDrag::SpriteAsset { path: asset.path, slice, start: self.cursor_px });
+            return;
+        }
         if let Some(asset) = crate::canvas_ops::project_drag_asset(state, &name)
             && !asset.is_dir && crate::canvas_ops::image_asset(&asset.path)
         {
-            self.active_drag = Some(ActiveDrag::SpriteAsset { path: asset.path.clone(), start: self.cursor_px });
+            self.active_drag = Some(ActiveDrag::SpriteAsset { path: asset.path.clone(), slice: 0, start: self.cursor_px });
         }
 
         match name.as_str() {

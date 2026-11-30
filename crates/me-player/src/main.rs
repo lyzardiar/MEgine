@@ -210,9 +210,14 @@ impl ApplicationHandler for PlayerWindowApp {
                     cfg.width = new_size.width;
                     cfg.height = new_size.height;
                     surface.configure(&gpu.device, cfg);
+                    if let Some(window) = &self.window { window.request_redraw(); }
                 }
             }
             WindowEvent::RedrawRequested => {
+                if self.window.as_ref().is_some_and(|window| {
+                    let size = window.inner_size();
+                    size.width == 0 || size.height == 0 || window.is_minimized() == Some(true)
+                }) { return; }
                 if let (Some(gpu), Some(surface), Some(cfg), Some(presentation)) =
                     (&self.gpu, &self.surface, &self.surface_config, &mut self.presentation)
                 {

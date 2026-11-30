@@ -34,7 +34,9 @@ pub struct OverlayDrawDesc {
     pub point_light_gizmo: Option<(Vec3, f32)>,
     pub dir_light_gizmo: Option<(Vec3, Vec3)>,
     pub camera_frustum: Option<(Mat4, f32, f32)>,
+    pub camera_frame: Option<[Vec3; 4]>,
     pub camera_pos: Vec3,
+    pub clip_pixels: Option<[u32; 4]>,
 }
 
 impl Default for OverlayDrawDesc {
@@ -52,7 +54,9 @@ impl Default for OverlayDrawDesc {
             point_light_gizmo: None,
             dir_light_gizmo: None,
             camera_frustum: None,
+            camera_frame: None,
             camera_pos: Vec3::new(0.0, 2.0, 5.0),
+            clip_pixels: None,
         }
     }
 }
@@ -317,7 +321,9 @@ impl EditorOverlayRenderer {
             if let Some((origin, dir)) = desc.dir_light_gizmo {
                 emit_dir_light_rays(&mut lines, origin, dir);
             }
-            if let Some((cam_model, fov_deg, aspect)) = desc.camera_frustum {
+            if let Some(frame) = desc.camera_frame {
+                for i in 0..4 { push_line(&mut lines, frame[i], frame[(i + 1) % 4], [0.92, 0.94, 0.98, 0.85]); }
+            } else if let Some((cam_model, fov_deg, aspect)) = desc.camera_frustum {
                 emit_camera_frustum(&mut lines, cam_model, fov_deg, aspect);
             }
             if let Some(o) = desc.gizmo_origin {
@@ -384,6 +390,7 @@ impl EditorOverlayRenderer {
                 occlusion_query_set: None,
                 multiview_mask: None,
             });
+            if let Some([x, y, w, h]) = desc.clip_pixels { pass.set_scissor_rect(x, y, w, h); }
             if desc.show_grid {
                 pass.set_pipeline(if depth_view.is_some() { &self.grid_pipeline } else { &self.grid_no_depth_pipeline });
                 pass.set_bind_group(0, &self.uniform_bg, &[]);
@@ -412,6 +419,7 @@ impl EditorOverlayRenderer {
                 occlusion_query_set: None,
                 multiview_mask: None,
             });
+            if let Some([x, y, w, h]) = desc.clip_pixels { pass.set_scissor_rect(x, y, w, h); }
             if total_lines > depth_line_count {
                 pass.set_pipeline(&self.top_line_pipeline);
                 pass.set_bind_group(0, &self.uniform_bg, &[]);

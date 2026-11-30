@@ -26,6 +26,10 @@ fn arg_value<'a>(args: &'a [String], flag: &str) -> Option<&'a str> {
 pub fn run_capture_editor(out_path: &Path, args: &[String]) {
     let gpu = GpuDevice::new_headless(GpuDeviceConfig::default()).expect("gpu");
     let mut app = build_editor_app(true);
+    app.world.insert_resource(crate::game_input::GameViewportMetrics {
+        texture_limit: gpu.device.limits().max_texture_dimension_2d,
+        dpi_scale: arg_value(args, "--dpi-scale").and_then(|value| value.parse::<f32>().ok()).filter(|value| value.is_finite() && *value > 0.0).unwrap_or(1.0),
+    });
     let mut editor_state = EditorState::default();
     // Always start captures from deterministic Default layout unless overridden by `--layout`
     editor_state.apply_layout(state::EditorLayout::Default);

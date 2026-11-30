@@ -117,6 +117,9 @@ fn main() {
             let clean = args.iter().any(|a| a == "--clean");
             dir.and_then(|d| {
                 let s = cook::cook_project(&d, clean)?;
+                if s.sprite_atlases_cooked != 0 {
+                    println!("Sprite Atlas catalog: {} atlas(es), {} page(s)", s.sprite_atlases_cooked, s.sprite_atlas_pages);
+                }
                 println!(
                     "Cooked {} textures, {} meshes ({} tris, {:.2} MB) in {:.2}s ({:.1} MB/s) | warm rkyv+mmap load: {:.2} ms",
                     s.textures_cooked,

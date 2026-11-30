@@ -1,7 +1,10 @@
-//! Archived V2 layout kept for reading existing `.mscene.bin` files.
+//! Archived layouts kept for reading existing `.mscene.bin` files.
 
 use super::{EntityRecord, SceneAsset, SceneFormatError, SerializedCamera3D, SerializedDirLight, SerializedMeshRenderer, SerializedPointLight};
 use rkyv::{Archive, Deserialize, Serialize};
+
+mod v3;
+pub(super) use v3::decode_bin_v3;
 
 #[derive(Archive, Deserialize, Serialize)]
 struct CameraV2 {

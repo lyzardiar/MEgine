@@ -1,0 +1,34 @@
+(
+    schema_version: 4, name: "Main", entities: [
+        (
+            stable_id: 1, name: "Camera", tag: "", parent_id: None, sibling_index: 1, active: true,
+            translation: (0.0, 0.0, 10.0), rotation: (0.0, 0.0, 0.0, 1.0), scale: (1.0, 1.0, 1.0),
+            camera: Some((projection: Orthographic, orthographic_size: 5.0, clear_flags: SolidColor,
+                fov_y_degrees: 60.0, near: 0.1, far: 100.0, clear_color: (0.0625, 0.0625, 0.0625, 1.0), active: true, pixel_perfect_2d: Some((reference_resolution: (320, 180), assets_pixels_per_unit: 32)))),
+        ),
+        (
+            stable_id: 2, name: "Stripes", tag: "", parent_id: None, sibling_index: 2, active: true,
+            translation: (0.0, 0.0, 0.0), rotation: (0.0, 0.0, 0.0, 1.0), scale: (1.0, 1.0, 1.0),
+            sprite: Some((sprite_guid: Some(((154, 174, 13, 111, 13, 19, 72, 125, 159, 116, 13, 153, 196, 55, 0, 4))), sprite_path: "assets/sprite-atlas-pixel-perfect/Textures/Stripes.png", sprite_slice_id: 0, draw_mode: Simple)),
+        ),
+        (
+            stable_id: 10, name: "Overlay", tag: "", parent_id: None, sibling_index: 10, active: true,
+            translation: (0.0, 0.0, 0.0), rotation: (0.0, 0.0, 0.0, 1.0), scale: (1.0, 1.0, 1.0),
+            rect_transform: Some((anchor_min: (0.0, 0.0), anchor_max: (1.0, 1.0), size_delta: (0.0, 0.0))),
+            ui_canvas: Some((scale_mode: ConstantPixelSize, scale_factor: 1.0, pixel_perfect: true)),
+        ),
+        (
+            stable_id: 11, name: "Toggle", tag: "", parent_id: Some(10), sibling_index: 11, active: true,
+            translation: (0.0, 0.0, 0.0), rotation: (0.0, 0.0, 0.0, 1.0), scale: (1.0, 1.0, 1.0),
+            rect_transform: Some((anchor_min: (0.0, 1.0), anchor_max: (0.0, 1.0), pivot: (0.0, 1.0), anchored_position: (4.0, -4.0), size_delta: (24.0, 20.0))),
+            ui_image: Some((color: (0.9, 0.65, 0.1, 1.0))),
+            ui_button: Some((on_click: ToggleEntityActive(target_name: "Marker"))),
+        ),
+        (
+            stable_id: 12, name: "Marker", tag: "", parent_id: Some(10), sibling_index: 12, active: false,
+            translation: (0.0, 0.0, 0.0), rotation: (0.0, 0.0, 0.0, 1.0), scale: (1.0, 1.0, 1.0),
+            rect_transform: Some((anchor_min: (0.0, 1.0), anchor_max: (0.0, 1.0), pivot: (0.0, 1.0), anchored_position: (32.0, -4.0), size_delta: (12.0, 12.0))),
+            ui_image: Some((color: (0.0, 1.0, 0.0, 1.0), raycast_target: false)),
+        ),
+    ],
+)

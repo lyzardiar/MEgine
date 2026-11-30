@@ -18,6 +18,7 @@ pub enum ImporterKind {
     Shader,
     Audio,
     Sprite,
+    SpriteAtlas,
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize)]
@@ -46,7 +47,34 @@ pub enum SpriteFilterMode {
     Nearest,
 }
 
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq, Serialize, Deserialize)]
+pub enum SpriteMode {
+    #[default]
+    Single,
+    Multiple,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct SpriteSlice {
+    pub id: u32,
+    pub name: String,
+    pub rect_px: [u32; 4],
+    #[serde(default)]
+    pub pivot: Option<[f32; 2]>,
+    #[serde(default)]
+    pub border: Option<[f32; 4]>,
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
+pub struct SpriteRegion {
+    pub rect_px: [u32; 4],
+    pub pixels_per_unit: f32,
+    pub pivot: [f32; 2],
+    pub border: [f32; 4],
+    pub filter_mode: SpriteFilterMode,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct SpriteImportSettings {
     pub pixels_per_unit: f32,
@@ -54,11 +82,14 @@ pub struct SpriteImportSettings {
     pub border: [f32; 4],
     pub filter_mode: SpriteFilterMode,
     pub srgb: bool,
+    pub mode: SpriteMode,
+    pub next_slice_id: u32,
+    pub slices: Vec<SpriteSlice>,
 }
 
 impl Default for SpriteImportSettings {
     fn default() -> Self {
-        Self { pixels_per_unit: 100.0, pivot: [0.5; 2], border: [0.0; 4], filter_mode: SpriteFilterMode::Linear, srgb: true }
+        Self { pixels_per_unit: 100.0, pivot: [0.5; 2], border: [0.0; 4], filter_mode: SpriteFilterMode::Linear, srgb: true, mode: SpriteMode::Single, next_slice_id: 1, slices: Vec::new() }
     }
 }
 
@@ -66,6 +97,81 @@ impl SpriteImportSettings {
     fn is_default(&self) -> bool {
         *self == Self::default()
     }
+
+    pub fn add_slice(&mut self, name: String, rect_px: [u32; 4]) -> Result<u32, AssetError> {
+        let id = self.next_slice_id;
+        let name = name.trim();
+        if name.is_empty() || self.slices.iter().any(|slice| slice.name.trim() == name) {
+            return Err(AssetError::InvalidSprite(format!("slice name must be nonempty and unique: {name:?}")));
+        }
+        if id == 0 || self.slices.iter().any(|slice| slice.id >= id) {
+            return Err(AssetError::InvalidSprite("invalid next_slice_id".into()));
+        }
+        self.next_slice_id = id.checked_add(1).ok_or_else(|| AssetError::InvalidSprite("slice ID space exhausted".into()))?;
+        self.slices.push(SpriteSlice { id, name: name.into(), rect_px, pivot: None, border: Some([0.0; 4]) });
+        Ok(id)
+    }
+
+    /// Validate the editable source and the entire stable sub-asset table.
+    pub fn validate(&self, size: [u32; 2]) -> Result<(), AssetError> {
+        if !self.pixels_per_unit.is_finite() || self.pixels_per_unit < 1.0 || !valid_pivot(self.pivot) || !valid_border(self.border, size) {
+            return Err(AssetError::InvalidSprite("invalid source PPU, Pivot or Border".into()));
+        }
+        self.validate_slices(size)
+    }
+
+    pub(crate) fn validate_slices(&self, size: [u32; 2]) -> Result<(), AssetError> {
+        if self.mode == SpriteMode::Multiple && self.slices.is_empty() {
+            return Err(AssetError::InvalidSprite("Multiple requires at least one slice".into()));
+        }
+        if self.next_slice_id == 0 {
+            return Err(AssetError::InvalidSprite("next_slice_id must be nonzero".into()));
+        }
+        let mut ids = std::collections::HashSet::new();
+        let mut names = std::collections::HashSet::new();
+        for slice in &self.slices {
+            if slice.id == 0 || slice.id >= self.next_slice_id || !ids.insert(slice.id) {
+                return Err(AssetError::InvalidSprite(format!("invalid or duplicate slice ID {} (next_slice_id {})", slice.id, self.next_slice_id)));
+            }
+            if slice.name.trim().is_empty() || !names.insert(slice.name.trim()) {
+                return Err(AssetError::InvalidSprite(format!("blank or duplicate slice name {:?}", slice.name)));
+            }
+            self.slice_region(slice, size)?;
+        }
+        Ok(())
+    }
+
+    pub fn region(&self, size: [u32; 2], slice_id: u32) -> Result<SpriteRegion, AssetError> {
+        if slice_id != 0 {
+            let slice = self.slices.iter().find(|slice| slice.id == slice_id).ok_or_else(|| AssetError::InvalidSprite(format!("missing slice ID {slice_id}")))?;
+            return self.slice_region(slice, size);
+        }
+        let [w, h] = size;
+        let border = if valid_border(self.border, size) { self.border } else {
+            tracing::warn!(?size, border = ?self.border, "using zero Border for legacy Sprite");
+            [0.0; 4]
+        };
+        Ok(SpriteRegion { rect_px: [0, 0, w, h], pixels_per_unit: self.pixels_per_unit.max(1.0), pivot: self.pivot.map(|p| p.clamp(0.0, 1.0)), border, filter_mode: self.filter_mode })
+    }
+
+    fn slice_region(&self, slice: &SpriteSlice, size: [u32; 2]) -> Result<SpriteRegion, AssetError> {
+        let [x, y, w, h] = slice.rect_px;
+        let pivot = slice.pivot.unwrap_or(self.pivot);
+        let border = slice.border.unwrap_or(self.border);
+        if w == 0 || h == 0 || x.checked_add(w).is_none_or(|right| right > size[0]) || y.checked_add(h).is_none_or(|bottom| bottom > size[1]) {
+            return Err(AssetError::InvalidSprite(format!("slice {} rect {:?} is outside source {:?}", slice.id, slice.rect_px, size)));
+        }
+        if !self.pixels_per_unit.is_finite() || self.pixels_per_unit < 1.0 || !valid_pivot(pivot) || !valid_border(border, [w, h]) {
+            return Err(AssetError::InvalidSprite(format!("slice {} has invalid PPU, Pivot or Border", slice.id)));
+        }
+        Ok(SpriteRegion { rect_px: slice.rect_px, pixels_per_unit: self.pixels_per_unit, pivot, border, filter_mode: self.filter_mode })
+    }
+}
+
+fn valid_pivot(pivot: [f32; 2]) -> bool { pivot.into_iter().all(|p| (0.0..=1.0).contains(&p)) }
+
+fn valid_border(border: [f32; 4], [w, h]: [u32; 2]) -> bool {
+    border.into_iter().all(|p| p.is_finite() && p >= 0.0) && border[0] + border[2] <= w as f32 && border[1] + border[3] <= h as f32
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -96,7 +202,7 @@ impl AssetMeta {
     }
 
     pub fn sprite_settings(&self) -> Option<SpriteImportSettings> {
-        (self.importer == ImporterKind::Sprite).then_some(self.sprite)
+        (self.importer == ImporterKind::Sprite).then(|| self.sprite.clone())
     }
 
     pub fn sidecar_path(asset_path: &Path) -> PathBuf {
@@ -108,24 +214,29 @@ impl AssetMeta {
     pub fn load_or_create(asset_path: &Path, rel_path: &str, importer: ImporterKind) -> Result<Self, AssetError> {
         let sidecar = Self::sidecar_path(asset_path);
         if sidecar.is_file() {
-            let text = std::fs::read_to_string(&sidecar)?;
-            let text = text.trim_start_matches('\u{feff}');
-            match ron::from_str::<AssetMeta>(text) {
-                Ok(meta) => return Ok(meta),
-                Err(err) => {
-                    // Legacy key/value and JSON sidecars keep their original GUID and bytes.
-                    let guid = extract_legacy_guid(text).ok_or(err)?;
-                    return Ok(Self { guid, texture: TextureImportSettings::default(), ..Self::for_path(rel_path, importer) });
-                }
-            }
+            return Self::read(asset_path, rel_path, importer);
         }
         let created = Self::for_path(rel_path, importer);
-        let serialized = ron::ser::to_string_pretty(&created, ron::ser::PrettyConfig::default())?;
-        if let Some(parent) = sidecar.parent() {
-            std::fs::create_dir_all(parent)?;
-        }
-        std::fs::write(&sidecar, serialized)?;
+        created.write(asset_path)?;
         Ok(created)
+    }
+
+    /// Read an existing sidecar while retaining the old GUID-only formats.
+    pub fn read(asset_path: &Path, rel_path: &str, importer: ImporterKind) -> Result<Self, AssetError> {
+        let text = std::fs::read_to_string(Self::sidecar_path(asset_path))?;
+        let text = text.trim_start_matches('\u{feff}');
+        match ron::from_str::<AssetMeta>(text) {
+            Ok(meta) => Ok(meta),
+            Err(err) => {
+                let guid = extract_legacy_guid(text).ok_or(err)?;
+                Ok(Self { guid, texture: TextureImportSettings::default(), ..Self::for_path(rel_path, importer) })
+            }
+        }
+    }
+
+    pub fn write(&self, asset_path: &Path) -> Result<(), AssetError> {
+        let content = ron::ser::to_string_pretty(self, ron::ser::PrettyConfig::default())?;
+        crate::file::atomic_write(&Self::sidecar_path(asset_path), content.as_bytes())
     }
 }
 

@@ -44,6 +44,8 @@ mod scene_camera;
 mod scene_document;
 mod scene_ops;
 mod sprite_importer;
+mod sprite_atlas_ui;
+mod sprite_slice_editor;
 mod state;
 mod theme_ext;
 mod timeline_curves;
@@ -141,6 +143,10 @@ pub(crate) fn overlay_cfg(app: &App, state: &EditorState) -> ViewportOverlayConf
         let wt = app.world.get::<WorldTransform>(e)?;
         Some((wt.to_mat4(), cam.fov_y_degrees, 16.0 / 9.0))
     });
+    let extracted = app.world.resource::<ExtractedScene>();
+    let camera_frame = if sel.is_some() && sel == extracted.active_camera {
+        extracted.pixel_perfect_world_frame(game_input::game_viewport_metrics(&app.world).texture_limit)
+    } else { None };
     let (cam_pos, _) = state.scene_camera_pose();
     let gizmo_scale = gizmo_origin
         .map(|o| gizmo_drag::gizmo_scale_at(state, o))
@@ -158,7 +164,9 @@ pub(crate) fn overlay_cfg(app: &App, state: &EditorState) -> ViewportOverlayConf
         point_light_gizmo,
         dir_light_gizmo,
         camera_frustum,
+        camera_frame,
         camera_pos: cam_pos,
+        clip_pixels: None,
     }
 }
 
@@ -280,10 +288,15 @@ pub(crate) fn collect_active_views(
         (build_preview_scene(app, state, w as f32 / h as f32), w, h)
     });
     let s2 = vp2.map(|s| {
-        let lw = s.rect.width.round().max(64.0);
-        let lh = s.rect.height.round().max(64.0);
-        let [w, h] = viewport_dimensions(&app.world, [lw, lh]);
-        (build_viewport_scene(app, state, false, lw / lh), w, h)
+        let size = [s.rect.width, s.rect.height];
+        let [w, h] = game_input::game_viewport_dimensions(&app.world, size);
+        let aspect = s.rect.width.round().max(64.0) / s.rect.height.round().max(64.0);
+        let mut scene = build_viewport_scene(app, state, false, aspect);
+        let max_side = game_input::game_viewport_metrics(&app.world).texture_limit;
+        if game_input::physical_size(size).into_iter().any(|side| side > max_side) {
+            scene.camera.pixel_perfect_2d = None;
+        }
+        (scene, w, h)
     });
     (s0, s1, s2)
 }
@@ -353,6 +366,9 @@ impl ApplicationHandler for NativeEditorRunner {
         window.set_ime_allowed(true);
         let size = window.inner_size();
         let (gpu, surface) = GpuDevice::new_for_surface(GpuDeviceConfig::default(), Arc::clone(&window)).expect("editor gpu");
+        self.app.world.insert_resource(game_input::GameViewportMetrics {
+            texture_limit: gpu.device.limits().max_texture_dimension_2d, dpi_scale: window.scale_factor() as f32,
+        });
         let caps = surface.get_capabilities(&gpu.adapter);
         let format = caps.formats.iter().copied().find(|f| f.is_srgb()).unwrap_or(caps.formats[0]);
         let present_mode = if caps.present_modes.contains(&wgpu::PresentMode::Mailbox) {
@@ -395,6 +411,12 @@ impl ApplicationHandler for NativeEditorRunner {
                     cfg.width = new_size.width;
                     cfg.height = new_size.height;
                     surface.configure(&gpu.device, cfg);
+                    if let Some(window) = &self.window { window.request_redraw(); }
+                }
+            }
+            WindowEvent::ScaleFactorChanged { scale_factor, .. } => {
+                if let Some(mut metrics) = self.app.world.get_resource_mut::<game_input::GameViewportMetrics>() {
+                    metrics.dpi_scale = scale_factor as f32;
                 }
             }
             WindowEvent::ModifiersChanged(mods) => self.controls.modifiers = mods.state(),
@@ -478,6 +500,10 @@ impl ApplicationHandler for NativeEditorRunner {
                 self.apply_window_action(event_loop);
             }
             WindowEvent::RedrawRequested => {
+                if self.window.as_ref().is_some_and(|window| {
+                    let size = window.inner_size();
+                    size.width == 0 || size.height == 0 || window.is_minimized() == Some(true)
+                }) { return; }
                 let now = Instant::now();
                 let frame_dt_ms = (now - self.last_frame_instant).as_secs_f32() * 1000.0;
                 self.last_frame_instant = now;

@@ -14,6 +14,16 @@ use me_ui_bridge::{CanvasRuntime, CanvasViewport};
 #[derive(me_ecs::Resource, Default)]
 pub(crate) struct GameInputState(pub InputState);
 
+#[derive(Clone, Copy, me_ecs::Resource)]
+pub(crate) struct GameViewportMetrics {
+    pub texture_limit: u32,
+    pub dpi_scale: f32,
+}
+
+pub(crate) fn game_viewport_metrics(world: &me_ecs::World) -> GameViewportMetrics {
+    world.get_resource::<GameViewportMetrics>().copied().unwrap_or(GameViewportMetrics { texture_limit: 4096, dpi_scale: 1.0 })
+}
+
 #[derive(Default)]
 pub(crate) struct GameInput {
     pub captured: bool,
@@ -33,7 +43,7 @@ impl EditorState {
                 if let PointerAction::Cancel = action {
                     canvas.cancel_pointer();
                 } else {
-                    let viewport = canvas_viewport(size, crate::viewport_dimensions(world, size));
+                    let viewport = game_canvas_viewport(world, size, game_viewport_dimensions(world, size));
                     canvas.layout_frame(world, viewport);
                     canvas.handle_pointer(world, position, action);
                 }
@@ -105,6 +115,29 @@ pub(crate) fn viewport_dimensions(world: &me_ecs::World, size: [f32; 2]) -> [u32
     size.map(|value| ((value.round().max(64.0) * render_scale).round() as u32).clamp(64, 4096))
 }
 
+pub(crate) fn game_viewport_dimensions(world: &me_ecs::World, size: [f32; 2]) -> [u32; 2] {
+    let physical = physical_size(size);
+    if game_has_pixel_viewport(world, physical) { physical } else { viewport_dimensions(world, size) }
+}
+
+pub(crate) fn game_canvas_viewport(world: &me_ecs::World, size: [f32; 2], target: [u32; 2]) -> CanvasViewport {
+    let mut viewport = canvas_viewport(size, target);
+    if game_has_pixel_viewport(world, physical_size(size)) {
+        viewport.dpi_scale = game_viewport_metrics(world).dpi_scale;
+    }
+    viewport
+}
+
+fn game_has_pixel_viewport(world: &me_ecs::World, physical: [u32; 2]) -> bool {
+    let max_side = game_viewport_metrics(world).texture_limit;
+    physical.into_iter().all(|side| side <= max_side) && world.get_resource::<me_render::ExtractedScene>()
+        .is_some_and(|scene| matches!(scene.pixel_perfect_layout(physical, max_side), Ok(Some(_))))
+}
+
+pub(crate) fn physical_size(size: [f32; 2]) -> [u32; 2] {
+    size.map(|value| value.round().max(1.0) as u32)
+}
+
 fn local_position(cursor: [f32; 2], slot: UiRect) -> [f32; 2] {
     [cursor[0] - slot.x, cursor[1] - slot.y]
 }
@@ -137,5 +170,37 @@ pub(crate) fn key_code(key: winit::keyboard::KeyCode) -> KeyCode {
         W::F6 => KeyCode::F6, W::F7 => KeyCode::F7, W::F8 => KeyCode::F8,
         W::F9 => KeyCode::F9, W::F10 => KeyCode::F10, W::F11 => KeyCode::F11, W::F12 => KeyCode::F12,
         _ => KeyCode::from_winit(key),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use me_render::{CameraClearFlags, CameraProjection, ExtractedCamera, ExtractedScene, PixelPerfectCamera2D, RenderPipelineAsset};
+
+    #[test]
+    fn pixel_perfect_game_input_uses_physical_size_and_native_dpi() {
+        let mut world = me_ecs::World::new();
+        world.insert_resource(RenderPipelineAsset { render_scale: 1.25, ..Default::default() });
+        world.insert_resource(GameViewportMetrics { texture_limit: 8192, dpi_scale: 1.5 });
+        let camera = world.spawn_empty().id();
+        world.insert_resource(ExtractedScene {
+            active_camera: Some(camera),
+            camera: ExtractedCamera {
+                projection: CameraProjection::Orthographic, clear_flags: CameraClearFlags::SolidColor, view: me_base::Mat4::IDENTITY,
+                pixel_perfect_2d: Some(PixelPerfectCamera2D::default()), ..Default::default()
+            }, ..Default::default()
+        });
+        let slot = [1025.0, 769.0];
+        let physical = game_viewport_dimensions(&world, slot);
+        assert_eq!(physical, [1025, 769]);
+        let viewport = game_canvas_viewport(&world, slot, physical);
+        assert_eq!(viewport.dpi_scale, 1.5);
+        let local = viewport.window_to_target([8.0, 8.0]).unwrap();
+        assert!((Vec2::from_array(local) - Vec2::splat(8.0)).length() < 0.0001);
+        world.resource_mut::<ExtractedScene>().camera.pixel_perfect_2d = None;
+        let scaled = game_viewport_dimensions(&world, slot);
+        assert_eq!(scaled, [1281, 961]);
+        assert_eq!(game_canvas_viewport(&world, slot, scaled).dpi_scale, 1.0);
     }
 }

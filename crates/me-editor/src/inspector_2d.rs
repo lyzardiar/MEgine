@@ -6,13 +6,14 @@ use crate::kit;
 use crate::state::{EditorState, FocusedInput, OpenMenu};
 use crate::theme_ext::pk;
 use me_app::App;
+use me_base::SpriteDrawMode;
 use me_ecs::Entity;
 use me_render::{Camera3D, CameraProjection, SpriteRenderer};
 use me_scene::{ButtonClickBinding, CanvasScaleMode, CanvasScaler, RectTransform, UiButton, UiCanvas, UiImage, UiText};
 use me_ui::icons::lucide as ic;
 use me_ui::{FontKind, UiNodeId, UiStyle, UiTree, WidgetKind};
 
-pub(crate) const FOLDS: [&str; 7] = ["Fold_Rect", "Fold_Sprite", "Fold_Canvas", "Fold_CanvasScaler", "Fold_UiImage", "Fold_UiText", "Fold_UiButton"];
+pub(crate) const FOLDS: [&str; 8] = ["Fold_Rect", "Fold_Sprite", "Fold_Canvas", "Fold_CanvasScaler", "Fold_UiImage", "Fold_UiText", "Fold_UiButton", "Fold_PixelPerfect2D"];
 
 pub(crate) fn build(tree: &mut UiTree, app: &App, state: &EditorState, parent: UiNodeId, entity: Entity) {
     let world = &app.world;
@@ -52,8 +53,8 @@ pub(crate) fn build(tree: &mut UiTree, app: &App, state: &EditorState, parent: U
         && let Some(body) = section(tree, state, parent, FOLDS[1], "Sprite Renderer", ic::IMAGE, pk::IC_IMAGE)
     {
         checkbox_row(tree, body, "SpriteEnableToggle", "Enabled", sprite.enabled);
-        let row = sprite_picker(tree, state, body, "SpriteAssetPickBtn", "Sprite", (sprite.sprite_guid, &sprite.sprite_path));
-        action(tree, state, row, "SpritePingAssetBtn", "Ping");
+        let row = sprite_picker(tree, state, body, "SpriteAssetPickBtn", "Sprite", (sprite.sprite_guid, &sprite.sprite_path, sprite.sprite_slice_id));
+        action(tree, state, row, "SpritePingAssetBtn", "Locate");
         swatch(tree, state, body, "OpenColor_Sprite", "Color", sprite.color);
         checkbox_row(tree, body, "SpriteFlipXToggle", "Flip X", sprite.flip_x);
         checkbox_row(tree, body, "SpriteFlipYToggle", "Flip Y", sprite.flip_y);
@@ -61,6 +62,13 @@ pub(crate) fn build(tree: &mut UiTree, app: &App, state: &EditorState, parent: U
         let row = field(tree, state, body, "OrderInLayer", "Order in Layer", &sprite.order_in_layer.to_string(), 24.0);
         action(tree, state, row, "OrderDecBtn", "−");
         action(tree, state, row, "OrderIncBtn", "+");
+        picker(tree, state, body, "SpriteDrawModePickBtn", "Draw Mode", &format!("{:?}", sprite.draw_mode));
+        if sprite.draw_mode != SpriteDrawMode::Simple {
+            let [x, y] = sprite.size.map_or([String::new(), String::new()], |size| size.map(fmt_num));
+            field(tree, state, body, "SpriteSizeX", "Size X (u)", &x, 24.0);
+            field(tree, state, body, "SpriteSizeY", "Size Y (u)", &y, 24.0);
+            action(tree, state, body, "SpriteSizeNaturalBtn", "Use Natural Size");
+        }
     }
     if let Some(canvas) = world.get::<UiCanvas>(entity)
         && let Some(body) = section(tree, state, parent, FOLDS[2], "Canvas", ic::LAYOUT_GRID, pk::IC_CANVAS)
@@ -84,10 +92,14 @@ pub(crate) fn build(tree: &mut UiTree, app: &App, state: &EditorState, parent: U
     if let Some(image) = world.get::<UiImage>(entity)
         && let Some(body) = section(tree, state, parent, FOLDS[4], "UI Image", ic::IMAGE, pk::IC_UI_WIDGET)
     {
-        sprite_picker(tree, state, body, "UiImgSpritePickBtn", "Source Image", (image.sprite_guid, &image.sprite_path));
+        let row = sprite_picker(tree, state, body, "UiImgSpritePickBtn", "Source Image", (image.sprite_guid, &image.sprite_path, image.sprite_slice_id));
+        action(tree, state, row, "UiImgPingAssetBtn", "Locate");
+        picker(tree, state, body, "UiImgDrawModePickBtn", "Draw Mode", &format!("{:?}", image.draw_mode));
         swatch(tree, state, body, "OpenColor_UiImage", "Color", image.color);
         number(tree, state, body, "UiImageRadius", "Corner Radius", image.corner_radius);
-        if image.sprite_guid.is_some() || !image.sprite_path.is_empty() { checkbox_row(tree, body, "UiImgPreserveAspectToggle", "Preserve Aspect", image.preserve_aspect); }
+        if image.draw_mode == SpriteDrawMode::Simple && (image.sprite_guid.is_some() || !image.sprite_path.is_empty()) {
+            checkbox_row(tree, body, "UiImgPreserveAspectToggle", "Preserve Aspect", image.preserve_aspect);
+        }
         checkbox_row(tree, body, "UiImgRaycastToggle", "Raycast Target", image.raycast_target);
         checkbox_row(tree, body, "UiImgClipToggle", "Clip Children", image.clip_children);
     }
@@ -130,12 +142,37 @@ pub(crate) fn build(tree: &mut UiTree, app: &App, state: &EditorState, parent: U
     }
 }
 
-pub(crate) fn camera_fields(tree: &mut UiTree, state: &EditorState, body: UiNodeId, camera: &Camera3D) {
+pub(crate) fn camera_fields(tree: &mut UiTree, app: &App, state: &EditorState, body: UiNodeId, camera: &Camera3D, entity: Entity) {
     picker(tree, state, body, "CamProjPickBtn", "Projection", &format!("{:?}", camera.projection));
     let clear = match camera.clear_flags { me_render::CameraClearFlags::SolidColor => "Solid Color", _ => "Skybox" };
     picker(tree, state, body, "CamClearFlagsPickBtn", "Clear Flags", clear);
     if camera.projection == CameraProjection::Orthographic {
         number(tree, state, body, "CamOrthoSize", "Size", camera.orthographic_size);
+    }
+    if camera.projection == CameraProjection::Orthographic || camera.pixel_perfect_2d.is_some() {
+        let open = !state.canvas_fields_folded.contains(FOLDS[7]);
+        let header = kit::text_btn(tree, state, FOLDS[7], Some(if open { ic::CHEVRON_DOWN } else { ic::CHEVRON_RIGHT }), "Pixel Perfect 2D", false, 24.0, true, false, pk::HI);
+        tree.add_child(body, header);
+        if !open { return; }
+        checkbox_row(tree, body, "CamPixelPerfectToggle", "Enable", camera.pixel_perfect_2d.is_some());
+        if let Some(settings) = camera.pixel_perfect_2d {
+            for (id, title, value) in [
+                ("CamPixelRefX", "Ref Width (px)", settings.reference_resolution[0]),
+                ("CamPixelRefY", "Ref Height (px)", settings.reference_resolution[1]),
+                ("CamPixelPpu", "Assets PPU", settings.assets_pixels_per_unit),
+            ] { field(tree, state, body, id, title, &value.to_string(), 24.0); }
+            let scene = app.world.resource::<me_render::ExtractedScene>();
+            let status = if scene.active_camera != Some(entity) { "Selected camera is not the active Game camera" } else {
+                match scene.pixel_perfect_layout(settings.reference_resolution, 4096) {
+                    Ok(Some(_)) => "Active · orthographic size follows reference resolution",
+                    Ok(None) => "Waiting for active Game viewport",
+                    Err(reason) => reason,
+                }
+            };
+            label(tree, body, "CamPixelStatus", status, pk::MUTED);
+            let [w, h] = settings.reference_resolution.map(|n| n as f32 / settings.assets_pixels_per_unit.max(1) as f32);
+            label(tree, body, "CamPixelSize", &format!("View size {} × {} u", fmt_num(w), fmt_num(h)), pk::MUTED);
+        }
     }
 }
 
@@ -181,7 +218,7 @@ pub(crate) fn pair(tree: &mut UiTree, state: &EditorState, parent: UiNodeId, ids
     for (id, value) in ids.into_iter().zip(values) { field_in_row(tree, state, row, id, &fmt_num(value), 24.0); }
 }
 
-fn field(tree: &mut UiTree, state: &EditorState, parent: UiNodeId, id: &str, title: &str, value: &str, height: f32) -> UiNodeId {
+pub(crate) fn field(tree: &mut UiTree, state: &EditorState, parent: UiNodeId, id: &str, title: &str, value: &str, height: f32) -> UiNodeId {
     let row = prop_row(tree, parent, &format!("{id}Row"), title);
     if height > 24.0 { tree.set_style(row, UiStyle { height: Some(height), ..tree.get(row).unwrap().style }); }
     field_in_row(tree, state, row, id, value, height);
@@ -205,17 +242,21 @@ fn field_in_row(tree: &mut UiTree, state: &EditorState, row: UiNodeId, field: &s
     tree.add_child(row, button);
 }
 
-fn sprite_picker(tree: &mut UiTree, state: &EditorState, parent: UiNodeId, id: &str, title: &str, (guid, path): (Option<me_base::AssetGuid>, &str)) -> UiNodeId {
+fn sprite_picker(tree: &mut UiTree, state: &EditorState, parent: UiNodeId, id: &str, title: &str, (guid, path, slice_id): (Option<me_base::AssetGuid>, &str, u32)) -> UiNodeId {
     if guid.is_none() && path.is_empty() { return picker(tree, state, parent, id, title, "None (Solid Quad)"); }
-    if let Some(source) = crate::canvas_preview::sprite_preview_source(state, guid, path) {
+    if let Some(source) = crate::canvas_preview::sprite_preview_source_slice(state, guid, path, slice_id) {
         let name = source.file_name().unwrap_or_default().to_string_lossy();
-        return picker(tree, state, parent, id, title, &name);
+        if slice_id == 0 { return picker(tree, state, parent, id, title, &name); }
+        if let Some(slice) = crate::canvas_preview::asset_meta(&source).and_then(|meta| meta.sprite.slices.into_iter().find(|slice| slice.id == slice_id)) {
+            return picker(tree, state, parent, id, title, &format!("{name} / {} #{}", slice.name, slice.id));
+        }
     }
     let row = prop_row(tree, parent, &format!("{id}Row"), title);
     let reference = crate::canvas_preview::sprite_reference_label(guid, path);
     let name = std::path::Path::new(&reference).file_name().unwrap_or_default().to_string_lossy();
     let open = state.open_menu == OpenMenu::CanvasPicker && state.canvas_picker.as_deref() == Some(id);
-    let field = picker_field(tree, state, id, Some((ic::CIRCLE_X, pk::ERR)), &format!("Missing ({name})"), open);
+    let error = if slice_id == 0 { format!("Missing ({name})") } else { format!("Missing Slice #{slice_id} ({name})") };
+    let field = picker_field(tree, state, id, Some((ic::CIRCLE_X, pk::ERR)), &error, open);
     let style = tree.get(field).unwrap().style;
     tree.set_style(field, UiStyle { border_color: pk::ERR, ..style });
     tree.add_child(row, field);

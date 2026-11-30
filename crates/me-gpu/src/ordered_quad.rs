@@ -25,13 +25,16 @@ pub struct OrderedQuad {
     clip_edges: [f32; 4],
     rect_size_radius: [f32; 3],
     kind_texture_filter: [u32; 3],
+    uv_clamp: [f32; 4],
 }
 
 impl OrderedQuad {
     const SPRITE: u32 = 1;
     const GLYPH: u32 = 2;
     const MISSING_SPRITE: u32 = 3;
+    const NEAREST_TEXEL: u32 = 2;
     const UNCLIPPED: [f32; 4] = [f32::MIN, f32::MIN, f32::MAX, f32::MAX];
+    const FULL_UV: [f32; 4] = [0.0, 0.0, 1.0, 1.0];
 
     /// `bounds` and `clip` are pixel-space `[x, y, width, height]`. An empty clip suppresses the quad.
     fn screen(bounds: [f32; 4], color: [f32; 4], clip: Option<[f32; 4]>) -> Self {
@@ -39,7 +42,7 @@ impl OrderedQuad {
         Self {
             origin: [x, y, 0.0], axis_x: [w, 0.0, 0.0], axis_y: [0.0, h, 0.0], color,
             clip_edges: clip.map_or(Self::UNCLIPPED, |[x, y, w, h]| [x, y, x + w, y + h]),
-            rect_size_radius: [w, h, 0.0], ..Self::zeroed()
+            rect_size_radius: [w, h, 0.0], uv_clamp: Self::FULL_UV, ..Self::zeroed()
         }
     }
 
@@ -51,6 +54,22 @@ impl OrderedQuad {
 
     pub fn sprite(bounds: [f32; 4], uv_rect: [f32; 4], color: [f32; 4], texture: u16, filter: QuadFilter, clip: Option<[f32; 4]>) -> Self {
         Self { uv_rect, kind_texture_filter: [Self::SPRITE, u32::from(texture), filter as u32], ..Self::screen(bounds, color, clip) }
+    }
+
+    /// Limit interpolation to texel centers within a sprite or tile, keeping derivatives continuous.
+    pub fn with_uv_clamp(mut self, bounds: [f32; 4]) -> Self {
+        self.uv_clamp = bounds;
+        self
+    }
+
+    /// Interpolate in source-local texels so moving the region to a page cannot change rounding.
+    pub fn with_nearest_texels(mut self, edges: [f32; 4], bounds: [f32; 4], origin: [u32; 2]) -> Self {
+        self.uv_rect = edges;
+        self.uv_clamp = bounds;
+        // Sprite quads use this field for the texture origin instead of a rounded rectangle.
+        self.rect_size_radius = [origin[0] as f32, origin[1] as f32, 0.0];
+        self.kind_texture_filter[2] = Self::NEAREST_TEXEL;
+        self
     }
 
     pub fn missing_sprite(bounds: [f32; 4], clip: Option<[f32; 4]>) -> Self {
@@ -76,7 +95,7 @@ impl OrderedQuad {
     /// World-space top-left corner and full right/down edge vectors after the entity transform.
     pub fn world_sprite(origin: [f32; 3], [axis_x, axis_y]: [[f32; 3]; 2], uv_rect: [f32; 4], color: [f32; 4], texture: u16, filter: QuadFilter) -> Self {
         Self {
-            origin, axis_x, axis_y, color, uv_rect, clip_edges: Self::UNCLIPPED,
+            origin, axis_x, axis_y, color, uv_rect, clip_edges: Self::UNCLIPPED, uv_clamp: Self::FULL_UV,
             kind_texture_filter: [Self::SPRITE, u32::from(texture), filter as u32], ..Self::zeroed()
         }
     }
@@ -134,7 +153,8 @@ impl OrderedQuadRenderer {
         let shader = include_str!("ordered_quad.wgsl");
         let shader = if textures.slots_per_page() > 1 {
             let bindless = shader.replace("sprite_tex: texture_2d<f32>", "sprite_tex: binding_array<texture_2d<f32>>")
-                .replace("textureSampleGrad(sprite_tex,", "textureSampleGrad(sprite_tex[in.texture_slot],");
+                .replace("textureSampleGrad(sprite_tex,", "textureSampleGrad(sprite_tex[in.texture_slot],")
+                .replace("textureLoad(sprite_tex,", "textureLoad(sprite_tex[in.texture_slot],");
             format!("enable wgpu_binding_array;\n{bindless}")
         } else {
             shader.to_owned()
@@ -162,9 +182,9 @@ impl OrderedQuadRenderer {
             label: Some("me-gpu-ordered-quad-layout"),
             bind_group_layouts: &[Some(&uniform_layout), Some(&textures.layout), Some(&glyph_layout)], immediate_size: 0,
         });
-        const ATTRS: [wgpu::VertexAttribute; 8] = wgpu::vertex_attr_array![
+        const ATTRS: [wgpu::VertexAttribute; 9] = wgpu::vertex_attr_array![
             0 => Float32x3, 1 => Float32x3, 2 => Float32x3, 3 => Float32x4,
-            4 => Float32x4, 5 => Float32x4, 6 => Float32x3, 7 => Uint32x3
+            4 => Float32x4, 5 => Float32x4, 6 => Float32x3, 7 => Uint32x3, 8 => Float32x4
         ];
         let constants = [("encode_srgb", f64::from(needs_srgb_encoding(format)))];
         let pipeline = gpu.device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {

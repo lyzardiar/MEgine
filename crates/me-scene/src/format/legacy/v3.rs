@@ -1,0 +1,112 @@
+//! The MSCENE03 layout predates Sprite slices, draw modes and pixel cameras.
+
+use super::super::{CanvasScaler, EntityRecord, SceneAsset, SceneFormatError, SerializedDirLight, SerializedMeshRenderer, SerializedPointLight, SerializedUiCanvas, UiButton, UiImage, UiText, RectTransform};
+use me_base::AssetGuid;
+use me_render::{Camera3D, CameraClearFlags, CameraProjection, SpriteRenderer};
+use rkyv::{Archive, Deserialize};
+
+#[derive(Archive, Deserialize)]
+struct CameraV3 {
+    projection: CameraProjection,
+    orthographic_size: f32,
+    clear_flags: CameraClearFlags,
+    fov_y_degrees: f32,
+    near: f32,
+    far: f32,
+    clear_color: [f32; 4],
+    active: bool,
+}
+
+impl From<CameraV3> for Camera3D {
+    fn from(camera: CameraV3) -> Self {
+        Self { projection: camera.projection, orthographic_size: camera.orthographic_size, clear_flags: camera.clear_flags,
+            fov_y_degrees: camera.fov_y_degrees, near: camera.near, far: camera.far, clear_color: camera.clear_color,
+            active: camera.active, pixel_perfect_2d: None }
+    }
+}
+
+#[derive(Archive, Deserialize)]
+struct SpriteV3 {
+    enabled: bool,
+    sprite_guid: Option<AssetGuid>,
+    sprite_path: String,
+    color: [f32; 4],
+    flip_x: bool,
+    flip_y: bool,
+    sorting_layer: String,
+    order_in_layer: i32,
+}
+
+impl From<SpriteV3> for SpriteRenderer {
+    fn from(sprite: SpriteV3) -> Self {
+        Self { enabled: sprite.enabled, sprite_guid: sprite.sprite_guid, sprite_path: sprite.sprite_path, color: sprite.color,
+            flip_x: sprite.flip_x, flip_y: sprite.flip_y, sorting_layer: sprite.sorting_layer, order_in_layer: sprite.order_in_layer, ..Self::default() }
+    }
+}
+
+#[derive(Archive, Deserialize)]
+struct ImageV3 {
+    sprite_guid: Option<AssetGuid>,
+    sprite_path: String,
+    color: [f32; 4],
+    preserve_aspect: bool,
+    corner_radius: f32,
+    clip_children: bool,
+    raycast_target: bool,
+}
+
+impl From<ImageV3> for UiImage {
+    fn from(image: ImageV3) -> Self {
+        Self { sprite_guid: image.sprite_guid, sprite_path: image.sprite_path, color: image.color, preserve_aspect: image.preserve_aspect,
+            corner_radius: image.corner_radius, clip_children: image.clip_children, raycast_target: image.raycast_target, ..Self::default() }
+    }
+}
+
+#[derive(Archive, Deserialize)]
+struct EntityV3 {
+    stable_id: u64,
+    name: String,
+    tag: String,
+    active: bool,
+    layer: u8,
+    is_static: bool,
+    parent_id: Option<u64>,
+    sibling_index: u32,
+    translation: [f32; 3],
+    rotation: [f32; 4],
+    scale: [f32; 3],
+    mesh: Option<SerializedMeshRenderer>,
+    camera: Option<CameraV3>,
+    dir_light: Option<SerializedDirLight>,
+    point_light: Option<SerializedPointLight>,
+    sprite: Option<SpriteV3>,
+    rect_transform: Option<RectTransform>,
+    ui_canvas: Option<SerializedUiCanvas>,
+    canvas_scaler: Option<CanvasScaler>,
+    ui_image: Option<ImageV3>,
+    ui_text: Option<UiText>,
+    ui_button: Option<UiButton>,
+}
+
+impl From<EntityV3> for EntityRecord {
+    fn from(entity: EntityV3) -> Self {
+        Self { stable_id: entity.stable_id, name: entity.name, tag: entity.tag, active: entity.active, layer: entity.layer,
+            is_static: entity.is_static, parent_id: entity.parent_id, sibling_index: entity.sibling_index, translation: entity.translation,
+            rotation: entity.rotation, scale: entity.scale, mesh: entity.mesh, camera: entity.camera.map(Into::into), dir_light: entity.dir_light,
+            point_light: entity.point_light, sprite: entity.sprite.map(Into::into), rect_transform: entity.rect_transform, ui_canvas: entity.ui_canvas,
+            canvas_scaler: entity.canvas_scaler, ui_image: entity.ui_image.map(Into::into), ui_text: entity.ui_text, ui_button: entity.ui_button }
+    }
+}
+
+#[derive(Archive, Deserialize)]
+struct SceneV3 {
+    schema_version: u32,
+    name: String,
+    entities: Vec<EntityV3>,
+}
+
+pub(in crate::format) fn decode_bin_v3(payload: &[u8]) -> Result<SceneAsset, SceneFormatError> {
+    let scene = rkyv::from_bytes::<SceneV3, rkyv::rancor::Error>(payload).map_err(|e| SceneFormatError::Binary(e.to_string()))?;
+    if scene.schema_version != 3 { return Err(SceneFormatError::UnsupportedVersion(scene.schema_version)); }
+    Ok(SceneAsset { schema_version: 3, name: scene.name, entities: scene.entities.into_iter().map(Into::into).collect() })
+}

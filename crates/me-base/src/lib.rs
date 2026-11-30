@@ -7,6 +7,7 @@
 pub mod id;
 pub mod pod_ring;
 pub mod reflect;
+pub mod sprite_geometry;
 pub mod telemetry;
 
 pub use glam::{
@@ -18,4 +19,5 @@ pub use reflect::{
     FieldConstraints, FieldKind, FieldMeta, ReflectError, ReflectedType, SchemaVersion, TypeMeta,
     TypeRegistry,
 };
+pub use sprite_geometry::SpriteDrawMode;
 pub use telemetry::{init_telemetry, new_profiler_frame};

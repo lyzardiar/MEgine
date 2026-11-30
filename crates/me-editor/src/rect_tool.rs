@@ -101,13 +101,18 @@ pub(crate) fn pick(app: &mut App, state: &EditorState, cursor: [f32; 2], vp: UiR
 fn sprite_rect(app: &App, state: &EditorState, entity: Entity, viewport: UiRect) -> Option<(UiRect, Vec2)> {
     let sprite = app.world.get::<SpriteRenderer>(entity)?;
     let world = app.world.get::<WorldTransform>(entity)?.to_mat4();
-    let (size, pivot) = if let Some(path) = crate::canvas_preview::sprite_preview_source(state, sprite.sprite_guid, &sprite.sprite_path)
-        && let Ok((width, height)) = image::image_dimensions(&path)
-    {
-        let settings = crate::canvas_preview::asset_meta(&path).and_then(|m| m.sprite_settings()).unwrap_or_default();
-        (Vec2::new(width as f32, height as f32) / settings.pixels_per_unit.max(1.0), settings.pivot.map(|p| p.clamp(0.0, 1.0)))
-    } else {
-        (Vec2::ONE, [0.5; 2])
+    let region = crate::canvas_preview::sprite_preview_source_slice(state, sprite.sprite_guid, &sprite.sprite_path, sprite.sprite_slice_id)
+        .and_then(|path| {
+            let (width, height) = image::image_dimensions(&path).ok()?;
+            let settings = crate::canvas_preview::asset_meta(&path).and_then(|m| m.sprite_settings()).unwrap_or_default();
+            settings.region([width, height], sprite.sprite_slice_id).ok()
+        });
+    let (natural, pivot) = region.map_or((Vec2::ONE, [0.5; 2]), |region| {
+        let [_, _, width, height] = region.rect_px;
+        (Vec2::new(width as f32, height as f32) / region.pixels_per_unit.max(1.0), region.pivot)
+    });
+    let size = if sprite.draw_mode == me_base::SpriteDrawMode::Simple { natural } else {
+        sprite.size.filter(|size| size.iter().all(|n| n.is_finite() && *n >= 0.0)).map_or(natural, Vec2::from_array)
     };
     let low = -size * Vec2::from_array(pivot);
     let high = low + size;
@@ -310,9 +315,9 @@ pub(crate) fn draw(tree: &mut UiTree, parent: UiNodeId, app: &mut App, state: &E
     let Some(entity) = state.selected.filter(|&e| visible(state, e) && app.world.get::<UiCanvas>(e).is_none()) else { return };
     let area = display_rect(frame, entity, canvas_bounds).or_else(|| sprite_rect(app, state, entity, viewport).map(|v| v.0));
     let Some(area) = area else { return };
-    let reference = app.world.get::<SpriteRenderer>(entity).map(|sprite| (sprite.sprite_guid, sprite.sprite_path.as_str()))
-        .or_else(|| app.world.get::<me_scene::UiImage>(entity).map(|image| (image.sprite_guid, image.sprite_path.as_str())));
-    let missing = reference.is_some_and(|(guid, path)| (guid.is_some() || !path.is_empty()) && crate::canvas_preview::sprite_preview_source(state, guid, path).is_none());
+    let reference = app.world.get::<SpriteRenderer>(entity).map(|sprite| (sprite.sprite_guid, sprite.sprite_path.as_str(), sprite.sprite_slice_id))
+        .or_else(|| app.world.get::<me_scene::UiImage>(entity).map(|image| (image.sprite_guid, image.sprite_path.as_str(), image.sprite_slice_id)));
+    let missing = reference.is_some_and(|(guid, path, id)| (guid.is_some() || !path.is_empty() || id != 0) && crate::canvas_preview::sprite_preview_source_slice(state, guid, path, id).is_none());
     decorate(tree, parent, [area.x, area.y, area.width.max(1.0), area.height.max(1.0)], if missing { pk::ERR } else { pk::RECT_OUTLINE }, true);
     for (x, y) in HANDLES {
         let p = handle_position(area, x, y);

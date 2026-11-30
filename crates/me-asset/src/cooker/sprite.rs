@@ -1,4 +1,4 @@
-use super::{CookCache, CookKey, CookedTexture, CookedTextureFormat, CookedTextureHeader, MipSlice, load_cooked_texture};
+use super::{CookCache, CookKey, CookedTexture, CookedTextureFormat, CookedTextureHeader, MipSlice, load_cooked_texture, write_mcook};
 use crate::{AssetError, AssetMeta, ImporterKind, SpriteImportSettings};
 use std::path::Path;
 
@@ -27,7 +27,17 @@ pub fn import_sprite(cache: &CookCache, source_path: &Path, rel_path: &str) -> R
     let meta = AssetMeta::load_or_create(source_path, rel_path, ImporterKind::Sprite)?;
     let settings = meta.sprite_settings().ok_or_else(|| AssetError::InvalidSprite(format!("{rel_path} does not use the Sprite importer")))?;
     let texture = cook_sprite(cache, &source, &settings)?;
+    settings.validate_slices([texture.width, texture.height])?;
     Ok((meta, texture))
+}
+
+pub(crate) fn write_atlas_page(path: &Path, [width, height]: [u32; 2], srgb: bool, data: &[u8]) -> Result<(), AssetError> {
+    let byte_len = width.checked_mul(height).and_then(|pixels| pixels.checked_mul(4))
+        .filter(|&len| len as usize == data.len()).ok_or_else(|| AssetError::InvalidSpriteAtlas("invalid page payload size".into()))?;
+    let format = if srgb { CookedTextureFormat::Rgba8Srgb } else { CookedTextureFormat::Rgba8Unorm };
+    let header = CookedTextureHeader { width, height, format, mips: vec![MipSlice { width, height, offset: 0, byte_len }] };
+    let bytes = rkyv::to_bytes::<rkyv::rancor::Error>(&header).map_err(|e| AssetError::CorruptCooked(e.to_string()))?;
+    write_mcook(path, &bytes, data)
 }
 
 #[cfg(test)]
@@ -49,12 +59,12 @@ mod tests {
 
         let mut meta = AssetMeta::for_path("original.png", ImporterKind::Sprite);
         meta.guid = AssetGuid::from_hash(b"existing authored identity");
-        meta.sprite = SpriteImportSettings { pixels_per_unit: 32.0, pivot: [0.25, 0.75], border: [1.0, 2.0, 3.0, 4.0], filter_mode: SpriteFilterMode::Nearest, srgb: true };
+        meta.sprite = SpriteImportSettings { pixels_per_unit: 32.0, pivot: [0.25, 0.75], border: [1.0, 2.0, 3.0, 4.0], filter_mode: SpriteFilterMode::Nearest, srgb: true, ..Default::default() };
         let authored = ron::to_string(&meta).unwrap();
         std::fs::write(AssetMeta::sidecar_path(&source), &authored).unwrap();
         let (first_meta, first) = import_sprite(&cache, &source, "original.png").unwrap();
         assert_eq!(first_meta.guid, meta.guid);
-        assert_eq!(first_meta.sprite_settings(), Some(meta.sprite));
+        assert_eq!(first_meta.sprite_settings(), Some(meta.sprite.clone()));
         assert_eq!(first.format, CookedTextureFormat::Rgba8Srgb);
         assert_eq!((first.width, first.height, first.mips.len()), (3, 2, 1));
         assert_eq!((first.mips[0].offset, first.mips[0].byte_len), (0, 24));

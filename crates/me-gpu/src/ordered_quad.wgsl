@@ -16,6 +16,7 @@ struct Quad {
     @location(5) clip_edges: vec4<f32>,
     @location(6) rect_size_radius: vec3<f32>,
     @location(7) kind_texture_filter: vec3<u32>,
+    @location(8) uv_clamp: vec4<f32>,
 };
 
 struct VsOut {
@@ -28,6 +29,7 @@ struct VsOut {
     @location(5) @interpolate(flat) kind: u32,
     @location(6) @interpolate(flat) texture_slot: u32,
     @location(7) @interpolate(flat) filter_mode: u32,
+    @location(8) @interpolate(flat) uv_clamp: vec4<f32>,
 };
 
 fn srgb_to_linear(rgb: vec3<f32>) -> vec3<f32> {
@@ -53,6 +55,7 @@ fn vs_main(@builtin(vertex_index) vid: u32, quad: Quad) -> VsOut {
     out.kind = quad.kind_texture_filter.x;
     out.texture_slot = quad.kind_texture_filter.y;
     out.filter_mode = quad.kind_texture_filter.z;
+    out.uv_clamp = quad.uv_clamp;
     return out;
 }
 
@@ -65,10 +68,14 @@ fn fs_main(in: VsOut) -> @location(0) vec4<f32> {
     }
     var color = in.color;
     if (in.kind == 1u) {
-        if (in.filter_mode == 1u) {
-            color *= textureSampleGrad(sprite_tex, nearest_clamp, in.uv, uv_dx, uv_dy);
+        let sprite_uv = clamp(in.uv, in.uv_clamp.xy, in.uv_clamp.zw);
+        if (in.filter_mode == 2u) {
+            let texel = vec2<i32>(floor(sprite_uv)) + vec2<i32>(in.rect_size_radius.xy);
+            color *= textureLoad(sprite_tex, texel, 0);
+        } else if (in.filter_mode == 1u) {
+            color *= textureSampleGrad(sprite_tex, nearest_clamp, sprite_uv, uv_dx, uv_dy);
         } else {
-            color *= textureSampleGrad(sprite_tex, linear_clamp, in.uv, uv_dx, uv_dy);
+            color *= textureSampleGrad(sprite_tex, linear_clamp, sprite_uv, uv_dx, uv_dy);
         }
     } else if (in.kind == 2u) {
         let glyph = textureSampleLevel(glyph_atlas, linear_clamp, in.uv, 0.0);

@@ -1,0 +1,158 @@
+use crate::{AssetError, AssetMeta, ImporterKind};
+use me_base::AssetGuid;
+use serde::{Deserialize, Serialize};
+use std::collections::BTreeMap;
+use std::path::{Component, Path, PathBuf};
+
+#[derive(Clone, Copy, Debug, Eq, Hash, Ord, PartialEq, PartialOrd, Serialize, Deserialize)]
+pub struct SpriteKey {
+    pub guid: AssetGuid,
+    pub slice_id: u32,
+}
+
+#[derive(Clone, Debug)]
+pub struct SpriteAssetSource {
+    pub path: PathBuf,
+    pub relative: String,
+    pub meta: AssetMeta,
+}
+
+impl SpriteAssetSource {
+    pub fn dimensions(&self) -> Result<[u32; 2], AssetError> {
+        let (w, h) = image::ImageReader::open(&self.path)?.with_guessed_format()?.into_dimensions()?;
+        Ok([w, h])
+    }
+}
+
+#[derive(Default)]
+pub struct SpriteAssetIndex {
+    sources: BTreeMap<String, SpriteAssetSource>,
+    by_guid: BTreeMap<AssetGuid, Vec<String>>,
+    invalid_sidecars: BTreeMap<String, String>,
+}
+
+impl SpriteAssetIndex {
+    pub fn scan(project: &Path) -> Result<Self, AssetError> {
+        let mut index = Self::default();
+        for (relative, path) in asset_files(project)? {
+            if !is_image(&path) || !regular_file(&AssetMeta::sidecar_path(&path)) { continue; }
+            match AssetMeta::read(&path, &relative, ImporterKind::Sprite) {
+                Ok(meta) if meta.importer == ImporterKind::Sprite => {
+                    index.by_guid.entry(meta.guid).or_default().push(relative.clone());
+                    index.sources.insert(relative.clone(), SpriteAssetSource { path, relative, meta });
+                }
+                Ok(_) => {}
+                Err(error) => { index.invalid_sidecars.insert(relative, error.to_string()); }
+            }
+        }
+        Ok(index)
+    }
+
+    pub fn resolve(&self, guid: Option<AssetGuid>, path: &str) -> Result<&SpriteAssetSource, AssetError> {
+        let hint = if path.is_empty() { None } else { Some(normalize_asset_path(path)?) };
+        if let Some(guid) = guid {
+            match self.by_guid.get(&guid).map(Vec::as_slice) {
+                Some([relative]) => {
+                    let source = &self.sources[relative];
+                    if hint.as_ref().is_some_and(|hint| hint != relative) {
+                        tracing::debug!(%guid, old_path = path, new_path = %source.relative, "Sprite path hint is stale");
+                    }
+                    return Ok(source);
+                }
+                Some(paths) => return Err(AssetError::InvalidSprite(format!("duplicate Sprite GUID {guid}: {}", paths.join(", ")))),
+                None => {}
+            }
+        }
+        let relative = hint.as_deref().unwrap_or_default();
+        if let Some(source) = self.sources.get(relative) {
+            if let Some(guid) = guid {
+                return Err(AssetError::InvalidSprite(format!("identity conflict: {relative} has GUID {}, scene or atlas requires {guid}", source.meta.guid)));
+            }
+            return Ok(source);
+        }
+        if let Some(error) = self.invalid_sidecars.get(relative) {
+            return Err(AssetError::InvalidSprite(format!("{relative}: invalid Sprite sidecar: {error}")));
+        }
+        let identity = guid.map_or_else(String::new, |guid| format!(" (GUID {guid})"));
+        Err(AssetError::InvalidSprite(format!("missing Sprite source or sidecar: {relative}{identity}")))
+    }
+
+    pub fn iter(&self) -> impl Iterator<Item = &SpriteAssetSource> {
+        self.sources.values()
+    }
+}
+
+pub(crate) fn normalize_asset_path(path: &str) -> Result<String, AssetError> {
+    let path = path.replace('\\', "/");
+    let mut components = Path::new(&path).components();
+    if path.contains(':') || components.next() != Some(Component::Normal("assets".as_ref())) {
+        return Err(AssetError::InvalidSprite(format!("path must be relative to the project assets directory: {path:?}")));
+    }
+    let mut out = "assets".to_owned();
+    for component in components {
+        let Component::Normal(part) = component else {
+            return Err(AssetError::InvalidSprite(format!("path escapes the project assets directory: {path:?}")));
+        };
+        let part = part.to_str().ok_or_else(|| AssetError::InvalidSprite("asset path is not UTF-8".into()))?;
+        if part.starts_with('.') {
+            return Err(AssetError::InvalidSprite(format!("hidden asset path is not importable: {path:?}")));
+        }
+        out.push('/');
+        out.push_str(part);
+    }
+    Ok(out)
+}
+
+pub(crate) fn asset_files(project: &Path) -> Result<Vec<(String, PathBuf)>, AssetError> {
+    let root = project.join("assets");
+    let metadata = match std::fs::symlink_metadata(&root) {
+        Ok(metadata) => metadata,
+        Err(err) if err.kind() == std::io::ErrorKind::NotFound => return Ok(Vec::new()),
+        Err(err) => return Err(err.into()),
+    };
+    if !metadata.is_dir() || crate::file::is_link(&metadata) {
+        return Err(AssetError::InvalidSprite("project assets root must be a regular directory".into()));
+    }
+    let mut files = Vec::new();
+    collect(&root, "assets", &mut files)?;
+    files.sort_unstable_by(|a, b| a.0.cmp(&b.0));
+    Ok(files)
+}
+
+fn collect(dir: &Path, relative: &str, out: &mut Vec<(String, PathBuf)>) -> Result<(), AssetError> {
+    for entry in std::fs::read_dir(dir)? {
+        let entry = entry?;
+        let name = entry.file_name();
+        let Some(name) = name.to_str().filter(|name| !name.starts_with('.')) else { continue };
+        let path = entry.path();
+        let metadata = std::fs::symlink_metadata(&path)?;
+        if crate::file::is_link(&metadata) { continue; }
+        if metadata.is_dir() {
+            collect(&path, &format!("{relative}/{name}"), out)?;
+        } else if metadata.is_file() {
+            out.push((format!("{relative}/{name}"), path));
+        }
+    }
+    Ok(())
+}
+
+pub(crate) fn checked_folder(project: &Path, name: &str) -> Result<String, AssetError> {
+    let relative = normalize_asset_path(name)?;
+    let mut path = project.to_path_buf();
+    for part in relative.split('/') {
+        path.push(part);
+        let metadata = std::fs::symlink_metadata(&path).map_err(|err| AssetError::InvalidSpriteAtlas(format!("folder {relative}: {err}")))?;
+        if !metadata.is_dir() || crate::file::is_link(&metadata) {
+            return Err(AssetError::InvalidSpriteAtlas(format!("folder {relative} must be a regular asset directory")));
+        }
+    }
+    Ok(relative)
+}
+
+pub(crate) fn regular_file(path: &Path) -> bool {
+    std::fs::symlink_metadata(path).is_ok_and(|metadata| metadata.is_file() && !crate::file::is_link(&metadata))
+}
+
+fn is_image(path: &Path) -> bool {
+    path.extension().and_then(|ext| ext.to_str()).is_some_and(|ext| matches!(ext.to_ascii_lowercase().as_str(), "png" | "jpg" | "jpeg" | "tga" | "webp"))
+}

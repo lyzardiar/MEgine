@@ -114,6 +114,8 @@ impl Default for RectTransform {
 pub struct UiImage {
     pub sprite_guid: Option<AssetGuid>,
     pub sprite_path: String,
+    pub sprite_slice_id: u32,
+    pub draw_mode: me_base::SpriteDrawMode,
     pub color: [f32; 4],
     pub preserve_aspect: bool,
     pub corner_radius: f32,
@@ -123,7 +125,7 @@ pub struct UiImage {
 
 impl Default for UiImage {
     fn default() -> Self {
-        Self { sprite_guid: None, sprite_path: String::new(), color: [1.0; 4], preserve_aspect: false, corner_radius: 0.0, clip_children: false, raycast_target: true }
+        Self { sprite_guid: None, sprite_path: String::new(), sprite_slice_id: 0, draw_mode: me_base::SpriteDrawMode::Simple, color: [1.0; 4], preserve_aspect: false, corner_radius: 0.0, clip_children: false, raycast_target: true }
     }
 }
 

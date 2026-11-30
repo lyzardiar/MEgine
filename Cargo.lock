@@ -1739,6 +1739,7 @@ version = "2.0.0-alpha.0"
 dependencies = [
  "blake3",
  "bytemuck",
+ "etagere",
  "gltf",
  "image",
  "intel_tex_2",

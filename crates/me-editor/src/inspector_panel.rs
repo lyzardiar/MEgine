@@ -33,6 +33,9 @@ pub fn build_inspector(tree: &mut UiTree, app: &App, state: &EditorState, w: f32
         if crate::canvas_ops::image_asset(asset_path) {
             return crate::sprite_importer::build(tree, state, asset_path, w, h);
         }
+        if crate::sprite_atlas_ui::is_atlas(asset_path) {
+            return crate::sprite_atlas_ui::build(tree, state, asset_path, w, h);
+        }
         return build_asset_inspector(tree, state, asset_path, w, h);
     }
 
@@ -210,7 +213,7 @@ pub fn build_inspector(tree: &mut UiTree, app: &App, state: &EditorState, w: f32
             let r = prop_row(tree, sec, "CamClearRow", "Background");
             let sw = color_swatch_btn(tree, state, "OpenColor_Camera", cam.clear_color);
             tree.add_child(r, sw);
-            crate::inspector_2d::camera_fields(tree, state, sec, cam);
+            crate::inspector_2d::camera_fields(tree, app, state, sec, cam, e);
             if cam.projection == me_render::CameraProjection::Perspective {
                 slider_row(tree, sec, "Slider_CamFov", "Field of View", cam.fov_y_degrees, 20.0, 120.0);
             }

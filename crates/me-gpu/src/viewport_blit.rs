@@ -65,6 +65,7 @@ pub struct ViewportBlitRenderer {
     bgl: wgpu::BindGroupLayout,
     uniform_buf: wgpu::Buffer,
     sampler: wgpu::Sampler,
+    min_extent: f32,
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -76,6 +77,14 @@ pub struct BlitParams {
 
 impl ViewportBlitRenderer {
     pub fn new(gpu: &GpuDevice, target_format: wgpu::TextureFormat) -> Self {
+        Self::with_filter(gpu, target_format, wgpu::FilterMode::Linear)
+    }
+
+    pub fn new_nearest(gpu: &GpuDevice, target_format: wgpu::TextureFormat) -> Self {
+        Self::with_filter(gpu, target_format, wgpu::FilterMode::Nearest)
+    }
+
+    fn with_filter(gpu: &GpuDevice, target_format: wgpu::TextureFormat, filter: wgpu::FilterMode) -> Self {
         let shader = gpu.device.create_shader_module(wgpu::ShaderModuleDescriptor {
             label: Some("me-gpu-viewport-blit-wgsl"),
             source: wgpu::ShaderSource::Wgsl(VIEWPORT_BLIT_WGSL.into()),
@@ -153,8 +162,8 @@ impl ViewportBlitRenderer {
         });
         let sampler = gpu.device.create_sampler(&wgpu::SamplerDescriptor {
             label: Some("me-gpu-viewport-blit-sampler"),
-            mag_filter: wgpu::FilterMode::Linear,
-            min_filter: wgpu::FilterMode::Linear,
+            mag_filter: filter,
+            min_filter: filter,
             ..Default::default()
         });
         Self {
@@ -162,6 +171,7 @@ impl ViewportBlitRenderer {
             bgl,
             uniform_buf,
             sampler,
+            min_extent: if filter == wgpu::FilterMode::Nearest { 1.0 } else { 2.0 },
         }
     }
 
@@ -173,7 +183,7 @@ impl ViewportBlitRenderer {
         dst_view: &wgpu::TextureView,
         params: BlitParams,
     ) {
-        if params.rect_px[2] < 2.0 || params.rect_px[3] < 2.0 {
+        if params.rect_px[2] < self.min_extent || params.rect_px[3] < self.min_extent {
             return;
         }
         let uniforms = BlitUniforms {

@@ -10,9 +10,12 @@
 //!   atomically without stalling the main frame loop.
 
 pub mod cooker;
+mod file;
 pub mod material;
 pub mod meta;
 pub mod server;
+pub mod sprite_atlas;
+mod sprite_index;
 
 pub use cooker::{
     cook_gltf_mesh, cook_gltf_mesh_uncached, cook_sprite, cook_texture_bc7, cook_texture_bc5_normal, import_sprite,
@@ -20,8 +23,10 @@ pub use cooker::{
     CookedTextureFormat, CookedVertex, MipSlice,
 };
 pub use material::{AlphaMode, MaterialAsset, ShadingModel};
-pub use meta::{AssetDatabase, AssetMeta, ImporterKind, SpriteFilterMode, SpriteImportSettings, TextureImportSettings};
+pub use meta::{AssetDatabase, AssetMeta, ImporterKind, SpriteFilterMode, SpriteImportSettings, SpriteMode, SpriteRegion, SpriteSlice, TextureImportSettings};
 pub use server::{AssetEvent, AssetServer, AssetState, LoadedAsset};
+pub use sprite_atlas::{SpriteAtlas, SpriteAtlasCatalog, SpriteAtlasEntry, SpriteAtlasManifest, SpriteAtlasPage, SpriteAtlasRegion, bake_sprite_atlases};
+pub use sprite_index::{SpriteAssetIndex, SpriteAssetSource, SpriteKey};
 
 #[derive(Debug, thiserror::Error)]
 pub enum AssetError {
@@ -37,6 +42,8 @@ pub enum AssetError {
     Image(#[from] image::ImageError),
     #[error("invalid Sprite: {0}")]
     InvalidSprite(String),
+    #[error("invalid Sprite Atlas: {0}")]
+    InvalidSpriteAtlas(String),
     #[error("gltf error: {0}")]
     Gltf(String),
     #[error("corrupt cooked artifact: {0}")]

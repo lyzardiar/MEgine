@@ -9,8 +9,10 @@ mod passes;
 pub mod pbr_pipeline;
 mod pbr_resources;
 pub mod pipeline_asset;
+mod pixel_perfect;
 pub mod post_fx;
 pub mod primitives;
+pub mod sprite_assets;
 mod sprite_pass;
 pub mod textures;
 
@@ -30,8 +32,9 @@ pub use pipeline_asset::{
     AnisotropicMode, AntiAliasingMode, RenderPipelineAsset, ShadowResolution, TonemapMode,
     UpscalingFilter, UrpQualityTier,
 };
+pub use pixel_perfect::{PixelPerfectCamera2D, PixelPerfectLayout};
 pub use post_fx::{PostFxPipelines, PostFxSettings};
-pub use sprite_pass::{ExtractedSprite, SpriteRenderer, SpriteSortKey};
+pub use sprite_pass::{ExtractedSprite, SpriteRenderer, SpriteSortKey, SpriteTexture};
 pub use primitives::{
     builtin_mesh_aabb, create_capsule_mesh, create_cube_mesh, create_cylinder_mesh,
     create_plane_mesh, create_quad_mesh, create_sphere_mesh, extract_wireframe_indices,

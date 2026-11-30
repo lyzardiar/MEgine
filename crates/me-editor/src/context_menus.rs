@@ -54,6 +54,7 @@ pub fn create_asset_entries() -> Vec<MenuEntry> {
         MenuEntry::Separator,
         item("AssetCreate_Scene", Some(ic::FLAME), "Scene (.mscene.ron)", ""),
         item("AssetCreate_Scene2D", Some(ic::FLAME), "2D Scene (.mscene.ron)", ""),
+        submenu("assets-create-2d", Some(ic::IMAGE), "2D", vec![item("AssetCreate_SpriteAtlas", Some(ic::LAYOUT_GRID), "Sprite Atlas", "")]),
         item("AssetCreate_Prefab", Some(ic::PACKAGE), "Prefab (.prefab.ron)", ""),
         item("AssetCreate_PhysMat", Some(ic::SHAPES), "Physics Material (.physmat.ron)", ""),
         item("AssetCreate_Timeline", Some(ic::HISTORY), "Timeline (.timeline.ron)", ""),

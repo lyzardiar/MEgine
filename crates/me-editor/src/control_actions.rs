@@ -97,7 +97,8 @@ pub fn handle_unity_command(
 ) -> bool {
     if handle_dock_widget_command(name, state)
         || handle_inspector_command(name, state, app, renderer.as_deref_mut())
-        || crate::sprite_importer::handle_command(name, state)
+        || crate::sprite_importer::handle_command(name, state, app)
+        || crate::sprite_atlas_ui::handle_command(name, state)
         || crate::inspector_2d_actions::handle_command(name, state, app)
         || handle_tool_command(name, state, app)
     {

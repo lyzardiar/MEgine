@@ -105,7 +105,8 @@ impl EditorState {
         }
         let stem = self.active_scene_name.trim_end_matches(".ron").trim_end_matches(".mscene");
         let path = self.active_scene_path.clone().unwrap_or_else(|| available_scene_path(&self.assets_root.join("scenes"), stem));
-        let snapshot = capture_scene_snapshot(&mut app.world, stem);
+        let mut snapshot = capture_scene_snapshot(&mut app.world, stem);
+        canonicalize_sprite_references(&self.project_root, &mut snapshot);
         let relative = self.rel_path(&path);
         match save_scene_document(&path, &relative, &snapshot) {
             Ok(()) => {
@@ -131,6 +132,22 @@ impl EditorState {
                 self.selected_asset = Some(path);
             }
             Err(err) => self.log("ERR", format!("Create scene failed: {err}")),
+        }
+    }
+}
+
+fn canonicalize_sprite_references(project: &Path, scene: &mut SceneAsset) {
+    let mut references = scene.entities.iter_mut().flat_map(|record| {
+        let sprite = record.sprite.as_mut().map(|sprite| (&mut sprite.sprite_guid, &mut sprite.sprite_path));
+        let image = record.ui_image.as_mut().map(|image| (&mut image.sprite_guid, &mut image.sprite_path));
+        sprite.into_iter().chain(image)
+    }).filter(|(guid, path)| guid.is_some() || !path.is_empty()).peekable();
+    if references.peek().is_none() { return; }
+    let Ok(index) = me_asset::SpriteAssetIndex::scan(project) else { return; };
+    for (guid, path) in references {
+        if let Ok(source) = index.resolve(*guid, path) {
+            *guid = Some(source.meta.guid);
+            path.clone_from(&source.relative);
         }
     }
 }

@@ -1,9 +1,10 @@
 use me_app::{App, CorePlugin};
-use me_asset::{CookedTexture, CookedTextureFormat, SpriteFilterMode, SpriteImportSettings, cooker::MipSlice};
-use me_base::{AssetGuid, Vec3};
+use me_asset::{CookedTexture, CookedTextureFormat, SpriteFilterMode, SpriteImportSettings, SpriteKey, cooker::MipSlice};
+use me_base::{AssetGuid, SpriteDrawMode, Vec3};
 use me_ecs::{Entity, HierarchyOrder, LocalTransform, ParentEntity, SceneActive};
-use me_gpu::{wgpu, GpuDevice, GpuDeviceConfig, OrderedQuad};
-use me_render::{Camera3D, CameraClearFlags, CameraProjection, CanvasOverlay, ExtractedScene, MeshRenderer, RenderPlugin, SceneRenderer, SpriteRenderer};
+use me_gpu::{wgpu, GpuDevice, GpuDeviceConfig, OrderedQuad, QuadFilter};
+use me_render::{Camera3D, CameraClearFlags, CameraProjection, CanvasOverlay, ExtractedScene, MeshRenderer, RenderPlugin, SceneRenderer, SpriteRenderer, SpriteTexture};
+use me_render::sprite_assets::LoadedSprite;
 
 fn app() -> App {
     let mut app = App::new();
@@ -98,4 +99,41 @@ fn orthographic_capture_composes_sprites_then_canvas() {
     assert_eq!(pixel(&mixed, 0, 0), [32, 64, 128, 255]);
     assert_eq!(pixel(&mixed, 32, 16), [255, 255, 0, 255]);
     assert_ne!(pixel(&mixed, 32, 5), pixel(&rgba, 32, 5));
+}
+
+#[test]
+fn tiled_world_slice_uses_the_atlas_region_and_mirrors_its_partial_tail() {
+    let mut app = app();
+    app.world.spawn((Camera3D { projection: CameraProjection::Orthographic, clear_flags: CameraClearFlags::SolidColor,
+        orthographic_size: 2.0, clear_color: [0.0, 0.0, 0.0, 1.0], ..Default::default() },
+        LocalTransform::from_translation(Vec3::Z * 10.0), me_ecs::WorldTransform::default()));
+    let guid = AssetGuid::from_hash(b"tiled-atlas-slice");
+    let entity = app.world.spawn((SpriteRenderer { sprite_guid: Some(guid), sprite_slice_id: 3, draw_mode: SpriteDrawMode::Tiled,
+        size: Some([1.25, 0.25]), ..Default::default() }, LocalTransform::from_translation(Vec3::new(-2.0, 1.0, 0.0)))).id();
+    app.tick(0.0);
+
+    let gpu = GpuDevice::new_headless(GpuDeviceConfig::default()).expect("headless adapter");
+    let mut renderer = SceneRenderer::new(gpu, wgpu::TextureFormat::Rgba8UnormSrgb);
+    let page = renderer.upload_sprite_page(None, &CookedTexture {
+        width: 5, height: 1, format: CookedTextureFormat::Rgba8Srgb,
+        mips: vec![MipSlice { width: 5, height: 1, offset: 0, byte_len: 20 }],
+        data: vec![255, 255, 0, 255, 255, 0, 0, 255, 0, 255, 255, 255, 0, 0, 255, 255, 255, 0, 255, 255],
+    }).unwrap();
+    renderer.bind_sprite_asset(LoadedSprite { key: SpriteKey { guid, slice_id: 3 }, texture: SpriteTexture {
+        texture: page.texture, texture_size: page.size, rect_px: [1, 0, 3, 1], pixels_per_unit: 4.0,
+        pivot: [0.0, 1.0], filter: QuadFilter::Nearest, ..Default::default()
+    } });
+    let mut scan = |app: &App| {
+        let frame = app.world.resource::<ExtractedScene>();
+        let (rgba, _) = renderer.render_headless_capture_with_canvas(frame, 64, 32, CanvasOverlay::default()).unwrap();
+        (15..=26).map(|x| pixel(&rgba, x, 9)).collect::<Vec<_>>()
+    };
+    let red = [255, 0, 0, 255];
+    let cyan = [0, 255, 255, 255];
+    let blue = [0, 0, 255, 255];
+    let clear = [0, 0, 0, 255];
+    assert_eq!(scan(&app), [clear, red, red, cyan, cyan, blue, blue, red, red, cyan, cyan, clear]);
+    app.world.get_mut::<SpriteRenderer>(entity).unwrap().flip_x = true;
+    app.tick(0.0);
+    assert_eq!(scan(&app), [clear, cyan, cyan, red, red, blue, blue, cyan, cyan, red, red, clear]);
 }

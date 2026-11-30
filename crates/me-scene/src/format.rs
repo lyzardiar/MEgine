@@ -9,6 +9,7 @@ pub use me_ecs::SceneActive;
 use me_render::{Camera3D, DirectionalLight, MeshRenderer, PointLight, ShadowCastingMode, SpriteRenderer};
 use rkyv::{Archive, Deserialize as RkyvDeserialize, Serialize as RkyvSerialize};
 use serde::{Deserialize, Serialize};
+use std::borrow::Cow;
 use std::collections::HashMap;
 use std::path::Path;
 
@@ -23,8 +24,9 @@ pub type SerializedUiImage = UiImage;
 pub type SerializedUiText = UiText;
 pub type SerializedUiButton = UiButton;
 
-pub const SCENE_SCHEMA_VERSION: u32 = 3;
-const SCENE_BIN_MAGIC: &[u8; 8] = b"MSCENE03";
+pub const SCENE_SCHEMA_VERSION: u32 = 4;
+const SCENE_BIN_MAGIC: &[u8; 8] = b"MSCENE04";
+const SCENE_BIN_MAGIC_V3: &[u8; 8] = b"MSCENE03";
 
 #[derive(Component, Clone, Debug, Default, Eq, PartialEq, Serialize, Deserialize)]
 pub struct SceneName(pub String);
@@ -423,6 +425,7 @@ fn next_legacy_index(siblings: &mut HashMap<Option<u64>, u32>, parent_id: Option
 fn upgrade_scene(mut scene: SceneAsset) -> Result<SceneAsset, SceneFormatError> {
     match scene.schema_version {
         SCENE_SCHEMA_VERSION => {}
+        3 => scene.schema_version = SCENE_SCHEMA_VERSION,
         2 => {
             let mut siblings = HashMap::new();
             for record in &mut scene.entities {
@@ -435,8 +438,13 @@ fn upgrade_scene(mut scene: SceneAsset) -> Result<SceneAsset, SceneFormatError> 
     Ok(scene)
 }
 
+fn scene_for_save(scene: &SceneAsset) -> Result<Cow<'_, SceneAsset>, SceneFormatError> {
+    if scene.schema_version == SCENE_SCHEMA_VERSION { return Ok(Cow::Borrowed(scene)); }
+    Ok(Cow::Owned(upgrade_scene(scene.clone())?))
+}
+
 pub fn save_scene_ron(path: &Path, scene: &SceneAsset) -> Result<(), SceneFormatError> {
-    let text = ron::ser::to_string_pretty(scene, ron::ser::PrettyConfig::default())?;
+    let text = ron::ser::to_string_pretty(scene_for_save(scene)?.as_ref(), ron::ser::PrettyConfig::default())?;
     if let Some(p) = path.parent() {
         std::fs::create_dir_all(p)?;
     }
@@ -450,7 +458,7 @@ pub fn load_scene_ron(path: &Path) -> Result<SceneAsset, SceneFormatError> {
 }
 
 pub fn save_scene_bin(path: &Path, scene: &SceneAsset) -> Result<(), SceneFormatError> {
-    let bytes = rkyv::to_bytes::<rkyv::rancor::Error>(scene)
+    let bytes = rkyv::to_bytes::<rkyv::rancor::Error>(scene_for_save(scene)?.as_ref())
         .map_err(|e| SceneFormatError::Binary(e.to_string()))?;
     if let Some(p) = path.parent() {
         std::fs::create_dir_all(p)?;
@@ -464,12 +472,17 @@ pub fn save_scene_bin(path: &Path, scene: &SceneAsset) -> Result<(), SceneFormat
 
 pub fn load_scene_bin(path: &Path) -> Result<SceneAsset, SceneFormatError> {
     let bytes = std::fs::read(path)?;
+    if let Some(payload) = bytes.strip_prefix(SCENE_BIN_MAGIC_V3) {
+        return upgrade_scene(legacy::decode_bin_v3(payload)?);
+    }
     let Some(payload) = bytes.strip_prefix(SCENE_BIN_MAGIC) else {
+        if bytes.starts_with(b"MSCENE") { return Err(SceneFormatError::Binary("unknown MSCENE archive header".into())); }
         return upgrade_scene(legacy::decode_bin_v2(&bytes)?);
     };
     let archived = rkyv::access::<ArchivedSceneAsset, rkyv::rancor::Error>(payload)
         .map_err(|e| SceneFormatError::Binary(e.to_string()))?;
     let scene = rkyv::deserialize::<SceneAsset, rkyv::rancor::Error>(archived)
         .map_err(|e| SceneFormatError::Binary(e.to_string()))?;
-    upgrade_scene(scene)
+    if scene.schema_version != SCENE_SCHEMA_VERSION { return Err(SceneFormatError::UnsupportedVersion(scene.schema_version)); }
+    Ok(scene)
 }

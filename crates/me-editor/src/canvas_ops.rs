@@ -108,15 +108,19 @@ impl EditorState {
     }
 
     pub(crate) fn place_sprite(&mut self, app: &mut App, path: &Path, position: Option<Vec3>, parent: Option<Entity>) {
+        self.place_sprite_slice(app, path, position, parent, self.project_sprite_slice);
+    }
+
+    pub(crate) fn place_sprite_slice(&mut self, app: &mut App, path: &Path, position: Option<Vec3>, parent: Option<Entity>, slice_id: u32) {
         if !image_asset(path) { return; }
         let relative = self.rel_path(path);
         match AssetMeta::load_or_create(path, &relative, ImporterKind::Sprite) {
-            Ok(meta) => self.create_canvas_object(app, "Sprite", Some((meta.guid, relative)), position, parent),
+            Ok(meta) => self.create_canvas_object(app, "Sprite", Some((meta.guid, relative, slice_id)), position, parent),
             Err(err) => self.log("ERR", format!("Sprite metadata: {err}")),
         }
     }
 
-    pub(crate) fn create_canvas_object(&mut self, app: &mut App, kind: &str, sprite: Option<(AssetGuid, String)>, position: Option<Vec3>, dropped_parent: Option<Entity>) {
+    pub(crate) fn create_canvas_object(&mut self, app: &mut App, kind: &str, sprite: Option<(AssetGuid, String, u32)>, position: Option<Vec3>, dropped_parent: Option<Entity>) {
         let ui_drop = kind == "Sprite" && dropped_parent.and_then(|e| canvas_ancestor(&app.world, e)).is_some();
         let kind = if ui_drop { "Image" } else { kind };
         let mut records = Vec::new();
@@ -130,11 +134,11 @@ impl EditorState {
                 };
                 record.local.translation = at.to_array();
                 if kind == "Sprite" {
-                    let (guid, path) = sprite.map_or((None, String::new()), |(guid, path)| (Some(guid), path));
+                    let (guid, path, slice_id) = sprite.map_or((None, String::new(), 0), |(guid, path, slice_id)| (Some(guid), path, slice_id));
                     record.name = if path.is_empty() { format!("Sprite_{}", app.world.entities().len()) } else {
                         Path::new(&path).file_stem().unwrap_or_default().to_string_lossy().into_owned()
                     };
-                    record.components.push(Edit::Sprite(Some(SpriteRenderer { sprite_guid: guid, sprite_path: path, ..Default::default() })));
+                    record.components.push(Edit::Sprite(Some(SpriteRenderer { sprite_guid: guid, sprite_path: path, sprite_slice_id: slice_id, ..Default::default() })));
                 } else {
                     record.name = "Camera 2D".into();
                     record.components.push(Edit::Camera(Some(orthographic_camera())));
@@ -170,10 +174,16 @@ impl EditorState {
                             image.corner_radius = 8.0;
                             components.push(Edit::Button(Some(UiButton::default())));
                         }
-                        if let Some((guid, path)) = sprite {
-                            if let Ok((w, h)) = image::image_dimensions(self.project_root.join(&path)) { rect.size_delta = [w as f32, h as f32]; }
+                        if let Some((guid, path, slice_id)) = sprite {
+                            let full = self.project_root.join(&path);
+                            if let Ok((w, h)) = image::image_dimensions(&full) {
+                                let size = crate::canvas_preview::asset_meta(&full).and_then(|meta| meta.sprite.region([w, h], slice_id).ok())
+                                    .map_or([w, h], |part| [part.rect_px[2], part.rect_px[3]]);
+                                rect.size_delta = size.map(|value| value as f32);
+                            }
                             image.sprite_guid = Some(guid);
                             image.sprite_path = path;
+                            image.sprite_slice_id = slice_id;
                         }
                         components.push(Edit::Image(Some(image)));
                     }

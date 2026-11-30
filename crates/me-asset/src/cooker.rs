@@ -10,10 +10,10 @@ use memmap2::Mmap;
 use rkyv::{Archive, Deserialize as RkyvDeserialize, Serialize as RkyvSerialize};
 use std::fs::File;
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicU64, Ordering};
 
 mod sprite;
 pub use sprite::{cook_sprite, import_sprite};
+pub(crate) use sprite::write_atlas_page;
 
 const MCOOK_MAGIC: &[u8; 8] = b"MECOOK02";
 const COOKER_VERSION: u32 = 2;
@@ -139,25 +139,10 @@ impl CookCache {
     }
 
     pub fn write_mcook(&self, key: CookKey, header_bytes: &[u8], payload: &[u8]) -> Result<PathBuf, AssetError> {
-        let compressed = zstd::stream::encode_all(payload, 3)?;
-        let mut body = Vec::with_capacity(4 + header_bytes.len() + compressed.len());
-        body.extend_from_slice(&(header_bytes.len() as u32).to_le_bytes());
-        body.extend_from_slice(header_bytes);
-        body.extend_from_slice(&compressed);
-
-        let checksum = blake3::hash(&body);
-        let mut file_bytes = Vec::with_capacity(8 + 32 + body.len());
-        file_bytes.extend_from_slice(MCOOK_MAGIC);
-        file_bytes.extend_from_slice(checksum.as_bytes());
-        file_bytes.extend_from_slice(&body);
-
         let target = self.path_for(key);
-        if let Some(parent) = target.parent() {
-            std::fs::create_dir_all(parent)?;
-        }
-        static NEXT_TEMP: AtomicU64 = AtomicU64::new(0);
-        let serial = NEXT_TEMP.fetch_add(1, Ordering::Relaxed);
-        let tmp = target.with_extension(format!("mcook.{}.{serial}.tmp", std::process::id()));
+        let file_bytes = encode_mcook(header_bytes, payload)?;
+        if let Some(parent) = target.parent() { std::fs::create_dir_all(parent)?; }
+        let tmp = target.with_extension(format!("mcook.{}.tmp", crate::file::unique_name()));
         if let Err(err) = std::fs::write(&tmp, &file_bytes).and_then(|()| std::fs::rename(&tmp, &target)) {
             let _ = std::fs::remove_file(&tmp);
             return Err(err.into());
@@ -205,6 +190,25 @@ impl CookCache {
         }
         Ok(freed)
     }
+}
+
+fn write_mcook(target: &Path, header_bytes: &[u8], payload: &[u8]) -> Result<(), AssetError> {
+    crate::file::atomic_write(target, &encode_mcook(header_bytes, payload)?)
+}
+
+fn encode_mcook(header_bytes: &[u8], payload: &[u8]) -> Result<Vec<u8>, AssetError> {
+    let compressed = zstd::stream::encode_all(payload, 3)?;
+    let mut body = Vec::with_capacity(4 + header_bytes.len() + compressed.len());
+    body.extend_from_slice(&(header_bytes.len() as u32).to_le_bytes());
+    body.extend_from_slice(header_bytes);
+    body.extend_from_slice(&compressed);
+
+    let checksum = blake3::hash(&body);
+    let mut file_bytes = Vec::with_capacity(8 + 32 + body.len());
+    file_bytes.extend_from_slice(MCOOK_MAGIC);
+    file_bytes.extend_from_slice(checksum.as_bytes());
+    file_bytes.extend_from_slice(&body);
+    Ok(file_bytes)
 }
 
 fn read_mcook_parts(path: &Path) -> Result<(Vec<u8>, Vec<u8>), AssetError> {

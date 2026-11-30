@@ -1,8 +1,8 @@
 //! Parallel project asset cooker (`me-cli cook`) powered by `me_jobs` and `me_asset::CookCache`.
 
 use me_asset::{
-    cook_gltf_mesh, cook_texture_bc5_normal, cook_texture_bc7, load_cooked_mesh,
-    load_cooked_texture, CookCache, CookKey,
+    AssetMeta, CookCache, CookKey, ImporterKind, SpriteAtlasCatalog, bake_sprite_atlases, cook_gltf_mesh,
+    cook_texture_bc5_normal, cook_texture_bc7, import_sprite, load_cooked_mesh, load_cooked_texture,
 };
 use serde::Serialize;
 use std::path::{Path, PathBuf};
@@ -14,6 +14,8 @@ use std::time::Instant;
 pub struct CookSummary {
     pub textures_cooked: usize,
     pub meshes_cooked: usize,
+    pub sprite_atlases_cooked: usize,
+    pub sprite_atlas_pages: usize,
     pub total_triangles: u64,
     pub source_bytes: u64,
     pub cook_seconds: f64,
@@ -25,22 +27,31 @@ pub struct CookSummary {
 #[derive(Clone)]
 enum SourceItem {
     Texture { path: PathBuf, is_normal: bool },
+    Sprite { path: PathBuf, relative: String },
     Mesh { path: PathBuf },
 }
 
-fn collect_sources(root: &Path, out: &mut Vec<SourceItem>) {
-    let Ok(entries) = std::fs::read_dir(root) else {
+impl SourceItem {
+    fn path(&self) -> &Path {
+        match self { Self::Texture { path, .. } | Self::Sprite { path, .. } | Self::Mesh { path } => path }
+    }
+}
+
+fn collect_sources(project: &Path, dir: &Path, cache_dir: &Path, out: &mut Vec<SourceItem>) {
+    let Ok(entries) = std::fs::read_dir(dir) else {
         return;
     };
     for entry in entries.flatten() {
         let p = entry.path();
-        if p.is_dir() {
+        let Ok(metadata) = std::fs::symlink_metadata(&p) else { continue };
+        if is_link(&metadata) { continue; }
+        if metadata.is_dir() {
             let name = p.file_name().and_then(|s| s.to_str()).unwrap_or("");
-            if name.starts_with('.') || name == "target" {
+            if name.starts_with('.') || name == "target" || p == cache_dir {
                 continue;
             }
-            collect_sources(&p, out);
-        } else if p.is_file() {
+            collect_sources(project, &p, cache_dir, out);
+        } else if metadata.is_file() {
             let ext = p
                 .extension()
                 .and_then(|e| e.to_str())
@@ -48,6 +59,11 @@ fn collect_sources(root: &Path, out: &mut Vec<SourceItem>) {
                 .to_ascii_lowercase();
             match ext.as_str() {
                 "png" | "jpg" | "jpeg" | "tga" | "webp" => {
+                    let relative = p.strip_prefix(project).unwrap_or(&p).to_string_lossy().replace('\\', "/");
+                    if AssetMeta::read(&p, &relative, ImporterKind::TextureColor).is_ok_and(|meta| meta.importer == ImporterKind::Sprite) {
+                        out.push(SourceItem::Sprite { path: p, relative });
+                        continue;
+                    }
                     let stem = p
                         .file_stem()
                         .and_then(|s| s.to_str())
@@ -67,27 +83,59 @@ fn collect_sources(root: &Path, out: &mut Vec<SourceItem>) {
     }
 }
 
+fn is_link(metadata: &std::fs::Metadata) -> bool {
+    #[cfg(windows)]
+    {
+        use std::os::windows::fs::MetadataExt;
+        metadata.file_attributes() & 0x400 != 0
+    }
+    #[cfg(not(windows))]
+    metadata.file_type().is_symlink()
+}
+
+fn clean_cache_except_atlases(cache_dir: &Path, atlas_dir: &Path) -> std::io::Result<()> {
+    let metadata = match std::fs::symlink_metadata(cache_dir) {
+        Ok(value) => value,
+        Err(err) if err.kind() == std::io::ErrorKind::NotFound => return Ok(()),
+        Err(err) => return Err(err),
+    };
+    if is_link(&metadata) || !metadata.is_dir() {
+        return Err(std::io::Error::other("Library/Cache must be a regular directory"));
+    }
+    let library = cache_dir.parent().expect("cache has Library parent");
+    let project = library.parent().expect("Library has project parent");
+    if is_link(&std::fs::symlink_metadata(library)?) || !cache_dir.canonicalize()?.starts_with(project.canonicalize()?) {
+        return Err(std::io::Error::other("Library/Cache must resolve inside the project directory"));
+    }
+    for entry in std::fs::read_dir(cache_dir)? {
+        let path = entry?.path();
+        if path == atlas_dir { continue; }
+        let metadata = std::fs::symlink_metadata(&path)?;
+        if metadata.is_dir() && !is_link(&metadata) { std::fs::remove_dir_all(&path)?; }
+        else if is_link(&metadata) && path.is_dir() {
+            #[cfg(windows)]
+            std::fs::remove_dir(&path)?;
+            #[cfg(not(windows))]
+            std::fs::remove_file(&path)?;
+        } else { std::fs::remove_file(&path)?; }
+    }
+    Ok(())
+}
+
 pub fn cook_project(project_dir: &Path, clean_cache: bool) -> Result<CookSummary, String> {
     me_jobs::init_task_pools(me_jobs::TaskPoolConfig::default());
     let cache_dir = project_dir.join("Library").join("Cache");
-    if clean_cache && cache_dir.exists() {
-        let _ = std::fs::remove_dir_all(&cache_dir);
+    if clean_cache {
+        let index = SpriteAtlasCatalog::index_path(project_dir);
+        clean_cache_except_atlases(&cache_dir, index.parent().expect("atlas index has a parent")).map_err(|err| err.to_string())?;
     }
     let cache = Arc::new(
         CookCache::new(&cache_dir, 4 * 1024 * 1024 * 1024).map_err(|e| e.to_string())?,
     );
 
     let mut items = Vec::new();
-    collect_sources(project_dir, &mut items);
-    items.sort_by(|a, b| {
-        let pa = match a {
-            SourceItem::Texture { path, .. } | SourceItem::Mesh { path } => path,
-        };
-        let pb = match b {
-            SourceItem::Texture { path, .. } | SourceItem::Mesh { path } => path,
-        };
-        pa.cmp(pb)
-    });
+    collect_sources(project_dir, project_dir, &cache_dir, &mut items);
+    items.sort_by(|a, b| a.path().cmp(b.path()));
 
     let tex_count = Arc::new(AtomicUsize::new(0));
     let mesh_count = Arc::new(AtomicUsize::new(0));
@@ -95,6 +143,7 @@ pub fn cook_project(project_dir: &Path, clean_cache: bool) -> Result<CookSummary
     let src_bytes = Arc::new(AtomicU64::new(0));
     let cooked_keys = Arc::new(std::sync::Mutex::new(Vec::<(bool, CookKey)>::new()));
     let errors = Arc::new(std::sync::Mutex::new(Vec::<String>::new()));
+    let sprite_errors = Arc::new(std::sync::Mutex::new(Vec::<String>::new()));
 
     let t_cook = Instant::now();
     let pool = me_jobs::compute_pool();
@@ -107,10 +156,25 @@ pub fn cook_project(project_dir: &Path, clean_cache: bool) -> Result<CookSummary
             let src_bytes = Arc::clone(&src_bytes);
             let cooked_keys = Arc::clone(&cooked_keys);
             let errors = Arc::clone(&errors);
+            let sprite_errors = Arc::clone(&sprite_errors);
             let item = item.clone();
 
             s.spawn(async move {
                 match item {
+                    SourceItem::Sprite { path, relative } => {
+                        if let Err(error) = (|| -> Result<(), me_asset::AssetError> {
+                            let size = std::fs::metadata(&path)?.len();
+                            src_bytes.fetch_add(size, Ordering::Relaxed);
+                            let (meta, _) = import_sprite(&cache, &path, &relative)?;
+                            let tag: &[u8] = if meta.sprite.srgb { b"sprite_rgba8_srgb" } else { b"sprite_rgba8_unorm" };
+                            let key = CookKey::compute(&std::fs::read(&path)?, &[], tag);
+                            tex_count.fetch_add(1, Ordering::Relaxed);
+                            cooked_keys.lock().unwrap().push((true, key));
+                            Ok(())
+                        })() {
+                            sprite_errors.lock().unwrap().push(format!("{relative}: {error}"));
+                        }
+                    }
                     SourceItem::Texture { path, is_normal } => {
                         let Ok(raw) = std::fs::read(&path) else {
                             return;
@@ -172,12 +236,17 @@ pub fn cook_project(project_dir: &Path, clean_cache: bool) -> Result<CookSummary
             });
         }
     });
-    let cook_seconds = t_cook.elapsed().as_secs_f64();
-
     let errs = errors.lock().unwrap();
     if !errs.is_empty() {
         tracing::warn!(count = errs.len(), first = %errs[0], "some assets failed to cook");
     }
+    let mut sprite_failures = sprite_errors.lock().unwrap();
+    if !sprite_failures.is_empty() {
+        sprite_failures.sort_unstable();
+        return Err(sprite_failures.join("; "));
+    }
+    let atlases = bake_sprite_atlases(project_dir, clean_cache).map_err(|error| error.to_string())?;
+    let cook_seconds = t_cook.elapsed().as_secs_f64();
 
     // Measure warm rkyv + mmap parallel load across all cooked artifacts.
     let keys = cooked_keys.lock().unwrap().clone();
@@ -206,6 +275,8 @@ pub fn cook_project(project_dir: &Path, clean_cache: bool) -> Result<CookSummary
     Ok(CookSummary {
         textures_cooked: tex_count.load(Ordering::Relaxed),
         meshes_cooked: mesh_count.load(Ordering::Relaxed),
+        sprite_atlases_cooked: atlases.len(),
+        sprite_atlas_pages: atlases.iter().map(|atlas| atlas.pages.len()).sum(),
         total_triangles: tri_count.load(Ordering::Relaxed),
         source_bytes: total_src,
         cook_seconds,

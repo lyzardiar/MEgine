@@ -36,6 +36,7 @@ pub struct EditorCompositor {
     pub overlay_text_renderer: UiTextRenderer,
     pub popup_text_renderer: UiTextRenderer,
     blitters: Vec<(u32, ViewportBlitRenderer)>,
+    pixel_game_blitter: Option<ViewportBlitRenderer>,
     pub glyph_atlas: GlyphAtlas,
     pub text_engine: TextEngine,
     viewports: Vec<ViewportRenderTarget>,
@@ -71,6 +72,7 @@ impl EditorCompositor {
             overlay_text_renderer,
             popup_text_renderer,
             blitters,
+            pixel_game_blitter: None,
             glyph_atlas,
             text_engine,
             viewports: Vec::new(),
@@ -94,8 +96,10 @@ impl EditorCompositor {
     }
 
     pub fn ensure_viewport(&mut self, view_id: u32, width: u32, height: u32) -> &ViewportRenderTarget {
-        let w = width.max(64);
-        let h = height.max(64);
+        self.ensure_viewport_size(view_id, width.max(64), height.max(64))
+    }
+
+    fn ensure_viewport_size(&mut self, view_id: u32, w: u32, h: u32) -> &ViewportRenderTarget {
         if let Some(idx) = self.viewports.iter().position(|v| v.view_id == view_id) {
             if self.viewports[idx].width == w && self.viewports[idx].height == h {
                 return &self.viewports[idx];
@@ -155,9 +159,18 @@ impl EditorCompositor {
         swapchain_size: [u32; 2],
     ) {
         me_base::profile_function!();
+        let texture_limit = self.gpu.device.limits().max_texture_dimension_2d;
+        let mut pixel_game = false;
         for &(view_id, scene, w, h) in scenes {
             self.ensure_blitter(view_id);
-            let _ = self.ensure_viewport(view_id, w, h);
+            let layout = if view_id == 2 { scene.pixel_perfect_layout([w, h], texture_limit).ok().flatten() } else { None };
+            if layout.is_some() {
+                self.ensure_viewport_size(view_id, w, h);
+                self.pixel_game_blitter.get_or_insert_with(|| ViewportBlitRenderer::new_nearest(&self.gpu, self.output_format));
+                pixel_game = true;
+            } else {
+                self.ensure_viewport(view_id, w, h);
+            }
             if let Some(rt) = self.viewports.iter().find(|v| v.view_id == view_id) {
                 let target = me_render::FrameTarget { color: &rt.view, depth: Some(&rt.depth_view), size: [rt.width, rt.height], format: self.output_format };
                 let quads = self.canvas.quads(view_id);
@@ -174,23 +187,27 @@ impl EditorCompositor {
                         ov,
                     );
                 } else if view_id == 2 && game_gizmos && scene.active_camera.is_some() {
-                    let vp = scene.camera.proj * scene.camera.view;
                     let mut g_ov = overlay;
                     g_ov.show_grid = false;
                     g_ov.show_gizmos = true;
                     g_ov.gizmo_mode = me_render::GizmoMode::View;
                     g_ov.camera_pos = scene.camera.position;
+                    let (vp, depth_view) = if let Some(layout) = layout {
+                        let (vp, clip) = layout.editor_overlay(&scene.camera);
+                        g_ov.clip_pixels = Some(clip);
+                        (vp, None)
+                    } else { (scene.camera.proj * scene.camera.view, Some(&rt.depth_view)) };
                     self.overlay_renderer.render_desc_with_depth(
                         &self.gpu,
                         &rt.view,
-                        Some(&rt.depth_view),
+                        depth_view,
                         vp,
                         g_ov,
                     );
                 }
             }
         }
-        if let Some(slot) = paint.viewports.iter().find(|slot| slot.view_id == crate::sprite_importer::VIEW_ID) {
+        for slot in paint.viewports.iter().filter(|slot| matches!(slot.view_id, crate::sprite_importer::VIEW_ID | crate::sprite_importer::EDITOR_VIEW_ID | crate::sprite_atlas_ui::ATLAS_VIEW_ID)) {
             let id = slot.view_id;
             let size = [slot.rect.width.round().max(1.0) as u32, slot.rect.height.round().max(1.0) as u32];
             self.ensure_viewport(id, size[0], size[1]);
@@ -226,8 +243,13 @@ impl EditorCompositor {
             &paint.text_quads,
         );
         for slot in &paint.viewports {
+            let blitter = if slot.view_id == 2 && pixel_game {
+                self.pixel_game_blitter.as_ref()
+            } else {
+                self.blitters.iter().find(|(id, _)| *id == slot.view_id).map(|(_, blitter)| blitter)
+            };
             if let Some(rt) = self.viewports.iter().find(|v| v.view_id == slot.view_id)
-                && let Some((_, blitter)) = self.blitters.iter().find(|(id, _)| *id == slot.view_id)
+                && let Some(blitter) = blitter
             {
                 blitter.blit(
                     &self.gpu,
@@ -239,8 +261,8 @@ impl EditorCompositor {
                         rect_px: [
                             slot.rect.x.round(),
                             slot.rect.y.round(),
-                            slot.rect.width.round().max(2.0),
-                            slot.rect.height.round().max(2.0),
+                            if slot.view_id == 2 && pixel_game { rt.width as f32 } else { slot.rect.width.round().max(2.0) },
+                            if slot.view_id == 2 && pixel_game { rt.height as f32 } else { slot.rect.height.round().max(2.0) },
                         ],
                         corner_radius: 0.0,
                     },

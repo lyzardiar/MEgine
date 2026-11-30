@@ -25,6 +25,8 @@ fn ordered_stream_sampling_clipping_and_submit_lifetime() {
             OrderedQuad::sprite([16.0, 0.0, 16.0, 8.0], [0.0, 0.0, 1.0, 1.0], [1.0; 4], strip, QuadFilter::Nearest, None),
             OrderedQuad::sprite([16.0, 8.0, 16.0, 8.0], [0.0, 0.0, 1.0, 1.0], [1.0; 4], strip, QuadFilter::Linear, None),
             OrderedQuad::sprite([28.0, 12.0, 4.0, 4.0], [0.0, 0.0, 1.0, 1.0], [1.0; 4], red, QuadFilter::Nearest, None),
+            OrderedQuad::sprite([8.0, 0.0, 8.0, 2.0], [0.0, 0.0, 0.5, 1.0], [1.0; 4], strip, QuadFilter::Linear, None)
+                .with_uv_clamp([0.25, 0.5, 0.25, 0.5]),
         ];
         let mut encoder = gpu.device.create_command_encoder(&Default::default());
         renderer.render(&gpu, &mut encoder, &mut textures, OrderedQuadPass {
@@ -39,6 +41,7 @@ fn ordered_stream_sampling_clipping_and_submit_lifetime() {
         gpu.queue.submit(Some(encoder.finish()));
         let rgba = first.readback_rgba8(&gpu).unwrap();
         assert_eq!(pixel(&rgba, 0, 0), [255, 0, 0, 255]);
+        assert_eq!(pixel(&rgba, 15, 1), [0, 0, 0, 255], "linear sampling stays inside the atlas sub-rectangle");
         assert_eq!(pixel(&rgba, 6, 8), [0, 255, 0, 255]);
         assert_eq!(pixel(&rgba, 9, 8), [0, 0, 255, 255]);
         assert_eq!(pixel(&rgba, 23, 2), [0, 0, 0, 255]);

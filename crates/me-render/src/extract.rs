@@ -71,6 +71,8 @@ pub struct Camera3D {
     pub orthographic_size: f32,
     #[serde(default)]
     pub clear_flags: CameraClearFlags,
+    #[serde(default)]
+    pub pixel_perfect_2d: Option<crate::PixelPerfectCamera2D>,
     pub fov_y_degrees: f32,
     pub near: f32,
     pub far: f32,
@@ -86,6 +88,7 @@ impl Default for Camera3D {
             projection: CameraProjection::default(),
             orthographic_size: default_ortho_size(),
             clear_flags: CameraClearFlags::default(),
+            pixel_perfect_2d: None,
             fov_y_degrees: 60.0,
             near: 0.1,
             far: 500.0,
@@ -189,6 +192,7 @@ pub struct ExtractedCamera {
     pub clear_color: [f32; 4],
     pub projection: CameraProjection,
     pub clear_flags: CameraClearFlags,
+    pub pixel_perfect_2d: Option<crate::PixelPerfectCamera2D>,
 }
 
 impl ExtractedCamera {
@@ -205,6 +209,7 @@ impl ExtractedCamera {
             clear_color: [0.0, 0.0, 0.0, 0.0],
             projection: CameraProjection::Perspective,
             clear_flags: CameraClearFlags::Skybox,
+            pixel_perfect_2d: None,
         }
     }
 
@@ -218,6 +223,7 @@ impl ExtractedCamera {
             clear_color: [0.0, 0.0, 0.0, 0.0],
             projection: CameraProjection::Orthographic,
             clear_flags: CameraClearFlags::Skybox,
+            pixel_perfect_2d: None,
         }
     }
 
@@ -239,7 +245,7 @@ impl ExtractedCamera {
             }
         };
         Self { view: glam::camera::rh::view::look_at_mat4(pos, pos + f, u), proj, position: pos,
-            clear_color: cam.clear_color, projection: cam.projection, clear_flags: cam.clear_flags }
+            clear_color: cam.clear_color, projection: cam.projection, clear_flags: cam.clear_flags, pixel_perfect_2d: cam.pixel_perfect_2d }
     }
 
     /// Uses the actual render target aspect for scene orthographic cameras.
@@ -263,6 +269,7 @@ impl Default for ExtractedCamera {
             clear_color: [0.06, 0.08, 0.12, 1.0],
             projection: CameraProjection::Perspective,
             clear_flags: CameraClearFlags::Skybox,
+            pixel_perfect_2d: None,
         }
     }
 }
@@ -397,6 +404,7 @@ impl ExtractedScene {
                 clear_color: [0.0012, 0.0015, 0.0022, 1.0],
                 projection: CameraProjection::Perspective,
                 clear_flags: CameraClearFlags::Skybox,
+                pixel_perfect_2d: None,
             },
             active_camera: None,
             aspect: aspect.max(0.25),

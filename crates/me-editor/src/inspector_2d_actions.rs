@@ -5,10 +5,12 @@ use crate::menu_engine::{MenuEntry, item};
 use crate::state::{EditorState, FocusPanel, FocusedInput, OpenMenu};
 use me_app::App;
 use me_asset::{AssetMeta, ImporterKind};
+use me_base::SpriteDrawMode;
 use me_ecs::{Entity, World};
 use me_render::{Camera3D, CameraClearFlags, CameraProjection, SpriteRenderer};
 use me_scene::transaction::CanvasComponentEdit as Edit;
 use me_scene::{ButtonClickBinding as Binding, CanvasScaleMode, CanvasScaler, RectTransform, UiButton, UiCanvas, UiImage, UiText, UiTextAlignH, UiTextAlignV};
+use std::path::Path;
 
 const ANCHORS: [(&str, [f32; 2], [f32; 2]); 9] = [
     ("Top Left", [0.0, 1.0], [0.0, 1.0]), ("Top Center", [0.5, 1.0], [0.5, 1.0]), ("Top Right", [1.0, 1.0], [1.0, 1.0]),
@@ -34,31 +36,47 @@ pub(crate) fn binding_name(binding: &Binding) -> &'static str {
 pub(crate) fn picker_entries(state: &EditorState) -> Vec<MenuEntry> {
     let Some(picker) = state.canvas_picker.as_deref() else { return Vec::new() };
     if let Some(entries) = crate::sprite_importer::picker_entries(picker) { return entries; }
+    if let Some(entries) = crate::sprite_slice_editor::picker_entries(state, picker) { return entries; }
+    if let Some(entries) = crate::sprite_atlas_ui::picker_entries(state, picker) { return entries; }
     let values: &[&str] = match picker {
         "RectAnchorPresetBtn" => return ANCHORS.iter().enumerate().map(|(i, entry)| item(format!("CanvasPick_{picker}_{i}"), None, entry.0, "")).collect(),
         "SortingLayerPickBtn" => &SORTING_LAYERS,
         "CamProjPickBtn" => &["Perspective", "Orthographic"],
         "CamClearFlagsPickBtn" => &["Skybox", "Solid Color"],
+        "SpriteDrawModePickBtn" | "UiImgDrawModePickBtn" => &["Simple", "Sliced", "Tiled"],
         "CanvasScaleModePickBtn" => &["Scale With Screen Size", "Constant Pixel Size"],
         "UiAlignHPickBtn" => &["Left", "Center", "Right"],
         "UiAlignVPickBtn" => &["Top", "Middle", "Bottom"],
         "UiBtnActionPickBtn" => &["None", "Set Text", "Toggle Entity Active", "Swap Sprite Order & Counter", "Script Callback"],
         "SpriteAssetPickBtn" | "UiImgSpritePickBtn" => {
             let mut entries = vec![item(format!("CanvasPick_{picker}_none"), None, "None (Solid Quad)", "")];
-            let mut images: Vec<_> = state.asset_index.iter().enumerate().filter(|(_, e)| !e.is_dir && crate::canvas_ops::image_asset(&e.path)).collect();
-            images.sort_by_key(|(_, entry)| (entry.path.parent() != Some(&state.current_dir), &entry.path));
+            let sprites = sprite_choices(state);
             const PAGE_SIZE: usize = 16;
-            let page = state.canvas_picker_page.min(images.len().saturating_sub(1) / PAGE_SIZE);
-            for (index, entry) in images.iter().skip(page * PAGE_SIZE).take(PAGE_SIZE) {
-                entries.push(item(format!("CanvasPick_{picker}_{index}"), None, &entry.name, ""));
+            let page = state.canvas_picker_page.min(sprites.len().saturating_sub(1) / PAGE_SIZE);
+            for (index, slice, name) in sprites.into_iter().skip(page * PAGE_SIZE).take(PAGE_SIZE + 1) {
+                if entries.len() > PAGE_SIZE { entries.push(item("CanvasPickerNext", None, "Next", "")); break; }
+                let key = if slice == 0 { index.to_string() } else { format!("{index}-{slice}") };
+                entries.push(item(format!("CanvasPick_{picker}_{key}"), None, &name, ""));
             }
             if page > 0 { entries.push(item("CanvasPickerPrevious", None, "Previous", "")); }
-            if (page + 1) * PAGE_SIZE < images.len() { entries.push(item("CanvasPickerNext", None, "Next", "")); }
             return entries;
         }
         _ => return Vec::new(),
     };
     values.iter().enumerate().map(|(i, name)| item(format!("CanvasPick_{picker}_{i}"), None, *name, "")).collect()
+}
+
+pub(crate) fn sprite_choices(state: &EditorState) -> Vec<(usize, u32, String)> {
+    let mut images: Vec<_> = state.asset_index.iter().enumerate().filter(|(_, entry)| !entry.is_dir && crate::canvas_ops::image_asset(&entry.path)).collect();
+    images.sort_by_key(|(_, entry)| (entry.path.parent() != Some(&state.current_dir), &entry.path));
+    let mut sprites = Vec::new();
+    for (index, entry) in images {
+        let slices = crate::canvas_preview::asset_meta(&entry.path).filter(|meta| meta.sprite.mode == me_asset::SpriteMode::Multiple).map_or_else(Vec::new, |meta| meta.sprite.slices);
+        let label = if slices.is_empty() { entry.name.clone() } else { format!("{} / Whole Sprite #0", entry.name) };
+        sprites.push((index, 0, label));
+        sprites.extend(slices.into_iter().map(|slice| (index, slice.id, format!("{} / {} #{}", entry.name, slice.name, slice.id))));
+    }
+    sprites
 }
 
 pub(crate) fn handle_command(name: &str, state: &mut EditorState, app: &mut App) -> bool {
@@ -88,7 +106,7 @@ pub(crate) fn handle_command(name: &str, state: &mut EditorState, app: &mut App)
         return true;
     }
     if matches!(name, "RectAnchorPresetBtn" | "SortingLayerPickBtn" | "CamProjPickBtn" | "CamClearFlagsPickBtn" | "CanvasScaleModePickBtn"
-        | "UiAlignHPickBtn" | "UiAlignVPickBtn" | "UiBtnActionPickBtn" | "SpriteAssetPickBtn" | "UiImgSpritePickBtn") {
+        | "UiAlignHPickBtn" | "UiAlignVPickBtn" | "UiBtnActionPickBtn" | "SpriteAssetPickBtn" | "UiImgSpritePickBtn" | "SpriteDrawModePickBtn" | "UiImgDrawModePickBtn") {
         state.canvas_picker = Some(name.into());
         state.canvas_picker_page = 0;
         state.open_menu = OpenMenu::CanvasPicker;
@@ -98,10 +116,16 @@ pub(crate) fn handle_command(name: &str, state: &mut EditorState, app: &mut App)
         apply_picker(state, app, entity, picker, value);
         return true;
     }
-    if name == "SpritePingAssetBtn" {
-        if let Some(sprite) = app.world.get::<SpriteRenderer>(entity) {
-            let path = state.project_root.join(&sprite.sprite_path);
-            if path.is_file() && let Some(dir) = path.parent() { state.open_folder(dir.to_owned()); state.selected_asset = Some(path); }
+    if matches!(name, "SpritePingAssetBtn" | "UiImgPingAssetBtn") {
+        let reference = if name == "SpritePingAssetBtn" {
+            app.world.get::<SpriteRenderer>(entity).map(|sprite| (sprite.sprite_guid, sprite.sprite_path.as_str(), sprite.sprite_slice_id))
+        } else { app.world.get::<UiImage>(entity).map(|image| (image.sprite_guid, image.sprite_path.as_str(), image.sprite_slice_id)) };
+        if let Some((guid, path, slice)) = reference && let Some(source) = crate::canvas_preview::resolve_sprite_source(state, guid, path)
+            && let Some(dir) = source.parent() {
+            state.open_folder(dir.to_owned());
+            state.selected_asset = Some(source);
+            state.project_sprite_slice = slice;
+            state.focus_panel = FocusPanel::Project;
         }
         return true;
     }
@@ -153,6 +177,16 @@ fn toggle(world: &World, entity: Entity, name: &str) -> Option<Edit> {
                 _ => v.order_in_layer = v.order_in_layer.saturating_add(1),
             }
             Edit::Sprite(Some(v))
+        }
+        "SpriteSizeNaturalBtn" => {
+            let mut sprite = world.get::<SpriteRenderer>(entity)?.clone();
+            sprite.size = None;
+            Edit::Sprite(Some(sprite))
+        }
+        "CamPixelPerfectToggle" => {
+            let mut camera = *world.get::<Camera3D>(entity)?;
+            camera.pixel_perfect_2d = if camera.pixel_perfect_2d.is_some() { None } else { Some(Default::default()) };
+            Edit::Camera(Some(camera))
         }
         "CanvasPixelPerfectToggle" => {
             let mut v = *world.get::<UiCanvas>(entity)?;
@@ -212,6 +246,18 @@ fn apply_picker(state: &mut EditorState, app: &mut App, entity: Entity, picker: 
             }
             Edit::Camera(Some(camera))
         }
+        "SpriteDrawModePickBtn" | "UiImgDrawModePickBtn" => {
+            let mode = [SpriteDrawMode::Simple, SpriteDrawMode::Sliced, SpriteDrawMode::Tiled][index.unwrap_or(0).min(2)];
+            if picker == "SpriteDrawModePickBtn" {
+                let Some(mut sprite) = world.get::<SpriteRenderer>(entity).cloned() else { return };
+                sprite.draw_mode = mode;
+                Edit::Sprite(Some(sprite))
+            } else {
+                let Some(mut image) = world.get::<UiImage>(entity).cloned() else { return };
+                image.draw_mode = mode;
+                Edit::Image(Some(image))
+            }
+        }
         "CanvasScaleModePickBtn" => {
             let Some(mut scaler) = world.get::<CanvasScaler>(entity).copied() else { return };
             scaler.scale_mode = if index == Some(1) { CanvasScaleMode::ConstantPixelSize } else { CanvasScaleMode::ScaleWithScreenSize };
@@ -238,24 +284,42 @@ fn apply_picker(state: &mut EditorState, app: &mut App, entity: Entity, picker: 
             Edit::Button(Some(button))
         }
         "SpriteAssetPickBtn" | "UiImgSpritePickBtn" => {
-            let (guid, path) = if let Some(entry) = index.and_then(|i| state.asset_index.get(i)) {
-                let path = state.rel_path(&entry.path);
-                match AssetMeta::load_or_create(&entry.path, &path, ImporterKind::Sprite) {
-                    Ok(meta) => (Some(meta.guid), path),
-                    Err(err) => { state.log("ERR", format!("Sprite metadata: {err}")); return; }
-                }
-            } else { (None, String::new()) };
-            if picker == "SpriteAssetPickBtn" {
-                let Some(mut sprite) = world.get::<SpriteRenderer>(entity).cloned() else { return };
-                (sprite.sprite_guid, sprite.sprite_path) = (guid, path);
-                Edit::Sprite(Some(sprite))
+            if value == "none" {
+                edit_asset_reference(state, app, entity, picker, (None, String::new(), 0));
             } else {
-                let Some(mut image) = world.get::<UiImage>(entity).cloned() else { return };
-                (image.sprite_guid, image.sprite_path) = (guid, path);
-                Edit::Image(Some(image))
+                let (index, slice) = value.split_once('-').map_or((index, Some(0)), |(i, s)| (i.parse().ok(), s.parse().ok()));
+                if let (Some(path), Some(slice)) = (index.and_then(|i| state.asset_index.get(i)).map(|entry| entry.path.clone()), slice) {
+                    bind_asset(state, app, picker, &path, slice);
+                }
             }
+            return;
         }
         _ => return,
+    };
+    edit_components(state, app, entity, "Edit 2D Component", [edit]);
+}
+
+pub(crate) fn bind_asset(state: &mut EditorState, app: &mut App, picker: &str, path: &Path, slice: u32) {
+    let Some(entity) = state.inspected_entity() else { return };
+    let relative = state.rel_path(path);
+    match AssetMeta::load_or_create(path, &relative, ImporterKind::Sprite) {
+        Ok(meta) if meta.importer == ImporterKind::Sprite && (slice == 0 || meta.sprite.slices.iter().any(|region| region.id == slice)) => {
+            edit_asset_reference(state, app, entity, picker, (Some(meta.guid), relative, slice));
+        }
+        Ok(_) => state.log("ERR", format!("Invalid Sprite reference: {relative} #{slice}")),
+        Err(err) => state.log("ERR", format!("Sprite metadata: {err}")),
+    }
+}
+
+fn edit_asset_reference(state: &mut EditorState, app: &mut App, entity: Entity, picker: &str, reference: (Option<me_base::AssetGuid>, String, u32)) {
+    let edit = if picker == "SpriteAssetPickBtn" {
+        let Some(mut sprite) = app.world.get::<SpriteRenderer>(entity).cloned() else { return };
+        (sprite.sprite_guid, sprite.sprite_path, sprite.sprite_slice_id) = reference;
+        Edit::Sprite(Some(sprite))
+    } else {
+        let Some(mut image) = app.world.get::<UiImage>(entity).cloned() else { return };
+        (image.sprite_guid, image.sprite_path, image.sprite_slice_id) = reference;
+        Edit::Image(Some(image))
     };
     edit_components(state, app, entity, "Edit 2D Component", [edit]);
 }
@@ -264,12 +328,14 @@ pub(crate) fn commit_field(state: &mut EditorState, app: &mut App) {
     state.focused_input = FocusedInput::None;
     let Some(field) = state.numeric_field.take() else { return };
     state.canvas_replace_draft = false;
-    if crate::sprite_importer::commit_field(state, &field) { return; }
+    if crate::sprite_importer::commit_field(state, &field) || crate::sprite_atlas_ui::commit_field(state, &field) { return; }
     let Some(entity) = state.inspected_entity() else { return };
     if let Some((old, edit)) = field_edit(&app.world, entity, &field, Some(&state.numeric_draft))
         && old != state.numeric_draft
     {
         edit_components(state, app, entity, "Edit 2D Component", [edit]);
+    } else if field.starts_with("CamPixel") && state.numeric_draft.trim().parse::<u32>().ok().is_none_or(|value| !(1..=4096).contains(&value)) {
+        state.log("WARN", "Pixel Perfect 2D values require an integer from 1 to 4096");
     }
 }
 
@@ -314,6 +380,26 @@ fn field_edit(world: &World, entity: Entity, field: &str, draft: Option<&str>) -
         "CamOrthoSize" => {
             let mut v = *world.get::<Camera3D>(entity)?;
             (float(&mut v.orthographic_size, draft, 0.01..=10000.0)?, Edit::Camera(Some(v)))
+        }
+        "CamPixelRefX" | "CamPixelRefY" | "CamPixelPpu" => {
+            let mut camera = *world.get::<Camera3D>(entity)?;
+            let settings = camera.pixel_perfect_2d.as_mut()?;
+            let value = if field == "CamPixelPpu" { &mut settings.assets_pixels_per_unit } else { &mut settings.reference_resolution[axis] };
+            let old = value.to_string();
+            if let Some(input) = draft { *value = input.trim().parse::<u32>().ok().filter(|value| (1..=4096).contains(value))?; }
+            (old, Edit::Camera(Some(camera)))
+        }
+        "SpriteSizeX" | "SpriteSizeY" => {
+            let mut sprite = world.get::<SpriteRenderer>(entity)?.clone();
+            let old = sprite.size.map_or(String::new(), |size| size[axis].to_string());
+            if let Some(input) = draft {
+                if input.trim().is_empty() { sprite.size = None; }
+                else {
+                    let value = input.trim().parse::<f32>().ok().filter(|value| value.is_finite() && *value >= 0.0)?;
+                    sprite.size.get_or_insert([1.0; 2])[axis] = value;
+                }
+            }
+            (old, Edit::Sprite(Some(sprite)))
         }
         "UiImageRadius" => {
             let mut v = world.get::<UiImage>(entity)?.clone();

@@ -3,31 +3,46 @@
 use crate::game_input::canvas_viewport;
 use crate::state::EditorState;
 use me_app::App;
-use me_asset::{AssetMeta, CookCache, SpriteFilterMode, cook_sprite};
+use me_asset::{AssetMeta, CookCache, ImporterKind, SpriteAtlasCatalog, SpriteFilterMode};
 use me_base::AssetGuid;
 use me_gpu::{GlyphAtlas, GpuDevice, OrderedQuad, QuadFilter};
 use me_render::SceneRenderer;
+use me_render::sprite_assets::{AtlasPageTexture, LoadedSprite, SpriteAssets, SpriteReference, cook_source, sprite_filter};
 use me_scene::UiImage;
 use me_ui::{PaintOutput, TextEngine};
-use me_ui_bridge::{CanvasRuntime, CanvasSprite};
+use me_ui_bridge::CanvasRuntime;
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
-use std::time::SystemTime;
+use std::time::{Duration, Instant, SystemTime};
 
 #[derive(Default)]
 pub(crate) struct CanvasPreview {
     views: HashMap<u32, Vec<OrderedQuad>>,
-    textures: HashMap<(Option<AssetGuid>, String), SpriteCacheEntry>,
+    textures: HashMap<(Option<AssetGuid>, u32), HashMap<String, SpriteCacheEntry>>,
     scene_runtime: CanvasRuntime,
-    cook_cache: Option<CookCache>,
+    assets: Option<Result<SpriteAssets, String>>,
+    asset_index_revision: u64,
+    catalog_stamp: Option<SystemTime>,
+    refresh_check: Option<Instant>,
+    preview_cache: Option<CookCache>,
+    source_previews: HashMap<u32, SourcePreview>,
     project_root: PathBuf,
 }
 
+type SpriteStamp = (Option<SystemTime>, Option<SystemTime>);
+
 struct SpriteCacheEntry {
     path: PathBuf,
-    stamp: (Option<SystemTime>, Option<SystemTime>),
-    sprite: Option<(AssetGuid, CanvasSprite)>,
-    asset_index_revision: u64,
+    stamp: SpriteStamp,
+    sprite: Option<LoadedSprite>,
+}
+
+struct SourcePreview {
+    path: PathBuf,
+    stamp: SpriteStamp,
+    texture: AtlasPageTexture,
+    pivot: [f32; 2],
+    filter: SpriteFilterMode,
 }
 
 impl CanvasPreview {
@@ -36,47 +51,39 @@ impl CanvasPreview {
     }
 
     pub(crate) fn prepare(&mut self, app: &mut App, state: &mut EditorState, paint: &PaintOutput, scenes: [Option<&mut crate::ViewportSceneSlot>; 2], resources: CanvasResources<'_>) {
-        if self.project_root != state.project_root {
-            self.project_root.clone_from(&state.project_root);
-            self.textures.clear();
-            self.cook_cache = None;
-            state.missing_sprite_references.clear();
-        }
+        self.refresh_assets_if_changed(state, resources.renderer);
         for quads in self.views.values_mut() { quads.clear(); }
-        if let Some(preview) = paint.viewports.iter().find(|slot| slot.view_id == crate::sprite_importer::VIEW_ID)
-            && let Some(path) = state.selected_asset.clone()
-        {
-            self.prepare_sprite_preview(state, resources.renderer, &path, [preview.rect.width.round(), preview.rect.height.round()]);
-        }
+        self.prepare_asset_previews(state, paint, resources.renderer);
         let mut references = Vec::new();
         for scene in scenes.iter().flatten().filter_map(|s| s.as_ref()) {
-            references.extend(scene.0.sprites.iter().map(|s| (s.sprite_guid, s.sprite_path.clone())));
+            references.extend(scene.0.sprites.iter().map(|s| SpriteReference { guid: s.sprite_guid, path: s.sprite_path.clone(), slice_id: s.sprite_slice_id }));
         }
         if !scenes.iter().flatten().any(|scene| scene.is_some()) { return; }
-        references.extend(app.world.query::<&UiImage>().iter(&app.world).map(|image| (image.sprite_guid, image.sprite_path.clone())));
-        references.sort_unstable_by(|a, b| a.1.cmp(&b.1));
+        references.extend(app.world.query::<&UiImage>().iter(&app.world).map(|image| SpriteReference { guid: image.sprite_guid, path: image.sprite_path.clone(), slice_id: image.sprite_slice_id }));
+        references.retain(|reference| !reference.is_empty());
+        references.sort_unstable();
         references.dedup();
-        for (guid, path) in references {
-            if guid.is_some() || !path.is_empty() {
-                self.sync_sprite(state, resources.renderer, guid, path);
-            }
+        for reference in references { self.sync_sprite(state, resources.renderer, reference); }
+        if let Some(Ok(assets)) = &mut self.assets {
+            for warning in assets.take_warnings() { state.log("WARN", warning); }
         }
         for (index, slot) in scenes.into_iter().enumerate() {
             let Some((scene, width, height)) = slot.and_then(Option::as_mut) else { continue };
             for sprite in &mut scene.sprites {
-                if let Some(entry) = self.textures.get(&(sprite.sprite_guid, sprite.sprite_path.clone())) {
+                if let Some(entry) = self.textures.get(&(sprite.sprite_guid, sprite.sprite_slice_id)).and_then(|paths| paths.get(&sprite.sprite_path)) {
                     sprite.missing_texture = entry.sprite.is_none();
-                    if let Some((guid, _)) = entry.sprite {
-                        sprite.sprite_guid = Some(guid);
+                    if let Some(resolved) = entry.sprite {
+                        sprite.sprite_guid = Some(resolved.key.guid);
                     }
                 }
             }
             let id = [0, 2][index];
             if id == 0 && !state.scene_is_2d { continue; }
             let Some(view) = paint.viewports.iter().find(|slot| slot.view_id == id) else { continue };
-            let viewport = canvas_viewport([view.rect.width, view.rect.height], [*width, *height]);
+            let size = [view.rect.width, view.rect.height];
+            let viewport = if id == 2 { crate::game_input::game_canvas_viewport(&app.world, size, [*width, *height]) } else { canvas_viewport(size, [*width, *height]) };
             let quads = self.views.entry(id).or_default();
-            let resolve = |guid, path: &str| self.textures.get(&(guid, path.to_owned())).and_then(|entry| entry.sprite.map(|(_, sprite)| sprite));
+            let resolve = |guid, path: &str, slice_id| self.textures.get(&(guid, slice_id)).and_then(|paths| paths.get(path)).and_then(|entry| entry.sprite.map(|sprite| sprite.texture));
             if id == 0 {
                 let local = me_ui::UiRect { x: 0.0, y: 0.0, width: view.rect.width, height: view.rect.height };
                 let (bounds, viewport) = crate::rect_tool::scene_canvas_viewport(state, local, [*width, *height]);
@@ -93,62 +100,114 @@ impl CanvasPreview {
         }
     }
 
-    fn prepare_sprite_preview(&mut self, state: &mut EditorState, renderer: &mut SceneRenderer, path: &Path, [width, height]: [f32; 2]) {
-        let relative = state.rel_path(path);
-        let guid = asset_meta(path).map(|meta| meta.guid);
-        self.sync_sprite(state, renderer, guid, relative.clone());
-        let Some((_, sprite)) = self.textures.get(&(guid, relative)).and_then(|entry| entry.sprite) else { return };
-        let output = self.views.entry(crate::sprite_importer::VIEW_ID).or_default();
-        for y in 0..(height as u32).div_ceil(12) {
-            for x in 0..(width as u32).div_ceil(12) {
-                let color = if (x + y) % 2 == 0 { [0.17, 0.18, 0.21, 1.0] } else { [0.22, 0.23, 0.26, 1.0] };
-                output.push(OrderedQuad::solid([x as f32 * 12.0, y as f32 * 12.0, 12.0, 12.0], color, 0.0, None));
+    fn refresh_assets_if_changed(&mut self, state: &mut EditorState, renderer: &mut SceneRenderer) {
+        if self.project_root != state.project_root {
+            if !self.project_root.as_os_str().is_empty() { renderer.reset_sprite_assets(); }
+            self.project_root.clone_from(&state.project_root);
+            self.textures.clear();
+            self.assets = None;
+            self.preview_cache = None;
+            self.source_previews.clear();
+            self.refresh_check = None;
+            state.missing_sprite_references.clear();
+        }
+        let revision_changed = self.asset_index_revision != state.asset_index_revision;
+        let now = Instant::now();
+        if !revision_changed && self.refresh_check.is_some_and(|prior| now - prior < Duration::from_millis(250)) { return; }
+        self.refresh_check = Some(now);
+        let catalog_stamp = modified(&SpriteAtlasCatalog::index_path(&state.project_root));
+        let source_changed = self.textures.values().flat_map(HashMap::values).any(|entry| entry.stamp != sprite_stamp(&entry.path));
+        let atlas_pages_changed = self.assets.as_ref().and_then(|assets| assets.as_ref().ok()).is_some_and(SpriteAssets::atlas_pages_changed);
+        if revision_changed || catalog_stamp != self.catalog_stamp || source_changed || atlas_pages_changed {
+            self.asset_index_revision = state.asset_index_revision;
+            self.catalog_stamp = catalog_stamp;
+            self.textures.clear();
+            match &mut self.assets {
+                Some(Ok(assets)) => if let Err(error) = assets.refresh() { self.assets = Some(Err(error)); },
+                Some(Err(_)) | None => self.assets = None,
             }
         }
-        let scale = ((width - 20.0).max(1.0) / sprite.size[0] as f32).min((height - 20.0).max(1.0) / sprite.size[1] as f32);
-        let [w, h] = sprite.size.map(|px| px as f32 * scale);
-        let [x, y] = [(width - w) * 0.5, (height - h) * 0.5];
-        let settings = crate::sprite_importer::draft_settings(state, path);
-        let filter = if settings.filter_mode == SpriteFilterMode::Nearest { QuadFilter::Nearest } else { QuadFilter::Linear };
-        output.push(OrderedQuad::sprite([x, y, w, h], sprite.uv_rect, [1.0; 4], sprite.texture, filter, None));
-        let pivot = [x + settings.pivot[0] * w, y + (1.0 - settings.pivot[1]) * h];
-        for rect in [[pivot[0] - 7.0, pivot[1], 15.0, 1.0], [pivot[0], pivot[1] - 7.0, 1.0, 15.0]] {
-            output.push(OrderedQuad::solid(rect, crate::theme_ext::pk::IC_CANVAS, 0.0, None));
+    }
+
+    fn prepare_asset_previews(&mut self, state: &EditorState, paint: &PaintOutput, renderer: &mut SceneRenderer) {
+        for slot in &paint.viewports {
+            let id = slot.view_id;
+            let size = [slot.rect.width.round(), slot.rect.height.round()];
+            let is_editor = id == crate::sprite_importer::EDITOR_VIEW_ID;
+            if id == crate::sprite_atlas_ui::ATLAS_VIEW_ID {
+                let Some((path, page_index)) = crate::sprite_atlas_ui::preview_atlas_page(state) else { continue };
+                let Some(meta) = asset_meta(&path) else { continue };
+                let assets = self.assets.get_or_insert_with(|| SpriteAssets::open(&state.project_root));
+                let Ok(page) = assets.as_mut().map_err(|_| ()).and_then(|assets| assets.preview_page(renderer, meta.guid, page_index).map_err(|_| ())) else { continue };
+                let rect = crate::sprite_atlas_ui::preview_page_rect(state, page.size, size);
+                let quads = self.views.entry(id).or_default();
+                checkerboard(quads, size);
+                quads.push(OrderedQuad::sprite(rect, [0.0, 0.0, 1.0, 1.0], [1.0; 4], page.texture, QuadFilter::Nearest, None));
+            } else if is_editor || id == crate::sprite_importer::VIEW_ID {
+                let path = if is_editor { state.sprite_import.as_ref().map(|draft| draft.path()) } else { state.selected_asset.as_deref() };
+                if let Some(path) = path { self.prepare_sprite_preview(state, renderer, id, path, size, is_editor); }
+            }
         }
     }
 
-    fn sync_sprite(&mut self, state: &mut EditorState, renderer: &mut SceneRenderer, guid: Option<AssetGuid>, path: String) {
-        let key = (guid, path);
-        if let Some(entry) = self.textures.get(&key) && entry.stamp == sprite_stamp(&entry.path)
-            && (entry.sprite.is_some() || entry.asset_index_revision == state.asset_index_revision)
-        {
-            return;
+    fn prepare_sprite_preview(&mut self, state: &EditorState, renderer: &mut SceneRenderer, id: u32, path: &Path, size: [f32; 2], is_editor: bool) {
+        let stamp = sprite_stamp(path);
+        if self.source_previews.get(&id).is_none_or(|preview| preview.path != path || preview.stamp != stamp) {
+            let settings = asset_meta(path).and_then(|meta| meta.sprite_settings()).unwrap_or_default();
+            let previous = self.source_previews.get(&id).map(|preview| preview.texture.texture);
+            let Ok(texture) = cook_source(&state.project_root, &mut self.preview_cache, path, &settings)
+                .and_then(|cooked| renderer.upload_sprite_page(previous, &cooked)) else { return };
+            self.source_previews.insert(id, SourcePreview { path: path.to_owned(), stamp, texture, pivot: settings.pivot, filter: settings.filter_mode });
         }
-        let resolved = resolve_sprite_source(state, guid, &key.1);
-        let sprite = resolved.as_deref().and_then(|resolved| self.load_sprite(state, renderer, key.0, resolved));
-        let resolved = resolved.unwrap_or_else(|| state.project_root.join(&key.1));
-        let stamp = sprite_stamp(&resolved);
-        if sprite.is_some() {
-            state.missing_sprite_references.remove(&key);
-        } else if state.missing_sprite_references.insert(key.clone()) {
-            let reference = sprite_reference_label(key.0, &key.1);
-            let message = format!("Could not load Sprite reference: {reference}");
-            tracing::warn!("{message}");
-            state.log("WARN", message);
+        let preview = &self.source_previews[&id];
+        let image = preview.texture;
+        let (pivot, filter) = state.sprite_import.as_ref().filter(|draft| draft.path() == path)
+            .map_or((preview.pivot, preview.filter), |draft| (draft.settings.pivot, draft.settings.filter_mode));
+        let rect = crate::sprite_importer::preview_image_rect(state, path, image.size, size, is_editor);
+        let output = self.views.entry(id).or_default();
+        checkerboard(output, size);
+        output.push(OrderedQuad::sprite(rect, [0.0, 0.0, 1.0, 1.0], [1.0; 4], image.texture, sprite_filter(filter), None));
+        if !is_editor {
+            let [x, y, w, h] = rect;
+            let pivot = [x + pivot[0] * w, y + (1.0 - pivot[1]) * h];
+            for rect in [[pivot[0] - 7.0, pivot[1], 15.0, 1.0], [pivot[0], pivot[1] - 7.0, 1.0, 15.0]] {
+                output.push(OrderedQuad::solid(rect, crate::theme_ext::pk::IC_CANVAS, 0.0, None));
+            }
         }
-        self.textures.insert(key, SpriteCacheEntry { path: resolved, stamp, sprite, asset_index_revision: state.asset_index_revision });
     }
 
-    fn load_sprite(&mut self, state: &EditorState, renderer: &mut SceneRenderer, guid: Option<AssetGuid>, path: &Path) -> Option<(AssetGuid, CanvasSprite)> {
-        let bytes = std::fs::read(path).ok()?;
-        let meta = asset_meta(path);
-        let guid = meta.as_ref().map(|meta| meta.guid).or(guid).unwrap_or_else(|| AssetGuid::from_hash(state.rel_path(path).as_bytes()));
-        let settings = meta.and_then(|meta| meta.sprite_settings()).unwrap_or_default();
-        if self.cook_cache.is_none() { self.cook_cache = CookCache::new(state.project_root.join("Library/Cache"), 1 << 30).ok(); }
-        let cooked = cook_sprite(self.cook_cache.as_ref()?, &bytes, &settings).ok()?;
-        let texture = renderer.upload_sprite_texture(guid, &cooked, settings);
-        let filter = match settings.filter_mode { SpriteFilterMode::Nearest => QuadFilter::Nearest, SpriteFilterMode::Linear => QuadFilter::Linear };
-        (texture != 0).then_some((guid, CanvasSprite { texture, size: [cooked.width, cooked.height], uv_rect: [0.0, 0.0, 1.0, 1.0], filter }))
+    fn sync_sprite(&mut self, state: &mut EditorState, renderer: &mut SceneRenderer, reference: SpriteReference) {
+        let entries = self.textures.entry((reference.guid, reference.slice_id)).or_default();
+        if entries.contains_key(&reference.path) { return; }
+        let assets = self.assets.get_or_insert_with(|| SpriteAssets::open(&state.project_root));
+        let path = assets.as_ref().ok().and_then(|assets| assets.source_path(&reference)).map(Path::to_path_buf)
+            .unwrap_or_else(|| state.project_root.join(&reference.path));
+        let missing_key = (reference.guid, reference.path.clone(), reference.slice_id);
+        let mut sprite = None;
+        match assets.as_mut().map_err(|error| error.clone()).and_then(|assets| assets.resolve(renderer, &reference)) {
+            Ok(loaded) => {
+                state.missing_sprite_references.remove(&missing_key);
+                renderer.bind_sprite_asset(loaded);
+                sprite = Some(loaded);
+            }
+            Err(error) => if state.missing_sprite_references.insert(missing_key) {
+                let description = sprite_reference_label(reference.guid, &reference.path);
+                let message = format!("Could not load Sprite reference: {description} (slice {}): {error}", reference.slice_id);
+                tracing::warn!("{message}");
+                state.log("WARN", message);
+            },
+        }
+        let stamp = sprite_stamp(&path);
+        entries.insert(reference.path, SpriteCacheEntry { path, stamp, sprite });
+    }
+}
+
+fn checkerboard(output: &mut Vec<OrderedQuad>, [width, height]: [f32; 2]) {
+    for y in 0..(height as u32).div_ceil(12) {
+        for x in 0..(width as u32).div_ceil(12) {
+            let color = if (x + y) % 2 == 0 { [0.17, 0.18, 0.21, 1.0] } else { [0.22, 0.23, 0.26, 1.0] };
+            output.push(OrderedQuad::solid([x as f32 * 12.0, y as f32 * 12.0, 12.0, 12.0], color, 0.0, None));
+        }
     }
 }
 
@@ -160,31 +219,37 @@ pub(crate) struct CanvasResources<'a> {
 }
 
 pub(crate) fn asset_meta(path: &Path) -> Option<AssetMeta> {
-    ron::from_str(&std::fs::read_to_string(AssetMeta::sidecar_path(path)).ok()?).ok()
+    AssetMeta::read(path, "", ImporterKind::Sprite).ok()
 }
 
 pub(crate) fn resolve_sprite_source(state: &EditorState, guid: Option<AssetGuid>, relative: &str) -> Option<PathBuf> {
-    let path = state.project_root.join(relative);
-    let exists = !relative.is_empty() && path.is_file();
-    let Some(guid) = guid else { return exists.then_some(path) };
-    let meta = exists.then(|| asset_meta(&path)).flatten();
-    if meta.as_ref().is_some_and(|meta| meta.guid == guid) { return Some(path); }
+    let hint = (!relative.is_empty()).then(|| Path::new(relative));
+    if hint.is_some_and(|hint| !hint.starts_with("assets") || hint.components().any(|part| !matches!(part, std::path::Component::Normal(_)))) { return None; }
+    let allowed = |path: &Path| {
+        path.canonicalize().ok().zip(state.assets_root.canonicalize().ok()).is_some_and(|(path, root)| path.is_file() && path.starts_with(root))
+    };
+    let path = hint.map(|path| state.project_root.join(path)).filter(|path| allowed(path));
+    let meta = path.as_deref().and_then(asset_meta).filter(|meta| meta.importer == ImporterKind::Sprite);
+    let Some(guid) = guid else { return meta.map(|_| path.unwrap()) };
+    if meta.as_ref().is_some_and(|meta| meta.guid == guid) { return path; }
     state.asset_index.iter().filter(|entry| crate::canvas_ops::image_asset(&entry.path))
-        .find(|entry| asset_meta(&entry.path).is_some_and(|meta| meta.guid == guid) && entry.path.is_file())
+        .find(|entry| allowed(&entry.path) && asset_meta(&entry.path).is_some_and(|meta| meta.guid == guid && meta.importer == ImporterKind::Sprite))
         .map(|entry| entry.path.clone())
-        .or_else(|| (exists && meta.is_none()).then_some(path))
 }
 
-pub(crate) fn sprite_preview_source(state: &EditorState, guid: Option<AssetGuid>, path: &str) -> Option<PathBuf> {
-    if state.missing_sprite_references.contains(&(guid, path.to_owned())) { return None; }
-    resolve_sprite_source(state, guid, path)
+pub(crate) fn sprite_preview_source_slice(state: &EditorState, guid: Option<AssetGuid>, path: &str, slice_id: u32) -> Option<PathBuf> {
+    if state.missing_sprite_references.contains(&(guid, path.to_owned(), slice_id)) { return None; }
+    let source = resolve_sprite_source(state, guid, path)?;
+    if slice_id != 0 && !asset_meta(&source)?.sprite.slices.iter().any(|slice| slice.id == slice_id) { return None; }
+    Some(source)
 }
 
 pub(crate) fn sprite_reference_label(guid: Option<AssetGuid>, path: &str) -> String {
     if path.is_empty() { guid.map_or_else(String::new, |guid| guid.to_string()) } else { path.to_owned() }
 }
 
-fn sprite_stamp(path: &Path) -> (Option<SystemTime>, Option<SystemTime>) {
-    let modified = |path: &Path| std::fs::metadata(path).and_then(|m| m.modified()).ok();
+fn modified(path: &Path) -> Option<SystemTime> { std::fs::metadata(path).and_then(|m| m.modified()).ok() }
+
+fn sprite_stamp(path: &Path) -> SpriteStamp {
     (modified(path), modified(&AssetMeta::sidecar_path(path)))
 }
