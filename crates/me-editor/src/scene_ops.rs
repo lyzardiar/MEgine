@@ -65,6 +65,9 @@ impl EditorState {
         self.rule_tile.play_brush = crate::tile_palette::rule_play_brush(self);
         if self.rule_tile.create.is_some() { crate::rule_tile_actions::cancel(self); }
         crate::rule_tile_actions::commit_text(self);
+        if self.focused_input == crate::state::FocusedInput::InspectorCanvas {
+            crate::keyboard::finish_text_focus(self, app);
+        }
         self.close_menus();
         self.tile_brush.deactivate("Play Mode");
         let t0 = std::time::Instant::now();
@@ -217,6 +220,7 @@ impl EditorState {
         crate::tile_palette::restore_rule_play_brush(self, app, &id_map);
         self.particle_preview.restore(&id_map);
         self.insp_scroll = self.pre_play_insp_scroll;
+        crate::inspector_skin2d::refresh_rigs(self, app);
         app.tick_edit_only();
         let ms = t0.elapsed().as_secs_f64() * 1000.0;
         self.log("INFO", format!("Exited Play Mode & restored ({ms:.2} ms)"));

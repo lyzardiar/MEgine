@@ -13,7 +13,7 @@ use winit::event::MouseScrollDelta;
 pub fn resolve_hit(tree: &UiTree, mut id: UiNodeId) -> Option<(String, UiRect)> {
     loop {
         let n = tree.get(id)?;
-        if !n.name.contains("::") {
+        if !n.name.contains("::") || crate::scene_skin2d_overlay::handle_id(&n.name).is_some() {
             return Some((n.name.clone(), n.computed_rect));
         }
         id = n.parent?;

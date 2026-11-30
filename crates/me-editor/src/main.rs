@@ -87,6 +87,11 @@ mod scene_ops;
 mod script_debug_ui;
 mod sprite_importer;
 mod sprite_atlas_ui;
+mod inspector_skin2d;
+#[cfg(test)]
+mod skin2d_editor_tests;
+mod scene_skin2d_overlay;
+mod timeline_2d_bones;
 mod sprite_slice_editor;
 mod state;
 mod theme_ext;

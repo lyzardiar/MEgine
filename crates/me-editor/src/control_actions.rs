@@ -84,6 +84,7 @@ pub(crate) fn inspect_asset(state: &mut EditorState, path: PathBuf) {
     state.rule_tile.show_inspector = crate::rule_tile_actions::is_asset(&path);
     crate::rule_tile_actions::inspect(state, &path);
     crate::sprite_atlas_ui::inspect(state, &path);
+    crate::inspector_skin2d::inspect(state, &path);
     state.selected_asset = Some(path);
     state.project_sprite_slice = 0;
 }
@@ -116,6 +117,7 @@ pub fn handle_unity_command(
         || handle_inspector_command(name, state, app, renderer.as_deref_mut())
         || crate::sprite_importer::handle_command(name, state, app)
         || crate::sprite_atlas_ui::handle_command(name, state)
+        || crate::inspector_skin2d::command(name, state, app)
         || state.canvas_control_menu(app, name) || crate::inspector_2d_actions::handle_command(name, state, app)
         || handle_tool_command(name, state, app)
     {

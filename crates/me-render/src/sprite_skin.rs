@@ -243,7 +243,8 @@ impl SpriteSkinEvaluation2D {
 }
 
 impl ExtractedSprite {
-    pub(crate) fn evaluate_skin(&self, texture: SpriteTexture) -> Option<SpriteSkinEvaluation2D> {
+    /// Evaluate the shared mesh and joint geometry for the supplied Sprite region.
+    pub fn evaluate_skin(&self, texture: SpriteTexture) -> Option<SpriteSkinEvaluation2D> {
         let skin = self.skin.as_ref()?;
         let rig = &skin.rig;
         let (poses, local): (Vec<_>, Vec<_>) = rig.asset.skeleton.joints.iter().map(|joint| {

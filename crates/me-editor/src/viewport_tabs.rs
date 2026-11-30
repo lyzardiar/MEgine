@@ -69,6 +69,7 @@ pub fn build_scene_pane(
     crate::physics_2d::draw(tree, vp, app, state, [w, vp_h]);
     crate::rect_tool::draw(tree, vp, app, state, [w, vp_h]);
     if !state.is_playing && state.tile_brush.mode().is_none() { crate::lighting_2d_gizmos::draw(tree, vp, app, state, [w, vp_h]); }
+    crate::scene_skin2d_overlay::draw(tree, vp, app, state, [w, vp_h]);
     crate::canvas_nav_gizmos::draw(tree, vp, app, state, me_ui::UiRect { x: 0.0, y: 0.0, width: w, height: vp_h }, tools_h == 0.0);
     if tools_h == 0.0 { build_scene_tools(tree, vp, app.world.resource::<ExtractedScene>(), state, w); }
     if !state.scene_is_2d { build_orientation_gizmo(tree, vp, state, w, if tools_h > 0.0 { 10.0 } else { 50.0 }); }
