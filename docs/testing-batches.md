@@ -307,6 +307,24 @@ cargo build -p mengine-editor-tauri --release --features custom-protocol
 
 证据根目录为 `tmp/docs-artifacts/testing-batches/v2-batch-6/canvas-2d-mvp/integration/`。最终候选提交和双 EXE SHA-256 见 `final/integration.json`，Editor 和 Player 证据分别在 `final/editor/` 和 `final/player/`，旧 3D 对照在 `final/urp-against-batch-5.json`。架构、Clippy、定向测试和两次 Release 构建日志同目录保留。后台验收通过。活动桌面物理输入、其他适配器和更广的 DPI、渲染倍率组合继续留待批次验证。
 
+##### Canvas 样例首帧 HUD 补验（`task_22737b39`）
+
+修复提交 `a847f155112a063066b576e92bf1fbaa656501e1`，计入首个 Canvas 2D MVP，批次 6 仍为 1/3。依照 `task_e0f2a180` 回执，用 `8da98d5` 的 Player 加载保存副本，复现木箱层序为 2、首帧 HUD 显示 1。`crates/me-ui-bridge/src/{canvas,canvas_actions,canvas_tests}.rs` 在启动 Play 会话时从按钮绑定的 SpriteRenderer 初始化 HUD。Editor 在保存编辑态快照后初始化，独立 Player 在载入场景后初始化。入口和后台断言位于 `crates/me-editor/src/{scene_ops,headless_canvas}.rs` 和 `crates/me-player/src/main.rs`。
+
+- `cargo test --locked --offline -p me-ui-bridge -p me-editor -p me-player` 为 14 通过、0 失败、1 忽略。`cargo clippy --locked --offline -p me-ui-bridge -p me-editor -p me-player --all-targets -- -D warnings`、`cargo build --locked --offline --release -p me-editor -p me-player` 和 `python scripts/check-arch.py` 均退出 0，架构检查保留 7 条软行数提示。
+- RX 6800 XT／Vulkan 后台运行 Editor，从菜单编辑木箱层序 1→2，保存并重开。进入 Play 首帧为 `Clicks: 0 | Crate Order: 2 (Behind)`，两次点击依次为 `Clicks: 1 | Crate Order: 10 (Front)`、`Clicks: 2 | Crate Order: 2 (Behind)`。Stop 恢复编辑快照和选中项。场景和侧车的保存字节检查与旧 PBR Calibration 进入 Play 冒烟通过。
+- 独立 Player 加载同一保存副本，1280×720 和 1024×768 的首帧、一次点击、两次点击共六张截图均与参考图的 RGB 像素一致。参考图由旧 Player 运行仅校正序列化 HUD 文案的临时副本生成。旧 Player 直接加载原保存副本时，首帧与参考图只在层序数字所在区域有差异。全部原始命令及退出码见 `player/checks.json`。
+
+在仓库根目录复现。Player 的点击坐标使用保存后按钮的位置，分别为 `755,661` 和 `626,713`。比较脚本分别运行 0、1、2 次 `--simulate-click`。
+
+```powershell
+$proof = 'tmp/docs-artifacts/testing-batches/v2-batch-6/canvas-hud-order'
+& target/release/me-editor.exe --nographics --verify-canvas-editor "$proof/editor"
+python "$proof/verify-player.py" tmp/docs-artifacts/task_e0f2a180/bin/me-player.exe target/release/me-player.exe "$proof/editor/project" "$proof/player"
+```
+
+`$proof` 下的 `integration.json` 记录候选和 Release 二进制 SHA-256，`editor.log`、`editor/`、`player/` 保存后台实测结果。活动桌面物理输入、其他适配器及更多 DPI／渲染倍率沿用批次队列。
+
 ### B001 合并验证进度（2026-10-23）
 
 实现提交为 `4bf357b`、`9183cbf`、`a750f1b`；批次期间的解析性能修正、TCP测试夹具修正与验收脚本为同批补充，不增加任务数。原始证据位于 `tmp/docs-artifacts/testing-batches/B001/`；早期脚本库日志位于上一级 `B001-script-v8-tests.log`。原生编辑器报告为 `tmp/docs-artifacts/editor-performance-risk/b001-editor.json`，地形对照为 `tmp/docs-artifacts/frost-original-terrain/b001-booty-terrain.json`。
