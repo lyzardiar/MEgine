@@ -6,6 +6,7 @@ use crate::projected_quad::ProjectedTriangle;
 use crate::{BindlessTextureTable, GpuDevice, OrderedDrawInfo, OrderedDrawObserver, OrderedDrawSource, OrderedQuadKind, OrderedQuadSource};
 use bytemuck::Pod;
 use std::ops::Range;
+use wgpu::util::DeviceExt;
 
 pub(super) fn create_ordered_pipeline(gpu: &GpuDevice, shader: &wgpu::ShaderModule, layout: &wgpu::PipelineLayout, format: wgpu::TextureFormat, projected: bool, blend: QuadBlend) -> wgpu::RenderPipeline {
     const ATTRS: [wgpu::VertexAttribute; 9] = wgpu::vertex_attr_array![
@@ -53,6 +54,7 @@ pub(super) struct InstanceBuffer {
 }
 
 impl InstanceBuffer {
+    pub(super) fn len(&self) -> usize { self.contributions.len() }
     pub(super) fn batches(&self) -> usize { self.runs.len() }
 
     pub(super) fn draw(&self, gpu: &GpuDevice, textures: &mut BindlessTextureTable, pass: &mut wgpu::RenderPass<'_>, stats: &mut OrderedQuadStats,
@@ -77,33 +79,85 @@ impl InstanceBuffer {
 }
 
 pub(super) fn upload_instances(gpu: &GpuDevice, textures: &BindlessTextureTable, source: &mut impl Iterator<Item = OrderedQuad>) -> Option<InstanceBuffer> {
-    let chunk_limit = (gpu.device.limits().max_buffer_size / std::mem::size_of::<QuadInstance>() as u64).min(u64::from(u32::MAX)) as usize;
     let mut instances = Vec::new();
     let mut contributions = Vec::new();
-    let mut runs: Vec<(usize, Range<u32>)> = Vec::new();
-    for quad in source.take(chunk_limit) {
+    for quad in source.take(instance_limit(gpu)) {
         let mut instance = quad.instance;
         let material = &mut instance.material;
         let index = instances.len() as u32;
-        contributions.push(QuadContribution { start: index, starts_quad: true, kind: material.kind(), source: quad.source });
+        let page = material.texture().map(|texture| textures.binding_page(texture));
+        contributions.push(QuadContribution { start: index, starts_quad: true, kind: material.kind(), source: quad.source, page });
         if let Some(texture) = material.texture() {
-            let page = textures.binding_page(texture);
-            if runs.last().is_none_or(|&(last, _)| last != page) {
-                let start = runs.last().map_or(0, |_| index);
-                runs.push((page, start..start));
-            }
             material.kind_texture_filter[1] = textures.batch_slot(texture);
         }
         instances.push(instance);
     }
     if instances.is_empty() { return None; }
-    let mut end = instances.len() as u32;
+    let buffer = gpu.device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
+        label: Some("me-gpu-cached-quad-instances"), contents: bytemuck::cast_slice(&instances),
+        usage: wgpu::BufferUsages::VERTEX | wgpu::BufferUsages::COPY_SRC,
+    });
+    Some(InstanceBuffer { buffer, runs: page_runs(&contributions), contributions })
+}
+
+const INSTANCE_SIZE: u64 = std::mem::size_of::<QuadInstance>() as u64;
+
+fn instance_limit(gpu: &GpuDevice) -> usize {
+    (gpu.device.limits().max_buffer_size / INSTANCE_SIZE).min(u64::from(u32::MAX)) as usize
+}
+
+pub(super) fn gather_instances<'a>(gpu: &GpuDevice, encoder: &mut wgpu::CommandEncoder,
+    slices: impl Iterator<Item = (&'a InstanceBuffer, Range<usize>)>,
+) -> Vec<InstanceBuffer> {
+    let mut buffers = Vec::new();
+    let mut copies = Vec::new();
+    let mut contributions = Vec::new();
+    let limit = instance_limit(gpu);
+    let mut finish = |copies: &mut Vec<(&InstanceBuffer, Range<usize>)>, contributions: &mut Vec<QuadContribution>| {
+        let buffer = gpu.device.create_buffer(&wgpu::BufferDescriptor {
+            label: Some("me-gpu-gathered-quad-instances"), size: contributions.len() as u64 * INSTANCE_SIZE,
+            usage: wgpu::BufferUsages::VERTEX | wgpu::BufferUsages::COPY_DST | wgpu::BufferUsages::COPY_SRC,
+            mapped_at_creation: false,
+        });
+        let mut offset = 0;
+        for (source, range) in copies.drain(..) {
+            let bytes = range.len() as u64 * INSTANCE_SIZE;
+            encoder.copy_buffer_to_buffer(&source.buffer, range.start as u64 * INSTANCE_SIZE, &buffer, offset, bytes);
+            offset += bytes;
+        }
+        buffers.push(InstanceBuffer { buffer, runs: page_runs(contributions), contributions: std::mem::take(contributions) });
+    };
+    for (source, range) in slices {
+        let mut start = range.start;
+        while start < range.end {
+            let count = (range.end - start).min(limit - contributions.len());
+            let range = start..start + count;
+            let offset = contributions.len() as u32;
+            contributions.extend(source.contributions[range.clone()].iter().enumerate().map(|(index, quad)| QuadContribution { start: offset + index as u32, ..*quad }));
+            copies.push((source, range));
+            start += count;
+            if contributions.len() == limit { finish(&mut copies, &mut contributions); }
+        }
+    }
+    if !contributions.is_empty() { finish(&mut copies, &mut contributions); }
+    buffers
+}
+
+fn page_runs(contributions: &[QuadContribution]) -> Vec<(usize, Range<u32>)> {
+    let mut runs: Vec<(usize, Range<u32>)> = Vec::new();
+    for quad in contributions {
+        if let Some(page) = quad.page && runs.last().is_none_or(|&(last, _)| last != page) {
+            let start = runs.last().map_or(0, |_| quad.start);
+            runs.push((page, start..start));
+        }
+    }
+    let mut end = contributions.len() as u32;
     if runs.is_empty() { runs.push((0, 0..end)); }
     for (_, range) in runs.iter_mut().rev() {
         range.end = end;
         end = range.start;
     }
-    Some(InstanceBuffer { buffer: quad_instances(gpu, &instances), runs, contributions })
+    runs
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -122,7 +176,7 @@ pub(super) fn draw_instances<T: Pod>(gpu: &GpuDevice, textures: &mut BindlessTex
         for (mut instance, starts_quad, source) in source.by_ref().take(chunk_limit) {
             let material = material(&mut instance);
             if observer.is_some() && (starts_quad || instances.is_empty()) {
-                contributions.push(QuadContribution { start: instances.len() as u32, starts_quad, kind: material.kind(), source });
+                contributions.push(QuadContribution { start: instances.len() as u32, starts_quad, kind: material.kind(), source, page: None });
             }
             if let Some(texture) = material.texture() {
                 let page = textures.binding_page(texture);
@@ -161,11 +215,13 @@ pub(super) fn draw_instances<T: Pod>(gpu: &GpuDevice, textures: &mut BindlessTex
     false
 }
 
+#[derive(Clone, Copy)]
 struct QuadContribution {
     start: u32,
     starts_quad: bool,
     kind: OrderedQuadKind,
     source: Option<OrderedQuadSource>,
+    page: Option<usize>,
 }
 
 impl QuadContribution {

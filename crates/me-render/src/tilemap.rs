@@ -1,15 +1,17 @@
 //! Tilemap extraction shared by the Editor and Player.
 
 mod pass;
+mod visual;
 
 use crate::LightMode2D;
 pub use pass::{TileSamplingStats, TileSurface, TileSurfaceRevision, TilemapStats, tile_quad, tile_quad_from_corners};
+pub use visual::{tile_visual_local_bounds, tile_visual_world_corners};
 pub(crate) use pass::{TilemapCache, WorldStream};
 
 use crate::sprite_pass::{World2dDrawKind, World2dOrder, World2dSortKey, world_sort_key};
 use me_base::{AssetGuid, Vec3};
 use me_ecs::bevy_ecs::system::SystemParam;
-use me_ecs::tilemap::{CellCoord, Grid2D, GridGeometry2D, TileChunk, TileRef, Tilemap};
+use me_ecs::tilemap::{CellCoord, Grid2D, GridGeometry2D, GridLayout2D, TileChunk, TileRef, Tilemap};
 use me_ecs::{DetectChanges, Entity, HierarchyOrder, LocalTransform, ParentEntity, Query, Ref, SceneHierarchy, WorldTransform};
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::sync::{Arc, atomic::{AtomicU64, Ordering}};
@@ -38,8 +40,16 @@ pub struct ExtractedTilemaps {
     pub layers: Vec<ExtractedTilemap>,
     instance: Option<TilemapSceneInstance>,
     used: Arc<BTreeMap<TileAssetRef, TileUse>>,
+    invalid_grids: HashSet<InvalidGridKey>,
     /// Per-view exclusions for an editor preview. The authored chunks stay shared.
     pub(crate) preview_mask: Option<(Entity, Arc<PreviewMask>)>,
+}
+
+#[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]
+struct InvalidGridKey {
+    entity: Entity,
+    layout: GridLayout2D,
+    size: [u32; 2],
 }
 
 pub(crate) type PreviewMask = HashMap<[i32; 2], HashSet<u8>>;
@@ -156,6 +166,7 @@ impl TilemapQueries<'_, '_> {
         let had_layers = !old.is_empty();
         let mut retained_layer = false;
         let mut changed = false;
+        out.invalid_grids.clear();
         for (entity, tilemap, parent, local, order, light_mode) in &self.layers {
             let previous = old.remove(&entity);
             retained_layer |= previous.is_some();
@@ -173,7 +184,15 @@ impl TilemapQueries<'_, '_> {
             };
             let active = tilemap.enabled && hierarchy.is_active(entity);
             let grid_entity = parent.map(|parent| parent.0);
-            let (grid, issue) = if active {
+            let invalid_grid = grid_entity.and_then(|entity| {
+                let (grid, _) = self.grids.get(entity).ok()?;
+                grid.validate().err()?;
+                Some(InvalidGridKey { entity, layout: grid.layout, size: grid.cell_size.map(f32::to_bits) })
+            });
+            let (grid, issue) = if let Some(invalid) = invalid_grid {
+                out.invalid_grids.insert(invalid);
+                (None, None)
+            } else if active {
                 match self.geometry(&tilemap, grid_entity, local) {
                     Ok(grid) => (Some(grid), None),
                     Err(error) => (None, Some(error)),

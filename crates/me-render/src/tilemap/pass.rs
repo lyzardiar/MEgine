@@ -1,6 +1,9 @@
 //! Persistent chunk geometry and per-camera world-stream selection.
 
-use super::{ExtractedChunk, ExtractedTilemap, ExtractedTilemaps, TileAssetRef, TilemapSceneInstance};
+#[path = "bands.rs"]
+mod bands;
+
+use super::{ExtractedChunk, ExtractedTilemap, ExtractedTilemaps, InvalidGridKey, TileAssetRef, TilemapSceneInstance, tile_visual_world_corners};
 use crate::sprite_pass::{ExtractedSprite, SpriteTexture, World2dDrawKind, World2dOrder, append_extracted_sprites};
 use crate::frame_2d::World2dDraw;
 use crate::lighting_frame_2d::{LightingPlan2D, LitQuadRange, rank_bit};
@@ -10,8 +13,8 @@ use crate::tile_assets::{ReadyTile, RuleTileGroups, RuleTileState, TileAssetStat
 use me_asset::{QuadTransform2D, SpriteKey};
 use me_base::{AssetGuid, Mat4, Vec3};
 use me_ecs::Entity;
-use me_ecs::tilemap::{CellCoord, GridGeometry2D, TileRef};
-use me_gpu::{BindlessTextureTable, GpuDevice, OrderedQuad, OrderedQuadBuffer, OrderedQuadDraw, OrderedQuadSource, QuadBlend};
+use me_ecs::tilemap::{CellCoord, GridError2D, GridGeometry2D, GridLayout2D, TileRef};
+use me_gpu::{BindlessTextureTable, GpuDevice, OrderedQuad, OrderedQuadBuffer, OrderedQuadDraw, OrderedQuadSource, QuadBlend, wgpu};
 use std::collections::{HashMap, HashSet, hash_map::DefaultHasher};
 use std::hash::{Hash, Hasher};
 use std::ops::Range;
@@ -137,11 +140,13 @@ impl RuleIssues {
 #[derive(Default)]
 pub(crate) struct TilemapCache {
     blocks: HashMap<ChunkKey, CachedBlock>,
+    bands: bands::BandedCache,
     scene: Option<TilemapSceneInstance>,
     samples: TileSamples,
     rule_issues: RuleIssues,
     sample_revision: u64,
     issues: HashSet<(Entity, Option<[i32; 2]>, String)>,
+    invalid_grid_issues: HashSet<InvalidGridKey>,
     new_issues: Vec<String>,
     batches: Vec<WorldBatch>,
 }
@@ -166,6 +171,7 @@ enum WorldItem<'a> {
 enum WorldBatch {
     Stream(Range<usize>, QuadBlend),
     TileBlock(ChunkKey, Option<i32>),
+    TileBands(Entity, Option<i32>),
     External(usize),
 }
 
@@ -206,22 +212,34 @@ impl TilemapCache {
         if self.scene != Some(instance) {
             self.scene = Some(instance);
             self.blocks.clear();
+            self.bands.clear();
             self.issues.clear();
+            self.invalid_grid_issues.clear();
             self.new_issues.clear();
         }
-        if scene.layers.is_empty() && self.blocks.is_empty() && self.issues.is_empty() { return; }
         let layers: HashMap<_, _> = scene.layers.iter().map(|layer| (layer.entity, layer)).collect();
         self.blocks.retain(|key, block| {
             let [x, y] = key.coord;
-            key.scene == instance && layers.get(&key.layer).and_then(|layer| layer.chunks.get(&(y, x)))
+            key.scene == instance && layers.get(&key.layer).filter(|layer| layer.grid.is_none_or(|grid| grid.layout() == GridLayout2D::Rectangular))
+                .and_then(|layer| layer.chunks.get(&(y, x)))
                 .is_some_and(|live| key.revision == live.revision && Arc::ptr_eq(live, &block.source))
         });
+        self.bands.retain(&layers);
         self.issues.retain(|(entity, coord, issue)| layers.get(entity).is_some_and(|layer| match coord {
             None => layer.issue.as_ref() == Some(issue),
             Some([x, y]) => layer.chunks.contains_key(&(*y, *x)),
         }));
         for layer in &scene.layers {
             if let Some(issue) = &layer.issue { self.report(layer.entity, None, issue); }
+        }
+        let invalid_parents: HashSet<_> = scene.invalid_grids.iter().map(|key| key.entity).collect();
+        self.invalid_grid_issues.retain(|key| invalid_parents.contains(&key.entity));
+        for &key in &scene.invalid_grids {
+            if self.invalid_grid_issues.insert(key) {
+                let message = format!("InvalidGridCellSize: Grid {:?} ({:?}, {:?}): {}", key.entity, key.layout, key.size.map(f32::from_bits), GridError2D::InvalidCellSize);
+                tracing::warn!("{message}");
+                self.new_issues.push(message);
+            }
         }
     }
 
@@ -282,6 +300,22 @@ impl TilemapCache {
             };
             let grid = layer.grid.expect("world item has valid Grid geometry");
             let instance = instance.expect("extracted Tilemap scene instance");
+            if grid.layout() != GridLayout2D::Rectangular {
+                let sampled_before = stats.quads - stats.sampling.missing;
+                let mut precision = Vec::new();
+                let visible = self.bands.prepare(&stream, layer, grid, &self.samples, self.sample_revision, &mut self.rule_issues, &mut stats,
+                    |coord, valid| precision.push((coord, valid)));
+                for (coord, valid) in precision {
+                    if valid { self.issues.retain(|(entity, existing, _)| (*entity, *existing) != (layer.entity, Some(coord))); }
+                    else { self.report(layer.entity, Some(coord), "cell or bounds collapsed at draw precision"); }
+                }
+                if visible {
+                    let rank = (lighting.is_some() && layer.light_mode.is_lit() && layer.color[3] > 0.0 && stats.quads - stats.sampling.missing > sampled_before)
+                        .then_some(layer.sort_key.0);
+                    self.batches.push(WorldBatch::TileBands(layer.entity, rank));
+                }
+                continue;
+            }
             for (&(y, x), chunk) in layer.chunks.iter() {
                 let key = ChunkKey { scene: instance, layer: layer.entity, coord: [x, y], revision: chunk.revision };
                 let [min, max] = chunk.bounds;
@@ -370,9 +404,16 @@ impl TilemapCache {
 
     pub(crate) fn lit_layers(&self) -> u8 {
         self.batches.iter().fold(0, |bits, batch| match batch {
-            WorldBatch::TileBlock(_, Some(rank)) => bits | rank_bit(*rank),
+            WorldBatch::TileBlock(_, Some(rank)) | WorldBatch::TileBands(_, Some(rank)) => bits | rank_bit(*rank),
             _ => bits,
         })
+    }
+
+    pub(crate) fn pack_visible_bands(&mut self, gpu: &GpuDevice, encoder: &mut wgpu::CommandEncoder, textures: &BindlessTextureTable, plan: Option<&LightingPlan2D>) -> usize {
+        self.batches.iter().map(|batch| match batch {
+            WorldBatch::TileBands(entity, rank) => self.bands.pack(gpu, encoder, textures, *entity, rank.and_then(|rank| plan?.slice(rank))),
+            _ => 0,
+        }).sum()
     }
 
     /// Keep the original persistent geometry for unlit viewports. A visible block caches
@@ -400,6 +441,7 @@ impl TilemapCache {
                 let lit = rank.and_then(|rank| plan.slice(rank)).and_then(|slice| block.lit_buffer.as_ref().filter(|(cached, _)| *cached == slice));
                 OrderedQuadDraw::Cached(lit.map_or_else(|| block.buffer.as_ref().expect("prepared Tilemap buffer"), |(_, buffer)| buffer))
             }
+            WorldBatch::TileBands(entity, _) => OrderedQuadDraw::Cached(self.bands.draw(*entity)),
             WorldBatch::External(index) => external[*index].draw,
         }).collect()
     }
@@ -412,9 +454,9 @@ impl TilemapCache {
             for (&(y, x), chunk) in layer.chunks.iter() {
                 for (index, tile) in &chunk.cells {
                     let Some(cell) = CellCoord::from_chunk_index([x, y], *index) else { continue };
-                    let Some(world_quad) = grid.cell_world_corners(cell) else { continue };
                     let (sample, transform) = self.samples.select(layer, cell, tile, None);
                     let sample = sample.map(Arc::as_ref);
+                    let Some((world_quad, _)) = tile_visual_world_corners(grid, cell, sample.map(ReadyTile::source_size)) else { continue };
                     let color = sample.map_or([1.0, 0.0, 1.0, 1.0], |sample| std::array::from_fn(|channel| layer.color[channel] * sample.tint[channel]));
                     let mut surface = TileSurface { scene, entity: layer.entity, cell, chunk: [x, y], index: *index, world_quad, order, tile,
                         sample, transform, color, revision: TileSurfaceRevision { chunk: chunk.revision, signature: 0 } };
@@ -476,7 +518,8 @@ impl TileSamples {
 
 /// Build a world quad from the same normalized corners and sampling rules used by cached chunks.
 pub fn tile_quad(grid: GridGeometry2D, cell: CellCoord, color: [f32; 4], sample: Option<&ReadyTile>, transform: QuadTransform2D) -> Option<OrderedQuad> {
-    tile_quad_from_corners(grid.cell_world_corners(cell)?, color, sample, transform, 1.0)
+    let (corners, _) = tile_visual_world_corners(grid, cell, sample.map(ReadyTile::source_size))?;
+    tile_quad_from_corners(corners, color, sample, transform, 1.0)
 }
 
 /// Same sampled Quad in caller-provided coordinates, including projected brush corners.

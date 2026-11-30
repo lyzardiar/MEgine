@@ -278,6 +278,7 @@ impl SceneRenderer {
                 }
                 if !stopped(&debug) && !stopped_by_observer && has_world_stream {
                     if lightmap.is_some() { stats.tilemap.uploaded_chunks += state.tilemaps.prepare_lit_blocks(gpu, textures, &plan); }
+                    stats.tilemap.batches += state.tilemaps.pack_visible_bands(gpu, &mut encoder, textures, lightmap.map(|_| &plan));
                     let draws = state.tilemaps.draws(&state.world_quads, external, &plan);
                     if !draws.is_empty() {
                         let mut run = |encoder: &mut wgpu::CommandEncoder, trace: Option<OrderedPassTrace<'_>>| pipeline.render_stream_lit_with_trace(gpu, encoder, textures, OrderedQuadStreamPass {

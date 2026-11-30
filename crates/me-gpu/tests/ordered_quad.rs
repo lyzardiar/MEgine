@@ -154,7 +154,15 @@ fn cached_quads_keep_gpu_page_order_and_reuse_in_flight_uploads() {
         assert_eq!(mixed_stats, OrderedQuadStats { batches: 5, quads: 6 });
         assert_eq!(live_buffers() - before_mixed, 3 * buffers_per_upload, "two streamed uploads and one uniform");
 
+        let packed = OrderedQuadBuffer::gather(&gpu, &mut encoder, &textures, [(&block, 0..1), (&block, 0..3), (&block, 2..3)]);
+        let packed_stats = renderer.render_stream(&gpu, &mut encoder, &mut textures, OrderedQuadStreamPass {
+            target: &second.view, space: OrderedQuadSpace::World(OrderedQuadSpace::Screen([64, 32]).view_proj()), draws: &[OrderedQuadDraw::Cached(&packed)],
+            glyph_atlas: None, clear: Some(wgpu::Color::BLACK),
+        });
+        assert_eq!(packed_stats, OrderedQuadStats { batches: 3, quads: 5 });
+
         // The encoded commands keep the geometry and binding groups alive after cache eviction.
+        drop(packed);
         drop(block);
         drop(textures);
         gpu.queue.submit(Some(encoder.finish()));

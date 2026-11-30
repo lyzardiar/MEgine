@@ -26,7 +26,8 @@ pub(super) fn preflight(project: &Path, scene: &Path, world: &mut World) -> Resu
         let sprites = sprites.as_ref().map_err(|reason| format!("{context}: tile {guid} ({hint:?}): {reason}"))?;
         match resolved {
             ResolvedTileAsset::Static(tile) => {
-                tile.source.asset.resolve_sprite(sprites).map_err(|error| format!("{context}: Tile {guid} ({hint:?}): {error}"))?;
+                let sprite = tile.source.asset.resolve_sprite(sprites).map_err(|error| format!("{context}: Tile {guid} ({hint:?}): {error}"))?;
+                validation.validate_resolved(&sprite).map_err(|error| format!("{context}: Tile {guid} ({hint:?}): {error}"))?;
             }
             ResolvedTileAsset::Rule(tile) => {
                 for output in tile.source.asset.sprite_dependencies() {

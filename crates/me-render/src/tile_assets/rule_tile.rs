@@ -1,7 +1,7 @@
 //! Shared authored-cell evaluation for rendering, brush previews and collision.
 
 use super::{ReadyTile, TileAssetState};
-use me_asset::{QuadTransform2D, RuleTileAsset, RuleTileMatch, RuleTileNeighbor, RuleTileSpriteRef, SpriteAssetIndex, SpriteKey, TileCollision};
+use me_asset::{QuadTransform2D, ResolvedTileSprite, RuleTileAsset, RuleTileMatch, RuleTileNeighbor, RuleTileSpriteRef, SpriteAssetIndex, SpriteKey, TileCollision};
 use me_base::AssetGuid;
 use me_ecs::tilemap::{CellCoord, TileRef, rule_neighbors_with};
 use std::collections::BTreeMap;
@@ -66,6 +66,10 @@ impl RuleSpriteValidation {
     /// Validate authored slicing and image payload once per source, independently of atlas residency.
     pub fn validate(&mut self, output: RuleTileSpriteRef<'_>, sprites: &SpriteAssetIndex) -> Result<(), String> {
         let sprite = output.resolve(sprites).map_err(|error| error.to_string())?;
+        self.validate_resolved(&sprite)
+    }
+
+    pub fn validate_resolved(&mut self, sprite: &ResolvedTileSprite<'_>) -> Result<(), String> {
         self.decoded.entry(sprite.key.guid).or_insert_with(|| {
             let image = std::fs::read(&sprite.source.path).map_err(|error| format!("Sprite {}: {error}", sprite.source.relative))?;
             image::load_from_memory(&image).map(|_| ()).map_err(|error| format!("Sprite {}: {error}", sprite.source.relative))

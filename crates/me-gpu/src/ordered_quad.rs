@@ -8,7 +8,8 @@ use bytemuck::{Pod, Zeroable};
 use me_base::Mat4;
 
 mod stream;
-use stream::{InstanceBuffer, create_ordered_pipeline, draw_instances, upload_instances};
+use stream::{InstanceBuffer, create_ordered_pipeline, draw_instances, gather_instances, upload_instances};
+use std::ops::Range;
 use std::sync::{Arc, OnceLock};
 
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
@@ -221,6 +222,7 @@ pub struct OrderedQuadBuffer {
     texture_table: Arc<()>,
     buffers: Vec<InstanceBuffer>,
     len: usize,
+    light_slice: Option<u8>,
 }
 
 impl OrderedQuadBuffer {
@@ -229,8 +231,31 @@ impl OrderedQuadBuffer {
     pub fn upload(gpu: &GpuDevice, textures: &BindlessTextureTable, quads: &[OrderedQuad]) -> Self {
         let mut source = quads.iter().copied();
         let buffers = std::iter::from_fn(|| upload_instances(gpu, textures, &mut source)).collect();
-        Self { texture_table: Arc::clone(&textures.identity), buffers, len: quads.len() }
+        Self { texture_table: Arc::clone(&textures.identity), buffers, len: quads.len(), light_slice: None }
     }
+
+    /// Pack ordered subranges of persistent buffers on the GPU. Adjacent texture-page
+    /// runs become one Draw, including runs that cross source-buffer boundaries.
+    pub fn gather<'a>(gpu: &GpuDevice, encoder: &mut wgpu::CommandEncoder, textures: &BindlessTextureTable,
+        ranges: impl IntoIterator<Item = (&'a Self, Range<usize>)>,
+    ) -> Self {
+        let mut len = 0;
+        let slices = ranges.into_iter().flat_map(|(source, range)| {
+            assert!(source.is_compatible(textures) && range.start <= range.end && range.end <= source.len);
+            len += range.len();
+            source.buffers.iter().scan(0, move |offset, buffer| {
+                let start = range.start.saturating_sub(*offset);
+                let end = range.end.saturating_sub(*offset).min(buffer.len());
+                *offset += buffer.len();
+                Some((buffer, start..end))
+            }).filter(|(_, range)| !range.is_empty())
+        });
+        let buffers = gather_instances(gpu, encoder, slices);
+        Self { texture_table: Arc::clone(&textures.identity), buffers, len, light_slice: None }
+    }
+
+    /// Apply the frame's lightmap slice to sampled Sprites in this buffer at draw time.
+    pub fn set_sprite_light_slice(&mut self, slice: Option<u8>) { self.light_slice = slice; }
 
     pub fn len(&self) -> usize { self.len }
 
@@ -453,9 +478,18 @@ impl OrderedQuadRenderer {
         let mut pass = begin_quad_pass_with_debug(encoder, frame.target, frame.clear, None, label, writes);
         if draws.peek().is_none() { return OrderedQuadStats::default(); }
         if observer.is_some() { pass.push_debug_group(label); }
-        self.bind_shared(gpu, textures, &mut pass, frame.space, frame.glyph_atlas, lightmap);
+        let uniform = self.bind_shared(gpu, textures, &mut pass, frame.space, frame.glyph_atlas, lightmap);
         let mut stats = OrderedQuadStats::default();
+        let mut active_slice = None;
         while let Some(draw) = draws.next() {
+            let slice = match draw { OrderedQuadDraw::Cached(buffer) => buffer.light_slice, _ => None };
+            if active_slice != slice {
+                if let Some(slice) = slice {
+                    let lit = self.quad_view_uniform(gpu, frame.space, Some(slice));
+                    pass.set_bind_group(0, &lit, &[]);
+                } else { pass.set_bind_group(0, &uniform, &[]); }
+                active_slice = slice;
+            }
             if let Some((first, blend)) = draw.streamed() {
                 let pipeline = match blend {
                     QuadBlend::Alpha => &self.pipeline,
@@ -520,8 +554,16 @@ impl OrderedQuadRenderer {
         stats
     }
 
-    fn bind_shared(&self, gpu: &GpuDevice, textures: &BindlessTextureTable, pass: &mut wgpu::RenderPass<'_>, space: OrderedQuadSpace, glyph_atlas: Option<&GlyphAtlas>, lightmap: Option<&LightMap2D>) {
-        let uniform = quad_uniform(gpu, &self.uniform_layout, &space.view_proj().to_cols_array_2d());
+    fn quad_view_uniform(&self, gpu: &GpuDevice, space: OrderedQuadSpace, sprite_light_slice: Option<u8>) -> wgpu::BindGroup {
+        #[derive(Clone, Copy, Pod, Zeroable)]
+        #[repr(C)]
+        struct QuadUniform { view_proj: [[f32; 4]; 4], sprite_light: [u32; 4] }
+        let sprite_light = sprite_light_slice.map_or(0, |slice| 0x100 | (u32::from(slice) << 16));
+        quad_uniform(gpu, &self.uniform_layout, &QuadUniform { view_proj: space.view_proj().to_cols_array_2d(), sprite_light: [sprite_light, 0, 0, 0] })
+    }
+
+    fn bind_shared(&self, gpu: &GpuDevice, textures: &BindlessTextureTable, pass: &mut wgpu::RenderPass<'_>, space: OrderedQuadSpace, glyph_atlas: Option<&GlyphAtlas>, lightmap: Option<&LightMap2D>) -> wgpu::BindGroup {
+        let uniform = self.quad_view_uniform(gpu, space, None);
         let glyph_view = glyph_atlas.map_or_else(|| textures.white_view(), |atlas| &atlas.view);
         let glyphs = gpu.device.create_bind_group(&wgpu::BindGroupDescriptor {
             label: Some("me-gpu-ordered-quad-glyphs"), layout: &self.glyph_layout,
@@ -532,6 +574,7 @@ impl OrderedQuadRenderer {
         });
         pass.set_bind_group(0, &uniform, &[]);
         pass.set_bind_group(2, &glyphs, &[]);
+        uniform
     }
 }
 

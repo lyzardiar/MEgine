@@ -57,6 +57,17 @@ fn player_startup_checks_a_disabled_offscreen_tile_and_recovers() {
     meta.write(&source).unwrap();
     assert!(start(&mut app).is_ok());
 
+    let image_bytes = fs::read(&source).unwrap();
+    let mut corrupt = image_bytes.clone();
+    let data = corrupt.windows(4).position(|bytes| bytes == b"IDAT").unwrap() + 4;
+    corrupt[data] ^= 0xff;
+    fs::write(&source, corrupt).unwrap();
+    assert_eq!(image::image_dimensions(&source).unwrap(), (4, 4));
+    let failure = crate::tilemap_capture::preflight(&project.0, Path::new("Scene.mscene.ron"), &mut app.world)
+        .expect_err("the strict preflight decodes even a disabled layer's sprite");
+    assert!(failure.contains("cell (320,-3)") && failure.contains(source_path), "{failure}");
+    fs::write(&source, image_bytes).unwrap();
+
     let atlas_path = "assets/Swatch.spriteatlas.ron";
     let atlas = SpriteAtlas { entries: vec![SpriteAtlasEntry::Sprite { guid: key.guid, path: source_path.to_owned(), slice_id }], ..Default::default() };
     let atlas_meta = AssetMeta::for_path(atlas_path, ImporterKind::SpriteAtlas);

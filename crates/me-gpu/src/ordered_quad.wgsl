@@ -1,4 +1,4 @@
-struct Uniforms { view_proj: mat4x4<f32> };
+struct Uniforms { view_proj: mat4x4<f32>, sprite_light: vec4<u32> };
 @group(0) @binding(0) var<uniform> u: Uniforms;
 @group(1) @binding(0) var sprite_tex: texture_2d<f32>;
 @group(1) @binding(2) var linear_clamp: sampler;
@@ -64,7 +64,8 @@ fn quad_output(position: vec4<f32>, corner: vec2<f32>, quad: QuadMaterial) -> Vs
     out.rect_size_radius = quad.rect_size_radius;
     out.kind = quad.kind_texture_filter.x;
     out.texture_slot = quad.kind_texture_filter.y;
-    out.filter_light = quad.kind_texture_filter.z;
+    out.filter_light = select(quad.kind_texture_filter.z, (quad.kind_texture_filter.z & 0xffu) | u.sprite_light.x,
+        u.sprite_light.x != 0u && quad.kind_texture_filter.x == 1u);
     out.uv_clamp = quad.uv_clamp;
     return out;
 }

@@ -26,6 +26,118 @@ fn pixel(rgba: &[u8], width: usize, x: usize, y: usize) -> [u8; 4] {
 }
 
 #[test]
+fn tilemap_banded_gpu_stream_preserves_seams_and_reuses_culled_chunks() {
+    use crate::{FrameDebugCaptureInput, FrameDebugTarget, Light2D, Light2DKind, LightMode2D};
+    use crate::sprite_assets::AtlasSample;
+    let mut app = App::new();
+    app.add_plugin(CorePlugin).add_plugin(RenderPlugin);
+    app.world.resource_mut::<ExtractedScene>().aspect = 1.0;
+    app.world.spawn((Camera3D { projection: CameraProjection::Orthographic, orthographic_size: 4.0,
+        clear_flags: CameraClearFlags::SolidColor, clear_color: [0.0, 0.0, 0.0, 1.0], ..Default::default() },
+        LocalTransform::from_translation(Vec3::Z * 10.0), WorldTransform::IDENTITY));
+    let light = app.world.spawn((Light2D { kind: Light2DKind::Global, intensity: 0.25, ..Default::default() }, LocalTransform::IDENTITY)).id();
+    let grid = app.world.spawn((Grid2D { cell_size: [2.0, 1.0], ..Grid2D::preset(GridLayout2D::Isometric) },
+        LocalTransform::IDENTITY, WorldTransform::IDENTITY)).id();
+    let layer = app.world.spawn((Tilemap::default(), LightMode2D::Lit, ParentEntity(grid), LocalTransform::IDENTITY)).id();
+    let ground = tile_ref("ground");
+    let tall = tile_ref("tall");
+    for cell in [[0, 2], [2, 0]] { set(&mut app.world, layer, cell, Some(&ground)); }
+    for cell in [[-1, 2], [2, -1], [40, 40]] { set(&mut app.world, layer, cell, Some(&tall)); }
+    app.tick(0.0);
+
+    let gpu = GpuDevice::new_headless(GpuDeviceConfig::default()).expect("headless adapter");
+    let format = wgpu::TextureFormat::Rgba8UnormSrgb;
+    let mut renderer = SceneRenderer::new(gpu, format);
+    let page = renderer.upload_sprite_page(None, &CookedTexture {
+        width: 4, height: 2, format: CookedTextureFormat::Rgba8Srgb,
+        mips: vec![MipSlice { width: 4, height: 2, offset: 0, byte_len: 32 }],
+        data: [RED, RED, BLUE, BLUE, RED, RED, BLUE, BLUE].concat(),
+    }).unwrap();
+    let binding_page = renderer.frame_2d.textures.as_ref().unwrap().binding_page(page.texture);
+    let atlas = AtlasSample { guid: tall.tile_guid, generation: "fixture".into(), content_key: "fixture".into(), page: 0 };
+    for (tile, rect_px, sampling) in [
+        (&ground, [0, 0, 2, 1], SpriteSampling::Source { path: "ground.png".into() }),
+        (&tall, [2, 0, 2, 2], SpriteSampling::Atlas(atlas)),
+    ] {
+        let sample = ReadyTile { tile_path: tile.tile_path.clone(), sampling, tint: [1.0; 4],
+            texture: SpriteTexture { texture: page.texture, texture_size: [4, 2], rect_px, filter: QuadFilter::Nearest, ..Default::default() },
+            sprite: SpriteKey { guid: tile.tile_guid, slice_id: rect_px[0] },
+            gpu: TileGpuBinding { slot: page.texture, binding_page, generation: 1 } };
+        renderer.frame_2d.tilemaps.set_sample(&(tile.tile_guid, tile.tile_path.clone()), Some(Arc::new(sample)));
+    }
+    let scene = app.world.resource::<ExtractedScene>();
+    let (rgba, stats) = renderer.render_headless_capture(scene, 64, 64).unwrap();
+    assert_eq!(stats.frame_2d.tilemap, TilemapStats { uploaded_chunks: 4, culled_chunks: 1, visible_chunks: 3, quads: 4, batches: 1,
+        sampling: TileSamplingStats { source: 2, atlas: 2, ..Default::default() } });
+    assert_eq!(stats.frame_2d.world.batches, 1);
+    assert_eq!(stats.frame_2d.lighting.lightmap_slices, 1);
+    for (x, color) in [(12, [0, 0, 137, 255]), (20, [137, 0, 0, 255]), (44, [137, 0, 0, 255]), (52, [0, 0, 137, 255])] {
+        assert_eq!(pixel(&rgba, 64, x, 20), color);
+    }
+
+    let debug = renderer.capture_frame_debug(FrameDebugCaptureInput { target: FrameDebugTarget::GameView, size: [64; 2], format, scene,
+        canvas: crate::CanvasDraw::default(), overlay: None }, None).unwrap();
+    let sources: Vec<_> = debug.report().events.iter().flat_map(|event| &event.quad_sources).map(|source| source.sprite_slice_id).collect();
+    assert_eq!(sources, [0, 2], "merging preserves the two ordered debug source runs");
+
+    let mut preview = scene.clone();
+    preview.tilemaps.mask_preview_cells(layer, [CellCoord::new(-1, 2)]);
+    let (rgba, stats) = renderer.render_headless_capture(&preview, 64, 64).unwrap();
+    assert_eq!(pixel(&rgba, 64, 12, 20), [137, 0, 0, 255]);
+    assert_eq!((stats.frame_2d.tilemap.uploaded_chunks, stats.frame_2d.tilemap.quads, stats.frame_2d.tilemap.batches), (0, 3, 1));
+
+    let mut moved = scene.clone();
+    moved.camera.view = Mat4::from_translation(Vec3::new(0.0, -45.5, -10.0));
+    let (rgba, stats) = renderer.render_headless_capture(&moved, 64, 64).unwrap();
+    assert_eq!((stats.frame_2d.tilemap.uploaded_chunks, stats.frame_2d.tilemap.visible_chunks, stats.frame_2d.tilemap.culled_chunks), (0, 1, 3));
+    assert_eq!(pixel(&rgba, 64, 32, 62), [0, 0, 137, 255], "visible tip is above the offscreen ground");
+
+    app.world.despawn(light);
+    app.tick(0.0);
+    let (rgba, stats) = renderer.render_headless_capture(app.world.resource::<ExtractedScene>(), 64, 64).unwrap();
+    assert_eq!(stats.frame_2d.tilemap.uploaded_chunks, 0);
+    assert_eq!(pixel(&rgba, 64, 12, 20), BLUE);
+
+    renderer.frame_2d.tilemaps.set_sample(&(tall.tile_guid, tall.tile_path.clone()), None);
+    let (rgba, stats) = renderer.render_headless_capture(app.world.resource::<ExtractedScene>(), 64, 64).unwrap();
+    assert_eq!((stats.frame_2d.tilemap.uploaded_chunks, stats.frame_2d.tilemap.sampling.missing), (3, 2));
+    assert_eq!(pixel(&rgba, 64, 4, 14), BLACK, "missing sample loses the facade extension");
+    assert_eq!(pixel(&rgba, 64, 4, 24), [255, 0, 255, 255]);
+}
+
+#[test]
+fn tilemap_invalid_grid_notice_is_shared_and_rearmed_on_recovery() {
+    let mut app = App::new();
+    app.add_plugin(CorePlugin).add_plugin(RenderPlugin);
+    let grid = app.world.spawn((Grid2D { cell_size: [0.0, 1.0], ..Grid2D::preset(GridLayout2D::HexagonalFlatTop) },
+        LocalTransform::IDENTITY, WorldTransform::IDENTITY)).id();
+    let tile = tile_ref("invalid-grid-ref");
+    for i in 0..2 {
+        let layer = app.world.spawn((Tilemap::default(), ParentEntity(grid), LocalTransform::IDENTITY)).id();
+        set(&mut app.world, layer, [i, 0], Some(&tile));
+    }
+    let mut cache = TilemapCache::default();
+    let sync = |app: &mut App, cache: &mut TilemapCache| {
+        app.tick(0.0);
+        let scene = &app.world.resource::<ExtractedScene>().tilemaps;
+        assert_eq!(scene.used_references().len(), 1);
+        cache.sync_scene(scene);
+        (TilemapCache::has_visible_layers(scene), cache.take_warnings())
+    };
+    let (visible, warnings) = sync(&mut app, &mut cache);
+    assert!(!visible && warnings.len() == 1 && warnings[0].contains("InvalidGridCellSize"));
+    assert!(sync(&mut app, &mut cache).1.is_empty());
+    app.world.get_mut::<Grid2D>(grid).unwrap().cell_size[0] = -0.0;
+    assert_eq!(sync(&mut app, &mut cache).1.len(), 1, "signed zero has a distinct bit pattern");
+    app.world.get_mut::<Grid2D>(grid).unwrap().cell_size[0] = 0.0;
+    assert!(sync(&mut app, &mut cache).1.is_empty());
+    app.world.get_mut::<Grid2D>(grid).unwrap().cell_size[0] = 2.0;
+    assert_eq!(sync(&mut app, &mut cache), (true, Vec::new()));
+    app.world.get_mut::<Grid2D>(grid).unwrap().cell_size[0] = 0.0;
+    assert_eq!(sync(&mut app, &mut cache).1.len(), 1);
+}
+
+#[test]
 fn particle_lighting_keeps_tilemap_modes_blends_and_debug_sources_independent() {
     use crate::{CanvasDraw, FrameDebugCaptureInput, FrameDebugTarget, FrameTarget, Light2D, Light2DKind, LightMode2D, Lighting2DPreview, SortingLayerMask2D};
     use crate::particle_2d_assets::{ParticleSpritePolicy, ParticleSpriteState, append_particle_quads};

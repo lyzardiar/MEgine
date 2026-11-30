@@ -42,6 +42,12 @@ pub struct ReadyTile {
     pub gpu: TileGpuBinding,
 }
 
+impl ReadyTile {
+    /// Validated source slice dimensions. Atlas manifests enforce a 1:1,
+    /// unrotated content rect, which has these same dimensions.
+    pub fn source_size(&self) -> [u32; 2] { self.texture.size() }
+}
+
 #[derive(Clone, Debug, PartialEq)]
 pub enum TileAssetState {
     Ready(Arc<ReadyTile>),

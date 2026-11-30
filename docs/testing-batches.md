@@ -3917,3 +3917,10 @@ git diff --cached --check
 - 变更范围为 `crates/me-ecs/src/tilemap.rs` 与 `crates/me-ecs/src/tilemap/{grid,isometric,hexagonal,stroke,topology_tests}.rs`。系统规格和 UE 以 `dc9bd3d` 为基准。
 - 定向验证通过。`cargo check --locked -p me-ecs --message-format=short` 退出 0，`cargo test --locked -q -p me-ecs tilemap` 为 15 通过、0 失败。表 A 单位和非单位 TRS 共 82/82，另有镜像 41/41，同时验证射线拾取、位级共享顶点与坐标极限。表 B 的路径、分块和末格擦除回收分别符合 34 格／4 块与 35 格／5 块。
 - 待集成批次验证。与场景归档枚举、渲染、物理和编辑器画笔接线一并合入后，按规格 §6.3 执行 Editor 的 `--nographics --verify-tilemap-topologies` 和 Player 离屏采样，再验证表 B 的单笔撤销／重做与保存重开。重点风险为旧矩形兼容、跨块排序、镜像拾取及蜂窝边界。子项随四拓扑功能一起计入批次。
+
+## Tilemap 拓扑裁剪与跨块绘制（`subtask_66b6902f`）
+
+- 变更范围为 `crates/me-render/src/tilemap.rs`、`tilemap/{pass,bands,visual}.rs` 及定向测试、`frame_2d.rs`、`tile_assets.rs`、`tile_assets/rule_tile.rs`、`crates/me-gpu/src/ordered_quad*` 及保序 Draw 测试、`crates/me-player/src/tilemap_capture.rs` 及生产预检测试。
+- 画笔用 `tile_visual_world_corners(grid, cell, sample.map(ReadyTile::source_size))` 获取 BL、BR、TR、TL 四角及高立面标志，投影后交给 `tile_quad_from_corners`。`tile_visual_local_bounds(grid, cell, source_size)` 返回局部 XY 的 `[[min_x, min_y], [max_x, max_y]]`，`source_size = None` 取地面尺寸。地面命中继续用 `GridGeometry2D::ray_to_cell`。
+- 定向验证通过。`cargo test --locked -q -p me-render tilemap` 通过 8 项，`tile_assets_classify_source_atlas_fallback_and_recovery` 通过 1 项，`cargo test --locked -q -p me-gpu --test ordered_quad` 通过 3 项。临时接齐场景归档枚举映射后，`cargo check --locked -p me-render -p me-player --message-format=short` 通过，`cargo test --locked -q -p me-player player_startup_checks` 通过 2 项。临时映射已撤回，正式归档接线随集成批次验证。
+- 待集成批次验证。按系统规格 §6.3 执行 Editor `--nographics --verify-tilemap-topologies <out>` 与独立 Player `--headless-capture`，复核表 C 和 GT-08／09／11 的双端 (320 × 180) RGBA、源图／Cook 图集／缺页回退、Player 损坏资产退出值及 26 项旧矩形回归。重点风险为高立面跨块遮挡、绑定页和世界元素交错、相机移入远块的 `uploaded_chunks == 0`，以及首帧预热全部占用块的成本。子项随四拓扑功能一起计入批次。
