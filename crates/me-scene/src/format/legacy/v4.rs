@@ -59,7 +59,7 @@ struct PixelCameraV4 {
 }
 
 #[derive(Archive, Deserialize)]
-struct CameraV4 {
+pub(super) struct CameraV4 {
     projection: ProjectionV4,
     orthographic_size: f32,
     clear_flags: ClearFlagsV4,
@@ -84,7 +84,7 @@ impl From<CameraV4> for Camera3D {
 }
 
 #[derive(Archive, Deserialize)]
-struct SpriteV4 {
+pub(super) struct SpriteV4 {
     enabled: bool,
     sprite_guid: Option<AssetGuid>,
     sprite_path: String,
@@ -109,7 +109,7 @@ impl From<SpriteV4> for SpriteRenderer {
 }
 
 #[derive(Archive, Deserialize)]
-struct ImageV4 {
+pub(super) struct ImageV4 {
     sprite_guid: Option<AssetGuid>,
     sprite_path: String,
     sprite_slice_id: u32,
@@ -166,6 +166,7 @@ impl From<EntityV4> for EntityRecord {
             point_light: entity.point_light.map(Into::into), sprite: entity.sprite.map(Into::into), rect_transform: entity.rect_transform.map(Into::into),
             ui_canvas: entity.ui_canvas.map(Into::into), canvas_scaler: entity.canvas_scaler.map(Into::into), ui_image: entity.ui_image.map(Into::into),
             ui_text: entity.ui_text.map(Into::into), ui_button: entity.ui_button.map(Into::into),
+            ui_rect_mask_2d: None, ui_scroll_rect: None, ui_input_field: None,
         }
     }
 }

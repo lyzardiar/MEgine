@@ -12,11 +12,11 @@ mod scene_copy;
 #[cfg(test)]
 #[path = "canvas_binding_tests.rs"]
 mod canvas_binding_tests;
-pub use canvas_transaction::{CanvasComponentEdit, CanvasSpawn, CanvasSpawnParent};
+pub use canvas_transaction::{CanvasComponentEdit, CanvasEntityTarget, CanvasSpawn, CanvasSpawnParent};
 pub use scene_copy::{SceneSubtree, capture_scene_subtree};
-use canvas_transaction::validate_canvas_spawn;
+use canvas_transaction::{apply_canvas_edit, apply_control_binding, validate_canvas_spawn};
 use removed_entity::RemovedEntity;
-use crate::format::{SceneName, SceneTag};
+use crate::{CanvasBindingError, CanvasBindingSlot, RectTransform, RuntimeCanvasEntityBinding, SceneName, SceneTag};
 use bevy_ecs::prelude::*;
 use me_base::{Quat, Vec3};
 use me_ecs::{LocalTransform, ParentEntity, WorldTransform};
@@ -32,6 +32,10 @@ pub enum TxError {
     InvalidParent(u64),
     #[error("2D creation parent must refer to an earlier entry")]
     InvalidSpawnParent,
+    #[error("no entity spawned at transaction index {0}")]
+    UnknownSpawnIndex(usize),
+    #[error("invalid Canvas binding {0:?}: {1:?}")]
+    InvalidCanvasBinding(CanvasBindingSlot, CanvasBindingError),
     #[error("transaction stack is empty")]
     NothingToUndo,
     #[error("redo stack is empty")]
@@ -44,6 +48,8 @@ pub enum SceneOp {
     SpawnCanvas(Vec<CanvasSpawn>),
     #[serde(skip)]
     SetCanvasComponent { entity_bits: u64, component: Box<CanvasComponentEdit> },
+    #[serde(skip)]
+    BindCanvasControl { owner: CanvasEntityTarget, slot: CanvasBindingSlot, target: Option<CanvasEntityTarget> },
     #[serde(skip)]
     PasteSubtree { subtree: Box<SceneSubtree>, parent: Option<Entity>, root_offset: [f32; 3] },
     Spawn {
@@ -99,7 +105,8 @@ pub struct DryRunReport {
 #[derive(Clone, Debug)]
 enum InverseOp {
     DespawnCanvas(Vec<Entity>),
-    RestoreCanvasComponent(Entity, Box<CanvasComponentEdit>),
+    RestoreCanvasComponent(Entity, Box<CanvasComponentEdit>, bool),
+    RestoreControlBinding(Entity, CanvasBindingSlot, RuntimeCanvasEntityBinding),
     DespawnSpawned(Entity),
     RespawnRemoved(Box<RemovedEntity>),
     RestoreName(Entity, String),
@@ -183,6 +190,12 @@ impl TransactionLog {
                     despawns += 1;
                     if world.get_entity(Entity::from_bits(*entity_bits)).is_err() {
                         errors.push(format!("unknown entity {entity_bits}"));
+                    }
+                }
+                SceneOp::BindCanvasControl { owner, target, .. } => {
+                    mutations += 1;
+                    for entity in std::iter::once(*owner).chain(*target) {
+                        if let Err(err) = entity.validate(world, spawns) { errors.push(err.to_string()); }
                     }
                 }
                 SceneOp::SetName { entity_bits, .. }
@@ -325,11 +338,8 @@ fn apply_single_op(
             spawned.extend(&created);
             Ok(InverseOp::DespawnCanvas(created))
         }
-        SceneOp::SetCanvasComponent { entity_bits, component } => {
-            let entity = Entity::from_bits(*entity_bits);
-            let live = world.get_entity_mut(entity).map_err(|_| TxError::UnknownEntity(*entity_bits))?;
-            Ok(InverseOp::RestoreCanvasComponent(entity, Box::new(component.exchange(live))))
-        }
+        SceneOp::SetCanvasComponent { entity_bits, component } => apply_canvas_edit(world, *entity_bits, component),
+        SceneOp::BindCanvasControl { owner, slot, target } => apply_control_binding(world, *owner, *slot, *target, spawned),
         SceneOp::Spawn {
             name,
             tag,
@@ -484,11 +494,13 @@ fn apply_inverse_op(world: &mut World, inv: InverseOp) -> Option<(Entity, Entity
                 world.despawn(entity);
             }
         }
-        InverseOp::RestoreCanvasComponent(entity, component) => {
-            if let Ok(entity) = world.get_entity_mut(entity) {
-                component.exchange(entity);
+        InverseOp::RestoreCanvasComponent(entity, component, remove_rect) => {
+            if let Ok(live) = world.get_entity_mut(entity) {
+                component.exchange(live);
+                if remove_rect { world.entity_mut(entity).remove::<RectTransform>(); }
             }
         }
+        InverseOp::RestoreControlBinding(entity, slot, binding) => slot.set(world, entity, binding),
         InverseOp::DespawnSpawned(e) => {
             let _ = world.despawn(e);
         }

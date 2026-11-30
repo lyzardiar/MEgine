@@ -1,8 +1,10 @@
 //! Reversible edits and compound creation for authored 2D scene components.
 
 use super::{CommittedTransaction, InverseOp, SceneOp, TransactionLog, TxError, rebind_entity};
+use super::removed_entity::rebind_control_binding;
 use std::collections::HashMap;
-use crate::{CanvasScaler, RectTransform, RuntimeCanvasCameraBinding, SceneLayer, SceneName, SiblingIndex, UiButton, UiCanvas, UiImage, UiText};
+use crate::{CanvasBindingError, CanvasBindingSlot, CanvasScaler, RectMask2D, RectTransform, RuntimeCanvasCameraBinding, RuntimeCanvasEntityBinding,
+    SceneLayer, SceneName, ScrollRect, SiblingIndex, UiButton, UiCanvas, UiImage, UiInputField, UiText};
 use bevy_ecs::prelude::*;
 use me_ecs::{LocalTransform, ParentEntity, WorldTransform};
 use me_render::{Camera3D, SpriteRenderer};
@@ -18,6 +20,9 @@ pub enum CanvasComponentEdit {
     Image(Option<UiImage>),
     Text(Option<UiText>),
     Button(Option<UiButton>),
+    RectMask2D(Option<RectMask2D>),
+    ScrollRect(Option<ScrollRect>),
+    InputField(Option<UiInputField>),
 }
 
 impl CanvasComponentEdit {
@@ -41,16 +46,82 @@ impl CanvasComponentEdit {
             Self::Image(value) => Self::Image(swap(&mut entity, value)),
             Self::Text(value) => Self::Text(swap(&mut entity, value)),
             Self::Button(value) => Self::Button(swap(&mut entity, value)),
+            Self::RectMask2D(value) => Self::RectMask2D(swap(&mut entity, value)),
+            Self::ScrollRect(value) => Self::ScrollRect(swap(&mut entity, value)),
+            Self::InputField(value) => Self::InputField(swap(&mut entity, value)),
         }
     }
 
+    fn attaches_control(&self) -> bool {
+        matches!(self, Self::RectMask2D(Some(_)) | Self::ScrollRect(Some(_)) | Self::InputField(Some(_)))
+    }
+
     fn rebind(&mut self, entities: &HashMap<u64, Entity>) {
-        if let Self::Canvas(Some(canvas)) = self
-            && let RuntimeCanvasCameraBinding::Entity { entity, .. } = &mut canvas.camera_binding
-        {
-            rebind_entity(entities, entity);
+        match self {
+            Self::Canvas(Some(canvas)) => {
+                if let RuntimeCanvasCameraBinding::Entity { entity, .. } = &mut canvas.camera_binding {
+                    rebind_entity(entities, entity);
+                }
+            }
+            Self::ScrollRect(Some(scroll)) => {
+                rebind_control_binding(entities, &mut scroll.viewport);
+                rebind_control_binding(entities, &mut scroll.content);
+            }
+            Self::InputField(Some(input)) => {
+                rebind_control_binding(entities, &mut input.text_entity);
+                rebind_control_binding(entities, &mut input.placeholder_entity);
+            }
+            _ => {}
         }
     }
+}
+
+pub(super) fn apply_canvas_edit(world: &mut World, entity_bits: u64, component: &CanvasComponentEdit) -> Result<InverseOp, TxError> {
+    let entity = Entity::from_bits(entity_bits);
+    let live = world.get_entity_mut(entity).map_err(|_| TxError::UnknownEntity(entity_bits))?;
+    let remove_rect = component.attaches_control() && !live.contains::<RectTransform>();
+    Ok(InverseOp::RestoreCanvasComponent(entity, Box::new(component.exchange(live)), remove_rect))
+}
+
+/// An existing handle or a zero-based index into entities created earlier in this transaction.
+#[derive(Clone, Copy, Debug)]
+pub enum CanvasEntityTarget {
+    Existing(Entity),
+    Spawned(usize),
+}
+
+impl CanvasEntityTarget {
+    pub(super) fn validate(self, world: &World, spawned_count: usize) -> Result<(), TxError> {
+        match self {
+            Self::Existing(entity) if world.get_entity(entity).is_err() => Err(TxError::UnknownEntity(entity.to_bits())),
+            Self::Spawned(index) if index >= spawned_count => Err(TxError::UnknownSpawnIndex(index)),
+            _ => Ok(()),
+        }
+    }
+
+    pub(super) fn resolve(self, world: &World, spawned: &[Entity]) -> Result<Entity, TxError> {
+        self.validate(world, spawned.len())?;
+        let entity = match self { Self::Existing(entity) => entity, Self::Spawned(index) => spawned[index] };
+        world.get_entity(entity).map(|_| entity).map_err(|_| TxError::UnknownEntity(entity.to_bits()))
+    }
+
+    fn rebind(&mut self, entities: &HashMap<u64, Entity>) {
+        if let Self::Existing(entity) = self { rebind_entity(entities, entity); }
+    }
+}
+
+pub(super) fn apply_control_binding(world: &mut World, owner: CanvasEntityTarget, slot: CanvasBindingSlot, target: Option<CanvasEntityTarget>, spawned: &[Entity]) -> Result<InverseOp, TxError> {
+    let owner = owner.resolve(world, spawned)?;
+    let previous = slot.binding(world, owner).ok_or(TxError::InvalidCanvasBinding(slot, CanvasBindingError::ComponentMissing))?;
+    let binding = if let Some(target) = target {
+        let target = target.resolve(world, spawned)?;
+        slot.validate_target(world, owner, target).map_err(|err| TxError::InvalidCanvasBinding(slot, err))?;
+        RuntimeCanvasEntityBinding::bind_in_world(world, target)
+    } else {
+        RuntimeCanvasEntityBinding::Unassigned
+    };
+    slot.set(world, owner, binding);
+    Ok(InverseOp::RestoreControlBinding(owner, slot, previous))
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -130,6 +201,10 @@ impl CommittedTransaction {
                     rebind_bits(entity_bits);
                     component.rebind(entities);
                 }
+                SceneOp::BindCanvasControl { owner, target, .. } => {
+                    owner.rebind(entities);
+                    if let Some(target) = target { target.rebind(entities); }
+                }
                 SceneOp::SetParent { entity_bits, parent_bits } => {
                     rebind_bits(entity_bits);
                     if let Some(parent) = parent_bits { rebind_bits(parent); }
@@ -146,9 +221,13 @@ impl InverseOp {
         match self {
             Self::DespawnSpawned(entity) | Self::RestoreName(entity, _) | Self::RestoreTransform(entity, _)
             | Self::RestoreMesh(entity, _) => rebind(entity),
-            Self::RestoreCanvasComponent(entity, component) => {
+            Self::RestoreCanvasComponent(entity, component, _) => {
                 rebind(entity);
                 component.rebind(entities);
+            }
+            Self::RestoreControlBinding(entity, _, binding) => {
+                rebind(entity);
+                rebind_control_binding(entities, binding);
             }
             Self::DespawnCanvas(entities) => entities.iter_mut().for_each(rebind),
             Self::RestoreParent(entity, parent) => {
