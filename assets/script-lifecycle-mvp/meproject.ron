@@ -1,0 +1,7 @@
+(
+    name: "Script Lifecycle MVP",
+    engine_version: "2.0.0-alpha.0",
+    template: Some(Canvas2D),
+    startup_scene: "assets/script-lifecycle-mvp/scenes/Main.mscene.ron",
+    script_entry: "assets/script-lifecycle-mvp/Scripts/ProjectEntry.js",
+)
