@@ -144,6 +144,9 @@ fn verify_atlas_members(editor: &mut Verification, path: &Path, key: SpriteKey, 
     let row = tree.iter().find(|(_, node)| node.name == "SpriteAtlasMemberMenu_1").unwrap().1;
     assert_eq!(row.style.border_color, crate::theme_ext::pk::PINK);
     editor.click("SpriteAtlasLocate_1");
+    assert!(editor.state.pending_sprite_leave.is_some());
+    assert_eq!(editor.state.selected_asset.as_deref(), Some(atlas_path));
+    editor.click("SpriteDraftApply");
     assert_eq!(editor.state.selected_asset.as_deref(), Some(path));
     assert_eq!(editor.state.project_sprite_slice, key.slice_id);
     assert!(find_named_rect(&editor.tree(), &slice_id(editor, path, key)).is_some());
@@ -222,6 +225,7 @@ fn verify_atlas_members(editor: &mut Verification, path: &Path, key: SpriteKey, 
     assert_label(&editor.tree(), "AtlasMemberCount", "Members (4)");
 
     editor.click("SpriteAtlasPackBtn");
+    super::wait_for_pack(editor);
     let catalog = me_asset::SpriteAtlasCatalog::open(&project, &me_asset::SpriteAssetIndex::scan(&project)?)?;
     let manifest = catalog.manifest(atlas_guid).expect("packed atlas");
     let keys: std::collections::BTreeSet<_> = manifest.entries.iter().map(|entry| entry.key).collect();

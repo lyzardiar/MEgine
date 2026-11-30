@@ -90,7 +90,9 @@ pub(super) fn build(tree: &mut UiTree, state: &EditorState, body: UiNodeId, draf
     let header = kit::row(tree, "SpriteAtlasMembers::Header", ROW_HEIGHT, 3.0, [0.0; 2]);
     let label = kit::text_grow(tree, "AtlasMemberCount", &format!("Members ({})", draft.author.entries.len()), 12.0, pk::HI, FontKind::SansSemibold);
     tree.add_child(header, label);
-    crate::sprite_authoring_ui::action_enabled(tree, state, header, "SpriteAtlasAddBtn", "Add", !draft.packing());
+    let (add_id, color) = if draft.packing() { ("SpriteAtlasAddBtn::disabled", pk::DIM) } else { ("SpriteAtlasAddBtn", pk::TEXT) };
+    let add = kit::text_btn(tree, state, add_id, None, "Add", true, ROW_HEIGHT, false, false, color);
+    tree.add_child(header, add);
     tree.add_child(area, header);
 
     let snapshot = draft.members.snapshot(state, &draft.author.entries);
