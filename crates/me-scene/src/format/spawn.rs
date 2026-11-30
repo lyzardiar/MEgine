@@ -2,13 +2,14 @@
 
 use super::{EntityRecord, JointComponents, SceneActive, SceneFormatError, SceneLayer, SceneName, SceneStatic, SceneTag, canvas_bindings, particle_record_error, tilemap};
 use super::upgrade::next_legacy_index;
-use crate::UiButton;
+use crate::{RuntimeAnimationTarget2D, UiButton};
 use crate::record_keys::{SceneRecordId, record_id};
 use bevy_ecs::prelude::*;
 use me_base::{Quat, Vec3};
 use me_ecs::{LocalTransform, ParentEntity, SiblingIndex, SiblingOrdinal, WorldTransform, tilemap::{Grid2D, Tilemap}};
 use me_physics::{RuntimeBodyBinding, SerializedBodyBinding};
 use me_render::{DirectionalLight, MeshRenderer, PointLight, ShadowCastingMode};
+use me_render::sprite_skin::SpriteSkin2D;
 use me_script::model::ScriptEntityRef;
 use std::collections::HashMap;
 
@@ -37,6 +38,7 @@ pub(super) fn spawn_prepared_records(
     let mut id_map = HashMap::with_capacity(records.len());
     let mut legacy_siblings = HashMap::new();
     let restoring_scene = root_offset.is_none() && external_binding_ids.is_none();
+    let restoring_snapshot = restoring_scene && records.iter().any(|rec| rec.snapshot_record_id.is_some());
     for (ordinal, (rec, tilemap)) in records.iter().zip(tilemaps).enumerate() {
         let sibling_index = if schema_version == 2 { next_legacy_index(&mut legacy_siblings, rec.parent_id) } else { rec.sibling_index };
         let entity = spawn_record(world, rec, sibling_index, Some(ordinal), root_offset.filter(|_| rec.parent_id.is_none()), tilemap);
@@ -62,7 +64,17 @@ pub(super) fn spawn_prepared_records(
             let candidate = *external_targets?.get(&id)?;
             world.get::<LocalTransform>(candidate).map(|_| candidate)
         });
-        let player = rec.animation_player_2d.as_ref().map(|animation| animation.resolve(resolve_target));
+        let player = rec.animation_player_2d.as_ref().map(|animation| {
+            let mut player = animation.resolve(resolve_target);
+            if restoring_snapshot {
+                for binding in &animation.bindings {
+                    if let Some(&RuntimeAnimationTarget2D::Entity { entity, .. }) = player.bindings().get(&binding.slot) {
+                        player.set_binding(binding.slot, Some(RuntimeAnimationTarget2D::Entity { entity, stable_id: record_id(world, entity) }));
+                    }
+                }
+            }
+            player
+        });
         let stable_target = |id| resolve_target(id).map(|target| (target, record_id(world, target)));
         let missing_id = |id| external_binding_ids.and_then(|ids| ids.get(&id)).copied().unwrap_or(id);
         let canvas = canvas_bindings::resolve(rec, stable_target, missing_id);
@@ -151,6 +163,7 @@ pub(crate) fn spawn_record(world: &mut World, rec: &EntityRecord, sibling_index:
         });
     }
     if let Some(sprite) = &rec.sprite { cmd.insert(sprite.clone()); }
+    if let Some(skin) = &rec.sprite_skin_2d { cmd.insert(SpriteSkin2D::from(skin)); }
     if let Some(light) = &rec.light_2d { cmd.insert(light.clone()); }
     if let Some(caster) = &rec.shadow_caster_2d { cmd.insert(caster.clone()); }
     if let Some(particle) = &rec.particle_system_2d { cmd.insert(particle.clone()); }

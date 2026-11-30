@@ -20,6 +20,7 @@ mod v15;
 mod v16;
 mod v17;
 mod v18;
+mod v19;
 use common::{DirLightRecord, MeshRecord, PointLightRecord};
 pub(super) use v3::decode_bin_v3;
 pub(super) use v4::decode_bin_v4;
@@ -37,6 +38,7 @@ pub(super) use v15::decode_bin_v15;
 pub(super) use v16::decode_bin_v16;
 pub(super) use v17::decode_bin_v17;
 pub(super) use v18::decode_bin_v18;
+pub(super) use v19::decode_bin_v19;
 
 #[derive(Archive, Deserialize, Serialize)]
 struct CameraV2 {
@@ -124,6 +126,7 @@ pub(super) fn decode_bin_v2(bytes: &[u8]) -> Result<SceneAsset, SceneFormatError
             ui_canvas_group: None,
             fixed_joint_2d: None,
             hinge_joint_2d: None,
+            sprite_skin_2d: None,
             snapshot_record_id: None,
         }).collect(),
     })

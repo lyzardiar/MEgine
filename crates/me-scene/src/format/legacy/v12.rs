@@ -228,6 +228,7 @@ impl From<EntityV12> for EntityRecord {
             ui_canvas_group: None,
             fixed_joint_2d: None,
             hinge_joint_2d: None,
+            sprite_skin_2d: None,
             snapshot_record_id: None,
         }
     }

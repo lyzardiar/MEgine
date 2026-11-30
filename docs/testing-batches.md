@@ -3911,3 +3911,9 @@ git diff --cached --check
      - **具体阻塞原因**：当前机器仅有单一共用活动桌面 `Session 1`，触发真实 Win32 `Alt+Tab` 跨顶层窗口焦点切换（`WM_KILLFOCUS`）会打断用户当前前台活动窗口。
      - **恢复条件与复验操作**：当具备独立交互式 Windows 桌面会话与匹配候选构建 `target/release/me-editor.exe`（SHA-256 `04a3b3ca7bcfffd8f1f4a96781b06ea473856ff026731307ae13c075bd1ff942`）时，分别在干净场景与预脏场景按住拖拽 `Scene 2D` 关节锚点或铰链角限手柄不松手，按下物理 `Alt+Tab` 切换至另一窗口后再切回 Editor，核实手柄捕获已释放、锚点／角限已回到拖拽前初值、`scene_dirty` 未被误改且撤销栈无新增记录。
 - **批次计数说明**：本条挂接批次 13 条目 `task_94564d50`（固定候选 `8727670`），属实现后界面与交互走查回执，不增加功能测试批次计数（批次 13 保持 **2/3**）。
+
+### SpriteSkin2D 场景绑定与归档（`subtask_28584cb2`）
+
+- 涉及 `crates/me-scene/src/{format.rs,format/,transaction.rs,canvas_transaction.rs,sprite_skin_2d_transaction.rs,lib.rs}`。集成基线 `105decf` 的 2D 关节版 `MSCENE19` 独立冻结，当前归档写入 `MSCENE20`，保留 v2～v19 读入路径。
+- 快速检查使用渲染组件提交 `300ae0d` 、资产前置 `286500b` 和动画提交 `85dc0d2`，执行 `cargo check --locked --offline -p me-scene --message-format=short` 与 `cargo test --locked --offline -q -p me-scene --lib format::`。场景归档、侧车字节检查、撤销复活及动画槽位重绑共 85 项通过。另执行 `cargo test --locked --offline -q -p me-scene --lib animation_2d::pose::`，2 项通过。
+- 随父任务 `task_156a2747` 进入批次。合入 Editor、动画及渲染后，按 UE 规格走查 SK-02、SK-06～SK-08，执行 `me-editor --nographics --verify-sprite-skinning-2d tmp/docs-artifacts/testing-batches/sprite-skinning-2d`。关注三域撤销路由、保存后 `.meta` 与 Clip、F0／Pause／Step／Stop 六要素恢复。状态为待集成批次验证。
