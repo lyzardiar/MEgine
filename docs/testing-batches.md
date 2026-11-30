@@ -3271,3 +3271,25 @@ python scripts/verify-rule-tile.py --binary-dir target/debug --candidate $env:ME
     1. `DESK-L2D-01`（**待独立桌面会话验证**）：物理鼠标在 Scene 2D 连续拖拽点光内外径手柄、`Rect` 手柄及 `Polygon` 边中点 `[+]` 插点／`Ctrl+Click` 删点／越界松手单事务合并。
     2. `DESK-L2D-02`（**待独立桌面会话验证**）：有窗口目视核查 `Lighting` 面板 `2D Lights & Shadow Summary` 实时调光、暗光场景切换 `[☀ 2D Light]` 及 `150% / 200%` 高 DPI 下切线虚线与 Tooltip 清晰度。
     3. `DESK-L2D-03`（**待独立桌面会话验证**）：在核显 `Intel(R) Graphics` 与有窗口 `DX12` 后端下复核 `Rgba16Float` 光图与 `Depth24PlusStencil8` 模板硬阴影一致性。此项为走查回执登记，不新增功能批次计数。
+
+## v2 批次 11 · 瓦片与粒子 2D 受光和遮挡（`task_6e002b77`）
+
+固定 Release 候选 `86e2d6f3c031b27c527c7f6d133918118d719fc3`，包含批次 9 光照隔离修复 `5f0bf99` 与标准控件基线 `e168170`，本地合入提交为 `dec982b4`。实现来源为 `6f035a8`、`7e45f8a`、`ef8b4b8`、`9edcd11` 和 `261a593`，本任务计入批次 11，累计 **2/3**。
+
+- **共享绘制**。粒子通过 `World2dDraw` 显式携带发射器受光设置，按既有排序层和层内顺序与 Tilemap、Sprite 混排。同一实体上的瓦片和粒子各自保留受光设置。Alpha 和 Additive 在线性空间采样光图，沿用 Tilemap SolidCell 跨块轮廓。Inspector 的 Rendering 提供 `Light Mode` 及单步撤销／重做，Scene 独立预览响应本视口开关。
+- **归档**。场景写入 `MSCENE17`，读取 v2～v16。冻结 v16 标准控件与 v15 Fitter 布局，v14～v16 旧粒子默认 `Unlit`。`crates/me-scene/tests/fixtures/particle-lighting-v16.bin` 由共享基线 `917240f` 的写入器生成，合并标准控件场景、v15 Fitter 粒子和真实 TilemapSeam 记录，SHA-256 为 `4b2341f483a8edb20ff7a368e50fbe20358c6b2f45e957551d5acafc7ae3f543`。以作者 ID 比较冻结归档、场景／Prefab 往返和绑定。Windows 打包检查兼顾显式 Lit、新档启动及旧档原字节保留。
+- **变更路径**。运行入口为 `crates/me-render/src/{frame_2d,particle_2d_frame,tilemap/pass}.rs` 和 `crates/me-vfx/src/config.rs`，编辑接线在 `crates/me-editor/src/{inspector_particle_2d*,particle_preview_scene,canvas_preview}.rs`，存档迁移在 `crates/me-scene/src/format/{binary,legacy/v14,legacy/v15,legacy/v16}.rs`，打包检验为 `crates/me-cli/tests/particle_build.rs`。双端夹具在 `assets/particles-2d/scenes/`，脚本为 `assets/particles-2d/verify-lighting-matrix.py`。
+
+| 验证入口 | 实测结果 |
+| --- | --- |
+| `MENGINE_BUILD_ID=<固定候选 SHA>`，`cargo build --locked --offline --release -p me-editor -p me-player -p me-cli --message-format=short` | 三程序退出 0，嵌入的构建 ID 与候选一致 |
+| `python assets/particles-2d/verify-lighting-matrix.py --editor target/release/me-editor.exe --player target/release/me-player.exe` | AMD Radeon RX 6800 XT／Vulkan。矩阵 21 通过、0 失败，其中 Editor 7 组通过、双端 9 组整帧零差异、5 组保存重开零差异。两组混排重叠像素分别为 `[152,188,99,255]` 与 `[177,71,137,255]`。点光过滤、Alpha／Additive 目标 Alpha、跨块删格／撤销／关闭阴影均符合真值，轮廓版本为 5→6→7→7 |
+| `target/release/me-editor.exe --nographics --verify-lighting-2d tmp/docs-artifacts/testing-batches/lighting-2d/<run>` | 16 通过、0 失败，批次 9 隔离 22/22。灯光关闭后 Scene 变化 9,363 像素，恢复后归零。矩阵的 Lit 粒子专项 Scene 变化 400 像素，恢复后归零。两组检查的 Game 各帧均零差异 |
+| `python assets/particles-2d/verify.py --editor target/release/me-editor.exe --player target/release/me-player.exe` | 既有粒子 Editor 8 组通过，双端 16 帧逐像素一致。旧 Canvas 与 3D 校准入口通过 |
+| `python scripts/check-canvas-standard-controls.py --editor target/release/me-editor.exe --player target/release/me-player.exe` | Editor 6 组通过，双端在 720p 和 540p 各完成 33 步，每轮 29 行事件一致，14 个子进程全部退出 0 |
+| `target/release/me-editor.exe --nographics --verify-script-lifecycle tmp/docs-artifacts/testing-batches/task_6e002b77/<run>` | 6 组通过，组件和旧按钮各触发一次，旧 `MSCENE08` 与 RON 一致，旧 Canvas 点击和 Stop 恢复通过 |
+| `cargo test --locked --offline --release -q -p me-scene --lib` | 106 通过，覆盖真实 v14、v15、v16 夹具、Lit Prefab／快照／二进制及旧 Tilemap 默认 Lit |
+| `cargo test --locked --offline --release -q -p me-vfx -p me-render --lib particle`，`-p me-render --lib lighting_2d`，`-p me-editor particle`，`-p me-cli --test particle_build` | 粒子 9 项、共享光照 10 项、Editor 粒子 18 项和 Windows 打包 1 项全部通过。Cargo 入口合计 144 项通过、0 失败 |
+| `git diff --check`、`python scripts/check-arch.py`、`npm run check:asset-meta` | 通过。矩阵额外核对四组新场景及其侧车 GUID |
+
+Cargo 测试基于 `bc77e06` 的 Rust 源码，固定候选随后补齐了新 RON 夹具字段。实测命令、二进制哈希、轮廓与像素差异见 `tmp/docs-artifacts/testing-batches/task_6e002b77/` 下的 `binaries.json`、`matrix-summary.json`、`lighting-preview-isolation.json` 和 `exit-codes.json`。集中批次待 3/3 执行。原生窗口输入、最小化恢复、人工视觉走查与其他 GPU／后端仍在待测队列。
