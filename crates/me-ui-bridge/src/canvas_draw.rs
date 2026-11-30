@@ -195,6 +195,7 @@ impl CanvasRuntime {
                 return;
             }
             let node = frame.node(command.entity).expect("draw command came from a Canvas node");
+            let root = frame.roots[node.root_index];
             if previous != Some(command.entity) {
                 previous = Some(command.entity);
                 clips.clear();
@@ -204,10 +205,14 @@ impl CanvasRuntime {
                     let size = clip.rect.size();
                     clips.push(OrientedClip::new([clip.rect.min[0], clip.rect.min[1], size.x, size.y], mat4_from_2d(inv)));
                 }
+                if root.is_projected_overlay() {
+                    let size = root.local_rect.size();
+                    clips.push(OrientedClip::new([root.local_rect.min[0], root.local_rect.min[1], size.x, size.y], Mat4::IDENTITY));
+                }
                 clips.reverse();
             }
             if empty { return; }
-            let projection = frame.roots[node.root_index].projection;
+            let projection = root.projection;
             let local_to_plane = mat4_from_2d(node.paint_to_plane) * Mat4::from_scale(Vec3::new(1.0, -1.0, 1.0));
             if let Some(projected) = ProjectedQuad::new(quad, local_to_plane, projection.plane_to_clip, &clips, Some(xywh(projection.visible))) {
                 out.push(OrderedPrimitive::Projected(projected));

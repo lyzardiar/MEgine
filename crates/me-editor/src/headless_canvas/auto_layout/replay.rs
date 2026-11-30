@@ -93,11 +93,10 @@ pub(super) fn overlap(editor: &mut Verification, output: &Path) -> VerifyResult 
             assert_eq!(frame(editor).layout_driver(entity).unwrap().slot_index, expected_slot, "{case} {name} sibling slot");
         }
         let viewport = node(&editor.tree(), "scene_view").computed_rect;
-        let scene_size = crate::viewport_dimensions(&editor.app.world, [viewport.width, viewport.height]);
-        let scene = crate::build_viewport_scene(&editor.app, &editor.state, true, viewport.width / viewport.height);
-        let view = crate::rect_tool_projection::scene_view(&editor.app.world, &editor.state, viewport, scene_size, &scene).viewport;
-        let area = view.window_slot;
-        let point = [area.x + 60. * area.width / view.target_size[0] as f32, area.y + 30. * area.height / view.target_size[1] as f32];
+        let frame = crate::rect_tool::viewport_frame(&mut editor.app, viewport, &editor.state);
+        let root = frame.node(row).unwrap().canvas;
+        let canvas_top = frame.root(root).unwrap().local_rect.max[1];
+        let point = crate::rect_tool_projection::plane_point(&frame, root, [60.0, canvas_top - 30.0], None).unwrap().to_array();
         editor.state.select_entity(None, &editor.app);
         assert_eq!(hover_name(&editor.tree(), point[0], point[1]), "scene_view", "{case} Scene sample outside viewport");
         editor.click_position(point);

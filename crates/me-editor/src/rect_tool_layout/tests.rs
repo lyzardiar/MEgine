@@ -48,8 +48,13 @@ impl SceneToolTest {
     fn frame(&mut self) -> CanvasFrame { viewport_frame(&mut self.app, VP, &self.state) }
 
     fn point(&mut self, entity: Entity, x: i8, y: i8) -> Vec2 {
+        self.point_offset(entity, x, y, Vec2::ZERO)
+    }
+
+    fn point_offset(&mut self, entity: Entity, x: i8, y: i8, offset: Vec2) -> Vec2 {
         let frame = self.frame();
-        node_point(&frame, entity, rect_point(frame.node(entity).unwrap().local_rect, x, y), None).unwrap()
+        let local = Vec2::from_array(rect_point(frame.node(entity).unwrap().local_rect, x, y));
+        node_point(&frame, entity, (local + offset).to_array(), None).unwrap()
     }
 
     fn rect(&self, entity: Entity) -> RectTransform { *self.app.world.get::<RectTransform>(entity).unwrap() }
@@ -81,6 +86,7 @@ impl SceneToolTest {
 #[test]
 fn scene_layout_axis_permissions_match_display_and_real_mouse_events() {
     let mut test = SceneToolTest::new(LayoutGroupKind::Horizontal(LinearLayout::default()), LayoutPadding::default());
+    test.state.cam_distance = 5.0;
     let child = test.children[0];
     let authored = test.rect(child);
     let settings = [
@@ -139,11 +145,13 @@ fn scene_layout_child_resize_changes_only_open_size_and_reflows_before_commit() 
     test.select(child);
     let start = test.point(child, 1, 0);
     assert_eq!(test.press(start), Some(RectHandle::Resize(1, 0)));
-    let end = start + Vec2::new(20.0, 9.0);
+    let end = test.point_offset(child, 1, 0, Vec2::new(20.0, -27.0));
     test.drag_to(end);
-    assert_eq!(test.rect(child), RectTransform { size_delta: [80.0, 50.0], ..authored });
+    let live = test.rect(child);
+    assert_eq!(RectTransform { size_delta: authored.size_delta, ..live }, authored);
+    assert!((live.size_delta[0] - 80.0).abs() < 0.001 && live.size_delta[1] == 50.0);
     assert_eq!(test.rect(sibling), original_sibling);
-    assert_eq!(test.frame().layout_slot(sibling).unwrap().min[0], old_slot.min[0] + 20.0);
+    assert!((test.frame().layout_slot(sibling).unwrap().min[0] - old_slot.min[0] - 20.0).abs() < 0.001);
     assert_eq!(test.undo_len(), 0);
     assert!(!test.state.scene_dirty);
     test.button(end, ElementState::Released);
@@ -152,7 +160,7 @@ fn scene_layout_child_resize_changes_only_open_size_and_reflows_before_commit() 
     assert_eq!(test.rect(child), authored);
     assert_eq!(test.frame().layout_slot(sibling), Some(old_slot));
     assert_eq!(test.state.redo(&mut test.app).as_deref(), Some("Rect Tool"));
-    assert_eq!(test.rect(child).size_delta, [80.0, 50.0]);
+    assert_eq!(test.rect(child), live);
 }
 
 #[test]
@@ -169,7 +177,7 @@ fn scene_layout_grid_container_drag_reflows_and_commits_only_parent_rect() {
     assert_eq!(test.frame().layout_group_info(group).unwrap().grid, Some([3, 1]));
     let start = test.point(group, 1, 0);
     assert_eq!(test.press(start), Some(RectHandle::Resize(1, 0)));
-    let end = start - Vec2::new(100.0, 0.0);
+    let end = test.point_offset(group, 1, 0, Vec2::new(-100.0, 0.0));
     test.drag_to(end);
     assert_eq!(test.frame().layout_group_info(group).unwrap().grid, Some([2, 2]));
     let [width, height] = test.rect(group).size_delta;

@@ -85,36 +85,33 @@ mod timeline_panel;
 mod tool_actions;
 mod tool_state;
 mod urp_settings;
+mod viewport_scene;
 mod viewport_tabs;
 mod workspace;
 
 use asset_import::populate_default_scene;
-use compositor::{EditorCompositor, ViewportOverlayConfig};
+use compositor::EditorCompositor;
 use controls::{hover_name, EditorInputController};
 use me_anim::AnimPlugin;
 use me_app::{App, CorePlugin, FrameExecutionMode};
 use me_audio::{generate_sine_clip, AudioEngine, AudioPlugin};
-use me_base::{Quat, Vec3, Vec4};
-use me_ecs::WorldTransform;
 use me_gpu::{wgpu, GpuDevice, GpuDeviceConfig};
 use me_physics::PhysicsPlugin;
-use me_render::{
-    builtin_mesh_aabb, Camera3D, DirectionalLight, ExtractedScene, MeshRenderer, PointLight,
-    RenderPipelineAsset, RenderPlugin,
-};
+use me_render::{ExtractedScene, RenderPlugin};
 use me_scene::ScenePlugin;
 use me_script::ScriptPlugin;
-use me_ui::{PaintOutput, SplitAxis, UiTree};
-use mesh_inspector::resolve_mesh_meta;
-use state::{EditorState, FocusPanel, PreviewMode, WindowAction};
+use me_ui::{SplitAxis, UiTree};
+use state::{EditorState, WindowAction};
 use std::path::Path;
 use std::sync::Arc;
 use std::time::Instant;
-use theme_ext::build_ide_theme;
 use winit::application::ApplicationHandler;
 use winit::event::{ElementState, MouseButton, WindowEvent};
 use winit::event_loop::{ActiveEventLoop, EventLoop};
 use winit::window::{CursorIcon, ResizeDirection, Window, WindowId};
+
+pub(crate) use game_input::viewport_dimensions;
+pub(crate) use viewport_scene::{ViewportSceneSlot, build_viewport_scene, collect_active_views, overlay_cfg};
 
 pub(crate) fn build_editor_app(headless_audio: bool) -> App {
     let mut app = App::new();
@@ -144,189 +141,6 @@ pub(crate) fn gpu_label(gpu: &GpuDevice) -> String {
     format!("{:?} · {}", info.backend, info.name)
 }
 
-pub(crate) fn overlay_cfg(app: &App, state: &EditorState) -> ViewportOverlayConfig {
-    let sel = state.selected.filter(|e| app.world.get_entity(*e).is_ok());
-    let gizmo_origin = sel.and_then(|e| gizmo_drag::gizmo_origin_for(state, app, e));
-    let gizmo_rotation = sel.map(|e| state.gizmo_basis_rotation(app, e)).unwrap_or(Quat::IDENTITY);
-    let selection_model = sel
-        .filter(|e| app.world.get::<MeshRenderer>(*e).is_some())
-        .and_then(|e| app.world.get::<WorldTransform>(e))
-        .map(|wt| wt.to_mat4());
-    let selection_aabb = sel
-        .and_then(|e| app.world.get::<MeshRenderer>(e))
-        .map(|mr| {
-            state
-                .mesh_registry_snapshot
-                .iter()
-                .find(|m| m.mesh_id == mr.mesh_id)
-                .map(|m| (m.aabb_min, m.aabb_max))
-                .unwrap_or_else(|| builtin_mesh_aabb(mr.mesh_id))
-        });
-    let point_light_gizmo = sel.and_then(|e| {
-        let pl = app.world.get::<PointLight>(e)?;
-        let wt = app.world.get::<WorldTransform>(e)?;
-        Some((wt.translation(), pl.range))
-    });
-    let dir_light_gizmo = sel.and_then(|e| {
-        let _dl = app.world.get::<DirectionalLight>(e)?;
-        let wt = app.world.get::<WorldTransform>(e)?;
-        let dir = (wt.to_mat4() * Vec4::new(0.0, 0.0, -1.0, 0.0)).truncate();
-        Some((wt.translation(), dir))
-    });
-    let camera_frustum = sel.and_then(|e| {
-        let cam = app.world.get::<Camera3D>(e)?;
-        let wt = app.world.get::<WorldTransform>(e)?;
-        Some((wt.to_mat4(), cam.fov_y_degrees, 16.0 / 9.0))
-    });
-    let extracted = app.world.resource::<ExtractedScene>();
-    let camera_frame = if sel.is_some() && sel == extracted.active_camera {
-        extracted.pixel_perfect_world_frame(game_input::game_viewport_metrics(&app.world).texture_limit)
-    } else { None };
-    let (cam_pos, _) = state.scene_camera_pose();
-    let gizmo_scale = gizmo_origin
-        .map(|o| gizmo_drag::gizmo_scale_at(state, o))
-        .unwrap_or_else(|| gizmo_drag::gizmo_scale(state));
-    ViewportOverlayConfig {
-        show_grid: state.show_grid && !state.scene_is_2d,
-        show_gizmos: state.show_gizmos && !state.rect_tool,
-        gizmo_mode: state.gizmo_mode,
-        gizmo_origin,
-        gizmo_rotation,
-        gizmo_scale,
-        active_axis: state.hovered_gizmo_axis,
-        selection_model,
-        selection_aabb,
-        point_light_gizmo,
-        dir_light_gizmo,
-        camera_frustum,
-        camera_frame,
-        camera_pos: cam_pos,
-        clip_pixels: None,
-    }
-}
-
-/// Build `ExtractedScene` for `Scene` (`view_id: 0`, independent editor camera + scene visibility)
-/// vs `Game` (`view_id: 2`, `MainCamera`).
-pub(crate) fn build_viewport_scene(app: &App, state: &EditorState, is_scene_view: bool, aspect: f32) -> ExtractedScene {
-    let extracted = app.world.resource::<ExtractedScene>();
-    if !is_scene_view && extracted.active_camera.is_none() {
-        return ExtractedScene {
-            aspect,
-            camera: me_render::ExtractedCamera {
-                projection: me_render::CameraProjection::Orthographic,
-                clear_flags: me_render::CameraClearFlags::SolidColor,
-                clear_color: viewport_tabs::GAME_STAGE_COLOR,
-                ..Default::default()
-            },
-            ..Default::default()
-        };
-    }
-    let mut scene = extracted.clone();
-    scene.aspect = aspect;
-    if let Some(urp) = app.world.get_resource::<RenderPipelineAsset>() {
-        scene.pipeline = *urp;
-    }
-    scene.env = me_render::SceneEnvironment {
-        ambient_intensity: state.tools.ambient_intensity,
-        ibl_intensity: state.tools.ibl_intensity,
-        fog_enabled: state.tools.fog_enabled,
-        fog_color: [state.tools.fog_color[0], state.tools.fog_color[1], state.tools.fog_color[2]],
-        fog_density: state.tools.fog_density,
-        exposure_ev: state.tools.exposure_ev,
-        bloom_enabled: state.tools.bloom_enabled,
-        bloom_intensity: state.tools.bloom_intensity,
-        bloom_threshold: state.tools.bloom_threshold,
-        ssao_enabled: state.tools.ssao_enabled,
-        ssao_radius: state.tools.ssao_radius,
-    };
-    scene.draws.retain(|d| {
-        if !EditorState::is_entity_active(app, d.entity) {
-            return false;
-        }
-        if is_scene_view && state.hidden_entities.contains(&d.entity.to_bits()) {
-            return false;
-        }
-        true
-    });
-    if is_scene_view {
-        scene.sprites.retain(|sprite| !state.hidden_entities.contains(&sprite.entity.to_bits()));
-        for layer in &mut scene.tilemaps.layers {
-            if state.hidden_entities.contains(&layer.entity.to_bits()) || layer.grid_entity.is_some_and(|grid| state.hidden_entities.contains(&grid.to_bits())) {
-                layer.visible = false;
-            }
-        }
-        scene.camera = state.build_scene_camera(aspect);
-        if state.scene_is_2d {
-            scene.camera.clear_flags = me_render::CameraClearFlags::SolidColor;
-            scene.camera.clear_color = [0.15, 0.16, 0.18, 1.0];
-        }
-    } else {
-        scene.debug_mode = me_render::DebugViewMode::Lit;
-    }
-    scene
-}
-
-/// Build the interactive 3D Preview scene (`view_id: 1`) for either `Mesh` or `Material` mode.
-pub(crate) fn build_preview_scene(app: &App, state: &EditorState, aspect: f32) -> ExtractedScene {
-    let mr = state.inspected_entity().and_then(|e| app.world.get::<MeshRenderer>(e).copied());
-    let glb_focus = !state.inspector_locked && matches!(state.focus_panel, FocusPanel::Project | FocusPanel::Assets);
-    let (mesh_id, meta) = if glb_focus
-        && let Some((_, ref gm)) = *state.inspected_glb_meta.borrow()
-    {
-        (gm.mesh_id, gm.clone())
-    } else if state.preview_mode == PreviewMode::Material {
-        (1, resolve_mesh_meta(state, 1))
-    } else {
-        let mid = mr.map(|m| m.mesh_id).unwrap_or(1);
-        (mid, resolve_mesh_meta(state, mid))
-    };
-    ExtractedScene::interactive_preview(
-        mesh_id,
-        mr,
-        state.preview_yaw,
-        state.preview_pitch,
-        state.preview_zoom,
-        meta.sphere_radius,
-        Vec3::from_array(meta.local_center()),
-        state.preview_debug,
-        aspect,
-    )
-}
-
-pub(crate) type ViewportSceneSlot = Option<(ExtractedScene, u32, u32)>;
-
-use game_input::viewport_dimensions;
-
-/// Assemble all live viewport scenes (`Scene` `0`, `Preview` `1`, `Game` `2`) present in `paint.viewports`!
-pub(crate) fn collect_active_views(
-    app: &mut App,
-    state: &EditorState,
-    paint: &PaintOutput,
-) -> (ViewportSceneSlot, ViewportSceneSlot, ViewportSceneSlot) {
-    let vp0 = paint.viewports.iter().find(|v| v.view_id == 0);
-    let vp1 = paint.viewports.iter().find(|v| v.view_id == 1);
-    let vp2 = paint.viewports.iter().find(|v| v.view_id == 2);
-
-    let s2 = vp2.and_then(|slot| game_input::sync_game_view(app, state, slot.rect).0);
-    if vp2.is_none() && let Some(s) = vp0 {
-        let sa = (s.rect.width.max(1.0)) / (s.rect.height.max(1.0));
-        app.world.resource_mut::<ExtractedScene>().aspect = sa;
-    }
-
-    let s0 = vp0.map(|s| {
-        let lw = s.rect.width.round().max(64.0);
-        let lh = s.rect.height.round().max(64.0);
-        let [w, h] = viewport_dimensions(&app.world, [lw, lh]);
-        (build_viewport_scene(app, state, true, lw / lh), w, h)
-    });
-    let s1 = vp1.map(|s| {
-        let w = (s.rect.width.round() as u32).max(64);
-        let h = (s.rect.height.round() as u32).max(64);
-        (build_preview_scene(app, state, w as f32 / h as f32), w, h)
-    });
-    (s0, s1, s2)
-}
-
 const RESIZE_BAND: f64 = 5.0;
 
 struct NativeEditorRunner {
@@ -354,16 +168,13 @@ impl NativeEditorRunner {
     }
     fn sync_game_layout(&mut self, size: [u32; 2]) {
         use me_ui::UiRect;
-        let slot = if size.contains(&0) {
+        if size.contains(&0) {
             self.last_tree = None;
-            UiRect::default()
+            self.editor_state.sync_game_slot(&mut self.app, UiRect::default());
         } else {
-            let tree = workspace::build_editor_ui_tree(&build_ide_theme(), &mut self.app, &self.editor_state, size[0] as f32, size[1] as f32);
-            let slot = controls_ctx::find_named_rect(&tree, "game_view").unwrap_or_default();
+            let (tree, _) = self.editor_state.build_live_viewport_tree(&mut self.app, size, me_ui::UiPainter::collect);
             self.last_tree = Some(tree);
-            slot
-        };
-        self.editor_state.sync_game_slot(&mut self.app, slot);
+        }
     }
 
     fn resize_direction(&self) -> Option<ResizeDirection> {
@@ -564,7 +375,10 @@ impl ApplicationHandler for NativeEditorRunner {
                 if self.window.as_ref().is_some_and(|window| {
                     let size = window.inner_size();
                     size.width == 0 || size.height == 0 || window.is_minimized() == Some(true)
-                }) { return; }
+                }) {
+                    if self.editor_state.game_input.captured { self.editor_state.sync_game_slot(&mut self.app, me_ui::UiRect::default()); }
+                    return;
+                }
                 let now = Instant::now();
                 let frame_dt_ms = (now - self.last_frame_instant).as_secs_f32() * 1000.0;
                 self.last_frame_instant = now;
@@ -596,14 +410,8 @@ impl ApplicationHandler for NativeEditorRunner {
                     timeline_2d_actions::sync(&mut self.editor_state, &self.app);
                     timeline_2d_actions::advance(&mut self.editor_state, dt_sec);
                     timeline_2d_actions::refresh_diagnostics(&mut self.editor_state, &mut self.app);
-                    let theme = build_ide_theme();
-                    let tree = workspace::build_editor_ui_tree(&theme, &mut self.app, &self.editor_state, cfg.width as f32, cfg.height as f32);
+                    let (tree, paint) = self.editor_state.build_live_viewport_tree(&mut self.app, [cfg.width, cfg.height], |tree| comp.collect_ui_paint(tree));
                     self.controls.sync_tile_brush_hover(&tree, &mut self.editor_state, &self.app);
-                    let paint = comp.collect_ui_paint(&tree);
-                    if self.editor_state.game_input.captured && paint.viewports.iter().all(|slot| slot.view_id != 2) {
-                        self.editor_state.release_game_input();
-                        self.editor_state.flush_game_pointer(&mut self.app);
-                    }
                     let (s0, s1, s2) = comp.prepare_views(&mut self.app, &mut self.editor_state, &paint);
                     let ov = overlay_cfg(&self.app, &self.editor_state);
 

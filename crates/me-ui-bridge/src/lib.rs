@@ -31,7 +31,8 @@ mod canvas_modes_tests;
 #[cfg(test)]
 mod canvas_tests;
 
-pub use canvas::{CanvasDiagnostic, CanvasFrame, CanvasHit, CanvasHitDetail, CanvasIssue, CanvasLocalPoint, CanvasNode, CanvasRoot, CanvasView, canvas_layout, layout_frame, rect_spec};
+pub use canvas::{CanvasDiagnostic, CanvasFrame, CanvasHit, CanvasHitDetail, CanvasIssue, CanvasLocalPoint, CanvasNode, CanvasRoot, CanvasView, canvas_layout, first_active_overlay, layout_frame, rect_spec};
+pub use canvas_projection::overlay_plane;
 pub use canvas_actions::CanvasClick;
 pub use canvas_controls::{CanvasControlDiagnostic, CanvasControlIssue};
 pub use canvas_draw::{CanvasDrawCommand, CanvasPrimitive, CanvasSprite};
