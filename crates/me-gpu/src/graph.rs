@@ -5,7 +5,7 @@
 //! - Direct execution into `wgpu::CommandEncoder` (NEVER a decorative stub!)
 
 use crate::GpuDevice;
-use std::collections::{HashMap, HashSet, VecDeque};
+use std::collections::{BTreeSet, HashMap, HashSet, VecDeque};
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Hash, Ord, PartialOrd)]
 pub struct GraphResourceId(pub u32);
@@ -36,26 +36,38 @@ pub enum GraphError {
 }
 
 /// Runtime context passed to every live `RenderNode::execute` during `RenderGraph::execute`.
-pub struct RenderPassContext<'a> {
+pub struct RenderPassContext<'a, D = ()> {
     pub gpu: &'a GpuDevice,
     pub encoder: &'a mut wgpu::CommandEncoder,
+    pub data: &'a mut D,
+    pub node: GraphNodeInfo<'a>,
     views: &'a HashMap<GraphResourceId, &'a wgpu::TextureView>,
+    stopped: bool,
 }
 
-impl<'a> RenderPassContext<'a> {
+impl<'a, D> RenderPassContext<'a, D> {
     #[inline]
     pub fn view(&self, id: GraphResourceId) -> Option<&'a wgpu::TextureView> {
         self.views.get(&id).copied()
     }
+
+    /// Ends graph execution after the current node returns.
+    pub fn stop(&mut self) {
+        self.stopped = true;
+    }
+
+    pub fn is_stopped(&self) -> bool {
+        self.stopped
+    }
 }
 
-pub trait RenderNode: Send + Sync {
+pub trait RenderNode<D = ()>: Send + Sync {
     fn name(&self) -> &str;
-    fn execute(&self, ctx: &mut RenderPassContext<'_>);
+    fn execute(&self, ctx: &mut RenderPassContext<'_, D>);
 }
 
-struct PassEntry {
-    node: Box<dyn RenderNode>,
+struct PassEntry<D> {
+    node: Box<dyn RenderNode<D>>,
     reads: Vec<GraphResourceId>,
     writes: Vec<GraphResourceId>,
 }
@@ -63,6 +75,36 @@ struct PassEntry {
 struct ResourceEntry {
     desc: ResourceDesc,
     external: bool,
+    label: Option<&'static str>,
+}
+
+/// Metadata for one live graph node. Each node may encode multiple render passes.
+#[derive(Clone, Copy)]
+pub struct GraphNodeInfo<'a> {
+    pub name: &'a str,
+    pub reads: &'a [GraphResourceId],
+    pub writes: &'a [GraphResourceId],
+    resources: &'a [ResourceEntry],
+    compiled: &'a CompiledGraph,
+}
+
+impl GraphNodeInfo<'_> {
+    pub fn resource(&self, id: GraphResourceId) -> Option<GraphResourceInfo> {
+        let resource = self.resources.get(id.0 as usize)?;
+        Some(GraphResourceInfo {
+            id, label: resource.label, desc: resource.desc, external: resource.external,
+            physical_slot: self.compiled.resource_to_slot.get(&id).map(|&(slot, _)| slot),
+        })
+    }
+}
+
+#[derive(Clone, Copy, Debug)]
+pub struct GraphResourceInfo {
+    pub id: GraphResourceId,
+    pub label: Option<&'static str>,
+    pub desc: ResourceDesc,
+    pub external: bool,
+    pub physical_slot: Option<usize>,
 }
 
 /// Physical transient RenderTarget cache indexed by aliased slot ID.
@@ -124,16 +166,38 @@ pub struct CompiledGraph {
     pub culled_pass_count: usize,
 }
 
-#[derive(Default)]
-pub struct RenderGraph {
+pub struct RenderGraph<D = ()> {
     resources: Vec<ResourceEntry>,
-    passes: Vec<PassEntry>,
+    passes: Vec<PassEntry<D>>,
     outputs: Vec<GraphResourceId>,
+}
+
+impl Default for RenderGraph {
+    fn default() -> Self {
+        Self::new()
+    }
 }
 
 impl RenderGraph {
     pub fn new() -> Self {
-        Self::default()
+        Self::with_context()
+    }
+
+    pub fn execute<'a>(
+        &self,
+        compiled: &CompiledGraph,
+        gpu: &GpuDevice,
+        pool: &'a mut TransientTexturePool,
+        encoder: &mut wgpu::CommandEncoder,
+        external_views: &HashMap<GraphResourceId, &'a wgpu::TextureView>,
+    ) {
+        self.execute_with_context(compiled, gpu, pool, encoder, external_views, &mut ());
+    }
+}
+
+impl<D> RenderGraph<D> {
+    pub fn with_context() -> Self {
+        Self { resources: Vec::new(), passes: Vec::new(), outputs: Vec::new() }
     }
 
     pub fn clear(&mut self) {
@@ -147,6 +211,7 @@ impl RenderGraph {
         self.resources.push(ResourceEntry {
             desc,
             external: false,
+            label: None,
         });
         id
     }
@@ -156,6 +221,7 @@ impl RenderGraph {
         self.resources.push(ResourceEntry {
             desc,
             external: true,
+            label: None,
         });
         id
     }
@@ -166,7 +232,11 @@ impl RenderGraph {
         }
     }
 
-    pub fn add_pass(&mut self, node: Box<dyn RenderNode>, accesses: &[PassAccess]) -> usize {
+    pub fn label_resource(&mut self, id: GraphResourceId, label: &'static str) {
+        self.resources[id.0 as usize].label = Some(label);
+    }
+
+    pub fn add_pass(&mut self, node: Box<dyn RenderNode<D>>, accesses: &[PassAccess]) -> usize {
         let mut reads = Vec::new();
         let mut writes = Vec::new();
         for &acc in accesses {
@@ -265,21 +335,19 @@ impl RenderGraph {
             }
         }
 
-        let mut ready: Vec<usize> = indegree
+        let mut ready: BTreeSet<usize> = indegree
             .iter()
             .filter_map(|(&p, &deg)| (deg == 0).then_some(p))
             .collect();
-        ready.sort_unstable();
-        let mut queue: VecDeque<usize> = ready.into_iter().collect();
         let mut pass_order = Vec::with_capacity(live_passes.len());
 
-        while let Some(u) = queue.pop_front() {
+        while let Some(u) = ready.pop_first() {
             pass_order.push(u);
             for &v in &adj[&u] {
                 let deg = indegree.get_mut(&v).unwrap();
                 *deg -= 1;
                 if *deg == 0 {
-                    queue.push_back(v);
+                    ready.insert(v);
                 }
             }
         }
@@ -345,14 +413,24 @@ impl RenderGraph {
         })
     }
 
-    /// Execute the compiled DAG directly into `encoder`, resolving external & aliased transient views.
-    pub fn execute<'a>(
+    pub fn live_nodes<'a>(&'a self, compiled: &'a CompiledGraph) -> impl Iterator<Item = GraphNodeInfo<'a>> + 'a {
+        compiled.pass_order.iter().map(|&index| self.node_info(compiled, index))
+    }
+
+    fn node_info<'a>(&'a self, compiled: &'a CompiledGraph, index: usize) -> GraphNodeInfo<'a> {
+        let pass = &self.passes[index];
+        GraphNodeInfo { name: pass.node.name(), reads: &pass.reads, writes: &pass.writes, resources: &self.resources, compiled }
+    }
+
+    /// Execute the live graph with caller-owned node data and an optional early stop.
+    pub fn execute_with_context<'a>(
         &self,
         compiled: &CompiledGraph,
         gpu: &GpuDevice,
         pool: &'a mut TransientTexturePool,
         encoder: &mut wgpu::CommandEncoder,
         external_views: &HashMap<GraphResourceId, &'a wgpu::TextureView>,
+        data: &mut D,
     ) {
         me_base::profile_function!();
         // Ensure all physical transient slots exist before borrowing immutable views.
@@ -381,9 +459,15 @@ impl RenderGraph {
             let mut ctx = RenderPassContext {
                 gpu,
                 encoder,
+                data,
+                node: self.node_info(compiled, pass_idx),
                 views: &all_views,
+                stopped: false,
             };
             pass.node.execute(&mut ctx);
+            if ctx.stopped {
+                break;
+            }
         }
     }
 }
@@ -435,8 +519,13 @@ mod tests {
 
         let compiled = g.compile().expect("valid DAG");
         assert_eq!(compiled.culled_pass_count, 1);
-        assert_eq!(compiled.pass_order.len(), 4);
+        let nodes: Vec<_> = g.live_nodes(&compiled).collect();
+        assert_eq!(nodes.iter().map(|node| node.name).collect::<Vec<_>>(), ["p_a", "p_b", "p_c", "p_out"]);
+        assert_eq!(nodes[1].reads, &[a]);
+        assert_eq!(nodes[1].writes, &[b]);
+        assert!(nodes[3].resource(swap).unwrap().external);
         // `a` dies at step 1 (`p_b`), `c` starts at step 2 (`p_c`) => `c` aliases `a`'s physical RT slot!
         assert_eq!(compiled.physical_slot_count, 2);
+        assert_eq!(nodes[0].resource(a).unwrap().physical_slot, nodes[2].resource(c).unwrap().physical_slot);
     }
 }

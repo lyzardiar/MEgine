@@ -2561,3 +2561,11 @@ GPU可见集选取Amazonia两个原始sheep节点，2实例／1pose／2绘制对
 - 构图调整将蝠鲼移至 `(-12.5, 17.8, -15.7)`，让轮廓从岩拱西肩上方露出。水面顶棚在可漫游海床外继续延伸，遮住出生取景里的水面网格边缘。
 
 证据位于 `tmp/docs-artifacts/abyssal-garden/`，包括 `00-spawn.png` 至 `03-purple-cave.png` 及同名日志、`editor-open-scene-button.png`、`editor-spawn.png`、`editor-roam-{arch,cave}.png`、`editor-live-stdout.log`、`build.log` 和 `check-validation.log`。后续同类任务合批覆盖低档或软件适配器的透明层和纹理降采样。当前仅验证 Windows 硬件路径。
+
+## Frame Debugger 3D 编码接入（`subtask_f4d37a44`，归入 `task_4ace28ed`）
+
+范围为 `crates/me-gpu/src/graph.rs` 和 `crates/me-render/src/{passes.rs,passes/,pbr_pipeline.rs,pbr_pipeline/,pbr_resources.rs,overlay.rs}`。此项是同一 Frame Debugger 功能的编码子任务，批次计数随集成任务登记。
+
+必要检查已通过。执行 `cargo test --locked -p me-gpu --lib render_graph_culls_dead_passes_and_aliases_transient_rts` 和 `cargo test --locked -p me-render --lib frame_debug_3d_truncates_live_gpu_passes_and_preserves_final_color -- --nocapture`。局部 GPU 夹具采到 7 个存活节点、9 个 Bloom 子 Pass 和 23 条事件。主／局部深度、Forward 首网格、Bloom 中间级和 Overlay 截断通过，Resolve 末步与同夹具的实时输出最大通道差为 0。
+
+待集成后按 [Frame Debugger 技术规格 §6](designs/frame-debugger.md#6-两组后台夹具可复现验收canvassprite-与旧-3d) 运行 Editor 与 Player 的固定夹具，核对全帧提交序、硬件时间戳／显式禁用、附件预览、退出恢复和 FD-06 至 FD-08。集成风险为共享游标须跨 URP、2D 和 Overlay 保持连续，且预览须在 `end_pass` 使用当前附件。接口交接位于 `tmp/docs-artifacts/testing-batches/frame-debugger/subtask_f4d37a44/handoff.md`。

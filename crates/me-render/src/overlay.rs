@@ -4,6 +4,7 @@
 //!   Scale tip cubes + white uniform center cube) with constant screen-space sizing
 //! - Selection Orange (`#FF8E26`) real-AABB bounding wireframe, Light spheres/rays, and Camera Frustum.
 
+use crate::pbr_pipeline::frame_debug_3d::{DebugEventKind, DebugPass, DebugPipeline, FrameDebug3d, begin_pass, capture_editor_overlay, close_pass, encode_draw};
 use crate::gizmo::{GizmoAxis, GizmoMode};
 use crate::gizmo_mesh::{emit_unity_gizmo, LineVertex, SolidVertex};
 use bytemuck::{Pod, Zeroable};
@@ -64,11 +65,11 @@ impl Default for OverlayDrawDesc {
 const OVERLAY_WGSL: &str = include_str!("shaders/editor_overlay.wgsl");
 
 pub struct EditorOverlayRenderer {
-    grid_pipeline: wgpu::RenderPipeline,
-    grid_no_depth_pipeline: wgpu::RenderPipeline,
-    solid_pipeline: wgpu::RenderPipeline,
-    top_line_pipeline: wgpu::RenderPipeline,
-    depth_line_pipeline: wgpu::RenderPipeline,
+    grid_pipeline: DebugPipeline,
+    grid_no_depth_pipeline: DebugPipeline,
+    solid_pipeline: DebugPipeline,
+    top_line_pipeline: DebugPipeline,
+    depth_line_pipeline: DebugPipeline,
     uniform_buf: wgpu::Buffer,
     uniform_bg: wgpu::BindGroup,
     line_vb: wgpu::Buffer,
@@ -116,9 +117,9 @@ impl EditorOverlayRenderer {
             bias: Default::default(),
         });
 
-        let make_grid_pipe = |label: &str, frag_ep: &str, depth_stencil: Option<wgpu::DepthStencilState>| {
-            gpu.device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
-                label: Some(label),
+        let make_grid_pipe = |label: &'static str, frag_ep: &str, depth_stencil: Option<wgpu::DepthStencilState>| {
+            DebugPipeline::new(gpu, label, wgpu::RenderPipelineDescriptor {
+                label: None,
                 layout: Some(&layout),
                 vertex: wgpu::VertexState {
                     module: &shader,
@@ -151,8 +152,8 @@ impl EditorOverlayRenderer {
             step_mode: wgpu::VertexStepMode::Vertex,
             attributes: &wgpu::vertex_attr_array![0 => Float32x3, 1 => Float32x3, 2 => Float32x4],
         };
-        let solid_pipeline = gpu.device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
-            label: Some("me-render-solid-gizmo-pipe"),
+        let solid_pipeline = DebugPipeline::new(gpu, "me-render-solid-gizmo-pipe", wgpu::RenderPipelineDescriptor {
+            label: None,
             layout: Some(&layout),
             vertex: wgpu::VertexState {
                 module: &shader,
@@ -182,8 +183,8 @@ impl EditorOverlayRenderer {
             step_mode: wgpu::VertexStepMode::Vertex,
             attributes: &wgpu::vertex_attr_array![0 => Float32x3, 1 => Float32x4],
         };
-        let top_line_pipeline = gpu.device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
-            label: Some("me-render-overlay-top-line-pipe"),
+        let top_line_pipeline = DebugPipeline::new(gpu, "me-render-overlay-top-line-pipe", wgpu::RenderPipelineDescriptor {
+            label: None,
             layout: Some(&layout),
             vertex: wgpu::VertexState {
                 module: &shader,
@@ -206,8 +207,8 @@ impl EditorOverlayRenderer {
             multiview_mask: None,
             cache: None,
         });
-        let depth_line_pipeline = gpu.device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
-            label: Some("me-render-overlay-depth-line-pipe"),
+        let depth_line_pipeline = DebugPipeline::new(gpu, "me-render-overlay-depth-line-pipe", wgpu::RenderPipelineDescriptor {
+            label: None,
             layout: Some(&layout),
             vertex: wgpu::VertexState {
                 module: &shader,
@@ -293,6 +294,29 @@ impl EditorOverlayRenderer {
         view_proj: Mat4,
         desc: OverlayDrawDesc,
     ) {
+        self.encode_overlay(gpu, target_view, depth_view, view_proj, desc, None);
+    }
+
+    /// Capture and replay only the selected viewport's eligible overlay.
+    pub fn render_desc_with_debug(
+        &self, gpu: &GpuDevice, target_view: &wgpu::TextureView, depth_view: Option<&wgpu::TextureView>,
+        view_proj: Mat4, desc: OverlayDrawDesc, target_view_id: u32, view_id: u32, game_show_gizmos: bool,
+        debug: &mut dyn FrameDebug3d,
+    ) {
+        if capture_editor_overlay(target_view_id, view_id, game_show_gizmos) {
+            self.encode_overlay(gpu, target_view, depth_view, view_proj, desc, Some(debug));
+        } else {
+            self.render_desc_with_depth(gpu, target_view, depth_view, view_proj, desc);
+        }
+    }
+
+    fn encode_overlay(
+        &self, gpu: &GpuDevice, target_view: &wgpu::TextureView, depth_view: Option<&wgpu::TextureView>,
+        view_proj: Mat4, desc: OverlayDrawDesc, mut debug: Option<&mut dyn FrameDebug3d>,
+    ) {
+        if debug.as_ref().is_some_and(|capture| capture.stopped()) {
+            return;
+        }
         let mut lines: Vec<LineVertex> = Vec::with_capacity(1024);
         let mut solids: Vec<SolidVertex> = Vec::with_capacity(4096);
 
@@ -367,13 +391,16 @@ impl EditorOverlayRenderer {
             gpu.queue.write_buffer(&self.solid_vb, 0, bytemuck::cast_slice(&solids[..total_solids]));
         }
 
-        let mut enc = gpu.device.create_command_encoder(&wgpu::CommandEncoderDescriptor {
-            label: Some("me-render-overlay-enc"),
-        });
+        const ENCODER_LABEL: &str = "me-render-overlay-enc";
+        let mut enc = gpu.device.create_command_encoder(&wgpu::CommandEncoderDescriptor { label: Some(ENCODER_LABEL) });
+        if let Some(capture) = debug.as_deref_mut() {
+            capture.begin_submit(ENCODER_LABEL);
+        }
+        let mut stopped = false;
 
         // Pass 1: Depth-tested analytical infinite world grid + selection AABB
         if desc.show_grid || depth_line_count > 0 {
-            let mut pass = enc.begin_render_pass(&wgpu::RenderPassDescriptor {
+            let pass_desc = wgpu::RenderPassDescriptor {
                 label: Some("me-render-overlay-depth-pass"),
                 color_attachments: &[Some(wgpu::RenderPassColorAttachment {
                     view: target_view,
@@ -389,24 +416,32 @@ impl EditorOverlayRenderer {
                 timestamp_writes: None,
                 occlusion_query_set: None,
                 multiview_mask: None,
-            });
+            };
+            let info = debug.is_some().then(|| DebugPass::from_descriptor(&pass_desc, None, "viewport_color", "main_depth", None));
+            let mut pass = begin_pass(&mut enc, &mut debug, pass_desc, info.as_ref());
             if let Some([x, y, w, h]) = desc.clip_pixels { pass.set_scissor_rect(x, y, w, h); }
             if desc.show_grid {
-                pass.set_pipeline(if depth_view.is_some() { &self.grid_pipeline } else { &self.grid_no_depth_pipeline });
+                let pipeline = if depth_view.is_some() { &self.grid_pipeline } else { &self.grid_no_depth_pipeline };
+                pass.set_pipeline(&pipeline.raw);
                 pass.set_bind_group(0, &self.uniform_bg, &[]);
-                pass.draw(0..6, 0..1);
+                stopped = overlay_draw(&mut debug, &mut pass, pipeline, "grid", (0, 6));
             }
-            if depth_line_count > 0 {
-                pass.set_pipeline(if depth_view.is_some() { &self.depth_line_pipeline } else { &self.top_line_pipeline });
+            if !stopped && depth_line_count > 0 {
+                let pipeline = if depth_view.is_some() { &self.depth_line_pipeline } else { &self.top_line_pipeline };
+                pass.set_pipeline(&pipeline.raw);
                 pass.set_bind_group(0, &self.uniform_bg, &[]);
                 pass.set_vertex_buffer(0, self.line_vb.slice(..));
-                pass.draw(0..depth_line_count as u32, 0..1);
+                stopped = overlay_draw(&mut debug, &mut pass, pipeline, "selection bounds", (0, depth_line_count as u32));
+            }
+            close_pass(pass, info.as_ref());
+            if let (Some(capture), Some(info)) = (debug.as_deref_mut(), info) {
+                capture.end_pass(gpu, &mut enc, &info);
             }
         }
 
         // Pass 2: Always-on-top helper lines + solid 3D shaded Unity gizmos
-        if total_lines > depth_line_count || total_solids > 0 {
-            let mut pass = enc.begin_render_pass(&wgpu::RenderPassDescriptor {
+        if !stopped && (total_lines > depth_line_count || total_solids > 0) {
+            let pass_desc = wgpu::RenderPassDescriptor {
                 label: Some("me-render-overlay-top-pass"),
                 color_attachments: &[Some(wgpu::RenderPassColorAttachment {
                     view: target_view,
@@ -418,23 +453,40 @@ impl EditorOverlayRenderer {
                 timestamp_writes: None,
                 occlusion_query_set: None,
                 multiview_mask: None,
-            });
+            };
+            let info = debug.is_some().then(|| DebugPass::from_descriptor(&pass_desc, None, "viewport_color", "main_depth", None));
+            let mut pass = begin_pass(&mut enc, &mut debug, pass_desc, info.as_ref());
             if let Some([x, y, w, h]) = desc.clip_pixels { pass.set_scissor_rect(x, y, w, h); }
             if total_lines > depth_line_count {
-                pass.set_pipeline(&self.top_line_pipeline);
+                pass.set_pipeline(&self.top_line_pipeline.raw);
                 pass.set_bind_group(0, &self.uniform_bg, &[]);
                 pass.set_vertex_buffer(0, self.line_vb.slice(..));
-                pass.draw(depth_line_count as u32..total_lines as u32, 0..1);
+                stopped = overlay_draw(&mut debug, &mut pass, &self.top_line_pipeline, "gizmo lines", (depth_line_count as u32, total_lines as u32));
             }
-            if total_solids > 0 {
-                pass.set_pipeline(&self.solid_pipeline);
+            if !stopped && total_solids > 0 {
+                pass.set_pipeline(&self.solid_pipeline.raw);
                 pass.set_bind_group(0, &self.uniform_bg, &[]);
                 pass.set_vertex_buffer(0, self.solid_vb.slice(..));
-                pass.draw(0..total_solids as u32, 0..1);
+                overlay_draw(&mut debug, &mut pass, &self.solid_pipeline, "solid gizmos", (0, total_solids as u32));
             }
+            close_pass(pass, info.as_ref());
+            if let (Some(capture), Some(info)) = (debug.as_deref_mut(), info) {
+                capture.end_pass(gpu, &mut enc, &info);
+            }
+        }
+        if let Some(capture) = debug {
+            capture.end_submit(&mut enc);
         }
         gpu.queue.submit(Some(enc.finish()));
     }
+}
+
+fn overlay_draw(
+    debug: &mut Option<&mut dyn FrameDebug3d>, pass: &mut wgpu::RenderPass<'_>,
+    pipeline: &DebugPipeline, label: &'static str, vertices: (u32, u32),
+) -> bool {
+    encode_draw(debug, pass, DebugEventKind::Draw { vertices, instances: (0, 1) }, "editor_overlay", label,
+        Some(pipeline), &["overlay camera uniforms"], None)
 }
 
 fn push_line(v: &mut Vec<LineVertex>, a: Vec3, b: Vec3, c: [f32; 4]) {

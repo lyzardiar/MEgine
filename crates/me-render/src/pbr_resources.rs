@@ -1,6 +1,7 @@
 //! Shared GPU pipelines, uniform/storage buffers, samplers, and 8-layer local shadow depth array
 //! for `SceneRenderer`.
 
+use crate::pbr_pipeline::frame_debug_3d::DebugPipeline;
 use crate::passes::{create_aux_bind_group_layouts, create_pbr_bind_group_layout};
 use bytemuck::{Pod, Zeroable};
 use me_asset::CookedVertex;
@@ -64,19 +65,19 @@ const POST_BLOOM_SSAO_WGSL: &str = include_str!("shaders/post_bloom_ssao.wgsl");
 const TONEMAP_AGX_WGSL: &str = include_str!("shaders/tonemap_agx.wgsl");
 
 pub(crate) struct SharedPipelines {
-    pub(crate) shadow_pipeline: wgpu::RenderPipeline,
-    pub(crate) shadow_double_sided_pipeline: wgpu::RenderPipeline,
-    pub(crate) pbr_pipeline: wgpu::RenderPipeline,
-    pub(crate) pbr_double_sided_pipeline: wgpu::RenderPipeline,
-    pub(crate) pbr_transparent_pipeline: wgpu::RenderPipeline,
-    pub(crate) wire_pipeline: wgpu::RenderPipeline,
-    pub(crate) ssao_pipeline: wgpu::RenderPipeline,
-    pub(crate) ssao_blur_pipeline: wgpu::RenderPipeline,
-    pub(crate) bloom_prefilter_pipeline: wgpu::RenderPipeline,
-    pub(crate) bloom_down_pipeline: wgpu::RenderPipeline,
-    pub(crate) bloom_up_pipeline: wgpu::RenderPipeline,
-    pub(crate) tonemap_pipeline: wgpu::RenderPipeline,
-    pub(crate) resolve_pipeline: wgpu::RenderPipeline,
+    pub(crate) shadow_pipeline: DebugPipeline,
+    pub(crate) shadow_double_sided_pipeline: DebugPipeline,
+    pub(crate) pbr_pipeline: DebugPipeline,
+    pub(crate) pbr_double_sided_pipeline: DebugPipeline,
+    pub(crate) pbr_transparent_pipeline: DebugPipeline,
+    pub(crate) wire_pipeline: DebugPipeline,
+    pub(crate) ssao_pipeline: DebugPipeline,
+    pub(crate) ssao_blur_pipeline: DebugPipeline,
+    pub(crate) bloom_prefilter_pipeline: DebugPipeline,
+    pub(crate) bloom_down_pipeline: DebugPipeline,
+    pub(crate) bloom_up_pipeline: DebugPipeline,
+    pub(crate) tonemap_pipeline: DebugPipeline,
+    pub(crate) resolve_pipeline: DebugPipeline,
     pub(crate) shadow_bgl: wgpu::BindGroupLayout,
     pub(crate) pbr_bgl: wgpu::BindGroupLayout,
     pub(crate) post_tex_bgl: wgpu::BindGroupLayout,
@@ -200,9 +201,9 @@ impl SharedPipelines {
             bind_group_layouts: &[Some(&shadow_bgl)],
             immediate_size: 0,
         });
-        let make_shadow_pipe = |label: &str, cull_mode: Option<wgpu::Face>| {
-            gpu.device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
-                label: Some(label),
+        let make_shadow_pipe = |label: &'static str, cull_mode: Option<wgpu::Face>| {
+            DebugPipeline::new(gpu, label, wgpu::RenderPipelineDescriptor {
+                label: None,
                 layout: Some(&shadow_pl),
                 vertex: wgpu::VertexState {
                     module: &shadow_shader,
@@ -237,9 +238,9 @@ impl SharedPipelines {
             bind_group_layouts: &[Some(&pbr_bgl)],
             immediate_size: 0,
         });
-        let make_pbr_pipe = |label: &str, cull_mode: Option<wgpu::Face>, blend: Option<wgpu::BlendState>, depth_write: bool| {
-            gpu.device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
-                label: Some(label),
+        let make_pbr_pipe = |label: &'static str, cull_mode: Option<wgpu::Face>, blend: Option<wgpu::BlendState>, depth_write: bool| {
+            DebugPipeline::new(gpu, label, wgpu::RenderPipelineDescriptor {
+                label: None,
                 layout: Some(&pbr_pl),
                 vertex: wgpu::VertexState {
                     module: &pbr_shader,
@@ -279,8 +280,8 @@ impl SharedPipelines {
             false,
         );
 
-        let wire_pipeline = gpu.device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
-            label: Some("me-render-wire-pipe"),
+        let wire_pipeline = DebugPipeline::new(gpu, "me-render-wire-pipe", wgpu::RenderPipelineDescriptor {
+            label: None,
             layout: Some(&pbr_pl),
             vertex: wgpu::VertexState {
                 module: &pbr_shader,
@@ -321,9 +322,9 @@ impl SharedPipelines {
             bind_group_layouts: &[Some(&ssao_bgl)],
             immediate_size: 0,
         });
-        let make_fullscreen_pipe = |label: &str, layout: &wgpu::PipelineLayout, entry: &str, format: wgpu::TextureFormat, blend: Option<wgpu::BlendState>| {
-            gpu.device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
-                label: Some(label),
+        let make_fullscreen_pipe = |label: &'static str, layout: &wgpu::PipelineLayout, entry: &str, format: wgpu::TextureFormat, blend: Option<wgpu::BlendState>| {
+            DebugPipeline::new(gpu, label, wgpu::RenderPipelineDescriptor {
+                label: None,
                 layout: Some(layout),
                 vertex: wgpu::VertexState {
                     module: &post_shader,
@@ -368,8 +369,8 @@ impl SharedPipelines {
             bind_group_layouts: &[Some(&tonemap_bgl)],
             immediate_size: 0,
         });
-        let tonemap_pipeline = gpu.device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
-            label: Some("me-render-tm-pipe"),
+        let tonemap_pipeline = DebugPipeline::new(gpu, "me-render-tm-pipe", wgpu::RenderPipelineDescriptor {
+            label: None,
             layout: Some(&tm_pl),
             vertex: wgpu::VertexState {
                 module: &tm_shader,

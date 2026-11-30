@@ -1,0 +1,203 @@
+use super::*;
+use crate::{EditorOverlayRenderer, ExtractedDirLight, ExtractedPointLight, ExtractedScene, FrameTarget, OverlayDrawDesc, SceneRenderer};
+use me_base::{Mat4, Vec3};
+use me_gpu::{GpuDeviceConfig, OffscreenCaptureTarget};
+
+const SIZE: [u32; 2] = [96, 64];
+
+#[derive(Default)]
+struct Trace<'a> {
+    limit: Option<usize>,
+    submits: Vec<&'static str>,
+    passes: Vec<(String, Option<String>)>,
+    events: Vec<DebugEvent>,
+    preview: Option<&'a OffscreenCaptureTarget>,
+}
+
+impl FrameDebug3d for Trace<'_> {
+    fn stopped(&self) -> bool {
+        self.limit.is_some_and(|limit| self.events.len() > limit)
+    }
+
+    fn graph_compiled(&mut self, culled_passes: usize) {
+        assert_eq!(culled_passes, 0);
+    }
+
+    fn begin_submit(&mut self, label: &'static str) {
+        self.submits.push(label);
+    }
+
+    fn begin_pass(&mut self, pass: &DebugPass<'_>) -> Option<wgpu::RenderPassTimestampWrites<'_>> {
+        self.passes.push((pass.label.to_owned(), pass.graph.map(|node| node.name.to_owned())));
+        if let Some(node) = pass.graph {
+            for &id in node.reads.iter().chain(node.writes) {
+                let info = node.resource(id).unwrap();
+                assert!(info.label.is_some());
+                assert_eq!(info.physical_slot.is_none(), info.external);
+            }
+        }
+        if pass.label.starts_with("shadow_local_pass") {
+            assert_eq!(pass.depth.as_ref().unwrap().array_layer, Some(0));
+        }
+        if pass.label.starts_with("bloom_up") || pass.label.contains("overlay") {
+            assert_eq!(pass.color.as_ref().unwrap().ops.load, wgpu::LoadOp::Load);
+        }
+        None
+    }
+
+    fn event(&mut self, event: DebugEvent) {
+        assert!(!self.stopped());
+        assert!(event.cpu_encode_us.is_finite());
+        self.events.push(event);
+    }
+
+    fn end_pass(&mut self, gpu: &GpuDevice, encoder: &mut wgpu::CommandEncoder, pass: &DebugPass<'_>) {
+        if let Some(preview) = self.preview.filter(|_| self.stopped()) {
+            let (view, is_depth) = if let Some(color) = &pass.color {
+                assert!(color.can_sample());
+                (color.view, false)
+            } else {
+                let depth = pass.depth.as_ref().unwrap();
+                assert!(depth.can_sample());
+                assert_eq!(depth.format(), wgpu::TextureFormat::Depth32Float);
+                (depth.view, true)
+            };
+            sample_attachment(gpu, encoder, view, &preview.view, is_depth);
+        }
+    }
+
+    fn end_submit(&mut self, _: &mut wgpu::CommandEncoder) {}
+}
+
+// Small GPU probe, using the exact view handed off at the end of the truncated pass.
+fn sample_attachment(gpu: &GpuDevice, enc: &mut wgpu::CommandEncoder, src: &wgpu::TextureView, dst: &wgpu::TextureView, depth: bool) {
+    let (texture_type, value) = if depth { ("texture_depth_2d", "vec4f(vec3f(sample), 1.0)") }
+        else { ("texture_2d<f32>", "sample") };
+    let shader = gpu.device.create_shader_module(wgpu::ShaderModuleDescriptor {
+        label: Some("frame-debugger-test-sample"),
+        source: wgpu::ShaderSource::Wgsl(format!(r#"
+            @group(0) @binding(0) var source: {texture_type};
+            @vertex fn vs(@builtin(vertex_index) i: u32) -> @builtin(position) vec4f {{
+                return vec4f(vec2f(f32((i << 1u) & 2u), f32(i & 2u)) * 2.0 - 1.0, 0.0, 1.0);
+            }}
+            @fragment fn fs(@builtin(position) p: vec4f) -> @location(0) vec4f {{
+                let px = vec2i(p.xy * vec2f(textureDimensions(source)) / vec2f({w}.0, {h}.0));
+                let sample = textureLoad(source, px, 0);
+                return {value};
+            }}
+        "#, w = SIZE[0], h = SIZE[1]).into()),
+    });
+    let pipeline = gpu.device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
+        label: None,
+        layout: None,
+        vertex: wgpu::VertexState { module: &shader, entry_point: Some("vs"), compilation_options: Default::default(), buffers: &[] },
+        fragment: Some(wgpu::FragmentState {
+            module: &shader, entry_point: Some("fs"), compilation_options: Default::default(),
+            targets: &[Some(wgpu::TextureFormat::Rgba8UnormSrgb.into())],
+        }),
+        primitive: Default::default(), depth_stencil: None, multisample: Default::default(), multiview_mask: None, cache: None,
+    });
+    let group = gpu.device.create_bind_group(&wgpu::BindGroupDescriptor {
+        label: None, layout: &pipeline.get_bind_group_layout(0),
+        entries: &[wgpu::BindGroupEntry { binding: 0, resource: wgpu::BindingResource::TextureView(src) }],
+    });
+    let mut pass = enc.begin_render_pass(&wgpu::RenderPassDescriptor {
+        color_attachments: &[Some(wgpu::RenderPassColorAttachment {
+            view: dst, depth_slice: None, resolve_target: None,
+            ops: wgpu::Operations { load: wgpu::LoadOp::Clear(wgpu::Color::BLACK), store: wgpu::StoreOp::Store },
+        })],
+        ..Default::default()
+    });
+    pass.set_pipeline(&pipeline);
+    pass.set_bind_group(0, &group, &[]);
+    pass.draw(0..3, 0..1);
+}
+
+#[test]
+fn frame_debug_3d_truncates_live_gpu_passes_and_preserves_final_color() {
+    let gpu = GpuDevice::new_headless(GpuDeviceConfig::default()).expect("headless device");
+    let target = OffscreenCaptureTarget::new(&gpu, SIZE[0], SIZE[1]);
+    let preview = OffscreenCaptureTarget::new(&gpu, SIZE[0], SIZE[1]);
+    let mut renderer = SceneRenderer::new(gpu.clone(), target.format);
+    let frame_target = || FrameTarget { color: &target.view, depth: None, size: SIZE, format: target.format };
+    let mut scene = ExtractedScene::material_preview(None, SIZE[0] as f32 / SIZE[1] as f32);
+    scene.pipeline.additional_light_shadows = true;
+    scene.dir_light = Some(ExtractedDirLight { direction: Vec3::new(-0.5, -1.0, -0.5).normalize(), color: Vec3::ONE, intensity: 3.0 });
+    scene.point_lights.push(ExtractedPointLight { position: Vec3::new(0.0, 3.0, 0.0), range: 10.0, color: Vec3::ONE, intensity: 6.0 });
+    let mut transparent = scene.draws[0];
+    transparent.render_flags[3] = 1.0;
+    transparent.base_color[3] = 0.5;
+    scene.draws.insert(0, transparent);
+    let mut opaque = scene.draws[1];
+    opaque.model = Mat4::from_translation(Vec3::new(0.45, 0.0, 0.0)) * opaque.model;
+    scene.draws.push(opaque);
+    let mut world = me_ecs::World::new();
+    for draw in &mut scene.draws {
+        draw.entity = world.spawn_empty().id();
+    }
+    scene.debug_mode = crate::DebugViewMode::ShadedWireframe;
+
+    renderer.render_urp_with_debug(&scene, frame_target(), None);
+    let live = target.readback_rgba8(&gpu).unwrap();
+    let mut full = Trace::default();
+    renderer.render_urp_with_debug(&scene, frame_target(), Some(&mut full));
+    assert_eq!(full.submits, ["me-render-frame-encoder"]);
+    let mut nodes: Vec<_> = full.passes.iter().filter_map(|(_, graph)| graph.as_deref()).collect();
+    nodes.dedup();
+    assert_eq!(nodes, ["shadow_csm", "forward_pbr", "ssao_half", "ssao_blur", "bloom_5mip_kawase", "tonemap_agx", "resolve_cas_fxaa"]);
+    let bloom: Vec<_> = full.passes.iter().filter(|(_, graph)| graph.as_deref() == Some("bloom_5mip_kawase")).map(|(label, _)| label.as_str()).collect();
+    assert_eq!(bloom, ["bloom_prefilter", "bloom_down1", "bloom_down2", "bloom_down3", "bloom_down4", "bloom_up3", "bloom_up2", "bloom_up1", "bloom_up0"]);
+    let first_opaque = full.events.iter().position(|event| event.stage == "pbr_opaque").unwrap();
+    assert_eq!(first_opaque, 4);
+    let first_mesh = full.events[first_opaque].mesh.unwrap();
+    assert_eq!(first_mesh.obj_idx, 1);
+    assert_eq!(first_mesh.entity, scene.draws[1].entity);
+    assert!(full.events[first_opaque].pipeline.unwrap().depth_write);
+    assert_eq!(full.events[first_opaque + 2].stage, "pbr_transparent");
+    assert_eq!(full.events[first_opaque + 2].mesh.unwrap().obj_idx, 0);
+    assert_eq!(full.events[first_opaque + 2].pipeline.unwrap().blend, Some(wgpu::BlendState::ALPHA_BLENDING));
+    assert_eq!(full.events[first_opaque + 3].stage, "wireframe");
+    let bloom_step = full.events.iter().position(|event| event.source_label == "bloom_down2").unwrap();
+    let final_step = full.events.len() - 1;
+    for (step, last_pass) in [(1, "shadow_csm_pass"), (3, "shadow_local_pass[0]"), (first_opaque, "forward_pbr_pass"),
+        (bloom_step, "bloom_down2"), (final_step, "resolve_cas_fxaa_pass")] {
+        let mut trace = Trace { limit: Some(step), preview: Some(&preview), ..Default::default() };
+        renderer.render_urp_with_debug(&scene, frame_target(), Some(&mut trace));
+        assert_eq!(trace.events.len(), step + 1);
+        assert_eq!(trace.passes.last().unwrap().0, last_pass);
+        let pixels = preview.readback_rgba8(&gpu).unwrap();
+        if step == 1 {
+            assert!(pixels.chunks_exact(4).any(|pixel| pixel[0] < 255));
+        }
+        if step == first_opaque {
+            assert!(pixels.chunks_exact(4).any(|pixel| pixel[0] > 0));
+        }
+        if step == final_step {
+            assert_eq!(live.iter().zip(&pixels).map(|(a, b)| a.abs_diff(*b)).max(), Some(0));
+        }
+    }
+
+    let overlay = EditorOverlayRenderer::new(&gpu, target.format);
+    let desc = OverlayDrawDesc { selection_model: Some(Mat4::IDENTITY), ..Default::default() };
+    let mut trace = Trace { limit: Some(0), ..Default::default() };
+    overlay.render_desc_with_debug(&gpu, &target.view, None, scene.camera.proj * scene.camera.view, desc, 2, 0, false, &mut trace);
+    assert!(trace.passes.is_empty());
+    overlay.render_desc_with_debug(&gpu, &target.view, None, scene.camera.proj * scene.camera.view, desc, 0, 0, false, &mut trace);
+    assert_eq!(trace.events.len(), 1);
+    assert_eq!(trace.events[0].source_label, "grid");
+    assert_eq!(trace.passes.len(), 1);
+    renderer.render_urp_with_debug(&scene, frame_target(), Some(&mut trace));
+    assert_eq!(trace.submits, ["me-render-overlay-enc"]);
+    assert!(!capture_editor_overlay(2, 2, false));
+    assert!(capture_editor_overlay(2, 2, true));
+    assert!(!capture_editor_overlay(1, 1, true));
+
+    scene.draws.clear();
+    scene.point_lights.clear();
+    let mut empty = Trace { limit: Some(1), ..Default::default() };
+    renderer.render_urp_with_debug(&scene, frame_target(), Some(&mut empty));
+    assert_eq!(empty.passes.last().unwrap().0, "forward_pbr_pass");
+    assert_eq!(empty.events.len(), 2);
+    assert!(empty.events.iter().all(|event| matches!(event.kind, DebugEventKind::ClearPass)));
+    eprintln!("Frame Debugger GPU probe: {} nodes, {} bloom passes, {} events, final max-channel delta 0", nodes.len(), bloom.len(), full.events.len());
+}
