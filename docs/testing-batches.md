@@ -3875,3 +3875,39 @@ git diff --cached --check
 ```
 
 验收命令、候选提交与程序 SHA-256、逐项状态和离屏比较摘要见 [本地回执](../tmp/docs-artifacts/task_94564d50-receipt.json)。当前在批次 13 队列保留两项风险，由 `task_0c5f8002` 在独立 Windows 桌面复验 JU-06 的物理鼠标连续圆弧与 Shift 吸附、JU-07 的 Alt+Tab 失焦取消，检查捕获释放、初值、脏标与撤销栈。
+
+### 2D 关节配置与 Scene 锚点编辑界面走查回执（`task_0c5f8002`）
+
+以固定候选 `8727670`（`87276702b85b1acd8be4a00ea324f10b3d2b8257`）及获批规格 `6ed2d0f`（[physics-2d-joints.md](designs/physics-2d-joints.md)、[physics-2d-joints-ue.md](designs/physics-2d-joints-ue.md)）为基准执行实现后走查：
+
+- **候选一致性与构建指纹**：核实 `git diff --name-status 8727670..HEAD -- crates assets scripts docs/designs/physics-2d-joints.md docs/designs/physics-2d-joints-ue.md` 差异为 **`0`**；本地 Release 二进制与候选实测指纹逐字节一致（`AMD Radeon RX 6800 XT` / `Vulkan`）：
+  - `target/release/me-editor.exe` SHA-256：`04a3b3ca7bcfffd8f1f4a96781b06ea473856ff026731307ae13c075bd1ff942`
+  - `target/release/me-player.exe` SHA-256：`ab01948097993296ffe9b2d3af0e7c98ed55c61ef9a564c1f981792ce6008ff0`
+- **后台证据复用与无窗口复核命令**：复用同候选后台回执 `tmp/docs-artifacts/task_94564d50-receipt.json`（5 包 `319` 单测通过、4 组双端同分辨率 RGBA 与状态比对、`F30` 补查及旧 `physics-2d-mvp` 回归），并以同哈希 `me-editor.exe` 执行无窗口复核 `target/release/me-editor.exe --nographics --verify-physics-2d-joints <out>`（退出码 `0`，`12/12` 项后台断言全绿），生成精简走查回执 `tmp/docs-artifacts/testing-batches/physics-2d-joints/task_0c5f8002-receipt.json`（临时抓帧与往返工程目录已当场回收）。
+- **`JU-01 ~ JU-12` 逐项走查矩阵（区分后台无窗口证据与原生会话状态）**：
+
+| 编号 | 复现步骤与 `6ed2d0f` UE 预期 | 后台无窗口实测结果（候选 `8727670`） | 原生会话状态与证据锚点 |
+| --- | --- | --- | --- |
+| `JU-01` | 核查 `physics_2d/joints*.rs` 与 `headless_canvas/physics_joints*` 行数预算；在 `Scene 2D`（`view_id=0`）、`Scene 3D`（`scene_is_2d=false`）、`Game`（`view_id=2`）与 `me-player`（`view_id=1`）检查关节叠层隔离与 `corner_radius==0.0`。 | **通过**。单文件最高 `368` 行（`< 600` 行）；所有连线、扇区、指针与手柄 `Overlay::rect` 均保持 `corner_radius=0.0` 且装饰节点穿透；仅 `Scene 2D` 绘制 Gizmo，`Scene 3D`、`Game` 与 `me-player` 零叠层泄漏。 | 无需额外原生会话 · `joints_gizmo.rs` · `task_0c5f8002-receipt.json` |
+| `JU-02` | 在无刚体实体通过顶栏 `Component > Physics 2D` 与 `Add Component > Physics 2D` 点击 `P2Add_FixedJoint2D` / `P2Add_HingeJoint2D`，复查重复添加置灰与单步 `Ctrl+Z / Ctrl+Y`。 | **通过**。缺省 `RigidBody2D` 时单笔 `edit_components` 事务同步补挂 `RigidBody2D::Dynamic` 与默认关节；同实体已挂载时显示 `"Already added"` 置灰（点击 `0` 事务）；单次 `Ctrl+Z / Ctrl+Y` 同步撤回与恢复两组件。 | 无需额外原生会话 · `joints.rs` · `joints_tests.rs` |
+| `JU-03` | 打开 `P2FixedConnectedBodyPick` / `P2HingeConnectedBodyPick` 搜索弹窗（`P2ConnectedBodySearch` 过滤、排除自身、`P2ConnectedBodyNone` 清空），并从 Hierarchy 拖入合法刚体实体、自身实体与无刚体实体。 | **通过**。搜索大小写不敏感且自动排除宿主自身；合法刚体拖入高亮 `SOLID`（`#57E389`）并在自动锚点开启时对齐连接锚点；自身或无刚体实体拖入显 `pk::ERR` 红框与原因且 `0` 事务拒绝写入。 | 无需额外原生会话 · `joints_picker.rs` · `joints_form.rs` |
+| `JU-04` | 切换 `Auto Configure Connected Anchor`，手动编辑 `Anchor A / B` 并点击 `P2FixedSnapBtn` / `P2HingeSnapBtn`，在父节点有符号镜像缩放 `[-2.0, 1.5, 1.0]` 下比对 Gizmo 与求解器世界锚点。 | **通过**。自动态将 `Anchor B` 设为只读并随位姿实时重算；手动态点击 `Snap` 单笔将 `local_anchor_b` 对齐至 `world_anchor_a`；镜像缩放下 Gizmo 世界锚点与 Rapier 求解锚点最大误差 `<= 1e-5`。 | 无需额外原生会话 · `joints.rs` · `authoring.rs` |
+| `JU-05` | 在 `Scene 2D` 点选并拖拽 `P2Handle_{Fixed\|Hinge}Anchor{A\|B}_{bits}`（`12×12 px` 命中盒、`8×8 px` 青色十字框／琥珀菱形），在两世界锚点间距 `> 1e-3` 时检查错位虚线。 | **通过**。锚点手柄命中优先级高于实体框选；拖拽实时回写局部锚点；世界锚点错位 `> 1e-3` 时 `scene_view::joint_gap` 绘制 `1.5 px` `pk::WARN` 琥珀虚线，`Snap` 对齐后当帧消失。 | 无需额外原生会话 · `joints_gizmo.rs` · `joints_tests.rs` |
+| `JU-06` | 选中开启 `Use Limits` 的 `#21 PendulumArm`，检查 `36.0 px` 右手系逆时针扇区（`[-60°, 0°]` 落右下第四象限）、跨象限连续角增量、`Shift` `15°` 吸附与 `scene_view::joint_angle_value` 浮动读数。 | **后台通过**。`direction=(cos,-sin)` 扇区与 `F90` `-60.000°` 止挡方向一致；控制器多点回放确认 `drag.angle += delta` 连续跨象限追踪、`Shift` 下 `15.0°` 整步吸附及 `{Min\|Max}: {angle:.1}°` 读数同步。 | **原生待测（`DESK-JU-06`）** · 见下方阻塞与恢复条件 · `joints_gizmo.rs` |
+| `JU-07` | 在干净与预脏场景拖拽 `Scene 2D` 锚点／角限手柄期间，分别触发 `Escape`、`Ctrl+Z`、进 `Play` 与 `handle_window_focus_lost` 取消，以及正常 `PointerUp` 松手提交后执行 `Ctrl+Z / Ctrl+Y`。 | **后台通过**。四条取消路径均调用 `joints_gizmo::finish(..., false)` 清空 `joint_drag`（释放捕获）、回滚 `drag.before`、保持 `scene_dirty` 原值且撤销栈 `+0`；`PointerUp` 精确合并为 **`1` 笔**事务并支持单步撤销／重做。 | **原生待测（`DESK-JU-07`）** · 见下方阻塞与恢复条件 · `controls/window.rs` |
+| `JU-08` | 逐项触发 8 类失效／告警态（宿主缺刚体、连接目标删除 `Missing(40)`、目标缺刚体、自连、祖先非均匀／零缩放、双非动态刚体、`Lower > Upper` 角限颠倒、马达 `Max Torque == 0`）并执行恢复按钮与 `Ctrl+Z`。 | **通过**。8 类横幅文案与语义色完整命中；`P2JointAddHostBody`、`P2JointAddBodyToTarget`、`ClearBinding`、`P2HingeSwapLimits` 均为单笔事务；删除目标 `#40` 保留 `Missing(40)`，按 `Ctrl+Z` 自动重绑回 `Entity { stable_id: 40 }`。 | 无需额外原生会话 · `joints_form.rs` · `joints_tests.rs` |
+| `JU-09` | 运行 `Main.mscene.ron` 验证沉睡刚体（`#31/#41` `F60` 沉睡）在 `F61` 断连同帧唤醒、`F31` 动态销毁支点降级与单次诊断，以及 `collide_connected` 运行期 `true -> false` 补发 `CollisionExit`。 | **通过**。`F61` 两刚体同帧唤醒下落（`vy = -0.1635`）；`F31` 活跃关节由 `4` 减至 `2` 且 `JointConnectedBodyMissing` 仅输出 `1` 次；传感器计 `Enter=1`，交叠态关闭关节碰撞在下一子步精确补发 `Exit=1`。 | 无需额外原生会话 · `runtime.rs` · `task_0c5f8002-receipt.json` |
+| `JU-10` | 在 `1600×900`（栏宽 `352 px`）、`1024×720`（`225 px`）与 `880×640`（窄栏 `200 px`）检查 14 项关节控件几何与命中，并在数值输入框聚焦时注入 `W / E / R / Delete / Backspace`。 | **通过**。三档各 `14/14` 控件零重叠零裁切；`200 px` 窄栏下 `AX/AY` 纵向堆叠（宽 `>= 150 px`）；数值框聚焦编辑期间 `W/E/R/Delete` 被工具切换与实体删除链路完全屏蔽。 | 无需额外原生会话 · `authoring.rs::narrow` · `task_0c5f8002-receipt.json` |
+| `JU-11` | 在干净（`dirty=false`）与预脏（`dirty=true, history=[1,0]`）两态执行 `Play -> Pause -> Step -> Stop`，核对运行期关节遥测与 `Stop` 快照还原。 | **通过**。`Pause` 冻结物理步、`Step` 推进 `1` 固定步，Inspector 展示 `Current Angle / Speed / Reaction` 只读遥测；`Stop` 后活跃关节归 `0`、作者值 `100%` 还原，干净／预脏脏标与撤销栈原样保留。 | 无需额外原生会话 · `authoring.rs` · `task_0c5f8002-receipt.json` |
+| `JU-12` | 校验 `Main`／`BrokenRef` 的 RON、`MSCENE19` 与 `.meta` 字节往返，回读 `v6 / v7 / v18` 冻结归档，并在 `Main` `F0(720p)`、`F90(720p/768p)`、`BrokenRef` `F60(720p)` 及 `F30` 比对双端输出。 | **通过**。归档往返与侧车字节全等；4 组 Editor／Player 同分辨率离屏帧差异像素均为 **`0`**、世界坐标与角度最大差均为 **`0`**，`F30` 位姿差 **`0`**；旧 `physics-2d-mvp` 双端回归退出 `0`。 | 无需额外原生会话 · `archive.rs` · `task_94564d50-receipt.json` |
+
+- **独立 Windows 会话原生待测项单列登记**（当前宿主经会话核查仅存在单一共用活动控制台会话 `Session 1`：`>administrator console 1 Active`，无独立交互式 Windows 会话；遵循严禁抢占用户活动桌面焦点与严禁伪造物理硬件结果原则，以下两项继续保留为待测）：
+  1. **`DESK-JU-06`（对应 `JU-06` 物理鼠标连续圆弧与 `Shift` `15°` 吸附）— 状态：`保留为待测`**
+     - **后台已验证不变量**：`joints_gizmo.rs` 的 `36.0 px` 右手系逆时针扇区、多采样点跨象限连续角累加（`drag.angle += delta`）、`Shift` 键 `(angle / 15.0).round() * 15.0` 整步吸附及 `scene_view::joint_angle_value` 读数已在无窗口控制器与单测中验证通过。
+     - **具体阻塞原因**：当前机器仅有单一共用活动桌面 `Session 1`，拉起前台可见 Win32 Editor 窗口并移动系统物理鼠标光标会直接抢占用户当前鼠标与前台焦点。
+     - **恢复条件与复验操作**：当具备不干扰用户前台的独立交互式 Windows 桌面会话且存在匹配候选构建 `target/release/me-editor.exe`（SHA-256 `04a3b3ca7bcfffd8f1f4a96781b06ea473856ff026731307ae13c075bd1ff942`）时，打开 `assets/physics-2d-joints/scenes/Main.mscene.ron`，在 `Scene 2D` 选中 `#21 PendulumArm`，用物理鼠标按住 `P2Handle_HingeLimitMin / Max` 跨象限连续画弧并在途中按下／松开 `Shift`，确认连续圆弧无跳变、`15.0°` 吸附刻度准确、松手仅产生 `1` 笔撤销事务。
+  2. **`DESK-JU-07`（对应 `JU-07` 原生 `Alt+Tab` 窗口失焦取消）— 状态：`保留为待测`**
+     - **后台已验证不变量**：`crates/me-editor/src/controls/window.rs` 的 `handle_window_focus_lost` 已直连 `joints_gizmo::finish(state, app, false)`；无窗口控制器与单测已验证失焦、`Escape`、`Ctrl+Z` 与进 `Play` 均当帧释放捕获（`state.physics_ui.joint_drag == None`）、还原拖拽前快照 `drag.before`、保持干净／预脏 `scene_dirty` 不变且撤销栈增长为 `0`。
+     - **具体阻塞原因**：当前机器仅有单一共用活动桌面 `Session 1`，触发真实 Win32 `Alt+Tab` 跨顶层窗口焦点切换（`WM_KILLFOCUS`）会打断用户当前前台活动窗口。
+     - **恢复条件与复验操作**：当具备独立交互式 Windows 桌面会话与匹配候选构建 `target/release/me-editor.exe`（SHA-256 `04a3b3ca7bcfffd8f1f4a96781b06ea473856ff026731307ae13c075bd1ff942`）时，分别在干净场景与预脏场景按住拖拽 `Scene 2D` 关节锚点或铰链角限手柄不松手，按下物理 `Alt+Tab` 切换至另一窗口后再切回 Editor，核实手柄捕获已释放、锚点／角限已回到拖拽前初值、`scene_dirty` 未被误改且撤销栈无新增记录。
+- **批次计数说明**：本条挂接批次 13 条目 `task_94564d50`（固定候选 `8727670`），属实现后界面与交互走查回执，不增加功能测试批次计数（批次 13 保持 **2/3**）。
