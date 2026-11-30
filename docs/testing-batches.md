@@ -2906,3 +2906,10 @@ npm.cmd run check:asset-meta
 - 快速检查覆盖 FN-02 至 FN-06、FN-12 和 FN-13 的作者侧行为。四组定向断言覆盖五种模式保留隐藏字段、三通道拾取与拒绝反馈、拖色合为一笔撤销、删除／Undo／Redo 重连、200 px 槽位与准星矩形、三档窗口工具栏和 Scene／Game 树隔离。另有四组既有 Canvas 控件回归通过。
 - 隔离校验命令为 `cargo check --locked -p me-editor --message-format=short`、`cargo test --offline --locked -q -p me-editor canvas_nav_ -- --test-threads=1` 和同一命令使用筛选 `canvas_control_editor`。编译和定向断言以共用焦点运行时 `0dcaf69` 为基线，Scene 预览复用正式的裁剪矩形接口及方向几何。
 - 已提交，待集成验证。合入 Canvas 场景与输入前置、共用焦点运行时和 Editor 宿主后，执行 `me-editor --nographics --verify-canvas-focus <dir>` 并按 UE 规格核对 FN-02 至 FN-06、FN-12 和 FN-13。实机视觉复核关注旋转、裁剪与跨画布箭头位置，以及 Play／Stop 后撤销栈和作者配置恢复。
+
+## Editor Game 焦点、输入消费与生命周期（`subtask_ea05ddfa`）
+
+- 路径为 `crates/me-editor/src/{game_nav_bridge,game_input,keyboard,controls,main,scene_ops,viewport_tabs,frame_debugger_actions,frame_debugger_input}.rs`、`game_input/text.rs` 及其定向测试、`headless_canvas/{modes_game,narrow}.rs` 和 `crates/me-ui-bridge/src/canvas_nav_input.rs` 的播控文本会话入口。验证以含场景、设备、共用运行时及 Inspector 配套的 `bd8f7ec` 为基线。
+- `cargo check --locked -p me-editor --message-format=short`、`git diff --check` 与 `python scripts/check-arch.py` 通过。架构门禁检查 22 个 crate，记录 14 项既有文件长度软告警。 `cargo test --locked -p me-editor -q game_ -- --test-threads=1` 通过 11 项，`frame_debugger_actions` 筛选通过 3 项，合计 14 项通过、0 项失败。
+- 合成断言覆盖键鼠／手柄确认与业务边沿隔离、滚轮命中和拖拽、三级 Escape、Shift+Space 与播控／面板快捷键、中文 Commit 单次注入、IME 交接和 100%／150%／200% DPI 黑边换算、冻结状态和固定步长 Step、窗口失焦、Play／Stop 恢复，以及捕获框令牌和 Stats 行布局。保留现有 Editor 离屏验证入口，合成设备可经 `EditorState::flush_game_input_frame` 进入正式 Game 帧。
+- 已实现，随焦点导航主任务进入集成批次。运行 `me-editor --nographics --verify-canvas-focus <dir>`，复核双夹具逐步真值、FN-01～FN-14 和双端像素。原生桌面另测 Xbox／DualSense 极性及双节点去重、USB／蓝牙断连、漂移及双手柄、Windows 系统 IME 候选窗与 DPI、组合期硬件按键和 Alt+Tab／跨面板交接。主要待确认风险是原生事件排序、设备边沿和高 DPI 候选窗定位。本子项未生成截图或离屏回执。

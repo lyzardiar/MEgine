@@ -7,7 +7,7 @@ use crate::state::{EditorState, FocusPanel};
 use me_app::App;
 use me_base::Vec2;
 use me_ecs::bevy_ecs;
-use me_platform::{InputState, KeyCode, MouseButton};
+use me_platform::{GamepadId, GamepadState, InputState, KeyCode, Modifiers, MouseButton};
 use me_ui::pointer::PointerAction;
 use me_ui::{UiRect, UiTree};
 use me_ui_bridge::{CanvasPointerEvent, CanvasPointerSample, CanvasRuntime, CanvasView, CanvasViewport, CanvasWheelDelta, CanvasWheelSample, MOUSE_POINTER_ID};
@@ -15,7 +15,7 @@ use winit::event::MouseScrollDelta;
 
 /// Input exposed to game systems during the simulation tick.
 #[derive(me_ecs::Resource, Default)]
-pub(crate) struct GameInputState(pub InputState);
+pub(crate) struct GameInputState(pub InputState, pub Vec<(GamepadId, GamepadState)>);
 
 #[derive(Clone, Copy, me_ecs::Resource)]
 pub(crate) struct GameViewportMetrics {
@@ -27,11 +27,26 @@ pub(crate) fn game_viewport_metrics(world: &me_ecs::World) -> GameViewportMetric
     world.get_resource::<GameViewportMetrics>().copied().unwrap_or(GameViewportMetrics { texture_limit: 4096, dpi_scale: 1.0 })
 }
 
+pub(crate) fn game_view_hit(tree: &UiTree, cursor: [f32; 2]) -> bool {
+    match hover_name(tree, cursor[0], cursor[1]).as_str() {
+        "game_view" => true,
+        "GameStatsOverlay" => find_named_rect(tree, "game_view").is_some_and(|slot| me_ui::rect_layout::contains_pixel(slot, cursor)),
+        _ => false,
+    }
+}
+
 #[derive(Default)]
 pub(crate) struct GameInput {
     pub captured: bool,
     pub platform: InputState,
     pub pointer: Vec<(PointerAction, Option<[f32; 2]>, UiRect)>,
+    pub(crate) gamepads: Vec<(GamepadId, GamepadState)>,
+    pub(crate) key_presses: Vec<KeyCode>,
+    pub(crate) key_modifiers: Option<Modifiers>,
+    pub(crate) typed_samples: Vec<(Option<KeyCode>, std::ops::Range<usize>)>,
+    pub(crate) held_keys: std::collections::HashSet<winit::keyboard::KeyCode>,
+    pub(crate) frozen: bool,
+    pub(crate) hide_left_release: bool,
     sequence: u64,
     text: text::GameTextInput,
     pub last_hit: Option<me_ecs::Entity>,
@@ -45,22 +60,30 @@ impl GameInput {
 }
 
 impl EditorState {
-    fn game_input_active(&self) -> bool { self.is_playing && !self.is_paused && !self.tools.frame_dbg.frozen(2) }
-
-    pub(crate) fn flush_game_input(&mut self, app: &mut App) {
-        self.flush_game_text(app, None);
-        app.world.resource_mut::<GameInputState>().0 = self.game_input.platform.clone();
-        self.game_input.platform.begin_frame();
-        self.flush_game_pointer(app);
-    }
-
     pub(crate) fn flush_game_pointer(&mut self, app: &mut App) {
+        self.sync_game_lifecycle(app);
         for (action, position, slot) in std::mem::take(&mut self.game_input.pointer) {
             if action == PointerAction::Cancel {
                 app.world.resource_scope(|world, mut canvas: me_ecs::Mut<CanvasRuntime>| canvas.focus_lost(world));
+                *app.world.resource_mut::<GameInputState>() = GameInputState::default();
                 self.game_input.last_hit = None;
-            } else {
-                self.route_game_pointer(app, slot, position, action);
+            } else if self.game_live() {
+                let event = self.route_game_pointer(app, slot, position, action);
+                if !self.game_captured() { continue; }
+                let input = &mut self.game_input;
+                if let Some(position) = position {
+                    let cursor = Vec2::from_array(position) - Vec2::new(slot.x, slot.y);
+                    if !event.consumed { input.platform.cursor_delta += cursor - input.platform.cursor_position; }
+                    input.platform.cursor_position = cursor;
+                }
+                match action {
+                    PointerAction::Press(MouseButton::Left) if !event.consumed => input.platform.set_mouse_button(MouseButton::Left, true),
+                    PointerAction::Release(MouseButton::Left) if input.platform.is_mouse_down(MouseButton::Left) => {
+                        input.hide_left_release = event.consumed;
+                        input.platform.set_mouse_button(MouseButton::Left, false);
+                    }
+                    _ => {}
+                }
             }
         }
         self.log_canvas_diagnostics(app);
@@ -116,39 +139,33 @@ impl EditorState {
     pub(crate) fn release_game_input(&mut self) {
         self.game_input.captured = false;
         self.game_input.platform = InputState::default();
-        self.game_input.text.clear_pending();
+        self.game_input.clear_pending_text();
+        self.game_input.key_presses.clear();
+        self.game_input.key_modifiers = None;
+        self.game_input.typed_samples.clear();
+        self.game_input.gamepads.clear();
+        self.game_input.hide_left_release = false;
         self.game_input.pointer.clear();
         self.game_input.pointer.push((PointerAction::Cancel, None, UiRect::default()));
     }
 
     pub(crate) fn game_pointer(&mut self, tree: &UiTree, cursor: [f32; 2], action: PointerAction) -> bool {
-        if !self.game_input_active() {
-            return false;
-        }
-        let inside = hover_name(tree, cursor[0], cursor[1]) == "game_view";
-        if matches!(action, PointerAction::Press(_)) && !inside && self.game_input.captured {
-            self.release_game_input();
-            return false;
-        }
+        let inside = game_view_hit(tree, cursor);
+        if !self.game_live() || !self.game_input.window_accepts_input() { return false; }
         if inside && action == PointerAction::Press(MouseButton::Left) {
             self.game_input.captured = true;
             self.focus_panel = FocusPanel::Game;
         }
-        let captured = self.game_input.captured;
+        let captured = self.game_captured();
         if !captured && (action != PointerAction::Move || !inside && self.game_input.last_hit.is_none()) { return false; }
         let Some(slot) = find_named_rect(tree, "game_view") else {
             self.release_game_input();
             return false;
         };
         let position = (inside || !me_ui::rect_layout::contains_pixel(slot, cursor)).then_some(cursor);
-        if captured && let Some(position) = position {
-            let cursor = Vec2::from_array(position) - Vec2::new(slot.x, slot.y);
-            self.game_input.platform.cursor_delta += cursor - self.game_input.platform.cursor_position;
-            self.game_input.platform.cursor_position = cursor;
-        }
         match action {
-            PointerAction::Press(button) => self.game_input.platform.set_mouse_button(button, true),
-            PointerAction::Release(button) => self.game_input.platform.set_mouse_button(button, false),
+            PointerAction::Press(button) if captured && button != MouseButton::Left => self.game_input.platform.set_mouse_button(button, true),
+            PointerAction::Release(button) if captured && button != MouseButton::Left => self.game_input.platform.set_mouse_button(button, false),
             _ => {}
         }
         if matches!(action, PointerAction::Move | PointerAction::Press(MouseButton::Left) | PointerAction::Release(MouseButton::Left)) {
@@ -158,20 +175,22 @@ impl EditorState {
     }
 
     pub(crate) fn game_cursor_icon(&self, app: &App) -> Option<winit::window::CursorIcon> {
-        (self.game_input_active() && self.game_input.last_hit.is_some() && app.world.resource::<CanvasRuntime>().hovered_input(&app.world).is_some())
+        (self.game_live() && self.game_input.last_hit.is_some() && app.world.resource::<CanvasRuntime>().hovered_input(&app.world).is_some())
             .then_some(winit::window::CursorIcon::Text)
     }
 
     pub(crate) fn game_pointer_left(&mut self, app: &mut App) {
         if self.game_input.last_hit.is_none() && !self.game_input.captured { return; }
         self.flush_game_pointer(app);
+        if !self.game_live() { return; }
         let sample = CanvasPointerSample { pointer_id: MOUSE_POINTER_ID, action: PointerAction::Move, position: None, time: self.game_input.next_sequence() };
         app.world.resource_scope(|world, mut canvas: me_ecs::Mut<CanvasRuntime>| canvas.route_pointer(world, sample));
         self.game_input.last_hit = None;
     }
 
     pub(crate) fn game_wheel(&mut self, tree: &UiTree, position: [f32; 2], delta: MouseScrollDelta, shift: bool, app: &mut App) -> bool {
-        if !self.game_input_active() || hover_name(tree, position[0], position[1]) != "game_view" { return false; }
+        if !game_view_hit(tree, position) { return false; }
+        if !self.game_live() || !self.game_input.window_accepts_input() { return self.is_playing; }
         let Some(slot) = find_named_rect(tree, "game_view") else { return false; };
         self.flush_game_pointer(app);
         let view = sync_game_view(app, self, slot).1;
@@ -188,7 +207,7 @@ impl EditorState {
             canvas.route_wheel(world, sample)
         });
         self.log_canvas_diagnostics(app);
-        if !result.consumed && self.game_input.captured { self.game_input.platform.scroll_delta += Vec2::from_array(raw); }
+        if !result.consumed && self.game_captured() { self.game_input.platform.scroll_delta += Vec2::from_array(raw); }
         true
     }
 }
@@ -196,7 +215,8 @@ impl EditorState {
 impl crate::NativeEditorRunner {
     pub(crate) fn sync_game_text_window(&mut self) {
         if let Some(window) = &self.window {
-            self.editor_state.sync_game_text_window(window, &self.app, [self.cursor_phys.0 as f32, self.cursor_phys.1 as f32]);
+            let request = self.app.world.resource::<CanvasRuntime>().nav_ime_request(&self.app.world);
+            self.editor_state.sync_game_text_window(window, &self.app, [self.cursor_phys.0 as f32, self.cursor_phys.1 as f32], request);
         }
     }
 }
@@ -263,22 +283,7 @@ pub(crate) fn mouse_button(button: winit::event::MouseButton) -> Option<MouseBut
 }
 
 pub(crate) fn key_code(key: winit::keyboard::KeyCode) -> KeyCode {
-    use winit::keyboard::KeyCode as W;
-    match key {
-        W::KeyB => KeyCode::B, W::KeyC => KeyCode::C, W::KeyF => KeyCode::F,
-        W::KeyG => KeyCode::G, W::KeyH => KeyCode::H, W::KeyI => KeyCode::I,
-        W::KeyJ => KeyCode::J, W::KeyK => KeyCode::K, W::KeyL => KeyCode::L,
-        W::KeyM => KeyCode::M, W::KeyN => KeyCode::N, W::KeyO => KeyCode::O,
-        W::KeyP => KeyCode::P, W::KeyR => KeyCode::R, W::KeyT => KeyCode::T,
-        W::KeyU => KeyCode::U, W::KeyV => KeyCode::V, W::KeyX => KeyCode::X,
-        W::Digit0 => KeyCode::Digit0, W::Digit1 => KeyCode::Digit1, W::Digit2 => KeyCode::Digit2,
-        W::Digit3 => KeyCode::Digit3, W::Digit4 => KeyCode::Digit4, W::Digit5 => KeyCode::Digit5,
-        W::Digit6 => KeyCode::Digit6, W::Digit7 => KeyCode::Digit7, W::Digit8 => KeyCode::Digit8,
-        W::Digit9 => KeyCode::Digit9, W::F3 => KeyCode::F3, W::F4 => KeyCode::F4,
-        W::F6 => KeyCode::F6, W::F7 => KeyCode::F7, W::F8 => KeyCode::F8,
-        W::F9 => KeyCode::F9, W::F10 => KeyCode::F10, W::F11 => KeyCode::F11, W::F12 => KeyCode::F12,
-        _ => KeyCode::from_winit(key),
-    }
+    KeyCode::from_winit(key)
 }
 
 #[cfg(test)]

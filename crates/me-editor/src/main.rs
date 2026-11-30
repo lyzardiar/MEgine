@@ -28,6 +28,7 @@ mod controls;
 mod controls_ctx;
 mod dock_host;
 mod game_input;
+mod game_nav_bridge;
 mod gizmo_drag;
 mod headless;
 mod headless_canvas;
@@ -330,6 +331,7 @@ struct NativeEditorRunner {
     startup_error: Option<me_project::ProjectError>,
     editor_state: EditorState,
     controls: EditorInputController,
+    gamepads: me_platform::NativeGamepads,
     last_tree: Option<UiTree>,
     last_frame_instant: Instant,
     cursor_phys: (f64, f64),
@@ -480,7 +482,10 @@ impl ApplicationHandler for NativeEditorRunner {
                     self.sync_game_layout([size.width, size.height]);
                 }
             }
-            WindowEvent::ModifiersChanged(mods) => self.controls.modifiers = mods.state(),
+            WindowEvent::ModifiersChanged(mods) => {
+                self.controls.modifiers = mods.state();
+                if self.editor_state.game_capture_owned() { self.editor_state.game_input.platform.modifiers = me_platform::Modifiers::from_winit(mods.state()); }
+            }
             WindowEvent::CursorMoved { position, .. } => {
                 self.cursor_phys = (position.x, position.y);
                 let icon = match self.resize_direction() {
@@ -528,13 +533,14 @@ impl ApplicationHandler for NativeEditorRunner {
                 self.controls.handle_wheel(delta, self.last_tree.as_ref(), &mut self.editor_state, &mut self.app);
             }
             WindowEvent::Ime(ime) => self.editor_state.route_native_ime(&mut self.app, ime),
-            WindowEvent::KeyboardInput { event, .. } => {
+            WindowEvent::KeyboardInput { event, is_synthetic, .. } => {
                 let renderer = self.compositor.as_mut().map(|c| &mut c.scene_renderer);
-                self.controls.handle_key_event(&event, &mut self.editor_state, &mut self.app, renderer);
+                if !is_synthetic || !self.editor_state.game_capture_owned() {
+                    self.controls.handle_key_event(&event, &mut self.editor_state, &mut self.app, renderer);
+                }
                 self.editor_state.flush_game_pointer(&mut self.app);
             }
             WindowEvent::MouseInput { state, button, .. } => {
-                self.editor_state.flush_game_text(&mut self.app, self.window.as_deref());
                 if state == ElementState::Pressed
                     && button == MouseButton::Left
                     && let Some(dir) = self.resize_direction()
@@ -554,11 +560,15 @@ impl ApplicationHandler for NativeEditorRunner {
                 self.apply_window_action(event_loop);
             }
             WindowEvent::RedrawRequested => {
-                self.editor_state.flush_game_text(&mut self.app, self.window.as_deref());
+                let gamepads = self.gamepads.poll();
                 if self.window.as_ref().is_some_and(|window| {
                     let size = window.inner_size();
                     size.width == 0 || size.height == 0 || window.is_minimized() == Some(true)
-                }) { return; }
+                }) {
+                    self.editor_state.sync_game_slot(&mut self.app, me_ui::UiRect::default());
+                    self.sync_game_text_window();
+                    return;
+                }
                 let now = Instant::now();
                 let frame_dt_ms = (now - self.last_frame_instant).as_secs_f32() * 1000.0;
                 self.last_frame_instant = now;
@@ -571,10 +581,11 @@ impl ApplicationHandler for NativeEditorRunner {
                     };
                     let cpu_t0 = Instant::now();
                     self.controls.apply_camera_fly(&mut self.editor_state, &mut self.app, dt_sec);
-                    self.editor_state.flush_game_input(&mut self.app);
+                    let window = self.window.as_deref().map(|window| (window, [self.cursor_phys.0 as f32, self.cursor_phys.1 as f32]));
+                    self.editor_state.flush_game_input_frame(&mut self.app, frame_dt_ms * 0.001, gamepads, window);
                     script_ui::consume_diagnostics(&mut self.editor_state, &mut self.app);
                     me_scene::tilemap_physics::set_tilemap_physics_project(&mut self.app.world, &self.editor_state.project_root, self.editor_state.asset_index_revision);
-                    if self.editor_state.is_playing && !self.editor_state.is_paused {
+                    if self.editor_state.game_live() {
                         self.app.tick(dt_sec * self.editor_state.time_scale.clamp(0.0, 4.0));
                         script_ui::consume_diagnostics(&mut self.editor_state, &mut self.app);
                     } else {
@@ -657,10 +668,6 @@ impl ApplicationHandler for NativeEditorRunner {
         self.sync_game_text_window();
     }
 
-    fn about_to_wait(&mut self, _event_loop: &ActiveEventLoop) {
-        self.editor_state.flush_game_text(&mut self.app, self.window.as_deref());
-        self.sync_game_text_window();
-    }
 }
 
 fn main() {
@@ -727,6 +734,7 @@ fn run_editor(args: &[std::ffi::OsString]) -> me_project::Result<()> {
         startup_error: None,
         editor_state: state,
         controls: EditorInputController::default(),
+        gamepads: me_platform::NativeGamepads::new(),
         last_tree: None,
         last_frame_instant: Instant::now(),
         cursor_phys: (0.0, 0.0),

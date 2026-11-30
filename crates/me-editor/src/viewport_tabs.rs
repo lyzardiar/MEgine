@@ -141,6 +141,7 @@ pub fn build_game_pane(
     tree.add_child(stage, vp);
     if state.tools.frame_dbg.frozen(2) {
         crate::tool_state::frame_debugger_panel::frozen_banner(tree, vp, state, gw);
+        if state.game_show_stats { build_game_stats_overlay(tree, stage, app, state, w, display, pixel); }
         tree.add_child(wrap, stage);
         return wrap;
     }
@@ -150,7 +151,7 @@ pub fn build_game_pane(
         let warning = build_no_camera_warning(tree, state, width, Some(pos));
         tree.add_child(stage, warning);
     }
-    if state.game_input.captured {
+    if state.game_captured() {
         let border = tree.spawn("game_view::capture", WidgetKind::Panel, UiStyle {
             absolute_pos: Some([0.0, 0.0]), width: Some(gw), height: Some(gh), overlay: true,
             corner_radius: 0.0, border_width: 1.5, border_color: pk::PINK, ..Default::default()
@@ -290,14 +291,14 @@ fn build_game_stats_overlay(
     [gw, gh]: [u32; 2],
     pixel: Result<Option<me_render::PixelPerfectLayout>, &'static str>,
 ) {
-    let box_w = (stage_w - 16.0).clamp(80.0, 224.0);
+    let box_w = (stage_w - 16.0).clamp(80.0, 248.0);
     let panel = tree.spawn(
         "GameStatsOverlay",
         WidgetKind::Panel,
         UiStyle {
             direction: FlexDir::Column,
             width: Some(box_w),
-            height: Some(if matches!(pixel, Ok(None)) { 176.0 } else { 222.0 }),
+            height: Some(if matches!(pixel, Ok(None)) { 198.0 } else { 244.0 }),
             gap: 4.0,
             pad: Some([10.0, 8.0, 10.0, 8.0]),
             corner_radius: 6.0,
@@ -362,6 +363,8 @@ fn build_game_stats_overlay(
         tree.add_child(r, vl);
         tree.add_child(panel, r);
     }
+    let focus = kit::text(tree, "GameStats::focus", &crate::game_nav_bridge::game_focus_label(app), 11.0, pk::HI, FontKind::Mono, Some(box_w - 20.0));
+    tree.add_child(panel, focus);
     tree.add_child(stage, panel);
 }
 

@@ -137,7 +137,7 @@ impl EditorState {
     pub(crate) fn open_frame_debugger(&mut self) {
         if self.dock.maximized.as_ref().is_some_and(|tab| tab.id != PANEL) { self.dock.maximized = None; }
         self.open_dock_panel(PANEL, "Frame Debugger", &["profiler", "console", "project"]);
-        self.release_game_input();
+        if self.game_input.captured { self.release_game_input(); }
         self.focus_panel = FocusPanel::FrameDebugger;
     }
 
@@ -156,7 +156,6 @@ impl EditorState {
             fd.pre_debug_paused = Some(self.is_paused);
             fd.auto_paused = !self.is_paused;
             self.is_paused = true;
-            self.release_game_input();
         }
     }
 

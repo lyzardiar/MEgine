@@ -1,0 +1,256 @@
+//! Editor Game host for the shared Canvas navigation state machine.
+
+use crate::controls::EditorInputController;
+use crate::game_input::{GameInput, GameInputState};
+use crate::keyboard::EditorKeyInput;
+use crate::state::{EditorState, FocusPanel};
+use me_app::App;
+use me_platform::{GamepadButton, GamepadId, GamepadState, InputState, KeyCode, Modifiers, MouseButton};
+use me_ui_bridge::{CanvasCancelSource, CanvasImeRequest, CanvasNavConsumption, CanvasNavInput, CanvasRuntime};
+use winit::keyboard::KeyCode as NativeKey;
+use winit::window::Window;
+
+impl EditorInputController {
+    pub(crate) fn route_captured_game_key(&mut self, input: EditorKeyInput<'_>, modifiers: Modifiers, state: &mut EditorState, app: &mut App) -> bool {
+        let EditorKeyInput { code, pressed, repeat, .. } = input;
+        let Modifiers { ctrl, shift, alt, super_key } = modifiers;
+        let game_owned = state.game_capture_owned();
+        if let Some(code) = code {
+            let was_game_key = state.game_input.held_keys.contains(&code);
+            if !pressed || !repeat { state.game_input.held_keys.remove(&code); }
+            if !game_owned && was_game_key && (!pressed || repeat) { return true; }
+        }
+        if game_owned {
+            let editing = state.game_editing(app);
+            if pressed && !repeat && let Some(code) = code {
+                let playback = ctrl && code == NativeKey::KeyP;
+                let panel = ctrl && matches!(code, NativeKey::Digit1 | NativeKey::Digit2 | NativeKey::Digit3 | NativeKey::Digit4 | NativeKey::Digit5 | NativeKey::Digit8);
+                let maximize = shift && !ctrl && !alt && !super_key && code == NativeKey::Space && !editing;
+                if playback || panel || maximize {
+                    if playback && editing { state.end_game_editing(app); }
+                    self.handle_global_shortcut(code, state, app);
+                    self.editor_shortcut_keys.insert(code);
+                    return true;
+                }
+                if code == NativeKey::Escape && !editing && self.dismiss_editor_escape(state, app) {
+                    self.editor_shortcut_keys.insert(code);
+                    return true;
+                }
+                state.game_input.held_keys.insert(code);
+            }
+            if state.game_captured() {
+                state.game_input.record_key(input, modifiers, editing);
+            } else if !pressed && let Some(code) = code {
+                state.game_input.platform.set_key(KeyCode::from_winit(code), false);
+                state.game_input.platform.begin_frame();
+            }
+            return true;
+        }
+        false
+    }
+}
+
+impl EditorState {
+    pub(crate) fn game_live(&self) -> bool { self.is_playing && !self.is_paused && !self.tools.frame_dbg.frozen(2) }
+
+    pub(crate) fn game_captured(&self) -> bool { self.game_live() && self.game_capture_owned() }
+
+    pub(crate) fn game_capture_owned(&self) -> bool { self.game_input.captured && self.focus_panel == FocusPanel::Game }
+
+    pub(crate) fn game_editing(&self, app: &App) -> bool {
+        self.game_captured() && app.world.resource::<CanvasRuntime>().focused_input().is_some()
+    }
+
+    pub(crate) fn sync_game_lifecycle(&mut self, app: &mut App) {
+        if self.game_input.captured && (!self.game_capture_owned() || !self.dock.is_tab_active("game_view")) { self.release_game_input(); }
+        let frozen = self.is_playing && !self.game_live();
+        if frozen && !self.game_input.frozen {
+            self.game_input.clear_frozen_input();
+            *app.world.resource_mut::<GameInputState>() = GameInputState::default();
+        }
+        if frozen != self.game_input.frozen {
+            self.game_input.frozen = frozen;
+            set_nav_paused(app, frozen);
+        }
+    }
+
+    pub(crate) fn end_game_editing(&mut self, app: &mut App) {
+        self.game_input.clear_pending_text();
+        app.world.resource_scope(|world, mut canvas: me_ecs::Mut<CanvasRuntime>| canvas.end_nav_editing(world));
+    }
+
+    pub(crate) fn flush_game_input(&mut self, app: &mut App) { self.flush_game_input_frame(app, 0.0, &[], None); }
+
+    pub(crate) fn flush_game_input_frame(&mut self, app: &mut App, dt: f32, pads: &[(GamepadId, GamepadState)], window: Option<(&Window, [f32; 2])>) {
+        self.game_input.gamepads.clear();
+        self.game_input.gamepads.extend_from_slice(pads);
+        self.flush_game_pointer(app);
+        self.publish_game_input(app, dt, self.game_captured(), window);
+    }
+
+    pub(crate) fn flush_game_step(&mut self, app: &mut App, dt: f32) {
+        self.flush_game_pointer(app);
+        let captured = self.game_capture_owned() && !self.tools.frame_dbg.frozen(2);
+        if captured { set_nav_paused(app, false); }
+        self.publish_game_input(app, dt, captured, None);
+        if captured { set_nav_paused(app, true); }
+    }
+
+    fn publish_game_input(&mut self, app: &mut App, dt: f32, captured: bool, window: Option<(&Window, [f32; 2])>) {
+        let mut snapshot = GameInputState::default();
+        let mut ime_request = CanvasImeRequest::default();
+        if captured {
+            let mut input = self.game_input.nav_frame(dt);
+            if input.modifiers.ctrl && input.keys_just_pressed.contains(&KeyCode::V)
+                && app.world.resource::<CanvasRuntime>().nav_ime_request(&app.world).allowed
+                && !app.world.resource::<CanvasRuntime>().input_is_composing()
+            {
+                input.clipboard = window.and_then(|(window, _)| me_platform::clipboard::read(window));
+            }
+            let output = app.world.resource_scope(|world, mut canvas: me_ecs::Mut<CanvasRuntime>| canvas.route_nav_input(world, &input));
+            ime_request = output.ime_request;
+            if let (Some((window, _)), Some(text)) = (window, output.clipboard) { me_platform::clipboard::write(window, &text); }
+            for diagnostic in output.diagnostics {
+                let name = entity_name(app, diagnostic.entity);
+                if let Some(direction) = diagnostic.direction {
+                    self.log("WARN", format!("Canvas nav-missing: entity={name:?} dir={direction:?} target_id={}", diagnostic.stable_id));
+                } else {
+                    self.log("WARN", format!("Canvas first-selected invalid: entity={name:?} target_id={} issue={:?}", diagnostic.stable_id, diagnostic.issue));
+                }
+            }
+            if output.layout_changed && let Some(view) = app.world.resource::<CanvasRuntime>().frame().view() {
+                self.sync_game_slot(app, view.viewport.window_slot);
+                ime_request = app.world.resource::<CanvasRuntime>().nav_ime_request(&app.world);
+            }
+            if output.canvas_cancel == Some(CanvasCancelSource::Escape) {
+                self.release_game_input();
+                self.flush_game_pointer(app);
+            }
+            if self.game_capture_owned() && !output.consumption.blocked {
+                snapshot = self.game_input.filtered_snapshot(&output.consumption);
+            }
+        }
+        let mut published = app.world.resource_mut::<GameInputState>();
+        published.0 = snapshot.0;
+        published.1 = snapshot.1;
+        if let Some((window, cursor)) = window { self.sync_game_text_window(window, app, cursor, ime_request); }
+        self.game_input.finish_input_frame();
+    }
+}
+
+fn set_nav_paused(app: &mut App, paused: bool) {
+    app.world.resource_scope(|world, mut canvas: me_ecs::Mut<CanvasRuntime>| { canvas.set_nav_paused(world, paused); });
+}
+
+fn entity_name(app: &App, entity: me_ecs::Entity) -> &str {
+    app.world.get::<me_scene::SceneName>(entity).map_or("<unnamed>", |name| name.0.as_str())
+}
+
+pub(crate) fn game_focus_label(app: &App) -> String {
+    let canvas = app.world.resource::<CanvasRuntime>();
+    canvas.focused_entity().map_or_else(|| "Focus: None".into(), |entity| format!("Focus: {} ({:?})", entity_name(app, entity), canvas.focus_state()))
+}
+
+impl GameInput {
+    pub(crate) fn record_key(&mut self, input: EditorKeyInput<'_>, modifiers: Modifiers, accept_repeat_text: bool) {
+        let EditorKeyInput { code, pressed, repeat, text } = input;
+        self.platform.modifiers = modifiers;
+        let key = code.map(KeyCode::from_winit);
+        if let Some(key) = key {
+            let held = self.platform.is_key_down(key);
+            if repeat && !held { return; }
+            if pressed && !repeat && !held && !self.key_presses.contains(&key) {
+                self.key_presses.push(key);
+                if !matches!(key, KeyCode::ShiftLeft | KeyCode::ShiftRight | KeyCode::ControlLeft | KeyCode::ControlRight | KeyCode::AltLeft | KeyCode::AltRight) {
+                    self.key_modifiers = Some(modifiers);
+                }
+            }
+            self.platform.set_key_event(key, pressed, repeat);
+        }
+        if pressed && (!repeat || accept_repeat_text) && !modifiers.ctrl && !modifiers.alt && !modifiers.super_key && let Some(text) = text {
+            let start = self.platform.typed_chars.len();
+            self.platform.typed_chars.extend(text.chars().filter(|ch| !ch.is_control()));
+            let end = self.platform.typed_chars.len();
+            if end > start { self.typed_samples.push((key, start..end)); }
+        }
+    }
+
+    fn nav_frame(&mut self, dt: f32) -> CanvasNavInput {
+        let mut frame = CanvasNavInput {
+            unscaled_dt_sec: dt, modifiers: self.key_modifiers.unwrap_or(self.platform.modifiers),
+            keys_down: self.platform.keys_down().collect(), keys_just_pressed: std::mem::take(&mut self.key_presses),
+            keys_just_released: self.platform.keys_just_released().collect(),
+            typed_chars: self.platform.typed_chars.clone(), ime_committed: self.platform.ime.committed.clone(),
+            gamepads: self.gamepads.clone(), ..Default::default()
+        };
+        self.take_game_ime(&mut frame);
+        frame
+    }
+
+    fn filtered_snapshot(&self, consumed: &CanvasNavConsumption) -> GameInputState {
+        let mut platform = self.copy_buttons(|key| !consumed.consumes_key(key), |_| true, self.hide_left_release);
+        platform.cursor_delta = self.platform.cursor_delta;
+        platform.scroll_delta = self.platform.scroll_delta;
+        if !consumed.typed_chars {
+            for (key, range) in &self.typed_samples {
+                if key.is_none_or(|key| !consumed.consumes_key(key)) { platform.typed_chars.push_str(&self.platform.typed_chars[range.clone()]); }
+            }
+        }
+        if !consumed.ime { platform.ime.clone_from(&self.platform.ime); }
+        let mut pads = self.gamepads.clone();
+        for (id, pad) in &mut pads {
+            if let Some(buttons) = consumed.gamepad_buttons.get(id) {
+                for button in PAD_BUTTONS.into_iter().filter(|&button| buttons.contains(button)) {
+                    pad.pressed.remove(button);
+                    pad.just_pressed.remove(button);
+                    pad.just_released.remove(button);
+                }
+            }
+            if consumed.consumes_left_stick(*id) { pad.left_stick = me_base::Vec2::ZERO; }
+        }
+        GameInputState(platform, pads)
+    }
+
+    fn clear_frozen_input(&mut self) {
+        self.platform = self.copy_buttons(|_| true, |_| false, false);
+        self.finish_input_frame();
+        self.pointer.retain(|(action, _, _)| *action == me_ui::pointer::PointerAction::Cancel);
+        self.last_hit = None;
+    }
+
+    fn finish_input_frame(&mut self) {
+        self.platform.begin_frame();
+        self.key_presses.clear();
+        self.key_modifiers = None;
+        self.typed_samples.clear();
+        self.hide_left_release = false;
+        self.clear_pending_text();
+        for (_, pad) in &mut self.gamepads { pad.begin_frame(); }
+    }
+
+    /// Recreate only the admitted controls, preserving both edges of a within-frame tap.
+    fn copy_buttons(&self, keep_key: impl Fn(KeyCode) -> bool, keep_mouse: impl Fn(MouseButton) -> bool, hide_left_release: bool) -> InputState {
+        let raw = &self.platform;
+        let keys = raw.keys_down().chain(raw.keys_just_released()).filter(|&key| keep_key(key));
+        let mouse_edge = |button| keep_mouse(button) && !(button == MouseButton::Left && hide_left_release && !raw.is_mouse_down(button));
+        let mouse = raw.mouse_buttons_down().chain(raw.mouse_buttons_just_released()).filter(|&button| mouse_edge(button));
+        let mut state = InputState::default();
+        state.cursor_position = raw.cursor_position;
+        state.modifiers = raw.modifiers;
+        for key in keys.filter(|&key| !raw.is_key_just_pressed(key) || (raw.is_key_down(key) && raw.is_key_just_released(key))) { state.set_key(key, true); }
+        for button in mouse.filter(|&button| !raw.is_mouse_just_pressed(button) || (raw.is_mouse_down(button) && raw.is_mouse_just_released(button))) { state.set_mouse_button(button, true); }
+        state.begin_frame();
+        for key in raw.keys_just_released().filter(|&key| keep_key(key) && (!raw.is_key_just_pressed(key) || raw.is_key_down(key))) { state.set_key(key, false); }
+        for key in raw.keys_just_pressed().filter(|&key| keep_key(key)) { state.set_key(key, true); }
+        for key in raw.keys_just_released().filter(|&key| keep_key(key) && raw.is_key_just_pressed(key) && !raw.is_key_down(key)) { state.set_key(key, false); }
+        for button in raw.mouse_buttons_just_released().filter(|&button| mouse_edge(button) && (!raw.is_mouse_just_pressed(button) || raw.is_mouse_down(button))) { state.set_mouse_button(button, false); }
+        for button in raw.mouse_buttons_just_pressed().filter(|&button| mouse_edge(button)) { state.set_mouse_button(button, true); }
+        for button in raw.mouse_buttons_just_released().filter(|&button| mouse_edge(button) && raw.is_mouse_just_pressed(button) && !raw.is_mouse_down(button)) { state.set_mouse_button(button, false); }
+        state
+    }
+}
+
+const PAD_BUTTONS: [GamepadButton; 12] = {
+    use GamepadButton::*;
+    [South, East, West, North, DPadUp, DPadDown, DPadLeft, DPadRight, LeftShoulder, RightShoulder, Start, Select]
+};

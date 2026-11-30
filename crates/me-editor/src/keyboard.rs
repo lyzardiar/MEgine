@@ -69,7 +69,7 @@ impl EditorInputController {
         let ctrl = self.modifiers.control_key();
         let shift = self.modifiers.shift_key();
         let alt = self.modifiers.alt_key();
-        if matches!(code, Some(KeyCode::AltLeft | KeyCode::AltRight)) { state.canvas_nav.alt = pressed; }
+        if matches!(code, Some(KeyCode::AltLeft | KeyCode::AltRight)) { state.canvas_nav.alt = pressed && !state.game_capture_owned(); }
         let modifiers = me_platform::Modifiers { ctrl, shift, alt, super_key: self.modifiers.super_key() };
         if let Some(code) = code {
             // Capture ownership follows the physical key even if modifiers or panels change before release.
@@ -79,37 +79,15 @@ impl EditorInputController {
                 if !pressed && was_editor_key { return; }
             }
         }
-        if state.route_game_text_key(app, input, modifiers) { return; }
-        if code == Some(KeyCode::Escape) && pressed && !repeat {
-            if crate::canvas_nav_actions::active_pick(state, &app.world).is_some() {
-                state.canvas_nav.pick = None;
-                self.editor_shortcut_keys.insert(KeyCode::Escape);
-                return;
-            }
-            if state.canvas_nav.focus_color.is_some() {
-                crate::color_picker::finish_input_color_drag(app, state, true);
-                state.close_menus();
-                self.active_drag = None;
-                self.editor_shortcut_keys.insert(KeyCode::Escape);
-                return;
-            }
+        if self.route_captured_game_key(input, modifiers, state, app) { return; }
+        if code == Some(KeyCode::Escape) && pressed && !repeat && self.dismiss_canvas_authoring_escape(state, app) {
+            self.editor_shortcut_keys.insert(KeyCode::Escape);
+            return;
         }
         if pressed && let Some(code) = code && crate::inspector_particle_2d::key(code, ctrl, shift, alt, state, app) { return; }
         if crate::particle_preview::input::key(state, EditorKeyInput { code, pressed, repeat, text }, [ctrl, shift, alt]) { return; }
         if pressed && !repeat && let Some(code) = code && self.handle_global_shortcut(code, state, app) {
             self.editor_shortcut_keys.insert(code);
-            return;
-        }
-
-        if state.is_playing && !state.is_paused && state.game_input.captured && state.focus_panel == FocusPanel::Game {
-            if let Some(code) = code {
-                let key = crate::game_input::key_code(code);
-                // A repeat after capture changes cannot introduce a press the game never owned.
-                if repeat && !state.game_input.platform.is_key_down(key) { return; }
-                state.game_input.platform.set_key(key, pressed);
-                state.game_input.platform.modifiers = modifiers;
-                if pressed && !ctrl && let Some(text) = text { state.game_input.platform.typed_chars.push_str(text); }
-            }
             return;
         }
 
@@ -322,7 +300,7 @@ impl EditorInputController {
         }
     }
 
-    fn handle_global_shortcut(&mut self, code: KeyCode, state: &mut EditorState, app: &mut App) -> bool {
+    pub(crate) fn handle_global_shortcut(&mut self, code: KeyCode, state: &mut EditorState, app: &mut App) -> bool {
         let ctrl = self.modifiers.control_key();
         let shift = self.modifiers.shift_key();
         match code {
@@ -337,36 +315,7 @@ impl EditorInputController {
                 if !crate::timeline_2d_actions::key(code, ctrl, state, app) && !crate::inspector_anim2d::key(code, ctrl, state, app) { state.save_current_scene(app); }
             }
             KeyCode::Space if shift && state.focused_input == FocusedInput::None => state.toggle_maximize_focused_panel(),
-            KeyCode::Escape => {
-                if crate::tile_palette::escape(state) { return true; }
-                if crate::inspector_panel::script_input::cancel(state, app) { return true; }
-                if state.focused_input == FocusedInput::FrameDebugSearch { return frame_debugger::search_key(Some(code), state); }
-                if state.focus_panel == FocusPanel::FrameDebugger && frame_debugger::key(code, state, ctrl, shift, self.modifiers.alt_key()) { return true; }
-                if self.cancel_sprite_asset_drag(state) { return true; }
-                if state.focused_input != FocusedInput::None {
-                    crate::physics_2d::cancel_draft(state);
-                    state.focused_input = FocusedInput::None;
-                    state.rename_entity = None;
-                    state.rename_asset_path = None;
-                    state.numeric_field = None;
-                    state.ime_preedit.clear();
-                } else if state.open_menu != OpenMenu::None || state.tile_brush.menu_open {
-                    state.close_menus();
-                } else if state.active_modal != ActiveModal::None {
-                    state.active_modal = ActiveModal::None;
-                } else if state.tile_brush.captured() {
-                    state.tile_brush.cancel("");
-                } else if state.tile_brush.mode().is_some() {
-                    crate::tile_palette::deactivate_tool(state, "");
-                } else if state.dock_drag.is_some() {
-                    state.dock_drag = None;
-                    self.active_drag = None;
-                } else if state.anim2d.slice_picker {
-                    state.anim2d.slice_picker = false;
-                } else if state.game_input.captured {
-                    state.release_game_input();
-                }
-            }
+            KeyCode::Escape => { self.dismiss_editor_escape(state, app); }
             KeyCode::KeyC if ctrl && shift => focus_panel(state, app, FocusPanel::Console, "console", "Console", &["project", "profiler"]),
             KeyCode::Digit1 if ctrl => focus_panel(state, app, FocusPanel::Scene, "scene_view", "Scene", &["game_view"]),
             KeyCode::Digit2 if ctrl => focus_panel(state, app, FocusPanel::Game, "game_view", "Game", &["scene_view"]),
@@ -379,7 +328,60 @@ impl EditorInputController {
         true
     }
 
-    pub fn handle_ime_commit(&self, text: &str, state: &mut EditorState) {
+    fn dismiss_canvas_authoring_escape(&mut self, state: &mut EditorState, app: &mut App) -> bool {
+        if crate::canvas_nav_actions::active_pick(state, &app.world).is_some() {
+            state.canvas_nav.pick = None;
+            return true;
+        }
+        if state.canvas_nav.focus_color.is_some() {
+            crate::color_picker::finish_input_color_drag(app, state, true);
+            state.close_menus();
+            self.active_drag = None;
+            return true;
+        }
+        false
+    }
+
+    pub(crate) fn dismiss_editor_escape(&mut self, state: &mut EditorState, app: &mut App) -> bool {
+        if self.dismiss_canvas_authoring_escape(state, app) { return true; }
+        if crate::tile_palette::escape(state) { return true; }
+        if crate::inspector_panel::script_input::cancel(state, app) { return true; }
+        if state.focused_input == FocusedInput::FrameDebugSearch { return frame_debugger::search_key(Some(KeyCode::Escape), state); }
+        if state.focus_panel == FocusPanel::FrameDebugger && frame_debugger::key(KeyCode::Escape, state, self.modifiers.control_key(), self.modifiers.shift_key(), self.modifiers.alt_key()) { return true; }
+        if self.cancel_sprite_asset_drag(state) { return true; }
+        if state.focused_input != FocusedInput::None {
+            crate::physics_2d::cancel_draft(state);
+            state.focused_input = FocusedInput::None;
+            state.rename_entity = None;
+            state.rename_asset_path = None;
+            state.numeric_field = None;
+            state.ime_preedit.clear();
+        } else if state.open_menu != OpenMenu::None || state.tile_brush.menu_open {
+            state.close_menus();
+        } else if state.active_modal != ActiveModal::None {
+            state.active_modal = ActiveModal::None;
+        } else if state.tile_brush.captured() {
+            state.tile_brush.cancel("");
+        } else if state.tile_brush.mode().is_some() {
+            crate::tile_palette::deactivate_tool(state, "");
+        } else if state.dock_drag.is_some() {
+            state.dock_drag = None;
+            self.active_drag = None;
+        } else if state.anim2d.slice_picker {
+            state.anim2d.slice_picker = false;
+        } else {
+            return false;
+        }
+        true
+    }
+
+    pub fn handle_ime_commit(&self, text: &str, state: &mut EditorState) { handle_ime_commit(state, text); }
+}
+
+pub(crate) fn handle_ime_commit(state: &mut EditorState, text: &str) {
+    if state.game_captured() {
+        state.game_input.platform.ime.committed.push_str(text);
+    } else {
         state.ime_preedit.clear();
         push_text(state, text);
     }
@@ -504,7 +506,9 @@ mod tests {
             (KeyCode::Digit3, GameKey::Digit3, FocusPanel::Inspector, "inspector"),
             (KeyCode::Digit4, GameKey::Digit4, FocusPanel::Hierarchy, "hierarchy"),
             (KeyCode::Digit5, GameKey::Digit5, FocusPanel::Project, "project"),
+            (KeyCode::Digit8, GameKey::Digit8, FocusPanel::FrameDebugger, "frame_debugger"),
         ] {
+            if !editor.state.dock.is_tab_active("game_view") { editor.tap(KeyCode::Digit2, ModifiersState::CONTROL); }
             editor.click_game();
             assert!(editor.state.game_input.captured);
             editor.key(KeyCode::KeyW, true, false);
@@ -540,17 +544,19 @@ mod tests {
         assert_eq!(editor.state.open_menu, OpenMenu::None);
         assert!(editor.state.game_input.captured);
         editor.tap(KeyCode::Escape, ModifiersState::empty());
+        editor.state.flush_game_input(&mut editor.app);
         assert!(!editor.state.game_input.captured);
         assert!(editor.state.is_playing);
-        assert_eq!(editor.state.game_input.pointer.len(), 1);
-        assert_eq!(editor.state.game_input.pointer[0].0, me_ui::pointer::PointerAction::Cancel);
+        assert!(editor.state.game_input.pointer.is_empty());
 
         editor.click_game();
         editor.key(KeyCode::KeyW, true, false);
         editor.tap(KeyCode::KeyP, ModifiersState::CONTROL | ModifiersState::SHIFT);
         assert!(editor.state.is_paused);
-        editor.click_game();
-        assert!(!editor.state.game_input.captured);
+        editor.state.flush_game_input(&mut editor.app);
+        assert!(!editor.state.game_captured());
+        assert!(editor.state.game_input.captured);
+        editor.key(KeyCode::KeyW, false, false);
         editor.tap(KeyCode::KeyP, ModifiersState::CONTROL | ModifiersState::SHIFT);
         editor.click_game();
         editor.key(KeyCode::KeyW, true, true);

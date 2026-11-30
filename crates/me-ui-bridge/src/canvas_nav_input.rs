@@ -143,6 +143,12 @@ impl CanvasNavState {
 }
 
 impl CanvasRuntime {
+    /// Close the text session for host playback controls, keeping committed text and selection.
+    pub fn end_nav_editing(&mut self, world: &World) {
+        self.inputs.blur();
+        self.inputs.refresh(&self.frame, world);
+    }
+
     /// Freeze focus and repeat phase, cancel transient presses and discard preedit.
     /// For a host Step, resume, route one frame, then pause again.
     pub fn set_nav_paused(&mut self, world: &World, paused: bool) -> CanvasImeRequest {
