@@ -188,9 +188,9 @@ fn patch_validation_is_atomic_and_invalidation_covers_both_sides_of_seams() {
     let changes = map.apply_patch(&[b.clone(), a.clone()]).unwrap();
     assert_eq!(changes.cells, [a.coord, b.coord]);
     assert_eq!(changes.chunks, [[-1, -1], [0, 0]]);
-    assert_eq!(changes.affected_chunks, [[-1, -1], [0, -1], [-1, 0], [0, 0]]);
-    assert_eq!(changes.affected_cells.len(), 14);
-    assert_eq!(changes, TilemapChanges::from_cells([b.coord, a.coord, b.coord]));
+    assert_eq!(changes.affected_chunks, [[-1, -1], [0, 0]]);
+    assert_eq!(changes.affected_cells, [a.coord, b.coord]);
+    assert_eq!(changes, TilemapChanges::from_occupied_cells([b.coord, a.coord, b.coord], |coord| map.tile_at(coord).is_some()));
     let revision = map.chunk([-1, -1]).unwrap().revision();
     let unchanged = TileCellEdit { before: a.after.clone(), ..a.clone() };
     assert_eq!(map.apply_patch(&[unchanged]).unwrap(), TilemapChanges::default());
@@ -203,6 +203,69 @@ fn patch_validation_is_atomic_and_invalidation_covers_both_sides_of_seams() {
 }
 
 #[test]
+fn tilemap_patch_refreshes_occupied_edge_and_corner_neighbors_through_undo_redo() {
+    let mut map = Tilemap::default();
+    for (x, y) in [(-2, -2), (-1, 0), (0, -1), (0, 0), (1, 1), (16, 0)] {
+        map.set_tile(cell(x, y), Some(tile(1))).unwrap();
+    }
+    let corner = cell(-1, -1);
+    let add = TileCellEdit { coord: corner, before: None, after: Some(tile(2)) };
+    let erase = TileCellEdit { coord: corner, before: add.after.clone(), after: None };
+    let expected_chunks = [[-1, -1], [0, -1], [-1, 0], [0, 0]];
+    let unaffected = map.chunk([1, 0]).unwrap().revision();
+    for edit in [&add, &erase, &add] {
+        let before = expected_chunks.map(|coord| map.chunk(coord).unwrap().revision());
+        let changes = map.apply_patch(std::slice::from_ref(edit)).unwrap();
+        assert_eq!(changes.affected_chunks, expected_chunks);
+        assert_eq!(changes.affected_cells, [cell(-2, -2), corner, cell(0, -1), cell(-1, 0), cell(0, 0)]);
+        let revisions = expected_chunks.map(|coord| map.chunk(coord).unwrap().revision());
+        assert!(revisions.iter().zip(before).all(|(&after, before)| after > before && after == revisions[0]));
+        assert_eq!(map.chunk([1, 0]).unwrap().revision(), unaffected);
+    }
+    let edge = cell(-1, 0);
+    let edit = TileCellEdit { coord: edge, before: Some(tile(1)), after: None };
+    assert_eq!(map.apply_patch(&[edit]).unwrap().affected_chunks, expected_chunks);
+    assert!(map.chunk([-1, 0]).is_none());
+
+    let mut map = Tilemap::default();
+    map.set_tile(cell(0, 8), Some(tile(1))).unwrap();
+    map.set_tile(cell(-4, 8), Some(tile(1))).unwrap();
+    let left = map.chunk([-1, 0]).unwrap().revision();
+    let edit = TileCellEdit { coord: cell(0, 8), before: Some(tile(1)), after: Some(tile(2)) };
+    assert_eq!(map.apply_patch(std::slice::from_ref(&edit)).unwrap().affected_chunks, [[0, 0]]);
+    assert_eq!(map.chunk([-1, 0]).unwrap().revision(), left);
+    map.set_tile(cell(-1, 8), Some(tile(1))).unwrap();
+    let reverse = TileCellEdit { coord: edit.coord, before: edit.after, after: edit.before };
+    assert_eq!(map.apply_patch(&[reverse]).unwrap().affected_chunks, [[-1, 0], [0, 0]]);
+}
+
+#[test]
+fn tilemap_heat_refresh_targets_guid_group_changes_and_only_touching_chunks() {
+    let mut map = Tilemap::default();
+    for (x, y, id) in [
+        (-20, -20, 3), (-1, -1, 1), (0, 0, 9), (0, -1, 9), (-1, 0, 9),
+        (32, 32, 2), (48, 48, 9), (80, 80, 4), (96, 96, 9), (128, 128, 9),
+    ] {
+        map.set_tile(cell(x, y), Some(tile(id))).unwrap();
+    }
+    let group_of = |guid| match guid {
+        g if g == tile(2).tile_guid => "New",
+        g if g == tile(3).tile_guid => "Others",
+        g if g == tile(4).tile_guid => "Old",
+        _ => "",
+    };
+    let unrelated = map.chunk([8, 8]).unwrap().revision();
+    assert_eq!(map.refresh_rule_tile(tile(1).tile_guid, "New", " New ", group_of).unwrap(), [[-2, -2], [-1, -1], [0, -1], [-1, 0], [0, 0]]);
+    let touched = map.refresh_rule_tile(tile(1).tile_guid, "Old", "New", group_of).unwrap();
+    assert_eq!(touched, [[-2, -2], [-1, -1], [0, -1], [-1, 0], [0, 0], [2, 2], [3, 3], [5, 5], [6, 6]]);
+    let revision = map.chunk([-1, -1]).unwrap().revision();
+    assert!(touched.iter().all(|&coord| map.chunk(coord).unwrap().revision() == revision));
+    assert_eq!(map.chunk([8, 8]).unwrap().revision(), unrelated);
+    assert!(map.refresh_rule_tile(tile(99).tile_guid, "", "", group_of).unwrap().is_empty());
+    assert_eq!(map.occupied_count(), 10);
+}
+
+#[test]
 fn eight_neighbors_and_author_order_derive_keys_without_changing_logical_tiles() {
     let mut map = Tilemap::default();
     let center = cell(-1, -1);
@@ -212,6 +275,17 @@ fn eight_neighbors_and_author_order_derive_keys_without_changing_logical_tiles()
     }
     let expected = std::array::from_fn(|index| Some(tile(index as u8 + 1).tile_guid));
     assert_eq!(map.neighbor_tiles(center), expected);
+    assert_eq!(map.rule_neighbors(center), ECS_FROM_VISUAL.map(|index| expected[index]));
+    let nw = cell(-2, 0);
+    let mut virtual_neighbors = map.rule_neighbors(center);
+    virtual_neighbors[0] = None;
+    virtual_neighbors[2] = Some(tile(99).tile_guid);
+    assert_eq!(rule_neighbors_with(center, |coord| {
+        if coord == nw { return None; }
+        if coord == cell(0, 0) { return Some(tile(99).tile_guid); }
+        map.tile_at(coord).map(|tile| tile.tile_guid)
+    }), virtual_neighbors);
+    assert_eq!(map.tile_at(nw), Some(&tile(6)));
     let input = map.variant_input(center).unwrap();
     assert_eq!(input.cell, center);
     assert_eq!(input.tile, &tile(9));
@@ -233,4 +307,5 @@ fn eight_neighbors_and_author_order_derive_keys_without_changing_logical_tiles()
     for index in [2, 4, 5, 6, 7] {
         assert_eq!(map.neighbor_tiles(corner)[index], None);
     }
+    assert_eq!(rule_neighbors_with(corner, |_| Some(1)), [None, None, None, Some(1), None, Some(1), Some(1), None]);
 }

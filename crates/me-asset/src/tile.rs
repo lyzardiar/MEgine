@@ -2,7 +2,7 @@
 
 use crate::meta::ASSET_META_SCHEMA_VERSION;
 use crate::sprite_index::{asset_files, normalize_asset_path, regular_file};
-use crate::{AssetError, AssetMeta, ImporterKind, SpriteAssetIndex, SpriteAssetSource, SpriteKey, SpriteRegion};
+use crate::{AssetError, AssetMeta, ImporterKind, RuleTileAsset, RuleTileAssetSource, RuleTileNeighbor, RuleTileSpriteDependency, SpriteAssetIndex, SpriteAssetSource, SpriteKey, SpriteRegion};
 use me_base::AssetGuid;
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet};
@@ -85,29 +85,14 @@ impl TileAsset {
     }
 
     fn resolve_sprite_with_dimensions<'a>(&self, sprites: &'a SpriteAssetIndex, dimensions: impl FnOnce(&SpriteAssetSource) -> Result<[u32; 2], AssetError>) -> Result<ResolvedTileSprite<'a>, AssetError> {
-        let key = self.sprite_key();
-        let dependency_error = |error: AssetError| invalid(format!("Sprite {} #{} (hint {:?}): {}", key.guid, key.slice_id, self.sprite_path, diagnostic(&error)));
-        let source = sprites.resolve(Some(key.guid), &self.sprite_path).map_err(dependency_error)?;
-        if !(1..=ASSET_META_SCHEMA_VERSION).contains(&source.meta.schema_version) {
-            return Err(dependency_error(invalid(format!("{}: unsupported Sprite sidecar schema {}", source.relative, source.meta.schema_version))));
-        }
-        let size = dimensions(source).map_err(dependency_error)?;
-        let region = source.meta.sprite.region(size, key.slice_id).map_err(dependency_error)?;
-        Ok(ResolvedTileSprite { key, source, region, stale_path_hint: path_hint(&self.sprite_path)?.is_some_and(|hint| hint != source.relative) })
+        resolve_sprite(sprites, self.sprite_key(), &self.sprite_path, dimensions)
     }
 
     /// Creates an authored file and its sidecar in an existing project asset directory.
     /// Both destinations must be available. The asset is published after its sidecar.
     pub fn create(&self, project: &Path, relative: &str) -> Result<TileAssetSource, AssetError> {
         let relative = path_hint(relative)?.filter(|path| Self::is_asset_path(Path::new(path))).ok_or_else(|| invalid("expected an assets/.../<Name>.tile.ron path"))?;
-        let mut directory = project.to_path_buf();
-        let (folders, name) = relative.rsplit_once('/').expect("normalized Tile path has an assets parent");
-        for folder in folders.split('/') {
-            directory.push(folder);
-            let metadata = std::fs::symlink_metadata(&directory)?;
-            if !metadata.is_dir() || crate::file::is_link(&metadata) { return Err(invalid(format!("{} must be a regular asset directory", directory.display()))); }
-        }
-        let path = directory.join(name);
+        let path = asset_destination(project, &relative)?;
         let sidecar = AssetMeta::sidecar_path(&path);
         ensure_vacant(&path)?;
         ensure_vacant(&sidecar)?;
@@ -125,6 +110,17 @@ impl TileAsset {
     }
 }
 
+pub(crate) fn resolve_sprite<'a>(sprites: &'a SpriteAssetIndex, key: SpriteKey, path: &str, dimensions: impl FnOnce(&SpriteAssetSource) -> Result<[u32; 2], AssetError>) -> Result<ResolvedTileSprite<'a>, AssetError> {
+    let dependency_error = |error: AssetError| invalid(format!("Sprite {} #{} (hint {:?}): {}", key.guid, key.slice_id, path, diagnostic(&error)));
+    let source = sprites.resolve(Some(key.guid), path).map_err(dependency_error)?;
+    if !(1..=ASSET_META_SCHEMA_VERSION).contains(&source.meta.schema_version) {
+        return Err(dependency_error(invalid(format!("{}: unsupported Sprite sidecar schema {}", source.relative, source.meta.schema_version))));
+    }
+    let size = dimensions(source).map_err(dependency_error)?;
+    let region = source.meta.sprite.region(size, key.slice_id).map_err(dependency_error)?;
+    Ok(ResolvedTileSprite { key, source, region, stale_path_hint: path_hint(path)?.is_some_and(|hint| hint != source.relative) })
+}
+
 #[derive(Clone, Debug)]
 pub struct TileAssetSource {
     pub path: PathBuf,
@@ -137,6 +133,18 @@ pub struct TileAssetSource {
 pub struct ResolvedTile<'a> {
     pub source: &'a TileAssetSource,
     pub stale_path_hint: bool,
+}
+
+#[derive(Clone, Copy, Debug)]
+pub struct ResolvedRuleTile<'a> {
+    pub source: &'a RuleTileAssetSource,
+    pub stale_path_hint: bool,
+}
+
+#[derive(Clone, Copy, Debug)]
+pub enum ResolvedTileAsset<'a> {
+    Static(ResolvedTile<'a>),
+    Rule(ResolvedRuleTile<'a>),
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -156,9 +164,16 @@ pub struct TileSpriteDependency {
     pub stale_sprite_path_hint: bool,
 }
 
+#[derive(Debug)]
+enum TileSource {
+    Static(TileAssetSource),
+    Rule(RuleTileAssetSource),
+}
+
 struct TileEntry {
     guid: Option<AssetGuid>,
-    source: Result<TileAssetSource, AssetError>,
+    importer: ImporterKind,
+    source: Result<TileSource, AssetError>,
 }
 
 /// Project Tile snapshots are independent of Sprite index and atlas refreshes.
@@ -171,18 +186,34 @@ pub struct TileAssetIndex {
 impl TileAssetIndex {
     pub fn scan(project: &Path) -> Result<Self, AssetError> {
         let mut index = Self { project: project.to_path_buf(), entries: BTreeMap::new(), by_guid: BTreeMap::new() };
-        let mut candidates = BTreeSet::new();
-        for (relative, path) in asset_files(project)? {
-            if TileAsset::is_asset_path(&path) {
-                candidates.insert(relative);
-            } else if let Some(asset) = relative.strip_suffix(".meta").filter(|name| TileAsset::is_asset_path(Path::new(name))) {
-                candidates.insert(asset.to_owned());
+        let mut candidates = BTreeMap::new();
+        let files = asset_files(project)?;
+        for (relative, _) in &files {
+            let asset = relative.strip_suffix(".meta").unwrap_or(relative);
+            let asset_path = Path::new(asset);
+            if TileAsset::is_asset_path(asset_path) {
+                candidates.insert(asset.to_owned(), ImporterKind::Tile);
+            } else if RuleTileAsset::is_asset_path(asset_path) {
+                candidates.insert(asset.to_owned(), ImporterKind::RuleTile);
             }
         }
-        for relative in candidates {
-            let entry = read_entry(project.join(&relative), &relative);
-            if let Some(guid) = entry.guid.filter(|guid| !guid.is_zero()) { index.by_guid.entry(guid).or_default().push(relative.clone()); }
+        let mut rule_guids = BTreeSet::new();
+        for (relative, importer) in candidates {
+            let entry = read_entry(project.join(&relative), &relative, importer);
+            if let Some(guid) = entry.guid.filter(|guid| !guid.is_zero()) {
+                index.by_guid.entry(guid).or_default().push(relative.clone());
+                if importer == ImporterKind::RuleTile { rule_guids.insert(guid); }
+            }
             index.entries.insert(relative, entry);
+        }
+        if !rule_guids.is_empty() {
+            for (relative, path) in files {
+                let Some(relative) = relative.strip_suffix(".meta").filter(|asset| !index.entries.contains_key(*asset)) else { continue; };
+                if let Some(guid) = read_sidecar_guid(&path).filter(|guid| rule_guids.contains(guid)) {
+                    index.by_guid.get_mut(&guid).expect("indexed RuleTile GUID").push(relative.to_owned());
+                }
+            }
+            for guid in rule_guids { index.by_guid.get_mut(&guid).expect("indexed RuleTile GUID").sort_unstable(); }
         }
         Ok(index)
     }
@@ -194,29 +225,83 @@ impl TileAssetIndex {
 
     /// Resolves the Tile identity and authoring data even when its Sprite is unavailable.
     pub fn resolve(&self, guid: AssetGuid, path: &str) -> Result<ResolvedTile<'_>, AssetError> {
+        match self.resolve_tile(guid, path)? {
+            ResolvedTileAsset::Static(tile) => Ok(tile),
+            ResolvedTileAsset::Rule(_) => Err(invalid(format!("GUID {guid} identifies a RuleTile, expected Tile"))),
+        }
+    }
+
+    pub fn resolve_rule_tile(&self, guid: AssetGuid, path: &str) -> Result<ResolvedRuleTile<'_>, AssetError> {
+        match self.resolve_tile_with_hint(guid, path, true)? {
+            ResolvedTileAsset::Rule(tile) => Ok(tile),
+            ResolvedTileAsset::Static(_) => Err(rule_error(format!("GUID {guid} identifies a Tile, expected RuleTile"))),
+        }
+    }
+
+    /// Resolve either logical Tile type. A valid GUID takes priority over a stale path hint.
+    pub fn resolve_tile(&self, guid: AssetGuid, path: &str) -> Result<ResolvedTileAsset<'_>, AssetError> {
+        self.resolve_tile_with_hint(guid, path, false)
+    }
+
+    fn resolve_tile_with_hint(&self, guid: AssetGuid, path: &str, prefer_rule: bool) -> Result<ResolvedTileAsset<'_>, AssetError> {
         let hint = path_hint(path)?;
-        if guid.is_zero() { return Err(invalid("Tile GUID must be nonzero")); }
+        let is_rule = prefer_rule || hint.as_ref().is_some_and(|hint| RuleTileAsset::is_asset_path(Path::new(hint)));
+        let name = if is_rule { "RuleTile" } else { "Tile" };
+        let error: fn(String) -> AssetError = if is_rule { rule_error } else { invalid };
+        if guid.is_zero() { return Err(error(format!("{name} GUID must be nonzero"))); }
         if let Some(paths) = self.by_guid.get(&guid).map(Vec::as_slice) {
             let [relative] = paths else { return Err(duplicate(guid, paths)); };
             let source = self.entry_source(relative, &self.entries[relative])?;
-            return Ok(ResolvedTile { source, stale_path_hint: hint.is_some_and(|hint| hint != *relative) });
+            let stale_path_hint = hint.is_some_and(|hint| hint != *relative);
+            return Ok(match source {
+                TileSource::Static(source) => ResolvedTileAsset::Static(ResolvedTile { source, stale_path_hint }),
+                TileSource::Rule(source) => ResolvedTileAsset::Rule(ResolvedRuleTile { source, stale_path_hint }),
+            });
         }
         if let Some(relative) = hint.as_ref()
             && let Some(entry) = self.entries.get(relative)
         {
             if let Some(actual) = entry.guid.filter(|actual| !actual.is_zero() && *actual != guid) {
-                return Err(invalid(format!("identity conflict: {relative} has GUID {actual}, reference requires {guid}")));
+                return Err(error(format!("identity conflict: {relative} has GUID {actual}, reference requires {guid}")));
             }
-            if let Err(error) = self.entry_source(relative, entry) { return Err(invalid(format!("Tile GUID {guid}: {}", diagnostic(&error)))); }
+            if let Err(cause) = self.entry_source(relative, entry) { return Err(error(format!("{name} GUID {guid}: {}", diagnostic(&cause)))); }
         }
-        Err(invalid(format!("missing Tile file or sidecar for GUID {guid} (hint {path:?})")))
+        Err(error(format!("missing {name} file or sidecar for GUID {guid} (hint {path:?})")))
     }
 
     pub fn iter(&self) -> impl Iterator<Item = &TileAssetSource> {
-        self.entries.values().filter_map(|entry| {
-            let source = entry.source.as_ref().ok()?;
-            (self.by_guid[&source.meta.guid].len() == 1).then_some(source)
+        self.valid_sources().filter_map(|source| match source {
+            TileSource::Static(source) => Some(source),
+            TileSource::Rule(_) => None,
         })
+    }
+
+    pub fn iter_rule_tiles(&self) -> impl Iterator<Item = &RuleTileAssetSource> {
+        self.valid_sources().filter_map(|source| match source {
+            TileSource::Rule(source) => Some(source),
+            TileSource::Static(_) => None,
+        })
+    }
+
+    fn valid_sources(&self) -> impl Iterator<Item = &TileSource> {
+        self.entries.values().filter_map(|entry| {
+            let unique = self.by_guid.get(&entry.guid?).is_some_and(|paths| paths.len() == 1);
+            entry.source.as_ref().ok().filter(|_| unique)
+        })
+    }
+
+    /// Resolve group metadata for occupied cells without losing unresolved logical GUIDs.
+    pub fn rule_tile_neighbor(&self, guid: Option<AssetGuid>) -> RuleTileNeighbor<'_> {
+        match guid {
+            None => RuleTileNeighbor::Empty,
+            Some(guid) => RuleTileNeighbor::Occupied { guid, match_group: self.rule_tile_group(guid) },
+        }
+    }
+
+    pub fn rule_tile_group(&self, guid: AssetGuid) -> &str {
+        let Some([relative]) = self.by_guid.get(&guid).map(Vec::as_slice) else { return ""; };
+        let Ok(TileSource::Rule(source)) = &self.entries[relative].source else { return ""; };
+        source.asset.match_group()
     }
 
     /// Project-wide cook preflight. Reports every invalid pair and Tile-to-Sprite edge in path order.
@@ -225,11 +310,11 @@ impl TileAssetIndex {
         let mut errors = Vec::new();
         let mut sizes = BTreeMap::new();
         for (relative, entry) in &self.entries {
+            if entry.importer != ImporterKind::Tile { continue; }
             let result = self.entry_source(relative, entry).and_then(|tile| {
-                let sprite = tile.asset.resolve_sprite_with_dimensions(sprites, |source| {
-                    sizes.entry(source.meta.guid).or_insert_with(|| source.dimensions().map_err(|err| err.to_string()))
-                        .as_ref().copied().map_err(|err| invalid(format!("{}: {err}", source.relative)))
-                }).map_err(|error| invalid(format!("Tile {relative} (GUID {}) -> {}", tile.meta.guid, diagnostic(&error))))?;
+                let TileSource::Static(tile) = tile else { unreachable!("static Tile entry"); };
+                let sprite = tile.asset.resolve_sprite_with_dimensions(sprites, |source| cached_dimensions(&mut sizes, source))
+                    .map_err(|error| invalid(format!("Tile {relative} (GUID {}) -> {}", tile.meta.guid, diagnostic(&error))))?;
                 Ok(TileSpriteDependency { tile_guid: tile.meta.guid, tile_path: relative.clone(), sprite: sprite.key, sprite_path: sprite.source.relative.clone(), stale_sprite_path_hint: sprite.stale_path_hint })
             });
             match result {
@@ -240,7 +325,33 @@ impl TileAssetIndex {
         if errors.is_empty() { Ok(dependencies) } else { Err(invalid(errors.join("; "))) }
     }
 
-    fn entry_source<'a>(&self, relative: &str, entry: &'a TileEntry) -> Result<&'a TileAssetSource, AssetError> {
+    /// Check every RuleTile pair and its default and enabled Sprite dependencies in path order.
+    pub fn validate_rule_tile_sprite_dependencies(&self, sprites: &SpriteAssetIndex) -> Result<Vec<RuleTileSpriteDependency>, AssetError> {
+        let mut dependencies = Vec::new();
+        let mut errors = Vec::new();
+        let mut sizes = BTreeMap::new();
+        for (relative, entry) in &self.entries {
+            if entry.importer != ImporterKind::RuleTile { continue; }
+            match self.entry_source(relative, entry) {
+                Ok(TileSource::Rule(tile)) => {
+                    for reference in tile.asset.sprite_dependencies() {
+                        match reference.resolve_with_dimensions(sprites, |source| cached_dimensions(&mut sizes, source)) {
+                            Ok(sprite) => dependencies.push(RuleTileSpriteDependency {
+                                tile_guid: tile.meta.guid, tile_path: relative.clone(), rule_id: reference.rule_id, rule_index: reference.rule_index,
+                                sprite: sprite.key, sprite_path: sprite.source.relative.clone(), stale_sprite_path_hint: sprite.stale_path_hint,
+                            }),
+                            Err(error) => errors.push(format!("RuleTile {relative} (GUID {}) -> {}", tile.meta.guid, diagnostic(&error))),
+                        }
+                    }
+                }
+                Ok(TileSource::Static(_)) => unreachable!("RuleTile entry"),
+                Err(error) => errors.push(diagnostic(&error)),
+            }
+        }
+        if errors.is_empty() { Ok(dependencies) } else { Err(rule_error(errors.join("; "))) }
+    }
+
+    fn entry_source<'a>(&self, relative: &str, entry: &'a TileEntry) -> Result<&'a TileSource, AssetError> {
         if let Some(guid) = entry.guid
             && let Some(paths) = self.by_guid.get(&guid).filter(|paths| paths.len() > 1)
         {
@@ -248,44 +359,68 @@ impl TileAssetIndex {
         }
         entry.source.as_ref().map_err(|error| {
             let identity = entry.guid.map_or_else(String::new, |guid| format!(" (GUID {guid})"));
-            invalid(format!("{relative}{identity}: {}", diagnostic(error)))
+            let message = format!("{relative}{identity}: {}", diagnostic(error));
+            if entry.importer == ImporterKind::RuleTile { rule_error(message) } else { invalid(message) }
         })
     }
 }
 
-fn duplicate(guid: AssetGuid, paths: &[String]) -> AssetError {
-    invalid(format!("duplicate Tile GUID {guid}: {}", paths.join(", ")))
+pub(crate) fn cached_dimensions(sizes: &mut BTreeMap<AssetGuid, Result<[u32; 2], String>>, source: &SpriteAssetSource) -> Result<[u32; 2], AssetError> {
+    sizes.entry(source.meta.guid).or_insert_with(|| source.dimensions().map_err(|err| err.to_string()))
+        .as_ref().copied().map_err(|err| invalid(format!("{}: {err}", source.relative)))
 }
 
-fn read_entry(path: PathBuf, relative: &str) -> TileEntry {
-    #[derive(Deserialize)]
-    struct SidecarIdentity { guid: AssetGuid }
+fn duplicate(guid: AssetGuid, paths: &[String]) -> AssetError {
+    if paths.iter().any(|path| RuleTileAsset::is_asset_path(Path::new(path))) {
+        rule_error(format!("duplicate RuleTile GUID {guid}: {}", paths.join(", ")))
+    } else {
+        invalid(format!("duplicate Tile GUID {guid}: {}", paths.join(", ")))
+    }
+}
 
+#[derive(Deserialize)]
+struct SidecarIdentity { guid: AssetGuid }
+
+fn read_sidecar_guid(path: &Path) -> Option<AssetGuid> {
+    let text = std::fs::read_to_string(path).ok()?;
+    let text = text.trim_start_matches('\u{feff}');
+    ron::from_str::<SidecarIdentity>(text).ok().map(|identity| identity.guid).or_else(|| crate::meta::extract_legacy_guid(text))
+}
+
+fn read_entry(path: PathBuf, relative: &str, importer: ImporterKind) -> TileEntry {
+    let name = if importer == ImporterKind::RuleTile { "RuleTile" } else { "Tile" };
     let mut guid = None;
     let source = (|| {
         let sidecar = AssetMeta::sidecar_path(&path);
-        if !regular_file(&sidecar) { return Err(invalid("missing or non-regular Tile sidecar")); }
+        if !regular_file(&sidecar) { return Err(invalid(format!("missing or non-regular {name} sidecar"))); }
         let text = std::fs::read_to_string(sidecar)?;
         let text = text.trim_start_matches('\u{feff}');
         let meta = match ron::from_str::<AssetMeta>(text) {
             Ok(meta) => meta,
             Err(error) => {
                 guid = ron::from_str::<SidecarIdentity>(text).ok().map(|identity| identity.guid);
-                return Err(invalid(format!("invalid Tile sidecar: {error}")));
+                if importer == ImporterKind::RuleTile && guid.is_none() { guid = crate::meta::extract_legacy_guid(text); }
+                return Err(invalid(format!("invalid {name} sidecar: {error}")));
             }
         };
         guid = Some(meta.guid);
-        if meta.schema_version != ASSET_META_SCHEMA_VERSION { return Err(invalid(format!("unsupported Tile sidecar schema {}", meta.schema_version))); }
-        if meta.guid.is_zero() { return Err(invalid("Tile sidecar requires a nonzero GUID")); }
-        if meta.importer != ImporterKind::Tile { return Err(invalid(format!("sidecar uses {:?} importer, expected Tile", meta.importer))); }
-        if !regular_file(&path) { return Err(invalid("missing or non-regular Tile file")); }
-        let asset = TileAsset::load(&path)?;
-        Ok(TileAssetSource { path, relative: relative.to_owned(), meta, asset })
+        if meta.schema_version != ASSET_META_SCHEMA_VERSION { return Err(invalid(format!("unsupported {name} sidecar schema {}", meta.schema_version))); }
+        if meta.guid.is_zero() { return Err(invalid(format!("{name} sidecar requires a nonzero GUID"))); }
+        if meta.importer != importer { return Err(invalid(format!("sidecar uses {:?} importer, expected {name}", meta.importer))); }
+        if !regular_file(&path) { return Err(invalid(format!("missing or non-regular {name} file"))); }
+        let relative = relative.to_owned();
+        if importer == ImporterKind::RuleTile {
+            let asset = RuleTileAsset::load(&path)?;
+            Ok(TileSource::Rule(RuleTileAssetSource { path, relative, meta, asset }))
+        } else {
+            let asset = TileAsset::load(&path)?;
+            Ok(TileSource::Static(TileAssetSource { path, relative, meta, asset }))
+        }
     })();
-    TileEntry { guid, source }
+    TileEntry { guid, importer, source }
 }
 
-fn path_hint(path: &str) -> Result<Option<String>, AssetError> {
+pub(crate) fn path_hint(path: &str) -> Result<Option<String>, AssetError> {
     if path.is_empty() { return Ok(None); }
     if path.chars().any(|ch| ch.is_control() || "<>:\"|?*".contains(ch))
         || path.split(['/', '\\']).any(|part| part.ends_with(['.', ' ']))
@@ -297,7 +432,18 @@ fn path_hint(path: &str) -> Result<Option<String>, AssetError> {
     Ok(Some(normalized))
 }
 
-fn ensure_vacant(path: &Path) -> Result<(), AssetError> {
+pub(crate) fn asset_destination(project: &Path, relative: &str) -> Result<PathBuf, AssetError> {
+    let mut directory = project.to_path_buf();
+    let (folders, name) = relative.rsplit_once('/').expect("normalized asset path has an assets parent");
+    for folder in folders.split('/') {
+        directory.push(folder);
+        let metadata = std::fs::symlink_metadata(&directory)?;
+        if !metadata.is_dir() || crate::file::is_link(&metadata) { return Err(invalid(format!("{} must be a regular asset directory", directory.display()))); }
+    }
+    Ok(directory.join(name))
+}
+
+pub(crate) fn ensure_vacant(path: &Path) -> Result<(), AssetError> {
     match std::fs::symlink_metadata(path) {
         Ok(_) => Err(invalid(format!("destination already exists: {}", path.display()))),
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(()),
@@ -305,7 +451,7 @@ fn ensure_vacant(path: &Path) -> Result<(), AssetError> {
     }
 }
 
-fn publish_pair(asset: &Path, asset_bytes: &[u8], sidecar: &Path, sidecar_bytes: &[u8]) -> Result<(), AssetError> {
+pub(crate) fn publish_pair(asset: &Path, asset_bytes: &[u8], sidecar: &Path, sidecar_bytes: &[u8]) -> Result<(), AssetError> {
     let name = crate::file::unique_name();
     let staged_asset = asset.with_file_name(format!(".tile-{name}.tmp"));
     let staged_sidecar = asset.with_file_name(format!(".tile-{name}.meta.tmp"));
@@ -326,14 +472,18 @@ fn publish_pair(asset: &Path, asset_bytes: &[u8], sidecar: &Path, sidecar_bytes:
         Ok(())
     })();
     for path in staged { let _ = std::fs::remove_file(path); }
-    result.map_err(|error| invalid(format!("cannot create Tile pair at {}: {error}", asset.display())))
+    result.map_err(|error| {
+        let name = if RuleTileAsset::is_asset_path(asset) { "RuleTile" } else { "Tile" };
+        invalid(format!("cannot create {name} pair at {}: {error}", asset.display()))
+    })
 }
 
 fn invalid(reason: impl Into<String>) -> AssetError { AssetError::InvalidTile(reason.into()) }
+fn rule_error(reason: impl Into<String>) -> AssetError { AssetError::InvalidRuleTile(reason.into()) }
 
-fn diagnostic(error: &AssetError) -> String {
+pub(crate) fn diagnostic(error: &AssetError) -> String {
     match error {
-        AssetError::InvalidTile(reason) | AssetError::InvalidSprite(reason) => reason.clone(),
+        AssetError::InvalidTile(reason) | AssetError::InvalidRuleTile(reason) | AssetError::InvalidSprite(reason) => reason.clone(),
         _ => error.to_string(),
     }
 }

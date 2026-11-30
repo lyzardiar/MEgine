@@ -23,6 +23,7 @@ pub enum ImporterKind {
     AnimatorController,
     Tile,
     Script,
+    RuleTile,
 }
 
 pub(crate) const ASSET_META_SCHEMA_VERSION: u32 = 2;
@@ -246,7 +247,7 @@ impl AssetMeta {
     }
 }
 
-fn extract_legacy_guid(text: &str) -> Option<AssetGuid> {
+pub(crate) fn extract_legacy_guid(text: &str) -> Option<AssetGuid> {
     for line in text.lines() {
         let trimmed = line.trim();
         if let Some(rest) = trimmed.strip_prefix("guid:")
