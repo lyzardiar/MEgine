@@ -20,6 +20,7 @@ $editorOut = Join-Path $run 'editor'
 $main = 'assets/canvas-auto-layout/scenes/Main.mscene.ron'
 $overlap = 'assets/canvas-auto-layout/scenes/Overlap.mscene.ron'
 $results = [System.Collections.Generic.List[string]]::new()
+$passed = 0
 $failed = 0
 New-Item -Path $run -ItemType Directory | Out-Null
 Add-Type -AssemblyName System.Drawing
@@ -29,6 +30,21 @@ function Invoke-CaptureProcess([string]$Exe, [string[]]$Arguments, [string]$Log)
     $PSNativeCommandUseErrorActionPreference = $false
     & $Exe @Arguments *> $Log
     if ($LASTEXITCODE -ne 0) { throw "exit $LASTEXITCODE (see $(Split-Path -Leaf $Log))" }
+}
+
+function Read-EditorReceipt([string]$Path) {
+    $byId = @{}
+    if (Test-Path -LiteralPath $Path -PathType Leaf) {
+        foreach ($line in Get-Content -LiteralPath $Path) {
+            if ($line -cmatch '^(L(?:[1-9]|1[0-6])) (PASS|FAIL(?: .*)?)$') {
+                $byId[$Matches[1]] = if ($byId.ContainsKey($Matches[1])) { 'FAIL duplicate assertion in editor-result.txt' } else { $Matches[2] }
+            }
+        }
+    }
+    for ($i = 1; $i -le 16; $i++) {
+        $id = "L$i"
+        "Editor $id $($byId[$id] ?? 'FAIL missing assertion in editor-result.txt')"
+    }
 }
 
 function Assert-Pixel([System.Drawing.Bitmap]$Image, [int]$X, [int]$Y, [string]$Hex, [bool]$Equal = $true) {
@@ -108,18 +124,29 @@ function Assert-PlayerCase($Case) {
 Push-Location -LiteralPath $root
 try {
     Get-FileHash -Algorithm SHA256 -LiteralPath $editorExe, $playerExe | ForEach-Object { $results.Add("SHA256 $($_.Hash) $($_.Path)") }
-    foreach ($hostCase in @(
-        @{ Id = 'Editor L1-L12'; Flag = '--verify-canvas-auto-layout'; Output = $editorOut; Log = 'editor.log' },
-        @{ Id = 'Editor L11 legacy'; Flag = '--verify-canvas-editor'; Output = (Join-Path $run 'legacy'); Log = 'legacy.log' }
-    )) {
-        $log = Join-Path $run $hostCase.Log
-        try {
-            Invoke-CaptureProcess $editorExe @('--nographics', $hostCase.Flag, $hostCase.Output) $log
-            $results.Add("$($hostCase.Id) PASS")
-        } catch {
+    $editorExit = $null
+    try {
+        Invoke-CaptureProcess $editorExe @('--nographics', '--verify-canvas-auto-layout', $editorOut) (Join-Path $run 'editor.log')
+    } catch { $editorExit = $_.Exception.Message }
+    $editorCases = @(Read-EditorReceipt (Join-Path $editorOut 'editor-result.txt'))
+    foreach ($line in $editorCases) { $results.Add($line) }
+    $editorFailures = @($editorCases | Where-Object { $_ -match '^Editor L\d+ FAIL' }).Count
+    $failed += $editorFailures
+    $passed += $editorCases.Count - $editorFailures
+    if ($editorExit) {
+        $results.Add("Editor process $editorExit")
+        if ($editorFailures -eq 0) {
             $failed++
-            $results.Add("$($hostCase.Id) FAIL $($_.Exception.Message)")
+            $results.Add("Editor process FAIL $editorExit")
         }
+    }
+    try {
+        Invoke-CaptureProcess $editorExe @('--nographics', '--verify-canvas-editor', (Join-Path $run 'legacy')) (Join-Path $run 'legacy.log')
+        $results.Add('Editor legacy (L11/L16) PASS')
+        $passed++
+    } catch {
+        $failed++
+        $results.Add("Editor legacy (L11/L16) FAIL $($_.Exception.Message)")
     }
 
     $cases = @(
@@ -137,6 +164,7 @@ try {
         try {
             $detail = Assert-PlayerCase $case
             $results.Add("Player $($case.Id) PASS $detail")
+            $passed++
         } catch {
             $failed++
             $results.Add("Player $($case.Id) FAIL $($_.Exception.Message)")
@@ -147,7 +175,7 @@ try {
     $results | Set-Content -LiteralPath (Join-Path $run 'result.txt') -Encoding utf8
 }
 
-Write-Output "Canvas auto layout: $(11 - $failed) passed, $failed failed (2 Editor invocations, 9 Player cases)."
-$results | Where-Object { $_ -match ' FAIL ' }
+Write-Output "Canvas auto layout: $passed passed, $failed failed (16 Editor assertions, 1 legacy check, 9 Player cases)."
+$results | Where-Object { $_ -match '^(?:Editor (?:L\d+|legacy \(L11/L16\)|process)|Player \S+) FAIL(?: |$)' }
 Write-Output "Evidence $run"
 if ($failed) { exit 1 }

@@ -15,11 +15,13 @@ use std::collections::BTreeMap;
 use std::fs::{self, File};
 use std::io::Write;
 use std::path::Path;
-use winit::event::{ElementState, MouseScrollDelta};
+use winit::event::{ElementState, MouseButton, MouseScrollDelta};
 use winit::keyboard::{KeyCode, ModifiersState};
 
 mod authoring;
 mod replay;
+mod scene_preview;
+mod viewport_hints;
 
 const MAIN: &str = "assets/canvas-auto-layout/scenes/Main.mscene.ron";
 const OVERLAP: &str = "assets/canvas-auto-layout/scenes/Overlap.mscene.ron";
@@ -27,6 +29,7 @@ const WIDE: [u32; 2] = [640, 360];
 const REFLOW: [u32; 2] = [400, 300];
 const CLIP: [u32; 2] = [400, 210];
 const MENU: &str = "CompMenu_LayoutGroup";
+const CASE_COUNT: usize = 16;
 
 pub(super) fn verify(output: &Path) -> VerifyResult {
     fs::create_dir_all(output)?;
@@ -58,6 +61,7 @@ pub(super) fn verify(output: &Path) -> VerifyResult {
             Some(detail) => {
                 failed += 1;
                 eprintln!("Editor {id} FAIL");
+                let detail = detail.lines().map(str::trim).collect::<Vec<_>>().join(" ");
                 writeln!(receipt, "{id} FAIL {detail}")?;
             }
             None => writeln!(receipt, "{id} PASS")?,
@@ -76,7 +80,11 @@ pub(super) fn verify(output: &Path) -> VerifyResult {
     run("L10", authoring::restore, Some(MAIN))?;
     run("L11", replay::reopen, Some(MAIN))?;
     run("L12", authoring::narrow, Some(MAIN))?;
-    println!("Canvas auto layout Editor: {} passed, {failed} failed (L11 legacy via runner); {}", 12 - failed, output.display());
+    run("L13", scene_preview::projection, Some(MAIN))?;
+    run("L14", scene_preview::reflow, Some(MAIN))?;
+    run("L15", viewport_hints::position, Some(MAIN))?;
+    run("L16", viewport_hints::camera, Some(MAIN))?;
+    println!("Canvas auto layout Editor: {} passed, {failed} failed (legacy via runner); {}", CASE_COUNT - failed, output.display());
     if failed != 0 { return Err(format!("{failed} Editor cases failed; see editor-result.txt").into()); }
     Ok(())
 }
@@ -171,6 +179,18 @@ fn click(editor: &mut Verification, id: &str) {
     let [x, y] = center(node(&tree, id).computed_rect);
     assert_eq!(hover_name(&tree, x, y), id, "{id} must receive pointer at {x:.1},{y:.1}");
     editor.click_position([x, y]);
+}
+
+// Dispatch against the presented tree and leave the first post-action frame for the assertion.
+fn click_presented(editor: &mut Verification, tree: &UiTree, id: &str) {
+    let [x, y] = center(node(tree, id).computed_rect);
+    assert_eq!(hover_name(tree, x, y), id, "{id} must receive the pointer in the presented frame");
+    editor.controls.handle_cursor_moved(x, y, Some(tree), &mut editor.state, &mut editor.app);
+    for action in [ElementState::Pressed, ElementState::Released] {
+        editor.controls.handle_mouse_button(MouseButton::Left, action, tree, &mut editor.state, &mut editor.app, Some(&mut editor.compositor.scene_renderer));
+        editor.state.flush_game_input(&mut editor.app);
+        editor.app.tick_edit_only();
+    }
 }
 
 fn key(editor: &mut Verification, code: KeyCode, modifiers: ModifiersState) {
