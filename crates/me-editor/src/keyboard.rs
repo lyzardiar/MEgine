@@ -81,6 +81,11 @@ impl EditorInputController {
                 if !pressed && was_editor_key { return; }
             }
         }
+        if pressed && let Some(code) = code && crate::controls::tile_brush::cancel_key(state, code, ctrl) {
+            self.tile_brush_pointer_left(state);
+            self.editor_shortcut_keys.insert(code);
+            return;
+        }
         if self.route_captured_game_key(input, modifiers, state, app) { return; }
         if pressed && state.rule_tile.create.is_some() && let Some(code) = code {
             if !crate::rule_tile_actions::key(code, ctrl, state, app) && !ctrl && !alt && let Some(text) = text { push_text(state, text); }
@@ -173,12 +178,6 @@ impl EditorInputController {
         }
 
         let Some(code) = code else { return };
-        if matches!(code, KeyCode::KeyZ | KeyCode::KeyY) && ctrl && pressed && state.tile_brush.captured() {
-            state.tile_brush.cancel(if code == KeyCode::KeyZ { "Undo" } else { "Redo" });
-            self.tile_brush_pointer_left(state);
-            self.editor_shortcut_keys.insert(code);
-            return;
-        }
         if state.focus_panel == FocusPanel::TilePalette && !ctrl && !alt { return; }
         if state.focus_panel == FocusPanel::FrameDebugger && (pressed && frame_debugger::key(code, state, ctrl, shift, alt) || !ctrl && !alt) {
             self.move_axes = [0.0; 3];

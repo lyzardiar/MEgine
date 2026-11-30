@@ -1,6 +1,6 @@
 //! Compact Scene tool row shared with the active Tile Palette tool.
 
-use super::{Mode};
+use super::Mode;
 use crate::kit;
 use crate::state::EditorState;
 use crate::theme_ext::pk;
@@ -12,7 +12,7 @@ const NARROW: f32 = 420.0;
 const MENU_ID: &str = "SceneTileBrushMenu";
 const MODE_PREFIX: &str = "SceneTileBrush_";
 
-fn compact(app: &App, width: f32) -> bool {
+pub(super) fn compact(app: &App, width: f32) -> bool {
     width / crate::game_input::game_viewport_metrics(&app.world).dpi_scale.max(0.5) < NARROW
 }
 
@@ -36,7 +36,7 @@ pub(crate) fn row(tree: &mut UiTree, app: &App, state: &EditorState, w: f32) -> 
     } else {
         for mode in Mode::ALL { add_mode(tree, row, state, mode, enabled, None); }
     }
-    let layer = if state.is_playing && !narrow { Some("Tile editing is available in Edit Mode".into()) } else { state.tile_brush.layer_name(app) };
+    let layer = if state.is_playing && !narrow { Some("Tile editing is available in Edit Mode".into()) } else { state.tile_brush.layer_name(app, narrow) };
     if let Some(layer) = layer {
         let name = kit::text_grow(tree, "SceneTileBrushRow::target", &layer, 12.0, pk::MUTED, FontKind::Sans);
         tree.add_child(row, name);
@@ -46,13 +46,14 @@ pub(crate) fn row(tree: &mut UiTree, app: &App, state: &EditorState, w: f32) -> 
 
 pub(crate) fn popup(tree: &mut UiTree, parent: UiNodeId, app: &App, state: &EditorState, w: f32, y: f32) {
     if !state.tile_brush.menu_open || !compact(app, w) || state.tile_brush.target_for(app, state).is_err() || state.is_playing { return; }
+    let width = (w - 16.0).clamp(20.0, 112.0);
     let menu = tree.spawn("SceneTileBrushPopup", WidgetKind::Panel, UiStyle {
-        absolute_pos: Some([8.0, y]), width: Some(112.0), height: Some(80.0),
+        absolute_pos: Some([8.0, y]), width: Some(width), height: Some(80.0),
         direction: FlexDir::Column, pad: Some([3.0; 4]), gap: 2.0,
         border_width: 1.0, border_color: pk::FLOAT_BORDER, corner_radius: 4.0, fill_color: pk::FLOAT_BG, popup: true,
         ..Default::default()
     });
-    for mode in Mode::ALL { add_mode(tree, menu, state, mode, true, Some(106.0)); }
+    for mode in Mode::ALL { add_mode(tree, menu, state, mode, true, Some((width - 6.0).max(20.0))); }
     tree.add_child(parent, menu);
 }
 

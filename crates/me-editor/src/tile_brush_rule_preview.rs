@@ -10,7 +10,7 @@ use std::collections::HashMap;
 #[derive(Clone, Copy)]
 pub(crate) enum Paint<'a> {
     Cell { sample: Option<&'a ReadyTile>, transform: QuadTransform2D },
-    Erase,
+    Erase { sample: Option<&'a ReadyTile> },
 }
 
 pub(crate) struct Preview<'a> {
@@ -43,7 +43,13 @@ fn query_preview<'a, 'tile>(map: &'tile Tilemap, edits: &HashMap<CellCoord, Opti
                 let sample = match next.state { Some(TileAssetState::Ready(tile)) => Some(tile.as_ref()), _ => None };
                 Paint::Cell { sample, transform: next.transform() }
             }
-            None if direct && mask => Paint::Erase,
+            None if direct && mask => {
+                let sample = resolve(cell, &current).and_then(|previous| match previous.state {
+                    Some(TileAssetState::Ready(tile)) => Some(tile.as_ref()),
+                    _ => None,
+                });
+                Paint::Erase { sample }
+            }
             None => return None,
         };
         Some(Preview { cell, paint, direct, mask })

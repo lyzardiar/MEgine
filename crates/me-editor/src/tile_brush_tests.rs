@@ -5,7 +5,7 @@ use crate::state::FocusPanel;
 use me_asset::SpriteKey;
 use me_base::{AssetGuid, Quat, Vec3};
 use me_ecs::bevy_ecs::{self, prelude::{On, ResMut, Resource}};
-use me_ecs::tilemap::Grid2D;
+use me_ecs::tilemap::{Grid2D, GridLayout2D};
 use me_ecs::LocalTransform;
 use me_gpu::QuadFilter;
 use me_render::sprite_assets::SpriteSampling;
@@ -185,7 +185,7 @@ fn leaving_breaks_interpolation_and_release_outside_keeps_capture() {
 
 #[test]
 fn strokes_cancel_on_focus_mode_scene_layer_transform_or_reference_changes() {
-    for change in 0..7 {
+    for change in 0..9 {
         let mut editor = Editor::new();
         editor.start(-3, -1);
         editor.move_to(editor.point(3, -1));
@@ -198,6 +198,11 @@ fn strokes_cancel_on_focus_mode_scene_layer_transform_or_reference_changes() {
             4 => { editor.app.world.entity_mut(editor.grid).insert(SceneActive(false)); }
             5 => { editor.app.world.get_mut::<LocalTransform>(editor.grid).unwrap().translation[0] = 1.0; editor.app.tick_edit_only(); }
             6 => editor.state.tile_brush.set_asset_state(None),
+            7 => {
+                editor.state.focused_input = FocusedInput::TilePaletteSearch;
+                editor.key(KeyCode::Escape, ModifiersState::empty(), true, false);
+            }
+            8 => { editor.app.world.get_mut::<Grid2D>(editor.grid).unwrap().layout = GridLayout2D::HexagonalFlatTop; }
             _ => unreachable!(),
         }
         editor.mouse(MouseButton::Left, false);
@@ -218,7 +223,7 @@ fn conflict_rejects_whole_patch_and_ctrl_z_cancels_before_history() {
     assert_eq!(editor.map().tile_at(CellCoord::new(1, -1)), Some(&tile(2)));
     assert_eq!(editor.history(), 0);
     assert!(!editor.state.scene_dirty);
-    assert_eq!(editor.status(), "Layer changed · paint again");
+    assert_eq!(editor.status(), "Stroke canceled · Layer changed");
 
     editor.start(1, -1);
     editor.mouse(MouseButton::Left, false);
@@ -296,7 +301,7 @@ fn narrow_toolbar_focus_and_navigation_never_start_a_stroke() {
     editor.mouse(MouseButton::Left, false);
     assert!(!editor.state.tile_brush.menu_open);
     assert!(!editor.state.tile_brush.captured());
-    for focus in [FocusedInput::ProjectSearch, FocusedInput::InspectorNumber] {
+    for focus in [FocusedInput::ProjectSearch, FocusedInput::InspectorNumber, FocusedInput::TilePaletteSearch] {
         editor.state.focused_input = focus;
         editor.start(2, -1);
         editor.mouse(MouseButton::Left, false);
@@ -340,6 +345,137 @@ fn narrow_toolbar_focus_and_navigation_never_start_a_stroke() {
 #[test]
 fn bresenham_covers_both_endpoints_and_keeps_first_value() {
     let mut cells = Vec::new();
-    walk_line(CellCoord::new(-2, -1), CellCoord::new(2, 2), |coord| cells.push(coord));
+    GridLayout2D::Rectangular.interpolate_stroke(CellCoord::new(-2, -1), CellCoord::new(2, 2), |coord| cells.push(coord));
     assert_eq!(cells, [(-2, -1), (-1, 0), (0, 1), (1, 1), (2, 2)].map(|(x, y)| CellCoord::new(x, y)));
+}
+
+#[test]
+fn topology_table_b_strokes_patch_once_and_reclaim_the_terminal_chunk() {
+    let cases = [
+        (GridLayout2D::Isometric, -1, 34, &[([-2, -1], 1), ([-1, -1], 16), ([0, -1], 16), ([1, -1], 1)][..]),
+        (GridLayout2D::HexagonalPointyTop, 2, 35, &[([-2, -1], 1), ([-1, -1], 5), ([-1, 0], 12), ([0, 0], 16), ([1, 0], 1)][..]),
+    ];
+    for (layout, end_y, count, chunks) in cases {
+        let mut editor = Editor::new();
+        *editor.app.world.get_mut::<Grid2D>(editor.grid).unwrap() = Grid2D::preset(layout);
+        editor.start(-17, -1);
+        editor.move_to(editor.point(16, end_y));
+        assert_eq!(editor.state.tile_brush.hover_cell(), Some(CellCoord::new(16, end_y)));
+        assert_eq!(editor.state.tile_brush.preview_counts(), Some((count, chunks.len())));
+        assert!(editor.status().contains(&format!("Cell (16, {end_y})")));
+        assert_eq!(editor.history(), 0);
+        assert_eq!(editor.dimensions(), (0, 0));
+
+        editor.move_to([0.0, 0.0]);
+        editor.mouse(MouseButton::Left, false);
+        assert_eq!(editor.dimensions(), (count, chunks.len()));
+        assert_eq!(editor.history(), 1);
+        assert_eq!(editor.app.world.resource::<Notifications>().0, [(count, chunks.len())]);
+        for &(chunk, slots) in chunks {
+            assert_eq!(editor.map().chunk(chunk).unwrap().cells().count(), slots);
+        }
+        let expected = |x: i32| if layout == GridLayout2D::Isometric || x <= -12 { -1 } else if x < 0 { 0 } else if x <= 10 { 1 } else { 2 };
+        for x in -17..=16 {
+            assert!(editor.map().tile_at(CellCoord::new(x, expected(x))).is_some(), "{layout:?} x={x}");
+        }
+        if layout.is_hexagonal() { assert!(editor.map().tile_at(CellCoord::new(-1, 1)).is_some()); }
+        assert_eq!(editor.state.undo(&mut editor.app).as_deref(), Some("Paint Tiles"));
+        assert_eq!(editor.dimensions(), (0, 0));
+        assert_eq!(editor.state.redo(&mut editor.app).as_deref(), Some("Paint Tiles"));
+        assert_eq!(editor.dimensions(), (count, chunks.len()));
+
+        assert!(activate(&mut editor.state, &editor.app, Mode::Erase));
+        editor.start(16, end_y);
+        editor.mouse(MouseButton::Left, false);
+        assert_eq!(editor.dimensions(), (count - 1, chunks.len() - 1));
+        assert!(editor.map().chunk(chunks.last().unwrap().0).is_none());
+        editor.state.scene_dirty = false;
+        editor.start(16, end_y);
+        editor.mouse(MouseButton::Left, false);
+        editor.start(-17, -1);
+        editor.move_to(editor.point(15, end_y));
+        editor.key(KeyCode::Escape, ModifiersState::empty(), true, false);
+        editor.mouse(MouseButton::Left, false);
+        assert_eq!(editor.history(), 2);
+        assert!(!editor.state.scene_dirty);
+    }
+}
+
+#[test]
+fn topology_table_a_hits_through_scene_projection_under_identity_trs_and_mirror() {
+    let iso = [
+        ([0., 0.5], [0, 0]), ([-1., 0.], [-1, 0]), ([1., 0.], [0, -1]), ([0., -0.5], [-1, -1]),
+        ([-16., -8.5], [-17, -1]), ([17., 8.], [16, -1]), ([0.5, 0.25], [0, 0]), ([-0.5, 0.25], [0, 0]),
+        ([0.5, 0.75], [1, 0]), ([-0.5, 0.75], [0, 1]), ([0., 0.], [0, 0]), ([-16., -8.], [-16, 0]), ([16., 8.], [16, 0]),
+    ];
+    let pointy = [
+        ([0., 0.], [0, 0]), ([1., 1.5], [0, 1]), ([1., -1.5], [0, -1]), ([-2., -3.], [-1, -2]),
+        ([-33., -1.5], [-17, -1]), ([32., 3.], [16, 2]), ([1., 0.], [1, 0]), ([-1., 0.], [0, 0]),
+        ([0.5, 0.75], [0, 1]), ([-0.5, -0.75], [0, 0]), ([1., 0.5], [0, 1]), ([0., 1.], [0, 1]),
+        ([0., -1.], [0, 0]), ([-33., -0.5], [-16, 0]),
+    ];
+    let flat = [
+        ([0., 0.], [0, 0]), ([1.5, 1.], [1, 0]), ([-1.5, 1.], [-1, 0]), ([-3., -2.], [-2, -1]),
+        ([-25.5, -1.], [-17, -1]), ([24., 0.], [16, 0]), ([0., 1.], [0, 1]), ([0., -1.], [0, 0]),
+        ([0.75, 0.5], [1, 0]), ([-0.75, -0.5], [0, 0]), ([1., 0.], [1, 0]), ([0.5, 1.], [0, 1]),
+        ([-0.5, -1.], [0, 0]), ([-25., 0.], [-17, 0]),
+    ];
+    let transforms = [
+        me_base::Mat4::IDENTITY,
+        me_base::Mat4::from_scale_rotation_translation(Vec3::new(1.5, 2.0, 1.0), Quat::from_rotation_z(std::f32::consts::FRAC_PI_2), Vec3::new(4.0, -3.0, 0.0)),
+        me_base::Mat4::from_scale_rotation_translation(Vec3::new(-1.5, 2.0, 1.0), Quat::from_rotation_z(0.43), Vec3::new(-6.0, 2.0, 7.0)),
+    ];
+    let mut editor = Editor::new();
+    editor.state.cam_distance = 140.0;
+    let view = overlay::Projection::from_scene_rect(&editor.state, &editor.app, editor.rect).unwrap();
+    let vp = view.view_proj().as_dmat4();
+    for (layout, cell_size, vectors) in [(GridLayout2D::Isometric, [2.0, 1.0], iso.as_slice()), (GridLayout2D::HexagonalPointyTop, [2.0; 2], &pointy), (GridLayout2D::HexagonalFlatTop, [2.0; 2], &flat)] {
+        for matrix in transforms {
+            let grid = Grid2D { layout, cell_size }.geometry(matrix).unwrap();
+            for &([px, py], [x, y]) in vectors {
+                let world = grid.local_to_world_f64([px, py].into()).unwrap();
+                let clip = vp * world.extend(1.0);
+                let ndc = clip.truncate() / clip.w;
+                let cursor = [f64::from(editor.rect.x) + f64::from(editor.rect.width) * (1.0 + ndc.x) * 0.5,
+                    f64::from(editor.rect.y) + f64::from(editor.rect.height) * (1.0 - ndc.y) * 0.5];
+                assert_eq!(view.ray_cell(grid, cursor), Some(CellCoord::new(x, y)), "{layout:?} local ({px}, {py})");
+            }
+        }
+    }
+}
+
+#[test]
+fn topology_hex_status_keeps_coordinates_in_compact_scene_pane() {
+    let mut editor = Editor::new();
+    *editor.app.world.get_mut::<Grid2D>(editor.grid).unwrap() = Grid2D::preset(GridLayout2D::HexagonalFlatTop);
+    editor.move_to(editor.point(-1, 2));
+    assert!(editor.status().contains("Hex⬣ · Cell (-1, 2) · Cube (-1, +3, -2) · Chunk (-1, 0)"));
+    (editor.view, editor.rect) = Editor::layout(&mut editor.app, &editor.state, 300.0);
+    editor.move_to(editor.point(-1, 2));
+    let status = editor.status();
+    assert!(status.contains("Paint · Cell (-1, 2) · Chunk (-1, 0)"), "{status}");
+    assert!(!status.contains("Cube"), "{status}");
+}
+
+#[test]
+fn topology_pick_uses_rear_ground_cell_within_front_tall_quad() {
+    let mut editor = Editor::new();
+    let grid = Grid2D { layout: GridLayout2D::Isometric, cell_size: [2.0, 1.0] };
+    *editor.app.world.get_mut::<Grid2D>(editor.grid).unwrap() = grid;
+    editor.put(1, 1, Some(tile(1)));
+    editor.put(1, 2, Some(tile(2)));
+    assert!(activate(&mut editor.state, &editor.app, Mode::Pick));
+    let geometry = grid.geometry(me_base::Mat4::IDENTITY).unwrap();
+    let (front, tall) = topologies::quad_corners(geometry, CellCoord::new(1, 1), Some([4, 12])).unwrap();
+    let overhang = geometry.cell_world_center(CellCoord::new(1, 2)).unwrap() + Vec3::X * 0.25;
+    assert!(tall && overhang.x > front[0].x && overhang.x < front[1].x);
+    assert!(overhang.y > front[0].y && overhang.y < front[3].y);
+    editor.move_to(editor.project(overhang));
+    assert_eq!(editor.state.tile_brush.hover_cell(), Some(CellCoord::new(1, 2)));
+    editor.mouse(MouseButton::Left, true);
+    editor.mouse(MouseButton::Left, false);
+    assert_eq!(editor.state.tile_brush.tile(), Some(&tile(2)));
+    assert_eq!(editor.state.tile_brush.mode(), Some(Mode::Pick));
+    assert_eq!(editor.history(), 0);
+    assert!(!editor.state.scene_dirty);
 }

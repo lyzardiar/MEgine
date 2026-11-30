@@ -343,6 +343,11 @@ impl EditorInputController {
         app: &mut App,
         mut renderer: Option<&mut SceneRenderer>,
     ) {
+        if button == MouseButton::Left && btn_state == ElementState::Released && (self.tile_brush_left_held || state.tile_brush.captured()) {
+            self.tile_brush_left_held = false;
+            tile_brush::release(state, app);
+            return;
+        }
         if crate::script_debug_ui::guard_mouse(state, button, btn_state, tree, self.cursor_px) { return; }
         if crate::physics_2d::joints_gizmo::active(state) {
             if button == MouseButton::Left && !btn_state.is_pressed() { crate::physics_2d::joints_gizmo::finish(state, app, true); }
@@ -355,11 +360,6 @@ impl EditorInputController {
         }
         if btn_state == ElementState::Pressed && crate::canvas_nav_gizmos::scene_press(state, app, tree, self.cursor_px, button) { return; }
         if crate::inspector_particle_2d::pointer_button(button, btn_state, tree, self.cursor_px, state, app) { return; }
-        if button == MouseButton::Left && btn_state == ElementState::Released && (self.tile_brush_left_held || state.tile_brush.captured()) {
-            self.tile_brush_left_held = false;
-            tile_brush::release(state, app);
-            return;
-        }
         if crate::lighting_2d_input::button(state, app, button, btn_state) { if button == MouseButton::Left && !btn_state.is_pressed() { self.active_drag = None; } return; }
         if button == MouseButton::Left && btn_state == ElementState::Released && crate::inspector_panel::script_actions::finish_scrub(state, app) { return; }
         let sprite_drag = matches!(self.active_drag, Some(ActiveDrag::SpriteAsset { .. }));
@@ -557,8 +557,9 @@ impl EditorInputController {
             ("scene_view".into(), find_named_rect(tree, "scene_view").unwrap_or(rect))
         } else { (name, rect) };
 
+        let tile_input_focused = state.scene_is_2d && !state.is_playing && state.tile_brush.target().is_some() && state.focused_input != FocusedInput::None;
         if button == MouseButton::Left && name == "scene_view"
-            && (state.tile_brush.mode().is_some() || state.tile_brush.menu_open) && tile_brush::blocked(state)
+            && (tile_input_focused || ((state.tile_brush.mode().is_some() || state.tile_brush.menu_open) && tile_brush::blocked(state)))
         {
             crate::keyboard::finish_text_focus(state, app);
             state.ime_preedit.clear();
