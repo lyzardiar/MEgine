@@ -325,7 +325,7 @@ impl BindlessTextureTable {
         id
     }
 
-    pub(crate) fn slots_per_page(&self) -> u32 {
+    pub fn slots_per_page(&self) -> u32 {
         self.slots_per_page
     }
 
