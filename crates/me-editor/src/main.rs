@@ -33,6 +33,7 @@ mod gizmo_drag;
 mod headless;
 mod headless_canvas;
 mod headless_frame_debugger;
+mod headless_project_save;
 mod headless_lighting_2d;
 mod headless_particles_2d;
 mod headless_platformer_sample;
@@ -517,6 +518,13 @@ fn main() {
         return;
     }
     me_base::init_telemetry(true);
+    if args_os.first().is_some_and(|arg| arg == "--verify-empty-project-save") {
+        if let Err(error) = headless_project_save::verify(&args_os[1..]) {
+            eprintln!("Empty project save verification failed: {error}");
+            std::process::exit(1);
+        }
+        return;
+    }
     if let Some(result) = headless_lighting_2d::run_if_requested(&args) {
         if let Err(error) = result {
             eprintln!("2D lighting verification failed: {error}");
