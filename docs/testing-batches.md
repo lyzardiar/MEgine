@@ -2962,3 +2962,42 @@ $out = 'tmp/docs-artifacts/testing-batches/canvas-auto-layout/native-recheck'
 实测 Editor SHA-256 为 `bdbb2b5d46e6774bd057d79dca19ed416220e7859deee325720c61c7fa6c38fd`，Player 为 `705e78f3d4771075400c7d3828f85ed64268adf303173923db1b034ab079d1b1`。Runner 将 `result.txt`、`editor/editor-result.txt` 和采样产物写入 `tmp/docs-artifacts/testing-batches/canvas-auto-layout/<运行 ID>/`。本轮运行 ID 为 `c958ca97ca4a492995332cd32fb590ca`，原始产物和编译缓存已随临时工作树回收。
 
 状态为已提交、自动化定向验收完成。真实窗口分割条、跨屏 DPI、物理键鼠和提示可读性由现有 `task_8c1287fb` 复验，使用上述固定代码候选和复现入口。
+
+## v2 批次 9 · Canvas 双端焦点导航（`task_071f710d`）
+
+固定代码候选 `d888b6244b7a0cffe317ec3dd47013f7b60f0dfe`，实现提交 `7693682`，共享基线 `96f9ca638eaa5a50239673d85fef5e1be285f85e`。七个并行交付和本任务补充提交合计一个功能。主策划正式交付 [焦点导航规格](designs/canvas-focus-navigation.md) 随实现入库，界面依据 [f144555 的 UE 规格](designs/canvas-focus-navigation-ue.md)。范围包含 `crates/me-{platform,ui,scene,ui-bridge,editor,player}/`、`assets/canvas-focus-navigation/` 与 `scripts/check-canvas-focus.py`。
+
+场景保存写入 v13／`MSCENE13`。冻结基线 `4b1d2a4` 实际写出的 `MSCENE12` 光照布局。定向测试读入原版 v12 归档和 RON，恢复到 ECS 后显式写出 v13，再重开核对 `Light2D`、`ShadowCaster2D`、Sprite 与 Tilemap 受光值。v11 两份旧归档、脚本槽、旧按钮和侧车字节保留均通过。共享基线的粒子场景作者字段仍待独立任务合入，本轮粒子作者归档重开项不适用。
+
+| 验收项 | 固定候选实测 |
+| --- | --- |
+| FN-01～FN-06 | 架构检查 22 个 crate、0 错、13 条既有文件行数提示。固定 Widget ID、导航诊断和 Hierarchy 微章、焦点色单笔撤销、五种模式与隐藏字段保真、三通道拾取及 Scene 流向隔离通过结构和交互断言。 |
+| FN-07～FN-11 | Editor Game 与 Player 离屏各通过 LegacyWake L0～L3 和 Main S0～S46，共 102 个双端步检查。附加真值断言 Editor 51 项、Player 49 项。Main 每端 5 次点击、3 次值变更、1 次提交、1 条缺失诊断。覆盖迟滞连发、同帧恢复、鼠标接管、滚动露出、合成中文输入、三级 Escape、输入消费和 540p 命中。 |
+| FN-12～FN-13 | 200 px Inspector 拾取框至少 140 px，1024×720 与 880×640 工具栏断言通过。保存重开、Undo／Redo 删除重连、Play／Stop 和捕获生命周期通过。 |
+| FN-14 | AMD Radeon RX 6800 XT／Vulkan 离屏读回。两夹具的双端首末帧四组像素差异均为 0，LegacyWake L0 对共享基线 Player 也为 0。Windows 原生待测项见下表。 |
+
+`me-editor`、`me-player`、`me-cli` 的 Windows dev 构建通过。六个相关 Rust 包串行运行共 277 通过、0 失败、2 项按项目原有配置忽略。先前并行复跑有 1 项切到 DX12 并触发 FXC 的 `me-render-pbr-pipe` 编译错误，串行复跑通过。旧 Canvas 遮罩／滚动／文本验收 9 通过、0 失败，三种投影模式 M1～M15 通过。新资产与侧车 6 对，GUID 唯一。`npm run check:asset-meta` 0 错。
+
+```powershell
+cargo build --offline --locked -p me-editor -p me-player -p me-cli --message-format=short
+cargo test --offline --locked -q -p me-platform -p me-ui -p me-scene -p me-ui-bridge -p me-editor -p me-player -- --test-threads=1
+$out = 'tmp/docs-artifacts/task_071f710d'
+python scripts/check-canvas-focus.py target/debug/me-editor.exe target/debug/me-player.exe $out
+& target/debug/me-editor.exe --nographics --verify-canvas-controls "$out/legacy-controls"
+& target/debug/me-editor.exe --nographics --verify-canvas-render-modes "$out/render-modes"
+python scripts/check-arch.py
+npm run check:asset-meta
+```
+
+历史像素复验在独立工作树构建 `96f9ca6` 的 `me-player`，给比较脚本追加 `--legacy-player <该基线的 me-player.exe>`。候选、二进制 SHA-256、GPU、计数和对比结果保存在本地 `tmp/docs-artifacts/task_071f710d-receipt.json`。验证原始图片、完整日志和临时编译树已回收。
+
+| Windows 原生项目 | 本轮覆盖与后续状态 |
+| --- | --- |
+| Xbox XInput／DualSense HID 的轴极性与接口去重 | 合成平台事件验证。物理设备待测。 |
+| USB／蓝牙按住中途断连 | 快照与挂起确认的合成断连验证。物理拔插待测。 |
+| 手柄漂移和双手柄并存 | 合成摇杆迟滞、连发和按键样本验证。实际漂移和双设备待测。 |
+| TSF／IMM32 候选窗在 100%／150%／200% DPI、停靠和黑边下的定位 | 光标矩形与 DPI 换算断言。系统候选窗待测。 |
+| 真实拼音组合期的 Enter／Esc／Tab／方向键 | 合成预编辑按键拦截、提交和取消验证。系统拦截待测。 |
+| Alt+Tab 与编辑器搜索框到 Game 输入框的焦点交接 | 应用失焦事件注入和跨面板交接验证。真实切窗和桌面视觉走查待测。 |
+
+状态为已提交、固定候选后台验收通过。原生外设、系统输入法、真实窗口焦点和界面走查保留在批次验收队列。
