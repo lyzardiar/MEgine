@@ -1,0 +1,170 @@
+//! Editor scene paths and the shared RON snapshot open/save workflow.
+
+use crate::scene_ops::reset_physics_worlds;
+use crate::state::EditorState;
+use me_app::App;
+use me_asset::{AssetMeta, ImporterKind};
+use me_scene::{SceneAsset, TransactionLog, capture_scene_snapshot, load_scene_ron, restore_scene_snapshot};
+use std::io::{self, Write};
+use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicU64, Ordering};
+
+pub(crate) const CANVAS_SAMPLE: &str = "assets/canvas-2d-mvp/scenes/Main.mscene.ron";
+
+pub(crate) fn is_scene_document(path: &Path) -> bool {
+    path.file_name().and_then(|name| name.to_str()).is_some_and(|name| name.ends_with(".mscene.ron"))
+}
+
+impl EditorState {
+    pub fn select_entity(&mut self, entity: Option<me_ecs::Entity>, app: &App) {
+        if self.selected != entity && !self.inspector_locked {
+            self.insp_scroll = 0.0;
+        }
+        self.selected = entity;
+        if let Some(e) = entity {
+            if app.world.get::<me_scene::RectTransform>(e).is_some() {
+                self.set_rect_tool(true);
+            } else if app.world.get::<me_render::MeshRenderer>(e).is_some() {
+                self.set_rect_tool(false);
+            }
+            let name = app
+                .world
+                .get::<me_scene::SceneName>(e)
+                .map(|n| n.0.clone())
+                .unwrap_or_else(|| format!("Entity#{}", e.index()));
+            self.agent.sessions.active_mut().attach(me_agent::ContextAttachment::Entity {
+                name: name.clone(),
+                entity_bits: e.to_bits(),
+            });
+            self.status_message = format!("Selected '{name}'");
+        }
+    }
+
+    pub(crate) fn remap_scene_selection(&mut self, ids: &std::collections::HashMap<u64, me_ecs::Entity>) {
+        for set in [&mut self.hidden_entities, &mut self.locked_entities, &mut self.collapsed_nodes] {
+            *set = set.drain().filter_map(|bits| {
+                if bits == crate::panels::SCENE_ROOT_KEY { Some(bits) } else { ids.get(&bits).map(|e| e.to_bits()) }
+            }).collect();
+        }
+        self.locked_entity = self.locked_entity.and_then(|e| ids.get(&e.to_bits()).copied());
+    }
+
+    pub(crate) fn absolute_scene_path(&self, path: &Path) -> PathBuf {
+        if path.is_absolute() { path.to_owned() } else { self.project_root.join(path) }
+    }
+
+    pub(crate) fn open_scene_document(&mut self, path: &Path, app: &mut App) -> Result<(), String> {
+        let path = self.absolute_scene_path(path);
+        let scene = load_scene_ron(&path).map_err(|err| format!("Open {} failed: {err}", path.display()))?;
+        if self.is_playing {
+            self.exit_play_mode(app);
+        }
+        self.warn_scene_replacement();
+        reset_physics_worlds(app);
+        restore_scene_snapshot(&mut app.world, &scene);
+        self.reset_scene_editor_state(app);
+        self.active_scene_name = path.file_name().unwrap_or_default().to_string_lossy().into_owned();
+        self.active_scene_path = Some(path.clone());
+        if let Some(record) = scene.entities.iter().find(|record| record.camera.as_ref().is_some_and(|camera| camera.projection == me_render::CameraProjection::Orthographic)) {
+            self.frame_2d_scene();
+            self.select_by_name(app, &record.name);
+        }
+        if let Some(dir) = path.parent().filter(|dir| dir.starts_with(&self.assets_root)) {
+            self.open_folder(dir.to_owned());
+        }
+        app.tick_edit_only();
+        self.log("INFO", format!("Opened scene '{}'", self.rel_path(&path)));
+        Ok(())
+    }
+
+    pub(crate) fn warn_scene_replacement(&mut self) {
+        if self.scene_dirty {
+            self.log("WARN", format!("Replacing unsaved scene '{}'", self.active_scene_name));
+        }
+    }
+
+    pub(crate) fn reset_scene_editor_state(&mut self, app: &mut App) {
+        app.world.insert_resource(TransactionLog::default());
+        self.scene_dirty = false;
+        self.scene_is_2d = false;
+        self.scene_is_iso = false;
+        self.rect_tool = false;
+        self.hidden_entities.clear();
+        self.locked_entities.clear();
+        self.collapsed_nodes.clear();
+        self.locked_entity = None;
+        self.selected = None;
+        self.select_entity(None, app);
+        self.selected_asset = None;
+    }
+
+    pub fn save_current_scene(&mut self, app: &mut App) {
+        if self.is_playing {
+            self.log("WARN", "Exit Play Mode (Ctrl+P) before saving scene");
+            return;
+        }
+        let stem = self.active_scene_name.trim_end_matches(".ron").trim_end_matches(".mscene");
+        let path = self.active_scene_path.clone().unwrap_or_else(|| available_scene_path(&self.assets_root.join("scenes"), stem));
+        let snapshot = capture_scene_snapshot(&mut app.world, stem);
+        let relative = self.rel_path(&path);
+        match save_scene_document(&path, &relative, &snapshot) {
+            Ok(()) => {
+                self.active_scene_name = path.file_name().unwrap_or_default().to_string_lossy().into_owned();
+                self.active_scene_path = Some(path);
+                self.scene_dirty = false;
+                self.refresh_assets();
+                self.log("INFO", format!("Saved scene -> {relative}"));
+            }
+            Err(err) => self.log("ERR", format!("Save {relative} failed: {err}")),
+        }
+    }
+
+    pub(crate) fn create_2d_scene_asset(&mut self) {
+        let mut template = crate::canvas_ops::new_2d_template();
+        let folder = if self.current_dir.is_dir() { &self.current_dir } else { &self.assets_root };
+        let path = available_scene_path(folder, &template.name);
+        template.name = path.file_name().unwrap_or_default().to_string_lossy().trim_end_matches(".mscene.ron").into();
+        match save_scene_document(&path, &self.rel_path(&path), &template) {
+            Ok(()) => {
+                self.refresh_assets();
+                self.log("INFO", format!("Created scene {}", self.rel_path(&path)));
+                self.selected_asset = Some(path);
+            }
+            Err(err) => self.log("ERR", format!("Create scene failed: {err}")),
+        }
+    }
+}
+
+fn available_scene_path(folder: &Path, stem: &str) -> PathBuf {
+    let path = folder.join(format!("{stem}.mscene.ron"));
+    if !path.exists() { return path; }
+    (2..).map(|index| folder.join(format!("{stem}_{index}.mscene.ron"))).find(|path| !path.exists()).unwrap()
+}
+
+pub(crate) fn save_scene_document(path: &Path, relative: &str, scene: &SceneAsset) -> io::Result<()> {
+    let text = ron::ser::to_string_pretty(scene, ron::ser::PrettyConfig::default()).map_err(io::Error::other)?;
+    let parent = path.parent().ok_or_else(|| io::Error::new(io::ErrorKind::InvalidInput, "Scene has no parent directory"))?;
+    std::fs::create_dir_all(parent)?;
+    let meta = AssetMeta::sidecar_path(path);
+    if !meta.exists() {
+        let value = AssetMeta::for_path(relative, ImporterKind::Scene);
+        let text = ron::ser::to_string_pretty(&value, ron::ser::PrettyConfig::default()).map_err(io::Error::other)?;
+        atomic_write(&meta, text.as_bytes())?;
+    }
+    atomic_write(path, text.as_bytes())
+}
+
+pub(crate) fn atomic_write(path: &Path, bytes: &[u8]) -> io::Result<()> {
+    static SERIAL: AtomicU64 = AtomicU64::new(0);
+    let filename = path.file_name().unwrap_or_default().to_string_lossy();
+    let serial = SERIAL.fetch_add(1, Ordering::Relaxed);
+    let temp = path.with_file_name(format!(".{filename}.{}.{serial}.tmp", std::process::id()));
+    let mut file = std::fs::OpenOptions::new().write(true).create_new(true).open(&temp)?;
+    let written = file.write_all(bytes).and_then(|()| file.sync_all());
+    drop(file);
+    let replaced = written.and_then(|()| std::fs::rename(&temp, path));
+    if replaced.is_err() {
+        let _ = std::fs::remove_file(temp);
+    }
+    replaced
+}

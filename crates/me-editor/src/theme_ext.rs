@@ -19,6 +19,9 @@ pub const fn with_alpha(c: [f32; 4], a: f32) -> [f32; 4] {
 
 /// PinK design tokens (neutral dark greys + crisp Pink accent + Unity semantic accents).
 pub mod pk {
+    pub const IC_CANVAS: [f32; 4] = [0.22, 0.74, 0.97, 1.0];
+    pub const IC_UI_WIDGET: [f32; 4] = [0.38, 0.65, 0.98, 1.0];
+    pub const RECT_OUTLINE: [f32; 4] = [1.0, 0.56, 0.15, 1.0];
     use super::{hex, with_alpha};
 
     pub const TITLE: [f32; 4] = hex(0x181818);
@@ -235,6 +238,7 @@ pub enum OpenMenu {
     ProjectTypeFilter,
     Shading,
     GameAspect,
+    CanvasPicker,
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -246,6 +250,7 @@ pub enum ColorTarget {
     SunColor,
     SkyColor,
     FogColor,
+    Canvas(crate::canvas_color::CanvasColor),
 }
 
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
@@ -346,6 +351,7 @@ pub enum AssetTypeFilter {
     All,
     Models,
     Textures,
+    Sprites,
     Scenes,
     Materials,
     Scripts,
@@ -358,6 +364,7 @@ impl AssetTypeFilter {
             Self::All => "All",
             Self::Models => "Models",
             Self::Textures => "Textures",
+            Self::Sprites => "Sprites",
             Self::Scenes => "Scenes",
             Self::Materials => "Materials",
             Self::Scripts => "Scripts",

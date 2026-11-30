@@ -3,6 +3,10 @@
 //! Every `TransactionBatch` is validated via `dry_run`, applied atomically, records exact
 //! inverse operations for 1-click Undo/Redo, and rolls back with zero dirty state on error.
 
+#[path = "canvas_transaction.rs"]
+mod canvas_transaction;
+pub use canvas_transaction::{CanvasComponentEdit, CanvasSpawn, CanvasSpawnParent};
+use canvas_transaction::validate_canvas_spawn;
 use crate::format::{SceneName, SceneTag};
 use bevy_ecs::prelude::*;
 use me_base::{Quat, Vec3};
@@ -16,6 +20,8 @@ pub enum TxError {
     UnknownEntity(u64),
     #[error("parent cycle or self-parenting detected on entity {0}")]
     InvalidParent(u64),
+    #[error("2D creation parent must refer to an earlier entry")]
+    InvalidSpawnParent,
     #[error("transaction stack is empty")]
     NothingToUndo,
     #[error("redo stack is empty")]
@@ -24,6 +30,10 @@ pub enum TxError {
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub enum SceneOp {
+    #[serde(skip)]
+    SpawnCanvas(Vec<CanvasSpawn>),
+    #[serde(skip)]
+    SetCanvasComponent { entity_bits: u64, component: Box<CanvasComponentEdit> },
     Spawn {
         name: String,
         tag: String,
@@ -76,6 +86,8 @@ pub struct DryRunReport {
 
 #[derive(Clone, Debug)]
 enum InverseOp {
+    DespawnCanvas(Vec<Entity>),
+    RestoreCanvasComponent(Entity, Box<CanvasComponentEdit>),
     DespawnSpawned(Entity),
     RespawnRemoved {
         name: String,
@@ -151,6 +163,12 @@ impl TransactionLog {
         for op in &batch.ops {
             match op {
                 SceneOp::Spawn { .. } => spawns += 1,
+                SceneOp::SpawnCanvas(records) => {
+                    spawns += records.len();
+                    if let Err(err) = validate_canvas_spawn(world, records) {
+                        errors.push(err.to_string());
+                    }
+                }
                 SceneOp::Despawn { entity_bits } => {
                     despawns += 1;
                     if world.get_entity(Entity::from_bits(*entity_bits)).is_err() {
@@ -158,6 +176,7 @@ impl TransactionLog {
                     }
                 }
                 SceneOp::SetName { entity_bits, .. }
+                | SceneOp::SetCanvasComponent { entity_bits, .. }
                 | SceneOp::SetTransform { entity_bits, .. }
                 | SceneOp::SetMeshColor { entity_bits, .. } => {
                     mutations += 1;
@@ -252,7 +271,18 @@ impl TransactionLog {
         let mut spawned = Vec::new();
         let mut inverse_ops = Vec::with_capacity(batch.ops.len());
         for op in &batch.ops {
-            inverse_ops.push(apply_single_op(world, op, &mut spawned)?);
+            match apply_single_op(world, op, &mut spawned) {
+                Ok(inverse) => inverse_ops.push(inverse),
+                Err(err) => {
+                    for inverse in inverse_ops.into_iter().rev() { apply_inverse_op(world, inverse); }
+                    self.redo_stack.push(CommittedTransaction { label: batch.label, forward_ops: batch.ops, ..tx });
+                    return Err(err);
+                }
+            }
+        }
+        if !spawned.is_empty() {
+            let remapped = tx.spawned_entities.iter().zip(&spawned).map(|(old, &new)| (old.to_bits(), new)).collect();
+            self.rebind_scene_entities(&remapped);
         }
         self.undo_stack.push(CommittedTransaction {
             id: tx.id,
@@ -271,6 +301,20 @@ fn apply_single_op(
     spawned: &mut Vec<Entity>,
 ) -> Result<InverseOp, TxError> {
     match op {
+        SceneOp::SpawnCanvas(records) => {
+            validate_canvas_spawn(world, records)?;
+            let mut created = Vec::with_capacity(records.len());
+            for record in records {
+                created.push(record.spawn(world, &created));
+            }
+            spawned.extend(&created);
+            Ok(InverseOp::DespawnCanvas(created))
+        }
+        SceneOp::SetCanvasComponent { entity_bits, component } => {
+            let entity = Entity::from_bits(*entity_bits);
+            let live = world.get_entity_mut(entity).map_err(|_| TxError::UnknownEntity(*entity_bits))?;
+            Ok(InverseOp::RestoreCanvasComponent(entity, Box::new(component.exchange(live))))
+        }
         SceneOp::Spawn {
             name,
             tag,
@@ -418,6 +462,16 @@ fn apply_single_op(
 
 fn apply_inverse_op(world: &mut World, inv: InverseOp) {
     match inv {
+        InverseOp::DespawnCanvas(entities) => {
+            for entity in entities.into_iter().rev() {
+                world.despawn(entity);
+            }
+        }
+        InverseOp::RestoreCanvasComponent(entity, component) => {
+            if let Ok(entity) = world.get_entity_mut(entity) {
+                component.exchange(entity);
+            }
+        }
         InverseOp::DespawnSpawned(e) => {
             let _ = world.despawn(e);
         }

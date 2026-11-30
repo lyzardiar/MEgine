@@ -12,7 +12,7 @@ use me_ecs::{Entity, LocalTransform, ParentEntity};
 use me_physics::{BodyKind, Collider3D, ColliderShape3D, PhysicsWorld2D, PhysicsWorld3D, RigidBody3D};
 use me_render::{Camera3D, DirectionalLight, MeshRenderer, PointLight, SceneRenderer};
 use me_scene::{
-    capture_scene_snapshot, restore_scene_snapshot, save_scene_ron, PrefabAsset, SceneActive,
+    capture_scene_snapshot, restore_scene_snapshot, PrefabAsset, SceneActive,
     SceneName, SceneOp, TransactionBatch, TransactionLog, SCENE_SCHEMA_VERSION,
 };
 use me_ui::DockTab;
@@ -29,6 +29,7 @@ impl EditorState {
         if self.is_playing {
             self.exit_play_mode(app);
         }
+        self.warn_scene_replacement();
         let existing: Vec<Entity> = app
             .world
             .query_filtered::<Entity, me_ecs::With<LocalTransform>>()
@@ -39,7 +40,9 @@ impl EditorState {
         }
         reset_physics_worlds(app);
         asset_import::populate_default_scene(app);
+        self.reset_scene_editor_state(app);
         self.active_scene_name = "Main.mscene.ron".into();
+        self.active_scene_path = None;
         self.scene_dirty = false;
         self.cam_target = Vec3::new(-0.3, 0.7, 0.0);
         self.cam_yaw = 0.30;
@@ -59,6 +62,13 @@ impl EditorState {
             self.clear_console();
         }
         self.edit_snapshot = Some(capture_scene_snapshot(&mut app.world, "EditWorldBackup"));
+        self.edit_transactions = app.world.remove_resource::<TransactionLog>();
+        app.world.insert_resource(TransactionLog::default());
+        self.pre_play_dirty = self.scene_dirty;
+        self.pre_play_insp_scroll = self.insp_scroll;
+        self.release_game_input();
+        self.game_input.pointer.clear();
+        app.world.resource_mut::<me_ui_bridge::CanvasRuntime>().reset_interaction();
         self.tools.play_backup = Some(crate::tool_state::PlayModeRuntimeBackup::capture(app, self.selected));
         for mut tl in app.world.query::<&mut TimelinePlayer>().iter_mut(&mut app.world) {
             tl.playing = true;
@@ -79,7 +89,11 @@ impl EditorState {
     }
 
     pub fn toggle_pause(&mut self) {
+        if !self.is_playing {
+            return;
+        }
         self.is_paused = !self.is_paused;
+        self.release_game_input();
         self.log("INFO", if self.is_paused { "Simulation paused" } else { "Simulation resumed" });
     }
 
@@ -88,6 +102,8 @@ impl EditorState {
             self.enter_play_mode(app);
         }
         self.is_paused = true;
+        self.release_game_input();
+        self.flush_game_input(app);
         let step_dt = app.world.resource::<Time>().fixed_dt.max(1.0 / 120.0);
         app.tick(step_dt);
         self.play_step_count += 1;
@@ -105,6 +121,11 @@ impl EditorState {
             .take()
             .map(|snap| restore_scene_snapshot(&mut app.world, &snap))
             .unwrap_or_default();
+        if let Some(mut transactions) = self.edit_transactions.take() {
+            transactions.rebind_scene_entities(&id_map);
+            app.world.insert_resource(transactions);
+        }
+        self.remap_scene_selection(&id_map);
         let restored_sel = self
             .tools
             .play_backup
@@ -112,6 +133,10 @@ impl EditorState {
             .and_then(|b| b.restore(app, &id_map));
         self.is_playing = false;
         self.is_paused = false;
+        self.release_game_input();
+        self.game_input.pointer.clear();
+        app.world.resource_mut::<me_ui_bridge::CanvasRuntime>().reset_interaction();
+        self.scene_dirty = self.pre_play_dirty;
         self.viewport_tab = self.pre_play_viewport_tab;
         if self.game_maximize_on_play {
             self.dock.maximized = None;
@@ -121,6 +146,7 @@ impl EditorState {
         }
         self.selected = None;
         self.select_entity(restored_sel, app);
+        self.insp_scroll = self.pre_play_insp_scroll;
         app.tick_edit_only();
         let ms = t0.elapsed().as_secs_f64() * 1000.0;
         self.log("INFO", format!("Exited Play Mode & restored ({ms:.2} ms)"));
@@ -373,10 +399,10 @@ impl EditorState {
         }
         let batch = TransactionBatch {
             label: if new_parent.is_some() { "reparent".into() } else { "unparent".into() },
-            ops: vec![SceneOp::SetParent {
-                entity_bits: child.to_bits(),
-                parent_bits: new_parent.map(|p| p.to_bits()),
-            }],
+            ops: vec![
+                SceneOp::SetParent { entity_bits: child.to_bits(), parent_bits: new_parent.map(|p| p.to_bits()) },
+                crate::canvas_ops::edit_op(child, me_scene::transaction::CanvasComponentEdit::Sibling(Some(crate::canvas_ops::next_sibling(&app.world, new_parent)))),
+            ],
         };
         if self.commit_tx(app, batch).is_some()
             && let Some(p) = new_parent
@@ -537,21 +563,6 @@ impl EditorState {
         self.log("INFO", format!("Added {label} component"));
     }
 
-    pub fn save_current_scene(&mut self, app: &mut App) {
-        let path = self.project_root.join("tmp/docs-artifacts/editor_saved.mscene.ron");
-        if let Some(p) = path.parent() {
-            let _ = std::fs::create_dir_all(p);
-        }
-        let snap = capture_scene_snapshot(&mut app.world, "EditorScene");
-        match save_scene_ron(&path, &snap) {
-            Ok(()) => {
-                self.scene_dirty = false;
-                self.log("INFO", format!("Saved scene -> {}", path.display()));
-            }
-            Err(e) => self.log("ERR", format!("Save failed: {e}")),
-        }
-    }
-
     /// Mount a project's `assets/` folder as the Project browser root and expand `assets/scenes`.
     pub fn open_project_assets_dir(&mut self, assets_dir: std::path::PathBuf) {
         if !assets_dir.is_dir() {
@@ -574,7 +585,10 @@ impl EditorState {
     }
 
     pub(crate) fn apply_loaded_orca_scene(&mut self, app: &mut App, loaded: asset_import::LoadedOrcaScene) {
+        self.warn_scene_replacement();
+        self.reset_scene_editor_state(app);
         self.active_scene_name = loaded.title.clone();
+        self.active_scene_path = None;
         self.scene_dirty = false;
         // Keep the root `assets` directory mounted whenever it already encloses the loaded scene;
         // only re-root if opening an external folder outside `assets/`.
@@ -661,8 +675,18 @@ impl EditorState {
         app: &mut App,
         renderer: Option<&mut SceneRenderer>,
     ) {
+        if crate::scene_document::is_scene_document(scene_path) {
+            if let Err(err) = self.open_scene_document(scene_path, app) {
+                self.log("ERR", err);
+            }
+            return;
+        }
         let Some(r) = renderer else { return };
-        match asset_import::load_mscene_file(&self.project_root, scene_path, app, r) {
+        if self.is_playing {
+            self.exit_play_mode(app);
+        }
+        let scene_path = self.absolute_scene_path(scene_path);
+        match asset_import::load_mscene_file(&self.project_root, &scene_path, app, r) {
             Ok(loaded) => self.apply_loaded_orca_scene(app, loaded),
             Err(err) => self.log("ERR", err),
         }
@@ -679,7 +703,7 @@ impl EditorState {
     }
 }
 
-fn reset_physics_worlds(app: &mut App) {
+pub(crate) fn reset_physics_worlds(app: &mut App) {
     let gravity = app.world.get_resource::<PhysicsWorld3D>().map(|p| p.gravity).unwrap_or(Vec3::new(0.0, -9.81, 0.0));
     app.world.insert_resource(PhysicsWorld3D { gravity, ..Default::default() });
     app.world.insert_resource(PhysicsWorld2D::default());

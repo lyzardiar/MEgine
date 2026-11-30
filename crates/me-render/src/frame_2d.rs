@@ -29,13 +29,14 @@ pub(crate) struct Frame2d {
 }
 
 impl SceneRenderer {
-    /// Register the imported texture once. The returned slot is also valid for Canvas Sprite quads.
+    /// Register or refresh an imported texture. The slot also serves Canvas Sprite quads.
     pub fn upload_sprite_texture(&mut self, guid: AssetGuid, cooked: &CookedTexture, settings: SpriteImportSettings) -> u16 {
-        if let Some(sprite) = self.frame_2d.sprites.get_mut(&guid) {
+        let table = self.frame_2d.textures.get_or_insert_with(|| BindlessTextureTable::new(&self.gpu, 128));
+        if let Some(sprite) = self.frame_2d.sprites.get_mut(&guid) && table.replace_cooked(&self.gpu, sprite.slot, cooked) {
             sprite.settings = settings;
+            sprite.size = [cooked.width, cooked.height];
             return sprite.slot;
         }
-        let table = self.frame_2d.textures.get_or_insert_with(|| BindlessTextureTable::new(&self.gpu, 128));
         let slot = table.upload_cooked(&self.gpu, cooked);
         if slot != 0 {
             self.frame_2d.sprites.insert(guid, SpriteTexture { slot, size: [cooked.width, cooked.height], settings });

@@ -6,6 +6,10 @@ mod animator_panel;
 mod asset_cache;
 mod asset_db;
 mod asset_import;
+mod canvas_color;
+mod canvas_menus;
+mod canvas_ops;
+mod canvas_preview;
 mod color_picker;
 mod compositor;
 mod console_panel;
@@ -14,11 +18,15 @@ mod control_actions;
 mod controls;
 mod controls_ctx;
 mod dock_host;
+mod game_input;
 mod gizmo_drag;
 mod headless;
+mod headless_canvas;
 mod headless_urp;
 mod insp_widgets;
 mod inspector_actions;
+mod inspector_2d;
+mod inspector_2d_actions;
 mod inspector_components;
 mod inspector_panel;
 mod keyboard;
@@ -31,8 +39,11 @@ mod modal_windows;
 mod panels;
 mod profiler_panel;
 mod project_panel;
+mod rect_tool;
 mod scene_camera;
+mod scene_document;
 mod scene_ops;
+mod sprite_importer;
 mod state;
 mod theme_ext;
 mod timeline_curves;
@@ -76,11 +87,13 @@ pub(crate) fn build_editor_app(headless_audio: bool) -> App {
     app.add_plugin(CorePlugin)
         .add_plugin(RenderPlugin)
         .add_plugin(ScenePlugin)
+        .add_plugin(me_ui_bridge::GameUiBridgePlugin)
         .add_plugin(PhysicsPlugin)
         .add_plugin(AudioPlugin { headless: headless_audio })
         .add_plugin(AnimPlugin)
         .add_plugin(ScriptPlugin)
-        .insert_resource(FrameExecutionMode::EditorLowLatency);
+        .insert_resource(FrameExecutionMode::EditorLowLatency)
+        .insert_resource(game_input::GameInputState::default());
     if let Some(mut audio) = app.world.get_non_send_mut::<AudioEngine>() {
         audio.register_clip("chime", generate_sine_clip(523.25, 0.25, 48_000));
         audio.register_clip("beep", generate_sine_clip(440.0, 0.15, 48_000));
@@ -133,8 +146,8 @@ pub(crate) fn overlay_cfg(app: &App, state: &EditorState) -> ViewportOverlayConf
         .map(|o| gizmo_drag::gizmo_scale_at(state, o))
         .unwrap_or_else(|| gizmo_drag::gizmo_scale(state));
     ViewportOverlayConfig {
-        show_grid: state.show_grid,
-        show_gizmos: state.show_gizmos,
+        show_grid: state.show_grid && !state.scene_is_2d,
+        show_gizmos: state.show_gizmos && !state.rect_tool,
         gizmo_mode: state.gizmo_mode,
         gizmo_origin,
         gizmo_rotation,
@@ -180,7 +193,12 @@ pub(crate) fn build_viewport_scene(app: &App, state: &EditorState, is_scene_view
         true
     });
     if is_scene_view {
+        scene.sprites.retain(|sprite| !state.hidden_entities.contains(&sprite.entity.to_bits()));
         scene.camera = state.build_scene_camera(aspect);
+        if state.scene_is_2d {
+            scene.camera.clear_flags = me_render::CameraClearFlags::SolidColor;
+            scene.camera.clear_color = [0.15, 0.16, 0.18, 1.0];
+        }
     } else {
         scene.debug_mode = me_render::DebugViewMode::Lit;
     }
@@ -216,6 +234,8 @@ pub(crate) fn build_preview_scene(app: &App, state: &EditorState, aspect: f32) -
 
 pub(crate) type ViewportSceneSlot = Option<(ExtractedScene, u32, u32)>;
 
+use game_input::viewport_dimensions;
+
 /// Assemble all live viewport scenes (`Scene` `0`, `Preview` `1`, `Game` `2`) present in `paint.viewports`!
 pub(crate) fn collect_active_views(
     app: &mut App,
@@ -235,17 +255,10 @@ pub(crate) fn collect_active_views(
         app.world.resource_mut::<ExtractedScene>().aspect = sa;
     }
 
-    let render_scale = app
-        .world
-        .get_resource::<RenderPipelineAsset>()
-        .map(|p| p.render_scale.clamp(0.5, 2.0))
-        .unwrap_or(1.25);
-
     let s0 = vp0.map(|s| {
         let lw = s.rect.width.round().max(64.0);
         let lh = s.rect.height.round().max(64.0);
-        let w = ((lw * render_scale).round() as u32).clamp(64, 4096);
-        let h = ((lh * render_scale).round() as u32).clamp(64, 4096);
+        let [w, h] = viewport_dimensions(&app.world, [lw, lh]);
         (build_viewport_scene(app, state, true, lw / lh), w, h)
     });
     let s1 = vp1.map(|s| {
@@ -256,8 +269,7 @@ pub(crate) fn collect_active_views(
     let s2 = vp2.map(|s| {
         let lw = s.rect.width.round().max(64.0);
         let lh = s.rect.height.round().max(64.0);
-        let w = ((lw * render_scale).round() as u32).clamp(64, 4096);
-        let h = ((lh * render_scale).round() as u32).clamp(64, 4096);
+        let [w, h] = viewport_dimensions(&app.world, [lw, lh]);
         (build_viewport_scene(app, state, false, lw / lh), w, h)
     });
     (s0, s1, s2)
@@ -267,6 +279,7 @@ const RESIZE_BAND: f64 = 5.0;
 
 struct NativeEditorRunner {
     app: App,
+    startup_scene: Option<std::path::PathBuf>,
     editor_state: EditorState,
     controls: EditorInputController,
     last_tree: Option<UiTree>,
@@ -340,11 +353,15 @@ impl ApplicationHandler for NativeEditorRunner {
         config.format = format;
         config.present_mode = present_mode;
         surface.configure(&gpu.device, &config);
-        let compositor = EditorCompositor::new(Arc::clone(&gpu), format);
+        let mut compositor = EditorCompositor::new(Arc::clone(&gpu), format);
+        if let Some(path) = self.startup_scene.take() {
+            self.editor_state.load_mscene_path_into_viewport(&path, &mut self.app, Some(&mut compositor.scene_renderer));
+        } else {
+            self.editor_state.select_by_name(&mut self.app, "HeroSphere");
+        }
         self.editor_state.gpu_label = gpu_label(&gpu);
         self.editor_state.mesh_registry_snapshot = compositor.scene_renderer.all_meshes().to_vec();
         self.editor_state.apply_camera_to_world(&mut self.app);
-        self.editor_state.select_by_name(&mut self.app, "HeroSphere");
         self.last_frame_instant = Instant::now();
         self.window = Some(window);
         self.gpu = Some(gpu);
@@ -356,6 +373,7 @@ impl ApplicationHandler for NativeEditorRunner {
     fn window_event(&mut self, event_loop: &ActiveEventLoop, _id: WindowId, event: WindowEvent) {
         match event {
             WindowEvent::CloseRequested => event_loop.exit(),
+            WindowEvent::Focused(false) => self.editor_state.release_game_input(),
             WindowEvent::Resized(new_size) => {
                 if let (Some(gpu), Some(surface), Some(cfg)) = (&self.gpu, &self.surface, &mut self.config)
                     && new_size.width > 0
@@ -411,11 +429,18 @@ impl ApplicationHandler for NativeEditorRunner {
             WindowEvent::CursorLeft { .. } => {
                 self.editor_state.hovered.clear();
                 self.editor_state.hovered_gizmo_axis = None;
+                if self.editor_state.game_input.captured { self.editor_state.game_cursor_left(); }
             }
             WindowEvent::MouseWheel { delta, .. } => {
                 self.controls.handle_wheel(delta, self.last_tree.as_ref(), &mut self.editor_state, &mut self.app);
             }
             WindowEvent::Ime(ime) => match ime {
+                Ime::Preedit(text, cursor) if self.editor_state.game_input.captured => {
+                    let ime = &mut self.editor_state.game_input.platform.ime;
+                    ime.composing = !text.is_empty();
+                    ime.preedit = text;
+                    ime.cursor_range = cursor;
+                }
                 Ime::Preedit(text, _) => self.editor_state.ime_preedit = text,
                 Ime::Commit(text) => self.controls.handle_ime_commit(&text, &mut self.editor_state),
                 _ => {}
@@ -452,6 +477,7 @@ impl ApplicationHandler for NativeEditorRunner {
                     };
                     let cpu_t0 = Instant::now();
                     self.controls.apply_camera_fly(&mut self.editor_state, &mut self.app, dt_sec);
+                    self.editor_state.flush_game_input(&mut self.app);
                     if self.editor_state.is_playing && !self.editor_state.is_paused {
                         self.app.tick(dt_sec * self.editor_state.time_scale.clamp(0.0, 4.0));
                     } else {
@@ -464,7 +490,8 @@ impl ApplicationHandler for NativeEditorRunner {
                     let theme = build_ide_theme();
                     let tree = workspace::build_editor_ui_tree(&theme, &mut self.app, &self.editor_state, cfg.width as f32, cfg.height as f32);
                     let paint = comp.collect_ui_paint(&tree);
-                    let (s0, s1, s2) = collect_active_views(&mut self.app, &self.editor_state, &paint);
+                    let (mut s0, s1, mut s2) = collect_active_views(&mut self.app, &self.editor_state, &paint);
+                    comp.prepare_canvas(&mut self.app, &self.editor_state, &paint, &mut s0, &mut s2);
                     let ov = overlay_cfg(&self.app, &self.editor_state);
 
                     if let Some(frame) = frame_opt {
@@ -522,6 +549,7 @@ impl ApplicationHandler for NativeEditorRunner {
 fn main() {
     me_base::init_telemetry(true);
     let args: Vec<String> = std::env::args().skip(1).collect();
+    if headless_canvas::run_if_requested(&args) { return; }
     if args.iter().any(|a| a == "--verify-urp-materials") {
         if let Err(error) = headless_urp::verify(&args) {
             eprintln!("{error}");
@@ -538,13 +566,23 @@ fn main() {
         headless::run_capture_editor(Path::new(out), &args);
         return;
     }
+    let startup_scene = args.windows(2).find(|pair| pair[0] == "--mscene").map(|pair| std::path::PathBuf::from(&pair[1]));
     if args.iter().any(|a| a == "--nographics" || a == "-nographics") {
-        build_editor_app(true).tick_edit_only();
+        let mut app = build_editor_app(true);
+        if let Some(path) = startup_scene {
+            let mut state = EditorState::default();
+            if let Err(err) = state.open_scene_document(&path, &mut app) {
+                eprintln!("{err}");
+                std::process::exit(1);
+            }
+        }
+        app.tick_edit_only();
         return;
     }
     let event_loop = EventLoop::new().expect("event loop");
     let mut runner = NativeEditorRunner {
         app: build_editor_app(false),
+        startup_scene,
         editor_state: EditorState::default(),
         controls: EditorInputController::default(),
         last_tree: None,

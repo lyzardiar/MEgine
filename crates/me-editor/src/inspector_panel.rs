@@ -30,6 +30,9 @@ pub fn build_inspector(tree: &mut UiTree, app: &App, state: &EditorState, w: f32
         && matches!(state.focus_panel, FocusPanel::Project | FocusPanel::Assets)
         && let Some(ref asset_path) = state.selected_asset
     {
+        if crate::canvas_ops::image_asset(asset_path) {
+            return crate::sprite_importer::build(tree, state, asset_path, w, h);
+        }
         return build_asset_inspector(tree, state, asset_path, w, h);
     }
 
@@ -78,6 +81,10 @@ pub fn build_inspector(tree: &mut UiTree, app: &App, state: &EditorState, w: f32
         WidgetKind::Panel,
         UiStyle { direction: FlexDir::Column, gap: 0.0, corner_radius: 0.0, absolute_pos: Some([0.0, -state.insp_scroll.max(0.0)]), width: Some(w), ..Default::default() },
     );
+    if state.is_playing {
+        let banner = kit::text(tree, "InspectorPlayNotice", "Playing · Scene edits revert on Stop", 11.0, pk::PINK, FontKind::Sans, None);
+        tree.add_child(content, banner);
+    }
 
     // Unity Header Row 1: [x] Active | Icon | Editable Name | [ ] Static
     let name = app.world.get::<SceneName>(e).map(|n| n.0.clone()).unwrap_or_else(|| format!("Entity#{}", e.index()));
@@ -140,7 +147,7 @@ pub fn build_inspector(tree: &mut UiTree, app: &App, state: &EditorState, w: f32
     tree.add_child(content, meta);
 
     // Transform component (with Unity `⋮` kebab menu!)
-    if let Some(tr) = app.world.get::<LocalTransform>(e) {
+    if let Some(tr) = app.world.get::<LocalTransform>(e).filter(|_| app.world.get::<me_scene::RectTransform>(e).is_none()) {
         let open = !state.fold_transform;
         component_header(
             tree,
@@ -203,13 +210,17 @@ pub fn build_inspector(tree: &mut UiTree, app: &App, state: &EditorState, w: f32
             let r = prop_row(tree, sec, "CamClearRow", "Background");
             let sw = color_swatch_btn(tree, state, "OpenColor_Camera", cam.clear_color);
             tree.add_child(r, sw);
-            slider_row(tree, sec, "Slider_CamFov", "Field of View", cam.fov_y_degrees, 20.0, 120.0);
+            crate::inspector_2d::camera_fields(tree, state, sec, cam);
+            if cam.projection == me_render::CameraProjection::Perspective {
+                slider_row(tree, sec, "Slider_CamFov", "Field of View", cam.fov_y_degrees, 20.0, 120.0);
+            }
             slider_row(tree, sec, "Slider_CamNear", "Near Clip", cam.near, 0.02, 5.0);
             slider_row(tree, sec, "Slider_CamFar", "Far Clip", cam.far, 20.0, 2000.0);
             tree.add_child(content, sec);
         }
     }
 
+    crate::inspector_2d::build(tree, app, state, content, e);
     build_extended_components(tree, app, state, content, e);
 
     // + Add Component button

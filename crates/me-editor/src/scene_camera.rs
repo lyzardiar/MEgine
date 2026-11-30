@@ -93,6 +93,7 @@ impl EditorState {
     }
 
     pub fn focus_selected(&mut self, app: &mut App) {
+        if self.scene_is_2d && crate::rect_tool::focus(self, app) { return; }
         if let Some(e) = self.selected
             && let Some(tr) = app.world.get::<LocalTransform>(e)
         {

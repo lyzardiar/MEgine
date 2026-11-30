@@ -41,9 +41,6 @@ pub fn run_capture_editor(out_path: &Path, args: &[String]) {
             _ => editor_state.apply_layout(state::EditorLayout::Default),
         }
     }
-    if args.iter().any(|a| a == "--playing") {
-        editor_state.enter_play_mode(&mut app);
-    }
     if let Some(m) = arg_value(args, "--open-menu") {
         editor_state.open_menu = match m {
             "file" => state::OpenMenu::File,
@@ -323,6 +320,8 @@ pub fn run_capture_editor(out_path: &Path, args: &[String]) {
     } else if let Some(sc_rel) = arg_value(args, "--mscene") {
         editor_state.load_sample_preset(sc_rel, &mut app, Some(&mut compositor.scene_renderer));
     }
+    if let Some(sel) = arg_value(args, "--select") { editor_state.select_by_name(&mut app, sel); }
+    if args.iter().any(|a| a == "--playing") { editor_state.enter_play_mode(&mut app); }
     let mut use_editor_cam = false;
     if let (Some(p), Some(t)) = (arg_value(args, "--cam-pos"), arg_value(args, "--cam-target")) {
         let parse3 = |s: &str| -> Option<Vec3> {
@@ -368,7 +367,8 @@ pub fn run_capture_editor(out_path: &Path, args: &[String]) {
 
     let tree = workspace::build_editor_ui_tree(&theme, &mut app, &editor_state, width as f32, height as f32);
     let paint = compositor.collect_ui_paint(&tree);
-    let (s0, s1, s2) = collect_active_views(&mut app, &editor_state, &paint);
+    let (mut s0, s1, mut s2) = collect_active_views(&mut app, &editor_state, &paint);
+    compositor.prepare_canvas(&mut app, &editor_state, &paint, &mut s0, &mut s2);
     let ov = overlay_cfg(&app, &editor_state);
     let mut render_views: Vec<(u32, &ExtractedScene, u32, u32)> = Vec::with_capacity(3);
     if let Some((ref sc, w, h)) = s0 {

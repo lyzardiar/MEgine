@@ -47,16 +47,19 @@ pub fn attach_active_popover(
 
     let (anchor, entries): (&str, Vec<MenuEntry>) = match state.open_menu {
         OpenMenu::None => return,
+        OpenMenu::CanvasPicker => (state.canvas_picker.as_deref().unwrap_or(""), crate::inspector_2d_actions::picker_entries(state)),
         OpenMenu::File => (
             "Menu_File",
             vec![
                 item("ResetDefaultSceneBtn", Some(ic::FILE), "New Scene", "Ctrl+N"),
+                item("New2DSceneBtn", Some(ic::FILE), "New 2D Scene", "Ctrl+Alt+N"),
                 item("SaveSceneBtn", Some(ic::SAVE), "Save Scene", "Ctrl+S"),
                 submenu(
                     "file-samples",
                     Some(ic::SPARKLES),
                     "Open Sample Scene",
                     vec![
+                        item("LoadCanvas2DMvpBtn", Some(ic::LAYOUT_GRID), "Canvas 2D MVP", ""),
                         item("LoadPbrGalleryBtn", Some(ic::SHAPES), "PBR Showcase (Gallery)", ""),
                         item("LoadPbrCalibBtn", Some(ic::GRID_3X3), "PBR Showcase (Calibration)", ""),
                         MenuEntry::Separator,
@@ -120,9 +123,11 @@ pub fn attach_active_popover(
                 item_ex("CreateChildBtn", Some(ic::PLUS), "Create Empty Child", "Alt+Shift+N", has_sel, false),
                 MenuEntry::Separator,
                 submenu("go-3d", Some(ic::HEXAGON), "3D Object", create_3d_object_entries()),
+                crate::canvas_menus::sprite_menu(),
+                crate::canvas_menus::ui_menu(),
                 submenu("go-light", Some(ic::SUN), "Light", create_light_entries()),
                 submenu("go-audio", Some(ic::MUSIC), "Audio", create_audio_entries()),
-                item("CreateCameraBtn", Some(ic::VIDEO), "Camera", ""),
+                crate::canvas_menus::camera_menu(),
                 MenuEntry::Separator,
                 item_ex("AlignWithViewBtn", Some(ic::COMPASS), "Align With View", "Ctrl+Shift+F", has_sel, false),
                 item_ex("MoveToViewBtn", Some(ic::LOCATE_FIXED), "Move To View", "Ctrl+Alt+F", has_sel, false),
@@ -221,9 +226,11 @@ pub fn attach_active_popover(
                 item_ex("CreateChildBtn", Some(ic::PLUS), "Create Empty Child", "", has_sel, false),
                 MenuEntry::Separator,
                 submenu("create-3d", Some(ic::HEXAGON), "3D Object", create_3d_object_entries()),
+                crate::canvas_menus::sprite_menu(),
+                crate::canvas_menus::ui_menu(),
                 submenu("create-light", Some(ic::SUN), "Light", create_light_entries()),
                 submenu("create-audio", Some(ic::MUSIC), "Audio", create_audio_entries()),
-                item("CreateCameraBtn", Some(ic::VIDEO), "Camera", ""),
+                crate::canvas_menus::camera_menu(),
             ],
         ),
         OpenMenu::HierContext => ("__CONTEXT__", build_hierarchy_context_menu(app, state)),
@@ -283,6 +290,7 @@ pub fn attach_active_popover(
                 Some(ColorTarget::Emissive) => "OpenColor_Emissive",
                 Some(ColorTarget::LightColor) => "OpenColor_Light",
                 Some(ColorTarget::CameraClear) => "OpenColor_Camera",
+                Some(ColorTarget::Canvas(target)) => target.trigger(),
                 Some(ColorTarget::SunColor) => "OpenColor_Sun",
                 Some(ColorTarget::SkyColor) => "OpenColor_Sky",
                 Some(ColorTarget::FogColor) => "OpenColor_Fog",
@@ -352,6 +360,7 @@ pub fn attach_active_popover(
                     MenuEntry::Separator,
                     item_ex("ProjType_Models", Some(ic::BOX), "Models", "", true, cur == AssetTypeFilter::Models),
                     item_ex("ProjType_Textures", Some(ic::IMAGE), "Textures", "", true, cur == AssetTypeFilter::Textures),
+                    item_ex("ProjType_Sprites", Some(ic::IMAGE), "Sprites", "", true, cur == AssetTypeFilter::Sprites),
                     item_ex("ProjType_Scenes", Some(ic::FLAME), "Scenes", "", true, cur == AssetTypeFilter::Scenes),
                     item_ex("ProjType_Materials", Some(ic::CIRCLE), "Materials", "", true, cur == AssetTypeFilter::Materials),
                     item_ex("ProjType_Scripts", Some(ic::FILE_CODE_2), "Scripts", "", true, cur == AssetTypeFilter::Scripts),
@@ -391,7 +400,7 @@ fn build_component_menu_tree(enabled: bool) -> Vec<MenuEntry> {
     if !enabled {
         return vec![item_ex("AddComp_Mesh", Some(ic::HEXAGON), "Select a GameObject first", "", false, false)];
     }
-    vec![
+    let mut entries = vec![
         submenu(
             "comp-mesh",
             Some(ic::HEXAGON),
@@ -437,7 +446,9 @@ fn build_component_menu_tree(enabled: bool) -> Vec<MenuEntry> {
                 item("AddComp_Animator", Some(ic::GIT_BRANCH), "Animator Controller", ""),
             ],
         ),
-    ]
+    ];
+    entries.extend(crate::canvas_menus::component_entries(enabled));
+    entries
 }
 
 fn build_texture_pick_entries(state: &EditorState, is_normal: bool, current_layer: u32) -> Vec<MenuEntry> {

@@ -55,6 +55,7 @@ pub fn current_color(app: &App, state: &EditorState) -> [f32; 4] {
                     .or_else(|| app.world.get::<PointLight>(e).map(|l| [l.color[0], l.color[1], l.color[2], 1.0]))
                     .unwrap_or([1.0; 4]),
                 Some(ColorTarget::CameraClear) => app.world.get::<Camera3D>(e).map(|c| c.clear_color).unwrap_or([0.06, 0.08, 0.12, 1.0]),
+                Some(ColorTarget::Canvas(target)) => target.get(&app.world, e),
                 _ => [1.0; 4],
             }
         }
@@ -105,6 +106,7 @@ pub fn apply_color(app: &mut App, state: &mut EditorState, rgba: [f32; 4]) {
                         c.clear_color = rgba;
                     }
                 }
+                Some(ColorTarget::Canvas(target)) => target.set(&mut app.world, e, rgba),
                 _ => return,
             }
         }
@@ -155,7 +157,7 @@ pub fn attach_color_picker(
         Some(ColorTarget::SunColor) => "Color · Sun Light",
         Some(ColorTarget::SkyColor) => "Color · Sky Clear",
         Some(ColorTarget::FogColor) => "Color · Atmospheric Fog",
-        None => "Color",
+        Some(ColorTarget::Canvas(_)) | None => "Color",
     };
     let hex_str = format!(
         "#{:02X}{:02X}{:02X}",

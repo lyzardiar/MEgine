@@ -167,10 +167,10 @@ fn build_title_bar(tree: &mut UiTree, state: &EditorState, w: f32) -> UiNodeId {
 
     let scene = state.active_scene_name.trim_end_matches(".ron").trim_end_matches(".mscene");
     let dirty = if state.scene_dirty { "*" } else { "" };
-    let title_w = 240.0f32;
+    let title_w = if w < 920.0 { 0.0 } else { (136.0 + (w - 920.0) * 0.52).clamp(136.0, 240.0) };
     let transport_w = 90.0f32;
-    let group_w = title_w + 10.0 + transport_w;
-    let group_x = ((w - group_w) * 0.5).max(450.0).min((w - group_w - 250.0).max(450.0));
+    let group_w = title_w + if title_w > 0.0 { 10.0 } else { 0.0 } + transport_w;
+    let group_x = ((w - group_w) * 0.5).max(438.0).min((w - group_w - 206.0).max(438.0));
     let group = tree.spawn(
         "TitleCenterGroup",
         WidgetKind::Panel,
@@ -184,7 +184,8 @@ fn build_title_bar(tree: &mut UiTree, state: &EditorState, w: f32) -> UiNodeId {
             ..Default::default()
         },
     );
-    let title = tree.spawn(
+    if title_w > 0.0 {
+        let title = tree.spawn(
         "TitleDragArea",
         WidgetKind::Label { text: format!("{scene}{dirty} — MEngine"), font_size: 12.0 },
         UiStyle {
@@ -200,7 +201,8 @@ fn build_title_bar(tree: &mut UiTree, state: &EditorState, w: f32) -> UiNodeId {
             ..Default::default()
         },
     );
-    tree.add_child(group, title);
+        tree.add_child(group, title);
+    }
 
     let pill = tree.spawn(
         "PlayTransportPill",
@@ -386,7 +388,8 @@ fn build_status_bar(tree: &mut UiTree, state: &EditorState, w: f32) -> UiNodeId 
     tree.add_child(bar, msg);
 
     if state.is_playing {
-        let badge = kit::text(tree, "StatusPlayBadge", if state.is_paused { "PAUSED" } else { "PLAYING" }, 11.0, pk::PINK, FontKind::SansSemibold, None);
+        let label = if state.is_paused { "PAUSED" } else if state.game_input.captured { "PLAYING · Game Input (Esc to release)" } else { "PLAYING" };
+        let badge = kit::text(tree, "StatusPlayBadge", label, 11.0, pk::PINK, FontKind::SansSemibold, None);
         tree.add_child(bar, badge);
     }
     if state.fps_ewma > 0.5 {

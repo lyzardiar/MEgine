@@ -19,6 +19,10 @@ pub fn push_text(state: &mut EditorState, s: &str) {
         FocusedInput::HierarchyRename => state.rename_draft.push_str(s),
         FocusedInput::ProjectRename => state.asset_rename_draft.push_str(s),
         FocusedInput::InspectorName => state.insp_name_draft.push_str(s),
+        FocusedInput::InspectorCanvas => {
+            if std::mem::take(&mut state.canvas_replace_draft) { state.numeric_draft.clear(); }
+            state.numeric_draft.push_str(s);
+        }
         FocusedInput::InspectorNumber => {
             for ch in s.chars() {
                 if ch.is_ascii_digit() || matches!(ch, '.' | '-' | '+') {
@@ -47,12 +51,48 @@ impl EditorInputController {
             PhysicalKey::Code(c) => Some(c),
             PhysicalKey::Unidentified(_) => None,
         };
+        let shift = self.modifiers.shift_key();
+        let alt = self.modifiers.alt_key();
+        if ctrl && code == Some(KeyCode::KeyP) {
+            if pressed && !event.repeat {
+                commit_canvas_draft(state, app);
+                if alt {
+                    state.step_play_frame(app);
+                } else if shift {
+                    state.toggle_pause();
+                } else {
+                    toggle_play(state, app);
+                }
+            }
+            return;
+        }
+        if state.game_input.captured {
+            if pressed && code == Some(KeyCode::Escape) {
+                state.release_game_input();
+            } else if pressed && ctrl && code == Some(KeyCode::KeyS) {
+                state.save_current_scene(app);
+            } else if let Some(code) = code {
+                state.game_input.platform.set_key(crate::game_input::key_code(code), pressed);
+                state.game_input.platform.modifiers = me_platform::Modifiers { ctrl, shift, alt, super_key: self.modifiers.super_key() };
+                if pressed && !ctrl && let Some(text) = &event.text { state.game_input.platform.typed_chars.push_str(text); }
+            }
+            return;
+        }
+        if ctrl && pressed && code == Some(KeyCode::KeyS) {
+            commit_canvas_draft(state, app);
+            state.save_current_scene(app);
+            return;
+        }
 
         if state.focused_input != FocusedInput::None {
             if !pressed {
                 return;
             }
             match code {
+                Some(KeyCode::KeyA) if ctrl && state.focused_input == FocusedInput::InspectorCanvas => {
+                    state.canvas_replace_draft = true;
+                    return;
+                }
                 Some(KeyCode::Escape) => {
                     state.focused_input = FocusedInput::None;
                     state.rename_entity = None;
@@ -68,7 +108,8 @@ impl EditorInputController {
                         FocusedInput::HierarchyRename => { state.rename_draft.pop(); }
                         FocusedInput::ProjectRename => { state.asset_rename_draft.pop(); }
                         FocusedInput::InspectorName => { state.insp_name_draft.pop(); }
-                        FocusedInput::InspectorNumber => { state.numeric_draft.pop(); }
+                        FocusedInput::InspectorCanvas if std::mem::take(&mut state.canvas_replace_draft) => state.numeric_draft.clear(),
+                        FocusedInput::InspectorNumber | FocusedInput::InspectorCanvas => { state.numeric_draft.pop(); }
                         FocusedInput::AssetSearch => { state.asset_search.pop(); state.assets_scroll = 0.0; }
                         FocusedInput::ProjectSearch => { state.project_search.pop(); state.project_scroll = 0.0; }
                         FocusedInput::ConsoleSearch => { state.console_search.pop(); }
@@ -86,6 +127,7 @@ impl EditorInputController {
                         FocusedInput::ProjectRename => state.commit_asset_rename(),
                         FocusedInput::InspectorName => commit_inspector_name(state, app),
                         FocusedInput::InspectorNumber => commit_inspector_number(state, app),
+                        FocusedInput::InspectorCanvas => crate::inspector_2d_actions::commit_field(state, app),
                         _ => state.focused_input = FocusedInput::None,
                     }
                     return;
@@ -107,8 +149,6 @@ impl EditorInputController {
         }
 
         let Some(code) = code else { return };
-        let shift = self.modifiers.shift_key();
-        let alt = self.modifiers.alt_key();
         let in_project = matches!(state.focus_panel, FocusPanel::Project | FocusPanel::Assets);
 
         match code {
@@ -139,15 +179,12 @@ impl EditorInputController {
                     state.duplicate_selected(app);
                 }
             }
-            KeyCode::KeyS if pressed && ctrl => state.save_current_scene(app),
             KeyCode::KeyN if pressed && ctrl && shift => state.spawn_gameobject("empty", None, app),
             KeyCode::KeyN if pressed && alt && shift => state.spawn_gameobject("child", state.selected, app),
+            KeyCode::KeyN if pressed && ctrl && alt => state.new_2d_scene(app),
             KeyCode::KeyN if pressed && ctrl => state.reset_default_scene(app),
             KeyCode::KeyF if pressed && ctrl && shift => state.align_selected_with_view(app),
             KeyCode::KeyF if pressed && ctrl && alt => state.move_selected_to_view(app),
-            KeyCode::KeyP if pressed && ctrl && alt => state.step_play_frame(app),
-            KeyCode::KeyP if pressed && ctrl && shift => state.toggle_pause(),
-            KeyCode::KeyP if pressed && ctrl => toggle_play(state, app),
             KeyCode::KeyR if pressed && ctrl => {
                 state.refresh_assets();
                 state.log("INFO", "Refreshed Asset Database");
@@ -174,6 +211,8 @@ impl EditorInputController {
                 }
             }
             KeyCode::KeyA if pressed && alt && shift => state.toggle_active_selected(app),
+            KeyCode::ArrowDown if pressed && alt && state.focus_panel == FocusPanel::Hierarchy => state.move_sibling(app, 1),
+            KeyCode::ArrowUp if pressed && alt && state.focus_panel == FocusPanel::Hierarchy => state.move_sibling(app, -1),
             KeyCode::ArrowDown if pressed && state.focus_panel == FocusPanel::Hierarchy => state.step_hierarchy_selection(1, app),
             KeyCode::ArrowUp if pressed && state.focus_panel == FocusPanel::Hierarchy => state.step_hierarchy_selection(-1, app),
             KeyCode::ArrowLeft if pressed && state.focus_panel == FocusPanel::Hierarchy => {
@@ -207,6 +246,7 @@ impl EditorInputController {
             KeyCode::KeyF if pressed && !ctrl => state.focus_selected(app),
             KeyCode::KeyW if !ctrl && !alt => {
                 if pressed && !matches!(self.active_drag, Some(ActiveDrag::SceneRmbFly { .. })) {
+                    state.set_rect_tool(false);
                     state.gizmo_mode = GizmoMode::Translate;
                 }
                 self.move_axes[2] = if pressed { -1.0 } else { 0.0 };
@@ -216,17 +256,20 @@ impl EditorInputController {
             KeyCode::KeyD if !ctrl && !alt => self.move_axes[0] = if pressed { 1.0 } else { 0.0 },
             KeyCode::KeyQ if !ctrl && !alt => {
                 if pressed && !matches!(self.active_drag, Some(ActiveDrag::SceneRmbFly { .. })) {
+                    state.set_rect_tool(false);
                     state.gizmo_mode = GizmoMode::View;
                 }
                 self.move_axes[1] = if pressed { -1.0 } else { 0.0 };
             }
             KeyCode::KeyE if !ctrl && !alt => {
                 if pressed && !matches!(self.active_drag, Some(ActiveDrag::SceneRmbFly { .. })) {
+                    state.set_rect_tool(false);
                     state.gizmo_mode = GizmoMode::Rotate;
                 }
                 self.move_axes[1] = if pressed { 1.0 } else { 0.0 };
             }
-            KeyCode::KeyR if pressed && !ctrl && !alt => state.gizmo_mode = GizmoMode::Scale,
+            KeyCode::KeyR if pressed && !ctrl && !alt => { state.set_rect_tool(false); state.gizmo_mode = GizmoMode::Scale; }
+            KeyCode::KeyT if pressed && !ctrl && !alt => state.set_rect_tool(true),
             KeyCode::KeyX if pressed && !ctrl && !alt => {
                 state.handle_space = match state.handle_space {
                     crate::state::HandleSpace::Global => crate::state::HandleSpace::Local,
@@ -252,7 +295,16 @@ impl EditorInputController {
     }
 
     pub fn handle_ime_commit(&self, text: &str, state: &mut EditorState) {
+        if state.game_input.captured {
+            state.game_input.platform.ime = me_platform::ImeState { committed: text.into(), ..Default::default() };
+            state.game_input.platform.typed_chars.push_str(text);
+            return;
+        }
         state.ime_preedit.clear();
         push_text(state, text);
     }
+}
+
+fn commit_canvas_draft(state: &mut EditorState, app: &mut App) {
+    if state.focused_input == FocusedInput::InspectorCanvas { crate::inspector_2d_actions::commit_field(state, app); }
 }

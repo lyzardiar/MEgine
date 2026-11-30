@@ -10,13 +10,13 @@ pub use crate::theme_ext::{
 };
 use crate::tool_state::ToolWindowState;
 use me_agent::{
-    AgentHost, AgentKernel, AgentOrchestrator, AgentSandboxConfig, ContextAttachment, StepOutcome,
+    AgentHost, AgentKernel, AgentOrchestrator, AgentSandboxConfig, StepOutcome,
 };
 use me_app::App;
 use me_base::Vec3;
 use me_ecs::{Entity, LocalTransform};
 use me_render::{DebugViewMode, GizmoAxis, GizmoMode, MeshMetadata, MeshRenderer, SceneRenderer};
-use me_scene::{EntityRecord, SceneAsset, SceneName};
+use me_scene::{EntityRecord, SceneAsset};
 use me_ui::{DockDropZone, DockTab, DockWorkspace, SplitAxis, UiRect};
 use std::cell::{Cell, RefCell};
 use std::collections::{HashMap, HashSet, VecDeque};
@@ -33,6 +33,7 @@ pub enum FocusedInput {
     ProjectRename,
     InspectorName,
     InspectorNumber,
+    InspectorCanvas,
     AssetSearch,
     ProjectSearch,
     ConsoleSearch,
@@ -111,6 +112,10 @@ pub struct EditorState {
     pub time_scale: f32,
     pub scene_dirty: bool,
     pub(crate) edit_snapshot: Option<SceneAsset>,
+    pub(crate) edit_transactions: Option<me_scene::TransactionLog>,
+    pub(crate) pre_play_dirty: bool,
+    pub(crate) pre_play_insp_scroll: f32,
+    pub(crate) game_input: crate::game_input::GameInput,
 
     pub layout: EditorLayout,
     pub viewport_tab: ViewportTab,
@@ -122,6 +127,17 @@ pub struct EditorState {
     pub game_show_gizmos: bool,
     pub open_menu: OpenMenu,
     pub submenu_id: Option<String>,
+    pub nested_submenu_id: Option<String>,
+    pub(crate) canvas_picker: Option<String>,
+    pub(crate) canvas_picker_page: usize,
+    pub(crate) canvas_pick_modifiers: [bool; 2],
+    pub(crate) canvas_replace_draft: bool,
+    pub(crate) sprite_import: Option<crate::sprite_importer::SpriteImportDraft>,
+    pub(crate) canvas_fields_folded: std::collections::HashSet<&'static str>,
+    pub(crate) rect_tool: bool,
+    pub(crate) sprite_drop_hint: bool,
+    pub(crate) hier_drop_edge: i8,
+    pub(crate) scene_ctx_point_2d: Option<me_base::Vec3>,
     pub context_anchor_id: String,
     pub focus_panel: FocusPanel,
 
@@ -165,6 +181,7 @@ pub struct EditorState {
     pub numeric_field: Option<String>,
     pub numeric_draft: String,
     pub active_scene_name: String,
+    pub active_scene_path: Option<std::path::PathBuf>,
 
     pub hovered: String,
     pub hier_scroll: f32,
@@ -280,6 +297,10 @@ impl Default for EditorState {
             time_scale: 1.0,
             scene_dirty: false,
             edit_snapshot: None,
+            edit_transactions: None,
+            pre_play_dirty: false,
+            pre_play_insp_scroll: 0.0,
+            game_input: Default::default(),
             layout,
             viewport_tab: ViewportTab::Scene,
             pre_play_viewport_tab: ViewportTab::Scene,
@@ -290,6 +311,17 @@ impl Default for EditorState {
             game_show_gizmos: false,
             open_menu: OpenMenu::None,
             submenu_id: None,
+            nested_submenu_id: None,
+            canvas_picker: None,
+            canvas_picker_page: 0,
+            canvas_pick_modifiers: [false; 2],
+            canvas_replace_draft: false,
+            sprite_import: None,
+            canvas_fields_folded: Default::default(),
+            rect_tool: false,
+            sprite_drop_hint: false,
+            hier_drop_edge: 0,
+            scene_ctx_point_2d: None,
             context_anchor_id: String::new(),
             focus_panel: FocusPanel::Hierarchy,
             left_split_ratio: 0.56,
@@ -330,6 +362,7 @@ impl Default for EditorState {
             numeric_field: None,
             numeric_draft: String::new(),
             active_scene_name: "Main.mscene.ron".into(),
+            active_scene_path: None,
             hovered: String::new(),
             hier_scroll: 0.0,
             assets_scroll: 0.0,
@@ -484,6 +517,7 @@ impl EditorState {
     pub fn close_menus(&mut self) {
         self.open_menu = OpenMenu::None;
         self.submenu_id = None;
+        self.nested_submenu_id = None;
     }
 
     pub fn log(&mut self, level: &'static str, msg: impl Into<String>) {
@@ -534,25 +568,6 @@ impl EditorState {
             self.locked_entity.or(self.selected)
         } else {
             self.selected
-        }
-    }
-
-    pub fn select_entity(&mut self, entity: Option<Entity>, app: &App) {
-        if self.selected != entity && !self.inspector_locked {
-            self.insp_scroll = 0.0;
-        }
-        self.selected = entity;
-        if let Some(e) = entity {
-            let name = app
-                .world
-                .get::<SceneName>(e)
-                .map(|n| n.0.clone())
-                .unwrap_or_else(|| format!("Entity#{}", e.index()));
-            self.agent.sessions.active_mut().attach(ContextAttachment::Entity {
-                name: name.clone(),
-                entity_bits: e.to_bits(),
-            });
-            self.status_message = format!("Selected '{name}'");
         }
     }
 

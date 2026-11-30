@@ -18,7 +18,6 @@ use crate::theme_ext::pk;
 use crate::timeline_panel::build_timeline_body;
 use crate::viewport_tabs::{build_game_pane, build_scene_pane};
 use me_app::App;
-use me_render::ExtractedScene;
 use me_ui::icons::lucide as ic;
 use me_ui::{
     Align, DockDropZone, DockNode, DockTab, FloatingDockWindow, FontKind, SplitAxis, TextAlign,
@@ -421,12 +420,10 @@ pub fn build_panel_content(
 ) -> UiNodeId {
     match panel_id {
         "scene_view" => {
-            let scene = app.world.resource::<ExtractedScene>();
-            build_scene_pane(tree, scene, state, w, h)
+            build_scene_pane(tree, app, state, w, h)
         }
         "game_view" => {
-            let scene = app.world.resource::<ExtractedScene>();
-            build_game_pane(tree, scene, state, w, h)
+            build_game_pane(tree, app, state, w, h)
         }
         "hierarchy" => build_hierarchy_pane(tree, app, state, w, h),
         "project" => build_project_body(tree, state, w, h),

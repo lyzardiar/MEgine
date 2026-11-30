@@ -10,6 +10,7 @@ use me_gpu::{
 use me_render::{EditorOverlayRenderer, ExtractedScene, OverlayDrawDesc, SceneRenderer};
 use me_ui::{PaintOutput, TextEngine, UiPainter, UiTree};
 use std::sync::Arc;
+use crate::canvas_preview::{CanvasPreview, CanvasResources};
 
 pub struct ViewportRenderTarget {
     pub view_id: u32,
@@ -38,6 +39,7 @@ pub struct EditorCompositor {
     pub glyph_atlas: GlyphAtlas,
     pub text_engine: TextEngine,
     viewports: Vec<ViewportRenderTarget>,
+    canvas: CanvasPreview,
 }
 
 impl EditorCompositor {
@@ -72,11 +74,17 @@ impl EditorCompositor {
             glyph_atlas,
             text_engine,
             viewports: Vec::new(),
+            canvas: CanvasPreview::default(),
         }
     }
 
     pub fn collect_ui_paint(&mut self, tree: &UiTree) -> PaintOutput {
         UiPainter::collect_with_text(tree, &self.gpu, &mut self.glyph_atlas, &mut self.text_engine)
+    }
+
+    pub(crate) fn prepare_canvas(&mut self, app: &mut me_app::App, state: &crate::state::EditorState, paint: &PaintOutput, scene: &mut crate::ViewportSceneSlot, game: &mut crate::ViewportSceneSlot) {
+        let resources = CanvasResources { gpu: &self.gpu, renderer: &mut self.scene_renderer, atlas: &mut self.glyph_atlas, text: &mut self.text_engine };
+        self.canvas.prepare(app, state, paint, [Some(scene), Some(game)], resources);
     }
 
     fn ensure_blitter(&mut self, view_id: u32) {
@@ -151,14 +159,9 @@ impl EditorCompositor {
             self.ensure_blitter(view_id);
             let _ = self.ensure_viewport(view_id, w, h);
             if let Some(rt) = self.viewports.iter().find(|v| v.view_id == view_id) {
-                self.scene_renderer.render_to_view_with_depth(
-                    scene,
-                    &rt.view,
-                    Some(&rt.depth_view),
-                    rt.width,
-                    rt.height,
-                    self.output_format,
-                );
+                let target = me_render::FrameTarget { color: &rt.view, depth: Some(&rt.depth_view), size: [rt.width, rt.height], format: self.output_format };
+                let quads = self.canvas.quads(view_id);
+                self.scene_renderer.render_frame(scene, target, me_render::CanvasOverlay { quads, glyph_atlas: (!quads.is_empty()).then_some(&self.glyph_atlas) });
                 if view_id == 0 && (overlay.show_grid || overlay.show_gizmos) {
                     let vp = scene.camera.proj * scene.camera.view;
                     let mut ov = overlay;
@@ -186,6 +189,18 @@ impl EditorCompositor {
                     );
                 }
             }
+        }
+        if let Some(slot) = paint.viewports.iter().find(|slot| slot.view_id == crate::sprite_importer::VIEW_ID) {
+            let id = slot.view_id;
+            let size = [slot.rect.width.round().max(1.0) as u32, slot.rect.height.round().max(1.0) as u32];
+            self.ensure_viewport(id, size[0], size[1]);
+            let rt = self.viewports.iter().find(|target| target.view_id == id).unwrap();
+            let mut scene = ExtractedScene::default();
+            scene.camera.projection = me_render::CameraProjection::Orthographic;
+            scene.camera.clear_flags = me_render::CameraClearFlags::SolidColor;
+            scene.camera.clear_color = [0.16, 0.17, 0.19, 1.0];
+            let target = me_render::FrameTarget { color: &rt.view, depth: None, size, format: self.output_format };
+            self.scene_renderer.render_frame(&scene, target, me_render::CanvasOverlay { quads: self.canvas.quads(id), glyph_atlas: None });
         }
         for slot in &paint.viewports {
             self.ensure_blitter(slot.view_id);

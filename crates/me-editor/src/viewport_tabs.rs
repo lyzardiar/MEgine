@@ -17,7 +17,7 @@ const GAME_BAR_H: f32 = 28.0;
 
 pub fn build_scene_pane(
     tree: &mut UiTree,
-    scene: &ExtractedScene,
+    app: &mut me_app::App,
     state: &EditorState,
     w: f32,
     h: f32,
@@ -35,14 +35,27 @@ pub fn build_scene_pane(
         WidgetKind::ViewportSlot { view_id: 0, title: "Scene".into() },
         UiStyle { width: Some(w), height: Some(vp_h), corner_radius: 0.0, fill_color: pk::CANVAS, clip_children: true, flex_shrink: 0.0, ..Default::default() },
     );
-    build_scene_overlays(tree, vp, scene, state, w);
+    if state.scene_is_2d {
+        crate::rect_tool::draw(tree, vp, app, state, [w, vp_h]);
+    }
+    build_scene_overlays(tree, vp, app.world.resource::<ExtractedScene>(), state, w);
+    if state.sprite_drop_hint {
+        let outline = tree.spawn("scene_view::sprite_drop", WidgetKind::Panel, UiStyle {
+            absolute_pos: Some([0.0, 0.0]), width: Some(w), height: Some(vp_h), overlay: true,
+            border_width: 2.0, border_color: pk::PINK, ..Default::default()
+        });
+        let message = kit::text(tree, "scene_view::sprite_message", "Drop to spawn Sprite", 12.0, pk::PINK, FontKind::SansSemibold, None);
+        tree.set_style(message, UiStyle { absolute_pos: Some([12.0, vp_h - 26.0]), overlay: true, ..tree.get(message).unwrap().style });
+        tree.add_child(outline, message);
+        tree.add_child(vp, outline);
+    }
     tree.add_child(wrap, vp);
     wrap
 }
 
 pub fn build_game_pane(
     tree: &mut UiTree,
-    scene: &ExtractedScene,
+    app: &mut me_app::App,
     state: &EditorState,
     w: f32,
     h: f32,
@@ -76,9 +89,9 @@ pub fn build_game_pane(
     let (gw, gh) = match state.game_aspect.ratio() {
         Some(r) => {
             if w / area_h > r {
-                ((area_h * r).floor().max(64.0), area_h)
+                ((area_h * r).floor().max(1.0), area_h)
             } else {
-                (w, (w / r).floor().max(64.0))
+                (w, (w / r).floor().max(1.0))
             }
         }
         None => (w, area_h),
@@ -89,8 +102,22 @@ pub fn build_game_pane(
         UiStyle { width: Some(gw), height: Some(gh), corner_radius: 0.0, fill_color: pk::CANVAS, clip_children: true, flex_shrink: 0.0, ..Default::default() },
     );
     tree.add_child(stage, vp);
+    let has_camera = app.world.query::<(me_ecs::Entity, &me_render::Camera3D)>().iter(&app.world)
+        .any(|(entity, camera)| camera.active && EditorState::is_entity_active(app, entity));
+    if !has_camera {
+        let warning = kit::text(tree, "game_view::no_camera", "No active camera", 13.0, pk::WARN, FontKind::SansSemibold, None);
+        tree.set_style(warning, UiStyle { absolute_pos: Some([10.0, 8.0]), overlay: true, ..tree.get(warning).unwrap().style });
+        tree.add_child(vp, warning);
+    }
+    if state.game_input.captured {
+        let border = tree.spawn("game_view::capture", WidgetKind::Panel, UiStyle {
+            absolute_pos: Some([0.0, 0.0]), width: Some(gw), height: Some(gh), overlay: true,
+            corner_radius: 0.0, border_width: 1.5, border_color: pk::PINK, ..Default::default()
+        });
+        tree.add_child(vp, border);
+    }
     if state.game_show_stats {
-        build_game_stats_overlay(tree, stage, scene, state, w, gw as u32, gh as u32);
+        build_game_stats_overlay(tree, stage, app, state, w, gw as u32, gh as u32);
     }
     tree.add_child(wrap, stage);
     wrap
@@ -98,8 +125,8 @@ pub fn build_game_pane(
 
 fn build_vp_breadcrumb(tree: &mut UiTree, state: &EditorState) -> UiNodeId {
     let crumb = kit::row(tree, "SceneBreadcrumb", CRUMB_H, 5.0, [14.0, 8.0]);
-    let segs: Vec<String> = match state.asset_index.iter().find(|e| e.name == state.active_scene_name) {
-        Some(e) => state.asset_rel(&e.path).split('/').map(|s| s.to_owned()).collect(),
+    let segs: Vec<String> = match &state.active_scene_path {
+        Some(path) => state.rel_path(path).split('/').map(str::to_owned).collect(),
         None => vec!["assets".into(), "scenes".into(), state.active_scene_name.clone()],
     };
     for (i, s) in segs.iter().enumerate() {
@@ -154,13 +181,13 @@ fn build_game_toolbar(tree: &mut UiTree, state: &EditorState) -> UiNodeId {
 fn build_game_stats_overlay(
     tree: &mut UiTree,
     stage: UiNodeId,
-    scene: &ExtractedScene,
+    app: &mut me_app::App,
     state: &EditorState,
     stage_w: f32,
     gw: u32,
     gh: u32,
 ) {
-    let box_w = 224.0f32;
+    let box_w = (stage_w - 16.0).clamp(80.0, 224.0);
     let panel = tree.spawn(
         "GameStatsOverlay",
         WidgetKind::Panel,
@@ -185,12 +212,20 @@ fn build_game_stats_overlay(
     let sep = kit::hline(tree, "GameStats::sep");
     tree.add_child(panel, sep);
     let fps = if state.fps_ewma > 0.5 { format!("{:.1} FPS ({:.2} ms)", state.fps_ewma, state.render_cpu_ms) } else { "Ready".into() };
+    let scene = app.world.resource::<ExtractedScene>();
+    let (draws, lights, sprites) = (scene.draws.len(), scene.point_lights.len(), scene.sprites.len());
+    let size = [gw as f32, gh as f32];
+    let mut canvas = me_ui_bridge::CanvasRuntime::default();
+    let viewport = crate::game_input::canvas_viewport(size, crate::viewport_dimensions(&app.world, size));
+    let frame = canvas.layout_frame(&mut app.world, viewport);
+    let layout = frame.nodes.iter().find_map(|node| frame.layout(node.canvas));
+    let is_2d = state.scene_is_2d || sprites > 0 || layout.is_some();
     let rows = [
         ("Graphics", fps),
         ("Screen", format!("{gw} x {gh} ({})", state.game_aspect.label())),
-        ("Batches", format!("{}", scene.draws.len())),
-        ("Point Lights", format!("{}", scene.point_lights.len())),
-        ("Audio", if state.game_mute_audio { "Muted".into() } else { "Active".into() }),
+        if is_2d { ("Canvas", layout.map_or("—".into(), |c| format!("{:.0}×{:.0}  {:.2}×", c.logical_size[0], c.logical_size[1], c.scale_factor))) } else { ("Batches", draws.to_string()) },
+        if is_2d { ("2D Sprites", format!("{sprites} quads")) } else { ("Point Lights", lights.to_string()) },
+        if is_2d { ("UI Overlay", format!("{} primitives", canvas.draw_commands(&app.world, |_, _| None).len())) } else { ("Audio", if state.game_mute_audio { "Muted".into() } else { "Active".into() }) },
     ];
     for (i, (k, v)) in rows.iter().enumerate() {
         let r = kit::row(tree, format!("GameStats::r{i}"), 18.0, 6.0, [0.0, 0.0]);
@@ -227,13 +262,14 @@ fn float_bar(tree: &mut UiTree, name: &str, x: f32, w: f32) -> UiNodeId {
 }
 
 fn build_scene_overlays(tree: &mut UiTree, vp: UiNodeId, scene: &ExtractedScene, state: &EditorState, w: f32) {
+    let compact = w < 640.0;
     let pivot_lbl = match state.handle_pivot { HandlePivot::Pivot => "Pivot", HandlePivot::Center => "Center" };
     let space_lbl = match state.handle_space { HandleSpace::Global => "Global", HandleSpace::Local => "Local" };
     let snap_lbl = format!("{:.2}", state.snap_increment).trim_end_matches('0').trim_end_matches('.').to_owned();
     let pivot_w = 18.0 + kit::measure(pivot_lbl, 12.0, FontKind::Sans) + 21.0;
     let space_w = 18.0 + kit::measure(space_lbl, 12.0, FontKind::Sans) + 21.0;
     let snap_w = 18.0 + kit::measure(&snap_lbl, 12.0, FontKind::Sans);
-    let left_w = 4.0 * 28.0 + 10.0 + pivot_w + space_w + 28.0 + snap_w + 26.0;
+    let left_w = 5.0 * 28.0 + 10.0 + if compact { 48.0 } else { pivot_w + space_w } + 28.0 + snap_w + 18.0;
     let left = float_bar(tree, "SceneToolsOverlay", 12.0, left_w);
     for (id, glyph, mode) in [
         ("GizmoViewBtn", ic::MOUSE_POINTER_2, GizmoMode::View),
@@ -241,16 +277,21 @@ fn build_scene_overlays(tree: &mut UiTree, vp: UiNodeId, scene: &ExtractedScene,
         ("GizmoRotBtn", ic::ROTATE_3D, GizmoMode::Rotate),
         ("GizmoScaleBtn", ic::SCALING, GizmoMode::Scale),
     ] {
-        let active = state.gizmo_mode == mode;
+        let active = state.gizmo_mode == mode && !state.rect_tool;
         let b = kit::icon_btn(tree, state, id, glyph, 26.0, 14.0, active, if active { pk::PINK } else { pk::TEXT });
         tree.set_style(b, UiStyle { height: Some(24.0), ..tree.get(b).unwrap().style });
         tree.add_child(left, b);
     }
+    let rect = kit::icon_btn(tree, state, "GizmoRectBtn", ic::SQUARE_DASHED, 26.0, 14.0, state.rect_tool, if state.rect_tool { pk::PINK } else { pk::TEXT });
+    tree.set_style(rect, UiStyle { height: Some(24.0), ..tree.get(rect).unwrap().style });
+    tree.add_child(left, rect);
     let s1 = kit::vsep(tree, "SceneTools::s1", 16.0);
     tree.add_child(left, s1);
-    let pb = kit::text_btn(tree, state, "HandlePivotBtn", Some(ic::LOCATE_FIXED), pivot_lbl, false, 24.0, false, false, pk::TEXT);
+    let pb = if compact { kit::icon_btn(tree, state, "HandlePivotBtn", ic::LOCATE_FIXED, 24.0, 13.0, false, pk::TEXT) } else { kit::text_btn(tree, state, "HandlePivotBtn", Some(ic::LOCATE_FIXED), pivot_lbl, false, 24.0, false, false, pk::TEXT) };
     tree.add_child(left, pb);
-    let sb = kit::text_btn(tree, state, "HandleSpaceBtn", Some(ic::GLOBE), space_lbl, false, 24.0, false, state.handle_space == HandleSpace::Local, if state.handle_space == HandleSpace::Local { pk::PINK } else { pk::TEXT });
+    let local = state.handle_space == HandleSpace::Local;
+    let space_color = if local { pk::PINK } else { pk::TEXT };
+    let sb = if compact { kit::icon_btn(tree, state, "HandleSpaceBtn", ic::GLOBE, 24.0, 13.0, local, space_color) } else { kit::text_btn(tree, state, "HandleSpaceBtn", Some(ic::GLOBE), space_lbl, false, 24.0, false, local, space_color) };
     tree.add_child(left, sb);
     let s2 = kit::vsep(tree, "SceneTools::s2", 16.0);
     tree.add_child(left, s2);
@@ -272,11 +313,15 @@ fn build_scene_overlays(tree: &mut UiTree, vp: UiNodeId, scene: &ExtractedScene,
     };
     let d2_w = 18.0 + kit::measure("2D", 12.0, FontKind::Sans);
     let shade_w = 18.0 + 21.0 + kit::measure(shade, 12.0, FontKind::Sans) + 20.0;
-    let right_w = d2_w + shade_w + 3.0 * 28.0 + 18.0;
-    let right = float_bar(tree, "SceneViewOverlay", (w - right_w - 12.0).max(120.0), right_w);
+    let right_w = d2_w + if compact { 26.0 } else { shade_w } + 3.0 * 28.0 + 18.0;
+    let stack = w < left_w + right_w + 30.0;
+    let right = float_bar(tree, "SceneViewOverlay", if stack { 12.0 } else { w - right_w - 12.0 }, right_w);
+    if stack {
+        tree.set_style(right, UiStyle { absolute_pos: Some([12.0, 46.0]), ..tree.get(right).unwrap().style });
+    }
     let d2 = kit::text_btn(tree, state, "Scene2DBtn", None, "2D", false, 24.0, false, state.scene_is_2d, if state.scene_is_2d { pk::PINK } else { pk::TEXT });
     tree.add_child(right, d2);
-    let sh = kit::text_btn(tree, state, "ShadingBtn", Some(ic::SUN), shade, true, 24.0, false, state.open_menu == OpenMenu::Shading, pk::TEXT);
+    let sh = if compact { kit::icon_btn(tree, state, "ShadingBtn", ic::SUN, 26.0, 14.0, state.open_menu == OpenMenu::Shading, pk::TEXT) } else { kit::text_btn(tree, state, "ShadingBtn", Some(ic::SUN), shade, true, 24.0, false, state.open_menu == OpenMenu::Shading, pk::TEXT) };
     tree.add_child(right, sh);
     let g = kit::icon_btn(tree, state, "ToggleGridBtn", ic::GRID_3X3, 26.0, 14.0, state.show_grid, if state.show_grid { pk::WHITE } else { pk::MUTED });
     tree.set_style(g, UiStyle { height: Some(24.0), ..tree.get(g).unwrap().style });
@@ -288,6 +333,7 @@ fn build_scene_overlays(tree: &mut UiTree, vp: UiNodeId, scene: &ExtractedScene,
     tree.set_style(f, UiStyle { height: Some(24.0), ..tree.get(f).unwrap().style });
     tree.add_child(right, f);
     tree.add_child(vp, right);
+    if state.scene_is_2d { return; }
 
     let size = 76.0f32;
     let gz = tree.spawn(

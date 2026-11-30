@@ -1,0 +1,263 @@
+//! Canvas and Sprite authoring actions shared by menu, viewport and Hierarchy.
+
+use crate::state::EditorState;
+use me_app::App;
+use me_asset::{AssetMeta, ImporterKind};
+use me_base::{AssetGuid, Vec3};
+use me_ecs::{Entity, LocalTransform, ParentEntity, World};
+use me_render::{Camera3D, CameraClearFlags, CameraProjection, SpriteRenderer};
+use me_scene::transaction::{CanvasComponentEdit as Edit, CanvasSpawn, CanvasSpawnParent as Parent};
+use me_scene::{RectTransform, SceneOp, SiblingIndex, SiblingOrdinal, TransactionBatch, UiButton, UiCanvas, UiImage, UiText, UiTextAlignH, sibling_sort_key};
+use std::path::Path;
+
+pub(crate) const SORTING_LAYERS: [&str; 5] = ["Background", "Default", "Gameplay", "Foreground", "Overlay2D"];
+
+pub(crate) fn orthographic_camera() -> Camera3D {
+    Camera3D {
+        projection: CameraProjection::Orthographic, orthographic_size: 5.0,
+        clear_flags: CameraClearFlags::SolidColor, clear_color: [0.08, 0.10, 0.15, 1.0], far: 100.0, ..Default::default()
+    }
+}
+
+pub(crate) fn stretch_rect() -> RectTransform {
+    RectTransform { anchor_min: [0.0; 2], anchor_max: [1.0; 2], size_delta: [0.0; 2], ..Default::default() }
+}
+
+pub(crate) fn order_key(world: &World, entity: Entity) -> (u32, usize, u32) {
+    sibling_sort_key(entity, world.get::<SiblingIndex>(entity), world.get::<SiblingOrdinal>(entity))
+}
+
+pub(crate) fn canvas_ancestor(world: &World, entity: Entity) -> Option<Entity> {
+    let mut current = Some(entity);
+    for _ in 0..world.entities().len() {
+        let e = current?;
+        if world.get::<UiCanvas>(e).is_some() { return Some(e); }
+        current = parent_of(world, e);
+    }
+    None
+}
+
+fn parent_of(world: &World, entity: Entity) -> Option<Entity> {
+    world.get::<ParentEntity>(entity).map(|parent| parent.0)
+}
+
+fn siblings(world: &World, parent: Option<Entity>) -> Vec<Entity> {
+    let mut siblings: Vec<_> = world.archetypes().iter().flat_map(|a| a.entities()).map(|e| e.id())
+        .filter(|&e| world.get::<LocalTransform>(e).is_some() && parent_of(world, e) == parent).collect();
+    siblings.sort_unstable_by_key(|&e| order_key(world, e));
+    siblings
+}
+
+pub(crate) fn next_sibling(world: &World, parent: Option<Entity>) -> u32 {
+    siblings(world, parent).last().map_or(0, |&e| order_key(world, e).0.saturating_add(1))
+}
+
+fn root_canvas(world: &World) -> CanvasSpawn {
+    CanvasSpawn {
+        name: "Canvas".into(), layer: 5, sibling_index: next_sibling(world, None),
+        components: vec![Edit::Rect(Some(stretch_rect())), Edit::Canvas(Some(UiCanvas::default()))],
+        ..Default::default()
+    }
+}
+
+fn active_canvas(app: &App) -> Option<Entity> {
+    app.world.archetypes().iter().flat_map(|a| a.entities()).map(|e| e.id())
+        .filter(|&e| app.world.get::<UiCanvas>(e).is_some() && EditorState::is_entity_active(app, e))
+        .min_by_key(|&e| order_key(&app.world, e))
+}
+
+pub(crate) fn image_asset(path: &Path) -> bool {
+    path.extension().and_then(|ext| ext.to_str()).is_some_and(|ext| matches!(ext.to_ascii_lowercase().as_str(), "png" | "jpg" | "jpeg" | "webp"))
+}
+
+pub(crate) fn project_drag_asset(state: &EditorState, node: &str) -> Option<crate::state::DiskAssetEntry> {
+    if let Some(index) = node.strip_prefix("ProjItem_") {
+        return state.project_items().get(index.parse::<usize>().ok()?).cloned();
+    }
+    let index = node.strip_prefix("AssetRow_").or_else(|| node.strip_prefix("ProjDir_"))?.parse::<usize>().ok()?;
+    state.asset_index.get(index).cloned()
+}
+
+impl EditorState {
+    pub(crate) fn set_rect_tool(&mut self, on: bool) {
+        self.rect_tool = on;
+        if on { self.scene_is_2d = true; }
+    }
+
+    pub(crate) fn frame_2d_scene(&mut self) {
+        self.set_rect_tool(true);
+        self.scene_is_iso = false;
+        self.cam_target = Vec3::ZERO;
+        self.cam_distance = 16.0;
+    }
+
+    pub(crate) fn new_2d_scene(&mut self, app: &mut App) {
+        if self.is_playing { self.exit_play_mode(app); }
+        self.warn_scene_replacement();
+        crate::scene_ops::reset_physics_worlds(app);
+        let scene = new_2d_template();
+        me_scene::restore_scene_snapshot(&mut app.world, &scene);
+        self.reset_scene_editor_state(app);
+        self.active_scene_name = "NewScene2D.mscene.ron".into();
+        self.active_scene_path = None;
+        self.frame_2d_scene();
+        self.cam_distance = 12.0;
+        self.select_by_name(app, "Main Camera 2D");
+        app.tick_edit_only();
+        self.log("INFO", "Created 2D scene");
+    }
+
+    pub(crate) fn place_sprite(&mut self, app: &mut App, path: &Path, position: Option<Vec3>, parent: Option<Entity>) {
+        if !image_asset(path) { return; }
+        let relative = self.rel_path(path);
+        match AssetMeta::load_or_create(path, &relative, ImporterKind::Sprite) {
+            Ok(meta) => self.create_canvas_object(app, "Sprite", Some((meta.guid, relative)), position, parent),
+            Err(err) => self.log("ERR", format!("Sprite metadata: {err}")),
+        }
+    }
+
+    pub(crate) fn create_canvas_object(&mut self, app: &mut App, kind: &str, sprite: Option<(AssetGuid, String)>, position: Option<Vec3>, dropped_parent: Option<Entity>) {
+        let ui_drop = kind == "Sprite" && dropped_parent.and_then(|e| canvas_ancestor(&app.world, e)).is_some();
+        let kind = if ui_drop { "Image" } else { kind };
+        let mut records = Vec::new();
+        let selected_index = match kind {
+            "Canvas" => { records.push(root_canvas(&app.world)); 0 }
+            "Sprite" | "Camera2D" => {
+                let mut record = CanvasSpawn { sibling_index: next_sibling(&app.world, dropped_parent), parent: dropped_parent.map(Parent::Existing), ..Default::default() };
+                let at = if kind == "Camera2D" { Vec3::new(0.0, 0.0, 10.0) } else {
+                    let point = position.unwrap_or(self.cam_target);
+                    if dropped_parent.is_some() { Vec3::ZERO } else { Vec3::new(self.snap_val(point.x, false), self.snap_val(point.y, false), 0.0) }
+                };
+                record.local.translation = at.to_array();
+                if kind == "Sprite" {
+                    let (guid, path) = sprite.map_or((None, String::new()), |(guid, path)| (Some(guid), path));
+                    record.name = if path.is_empty() { format!("Sprite_{}", app.world.entities().len()) } else {
+                        Path::new(&path).file_stem().unwrap_or_default().to_string_lossy().into_owned()
+                    };
+                    record.components.push(Edit::Sprite(Some(SpriteRenderer { sprite_guid: guid, sprite_path: path, ..Default::default() })));
+                } else {
+                    record.name = "Camera 2D".into();
+                    record.components.push(Edit::Camera(Some(orthographic_camera())));
+                }
+                records.push(record);
+                0
+            }
+            "Panel" | "Image" | "Text" | "Button" => {
+                let parent = dropped_parent.or(self.selected)
+                    .filter(|&e| canvas_ancestor(&app.world, e).is_some())
+                    .or_else(|| active_canvas(app));
+                let hierarchy_parent = parent.map_or_else(|| {
+                    records.push(root_canvas(&app.world));
+                    Parent::Earlier(0)
+                }, Parent::Existing);
+                let selected = records.len();
+                let mut rect = RectTransform::default();
+                let mut components = Vec::new();
+                match kind {
+                    "Text" => {
+                        rect.size_delta = [200.0, 40.0];
+                        components.push(Edit::Text(Some(UiText::default())));
+                    }
+                    _ => {
+                        let mut image = UiImage::default();
+                        if kind == "Panel" {
+                            rect = stretch_rect();
+                            image.color = [0.12, 0.15, 0.22, 0.85];
+                            image.corner_radius = 8.0;
+                        } else if kind == "Button" {
+                            rect.size_delta = [200.0, 52.0];
+                            image.color = [0.15, 0.39, 0.92, 1.0];
+                            image.corner_radius = 8.0;
+                            components.push(Edit::Button(Some(UiButton::default())));
+                        }
+                        if let Some((guid, path)) = sprite {
+                            if let Ok((w, h)) = image::image_dimensions(self.project_root.join(&path)) { rect.size_delta = [w as f32, h as f32]; }
+                            image.sprite_guid = Some(guid);
+                            image.sprite_path = path;
+                        }
+                        components.push(Edit::Image(Some(image)));
+                    }
+                }
+                components.insert(0, Edit::Rect(Some(rect)));
+                records.push(CanvasSpawn {
+                    name: kind.into(), parent: Some(hierarchy_parent), layer: 5,
+                    sibling_index: parent.map_or(0, |e| next_sibling(&app.world, Some(e))), components, ..Default::default()
+                });
+                if kind == "Button" {
+                    let label = UiText { text: "Button".into(), h_align: UiTextAlignH::Center, ..Default::default() };
+                    records.push(CanvasSpawn { name: "Label".into(), parent: Some(Parent::Earlier(selected)), layer: 5,
+                        components: vec![Edit::Rect(Some(stretch_rect())), Edit::Text(Some(label))], ..Default::default() });
+                }
+                selected
+            }
+            _ => return,
+        };
+        if let Some(entities) = self.commit_tx(app, TransactionBatch { label: format!("Create {kind}"), ops: vec![SceneOp::SpawnCanvas(records)] }) {
+            let entity = entities[selected_index];
+            if let Some(parent) = parent_of(&app.world, entity) { self.collapsed_nodes.remove(&parent.to_bits()); }
+            self.select_entity(Some(entity), app);
+            self.set_rect_tool(true);
+        }
+    }
+
+    pub(crate) fn attach_orphan_to_canvas(&mut self, app: &mut App, entity: Entity) {
+        let parent = active_canvas(app).or_else(|| {
+            self.create_canvas_object(app, "Canvas", None, None, None);
+            self.selected
+        }).filter(|&parent| parent != entity && app.world.get::<UiCanvas>(parent).is_some());
+        if let Some(parent) = parent {
+            self.reparent_entity(entity, Some(parent), app);
+            self.select_entity(Some(entity), app);
+        }
+    }
+
+    pub(crate) fn move_sibling(&mut self, app: &mut App, delta: isize) {
+        let Some(entity) = self.selected else { return };
+        let parent = parent_of(&app.world, entity);
+        let mut siblings = siblings(&app.world, parent);
+        let Some(index) = siblings.iter().position(|&e| e == entity) else { return };
+        let Some(next) = index.checked_add_signed(delta).filter(|&i| i < siblings.len()) else { return };
+        siblings.swap(index, next);
+        self.apply_sibling_order(app, entity, parent, siblings);
+    }
+
+    pub(crate) fn drop_sibling(&mut self, app: &mut App, entity: Entity, target: Entity, after: bool) {
+        let parent = parent_of(&app.world, target);
+        let mut siblings = siblings(&app.world, parent);
+        siblings.retain(|&e| e != entity);
+        let Some(index) = siblings.iter().position(|&e| e == target) else { return };
+        siblings.insert(index + usize::from(after), entity);
+        self.apply_sibling_order(app, entity, parent, siblings);
+    }
+
+    fn apply_sibling_order(&mut self, app: &mut App, entity: Entity, parent: Option<Entity>, order: Vec<Entity>) {
+        let mut ops = Vec::new();
+        if parent_of(&app.world, entity) != parent {
+            ops.push(SceneOp::SetParent { entity_bits: entity.to_bits(), parent_bits: parent.map(Entity::to_bits) });
+        }
+        for (index, e) in order.into_iter().enumerate() {
+            let index = index as u32;
+            if self::order_key(&app.world, e).0 != index || app.world.get::<SiblingIndex>(e).is_none() {
+                ops.push(edit_op(e, Edit::Sibling(Some(index))));
+            }
+        }
+        if !ops.is_empty() { self.commit_tx(app, TransactionBatch { label: "Reorder Siblings".into(), ops }); }
+    }
+}
+
+pub(crate) fn edit_op(entity: Entity, component: Edit) -> SceneOp {
+    SceneOp::SetCanvasComponent { entity_bits: entity.to_bits(), component: Box::new(component) }
+}
+
+pub(crate) fn edit_components(state: &mut EditorState, app: &mut App, entity: Entity, label: &str, edits: impl IntoIterator<Item = Edit>) {
+    let ops = edits.into_iter().map(|edit| edit_op(entity, edit)).collect();
+    state.commit_tx(app, TransactionBatch { label: label.into(), ops });
+}
+
+pub(crate) fn new_2d_template() -> me_scene::SceneAsset {
+    let mut world = World::new();
+    let mut local = LocalTransform::default();
+    local.translation[2] = 10.0;
+    world.spawn((me_scene::SceneName("Main Camera 2D".into()), local, orthographic_camera(), SiblingIndex(0)));
+    me_scene::capture_scene_snapshot(&mut world, "NewScene2D")
+}

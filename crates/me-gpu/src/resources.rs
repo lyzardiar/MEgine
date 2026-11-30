@@ -239,6 +239,21 @@ impl BindlessTextureTable {
     }
 
     pub fn upload_cooked(&mut self, gpu: &GpuDevice, cooked: &CookedTexture) -> u16 {
+        let (texture, view) = Self::cooked_texture(gpu, cooked);
+        self.push_texture(texture, view)
+    }
+
+    /// Refresh an existing asset while preserving the slot referenced by draw packets.
+    pub fn replace_cooked(&mut self, gpu: &GpuDevice, slot: u16, cooked: &CookedTexture) -> bool {
+        let index = usize::from(slot);
+        if slot == 0 || index >= self.textures.len() { return false; }
+        self.textures[index] = Self::cooked_texture(gpu, cooked);
+        let page = self.batch_key(slot);
+        self.groups[page] = None;
+        true
+    }
+
+    fn cooked_texture(gpu: &GpuDevice, cooked: &CookedTexture) -> (wgpu::Texture, wgpu::TextureView) {
         let (format, block_bytes) = match cooked.format {
             CookedTextureFormat::Bc7RgbaSrgb => (wgpu::TextureFormat::Bc7RgbaUnormSrgb, 16u32),
             CookedTextureFormat::Bc7RgbaUnorm => (wgpu::TextureFormat::Bc7RgbaUnorm, 16u32),
@@ -293,7 +308,7 @@ impl BindlessTextureTable {
             );
         }
         let view = tex.create_view(&wgpu::TextureViewDescriptor::default());
-        self.push_texture(tex, view)
+        (tex, view)
     }
 
     fn push_texture(&mut self, texture: wgpu::Texture, view: wgpu::TextureView) -> u16 {

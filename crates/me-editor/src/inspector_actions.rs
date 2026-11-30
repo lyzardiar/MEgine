@@ -183,7 +183,7 @@ pub fn handle_inspector_command(
         "OpenColor_Emissive" => Some(ColorTarget::Emissive),
         "OpenColor_Light" => Some(ColorTarget::LightColor),
         "OpenColor_Camera" => Some(ColorTarget::CameraClear),
-        _ => None,
+        id => crate::canvas_color::CanvasColor::from_trigger(id).map(ColorTarget::Canvas),
     } {
         if state.open_menu == OpenMenu::ColorPicker && state.color_target == Some(target) {
             state.open_menu = OpenMenu::None;

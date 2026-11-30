@@ -56,6 +56,18 @@ impl OrderedQuad {
         Self { uv_rect, kind_texture_filter: [Self::GLYPH, 0, 0], ..Self::screen(bounds, color, clip) }
     }
 
+    /// Place screen quads laid out in a local viewport into the enclosing render target.
+    pub fn offset_screen(&mut self, [x, y]: [f32; 2]) {
+        self.origin[0] += x;
+        self.origin[1] += y;
+        if self.clip_edges != Self::UNCLIPPED {
+            self.clip_edges[0] += x;
+            self.clip_edges[1] += y;
+            self.clip_edges[2] += x;
+            self.clip_edges[3] += y;
+        }
+    }
+
     /// World-space top-left corner and full right/down edge vectors after the entity transform.
     pub fn world_sprite(origin: [f32; 3], [axis_x, axis_y]: [[f32; 3]; 2], uv_rect: [f32; 4], color: [f32; 4], texture: u16, filter: QuadFilter) -> Self {
         Self {

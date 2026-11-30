@@ -10,7 +10,7 @@ use me_app::App;
 use me_base::Vec3;
 use me_ecs::Entity;
 use me_render::{MeshRenderer, SceneRenderer};
-use me_scene::{instantiate_prefab, load_scene_ron, restore_scene_snapshot, PrefabAsset, SceneName};
+use me_scene::{instantiate_prefab, PrefabAsset, SceneName};
 use std::path::{Path, PathBuf};
 
 fn default_tiling() -> [f32; 2] {
@@ -139,6 +139,7 @@ impl EditorState {
             AssetTypeFilter::All => true,
             AssetTypeFilter::Models => !e.is_dir && matches!(e.ext.as_str(), "glb" | "gltf" | "fbx" | "obj"),
             AssetTypeFilter::Textures => !e.is_dir && matches!(e.ext.as_str(), "png" | "jpg" | "jpeg" | "hdr" | "ktx2" | "dds" | "webp"),
+            AssetTypeFilter::Sprites => !e.is_dir && crate::canvas_ops::image_asset(&e.path),
             AssetTypeFilter::Scenes => !e.is_dir && (e.name.ends_with(".mscene.ron") || e.ext == "mscene"),
             AssetTypeFilter::Materials => !e.is_dir && (e.name.ends_with(".mat.ron") || matches!(e.ext.as_str(), "mat" | "mmat")),
             AssetTypeFilter::Scripts => !e.is_dir && matches!(e.ext.as_str(), "js" | "ts" | "rs" | "wgsl"),
@@ -184,16 +185,25 @@ impl EditorState {
         if new_path == old_path {
             return;
         }
-        if new_path.exists() {
+        if new_path.exists() || me_asset::AssetMeta::sidecar_path(&new_path).exists() {
             self.log("WARN", format!("Rename skipped: '{new_name}' already exists"));
             return;
         }
         match std::fs::rename(&old_path, &new_path) {
             Ok(()) => {
-                let old_meta = PathBuf::from(format!("{}.meta", old_path.display()));
+                let old_meta = me_asset::AssetMeta::sidecar_path(&old_path);
                 if old_meta.exists() {
-                    let new_meta = PathBuf::from(format!("{}.meta", new_path.display()));
-                    let _ = std::fs::rename(&old_meta, &new_meta);
+                    let new_meta = me_asset::AssetMeta::sidecar_path(&new_path);
+                    if let Err(err) = std::fs::rename(&old_meta, &new_meta) {
+                        let rollback = std::fs::rename(&new_path, &old_path);
+                        self.log("ERR", format!("Asset sidecar rename failed: {err}. Asset rollback: {rollback:?}"));
+                        return;
+                    }
+                }
+                if let Some(path) = &self.active_scene_path && let Ok(suffix) = path.strip_prefix(&old_path) {
+                    let path = if suffix.as_os_str().is_empty() { new_path.clone() } else { new_path.join(suffix) };
+                    self.active_scene_name = path.file_name().unwrap_or_default().to_string_lossy().into_owned();
+                    self.active_scene_path = Some(path);
                 }
                 self.selected_asset = Some(new_path.clone());
                 self.refresh_assets();
@@ -431,19 +441,8 @@ impl EditorState {
             self.open_folder(path.to_path_buf());
             return;
         }
-        if ext == "mscene" {
+        if ext == "mscene" || crate::scene_document::is_scene_document(path) {
             self.load_mscene_path_into_viewport(path, app, renderer);
-        } else if name.ends_with(".mscene.ron") {
-            match load_scene_ron(path) {
-                Ok(scene) => {
-                    let _ = restore_scene_snapshot(&mut app.world, &scene);
-                    self.active_scene_name = name.clone();
-                    self.selected = None;
-                    app.tick(0.0);
-                    self.log("INFO", format!("Opened scene '{name}'"));
-                }
-                Err(e) => self.log("ERR", format!("Load scene failed: {e}")),
-            }
         } else if name.ends_with(".prefab.ron") {
             match std::fs::read_to_string(path).ok().and_then(|s| ron::from_str::<PrefabAsset>(&s).ok()) {
                 Some(prefab) => {

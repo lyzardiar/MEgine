@@ -97,6 +97,8 @@ pub fn handle_unity_command(
 ) -> bool {
     if handle_dock_widget_command(name, state)
         || handle_inspector_command(name, state, app, renderer.as_deref_mut())
+        || crate::sprite_importer::handle_command(name, state)
+        || crate::inspector_2d_actions::handle_command(name, state, app)
         || handle_tool_command(name, state, app)
     {
         return true;
@@ -145,7 +147,8 @@ pub fn handle_unity_command(
         "GameGizmosBtn" => state.game_show_gizmos = !state.game_show_gizmos,
 
         // Scene View Tools & Context actions
-        "GizmoViewBtn" => state.gizmo_mode = GizmoMode::View,
+        "GizmoViewBtn" => { state.set_rect_tool(false); state.gizmo_mode = GizmoMode::View; }
+        "GizmoRectBtn" => state.set_rect_tool(true),
         "HandlePivotBtn" => {
             state.handle_pivot = match state.handle_pivot {
                 HandlePivot::Pivot => HandlePivot::Center,
@@ -171,6 +174,7 @@ pub fn handle_unity_command(
         }
         "Scene2DBtn" => {
             state.scene_is_2d = !state.scene_is_2d;
+            if !state.scene_is_2d { state.set_rect_tool(false); }
             state.log("INFO", if state.scene_is_2d { "Scene View -> 2D mode" } else { "Scene View -> 3D mode" });
         }
         "ToggleGizmosBtn" => state.show_gizmos = !state.show_gizmos,
@@ -204,6 +208,18 @@ pub fn handle_unity_command(
 
         // File & Project Asset actions
         "SaveSceneBtn" => state.save_current_scene(app),
+        "New2DSceneBtn" => state.new_2d_scene(app),
+        "HierMoveUpBtn" => state.move_sibling(app, -1),
+        "HierMoveDownBtn" => state.move_sibling(app, 1),
+        "AssetPlaceSpriteBtn" => {
+            if let Some(path) = state.selected_asset.clone() { state.place_sprite(app, &path, None, None); }
+        }
+        "CreateSpriteBtn" | "CreateCamera2DBtn" | "CreateUiCanvasBtn" | "CreateUiPanelBtn" | "CreateUiImageBtn" | "CreateUiTextBtn" | "CreateUiButtonBtn" => {
+            let kind = name.trim_start_matches("Create").trim_start_matches("Ui").trim_end_matches("Btn");
+            let position = state.scene_ctx_point_2d.take();
+            state.create_canvas_object(app, kind, None, position, None);
+        }
+        "LoadCanvas2DMvpBtn" => state.load_sample_preset(crate::scene_document::CANVAS_SAMPLE, app, renderer),
         "ResetDefaultSceneBtn" => state.reset_default_scene(app),
         "LoadSunTempleBtn" => state.load_suntemple_into_viewport(app, renderer),
         "LoadSunTempleExtBtn" => state.load_suntemple_exterior_into_viewport(app, renderer),
@@ -215,6 +231,7 @@ pub fn handle_unity_command(
         "LoadForestMistyBtn" => state.load_sample_preset("assets/pine-forest/scenes/Misty.mscene", app, renderer),
         "AssetCreate_Folder" => state.create_asset_file("folder"),
         "AssetCreate_Scene" => state.create_asset_file("scene"),
+        "AssetCreate_Scene2D" => state.create_2d_scene_asset(),
         "AssetCreate_Material" => state.create_asset_file("material"),
         "AssetCreate_Shader" => state.create_asset_file("shader"),
         "AssetCreate_Script" => state.create_asset_file("script"),
@@ -232,6 +249,7 @@ pub fn handle_unity_command(
         "ProjType_All" => state.project_type_filter = AssetTypeFilter::All,
         "ProjType_Models" => state.project_type_filter = AssetTypeFilter::Models,
         "ProjType_Textures" => state.project_type_filter = AssetTypeFilter::Textures,
+        "ProjType_Sprites" => state.project_type_filter = AssetTypeFilter::Sprites,
         "ProjType_Scenes" => state.project_type_filter = AssetTypeFilter::Scenes,
         "ProjType_Materials" => state.project_type_filter = AssetTypeFilter::Materials,
         "ProjType_Scripts" => state.project_type_filter = AssetTypeFilter::Scripts,

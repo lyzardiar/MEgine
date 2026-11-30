@@ -122,8 +122,15 @@ pub fn menu_popover(
             (x - sw + 2.0).max(4.0)
         };
         let sy = sub_y.min((win[1] - sh - 6.0).max(4.0)).max(4.0);
-        let (sub_card, _) = spawn_menu_card(tree, state, "ActiveSubPopoverMenu", [sx, sy, sw, sh], children, 1);
+        let (sub_card, active_nested) = spawn_menu_card(tree, state, "ActiveSubPopoverMenu", [sx, sy, sw, sh], children, 1);
         tree.add_child(root, sub_card);
+        if let Some((nested_y, nested_entries)) = active_nested {
+            let (nw, nh) = measure_menu_box(nested_entries);
+            let nx = if sx + sw + nw <= win[0] - 4.0 { sx + sw - 2.0 } else { (sx - nw + 2.0).max(4.0) };
+            let ny = nested_y.min((win[1] - nh - 6.0).max(4.0)).max(4.0);
+            let (nested_card, _) = spawn_menu_card(tree, state, "ActiveNestedPopoverMenu", [nx, ny, nw, nh], nested_entries, 2);
+            tree.add_child(root, nested_card);
+        }
     }
 }
 
@@ -222,8 +229,9 @@ fn spawn_menu_card<'a>(
                 cur_y += 25.0;
             }
             MenuEntry::Submenu { id, icon: ic_opt, label, enabled, children } => {
-                let sub_id = format!("MenuSub_{id}");
-                let is_open = depth == 0 && state.submenu_id.as_deref() == Some(id.as_str());
+                let sub_id = format!("{}{id}", if depth == 0 { "MenuSub_" } else { "MenuNestedSub_" });
+                let active = if depth == 0 { &state.submenu_id } else { &state.nested_submenu_id };
+                let is_open = active.as_deref() == Some(id.as_str());
                 let hov = *enabled && (state.hovered == sub_id || is_open);
                 let fg = if !enabled { pk::DIM } else if hov { pk::WHITE } else { pk::HI };
                 let r = tree.spawn(

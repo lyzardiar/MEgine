@@ -81,6 +81,7 @@ struct HierNode {
     color: [f32; 4],
     active: bool,
     type_tags: &'static str,
+    badge: Option<String>,
     children: Vec<Entity>,
 }
 
@@ -100,7 +101,7 @@ fn build_hierarchy_section(tree: &mut UiTree, app: &mut App, state: &EditorState
     let add = kit::icon_btn(tree, state, "Hier_Create", ic::PLUS, 24.0, 16.0, state.open_menu == crate::state::OpenMenu::Create, pk::TEXT);
     tree.add_child(bar, add);
     let focused = state.focused_input == FocusedInput::HierarchySearch;
-    let search = kit::search_box(tree, "HierarchySearchInput", &state.hierarchy_search, "Search or t:Light", focused, &state.ime_preedit);
+    let search = kit::search_box(tree, "HierarchySearchInput", &state.hierarchy_search, "Search or t:Sprite / t:UI", focused, &state.ime_preedit);
     tree.add_child(bar, search);
     let collapse = kit::icon_btn(tree, state, "HierCollapseAll", ic::COPY_MINUS, 24.0, 14.0, false, pk::TEXT);
     tree.add_child(bar, collapse);
@@ -118,15 +119,21 @@ fn build_hierarchy_section(tree: &mut UiTree, app: &mut App, state: &EditorState
     for e in entities {
         let name = app.world.get::<SceneName>(e).map(|n| n.0.clone()).unwrap_or_else(|| format!("Entity#{}", e.index()));
         let active = EditorState::is_entity_active(app, e);
-        let cam = app.world.get::<Camera3D>(e).is_some();
+        let cam = app.world.get::<Camera3D>(e);
         let sun = app.world.get::<DirectionalLight>(e).is_some();
         let pt = app.world.get::<PointLight>(e).is_some();
         let mesh = app.world.get::<MeshRenderer>(e);
         let phys = app.world.get::<RigidBody3D>(e).is_some() || app.world.get::<Collider3D>(e).is_some();
         let audio = app.world.get::<AudioSource>(e).is_some() || app.world.get::<AudioListener>(e).is_some();
         let anim = app.world.get::<TimelinePlayer>(e).is_some();
-        let (icon, color, type_tags) = if cam {
+        let sprite = app.world.get::<me_render::SpriteRenderer>(e);
+        let canvas = app.world.get::<me_scene::UiCanvas>(e);
+        let (icon, color, type_tags) = if cam.is_some_and(|cam| cam.projection == me_render::CameraProjection::Orthographic) {
+            (ic::VIDEO, pk::IC_CAMERA, "camera camera2d")
+        } else if cam.is_some() {
             (ic::VIDEO, pk::IC_CAMERA, "camera")
+        } else if let Some(icon) = canvas_icon(app, e) {
+            icon
         } else if sun {
             (ic::SUN, pk::IC_LIGHT, "light directional")
         } else if pt {
@@ -151,7 +158,15 @@ fn build_hierarchy_section(tree: &mut UiTree, app: &mut App, state: &EditorState
         } else {
             (ic::BOX, pk::IC_NODE, "empty")
         };
-        nodes.insert(e, HierNode { name, icon, color, active, type_tags, children: Vec::new() });
+        let badge = if let Some(sprite) = sprite {
+            let layer = match sprite.sorting_layer.as_str() { "Background" => "BG", "Gameplay" => "GP", "Foreground" => "FG", "Overlay2D" => "OV", _ => "DF" };
+            Some(format!("{layer}:{}", sprite.order_in_layer))
+        } else if let Some(canvas) = canvas {
+            Some(if canvas.sorting_order == 0 { "Overlay".into() } else { format!("Ord:{}", canvas.sorting_order) })
+        } else if type_tags == "camera camera2d" { Some("2D".into()) }
+        else if app.world.get::<me_scene::UiImage>(e).is_some_and(|image| image.clip_children) { Some("Clip".into()) }
+        else { None };
+        nodes.insert(e, HierNode { name, icon, color, active, type_tags, badge, children: Vec::new() });
         match app.world.get::<ParentEntity>(e) {
             Some(p) => parent_of.push((e, p.0)),
             None => roots.push(e),
@@ -164,9 +179,9 @@ fn build_hierarchy_section(tree: &mut UiTree, app: &mut App, state: &EditorState
             roots.push(child);
         }
     }
-    roots.sort_by_key(|e| e.index());
+    roots.sort_by_key(|&e| crate::canvas_ops::order_key(&app.world, e));
     for n in nodes.values_mut() {
-        n.children.sort_by_key(|e| e.index());
+        n.children.sort_by_key(|&e| crate::canvas_ops::order_key(&app.world, e));
     }
 
     // Flatten (scene root + DFS of expanded nodes, or Unity `t:` + name search).
@@ -277,7 +292,8 @@ fn build_entity_row(
     let id = format!("EntityRow_{bits}");
     let hidden = state.hidden_entities.contains(&bits);
     let locked = state.locked_entities.contains(&bits);
-    let is_drop = state.hier_drop_target == Some(bits);
+    let edge = if state.hier_drop_target == Some(bits) { state.hier_drop_edge } else { 0 };
+    let is_drop = state.hier_drop_target == Some(bits) && edge == 0;
     let selected = state.selected == Some(e) || is_drop;
     let renaming = state.focused_input == FocusedInput::HierarchyRename && state.rename_entity == Some(e);
     let hovered_row = state.hovered == id || state.hovered == format!("HierVis_{bits}") || state.hovered == format!("HierLock_{bits}");
@@ -391,8 +407,30 @@ fn build_entity_row(
         };
         let t = kit::text_grow(tree, format!("{id}::lbl"), &n.name, 12.5, lbl_col, FontKind::Sans);
         tree.add_child(r, t);
+        if let Some(badge) = &n.badge {
+            let badge = kit::text(tree, format!("{id}::badge"), badge, 10.5, pk::DIM, FontKind::Mono, None);
+            tree.add_child(r, badge);
+        }
+    }
+    if edge != 0 {
+        let line = tree.spawn(format!("{id}::insert"), WidgetKind::Panel, UiStyle {
+            absolute_pos: Some([2.0, if edge < 0 { 0.0 } else { ROW_H - 2.0 }]),
+            width: Some(360.0), height: Some(2.0), fill_color: pk::PINK, ..Default::default()
+        });
+        tree.add_child(r, line);
     }
     r
+}
+
+fn canvas_icon(app: &App, entity: Entity) -> Option<(char, [f32; 4], &'static str)> {
+    let world = &app.world;
+    Some(if world.get::<me_scene::UiCanvas>(entity).is_some() { (ic::LAYOUT_GRID, pk::IC_CANVAS, "ui canvas") }
+    else if world.get::<me_scene::UiButton>(entity).is_some() { (ic::MOUSE_POINTER_2, pk::PINK, "ui button image") }
+    else if world.get::<me_scene::UiText>(entity).is_some() { (ic::FILE_TEXT, pk::IC_UI_WIDGET, "ui text") }
+    else if world.get::<me_scene::UiImage>(entity).is_some() { (ic::IMAGE, pk::IC_UI_WIDGET, "ui image") }
+    else if world.get::<me_scene::RectTransform>(entity).is_some() { (ic::SQUARE, pk::IC_UI_WIDGET, "ui rect") }
+    else if world.get::<me_render::SpriteRenderer>(entity).is_some() { (ic::IMAGE, pk::IC_IMAGE, "sprite") }
+    else { return None })
 }
 
 pub fn asset_icon(e: &DiskAssetEntry, expanded: bool) -> (char, [f32; 4]) {

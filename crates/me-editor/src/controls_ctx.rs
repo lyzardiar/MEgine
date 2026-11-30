@@ -94,16 +94,23 @@ pub(crate) fn update_menu_hover(tree: &UiTree, x: f32, y: f32, state: &mut Edito
         {
             state.open_menu = m;
             state.submenu_id = None;
+            state.nested_submenu_id = None;
         }
     }
     if state.open_menu != OpenMenu::None {
-        if let Some(sub) = over.strip_prefix("MenuSub_") {
-            state.submenu_id = Some(sub.to_owned());
+        if let Some(sub) = over.strip_prefix("MenuNestedSub_") {
+            state.nested_submenu_id = Some(sub.to_owned());
+        } else if let Some(sub) = over.strip_prefix("MenuSub_") {
+            if state.submenu_id.as_deref() != Some(sub) {
+                state.nested_submenu_id = None;
+                state.submenu_id = Some(sub.to_owned());
+            }
         } else if region_at(tree, x, y, &["ActivePopoverMenu"]).is_some()
-            && region_at(tree, x, y, &["ActiveSubPopoverMenu"]).is_none()
+            && region_at(tree, x, y, &["ActiveSubPopoverMenu", "ActiveNestedPopoverMenu"]).is_none()
             && over != "ActivePopoverMenu"
         {
             state.submenu_id = None;
+            state.nested_submenu_id = None;
         }
     }
 }

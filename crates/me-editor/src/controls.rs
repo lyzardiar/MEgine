@@ -25,6 +25,7 @@ use me_app::App;
 use me_base::{Quat, Vec3};
 use me_ecs::{Entity, LocalTransform};
 use me_render::{pick_entity_ray_filtered, GizmoMode, MeshRenderer, SceneRenderer};
+use me_ui::pointer::PointerAction;
 use me_ui::{SplitAxis, UiRect, UiTree};
 use winit::event::{ElementState, MouseButton, MouseScrollDelta};
 use winit::keyboard::ModifiersState;
@@ -37,6 +38,8 @@ pub(crate) enum ActiveDrag {
     Pan,
     PreviewOrbit,
     Gizmo(GizmoDragState),
+    Rect(crate::rect_tool::RectDrag),
+    SpriteAsset { path: std::path::PathBuf, start: [f32; 2] },
     HierReparent { entity: Entity, start_y: f32, active: bool },
     DockTab { src_path: String, src_idx: usize, label: String, start_pos: [f32; 2], active: bool },
     DockSplitter { path: String, axis: SplitAxis, parent_rect: UiRect },
@@ -81,6 +84,9 @@ impl EditorInputController {
 
         if let Some(t) = tree {
             update_menu_hover(t, x, y, state);
+            if state.game_pointer(t, self.cursor_px, PointerAction::Move) {
+                return;
+            }
         }
 
         let Some(drag) = self.active_drag.clone() else {
@@ -96,7 +102,10 @@ impl EditorInputController {
                     moved = true;
                     self.active_drag = Some(ActiveDrag::SceneRmbFly { start_pos, rect, moved });
                 }
-                if moved && !state.scene_is_2d {
+                if moved && state.scene_is_2d {
+                    let speed = (state.cam_distance * 0.9).max(1.0) / rect.height.max(1.0);
+                    state.cam_target += Vec3::new(-dx, dy, 0.0) * speed;
+                } else if moved {
                     // Unity RMB Flythrough: rotate IN-PLACE around camera eye, keeping eye fixed!
                     let (eye, _) = state.scene_camera_pose();
                     state.cam_yaw -= dx * 0.0045;
@@ -129,6 +138,11 @@ impl EditorInputController {
                 state.preview_pitch = (state.preview_pitch + dy * 0.012).clamp(-1.35, 1.35);
             }
             ActiveDrag::Gizmo(g) => apply_gizmo_drag(&g, [x, y], self.modifiers.control_key(), state, app),
+            ActiveDrag::Rect(drag) => crate::rect_tool::update(&drag, [x, y], self.modifiers.shift_key(), self.modifiers.control_key(), app),
+            ActiveDrag::SpriteAsset { start, .. } => {
+                state.sprite_drop_hint = (x - start[0]).hypot(y - start[1]) >= 5.0 && state.scene_is_2d
+                    && tree.is_some_and(|tree| hover_name(tree, x, y) == "scene_view");
+            }
             ActiveDrag::HierReparent { entity, start_y, mut active } => {
                 if !active && (y - start_y).abs() > 5.0 {
                     active = true;
@@ -144,6 +158,9 @@ impl EditorInputController {
                     } else {
                         over.strip_prefix("EntityRow_").and_then(|s| s.parse::<u64>().ok()).filter(|&b| b != entity.to_bits())
                     };
+                    state.hier_drop_edge = state.hier_drop_target.filter(|&target| target != SCENE_ROOT_KEY)
+                        .and_then(|target| find_named_rect(t, &format!("EntityRow_{target}")))
+                        .map_or(0, |rect| if y - rect.y < 5.0 { -1 } else if rect.y + rect.height - y < 5.0 { 1 } else { 0 });
                 }
             }
             ActiveDrag::DockTab { src_path, src_idx, label, start_pos, mut active } => {
@@ -219,7 +236,15 @@ impl EditorInputController {
     }
 
     pub fn handle_wheel(&mut self, delta: MouseScrollDelta, tree: Option<&UiTree>, state: &mut EditorState, app: &mut App) {
-        if matches!(self.active_drag, Some(ActiveDrag::SceneRmbFly { .. })) {
+        if state.game_input.captured && tree.is_some_and(|tree| hover_name(tree, self.cursor_px[0], self.cursor_px[1]) == "game_view") {
+            let scroll = match delta {
+                MouseScrollDelta::LineDelta(x, y) => me_base::Vec2::new(x, y),
+                MouseScrollDelta::PixelDelta(delta) => me_base::Vec2::new(delta.x as f32, delta.y as f32),
+            };
+            state.game_input.platform.scroll_delta += scroll;
+            return;
+        }
+        if !state.scene_is_2d && matches!(self.active_drag, Some(ActiveDrag::SceneRmbFly { .. })) {
             let dy = match delta {
                 MouseScrollDelta::LineDelta(_, y) => y,
                 MouseScrollDelta::PixelDelta(p) => p.y as f32 / 36.0,
@@ -240,10 +265,32 @@ impl EditorInputController {
         app: &mut App,
         mut renderer: Option<&mut SceneRenderer>,
     ) {
+        if let Some(button) = crate::game_input::mouse_button(button) {
+            let pressed = btn_state.is_pressed();
+            let action = if pressed { PointerAction::Press(button) } else { PointerAction::Release(button) };
+            if state.game_pointer(tree, self.cursor_px, action) {
+                if pressed {
+                    self.active_drag = None;
+                    self.move_axes = [0.0; 3];
+                    self.space_held = false;
+                    state.close_menus();
+                }
+                return;
+            }
+        }
         if btn_state == ElementState::Released {
             let released = self.active_drag.take();
             match released {
                 Some(ActiveDrag::SceneRmbFly { rect, moved: false, .. }) => {
+                    if state.scene_is_2d {
+                        let point = crate::rect_tool::world_at(state, self.cursor_px, rect);
+                        state.scene_ctx_point_2d = Some(point);
+                        state.scene_ctx_hit = crate::rect_tool::pick(app, state, self.cursor_px, rect).map(|entity| (entity, point));
+                        state.context_pos = self.cursor_px;
+                        state.close_menus();
+                        state.open_menu = OpenMenu::SceneContext;
+                        return;
+                    }
                     let ray = scene_ray(state, self.cursor_px, rect);
                     let hidden = &state.hidden_entities;
                     let locked = &state.locked_entities;
@@ -296,10 +343,15 @@ impl EditorInputController {
                 }
                 Some(ActiveDrag::HierReparent { entity, active: true, .. }) => {
                     if let Some(target) = state.hier_drop_target.take() {
-                        let new_parent = if target == SCENE_ROOT_KEY { None } else { Some(Entity::from_bits(target)) };
-                        state.reparent_entity(entity, new_parent, app);
+                        if target != SCENE_ROOT_KEY && state.hier_drop_edge != 0 {
+                            state.drop_sibling(app, entity, Entity::from_bits(target), state.hier_drop_edge > 0);
+                        } else {
+                            let new_parent = (target != SCENE_ROOT_KEY).then(|| Entity::from_bits(target));
+                            state.reparent_entity(entity, new_parent, app);
+                        }
                     }
                     state.hier_drag_entity = None;
+                    state.hier_drop_edge = 0;
                     return;
                 }
                 Some(ActiveDrag::ScrubUv { kind, start_x, initial }) => {
@@ -338,6 +390,21 @@ impl EditorInputController {
                     commit_transform_drag(state, app, initial, "scrub_transform");
                 }
                 Some(ActiveDrag::Gizmo(g)) => commit_transform_drag(state, app, g.initial, "gizmo_transform"),
+                Some(ActiveDrag::Rect(drag)) => crate::rect_tool::finish(drag, state, app),
+                Some(ActiveDrag::SpriteAsset { path, start }) => {
+                    state.sprite_drop_hint = false;
+                    let [x, y] = self.cursor_px;
+                    if (x - start[0]).hypot(y - start[1]) >= 5.0 {
+                        let hit = hover_name(tree, x, y);
+                        if hit == "scene_view" && state.scene_is_2d && let Some(rect) = find_named_rect(tree, "scene_view") {
+                            let point = crate::rect_tool::world_at(state, self.cursor_px, rect);
+                            state.place_sprite(app, &path, Some(point), None);
+                        } else if crate::controls_ctx::region_at(tree, x, y, &["HierarchyBody", "HierarchySection"]).is_some() {
+                            let parent = hit.strip_prefix("EntityRow_").and_then(|bits| bits.parse().ok()).map(Entity::from_bits);
+                            state.place_sprite(app, &path, Some(Vec3::ZERO), parent);
+                        }
+                    }
+                }
                 _ => {}
             }
             state.hier_drag_entity = None;
@@ -355,7 +422,7 @@ impl EditorInputController {
             state.focus_panel = FocusPanel::Scene;
             let alt = self.modifiers.alt_key();
             self.active_drag = Some(if button == MouseButton::Right {
-                if alt {
+                if alt && !state.scene_is_2d {
                     ActiveDrag::SceneAltZoom
                 } else {
                     ActiveDrag::SceneRmbFly { start_pos: self.cursor_px, rect, moved: false }
@@ -387,13 +454,14 @@ impl EditorInputController {
         if !matches!(
             name.as_str(),
             "AgentPromptInput" | "HierarchySearchInput" | "HierRenameInput" | "ProjRenameInput" | "InspEntityName" | "AssetSearchInput" | "ProjectSearchInput" | "ConsoleSearchInput"
-        ) && !name.starts_with("Scrub_")
+        ) && !name.starts_with("Scrub_") && !(name.strip_prefix("CanvasEdit_").is_some_and(|field| state.numeric_field.as_deref() == Some(field)))
         {
             match state.focused_input {
                 FocusedInput::HierarchyRename => state.commit_rename(app),
                 FocusedInput::ProjectRename => state.commit_asset_rename(),
                 FocusedInput::InspectorName => commit_inspector_name(state, app),
                 FocusedInput::InspectorNumber => commit_inspector_number(state, app),
+                FocusedInput::InspectorCanvas => crate::inspector_2d_actions::commit_field(state, app),
                 _ => {}
             }
             state.focused_input = FocusedInput::None;
@@ -401,10 +469,15 @@ impl EditorInputController {
 
         // Clicking a cascading Submenu header toggles/opens its flyout without closing the root menu!
         if let Some(sub) = name.strip_prefix("MenuSub_") {
+            state.nested_submenu_id = None;
             state.submenu_id = Some(sub.to_owned());
             return;
         }
-        if name == "ActivePopoverMenu" || name == "ActiveSubPopoverMenu" || name == "ColorPickerPopover" {
+        if let Some(sub) = name.strip_prefix("MenuNestedSub_") {
+            state.nested_submenu_id = Some(sub.to_owned());
+            return;
+        }
+        if matches!(name.as_str(), "ActivePopoverMenu" | "ActiveSubPopoverMenu" | "ActiveNestedPopoverMenu" | "ColorPickerPopover") {
             return;
         }
 
@@ -555,13 +628,20 @@ impl EditorInputController {
         };
         if let Some(m) = menu_for {
             state.submenu_id = None;
+            state.nested_submenu_id = None;
             state.open_menu = if state.open_menu == m { OpenMenu::None } else { m };
             return;
         }
+        if state.open_menu != OpenMenu::SceneContext { state.scene_ctx_point_2d = None; }
         state.close_menus();
-
+        state.canvas_pick_modifiers = [self.modifiers.shift_key(), self.modifiers.alt_key()];
         if handle_unity_command(&name, state, app, renderer.as_deref_mut()) {
             return;
+        }
+        if let Some(asset) = crate::canvas_ops::project_drag_asset(state, &name)
+            && !asset.is_dir && crate::canvas_ops::image_asset(&asset.path)
+        {
+            self.active_drag = Some(ActiveDrag::SpriteAsset { path: asset.path.clone(), start: self.cursor_px });
         }
 
         match name.as_str() {
@@ -582,9 +662,9 @@ impl EditorInputController {
             "HierDelBtn" => state.delete_selected(app),
             "InspFocusBtn" => state.focus_selected(app),
 
-            "GizmoMoveBtn" => state.gizmo_mode = GizmoMode::Translate,
-            "GizmoRotBtn" => state.gizmo_mode = GizmoMode::Rotate,
-            "GizmoScaleBtn" => state.gizmo_mode = GizmoMode::Scale,
+            "GizmoMoveBtn" => { state.set_rect_tool(false); state.gizmo_mode = GizmoMode::Translate; }
+            "GizmoRotBtn" => { state.set_rect_tool(false); state.gizmo_mode = GizmoMode::Rotate; }
+            "GizmoScaleBtn" => { state.set_rect_tool(false); state.gizmo_mode = GizmoMode::Scale; }
             "ToggleGridBtn" => state.show_grid = !state.show_grid,
             "CamPreset_X" => state.set_camera_preset("X", app),
             "CamPreset_Y" => state.set_camera_preset("Y", app),
@@ -594,14 +674,18 @@ impl EditorInputController {
             "scene_view" => {
                 state.focus_panel = FocusPanel::Scene;
                 let alt = self.modifiers.alt_key();
-                if alt {
+                if alt && !state.scene_is_2d {
                     // Unity Alt + LMB: Orbit around pivot
                     self.active_drag = Some(ActiveDrag::SceneAltOrbit);
-                } else if self.space_held || state.gizmo_mode == GizmoMode::View {
+                } else if self.space_held || (!state.rect_tool && state.gizmo_mode == GizmoMode::View) {
                     // Unity Space+LMB or Q (Hand/View) tool: Pan
                     self.active_drag = Some(ActiveDrag::Pan);
-                } else if let Some(g) = try_begin_gizmo_drag(self.cursor_px, rect, state, app) {
+                } else if let Some(drag) = crate::rect_tool::begin(app, state, self.cursor_px, rect) {
+                    self.active_drag = Some(ActiveDrag::Rect(drag));
+                } else if !state.rect_tool && let Some(g) = try_begin_gizmo_drag(self.cursor_px, rect, state, app) {
                     self.active_drag = Some(ActiveDrag::Gizmo(g));
+                } else if state.scene_is_2d && let Some(hit) = crate::rect_tool::pick(app, state, self.cursor_px, rect) {
+                    state.select_entity(Some(hit), app);
                 } else {
                     let ray = scene_ray(state, self.cursor_px, rect);
                     let hidden = &state.hidden_entities;
@@ -629,7 +713,7 @@ impl EditorInputController {
     }
 
     pub fn apply_camera_fly(&mut self, state: &mut EditorState, app: &mut App, dt: f32) {
-        if state.focused_input != FocusedInput::None {
+        if state.focused_input != FocusedInput::None || state.scene_is_2d {
             return;
         }
         // Unity authentic Flythrough: WASD+QE fly ONLY while holding RMB in Scene View!
