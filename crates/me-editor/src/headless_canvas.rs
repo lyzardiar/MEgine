@@ -23,6 +23,8 @@ mod auto_layout;
 mod content_fit;
 #[path = "headless_canvas_controls.rs"]
 mod controls;
+#[path = "headless_canvas_standard_controls.rs"]
+mod standard_controls;
 mod narrow;
 mod focus_nav;
 mod modes;
@@ -43,6 +45,12 @@ pub(crate) fn run_if_requested(args: &[String]) -> bool {
             eprintln!("Canvas Content Fit Editor: {err}");
             std::process::exit(1);
         }
+        return true;
+    }
+    if let Some(index) = args.iter().position(|arg| arg == "--verify-canvas-standard-controls") {
+        assert!(args.iter().any(|arg| arg == "--nographics"), "--verify-canvas-standard-controls requires --nographics");
+        let output = args.get(index + 1).filter(|arg| !arg.starts_with("--")).expect("--verify-canvas-standard-controls requires an output directory");
+        standard_controls::verify(Path::new(output)).unwrap_or_else(|err| panic!("Canvas standard controls: {err}"));
         return true;
     }
     if let Some(index) = args.iter().position(|arg| arg == "--verify-canvas-focus") {
