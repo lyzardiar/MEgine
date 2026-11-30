@@ -120,6 +120,7 @@ pub enum PreviewMode {
 /// Inspector component identifier for the `⋮` / right-click Component Context Menu.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum CompKind {
+    ScriptSlot(u32),
     Transform,
     MeshFilter,
     MeshRenderer,
@@ -138,6 +139,7 @@ pub enum CompKind {
 impl CompKind {
     pub fn label(self) -> &'static str {
         match self {
+            Self::ScriptSlot(_) => "Script Slot",
             Self::Transform => "Transform",
             Self::MeshFilter => "Mesh Filter",
             Self::MeshRenderer => "Mesh Renderer",
@@ -241,9 +243,12 @@ pub enum OpenMenu {
     GameAspect,
     CanvasPicker,
     AnchorPreset,
+    ScriptAssetPick,
+    ScriptEntityPick,
+    ScriptSlotMenu,
 }
 
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+#[derive(Clone, Debug, Eq, PartialEq)]
 pub enum ColorTarget {
     BaseColor,
     Emissive,
@@ -254,6 +259,7 @@ pub enum ColorTarget {
     FogColor,
     Canvas(crate::canvas_color::CanvasColor),
     Timeline2dRgb,
+    ScriptField { slot_id: u32, field_name: String },
 }
 
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]

@@ -2672,3 +2672,10 @@ Windows RX 6800 XT／Vulkan，动画抓图目标为 sRGB、DPI 1。证据位于 
 
 - QuickJS 宿主子项 `subtask_703a6250` 覆盖 `crates/me-script/` 的模块加载、Schema、受控宿主事务、生命周期和旧批处理。`cargo check -p me-script --message-format=short` 通过，`cargo test -q -p me-script` 实测 7 项通过、0 项失败，覆盖顺序、实例隔离、停用／销毁、回调回滚、语法／超时／OOM、故障隔离、GUID 移动和日志限流。
 - **待批次验证**。整合数据模型、Editor 和 Player 的适配器及 Canvas 桥后，按 [生命周期规格](designs/script-component-lifecycle.md) 第 6 节验证重复 Play／Stop、物理前固定步、点击顺序、Player 启动失败路径和 Console 定位。该子项随脚本组件功能统一计数。
+
+### 脚本 Inspector、挂载与 Console（`subtask_432f84bc`）
+
+- 以 `96ee2b0` 为基线，接入 `91e327a` 数据契约与 `6bdd861` QuickJS 宿主。变更集中于 `crates/me-editor/src/{script_ui_state,inspector_script*,inspector_panel,inspector_components,asset_db,project_panel,menus,controls,controls_ctx,keyboard,color_picker,console_panel,scene_document}.rs` 及其状态、面板路由。
+- 快检命令为 `cargo check --locked -p me-editor --message-format=short`、`cargo test --locked -q -p me-editor script_inspector_` 和 `python scripts/check-arch.py`。定向用例覆盖 200px Inspector 的节点宽度、三轴分行、标记令牌与点击冒泡，880×640 挂载 Picker、四类资产落点、锁定 Inspector 实体引用、数值预览撤销和语法错保护、脚本及侧车创建、Console 高度断点。包级编译通过，各项架构约束通过并报告 10 条文件行数提示。定向用例实测 4 项通过、0 项失败。运行测试时临时补齐基线 `rect_tool_layout/tests.rs` 的 `rect_point` 导入。
+- 主程序集成时在快照前调用 `inspector_panel::script_actions::prepare_play`，在 VM 起会话及每次回调写入收敛后调用 `inspector_panel::script_ui::consume_diagnostics`，在 VM 退场后、编辑态快照恢复前调用 `end_session`。夹具引用 `crate::script_ui` 时可在 `main.rs` 增加 `use inspector_panel::script_ui;`。
+- 待批次按 [UE 验收表](designs/script-component-lifecycle-ue.md) 执行 `--nographics --verify-script-lifecycle` 与 `--verify-script-ui`，覆盖全量键盘焦点、跨分辨率、故障帧 Error Pause、Stop 恢复及像素证据。脚本资产清单的钩子摘要待 VM Schema 提供钩子枚举。状态为 Editor 局部验证，双端与视觉待批次。

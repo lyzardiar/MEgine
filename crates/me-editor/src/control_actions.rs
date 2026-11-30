@@ -114,9 +114,9 @@ pub fn handle_unity_command(
     }
     match name {
         // Play / Pause / Step
-        "PlayButton" => toggle_play(state, app),
+        "PlayButton" => { crate::inspector_panel::script_actions::prepare_play(state, app); toggle_play(state, app); }
         "PauseButton" => state.toggle_pause(),
-        "StepButton" => state.step_play_frame(app),
+        "StepButton" => { crate::inspector_panel::script_actions::prepare_play(state, app); state.step_play_frame(app); }
         "StopButton" => {
             if state.is_playing {
                 state.exit_play_mode(app);
@@ -586,9 +586,6 @@ pub fn route_dynamic_click(
         }
         state.selected_asset = None;
         state.open_folder(dir);
-    } else if let Some(idx) = other.strip_prefix("ConsoleRow_").and_then(|s| s.parse::<usize>().ok()) {
-        state.focus_panel = FocusPanel::Console;
-        state.console_selected = Some(idx);
     } else if let Some(idx) = other.strip_prefix("AgentChip_").and_then(|s| s.parse::<usize>().ok()) {
         state.agent.sessions.active_mut().detach(idx);
     } else if let Some(sid) = other.strip_prefix("SessionSwitch_") {

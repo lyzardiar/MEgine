@@ -170,7 +170,8 @@ pub(crate) fn dispatch_right_click(
     }
     if let Some(idx) = name.strip_prefix("ConsoleRow_").and_then(|s| s.parse::<usize>().ok()) {
         state.focus_panel = FocusPanel::Console;
-        state.console_selected = Some(idx);
+        state.console_selected = crate::console_panel::display_record(state, idx);
+        state.script_ui.console_detail_scroll = 0;
         state.open_menu = OpenMenu::ConsoleContext;
         return;
     }
@@ -354,6 +355,7 @@ pub(crate) fn route_wheel_scroll(cursor_px: [f32; 2], delta: MouseScrollDelta, t
         MouseScrollDelta::LineDelta(_, y) => y,
         MouseScrollDelta::PixelDelta(p) => (p.y as f32) / 40.0,
     };
+    if tree.is_some_and(|tree| crate::inspector_panel::script_input::route_wheel(tree, state, app, cursor_px, lines)) { return; }
     let region = tree.and_then(|t| {
         region_at(
             t,

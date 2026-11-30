@@ -433,7 +433,7 @@ pub fn build_panel_content(
         }
         "hierarchy" => build_hierarchy_pane(tree, app, state, w, h),
         "project" => build_project_body(tree, state, w, h),
-        "console" => build_console_body(tree, state, w, h),
+        "console" => build_console_body(tree, app, state, w, h),
         "profiler" => build_profiler_body(tree, app, state, w, h),
         "frame_debugger" => crate::tool_state::frame_debugger_panel::build(tree, app, state, w, h),
         "timeline" => build_timeline_body(tree, app, state, w, h),

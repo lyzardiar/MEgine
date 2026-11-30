@@ -125,6 +125,7 @@ impl EditorInputController {
         let dx = x - self.cursor_px[0];
         let dy = y - self.cursor_px[1];
         self.cursor_px = [x, y];
+        if crate::inspector_panel::script_actions::move_scrub(state, app, x) { return; }
 
         if let Some(t) = tree {
             update_menu_hover(t, x, y, state);
@@ -186,7 +187,7 @@ impl EditorInputController {
             ActiveDrag::SpriteAsset { start, moved, .. } => {
                 let crossed = moved || (x - start[0]).hypot(y - start[1]) >= 5.0;
                 if let Some(ActiveDrag::SpriteAsset { moved, .. }) = &mut self.active_drag { *moved = crossed; }
-                state.sprite_drop_hint = crossed && state.scene_is_2d && tree.is_some_and(|tree| hover_name(tree, x, y) == "scene_view");
+                state.sprite_drop_hint = crossed && state.scene_is_2d && matches!(self.active_drag.as_ref(), Some(ActiveDrag::SpriteAsset { path, .. }) if crate::canvas_ops::image_asset(path)) && tree.is_some_and(|tree| hover_name(tree, x, y) == "scene_view");
             }
             ActiveDrag::SpriteSlice(_) => {}
             ActiveDrag::Timeline2d(drag) => crate::timeline_2d_actions::move_pointer(drag, x, state),
@@ -338,6 +339,7 @@ impl EditorInputController {
         app: &mut App,
         mut renderer: Option<&mut SceneRenderer>,
     ) {
+        if button == MouseButton::Left && btn_state == ElementState::Released && crate::inspector_panel::script_actions::finish_scrub(state, app) { return; }
         let sprite_drag = matches!(self.active_drag, Some(ActiveDrag::SpriteAsset { .. }));
         if sprite_drag && button != MouseButton::Left { return; }
         let sprite_release = sprite_drag && btn_state == ElementState::Released;
@@ -422,7 +424,7 @@ impl EditorInputController {
                 }
                 Some(ActiveDrag::HierReparent { entity, active: true, camera_canvas, .. }) => {
                     let hit = hover_name(tree, self.cursor_px[0], self.cursor_px[1]);
-                    if crate::timeline_2d_actions::drop_entity(state, app, &hit, entity) {
+                    if crate::inspector_panel::script_assets::drop_entity(state, app, &hit, entity) || crate::timeline_2d_actions::drop_entity(state, app, &hit, entity) {
                         state.hier_drop_target = None;
                     } else if hit == "CanvasCameraPickBtn"
                         && let Some(canvas) = camera_canvas
@@ -491,7 +493,8 @@ impl EditorInputController {
                     let [x, y] = self.cursor_px;
                     let hit = hover_name(tree, x, y);
                     if moved || (x - start[0]).hypot(y - start[1]) >= 5.0 {
-                        if !crate::timeline_2d_actions::drop_motion(state, app, &hit, &path) && crate::canvas_ops::image_asset(&path) {
+                        if !crate::inspector_panel::script_assets::drop_asset(tree, state, app, self.cursor_px, &path)
+                            && !crate::timeline_2d_actions::drop_motion(state, app, &hit, &path) && crate::canvas_ops::image_asset(&path) {
                             drop_sprite(tree, state, app, self.cursor_px, &hit, &path, key);
                         }
                     } else if let Some(key) = key
@@ -510,6 +513,8 @@ impl EditorInputController {
         }
 
         let Some((name, rect)) = tree.hit_test(self.cursor_px[0], self.cursor_px[1]).and_then(|id| resolve_hit(tree, id)) else {
+            crate::inspector_panel::script_input::press(state, app, "", self.cursor_px, false);
+            crate::keyboard::finish_text_focus(state, app);
             state.close_menus();
             return;
         };
@@ -559,6 +564,8 @@ impl EditorInputController {
             return;
         }
         if button == MouseButton::Right {
+            crate::inspector_panel::script_input::press(state, app, "", self.cursor_px, false);
+            crate::keyboard::finish_text_focus(state, app);
             self.handle_right_click(&name, tree, state, app);
             return;
         }
@@ -568,7 +575,7 @@ impl EditorInputController {
 
         if !matches!(
             name.as_str(),
-            "AgentPromptInput" | "HierarchySearchInput" | "HierRenameInput" | "ProjRenameInput" | "InspEntityName" | "AssetSearchInput" | "ProjectSearchInput" | "ConsoleSearchInput"
+            "AgentPromptInput" | "HierarchySearchInput" | "HierRenameInput" | "ProjRenameInput" | "InspEntityName" | "AssetSearchInput" | "ProjectSearchInput" | "ConsoleSearchInput" | "ScriptMenuSearchInput"
         ) && !name.starts_with("Scrub_") && !crate::physics_2d::same_draft_group(state, &name)
             && !(name.strip_prefix("CanvasEdit_").is_some_and(|field| state.numeric_field.as_deref() == Some(field)))
         {
@@ -593,6 +600,7 @@ impl EditorInputController {
         }
 
         let dbl = state.register_click(&name);
+        if crate::inspector_panel::script_input::press(state, app, &name, self.cursor_px, dbl) { return; }
         if name == "Timeline2dRuler" || ["Tl2dStepKey_", "Tl2dDiamond_", "Tl2dLane_"].iter().any(|p| name.starts_with(p)) {
             state.close_menus();
             state.focus_panel = FocusPanel::Timeline;
@@ -787,7 +795,7 @@ impl EditorInputController {
             return;
         }
         if let Some(asset) = crate::canvas_ops::project_drag_asset(state, &name)
-            && !asset.is_dir && (crate::canvas_ops::image_asset(&asset.path) || asset.name.ends_with(".anim2d.ron") || asset.name.ends_with(".controller.ron"))
+            && !asset.is_dir
         {
             self.active_drag = Some(ActiveDrag::SpriteAsset { path: asset.path, key: None, start: self.cursor_px, moved: false });
         }
@@ -804,8 +812,8 @@ impl EditorInputController {
             "ProjectSearchInput" => { state.focused_input = FocusedInput::ProjectSearch; state.focus_panel = FocusPanel::Project; }
             "ConsoleSearchInput" => { state.focused_input = FocusedInput::ConsoleSearch; state.focus_panel = FocusPanel::Console; }
 
-            "UndoButton" => { let _ = state.undo(app); }
-            "RedoButton" => { let _ = state.redo(app); }
+            "UndoButton" => { if !state.is_playing { let _ = state.undo(app); } }
+            "RedoButton" => { if !state.is_playing { let _ = state.redo(app); } }
             "HierDupBtn" => state.duplicate_selected(app),
             "HierDelBtn" => state.delete_selected(app),
             "InspFocusBtn" => state.focus_selected(app),

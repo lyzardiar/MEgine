@@ -6,6 +6,22 @@
 //! - Asset Inspector (including `Model Importer` 3D preview for `.glb`/`.gltf` models)
 //! - Interactive Dual-Mode 3D `PREVIEW [Mesh | Material]` drawer at the bottom.
 
+#[path = "inspector_script.rs"]
+pub(crate) mod script;
+#[cfg(test)]
+#[path = "inspector_script_checks.rs"]
+mod script_checks;
+#[path = "inspector_script_input.rs"]
+pub(crate) mod script_input;
+#[path = "inspector_script_console.rs"]
+pub(crate) mod script_console;
+#[path = "inspector_script_assets.rs"]
+pub(crate) mod script_assets;
+#[path = "inspector_script_actions.rs"]
+pub(crate) mod script_actions;
+#[path = "script_ui_state.rs"]
+pub(crate) mod script_ui;
+
 use crate::insp_widgets::{
     checkbox_box, checkbox_row, color_swatch_btn, component_header, field_box, fmt_num,
     picker_field, prop_row, section_body, slider_row, FIELD_H,
@@ -26,6 +42,7 @@ use me_ui::icons::lucide as ic;
 use me_ui::{Align, FlexDir, FontKind, TextAlign, UiNodeId, UiStyle, UiTree, WidgetKind};
 
 pub fn build_inspector(tree: &mut UiTree, app: &App, state: &EditorState, w: f32, h: f32) -> UiNodeId {
+    state.script_ui.focus_order.borrow_mut().clear();
     if !state.inspector_locked
         && (matches!(state.focus_panel, FocusPanel::Project | FocusPanel::Assets) || state.anim2d.read_only && state.selected.is_none())
         && let Some(ref asset_path) = state.selected_asset
@@ -85,10 +102,11 @@ pub fn build_inspector(tree: &mut UiTree, app: &App, state: &EditorState, w: f32
     let content = tree.spawn(
         "InspectorContent",
         WidgetKind::Panel,
-        UiStyle { direction: FlexDir::Column, gap: 0.0, corner_radius: 0.0, absolute_pos: Some([0.0, -state.insp_scroll.max(0.0)]), width: Some(w), ..Default::default() },
+        UiStyle { direction: FlexDir::Column, gap: 0.0, corner_radius: 0.0, absolute_pos: Some([0.0, -state.script_ui.reveal_scroll.get().unwrap_or(state.insp_scroll).max(0.0)]), width: Some(w), ..Default::default() },
     );
     if state.is_playing {
-        let banner = kit::text(tree, "InspectorPlayNotice", "Playing · Scene edits revert on Stop", 11.0, pk::PINK, FontKind::Sans, None);
+        let notice = if state.is_paused { format!("Paused (Step #{}) · Edits revert on Stop", state.play_step_count) } else { "Playing · Scene & Script edits revert on Stop".into() };
+        let banner = kit::text(tree, "InspectorPlayNotice", &notice, 11.0, pk::PINK, FontKind::Sans, None);
         tree.add_child(content, banner);
     }
 
@@ -238,8 +256,9 @@ pub fn build_inspector(tree: &mut UiTree, app: &App, state: &EditorState, w: f32
 
     crate::inspector_anim2d::build(tree, app, state, content, e, w);
     crate::inspector_2d::build(tree, app, state, content, e);
-    build_extended_components(tree, app, state, content, e);
     crate::physics_2d::build_inspector(tree, app, state, content, e, w);
+    build_extended_components(tree, app, state, content, e);
+    script::build(tree, app, state, content, e, w);
 
     // + Add Component button
     let sep = kit::hline(tree, "InspAddSep");

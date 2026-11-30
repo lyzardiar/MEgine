@@ -356,6 +356,8 @@ pub enum FocusedInput {
     InspectorName,
     InspectorNumber,
     InspectorCanvas,
+    InspectorScript,
+    ScriptMenuSearch,
     AssetSearch,
     ProjectSearch,
     ConsoleSearch,

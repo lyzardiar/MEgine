@@ -226,7 +226,10 @@ fn build_hierarchy_section(tree: &mut UiTree, app: &mut App, state: &EditorState
     let visible = (body_h / ROW_H).ceil() as usize + 1;
     let max_start = flat.len().saturating_sub((body_h / ROW_H).floor() as usize);
     set_scroll_max(state, 0, max_start as f32 * ROW_H);
-    let start = ((state.hier_scroll / ROW_H).floor() as usize).min(max_start);
+    if let Some(index) = state.script_ui.reveal_hierarchy.take().and_then(|entity| flat.iter().position(|row| row.e == Some(entity))) {
+        state.script_ui.hierarchy_scroll.set(Some(index.min(max_start) as f32 * ROW_H));
+    }
+    let start = ((state.script_ui.hierarchy_scroll.get().unwrap_or(state.hier_scroll) / ROW_H).floor() as usize).min(max_start);
     let focused_panel = state.focus_panel == FocusPanel::Hierarchy;
     let dirty = if state.scene_dirty { "*" } else { "" };
     let scene_label = format!("{}{dirty}", state.active_scene_name.trim_end_matches(".ron").trim_end_matches(".mscene"));
@@ -319,7 +322,8 @@ fn build_entity_row(
     let (fill, bw, bc) = if is_drop {
         (pk::SEL, 1.0, pk::PINK)
     } else {
-        kit::row_fill(state, &id, selected, focused_panel)
+        if state.script_ui.hierarchy_flash.is_some_and(|(entity, time)| entity == e && time.elapsed().as_secs_f32() < 1.2) { (pk::SEL, 1.5, pk::PINK) }
+        else { kit::row_fill(state, &id, selected, focused_panel) }
     };
     let r = tree.spawn(
         id.clone(),
@@ -464,7 +468,7 @@ pub fn asset_icon(e: &DiskAssetEntry, expanded: bool) -> (char, [f32; 4]) {
             "glb" | "gltf" | "fbx" | "obj" => (ic::BOX, pk::IC_MODEL),
             "png" | "jpg" | "jpeg" | "ktx2" | "dds" => (ic::IMAGE, pk::IC_IMAGE),
             "hdr" | "exr" => (ic::SUN, pk::IC_LIGHT),
-            "rs" | "js" | "ts" => (ic::FILE_CODE_2, pk::OK),
+            "rs" | "js" | "mjs" | "ts" => (ic::FILE_CODE_2, pk::OK),
             "ron" | "json" | "toml" | "md" => (ic::FILE_TEXT, pk::TEXT),
             "wav" | "ogg" | "mp3" => (ic::MUSIC, pk::WARN),
             _ => (ic::FILE, pk::MUTED),

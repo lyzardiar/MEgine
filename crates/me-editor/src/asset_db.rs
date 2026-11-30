@@ -105,6 +105,7 @@ impl EditorState {
     }
 
     pub fn refresh_assets(&mut self) {
+        self.script_ui.invalidate_assets();
         self.asset_index_revision = self.asset_index_revision.wrapping_add(1);
         self.dir_cache.clear();
         self.asset_index.clear();
@@ -162,6 +163,7 @@ impl EditorState {
     }
 
     pub fn open_folder(&mut self, dir: PathBuf) {
+        self.script_ui.project_scroll.set(None);
         let mut p = dir.as_path();
         while p.starts_with(&self.assets_root) {
             self.expanded_dirs.insert(p.to_path_buf());
@@ -183,7 +185,7 @@ impl EditorState {
             Some(AssetFavorite::AllTextures) => matches!(e.ext.as_str(), "png" | "jpg" | "jpeg" | "hdr" | "ktx2" | "dds" | "webp"),
             Some(AssetFavorite::AllScenes) => e.name.ends_with(".mscene.ron") || e.ext == "mscene",
             Some(AssetFavorite::AllMaterials) => e.name.ends_with(".mat.ron") || matches!(e.ext.as_str(), "mat" | "mmat"),
-            Some(AssetFavorite::AllScripts) => matches!(e.ext.as_str(), "js" | "ts" | "rs" | "wgsl"),
+            Some(AssetFavorite::AllScripts) => matches!(e.ext.as_str(), "js" | "mjs" | "ts" | "rs" | "wgsl"),
             None => true,
         };
         let type_match = |e: &DiskAssetEntry| match self.project_type_filter {
@@ -193,7 +195,7 @@ impl EditorState {
             AssetTypeFilter::Sprites => !e.is_dir && crate::canvas_ops::image_asset(&e.path),
             AssetTypeFilter::Scenes => !e.is_dir && (e.name.ends_with(".mscene.ron") || e.ext == "mscene"),
             AssetTypeFilter::Materials => !e.is_dir && (e.name.ends_with(".mat.ron") || matches!(e.ext.as_str(), "mat" | "mmat")),
-            AssetTypeFilter::Scripts => !e.is_dir && matches!(e.ext.as_str(), "js" | "ts" | "rs" | "wgsl"),
+            AssetTypeFilter::Scripts => !e.is_dir && matches!(e.ext.as_str(), "js" | "mjs" | "ts" | "rs" | "wgsl"),
             AssetTypeFilter::Audio => !e.is_dir && matches!(e.ext.as_str(), "wav" | "ogg" | "mp3"),
         };
         if self.project_favorite.is_some() || !q.is_empty() || self.project_type_filter != AssetTypeFilter::All {
@@ -234,9 +236,14 @@ impl EditorState {
         if crate::timeline_2d_actions::is_clip(&old_path) && !new_name.ends_with(".anim2d.ron") {
             new_name.push_str(".anim2d.ron");
         }
+        if crate::inspector_panel::script_assets::attachable(&old_path) && !crate::inspector_panel::script_assets::attachable(Path::new(&new_name)) {
+            new_name.push('.');
+            new_name.push_str(old_path.extension().and_then(|ext| ext.to_str()).unwrap_or("js"));
+        }
         let Some(parent) = old_path.parent() else { return };
         let new_path = parent.join(&new_name);
         if new_path == old_path {
+            if crate::inspector_panel::script_assets::is_script(&old_path) { let _ = self.script_ui.schema(&self.project_root, None, &self.rel_path(&old_path), None); }
             return;
         }
         if new_path.exists() || me_asset::AssetMeta::sidecar_path(&new_path).exists() {
@@ -261,6 +268,7 @@ impl EditorState {
                 }
                 self.selected_asset = Some(new_path.clone());
                 self.refresh_assets();
+                if crate::inspector_panel::script_assets::is_script(&new_path) { let _ = self.script_ui.schema(&self.project_root, None, &self.rel_path(&new_path), None); }
                 self.log("INFO", format!("Renamed asset -> '{}'", self.asset_rel(&new_path)));
             }
             Err(e) => self.log("ERR", format!("Rename failed: {e}")),
@@ -362,6 +370,7 @@ impl EditorState {
     }
 
     pub fn create_asset_file(&mut self, kind: &str) {
+        if kind == "script" { crate::inspector_panel::script_assets::create(self, false); return; }
         let base = if self.current_dir.is_dir() { self.current_dir.clone() } else { self.assets_root.clone() };
         let (stem, ext, content) = match kind {
             "folder" => {
@@ -385,7 +394,6 @@ impl EditorState {
             "scene" => ("NewScene", "mscene.ron", "(\n    schema_version: 2,\n    name: \"NewScene\",\n    entities: [],\n)\n"),
             "material" => ("NewMaterial", "mat.ron", "(\n    base_color: (0.85, 0.85, 0.88, 1.0),\n    metallic: 0.1,\n    roughness: 0.45,\n    shading_model: 0,\n)\n"),
             "shader" => ("CustomSurface", "wgsl", "// MEngine Surface WGSL Template\n@fragment\nfn fs_custom(@location(2) uv: vec2<f32>) -> @location(0) vec4<f32> {\n    return vec4<f32>(uv.x, uv.y, 0.6, 1.0);\n}\n"),
-            "script" => ("NewBehaviour", "js", "// MEngine QuickJS script\nglobalThis.onBatchUpdate = function(dt, count, inBuf, cmdBuf) {\n    return 0;\n};\n"),
             "prefab" => ("NewPrefab", "prefab.ron", "(\n    schema_version: 2,\n    name: \"NewPrefab\",\n    entities: [],\n)\n"),
             "physmat" => ("NewPhysicsMaterial", "physmat.ron", "(\n    dynamic_friction: 0.6,\n    static_friction: 0.6,\n    bounciness: 0.1,\n)\n"),
             "timeline" => ("NewTimeline", "timeline.ron", "(\n    duration: 4.0,\n    looping: true,\n    translation_keys: [],\n    rotation_keys: [],\n    scale_keys: [],\n    curve_mode: Smooth,\n)\n"),

@@ -400,13 +400,18 @@ fn build_project_rows(tree: &mut UiTree, state: &EditorState, grid: UiNodeId, it
     if list {
         tree.set_style(grid, UiStyle { gap, pad: Some([4.0, 4.0, 4.0, 0.0]), ..tree.get(grid).unwrap().style });
     }
-    let mut scroll = state.project_scroll.clamp(0.0, scroll_max);
+    if state.script_ui.project_reveal.replace(false) && let Some(path) = &state.selected_asset {
+        let offset = rows.iter().take_while(|row| !matches!(row, ProjectRow::Assets(_, entries) if entries.iter().any(|entry| entry.path == *path))).map(stride).sum::<f32>();
+        state.script_ui.project_scroll.set(Some(offset.min(scroll_max)));
+    }
+    let requested_scroll = state.script_ui.project_scroll.get().unwrap_or(state.project_scroll);
+    let mut scroll = requested_scroll.clamp(0.0, scroll_max);
     let mut visible = h;
     let focused_panel = state.focus_panel == FocusPanel::Project;
     let row_count = rows.len();
     for (r, row) in rows.into_iter().enumerate() {
         let height = stride(&row);
-        if r + 1 < row_count && (scroll >= height || (scroll > 0.0 && state.project_scroll >= scroll_max)) {
+        if r + 1 < row_count && (scroll >= height || (scroll > 0.0 && requested_scroll >= scroll_max)) {
             scroll -= height;
             continue;
         }
