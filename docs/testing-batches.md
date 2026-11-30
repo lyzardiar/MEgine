@@ -3032,3 +3032,10 @@ npm run check:asset-meta
 打包探针以 `Transparent.mscene.ron` 为 startup，设置发射器 Sprite 为 `assets/Textures/Green.png` 并保留其侧车。执行 `me-cli build <project> --target windows --out <package>`，再由包内 Player 使用 `--project <package> --width 320 --height 180 --frames 1 --headless-capture <png>`。候选、二进制 SHA-256、逐帧计数、像素和打包命令回执在 `tmp/docs-artifacts/task_c34c3c62-receipt.json`。临时工作树、抓图和导出包已回收。
 
 状态为已提交且固定候选定向验证通过。待批次项目包括 Windows 桌面真实输入、最小化恢复和人工视觉走查，以及其他 GPU 后端验证。后续真实瓦片专项覆盖完整混排矩阵。
+
+## Canvas 标准控件创建与组件挂载（`subtask_22f328f7`）
+
+- 变更路径：`crates/me-editor/src/canvas_menus.rs`、`crates/me-editor/src/canvas_ops.rs`、`crates/me-editor/src/canvas_ops/standard_controls.rs` 及其 `tests.rs`。
+- 定向检查：`cargo check --offline --locked -p me-editor --message-format=short` 退出 0；`cargo test --offline --locked -q -p me-editor standard_control_creation -- --test-threads=1` 退出 0，4 通过、0 失败。覆盖三处创建菜单、Overlay 回退、模板绑定撤销重做、组件补 RectTransform 和重复挂载。
+- 批次待测：在同一集成版本运行 `me-editor --nographics --verify-canvas-standard-controls tmp/docs-artifacts/canvas-standard-controls`，并按 UE 规格执行 `SC-02` 原生桌面走查，核对三处创建菜单、组件重复项、模板在 Scene／Game 的默认呈现与单步撤销重做。
+- 风险与状态：运行时视觉依赖 Slider 派生锚点、Toggle 未勾选图形抑制和 Dropdown 空图标抑制。创建与挂载纳入待批次验收。

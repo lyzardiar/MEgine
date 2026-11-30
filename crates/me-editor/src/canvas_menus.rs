@@ -1,5 +1,6 @@
 //! Shared Canvas and Sprite creation menus for the native editor.
 
+use crate::canvas_ops::standard_controls::StandardControl;
 use crate::menu_engine::{MenuEntry, item, item_ex, submenu};
 use me_app::App;
 use me_ecs::Entity;
@@ -16,7 +17,7 @@ pub(crate) fn sprite_menu(playing: bool) -> MenuEntry {
 }
 
 pub(crate) fn ui_menu() -> MenuEntry {
-    submenu("go-ui", Some(ic::LAYOUT_GRID), "UI", vec![
+    let mut entries = vec![
         item("CreateUiCanvasBtn", Some(ic::LAYOUT_GRID), "Canvas", ""),
         item("CreateUiPanelBtn", Some(ic::SQUARE), "Panel", ""),
         item("CreateUiImageBtn", Some(ic::IMAGE), "Image", ""),
@@ -24,11 +25,15 @@ pub(crate) fn ui_menu() -> MenuEntry {
         item("CreateUiButtonBtn", Some(ic::MOUSE_POINTER_2), "Button", ""),
         item("Menu_CreateUiScrollView", Some(ic::LAYOUT_GRID), "Scroll View", ""),
         item("Menu_CreateUiInputField", Some(ic::FILE_TEXT), "Input Field", ""),
+    ];
+    entries.extend(StandardControl::ALL.into_iter().filter_map(|kind| kind.create_id().map(|id| item(id, Some(kind.icon()), kind.title(), ""))));
+    entries.extend([
         MenuEntry::Separator,
         item("CreateUiHBoxBtn", Some(ic::LAYOUT_GRID), "Horizontal Group", ""),
         item("CreateUiVBoxBtn", Some(ic::LAYOUT_GRID), "Vertical Group", ""),
         item("CreateUiGridBtn", Some(ic::LAYOUT_GRID), "Grid Group", ""),
-    ])
+    ]);
+    submenu("go-ui", Some(ic::LAYOUT_GRID), "UI", entries)
 }
 
 pub(crate) fn camera_menu() -> MenuEntry {
@@ -60,14 +65,21 @@ pub(crate) fn component_entries(app: &App, entity: Option<Entity>, enabled: bool
             entries.extend(crate::lighting_2d_actions::component_entries(&app.world, entity));
             entries
         }),
-        submenu("comp-ui", Some(ic::LAYOUT_GRID), "UI", vec![
-            entry("Canvas", "Add2D_Canvas", ic::LAYOUT_GRID), entry("Image", "Add2D_Image", ic::IMAGE),
-            entry("Text", "Add2D_Text", ic::FILE_TEXT), entry("Button", "Add2D_Button", ic::MOUSE_POINTER_2),
-            MenuEntry::Separator,
-            control(crate::inspector_canvas_control_actions::Control::Mask), control(crate::inspector_canvas_control_actions::Control::Scroll),
-            control(crate::inspector_canvas_control_actions::Control::Input),
-            item_ex("Add2D_Navigation", Some(ic::COMPASS), "Navigation", if navigation { "Already added" } else { "" }, enabled && !navigation, false),
-        ]),
+        submenu("comp-ui", Some(ic::LAYOUT_GRID), "UI", {
+            let mut entries = vec![
+                entry("Canvas", "Add2D_Canvas", ic::LAYOUT_GRID), entry("Image", "Add2D_Image", ic::IMAGE),
+                entry("Text", "Add2D_Text", ic::FILE_TEXT), entry("Button", "Add2D_Button", ic::MOUSE_POINTER_2),
+                MenuEntry::Separator,
+                control(crate::inspector_canvas_control_actions::Control::Mask), control(crate::inspector_canvas_control_actions::Control::Scroll),
+                control(crate::inspector_canvas_control_actions::Control::Input),
+            ];
+            entries.extend(StandardControl::ALL.into_iter().map(|kind| {
+                let added = entity.is_some_and(|e| kind.present(&app.world, e));
+                item_ex(kind.add_id(), Some(kind.icon()), kind.title(), if added { "Already added" } else { "" }, enabled && !added, false)
+            }));
+            entries.push(item_ex("Add2D_Navigation", Some(ic::COMPASS), "Navigation", if navigation { "Already added" } else { "" }, enabled && !navigation, false));
+            entries
+        }),
         submenu("comp-layout", Some(ic::LAYOUT_GRID), "Layout", vec![
             item_ex("Add2D_LayoutHorizontal", Some(ic::LAYOUT_GRID), "Horizontal Layout Group", "", has_rect, false),
             item_ex("Add2D_LayoutVertical", Some(ic::LAYOUT_GRID), "Vertical Layout Group", "", has_rect, false),

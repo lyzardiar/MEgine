@@ -10,6 +10,8 @@ use me_scene::transaction::{CanvasComponentEdit as Edit, CanvasSpawn, CanvasSpaw
 use me_scene::{RectTransform, SceneOp, SiblingIndex, SiblingOrdinal, TransactionBatch, UiButton, UiCanvas, UiImage, UiText, UiTextAlignH, sibling_sort_key};
 use std::path::Path;
 
+pub(crate) mod standard_controls;
+
 pub(crate) const SORTING_LAYERS: [&str; 5] = ["Background", "Default", "Gameplay", "Foreground", "Overlay2D"];
 
 pub(crate) fn orthographic_camera() -> Camera3D {
@@ -61,8 +63,12 @@ fn root_canvas(world: &World) -> CanvasSpawn {
 }
 
 fn active_canvas(app: &App) -> Option<Entity> {
+    first_active_canvas(app, |_| true)
+}
+
+fn first_active_canvas(app: &App, matches: impl Fn(&UiCanvas) -> bool) -> Option<Entity> {
     app.world.archetypes().iter().flat_map(|a| a.entities()).map(|e| e.id())
-        .filter(|&e| app.world.get::<UiCanvas>(e).is_some() && EditorState::is_entity_active(app, e))
+        .filter(|&e| app.world.get::<UiCanvas>(e).is_some_and(&matches) && EditorState::is_entity_active(app, e))
         .min_by_key(|&e| order_key(&app.world, e))
 }
 
@@ -225,7 +231,7 @@ impl EditorState {
                 self.create_canvas_control(app, command == "Menu_CreateUiScrollView");
             }
             "Btn_SceneToggleMaskClip" => self.scene_mask_clip = !self.scene_mask_clip,
-            _ => return false,
+            _ => return standard_controls::handle_command(command, self, app),
         }
         true
     }
