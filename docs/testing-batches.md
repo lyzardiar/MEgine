@@ -2791,3 +2791,11 @@ Editor 硬件／禁用模式生成的 `event_order.ron` SHA-256 均为 `e19e09ff
 | 定向与提交检查 | Tilemap 相关 Rust 定向 56 项通过、0 失败。Player Frame Debugger 记录 10 个事件，缓存 Draw #1 可截断回放，末步与实时像素一致。架构检查通过，13 条文件行数软提示。资产侧车检查及提交钩子通过。 |
 
 状态为本地提交及后台验证完成，批次累计 2/3。原生跨窗口捕获与释放、Alt+Tab、桌面缩放与分隔条、中文 IME 及其他图形适配器留待原生批次验证。定向日志、候选和二进制 SHA-256 回执位于 `tmp/docs-artifacts/testing-batches/tilemap-grid/task-a0c37d82-receipts/`。
+
+## 2D 粒子固定步内核与 ECS 适配（`subtask_c37acb7b`）
+
+变更位于 `crates/me-vfx/src/{sampling,simulation,simulation_tests,runtime}.rs` 与 `crates/me-app/src/lib.rs`。启动工具位于 `scripts/run-editor.bat`。本项随父任务 `task_a0b0b69f` 纳入批次。
+
+快速检查使用作者配置 `14b08a0` 和隔离构建目录。 `cargo test -q -p me-vfx --lib simulation` 通过 9 项、失败 0 项，覆盖 Main F0／1／2／3／4／5／6／10、F6 唯一序号 7、SeedProbe、预算分配、父级位姿、生命周期和 ECS 快照。 `cargo test -q -p me-app --lib fixed` 通过 3 项、失败 0 项，覆盖 1/240 s 完整帧单步。启动脚本冒烟核对了启动目录、带空格参数和退出码透传。测试构建临时接入模块与依赖声明，隔离产物于交付前清理。
+
+待双端集成后按 [粒子规格第 5 节](designs/particles-2d.md#5-无窗口验收) 运行 Editor `--verify-particles-2d` 及 Player `--headless-capture`，核对固定脚本和物理写回后的层级顺序、暂停／恢复、Play／Stop 重置与 RenderExtract 快照一致性，再执行像素对照。

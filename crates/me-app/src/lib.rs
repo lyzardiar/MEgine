@@ -36,6 +36,8 @@ pub enum FrameExecutionMode {
     PlayerPipelined,
 }
 
+const DEFAULT_FIXED_STEP_SECONDS: f64 = 1.0 / 60.0;
+
 /// Engine simulation clock with NaN-guarded, substep-clamped fixed timestep accumulator.
 #[derive(Resource, Clone, Copy, Debug)]
 pub struct Time {
@@ -53,7 +55,7 @@ impl Default for Time {
         Self {
             delta_seconds: 0.0,
             elapsed_seconds: 0.0,
-            fixed_dt: 1.0 / 60.0,
+            fixed_dt: DEFAULT_FIXED_STEP_SECONDS as f32,
             max_fixed_substeps: 8,
             fixed_accumulator: 0.0,
             fixed_steps_this_frame: 0,
@@ -68,6 +70,11 @@ impl Time {
         *self = Self { fixed_dt: self.fixed_dt, max_fixed_substeps: self.max_fixed_substeps, ..Self::default() };
     }
 
+    /// Fixed interval for authoring-time calculations, preserving the exact default 60 Hz.
+    pub fn fixed_step_seconds(&self) -> f64 {
+        if self.fixed_dt == DEFAULT_FIXED_STEP_SECONDS as f32 { DEFAULT_FIXED_STEP_SECONDS } else if self.fixed_dt == 1e-4_f32 { 1e-4 } else { f64::from(self.fixed_dt) }
+    }
+
     /// Advance clock by raw `dt` (clamped against NaN/negative/huge spikes) and compute substeps.
     pub fn advance(&mut self, raw_dt: f32) -> u32 {
         let dt = if raw_dt.is_finite() && raw_dt >= 0.0 {
@@ -75,9 +82,7 @@ impl Time {
         } else {
             0.0
         };
-        self.delta_seconds = dt;
-        self.elapsed_seconds += dt as f64;
-        self.frame_count = self.frame_count.wrapping_add(1);
+        self.begin_frame(dt as f64);
 
         let fixed = self.fixed_dt.max(1e-4) as f64;
         self.fixed_accumulator += dt as f64;
@@ -92,6 +97,17 @@ impl Time {
         }
         self.fixed_steps_this_frame = steps;
         steps
+    }
+
+    fn begin_frame(&mut self, dt: f64) {
+        self.delta_seconds = dt as f32;
+        self.elapsed_seconds += dt;
+        self.frame_count = self.frame_count.wrapping_add(1);
+    }
+
+    fn advance_fixed_once(&mut self) {
+        self.begin_frame(self.fixed_step_seconds().max(1e-4));
+        self.fixed_steps_this_frame = 1;
     }
 }
 
@@ -205,9 +221,19 @@ impl App {
     pub fn tick(&mut self, delta_seconds: f32) {
         me_base::new_profiler_frame();
         me_base::profile_scope!("me_app::tick");
-
         let fixed_steps = self.world.resource_mut::<Time>().advance(delta_seconds);
+        self.run_frame(fixed_steps);
+    }
 
+    /// Execute a complete application frame with one fixed update, leaving accrued realtime lag untouched.
+    pub fn tick_fixed_once(&mut self) {
+        me_base::new_profiler_frame();
+        me_base::profile_scope!("me_app::tick_fixed_once");
+        self.world.resource_mut::<Time>().advance_fixed_once();
+        self.run_frame(1);
+    }
+
+    fn run_frame(&mut self, fixed_steps: u32) {
         self.schedules[Self::stage_index(Stage::First)].run(&mut self.world);
         self.schedules[Self::stage_index(Stage::Input)].run(&mut self.world);
         for _ in 0..fixed_steps {
@@ -292,4 +318,26 @@ mod tests {
         let wt = app.world.get::<WorldTransform>(e).unwrap().translation();
         assert!((wt - Vec3::new(3.0, 4.0, 5.0)).length() < 1e-4);
     }
+
+    #[test]
+    fn fixed_once_runs_a_complete_frame_at_240_hz() {
+        let mut app = App::new();
+        app.insert_resource(VecStages::default());
+        for stage in [Stage::First, Stage::Input, Stage::FixedUpdate, Stage::ScriptUpdate, Stage::Physics, Stage::Animation, Stage::PostUpdate, Stage::RenderExtract, Stage::Last] {
+            app.add_systems(stage, move |mut stages: me_ecs::ResMut<VecStages>| stages.0.push(stage));
+        }
+        app.insert_resource(Time { fixed_dt: 1.0 / 240.0, max_fixed_substeps: 0, fixed_accumulator: 0.2, ..Time::default() });
+        app.tick_fixed_once();
+        assert_eq!(app.world.resource::<VecStages>().0, [Stage::First, Stage::Input, Stage::FixedUpdate, Stage::ScriptUpdate, Stage::Physics, Stage::Animation, Stage::PostUpdate, Stage::RenderExtract, Stage::Last]);
+        let time = app.world.resource::<Time>();
+        assert_eq!(time.delta_seconds, 1.0 / 240.0);
+        assert_eq!(time.elapsed_seconds, f64::from(time.fixed_dt));
+        assert_eq!(time.fixed_accumulator, 0.2);
+        assert_eq!((time.frame_count, time.fixed_steps_this_frame), (1, 1));
+        assert_eq!(Time::default().fixed_step_seconds(), 1.0 / 60.0);
+        assert_eq!(Time { fixed_dt: 1e-4, ..Time::default() }.fixed_step_seconds(), 1e-4);
+    }
+
+    #[derive(Default, Resource)]
+    struct VecStages(Vec<Stage>);
 }
