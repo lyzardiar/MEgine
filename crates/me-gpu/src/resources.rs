@@ -2,7 +2,7 @@
 //! BindlessTextureTable (DX12 TEXTURE_BINDING_ARRAY), and deterministic OffscreenCaptureTarget.
 
 use crate::{GpuDevice, GpuError};
-use me_asset::{CookedTexture, CookedTextureFormat};
+use me_asset::{CookedTexture, CookedTextureFormat, CookedVertex};
 use std::num::NonZeroU32;
 use std::sync::mpsc;
 
@@ -14,6 +14,20 @@ pub struct MeshAllocation {
     pub index_count: u32,
 }
 
+pub const SKIN_VERTEX_STRIDE: u64 = 24;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct SkinMeshAllocation {
+    pub vertex_offset_bytes: u64,
+    pub vertex_count: u32,
+}
+
+impl SkinMeshAllocation {
+    pub fn byte_range(self) -> std::ops::Range<u64> {
+        self.vertex_offset_bytes..self.vertex_offset_bytes + u64::from(self.vertex_count) * SKIN_VERTEX_STRIDE
+    }
+}
+
 /// Unified GPU Mega-Buffer so draws share one vertex/index binding without thrashing pipeline state.
 pub struct MegaBuffer {
     pub vertex_buffer: wgpu::Buffer,
@@ -22,6 +36,8 @@ pub struct MegaBuffer {
     vertex_capacity: u64,
     index_cursor: u64,
     index_capacity: u64,
+    skin_vertex_buffer: Option<wgpu::Buffer>,
+    skin_vertex_cursor: u64,
 }
 
 impl MegaBuffer {
@@ -45,6 +61,8 @@ impl MegaBuffer {
             vertex_capacity: vertex_bytes,
             index_cursor: 0,
             index_capacity: index_bytes,
+            skin_vertex_buffer: None,
+            skin_vertex_cursor: 0,
         }
     }
 
@@ -81,6 +99,58 @@ impl MegaBuffer {
 
     pub fn cursors(&self) -> (u64, u64) {
         (self.vertex_cursor, self.index_cursor)
+    }
+
+    /// Allocate both vertex streams and both index ranges together. No cursor advances on failure.
+    pub fn allocate_skinned_mesh(
+        &mut self, gpu: &GpuDevice, vertices: &[CookedVertex], skin_vertices: &[u8], indices: &[u32], wire_indices: &[u32],
+    ) -> Option<(MeshAllocation, SkinMeshAllocation, MeshAllocation)> {
+        let count = u32::try_from(vertices.len()).ok()?;
+        if count == 0 || skin_vertices.len() as u64 != u64::from(count) * SKIN_VERTEX_STRIDE {
+            return None;
+        }
+        let skin = SkinMeshAllocation { vertex_offset_bytes: self.skin_vertex_cursor, vertex_count: count };
+        let vertex_stride = std::mem::size_of::<CookedVertex>();
+        let limit = (self.vertex_capacity / vertex_stride as u64 * SKIN_VERTEX_STRIDE).min(gpu.device.limits().max_buffer_size) & !3;
+        let end = skin.byte_range().end;
+        let index_bytes = (std::mem::size_of_val(indices) as u64).next_multiple_of(16);
+        let wire_bytes = (std::mem::size_of_val(wire_indices) as u64).next_multiple_of(16);
+        if end > limit || self.index_cursor + index_bytes + wire_bytes > self.index_capacity {
+            return None;
+        }
+        let mesh = self.allocate_mesh(gpu, bytemuck::cast_slice(vertices), vertex_stride, indices)?;
+        let wire = self.allocate_mesh(gpu, &[], vertex_stride, wire_indices).expect("wire index capacity was reserved");
+        if self.skin_vertex_buffer.as_ref().is_none_or(|buffer| end > buffer.size()) {
+            let buffer = gpu.device.create_buffer(&wgpu::BufferDescriptor {
+                label: Some("me-gpu-mega-skin-vertex"),
+                size: end.max(64 * 1024).next_power_of_two().min(limit),
+                usage: wgpu::BufferUsages::VERTEX | wgpu::BufferUsages::COPY_DST | wgpu::BufferUsages::COPY_SRC,
+                mapped_at_creation: false,
+            });
+            if let Some(old) = self.skin_vertex_buffer.take() {
+                let mut encoder = gpu.device.create_command_encoder(&wgpu::CommandEncoderDescriptor { label: Some("grow skin vertex buffer") });
+                encoder.copy_buffer_to_buffer(&old, 0, &buffer, 0, self.skin_vertex_cursor);
+                gpu.queue.submit([encoder.finish()]);
+            }
+            self.skin_vertex_buffer = Some(buffer);
+        }
+        gpu.queue.write_buffer(self.skin_vertex_buffer.as_ref().unwrap(), skin.vertex_offset_bytes, skin_vertices);
+        self.skin_vertex_cursor = end;
+        Some((mesh, skin, wire))
+    }
+
+    pub fn skin_vertex_buffer(&self) -> Option<&wgpu::Buffer> {
+        self.skin_vertex_buffer.as_ref()
+    }
+
+    pub fn skin_vertex_bytes_used(&self) -> u64 {
+        self.skin_vertex_cursor
+    }
+
+    /// All auxiliary streams are custom assets.
+    pub fn clear_skin_vertices(&mut self) {
+        self.skin_vertex_buffer = None;
+        self.skin_vertex_cursor = 0;
     }
 
     pub fn reset_cursors(&mut self, vertex_cursor: u64, index_cursor: u64) {

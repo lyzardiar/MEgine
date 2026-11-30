@@ -3919,3 +3919,9 @@ git diff --cached --check
 快速检查通过。`cargo test --locked -p me-asset --test gltf_skin` 9 通过、0 失败，覆盖 48B/24B 双流、多 primitive、指定 skin、1–256 关节、关节与 IBM 重排、祖先链、u8/u16 与量化权重、四影响截断、逐通道插值、无效权重和骨架的 Slot 0 回退、第二个 primitive 的坏 accessor 定位、外部缓冲变更、坏缓存重建和定点 Reimport。`cargo clippy --locked -p me-asset --lib --test gltf_skin -- -D warnings` 通过。本地接口和日志位于 `tmp/docs-artifacts/subtask_61e8af60/`。
 
 集成验证待执行。按 [3D GPU 蒙皮规格 §5.3](designs/gpu-skinning-3d.md#53-双端验收项目与复现命令) 执行 Editor/Player 双端夹具与旧静态场景回归，并按 [UE 规格 §6](designs/gpu-skinning-3d-ue.md#6-双端无窗口复现流程与逐项走查检查表) 走查 GS-01 至 GS-12。集成风险为动画求值需先采样原始局部 T/R/S，再左乘 `parent_transform`，以及 Editor 静态回退与 Player 启动预检需消费同一诊断。
+
+## 3D GPU 蒙皮渲染（`subtask_de927e99`，归入 3D GPU 蒙皮集成批次）
+
+- 范围为 `crates/me-gpu/src/resources.rs`、`crates/me-render/{Cargo.toml,src,tests/gpu_skinning_3d.rs}` 与 `Cargo.lock`。场景与预览通过 `SceneRenderer::upload_named_skin_mesh` 接入 `CookedSkin`，Inspector 与验收通过 `skin_instance_telemetry(Entity)` 读取实际 GPU 对象使用的网格、矩阵区间和回退状态。
+- 定向通过。执行 `cargo check --locked -p me-render --message-format=short`、`cargo test --locked -q -p me-render skinning_3d -- --nocapture` 和 `cargo test --locked -q -p me-render --lib frame_debug_3d_truncates_live_gpu_passes_and_preserves_final_color`。RX 6800 XT / Vulkan 上，两个实例共用 Mesh #6，矩阵区间为 `[1..3)` 和 `[3..5)`。主深度、方向光深度与首层局部光深度分别变化 5751、269、427 像素，8 层局部光均提交蒙皮绘制。法线和切线贴图与 CPU 真值在 3 色阶阈值内均为 0 差异。定向测试也覆盖 Slot 0 回退、三路分配失败、缓冲增长、调色板超限、线框及切场清理。
+- 已实现，待集成批次验证。运行 Editor／Player 的正式 `TwoJointBar` / `MultiInstance` 固定帧、无效资产预检、保存重开与 Play/Stop，复测 Sun Temple / Bistro。GPU 矩阵提交按常驻网格及设备上限重新压紧，验收应读取提交遥测。方向光沿用现有 `shadow_csm` 通道的单张深度图，本次离屏夹具使用无遮挡接收点 `(409,191)`，正式探测点由集成夹具核验。 [技术规格 §5.3](designs/gpu-skinning-3d.md#53-双端验收项目与复现命令) · [UE 清单 §6](designs/gpu-skinning-3d-ue.md#6-双端无窗口复现流程与逐项走查检查表)

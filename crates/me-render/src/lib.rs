@@ -25,6 +25,7 @@ pub mod particle_2d_frame;
 pub mod sprite_assets;
 pub mod tilemap;
 pub mod tile_assets;
+pub mod skinning_3d;
 mod sprite_pass;
 pub mod textures;
 
@@ -45,6 +46,7 @@ pub use gizmo::{
 };
 pub use overlay::{EditorOverlayRenderer, OverlayDrawDesc};
 pub use pbr_pipeline::{CaptureStats, SceneRenderer};
+pub use skinning_3d::{SkinInstanceTelemetry, SkinMeshKey, SkinPaletteStatus, SkinnedMesh3D};
 pub use pipeline_asset::{
     AnisotropicMode, AntiAliasingMode, RenderPipelineAsset, ShadowResolution, TonemapMode,
     UpscalingFilter, UrpQualityTier,
