@@ -2872,3 +2872,11 @@ npm.cmd run check:asset-meta
 - 快速检查覆盖 6 组资产与侧车、512 个 RGBA 纹素、两种整数倍率的 4 项正负断言探针。现有 CLI 在隔离副本烘焙出 1 个 atlas、1 张 `40×20` 页，验证 1 条 Tile → Sprite 依赖。
 - 待批次验证时，在集成 Release 构建后运行 `python scripts/verify-lighting-2d.py --bin-dir target/release --baseline-player <变更前的-me-player.exe>`。Editor 入口为 `--nographics --verify-lighting-2d <out>`，由主程序接入。单独检查夹具用 `python scripts/verify-lighting-2d.py --fixture-only`。
 - 待测覆盖六个场景变体、十点表、三种 Canvas、跨块阴影、源图及图集实绑定、像素相机、帧调试、旧 2D 与 3D 像素回归，以及两种尺寸的 Inspector 边界和命中。视觉节点复核 `editor/ui/` 的正式输出。风险集中在新场景 Schema、控件命令和 GPU 光照合成的集成。结果、GPU 后端和二进制版本将存于 `tmp/docs-artifacts/testing-batches/lighting-2d/<run>/summary.json`。
+
+## 2D CPU 粒子运行内核与编辑预览（`task_a0b0b69f`）
+
+- 固定候选 `f19c0db`，基线 `266ba95`。范围为 `crates/me-vfx/src/{config,runtime,sampling,simulation}.rs`、`crates/me-app/src/lib.rs`、`crates/me-scene/src/{hierarchy,particle_2d_transaction}.rs`、`crates/me-render/src/particle_2d_assets.rs`、`crates/me-editor/src/{particle_preview*,inspector_particle_2d*,particle_2d_ops,scene_ops,canvas_preview,compositor,viewport_tabs}.rs` 及依赖清单。作者配置 `14b08a0`／`8ccbd26`、固定步、Sprite 适配、预览与 Inspector（来源 `6992cec`，合入 `6e440e7`）统一归入一个粒子功能计数。
+- `cargo test --offline --locked -q -p me-app -p me-vfx --lib` 通过 21 项。Main 固定种子 7、步长 1/60 秒、单发射器上限 3。F0/1/2/3/4/5/6/10 的存活数为 0/2/3/3/3/1/1/0，F6 存活序号为 7，F10 累计请求／出生／到期／容量丢弃为 8/4/4/4。覆盖全局预算先回收再按层级先序分配、Seed 7/8 抽样、Local/World 和相同固定步数的拆帧一致性。
+- `cargo test --offline --locked -q -p me-render --lib particle_2d_assets` 通过 3 项。GPU 离屏定向读回检查 Sprite／图集回退、保序 Quad、Alpha／Additive 混合和不可见粒子容量统计。 `cargo test --offline --locked -q -p me-scene -p me-editor particle -- --test-threads=1` 通过 21 项，覆盖固定步内层级序更新、非法和同值编辑无脏标记及历史副作用、曲线草稿一次 Apply 与撤销、窄栏输入、暂停/单步/Restart、Scrub 和真实 Editor Play/Stop 入口的 F0 启动及编辑预览恢复（F2、种子 7、3 个 Quad）。合计 45 通过、0 失败。
+- `cargo check --offline --locked -q -p me-vfx -p me-editor -p me-player --message-format=short`、`python scripts/check-arch.py`（22 crate、0 错、14 个文件尺寸软告警）与 `git diff --check 266ba95 f19c0db` 通过。本地证据 `tmp/docs-artifacts/testing-batches/task-a0b0b69f/`。
+- 已提交内核和编辑预览，待既有后续任务完成双端验收。后续从 `ParticlePlugin2D` 与 `initialize_particle_simulation_2d` 接入 Player，使用 `ParticleRuntime2D::simulation` 和 `particle_2d_assets` 接入 Game/Player 绘制。场景、Prefab 与导出归档、双端固定帧像素对齐及原生桌面走查均进入后续集成验证。重点风险为固定时钟顺序、版本归档和实际输出色空间。
