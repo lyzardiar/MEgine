@@ -1,6 +1,7 @@
 //! Convex clipping in the plane of a quad, with homogeneous output for rasterization.
 
 use crate::ordered_quad::{OrderedQuad, QuadMaterial};
+use crate::OrderedQuadSource;
 use bytemuck::{Pod, Zeroable};
 use me_base::{Mat4, Vec2, Vec3, Vec4};
 
@@ -22,6 +23,7 @@ impl OrientedClip {
 pub struct ProjectedQuad {
     material: QuadMaterial,
     polygon: Vec<ProjectedCorner>,
+    pub(super) source: Option<OrderedQuadSource>,
 }
 
 impl ProjectedQuad {
@@ -32,13 +34,14 @@ impl ProjectedQuad {
     /// maps the common plane to the final target's homogeneous WGPU clip coordinates.
     /// `target_clip` is an optional final target rectangle `[x, y, width, height]` in pixels.
     pub fn new(quad: OrderedQuad, local_to_plane: Mat4, plane_to_clip: Mat4, clips: &[OrientedClip], target_clip: Option<[f32; 4]>) -> Option<Self> {
+        let instance = quad.instance;
         let corner_to_local = Mat4::from_cols(
-            Vec3::from_array(quad.axis_x).extend(0.0), Vec3::from_array(quad.axis_y).extend(0.0),
-            Vec4::Z, Vec3::from_array(quad.origin).extend(1.0),
+            Vec3::from_array(instance.axis_x).extend(0.0), Vec3::from_array(instance.axis_y).extend(0.0),
+            Vec4::Z, Vec3::from_array(instance.origin).extend(1.0),
         );
 
         let mut polygon = ClipPolygon::default();
-        let mut material = quad.material;
+        let mut material = instance.material;
         if material.clip_edges != QuadMaterial::UNCLIPPED
             && !polygon.clip_rect(material.clip_edges, corner_to_local)
         {
@@ -69,7 +72,7 @@ impl ProjectedQuad {
         if polygon.iter().any(|p| p.position[3] <= 0.0 || !Vec4::from_array(p.position).is_finite()) { return None; }
         let anchor = polygon[0].ndc_xy();
         if !polygon[1..].windows(2).any(|edge| (edge[0].ndc_xy() - anchor).perp_dot(edge[1].ndc_xy() - anchor) != 0.0) { return None; }
-        Some(Self { material, polygon })
+        Some(Self { material, polygon, source: quad.source })
     }
 
     pub(super) fn triangles(&self) -> impl Iterator<Item = ProjectedTriangle> + '_ {

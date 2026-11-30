@@ -118,8 +118,8 @@ pub(crate) fn append(runtime: &CanvasRuntime, world: &World, resources: &mut Can
         let Some(plane_from_local) = node.local_from_plane.and_then(|matrix| matrix.try_inverse()) else { continue };
         let local_to_plane = mat4(plane_from_local) * Mat4::from_scale(Vec3::new(1.0, -1.0, 1.0));
         let plane_to_clip = plane.scene_camera.target_view_proj() * plane.world_from_plane;
-        let mut emit = |quad| {
-            if let Some(projected) = ProjectedQuad::new(quad, local_to_plane, plane_to_clip, &clips, Some(plane.scene_camera.target_clip())) {
+        let mut emit = |quad: OrderedQuad| {
+            if let Some(projected) = ProjectedQuad::new(quad.with_debug_source(command.debug_source()), local_to_plane, plane_to_clip, &clips, Some(plane.scene_camera.target_clip())) {
                 out.push(OrderedPrimitive::Projected(projected));
             }
         };

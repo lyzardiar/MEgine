@@ -123,27 +123,34 @@ impl SceneRenderer {
             if stopped(&debug) || (scene.sprites.is_empty() && canvas.is_empty()) { return Frame2dStats::default(); }
         }
 
+        let frame = scene.frame_projection(target.size, pixel_layout);
+        let state = &mut self.frame_2d;
+        if !pure_ortho {
+            build_sprite_quads(&scene.sprites, &state.sprites, &mut state.world_quads, frame.grid, debug.is_some());
+            if state.world_quads.is_empty() && canvas.is_empty() { return Frame2dStats::default(); }
+        }
         let gpu = &self.gpu;
         let mut encoder = gpu.device.create_command_encoder(&wgpu::CommandEncoderDescriptor { label: Some("me-render-2d-frame") });
         if let Some(debug) = debug.as_deref_mut() { debug.begin_submit("me-render-2d-frame"); }
         if pure_ortho && pixel_layout.is_none() {
-            clear_target(gpu, &mut encoder, &mut debug, "clear_2d_target", target.color, camera_clear_color(scene.camera.clear_color, target.format), target.depth);
+            let color = camera_clear_color(scene.camera.clear_color, target.format);
+            clear_target(gpu, &mut encoder, &mut debug, "clear_2d_target", target.color, color, target.depth);
         }
         let mut stats = Frame2dStats::default();
         if !stopped(&debug) && (pixel_layout.is_some() || !scene.sprites.is_empty() || !canvas.is_empty()) {
-            let state = &mut self.frame_2d;
             let textures = state.textures.get_or_insert_with(|| BindlessTextureTable::new(gpu, 128));
             let pipeline = state.pipelines.entry(target.format).or_insert_with(|| OrderedQuadRenderer::new(gpu, target.format, textures));
             let reference = pixel_layout.map(|layout| state.pixel_perfect.reference_target(gpu, layout.reference_resolution, target.format));
-            let frame = scene.frame_projection(target.size, pixel_layout);
             if let Some(reference) = &reference {
-                clear_target(gpu, &mut encoder, &mut debug, "clear_pixel_perfect_ref", reference, camera_clear_color(scene.camera.clear_color, target.format), None);
+                let color = camera_clear_color(scene.camera.clear_color, target.format);
+                clear_target(gpu, &mut encoder, &mut debug, "clear_pixel_perfect_ref", reference, color, None);
             }
             if !stopped(&debug) {
-                build_sprite_quads(&scene.sprites, &state.sprites, &mut state.world_quads, frame.grid);
+                if pure_ortho { build_sprite_quads(&scene.sprites, &state.sprites, &mut state.world_quads, frame.grid, debug.is_some()); }
                 let view = reference.as_ref().unwrap_or(target.color);
                 if !state.world_quads.is_empty() {
-                    let info = color_pass("world_sprites_2d", view, wgpu::LoadOp::Load);
+                    let attachment = if reference.is_some() { "pixel-perfect reference color" } else { "target_color" };
+                    let info = color_pass("world_sprites_2d", attachment, view, wgpu::LoadOp::Load);
                     let mut run = |encoder: &mut wgpu::CommandEncoder, trace: Option<OrderedPassTrace<'_>>| pipeline.render_with_trace(gpu, encoder, textures, OrderedQuadPass {
                         target: view, space: OrderedQuadSpace::World(frame.view_proj()), quads: &state.world_quads, glyph_atlas: None, clear: None,
                     }, trace);
@@ -156,7 +163,7 @@ impl SceneRenderer {
             }
             if !stopped(&debug) && !canvas.is_empty() {
                 let space = OrderedQuadSpace::Screen(target.size);
-                let info = color_pass("canvas_overlay_2d", target.color, wgpu::LoadOp::Load);
+                let info = color_pass("canvas_overlay_2d", "target_color", target.color, wgpu::LoadOp::Load);
                 let mut run = |encoder: &mut wgpu::CommandEncoder, trace: Option<OrderedPassTrace<'_>>| match &canvas {
                     CanvasPaint::Overlay(canvas) => pipeline.render_with_trace(gpu, encoder, textures, OrderedQuadPass {
                         target: target.color, space, quads: canvas.quads, glyph_atlas: canvas.glyph_atlas, clear: None,
@@ -176,8 +183,8 @@ impl SceneRenderer {
 
 fn stopped(debug: &Option<&mut dyn FrameDebug3d>) -> bool { debug.as_ref().is_some_and(|debug| debug.stopped()) }
 
-pub(crate) fn color_pass<'a>(label: &'static str, view: &'a wgpu::TextureView, load: wgpu::LoadOp<wgpu::Color>) -> DebugPass<'a> {
-    DebugPass { label, graph: None, depth: None, color: Some(DebugAttachment { name: label, view, array_layer: None,
+pub(crate) fn color_pass<'a>(label: &'static str, name: &'static str, view: &'a wgpu::TextureView, load: wgpu::LoadOp<wgpu::Color>) -> DebugPass<'a> {
+    DebugPass { label, graph: None, depth: None, color: Some(DebugAttachment { name, view, array_layer: None,
         ops: wgpu::Operations { load, store: wgpu::StoreOp::Store } }) }
 }
 
@@ -188,7 +195,8 @@ fn clear_target(gpu: &GpuDevice, encoder: &mut wgpu::CommandEncoder, debug: &mut
         OrderedQuadRenderer::clear_target(encoder, view, color, depth);
         return;
     }
-    let mut info = color_pass(label, view, wgpu::LoadOp::Clear(color));
+    let name = if label == "clear_pixel_perfect_ref" { "pixel-perfect reference color" } else { "target_color" };
+    let mut info = color_pass(label, name, view, wgpu::LoadOp::Clear(color));
     info.depth = depth.map(|view| DebugAttachment { name: "target_depth", view, array_layer: None,
         ops: wgpu::Operations { load: wgpu::LoadOp::Clear(1.0), store: wgpu::StoreOp::Store } });
     let writes = debug.as_deref_mut().and_then(|debug| debug.begin_pass(&info));

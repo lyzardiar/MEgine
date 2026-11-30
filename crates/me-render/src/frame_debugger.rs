@@ -4,7 +4,7 @@ use crate::frame_2d::CanvasPaint;
 pub use crate::frame_debug_preview::FrameDebugPreview;
 use crate::pbr_pipeline::frame_debug_3d::{DebugAttachment, DebugEvent, DebugEventKind, DebugPass, FrameDebug3d};
 use crate::{CanvasDraw, EditorOverlayRenderer, ExtractedScene, FrameTarget, OverlayDrawDesc, SceneRenderer};
-use me_base::{Mat4, Vec4};
+use me_base::{AssetGuid, Mat4, Vec4};
 use me_gpu::{DrawTruncateCursor, GlyphAtlas, GpuDevice, GpuTimestampCollector, GpuTimestampFrame, MAX_TIMESTAMP_PASSES, OrderedDrawInfo, OrderedPrimitive, wgpu};
 use serde::{Deserialize, Serialize};
 use std::{fmt, sync::Arc, time::Instant};
@@ -127,6 +127,16 @@ pub struct PipelineStateSummary {
 }
 
 #[derive(Clone, Debug, Deserialize, PartialEq, Serialize)]
+pub struct QuadSourceSpan {
+    pub instances: (u32, u32),
+    pub kind: String,
+    pub entity_bits: u64,
+    pub sprite_guid: Option<AssetGuid>,
+    pub sprite_slice_id: u32,
+    pub sprite_sort_key: Option<crate::sprite_pass::SpriteSortKey>,
+}
+
+#[derive(Clone, Debug, Deserialize, PartialEq, Serialize)]
 pub struct FrameDebugEvent {
     pub event_id: u32,
     pub pass_index: u32,
@@ -135,6 +145,8 @@ pub struct FrameDebugEvent {
     pub pipeline_label: String,
     pub stage_tag: String,
     pub source: EventSourceSummary,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub quad_sources: Vec<QuadSourceSpan>,
     pub state: PipelineStateSummary,
     pub inspectable_attachments: Vec<InspectAttachmentKind>,
     pub cpu_encode_us: f64,
@@ -331,9 +343,9 @@ struct FrameTrace<'a, 'gpu> { run: CaptureRun<'a, 'gpu>, cursor: DrawTruncateCur
 impl FrameTrace<'_, '_> {
     fn record(&mut self, kind: FrameEventKind, stage: &str, pipeline_label: &str, source: impl FnOnce() -> EventSourceSummary,
         state: impl FnOnce() -> PipelineStateSummary, cpu_encode_us: f64,
-    ) {
-        let Some(event_id) = self.cursor.record() else { return; };
-        let CaptureRun::Capture { report, .. } = &mut self.run else { return; };
+    ) -> Option<&mut FrameDebugEvent> {
+        let event_id = self.cursor.record()?;
+        let CaptureRun::Capture { report, .. } = &mut self.run else { return None; };
         let pass = report.passes.last().expect("draw events belong to an open pass");
         let attach = |value: &Option<AttachmentMeta>| value.as_ref().is_some_and(|data| data.inspectable);
         let inspectable_attachments = [
@@ -343,7 +355,8 @@ impl FrameTrace<'_, '_> {
         let mut state = state();
         state.target_size = pass.color_target.as_ref().or(pass.depth_target.as_ref()).map_or(report.target_size, |target| target.size);
         report.events.push(FrameDebugEvent { event_id, pass_index: pass.pass_index, submit_index: pass.submit_index, kind,
-            pipeline_label: pipeline_label.into(), stage_tag: stage.into(), source: source(), state, inspectable_attachments, cpu_encode_us });
+            pipeline_label: pipeline_label.into(), stage_tag: stage.into(), source: source(), quad_sources: Vec::new(), state, inspectable_attachments, cpu_encode_us });
+        report.events.last_mut()
     }
 }
 
@@ -403,7 +416,7 @@ impl FrameDebug3d for FrameTrace<'_, '_> {
     fn ordered_draw(&mut self, stage: &'static str, draw: OrderedDrawInfo) {
         let projected = draw.vertices.end == 3;
         let pipeline = if projected { "me-gpu-ordered-projected-pipeline" } else { "me-gpu-ordered-quad-pipeline" };
-        self.record(FrameEventKind::Draw { vertices: (draw.vertices.start, draw.vertices.end), instances: (draw.instances.start, draw.instances.end) },
+        let event = self.record(FrameEventKind::Draw { vertices: (draw.vertices.start, draw.vertices.end), instances: (draw.instances.start, draw.instances.end) },
             stage, pipeline, || {
                 let [solid_quads, sprite_quads, glyph_quads, missing_quads] = draw.quads_by_kind;
                 EventSourceSummary::QuadBatch { space: if stage == "world_sprite_batch" { "World".into() } else { "Screen".into() },
@@ -411,6 +424,12 @@ impl FrameDebug3d for FrameTrace<'_, '_> {
             }, || PipelineStateSummary { blend_mode: "Alpha".into(), topology: Some(if projected { "TriangleList" } else { "TriangleStrip" }.into()),
                 bindings: vec!["View projection".into(), format!("Sprite texture page {}", draw.texture_page), "Glyph atlas".into()],
                 ..Default::default() }, draw.cpu_encode_us);
+        if let Some(event) = event {
+            event.quad_sources = draw.sources.into_iter().map(|span| QuadSourceSpan {
+                instances: (span.instances.start, span.instances.end), kind: format!("{:?}", span.kind), entity_bits: span.source.entity_bits,
+                sprite_guid: span.source.sprite_guid, sprite_slice_id: span.source.sprite_slice_id, sprite_sort_key: span.source.sprite_sort_key,
+            }).collect();
+        }
     }
     fn end_pass(&mut self, gpu: &GpuDevice, encoder: &mut wgpu::CommandEncoder, pass: &DebugPass<'_>) {
         match &mut self.run {
