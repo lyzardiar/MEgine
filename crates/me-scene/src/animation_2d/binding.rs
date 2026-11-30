@@ -90,8 +90,16 @@ impl AnimationPlayer2D {
     }
 
     pub fn serialize(&self, world: &World) -> SerializedAnimationPlayer2D {
+        self.serialize_with(|entity| world.get::<LocalTransform>(entity).map(|_| entity.to_bits()))
+    }
+
+    pub(crate) fn serialize_with(&self, id_of: impl Fn(Entity) -> Option<u64>) -> SerializedAnimationPlayer2D {
         let bindings = self.bindings.iter().map(|(&slot, &target)| {
-            let target = target.target(world).map_or(AnimationTarget2D::Missing(target.stable_id()), |entity| AnimationTarget2D::Entity(entity.to_bits()));
+            let id = match target {
+                RuntimeAnimationTarget2D::Entity { entity, .. } => id_of(entity),
+                RuntimeAnimationTarget2D::Missing(_) => None,
+            };
+            let target = id.map_or(AnimationTarget2D::Missing(target.stable_id()), AnimationTarget2D::Entity);
             SerializedAnimationBinding2D { slot, target }
         }).collect();
         SerializedAnimationPlayer2D { driver: self.driver.clone(), enabled: self.enabled, play_on_awake: self.play_on_awake, speed: valid_speed(self.speed), bindings }
