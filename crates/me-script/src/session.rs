@@ -1,5 +1,5 @@
 use crate::{
-    CanvasValueEvent, JsStackInspector, MAX_UI_CALLBACK_DEPTH, NoScriptHostAdapter, QuickJsVm, RawJsSourceLoader, ScriptDebugHook, ScriptError, ScriptFault, ScriptFaultKind,
+    CachedTsTranspileLoader, CanvasValueEvent, JsStackInspector, MAX_UI_CALLBACK_DEPTH, NoScriptHostAdapter, QuickJsVm, ScriptDebugHook, ScriptError, ScriptFault, ScriptFaultKind,
     ScriptHost, ScriptHostAdapter, ScriptLog, ScriptLogLevel, ScriptLogOrigin, ScriptSourceLoader, StackFrameMapper,
     host_api::{Invocation, LOGS_PER_FRAME, ScriptTime},
     lifecycle::{PlaySession, SlotKey, world_slots},
@@ -43,7 +43,7 @@ impl ScriptSessionOptions {
 
     fn source_loader(&self) -> Result<Arc<dyn ScriptSourceLoader>, ScriptError> {
         if let Some(loader) = &self.loader { return Ok(loader.clone()); }
-        Ok(Arc::new(RawJsSourceLoader::new(&self.project_root)?))
+        Ok(Arc::new(CachedTsTranspileLoader::new(&self.project_root)?))
     }
 }
 
@@ -114,8 +114,8 @@ pub fn begin_play_session(world: &mut World, options: ScriptSessionOptions) -> R
     }
     next.enabled = true;
     next.vm.configure_loader(loader.clone());
+    next.diagnostics.mapper = options.stack_mapper.or_else(|| Some(Rc::new(loader.clone())));
     let mut session = PlaySession::new(options.adapter, loader);
-    next.diagnostics.mapper = options.stack_mapper;
     next.diagnostics.debug_hook = options.debug_hook;
     next.diagnostics.begin_frame(ScriptTime::read(world).frame);
     if let Some(entry) = options.script_entry.as_deref().filter(|entry| !entry.is_empty()) {
@@ -351,7 +351,9 @@ impl ScriptDiagnostics {
     }
 
     pub fn fault(&mut self, origin: ScriptLogOrigin, mut fault: ScriptFault, emit: bool, pause: bool) -> ScriptFault {
-        if let Some(mapper) = &self.mapper { fault.map_stack(mapper.as_ref()); }
+        if let Some(mapper) = &self.mapper && !matches!(fault.kind, ScriptFaultKind::TsUnsupportedSyntax { .. }) {
+            fault.map_stack(mapper.as_ref());
+        }
         if emit {
             if let Some(hook) = &self.debug_hook {
                 // Debugger callbacks run outside the watchdog's JS execution interval.

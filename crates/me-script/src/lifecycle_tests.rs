@@ -7,6 +7,8 @@ use std::{fs, path::{Path, PathBuf}, sync::atomic::{AtomicU64, Ordering}};
 
 #[path = "canvas_control_tests.rs"]
 mod canvas_control_tests;
+#[path = "typescript_tests.rs"]
+mod typescript_tests;
 
 struct Project(PathBuf);
 
@@ -243,7 +245,7 @@ fn schema_sandbox_and_editor_player_preflight() {
     project.write("assets/timeout.js", "while (true) {} export default {};");
     project.write("assets/oom.js", "new ArrayBuffer(20 * 1024 * 1024); export default {};");
     project.write("assets/cannot-read-world.js", "ME.findEntityByName('actor'); export default {};");
-    project.write("assets/reserved.ts", "export default {};");
+    project.write("assets/unsupported.ts", "namespace Example {}\nexport default {};");
     let mut cache = ScriptSchemaCache::new(project.root()).unwrap();
     let schema = cache.query(None, "assets/fields.js").unwrap();
     assert_eq!(schema.fields.len(), 9);
@@ -259,7 +261,7 @@ fn schema_sandbox_and_editor_player_preflight() {
         ("assets/timeout.js", ScriptFaultKind::ExecutionTimeout),
         ("assets/oom.js", ScriptFaultKind::OutOfMemory),
         ("assets/cannot-read-world.js", ScriptFaultKind::ModuleEval),
-        ("assets/reserved.ts", ScriptFaultKind::TypeScriptTranspilerUnavailable),
+        ("assets/unsupported.ts", ScriptFaultKind::TsUnsupportedSyntax { feature: "namespace" }),
         ("../escape.js", ScriptFaultKind::InvalidScriptPath),
     ] {
         let fault = to_fault(cache.query(None, path).unwrap_err(), path);

@@ -31,7 +31,7 @@ pub use cooker::{
 pub use material::{AlphaMode, MaterialAsset, ShadingModel};
 pub use meta::{AssetDatabase, AssetMeta, ImporterKind, SpriteFilterMode, SpriteImportSettings, SpriteMode, SpriteRegion, SpriteSlice, TextureImportSettings};
 pub use rule_tile::{NeighborCondition, QuadTransform2D, RULE_NEIGHBOR_OFFSETS, RuleSymmetry, RuleTileAsset, RuleTileAssetSource, RuleTileMatch, RuleTileNeighbor, RuleTileShadow, RuleTileSpriteDependency, RuleTileSpriteRef, TilingRule};
-pub use script_index::ScriptAssetIndex;
+pub use script_index::{ScriptAssetIndex, is_script_asset};
 pub use server::{AssetEvent, AssetServer, AssetState, LoadedAsset};
 pub use sprite_atlas::{SpriteAtlas, SpriteAtlasCatalog, SpriteAtlasEntry, SpriteAtlasManifest, SpriteAtlasPage, SpriteAtlasRegion, bake_sprite_atlases};
 pub use sprite_index::{SpriteAssetIndex, SpriteAssetSource, SpriteKey};

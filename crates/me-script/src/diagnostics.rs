@@ -7,6 +7,7 @@ pub enum ScriptFaultKind {
     ScriptAssetMissing,
     InvalidScriptPath,
     TypeScriptTranspilerUnavailable,
+    TsUnsupportedSyntax { feature: &'static str },
     SyntaxError,
     ModuleEval,
     RuntimeException,

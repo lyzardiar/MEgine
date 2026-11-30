@@ -11,9 +11,8 @@ use me_script::{ScriptComponents, ScriptEntityRef, ScriptFieldValue, ScriptSlot}
 use me_ui::UiTree;
 use std::{io::Write, path::{Path, PathBuf}};
 
-pub(crate) fn is_script(path: &Path) -> bool { matches!(extension(path).as_str(), "js" | "mjs" | "ts") }
-pub(crate) fn attachable(path: &Path) -> bool { matches!(extension(path).as_str(), "js" | "mjs") }
-fn extension(path: &Path) -> String { path.extension().and_then(|ext| ext.to_str()).unwrap_or("").to_ascii_lowercase() }
+pub(crate) fn is_script(path: &Path) -> bool { me_asset::is_script_asset(path) }
+pub(crate) fn attachable(path: &Path) -> bool { is_script(path) }
 
 pub(crate) fn safe_asset(state: &EditorState, relative: &str) -> Option<PathBuf> {
     let path = Path::new(relative);

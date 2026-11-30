@@ -2,7 +2,7 @@
 
 use crate::cook::{cook_project, CookSummary};
 use me_app::App;
-use me_asset::{AssetMeta, SpriteAssetIndex};
+use me_asset::{AssetMeta, ScriptAssetIndex, SpriteAssetIndex, is_script_asset};
 use me_base::Vec3;
 use me_ecs::{LocalTransform, WorldTransform};
 use me_render::{Camera3D, DirectionalLight, MeshRenderer};
@@ -123,6 +123,14 @@ pub fn build_project(project_dir: &Path, out_dir: &Path) -> Result<(CookSummary,
         }
     }
 
+    let script_root = project_dir.canonicalize().map_err(|error| error.to_string())?;
+    for (relative, source) in ScriptAssetIndex::source_files(&script_root).map_err(|error| error.to_string())? {
+        let relative = Path::new(&relative);
+        if !relative.starts_with("scripts") {
+            copy_script_with_meta(&script_root, &source, &out_dir.join(relative))?;
+        }
+    }
+
     let mut archive = SceneArchive { project: project_dir, output: out_dir, sprites: None, copied_sprites: HashSet::new() };
     if scenes.is_dir() { archive.archive_dir(scene_dir)?; }
     let mut startup = scene_dir.join("Main.mscene.ron");
@@ -135,6 +143,11 @@ pub fn build_project(project_dir: &Path, out_dir: &Path) -> Result<(CookSummary,
             archive.archive_scene(&startup)?;
         }
         let mut manifest = project.manifest;
+        let entry = Path::new(&manifest.script_entry);
+        if is_script_asset(entry) {
+            let source = me_project::contained_file(&project.root, entry, "ScriptMissing").map_err(|err| err.to_string())?;
+            copy_script_with_meta(&project.root, &source, &out_dir.join(entry))?;
+        }
         startup = packaged_scene(out_dir, startup);
         manifest.startup_scene = startup.to_string_lossy().replace('\\', "/");
         let text = ron::ser::to_string_pretty(&manifest, ron::ser::PrettyConfig::default()).map_err(|err| err.to_string())?;
@@ -293,6 +306,14 @@ impl SceneArchive<'_> {
     }
 }
 
+fn copy_script_with_meta(project: &Path, source: &Path, output: &Path) -> Result<(), String> {
+    let meta = AssetMeta::sidecar_path(source);
+    if meta.is_file() && !meta.canonicalize().is_ok_and(|path| path.starts_with(project)) {
+        return Err(format!("script sidecar resolves outside the project: {}", meta.display()));
+    }
+    copy_asset_with_meta(source, output)
+}
+
 fn copy_asset_with_meta(source: &Path, output: &Path) -> Result<(), String> {
     let copy = |from: &Path, to: &Path| std::fs::copy(from, to).map_err(|err| format!("{}: {err}", from.display()));
     if let Some(parent) = output.parent() { std::fs::create_dir_all(parent).map_err(|err| err.to_string())?; }
@@ -300,4 +321,49 @@ fn copy_asset_with_meta(source: &Path, output: &Path) -> Result<(), String> {
     let meta = AssetMeta::sidecar_path(source);
     if meta.is_file() { copy(&meta, &AssetMeta::sidecar_path(output))?; }
     Ok(())
+}
+
+#[cfg(test)]
+mod script_package_tests {
+    use super::*;
+
+    #[test]
+    fn typescript_build_packages_guid_sidecars_and_relative_script_dependencies() {
+        let stage = me_project::StagingDir::new(&std::env::temp_dir()).unwrap();
+        let project = stage.path().join("project");
+        let package = stage.path().join("package");
+        let fixture = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+        let pack = "assets/script-debugger-mvp";
+        let mover = format!("{pack}/Scripts/DebugMover.ts");
+        let helper = format!("{pack}/Scripts/MathHelper.js");
+        let scene = format!("{pack}/scenes/Main.mscene.ron");
+        for relative in [&mover, &helper, &scene] {
+            let path = project.join(relative);
+            std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+            std::fs::copy(fixture.join(relative), &path).unwrap();
+            std::fs::copy(AssetMeta::sidecar_path(&fixture.join(relative)), AssetMeta::sidecar_path(&path)).unwrap();
+        }
+        let entry = "boot/main.ts";
+        std::fs::create_dir_all(project.join("boot")).unwrap();
+        std::fs::write(project.join(entry), "globalThis.count = (n: number) => n;").unwrap();
+        std::fs::write(project.join(format!("{pack}/Scripts/ambient.d.ts")), "interface Ambient {}").unwrap();
+        std::fs::write(project.join(me_project::PROJECT_FILE), format!(r#"(
+            name: "Script Debugger MVP", engine_version: "2.0.0-alpha.0",
+            startup_scene: "{scene}", script_entry: "{entry}",
+        )"#)).unwrap();
+
+        build_project(&project, &package).unwrap();
+        let packaged = me_project::Project::open(&package).unwrap();
+        assert_eq!(packaged.manifest.script_entry, entry);
+        assert_eq!(std::fs::read(package.join(entry)).unwrap(), std::fs::read(project.join(entry)).unwrap());
+        for relative in [&mover, &helper] {
+            let path = package.join(relative);
+            assert_eq!(std::fs::read(&path).unwrap(), std::fs::read(project.join(relative)).unwrap());
+            assert_eq!(std::fs::read(AssetMeta::sidecar_path(&path)).unwrap(), std::fs::read(AssetMeta::sidecar_path(&project.join(relative))).unwrap());
+        }
+        assert!(!package.join(format!("{pack}/Scripts/ambient.d.ts")).exists());
+        let schema = me_script::query_script_schema(&package, None, &mover).unwrap();
+        assert_eq!(schema.fields.len(), 3);
+        assert!(packaged.scene(None, me_project::Role::Player, false).unwrap().absolute.is_file());
+    }
 }

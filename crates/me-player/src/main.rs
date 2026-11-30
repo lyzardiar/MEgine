@@ -436,6 +436,40 @@ mod tests {
     use me_scene::SceneName;
 
     #[test]
+    fn typescript_fixture_runs_four_uninstrumented_player_frames() {
+        const SCENE: &str = "assets/script-debugger-mvp/scenes/Main.mscene.ron";
+        const MOVER: &str = "assets/script-debugger-mvp/Scripts/DebugMover.ts";
+        const HELPER: &str = "assets/script-debugger-mvp/Scripts/MathHelper.js";
+        let stage = me_project::StagingDir::new(&std::env::temp_dir()).unwrap();
+        let source = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+        let project = stage.path();
+        for asset in [SCENE, MOVER, HELPER] {
+            let relative = Path::new(asset);
+            std::fs::create_dir_all(project.join(relative.parent().unwrap())).unwrap();
+            std::fs::copy(source.join(asset), project.join(asset)).unwrap();
+            std::fs::copy(source.join(format!("{asset}.meta")), project.join(format!("{asset}.meta"))).unwrap();
+        }
+        std::fs::copy(source.join("assets/script-debugger-mvp/meproject.ron"), project.join(me_project::PROJECT_FILE)).unwrap();
+        let manifest = Project::open(project).unwrap();
+        let scene = manifest.scene(None, Role::Player, false).unwrap();
+        let mut app = build_app(&manifest.root, Some(&scene.absolute), Some(manifest.manifest.script_entry)).unwrap();
+        let actor = app.world.query::<(me_ecs::Entity, &SceneName)>().iter(&app.world).find(|(_, name)| name.0 == "DebugActor").unwrap().0;
+        let hud = app.world.query::<(me_ecs::Entity, &SceneName)>().iter(&app.world).find(|(_, name)| name.0 == "HudStatusText").unwrap().0;
+        assert_eq!(app.world.get::<me_scene::UiText>(hud).unwrap().text, "TS:Edit");
+        assert_eq!(app.world.get::<LocalTransform>(actor).unwrap().translation, [-2.0, 0.0, 0.0]);
+        for frame in 1..=4 {
+            app.tick_fixed_once();
+            assert_eq!(app.world.get::<me_scene::UiText>(hud).unwrap().text, format!("TS:F{frame}:D0.25"));
+            assert_eq!(app.world.get::<LocalTransform>(actor).unwrap().translation, [-2.0 + 0.25 * frame as f32, 0.0, 0.0]);
+        }
+        assert!(app.world.non_send_mut::<me_script::ScriptHost>().drain_logs().is_empty());
+        let cache = std::fs::read_dir(project.join("Library/Cache/scripts")).unwrap();
+        let js = cache.map(|entry| entry.unwrap().path()).find(|path| path.extension().is_some_and(|ext| ext == "mjs")).unwrap();
+        assert!(!std::fs::read_to_string(js).unwrap().contains("__me_hit"));
+        me_script::end_play_session(&mut app.world);
+    }
+
+    #[test]
     fn loaded_scene_is_queryable_before_first_tick() {
         let project = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
         let scene = Path::new("assets/physics-2d-mvp/scenes/Main.mscene.ron");

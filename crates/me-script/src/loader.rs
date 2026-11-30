@@ -1,5 +1,8 @@
-use crate::{ScriptError, ScriptFault, ScriptFaultKind};
-use me_asset::ScriptAssetIndex;
+mod cache;
+
+pub use cache::CachedTsTranspileLoader;
+use crate::{ScriptError, ScriptFault, ScriptFaultKind, SourceLocation, StackFrameMapper, sourcemap::{SourceMapError, SourceMapV3}, ts_strip::StripError};
+use me_asset::{ScriptAssetIndex, is_script_asset};
 use me_base::AssetGuid;
 use rquickjs::{Ctx, Error, Module, loader::{ImportAttributes, Loader, Resolver}, module::Declared};
 use std::{cell::{Cell, RefCell}, collections::HashMap, fs, io::{self, Read}, path::{Path, PathBuf}, rc::Rc, sync::Arc};
@@ -12,11 +15,48 @@ pub struct LoadedScriptModule {
     pub content_blake3: [u8; 32],
 }
 
+impl LoadedScriptModule {
+    pub fn source_map(&self) -> Result<Option<SourceMapV3>, SourceMapError> {
+        self.source_map_v3.as_deref().map(SourceMapV3::from_json).transpose()
+    }
+
+    /// Use a 1-based UTF-16 generated JS position after undoing debug instrumentation.
+    pub fn map_location(&self, line: u32, col: u32) -> SourceLocation {
+        map_location(&self.module_specifier, line, col, self.source_map().ok().flatten().as_ref())
+    }
+
+    /// Map a native QuickJS column, which uses UTF-8 byte offsets.
+    pub fn map_quickjs_location(&self, line: u32, byte_col: u32) -> SourceLocation {
+        if !is_ts(Path::new(&self.module_specifier)) { return self.map_location(line, byte_col); }
+        self.map_location(line, quickjs_utf16_column(&self.executable_js, line, byte_col))
+    }
+
+    /// Types and other erased spans have no generated executable position.
+    pub fn generated_position(&self, line: u32, col: u32) -> Option<(u32, u32)> {
+        match self.source_map() {
+            Ok(Some(map)) => map.generated_position(line, col),
+            Ok(None) if !is_ts(Path::new(&self.module_specifier)) => Some((line, col)),
+            _ => None,
+        }
+    }
+}
+
 pub trait ScriptSourceLoader: Send + Sync {
     fn load(&self, guid: Option<AssetGuid>, rel_path: &str) -> Result<LoadedScriptModule, ScriptError>;
 
     fn preflight(&self, guid: Option<AssetGuid>, rel_path: &str) -> Result<(), ScriptError> {
         self.load(guid, rel_path).map(|_| ())
+    }
+
+    /// Map a native QuickJS frame using 1-based UTF-8 byte columns (zero if unknown).
+    fn map_frame(&self, module: &str, line: u32, col: u32) -> SourceLocation {
+        map_location(module, line, col, None)
+    }
+}
+
+impl StackFrameMapper for Arc<dyn ScriptSourceLoader> {
+    fn map_location(&self, module: &str, line: u32, col: u32) -> SourceLocation {
+        self.map_frame(module, line, col)
     }
 }
 
@@ -44,13 +84,12 @@ impl RawJsSourceLoader {
         };
         let relative = validate_project_path(relative)?;
         let logical = self.root.join(&relative);
-        if !supported_extension(&logical) {
-            return Err(invalid(&relative, "expected a .js, .mjs or .ts path").into());
-        }
+        check_extension(&logical, &relative)?;
         let resolved = logical.canonicalize().map_err(|error| io_fault(&relative, error))?;
         let canonical = project_relative(&self.root, &resolved)
             .ok_or_else(|| invalid(&relative, "script resolves outside the project"))?;
         let canonical = validate_project_path(&canonical)?;
+        check_extension(&resolved, &canonical)?;
         if !resolved.is_file() { return Err(missing(&relative, "script is not a file").into()); }
         Ok((resolved, canonical))
     }
@@ -59,16 +98,10 @@ impl RawJsSourceLoader {
 impl ScriptSourceLoader for RawJsSourceLoader {
     fn load(&self, guid: Option<AssetGuid>, rel_path: &str) -> Result<LoadedScriptModule, ScriptError> {
         let (path, module_specifier) = self.resolve(guid, rel_path)?;
-        if Path::new(&module_specifier).extension().is_some_and(|ext| ext.eq_ignore_ascii_case("ts")) {
+        if is_ts(&path) {
             return Err(ScriptFault::new(ScriptFaultKind::TypeScriptTranspilerUnavailable, &module_specifier, "TypeScript transpiler unavailable").into());
         }
-        const MAX_SOURCE_BYTES: u64 = 16 * 1024 * 1024;
-        let mut contents = String::new();
-        fs::File::open(path).and_then(|file| file.take(MAX_SOURCE_BYTES + 1).read_to_string(&mut contents))
-            .map_err(|error| io_fault(&module_specifier, error))?;
-        if contents.len() as u64 > MAX_SOURCE_BYTES {
-            return Err(ScriptFault::new(ScriptFaultKind::OutOfMemory, &module_specifier, "script source exceeds 16 MiB").into());
-        }
+        let contents = read_source(&path, &module_specifier)?;
         let content_blake3 = *blake3::hash(contents.as_bytes()).as_bytes();
         let executable_js = contents.trim_start_matches('\u{feff}').to_owned();
         Ok(LoadedScriptModule { module_specifier, executable_js, source_map_v3: None, content_blake3 })
@@ -91,8 +124,40 @@ pub(crate) fn validate_project_path(path: &str) -> Result<String, ScriptFault> {
     Ok(normalized)
 }
 
-fn supported_extension(path: &Path) -> bool {
-    path.extension().is_some_and(|ext| ["js", "mjs", "ts"].into_iter().any(|candidate| ext.eq_ignore_ascii_case(candidate)))
+fn check_extension(path: &Path, relative: &str) -> Result<(), ScriptFault> {
+    if is_script_asset(path) { return Ok(()); }
+    if path.extension().is_some_and(|ext| ext.eq_ignore_ascii_case("tsx")) {
+        return Err(cache::ts_fault(relative, StripError { line: 1, col: 1, feature: "TSX/JSX" }));
+    }
+    Err(invalid(relative, "expected a runnable .js, .mjs or .ts path"))
+}
+
+fn is_ts(path: &Path) -> bool { path.extension().is_some_and(|ext| ext.eq_ignore_ascii_case("ts")) }
+
+fn read_source(path: &Path, module: &str) -> Result<String, ScriptFault> {
+    const MAX_SOURCE_BYTES: u64 = 16 * 1024 * 1024;
+    let mut contents = String::new();
+    fs::File::open(path).and_then(|file| file.take(MAX_SOURCE_BYTES + 1).read_to_string(&mut contents))
+        .map_err(|error| io_fault(module, error))?;
+    if contents.len() as u64 > MAX_SOURCE_BYTES {
+        return Err(ScriptFault::new(ScriptFaultKind::OutOfMemory, module, "script source exceeds 16 MiB"));
+    }
+    Ok(contents)
+}
+
+fn quickjs_utf16_column(js: &str, line: u32, byte_col: u32) -> u32 {
+    let Some((line, offset)) = line.checked_sub(1).zip(byte_col.checked_sub(1)) else { return 0 };
+    let Some((text, _)) = crate::ts_strip::source_lines(js).nth(line as usize) else { return 0 };
+    let offset = offset as usize;
+    if offset > text.len() { return 0; }
+    text[..text.floor_char_boundary(offset)].encode_utf16().count() as u32 + 1
+}
+
+fn map_location(module: &str, line: u32, col: u32, map: Option<&SourceMapV3>) -> SourceLocation {
+    let (line, col) = if is_ts(Path::new(module)) {
+        map.and_then(|map| map.original_position(line, col)).unwrap_or((line, 0))
+    } else { (line, col) };
+    SourceLocation { script_path: map.map_or(module, SourceMapV3::source).into(), line, col }
 }
 
 fn project_relative(root: &Path, path: &Path) -> Option<String> {
@@ -125,7 +190,7 @@ impl Resolver for ProjectResolver {
         }
         self.imported.set(true);
         if !name.starts_with("./") && !name.starts_with("../") {
-            return Err(Error::new_resolving_message(base, name, "only project-relative JS module imports are supported"));
+            return Err(Error::new_resolving_message(base, name, "only project-relative script module imports are supported"));
         }
         let parent = base.rsplit_once('/').map_or("", |(parent, _)| parent);
         let mut parts: Vec<_> = parent.split('/').filter(|part| !part.is_empty()).collect();

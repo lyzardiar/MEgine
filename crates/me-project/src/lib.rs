@@ -39,11 +39,9 @@ pub const PROJECT_FILE: &str = "meproject.ron";
 
 /// Projects without a manifest may opt into the legacy global script entry.
 pub fn conventional_script_entry(root: &std::path::Path) -> Option<String> {
-    const ENTRY: &str = "scripts/main.js";
-    match std::fs::symlink_metadata(root.join(ENTRY)) {
-        Err(error) if error.kind() == std::io::ErrorKind::NotFound => None,
-        _ => Some(ENTRY.into()),
-    }
+    ["scripts/main.js", "scripts/main.ts"].into_iter().find(|entry| {
+        !matches!(std::fs::symlink_metadata(root.join(entry)), Err(error) if error.kind() == std::io::ErrorKind::NotFound)
+    }).map(str::to_owned)
 }
 pub const ENGINE_FILE: &str = "me-engine.ron";
 pub const ENGINE_VERSION: &str = env!("CARGO_PKG_VERSION");

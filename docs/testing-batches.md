@@ -3243,3 +3243,10 @@ python scripts/verify-rule-tile.py --binary-dir target/debug --candidate $env:ME
 **SC-01～SC-14 走查接续**。离屏自动化已覆盖 `SC-01～04` 的架构、菜单、保存与原子撤销，`SC-05～12` 的值域、焦点、合成键鼠／手柄、禁用、滚动和 E01～E10，`SC-13～14` 的 200 px 窄栏几何、相同事件序及 Pause／Stop 还原。剩余风险集中于真实桌面事件顺序和设备差异。待在独立 Windows 桌面会话按获批 UE 逐项查看，并实测 Xbox／DualSense 热插拔与摇杆微漂、`Alt+Tab`、跨屏 DPI、系统键盘连发和中文 IME。启动 `assets/canvas-standard-controls/scenes/Main.mscene.ron` 复现。
 
 本地精简回执 `tmp/docs-artifacts/task_3930978f-receipt.json` 保存固定候选、构建哈希、命令退出码、逐步结果及旧路径回归摘要。临时工作树、构建和原始抓帧已回收。
+
+## TypeScript 加载、SourceMap 与调试夹具（`subtask_af277acf`）
+
+- 基线 `598cc44`。`crates/me-asset/src/script_index.rs`、`crates/me-script/src/{loader.rs,loader/cache.rs,ts_strip.rs,ts_strip/,sourcemap.rs,sourcemap/,schema.rs,session.rs}` 接通带 GUID 的 JS／TS 加载、保行类型擦除、SourceMap v3 行列查询和缓存重建。`crates/me-cli/src/build_cmd.rs` 打包脚本资产与侧车。`crates/me-player/src/main.rs` 从真实启动场景验证未插桩运行。夹具位于 `assets/script-debugger-mvp/`。
+- 主程序集成时从 `LoadedScriptModule.executable_js` 取未插桩 JS，通过 `source_map()` 读取一次映射，再用 `original_position` 和 `generated_position` 查询 1-based UTF-16 行列。原生栈先撤销插桩位移，再交给 `CachedTsTranspileLoader` 的 `StackFrameMapper` 或 `LoadedScriptModule::map_quickjs_location` 转换 QuickJS 字节列。缺图时保留 TS 文件与行号，`col == 0` 表示未知。`CachedTsTranspileLoader::rebuild(guid, path)` 可重建磁盘缓存和当前加载器的映射。
+- 定向验证入口为 `cargo test --locked --offline -q -p me-script -p me-player -p me-cli --lib --bins typescript`，共 9 项通过。真实 Player 场景在 F4 得到 `TS:F4:D0.25` 和 `x = -1.0`，CLI 验证 TS 入口、混合依赖和侧车随包可加载。另有 `me-script` 库内 18 项、`me-asset` 脚本索引 1 项、五包离线编译、架构检查及资产侧车门禁通过。
+- 待集成批次按 `docs/designs/script-debugger.md` §5.4 运行真实 DAP S1–S9、20 轮检视延迟和 Editor 控件交互。风险集中在真实插桩坐标与断点吸附、调试器回退提示和会话恢复。
