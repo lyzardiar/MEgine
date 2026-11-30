@@ -3911,3 +3911,44 @@ git diff --cached --check
      - **具体阻塞原因**：当前机器仅有单一共用活动桌面 `Session 1`，触发真实 Win32 `Alt+Tab` 跨顶层窗口焦点切换（`WM_KILLFOCUS`）会打断用户当前前台活动窗口。
      - **恢复条件与复验操作**：当具备独立交互式 Windows 桌面会话与匹配候选构建 `target/release/me-editor.exe`（SHA-256 `04a3b3ca7bcfffd8f1f4a96781b06ea473856ff026731307ae13c075bd1ff942`）时，分别在干净场景与预脏场景按住拖拽 `Scene 2D` 关节锚点或铰链角限手柄不松手，按下物理 `Alt+Tab` 切换至另一窗口后再切回 Editor，核实手柄捕获已释放、锚点／角限已回到拖拽前初值、`scene_dirty` 未被误改且撤销栈无新增记录。
 - **批次计数说明**：本条挂接批次 13 条目 `task_94564d50`（固定候选 `8727670`），属实现后界面与交互走查回执，不增加功能测试批次计数（批次 13 保持 **2/3**）。
+
+## v2 批次 13 · 图集、切片与像素相机交互（task_f35859b7）
+
+UA-04～UA-08 合为一项功能，批次 13 累计 **3/3**。固定 Release 候选为 `2295beac07e3201fade431343531e25f0dee304f`，主线合入为 `1ec0ef0e7d3c8d86f225aa735010a2ffcfff3e0f`。五个分支输入为 `c95bd6c`、`9e4756c`、`5498e3f`、`3e16b9e`、`d0c1d94`。复用 `assets/sprite-atlas-pixel-perfect/`（Git tree `9d08ebf08e1bbb7a0a17e0be84caa0384e5abaaf`），核对 [功能规格](designs/sprite-atlas-pixel-perfect.md) 与 [工作区 UE](designs/sprite-atlas-pixel-perfect-ue.md)（UE 文件 SHA-256 `5c828ea3ce9bfe01d0305ccb91bdf608f1896f67fef737c372ad89d90a3868cb`）。离屏适配器为 AMD Radeon RX 6800 XT / Vulkan。
+
+| 场景 | 变更路径与固定候选结果 |
+| --- | --- |
+| UA-04 | `crates/me-asset/src/sprite_atlas.rs`、`crates/me-editor/src/sprite_atlas_ui/members.rs`。Whole Sprite #0、已应用子图和目录可添加，目录展开、去重、三条作者来源、移除与定位通过。无效路径、GUID 和切片 ID 被拦截。UA-03 的 5 个拖放目标和 880×640 折叠、刷新回归通过。 |
+| UA-05 | `crates/me-editor/src/canvas_preview/geometry.rs`、`crates/me-editor/src/sprite_slice_editor/drag.rs`。模拟 150% DPI 离屏下，两种预览各核对 32 个色条纹素，1 源像素对应 1 物理像素。滚轮锚点误差为 0.000092 px 与 0.000000 px。Fit、中键平移、边框／枢轴和单步撤销通过。重烘焙保留稳定键并跳转新页。 |
+| UA-06 | `crates/me-editor/src/sprite_atlas_ui/draft.rs`、`crates/me-editor/src/sprite_draft_leave.rs`、`crates/me-editor/src/sprite_importer/validation.rs`。非法 Padding 和切片字段保留草稿。来源缺失、归属冲突及外部改写均有诊断。坏页回退原图，邻页继续命中，Repack 恢复。Apply／Discard／Stay 通过。 |
+| UA-07 | `crates/me-editor/src/game_input.rs`、`crates/me-editor/src/compositor.rs`、`crates/me-render/src/pixel_perfect.rs`。960×540、1280×720、1025×769、240×135 的倍率为 3×、4×、3×、1×。240×135 世界矩形 (-40,-23,320,180)，L/R/T/B 裁切 40/40/23/22 px。固定宽高比、DPI 1.25 与 Render Scale 1.25 的槽为 (70,29,960,540)。Canvas 命中、槽外拦截、零槽恢复及 Play／Pause／Stop 通过。 |
+| UA-08 | `crates/me-editor/src/sprite_authoring_ui/focus.rs`、`crates/me-editor/src/headless_canvas/atlas/layout_focus.rs`。两种布局、三档窗口与 200 px Inspector、478 px Sprite Editor 通过。Atlas 正向焦点 24 个、反向回绕 1 次、完整错误 8 行，Sprite 属性 11 个，Camera 焦点 8 个。Tab、Shift+Tab、Esc 和草稿选择通过。 |
+
+Release 构建、两条 Sprite Editor 无窗口入口、CLI Cook、7 次 Player 抓帧和 Canvas MVP Editor 回归均退出 0。四档世界区、命中／未命中全帧、两块九宫格目标共八项 RGBA 最大绝对差均为 0。九宫格对账恢复了 Repack 故障夹具编辑前的侧车字节，两端使用同一保存副本。
+
+共 12 个定向测试通过、0 失败（me-asset 5、me-editor 草稿恢复 3、me-render 像素相机 4）。架构检查通过（23 crate、15 项行数提示），资产侧车检查 19 项、0 错误。批次回归使用 SHA-256 相同的 Editor 和 Player。CanvasGroup 在 720p、540p 通过 G0–G23、C0–C31 和旧场景往返，旧 Player 对照沿用原批次证据。2D 固定／铰链关节 JU-01～JU-12 通过，四组双端差异像素与位姿差均为 0。
+
+```powershell
+cargo build --locked --offline --release -p me-editor -p me-cli -p me-player --message-format=short
+$proof = "tmp/docs-artifacts/task_f35859b7/verify"
+& target/release/me-editor.exe --nographics --verify-sprite-atlas-editor "$proof/editor"
+& target/release/me-editor.exe --nographics --verify-project-sprite-slices "$proof/project-slices"
+& target/release/me-cli.exe cook "$proof/editor/project" --clean
+& target/release/me-player.exe --project "$proof/editor/project" --scene assets/sprite-atlas-pixel-perfect/scenes/Main.mscene.ron --width 1025 --height 769 --simulate-click "8,8" --headless-capture "$proof/player-hit.png"
+& target/release/me-editor.exe --nographics --verify-canvas-editor "$proof/canvas"
+cargo test --release --locked --offline -q -p me-asset --lib sprite_atlas:: -- --test-threads=1
+cargo test --release --locked --offline -q -p me-editor --bin me-editor sprite_recovery -- --test-threads=1
+cargo test --release --locked --offline -q -p me-render --test pixel_perfect_frame -- --test-threads=1
+python scripts/check-canvas-group.py --verify
+python scripts/verify-physics-2d-joints.py --editor target/release/me-editor.exe --player target/release/me-player.exe
+```
+
+按四档尺寸移除点击参数可重放世界区，另以 1025×769 重跑 (2,2) 未命中，以 960×540 抓 `scenes/Slicing.mscene.ron`。九宫格比较半开矩形 (100,120,131,141) 与 (200,120,231,141)。命中与未命中分别对比 Editor 的 `pixel-click.png`、`pixel-1025-769.png`。
+
+| Release 程序 | SHA-256 |
+| --- | --- |
+| me-editor | `1b25cda55598d1f6064e036f5f0cdefedb407dd0edbfde8ccb68f32a7ffd7174` |
+| me-cli | `b4b623883b797b1ac1b7e7fdc684fc8fd4028e369d099d7a147dfd270b36e83c` |
+| me-player | `bd4b22641214ea4af0eddeb60d767066277318c40e760c93cf6d1214fde34c47` |
+
+**后台验收通过。** 原生跨屏 DPI、物理键鼠拖放、系统焦点和 IME 留待独立交互式 Windows 会话复验。运行目录位于集成树 `tmp/docs-artifacts/task_f35859b7/`，原始截图、日志和构建目录按任务规则回收。
