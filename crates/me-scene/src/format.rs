@@ -7,7 +7,7 @@ use crate::AnimationTarget2D;
 pub use crate::canvas_group::SerializedCanvasGroup;
 use crate::canvas::{CanvasScaler, RectTransform, UiButton, UiCanvas, UiImage, UiText};
 use crate::{RectMask2D, RuntimeCanvasEntityBinding, ScrollRect, UiDropdown, UiInputField, UiNavigation, UiSlider, UiToggle};
-use crate::record_keys::{assign_document_ids, record_id};
+use crate::record_keys::{assign_document_ids, record_id, scene_record_id};
 #[cfg(test)]
 use crate::record_keys::SceneRecordId;
 pub use crate::canvas::SerializedUiCanvas;
@@ -22,6 +22,7 @@ pub use me_ecs::SceneActive;
 pub use me_physics::SceneLayer;
 use me_physics::{Collider2D, PhysicsSettings2D, PhysicsWorld2D, RigidBody2D, SerializedTilemapCollider2D, reset_physics_2d, set_physics_settings_2d};
 use me_render::{Camera3D, DirectionalLight, MeshRenderer, PointLight, SpriteRenderer};
+use me_render::sprite_skin::SpriteSkin2D;
 use me_script::model::{ScriptComponents, ScriptSlot};
 #[cfg(test)]
 use me_script::model::ScriptEntityRef;
@@ -36,7 +37,11 @@ mod legacy;
 mod tilemap;
 mod canvas_group;
 mod spawn;
+mod sprite_skin_2d;
+#[cfg(test)]
+mod sprite_skin_2d_tests;
 mod upgrade;
+pub use sprite_skin_2d::SerializedSpriteSkin2D;
 use spawn::spawn_prepared_records;
 pub(crate) use spawn::{spawn_record, spawn_records};
 use upgrade::{scene_for_save, upgrade_scene};
@@ -83,7 +88,7 @@ pub type SerializedUiText = UiText;
 pub type SerializedUiButton = UiButton;
 pub type SerializedRectMask2D = RectMask2D;
 
-pub const SCENE_SCHEMA_VERSION: u32 = 18;
+pub const SCENE_SCHEMA_VERSION: u32 = 19;
 
 #[derive(Component, Clone, Debug, Default, Eq, PartialEq, Serialize, Deserialize)]
 pub struct SceneName(pub String);
@@ -258,6 +263,13 @@ pub struct EntityRecord {
     pub ui_dropdown: Option<SerializedUiDropdown>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub ui_canvas_group: Option<SerializedCanvasGroup>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub sprite_skin_2d: Option<SerializedSpriteSkin2D>,
+    /// Authored ID for an in-memory snapshot keyed by ECS handles.
+    #[doc(hidden)]
+    #[serde(skip)]
+    #[rkyv(with = rkyv::with::Skip)]
+    pub snapshot_record_id: Option<u64>,
 }
 
 #[derive(
@@ -326,7 +338,14 @@ type SceneRecordData = (
 /// Snapshot all live scene entities from `World` into a deterministic `SceneAsset`.
 /// Uses ECS handle bits for Play/Stop and existing callers that rebind by those bits.
 pub fn capture_scene_snapshot(world: &mut World, name: impl Into<String>) -> SceneAsset {
-    capture_scene(world, name.into(), |_, entity| entity.to_bits())
+    let mut snapshot = capture_scene(world, name.into(), |_, entity| entity.to_bits());
+    if snapshot.entities.iter().any(|record| record.sprite_skin_2d.is_some()) {
+        for record in &mut snapshot.entities {
+            let entity = Entity::from_bits(record.stable_id);
+            record.snapshot_record_id = scene_record_id(world, entity).filter(|&id| id != record.stable_id);
+        }
+    }
+    snapshot
 }
 
 /// Capture a document for saving. Retains IDs from the loaded file and assigns IDs to new records.
@@ -437,6 +456,8 @@ fn snapshot_record(world: &World, row: <SceneRecordData as QueryData>::Item<'_, 
         ui_toggle_group: world.get::<UiToggleGroup>(e).copied(),
         ui_dropdown: world.get::<UiDropdown>(e).cloned().map(|dropdown| dropdown.map_bindings(control_binding)),
         ui_canvas_group: world.get::<CanvasGroup>(e).copied().map(CanvasGroup::normalized),
+        sprite_skin_2d: world.get::<SpriteSkin2D>(e).map(SerializedSpriteSkin2D::from),
+        snapshot_record_id: None,
     };
     if let Some(scripts) = world.get::<ScriptComponents>(e) { record.capture_scripts(scripts, target_id); }
     if let Some(runtime) = world.get_resource::<AnimationRuntime2D>() { runtime.capture_authored_channels(e, &mut record); }

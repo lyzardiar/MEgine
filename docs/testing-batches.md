@@ -3814,3 +3814,9 @@ git diff --cached --check
 执行时 `--baseline-player` 指向已核对指纹的 `c34ca78` Release Player 副本。复跑旧版对照时可提供同一候选的旧版二进制。验收命令、退出码、程序指纹、逐步状态和像素摘要见 `tmp/docs-artifacts/task_79893066-receipt.json`。五个交付 worktree 和临时项目、抓帧、旧版二进制副本已回收。
 
 待批次验证包括 Windows 原生中文 IME 候选窗同帧收起、鼠标拖出主窗口松手、实体手柄及桌面视觉走查。当前分支已核对 `RectMask2D` 和 `UiImage.clip_children` 裁剪路径。纹理 Alpha `UiMask` 与 `Stencil8` 的联动待 [图像遮罩规格](designs/canvas-image-mask.md) 对应实现合入后验证。
+
+### SpriteSkin2D 场景绑定与归档（`subtask_28584cb2`）
+
+- 涉及 `crates/me-scene/src/{format.rs,format/,transaction.rs,canvas_transaction.rs,sprite_skin_2d_transaction.rs,lib.rs}`。基线 `8dc134a` 的归档写入 `MSCENE19`，回读 `MSCENE18` 及以前版本。主线合入了 2D 关节版 `MSCENE19`，集成候选使用 `MSCENE20` 并冻结关节版布局。
+- 快速检查使用渲染组件提交 `300ae0d` 及其资产前置 `286500b`，执行 `cargo check --locked --offline -p me-scene --message-format=short` 与 `cargo test --locked --offline -q -p me-scene --lib format::`。场景归档、侧车字节检查、撤销复活及动画槽位重绑共 78 项通过。
+- 随父任务 `task_156a2747` 进入批次。合入 Editor、动画及渲染后，按 UE 规格走查 SK-02、SK-06～SK-08，执行 `me-editor --nographics --verify-sprite-skinning-2d tmp/docs-artifacts/testing-batches/sprite-skinning-2d`。关注三域撤销路由、保存后 `.meta` 与 Clip、F0／Pause／Step／Stop 六要素恢复。状态为待集成批次验证。
