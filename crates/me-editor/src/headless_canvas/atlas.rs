@@ -12,6 +12,8 @@ use me_ui::{UiRect, UiStyle, UiTree, WidgetKind};
 use std::path::Path;
 use winit::event::{ElementState, MouseButton};
 
+pub(super) mod project_slices;
+
 const PACK: &str = "assets/sprite-atlas-pixel-perfect";
 const ATLAS: &str = "assets/sprite-atlas-pixel-perfect/Fixture.spriteatlas.ron";
 const PANEL: &str = "assets/sprite-atlas-pixel-perfect/Textures/Panel.png";

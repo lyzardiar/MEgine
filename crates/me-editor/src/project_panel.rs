@@ -20,6 +20,11 @@ pub const ZOOM_MIN: f32 = 32.0;
 pub const ZOOM_MAX: f32 = 112.0;
 pub const LIST_MODE_ZOOM: f32 = 40.0;
 
+// A displayed tree can outlive the asset indices it was built with.
+pub(crate) fn project_grid_id(state: &EditorState) -> String {
+    format!("ProjectGrid_{}", state.asset_index_revision)
+}
+
 pub fn build_project_body(tree: &mut UiTree, state: &EditorState, w: f32, h: f32) -> UiNodeId {
     let body = tree.spawn(
         "ProjectBody",
@@ -278,11 +283,10 @@ fn build_project_main(tree: &mut UiTree, state: &EditorState, w: f32, h: f32) ->
     let toolbar_h = if compact { 2.0 * BAR_H } else { BAR_H };
     let grid_h = (h - toolbar_h - 1.0 - FOOT_H - 1.0).max(20.0);
     let grid = tree.spawn(
-        "ProjectGrid",
+        project_grid_id(state),
         WidgetKind::Panel,
         UiStyle { direction: FlexDir::Column, height: Some(grid_h), gap: 6.0, pad: Some([12.0, 10.0, 12.0, 0.0]), corner_radius: 0.0, clip_children: true, flex_shrink: 0.0, ..Default::default() },
     );
-    let focused_panel = state.focus_panel == FocusPanel::Project;
     if items.is_empty() {
         let filtered = !state.project_search.trim().is_empty() || filt_active;
         let t = kit::text(
@@ -302,67 +306,9 @@ fn build_project_main(tree: &mut UiTree, state: &EditorState, w: f32, h: f32) ->
         };
         tree.add_child(grid, recover);
         set_scroll_max(state, 2, 0.0);
-    } else if compact || state.project_zoom < LIST_MODE_ZOOM || !state.project_two_column {
-        let visible = (grid_h / ROW_H).ceil() as usize + 1;
-        set_scroll_max(state, 2, (items.len() as f32 * ROW_H - grid_h + 8.0).max(0.0));
-        let start = ((state.project_scroll / ROW_H) as usize).min(items.len().saturating_sub(1));
-        tree.set_style(grid, UiStyle { gap: 0.0, pad: Some([4.0, 4.0, 4.0, 0.0]), ..tree.get(grid).unwrap().style });
-        for (i, e) in items.iter().enumerate().skip(start).take(visible) {
-            let renaming = state.focused_input == FocusedInput::ProjectRename && state.rename_asset_path.as_ref() == Some(&e.path);
-            if renaming {
-                let row = kit::row(tree, format!("ProjItem_{i}"), ROW_H, 6.0, [24.0, 10.0]);
-                let (glyph, color) = asset_icon(e, false);
-                let ic_n = kit::icon(tree, format!("ProjItem_{i}::ic"), glyph, 14.0, color);
-                let inp = spawn_asset_rename_input(tree, state, None);
-                tree.add_child(row, ic_n);
-                tree.add_child(row, inp);
-                tree.add_child(grid, row);
-            } else {
-                let (glyph, color) = asset_icon(e, false);
-                let (stem, ext) = if e.is_dir { (e.name.as_str(), "") } else { split_ext(&e.name) };
-                let r = kit::tree_row(
-                    tree,
-                    state,
-                    TreeRowSpec {
-                        id: format!("ProjItem_{i}"),
-                        depth: 0,
-                        expanded: None,
-                        fold_id: String::new(),
-                        icon: glyph,
-                        icon_color: color,
-                        label: stem,
-                        label_color: pk::TEXT,
-                        suffix: (!ext.is_empty()).then_some(ext),
-                        badge: None,
-                        selected: state.selected_asset.as_ref() == Some(&e.path),
-                        focused_panel,
-                    },
-                );
-                tree.add_child(grid, r);
-            }
-        }
     } else {
-        let z = state.project_zoom;
-        let tile_w = z + 16.0;
-        let tile_h = z + 28.0;
-        let cols = (((w - 24.0) + 6.0) / (tile_w + 6.0)).floor().max(1.0) as usize;
-        let rows_visible = (grid_h / (tile_h + 6.0)).ceil() as usize + 1;
-        let total_rows = items.len().div_ceil(cols);
-        set_scroll_max(state, 2, (total_rows as f32 * (tile_h + 6.0) - grid_h + 10.0).max(0.0));
-        let start_row = ((state.project_scroll / (tile_h + 6.0)) as usize).min(total_rows.saturating_sub(1));
-        for r in start_row..(start_row + rows_visible).min(total_rows) {
-            // Decorative `::` suffix ensures empty space in the row bubbles directly to `ProjectGrid`!
-            let row = tree.spawn(
-                format!("ProjectGrid::row_{r}"),
-                WidgetKind::Panel,
-                UiStyle { direction: FlexDir::Row, height: Some(tile_h), gap: 6.0, corner_radius: 0.0, flex_shrink: 0.0, ..Default::default() },
-            );
-            for (i, e) in items.iter().enumerate().skip(r * cols).take(cols) {
-                let t = asset_tile(tree, state, i, e, z, focused_panel);
-                tree.add_child(row, t);
-            }
-            tree.add_child(grid, row);
-        }
+        let list = compact || state.project_zoom < LIST_MODE_ZOOM || !state.project_two_column;
+        build_project_rows(tree, state, grid, &items, w, grid_h, list);
     }
     tree.add_child(main, grid);
 
@@ -427,9 +373,114 @@ fn spawn_asset_rename_input(tree: &mut UiTree, state: &EditorState, fixed_w: Opt
     )
 }
 
+enum ProjectRow<'a> {
+    Assets(usize, &'a [DiskAssetEntry]),
+    Slice(&'a DiskAssetEntry, usize, &'a me_asset::SpriteSlice),
+}
+
+fn build_project_rows(tree: &mut UiTree, state: &EditorState, grid: UiNodeId, items: &[DiskAssetEntry], w: f32, h: f32, list: bool) {
+    let z = state.project_zoom;
+    let tile_h = z + 28.0;
+    let cols = if list { 1 } else { (((w - 24.0) + 6.0) / (z + 22.0)).floor().max(1.0) as usize };
+    let gap = if list { 0.0 } else { 6.0 };
+    let mut rows = Vec::new();
+    for (r, entries) in items.chunks(cols).enumerate() {
+        rows.push(ProjectRow::Assets(r * cols, entries));
+        for entry in entries {
+            if let Some(source) = state.project_sprite_sources.get(&entry.path)
+                && state.expanded_project_sprites.contains(&source.guid)
+            {
+                rows.extend(source.slices.iter().map(|slice| ProjectRow::Slice(entry, source.index, slice)));
+            }
+        }
+    }
+    let stride = |row: &ProjectRow<'_>| gap + match row { ProjectRow::Assets(..) if !list => tile_h, _ => ROW_H };
+    let scroll_max = (rows.iter().map(stride).sum::<f32>() - h + if list { 8.0 } else { 10.0 }).max(0.0);
+    set_scroll_max(state, 2, scroll_max);
+    if list {
+        tree.set_style(grid, UiStyle { gap, pad: Some([4.0, 4.0, 4.0, 0.0]), ..tree.get(grid).unwrap().style });
+    }
+    let mut scroll = state.project_scroll.clamp(0.0, scroll_max);
+    let mut visible = h;
+    let focused_panel = state.focus_panel == FocusPanel::Project;
+    let row_count = rows.len();
+    for (r, row) in rows.into_iter().enumerate() {
+        let height = stride(&row);
+        if r + 1 < row_count && (scroll >= height || (scroll > 0.0 && state.project_scroll >= scroll_max)) {
+            scroll -= height;
+            continue;
+        }
+        if visible <= 0.0 { break; }
+        visible -= height;
+        match row {
+            ProjectRow::Assets(i, entries) if list => {
+                let row = asset_list_row(tree, state, i, &entries[0], focused_panel);
+                tree.add_child(grid, row);
+            }
+            ProjectRow::Assets(i, entries) => {
+                // Decorative rows let empty space bubble to the Project grid.
+                let row = kit::row(tree, format!("ProjectGrid::row_{r}"), tile_h, gap, [0.0; 2]);
+                for (i, entry) in (i..).zip(entries) {
+                    let tile = asset_tile(tree, state, i, entry, z, focused_panel);
+                    tree.add_child(row, tile);
+                }
+                tree.add_child(grid, row);
+            }
+            ProjectRow::Slice(entry, index, slice) => {
+                let (icon, icon_color) = asset_icon(entry, false);
+                let label = format!("{} / {}", entry.name, slice.name);
+                let row = kit::tree_row(tree, state, TreeRowSpec {
+                    id: format!("ProjSlice_{index}-{}", slice.id),
+                    depth: 1,
+                    expanded: None,
+                    fold_id: String::new(),
+                    icon,
+                    icon_color,
+                    label: &label,
+                    label_color: pk::TEXT,
+                    suffix: None,
+                    badge: Some((&format!("#{}", slice.id), pk::MUTED)),
+                    selected: state.selected_asset.as_ref() == Some(&entry.path) && state.project_sprite_slice == slice.id,
+                    focused_panel,
+                });
+                tree.add_child(grid, row);
+            }
+        }
+    }
+}
+
+fn asset_list_row(tree: &mut UiTree, state: &EditorState, i: usize, entry: &DiskAssetEntry, focused_panel: bool) -> UiNodeId {
+    let id = format!("ProjItem_{i}");
+    let (glyph, color) = asset_icon(entry, false);
+    if state.focused_input == FocusedInput::ProjectRename && state.rename_asset_path.as_ref() == Some(&entry.path) {
+        let row = kit::row(tree, &id, ROW_H, 6.0, [24.0, 10.0]);
+        let icon = kit::icon(tree, format!("{id}::ic"), glyph, 14.0, color);
+        let input = spawn_asset_rename_input(tree, state, None);
+        tree.add_child(row, icon);
+        tree.add_child(row, input);
+        return row;
+    }
+    let (stem, ext) = if entry.is_dir { (entry.name.as_str(), "") } else { split_ext(&entry.name) };
+    let source = state.project_sprite_sources.get(&entry.path);
+    kit::tree_row(tree, state, TreeRowSpec {
+        id,
+        depth: 0,
+        expanded: source.map(|source| state.expanded_project_sprites.contains(&source.guid)),
+        fold_id: source.map_or_else(String::new, |source| format!("ProjSliceFold_{}", source.index)),
+        icon: glyph,
+        icon_color: color,
+        label: stem,
+        label_color: pk::TEXT,
+        suffix: (!ext.is_empty()).then_some(ext),
+        badge: None,
+        selected: state.selected_asset.as_ref() == Some(&entry.path) && state.project_sprite_slice == 0,
+        focused_panel,
+    })
+}
+
 fn asset_tile(tree: &mut UiTree, state: &EditorState, i: usize, e: &DiskAssetEntry, z: f32, focused_panel: bool) -> UiNodeId {
     let id = format!("ProjItem_{i}");
-    let selected = state.selected_asset.as_ref() == Some(&e.path);
+    let selected = state.selected_asset.as_ref() == Some(&e.path) && state.project_sprite_slice == 0;
     let renaming = state.focused_input == FocusedInput::ProjectRename && state.rename_asset_path.as_ref() == Some(&e.path);
     let fill = if selected {
         if focused_panel { pk::SEL } else { pk::SEL_UNFOCUSED }
@@ -484,6 +535,14 @@ fn asset_tile(tree: &mut UiTree, state: &EditorState, i: usize, e: &DiskAssetEnt
             },
         );
         tree.add_child(thumb, badge);
+    }
+    if let Some(source) = state.project_sprite_sources.get(&e.path) {
+        let id = format!("ProjSliceFold_{}", source.index);
+        let open = state.expanded_project_sprites.contains(&source.guid);
+        let glyph = if open { ic::CHEVRON_DOWN } else { ic::CHEVRON_RIGHT };
+        let fold = kit::icon_btn(tree, state, &id, glyph, 20.0, 13.0, open, pk::TEXT);
+        tree.set_style(fold, UiStyle { absolute_pos: Some([0.0, 0.0]), ..tree.get(fold).unwrap().style });
+        tree.add_child(thumb, fold);
     }
     tree.add_child(tile, thumb);
     if renaming {

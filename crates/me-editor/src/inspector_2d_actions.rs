@@ -310,7 +310,7 @@ pub(crate) fn bind_asset(state: &mut EditorState, app: &mut App, picker: &str, p
     }
 }
 
-fn edit_asset_reference(state: &mut EditorState, app: &mut App, entity: Entity, picker: &str, reference: (Option<me_base::AssetGuid>, String, u32)) {
+pub(crate) fn edit_asset_reference(state: &mut EditorState, app: &mut App, entity: Entity, picker: &str, reference: (Option<me_base::AssetGuid>, String, u32)) {
     let edit = if picker == "SpriteAssetPickBtn" {
         let Some(mut sprite) = app.world.get::<SpriteRenderer>(entity).cloned() else { return };
         (sprite.sprite_guid, sprite.sprite_path, sprite.sprite_slice_id) = reference;

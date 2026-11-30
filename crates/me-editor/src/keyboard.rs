@@ -285,6 +285,7 @@ impl EditorInputController {
             }
             KeyCode::Space if shift && state.focused_input == FocusedInput::None => state.toggle_maximize_focused_panel(),
             KeyCode::Escape => {
+                if self.cancel_sprite_asset_drag(state) { return true; }
                 if state.focused_input != FocusedInput::None {
                     state.focused_input = FocusedInput::None;
                     state.rename_entity = None;

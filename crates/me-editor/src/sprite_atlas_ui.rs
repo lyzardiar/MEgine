@@ -295,6 +295,10 @@ pub(crate) fn add(state: &mut EditorState, path: &Path, slice: Option<u32>) -> b
         if slice_id != 0 && !meta.sprite.slices.iter().any(|slice| slice.id == slice_id) { return false; }
         SpriteAtlasEntry::Sprite { guid: meta.guid, path: relative, slice_id }
     } else { SpriteAtlasEntry::Folder { path: relative } };
+    add_entry(state, entry)
+}
+
+pub(crate) fn add_entry(state: &mut EditorState, entry: SpriteAtlasEntry) -> bool {
     let Some(draft) = state.sprite_atlas.as_mut() else { return false };
     if !draft.author.entries.contains(&entry) { draft.author.entries.push(entry); }
     draft.error = None;

@@ -402,7 +402,10 @@ impl ApplicationHandler for NativeEditorRunner {
     fn window_event(&mut self, event_loop: &ActiveEventLoop, _id: WindowId, event: WindowEvent) {
         match event {
             WindowEvent::CloseRequested => event_loop.exit(),
-            WindowEvent::Focused(false) => self.editor_state.release_game_input(),
+            WindowEvent::Focused(false) => {
+                self.controls.cancel_sprite_asset_drag(&mut self.editor_state);
+                self.editor_state.release_game_input();
+            }
             WindowEvent::Resized(new_size) => {
                 if let (Some(gpu), Some(surface), Some(cfg)) = (&self.gpu, &self.surface, &mut self.config)
                     && new_size.width > 0
@@ -462,6 +465,7 @@ impl ApplicationHandler for NativeEditorRunner {
                 }
             }
             WindowEvent::CursorLeft { .. } => {
+                self.controls.cancel_sprite_asset_drag(&mut self.editor_state);
                 self.editor_state.hovered.clear();
                 self.editor_state.hovered_gizmo_axis = None;
                 if self.editor_state.game_input.captured { self.editor_state.game_cursor_left(); }

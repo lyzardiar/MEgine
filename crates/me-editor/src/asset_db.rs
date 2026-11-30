@@ -7,11 +7,31 @@ use crate::state::{AssetFavorite, AssetTypeFilter, DiskAssetEntry, EditorState, 
 use me_agent::ContextAttachment;
 use me_anim::{AnimatorController, TimelinePlayer};
 use me_app::App;
-use me_base::Vec3;
+use me_asset::{AssetMeta, ImporterKind, SpriteKey, SpriteMode, SpriteSlice};
+use me_base::{AssetGuid, Vec3};
 use me_ecs::Entity;
 use me_render::{MeshRenderer, SceneRenderer};
 use me_scene::{instantiate_prefab, PrefabAsset, SceneName};
 use std::path::{Path, PathBuf};
+
+pub(crate) struct ProjectSpriteSource {
+    pub index: usize,
+    pub guid: AssetGuid,
+    pub slices: Vec<SpriteSlice>,
+}
+
+impl ProjectSpriteSource {
+    fn key(&self, slice_id: u32) -> Option<SpriteKey> {
+        self.slices.iter().any(|slice| slice.id == slice_id).then_some(SpriteKey { guid: self.guid, slice_id })
+    }
+}
+
+fn applied_slices(path: &Path) -> Option<AssetMeta> {
+    let mut meta = crate::canvas_preview::asset_meta(path)?;
+    if meta.importer != ImporterKind::Sprite || meta.sprite.mode != SpriteMode::Multiple { return None; }
+    meta.sprite.slices.retain(|slice| slice.id != 0);
+    (!meta.sprite.slices.is_empty()).then_some(meta)
+}
 
 fn default_tiling() -> [f32; 2] {
     [1.0, 1.0]
@@ -103,7 +123,36 @@ impl EditorState {
                 break;
             }
         }
+        self.project_sprite_sources = self.asset_index.iter().enumerate().filter_map(|(index, entry)| {
+            if entry.is_dir || !crate::canvas_ops::image_asset(&entry.path) { return None; }
+            let meta = applied_slices(&entry.path)?;
+            Some((entry.path.clone(), ProjectSpriteSource { index, guid: meta.guid, slices: meta.sprite.slices }))
+        }).collect();
+        if !self.expanded_project_sprites.is_empty() {
+            let guids: std::collections::HashSet<_> = self.project_sprite_sources.values().map(|source| source.guid).collect();
+            self.expanded_project_sprites.retain(|guid| guids.contains(guid));
+        }
+        if let Some(path) = &self.selected_asset
+            && !self.project_sprite_sources.get(path).is_some_and(|source| source.slices.iter().any(|slice| slice.id == self.project_sprite_slice))
+        {
+            self.project_sprite_slice = 0;
+        }
         self.refresh_disk_entries();
+    }
+
+    pub(crate) fn project_slice_at(&self, name: &str) -> Option<(&Path, SpriteKey)> {
+        let (index, id) = name.strip_prefix("ProjSlice_")?.split_once('-')?;
+        let (index, slice_id) = (index.parse::<usize>().ok()?, id.parse::<u32>().ok()?);
+        let path = &self.asset_index.get(index)?.path;
+        let source = self.project_sprite_sources.get(path)?;
+        Some((path, source.key(slice_id)?))
+    }
+
+    pub(crate) fn project_slice_is_current(&self, path: &Path, key: SpriteKey) -> bool {
+        self.project_sprite_sources.get(path).and_then(|source| source.key(key.slice_id)) == Some(key)
+            && path.is_file() && applied_slices(path).is_some_and(|meta| {
+                meta.guid == key.guid && meta.sprite.slices.iter().any(|slice| slice.id == key.slice_id)
+            })
     }
 
     pub fn refresh_disk_entries(&mut self) {

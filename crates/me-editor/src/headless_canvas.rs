@@ -32,6 +32,11 @@ pub(crate) fn run_if_requested(args: &[String]) -> bool {
         atlas::verify(Path::new(output)).expect("Sprite Atlas editor verification");
         return true;
     }
+    if let Some(index) = args.iter().position(|arg| arg == "--verify-project-sprite-slices") {
+        let output = args.get(index + 1).map_or("tmp/docs-artifacts/project-sprite-slices", String::as_str);
+        atlas::project_slices::verify(Path::new(output)).expect("Project Sprite slice verification");
+        return true;
+    }
     if let Some(index) = args.iter().position(|arg| arg == "--verify-canvas-narrow") {
         let output = args.get(index + 1).map_or("tmp/docs-artifacts/canvas-narrow", String::as_str);
         narrow::verify(Path::new(output)).expect("Canvas narrow editor verification");
