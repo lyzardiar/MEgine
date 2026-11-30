@@ -3845,3 +3845,18 @@ git diff --cached --check
   3. **`DESK-CG-03` 实体手柄在 `blocks_raycasts = false` 下的 `Slider / Dropdown` 操作（`XInput`／DualSense 轮询与 `C12..C29` 合成回放已验证，待接入实体手柄的独立会话实测）**：本机当前无物理 Xbox／DualSense 控制器连接，待连接实体硬件后在前台窗口复核方向步进、`South` 确认与鼠标穿透并存体验。
   4. **图像 Alpha 遮罩跨特性边界**：`RectMask2D` 与 `UiImage.clip_children` 在父组 `effective_alpha == 0.0` 下对豁免子节点的裁剪正交性已核对通过；源纹理 Alpha `UiMask` 与 `Stencil8` 模板裁剪联动待 [canvas-image-mask.md](designs/canvas-image-mask.md) 对应实现合入 `rewrite/v2` 后验证。
 - **批次计数说明**：本条为固定候选 `37cbd94`（批次 13 `task_79893066`）的配置与输入反馈走查回执，不单独增加功能测试批次计数（批次 13 保持 **1/3**）。
+
+
+### Sprite SortingGroup Scene 叠层与拾取（`subtask_694facbe`）
+
+- 路径为 `crates/me-editor/src/sorting_group_{gizmos,gizmos_tests,scene_data,scene_input}.rs`、`viewport_tabs.rs`、`rect_tool.rs`、`controls_ctx.rs`、`workspace.rs`、`state.rs`、`main.rs` 和 `frame_debugger_{actions,capture,panel}.rs`。Scene 使用渲染提取排序路径，按可见 Sprite、Tilemap 和粒子几何聚合世界 XY 范围。
+- 待批次验证 `WT-01 / 02 / 04 / 05 / 06C / 07`。合入场景和渲染依赖及下列分发后运行 `cargo check --locked --offline -p me-editor --message-format=short` 和 `cargo test --locked --offline -p me-editor sorting_group --quiet`。使用 `me-editor --nographics --verify-sprite-sorting-group <dir>` 与 `me-player` 双分辨率走查。验证空组下层 Sprite、根逃逸与组内范围、禁用和失活、六级排序理由、两档窄栏、冻结场景和多叶子 Draw。风险集中在提取路径接口、组内层名和与既有工具争用时的点击优先级。
+
+- 本次验证记录为实时源码断言 9 项通过，从提交源码提取的虚线分段和决胜标签 Rust 断言 2 项通过。指定基线缺少渲染排序路径接口。临时接口夹具上的早期包级检查通过，编辑器定向测试目标的编译停滞，集成版包级检查与原生走查待执行。
+
+父任务分发接入点
+
+- `controls.rs` 的 `"scene_view"` 左键分支在 3D Alt Orbit 分支之后、2D Gizmo 或 RectTool 的 `begin` 之前插入 `else if crate::sorting_group_gizmos::pick_before_tools(app, state, self.cursor_px, rect, [self.space_held, alt, self.modifiers.shift_key()]) {}`。既有 `else if let Some(hit) = crate::rect_tool::pick(...)` 和选择句缩为 `else if crate::sorting_group_gizmos::pick_click(app, state, self.cursor_px, rect, false) {}`。右键继续使用原始 `rect_tool::pick`。
+- `keyboard.rs` 在 Hierarchy 的 Alt 加向上键兄弟调序前加一条分支 `KeyCode::ArrowUp if pressed && alt && crate::sorting_group_gizmos::shortcut(state, app, ctrl, shift) => {},`。该分支消费 Scene 的 Alt 加向上键和 Hierarchy 的 Ctrl 加 Alt 加向上键。
+- `control_actions.rs` 的 `route_dynamic_click` 入口加 `if crate::sorting_group_gizmos::command(other, state, app) { return; }`，处理 `Btn_SgPillSelectGroup`、`Btn_SgPillToggle` 和 `Btn_SgPillRow_{idx}`。
+- 渲染读取接口由 `ExtractedSprite::order()`、`ExtractedTilemap::order()` 和粒子提取的 `order` 提供，消费端通过 `World2dOrder::path()` 读取 `World2dSortPath::as_slice()` 和 `leaf()`。Scene 和 Frame Debugger 的 Sprite 与 Tilemap 读取点在 `sorting_group_scene_data.rs` 和 `frame_debugger_capture.rs`。

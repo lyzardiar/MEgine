@@ -61,11 +61,13 @@ pub fn build_scene_pane(
         WidgetKind::ViewportSlot { view_id: 0, title: "Scene".into() },
         UiStyle { width: Some(w), height: Some(vp_h), corner_radius: 0.0, fill_color: pk::CANVAS, clip_children: true, flex_shrink: 0.0, ..Default::default() },
     );
+    crate::sorting_group_gizmos::remember_view(state, [w, vp_h]);
     if state.tools.frame_dbg.frozen(0) {
         crate::tool_state::frame_debugger_panel::frozen_banner(tree, vp, state, w);
         tree.add_child(wrap, vp);
         return wrap;
     }
+    crate::sorting_group_gizmos::draw(tree, vp, app, state, [w, vp_h]);
     crate::physics_2d::draw(tree, vp, app, state, [w, vp_h]);
     crate::rect_tool::draw(tree, vp, app, state, [w, vp_h]);
     if !state.is_playing && state.tile_brush.mode().is_none() { crate::lighting_2d_gizmos::draw(tree, vp, app, state, [w, vp_h]); }

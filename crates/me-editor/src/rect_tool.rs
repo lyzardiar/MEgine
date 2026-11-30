@@ -9,7 +9,7 @@ use crate::theme_ext::pk;
 use me_app::App;
 use me_base::{Vec2, Vec3};
 use me_ecs::{Entity, LocalTransform, ParentEntity, WorldTransform};
-use me_render::{Camera3D, CameraProjection, ExtractedScene, SpriteRenderer};
+use me_render::{Camera3D, CameraProjection, SpriteRenderer};
 use me_scene::transaction::CanvasComponentEdit as Edit;
 use me_scene::{CanvasRenderMode, RectTransform, SceneOp, TransactionBatch, UiCanvas};
 use me_ui::rect_layout::{CanvasRect, contains_pixel};
@@ -53,6 +53,7 @@ fn ortho_height(state: &EditorState) -> f32 { (state.cam_distance * 0.45).max(0.
 
 pub(crate) fn focus(state: &mut EditorState, app: &mut App) -> bool {
     let Some(entity) = state.selected else { return false };
+    if crate::sorting_group_gizmos::focus(state, app, entity) { return true; }
     if crate::canvas_ops::canvas_ancestor(&app.world, entity)
         .is_some_and(|root| app.world.get::<UiCanvas>(root).is_some_and(|canvas| canvas.render_mode == CanvasRenderMode::ScreenSpaceOverlay))
     {
@@ -86,14 +87,11 @@ fn visible(state: &EditorState, entity: Entity) -> bool {
 }
 
 pub(crate) fn pick(app: &mut App, state: &EditorState, cursor: [f32; 2], vp: UiRect) -> Option<Entity> {
-    if !contains_pixel(vp, cursor) { return None; }
+    if state.tools.frame_dbg.frozen(0) || !contains_pixel(vp, cursor) { return None; }
     let frame = viewport_frame(app, vp, state);
     if let Some(entity) = pick_in_frame(&app.world, state, &frame, cursor, |_| true) { return Some(entity); }
     if !state.scene_is_2d { return None; }
-    let scene = app.world.resource::<ExtractedScene>();
-    scene.sprites.iter().rev().find(|sprite| {
-        visible(state, sprite.entity) && sprite_rect(app, state, sprite.entity, vp).is_some_and(|(rect, _)| contains_pixel(rect, cursor))
-    }).map(|sprite| sprite.entity)
+    crate::sorting_group_gizmos::pick_sprite(app, state, world_at(state, cursor, vp).truncate())
 }
 
 fn mask_preview_allows(state: &EditorState, world: &me_ecs::World, mut entity: Entity, root: Entity) -> bool {
@@ -343,10 +341,13 @@ pub(crate) fn finish(drag: RectDrag, state: &mut EditorState, app: &mut App) {
                 edit_components(state, app, entity, "Rect Tool", [Edit::Rect(Some(next))]);
             }
         }
-        RectDrag::Sprite { entity, initial, .. } => {
+        RectDrag::Sprite { entity, initial, start, .. } => {
             if let Some(mut live) = app.world.get_mut::<LocalTransform>(entity) {
                 let next = *live;
-                if next.translation == initial.translation && next.scale == initial.scale { return; }
+                if next.translation == initial.translation && next.scale == initial.scale {
+                    crate::sorting_group_gizmos::finish_sprite_click(state, app, entity, start);
+                    return;
+                }
                 *live = initial;
                 state.commit_tx(app, TransactionBatch { label: "Rect Tool".into(), ops: vec![SceneOp::SetTransform {
                     entity_bits: entity.to_bits(), translation: next.translation, rotation: next.rotation, scale: next.scale,

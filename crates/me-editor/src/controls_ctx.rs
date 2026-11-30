@@ -13,7 +13,7 @@ use winit::event::MouseScrollDelta;
 pub fn resolve_hit(tree: &UiTree, mut id: UiNodeId) -> Option<(String, UiRect)> {
     loop {
         let n = tree.get(id)?;
-        if !n.name.contains("::") {
+        if !n.name.contains("::") && !n.name.starts_with("SortingGroupBounds_") {
             return Some((n.name.clone(), n.computed_rect));
         }
         id = n.parent?;
@@ -358,6 +358,10 @@ pub(crate) fn route_wheel_scroll(cursor_px: [f32; 2], delta: MouseScrollDelta, t
         MouseScrollDelta::PixelDelta(p) => (p.y as f32) / 40.0,
     };
     if tree.is_some_and(|tree| crate::inspector_panel::script_input::route_wheel(tree, state, app, cursor_px, lines)) { return; }
+    if tree.is_some_and(|tree| region_at(tree, cursor_px[0], cursor_px[1], &[crate::sorting_group_gizmos::SCROLL]).is_some()) {
+        crate::sorting_group_gizmos::scroll(state, lines);
+        return;
+    }
     let region = tree.and_then(|t| {
         region_at(
             t,

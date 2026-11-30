@@ -281,11 +281,22 @@ fn details(tree: &mut UiTree, parent: UiNodeId, state: &EditorState, app: &App, 
     let mut graph = vec![format!("Reads: {}", list(&pass.reads)), format!("Writes: {}", list(&pass.writes)), format!("Bindings: {}", list(&event.bindings))];
     graph.push(format!("Attachments: {}", [Attachment::Color, Attachment::Depth].into_iter().filter(|&kind| fd.attachment(kind).is_some())
         .map(|kind| if kind == Attachment::Color { "Color0" } else { "Depth" }).collect::<Vec<_>>().join(", ")));
+    let quad_sources: Vec<_> = fd.world_quad_event().into_iter().flat_map(|event| event.quad_sources.iter().enumerate())
+        .filter_map(|(i, span)| {
+            let entity = me_ecs::Entity::try_from_bits(span.entity_bits).filter(|_| span.entity_bits != 0)?;
+            let group = fd.session.as_ref().and_then(|session| session.owning_group(entity));
+            let name = |entity: me_ecs::Entity| app.world.get::<me_scene::SceneName>(entity).map_or_else(|| format!("Entity {}", entity.to_bits()), |name| name.0.clone());
+            let via = group.map_or_else(String::new, |group| format!(" (via {})", name(group)));
+            let (start, end) = span.instances;
+            Some((i, format!("Quad {start}..{end} · {} · {}{via}", span.kind, name(entity)), app.world.get_entity(entity).is_ok()))
+        }).map(|(i, text, live)| (i, wrap_details(&[text], w - 32.0), live && event.entity.is_none())).collect();
     let ping = event.entity.is_some_and(|entity| app.world.get_entity(entity).is_ok());
     let cards = [("Card_FdEventSummary", "Event & Timing", summary.as_slice(), false), ("Card_FdSourceSummary", "Geometry / Batch Source", event.source.as_slice(), ping),
         ("Card_FdPipelineState", "Pipeline State", pipeline.as_slice(), false), ("Card_FdGraphBindings", "Bindings & RenderGraph", graph.as_slice(), false)];
     let cards = cards.map(|(id, title, lines, ping)| (id, title, wrap_details(lines, w - 32.0), ping));
-    let max = (cards.iter().map(|(_, _, lines, ping)| 32.0 + lines.len() as f32 * 17.0 + if *ping { 22.0 } else { 0.0 }).sum::<f32>() + 8.0 - (h - 28.0)).max(0.0);
+    let quad_height = if quad_sources.is_empty() { 0.0 } else { 18.0 + quad_sources.iter().map(|(_, lines, live)|
+        lines.len() as f32 * 17.0 + if *live { 22.0 } else { 0.0 }).sum::<f32>() };
+    let max = (quad_height + cards.iter().map(|(_, _, lines, ping)| 32.0 + lines.len() as f32 * 17.0 + if *ping { 22.0 } else { 0.0 }).sum::<f32>() + 8.0 - (h - 28.0)).max(0.0);
     fd.details_max.set(max);
     let content = node(tree, view, "FdStateCards", UiStyle { absolute_pos: Some([4.0, 4.0 - fd.details_scroll.get().min(max)]), width: Some((w - 8.0).max(1.0)),
         gap: 4.0, ..Default::default() });
@@ -298,6 +309,20 @@ fn details(tree: &mut UiTree, parent: UiNodeId, state: &EditorState, app: &App, 
             caption(tree, r, format!("{id}::Row{i}::Label"), text, pk::TEXT, None, FontKind::Sans);
         }
         if ping { button(tree, card, "Btn_FdPingEntity", "Select Entity in Scene", 134.0, Button::Normal, state); }
+        if id == "Card_FdSourceSummary" && !quad_sources.is_empty() {
+            let heading = bar(tree, card, "Card_FdSourceSummary::QuadHeader", 18.0, pk::CLEAR);
+            caption(tree, heading, "Card_FdSourceSummary::QuadHeader::Label", "Quad Sources", pk::HI, None, FontKind::SansSemibold);
+            for (i, lines, live) in &quad_sources {
+                for (j, line) in lines.iter().enumerate() {
+                    let id = format!("Card_FdSourceSummary::Quad{i}_{j}");
+                    let row = bar(tree, card, &id, 17.0, pk::CLEAR);
+                    caption(tree, row, format!("{id}::Label"), line, pk::TEXT, None, FontKind::Sans);
+                }
+                if *live {
+                    button(tree, card, &format!("Btn_FdPingQuad_{i}"), "Select Entity in Scene", 134.0, Button::Normal, state);
+                }
+            }
+        }
     }
 }
 

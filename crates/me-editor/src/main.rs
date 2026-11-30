@@ -79,6 +79,7 @@ mod physics_2d;
 mod profiler_panel;
 mod project_panel;
 mod rect_tool;
+mod sorting_group_gizmos;
 mod rect_tool_layout;
 mod rect_tool_projection;
 mod scene_camera;

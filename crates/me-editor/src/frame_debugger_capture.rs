@@ -3,23 +3,41 @@ use me_ecs::Entity;
 use me_gpu::{GpuDevice, wgpu};
 use me_render::frame_debugger::{self as shared, AttachmentLoad, AttachmentMeta, DepthMapping, EventSourceSummary, FrameCaptureInput,
     FrameCaptureReport, FrameDebugChannel, FrameDebugEvent, FrozenFrameSession, GpuTimingMode, InspectAttachmentKind, TimestampUnavailable};
-use me_render::{EditorOverlayRenderer, SceneRenderer};
+use me_render::{EditorOverlayRenderer, SceneRenderer, World2dOrder, World2dSortStep, World2dStepKind};
+use std::collections::HashMap;
 
 struct EditorCapture {
     session: FrozenFrameSession,
     report: Report,
+    owning_groups: HashMap<Entity, Entity>,
+}
+
+fn source_owner(path: &[World2dSortStep]) -> Option<(Entity, Entity)> {
+    let owner = path.iter().rev().find(|step| step.step_kind == World2dStepKind::Group)?;
+    Some((Entity::try_from_bits(path.last()?.entity_bits)?, Entity::try_from_bits(owner.entity_bits)?))
 }
 
 pub(super) fn capture(input: FrameCaptureInput<'_>) -> Result<Box<dyn FrozenCapture>, String> {
+    let scene = input.scene;
+    let mut owning_groups = HashMap::new();
+    let mut add = |order: &World2dOrder| {
+        if let Some((leaf, owner)) = source_owner(order.path().as_slice()) {
+            owning_groups.insert(leaf, owner);
+        }
+    };
+    for sprite in &scene.sprites { add(&sprite.order()); }
+    for layer in &scene.tilemaps.layers { add(&layer.order()); }
+    for particle in scene.particle_draws_2d.draws() { add(&particle.order); }
     let renderer = &mut *input.renderer;
     let session = FrozenFrameSession::capture(FrameCaptureInput { renderer, ..input })?;
     let report = editor_report(session.report(), renderer);
-    Ok(Box::new(EditorCapture { session, report }))
+    Ok(Box::new(EditorCapture { session, report, owning_groups }))
 }
 
 impl FrozenCapture for EditorCapture {
     fn report(&self) -> &Report { &self.report }
     fn shared_report(&self) -> Option<&FrameCaptureReport> { Some(self.session.report()) }
+    fn owning_group(&self, entity: Entity) -> Option<Entity> { self.owning_groups.get(&entity).copied() }
     fn resources_valid(&self, renderer: &SceneRenderer) -> bool { self.session.resources_valid(renderer) }
 
     fn replay(&mut self, gpu: &GpuDevice, renderer: &mut SceneRenderer, overlay: &mut EditorOverlayRenderer,
@@ -115,4 +133,19 @@ fn editor_event(event: &FrameDebugEvent, report: &FrameCaptureReport, renderer: 
             format!("Depth compare: {} · Write: {}", state.depth_compare.as_deref().unwrap_or("—"), state.depth_write),
             format!("Cull: {} · Topology: {}", state.cull_mode.as_deref().unwrap_or("None"), state.topology.as_deref().unwrap_or("—"))],
     }
+}
+
+#[test]
+fn sorting_group_capture_keeps_leaf_and_reports_nearest_captured_owner() {
+    let mut world = me_ecs::World::new();
+    let outer = world.spawn_empty().id();
+    let owning = world.spawn_empty().id();
+    let leaf = world.spawn_empty().id();
+    let step = |entity: Entity, step_kind| World2dSortStep { key: (0, 0, 0, entity.index_u32()), entity_bits: entity.to_bits(), step_kind };
+    let outer_step = step(outer, World2dStepKind::Group);
+    let owner_step = step(owning, World2dStepKind::Group);
+    let leaf_step = step(leaf, World2dStepKind::Sprite);
+    assert_eq!(source_owner(&[outer_step, owner_step, leaf_step]), Some((leaf, owning)));
+    assert_eq!(source_owner(&[owner_step, step(owning, World2dStepKind::Sprite)]), Some((owning, owning)));
+    assert_eq!(source_owner(&[leaf_step]), None);
 }

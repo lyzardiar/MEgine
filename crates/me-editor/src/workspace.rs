@@ -74,15 +74,16 @@ pub fn build_editor_ui_tree(
     let work_w = (width - act_offset).max(320.0);
     tree.add_child(root, body);
 
-    let status = build_status_bar(&mut tree, app, state, width);
-    tree.add_child(root, status);
-
+    state.sorting_scene.status.borrow_mut().take();
+    crate::sorting_group_gizmos::clear_view(state);
     state.lighting_game_tooltip.set(None);
     build_dock_area(&mut tree, body, app, state, [act_offset, TITLE_H], work_w, body_h);
 
     if !state.dock.floating.is_empty() {
         attach_floating_windows(&mut tree, root, app, state, width, height);
     }
+    let status = build_status_bar(&mut tree, app, state, width);
+    tree.add_child(root, status);
     if state.dock_drag.is_some() {
         attach_dock_drag_overlay(&mut tree, root, state);
     }
@@ -447,7 +448,7 @@ fn build_status_bar(tree: &mut UiTree, app: &App, state: &EditorState, w: f32) -
     }
     tree.add_child(bar, prob);
 
-    let brush_status = crate::script_debug_ui::status_hover(state, w).or_else(|| state.tile_brush.status(app, state));
+    let brush_status = crate::script_debug_ui::status_hover(state, w).or_else(|| state.sorting_scene.status.borrow().clone()).or_else(|| state.tile_brush.status(app, state));
     let msg = kit::text_grow(tree, "StatusMsg", brush_status.as_deref().unwrap_or(&state.status_message), 11.5, pk::TEXT, FontKind::Sans);
     tree.add_child(bar, msg);
 
