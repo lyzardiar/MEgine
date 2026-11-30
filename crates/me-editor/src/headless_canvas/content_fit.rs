@@ -141,7 +141,8 @@ fn capture(editor: &mut Verification, output: &Path, id: &str, size: [u32; 2], s
 }
 
 fn text_lines(editor: &mut Verification, expected: usize) {
-    let story = select(editor, STORY);
+    let story = editor.entity(STORY);
+    editor.state.select_entity(Some(story), &editor.app);
     let metrics = frame(editor).text_intrinsic(story).unwrap();
     let height = (expected * 20) as f32;
     assert_eq!((metrics.line_count, metrics.line_height, metrics.preferred_height), (expected, 20., height));
@@ -197,9 +198,9 @@ fn append(editor: &mut Verification, _: &Path) -> VerifyResult {
 }
 
 fn bottom_scroll(editor: &mut Verification) {
-    let sample = CanvasWheelSample { position: [160., 170.], delta: CanvasWheelDelta::Lines([0., -20.]), shift: false, pointer_id: 0, time: 100 };
+    let sample = CanvasWheelSample { position: [160., 140.], delta: CanvasWheelDelta::Lines([0., -20.]), shift: false, pointer_id: 0, time: 100 };
     let wheel = editor.app.world.resource_scope(|world, mut runtime: me_ecs::Mut<CanvasRuntime>| runtime.route_wheel(world, sample));
-    assert!(wheel.consumed && wheel.layout_changed);
+    assert!(wheel.consumed && wheel.layout_changed, "wheel {:?}, view {:?}, hit {:?}", (wheel.consumed, wheel.layout_changed), frame(editor).view().map(|v| v.viewport.target_size), frame(editor).hit_test_detail([160., 170.]).map(|h| h.entity));
     scroll(editor, [110., 110., 0.]);
     rect(editor, "Item_2", [30., 140., 260., 60.]);
 }

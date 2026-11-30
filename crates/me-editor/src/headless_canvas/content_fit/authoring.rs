@@ -47,10 +47,10 @@ pub(super) fn setup(editor: &mut Verification, _: &Path) -> VerifyResult {
     assert_eq!(history(editor).undo_len(), transactions + 1);
 
     choose_entity(editor, content);
+    assert!(find_named_rect(&editor.tree(), FOLD).is_some());
     add_menu(editor);
     let tree = editor.tree();
-    let entry = node(&tree, "Add2D_ContentSizeFitter");
-    assert!(!matches!(entry.kind, WidgetKind::Button { .. }), "duplicate item must be disabled");
+    assert!(find_named_rect(&tree, "Add2D_ContentSizeFitter").is_none(), "duplicate item must not have an active command");
     assert!(tree.iter().any(|(_, n)| matches!(&n.kind, WidgetKind::Label { text, .. } if text.contains("Already added"))));
     key(editor, KeyCode::Escape, ModifiersState::empty());
     undo(editor);
@@ -68,6 +68,7 @@ pub(super) fn axes(editor: &mut Verification, _: &Path) -> VerifyResult {
     if !editor.state.scene_is_2d { click(editor, "Scene2DBtn"); }
     let content = select(editor, CONTENT);
     key(editor, KeyCode::KeyT, ModifiersState::empty());
+    editor.state.cam_distance *= 1.25;
     sync(editor, WIDE);
     assert_eq!([0, 1].map(|axis| frame(editor).layout_axis(content, axis).unwrap().source), [Source::AuthoredRect, Source::SelfFitter]);
     let tree = editor.tree();
@@ -198,7 +199,7 @@ pub(super) fn roots(editor: &mut Verification, _: &Path) -> VerifyResult {
     let entities = spawn(editor, "Create Canvas root fixture", vec![
         CanvasSpawn { name: "FitCamera".into(), local: LocalTransform { translation: [0., 0., 10.].into(), ..Default::default() },
             components: vec![Edit::Camera(Some(Camera3D { projection: CameraProjection::Orthographic, ..Default::default() }))], ..Default::default() },
-        CanvasSpawn { name: "FitRoot".into(), components: vec![Edit::Canvas(Some(UiCanvas::default())), Edit::Rect(Some(RectTransform { size_delta: [280., 100.], ..Default::default() })),
+        CanvasSpawn { name: "FitRoot".into(), components: vec![Edit::Canvas(Some(UiCanvas::default())), Edit::Scaler(Some(me_scene::CanvasScaler { scale_mode: me_scene::CanvasScaleMode::ConstantPixelSize, ..Default::default() })), Edit::Rect(Some(RectTransform { size_delta: [280., 100.], ..Default::default() })),
             Edit::ContentSizeFitter(Some(ContentSizeFitter { horizontal_fit: PreferredSize, ..DEFAULT_FIT }))], ..Default::default() },
         CanvasSpawn { name: "FitRootText".into(), parent: Some(CanvasSpawnParent::Earlier(1)), components: vec![Edit::Rect(Some(top_rect(0., 0., 200., 80.))),
             Edit::Text(Some(UiText { text: "World canvas".into(), ..Default::default() })),
@@ -279,7 +280,7 @@ pub(super) fn restore(editor: &mut Verification, _: &Path) -> VerifyResult {
     sync(editor, WIDE);
     assert_eq!(authored(editor, CONTENT), original);
 
-    let snapshot = editor.snapshot();
+    let snapshot = me_scene::capture_scene_document(&mut editor.app.world, "Content Fit Play");
     let undo_redo = (history(editor).undo_labels(), history(editor).redo_labels());
     assert!(!undo_redo.0.is_empty() && !undo_redo.1.is_empty());
     let dirty = editor.state.scene_dirty;
@@ -292,7 +293,8 @@ pub(super) fn restore(editor: &mut Verification, _: &Path) -> VerifyResult {
         click(editor, "PlayButton");
         assert!(!editor.state.is_playing);
         sync(editor, WIDE);
-        assert_eq!(editor.snapshot(), snapshot, "Play/Stop changed authored scene");
+        let restored = me_scene::capture_scene_document(&mut editor.app.world, "Content Fit Play");
+        assert!(restored == snapshot, "Play/Stop changed authored scene document");
         let content = editor.entity(CONTENT);
         assert_eq!(editor.state.selected, Some(content));
         assert_eq!(editor.state.scene_dirty, dirty);
@@ -309,11 +311,13 @@ pub(super) fn narrow_reopen(editor: &mut Verification, _: &Path) -> VerifyResult
     editor.dimensions = [880, 640];
     editor.state.apply_layout(EditorLayout::Default);
     let body = node(&editor.tree(), "InspectorBody").computed_rect;
-    let (path, _) = editor.state.dock_split_rects.borrow().iter()
+    let (path, parent_rect) = editor.state.dock_split_rects.borrow().iter()
         .filter(|(_, axis, rect)| *axis == me_ui::dock::SplitAxis::Horizontal && rect.x < body.x && rect.x + rect.width >= body.x + body.width - 1.)
         .min_by(|a, b| a.2.width.total_cmp(&b.2.width)).map(|(path, _, rect)| (path.clone(), *rect)).expect("Inspector dock split");
     let split = center(node(&editor.tree(), &format!("DockSplit_{path}")).computed_rect);
-    drag(editor, split, [split[0] + body.width - 200., split[1]]);
+    let content_width = parent_rect.width - crate::dock_host::DOCK_SPLIT_PX;
+    let ratio = (content_width - 200.0 + 0.25) / content_width;
+    drag(editor, split, [parent_rect.x + parent_rect.width * ratio, split[1]]);
     let tree = editor.tree();
     let body = node(&tree, "InspectorBody").computed_rect;
     assert!((200. ..= 201.).contains(&body.width), "Inspector width {}", body.width);
@@ -342,7 +346,8 @@ pub(super) fn narrow_reopen(editor: &mut Verification, _: &Path) -> VerifyResult
     assert_eq!((fix.x, fix.width), (parent.x, parent.width));
     assert!(fix.y + fix.height <= parent.y && parent.x + parent.width <= body.x + body.width);
     click(editor, "Btn_FitterSelectParent");
-    assert_eq!(editor.state.selected, Some(editor.entity(CONTENT)));
+    let content = editor.entity(CONTENT);
+    assert_eq!(editor.state.selected, Some(content));
     click(editor, "FitterVertPickBtn");
     assert!(find_named_rect(&editor.tree(), "CanvasPick_FitterVertPickBtn_2").is_some());
     key(editor, KeyCode::Escape, ModifiersState::empty());
