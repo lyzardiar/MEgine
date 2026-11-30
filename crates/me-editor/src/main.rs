@@ -8,6 +8,8 @@ mod asset_db;
 mod asset_import;
 mod canvas_binding_ui;
 mod canvas_color;
+mod canvas_layout_actions;
+mod canvas_layout_ui;
 mod canvas_menus;
 mod canvas_ops;
 mod canvas_preview;

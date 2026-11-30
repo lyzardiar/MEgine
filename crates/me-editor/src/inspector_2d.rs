@@ -28,27 +28,9 @@ pub(crate) fn build(tree: &mut UiTree, app: &App, state: &EditorState, parent: U
                 label(tree, body, "RectNoCanvas", "UI element has no parent Canvas", pk::WARN);
                 action(tree, state, body, "FixOrphanUiBtn", "Move Under Canvas");
             }
-            anchor_preset_button(tree, state, body, rect);
-            for axis in 0..2 {
-                let fields = tree.spawn(["RectHorizontalFields", "RectVerticalFields"][axis], WidgetKind::Panel, UiStyle { gap: 5.0, flex_shrink: 0.0, ..Default::default() });
-                tree.add_child(body, fields);
-                let stretch = rect.anchor_max[axis] > rect.anchor_min[axis];
-                let position = rect.anchored_position[axis];
-                let size = rect.size_delta[axis];
-                let pivot = rect.pivot[axis];
-                if stretch {
-                    let low = position - pivot * size;
-                    let high = -position - (1.0 - pivot) * size;
-                    number(tree, state, fields, ["RectLeft", "RectBottom"][axis], ["Left", "Bottom"][axis], low);
-                    number(tree, state, fields, ["RectRight", "RectTop"][axis], ["Right", "Top"][axis], high);
-                } else {
-                    number(tree, state, fields, ["RectPosX", "RectPosY"][axis], ["Pos X", "Pos Y"][axis], position);
-                    number(tree, state, fields, ["RectWidth", "RectHeight"][axis], ["Width", "Height"][axis], size);
-                }
+            if !crate::canvas_layout_ui::build_driven_rect(tree, app, state, body, entity, *rect) {
+                build_authored_rect(tree, state, body, rect);
             }
-            pair(tree, state, body, ["AnchorMinX", "AnchorMinY"], "Anchor Min", rect.anchor_min);
-            pair(tree, state, body, ["AnchorMaxX", "AnchorMaxY"], "Anchor Max", rect.anchor_max);
-            pair(tree, state, body, ["PivotX", "PivotY"], "Pivot", rect.pivot);
             let continuous = rect.rotation_degrees.rem_euclid(90.0) != 0.0 && canvas_ancestor(world, entity).and_then(|root| world.get::<UiCanvas>(root))
                 .is_some_and(|canvas| canvas.pixel_perfect && canvas.render_mode != me_scene::CanvasRenderMode::WorldSpace);
             crate::canvas_binding_ui::rotation(tree, state, body, *rect, continuous);
@@ -56,6 +38,7 @@ pub(crate) fn build(tree: &mut UiTree, app: &App, state: &EditorState, parent: U
     } else if let Some(root) = canvas_ancestor(world, entity) && root != entity && world.get::<RectTransform>(entity).is_none() {
         label(tree, parent, "CanvasPassThrough::label", "Pass-through UI container", pk::MUTED);
     }
+    crate::canvas_layout_ui::build(tree, app, state, parent, entity);
     if let Some(sprite) = world.get::<SpriteRenderer>(entity)
         && let Some(body) = section(tree, state, parent, FOLDS[1], "Sprite Renderer", ic::IMAGE, pk::IC_IMAGE)
     {
@@ -154,6 +137,30 @@ pub(crate) fn build(tree: &mut UiTree, app: &App, state: &EditorState, parent: U
             ButtonClickBinding::None => {}
         }
     }
+}
+
+fn build_authored_rect(tree: &mut UiTree, state: &EditorState, body: UiNodeId, rect: &RectTransform) {
+    anchor_preset_button(tree, state, body, rect);
+    for axis in 0..2 {
+        let fields = tree.spawn(["RectHorizontalFields", "RectVerticalFields"][axis], WidgetKind::Panel, UiStyle { gap: 5.0, flex_shrink: 0.0, ..Default::default() });
+        tree.add_child(body, fields);
+        let stretch = rect.anchor_max[axis] > rect.anchor_min[axis];
+        let position = rect.anchored_position[axis];
+        let size = rect.size_delta[axis];
+        let pivot = rect.pivot[axis];
+        if stretch {
+            let low = position - pivot * size;
+            let high = -position - (1.0 - pivot) * size;
+            number(tree, state, fields, ["RectLeft", "RectBottom"][axis], ["Left", "Bottom"][axis], low);
+            number(tree, state, fields, ["RectRight", "RectTop"][axis], ["Right", "Top"][axis], high);
+        } else {
+            number(tree, state, fields, ["RectPosX", "RectPosY"][axis], ["Pos X", "Pos Y"][axis], position);
+            number(tree, state, fields, ["RectWidth", "RectHeight"][axis], ["Width", "Height"][axis], size);
+        }
+    }
+    pair(tree, state, body, ["AnchorMinX", "AnchorMinY"], "Anchor Min", rect.anchor_min);
+    pair(tree, state, body, ["AnchorMaxX", "AnchorMaxY"], "Anchor Max", rect.anchor_max);
+    pair(tree, state, body, ["PivotX", "PivotY"], "Pivot", rect.pivot);
 }
 
 fn anchor_preset_button(tree: &mut UiTree, state: &EditorState, parent: UiNodeId, rect: &RectTransform) {
@@ -412,13 +419,22 @@ pub(crate) fn field(tree: &mut UiTree, state: &EditorState, parent: UiNodeId, id
     row
 }
 
-fn field_in_row(tree: &mut UiTree, state: &EditorState, row: UiNodeId, field: &str, value: &str, height: f32) {
+pub(crate) fn field_in_row(tree: &mut UiTree, state: &EditorState, row: UiNodeId, field: &str, value: &str, height: f32) {
+    field_in_row_with_prefix(tree, state, row, field, value, height, None);
+}
+
+pub(crate) fn field_in_row_with_prefix(tree: &mut UiTree, state: &EditorState, row: UiNodeId, field: &str, value: &str, height: f32, prefix: Option<&str>) {
     let id = format!("CanvasEdit_{field}");
     let button = field_box(tree, &id, state.hovered == id);
     let style = UiStyle { height: Some(height), ..tree.get(button).unwrap().style };
+    let style = if let Some(prefix) = prefix {
+        let marker = kit::text(tree, format!("{id}::axis"), prefix, 10.5, pk::IC_CANVAS, FontKind::Sans, Some(9.0));
+        tree.add_child(button, marker);
+        UiStyle { width: Some(78.0), flex_shrink: 0.0, gap: 3.0, ..style }
+    } else { style };
     tree.set_style(button, style);
     let node = if state.focused_input == FocusedInput::InspectorCanvas && state.numeric_field.as_deref() == Some(field) {
-        let invalid = field == "RectRotZ" && state.numeric_draft.trim().parse::<f32>().ok().is_none_or(|angle| !angle.is_finite());
+        let invalid = (field == "RectRotZ" || field.starts_with("Layout")) && !crate::canvas_layout_actions::valid_number(field, &state.numeric_draft);
         tree.set_style(button, UiStyle { border_color: if invalid { pk::ERR } else { pk::PINK }, ..style });
         tree.spawn(format!("{id}::draft"), WidgetKind::TextInput {
             value: state.numeric_draft.clone(), placeholder: String::new(), focused: true, ime_preedit: state.ime_preedit.clone(),
