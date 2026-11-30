@@ -1,6 +1,7 @@
 //! Shared Canvas and Sprite creation menus for the native editor.
 
 use crate::menu_engine::{MenuEntry, item, item_ex, submenu};
+use crate::canvas_layout_actions::content_fit as fit;
 use me_app::App;
 use me_ecs::Entity;
 use me_scene::{RectTransform, UiCanvas};
@@ -15,7 +16,7 @@ pub(crate) fn sprite_menu(playing: bool) -> MenuEntry {
     submenu("go-2d", Some(ic::IMAGE), "2D Object", entries)
 }
 
-pub(crate) fn ui_menu() -> MenuEntry {
+pub(crate) fn ui_menu(playing: bool) -> MenuEntry {
     submenu("go-ui", Some(ic::LAYOUT_GRID), "UI", vec![
         item("CreateUiCanvasBtn", Some(ic::LAYOUT_GRID), "Canvas", ""),
         item("CreateUiPanelBtn", Some(ic::SQUARE), "Panel", ""),
@@ -23,6 +24,7 @@ pub(crate) fn ui_menu() -> MenuEntry {
         item("CreateUiTextBtn", Some(ic::FILE_TEXT), "Text", ""),
         item("CreateUiButtonBtn", Some(ic::MOUSE_POINTER_2), "Button", ""),
         item("Menu_CreateUiScrollView", Some(ic::LAYOUT_GRID), "Scroll View", ""),
+        item_ex(fit::CREATE, Some(ic::MAXIMIZE_2), "Auto-Fit Scroll View", if playing { "Read-only while playing" } else { "" }, !playing, false),
         item("Menu_CreateUiInputField", Some(ic::FILE_TEXT), "Input Field", ""),
         MenuEntry::Separator,
         item("CreateUiHBoxBtn", Some(ic::LAYOUT_GRID), "Horizontal Group", ""),
@@ -40,12 +42,13 @@ pub(crate) fn camera_menu() -> MenuEntry {
 
 pub(crate) fn scene_create_entries(playing: bool, is_2d: bool) -> Vec<MenuEntry> {
     let mut entries = crate::context_menus::create_3d_object_entries();
-    entries.extend([MenuEntry::Separator, sprite_menu(playing), camera_menu(), ui_menu()]);
+    entries.extend([MenuEntry::Separator, sprite_menu(playing), camera_menu(), ui_menu(playing)]);
     if is_2d { entries.push(submenu("scene-create-light", Some(ic::SUN), "Light", crate::context_menus::create_light_entries())); }
     entries
 }
 
 pub(crate) fn component_entries(app: &App, entity: Option<Entity>, enabled: bool) -> [MenuEntry; 3] {
+    let fitter_reason = fit::add_reason(&app.world, entity);
     let has_rect = enabled && entity.is_some_and(|e| app.world.get::<RectTransform>(e).is_some());
     let navigation = entity.is_some_and(|e| app.world.get::<me_scene::UiNavigation>(e).is_some());
     let canvas_root = entity.is_some_and(|e| app.world.get::<UiCanvas>(e).is_some());
@@ -74,6 +77,8 @@ pub(crate) fn component_entries(app: &App, entity: Option<Entity>, enabled: bool
             item_ex("Add2D_LayoutGrid", Some(ic::LAYOUT_GRID), "Grid Layout Group", "", has_rect, false),
             item_ex("Add2D_LayoutElement", Some(ic::LAYOUT_GRID), "Layout Element",
                 if canvas_root { "Canvas root is not arranged by a parent group" } else { "" }, has_rect && !canvas_root, false),
+            item_ex(fit::ADD, Some(ic::MAXIMIZE_2), "Content Size Fitter", if !enabled && entity.is_some() && fitter_reason.is_empty() { "Read-only while playing" } else { fitter_reason },
+                enabled && fitter_reason.is_empty(), false),
         ]),
     ]
 }

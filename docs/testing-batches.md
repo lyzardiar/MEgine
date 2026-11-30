@@ -3024,3 +3024,11 @@ npm run check:asset-meta
 | Alt+Tab 与编辑器搜索框到 Game 输入框的焦点交接 | 应用失焦事件注入和跨面板交接验证。真实切窗和桌面视觉走查待测。 |
 
 状态为已提交、固定候选后台验收通过。原生外设、系统输入法、真实窗口焦点和界面走查保留在批次验收队列。
+
+### Canvas Content Size Fitter 编辑器（subtask_4da3d32b）
+
+- 变更范围包括 `crates/me-editor/src/canvas_{content_fit_ui,layout_ui,layout_actions,menus,ops,binding_ui,clip_gizmos}.rs`、布局子模块、ScrollRect 与 UiText 检视器和 `rect_tool{,_layout}.rs`。风险集中在拉伸锚点和滚动中的 Bake、混合逐轴锁定、200 px 控件命中和 Play 改动拦截。
+- FIT_FIXTURE 使用生产入口 `EditorInputController`，或直接调用 `inspector_2d_actions::handle_command` 与 `EditorState::canvas_control_menu`。添加与创建为 `Add2D_ContentSizeFitter`、`Menu_CreateUiAutoScrollView`、`Btn_ScrollSetupAutoContent`、`Btn_TextAddFitter`。选择模式为 `FitterHorizPickBtn` / `FitterVertPickBtn` 及 `CanvasPick_<picker>_0/1/2`。组件动作是 `FitterEnableToggle`、`CompMenu_ContentSizeFitter`、`FitterMenu_Reset`、`FitterMenu_Bake`、`FitterMenu_Remove`。诊断动作是 `Btn_FitterSetUnconstrained`、`Btn_FitterSelectParent`、`Btn_FitterSelectCycleChild`、`Btn_FitterFixChildAnchor`、`Btn_FitterSelectCycleParent`、`Btn_FitterUseFixedAnchor`、`Btn_FitterDisable`。同一动作出现多次时，第二项起带 `_1`、`_2` 后缀。
+- `cargo check --locked --message-format=short -p me-editor` 通过。使用 `cargo test --locked -q -p me-editor <filter>` 执行 `canvas_content_fit`、`canvas_layout_editor`、`canvas_control_editor` 和 `scene_layout_`，分别通过 8、4、4、6 项，合计 22 项通过、0 项失败。`python scripts/check-arch.py` 检查 22 个 crate，0 错误，13 条既有行数提示。
+- 求解器 `e5ae6fe`、本编辑器变更、夹具 `adecd2d` 与夹具修正 `d55910d` 组合后，使用 `me-editor --nographics --verify-canvas-content-fit tmp/docs-artifacts/subtask-4da3d32b/editor-final`，F1～F11 全部通过。夹具修正对齐禁用菜单、Scene 缩放、滚轮命中、屏幕根 Scaler、200 px 分栏与 Play/Stop 的场景文档比较。临时输出随工作树清理。
+- 待批次执行独立 Player 事件脚本、旧 Canvas 完整回归和原生视觉走查。

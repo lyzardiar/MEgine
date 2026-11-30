@@ -189,6 +189,11 @@ impl CanvasFrame {
     pub fn diagnostics(&self) -> &[CanvasDiagnostic] { &self.diagnostics }
     /// Per-axis logical layout values for this frame. X is 0 and Y is 1.
     pub fn layout_axis(&self, entity: Entity, axis: usize) -> Option<CanvasLayoutAxis> { self.auto_layout.axes.get(&entity)?.get(axis).copied() }
+    /// Pass 2/4 placement in parent-local coordinates, before ScrollRect translation.
+    pub fn unscrolled_layout_rect(&self, entity: Entity) -> Option<CanvasRect> {
+        self.node(entity)?;
+        self.auto_layout.placements.get(&entity).copied()
+    }
     /// Natural width and line metrics after horizontal arrangement, before element overrides.
     pub fn text_intrinsic(&self, entity: Entity) -> Option<CanvasTextIntrinsic> { self.auto_layout.text.get(&entity).copied() }
     pub fn content_fit_issues(&self) -> &[ContentFitIssue] { &self.auto_layout.issues }

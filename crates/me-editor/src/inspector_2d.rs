@@ -39,6 +39,7 @@ pub(crate) fn build(tree: &mut UiTree, app: &App, state: &EditorState, parent: U
                 .is_some_and(|canvas| canvas.pixel_perfect && canvas.render_mode != me_scene::CanvasRenderMode::WorldSpace);
             crate::canvas_binding_ui::rotation(tree, state, body, *rect, continuous);
         }
+        crate::canvas_layout_ui::content_fit::diagnostics(tree, app, state, body, entity, true);
     } else if let Some(root) = canvas_ancestor(world, entity) && root != entity && world.get::<RectTransform>(entity).is_none() {
         label(tree, parent, "CanvasPassThrough::label", "Pass-through UI container", pk::MUTED);
     }
@@ -117,6 +118,7 @@ pub(crate) fn build(tree: &mut UiTree, app: &App, state: &EditorState, parent: U
         picker(tree, state, body, "UiAlignVPickBtn", "Vertical", &format!("{:?}", value.v_align));
         checkbox_row(tree, body, "UiTextWrapToggle", "Word Wrap", value.wrap);
         checkbox_row(tree, body, "UiTextRaycastToggle", "Raycast Target", value.raycast_target);
+        crate::canvas_layout_ui::content_fit::text_intrinsic(tree, app, state, body, entity, value);
     }
     if let Some(button) = world.get::<UiButton>(entity)
         && let Some(body) = section(tree, state, parent, FOLDS[6], "UI Button", ic::MOUSE_POINTER_2, pk::PINK)
@@ -155,28 +157,32 @@ pub(crate) fn build(tree: &mut UiTree, app: &App, state: &EditorState, parent: U
 fn build_authored_rect(tree: &mut UiTree, state: &EditorState, body: UiNodeId, rect: &RectTransform) {
     anchor_preset_button(tree, state, body, rect);
     for axis in 0..2 {
-        let fields = tree.spawn(["RectHorizontalFields", "RectVerticalFields"][axis], WidgetKind::Panel, UiStyle { gap: 5.0, flex_shrink: 0.0, ..Default::default() });
-        tree.add_child(body, fields);
-        let stretch = rect.anchor_max[axis] > rect.anchor_min[axis];
-        let position = rect.anchored_position[axis];
-        let size = rect.size_delta[axis];
-        let pivot = rect.pivot[axis];
-        if stretch {
-            let low = position - pivot * size;
-            let high = -position - (1.0 - pivot) * size;
-            number(tree, state, fields, ["RectLeft", "RectBottom"][axis], ["Left", "Bottom"][axis], low);
-            number(tree, state, fields, ["RectRight", "RectTop"][axis], ["Right", "Top"][axis], high);
-        } else {
-            number(tree, state, fields, ["RectPosX", "RectPosY"][axis], ["Pos X", "Pos Y"][axis], position);
-            number(tree, state, fields, ["RectWidth", "RectHeight"][axis], ["Width", "Height"][axis], size);
-        }
+        authored_axis(tree, state, body, rect, axis);
     }
     pair(tree, state, body, ["AnchorMinX", "AnchorMinY"], "Anchor Min", rect.anchor_min);
     pair(tree, state, body, ["AnchorMaxX", "AnchorMaxY"], "Anchor Max", rect.anchor_max);
     pair(tree, state, body, ["PivotX", "PivotY"], "Pivot", rect.pivot);
 }
 
-fn anchor_preset_button(tree: &mut UiTree, state: &EditorState, parent: UiNodeId, rect: &RectTransform) {
+pub(crate) fn authored_axis(tree: &mut UiTree, state: &EditorState, body: UiNodeId, rect: &RectTransform, axis: usize) {
+    let fields = tree.spawn(["RectHorizontalFields", "RectVerticalFields"][axis], WidgetKind::Panel, UiStyle { gap: 5.0, flex_shrink: 0.0, ..Default::default() });
+    tree.add_child(body, fields);
+    let stretch = rect.anchor_max[axis] > rect.anchor_min[axis];
+    let position = rect.anchored_position[axis];
+    let size = rect.size_delta[axis];
+    let pivot = rect.pivot[axis];
+    if stretch {
+        let low = position - pivot * size;
+        let high = -position - (1.0 - pivot) * size;
+        number(tree, state, fields, ["RectLeft", "RectBottom"][axis], ["Left", "Bottom"][axis], low);
+        number(tree, state, fields, ["RectRight", "RectTop"][axis], ["Right", "Top"][axis], high);
+    } else {
+        number(tree, state, fields, ["RectPosX", "RectPosY"][axis], ["Pos X", "Pos Y"][axis], position);
+        number(tree, state, fields, ["RectWidth", "RectHeight"][axis], ["Width", "Height"][axis], size);
+    }
+}
+
+pub(crate) fn anchor_preset_button(tree: &mut UiTree, state: &EditorState, parent: UiNodeId, rect: &RectTransform) {
     let id = "RectAnchorPresetBtn";
     let button = tree.spawn(id, WidgetKind::Button { label: String::new(), hovered: false, pressed: false }, UiStyle {
         direction: FlexDir::Row, height: Some(54.0), padding: 7.0, gap: 8.0, align_items: Some(Align::Center), flex_shrink: 0.0,

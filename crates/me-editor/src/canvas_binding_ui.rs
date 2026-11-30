@@ -51,6 +51,7 @@ fn camera_label(world: &World, entity: Entity, id: u64) -> String {
 
 pub(crate) fn build_rect(tree: &mut UiTree, app: &App, state: &EditorState, body: UiNodeId, entity: Entity, canvas: UiCanvas, rect: RectTransform) {
     if canvas.render_mode == Mode::WorldSpace {
+        if crate::canvas_layout_ui::build_driven_rect(tree, app, state, body, entity, rect) { return; }
         pair(tree, state, body, ["RectWidth", "RectHeight"], "World Size", rect.size_delta);
         pair(tree, state, body, ["PivotX", "PivotY"], "World Pivot", rect.pivot);
         if canvas.world_pixels_per_unit > 0.0 {
@@ -59,7 +60,7 @@ pub(crate) fn build_rect(tree: &mut UiTree, app: &App, state: &EditorState, body
         }
     } else {
         let camera = canvas.render_mode == Mode::ScreenSpaceCamera;
-        label(tree, body, "RectDriven", if camera { "Driven by Camera Projection" } else { "Driven by Canvas & Canvas Scaler" }, pk::MUTED);
+        label(tree, body, "RectDriven", if camera { "🖥 Driven by Camera Projection" } else { "🖥 Driven by Canvas & Scaler" }, pk::MUTED);
         if let Some(layout) = app.world.resource::<CanvasRuntime>().frame().layout(entity) {
             let [w, h] = layout.logical_size;
             label(tree, body, "RectReference", &format!("{w:.0} × {h:.0}  ({:.2}×)", layout.scale_factor), pk::HI);
@@ -316,6 +317,8 @@ pub(crate) fn issue_color(reason: CanvasIssue) -> [f32; 4] {
 }
 
 pub(crate) fn badge(world: &World, entity: Entity) -> Option<(String, [f32; 4])> {
+    use me_scene::{ContentFitMode, ContentSizeFitter};
+    use crate::canvas_layout_actions::{content_fit as fit, frame};
     if world.get::<UiCanvas>(entity).is_some() && let Some(reason) = issue(world, entity) {
         let caption = match reason {
             CanvasIssue::CameraRequired | CanvasIssue::NoPresentedSceneCamera => "NoCam",
@@ -329,7 +332,21 @@ pub(crate) fn badge(world: &World, entity: Entity) -> Option<(String, [f32; 4])>
         };
         return Some((caption.into(), issue_color(reason)));
     }
-    if let Some(group) = world.get::<me_scene::UiLayoutGroup>(entity) {
+    let group = world.get::<me_scene::UiLayoutGroup>(entity);
+    if frame(world).is_some_and(|frame| frame.content_fit_issues().iter().any(|&issue| fit::diagnostics_for(issue, entity))) {
+        return Some(("⚠ Fit".into(), pk::WARN));
+    }
+    if let Some(fitter) = world.get::<ContentSizeFitter>(entity).filter(|fitter| fitter.enabled) {
+        let modes = [fitter.horizontal_fit, fitter.vertical_fit].map(|mode| mode != ContentFitMode::Unconstrained);
+        let axes = match modes { [true, true] => "HV", [true, false] => "H", [false, true] => "V", _ => "" };
+        if !axes.is_empty() {
+            let caption = group.filter(|group| group.enabled).map_or_else(|| format!("Fit:{axes}"), |group| {
+                format!("{}·Fit", ["HBox", "VBox", "Grid"][crate::canvas_layout_actions::kind_index(group.kind)])
+            });
+            return Some((caption, pk::IC_CANVAS));
+        }
+    }
+    if let Some(group) = group {
         let name = ["HBox", "VBox", "Grid"][crate::canvas_layout_actions::kind_index(group.kind)];
         let clip = world.get::<me_scene::UiImage>(entity).is_some_and(|image| image.clip_children);
         return Some(if !group.enabled { (format!("{name}·Off"), pk::MUTED) }

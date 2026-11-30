@@ -239,7 +239,8 @@ fn apply_picker(state: &mut EditorState, app: &mut App, entity: Entity, picker: 
     let world = &app.world;
     let edit = match picker {
         "RectAnchorPresetBtn" => {
-            if crate::canvas_layout_actions::driven_parent(app, entity).is_some() { return; }
+            use crate::canvas_layout_actions::{allows_rect_field, driven_parent};
+            if driven_parent(app, entity).is_some() || !allows_rect_field(app, entity, "RectAnchorPresetBtn") { return; }
             let Some(mut rect) = world.get::<RectTransform>(entity).copied() else { return };
             let Some(&(_, min, max)) = index.and_then(|i| ANCHORS.get(i)) else { return };
             rect.anchor_min = min;
@@ -247,7 +248,9 @@ fn apply_picker(state: &mut EditorState, app: &mut App, entity: Entity, picker: 
             if state.canvas_pick_modifiers[0] { rect.pivot = std::array::from_fn(|i| (min[i] + max[i]) * 0.5); }
             if state.canvas_pick_modifiers[1] {
                 rect.anchored_position = [0.0; 2];
-                for axis in 0..2 { if min[axis] != max[axis] { rect.size_delta[axis] = 0.0; } }
+                for (axis, field) in ["RectWidth", "RectHeight"].into_iter().enumerate() {
+                    if min[axis] != max[axis] && allows_rect_field(app, entity, field) { rect.size_delta[axis] = 0.0; }
+                }
             }
             Edit::Rect(Some(rect))
         }

@@ -9,6 +9,9 @@ use me_ui::{UiRect, UiTree, WidgetKind};
 use winit::event::{ElementState, MouseButton};
 use winit::keyboard::{KeyCode, ModifiersState};
 
+#[path = "tests/content_fit.rs"]
+mod content_fit;
+
 struct Editor {
     app: App,
     state: EditorState,
