@@ -51,6 +51,12 @@ Author: MiYu。2026-10-23起执行，规则入口为[AGENTS.md](../AGENTS.md)。
 - 快检 `cargo test --locked -p me-editor frame_debugger_ -- --nocapture` 为 5 通过、0 失败，覆盖三档布局与命中、自动暂停和恢复、附件偏好与重捕、物理像素裁剪、同一 GPU 预览双路贴图。架构和差异检查通过。后台入口在 RX 6800 XT / Vulkan 已走到三档冷态布局、菜单与捕获按钮命中，随后因共享捕获后端未注册退出 1。日志见 `tmp/docs-artifacts/testing-batches/frame-debugger/subtask_5d2093b2/headless.log`。
 - 待集成后按 [UE 验收 §5](designs/frame-debugger-ue.md#5-可复现后台走查步骤与实现后界面验收清单) 运行 `me-editor --nographics --verify-frame-debugger <输出目录>` 与 `--no-gpu-timestamps`，按实际 Pass 地址核验 FD-01～FD-12。关注共享冻结会话接入、非目标实时刷新、浮动层级、128 Pass 无计时尾部和资源重导入。证据写入 `tmp/docs-artifacts/testing-batches/frame-debugger/`。
 
+### Player Frame Debugger CLI（`subtask_0691427c`）
+
+- 范围为 `crates/me-player/src/{args,main,presentation,frame_debug_capture}.rs`。Player 用普通 Presentation 的场景、Canvas 图元和字形调用共享冻结及回放内核，支持 `--frame-debug-capture <目录> [--replay-step <u32>] [--no-gpu-timestamps]`。此子项随 `task_4ace28ed` 合并计数。
+- 本次快检为 `cargo test --locked -p me-player` 1 通过、0 失败，Player 严格 Clippy 和 Release 构建通过。在 RX 6800 XT / Vulkan 上以 `verify-player.py <me-player.exe> <工程根目录> <输出目录>` 验证 Canvas 2D MVP 与内置 3D 的全帧及指定步回放。两组末步相对普通 `--headless-capture` 最大通道差均为 0。无时间戳模式报告的 GPU 耗时均为 `None`，事件及像素一致。越界步 22 返回 1 并打印有效范围 `0..=21`。报告、日志与 PNG 位于 `tmp/docs-artifacts/testing-batches/frame-debugger/subtask_0691427c/`。
+- 待批次验证：在固定集成候选执行双端回放与 Editor 退出恢复。当前 Player 候选硬件计时路径返回 `Hardware`，全部 Pass 的回读值为 `0.0 ms`，待共享计时层复核。其它适配器的合批由实际报告定址。
+
 ## 当前批次 B001
 
 - 计数起点：`f90ccb1ac6fede47ff1b7a4909ecc93babed7d95`之后的新功能／修复任务。
