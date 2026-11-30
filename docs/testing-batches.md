@@ -462,6 +462,29 @@ python "$proof/../../task_126ce689/verify-atlas.py" --bin $bin --candidate c85a7
 
 沿用 NATIVE-01～04 队列验证实际焦点、跨屏 DPI、窗口／Dock 拖动、物理键鼠及 IME。DX12／FXC 旧 PBR 路径保留在相应后端验证队列。
 
+##### 进阶 Canvas 走查整改（`task_8f695fda`）
+
+按 UE 提交 `7347712` 实现，固定 Release 候选为 `3a77ebe83c27ce112c7e8918abe2bc483d8ac512`。涉及 `crates/me-editor/src/{rect_tool,viewport_tabs,inspector_2d,canvas_binding_ui}.rs` 与 `headless_canvas/{modes,modes_observations}.rs`。此项计入进阶 Canvas 补充，已结算的批次 6 保持 3/3。
+
+| 验收项 | 固定候选实测 |
+| --- | --- |
+| M13／OBS-01 | 5 个根标签全部位于 Scene 内缩 4 px 的安全区且两两无交集。覆盖三根共投影起点、选中 `OuterClip` 时的所属根高亮、所选失效根和撤销。 |
+| M14／OBS-02 | 1024×720、880×640 各测 Default／2 by 3，再叠加 Pixel Perfect，共 8 组。诊断入口点击定位 `CameraCanvas` 并展开警告，Gizmos 点击有效且右边距均为 8 px。另测 Game 逻辑宽 639／640／719／720，确认双状态在 640 至小于 720 px 使用紧凑档。 |
+| M15／OBS-03 | 202 px Inspector 内验证 World 根普通裁剪、根或子节点零尺寸、关闭裁剪、恢复正尺寸、滚动与撤销。提示文案完整且位于组件正文内。 |
+| OBS-04 | 通过点击正式 `Scene2DBtn` 进入 Scene 3D，核对正交到透视变化及 3D 网格启用。抓图采样区域有 3,600 个饱和青色像素。2D 旋转拖动与撤销通过。 |
+
+AMD Radeon RX 6800 XT／Vulkan 的 Editor M1–M15 全通过。Player 在 1280×720、1024×768 的首帧 RGBA 均与 `c85a764` 逐像素一致。两端 Release 构建、差异检查及架构门禁通过。验证产物位于 `tmp/docs-artifacts/task_8f695fda/`，`manifest-3a77ebe.json` 记录固定提交、EXE SHA-256、命令与退出码，`editor-3a77ebe/` 存放截图。从仓库根目录复现，并使用同一候选的源和夹具。
+
+```powershell
+$proof = (Resolve-Path 'tmp/docs-artifacts/task_8f695fda').Path
+cargo build --locked --offline --release -p me-editor -p me-player
+& "$proof/bin-3a77ebe/me-editor.exe" --nographics --verify-canvas-render-modes "$proof/editor-3a77ebe" *> "$proof/editor-3a77ebe.log"
+if ($LASTEXITCODE -ne 0) { throw "Editor Canvas verification failed ($LASTEXITCODE)" }
+python "$proof/verify-player.py" 3a77ebe
+```
+
+Windows 原生 Dock 拖动、物理键鼠、跨屏 DPI 与焦点继续沿用批次 6 的 NATIVE 队列。
+
 ### v2 批次 7 · 原生 Hub 工程管理与启动（`task_d874b949`）
 
 - 实现候选 `9e0cef104c1bb05abfe23456b66d5e16c357cc69`，Windows x64 构建 ID `hub-d874b949-win64-r1`。变更位于 `crates/me-hub/`、`crates/me-project/`、`crates/me-cli/src/`、`crates/me-editor/src/`、`crates/me-player/src/` 及 `crates/me-asset/src/sprite_index.rs`。切片索引与 Editor 资产树接入旧工程平铺挂载。引擎清单由同构建的 `me-hub engine describe` 生成。
