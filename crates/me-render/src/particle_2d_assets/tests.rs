@@ -235,10 +235,10 @@ fn particle_world_segments_keep_paint_order_and_blend_on_manual_srgb_targets() {
     let green = [ordered_quad(&geometry([0.0, 1.0, 0.0, 0.5]), &ParticleSpriteState::Solid).unwrap()];
     let white = [ordered_quad(&geometry([1.0, 1.0, 1.0, 0.5]), &ParticleSpriteState::Solid).unwrap()];
     let draws = [
-        World2dDraw { order: World2dOrder::new(key, entity, World2dDrawKind::Particle), draw: OrderedQuadDraw::Additive(&green) },
-        World2dDraw { order: World2dOrder::new(key, entity, World2dDrawKind::Sprite), draw: OrderedQuadDraw::Stream(&sprite) },
-        World2dDraw { order: World2dOrder::new(key, entity, World2dDrawKind::Tilemap), draw: OrderedQuadDraw::Cached(&tile) },
-        World2dDraw { order: World2dOrder::new(key, entity, World2dDrawKind::Particle), draw: OrderedQuadDraw::Stream(&white) },
+        World2dDraw::new(World2dOrder::new(key, entity, World2dDrawKind::Particle), OrderedQuadDraw::Additive(&green)),
+        World2dDraw::new(World2dOrder::new(key, entity, World2dDrawKind::Sprite), OrderedQuadDraw::Stream(&sprite)),
+        World2dDraw::new(World2dOrder::new(key, entity, World2dDrawKind::Tilemap), OrderedQuadDraw::Cached(&tile)),
+        World2dDraw::new(World2dOrder::new(key, entity, World2dDrawKind::Particle), OrderedQuadDraw::Stream(&white)),
     ];
     let (expected, srgb_stats) = render(&mut renderer, &srgb, &draws);
     let (actual, manual_stats) = render(&mut renderer, &manual, &draws);
@@ -248,7 +248,7 @@ fn particle_world_segments_keep_paint_order_and_blend_on_manual_srgb_targets() {
     assert_pixel(pixel(&actual, 8, 5), [225, 225, 207, 223]);
     assert_eq!(pixel(&actual, 5, 8), [0; 4]);
 
-    let empty = World2dDraw { order: draws[0].order, draw: OrderedQuadDraw::Additive(&[]) };
+    let empty = World2dDraw::new(draws[0].order, OrderedQuadDraw::Additive(&[]));
     assert!(crate::frame_2d::requires_srgb_world(manual.format, &draws));
     assert!(!crate::frame_2d::requires_srgb_world(srgb.format, &draws));
     assert!(!crate::frame_2d::requires_srgb_world(manual.format, &[empty, draws[1], draws[2]]));

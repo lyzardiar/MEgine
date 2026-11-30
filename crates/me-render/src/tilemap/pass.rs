@@ -268,7 +268,9 @@ impl TilemapCache {
                         OrderedQuadDraw::Additive(quads) => Some((quads, QuadBlend::Additive)),
                         OrderedQuadDraw::Cached(_) => None,
                     };
-                    if stream.lit_external.contains(&order.entity_bits()) && let Some(ranges) = lighting.as_deref_mut() && let Some((source, blend)) = source {
+                    if let Some(ranges) = lighting.as_deref_mut() && let Some((source, blend)) = source
+                        && external.light_mode.map_or_else(|| stream.lit_external.contains(&order.entity_bits()), |mode| mode.is_lit())
+                    {
                         let start = quads.len();
                         quads.extend_from_slice(source);
                         let range = start..quads.len();

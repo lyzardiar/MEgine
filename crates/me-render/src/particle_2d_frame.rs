@@ -2,10 +2,10 @@
 
 use crate::particle_2d_assets::{ParticleSpriteError, ParticleSpritePolicy, ParticleSpriteState, append_particle_quads, particle_sprite_reference, resolve_particle_sprite_reference};
 use crate::sprite_assets::{SpriteAssets, SpriteReference};
-use crate::{SceneRenderer, World2dDraw, World2dDrawKind, World2dOrder, world_sort_key};
+use crate::{LightMode2D, SceneRenderer, World2dDraw, World2dDrawKind, World2dOrder, world_sort_key};
 use me_ecs::{Entity, HierarchyOrder, Resource, Res, ResMut};
 use me_gpu::{OrderedQuad, OrderedQuadDraw, OrderedQuadSource, QuadBlend};
-use me_vfx::{ParticleBlendMode, ParticleQuad2D, ParticleRuntime2D, ParticleStats2D};
+use me_vfx::{ParticleBlendMode, ParticleLightMode2D, ParticleQuad2D, ParticleRuntime2D, ParticleStats2D};
 use std::ops::Range;
 use std::path::Path;
 use std::sync::Arc;
@@ -25,6 +25,7 @@ pub struct ExtractedParticleEmitter2D {
     pub order: World2dOrder,
     pub quads: Vec<ParticleQuad2D>,
     pub blend: ParticleBlendMode,
+    pub light_mode: ParticleLightMode2D,
     pub sprite: SpriteReference,
     /// Simulation statistics. The submitted quad count is populated during frame preparation.
     pub stats: ParticleEmitterDrawStats2D,
@@ -51,6 +52,7 @@ pub(crate) fn extract_particles_2d(mut out: ResMut<ExtractedParticles2D>, runtim
             order: World2dOrder::new(key, entity, World2dDrawKind::Particle),
             quads: simulation.quads(emitter.key),
             blend: emitter.config.blend_mode,
+            light_mode: emitter.config.light_mode,
             sprite: particle_sprite_reference(emitter.config),
             stats: ParticleEmitterDrawStats2D { entity, frame: emitter.frame, seed: emitter.actual_seed,
                 stats: emitter.stats, alive_ordinals: simulation.alive_ordinals(emitter.key), quads: 0 },
@@ -65,8 +67,15 @@ pub struct ParticleDrawFrame2D(Option<Arc<ParticleDrawData2D>>);
 #[derive(Default)]
 struct ParticleDrawData2D {
     quads: Vec<OrderedQuad>,
-    groups: Vec<(World2dOrder, Range<usize>, QuadBlend)>,
+    groups: Vec<ParticleDrawGroup2D>,
     stats: Vec<ParticleEmitterDrawStats2D>,
+}
+
+struct ParticleDrawGroup2D {
+    order: World2dOrder,
+    range: Range<usize>,
+    blend: QuadBlend,
+    light_mode: ParticleLightMode2D,
 }
 
 impl ParticleDrawFrame2D {
@@ -85,7 +94,7 @@ impl ParticleDrawFrame2D {
                     let source = OrderedQuadSource { entity_bits: stats.entity.to_bits(), sprite_guid: sprite.sprite_key().map(|key| key.guid),
                         sprite_slice_id: emitter.sprite.slice_id, sprite_sort_key: Some(emitter.order.key) };
                     for quad in &mut data.quads[batch.quad_range.clone()] { *quad = quad.with_debug_source(source); }
-                    data.groups.push((emitter.order, batch.quad_range, batch.blend));
+                    data.groups.push(ParticleDrawGroup2D { order: emitter.order, range: batch.quad_range, blend: batch.blend, light_mode: emitter.light_mode });
                 }
             }
             data.stats.push(stats);
@@ -93,18 +102,24 @@ impl ParticleDrawFrame2D {
         Ok(Self(Some(Arc::new(data))))
     }
 
-    /// Adapt the independent Edit Scene preview to the same render and debugger paths.
+    /// Adapt preview quads with the default unlit particle mode.
     pub fn from_preview(quads: Vec<OrderedQuad>, order: World2dOrder, blend: QuadBlend) -> Self {
+        Self::from_preview_with_light_mode(quads, order, blend, ParticleLightMode2D::default())
+    }
+
+    /// Adapt the independent Edit Scene preview with its authored mode.
+    pub fn from_preview_with_light_mode(quads: Vec<OrderedQuad>, order: World2dOrder, blend: QuadBlend, light_mode: ParticleLightMode2D) -> Self {
         if quads.is_empty() { return Self::default(); }
         let range = 0..quads.len();
-        Self(Some(Arc::new(ParticleDrawData2D { quads, groups: vec![(order, range, blend)], stats: Vec::new() })))
+        Self(Some(Arc::new(ParticleDrawData2D { quads, groups: vec![ParticleDrawGroup2D { order, range, blend, light_mode }], stats: Vec::new() })))
     }
 
     pub fn stats(&self) -> &[ParticleEmitterDrawStats2D] { self.0.as_ref().map_or(&[], |data| data.stats.as_slice()) }
 
     pub fn draws(&self) -> impl Iterator<Item = World2dDraw<'_>> {
-        self.0.iter().flat_map(|data| data.groups.iter().map(|(order, range, blend)| World2dDraw {
-            order: *order, draw: OrderedQuadDraw::stream(&data.quads[range.clone()], *blend),
+        self.0.iter().flat_map(|data| data.groups.iter().map(|group| {
+            let light_mode = match group.light_mode { ParticleLightMode2D::Lit => LightMode2D::Lit, ParticleLightMode2D::Unlit => LightMode2D::Unlit };
+            World2dDraw::new(group.order, OrderedQuadDraw::stream(&data.quads[group.range.clone()], group.blend)).with_light_mode(light_mode)
         }))
     }
 }

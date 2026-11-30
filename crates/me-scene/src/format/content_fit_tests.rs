@@ -12,6 +12,7 @@ fn mscene14_preserves_particles_and_defaults_missing_fitter() {
     let particle = scene.entities[0].particle_system_2d.as_ref().unwrap();
     assert_eq!(particle.shape, me_vfx::ParticleShape::Disk { inner_radius: 0.25, radius: 1.0 });
     assert_eq!(particle.seed, me_vfx::ParticleSeed::Fixed(7));
+    assert_eq!(particle.light_mode, me_vfx::ParticleLightMode2D::Unlit);
     assert_eq!(particle.bursts, [me_vfx::ParticleBurst { time_seconds: 0.0, count: 2 }]);
     assert_eq!(particle.color_gradient.len(), 2);
     assert_eq!(particle.sprite_guid, Some(me_base::AssetGuid::from_bytes([23; 16])));
@@ -19,7 +20,7 @@ fn mscene14_preserves_particles_and_defaults_missing_fitter() {
 
     let migrated = std::env::temp_dir().join(format!("mengine-v14-content-fit-{}.mscene.bin", std::process::id()));
     save_scene_bin(&migrated, &scene).unwrap();
-    assert!(std::fs::read(&migrated).unwrap().starts_with(b"MSCENE16"));
+    assert!(std::fs::read(&migrated).unwrap().starts_with(SCENE_BIN_MAGIC));
     assert_eq!(load_scene_bin(&migrated).unwrap(), scene);
     std::fs::remove_file(migrated).unwrap();
 }
@@ -39,7 +40,7 @@ fn mscene15_preserves_fitter_and_particles_on_migration() {
 
     let migrated = std::env::temp_dir().join(format!("mengine-v15-standard-controls-{}.mscene.bin", std::process::id()));
     save_scene_bin(&migrated, &scene).unwrap();
-    assert!(std::fs::read(&migrated).unwrap().starts_with(b"MSCENE16"));
+    assert!(std::fs::read(&migrated).unwrap().starts_with(SCENE_BIN_MAGIC));
     assert_eq!(load_scene_bin(&migrated).unwrap(), expected);
     std::fs::remove_file(migrated).unwrap();
 
@@ -65,7 +66,7 @@ fn fitter_round_trips_in_ron_binary_prefab_and_edit_snapshot() {
     let binary = std::env::temp_dir().join(format!("{stem}.mscene.bin"));
     save_scene_ron(&text, &snapshot).unwrap();
     save_scene_bin(&binary, &snapshot).unwrap();
-    assert!(std::fs::read(&binary).unwrap().starts_with(b"MSCENE16"));
+    assert!(std::fs::read(&binary).unwrap().starts_with(SCENE_BIN_MAGIC));
     assert_eq!(load_scene_ron(&text).unwrap(), snapshot);
     assert_eq!(load_scene_bin(&binary).unwrap(), snapshot);
     std::fs::remove_file(text).unwrap();

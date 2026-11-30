@@ -26,6 +26,106 @@ fn pixel(rgba: &[u8], width: usize, x: usize, y: usize) -> [u8; 4] {
 }
 
 #[test]
+fn particle_lighting_keeps_tilemap_modes_blends_and_debug_sources_independent() {
+    use crate::{CanvasDraw, FrameDebugCaptureInput, FrameDebugTarget, FrameTarget, Light2D, Light2DKind, LightMode2D, Lighting2DPreview, SortingLayerMask2D};
+    use crate::particle_2d_assets::{ParticleSpritePolicy, ParticleSpriteState, append_particle_quads};
+    use crate::particle_2d_frame::{ExtractedParticles2D, ParticleDrawFrame2D};
+    use me_gpu::OffscreenCaptureTarget;
+    use me_vfx::{ParticleBlendMode, ParticleBurst, ParticleLightMode2D, ParticlePlugin2D, ParticleSystem2D, initialize_particle_simulation_2d};
+    use std::path::Path;
+
+    let gpu = GpuDevice::new_headless(GpuDeviceConfig::default()).expect("headless adapter");
+    let target = OffscreenCaptureTarget::new(&gpu, 64, 64);
+    let mut renderer = SceneRenderer::new(Arc::clone(&gpu), target.format);
+    let tile = tile_ref("particle-lighting");
+    let page = renderer.upload_sprite_page(None, &CookedTexture { width: 1, height: 1, format: CookedTextureFormat::Rgba8Srgb,
+        mips: vec![MipSlice { width: 1, height: 1, offset: 0, byte_len: 4 }], data: RED.to_vec() }).unwrap();
+    renderer.frame_2d.tilemaps.set_sample(&(tile.tile_guid, tile.tile_path.clone()), Some(Arc::new(ReadyTile {
+        tile_path: tile.tile_path.clone(), sampling: SpriteSampling::Source { path: "assets/red.png".into() },
+        texture: SpriteTexture { texture: page.texture, texture_size: [1, 1], rect_px: [0, 0, 1, 1], filter: QuadFilter::Nearest, ..Default::default() },
+        tint: [1.0; 4], gpu: TileGpuBinding { slot: page.texture, binding_page: renderer.frame_2d.textures.as_ref().unwrap().binding_page(page.texture), generation: 1 },
+        sprite: SpriteKey { guid: AssetGuid::from_hash(b"particle lighting red tile"), slice_id: 7 },
+    })));
+
+    let render = |renderer: &mut SceneRenderer, scene: &ExtractedScene, preview| {
+        let stats = renderer.render_frame_with_world_draws_lighting(scene, FrameTarget { color: &target.view, depth: None, size: [64; 2], format: target.format },
+            CanvasDraw::default(), &[], preview);
+        let rgba = target.readback_rgba8(&gpu).unwrap();
+        ([17, 20, 28, 41, 44].map(|x| pixel(&rgba, 64, x, if x == 28 { 24 } else { 30 })), stats)
+    };
+
+    for blend in [ParticleBlendMode::Alpha, ParticleBlendMode::Additive] {
+        let mut app = App::new();
+        app.add_plugin(CorePlugin).add_plugin(RenderPlugin).add_plugin(ParticlePlugin2D);
+        app.world.spawn((Camera3D { projection: CameraProjection::Orthographic, orthographic_size: 4.0,
+            clear_flags: CameraClearFlags::SolidColor, clear_color: [0.0; 4], ..Default::default() },
+            LocalTransform::from_translation(Vec3::Z * 10.0), WorldTransform::IDENTITY));
+        let light = app.world.spawn((Light2D { kind: Light2DKind::Global, intensity: 0.25,
+            target_sorting_layers: SortingLayerMask2D::Layers(vec!["Default".into()]), ..Default::default() }, LocalTransform::IDENTITY)).id();
+        let emitter = |light_mode, layer: &str| ParticleSystem2D { light_mode, sorting_layer: layer.into(), blend_mode: blend,
+            rate_per_second: 0.0, bursts: vec![ParticleBurst { time_seconds: 0.0, count: 1 }], start_speed: [0.0; 2],
+            start_size: [0.5; 2], start_color: [0.0, 1.0, 0.0, 0.5], ..Default::default() };
+        let pairs = [(-2.0, LightMode2D::Unlit, ParticleLightMode2D::Lit), (1.0, LightMode2D::Lit, ParticleLightMode2D::Unlit)].map(|(x, tile_mode, particle_mode)| {
+            let grid = app.world.spawn((Grid2D::default(), LocalTransform::from_translation(Vec3::X * x), WorldTransform::IDENTITY)).id();
+            let entity = app.world.spawn((Tilemap::default(), tile_mode, emitter(particle_mode, "Default"), ParentEntity(grid),
+                LocalTransform::IDENTITY, WorldTransform::IDENTITY)).id();
+            set(&mut app.world, entity, [0, 0], Some(&tile));
+            entity
+        });
+        let unmatched = app.world.spawn((emitter(ParticleLightMode2D::Lit, "Foreground"),
+            LocalTransform::from_translation(Vec3::new(-0.5, 1.0, 0.0)), WorldTransform::IDENTITY)).id();
+        app.tick_edit_only();
+        initialize_particle_simulation_2d(&mut app.world).unwrap();
+        app.tick_fixed_once();
+        let extracted = app.world.resource::<ExtractedParticles2D>();
+        let mut scene = app.world.resource::<ExtractedScene>().clone();
+        let alpha = blend == ParticleBlendMode::Alpha;
+        let lit = [[if alpha { 188 } else { 255 }, 99, 0, 255], RED, [0, 0, 0, if alpha { 128 } else { 0 }],
+            [if alpha { 99 } else { 137 }, 188, 0, 255], [137, 0, 0, 255]];
+        for policy in [ParticleSpritePolicy::Editor, ParticleSpritePolicy::Player] {
+            scene.particle_draws_2d = ParticleDrawFrame2D::prepare(extracted, &mut renderer, &mut None, Path::new("."), policy, |_| true).unwrap();
+            let (pixels, stats) = render(&mut renderer, &scene, Lighting2DPreview::Enabled);
+            assert_eq!(pixels, lit, "{blend:?} {policy:?}");
+            assert_eq!((stats.world.quads, stats.tilemap.quads, stats.lighting.lightmap_slices), (5, 2, 2));
+        }
+        let input = FrameDebugCaptureInput { target: FrameDebugTarget::GameView, size: [64; 2], format: target.format, scene: &scene, canvas: CanvasDraw::default(), overlay: None };
+        let debug = renderer.capture_frame_debug(input, None).unwrap();
+        let sources: Vec<_> = debug.report().events.iter().flat_map(|event| &event.quad_sources)
+            .map(|source| (source.entity_bits, source.sprite_sort_key.is_some(), source.sprite_slice_id)).collect();
+        assert_eq!(sources.len(), 5);
+        for entity in pairs {
+            let same_entity: Vec<_> = sources.iter().filter(|source| source.0 == entity.to_bits()).map(|source| (source.1, source.2)).collect();
+            assert_eq!(same_entity, [(false, 7), (true, 0)]);
+        }
+        assert_eq!(sources[4], (unmatched.to_bits(), true, 0));
+
+        let passthrough = [[if alpha { 188 } else { 255 }, 188, 0, 255], RED, [0, 188, 0, if alpha { 128 } else { 0 }],
+            [if alpha { 188 } else { 255 }, 188, 0, 255], RED];
+        let (pixels, stats) = render(&mut renderer, &scene, Lighting2DPreview::Scene { enabled: false });
+        assert_eq!(pixels, passthrough);
+        assert_eq!(stats.lighting.lightmap_slices, 0);
+
+        let emitter = extracted.emitters().iter().find(|emitter| emitter.stats.entity == pairs[0]).unwrap();
+        let mut preview_quads = Vec::new();
+        let batch = append_particle_quads(&mut preview_quads, &emitter.quads, emitter.blend, &ParticleSpriteState::Solid).unwrap();
+        let preview = ParticleDrawFrame2D::from_preview_with_light_mode(preview_quads, emitter.order, batch.blend, emitter.light_mode);
+        let mut preview_scene = scene.clone();
+        preview_scene.particle_draws_2d = preview;
+        let (pixels, stats) = render(&mut renderer, &preview_scene, Lighting2DPreview::Scene { enabled: true });
+        assert_eq!(pixels[..2], lit[..2]);
+        assert_eq!((stats.world.quads, stats.lighting.lightmap_slices), (3, 1));
+
+        app.world.get_mut::<Light2D>(light).unwrap().enabled = false;
+        app.tick_edit_only();
+        scene.lighting_2d = app.world.resource::<ExtractedScene>().lighting_2d.clone();
+        let (pixels, stats) = render(&mut renderer, &scene, Lighting2DPreview::Enabled);
+        assert_eq!(pixels, passthrough);
+        assert!(stats.lighting.zero_light_passthrough());
+        assert_eq!(stats.lighting.lightmap_slices, 0);
+    }
+}
+
+#[test]
 fn tilemap_world_stream_reuses_visible_chunks_and_preserves_sampling_order() {
     let mut app = App::new();
     app.add_plugin(CorePlugin).add_plugin(RenderPlugin);
@@ -236,9 +336,7 @@ fn tile_world_stream_keeps_three_binding_runs_and_exposes_surfaces() {
     let quad = |color| [OrderedQuad::world_solid([0.0, 1.0, 0.0], [[1.0, 0.0, 0.0], [0.0, -1.0, 0.0]], color)];
     let add = quad([0.0, 1.0, 0.0, 0.5]);
     let alpha = quad([0.0, 0.0, 1.0, 1.0]);
-    let particle = |key, quads, blend| World2dDraw {
-        order: World2dOrder::new(key, layer, World2dDrawKind::Particle), draw: OrderedQuadDraw::stream(quads, blend),
-    };
+    let particle = |key, quads, blend| World2dDraw::new(World2dOrder::new(key, layer, World2dDrawKind::Particle), OrderedQuadDraw::stream(quads, blend));
     let items = [
         particle(first[0].2.key, &add, QuadBlend::Additive),
         particle(world_sort_key("Background", 0, 0.0, layer, None), &alpha, QuadBlend::Alpha),

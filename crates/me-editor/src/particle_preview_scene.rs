@@ -5,6 +5,8 @@ use crate::state::{ActiveModal, EditorState, FocusPanel};
 use me_app::{App, Time};
 use me_base::Mat4;
 use me_ecs::{Entity, HierarchyOrder, WorldTransform};
+use me_render::particle_2d_assets::{ParticleSpriteState, append_particle_quads};
+use me_render::particle_2d_frame::ParticleDrawFrame2D;
 use me_render::{World2dDrawKind, World2dOrder, world_sort_key};
 use me_scene::SceneName;
 use me_vfx::{EmitterInput2D, ParticleDiagnostic2D, ParticleQuad2D, ParticleSimulation2D, ParticleSystem2D};
@@ -95,6 +97,14 @@ pub(crate) struct SceneQuads<'a> {
     pub(crate) order: World2dOrder,
     pub(crate) config: &'a ParticleSystem2D,
     pub(crate) quads: &'a [ParticleQuad2D],
+}
+
+impl SceneQuads<'_> {
+    pub(crate) fn draw_frame(&self, sprite: &ParticleSpriteState) -> ParticleDrawFrame2D {
+        let mut quads = Vec::new();
+        let Some(batch) = append_particle_quads(&mut quads, self.quads, self.config.blend_mode, sprite) else { return ParticleDrawFrame2D::default(); };
+        ParticleDrawFrame2D::from_preview_with_light_mode(quads, self.order, batch.blend, self.config.light_mode)
+    }
 }
 
 pub(crate) fn scene_quads<'a>(state: &'a EditorState, app: &App, view_id: u32) -> Option<SceneQuads<'a>> {

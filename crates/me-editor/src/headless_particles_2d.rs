@@ -19,6 +19,8 @@ use serde_json::json;
 use std::{collections::BTreeMap, fs, path::{Path, PathBuf}, sync::Arc, time::{Duration, Instant}};
 use winit::{event::{ElementState, MouseButton}, keyboard::KeyCode};
 
+mod lighting_matrix;
+
 type Result<T = ()> = std::result::Result<T, Box<dyn std::error::Error>>;
 type Sample = ([u32; 2], [u8; 4]);
 const PACK: &str = "assets/particles-2d";
@@ -78,10 +80,12 @@ impl From<ParticleEmitterDrawStats2D> for Emitter {
 }
 
 pub(crate) fn run_if_requested(args: &[String]) -> Option<Result> {
-    let index = args.iter().position(|arg| arg == "--verify-particles-2d")?;
+    let index = args.iter().position(|arg| matches!(arg.as_str(), "--verify-particles-2d" | "--verify-particle-lighting-2d"))?;
+    let flag = &args[index];
     Some((|| {
-        require(args.iter().any(|arg| arg == "--nographics"), "--verify-particles-2d requires --nographics")?;
-        let output = args.get(index + 1).filter(|arg| !arg.is_empty() && !arg.starts_with("--")).ok_or("expected --verify-particles-2d <output directory>")?.clone();
+        require(args.iter().any(|arg| arg == "--nographics"), format!("{flag} requires --nographics"))?;
+        let output = args.get(index + 1).filter(|arg| !arg.is_empty() && !arg.starts_with("--")).ok_or_else(|| format!("expected {flag} <output directory>"))?.clone();
+        let verify = if flag == "--verify-particle-lighting-2d" { lighting_matrix::run } else { verify };
         std::thread::Builder::new().name("particles-2d-verification".into()).stack_size(8 * 1024 * 1024)
             .spawn(move || verify(Path::new(&output)).map_err(|error| error.to_string()))?
             .join().map_err(|_| "Particle 2D verification thread panicked")??;

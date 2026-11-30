@@ -182,7 +182,7 @@ pub(crate) fn extract_lighting_2d(out: &mut ExtractedLighting2D, lights: &LightQ
         let point = if light.kind == Light2DKind::Point {
             match extract_point(light, transform.to_mat4()) {
                 Ok(point) => point,
-                Err(issue) => { diagnostics.warn(entity, issue); None }
+                Err(issue) => { diagnostics.warn(entity, issue); continue; }
             }
         } else { None };
         out.lights.push(ExtractedLight2D { entity, layers, radiance, point, kind: light.kind });

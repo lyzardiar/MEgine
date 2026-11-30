@@ -17,6 +17,7 @@ mod v12;
 mod v13;
 mod v14;
 mod v15;
+mod v16;
 use common::{DirLightRecord, MeshRecord, PointLightRecord};
 pub(super) use v3::decode_bin_v3;
 pub(super) use v4::decode_bin_v4;
@@ -31,6 +32,7 @@ pub(super) use v12::decode_bin_v12;
 pub(super) use v13::decode_bin_v13;
 pub(super) use v14::decode_bin_v14;
 pub(super) use v15::decode_bin_v15;
+pub(super) use v16::decode_bin_v16;
 
 #[derive(Archive, Deserialize, Serialize)]
 struct CameraV2 {

@@ -270,6 +270,30 @@ fn particle_2d_inspector_curve_and_gradient_drafts_apply_cancel_and_validate_key
 }
 
 #[test]
+fn particle_2d_inspector_light_mode_is_one_transaction() {
+    let mut editor = Editor::new();
+    let unlit = ParticleSystem2D { sorting_layer: "Foreground".into(), order_in_layer: 12, blend_mode: ParticleBlendMode::Additive, ..Default::default() };
+    editor.attach_fixture(unlit.clone());
+    assert_eq!(unlit.light_mode, ParticleLightMode2D::Unlit);
+    editor.click("Particle2DFoldRendering");
+    editor.click(LIGHT_MODE_LIT);
+    let lit = ParticleSystem2D { light_mode: ParticleLightMode2D::Lit, ..unlit.clone() };
+    assert_eq!(editor.settings(), &lit);
+    assert_eq!(editor.history(), (1, 0));
+    editor.click(LIGHT_MODE_LIT);
+    assert_eq!(editor.history(), (1, 0));
+
+    assert_eq!(editor.state.undo(&mut editor.app).as_deref(), Some("Edit Particle Light Mode"));
+    assert_eq!(editor.settings(), &unlit);
+    assert_eq!(editor.history(), (0, 1));
+    assert_eq!(editor.state.redo(&mut editor.app).as_deref(), Some("Edit Particle Light Mode"));
+    assert_eq!(editor.settings(), &lit);
+    editor.click(LIGHT_MODE_UNLIT);
+    assert_eq!(editor.settings(), &unlit);
+    assert_eq!(editor.history(), (2, 0));
+}
+
+#[test]
 fn particle_2d_inspector_narrow_rows_tab_and_play_lock() {
     let mut editor = Editor::new();
     let emitter = editor.attach_fixture(ParticleSystem2D {
@@ -286,6 +310,10 @@ fn particle_2d_inspector_narrow_rows_tab_and_play_lock() {
         let rect = |id| find_rect(&tree, id).unwrap();
         assert_eq!(rect("Particle2DFoldComponent").height, 28.0);
         assert_eq!(rect("Particle2DField_duration").height, 24.0);
+        let lit = rect(LIGHT_MODE_LIT);
+        let unlit = rect(LIGHT_MODE_UNLIT);
+        assert_eq!((lit.y, lit.height), (unlit.y, 24.0));
+        assert!(lit.width > 25.0 && unlit.width > 25.0 && lit.x + lit.width <= unlit.x);
         let min = rect("Particle2DField_lifetime[0]");
         let max = rect("Particle2DField_lifetime[1]");
         assert_eq!(min.y != max.y, width < 260.0);

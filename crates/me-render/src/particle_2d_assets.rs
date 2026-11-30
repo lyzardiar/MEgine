@@ -113,8 +113,8 @@ pub struct ParticleDrawBatch<'a> {
 
 impl ParticleDrawBatch<'_> {
     pub fn world_draw<'q>(&self, quads: &'q [OrderedQuad], entity: Entity, sort_key: World2dSortKey) -> World2dDraw<'q> {
-        World2dDraw { order: World2dOrder::new(sort_key, entity, World2dDrawKind::Particle),
-            draw: OrderedQuadDraw::stream(&quads[self.quad_range.clone()], self.blend) }
+        World2dDraw::new(World2dOrder::new(sort_key, entity, World2dDrawKind::Particle),
+            OrderedQuadDraw::stream(&quads[self.quad_range.clone()], self.blend))
     }
 }
 

@@ -21,7 +21,7 @@ use me_ecs::Entity;
 use me_render::sprite_assets::SpriteReference;
 use me_scene::transaction::ParticleEdit;
 use me_ui::{UiNodeId, UiRect, UiStyle, UiTree, WidgetKind};
-use me_vfx::{ParticleBlendMode, ParticleBurst, ParticleSeed, ParticleShape, ParticleSimulationSpace, ParticleSortMode, ParticleSystem2D, ParticleValidationError};
+use me_vfx::{ParticleBlendMode, ParticleBurst, ParticleLightMode2D, ParticleSeed, ParticleShape, ParticleSimulationSpace, ParticleSortMode, ParticleSystem2D, ParticleValidationError};
 use std::cell::{Cell, RefCell};
 use std::collections::HashMap;
 use ui::{button, field_group, note};
@@ -32,6 +32,8 @@ const MENU: &str = "Particle2DComponentMenu";
 const SPRITE: &str = "Particle2DSprite";
 const COLOR: &str = "Particle2DStartColor";
 const GRADIENT: &str = "Particle2DGradientColor";
+const LIGHT_MODE_LIT: &str = "Particle2DLightMode_Lit";
+const LIGHT_MODE_UNLIT: &str = "Particle2DLightMode_Unlit";
 const FOLDS: [&str; 6] = ["Component", "Main", "Emission", "Shape", "Appearance", "Rendering"];
 
 pub(crate) use ui::build;
@@ -285,6 +287,10 @@ fn author_command(name: &str, command: &str, state: &mut EditorState, app: &mut 
         fields::begin(field, state, app);
     } else if choices(name).is_some() || name == SPRITE {
         open_picker(state, name);
+    } else if matches!(name, LIGHT_MODE_LIT | LIGHT_MODE_UNLIT) {
+        change(state, app, "Edit Particle Light Mode", |value| {
+            value.light_mode = if name == LIGHT_MODE_LIT { ParticleLightMode2D::Lit } else { ParticleLightMode2D::Unlit };
+        });
     } else if let Some(index) = command.strip_prefix("DeleteBurst_").and_then(|i| i.parse::<usize>().ok()) {
         change(state, app, "Remove Particle Burst", |value| { if index < value.bursts.len() { value.bursts.remove(index); } });
     } else {
