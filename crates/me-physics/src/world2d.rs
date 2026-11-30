@@ -1,77 +1,70 @@
-//! Rapier 2D physics world resource, ECS components, and fixed-step integration.
-
-use crate::world3d::BodyKind;
-use me_base::{Quat, Vec2};
-use me_ecs::{
-    bevy_ecs, Component, Entity, LocalTransform, Query, Res, ResMut, Resource, With, Without,
+use crate::{
+    BodyKind, ComputedTileColliderChunks2D, PhysicsEvents2D, PhysicsSettings2D, SceneLayer, TilemapCollider2D,
+    colliders2d::{ColliderBinding, ColliderSlot, collider_specs},
+    events2d::{EventCollector, Overlaps, order_key},
+    transforms2d::{HierarchyTransform, TransformFrame, hierarchy_transform, local_from_pose, pose_changed},
 };
+pub use crate::components2d::{Collider2D, ColliderShape2D, RigidBody2D};
+use me_app::Time;
+use me_base::Vec2;
+use me_ecs::{Entity, HierarchyOrder, LocalTransform, Or, ParentEntity, Resource, With, World, bevy_ecs};
 use rapier2d::prelude::*;
+use std::collections::{BTreeMap, HashMap, HashSet};
 
-#[derive(Component, Clone, Copy, Debug)]
-pub struct RigidBody2D {
-    pub kind: BodyKind,
-    pub linear_damping: f32,
-    pub gravity_scale: f32,
+#[derive(Clone, Copy)]
+struct BodyBinding {
+    handle: RigidBodyHandle,
+    config: RigidBody2D,
+    observed_pose: Pose,
 }
 
-impl Default for RigidBody2D {
-    fn default() -> Self {
-        Self {
-            kind: BodyKind::Dynamic,
-            linear_damping: 0.0,
-            gravity_scale: 1.0,
-        }
-    }
+#[derive(Clone, Copy)]
+pub(crate) struct ColliderOwner {
+    pub entity: Entity,
+    pub group: u32,
+    pub is_sensor: bool,
 }
 
-#[derive(Clone, Copy, Debug)]
-pub enum ColliderShape2D {
-    Cuboid { half_extents: Vec2 },
-    Ball { radius: f32 },
+#[derive(Clone, Copy, Eq, Hash, PartialEq)]
+enum Diagnostic {
+    InvalidGravityScale,
+    InvalidColliderShape,
+    DegenerateColliderScale,
+    InvalidPose,
 }
 
-#[derive(Component, Clone, Copy, Debug)]
-pub struct Collider2D {
-    pub shape: ColliderShape2D,
-    pub friction: f32,
-    pub restitution: f32,
-}
-
-impl Default for Collider2D {
-    fn default() -> Self {
-        Self {
-            shape: ColliderShape2D::Cuboid {
-                half_extents: Vec2::splat(0.5),
-            },
-            friction: 0.5,
-            restitution: 0.1,
-        }
-    }
-}
-
-#[derive(Component, Clone, Copy, Debug)]
-pub struct PhysicsHandle2D(pub RigidBodyHandle);
+type PhysicsEntities = Or<(With<RigidBody2D>, With<Collider2D>, With<TilemapCollider2D>)>;
 
 #[derive(Resource)]
 pub struct PhysicsWorld2D {
     pub gravity: Vec2,
-    pub integration_parameters: IntegrationParameters,
-    pub physics_pipeline: PhysicsPipeline,
-    pub island_manager: IslandManager,
-    pub broad_phase: DefaultBroadPhase,
-    pub narrow_phase: NarrowPhase,
-    pub rigid_body_set: RigidBodySet,
-    pub collider_set: ColliderSet,
-    pub impulse_joint_set: ImpulseJointSet,
-    pub multibody_joint_set: MultibodyJointSet,
-    pub soft_body_set: SoftBodySet,
-    pub ccd_solver: CCDSolver,
+    integration_parameters: IntegrationParameters,
+    physics_pipeline: PhysicsPipeline,
+    island_manager: IslandManager,
+    pub(crate) broad_phase: DefaultBroadPhase,
+    pub(crate) narrow_phase: NarrowPhase,
+    pub(crate) rigid_body_set: RigidBodySet,
+    pub(crate) collider_set: ColliderSet,
+    impulse_joint_set: ImpulseJointSet,
+    multibody_joint_set: MultibodyJointSet,
+    soft_body_set: SoftBodySet,
+    ccd_solver: CCDSolver,
+    entity_to_body: HashMap<Entity, BodyBinding>,
+    body_to_entity: HashMap<RigidBodyHandle, Entity>,
+    entity_to_colliders: HashMap<Entity, BTreeMap<ColliderSlot, ColliderBinding>>,
+    pub(crate) collider_to_entity: HashMap<ColliderHandle, ColliderOwner>,
+    pub(crate) orders: HashMap<Entity, u32>,
+    overlaps: Overlaps,
+    replaced_colliders: Vec<ColliderHandle>,
+    changed_sensors: HashSet<ColliderHandle>,
+    diagnostics: HashSet<(Entity, Diagnostic)>,
+    warned_gravity: bool,
 }
 
 impl Default for PhysicsWorld2D {
     fn default() -> Self {
         Self {
-            gravity: Vec2::new(0.0, -9.81),
+            gravity: PhysicsSettings2D::default().effective_gravity(),
             integration_parameters: IntegrationParameters::default(),
             physics_pipeline: PhysicsPipeline::new(),
             island_manager: IslandManager::new(),
@@ -83,82 +76,395 @@ impl Default for PhysicsWorld2D {
             multibody_joint_set: MultibodyJointSet::new(),
             soft_body_set: SoftBodySet::new(),
             ccd_solver: CCDSolver::new(),
+            entity_to_body: HashMap::new(),
+            body_to_entity: HashMap::new(),
+            entity_to_colliders: HashMap::new(),
+            collider_to_entity: HashMap::new(),
+            orders: HashMap::new(),
+            overlaps: Overlaps::default(),
+            replaced_colliders: Vec::new(),
+            changed_sensors: HashSet::new(),
+            diagnostics: HashSet::new(),
+            warned_gravity: false,
         }
     }
 }
 
 impl PhysicsWorld2D {
-    pub fn step(&mut self, dt: f32) {
-        self.integration_parameters.dt = dt.max(1e-4);
-        let gravity = Vector::new(self.gravity.x, self.gravity.y);
-        self.physics_pipeline.step(
-            gravity,
-            &self.integration_parameters,
-            &mut self.island_manager,
-            &mut self.broad_phase,
-            &mut self.narrow_phase,
-            &mut self.rigid_body_set,
-            &mut self.collider_set,
-            &mut self.impulse_joint_set,
-            &mut self.multibody_joint_set,
-            &mut self.soft_body_set,
-            &mut self.ccd_solver,
-            &(),
-            &(),
-        );
-    }
-}
+    pub fn rigid_body_count(&self) -> usize { self.rigid_body_set.len() }
+    pub fn collider_count(&self) -> usize { self.collider_set.len() }
 
-pub fn sync_spawned_bodies_2d(
-    mut commands: me_ecs::Commands,
-    mut phys: ResMut<PhysicsWorld2D>,
-    q_new: Query<(Entity, &LocalTransform, &RigidBody2D, Option<&Collider2D>), Without<PhysicsHandle2D>>,
-) {
-    let phys = &mut *phys;
-    for (entity, tr, rb, col) in &q_new {
-        let builder = match rb.kind {
+    pub fn body_handle(&self, entity: Entity) -> Option<RigidBodyHandle> {
+        self.entity_to_body.get(&entity).map(|binding| binding.handle)
+    }
+
+    pub fn body_entity(&self, handle: RigidBodyHandle) -> Option<Entity> {
+        self.body_to_entity.get(&handle).copied()
+    }
+
+    pub fn collider_entity(&self, handle: ColliderHandle) -> Option<Entity> {
+        self.collider_to_entity.get(&handle).map(|owner| owner.entity)
+    }
+
+    pub fn collider_handles(&self, entity: Entity) -> impl Iterator<Item = ColliderHandle> + '_ {
+        self.entity_to_colliders.get(&entity).into_iter().flat_map(|bindings| bindings.values().map(|binding| binding.handle))
+    }
+
+    pub fn chunk_collider_handle(&self, entity: Entity, coord: [i32; 2]) -> Option<ColliderHandle> {
+        self.entity_to_colliders.get(&entity)?.get(&ColliderSlot::Chunk(coord)).map(|binding| binding.handle)
+    }
+
+    fn apply_settings(&mut self, settings: PhysicsSettings2D) {
+        if !self.warned_gravity && settings.gravity.into_iter().any(|value| !value.is_finite()) {
+            tracing::warn!("InvalidGravity2D: using default gravity for non-finite axes");
+            self.warned_gravity = true;
+        }
+        let gravity = settings.effective_gravity();
+        if self.gravity != gravity {
+            self.gravity = gravity;
+            for (_, body) in self.rigid_body_set.iter_mut() {
+                if !body.is_fixed() {
+                    body.wake_up(true);
+                }
+            }
+        }
+    }
+
+    fn warn_once(&mut self, entity: Entity, code: Diagnostic, message: &'static str) {
+        if self.diagnostics.insert((entity, code)) {
+            tracing::warn!(?entity, "{message}");
+        }
+    }
+
+    fn cleanup(&mut self, world: &World, active: &HashSet<Entity>, events: &mut PhysicsEvents2D) {
+        let mut removed: Vec<_> = self.orders.keys().copied().filter(|entity| !active.contains(entity)).collect();
+        removed.sort_by_key(|entity| order_key(&self.orders, *entity));
+        for entity in removed {
+            self.remove_body_and_colliders(world, entity, events);
+            if world.get_entity(entity).is_err() {
+                self.diagnostics.retain(|(owner, _)| *owner != entity);
+            }
+        }
+    }
+
+    fn remove_body_and_colliders(&mut self, world: &World, entity: Entity, events: &mut PhysicsEvents2D) {
+        if let Some(bindings) = self.entity_to_colliders.remove(&entity) {
+            for binding in bindings.into_values() {
+                self.remove_collider(world, binding.handle, false, events);
+            }
+        }
+        if let Some(binding) = self.entity_to_body.remove(&entity) {
+            self.body_to_entity.remove(&binding.handle);
+            self.rigid_body_set.remove(binding.handle, &mut self.island_manager, &mut self.collider_set, &mut self.impulse_joint_set,
+                &mut self.multibody_joint_set, &mut self.soft_body_set, true);
+        }
+    }
+
+    fn remove_collider(&mut self, world: &World, handle: ColliderHandle, replacing: bool, events: &mut PhysicsEvents2D) {
+        self.collider_to_entity.remove(&handle);
+        self.changed_sensors.remove(&handle);
+        if replacing {
+            // The solver can report contact on the replacement in this substep.
+            self.replaced_colliders.push(handle);
+        } else {
+            self.overlaps.remove_collider(handle, world, &self.orders, events);
+        }
+        self.collider_set.remove(handle, &mut self.island_manager, &mut self.rigid_body_set, &mut self.soft_body_set, true);
+    }
+
+    fn sync_body(&mut self, world: &World, entity: Entity, config: Option<RigidBody2D>, frame: TransformFrame, events: &mut PhysicsEvents2D) -> Option<RigidBodyHandle> {
+        let config = config.filter(|config| config.enabled);
+        if let Some(binding) = self.entity_to_body.get(&entity) {
+            if let Some(config) = config.filter(|config| config.kind == binding.config.kind) {
+                let config = config.sanitized();
+                let binding = self.entity_to_body.get_mut(&entity).unwrap();
+                if config != binding.config {
+                    update_body(&mut self.rigid_body_set[binding.handle], config, binding.config);
+                    binding.config = config;
+                }
+                return Some(binding.handle);
+            }
+            self.remove_body_and_colliders(world, entity, events);
+        }
+        let config = config?.sanitized();
+        let builder = match config.kind {
             BodyKind::Fixed => RigidBodyBuilder::fixed(),
             BodyKind::Dynamic => RigidBodyBuilder::dynamic(),
             BodyKind::KinematicPosition => RigidBodyBuilder::kinematic_position_based(),
         };
-        let body = builder
-            .translation(Vector::new(tr.translation[0], tr.translation[1]))
-            .linear_damping(rb.linear_damping)
-            .gravity_scale(rb.gravity_scale)
-            .build();
-        let handle = phys.rigid_body_set.insert(body);
-        if let Some(c) = col {
-            let cb = match c.shape {
-                ColliderShape2D::Cuboid { half_extents: h } => ColliderBuilder::cuboid(h.x, h.y),
-                ColliderShape2D::Ball { radius } => ColliderBuilder::ball(radius),
-            };
-            let collider = cb.friction(c.friction).restitution(c.restitution).build();
-            phys.collider_set
-                .insert_with_parent(collider, handle, &mut phys.rigid_body_set);
+        let mut body = builder.pose(frame.pose).build();
+        update_body(&mut body, config, RigidBody2D::default());
+        if config.kind == BodyKind::Dynamic {
+            body.set_linvel(Vec2::from_array(config.linear_velocity), true);
+            if !config.lock_rotation {
+                body.set_angvel(config.angular_velocity, true);
+            }
         }
-        commands.entity(entity).insert(PhysicsHandle2D(handle));
+        let handle = self.rigid_body_set.insert(body);
+        self.entity_to_body.insert(entity, BodyBinding { handle, config, observed_pose: frame.pose });
+        self.body_to_entity.insert(handle, entity);
+        Some(handle)
+    }
+
+    fn sync_colliders(&mut self, world: &World, entity: Entity, frame: TransformFrame, parent: Option<RigidBodyHandle>, events: &mut PhysicsEvents2D) {
+        let layer = world.get::<SceneLayer>(entity).map_or(0, |layer| layer.0.min(31));
+        let group = 1u32 << layer;
+        let computed = world.get::<ComputedTileColliderChunks2D>(entity);
+        let specs = collider_specs(frame, parent.is_some(), group, world.get::<Collider2D>(entity).copied(),
+            world.get::<TilemapCollider2D>(entity).copied(), computed);
+        let mut previous = self.entity_to_colliders.remove(&entity).unwrap_or_default();
+        let mut current = BTreeMap::new();
+        for (slot, spec) in specs {
+            let previous = previous.remove(&slot);
+            if let Some(previous) = previous
+                && self.collider_set[previous.handle].parent() == parent
+                && previous.spec.geometry.matches(spec.geometry)
+            {
+                let pose_dirty = pose_changed(previous.spec.pose, spec.pose);
+                let surface_dirty = previous.spec.surface != spec.surface;
+                let mut binding = previous;
+                if pose_dirty || surface_dirty {
+                    let collider = &mut self.collider_set[previous.handle];
+                    if surface_dirty {
+                        spec.surface.apply(collider);
+                        let owner = self.collider_to_entity.get_mut(&previous.handle).unwrap();
+                        owner.group = group;
+                        if owner.is_sensor != spec.surface.sensor {
+                            collider.set_sensor(spec.surface.sensor);
+                            owner.is_sensor = spec.surface.sensor;
+                            self.changed_sensors.insert(previous.handle);
+                        }
+                        binding.spec.surface = spec.surface;
+                    }
+                    if pose_dirty {
+                        if parent.is_some() {
+                            collider.set_position_wrt_parent(spec.pose);
+                        } else {
+                            collider.set_position(spec.pose);
+                        }
+                        binding.spec.pose = spec.pose;
+                    }
+                }
+                current.insert(slot, binding);
+                continue;
+            }
+
+            let shape = spec.geometry.build(frame, computed, slot);
+            if let Some(previous) = previous {
+                let replacing = shape.is_some() && self.collider_set[previous.handle].parent() == parent
+                    && previous.spec.surface.sensor == spec.surface.sensor;
+                self.remove_collider(world, previous.handle, replacing, events);
+            }
+            if let Some(shape) = shape {
+                let collider = spec.surface.build(shape, spec.pose);
+                let handle = if let Some(parent) = parent {
+                    self.collider_set.insert_with_parent(collider, parent, &mut self.rigid_body_set)
+                } else {
+                    self.collider_set.insert(collider)
+                };
+                self.collider_to_entity.insert(handle, ColliderOwner { entity, group, is_sensor: spec.surface.sensor });
+                current.insert(slot, ColliderBinding { handle, spec });
+            }
+        }
+        for binding in previous.into_values() {
+            self.remove_collider(world, binding.handle, false, events);
+        }
+        if !current.is_empty() {
+            self.entity_to_colliders.insert(entity, current);
+        }
+    }
+
+    fn synchronize(&mut self, world: &mut World, events: &mut PhysicsEvents2D) -> Vec<(Entity, TransformFrame)> {
+        self.apply_settings(*world.resource::<PhysicsSettings2D>());
+        let mut hierarchy = HashMap::new();
+        let mut frames = Vec::new();
+        let mut active = HashSet::new();
+        let mut query = world.query_filtered::<(Entity, &LocalTransform, Option<&HierarchyOrder>), PhysicsEntities>();
+        let mut entities: Vec<_> = query.iter(world).map(|(e, local, order)| (e, *local, order.map_or(u32::MAX, |order| order.0))).collect();
+        entities.sort_by_key(|(entity, _, order)| (*order, entity.to_bits()));
+        for (entity, local, order) in entities {
+            self.orders.insert(entity, order);
+            let node = hierarchy_transform(world, entity, &mut hierarchy);
+            if !node.active {
+                continue;
+            }
+            let frame = TransformFrame::new(node.matrix, &local);
+            if let Some(body) = world.get::<RigidBody2D>(entity).filter(|body| body.enabled)
+                && !body.gravity_scale.is_finite()
+            {
+                self.warn_once(entity, Diagnostic::InvalidGravityScale, "InvalidGravityScale2D: using 1.0");
+            }
+            let collider = world.get::<Collider2D>(entity).filter(|collider| collider.enabled);
+            if collider.is_some_and(|collider| !collider.shape.is_valid()) {
+                self.warn_once(entity, Diagnostic::InvalidColliderShape, "InvalidColliderShape2D");
+            }
+            if !frame.valid_scale() && (collider.is_some() || world.get::<TilemapCollider2D>(entity).is_some_and(|config| config.enabled)) {
+                self.warn_once(entity, Diagnostic::DegenerateColliderScale, "DegenerateColliderScale");
+            }
+            if !frame.valid_pose() {
+                self.warn_once(entity, Diagnostic::InvalidPose, "InvalidPhysicsPose2D");
+            }
+            if frame.valid_pose() && frame.valid_scale() {
+                frames.push((entity, frame));
+                active.insert(entity);
+            }
+        }
+        self.cleanup(world, &active, events);
+        for &(entity, frame) in &frames {
+            let handle = self.sync_body(world, entity, world.get::<RigidBody2D>(entity).copied(), frame, events);
+            self.sync_colliders(world, entity, frame, handle, events);
+        }
+        frames
+    }
+
+    fn push_transforms(&mut self, frames: Vec<(Entity, TransformFrame)>, dt: Option<f32>) {
+        for (entity, frame) in frames {
+            if let Some(binding) = self.entity_to_body.get_mut(&entity) {
+                push_transform(&mut self.rigid_body_set, binding, frame.pose, dt);
+            }
+        }
+    }
+
+    fn refresh_queries(&mut self) {
+        // Rapier's normal position propagation only covers moved bodies. A zero-step
+        // refresh also applies changed offsets on colliders whose parent stayed still.
+        for (&handle, _) in self.collider_to_entity.iter().filter(|(_, owner)| self.entity_to_body.contains_key(&owner.entity)) {
+            let collider = &self.collider_set[handle];
+            if let (Some(parent), Some(relative)) = (collider.parent(), collider.position_wrt_parent()) {
+                let pose = *self.rigid_body_set[parent].position() * *relative;
+                if pose_changed(*collider.position(), pose) {
+                    self.collider_set[handle].set_position(pose);
+                }
+            }
+        }
+        for (handle, collider) in self.collider_set.iter() {
+            let aabb = collider.compute_aabb();
+            if aabb.mins.is_finite() && aabb.maxs.is_finite() {
+                self.broad_phase.set_aabb(&self.integration_parameters, handle, aabb);
+            }
+        }
+    }
+
+    fn run_simulation(&mut self, world: &World, dt: f32, events: &mut PhysicsEvents2D) {
+        if !self.rigid_body_set.is_empty() || !self.collider_set.is_empty() {
+            self.integration_parameters.dt = dt;
+            let intersections = self.overlaps.reclassify_sensors(&self.changed_sensors, &self.collider_to_entity, &self.orders, events);
+            self.changed_sensors.clear();
+            let collector = EventCollector::default();
+            self.physics_pipeline.step(self.gravity, &self.integration_parameters, &mut self.island_manager, &mut self.broad_phase,
+                &mut self.narrow_phase, &mut self.rigid_body_set, &mut self.collider_set, &mut self.impulse_joint_set,
+                &mut self.multibody_joint_set, &mut self.soft_body_set, &mut self.ccd_solver, &(), &collector);
+            collector.restore_intersections(&self.narrow_phase, intersections);
+            self.overlaps.collect(collector, &self.collider_to_entity, &self.orders, events);
+        }
+        for handle in self.replaced_colliders.drain(..) {
+            self.overlaps.remove_collider(handle, world, &self.orders, events);
+        }
+    }
+
+    fn writeback(&mut self, world: &mut World) {
+        let mut pre_step = HashMap::new();
+        let mut bodies: Vec<_> = self.entity_to_body.iter().filter_map(|(&entity, binding)| {
+            let body = &self.rigid_body_set[binding.handle];
+            (!body.is_fixed() && !body.is_sleeping()).then(|| (hierarchy_transform(world, entity, &mut pre_step).depth, entity, *body.position()))
+        }).collect();
+        // The child's inverse parent transform must include its parent's writeback from this step.
+        bodies.sort_by_key(|&(depth, entity, _)| (depth, entity.to_bits()));
+        let mut hierarchy = HashMap::<Entity, HierarchyTransform>::new();
+        for (_, entity, pose) in bodies {
+            let Some(local) = world.get::<LocalTransform>(entity).copied() else { continue };
+            let live = hierarchy_transform(world, entity, &mut hierarchy);
+            let frame = TransformFrame::new(live.matrix, &local);
+            let parent = world.get::<ParentEntity>(entity).map(|link| hierarchy_transform(world, link.0, &mut hierarchy).matrix);
+            let mut observed_pose = frame.pose;
+            if let Some(result) = local_from_pose(local, pose, frame, parent) {
+                *world.get_mut::<LocalTransform>(entity).unwrap() = result;
+                hierarchy.remove(&entity);
+                observed_pose = TransformFrame::new(hierarchy_transform(world, entity, &mut hierarchy).matrix, &result).pose;
+            }
+            self.entity_to_body.get_mut(&entity).unwrap().observed_pose = observed_pose;
+        }
     }
 }
 
-pub fn step_physics_2d_system(
-    time: Res<me_app::Time>,
-    mut phys: ResMut<PhysicsWorld2D>,
-    mut q_dyn: Query<(&mut LocalTransform, &RigidBody2D, &PhysicsHandle2D), With<PhysicsHandle2D>>,
-) {
-    if phys.rigid_body_set.is_empty() {
-        return;
+fn update_body(body: &mut RigidBody, config: RigidBody2D, previous: RigidBody2D) {
+    body.set_gravity_scale(config.gravity_scale, true);
+    body.set_linear_damping(config.linear_damping);
+    body.set_angular_damping(config.angular_damping);
+    body.lock_rotations(config.lock_rotation, true);
+    if config.lock_rotation && config.kind == BodyKind::Dynamic {
+        body.set_angvel(0.0, true);
     }
-    phys.step(time.fixed_dt);
-    for (mut tr, rb, handle) in &mut q_dyn {
-        if rb.kind != BodyKind::Dynamic {
-            continue;
-        }
-        if let Some(body) = phys.rigid_body_set.get(handle.0) {
-            let p = body.translation();
-            let angle = body.rotation().angle();
-            tr.translation[0] = p.x;
-            tr.translation[1] = p.y;
-            tr.rotation = Quat::from_rotation_z(angle).to_array();
-        }
+    body.enable_ccd(config.kind == BodyKind::Dynamic && config.ccd_enabled);
+    if config.can_sleep != previous.can_sleep {
+        *body.activation_mut() = if config.can_sleep { RigidBodyActivation::default() } else { RigidBodyActivation::cannot_sleep() };
     }
+    body.wake_up(true);
+}
+
+fn push_transform(bodies: &mut RigidBodySet, binding: &mut BodyBinding, pose: Pose, dt: Option<f32>) {
+    let handle = binding.handle;
+    let externally_moved = pose_changed(binding.observed_pose, pose);
+    if let Some(dt) = dt
+        && binding.config.kind == BodyKind::KinematicPosition
+    {
+        let config = binding.config;
+        let target = if externally_moved {
+            pose
+        } else {
+            let angular_velocity = if config.lock_rotation { 0.0 } else { config.angular_velocity };
+            let current = bodies[handle].position();
+            Pose::new(current.translation + Vec2::from_array(config.linear_velocity) * dt, current.rotation.angle() + angular_velocity * dt)
+        };
+        if target.translation.is_finite() && target.rotation.angle().is_finite() && pose_changed(*bodies[handle].next_position(), target) {
+            bodies[handle].set_next_kinematic_position(target);
+        }
+    } else if externally_moved {
+        bodies[handle].set_position(pose, true);
+    }
+    binding.observed_pose = pose;
+}
+
+/// Apply scene gravity immediately and retain the author settings for subsequent steps.
+pub fn set_physics_settings_2d(world: &mut World, settings: PhysicsSettings2D) {
+    world.insert_resource(settings);
+    if let Some(mut physics) = world.get_resource_mut::<PhysicsWorld2D>() {
+        physics.apply_settings(settings);
+    }
+}
+
+/// Start or stop a simulation session. The caller may synchronize the restored scene afterward.
+pub fn reset_physics_2d(world: &mut World, settings: PhysicsSettings2D) {
+    world.insert_resource(PhysicsWorld2D::default());
+    world.insert_resource(PhysicsEvents2D::default());
+    set_physics_settings_2d(world, settings);
+    if let Some(mut time) = world.get_resource_mut::<Time>() {
+        time.reset();
+    }
+}
+
+/// Register or refresh live bodies and collider bounds without advancing time or the solver.
+pub fn sync_bodies_and_colliders_2d(world: &mut World) {
+    synchronize_physics(world, None);
+}
+
+pub(crate) fn step_physics_2d_system(world: &mut World) {
+    let dt = world.resource::<Time>().fixed_dt.max(1e-4);
+    synchronize_physics(world, Some(dt));
+}
+
+fn synchronize_physics(world: &mut World, dt: Option<f32>) {
+    world.resource_scope(|world, mut physics: me_ecs::Mut<PhysicsWorld2D>| {
+        let mut events = PhysicsEvents2D::default();
+        let frames = physics.synchronize(world, &mut events);
+        physics.push_transforms(frames, dt);
+        if let Some(dt) = dt {
+            physics.run_simulation(world, dt, &mut events);
+            physics.writeback(world);
+        } else {
+            physics.refresh_queries();
+        }
+        world.resource_mut::<PhysicsEvents2D>().append_sorted(events, &physics.orders);
+        physics.orders.retain(|entity, _| world.get_entity(*entity).is_ok());
+    });
 }

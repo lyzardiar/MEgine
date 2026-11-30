@@ -63,6 +63,11 @@ impl Default for Time {
 }
 
 impl Time {
+    /// Reset simulation state for a new session while retaining fixed-step configuration.
+    pub fn reset(&mut self) {
+        *self = Self { fixed_dt: self.fixed_dt, max_fixed_substeps: self.max_fixed_substeps, ..Self::default() };
+    }
+
     /// Advance clock by raw `dt` (clamped against NaN/negative/huge spikes) and compute substeps.
     pub fn advance(&mut self, raw_dt: f32) -> u32 {
         let dt = if raw_dt.is_finite() && raw_dt >= 0.0 {
@@ -81,7 +86,7 @@ impl Time {
             self.fixed_accumulator -= fixed;
             steps += 1;
         }
-        if steps == self.max_fixed_substeps && self.fixed_accumulator > fixed {
+        if steps == self.max_fixed_substeps && self.fixed_accumulator >= fixed {
             // Drop excess lag cleanly instead of spiraling to death.
             self.fixed_accumulator = 0.0;
         }
@@ -250,6 +255,20 @@ mod tests {
 
     fn bump_counter(mut c: me_ecs::ResMut<Counter>) {
         c.0 += 1;
+    }
+
+    #[test]
+    fn time_reset_retains_fixed_step_configuration() {
+        let mut time = Time { fixed_dt: 0.0625, max_fixed_substeps: 2, ..Time::default() };
+        assert_eq!(time.advance(f32::INFINITY), 0);
+        assert_eq!(time.advance(0.1875), 2);
+        assert_eq!(time.fixed_accumulator, 0.0);
+        assert_eq!(time.advance(0.03125), 0);
+        time.reset();
+        assert_eq!((time.fixed_dt, time.max_fixed_substeps), (0.0625, 2));
+        assert_eq!((time.delta_seconds, time.elapsed_seconds, time.fixed_accumulator), (0.0, 0.0, 0.0));
+        assert_eq!((time.frame_count, time.fixed_steps_this_frame), (0, 0));
+        assert_eq!(time.advance(time.fixed_dt), 1);
     }
 
     #[test]

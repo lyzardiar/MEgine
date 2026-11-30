@@ -1906,6 +1906,8 @@ dependencies = [
  "me-ecs",
  "rapier2d",
  "rapier3d",
+ "rkyv",
+ "serde",
  "tracing",
 ]
 
