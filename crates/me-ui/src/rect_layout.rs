@@ -26,13 +26,23 @@ impl Default for RectTransformSpec {
 }
 
 impl RectTransformSpec {
+    fn anchor_size(self, parent_size: Vec2) -> Vec2 {
+        let min = Vec2::from_array(self.anchor_min);
+        (Vec2::from_array(self.anchor_max).max(min) - min) * parent_size
+    }
+
+    /// Authored size before layout clamps a collapsed axis to zero.
+    pub fn unclamped_size(self, parent: CanvasRect) -> [f32; 2] {
+        let parent_size = Vec2::from_array(parent.max) - Vec2::from_array(parent.min);
+        (self.anchor_size(parent_size) + Vec2::from_array(self.size_delta)).to_array()
+    }
+
     pub fn solve(self, parent: CanvasRect) -> CanvasRect {
         let parent_min = Vec2::from_array(parent.min);
         let parent_size = Vec2::from_array(parent.max) - parent_min;
         let anchor_min = Vec2::from_array(self.anchor_min);
-        let anchor_max = Vec2::from_array(self.anchor_max).max(anchor_min);
         let pivot = Vec2::from_array(self.pivot);
-        let anchor_size = (anchor_max - anchor_min) * parent_size;
+        let anchor_size = self.anchor_size(parent_size);
         let size = (anchor_size + Vec2::from_array(self.size_delta)).max(Vec2::ZERO);
         let min = parent_min + anchor_min * parent_size + pivot * (anchor_size - size) + Vec2::from_array(self.anchored_position);
         CanvasRect { min: min.to_array(), max: (min + size).to_array() }

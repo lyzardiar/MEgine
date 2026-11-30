@@ -369,22 +369,23 @@ pub fn run_capture_editor(out_path: &Path, args: &[String]) {
     crate::mesh_inspector::sync_selected_glb_preview(&editor_state, &mut compositor.scene_renderer);
     editor_state.mesh_registry_snapshot = compositor.scene_renderer.all_meshes().to_vec();
 
-    let tree = workspace::build_editor_ui_tree(&theme, &mut app, &editor_state, width as f32, height as f32);
-    let paint = compositor.collect_ui_paint(&tree);
-    let (mut s0, s1, mut s2) = collect_active_views(&mut app, &editor_state, &paint);
-    compositor.prepare_canvas(&mut app, &mut editor_state, &paint, &mut s0, &mut s2);
-    let ov = overlay_cfg(&app, &editor_state);
-    let mut render_views: Vec<(u32, &ExtractedScene, u32, u32)> = Vec::with_capacity(3);
-    if let Some((ref sc, w, h)) = s0 {
-        render_views.push((0, sc, w, h));
-    }
-    if let Some((ref sc, w, h)) = s1 {
-        render_views.push((1, sc, w, h));
-    }
-    if let Some((ref sc, w, h)) = s2 {
-        render_views.push((2, sc, w, h));
-    }
-    compositor.render_frame(&render_views, ov, editor_state.game_show_gizmos, &paint, &target.view, [width, height]);
+    let mut needs_stats = editor_state.game_show_stats;
+    let (tree, paint, view_count, game_stats) = loop {
+        let tree = workspace::build_editor_ui_tree(&theme, &mut app, &editor_state, width as f32, height as f32);
+        let paint = compositor.collect_ui_paint(&tree);
+        let (mut s0, s1, mut s2) = collect_active_views(&mut app, &editor_state, &paint);
+        compositor.prepare_canvas(&mut app, &mut editor_state, &paint, &mut s0, &mut s2);
+        let ov = overlay_cfg(&app, &editor_state);
+        let render_views: Vec<_> = [s0.as_ref(), s1.as_ref(), s2.as_ref()].into_iter().enumerate()
+            .filter_map(|(id, slot)| slot.map(|(scene, w, h)| (id as u32, scene, *w, *h))).collect();
+        let stats = compositor.render_frame(&render_views, ov, editor_state.game_show_gizmos, &paint, &target.view, [width, height]);
+        if needs_stats && stats.is_some() {
+            app.world.insert_resource(crate::compositor::GameFrameStats(stats));
+            needs_stats = false;
+        } else {
+            break (tree, paint, render_views.len(), stats);
+        }
+    };
 
     let rgba = target.readback_rgba8(&gpu).expect("readback editor screenshot");
     if let Some(parent) = out_path.parent() {
@@ -397,13 +398,17 @@ pub fn run_capture_editor(out_path: &Path, args: &[String]) {
         out_path.display(),
         width,
         height,
-        render_views.len(),
+        view_count,
         tree.len(),
         paint.sdf_rects.len(),
         paint.overlay_sdf_rects.len(),
         paint.popup_sdf_rects.len(),
         paint.text_quads.len() + paint.overlay_text_quads.len() + paint.popup_text_quads.len()
     );
+    if editor_state.game_show_stats && let Some(stats) = game_stats {
+        println!("Game GPU submissions: 2D {} batches / {} quads, UI {} batches / {} primitives",
+            stats.world.batches, stats.world.quads, stats.overlay.batches, stats.overlay.quads);
+    }
 }
 
 pub fn run_m3_verification() {

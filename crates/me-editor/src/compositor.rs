@@ -4,10 +4,11 @@
 //! - Dynamic per-slot `ViewportBlitRenderer` pool (zero uniform aliasing across N viewports in one encoder)
 //! - Three-tier UI compositing: Base UI -> 3D Viewports -> Floating HUD/Dock Overlays -> Topmost Cascading Popups/Modals.
 
+use me_ecs::bevy_ecs;
 use me_gpu::{
     wgpu, BlitParams, GlyphAtlas, GpuDevice, SdfUiRenderer, UiTextRenderer, ViewportBlitRenderer,
 };
-use me_render::{EditorOverlayRenderer, ExtractedScene, OverlayDrawDesc, SceneRenderer};
+use me_render::{EditorOverlayRenderer, ExtractedScene, Frame2dStats, OverlayDrawDesc, SceneRenderer};
 use me_ui::{PaintOutput, TextEngine, UiPainter, UiTree};
 use std::sync::Arc;
 use crate::canvas_preview::{CanvasPreview, CanvasResources};
@@ -23,6 +24,10 @@ pub struct ViewportRenderTarget {
 }
 
 pub type ViewportOverlayConfig = OverlayDrawDesc;
+
+/// Submission counts from the last rendered Game viewport. Other viewports do not contribute.
+#[derive(me_ecs::Resource, Default)]
+pub(crate) struct GameFrameStats(pub(crate) Option<Frame2dStats>);
 
 pub struct EditorCompositor {
     gpu: Arc<GpuDevice>,
@@ -157,10 +162,11 @@ impl EditorCompositor {
         paint: &PaintOutput,
         swapchain_view: &wgpu::TextureView,
         swapchain_size: [u32; 2],
-    ) {
+    ) -> Option<Frame2dStats> {
         me_base::profile_function!();
         let texture_limit = self.gpu.device.limits().max_texture_dimension_2d;
         let mut pixel_game = false;
+        let mut game_stats = None;
         for &(view_id, scene, w, h) in scenes {
             self.ensure_blitter(view_id);
             let layout = if view_id == 2 { scene.pixel_perfect_layout([w, h], texture_limit).ok().flatten() } else { None };
@@ -174,7 +180,8 @@ impl EditorCompositor {
             if let Some(rt) = self.viewports.iter().find(|v| v.view_id == view_id) {
                 let target = me_render::FrameTarget { color: &rt.view, depth: Some(&rt.depth_view), size: [rt.width, rt.height], format: self.output_format };
                 let quads = self.canvas.quads(view_id);
-                self.scene_renderer.render_frame(scene, target, me_render::CanvasOverlay { quads, glyph_atlas: (!quads.is_empty()).then_some(&self.glyph_atlas) });
+                let stats = self.scene_renderer.render_frame(scene, target, me_render::CanvasOverlay { quads, glyph_atlas: (!quads.is_empty()).then_some(&self.glyph_atlas) });
+                if view_id == 2 { game_stats = Some(stats); }
                 if view_id == 0 && (overlay.show_grid || overlay.show_gizmos) {
                     let vp = scene.camera.proj * scene.camera.view;
                     let mut ov = overlay;
@@ -282,5 +289,6 @@ impl EditorCompositor {
             self.popup_text_renderer.render(&self.gpu, &mut enc, swapchain_view, swapchain_size, &self.glyph_atlas, &paint.popup_text_quads);
         }
         self.gpu.queue.submit(Some(enc.finish()));
+        game_stats
     }
 }

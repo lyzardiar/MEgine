@@ -12,7 +12,7 @@ use me_scene::transaction::CanvasComponentEdit as Edit;
 use me_scene::{ButtonClickBinding as Binding, CanvasScaleMode, CanvasScaler, RectTransform, UiButton, UiCanvas, UiImage, UiText, UiTextAlignH, UiTextAlignV};
 use std::path::Path;
 
-const ANCHORS: [(&str, [f32; 2], [f32; 2]); 9] = [
+pub(crate) const ANCHORS: [(&str, [f32; 2], [f32; 2]); 9] = [
     ("Top Left", [0.0, 1.0], [0.0, 1.0]), ("Top Center", [0.5, 1.0], [0.5, 1.0]), ("Top Right", [1.0, 1.0], [1.0, 1.0]),
     ("Middle Center", [0.5; 2], [0.5; 2]),
     ("Bottom Left", [0.0; 2], [0.0; 2]), ("Bottom Center", [0.5, 0.0], [0.5, 0.0]), ("Bottom Right", [1.0, 0.0], [1.0, 0.0]),
@@ -39,7 +39,6 @@ pub(crate) fn picker_entries(state: &EditorState) -> Vec<MenuEntry> {
     if let Some(entries) = crate::sprite_slice_editor::picker_entries(state, picker) { return entries; }
     if let Some(entries) = crate::sprite_atlas_ui::picker_entries(state, picker) { return entries; }
     let values: &[&str] = match picker {
-        "RectAnchorPresetBtn" => return ANCHORS.iter().enumerate().map(|(i, entry)| item(format!("CanvasPick_{picker}_{i}"), None, entry.0, "")).collect(),
         "SortingLayerPickBtn" => &SORTING_LAYERS,
         "CamProjPickBtn" => &["Perspective", "Orthographic"],
         "CamClearFlagsPickBtn" => &["Skybox", "Solid Color"],
@@ -105,7 +104,7 @@ pub(crate) fn handle_command(name: &str, state: &mut EditorState, app: &mut App)
         }
         return true;
     }
-    if matches!(name, "RectAnchorPresetBtn" | "SortingLayerPickBtn" | "CamProjPickBtn" | "CamClearFlagsPickBtn" | "CanvasScaleModePickBtn"
+    if matches!(name, "SortingLayerPickBtn" | "CamProjPickBtn" | "CamClearFlagsPickBtn" | "CanvasScaleModePickBtn"
         | "UiAlignHPickBtn" | "UiAlignVPickBtn" | "UiBtnActionPickBtn" | "SpriteAssetPickBtn" | "UiImgSpritePickBtn" | "SpriteDrawModePickBtn" | "UiImgDrawModePickBtn") {
         state.canvas_picker = Some(name.into());
         state.canvas_picker_page = 0;

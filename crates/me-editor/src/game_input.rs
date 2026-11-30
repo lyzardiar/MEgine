@@ -54,6 +54,7 @@ impl EditorState {
     pub(crate) fn release_game_input(&mut self) {
         self.game_input.captured = false;
         self.game_input.platform = InputState::default();
+        self.game_input.pointer.clear();
         self.game_cursor_left();
     }
 

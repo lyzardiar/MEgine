@@ -1,4 +1,4 @@
-use me_gpu::{wgpu, BindlessTextureTable, GlyphAtlas, GpuDevice, GpuDeviceConfig, OffscreenCaptureTarget, OrderedQuad, OrderedQuadPass, OrderedQuadRenderer, OrderedQuadSpace, QuadBatchRenderer, QuadFilter, QuadInstance};
+use me_gpu::{wgpu, BindlessTextureTable, GlyphAtlas, GpuDevice, GpuDeviceConfig, OffscreenCaptureTarget, OrderedQuad, OrderedQuadPass, OrderedQuadRenderer, OrderedQuadSpace, OrderedQuadStats, QuadBatchRenderer, QuadFilter, QuadInstance};
 
 fn pixel(rgba: &[u8], x: usize, y: usize) -> [u8; 4] {
     rgba[(y * 32 + x) * 4..][..4].try_into().unwrap()
@@ -29,15 +29,21 @@ fn ordered_stream_sampling_clipping_and_submit_lifetime() {
                 .with_uv_clamp([0.25, 0.5, 0.25, 0.5]),
         ];
         let mut encoder = gpu.device.create_command_encoder(&Default::default());
-        renderer.render(&gpu, &mut encoder, &mut textures, OrderedQuadPass {
+        let first_stats = renderer.render(&gpu, &mut encoder, &mut textures, OrderedQuadPass {
             target: &first.view, space: OrderedQuadSpace::Screen([32, 16]), quads: &quads,
             glyph_atlas: Some(&atlas), clear: Some(wgpu::Color::BLACK),
         });
-        renderer.render(&gpu, &mut encoder, &mut textures, OrderedQuadPass {
+        let second_stats = renderer.render(&gpu, &mut encoder, &mut textures, OrderedQuadPass {
             target: &second.view, space: OrderedQuadSpace::Screen([16, 8]),
             quads: &[OrderedQuad::solid([0.0, 0.0, 8.0, 8.0], [1.0, 1.0, 0.0, 1.0], 0.0, None)],
             glyph_atlas: None, clear: Some(wgpu::Color::BLACK),
         });
+        let empty_stats = renderer.render(&gpu, &mut encoder, &mut textures, OrderedQuadPass {
+            target: &second.view, space: OrderedQuadSpace::Screen([16, 8]), quads: &[], glyph_atlas: None, clear: None,
+        });
+        assert_eq!(first_stats, OrderedQuadStats { batches: 3, quads: 6 });
+        assert_eq!(second_stats, OrderedQuadStats { batches: 1, quads: 1 });
+        assert_eq!(empty_stats, OrderedQuadStats::default());
         gpu.queue.submit(Some(encoder.finish()));
         let rgba = first.readback_rgba8(&gpu).unwrap();
         assert_eq!(pixel(&rgba, 0, 0), [255, 0, 0, 255]);

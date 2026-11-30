@@ -22,7 +22,7 @@ pub use graph::{
     RenderPassContext, ResourceDesc, TransientTexturePool,
 };
 pub use quad_batch::{QuadBatchRenderer, QuadInstance};
-pub use ordered_quad::{needs_srgb_encoding, OrderedQuad, OrderedQuadPass, OrderedQuadRenderer, OrderedQuadSpace, QuadFilter};
+pub use ordered_quad::{needs_srgb_encoding, OrderedQuad, OrderedQuadPass, OrderedQuadRenderer, OrderedQuadSpace, OrderedQuadStats, QuadFilter};
 pub use resources::{
     BindlessTextureTable, MegaBuffer, MeshAllocation, OffscreenCaptureTarget, StagingRing,
 };

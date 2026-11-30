@@ -545,7 +545,8 @@ impl ApplicationHandler for NativeEditorRunner {
                         if let Some((ref sc, w, h)) = s2 {
                             views.push((2, sc, w, h));
                         }
-                        comp.render_frame(&views, ov, self.editor_state.game_show_gizmos, &paint, &view, [cfg.width, cfg.height]);
+                        let stats = comp.render_frame(&views, ov, self.editor_state.game_show_gizmos, &paint, &view, [cfg.width, cfg.height]);
+                        self.app.world.insert_resource(compositor::GameFrameStats(stats));
                         let cpu_ms = cpu_t0.elapsed().as_secs_f32() * 1000.0;
                         gpu.queue.present(frame);
                         me_base::new_profiler_frame();

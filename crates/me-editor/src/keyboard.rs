@@ -12,6 +12,13 @@ use me_render::{DebugViewMode, GizmoMode, SceneRenderer};
 use winit::event::KeyEvent;
 use winit::keyboard::{KeyCode, PhysicalKey};
 
+pub(crate) struct EditorKeyInput<'a> {
+    pub code: Option<KeyCode>,
+    pub pressed: bool,
+    pub repeat: bool,
+    pub text: Option<&'a str>,
+}
+
 pub fn push_text(state: &mut EditorState, s: &str) {
     match state.focused_input {
         FocusedInput::AgentPrompt => state.agent_draft.push_str(s),
@@ -45,42 +52,40 @@ impl EditorInputController {
         app: &mut App,
         renderer: Option<&mut SceneRenderer>,
     ) {
-        let pressed = event.state.is_pressed();
-        let ctrl = self.modifiers.control_key();
         let code = match event.physical_key {
             PhysicalKey::Code(c) => Some(c),
             PhysicalKey::Unidentified(_) => None,
         };
+        self.route_key(EditorKeyInput { code, pressed: event.state.is_pressed(), repeat: event.repeat, text: event.text.as_deref() }, state, app, renderer);
+    }
+
+    pub(crate) fn route_key(&mut self, input: EditorKeyInput<'_>, state: &mut EditorState, app: &mut App, renderer: Option<&mut SceneRenderer>) {
+        let EditorKeyInput { code, pressed, repeat, text } = input;
+        let ctrl = self.modifiers.control_key();
         let shift = self.modifiers.shift_key();
         let alt = self.modifiers.alt_key();
-        if ctrl && code == Some(KeyCode::KeyP) {
-            if pressed && !event.repeat {
-                commit_canvas_draft(state, app);
-                if alt {
-                    state.step_play_frame(app);
-                } else if shift {
-                    state.toggle_pause();
-                } else {
-                    toggle_play(state, app);
+        if let Some(code) = code {
+            // Capture ownership follows the physical key even if modifiers or panels change before release.
+            if repeat && self.editor_shortcut_keys.contains(&code) { return; }
+            if !repeat {
+                let was_editor_key = self.editor_shortcut_keys.remove(&code);
+                if !pressed && was_editor_key { return; }
+                if pressed && self.handle_global_shortcut(code, state, app) {
+                    self.editor_shortcut_keys.insert(code);
+                    return;
                 }
             }
-            return;
         }
-        if state.game_input.captured {
-            if pressed && code == Some(KeyCode::Escape) {
-                state.release_game_input();
-            } else if pressed && ctrl && code == Some(KeyCode::KeyS) {
-                state.save_current_scene(app);
-            } else if let Some(code) = code {
-                state.game_input.platform.set_key(crate::game_input::key_code(code), pressed);
+
+        if state.is_playing && !state.is_paused && state.game_input.captured && state.focus_panel == FocusPanel::Game {
+            if let Some(code) = code {
+                let key = crate::game_input::key_code(code);
+                // A repeat after capture changes cannot introduce a press the game never owned.
+                if repeat && !state.game_input.platform.is_key_down(key) { return; }
+                state.game_input.platform.set_key(key, pressed);
                 state.game_input.platform.modifiers = me_platform::Modifiers { ctrl, shift, alt, super_key: self.modifiers.super_key() };
-                if pressed && !ctrl && let Some(text) = &event.text { state.game_input.platform.typed_chars.push_str(text); }
+                if pressed && !ctrl && let Some(text) = text { state.game_input.platform.typed_chars.push_str(text); }
             }
-            return;
-        }
-        if ctrl && pressed && code == Some(KeyCode::KeyS) {
-            commit_canvas_draft(state, app);
-            state.save_current_scene(app);
             return;
         }
 
@@ -91,14 +96,6 @@ impl EditorInputController {
             match code {
                 Some(KeyCode::KeyA) if ctrl && state.focused_input == FocusedInput::InspectorCanvas => {
                     state.canvas_replace_draft = true;
-                    return;
-                }
-                Some(KeyCode::Escape) => {
-                    state.focused_input = FocusedInput::None;
-                    state.rename_entity = None;
-                    state.rename_asset_path = None;
-                    state.numeric_field = None;
-                    state.ime_preedit.clear();
                     return;
                 }
                 Some(KeyCode::Backspace) => {
@@ -135,7 +132,7 @@ impl EditorInputController {
                 _ => {}
             }
             if !ctrl
-                && let Some(text) = &event.text
+                && let Some(text) = text
             {
                 let clean: String = text.chars().filter(|c| !c.is_control()).collect();
                 if !clean.is_empty() {
@@ -152,17 +149,6 @@ impl EditorInputController {
         let in_project = matches!(state.focus_panel, FocusPanel::Project | FocusPanel::Assets);
 
         match code {
-            KeyCode::Escape if pressed => {
-                if state.open_menu != OpenMenu::None {
-                    state.close_menus();
-                } else if state.active_modal != ActiveModal::None {
-                    state.active_modal = ActiveModal::None;
-                } else if state.dock_drag.is_some() {
-                    state.dock_drag = None;
-                    self.active_drag = None;
-                }
-            }
-            KeyCode::Space if pressed && shift => state.toggle_maximize_focused_panel(),
             KeyCode::KeyB if pressed && ctrl && shift => state.active_modal = ActiveModal::BuildSettings,
             KeyCode::KeyZ if pressed && ctrl => { let _ = state.undo(app); }
             KeyCode::KeyY if pressed && ctrl => { let _ = state.redo(app); }
@@ -189,17 +175,6 @@ impl EditorInputController {
                 state.refresh_assets();
                 state.log("INFO", "Refreshed Asset Database");
             }
-            KeyCode::Digit1 if pressed && ctrl => {
-                state.viewport_tab = ViewportTab::Scene;
-                state.open_dock_panel("scene_view", "Scene", &["game_view"]);
-            }
-            KeyCode::Digit2 if pressed && ctrl => {
-                state.viewport_tab = ViewportTab::Game;
-                state.open_dock_panel("game_view", "Game", &["scene_view"]);
-            }
-            KeyCode::Digit3 if pressed && ctrl => state.open_dock_panel("inspector", "Inspector", &["lighting"]),
-            KeyCode::Digit4 if pressed && ctrl => state.open_dock_panel("hierarchy", "Hierarchy", &["scene_view"]),
-            KeyCode::Digit5 if pressed && ctrl => state.open_dock_panel("project", "Project", &["console"]),
             KeyCode::Digit6 if pressed && ctrl => state.open_dock_panel("timeline", "Timeline", &["console", "project"]),
             KeyCode::Digit7 if pressed && ctrl => state.open_dock_panel("profiler", "Profiler", &["console", "project"]),
             KeyCode::Digit9 if pressed && ctrl => state.open_dock_panel("animator", "Animator", &["scene_view", "timeline"]),
@@ -294,6 +269,49 @@ impl EditorInputController {
         }
     }
 
+    fn handle_global_shortcut(&mut self, code: KeyCode, state: &mut EditorState, app: &mut App) -> bool {
+        let ctrl = self.modifiers.control_key();
+        let shift = self.modifiers.shift_key();
+        match code {
+            KeyCode::KeyP if ctrl => {
+                commit_canvas_draft(state, app);
+                if self.modifiers.alt_key() { state.step_play_frame(app); }
+                else if shift { state.toggle_pause(); }
+                else { toggle_play(state, app); }
+            }
+            KeyCode::KeyS if ctrl => {
+                commit_canvas_draft(state, app);
+                state.save_current_scene(app);
+            }
+            KeyCode::Space if shift && state.focused_input == FocusedInput::None => state.toggle_maximize_focused_panel(),
+            KeyCode::Escape => {
+                if state.focused_input != FocusedInput::None {
+                    state.focused_input = FocusedInput::None;
+                    state.rename_entity = None;
+                    state.rename_asset_path = None;
+                    state.numeric_field = None;
+                    state.ime_preedit.clear();
+                } else if state.open_menu != OpenMenu::None {
+                    state.close_menus();
+                } else if state.active_modal != ActiveModal::None {
+                    state.active_modal = ActiveModal::None;
+                } else if state.dock_drag.is_some() {
+                    state.dock_drag = None;
+                    self.active_drag = None;
+                } else if state.game_input.captured {
+                    state.release_game_input();
+                }
+            }
+            KeyCode::Digit1 if ctrl => focus_panel(state, app, FocusPanel::Scene, "scene_view", "Scene", &["game_view"]),
+            KeyCode::Digit2 if ctrl => focus_panel(state, app, FocusPanel::Game, "game_view", "Game", &["scene_view"]),
+            KeyCode::Digit3 if ctrl => focus_panel(state, app, FocusPanel::Inspector, "inspector", "Inspector", &["lighting"]),
+            KeyCode::Digit4 if ctrl => focus_panel(state, app, FocusPanel::Hierarchy, "hierarchy", "Hierarchy", &["scene_view"]),
+            KeyCode::Digit5 if ctrl => focus_panel(state, app, FocusPanel::Project, "project", "Project", &["console"]),
+            _ => return false,
+        }
+        true
+    }
+
     pub fn handle_ime_commit(&self, text: &str, state: &mut EditorState) {
         if state.game_input.captured {
             state.game_input.platform.ime = me_platform::ImeState { committed: text.into(), ..Default::default() };
@@ -307,4 +325,183 @@ impl EditorInputController {
 
 fn commit_canvas_draft(state: &mut EditorState, app: &mut App) {
     if state.focused_input == FocusedInput::InspectorCanvas { crate::inspector_2d_actions::commit_field(state, app); }
+}
+
+pub(crate) fn finish_text_focus(state: &mut EditorState, app: &mut App) {
+    match state.focused_input {
+        FocusedInput::HierarchyRename => state.commit_rename(app),
+        FocusedInput::ProjectRename => state.commit_asset_rename(),
+        FocusedInput::InspectorName => commit_inspector_name(state, app),
+        FocusedInput::InspectorNumber => commit_inspector_number(state, app),
+        FocusedInput::InspectorCanvas => crate::inspector_2d_actions::commit_field(state, app),
+        _ => {}
+    }
+    state.focused_input = FocusedInput::None;
+}
+
+fn focus_panel(state: &mut EditorState, app: &mut App, panel: FocusPanel, id: &str, title: &str, siblings: &[&str]) {
+    finish_text_focus(state, app);
+    match panel {
+        FocusPanel::Scene => state.viewport_tab = ViewportTab::Scene,
+        FocusPanel::Game => state.viewport_tab = ViewportTab::Game,
+        _ => {}
+    }
+    if panel != FocusPanel::Game && state.game_input.captured { state.release_game_input(); }
+    state.focus_panel = panel;
+    state.open_dock_panel(id, title, siblings);
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::game_input::GameInputState;
+    use me_platform::KeyCode as GameKey;
+    use me_ui::{UiStyle, UiTree, WidgetKind};
+    use winit::event::{ElementState, MouseButton};
+    use winit::keyboard::ModifiersState;
+
+    struct Editor {
+        controls: EditorInputController,
+        state: EditorState,
+        app: App,
+        game_view: UiTree,
+    }
+
+    impl Editor {
+        fn new() -> Self {
+            let mut game_view = UiTree::new();
+            let slot = game_view.spawn("game_view", WidgetKind::ViewportSlot { view_id: 2, title: "Game".into() }, UiStyle { width: Some(400.0), height: Some(280.0), ..Default::default() });
+            game_view.set_root(slot);
+            game_view.compute_layout(400.0, 280.0);
+            let mut editor = Self { controls: EditorInputController::default(), state: EditorState::default(), app: crate::build_editor_app(true), game_view };
+            editor.state.enter_play_mode(&mut editor.app);
+            editor
+        }
+
+        fn click_game(&mut self) {
+            self.controls.cursor_px = [120.0, 100.0];
+            for edge in [ElementState::Pressed, ElementState::Released] {
+                self.controls.handle_mouse_button(MouseButton::Left, edge, &self.game_view, &mut self.state, &mut self.app, None);
+            }
+        }
+
+        fn key(&mut self, code: KeyCode, pressed: bool, repeat: bool) {
+            let text = match code { KeyCode::Space => Some(" "), KeyCode::KeyW => Some("w"), _ => None };
+            self.controls.route_key(EditorKeyInput { code: Some(code), pressed, repeat, text }, &mut self.state, &mut self.app, None);
+        }
+
+        fn tap(&mut self, code: KeyCode, mods: ModifiersState) {
+            self.controls.modifiers = mods;
+            self.key(code, true, false);
+            self.controls.modifiers = ModifiersState::empty();
+            self.key(code, false, false);
+        }
+    }
+
+    #[test]
+    fn game_capture_maximize_consumes_shortcut_edges_but_preserves_game_input() {
+        let mut editor = Editor::new();
+        editor.state.focused_input = FocusedInput::ProjectSearch;
+        editor.click_game();
+        assert_eq!(editor.state.focused_input, FocusedInput::None);
+        assert!(editor.state.game_input.captured);
+        let mode = editor.state.gizmo_mode;
+
+        editor.key(KeyCode::KeyW, true, false);
+        editor.controls.modifiers = ModifiersState::SHIFT;
+        editor.key(KeyCode::Space, true, false);
+        editor.controls.modifiers = ModifiersState::empty();
+        editor.key(KeyCode::Space, true, true);
+        editor.key(KeyCode::Space, false, false);
+        assert_eq!(editor.state.dock.maximized.as_ref().map(|tab| tab.id.as_str()), Some("game_view"));
+        assert!(!editor.controls.space_held);
+        assert!(editor.state.game_input.captured);
+        editor.state.flush_game_input(&mut editor.app);
+        let game = &editor.app.world.resource::<GameInputState>().0;
+        assert!(game.is_key_down(GameKey::W));
+        assert!(!game.is_key_down(GameKey::Space));
+        assert!(!game.is_key_just_pressed(GameKey::Space));
+        assert_eq!(game.typed_chars, "w");
+        assert_eq!(editor.state.gizmo_mode, mode);
+
+        editor.key(KeyCode::KeyW, false, false);
+        assert!(!editor.state.game_input.platform.is_key_down(GameKey::W));
+        editor.tap(KeyCode::Space, ModifiersState::SHIFT);
+        assert!(editor.state.dock.maximized.is_none());
+        editor.key(KeyCode::Space, true, false);
+        assert!(editor.state.game_input.platform.is_key_down(GameKey::Space));
+        editor.key(KeyCode::Space, false, false);
+        assert!(!editor.state.game_input.platform.is_key_down(GameKey::Space));
+    }
+
+    #[test]
+    fn game_capture_panel_shortcuts_focus_each_tab_and_reset_when_leaving_game() {
+        let mut editor = Editor::new();
+        for (code, game_key, panel, id) in [
+            (KeyCode::Digit1, GameKey::Digit1, FocusPanel::Scene, "scene_view"),
+            (KeyCode::Digit2, GameKey::Digit2, FocusPanel::Game, "game_view"),
+            (KeyCode::Digit3, GameKey::Digit3, FocusPanel::Inspector, "inspector"),
+            (KeyCode::Digit4, GameKey::Digit4, FocusPanel::Hierarchy, "hierarchy"),
+            (KeyCode::Digit5, GameKey::Digit5, FocusPanel::Project, "project"),
+        ] {
+            editor.click_game();
+            assert!(editor.state.game_input.captured);
+            editor.key(KeyCode::KeyW, true, false);
+            editor.controls.modifiers = ModifiersState::CONTROL;
+            editor.key(code, true, false);
+            editor.controls.modifiers = ModifiersState::empty();
+            editor.key(code, true, true);
+            editor.key(code, false, false);
+            assert_eq!(editor.state.focus_panel, panel);
+            assert!(editor.state.dock.is_tab_active(id));
+            assert_eq!(editor.state.game_input.captured, panel == FocusPanel::Game);
+            assert_eq!(editor.state.game_input.platform.is_key_down(GameKey::W), panel == FocusPanel::Game);
+            assert!(!editor.state.game_input.platform.is_key_just_pressed(game_key));
+        }
+        editor.tap(KeyCode::Digit2, ModifiersState::CONTROL);
+        assert_eq!(editor.state.focus_panel, FocusPanel::Game);
+        assert!(!editor.state.game_input.captured, "focusing the tab is not a click in the Game image");
+    }
+
+    #[test]
+    fn game_capture_escape_pause_and_stop_discard_pending_input_and_hold_repeats() {
+        let mut editor = Editor::new();
+        editor.click_game();
+        editor.state.open_menu = OpenMenu::File;
+        editor.state.focused_input = FocusedInput::ProjectSearch;
+        editor.key(KeyCode::Escape, true, false);
+        editor.key(KeyCode::Escape, true, true);
+        assert_eq!(editor.state.focused_input, FocusedInput::None);
+        assert_eq!(editor.state.open_menu, OpenMenu::File);
+        assert!(editor.state.game_input.captured);
+        editor.key(KeyCode::Escape, false, false);
+        editor.tap(KeyCode::Escape, ModifiersState::empty());
+        assert_eq!(editor.state.open_menu, OpenMenu::None);
+        assert!(editor.state.game_input.captured);
+        editor.tap(KeyCode::Escape, ModifiersState::empty());
+        assert!(!editor.state.game_input.captured);
+        assert!(editor.state.is_playing);
+        assert_eq!(editor.state.game_input.pointer.len(), 1);
+        assert_eq!(editor.state.game_input.pointer[0].0, me_ui::pointer::PointerAction::Cancel);
+
+        editor.click_game();
+        editor.key(KeyCode::KeyW, true, false);
+        editor.tap(KeyCode::KeyP, ModifiersState::CONTROL | ModifiersState::SHIFT);
+        assert!(editor.state.is_paused);
+        editor.click_game();
+        assert!(!editor.state.game_input.captured);
+        editor.tap(KeyCode::KeyP, ModifiersState::CONTROL | ModifiersState::SHIFT);
+        editor.click_game();
+        editor.key(KeyCode::KeyW, true, true);
+        assert!(!editor.state.game_input.platform.is_key_down(GameKey::W));
+        editor.key(KeyCode::KeyW, false, false);
+        editor.controls.modifiers = ModifiersState::CONTROL;
+        editor.key(KeyCode::KeyP, true, false);
+        editor.key(KeyCode::KeyP, true, true);
+        editor.controls.modifiers = ModifiersState::empty();
+        editor.key(KeyCode::KeyP, false, false);
+        assert!(!editor.state.is_playing);
+        assert!(!editor.state.game_input.captured);
+        assert!(!editor.state.game_input.platform.is_key_down(GameKey::P));
+    }
 }

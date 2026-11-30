@@ -7,11 +7,12 @@ use crate::state::{EditorState, FocusedInput, OpenMenu};
 use crate::theme_ext::pk;
 use me_app::App;
 use me_base::SpriteDrawMode;
-use me_ecs::Entity;
+use me_ecs::{Entity, ParentEntity, World};
 use me_render::{Camera3D, CameraProjection, SpriteRenderer};
 use me_scene::{ButtonClickBinding, CanvasScaleMode, CanvasScaler, RectTransform, UiButton, UiCanvas, UiImage, UiText};
 use me_ui::icons::lucide as ic;
-use me_ui::{FontKind, UiNodeId, UiStyle, UiTree, WidgetKind};
+use me_ui::rect_layout::{CanvasRect, CanvasViewport};
+use me_ui::{Align, FlexDir, FontKind, TextAlign, UiNodeId, UiRect, UiStyle, UiTree, WidgetKind};
 
 pub(crate) const FOLDS: [&str; 8] = ["Fold_Rect", "Fold_Sprite", "Fold_Canvas", "Fold_CanvasScaler", "Fold_UiImage", "Fold_UiText", "Fold_UiButton", "Fold_PixelPerfect2D"];
 
@@ -28,8 +29,10 @@ pub(crate) fn build(tree: &mut UiTree, app: &App, state: &EditorState, parent: U
                 label(tree, body, "RectNoCanvas", "UI element has no parent Canvas", pk::WARN);
                 action(tree, state, body, "FixOrphanUiBtn", "Move Under Canvas");
             }
-            picker(tree, state, body, "RectAnchorPresetBtn", "Anchor Preset", crate::inspector_2d_actions::anchor_name(rect));
+            anchor_preset_button(tree, state, body, rect);
             for axis in 0..2 {
+                let fields = tree.spawn(["RectHorizontalFields", "RectVerticalFields"][axis], WidgetKind::Panel, UiStyle { gap: 5.0, flex_shrink: 0.0, ..Default::default() });
+                tree.add_child(body, fields);
                 let stretch = rect.anchor_max[axis] > rect.anchor_min[axis];
                 let position = rect.anchored_position[axis];
                 let size = rect.size_delta[axis];
@@ -37,11 +40,11 @@ pub(crate) fn build(tree: &mut UiTree, app: &App, state: &EditorState, parent: U
                 if stretch {
                     let low = position - pivot * size;
                     let high = -position - (1.0 - pivot) * size;
-                    number(tree, state, body, ["RectLeft", "RectBottom"][axis], ["Left", "Bottom"][axis], low);
-                    number(tree, state, body, ["RectRight", "RectTop"][axis], ["Right", "Top"][axis], high);
+                    number(tree, state, fields, ["RectLeft", "RectBottom"][axis], ["Left", "Bottom"][axis], low);
+                    number(tree, state, fields, ["RectRight", "RectTop"][axis], ["Right", "Top"][axis], high);
                 } else {
-                    number(tree, state, body, ["RectPosX", "RectPosY"][axis], ["Pos X", "Pos Y"][axis], position);
-                    number(tree, state, body, ["RectWidth", "RectHeight"][axis], ["Width", "Height"][axis], size);
+                    number(tree, state, fields, ["RectPosX", "RectPosY"][axis], ["Pos X", "Pos Y"][axis], position);
+                    number(tree, state, fields, ["RectWidth", "RectHeight"][axis], ["Width", "Height"][axis], size);
                 }
             }
             pair(tree, state, body, ["AnchorMinX", "AnchorMinY"], "Anchor Min", rect.anchor_min);
@@ -142,6 +145,134 @@ pub(crate) fn build(tree: &mut UiTree, app: &App, state: &EditorState, parent: U
     }
 }
 
+fn anchor_preset_button(tree: &mut UiTree, state: &EditorState, parent: UiNodeId, rect: &RectTransform) {
+    let id = "RectAnchorPresetBtn";
+    let button = tree.spawn(id, WidgetKind::Button { label: String::new(), hovered: false, pressed: false }, UiStyle {
+        direction: FlexDir::Row, height: Some(54.0), padding: 7.0, gap: 8.0, align_items: Some(Align::Center), flex_shrink: 0.0,
+        fill_color: if state.hovered == id || state.open_menu == OpenMenu::AnchorPreset { pk::HOVER } else { pk::INPUT },
+        border_width: 1.0, border_color: pk::INPUT_BORDER, corner_radius: 4.0, ..Default::default()
+    });
+    let preview = anchor_preview(tree, id, rect.anchor_min, rect.anchor_max, Some(rect.pivot), [40.0, 36.0]);
+    let text = kit::text_grow(tree, format!("{id}::label"), crate::inspector_2d_actions::anchor_name(rect), 12.0, pk::HI, FontKind::Sans);
+    let arrow = kit::icon(tree, format!("{id}::chevron"), ic::CHEVRON_DOWN, 11.0, pk::MUTED);
+    for child in [preview, text, arrow] { tree.add_child(button, child); }
+    tree.add_child(parent, button);
+}
+
+pub(crate) fn attach_anchor_presets(tree: &mut UiTree, root: UiNodeId, state: &EditorState, rect: &RectTransform, anchor: UiRect, [win_w, win_h]: [f32; 2]) {
+    const WIDTH: f32 = 258.0;
+    const HEIGHT: f32 = 230.0;
+    let x = (anchor.x + anchor.width - WIDTH).max(4.0).min((win_w - WIDTH - 4.0).max(4.0));
+    let below = anchor.y + anchor.height + 3.0;
+    let y = if below + HEIGHT <= win_h - 4.0 { below } else { (anchor.y - HEIGHT - 3.0).max(4.0) };
+    let popover = tree.spawn("RectAnchorPresetPopover", WidgetKind::Panel, UiStyle {
+        width: Some(WIDTH), height: Some(HEIGHT), padding: 8.0, gap: 4.0, clip_children: true, popup: true,
+        absolute_pos: Some([x, y]), fill_color: pk::POPOVER, shadow_blur: 18.0, ..Default::default()
+    });
+    label(tree, popover, "RectAnchorPresetPopover::shift", "Shift  Set pivot to anchor", pk::HI);
+    label(tree, popover, "RectAnchorPresetPopover::alt", "Alt  Align and reset offsets", pk::HI);
+    // Stretch presets sit beside the center preset, leaving the top and bottom rows spatially aligned.
+    for (row_index, indices) in [[0, 1, 2], [7, 3, 8], [4, 5, 6]].into_iter().enumerate() {
+        let row = kit::row(tree, format!("RectAnchorPresetPopover::row_{row_index}"), 54.0, 4.0, [0.0, 0.0]);
+        for index in indices {
+            let (name, min, max) = crate::inspector_2d_actions::ANCHORS[index];
+            let id = format!("CanvasPick_RectAnchorPresetBtn_{index}");
+            let active = min == rect.anchor_min && max == rect.anchor_max;
+            let tile = tree.spawn(&id, WidgetKind::Button { label: String::new(), hovered: false, pressed: false }, UiStyle {
+                width: Some(76.0), height: Some(54.0), gap: 3.0, padding: 4.0, flex_shrink: 0.0,
+                align_items: Some(Align::Center), justify: Some(Align::Center), corner_radius: 4.0,
+                fill_color: if active || state.hovered == id { pk::HOVER } else { pk::INPUT },
+                border_width: 1.0, border_color: if active { pk::IC_CANVAS } else { pk::INPUT_BORDER }, ..Default::default()
+            });
+            let preview = anchor_preview(tree, &id, min, max, None, [30.0, 23.0]);
+            let title = kit::text(tree, format!("{id}::label"), if index == 7 { "Stretch Top" } else { name }, 10.0, pk::HI, FontKind::Sans, Some(68.0));
+            tree.set_style(title, UiStyle { text_align: TextAlign::Center, ..tree.get(title).unwrap().style });
+            tree.add_child(tile, preview);
+            tree.add_child(tile, title);
+            tree.add_child(row, tile);
+        }
+        tree.add_child(popover, row);
+    }
+    tree.add_child(root, popover);
+}
+
+fn anchor_preview(tree: &mut UiTree, id: &str, min: [f32; 2], max: [f32; 2], pivot: Option<[f32; 2]>, [width, height]: [f32; 2]) -> UiNodeId {
+    let preview = tree.spawn(format!("{id}::preview"), WidgetKind::Panel, UiStyle {
+        width: Some(width), height: Some(height), flex_shrink: 0.0, border_width: 1.0, border_color: pk::INPUT_BORDER,
+        corner_radius: 2.0, ..Default::default()
+    });
+    let pixel = |[x, y]: [f32; 2]| [4.0 + x.clamp(0.0, 1.0) * (width - 8.0), 4.0 + (1.0 - y.clamp(0.0, 1.0)) * (height - 8.0)];
+    let [x0, y1] = pixel(min);
+    let [x1, y0] = pixel(max);
+    let [w, h] = [(x1 - x0).max(4.0), (y1 - y0).max(4.0)];
+    let marker = tree.spawn(format!("{id}::anchors"), WidgetKind::Panel, UiStyle {
+        absolute_pos: Some([(x0 + x1 - w) * 0.5, (y0 + y1 - h) * 0.5]), width: Some(w), height: Some(h), corner_radius: 1.0,
+        border_width: 1.0, border_color: pk::IC_CANVAS,
+        fill_color: if min == max { pk::IC_CANVAS } else { pk::CLEAR }, ..Default::default()
+    });
+    tree.add_child(preview, marker);
+    if let Some(pivot) = pivot {
+        let [x, y] = pixel(pivot);
+        let point = tree.spawn(format!("{id}::pivot"), WidgetKind::Panel, UiStyle {
+            absolute_pos: Some([x - 1.5, y - 1.5]), width: Some(3.0), height: Some(3.0), corner_radius: 1.0, fill_color: pk::RECT_OUTLINE, ..Default::default()
+        });
+        tree.add_child(preview, point);
+    }
+    preview
+}
+
+pub(crate) fn finalize_rect_clamp(tree: &mut UiTree, app: &App, state: &EditorState) -> bool {
+    let Some(entity) = state.inspected_entity() else { return false };
+    let Some(rect) = app.world.get::<RectTransform>(entity).copied() else { return false };
+    let [Some(horizontal), Some(vertical)] = [node_named(tree, "RectHorizontalFields"), node_named(tree, "RectVerticalFields")] else { return false };
+
+    let find_rect = |id| crate::workspace::find_rect(tree, id);
+    let viewport = if let Some(scene) = find_rect("scene_view").filter(|_| state.scene_is_2d) {
+        crate::rect_tool::scene_canvas_viewport(state, scene, crate::viewport_dimensions(&app.world, [scene.width, scene.height])).1
+    } else if let Some(game) = find_rect("game_view") {
+        let size = [game.width, game.height];
+        let target = crate::game_input::game_viewport_dimensions(&app.world, size);
+        crate::game_input::game_canvas_viewport(&app.world, size, target)
+    } else {
+        CanvasViewport::from_target(1920, 1080, 1.0)
+    };
+    let parent = inspector_parent_rect(&app.world, entity, viewport);
+    let raw_size = parent.map_or(rect.size_delta, |parent| me_ui_bridge::rect_spec(&rect).unclamped_size(parent));
+    let mut changed = false;
+    for (axis, body) in [horizontal, vertical].into_iter().enumerate() {
+        let stretch = rect.anchor_max[axis] > rect.anchor_min[axis];
+        if raw_size[axis] > 0.0 || (stretch && parent.is_none()) { continue; }
+        let fields = match (axis, stretch) {
+            (0, false) => [Some("CanvasEdit_RectWidth"), None], (1, false) => [Some("CanvasEdit_RectHeight"), None],
+            (0, true) => [Some("CanvasEdit_RectLeft"), Some("CanvasEdit_RectRight")], _ => [Some("CanvasEdit_RectBottom"), Some("CanvasEdit_RectTop")],
+        };
+        for name in fields.into_iter().flatten() {
+            if let Some(field) = node_named(tree, name) {
+                tree.set_style(field, UiStyle { border_color: pk::WARN, ..tree.get(field).unwrap().style });
+            }
+        }
+        label(tree, body, ["RectClampedWidth", "RectClampedHeight"][axis], ["Width · Clamped to 0", "Height · Clamped to 0"][axis], pk::WARN);
+        changed = true;
+    }
+    changed
+}
+
+fn node_named(tree: &UiTree, name: &str) -> Option<UiNodeId> {
+    tree.iter().find(|(_, node)| node.name == name).map(|(id, _)| id)
+}
+
+fn inspector_parent_rect(world: &World, entity: Entity, viewport: CanvasViewport) -> Option<CanvasRect> {
+    let canvas = canvas_ancestor(world, entity)?;
+    let mut ancestors = Vec::new();
+    let mut current = world.get::<ParentEntity>(entity)?.0;
+    while current != canvas {
+        if let Some(rect) = world.get::<RectTransform>(current) { ancestors.push(rect); }
+        current = world.get::<ParentEntity>(current)?.0;
+    }
+    let root = me_ui_bridge::canvas_layout(world, canvas, viewport).root();
+    Some(ancestors.into_iter().rev().fold(root, |parent, rect| me_ui_bridge::rect_spec(rect).solve(parent)))
+}
+
 pub(crate) fn camera_fields(tree: &mut UiTree, app: &App, state: &EditorState, body: UiNodeId, camera: &Camera3D, entity: Entity) {
     picker(tree, state, body, "CamProjPickBtn", "Projection", &format!("{:?}", camera.projection));
     let clear = match camera.clear_flags { me_render::CameraClearFlags::SolidColor => "Solid Color", _ => "Skybox" };
@@ -214,7 +345,18 @@ pub(crate) fn number(tree: &mut UiTree, state: &EditorState, parent: UiNodeId, i
 }
 
 pub(crate) fn pair(tree: &mut UiTree, state: &EditorState, parent: UiNodeId, ids: [&str; 2], title: &str, values: [f32; 2]) {
-    let row = prop_row(tree, parent, &format!("{}Row", ids[0]), title);
+    let name = format!("{}Row", ids[0]);
+    let width = crate::insp_widgets::inspector_available_width(tree, parent);
+    let row = if width < 226.0 {
+        crate::insp_widgets::compact_inspector_section(tree, parent, width);
+        let group = tree.spawn(format!("{name}Group"), WidgetKind::Panel, UiStyle { gap: 2.0, flex_shrink: 0.0, ..Default::default() });
+        let caption = kit::text(tree, format!("{name}::lbl"), title, 12.0, pk::TEXT, FontKind::Sans, None);
+        let row = kit::row(tree, name, 24.0, 5.0, [0.0, 0.0]);
+        tree.add_child(group, caption);
+        tree.add_child(group, row);
+        tree.add_child(parent, group);
+        row
+    } else { prop_row(tree, parent, &name, title) };
     for (id, value) in ids.into_iter().zip(values) { field_in_row(tree, state, row, id, &fmt_num(value), 24.0); }
 }
 

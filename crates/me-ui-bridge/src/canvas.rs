@@ -14,6 +14,7 @@ pub struct CanvasNode {
     pub entity: Entity,
     pub canvas: Entity,
     pub logical_rect: CanvasRect,
+    pub parent_rect: CanvasRect,
     pub target_rect: UiRect,
     pub clip: Option<UiRect>,
     pub(crate) target_scale_y: f32,
@@ -181,12 +182,7 @@ struct Branch {
 
 impl CanvasFrame {
     fn extract_canvas(&mut self, world: &World, hierarchy: &CanvasHierarchy, root: Entity, canvas: &UiCanvas, viewport: CanvasViewport) {
-        let scaler = world.get::<CanvasScaler>(root).copied().unwrap_or_default();
-        let scale = match scaler.scale_mode {
-            CanvasScaleMode::ConstantPixelSize => CanvasScaleSpec::ConstantPixelSize { scale_factor: scaler.scale_factor },
-            CanvasScaleMode::ScaleWithScreenSize => CanvasScaleSpec::ScaleWithScreenSize { reference_resolution: scaler.reference_resolution, match_width_or_height: scaler.match_width_or_height },
-        };
-        let layout = scale.solve(viewport);
+        let layout = canvas_layout(world, root, viewport);
         self.layouts.insert(root, layout);
         let mut stack = vec![Branch { entity: root, parent_rect: layout.root(), clip: Some(viewport.target_rect()), button: None }];
         let target_scale_y = layout.target_scale()[1];
@@ -199,7 +195,7 @@ impl CanvasFrame {
             let image = world.get::<UiImage>(entity);
             if entity == root || transform.is_some() {
                 let raycast_target = image.is_some_and(|image| image.raycast_target) || world.get::<UiText>(entity).is_some_and(|text| text.raycast_target);
-                self.nodes.push(CanvasNode { entity, canvas: root, logical_rect, target_rect, clip, target_scale_y, pixel_perfect: canvas.pixel_perfect, raycast_target, button });
+                self.nodes.push(CanvasNode { entity, canvas: root, logical_rect, parent_rect, target_rect, clip, target_scale_y, pixel_perfect: canvas.pixel_perfect, raycast_target, button });
             }
             let child_clip = if image.is_some_and(|image| image.clip_children) { clip.and_then(|clip| intersect_rect(clip, target_rect)) } else { clip };
             if let Some(children) = hierarchy.children.get(&entity) {
@@ -209,6 +205,16 @@ impl CanvasFrame {
     }
 }
 
-fn rect_spec(rect: &RectTransform) -> RectTransformSpec {
+/// Resolve authored Canvas scaling for a viewport, independently of runtime activation.
+pub fn canvas_layout(world: &World, canvas: Entity, viewport: CanvasViewport) -> CanvasLayout {
+    let scaler = world.get::<CanvasScaler>(canvas).copied().unwrap_or_default();
+    let scale = match scaler.scale_mode {
+        CanvasScaleMode::ConstantPixelSize => CanvasScaleSpec::ConstantPixelSize { scale_factor: scaler.scale_factor },
+        CanvasScaleMode::ScaleWithScreenSize => CanvasScaleSpec::ScaleWithScreenSize { reference_resolution: scaler.reference_resolution, match_width_or_height: scaler.match_width_or_height },
+    };
+    scale.solve(viewport)
+}
+
+pub fn rect_spec(rect: &RectTransform) -> RectTransformSpec {
     RectTransformSpec { anchor_min: rect.anchor_min, anchor_max: rect.anchor_max, pivot: rect.pivot, anchored_position: rect.anchored_position, size_delta: rect.size_delta }
 }

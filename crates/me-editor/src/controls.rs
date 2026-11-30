@@ -15,7 +15,6 @@ use crate::controls_ctx::{
 };
 use crate::gizmo_drag::{apply_gizmo_drag, scene_ray, try_begin_gizmo_drag, update_gizmo_hover, GizmoDragState};
 use crate::insp_widgets::fmt_num;
-use crate::inspector_actions::{commit_inspector_name, commit_inspector_number};
 use crate::panels::SCENE_ROOT_KEY;
 use crate::state::{
     quat_to_euler_deg, DockDragPreview, EditorState, FocusPanel, FocusedInput, OpenMenu,
@@ -27,8 +26,9 @@ use me_ecs::{Entity, LocalTransform};
 use me_render::{pick_entity_ray_filtered, GizmoMode, MeshRenderer, SceneRenderer};
 use me_ui::pointer::PointerAction;
 use me_ui::{SplitAxis, UiRect, UiTree};
+use std::collections::HashSet;
 use winit::event::{ElementState, MouseButton, MouseScrollDelta};
-use winit::keyboard::ModifiersState;
+use winit::keyboard::{KeyCode, ModifiersState};
 
 #[derive(Clone, Debug)]
 pub(crate) enum ActiveDrag {
@@ -61,6 +61,7 @@ pub struct EditorInputController {
     pub move_axes: [f32; 3],
     pub fly_speed: f32,
     pub space_held: bool,
+    pub(crate) editor_shortcut_keys: HashSet<KeyCode>,
     pub(crate) active_drag: Option<ActiveDrag>,
 }
 
@@ -72,6 +73,7 @@ impl Default for EditorInputController {
             move_axes: [0.0; 3],
             fly_speed: 8.0,
             space_held: false,
+            editor_shortcut_keys: HashSet::new(),
             active_drag: None,
         }
     }
@@ -285,6 +287,7 @@ impl EditorInputController {
             let action = if pressed { PointerAction::Press(button) } else { PointerAction::Release(button) };
             if state.game_pointer(tree, self.cursor_px, action) {
                 if pressed {
+                    crate::keyboard::finish_text_focus(state, app);
                     self.active_drag = None;
                     self.move_axes = [0.0; 3];
                     self.space_held = false;
@@ -483,15 +486,7 @@ impl EditorInputController {
             "AgentPromptInput" | "HierarchySearchInput" | "HierRenameInput" | "ProjRenameInput" | "InspEntityName" | "AssetSearchInput" | "ProjectSearchInput" | "ConsoleSearchInput"
         ) && !name.starts_with("Scrub_") && !(name.strip_prefix("CanvasEdit_").is_some_and(|field| state.numeric_field.as_deref() == Some(field)))
         {
-            match state.focused_input {
-                FocusedInput::HierarchyRename => state.commit_rename(app),
-                FocusedInput::ProjectRename => state.commit_asset_rename(),
-                FocusedInput::InspectorName => commit_inspector_name(state, app),
-                FocusedInput::InspectorNumber => commit_inspector_number(state, app),
-                FocusedInput::InspectorCanvas => crate::inspector_2d_actions::commit_field(state, app),
-                _ => {}
-            }
-            state.focused_input = FocusedInput::None;
+            crate::keyboard::finish_text_focus(state, app);
         }
 
         // Clicking a cascading Submenu header toggles/opens its flyout without closing the root menu!
@@ -504,7 +499,7 @@ impl EditorInputController {
             state.nested_submenu_id = Some(sub.to_owned());
             return;
         }
-        if matches!(name.as_str(), "ActivePopoverMenu" | "ActiveSubPopoverMenu" | "ActiveNestedPopoverMenu" | "ColorPickerPopover") {
+        if matches!(name.as_str(), "ActivePopoverMenu" | "ActiveSubPopoverMenu" | "ActiveNestedPopoverMenu" | "ColorPickerPopover" | "RectAnchorPresetPopover") {
             return;
         }
 
@@ -651,6 +646,7 @@ impl EditorInputController {
             "ProjTypeFilterBtn" => Some(OpenMenu::ProjectTypeFilter),
             "ShadingBtn" => Some(OpenMenu::Shading),
             "GameAspectBtn" => Some(OpenMenu::GameAspect),
+            "RectAnchorPresetBtn" => Some(OpenMenu::AnchorPreset),
             _ => None,
         };
         if let Some(m) = menu_for {

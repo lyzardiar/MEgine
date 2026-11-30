@@ -19,6 +19,7 @@ use std::sync::Arc;
 use winit::event::{ElementState, MouseButton};
 
 mod atlas;
+mod narrow;
 
 const DIMENSIONS: [u32; 2] = [1600, 900];
 const BUTTON: &str = "BottomCenter_SwapBtn";
@@ -29,6 +30,11 @@ pub(crate) fn run_if_requested(args: &[String]) -> bool {
     if let Some(index) = args.iter().position(|arg| arg == "--verify-sprite-atlas-editor") {
         let output = args.get(index + 1).map_or("tmp/docs-artifacts/sprite-atlas-editor", String::as_str);
         atlas::verify(Path::new(output)).expect("Sprite Atlas editor verification");
+        return true;
+    }
+    if let Some(index) = args.iter().position(|arg| arg == "--verify-canvas-narrow") {
+        let output = args.get(index + 1).map_or("tmp/docs-artifacts/canvas-narrow", String::as_str);
+        narrow::verify(Path::new(output)).expect("Canvas narrow editor verification");
         return true;
     }
     let Some(index) = args.iter().position(|arg| arg == "--verify-canvas-editor") else { return false };
@@ -357,12 +363,17 @@ struct Verification {
     compositor: EditorCompositor,
     gpu: Arc<GpuDevice>,
     target: OffscreenCaptureTarget,
+    dimensions: [u32; 2],
 }
 
 impl Verification {
     fn new(root: &Path) -> Result<Self, Box<dyn std::error::Error>> {
+        Self::with_dimensions(root, DIMENSIONS)
+    }
+
+    fn with_dimensions(root: &Path, dimensions: [u32; 2]) -> Result<Self, Box<dyn std::error::Error>> {
         let gpu = GpuDevice::new_headless(GpuDeviceConfig::default())?;
-        let target = OffscreenCaptureTarget::new(&gpu, DIMENSIONS[0], DIMENSIONS[1]);
+        let target = OffscreenCaptureTarget::new(&gpu, dimensions[0], dimensions[1]);
         let compositor = EditorCompositor::new(gpu.clone(), target.format);
         let mut state = EditorState::default();
         state.project_root = root.to_owned();
@@ -370,11 +381,11 @@ impl Verification {
         state.apply_layout(EditorLayout::Default);
         let mut app = build_editor_app(true);
         app.tick_edit_only();
-        Ok(Self { app, state, controls: EditorInputController::default(), compositor, gpu, target })
+        Ok(Self { app, state, controls: EditorInputController::default(), compositor, gpu, target, dimensions })
     }
 
     fn tree(&mut self) -> UiTree {
-        let [w, h] = DIMENSIONS;
+        let [w, h] = self.dimensions;
         workspace::build_editor_ui_tree(&crate::theme_ext::build_ide_theme(), &mut self.app, &self.state, w as f32, h as f32)
     }
 
@@ -459,13 +470,14 @@ impl Verification {
     }
 
     fn capture_tree(&mut self, tree: &UiTree, output: Option<(&OffscreenCaptureTarget, [u32; 2])>, path: &Path) -> Result<image::RgbaImage, Box<dyn std::error::Error>> {
-        let (target, size) = output.unwrap_or((&self.target, DIMENSIONS));
+        let (target, size) = output.unwrap_or((&self.target, self.dimensions));
         let paint = self.compositor.collect_ui_paint(tree);
         let (mut scene, preview, mut game) = collect_active_views(&mut self.app, &self.state, &paint);
         self.compositor.prepare_canvas(&mut self.app, &mut self.state, &paint, &mut scene, &mut game);
         let views: Vec<_> = [scene.as_ref(), preview.as_ref(), game.as_ref()].into_iter().enumerate()
             .filter_map(|(id, slot)| slot.map(|(scene, w, h)| (id as u32, scene, *w, *h))).collect();
-        self.compositor.render_frame(&views, overlay_cfg(&self.app, &self.state), false, &paint, &target.view, size);
+        let stats = self.compositor.render_frame(&views, overlay_cfg(&self.app, &self.state), false, &paint, &target.view, size);
+        self.app.world.insert_resource(crate::compositor::GameFrameStats(stats));
         let rgba = target.readback_rgba8(&self.gpu)?;
         let image = image::RgbaImage::from_raw(size[0], size[1], rgba).unwrap();
         image.save(path)?;

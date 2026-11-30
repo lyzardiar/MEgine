@@ -170,11 +170,12 @@ fn build_project_main(tree: &mut UiTree, state: &EditorState, w: f32, h: f32) ->
         UiStyle { direction: FlexDir::Column, width: Some(w), height: Some(h), gap: 0.0, corner_radius: 0.0, clip_children: true, flex_shrink: 0.0, ..Default::default() },
     );
 
+    let compact = w < 420.0;
     let bar = kit::row(tree, "ProjectBar", BAR_H, 5.0, [8.0, 8.0]);
     let add = kit::icon_btn(tree, state, "ProjCreateBtn", ic::PLUS, 24.0, 15.0, state.open_menu == OpenMenu::ProjectCreate, pk::TEXT);
     tree.add_child(bar, add);
-    let sep = kit::vsep(tree, "ProjectBar::v1", 16.0);
-    tree.add_child(bar, sep);
+    let crumbs = kit::row(tree, "ProjectBreadcrumbs", 24.0, 4.0, [0.0, 0.0]);
+    tree.set_style(crumbs, UiStyle { flex_grow: 1.0, width: Some(0.0), clip_children: true, ..tree.get(crumbs).unwrap().style });
 
     match state.project_favorite {
         Some(f) => {
@@ -186,47 +187,53 @@ fn build_project_main(tree: &mut UiTree, state: &EditorState, w: f32, h: f32) ->
                 AssetFavorite::AllScripts => "All Scripts",
             };
             let i = kit::icon(tree, "ProjectBar::fav", ic::SEARCH, 13.0, pk::MUTED);
-            let t = kit::text(tree, "ProjectBar::favlbl", label, 12.5, pk::HI, FontKind::SansSemibold, None);
-            tree.add_child(bar, i);
-            tree.add_child(bar, t);
+            let t = kit::text_grow(tree, "ProjectBar::favlbl", label, 12.5, pk::HI, FontKind::SansSemibold);
+            tree.add_child(crumbs, i);
+            tree.add_child(crumbs, t);
         }
         None => {
             let rel = state.asset_rel(&state.current_dir);
             let segs: Vec<&str> = rel.split('/').collect();
             for (i, s) in segs.iter().enumerate() {
-                if i > 0 {
-                    let c = kit::icon(tree, format!("ProjectBar::sep{i}"), ic::CHEVRON_RIGHT, 12.0, pk::MUTED);
-                    tree.add_child(bar, c);
-                }
                 let last = i + 1 == segs.len();
+                if compact && i + 2 < segs.len() { continue; }
+                if i > 0 && (!compact || last) {
+                    let c = kit::icon(tree, format!("ProjectBar::sep{i}"), ic::CHEVRON_RIGHT, 12.0, pk::MUTED);
+                    tree.add_child(crumbs, c);
+                }
+                let label = if compact && !last { "…" } else { s };
                 let id = format!("Crumb_{i}");
-                let tw = kit::measure(s, 12.0, if last { FontKind::SansSemibold } else { FontKind::Sans }) + 10.0;
+                let tw = kit::measure(label, 12.0, if last { FontKind::SansSemibold } else { FontKind::Sans }) + 10.0;
                 let b = tree.spawn(
                     id.clone(),
-                    WidgetKind::Button { label: (*s).into(), hovered: false, pressed: false },
+                    WidgetKind::Button { label: label.into(), hovered: false, pressed: false },
                     UiStyle {
-                        width: Some(tw),
+                        width: Some(if last { 0.0 } else { tw }),
+                        flex_grow: if last { 1.0 } else { 0.0 },
                         height: Some(22.0),
                         corner_radius: 4.0,
                         fill_color: if state.hovered == id { pk::HOVER } else { pk::CLEAR },
                         text_color: if last { pk::HI } else { pk::TEXT },
                         font: if last { FontKind::SansSemibold } else { FontKind::Sans },
                         font_size: 12.0,
-                        text_align: TextAlign::Center,
+                        text_align: if last { TextAlign::Left } else { TextAlign::Center },
+                        ellipsis: true,
+                        pad: if last { Some([2.0, 0.0, 2.0, 0.0]) } else { None },
                         flex_shrink: 0.0,
                         ..Default::default()
                     },
                 );
-                tree.add_child(bar, b);
+                tree.add_child(crumbs, b);
             }
         }
     }
-    let sp = kit::spacer(tree, "ProjectBar::sp");
-    tree.add_child(bar, sp);
+    tree.add_child(bar, crumbs);
 
     let filt_active = state.project_type_filter != AssetTypeFilter::All;
     let filt_lbl = if filt_active { state.project_type_filter.label() } else { "Type" };
-    let filt = kit::text_btn(
+    let filt_selected = state.open_menu == OpenMenu::ProjectTypeFilter || filt_active;
+    let filt_color = if filt_active { pk::PINK } else { pk::TEXT };
+    let filt = if compact { kit::icon_btn(tree, state, "ProjTypeFilterBtn", ic::FILTER, 24.0, 13.0, filt_selected, filt_color) } else { kit::text_btn(
         tree,
         state,
         "ProjTypeFilterBtn",
@@ -235,17 +242,21 @@ fn build_project_main(tree: &mut UiTree, state: &EditorState, w: f32, h: f32) ->
         true,
         24.0,
         true,
-        state.open_menu == OpenMenu::ProjectTypeFilter || filt_active,
-        if filt_active { pk::PINK } else { pk::TEXT },
-    );
+        filt_selected,
+        filt_color,
+    ) };
     tree.add_child(bar, filt);
     let ref_btn = kit::icon_btn(tree, state, "AssetRefreshBtn", ic::REFRESH_CW, 24.0, 13.0, false, pk::TEXT);
-    tree.add_child(bar, ref_btn);
+    if !compact { tree.add_child(bar, ref_btn); }
 
     let sbox = tree.spawn(
         "ProjectSearchWrap",
         WidgetKind::Panel,
-        UiStyle { direction: FlexDir::Row, width: Some((w * 0.28).clamp(110.0, 220.0)), height: Some(24.0), flex_shrink: 0.0, ..Default::default() },
+        UiStyle {
+            direction: FlexDir::Row, width: (!compact).then_some((w * 0.28).clamp(140.0, 220.0)),
+            height: Some(if compact { BAR_H } else { 24.0 }), pad: compact.then_some([8.0, 0.0, 8.0, 0.0]),
+            align_items: Some(Align::Center), flex_shrink: 0.0, ..Default::default()
+        },
     );
     let focused = state.focused_input == FocusedInput::ProjectSearch;
     let scope = if state.project_favorite.is_some() {
@@ -253,15 +264,19 @@ fn build_project_main(tree: &mut UiTree, state: &EditorState, w: f32, h: f32) ->
     } else {
         state.current_dir.file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_else(|| "assets".into())
     };
-    let search = kit::search_box(tree, "ProjectSearchInput", &state.project_search, &format!("Search in {scope}"), focused, &state.ime_preedit);
+    let placeholder = if w < 230.0 { "Search assets".into() } else { format!("Search in {scope}") };
+    let search = kit::search_box(tree, "ProjectSearchInput", &state.project_search, &placeholder, focused, &state.ime_preedit);
     tree.add_child(sbox, search);
-    tree.add_child(bar, sbox);
+    if compact { tree.add_child(sbox, ref_btn); }
+    if !compact { tree.add_child(bar, sbox); }
     tree.add_child(main, bar);
+    if compact { tree.add_child(main, sbox); }
     let l = kit::hline(tree, "ProjectBar::line");
     tree.add_child(main, l);
 
     let items = state.project_items();
-    let grid_h = (h - BAR_H - 1.0 - FOOT_H - 1.0).max(20.0);
+    let toolbar_h = if compact { 2.0 * BAR_H } else { BAR_H };
+    let grid_h = (h - toolbar_h - 1.0 - FOOT_H - 1.0).max(20.0);
     let grid = tree.spawn(
         "ProjectGrid",
         WidgetKind::Panel,
@@ -269,17 +284,25 @@ fn build_project_main(tree: &mut UiTree, state: &EditorState, w: f32, h: f32) ->
     );
     let focused_panel = state.focus_panel == FocusPanel::Project;
     if items.is_empty() {
+        let filtered = !state.project_search.trim().is_empty() || filt_active;
         let t = kit::text(
             tree,
             "ProjectGrid::empty",
-            if state.project_search.is_empty() && !filt_active { "This folder is empty (Right-click -> Create)" } else { "No matching assets" },
+            if filtered { "No matching assets" } else { "This folder is empty" },
             12.0,
             pk::MUTED,
             FontKind::Sans,
-            None,
+            Some((w - 24.0).max(1.0)),
         );
         tree.add_child(grid, t);
-    } else if state.project_zoom < LIST_MODE_ZOOM || !state.project_two_column {
+        let recover = if filtered {
+            kit::text_btn(tree, state, "ProjectClearFilterBtn", None, "Clear Filter", false, 24.0, true, false, pk::TEXT)
+        } else {
+            kit::text(tree, "ProjectGrid::create_help", "Use + to create an asset", 11.0, pk::MUTED, FontKind::Sans, Some((w - 24.0).max(1.0)))
+        };
+        tree.add_child(grid, recover);
+        set_scroll_max(state, 2, 0.0);
+    } else if compact || state.project_zoom < LIST_MODE_ZOOM || !state.project_two_column {
         let visible = (grid_h / ROW_H).ceil() as usize + 1;
         set_scroll_max(state, 2, (items.len() as f32 * ROW_H - grid_h + 8.0).max(0.0));
         let start = ((state.project_scroll / ROW_H) as usize).min(items.len().saturating_sub(1));
@@ -357,6 +380,14 @@ fn build_project_main(tree: &mut UiTree, state: &EditorState, w: f32, h: f32) ->
         let t = kit::text_grow(tree, "ProjectFoot::path", &format!("{} items", items.len()), 12.0, pk::MUTED, FontKind::Sans);
         tree.add_child(foot, t);
     }
+    if !compact {
+        build_zoom_controls(tree, state, foot);
+    }
+    tree.add_child(main, foot);
+    main
+}
+
+fn build_zoom_controls(tree: &mut UiTree, state: &EditorState, foot: UiNodeId) {
     let lb = kit::icon_btn(tree, state, "ProjZoomList", ic::LIST, 20.0, 13.0, state.project_zoom < LIST_MODE_ZOOM, pk::MUTED);
     tree.add_child(foot, lb);
     let t = ((state.project_zoom - ZOOM_MIN) / (ZOOM_MAX - ZOOM_MIN)).clamp(0.0, 1.0);
@@ -368,8 +399,6 @@ fn build_project_main(tree: &mut UiTree, state: &EditorState, w: f32, h: f32) ->
     tree.add_child(foot, slider);
     let gb = kit::icon_btn(tree, state, "ProjZoomGrid", ic::LAYOUT_GRID, 20.0, 13.0, false, pk::MUTED);
     tree.add_child(foot, gb);
-    tree.add_child(main, foot);
-    main
 }
 
 fn spawn_asset_rename_input(tree: &mut UiTree, state: &EditorState, fixed_w: Option<f32>) -> UiNodeId {

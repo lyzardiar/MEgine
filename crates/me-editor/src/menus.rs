@@ -47,6 +47,14 @@ pub fn attach_active_popover(
 
     let (anchor, entries): (&str, Vec<MenuEntry>) = match state.open_menu {
         OpenMenu::None => return,
+        OpenMenu::AnchorPreset => {
+            if let Some(rect) = state.inspected_entity().and_then(|entity| app.world.get::<me_scene::RectTransform>(entity))
+                && let Some(anchor) = find_rect(tree, "RectAnchorPresetBtn")
+            {
+                crate::inspector_2d::attach_anchor_presets(tree, root, state, rect, anchor, [win_w, win_h]);
+            }
+            return;
+        }
         OpenMenu::CanvasPicker => (state.canvas_picker.as_deref().unwrap_or(""), crate::inspector_2d_actions::picker_entries(state)),
         OpenMenu::File => (
             "Menu_File",

@@ -4,7 +4,7 @@ use crate::inspector_actions::{apply_inspector_slider, handle_inspector_command}
 use crate::panels::SCENE_ROOT_KEY;
 use crate::project_panel::{LIST_MODE_ZOOM, ZOOM_MAX, ZOOM_MIN};
 use crate::state::{
-    AssetFavorite, AssetTypeFilter, EditorLayout, EditorState, FocusPanel, GameAspect, HandlePivot,
+    AssetFavorite, AssetTypeFilter, EditorLayout, EditorState, FocusPanel, FocusedInput, GameAspect, HandlePivot,
     HandleSpace, OpenMenu, ViewportTab,
 };
 use crate::tool_actions::{apply_tool_slider, handle_tool_command};
@@ -211,6 +211,8 @@ pub fn handle_unity_command(
         "SaveSceneBtn" => state.save_current_scene(app),
         "New2DSceneBtn" => state.new_2d_scene(app),
         "GameCreateCam2DBtn" => state.create_canvas_object(app, "Camera2D", None, None, None),
+        "HierEmptyCreateSpriteBtn" => state.create_canvas_object(app, "Sprite", None, None, None),
+        "HierEmptyCreateCanvasBtn" => state.create_canvas_object(app, "Canvas", None, None, None),
         "HierMoveUpBtn" => state.move_sibling(app, -1),
         "HierMoveDownBtn" => state.move_sibling(app, 1),
         "AssetPlaceSpriteBtn" => {
@@ -248,6 +250,13 @@ pub fn handle_unity_command(
         "AssetFindRefsBtn" => state.find_references_in_scene(app),
         "AssetRevealBtn" => state.show_in_explorer(),
         "ProjColumnsToggle" => state.project_two_column = !state.project_two_column,
+        "ProjectClearFilterBtn" => {
+            state.project_search.clear();
+            state.project_type_filter = AssetTypeFilter::All;
+            state.project_scroll = 0.0;
+            state.focused_input = FocusedInput::ProjectSearch;
+            state.focus_panel = FocusPanel::Project;
+        }
         "ProjType_All" => state.project_type_filter = AssetTypeFilter::All,
         "ProjType_Models" => state.project_type_filter = AssetTypeFilter::Models,
         "ProjType_Textures" => state.project_type_filter = AssetTypeFilter::Textures,

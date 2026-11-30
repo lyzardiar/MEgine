@@ -22,7 +22,7 @@ pub(crate) enum RectDrag {
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
-pub(crate) enum RectHandle { Move, Pivot, Resize(i8, i8) }
+pub(crate) enum RectHandle { Move, Pivot, Resize(i8, i8), Recover([bool; 2]) }
 
 fn viewport_frame(world: &mut World, viewport: UiRect, state: &EditorState) -> (CanvasRuntime, UiRect) {
     let mut runtime = CanvasRuntime::default();
@@ -130,11 +130,13 @@ fn sprite_rect(app: &App, state: &EditorState, entity: Entity, viewport: UiRect)
 fn display_rect(frame: &CanvasFrame, entity: Entity, viewport: UiRect) -> Option<UiRect> {
     let node = frame.node(entity)?;
     let layout = frame.layout(node.canvas)?;
-    let target = layout.viewport.target_rect();
-    let rect = node.target_rect;
+    Some(canvas_display_rect(layout.viewport.target_rect(), node.target_rect, viewport))
+}
+
+fn canvas_display_rect(target: UiRect, rect: UiRect, viewport: UiRect) -> UiRect {
     let sx = viewport.width / target.width.max(1.0);
     let sy = viewport.height / target.height.max(1.0);
-    Some(UiRect { x: viewport.x + rect.x * sx, y: viewport.y + rect.y * sy, width: rect.width * sx, height: rect.height * sy })
+    UiRect { x: viewport.x + rect.x * sx, y: viewport.y + rect.y * sy, width: rect.width * sx, height: rect.height * sy }
 }
 
 const HANDLES: [(i8, i8); 8] = [(-1, 1), (0, 1), (1, 1), (-1, 0), (1, 0), (-1, -1), (0, -1), (1, -1)];
@@ -143,11 +145,26 @@ fn handle_position(area: UiRect, x: i8, y: i8) -> Vec2 {
     Vec2::new(area.x + area.width * (f32::from(x) + 1.0) * 0.5, area.y + area.height * (1.0 - f32::from(y)) * 0.5)
 }
 
-fn handle_at(area: UiRect, pivot: Option<[f32; 2]>, cursor: Vec2) -> Option<RectHandle> {
-    if let Some(p) = pivot && cursor.distance(Vec2::new(area.x + p[0] * area.width, area.y + (1.0 - p[1]) * area.height)) <= 5.0 {
-        return Some(RectHandle::Pivot);
+fn pivot_position(area: UiRect, pivot: [f32; 2]) -> Vec2 {
+    Vec2::new(area.x + pivot[0] * area.width, area.y + (1.0 - pivot[1]) * area.height)
+}
+
+fn collapsed_axes(rect: CanvasRect) -> [bool; 2] { std::array::from_fn(|axis| rect.max[axis] <= rect.min[axis]) }
+
+fn handles(collapsed: [bool; 2]) -> impl Iterator<Item = (i8, i8)> {
+    HANDLES.into_iter().filter(move |&(x, y)| (!collapsed[0] || x == 0) && (!collapsed[1] || y == 0))
+}
+
+fn handle_at(area: UiRect, pivot: Option<[f32; 2]>, cursor: Vec2, collapsed: [bool; 2]) -> Option<RectHandle> {
+    if let Some(p) = pivot {
+        let distance = cursor.distance(pivot_position(area, p));
+        if collapsed.contains(&true) {
+            if distance <= 8.0 { return Some(RectHandle::Recover(collapsed)); }
+        } else if distance <= 5.0 {
+            return Some(RectHandle::Pivot);
+        }
     }
-    for (x, y) in HANDLES {
+    for (x, y) in handles(collapsed) {
         if cursor.distance(handle_position(area, x, y)) <= 8.0 { return Some(RectHandle::Resize(x, y)); }
     }
     contains_pixel(area, cursor.to_array()).then_some(RectHandle::Move)
@@ -162,15 +179,15 @@ pub(crate) fn begin(app: &mut App, state: &EditorState, cursor: [f32; 2], vp: Ui
         let frame = runtime.frame();
         let node = frame.node(entity)?;
         let layout = frame.layout(node.canvas)?;
-        let parent = app.world.get::<ParentEntity>(entity).and_then(|p| frame.node(p.0)).map_or(layout.root(), |p| p.logical_rect);
+        let parent = node.parent_rect;
         let rect = display_rect(frame, entity, canvas_bounds)?;
-        let handle = handle_at(rect, Some(initial.pivot), start)?;
+        let handle = handle_at(rect, Some(initial.pivot), start, collapsed_axes(node.logical_rect))?;
         let units = Vec2::from_array(layout.logical_size) / Vec2::new(canvas_bounds.width.max(1.0), canvas_bounds.height.max(1.0));
         Some(RectDrag::Ui { entity, initial, area: node.logical_rect, parent, units, start, handle })
     } else {
         let initial = *app.world.get::<LocalTransform>(entity)?;
         let (area, size) = sprite_rect(app, state, entity, vp)?;
-        let handle = handle_at(area, None, start)?;
+        let handle = handle_at(area, None, start, [false; 2])?;
         Some(RectDrag::Sprite { entity, initial, size, units: ortho_height(state) / vp.height.max(1.0), start, handle })
     }
 }
@@ -200,7 +217,7 @@ pub(crate) fn update(drag: &RectDrag, cursor: [f32; 2], shift: bool, snap: bool,
                     let factor = if shift { Vec2::splat(if x != 0 { factor.x } else { factor.y }) } else { factor };
                     for (scale, factor) in initial.scale[..2].iter_mut().zip(factor.to_array()) { *scale *= factor.max(0.01); }
                 }
-                RectHandle::Pivot => {}
+                RectHandle::Pivot | RectHandle::Recover(_) => {}
             }
             if let Some(mut live) = app.world.get_mut::<LocalTransform>(entity) { *live = initial; }
             app.tick_edit_only();
@@ -213,7 +230,11 @@ fn edit_rect(rect: &mut RectTransform, area: CanvasRect, parent: CanvasRect, mut
     let max = Vec2::from_array(area.max);
     let size = max - min;
     let pivot = Vec2::from_array(rect.pivot);
-    let handle_axes = match handle { RectHandle::Resize(x, y) => Vec2::new(f32::from(x), f32::from(y)), _ => Vec2::ZERO };
+    let handle_axes = match handle {
+        RectHandle::Resize(x, y) => Vec2::new(f32::from(x), f32::from(y)),
+        RectHandle::Recover(axes) => Vec2::from_array(std::array::from_fn(|axis| if axes[axis] { delta[axis].signum() } else { 0.0 })),
+        _ => Vec2::ZERO,
+    };
     if let Some(radius) = snap {
         let edge = (min + max) * 0.5 + size * handle_axes * 0.5;
         for axis in 0..2 {
@@ -230,7 +251,7 @@ fn edit_rect(rect: &mut RectTransform, area: CanvasRect, parent: CanvasRect, mut
             rect.pivot = next.to_array();
             ((next - pivot) * Vec2::from_array(rect.size_delta), Vec2::ZERO)
         }
-        RectHandle::Resize(_, _) => {
+        RectHandle::Resize(_, _) | RectHandle::Recover(_) => {
             let mut change = delta * handle_axes;
             if shift && size.x > 0.0 && size.y > 0.0 {
                 let ratio = change / size;
@@ -238,7 +259,14 @@ fn edit_rect(rect: &mut RectTransform, area: CanvasRect, parent: CanvasRect, mut
             }
             let change = change.max(-size);
             let origin_fraction = Vec2::new(if handle_axes.x < 0.0 { pivot.x - 1.0 } else { pivot.x }, if handle_axes.y < 0.0 { pivot.y - 1.0 } else { pivot.y });
-            (change * origin_fraction, change)
+            let mut resize = change;
+            if let RectHandle::Recover(axes) = handle {
+                let raw = me_ui_bridge::rect_spec(rect).unclamped_size(parent);
+                for axis in 0..2 {
+                    if axes[axis] && change[axis] > 0.0 { resize[axis] -= raw[axis].min(0.0); }
+                }
+            }
+            (change * origin_fraction, resize)
         }
     };
     rect.anchored_position = (Vec2::from_array(rect.anchored_position) + position).to_array();
@@ -319,15 +347,26 @@ pub(crate) fn draw(tree: &mut UiTree, parent: UiNodeId, app: &mut App, state: &E
         .or_else(|| app.world.get::<me_scene::UiImage>(entity).map(|image| (image.sprite_guid, image.sprite_path.as_str(), image.sprite_slice_id)));
     let missing = reference.is_some_and(|(guid, path, id)| (guid.is_some() || !path.is_empty() || id != 0) && crate::canvas_preview::sprite_preview_source_slice(state, guid, path, id).is_none());
     decorate(tree, parent, [area.x, area.y, area.width.max(1.0), area.height.max(1.0)], if missing { pk::ERR } else { pk::RECT_OUTLINE }, true);
-    for (x, y) in HANDLES {
+    let collapsed = frame.node(entity).map_or([false; 2], |node| collapsed_axes(node.logical_rect));
+    for (x, y) in handles(collapsed) {
         let p = handle_position(area, x, y);
         decorate(tree, parent, [p.x - 3.0, p.y - 3.0, 6.0, 6.0], pk::WHITE, false);
         decorate(tree, parent, [p.x - 3.0, p.y - 3.0, 6.0, 6.0], pk::IC_CANVAS, true);
     }
     if let Some(rect) = app.world.get::<RectTransform>(entity) {
-        let pivot = Vec2::new(area.x + area.width * rect.pivot[0], area.y + area.height * (1.0 - rect.pivot[1]));
-        decorate(tree, parent, [pivot.x - 4.0, pivot.y - 4.0, 8.0, 8.0], pk::IC_CANVAS, true);
-        if let Some(par) = app.world.get::<ParentEntity>(entity).and_then(|p| display_rect(frame, p.0, canvas_bounds)) {
+        let pivot = pivot_position(area, rect.pivot);
+        if collapsed.contains(&true) {
+            let marker = tree.spawn("scene_view::rect_recover", WidgetKind::Panel, UiStyle {
+                absolute_pos: Some([pivot.x - 4.0, pivot.y - 4.0]), width: Some(8.0), height: Some(8.0), overlay: true, ..Default::default()
+            });
+            decorate(tree, marker, [0.0, 3.0, 8.0, 2.0], pk::RECT_OUTLINE, false);
+            decorate(tree, marker, [3.0, 0.0, 2.0, 8.0], pk::RECT_OUTLINE, false);
+            tree.add_child(parent, marker);
+        } else {
+            decorate(tree, parent, [pivot.x - 4.0, pivot.y - 4.0, 8.0, 8.0], pk::IC_CANVAS, true);
+        }
+        if let Some(node) = frame.node(entity) && let Some(layout) = frame.layout(node.canvas) {
+            let par = canvas_display_rect(layout.viewport.target_rect(), layout.to_target(node.parent_rect, false), canvas_bounds);
             for (x, y) in [
                 (rect.anchor_min[0], rect.anchor_min[1]), (rect.anchor_min[0], rect.anchor_max[1]),
                 (rect.anchor_max[0], rect.anchor_min[1]), (rect.anchor_max[0], rect.anchor_max[1]),
@@ -347,4 +386,27 @@ fn decorate(tree: &mut UiTree, parent: UiNodeId, [x, y, w, h]: [f32; 4], color: 
         corner_radius: 0.0, ..Default::default()
     });
     tree.add_child(parent, id);
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn recovers_stretched_negative_width_in_either_direction() {
+        let parent = CanvasRect { min: [10.0, 20.0], max: [110.0, 120.0] };
+        let initial = RectTransform { anchor_min: [0.0, 0.5], anchor_max: [1.0, 0.5], size_delta: [-150.0, 30.0], ..Default::default() };
+        let initial_box = me_ui_bridge::rect_spec(&initial).solve(parent);
+        assert_eq!(collapsed_axes(initial_box), [true, false]);
+        let handle = RectHandle::Recover([true, false]);
+        for direction in [-1.0, 0.0, 1.0] {
+            let mut rect = initial;
+            edit_rect(&mut rect, initial_box, parent, Vec2::new(direction * 12.0, 100.0), handle, false, None);
+            let expected = if direction < 0.0 { [48.0, 60.0] } else { [60.0, 60.0 + 12.0 * direction] };
+            let recovered = me_ui_bridge::rect_spec(&rect).solve(parent);
+            assert_eq!([recovered.min[0], recovered.max[0]], expected);
+            assert_eq!([recovered.min[1], recovered.max[1]], [initial_box.min[1], initial_box.max[1]]);
+            if direction == 0.0 { assert_eq!(rect, initial); }
+        }
+    }
 }

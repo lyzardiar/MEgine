@@ -79,6 +79,7 @@ pub fn build_editor_ui_tree(
 
     tree.set_root(root);
     tree.compute_layout(width, height);
+    if crate::inspector_2d::finalize_rect_clamp(&mut tree, app, state) { tree.compute_layout(width, height); }
 
     crate::insp_widgets::finalize_sliders(&mut tree);
     if let (Some(c), Some(b)) = (find_rect(&tree, "InspectorContent"), find_rect(&tree, "InspectorBody")) {

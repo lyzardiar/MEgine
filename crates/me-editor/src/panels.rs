@@ -42,7 +42,7 @@ pub fn build_hierarchy_pane(tree: &mut UiTree, app: &mut App, state: &EditorStat
         },
     );
     if !state.show_sidebar_assets {
-        let hier = build_hierarchy_section(tree, app, state, h, false);
+        let hier = build_hierarchy_section(tree, app, state, w, h, false);
         tree.add_child(side, hier);
         return side;
     }
@@ -58,7 +58,7 @@ pub fn build_hierarchy_pane(tree: &mut UiTree, app: &mut App, state: &EditorStat
         }
     };
 
-    let hier = build_hierarchy_section(tree, app, state, hier_h, true);
+    let hier = build_hierarchy_section(tree, app, state, w, hier_h, true);
     tree.add_child(side, hier);
     let sp = h_splitter(tree, "Splitter_LeftV", pk::SIDE);
     tree.add_child(side, sp);
@@ -85,7 +85,7 @@ struct HierNode {
     children: Vec<Entity>,
 }
 
-fn build_hierarchy_section(tree: &mut UiTree, app: &mut App, state: &EditorState, h: f32, show_fold_hdr: bool) -> UiNodeId {
+fn build_hierarchy_section(tree: &mut UiTree, app: &mut App, state: &EditorState, w: f32, h: f32, show_fold_hdr: bool) -> UiNodeId {
     let sec = section(tree, "HierarchySection", h);
     let open = !show_fold_hdr || !state.fold_hierarchy;
     if show_fold_hdr {
@@ -263,8 +263,30 @@ fn build_hierarchy_section(tree: &mut UiTree, app: &mut App, state: &EditorState
         };
         tree.add_child(body, row);
     }
+    if nodes.is_empty() && raw_filter.is_empty() {
+        let empty = build_empty_hierarchy(tree, state, w);
+        tree.add_child(body, empty);
+    }
     tree.add_child(sec, body);
     sec
+}
+
+fn build_empty_hierarchy(tree: &mut UiTree, state: &EditorState, width: f32) -> UiNodeId {
+    let empty = tree.spawn("HierarchyEmpty", WidgetKind::Panel, UiStyle {
+        gap: 6.0, pad: Some([8.0, 8.0, 8.0, 6.0]), flex_shrink: 0.0, ..Default::default()
+    });
+    let caption = kit::text(tree, "HierarchyEmpty::label", "Scene is empty", 12.0, pk::MUTED, FontKind::Sans, Some((width - 16.0).max(1.0)));
+    tree.add_child(empty, caption);
+    let actions = tree.spawn("HierarchyEmpty::actions", WidgetKind::Panel, UiStyle {
+        direction: if width >= 192.0 { FlexDir::Row } else { FlexDir::Column }, gap: 4.0,
+        align_items: Some(Align::Start), flex_shrink: 0.0, ..Default::default()
+    });
+    for (id, label) in [("HierEmptyCreateSpriteBtn", "+ 2D Sprite"), ("HierEmptyCreateCanvasBtn", "+ UI Canvas")] {
+        let button = kit::text_btn(tree, state, id, None, label, false, 24.0, true, false, pk::TEXT);
+        tree.add_child(actions, button);
+    }
+    tree.add_child(empty, actions);
+    empty
 }
 
 fn parse_unity_search(q: &str) -> (String, String) {

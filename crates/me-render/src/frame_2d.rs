@@ -4,7 +4,7 @@ use crate::pixel_perfect::{PixelPerfectRenderer, reference_projection};
 use crate::sprite_pass::{build_sprite_quads, sprite_filter, SpriteTexture};
 use me_asset::{CookedTexture, SpriteImportSettings};
 use me_base::AssetGuid;
-use me_gpu::{needs_srgb_encoding, wgpu, BindlessTextureTable, GlyphAtlas, OrderedQuad, OrderedQuadPass, OrderedQuadRenderer, OrderedQuadSpace};
+use me_gpu::{needs_srgb_encoding, wgpu, BindlessTextureTable, GlyphAtlas, OrderedQuad, OrderedQuadPass, OrderedQuadRenderer, OrderedQuadSpace, OrderedQuadStats};
 use std::collections::{HashMap, HashSet};
 
 pub struct FrameTarget<'a> {
@@ -19,6 +19,12 @@ pub struct FrameTarget<'a> {
 pub struct CanvasOverlay<'a> {
     pub quads: &'a [OrderedQuad],
     pub glyph_atlas: Option<&'a GlyphAtlas>,
+}
+
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+pub struct Frame2dStats {
+    pub world: OrderedQuadStats,
+    pub overlay: OrderedQuadStats,
 }
 
 #[derive(Default)]
@@ -51,8 +57,8 @@ impl SceneRenderer {
     }
 
     /// Shared Editor, Player and headless composition entry.
-    pub fn render_frame(&mut self, scene: &ExtractedScene, target: FrameTarget<'_>, canvas: CanvasOverlay<'_>) {
-        if target.size.contains(&0) { return; }
+    pub fn render_frame(&mut self, scene: &ExtractedScene, target: FrameTarget<'_>, canvas: CanvasOverlay<'_>) -> Frame2dStats {
+        if target.size.contains(&0) { return Frame2dStats::default(); }
         let max_texture_side = self.gpu.device.limits().max_texture_dimension_2d;
         let pixel_layout = match scene.pixel_perfect_layout(target.size, max_texture_side) {
             Ok(layout) => layout,
@@ -68,7 +74,7 @@ impl SceneRenderer {
         let [width, height] = target.size;
         if !pure_ortho {
             self.render_urp(scene, target.color, target.depth, width, height, target.format);
-            if scene.sprites.is_empty() && canvas.quads.is_empty() { return; }
+            if scene.sprites.is_empty() && canvas.quads.is_empty() { return Frame2dStats::default(); }
         }
 
         let gpu = &self.gpu;
@@ -76,6 +82,7 @@ impl SceneRenderer {
         if pure_ortho && pixel_layout.is_none() {
             OrderedQuadRenderer::clear_target(&mut encoder, target.color, camera_clear_color(scene.camera.clear_color, target.format), target.depth);
         }
+        let mut stats = Frame2dStats::default();
         if pixel_layout.is_some() || !scene.sprites.is_empty() || !canvas.quads.is_empty() {
             let state = &mut self.frame_2d;
             let textures = state.textures.get_or_insert_with(|| BindlessTextureTable::new(gpu, 128));
@@ -89,7 +96,7 @@ impl SceneRenderer {
                 OrderedQuadRenderer::clear_target(&mut encoder, reference, camera_clear_color(scene.camera.clear_color, target.format), None);
             }
             build_sprite_quads(&scene.sprites, &state.sprites, &mut state.world_quads, grid);
-            pipeline.render(gpu, &mut encoder, textures, OrderedQuadPass {
+            stats.world = pipeline.render(gpu, &mut encoder, textures, OrderedQuadPass {
                 target: reference.as_ref().unwrap_or(target.color), space: OrderedQuadSpace::World(world_projection),
                 quads: &state.world_quads, glyph_atlas: None, clear: None,
             });
@@ -97,12 +104,13 @@ impl SceneRenderer {
                 state.pixel_perfect.composite(gpu, &mut encoder, reference, target.color, layout, target.format);
                 tracing::trace!(?layout, world_quads = state.world_quads.len(), "pixel-perfect world composition");
             }
-            pipeline.render(gpu, &mut encoder, textures, OrderedQuadPass {
+            stats.overlay = pipeline.render(gpu, &mut encoder, textures, OrderedQuadPass {
                 target: target.color, space: OrderedQuadSpace::Screen(target.size),
                 quads: canvas.quads, glyph_atlas: canvas.glyph_atlas, clear: None,
             });
         }
         gpu.queue.submit(Some(encoder.finish()));
+        stats
     }
 }
 

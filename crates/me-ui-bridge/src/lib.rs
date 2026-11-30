@@ -19,7 +19,7 @@ mod canvas_draw;
 #[cfg(test)]
 mod canvas_tests;
 
-pub use canvas::{CanvasFrame, CanvasHit, CanvasNode, CanvasRuntime};
+pub use canvas::{CanvasFrame, CanvasHit, CanvasNode, CanvasRuntime, canvas_layout, rect_spec};
 pub use canvas_actions::CanvasClick;
 pub use canvas_draw::{CanvasDrawCommand, CanvasPrimitive, CanvasSprite};
 pub use me_ui::pointer::{ButtonState, PointerAction};

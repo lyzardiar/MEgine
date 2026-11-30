@@ -137,6 +137,14 @@ pub struct OrderedQuadPass<'a> {
     pub clear: Option<wgpu::Color>,
 }
 
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+pub struct OrderedQuadStats {
+    /// Draw calls encoded for the pass, including texture-page and buffer splits.
+    pub batches: usize,
+    /// Quad instances encoded by those draw calls.
+    pub quads: usize,
+}
+
 pub struct OrderedQuadRenderer {
     pipeline: wgpu::RenderPipeline,
     uniform_layout: wgpu::BindGroupLayout,
@@ -209,13 +217,13 @@ impl OrderedQuadRenderer {
     }
 
     /// Submit in slice order, splitting only at consecutive texture page boundaries.
-    pub fn render(&self, gpu: &GpuDevice, encoder: &mut wgpu::CommandEncoder, textures: &mut BindlessTextureTable, frame: OrderedQuadPass<'_>) {
+    pub fn render(&self, gpu: &GpuDevice, encoder: &mut wgpu::CommandEncoder, textures: &mut BindlessTextureTable, frame: OrderedQuadPass<'_>) -> OrderedQuadStats {
         if frame.quads.is_empty() && frame.clear.is_none() {
-            return;
+            return OrderedQuadStats::default();
         }
         let mut pass = begin_quad_pass(encoder, frame.target, frame.clear, None);
         if frame.quads.is_empty() {
-            return;
+            return OrderedQuadStats::default();
         }
         let uniform = quad_uniform(gpu, &self.uniform_layout, &frame.space.view_proj().to_cols_array_2d());
         let glyph_view = frame.glyph_atlas.map_or_else(|| textures.white_view(), |atlas| &atlas.view);
@@ -229,6 +237,7 @@ impl OrderedQuadRenderer {
         let chunk_limit = (gpu.device.limits().max_buffer_size as usize / std::mem::size_of::<OrderedQuad>()).min(u32::MAX as usize);
         let mut instances = Vec::new();
         let mut runs = Vec::new();
+        let mut stats = OrderedQuadStats::default();
         for chunk in frame.quads.chunks(chunk_limit) {
             instances.clear();
             runs.clear();
@@ -250,7 +259,10 @@ impl OrderedQuadRenderer {
                 let end = runs.get(i + 1).map_or(instances.len() as u32, |&(_, start)| start);
                 pass.set_bind_group(1, textures.page_bind_group(gpu, page), &[]);
                 pass.draw(0..4, start..end);
+                stats.batches += 1;
+                stats.quads += (end - start) as usize;
             }
         }
+        stats
     }
 }

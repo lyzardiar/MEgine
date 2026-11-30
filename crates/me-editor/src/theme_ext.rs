@@ -239,6 +239,7 @@ pub enum OpenMenu {
     Shading,
     GameAspect,
     CanvasPicker,
+    AnchorPreset,
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]

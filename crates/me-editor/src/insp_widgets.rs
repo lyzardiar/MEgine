@@ -106,9 +106,29 @@ pub fn section_body(tree: &mut UiTree, name: &str) -> UiNodeId {
     )
 }
 
+pub(crate) fn inspector_available_width(tree: &UiTree, parent: UiNodeId) -> f32 {
+    let mut node = Some(parent);
+    while let Some(id) = node.and_then(|id| tree.get(id)) {
+        if let Some(width) = id.style.width { return width; }
+        node = id.parent;
+    }
+    f32::INFINITY
+}
+
+pub(crate) fn compact_inspector_section(tree: &mut UiTree, parent: UiNodeId, width: f32) {
+    let Some(style) = tree.get(parent).map(|node| node.style) else { return };
+    if style.pad == Some([18.0, 2.0, 12.0, 10.0]) && width < 300.0 {
+        let pad = if width < 260.0 { [8.0, 2.0, 8.0, 8.0] } else { [12.0, 2.0, 8.0, 8.0] };
+        tree.set_style(parent, UiStyle { pad: Some(pad), ..style });
+    }
+}
+
 pub fn prop_row(tree: &mut UiTree, parent: UiNodeId, name: &str, label: &str) -> UiNodeId {
-    let r = kit::row(tree, name, FIELD_H, 8.0, [0.0, 0.0]);
-    let l = kit::text(tree, format!("{name}::lbl"), label, 12.0, pk::TEXT, FontKind::Sans, Some(LABEL_W));
+    let width = inspector_available_width(tree, parent);
+    compact_inspector_section(tree, parent, width);
+    let label_width = if width < 260.0 { 68.0 } else if width < 300.0 { 76.0 } else { LABEL_W };
+    let r = kit::row(tree, name, FIELD_H, if width < 300.0 { 5.0 } else { 8.0 }, [0.0, 0.0]);
+    let l = kit::text(tree, format!("{name}::lbl"), label, 12.0, pk::TEXT, FontKind::Sans, Some(label_width));
     tree.add_child(r, l);
     tree.add_child(parent, r);
     r
