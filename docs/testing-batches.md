@@ -2632,3 +2632,17 @@ GPU可见集选取Amazonia两个原始sheep节点，2实例／1pose／2绘制对
 - 变更覆盖 `crates/me-player/src/{args,canvas,main,presentation,animation_capture}.rs` 和 `crates/me-render/src/sprite_assets.rs`。Player 在启动时统一预检静态及未来帧引用，独立窗口使用真实帧间隔与引擎子步上限，后台 `--frames N` 以固定步推进并记录实际采样。保留默认一步和现有逐事件追加步数。
 - 本次宿主专项验证在 RX 6800 XT／Vulkan 上通过。执行 `cargo build --locked --offline --release -p me-cli -p me-player`，再使用 `tmp/docs-artifacts/testing-batches/sprite-canvas-animation/player-subtask_29703dd9/verify-player.py` 在隔离副本上运行抓图。父任务 `lead/check-captures.py --include-repack` 比较 15 张图，零失败。Padding 2→8 后实际图集代际及内容矩形变化，Clip 和场景 SHA-256 保持，重抓三帧逐像素一致。缺页及过期代际回退源图，未来切片缺失时 F0 退出 1 且无 PNG，覆盖仅被 Animator 可达后续状态引用的切片。旧 Canvas MVP 两种分辨率、事件脚本、Hub 启动回执、动画后位置点击和透明 UiImage 命中通过。证据在该目录的 `run-e980e48f/`。
 - 待父任务在最终集成候选复验 Editor／Player 对齐、Editor 热更新及 Play／Stop 恢复，并联合 Canvas 控件和 2D 物理验证共同宿主的输入与固定步。集成时保留控件的 Canvas 事件处理和物理插件，沿用本任务的单一 `--frames` 入口。此子任务随父功能计数。
+
+## Sprite／Canvas 2D 动画双端集成（`task_a1b6a4e8`）
+
+- 实现候选 `5e69046`，本地分支 `codex/task-a1b6a4e8-integration`。从包含批次 6（`66e0b87`）、Physics 2D 和进阶 Canvas 整改的 `6741828` 集成。五个子项计为一个功能任务。变更范围覆盖 `crates/me-{anim,asset,scene,editor,player,render,ui-bridge}/`、`Cargo.lock` 和 `assets/sprite-canvas-animation/` 中 15 对资产及侧车。
+- 发布写入版本为 RON v7 和二进制 `MSCENE07`。冻结 `MSCENE06` 物理与 Canvas 归档布局，并通过真实旧归档夹具核对。集成修正了子图浮层和预览横幅的布局更新，以及 200 px Inspector 中的 `Play On Awake` 标签。后台无输入抓图精确推进 N 步，点击回放在指定帧后按事件推进。
+
+| 验证 | 命令与实际结果 |
+| --- | --- |
+| 构建与定向单测 | `cargo build --locked --offline --release -p me-cli -p me-editor -p me-player` 退出 0。`cargo test --locked --offline -p me-anim -p me-scene -p me-player` 共 41 通过、0 失败，分别为 15／25／1，覆盖冻结 v2–v6 场景、固定步、旧 Timeline／Animator 和首帧前物理查询。最终 UI 调整只改 Editor，复用上述单测结果。 |
+| Editor 和双端对齐 | `me-editor --nographics --verify-animation-2d-editor <out>` 退出 0。保存重开、14／15 相邻键、逐轨故障恢复、动画后命中、Play／Stop 六项恢复和旧动画回归通过。Loop、Once、Animator 和 MissingTarget 共 12 对 320×180 抓图，逐像素 RGBA 最大通道差为 0。检查 1600×900 与 880×640 离屏界面，200 px Inspector 的槽位分行，自动播放标签可完整显示。 |
+| Player 固定帧与图集 | `me-cli cook <project> [--clean]` 和 `me-player --frames N --headless-capture <png>` 按 [动画规格 §5](designs/sprite-canvas-animation.md#5-无窗口验收) 执行。15 张固定及重烘焙抓图通过，4 个补充固定点核对 Sprite、UiImage 和文本属性。F15 的 `#7` 实际命中 atlas 页 0，Padding 2→8 后区域由 `[14,2,8,8]` 变为 `[32,8,8,8]`，作者文件 SHA-256 相同。缺页与旧代际回退像素一致，缺切片的 F0 探针退出 1 且无 PNG。最终构建的 CLI 与 Player SHA-256 匹配已验证产物。 |
+| 共用入口回归 | `me-editor --nographics --verify-canvas-editor <out>` 与 `--verify-physics-2d <out>` 均退出 0。Player 两种分辨率的旧 Canvas 点击、脚本事件、透明 UiImage 命中及 Hub 后台回执通过。架构门禁和 Git 空白检查通过，另逐对核对 15 个夹具侧车、Importer 和 GUID。 |
+
+Windows RX 6800 XT／Vulkan，动画抓图目标为 sRGB、DPI 1。证据位于 `tmp/docs-artifacts/testing-batches/sprite-canvas-animation/task_a1b6a4e8/`，含 `fixed-03/` 的候选及 EXE 哈希、Editor 命令和对比结果，`fixed-01/player/` 的 Player 命令、进程退出码、图集和故障注入证据，以及 `fixed-targeted-tests.log`。本任务的定向验收已完成。原生窗口实时计时和鼠标交互走查待批次验证。集成风险集中在场景归档版本、窗口与离屏的时钟来源和叠层点击顺序。
