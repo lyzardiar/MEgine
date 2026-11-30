@@ -5,6 +5,7 @@ use crate::canvas_scroll;
 use bevy_ecs::prelude::*;
 use me_ecs::{ParentEntity, SiblingIndex, SiblingOrdinal, sibling_sort_key};
 use me_platform::NavDirection;
+use me_script::ScriptCanvasState;
 use me_scene::{NavigationMode, RuntimeCanvasEntityBinding as Binding, UiButton, UiCanvas, UiInputField, UiNavigation};
 use me_ui::{UiRect, focus_nav::{self, DirectionalNavigation, FocusCandidate}};
 use std::collections::HashSet;
@@ -95,6 +96,14 @@ impl CanvasRuntime {
             return;
         }
         if self.nav.paused { return; }
+        if let Some(request) = self.frame.roots.iter().rev().find_map(|root| {
+            world.get_mut::<ScriptCanvasState>(root.entity)?.focus_request.take()
+        }) {
+            self.focus.pending_start = false;
+            self.clear_focus();
+            if let Some(entity) = request { self.select_focus(world, entity, false); }
+            return;
+        }
         if std::mem::take(&mut self.focus.pending_start) {
             if let Some(entity) = self.resolve_default_focus(world) { self.select_focus(world, entity, false); }
             return;
@@ -210,10 +219,21 @@ fn candidate(frame: &CanvasFrame, world: &World, entity: Entity, navigation: boo
         .or_else(|| world.get::<UiButton>(entity).map(|button| button.interactable))
         .or_else(|| crate::canvas_standard_controls::interactable(world, entity)).unwrap_or(false);
     if !interactable || !frame.active_in_world(world, entity, node.canvas) { return None; }
+    if let Some(panel) = world.get::<ScriptCanvasState>(node.canvas).and_then(|state| state.modal)
+        && !within_panel(world, entity, panel) { return None; }
     if navigation && (!world.get::<UiCanvas>(node.canvas)?.send_navigation_events
         || world.get::<UiNavigation>(entity).is_some_and(|nav| nav.mode == NavigationMode::None)) { return None; }
     let rect = frame.clipped_screen_rect(entity)?;
     Some(Candidate { id: entity, rect, canvas_priority: node.root_index, hierarchy_order: frame.node_indices[&entity], stable_id: entity.to_bits() })
+}
+
+fn within_panel(world: &World, mut entity: Entity, panel: Entity) -> bool {
+    for _ in 0..world.entities().len() {
+        if entity == panel { return true; }
+        let Some(parent) = world.get::<ParentEntity>(entity) else { return false; };
+        entity = parent.0;
+    }
+    false
 }
 
 fn candidates<'a>(frame: &'a CanvasFrame, world: &'a World) -> impl Iterator<Item = Candidate> + 'a {

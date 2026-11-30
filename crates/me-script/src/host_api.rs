@@ -1,4 +1,5 @@
 use crate::{CanvasControlCommand, CanvasValueChange, CanvasValueEvent, MAX_UI_CALLBACK_DEPTH, ScriptLogLevel, canvas_controls::{CanvasDispatch, parse_canvas_write}};
+use crate::runtime_api::{ScriptBodyMotion2D, ScriptCanvasInputClaim, ScriptGameInput, ScriptInputSample, ScriptRuntimeCommand, parse_runtime_write};
 use me_app::Time;
 use me_ecs::{Entity, HierarchyOrder, LocalTransform, SceneActive, SceneHierarchy, World, bevy_ecs::system::SystemState};
 use rquickjs::{Array, Ctx, Error, Exception, FromJs, Function, IntoJs, Object, Persistent, Value, function::Opt, object::Property};
@@ -21,6 +22,10 @@ pub trait ScriptHostAdapter {
     fn set_text(&self, _world: &mut World, _entity: Entity, _text: String) {}
     fn set_sprite_order(&self, _world: &mut World, _entity: Entity, _order: i32) {}
     fn set_sprite_color(&self, _world: &mut World, _entity: Entity, _rgba: [f32; 4]) {}
+
+    fn get_body_motion_2d(&self, _world: &World, _entity: Entity) -> Option<ScriptBodyMotion2D> { None }
+    fn apply_runtime_command(&self, _world: &mut World, _entity: Entity, _command: ScriptRuntimeCommand) {}
+    fn trigger_enters_2d(&self, _world: &World, _cursor: &mut usize) -> Vec<(Entity, Entity)> { Vec::new() }
 
     /// Normalize and commit the control value and any group peers atomically. Return only
     /// effective value changes (old toggle members first), with their committed payloads.
@@ -52,6 +57,7 @@ impl ScriptTime {
 #[derive(Default)]
 struct Snapshot {
     names: HashMap<String, Entity>,
+    input: ScriptInputSample,
     entities: HashMap<Entity, EntitySnapshot>,
 }
 
@@ -63,13 +69,14 @@ struct EntitySnapshot {
     slider_value: Option<f32>,
     toggle_on: Option<bool>,
     dropdown_value: Option<i32>,
+    body_motion: Option<ScriptBodyMotion2D>,
 }
 
 impl Snapshot {
     fn capture(world: &mut World, adapter: &dyn ScriptHostAdapter) -> Self {
         let mut state: SystemState<(me_ecs::Query<(Entity, Option<&HierarchyOrder>)>, SceneHierarchy)> = SystemState::new(world);
         let (query, hierarchy) = state.get(world).expect("optional scene queries are available");
-        let mut snapshot = Self::default();
+        let mut snapshot = Self { input: world.get_resource::<ScriptGameInput>().map_or_else(ScriptInputSample::default, |input| input.sample().clone()), ..Self::default() };
         let mut ordered_names = HashMap::new();
         for (entity, order) in &query {
             let key = (order.map_or(u32::MAX, |order| order.0), entity.to_bits());
@@ -85,6 +92,7 @@ impl Snapshot {
                 slider_value: adapter.get_slider_value(world, entity),
                 toggle_on: adapter.get_toggle_on(world, entity),
                 dropdown_value: adapter.get_dropdown_value(world, entity),
+                body_motion: adapter.get_body_motion_2d(world, entity),
             });
         }
         snapshot.names = ordered_names.into_iter().map(|(name, (_, entity))| (name.into(), entity)).collect();
@@ -100,13 +108,14 @@ enum StagedOp {
     SpriteColor(Entity, [f32; 4]),
     Active(Entity, bool),
     Canvas(Entity, CanvasControlCommand, bool),
+    Runtime(Entity, ScriptRuntimeCommand),
 }
 
 impl StagedOp {
     fn target(&self) -> Entity {
         match self {
             Self::Position(entity, _) | Self::Transform(entity, _) | Self::Text(entity, _)
-            | Self::SpriteOrder(entity, _) | Self::SpriteColor(entity, _) | Self::Active(entity, _) | Self::Canvas(entity, _, _) => *entity,
+            | Self::SpriteOrder(entity, _) | Self::SpriteColor(entity, _) | Self::Active(entity, _) | Self::Canvas(entity, _, _) | Self::Runtime(entity, _) => *entity,
         }
     }
 
@@ -133,6 +142,18 @@ impl StagedOp {
                 if let Some(snapshot) = snapshot { snapshot.sprite_order = adapter.get_sprite_order(world, entity); }
             }
             Self::SpriteColor(entity, value) => adapter.set_sprite_color(world, entity, value),
+            Self::Runtime(entity, command) => match command {
+                ScriptRuntimeCommand::ConsumeCanvasInput => {
+                    if let Some(mut claim) = world.get_resource_mut::<ScriptCanvasInputClaim>() { claim.0 = true; }
+                }
+                command => {
+                    let changed_motion = matches!(command, ScriptRuntimeCommand::BodyVelocity2D(_) | ScriptRuntimeCommand::BodyFrozen2D(_));
+                    adapter.apply_runtime_command(world, entity, command);
+                    if changed_motion && let Some(snapshot) = snapshot {
+                        snapshot.body_motion = adapter.get_body_motion_2d(world, entity);
+                    }
+                }
+            },
             Self::Canvas(..) => unreachable!("canvas writes need the full snapshot and event queue"),
             Self::Active(entity, value) => {
                 if let Ok(mut entity) = world.get_entity_mut(entity) {
@@ -308,6 +329,7 @@ fn dispatch<'js>(ctx: &Ctx<'js>, current: &RefCell<Option<Invocation>>, token: u
         (invocation.entity, invocation.snapshot.clone())
     };
     let a = a.unwrap_or_else(|| Value::new_undefined(ctx.clone()));
+    if op == "getInput" { return snapshot.input.to_js(ctx).map(Object::into_value); }
     if op == "findEntityByName" {
         let name = String::from_js(ctx, a)?;
         return match snapshot.names.get(&name) {
@@ -357,6 +379,9 @@ fn dispatch<'js>(ctx: &Ctx<'js>, current: &RefCell<Option<Invocation>>, token: u
         "getSliderValue" => or_null(ctx, state.and_then(|entry| entry.slider_value)),
         "getToggleOn" => or_null(ctx, state.and_then(|entry| entry.toggle_on)),
         "getDropdownValue" => or_null(ctx, state.and_then(|entry| entry.dropdown_value)),
+        "getBodyVelocity2D" => state.and_then(|entry| entry.body_motion)
+            .map_or_else(|| Ok(Value::new_null(ctx.clone())), |motion| array(ctx, motion.velocity).map(Array::into_value)),
+        "isGrounded2D" => state.and_then(|entry| entry.body_motion).is_some_and(|motion| motion.grounded).into_js(ctx),
         _ => Err(Exception::throw_type(ctx, "unknown script host operation")),
     }
 }
@@ -369,7 +394,7 @@ fn valid_invocation(invocation: Option<&Invocation>, token: u32) -> Option<&Invo
     invocation.filter(|invocation| token == 0 || invocation.token == token)
 }
 
-fn parse_target<'js>(ctx: &Ctx<'js>, target: Value<'js>, default: Option<Entity>) -> rquickjs::Result<Option<Entity>> {
+pub(crate) fn parse_target<'js>(ctx: &Ctx<'js>, target: Value<'js>, default: Option<Entity>) -> rquickjs::Result<Option<Entity>> {
     if target.is_undefined() { return Ok(default); }
     if target.is_null() { return Ok(None); }
     let target = target.as_object().ok_or_else(|| Exception::throw_type(ctx, "expected an entity reference"))?;
@@ -414,12 +439,12 @@ fn parse_write<'js>(ctx: &Ctx<'js>, op: &str, target: Option<Entity>, value: Val
         }
         "setSpriteColor" => StagedOp::SpriteColor(target, finite_vector::<4>(ctx, value, "non-finite sprite color")?.map(|value| value.clamp(0.0, 1.0))),
         "setActive" => StagedOp::Active(target, bool::from_js(ctx, value)?),
-        _ => return Err(Exception::throw_type(ctx, "unknown script host operation")),
+        _ => StagedOp::Runtime(target, parse_runtime_write(ctx, op, value)?),
     };
     Ok(Some(operation))
 }
 
-fn finite_vector<'js, const N: usize>(ctx: &Ctx<'js>, value: Value<'js>, message: &str) -> rquickjs::Result<[f32; N]> {
+pub(crate) fn finite_vector<'js, const N: usize>(ctx: &Ctx<'js>, value: Value<'js>, message: &str) -> rquickjs::Result<[f32; N]> {
     let array = Array::from_js(ctx, value)?;
     if array.len() != N { return Err(Exception::throw_range(ctx, "incorrect vector length")); }
     let mut values = [0.0; N];

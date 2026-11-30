@@ -132,6 +132,9 @@ impl EditorState {
                 snapshot = self.game_input.filtered_snapshot(&output.consumption);
             }
         }
+        if !self.game_capture_owned() || !captured {
+            if let Some(mut input) = app.world.get_resource_mut::<me_script::ScriptGameInput>() { *input = Default::default(); }
+        }
         let mut published = app.world.resource_mut::<GameInputState>();
         published.0 = snapshot.0;
         published.1 = snapshot.1;

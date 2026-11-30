@@ -17,7 +17,36 @@ export type ScriptDropdownOption = string | {
   spritePath?: string;
   spriteSliceId?: number;
 };
+export interface ScriptInputSample {
+  readonly keysDown: readonly string[];
+  readonly keysPressed: readonly string[];
+  readonly gamepads: readonly Readonly<{
+    id: number;
+    buttonsDown: readonly string[];
+    buttonsPressed: readonly string[];
+    leftStick: ScriptVec2;
+  }>[];
+}
 export interface ScriptHostApi {
+  getInput(): ScriptInputSample;
+  getBodyVelocity2D(target?: EntityId | null): ScriptVec2 | null;
+  isGrounded2D(target?: EntityId | null): boolean;
+  setBodyVelocity2D(target: EntityId | null, velocity: ScriptVec2): void;
+  setBodyVelocity2D(velocity: ScriptVec2): void;
+  setBodyFrozen2D(target: EntityId | null, frozen: boolean): void;
+  setBodyFrozen2D(frozen: boolean): void;
+  setAnimatorFloat(target: EntityId | null, name: string, value: number): void;
+  setAnimatorBool(target: EntityId | null, name: string, value: boolean): void;
+  setAnimationPaused(target: EntityId | null, paused: boolean): void;
+  setLightIntensity2D(target: EntityId | null, intensity: number): void;
+  setLightOuterRadius2D(target: EntityId | null, radius: number): void;
+  setLightShadows2D(target: EntityId | null, enabled: boolean): void;
+  setButtonInteractable(target: EntityId | null, interactable: boolean): void;
+  setTextColor(target: EntityId | null, color: ScriptRgba): void;
+  setCanvasInputEnabled(canvas: EntityId, enabled: boolean): void;
+  setCanvasModal(canvas: EntityId, panel: EntityId | null): void;
+  setCanvasFocus(canvas: EntityId, target: EntityId | null): void;
+  consumeCanvasInput(): void;
   findEntityByName(name: string): EntityId | null;
   getTransform(target?: EntityId | null): ScriptTransform | null;
   getText(target?: EntityId | null): string | null;
@@ -79,6 +108,9 @@ export type BehaviourModule<F extends Record<string, ScriptFieldSchema> = Record
   onFixedUpdate?(ctx: ScriptContext, fixedDt: number): void;
   onUpdate?(ctx: ScriptContext, dt: number): void;
   onCanvasClick?(ctx: ScriptContext, count: number): void;
+  onTriggerEnter2D?(ctx: ScriptContext, sensor: EntityId, other: EntityId): void;
+  onCanvasAction?(ctx: ScriptContext, action: string, source: EntityId, count: number): void;
+  onCanvasInput?(ctx: ScriptContext, input: ScriptInputSample, mode: "editor" | "player", focused: EntityId | null): void;
   onSliderChanged?(ctx: ScriptContext, value: number): void;
   onToggleChanged?(ctx: ScriptContext, isOn: boolean): void;
   onDropdownChanged?(ctx: ScriptContext, index: number, optionText: string): void;

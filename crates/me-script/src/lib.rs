@@ -10,6 +10,7 @@ mod host_api;
 mod lifecycle;
 mod loader;
 pub mod model;
+mod runtime_api;
 mod schema;
 mod session;
 pub mod vm;
@@ -23,8 +24,9 @@ pub use host_api::{NoScriptHostAdapter, ScriptHostAdapter};
 pub use lifecycle::ScriptSlotStatus;
 pub use loader::{LoadedScriptModule, RawJsSourceLoader, ScriptSourceLoader};
 pub use model::{ScriptComponents, ScriptEntityRef, ScriptFieldEntry, ScriptFieldValue, ScriptSlot};
+pub use runtime_api::{ScriptBodyMotion2D, ScriptCanvasState, ScriptGameInput, ScriptInputSample, ScriptRuntimeCommand};
 pub use schema::{ScriptFieldSchema, ScriptFieldStatus, ScriptFieldType, ScriptSchema, ScriptSchemaCache, query_script_schema};
-pub use session::{ScriptPreflightError, ScriptSessionMode, ScriptSessionOptions, ScriptSessionStartError, begin_play_session, call_canvas_entity_click, call_canvas_entity_value, call_canvas_global_callback, call_canvas_global_input, call_canvas_global_value, dispatch_canvas_click, drain_canvas_value_events, end_play_session, preflight, sync_canvas_value_session, sync_play_session};
+pub use session::{ScriptPreflightError, ScriptSessionMode, ScriptSessionOptions, ScriptSessionStartError, begin_play_session, call_canvas_action, call_canvas_input, call_canvas_entity_click, call_canvas_entity_value, call_canvas_global_callback, call_canvas_global_input, call_canvas_global_value, dispatch_canvas_click, drain_canvas_value_events, end_play_session, preflight, sync_canvas_value_session, sync_play_session};
 pub use vm::{QuickJsVm, ScriptError, ScriptTickMetrics, ScriptVm, TRANSFORM_CMD_STRIDE_BYTES};
 pub use watcher::ScriptWatcher;
 
@@ -40,13 +42,14 @@ pub struct ScriptHost {
     pub last_metrics: ScriptTickMetrics,
     pub enabled: bool,
     pub(crate) diagnostics: ScriptDiagnostics,
+    pub(crate) mode: ScriptSessionMode,
 }
 
 impl ScriptHost {
     pub fn new() -> Result<Self, ScriptError> {
         Ok(Self {
             session: None, vm: QuickJsVm::new()?, last_metrics: ScriptTickMetrics::default(),
-            enabled: false, diagnostics: ScriptDiagnostics::default(),
+            enabled: false, diagnostics: ScriptDiagnostics::default(), mode: ScriptSessionMode::Editor,
         })
     }
 
@@ -76,9 +79,19 @@ impl ScriptHost {
 #[derive(SystemSet, Clone, Copy, Debug, Eq, PartialEq, Hash)]
 pub struct ScriptFixedUpdate;
 
+#[derive(SystemSet, Clone, Copy, Debug, Eq, PartialEq, Hash)]
+pub struct ScriptPhysicsEvents;
+
 pub fn script_fixed_update_system(world: &mut World) {
     with_host(world, |host, world| {
         if let Some(session) = &mut host.session { session.fixed_update(world, &mut host.vm, &mut host.diagnostics); }
+    });
+    if let Some(mut input) = world.get_resource_mut::<ScriptGameInput>() { input.consume_edges(); }
+}
+
+fn script_physics_events_system(world: &mut World) {
+    with_host(world, |host, world| {
+        if let Some(session) = &mut host.session { session.physics_events(world, &mut host.vm, &mut host.diagnostics); }
     });
 }
 
@@ -107,6 +120,7 @@ impl Plugin for ScriptPlugin {
             Ok(host) => {
                 app.world.insert_non_send(host);
                 app.add_systems(Stage::FixedUpdate, script_fixed_update_system.in_set(ScriptFixedUpdate).before(me_app::PhysicsFixedUpdate));
+                app.add_systems(Stage::FixedUpdate, script_physics_events_system.in_set(ScriptPhysicsEvents).after(me_app::PhysicsFixedUpdate));
                 app.add_systems(Stage::ScriptUpdate, script_update_system);
             }
             Err(err) => tracing::error!(error = %err, "failed to initialize QuickJsVm"),

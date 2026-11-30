@@ -424,7 +424,8 @@ impl CanvasRuntime {
     }
 
     pub(crate) fn dispatch_button_click(&mut self, world: &mut World, entity: Entity) -> (CanvasClick, bool) {
-        self.history.entry(entity).or_default().dispatch(world, entity)
+        let canvas = self.frame.node(entity).map(|node| node.canvas);
+        self.history.entry(entity).or_default().dispatch(world, entity, canvas)
     }
 
     pub(crate) fn pointer_press_active(&self) -> bool { self.pointers.values().any(|pointer| pointer.left_down) }

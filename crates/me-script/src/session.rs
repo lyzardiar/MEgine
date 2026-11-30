@@ -1,8 +1,9 @@
 use crate::{
     CanvasValueEvent, JsStackInspector, MAX_UI_CALLBACK_DEPTH, NoScriptHostAdapter, QuickJsVm, RawJsSourceLoader, ScriptDebugHook, ScriptError, ScriptFault, ScriptFaultKind,
-    ScriptHost, ScriptHostAdapter, ScriptLog, ScriptLogLevel, ScriptLogOrigin, ScriptSourceLoader, StackFrameMapper,
+    ScriptCanvasState, ScriptGameInput, ScriptHost, ScriptHostAdapter, ScriptInputSample, ScriptLog, ScriptLogLevel, ScriptLogOrigin, ScriptSourceLoader, StackFrameMapper,
     host_api::{Invocation, LOGS_PER_FRAME, ScriptTime},
     lifecycle::{PlaySession, SlotKey, world_slots},
+    runtime_api::ScriptCanvasInputClaim,
     vm_runtime::SlotArgs,
 };
 use me_ecs::{Entity, World};
@@ -114,7 +115,9 @@ pub fn begin_play_session(world: &mut World, options: ScriptSessionOptions) -> R
     }
     next.enabled = true;
     next.vm.configure_loader(loader.clone());
+    world.init_resource::<ScriptGameInput>();
     let mut session = PlaySession::new(options.adapter, loader);
+    next.mode = options.mode;
     next.diagnostics.mapper = options.stack_mapper;
     next.diagnostics.debug_hook = options.debug_hook;
     next.diagnostics.begin_frame(ScriptTime::read(world).frame);
@@ -162,6 +165,9 @@ fn shutdown(world: &mut World, host: &mut ScriptHost) {
         session.stop(world, &mut host.vm, &mut host.diagnostics);
     }
     host.diagnostics.pause_requested = false;
+    world.remove_resource::<ScriptGameInput>();
+    let canvases: Vec<_> = world.query_filtered::<Entity, me_ecs::With<ScriptCanvasState>>().iter(world).collect();
+    for canvas in canvases { world.entity_mut(canvas).remove::<ScriptCanvasState>(); }
 }
 
 /// Apply runtime field edits and reconcile activation immediately at an external mutation boundary.
@@ -220,6 +226,24 @@ fn with_canvas_event<T>(world: &mut World, event: &CanvasValueEvent, call: impl 
         host.vm.script.host.replace_canvas_dispatch(previous);
         result
     })
+}
+
+/// Route an authored Canvas action to the Canvas root's active behavior slots.
+pub fn call_canvas_action(world: &mut World, canvas: Entity, action: &str, button: Entity, count: u32) -> bool {
+    with_host(world, |host, world| {
+        host.session.as_mut().is_some_and(|session| {
+            session.canvas_callback(world, &mut host.vm, &mut host.diagnostics, canvas, SlotArgs::CanvasAction(action, button, count))
+        })
+    }).unwrap_or(false)
+}
+
+/// Give an opted-in Canvas first refusal on this input edge after text/dropdown priority.
+pub fn call_canvas_input(world: &mut World, canvas: Entity, input: &ScriptInputSample, focused: Option<Entity>) -> bool {
+    world.init_resource::<ScriptCanvasInputClaim>();
+    with_host(world, |host, world| {
+        invoke_entity(host, world, canvas, SlotArgs::CanvasInput(input, host.mode, focused));
+    });
+    world.remove_resource::<ScriptCanvasInputClaim>().is_some_and(|claim| claim.0)
 }
 
 /// Dispatch the legacy binding first, then all eligible component slots even when it fails.
