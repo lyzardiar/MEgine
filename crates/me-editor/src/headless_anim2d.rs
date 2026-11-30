@@ -62,6 +62,9 @@ fn verify(output: &Path) -> VerifyResult {
     assert!(metadata.y >= transport.y + transport.height);
     let bounds = find_named_rect(&tree, "InspectorBody").unwrap();
     assert!((bounds.width - 200.0).abs() < 1.1, "narrow inspector {}", bounds.width);
+    let awake = find_named_rect(&tree, "Chk_Anim2dPlayOnAwake").unwrap();
+    let label = find_named_rect(&tree, "Chk_Anim2dPlayOnAwake::label").unwrap();
+    assert!(label.width >= 96.0 && label.x + label.width <= awake.x && awake.x + awake.width <= bounds.x + bounds.width);
     let slot = find_named_rect(&tree, "Slot_Anim2dBind_1").unwrap();
     let header = find_named_rect(&tree, "Anim2dBindHeader_1").unwrap();
     assert!(slot.y > header.y && slot.x + slot.width <= bounds.x + bounds.width);

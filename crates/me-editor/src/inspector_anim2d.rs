@@ -1,5 +1,5 @@
 //! Animation Player 2D Inspector and shared Animator graph asset authoring.
-use crate::{insp_widgets::{checkbox_row, component_header, section_body}, kit, state::{EditorState, FocusPanel}, theme_ext::{pk, hex}, timeline_2d_actions as tl, tool_state::AnimatorSelection};
+use crate::{insp_widgets::{checkbox_box, component_header, section_body}, kit, state::{EditorState, FocusPanel}, theme_ext::{pk, hex}, timeline_2d_actions as tl, tool_state::AnimatorSelection};
 use me_anim::{AnimatorController, anim2d::{ClipRef, ControllerRef}};
 use me_app::App;
 use me_asset::ImporterKind;
@@ -199,8 +199,14 @@ pub(crate) fn build(tree: &mut UiTree, app: &App, state: &EditorState, parent: U
     if folded { return; }
     let body = section_body(tree, "Anim2dInspector");
     tree.add_child(parent, body);
-    checkbox_row(tree, body, "Chk_Anim2dEnabled", "Enabled", player.enabled);
-    checkbox_row(tree, body, "Chk_Anim2dPlayOnAwake", "Play On Awake", player.play_on_awake);
+    for (id, label, checked) in [("Chk_Anim2dEnabled", "Enabled", player.enabled), ("Chk_Anim2dPlayOnAwake", "Play On Awake", player.play_on_awake)] {
+        let row = kit::row(tree, format!("{id}_Row"), 22.0, 5.0, [0.0; 2]);
+        tree.add_child(body, row);
+        let label = kit::text(tree, format!("{id}::label"), label, 12.0, pk::TEXT, FontKind::Sans, Some(96.0));
+        tree.add_child(row, label);
+        let checkbox = checkbox_box(tree, id, checked);
+        tree.add_child(row, checkbox);
+    }
     let speed = kit::row(tree, "Anim2dSpeed", 22.0, 6.0, [0.0; 2]);
     tree.add_child(body, speed);
     line(tree, speed, "Anim2dSpeed::label", "Speed", pk::MUTED);
