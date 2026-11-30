@@ -1,0 +1,118 @@
+use crate::tool_state::frame_debugger_actions::{Attachment, AttachmentInfo, Channel, Event, FrozenCapture, Pass, PreviewOptions, Report, Timing};
+use me_ecs::Entity;
+use me_gpu::{GpuDevice, wgpu};
+use me_render::frame_debugger::{self as shared, AttachmentLoad, AttachmentMeta, DepthMapping, EventSourceSummary, FrameCaptureInput,
+    FrameCaptureReport, FrameDebugChannel, FrameDebugEvent, FrozenFrameSession, GpuTimingMode, InspectAttachmentKind, TimestampUnavailable};
+use me_render::{EditorOverlayRenderer, SceneRenderer};
+
+struct EditorCapture {
+    session: FrozenFrameSession,
+    report: Report,
+}
+
+pub(super) fn capture(input: FrameCaptureInput<'_>) -> Result<Box<dyn FrozenCapture>, String> {
+    let renderer = &mut *input.renderer;
+    let session = FrozenFrameSession::capture(FrameCaptureInput { renderer, ..input })?;
+    let report = editor_report(session.report(), renderer);
+    Ok(Box::new(EditorCapture { session, report }))
+}
+
+impl FrozenCapture for EditorCapture {
+    fn report(&self) -> &Report { &self.report }
+    fn shared_report(&self) -> Option<&FrameCaptureReport> { Some(self.session.report()) }
+    fn resources_valid(&self, renderer: &SceneRenderer) -> bool { self.session.resources_valid(renderer) }
+
+    fn replay(&mut self, gpu: &GpuDevice, renderer: &mut SceneRenderer, overlay: &mut EditorOverlayRenderer,
+        step: usize, options: PreviewOptions) -> Result<wgpu::TextureView, String> {
+        let PreviewOptions { attachment, channel, exposure, depth_linear, depth_range: [min, max], .. } = options;
+        self.session.replay(gpu, renderer, Some(overlay), step, shared::PreviewOptions {
+            attachment: match attachment { Attachment::Color => InspectAttachmentKind::Color0, Attachment::Depth => InspectAttachmentKind::Depth },
+            channel: match channel {
+                Channel::Rgba => FrameDebugChannel::Rgba, Channel::Rgb => FrameDebugChannel::Rgb,
+                Channel::R => FrameDebugChannel::R, Channel::G => FrameDebugChannel::G, Channel::B => FrameDebugChannel::B, Channel::A => FrameDebugChannel::A,
+            },
+            exposure_ev: exposure,
+            depth: if depth_linear { DepthMapping::Linear } else { DepthMapping::AutoContrast { min, max } },
+        })
+    }
+}
+
+fn editor_report(report: &FrameCaptureReport, renderer: &SceneRenderer) -> Report {
+    let timing = match report.gpu_timing_mode {
+        GpuTimingMode::Hardware { timestamp_period_ns } => Timing::Hardware { period_ns: timestamp_period_ns, total_ms: report.total_gpu_time_ms },
+        GpuTimingMode::Unsupported { reason: TimestampUnavailable::DisabledByFlag } => Timing::Disabled,
+        GpuTimingMode::Unsupported { reason: TimestampUnavailable::AdapterFeatureMissing } => Timing::Unsupported,
+    };
+    let passes = report.passes.iter().map(|pass| Pass {
+        submit: pass.submit_index as usize, label: pass.pass_label.clone(), graph: pass.graph_node.clone(),
+        range: pass.event_range.0 as usize..pass.event_range.1 as usize, gpu_ms: pass.gpu_time_ms,
+        attachments: [attachment_info(&pass.color_target), attachment_info(&pass.depth_target)],
+        reads: pass.reads.clone(), writes: pass.writes.clone(),
+    }).collect();
+    let events = report.events.iter().map(|event| editor_event(event, report, renderer)).collect();
+    Report { target_size: report.target_size, adapter: report.adapter_name.clone(), backend: report.backend.clone(), timing,
+        cpu_us: report.total_cpu_encode_us, culled: report.culled_graph_passes, slots_per_page: report.bindless_slots_per_page,
+        submits: report.submits.clone(), passes, events }
+}
+
+fn attachment_info(target: &Option<AttachmentMeta>) -> Option<AttachmentInfo> {
+    let meta = target.as_ref().filter(|meta| meta.inspectable)?;
+    let color_note = if meta.format.starts_with("Depth") { "Depth" }
+        else if meta.format.ends_with("Srgb") || matches!(meta.format.as_str(), "Rgba8Unorm" | "Bgra8Unorm") { "sRGB" }
+        else { "Linear → sRGB" };
+    Some(AttachmentInfo { name: meta.name.clone(), size: meta.size, format: meta.format.clone(), color_note })
+}
+
+fn editor_event(event: &FrameDebugEvent, report: &FrameCaptureReport, renderer: &SceneRenderer) -> Event {
+    let pass = &report.passes[event.pass_index as usize];
+    let (source_name, entity, source) = match &event.source {
+        EventSourceSummary::MeshDraw { obj_idx, mesh_id, entity_bits, vertex_count, triangle_count, double_sided, transparent,
+            vertex_offset_bytes, index_offset_bytes, texture_layers } => {
+            let name = renderer.mesh_metadata(*mesh_id).map_or_else(|| format!("Mesh #{mesh_id}"), |mesh| mesh.name.clone());
+            (name.clone(), Entity::try_from_bits(*entity_bits), vec![
+                format!("{name} · Mesh #{mesh_id} · Object #{obj_idx}"),
+                format!("{vertex_count} vertices · {triangle_count} triangles"),
+                format!("Double sided: {double_sided} · Transparent: {transparent}"),
+                format!("Vertex offset: {vertex_offset_bytes} B · Index offset: {index_offset_bytes} B"),
+                format!("Material layers (Albedo / Normal / ORM / Emissive): {texture_layers:?}"),
+            ])
+        }
+        EventSourceSummary::QuadBatch { space, texture_page, instance_count, solid_quads, sprite_quads, glyph_quads, missing_quads } => {
+            let name = format!("{space} batch · {instance_count} instances");
+            let binding = if report.bindless_slots_per_page > 1 { "Bindless page" } else { "Single-slot batch" };
+            let entity = event.quad_sources.first().filter(|first| first.entity_bits != 0
+                && event.quad_sources.iter().all(|span| span.entity_bits == first.entity_bits))
+                .and_then(|span| Entity::try_from_bits(span.entity_bits));
+            (name.clone(), entity, vec![name, format!("{binding} {texture_page} · {} slots/page", report.bindless_slots_per_page),
+                format!("Solid {solid_quads} · Sprite {sprite_quads} · Glyph {glyph_quads} · Missing {missing_quads}")])
+        }
+        EventSourceSummary::FullscreenOrClear { label } => {
+            let name = match (pass.color_target.as_ref(), pass.depth_target.as_ref(), event.kind) {
+                (Some(color), _, shared::FrameEventKind::ClearPass) => match color.load {
+                    AttachmentLoad::ClearColor([r, g, b, a]) => format!("{label} · [{r:.3}, {g:.3}, {b:.3}, {a:.3}]"),
+                    _ => label.clone(),
+                },
+                (None, Some(depth), shared::FrameEventKind::ClearPass) => match depth.load {
+                    AttachmentLoad::ClearDepth(value) => format!("{label} · Depth {value:.3}"),
+                    _ => label.clone(),
+                },
+                _ => label.clone(),
+            };
+            (label.clone(), None, vec![name])
+        }
+    };
+    let state = &event.state;
+    let short_name = source.first().cloned().unwrap_or_else(|| source_name.clone());
+    let kind = match event.kind {
+        shared::FrameEventKind::ClearPass => "ClearPass".into(),
+        shared::FrameEventKind::Draw { vertices: (v0, v1), instances: (i0, i1) } => format!("Draw (v:{v0}..{v1}, i:{i0}..{i1})"),
+        shared::FrameEventKind::DrawIndexed { indices: (i0, i1), base_vertex, instances: (s0, s1) } =>
+            format!("DrawIndexed (i:{i0}..{i1}, base:{base_vertex}, inst:{s0}..{s1})"),
+    };
+    Event { pass: event.pass_index as usize, kind, short_name, stage: event.stage_tag.clone(), pipeline: event.pipeline_label.clone(),
+        cpu_us: event.cpu_encode_us, entity, source_name, source, bindings: state.bindings.clone(),
+        pipeline_state: vec![format!("Blend: {}", if state.blend_mode.is_empty() { "—" } else { &state.blend_mode }),
+            format!("Depth compare: {} · Write: {}", state.depth_compare.as_deref().unwrap_or("—"), state.depth_write),
+            format!("Cull: {} · Topology: {}", state.cull_mode.as_deref().unwrap_or("None"), state.topology.as_deref().unwrap_or("—"))],
+    }
+}

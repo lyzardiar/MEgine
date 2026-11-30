@@ -4,6 +4,7 @@ use me_ui::WidgetKind;
 struct Fixture(Report);
 impl FrozenCapture for Fixture {
     fn report(&self) -> &Report { &self.0 }
+    fn resources_valid(&self, _: &SceneRenderer) -> bool { true }
     fn replay(&mut self, _: &GpuDevice, _: &mut SceneRenderer, _: &mut EditorOverlayRenderer, _: usize, _: PreviewOptions) -> Result<wgpu::TextureView, String> {
         unreachable!("test only exercises Editor state and layout")
     }
@@ -11,7 +12,7 @@ impl FrozenCapture for Fixture {
 
 fn fixture() -> Box<dyn FrozenCapture> {
     fn attachment(kind: &str) -> AttachmentInfo {
-        AttachmentInfo { name: kind.into(), size: [640, 360], format: wgpu::TextureFormat::Rgba8UnormSrgb, color_note: "sRGB" }
+        AttachmentInfo { name: kind.into(), size: [640, 360], format: "Rgba8UnormSrgb".into(), color_note: "sRGB" }
     }
     let mut passes = Vec::new();
     let mut events = Vec::new();

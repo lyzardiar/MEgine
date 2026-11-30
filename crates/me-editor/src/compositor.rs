@@ -15,6 +15,8 @@ use crate::canvas_preview::{CanvasPreview, CanvasResources};
 use crate::tool_state::frame_debugger_actions::{Capture, PREVIEW_VIEW_ID};
 #[path = "frame_debugger_view.rs"]
 mod frame_debugger_view;
+#[path = "frame_debugger_capture.rs"]
+mod frame_debugger_capture;
 use frame_debugger_view::{DebugBlit, DebugBlitters, viewport_overlay};
 
 pub struct ViewportRenderTarget {
@@ -50,7 +52,7 @@ pub struct EditorCompositor {
     pub text_engine: TextEngine,
     viewports: Vec<ViewportRenderTarget>,
     canvas: CanvasPreview,
-    frame_debug_capture: Option<Capture>,
+    frame_debug_capture: Capture,
     frame_debug_blitters: Option<DebugBlitters>,
     animation_preview: Option<me_app::App>,
 }
@@ -89,7 +91,7 @@ impl EditorCompositor {
             text_engine,
             viewports: Vec::new(),
             canvas: CanvasPreview::default(),
-            frame_debug_capture: None,
+            frame_debug_capture: frame_debugger_capture::capture,
             frame_debug_blitters: None,
             animation_preview: None,
         }

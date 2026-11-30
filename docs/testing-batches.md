@@ -51,6 +51,13 @@ Author: MiYu。2026-10-23起执行，规则入口为[AGENTS.md](../AGENTS.md)。
 - 快检 `cargo test --locked -p me-editor frame_debugger_ -- --nocapture` 为 5 通过、0 失败，覆盖三档布局与命中、自动暂停和恢复、附件偏好与重捕、物理像素裁剪、同一 GPU 预览双路贴图。架构和差异检查通过。后台入口在 RX 6800 XT / Vulkan 已走到三档冷态布局、菜单与捕获按钮命中，随后因共享捕获后端未注册退出 1。日志见 `tmp/docs-artifacts/testing-batches/frame-debugger/subtask_5d2093b2/headless.log`。
 - 待集成后按 [UE 验收 §5](designs/frame-debugger-ue.md#5-可复现后台走查步骤与实现后界面验收清单) 运行 `me-editor --nographics --verify-frame-debugger <输出目录>` 与 `--no-gpu-timestamps`，按实际 Pass 地址核验 FD-01～FD-12。关注共享冻结会话接入、非目标实时刷新、浮动层级、128 Pass 无计时尾部和资源重导入。证据写入 `tmp/docs-artifacts/testing-batches/frame-debugger/`。
 
+### Frame Debugger 共享捕获与 Editor 接线（`subtask_71f4a62d`）
+
+- 范围包含 `crates/me-render/src/frame_debugger{,_tests}.rs`、`crates/me-editor/src/{compositor,frame_debugger_*,main}.rs` 和 `crates/me-editor/src/headless_frame_debugger/fixtures.rs`。桌面与后台通过同一个 `EditorCompositor::new` 注册共享会话。后台将共享报告直接序列化为 RON。
+- 前置集成采用 `6c02251` 的共享报告及附件预览、`7334fdb` 的 2D 实际 Draw 钩子，以及工作区中的 `me-gpu` 时间戳实现和 Editor 后台入口。2D 来源跟踪同时保留 Canvas 动画着色。此项随 `task_4ace28ed` 合并计数。
+- 快检通过 `cargo check --locked -p me-render -p me-editor --message-format=short` 和 `python scripts/check-arch.py`。Editor 的 `cargo test --locked -q -p me-editor frame_debugger_` 6 通过、0 失败。渲染层的 `cargo test --locked -q -p me-render frame_debug_ -- --nocapture` 8 通过、0 失败。RX 6800 XT／Vulkan 定向夹具的 2D 与 3D 末步像素最大通道差为 0，130 Pass 中有 128 个实测硬件时间戳。
+- 待批次验证按 [Frame Debugger UE §5](designs/frame-debugger-ue.md#5-可复现后台走查步骤与实现后界面验收清单) 执行 `me-editor --nographics --verify-frame-debugger <目录>`，再加 `--no-gpu-timestamps` 执行一次。核对两组夹具的 Draw 顺序、截断及末步像素、深度、计时降级、目标视口隔离和恢复实时。证据目录为 `tmp/docs-artifacts/testing-batches/frame-debugger/`。原生 Dock、系统焦点与 DPI 验收随批次执行。
+
 ## 当前批次 B001
 
 - 计数起点：`f90ccb1ac6fede47ff1b7a4909ecc93babed7d95`之后的新功能／修复任务。

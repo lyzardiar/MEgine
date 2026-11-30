@@ -1,9 +1,10 @@
 use super::{EditorCompositor, ViewportOverlayConfig};
 use crate::state::EditorState;
-use crate::tool_state::frame_debugger_actions::{Attachment, Capture, CaptureInput, Channel, PREVIEW_VIEW_ID, Status, Target};
+use crate::tool_state::frame_debugger_actions::{Attachment, Channel, PREVIEW_VIEW_ID, Status, Target};
 use me_base::Mat4;
 use me_gpu::{BlitParams, GpuDevice, ViewportBlitRenderer, wgpu};
 use me_render::{CanvasDraw, ExtractedScene, Frame2dStats, GizmoMode};
+use me_render::frame_debugger::{FrameCaptureInput, FrameDebugOverlay, FrameDebugTarget};
 use me_ui::{PaintOutput, UiRect, ViewportSlotRect};
 
 pub(super) struct DebugBlit<'a> {
@@ -74,8 +75,6 @@ pub(super) fn viewport_overlay(id: u32, scene: &ExtractedScene, size: [u32; 2], 
 }
 
 impl EditorCompositor {
-    pub(crate) fn set_frame_debug_capture(&mut self, capture: Capture) { self.frame_debug_capture = Some(capture); }
-
     pub(crate) fn render_frame_with_debugger(&mut self, scenes: &[(u32, &ExtractedScene, u32, u32)], overlay: ViewportOverlayConfig,
         state: &mut EditorState, paint: &PaintOutput, swapchain_view: &wgpu::TextureView, swapchain_size: [u32; 2]) -> Option<Frame2dStats> {
         let game_gizmos = state.game_show_gizmos;
@@ -104,23 +103,22 @@ impl EditorCompositor {
         };
         let game = visible(2);
         let scene = visible(0);
+        if state.tools.frame_dbg.session.as_ref().is_some_and(|session| !session.resources_valid(&self.scene_renderer)) {
+            state.close_frame_debugger(Some("Render resources changed"));
+        }
         let fd = &mut state.tools.frame_dbg;
         fd.target_size = [game.map_or([0; 2], |(_, size)| size), scene.map_or([0; 2], |(_, size)| size)];
         if fd.status == Status::Armed {
             let target = fd.target;
             let active = if target == Target::Game { game } else { scene };
             let Some((scene, size)) = active else { state.frame_debug_missed(); return };
-            let Some(capture) = self.frame_debug_capture else {
-                state.frame_debug_unavailable(Some("Frame capture backend is unavailable".into()));
-                return;
-            };
-            let overlay = viewport_overlay(target.id(), scene, size, texture_limit, overlay, game_gizmos);
+            let overlay = viewport_overlay(target.id(), scene, size, texture_limit, overlay, game_gizmos)
+                .map(|(desc, projection, depth)| FrameDebugOverlay { desc, projection, depth });
             let primitives = self.canvas.primitives(target.id());
-            match capture(CaptureInput {
-                gpu: &self.gpu, renderer: &mut self.scene_renderer, overlay_renderer: &mut self.overlay_renderer,
-                target, size, format: self.output_format, scene, canvas: CanvasDraw { primitives, glyph_atlas: (!primitives.is_empty()).then_some(&self.glyph_atlas) },
-                glyphs: &self.glyph_atlas, overlay: overlay.map(|(desc, _, _)| desc), overlay_projection: overlay.map_or(Mat4::IDENTITY, |(_, proj, _)| proj),
-                overlay_depth: overlay.is_some_and(|(_, _, uses_depth)| uses_depth),
+            match (self.frame_debug_capture)(FrameCaptureInput {
+                gpu: &self.gpu, renderer: &mut self.scene_renderer, overlay_renderer: overlay.as_ref().map(|_| &mut self.overlay_renderer),
+                target: if target == Target::Game { FrameDebugTarget::GameView } else { FrameDebugTarget::SceneView },
+                size, format: self.output_format, scene, overlay, canvas: CanvasDraw { primitives, glyph_atlas: (!primitives.is_empty()).then_some(&self.glyph_atlas) },
             }).and_then(|session| fd.accept(session)) {
                 Ok(()) => {}
                 Err(err) => { state.frame_debug_unavailable(Some(err)); return; }
@@ -146,6 +144,44 @@ mod tests {
         assert_eq!(image_rect(area, [200, 100], true, [100.0, 100.0]), [10.0, 30.0, 200.0, 100.0]);
         assert_eq!(scissor(area, [90, 80]), Some([10, 30, 80, 50]));
         assert_eq!(scissor(area, [0, 0]), None);
+    }
+
+    #[test]
+    fn frame_debugger_constructor_recaptures_after_gpu_resource_invalidation() {
+        let Ok(gpu) = GpuDevice::new_headless(me_gpu::GpuDeviceConfig { enable_validation: true, disable_timestamp_query: true, ..Default::default() }) else {
+            eprintln!("Frame Debugger compositor test skipped: headless adapter unavailable");
+            return;
+        };
+        let output = me_gpu::OffscreenCaptureTarget::new(&gpu, 128, 64);
+        let mut compositor = EditorCompositor::new(gpu, output.format);
+        let mut state = EditorState::default();
+        let mut scene = ExtractedScene::default();
+        scene.camera.projection = me_render::CameraProjection::Orthographic;
+        scene.camera.clear_flags = me_render::CameraClearFlags::SolidColor;
+        let viewport = ViewportSlotRect { view_id: 2, rect: UiRect { x: 0.0, y: 0.0, width: 64.0, height: 64.0 } };
+        let paint = PaintOutput { viewports: vec![viewport], ..Default::default() };
+        let frame = |compositor: &mut EditorCompositor, state: &mut EditorState| {
+            compositor.render_frame_with_debugger(&[(2, &scene, 64, 64)], ViewportOverlayConfig::default(), state, &paint, &output.view, [128, 64])
+        };
+
+        state.arm_frame_debugger();
+        assert!(frame(&mut compositor, &mut state).is_none());
+        let fd = &state.tools.frame_dbg;
+        assert!(fd.frozen(2) && fd.preview.is_some() && !fd.preview_dirty);
+        let report = fd.session.as_ref().unwrap().shared_report().unwrap();
+        assert_eq!(report.target_viewport, FrameDebugTarget::GameView);
+        assert_eq!(report.passes[0].event_range, (0, 1));
+        assert_eq!(report.events[0].kind, me_render::frame_debugger::FrameEventKind::ClearPass);
+
+        compositor.scene_renderer.clear_custom_assets();
+        assert!(frame(&mut compositor, &mut state).is_some());
+        let fd = &state.tools.frame_dbg;
+        assert!(fd.status == Status::Disabled && fd.session.is_none() && fd.preview.is_none());
+        assert_eq!(fd.notice.as_deref(), Some("Render resources changed"));
+
+        state.arm_frame_debugger();
+        assert!(frame(&mut compositor, &mut state).is_none());
+        assert!(state.tools.frame_dbg.frozen(2));
     }
 
     #[test]
