@@ -26,6 +26,7 @@ mod narrow;
 mod focus_nav;
 mod modes;
 mod physics;
+mod rule_tile;
 mod tilemap;
 
 const DIMENSIONS: [u32; 2] = [1600, 900];
@@ -38,6 +39,17 @@ pub(crate) fn run_if_requested(args: &[String]) -> bool {
         assert!(args.iter().any(|arg| arg == "--nographics"), "--verify-canvas-focus requires --nographics");
         let output = args.get(index + 1).filter(|arg| !arg.starts_with("--")).expect("--verify-canvas-focus requires an output directory");
         focus_nav::verify(Path::new(output)).expect("Canvas focus verification");
+        return true;
+    }
+    if let Some(index) = args.iter().position(|arg| arg == "--verify-rule-tile") {
+        assert!(args.iter().any(|arg| arg == "--nographics"), "--verify-rule-tile requires --nographics");
+        let output = args.get(index + 1).filter(|arg| !arg.starts_with("--")).expect("--verify-rule-tile requires an output directory");
+        std::thread::scope(|scope| {
+            let run = std::thread::Builder::new().name("rule-tile-verification".into()).stack_size(8 * 1024 * 1024);
+            let job = run.spawn_scoped(scope, || rule_tile::verify(Path::new(output), args).unwrap_or_else(|err| panic!("RuleTile editor verification: {err}")))
+                .expect("spawn RuleTile editor verification");
+            if let Err(panic) = job.join() { std::panic::resume_unwind(panic); }
+        });
         return true;
     }
     if let Some(index) = args.iter().position(|arg| arg == "--verify-canvas-controls") {

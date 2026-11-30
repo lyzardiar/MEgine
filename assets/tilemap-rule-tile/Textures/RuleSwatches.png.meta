@@ -1,0 +1,17 @@
+(
+    schema_version: 2,
+    guid: ((154, 174, 13, 111, 13, 19, 72, 125, 159, 116, 13, 153, 196, 55, 1, 1)),
+    importer: Sprite,
+    sprite: (
+        pixels_per_unit: 8.0, filter_mode: Nearest, srgb: true,
+        mode: Multiple, next_slice_id: 7,
+        slices: [
+            (id: 1, name: "Default_Isolated", rect_px: (0, 0, 8, 8)),
+            (id: 2, name: "Top_Edge", rect_px: (8, 0, 8, 8)),
+            (id: 3, name: "Outer_Corner", rect_px: (16, 0, 8, 8)),
+            (id: 4, name: "Inner_Concave", rect_px: (24, 0, 8, 8)),
+            (id: 5, name: "Center_Full", rect_px: (32, 0, 8, 8)),
+            (id: 6, name: "Tie_Winner", rect_px: (40, 0, 8, 8)),
+        ],
+    ),
+)
