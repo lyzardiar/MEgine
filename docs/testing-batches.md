@@ -2937,3 +2937,9 @@ cmd.exe /d /c call "%QA%\candidate\scripts\run-editor.bat" --nographics --projec
 共享基线补测以基线 SHA 设置 `MENGINE_BUILD_ID`，在仓库根目录执行 `cargo build --locked -p me-editor --message-format=short`，退出 `0`。随后执行 `python tmp/docs-artifacts/task_363450f1-dc9bd3d/verify-ready.py`，复用原 QA 窗口探针及同一有效场景副本，从相同仓库外工作目录通过当前 BAT 启动。外层退出 `0`，回执为 `Ready`，工程、场景、角色及构建身份均匹配。Windows Session 1 的顶层窗口枚举为 `58 / 0 / 0`，Editor PID `78844`，隐藏窗口正向对照通过。Editor SHA-256 为 `d7ccfaa3bb2329b37d957defe3b6c2af5c47456fca8c0262571b59466768c60b`。完整命令、回执、构建日志及窗口数据见 `tmp/docs-artifacts/task_363450f1-dc9bd3d/` 下的 `run-results.json`、`bat-success startup receipt.ron`、`bat-success.stderr.log` 和 `prebuild.log`。
 
 固定候选验收与共享基线定向补测完成。本节沿用原启动脚本交付计数，验收范围内无新增待测项。
+
+## Canvas 内容自适应固定验收（`subtask_cd439ee6`）
+
+- 变更路径为 `assets/canvas-content-fit/`、`crates/me-editor/src/headless_canvas/`、`crates/me-player/src/canvas_events.rs`、`crates/me-player/src/main.rs` 与 `scripts/verify-canvas-content-fit.py`。
+- 合并场景持久化、文本测量、布局求解和 Inspector 后，在仓库根目录运行 `python scripts/verify-canvas-content-fit.py <me-editor> <me-player>`。Editor 逐项记录 F1～F11，Player 回放 F3～F6 和 F7～F10 的保存变体。脚本比较两端 F3、F5、F6 的 Game RGB 像素，并执行旧 Canvas、自动布局及双端遮罩输入定向回归。
+- 风险包括 1/2/4 行字形带、同帧滚动偏移 110→40/0 后的命中和裁剪、拉伸锚点 Bake 矩形、200 px 窄栏节点命中以及 Play/Stop 作者状态。日志、PNG 和汇总仅生成在 `tmp/docs-artifacts/testing-batches/canvas-content-fit/`。状态为待合并批次验收。

@@ -1,0 +1,7 @@
+[
+    Check((
+        id: "F9-world",
+        fit_issues: Some([]),
+        roots: [("FitRoot", (200, 80))],
+    )),
+]

@@ -1,0 +1,7 @@
+[
+    Check((
+        id: "F8-cycle",
+        fit_issues: Some([("Cycle_Child", "LayoutCycleDetected", 1)]),
+        sizes: [("Cycle_Parent", (100, 30)), ("Cycle_Child", (80, 30))],
+    )),
+]

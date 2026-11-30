@@ -1,0 +1,7 @@
+[
+    Check((
+        id: "F7-conflict",
+        fit_issues: Some([("StoryText", "LayoutAxisConflict", 1)]),
+        rects: [("StoryText", (30, 60, 260, 20))],
+    )),
+]

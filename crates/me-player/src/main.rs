@@ -13,7 +13,7 @@ mod tilemap_capture;
 
 use args::{Options, USAGE};
 use canvas::PlayerCanvas;
-use canvas_events::{CanvasEvent, load_event_script};
+use canvas_events::{CanvasEvent, ScriptStep, load_event_script};
 use me_app::{App, CorePlugin, Time};
 use me_base::{Quat, Vec3};
 use me_ecs::{LocalTransform, WorldTransform};
@@ -285,12 +285,12 @@ impl ApplicationHandler for PlayerWindowApp {
 }
 
 fn capture(app: &mut App, project: &Path, legacy: Option<&Path>, options: &Options) -> Result<(), String> {
-    let events = if let Some(script) = &options.event_script {
+    let frames = if let Some(script) = &options.event_script {
         load_event_script(script)?
     } else {
         options.clicks.iter().flat_map(|click| {
             let position = Some(click.to_array());
-            [CanvasEvent::left(position, true), CanvasEvent::left(position, false)]
+            [true, false].map(|pressed| vec![ScriptStep::Input(CanvasEvent::left(position, pressed))])
         }).collect()
     };
     let config = GpuDeviceConfig { disable_timestamp_query: options.no_gpu_timestamps, ..Default::default() };
@@ -300,12 +300,19 @@ fn capture(app: &mut App, project: &Path, legacy: Option<&Path>, options: &Optio
     let fixed_dt = app.world.resource::<Time>().fixed_dt;
     if options.frames == 0 { canvas.refresh(app); }
     for _ in 0..options.frames { canvas.tick(app, fixed_dt); }
-    for event in events {
-        if let CanvasEvent::Resize(width, height) = event {
-            let [old_width, old_height] = canvas.target_size();
-            println!("Canvas resize: {old_width}x{old_height} -> {width}x{height}");
+    for frame in frames {
+        for step in frame {
+            match step {
+                ScriptStep::Input(event) => {
+                    if let CanvasEvent::Resize(width, height) = event {
+                        let [old_width, old_height] = canvas.target_size();
+                        println!("Canvas resize: {old_width}x{old_height} -> {width}x{height}");
+                    }
+                    canvas.apply(app, event)?;
+                }
+                ScriptStep::Check(checkpoint) => checkpoint.verify(app, &canvas, &mut presentation, &gpu, options.capture.as_deref())?,
+            }
         }
-        canvas.apply(app, event)?;
         canvas.tick(app, fixed_dt);
     }
     let [width, height] = canvas.target_size();

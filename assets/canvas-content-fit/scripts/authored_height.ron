@@ -1,0 +1,7 @@
+[
+    Check((
+        id: "F10-authored",
+        rects: [("Viewport", (20, 50, 280, 160)), ("Content", (20, 50, 280, 300)), ("StoryText", (30, 60, 260, 40))],
+        scroll: Some(("Scroll_Root", 140, 0, 1)),
+    )),
+]

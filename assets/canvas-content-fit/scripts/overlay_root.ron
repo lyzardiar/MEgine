@@ -1,0 +1,7 @@
+[
+    Check((
+        id: "F9-overlay",
+        fit_issues: Some([("FitRoot", "UnsupportedCanvasRootFitter", 0), ("FitRoot", "UnsupportedCanvasRootFitter", 1)]),
+        roots: [("FitRoot", (320, 240))],
+    )),
+]
