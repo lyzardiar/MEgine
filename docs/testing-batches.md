@@ -3543,3 +3543,39 @@ python scripts/verify-canvas-platformer-sample.py
     2. **断点暂停期 `16 ms` 保活连续拖窗体感（`DESK-DBG-02`）**：脚本停在断点期间，用真实鼠标连续拖拽移动 Editor 窗口、连续拖拽缩放窗口边框跨越 `1600×900 ↔ 880×640` 及拖动分隔条至 `200 px` 窄栏，验证窗口标题栏无“未响应”闪烁且双行横幅平滑折行。
     3. **多显示器混合 DPI 跨屏保活（`DESK-DBG-03`）**：在断点暂停保活循环内将 Editor 窗口跨 `100% ↔ 150% / 200%` 显示器拖移触发 `ScaleFactorChanged`，验证交换链重配、非遮挡横幅几何与按钮点击命中无偏移。
   - **批次计数说明**：本条为已合入功能（`task_fd2cf63a`）的界面与会话走查回执，不单独增加功能测试批次计数（批次 12 保持 **2/3**）。
+
+## v2 批次 12 · Hub 与 CLI 的 Pixel 2D 和 Empty 模板（`task_415f1c9f`）
+
+本项为一个功能，批次 12 正式计数 **3/3**。固定候选 `ca2d348c2dd2657d972e0f08e5a136c908451d14`。合入共享契约 `229f992`、像素素材 `def3f4e`、原子脚手架 `6fd33f1`、Hub 向导 `5e73fe3` 与双端夹具 `c7dd7fd`。集成修正将旧 Hub 自检断言对齐到四卡布局，并补充首帧 HUD 边界和候选四程序指纹。
+
+变更位于 `crates/me-project/src/paths.rs`、`crates/me-cli/src/scaffold.rs`、`assets/pixel-2d-template/`、`crates/me-hub/src/`、`crates/me-editor/src/headless_project_save.rs`、`scripts/verify-native-hub-templates.py` 及各自入口、测试。Hub 与 CLI 共用 schema v1 的模板契约和同卷暂存、读回、独占发布流程，Hub 在匹配 Ready 后才写入最近打开时间。规格见 [模板工程契约](designs/native-hub-extra-templates.md) 与 [HUB-T01～T12](designs/native-hub-extra-templates-ue.md)。
+
+| 编号 | 固定候选实测 | 证据 |
+| --- | --- | --- |
+| HUB-T01 | Hub 从 Canvas 2D 与名称焦点开始，CLI 省略模板生成 Basic 3D。 | Hub 自检、后台报告 |
+| HUB-T02 | `1120×720` 和 `840×600` 等宽四卡、徽章色、简介、空态文案和子节点点击命中通过。 | Hub 自检 |
+| HUB-T03 | `680×560`、`640×480` 在模拟 100%／150% 下覆盖展开引擎、双行错误与按钮的可见性和命中。系统 DPI 为 144 时，真实客户区分别为 `1020×840` 与 `960×720`。 | Hub 自检、Windows 回执 |
+| HUB-T04 | Tab 正逆序、宽窄窗方向键、IME 组字状态、错误清除和忙态禁用通过。实际 Windows 输入队列在最小窗完成 `Ctrl+N`、Tab、方向键、文本与 Enter 创建 Pixel 2D。 | Hub 自检、Windows 回执 |
+| HUB-T05 | Hub 和 CLI 生成 Pixel 2D 各 13 文件。固定候选在 Player 两档分辨率各验 12 个颜色样本、整数像素块及固定 `[12,292) × [12,60)` HUD。720p 满幅 4×，768p 为 3×，黑边左右 32、上下 114 px。 | 后台报告、Hub 自检 |
+| HUB-T06 | Empty 精确 3 文件，单相机和空脚本入口。Player 两档首帧均为单色 `[33,41,51,255]`、`draws=0`。Editor 保存重开、CLI cook／build 通过，纹理、网格、三角形计数均为 0。 | 后台报告、Hub 自检 |
+| HUB-T07 | 旧向导创建和启动通过。Canvas 2D 12 实体，`(640,666)` 点击恰好回调一次并改变画面。Basic 3D 4 实体、`draws=2`。 | 后台报告、Hub 自检 |
+| HUB-T08 | 深层中文空格路径保留文件名，目标冲突红框和禁用通过。CLI／Hub 共 4 次空目录及有内容目录冲突均为 Exit 3，目录内容和 Catalog 原样保留。9 个工程的 25 个资产 GUID 无重复，源 GUID 无残留。 | 后台报告、Hub 自检、Rust 测试 |
+| HUB-T09 | 模拟旧 CLI 对两种新模板退出 2，Hub 映射 `UnsupportedTemplate`／Exit 4，保留草稿。两次被旧 CLI 拒绝的创建均无目标或 Catalog 残留，切回候选安装后可创建。忙态显示 `Creating project via me-cli…` 并阻止取消。 | 后台报告、Hub 自检、Rust 测试 |
+| HUB-T10 | 两例 `SceneLoadFailed` 均保留工程，恢复后重试收到 Ready。自检核对向导关闭、详情展开、`Retry Launch` 和匹配回执前后时间戳。四模板各有 Editor 和 Player 后台 Ready，PID、身份、工程根目录、场景均由 Hub 核验。 | 后台报告、Hub 自检 |
+| HUB-T11 | 清单和 Catalog 的未知 RON 单元枚举降级为 `PRJ`／`Existing project`，工程仍可用。字符串类型错误继续按清单规则处理。 | Hub 自检、Rust 测试 |
+| HUB-T12 | Hub 完整自检退出 0，旧 HP-01～HP-06 与模板断言通过，离屏生成 29 张验证图。Rust 定向 27 通过、0 失败，后台夹具 10 通过、0 失败。架构门禁、资产侧车检查和差异检查通过。 | `hub-ui-fixed.log`、`hp-results.txt`、`cargo-test-fixed.log`、后台报告 |
+
+Windows 原生补验使用同一候选。Pixel 2D 和 Empty 的 Editor／Player 共四次带窗口 Ready，实际窗口与回执 PID 匹配后再关闭。原生文件选择器已验证打开和取消。实体键鼠、拖边手势、选择器确认路径回填、跨屏 DPI、系统中文 IME 候选窗和人工视觉还原度留给 `task_b7963a8a`。生成进度和失败恢复本轮由后台与向导自检覆盖。
+
+复现命令如下。运行 Hub 自检前，由候选 Hub 执行 `engine describe`，把输出以 UTF-8 写入四个候选程序旁的 `me-engine.ron`。夹具需要 Pillow 与本机 Rust 编译器。
+
+```powershell
+cargo build --locked --offline -p me-cli -p me-hub -p me-editor -p me-player --message-format=short
+python scripts/verify-native-hub-templates.py --bin-dir target/debug
+target/debug/me-hub.exe --state-dir tmp/docs-artifacts/testing-batches/native-hub-extra-templates/ui-state ui-selfcheck --out-dir tmp/docs-artifacts/testing-batches/native-hub-extra-templates/hub-ui
+cargo test --locked --offline -q -p me-project -p me-cli -p me-hub
+python scripts/check-arch.py
+npm run check:asset-meta
+```
+
+复验证据保存在 `tmp/docs-artifacts/testing-batches/native-hub-extra-templates/`。`background-report.json` 含四程序 SHA-256、10 项判定和 13 份解析回执，`desktop.json` 含真实窄窗、文件选择器、键盘与四次窗口 Ready。批次计数达到门槛。本次记录覆盖 Hub 模板联调，批次其他功能沿用各自台账中已登记的专项验证结果及待测项。
