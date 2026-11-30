@@ -23,6 +23,10 @@ pub use canvas::{ButtonClickBinding, CanvasCameraBinding, CanvasRenderMode, Canv
 pub use canvas_layout::{ContentFitMode, ContentSizeFitter, GridConstraint, GridLayout, GridStartAxis, GridStartCorner, LayoutAlignment, LayoutGroupKind, LayoutPadding, LinearLayout, UiLayoutElement, UiLayoutGroup};
 pub use canvas_controls::{InputContentType, InputLineType, InputTextBinding, RectMask2D,
     ScrollMovementType, ScrollRect, SerializedScrollRect, SerializedUiInputField, UiInputField};
+pub use canvas_controls::{BoolValueBinding, DROPDOWN_MAX_OPTIONS, DropdownOption, FloatValueBinding, IntValueBinding,
+    SerializedUiDropdown, SerializedUiSlider, SerializedUiToggle, UiDropdown, UiSlider, UiToggle, UiToggleGroup,
+    normalize_dropdown_item_height, normalize_dropdown_max_visible_items, normalize_dropdown_value, normalize_state_color};
+pub use me_ui::slider_math::{SliderDirection, SliderValues, normalize_slider};
 pub use canvas_navigation::{CanvasEntityBinding, NavigationMode, RuntimeCanvasEntityBinding, SerializedUiNavigation, UiNavigation};
 pub use control_bindings::{CanvasBindingError, CanvasBindingSlot};
 pub use format::{

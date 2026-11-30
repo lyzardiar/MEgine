@@ -16,6 +16,7 @@ me-asset.workspace = true
 me-physics.workspace = true
 me-render.workspace = true
 me-script.workspace = true
+me-ui.workspace = true
 bevy_ecs.workspace = true
 rkyv.workspace = true
 ron.workspace = true

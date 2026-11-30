@@ -2,6 +2,8 @@
 
 use crate::{CanvasEntityBinding, RectTransform, RuntimeCanvasEntityBinding};
 use bevy_ecs::prelude::*;
+use me_base::AssetGuid;
+use me_ui::slider_math::{SliderDirection, SliderValues, normalize_slider};
 use rkyv::{Archive, Deserialize as RkyvDeserialize, Serialize as RkyvSerialize};
 use serde::{Deserialize, Serialize};
 
@@ -127,4 +129,320 @@ impl<B: Send + Sync + 'static> UiInputFieldData<B> {
             normal_color, focused_color, disabled_color, on_value_changed, on_submit,
         }
     }
+}
+
+#[derive(Clone, Debug, Default, Eq, PartialEq, Serialize, Deserialize, Archive, RkyvSerialize, RkyvDeserialize)]
+pub enum FloatValueBinding {
+    #[default]
+    None,
+    SyncText { target_name: String, prefix: String, decimals: u8 },
+    SetSpriteAlpha { target_name: String },
+    ScriptCallback { fn_name: String },
+}
+
+#[derive(Clone, Debug, Default, Eq, PartialEq, Serialize, Deserialize, Archive, RkyvSerialize, RkyvDeserialize)]
+pub enum BoolValueBinding {
+    #[default]
+    None,
+    SyncText { target_name: String, on_text: String, off_text: String },
+    SetEntityActive { target_name: String, invert: bool },
+    ScriptCallback { fn_name: String },
+}
+
+#[derive(Clone, Debug, Default, Eq, PartialEq, Serialize, Deserialize, Archive, RkyvSerialize, RkyvDeserialize)]
+pub enum IntValueBinding {
+    #[default]
+    None,
+    SyncText {
+        target_name: String,
+        prefix: String,
+        #[serde(default)]
+        use_option_text: bool,
+    },
+    ScriptCallback { fn_name: String },
+}
+
+pub fn normalize_state_color(color: [f32; 4], default: [f32; 4]) -> [f32; 4] {
+    std::array::from_fn(|i| if color[i].is_finite() { color[i] } else { default[i] }.clamp(0.0, 1.0))
+}
+
+#[derive(Component, Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize, Archive, RkyvSerialize, RkyvDeserialize)]
+#[serde(default)]
+pub struct UiToggleGroup {
+    pub enabled: bool,
+    pub allow_switch_off: bool,
+}
+
+impl Default for UiToggleGroup {
+    fn default() -> Self { Self { enabled: true, allow_switch_off: false } }
+}
+
+#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize, Archive, RkyvSerialize, RkyvDeserialize)]
+#[serde(default)]
+pub struct DropdownOption {
+    pub text: String,
+    pub sprite_guid: Option<AssetGuid>,
+    pub sprite_path: String,
+    pub sprite_slice_id: u32,
+    pub interactable: bool,
+}
+
+impl Default for DropdownOption {
+    fn default() -> Self {
+        Self { text: String::new(), sprite_guid: None, sprite_path: String::new(), sprite_slice_id: 0, interactable: true }
+    }
+}
+
+pub const DROPDOWN_MAX_OPTIONS: usize = 1024;
+
+pub fn normalize_dropdown_value(value: i32, option_count: usize) -> i32 {
+    let count = option_count.min(DROPDOWN_MAX_OPTIONS);
+    if count == 0 { -1 } else { value.clamp(0, count as i32 - 1) }
+}
+
+pub fn normalize_dropdown_max_visible_items(items: u32) -> u32 { items.clamp(1, 32) }
+
+pub fn normalize_dropdown_item_height(height: f32) -> f32 {
+    if height.is_finite() { height.max(16.0) } else { 32.0 }
+}
+
+pub type UiSlider = UiSliderData<RuntimeCanvasEntityBinding>;
+pub type SerializedUiSlider = UiSliderData<CanvasEntityBinding>;
+
+#[derive(Component, Clone, Debug, PartialEq, Serialize, Deserialize, Archive, RkyvSerialize, RkyvDeserialize)]
+#[require(RectTransform)]
+#[serde(default, bound(deserialize = "B: Deserialize<'de> + Default"))]
+pub struct UiSliderData<B: Send + Sync + 'static> {
+    pub interactable: bool,
+    pub direction: SliderDirection,
+    pub min_value: f32,
+    pub max_value: f32,
+    pub whole_numbers: bool,
+    pub value: f32,
+    pub step_size: f32,
+    pub fill_rect: B,
+    pub handle_rect: B,
+    pub target_graphic: B,
+    pub normal_color: [f32; 4],
+    pub hovered_color: [f32; 4],
+    pub pressed_color: [f32; 4],
+    pub focused_color: [f32; 4],
+    pub disabled_color: [f32; 4],
+    pub on_value_changed: FloatValueBinding,
+}
+
+impl<B: Default + Send + Sync + 'static> Default for UiSliderData<B> {
+    fn default() -> Self {
+        Self {
+            interactable: true,
+            direction: SliderDirection::default(),
+            min_value: 0.0,
+            max_value: 1.0,
+            whole_numbers: false,
+            value: 0.0,
+            step_size: 0.0,
+            fill_rect: B::default(),
+            handle_rect: B::default(),
+            target_graphic: B::default(),
+            normal_color: [1.0; 4],
+            hovered_color: [0.92, 0.95, 1.0, 1.0],
+            pressed_color: [0.76, 0.80, 0.88, 1.0],
+            focused_color: crate::canvas_navigation::default_focused_color(),
+            disabled_color: [0.55, 0.55, 0.58, 0.65],
+            on_value_changed: FloatValueBinding::None,
+        }
+    }
+}
+
+impl<B: Send + Sync + 'static> UiSliderData<B> {
+    pub fn effective_values(&self) -> SliderValues {
+        normalize_slider(self.min_value, self.max_value, self.whole_numbers, self.value, self.step_size)
+    }
+
+    pub fn normalize_values(&mut self) {
+        let values = self.effective_values();
+        // Keep finite authored bounds and the explicit auto-step marker.
+        self.min_value = finite_slider_bound(self.min_value, 0.0);
+        self.max_value = finite_slider_bound(self.max_value, 1.0);
+        self.step_size = if self.step_size.is_finite() && self.step_size > 0.0 { self.step_size } else { 0.0 };
+        self.value = values.effective_value;
+    }
+    pub(crate) fn map_bindings<T: Send + Sync + 'static>(self, mut map: impl FnMut(B) -> T) -> UiSliderData<T> {
+        UiSliderData {
+            interactable: self.interactable,
+            direction: self.direction,
+            min_value: self.min_value,
+            max_value: self.max_value,
+            whole_numbers: self.whole_numbers,
+            value: self.value,
+            step_size: self.step_size,
+            fill_rect: map(self.fill_rect),
+            handle_rect: map(self.handle_rect),
+            target_graphic: map(self.target_graphic),
+            normal_color: self.normal_color,
+            hovered_color: self.hovered_color,
+            pressed_color: self.pressed_color,
+            focused_color: self.focused_color,
+            disabled_color: self.disabled_color,
+            on_value_changed: self.on_value_changed,
+        }
+    }
+}
+
+impl<B: Copy + Send + Sync + 'static> UiSliderData<B> {
+    pub(crate) fn bindings(&self) -> [B; 3] {
+        [self.fill_rect, self.handle_rect, self.target_graphic]
+    }
+}
+
+pub type UiToggle = UiToggleData<RuntimeCanvasEntityBinding>;
+pub type SerializedUiToggle = UiToggleData<CanvasEntityBinding>;
+
+#[derive(Component, Clone, Debug, PartialEq, Serialize, Deserialize, Archive, RkyvSerialize, RkyvDeserialize)]
+#[require(RectTransform)]
+#[serde(default, bound(deserialize = "B: Deserialize<'de> + Default"))]
+pub struct UiToggleData<B: Send + Sync + 'static> {
+    pub interactable: bool,
+    pub is_on: bool,
+    pub group: B,
+    pub graphic: B,
+    pub target_graphic: B,
+    pub normal_color: [f32; 4],
+    pub hovered_color: [f32; 4],
+    pub pressed_color: [f32; 4],
+    pub focused_color: [f32; 4],
+    pub disabled_color: [f32; 4],
+    pub on_value_changed: BoolValueBinding,
+}
+
+impl<B: Default + Send + Sync + 'static> Default for UiToggleData<B> {
+    fn default() -> Self {
+        Self {
+            interactable: true,
+            is_on: false,
+            group: B::default(),
+            graphic: B::default(),
+            target_graphic: B::default(),
+            normal_color: [1.0; 4],
+            hovered_color: [0.92, 0.95, 1.0, 1.0],
+            pressed_color: [0.76, 0.80, 0.88, 1.0],
+            focused_color: crate::canvas_navigation::default_focused_color(),
+            disabled_color: [0.55, 0.55, 0.58, 0.65],
+            on_value_changed: BoolValueBinding::None,
+        }
+    }
+}
+
+impl<B: Send + Sync + 'static> UiToggleData<B> {
+    pub(crate) fn map_bindings<T: Send + Sync + 'static>(self, mut map: impl FnMut(B) -> T) -> UiToggleData<T> {
+        UiToggleData {
+            interactable: self.interactable,
+            is_on: self.is_on,
+            group: map(self.group),
+            graphic: map(self.graphic),
+            target_graphic: map(self.target_graphic),
+            normal_color: self.normal_color,
+            hovered_color: self.hovered_color,
+            pressed_color: self.pressed_color,
+            focused_color: self.focused_color,
+            disabled_color: self.disabled_color,
+            on_value_changed: self.on_value_changed,
+        }
+    }
+}
+
+impl<B: Copy + Send + Sync + 'static> UiToggleData<B> {
+    pub(crate) fn bindings(&self) -> [B; 3] {
+        [self.group, self.graphic, self.target_graphic]
+    }
+}
+
+pub type UiDropdown = UiDropdownData<RuntimeCanvasEntityBinding>;
+pub type SerializedUiDropdown = UiDropdownData<CanvasEntityBinding>;
+
+#[derive(Component, Clone, Debug, PartialEq, Serialize, Deserialize, Archive, RkyvSerialize, RkyvDeserialize)]
+#[require(RectTransform)]
+#[serde(default, bound(deserialize = "B: Deserialize<'de> + Default"))]
+pub struct UiDropdownData<B: Send + Sync + 'static> {
+    pub interactable: bool,
+    pub options: Vec<DropdownOption>,
+    pub value: i32,
+    pub placeholder_text: String,
+    pub max_visible_items: u32,
+    pub item_height: f32,
+    pub caption_text: B,
+    pub caption_image: B,
+    pub target_graphic: B,
+    pub normal_color: [f32; 4],
+    pub hovered_color: [f32; 4],
+    pub pressed_color: [f32; 4],
+    pub focused_color: [f32; 4],
+    pub disabled_color: [f32; 4],
+    pub on_value_changed: IntValueBinding,
+}
+
+impl<B: Default + Send + Sync + 'static> Default for UiDropdownData<B> {
+    fn default() -> Self {
+        Self {
+            interactable: true,
+            options: Vec::new(),
+            value: 0,
+            placeholder_text: "Select...".into(),
+            max_visible_items: 6,
+            item_height: 32.0,
+            caption_text: B::default(),
+            caption_image: B::default(),
+            target_graphic: B::default(),
+            normal_color: [1.0; 4],
+            hovered_color: [0.92, 0.95, 1.0, 1.0],
+            pressed_color: [0.76, 0.80, 0.88, 1.0],
+            focused_color: crate::canvas_navigation::default_focused_color(),
+            disabled_color: [0.55, 0.55, 0.58, 0.65],
+            on_value_changed: IntValueBinding::None,
+        }
+    }
+}
+
+impl<B: Send + Sync + 'static> UiDropdownData<B> {
+    pub fn effective_value(&self) -> i32 { normalize_dropdown_value(self.value, self.options.len()) }
+
+    pub fn effective_max_visible_items(&self) -> u32 { normalize_dropdown_max_visible_items(self.max_visible_items) }
+
+    pub fn effective_item_height(&self) -> f32 { normalize_dropdown_item_height(self.item_height) }
+
+    pub fn normalize_values(&mut self) {
+        self.options.truncate(DROPDOWN_MAX_OPTIONS);
+        self.value = self.effective_value();
+        self.max_visible_items = self.effective_max_visible_items();
+        self.item_height = self.effective_item_height();
+    }
+    pub(crate) fn map_bindings<T: Send + Sync + 'static>(self, mut map: impl FnMut(B) -> T) -> UiDropdownData<T> {
+        UiDropdownData {
+            interactable: self.interactable,
+            options: self.options,
+            value: self.value,
+            placeholder_text: self.placeholder_text,
+            max_visible_items: self.max_visible_items,
+            item_height: self.item_height,
+            caption_text: map(self.caption_text),
+            caption_image: map(self.caption_image),
+            target_graphic: map(self.target_graphic),
+            normal_color: self.normal_color,
+            hovered_color: self.hovered_color,
+            pressed_color: self.pressed_color,
+            focused_color: self.focused_color,
+            disabled_color: self.disabled_color,
+            on_value_changed: self.on_value_changed,
+        }
+    }
+}
+
+impl<B: Copy + Send + Sync + 'static> UiDropdownData<B> {
+    pub(crate) fn bindings(&self) -> [B; 3] {
+        [self.caption_text, self.caption_image, self.target_graphic]
+    }
+}
+
+fn finite_slider_bound(value: f32, fallback: f32) -> f32 {
+    if !value.is_finite() { fallback } else if value == 0.0 { 0.0 } else { value }
 }
