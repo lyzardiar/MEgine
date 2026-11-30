@@ -1,5 +1,6 @@
 //! Extract ECS sprites and build painter-ordered world-space quads.
 
+use crate::sprite_skin::{ExtractedSpriteSkin2D, SpriteRigAssets2D, SpriteSkin2D, SpriteSkinPose2D};
 use crate::lighting_frame_2d::{LitQuadRange, quad_visible};
 use crate::{LightMode2D, QuadChannel2D, QuadVisualOverrides2D, sorting_layer_rank};
 use me_asset::SpriteFilterMode;
@@ -77,6 +78,7 @@ pub struct ExtractedSprite {
     pub color: [f32; 4],
     pub flip_x: bool,
     pub flip_y: bool,
+    pub skin: Option<ExtractedSpriteSkin2D>,
 }
 
 /// Ranks the authored layer and rounds world Z to 1/10,000 units.
@@ -84,11 +86,11 @@ pub fn world_sort_key(layer: &str, order_in_layer: i32, z: f32, entity: Entity, 
     (sorting_layer_rank(layer), order_in_layer, (z * 10_000.0).round() as i32, order.map_or(entity.index_u32(), |index| index.0))
 }
 
-pub(crate) type SpriteQuery<'w, 's> = Query<'w, 's, (Entity, &'static SpriteRenderer, &'static WorldTransform, Option<&'static HierarchyOrder>)>;
+pub(crate) type SpriteQuery<'w, 's> = Query<'w, 's, (Entity, &'static SpriteRenderer, &'static WorldTransform, Option<&'static HierarchyOrder>, Option<&'static SpriteSkin2D>, Option<&'static SpriteSkinPose2D>)>;
 
-pub(crate) fn extract_sprites(out: &mut Vec<ExtractedSprite>, sprites: &SpriteQuery, hierarchy: &SceneHierarchy, visuals: Option<&QuadVisualOverrides2D>) {
+pub(crate) fn extract_sprites(out: &mut Vec<ExtractedSprite>, sprites: &SpriteQuery, hierarchy: &SceneHierarchy, visuals: Option<&QuadVisualOverrides2D>, rigs: Option<&SpriteRigAssets2D>) {
     out.clear();
-    for (entity, sprite, transform, order) in sprites {
+    for (entity, sprite, transform, order, skin, pose) in sprites {
         if !sprite.enabled || !hierarchy.is_active(entity) { continue; }
         let model = transform.to_mat4();
         if !model.is_finite() { continue; }
@@ -99,9 +101,11 @@ pub(crate) fn extract_sprites(out: &mut Vec<ExtractedSprite>, sprites: &SpriteQu
             |frame| (frame.guid, frame.path.clone(), frame.slice_id),
         );
         let color = visuals.map_or(sprite.color, |visuals| visuals.tint(entity, QuadChannel2D::Sprite, sprite.color));
+        let skin = skin.filter(|binding| binding.enabled).and_then(|binding| rigs?.resolve(binding).ok())
+            .map(|rig| ExtractedSpriteSkin2D { rig: rig.clone(), pose: pose.cloned().unwrap_or_default() });
         out.push(ExtractedSprite { entity, sort_key, sprite_guid, sprite_path, sprite_slice_id,
             draw_mode: sprite.draw_mode, size: sprite.size, missing_texture: missing.is_some(), light_mode: sprite.light_mode,
-            model, color, flip_x: sprite.flip_x, flip_y: sprite.flip_y });
+            model, color, flip_x: sprite.flip_x, flip_y: sprite.flip_y, skin });
     }
     out.sort_unstable_by_key(|sprite| World2dOrder::new(sprite.sort_key, sprite.entity, World2dDrawKind::Sprite));
 }
@@ -206,8 +210,7 @@ pub(crate) fn append_extracted_sprites(sprites: &[ExtractedSprite], textures: &H
             ranges.push(LitQuadRange { rank: sprite.sort_key.0, quads: start..quads.len() });
         }
         if capture_sources {
-            let source = OrderedQuadSource { entity_bits: sprite.entity.to_bits(), sprite_guid: sprite.sprite_guid,
-                sprite_slice_id: sprite.sprite_slice_id, sprite_sort_key: Some(sprite.sort_key) };
+            let source = sprite.debug_source();
             for quad in &mut quads[start..] { *quad = quad.with_debug_source(source); }
         }
         if tracing::enabled!(tracing::Level::TRACE) && quads.len() > start {
@@ -218,7 +221,12 @@ pub(crate) fn append_extracted_sprites(sprites: &[ExtractedSprite], textures: &H
 }
 
 impl ExtractedSprite {
-    fn texture(&self, textures: &HashMap<(AssetGuid, u32), SpriteTexture>) -> Option<SpriteTexture> {
+    pub(crate) fn debug_source(&self) -> OrderedQuadSource {
+        OrderedQuadSource { entity_bits: self.entity.to_bits(), sprite_guid: self.sprite_guid,
+            sprite_slice_id: self.sprite_slice_id, sprite_sort_key: Some(self.sort_key) }
+    }
+
+    pub(crate) fn texture(&self, textures: &HashMap<(AssetGuid, u32), SpriteTexture>) -> Option<SpriteTexture> {
         let guid = self.sprite_guid.filter(|_| !self.missing_texture)?;
         textures.get(&(guid, self.sprite_slice_id)).copied()
     }

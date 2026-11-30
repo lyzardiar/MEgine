@@ -28,7 +28,7 @@ pub use graph::{
     RenderPassContext, ResourceDesc, TransientTexturePool,
 };
 pub use ordered_quad::{needs_srgb_encoding, OrderedPassTrace, OrderedPrimitive, OrderedPrimitivePass, OrderedQuad, OrderedQuadBuffer, OrderedQuadDraw, OrderedQuadPass, OrderedQuadRenderer, OrderedQuadSpace, OrderedQuadStats, OrderedQuadStreamPass, QuadBlend, QuadFilter};
-pub use projected_quad::{OrientedClip, ProjectedQuad};
+pub use projected_quad::{OrientedClip, ProjectedQuad, ProjectedTriangle};
 pub use quad_batch::{QuadBatchRenderer, QuadInstance};
 pub use resources::{
     BindlessTextureTable, MegaBuffer, MeshAllocation, OffscreenCaptureTarget, StagingRing,
