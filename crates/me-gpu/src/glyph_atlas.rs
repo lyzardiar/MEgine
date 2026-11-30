@@ -17,7 +17,8 @@ pub struct GlyphRegion {
 pub struct GlyphAtlas {
     width: u32,
     height: u32,
-    allocator: BucketedAtlasAllocator,
+    // Frozen glyph atlases are sampled by the same draw path and cannot allocate regions.
+    allocator: Option<BucketedAtlasAllocator>,
     pub texture: wgpu::Texture,
     pub view: wgpu::TextureView,
 }
@@ -36,17 +37,38 @@ impl GlyphAtlas {
             sample_count: 1,
             dimension: wgpu::TextureDimension::D2,
             format: wgpu::TextureFormat::Rgba8Unorm,
-            usage: wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST,
+            usage: wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST | wgpu::TextureUsages::COPY_SRC,
             view_formats: &[],
         });
         let view = texture.create_view(&wgpu::TextureViewDescriptor::default());
         Self {
             width: size,
             height: size,
-            allocator: BucketedAtlasAllocator::new(size2(size as i32, size as i32)),
+            allocator: Some(BucketedAtlasAllocator::new(size2(size as i32, size as i32))),
             texture,
             view,
         }
+    }
+
+    /// Freeze the current texels for replay with the same UVs. Frozen atlases reject uploads.
+    pub fn snapshot(&self, gpu: &GpuDevice) -> Self {
+        let size = self.texture.size();
+        let texture = gpu.device.create_texture(&wgpu::TextureDescriptor {
+            label: Some("me-gpu-frozen-glyph-atlas"),
+            size,
+            mip_level_count: 1,
+            sample_count: 1,
+            dimension: wgpu::TextureDimension::D2,
+            format: self.texture.format(),
+            usage: self.texture.usage(),
+            view_formats: &[],
+        });
+        let mut encoder = gpu.device.create_command_encoder(&wgpu::CommandEncoderDescriptor { label: Some("me-gpu-freeze-glyphs") });
+        encoder.copy_texture_to_texture(self.texture.as_image_copy(), texture.as_image_copy(), size);
+        // Flush existing glyph uploads ahead of the copy and order future live uploads after it.
+        gpu.queue.submit(Some(encoder.finish()));
+        let view = texture.create_view(&wgpu::TextureViewDescriptor::default());
+        Self { width: self.width, height: self.height, allocator: None, texture, view }
     }
 
     pub fn allocate_and_upload(
@@ -59,7 +81,7 @@ impl GlyphAtlas {
         if w == 0 || h == 0 {
             return None;
         }
-        let alloc = self.allocator.allocate(size2((w + 2) as i32, (h + 2) as i32))?;
+        let alloc = self.allocator.as_mut()?.allocate(size2((w + 2) as i32, (h + 2) as i32))?;
         let x = alloc.rectangle.min.x as u32 + 1;
         let y = alloc.rectangle.min.y as u32 + 1;
         gpu.queue.write_texture(
@@ -94,6 +116,8 @@ impl GlyphAtlas {
     }
 
     pub fn clear(&mut self) {
-        self.allocator.clear();
+        if let Some(allocator) = &mut self.allocator {
+            allocator.clear();
+        }
     }
 }
