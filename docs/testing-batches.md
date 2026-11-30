@@ -2561,3 +2561,9 @@ GPU可见集选取Amazonia两个原始sheep节点，2实例／1pose／2绘制对
 - 构图调整将蝠鲼移至 `(-12.5, 17.8, -15.7)`，让轮廓从岩拱西肩上方露出。水面顶棚在可漫游海床外继续延伸，遮住出生取景里的水面网格边缘。
 
 证据位于 `tmp/docs-artifacts/abyssal-garden/`，包括 `00-spawn.png` 至 `03-purple-cave.png` 及同名日志、`editor-open-scene-button.png`、`editor-spawn.png`、`editor-roam-{arch,cave}.png`、`editor-live-stdout.log`、`build.log` 和 `check-validation.log`。后续同类任务合批覆盖低档或软件适配器的透明层和纹理降采样。当前仅验证 Windows 硬件路径。
+
+## Light2D 固定夹具与 Player 像素验收（`task_e6505ca2 / subtask_1734d25e`）
+
+- 变更位于 `assets/lighting-2d-mvp/` 和 `scripts/verify-lighting-2d.py`。三组配对资产为 32×16 RGBA 原图、两张切片的 LightingMvp 图集和场景版本 6 的 Main。归入父任务计数。
+- 联合候选按[夹具运行说明](../assets/lighting-2d-mvp/README.md)构建 Editor、Player 和 CLI 的同一 Release，再运行专项脚本。验收覆盖 Editor 正式导出六变体、320×180 十点取样、源图与图集实际绑定、1280×720 的 4 倍块、1024×768 的 3 倍世界与黑边 HUD，以及批次 6 的旧 Canvas、图集／像素相机和 3D 同机 RGBA 对照。
+- 专项结果、命令、候选与 EXE 摘要、退出码和像素差异见 `tmp/docs-artifacts/testing-batches/lighting-2d/<run>/verification.json`。主线合入后以联合候选复验；场景版本合并、Frame Debugger、Tilemap 阴影接缝和原生窗口走查由父任务跟踪。
