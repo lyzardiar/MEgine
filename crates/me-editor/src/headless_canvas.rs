@@ -19,6 +19,7 @@ use std::sync::Arc;
 use winit::event::{ElementState, MouseButton};
 
 mod atlas;
+mod auto_layout;
 mod narrow;
 mod modes;
 mod physics;
@@ -29,6 +30,12 @@ const TEXT: &str = "Status_CounterText";
 const CRATE: &str = "Sprite_Crate";
 
 pub(crate) fn run_if_requested(args: &[String]) -> bool {
+    if let Some(index) = args.iter().position(|arg| arg == "--verify-canvas-auto-layout") {
+        assert!(args.iter().any(|arg| arg == "--nographics"), "--verify-canvas-auto-layout requires --nographics");
+        let output = args.get(index + 1).filter(|arg| !arg.starts_with("--")).expect("--verify-canvas-auto-layout requires an output directory");
+        auto_layout::verify(Path::new(output)).unwrap_or_else(|err| panic!("Canvas auto layout: {err}"));
+        return true;
+    }
     if let Some(index) = args.iter().position(|arg| arg == "--verify-physics-2d") {
         assert!(args.iter().any(|arg| arg == "--nographics"), "--verify-physics-2d requires --nographics");
         let output = args.get(index + 1).filter(|arg| !arg.starts_with("--")).expect("--verify-physics-2d requires an output directory");
