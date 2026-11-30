@@ -103,14 +103,20 @@ fn sprite_recovery_atlas_draft_validation_and_leave() {
     }
 
     command(&mut state, &mut app, "SpriteAtlasRevertBtn");
-    command(&mut state, &mut app, "SpriteAtlasRemove_0");
-    assert!(crate::sprite_atlas_ui::add_entry(&mut state, project.entry(&image, &sprite, 77)));
-    command(&mut state, &mut app, "SpriteAtlasPackBtn");
+    assert!(!crate::sprite_atlas_ui::add_entry(&mut state, project.entry(&image, &sprite, 77)));
     assert!(has_text(&atlas_tree(&state, &atlas), "missing slice ID 77"));
-    command(&mut state, &mut app, "SpriteAtlasRevertBtn");
-    assert!(crate::sprite_atlas_ui::add_entry(&mut state, SpriteAtlasEntry::Folder { path: "assets/missing".into() }));
-    command(&mut state, &mut app, "SpriteAtlasApplyBtn");
+    assert!(!crate::sprite_atlas_ui::add_entry(&mut state, SpriteAtlasEntry::Folder { path: "assets/missing".into() }));
     assert!(has_text(&atlas_tree(&state, &atlas), "assets/missing"));
+    assert!(!state.sprite_atlas.as_ref().unwrap().dirty());
+
+    let mut changed = sprite.clone();
+    changed.sprite.mode = SpriteMode::Single;
+    changed.sprite.slices.clear();
+    changed.write(&image).unwrap();
+    command(&mut state, &mut app, "SpriteAtlasPackBtn");
+    assert!(!state.sprite_atlas.as_ref().unwrap().packing());
+    assert!(has_text(&atlas_tree(&state, &atlas), "missing slice ID 1"));
+    sprite.write(&image).unwrap();
 
     command(&mut state, &mut app, "SpriteAtlasRevertBtn");
     let (conflict, _) = project.atlas("conflict", vec![member]);
