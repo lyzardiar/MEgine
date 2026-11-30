@@ -1,0 +1,37 @@
+// Step 0 is the initial frame. Each numbered line is one logical step.
+// Each event on that line still gets a production input frame.
+[
+    Press(172.5, 87.0), Release(172.5, 87.0), // step 1
+    Press(172.5, 87.0), Move(257.25, 87.0), Release(257.25, 87.0), // step 2
+    Key(ArrowRight), // step 3
+    GamepadStick(0.85, 0.0), GamepadStick(0.0, 0.0), // step 4
+    GamepadButton(DPadRight, true), GamepadButton(DPadRight, false), // step 5
+    Key(ArrowRight), // step 6
+    Key(ArrowDown), // step 7
+    Press(90.0, 147.0), Move(262.5, 147.0), Release(262.5, 147.0), Key(ArrowRight), // step 8
+    Press(327.0, 112.5), Release(327.0, 112.5), // step 9
+    Key(ArrowDown), // step 10
+    Key(ArrowDown), // step 11
+    Press(112.5, 333.0), Release(112.5, 333.0), // step 12
+    Press(112.5, 333.0), Release(112.5, 333.0), // step 13
+    Press(112.5, 384.0), Release(112.5, 384.0), // step 14
+    KeyDown(Space), // step 15
+    KeyRepeat(Space), StepMs(500), KeyRepeat(Space), KeyUp(Space), // step 16
+    Press(547.5, 93.0), Release(547.5, 93.0), // step 17
+    Press(547.5, 171.0), Release(547.5, 171.0), // step 18
+    Press(547.5, 195.0), Release(547.5, 195.0), // step 19
+    Press(547.5, 93.0), Release(547.5, 93.0), // step 20
+    Key(ArrowUp), // step 21
+    Press(682.5, 165.0), Release(682.5, 165.0), // step 22
+    Press(682.5, 165.0), Release(682.5, 165.0), // step 23
+    Press(157.5, 471.0), Release(157.5, 471.0), Press(351.0, 495.0), Release(351.0, 495.0), // step 24
+    Press(157.5, 435.0), Release(157.5, 435.0), Key(Enter), // step 25
+    Key(Tab), // step 26
+    GamepadButton(South, true), GamepadButton(South, false), // step 27
+    Wheel(547.5, 429.0, 0.0, -10.0), // step 28
+    Wheel(547.5, 429.0, 0.0, 10.0), // step 29
+    GamepadButton(East, true), GamepadButton(East, false), // step 30
+    Key(Enter), Key(ArrowDown), Key(ArrowDown), Key(ArrowDown), // step 31
+    Key(ArrowDown), Key(ArrowDown), Key(ArrowDown), Key(ArrowDown), // step 32
+    GamepadButton(South, true), GamepadButton(South, false), // step 33
+]
