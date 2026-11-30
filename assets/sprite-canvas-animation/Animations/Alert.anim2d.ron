@@ -1,0 +1,9 @@
+(
+    version: 1,
+    name: "Alert", ticks_per_second: 60, duration_ticks: 60, wrap_mode: Once,
+    tracks: [
+        (slot: 1, kind: SpriteFrame(keys: [
+            (tick: 0, value: (sprite_guid: ((228, 58, 152, 165, 158, 204, 80, 226, 176, 227, 192, 92, 114, 239, 39, 242)), sprite_path: "assets/sprite-canvas-animation/Textures/AnimationFrames.png", sprite_slice_id: 19)),
+        ])),
+    ],
+)

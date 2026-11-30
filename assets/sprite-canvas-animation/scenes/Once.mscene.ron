@@ -1,0 +1,45 @@
+(
+    schema_version: 6, name: "Once", entities: [
+        (
+            stable_id: 1, name: "Camera", tag: "", parent_id: None, sibling_index: 1, active: true,
+            translation: (0.0, 0.0, 10.0), rotation: (0.0, 0.0, 0.0, 1.0), scale: (1.0, 1.0, 1.0),
+            camera: Some((projection: Orthographic, orthographic_size: 4.5, clear_flags: SolidColor,
+                fov_y_degrees: 60.0, near: 0.1, far: 100.0, clear_color: (0.0, 0.0, 0.0, 1.0), active: true, pixel_perfect_2d: None)),
+        ),
+        (
+            stable_id: 2, name: "Animation", tag: "", parent_id: None, sibling_index: 2, active: true,
+            translation: (0.0, 0.0, 0.0), rotation: (0.0, 0.0, 0.0, 1.0), scale: (1.0, 1.0, 1.0),
+            animation_player_2d: Some((
+                driver: Timeline((guid: ((230, 70, 75, 141, 87, 95, 92, 74, 189, 189, 77, 115, 137, 90, 63, 211)), path: "assets/sprite-canvas-animation/Animations/Once.anim2d.ron")),
+                enabled: true, play_on_awake: true, speed: 1.0,
+                bindings: [(slot: 1, target: Entity(3)), (slot: 2, target: Entity(11))],
+            )),
+        ),
+        (
+            stable_id: 3, name: "Sprite", tag: "", parent_id: None, sibling_index: 4, active: true,
+            translation: (-3.0, 1.0, 0.0), rotation: (0.0, 0.0, 0.0, 1.0), scale: (1.0, 1.0, 1.0),
+            sprite: Some((sprite_guid: Some(((228, 58, 152, 165, 158, 204, 80, 226, 176, 227, 192, 92, 114, 239, 39, 242))), sprite_path: "assets/sprite-canvas-animation/Textures/AnimationFrames.png",
+                sprite_slice_id: 3, draw_mode: Simple, color: (1.0, 1.0, 1.0, 1.0))),
+        ),
+        (
+            stable_id: 10, name: "Overlay", tag: "", parent_id: None, sibling_index: 5, active: true,
+            translation: (0.0, 0.0, 0.0), rotation: (0.0, 0.0, 0.0, 1.0), scale: (1.0, 1.0, 1.0),
+            rect_transform: Some((anchor_min: (0.0, 0.0), anchor_max: (1.0, 1.0), size_delta: (0.0, 0.0))),
+            ui_canvas: Some((render_mode: ScreenSpaceOverlay, scale_mode: ConstantPixelSize, scale_factor: 1.0)),
+        ),
+        (
+            stable_id: 11, name: "Panel", tag: "", parent_id: Some(10), sibling_index: 1, active: true,
+            translation: (0.0, 0.0, 0.0), rotation: (0.0, 0.0, 0.0, 1.0), scale: (1.0, 1.0, 1.0),
+            rect_transform: Some((anchor_min: (0.5, 0.5), anchor_max: (0.5, 0.5), pivot: (0.5, 0.5), anchored_position: (0.0, 0.0), size_delta: (32.0, 24.0))),
+            ui_image: Some((color: (1.0, 1.0, 1.0, 1.0), raycast_target: true)),
+            ui_button: Some((normal_color: (1.0, 1.0, 1.0, 1.0), hovered_color: (1.0, 1.0, 1.0, 1.0), pressed_color: (1.0, 1.0, 1.0, 1.0),
+                on_click: ToggleEntityActive(target_name: "ClickMarker"))),
+        ),
+        (
+            stable_id: 12, name: "ClickMarker", tag: "", parent_id: Some(10), sibling_index: 2, active: false,
+            translation: (0.0, 0.0, 0.0), rotation: (0.0, 0.0, 0.0, 1.0), scale: (1.0, 1.0, 1.0),
+            rect_transform: Some((anchor_min: (0.0, 1.0), anchor_max: (0.0, 1.0), pivot: (0.0, 1.0), anchored_position: (16.0, -12.0), size_delta: (12.0, 12.0))),
+            ui_image: Some((color: (0.0, 1.0, 0.0, 1.0), raycast_target: false)),
+        ),
+    ],
+)

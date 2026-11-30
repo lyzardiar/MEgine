@@ -1,0 +1,16 @@
+(
+    controller_name: "Animation",
+    entry_pos: (12.0, 96.0), any_state_pos: (12.0, 224.0), exit_pos: (568.0, 224.0),
+    default_state: "Idle",
+    states: [
+        (name: "Idle", motion: "", motion_2d: Some((guid: ((245, 154, 62, 110, 244, 196, 95, 118, 132, 71, 68, 135, 25, 194, 162, 233)), path: "assets/sprite-canvas-animation/Animations/Loop.anim2d.ron")), speed: 1.0,
+            duration: 1.0, looping: true, position: (158.0, 92.0), bob_amp: 0.0, spin_deg: 0.0),
+        (name: "Alert", motion: "", motion_2d: Some((guid: ((169, 48, 35, 168, 221, 132, 82, 74, 175, 80, 141, 217, 172, 17, 111, 206)), path: "assets/sprite-canvas-animation/Animations/Alert.anim2d.ron")), speed: 1.0,
+            duration: 1.0, looping: false, position: (364.0, 92.0), bob_amp: 0.0, spin_deg: 0.0),
+    ],
+    transitions: [
+        (from_state: "Idle", to_state: "Alert", duration: 0.25, has_exit_time: true, exit_time: 0.5, condition: None),
+    ],
+    parameters: [],
+    current_state: "Idle", state_time: 0.0, normalized_time: 0.0, active_transition: None,
+)

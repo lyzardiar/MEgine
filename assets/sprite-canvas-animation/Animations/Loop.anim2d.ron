@@ -1,0 +1,16 @@
+(
+    version: 1,
+    name: "Loop", ticks_per_second: 60, duration_ticks: 60, wrap_mode: Loop,
+    tracks: [
+        (slot: 1, kind: SpriteFrame(keys: [
+            (tick: 0, value: (sprite_guid: ((228, 58, 152, 165, 158, 204, 80, 226, 176, 227, 192, 92, 114, 239, 39, 242)), sprite_path: "assets/sprite-canvas-animation/Textures/AnimationFrames.png", sprite_slice_id: 3)),
+            (tick: 15, value: (sprite_guid: ((228, 58, 152, 165, 158, 204, 80, 226, 176, 227, 192, 92, 114, 239, 39, 242)), sprite_path: "assets/sprite-canvas-animation/Textures/AnimationFrames.png", sprite_slice_id: 7)),
+            (tick: 30, value: (sprite_guid: ((228, 58, 152, 165, 158, 204, 80, 226, 176, 227, 192, 92, 114, 239, 39, 242)), sprite_path: "assets/sprite-canvas-animation/Textures/AnimationFrames.png", sprite_slice_id: 11)),
+            (tick: 45, value: (sprite_guid: ((228, 58, 152, 165, 158, 204, 80, 226, 176, 227, 192, 92, 114, 239, 39, 242)), sprite_path: "assets/sprite-canvas-animation/Textures/AnimationFrames.png", sprite_slice_id: 19)),
+            (tick: 60, value: (sprite_guid: ((228, 58, 152, 165, 158, 204, 80, 226, 176, 227, 192, 92, 114, 239, 39, 242)), sprite_path: "assets/sprite-canvas-animation/Textures/AnimationFrames.png", sprite_slice_id: 23)),
+        ])),
+        (slot: 2, kind: ImageRgb(interpolation: Linear, keys: [(tick: 0, value: (1.0, 0.0, 0.0)), (tick: 30, value: (0.0, 1.0, 0.0)), (tick: 60, value: (0.0, 0.0, 1.0))])),
+        (slot: 2, kind: ImageOpacity(interpolation: Linear, keys: [(tick: 0, value: 0.25), (tick: 30, value: 0.75), (tick: 60, value: 0.25)])),
+        (slot: 2, kind: AnchoredPosition(interpolation: Linear, keys: [(tick: 0, value: (0.0, 0.0)), (tick: 60, value: (120.0, 60.0))])),
+    ],
+)
