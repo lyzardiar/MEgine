@@ -97,7 +97,7 @@ impl From<EntityV3> for EntityRecord {
             rotation: entity.rotation, scale: entity.scale, mesh: entity.mesh.map(Into::into), camera: entity.camera.map(Into::into), dir_light: entity.dir_light.map(Into::into),
             point_light: entity.point_light.map(Into::into), sprite: entity.sprite.map(Into::into), rect_transform: entity.rect_transform.map(Into::into), ui_canvas: entity.ui_canvas.map(Into::into),
             canvas_scaler: entity.canvas_scaler.map(Into::into), ui_image: entity.ui_image.map(Into::into), ui_text: entity.ui_text.map(Into::into), ui_button: entity.ui_button.map(Into::into),
-            rigid_body_2d: None, collider_2d: None, tilemap_collider_2d: None, animation_player_2d: None,
+            rigid_body_2d: None, collider_2d: None, tilemap_collider_2d: None, animation_player_2d: None, layout_group: None, layout_element: None,
         }
     }
 }

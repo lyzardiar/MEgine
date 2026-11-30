@@ -85,6 +85,35 @@ fn current_ron_and_binary_keep_authored_physics_and_scene_sidecar() {
     std::fs::remove_dir(scratch).unwrap();
 }
 
+#[test]
+fn frozen_v6_archive_keeps_authored_physics_canvas_and_absent_layout() {
+    let fixtures = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures");
+    // The binary was written from this RON fixture with the e3f22e5 scene writer.
+    let binary = load_scene_bin(&fixtures.join("legacy-v6.bin")).unwrap();
+    assert_eq!(binary, load_scene_ron(&fixtures.join("legacy-v6.ron")).unwrap());
+    assert_eq!(binary.schema_version, SCENE_SCHEMA_VERSION);
+    assert_eq!(binary.physics_2d.gravity, [0.5, -5.0]);
+    assert!(binary.entities.iter().all(|entity| entity.layout_group.is_none() && entity.layout_element.is_none()));
+    let body = binary.entities[2].rigid_body_2d.unwrap();
+    let collider = binary.entities[2].collider_2d.unwrap();
+    let tilemap = binary.entities[2].tilemap_collider_2d.unwrap();
+    assert_eq!((body.kind, body.gravity_scale, body.ccd_enabled), (BodyKind::KinematicPosition, -2.0, true));
+    assert_eq!(collider.shape, ColliderShape2D::CapsuleX { half_height: 0.75, radius: 0.3 });
+    assert_eq!(collider.collision_mask, 1 << 31);
+    assert_eq!((tilemap.geometry_mode, tilemap.is_sensor, tilemap.collision_mask), (TileColliderGeometryMode::OutlinePolylines, true, 1 << 31));
+
+    let mut world = World::new();
+    let entities = restore_scene_snapshot(&mut world, &binary);
+    assert_eq!(world.get::<UiCanvas>(entities[&2]).unwrap().camera_binding.target(), Some(entities[&1]));
+    assert_eq!(world.get::<RigidBody2D>(entities[&3]), Some(&body));
+    assert_eq!(world.get::<Collider2D>(entities[&3]), Some(&collider));
+    assert_eq!(world.get::<TilemapCollider2D>(entities[&3]), Some(&tilemap));
+    assert_eq!(world.get::<SceneLayer>(entities[&3]), Some(&SceneLayer(31)));
+    assert_eq!(world.get::<RectTransform>(entities[&3]).unwrap().rotation_degrees, 45.0);
+    assert!(world.get::<UiLayoutGroup>(entities[&3]).is_none());
+    assert!(world.get::<UiLayoutElement>(entities[&3]).is_none());
+}
+
 fn physics_edit(entity: Entity, component: CanvasComponentEdit) -> SceneOp {
     SceneOp::SetCanvasComponent { entity_bits: entity.to_bits(), component: Box::new(component) }
 }

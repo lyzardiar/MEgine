@@ -1,0 +1,127 @@
+//! MSCENE07 archive from the Sprite/Canvas animation release.
+
+use super::super::{EntityRecord, SceneAsset, SceneFormatError};
+use super::common::{ButtonV4, DirLightRecord, MeshRecord, PointLightRecord, ScalerV4, TextV4};
+use super::v4::{CameraV4, ImageV4, SpriteV4};
+use super::v5::{CanvasV5, RectV5};
+use super::v6::{ColliderV6, PhysicsSettingsV6, RigidBodyV6, TilemapColliderV6};
+use crate::{AnimationDriver2D, AnimationTarget2D, SerializedAnimationBinding2D, SerializedAnimationPlayer2D};
+use me_anim::anim2d::{ClipRef, ControllerRef};
+use me_base::AssetGuid;
+use me_physics::PhysicsSettings2D;
+use rkyv::{Archive, Deserialize};
+
+#[derive(Archive, Deserialize)]
+struct AnimationAssetV7 {
+    guid: AssetGuid,
+    path: String,
+}
+
+#[derive(Archive, Deserialize)]
+enum AnimationDriverV7 {
+    Unassigned,
+    Timeline(AnimationAssetV7),
+    Animator(AnimationAssetV7),
+}
+
+#[derive(Archive, Deserialize)]
+enum AnimationTargetV7 {
+    Entity(u64),
+    Missing(u64),
+}
+
+#[derive(Archive, Deserialize)]
+struct AnimationBindingV7 {
+    slot: u32,
+    target: AnimationTargetV7,
+}
+
+#[derive(Archive, Deserialize)]
+struct AnimationPlayerV7 {
+    driver: AnimationDriverV7,
+    enabled: bool,
+    play_on_awake: bool,
+    speed: f32,
+    bindings: Vec<AnimationBindingV7>,
+}
+
+impl From<AnimationPlayerV7> for SerializedAnimationPlayer2D {
+    fn from(player: AnimationPlayerV7) -> Self {
+        let driver = match player.driver {
+            AnimationDriverV7::Unassigned => AnimationDriver2D::Unassigned,
+            AnimationDriverV7::Timeline(asset) => AnimationDriver2D::Timeline(ClipRef { guid: asset.guid, path: asset.path }),
+            AnimationDriverV7::Animator(asset) => AnimationDriver2D::Animator(ControllerRef { guid: asset.guid, path: asset.path }),
+        };
+        let bindings = player.bindings.into_iter().map(|binding| {
+            let target = match binding.target {
+                AnimationTargetV7::Entity(id) => AnimationTarget2D::Entity(id),
+                AnimationTargetV7::Missing(id) => AnimationTarget2D::Missing(id),
+            };
+            SerializedAnimationBinding2D { slot: binding.slot, target }
+        }).collect();
+        Self { driver, enabled: player.enabled, play_on_awake: player.play_on_awake, speed: player.speed, bindings }
+    }
+}
+
+#[derive(Archive, Deserialize)]
+struct EntityV7 {
+    stable_id: u64,
+    name: String,
+    tag: String,
+    active: bool,
+    layer: u8,
+    is_static: bool,
+    parent_id: Option<u64>,
+    sibling_index: u32,
+    translation: [f32; 3],
+    rotation: [f32; 4],
+    scale: [f32; 3],
+    mesh: Option<MeshRecord>,
+    camera: Option<CameraV4>,
+    dir_light: Option<DirLightRecord>,
+    point_light: Option<PointLightRecord>,
+    sprite: Option<SpriteV4>,
+    rect_transform: Option<RectV5>,
+    ui_canvas: Option<CanvasV5>,
+    canvas_scaler: Option<ScalerV4>,
+    ui_image: Option<ImageV4>,
+    ui_text: Option<TextV4>,
+    ui_button: Option<ButtonV4>,
+    rigid_body_2d: Option<RigidBodyV6>,
+    collider_2d: Option<ColliderV6>,
+    tilemap_collider_2d: Option<TilemapColliderV6>,
+    animation_player_2d: Option<AnimationPlayerV7>,
+}
+
+impl From<EntityV7> for EntityRecord {
+    fn from(entity: EntityV7) -> Self {
+        Self {
+            stable_id: entity.stable_id, name: entity.name, tag: entity.tag, active: entity.active, layer: entity.layer,
+            is_static: entity.is_static, parent_id: entity.parent_id, sibling_index: entity.sibling_index, translation: entity.translation,
+            rotation: entity.rotation, scale: entity.scale, mesh: entity.mesh.map(Into::into), camera: entity.camera.map(Into::into),
+            dir_light: entity.dir_light.map(Into::into), point_light: entity.point_light.map(Into::into), sprite: entity.sprite.map(Into::into),
+            rect_transform: entity.rect_transform.map(Into::into), ui_canvas: entity.ui_canvas.map(Into::into),
+            canvas_scaler: entity.canvas_scaler.map(Into::into), ui_image: entity.ui_image.map(Into::into), ui_text: entity.ui_text.map(Into::into),
+            ui_button: entity.ui_button.map(Into::into), rigid_body_2d: entity.rigid_body_2d.map(Into::into),
+            collider_2d: entity.collider_2d.map(Into::into), tilemap_collider_2d: entity.tilemap_collider_2d.map(Into::into),
+            animation_player_2d: entity.animation_player_2d.map(Into::into), layout_group: None, layout_element: None,
+        }
+    }
+}
+
+#[derive(Archive, Deserialize)]
+struct SceneV7 {
+    schema_version: u32,
+    name: String,
+    physics_2d: PhysicsSettingsV6,
+    entities: Vec<EntityV7>,
+}
+
+pub(in crate::format) fn decode_bin_v7(payload: &[u8]) -> Result<SceneAsset, SceneFormatError> {
+    let scene = rkyv::from_bytes::<SceneV7, rkyv::rancor::Error>(payload).map_err(|e| SceneFormatError::Binary(e.to_string()))?;
+    if scene.schema_version != 7 { return Err(SceneFormatError::UnsupportedVersion(scene.schema_version)); }
+    Ok(SceneAsset {
+        schema_version: 7, name: scene.name, physics_2d: PhysicsSettings2D { gravity: scene.physics_2d.gravity },
+        entities: scene.entities.into_iter().map(Into::into).collect(),
+    })
+}

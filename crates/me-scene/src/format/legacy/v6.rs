@@ -8,8 +8,8 @@ use me_physics::{BodyKind, Collider2D, ColliderShape2D, PhysicsSettings2D, Rigid
 use rkyv::{Archive, Deserialize};
 
 #[derive(Archive, Deserialize)]
-struct PhysicsSettingsV6 {
-    gravity: [f32; 2],
+pub(super) struct PhysicsSettingsV6 {
+    pub(super) gravity: [f32; 2],
 }
 
 #[derive(Archive, Deserialize)]
@@ -20,7 +20,7 @@ enum BodyKindV6 {
 }
 
 #[derive(Archive, Deserialize)]
-struct RigidBodyV6 {
+pub(super) struct RigidBodyV6 {
     enabled: bool,
     kind: BodyKindV6,
     gravity_scale: f32,
@@ -57,7 +57,7 @@ enum ColliderShapeV6 {
 }
 
 #[derive(Archive, Deserialize)]
-struct ColliderV6 {
+pub(super) struct ColliderV6 {
     enabled: bool,
     shape: ColliderShapeV6,
     offset: [f32; 2],
@@ -90,7 +90,7 @@ enum TileColliderGeometryV6 {
 }
 
 #[derive(Archive, Deserialize)]
-struct TilemapColliderV6 {
+pub(super) struct TilemapColliderV6 {
     enabled: bool,
     geometry_mode: TileColliderGeometryV6,
     offset: [f32; 2],
@@ -153,7 +153,7 @@ impl From<EntityV6> for EntityRecord {
             canvas_scaler: entity.canvas_scaler.map(Into::into), ui_image: entity.ui_image.map(Into::into),
             ui_text: entity.ui_text.map(Into::into), ui_button: entity.ui_button.map(Into::into),
             rigid_body_2d: entity.rigid_body_2d.map(Into::into), collider_2d: entity.collider_2d.map(Into::into),
-            tilemap_collider_2d: entity.tilemap_collider_2d.map(Into::into), animation_player_2d: None,
+            tilemap_collider_2d: entity.tilemap_collider_2d.map(Into::into), animation_player_2d: None, layout_group: None, layout_element: None,
         }
     }
 }

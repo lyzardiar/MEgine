@@ -4,6 +4,7 @@ use crate::animation_2d::AnimationRuntime2D;
 use crate::{AnimationPlayer2D, AnimationTarget2D, SerializedAnimationPlayer2D};
 use crate::canvas::{CanvasScaler, RectTransform, UiButton, UiCanvas, UiImage, UiText};
 pub use crate::canvas::SerializedUiCanvas;
+use crate::{UiLayoutElement, UiLayoutGroup};
 use bevy_ecs::prelude::*;
 use bevy_ecs::query::QueryData;
 use me_base::{Quat, Vec3};
@@ -20,6 +21,8 @@ use std::path::Path;
 
 mod legacy;
 #[cfg(test)]
+mod layout_tests;
+#[cfg(test)]
 mod physics_tests;
 #[cfg(test)]
 mod tests;
@@ -31,8 +34,9 @@ pub type SerializedUiImage = UiImage;
 pub type SerializedUiText = UiText;
 pub type SerializedUiButton = UiButton;
 
-pub const SCENE_SCHEMA_VERSION: u32 = 7;
-const SCENE_BIN_MAGIC: &[u8; 8] = b"MSCENE07";
+pub const SCENE_SCHEMA_VERSION: u32 = 8;
+const SCENE_BIN_MAGIC: &[u8; 8] = b"MSCENE08";
+const SCENE_BIN_MAGIC_V7: &[u8; 8] = b"MSCENE07";
 const SCENE_BIN_MAGIC_V6: &[u8; 8] = b"MSCENE06";
 const SCENE_BIN_MAGIC_V5: &[u8; 8] = b"MSCENE05";
 const SCENE_BIN_MAGIC_V4: &[u8; 8] = b"MSCENE04";
@@ -172,6 +176,10 @@ pub struct EntityRecord {
     pub tilemap_collider_2d: Option<SerializedTilemapCollider2D>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub animation_player_2d: Option<SerializedAnimationPlayer2D>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub layout_group: Option<UiLayoutGroup>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub layout_element: Option<UiLayoutElement>,
 }
 
 #[derive(
@@ -229,7 +237,7 @@ type SceneRecordData = (
     Option<&'static SiblingIndex>,
     Option<&'static SiblingOrdinal>,
     (Option<&'static SpriteRenderer>, Option<&'static RectTransform>, Option<&'static UiCanvas>, Option<&'static CanvasScaler>,
-     Option<&'static UiImage>, Option<&'static UiText>, Option<&'static UiButton>, Option<&'static AnimationPlayer2D>),
+     Option<&'static UiImage>, Option<&'static UiText>, Option<&'static UiButton>, Option<&'static AnimationPlayer2D>, Option<&'static UiLayoutGroup>, Option<&'static UiLayoutElement>),
 );
 
 /// Snapshot all live scene entities from `World` into a deterministic `SceneAsset`.
@@ -252,7 +260,8 @@ pub(crate) fn capture_entity_record(world: &mut World, entity: Entity) -> Option
 }
 
 fn snapshot_record(world: &World, row: <SceneRecordData as QueryData>::Item<'_, '_>) -> ((u32, usize, u32), EntityRecord) {
-    let (e, sname, stag, sact, slay, sstat, parent, local, mesh, cam, dlight, plight, sibling, ordinal, (sprite, rect, canvas, scaler, image, text, button, animation)) = row;
+    let (e, sname, stag, sact, slay, sstat, parent, local, mesh, cam, dlight, plight, sibling, ordinal, canvas_components) = row;
+    let (sprite, rect, canvas, scaler, image, text, button, animation, layout_group, layout_element) = canvas_components;
     let key = sibling_sort_key(e, sibling, ordinal);
     let local = local.copied().unwrap_or_default();
     let mut record = EntityRecord {
@@ -314,6 +323,8 @@ fn snapshot_record(world: &World, row: <SceneRecordData as QueryData>::Item<'_, 
         collider_2d: world.get::<Collider2D>(e).copied(),
         tilemap_collider_2d: world.get::<SerializedTilemapCollider2D>(e).copied(),
         animation_player_2d: animation.map(|player| player.serialize(world)),
+        layout_group: layout_group.copied(),
+        layout_element: layout_element.copied(),
     };
     if let Some(runtime) = world.get_resource::<AnimationRuntime2D>() { runtime.capture_authored_channels(e, &mut record); }
     (key, record)
@@ -470,6 +481,8 @@ pub(crate) fn spawn_record(world: &mut World, rec: &EntityRecord, sibling_index:
     if let Some(body) = rec.rigid_body_2d { cmd.insert(body); }
     if let Some(collider) = rec.collider_2d { cmd.insert(collider); }
     if let Some(tilemap) = rec.tilemap_collider_2d { cmd.insert(tilemap); }
+    if let Some(group) = rec.layout_group { cmd.insert(group); }
+    if let Some(element) = rec.layout_element { cmd.insert(element); }
     cmd.id()
 }
 
@@ -483,7 +496,7 @@ fn next_legacy_index(siblings: &mut HashMap<Option<u64>, u32>, parent_id: Option
 fn upgrade_scene(mut scene: SceneAsset) -> Result<SceneAsset, SceneFormatError> {
     match scene.schema_version {
         SCENE_SCHEMA_VERSION => {}
-        3..=6 => scene.schema_version = SCENE_SCHEMA_VERSION,
+        3..=7 => scene.schema_version = SCENE_SCHEMA_VERSION,
         2 => {
             let mut siblings = HashMap::new();
             for record in &mut scene.entities {
@@ -550,6 +563,9 @@ pub fn save_scene_bin(path: &Path, scene: &SceneAsset) -> Result<(), SceneFormat
 
 pub fn load_scene_bin(path: &Path) -> Result<SceneAsset, SceneFormatError> {
     let bytes = std::fs::read(path)?;
+    if let Some(payload) = bytes.strip_prefix(SCENE_BIN_MAGIC_V7) {
+        return upgrade_scene(legacy::decode_bin_v7(payload)?);
+    }
     if let Some(payload) = bytes.strip_prefix(SCENE_BIN_MAGIC_V6) {
         return upgrade_scene(legacy::decode_bin_v6(payload)?);
     }
