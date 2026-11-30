@@ -237,6 +237,7 @@ pub enum OpenMenu {
     TagPick,
     LayerPick,
     PhysicsLayers,
+    PhysicsBodies,
     ColorPicker,
     BodyKindPick,
     ColliderShapePick,

@@ -519,6 +519,12 @@ python tmp/docs-artifacts/testing-batches/native-hub/verify.py
 
 四个程序的 SHA-256、逐命令退出码、启动回执、日志和截图存于 `tmp/docs-artifacts/testing-batches/native-hub/run-977a34a5ce29/`，摘要为 `summary.json`，构建和 Clippy 日志存于上一级。批次 7 累计 **1/3**。Windows 原生文件选择器、物理键鼠、跨屏 DPI／IME 及窗口模式就绪留待独立桌面会话复验。工程发现、安装核验和启动服务由本次后台验证覆盖。
 
+### 2D 关节 Inspector 与 Scene 作者态（`subtask_ed892a63`）
+
+- 路径为 `crates/me-editor/src/physics_2d.rs`、`physics_2d/{joints,joints_form,joints_gizmo,joints_picker,joints_tests,focus,form,popup,wireframe}.rs` 与同 crate 的组件菜单、输入、视口及场景生命周期入口。以 `213b2a2` 为提交基线，联编使用物理 `1a8fcf0` 与场景 `9bfc226`。
+- 快检执行 `cargo check --locked -p me-editor --message-format=short`、`cargo test --locked -q -p me-editor physics_2d:: -- --test-threads=1` 和 `python scripts/check-arch.py`。编辑器定向无窗口测试为 9 通过、0 失败，其中 5 项关节回放使用生产控件与输入路由，覆盖 JU-01～JU-08、JU-10、JU-11 的局部检查。走查包括稳定控件 ID、自动补刚体和撤销、搜索与锁定 Inspector 投放、200 px 双轴折行、镜像锚点、错位虚线、角限几何与吸附、取消及重做、删除重绑、Game／Scene 3D 隔离和 Play／Step／Stop 恢复。
+- **已提交，待批次验证。** 集成夹具后按 [关节 UE 走查清单](designs/physics-2d-joints-ue.md#52-实现后界面审核逐项走查清单ju-01--ju-12) 执行 `me-editor --nographics --verify-physics-2d-joints <输出目录>` 及 Player 对照，验证 F0/F30/F65/F90、BrokenRef、JU-09 运行期禁用／事件及 JU-12 归档和旧场景。原生待复验为 200 px 实窗可读性、锁定 Inspector 的真实 Hierarchy 拖放、Shift 15° 连续拖拽、跨窗失焦捕获取消及视口像素隔离。批次产物目录使用 `tmp/docs-artifacts/testing-batches/physics-2d-joints/`。
+
 ### v2 批次 7 · 2D 物理与场景持久化（`task_36cdc9e9`）
 
 基于 `0290e70` 集成到固定候选 `0ae2d55856b4908d9b06e9a25f285ef1f2e12937`。变更涉及 `crates/{me-app,me-physics,me-scene,me-editor,me-player}/`、`Cargo.lock` 和 `assets/physics-2d-mvp/scenes/Main.mscene.ron` 及其侧车。引擎以 60 Hz 固定步进运行 Rapier2D，提供同步查询、32 层双向过滤、实体级事件及清理。Tilemap 分块按坐标和修订号更新碰撞句柄。场景写出 `MSCENE06`，保留 v2～v5 冻结解码和 RON 往返。Inspector、重力与线框遵循 [Physics 2D UE](designs/physics-2d-ue.md)。冻结的 Frame Debugger 视口保持其捕获内容，场景切换同时复位物理表单和调试器。

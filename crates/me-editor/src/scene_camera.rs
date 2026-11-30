@@ -79,6 +79,7 @@ impl EditorState {
     }
 
     pub fn set_camera_preset(&mut self, preset: &str, app: &mut App) {
+        crate::physics_2d::joints_gizmo::finish(self, app, false);
         self.tile_brush.deactivate("Scene 2D closed");
         self.scene_is_2d = false;
         let (yaw, pitch) = match preset {

@@ -1,6 +1,6 @@
 //! Scrollable 32-layer picker and atomic collision-mask draft.
 
-use super::{has_physics, layer_label};
+use super::{has_physics, joints_picker, layer_label};
 use crate::canvas_ops::edit_components;
 use crate::kit;
 use crate::state::{ActiveModal, EditorState, OpenMenu, SettingsCategory};
@@ -11,10 +11,10 @@ use me_ecs::Entity;
 use me_physics::Collider2D;
 use me_scene::SceneLayer;
 use me_scene::transaction::CanvasComponentEdit as Edit;
-use me_ui::{FlexDir, FontKind, UiNodeId, UiStyle, UiTree, WidgetKind};
+use me_ui::{FlexDir, FontKind, UiNodeId, UiRect, UiStyle, UiTree, WidgetKind};
 use winit::keyboard::KeyCode;
 
-const ROW: f32 = 22.0;
+pub(super) const ROW: f32 = 22.0;
 const ALL: &str = "P2PopupAll";
 const NOTHING: &str = "P2PopupNothing";
 const CANCEL: &str = "P2PopupCancel";
@@ -28,6 +28,7 @@ pub(super) struct LayerPopup {
 }
 
 pub(crate) fn popup_press(name: &str, state: &mut EditorState, app: &mut App) -> bool {
+    if joints_picker::press(name, state, app) { return true; }
     if state.open_menu == OpenMenu::PhysicsLayers && (name.starts_with("P2Popup") || name == "P2LayerPopup") {
         if state.is_playing { state.close_menus(); return true; }
         let inspected = state.inspected_entity();
@@ -102,7 +103,8 @@ pub(crate) fn popup_key(code: KeyCode, backwards: bool, state: &mut EditorState,
     true
 }
 
-pub(crate) fn scroll(state: &mut EditorState, tree: &UiTree, at: [f32; 2], lines: f32) -> bool {
+pub(crate) fn scroll(state: &mut EditorState, app: &mut App, tree: &UiTree, at: [f32; 2], lines: f32) -> bool {
+    if joints_picker::scroll(state, app, tree, at, lines) { return true; }
     let inside = |id| find_rect(tree, id).filter(|r| r.contains(at[0], at[1]));
     if state.open_menu == OpenMenu::PhysicsLayers && inside("P2LayerPopup").is_some() {
         if let Some(popup) = state.physics_ui.popup.as_mut() && let Some(bounds) = find_rect(tree, "P2LayerList") {
@@ -118,7 +120,8 @@ pub(crate) fn scroll(state: &mut EditorState, tree: &UiTree, at: [f32; 2], lines
     false
 }
 
-pub(crate) fn attach_popup(tree: &mut UiTree, root: UiNodeId, state: &EditorState, app: &App, window: [f32; 2]) {
+pub(crate) fn attach_popup(tree: &mut UiTree, root: UiNodeId, state: &EditorState, app: &mut App, window: [f32; 2]) {
+    if state.open_menu == OpenMenu::PhysicsBodies { return joints_picker::attach(tree, root, state, app, window); }
     let Some(popup) = state.physics_ui.popup.as_ref() else { return; };
     if state.inspected_entity() != Some(popup.entity) || state.is_playing { return; }
     let mask_popup = popup.mask.is_some();
@@ -126,13 +129,7 @@ pub(crate) fn attach_popup(tree: &mut UiTree, root: UiNodeId, state: &EditorStat
     let width = 242.0_f32.min(window[0]);
     let list_height = (window[1] - 118.0).clamp(88.0, 242.0);
     let height = list_height + if mask_popup { 93.0 } else { 31.0 };
-    let x = anchor.x.clamp(0.0, (window[0] - width).max(0.0));
-    let preferred_y = if anchor.y + anchor.height + height <= window[1] { anchor.y + anchor.height } else { anchor.y - height };
-    let y = preferred_y.clamp(0.0, (window[1] - height).max(0.0));
-    let panel = tree.spawn("P2LayerPopup", WidgetKind::Panel, UiStyle {
-        absolute_pos: Some([x, y]), width: Some(width), height: Some(height), popup: true, direction: FlexDir::Column,
-        gap: 3.0, padding: 5.0, fill_color: pk::POPOVER, border_color: pk::FLOAT_BORDER, border_width: 1.0, corner_radius: 4.0, ..Default::default()
-    });
+    let panel = popup_panel(tree, "P2LayerPopup", anchor, window, width, height);
     let layer = app.world.get::<SceneLayer>(popup.entity).map_or(0, |l| l.0.min(31));
     let title = if mask_popup { format!("Collision Mask · {}", layer_label(layer)) } else { "Layer".into() };
     let header = kit::text(tree, "P2LayerPopup::title", &title, 11.5, pk::HI, FontKind::SansSemibold, None);
@@ -165,4 +162,14 @@ fn buttons(tree: &mut UiTree, panel: UiNodeId, state: &EditorState, focus: u8, e
         tree.add_child(row, button);
     }
     tree.add_child(panel, row);
+}
+
+pub(super) fn popup_panel(tree: &mut UiTree, id: &str, anchor: UiRect, window: [f32; 2], width: f32, height: f32) -> UiNodeId {
+    let x = anchor.x.clamp(0.0, (window[0] - width).max(0.0));
+    let preferred_y = if anchor.y + anchor.height + height <= window[1] { anchor.y + anchor.height } else { anchor.y - height };
+    let y = preferred_y.clamp(0.0, (window[1] - height).max(0.0));
+    tree.spawn(id, WidgetKind::Panel, UiStyle {
+        absolute_pos: Some([x, y]), width: Some(width), height: Some(height), popup: true, direction: FlexDir::Column,
+        gap: 3.0, padding: 5.0, fill_color: pk::POPOVER, border_color: pk::FLOAT_BORDER, border_width: 1.0, corner_radius: 4.0, ..Default::default()
+    })
 }

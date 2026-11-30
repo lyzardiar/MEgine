@@ -99,7 +99,7 @@ impl EditorState {
 
     pub(crate) fn new_2d_scene(&mut self, app: &mut App) {
         if self.is_playing { self.exit_play_mode(app); }
-        self.warn_scene_replacement();
+        self.warn_scene_replacement(app);
         crate::scene_ops::reset_physics_worlds(app);
         let scene = new_2d_template();
         me_scene::restore_scene_snapshot(&mut app.world, &scene);
