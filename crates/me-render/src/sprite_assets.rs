@@ -33,6 +33,13 @@ pub struct LoadedSprite {
     pub texture: SpriteTexture,
 }
 
+#[derive(Clone, Debug)]
+pub struct SpriteAtlasBinding {
+    pub guid: AssetGuid,
+    pub generation: String,
+    pub page: u32,
+}
+
 #[derive(Default)]
 struct ResidentTextures {
     source_slots: HashMap<AssetGuid, u16>,
@@ -117,6 +124,11 @@ impl SpriteAssets {
 
     /// Validate the source identity and slice first. A usable atlas page can then replace its sample.
     pub fn resolve(&mut self, renderer: &mut SceneRenderer, reference: &SpriteReference) -> Result<LoadedSprite, String> {
+        self.resolve_with_binding(renderer, reference).map(|(sprite, _)| sprite)
+    }
+
+    /// Return the atlas generation only when the resolved sample actually uses its GPU page.
+    pub fn resolve_with_binding(&mut self, renderer: &mut SceneRenderer, reference: &SpriteReference) -> Result<(LoadedSprite, Option<SpriteAtlasBinding>), String> {
         let (key, region, relative) = self.source_region(reference)?;
         if !reference.path.is_empty() && relative != reference.path.replace('\\', "/") {
             let message = format!("Sprite {key:?} moved from {} to {relative}", reference.path);
@@ -126,12 +138,13 @@ impl SpriteAssets {
             let page_index = entry.page_index;
             let rect = entry.content_rect_px;
             let atlas_guid = manifest.atlas_guid;
-            let content_key = format!("{:?}", manifest.content_key);
+            let content_key = &manifest.content_key;
             match load_page(&self.atlas, manifest, page_index, &mut self.resident, renderer) {
                 Ok(page) => {
                     let texture = describe(page, region, rect);
                     tracing::debug!(source_guid = %key.guid, slice = key.slice_id, atlas = %atlas_guid, page = page_index, slot = page.texture, rect = ?rect, uv = ?texture.uv_rect(), "Sprite atlas binding");
-                    return Ok(LoadedSprite { key, texture });
+                    let binding = SpriteAtlasBinding { guid: atlas_guid, generation: content_key.clone(), page: page_index };
+                    return Ok((LoadedSprite { key, texture }, Some(binding)));
                 }
                 Err(error) => self.warn_once(format!("Sprite atlas {atlas_guid} generation {content_key} page {page_index}: {error}. Using source Sprite")),
             }
@@ -154,7 +167,7 @@ impl SpriteAssets {
         }
         let texture = describe(image, region, rect);
         tracing::debug!(source_guid = %key.guid, slice = key.slice_id, source = %source.relative, slot = image.texture, rect = ?rect, uv = ?texture.uv_rect(), "Sprite source binding");
-        Ok(LoadedSprite { key, texture })
+        Ok((LoadedSprite { key, texture }, None))
     }
 
     pub fn preview_page(&mut self, renderer: &mut SceneRenderer, atlas_guid: AssetGuid, page_index: u32) -> Result<AtlasPageTexture, String> {

@@ -8,6 +8,7 @@ Usage: me-player [--project DIR] [--scene PATH] [--width PIXELS] [--height PIXEL
 Relative scene paths start at --project (default: current directory).
 Capture and event script paths are relative to the current directory.
 Capture advances N fixed steps (default: 1, 0 captures the initial state).
+Replay events can advance additional steps.
 Clicks and script pointer events use top-left physical pixels.";
 
 pub struct Options {

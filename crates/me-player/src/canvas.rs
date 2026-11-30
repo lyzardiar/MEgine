@@ -101,9 +101,8 @@ impl PlayerCanvas {
         Ok(())
     }
 
-    pub fn tick(&self, app: &mut App) {
-        let step_dt = app.world.resource::<Time>().fixed_dt;
-        app.tick(step_dt);
+    pub fn tick(&self, app: &mut App, delta_seconds: f32) {
+        if self.viewport.is_valid() { app.tick(delta_seconds); }
         self.sync_layout(app);
     }
 

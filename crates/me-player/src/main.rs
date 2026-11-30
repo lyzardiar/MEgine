@@ -1,13 +1,14 @@
 //! MEngine v2 Desktop Player (`me-player`).
 //! Runs a scene in a native window or captures it to PNG in a background process.
 
+mod animation_capture;
 mod args;
 mod canvas;
 mod presentation;
 
 use args::{Options, USAGE};
 use canvas::{CanvasEvent, PlayerCanvas, load_event_script};
-use me_app::{App, CorePlugin};
+use me_app::{App, CorePlugin, Time};
 use me_base::{Quat, Vec3};
 use me_ecs::{LocalTransform, WorldTransform};
 use me_gpu::{wgpu, GpuDevice, GpuDeviceConfig};
@@ -17,12 +18,14 @@ use me_render::{
 };
 use me_project::{Project, ProjectError, Role, StartupReporter};
 use me_scene::{load_scene_bin, load_scene_ron, restore_scene_snapshot};
+use me_scene::animation_2d::AnimationPlugin2D;
 use me_script::ScriptPlugin;
 use me_ui_bridge::{CanvasRuntime, GameUiBridgePlugin, PointerAction};
 use presentation::Presentation;
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 use std::sync::Arc;
+use std::time::Instant;
 use winit::application::ApplicationHandler;
 use winit::event::WindowEvent;
 use winit::event_loop::{ActiveEventLoop, EventLoop};
@@ -31,7 +34,7 @@ use winit::window::{Window, WindowId};
 
 fn build_app(project: &Path, scene_path: Option<&Path>) -> Result<App, String> {
     let mut app = App::new();
-    app.add_plugin(CorePlugin).add_plugin(RenderPlugin).add_plugin(PhysicsPlugin).add_plugin(ScriptPlugin).add_plugin(GameUiBridgePlugin);
+    app.add_plugin(CorePlugin).add_plugin(RenderPlugin).add_plugin(PhysicsPlugin).add_plugin(ScriptPlugin).add_plugin(GameUiBridgePlugin).add_plugin(AnimationPlugin2D);
     if let Some(path) = scene_path {
         let path = project.join(path);
         let name = path.file_name().and_then(|name| name.to_str()).unwrap_or("");
@@ -137,6 +140,7 @@ struct PlayerWindowApp {
     surface: Option<wgpu::Surface<'static>>,
     surface_config: Option<wgpu::SurfaceConfiguration>,
     presentation: Option<Presentation>,
+    last_frame: Option<Instant>,
     error: Option<String>,
     reporter: StartupReporter,
 }
@@ -236,12 +240,16 @@ impl ApplicationHandler for PlayerWindowApp {
                 self.canvas_events.push(CanvasEvent::Dpi(scale_factor as f32));
             }
             WindowEvent::Resized(new_size) => {
+                if new_size.width == 0 || new_size.height == 0 { self.last_frame = None; }
                 self.canvas_events.push(CanvasEvent::Resize(new_size.width, new_size.height));
                 if let Some(window) = &self.window { window.request_redraw(); }
             }
             WindowEvent::RedrawRequested => {
                 self.apply_canvas_events(event_loop);
-                if self.error.is_some() || self.window.as_ref().is_some_and(|window| window.is_minimized() == Some(true)) { return; }
+                if self.error.is_some() || self.window.as_ref().is_some_and(|window| window.is_minimized() == Some(true)) {
+                    self.last_frame = None;
+                    return;
+                }
                 if let (Some(gpu), Some(surface), Some(cfg), Some(presentation), Some(canvas)) =
                     (&self.gpu, &self.surface, &mut self.surface_config, &mut self.presentation, &self.canvas)
                 {
@@ -252,7 +260,9 @@ impl ApplicationHandler for PlayerWindowApp {
                         cfg.height = height;
                         surface.configure(&gpu.device, cfg);
                     }
-                    canvas.tick(&mut self.app);
+                    let now = Instant::now();
+                    let delta = self.last_frame.replace(now).map_or(0.0, |last| now.duration_since(last).as_secs_f32());
+                    canvas.tick(&mut self.app, delta);
                     let frame_opt = match surface.get_current_texture() {
                         wgpu::CurrentSurfaceTexture::Success(f)
                         | wgpu::CurrentSurfaceTexture::Suboptimal(f) => Some(f),
@@ -295,21 +305,16 @@ fn capture(app: &mut App, project: &Path, options: &Options, path: &Path) -> Res
     let gpu = GpuDevice::new_headless(GpuDeviceConfig::default()).map_err(|err| format!("initialize headless GPU: {err}"))?;
     let mut canvas = PlayerCanvas::new(app, options.width, options.height, 1.0, gpu.device.limits().max_texture_dimension_2d)?;
     let mut presentation = Presentation::new(app, Arc::clone(&gpu), wgpu::TextureFormat::Rgba8UnormSrgb, project)?;
-    if options.frames == 0 {
-        canvas.refresh(app);
-    } else {
-        canvas.tick(app);
-    }
-    // Route ordered samples against the first available layout. Input itself never advances the clock.
+    let fixed_dt = app.world.resource::<Time>().fixed_dt;
+    if options.frames == 0 { canvas.refresh(app); }
+    for _ in 0..options.frames { canvas.tick(app, fixed_dt); }
     for event in events {
         if let CanvasEvent::Resize(width, height) = event {
             let [old_width, old_height] = canvas.target_size();
             println!("Canvas resize: {old_width}x{old_height} -> {width}x{height}");
         }
         canvas.apply(app, event)?;
-    }
-    for _ in 1..options.frames {
-        canvas.tick(app);
+        canvas.tick(app, fixed_dt);
     }
     let [width, height] = canvas.target_size();
     if width == 0 || height == 0 {
@@ -323,6 +328,7 @@ fn capture(app: &mut App, project: &Path, options: &Options, path: &Path) -> Res
     }
     image::save_buffer_with_format(path, &rgba, width, height, image::ColorType::Rgba8, image::ImageFormat::Png)
         .map_err(|err| format!("save {}: {err}", path.display()))?;
+    animation_capture::report(app, &presentation);
     println!("me-player headless capture OK -> {} ({width}x{height}, draws={}, mean_luma={:.3})", path.display(), stats.draw_count, stats.mean_luma);
     Ok(())
 }
@@ -376,7 +382,7 @@ fn run() -> me_project::Result<()> {
     let mut runner = PlayerWindowApp {
         app, project, width: options.width, height: options.height, reporter,
         cursor: None, canvas: None, canvas_events: Vec::new(), window: None, gpu: None,
-        surface: None, surface_config: None, presentation: None, error: None,
+        surface: None, surface_config: None, presentation: None, last_frame: None, error: None,
     };
     let result = event_loop.run_app(&mut runner).map_err(|err| err.to_string());
     match result.err().or(runner.error) {
