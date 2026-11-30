@@ -146,7 +146,8 @@ impl EditorState {
                 records.push(record);
                 0
             }
-            "Panel" | "Image" | "Text" | "Button" => {
+            "Panel" | "Image" | "Text" | "Button" | "HBox" | "VBox" | "Grid" => {
+                let layout_kind = crate::canvas_layout_actions::kind_named(kind);
                 let parent = dropped_parent.or(self.selected)
                     .filter(|&e| canvas_ancestor(&app.world, e).is_some())
                     .or_else(|| active_canvas(app));
@@ -164,7 +165,13 @@ impl EditorState {
                     }
                     _ => {
                         let mut image = UiImage::default();
-                        if kind == "Panel" {
+                        if let Some(kind) = layout_kind {
+                            let under_layout = parent.and_then(|entity| app.world.get::<me_scene::UiLayoutGroup>(entity)).is_some_and(|group| group.enabled);
+                            rect = if under_layout { RectTransform { size_delta: [200.0, 120.0], ..Default::default() } } else { stretch_rect() };
+                            image.color = [0.12, 0.15, 0.22, 0.5];
+                            image.raycast_target = false;
+                            components.push(Edit::LayoutGroup(Some(me_scene::UiLayoutGroup { kind, ..Default::default() })));
+                        } else if kind == "Panel" {
                             rect = stretch_rect();
                             image.color = [0.12, 0.15, 0.22, 0.85];
                             image.corner_radius = 8.0;
@@ -190,7 +197,8 @@ impl EditorState {
                 }
                 components.insert(0, Edit::Rect(Some(rect)));
                 records.push(CanvasSpawn {
-                    name: kind.into(), parent: Some(hierarchy_parent), layer: 5,
+                    name: layout_kind.map_or_else(|| kind.into(), |layout| format!("{} Group", crate::canvas_layout_actions::KINDS[crate::canvas_layout_actions::kind_index(layout)])),
+                    parent: Some(hierarchy_parent), layer: 5,
                     sibling_index: parent.map_or(0, |e| next_sibling(&app.world, Some(e))), components, ..Default::default()
                 });
                 if kind == "Button" {

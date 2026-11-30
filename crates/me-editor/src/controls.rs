@@ -731,7 +731,7 @@ impl EditorInputController {
             "ProjTypeFilterBtn" => Some(OpenMenu::ProjectTypeFilter),
             "ShadingBtn" => Some(OpenMenu::Shading),
             "GameAspectBtn" => Some(OpenMenu::GameAspect),
-            "RectAnchorPresetBtn" => Some(OpenMenu::AnchorPreset),
+            "RectAnchorPresetBtn" if state.inspected_entity().is_some_and(|e| crate::canvas_layout_actions::driven_parent(app, e).is_none()) => Some(OpenMenu::AnchorPreset),
             _ => None,
         };
         if let Some(m) = menu_for {
@@ -744,6 +744,7 @@ impl EditorInputController {
         state.close_menus();
         state.canvas_pick_modifiers = [self.modifiers.shift_key(), self.modifiers.alt_key()];
         if handle_unity_command(&name, state, app, renderer.as_deref_mut()) {
+            if name == "RectEditPrefSizeBtn" { crate::canvas_layout_ui::reveal_preferred(state, app, tree); }
             return;
         }
         if name.starts_with("ProjSlice") && crate::controls_ctx::region_at(tree, self.cursor_px[0], self.cursor_px[1], &[&crate::project_panel::project_grid_id(state)]).is_none() {

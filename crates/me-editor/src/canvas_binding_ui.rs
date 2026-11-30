@@ -138,20 +138,41 @@ pub(crate) fn build_canvas(tree: &mut UiTree, app: &App, state: &EditorState, bo
 }
 
 pub(crate) fn wrapped_label(tree: &mut UiTree, parent: UiNodeId, id: &str, message: &str, color: [f32; 4], wrap_width: f32) {
+    wrapped_label_size(tree, parent, id, message, color, wrap_width, 11.0);
+}
+
+pub(crate) fn wrapped_label_size(tree: &mut UiTree, parent: UiNodeId, id: &str, message: &str, color: [f32; 4], wrap_width: f32, size: f32) {
     let mut line = String::new();
     let mut index = 0;
-    let line_id = |index| if index == 0 { id.to_owned() } else { format!("{id}::line_{index}") };
+    let mut push = |line: &str| {
+        let name = if index == 0 { id.to_owned() } else { format!("{id}::line_{index}") };
+        let label = kit::text(tree, name, line, size, color, FontKind::Sans, None);
+        tree.add_child(parent, label);
+        index += 1;
+    };
+    let fits = |line: &str| kit::measure(line, size, FontKind::Sans) <= wrap_width;
     for word in message.split_whitespace() {
-        let next = if line.is_empty() { word.to_owned() } else { format!("{line} {word}") };
-        if !line.is_empty() && kit::measure(&next, 11.0, FontKind::Sans) > wrap_width {
-            label(tree, parent, &line_id(index), &line, color);
-            index += 1;
-            line = word.to_owned();
+        if !line.is_empty() {
+            let next = format!("{line} {word}");
+            if fits(&next) { line = next; continue; }
+            push(&line);
+            line.clear();
+        }
+        if fits(word) {
+            line.push_str(word);
         } else {
-            line = next;
+            for ch in word.chars() {
+                line.push(ch);
+                if !fits(&line) && line.chars().count() > 1 {
+                    line.pop();
+                    push(&line);
+                    line.clear();
+                    line.push(ch);
+                }
+            }
         }
     }
-    label(tree, parent, &line_id(index), &line, color);
+    if !line.is_empty() { push(&line); }
 }
 
 pub(crate) fn rotation(tree: &mut UiTree, state: &EditorState, body: UiNodeId, rect: RectTransform, continuous: bool) {
@@ -295,20 +316,31 @@ pub(crate) fn issue_color(reason: CanvasIssue) -> [f32; 4] {
 }
 
 pub(crate) fn badge(world: &World, entity: Entity) -> Option<(String, [f32; 4])> {
+    if world.get::<UiCanvas>(entity).is_some() && let Some(reason) = issue(world, entity) {
+        let caption = match reason {
+            CanvasIssue::CameraRequired | CanvasIssue::NoPresentedSceneCamera => "NoCam",
+            CanvasIssue::CameraMissing => "MissCam",
+            CanvasIssue::CameraInactive => "CamOff",
+            CanvasIssue::CameraComponentMissing => "NoComp",
+            CanvasIssue::CameraNotPresented => "NotPres",
+            CanvasIssue::InvalidPlaneDistance => "Plane",
+            CanvasIssue::InvalidCanvasTransform => "BadTRS",
+            CanvasIssue::InvalidProjection => "BadProj",
+        };
+        return Some((caption.into(), issue_color(reason)));
+    }
+    if let Some(group) = world.get::<me_scene::UiLayoutGroup>(entity) {
+        let name = ["HBox", "VBox", "Grid"][crate::canvas_layout_actions::kind_index(group.kind)];
+        let clip = world.get::<me_scene::UiImage>(entity).is_some_and(|image| image.clip_children);
+        return Some(if !group.enabled { (format!("{name}·Off"), pk::MUTED) }
+            else if clip { (format!("{name}·Clip"), pk::IC_CANVAS) } else { (name.into(), pk::IC_CANVAS) });
+    }
+    if let Some(element) = world.get::<me_scene::UiLayoutElement>(entity) {
+        return Some(if element.ignore_layout { ("Ignore".into(), pk::WARN) }
+            else if [element.flexible_width, element.flexible_height].into_iter().flatten().any(|v| v.is_finite() && v > 0.0) { ("Flex".into(), pk::OK) }
+            else { ("Elem".into(), pk::IC_CANVAS) });
+    }
     if let Some(canvas) = world.get::<UiCanvas>(entity) {
-        if let Some(reason) = issue(world, entity) {
-            let caption = match reason {
-                CanvasIssue::CameraRequired | CanvasIssue::NoPresentedSceneCamera => "NoCam",
-                CanvasIssue::CameraMissing => "MissCam",
-                CanvasIssue::CameraInactive => "CamOff",
-                CanvasIssue::CameraComponentMissing => "NoComp",
-                CanvasIssue::CameraNotPresented => "NotPres",
-                CanvasIssue::InvalidPlaneDistance => "Plane",
-                CanvasIssue::InvalidCanvasTransform => "BadTRS",
-                CanvasIssue::InvalidProjection => "BadProj",
-            };
-            return Some((caption.into(), issue_color(reason)));
-        }
         let name = match canvas.render_mode { Mode::ScreenSpaceOverlay => "Overlay", Mode::ScreenSpaceCamera => "Cam", Mode::WorldSpace => "World" };
         return Some((if canvas.sorting_order == 0 { name.into() } else { format!("{name}:{}", canvas.sorting_order) }, pk::IC_CANVAS));
     }
