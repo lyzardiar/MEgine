@@ -288,3 +288,6 @@ fn sample<K, V>(keys: &[K], t: f32, empty: V, pair: impl Fn(&K) -> (f32, V), int
     let (end, b) = pair(next);
     interpolate(a, b, (t - start) / (end - start))
 }
+
+#[cfg(test)]
+mod tests;
