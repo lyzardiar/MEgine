@@ -22,6 +22,8 @@ pub mod post_fx;
 pub mod primitives;
 pub mod particle_2d_assets;
 pub mod particle_2d_frame;
+mod sorting_group_component;
+pub use sorting_group_component::SortingGroup;
 pub mod sprite_assets;
 pub mod tilemap;
 pub mod tile_assets;
