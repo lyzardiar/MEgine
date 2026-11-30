@@ -2714,6 +2714,31 @@ Windows RX 6800 XT／Vulkan，动画抓图目标为 sRGB、DPI 1。证据位于 
 - `cargo build --locked --offline --release -p me-editor --message-format=short` 及 `me-editor --nographics --verify-animation-2d-editor <out>`、`--verify-canvas-auto-layout <out>`、`--verify-canvas-editor <out>` 均退出 0。RX 6800 XT／Vulkan 下，1600×900 和 880×640 都通过 Scene 工具点击、辅助标注和动画横幅互不遮挡、退出预览、切片 #11 拾取与关闭及 Animator Save 保存重开。窄窗 Inspector 实测 200 px，切片浮窗高 165 px，Save 为 64×21 px，`Has Exit Time` 标签宽 73 px。自动布局通过 16 项，缺切片占位实测 156 个品红像素。
 - Editor SHA-256 为 `e0b4ae9a242116a642950a7dd1cd01dde36f6805f494f41ead0c33e109b9cd4e`，命令、退出码与几何记录见 `tmp/docs-artifacts/task_ba18aa94-receipt.json`。架构门禁通过，保留 14 个既有行数软警告。原生窗口停靠／缩放、系统拖放、失焦和实时预览帧钟随原任务待批次验证。
 
+#### 动画预览、切片浮窗与 Animator 窄窗视觉复验回执（`task_50e439b4`）
+
+- **固定候选与实测／复用边界**：
+  - **候选与台账基线**：固定共享集成提交 `ee65883bbc8818661f1dd342289ad76ff5215f4c`（`ee65883`，基线 `5114309`，对应台账提交 `48ba2eb`；`me-editor.exe` SHA-256 `e0b4ae9a242116a642950a7dd1cd01dde36f6805f494f41ead0c33e109b9cd4e`，`Vulkan · AMD Radeon RX 6800 XT`）。
+  - **本轮实测**：实测 `git diff --name-status ee65883..HEAD -- crates assets Cargo.toml Cargo.lock` 为 **`0` 差异**；实测 `git rev-parse HEAD:assets/sprite-canvas-animation` 树哈希为 `7cca264fc40c8e75ba3ffeca056a7da988b4b220`；逐文件走查 `ee65883` 修改的 `13` 个源码文件并执行 `python scripts/check-arch.py`（修改文件最高 `558` 行，通过）与 `npm run check:asset-meta`（`0` 错误）。
+  - **复用有效离屏结果**：因代码、依赖与夹具零变化，按规则直接复用 `48ba2eb` 与 `tmp/docs-artifacts/task_ba18aa94-receipt.json` 中三套离屏套件（`--verify-animation-2d-editor`、`--verify-canvas-auto-layout` `16/16`、`--verify-canvas-editor`，退出码均为 `0`）的实测几何与像素数据。
+
+- **`1600×900` 与 `880×640` 六项界面复验明细**：
+
+| 编号 | 复现步骤与输入条件 | 实际界面、几何与像素反馈 | 证据来源（复用离屏 + 本轮核查） |
+| --- | --- | --- | --- |
+| `AV-01` Scene 工具条与横幅避让 | 打开 `Loop.mscene.ron`，在 `1600×900` 与 `880×640`（`Inspector = 200 px`）点击 `Btn_Tl2dTogglePreview`，依次点击 `GizmoRotBtn`、`GizmoMoveBtn`、`Btn_Tl2dExitPreview`。 | `1600×900` 横幅位于 `UiRect { x: 5.0, y: 138.0, w: 355.0, h: 26.0 }`（避开内嵌 `SceneToolsOverlay`、`SceneViewOverlay` 与 `OrientationGizmo`）；`880×640` 窄工具条停靠视口上方（`SceneToolRail`），横幅位于 `UiRect { x: 108.0, y: 146.0, w: 355.0, h: 26.0 }`。两档下 `Rotate / Move` 点击直达且不中断预览，`Exit Preview` 立即关闭预览并移除横幅。 | `task_ba18aa94-receipt.json`（`P2-1`）<br>`timeline_2d_panel.rs`（`attach_banner`）<br>`layout_fixes.rs:42-66` |
+| `AV-02` 自动布局辅助线与横幅共存 | 在自动布局场景选 `SpacerFlex` 按 `T` 开 `RectTool` 并启动 2D 预览，核验 `1600×900`、`880×640` 及拖拽 `DockSplit_r00` 缩高至 `110 px` / `72 px`。 | `1600×900`（单行 `20 px` 提示条）与 `880×640`（双行 `34 px` 提示条）下，预览横幅、底部 `position_hint_bar`、`scene_view::canvas::*` 引导签、`HeaderRow` 布局框与工具栏两两零重叠；缩至 `110 px` 切紧凑提示且共存，缩至 `72 px` 提示条自动隐藏让出预览横幅安全区，Inspector 保留 `RectDrivenBanner`。 | `task_ba18aa94-receipt.json`（`L15`）<br>`auto_layout/viewport_hints.rs:64-201` |
+| `AV-03` 切片拾取浮窗锚点与翻页 | 在 `1600×900` 与 `880×640` 依次从底栏 `Btn_Tl2dOpenSlicePicker`、顶栏 `Btn_Tl2dAddKeyTop` 及双击 `Tl2dStepKey_0_15` 唤起 `Popover_Tl2dSpriteSlicePicker`，执行窄窗翻页、选 `#11` 与点 `Close`。 | 浮窗完全落于 `DockBody` 内且不遮挡触发钮、`Tl2dTransport / Metadata`、Scene 工具条与预览横幅（`Btn_Tl2dPlay` 中心保持命中）。`1600×900` 呈 2 行高 `238.0 px`（`x: 195.0, y: 611.0, w: 416.0`）；`880×640` 自动降为 1 行高 `165.0 px`（`x: 146.0, y: 201.0, w: 416.0`）并启用 `▸ / ◂` 翻页访问 `#23`；点 `#11` 准确写入 `tick 15` 并自动关闭。 | `task_ba18aa94-receipt.json`（`P2-2`）<br>`timeline_2d_panel/slice_picker.rs:42-139` |
+| `AV-04` 浮窗 `Esc` 与笔刷门控 | 打开切片浮窗后按 `Escape`，另核查画布右击失焦、退出预览及 `Tile Brush` 阻塞条件。 | 统一由 `slice_picker_anchor: Option<String>` 维护状态；按 `Escape` 优先清空锚点当帧收起浮窗，右击画布与 `exit_preview` 同步收起，且浮窗开启期间 `tile_brush::blocked == true` 防穿透误涂。 | `keyboard.rs:393` · `controls.rs:556` · `tile_brush.rs:282` · `layout_fixes.rs:83-87` |
+| `AV-05` 缺切片品红棋盘格占位 | 在 `AN-07/08` 移除源侧车目标切片 ID，推进至故障刻度采样世界 `SpriteRenderer`。 | `OrderedQuad::world_missing_sprite` 显式初始化 `QuadMaterial.color = [1.0; 4]`（修复原全零 `alpha` 透明丢失），实测输出 **`156` 个不透明品红棋盘格像素**，单坏轨仅记 `1` 条去重告警且 `Ctrl+Z` 恢复重连 `T15` 正常。 | `task_ba18aa94-receipt.json`（`AN-07/08`）<br>`crates/me-gpu/src/ordered_quad.rs:180-185` |
+| `AV-06` Animator 窄窗与 `Save` 重开 | 打开 `Animator.mscene.ron`，在 `1600×900` 与 `880×640`（`Timeline` 头 `144 px`、`Inspector` `200 px`）选 `AnimTrans_0` 切换 `AnimTransExitToggle` 点 `Save`，清空内存重开场景并复原。 | `w < 680 px` 顶栏精简为控制器短名与 `"Live Link"`，`AnimSaveAssetBtn`（`64×21 px`）在 `1600×900`（`x: 1214, y: 74`）与 `880×640`（`x: 604, y: 74`）均完整处于 `AnimatorBar` 内；侧栏 `"Has Exit Time"` 标签宽 `73 px` 与复选框无挤压；`Save` 清除 `Clip *` 脏标，重开磁盘确认持久化生效且 `.controller.ron.meta` 字节零变化。 | `task_ba18aa94-receipt.json`（`P3-1`, `AN-12`）<br>`animator_panel.rs:69-99, 293-298`<br>`layout_fixes.rs:96-131` |
+
+- **独立 Windows 桌面会话四项原生交互登记**：
+  1. **原生窗口停靠与缩放**：离屏已覆盖 `DockSplit_r00` 分割拖拽与 `1600×900` / `880×640` 布局；真实 Win32 窗口边缘缩放、跨屏 DPI 与浮动窗拖出停靠留待独立 Windows 桌面会话实测。
+  2. **系统拖放**：内部资产拾取已覆盖；从资源管理器跨进程拖入资产留待独立 Windows 桌面会话实测。
+  3. **窗口失焦**：代码已核实指针与浮窗锚点清理分支；真实 `Alt+Tab` 系统级 `Focused(false)` 留待独立 Windows 桌面会话实测。
+  4. **实时预览帧钟**：固定步进与 `preview::advance` 累积逻辑已核实；真实窗口 `VSync` 连续播放帧率体感留待独立 Windows 桌面会话实测。
+- **批次计数说明**：本条为固定候选 `ee65883`（对应台账 `48ba2eb`）的定向视觉复验回执，不单独增加功能测试批次计数。
+
 ## Canvas 自动布局与双端共享求解（`task_ef8c85c1`）
 
 - 固定代码候选 `0ebdf705d7e18ef818e23d320d8b3ccbdc1056b6`，分支 `codex/task-ef8c85c1-integration`，基线 `b781698`。七个子项合计一项功能。变更位于 `crates/me-ui/src/auto_layout*`、`crates/me-ui-bridge/src/canvas*`、`crates/me-scene/src/{canvas_layout,canvas_transaction,format*}`、`crates/me-editor/src/{canvas_layout*,rect_tool*,headless_canvas*}` 及编辑器入口、`assets/canvas-auto-layout/scenes/`、`scripts/verify-canvas-auto-layout.ps1`。
