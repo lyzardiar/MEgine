@@ -1944,6 +1944,7 @@ dependencies = [
  "me-ui-bridge",
  "ron",
  "serde",
+ "serde_json",
  "tracing",
  "winit",
 ]

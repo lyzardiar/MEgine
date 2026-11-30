@@ -2613,6 +2613,12 @@ GPU可见集选取Amazonia两个原始sheep节点，2实例／1pose／2绘制对
 
 待集成后按 [Frame Debugger 技术规格 §6](designs/frame-debugger.md#6-两组后台夹具可复现验收canvassprite-与旧-3d) 运行 Editor 与 Player 的固定夹具，核对全帧提交序、硬件时间戳／显式禁用、附件预览、退出恢复和 FD-06 至 FD-08。集成风险为共享游标须跨 URP、2D 和 Overlay 保持连续，且预览须在 `end_pass` 使用当前附件。接口交接位于 `tmp/docs-artifacts/testing-batches/frame-debugger/subtask_f4d37a44/handoff.md`。
 
+## Frame Debugger Player 离屏捕获（`subtask_f974c2d1`）
+
+- 范围为 `crates/me-player/src/{args,main,presentation,frame_debug_capture,legacy_scene}.rs`、`crates/me-player/Cargo.toml` 和 `Cargo.lock` 中的 Player 依赖。随 Frame Debugger 集成计数。Player 在窗口创建前通过共享 Game View 会话输出 `report.ron` 和 `preview.png`，默认回放末步。常规 `--headless-capture` 可输出同一固定步的普通渲染帧。
+- 在独立 target 上使用共享接口候选 `9696bb7` 的 `me-render`、`me-gpu` 与 `me-ui-bridge` 快检。`cargo check --locked -p me-player --message-format=short` 通过，`cargo test --locked -q -p me-player args` 为 5 通过、0 失败，`cargo test --locked -q -p me-player pbr_showcase_resolves_legacy_draw_assets` 为 1 通过、0 失败。
+- 待主程序集成后执行 [技术规格 §6](designs/frame-debugger.md#6-两组后台夹具可复现验收canvassprite-与旧-3d) 与 [UE §5](designs/frame-debugger-ue.md#5-可复现后台走查步骤与实现后界面验收清单)。在 `tmp/docs-artifacts/testing-batches/frame-debugger/` 分别捕获 Canvas `assets/canvas-2d-mvp/scenes/Main.mscene.ron`、旧 PBR `assets/pbr-showcase/scenes/Main.mscene` 和 Player 内置 PBR。逐场景运行默认计时探测与 `--no-gpu-timestamps`，核对事件序、`DisabledByFlag` 与无计时字段。按报告的 `pass_label`、`event_range` 和 `events.stage_tag` 定位 Canvas 清屏、世界精灵末步、主光阴影末步和 `pbr_opaque` 首 Draw。检查精灵步的 HUD 位置仍为清屏色，检查阴影预览为非全白灰度并核对首网格截断。以 `--headless-capture` 对照两夹具的末步 RGBA 最大差为 0。另查 `--replay-step 4294967295` 退出非零、显示有效范围且未创建新输出目录。
+
 ## Sprite／Canvas 2D 动画共享运行时（subtask_dec95f01）
 
 - 变更范围覆盖 `crates/me-scene/src/animation_2d/`、场景归档与事务、`crates/me-asset/src/animation_index.rs`、Sprite 解析与世界／Canvas Quad 绘制。Editor 旧 Animator 创建状态补齐缺省 `motion_2d` 字段。归档开发版使用 `MSCENE06`，父任务按合入顺序定版，保留冻结的 `MSCENE05` 解码。
