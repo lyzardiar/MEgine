@@ -3,6 +3,7 @@
 //! Ships QuickJS-NG (`rquickjs`) with memory-safe POD ArrayBuffer block copy, 4-byte aligned
 //! command ring writeback, hot-reload, and `TypeRegistry` -> `@mengine/sdk` `.d.ts` codegen.
 
+mod canvas_controls;
 pub mod codegen;
 mod diagnostics;
 mod host_api;
@@ -15,6 +16,7 @@ pub mod vm;
 mod vm_runtime;
 pub mod watcher;
 
+pub use canvas_controls::{CanvasControlCommand, CanvasControlValue, CanvasValueChange, CanvasValueEvent, MAX_SCRIPT_DROPDOWN_OPTIONS, MAX_UI_CALLBACK_DEPTH, ScriptDropdownOption};
 pub use codegen::generate_sdk_dts;
 pub use diagnostics::{DebugResumeAction, JsStackInspector, ScriptDebugHook, ScriptFault, ScriptFaultKind, ScriptLog, ScriptLogLevel, ScriptLogOrigin, SourceLocation, StackFrameMapper};
 pub use host_api::{NoScriptHostAdapter, ScriptHostAdapter};
@@ -22,7 +24,7 @@ pub use lifecycle::ScriptSlotStatus;
 pub use loader::{LoadedScriptModule, RawJsSourceLoader, ScriptSourceLoader};
 pub use model::{ScriptComponents, ScriptEntityRef, ScriptFieldEntry, ScriptFieldValue, ScriptSlot};
 pub use schema::{ScriptFieldSchema, ScriptFieldStatus, ScriptFieldType, ScriptSchema, ScriptSchemaCache, query_script_schema};
-pub use session::{ScriptPreflightError, ScriptSessionMode, ScriptSessionOptions, ScriptSessionStartError, begin_play_session, call_canvas_entity_click, call_canvas_global_callback, call_canvas_global_input, dispatch_canvas_click, end_play_session, preflight, sync_play_session};
+pub use session::{ScriptPreflightError, ScriptSessionMode, ScriptSessionOptions, ScriptSessionStartError, begin_play_session, call_canvas_entity_click, call_canvas_entity_value, call_canvas_global_callback, call_canvas_global_input, call_canvas_global_value, dispatch_canvas_click, drain_canvas_value_events, end_play_session, preflight, sync_canvas_value_session, sync_play_session};
 pub use vm::{QuickJsVm, ScriptError, ScriptTickMetrics, ScriptVm, TRANSFORM_CMD_STRIDE_BYTES};
 pub use watcher::ScriptWatcher;
 

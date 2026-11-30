@@ -1,5 +1,5 @@
 use crate::{
-    LoadedScriptModule, ScriptError, ScriptFault, ScriptFaultKind, ScriptFieldEntry, ScriptFieldValue, ScriptSchema, ScriptSourceLoader,
+    CanvasControlValue, LoadedScriptModule, ScriptError, ScriptFault, ScriptFaultKind, ScriptFieldEntry, ScriptFieldValue, ScriptSchema, ScriptSourceLoader,
     diagnostics::js_fault,
     host_api::{HostBridge, ScriptTime, array, context_object, entity_object, exception},
     loader::{ModuleSources, ProjectModuleLoader, ProjectResolver, WRAPPER_PREFIX, validate_project_path},
@@ -12,15 +12,17 @@ use std::{cell::Cell, collections::HashMap, rc::Rc, sync::Arc};
 
 #[derive(Clone, Copy, Debug)]
 #[repr(usize)]
-pub(crate) enum Hook { Awake, Enable, Start, FixedUpdate, Update, Click, Disable, Destroy }
+pub(crate) enum Hook { Awake, Enable, Start, FixedUpdate, Update, Click, Disable, Destroy, SliderChanged, ToggleChanged, DropdownChanged }
 
 impl Hook {
-    const ALL: [Self; 8] = [Self::Awake, Self::Enable, Self::Start, Self::FixedUpdate, Self::Update, Self::Click, Self::Disable, Self::Destroy];
+    const ALL: [Self; 11] = [Self::Awake, Self::Enable, Self::Start, Self::FixedUpdate, Self::Update, Self::Click, Self::Disable, Self::Destroy,
+        Self::SliderChanged, Self::ToggleChanged, Self::DropdownChanged];
 
     pub fn name(self) -> &'static str {
         match self {
             Self::Awake => "onAwake", Self::Enable => "onEnable", Self::Start => "onStart", Self::FixedUpdate => "onFixedUpdate",
             Self::Update => "onUpdate", Self::Click => "onCanvasClick", Self::Disable => "onDisable", Self::Destroy => "onDestroy",
+            Self::SliderChanged => "onSliderChanged", Self::ToggleChanged => "onToggleChanged", Self::DropdownChanged => "onDropdownChanged",
         }
     }
 }
@@ -28,7 +30,7 @@ impl Hook {
 #[derive(Clone)]
 pub(crate) struct Behavior {
     template: Persistent<Object<'static>>,
-    hooks: [Option<Persistent<Function<'static>>>; 8],
+    hooks: [Option<Persistent<Function<'static>>>; Hook::ALL.len()],
     pub schema: ScriptSchema,
 }
 
@@ -142,7 +144,7 @@ impl QuickJsVm {
     }
 
     pub(crate) fn call_behavior(&self, instance: &Instance, behavior: &Behavior, callback: SlotCallback) -> Result<(), ScriptFault> {
-        let Some(function) = &behavior.hooks[callback.hook as usize] else { return Ok(()); };
+        let Some(function) = &behavior.hooks[callback.args.hook() as usize] else { return Ok(()); };
         let path = &behavior.schema.module_specifier;
         self.budget(path, || self.context.with(|ctx| {
             let result = || {
@@ -150,16 +152,39 @@ impl QuickJsVm {
                 let function = function.clone().restore(&ctx)?;
                 let bridge = self.script.bridge.as_ref().unwrap().clone().restore(&ctx)?;
                 let arg = context_object(&ctx, bridge, callback.token, callback.entity, callback.slot_id, callback.time)?;
-                let value: Value = match callback.hook {
-                    Hook::Update => function.call((This(instance), arg, callback.time.dt))?,
-                    Hook::FixedUpdate => function.call((This(instance), arg, callback.time.fixed_dt))?,
-                    Hook::Click => function.call((This(instance), arg, f64::from(callback.click_count)))?,
-                    _ => function.call((This(instance), arg))?,
+                let value: Value = match callback.args {
+                    SlotArgs::Lifecycle(Hook::Update) => function.call((This(instance), arg, callback.time.dt))?,
+                    SlotArgs::Lifecycle(Hook::FixedUpdate) => function.call((This(instance), arg, callback.time.fixed_dt))?,
+                    SlotArgs::Lifecycle(_) => function.call((This(instance), arg))?,
+                    SlotArgs::Click(count) => function.call((This(instance), arg, f64::from(count)))?,
+                    SlotArgs::Canvas(value) => call_canvas_value(&function, instance, arg, value)?,
                 };
                 ensure_synchronous(&ctx, value)
             };
             result().map_err(|error| js_fault(&ctx, error, path, ScriptFaultKind::RuntimeException))
         }))
+    }
+
+    pub(crate) fn invoke_global_value(&self, fn_name: &str, entity: Entity, value: &CanvasControlValue, path: &str) -> Result<(), ScriptFault> {
+        self.budget(path, || self.context.with(|ctx| {
+            let result = || {
+                let globals = ctx.globals();
+                let function: Function = globals.get(fn_name)?;
+                let bridge = self.script.bridge.as_ref().unwrap().clone().restore(&ctx)?;
+                let freeze: Function = bridge.get("freeze")?;
+                let entity = freeze.call((entity_object(&ctx, entity)?,))?;
+                ensure_synchronous(&ctx, call_canvas_value(&function, globals, entity, value)?)
+            };
+            result().map_err(|error| js_fault(&ctx, error, path, ScriptFaultKind::RuntimeException))
+        }))
+    }
+}
+
+fn call_canvas_value<'js>(function: &Function<'js>, receiver: Object<'js>, first: Object<'js>, value: &CanvasControlValue) -> rquickjs::Result<Value<'js>> {
+    match value {
+        CanvasControlValue::Slider(value) => function.call((This(receiver), first, *value)),
+        CanvasControlValue::Toggle(is_on) => function.call((This(receiver), first, *is_on)),
+        CanvasControlValue::Dropdown { index, option_text } => function.call((This(receiver), first, *index, option_text.as_str())),
     }
 }
 
@@ -169,13 +194,31 @@ pub(crate) struct ResolvedField {
     pub entity: Option<Entity>,
 }
 
-pub(crate) struct SlotCallback {
-    pub hook: Hook,
+pub(crate) struct SlotCallback<'a> {
+    pub args: SlotArgs<'a>,
     pub token: u32,
     pub entity: Entity,
     pub slot_id: u32,
     pub time: ScriptTime,
-    pub click_count: u32,
+}
+
+#[derive(Clone, Copy)]
+pub(crate) enum SlotArgs<'a> {
+    Lifecycle(Hook),
+    Click(u32),
+    Canvas(&'a CanvasControlValue),
+}
+
+impl SlotArgs<'_> {
+    pub fn hook(self) -> Hook {
+        match self {
+            Self::Lifecycle(hook) => hook,
+            Self::Click(_) => Hook::Click,
+            Self::Canvas(CanvasControlValue::Slider(_)) => Hook::SliderChanged,
+            Self::Canvas(CanvasControlValue::Toggle(_)) => Hook::ToggleChanged,
+            Self::Canvas(CanvasControlValue::Dropdown { .. }) => Hook::DropdownChanged,
+        }
+    }
 }
 
 fn export_default<'js>(ctx: &Ctx<'js>, path: &str) -> Result<Object<'js>, ScriptFault> {

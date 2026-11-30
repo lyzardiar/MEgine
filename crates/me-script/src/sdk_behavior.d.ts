@@ -10,11 +10,21 @@ export interface ScriptAssetRef {
   readonly guid: string | null;
   readonly path: string;
 }
+export type ScriptDropdownOption = string | {
+  text: string;
+  interactable?: boolean;
+  spriteGuid?: string | null;
+  spritePath?: string;
+  spriteSliceId?: number;
+};
 export interface ScriptHostApi {
   findEntityByName(name: string): EntityId | null;
   getTransform(target?: EntityId | null): ScriptTransform | null;
   getText(target?: EntityId | null): string | null;
   getSpriteOrder(target?: EntityId | null): number | null;
+  getSliderValue(target?: EntityId | null): number | null;
+  getToggleOn(target?: EntityId | null): boolean | null;
+  getDropdownValue(target?: EntityId | null): number | null;
   isActive(target?: EntityId | null): boolean;
   setPosition(target: EntityId | null, value: ScriptVec3): void;
   setPosition(value: ScriptVec3): void;
@@ -28,6 +38,10 @@ export interface ScriptHostApi {
   setSpriteColor(value: ScriptRgba): void;
   setActive(target: EntityId | null, value: boolean): void;
   setActive(value: boolean): void;
+  setSliderValue(target: EntityId | null, value: number, notify?: boolean): void;
+  setToggleOn(target: EntityId | null, isOn: boolean, notify?: boolean): void;
+  setDropdownValue(target: EntityId | null, index: number, notify?: boolean): void;
+  setDropdownOptions(target: EntityId | null, options: readonly ScriptDropdownOption[]): void;
   readonly log: Readonly<{
     info(message: string): void;
     warn(message: string): void;
@@ -65,6 +79,9 @@ export type BehaviourModule<F extends Record<string, ScriptFieldSchema> = Record
   onFixedUpdate?(ctx: ScriptContext, fixedDt: number): void;
   onUpdate?(ctx: ScriptContext, dt: number): void;
   onCanvasClick?(ctx: ScriptContext, count: number): void;
+  onSliderChanged?(ctx: ScriptContext, value: number): void;
+  onToggleChanged?(ctx: ScriptContext, isOn: boolean): void;
+  onDropdownChanged?(ctx: ScriptContext, index: number, optionText: string): void;
   onDisable?(ctx: ScriptContext): void;
   onDestroy?(ctx: ScriptContext): void;
 } & ThisType<{[K in keyof F]: ScriptFieldTypes[F[K]["type"]]} & Record<string, unknown>>;

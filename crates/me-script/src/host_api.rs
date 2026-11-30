@@ -1,4 +1,4 @@
-use crate::ScriptLogLevel;
+use crate::{CanvasControlCommand, CanvasValueChange, CanvasValueEvent, MAX_UI_CALLBACK_DEPTH, ScriptLogLevel, canvas_controls::{CanvasDispatch, parse_canvas_write}};
 use me_app::Time;
 use me_ecs::{Entity, HierarchyOrder, LocalTransform, SceneActive, SceneHierarchy, World, bevy_ecs::system::SystemState};
 use rquickjs::{Array, Ctx, Error, Exception, FromJs, Function, IntoJs, Object, Persistent, Value, function::Opt, object::Property};
@@ -8,16 +8,25 @@ pub(crate) const MAX_TEXT_BYTES: usize = 16 * 1024;
 pub(crate) const LOGS_PER_FRAME: usize = 64;
 
 /// Implemented by the scene/render integration. Reads must be side-effect free.
-/// Setters affect only the named property, are infallible and ignore a missing component.
+/// Setters are infallible and ignore a missing component.
 /// Callers validate all operations before setters run.
 pub trait ScriptHostAdapter {
     fn entity_name<'w>(&self, _world: &'w World, _entity: Entity) -> Option<&'w str> { None }
     fn entity_stable_id(&self, _world: &World, _entity: Entity) -> Option<u64> { None }
     fn get_text<'w>(&self, _world: &'w World, _entity: Entity) -> Option<&'w str> { None }
     fn get_sprite_order(&self, _world: &World, _entity: Entity) -> Option<i32> { None }
+    fn get_slider_value(&self, _world: &World, _entity: Entity) -> Option<f32> { None }
+    fn get_toggle_on(&self, _world: &World, _entity: Entity) -> Option<bool> { None }
+    fn get_dropdown_value(&self, _world: &World, _entity: Entity) -> Option<i32> { None }
     fn set_text(&self, _world: &mut World, _entity: Entity, _text: String) {}
     fn set_sprite_order(&self, _world: &mut World, _entity: Entity, _order: i32) {}
     fn set_sprite_color(&self, _world: &mut World, _entity: Entity, _rgba: [f32; 4]) {}
+
+    /// Normalize and commit the control value and any group peers atomically. Return only
+    /// effective value changes (old toggle members first), with their committed payloads.
+    /// Replacing options also refreshes the selection and caption silently and returns no changes.
+    /// The script host queues notifications after commit; this method must never dispatch callbacks.
+    fn apply_canvas_control(&self, _world: &mut World, _entity: Entity, _command: CanvasControlCommand) -> Vec<CanvasValueChange> { Vec::new() }
 }
 
 #[derive(Default)]
@@ -51,6 +60,9 @@ struct EntitySnapshot {
     transform: Option<LocalTransform>,
     text: Option<String>,
     sprite_order: Option<i32>,
+    slider_value: Option<f32>,
+    toggle_on: Option<bool>,
+    dropdown_value: Option<i32>,
 }
 
 impl Snapshot {
@@ -70,6 +82,9 @@ impl Snapshot {
                 transform: world.get::<LocalTransform>(entity).copied(),
                 text: adapter.get_text(world, entity).map(str::to_owned),
                 sprite_order: adapter.get_sprite_order(world, entity),
+                slider_value: adapter.get_slider_value(world, entity),
+                toggle_on: adapter.get_toggle_on(world, entity),
+                dropdown_value: adapter.get_dropdown_value(world, entity),
             });
         }
         snapshot.names = ordered_names.into_iter().map(|(name, (_, entity))| (name.into(), entity)).collect();
@@ -84,13 +99,14 @@ enum StagedOp {
     SpriteOrder(Entity, i32),
     SpriteColor(Entity, [f32; 4]),
     Active(Entity, bool),
+    Canvas(Entity, CanvasControlCommand, bool),
 }
 
 impl StagedOp {
     fn target(&self) -> Entity {
         match self {
             Self::Position(entity, _) | Self::Transform(entity, _) | Self::Text(entity, _)
-            | Self::SpriteOrder(entity, _) | Self::SpriteColor(entity, _) | Self::Active(entity, _) => *entity,
+            | Self::SpriteOrder(entity, _) | Self::SpriteColor(entity, _) | Self::Active(entity, _) | Self::Canvas(entity, _, _) => *entity,
         }
     }
 
@@ -117,6 +133,7 @@ impl StagedOp {
                 if let Some(snapshot) = snapshot { snapshot.sprite_order = adapter.get_sprite_order(world, entity); }
             }
             Self::SpriteColor(entity, value) => adapter.set_sprite_color(world, entity, value),
+            Self::Canvas(..) => unreachable!("canvas writes need the full snapshot and event queue"),
             Self::Active(entity, value) => {
                 if let Ok(mut entity) = world.get_entity_mut(entity) {
                     if let Some(mut active) = entity.get_mut::<SceneActive>() {
@@ -189,13 +206,21 @@ pub(crate) struct HostBridge {
     current: Rc<RefCell<Option<Invocation>>>,
     snapshot: Option<Rc<Snapshot>>,
     next_token: u32,
+    canvas_dispatch: Option<CanvasDispatch>,
+    canvas_events: Vec<CanvasValueEvent>,
+}
+
+#[derive(Default)]
+pub(crate) struct CommitOutcome {
+    pub active_changed: bool,
+    pub canvas_depth_exceeded: bool,
 }
 
 impl HostBridge {
     pub fn install<'js>(&self, ctx: &Ctx<'js>) -> rquickjs::Result<Persistent<Object<'static>>> {
         let current = self.current.clone();
-        let call = Function::new(ctx.clone(), move |ctx: Ctx<'js>, token: u32, op: String, a: Opt<Value<'js>>, b: Opt<Value<'js>>| {
-            dispatch(&ctx, &current, token, &op, a.0, b.0)
+        let call = Function::new(ctx.clone(), move |ctx: Ctx<'js>, token: u32, op: String, a: Opt<Value<'js>>, b: Opt<Value<'js>>, notify: Opt<Value<'js>>| {
+            dispatch(&ctx, &current, token, &op, a.0, b.0, notify.0)
         })?;
         let factory: Function = ctx.eval(include_str!("host_api.js"))?;
         let bridge: Object = factory.call((call,))?;
@@ -204,6 +229,12 @@ impl HostBridge {
     }
 
     pub fn invalidate_snapshot(&mut self) { self.snapshot = None; }
+
+    pub fn replace_canvas_dispatch(&mut self, dispatch: Option<CanvasDispatch>) -> Option<CanvasDispatch> {
+        std::mem::replace(&mut self.canvas_dispatch, dispatch)
+    }
+
+    pub fn drain_canvas_events(&mut self) -> Vec<CanvasValueEvent> { std::mem::take(&mut self.canvas_events) }
 
     pub fn begin(&mut self, world: &mut World, adapter: &dyn ScriptHostAdapter, entity: Option<Entity>) -> u32 {
         let token = self.next_token.checked_add(1).expect("script bridge token exhausted");
@@ -215,20 +246,35 @@ impl HostBridge {
         token
     }
 
-    pub fn commit(&mut self, invocation: Invocation, world: &mut World, adapter: &dyn ScriptHostAdapter) -> bool {
+    pub fn commit(&mut self, invocation: Invocation, world: &mut World, adapter: &dyn ScriptHostAdapter) -> CommitOutcome {
         let Invocation { snapshot, ops, .. } = invocation;
         drop(snapshot);
-        if ops.is_empty() { return false; }
-        let cached = self.snapshot.as_mut().and_then(Rc::get_mut);
-        let preserve_snapshot = cached.is_some();
-        let mut cached = cached;
-        let mut active_changed = false;
+        if ops.is_empty() { return CommitOutcome::default(); }
+        let mut outcome = CommitOutcome::default();
+        let mut dispatch = self.canvas_dispatch.clone();
+        let mut cached = self.snapshot.as_mut().and_then(Rc::get_mut);
+        let mut invalidate_snapshot = cached.is_none();
         for op in ops {
-            let entity = cached.as_deref_mut().and_then(|snapshot| snapshot.entities.get_mut(&op.target()));
-            active_changed |= op.commit(world, adapter, entity);
+            if let StagedOp::Canvas(entity, command, notify) = op {
+                let changes = adapter.apply_canvas_control(world, entity, command);
+                // A group write can change controls other than the command's target.
+                cached = None;
+                invalidate_snapshot = true;
+                if !notify || changes.is_empty() { continue; }
+                let parent = dispatch.get_or_insert_with(CanvasDispatch::default);
+                if parent.depth >= MAX_UI_CALLBACK_DEPTH {
+                    outcome.canvas_depth_exceeded |= parent.first_overflow();
+                } else {
+                    let child = CanvasDispatch { depth: parent.depth + 1, warned: parent.warned.clone() };
+                    self.canvas_events.extend(changes.into_iter().map(|change| CanvasValueEvent::with_dispatch(change, child.clone())));
+                }
+            } else {
+                let entity = cached.as_deref_mut().and_then(|snapshot| snapshot.entities.get_mut(&op.target()));
+                outcome.active_changed |= op.commit(world, adapter, entity);
+            }
         }
-        if active_changed || !preserve_snapshot { self.invalidate_snapshot(); }
-        active_changed
+        if outcome.active_changed || invalidate_snapshot { self.invalidate_snapshot(); }
+        outcome
     }
 
     pub fn finish(&self) -> Invocation {
@@ -254,7 +300,7 @@ pub(crate) fn entity_object<'js>(ctx: &Ctx<'js>, entity: Entity) -> rquickjs::Re
     Ok(object)
 }
 
-fn dispatch<'js>(ctx: &Ctx<'js>, current: &RefCell<Option<Invocation>>, token: u32, op: &str, a: Option<Value<'js>>, b: Option<Value<'js>>) -> rquickjs::Result<Value<'js>> {
+fn dispatch<'js>(ctx: &Ctx<'js>, current: &RefCell<Option<Invocation>>, token: u32, op: &str, a: Option<Value<'js>>, b: Option<Value<'js>>, notify: Option<Value<'js>>) -> rquickjs::Result<Value<'js>> {
     let (entity, snapshot) = {
         let active = current.borrow();
         let invocation = valid_invocation(active.as_ref(), token)
@@ -284,7 +330,7 @@ fn dispatch<'js>(ctx: &Ctx<'js>, current: &RefCell<Option<Invocation>>, token: u
     }
     if let Some(value) = b {
         let parsed = parse_target(ctx, a, entity).and_then(|target| {
-            parse_write(ctx, op, target.filter(|entity| snapshot.entities.contains_key(entity)), value)
+            parse_write(ctx, op, target.filter(|entity| snapshot.entities.contains_key(entity)), value, notify)
         });
         let mut active = current.borrow_mut();
         let invocation = active.as_mut().unwrap();
@@ -306,10 +352,17 @@ fn dispatch<'js>(ctx: &Ctx<'js>, current: &RefCell<Option<Invocation>>, token: u
             Some(transform) => transform_object(ctx, transform).map(Object::into_value),
             None => Ok(Value::new_null(ctx.clone())),
         },
-        "getText" => state.and_then(|entry| entry.text.as_deref()).map_or_else(|| Ok(Value::new_null(ctx.clone())), |value| value.into_js(ctx)),
-        "getSpriteOrder" => state.and_then(|entry| entry.sprite_order).map_or_else(|| Ok(Value::new_null(ctx.clone())), |value| value.into_js(ctx)),
+        "getText" => or_null(ctx, state.and_then(|entry| entry.text.as_deref())),
+        "getSpriteOrder" => or_null(ctx, state.and_then(|entry| entry.sprite_order)),
+        "getSliderValue" => or_null(ctx, state.and_then(|entry| entry.slider_value)),
+        "getToggleOn" => or_null(ctx, state.and_then(|entry| entry.toggle_on)),
+        "getDropdownValue" => or_null(ctx, state.and_then(|entry| entry.dropdown_value)),
         _ => Err(Exception::throw_type(ctx, "unknown script host operation")),
     }
+}
+
+fn or_null<'js>(ctx: &Ctx<'js>, value: Option<impl IntoJs<'js>>) -> rquickjs::Result<Value<'js>> {
+    value.map_or_else(|| Ok(Value::new_null(ctx.clone())), |value| value.into_js(ctx))
 }
 
 fn valid_invocation(invocation: Option<&Invocation>, token: u32) -> Option<&Invocation> {
@@ -330,7 +383,11 @@ fn parse_target<'js>(ctx: &Ctx<'js>, target: Value<'js>, default: Option<Entity>
     Ok(Entity::try_from_bits(u64::from(half("lo")?) | (u64::from(half("hi")?) << 32)))
 }
 
-fn parse_write<'js>(ctx: &Ctx<'js>, op: &str, target: Option<Entity>, value: Value<'js>) -> rquickjs::Result<Option<StagedOp>> {
+fn parse_write<'js>(ctx: &Ctx<'js>, op: &str, target: Option<Entity>, value: Value<'js>, notify: Option<Value<'js>>) -> rquickjs::Result<Option<StagedOp>> {
+    if matches!(op, "setSliderValue" | "setToggleOn" | "setDropdownValue" | "setDropdownOptions") {
+        let (command, notify) = parse_canvas_write(ctx, op, value, notify)?;
+        return Ok(target.map(|entity| StagedOp::Canvas(entity, command, notify)));
+    }
     let Some(target) = target else { return Ok(None); };
     let operation = match op {
         "setPosition" => StagedOp::Position(target, finite_vector(ctx, value, "non-finite transform")?),

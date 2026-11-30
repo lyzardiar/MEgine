@@ -1,8 +1,9 @@
 use crate::{
-    JsStackInspector, NoScriptHostAdapter, QuickJsVm, RawJsSourceLoader, ScriptDebugHook, ScriptError, ScriptFault, ScriptFaultKind,
+    CanvasValueEvent, JsStackInspector, MAX_UI_CALLBACK_DEPTH, NoScriptHostAdapter, QuickJsVm, RawJsSourceLoader, ScriptDebugHook, ScriptError, ScriptFault, ScriptFaultKind,
     ScriptHost, ScriptHostAdapter, ScriptLog, ScriptLogLevel, ScriptLogOrigin, ScriptSourceLoader, StackFrameMapper,
     host_api::{Invocation, LOGS_PER_FRAME, ScriptTime},
     lifecycle::{PlaySession, SlotKey, world_slots},
+    vm_runtime::SlotArgs,
 };
 use me_ecs::{Entity, World};
 use std::{cell::RefCell, collections::{HashMap, VecDeque}, fmt, path::PathBuf, rc::Rc, sync::Arc};
@@ -165,9 +166,17 @@ fn shutdown(world: &mut World, host: &mut ScriptHost) {
 
 /// Apply runtime field edits and reconcile activation immediately at an external mutation boundary.
 pub fn sync_play_session(world: &mut World) {
-    with_host(world, |host, world| {
-        if let Some(session) = &mut host.session { session.synchronize(world, &mut host.vm, &mut host.diagnostics); }
-    });
+    with_host(world, synchronize);
+}
+
+/// Like `sync_play_session`, preserving cascade depth for lifecycle hooks triggered by a
+/// declaration-side mutation such as changing an entity's activation.
+pub fn sync_canvas_value_session(world: &mut World, event: &CanvasValueEvent) {
+    with_canvas_event(world, event, synchronize);
+}
+
+fn synchronize(host: &mut ScriptHost, world: &mut World) {
+    if let Some(session) = &mut host.session { session.synchronize(world, &mut host.vm, &mut host.diagnostics); }
 }
 
 pub fn call_canvas_global_callback(world: &mut World, entity: Entity, fn_name: &str, count: u32) -> Result<(), ScriptError> {
@@ -181,7 +190,36 @@ pub fn call_canvas_global_input(world: &mut World, entity: Entity, fn_name: &str
 }
 
 pub fn call_canvas_entity_click(world: &mut World, entity: Entity, count: u32) {
-    with_host(world, |host, world| invoke_entity(host, world, entity, count));
+    with_host(world, |host, world| invoke_entity(host, world, entity, SlotArgs::Click(count)));
+}
+
+/// Run the script branch of a control's declared binding. A caller can proceed to
+/// `call_canvas_entity_value` even if this global callback fails.
+pub fn call_canvas_global_value(world: &mut World, event: &CanvasValueEvent, fn_name: &str) -> Result<(), ScriptError> {
+    with_canvas_event(world, event, |host, world| {
+        invoke_canvas_global(host, world, event.entity(), fn_name, |vm, path| vm.invoke_global_value(fn_name, event.entity(), event.value(), path))
+    }).unwrap_or(Ok(()))
+}
+
+/// Run healthy, active component slots in component vector order for a committed change.
+pub fn call_canvas_entity_value(world: &mut World, event: &CanvasValueEvent) {
+    with_canvas_event(world, event, |host, world| invoke_entity(host, world, event.entity(), SlotArgs::Canvas(event.value())));
+}
+
+/// Take committed script notifications in order, after the host is back in the World.
+/// Dispatch the returned events directly so chained writes retain their cascade depth.
+pub fn drain_canvas_value_events(world: &mut World) -> Vec<CanvasValueEvent> {
+    world.get_non_send_mut::<ScriptHost>().filter(|host| host.enabled)
+        .map_or_else(Vec::new, |mut host| host.vm.script.host.drain_canvas_events())
+}
+
+fn with_canvas_event<T>(world: &mut World, event: &CanvasValueEvent, call: impl FnOnce(&mut ScriptHost, &mut World) -> T) -> Option<T> {
+    with_host(world, |host, world| {
+        let previous = host.vm.script.host.replace_canvas_dispatch(Some(event.dispatch()));
+        let result = call(host, world);
+        host.vm.script.host.replace_canvas_dispatch(previous);
+        result
+    })
 }
 
 /// Dispatch the legacy binding first, then all eligible component slots even when it fails.
@@ -190,13 +228,13 @@ pub fn dispatch_canvas_click(world: &mut World, entity: Entity, count: u32, fn_n
         let result = fn_name.map_or(Ok(()), |name| {
             invoke_canvas_global(host, world, entity, name, |vm, path| vm.invoke_global_click(name, entity, count, path))
         });
-        invoke_entity(host, world, entity, count);
+        invoke_entity(host, world, entity, SlotArgs::Click(count));
         result
     }).unwrap_or(Ok(()))
 }
 
-fn invoke_entity(host: &mut ScriptHost, world: &mut World, entity: Entity, count: u32) {
-    if let Some(session) = &mut host.session { session.click(world, &mut host.vm, &mut host.diagnostics, entity, count); }
+fn invoke_entity(host: &mut ScriptHost, world: &mut World, entity: Entity, args: SlotArgs<'_>) {
+    if let Some(session) = &mut host.session { session.canvas_callback(world, &mut host.vm, &mut host.diagnostics, entity, args); }
 }
 
 fn invoke_canvas_global(
@@ -210,9 +248,7 @@ fn invoke_canvas_global(
     let result = call(&host.vm, path);
     let invocation = host.vm.script.host.finish();
     let changed_active = finish_callback(world, &mut host.vm, &mut host.diagnostics, adapter, origin, invocation, result, false)?;
-    if changed_active && let Some(session) = &mut host.session {
-        session.synchronize(world, &mut host.vm, &mut host.diagnostics);
-    }
+    if changed_active { synchronize(host, world); }
     Ok(())
 }
 
@@ -346,7 +382,13 @@ pub(crate) fn finish_callback(
         None => Ok(()),
     });
     match result {
-        Ok(()) => Ok(vm.script.host.commit(invocation, world, adapter)),
+        Ok(()) => {
+            let outcome = vm.script.host.commit(invocation, world, adapter);
+            if outcome.canvas_depth_exceeded {
+                diagnostics.diagnostic(origin, ScriptLogLevel::Warn, format!("Canvas value callback depth limit ({MAX_UI_CALLBACK_DEPTH}) reached"));
+            }
+            Ok(outcome.active_changed)
+        }
         Err(fault) => Err(diagnostics.fault(origin, fault, true, pause)),
     }
 }

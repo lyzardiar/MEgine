@@ -2,7 +2,7 @@ use crate::{
     QuickJsVm, ScriptComponents, ScriptEntityRef, ScriptFault, ScriptHostAdapter, ScriptLogLevel, ScriptLogOrigin, ScriptSlot, ScriptSourceLoader,
     host_api::ScriptTime,
     session::{ScriptDiagnostics, fault_origin, finish_callback, is_unassigned, origin, slot_origin, to_fault},
-    vm_runtime::{Behavior, Hook, Instance, ResolvedField, SlotCallback, live_entities},
+    vm_runtime::{Behavior, Hook, Instance, ResolvedField, SlotArgs, SlotCallback, live_entities},
 };
 use me_base::AssetGuid;
 use me_ecs::{Entity, HierarchyOrder, SceneHierarchy, World, bevy_ecs::system::SystemState};
@@ -170,7 +170,7 @@ impl PlaySession {
                 let slot = &self.slots[&key];
                 if slot.status.currently_enabled && (!slot.eligible() || !active.contains(&key.0)) && disabled.insert(key) {
                     self.slots.get_mut(&key).unwrap().status.currently_enabled = false;
-                    if self.call(world, vm, diagnostics, key, Hook::Disable, 0) {
+                    if self.call(world, vm, diagnostics, key, SlotArgs::Lifecycle(Hook::Disable)) {
                         active = active_slots(world, &order);
                         changed = true;
                     }
@@ -181,14 +181,14 @@ impl PlaySession {
                 if slot.status.currently_enabled || !slot.eligible() || !active.contains(&key.0) || !enabled.insert(key) { continue; }
                 if !slot.status.awake_called {
                     self.slots.get_mut(&key).unwrap().status.awake_called = true;
-                    if self.call(world, vm, diagnostics, key, Hook::Awake, 0) {
+                    if self.call(world, vm, diagnostics, key, SlotArgs::Lifecycle(Hook::Awake)) {
                         active = active_slots(world, &order);
                         changed = true;
                     }
                 }
                 if self.slots[&key].eligible() && active.contains(&key.0) {
                     self.slots.get_mut(&key).unwrap().status.currently_enabled = true;
-                    if self.call(world, vm, diagnostics, key, Hook::Enable, 0) {
+                    if self.call(world, vm, diagnostics, key, SlotArgs::Lifecycle(Hook::Enable)) {
                         active = active_slots(world, &order);
                         changed = true;
                     }
@@ -209,13 +209,13 @@ impl PlaySession {
             if !self.slots[&key].status.currently_enabled || !active.contains(&key.0) { continue; }
             let changed_start = !self.slots[&key].status.start_called && {
                 self.slots.get_mut(&key).unwrap().status.start_called = true;
-                self.call(world, vm, diagnostics, key, Hook::Start, 0)
+                self.call(world, vm, diagnostics, key, SlotArgs::Lifecycle(Hook::Start))
             };
             if changed_start {
                 if !deferred { self.reconcile(world, vm, diagnostics); }
                 active = active_slots(world, &order);
             }
-            if self.slots[&key].status.currently_enabled && active.contains(&key.0) && self.call(world, vm, diagnostics, key, hook, 0) {
+            if self.slots[&key].status.currently_enabled && active.contains(&key.0) && self.call(world, vm, diagnostics, key, SlotArgs::Lifecycle(hook)) {
                 if !deferred { self.reconcile(world, vm, diagnostics); }
                 active = active_slots(world, &order);
             }
@@ -241,19 +241,20 @@ impl PlaySession {
         metrics
     }
 
-    pub fn click(&mut self, world: &mut World, vm: &mut QuickJsVm, diagnostics: &mut ScriptDiagnostics, entity: Entity, count: u32) {
+    pub fn canvas_callback(&mut self, world: &mut World, vm: &mut QuickJsVm, diagnostics: &mut ScriptDiagnostics, entity: Entity, args: SlotArgs<'_>) {
         self.synchronize(world, vm, diagnostics);
         for key in self.order.iter().copied().filter(|key| key.0 == entity).collect::<Vec<_>>() {
-            if self.slots[&key].status.currently_enabled && self.call(world, vm, diagnostics, key, Hook::Click, count) {
+            if self.slots[&key].status.currently_enabled && self.call(world, vm, diagnostics, key, args) {
                 self.reconcile(world, vm, diagnostics);
             }
         }
     }
 
-    fn call(&mut self, world: &mut World, vm: &mut QuickJsVm, diagnostics: &mut ScriptDiagnostics, key: SlotKey, hook: Hook, click_count: u32) -> bool {
+    fn call(&mut self, world: &mut World, vm: &mut QuickJsVm, diagnostics: &mut ScriptDiagnostics, key: SlotKey, args: SlotArgs<'_>) -> bool {
         let slot = self.slots.get_mut(&key).unwrap();
         if slot.status.fault.is_some() { return false; }
         let Some((behavior, instance)) = &slot.instance else { return false; };
+        let hook = args.hook();
         if !behavior.has_hook(hook) { return false; }
 
         let time = ScriptTime::read(world);
@@ -263,7 +264,7 @@ impl PlaySession {
         if origin.entity_name.is_none() { origin.entity_name.clone_from(&slot.origin.entity_name); }
         if origin.entity_stable_id.is_none() { origin.entity_stable_id = slot.origin.entity_stable_id; }
         let token = vm.script.host.begin(world, adapter, Some(entity));
-        let result = vm.call_behavior(instance, behavior, SlotCallback { hook, token, entity, slot_id, time, click_count });
+        let result = vm.call_behavior(instance, behavior, SlotCallback { args, token, entity, slot_id, time });
         let invocation = vm.script.host.finish();
         match finish_callback(world, vm, diagnostics, adapter, origin.clone(), invocation, result, true) {
             Ok(changed) => changed,
@@ -278,10 +279,10 @@ impl PlaySession {
         let Some(slot) = self.slots.get_mut(&key) else { return; };
         if slot.status.currently_enabled {
             slot.status.currently_enabled = false;
-            self.call(world, vm, diagnostics, key, Hook::Disable, 0);
+            self.call(world, vm, diagnostics, key, SlotArgs::Lifecycle(Hook::Disable));
         }
         if self.slots[&key].status.awake_called {
-            self.call(world, vm, diagnostics, key, Hook::Destroy, 0);
+            self.call(world, vm, diagnostics, key, SlotArgs::Lifecycle(Hook::Destroy));
         }
         self.slots.remove(&key);
     }
