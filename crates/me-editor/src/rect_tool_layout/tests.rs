@@ -1,0 +1,269 @@
+use super::*;
+use crate::controls::{ActiveDrag, EditorInputController};
+use me_scene::{CanvasScaleMode, CanvasScaler, GridLayout, LayoutGroupKind, LayoutPadding, LinearLayout, SceneName, SiblingIndex, TransactionLog, UiImage, UiLayoutGroup};
+use winit::event::{ElementState, MouseButton};
+
+const VP: UiRect = UiRect { x: 0.0, y: 0.0, width: 640.0, height: 360.0 };
+
+struct SceneToolTest {
+    app: App,
+    state: EditorState,
+    controls: EditorInputController,
+    group: Entity,
+    children: [Entity; 3],
+}
+
+impl SceneToolTest {
+    fn new(kind: LayoutGroupKind, padding: LayoutPadding) -> Self {
+        let mut state = EditorState::default();
+        state.scene_is_2d = true;
+        state.show_grid = false;
+        state.cam_distance = 12.0;
+        let mut app = crate::build_editor_app(true);
+        let canvas = app.world.spawn((UiCanvas::default(), CanvasScaler { scale_mode: CanvasScaleMode::ConstantPixelSize, ..Default::default() })).id();
+        let group = app.world.spawn((ParentEntity(canvas), SceneName("Test Layout".into()),
+            RectTransform { size_delta: [300.0, 160.0], ..Default::default() },
+            UiLayoutGroup { kind, padding, ..Default::default() })).id();
+        let children = std::array::from_fn(|i| {
+            app.world.spawn((ParentEntity(group), SiblingIndex(i as u32),
+                RectTransform { anchored_position: [11.0, 13.0], size_delta: [60.0, 50.0], ..Default::default() }, UiImage::default())).id()
+        });
+        app.tick_edit_only();
+        Self { app, state, controls: EditorInputController::default(), group, children }
+    }
+
+    fn tree(&mut self) -> UiTree {
+        let mut tree = UiTree::new();
+        let root = tree.spawn("scene_view", WidgetKind::ViewportSlot { view_id: 0, title: "Scene".into() }, UiStyle {
+            width: Some(VP.width), height: Some(VP.height), clip_children: true, ..Default::default()
+        });
+        tree.set_root(root);
+        draw(&mut tree, root, &mut self.app, &self.state, [VP.width, VP.height]);
+        tree.compute_layout(VP.width, VP.height);
+        rect_tool_layout::finalize_strokes(&mut tree);
+        tree
+    }
+
+    fn frame(&mut self) -> CanvasFrame { viewport_frame(&mut self.app, VP, &self.state) }
+
+    fn point(&mut self, entity: Entity, x: i8, y: i8) -> Vec2 {
+        let frame = self.frame();
+        node_point(&frame, entity, rect_point(frame.node(entity).unwrap().local_rect, x, y), None).unwrap()
+    }
+
+    fn rect(&self, entity: Entity) -> RectTransform { *self.app.world.get::<RectTransform>(entity).unwrap() }
+
+    fn select(&mut self, entity: Entity) { self.state.select_entity(Some(entity), &self.app); }
+
+    fn drag_to(&mut self, point: Vec2) {
+        let tree = self.tree();
+        self.controls.handle_cursor_moved(point.x, point.y, Some(&tree), &mut self.state, &mut self.app);
+    }
+
+    fn button(&mut self, point: Vec2, action: ElementState) {
+        self.drag_to(point);
+        let tree = self.tree();
+        self.controls.handle_mouse_button(MouseButton::Left, action, &tree, &mut self.state, &mut self.app, None);
+    }
+
+    fn press(&mut self, point: Vec2) -> Option<RectHandle> {
+        self.button(point, ElementState::Pressed);
+        match self.controls.active_drag {
+            Some(ActiveDrag::Rect(RectDrag::Ui { handle, .. })) => Some(handle),
+            _ => None,
+        }
+    }
+
+    fn undo_len(&self) -> usize { self.app.world.resource::<TransactionLog>().undo_len() }
+}
+
+#[test]
+fn scene_layout_axis_permissions_match_display_and_real_mouse_events() {
+    let mut test = SceneToolTest::new(LayoutGroupKind::Horizontal(LinearLayout::default()), LayoutPadding::default());
+    let child = test.children[0];
+    let authored = test.rect(child);
+    let settings = [
+        ([true, true], true, 0), ([false, true], true, 2), ([true, false], true, 2), ([false, false], true, 8), ([true, true], false, 8),
+    ];
+    for (axes, enabled, count) in settings {
+        *test.app.world.get_mut::<UiLayoutGroup>(test.group).unwrap() = UiLayoutGroup {
+            enabled, kind: LayoutGroupKind::Horizontal(LinearLayout { child_control_width: axes[0], child_control_height: axes[1], ..Default::default() }),
+            ..Default::default()
+        };
+        test.select(child);
+        let tree = test.tree();
+        let names = |name| tree.iter().filter(|(_, node)| node.name == name).count();
+        assert_eq!(names("scene_view::rect_resize"), count);
+        assert_eq!(names("scene_view::layout::locked"), if enabled && axes == [true; 2] { 4 } else { 0 });
+        assert_eq!(names("scene_view::rect_pivot"), 1);
+        assert_eq!(names("scene_view::rect_rotate"), 1);
+        for (x, y) in HANDLES {
+            test.select(child);
+            let point = test.point(child, x, y);
+            let expected = if !enabled || (x == 0 || !axes[0]) && (y == 0 || !axes[1]) {
+                Some(RectHandle::Resize(x, y))
+            } else { None };
+            assert_eq!(test.press(point), expected, "axes {axes:?}, handle {x},{y}");
+            if expected.is_none() { test.drag_to(point + Vec2::new(9.0, 9.0)); }
+            test.button(point, ElementState::Released);
+            assert_eq!(test.rect(child), authored);
+        }
+        test.select(child);
+        let interior = test.point(child, -1, 0).lerp(test.point(child, 0, 0), 0.5);
+        assert_eq!(test.press(interior), (!enabled).then_some(RectHandle::Move));
+        test.button(interior, ElementState::Released);
+        for (name, handle) in [("scene_view::rect_pivot", RectHandle::Pivot), ("scene_view::rect_rotate", RectHandle::Rotate)] {
+            let p = tree.iter().find(|(_, node)| node.name == name).unwrap().1.computed_rect;
+            let p = Vec2::new(p.x + p.width * 0.5, p.y + p.height * 0.5);
+            assert_eq!(test.press(p), Some(handle));
+            test.button(p, ElementState::Released);
+        }
+        let frame = test.frame();
+        assert_eq!(frame.layout_driver(child).is_some(), enabled);
+        if !enabled {
+            let node = frame.node(child).unwrap();
+            assert_eq!(node.logical_rect, me_ui_bridge::rect_spec(&authored).solve(node.parent_rect));
+        }
+    }
+    assert_eq!(test.undo_len(), 0);
+}
+
+#[test]
+fn scene_layout_child_resize_changes_only_open_size_and_reflows_before_commit() {
+    let mut test = SceneToolTest::new(LayoutGroupKind::Horizontal(LinearLayout { child_control_width: false, ..Default::default() }), LayoutPadding::default());
+    let [child, sibling, _] = test.children;
+    let authored = test.rect(child);
+    let original_sibling = test.rect(sibling);
+    let old_slot = test.frame().layout_slot(sibling).unwrap();
+    test.select(child);
+    let start = test.point(child, 1, 0);
+    assert_eq!(test.press(start), Some(RectHandle::Resize(1, 0)));
+    let end = start + Vec2::new(20.0, 9.0);
+    test.drag_to(end);
+    assert_eq!(test.rect(child), RectTransform { size_delta: [80.0, 50.0], ..authored });
+    assert_eq!(test.rect(sibling), original_sibling);
+    assert_eq!(test.frame().layout_slot(sibling).unwrap().min[0], old_slot.min[0] + 20.0);
+    assert_eq!(test.undo_len(), 0);
+    assert!(!test.state.scene_dirty);
+    test.button(end, ElementState::Released);
+    assert_eq!(test.undo_len(), 1);
+    assert_eq!(test.state.undo(&mut test.app).as_deref(), Some("Rect Tool"));
+    assert_eq!(test.rect(child), authored);
+    assert_eq!(test.frame().layout_slot(sibling), Some(old_slot));
+    assert_eq!(test.state.redo(&mut test.app).as_deref(), Some("Rect Tool"));
+    assert_eq!(test.rect(child).size_delta, [80.0, 50.0]);
+}
+
+#[test]
+fn scene_layout_grid_container_drag_reflows_and_commits_only_parent_rect() {
+    let mut test = SceneToolTest::new(LayoutGroupKind::Grid(GridLayout { cell_size: [80.0, 50.0], spacing: [10.0, 10.0], ..Default::default() }),
+        LayoutPadding { left: 10.0, right: 10.0, top: 10.0, bottom: 10.0 });
+    let group = test.group;
+    let authored = test.rect(group);
+    let children = test.children.map(|entity| test.rect(entity));
+    test.select(group);
+    let tree = test.tree();
+    assert!(tree.iter().any(|(_, node)| node.name == format!("scene_view::layout::{}", group.to_bits()) && node.style.corner_radius == 9.0));
+    assert!(tree.iter().any(|(_, node)| node.style.fill_color == [pk::IC_CANVAS[0], pk::IC_CANVAS[1], pk::IC_CANVAS[2], 0.35] && node.style.height == Some(1.0)));
+    assert_eq!(test.frame().layout_group_info(group).unwrap().grid, Some([3, 1]));
+    let start = test.point(group, 1, 0);
+    assert_eq!(test.press(start), Some(RectHandle::Resize(1, 0)));
+    let end = start - Vec2::new(100.0, 0.0);
+    test.drag_to(end);
+    assert_eq!(test.frame().layout_group_info(group).unwrap().grid, Some([2, 2]));
+    let [width, height] = test.rect(group).size_delta;
+    assert!((width - 200.0).abs() < 0.001 && height == 160.0);
+    assert_eq!(test.children.map(|entity| test.rect(entity)), children);
+    assert_eq!(test.undo_len(), 0);
+    assert!(!test.state.scene_dirty);
+    test.button(end, ElementState::Released);
+    assert_eq!(test.undo_len(), 1);
+    assert_eq!(test.state.undo(&mut test.app).as_deref(), Some("Rect Tool"));
+    assert_eq!(test.rect(group), authored);
+    assert_eq!(test.children.map(|entity| test.rect(entity)), children);
+    assert_eq!(test.frame().layout_group_info(group).unwrap().grid, Some([3, 1]));
+    test.state.show_gizmos = false;
+    assert!(!test.tree().iter().any(|(_, node)| node.name.contains("::layout::")));
+    assert_eq!(test.press(start), None);
+}
+
+#[test]
+fn scene_layout_reverse_keeps_hierarchy_pick_priority() {
+    let mut test = SceneToolTest::new(LayoutGroupKind::Horizontal(LinearLayout::default()), LayoutPadding::default());
+    let [first, second, third] = test.children;
+    test.app.world.entity_mut(third).insert(me_scene::SceneActive(false));
+    for entity in [first, second] {
+        let mut rect = test.app.world.get_mut::<RectTransform>(entity).unwrap();
+        rect.size_delta = [60.0, 60.0];
+        rect.rotation_degrees = 45.0;
+    }
+    let initial = test.frame();
+    let left = node_point(&initial, first, [0.0; 2], None).unwrap();
+    let right = node_point(&initial, second, [0.0; 2], None).unwrap();
+    let overlap = left.midpoint(right).to_array();
+    assert_eq!(pick(&mut test.app, &test.state, overlap, VP), Some(second));
+    test.app.world.get_mut::<UiLayoutGroup>(test.group).unwrap().kind =
+        LayoutGroupKind::Horizontal(LinearLayout { reverse_arrangement: true, ..Default::default() });
+    let reversed = test.frame();
+    assert_eq!(node_point(&reversed, first, [0.0; 2], None), Some(right));
+    assert_eq!(node_point(&reversed, second, [0.0; 2], None), Some(left));
+    assert_eq!(pick(&mut test.app, &test.state, overlap, VP), Some(second));
+    test.app.world.entity_mut(first).insert(SiblingIndex(3));
+    assert_eq!(pick(&mut test.app, &test.state, overlap, VP), Some(first));
+}
+
+#[test]
+fn scene_layout_overflow_draws_inherited_clip_and_full_selection_box() {
+    let mut test = SceneToolTest::new(LayoutGroupKind::Grid(GridLayout { cell_size: [80.0, 50.0], spacing: [10.0, 10.0], ..Default::default() }),
+        LayoutPadding { left: 10.0, right: 10.0, top: 10.0, bottom: 10.0 });
+    let group = test.group;
+    let child = test.children[2];
+    test.app.world.get_mut::<RectTransform>(group).unwrap().size_delta = [200.0, 90.0];
+    test.app.world.entity_mut(group).insert(UiImage { clip_children: true, ..Default::default() });
+    let clip_y = test.point(group, 0, -1).y;
+    let top = test.point(child, 0, 1);
+    let bottom = test.point(child, 0, -1);
+    assert!(top.y < clip_y && clip_y < bottom.y);
+    assert_eq!(pick(&mut test.app, &test.state, [top.x, (top.y + clip_y) * 0.5], VP), Some(child));
+    assert_eq!(pick(&mut test.app, &test.state, [top.x, (bottom.y + clip_y) * 0.5], VP), None);
+    test.select(child);
+    let tree = test.tree();
+    assert!(tree.iter().any(|(_, n)| n.style.fill_color == pk::IC_CANVAS && n.computed_rect.height == 1.0
+        && (n.computed_rect.y + 0.5 - clip_y).abs() < 0.01));
+    assert!(tree.iter().any(|(_, n)| n.style.fill_color == pk::RECT_OUTLINE && n.computed_rect.height == 1.5
+        && (n.computed_rect.y + 0.75 - bottom.y).abs() < 0.01));
+    assert_eq!(tree.iter().filter(|(_, n)| n.name == "scene_view::layout::locked").count(), 4);
+    let hit = tree.hit_test(top.x, clip_y).and_then(|id| crate::controls_ctx::resolve_hit(&tree, id));
+    assert_eq!(hit.map(|(name, _)| name).as_deref(), Some("scene_view"));
+}
+
+#[test]
+fn scene_layout_driven_pivot_and_rotate_remain_editable() {
+    let mut test = SceneToolTest::new(LayoutGroupKind::Horizontal(LinearLayout::default()), LayoutPadding::default());
+    let child = test.children[0];
+    let authored = test.rect(child);
+    test.select(child);
+    let center = |tree: &UiTree, name| {
+        let r = tree.iter().find(|(_, node)| node.name == name).unwrap().1.computed_rect;
+        Vec2::new(r.x + r.width * 0.5, r.y + r.height * 0.5)
+    };
+    let tree = test.tree();
+    let pivot = center(&tree, "scene_view::rect_pivot");
+    assert_eq!(test.press(pivot), Some(RectHandle::Pivot));
+    test.button(pivot + Vec2::new(12.0, -10.0), ElementState::Released);
+    let after = test.rect(child);
+    assert!(after.pivot[0] > authored.pivot[0] && after.pivot[1] > authored.pivot[1]);
+    assert_eq!(after, RectTransform { pivot: after.pivot, ..authored });
+    assert_eq!(test.undo_len(), 1);
+    assert_eq!(test.state.undo(&mut test.app).as_deref(), Some("Rect Tool"));
+    let tree = test.tree();
+    let rotate = center(&tree, "scene_view::rect_rotate");
+    assert_eq!(test.press(rotate), Some(RectHandle::Rotate));
+    test.button(pivot + (rotate - pivot).perp(), ElementState::Released);
+    let after = test.rect(child);
+    assert!((after.rotation_degrees.abs() - 90.0).abs() < 1.0);
+    assert_eq!(after, RectTransform { rotation_degrees: after.rotation_degrees, ..authored });
+    assert_eq!(test.undo_len(), 1);
+    assert_eq!(test.state.undo(&mut test.app).as_deref(), Some("Rect Tool"));
+    assert_eq!(test.rect(child), authored);
+}

@@ -123,6 +123,7 @@ pub fn build_editor_ui_tree(
     {
         tree.compute_layout(width, height);
     }
+    crate::rect_tool_layout::finalize_strokes(&mut tree);
     tree
 }
 

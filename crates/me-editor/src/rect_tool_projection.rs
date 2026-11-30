@@ -74,7 +74,10 @@ pub(crate) fn rotation_handle(frame: &CanvasFrame, entity: Entity, rect: CanvasR
     let left = node_point(frame, entity, rect_point(rect, -1, 1), camera_plane)?;
     let right = node_point(frame, entity, rect_point(rect, 1, 1), camera_plane)?;
     let center = node_point(frame, entity, rect_point(rect, 0, 0), camera_plane)?;
-    let along = (right - left).try_normalize()?;
+    let along = (right - left).try_normalize().or_else(|| {
+        let [x, y] = rect_point(rect, 0, 1);
+        (node_point(frame, entity, [x + 1.0, y], camera_plane)? - edge).try_normalize()
+    })?;
     let mut normal = Vec2::new(along.y, -along.x);
     if normal.dot(edge - center) < 0.0 { normal = -normal; }
     Some((edge, edge + normal * 18.0))
