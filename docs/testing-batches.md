@@ -2739,6 +2739,23 @@ Windows RX 6800 XT／Vulkan，动画抓图目标为 sRGB、DPI 1。证据位于 
   4. **实时预览帧钟**：固定步进与 `preview::advance` 累积逻辑已核实；真实窗口 `VSync` 连续播放帧率体感留待独立 Windows 桌面会话实测。
 - **批次计数说明**：本条为固定候选 `ee65883`（对应台账 `48ba2eb`）的定向视觉复验回执，不单独增加功能测试批次计数。
 
+#### 动画原生补验阻塞与恢复条件（`task_db5a1d6d`）
+
+独立 QA `task_28f94ac0` 回执已验收。**原生实测 0/4，通过 0，失败 0，待测 4。** AV-01～AV-06 继续作为离屏与静态基线。本条仅登记验证状态，功能测试批次计数增量为 0。
+
+固定候选为 `ee65883bbc8818661f1dd342289ad76ff5215f4c`，前置台账为 `8dc134a`。QA 核对候选与取证时主线的源码、依赖及资产一致，动画夹具 `assets/sprite-canvas-animation` 的树哈希为 `7cca264fc40c8e75ba3ffeca056a7da988b4b220`。前置 `me-editor.exe` SHA-256 为 `e0b4ae9a242116a642950a7dd1cd01dde36f6805f494f41ead0c33e109b9cd4e`。QA 对现有 **13 份** Editor 取哈希，**0 份匹配**。本轮候选构建未重建。
+
+四项恢复均以固定候选和保留全部 `.meta` 的隔离项目副本为前提。可使用匹配前置指纹的 Editor，也可从同一提交重建。重建时登记构建提交、命令、二进制路径及新 SHA-256，再按对应行恢复验证。
+
+| QA 回执项 | 本轮阻塞 | 恢复条件与取证 |
+| --- | --- | --- |
+| `NATIVE-ANIM-01` 浮动窗停靠、Win32 边缘缩放与跨屏 DPI | 仅活动控制台会话 1，RDP 在监听，Hyper-V 查询只见宿主机。只查到一个活动显示器。 | 在独立 Windows 桌面会话准备两块缩放比例不同的显示器。打开 `Animator.mscene.ron`，完成浮动面板拖出和重新停靠、Win32 边缘缩放及双屏往返。记录客户区尺寸、两屏缩放、窗口 DPI、停靠状态及 Animator Save 和切片入口命中。 |
+| `NATIVE-ANIM-02` Explorer 跨进程拖放 | Explorer 均在控制台会话 1，缺少独立会话中的源和目标窗口。 | 在同一独立会话打开 Explorer 与候选 Editor，记录双方 PID 和会话 ID。从 Explorer 拖入夹具 `Textures/AnimationFrames.png`，记录接收反馈、实际落点及资产和侧车结果。 |
+| `NATIVE-ANIM-03` `Alt+Tab` 系统失焦 | 缺少独立会话中的 Editor 和第二个切换窗口。 | 在独立会话打开候选 Editor 和另一程序。分别以切片浮窗打开和拖拽捕获状态执行真实 `Alt+Tab`，在外窗松手后切回。核对浮窗锚点、拖拽及按键状态清理和后续操作命中。 |
+| `NATIVE-ANIM-04` VSync 连续预览帧钟 | 无独立可见窗口，呈现样本 0 条、预览 tick 样本 0 条。候选优先选择 `Mailbox`、`Immediate` 或 `AutoNoVsync`，实际模式尚未采样。 | 在独立会话打开 `Loop.mscene.ron` 播放 `Loop.anim2d.ron`，确认实际生效的同步呈现模式。连续至少 30 秒分别记录呈现事件与预览 tick 或逐循环时间戳。登记适配器、刷新率、实际呈现模式、样本量、帧间隔中位数和 P95，以及相对夹具 60 tick、60 tick/s 的循环耗时偏差。若无法建立同步呈现，保留待测。 |
+
+逐项步骤与原始取证位于 `tmp/docs-artifacts/task_28f94ac0/`，包括 `receipt.json`、`candidate-audit.txt`、`session-display-probe.txt`、`editor-sha256.json` 和 `source-probe.txt`。
+
 ## Canvas 自动布局与双端共享求解（`task_ef8c85c1`）
 
 - 固定代码候选 `0ebdf705d7e18ef818e23d320d8b3ccbdc1056b6`，分支 `codex/task-ef8c85c1-integration`，基线 `b781698`。七个子项合计一项功能。变更位于 `crates/me-ui/src/auto_layout*`、`crates/me-ui-bridge/src/canvas*`、`crates/me-scene/src/{canvas_layout,canvas_transaction,format*}`、`crates/me-editor/src/{canvas_layout*,rect_tool*,headless_canvas*}` 及编辑器入口、`assets/canvas-auto-layout/scenes/`、`scripts/verify-canvas-auto-layout.ps1`。
