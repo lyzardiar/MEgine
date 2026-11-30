@@ -1,13 +1,13 @@
 //! Scroll geometry, viewport picking and physical-pointer arbitration.
 
 use crate::canvas::CanvasHierarchy;
-use crate::{CanvasControlIssue, CanvasFrame, CanvasReceiver};
+use crate::{CanvasControlIssue, CanvasFrame, CanvasReceiver, CanvasView};
 use bevy_ecs::prelude::*;
 use me_base::{Mat3, Vec2};
 use me_ecs::ParentEntity;
-use me_scene::{CanvasBindingError, CanvasBindingSlot, RectTransform, ScrollMovementType, ScrollRect};
+use me_scene::{CanvasBindingError, CanvasBindingSlot, RectMask2D, RectTransform, ScrollMovementType, ScrollRect, UiImage};
 use me_ui::rect_layout::CanvasRect;
-use me_ui::scroll_math::{ScrollBounds, ScrollMovement, scroll_drag_delta, scroll_wheel_delta};
+use me_ui::scroll_math::{ScrollBounds, ScrollMovement, padded_mask_rect, scroll_drag_delta, scroll_wheel_delta};
 use std::collections::{HashMap, HashSet};
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -279,4 +279,59 @@ pub(crate) fn store_position(world: &mut World, status: CanvasScrollStatus) {
         let next = [if scroll.horizontal { x } else { previous[0] }, if scroll.vertical { y } else { previous[1] }];
         if previous != next { scroll.normalized_position = next; }
     }
+}
+
+/// Reveal an already visible focus target, from the innermost scroll content outward.
+pub(crate) fn reveal(frame: &mut CanvasFrame, world: &mut World, entity: Entity, view: CanvasView) -> bool {
+    let Some(node) = frame.node(entity) else { return false; };
+    let canvas = node.canvas;
+    let mut inside = entity;
+    let mut path = HashSet::new();
+    let mut changed = false;
+    while let Some(parent) = world.get::<ParentEntity>(inside).map(|parent| parent.0) {
+        if frame.owners.get(&parent) != Some(&canvas) || !path.insert(inside) { break; }
+        if let Some(geometry) = scroll_geometry(frame, world, parent)
+            && path.contains(&geometry.target.content)
+            && let Some(delta) = reveal_delta(frame, world, entity, geometry.target.viewport)
+        {
+            let content = geometry.target.content;
+            let previous = world.get::<RectTransform>(content).unwrap().anchored_position;
+            if geometry.move_content(world, geometry.bounds.clamp_delta(delta)) {
+                frame.rebuild(world, view);
+                if frame.clipped_screen_rect(entity).is_some() {
+                    if let Some(updated) = geometry_for(frame, world, geometry.target) { store_position(world, updated.status()); }
+                    changed = true;
+                } else {
+                    world.get_mut::<RectTransform>(content).unwrap().anchored_position = previous;
+                    frame.rebuild(world, view);
+                }
+            }
+        }
+        inside = parent;
+    }
+    changed
+}
+
+fn reveal_delta(frame: &CanvasFrame, world: &World, entity: Entity, viewport: Entity) -> Option<Vec2> {
+    let node = frame.node(entity)?;
+    let window = frame.node(viewport)?;
+    let window_from_node = window.local_from_plane? * node.paint_to_plane;
+    let [left, bottom] = node.local_rect.min;
+    let [right, top] = node.local_rect.max;
+    let corners = [[left, bottom], [left, top], [right, bottom], [right, top]].map(|p| window_from_node.transform_point2(p.into()));
+    if !corners.iter().all(|corner| corner.is_finite()) { return None; }
+    let min = corners.into_iter().reduce(Vec2::min)?;
+    let max = corners.into_iter().reduce(Vec2::max)?;
+    let rect = if let Some(mask) = world.get::<RectMask2D>(viewport).filter(|mask| mask.enabled) {
+        let image_clip = world.get::<UiImage>(viewport).is_some_and(|image| image.clip_children);
+        padded_mask_rect(window.local_rect, mask.padding, image_clip)?
+    } else { window.local_rect };
+    Some(Vec2::from_array(std::array::from_fn(|axis| {
+        let to_min = rect.min[axis] - min[axis];
+        let to_max = rect.max[axis] - max[axis];
+        // If the item covers both edges, it already shows as much as the window can display.
+        if to_min > 0.0 && to_max < 0.0 { 0.0 }
+        else if to_min > 0.0 { to_min }
+        else { to_max.min(0.0) }
+    })))
 }

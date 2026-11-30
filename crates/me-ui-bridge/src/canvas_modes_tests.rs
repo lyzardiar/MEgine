@@ -282,11 +282,13 @@ fn perspective_near_far_and_pixel_camera_visibility_match_view_contract() {
     runtime.layout_frame(&mut app.world, near_cut);
     assert_eq!(picked(&runtime, [700, 360]), Some(ids[&31]));
     assert!(picked(&runtime, [580, 360]).is_none());
+    assert!(runtime.frame().clipped_screen_rect(ids[&31]).is_some());
     app.world.get_mut::<LocalTransform>(ids[&30]).unwrap().translation[2] = -101.0;
     app.tick(0.0);
     let far_cut = view(&app, 1280, 720);
     runtime.layout_frame(&mut app.world, far_cut);
     assert!(picked(&runtime, [640, 360]).is_none());
+    assert!(runtime.frame().clipped_screen_rect(ids[&31]).is_none());
 
     let mut authored = app.world.get_mut::<Camera3D>(camera).unwrap();
     authored.projection = CameraProjection::Orthographic;
@@ -367,7 +369,7 @@ fn canvas_controls_mask_gpu_pixels_match_reverse_hits_in_all_three_modes() {
         let canvas = ids[&root_id];
         let base = app.world.spawn((ParentEntity(canvas), SiblingIndex(0),
             RectTransform { size_delta: [220.0, 120.0], ..Default::default() },
-            UiImage { color: [1.0, 0.0, 1.0, 1.0], ..Default::default() }, UiButton { hovered_color: [1.0; 4], pressed_color: [1.0; 4], ..Default::default() })).id();
+            UiImage { color: [1.0, 0.0, 1.0, 1.0], ..Default::default() }, UiButton { hovered_color: [1.0; 4], focused_color: [1.0; 4], pressed_color: [1.0; 4], ..Default::default() })).id();
         let outer = app.world.spawn((ParentEntity(canvas), SiblingIndex(1),
             RectTransform { size_delta: [120.0, 80.0], ..Default::default() },
             UiImage { color: [0.0; 4], clip_children: true, raycast_target: false, ..Default::default() },
@@ -376,7 +378,7 @@ fn canvas_controls_mask_gpu_pixels_match_reverse_hits_in_all_three_modes() {
             RectTransform { size_delta: [180.0, 72.0], rotation_degrees: 30.0, ..Default::default() },
             RectMask2D::default())).id();
         let top = app.world.spawn((ParentEntity(inner), RectTransform { size_delta: [220.0, 160.0], ..Default::default() },
-            UiImage { color: [0.0, 1.0, 0.0, 1.0], ..Default::default() }, UiButton { hovered_color: [1.0; 4], pressed_color: [1.0; 4], ..Default::default() })).id();
+            UiImage { color: [0.0, 1.0, 0.0, 1.0], ..Default::default() }, UiButton { hovered_color: [1.0; 4], focused_color: [1.0; 4], pressed_color: [1.0; 4], ..Default::default() })).id();
         app.tick(0.0);
         let view = view(&app, width, height);
         let mut runtime = CanvasRuntime::default();
@@ -394,6 +396,8 @@ fn canvas_controls_mask_gpu_pixels_match_reverse_hits_in_all_three_modes() {
             runtime.append_primitives(&app.world, &gpu, &mut atlas, &mut text, |_, _, _| None, &mut stream);
             let commands = runtime.draw_commands(&app.world, |_, _, _| None);
             assert!(!commands.iter().any(|command| command.entity == inner));
+            assert_eq!(runtime.frame().clipped_screen_rect(top).is_none(), empty);
+            assert!(runtime.frame().clipped_screen_rect(base).is_some());
             if empty {
                 assert!(!commands.iter().any(|command| command.entity == top));
                 assert!(runtime.frame().control_diagnostics().iter().any(|diagnostic| diagnostic.entity == inner && diagnostic.issue == crate::CanvasControlIssue::EmptyMask));

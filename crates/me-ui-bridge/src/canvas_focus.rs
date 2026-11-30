@@ -1,0 +1,264 @@
+//! Shared Canvas focus admission, movement, recovery and observation.
+
+use crate::{CanvasFrame, CanvasReceiver, CanvasRuntime, CanvasView};
+use crate::canvas_scroll;
+use bevy_ecs::prelude::*;
+use me_ecs::{ParentEntity, SiblingIndex, SiblingOrdinal, sibling_sort_key};
+use me_platform::NavDirection;
+use me_scene::{NavigationMode, RuntimeCanvasEntityBinding as Binding, UiButton, UiCanvas, UiInputField, UiNavigation};
+use me_ui::{UiRect, focus_nav::{self, DirectionalNavigation, FocusCandidate}};
+use std::collections::HashSet;
+
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+pub enum CanvasFocusState {
+    #[default]
+    None,
+    Selected,
+    Editing,
+    Composing,
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Hash)]
+pub enum CanvasFocusIssue {
+    FocusFirstSelectedInvalid,
+    FocusExplicitTargetMissing,
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct CanvasFocusDiagnostic {
+    pub view_id: u64,
+    pub canvas: Entity,
+    pub entity: Entity,
+    pub direction: Option<NavDirection>,
+    pub stable_id: u64,
+    pub issue: CanvasFocusIssue,
+}
+
+type Candidate = FocusCandidate<Entity, usize>;
+type SiblingKey = (u32, usize, u32);
+
+#[derive(Clone, Copy)]
+struct FocusSnapshot {
+    receiver: CanvasReceiver,
+    parent: Option<Entity>,
+    sibling: SiblingKey,
+    center: [f64; 2],
+}
+
+#[derive(Default)]
+pub(crate) struct CanvasFocus {
+    snapshot: Option<FocusSnapshot>,
+    pointer_edit: bool,
+    pub pending_start: bool,
+    reported: HashSet<(u64, Entity, Option<NavDirection>, u64, CanvasFocusIssue)>,
+    pub diagnostics: Vec<CanvasFocusDiagnostic>,
+}
+
+#[derive(Clone, Copy)]
+pub(crate) enum FocusMove {
+    Tab { backwards: bool },
+    Direction(NavDirection),
+}
+
+impl CanvasRuntime {
+    pub fn focused_entity(&self) -> Option<Entity> { self.focus.snapshot.map(|focus| focus.receiver.entity) }
+
+    pub fn focus_state(&self) -> CanvasFocusState {
+        match (self.focused_input(), self.input_is_composing(), self.focused_entity()) {
+            (Some(_), true, _) => CanvasFocusState::Composing,
+            (Some(_), false, _) => CanvasFocusState::Editing,
+            (_, _, Some(_)) => CanvasFocusState::Selected,
+            _ => CanvasFocusState::None,
+        }
+    }
+
+    pub fn take_focus_diagnostics(&mut self) -> Vec<CanvasFocusDiagnostic> { std::mem::take(&mut self.focus.diagnostics) }
+
+    pub(crate) fn clear_focus(&mut self) {
+        self.focus.snapshot = None;
+        self.focus.pointer_edit = false;
+        self.nav.submit = None;
+        self.inputs.blur();
+    }
+
+    pub(crate) fn pointer_focus(&mut self, world: &World, entity: Entity, editing: bool) {
+        self.nav.submit = None;
+        let candidate = candidate(self.frame(), world, entity, !editing);
+        self.focus.snapshot = candidate.map(|candidate| snapshot(self.frame(), world, candidate));
+        self.focus.pointer_edit = editing && self.focus.snapshot.is_some();
+    }
+
+    pub(crate) fn sync_focus(&mut self, world: &mut World, view: CanvasView) {
+        if !view.viewport.is_valid() {
+            self.clear_focus();
+            self.nav.clear_holds();
+            return;
+        }
+        if self.nav.paused { return; }
+        if std::mem::take(&mut self.focus.pending_start) {
+            if let Some(entity) = self.resolve_default_focus(world) { self.select_focus(world, entity, false); }
+            return;
+        }
+        let Some(old) = self.focus.snapshot else { return; };
+        let pointer_edit = self.focus.pointer_edit && self.focused_input() == Some(old.receiver.entity);
+        if self.focus.pointer_edit && !pointer_edit && !focusable(self.frame(), world, old.receiver.entity)
+            && candidate(self.frame(), world, old.receiver.entity, false).is_some()
+        {
+            self.clear_focus();
+            return;
+        }
+        if let Some(current) = candidate(self.frame(), world, old.receiver.entity, !pointer_edit)
+            && self.frame().node(current.id).is_some_and(|node| node.canvas == old.receiver.canvas)
+        {
+            self.focus.snapshot = Some(snapshot(self.frame(), world, current));
+            return;
+        }
+        self.clear_focus();
+        if let Some(entity) = recover(self.frame(), world, old).or_else(|| self.resolve_default_focus(world)) {
+            self.select_focus(world, entity, false);
+        }
+    }
+
+    pub(crate) fn select_focus(&mut self, world: &mut World, entity: Entity, editing: bool) {
+        let Some(target) = candidate(self.frame(), world, entity, true) else { return; };
+        if self.focused_entity() != Some(entity) || !editing { self.clear_focus(); }
+        self.focus.snapshot = Some(snapshot(self.frame(), world, target));
+        self.focus.pointer_edit = false;
+        let receiver = self.focus.snapshot.unwrap().receiver;
+        if let Some(view) = self.frame().view() && canvas_scroll::reveal(&mut self.frame, world, entity, view) {
+            self.nav.layout_changed = true;
+            self.refresh_pointers(world, view.id);
+            if let Some(updated) = candidate(self.frame(), world, entity, true) {
+                self.focus.snapshot = Some(snapshot(self.frame(), world, updated));
+            }
+        }
+        if editing { self.inputs.focus(&self.frame, world, receiver); }
+        self.inputs.refresh(&self.frame, world);
+    }
+
+    pub(crate) fn move_focus(&mut self, world: &mut World, movement: FocusMove) {
+        let current = self.focused_entity();
+        let backwards = matches!(movement, FocusMove::Tab { backwards: true } | FocusMove::Direction(NavDirection::Up | NavDirection::Left));
+        let target = match (current, movement) {
+            (None, _) => self.resolve_default_focus(world).or_else(|| tab_target(self.frame(), world, None, backwards)),
+            (Some(entity), FocusMove::Tab { .. }) => tab_target(self.frame(), world, Some(entity), backwards),
+            (Some(entity), FocusMove::Direction(direction)) => self.direction_target(world, entity, direction),
+        };
+        let editing = matches!(movement, FocusMove::Tab { .. });
+        if let Some(target) = target && (Some(target) != current || editing) {
+            if editing { self.inputs.blur(); }
+            self.select_focus(world, target, editing);
+        }
+    }
+
+    fn resolve_default_focus(&mut self, world: &World) -> Option<Entity> {
+        for index in (0..self.frame().roots.len()).rev() {
+            let root = self.frame().roots[index];
+            let Some(canvas) = world.get::<UiCanvas>(root.entity).filter(|canvas| canvas.send_navigation_events) else { continue; };
+            let binding = canvas.first_selected;
+            if let Some(target) = binding.resolve(world)
+                && candidate(self.frame(), world, target, true).is_some_and(|candidate| candidate.canvas_priority == index)
+            {
+                return Some(target);
+            }
+            self.report_binding(root.entity, root.entity, None, binding, CanvasFocusIssue::FocusFirstSelectedInvalid);
+        }
+        None
+    }
+
+    fn direction_target(&mut self, world: &World, entity: Entity, direction: NavDirection) -> Option<Entity> {
+        let nav = world.get::<UiNavigation>(entity).copied().unwrap_or_default();
+        let mode = match nav.mode {
+            NavigationMode::None => return None,
+            NavigationMode::Explicit => {
+                let binding = match direction {
+                    NavDirection::Up => nav.select_on_up,
+                    NavDirection::Down => nav.select_on_down,
+                    NavDirection::Left => nav.select_on_left,
+                    NavDirection::Right => nav.select_on_right,
+                };
+                if let Some(target) = binding.resolve(world) { return candidate(self.frame(), world, target, true).map(|c| c.id); }
+                let canvas = self.frame().node(entity)?.canvas;
+                self.report_binding(canvas, entity, Some(direction), binding, CanvasFocusIssue::FocusExplicitTargetMissing);
+                return None;
+            }
+            NavigationMode::Automatic => DirectionalNavigation::Automatic,
+            NavigationMode::Horizontal => DirectionalNavigation::Horizontal { wrap_around: nav.wrap_around },
+            NavigationMode::Vertical => DirectionalNavigation::Vertical { wrap_around: nav.wrap_around },
+        };
+        let source = candidate(self.frame(), world, entity, true)?;
+        focus_nav::directional_neighbor(&source, &candidates(self.frame(), world).collect::<Vec<_>>(), direction, mode)
+    }
+
+    fn report_binding(&mut self, canvas: Entity, entity: Entity, direction: Option<NavDirection>, binding: Binding, issue: CanvasFocusIssue) {
+        let stable_id = match binding { Binding::Unassigned => return, Binding::Missing(id) | Binding::Entity { stable_id: id, .. } => id };
+        let Some(view) = self.frame().view() else { return; };
+        if self.focus.reported.insert((view.id, entity, direction, stable_id, issue)) {
+            tracing::warn!(view_id = view.id, canvas_id = canvas.to_bits(), node_id = entity.to_bits(), ?direction, stable_id, ?issue, "Canvas focus diagnostic");
+            self.focus.diagnostics.push(CanvasFocusDiagnostic { view_id: view.id, canvas, entity, direction, stable_id, issue });
+        }
+    }
+}
+
+pub(crate) fn focusable(frame: &CanvasFrame, world: &World, entity: Entity) -> bool { candidate(frame, world, entity, true).is_some() }
+
+pub(crate) fn has_focus_candidates(frame: &CanvasFrame, world: &World) -> bool { candidates(frame, world).next().is_some() }
+
+fn candidate(frame: &CanvasFrame, world: &World, entity: Entity, navigation: bool) -> Option<Candidate> {
+    let node = frame.node(entity)?;
+    let interactable = world.get::<UiInputField>(entity).map(|field| field.interactable)
+        .or_else(|| world.get::<UiButton>(entity).map(|button| button.interactable)).unwrap_or(false);
+    if !interactable || !frame.active_in_world(world, entity, node.canvas) { return None; }
+    if navigation && (!world.get::<UiCanvas>(node.canvas)?.send_navigation_events
+        || world.get::<UiNavigation>(entity).is_some_and(|nav| nav.mode == NavigationMode::None)) { return None; }
+    let rect = frame.clipped_screen_rect(entity)?;
+    Some(Candidate { id: entity, rect, canvas_priority: node.root_index, hierarchy_order: frame.node_indices[&entity], stable_id: entity.to_bits() })
+}
+
+fn candidates<'a>(frame: &'a CanvasFrame, world: &'a World) -> impl Iterator<Item = Candidate> + 'a {
+    frame.nodes.iter().filter_map(|node| candidate(frame, world, node.entity, true))
+}
+
+fn tab_target(frame: &CanvasFrame, world: &World, current: Option<Entity>, backwards: bool) -> Option<Entity> {
+    focus_nav::tab_step(&focus_nav::tab_order(&candidates(frame, world).collect::<Vec<_>>()), current, backwards)
+}
+
+fn center(rect: UiRect) -> [f64; 2] {
+    [f64::from(rect.x) + 0.5 * f64::from(rect.width), f64::from(rect.y) + 0.5 * f64::from(rect.height)]
+}
+
+fn sibling(world: &World, entity: Entity) -> SiblingKey {
+    sibling_sort_key(entity, world.get::<SiblingIndex>(entity), world.get::<SiblingOrdinal>(entity))
+}
+
+fn snapshot(frame: &CanvasFrame, world: &World, candidate: Candidate) -> FocusSnapshot {
+    FocusSnapshot {
+        receiver: CanvasReceiver { canvas: frame.roots[candidate.canvas_priority].entity, entity: candidate.id },
+        parent: world.get::<ParentEntity>(candidate.id).map(|parent| parent.0),
+        sibling: sibling(world, candidate.id), center: center(candidate.rect),
+    }
+}
+
+fn recover(frame: &CanvasFrame, world: &World, old: FocusSnapshot) -> Option<Entity> {
+    let live = || candidates(frame, world).filter(|c| c.id != old.receiver.entity);
+    if let Some(parent) = old.parent.filter(|&parent| world.get_entity(parent).is_ok()) {
+        let mut next = None;
+        let mut previous = None;
+        for candidate in live().filter(|candidate| world.get::<ParentEntity>(candidate.id).is_some_and(|candidate| candidate.0 == parent)) {
+            let key = sibling(world, candidate.id);
+            if key > old.sibling && next.is_none_or(|(best, _)| key < best) { next = Some((key, candidate.id)); }
+            if key < old.sibling && previous.is_none_or(|(best, _)| key > best) { previous = Some((key, candidate.id)); }
+        }
+        if let Some((_, entity)) = next.or(previous) { return Some(entity); }
+    }
+    let same_canvas = || live().filter(|c| frame.roots[c.canvas_priority].entity == old.receiver.canvas);
+    let distance = |c: &Candidate| {
+        let [x, y] = center(c.rect);
+        (x - old.center[0]).powi(2) + (y - old.center[1]).powi(2)
+    };
+    let nearest = same_canvas().map(|c| distance(&c)).min_by(f64::total_cmp)?;
+    same_canvas().filter(|c| distance(c) - nearest <= 1e-4).min_by(|a, b| a.rect.y.total_cmp(&b.rect.y)
+        .then_with(|| a.rect.x.total_cmp(&b.rect.x))
+        .then_with(|| a.hierarchy_order.cmp(&b.hierarchy_order))
+        .then_with(|| a.stable_id.cmp(&b.stable_id))).map(|c| c.id)
+}

@@ -2844,6 +2844,13 @@ v2 批次 8 累计 3/3，自动化合并验证完成。Windows 系统中文 IME-
 - 快检 `cargo check --locked -p me-scene --message-format=short` 和 `cargo test --locked -q -p me-scene --lib format::` 通过，48 通过、0 失败、27 项未选中。覆盖真实旧归档、RON/二进制往返、模式切换、单次撤销重连、快照重绑、Prefab 实例与跨 World 复制。
 - 本子项随 Canvas 焦点导航功能计入集成批次。待 Editor 与 Player 接线后按上游规格执行 `--nographics --verify-canvas-focus`、`me-player --canvas-event-script` 和 FN-01～FN-14。重点核对旧场景首帧像素、声明式自禁用回调、Editor 复制/粘贴入口、Play/Stop 的交互状态和撤销栈。
 
+## Canvas 共用焦点状态机与可见反馈（`subtask_010f6abe`）
+
+- 变更范围为 `crates/me-ui-bridge/src/` 的 `canvas_focus{,_geometry,_tests}.rs`、`canvas_nav_input.rs`、布局、指针、滚动、文本、绘制及回调路径。Editor 与 Player 先同步 `layout_frame`，按顺序提交 `route_pointer`／`route_wheel`，最后每输入帧调用一次 `route_nav_input(world, &input)`。合并指针、滚轮结果与导航消费掩码后发布脚本输入，`layout_changed` 时同帧刷新宿主提取。`CanvasFocusDiagnostic` 随回执交付，也可独立用 `take_focus_diagnostics` 排空。
+- 启动调用 `begin_play`，Pause／Frame Debugger 调用 `set_nav_paused` 并停送运行输入，Step 临时恢复后送一帧再暂停。窗口失焦或 Editor 释放 Game 捕获时调用 `focus_lost`，Stop 调用 `reset_interaction`。前两级取消由桥接层消费，第三级 `CanvasCancelSource::Escape` 由 Editor 释放捕获，Player 保留焦点；`GamepadEast` 用于画布取消。IME 回执为窗口物理像素，宿主按窗口 DPI 下发，指针、滚轮与生命周期单独触发时可查询 `nav_ime_request`。
+- Windows 快检 `cargo check --locked -p me-ui-bridge --message-format=short` 与 `cargo test --locked -q -p me-ui-bridge --lib canvas_ -- --test-threads=1` 通过，33 通过、0 失败、1 项未选中。并行复跑曾遇 DX12 FXC 的 PBR 着色器展开失败，串行重跑通过。覆盖显式断链去重、确认源释放、同帧自禁用、迟滞与暂停、滚动露出和恢复、三种 Canvas 模式的遮罩像素与命中、文本子态、UTF-8 配额和合成 IME。
+- 随 Canvas 焦点导航计入集成批次。两宿主接线后执行 `--nographics --verify-canvas-focus`、`me-player --canvas-event-script` 和 FN-01～FN-14。重点验证宿主采样和输入过滤顺序、100%／150%／200% DPI 候选窗及黑边定位、物理手柄热插拔、旧场景首帧与 Play／Stop 快照恢复。
+
 ## v2 批次 9 · 脚本组件与双端生命周期（`task_db13cd39`）
 
 集成实现为 `cbc3eb4`，固定 Release 候选为 `3bbe8f5f92f1adad6d16836f9c2a873c657c3440`，含主线的 2D 光照 GPU 更新。接入数据侧 `2ed338a`／`91e327a`、QuickJS 宿主 `6bdd861`、Inspector 与 Console `87179de`，以及由 `6defd81` 应用为 `30accdd` 的后台夹具。

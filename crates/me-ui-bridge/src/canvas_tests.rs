@@ -124,7 +124,7 @@ fn pointer_capture_honors_label_passthrough_disabled_blocking_and_reset() {
     runtime.handle_pointer(&mut world, Some(inside), PointerAction::Press(Left));
     assert_eq!(runtime.button_state(button, true), ButtonState::Pressed);
     let commands = runtime.draw_commands(&world, |_, _, _| None);
-    assert_eq!(commands.iter().find(|draw| draw.entity == button).unwrap().color, UiButton::default().pressed_color);
+    assert_eq!(commands.iter().find(|draw| draw.entity == button).unwrap().color, [0.78, 0.82, 0.90, 1.0]);
     runtime.handle_pointer(&mut world, Some(outside), PointerAction::Move);
     assert_eq!(runtime.button_state(button, true), ButtonState::Normal);
     assert!(runtime.handle_pointer(&mut world, Some(outside), PointerAction::Release(Left)).is_none());
