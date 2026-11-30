@@ -158,6 +158,11 @@ impl EditorInputController {
         }
 
         let Some(code) = code else { return };
+        if code == KeyCode::KeyZ && ctrl && pressed && state.tile_brush.captured() {
+            state.tile_brush.cancel("Undo");
+            self.editor_shortcut_keys.insert(code);
+            return;
+        }
         if state.focus_panel == FocusPanel::FrameDebugger && (pressed && frame_debugger::key(code, state, ctrl, shift, alt) || !ctrl && !alt) {
             self.move_axes = [0.0; 3];
             self.space_held = false;
@@ -273,7 +278,10 @@ impl EditorInputController {
                     crate::state::HandlePivot::Center => crate::state::HandlePivot::Pivot,
                 };
             }
-            KeyCode::Space if !shift => self.space_held = pressed,
+            KeyCode::Space if !shift => {
+                self.space_held = pressed;
+                if pressed { state.tile_brush.pointer_left(); }
+            }
             KeyCode::Digit1 if pressed && !ctrl => set_view_mode(app, DebugViewMode::Lit),
             KeyCode::Digit2 if pressed && !ctrl => set_view_mode(app, DebugViewMode::Normal),
             KeyCode::Digit3 if pressed && !ctrl => set_view_mode(app, DebugViewMode::Albedo),
@@ -311,10 +319,14 @@ impl EditorInputController {
                     state.rename_asset_path = None;
                     state.numeric_field = None;
                     state.ime_preedit.clear();
-                } else if state.open_menu != OpenMenu::None {
+                } else if state.open_menu != OpenMenu::None || state.tile_brush.menu_open {
                     state.close_menus();
                 } else if state.active_modal != ActiveModal::None {
                     state.active_modal = ActiveModal::None;
+                } else if state.tile_brush.captured() {
+                    state.tile_brush.cancel("");
+                } else if state.tile_brush.mode().is_some() {
+                    state.tile_brush.deactivate("");
                 } else if state.dock_drag.is_some() {
                     state.dock_drag = None;
                     self.active_drag = None;

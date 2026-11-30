@@ -2722,3 +2722,11 @@ Windows RX 6800 XT／Vulkan，动画抓图目标为 sRGB、DPI 1。证据位于 
 - 主程序接线可用 `git show d1565df -- crates/me-editor/src/main.rs crates/me-player/src/main.rs` 查看旧差异。Editor Scene 独立隐藏层和 Grid 已接到 `CanvasPreview::prepare`。Player 抓图日志从 `CaptureStats.frame_2d` 输出 Tile 块、Quad、段、采样计数及 `sprite_stats()`。在复用 ECS World 的场景替换入口调用 `ExtractedScene.tilemaps.begin_scene()` 可显式刷新场景实例。
 - 局部检查通过。命令为 `cargo check --locked --offline -p me-render -p me-gpu -p me-player -p me-editor --message-format=short`、`cargo test -q --locked --offline -p me-gpu --test ordered_quad`、`cargo test -q --locked --offline -p me-render --lib tile`、`cargo test -q --locked --offline -p me-player player_startup_checks_a_disabled_offscreen_tile_and_recovers`。RX 6800 XT／Vulkan 合计 7 通过、0 失败。基准帧 8 可见块、1 剔除块、40 Quad、8 段，稳态及相机移动 0 次驻留块上传，单格编辑上传 1 块。实际绑定页 1→2→1 提交三段且像素为红、蓝、红。源图、图集、缺页／坏页／过期页回退和同 GUID 移动逐像素一致，禁用且屏外缺引用的启动诊断含格位置。
 - 状态为局部验证通过，待统一候选验证。合入风险集中在场景归档实例刷新、双端宿主日志、图集编目字段和帧捕获分支合流。固定候选执行规格第 6 节的仓库级 Editor 保存／重开、Play／Stop、Pixel Perfect 与 Player 抓图矩阵。离屏读回在测试进程内断言，局部验证结束后清理临时产物。
+\
+
+## Scene Tile Brush（subtask_93399168）
+
+- 变更覆盖 crates/me-editor/src/tile_brush*.rs、Scene 输入与生命周期路由、Scene 工具栏和状态栏，以及 crates/me-render/src/tilemap.rs 与 tilemap/pass.rs 的预览遮罩。
+- 局部验证通过。运行 cargo check -p me-editor --message-format=short、cargo test -q -p me-editor --bin me-editor tile_brush::tests 和 cargo test -q -p me-ecs tilemap。画笔及模型各通过 8 项。画笔用例验证了 34 格／4 块及释放、撤销、重做各一次通知。
+- 批次待验证。接入 Palette、Inspector 与原生宿主回调后，用固定夹具运行 Release Editor 的 --nographics --verify-tilemap-editor，覆盖 TP-03–TP-08、TP-11/12。在独立原生会话验证跨窗口释放、Alt+Tab、物理分隔条和混合 DPI。
+- 真实窗口的鼠标捕获依赖 winit 平台事件。Palette 失效引用提示读取同一 TileAssetState。临时验证产物位于 tmp/docs-artifacts/testing-batches/tilemap-grid/。

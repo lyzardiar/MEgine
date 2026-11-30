@@ -200,6 +200,7 @@ pub fn handle_unity_command(
         "ToggleGizmosBtn" => state.show_gizmos = !state.show_gizmos,
         "CamPreset_Iso" => {
             if state.scene_is_2d {
+                state.tile_brush.deactivate("Scene 2D closed");
                 state.scene_is_2d = false;
             } else {
                 state.scene_is_iso = !state.scene_is_iso;
@@ -367,6 +368,14 @@ pub fn handle_unity_command(
 }
 
 fn handle_dock_widget_command(name: &str, state: &mut EditorState) -> bool {
+    let closing = name.starts_with("DockClose_") || name.starts_with("FloatClose_") || name == "DockCtx_Close";
+    let palette_was_open = closing && state.dock.is_tab_present("tile_palette");
+    let result = route_dock_widget_command(name, state);
+    if palette_was_open && !state.dock.is_tab_present("tile_palette") { state.tile_brush.deactivate("Tile Palette closed"); }
+    result
+}
+
+fn route_dock_widget_command(name: &str, state: &mut EditorState) -> bool {
     if let Some((path, idx)) = parse_dock_tab_id(name, "DockClose_") {
         if let Some(removed) = state.dock.close_tab(&path, idx) {
             state.log("INFO", format!("Closed '{}' tab", removed.title));

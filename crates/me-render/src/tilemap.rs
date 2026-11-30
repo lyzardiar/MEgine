@@ -10,7 +10,7 @@ use me_base::{AssetGuid, Vec3};
 use me_ecs::bevy_ecs::system::SystemParam;
 use me_ecs::tilemap::{CellCoord, Grid2D, GridGeometry2D, TileChunk, TileRef, Tilemap};
 use me_ecs::{DetectChanges, Entity, HierarchyOrder, LocalTransform, ParentEntity, Query, Ref, SceneHierarchy, WorldTransform};
-use std::collections::{BTreeMap, HashMap};
+use std::collections::{BTreeMap, HashMap, HashSet};
 use std::sync::{Arc, atomic::{AtomicU64, Ordering}};
 
 pub type TileAssetRef = (AssetGuid, String);
@@ -37,7 +37,11 @@ pub struct ExtractedTilemaps {
     pub layers: Vec<ExtractedTilemap>,
     instance: Option<TilemapSceneInstance>,
     used: Arc<BTreeMap<TileAssetRef, TileUse>>,
+    /// Per-view exclusions for an editor preview. The authored chunks stay shared.
+    pub(crate) preview_mask: Option<(Entity, Arc<PreviewMask>)>,
 }
+
+pub(crate) type PreviewMask = HashMap<[i32; 2], HashSet<u8>>;
 
 #[derive(Clone)]
 pub struct ExtractedTilemap {
@@ -76,6 +80,14 @@ impl ExtractedChunk {
 }
 
 impl ExtractedTilemaps {
+    pub fn mask_preview_cells(&mut self, layer: Entity, cells: impl IntoIterator<Item = CellCoord>) {
+        let mut chunks = PreviewMask::new();
+        for (chunk, index) in cells.into_iter().filter_map(CellCoord::split) {
+            chunks.entry(chunk).or_default().insert(index);
+        }
+        self.preview_mask = (!chunks.is_empty()).then(|| (layer, Arc::new(chunks)));
+    }
+
     pub fn scene_instance(&self) -> Option<TilemapSceneInstance> { self.instance }
 
     /// Call when replacing a scene in a reused ECS world, before the next render extraction.
