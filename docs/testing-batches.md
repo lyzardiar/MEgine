@@ -2905,3 +2905,35 @@ cargo test --offline --locked -q -p me-editor lighting_2d -- --include-ignored -
 ```
 
 状态为已提交及定向双端验收完成。物理鼠标拖拽、桌面视觉和其他 GPU 适配器留待原生批次，风险集中在驱动与真实输入差异。
+
+## Cargo 编辑器启动 BAT 固定候选（`task_363450f1`）
+
+启动入口为 [`scripts/run-editor.bat`](../scripts/run-editor.bat)。独立 QA `task_bacb2d5a` 测试了 `git archive` 冻结的 `ffe9bf06647bc004c5b0be7f63662c682e589407`，QA 当时的共享 HEAD 为 `f144555b01c84eebb1e946bea6a7032ccd294a99`。候选已包含于补录时的 `rewrite/v2` 基线 `dc9bd3dbd7163bdc4df3c9f650508b8f3fdcbfb4`。候选与当前 BAT 的 SHA-256 均为 `ab9f2594a70fbcd50d6250ad8edd54f66d4c642f408a440228fb5433962e3718`。
+
+原 QA 在候选源码根目录以隔离的 `CARGO_TARGET_DIR` 和候选 SHA 的 `MENGINE_BUILD_ID` 执行 `cargo build --locked -p me-editor --message-format=short`，退出 `0`。三次启动的工作目录均为仓库外的 `C:\Users\Administrator\AppData\Local\Temp`。有效场景来自 `assets/pbr-showcase` 副本，工程、场景及回执路径均含空格。Cargo 的 `Running` 行确认三组参数边界，Editor 回执确认工程、场景和构建身份。
+
+| 原 QA 实测 | 外层退出码 | Editor 回执 | 顶层枚举次数／该 PID 窗口数／创建或显示事件数 |
+| --- | ---: | --- | --- |
+| BAT 打开有效场景 | `0` | `Ready`，由真实场景打开及首个编辑 tick 后写入 | `47 / 0 / 0` |
+| BAT 打开缺失场景 | `1` | `Failed`／`StartupSceneMissing`，Cargo 记录 Editor 子进程退出 `1` | `34 / 0 / 0` |
+| 同一 Editor 直启缺失场景 | `1` | `Failed`／`StartupSceneMissing` | `11 / 0 / 0` |
+
+三次运行均在 Windows Session 1 以 `CREATE_NO_WINDOW` 发起，按 Editor 回执 PID 过滤顶层窗口枚举及创建／显示事件。每次的隐藏窗口正向对照均被两种监测捕获。完整绝对命令、输出和原 QA 判定见 `tmp/docs-artifacts/task_bacb2d5a-20261130-123314/` 下的 `acceptance.md`、`run-results.json`、`verify-launcher.py`、`prebuild.log`、各运行的 `*.stderr.log` 及 `* startup receipt.ron`。
+
+从 Windows CMD 复现原候选的三次启动，使用已按原回执构建的候选源码和工程副本。
+
+```cmd
+cd /d "C:\Users\Administrator\AppData\Local\Temp"
+set "QA=G:\work\github\MEgine\tmp\docs-artifacts\task_bacb2d5a-20261130-123314"
+set "CARGO_TARGET_DIR=%QA%\target"
+set "MENGINE_BUILD_ID=ffe9bf06647bc004c5b0be7f63662c682e589407"
+cmd.exe /d /c call "%QA%\candidate\scripts\run-editor.bat" --nographics --project "%QA%\QA project with spaces" --scene "scenes/QA scene with spaces.mscene.ron" --hub-result "%TEMP%\qa bat success receipt.ron"
+cmd.exe /d /c call "%QA%\candidate\scripts\run-editor.bat" --nographics --project "%QA%\QA project with spaces" --scene "scenes/QA missing scene with spaces.mscene.ron" --hub-result "%TEMP%\qa bat failure receipt.ron"
+"%QA%\target\debug\me-editor.exe" --nographics --project "%QA%\QA project with spaces" --scene "scenes/QA missing scene with spaces.mscene.ron" --hub-result "%TEMP%\qa direct failure receipt.ron"
+```
+
+共享基线增加了按专用参数触发的无窗口验收分支、原生窗口的焦点和 IME 处理，以及常规启动经过的粒子插件和场景编辑态重置。原命令未传入专用验收参数，`--nographics` 仍在创建原生事件循环前返回。`project_startup.rs` 的参数解析、场景存在性预检、回执和入口的退出码映射保持一致。`me-project` 的相关差异是常规脚本入口查询，位于此次缺场景失败分支之外。故仓库外参数传递及失败传播沿用候选实测，使用共享基线针对成功打开场景与首 tick 的链路补测 `Ready` 和无窗口。
+
+共享基线补测以基线 SHA 设置 `MENGINE_BUILD_ID`，在仓库根目录执行 `cargo build --locked -p me-editor --message-format=short`，退出 `0`。随后执行 `python tmp/docs-artifacts/task_363450f1-dc9bd3d/verify-ready.py`，复用原 QA 窗口探针及同一有效场景副本，从相同仓库外工作目录通过当前 BAT 启动。外层退出 `0`，回执为 `Ready`，工程、场景、角色及构建身份均匹配。Windows Session 1 的顶层窗口枚举为 `58 / 0 / 0`，Editor PID `78844`，隐藏窗口正向对照通过。Editor SHA-256 为 `d7ccfaa3bb2329b37d957defe3b6c2af5c47456fca8c0262571b59466768c60b`。完整命令、回执、构建日志及窗口数据见 `tmp/docs-artifacts/task_363450f1-dc9bd3d/` 下的 `run-results.json`、`bat-success startup receipt.ron`、`bat-success.stderr.log` 和 `prebuild.log`。
+
+固定候选验收与共享基线定向补测完成。本节沿用原启动脚本交付计数，验收范围内无新增待测项。
