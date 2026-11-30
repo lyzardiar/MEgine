@@ -36,6 +36,7 @@ pub use server::{AssetEvent, AssetServer, AssetState, LoadedAsset};
 pub use sprite_atlas::{SpriteAtlas, SpriteAtlasCatalog, SpriteAtlasEntry, SpriteAtlasManifest, SpriteAtlasPage, SpriteAtlasRegion, bake_sprite_atlases};
 pub use sprite_index::{SpriteAssetIndex, SpriteAssetSource, SpriteKey};
 pub use tile::{ResolvedRuleTile, ResolvedTile, ResolvedTileAsset, ResolvedTileSprite, TileAsset, TileAssetIndex, TileAssetSource, TileCollision, TileSpriteDependency, TileSpriteRule};
+pub use tile::{TileAnimation, TileAnimationClock, TileAnimationFrame, TileAnimationFrameWarning, TileAnimationLoopMode, TileAnimationSample, TileAnimationSampler, TilePhaseMode, TileSpriteDependencies, TileSpriteRef, cell_hash_phase};
 
 #[derive(Debug, thiserror::Error)]
 pub enum AssetError {
