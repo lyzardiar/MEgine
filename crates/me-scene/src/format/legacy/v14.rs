@@ -13,7 +13,7 @@ use super::v11::SlotV11;
 use super::v12::{CasterV12, LightV12, SpriteV12, TilemapV12};
 use super::v13::{ButtonV13, CanvasV13, NavigationV13};
 use me_base::AssetGuid;
-use me_vfx::{ParticleBlendMode, ParticleBurst, ParticleColorKey, ParticleSeed, ParticleShape, ParticleSimulationSpace, ParticleSizeKey, ParticleSortMode, ParticleSystem2D};
+use me_vfx::{ParticleBlendMode, ParticleBurst, ParticleColorKey, ParticleLightMode2D, ParticleSeed, ParticleShape, ParticleSimulationSpace, ParticleSizeKey, ParticleSortMode, ParticleSystem2D};
 use me_physics::PhysicsSettings2D;
 use rkyv::{Archive, Deserialize};
 
@@ -126,7 +126,7 @@ impl From<ParticleV14> for ParticleSystem2D {
             size_curve: old.size_curve.into_iter().map(|key| ParticleSizeKey { t: key.t, value: key.value }).collect(),
             start_color: old.start_color, color_gradient: old.color_gradient.into_iter().map(|key| ParticleColorKey { t: key.t, value: key.value }).collect(),
             seed, simulation_space, sprite_guid: old.sprite_guid, sprite_path: old.sprite_path, sprite_slice_id: old.sprite_slice_id,
-            sorting_layer: old.sorting_layer, order_in_layer: old.order_in_layer, sort_mode, blend_mode,
+            sorting_layer: old.sorting_layer, order_in_layer: old.order_in_layer, sort_mode, blend_mode, light_mode: ParticleLightMode2D::Unlit,
         }
     }
 }

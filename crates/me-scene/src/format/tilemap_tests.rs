@@ -131,6 +131,7 @@ fn tilemap_frozen_v9_matches_original_document() {
     let scene = load_scene_bin(&frozen).unwrap();
     assert_eq!(scene, load_scene_ron(&source).unwrap());
     assert!(scene.entities.iter().any(|record| record.tilemap.as_ref().is_some_and(|map| !map.chunks.is_empty())));
+    assert!(scene.entities.iter().filter_map(|record| record.tilemap.as_ref()).all(|map| map.light_mode == me_render::LightMode2D::Lit));
     assert!(scene.entities.iter().any(|record| record.grid_2d.is_some()));
     assert!(scene.entities.iter().all(|record| record.ui_rect_mask_2d.is_none() && record.ui_scroll_rect.is_none() && record.ui_input_field.is_none()));
 }

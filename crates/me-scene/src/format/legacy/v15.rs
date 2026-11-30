@@ -31,7 +31,7 @@ impl From<FitModeV15> for ContentFitMode {
 }
 
 #[derive(Archive, Deserialize)]
-struct FitterV15 {
+pub(super) struct FitterV15 {
     enabled: bool,
     horizontal_fit: FitModeV15,
     vertical_fit: FitModeV15,

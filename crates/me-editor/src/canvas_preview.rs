@@ -78,6 +78,7 @@ impl CanvasPreview {
 
     fn prepare_preview_particles(&mut self, app: &App, state: &EditorState, renderer: &mut SceneRenderer) -> ParticleDrawFrame2D {
         let Some(preview) = crate::particle_preview::scene_quads(state, app, 0) else { return ParticleDrawFrame2D::default(); };
+        if preview.quads.is_empty() { return ParticleDrawFrame2D::default(); }
         let reference = particle_sprite_reference(preview.config);
         let sprite = resolve_frame_sprite(renderer, &mut self.assets, &state.project_root, preview.entity, &reference, ParticleSpritePolicy::Editor)
             .expect("Editor particle assets use the missing Sprite fallback");

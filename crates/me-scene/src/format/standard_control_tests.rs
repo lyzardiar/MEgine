@@ -87,7 +87,7 @@ fn canvas_standard_controls_round_trip_and_preserve_author_visuals() {
     let bin = dir.join("Controls.mscene.bin");
     save_scene_ron(&ron, &source).unwrap();
     save_scene_bin(&bin, &source).unwrap();
-    assert!(std::fs::read(&bin).unwrap().starts_with(b"MSCENE16"));
+    assert!(std::fs::read(&bin).unwrap().starts_with(SCENE_BIN_MAGIC));
     assert_eq!(load_scene_ron(&ron).unwrap(), document);
     assert_eq!(load_scene_bin(&bin).unwrap(), document);
     std::fs::remove_dir_all(dir).unwrap();
