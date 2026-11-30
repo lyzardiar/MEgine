@@ -7,7 +7,7 @@ use me_base::{AssetGuid, Mat4, Vec2, Vec3};
 use me_ecs::ParentEntity;
 use me_gpu::{OrderedQuad, OrientedClip, ProjectedQuad};
 use me_platform::{MouseButton, NavMove};
-use me_scene::{DROPDOWN_MAX_OPTIONS, DropdownOption, SceneName, UiDropdown, UiImage, UiText};
+use me_scene::{DROPDOWN_MAX_OPTIONS, DropdownOption, SceneName, UiDropdown, UiImage, UiText, normalize_state_color};
 use me_ui::dropdown_layout::{DropdownLayout, PopupPlacement};
 use me_ui::pointer::{PointerAction, SelectableVisualState};
 use me_ui::rect_layout::{CanvasRect, contains_pixel, contain_aspect, intersect_rect};
@@ -323,13 +323,14 @@ impl CanvasDropdown {
             if let Some(target) = control.target_graphic.target().filter(|&target| world.get::<UiImage>(target).is_some() && binding(target, true)) {
                 let state = if !control.interactable { SelectableVisualState::Disabled }
                     else if is_open { SelectableVisualState::Pressed } else { visual_state(entity) };
-                result.entry(target).or_default().tint = Some(match state {
-                    SelectableVisualState::Normal => control.normal_color,
-                    SelectableVisualState::Hovered => control.hovered_color,
-                    SelectableVisualState::Pressed => control.pressed_color,
-                    SelectableVisualState::Focused => control.focused_color,
-                    SelectableVisualState::Disabled => control.disabled_color,
-                });
+                let (authored, fallback) = match state {
+                    SelectableVisualState::Normal => (control.normal_color, [1.0; 4]),
+                    SelectableVisualState::Hovered => (control.hovered_color, [0.92, 0.95, 1.0, 1.0]),
+                    SelectableVisualState::Pressed => (control.pressed_color, [0.76, 0.80, 0.88, 1.0]),
+                    SelectableVisualState::Focused => (control.focused_color, [0.88, 0.94, 1.0, 1.0]),
+                    SelectableVisualState::Disabled => (control.disabled_color, [0.55, 0.55, 0.58, 0.65]),
+                };
+                result.entry(target).or_default().tint = Some(normalize_state_color(authored, fallback));
             }
         }
         for node in &frame.nodes {

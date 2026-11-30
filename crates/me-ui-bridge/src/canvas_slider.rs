@@ -33,7 +33,7 @@ fn canvas_of(world: &World, entity: Entity) -> Option<Entity> {
 
 fn binding_target(world: &World, receiver: CanvasReceiver, binding: RuntimeCanvasEntityBinding) -> Option<Entity> {
     let target = binding.resolve(world)?;
-    (canvas_of(world, target) == Some(receiver.canvas) && !ancestry(world, receiver.entity).any(|entity| entity == target)).then_some(target)
+    (canvas_of(world, target) == Some(receiver.canvas) && ancestry(world, target).skip(1).any(|entity| entity == receiver.entity)).then_some(target)
 }
 
 fn derive_rect(mut rect: RectTransform, direction: SliderDirection, normalized: f32, handle: bool) -> RectTransform {

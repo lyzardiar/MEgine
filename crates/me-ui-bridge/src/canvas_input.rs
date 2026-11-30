@@ -367,6 +367,8 @@ impl CanvasRuntime {
         let pointer = self.pointers.get_mut(&pointer_id)?;
         let capture = pointer.capture()?;
         if !matches!(pointer.scroll, ScrollGesture::Idle) { pointer.scroll = ScrollGesture::Suppressed; }
+        pointer.slider.cancel();
+        pointer.standard_press = None;
         pointer.input_press = None;
         pointer.input_selection = None;
         pointer.button_capture = false;
