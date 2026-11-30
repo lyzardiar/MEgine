@@ -1,5 +1,6 @@
 //! Incremental ECS -> RenderWorld extraction (`Camera3D`, `MeshRenderer`, lights, `DebugViewMode`).
 
+use crate::extract_lighting_2d::{CasterQuery2D, ExtractedLighting2D, LightQuery2D, LightingDiagnostics2D, extract_lighting_2d};
 use crate::pipeline_asset::RenderPipelineAsset;
 use crate::sprite_pass::{extract_sprites, ExtractedSprite, SpriteQuery};
 use me_base::{Mat4, Vec3, Vec4};
@@ -354,6 +355,7 @@ pub struct ExtractedScene {
     pub point_lights: Vec<ExtractedPointLight>,
     pub draws: Vec<ExtractedMeshDraw>,
     pub sprites: Vec<ExtractedSprite>,
+    pub lighting_2d: ExtractedLighting2D,
 }
 
 impl ExtractedScene {
@@ -442,6 +444,7 @@ impl ExtractedScene {
                 },
             ],
             sprites: Vec::new(),
+            lighting_2d: ExtractedLighting2D::default(),
             draws: vec![ExtractedMeshDraw {
                 entity: Entity::PLACEHOLDER,
                 mesh_id,
@@ -482,6 +485,9 @@ pub fn extract_scene_system(
     q_pts: Query<(&PointLight, &WorldTransform)>,
     q_meshes: Query<(Entity, &MeshRenderer, &WorldTransform)>,
     q_sprites: SpriteQuery,
+    q_lights_2d: LightQuery2D,
+    q_casters_2d: CasterQuery2D,
+    mut lighting_diagnostics: me_ecs::Local<LightingDiagnostics2D>,
 ) {
     me_base::profile_function!();
     if let Some(p) = pipe {
@@ -550,4 +556,5 @@ pub fn extract_scene_system(
         });
     }
     extract_sprites(&mut out.sprites, &q_sprites, &hierarchy);
+    extract_lighting_2d(&mut out.lighting_2d, &q_lights_2d, &q_casters_2d, &hierarchy, &mut lighting_diagnostics);
 }

@@ -462,6 +462,12 @@ python "$proof/../../task_126ce689/verify-atlas.py" --bin $bin --candidate c85a7
 
 沿用 NATIVE-01～04 队列验证实际焦点、跨屏 DPI、窗口／Dock 拖动、物理键鼠及 IME。DX12／FXC 旧 PBR 路径保留在相应后端验证队列。
 
+##### Light2D 共享渲染局部验证（`subtask_860884ef`）
+
+- 变更位于 `crates/me-render/src/{extract,extract_lighting_2d,frame_2d,lib,lighting_frame_2d,sprite_pass}.rs` 及 `lighting_frame_2d/tests.rs`。依赖场景数据 `438ac08`、光照 GPU `bcf1a3f` 与已获批的 `shadow-geometry.patch`。
+- `cargo test --locked -p me-render --lib --test canvas_2d --test pixel_perfect_frame -- --test-threads=1` 共 19 通过、0 失败。固定 10 点采样、移动遮挡、自阴影、空匹配与全关直通通过，Scene 预览覆盖与 Game 独立，真实光照 Pass 与模板事件可观察。1280×720 的 4×4、1024×768 的 3×3 参考像素块通过。严格 `me-render` Clippy 与 `cargo check --locked -p me-editor -p me-player` 通过，日志位于 `tmp/docs-artifacts/testing-batches/lighting-2d/shared-render/`。
+- 联合批次按 [光照规格 §5.3](designs/lighting-2d.md#53-editor-与-player-无窗口复现命令含旧-spriteoverlay-与-3d-回归) 复验固定资产、Editor 保存重开和 Play／Stop、独立 Player 双分辨率、图集 cook 前后及 Frame Debugger 附件。TilemapSolidCells 缺数据跳过并诊断，真实瓦片几何与粒子受光随相应运行模块联测。本条归入 `task_e6505ca2` 待测记录。
+
 ### v2 批次 7 · 原生 Hub 工程管理与启动（`task_d874b949`）
 
 - 实现候选 `9e0cef104c1bb05abfe23456b66d5e16c357cc69`，Windows x64 构建 ID `hub-d874b949-win64-r1`。变更位于 `crates/me-hub/`、`crates/me-project/`、`crates/me-cli/src/`、`crates/me-editor/src/`、`crates/me-player/src/` 及 `crates/me-asset/src/sprite_index.rs`。切片索引与 Editor 资产树接入旧工程平铺挂载。引擎清单由同构建的 `me-hub engine describe` 生成。
