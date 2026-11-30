@@ -3,7 +3,7 @@
 use super::{CommittedTransaction, InverseOp, SceneOp, TransactionLog, TxError, rebind_entity};
 use super::removed_entity::rebind_control_binding;
 use std::collections::HashMap;
-use crate::{AnimationPlayer2D, CanvasBindingError, CanvasBindingSlot, CanvasScaler, RectMask2D, RectTransform, RuntimeCanvasEntityBinding,
+use crate::{AnimationPlayer2D, CanvasBindingError, CanvasBindingSlot, CanvasScaler, ContentSizeFitter, RectMask2D, RectTransform, RuntimeCanvasEntityBinding,
     SceneLayer, SceneName, ScrollRect, SiblingIndex, UiButton, UiCanvas, UiImage, UiInputField, UiLayoutElement, UiLayoutGroup, UiNavigation, UiText};
 use bevy_ecs::prelude::*;
 use me_ecs::{LocalTransform, ParentEntity, WorldTransform};
@@ -31,6 +31,7 @@ pub enum CanvasComponentEdit {
     AnimationPlayer2D(Option<AnimationPlayer2D>),
     LayoutGroup(Option<UiLayoutGroup>),
     LayoutElement(Option<UiLayoutElement>),
+    ContentSizeFitter(Option<ContentSizeFitter>),
     RectMask2D(Option<RectMask2D>),
     ScrollRect(Option<ScrollRect>),
     InputField(Option<UiInputField>),
@@ -68,6 +69,7 @@ impl CanvasComponentEdit {
             Self::AnimationPlayer2D(value) => Self::AnimationPlayer2D(swap(&mut entity, value)),
             Self::LayoutGroup(value) => Self::LayoutGroup(swap(&mut entity, value)),
             Self::LayoutElement(value) => Self::LayoutElement(swap(&mut entity, value)),
+            Self::ContentSizeFitter(value) => Self::ContentSizeFitter(swap(&mut entity, value)),
             Self::RectMask2D(value) => Self::RectMask2D(swap(&mut entity, value)),
             Self::ScrollRect(value) => Self::ScrollRect(swap(&mut entity, value)),
             Self::InputField(value) => Self::InputField(swap(&mut entity, value)),
@@ -76,7 +78,7 @@ impl CanvasComponentEdit {
     }
 
     fn attaches_control(&self) -> bool {
-        matches!(self, Self::RectMask2D(Some(_)) | Self::ScrollRect(Some(_)) | Self::InputField(Some(_)) | Self::Navigation(Some(_)))
+        matches!(self, Self::ContentSizeFitter(Some(_)) | Self::RectMask2D(Some(_)) | Self::ScrollRect(Some(_)) | Self::InputField(Some(_)) | Self::Navigation(Some(_)))
     }
 
     fn rebind(&mut self, entities: &HashMap<u64, Entity>) {

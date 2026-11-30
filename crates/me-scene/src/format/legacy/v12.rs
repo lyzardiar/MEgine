@@ -28,7 +28,7 @@ impl From<LightModeV12> for LightMode2D {
 }
 
 #[derive(Archive, Deserialize)]
-struct SpriteV12 {
+pub(super) struct SpriteV12 {
     enabled: bool,
     sprite_guid: Option<AssetGuid>,
     sprite_path: String,
@@ -72,7 +72,7 @@ struct TileChunkV12 {
 }
 
 #[derive(Archive, Deserialize)]
-struct TilemapV12 {
+pub(super) struct TilemapV12 {
     enabled: bool,
     sorting_layer: String,
     order_in_layer: i32,
@@ -114,7 +114,7 @@ enum LightKindV12 {
 }
 
 #[derive(Archive, Deserialize)]
-struct LightV12 {
+pub(super) struct LightV12 {
     enabled: bool,
     kind: LightKindV12,
     color: [f32; 3],
@@ -147,7 +147,7 @@ enum ShadowShapeV12 {
 }
 
 #[derive(Archive, Deserialize)]
-struct CasterV12 {
+pub(super) struct CasterV12 {
     enabled: bool,
     shape: ShadowShapeV12,
     self_shadows: bool,
@@ -223,7 +223,7 @@ impl From<EntityV12> for EntityRecord {
             ui_rect_mask_2d: entity.ui_rect_mask_2d.map(Into::into), ui_scroll_rect: entity.ui_scroll_rect.map(Into::into), ui_input_field: entity.ui_input_field.map(Into::into),
             scripts: entity.scripts.into_iter().map(Into::into).collect(), scripts_next_slot_id: entity.scripts_next_slot_id,
             light_2d: entity.light_2d.map(Into::into), shadow_caster_2d: entity.shadow_caster_2d.map(Into::into),
-            ui_navigation: None,
+            ui_navigation: None, content_size_fitter: None,
         }
     }
 }

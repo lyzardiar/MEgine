@@ -136,3 +136,32 @@ pub struct UiLayoutElement {
     pub flexible_width: Option<f32>,
     pub flexible_height: Option<f32>,
 }
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize, Archive, RkyvSerialize, RkyvDeserialize)]
+pub enum ContentFitMode {
+    #[default]
+    Unconstrained,
+    MinSize,
+    PreferredSize,
+}
+
+#[derive(Component, Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, Archive, RkyvSerialize, RkyvDeserialize)]
+#[require(RectTransform)]
+#[serde(default)]
+pub struct ContentSizeFitter {
+    pub enabled: bool,
+    pub horizontal_fit: ContentFitMode,
+    pub vertical_fit: ContentFitMode,
+}
+
+impl Default for ContentSizeFitter {
+    fn default() -> Self {
+        Self { enabled: true, horizontal_fit: ContentFitMode::Unconstrained, vertical_fit: ContentFitMode::Unconstrained }
+    }
+}
+
+impl ContentSizeFitter {
+    pub fn modes(self) -> [ContentFitMode; 2] {
+        if self.enabled { [self.horizontal_fit, self.vertical_fit] } else { [ContentFitMode::Unconstrained; 2] }
+    }
+}
