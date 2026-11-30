@@ -1,0 +1,20 @@
+(
+    version: 1,
+    sprite_guid: ((162, 174, 128, 19, 173, 32, 82, 31, 161, 217, 188, 228, 104, 8, 58, 102)),
+    sprite_slice_id: 1,
+    sprite_path: "assets/tilemap-animated-tiles/Textures/AnimSwatches.png",
+    tint: (1.0, 1.0, 1.0, 1.0),
+    collision: None,
+    animation: Some((
+        enabled: true,
+        ticks_per_second: 60,
+        speed: 1.0,
+        loop_mode: PingPong,
+        phase_mode: Synchronized,
+        frames: [
+            (sprite_slice_id: 1, duration_ticks: 10),
+            (sprite_slice_id: 2, duration_ticks: 15),
+            (sprite_slice_id: 3, duration_ticks: 5),
+        ],
+    )),
+)
