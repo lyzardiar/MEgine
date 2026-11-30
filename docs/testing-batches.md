@@ -3014,3 +3014,14 @@ npm run check:asset-meta
 | Alt+Tab 与编辑器搜索框到 Game 输入框的焦点交接 | 应用失焦事件注入和跨面板交接验证。真实切窗和桌面视觉走查待测。 |
 
 状态为已提交、固定候选后台验收通过。原生外设、系统输入法、真实窗口焦点和界面走查保留在批次验收队列。
+
+## Canvas 内容自适应固定验收（`subtask_cd439ee6`）
+
+- 变更路径为 `assets/canvas-content-fit/`、`crates/me-editor/src/headless_canvas/`、`crates/me-player/src/canvas_events.rs`、`crates/me-player/src/main.rs` 与 `scripts/verify-canvas-content-fit.py`。
+- 合并场景持久化、文本测量、布局求解和 Inspector 后，在仓库根目录运行 `python scripts/verify-canvas-content-fit.py <me-editor> <me-player>`。Editor 逐项记录 F1～F11，Player 回放 F3～F6 和 F7～F10 的保存变体。脚本比较两端 F3、F5、F6 的 Game RGB 像素，并执行旧 Canvas、自动布局及双端遮罩输入定向回归。
+- 风险包括 1/2/4 行字形带、同帧滚动偏移 110→40/0 后的命中和裁剪、拉伸锚点 Bake 矩形、200 px 窄栏节点命中以及 Play/Stop 作者状态。日志、PNG 和汇总仅生成在 `tmp/docs-artifacts/testing-batches/canvas-content-fit/`。状态为待合并批次验收。
+
+- 本地 Windows Dev 冒烟（RX 6800 XT / Vulkan）通过 `cargo check --locked --message-format=short -p me-editor -p me-player` 与双端批次脚本 20/20 项。Editor F1～F11 通过 11/11，Player 14 次回放通过，7 对 Game 抓帧 RGB 差异均为 0 像素。旧自动布局 Editor 16/16、Player 定向像素与点击通过，旧遮罩输入 Editor 9/9、Player 4/4，旧 Canvas 入口通过。
+- 短／长／窄文实测 1／2／4 行，Content 高 250／270／310 px。部分缩短同帧从偏移 110 钳制到 40，`(160,170)` 由蓝色 Item_2 改为绿色 Item_1。缩至视口以下同帧回到偏移 0，`(160,120)` 命中红色 Item_0，`(160,170)` 为空白。窄窗遮罩边界为红色 `(100,209)` 与黑色 `(100,210)`。
+- 固定 Y 锚点 Bake 的作者高度往返为 300→270→300，纵向拉伸 Bake 的 `size_delta.y` 往返为 140→110→140。两项 Bake 前、关闭 Fitter 后与单次撤销后的屏幕矩形相等。880×640 窗口经分栏拖动后 Inspector 实测 200 px。
+- 本地冒烟使用持久化 `bffc788`、文本 `de92fd9`、求解 `e5ae6fe`、Inspector `840c2ba`，并纳入 Inspector 所需的上游 `CanvasFrame::unscrolled_layout_rect` 接口。最终以主程序合并候选的 Release 批次为准。

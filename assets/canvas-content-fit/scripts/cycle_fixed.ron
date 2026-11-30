@@ -1,0 +1,9 @@
+CanvasAcceptance(
+    frames: [
+        (checks: [(
+                id: "F8-fixed",
+                fit_issues: Some([]),
+                sizes: [("Cycle_Parent", (100, 30)), ("Cycle_Child", (80, 30))],
+            )]),
+    ],
+)
