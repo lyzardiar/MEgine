@@ -6,6 +6,8 @@ pub mod clip;
 pub mod controller;
 pub mod skeleton;
 
+pub use me_base::JointPose2D;
+
 pub use anim2d::{
     AnimationClip2D, AnimatorClock2D, AnimatorError2D, AnimatorFrame2D, ClipError2D, ClipRef, ClipTiming2D,
     ControllerRef, FixedClock2D, Key2D, SpriteFrameRef, Track2D, TrackDiagnostic2D, TrackError2D,
