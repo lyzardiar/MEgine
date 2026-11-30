@@ -1,5 +1,6 @@
 //! Per-viewport Canvas paint packets and Sprite asset resolution for the editor compositor.
 
+use crate::controls::tile_brush;
 use crate::game_input::game_view;
 use crate::state::EditorState;
 use me_app::App;
@@ -7,10 +8,12 @@ use me_asset::{AssetMeta, CookCache, ImporterKind, SpriteAtlasCatalog, SpriteFil
 use me_base::AssetGuid;
 use me_gpu::{GlyphAtlas, GpuDevice, OrderedPrimitive, OrderedQuad, QuadFilter};
 use me_render::SceneRenderer;
+use me_render::tile_assets::TileAssets;
 use me_render::sprite_assets::{AtlasPageTexture, LoadedSprite, SpriteAssets, SpriteReference, cook_source, sprite_filter};
 use me_scene::UiImage;
 use me_ui::{PaintOutput, TextEngine};
 use me_ui_bridge::CanvasRuntime;
+use std::borrow::Cow;
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant, SystemTime};
@@ -24,6 +27,8 @@ pub(crate) struct CanvasPreview {
     overlay_scene_runtime: CanvasRuntime,
     canvas_primitives: HashMap<u32, Vec<OrderedPrimitive>>,
     assets: Option<Result<SpriteAssets, String>>,
+    pub(crate) tiles: TileAssets,
+    pub(crate) tile_brush_active: bool,
     asset_index_revision: u64,
     catalog_stamp: Option<SystemTime>,
     refresh_check: Option<Instant>,
@@ -70,6 +75,30 @@ impl CanvasPreview {
         for scene in scenes.iter().flatten().filter_map(|s| s.as_ref()) {
             references.extend(scene.0.sprites.iter().filter(|sprite| !sprite.missing_texture).map(|s| SpriteReference { guid: s.sprite_guid, path: s.sprite_path.clone(), slice_id: s.sprite_slice_id }));
         }
+        me_scene::tilemap_physics::set_tilemap_physics_project(&mut app.world, &state.project_root, state.asset_index_revision);
+        if !state.is_playing { me_scene::tilemap_physics::sync_edit_tilemap_physics(&mut app.world); }
+        let tilemaps = &app.world.resource::<me_render::ExtractedScene>().tilemaps;
+        resources.renderer.sync_tilemap_scene(tilemaps);
+        for warning in resources.renderer.take_tilemap_warnings() { state.log("WARN", warning); }
+        let selected = state.tile_brush.tile().map(|tile| (tile.tile_guid, tile.tile_path.clone()));
+        let mut used_tiles = Cow::Borrowed(tilemaps.used_references());
+        if let Some(reference) = &selected && !used_tiles.contains_key(reference) {
+            used_tiles.to_mut().insert(reference.clone(), me_render::tilemap::TileUse {
+                layer: state.tile_brush.target().unwrap_or(me_ecs::Entity::PLACEHOLDER),
+                cell: me_ecs::tilemap::CellCoord::new(0, 0),
+            });
+        }
+        if !used_tiles.is_empty() || self.assets.is_some() {
+            let assets = self.assets.get_or_insert_with(|| SpriteAssets::open(&state.project_root));
+            for message in self.tiles.sync(&state.project_root, resources.renderer, assets, &used_tiles) { state.log("WARN", message); }
+        }
+        state.tile_brush.set_asset_state(selected.as_ref().and_then(|reference| self.tiles.state(reference)));
+        tile_brush::validate(state, app);
+        self.tile_brush_active = state.tile_brush.mode().is_some();
+        if !paint.viewports.iter().any(|slot| slot.view_id == 0) || state.tools.frame_dbg.frozen(0) {
+            state.tile_brush.cancel("Scene view closed");
+            state.tile_brush.pointer_left();
+        }
         if !scenes.iter().flatten().any(|scene| scene.is_some()) { return; }
         references.extend(app.world.query::<&UiImage>().iter(&app.world).map(|image| SpriteReference { guid: image.sprite_guid, path: image.sprite_path.clone(), slice_id: image.sprite_slice_id }));
         references.retain(|reference| !reference.is_empty());
@@ -81,6 +110,13 @@ impl CanvasPreview {
         }
         for (index, slot) in scenes.into_iter().enumerate() {
             let Some((scene, width, height)) = slot.and_then(Option::as_mut) else { continue };
+            if index == 0 {
+                for layer in &mut scene.tilemaps.layers {
+                    if state.hidden_entities.contains(&layer.entity.to_bits()) || layer.grid_entity.is_some_and(|grid| state.hidden_entities.contains(&grid.to_bits())) {
+                        layer.visible = false;
+                    }
+                }
+            }
             for sprite in &mut scene.sprites {
                 if sprite.missing_texture { continue; }
                 if let Some(entry) = self.textures.get(&(sprite.sprite_guid, sprite.sprite_slice_id)).and_then(|paths| paths.get(&sprite.sprite_path)) {
@@ -123,10 +159,11 @@ impl CanvasPreview {
                 let slot = authoring.viewport.window_slot;
                 let offset = [slot.x * *width as f32 / local.width.max(1.0), slot.y * *height as f32 / local.height.max(1.0)];
                 if slot != local {
-                    for prim in primitives {
+                    for prim in primitives.iter_mut() {
                         if let OrderedPrimitive::Quad(quad) = prim { quad.offset_screen(offset); }
                     }
                 }
+                tile_brush::overlay::append(app, state, view.rect, target, scene, primitives);
             } else {
                 let view = game_view(&app.world, view.rect, target, scene);
                 app.world.resource_scope(|world, mut runtime: me_ecs::Mut<CanvasRuntime>| {
@@ -147,6 +184,7 @@ impl CanvasPreview {
             self.project_root.clone_from(&state.project_root);
             self.textures.clear();
             self.assets = None;
+            self.tiles = TileAssets::default();
             self.preview_cache = None;
             self.source_previews.clear();
             self.refresh_check = None;
@@ -159,11 +197,12 @@ impl CanvasPreview {
         let catalog_stamp = modified(&SpriteAtlasCatalog::index_path(&state.project_root));
         let source_changed = self.textures.values().flat_map(HashMap::values).any(|entry| entry.stamp != sprite_stamp(&entry.path));
         let atlas_pages_changed = self.assets.as_ref().and_then(|assets| assets.as_ref().ok()).is_some_and(SpriteAssets::atlas_pages_changed);
-        if revision_changed || catalog_stamp != self.catalog_stamp || source_changed || atlas_pages_changed {
+        if revision_changed || catalog_stamp != self.catalog_stamp || source_changed || atlas_pages_changed || self.tiles.files_changed() {
             if state.tools.frame_dbg.session.is_some() { state.close_frame_debugger(Some("Render assets reloaded")); }
             self.asset_index_revision = state.asset_index_revision;
             self.catalog_stamp = catalog_stamp;
             self.textures.clear();
+            self.tiles.invalidate();
             match &mut self.assets {
                 Some(Ok(assets)) => if let Err(error) = assets.refresh() { self.assets = Some(Err(error)); },
                 Some(Err(_)) | None => self.assets = None,

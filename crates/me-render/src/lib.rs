@@ -17,6 +17,8 @@ mod quad_visuals;
 pub mod post_fx;
 pub mod primitives;
 pub mod sprite_assets;
+pub mod tilemap;
+pub mod tile_assets;
 mod sprite_pass;
 pub mod textures;
 
@@ -25,7 +27,7 @@ pub use extract::{
     ExtractedDirLight, ExtractedMeshDraw, ExtractedPointLight, ExtractedScene, MeshRenderer,
     PointLight, SceneEnvironment, ShadowCastingMode,
 };
-pub use frame_2d::{CanvasDraw, CanvasOverlay, Frame2dStats, FrameTarget};
+pub use frame_2d::{CanvasDraw, CanvasOverlay, Frame2dStats, FrameTarget, World2dDraw};
 pub use frame_camera::FrameCamera;
 pub use frame_debugger::*;
 pub use gizmo::{
@@ -41,7 +43,7 @@ pub use pipeline_asset::{
 pub use pixel_perfect::{PixelPerfectCamera2D, PixelPerfectLayout};
 pub use quad_visuals::{QuadChannel2D, QuadVisualOverrides2D};
 pub use post_fx::{PostFxPipelines, PostFxSettings};
-pub use sprite_pass::{ExtractedSprite, SpriteRenderer, SpriteSortKey, SpriteTexture};
+pub use sprite_pass::{ExtractedSprite, SpriteRenderer, SpriteSortKey, SpriteTexture, World2dDrawKind, World2dOrder, World2dSortKey, sorting_layer_rank, world_sort_key};
 pub use primitives::{
     builtin_mesh_aabb, create_capsule_mesh, create_cube_mesh, create_cylinder_mesh,
     create_plane_mesh, create_quad_mesh, create_sphere_mesh, extract_wireframe_indices,

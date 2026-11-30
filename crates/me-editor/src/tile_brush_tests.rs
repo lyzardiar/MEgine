@@ -1,0 +1,345 @@
+use super::*;
+use crate::controls::EditorInputController;
+use crate::keyboard::EditorKeyInput;
+use crate::state::FocusPanel;
+use me_asset::SpriteKey;
+use me_base::{AssetGuid, Quat, Vec3};
+use me_ecs::bevy_ecs::{self, prelude::{On, ResMut, Resource}};
+use me_ecs::tilemap::Grid2D;
+use me_ecs::LocalTransform;
+use me_gpu::QuadFilter;
+use me_render::sprite_assets::SpriteSampling;
+use me_render::tile_assets::TileGpuBinding;
+use me_scene::transaction::TileCellsChanged;
+use me_scene::{SceneActive, TransactionLog};
+use me_ui::{UiStyle, WidgetKind};
+use winit::event::{ElementState, MouseButton, MouseScrollDelta};
+use winit::keyboard::{KeyCode, ModifiersState};
+
+#[derive(Default, Resource)]
+struct Notifications(Vec<(usize, usize)>);
+
+struct Editor {
+    input: EditorInputController,
+    state: EditorState,
+    app: App,
+    grid: Entity,
+    layer: Entity,
+    view: UiTree,
+    rect: UiRect,
+}
+
+fn tile(id: u8) -> TileRef {
+    TileRef { tile_guid: AssetGuid([id; 16]), tile_path: format!("assets/Tiles/{id}.tile.ron") }
+}
+
+fn loaded(tile: &TileRef) -> TileAssetState {
+    TileAssetState::Ready(Arc::new(ReadyTile {
+        tile_path: tile.tile_path.clone(), sprite: SpriteKey { guid: tile.tile_guid, slice_id: 7 },
+        texture: me_render::SpriteTexture {
+            texture: 1, texture_size: [8, 8], rect_px: [2, 0, 4, 8], pixels_per_unit: 1.0,
+            pivot: [0.5; 2], border: [0.0; 4], filter: QuadFilter::Nearest,
+        },
+        tint: [1.0; 4], sampling: SpriteSampling::Source { path: "Sprite.png".into() },
+        gpu: TileGpuBinding { slot: 1, binding_page: 0, generation: 1 },
+    }))
+}
+
+impl Editor {
+    fn new() -> Self {
+        let mut app = crate::build_editor_app(true);
+        app.world.insert_resource(TransactionLog::default());
+        app.world.insert_resource(Notifications::default());
+        app.world.add_observer(|event: On<TileCellsChanged>, mut notifications: ResMut<Notifications>| {
+            notifications.0.push((event.changes.cells.len(), event.changes.chunks.len()));
+        });
+        app.world.insert_resource(crate::game_input::GameViewportMetrics { dpi_scale: 1.5, texture_limit: 4096 });
+        let grid = app.world.spawn((Grid2D::default(), LocalTransform::default(), WorldTransform::default(), SceneName("Fixture Grid".into()))).id();
+        let layer = app.world.spawn((Tilemap::default(), LocalTransform::default(), ParentEntity(grid), SceneName("Base Layer".into()))).id();
+        app.tick_edit_only();
+        let mut state = EditorState::default();
+        state.scene_is_2d = true;
+        state.cam_target = Vec3::ZERO;
+        state.cam_distance = 20.0;
+        state.tile_brush.set_target(Some(layer));
+        state.tile_brush.set_tile(Some(tile(1)));
+        state.tile_brush.set_asset_state(Some(&loaded(&tile(1))));
+        assert!(activate(&mut state, &app, Mode::Paint));
+        let (view, rect) = Self::layout(&mut app, &state, 1200.0);
+        Self { input: EditorInputController::default(), state, app, grid, layer, view, rect }
+    }
+
+    fn layout(app: &mut App, state: &EditorState, width: f32) -> (UiTree, UiRect) {
+        let mut view = UiTree::new();
+        let root = crate::viewport_tabs::build_scene_pane(&mut view, app, state, width, 500.0);
+        view.set_root(root);
+        view.compute_layout(width, 500.0);
+        let rect = crate::controls_ctx::find_named_rect(&view, "scene_view").unwrap();
+        (view, rect)
+    }
+
+    fn project(&self, world: Vec3) -> [f32; 2] {
+        let camera = self.state.build_scene_camera(self.rect.width.round().max(64.0) / self.rect.height.round().max(64.0));
+        let clip = camera.proj * camera.view * world.extend(1.0);
+        [self.rect.x + self.rect.width * (1.0 + clip.x / clip.w) * 0.5, self.rect.y + self.rect.height * (1.0 - clip.y / clip.w) * 0.5]
+    }
+
+    fn point(&self, x: i32, y: i32) -> [f32; 2] {
+        let geometry = self.state.tile_brush.target_for(&self.app, &self.state).unwrap().grid;
+        self.project(geometry.cell_world_center(CellCoord::new(x, y)).unwrap())
+    }
+
+    fn move_to(&mut self, [x, y]: [f32; 2]) {
+        self.input.handle_cursor_moved(x, y, Some(&self.view), &mut self.state, &mut self.app);
+    }
+
+    fn mouse(&mut self, button: MouseButton, pressed: bool) {
+        self.input.handle_mouse_button(button, if pressed { ElementState::Pressed } else { ElementState::Released }, &self.view, &mut self.state, &mut self.app, None);
+    }
+
+    fn start(&mut self, x: i32, y: i32) {
+        self.move_to(self.point(x, y));
+        self.mouse(MouseButton::Left, true);
+    }
+
+    fn key(&mut self, code: KeyCode, mods: ModifiersState, pressed: bool, repeat: bool) {
+        self.input.modifiers = mods;
+        self.input.route_key(EditorKeyInput { code: Some(code), pressed, repeat, text: None }, &mut self.state, &mut self.app, None);
+    }
+
+    fn map(&self) -> &Tilemap { self.app.world.get::<Tilemap>(self.layer).unwrap() }
+    fn history(&self) -> usize { self.app.world.resource::<TransactionLog>().undo_len() }
+    fn dimensions(&self) -> (usize, usize) { (self.map().occupied_count(), self.map().chunks().len()) }
+    fn put(&mut self, x: i32, y: i32, value: Option<TileRef>) {
+        self.app.world.get_mut::<Tilemap>(self.layer).unwrap().set_tile(CellCoord::new(x, y), value).unwrap();
+    }
+
+    fn status(&self) -> String { self.state.tile_brush.status(&self.app, &self.state).unwrap_or_default() }
+
+    fn confirm_empty(&self) {
+        assert_eq!(self.state.tile_brush.preview_counts(), None);
+        assert_eq!(self.dimensions(), (0, 0));
+        assert_eq!(self.history(), 0);
+        assert!(!self.state.scene_dirty);
+    }
+}
+
+#[test]
+fn paint_release_undo_redo_is_one_operation_across_four_chunks() {
+    let mut editor = Editor::new();
+    editor.start(-17, -1);
+    editor.move_to(editor.point(16, -1));
+    editor.move_to(editor.point(-17, -1));
+    editor.move_to(editor.point(16, -1));
+    assert_eq!(editor.state.tile_brush.preview_counts(), Some((34, 4)));
+    assert_eq!(editor.dimensions(), (0, 0));
+    assert_eq!(editor.history(), 0);
+    assert!(!editor.state.scene_dirty);
+    editor.mouse(MouseButton::Left, false);
+    assert_eq!(editor.dimensions(), (34, 4));
+    assert_eq!(editor.history(), 1);
+    assert_eq!(editor.status(), "Painted 34 cells · 4 chunks");
+    assert_eq!(editor.app.world.resource::<Notifications>().0, [(34, 4)]);
+    let revisions = [-2, -1, 0, 1].map(|x| editor.map().chunk([x, -1]).unwrap().revision());
+    assert_eq!(editor.state.undo(&mut editor.app).as_deref(), Some("Paint Tiles"));
+    assert_eq!(editor.dimensions(), (0, 0));
+    assert_eq!(editor.history(), 0);
+    assert_eq!(editor.state.redo(&mut editor.app).as_deref(), Some("Paint Tiles"));
+    assert_eq!(editor.dimensions(), (34, 4));
+    assert_eq!(editor.history(), 1);
+    assert_eq!(editor.app.world.resource::<Notifications>().0, [(34, 4); 3]);
+    for (index, x) in (-2..=1).enumerate() {
+        assert!(editor.map().chunk([x, -1]).unwrap().revision() > revisions[index]);
+    }
+
+    assert!(activate(&mut editor.state, &editor.app, Mode::Erase));
+    editor.start(16, -1);
+    editor.mouse(MouseButton::Left, false);
+    assert_eq!(editor.dimensions(), (33, 3));
+    assert_eq!(editor.history(), 2);
+    editor.state.scene_dirty = false;
+    editor.start(16, -1);
+    editor.mouse(MouseButton::Left, false);
+    assert!(editor.status().contains("Empty cell"));
+    assert_eq!(editor.history(), 2);
+    assert!(!editor.state.scene_dirty);
+}
+
+#[test]
+fn leaving_breaks_interpolation_and_release_outside_keeps_capture() {
+    let mut editor = Editor::new();
+    editor.start(-3, 2);
+    editor.move_to(editor.point(-2, 2));
+    editor.input.handle_window_cursor_left(&mut editor.state, &mut editor.app);
+    assert_eq!(editor.state.tile_brush.hover_cell(), None);
+    editor.move_to(editor.point(2, 2));
+    editor.move_to(editor.point(3, 2));
+    editor.move_to([0.0, 0.0]);
+    assert_eq!(editor.state.tile_brush.preview_counts(), Some((4, 2)));
+    editor.mouse(MouseButton::Left, false);
+    assert_eq!(editor.history(), 1);
+    for x in -3..=3 {
+        assert_eq!(editor.map().tile_at(CellCoord::new(x, 2)).is_some(), [-3, -2, 2, 3].contains(&x));
+    }
+}
+
+#[test]
+fn strokes_cancel_on_focus_mode_scene_layer_transform_or_reference_changes() {
+    for change in 0..7 {
+        let mut editor = Editor::new();
+        editor.start(-3, -1);
+        editor.move_to(editor.point(3, -1));
+        assert!(editor.state.tile_brush.captured());
+        match change {
+            0 => editor.key(KeyCode::Escape, ModifiersState::empty(), true, false),
+            1 => editor.input.handle_window_focus_lost(&mut editor.state, &mut editor.app),
+            2 => { editor.state.enter_play_mode(&mut editor.app); editor.state.exit_play_mode(&mut editor.app); }
+            3 => editor.state.tile_brush.replace_scene(),
+            4 => { editor.app.world.entity_mut(editor.grid).insert(SceneActive(false)); }
+            5 => { editor.app.world.get_mut::<LocalTransform>(editor.grid).unwrap().translation[0] = 1.0; editor.app.tick_edit_only(); }
+            6 => editor.state.tile_brush.set_asset_state(None),
+            _ => unreachable!(),
+        }
+        editor.mouse(MouseButton::Left, false);
+        if change == 2 { assert!(editor.state.tile_brush.mode().is_none()); }
+        else { editor.confirm_empty(); }
+        assert!(editor.status().contains("Stroke canceled"));
+    }
+}
+
+#[test]
+fn conflict_rejects_whole_patch_and_ctrl_z_cancels_before_history() {
+    let mut editor = Editor::new();
+    editor.start(-2, -1);
+    editor.move_to(editor.point(2, -1));
+    editor.put(1, -1, Some(tile(2)));
+    editor.mouse(MouseButton::Left, false);
+    assert_eq!(editor.dimensions(), (1, 1));
+    assert_eq!(editor.map().tile_at(CellCoord::new(1, -1)), Some(&tile(2)));
+    assert_eq!(editor.history(), 0);
+    assert!(!editor.state.scene_dirty);
+    assert_eq!(editor.status(), "Layer changed · paint again");
+
+    editor.start(1, -1);
+    editor.mouse(MouseButton::Left, false);
+    assert_eq!(editor.map().tile_at(CellCoord::new(1, -1)), Some(&tile(1)));
+    editor.start(2, -1);
+    editor.key(KeyCode::KeyZ, ModifiersState::CONTROL, true, false);
+    editor.key(KeyCode::KeyZ, ModifiersState::CONTROL, true, true);
+    editor.mouse(MouseButton::Left, false);
+    assert_eq!(editor.history(), 1);
+    assert_eq!(editor.state.tile_brush.preview_counts(), None);
+    editor.key(KeyCode::KeyZ, ModifiersState::CONTROL, false, false);
+    editor.key(KeyCode::KeyZ, ModifiersState::CONTROL, true, false);
+    assert_eq!(editor.map().tile_at(CellCoord::new(1, -1)), Some(&tile(2)));
+    assert_eq!(editor.history(), 0);
+}
+
+#[test]
+fn pick_reads_only_target_and_empty_clears_selection() {
+    let mut editor = Editor::new();
+    editor.put(2, 0, Some(tile(2)));
+    let mut front = Tilemap::default();
+    front.order_in_layer = 20;
+    front.set_tile(CellCoord::new(2, 0), Some(tile(3))).unwrap();
+    let front = editor.app.world.spawn((front, ParentEntity(editor.grid), LocalTransform::default())).id();
+    assert!(activate(&mut editor.state, &editor.app, Mode::Pick));
+    editor.start(2, 0);
+    editor.mouse(MouseButton::Left, false);
+    assert_eq!(editor.state.tile_brush.tile(), Some(&tile(2)));
+    editor.state.tile_brush.set_target(Some(front));
+    editor.start(2, 0);
+    editor.mouse(MouseButton::Left, false);
+    assert_eq!(editor.state.tile_brush.tile(), Some(&tile(3)));
+    editor.start(3, 0);
+    editor.mouse(MouseButton::Left, false);
+    assert_eq!(editor.state.tile_brush.tile(), None);
+    assert_eq!(editor.state.tile_brush.mode(), Some(Mode::Pick));
+    assert_eq!(editor.history(), 0);
+    assert!(!editor.state.scene_dirty);
+}
+
+#[test]
+fn editor_ray_uses_dpi_transformed_grid_and_half_open_cells() {
+    let mut editor = Editor::new();
+    for (position, rotation, scale, point, x) in [
+        (Vec3::new(3., 5., 0.), Quat::from_rotation_z(std::f32::consts::FRAC_PI_2), Vec3::new(2., 3., 1.), Vec3::new(1.5, 4., 0.), -1),
+        (Vec3::new(3., 5., 0.), Quat::from_rotation_z(std::f32::consts::FRAC_PI_2), Vec3::new(-2., 3., 1.), Vec3::new(1.5, 6., 0.), -1),
+        (Vec3::ZERO, Quat::IDENTITY, Vec3::ONE, Vec3::new(-0.125, 0.5, 0.), -1),
+        (Vec3::ZERO, Quat::IDENTITY, Vec3::ONE, Vec3::new(0., 0.5, 0.), 0),
+    ] {
+        *editor.app.world.get_mut::<LocalTransform>(editor.grid).unwrap() = LocalTransform::from_trs(position, rotation, scale);
+        editor.app.tick_edit_only();
+        let projection = overlay::Projection::from_scene_rect(&editor.state, &editor.app, editor.rect).unwrap();
+        let geometry = editor.state.tile_brush.target_for(&editor.app, &editor.state).unwrap().grid;
+        let expected = CellCoord::new(x, 0);
+        assert_eq!(projection.cell_at(geometry, editor.project(point)), Some(expected));
+        assert!(geometry.cell_world_corners(expected).is_some());
+        assert_eq!(geometry.ray_to_cell(point, Vec3::X), None);
+        assert_eq!(projection.cell_at(geometry, [editor.rect.x + editor.rect.width, editor.rect.y]), None);
+    }
+}
+
+#[test]
+fn narrow_toolbar_focus_and_navigation_never_start_a_stroke() {
+    let mut editor = Editor::new();
+    (editor.view, editor.rect) = Editor::layout(&mut editor.app, &editor.state, 300.0);
+    assert!(crate::controls_ctx::find_named_rect(&editor.view, "SceneTileBrush_Paint").is_none());
+    let menu = crate::controls_ctx::find_named_rect(&editor.view, "SceneTileBrushMenu").unwrap();
+    editor.move_to([menu.x + 12.0, menu.y + 10.0]);
+    editor.mouse(MouseButton::Left, true);
+    editor.mouse(MouseButton::Left, false);
+    (editor.view, editor.rect) = Editor::layout(&mut editor.app, &editor.state, 300.0);
+    assert!(crate::controls_ctx::find_named_rect(&editor.view, "SceneTileBrush_Pick").is_some());
+
+    editor.start(2, -1);
+    editor.mouse(MouseButton::Left, false);
+    assert!(!editor.state.tile_brush.menu_open);
+    assert!(!editor.state.tile_brush.captured());
+    for focus in [FocusedInput::ProjectSearch, FocusedInput::InspectorNumber] {
+        editor.state.focused_input = focus;
+        editor.start(2, -1);
+        editor.mouse(MouseButton::Left, false);
+        assert_eq!(editor.state.focused_input, FocusedInput::None);
+        assert_eq!(editor.state.focus_panel, FocusPanel::Scene);
+        assert!(!editor.state.tile_brush.captured());
+    }
+
+    editor.key(KeyCode::Space, ModifiersState::empty(), true, false);
+    editor.start(2, -1);
+    editor.mouse(MouseButton::Left, false);
+    editor.key(KeyCode::Space, ModifiersState::empty(), false, false);
+    editor.mouse(MouseButton::Middle, true);
+    editor.mouse(MouseButton::Middle, false);
+    let previous_zoom = editor.state.cam_distance;
+    editor.input.handle_wheel(MouseScrollDelta::LineDelta(0.0, 1.0), Some(&editor.view), &mut editor.state, &mut editor.app);
+    assert_ne!(editor.state.cam_distance, previous_zoom);
+    assert_eq!(editor.state.tile_brush.hover_cell(), None);
+    editor.mouse(MouseButton::Right, true);
+    editor.mouse(MouseButton::Right, false);
+    assert_eq!(editor.state.open_menu, OpenMenu::SceneContext);
+    editor.state.close_menus();
+    let mut game = UiTree::new();
+    let slot = game.spawn("game_view", WidgetKind::ViewportSlot { view_id: 2, title: "Game".into() }, UiStyle {
+        width: Some(300.0), height: Some(500.0), ..Default::default()
+    });
+    game.set_root(slot);
+    game.compute_layout(300.0, 500.0);
+    editor.input.handle_cursor_moved(150.0, 250.0, Some(&game), &mut editor.state, &mut editor.app);
+    for action in [ElementState::Pressed, ElementState::Released] {
+        editor.input.handle_mouse_button(MouseButton::Left, action, &game, &mut editor.state, &mut editor.app, None);
+    }
+    assert_eq!(editor.state.focus_panel, FocusPanel::Game);
+    editor.key(KeyCode::Escape, ModifiersState::empty(), true, false);
+    assert_eq!(editor.state.tile_brush.mode(), None);
+    assert_eq!(editor.state.tile_brush.target(), Some(editor.layer));
+    assert_eq!(editor.state.tile_brush.tile(), Some(&tile(1)));
+    editor.confirm_empty();
+}
+
+#[test]
+fn bresenham_covers_both_endpoints_and_keeps_first_value() {
+    let mut cells = Vec::new();
+    walk_line(CellCoord::new(-2, -1), CellCoord::new(2, 2), |coord| cells.push(coord));
+    assert_eq!(cells, [(-2, -1), (-1, 0), (0, 1), (1, 1), (2, 2)].map(|(x, y)| CellCoord::new(x, y)));
+}

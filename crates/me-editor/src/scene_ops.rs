@@ -54,11 +54,14 @@ impl EditorState {
     }
 
     pub fn enter_play_mode(&mut self, app: &mut App) -> f64 {
+        self.tile_brush.deactivate("Play Mode");
         if self.is_playing {
             return 0.0;
         }
         let t0 = std::time::Instant::now();
         self.close_frame_debugger(Some("Play mode changed"));
+        self.tile_palette.deactivate();
+        crate::inspector_tilemap::commit_field(self, app);
         if self.console_clear_on_play {
             self.clear_console();
         }
@@ -121,6 +124,7 @@ impl EditorState {
     }
 
     pub fn exit_play_mode(&mut self, app: &mut App) -> f64 {
+        self.tile_brush.deactivate("Stop");
         if !self.is_playing {
             return 0.0;
         }
@@ -139,6 +143,7 @@ impl EditorState {
             app.world.insert_resource(transactions);
         }
         self.remap_scene_selection(&id_map);
+        self.tile_brush.set_target(self.tile_brush.target().and_then(|layer| id_map.get(&layer.to_bits()).copied()));
         crate::timeline_2d_actions::end_play(self, &id_map);
         let restored_sel = self
             .tools
@@ -187,6 +192,8 @@ impl EditorState {
     }
 
     pub fn undo(&mut self, app: &mut App) -> Option<String> {
+        if self.tile_brush.cancel("Undo") { return None; }
+        self.tile_brush.clear_feedback();
         let mut log = app.world.remove_resource::<TransactionLog>()?;
         let res = log.undo(&mut app.world).ok();
         app.world.insert_resource(log);
@@ -199,6 +206,7 @@ impl EditorState {
     }
 
     pub fn redo(&mut self, app: &mut App) -> Option<String> {
+        self.tile_brush.clear_feedback();
         let mut log = app.world.remove_resource::<TransactionLog>()?;
         let res = log.redo(&mut app.world).ok();
         app.world.insert_resource(log);

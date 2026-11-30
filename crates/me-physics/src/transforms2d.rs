@@ -66,6 +66,15 @@ impl TransformFrame {
     pub fn with_offset(self, offset: Vec2) -> Pose {
         Pose::from_parts(self.pose * offset, self.pose.rotation)
     }
+
+    pub fn tilemap_frame(mut self, matrix: Mat4) -> Self {
+        // The pose already follows the world X axis. The XY determinant
+        // captures the remaining reflection, including mirrored ancestors.
+        let x = matrix.x_axis.truncate().truncate().as_dvec2();
+        let y = matrix.y_axis.truncate().truncate().as_dvec2();
+        self.signed_scale = Vec2::new(self.scale.x, self.scale.y.copysign(x.perp_dot(y) as f32));
+        self
+    }
 }
 
 fn scale_sign(value: f32) -> f32 {
@@ -122,6 +131,12 @@ pub(crate) fn hierarchy_transform(world: &World, entity: Entity, cache: &mut Has
         cache.insert(node, resolved);
     }
     resolved
+}
+
+/// Resolve live locals and ancestor activation exactly as the fixed-step pipeline does.
+pub fn live_physics_transform_2d(world: &World, entity: Entity) -> (Mat4, bool) {
+    let resolved = hierarchy_transform(world, entity, &mut HashMap::new());
+    (resolved.matrix, resolved.active)
 }
 
 pub(crate) fn local_from_pose(mut local: LocalTransform, pose: Pose, frame: TransformFrame, parent: Option<Mat4>) -> Option<LocalTransform> {

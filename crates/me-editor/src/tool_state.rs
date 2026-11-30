@@ -360,6 +360,8 @@ pub enum FocusedInput {
     ProjectSearch,
     ConsoleSearch,
     FrameDebugSearch,
+    TilePaletteSearch,
+    TileCreateName,
 }
 
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
@@ -375,6 +377,7 @@ pub enum FocusPanel {
     Timeline,
     Animator,
     FrameDebugger,
+    TilePalette,
 }
 
 #[path = "frame_debugger_actions.rs"]

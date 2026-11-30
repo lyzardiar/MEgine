@@ -39,6 +39,7 @@ pub fn panel_icon(id: &str) -> (char, [f32; 4]) {
         "lighting" => (ic::SUN, pk::IC_LIGHT),
         "profiler" => (ic::ACTIVITY, pk::WARN),
         "frame_debugger" => (ic::LAYERS, pk::IC_CANVAS),
+        crate::tile_palette::ID => (ic::LAYOUT_GRID, pk::IC_CANVAS),
         "timeline" => (ic::HISTORY, pk::IC_ANIM),
         "animator" => (ic::GIT_BRANCH, pk::IC_ANIM),
         "copilot" => (ic::SPARKLES, pk::PINK),
@@ -265,19 +266,29 @@ fn build_tabs_group(
         },
     );
 
-    for (i, tab) in tabs.iter().enumerate() {
-        let is_act = i == active;
-        let tab_node_id = format!("DockTab_{path}_{i}");
-        let close_id = format!("DockClose_{path}_{i}");
-        let (glyph, ic_col) = panel_icon(&tab.id);
+    let headers: Vec<_> = tabs.iter().enumerate().map(|(i, tab)| {
         let can_close = tab.closable && !is_maximized;
-        let font = if is_act { FontKind::SansSemibold } else { FontKind::Sans };
+        let font = if i == active { FontKind::SansSemibold } else { FontKind::Sans };
         let title = match tab.id.as_str() {
             "timeline" if !state.anim2d.legacy && state.anim2d.active.is_some() => if state.anim2d.dirty() { "Timeline · Clip *" } else { "Timeline · 2D Clip" },
             "animator" if crate::inspector_anim2d::controller_dirty(state) => "Animator · Clip *",
             _ => tab.title.as_str(),
         };
-        let tw = (48.0 + kit::measure(title, 11.5, font) + if can_close { 20.0 } else { 6.0 }).clamp(78.0, 188.0);
+        let width = (48.0 + kit::measure(title, 11.5, font) + if can_close { 20.0 } else { 6.0 }).clamp(78.0, 188.0);
+        (title, width, can_close)
+    }).collect();
+    let toolbar_width = match active_id { "copilot" => 88.0, "inspector" | "project" => 66.0, _ => 44.0 };
+    let tabs_width = (rect.width - 4.0 - toolbar_width - tabs.len() as f32).max(1.0);
+    let compact_width = tabs_width / (tabs.len().max(1) as f32);
+    let shrink = headers.iter().map(|(_, width, _)| width).sum::<f32>() > tabs_width;
+
+    for (i, (tab, (title, width, can_close))) in tabs.iter().zip(headers).enumerate() {
+        let is_act = i == active;
+        let tab_node_id = format!("DockTab_{path}_{i}");
+        let close_id = format!("DockClose_{path}_{i}");
+        let (glyph, ic_col) = panel_icon(&tab.id);
+        let tw = if shrink { compact_width } else { width };
+        let tight = tw < 62.0;
         let hov = state.hovered == tab_node_id || state.hovered == close_id;
 
         let b = tree.spawn(
@@ -287,8 +298,9 @@ fn build_tabs_group(
                 direction: me_ui::FlexDir::Row,
                 width: Some(tw),
                 height: Some(DOCK_TAB_H),
-                gap: 5.0,
-                pad: Some([9.0, 0.0, 6.0, 0.0]),
+                gap: if tight { 2.0 } else { 5.0 },
+                pad: Some(if tight { [4.0, 0.0, 4.0, 0.0] } else { [9.0, 0.0, 6.0, 0.0] }),
+                clip_children: true,
                 corner_radius: 0.0,
                 fill_color: if is_act { bg } else if hov { pk::HOVER } else { pk::TITLE },
                 align_items: Some(Align::Center),
@@ -305,7 +317,7 @@ fn build_tabs_group(
             if is_act { pk::HI } else { pk::MUTED },
             if is_act { FontKind::SansSemibold } else { FontKind::Sans },
         );
-        tree.add_child(b, ic_n);
+        if tw >= 46.0 { tree.add_child(b, ic_n); }
         tree.add_child(b, lbl);
 
         if can_close {
@@ -433,6 +445,7 @@ pub fn build_panel_content(
         }
         "hierarchy" => build_hierarchy_pane(tree, app, state, w, h),
         "project" => build_project_body(tree, state, w, h),
+        crate::tile_palette::ID => crate::tile_palette::build(tree, app, state, w, h),
         "console" => build_console_body(tree, state, w, h),
         "profiler" => build_profiler_body(tree, app, state, w, h),
         "frame_debugger" => crate::tool_state::frame_debugger_panel::build(tree, app, state, w, h),

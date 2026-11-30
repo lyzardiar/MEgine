@@ -4,6 +4,8 @@ use me_gpu::{wgpu, GlyphAtlas, GpuDevice, OrderedPrimitive};
 use me_render::frame_debugger::{FrameCaptureInput, FrameDebugTarget, FrozenFrameSession, PreviewOptions};
 use me_render::{CanvasDraw, ExtractedScene, FrameTarget, SceneRenderer, SpriteRenderer};
 use me_render::sprite_assets::{LoadedSprite, SpriteAssets, SpriteAtlasBinding, SpriteReference};
+use me_render::tile_assets::TileAssets;
+use me_render::tilemap::authored_tile_references;
 use me_scene::UiImage;
 use me_scene::animation_2d::{AnimationAssets2D, AnimationRuntime2D};
 use me_ui::TextEngine;
@@ -38,8 +40,16 @@ impl Presentation {
         let animation_refs = animations.sprite_references();
         authored.extend(animation_refs.iter().cloned());
         let mut sprites = HashMap::<(Option<AssetGuid>, u32), HashMap<String, SpriteSample>>::new();
-        if !authored.is_empty() {
-            let mut assets = SpriteAssets::open(project)?;
+        let used_tiles = authored_tile_references(&mut app.world);
+        if !authored.is_empty() || !used_tiles.is_empty() {
+            let mut assets = SpriteAssets::open(project);
+            if !used_tiles.is_empty() {
+                let mut tiles = TileAssets::default();
+                tiles.sync(project, &mut renderer, &mut assets, &used_tiles);
+                tiles.preflight(&used_tiles)?;
+                if format == crate::HEADLESS_FORMAT { crate::tilemap_capture::report(&tiles, &used_tiles); }
+            }
+            let mut assets = assets?;
             let mut path_guids = HashMap::new();
             for reference in authored {
                 let (sprite, atlas) = assets.resolve_with_binding(&mut renderer, &reference).map_err(|error| {
@@ -109,3 +119,6 @@ impl Presentation {
         Ok(())
     }
 }
+
+#[cfg(test)]
+mod tests;

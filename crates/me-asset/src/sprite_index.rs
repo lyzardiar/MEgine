@@ -30,6 +30,7 @@ pub struct SpriteAssetIndex {
     sources: BTreeMap<String, SpriteAssetSource>,
     by_guid: BTreeMap<AssetGuid, Vec<String>>,
     invalid_sidecars: BTreeMap<String, String>,
+    other_importers: BTreeMap<String, (AssetGuid, ImporterKind)>,
 }
 
 impl SpriteAssetIndex {
@@ -43,7 +44,7 @@ impl SpriteAssetIndex {
                     index.by_guid.entry(meta.guid).or_default().push(relative.clone());
                     index.sources.insert(relative.clone(), SpriteAssetSource { path, relative, meta });
                 }
-                Ok(_) => {}
+                Ok(meta) => { index.other_importers.insert(relative, (meta.guid, meta.importer)); }
                 Err(error) => { index.invalid_sidecars.insert(relative, error.to_string()); }
             }
         }
@@ -81,6 +82,12 @@ impl SpriteAssetIndex {
         }
         if let Some(error) = self.invalid_sidecars.get(relative) {
             return Err(AssetError::InvalidSprite(format!("{relative}: invalid Sprite sidecar: {error}")));
+        }
+        if let Some(&(actual, importer)) = self.other_importers.get(relative) {
+            if let Some(guid) = guid.filter(|&guid| guid != actual) {
+                return Err(AssetError::InvalidSprite(format!("identity conflict: {relative} has GUID {actual}, reference requires {guid}")));
+            }
+            return Err(AssetError::InvalidSprite(format!("{relative} uses {importer:?} importer, expected Sprite")));
         }
         let identity = guid.map_or_else(String::new, |guid| format!(" (GUID {guid})"));
         Err(AssetError::InvalidSprite(format!("missing Sprite source or sidecar: {relative}{identity}")))

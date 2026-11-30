@@ -44,6 +44,7 @@ impl EditorState {
             });
             self.status_message = format!("Selected '{name}'");
         }
+        crate::tile_palette::select_from_hierarchy(self, &app.world, entity);
         crate::timeline_2d_actions::sync(self, app);
     }
 
@@ -93,7 +94,9 @@ impl EditorState {
     }
 
     pub(crate) fn reset_scene_editor_state(&mut self, app: &mut App) {
+        self.tile_brush.replace_scene();
         crate::physics_2d::cancel_draft(self);
+        crate::tile_palette::reset_scene(self);
         self.physics_ui = Default::default();
         self.close_frame_debugger(Some("Scene changed"));
         app.world.insert_resource(TransactionLog::default());

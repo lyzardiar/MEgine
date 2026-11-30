@@ -163,6 +163,8 @@ pub fn build_inspector(tree: &mut UiTree, app: &App, state: &EditorState, w: f32
 
     // Transform component (with Unity `⋮` kebab menu!)
     if let Some(tr) = app.world.get::<LocalTransform>(e).filter(|_| app.world.get::<me_scene::RectTransform>(e).is_none()
+        && app.world.get::<me_ecs::tilemap::Tilemap>(e).is_none()
+        && (!state.is_playing || app.world.get::<me_ecs::tilemap::Grid2D>(e).is_none())
         || app.world.get::<me_scene::UiCanvas>(e).is_some_and(|canvas| canvas.render_mode == me_scene::CanvasRenderMode::WorldSpace)) {
         let open = !state.fold_transform;
         component_header(
@@ -239,6 +241,7 @@ pub fn build_inspector(tree: &mut UiTree, app: &App, state: &EditorState, w: f32
     crate::inspector_anim2d::build(tree, app, state, content, e, w);
     crate::inspector_2d::build(tree, app, state, content, e);
     build_extended_components(tree, app, state, content, e);
+    crate::inspector_tilemap::build(tree, app, state, content, e, w);
     crate::physics_2d::build_inspector(tree, app, state, content, e, w);
 
     // + Add Component button

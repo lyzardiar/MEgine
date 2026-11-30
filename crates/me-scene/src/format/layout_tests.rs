@@ -118,7 +118,7 @@ fn layout_components_survive_scene_save_snapshot_and_prefab() {
 }
 
 #[test]
-fn frozen_v7_animation_migrates_and_roundtrips_with_v8_layout() {
+fn frozen_v7_animation_migrates_and_roundtrips_with_canvas_layout() {
     let fixtures = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures");
     let v7_path = fixtures.join("legacy-v7.bin");
     assert!(std::fs::read(&v7_path).unwrap().starts_with(b"MSCENE07"));
@@ -136,7 +136,7 @@ fn frozen_v7_animation_migrates_and_roundtrips_with_v8_layout() {
     let artifact_dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../tmp/docs-artifacts/testing-batches/canvas-auto-layout");
     let path = artifact_dir.join(format!("migrated-animation-{}.mscene.bin", std::process::id()));
     save_scene_bin(&path, &scene).unwrap();
-    assert!(std::fs::read(&path).unwrap().starts_with(b"MSCENE08"));
+    assert!(std::fs::read(&path).unwrap().starts_with(SCENE_BIN_MAGIC));
     assert_eq!(load_scene_bin(&path).unwrap(), scene);
     std::fs::remove_file(path).unwrap();
 }

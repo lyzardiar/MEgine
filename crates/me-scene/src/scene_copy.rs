@@ -66,7 +66,9 @@ impl SceneSubtree {
             return Err(TxError::UnknownEntity(parent.to_bits()));
         }
         let external = (self.source_world == world.id()).then_some(&self.external_targets);
-        let entities = spawn_records(world, &self.records, SCENE_SCHEMA_VERSION, Some(Vec3::from_array(root_offset)), external);
+        // A layer must keep its authored local TRS when pasted under a Grid.
+        let offset = self.records.first().is_some_and(|root| root.tilemap.is_none()).then(|| Vec3::from_array(root_offset));
+        let entities = spawn_records(world, &self.records, SCENE_SCHEMA_VERSION, offset, external)?;
         let created: Vec<_> = self.records.iter().map(|record| entities[&record.stable_id]).collect();
         if let Some(parent) = parent {
             world.entity_mut(created[0]).insert(ParentEntity(parent));

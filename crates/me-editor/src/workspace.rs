@@ -71,7 +71,7 @@ pub fn build_editor_ui_tree(
     build_dock_area(&mut tree, body, app, state, [act_offset, TITLE_H], work_w, body_h);
     tree.add_child(root, body);
 
-    let status = build_status_bar(&mut tree, state, width);
+    let status = build_status_bar(&mut tree, app, state, width);
     tree.add_child(root, status);
 
     if !state.dock.floating.is_empty() {
@@ -84,6 +84,8 @@ pub fn build_editor_ui_tree(
         attach_active_modal(&mut tree, root, app, state, width, height);
     }
 
+    crate::tile_palette::sync(state, app);
+    crate::tile_palette::attach_create_dialog(&mut tree, root, state, width, height);
     tree.set_root(root);
     tree.compute_layout(width, height);
     if crate::inspector_2d::finalize_rect_clamp(&mut tree, app, state) { tree.compute_layout(width, height); }
@@ -118,7 +120,8 @@ pub fn build_editor_ui_tree(
     if state.open_menu != OpenMenu::None {
         attach_active_popover(&mut tree, root, app, state, width, height);
     }
-    if crate::tool_state::frame_debugger_panel::attach_tooltip(&mut tree, root, state, [width, height])
+    let palette_tooltip = crate::tile_palette::attach_tooltip(&mut tree, root, state, [width, height]);
+    if crate::tool_state::frame_debugger_panel::attach_tooltip(&mut tree, root, state, [width, height]) || palette_tooltip
         || state.open_menu != OpenMenu::None || state.anim2d.slice_picker || state.anim2d.preview.is_some()
     {
         tree.compute_layout(width, height);
@@ -359,7 +362,7 @@ fn build_activity_bar(tree: &mut UiTree, state: &EditorState, h: f32) -> UiNodeI
     bar
 }
 
-fn build_status_bar(tree: &mut UiTree, state: &EditorState, w: f32) -> UiNodeId {
+fn build_status_bar(tree: &mut UiTree, app: &App, state: &EditorState, w: f32) -> UiNodeId {
     let bg = if state.is_playing { pk::TITLE_PLAY } else { pk::TITLE };
     let bar = tree.spawn(
         "StatusBar",
@@ -417,7 +420,8 @@ fn build_status_bar(tree: &mut UiTree, state: &EditorState, w: f32) -> UiNodeId 
     }
     tree.add_child(bar, prob);
 
-    let msg = kit::text_grow(tree, "StatusMsg", &state.status_message, 11.5, pk::TEXT, FontKind::Sans);
+    let brush_status = state.tile_brush.status(app, state);
+    let msg = kit::text_grow(tree, "StatusMsg", brush_status.as_deref().unwrap_or(&state.status_message), 11.5, pk::TEXT, FontKind::Sans);
     tree.add_child(bar, msg);
 
     if state.is_playing {

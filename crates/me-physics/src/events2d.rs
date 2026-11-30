@@ -151,6 +151,10 @@ pub(crate) struct Overlaps {
 }
 
 impl Overlaps {
+    pub fn has_collider(&self, handle: ColliderHandle) -> bool {
+        self.neighbors.contains_key(&handle)
+    }
+
     pub fn reclassify_sensors(
         &mut self, changed: &HashSet<ColliderHandle>, owners: &HashMap<ColliderHandle, ColliderOwner>,
         orders: &HashMap<Entity, u32>, events: &mut PhysicsEvents2D,

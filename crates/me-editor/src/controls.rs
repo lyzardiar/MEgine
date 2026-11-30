@@ -4,6 +4,9 @@
 //! - Cascading submenu hover-open + top menu bar hover-switch
 //! - Interactive 3D Preview orbit/zoom + Transform/UV drag scrub + Gizmo ray picking.
 
+#[path = "tile_brush.rs"]
+pub(crate) mod tile_brush;
+
 use crate::control_actions::{
     apply_slider_value, handle_unity_command, parse_dock_tab_id, route_dynamic_click,
 };
@@ -66,6 +69,8 @@ pub struct EditorInputController {
     pub space_held: bool,
     pub(crate) editor_shortcut_keys: HashSet<KeyCode>,
     pub(crate) active_drag: Option<ActiveDrag>,
+    tile_brush_left_held: bool,
+    tile_brush_has_pointer: bool,
 }
 
 impl Default for EditorInputController {
@@ -78,6 +83,8 @@ impl Default for EditorInputController {
             space_held: false,
             editor_shortcut_keys: HashSet::new(),
             active_drag: None,
+            tile_brush_left_held: false,
+            tile_brush_has_pointer: false,
         }
     }
 }
@@ -121,10 +128,50 @@ impl EditorInputController {
         true
     }
 
+    pub(crate) fn handle_window_focus_lost(&mut self, state: &mut EditorState, app: &mut App) {
+        state.tile_brush.cancel("Window lost focus");
+        self.tile_brush_pointer_left(state);
+        self.cancel_sprite_asset_drag(state);
+        self.space_held = false;
+        state.release_game_input();
+        state.flush_game_pointer(app);
+    }
+
+    pub(crate) fn handle_window_cursor_left(&mut self, state: &mut EditorState, app: &mut App) {
+        self.tile_brush_pointer_left(state);
+        self.cancel_sprite_asset_drag(state);
+        state.hovered.clear();
+        state.hovered_gizmo_axis = None;
+        if state.game_input.captured {
+            state.game_cursor_left();
+            state.flush_game_pointer(app);
+        }
+    }
+
+    fn tile_brush_pointer_left(&mut self, state: &mut EditorState) {
+        self.tile_brush_has_pointer = false;
+        state.tile_brush.pointer_left();
+    }
+
+    pub(crate) fn sync_tile_brush_hover(&self, tree: &UiTree, state: &mut EditorState, app: &App) {
+        if self.tile_brush_has_pointer && self.active_drag.is_none() && !self.space_held {
+            tile_brush::sync_hover(state, app, tree, self.cursor_px);
+        }
+    }
+
     pub fn handle_cursor_moved(&mut self, x: f32, y: f32, tree: Option<&UiTree>, state: &mut EditorState, app: &mut App) {
         let dx = x - self.cursor_px[0];
         let dy = y - self.cursor_px[1];
         self.cursor_px = [x, y];
+        self.tile_brush_has_pointer = true;
+
+        if self.active_drag.is_some() || self.space_held {
+            state.tile_brush.pointer_left();
+        } else if state.tile_brush.mode().is_some() {
+            let captured = state.tile_brush.captured();
+            tile_brush::update_hover(state, app, tree, self.cursor_px);
+            if captured { return; }
+        }
 
         if let Some(t) = tree {
             update_menu_hover(t, x, y, state);
@@ -135,7 +182,7 @@ impl EditorInputController {
 
         let Some(drag) = self.active_drag.clone() else {
             if let Some(t) = tree {
-                update_gizmo_hover(t, [x, y], state, app);
+                if state.tile_brush.mode().is_none() { update_gizmo_hover(t, [x, y], state, app); }
             }
             return;
         };
@@ -299,6 +346,10 @@ impl EditorInputController {
         if let Some(tree) = tree {
             if crate::physics_2d::scroll(state, tree, self.cursor_px, scroll) { return; }
             let [x, y] = self.cursor_px;
+            if crate::controls_ctx::region_at(tree, x, y, &["TilePalette"]).is_some() {
+                crate::tile_palette::scroll(state, scroll);
+                return;
+            }
             if let Some(rect) = find_named_rect(tree, "SpriteSliceCanvas").filter(|rect| rect.contains(x, y)) {
                 crate::sprite_slice_editor::zoom(state, rect, self.cursor_px, scroll);
                 return;
@@ -326,6 +377,9 @@ impl EditorInputController {
             state.status_message = format!("Fly Speed: {:.1} m/s", self.fly_speed);
             return;
         }
+        if state.tile_brush.mode().is_some() && tree.is_some_and(|tree| hover_name(tree, self.cursor_px[0], self.cursor_px[1]) == "scene_view") {
+            state.tile_brush.begin_scroll();
+        }
         route_wheel_scroll(self.cursor_px, delta, tree, state, app);
     }
 
@@ -338,6 +392,11 @@ impl EditorInputController {
         app: &mut App,
         mut renderer: Option<&mut SceneRenderer>,
     ) {
+        if button == MouseButton::Left && btn_state == ElementState::Released && (self.tile_brush_left_held || state.tile_brush.captured()) {
+            self.tile_brush_left_held = false;
+            tile_brush::release(state, app);
+            return;
+        }
         let sprite_drag = matches!(self.active_drag, Some(ActiveDrag::SpriteAsset { .. }));
         if sprite_drag && button != MouseButton::Left { return; }
         let sprite_release = sprite_drag && btn_state == ElementState::Released;
@@ -360,6 +419,9 @@ impl EditorInputController {
             crate::inspector_anim2d::finish_controller_drag(state);
             crate::timeline_2d_actions::finish_color_drag(state);
             match released {
+                Some(ActiveDrag::Pan) if state.tile_brush.mode().is_some() && !self.space_held => {
+                    tile_brush::update_hover(state, app, Some(tree), self.cursor_px);
+                }
                 Some(ActiveDrag::SceneRmbFly { rect, moved: false, .. }) => {
                     if state.scene_is_2d {
                         let point = crate::rect_tool::world_at(state, self.cursor_px, rect);
@@ -514,8 +576,35 @@ impl EditorInputController {
             return;
         };
 
+        if button == MouseButton::Left && name == "scene_view"
+            && (state.tile_brush.mode().is_some() || state.tile_brush.menu_open) && tile_brush::blocked(state)
+        {
+            crate::keyboard::finish_text_focus(state, app);
+            state.ime_preedit.clear();
+            state.close_menus();
+            state.anim2d.slice_picker = false;
+            state.focus_panel = FocusPanel::Scene;
+            state.tile_brush.pointer_left();
+            return;
+        }
         if self.press_frame_debugger(button, &name, rect, tree, state, app) { return; }
-        if state.focus_panel == FocusPanel::FrameDebugger {
+        if crate::controls_ctx::region_at(tree, self.cursor_px[0], self.cursor_px[1], &["TilePalette"]).is_some() {
+            if button == MouseButton::Left { crate::tile_palette::press(&name, state, app); }
+            self.space_held = false;
+            self.move_axes = [0.0; 3];
+            return;
+        }
+        if name == "TileCreateBackdrop" || name == "TileCreateDialog" { return; }
+        if name == "scene_view" && button == MouseButton::Left && !state.is_playing && state.scene_is_2d
+            && state.tile_palette.active_tool().is_some()
+            && (state.focused_input != FocusedInput::None || state.open_menu != OpenMenu::None)
+        {
+            crate::keyboard::finish_text_focus(state, app);
+            state.close_menus();
+            state.focus_panel = FocusPanel::Scene;
+            return;
+        }
+        if matches!(state.focus_panel, FocusPanel::FrameDebugger | FocusPanel::TilePalette) {
             match crate::controls_ctx::region_at(tree, self.cursor_px[0], self.cursor_px[1], &["InspectorBody", "HierarchySection", "GamePane", "ScenePane"]).as_deref() {
                 Some("InspectorBody") => state.focus_panel = FocusPanel::Inspector,
                 Some("HierarchySection") => state.focus_panel = FocusPanel::Hierarchy,
@@ -533,6 +622,7 @@ impl EditorInputController {
         }
 
         if name == "scene_view" && button != MouseButton::Left {
+            state.tile_brush.pointer_left();
             state.close_menus();
             state.focus_panel = FocusPanel::Scene;
             let alt = self.modifiers.alt_key();
@@ -762,6 +852,12 @@ impl EditorInputController {
             state.open_menu = if state.open_menu == m { OpenMenu::None } else { m };
             return;
         }
+        if tile_brush::toolbar::click(&name, state, app) {
+            crate::keyboard::finish_text_focus(state, app);
+            state.open_menu = OpenMenu::None;
+            state.focus_panel = FocusPanel::Scene;
+            return;
+        }
         if state.open_menu != OpenMenu::SceneContext { state.scene_ctx_point_2d = None; }
         state.close_menus();
         state.canvas_pick_modifiers = [self.modifiers.shift_key(), self.modifiers.alt_key()];
@@ -810,9 +906,9 @@ impl EditorInputController {
             "HierDelBtn" => state.delete_selected(app),
             "InspFocusBtn" => state.focus_selected(app),
 
-            "GizmoMoveBtn" => { state.set_rect_tool(false); state.gizmo_mode = GizmoMode::Translate; }
-            "GizmoRotBtn" => { state.set_rect_tool(false); state.gizmo_mode = GizmoMode::Rotate; }
-            "GizmoScaleBtn" => { state.set_rect_tool(false); state.gizmo_mode = GizmoMode::Scale; }
+            "GizmoMoveBtn" => { crate::tile_palette::deactivate_tool(state, "Tool changed"); state.set_rect_tool(false); state.gizmo_mode = GizmoMode::Translate; }
+            "GizmoRotBtn" => { crate::tile_palette::deactivate_tool(state, "Tool changed"); state.set_rect_tool(false); state.gizmo_mode = GizmoMode::Rotate; }
+            "GizmoScaleBtn" => { crate::tile_palette::deactivate_tool(state, "Tool changed"); state.set_rect_tool(false); state.gizmo_mode = GizmoMode::Scale; }
             "ToggleGridBtn" => state.show_grid = !state.show_grid,
             "CamPreset_X" => state.set_camera_preset("X", app),
             "CamPreset_Y" => state.set_camera_preset("Y", app),
@@ -822,11 +918,17 @@ impl EditorInputController {
             "scene_view" => {
                 state.focus_panel = FocusPanel::Scene;
                 let alt = self.modifiers.alt_key();
+                if !self.space_held && !alt && self.active_drag.is_none() && tile_brush::press(state, app, self.cursor_px, rect) {
+                    self.tile_brush_left_held = state.tile_brush.captured();
+                    return;
+                }
+                if state.tile_brush.mode().is_some() && !self.space_held { return; }
                 if alt && !state.scene_is_2d {
                     // Unity Alt + LMB: Orbit around pivot
                     self.active_drag = Some(ActiveDrag::SceneAltOrbit);
                 } else if self.space_held || (!state.rect_tool && state.gizmo_mode == GizmoMode::View) {
                     // Unity Space+LMB or Q (Hand/View) tool: Pan
+                    state.tile_brush.pointer_left();
                     self.active_drag = Some(ActiveDrag::Pan);
                 } else if let Some(drag) = crate::rect_tool::begin(app, state, self.cursor_px, rect) {
                     self.active_drag = Some(ActiveDrag::Rect(drag));

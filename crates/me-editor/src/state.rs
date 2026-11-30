@@ -64,6 +64,7 @@ pub struct EditorState {
     pub dock_drag: Option<DockDragPreview>,
     pub dock_leaf_rects: RefCell<Vec<(String, UiRect)>>,
     pub dock_split_rects: RefCell<Vec<(String, SplitAxis, UiRect)>>,
+    pub(crate) tile_brush: crate::controls::tile_brush::TileBrush,
     pub(crate) physics_ui: crate::physics_2d::PhysicsUi,
     pub(crate) canvas_tab_order: RefCell<(UiRect, Vec<(String, UiRect)>)>,
     pub context_dock_target: Option<(String, usize)>,
@@ -118,6 +119,7 @@ pub struct EditorState {
     pub(crate) scene_ctx_point_2d: Option<me_base::Vec3>,
     pub context_anchor_id: String,
     pub focus_panel: FocusPanel,
+    pub(crate) tile_palette: crate::tile_palette::TilePalette,
 
     // Legacy sidebar split + component fold states
     pub left_split_ratio: f32,
@@ -267,6 +269,7 @@ impl EditorState {
             dock_drag: None,
             dock_leaf_rects: RefCell::new(Vec::new()),
             dock_split_rects: RefCell::new(Vec::new()),
+            tile_brush: Default::default(),
             physics_ui: Default::default(),
             canvas_tab_order: RefCell::default(),
             context_dock_target: None,
@@ -319,6 +322,7 @@ impl EditorState {
             scene_ctx_point_2d: None,
             context_anchor_id: String::new(),
             focus_panel: FocusPanel::Hierarchy,
+            tile_palette: Default::default(),
             left_split_ratio: 0.56,
             show_sidebar_assets: false,
             fold_hierarchy: false,
@@ -500,6 +504,7 @@ impl EditorState {
             FocusPanel::Timeline => ("timeline", "Timeline"),
             FocusPanel::Animator => ("animator", "Animator"),
             FocusPanel::FrameDebugger => ("frame_debugger", "Frame Debugger"),
+            FocusPanel::TilePalette => (crate::tile_palette::ID, crate::tile_palette::TITLE),
         };
         self.dock.toggle_maximize(DockTab::new(id, title, id != "scene_view"));
         self.log(
@@ -513,6 +518,7 @@ impl EditorState {
     }
 
     pub fn close_menus(&mut self) {
+        self.tile_brush.menu_open = false;
         self.open_menu = OpenMenu::None;
         self.submenu_id = None;
         self.nested_submenu_id = None;

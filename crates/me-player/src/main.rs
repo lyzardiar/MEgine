@@ -7,6 +7,7 @@ mod canvas;
 mod frame_debug_capture;
 mod legacy_scene;
 mod presentation;
+mod tilemap_capture;
 
 use args::{Options, USAGE};
 use canvas::{CanvasEvent, PlayerCanvas, load_event_script};
@@ -36,7 +37,7 @@ use winit::window::{Window, WindowId};
 
 fn build_app(project: &Path, scene_path: Option<&Path>) -> Result<App, String> {
     let mut app = App::new();
-    app.add_plugin(CorePlugin).add_plugin(RenderPlugin).add_plugin(PhysicsPlugin).add_plugin(ScriptPlugin).add_plugin(GameUiBridgePlugin).add_plugin(AnimationPlugin2D);
+    app.add_plugin(CorePlugin).add_plugin(RenderPlugin).add_plugin(PhysicsPlugin).add_plugin(me_scene::tilemap_physics::TilemapPhysicsPlugin).add_plugin(ScriptPlugin).add_plugin(GameUiBridgePlugin).add_plugin(AnimationPlugin2D);
     if let Some(path) = scene_path.filter(|path| !legacy_scene::is_legacy(path)) {
         let path = project.join(path);
         let name = path.file_name().and_then(|name| name.to_str()).unwrap_or("");
@@ -51,6 +52,7 @@ fn build_app(project: &Path, scene_path: Option<&Path>) -> Result<App, String> {
         spawn_demo(&mut app);
     }
     app.world.resource_scope(|world, mut canvas: me_ecs::Mut<CanvasRuntime>| canvas.begin_play(world));
+    me_scene::tilemap_physics::set_tilemap_physics_project(&mut app.world, project, 0);
     sync_bodies_and_colliders_2d(&mut app.world);
     Ok(app)
 }
@@ -336,6 +338,9 @@ fn capture(app: &mut App, project: &Path, legacy: Option<&Path>, options: &Optio
     }
     image::save_buffer_with_format(path, &rgba, width, height, image::ColorType::Rgba8, image::ImageFormat::Png)
         .map_err(|err| format!("save {}: {err}", path.display()))?;
+    let scene = app.world.resource::<me_render::ExtractedScene>();
+    tilemap_capture::report_adapter(scene, &gpu);
+    tilemap_capture::report_frame(scene, &gpu, &stats);
     animation_capture::report(app, &presentation);
     println!("me-player headless capture OK -> {} ({width}x{height}, draws={}, mean_luma={:.3})", path.display(), stats.draw_count, stats.mean_luma);
     Ok(())

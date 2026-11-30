@@ -51,7 +51,7 @@ pub struct EditorCompositor {
     pub glyph_atlas: GlyphAtlas,
     pub text_engine: TextEngine,
     viewports: Vec<ViewportRenderTarget>,
-    canvas: CanvasPreview,
+    pub(crate) canvas: CanvasPreview,
     frame_debug_capture: Capture,
     frame_debug_blitters: Option<DebugBlitters>,
     animation_preview: Option<me_app::App>,
@@ -212,6 +212,8 @@ impl EditorCompositor {
         debug: Option<DebugBlit<'_>>,
     ) -> Option<Frame2dStats> {
         me_base::profile_function!();
+        let mut overlay = overlay;
+        overlay.show_gizmos &= !self.canvas.tile_brush_active;
         let texture_limit = self.gpu.device.limits().max_texture_dimension_2d;
         let mut pixel_game = false;
         let mut game_stats = None;

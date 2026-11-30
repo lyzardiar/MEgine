@@ -233,6 +233,7 @@ pub(crate) fn sync_focus_panel_from_tab(state: &mut EditorState, tab_id: &str) {
         "timeline" => FocusPanel::Timeline,
         "animator" => FocusPanel::Animator,
         "frame_debugger" => FocusPanel::FrameDebugger,
+        crate::tile_palette::ID => FocusPanel::TilePalette,
         _ => state.focus_panel,
     };
 }
@@ -368,7 +369,9 @@ pub(crate) fn route_wheel_scroll(cursor_px: [f32; 2], delta: MouseScrollDelta, t
         Some("MaterialPreviewViewport") => state.preview_zoom = (state.preview_zoom * (1.0 - lines * 0.10)).clamp(0.45, 3.0),
         Some("HierarchySection") => state.hier_scroll = (state.hier_scroll - step).clamp(0.0, max[0]),
         Some("AssetsSection" | "ProjectFolders") => state.assets_scroll = (state.assets_scroll - step).clamp(0.0, max[1]),
-        Some("ProjectMain") => state.project_scroll = (state.project_scroll - step).clamp(0.0, max[2]),
+        Some("ProjectMain") => {
+            state.project_scroll = (state.tile_palette.take_project_reveal_offset().unwrap_or(state.project_scroll) - step).clamp(0.0, max[2]);
+        }
         Some("InspectorBody") => state.insp_scroll = (state.insp_scroll - step).clamp(0.0, max[3]),
         Some("Tl2dTracks") => state.anim2d.scroll = state.anim2d.scroll.min(crate::timeline_2d_actions::clip(state).map_or(0, |clip| clip.tracks.len() * 2)).saturating_add_signed((-lines).signum() as isize),
         Some("LightingScroll") => state.tools.light_scroll = (state.tools.light_scroll - step).clamp(0.0, state.tools.light_scroll_max.get()),

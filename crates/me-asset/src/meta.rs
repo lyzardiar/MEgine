@@ -21,7 +21,10 @@ pub enum ImporterKind {
     SpriteAtlas,
     Animation2DClip,
     AnimatorController,
+    Tile,
 }
+
+pub(crate) const ASSET_META_SCHEMA_VERSION: u32 = 2;
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize)]
 pub struct TextureImportSettings {
@@ -195,7 +198,7 @@ impl AssetMeta {
             texture.normal_map = true;
         }
         Self {
-            schema_version: 2,
+            schema_version: ASSET_META_SCHEMA_VERSION,
             guid: AssetGuid::from_hash(rel_path.as_bytes()),
             importer,
             texture,

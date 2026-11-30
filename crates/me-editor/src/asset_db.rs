@@ -139,6 +139,7 @@ impl EditorState {
             self.project_sprite_slice = 0;
         }
         self.refresh_disk_entries();
+        crate::tile_palette::refresh_selected(self);
     }
 
     pub(crate) fn project_slice_at(&self, name: &str) -> Option<(&Path, SpriteKey)> {
@@ -162,6 +163,7 @@ impl EditorState {
     }
 
     pub fn open_folder(&mut self, dir: PathBuf) {
+        self.tile_palette.take_project_reveal_offset();
         let mut p = dir.as_path();
         while p.starts_with(&self.assets_root) {
             self.expanded_dirs.insert(p.to_path_buf());

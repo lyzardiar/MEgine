@@ -35,6 +35,7 @@ pub(crate) fn binding_name(binding: &Binding) -> &'static str {
 
 pub(crate) fn picker_entries(state: &EditorState, app: &App) -> Vec<MenuEntry> {
     let Some(picker) = state.canvas_picker.as_deref() else { return Vec::new() };
+    if let Some(entries) = crate::tile_palette::picker_entries(state, app, picker) { return entries; }
     if let Some(entries) = crate::physics_2d::picker_entries(picker) { return entries; }
     if let Some(entries) = crate::timeline_2d_actions::pick_entries(state, app, picker) { return entries; }
     if let Some(entries) = crate::canvas_binding_ui::picker_entries(state, app, picker) { return entries; }
@@ -42,7 +43,7 @@ pub(crate) fn picker_entries(state: &EditorState, app: &App) -> Vec<MenuEntry> {
     if let Some(entries) = crate::sprite_slice_editor::picker_entries(state, picker) { return entries; }
     if let Some(entries) = crate::sprite_atlas_ui::picker_entries(state, picker) { return entries; }
     let values: &[&str] = if let Some(values) = crate::canvas_layout_actions::picker_entries(picker) { values } else { match picker {
-        "SortingLayerPickBtn" => &SORTING_LAYERS,
+        "SortingLayerPickBtn" | "TilemapSortingLayerPickBtn" => &SORTING_LAYERS,
         "CamProjPickBtn" => &["Perspective", "Orthographic"],
         "CamClearFlagsPickBtn" => &["Skybox", "Solid Color"],
         "SpriteDrawModePickBtn" | "UiImgDrawModePickBtn" => &["Simple", "Sliced", "Tiled"],
@@ -364,6 +365,7 @@ pub(crate) fn tab_field(state: &mut EditorState, app: &mut App, reverse: bool) -
 }
 
 pub(crate) fn commit_field(state: &mut EditorState, app: &mut App) {
+    if crate::inspector_tilemap::commit_field(state, app) { return; }
     if crate::physics_2d::commit_field(state, app, true) { return; }
     state.focused_input = FocusedInput::None;
     let Some(field) = state.numeric_field.take() else { return };

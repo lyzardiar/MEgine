@@ -1,0 +1,8 @@
+(
+    version: 1,
+    sprite_guid: ((211, 14, 94, 201, 132, 52, 80, 75, 154, 129, 180, 22, 125, 97, 61, 28)),
+    sprite_slice_id: 3,
+    sprite_path: "assets/tilemap-grid/Textures/Swatches.png",
+    tint: (1.0, 1.0, 1.0, 1.0),
+    collision: SolidCell,
+)

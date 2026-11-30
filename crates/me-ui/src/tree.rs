@@ -312,7 +312,7 @@ impl UiTree {
         };
         let inside = node.computed_rect.contains(px, py);
         // For overlay/popup passes, keep descending even if parent rect doesn't clip absolute children.
-        if !inside && (want_layer == 0 || layer >= want_layer) {
+        if !inside && (node.style.clip_children || want_layer == 0 || layer >= want_layer) {
             return None;
         }
         for &child in node.children.iter().rev() {

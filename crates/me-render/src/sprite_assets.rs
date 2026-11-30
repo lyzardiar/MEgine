@@ -3,7 +3,7 @@
 use crate::SceneRenderer;
 use crate::sprite_pass::SpriteTexture;
 pub use crate::sprite_pass::sprite_filter;
-use me_asset::{CookCache, CookedTexture, CookedTextureFormat, SpriteAssetIndex, SpriteAtlasCatalog, SpriteAtlasManifest, SpriteImportSettings, SpriteKey, SpriteRegion, cook_sprite};
+use me_asset::{CookCache, TileAsset, CookedTexture, CookedTextureFormat, SpriteAssetIndex, SpriteAtlasCatalog, SpriteAtlasManifest, SpriteImportSettings, SpriteKey, SpriteRegion, cook_sprite};
 use me_base::AssetGuid;
 use me_gpu::BindlessTextureTable;
 use std::collections::{HashMap, HashSet};
@@ -45,14 +45,46 @@ struct ResidentTextures {
     source_slots: HashMap<AssetGuid, u16>,
     page_slots: HashMap<(AssetGuid, u32), u16>,
     source_sizes: HashMap<AssetGuid, [u32; 2]>,
-    sources: HashMap<AssetGuid, AtlasPageTexture>,
+    sources: HashMap<AssetGuid, ResidentSource>,
     pages: HashMap<(AssetGuid, u32), ResidentPage>,
 }
 
+struct ResidentSource {
+    path: PathBuf,
+    stamp: Option<FileStamp>,
+    srgb: bool,
+    image: AtlasPageTexture,
+}
+
+#[derive(Clone, Copy, PartialEq)]
+pub(crate) struct FileStamp(SystemTime, u64);
+
 struct ResidentPage {
     path: Option<PathBuf>,
-    modified: Option<SystemTime>,
+    modified: Option<FileStamp>,
     texture: Result<AtlasPageTexture, String>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+pub struct AtlasSample {
+    pub guid: AssetGuid,
+    pub generation: String,
+    pub content_key: String,
+    pub page: u32,
+}
+
+impl AtlasSample {
+    fn from_manifest(catalog: &SpriteAtlasCatalog, manifest: &SpriteAtlasManifest, page: u32) -> Self {
+        Self { guid: manifest.atlas_guid, generation: catalog.generation(manifest.atlas_guid).unwrap_or_default().to_owned(),
+            content_key: manifest.content_key.clone(), page }
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+pub enum SpriteSampling {
+    Source { path: String },
+    Atlas(AtlasSample),
+    SourceFallback { path: String, atlas: AtlasSample, reason: String },
 }
 
 /// Refreshes the asset index and validated atlas catalog together, then resolves scene references.
@@ -82,8 +114,10 @@ impl SpriteAssets {
         self.index = index;
         self.atlas = atlas;
         self.resident.source_sizes.clear();
-        self.resident.sources.clear();
-        self.resident.pages.clear();
+        self.resident.pages.retain(|&(guid, page), cached| {
+            self.atlas.is_current(guid) && self.atlas.manifest(guid).and_then(|manifest| self.atlas.page_path(manifest, page)) == cached.path
+                && cached.path.as_deref().and_then(file_stamp) == cached.modified && cached.texture.is_ok()
+        });
         for warning in warnings { self.warn_once(warning); }
         Ok(())
     }
@@ -103,6 +137,10 @@ impl SpriteAssets {
 
     pub fn source_path(&self, reference: &SpriteReference) -> Option<&Path> {
         self.index.resolve(reference.guid, &reference.path).ok().map(|source| source.path.as_path())
+    }
+
+    pub(crate) fn validate_tile_sprite(&self, tile: &TileAsset) -> Result<(), String> {
+        tile.resolve_sprite(&self.index).map(|_| ()).map_err(|error| error.to_string())
     }
 
     /// Check the authored identity and source slice without uploading any textures.
@@ -129,34 +167,52 @@ impl SpriteAssets {
 
     /// Return the atlas generation only when the resolved sample actually uses its GPU page.
     pub fn resolve_with_binding(&mut self, renderer: &mut SceneRenderer, reference: &SpriteReference) -> Result<(LoadedSprite, Option<SpriteAtlasBinding>), String> {
+        self.resolve_with_sampling(renderer, reference).map(|(sprite, sampling)| {
+            let binding = match sampling {
+                SpriteSampling::Atlas(atlas) => Some(SpriteAtlasBinding { guid: atlas.guid, generation: atlas.content_key, page: atlas.page }),
+                _ => None,
+            };
+            (sprite, binding)
+        })
+    }
+
+    pub(crate) fn resolve_with_sampling(&mut self, renderer: &mut SceneRenderer, reference: &SpriteReference) -> Result<(LoadedSprite, SpriteSampling), String> {
         let (key, region, relative) = self.source_region(reference)?;
         if !reference.path.is_empty() && relative != reference.path.replace('\\', "/") {
             let message = format!("Sprite {key:?} moved from {} to {relative}", reference.path);
             self.warn_once(message);
         }
-        if let Some((manifest, entry)) = self.atlas.lookup(key) {
-            let page_index = entry.page_index;
+        let fallback = if let Some((manifest, entry)) = self.atlas.lookup(key) {
             let rect = entry.content_rect_px;
-            let atlas_guid = manifest.atlas_guid;
-            let content_key = &manifest.content_key;
-            match load_page(&self.atlas, manifest, page_index, &mut self.resident, renderer) {
+            let atlas = AtlasSample::from_manifest(&self.atlas, manifest, entry.page_index);
+            match load_page(&self.atlas, manifest, entry.page_index, &mut self.resident, renderer) {
                 Ok(page) => {
                     let texture = describe(page, region, rect);
-                    tracing::debug!(source_guid = %key.guid, slice = key.slice_id, atlas = %atlas_guid, page = page_index, slot = page.texture, rect = ?rect, uv = ?texture.uv_rect(), "Sprite atlas binding");
-                    let binding = SpriteAtlasBinding { guid: atlas_guid, generation: content_key.clone(), page: page_index };
-                    return Ok((LoadedSprite { key, texture }, Some(binding)));
+                    tracing::debug!(source_guid = %key.guid, slice = key.slice_id, atlas = %atlas.guid, page = atlas.page, slot = page.texture, rect = ?rect, uv = ?texture.uv_rect(), "Sprite atlas binding");
+                    return Ok((LoadedSprite { key, texture }, SpriteSampling::Atlas(atlas)));
                 }
-                Err(error) => self.warn_once(format!("Sprite atlas {atlas_guid} generation {content_key} page {page_index}: {error}. Using source Sprite")),
+                Err(error) => {
+                    self.warn_once(format!("Sprite atlas {} generation {} page {}: {error}. Using source Sprite", atlas.guid, atlas.generation, atlas.page));
+                    Some((atlas, error))
+                }
             }
-        }
+        } else {
+            self.atlas.stale_entry(key).map(|(manifest, entry, error)| (AtlasSample::from_manifest(&self.atlas, manifest, entry.page_index), error.to_owned()))
+        };
 
         let source = self.index.resolve(reference.guid, &reference.path).map_err(|err| err.to_string())?;
-        let image = if let Some(&image) = self.resident.sources.get(&key.guid) { image } else {
+        let stamp = file_stamp(&source.path);
+        let srgb = source.meta.sprite.srgb;
+        let image = if let Some(resident) = self.resident.sources.get(&key.guid)
+            && resident.path == source.path && resident.stamp == stamp && resident.srgb == srgb
+        {
+            resident.image
+        } else {
             let cooked = cook_source(&self.project, &mut self.cache, &source.path, &source.meta.sprite)?;
             let prev = self.resident.source_slots.get(&key.guid).copied();
             let image = renderer.upload_sprite_page(prev, &cooked)?;
             self.resident.source_slots.insert(key.guid, image.texture);
-            self.resident.sources.insert(key.guid, image);
+            self.resident.sources.insert(key.guid, ResidentSource { path: source.path.clone(), stamp, srgb, image });
             image
         };
         let rect = region.rect_px;
@@ -167,7 +223,12 @@ impl SpriteAssets {
         }
         let texture = describe(image, region, rect);
         tracing::debug!(source_guid = %key.guid, slice = key.slice_id, source = %source.relative, slot = image.texture, rect = ?rect, uv = ?texture.uv_rect(), "Sprite source binding");
-        Ok((LoadedSprite { key, texture }, None))
+        let path = source.relative.clone();
+        let sampling = match fallback {
+            Some((atlas, reason)) => SpriteSampling::SourceFallback { path, atlas, reason },
+            None => SpriteSampling::Source { path },
+        };
+        Ok((LoadedSprite { key, texture }, sampling))
     }
 
     pub fn preview_page(&mut self, renderer: &mut SceneRenderer, atlas_guid: AssetGuid, page_index: u32) -> Result<AtlasPageTexture, String> {
@@ -198,7 +259,10 @@ fn load_page(atlas: &SpriteAtlasCatalog, manifest: &SpriteAtlasManifest, page_in
     page
 }
 
-fn file_stamp(path: &Path) -> Option<SystemTime> { std::fs::metadata(path).and_then(|m| m.modified()).ok() }
+pub(crate) fn file_stamp(path: &Path) -> Option<FileStamp> {
+    let metadata = std::fs::metadata(path).ok()?;
+    Some(FileStamp(metadata.modified().ok()?, metadata.len()))
+}
 
 fn describe(image: AtlasPageTexture, region: SpriteRegion, rect_px: [u32; 4]) -> SpriteTexture {
     SpriteTexture { texture: image.texture, texture_size: image.size, rect_px, pixels_per_unit: region.pixels_per_unit, pivot: region.pivot, border: region.border, filter: sprite_filter(region.filter_mode) }
@@ -215,7 +279,9 @@ pub fn cook_source(project: &Path, cache: &mut Option<CookCache>, path: &Path, s
 impl SceneRenderer {
     pub fn reset_sprite_assets(&mut self) {
         self.invalidate_frame_debug_resources();
+        let generation = self.frame_2d.sprite_binding_generation;
         self.frame_2d = Default::default();
+        self.frame_2d.sprite_binding_generation = generation;
     }
 
     pub fn upload_sprite_page(&mut self, previous: Option<u16>, cooked: &CookedTexture) -> Result<AtlasPageTexture, String> {
@@ -235,6 +301,8 @@ impl SceneRenderer {
             .unwrap_or_else(|| table.upload_cooked(&self.gpu, cooked));
         if slot == 0 { return Err("no GPU texture slot available".into()); }
         if previous == Some(slot) { self.invalidate_frame_debug_resources(); }
+        self.frame_2d.sprite_binding_generation += 1;
+        self.frame_2d.sprite_slot_generations.insert(slot, self.frame_2d.sprite_binding_generation);
         Ok(AtlasPageTexture { texture: slot, size: [cooked.width, cooked.height] })
     }
 

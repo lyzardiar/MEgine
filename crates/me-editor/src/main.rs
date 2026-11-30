@@ -36,6 +36,7 @@ mod inspector_anim2d;
 mod inspector_2d_actions;
 mod inspector_components;
 mod inspector_panel;
+mod inspector_tilemap;
 mod keyboard;
 mod kit;
 mod lighting_panel;
@@ -58,6 +59,7 @@ mod sprite_atlas_ui;
 mod sprite_slice_editor;
 mod state;
 mod theme_ext;
+mod tile_palette;
 mod timeline_curves;
 mod timeline_2d_panel;
 mod timeline_2d_actions;
@@ -103,6 +105,7 @@ pub(crate) fn build_editor_app(headless_audio: bool) -> App {
         .add_plugin(ScenePlugin)
         .add_plugin(me_ui_bridge::GameUiBridgePlugin)
         .add_plugin(PhysicsPlugin)
+        .add_plugin(me_scene::tilemap_physics::TilemapPhysicsPlugin)
         .add_plugin(AudioPlugin { headless: headless_audio })
         .add_plugin(AnimPlugin)
         .add_plugin(me_scene::animation_2d::AnimationPlugin2D)
@@ -228,6 +231,11 @@ pub(crate) fn build_viewport_scene(app: &App, state: &EditorState, is_scene_view
     });
     if is_scene_view {
         scene.sprites.retain(|sprite| !state.hidden_entities.contains(&sprite.entity.to_bits()));
+        for layer in &mut scene.tilemaps.layers {
+            if state.hidden_entities.contains(&layer.entity.to_bits()) || layer.grid_entity.is_some_and(|grid| state.hidden_entities.contains(&grid.to_bits())) {
+                layer.visible = false;
+            }
+        }
         scene.camera = state.build_scene_camera(aspect);
         if state.scene_is_2d {
             scene.camera.clear_flags = me_render::CameraClearFlags::SolidColor;
@@ -434,9 +442,7 @@ impl ApplicationHandler for NativeEditorRunner {
         match event {
             WindowEvent::CloseRequested => event_loop.exit(),
             WindowEvent::Focused(false) => {
-                self.controls.cancel_sprite_asset_drag(&mut self.editor_state);
-                self.editor_state.release_game_input();
-                self.editor_state.flush_game_pointer(&mut self.app);
+                self.controls.handle_window_focus_lost(&mut self.editor_state, &mut self.app);
             }
             WindowEvent::Resized(new_size) => {
                 if let (Some(gpu), Some(surface), Some(cfg)) = (&self.gpu, &self.surface, &mut self.config)
@@ -502,13 +508,7 @@ impl ApplicationHandler for NativeEditorRunner {
                 }
             }
             WindowEvent::CursorLeft { .. } => {
-                self.controls.cancel_sprite_asset_drag(&mut self.editor_state);
-                self.editor_state.hovered.clear();
-                self.editor_state.hovered_gizmo_axis = None;
-                if self.editor_state.game_input.captured {
-                    self.editor_state.game_cursor_left();
-                    self.editor_state.flush_game_pointer(&mut self.app);
-                }
+                self.controls.handle_window_cursor_left(&mut self.editor_state, &mut self.app);
             }
             WindowEvent::MouseWheel { delta, .. } => {
                 self.controls.handle_wheel(delta, self.last_tree.as_ref(), &mut self.editor_state, &mut self.app);
@@ -563,6 +563,7 @@ impl ApplicationHandler for NativeEditorRunner {
                     let cpu_t0 = Instant::now();
                     self.controls.apply_camera_fly(&mut self.editor_state, &mut self.app, dt_sec);
                     self.editor_state.flush_game_input(&mut self.app);
+                    me_scene::tilemap_physics::set_tilemap_physics_project(&mut self.app.world, &self.editor_state.project_root, self.editor_state.asset_index_revision);
                     if self.editor_state.is_playing && !self.editor_state.is_paused {
                         self.app.tick(dt_sec * self.editor_state.time_scale.clamp(0.0, 4.0));
                     } else {
@@ -578,6 +579,7 @@ impl ApplicationHandler for NativeEditorRunner {
                     timeline_2d_actions::refresh_diagnostics(&mut self.editor_state, &mut self.app);
                     let theme = build_ide_theme();
                     let tree = workspace::build_editor_ui_tree(&theme, &mut self.app, &self.editor_state, cfg.width as f32, cfg.height as f32);
+                    self.controls.sync_tile_brush_hover(&tree, &mut self.editor_state, &self.app);
                     let paint = comp.collect_ui_paint(&tree);
                     if self.editor_state.game_input.captured && paint.viewports.iter().all(|slot| slot.view_id != 2) {
                         self.editor_state.release_game_input();

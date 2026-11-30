@@ -34,7 +34,27 @@ impl Default for SpriteRenderer {
     }
 }
 
-pub type SpriteSortKey = (i32, i32, i32, u32);
+/// Back-to-front key shared by world Sprite, Tilemap and effect emitters.
+pub type World2dSortKey = (i32, i32, i32, u32);
+pub type SpriteSortKey = World2dSortKey;
+
+/// Type order when an entity supplies more than one world drawing item at the same key.
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Ord, PartialOrd, Hash)]
+pub enum World2dDrawKind { Tilemap, Sprite, Particle }
+
+/// Stable order of a world drawing item within one scene instance.
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Ord, PartialOrd, Hash)]
+pub struct World2dOrder {
+    pub key: World2dSortKey,
+    entity_bits: u64,
+    kind: World2dDrawKind,
+}
+
+impl World2dOrder {
+    pub fn new(key: World2dSortKey, entity: Entity, kind: World2dDrawKind) -> Self {
+        Self { key, entity_bits: entity.to_bits(), kind }
+    }
+}
 
 #[derive(Clone, Debug)]
 pub struct ExtractedSprite {
@@ -53,7 +73,7 @@ pub struct ExtractedSprite {
     pub flip_y: bool,
 }
 
-fn sorting_layer_rank(layer: &str) -> i32 {
+pub fn sorting_layer_rank(layer: &str) -> i32 {
     match layer {
         "Background" => -100,
         "Default" => 0,
@@ -66,11 +86,16 @@ fn sorting_layer_rank(layer: &str) -> i32 {
             if !warned.contains(unknown) {
                 warned.insert(unknown.to_owned());
                 drop(warned);
-                tracing::warn!(sorting_layer = unknown, "unknown sprite sorting layer; using Default");
+                tracing::warn!(sorting_layer = unknown, "unknown world 2D sorting layer; using Default");
             }
             0
         }
     }
+}
+
+/// Ranks the authored layer and rounds world Z to 1/10,000 units.
+pub fn world_sort_key(layer: &str, order_in_layer: i32, z: f32, entity: Entity, order: Option<&HierarchyOrder>) -> World2dSortKey {
+    (sorting_layer_rank(layer), order_in_layer, (z * 10_000.0).round() as i32, order.map_or(entity.index_u32(), |index| index.0))
 }
 
 pub(crate) type SpriteQuery<'w, 's> = Query<'w, 's, (Entity, &'static SpriteRenderer, &'static WorldTransform, Option<&'static HierarchyOrder>)>;
@@ -81,8 +106,7 @@ pub(crate) fn extract_sprites(out: &mut Vec<ExtractedSprite>, sprites: &SpriteQu
         if !sprite.enabled || !hierarchy.is_active(entity) { continue; }
         let model = transform.to_mat4();
         if !model.is_finite() { continue; }
-        let sort_key = (sorting_layer_rank(&sprite.sorting_layer), sprite.order_in_layer,
-            (model.w_axis.z * 10_000.0).round() as i32, order.map_or(entity.index_u32(), |index| index.0));
+        let sort_key = world_sort_key(&sprite.sorting_layer, sprite.order_in_layer, model.w_axis.z, entity, order);
         let missing = visuals.and_then(|visuals| visuals.missing_frame(entity, QuadChannel2D::Sprite));
         let (sprite_guid, sprite_path, sprite_slice_id) = missing.map_or_else(
             || (sprite.sprite_guid, sprite.sprite_path.clone(), sprite.sprite_slice_id),
@@ -93,7 +117,7 @@ pub(crate) fn extract_sprites(out: &mut Vec<ExtractedSprite>, sprites: &SpriteQu
             draw_mode: sprite.draw_mode, size: sprite.size, missing_texture: missing.is_some(),
             model, color, flip_x: sprite.flip_x, flip_y: sprite.flip_y });
     }
-    out.sort_by_key(|sprite| sprite.sort_key);
+    out.sort_unstable_by_key(|sprite| World2dOrder::new(sprite.sort_key, sprite.entity, World2dDrawKind::Sprite));
 }
 
 /// Sampled Sprite region and authoring settings. A texture can be a source image or an atlas page.
@@ -171,6 +195,10 @@ pub(crate) struct PixelGrid2D {
 
 pub(crate) fn build_sprite_quads(sprites: &[ExtractedSprite], textures: &HashMap<(AssetGuid, u32), SpriteTexture>, quads: &mut Vec<OrderedQuad>, pixel_grid: Option<PixelGrid2D>, capture_sources: bool) {
     quads.clear();
+    append_extracted_sprites(sprites, textures, quads, pixel_grid, capture_sources);
+}
+
+pub(crate) fn append_extracted_sprites(sprites: &[ExtractedSprite], textures: &HashMap<(AssetGuid, u32), SpriteTexture>, quads: &mut Vec<OrderedQuad>, pixel_grid: Option<PixelGrid2D>, capture_sources: bool) {
     for sprite in sprites {
         let texture = sprite.sprite_guid.filter(|_| !sprite.missing_texture).and_then(|guid| textures.get(&(guid, sprite.sprite_slice_id))).copied();
         let start = quads.len();

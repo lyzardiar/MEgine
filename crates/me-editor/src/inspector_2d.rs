@@ -352,7 +352,7 @@ pub(crate) fn camera_fields(tree: &mut UiTree, app: &App, state: &EditorState, b
     }
 }
 
-fn section(tree: &mut UiTree, state: &EditorState, parent: UiNodeId, id: &'static str, title: &str, icon: char, color: [f32; 4]) -> Option<UiNodeId> {
+pub(crate) fn section(tree: &mut UiTree, state: &EditorState, parent: UiNodeId, id: &'static str, title: &str, icon: char, color: [f32; 4]) -> Option<UiNodeId> {
     let open = !state.canvas_fields_folded.contains(id);
     component_header(tree, state, parent, id, Some((icon, color)), title, open, None);
     open.then(|| {
@@ -372,7 +372,7 @@ pub(crate) fn action(tree: &mut UiTree, state: &EditorState, parent: UiNodeId, i
     tree.add_child(parent, field);
 }
 
-fn swatch(tree: &mut UiTree, state: &EditorState, parent: UiNodeId, id: &str, title: &str, color: [f32; 4]) {
+pub(crate) fn swatch(tree: &mut UiTree, state: &EditorState, parent: UiNodeId, id: &str, title: &str, color: [f32; 4]) {
     let row = prop_row(tree, parent, &format!("{id}Row"), title);
     let field = color_swatch_btn(tree, state, id, color);
     tree.add_child(row, field);

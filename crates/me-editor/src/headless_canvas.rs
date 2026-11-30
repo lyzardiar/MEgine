@@ -25,6 +25,7 @@ mod auto_layout;
 mod narrow;
 mod modes;
 mod physics;
+mod tilemap;
 
 const DIMENSIONS: [u32; 2] = [1600, 900];
 const BUTTON: &str = "BottomCenter_SwapBtn";
@@ -32,6 +33,17 @@ const TEXT: &str = "Status_CounterText";
 const CRATE: &str = "Sprite_Crate";
 
 pub(crate) fn run_if_requested(args: &[String]) -> bool {
+    if let Some(index) = args.iter().position(|arg| arg == "--verify-tilemap-editor") {
+        assert!(args.iter().any(|arg| arg == "--nographics"), "--verify-tilemap-editor requires --nographics");
+        let output = args.get(index + 1).filter(|arg| !arg.starts_with("--")).expect("--verify-tilemap-editor requires an output directory");
+        std::thread::scope(|scope| {
+            let run = std::thread::Builder::new().name("tilemap-verification".into()).stack_size(8 * 1024 * 1024);
+            let job = run.spawn_scoped(scope, || tilemap::verify(Path::new(output)).unwrap_or_else(|err| panic!("Tilemap editor verification: {err}")))
+                .expect("spawn Tilemap editor verification");
+            if let Err(panic) = job.join() { std::panic::resume_unwind(panic); }
+        });
+        return true;
+    }
     if let Some(index) = args.iter().position(|arg| arg == "--verify-canvas-auto-layout") {
         assert!(args.iter().any(|arg| arg == "--nographics"), "--verify-canvas-auto-layout requires --nographics");
         let output = args.get(index + 1).filter(|arg| !arg.starts_with("--")).expect("--verify-canvas-auto-layout requires an output directory");
@@ -401,6 +413,10 @@ impl Verification {
 
     fn with_dimensions(root: &Path, dimensions: [u32; 2]) -> Result<Self, Box<dyn std::error::Error>> {
         let gpu = GpuDevice::new_headless(GpuDeviceConfig::default())?;
+        Ok(Self::with_gpu(root, dimensions, gpu))
+    }
+
+    fn with_gpu(root: &Path, dimensions: [u32; 2], gpu: Arc<GpuDevice>) -> Self {
         let target = OffscreenCaptureTarget::new(&gpu, dimensions[0], dimensions[1]);
         let compositor = EditorCompositor::new(gpu.clone(), target.format);
         let mut state = EditorState::default();
@@ -409,7 +425,7 @@ impl Verification {
         state.apply_layout(EditorLayout::Default);
         let mut app = build_editor_app(true);
         app.tick_edit_only();
-        Ok(Self { app, state, controls: EditorInputController::default(), compositor, gpu, target, dimensions })
+        Self { app, state, controls: EditorInputController::default(), compositor, gpu, target, dimensions }
     }
 
     fn tree(&mut self) -> UiTree {

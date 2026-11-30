@@ -1,10 +1,14 @@
-//! One painter-ordered stream for world sprites and pixel-space Canvas primitives.
+//! Painter-ordered instancing for transient quads, persistent blocks and projected primitives.
 
-use crate::quad_batch::{begin_quad_pass, begin_quad_pass_with_debug, quad_instances, quad_primitive, quad_uniform};
-use crate::projected_quad::{ProjectedQuad, ProjectedTriangle};
+use crate::quad_batch::{begin_quad_pass, begin_quad_pass_with_debug, quad_instances, quad_uniform};
+use crate::projected_quad::ProjectedQuad;
 use crate::{BindlessTextureTable, GlyphAtlas, GpuDevice, OrderedDrawInfo, OrderedDrawObserver, OrderedDrawSource, OrderedQuadKind, OrderedQuadSource};
 use bytemuck::{Pod, Zeroable};
 use me_base::Mat4;
+
+mod stream;
+use stream::{InstanceBuffer, create_ordered_pipeline, upload_instances};
+use std::sync::{Arc, OnceLock};
 
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
 #[repr(u32)]
@@ -151,6 +155,10 @@ impl OrderedQuad {
         }, source: None }
     }
 
+    pub fn world_solid(origin: [f32; 3], [axis_x, axis_y]: [[f32; 3]; 2], color: [f32; 4]) -> Self {
+        Self { instance: QuadInstance { origin, axis_x, axis_y, material: QuadMaterial { color, clip_edges: QuadMaterial::UNCLIPPED, ..QuadMaterial::zeroed() } }, source: None }
+    }
+
     pub fn world_missing_sprite(origin: [f32; 3], [axis_x, axis_y]: [[f32; 3]; 2]) -> Self {
         Self { instance: QuadInstance {
             origin, axis_x, axis_y,
@@ -184,6 +192,79 @@ pub struct OrderedQuadPass<'a> {
     pub target: &'a wgpu::TextureView,
     pub space: OrderedQuadSpace,
     pub quads: &'a [OrderedQuad],
+    pub glyph_atlas: Option<&'a GlyphAtlas>,
+    pub clear: Option<wgpu::Color>,
+}
+
+/// Immutable GPU instances for a block of consecutive quads. Reuse the buffer across
+/// viewports and replace it when the source geometry or texture addresses change.
+/// Encoded commands retain the old buffers until execution completes.
+pub struct OrderedQuadBuffer {
+    texture_table: Arc<()>,
+    buffers: Vec<InstanceBuffer>,
+    len: usize,
+}
+
+impl OrderedQuadBuffer {
+    /// Resolve texture handles to GPU binding addresses and upload the instance data once.
+    /// Unavailable handles resolve to white at upload time. Re-upload if one becomes resident.
+    pub fn upload(gpu: &GpuDevice, textures: &BindlessTextureTable, quads: &[OrderedQuad]) -> Self {
+        let mut source = quads.iter().copied();
+        let buffers = std::iter::from_fn(|| upload_instances(gpu, textures, &mut source)).collect();
+        Self { texture_table: Arc::clone(&textures.identity), buffers, len: quads.len() }
+    }
+
+    pub fn len(&self) -> usize { self.len }
+
+    /// Number of draw calls encoded when this nonempty block is submitted.
+    pub fn batches(&self) -> usize { self.buffers.iter().map(|buffer| buffer.batches()).sum() }
+
+    pub fn is_empty(&self) -> bool { self.len == 0 }
+
+    /// Replacing a texture in its existing slot preserves the mapping.
+    pub fn is_compatible(&self, textures: &BindlessTextureTable) -> bool {
+        Arc::ptr_eq(&self.texture_table, &textures.identity)
+    }
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum QuadBlend { Alpha, Additive }
+
+#[derive(Clone, Copy)]
+pub enum OrderedQuadDraw<'a> {
+    Stream(&'a [OrderedQuad]),
+    Additive(&'a [OrderedQuad]),
+    Cached(&'a OrderedQuadBuffer),
+}
+
+impl<'a> OrderedQuadDraw<'a> {
+    pub fn stream(quads: &'a [OrderedQuad], blend: QuadBlend) -> Self {
+        match blend {
+            QuadBlend::Alpha => Self::Stream(quads),
+            QuadBlend::Additive => Self::Additive(quads),
+        }
+    }
+
+    fn streamed(self) -> Option<(&'a [OrderedQuad], QuadBlend)> {
+        match self {
+            Self::Stream(quads) => Some((quads, QuadBlend::Alpha)),
+            Self::Additive(quads) => Some((quads, QuadBlend::Additive)),
+            Self::Cached(_) => None,
+        }
+    }
+
+    pub fn is_empty(&self) -> bool {
+        match self {
+            Self::Stream(quads) | Self::Additive(quads) => quads.is_empty(),
+            Self::Cached(buffer) => buffer.is_empty(),
+        }
+    }
+}
+
+pub struct OrderedQuadStreamPass<'a> {
+    pub target: &'a wgpu::TextureView,
+    pub space: OrderedQuadSpace,
+    pub draws: &'a [OrderedQuadDraw<'a>],
     pub glyph_atlas: Option<&'a GlyphAtlas>,
     pub clear: Option<wgpu::Color>,
 }
@@ -225,6 +306,10 @@ pub struct OrderedQuadStats {
 pub struct OrderedQuadRenderer {
     pipeline: wgpu::RenderPipeline,
     projected_pipeline: wgpu::RenderPipeline,
+    additive_pipeline: OnceLock<wgpu::RenderPipeline>,
+    shader: wgpu::ShaderModule,
+    layout: wgpu::PipelineLayout,
+    format: wgpu::TextureFormat,
     uniform_layout: wgpu::BindGroupLayout,
     glyph_layout: wgpu::BindGroupLayout,
 }
@@ -268,32 +353,9 @@ impl OrderedQuadRenderer {
             label: Some("me-gpu-ordered-quad-layout"),
             bind_group_layouts: &[Some(&uniform_layout), Some(&textures.layout), Some(&glyph_layout)], immediate_size: 0,
         });
-        const ATTRS: [wgpu::VertexAttribute; 9] = wgpu::vertex_attr_array![
-            0 => Float32x3, 1 => Float32x3, 2 => Float32x3, 3 => Float32x4,
-            4 => Float32x4, 5 => Float32x4, 6 => Float32x3, 7 => Uint32x3, 8 => Float32x4
-        ];
-        const PROJECTED_ATTRS: [wgpu::VertexAttribute; 12] = wgpu::vertex_attr_array![
-            0 => Float32x4, 1 => Float32x4, 2 => Float32x4, 9 => Float32x2, 10 => Float32x2, 11 => Float32x2,
-            3 => Float32x4, 4 => Float32x4, 5 => Float32x4, 6 => Float32x3, 7 => Uint32x3, 8 => Float32x4
-        ];
-        let constants = [("encode_srgb", f64::from(needs_srgb_encoding(format)))];
-        let pipeline_for = |label, entry_point, array_stride, attributes, primitive| gpu.device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
-            label: Some(label), layout: Some(&layout),
-            vertex: wgpu::VertexState {
-                module: &shader, entry_point: Some(entry_point), compilation_options: Default::default(),
-                buffers: &[Some(wgpu::VertexBufferLayout { array_stride, step_mode: wgpu::VertexStepMode::Instance, attributes })],
-            },
-            primitive, depth_stencil: None, multisample: Default::default(),
-            fragment: Some(wgpu::FragmentState {
-                module: &shader, entry_point: Some("fs_main"),
-                compilation_options: wgpu::PipelineCompilationOptions { constants: &constants, ..Default::default() },
-                targets: &[Some(wgpu::ColorTargetState { format, blend: Some(wgpu::BlendState::ALPHA_BLENDING), write_mask: wgpu::ColorWrites::ALL })],
-            }),
-            multiview_mask: None, cache: None,
-        });
-        let pipeline = pipeline_for("me-gpu-ordered-quad-pipeline", "vs_main", std::mem::size_of::<QuadInstance>() as u64, &ATTRS, quad_primitive());
-        let projected_pipeline = pipeline_for("me-gpu-ordered-projected-pipeline", "vs_projected", std::mem::size_of::<ProjectedTriangle>() as u64, &PROJECTED_ATTRS, Default::default());
-        Self { pipeline, projected_pipeline, uniform_layout, glyph_layout }
+        let pipeline = create_ordered_pipeline(gpu, &shader, &layout, format, false, QuadBlend::Alpha);
+        let projected_pipeline = create_ordered_pipeline(gpu, &shader, &layout, format, true, QuadBlend::Alpha);
+        Self { pipeline, projected_pipeline, additive_pipeline: OnceLock::new(), shader, layout, format, uniform_layout, glyph_layout }
     }
 
     pub fn clear_target(encoder: &mut wgpu::CommandEncoder, target: &wgpu::TextureView, color: wgpu::Color, depth: Option<&wgpu::TextureView>) {
@@ -329,6 +391,50 @@ impl OrderedQuadRenderer {
         let mut stats = OrderedQuadStats::default();
         let quads = frame.quads.iter().map(|quad| (quad.instance, true, quad.source));
         draw_instances(gpu, textures, &mut pass, &mut stats, 4, quads, |quad| &mut quad.material, &mut observer);
+        if observer.is_some() { pass.pop_debug_group(); }
+        stats
+    }
+
+    /// Draw streamed geometry and persistent buffers in slice order. Consecutive transient
+    /// slices with the same blend state share uploads and page runs. A persistent buffer keeps its own page runs.
+    ///
+    /// # Panics
+    /// A nonempty cached buffer belongs to a different texture table.
+    pub fn render_stream(&self, gpu: &GpuDevice, encoder: &mut wgpu::CommandEncoder, textures: &mut BindlessTextureTable, frame: OrderedQuadStreamPass<'_>) -> OrderedQuadStats {
+        self.render_stream_with_trace(gpu, encoder, textures, frame, None)
+    }
+
+    pub fn render_stream_with_trace(&self, gpu: &GpuDevice, encoder: &mut wgpu::CommandEncoder, textures: &mut BindlessTextureTable, frame: OrderedQuadStreamPass<'_>,
+        trace: Option<OrderedPassTrace<'_>>,
+    ) -> OrderedQuadStats {
+        let mut draws = frame.draws.iter().copied().filter(|draw| !draw.is_empty()).peekable();
+        if draws.peek().is_none() && frame.clear.is_none() { return OrderedQuadStats::default(); }
+        for draw in frame.draws {
+            if let OrderedQuadDraw::Cached(buffer) = draw {
+                assert!(buffer.is_empty() || buffer.is_compatible(textures), "cached quads belong to a different texture table");
+            }
+        }
+        let (label, writes, mut observer) = trace_parts(trace);
+        let mut pass = begin_quad_pass_with_debug(encoder, frame.target, frame.clear, None, label, writes);
+        if draws.peek().is_none() { return OrderedQuadStats::default(); }
+        if observer.is_some() { pass.push_debug_group(label); }
+        self.bind_shared(gpu, textures, &mut pass, frame.space, frame.glyph_atlas);
+        let mut stats = OrderedQuadStats::default();
+        while let Some(draw) = draws.next() {
+            if let Some((first, blend)) = draw.streamed() {
+                let pipeline = match blend {
+                    QuadBlend::Alpha => &self.pipeline,
+                    QuadBlend::Additive => self.additive_pipeline.get_or_init(|| create_ordered_pipeline(gpu, &self.shader, &self.layout, self.format, false, blend)),
+                };
+                pass.set_pipeline(pipeline);
+                let rest = std::iter::from_fn(|| draws.next_if(|draw| draw.streamed().is_some_and(|(_, next_blend)| next_blend == blend)));
+                let quads = first.iter().chain(rest.flat_map(|draw| draw.streamed().expect("compatible stream").0));
+                if draw_instances(gpu, textures, &mut pass, &mut stats, 4, quads.map(|quad| (quad.instance, true, quad.source)), |quad| &mut quad.material, &mut observer) { break; }
+            } else if let OrderedQuadDraw::Cached(buffer) = draw {
+                pass.set_pipeline(&self.pipeline);
+                if buffer.buffers.iter().any(|instances| instances.draw(gpu, textures, &mut pass, &mut stats, &mut observer)) { break; }
+            }
+        }
         if observer.is_some() { pass.pop_debug_group(); }
         stats
     }
@@ -408,7 +514,7 @@ fn draw_instances<T: Pod>(gpu: &GpuDevice, textures: &mut BindlessTextureTable, 
                 contributions.push(QuadContribution { start: instances.len() as u32, starts_quad, kind: material.kind(), source });
             }
             if let Some(texture) = material.texture() {
-                let page = textures.batch_key(texture);
+                let page = textures.binding_page(texture);
                 if runs.last().is_none_or(|&(last, _)| last != page) {
                     runs.push((page, instances.len() as u32));
                 }
