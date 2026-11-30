@@ -3988,3 +3988,29 @@ python scripts/verify-physics-2d-joints.py --editor target/release/me-editor.exe
   - **环境阻塞核实**：经 `quser` 与 `Win32_VideoController` 检查，当前宿主仅有单一共享活动控制台会话 `Session 1`（`>administrator console 1 Active`）且仅连接单一活动显示输出（`AMD Radeon RX 6800 XT · 3840×2160`），不具备独立第二交互式桌面会话（前台拉窗注入物理鼠标会抢占用户当前焦点）与双物理显示器混合 DPI 硬件拓扑。
   - **待测项恢复条件**：① **`DESK-UA-DRAG`**（物理鼠标跨面板／Dock 页签拖放、系统焦点切换与中文 IME 切片命名）：待具备独立交互式 Windows 会话及匹配候选 `me-editor.exe` 时执行；② **`DESK-UA-DPI`**（`100% ↔ 125%/150%` 双屏实时拖窗触发 `WindowEvent::ScaleFactorChanged`）：待具备双显示器混合缩放的独立交互式 Windows 会话时，拖动打开 `1:1` 预览与 `Pixel Perfect` `Game` 视口的编辑器窗口跨屏核验实时重算。
 - **批次计数说明**：本条挂接批次 13 条目 `task_f35859b7`（固定候选 `2295bea`），属实现后视觉与交互复验回执，不增加功能测试批次计数（批次 13 已按 **3/3** 结算）。
+
+## Sprite 分组 Hierarchy 接线补充（`task_5efb96bd`）
+
+本条为 `task_91c26263` 的集成补充，供 `task_c973ecff` 复用，功能批次计数增量为 0。候选分支 `codex/task-5efb96bd` 以 `4c20185` 为基线，含共享组件 `07fe8ab` 和复用的场景归档、事务 `036e3ff`（来源 `6efca6b`）。
+
+- Hierarchy 与验证入口位于 `crates/me-editor/src/hierarchy_reparent.rs`、`hierarchy_reparent/feedback.rs` 和 `headless_sorting_group.rs`。组件类型在 `crates/me-render/src/sorting_group_component.rs`，供归档、Inspector、Scene 和渲染提取共用。
+- 控件定位使用 `EntityRow_{bits}::sg_badge`、`EntityRow_{bits}::rail_{depth}`、`EntityRow_{bits}::rail_escape_anchor`、`EntityRow_{bits}::tie_rank`、`HierSceneRoot`、`HierDragOverlay::{line,wrap,dot,PreviewBubble}` 和 `Hierarchy::GroupTooltip`。Hierarchy 的 Alt+↑/↓ 调序，Ctrl+Alt+↑ 上溯。Scene 的 Alt+↑ 上溯。
+- 六组后台门禁覆盖 WT-01D 的后序整树删除和单次撤销恢复，WT-02 的局部分组轨及根逃逸，WT-03 的进、出、跨组与三区防环，WT-04 的组件禁用与场景失活反馈，WT-05A 的精灵、纯容器同序调序和快捷键作用域，以及 WT-07 的 160 px 行几何、中心命中、类型搜索和 MSCENE19 回读。
+- 固定候选合入正式分组渲染提取后，由集成单补测 Editor／Player 像素与合批对账。实际桌面输入、视觉细节、Inspector 与 Scene 三面板联动由视觉走查复核。并行归档若先占用 MSCENE20，按实际已发布布局顺延分组版本。
+
+### 固定候选与实际结果
+
+- 首轮候选 `5f88644` 运行后台入口退出 101。WT-02、WT-03、WT-04、WT-05A 已通过，WT-07 的 70 px 名称净宽断言失败，WT-01D 尚未执行。修正仅收紧 160 px 档的行留白、间距和单槽宽度，保留 70 px 门禁。
+- 固定候选 `a5fac44e0ba059723ff15c50448389ea51f823a0`。复用 `cargo build --locked --offline -p me-editor -vv --message-format=short` 的编译参数，在 G 盘用 `rustc` 与 `rust-lld` 完成候选编译、链接，退出 0。Editor SHA-256 为 `af304bcedf03f5ea3703b252c0404fa0f622f49fffbb9e09258faf7eeebf6eb4`。
+- 实际执行 `G:\work\github\MEgine\.tmp\task-5efb96bd-link\narrow-retest\me_editor.exe --nographics --verify-sprite-sorting-group-hierarchy`，退出 **0**，六组全部通过。复跑时从候选重建 Editor 后使用同一参数。首轮和通过回执分别在 `tmp/docs-artifacts/task_5efb96bd-hierarchy-initial.log`、`tmp/docs-artifacts/task_5efb96bd-hierarchy.log`，候选二进制、链接输入和构建缓存随任务清理。
+
+| 门禁 | 后台 Editor 实测 |
+| --- | --- |
+| WT-01D | 同帧删除整树，提取项清空。一次 Ctrl+Z 恢复父链、兄弟序、分组与精灵字段及原提取项数量。 |
+| WT-02 | 三层局部导轨颜色通过，暖金逃逸锚点与外轨截断通过，逃逸子树外的兄弟行恢复原外轨。 |
+| WT-03 | 进组、跨组和回根均验证一次事务及撤销，世界坐标误差不超过 1e-6。三区非法落点显示错误，撤销栈、重做栈及脏标无变化。 |
+| WT-04 | 禁用组保持行文本正常，虚线和删除线可见。关闭场景激活后后代文本变暗。 |
+| WT-05A | 精灵与纯容器组同序调换后当帧前序反转，同父调序 LocalTransform 逐位一致，一次撤销恢复。Hierarchy 与 Scene 上溯作用域通过。 |
+| WT-07 | 160 px 下三层组名称净宽 76.0 px，16 px 微章无横溢出且中心命中回到行。类型搜索与 MSCENE19 缺省分组回读通过。 |
+
+提交钩子、`git diff --check` 和架构检查退出 0。完整分组像素、双端合批、历史归档全矩阵、原生窗口输入和三面板视觉走查留待集成候选执行。
