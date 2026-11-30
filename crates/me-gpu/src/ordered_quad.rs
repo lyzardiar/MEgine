@@ -1,5 +1,6 @@
 //! One painter-ordered stream for world sprites and pixel-space Canvas primitives.
 
+use crate::lightmap_2d::MAX_LIGHTMAP_SLICES;
 use crate::quad_batch::{begin_quad_pass, quad_instances, quad_primitive, quad_uniform};
 use crate::projected_quad::{ProjectedQuad, ProjectedTriangle};
 use crate::{BindlessTextureTable, GlyphAtlas, GpuDevice};
@@ -22,7 +23,11 @@ pub struct OrderedQuad {
     pub(super) axis_x: [f32; 3],
     pub(super) axis_y: [f32; 3],
     pub(super) material: QuadMaterial,
+    // Keep the documented instance stride without changing any attribute offsets.
+    _padding: u32,
 }
+
+const _: () = assert!(std::mem::size_of::<OrderedQuad>() == 128);
 
 #[repr(C)]
 #[derive(Clone, Copy, Debug, Pod, Zeroable)]
@@ -40,6 +45,9 @@ impl QuadMaterial {
     const GLYPH: u32 = 2;
     const MISSING_SPRITE: u32 = 3;
     const NEAREST_TEXEL: u32 = 2;
+    const FILTER_MASK: u32 = 0xff;
+    const LIGHT_ENABLED: u32 = 1 << 8;
+    const LIGHT_SLICE_SHIFT: u32 = 16;
     pub(super) const UNCLIPPED: [f32; 4] = [f32::MIN, f32::MIN, f32::MAX, f32::MAX];
     const FULL_UV: [f32; 4] = [0.0, 0.0, 1.0, 1.0];
 
@@ -55,7 +63,7 @@ impl OrderedQuad {
     fn screen(bounds: [f32; 4], color: [f32; 4], clip: Option<[f32; 4]>) -> Self {
         let [x, y, w, h] = bounds;
         Self {
-            origin: [x, y, 0.0], axis_x: [w, 0.0, 0.0], axis_y: [0.0, h, 0.0],
+            origin: [x, y, 0.0], axis_x: [w, 0.0, 0.0], axis_y: [0.0, h, 0.0], _padding: 0,
             material: QuadMaterial {
                 color, clip_edges: clip.map_or(QuadMaterial::UNCLIPPED, QuadMaterial::rect_edges),
                 rect_size_radius: [w, h, 0.0], uv_clamp: QuadMaterial::FULL_UV, ..QuadMaterial::zeroed()
@@ -88,7 +96,19 @@ impl OrderedQuad {
         self.material.uv_clamp = bounds;
         // Sprite quads use this field for the texture origin instead of a rounded rectangle.
         self.material.rect_size_radius = [origin[0] as f32, origin[1] as f32, 0.0];
-        self.material.kind_texture_filter[2] = QuadMaterial::NEAREST_TEXEL;
+        let flags = &mut self.material.kind_texture_filter[2];
+        *flags = (*flags & !QuadMaterial::FILTER_MASK) | QuadMaterial::NEAREST_TEXEL;
+        self
+    }
+
+    /// Opt a world quad into lighting from this physical array slice. Canvas quads
+    /// retain their default unlit material, and missing sprites always bypass lighting.
+    pub fn with_light_slice(mut self, slice: u32) -> Self {
+        assert!(slice < MAX_LIGHTMAP_SLICES, "invalid 2D lighting slice");
+        if self.material.kind_texture_filter[0] <= QuadMaterial::SPRITE {
+            let flags = &mut self.material.kind_texture_filter[2];
+            *flags = (*flags & QuadMaterial::FILTER_MASK) | QuadMaterial::LIGHT_ENABLED | (slice << QuadMaterial::LIGHT_SLICE_SHIFT);
+        }
         self
     }
 
@@ -120,7 +140,7 @@ impl OrderedQuad {
     /// World-space top-left corner and full right/down edge vectors after the entity transform.
     pub fn world_sprite(origin: [f32; 3], [axis_x, axis_y]: [[f32; 3]; 2], uv_rect: [f32; 4], color: [f32; 4], texture: u16, filter: QuadFilter) -> Self {
         Self {
-            origin, axis_x, axis_y,
+            origin, axis_x, axis_y, _padding: 0,
             material: QuadMaterial {
                 color, uv_rect, clip_edges: QuadMaterial::UNCLIPPED, uv_clamp: QuadMaterial::FULL_UV,
                 kind_texture_filter: [QuadMaterial::SPRITE, u32::from(texture), filter as u32], ..QuadMaterial::zeroed()
@@ -130,7 +150,7 @@ impl OrderedQuad {
 
     pub fn world_missing_sprite(origin: [f32; 3], [axis_x, axis_y]: [[f32; 3]; 2]) -> Self {
         Self {
-            origin, axis_x, axis_y,
+            origin, axis_x, axis_y, _padding: 0,
             material: QuadMaterial { clip_edges: QuadMaterial::UNCLIPPED, kind_texture_filter: [QuadMaterial::MISSING_SPRITE, 0, 0], ..QuadMaterial::zeroed() },
         }
     }
@@ -192,6 +212,14 @@ pub struct OrderedQuadRenderer {
     projected_pipeline: wgpu::RenderPipeline,
     uniform_layout: wgpu::BindGroupLayout,
     glyph_layout: wgpu::BindGroupLayout,
+    white_lightmap: wgpu::TextureView,
+}
+
+#[repr(C)]
+#[derive(Clone, Copy, Pod, Zeroable)]
+struct OrderedQuadUniform {
+    view_proj: [[f32; 4]; 4],
+    use_lightmap: [u32; 4],
 }
 
 /// Whether an 8-bit presentation target requires manual sRGB encoding.
@@ -216,18 +244,25 @@ impl OrderedQuadRenderer {
         let uniform_layout = gpu.device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
             label: Some("me-gpu-ordered-quad-uniform-layout"),
             entries: &[wgpu::BindGroupLayoutEntry {
-                binding: 0, visibility: wgpu::ShaderStages::VERTEX,
+                binding: 0, visibility: wgpu::ShaderStages::VERTEX_FRAGMENT,
                 ty: wgpu::BindingType::Buffer { ty: wgpu::BufferBindingType::Uniform, has_dynamic_offset: false, min_binding_size: None },
                 count: None,
             }],
         });
         let glyph_layout = gpu.device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
             label: Some("me-gpu-ordered-quad-glyph-layout"),
-            entries: &[wgpu::BindGroupLayoutEntry {
-                binding: 0, visibility: wgpu::ShaderStages::FRAGMENT,
-                ty: wgpu::BindingType::Texture { sample_type: wgpu::TextureSampleType::Float { filterable: true }, view_dimension: wgpu::TextureViewDimension::D2, multisampled: false },
-                count: None,
-            }],
+            entries: &[
+                wgpu::BindGroupLayoutEntry {
+                    binding: 0, visibility: wgpu::ShaderStages::FRAGMENT,
+                    ty: wgpu::BindingType::Texture { sample_type: wgpu::TextureSampleType::Float { filterable: true }, view_dimension: wgpu::TextureViewDimension::D2, multisampled: false },
+                    count: None,
+                },
+                wgpu::BindGroupLayoutEntry {
+                    binding: 1, visibility: wgpu::ShaderStages::FRAGMENT,
+                    ty: wgpu::BindingType::Texture { sample_type: wgpu::TextureSampleType::Float { filterable: false }, view_dimension: wgpu::TextureViewDimension::D2Array, multisampled: false },
+                    count: None,
+                },
+            ],
         });
         let layout = gpu.device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
             label: Some("me-gpu-ordered-quad-layout"),
@@ -258,7 +293,7 @@ impl OrderedQuadRenderer {
         });
         let pipeline = pipeline_for("me-gpu-ordered-quad-pipeline", "vs_main", std::mem::size_of::<OrderedQuad>() as u64, &ATTRS, quad_primitive());
         let projected_pipeline = pipeline_for("me-gpu-ordered-projected-pipeline", "vs_projected", std::mem::size_of::<ProjectedTriangle>() as u64, &PROJECTED_ATTRS, Default::default());
-        Self { pipeline, projected_pipeline, uniform_layout, glyph_layout }
+        Self { pipeline, projected_pipeline, uniform_layout, glyph_layout, white_lightmap: textures.white_array_view() }
     }
 
     pub fn clear_target(encoder: &mut wgpu::CommandEncoder, target: &wgpu::TextureView, color: wgpu::Color, depth: Option<&wgpu::TextureView>) {
@@ -267,6 +302,12 @@ impl OrderedQuadRenderer {
 
     /// Submit in slice order, splitting only at consecutive texture page boundaries.
     pub fn render(&self, gpu: &GpuDevice, encoder: &mut wgpu::CommandEncoder, textures: &mut BindlessTextureTable, frame: OrderedQuadPass<'_>) -> OrderedQuadStats {
+        self.render_with_lightmap(gpu, encoder, textures, frame, None)
+    }
+
+    /// Draw the world stream with a same-size LightMap2D array. None preserves the
+    /// source colors even when the inputs carry slice flags from a previous frame.
+    pub fn render_with_lightmap(&self, gpu: &GpuDevice, encoder: &mut wgpu::CommandEncoder, textures: &mut BindlessTextureTable, frame: OrderedQuadPass<'_>, lightmap: Option<&wgpu::TextureView>) -> OrderedQuadStats {
         if frame.quads.is_empty() && frame.clear.is_none() {
             return OrderedQuadStats::default();
         }
@@ -274,7 +315,7 @@ impl OrderedQuadRenderer {
         if frame.quads.is_empty() {
             return OrderedQuadStats::default();
         }
-        self.bind_shared(gpu, textures, &mut pass, frame.space, frame.glyph_atlas);
+        self.bind_shared(gpu, textures, &mut pass, frame.space, frame.glyph_atlas, lightmap);
         pass.set_pipeline(&self.pipeline);
         let mut stats = OrderedQuadStats::default();
         draw_instances(gpu, textures, &mut pass, &mut stats, 4, frame.quads.iter().map(|&quad| (quad, 1)), |quad| &mut quad.material);
@@ -286,7 +327,7 @@ impl OrderedQuadRenderer {
         if frame.primitives.is_empty() && frame.clear.is_none() { return OrderedQuadStats::default(); }
         let mut pass = begin_quad_pass(encoder, frame.target, frame.clear, None);
         if frame.primitives.is_empty() { return OrderedQuadStats::default(); }
-        self.bind_shared(gpu, textures, &mut pass, frame.space, frame.glyph_atlas);
+        self.bind_shared(gpu, textures, &mut pass, frame.space, frame.glyph_atlas, None);
         let mut stats = OrderedQuadStats::default();
         for run in frame.primitives.chunk_by(|a, b| std::mem::discriminant(a) == std::mem::discriminant(b)) {
             match &run[0] {
@@ -311,12 +352,17 @@ impl OrderedQuadRenderer {
         stats
     }
 
-    fn bind_shared(&self, gpu: &GpuDevice, textures: &BindlessTextureTable, pass: &mut wgpu::RenderPass<'_>, space: OrderedQuadSpace, glyph_atlas: Option<&GlyphAtlas>) {
-        let uniform = quad_uniform(gpu, &self.uniform_layout, &space.view_proj().to_cols_array_2d());
+    fn bind_shared(&self, gpu: &GpuDevice, textures: &BindlessTextureTable, pass: &mut wgpu::RenderPass<'_>, space: OrderedQuadSpace, glyph_atlas: Option<&GlyphAtlas>, lightmap: Option<&wgpu::TextureView>) {
+        let uniform = quad_uniform(gpu, &self.uniform_layout, &OrderedQuadUniform {
+            view_proj: space.view_proj().to_cols_array_2d(), use_lightmap: [u32::from(lightmap.is_some()), 0, 0, 0],
+        });
         let glyph_view = glyph_atlas.map_or_else(|| textures.white_view(), |atlas| &atlas.view);
         let glyphs = gpu.device.create_bind_group(&wgpu::BindGroupDescriptor {
             label: Some("me-gpu-ordered-quad-glyphs"), layout: &self.glyph_layout,
-            entries: &[wgpu::BindGroupEntry { binding: 0, resource: wgpu::BindingResource::TextureView(glyph_view) }],
+            entries: &[
+                wgpu::BindGroupEntry { binding: 0, resource: wgpu::BindingResource::TextureView(glyph_view) },
+                wgpu::BindGroupEntry { binding: 1, resource: wgpu::BindingResource::TextureView(lightmap.unwrap_or(&self.white_lightmap)) },
+            ],
         });
         pass.set_bind_group(0, &uniform, &[]);
         pass.set_bind_group(2, &glyphs, &[]);

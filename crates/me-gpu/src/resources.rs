@@ -135,8 +135,8 @@ pub struct BindlessTextureTable {
 impl BindlessTextureTable {
     pub fn new(gpu: &GpuDevice, max_textures: u32) -> Self {
         let count = if gpu.caps.supports_bindless_textures && gpu.caps.supports_non_uniform_indexing {
-            // Leave one sampled texture binding for the glyph atlas.
-            max_textures.min(gpu.caps.max_binding_array_elements.saturating_sub(1)).max(1)
+            // Leave two sampled texture bindings for the glyph atlas and 2D light map.
+            max_textures.min(gpu.caps.max_binding_array_elements.saturating_sub(2)).max(1)
         } else {
             1
         };
@@ -331,6 +331,12 @@ impl BindlessTextureTable {
 
     pub(crate) fn white_view(&self) -> &wgpu::TextureView {
         &self.textures[0].1
+    }
+
+    pub(crate) fn white_array_view(&self) -> wgpu::TextureView {
+        self.textures[0].0.create_view(&wgpu::TextureViewDescriptor {
+            dimension: Some(wgpu::TextureViewDimension::D2Array), ..Default::default()
+        })
     }
 
     pub(crate) fn batch_key(&self, texture: u16) -> usize {
