@@ -86,6 +86,8 @@ impl From<EntityV17> for EntityRecord {
             ui_slider: entity.ui_slider.map(Into::into), ui_toggle: entity.ui_toggle.map(Into::into),
             ui_toggle_group: entity.ui_toggle_group.map(Into::into), ui_dropdown: entity.ui_dropdown.map(Into::into),
             ui_canvas_group: None,
+            sprite_skin_2d: None,
+            snapshot_record_id: None,
         }
     }
 }
