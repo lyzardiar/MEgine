@@ -519,6 +519,12 @@ python tmp/docs-artifacts/testing-batches/native-hub/verify.py
 
 四个程序的 SHA-256、逐命令退出码、启动回执、日志和截图存于 `tmp/docs-artifacts/testing-batches/native-hub/run-977a34a5ce29/`，摘要为 `summary.json`，构建和 Clippy 日志存于上一级。批次 7 累计 **1/3**。Windows 原生文件选择器、物理键鼠、跨屏 DPI／IME 及窗口模式就绪留待独立桌面会话复验。工程发现、安装核验和启动服务由本次后台验证覆盖。
 
+#### 原生 Hub HP-04 重试配置（`subtask_1bb02368`，随 `task_e59a517d` 验收）
+
+- 变更范围为 `crates/me-hub/src/state.rs`、`crates/me-hub/src/state/retry_tests.rs` 和 `crates/me-hub/src/state/retry_child.rs`。覆盖已落盘引擎改绑、按失败角色核验新登记／重验引擎、延迟刷新、工程切换、一次性覆盖及启动超时。`meproject.ron` 在 Hub 修复及重试过程中保持字节不变。
+- 本次执行 `cargo test --offline --locked -q -p me-hub retry`，5 通过、0 失败。测试子进程覆盖匹配 `Ready`、`Failed`、超时及 schema／PID／角色／引擎版本／构建 ID／工程／场景错配，并核对首次写入和更新最近访问。测试夹具位于 `tmp/docs-artifacts/subtask-1bb02368/`，运行后清理。
+- 诊断卡接入 `State::retry_hint(root)`。返回 `EngineUpdated · Ready to Retry`、`Matching engine verified · Click Retry Launch` 或 `Scene override set to <rel> · Click Retry Launch`。提示配色与 Retry 按钮高亮由诊断组接入。待父任务在集成版验证 HP-04 按钮、提示样式与真实 Editor／Player 启动，重点检查 Re-verify 期间切换工程及重复点击。
+
 ### v2 批次 7 · 2D 物理与场景持久化（`task_36cdc9e9`）
 
 基于 `0290e70` 集成到固定候选 `0ae2d55856b4908d9b06e9a25f285ef1f2e12937`。变更涉及 `crates/{me-app,me-physics,me-scene,me-editor,me-player}/`、`Cargo.lock` 和 `assets/physics-2d-mvp/scenes/Main.mscene.ron` 及其侧车。引擎以 60 Hz 固定步进运行 Rapier2D，提供同步查询、32 层双向过滤、实体级事件及清理。Tilemap 分块按坐标和修订号更新碰撞句柄。场景写出 `MSCENE06`，保留 v2～v5 冻结解码和 RON 往返。Inspector、重力与线框遵循 [Physics 2D UE](designs/physics-2d-ue.md)。冻结的 Frame Debugger 视口保持其捕获内容，场景切换同时复位物理表单和调试器。

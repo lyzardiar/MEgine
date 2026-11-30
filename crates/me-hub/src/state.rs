@@ -1,7 +1,11 @@
 use crate::{catalog::{Catalog, Entry, Store, import_project}, cli::{add_engine, add_scan}, install::{Install, ROLES, roots, scaffold}, launch_runner::{Attempt, Failure, Poll, Request, WAIT}};
 use me_platform::ImeState;
-use me_project::{Project, ProjectError, ProjectTemplate, Result, Role, relative_path};
+use me_project::{Project, ProjectError, ProjectTemplate, Result, Role, relative_path, same_directory};
 use std::{collections::{HashMap, HashSet}, path::{Path, PathBuf}, sync::mpsc, thread};
+
+#[cfg(test)]
+#[path = "state/retry_tests.rs"]
+mod retry_tests;
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub enum Page { Projects, Installs, Scans }
@@ -123,6 +127,8 @@ impl Snapshot {
 
 pub enum Effect { Browse(bool), Reveal(PathBuf), Minimize, Maximize, Close, Drag }
 
+enum RetryEngine { Rebound(PathBuf), Verified }
+
 pub struct State {
     pub store: Store,
     pub snapshot: Snapshot,
@@ -135,6 +141,7 @@ pub struct State {
     pub modal: Option<Modal>,
     pub add_menu: bool,
     pub engine_menu: bool,
+    pub row_menu: Option<PathBuf>,
     pub state_error: Option<ProjectError>,
     pub notice: String,
     pub modal_error: Option<ProjectError>,
@@ -146,8 +153,13 @@ pub struct State {
     pub timeouts: HashSet<PathBuf>,
     pub diagnostics: HashMap<PathBuf, Failure>,
     requests: HashMap<PathBuf, Request>,
-    attempts: HashMap<PathBuf, Attempt>,
-    scene_override: Option<PathBuf>,
+    attempts: HashMap<PathBuf, (Attempt, u64)>,
+    scene_overrides: HashMap<PathBuf, PathBuf>,
+    scene_prompt_root: Option<PathBuf>,
+    retry_engines: HashMap<PathBuf, RetryEngine>,
+    queued_retries: HashSet<PathBuf>,
+    verifying_engines: bool,
+    verified_generation: u64,
     generation: u64,
     tx: mpsc::Sender<Update>,
     rx: mpsc::Receiver<Update>,
@@ -156,7 +168,7 @@ pub struct State {
 enum Update {
     Refresh(u64, Box<Result<Snapshot>>),
     Created(Result<Project>, Option<PathBuf>),
-    Attempt(PathBuf, Box<std::result::Result<Attempt, Failure>>),
+    Attempt(PathBuf, u64, Box<std::result::Result<Attempt, Failure>>),
     Engine(Result<Install>),
 }
 
@@ -166,14 +178,20 @@ impl State {
         let state_error = store.load().err();
         let mut state = Self { store, snapshot: Snapshot::default(), page: Page::Projects, query: String::new(), selected: None,
             focus: String::new(), ime: ImeState::default(), replace_text: false, modal: None, add_menu: false, engine_menu: false,
-            state_error, notice: String::new(), modal_error: None, offset: 0, detail: true, detail_offset: 0, headless,
+            row_menu: None, state_error, notice: String::new(), modal_error: None, offset: 0, detail: true, detail_offset: 0, headless,
             active: HashSet::new(), timeouts: HashSet::new(), diagnostics: HashMap::new(), requests: HashMap::new(),
-            attempts: HashMap::new(), scene_override: None, generation: 0, tx, rx };
-        state.refresh();
+            attempts: HashMap::new(), scene_overrides: HashMap::new(), scene_prompt_root: None, retry_engines: HashMap::new(),
+            queued_retries: HashSet::new(), verifying_engines: false, verified_generation: 0, generation: 0, tx, rx };
+        state.refresh_snapshot();
         state
     }
 
     pub fn refresh(&mut self) {
+        self.verifying_engines = true;
+        self.refresh_snapshot();
+    }
+
+    fn refresh_snapshot(&mut self) {
         self.generation += 1;
         let (store, tx, generation) = (self.store.clone(), self.tx.clone(), self.generation);
         thread::spawn(move || { let _ = tx.send(Update::Refresh(generation, Box::new(Snapshot::load(&store)))); });
@@ -184,16 +202,13 @@ impl State {
         while let Ok(update) = self.rx.try_recv() {
             redraw = true;
             match update {
-                Update::Refresh(id, snapshot) if id == self.generation => match *snapshot {
-                    Ok(snapshot) => { self.snapshot = snapshot; self.state_error = None; }
-                    Err(error) => self.state_error = Some(error),
-                },
+                Update::Refresh(id, snapshot) if id == self.generation => self.accept_refresh(id, *snapshot),
                 Update::Refresh(..) => {}
                 Update::Created(Ok(project), engine) => {
                     self.modal = None;
                     self.notice = format!("Created {}", project.manifest.name);
                     self.select(project.root.clone());
-                    self.refresh();
+                    self.refresh_snapshot();
                     if let Some(engine) = engine {
                         self.start(Request { root: project.root, role: Role::Editor, engine: Some(engine), scene: None, headless: self.headless });
                     }
@@ -202,9 +217,9 @@ impl State {
                     self.modal_error = Some(error);
                     if let Some(Modal::New(draft)) = &mut self.modal { draft.busy = false; }
                 }
-                Update::Attempt(key, result) => match *result {
-                    Ok(attempt) => { self.attempts.insert(key, attempt); }
-                    Err(error) => self.failed(key, error),
+                Update::Attempt(key, generation, result) => match *result {
+                    Ok(attempt) => { self.attempts.insert(key, (attempt, generation)); }
+                    Err(error) => self.failed(key, error, generation),
                 },
                 Update::Engine(Ok(install)) => {
                     self.modal = None;
@@ -216,7 +231,7 @@ impl State {
         }
 
         let mut completed = Vec::new();
-        for (root, attempt) in &mut self.attempts {
+        for (root, (attempt, generation)) in &mut self.attempts {
             if self.timeouts.contains(root) { continue; }
             match attempt.poll() {
                 Poll::Pending => {}
@@ -225,33 +240,79 @@ impl State {
                     self.diagnostics.insert(root.clone(), attempt.failure("StartupTimeout", "Waiting for the child to report Ready"));
                     redraw = true;
                 }
-                Poll::Finished(result) => completed.push((root.clone(), result)),
+                Poll::Finished(result) => completed.push((root.clone(), *generation, result)),
             }
         }
-        for (root, result) in completed {
+        for (root, generation, result) in completed {
             redraw = true;
             self.attempts.remove(&root);
             match result {
                 Ok(report) => {
                     self.active.remove(&root);
                     self.requests.remove(&root);
+                    self.retry_engines.remove(&root);
                     self.notice = format!("Ready · {} · PID {}", report.role.flag(), report.pid);
-                    self.refresh();
+                    self.refresh_snapshot();
                 }
-                Err(error) => self.failed(root, error),
+                Err(error) => self.failed(root, error, generation),
             }
         }
         redraw
     }
 
-    fn failed(&mut self, root: PathBuf, error: Failure) {
+    fn accept_refresh(&mut self, id: u64, snapshot: Result<Snapshot>) {
+        let verifying = std::mem::take(&mut self.verifying_engines);
+        match snapshot {
+            Ok(snapshot) => {
+                self.snapshot = snapshot;
+                self.state_error = None;
+                if verifying { self.verified_generation = id; }
+                let roots: Vec<_> = self.diagnostics.keys().filter(|root| verifying || self.retry_engines.contains_key(*root)).cloned().collect();
+                for root in roots { self.recheck_retry_engine(&root); }
+            }
+            Err(error) => self.state_error = Some(error),
+        }
+        for root in std::mem::take(&mut self.queued_retries) { self.retry_project(&root); }
+    }
+
+    fn failed(&mut self, root: PathBuf, error: Failure, generation: u64) {
         self.active.remove(&root);
-        self.diagnostics.insert(root, error);
+        self.diagnostics.insert(root.clone(), error);
+        if generation < self.verified_generation { self.recheck_retry_engine(&root); }
+    }
+
+    fn engine_failure(&self, root: &Path) -> bool {
+        self.diagnostics.get(root).is_some_and(|failure| matches!(failure.error.code.as_str(), "EngineUnavailable" | "VersionMismatch" | "EngineIdentityMismatch"))
+    }
+
+    fn recheck_retry_engine(&mut self, root: &Path) {
+        if !self.engine_failure(root) { return; }
+        let Some(request) = self.requests.get_mut(root) else { return; };
+        let row = self.snapshot.recent.iter().chain(&self.snapshot.discovered).find(|row| row.entry.root == root);
+        let Some((row, project)) = row.and_then(|row| row.project.as_ref().ok().map(|project| (row, project))) else {
+            self.retry_engines.remove(root);
+            return;
+        };
+        let matching: Vec<_> = self.snapshot.engines(request.role).into_iter().filter(|install| install.matches(project)).collect();
+        let usable = |path: &Path| matching.iter().any(|install| same_directory(path, &install.root));
+        let selected = row.entry.engine.as_deref();
+        if let Some(RetryEngine::Rebound(path)) = self.retry_engines.get(root)
+            && selected.is_some_and(|selected| same_directory(selected, path)) && usable(path)
+        { return; }
+        // Match install::select: automatic selection needs a unique match or an eligible catalog binding.
+        let fallback = matching.len() == 1 || selected.is_some_and(usable);
+        let explicit = request.engine.as_deref().is_some_and(usable);
+        if explicit || fallback {
+            if !explicit { request.engine = None; }
+            self.retry_engines.insert(root.to_owned(), RetryEngine::Verified);
+        } else {
+            self.retry_engines.remove(root);
+        }
     }
 
     pub fn select(&mut self, path: PathBuf) {
         if self.selected.as_ref() != Some(&path) {
-            self.scene_override = None;
+            self.row_menu = None;
             self.engine_menu = false;
             self.detail_offset = 0;
         }
@@ -274,28 +335,53 @@ impl State {
         self.snapshot.recent.iter().chain(&self.snapshot.discovered).find(|row| &row.entry.root == selected)
     }
 
-    pub fn override_path(&self) -> Option<&Path> { self.scene_override.as_deref() }
+    pub fn override_path(&self) -> Option<&Path> { self.scene_overrides.get(self.selected.as_ref()?).map(PathBuf::as_path) }
+
+    #[allow(dead_code, reason = "Consumed by the Hub diagnostics UI integration")]
+    pub fn retry_hint(&self, root: &Path) -> Option<String> {
+        if self.active.contains(root) || !self.diagnostics.contains_key(root) { return None; }
+        if let Some(scene) = self.scene_overrides.get(root) { return Some(format!("Scene override set to {} · Click Retry Launch", scene.display())); }
+        if self.state_error.is_some() || !self.engine_failure(root) { return None; }
+        Some(match self.retry_engines.get(root)? {
+            RetryEngine::Rebound(_) => "EngineUpdated · Ready to Retry",
+            RetryEngine::Verified => "Matching engine verified · Click Retry Launch",
+        }.into())
+    }
 
     pub fn launch(&mut self, role: Role) {
         let Some(root) = self.selected.clone() else { return; };
-        let scene = self.scene_override.take();
-        self.start(Request { root, role, scene, engine: None, headless: self.headless });
+        self.start(Request { root, role, scene: None, engine: None, headless: self.headless });
     }
 
-    pub fn start(&mut self, request: Request) {
+    pub fn start(&mut self, mut request: Request) {
         if !self.active.insert(request.root.clone()) { return; }
-        self.diagnostics.remove(&request.root);
-        self.requests.insert(request.root.clone(), request.clone());
-        let (store, tx, root) = (self.store.clone(), self.tx.clone(), request.root.clone());
-        thread::spawn(move || { let _ = tx.send(Update::Attempt(root, Box::new(Attempt::start(store, request, WAIT)))); });
+        let root = request.root.clone();
+        self.queued_retries.remove(&root);
+        self.diagnostics.remove(&root);
+        self.retry_engines.remove(&root);
+        if let Some(scene) = self.scene_overrides.remove(&root) { request.scene = Some(scene); }
+        // The child receives the override once. A later retry without a new override resolves the current manifest.
+        self.requests.insert(root.clone(), Request { scene: None, ..request.clone() });
+        let (store, tx, generation) = (self.store.clone(), self.tx.clone(), self.verified_generation);
+        thread::spawn(move || { let _ = tx.send(Update::Attempt(root, generation, Box::new(Attempt::start(store, request, WAIT)))); });
     }
 
     pub fn retry(&mut self) {
-        if let Some(request) = self.selected.as_ref().and_then(|root| self.requests.get(root)).cloned() { self.start(request); }
+        if let Some(root) = self.selected.clone() { self.retry_project(&root); }
+    }
+
+    fn retry_project(&mut self, root: &Path) {
+        if self.active.contains(root) || !self.diagnostics.contains_key(root) { return; }
+        let Some(request) = self.requests.get(root).cloned() else { return; };
+        if self.verifying_engines && self.engine_failure(root) {
+            self.queued_retries.insert(root.to_owned());
+            return;
+        }
+        self.start(request);
     }
 
     pub fn wait_more(&mut self) {
-        if let Some(root) = &self.selected && let Some(attempt) = self.attempts.get_mut(root) {
+        if let Some(root) = &self.selected && let Some((attempt, _)) = self.attempts.get_mut(root) {
             attempt.extend();
             self.timeouts.remove(root);
             self.diagnostics.remove(root);
@@ -307,6 +393,8 @@ impl State {
             self.attempts.remove(root);
             self.active.remove(root);
             self.diagnostics.remove(root);
+            self.requests.remove(root);
+            self.retry_engines.remove(root);
         }
     }
 
@@ -333,6 +421,7 @@ impl State {
 
     pub fn open_prompt(&mut self, kind: Prompt) {
         self.add_menu = false;
+        self.scene_prompt_root = if kind == Prompt::Scene { self.selected.clone() } else { None };
         self.modal = Some(Modal::Path { kind, value: String::new(), duplicate: false });
         self.modal_error = None;
         self.set_focus(if kind == Prompt::Remove { "ConfirmPath" } else { "HubPathInput" });
@@ -357,15 +446,22 @@ impl State {
                 self.select(entry.root);
                 Ok(())
             })),
-            Prompt::Scene => self.set_override(&path),
-            Prompt::Remove => self.selected.clone().map_or(Ok(()), |root| self.store.update(|catalog| {
-                if let Some(index) = catalog.lookup(&root) { catalog.entries.remove(index); }
+            Prompt::Scene => self.scene_prompt_root.clone().ok_or_else(|| ProjectError::new("ProjectMissing", "select a project"))
+                .and_then(|root| self.set_override(&root, &path)),
+            Prompt::Remove => self.selected.clone().map_or(Ok(()), |root| {
+                self.store.update(|catalog| {
+                    if let Some(index) = catalog.lookup(&root) { catalog.entries.remove(index); }
+                    Ok(())
+                })?;
                 self.selected = None;
+                self.row_menu = None;
+                self.scene_overrides.remove(&root);
+                self.queued_retries.remove(&root);
                 Ok(())
-            })),
+            }),
         };
         match result {
-            Ok(()) => { self.modal = None; self.refresh(); }
+            Ok(()) => { self.modal = None; self.refresh_snapshot(); }
             Err(error) => {
                 if let Some(Modal::Path { duplicate, .. }) = &mut self.modal { *duplicate = error.code == "DuplicateProject"; }
                 self.modal_error = Some(error);
@@ -383,15 +479,19 @@ impl State {
         Ok(())
     }
 
-    fn set_override(&mut self, path: &Path) -> Result<()> {
-        let root = self.selected.as_ref().ok_or_else(|| ProjectError::new("ProjectMissing", "select a project"))?;
+    fn set_override(&mut self, root: &Path, path: &Path) -> Result<()> {
         let project = Project::open(root)?;
         let relative = if path.is_absolute() {
             let actual = path.canonicalize().map_err(|err| ProjectError::at("StartupSceneMissing", path, err))?;
             actual.strip_prefix(&project.root).map_err(|_| ProjectError::at("PathOutsideRoot", path, "choose a scene inside the project"))?.to_owned()
         } else { path.to_owned() };
-        project.scene(Some(&relative), Role::Editor, false).or_else(|_| project.scene(Some(&relative), Role::Player, false))?;
-        self.scene_override = Some(relative);
+        let scene = if let Some(request) = self.requests.get(root).filter(|_| !self.active.contains(root) && self.diagnostics.contains_key(root)) {
+            project.scene(Some(&relative), request.role, request.headless)?
+        } else {
+            project.scene(Some(&relative), Role::Editor, self.headless).or_else(|_| project.scene(Some(&relative), Role::Player, self.headless))?
+        };
+        if let Some(request) = self.requests.get_mut(root) { request.scene = Some(scene.relative.clone()); }
+        self.scene_overrides.insert(root.to_owned(), scene.relative);
         Ok(())
     }
 
@@ -401,15 +501,20 @@ impl State {
         let engines = self.snapshot.project_engines(project);
         let Some(engine) = engines.get(index) else { return; };
         let selection = engine.root.clone();
+        let root = project.root.clone();
+        let compatible = self.requests.get(&root).is_some_and(|request| self.snapshot.engines(request.role).into_iter().any(|install| install.root == selection));
         let result = self.store.update(|catalog| {
             catalog.register(project);
             let index = catalog.lookup(&project.root).expect("registered project");
-            catalog.entries[index].engine = Some(selection);
+            catalog.entries[index].engine = Some(selection.clone());
             Ok(())
         });
-        if let Err(err) = result { self.notice = err.to_string(); }
         self.engine_menu = false;
-        self.refresh();
+        if let Err(err) = result { self.notice = err.to_string(); return; }
+        if let Some(request) = self.requests.get_mut(&root) { request.engine = None; }
+        if compatible { self.retry_engines.insert(root.clone(), RetryEngine::Rebound(selection)); }
+        else { self.retry_engines.remove(&root); }
+        self.refresh_snapshot();
     }
 
     pub fn set_focus(&mut self, id: &str) {
