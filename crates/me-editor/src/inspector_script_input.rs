@@ -256,6 +256,14 @@ fn activate(state: &mut EditorState, app: &mut App, entity: Entity, id: &str) {
             "ScriptMenu" => { state.script_ui.context = Some(key); state.context_comp = Some(crate::state::CompKind::ScriptSlot(slot)); state.open_menu = OpenMenu::ScriptSlotMenu; return; }
             "ScriptOrphanPrune" => { actions::prune(state, app, entity, slot, None); return; }
             "ScriptJumpConsole" => { script_console::jump_to_console(state, app, entity, slot); return; }
+            "ScriptOpenIde" => {
+                let location = actions::slot(app, entity, slot).and_then(|slot| match state.script_ui.schema(&state.project_root, slot.script_guid, &slot.script_path, None).result.err()? {
+                    me_script::ScriptError::Fault(fault) => fault.location,
+                    _ => None,
+                });
+                if let Some(location) = location { crate::script_debug_ui::open_source(state, &location); }
+                return;
+            }
             _ => {}
         }
         if let Some(action) = prefix.strip_prefix("Script").filter(|action| matches!(*action, "Enable" | "MoveUp" | "MoveDown" | "Locate" | "Open" | "Remove" | "Reload")) {

@@ -173,9 +173,9 @@ impl EditorInputController {
     }
 
     pub fn handle_cursor_moved(&mut self, x: f32, y: f32, tree: Option<&UiTree>, state: &mut EditorState, app: &mut App) {
-        let dx = x - self.cursor_px[0];
-        let dy = y - self.cursor_px[1];
+        let [dx, dy] = [x - self.cursor_px[0], y - self.cursor_px[1]];
         self.cursor_px = [x, y];
+        if state.script_debug.paused.is_some() { return; }
         if state.canvas_nav.pick.is_some() { state.canvas_nav.cursor = tree.and_then(|tree| crate::canvas_nav_gizmos::scene_point(tree, [x, y])); }
         if crate::inspector_panel::script_actions::move_scrub(state, app, x) { return; }
         if crate::inspector_particle_2d::pointer_move([x, y], state) || crate::particle_preview::input::captured_move(&mut state.particle_preview, x) { return; }
@@ -370,6 +370,7 @@ impl EditorInputController {
         app: &mut App,
         mut renderer: Option<&mut SceneRenderer>,
     ) {
+        if crate::script_debug_ui::guard_mouse(state, button, btn_state, tree, self.cursor_px) { return; }
         if btn_state.is_pressed() && state.game_input.captured && !crate::game_input::game_view_hit(tree, self.cursor_px) {
             state.release_game_input();
             state.flush_game_pointer(app);
@@ -687,7 +688,7 @@ impl EditorInputController {
         }
 
         let dbl = state.register_click(&name);
-        if crate::inspector_panel::script_input::press(state, app, &name, self.cursor_px, dbl) { return; }
+        if crate::script_debug_ui::jump_command(state, &name, dbl && self.modifiers.alt_key()) || crate::inspector_panel::script_input::press(state, app, &name, self.cursor_px, dbl) { return; }
         if name == "Timeline2dRuler" || ["Tl2dStepKey_", "Tl2dDiamond_", "Tl2dLane_"].iter().any(|p| name.starts_with(p)) {
             state.close_menus();
             state.focus_panel = FocusPanel::Timeline;
@@ -875,7 +876,7 @@ impl EditorInputController {
             return;
         }
         if state.open_menu != OpenMenu::SceneContext { state.scene_ctx_point_2d = None; }
-        if !crate::lighting_2d_input::keep_menu(state, &name) { state.close_menus(); }
+        if !crate::script_debug_ui::keep_menu(state, &name) && !crate::lighting_2d_input::keep_menu(state, &name) { state.close_menus(); }
         state.canvas_pick_modifiers = [self.modifiers.shift_key(), self.modifiers.alt_key()];
         if handle_unity_command(&name, state, app, renderer.as_deref_mut()) {
             crate::lighting_2d_input::after_command(state, app, &name, self.cursor_px[0]);

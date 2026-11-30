@@ -1,4 +1,4 @@
-use crate::{LoadedScriptModule, RawJsSourceLoader, ScriptEntityRef, ScriptError, ScriptFault, ScriptFieldEntry, ScriptFieldValue, ScriptSourceLoader, host_api::{MAX_TEXT_BYTES, truncate_utf8}, loader::validate_project_path, vm::QuickJsVm};
+use crate::{CachedTsTranspileLoader, LoadedScriptModule, ScriptEntityRef, ScriptError, ScriptFault, ScriptFieldEntry, ScriptFieldValue, ScriptSourceLoader, host_api::{MAX_TEXT_BYTES, truncate_utf8}, loader::validate_project_path, vm::QuickJsVm};
 use me_base::AssetGuid;
 use rquickjs::{Array, Ctx, Exception, Object, Value};
 use std::{collections::HashMap, path::Path, str::FromStr, sync::Arc};
@@ -92,7 +92,7 @@ pub struct ScriptSchemaCache {
 
 impl ScriptSchemaCache {
     pub fn new(project_root: &Path) -> Result<Self, ScriptError> {
-        Ok(Self::with_loader(Arc::new(RawJsSourceLoader::new(project_root)?)))
+        Ok(Self::with_loader(Arc::new(CachedTsTranspileLoader::new(project_root)?)))
     }
 
     pub fn with_loader(loader: Arc<dyn ScriptSourceLoader>) -> Self {
@@ -109,6 +109,7 @@ impl ScriptSchemaCache {
             return previous.clone().map_err(Into::into);
         }
         let (result, imported) = QuickJsVm::extract_schema(self.loader.clone(), source)?;
+        let result = result.map_err(|mut fault| { fault.map_stack(&self.loader); fault });
         // Imports can change without changing the entry hash, so reevaluate those modules.
         if imported {
             self.entries.remove(&key);

@@ -280,7 +280,7 @@ fn build_title_bar(tree: &mut UiTree, state: &EditorState, w: f32) -> UiNodeId {
     let play = kit::icon_btn(tree, state, "PlayButton", if state.is_playing { ic::SQUARE } else { ic::PLAY }, 26.0, 13.0, state.is_playing, if state.is_playing { pk::PINK } else { pk::TEXT });
     tree.set_style(play, UiStyle { height: Some(22.0), ..tree.get(play).unwrap().style });
     tree.add_child(pill, play);
-    let pause = kit::icon_btn(tree, state, "PauseButton", ic::PAUSE, 26.0, 13.0, state.is_paused, if state.is_paused { pk::PINK } else { pk::TEXT });
+    let pause = kit::icon_btn(tree, state, "PauseButton", ic::PAUSE, 26.0, 13.0, state.is_paused || state.script_debug.paused.is_some(), if state.script_debug.paused.is_some() { pk::WARN } else if state.is_paused { pk::PINK } else { pk::TEXT });
     tree.set_style(pause, UiStyle { height: Some(22.0), ..tree.get(pause).unwrap().style });
     tree.add_child(pill, pause);
     let step = kit::icon_btn(tree, state, "StepButton", ic::ARROW_RIGHT, 26.0, 13.0, false, if state.is_playing { pk::HI } else { pk::TEXT });
@@ -446,21 +446,19 @@ fn build_status_bar(tree: &mut UiTree, app: &App, state: &EditorState, w: f32) -
     }
     tree.add_child(bar, prob);
 
-    let brush_status = state.tile_brush.status(app, state);
+    let brush_status = crate::script_debug_ui::status_hover(state, w).or_else(|| state.tile_brush.status(app, state));
     let msg = kit::text_grow(tree, "StatusMsg", brush_status.as_deref().unwrap_or(&state.status_message), 11.5, pk::TEXT, FontKind::Sans);
     tree.add_child(bar, msg);
 
-    if state.is_playing {
-        let label = if state.is_paused { "PAUSED" } else if state.game_input.captured { "PLAYING · Game Input (Esc to release)" } else { "PLAYING" };
-        let badge = kit::text(tree, "StatusPlayBadge", label, 11.0, pk::PINK, FontKind::SansSemibold, None);
-        tree.add_child(bar, badge);
-    }
+    let debug = crate::script_debug_ui::build_status_pill(tree, state, w);
+    tree.add_child(bar, debug);
+    if let Some(badge) = crate::script_debug_ui::play_badge(tree, state, w) { tree.add_child(bar, badge); }
     if state.fps_ewma > 0.5 {
         let perf = format!("{:.0} FPS  {:.2} ms", state.fps_ewma, state.render_cpu_ms);
         let p = kit::text(tree, "StatusPerf", &perf, 11.0, pk::HI, FontKind::Mono, None);
         tree.add_child(bar, p);
     }
-    if !state.gpu_label.is_empty() {
+    if w >= 1100.0 && !state.gpu_label.is_empty() {
         let g = kit::text(tree, "StatusGpu", &state.gpu_label, 11.0, pk::MUTED, FontKind::Sans, None);
         tree.add_child(bar, g);
     }

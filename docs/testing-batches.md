@@ -3482,3 +3482,19 @@ python scripts/verify-canvas-platformer-sample.py
     3. **系统切窗与最小化焦点恢复（`DESK-PS-03`）**：在 `Playing` 按住移动键及 `InventoryOpen / SettingsPaused` 模态期间执行 `Alt+Tab`、`Win+D` 最小化与恢复，确认无卡键残留及 Editor Game 捕获态正确恢复。
     4. **双屏混合 DPI 动态迁移（`DESK-PS-04`）**：在 `100% ↔ 150% / 200%` 多显示器间拖移窗口触发 `WindowEvent::ScaleFactorChanged`，确认交换链重配、`PixelPerfectCamera` 整数视口与 `ScreenSpaceOverlay` 点击命中无偏移。
   - 批次计数说明：本条为已提交样例（`task_7ec1ce7d`）的可玩流程与界面走查回执，属于验证结论归档，不新增功能／修复任务计数（批次 12 保持 **1/3**）。
+
+## v2 批次 12 · 脚本断点调试与 TypeScript 源码定位（`task_fd2cf63a`）
+
+状态为已实现并通过专项验证，批次 12 计 **2/3**。合入 VM `1a5c257`、TypeScript `924e9b2`、DAP `9641359` 与 Editor `3993ac5` 的成果。范围包括 `crates/me-script/src/`、`crates/me-script-dap/`、`crates/me-editor/src/script_debug_ui/`、`crates/me-editor/src/headless_script_debugger*`、双端脚本加载和构建打包、`assets/script-debugger-mvp/` 及 `scripts/vscode/mengine-js/`。Editor 默认关闭 DAP，显式开启后仅监听 `127.0.0.1`。动态改绑只更新会话文件。用户执行 Generate / Update 时，以实际端口定向合并 `launch.json` 并保留其他配置和 JSONC 注释。
+
+| 检查项 | 同一 Release 候选的结果 |
+| --- | --- |
+| D1–D3、S1–S2 | 端口冲突及动态改绑、会话元数据和显式更新通过。Edit 态预绑定吸附 `18 → 19`，继续至 `21`，暂停时释放捕获，横幅位于 Game 渲染区上方，编辑输入被拦截。 |
+| D4–D6、S3–S7 | 跨文件单步路线 `DebugMover.ts:21 → MathHelper.js:2 → :3 → DebugMover.ts:22 → :23`，双帧局部变量、TDZ、实例和嵌套对象通过。TypedArray 分页经 VM 定向测试。写操作及循环求值被拒绝，暂停 250 ms 后继续完成首帧，独立死循环命中 50 ms 看门狗。 |
+| D7–D8、S8–S9 | 断连仅记一条 WARN，第二帧正常完成并可重连。Editor Stop 耗时 **1.074 ms**，按退出线程事件保留 TCP、编辑快照、选择及脏标，Undo/Redo 深度 `1/1`。再次 Play 直接命中原断点，DAP terminate 复用恢复路径。 |
+| D9–D11 | 插桩与普通 Play 的跨文件异常栈原始行列一致。Console 源码命令、回退行和实体定位有定向测试。损坏缓存自动修复，手动可重建。装饰器错报 `1:1` 并保留字段。1600×900、1024×720、880×640／200px Inspector 的离屏几何和命中通过，另有真实 HWND 消息队列 Stop 测试。 |
+| D12 | 20 轮完整 DAP 检视 p95 **13.377 ms**，VM 直接检视探针 **0.122 ms**。Player 同一 TS 夹具四帧到 `TS:F4:D0.25`、`x=-1.0`，Release 离屏退出 0，运行期间 2 次 TCP 快照监听数 0，依赖树无 `me-script-dap`。 |
+
+真实 VS Code **1.148.0** 在隔离会话附加正式 Editor，命中 `DebugMover.ts:21`，单步到 `MathHelper.js:2`，读取 `rawDelta=0.5` 和 TDZ 并执行 terminate／disconnect。锁定离线 Release 构建、架构门禁、资产侧车检查与 65 项定向测试通过。普通 Editor 的脚本生命周期和旧 Canvas／旧场景入口回归通过，CLI 的 TS 打包侧车与 JS／TS 依赖收集通过。
+
+复现使用 `cargo build --release --locked --offline -p me-editor -p me-player`，再执行 `target/release/me-editor.exe --nographics --verify-script-debugger tmp/docs-artifacts/task_fd2cf63a/editor`。真实客户端测试把 `MENGINE_VSCODE_EXE` 与 `MENGINE_DAP_EDITOR_EXE` 指向两程序后执行 `cargo test --locked --offline -p me-script-dap --test vscode_attach -- --ignored --nocapture`。编译指纹、延迟、VS Code 与双端回执位于 `tmp/docs-artifacts/task_fd2cf63a/`。人工视觉、连续拖窗和跨屏 DPI 保活留待独立桌面走查。

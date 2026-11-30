@@ -146,7 +146,7 @@ onUpdate(ctx, dt) {
    - `me-script-dap` **仅允许绑定 `127.0.0.1:<port>`**（传入非回环 IP 直接返回 `DapError::NonLoopbackForbidden`）。默认端口 `9229`；Editor 支持 `--dap-port <u16>`（传 `0` 时由操作系统分配空闲临时端口）。
    - TCP 监听建立后立即对服务端及接入的 `TcpStream` 启用 **`set_nodelay(true)`**（消除 Windows 回环 Nagle 40 ms 延迟），并将当前会话连接元数据写入 `<project>/Library/Temp/dap-session.json`（含 `pid`、`host: "127.0.0.1"`、`port`、`protocol: "dap"`；Editor 退出或关闭调试开关时删除该文件；`Library/` 已在 `.gitignore` 中忽略）。
    - 单实例连接策略：同一时刻仅接受 `1` 个活动 DAP 客户端连接；已有活动连接时新连接在读取握手前收到明确繁忙拒绝并关闭，旧连接断开后立即重新接受新连接。
-2. **`me-cli new` 与工程模板生成的 `.vscode/launch.json` 标准配置**：
+2. **显式生成或更新的 `.vscode/launch.json` 标准配置**：
    ```json
    {
      "version": "0.2.0",
@@ -162,7 +162,7 @@ onUpdate(ctx, dt) {
    }
    ```
    > [!NOTE]
-   > 使用 VS Code 标准内置 `"debugServer": 9229` 字段可令 VS Code 直接通过 TCP 连接本地 `127.0.0.1:9229` 的 `me-script-dap` 服务，**无需单独安装编译第三方 VS Code Marketplace 插件即可开箱调试**；若用户发起 `request: "launch"`，服务端返回清晰错误 `"MEngine scripts run inside me-editor; use request: \"attach\" with debugServer"`。
+   > VS Code 先通过仓内声明注册 `mengine-js`，再用标准 `debugServer` 建立回环连接。可在仓库根目录执行 `code --extensionDevelopmentPath="<仓库绝对路径>/scripts/vscode/mengine-js" "<项目绝对路径>"` 加载声明。Editor 的 **Generate / Update .vscode/launch.json** 按当前监听端口更新 MEngine 条目并保留其他配置和注释。配置中的 `request` 使用 `attach`。[调试类型声明](../../scripts/vscode/mengine-js/package.json)
 
 ### 4.2 DAP 会话与 Play／Stop／断连状态机
 

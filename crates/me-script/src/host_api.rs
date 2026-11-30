@@ -3,7 +3,7 @@ use crate::runtime_api::{ScriptBodyMotion2D, ScriptCanvasInputClaim, ScriptGameI
 use me_app::Time;
 use me_ecs::{Entity, HierarchyOrder, LocalTransform, SceneActive, SceneHierarchy, World, bevy_ecs::system::SystemState};
 use rquickjs::{Array, Ctx, Error, Exception, FromJs, Function, IntoJs, Object, Persistent, Value, function::Opt, object::Property};
-use std::{cell::RefCell, collections::HashMap, rc::Rc};
+use std::{cell::{Cell, RefCell}, collections::HashMap, rc::Rc};
 
 pub(crate) const MAX_TEXT_BYTES: usize = 16 * 1024;
 pub(crate) const LOGS_PER_FRAME: usize = 64;
@@ -227,6 +227,7 @@ fn validate_transform(values: impl IntoIterator<Item = f32>) -> Result<(), crate
 #[derive(Default)]
 pub(crate) struct HostBridge {
     current: Rc<RefCell<Option<Invocation>>>,
+    read_only: Rc<Cell<bool>>,
     snapshot: Option<Rc<Snapshot>>,
     next_token: u32,
     canvas_dispatch: Option<CanvasDispatch>,
@@ -242,7 +243,11 @@ pub(crate) struct CommitOutcome {
 impl HostBridge {
     pub fn install<'js>(&self, ctx: &Ctx<'js>) -> rquickjs::Result<Persistent<Object<'static>>> {
         let current = self.current.clone();
+        let read_only = self.read_only.clone();
         let call = Function::new(ctx.clone(), move |ctx: Ctx<'js>, token: u32, op: String, a: Opt<Value<'js>>, b: Opt<Value<'js>>, notify: Opt<Value<'js>>| {
+            if read_only.get() && (b.0.is_some() || matches!(op.as_str(), "info" | "warn" | "error")) {
+                return Err(Exception::throw_type(&ctx, "World mutation is disabled during debugger evaluation"));
+            }
             dispatch(&ctx, &current, token, &op, a.0, b.0, notify.0)
         })?;
         let factory: Function = ctx.eval(include_str!("host_api.js"))?;
@@ -250,6 +255,8 @@ impl HostBridge {
         ctx.globals().prop("ME", Property::from(bridge.get::<_, Object>("global")?))?;
         Ok(Persistent::save(ctx, bridge))
     }
+
+    pub(crate) fn read_only_flag(&self) -> Rc<Cell<bool>> { self.read_only.clone() }
 
     pub fn invalidate_snapshot(&mut self) { self.snapshot = None; }
 

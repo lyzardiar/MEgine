@@ -1,16 +1,18 @@
 use me_ecs::Entity;
-use rquickjs::{Ctx, Error, Runtime};
-use std::{cell::Cell, rc::Rc, time::{Duration, Instant}};
+use crate::{DebugFrameId, DebugScope, DebugStackFrame, DebugStop, DebugTransport, DebugVariable, DebugVariablesId};
+use rquickjs::{Ctx, Error};
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum ScriptFaultKind {
     ScriptAssetMissing,
     InvalidScriptPath,
     TypeScriptTranspilerUnavailable,
+    TsUnsupportedSyntax { feature: &'static str },
     SyntaxError,
     ModuleEval,
     RuntimeException,
     ExecutionTimeout,
+    DebuggerStopped,
     OutOfMemory,
 }
 
@@ -23,14 +25,28 @@ pub struct SourceLocation {
 
 pub trait StackFrameMapper {
     fn map_location(&self, module_specifier: &str, line: u32, col: u32) -> SourceLocation;
+
+    /// Debug rewrites pass the original loader record, including its optional SourceMap v3.
+    fn map_module_location(&self, module: &crate::LoadedScriptModule, line: u32, col: u32) -> SourceLocation {
+        self.map_location(&module.module_specifier, line, col)
+    }
 }
 
-pub trait JsStackInspector {}
+pub trait JsStackInspector {
+    fn stack_trace(&self, _start: usize, _count: Option<usize>) -> (Vec<DebugStackFrame>, usize) { (Vec::new(), 0) }
+    fn scopes(&self, _frame: DebugFrameId) -> Result<Vec<DebugScope>, String> { Err("Stack inspection unavailable".into()) }
+    fn variables(&self, _reference: DebugVariablesId, _start: usize, _count: Option<usize>) -> Result<Vec<DebugVariable>, String> {
+        Err("Stack inspection unavailable".into())
+    }
+    fn evaluate(&self, _frame: DebugFrameId, _expression: &str) -> Result<DebugVariable, String> { Err("Stack inspection unavailable".into()) }
+}
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub enum DebugResumeAction { Continue, StepInto, StepOver, StepOut }
+pub enum DebugResumeAction { Continue, StepInto, StepOver, StepOut, Stop }
 
 pub trait ScriptDebugHook {
+    fn transport(&self) -> Option<DebugTransport> { None }
+    fn on_keep_alive(&mut self, _stop: &DebugStop) -> Option<DebugResumeAction> { None }
     fn on_module_evaluated(&mut self, _module_specifier: &str, _line_range: (u32, u32)) {}
     fn on_breakpoint_or_step(&mut self, _loc: &SourceLocation, _inspector: &dyn JsStackInspector) -> DebugResumeAction {
         DebugResumeAction::Continue
@@ -109,39 +125,6 @@ impl ScriptLog {
             Some(slot) => format!("[Script {path}#{slot}] {}", self.message),
             None => format!("[Script {path}] {}", self.message),
         }
-    }
-}
-
-const CALL_BUDGET: Duration = Duration::from_millis(50);
-
-pub(crate) struct Watchdog(Rc<Cell<Option<Instant>>>);
-
-impl Watchdog {
-    pub fn install(runtime: &Runtime) -> Self {
-        let deadline = Rc::new(Cell::new(None));
-        let state = deadline.clone();
-        runtime.set_interrupt_handler(Some(Box::new(move || state.get().is_some_and(|deadline| Instant::now() >= deadline))));
-        Self(deadline)
-    }
-
-    pub fn run<T>(&self, runtime: &Runtime, path: &str, call: impl FnOnce() -> Result<T, ScriptFault>) -> Result<T, ScriptFault> {
-        let deadline = Instant::now() + CALL_BUDGET;
-        self.0.set(Some(deadline));
-        let result = call();
-        self.0.set(None);
-        if matches!(&result, Err(fault) if fault.kind == ScriptFaultKind::OutOfMemory) {
-            runtime.run_gc();
-            return result;
-        }
-        if Instant::now() >= deadline {
-            let mut fault = ScriptFault::new(ScriptFaultKind::ExecutionTimeout, path, "JavaScript execution exceeded 50 ms");
-            if let Err(original) = result {
-                fault.location = original.location;
-                fault.stack_trace = original.stack_trace;
-            }
-            return Err(fault);
-        }
-        result
     }
 }
 

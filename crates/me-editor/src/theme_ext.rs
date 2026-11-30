@@ -250,6 +250,7 @@ pub enum OpenMenu {
     ScriptAssetPick,
     ScriptEntityPick,
     ScriptSlotMenu,
+    ScriptDebugPopover,
 }
 
 #[derive(Clone, Debug, Eq, PartialEq)]

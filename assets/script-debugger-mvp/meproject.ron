@@ -1,0 +1,6 @@
+(
+    name: "Script Debugger MVP",
+    engine_version: "2.0.0-alpha.0",
+    template: Some(Canvas2D),
+    startup_scene: "assets/script-debugger-mvp/scenes/Main.mscene.ron",
+)

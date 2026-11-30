@@ -7,6 +7,7 @@ pub(crate) struct Startup {
     pub scene: Option<PathBuf>,
     pub reporter: StartupReporter,
     pub nographics: bool,
+    pub dap_port: Option<u16>,
 }
 
 impl Startup {
@@ -20,6 +21,7 @@ impl Startup {
             }
             Ok(Some(path.into()))
         };
+        let dap_port = value("--dap-port")?.map(|port| port.to_str().and_then(|port| port.parse::<u16>().ok()).ok_or_else(|| ProjectError::new("InvalidArgument", "--dap-port requires a port from 0 to 65535"))).transpose()?;
         let nographics = args.iter().any(|arg| arg == "--nographics" || arg == "-nographics");
         let project = value("--project")?;
         let scene = value("--scene")?;
@@ -43,7 +45,7 @@ impl Startup {
                 return Err(err);
             }
         };
-        Ok(Self { project, scene, reporter, nographics })
+        Ok(Self { project, scene, reporter, nographics, dap_port })
     }
 }
 

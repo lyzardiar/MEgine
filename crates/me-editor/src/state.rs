@@ -61,6 +61,7 @@ pub struct DockDragPreview {
 }
 
 pub struct EditorState {
+    pub(crate) script_debug: crate::script_debug_ui::ScriptDebugUiState,
     pub(crate) script_ui: crate::inspector_panel::script_ui::ScriptUiState,
     pub dock: DockWorkspace,
     pub show_activity_bar: bool,
@@ -407,6 +408,7 @@ impl EditorState {
             hier_scroll: 0.0,
             assets_scroll: 0.0,
             project_scroll: 0.0,
+            script_debug: Default::default(),
             script_ui: Default::default(),
             console_scroll: 0.0,
             insp_scroll: 0.0,

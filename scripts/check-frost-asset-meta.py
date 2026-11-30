@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Author: MiYu. Verify Frostbound metadata and staged native Tile and RuleTile asset pairs."""
+"""Author: MiYu. Verify Frostbound metadata and staged native Tile, RuleTile and script asset pairs."""
 import argparse
 import json
 import pathlib
@@ -9,7 +9,7 @@ import uuid
 ROOT = pathlib.Path(__file__).resolve().parents[1]
 PREFIX = 'samples/frostbound-realms/Assets/'
 NATIVE_PREFIX = 'assets/'
-NATIVE_TILE_TYPES = {'tile': 'Tile', 'rule-tile': 'RuleTile'}
+NATIVE_TYPES = {'tile': 'Tile', 'rule-tile': 'RuleTile', 'script': 'Script'}
 IMPORTERS = {suffix: kind for kind, suffixes in {
     'scene': ['mscene'], 'script': ['ts', 'js', 'mjs'], 'sprite-atlas': ['matlas'],
     'animation': ['manim'], 'animator-controller': ['mcontroller'], 'avatar-mask': ['mavatar'], 'timeline': ['mtimeline'], 'particle': ['mparticle'],
@@ -22,13 +22,15 @@ IMPORTERS = {suffix: kind for kind, suffixes in {
 
 def asset_kind(relative):
     path = pathlib.PurePosixPath(relative)
-    if any(part.startswith('.') for part in path.parts) or path.name.lower().endswith('.sprite.json'):
+    if any(part.startswith('.') for part in path.parts) or path.name.lower().endswith(('.sprite.json', '.d.ts')):
         return None
     if relative.startswith(NATIVE_PREFIX):
         name = path.name.lower()
         if name.endswith('.ruletile.ron'):
             return 'rule-tile'
-        return 'tile' if name.endswith('.tile.ron') else None
+        if name.endswith('.tile.ron'):
+            return 'tile'
+        return 'script' if path.suffix.lower() in {'.js', '.mjs', '.ts'} else None
     return IMPORTERS.get(path.suffix.lower().lstrip('.'))
 
 
@@ -55,14 +57,14 @@ def check(root, write=False):
     report = dict(assets=len(assets), created=[], missing=[], untracked=[], errors=[], byImporter={})
     for relative in sorted(tracked):
         if relative.endswith('.meta') and relative[:-5] not in tracked:
-            native_type = NATIVE_TILE_TYPES.get(asset_kind(relative[:-5]))
+            native_type = NATIVE_TYPES.get(asset_kind(relative[:-5]))
             if native_type:
                 report['errors'].append(dict(path=relative, error=f'{native_type} sidecar has no staged asset'))
     with subprocess.Popen(['git', 'cat-file', '--batch'], cwd=root, stdin=subprocess.PIPE, stdout=subprocess.PIPE) as git:
         try:
             for asset in assets:
                 kind = asset_kind(asset)
-                native_type = NATIVE_TILE_TYPES.get(kind)
+                native_type = NATIVE_TYPES.get(kind)
                 report['byImporter'][kind] = report['byImporter'].get(kind, 0) + 1
                 relative = asset + '.meta'
                 try:

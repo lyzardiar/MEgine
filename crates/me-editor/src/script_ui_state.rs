@@ -4,7 +4,7 @@ use crate::state::{EditorState, FocusedInput};
 use me_app::App;
 use me_base::AssetGuid;
 use me_ecs::Entity;
-use me_script::{RawJsSourceLoader, ScriptComponents, ScriptError, ScriptFaultKind, ScriptFieldValue, ScriptHost, ScriptLog, ScriptLogLevel, ScriptLogOrigin, ScriptSchema, ScriptSchemaCache, ScriptSourceLoader};
+use me_script::{CachedTsTranspileLoader, ScriptComponents, ScriptError, ScriptFaultKind, ScriptFieldValue, ScriptHost, ScriptLog, ScriptLogLevel, ScriptLogOrigin, ScriptSchema, ScriptSchemaCache, ScriptSourceLoader};
 use std::{cell::{Cell, RefCell}, collections::{HashMap, HashSet}, path::Path, sync::Arc, time::Instant};
 
 pub(crate) type SlotKey = (Entity, u32);
@@ -72,7 +72,7 @@ pub(crate) struct ScriptUiState {
 #[derive(Default)]
 struct SchemaState {
     cache: Option<ScriptSchemaCache>,
-    loader: Option<Arc<RawJsSourceLoader>>,
+    loader: Option<Arc<CachedTsTranspileLoader>>,
     reported: HashSet<(String, [u8; 32], Option<SlotKey>)>,
     pending: Vec<ScriptLog>,
 }
@@ -86,13 +86,14 @@ impl ScriptUiState {
 
     pub fn schema(&self, root: &Path, guid: Option<AssetGuid>, path: &str, slot: Option<(SlotKey, String)>) -> SchemaRead {
         let mut state = self.schema.borrow_mut();
-        if state.loader.is_none() && let Ok(loader) = RawJsSourceLoader::new(root) {
+        if state.loader.is_none() && let Ok(loader) = CachedTsTranspileLoader::new(root) {
             let loader = Arc::new(loader);
             state.cache = Some(ScriptSchemaCache::with_loader(loader.clone()));
             state.loader = Some(loader);
         }
         let result = state.cache.as_mut().map_or_else(|| me_script::query_script_schema(root, guid, path), |cache| cache.query(guid, path));
         if let Err(ScriptError::Fault(fault)) = &result {
+            let ts_compile_error = matches!(fault.kind, ScriptFaultKind::TsUnsupportedSyntax { .. });
             let missing = matches!(fault.kind, ScriptFaultKind::ScriptAssetMissing | ScriptFaultKind::InvalidScriptPath);
             let unsupported = fault.kind == ScriptFaultKind::TypeScriptTranspilerUnavailable;
             let hash = state.loader.as_ref().and_then(|loader| loader.load(guid, path).ok()).map_or([0; 32], |source| source.content_blake3);
@@ -100,7 +101,7 @@ impl ScriptUiState {
             if state.reported.insert(key) {
                 state.pending.push(ScriptLog {
                     level: if missing || unsupported { ScriptLogLevel::Warn } else { ScriptLogLevel::Error },
-                    message: format!("{:?} · {}", fault.kind, fault.message),
+                    message: if ts_compile_error { fault.message.clone() } else { format!("{:?} · {}", fault.kind, fault.message) },
                     origin: ScriptLogOrigin {
                         entity_bits: slot.as_ref().map(|((entity, _), _)| entity.to_bits()),
                         entity_stable_id: slot.as_ref().map(|((entity, _), _)| entity.to_bits()),
@@ -113,7 +114,7 @@ impl ScriptUiState {
                         stack_trace: fault.stack_trace.clone(),
                         ..Default::default()
                     },
-                    fault_kind: None,
+                    fault_kind: ts_compile_error.then_some(fault.kind),
                 });
             }
         }

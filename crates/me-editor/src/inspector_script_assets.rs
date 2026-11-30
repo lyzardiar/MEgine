@@ -11,9 +11,8 @@ use me_script::{ScriptComponents, ScriptEntityRef, ScriptFieldValue, ScriptSlot}
 use me_ui::UiTree;
 use std::{io::Write, path::{Path, PathBuf}};
 
-pub(crate) fn is_script(path: &Path) -> bool { matches!(extension(path).as_str(), "js" | "mjs" | "ts") }
-pub(crate) fn attachable(path: &Path) -> bool { matches!(extension(path).as_str(), "js" | "mjs") }
-fn extension(path: &Path) -> String { path.extension().and_then(|ext| ext.to_str()).unwrap_or("").to_ascii_lowercase() }
+pub(crate) fn is_script(path: &Path) -> bool { me_asset::is_script_asset(path) }
+pub(crate) fn attachable(path: &Path) -> bool { is_script(path) }
 
 pub(crate) fn safe_asset(state: &EditorState, relative: &str) -> Option<PathBuf> {
     let path = Path::new(relative);
@@ -42,7 +41,16 @@ pub(crate) fn resolve_asset(state: &EditorState, guid: Option<AssetGuid>, hint: 
 }
 
 pub(crate) fn create(state: &mut EditorState, attach: bool) -> Option<PathBuf> {
-    match create_file(state, attach) {
+    create_with_extension(state, attach, "js")
+}
+
+pub(crate) fn create_ts(state: &mut EditorState) -> Option<PathBuf> {
+    if state.is_playing { return None; }
+    create_with_extension(state, false, "ts")
+}
+
+fn create_with_extension(state: &mut EditorState, attach: bool, ext: &str) -> Option<PathBuf> {
+    match create_file(state, attach, ext) {
         Ok(path) => {
             state.refresh_assets();
             locate(state, &state.rel_path(&path));
@@ -53,7 +61,7 @@ pub(crate) fn create(state: &mut EditorState, attach: bool) -> Option<PathBuf> {
     }
 }
 
-fn create_file(state: &EditorState, attach: bool) -> std::io::Result<PathBuf> {
+fn create_file(state: &EditorState, attach: bool, ext: &str) -> std::io::Result<PathBuf> {
     use std::io::{Error, ErrorKind};
     let assets = state.assets_root.canonicalize()?;
     let root = state.project_root.canonicalize()?;
@@ -67,7 +75,7 @@ fn create_file(state: &EditorState, attach: bool) -> std::io::Result<PathBuf> {
     let sdk = format!("/// <reference path=\"{}scripts/sdk/mengine.d.ts\" />\n", "../".repeat(depth));
     let template = concat!("export default {\n", "  fields: { speed: { type: \"f32\", default: 1.0 } },\n", "  onAwake(ctx) {},\n", "  onStart(ctx) {},\n", "  onUpdate(ctx, dt) {},\n", "};\n");
     for counter in 1..=u32::MAX {
-        let name = if counter == 1 { "NewBehaviour.js".into() } else { format!("NewBehaviour_{counter}.js") };
+        let name = if counter == 1 { format!("NewBehaviour.{ext}") } else { format!("NewBehaviour_{counter}.{ext}") };
         let path = base.join(name);
         if AssetMeta::sidecar_path(&path).try_exists()? { continue; }
         let mut file = match std::fs::OpenOptions::new().write(true).create_new(true).open(&path) {
@@ -113,7 +121,7 @@ pub(crate) fn open_external(state: &mut EditorState, relative: &str) {
 }
 
 #[cfg(windows)]
-fn open_windows_editor(path: &Path) -> bool {
+pub(crate) fn open_windows_editor(path: &Path) -> bool {
     use std::{os::windows::ffi::OsStrExt, ptr::{null, null_mut}};
     use windows_sys::Win32::UI::{Shell::ShellExecuteW, WindowsAndMessaging::SW_SHOWNORMAL};
     let verb: Vec<_> = "edit".encode_utf16().chain([0]).collect();
@@ -222,7 +230,12 @@ pub(crate) fn asset_command(state: &mut EditorState, app: &mut App, id: &str) ->
     match id {
         "AssetOpenScriptExternalBtn" | "AssetReloadSchemaBtn" => {
             let Some(path) = state.selected_asset.as_ref().filter(|p| is_script(p)).map(|p| state.rel_path(p)) else { return true };
-            if id == "AssetOpenScriptExternalBtn" { open_external(state, &path); }
+            if id == "AssetOpenScriptExternalBtn" {
+                let fault = state.script_ui.schema(&state.project_root, None, &path, None).result.err();
+                let location = match fault { Some(me_script::ScriptError::Fault(fault)) => fault.location, _ => None }
+                    .unwrap_or(me_script::SourceLocation { script_path: path, line: 1, col: 1 });
+                crate::script_debug_ui::open_source(state, &location);
+            }
             else { state.script_ui.invalidate_assets(); let _ = state.script_ui.schema(&state.project_root, None, &path, None); }
         }
         "ScriptAddMenu" => {

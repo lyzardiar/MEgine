@@ -1,0 +1,138 @@
+use super::{navigation, view};
+use crate::{console_panel, inspector_panel::{script_assets, script_console}, kit, state::{ConsoleEntry, EditorState, FocusPanel, FocusedInput}, theme_ext::pk};
+use me_app::App;
+use me_script::{ScriptLogOrigin, SourceLocation};
+use me_ui::{FlexDir, FontKind, UiNodeId, UiStyle, UiTree, WidgetKind, icons::lucide as ic};
+
+struct Frame { function: String, source: SourceLocation }
+
+fn parsed(text: &str) -> Option<Frame> {
+    let text = text.trim().strip_prefix("at ")?;
+    let (function, location) = text.split_once(" (").map_or(("", text), |(name, loc)| (name, loc.strip_suffix(')').unwrap_or(loc)));
+    let (body, last) = location.rsplit_once(':')?;
+    let last = last.parse().ok()?;
+    let (path, line, col) = body.rsplit_once(':').and_then(|(path, line)| Some((path, line.parse().ok()?, last))).unwrap_or((body, last, 0));
+    if !script_assets::is_script(std::path::Path::new(path)) || line == 0 { return None; }
+    Some(Frame { function: function.into(), source: SourceLocation { script_path: path.into(), line, col } })
+}
+
+fn frames(origin: &ScriptLogOrigin) -> Vec<Frame> {
+    let mut frames = origin.stack_trace.lines().filter_map(parsed).collect::<Vec<_>>();
+    let source = origin.source_location.clone().or_else(|| Some(SourceLocation {
+        script_path: origin.script_path.clone(), line: origin.line?, col: origin.col.unwrap_or(0),
+    }));
+    if let Some(source) = source.filter(|source| source.line > 0)
+        && frames.is_empty()
+    {
+        frames.insert(0, Frame { function: origin.hook.clone(), source });
+    }
+    frames
+}
+
+pub(crate) fn detail_actions(tree: &mut UiTree, app: &App, state: &EditorState, row: UiNodeId, entry: &ConsoleEntry, width: f32) {
+    let Some(origin) = &entry.origin else { return };
+    let top = frames(origin).into_iter().next();
+    let compact = width < 640.0;
+    let narrow = width < 440.0;
+    let ide = top.as_ref().map_or_else(|| "IDE".into(), |frame| if compact { format!("IDE :{}", frame.source.line) }
+        else if frame.source.col == 0 { format!("VS Code :{}:?", frame.source.line) }
+        else { format!("VS Code :{}:{}", frame.source.line, frame.source.col) });
+    let paused = state.script_debug.paused.is_some();
+    let target_exists = top.as_ref().is_some_and(|frame| navigation::source_file(state, &frame.source.script_path).is_some());
+    let actions = [
+        ("ConsoleOpenIdeBtn", ic::FILE_CODE_2, ide.as_str(), target_exists),
+        ("ConsoleSelectOriginBtn", ic::CROSSHAIR, if compact { "Entity" } else { "Select Entity" }, !paused && script_console::can_select(app, entry)),
+        ("ConsoleLocateScriptBtn", ic::FILE_CODE_2, if compact { "Asset" } else { "Locate Script" }, !paused && script_assets::safe_asset(state, &origin.script_path).is_some()),
+        ("ConsoleCopyStackBtn", ic::COPY, if compact { "Copy" } else { "Copy Stack" }, true),
+    ];
+    for (id, icon, label, enabled) in actions {
+        let w = if narrow { 22.0 } else { kit::measure(label, 11.0, FontKind::SansSemibold) + 25.0 };
+        let button = view::button(tree, state, id, Some(icon), if narrow { "" } else { label }, w, 20.0, pk::TEXT, pk::INPUT, enabled);
+        tree.add_child(row, button);
+    }
+}
+
+pub(crate) fn build_stack_rows(tree: &mut UiTree, state: &EditorState, parent: UiNodeId, entry: &ConsoleEntry, width: f32, height: f32) -> bool {
+    let Some(origin) = &entry.origin else { return false };
+    let frames = frames(origin);
+    if frames.is_empty() { return false; }
+    let width = (width - 24.0).max(22.0);
+    let message = kit::text(tree, "ConsoleDetail::message", entry.message.lines().next().unwrap_or(""), 10.5, pk::HI, FontKind::Mono, Some(width));
+    if height <= 62.0 { tree.set_style(message, UiStyle { height: Some(13.0), ..tree.get(message).unwrap().style }); }
+    tree.add_child(parent, message);
+    let count = (((height - 49.0) / 18.0).floor() as usize).max(1);
+    let list = tree.spawn("ConsoleStackList", WidgetKind::Panel, UiStyle {
+        direction: FlexDir::Column, width: Some(width), height: Some(18.0 * count as f32), clip_children: true, flex_shrink: 0.0, ..Default::default()
+    });
+    let skip = state.script_ui.console_detail_scroll.min(frames.len().saturating_sub(1));
+    for (index, frame) in frames.iter().enumerate().skip(skip).take(count) {
+        let id = format!("ConsoleStackRow_{index}");
+        let source = &frame.source;
+        let exists = navigation::source_file(state, &source.script_path);
+        let path = exists.as_ref().map_or(source.script_path.as_str(), |(_, path)| path.as_str());
+        let (loc, tint) = if source.col == 0 && path.to_ascii_lowercase().ends_with(".ts") { (format!("{path}:{} (col ?)  [SourceMap fallback]", source.line), pk::WARN) }
+            else if source.col == 0 { (format!("{path}:{} (col ?)", source.line), pk::IC_CANVAS) }
+            else { (format!("{path}:{}:{}", source.line, source.col), if exists.is_some() { pk::IC_CANVAS } else { pk::MUTED }) };
+        let label = if frame.function.is_empty() { loc } else { format!("at {} ({loc})", frame.function) };
+        let label = if exists.is_none() { format!("Source file missing · {label}") } else { label };
+        let node = view::button(tree, state, &id, Some(ic::CORNER_DOWN_RIGHT), &label, width, 18.0, tint, pk::CLEAR, exists.is_some());
+        if let Some(label) = tree.get(node).and_then(|node| node.children.last()).copied() {
+            tree.set_style(label, UiStyle { font: FontKind::Mono, font_size: 10.5, ..tree.get(label).unwrap().style });
+        }
+        tree.add_child(list, node);
+    }
+    tree.add_child(parent, list);
+    true
+}
+
+pub(crate) fn stack_count(entry: &ConsoleEntry) -> Option<usize> {
+    let len = frames(entry.origin.as_ref()?).len();
+    (len > 0).then_some(len)
+}
+
+pub(crate) fn jump_command(state: &mut EditorState, id: &str, alt_double: bool) -> bool {
+    let index = if id == "ConsoleOpenIdeBtn" || alt_double && id.starts_with("ConsoleRow_") { 0 }
+        else if let Some(index) = id.strip_prefix("ConsoleStackRow_").and_then(|s| s.parse().ok()) { index }
+        else { return false };
+    let entry = if alt_double && let Some(row) = id.strip_prefix("ConsoleRow_").and_then(|s| s.parse().ok()) {
+        state.focus_panel = FocusPanel::Console;
+        state.console_selected = console_panel::display_record(state, row);
+        state.script_ui.console_detail_scroll = 0;
+        state.console_selected.and_then(|i| state.console_logs.get(i))
+    } else { console_panel::detail_entry(state) };
+    if let Some(frame) = entry.and_then(|entry| entry.origin.as_ref()).and_then(|origin| frames(origin).into_iter().nth(index)) {
+        navigation::open_source(state, &frame.source);
+    }
+    true
+}
+
+pub(super) fn pause_click(state: &mut EditorState, id: &str) -> bool {
+    match id {
+        "ConsoleSearchInput" => { state.focus_panel = FocusPanel::Console; state.focused_input = FocusedInput::ConsoleSearch; }
+        "ConsoleCollapseBtn" => state.console_collapse = !state.console_collapse,
+        "ConsoleFilter_Info" => { state.console_show_info = !state.console_show_info; state.console_scroll = 0.0; }
+        "ConsoleFilter_Warn" => { state.console_show_warn = !state.console_show_warn; state.console_scroll = 0.0; }
+        "ConsoleFilter_Err" => { state.console_show_err = !state.console_show_err; state.console_scroll = 0.0; }
+        "ConsoleCopyStackBtn" | "ConsoleCopyFullBtn" | "ConsoleCopyMsgBtn" => {
+            if let Some(entry) = console_panel::detail_entry(state) {
+                let text = if id == "ConsoleCopyMsgBtn" { entry.message.clone() } else { console_panel::detail_text(entry) };
+                navigation::copy(state, &text);
+            }
+        }
+        _ => {
+            let Some(index) = id.strip_prefix("ConsoleRow_").and_then(|s| s.parse().ok()) else { return false };
+            state.focus_panel = FocusPanel::Console;
+            state.console_selected = console_panel::display_record(state, index);
+            state.script_ui.console_detail_scroll = 0;
+        }
+    }
+    true
+}
+
+pub(crate) fn paused_wheel(tree: &UiTree, state: &mut EditorState, xy: [f32; 2], lines: f32) {
+    match crate::controls_ctx::region_at(tree, xy[0], xy[1], &["ConsoleDetailPane", "ConsoleBody"]).as_deref() {
+        Some("ConsoleDetailPane") => console_panel::scroll_detail(state, lines),
+        Some("ConsoleBody") => state.console_scroll = (state.console_scroll + lines * 3.0).clamp(0.0, state.console_logs.len() as f32),
+        _ => {}
+    }
+}

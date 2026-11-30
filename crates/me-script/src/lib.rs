@@ -5,6 +5,13 @@
 
 mod canvas_controls;
 pub mod codegen;
+mod debug_control;
+mod debug_eval;
+mod debug_hook;
+mod debug_inspect;
+mod debug_protocol;
+mod debug_rewrite;
+mod debug_watchdog;
 mod diagnostics;
 mod host_api;
 mod lifecycle;
@@ -13,20 +20,25 @@ pub mod model;
 mod runtime_api;
 mod schema;
 mod session;
+mod sourcemap;
+mod ts_strip;
 pub mod vm;
 mod vm_runtime;
 pub mod watcher;
 
 pub use canvas_controls::{CanvasControlCommand, CanvasControlValue, CanvasValueChange, CanvasValueEvent, MAX_SCRIPT_DROPDOWN_OPTIONS, MAX_UI_CALLBACK_DEPTH, ScriptDropdownOption};
 pub use codegen::generate_sdk_dts;
+pub use debug_protocol::*;
+pub use debug_rewrite::{DebugFunction, DebugModule, DebugRewrite, StatementSite, rewrite_script_module};
 pub use diagnostics::{DebugResumeAction, JsStackInspector, ScriptDebugHook, ScriptFault, ScriptFaultKind, ScriptLog, ScriptLogLevel, ScriptLogOrigin, SourceLocation, StackFrameMapper};
 pub use host_api::{NoScriptHostAdapter, ScriptHostAdapter};
 pub use lifecycle::ScriptSlotStatus;
-pub use loader::{LoadedScriptModule, RawJsSourceLoader, ScriptSourceLoader};
+pub use loader::{CachedTsTranspileLoader, LoadedScriptModule, RawJsSourceLoader, ScriptSourceLoader};
 pub use model::{ScriptComponents, ScriptEntityRef, ScriptFieldEntry, ScriptFieldValue, ScriptSlot};
 pub use runtime_api::{ScriptBodyMotion2D, ScriptCanvasState, ScriptGameInput, ScriptInputSample, ScriptRuntimeCommand};
 pub use schema::{ScriptFieldSchema, ScriptFieldStatus, ScriptFieldType, ScriptSchema, ScriptSchemaCache, query_script_schema};
 pub use session::{ScriptPreflightError, ScriptSessionMode, ScriptSessionOptions, ScriptSessionStartError, begin_play_session, call_canvas_action, call_canvas_input, call_canvas_entity_click, call_canvas_entity_value, call_canvas_global_callback, call_canvas_global_input, call_canvas_global_value, dispatch_canvas_click, drain_canvas_value_events, end_play_session, preflight, sync_canvas_value_session, sync_play_session};
+pub use sourcemap::{SourceMapError, SourceMapV3};
 pub use vm::{QuickJsVm, ScriptError, ScriptTickMetrics, ScriptVm, TRANSFORM_CMD_STRIDE_BYTES};
 pub use watcher::ScriptWatcher;
 
@@ -70,6 +82,14 @@ impl ScriptHost {
     }
 
     pub fn drain_logs(&mut self) -> Vec<ScriptLog> { self.diagnostics.drain() }
+
+    /// The play owner can now finish Stop and restore its authoring snapshot.
+    pub fn debugger_stopped(&self) -> bool { self.vm.debugger_stopped() }
+
+    pub fn poll_debugger(&self) -> bool {
+        if let Some(debug) = &self.vm.script.debug { debug.poll(); }
+        self.debugger_stopped()
+    }
 
     /// Consume a runtime-slot fault signal for the Editor's Error Pause toggle.
     pub fn take_error_pause_request(&mut self) -> bool { std::mem::take(&mut self.diagnostics.pause_requested) }
@@ -130,6 +150,11 @@ impl Plugin for ScriptPlugin {
 
 #[cfg(test)]
 mod lifecycle_tests;
+
+#[cfg(test)]
+mod debug_tests;
+#[cfg(test)]
+mod debug_rewrite_tests;
 
 #[cfg(test)]
 mod tests {

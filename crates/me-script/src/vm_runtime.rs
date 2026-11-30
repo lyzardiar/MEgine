@@ -1,5 +1,6 @@
 use crate::{
     CanvasControlValue, LoadedScriptModule, ScriptError, ScriptFault, ScriptFaultKind, ScriptFieldEntry, ScriptFieldValue, ScriptSchema, ScriptSourceLoader,
+    debug_hook::DebugRuntime,
     diagnostics::js_fault,
     host_api::{HostBridge, ScriptTime, array, context_object, entity_object, exception},
     loader::{ModuleSources, ProjectModuleLoader, ProjectResolver, WRAPPER_PREFIX, validate_project_path},
@@ -9,7 +10,7 @@ use crate::{
 use crate::{ScriptInputSample, ScriptSessionMode, runtime_api::optional_entity};
 use me_ecs::{Entity, World};
 use rquickjs::{Ctx, Function, IntoJs, Module, Object, Persistent, Value, function::This, object::Property};
-use std::{cell::Cell, collections::HashMap, rc::Rc, sync::Arc};
+use std::{cell::{Cell, RefCell}, collections::HashMap, rc::Rc, sync::Arc};
 
 #[derive(Clone, Copy, Debug)]
 #[repr(usize)]
@@ -45,6 +46,7 @@ pub(crate) type Instance = Persistent<Object<'static>>;
 #[derive(Default)]
 pub(crate) struct VmRuntime {
     pub host: HostBridge,
+    pub debug: Option<Rc<DebugRuntime>>,
     bridge: Option<Persistent<Object<'static>>>,
     clone_behavior: Option<Persistent<Function<'static>>>,
     sources: ModuleSources,
@@ -67,10 +69,33 @@ impl QuickJsVm {
         Ok(())
     }
 
+    pub(crate) fn enable_debugger(&mut self, hook: Rc<RefCell<dyn crate::ScriptDebugHook>>, mapper: Option<Rc<dyn crate::StackFrameMapper>>) -> Result<(), ScriptError> {
+        self.script.debug = Some(self.context.with(|ctx| {
+            DebugRuntime::install(&ctx, hook, mapper, self.watchdog.clone(), self.script.host.read_only_flag())
+                .map_err(|error| js_fault(&ctx, error, "mengine:debugger", ScriptFaultKind::ModuleEval))
+        })?);
+        Ok(())
+    }
+
     pub(crate) fn configure_loader(&self, loader: Arc<dyn ScriptSourceLoader>) {
         let sources = self.script.sources.clone();
         let imported = self.script.imported.clone();
-        self.runtime.set_loader(ProjectResolver { loader, sources: sources.clone(), imported }, ProjectModuleLoader(sources));
+        let resolver = ProjectResolver { loader, sources: sources.clone(), imported };
+        if let Some(debug) = &self.script.debug {
+            self.runtime.set_loader(resolver, crate::debug_hook::DebugModuleLoader { sources, debug: Rc::downgrade(debug) });
+        } else {
+            self.runtime.set_loader(resolver, ProjectModuleLoader(sources));
+        }
+    }
+
+    pub(crate) fn eval_loaded_entry(&self, source: &LoadedScriptModule) -> Result<(), ScriptFault> {
+        if let Some(debug) = &self.script.debug {
+            debug.poll();
+            let executable = debug.rewrite(source)?;
+            self.eval_named(&executable, &source.module_specifier)
+        } else {
+            self.eval_named(&source.executable_js, &source.module_specifier)
+        }
     }
 
     pub(crate) fn load_behavior(&mut self, source: LoadedScriptModule) -> (Result<Behavior, ScriptFault>, bool) {
@@ -148,7 +173,8 @@ impl QuickJsVm {
     pub(crate) fn call_behavior(&self, instance: &Instance, behavior: &Behavior, callback: SlotCallback) -> Result<(), ScriptFault> {
         let Some(function) = &behavior.hooks[callback.args.hook() as usize] else { return Ok(()); };
         let path = &behavior.schema.module_specifier;
-        self.budget(path, || self.context.with(|ctx| {
+        if let Some(debug) = &self.script.debug { debug.entity.set(Some(callback.entity)); }
+        let result = self.budget(path, || self.context.with(|ctx| {
             let result = || {
                 let instance = instance.clone().restore(&ctx)?;
                 let function = function.clone().restore(&ctx)?;
@@ -170,7 +196,9 @@ impl QuickJsVm {
                 ensure_synchronous(&ctx, value)
             };
             result().map_err(|error| js_fault(&ctx, error, path, ScriptFaultKind::RuntimeException))
-        }))
+        }));
+        if let Some(debug) = &self.script.debug { debug.entity.set(None); }
+        result
     }
 
     pub(crate) fn invoke_global_value(&self, fn_name: &str, entity: Entity, value: &CanvasControlValue, path: &str) -> Result<(), ScriptFault> {

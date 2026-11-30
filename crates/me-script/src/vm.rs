@@ -7,7 +7,7 @@ use me_ecs::{
     pack_pod_transforms, LocalTransform, PackedEntityTransform,
     SetPositionCommand, SetTransformCommand, World, OP_SET_LOCAL_POSITION, OP_SET_LOCAL_TRANSFORM,
 };
-use crate::{NoScriptHostAdapter, ScriptFault, ScriptFaultKind, ScriptHostAdapter, diagnostics::{Watchdog, js_fault}, host_api::Invocation, vm_runtime::{VmRuntime, ensure_synchronous}};
+use crate::{NoScriptHostAdapter, ScriptFault, ScriptFaultKind, ScriptHostAdapter, debug_watchdog::Watchdog, diagnostics::js_fault, host_api::Invocation, vm_runtime::{VmRuntime, ensure_synchronous}};
 use rquickjs::{ArrayBuffer, Context, Function, Runtime, Value, context::EvalOptions, function::This};
 use std::time::Instant;
 
@@ -61,7 +61,7 @@ pub struct QuickJsVm {
     pub(crate) script: VmRuntime,
     pub(crate) context: Context,
     pub(crate) runtime: Runtime,
-    watchdog: Watchdog,
+    pub(crate) watchdog: Watchdog,
     packed_transforms: Vec<PackedEntityTransform>,
     cmd_capacity: usize,
     reload_generation: u64,
@@ -116,7 +116,16 @@ impl QuickJsVm {
     }
 
     pub(crate) fn budget<T>(&self, path: &str, call: impl FnOnce() -> Result<T, ScriptFault>) -> Result<T, ScriptFault> {
-        self.watchdog.run(&self.runtime, path, call)
+        if let Some(debug) = &self.script.debug { debug.poll(); }
+        let result = self.watchdog.run(&self.runtime, path, call);
+        if let Some(debug) = &self.script.debug { debug.finish_call(); }
+        result
+    }
+
+    pub fn debugger_stopped(&self) -> bool { self.watchdog.stopped() }
+
+    pub fn execution_mode(&self) -> crate::VmExecutionMode {
+        if self.script.debug.is_some() { crate::VmExecutionMode::DebugInstrumented } else { crate::VmExecutionMode::Uninstrumented }
     }
 
     /// Dispatch a Canvas input event with the entity halves, display value and event count.

@@ -55,6 +55,10 @@ impl EditorState {
     }
 
     pub fn enter_play_mode(&mut self, app: &mut App) -> f64 {
+        self.enter_play_mode_with(app, |_, app, scripts| me_script::begin_play_session(&mut app.world, scripts))
+    }
+
+    pub(crate) fn enter_play_mode_with(&mut self, app: &mut App, start_scripts: impl FnOnce(&mut Self, &mut App, me_script::ScriptSessionOptions) -> Result<(), me_script::ScriptSessionStartError>) -> f64 {
         if self.is_playing { return 0.0; }
         self.rule_tile.play_inspector = self.rule_tile.show_inspector;
         self.rule_tile.play_brush = crate::tile_palette::rule_play_brush(self);
@@ -95,12 +99,7 @@ impl EditorState {
                 None
             }
         };
-        let scripts = me_script::ScriptSessionOptions::editor(&self.project_root, script_entry).with_adapter(me_scene::SceneScriptHost);
-        if let Err(error) = me_script::begin_play_session(&mut app.world, scripts) { self.log("ERR", error.to_string()); }
-        app.world.resource_scope(|world, mut canvas: me_ecs::Mut<me_ui_bridge::CanvasRuntime>| canvas.begin_play(world));
-        for mut tl in app.world.query::<&mut TimelinePlayer>().iter_mut(&mut app.world) {
-            tl.playing = true;
-        }
+        let scripts = self.script_debug.configure(me_script::ScriptSessionOptions::editor(&self.project_root, script_entry).with_adapter(me_scene::SceneScriptHost));
         self.pre_play_viewport_tab = self.viewport_tab;
         self.viewport_tab = ViewportTab::Game;
         if self.game_maximize_on_play {
@@ -108,12 +107,17 @@ impl EditorState {
         } else if !self.dock.is_tab_active("game_view") {
             self.open_dock_panel("game_view", "Game", &["scene_view"]);
         }
+        self.is_playing = true;
+        self.is_paused = false;
+        self.script_debug.play_changed(true);
+        if let Err(error) = start_scripts(self, app, scripts) { self.log("ERR", error.to_string()); }
+        if self.script_debug.action == Some(crate::script_debug_ui::DebugAction::Stop) || app.world.get_non_send::<me_script::ScriptHost>().is_some_and(me_script::ScriptHost::debugger_stopped) { return 0.0; }
+        app.world.resource_scope(|world, mut canvas: me_ecs::Mut<me_ui_bridge::CanvasRuntime>| canvas.begin_play(world));
+        for mut tl in app.world.query::<&mut TimelinePlayer>().iter_mut(&mut app.world) { tl.playing = true; }
         crate::timeline_2d_actions::begin_play(self, app);
         app.world.run_system_once(me_ecs::propagate_transforms_system).expect("propagate the initial Play hierarchy");
         if let Err(error) = me_vfx::initialize_particle_simulation_2d(&mut app.world) { self.log("ERR", error.to_string()); }
         app.tick_edit_only();
-        self.is_playing = true;
-        self.is_paused = false;
         self.play_step_count = 0;
         self.play_clock = None;
         crate::script_ui::consume_diagnostics(self, app);
@@ -133,6 +137,11 @@ impl EditorState {
     }
 
     pub fn step_play_frame(&mut self, app: &mut App) {
+        if self.script_debug.queue_play_request(crate::script_debug_ui::PlayRequest::Step) { return; }
+        self.step_play_frame_with(app, |_, app| app.tick_fixed_once());
+    }
+
+    pub(crate) fn step_play_frame_with(&mut self, app: &mut App, tick: impl FnOnce(&mut Self, &mut App)) {
         if !self.is_playing {
             self.enter_play_mode(app);
         }
@@ -141,7 +150,8 @@ impl EditorState {
         self.play_clock = None;
         let step_dt = app.world.resource::<Time>().fixed_dt;
         self.flush_game_step(app, step_dt);
-        app.tick_fixed_once();
+        tick(self, app);
+        if self.script_debug.action == Some(crate::script_debug_ui::DebugAction::Stop) { return; }
         crate::script_ui::consume_diagnostics(self, app);
         self.play_step_count += 1;
         self.log("INFO", format!("Stepped 1 frame ({:.2} ms, step #{})", step_dt * 1000.0, self.play_step_count));
@@ -184,6 +194,7 @@ impl EditorState {
             .take()
             .and_then(|b| b.restore(app, &id_map));
         self.is_playing = false;
+        self.script_debug.play_changed(false);
         self.is_paused = false;
         self.play_clock = None;
         self.release_game_input();

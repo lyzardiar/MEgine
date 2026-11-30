@@ -4,7 +4,7 @@
 //! - Selectable zebra-striped rows with collapse repeat badges (`xN`)
 //! - Bottom detail pane displaying full timestamp, level, and message for the selected log entry.
 
-use crate::{kit, inspector_panel::{script, script_assets, script_console}};
+use crate::{kit, script_debug_ui};
 use me_app::App;
 use crate::state::{ConsoleEntry, EditorState, FocusedInput};
 use crate::theme_ext::pk;
@@ -63,7 +63,7 @@ pub(crate) fn detail_entry(state: &EditorState) -> Option<&ConsoleEntry> {
     rows.iter().find(|row| row.selected).or_else(|| rows.last()).map(|row| row.entry)
 }
 
-fn detail_text(entry: &ConsoleEntry) -> String {
+pub(crate) fn detail_text(entry: &ConsoleEntry) -> String {
     let Some(origin) = &entry.origin else { return entry.message.clone() };
     let path = origin.source_location.as_ref().map_or(origin.script_path.as_str(), |location| location.script_path.as_str());
     let location = origin.line.zip(origin.col).map_or_else(|| path.to_owned(), |(line, col)| format!("{path}:{line}:{col}"));
@@ -71,7 +71,7 @@ fn detail_text(entry: &ConsoleEntry) -> String {
 }
 
 pub(crate) fn scroll_detail(state: &mut EditorState, lines: f32) {
-    let count = detail_entry(state).map_or(0, |entry| detail_text(entry).lines().count());
+    let count = detail_entry(state).map_or(0, |entry| script_debug_ui::stack_count(entry).unwrap_or_else(|| detail_text(entry).lines().count()));
     state.script_ui.console_detail_scroll = state.script_ui.console_detail_scroll.saturating_add_signed((-lines).signum() as isize).min(count.saturating_sub(1));
 }
 
@@ -258,8 +258,8 @@ pub fn build_console_body(tree: &mut UiTree, app: &App, state: &EditorState, w: 
             UiStyle {
                 direction: FlexDir::Column,
                 height: Some(detail_h),
-                gap: 4.0,
-                pad: Some([12.0, 6.0, 12.0, 6.0]),
+                gap: if detail_h > 62.0 { 4.0 } else { 2.0 },
+                pad: Some(if detail_h > 62.0 { [12.0, 6.0, 12.0, 6.0] } else { [12.0, 2.0, 12.0, 2.0] }),
                 fill_color: pk::TITLE,
                 clip_children: true,
                 flex_shrink: 0.0,
@@ -274,18 +274,15 @@ pub fn build_console_body(tree: &mut UiTree, app: &App, state: &EditorState, w: 
             let ht = kit::text_grow(tree, "ConsoleDetail::meta", &format!("[{}] {}", dr.entry.time, dr.entry.level), 11.0, pk::MUTED, FontKind::Mono);
             tree.add_child(hrow, hi);
             tree.add_child(hrow, ht);
-            if let Some(origin) = &dr.entry.origin {
-                let compact = w < 640.0;
-                script::button(tree, state, hrow, "ConsoleSelectOriginBtn", if compact { "Entity" } else { "Select Entity & Slot" }, Some(ic::CROSSHAIR), None, script_console::can_select(app, dr.entry));
-                script::button(tree, state, hrow, "ConsoleLocateScriptBtn", if compact { "Script" } else { "Locate Script" }, Some(ic::FILE_CODE_2), None, script_assets::safe_asset(state, &origin.script_path).is_some());
-                script::button(tree, state, hrow, "ConsoleCopyStackBtn", if compact { "Copy" } else { "Copy Stack" }, Some(ic::COPY), None, true);
-            }
+            script_debug_ui::detail_actions(tree, app, state, hrow, dr.entry, w);
             tree.add_child(det, hrow);
-            let text = detail_text(dr.entry);
-            let scroll = state.script_ui.console_detail_scroll.min(text.lines().count().saturating_sub(1));
-            for (index, line) in text.lines().skip(scroll).take(if detail_h > 62.0 { 4 } else { 2 }).enumerate() {
-                let msg = kit::text(tree, format!("ConsoleDetail::msg{index}"), line, 10.0, pk::HI, FontKind::Mono, Some((w - 24.0).max(20.0)));
-                tree.add_child(det, msg);
+            if !script_debug_ui::build_stack_rows(tree, state, det, dr.entry, w, detail_h) {
+                let text = detail_text(dr.entry);
+                let scroll = state.script_ui.console_detail_scroll.min(text.lines().count().saturating_sub(1));
+                for (index, line) in text.lines().skip(scroll).take(if detail_h > 62.0 { 4 } else { 2 }).enumerate() {
+                    let msg = kit::text(tree, format!("ConsoleDetail::msg{index}"), line, 10.0, pk::HI, FontKind::Mono, Some((w - 24.0).max(20.0)));
+                    tree.add_child(det, msg);
+                }
             }
         } else {
             let empty = kit::text(tree, "ConsoleDetail::empty", "Select a console message to inspect details", 11.5, pk::MUTED, FontKind::Sans, None);

@@ -51,7 +51,7 @@ impl EditorInputController {
 }
 
 impl EditorState {
-    pub(crate) fn game_live(&self) -> bool { self.is_playing && !self.is_paused && !self.tools.frame_dbg.frozen(2) }
+    pub(crate) fn game_live(&self) -> bool { self.is_playing && !self.is_paused && self.script_debug.paused.is_none() && !self.tools.frame_dbg.frozen(2) }
 
     pub(crate) fn game_captured(&self) -> bool { self.game_live() && self.game_capture_owned() }
 

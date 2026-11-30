@@ -18,3 +18,5 @@ rkyv      = { workspace = true }
 serde     = { workspace = true }
 thiserror = { workspace = true }
 tracing   = { workspace = true }
+tree-sitter = "=0.24.7"
+tree-sitter-javascript = "=0.23.1"

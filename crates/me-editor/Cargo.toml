@@ -24,6 +24,7 @@ me-physics.workspace = true
 me-audio.workspace = true
 me-anim.workspace = true
 me-script.workspace = true
+me-script-dap.workspace = true
 image.workspace = true
 blake3.workspace = true
 bytemuck.workspace = true
@@ -35,4 +36,4 @@ winit.workspace = true
 tracing.workspace = true
 
 [target.'cfg(windows)'.dependencies]
-windows-sys = { version = "0.61", features = ["Win32_System_DataExchange", "Win32_System_Memory", "Win32_UI_Shell", "Win32_UI_WindowsAndMessaging"] }
+windows-sys = { version = "0.61", features = ["Win32_Graphics_Gdi", "Win32_UI_Input_KeyboardAndMouse", "Win32_System_DataExchange", "Win32_System_Memory", "Win32_UI_Shell", "Win32_UI_WindowsAndMessaging"] }
