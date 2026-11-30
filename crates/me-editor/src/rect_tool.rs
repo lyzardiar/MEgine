@@ -4,7 +4,7 @@ use crate::canvas_ops::edit_components;
 use crate::canvas_scene_camera::CameraCanvasPlane;
 use crate::game_input::canvas_viewport;
 use crate::rect_tool_layout::{self, GuideProjection, guide_label, outline, segment};
-use crate::rect_tool_projection::{corners, node_point, rect_point, rotation_handle, scene_view, window_point, plane_point, scene_camera_plane, scene_cursor};
+use crate::rect_tool_projection::{corners, node_point, rotation_handle, scene_view, window_point, plane_point, scene_camera_plane, scene_cursor};
 use crate::state::EditorState;
 use crate::theme_ext::pk;
 use me_app::App;
