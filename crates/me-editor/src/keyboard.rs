@@ -152,6 +152,7 @@ impl EditorInputController {
         }
 
         let Some(code) = code else { return };
+        if pressed && !alt && (crate::timeline_2d_actions::key(code, ctrl, state, app) || crate::inspector_anim2d::key(code, ctrl, state, app)) { return; }
         let in_project = matches!(state.focus_panel, FocusPanel::Project | FocusPanel::Assets);
 
         match code {
@@ -206,11 +207,9 @@ impl EditorInputController {
                     state.collapsed_nodes.remove(&e.to_bits());
                 }
             }
-            KeyCode::Delete if pressed => {
-                if state.focus_panel == FocusPanel::Timeline
-                    && let Some(sk) = state.tools.tl_selected_key.take()
-                {
-                    if let Some(e) = state.inspected_entity()
+            KeyCode::Delete | KeyCode::Backspace if pressed && (code == KeyCode::Delete || state.focus_panel == FocusPanel::Timeline) => {
+                if state.focus_panel == FocusPanel::Timeline {
+                    if let Some(sk) = state.tools.tl_selected_key.take() && let Some(e) = state.inspected_entity()
                         && let Some(mut tl) = app.world.get_mut::<me_anim::TimelinePlayer>(e)
                     {
                         tl.delete_key(sk.track, sk.index);
@@ -287,7 +286,7 @@ impl EditorInputController {
             }
             KeyCode::KeyS if ctrl => {
                 commit_canvas_draft(state, app);
-                state.save_current_scene(app);
+                if !crate::timeline_2d_actions::key(code, ctrl, state, app) && !crate::inspector_anim2d::key(code, ctrl, state, app) { state.save_current_scene(app); }
             }
             KeyCode::Space if shift && state.focused_input == FocusedInput::None => state.toggle_maximize_focused_panel(),
             KeyCode::Escape => {
@@ -305,6 +304,8 @@ impl EditorInputController {
                 } else if state.dock_drag.is_some() {
                     state.dock_drag = None;
                     self.active_drag = None;
+                } else if state.anim2d.slice_picker {
+                    state.anim2d.slice_picker = false;
                 } else if state.game_input.captured {
                     state.release_game_input();
                 }

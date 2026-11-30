@@ -101,7 +101,8 @@ pub fn handle_unity_command(
     app: &mut App,
     mut renderer: Option<&mut SceneRenderer>,
 ) -> bool {
-    if handle_dock_widget_command(name, state)
+    if crate::timeline_2d_actions::command(name, state, app)
+        || handle_dock_widget_command(name, state)
         || handle_inspector_command(name, state, app, renderer.as_deref_mut())
         || crate::sprite_importer::handle_command(name, state, app)
         || crate::sprite_atlas_ui::handle_command(name, state)

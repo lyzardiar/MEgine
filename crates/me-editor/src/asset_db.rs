@@ -227,9 +227,12 @@ impl EditorState {
     pub fn commit_asset_rename(&mut self) {
         self.focused_input = FocusedInput::None;
         let Some(old_path) = self.rename_asset_path.take() else { return };
-        let new_name = self.asset_rename_draft.trim().replace(['/', '\\', ':', '*', '?', '"', '<', '>', '|'], "_");
+        let mut new_name = self.asset_rename_draft.trim().replace(['/', '\\', ':', '*', '?', '"', '<', '>', '|'], "_");
         if new_name.is_empty() {
             return;
+        }
+        if crate::timeline_2d_actions::is_clip(&old_path) && !new_name.ends_with(".anim2d.ron") {
+            new_name.push_str(".anim2d.ron");
         }
         let Some(parent) = old_path.parent() else { return };
         let new_path = parent.join(&new_name);
@@ -564,7 +567,11 @@ impl EditorState {
                 }
                 None => self.log("ERR", format!("Invalid Material RON '{name}'")),
             }
+        } else if name.ends_with(".anim2d.ron") {
+            crate::timeline_2d_actions::open_clip(self, app, path);
         } else if name.ends_with(".timeline.ron") {
+            self.anim2d.legacy = true;
+            self.anim2d.exit_preview();
             match std::fs::read_to_string(path).ok().and_then(|s| ron::from_str::<TimelinePlayer>(&s).ok()) {
                 Some(tl) => {
                     if let Some(e) = self.inspected_entity() {

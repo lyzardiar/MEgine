@@ -6,7 +6,7 @@ use crate::controls_ctx::find_named_rect;
 use crate::game_input::canvas_viewport;
 use crate::scene_document::CANVAS_SAMPLE;
 use crate::state::{EditorLayout, EditorState, GameAspect};
-use crate::{build_editor_app, collect_active_views, overlay_cfg, viewport_dimensions, workspace};
+use crate::{build_editor_app, overlay_cfg, viewport_dimensions, workspace};
 use me_app::App;
 use me_ecs::Entity;
 use me_gpu::{GpuDevice, GpuDeviceConfig, OffscreenCaptureTarget};
@@ -19,6 +19,8 @@ use std::sync::Arc;
 use winit::event::{ElementState, MouseButton};
 
 mod atlas;
+#[path = "headless_anim2d.rs"]
+pub(crate) mod anim2d;
 mod narrow;
 mod modes;
 
@@ -398,6 +400,8 @@ impl Verification {
 
     fn tree(&mut self) -> UiTree {
         let [w, h] = self.dimensions;
+        crate::timeline_2d_actions::sync(&mut self.state, &self.app);
+        crate::timeline_2d_actions::refresh_diagnostics(&mut self.state, &mut self.app);
         workspace::build_editor_ui_tree(&crate::theme_ext::build_ide_theme(), &mut self.app, &self.state, w as f32, h as f32)
     }
 
@@ -484,8 +488,7 @@ impl Verification {
     fn capture_tree(&mut self, tree: &UiTree, output: Option<(&OffscreenCaptureTarget, [u32; 2])>, path: &Path) -> Result<image::RgbaImage, Box<dyn std::error::Error>> {
         let (target, size) = output.unwrap_or((&self.target, self.dimensions));
         let paint = self.compositor.collect_ui_paint(tree);
-        let (mut scene, preview, mut game) = collect_active_views(&mut self.app, &self.state, &paint);
-        self.compositor.prepare_canvas(&mut self.app, &mut self.state, &paint, &mut scene, &mut game);
+        let (scene, preview, game) = self.compositor.prepare_views(&mut self.app, &mut self.state, &paint);
         let views: Vec<_> = [scene.as_ref(), preview.as_ref(), game.as_ref()].into_iter().enumerate()
             .filter_map(|(id, slot)| slot.map(|(scene, w, h)| (id as u32, scene, *w, *h))).collect();
         let stats = self.compositor.render_frame(&views, overlay_cfg(&self.app, &self.state), false, &paint, &target.view, size);

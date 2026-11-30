@@ -80,6 +80,7 @@ impl EditorState {
         } else if !self.dock.is_tab_active("game_view") {
             self.open_dock_panel("game_view", "Game", &["scene_view"]);
         }
+        crate::timeline_2d_actions::begin_play(self, app);
         self.is_playing = true;
         self.is_paused = false;
         self.play_step_count = 0;
@@ -104,7 +105,7 @@ impl EditorState {
         self.is_paused = true;
         self.release_game_input();
         self.flush_game_input(app);
-        let step_dt = app.world.resource::<Time>().fixed_dt.max(1.0 / 120.0);
+        let step_dt = app.world.resource::<Time>().fixed_dt;
         app.tick(step_dt);
         self.play_step_count += 1;
         self.log("INFO", format!("Stepped 1 frame ({:.2} ms, step #{})", step_dt * 1000.0, self.play_step_count));
@@ -128,6 +129,7 @@ impl EditorState {
             app.world.insert_resource(transactions);
         }
         self.remap_scene_selection(&id_map);
+        crate::timeline_2d_actions::end_play(self, &id_map);
         let restored_sel = self
             .tools
             .play_backup
@@ -475,6 +477,7 @@ impl EditorState {
     pub fn duplicate_selected(&mut self, app: &mut App) {
         let Some(e) = self.selected else { return };
         let Some(tr) = app.world.get::<LocalTransform>(e).copied() else { return };
+        if crate::timeline_2d_actions::duplicate_animated(self, app, e) { return; }
         let name = app.world.get::<SceneName>(e).map(|n| format!("{}_Copy", n.0)).unwrap_or_else(|| "Entity_Copy".into());
         let mesh = app.world.get::<MeshRenderer>(e).map(|m| (m.mesh_id, m.base_color, m.metallic, m.roughness, m.shading_model));
         let point_light = app.world.get::<PointLight>(e).map(|l| (l.color, l.intensity, l.range));

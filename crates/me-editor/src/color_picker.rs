@@ -37,6 +37,7 @@ pub fn current_color(app: &App, state: &EditorState) -> [f32; 4] {
             .map(|c| c.clear_color)
             .unwrap_or([0.07, 0.08, 0.11, 1.0]),
         Some(ColorTarget::FogColor) => state.tools.fog_color,
+        Some(ColorTarget::Timeline2dRgb) => crate::timeline_2d_actions::key_color(state).unwrap_or([1.0; 4]),
         _ => {
             let Some(e) = state.inspected_entity() else {
                 return [1.0; 4];
@@ -55,7 +56,7 @@ pub fn current_color(app: &App, state: &EditorState) -> [f32; 4] {
                     .or_else(|| app.world.get::<PointLight>(e).map(|l| [l.color[0], l.color[1], l.color[2], 1.0]))
                     .unwrap_or([1.0; 4]),
                 Some(ColorTarget::CameraClear) => app.world.get::<Camera3D>(e).map(|c| c.clear_color).unwrap_or([0.06, 0.08, 0.12, 1.0]),
-                Some(ColorTarget::Canvas(target)) => target.get(&app.world, e),
+                Some(ColorTarget::Canvas(target)) => crate::timeline_2d_actions::recorded_color(state, &app.world, e, target),
                 _ => [1.0; 4],
             }
         }
@@ -64,6 +65,7 @@ pub fn current_color(app: &App, state: &EditorState) -> [f32; 4] {
 
 pub fn apply_color(app: &mut App, state: &mut EditorState, rgba: [f32; 4]) {
     match state.color_target {
+        Some(ColorTarget::Timeline2dRgb) => { crate::timeline_2d_actions::set_key_color(state, rgba); return; }
         Some(ColorTarget::SunColor) => {
             if let Some(sun) = find_sun_entity(app)
                 && let Some(mut l) = app.world.get_mut::<DirectionalLight>(sun)
@@ -106,7 +108,10 @@ pub fn apply_color(app: &mut App, state: &mut EditorState, rgba: [f32; 4]) {
                         c.clear_color = rgba;
                     }
                 }
-                Some(ColorTarget::Canvas(target)) => target.set(&mut app.world, e, rgba),
+                Some(ColorTarget::Canvas(target)) => {
+                    if crate::timeline_2d_actions::record_color(state, &app.world, e, target, rgba) { return; }
+                    target.set(&mut app.world, e, rgba);
+                }
                 _ => return,
             }
         }
@@ -157,6 +162,7 @@ pub fn attach_color_picker(
         Some(ColorTarget::SunColor) => "Color · Sun Light",
         Some(ColorTarget::SkyColor) => "Color · Sky Clear",
         Some(ColorTarget::FogColor) => "Color · Atmospheric Fog",
+        Some(ColorTarget::Timeline2dRgb) => "Color · Timeline RGB",
         Some(ColorTarget::Canvas(_)) | None => "Color",
     };
     let hex_str = format!(

@@ -299,6 +299,7 @@ pub fn attach_active_popover(
                 Some(ColorTarget::LightColor) => "OpenColor_Light",
                 Some(ColorTarget::CameraClear) => "OpenColor_Camera",
                 Some(ColorTarget::Canvas(target)) => target.trigger(),
+                Some(ColorTarget::Timeline2dRgb) => "Btn_Tl2dRgb",
                 Some(ColorTarget::SunColor) => "OpenColor_Sun",
                 Some(ColorTarget::SkyColor) => "OpenColor_Sky",
                 Some(ColorTarget::FogColor) => "OpenColor_Fog",
@@ -451,6 +452,7 @@ fn build_component_menu_tree(enabled: bool) -> Vec<MenuEntry> {
             "Animation",
             vec![
                 item("AddComp_Timeline", Some(ic::HISTORY), "Timeline Player", ""),
+                item("AddComp_AnimationPlayer2D", Some(ic::HISTORY), "Animation Player 2D", ""),
                 item("AddComp_Animator", Some(ic::GIT_BRANCH), "Animator Controller", ""),
             ],
         ),

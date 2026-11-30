@@ -29,6 +29,7 @@ mod project_startup;
 mod insp_widgets;
 mod inspector_actions;
 mod inspector_2d;
+mod inspector_anim2d;
 mod inspector_2d_actions;
 mod inspector_components;
 mod inspector_panel;
@@ -53,6 +54,8 @@ mod sprite_slice_editor;
 mod state;
 mod theme_ext;
 mod timeline_curves;
+mod timeline_2d_panel;
+mod timeline_2d_actions;
 mod timeline_panel;
 mod tool_actions;
 mod tool_state;
@@ -97,6 +100,7 @@ pub(crate) fn build_editor_app(headless_audio: bool) -> App {
         .add_plugin(PhysicsPlugin)
         .add_plugin(AudioPlugin { headless: headless_audio })
         .add_plugin(AnimPlugin)
+        .add_plugin(me_scene::animation_2d::AnimationPlugin2D)
         .add_plugin(ScriptPlugin)
         .insert_resource(FrameExecutionMode::EditorLowLatency)
         .insert_resource(game_input::GameInputState::default());
@@ -563,6 +567,9 @@ impl ApplicationHandler for NativeEditorRunner {
                     mesh_inspector::sync_selected_glb_preview(&self.editor_state, &mut comp.scene_renderer);
                     self.editor_state.mesh_registry_snapshot = comp.scene_renderer.all_meshes().to_vec();
 
+                    timeline_2d_actions::sync(&mut self.editor_state, &self.app);
+                    timeline_2d_actions::advance(&mut self.editor_state, dt_sec);
+                    timeline_2d_actions::refresh_diagnostics(&mut self.editor_state, &mut self.app);
                     let theme = build_ide_theme();
                     let tree = workspace::build_editor_ui_tree(&theme, &mut self.app, &self.editor_state, cfg.width as f32, cfg.height as f32);
                     let paint = comp.collect_ui_paint(&tree);
@@ -570,8 +577,7 @@ impl ApplicationHandler for NativeEditorRunner {
                         self.editor_state.release_game_input();
                         self.editor_state.flush_game_pointer(&mut self.app);
                     }
-                    let (mut s0, s1, mut s2) = collect_active_views(&mut self.app, &self.editor_state, &paint);
-                    comp.prepare_canvas(&mut self.app, &mut self.editor_state, &paint, &mut s0, &mut s2);
+                    let (s0, s1, s2) = comp.prepare_views(&mut self.app, &mut self.editor_state, &paint);
                     let ov = overlay_cfg(&self.app, &self.editor_state);
 
                     if let Some(frame) = frame_opt {
@@ -638,7 +644,7 @@ fn main() {
     }
     me_base::init_telemetry(true);
     let args: Vec<_> = args_os.iter().map(|arg| arg.to_string_lossy().into_owned()).collect();
-    if headless_canvas::run_if_requested(&args) { return; }
+    if headless_canvas::anim2d::run_if_requested(&args) || headless_canvas::run_if_requested(&args) { return; }
     if args.iter().any(|a| a == "--verify-urp-materials") {
         if let Err(error) = headless_urp::verify(&args) {
             eprintln!("{error}");

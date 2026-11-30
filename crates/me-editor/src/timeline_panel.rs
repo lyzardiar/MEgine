@@ -19,6 +19,7 @@ const BAR_H: f32 = 30.0;
 pub(crate) const TRACK_HDR_W: f32 = 212.0;
 
 pub fn build_timeline_body(tree: &mut UiTree, app: &App, state: &EditorState, w: f32, h: f32) -> UiNodeId {
+    if crate::timeline_2d_actions::uses_panel(state, app) { return crate::timeline_2d_panel::build(tree, app, state, w, h); }
     let root = tree.spawn(
         "TimelineBody",
         WidgetKind::Panel,
@@ -60,6 +61,9 @@ pub fn build_timeline_body(tree: &mut UiTree, app: &App, state: &EditorState, w:
     let bar = kit::row(tree, "TimelineBar", BAR_H, 4.0, [8.0, 8.0]);
     if rec_on {
         tree.set_style(bar, UiStyle { fill_color: [0.24, 0.06, 0.08, 1.0], ..tree.get(bar).unwrap().style });
+    }
+    if app.world.get::<me_scene::animation_2d::AnimationPlayer2D>(e).is_some() {
+        crate::inspector_anim2d::button(tree, state, bar, "Btn_Tl2dMode", "2D Clip", pk::INFO);
     }
     let rec_btn = kit::text_btn(
         tree,
