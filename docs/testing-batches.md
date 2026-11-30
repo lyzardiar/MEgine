@@ -2825,3 +2825,9 @@ python scripts/verify-tilemap.py --binary-dir target/debug --candidate 3975d9a
 二进制 SHA-256 前缀为 Editor `debeadb79ff1`、Player `ed632d0a5fbf`、CLI `8f860a542226`。定向测试使用 `cargo test --locked --offline -q -p <crate> <filter> -- --test-threads=1`，按上表范围筛选。同批次临时日志、PNG 和构建产物生成于 `tmp/docs-artifacts/task_fe8546fa/`，交付时已清理。
 
 v2 批次 8 累计 3/3，自动化合并验证完成。Windows 系统中文 IME-01～IME-05 留待桌面验收，分别核对候选窗 DPI、内联组合取消、实际中文超限截断、候选窗打开时跨面板点击、黑边与多行跟随。原生 Inspector／Scene 视觉、物理鼠标和跨窗焦点另验。 [Windows 桌面验收步骤](designs/canvas-mask-scroll-input-ue.md#64-windows-桌面会话真机输入法必检清单-ime-01--ime-05)
+
+### 2D 遮挡轮廓与硬阴影几何（`subtask_786beabf`）
+
+变更路径为 `crates/me-base/src/{lib.rs,shadow_2d.rs}`。按光照规格 §2.3、§3.1 与 UE 规格 §3.2、§4.1 接续几何基线 `e17c1de`。定向执行 `cargo test -q --locked -p me-base --lib shadow_2d` 和 `git diff --check`，10 项通过、0 项失败。覆盖相邻与闭合重复点、源边索引、凹轮廓耳切、镜像 CCW、无效变换、圆外剔除、贴边和边界点光、自阴影及凹轮廓受光表面。
+
+状态为 CPU 几何定向验证通过。随父任务 `task_21c2b121` 计入批次，待其按光照规格 §5.3 联验渲染与 Gizmo 的世界轮廓一致性、无效几何的模板跳过和诊断索引，以及自阴影开关与多遮挡体叠加。集成风险集中在消费方对投影变体与原始边索引的解释。 [光照规格](designs/lighting-2d.md) [UE 规格](designs/lighting-2d-ue.md)
