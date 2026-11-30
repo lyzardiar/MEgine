@@ -1,7 +1,7 @@
 use me_asset::{AssetMeta, ImporterKind, SpriteAssetIndex, SpriteKey};
 use me_project::{Project, Role};
 use me_render::particle_2d_assets::particle_sprite_reference;
-use me_scene::{SCENE_SCHEMA_VERSION, SceneAsset, load_scene_bin, save_scene_ron};
+use me_scene::{DropdownOption, SCENE_SCHEMA_VERSION, SceneAsset, SerializedUiDropdown, load_scene_bin, save_scene_ron};
 use me_scene::format::try_restore_scene_snapshot;
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -34,14 +34,20 @@ fn particle_build_archives_startup_and_packages_only_referenced_sprite_sources()
 
     let sprite_path = "assets/Textures/Actual.png";
     let png = project.join(sprite_path);
+    let icon_path = "assets/Textures/Menu.png";
+    let icon = project.join(icon_path);
     let unused = project.join("assets/Textures/Unused.png");
-    for path in [&png, &unused] {
+    for path in [&png, &icon, &unused] {
         image::RgbaImage::from_pixel(16, 8, image::Rgba([255, 0, 0, 255])).save(path).unwrap();
     }
     let mut meta = AssetMeta::for_path(sprite_path, ImporterKind::Sprite);
     meta.sprite.next_slice_id = 5;
     let key = SpriteKey { guid: meta.guid, slice_id: meta.sprite.add_slice("Particle".into(), [0, 0, 8, 8]).unwrap() };
     meta.write(&png).unwrap();
+    let mut icon_meta = AssetMeta::for_path(icon_path, ImporterKind::Sprite);
+    icon_meta.sprite.next_slice_id = 23;
+    let icon_slice = icon_meta.sprite.add_slice("Dropdown".into(), [8, 0, 8, 8]).unwrap();
+    icon_meta.write(&icon).unwrap();
     AssetMeta::for_path("assets/Textures/Unused.png", ImporterKind::Sprite).write(&unused).unwrap();
 
     let scene_path = "assets/Scenes2D/Emit.mscene.ron";
@@ -58,6 +64,14 @@ fn particle_build_archives_startup_and_packages_only_referenced_sprite_sources()
     particle.sprite_guid = Some(key.guid);
     particle.sprite_slice_id = key.slice_id;
     particle.sprite_path = "assets/Textures/Stale.png".into();
+    scene.entities[0].ui_dropdown = Some(SerializedUiDropdown {
+        options: vec![
+            DropdownOption { text: "GUID".into(), sprite_guid: Some(icon_meta.guid), sprite_path: "assets/Textures/Old.png".into(),
+                sprite_slice_id: icon_slice, ..Default::default() },
+            DropdownOption { text: "Path".into(), sprite_path: icon_path.into(), sprite_slice_id: icon_slice, interactable: false, ..Default::default() },
+        ],
+        ..Default::default()
+    });
     save_scene_ron(&scene_file, &scene).unwrap();
     AssetMeta::for_path(scene_path, ImporterKind::Scene).write(&scene_file).unwrap();
     let mut secondary = scene.clone();
@@ -95,6 +109,14 @@ fn particle_build_archives_startup_and_packages_only_referenced_sprite_sources()
     assert_eq!(source.meta.sprite.region(source.dimensions().unwrap(), reference.slice_id).unwrap().rect_px, [0, 0, 8, 8]);
     assert_eq!(fs::read(&source.path).unwrap(), fs::read(&png).unwrap());
     assert_eq!(fs::read(AssetMeta::sidecar_path(&source.path)).unwrap(), fs::read(AssetMeta::sidecar_path(&png)).unwrap());
+    let dropdown = loaded.entities[0].ui_dropdown.as_ref().unwrap();
+    for option in &dropdown.options {
+        let source = sprites.resolve(option.sprite_guid, &option.sprite_path).unwrap();
+        assert_eq!(source.relative, icon_path);
+        assert_eq!(source.meta.sprite.region(source.dimensions().unwrap(), option.sprite_slice_id).unwrap().rect_px, [8, 0, 8, 8]);
+        assert_eq!(fs::read(&source.path).unwrap(), fs::read(&icon).unwrap());
+        assert_eq!(fs::read(AssetMeta::sidecar_path(&source.path)).unwrap(), fs::read(AssetMeta::sidecar_path(&icon)).unwrap());
+    }
     assert!(!package.join("assets/Textures/Unused.png").exists());
     assert_eq!(fs::read(AssetMeta::sidecar_path(&package.join(scene_path))).unwrap(), original_meta);
     assert_eq!(fs::read(package.join(scene_path)).unwrap(), source_ron);

@@ -3,7 +3,7 @@
 use crate::{CanvasEntityBinding, RectTransform, RuntimeCanvasEntityBinding};
 use bevy_ecs::prelude::*;
 use me_base::AssetGuid;
-use me_ui::slider_math::{SliderDirection, SliderValues, normalize_slider};
+use me_ui::slider_math::{SliderDirection, SliderValues, normalize_slider, sanitize_slider_parameters};
 use rkyv::{Archive, Deserialize as RkyvDeserialize, Serialize as RkyvSerialize};
 use serde::{Deserialize, Serialize};
 
@@ -261,10 +261,7 @@ impl<B: Send + Sync + 'static> UiSliderData<B> {
 
     pub fn normalize_values(&mut self) {
         let values = self.effective_values();
-        // Keep finite authored bounds and the explicit auto-step marker.
-        self.min_value = finite_slider_bound(self.min_value, 0.0);
-        self.max_value = finite_slider_bound(self.max_value, 1.0);
-        self.step_size = if self.step_size.is_finite() && self.step_size > 0.0 { self.step_size } else { 0.0 };
+        (self.min_value, self.max_value, self.step_size) = sanitize_slider_parameters(self.min_value, self.max_value, self.step_size);
         self.value = values.effective_value;
     }
     pub(crate) fn map_bindings<T: Send + Sync + 'static>(self, mut map: impl FnMut(B) -> T) -> UiSliderData<T> {
@@ -441,8 +438,4 @@ impl<B: Copy + Send + Sync + 'static> UiDropdownData<B> {
     pub(crate) fn bindings(&self) -> [B; 3] {
         [self.caption_text, self.caption_image, self.target_graphic]
     }
-}
-
-fn finite_slider_bound(value: f32, fallback: f32) -> f32 {
-    if !value.is_finite() { fallback } else if value == 0.0 { 0.0 } else { value }
 }

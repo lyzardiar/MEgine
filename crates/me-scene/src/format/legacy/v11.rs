@@ -135,6 +135,7 @@ impl From<EntityV11> for EntityRecord {
             ui_rect_mask_2d: entity.ui_rect_mask_2d.map(Into::into), ui_scroll_rect: entity.ui_scroll_rect.map(Into::into), ui_input_field: entity.ui_input_field.map(Into::into),
             scripts: entity.scripts.into_iter().map(Into::into).collect(), scripts_next_slot_id: entity.scripts_next_slot_id,
             ui_navigation: None, particle_system_2d: None, light_2d: None, shadow_caster_2d: None,
+            ui_slider: None, ui_toggle: None, ui_toggle_group: None, ui_dropdown: None,
         }
     }
 }

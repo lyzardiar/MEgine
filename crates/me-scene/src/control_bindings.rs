@@ -1,4 +1,4 @@
-use crate::{RectTransform, RuntimeCanvasEntityBinding, ScrollRect, UiButton, UiCanvas, UiInputField, UiNavigation, UiText};
+use crate::{RectTransform, RuntimeCanvasEntityBinding, ScrollRect, UiButton, UiCanvas, UiDropdown, UiImage, UiInputField, UiNavigation, UiSlider, UiText, UiToggle, UiToggleGroup};
 use bevy_ecs::prelude::*;
 use me_ecs::ParentEntity;
 
@@ -13,6 +13,15 @@ pub enum CanvasBindingSlot {
     SelectOnDown,
     SelectOnLeft,
     SelectOnRight,
+    SliderFill,
+    SliderHandle,
+    SliderTargetGraphic,
+    ToggleGroup,
+    ToggleGraphic,
+    ToggleTargetGraphic,
+    DropdownCaptionText,
+    DropdownCaptionImage,
+    DropdownTargetGraphic,
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -24,8 +33,12 @@ pub enum CanvasBindingError {
 }
 
 impl CanvasBindingSlot {
-    pub(crate) const ALL: [Self; 9] = [Self::ScrollViewport, Self::ScrollContent, Self::InputText, Self::InputPlaceholder,
-        Self::FirstSelected, Self::SelectOnUp, Self::SelectOnDown, Self::SelectOnLeft, Self::SelectOnRight];
+    pub(crate) const ALL: [Self; 18] = [Self::ScrollViewport, Self::ScrollContent, Self::InputText, Self::InputPlaceholder,
+        Self::FirstSelected, Self::SelectOnUp, Self::SelectOnDown, Self::SelectOnLeft, Self::SelectOnRight,
+        Self::SliderFill, Self::SliderHandle, Self::SliderTargetGraphic,
+        Self::ToggleGroup, Self::ToggleGraphic, Self::ToggleTargetGraphic,
+        Self::DropdownCaptionText, Self::DropdownCaptionImage, Self::DropdownTargetGraphic,
+    ];
 
     pub fn binding(self, world: &World, owner: Entity) -> Option<RuntimeCanvasEntityBinding> {
         match self {
@@ -38,6 +51,15 @@ impl CanvasBindingSlot {
             Self::SelectOnDown => Some(world.get::<UiNavigation>(owner)?.select_on_down),
             Self::SelectOnLeft => Some(world.get::<UiNavigation>(owner)?.select_on_left),
             Self::SelectOnRight => Some(world.get::<UiNavigation>(owner)?.select_on_right),
+            Self::SliderFill => Some(world.get::<UiSlider>(owner)?.fill_rect),
+            Self::SliderHandle => Some(world.get::<UiSlider>(owner)?.handle_rect),
+            Self::SliderTargetGraphic => Some(world.get::<UiSlider>(owner)?.target_graphic),
+            Self::ToggleGroup => Some(world.get::<UiToggle>(owner)?.group),
+            Self::ToggleGraphic => Some(world.get::<UiToggle>(owner)?.graphic),
+            Self::ToggleTargetGraphic => Some(world.get::<UiToggle>(owner)?.target_graphic),
+            Self::DropdownCaptionText => Some(world.get::<UiDropdown>(owner)?.caption_text),
+            Self::DropdownCaptionImage => Some(world.get::<UiDropdown>(owner)?.caption_image),
+            Self::DropdownTargetGraphic => Some(world.get::<UiDropdown>(owner)?.target_graphic),
         }
     }
 
@@ -60,7 +82,9 @@ impl CanvasBindingSlot {
         let canvas = canvas_root(world, owner).ok_or(CanvasBindingError::InvalidTarget)?;
         let target_canvas = canvas_root(world, target);
         let same_canvas = target_canvas == Some(canvas);
-        let selectable = || world.get::<UiButton>(target).is_some() || world.get::<UiInputField>(target).is_some();
+        let selectable = || world.get::<UiButton>(target).is_some() || world.get::<UiInputField>(target).is_some()
+            || world.get::<UiSlider>(target).is_some() || world.get::<UiToggle>(target).is_some() || world.get::<UiDropdown>(target).is_some();
+        let descendant = || same_canvas && target != owner && in_subtree(world, target, owner);
         let valid = match self {
             Self::ScrollViewport if same_canvas => {
                 let content = world.get::<ScrollRect>(owner).and_then(|scroll| scroll.content.target());
@@ -74,6 +98,11 @@ impl CanvasBindingSlot {
             Self::InputText | Self::InputPlaceholder => same_canvas && world.get::<UiText>(target).is_some() && in_subtree(world, target, owner),
             Self::FirstSelected => target != owner && same_canvas && selectable(),
             Self::SelectOnUp | Self::SelectOnDown | Self::SelectOnLeft | Self::SelectOnRight => target != owner && target_canvas.is_some() && selectable(),
+            Self::SliderFill | Self::SliderHandle | Self::ToggleGraphic => descendant() && world.get::<RectTransform>(target).is_some(),
+            Self::SliderTargetGraphic | Self::ToggleTargetGraphic | Self::DropdownCaptionImage => descendant() && world.get::<UiImage>(target).is_some(),
+            Self::DropdownCaptionText => descendant() && world.get::<UiText>(target).is_some(),
+            Self::DropdownTargetGraphic => (descendant() || target == owner) && world.get::<UiImage>(target).is_some(),
+            Self::ToggleGroup => same_canvas && world.get::<UiToggleGroup>(target).is_some(),
             _ => false,
         };
         if valid { Ok(()) } else { Err(CanvasBindingError::InvalidTarget) }
@@ -94,7 +123,16 @@ impl CanvasBindingSlot {
             Self::FirstSelected => {
                 if let Some(mut canvas) = world.get_mut::<UiCanvas>(owner) { canvas.first_selected = binding; }
             }
-            _ => {
+            Self::DropdownCaptionText => { if let Some(mut component) = world.get_mut::<UiDropdown>(owner) { component.caption_text = binding; } }
+            Self::DropdownCaptionImage => { if let Some(mut component) = world.get_mut::<UiDropdown>(owner) { component.caption_image = binding; } }
+            Self::DropdownTargetGraphic => { if let Some(mut component) = world.get_mut::<UiDropdown>(owner) { component.target_graphic = binding; } }
+            Self::ToggleGroup => { if let Some(mut component) = world.get_mut::<UiToggle>(owner) { component.group = binding; } }
+            Self::ToggleGraphic => { if let Some(mut component) = world.get_mut::<UiToggle>(owner) { component.graphic = binding; } }
+            Self::ToggleTargetGraphic => { if let Some(mut component) = world.get_mut::<UiToggle>(owner) { component.target_graphic = binding; } }
+            Self::SliderFill => { if let Some(mut component) = world.get_mut::<UiSlider>(owner) { component.fill_rect = binding; } }
+            Self::SliderHandle => { if let Some(mut component) = world.get_mut::<UiSlider>(owner) { component.handle_rect = binding; } }
+            Self::SliderTargetGraphic => { if let Some(mut component) = world.get_mut::<UiSlider>(owner) { component.target_graphic = binding; } }
+            Self::SelectOnUp | Self::SelectOnDown | Self::SelectOnLeft | Self::SelectOnRight => {
                 if let Some(mut navigation) = world.get_mut::<UiNavigation>(owner) { *self.navigation_binding(&mut navigation) = binding; }
             }
         }
@@ -124,7 +162,13 @@ impl CanvasBindingSlot {
             }
             Self::FirstSelected => world.query::<(Entity, &UiCanvas)>().iter(world)
                 .filter_map(|(owner, canvas)| matching(owner, canvas.first_selected, target)).collect(),
-            _ => world.query_filtered::<Entity, With<UiNavigation>>().iter(world)
+            Self::DropdownCaptionText | Self::DropdownCaptionImage | Self::DropdownTargetGraphic => world.query_filtered::<Entity, With<UiDropdown>>().iter(world)
+                .filter_map(|owner| matching(owner, self.binding(world, owner)?, target)).collect(),
+            Self::ToggleGroup | Self::ToggleGraphic | Self::ToggleTargetGraphic => world.query_filtered::<Entity, With<UiToggle>>().iter(world)
+                .filter_map(|owner| matching(owner, self.binding(world, owner)?, target)).collect(),
+            Self::SliderFill | Self::SliderHandle | Self::SliderTargetGraphic => world.query_filtered::<Entity, With<UiSlider>>().iter(world)
+                .filter_map(|owner| matching(owner, self.binding(world, owner)?, target)).collect(),
+            Self::SelectOnUp | Self::SelectOnDown | Self::SelectOnLeft | Self::SelectOnRight => world.query_filtered::<Entity, With<UiNavigation>>().iter(world)
                 .filter_map(|owner| matching(owner, self.binding(world, owner)?, target)).collect(),
         }
     }

@@ -4,7 +4,7 @@ use super::{CommittedTransaction, InverseOp, SceneOp, TransactionLog, TxError, r
 use super::removed_entity::rebind_control_binding;
 use std::collections::HashMap;
 use crate::{AnimationPlayer2D, CanvasBindingError, CanvasBindingSlot, CanvasScaler, RectMask2D, RectTransform, RuntimeCanvasEntityBinding,
-    SceneLayer, SceneName, ScrollRect, SiblingIndex, UiButton, UiCanvas, UiImage, UiInputField, UiLayoutElement, UiLayoutGroup, UiNavigation, UiText};
+    SceneLayer, SceneName, ScrollRect, SiblingIndex, UiButton, UiCanvas, UiDropdown, UiImage, UiInputField, UiLayoutElement, UiLayoutGroup, UiNavigation, UiSlider, UiText, UiToggle, UiToggleGroup};
 use bevy_ecs::prelude::*;
 use me_ecs::{LocalTransform, ParentEntity, WorldTransform};
 use me_physics::{Collider2D, PhysicsSettings2D, RigidBody2D, TilemapCollider2D, set_physics_settings_2d};
@@ -34,6 +34,10 @@ pub enum CanvasComponentEdit {
     RectMask2D(Option<RectMask2D>),
     ScrollRect(Option<ScrollRect>),
     InputField(Option<UiInputField>),
+    Slider(Option<UiSlider>),
+    Toggle(Option<UiToggle>),
+    ToggleGroup(Option<UiToggleGroup>),
+    Dropdown(Option<UiDropdown>),
     Navigation(Option<UiNavigation>),
 }
 
@@ -71,15 +75,24 @@ impl CanvasComponentEdit {
             Self::RectMask2D(value) => Self::RectMask2D(swap(&mut entity, value)),
             Self::ScrollRect(value) => Self::ScrollRect(swap(&mut entity, value)),
             Self::InputField(value) => Self::InputField(swap(&mut entity, value)),
+            Self::Slider(value) => Self::Slider(swap(&mut entity, value)),
+            Self::Toggle(value) => Self::Toggle(swap(&mut entity, value)),
+            Self::ToggleGroup(value) => Self::ToggleGroup(swap(&mut entity, value)),
+            Self::Dropdown(value) => Self::Dropdown(swap(&mut entity, value)),
             Self::Navigation(value) => Self::Navigation(swap(&mut entity, value)),
         }
     }
 
     fn attaches_control(&self) -> bool {
-        matches!(self, Self::RectMask2D(Some(_)) | Self::ScrollRect(Some(_)) | Self::InputField(Some(_)) | Self::Navigation(Some(_)))
+        matches!(self, Self::RectMask2D(Some(_)) | Self::ScrollRect(Some(_)) | Self::InputField(Some(_)) | Self::Navigation(Some(_))
+            | Self::Slider(Some(_)) | Self::Toggle(Some(_)) | Self::Dropdown(Some(_)))
     }
 
     fn rebind(&mut self, entities: &HashMap<u64, Entity>) {
+        let rebind = |mut binding| {
+            rebind_control_binding(entities, &mut binding);
+            binding
+        };
         match self {
             Self::AnimationPlayer2D(Some(player)) => player.rebind_scene_entities(entities),
             Self::Canvas(Some(canvas)) => {
@@ -94,12 +107,10 @@ impl CanvasComponentEdit {
                 rebind_control_binding(entities, &mut input.text_entity);
                 rebind_control_binding(entities, &mut input.placeholder_entity);
             }
-            Self::Navigation(Some(navigation)) => {
-                *navigation = navigation.map_bindings(|mut binding| {
-                    rebind_control_binding(entities, &mut binding);
-                    binding
-                });
-            }
+            Self::Navigation(Some(navigation)) => *navigation = navigation.map_bindings(rebind),
+            Self::Slider(slider) => *slider = slider.take().map(|slider| slider.map_bindings(rebind)),
+            Self::Toggle(toggle) => *toggle = toggle.take().map(|toggle| toggle.map_bindings(rebind)),
+            Self::Dropdown(dropdown) => *dropdown = dropdown.take().map(|dropdown| dropdown.map_bindings(rebind)),
             _ => {}
         }
     }
@@ -182,15 +193,23 @@ pub(super) fn validate_canvas_spawn(world: &World, records: &[CanvasSpawn]) -> R
 
 impl CanvasSpawn {
     pub(crate) fn spawn(&self, world: &mut World, earlier: &[Entity]) -> Entity {
-        let entity = world.spawn((SceneName(self.name.clone()), self.local, WorldTransform::IDENTITY, SceneLayer(self.layer), SiblingIndex(self.sibling_index))).id();
+        let entity = self.allocate(world);
+        self.populate(world, entity, earlier);
+        entity
+    }
+
+    pub(super) fn allocate(&self, world: &mut World) -> Entity {
+        world.spawn((SceneName(self.name.clone()), self.local, WorldTransform::IDENTITY, SceneLayer(self.layer), SiblingIndex(self.sibling_index))).id()
+    }
+
+    pub(super) fn populate(&self, world: &mut World, entity: Entity, created: &[Entity]) {
         if let Some(parent) = self.parent {
-            let parent = match parent { CanvasSpawnParent::Existing(entity) => entity, CanvasSpawnParent::Earlier(index) => earlier[index] };
+            let parent = match parent { CanvasSpawnParent::Existing(entity) => entity, CanvasSpawnParent::Earlier(index) => created[index] };
             world.entity_mut(entity).insert(ParentEntity(parent));
         }
         for component in &self.components {
             component.exchange(world.entity_mut(entity));
         }
-        entity
     }
 }
 

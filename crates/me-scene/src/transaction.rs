@@ -550,9 +550,9 @@ fn apply_single_op(
         }
         SceneOp::SpawnCanvas(records) => {
             validate_canvas_spawn(world, records)?;
-            let mut created = Vec::with_capacity(records.len());
-            for record in records {
-                created.push(record.spawn(world, &created));
+            let created: Vec<_> = records.iter().map(|record| record.allocate(world)).collect();
+            for (record, &entity) in records.iter().zip(&created) {
+                record.populate(world, entity, &created);
             }
             spawned.extend(&created);
             Ok(InverseOp::DespawnCanvas(created))

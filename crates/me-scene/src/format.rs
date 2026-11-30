@@ -3,12 +3,12 @@
 use crate::animation_2d::AnimationRuntime2D;
 use crate::{AnimationPlayer2D, AnimationTarget2D, SerializedAnimationPlayer2D};
 use crate::canvas::{CanvasScaler, RectTransform, UiButton, UiCanvas, UiImage, UiText};
-use crate::{RectMask2D, RuntimeCanvasEntityBinding, ScrollRect, UiInputField, UiNavigation};
+use crate::{RectMask2D, RuntimeCanvasEntityBinding, ScrollRect, UiDropdown, UiInputField, UiNavigation, UiSlider, UiToggle};
 use crate::record_keys::{SceneRecordId, assign_document_ids, record_id};
 pub use crate::canvas::SerializedUiCanvas;
 use crate::{UiLayoutElement, UiLayoutGroup};
 pub use crate::canvas_controls::{SerializedScrollRect, SerializedUiInputField};
-pub use crate::SerializedUiNavigation;
+pub use crate::{SerializedUiDropdown, SerializedUiNavigation, SerializedUiSlider, SerializedUiToggle, UiToggleGroup};
 use bevy_ecs::prelude::*;
 use bevy_ecs::query::QueryData;
 use me_base::{Quat, Vec3};
@@ -35,6 +35,8 @@ pub use binary::{load_scene_bin, save_scene_bin};
 use binary::SCENE_BIN_MAGIC;
 #[cfg(test)]
 mod control_tests;
+#[cfg(test)]
+mod standard_control_tests;
 mod scripts;
 mod lighting_2d;
 #[cfg(test)]
@@ -65,7 +67,7 @@ pub type SerializedUiText = UiText;
 pub type SerializedUiButton = UiButton;
 pub type SerializedRectMask2D = RectMask2D;
 
-pub const SCENE_SCHEMA_VERSION: u32 = 14;
+pub const SCENE_SCHEMA_VERSION: u32 = 15;
 
 #[derive(Component, Clone, Debug, Default, Eq, PartialEq, Serialize, Deserialize)]
 pub struct SceneName(pub String);
@@ -228,6 +230,14 @@ pub struct EntityRecord {
     pub shadow_caster_2d: Option<SerializedShadowCaster2D>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub particle_system_2d: Option<SerializedParticleSystem2D>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub ui_slider: Option<SerializedUiSlider>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub ui_toggle: Option<SerializedUiToggle>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub ui_toggle_group: Option<UiToggleGroup>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub ui_dropdown: Option<SerializedUiDropdown>,
 }
 
 #[derive(
@@ -401,6 +411,10 @@ fn snapshot_record(world: &World, row: <SceneRecordData as QueryData>::Item<'_, 
         light_2d: world.get::<SerializedLight2D>(e).cloned(),
         shadow_caster_2d: world.get::<SerializedShadowCaster2D>(e).cloned(),
         particle_system_2d: world.get::<SerializedParticleSystem2D>(e).cloned(),
+        ui_slider: world.get::<UiSlider>(e).cloned().map(|slider| slider.map_bindings(control_binding)),
+        ui_toggle: world.get::<UiToggle>(e).cloned().map(|toggle| toggle.map_bindings(control_binding)),
+        ui_toggle_group: world.get::<UiToggleGroup>(e).copied(),
+        ui_dropdown: world.get::<UiDropdown>(e).cloned().map(|dropdown| dropdown.map_bindings(control_binding)),
     };
     if let Some(scripts) = world.get::<ScriptComponents>(e) { record.capture_scripts(scripts, target_id); }
     if let Some(runtime) = world.get_resource::<AnimationRuntime2D>() { runtime.capture_authored_channels(e, &mut record); }
@@ -603,6 +617,7 @@ pub(crate) fn spawn_record(world: &mut World, rec: &EntityRecord, sibling_index:
     if let Some(light) = &rec.light_2d { cmd.insert(light.clone()); }
     if let Some(caster) = &rec.shadow_caster_2d { cmd.insert(caster.clone()); }
     if let Some(particle) = &rec.particle_system_2d { cmd.insert(particle.clone()); }
+    if let Some(group) = rec.ui_toggle_group { cmd.insert(group); }
     if let Some(ordinal) = ordinal { cmd.insert(SiblingOrdinal(ordinal)); }
     if let Some(rect) = rec.rect_transform { cmd.insert(rect.normalized()); }
     if let Some(canvas) = rec.ui_canvas { cmd.insert(canvas.into_components()); }
@@ -667,6 +682,7 @@ fn upgrade_scene(mut scene: SceneAsset) -> Result<SceneAsset, SceneFormatError> 
     }
     tilemap::validate_records(&scene.entities)?;
     scene.normalize_script_records();
+    canvas_bindings::normalize_standard_controls(&mut scene.entities);
     scene.entities.iter_mut().for_each(lighting_2d::normalize_layer_masks);
     Ok(scene)
 }
@@ -675,7 +691,8 @@ fn scene_for_save(scene: &SceneAsset) -> Result<Cow<'_, SceneAsset>, SceneFormat
     if let Some(err) = scene.entities.iter().find_map(particle_record_error) { return Err(err); }
     let normalize = scene.entities.iter().any(|record| record.rect_transform.is_some_and(RectTransform::rotation_needs_normalization));
     if scene.schema_version == SCENE_SCHEMA_VERSION && !normalize
-        && scene.entities.iter().all(|record| record.animation_player_2d.is_none() && !record.has_scripts() && !lighting_2d::needs_mask_normalization(record))
+        && scene.entities.iter().all(|record| record.animation_player_2d.is_none() && !record.has_scripts() && !lighting_2d::needs_mask_normalization(record)
+            && !canvas_bindings::has_standard_control_bindings(record))
     {
         tilemap::validate_records(&scene.entities)?;
         if scene.entities.iter().all(|record| record.tilemap.as_ref().is_none_or(SerializedTilemap::is_canonical)) {
