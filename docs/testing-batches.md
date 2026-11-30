@@ -3814,3 +3814,9 @@ git diff --cached --check
 执行时 `--baseline-player` 指向已核对指纹的 `c34ca78` Release Player 副本。复跑旧版对照时可提供同一候选的旧版二进制。验收命令、退出码、程序指纹、逐步状态和像素摘要见 `tmp/docs-artifacts/task_79893066-receipt.json`。五个交付 worktree 和临时项目、抓帧、旧版二进制副本已回收。
 
 待批次验证包括 Windows 原生中文 IME 候选窗同帧收起、鼠标拖出主窗口松手、实体手柄及桌面视觉走查。当前分支已核对 `RectMask2D` 和 `UiImage.clip_children` 裁剪路径。纹理 Alpha `UiMask` 与 `Stencil8` 的联动待 [图像遮罩规格](designs/canvas-image-mask.md) 对应实现合入后验证。
+
+## WAV／Ogg 流式音频验收夹具（`subtask_8aa93b2e`）
+
+- 变更路径为 `assets/audio-streaming-mvp/`、`crates/me-editor/src/headless_audio_ue.rs`、`scripts/generate_audio_streaming.py`、`scripts/generate-audio-streaming-pcm.rs` 和 `scripts/verify-audio-streaming.py`。随音频流式实现进入同一验证批次。
+- 快速检查包括 Python 语法、两类音频结构与采样真值、资产与侧车配对。集成候选设 `MENGINE_BUILD_ID` 为提交全 SHA，运行 `python scripts/verify-audio-streaming.py --candidate <SHA> --bin-dir <固定候选二进制目录>`。报告落在 `tmp/docs-artifacts/testing-batches/audio-streaming/`。
+- 待批次验证包括 AUD-01～12 的 Editor 动作、Kira PCM、读量与内存、暂停及定步、生命周期、同栈解锁与损坏处理、持久化和发布包。集成依赖宿主注册 Editor CLI、实际采样探针与 Player 遥测。默认历史二进制覆盖 v8，全矩阵需各版真实归档。物理声卡实听／热拔插、跨边界鼠标与外部热替换、高 DPI 走查按 DESK-AUD-01～04 待测。
