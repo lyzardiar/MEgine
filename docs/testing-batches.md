@@ -3068,6 +3068,44 @@ $repro = [Guid]::NewGuid().ToString('N')
 
 独立 QA 复验使用上述固定候选。Player、双端逐像素比较及完整归档沿用首轮候选实测记录。本轮待测范围包括原生物理外设、系统中文 IME／多 DPI、真实切窗、脚本编辑器跳转、桌面视觉和其他 GPU，继续列入批次原生队列。
 
+### 批次 9 · Editor 修复独立复验与结算（`task_5b20b58a`，`task_f31b6e33`）
+
+**批次 9 后台验收通过，正式计数 3/3，原生验收待执行。** 首轮固定候选 `d888b6244b7a0cffe317ec3dd47013f7b60f0dfe` 的脚本 Game 点击与 Scene／Game 光照隔离分别复现退出 `101` 和 `1`。在 `121270fc0305dfa8bb0f1ca062218be0a8ee2256` 上合入脚本修复 `e4ffc1a` 和光照修复 `5f0bf99`，冻结候选 `5f0bf9932e497beabb50dd2441634f8f3a548944`。两处失败及首轮中断的脚本断言经独立 QA 复验通过，后台阻断清零。首轮失败和主程序定向回归分别见台账提交 `a58c70b` 和 `598cc44`。
+
+QA 以 `git archive` 提取固定候选并隔离构建，独立 Editor SHA-256 为 `93e31ae2ee53548b3b06316b1903166730120cd29397ce9a9f12bc2713b288b6`，验前验后指纹一致。`--engine-info` 返回完整候选 SHA、Editor、Windows／x86_64。执行使用 `CREATE_NO_WINDOW`，Editor 验收带 `--nographics`，GPU 用例在 AMD Radeon RX 6800 XT／Vulkan 上串行运行。
+
+| 独立复验项 | 退出码 | 实测结论 |
+| --- | --- | --- |
+| 隔离构建、`--engine-info` | 各 `0` | 构建及固定候选身份核对通过。 |
+| `--verify-script-lifecycle` | `0` | 暂停恢复后组件按钮 `C1` 与旧按钮 `Legacy:1` 各回调一次。看门狗仅超时一次（52.2 ms），健康槽仍到达 F5。两次 Stop 均恢复快照及选择，第二次 Play 到 F30。旧 `MSCENE08` 与 RON 一致，旧 Canvas 点击将计数与层序从 1 推进至 10。作者值保存重开、F2 异常隔离和写入回滚通过。 |
+| `--verify-lighting-2d` | `0` | 完整光照 16 通过、0 失败，隔离断言 22/22。保留前序 1024×768 Pixel Perfect 用例，首张 Scene 帧前以 Game 渲染建立 320×180 参考尺寸。QA 逐像素复算 Scene 关灯变化 9,363 个 RGBA 像素，重新开启后差异为 0。Editor 两次 Game RGBA 全帧比较均为 0 差异。三帧快照 BLAKE3 一致，场景脏标记均为 false，Undo／Redo 深度始终为 0／0。 |
+| `--verify-canvas-focus` | `0` | LegacyWake 4 步及 5 项附加真值，Main 47 步及 46 项附加真值，全数通过。双夹具保存重开、Play／Stop 通过，实际写出 `MSCENE16`。 |
+| `--verify-canvas-controls`、`--verify-canvas-render-modes` | 各 `0` | 旧控件 9 项、Canvas 模式 M1–M15 全数通过，包含 M9 的视口、DPI 与捕获取消。 |
+| `--verify-particles-2d` | `0` | 8 通过、0 失败，覆盖保存重开、Scene 预览、Game 生命周期、与 Tilemap／Sprite 保序绘制及透明目标。属于共享路径回归，粒子集成计入批次 10。 |
+| `me-scene` 的 `format` 筛选 | `0` | 67 通过、0 失败、0 忽略，37 项在筛选范围外。v11 脚本、v12 光照、v13 焦点、v14 粒子及 v15 Fitter 旧归档读取、迁移保存为 `MSCENE16` 并重开通过。 |
+
+以下命令在 QA 证据目录的 `candidate/` 执行。`MENGINE_BUILD_ID` 为完整候选 SHA，`CARGO_TARGET_DIR` 指向证据目录的 `target/`，`CARGO_PROFILE_DEV_DEBUG` 和 `CARGO_PROFILE_TEST_DEBUG` 均为 `0`。
+
+```powershell
+$editor = '../target/debug/me-editor.exe'
+$art = 'tmp/docs-artifacts'
+cargo build --locked --offline -p me-editor --message-format=short
+& $editor --engine-info
+& $editor --nographics --verify-script-lifecycle "$art/qa-batch9-script"
+& $editor --nographics --verify-lighting-2d "$art/testing-batches/lighting-2d/qa-batch9"
+& $editor --nographics --verify-canvas-focus "$art/qa-batch9-focus"
+& $editor --nographics --verify-canvas-controls "$art/qa-batch9-legacy-controls"
+& $editor --nographics --verify-canvas-render-modes "$art/qa-batch9-render-modes"
+& $editor --nographics --verify-particles-2d "$art/qa-batch9-particles"
+cargo test --locked --offline -p me-scene --lib format -- --test-threads=1
+```
+
+本地证据目录为 `tmp/docs-artifacts/task_5b20b58a-20261130-163538/`。`acceptance.md` 为正式 QA 回执，`build-result.json`、`binary.json`、`steps.jsonl` 记录构建、身份、绝对命令及退出码，`provenance.txt` 记录候选差异与历史回执。实测见 `script.log`、`focus.log`、`legacy-controls.log`、`render-modes.log`、`particles.log`、`archive.log` 和 `independent-checks.json`。完整光照与隔离报告位于证据目录的 `candidate/tmp/docs-artifacts/testing-batches/lighting-2d/qa-batch9/summary.json` 与同目录 `preview-isolation.json`。
+
+Player 脚本回调、光照像素及双端焦点比较沿用 `d888b62` 的实测回执 `tmp/docs-artifacts/task_8bd2b282-20261130-143958/acceptance.md`，两候选的三项夹具和原验证脚本路径限定差异为空。粒子双端像素和 Windows 打包沿用 `f3926be` 的历史对照 `tmp/docs-artifacts/task_c34c3c62-receipt.json`。候选间共享输入、Player 宿主或归档已有变更，本轮实测范围为 Editor 和归档，Player、跨端逐像素及打包未复跑，历史结果按原候选归属记录。
+
+原生待测保留物理键鼠与 Scene 拖拽、实机手柄及漂移与断连、Windows 中文 TSF／IMM32 与多 DPI 候选窗、真实切窗及 Game 焦点交接、外部脚本编辑器跳转、桌面视觉走查和其他 GPU／后端。
+
 ## v2 批次 10 · 粒子场景持久化与双端保序渲染（`task_c34c3c62`）
 
 固定候选 `f3926be88f7d7873ee95ac8537283ca3b4dd1511`，集成基线 `ac3d1cd` 已含 CPU 内核 `f19c0db` 与台账 `10997f0`。合入来源为 `08e62cb`／`708710f`／`1d4d861`。CPU 内核、Inspector、预览与双端集成合计为批次 10 的一项功能，下一批沿用下列定向验收及独立回执。
