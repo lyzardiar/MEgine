@@ -3705,7 +3705,59 @@ cargo clippy --locked --offline -p me-project --all-targets --no-deps --message-
 python -X utf8 "$proof/verify.py" run-05
 ```
 
-四条命令均退出 0。项目测试 4 通过、0 失败，包含超过 260 字符的最终回执、拒绝覆盖和暂存清理。逐进程命令、绝对路径、回执、退出码及四程序指纹见 `tmp/docs-artifacts/testing-batches/batch-12/task_f2231b7b/run-05/report.json`，同目录保存各组输出；上一级保存构建、测试和 Clippy 日志。该修复归入原批次，计数保持 **3/3**，待独立 QA 复验与批次结算。原生桌面验证沿原队列跟踪。
+四条命令均退出 0。项目测试 4 通过、0 失败，包含超过 260 字符的最终回执、拒绝覆盖和暂存清理。逐进程命令、绝对路径、回执、退出码及四程序指纹见 `tmp/docs-artifacts/testing-batches/batch-12/task_f2231b7b/run-05/report.json`，同目录保存各组输出；上一级保存构建、测试和 Clippy 日志。该修复归入原批次，计数保持 **3/3**，独立复验结论及原生待测项见下节。
+
+### 批次 12 独立复验与结算（`task_7e23c390`）
+
+**后台验收通过，功能计数 3/3。** 依据 `task_03c99a2b` 独立 QA 回执，固定修复候选为 `213b2a272bf2306822f24e0369c2486c697acbff`，独立构建为 Windows x86_64 Debug，构建标识 `batch12-213b2a2-win64-qa1`。Windows 长路径发布阻塞已关闭，`DESK-HUB-01`～`DESK-HUB-04` 仍待测。证据根目录为 `tmp/docs-artifacts/testing-batches/batch-12/task_03c99a2b/`。[QA 回执](../tmp/docs-artifacts/testing-batches/batch-12/task_03c99a2b/receipt.md) · [结算摘要](../tmp/docs-artifacts/testing-batches/batch-12/task_03c99a2b/settlement.json)
+
+四个候选程序在复验前后的 SHA-256 一致，清单也记录了实际安装路径及文件大小。[二进制清单](../tmp/docs-artifacts/testing-batches/batch-12/task_03c99a2b/binaries.json)
+
+| 程序 | SHA-256 |
+| --- | --- |
+| `me-hub.exe` | `f458fe3d4c20a1b8e23b2c48e27b422fe80288553bf549e8bdc5029de38cb72c` |
+| `me-cli.exe` | `f6991ec72c47a1a47b28bfba8a28990411c581b1b72d45f3dd38cbdcdee01015` |
+| `me-editor.exe` | `e24e89dcf0cf782abe6e503f8acb71aeff538b2877c3c00b923ab56be944ff35` |
+| `me-player.exe` | `ab1c56099fcb40f1cd9bf46b9e7851f25044beb758431208aa756ba8d2d4b6a8` |
+
+以下三条实际执行入口均退出 `0`。构建在证据目录下的 `candidate/` 执行，构建产物位于同级 `cargo-target/debug/`。后两条命令中的 `$proof` 指向上述证据根目录。[构建日志](../tmp/docs-artifacts/testing-batches/batch-12/task_03c99a2b/build.log) · [定向回归完整参数与退出码](../tmp/docs-artifacts/testing-batches/batch-12/task_03c99a2b/commands.json)
+
+```powershell
+cargo build --locked --offline -p me-cli -p me-hub -p me-editor -p me-player --message-format=short
+python -B -X utf8 "$proof/verify-matrix.py"
+python -B -X utf8 "$proof/run-affected.py"
+```
+
+矩阵用候选 CLI 执行 `me-cli.exe new <工程> --template empty` 创建夹具，再逐组执行 `me-hub.exe --state-dir <状态目录> project open <工程> --target <editor 或 player> --engine <候选安装目录> --headless`。缺失组在实际子进程读取时移走场景，运行后恢复。逐组完整参数、磁盘回执、Windows 实际进程退出码和子进程日志均有记录。[八组执行矩阵](../tmp/docs-artifacts/testing-batches/batch-12/task_03c99a2b/matrix.json)
+
+| 状态目录／最终回执／暂存路径 UTF-16 长度 | 角色 | 有效场景，Hub／子进程退出码 | 缺失场景，Hub／子进程退出码 |
+| --- | --- | --- | --- |
+| 108／161／207 | Editor | `Ready`，`0/0` | `SceneLoadFailed`，`5/1` |
+| 108／161／207 | Player | `Ready`，`0/0` | `SceneLoadFailed`，`5/1` |
+| 171／224／270 | Editor | `Ready`，`0/0` | `SceneLoadFailed`，`5/1` |
+| 171／224／270 | Player | `Ready`，`0/0` | `SceneLoadFailed`，`5/1` |
+
+**矩阵 8/8 通过、0 失败。** 四份 `Ready` 和四份预期的 `Failed` 回执齐全，schema 版本、真实 PID、角色、引擎版本、构建标识、工程根目录和相对场景路径共 **56/56** 字段匹配。八组均无 `WriteFailed` 和暂存目录残留。状态目录及最终回执按实际路径计量，暂存路径按实际父路径、固定 32 字符目录 ID 和 `data.ron` 计算。
+
+| 受影响回归 | 实测结果 | 证据 |
+| --- | --- | --- |
+| `hub-template.py` 调用 `verify-native-hub-templates.py` | 10 通过、0 失败，13 份回执。覆盖四模板双端 Ready、两组故障恢复、Pixel 2D 两档首帧及 Empty 保存重开。 | [模板报告](../tmp/docs-artifacts/testing-batches/batch-12/task_03c99a2b/hub-fixture/run-modfozn5/report.json) |
+| `me-hub.exe ui-selfcheck` | 退出 `0`，四卡模板断言、HP-01～06 和 H1～H10 通过，生成 29 张离屏图。 | [Hub 日志](../tmp/docs-artifacts/testing-batches/batch-12/task_03c99a2b/hub-ui.log) |
+| `verify-canvas-platformer-sample.py --skip-benchmark` | Editor 43 通过、0 失败，CLI cook 通过，Player 键鼠和手柄通关，双端关键帧 4/4 一致。 | [横版样例报告](../tmp/docs-artifacts/testing-batches/batch-12/task_03c99a2b/platformer/summary.json) |
+| `me-editor.exe --nographics --verify-script-debugger` 与 Player TypeScript 离屏四帧 | 双端退出 `0`，S1～S9 全部通过，20 轮本地 DAP p95 为 12.790 ms。 | [Editor 日志](../tmp/docs-artifacts/testing-batches/batch-12/task_03c99a2b/editor-script-debugger.log) · [Player 日志](../tmp/docs-artifacts/testing-batches/batch-12/task_03c99a2b/player-typescript.log) |
+| `cargo test --locked --offline -q -p me-project` | 4 通过、0 失败，覆盖超过 260 字符的最终回执、拒绝覆盖和暂存清理。 | [单测日志](../tmp/docs-artifacts/testing-batches/batch-12/task_03c99a2b/project-unit-tests.log) |
+| `python scripts/check-arch.py` | 退出 `0`，检查 23 个 crate，有 14 条软警告。 | [架构日志](../tmp/docs-artifacts/testing-batches/batch-12/task_03c99a2b/architecture.log) |
+
+复用独立 QA 已核对的基线。`ca2d348` 的故障对照、150% DPI 窄窗、系统输入队列建项、文件夹选择器打开与取消及四次原生窗口 Ready 均保留原候选归属。脚本调试的真实 VS Code 断点、跨文件单步、局部变量和 Player TCP 零监听记录归 `c34ca78`，横版样例 1440p 性能记录归 Release 候选 `54ef5c7`。固定修复候选中的共享运行时及发布器受影响主链已按上表复跑。[源码范围与复用指纹](../tmp/docs-artifacts/testing-batches/batch-12/task_03c99a2b/source-and-reuse.json) · [原候选故障对照](../tmp/docs-artifacts/testing-batches/batch-12/task_7231df7a/receipt.md) · [模板原生回执](../tmp/docs-artifacts/testing-batches/native-hub-extra-templates/desktop.json) · [VS Code 回执](../tmp/docs-artifacts/task_fd2cf63a/vscode-receipt.json) · [横版样例历史性能](../tmp/docs-artifacts/testing-batches/canvas-platformer-sample/task_7ec1ce7d/fixed-54ef5c7/summary.json)
+
+本轮原生交互执行 **0/4**。四项继续在有真实键鼠输入的独立 Windows 桌面验证，使用独立状态目录启动 `me-hub.exe --state-dir <状态目录>`。`DESK-DBG-01`～`DESK-DBG-03` 沿原队列跟踪。[桌面恢复步骤与判据](../tmp/docs-artifacts/testing-batches/native-hub-polish/task_16ff1e2d/receipt.md)
+
+| 原生项 | 状态 | 补验条件及判据 |
+| --- | --- | --- |
+| `DESK-HUB-01` 原生文件选择 | 待测 | 准备有有效清单的工程，分别选择目录和 `meproject.ron`，核对路径回填及取消后焦点返回发起控件。 |
+| `DESK-HUB-02` 无边框拖动与缩放 | 待测 | 用真实鼠标拖动标题栏、边和角，核对窗体移动、缩放及 640×480 逻辑客户区下限。 |
+| `DESK-HUB-03` 跨屏动态 DPI | 待测 | 需双屏，分别设置为 100% 和 150% 或 200%，窗口往返跨屏后核对布局、点击命中与滚轮分区。 |
+| `DESK-HUB-04` 系统中文 IME | 待测 | 启用微软拼音，核对候选窗定位、选词仅提交一次、Esc 取消预编辑且保留已提交文本和弹窗。 |
 
 ## v2 批次 13 · 双端 CanvasGroup 合成与输入门控（`task_79893066`）
 
