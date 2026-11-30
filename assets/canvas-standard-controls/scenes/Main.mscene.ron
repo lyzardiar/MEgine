@@ -252,7 +252,7 @@
             stable_id: 100, name: "Header_Mask", tag: "", parent_id: Some(10), sibling_index: 10,
             translation: (0.0, 0.0, 0.0), rotation: (0.0, 0.0, 0.0, 1.0), scale: (1.0, 1.0, 1.0),
             rect_transform: Some((anchor_min: (0.00, 1.00), anchor_max: (0.00, 1.00), pivot: (0.00, 1.00), anchored_position: (600.00, -80.00), size_delta: (260.00, 72.00))),
-            rect_mask_2d: Some(()),
+            ui_rect_mask_2d: Some(()),
         ),
         (
             stable_id: 110, name: "Masked_Dropdown", tag: "", parent_id: Some(100), sibling_index: 0,

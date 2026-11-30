@@ -22,6 +22,8 @@ pub(crate) mod anim2d;
 mod auto_layout;
 #[path = "headless_canvas_controls.rs"]
 mod controls;
+#[path = "headless_canvas_standard_controls.rs"]
+mod standard_controls;
 mod narrow;
 mod focus_nav;
 mod modes;
@@ -34,6 +36,12 @@ const TEXT: &str = "Status_CounterText";
 const CRATE: &str = "Sprite_Crate";
 
 pub(crate) fn run_if_requested(args: &[String]) -> bool {
+    if let Some(index) = args.iter().position(|arg| arg == "--verify-canvas-standard-controls") {
+        assert!(args.iter().any(|arg| arg == "--nographics"), "--verify-canvas-standard-controls requires --nographics");
+        let output = args.get(index + 1).filter(|arg| !arg.starts_with("--")).expect("--verify-canvas-standard-controls requires an output directory");
+        standard_controls::verify(Path::new(output)).unwrap_or_else(|err| panic!("Canvas standard controls: {err}"));
+        return true;
+    }
     if let Some(index) = args.iter().position(|arg| arg == "--verify-canvas-focus") {
         assert!(args.iter().any(|arg| arg == "--nographics"), "--verify-canvas-focus requires --nographics");
         let output = args.get(index + 1).filter(|arg| !arg.starts_with("--")).expect("--verify-canvas-focus requires an output directory");
