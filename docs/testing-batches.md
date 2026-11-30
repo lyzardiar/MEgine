@@ -2568,3 +2568,9 @@ GPU可见集选取Amazonia两个原始sheep节点，2实例／1pose／2绘制对
 - 定向检查 `cargo test --offline --locked -p me-scene -p me-anim` 共 35 项通过，覆盖真实旧归档、保存重开、复制、删除撤销、固定步与预览隔离。`cargo build --offline --locked -p me-editor -p me-player` 通过。
 - 在 RX 6800 XT/Vulkan 以父任务固定夹具执行共享运行时探针。Loop、Once、Animator、MissingTarget 和 Supplemental 的像素与命中通过。图集 Padding 2→8 后实际页内区域变化且作者文件字节一致，缺页回退源图，缺 ID 7 在首帧前预检失败。旧 Editor Canvas 后台验证通过，旧 Player 两种分辨率的点击像素均从 `#06B6D4` 切换为 `#F59E0B`。证据见 `tmp/docs-artifacts/subtask_dec95f01/`。
 - 父任务合批验证正式 Editor／Player 动画入口、动画 Play／Stop 六要素、图集热换及 AN-01 至 AN-12，命令见 [动画技术规格](designs/sprite-canvas-animation.md)。风险集中在宿主首帧调度、预览世界隔离、纹理集合登记及并行归档合并。本子任务随父功能计数。
+
+## Sprite／Canvas 2D 动画 Player 宿主（subtask_29703dd9）
+
+- 变更覆盖 `crates/me-player/src/{args,canvas,main,presentation,animation_capture}.rs` 和 `crates/me-render/src/sprite_assets.rs`。Player 在启动时统一预检静态及未来帧引用，独立窗口使用真实帧间隔与引擎子步上限，后台 `--frames N` 以固定步推进并记录实际采样。保留默认一步和现有逐事件追加步数。
+- 本次宿主专项验证在 RX 6800 XT／Vulkan 上通过。执行 `cargo build --locked --offline --release -p me-cli -p me-player`，再使用 `tmp/docs-artifacts/testing-batches/sprite-canvas-animation/player-subtask_29703dd9/verify-player.py` 在隔离副本上运行抓图。父任务 `lead/check-captures.py --include-repack` 比较 15 张图，零失败。Padding 2→8 后实际图集代际及内容矩形变化，Clip 和场景 SHA-256 保持，重抓三帧逐像素一致。缺页及过期代际回退源图，未来切片缺失时 F0 退出 1 且无 PNG，覆盖仅被 Animator 可达后续状态引用的切片。旧 Canvas MVP 两种分辨率、事件脚本、Hub 启动回执、动画后位置点击和透明 UiImage 命中通过。证据在该目录的 `run-e980e48f/`。
+- 待父任务在最终集成候选复验 Editor／Player 对齐、Editor 热更新及 Play／Stop 恢复，并联合 Canvas 控件和 2D 物理验证共同宿主的输入与固定步。集成时保留控件的 Canvas 事件处理和物理插件，沿用本任务的单一 `--frames` 入口。此子任务随父功能计数。

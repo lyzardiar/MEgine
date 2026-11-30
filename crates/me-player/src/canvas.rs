@@ -100,8 +100,8 @@ impl PlayerCanvas {
         Ok(())
     }
 
-    pub fn tick(&self, app: &mut App) {
-        if self.viewport.is_valid() { app.tick(1.0 / 60.0); }
+    pub fn tick(&self, app: &mut App, delta_seconds: f32) {
+        if self.viewport.is_valid() { app.tick(delta_seconds); }
         self.sync_layout(app);
     }
 
