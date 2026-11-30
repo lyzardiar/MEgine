@@ -24,6 +24,8 @@ fn default_and_omitted_ron_fields_match_the_author_contract() {
     )"#).unwrap();
     assert_eq!(defaults, explicit);
     assert_eq!(defaults, ron::from_str::<ParticleSystem2D>("()").unwrap());
+    assert_eq!(defaults.light_mode, ParticleLightMode2D::Unlit);
+    assert!(!ron::to_string(&defaults).unwrap().contains("light_mode"));
     assert_eq!(defaults.validate(), Ok(()));
     assert!(ron::from_str::<SceneExcerpt>("()").unwrap().particle_system_2d.is_none());
     assert_eq!(ron::from_str::<ParticleBurst>("()").unwrap(), ParticleBurst { time_seconds: 0.0, count: 1 });
@@ -71,12 +73,13 @@ fn sprite_reference_and_box_round_trip_through_ron_archive_and_ecs() {
         shape: Box(half_extents: (0.0, 1024.0)),
         seed: RandomOnPlay, simulation_space: World,
         sprite_path: "assets/Sprites/火花.png", sprite_slice_id: 4294967295,
-        sorting_layer: "Effects", order_in_layer: -2147483648, sort_mode: YoungestFirst, blend_mode: Additive,
+        sorting_layer: "Effects", order_in_layer: -2147483648, sort_mode: YoungestFirst, blend_mode: Additive, light_mode: Lit,
     )"#).unwrap();
     emitter.sprite_guid = Some(AssetGuid::from_bytes([37; 16]));
     assert_eq!(emitter.validate(), Ok(()));
     let ron = ron::to_string(&emitter).unwrap();
     assert!(ron.contains("shape:Box(half_extents:(0.0,1024.0))"));
+    assert!(ron.contains("light_mode:Lit"));
     let restored: SerializedParticleSystem2D = ron::from_str(&ron).unwrap();
     assert_eq!(restored, emitter);
     let bytes = rkyv::to_bytes::<rkyv::rancor::Error>(&restored).unwrap();
