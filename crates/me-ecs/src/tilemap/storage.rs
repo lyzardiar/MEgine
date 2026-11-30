@@ -1,4 +1,4 @@
-use super::{CHUNK_CAPACITY, CellCoord, NEIGHBOR_OFFSETS};
+use super::{CHUNK_CAPACITY, CellCoord, NEIGHBOR_OFFSETS, rule_neighbors_with};
 use bevy_ecs::prelude::Component;
 use me_base::AssetGuid;
 use std::collections::{HashMap, HashSet};
@@ -114,10 +114,18 @@ pub struct TilemapChanges {
 impl TilemapChanges {
     /// Expand actual writes by one valid cell in all directions.
     pub fn from_cells(cells: impl IntoIterator<Item = CellCoord>) -> Self {
+        Self::from_occupied_cells(cells, |_| true)
+    }
+
+    /// Expand actual writes by one cell, keeping only occupied neighbors.
+    /// The changed cells themselves are included even when erased.
+    pub fn from_occupied_cells(cells: impl IntoIterator<Item = CellCoord>, mut occupied: impl FnMut(CellCoord) -> bool) -> Self {
         let cells: HashSet<_> = cells.into_iter().filter(|cell| cell.is_valid()).collect();
         let mut affected = cells.clone();
         for &cell in &cells {
-            affected.extend(NEIGHBOR_OFFSETS.into_iter().filter_map(|offset| cell.offset(offset)));
+            affected.extend(NEIGHBOR_OFFSETS.into_iter().filter_map(|offset| cell.offset(offset)).filter(|&neighbor| {
+                !cells.contains(&neighbor) && occupied(neighbor)
+            }));
         }
         let (cells, chunks) = sorted_cells_and_chunks(cells);
         let (affected_cells, affected_chunks) = sorted_cells_and_chunks(affected);
@@ -128,10 +136,14 @@ impl TilemapChanges {
 fn sorted_cells_and_chunks(cells: HashSet<CellCoord>) -> (Vec<CellCoord>, Vec<[i32; 2]>) {
     let chunks: HashSet<_> = cells.iter().filter_map(|cell| cell.split().map(|(chunk, _)| chunk)).collect();
     let mut chunks: Vec<_> = chunks.into_iter().collect();
-    chunks.sort_unstable_by_key(|[x, y]| (*y, *x));
+    sort_chunks(&mut chunks);
     let mut cells: Vec<_> = cells.into_iter().collect();
     cells.sort_unstable_by_key(|cell| (cell.y, cell.x));
     (cells, chunks)
+}
+
+fn sort_chunks(chunks: &mut [[i32; 2]]) {
+    chunks.sort_unstable_by_key(|[x, y]| (*y, *x));
 }
 
 impl Tilemap {
@@ -165,6 +177,15 @@ impl Tilemap {
         }
         let revision = self.next_revision()?;
         self.write_slot(chunk, index, tile, revision);
+        for offset in NEIGHBOR_OFFSETS {
+            if let Some((neighbor_chunk, neighbor_index)) = cell.offset(offset).and_then(CellCoord::split)
+                && neighbor_chunk != chunk
+                && let Some(neighbor) = self.chunks.get_mut(&neighbor_chunk)
+                && neighbor.tile_at(neighbor_index).is_some()
+            {
+                neighbor.revision = revision;
+            }
+        }
         self.revision = revision;
         Ok(true)
     }
@@ -192,22 +213,57 @@ impl Tilemap {
     /// Apply authoring changes atomically and return the cells and chunks to refresh.
     pub fn apply_patch(&mut self, edits: &[TileCellEdit]) -> Result<TilemapChanges, TilemapError> {
         self.validate_patch(edits)?;
-        let changed = edits.iter().filter(|edit| edit.before != edit.after);
-        let changes = TilemapChanges::from_cells(changed.clone().map(|edit| edit.coord));
-        if !changes.cells.is_empty() {
-            let revision = self.next_revision()?;
-            for edit in changed {
-                let (chunk, index) = edit.coord.split().expect("validated cell");
-                self.write_slot(chunk, index, edit.after.clone(), revision);
-            }
-            self.revision = revision;
+        let mut changed = edits.iter().filter(|edit| edit.before != edit.after).peekable();
+        if changed.peek().is_none() { return Ok(TilemapChanges::default()); }
+        let revision = self.next_revision()?;
+        let mut cells = Vec::new();
+        for edit in changed {
+            let (chunk, index) = edit.coord.split().expect("validated cell");
+            self.write_slot(chunk, index, edit.after.clone(), revision);
+            cells.push(edit.coord);
         }
+        let changes = TilemapChanges::from_occupied_cells(cells, |cell| self.tile_at(cell).is_some());
+        self.mark_chunks(&changes.affected_chunks, revision);
         Ok(changes)
+    }
+
+    /// Refresh chunks that contain the edited RuleTile, or an old/new group member
+    /// when the group changed, plus their existing edge and corner neighbors.
+    pub fn refresh_rule_tile<'a>(&mut self, guid: AssetGuid, old_group: &str, new_group: &str, mut group_of: impl FnMut(AssetGuid) -> &'a str) -> Result<Vec<[i32; 2]>, TilemapError> {
+        let (old_group, new_group) = (old_group.trim(), new_group.trim());
+        let group_changed = old_group != new_group;
+        let mut affected = HashSet::new();
+        for (coord, chunk) in self.chunks() {
+            if chunk.cells().any(|(_, tile)| {
+                if tile.tile_guid == guid { return true; }
+                if !group_changed { return false; }
+                let group = group_of(tile.tile_guid);
+                !group.is_empty() && (group == old_group || group == new_group)
+            }) {
+                affected.insert(coord);
+                affected.extend(NEIGHBOR_OFFSETS.into_iter().filter_map(|[dx, dy]| {
+                    let neighbor = [coord[0] + dx, coord[1] + dy];
+                    self.chunks.contains_key(&neighbor).then_some(neighbor)
+                }));
+            }
+        }
+        let mut affected: Vec<_> = affected.into_iter().collect();
+        if !affected.is_empty() {
+            sort_chunks(&mut affected);
+            let revision = self.next_revision()?;
+            self.mark_chunks(&affected, revision);
+        }
+        Ok(affected)
     }
 
     /// Logical tile identities in NEIGHBOR_OFFSETS order. Empty and out-of-range slots are None.
     pub fn neighbor_tiles(&self, cell: CellCoord) -> [Option<AssetGuid>; 8] {
         NEIGHBOR_OFFSETS.map(|offset| Some(self.tile_at(cell.offset(offset)?)?.tile_guid))
+    }
+
+    /// Logical identities in RuleTile order: NW, N, NE, W, E, SW, S, SE.
+    pub fn rule_neighbors(&self, cell: CellCoord) -> [Option<AssetGuid>; 8] {
+        rule_neighbors_with(cell, |neighbor| self.tile_at(neighbor).map(|tile| tile.tile_guid))
     }
 
     /// Read an occupied center and its eight neighbors, including across chunk boundaries.
@@ -225,6 +281,13 @@ impl Tilemap {
     fn next_revision(&self) -> Result<u64, TilemapError> {
         // A layer-wide clock avoids tombstones and prevents reuse after deleting an empty chunk.
         self.revision.checked_add(1).ok_or(TilemapError::RevisionExhausted)
+    }
+
+    fn mark_chunks(&mut self, chunks: &[[i32; 2]], revision: u64) {
+        for coord in chunks {
+            if let Some(chunk) = self.chunks.get_mut(coord) { chunk.revision = revision; }
+        }
+        self.revision = revision;
     }
 
     fn write_slot(&mut self, coord: [i32; 2], index: u8, tile: Option<TileRef>, revision: u64) {

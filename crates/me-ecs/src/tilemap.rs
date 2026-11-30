@@ -16,6 +16,15 @@ pub const CELL_MAX: i32 = 1_048_575;
 /// Neighbor slots in ascending row order: SW, S, SE, W, E, NW, N, NE.
 pub const NEIGHBOR_OFFSETS: [[i32; 2]; 8] = [[-1, -1], [0, -1], [1, -1], [-1, 0], [1, 0], [-1, 1], [0, 1], [1, 1]];
 
+/// Maps RuleTile slots (NW, N, NE, W, E, SW, S, SE) onto NEIGHBOR_OFFSETS.
+pub const ECS_FROM_VISUAL: [usize; 8] = [5, 6, 7, 3, 4, 0, 1, 2];
+
+/// Read a logical neighborhood from any cell query, including a virtual paint or erase overlay.
+/// Invalid centers and out-of-range neighbors are empty and never reach the query.
+pub fn rule_neighbors_with<T>(cell: CellCoord, mut query: impl FnMut(CellCoord) -> Option<T>) -> [Option<T>; 8] {
+    ECS_FROM_VISUAL.map(|slot| query(cell.offset(NEIGHBOR_OFFSETS[slot])?))
+}
+
 #[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]
 pub struct CellCoord {
     pub x: i32,
