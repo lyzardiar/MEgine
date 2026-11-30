@@ -2937,3 +2937,28 @@ cmd.exe /d /c call "%QA%\candidate\scripts\run-editor.bat" --nographics --projec
 共享基线补测以基线 SHA 设置 `MENGINE_BUILD_ID`，在仓库根目录执行 `cargo build --locked -p me-editor --message-format=short`，退出 `0`。随后执行 `python tmp/docs-artifacts/task_363450f1-dc9bd3d/verify-ready.py`，复用原 QA 窗口探针及同一有效场景副本，从相同仓库外工作目录通过当前 BAT 启动。外层退出 `0`，回执为 `Ready`，工程、场景、角色及构建身份均匹配。Windows Session 1 的顶层窗口枚举为 `58 / 0 / 0`，Editor PID `78844`，隐藏窗口正向对照通过。Editor SHA-256 为 `d7ccfaa3bb2329b37d957defe3b6c2af5c47456fca8c0262571b59466768c60b`。完整命令、回执、构建日志及窗口数据见 `tmp/docs-artifacts/task_363450f1-dc9bd3d/` 下的 `run-results.json`、`bat-success startup receipt.ron`、`bat-success.stderr.log` 和 `prebuild.log`。
 
 固定候选验收与共享基线定向补测完成。本节沿用原启动脚本交付计数，验收范围内无新增待测项。
+
+## Canvas Scene 缩放与视口提示（`task_8c60e87e`）
+
+固定代码候选 `8a11c4ef718f52419a21fd7be3e2281592b95798`，合入 `rewrite/v2` 的提交为 `c97ae76`。集成 `7d2a0d3`、`3be5de3`、`8af505f`，按 [自动布局 UE §5.4–§7.2](designs/canvas-auto-layout-ue.md) 验收。变更集中在 `crates/me-editor/src/{game_input,canvas_preview,rect_tool,rect_tool_layout,viewport_tabs,workspace}.rs`、`crates/me-ui-bridge/src/{canvas,canvas_projection,canvas_draw}.rs`、`crates/me-editor/src/headless_canvas/auto_layout/` 和 `scripts/verify-canvas-auto-layout.ps1`。
+
+| 验收项 | 固定候选实测 |
+| --- | --- |
+| L13 · 固定 Game 与 Scene 投影 | Game 为 400×210、DPI 1。1600×900、1024×720、880×640 三档窗口在 Scene 2D 距离 24／12／5、平移与 3D 投影下均保持 3 列×2 行。`CardGrid` 为 `(30,80,340,100)`，`Card_4` 为 `(150,160,100,60)`；`(200,170)` 命中，`(200,195)` 被祖先裁剪，视口外没有卡片像素或拾取结果。 |
+| L14 · Game 尺寸与回退 | 实际槽位由 400×210 经 400×300、640×360 再回到 400×210，网格同帧从 3×2 到 3×2、5×1、3×2，溢出同步刷新。Game 隐藏、0×0、冷启动 1280×720 和 Scaler 854×480 回退通过。隐藏态修改间距及撤销同步更新 Scene 与 Inspector。 |
+| L15 · 受控提示 | 宽栏 20 px、窄栏 34 px、110 px 高紧凑单行、72 px 高回退 StatusBar。提示中心交互穿透，通过拾取、轴心拖拽和撤销，避让工具栏、动画条和精灵拖入提示。 |
+| L16 · 相机恢复 | 纯 Overlay 使用 26 px 顶条，空场景保留 76 px 居中引导。窄窗按钮可点击，单事务创建并选中激活态正交 `Main Camera 2D`，释放 26 px，撤销恢复顶条，重做恢复相机。 |
+
+RX 6800 XT／Vulkan 后台运行 Editor L1–L16、旧 Canvas 及 Player 9 项，共 **26 通过、0 失败**。旧 Canvas 窄窗和三种 Canvas 模式 M1–M15 退出 0，M9 确认槽位失效只派发一次 `ViewUnavailable`。联调定向 Rust 测试 72 通过、0 失败。架构检查 22 crate、0 错，13 条既有软行数提示。资产侧车检查 0 错。
+
+```powershell
+cargo build --locked --offline --release --message-format=short -p me-editor -p me-player
+pwsh -NoProfile -File scripts/verify-canvas-auto-layout.ps1 -Editor target/release/me-editor.exe -Player target/release/me-player.exe
+$out = 'tmp/docs-artifacts/testing-batches/canvas-auto-layout/native-recheck'
+& target/release/me-editor.exe --nographics --verify-canvas-narrow "$out/narrow"
+& target/release/me-editor.exe --nographics --verify-canvas-render-modes "$out/render-modes"
+```
+
+实测 Editor SHA-256 为 `bdbb2b5d46e6774bd057d79dca19ed416220e7859deee325720c61c7fa6c38fd`，Player 为 `705e78f3d4771075400c7d3828f85ed64268adf303173923db1b034ab079d1b1`。Runner 将 `result.txt`、`editor/editor-result.txt` 和采样产物写入 `tmp/docs-artifacts/testing-batches/canvas-auto-layout/<运行 ID>/`。本轮运行 ID 为 `c958ca97ca4a492995332cd32fb590ca`，原始产物和编译缓存已随临时工作树回收。
+
+状态为已提交、自动化定向验收完成。真实窗口分割条、跨屏 DPI、物理键鼠和提示可读性由现有 `task_8c1287fb` 复验，使用上述固定代码候选和复现入口。
