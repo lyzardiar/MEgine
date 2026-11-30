@@ -3032,3 +3032,31 @@ npm run check:asset-meta
 打包探针以 `Transparent.mscene.ron` 为 startup，设置发射器 Sprite 为 `assets/Textures/Green.png` 并保留其侧车。执行 `me-cli build <project> --target windows --out <package>`，再由包内 Player 使用 `--project <package> --width 320 --height 180 --frames 1 --headless-capture <png>`。候选、二进制 SHA-256、逐帧计数、像素和打包命令回执在 `tmp/docs-artifacts/task_c34c3c62-receipt.json`。临时工作树、抓图和导出包已回收。
 
 状态为已提交且固定候选定向验证通过。待批次项目包括 Windows 桌面真实输入、最小化恢复和人工视觉走查，以及其他 GPU 后端验证。后续真实瓦片专项覆盖完整混排矩阵。
+
+
+## RuleTile 双端自动拼接（`task_0f11d7a2`）
+
+已合入 `rewrite/v2` 的 `7deffe0`。依序集成 `4e1c778` → `c3a72aa`（资产与跨块刷新）、`5e2bf70` → `f4a8714`（渲染、物理、Cook、Player）、`8dd4629` → `ad2c24d`（编辑器与虚拟笔刷）、`a3bc800` → `6373c87`（原创夹具）。固定 Release 源码和 `MENGINE_BUILD_ID` 为 `179115b061daf7a87e10ca507a9040fba91a9c36`，验收脚本候选 `11230035e9efb36aa9dec09d74a41ce4dd17e2c8` 仅补充 Windows 长路径处理。四个子项合计一项功能，按制作人要求即时定向验收。界面依据 [RuleTile UE 规格](designs/tilemap-rule-tile-ue.md)。
+
+变更涉及 `crates/me-asset/src/{rule_tile,tile,meta}*`、`crates/me-ecs/src/tilemap*`、`crates/me-scene/src/tilemap_physics*`、`crates/me-render/src/{tile_assets,tilemap,sprite_assets}*`、`crates/me-{cli,player}/` 的 Cook 与启动预检，以及 `crates/me-editor/src/{rule_tile_*,tile_brush*,tile_palette*,headless_canvas/rule_tile*}`。固定夹具位于 `assets/tilemap-rule-tile/`，含五组资产与侧车。验收入口为 `scripts/verify-rule-tile.py`，复用 `scripts/verify-tilemap.py`。
+
+| 验收范围 | 固定候选实测 |
+| --- | --- |
+| RT-01～RT-08、RT-11、RT-12 Play/Stop | 三路创建、侧车、Palette 混排、七谓词、五种对称方式、规则调序红绿翻转、稳定 ID、双轨撤销和保存重开通过。跨四块夹具补右上缺口仅推进 1 个块，擦接缝推进 4 个块，Undo/Redo 像素和块修订范围往返一致。Esc 取消预览重传 0 块。三个窗口尺寸下 200 px 窄栏几何断言通过。场景 RON／二进制往返只保存逻辑瓦片引用。 |
+| RT-09、RT-10 | AMD Radeon RX 6800 XT／Vulkan 上，两端在源图、图集、padding 2→4 重烘焙、图集缺页回退四条路径均通过 10 个测点及整帧 320×180 RGBA 对比。夹具金瓦用线性乘色对应目标 sRGB `#FFD900`。移除切片 4 后 Editor 仅 64 像素变洋红，Cook 与 Player 均退出 1，Player 打印坏键且没有输出 PNG。 |
+| Windows 包与旧瓦片 | `me-cli build --target windows` 成功，Player 从 `MSCENE14` 启动，资源及侧车与作者文件哈希一致，独立包输出与源图整帧一致。旧静态 TP-01～TP-12、PL-01～PL-07 与 REG-01（Canvas 点击及旧 3D）通过。 |
+| 定向检查 | 跨包 Rust `tile` 筛选 75 通过、0 失败。`check-arch.py` 检查 22 个 crate、0 错、13 条文件尺寸软提示。资产配对与 `git diff --check` 通过。 |
+
+在干净源码检出中运行以下命令。构建时可以使用固定源码或生产输入一致的脚本候选。
+
+```powershell
+$build = '179115b061daf7a87e10ca507a9040fba91a9c36'
+$env:MENGINE_BUILD_ID = $build
+cargo build --locked --offline --release -p me-editor -p me-player -p me-cli --message-format=short
+cargo test --locked --offline --release -q -p me-asset -p me-ecs -p me-scene -p me-render -p me-editor -p me-player -p me-cli tile -- --test-threads=1
+python scripts/verify-rule-tile.py --binary-dir target/release --candidate 11230035e9efb36aa9dec09d74a41ce4dd17e2c8 --build-number $build
+```
+
+本地证据为 `tmp/docs-artifacts/testing-batches/tilemap-rule-tile/task-0f11d7a2/acceptance-b4e93c205d4c45c2a63fc3d3f7454dc7/summary.json`，含逐命令退出码与三端 SHA-256。同目录保存 Editor、Cook、Player 及旧夹具回执。构建及 Rust 输出分别为上级目录的 `fixed-release-build.log` 和 `tile-tests.log`。
+
+状态为已提交、后台定向验收通过。`task_39ba9d13` 接续原生桌面走查，覆盖物理鼠标捕获、Alt+Tab、实际拖栏、中文 IME、混合 DPI 及窗口呈现。旧夹具附加探针 ARC-01／GPU-01 本次未单独运行，列入批次队列。其他适配器仍待验证。
