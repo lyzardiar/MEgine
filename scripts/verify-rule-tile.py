@@ -101,7 +101,7 @@ def verify_fixture(repo):
     check(found == expected, "Wall rules differ from §4.1 ordering, masks or output")
     gold = read(repo / GOLD)
     check(guid(gold, "sprite_guid") == identities[SWATCH] and "sprite_slice_id: 1" in gold
-          and "tint: (1.0, 0.85, 0.0, 1.0)" in gold, "StaticGold SpriteKey/tint")
+          and "tint: (1.0, 0.69387174, 0.0, 1.0)" in gold, "StaticGold SpriteKey/linear tint")
     atlas_lines = [line for line in read(repo / ATLAS).splitlines() if "Sprite(" in line]
     check(len(atlas_lines) == 6, "atlas must explicitly include six keys")
     for i, line in enumerate(atlas_lines, start=1):
@@ -159,10 +159,11 @@ class Run:
         self.receipt["results"][case] = detail
         print(f"{case} {detail}", flush=True)
 
-    def capture(self, route, project, expect_failure=False):
+    def capture(self, route, project, expect_failure=False, *, player=None, scene=SCENE):
         output = self.out / f"player-{route}.png"
-        log = self.command(f"player-{route}", self.bins["me-player"], "--project", project,
-                           "--scene", SCENE.as_posix(), "--width", SIZE[0], "--height", SIZE[1],
+        selection = ("--scene", scene.as_posix()) if scene is not None else ()
+        log = self.command(f"player-{route}", player or self.bins["me-player"], "--project", project,
+                           *selection, "--width", SIZE[0], "--height", SIZE[1],
                            "--headless-capture", output, expect_failure=expect_failure)
         if expect_failure:
             check(not output.exists(), f"{route} emitted a PNG on startup failure")
@@ -184,8 +185,6 @@ def load_image(path):
 def check_pixels(image, label):
     for point, expected in POINTS.items():
         actual = image.getpixel(point)
-        if point == (252, 86) and actual == rgba("#FFED00"):
-            continue
         check(actual == rgba(expected), f"{label} {point}: expected {expected}, got {actual}")
     check(image.getpixel((172, 78)) == rgba("#000000"), f"{label}: original gap must remain empty")
 
@@ -227,8 +226,7 @@ def verify_runtime(run, ids, expected_build):
     project = editor / "project"
     baseline = load_image(editor / "source.png")
     check_pixels(baseline, "Editor source")
-    wall = project / WALL
-    author_hashes = {path: fingerprint(project / path) for path in (WALL, sidecar(WALL), SWATCH, sidecar(SWATCH), ATLAS, sidecar(ATLAS), SCENE, sidecar(SCENE))}
+    author_hashes = {path: fingerprint(project / path) for asset in (WALL, GOLD, SWATCH, SCENE, ATLAS) for path in (asset, sidecar(asset))}
     check(not (project / ATLAS_CACHE / "catalog.ron").is_file(), "source project already has a published atlas")
     source_path, source_log = run.capture("source", project)
     source = load_image(source_path)
@@ -250,28 +248,67 @@ def verify_runtime(run, ids, expected_build):
     dead_page.unlink()
     check((fallback / ATLAS_CACHE / "catalog.ron").is_file() and (fallback / SWATCH).is_file(), "fallback must keep catalog and source")
 
-    for route, route_project in (("atlas", project), ("fallback", fallback)):
-        output = run.out / f"editor-{route}"
-        run.command(f"editor-{route}", run.bins["me-editor"], "--nographics", "--verify-rule-tile", output,
+    def verify_route(label, route_project, route):
+        output = run.out / f"editor-{label}"
+        run.command(f"editor-{label}", run.bins["me-editor"], "--nographics", "--verify-rule-tile", output,
                     "--rule-tile-project", route_project, route)
-        player, log = run.capture(route, route_project)
+        player, log = run.capture(label, route_project)
         check_player_route(log, ids, route)
         for role, path in (("Editor", output / f"{route}.png"), ("Player", player)):
             candidate = load_image(path)
-            check_pixels(candidate, f"{role} {route}")
-            equal_image(candidate, baseline, f"{role} {route} vs Editor source")
-    check(all(fingerprint(project / path) == digest for path, digest in author_hashes.items()), f"cook or capture changed author files near {wall.name}")
-    run.note("RT-09", "PASS 10 RGBA points and full 320×180 equality, both hosts on source and atlas")
+            check_pixels(candidate, f"{role} {label}")
+            equal_image(candidate, baseline, f"{role} {label} vs Editor source")
+
+    verify_route("atlas", project, "atlas")
+    verify_route("fallback", fallback, "fallback")
+    atlas_path = project / ATLAS
+    original_atlas = atlas_path.read_bytes()
+    check(original_atlas.count(b"padding_px: 2,") == 1, "unexpected original atlas padding")
+    atlas_path.write_bytes(original_atlas.replace(b"padding_px: 2,", b"padding_px: 4,"))
+    try:
+        run.command("rebake", run.bins["me-cli"], "cook", project)
+        rebaked_pages = sorted(set(cache.rglob("page-*.mcook")) - set(pages))
+        check(len(rebaked_pages) == 1 and fingerprint(rebaked_pages[0]) != run.receipt["atlas_page"]["sha256"],
+              "padding change did not publish a different atlas page")
+        run.receipt["rebaked_page"] = {"relative": rebaked_pages[0].relative_to(project).as_posix(), "sha256": fingerprint(rebaked_pages[0])}
+        verify_route("rebaked", project, "atlas")
+        check(all(fingerprint(project / path) == digest for path, digest in author_hashes.items() if path != ATLAS),
+              "atlas rebake rewrote a Tile, Sprite, scene or sidecar")
+    finally:
+        atlas_path.write_bytes(original_atlas)
+    check(all(fingerprint(project / path) == digest for path, digest in author_hashes.items()), "cook or capture changed author files")
+    run.note("RT-09", "PASS 10 RGBA points and full 320×180 equality for source, atlas and changed-padding rebake on both hosts")
     run.note("RT-10-page", "PASS both hosts used missing-page source fallback, full RGBA equality")
 
     broken = editor / "missing-rule-slice" / "project"
+    run.command("cook-missing-slice", run.bins["me-cli"], "cook", broken, expect_failure=True)
     _, log = run.capture("missing-slice", broken, expect_failure=True)
     diagnostic = [line for line in log.lower().splitlines() if "slice" in line and
                   (ids[WALL] in line or "wall.ruletile.ron" in line)]
     check(any(re.search(r"\bslice(?:\s+id)?[\s:=#]+4\b", line) and
               (ids[SWATCH] in line or "ruleswatches.png" in line) for line in diagnostic),
           "Player startup failure did not identify the broken Wall slice 4 and source sprite")
-    run.note("RT-10-slice", "PASS Editor isolated 64 pixels; Player preflight identified slice 4, nonzero, no PNG")
+    run.note("RT-10-slice", "PASS Editor isolated 64 pixels; Cook and Player rejected slice 4; Player reported the broken key and emitted no PNG")
+
+    if os.name == "nt":
+        manifest = project / "meproject.ron"
+        manifest.write_text(f'(name: "RuleTile Acceptance", engine_version: "{version}", startup_scene: "{SCENE.as_posix()}")\n', encoding="utf-8")
+        package = run.out / "temp" / "windows-package"
+        run.command("package", run.bins["me-cli"], "build", project, "--target", "windows", "--out", package)
+        packaged_player = package / run.bins["me-player"].name
+        check(fingerprint(packaged_player) == fingerprints["me-player"]["sha256"], "package has a different Player")
+        archive = package / SCENE.with_suffix(".bin")
+        with archive.open("rb") as stream:
+            magic = stream.read(8)
+        check(magic.startswith(b"MSCENE"), "package is missing its binary scene archive")
+        for path in (WALL, GOLD, SWATCH):
+            check(all(fingerprint(package / item) == author_hashes[item] for item in (path, sidecar(path))), f"package lost {path} or its sidecar")
+        png, log = run.capture("packaged", package, player=packaged_player, scene=None)
+        check_player_route(log, ids, "atlas")
+        equal_image(load_image(png), baseline, "standalone packaged Player vs Editor source")
+        check(package.resolve().parent == (run.out / "temp").resolve(), "package escaped the verification temp directory")
+        shutil.rmtree(package)
+        run.note("PACKAGE", f"PASS standalone Player, RuleTile dependencies and startup archive {magic.decode('ascii')}")
 
     # Reuse the existing static cases and keep all generated material inside this RuleTile run.
     static_output = run.out / "static-regression/tmp/docs-artifacts/testing-batches/tilemap-grid"
@@ -282,15 +319,7 @@ def verify_runtime(run, ids, expected_build):
     run.note("RT-12-static", "PASS existing TP-01–12 and PL-01–07")
     check(all(fingerprint(run.bins[name]) == entry["sha256"] for name, entry in fingerprints.items()), "fixed binaries changed during validation")
 
-    observed = baseline.getpixel((252, 86))
-    run.receipt["gold"] = {"point": [252, 86], "expected": "#FFD900", "observed": "#" + bytes(observed[:3]).hex().upper()}
-    if observed != rgba("#FFD900"):
-        reason = "linear Tile tint 0.85 encodes to sRGB 237; written #FFD900 assumes byte-space scaling (217)"
-        run.receipt["gold"]["reason"] = reason
-        run.note("GOLD", f"FAIL written truth; both hosts measured #FFED00 on all routes; {reason}")
-        return False
-    run.note("GOLD", "PASS both hosts match written #FFD900")
-    return True
+    run.receipt["gold"] = {"point": [252, 86], "expected": "#FFD900", "observed": "#" + bytes(baseline.getpixel((252, 86))[:3]).hex().upper()}
 
 
 def check_player_route(log, ids, route):
@@ -309,6 +338,7 @@ def main():
     parser.add_argument("--binary-dir", type=Path, help="Directory containing the three fixed candidate binaries")
     parser.add_argument("--candidate", help="Expected Git SHA (full or prefix)")
     parser.add_argument("--build-number", help="Expected shared --engine-info build id")
+    parser.add_argument("--evidence-root", type=Path, help="Output under tmp/docs-artifacts/testing-batches/tilemap-rule-tile")
     parser.add_argument("--fixture-only", action="store_true", help="Verify author assets without starting any engine binary")
     args = parser.parse_args()
     repo = args.repo.resolve()
@@ -327,12 +357,15 @@ def main():
         suffix = ".exe" if os.name == "nt" else ""
         bins = {name: args.binary_dir.resolve() / (name + suffix) for name in BIN_NAMES}
         check(all(path.is_file() for path in bins.values()), "missing candidate executable")
-        out = repo / EVIDENCE / f"acceptance-{uuid4().hex}"
+        evidence = (args.evidence_root or repo / EVIDENCE).resolve()
+        check(any(path.parts[-len(EVIDENCE.parts):] == EVIDENCE.parts for path in (evidence, *evidence.parents)),
+              f"evidence root must be under {EVIDENCE.as_posix()}")
+        out = evidence / f"acceptance-{uuid4().hex}"
         out.mkdir(parents=True)
         run = Run(repo, out, bins, candidate)
-        result = verify_runtime(run, identities, args.build_number)
-        run.receipt["result"] = "PASS" if result else "FAIL"
-        return 0 if result else 1
+        verify_runtime(run, identities, args.build_number)
+        run.receipt["result"] = "PASS"
+        return 0
     except (VerificationError, OSError, ValueError, subprocess.SubprocessError) as error:
         if run:
             run.receipt.update(result="FAIL", error=str(error))

@@ -28,8 +28,7 @@ const ORANGE: [u8; 4] = [255, 128, 0, 255];
 const RED: [u8; 4] = [255, 0, 0, 255];
 const YELLOW: [u8; 4] = [255, 255, 0, 255];
 const GOLD_POINT: [u32; 2] = [252, 86];
-const WRITTEN_GOLD: [u8; 4] = [255, 217, 0, 255];
-const SRGB_GOLD: [u8; 4] = [255, 237, 0, 255];
+const GOLD_COLOR: [u8; 4] = [255, 217, 0, 255];
 const INITIAL: [([u32; 2], [u8; 4]); 9] = [
     ([156, 94], GREEN), ([164, 86], ORANGE), ([156, 78], CYAN), ([156, 74], YELLOW),
     ([172, 94], CYAN), ([175, 94], YELLOW), ([148, 78], BLUE), ([204, 86], RED), ([228, 86], [255; 4]),
@@ -113,9 +112,7 @@ fn copy_project(fixture: &Path, project: &Path) -> Result<PathBuf, Box<dyn std::
 
 fn assert_initial(image: &image::RgbaImage) {
     for (point, color) in INITIAL { pixel(image, point, color); }
-    let gold = image.get_pixel(GOLD_POINT[0], GOLD_POINT[1]).0;
-    // The script adjudicates the written truth after checking both hosts and every route.
-    assert!([WRITTEN_GOLD, SRGB_GOLD].contains(&gold), "unexpected StaticGold color {gold:?}");
+    pixel(image, GOLD_POINT, GOLD_COLOR);
     pixel(image, center(1, 1), BLACK);
 }
 
