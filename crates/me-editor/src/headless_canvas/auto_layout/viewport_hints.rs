@@ -99,6 +99,7 @@ pub(super) fn position(editor: &mut Verification, _: &Path) -> VerifyResult {
     editor.state.show_gizmos = true;
     editor.state.cam_distance = 5.0;
     editor.state.cam_target = Vec3::ZERO;
+    sync(editor, WIDE);
     let spacer = select(editor, "SpacerFlex");
     key(editor, KeyCode::KeyT, ModifiersState::empty());
     assert!(editor.state.rect_tool, "T must enable RectTool");
@@ -121,17 +122,17 @@ pub(super) fn position(editor: &mut Verification, _: &Path) -> VerifyResult {
     let pivot = project(editor, scene, size, [local.x - canvas.min[0], canvas.max[1] - local.y]);
     let [x, y] = center(wide);
     let scale = scene.height / 4.5;
-    editor.state.cam_target += Vec3::new((pivot[0] - x) / scale, (y - pivot[1]) / scale, 0.0);
+    editor.state.cam_target += Vec3::new((pivot[0] - x) / scale, (y - 3.0 - pivot[1]) / scale, 0.0);
     let tree = editor.tree();
     let hint = check_hint(&tree, 20.0, FULL, "wide Scene with pivot behind the hint");
     let [x, y] = center(hint);
     editor.state.focus_panel = FocusPanel::Hierarchy;
-    editor.click_position([x + 7.0, y]);
+    editor.click_position([x + 7.0, y + 3.0]);
     assert!(matches!(editor.state.focus_panel, FocusPanel::Scene), "the hint must route the click into Scene");
     assert_eq!(editor.state.selected, Some(spacer), "the hint must allow point selection of SpacerFlex");
     let old_pivot = rect(editor, spacer).pivot;
     let steps = history(editor).undo_len();
-    drag(editor, [x, y], [x + 4.0, y]);
+    drag(editor, [x, y - 3.0], [x + 4.0, y - 3.0]);
     assert_ne!(rect(editor, spacer).pivot, old_pivot, "the hint must allow a pivot drag");
     assert_eq!(history(editor).undo_len(), steps + 1, "hint-through pivot drag must be one transaction");
     undo(editor);

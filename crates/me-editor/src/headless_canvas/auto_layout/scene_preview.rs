@@ -24,10 +24,20 @@ pub(super) fn fresh(editor: &Verification, output: &Path) -> Result<Verification
 }
 
 fn scene_frame(editor: &mut Verification, vp: UiRect) -> CanvasFrame {
-    let target = crate::viewport_dimensions(&editor.app.world, [vp.width, vp.height]);
-    let scene = crate::build_viewport_scene(&editor.app, &editor.state, true, vp.width / vp.height.max(1.0));
-    let view = crate::rect_tool_projection::scene_view(&editor.app.world, &editor.state, vp, target, &scene);
-    me_ui_bridge::layout_frame(&mut editor.app.world, view)
+    crate::rect_tool::viewport_frame(&mut editor.app, vp, &editor.state)
+}
+
+pub(super) fn scene_node_box(editor: &mut Verification, name: &str) -> UiRect {
+    use crate::rect_tool_projection::{corners, node_point, scene_camera_plane};
+    let entity = editor.entity(name);
+    let vp = bounds(&editor.tree(), "scene_view");
+    let scene = scene_frame(editor, vp);
+    let node = scene.node(entity).unwrap_or_else(|| panic!("missing Scene CanvasNode {name}"));
+    let plane = scene_camera_plane(&editor.app.world, &scene, node.canvas, editor.state.scene_is_2d);
+    let [a, b, c, d] = corners(node.local_rect).map(|point| node_point(&scene, entity, point, plane).expect("projected Scene node corner"));
+    let low = a.min(b).min(c).min(d);
+    let high = a.max(b).max(c).max(d);
+    UiRect { x: low.x, y: low.y, width: high.x - low.x, height: high.y - low.y }
 }
 
 // Independently project the contractual 100 px/unit reference plane through the Scene camera.
@@ -66,7 +76,10 @@ fn expect_grid(editor: &mut Verification, tree: &UiTree, size: [u32; 2], context
         assert_eq!(logical_box(observed, card), expected_card, "{context} {name} Card_4 logical box");
         assert!(observed.clips().chain(observed.node(card).unwrap().clip_chain).next().is_some(), "{context} {name} Card_4 lost its ancestor clip");
     }
-    assert_eq!(label(tree, &format!("scene_view::layout::{}::text", grid.to_bits())), format!("Grid · {cols}×{rows}"), "{context} Scene capsule");
+    let capsule = format!("scene_view::layout::{}::text", grid.to_bits());
+    assert!(find_named_rect(tree, &capsule).is_some(), "{context} missing Scene capsule in {vp:?}; selected={:?} gizmos={} hidden={} locked={}",
+        editor.state.selected, editor.state.show_gizmos, editor.state.hidden_entities.contains(&grid.to_bits()), editor.state.locked_entities.contains(&grid.to_bits()));
+    assert_eq!(label(tree, &capsule), format!("Grid · {cols}×{rows}"), "{context} Scene capsule");
     let summary = label(tree, "LayoutRuntimeSummary");
     assert!(summary.contains(&format!("{cols} cols × {rows} {word}")), "{context} Inspector summary: {summary}");
     assert_eq!(find_named_rect(tree, "LayoutOverflowHint").is_some(), size == CLIP, "{context} Inspector overflow");
@@ -111,10 +124,13 @@ pub(super) fn projection(editor: &mut Verification, _: &Path) -> VerifyResult {
             let inside = project(editor, vp, CLIP, [200.0, 170.0]);
             let clipped = project(editor, vp, CLIP, [200.0, 195.0]);
             if distance == 5.0 {
-                let image = render_scene(editor, &tree, &target)?;
-                let pixel = |[x, y]: [f32; 2]| image.get_pixel(x.floor() as u32, y.floor() as u32).0;
-                assert_eq!(pixel(inside), replay::CYAN, "{context} rendered Card_4 sample");
-                assert_ne!(pixel(clipped), replay::CYAN, "{context} Card_4 rendered past ancestor clip");
+                let (image, without_card) = scene_card_pixels(editor, &tree, &target, card)?;
+                let changed = |[x, y]: [f32; 2]| {
+                    let (x, y) = (x.floor() as u32, y.floor() as u32);
+                    image.get_pixel(x, y) != without_card.get_pixel(x, y)
+                };
+                assert!(changed(inside), "{context} Card_4 was absent inside the ancestor clip");
+                assert!(!changed(clipped), "{context} Card_4 rendered past the ancestor clip");
             }
             check_pick(editor, &tree, inside, card, true, &format!("{context} above y=180"));
             check_pick(editor, &tree, clipped, card, false, &format!("{context} below y=180"));
@@ -132,14 +148,12 @@ pub(super) fn projection(editor: &mut Verification, _: &Path) -> VerifyResult {
         let outside = project(editor, vp, CLIP, [200.0, 170.0]);
         assert!(!vp.contains(outside[0], outside[1]), "{dimensions:?} outer clip sample must leave Scene");
         assert_ne!(hover_name(&tree, outside[0], outside[1]), "scene_view", "{dimensions:?} Scene pointer escaped its viewport");
-        editor.click_position(outside);
-        assert_ne!(editor.state.selected, Some(card), "{dimensions:?} picked Card_4 outside Scene");
-        editor.state.select_entity(Some(grid), &editor.app);
-        let image = render_scene(editor, &tree, &target)?;
+        assert_eq!(crate::rect_tool::pick(&mut editor.app, &editor.state, outside, vp), None, "{dimensions:?} picked an entity outside Scene");
+        let (image, without_card) = scene_card_pixels(editor, &tree, &target, card)?;
         let y = outside[1].floor() as u32;
         let (mut visible, mut leaked) = (0, 0);
         for x in 0..image.width() {
-            if image.get_pixel(x, y).0 == replay::CYAN {
+            if image.get_pixel(x, y) != without_card.get_pixel(x, y) {
                 if vp.contains(x as f32 + 0.5, y as f32 + 0.5) { visible += 1; } else { leaked += 1; }
             }
         }
@@ -168,6 +182,15 @@ fn render_scene(editor: &mut Verification, tree: &UiTree, target: &me_gpu::Offsc
     editor.compositor.render_frame(&[(0, &scene, w, h)], crate::overlay_cfg(&editor.app, &editor.state), false, &paint, &target.view, editor.dimensions);
     let [w, h] = editor.dimensions;
     Ok(image::RgbaImage::from_raw(w, h, target.readback_rgba8(&editor.gpu)?).ok_or("invalid Scene readback")?)
+}
+
+fn scene_card_pixels(editor: &mut Verification, tree: &UiTree, target: &me_gpu::OffscreenCaptureTarget, card: Entity) -> Result<(image::RgbaImage, image::RgbaImage), Box<dyn std::error::Error>> {
+    let image = render_scene(editor, tree, target)?;
+    let alpha = editor.app.world.get::<me_scene::UiImage>(card).unwrap().color[3];
+    editor.app.world.get_mut::<me_scene::UiImage>(card).unwrap().color[3] = 0.0;
+    let without_card = render_scene(editor, tree, target);
+    editor.app.world.get_mut::<me_scene::UiImage>(card).unwrap().color[3] = alpha;
+    Ok((image, without_card?))
 }
 
 fn expect_reference_quad(editor: &mut Verification, vp: UiRect, context: &str) {
@@ -205,9 +228,8 @@ fn size_game_panel(editor: &mut Verification, width: u32, free_height: u32) {
 }
 
 fn live_grid(editor: &mut Verification, size: [u32; 2], context: &str) {
-    // Read this exact tree after preparing it, so stale Inspector/Scene UI on resize fails.
-    let tree = editor.tree();
-    let paint = UiPainter::collect(&tree);
+    // Read the presented tree so stale Inspector/Scene UI on resize fails.
+    let (tree, paint) = editor.state.build_live_viewport_tree(&mut editor.app, editor.dimensions, UiPainter::collect);
     let game_slot = paint.viewports.iter().find(|slot| slot.view_id == 2).expect("real Game viewport slot").rect;
     assert_eq!([game_slot.width, game_slot.height], size.map(|axis| axis as f32), "{context} Game slot");
     assert_eq!(prepare(editor, &paint), Some(size), "{context} Game render target");
@@ -287,8 +309,7 @@ pub(super) fn reflow(editor: &mut Verification, output: &Path) -> VerifyResult {
             });
         }
         let size = reference.unwrap_or([1280, 720]);
-        let tree = cold.tree();
-        let paint = UiPainter::collect(&tree);
+        let (tree, paint) = cold.state.build_live_viewport_tree(&mut cold.app, cold.dimensions, UiPainter::collect);
         assert!(paint.viewports.iter().all(|slot| slot.view_id != 2), "cold start unexpectedly has a visible Game slot");
         assert_eq!(prepare(&mut cold, &paint), None, "cold start rendered Game");
         let scene = scene_frame(&mut cold, bounds(&tree, "scene_view"));
@@ -308,6 +329,6 @@ fn assert_spacing(editor: &mut Verification, spacer: Entity, expected: [f32; 4],
     assert_eq!(logical_box(&scene, spacer), expected, "{context} Scene spacing");
     editor.state.select_entity(Some(spacer), &editor.app);
     let inspector = editor.tree();
-    assert_eq!(label(&inspector, "CanvasEdit_RectWidth::value"), expected[2].to_string(), "{context} Inspector solved width");
+    assert_eq!(label(&inspector, "CanvasEdit_RectWidth::value"), format!("🔗 {}", expected[2]), "{context} Inspector solved width");
     select(editor, "HeaderRow");
 }
