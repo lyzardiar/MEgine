@@ -1,0 +1,6 @@
+// Step L0 is the initial layout. Each item advances one step.
+[
+    Key(ArrowRight), // L1
+    Key(ArrowRight), // L2
+    Key(Space), // L3
+]

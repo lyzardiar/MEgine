@@ -2866,6 +2866,12 @@ npm.cmd run check:asset-meta
 
 本功能计入 v2 批次 9 的 1/3。后台验收已完成，Windows 桌面物理输入、系统 IME 与人工视觉走查留待后续批次。风险集中在跨窗焦点、外部脚本编辑器定位及其他 GPU 的画面一致性。
 
+## Canvas 焦点导航固定夹具（`subtask_5222d5da`，归入焦点导航集成批次）
+
+- 变更范围为 `assets/canvas-focus-navigation/scenes/` 与 `assets/canvas-focus-navigation/repros/`，共 6 组资产与固定 GUID 侧车。`LegacyWake` 按 v11 旧格式省略导航字段，`Main` 按基线后的 v12 编写。按钮模板使用当前动作识别的 `{clickCount}`，对应规格中的 `{count}`，保留逐按钮回显。
+- 快速检查通过，包括静态 RON 解码、49 个事件、51 帧焦点／模式及回显计数、17 组指定矩形、同分评分、滚动裁剪和 540p 命中，以及 `git diff --check`、`npm run check:asset-meta`。Main 的最终期望为 5 次点击、3 次值变更、1 次提交和 1 次缺失诊断。
+- 夹具已提交，待批次验证。集成导航 schema 与事件解码后，按焦点规格 §7.4 运行 `me-editor --nographics --verify-canvas-focus <out>`，用 Player `--canvas-event-script <events.ron>` 分别播放两套场景并核对对应 `*-truth.ron`。集成时确认 Main 版本号，复核旧场景首帧像素、运行时回显与计数、失效恢复及 Stop 还原。视觉、物理手柄和系统 IME 依 UE §6 走查。
+
 ## 2D 光照双端离屏夹具（`subtask_efa0cc5d`，归入 `task_21c2b121`）
 
 - 路径为 `assets/lighting-2d-mvp/`、`crates/me-editor/src/headless_lighting_2d.rs` 及其子模块、`scripts/verify-lighting-2d.py`。

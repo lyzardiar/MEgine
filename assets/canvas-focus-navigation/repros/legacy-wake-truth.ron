@@ -1,0 +1,27 @@
+// Step 0 follows initial layout. Step n follows event index n - 1 (zero-based).
+// Each step records the complete expected echo map and cumulative callback totals.
+(
+    scene: "assets/canvas-focus-navigation/scenes/LegacyWake.mscene.ron",
+    initial_size: (1280, 720),
+    steps: [
+        (step: "L0", focused_entity: None, mode: None,
+            echoes: {"Wake_Echo": "Idle"},
+            counts: (clicks: 0, value_changes: 0, submits: 0, missing_diagnostics: 0)),
+        (step: "L1", focused_entity: Some("WakeAlpha_Btn"), mode: Selected,
+            echoes: {"Wake_Echo": "Idle"},
+            counts: (clicks: 0, value_changes: 0, submits: 0, missing_diagnostics: 0)),
+        (step: "L2", focused_entity: Some("WakeBeta_Btn"), mode: Selected,
+            echoes: {"Wake_Echo": "Idle"},
+            counts: (clicks: 0, value_changes: 0, submits: 0, missing_diagnostics: 0)),
+        (step: "L3", focused_entity: Some("WakeBeta_Btn"), mode: Selected,
+            echoes: {"Wake_Echo": "Beta:1"},
+            counts: (clicks: 1, value_changes: 0, submits: 0, missing_diagnostics: 0)),
+    ],
+    // Click checks carry per-button counts. Step counts are scene-wide.
+    checks: {
+        "L0": [Visual("WakeAlpha_Btn", Normal), Visual("WakeBeta_Btn", Normal)],
+        "L1": [Visual("WakeAlpha_Btn", Focused)],
+        "L2": [Visual("WakeBeta_Btn", Focused)],
+        "L3": [Click("WakeBeta_Btn", 1)],
+    },
+)
