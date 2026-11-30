@@ -58,6 +58,17 @@ pub enum ParticleBlendMode {
     Additive,
 }
 
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq, Serialize, Deserialize, Archive, RkyvSerialize, RkyvDeserialize)]
+pub enum ParticleLightMode2D {
+    #[default]
+    Unlit,
+    Lit,
+}
+
+impl ParticleLightMode2D {
+    pub fn is_unlit(&self) -> bool { *self == Self::Unlit }
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize, Archive, RkyvSerialize, RkyvDeserialize)]
 pub struct ParticleSizeKey {
     pub t: f32,
@@ -98,6 +109,8 @@ pub struct ParticleSystem2D {
     pub order_in_layer: i32,
     pub sort_mode: ParticleSortMode,
     pub blend_mode: ParticleBlendMode,
+    #[serde(skip_serializing_if = "ParticleLightMode2D::is_unlit")]
+    pub light_mode: ParticleLightMode2D,
 }
 
 /// Scene serialization uses the same author fields as the ECS component.
@@ -131,6 +144,7 @@ impl Default for ParticleSystem2D {
             order_in_layer: 0,
             sort_mode: ParticleSortMode::default(),
             blend_mode: ParticleBlendMode::default(),
+            light_mode: ParticleLightMode2D::default(),
         }
     }
 }
