@@ -17,7 +17,8 @@ use me_ui::{Align, FlexDir, FontKind, TextAlign, UiNodeId, UiStyle, UiTree, Widg
 const CRUMB_H: f32 = 24.0;
 const GAME_BAR_H: f32 = 28.0;
 const GAME_CAMERA_WARNING_H: f32 = 76.0;
-const SCENE_COMPACT_W: f32 = 580.0;
+const GAME_OVERLAY_NO_CAM_H: f32 = 26.0;
+pub(crate) const SCENE_COMPACT_W: f32 = 580.0;
 const SCENE_STACKED_W: f32 = 420.0;
 pub(crate) const GAME_STAGE_COLOR: [f32; 4] = [0.05, 0.05, 0.06, 1.0];
 
@@ -98,8 +99,8 @@ pub fn build_game_pane(
     let has_camera = app.world.resource::<ExtractedScene>().active_camera.is_some();
     let has_overlay = !has_camera && app.world.query::<(me_ecs::Entity, &UiCanvas)>().iter(&app.world)
         .any(|(entity, canvas)| canvas.render_mode == CanvasRenderMode::ScreenSpaceOverlay && EditorState::is_entity_active(app, entity));
-    let content_h = (h - GAME_BAR_H - 1.0).max(80.0);
-    let area_h = if has_overlay { (content_h - GAME_CAMERA_WARNING_H).max(1.0) } else { content_h };
+    let content_h = (h - GAME_BAR_H - 1.0).max(1.0);
+    let area_h = if has_overlay { (content_h - GAME_OVERLAY_NO_CAM_H).max(1.0) } else { content_h };
     let stage = tree.spawn(
         "GameViewportStage",
         WidgetKind::Panel,
@@ -133,7 +134,10 @@ pub fn build_game_pane(
     tree.add_child(wrap, bar);
     let l = kit::hline(tree, "GameBar::line");
     tree.add_child(wrap, l);
-    if has_overlay { let warning = build_no_camera_warning(tree, state, w, None); tree.add_child(wrap, warning); }
+    if has_overlay {
+        let warning = build_overlay_camera_warning(tree, state, w);
+        tree.add_child(wrap, warning);
+    }
     let vp = tree.spawn(
         "game_view",
         WidgetKind::ViewportSlot { view_id: 2, title: "Game".into() },
@@ -146,9 +150,7 @@ pub fn build_game_pane(
         return wrap;
     }
     if !has_camera && !has_overlay {
-        let width = (w - 16.0).clamp(1.0, 400.0);
-        let pos = [(w - width) * 0.5, (area_h - GAME_CAMERA_WARNING_H) * 0.5];
-        let warning = build_no_camera_warning(tree, state, width, Some(pos));
+        let warning = build_no_camera_card(tree, state, w, area_h);
         tree.add_child(stage, warning);
     }
     if state.game_input.captured {
@@ -165,28 +167,74 @@ pub fn build_game_pane(
     wrap
 }
 
-fn build_no_camera_warning(tree: &mut UiTree, state: &EditorState, width: f32, pos: Option<[f32; 2]>) -> UiNodeId {
+fn camera_recovery_button(tree: &mut UiTree, state: &EditorState, label: &str, height: f32, available_w: f32) -> UiNodeId {
+    let create = kit::text_btn(tree, state, "GameCreateCam2DBtn", None, label, false, height, true, false, pk::WARN);
+    let style = tree.get(create).unwrap().style;
+    if style.width.is_some_and(|width| width > available_w) {
+        let pad = (available_w * 0.15).min(6.0);
+        tree.set_style(create, UiStyle { width: Some(available_w), pad: Some([pad, 0.0, pad, 0.0]), ..style });
+    }
+    create
+}
+
+fn build_overlay_camera_warning(tree: &mut UiTree, state: &EditorState, width: f32) -> UiNodeId {
+    let show_icon = width >= 120.0;
     let warning = tree.spawn("GameNoCameraWarning", WidgetKind::Panel, UiStyle {
-        direction: FlexDir::Column, width: Some(width), height: Some(GAME_CAMERA_WARNING_H), gap: 3.0,
-        align_items: Some(Align::Center), justify: Some(Align::Center), absolute_pos: pos, overlay: pos.is_some(),
-        corner_radius: if pos.is_some() { 6.0 } else { 0.0 }, fill_color: [0.17, 0.13, 0.09, 1.0], clip_children: true,
+        direction: FlexDir::Row, width: Some(width), height: Some(GAME_OVERLAY_NO_CAM_H),
+        pad: Some([8.0, 2.0, 8.0, 2.0]), gap: 6.0, align_items: Some(Align::Center), justify: Some(Align::End),
+        corner_radius: 0.0, fill_color: [0.16, 0.13, 0.09, 1.0], clip_children: true, flex_shrink: 0.0, ..Default::default()
+    });
+    if show_icon {
+        let icon = kit::icon(tree, "GameNoCameraIcon", ic::VIDEO, 13.0, pk::WARN);
+        tree.add_child(warning, icon);
+    }
+    let (title, label) = match width {
+        w if w >= 460.0 => (Some("Overlay UI active · No scene camera for world layers"), "+ Create 2D Camera"),
+        w if w >= 280.0 => (Some("Overlay active · No camera"), "+ Create 2D Camera"),
+        w if w >= 210.0 => (Some("No camera"), "+ 2D Camera"),
+        w if w >= 180.0 => (None, "+ 2D Camera"),
+        _ => (None, "+ Cam"),
+    };
+    if let Some(title) = title {
+        let title = kit::text_grow(tree, "GameNoCameraTitle", title, 11.0, pk::WARN, FontKind::Sans);
+        tree.add_child(warning, title);
+    } else if show_icon {
+        let spacer = kit::spacer(tree, "GameNoCameraWarning::spacer");
+        tree.add_child(warning, spacer);
+    }
+    let button_w = (width - 16.0 - if show_icon { 17.0 + 12.0 } else { 0.0 }).max(1.0);
+    let create = camera_recovery_button(tree, state, label, 20.0, button_w);
+    tree.add_child(warning, create);
+    warning
+}
+
+fn build_no_camera_card(tree: &mut UiTree, state: &EditorState, pane_w: f32, area_h: f32) -> UiNodeId {
+    let width = (pane_w - 16.0).clamp(1.0, 400.0);
+    let height = if area_h < 84.0 { area_h.max(28.0) } else { GAME_CAMERA_WARNING_H };
+    let pos = [(pane_w - width) * 0.5, ((area_h - height) * 0.5).max(0.0)];
+    let warning = tree.spawn("GameNoCameraWarning", WidgetKind::Panel, UiStyle {
+        direction: FlexDir::Column, width: Some(width), height: Some(height), gap: 3.0,
+        align_items: Some(Align::Center), justify: Some(Align::Center), absolute_pos: Some(pos), overlay: true,
+        corner_radius: 6.0, fill_color: [0.17, 0.13, 0.09, 1.0], clip_children: true,
         flex_shrink: 0.0, ..Default::default()
     });
     let content_w = (width - 16.0).max(1.0);
-    let title_row = kit::row(tree, "GameNoCameraTitleRow", 19.0, 5.0, [0.0, 0.0]);
-    tree.set_style(title_row, UiStyle { width: Some(content_w), justify: Some(Align::Center), ..tree.get(title_row).unwrap().style });
-    let icon = kit::icon(tree, "GameNoCameraIcon", ic::VIDEO, 14.0, pk::WARN);
-    let title = kit::text(tree, "GameNoCameraTitle", "Display 1 — No cameras rendering", 12.0, pk::WARN, FontKind::SansSemibold, Some((content_w - 23.0).clamp(1.0, 210.0)));
-    tree.add_child(title_row, icon);
-    tree.add_child(title_row, title);
-    tree.add_child(warning, title_row);
-    let prompt = kit::text(tree, "GameNoCameraHelp", "Add or activate a Camera to render this view", 11.0, pk::TEXT, FontKind::Sans, Some(content_w));
-    tree.set_style(prompt, UiStyle { text_align: TextAlign::Center, ..tree.get(prompt).unwrap().style });
-    tree.add_child(warning, prompt);
+    if height >= 46.0 {
+        let title_row = kit::row(tree, "GameNoCameraTitleRow", 19.0, 5.0, [0.0, 0.0]);
+        tree.set_style(title_row, UiStyle { width: Some(content_w), justify: Some(Align::Center), ..tree.get(title_row).unwrap().style });
+        let icon = kit::icon(tree, "GameNoCameraIcon", ic::VIDEO, 14.0, pk::WARN);
+        let title = kit::text(tree, "GameNoCameraTitle", "Display 1 — No cameras rendering", 12.0, pk::WARN, FontKind::SansSemibold, Some((content_w - 23.0).clamp(1.0, 210.0)));
+        tree.add_child(title_row, icon);
+        tree.add_child(title_row, title);
+        tree.add_child(warning, title_row);
+    }
+    if height >= 66.0 {
+        let prompt = kit::text(tree, "GameNoCameraHelp", "Add or activate a Camera to render this view", 11.0, pk::TEXT, FontKind::Sans, Some(content_w));
+        tree.set_style(prompt, UiStyle { text_align: TextAlign::Center, ..tree.get(prompt).unwrap().style });
+        tree.add_child(warning, prompt);
+    }
     let label = if width < 242.0 { "+ Create 2D Camera" } else { "+ Create Orthographic 2D Camera" };
-    let create = kit::text_btn(tree, state, "GameCreateCam2DBtn", None, label, false, 24.0, true, false, pk::WARN);
-    let style = tree.get(create).unwrap().style;
-    tree.set_style(create, UiStyle { width: style.width.map(|w| w.min(content_w)), ..style });
+    let create = camera_recovery_button(tree, state, label, 24.0, content_w);
     tree.add_child(warning, create);
     warning
 }
