@@ -4,10 +4,14 @@
 mod animation_capture;
 mod args;
 mod canvas;
+mod canvas_events;
+mod clipboard;
+mod native_canvas;
 mod presentation;
 
 use args::{Options, USAGE};
-use canvas::{CanvasEvent, PlayerCanvas, load_event_script};
+use canvas::PlayerCanvas;
+use canvas_events::{CanvasEvent, load_event_script};
 use me_app::{App, CorePlugin, Time};
 use me_base::{Quat, Vec3};
 use me_ecs::{LocalTransform, WorldTransform};
@@ -20,7 +24,8 @@ use me_project::{Project, ProjectError, Role, StartupReporter};
 use me_scene::{load_scene_bin, load_scene_ron, restore_scene_snapshot};
 use me_scene::animation_2d::AnimationPlugin2D;
 use me_script::ScriptPlugin;
-use me_ui_bridge::{CanvasRuntime, GameUiBridgePlugin, PointerAction};
+use me_ui_bridge::{CanvasRuntime, GameUiBridgePlugin};
+use native_canvas::NativeCanvasInput;
 use presentation::Presentation;
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
@@ -29,7 +34,6 @@ use std::time::Instant;
 use winit::application::ApplicationHandler;
 use winit::event::WindowEvent;
 use winit::event_loop::{ActiveEventLoop, EventLoop};
-use winit::keyboard::{Key, NamedKey};
 use winit::window::{Window, WindowId};
 
 fn build_app(project: &Path, scene_path: Option<&Path>) -> Result<App, String> {
@@ -132,9 +136,8 @@ struct PlayerWindowApp {
     project: PathBuf,
     width: u32,
     height: u32,
-    cursor: Option<[f32; 2]>,
     canvas: Option<PlayerCanvas>,
-    canvas_events: Vec<CanvasEvent>,
+    canvas_input: NativeCanvasInput,
     window: Option<Arc<Window>>,
     gpu: Option<Arc<GpuDevice>>,
     surface: Option<wgpu::Surface<'static>>,
@@ -146,14 +149,12 @@ struct PlayerWindowApp {
 }
 
 impl PlayerWindowApp {
-    fn apply_canvas_events(&mut self, event_loop: &ActiveEventLoop) {
-        let Some(canvas) = &mut self.canvas else { return; };
-        for event in self.canvas_events.drain(..) {
-            if let Err(err) = canvas.apply(&mut self.app, event) {
-                self.error = Some(err);
-                event_loop.exit();
-                break;
-            }
+    fn flush_canvas_keys(&mut self, event_loop: &ActiveEventLoop) {
+        if let (Some(window), Some(canvas)) = (&self.window, &mut self.canvas)
+            && let Err(err) = self.canvas_input.flush_keys(window, canvas, &mut self.app)
+        {
+            self.error = Some(err);
+            event_loop.exit();
         }
     }
 }
@@ -218,34 +219,8 @@ impl ApplicationHandler for PlayerWindowApp {
     fn window_event(&mut self, event_loop: &ActiveEventLoop, _id: WindowId, event: WindowEvent) {
         match event {
             WindowEvent::CloseRequested => event_loop.exit(),
-            WindowEvent::CursorMoved { position, .. } => {
-                self.cursor = Some([position.x as f32, position.y as f32]);
-                self.canvas_events.push(CanvasEvent::Pointer(PointerAction::Move, self.cursor));
-            }
-            WindowEvent::CursorLeft { .. } => {
-                self.cursor = None;
-                self.canvas_events.push(CanvasEvent::Pointer(PointerAction::Move, None));
-            }
-            WindowEvent::MouseInput { state, button: winit::event::MouseButton::Left, .. } => {
-                self.canvas_events.push(CanvasEvent::left(self.cursor, state.is_pressed()));
-            }
-            WindowEvent::Focused(false) => {
-                self.cursor = None;
-                self.canvas_events.push(CanvasEvent::Pointer(PointerAction::Cancel, None));
-            }
-            WindowEvent::KeyboardInput { event, .. } if event.state.is_pressed() && event.logical_key == Key::Named(NamedKey::Escape) => {
-                self.canvas_events.push(CanvasEvent::Pointer(PointerAction::Cancel, self.cursor));
-            }
-            WindowEvent::ScaleFactorChanged { scale_factor, .. } => {
-                self.canvas_events.push(CanvasEvent::Dpi(scale_factor as f32));
-            }
-            WindowEvent::Resized(new_size) => {
-                if new_size.width == 0 || new_size.height == 0 { self.last_frame = None; }
-                self.canvas_events.push(CanvasEvent::Resize(new_size.width, new_size.height));
-                if let Some(window) = &self.window { window.request_redraw(); }
-            }
             WindowEvent::RedrawRequested => {
-                self.apply_canvas_events(event_loop);
+                self.flush_canvas_keys(event_loop);
                 if self.error.is_some() || self.window.as_ref().is_some_and(|window| window.is_minimized() == Some(true)) {
                     self.last_frame = None;
                     return;
@@ -263,6 +238,7 @@ impl ApplicationHandler for PlayerWindowApp {
                     let now = Instant::now();
                     let delta = self.last_frame.replace(now).map_or(0.0, |last| now.duration_since(last).as_secs_f32());
                     canvas.tick(&mut self.app, delta);
+                    if let Some(window) = &self.window { self.canvas_input.sync_window(window, &self.app); }
                     let frame_opt = match surface.get_current_texture() {
                         wgpu::CurrentSurfaceTexture::Success(f)
                         | wgpu::CurrentSurfaceTexture::Suboptimal(f) => Some(f),
@@ -283,13 +259,22 @@ impl ApplicationHandler for PlayerWindowApp {
                     w.request_redraw();
                 }
             }
-            _ => {}
+            event => {
+                if let (Some(window), Some(canvas)) = (&self.window, &mut self.canvas) {
+                    if matches!(&event, WindowEvent::Resized(size) if size.width == 0 || size.height == 0) { self.last_frame = None; }
+                    let resize = matches!(event, WindowEvent::Resized(_) | WindowEvent::ScaleFactorChanged { .. });
+                    if let Err(err) = self.canvas_input.handle(window, canvas, &mut self.app, event) {
+                        self.error = Some(err);
+                        event_loop.exit();
+                    }
+                    if resize { window.request_redraw(); }
+                }
+            }
         }
     }
 
     fn about_to_wait(&mut self, event_loop: &ActiveEventLoop) {
-        // Minimized windows may never receive a redraw for their zero-sized resize.
-        self.apply_canvas_events(event_loop);
+        self.flush_canvas_keys(event_loop);
     }
 }
 
@@ -357,7 +342,10 @@ fn run() -> me_project::Result<()> {
             reporter.resolved(&project, &scene)?;
             Some(scene.absolute)
         } else {
-            options.scene.clone()
+            options.scene.clone().or_else(|| {
+                let default = PathBuf::from("scenes/Main.mscene.ron");
+                (options.nographics && project.join(&default).is_file()).then_some(default)
+            })
         };
         let app = build_app(&project, scene.as_deref()).map_err(|err| ProjectError::new("SceneLoadFailed", err))?;
         Ok((app, project))
@@ -381,7 +369,7 @@ fn run() -> me_project::Result<()> {
     };
     let mut runner = PlayerWindowApp {
         app, project, width: options.width, height: options.height, reporter,
-        cursor: None, canvas: None, canvas_events: Vec::new(), window: None, gpu: None,
+        canvas: None, canvas_input: NativeCanvasInput::default(), window: None, gpu: None,
         surface: None, surface_config: None, presentation: None, last_frame: None, error: None,
     };
     let result = event_loop.run_app(&mut runner).map_err(|err| err.to_string());

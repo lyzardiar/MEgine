@@ -5,6 +5,7 @@ use std::path::PathBuf;
 pub const USAGE: &str = "\
 Usage: me-player [--project DIR] [--scene PATH] [--width PIXELS] [--height PIXELS]
                  [--headless-capture [PNG] [--frames N] [[--simulate-click X,Y]... | --canvas-event-script RON]]
+       me-player --project DIR --nographics --out DIR [--frames N] [--canvas-event-script RON]
 Relative scene paths start at --project (default: current directory).
 Capture and event script paths are relative to the current directory.
 Capture advances N fixed steps (default: 1, 0 captures the initial state).
@@ -17,6 +18,7 @@ pub struct Options {
     pub width: u32,
     pub height: u32,
     pub capture: Option<PathBuf>,
+    pub nographics: bool,
     pub hub_result: Option<PathBuf>,
     pub frames: u32,
     pub clicks: Vec<Vec2>,
@@ -31,6 +33,7 @@ impl Options {
             width: 1280,
             height: 720,
             capture: None,
+            nographics: false,
             hub_result: None,
             frames: 1,
             clicks: Vec::new(),
@@ -38,6 +41,7 @@ impl Options {
         };
         let mut frames = None;
         let mut args = args.into_iter().peekable();
+        let mut output_dir: Option<PathBuf> = None;
         while let Some(flag) = args.next() {
             let flag = flag.to_str().ok_or_else(|| format!("invalid option {flag:?}"))?;
             let mut value = || {
@@ -60,10 +64,19 @@ impl Options {
                     let path = value().unwrap_or_else(|_| "tmp/docs-artifacts/M1/player_pbr.png".into());
                     options.capture = Some(path.into());
                 }
+                "--nographics" => options.nographics = true,
+                "--out" => output_dir = Some(value()?.into()),
                 "--simulate-click" => options.clicks.push(click_position(value()?)?),
                 "--canvas-event-script" => options.event_script = Some(value()?.into()),
                 _ => return Err(format!("unknown option {flag}")),
             }
+        }
+        match (options.nographics, output_dir) {
+            (true, Some(dir)) if options.capture.is_none() => options.capture = Some(dir.join("player.png")),
+            (true, Some(_)) => return Err("--nographics --out conflicts with --headless-capture".into()),
+            (true, None) => return Err("--nographics requires --out DIR".into()),
+            (false, Some(_)) => return Err("--out requires --nographics".into()),
+            (false, None) => {}
         }
         if options.event_script.is_some() {
             if !options.clicks.is_empty() {
