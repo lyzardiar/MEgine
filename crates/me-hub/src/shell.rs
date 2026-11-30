@@ -20,11 +20,15 @@ pub const INPUT: Color = rgb(0x2a2a2a);
 pub const EDGE: Color = rgb(0x3a3a3a);
 pub const PINK: Color = rgb(0xf0507a);
 pub const SELECTED: Color = [PINK[0], PINK[1], PINK[2], 0.16];
+pub const SURFACE: Color = SHELL;
+pub const FOCUS_PINK: Color = rgb(0xf472b6);
 pub const CYAN: Color = rgb(0x38bdf8);
 pub const PURPLE: Color = rgb(0xc792ea);
+pub const MINT: Color = rgb(0x34d399);
+pub const SLATE: Color = rgb(0x94a3b8);
 pub const GREEN: Color = rgb(0x2fbf71);
 pub const AMBER: Color = rgb(0xf5a524);
-pub const RED: Color = rgb(0xf04d58);
+pub const RED: Color = rgb(0xf87171);
 pub const TEXT: Color = rgb(0xe4e3e6);
 pub const MUTED: Color = rgb(0xaaa8af);
 pub const CLEAR: Color = [0.0; 4];
@@ -41,6 +45,7 @@ pub struct Layout {
     pub detail_scroll: Option<detail_scroll::DetailScroll>,
     pub project_offset: usize,
     pub focused: String,
+    pub new_project_grid: Option<bool>,
     visible_actions: HashSet<String>,
 }
 
@@ -70,6 +75,7 @@ pub struct Ui<'a> {
     tree: UiTree,
     actions: Vec<(String, UiNodeId)>,
     detail_content: Option<(UiNodeId, UiNodeId)>,
+    invalid_input_focus: Option<(UiNodeId, UiNodeId)>,
     project_offset: usize,
     modal: bool,
     scale: f32,
@@ -79,7 +85,7 @@ pub struct Ui<'a> {
 pub fn build(state: &State, size: [u32; 2], dpi: f32, hover: Option<&str>) -> Layout {
     let width = size[0] as f32 / dpi;
     let height = size[1] as f32 / dpi;
-    let mut ui = Ui { state, tree: UiTree::new(), actions: vec![], detail_content: None, project_offset: state.offset, modal: false, scale: dpi, hover };
+    let mut ui = Ui { state, tree: UiTree::new(), actions: vec![], detail_content: None, invalid_input_focus: None, project_offset: state.offset, modal: false, scale: dpi, hover };
     ui.tree.set_scale_factor(dpi);
     let root = ui.node(None, "Hub", WidgetKind::Panel, UiStyle { width: Some(width), height: Some(height), gap: 0.0, fill_color: SHELL, ..Default::default() });
     ui.tree.set_root(root);
@@ -108,15 +114,22 @@ pub fn build(state: &State, size: [u32; 2], dpi: f32, hover: Option<&str>) -> La
     ui.deprioritize_focus(&["HubMinimize", "HubMaximize", "HubClose"]);
     if state.modal.is_some() {
         ui.actions.clear();
+        ui.detail_content = None;
         ui.modal = true;
         new_project_modal::build(&mut ui, root, width, height);
     }
     ui.tree.compute_layout(size[0] as f32, size[1] as f32);
     let detail_scroll = detail_scroll::finish(&mut ui, size);
+    if let Some((field, outline)) = ui.invalid_input_focus {
+        let UiRect { x, y, width, height } = ui.tree.get(field).expect("focused input").computed_rect;
+        let inset = 1.5 * dpi;
+        ui.tree.get_mut(outline).expect("input focus outline").computed_rect =
+            UiRect { x: x - inset, y: y - inset, width: width + 2.0 * inset, height: height + 2.0 * inset };
+    }
     let visible_actions = ui.actions.iter().filter(|(_, id)| fully_visible(&ui.tree, *id)).map(|(name, _)| name.clone()).collect::<HashSet<_>>();
     let focus = ui.actions.into_iter().filter(|(name, _)| visible_actions.contains(name) || detail_scroll.as_ref().is_some_and(|scroll| scroll.reveal(name, 0).is_some()))
         .map(|(name, _)| name).collect();
-    Layout { tree: ui.tree, focus, detail_scroll, project_offset: ui.project_offset, focused: state.focus.clone(), visible_actions }
+    Layout { tree: ui.tree, focus, detail_scroll, project_offset: ui.project_offset, focused: state.focus.clone(), new_project_grid: matches!(&state.modal, Some(crate::state::Modal::New(_))).then_some(width >= crate::templates::GRID_WIDTH), visible_actions }
 }
 
 fn fully_visible(tree: &UiTree, id: UiNodeId) -> bool {
@@ -217,14 +230,18 @@ impl Ui<'_> {
         style.text_align = TextAlign::Left;
         style.ellipsis = true;
         style.padding = 4.0;
+        self.styled_label(parent, id, text, style, size)
+    }
+
+    pub fn styled_label(&mut self, parent: UiNodeId, id: &str, text: &str, style: UiStyle, size: f32) -> UiNodeId {
         self.node(Some(parent), id, WidgetKind::Label { text: text.into(), font_size: size * self.scale }, style)
     }
 
     pub fn action(&mut self, parent: UiNodeId, id: &str, mut style: UiStyle, enabled: bool, kind: WidgetKind) -> UiNodeId {
         if enabled {
-            if self.state.focus == id {
+            if self.state.focus == id && style.border_color != RED {
                 style.border_width = 1.5;
-                style.border_color = PINK;
+                style.border_color = FOCUS_PINK;
             }
             if self.hover == Some(id) && style.fill_color != PINK {
                 style.fill_color = HOVER;
@@ -273,13 +290,23 @@ impl Ui<'_> {
     }
 
     pub fn input(&mut self, parent: UiNodeId, id: &str, value: &str, placeholder: &str, field: FieldStyle) {
+        self.input_sized(parent, id, value, placeholder, field, 30.0);
+    }
+
+    pub fn input_sized(&mut self, parent: UiNodeId, id: &str, value: &str, placeholder: &str, field: FieldStyle, height: f32) {
         let FieldStyle { grow, invalid, enabled } = field;
         let focused = self.state.focus == id && enabled;
-        self.action(parent, id, UiStyle { height: Some(30.0), flex_grow: if grow { 1.0 } else { 0.0 }, padding: 8.0,
+        let input = self.action(parent, id, UiStyle { height: Some(height), flex_grow: if grow { 1.0 } else { 0.0 }, padding: 8.0,
             corner_radius: 3.0, border_width: 1.0, border_color: if invalid { RED } else { EDGE }, fill_color: INPUT,
-            text_color: TEXT, ellipsis: true, ..Default::default() }, enabled, WidgetKind::TextInput {
+            text_color: TEXT, text_align: TextAlign::Left, ellipsis: true, ..Default::default() }, enabled, WidgetKind::TextInput {
             value: value.into(), placeholder: placeholder.into(), focused, ime_preedit: if focused { self.state.ime.preedit.clone() } else { String::new() }
         });
+        if focused && invalid {
+            // Size the outer stroke from the final input rect, preserving the red validation border.
+            let outline = self.panel(input, &format!("{id}::focusRing"), UiStyle { absolute_pos: Some([0.0, 0.0]), corner_radius: 4.5,
+                border_width: 1.5, border_color: FOCUS_PINK, ..Default::default() });
+            self.invalid_input_focus = Some((input, outline));
+        }
     }
 
     fn deprioritize_focus(&mut self, names: &[&str]) {

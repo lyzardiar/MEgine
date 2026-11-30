@@ -1,6 +1,6 @@
 use super::*;
 use crate::launch_runner::WAIT;
-use me_project::{ENGINE_FILE, EngineManifest, PROJECT_FILE, ProjectManifest, SCHEMA_VERSION, atomic_ron, unique_id};
+use me_project::{ENGINE_FILE, EngineManifest, PROJECT_FILE, ProjectManifest, ProjectTemplate, SCHEMA_VERSION, atomic_ron, unique_id};
 use std::{env, fs, process::Command, time::{Duration, Instant}};
 
 const VERSION: &str = "1.2.3";
@@ -273,4 +273,116 @@ fn retry_timeout_keeps_attempt_locked_and_leaves_new_override_for_next_launch() 
     assert_eq!(state.override_path(), None);
     assert!(fixture.opened(&project).is_some());
     assert_eq!(fixture.launch_dirs().len(), 2);
+}
+
+#[test]
+fn four_template_headless_checks_use_native_ui_routes_and_child_receipts() {
+    let fixture = Fixture::new();
+    let engine = fixture.engine("Four Templates", &[Role::Cli, Role::Editor, Role::Player], false);
+    let root = fixture.root.join("headless-template-review");
+    fs::create_dir(&root).unwrap();
+    let install = Install::load(&engine).unwrap();
+    crate::headless_ui::templates::verify(&root, &install).unwrap();
+}
+
+#[test]
+fn older_cli_and_scaffold_io_failures_keep_the_wizard_retryable() {
+    use crate::{cli, headless_ui::templates::busy, input, install::scaffold_error};
+    use std::ffi::OsString;
+    let fixture = Fixture::new();
+    let old = fixture.engine("Older Engine", &[Role::Cli], true);
+    fs::write(old.join("old-templates"), []).unwrap();
+    let current = fixture.engine("Current Engine", &[Role::Cli], true);
+    let broken = fixture.engine("I-O Engine", &[Role::Cli], true);
+    fs::write(broken.join("io-failure"), []).unwrap();
+    fixture.engine("Fourth Engine", &[Role::Cli], true);
+    let mut state = State::new(fixture.store.clone(), true);
+    wait(&mut state, |s| s.snapshot.engines(Role::Cli).len() == 4);
+    state.new_project();
+    input::activate(&mut state, "NewProjEnginePickBtn");
+    let layout = crate::shell::build(&state, [640, 480], 1.0, None);
+    let first = layout.focus.iter().position(|id| id == "NewProjEnginePickBtn").unwrap();
+    assert_eq!(layout.focus[first + 1..], ["NewProjEngineChoice_0", "NewProjEngineChoice_1", "NewProjEngineChoice_2", "NewProjEngineNext", "HubModalCancel"]);
+    input::activate(&mut state, "NewProjEngineNext");
+    let layout = crate::shell::build(&state, [640, 480], 1.0, None);
+    assert!(layout.actionable("NewProjEngineChoice_3") && !layout.actionable("NewProjEngineChoice_0"));
+    input::activate(&mut state, "HubModalCancel");
+    let state_file = fixture.store.dir.join("hub_projects.ron");
+    for (id, template, name) in [("TemplateCard_Pixel2D", ProjectTemplate::Pixel2D, "像素 中文工程"), ("TemplateCard_Empty", ProjectTemplate::Empty, "空白 中文工程")] {
+        let old_bytes = fs::read(&state_file).unwrap();
+        let folder = format!("{name} 目录");
+        let target = fixture.root.join(&folder);
+        let args = ["project".into(), "new".into(), target.clone().into_os_string(), "--template".into(), template.flag().into(),
+            "--name".into(), name.into(), "--engine".into(), old.clone().into_os_string()];
+        let failure = cli::execute(&fixture.store, &args).unwrap_err();
+        assert_eq!(failure.error.code, "UnsupportedTemplate");
+        assert_eq!(cli::failure_exit(&failure), 4);
+        assert!(!target.exists());
+
+        state.new_project();
+        state.edit_text(Some(name));
+        state.set_focus("NewProjFolderInput");
+        state.replace_text = true;
+        state.edit_text(Some(&folder));
+        input::activate(&mut state, id);
+        let assert_draft = |state: &State, engine: &Path| {
+            assert!(matches!(&state.modal, Some(Modal::New(draft)) if !draft.busy && draft.name == name && draft.folder == folder
+                && draft.manual_folder && draft.template == template && draft.engine.as_deref() == Some(engine) && draft.parent_path() == fixture.root));
+        };
+        if let Some(Modal::New(draft)) = &mut state.modal {
+            draft.pick_parent(fixture.root.clone());
+            draft.engine = Some(old.clone());
+        }
+        state.create(false);
+        busy(&mut state).unwrap();
+        wait(&mut state, |s| s.modal_error.is_some());
+        assert_eq!(state.modal_error.as_ref().unwrap().code, "UnsupportedTemplate");
+        assert_draft(&state, &old);
+        let choice = |s: &State, root: &Path| s.snapshot.engines(Role::Cli).iter().position(|engine| engine.root == root).unwrap();
+        input::activate(&mut state, "NewProjEnginePickBtn");
+        let index = choice(&state, &broken);
+        input::activate(&mut state, &format!("NewProjEngineChoice_{index}"));
+        assert!(state.modal_error.is_none());
+        state.create(false);
+        wait(&mut state, |s| s.modal_error.is_some());
+        assert_eq!(state.modal_error.as_ref().unwrap().code, "ScaffoldFailed");
+        assert_draft(&state, &broken);
+        assert!(!target.exists());
+        assert_eq!(fs::read(&state_file).unwrap(), old_bytes);
+        input::activate(&mut state, "NewProjEnginePickBtn");
+        let engine = if template == ProjectTemplate::Pixel2D { &old } else { &current };
+        let index = choice(&state, engine);
+        input::activate(&mut state, &format!("NewProjEngineChoice_{index}"));
+        assert!(state.modal_error.is_none());
+        let expected = if template == ProjectTemplate::Pixel2D {
+            state.create(false);
+            wait(&mut state, |s| s.modal_error.is_some());
+            input::activate(&mut state, "TemplateCard_2D");
+            assert!(state.modal_error.is_none());
+            ProjectTemplate::Canvas2D
+        } else { template };
+        state.create(false);
+        wait(&mut state, |s| s.modal.is_none());
+        let project = Project::open(&target).unwrap();
+        assert_eq!(project.manifest.template, Some(expected));
+        assert_eq!(fixture.opened(&project), None);
+    }
+
+    let target = fixture.root.join("Invalid arguments");
+    let args = ["project".into(), "new".into(), target.clone().into_os_string(), "--template".into(), "empty".into(),
+        "--name".into(), " \t ".into(), "--engine".into(), current.into_os_string()];
+    let failure = cli::execute(&fixture.store, &args).unwrap_err();
+    assert_eq!(cli::failure_exit(&failure), 2);
+    assert!(failure.error.message.contains("--name must not be blank"));
+    for start in [3, 5, 7] {
+        let mut args: Vec<OsString> = args.to_vec();
+        args[6] = "Valid name".into();
+        args.drain(start..start + 2);
+        assert_eq!(cli::failure_exit(&cli::execute(&fixture.store, &args).unwrap_err()), 2);
+    }
+    assert!(!target.exists());
+    let error = scaffold_error(Some(2), "InvalidArgument: --name must not be blank", &target, ProjectTemplate::Pixel2D);
+    assert_eq!(error.code, "InvalidArgument");
+    let error = scaffold_error(Some(3), "InvalidArgument: expected 2d or 3d, got pixel-2d", &target, ProjectTemplate::Pixel2D);
+    assert_eq!(error.code, "InvalidArgument");
 }

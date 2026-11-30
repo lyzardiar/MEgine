@@ -2,7 +2,7 @@ use crate::{catalog::Store, input, renderer::Renderer, shell::{self, Layout}, st
 use me_gpu::{GpuDevice, GpuDeviceConfig, wgpu};
 use me_project::{ProjectError, Result};
 use std::{path::{Path, PathBuf}, process::Command, sync::Arc, time::{Duration, Instant}};
-use winit::{application::ApplicationHandler, dpi::{LogicalSize, PhysicalPosition}, event::{ElementState, Ime, MouseButton, MouseScrollDelta, WindowEvent},
+use winit::{application::ApplicationHandler, dpi::{LogicalSize, PhysicalPosition, PhysicalSize}, event::{ElementState, Ime, MouseButton, MouseScrollDelta, WindowEvent},
     event_loop::{ActiveEventLoop, ControlFlow, EventLoop}, keyboard::ModifiersState, window::{CursorIcon, ResizeDirection, Window, WindowId}};
 
 pub fn run(store: Store) -> Result<()> {
@@ -82,7 +82,7 @@ impl HubWindow {
             Some(Effect::Browse(folder)) => match browse(window, folder) {
                 Ok(Some(path)) => {
                     match &mut self.state.modal {
-                        Some(Modal::New(draft)) => draft.parent = path.display().to_string(),
+                        Some(Modal::New(draft)) => draft.pick_parent(path),
                         Some(Modal::Path { value, .. }) => *value = path.display().to_string(),
                         None => {}
                     }
@@ -171,6 +171,12 @@ impl ApplicationHandler for HubWindow {
                     self.hover = hover;
                     layout = build(&self.state, self.hover.as_deref());
                 }
+                if let Some((_, field)) = layout.tree.iter().find(|(_, node)| node.name == layout.focused
+                    && matches!(node.kind, me_ui::WidgetKind::TextInput { focused: true, .. }))
+                {
+                    let rect = field.computed_rect;
+                    surface.window.set_ime_cursor_area(PhysicalPosition::new(rect.x, rect.y), PhysicalSize::new(rect.width, rect.height));
+                }
                 surface.draw(&layout.tree, size);
                 self.layout = Some(layout);
                 return;
@@ -208,12 +214,17 @@ impl ApplicationHandler for HubWindow {
             }
             WindowEvent::ModifiersChanged(mods) => self.mods = mods.state(),
             WindowEvent::KeyboardInput { event, .. } if event.state.is_pressed() => {
-                if let Some(layout) = &self.layout {
+                let new_project = self.surface.as_ref().filter(|_| matches!(&self.state.modal, Some(Modal::New(_)))
+                    || self.layout.as_ref().is_some_and(|layout| layout.new_project_grid.is_some())).map(|surface| {
+                    let size = surface.window.inner_size();
+                    shell::build(&self.state, [size.width, size.height], surface.window.scale_factor() as f32, self.hover.as_deref())
+                });
+                if let Some(layout) = new_project.as_ref().or(self.layout.as_ref()) {
                     let effect = input::key(&mut self.state, layout, &event.logical_key, self.mods, event.text.as_deref());
                     self.effect(event_loop, effect);
                 }
             }
-            WindowEvent::Ime(Ime::Preedit(text, cursor)) => {
+            WindowEvent::Ime(Ime::Preedit(text, cursor)) if self.state.accepts_text() => {
                 self.state.ime.composing = !text.is_empty();
                 self.state.ime.preedit = text;
                 self.state.ime.cursor_range = cursor;

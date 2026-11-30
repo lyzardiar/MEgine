@@ -1,80 +1,149 @@
-use crate::{diagnostics_view::WrappedLabel, path_fmt::{clean_error_text, middle_elide_path}, shell::*, state::{Draft, Modal, Prompt}};
-use me_project::{ProjectTemplate, Role, same_directory};
-use me_ui::{Align, FlexDir, UiNodeId, UiStyle, WidgetKind};
+use crate::{diagnostics_view::WrappedLabel, path_fmt::{clean_error_text, middle_elide_path, text_width}, shell::*, state::{Draft, Modal, Prompt}, templates::{self, CARDS, Card, GRID_WIDTH}};
+use me_project::{Role, same_directory};
+use me_ui::{Align, FlexDir, TextAlign, UiNodeId, UiStyle, WidgetKind};
+use std::path::Path;
+
+struct Metrics {
+    grid: bool,
+    compact: bool,
+    padding: f32,
+    gap: f32,
+    title: f32,
+    card: f32,
+    card_gap: f32,
+    field_label: f32,
+    field: f32,
+    engine: f32,
+    choices: f32,
+    preview: f32,
+    actions: f32,
+}
+
+impl Metrics {
+    fn new(width: f32, height: f32) -> Self {
+        if width >= GRID_WIDTH {
+            Self { grid: true, compact: false, padding: 12.0, gap: 4.0, title: 26.0, card: 52.0, card_gap: 5.0,
+                field_label: 18.0, field: 30.0, engine: 27.0, choices: 25.0, preview: 20.0, actions: 30.0 }
+        } else if height >= 540.0 {
+            Self { grid: false, compact: false, padding: 10.0, gap: 4.0, title: 24.0, card: 44.0, card_gap: 4.0,
+                field_label: 15.0, field: 28.0, engine: 26.0, choices: 26.0, preview: 20.0, actions: 30.0 }
+        } else {
+            Self { grid: false, compact: true, padding: 6.0, gap: 3.0, title: 22.0, card: 37.0, card_gap: 3.0,
+                field_label: 14.0, field: 26.0, engine: 24.0, choices: 24.0, preview: 18.0, actions: 27.0 }
+        }
+    }
+}
 
 pub fn build(ui: &mut Ui<'_>, root: UiNodeId, width: f32, height: f32) {
     let Some(modal) = &ui.state.modal else { return; };
     let overlay = ui.panel(root, "HubModalBackdrop", UiStyle { width: Some(width), height: Some(height), absolute_pos: Some([0.0, 0.0]),
         popup: true, fill_color: [0.0, 0.0, 0.0, 0.58], align_items: Some(Align::Center), justify: Some(Align::Center), corner_radius: 0.0, ..Default::default() });
-    let narrow = width < 760.0;
-    let pane_width = (width - 48.0).min(if matches!(modal, Modal::New(_)) { 680.0 } else { 560.0 });
-    let pane = ui.panel(overlay, if matches!(modal, Modal::New(_)) { "NewProjectModal" } else { "HubPathModal" }, UiStyle {
-        width: Some(pane_width), padding: 12.0, gap: 4.0,
-        border_width: 1.0, border_color: EDGE, corner_radius: 5.0, shadow_blur: 4.0, fill_color: DETAIL, ..Default::default()
+    let metrics = Metrics::new(width, height);
+    let is_new = matches!(modal, Modal::New(_));
+    let (pane_width, padding, gap) = if is_new { ((width - 32.0).clamp(320.0, 680.0), metrics.padding, metrics.gap) }
+        else { ((width - 48.0).min(560.0), 12.0, 4.0) };
+    let pane = ui.panel(overlay, if is_new { "NewProjectModal" } else { "HubPathModal" }, UiStyle {
+        width: Some(pane_width), padding, gap, border_width: 1.0, border_color: EDGE, corner_radius: 5.0, shadow_blur: 4.0, fill_color: DETAIL, ..Default::default()
     });
-    let content_width = pane_width - 24.0;
+    let content_width = pane_width - 2.0 * padding;
     match modal {
-        Modal::New(draft) => new_project(ui, pane, draft, narrow, height, content_width),
+        Modal::New(draft) => new_project(ui, pane, draft, &metrics, content_width),
         Modal::Path { kind, value, duplicate } => path_prompt(ui, pane, *kind, value, *duplicate, content_width),
     }
 }
 
-fn new_project(ui: &mut Ui<'_>, pane: UiNodeId, draft: &Draft, narrow: bool, height: f32, content_width: f32) {
-    ui.label(pane, "NewProjectModal::title", "New Project", TEXT, 18.0, 28.0);
-    let cards = ui.panel(pane, "NewProjectTemplates", UiStyle { direction: if narrow { FlexDir::Column } else { FlexDir::Row }, gap: 5.0, ..Default::default() });
-    for (template, id, title, summary, tint) in [
-        (ProjectTemplate::Canvas2D, "TemplateCard_2D", "Canvas 2D Starter", "Orthographic camera, 4 Sprites, Canvas HUD and script SDK", CYAN),
-        (ProjectTemplate::Basic3D, "TemplateCard_3D", "Basic 3D", "Perspective camera, directional light, ground and HeroCube", PURPLE),
-    ] {
-        let card_height = if narrow && height < 520.0 { 43.0 } else { 53.0 };
-        let card = ui.action(cards, id, UiStyle { height: Some(card_height), flex_grow: if narrow { 0.0 } else { 1.0 },
-            padding: 4.0, gap: 0.0, border_width: 1.0, border_color: if template == draft.template { tint } else { EDGE },
-            fill_color: if template == draft.template { SELECTED } else { CARD }, ..Default::default() }, !draft.busy, WidgetKind::Panel);
-        ui.label(card, &format!("{id}::label"), title, tint, 13.0, 20.0);
-        ui.label(card, &format!("{id}::summary"), summary, TEXT, 11.0, 16.0);
-    }
-    ui.label(pane, "NewProjNameInput::label", "Project Name", MUTED, 11.0, 15.0);
-    ui.input(pane, "NewProjNameInput", &draft.name, "Enter a name", FieldStyle { grow: false, invalid: false, enabled: !draft.busy });
-    ui.label(pane, "NewProjParentInput::label", "Parent Folder", MUTED, 11.0, 15.0);
-    let parent = ui.row(pane, "NewProjParent", Some(30.0), CLEAR);
-    ui.input(parent, "NewProjParentInput", &clean_error_text(&draft.parent), "Absolute folder path", FieldStyle { grow: true, invalid: false, enabled: !draft.busy });
-    ui.button(parent, "NewProjBrowseBtn", "Browse…", (Some(86.0), 29.0), CARD, !draft.busy);
-    ui.label(pane, "NewProjFolderInput::label", "Folder Name", MUTED, 11.0, 15.0);
-    let target = draft.target();
-    let exists = target.as_ref().is_err_and(|err| err.code == "DestinationExists");
-    ui.input(pane, "NewProjFolderInput", &draft.folder, "Folder name", FieldStyle { grow: false, invalid: exists, enabled: !draft.busy });
-    let engine = ui.state.snapshot.engines(Role::Cli).into_iter()
-        .find(|engine| draft.engine.as_ref().is_some_and(|selected| same_directory(selected, &engine.root)));
-    let label = engine.map_or_else(|| "Select Engine Installation ▾".into(), |engine| format!("{} [{}] ▾", engine.manifest.engine_version, engine.manifest.build_id));
-    ui.button(pane, "NewProjEnginePickBtn", &label, (None, 26.0), CARD, !draft.busy);
-    if draft.engine_menu {
-        let choices = ui.state.snapshot.engines(Role::Cli);
-        let row = ui.row(pane, "NewProjEngineChoices", Some(27.0), CLEAR);
-        for (index, engine) in choices.iter().enumerate().skip(draft.engine_offset).take(3) {
-            ui.button(row, &format!("NewProjEngineChoice_{index}"), &engine.manifest.build_id, (Some(137.0), 25.0), CARD, !draft.busy);
+fn new_project(ui: &mut Ui<'_>, pane: UiNodeId, draft: &Draft, metrics: &Metrics, content_width: f32) {
+    ui.label(pane, "NewProjectModal::title", "New Project", TEXT, 18.0, metrics.title);
+    let cards = ui.panel(pane, "NewProjectTemplates", UiStyle { gap: metrics.card_gap, flex_shrink: 0.0, ..Default::default() });
+    if metrics.grid {
+        for (index, items) in CARDS.chunks_exact(2).enumerate() {
+            let row = ui.panel(cards, &format!("NewProjectTemplates::row_{index}"), UiStyle { direction: FlexDir::Row,
+                height: Some(metrics.card), gap: metrics.card_gap, flex_shrink: 0.0, ..Default::default() });
+            for card in items { template_card(ui, row, card, draft, metrics); }
         }
-        if choices.len() > 3 { ui.button(row, "NewProjEngineNext", "More…", (Some(65.0), 25.0), CARD, !draft.busy); }
-    }
-    let preview = "NewProjTargetPreview";
-    let preview_error = ui.state.modal_error.as_ref().or_else(|| {
-        if draft.name.is_empty() && draft.folder.is_empty() { None } else { target.as_ref().err() }
-    });
-    if draft.busy {
-        ui.label(pane, preview, "Creating project via me-cli…", MUTED, 11.0, 23.0);
-    } else if let Some(error) = preview_error {
-        let label = WrappedLabel::for_error(error, None, content_width, 11.0);
-        ui.wrapped_label(pane, preview, &label, if ui.state.modal_error.is_some() || exists { RED } else { AMBER });
-    } else if let Ok(target) = &target {
-        let text = middle_elide_path(&target.join(me_project::PROJECT_FILE), content_width - 8.0, 11.0);
-        ui.label(pane, preview, &text, MUTED, 11.0, 23.0);
     } else {
-        ui.label(pane, preview, "Project destination", MUTED, 11.0, 23.0);
+        for card in &CARDS { template_card(ui, cards, card, draft, metrics); }
     }
-    let actions = ui.row(pane, "NewProjectModal::actions", Some(31.0), CLEAR);
-    let enabled = target.is_ok() && engine.is_some() && !draft.busy;
-    ui.button(actions, "HubModalCancel", "Cancel", (Some(74.0), 29.0), CARD, !draft.busy);
-    ui.button(actions, "NewProjCreateOnlyBtn", "Create Only", (Some(111.0), 29.0), CARD, enabled);
-    ui.button(actions, "NewProjCreateOpenBtn", "Create & Open", (Some(122.0), 29.0), PINK, enabled);
+
+    let target = draft.target();
+    let enabled = !draft.busy;
+    let blank_name = draft.name.trim().is_empty();
+    let field = |grow, invalid| FieldStyle { grow, invalid: enabled && invalid, enabled };
+    ui.label(pane, "NewProjNameInput::label", "Project Name", MUTED, 11.0, metrics.field_label);
+    ui.input_sized(pane, "NewProjNameInput", &draft.name, "Enter a name", field(false, blank_name), metrics.field);
+    ui.label(pane, "NewProjParentInput::label", "Parent Folder", MUTED, 11.0, metrics.field_label);
+    let parent = ui.row(pane, "NewProjParent", Some(metrics.field), CLEAR);
+    let state = ui.state;
+    let preedit_width = |id| if state.focus == id { text_width(&state.ime.preedit, 12.0) + 6.0 } else { 0.0 };
+    let parent_text = middle_elide_path(draft.parent_path(), content_width - 108.0 - preedit_width("NewProjParentInput"), 12.0);
+    ui.input_sized(parent, "NewProjParentInput", &parent_text, "Absolute folder path", field(true, false), metrics.field);
+    ui.button(parent, "NewProjBrowseBtn", "Browse…", (Some(86.0), metrics.field), CARD, enabled);
+    ui.label(pane, "NewProjFolderInput::label", "Folder Name", MUTED, 11.0, metrics.field_label);
+    let folder_text = middle_elide_path(Path::new(&draft.folder), content_width - 16.0 - preedit_width("NewProjFolderInput"), 12.0);
+    ui.input_sized(pane, "NewProjFolderInput", &folder_text, "Folder name", field(false, !blank_name && target.is_err()), metrics.field);
+
+    let choices = ui.state.snapshot.engines(Role::Cli);
+    let engine = choices.iter().find(|engine| draft.engine.as_ref().is_some_and(|selected| same_directory(selected, &engine.root)));
+    let label = engine.map_or_else(|| "Select Engine Installation ▾".into(), |engine| format!("Engine: {} [{}] ▾", engine.manifest.engine_version, engine.manifest.build_id));
+    ui.button(pane, "NewProjEnginePickBtn", &label, (None, metrics.engine), CARD, enabled);
+    if draft.engine_menu && !choices.is_empty() {
+        let row = ui.row(pane, "NewProjEngineChoices", Some(metrics.choices), CLEAR);
+        for (index, engine) in choices.iter().enumerate().skip(draft.engine_offset).take(3) {
+            ui.button(row, &format!("NewProjEngineChoice_{index}"), &engine.manifest.build_id, (Some(137.0), metrics.choices), CARD, enabled);
+        }
+        if choices.len() > 3 { ui.button(row, "NewProjEngineNext", "More…", (Some(65.0), metrics.choices), CARD, enabled); }
+    }
+    preview(ui, pane, draft, &target, metrics, content_width);
+
+    let actions = ui.panel(pane, "NewProjectModal::actions", UiStyle { direction: FlexDir::Row, height: Some(metrics.actions), flex_shrink: 0.0,
+        gap: 6.0, align_items: Some(Align::Center), justify: Some(Align::End), ..Default::default() });
+    let can_create = enabled && target.is_ok() && engine.is_some();
+    ui.button(actions, "HubModalCancel", "Cancel", (Some(74.0), metrics.actions), CARD, enabled);
+    ui.button(actions, "NewProjCreateOnlyBtn", "Create Only", (Some(111.0), metrics.actions), CARD, can_create);
+    ui.button(actions, "NewProjCreateOpenBtn", "Create & Open", (Some(122.0), metrics.actions), PINK, can_create);
+}
+
+fn template_card(ui: &mut Ui<'_>, parent: UiNodeId, item: &Card, draft: &Draft, metrics: &Metrics) {
+    let Card { template, id, summary } = *item;
+    let (badge, tint) = templates::badge(Some(template));
+    let selected = template == draft.template;
+    let card = ui.action(parent, id, UiStyle { width: metrics.grid.then_some(0.0), height: Some(metrics.card), flex_grow: if metrics.grid { 1.0 } else { 0.0 },
+        flex_shrink: 0.0, padding: 4.0, gap: 0.0, justify: Some(Align::Center), corner_radius: 3.0, border_width: 1.0,
+        border_color: if selected { tint } else { EDGE }, fill_color: if selected { SELECTED } else { CARD }, ..Default::default() }, !draft.busy, WidgetKind::Panel);
+    let header = ui.row(card, &format!("{id}::header"), Some(16.0), CLEAR);
+    ui.styled_label(header, &format!("{id}::badge"), badge, UiStyle { width: Some(34.0), height: Some(16.0),
+        flex_shrink: 0.0, fill_color: SURFACE, border_width: 1.0, border_color: tint, corner_radius: 3.0,
+        text_align: TextAlign::Center, text_color: if draft.busy { MUTED } else { tint }, ..Default::default() }, 10.0);
+    ui.styled_label(header, &format!("{id}::title"), template.display_name(), UiStyle { flex_grow: 1.0, height: Some(16.0),
+        text_align: TextAlign::Left, ellipsis: true, text_color: if draft.busy { MUTED } else { TEXT }, ..Default::default() }, if metrics.compact { 12.0 } else { 13.0 });
+    ui.styled_label(card, &format!("{id}::summary"), summary, UiStyle { height: Some(if metrics.compact { 13.0 } else { 16.0 }),
+        text_align: TextAlign::Left, ellipsis: true, text_color: MUTED, flex_shrink: 0.0, ..Default::default() }, if metrics.compact { 10.5 } else { 11.0 });
+}
+
+fn preview(ui: &mut Ui<'_>, pane: UiNodeId, draft: &Draft, target: &me_project::Result<std::path::PathBuf>, metrics: &Metrics, width: f32) {
+    let id = "NewProjTargetPreview";
+    if draft.busy {
+        ui.label(pane, id, "Creating project via me-cli…", MUTED, 11.0, metrics.preview);
+    } else if let Some(error) = target.as_ref().err().or(ui.state.modal_error.as_ref()) {
+        let label = WrappedLabel::for_error_with_limit(error, None, width, 11.0, 2);
+        preview_lines(ui, pane, id, &label, RED, metrics.compact);
+    } else if let Ok(target) = target {
+        let path_width = width - 8.0 - text_width("Target: ", 11.0);
+        let path = middle_elide_path(&target.join(me_project::PROJECT_FILE), path_width, 11.0);
+        let folder = target.file_name().map(|name| name.to_string_lossy());
+        if folder.as_deref() == path.rsplit(['/', '\\']).nth(1) {
+            ui.label(pane, id, &format!("Target: {path}"), MUTED, 11.0, metrics.preview);
+        } else {
+            let path = middle_elide_path(target, path_width, 11.0);
+            let label = WrappedLabel::new(&format!("Target: {path}\n{}", me_project::PROJECT_FILE), width, 11.0, 2);
+            preview_lines(ui, pane, id, &label, MUTED, metrics.compact);
+        }
+    }
+}
+
+fn preview_lines(ui: &mut Ui<'_>, pane: UiNodeId, id: &str, label: &WrappedLabel, color: Color, compact: bool) {
+    let row = ui.panel(pane, "NewProjectModal::preview", UiStyle { gap: 0.0, flex_shrink: 0.0, ..Default::default() });
+    ui.wrapped_label_sized(row, id, label, color, if compact { 16.0 } else { 17.0 });
 }
 
 fn path_prompt(ui: &mut Ui<'_>, pane: UiNodeId, kind: Prompt, value: &str, duplicate: bool, content_width: f32) {

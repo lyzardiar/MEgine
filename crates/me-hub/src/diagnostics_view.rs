@@ -24,10 +24,15 @@ impl WrappedLabel {
     }
 
     pub fn for_error(error: &ProjectError, path_override: Option<&Path>, width: f32, size: f32) -> Self {
+        Self::for_error_with_limit(error, path_override, width, size, 3)
+    }
+
+    pub fn for_error_with_limit(error: &ProjectError, path_override: Option<&Path>, width: f32, size: f32, max_lines: usize) -> Self {
         let clean = clean_error_text(&error.message);
         let (path, reason) = split_error(&clean);
-        let mut label = Self::new(&format!("{}: {reason}", error.code), width, size, if path_override.or(path).is_some() { 2 } else { 3 });
-        if let Some(path) = path_override.or(path) {
+        let path = path_override.or(path);
+        let mut label = Self::new(&format!("{}: {reason}", error.code), width, size, max_lines - usize::from(path.is_some()));
+        if let Some(path) = path {
             label.lines.push(middle_elide_path(path, width - LABEL_INSET, size));
         }
         label
@@ -40,9 +45,13 @@ impl WrappedLabel {
 
 impl Ui<'_> {
     pub fn wrapped_label(&mut self, parent: UiNodeId, id: &str, label: &WrappedLabel, color: Color) {
+        self.wrapped_label_sized(parent, id, label, color, label.line_height());
+    }
+
+    pub fn wrapped_label_sized(&mut self, parent: UiNodeId, id: &str, label: &WrappedLabel, color: Color, height: f32) {
         for (i, line) in label.lines.iter().enumerate() {
             let name = if i == 0 { id.to_owned() } else { format!("{id}::line_{i}") };
-            self.label(parent, &name, line, color, label.size, label.line_height());
+            self.label(parent, &name, line, color, label.size, height);
         }
     }
 }

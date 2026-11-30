@@ -5,9 +5,10 @@ use std::{ffi::OsString, path::{Path, PathBuf}, thread, time::Duration};
 
 pub const USAGE: &str = "\
 me-hub [--state-dir DIR] [--verify-hub-ui [--output-dir] DIR]
+me-hub [--state-dir DIR] ui-selfcheck --out-dir DIR
 me-hub [--state-dir DIR] engine add DIR | engine describe
 me-hub [--state-dir DIR] project list | scan DIR | add DIR-OR-MANIFEST | relocate OLD NEW
-me-hub [--state-dir DIR] project new DIR --template 2d|3d --name NAME --engine DIR
+me-hub [--state-dir DIR] project new DIR --template 2d|pixel-2d|3d|empty --name NAME --engine DIR
 me-hub [--state-dir DIR] project open DIR --target editor|player [--engine DIR] [--scene RELATIVE] [--headless]";
 
 #[derive(Serialize)]
@@ -56,6 +57,7 @@ pub fn execute(store: &Store, args: &[OsString]) -> Result<(), Failure> {
             let options = Options::parse(&args[3..], &["--engine", "--name", "--template"], &[])?;
             let engine = options.required("--engine")?;
             let name = options.required("--name")?.to_str().ok_or_else(|| error("name must be UTF-8"))?;
+            if name.trim().is_empty() { return Err(error("--name must not be blank").into()); }
             let template = ProjectTemplate::parse(options.required("--template")?.to_str().unwrap_or_default())?;
             let project = scaffold(store, &path(2)?.absolute_from_cwd()?, name, template, Path::new(engine))?;
             emit(&project.manifest);
@@ -137,7 +139,7 @@ pub fn failure_exit(failure: &Failure) -> u8 {
     if failure.attempt_dir.is_some() { return 5; }
     match failure.error.code.as_str() {
         "InvalidArgument" => 2,
-        "EngineUnavailable" | "EngineIdentityMismatch" | "VersionMismatch" | "SelectEngine" => 4,
+        "EngineUnavailable" | "EngineIdentityMismatch" | "VersionMismatch" | "SelectEngine" | "UnsupportedTemplate" => 4,
         "LaunchInProgress" | "LaunchLogFailed" => 5,
         _ => 3,
     }
