@@ -3,6 +3,7 @@
 use crate::controls::tile_brush;
 use crate::game_input::game_view;
 use crate::state::EditorState;
+use crate::tile_anim_scene_preview::BrushAnimation;
 use me_app::App;
 use me_asset::{AssetMeta, CookCache, ImporterKind, SpriteAtlasCatalog, SpriteFilterMode};
 use me_base::AssetGuid;
@@ -126,6 +127,10 @@ impl CanvasPreview {
             state.tile_brush.pointer_left();
         }
         if !scenes.iter().flatten().any(|scene| scene.is_some()) { return; }
+        let brush_animation = if self.tile_brush_active && !state.is_playing && state.scene_is_2d && !state.tools.frame_dbg.frozen(0) {
+            state.tile_brush.tile().and_then(|tile| BrushAnimation::for_tile(state, tile))
+        } else { None };
+        if let Some(animation) = &brush_animation { references.extend(animation.frames.iter().cloned()); }
         references.extend(app.world.query::<&UiImage>().iter(&app.world).map(|image| SpriteReference { guid: image.sprite_guid, path: image.sprite_path.clone(), slice_id: image.sprite_slice_id }));
         references.retain(|reference| !reference.is_empty());
         references.sort_unstable();
@@ -209,7 +214,11 @@ impl CanvasPreview {
                     crate::canvas_scene_camera::append(&self.scene_runtime, &app.world, &mut resources, resolve, primitives);
                     primitives.extend(suffix);
                 }
-                tile_brush::overlay::append(app, state, view.rect, target, scene, &self.tiles, primitives);
+                let brush_texture = |cell| {
+                    let frame = brush_animation.as_ref()?.frame(cell)?;
+                    resolve(frame.guid, &frame.path, frame.slice_id)
+                };
+                tile_brush::overlay::append(app, state, view.rect, target, scene, &self.tiles, brush_texture, primitives);
             } else {
                 let view = game_view(&app.world, view.rect, target, scene);
                 app.world.resource_scope(|world, mut runtime: me_ecs::Mut<CanvasRuntime>| {

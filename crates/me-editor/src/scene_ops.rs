@@ -67,6 +67,8 @@ impl EditorState {
         crate::rule_tile_actions::commit_text(self);
         self.close_menus();
         self.tile_brush.deactivate("Play Mode");
+        self.tile_preview_clock.hold();
+        crate::tile_palette::cancel_create_for_play(self);
         let t0 = std::time::Instant::now();
         self.close_frame_debugger(Some("Play mode changed"));
         crate::inspector_particle_2d::discard(self);
@@ -91,6 +93,7 @@ impl EditorState {
         self.game_input.pointer.clear();
         self.particle_preview.suspend();
         app.world.resource_mut::<Time>().reset();
+        crate::tile_anim_scene_preview::reset_runtime(app);
         self.tools.play_backup = Some(crate::tool_state::PlayModeRuntimeBackup::capture(app, self.selected));
         let script_entry = match me_project::Project::open(&self.project_root) {
             Ok(project) => Some(project.manifest.script_entry),
@@ -173,6 +176,7 @@ impl EditorState {
         self.log_canvas_diagnostics(app);
         me_vfx::reset_particle_simulation_2d(&mut app.world);
         app.world.resource_mut::<Time>().reset();
+        crate::tile_anim_scene_preview::reset_runtime(app);
         crate::script_ui::end_session(self, app);
         reset_physics_worlds(app);
         let id_map = self
@@ -196,6 +200,7 @@ impl EditorState {
             .take()
             .and_then(|b| b.restore(app, &id_map));
         self.is_playing = false;
+        self.tile_preview_clock.reset();
         self.script_debug.play_changed(false);
         self.is_paused = false;
         self.play_clock = None;

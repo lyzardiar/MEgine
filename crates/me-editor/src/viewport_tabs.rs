@@ -10,6 +10,7 @@ use crate::controls::tile_brush::toolbar as tile_brush;
 use crate::kit;
 use crate::state::{EditorState, HandlePivot, HandleSpace, OpenMenu};
 use crate::theme_ext::pk;
+use crate::tile_anim_scene_preview as tile_anim;
 use me_base::Vec3;
 use me_render::{DebugViewMode, ExtractedScene, GizmoMode};
 use me_scene::{CanvasRenderMode, UiCanvas};
@@ -40,16 +41,17 @@ pub fn build_scene_pane(
     tree.add_child(wrap, crumb);
     crate::script_debug_ui::build_paused_banner(tree, wrap, state, w);
     let brush_h = if tile_brush::visible(state) { tile_brush::HEIGHT } else { 0.0 };
-    let tools_h = if scene_tools_stacked(state, w) { 84.0 } else if w < SCENE_COMPACT_W || brush_h > 0.0 { 48.0 } else { 0.0 };
+    let tools_h = if scene_anim_stacked(state, w) { 120.0 } else if scene_tools_stacked(state, w) { 84.0 } else if w < SCENE_COMPACT_W || brush_h > 0.0 { 48.0 } else { 0.0 };
     let available = (h - CRUMB_H - tools_h - brush_h - crate::script_debug_ui::paused_height(state, w)).max(1.0);
     let preview_h = crate::particle_preview::ui::reserved_height(state, w, available);
     let vp_h = (available - preview_h).max(1.0);
     let scene = app.world.resource::<ExtractedScene>();
+    let runtime = tile_anim::runtime_clock(app);
     if tools_h > 0.0 {
         let rail = tree.spawn("SceneToolRail", WidgetKind::Panel, UiStyle {
             width: Some(w), height: Some(tools_h), flex_shrink: 0.0, fill_color: pk::EDITOR, clip_children: true, ..Default::default()
         });
-        build_scene_tools(tree, rail, scene, state, w);
+        build_scene_tools(tree, rail, scene, state, w, runtime);
         tree.add_child(wrap, rail);
     }
     if brush_h > 0.0 {
@@ -70,7 +72,7 @@ pub fn build_scene_pane(
     crate::rect_tool::draw(tree, vp, app, state, [w, vp_h]);
     if !state.is_playing && state.tile_brush.mode().is_none() { crate::lighting_2d_gizmos::draw(tree, vp, app, state, [w, vp_h]); }
     crate::canvas_nav_gizmos::draw(tree, vp, app, state, me_ui::UiRect { x: 0.0, y: 0.0, width: w, height: vp_h }, tools_h == 0.0);
-    if tools_h == 0.0 { build_scene_tools(tree, vp, app.world.resource::<ExtractedScene>(), state, w); }
+    if tools_h == 0.0 { build_scene_tools(tree, vp, app.world.resource::<ExtractedScene>(), state, w, runtime); }
     if !state.scene_is_2d { build_orientation_gizmo(tree, vp, state, w, if tools_h > 0.0 { 10.0 } else { 50.0 }); }
     if state.sprite_drop_hint {
         let outline = tree.spawn("scene_view::sprite_drop", WidgetKind::Panel, UiStyle {
@@ -360,11 +362,12 @@ fn float_bar(tree: &mut UiTree, name: &str, x: f32, w: f32) -> UiNodeId {
     )
 }
 
-fn scene_tools_stacked(state: &EditorState, w: f32) -> bool { w < if state.scene_is_2d { 482.0 } else { SCENE_STACKED_W } }
+fn scene_tools_stacked(state: &EditorState, w: f32) -> bool { w < if state.scene_is_2d { 850.0 } else { SCENE_STACKED_W } }
+fn scene_anim_stacked(state: &EditorState, w: f32) -> bool { state.scene_is_2d && w < 375.0 }
 
-fn build_scene_tools(tree: &mut UiTree, parent: UiNodeId, scene: &ExtractedScene, state: &EditorState, w: f32) {
+fn build_scene_tools(tree: &mut UiTree, parent: UiNodeId, scene: &ExtractedScene, state: &EditorState, w: f32, runtime: me_asset::TileAnimationClock) {
     let light_icon_only = w < SCENE_COMPACT_W;
-    let compact = w < SCENE_COMPACT_W || state.scene_is_2d && w < 780.0;
+    let compact = w < SCENE_COMPACT_W || state.scene_is_2d && w < 850.0;
     let tool_box = if compact { 22.0 } else { 26.0 };
     let pivot_lbl = match state.handle_pivot { HandlePivot::Pivot => "Pivot", HandlePivot::Center => "Center" };
     let space_lbl = match state.handle_space { HandleSpace::Global => "Global", HandleSpace::Local => "Local" };
@@ -418,7 +421,9 @@ fn build_scene_tools(tree: &mut UiTree, parent: UiNodeId, scene: &ExtractedScene
     let shade_w = 18.0 + 21.0 + kit::measure(shade, 12.0, FontKind::Sans) + 20.0;
     let nav_w = if !state.scene_is_2d { 0.0 } else if compact { 26.0 } else { 43.0 + kit::measure("Nav Flow", 12.0, FontKind::Sans) };
     let lighting_width = if !state.scene_is_2d { 0.0 } else if light_icon_only { tool_box + 2.0 } else { 118.0 };
-    let right_w = d2_w + if compact { tool_box } else { shade_w } + 3.0 * tool_box + 18.0 + lighting_width + nav_w;
+    let anim_stacked = scene_anim_stacked(state, w);
+    let anim_w = if state.scene_is_2d && !anim_stacked { tile_anim::TOOL_WIDTH + 2.0 } else { 0.0 };
+    let right_w = d2_w + if compact { tool_box } else { shade_w } + 3.0 * tool_box + 18.0 + lighting_width + nav_w + anim_w;
     let stack = scene_tools_stacked(state, w);
     let right = float_bar(tree, "SceneViewOverlay", if stack { 12.0 } else { w - right_w - 12.0 }, right_w);
     if stack {
@@ -431,6 +436,10 @@ fn build_scene_tools(tree: &mut UiTree, parent: UiNodeId, scene: &ExtractedScene
     let g = kit::icon_btn(tree, state, "ToggleGridBtn", ic::GRID_3X3, tool_box, 14.0, state.show_grid, if state.show_grid { pk::WHITE } else { pk::MUTED });
     tree.set_style(g, UiStyle { height: Some(24.0), ..tree.get(g).unwrap().style });
     tree.add_child(right, g);
+    if state.scene_is_2d && !anim_stacked {
+        let animation = tile_anim::controls(tree, state, runtime);
+        tree.add_child(right, animation);
+    }
     let gz_btn = kit::icon_btn(tree, state, "ToggleGizmosBtn", ic::EYE, tool_box, 14.0, state.show_gizmos, if state.show_gizmos { pk::WHITE } else { pk::MUTED });
     tree.set_style(gz_btn, UiStyle { height: Some(24.0), ..tree.get(gz_btn).unwrap().style });
     tree.add_child(right, gz_btn);
@@ -455,6 +464,13 @@ fn build_scene_tools(tree: &mut UiTree, parent: UiNodeId, scene: &ExtractedScene
         tree.add_child(right, nav);
     }
     tree.add_child(parent, right);
+    if anim_stacked {
+        let band = float_bar(tree, "SceneTileAnimOverlay", 12.0, tile_anim::TOOL_WIDTH + 8.0);
+        tree.set_style(band, UiStyle { absolute_pos: Some([12.0, 82.0]), ..tree.get(band).unwrap().style });
+        let animation = tile_anim::controls(tree, state, runtime);
+        tree.add_child(band, animation);
+        tree.add_child(parent, band);
+    }
 }
 
 fn build_orientation_gizmo(tree: &mut UiTree, vp: UiNodeId, state: &EditorState, w: f32, y: f32) {

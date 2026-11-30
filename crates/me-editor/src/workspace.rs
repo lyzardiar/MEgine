@@ -451,6 +451,17 @@ fn build_status_bar(tree: &mut UiTree, app: &App, state: &EditorState, w: f32) -
     let msg = kit::text_grow(tree, "StatusMsg", brush_status.as_deref().unwrap_or(&state.status_message), 11.5, pk::TEXT, FontKind::Sans);
     tree.add_child(bar, msg);
 
+    if let Some((message, rest)) = brush_status.as_deref().and_then(|status| status.split_once(" · Fallback → ")) {
+        if let Some(node) = tree.get_mut(msg) && let WidgetKind::Label { text, .. } = &mut node.kind { message.clone_into(text); }
+        let (base, tail) = rest.split_once(" · ").map_or((rest, None), |(base, tail)| (base, Some(tail)));
+        let label = kit::text(tree, "StatusMsg::tile_fallback", &format!("Fallback → {base}"), 11.5, pk::WARN, FontKind::Sans, None);
+        tree.add_child(bar, label);
+        if let Some(tail) = tail {
+            let label = kit::text(tree, "StatusMsg::tile_stroke", tail, 11.5, pk::TEXT, FontKind::Sans, None);
+            tree.add_child(bar, label);
+        }
+    }
+
     let debug = crate::script_debug_ui::build_status_pill(tree, state, w);
     tree.add_child(bar, debug);
     if let Some(badge) = crate::script_debug_ui::play_badge(tree, state, w) { tree.add_child(bar, badge); }

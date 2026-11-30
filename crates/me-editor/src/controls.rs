@@ -842,6 +842,7 @@ impl EditorInputController {
             state.open_menu = if state.open_menu == m { OpenMenu::None } else { m };
             return;
         }
+        if crate::tile_anim_scene_preview::click(&name, state) { return; }
         if tile_brush::toolbar::click(&name, state, app) {
             crate::keyboard::finish_text_focus(state, app);
             state.open_menu = OpenMenu::None;

@@ -2,12 +2,14 @@
 
 use super::{*, assets::tile_name};
 use crate::{kit, theme_ext::pk};
+use me_asset::{TileAnimationLoopMode, TilePhaseMode};
 use me_ui::{Align, FlexDir, FontKind, TextAlign, UiStyle, WidgetKind};
 
 const ROW: f32 = 22.0;
 const PAD: f32 = 6.0;
 const GAP: f32 = 4.0;
 const GRID_ROW: f32 = 50.0;
+const STATUS_W: f32 = 72.0;
 const TOOL_IDS: [&str; 3] = ["TilePalettePaint", "TilePaletteErase", "TilePalettePick"];
 
 struct FocusItem { id: String, y: f32, height: f32 }
@@ -103,7 +105,7 @@ impl Flow<'_> {
 
     fn separator(&mut self) {
         let line = self.tree.spawn("TilePaletteBody::separator", WidgetKind::Panel, UiStyle {
-            absolute_pos: Some([PAD, self.y]), width: Some(self.width), height: Some(1.0), fill_color: pk::LINE, ..Default::default()
+            absolute_pos: Some([PAD, self.y]), width: Some(self.width), height: Some(1.0), fill_color: pk::LINE, corner_radius: 0.0, ..Default::default()
         });
         self.tree.add_child(self.body, line);
         self.y += 5.0;
@@ -270,43 +272,60 @@ pub(crate) fn build(tree: &mut UiTree, app: &App, state: &EditorState, w: f32, h
         let focused = state.focus_panel == FocusPanel::TilePalette && palette.focus.as_deref() == Some(&item.id);
         let selected = asset.as_ref().is_some_and(|selected| selected.tile_guid == reference.tile_guid);
         let details = catalog.details(reference);
+        if let Some((key, _, slice)) = &details.source
+            && let Some((_, path)) = flow.layout.paths.iter_mut().find(|(id, _)| id == &item.id) {
+            *path = format!("{} · {slice} · #{}", reference.tile_path, key.slice_id);
+        }
         let rule = crate::rule_tile_actions::is_asset(std::path::Path::new(&reference.tile_path));
         let node = button(flow.tree, state, &item.id, "", None, [x, item.y, tile_w, item.height], focused, details.error.is_some() && !rule, selected, false);
         flow.tree.add_child(body, node);
+        let badge = tile_badge(&details, rule);
         let thumb_y = if wide { 5.0 } else { 3.0 };
         let thumb_x = if wide { (tile_w - 16.0) * 0.5 } else { 4.0 };
         if item.y + thumb_y >= scroll && item.y + thumb_y + 16.0 <= scroll + h {
             let thumb_style = UiStyle { absolute_pos: Some([thumb_x, thumb_y]), width: Some(16.0), height: Some(16.0), fill_color: pk::INPUT, ..Default::default() };
-            let thumb = if let Some((key, _, _)) = details.source {
+            let thumb = if let Some((key, _, _)) = &details.source {
                 if let Some(view_id) = crate::timeline_2d_panel::thumbnail_id(state, key.guid, key.slice_id) {
                     Some(flow.tree.spawn(format!("{}::thumbnail", item.id), WidgetKind::ViewportSlot { view_id, title: tile_name(&reference.tile_path).into() }, thumb_style))
                 } else { None }
             } else {
-                Some(flow.tree.spawn(format!("{}::missing", item.id), WidgetKind::Panel, UiStyle { fill_color: pk::PINK, corner_radius: 1.0, ..thumb_style }))
+                Some(flow.tree.spawn(format!("{}::missing", item.id), WidgetKind::Panel, UiStyle { fill_color: [1.0, 0.0, 1.0, 1.0], corner_radius: 0.0, ..thumb_style }))
             };
             if let Some(thumb) = thumb { flow.tree.add_child(node, thumb); }
-            if rule {
-                let badge = flow.tree.spawn(format!("{}::rule_badge", item.id), WidgetKind::Label { text: "R".into(), font_size: 6.0 }, UiStyle {
-                    absolute_pos: Some([thumb_x + 9.0, thumb_y + 9.0]), width: Some(7.0), height: Some(7.0), fill_color: pk::IC_CANVAS,
+            if let Some((key, _, color)) = &badge {
+                let kind = if *key == "rule_badge" { WidgetKind::Label { text: "R".into(), font_size: 6.0 } } else { WidgetKind::Panel };
+                let indicator = flow.tree.spawn(format!("{}::{key}", item.id), kind, UiStyle {
+                    absolute_pos: Some([thumb_x + 9.0, thumb_y + 9.0]), width: Some(7.0), height: Some(7.0), fill_color: *color,
                     text_color: pk::INPUT, text_align: TextAlign::Center, corner_radius: 0.0, ..Default::default()
                 });
-                flow.tree.add_child(node, badge);
+                flow.tree.add_child(node, indicator);
             }
         }
-        let name = kit::text(flow.tree, format!("{}::label", item.id), tile_name(&reference.tile_path), 11.0, if details.error.is_some() { pk::WARN } else { pk::HI }, FontKind::Sans, Some((tile_w - if wide { 10.0 } else if rule { 61.0 } else { 27.0 }).max(1.0)));
+        let name_w = tile_w - if wide { 10.0 } else if badge.is_some() { 28.0 + STATUS_W } else { 27.0 };
+        let name = kit::text(flow.tree, format!("{}::label", item.id), tile_name(&reference.tile_path), 11.0, if details.error.is_some() { pk::ERR } else { pk::HI }, FontKind::Sans, Some(name_w.max(1.0)));
         let style = flow.tree.get(name).unwrap().style;
         flow.tree.set_style(name, UiStyle { absolute_pos: Some(if wide { [5.0, 27.0] } else { [24.0, 2.0] }),
-            text_align: if wide { TextAlign::Center } else { style.text_align }, ..style });
+            text_align: if wide { TextAlign::Center } else { style.text_align }, ellipsis: true, ..style });
         flow.tree.add_child(node, name);
-        if rule && !wide {
-            let label = kit::text(flow.tree, format!("{}::rule_label", item.id), "Rule", 10.0, pk::IC_CANVAS, FontKind::Sans, Some(31.0));
-            flow.tree.set_style(label, UiStyle { absolute_pos: Some([(tile_w - 35.0).max(0.0), 2.0]), ..flow.tree.get(label).unwrap().style });
+        if let Some((_, caption, color)) = badge.filter(|_| !wide) {
+            let label = kit::text(flow.tree, format!("{}::{}", item.id, if rule { "rule_label" } else { "anim_label" }), &caption, 10.0, color, FontKind::Sans, Some(STATUS_W));
+            flow.tree.set_style(label, UiStyle { absolute_pos: Some([(tile_w - STATUS_W - 4.0).max(0.0), 2.0]), text_align: TextAlign::Right, ellipsis: true, ..flow.tree.get(label).unwrap().style });
             flow.tree.add_child(node, label);
         }
     }
     flow.tree.set_style(body, UiStyle { absolute_pos: Some([0.0, -scroll]), height: Some((flow.y + PAD).max(h)), ..flow.tree.get(body).unwrap().style });
     *palette.layout.borrow_mut() = flow.layout;
     root
+}
+
+fn tile_badge(details: &assets::TileDetails, rule: bool) -> Option<(&'static str, String, [f32; 4])> {
+    if rule { return Some(("rule_badge", "Rule".into(), pk::IC_CANVAS)); }
+    if details.error.is_some() { return Some(("anim_badge", "Broken".into(), pk::ERR)); }
+    let animation = details.animation.as_ref()?;
+    let (label, color) = if animation.missing_frame.is_some() { ("Anim ⚠".into(), pk::WARN) }
+        else if animation.enabled { (format!("Anim · {}f", animation.frames), pk::OK) }
+        else { ("Anim (Off)".into(), pk::DIM) };
+    Some(("anim_badge", label, color))
 }
 
 fn selected_details(flow: &mut Flow<'_>, catalog: &assets::Catalog, reference: &TileRef, details: &assets::TileDetails, hidden: bool) {
@@ -316,10 +335,20 @@ fn selected_details(flow: &mut Flow<'_>, catalog: &assets::Catalog, reference: &
         let suffix = if group.is_empty() { String::new() } else { format!(" · Group: {group}") };
         format!("{selected_name} (Rule Tile · {active}/{total} rules){suffix}")
     });
+    let title = if let Some(animation) = &details.animation {
+        if animation.enabled {
+            let loop_mode = match animation.loop_mode { TileAnimationLoopMode::Loop => "Loop", TileAnimationLoopMode::PingPong => "PingPong", TileAnimationLoopMode::Once => "Once" };
+            let phase = match animation.phase_mode { TilePhaseMode::Synchronized => "Sync", TilePhaseMode::SpatialLinear { .. } => "Linear", TilePhaseMode::CellHash { .. } => "Hash" };
+            format!("{selected_name} (Animated · {}f · {loop_mode} · {phase})", animation.frames)
+        } else { format!("{selected_name} (Animated Off · {}f)", animation.frames) }
+    } else { title };
     flow.message("selected", &title, pk::HI);
+    if let Some(index) = details.animation.as_ref().and_then(|animation| animation.missing_frame) {
+        flow.message("missing_frame", &format!("Frame #{index} missing → Base fallback"), pk::WARN);
+    }
     if let Some(error) = &details.source_error { flow.message("source_error", error, pk::WARN); }
     if let Some(error) = &details.error {
-        flow.message("error", &format!("{} {} · {} · {error}", if rule { "RuleTile" } else { "Tile" }, reference.tile_guid, reference.tile_path), if rule { pk::ERR } else { pk::WARN });
+        flow.message("error", &format!("{} {} · {} · {error}", if rule { "RuleTile" } else { "Tile" }, reference.tile_guid, reference.tile_path), pk::ERR);
     }
     if let Some((key, path, name)) = &details.source {
         flow.message("source", &format!("{path} / {name} · #{}", key.slice_id), pk::MUTED);
@@ -331,12 +360,13 @@ fn selected_details(flow: &mut Flow<'_>, catalog: &assets::Catalog, reference: &
     if catalog.ping_path(flow.state, reference).is_some() {
         flow.action("TilePalettePing", "Ping", false);
         if details.rule.is_some() { flow.action("TilePaletteEditRulesBtn", "Edit Rules", false); }
+        if !rule { flow.action("TilePaletteEditTileBtn", "Edit Tile", false); }
         flow.layout.paths.push(("TilePalettePing".into(), reference.tile_path.clone()));
         if details.error.is_some() { flow.action("TilePaletteReimport", "Reimport", flow.state.is_playing); }
     }
     if details.fallback.is_some() {
         flow.message("atlasFallback", "Source Sprite fallback", pk::WARN);
-        flow.action(if rule { "RuleTileOpenAtlasBtn" } else { "TilePaletteAtlas" }, "Open Sprite Atlas", false);
+        flow.action(if rule { "RuleTileOpenAtlasBtn" } else { "TileOpenAtlasBtn" }, "Open Sprite Atlas", false);
     }
 }
 
@@ -354,7 +384,7 @@ pub(crate) fn attach_create_dialog(tree: &mut UiTree, root: UiNodeId, state: &Ed
     });
     tree.add_child(backdrop, dialog);
     for (id, text, y, color) in [
-        ("title", "Create Tile".into(), 9.0, pk::HI),
+        ("title", if draft.animation.is_some() { "Create Animated Tile".into() } else { "Create Tile".into() }, 9.0, pk::HI),
         ("source", draft.source_path.clone(), 29.0, pk::MUTED),
         ("slice", format!("{} · #{}", draft.slice_name, draft.key.slice_id), 47.0, pk::MUTED),
         ("name", "File name (.tile.ron)".into(), 96.0, pk::MUTED),
@@ -388,7 +418,7 @@ pub(crate) fn attach_tooltip(tree: &mut UiTree, root: UiNodeId, state: &EditorSt
     let Some((_, text)) = layout.paths.iter().find(|(id, _)| id == candidate) else { return false; };
     let Some(rect) = crate::workspace::find_rect(tree, candidate) else { return false; };
     let width = (kit::measure(text, 11.0, FontKind::Sans) + 14.0).min(w - 12.0);
-    if width <= rect.width { return false; }
+    if width <= rect.width && !candidate.starts_with("TilePaletteTile_") { return false; }
     let x = rect.x.clamp(6.0, (w - width - 6.0).max(6.0));
     let pane = crate::workspace::find_rect(tree, "TilePalette").unwrap_or(rect);
     let y = if pane.y >= 52.0 { pane.y - 51.0 } else { (h - 23.0).max(0.0) };

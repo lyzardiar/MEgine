@@ -2,7 +2,7 @@
 
 use super::*;
 use crate::{controls::EditorInputController, keyboard::EditorKeyInput, theme_ext::pk};
-use me_asset::{AssetMeta, ImporterKind, SpriteMode, SpriteSlice, TileAsset};
+use me_asset::{AssetMeta, ImporterKind, SpriteKey, SpriteMode, SpriteSlice, TileAsset};
 use me_scene::TransactionLog;
 use me_ui::{UiRect, WidgetKind};
 use std::{fs, path::PathBuf};
@@ -467,4 +467,124 @@ mod rule_tile {
         dispatch("RuleTileRevertBtn", &mut state, &mut app);
         assert!(!author::draft(&state).unwrap().dirty());
     }
+}
+
+#[test]
+fn tile_palette_animation_badges_fit_narrow_rows_and_edit_keeps_brush() {
+    let (_project, mut state, mut app) = editor();
+    let (_, guid) = source(&mut state);
+    let sprite = SpriteKey { guid, slice_id: 7 };
+    let tile = TileAsset::new(sprite, "assets/Swatches.png");
+    let mut refs = Vec::new();
+    for (name, enabled, missing) in [("LegacyStone", None, false), ("WaveLoop", Some(true), false), ("Off", Some(false), false), ("MissingFrame", Some(true), true), ("MissingBase", None, true)] {
+        let mut asset = tile.clone();
+        if let Some(enabled) = enabled {
+            let mut animation = me_asset::TileAnimation::from_base_slice(7);
+            animation.enabled = enabled;
+            for _ in 0..3 { animation.frames.push(me_asset::TileAnimationFrame { sprite_slice_id: if missing { 8 } else { 7 }, ..Default::default() }); }
+            asset.animation = Some(animation);
+        }
+        let source = asset.create(&state.project_root, &format!("assets/{name}.tile.ron")).unwrap();
+        if missing && enabled.is_none() {
+            asset.sprite_slice_id = 8;
+            asset.save(&source.path).unwrap();
+        }
+        refs.push(TileRef { tile_guid: source.meta.guid, tile_path: source.relative });
+    }
+    let rule = me_asset::RuleTileAsset::new(sprite, "assets/Swatches.png").create(&state.project_root, "assets/Rule.ruletile.ron").unwrap();
+    state.refresh_assets();
+    command("CreateTilemapBtn", &mut state, &mut app);
+    let target = state.tile_palette.target_layer(&app.world);
+    pick_tile(&mut state, Some(refs[1].clone()));
+    assert!(activate_tool(&mut state, &app, TileTool::Paint));
+
+    for width in [200.0, 419.0, 420.0] {
+        let tree = panel(&state, &app, width, 590.0);
+        for (tile, color) in refs.iter().zip([None, Some(pk::OK), Some(pk::DIM), Some(pk::WARN), Some(pk::ERR)]) {
+            let row = format!("TilePaletteTile_{}", tile.tile_guid);
+            let tile_rect = rect(&tree, &row);
+            assert!(tile_rect.x >= 0.0 && tile_rect.x + tile_rect.width <= width);
+            if width < 420.0 { assert_eq!(tile_rect.height, 22.0); }
+            let badge_id = format!("{row}::anim_badge");
+            let badge = tree.iter().find_map(|(_, node)| (node.name == badge_id).then_some(node));
+            assert_eq!(badge.map(|node| node.style.fill_color), color);
+            if let Some(badge) = badge {
+                assert_eq!((badge.style.width, badge.style.height, badge.style.corner_radius), (Some(7.0), Some(7.0), 0.0));
+            }
+        }
+        assert!(tree.iter().any(|(_, node)| node.name == format!("TilePaletteTile_{}::rule_badge", rule.meta.guid) && node.style.fill_color == pk::IC_CANVAS));
+        if width < 420.0 { assert!(has_text(&tree, "Anim · 4f") && has_text(&tree, "Anim (Off)") && has_text(&tree, "Anim ⚠")); }
+        assert!(rect(&tree, "TilePaletteEditTileBtn").x >= 0.0);
+    }
+    let history = app.world.resource::<TransactionLog>().undo_len();
+    let dirty = state.scene_dirty;
+    command("TilePaletteEditTileBtn", &mut state, &mut app);
+    assert_eq!(state.tile_palette.target_layer(&app.world), target);
+    assert_eq!(state.tile_palette.active_tool(), Some(TileTool::Paint));
+    assert_eq!(state.tile_brush.mode(), Some(crate::controls::tile_brush::Mode::Paint));
+    assert_eq!(state.selected_asset.as_deref(), Some(state.project_root.join(&refs[1].tile_path).as_path()));
+    assert_eq!(state.focus_panel, FocusPanel::Inspector);
+    assert_eq!(app.world.resource::<TransactionLog>().undo_len(), history);
+    assert_eq!(state.scene_dirty, dirty);
+    state.tile_palette.search = "legacy".into();
+    let tree = panel(&state, &app, 200.0, 490.0);
+    assert!(crate::workspace::find_rect(&tree, &format!("TilePaletteTile_{}", refs[0].tile_guid)).is_some());
+    assert!(crate::workspace::find_rect(&tree, &format!("TilePaletteTile_{}", refs[1].tile_guid)).is_none());
+}
+
+#[test]
+fn tile_scene_preview_crosses_four_chunks_and_restores_play_state() {
+    use crate::tile_anim_scene_preview as preview;
+    use me_asset::{TileAnimation, TileAnimationFrame, TilePhaseMode};
+    use me_ecs::tilemap::CellCoord;
+    let (_project, mut state, mut app) = editor();
+    let (_, guid) = source(&mut state);
+    let mut tile = TileAsset::new(SpriteKey { guid, slice_id: 7 }, "assets/Swatches.png");
+    tile.animation = Some(TileAnimation {
+        phase_mode: TilePhaseMode::SpatialLinear { step_ticks_x: 5, step_ticks_y: 10 },
+        frames: [7, 7, 8, 7].into_iter().map(|sprite_slice_id| TileAnimationFrame { sprite_slice_id, duration_ticks: 10, ..Default::default() }).collect(),
+        ..Default::default()
+    });
+    let source = tile.create(&state.project_root, "assets/WaveLoop.tile.ron").unwrap();
+    let reference = TileRef { tile_guid: source.meta.guid, tile_path: source.relative };
+    command("CreateTilemapBtn", &mut state, &mut app);
+    state.scene_dirty = false;
+    let scene_before = ron::to_string(&me_scene::capture_scene_document(&mut app.world, "Animated Tiles")).unwrap();
+    let history = app.world.resource::<TransactionLog>().undo_len();
+    assert!(preview::view_clock(&state, &app, ViewportTab::Scene).is_none());
+    let probe = CellCoord::new(-17, -1);
+    assert!(preview::brush_readout(&state, &reference, probe, None).unwrap().contains("φ=25/40 · Preview Off"));
+
+    assert!(preview::click(preview::TOGGLE, &mut state));
+    assert!(preview::view_clock(&state, &app, ViewportTab::Game).is_none());
+    let frames = preview::BrushAnimation::for_tile(&state, &reference).unwrap();
+    let mut chunks = std::collections::HashSet::new();
+    for x in -17..=16 {
+        let cell = CellCoord::new(x, -1);
+        chunks.insert(cell.split().unwrap().0);
+        assert!(frames.frame(cell).is_some());
+    }
+    assert_eq!(chunks.len(), 4);
+    assert_eq!(frames.frame(CellCoord::new(-1, -1)).unwrap().slice_id, 8);
+    assert_eq!(frames.frame(CellCoord::new(0, -1)).unwrap().slice_id, 7);
+    let readout = preview::brush_readout(&state, &reference, probe, preview::view_clock(&state, &app, ViewportTab::Scene)).unwrap();
+    assert!(readout.contains("φ=25/40 · t=0") && readout.contains("Frame #2/4 (Slice #8) · Fallback → Base #7"));
+
+    state.enter_play_mode(&mut app);
+    assert_eq!(preview::view_clock(&state, &app, ViewportTab::Scene).unwrap().completed_steps, 0);
+    state.toggle_pause();
+    app.tick_edit_only();
+    assert_eq!(preview::view_clock(&state, &app, ViewportTab::Scene).unwrap().completed_steps, 0);
+    state.step_play_frame(&mut app);
+    assert_eq!(preview::view_clock(&state, &app, ViewportTab::Scene).unwrap().completed_steps, 1);
+    state.exit_play_mode(&mut app);
+    assert_eq!(preview::view_clock(&state, &app, ViewportTab::Scene).unwrap().completed_steps, 0);
+    assert_eq!(app.world.resource::<TransactionLog>().undo_len(), history);
+    assert!(!state.scene_dirty);
+    let layer = state.selected.unwrap();
+    assert_eq!(app.world.get::<Tilemap>(layer).unwrap().occupied_count(), 0);
+    let scene_after = ron::to_string(&me_scene::capture_scene_document(&mut app.world, "Animated Tiles")).unwrap();
+    assert!(scene_after == scene_before, "the authored scene must be byte-identical");
+    reset_scene(&mut state);
+    assert!(preview::view_clock(&state, &app, ViewportTab::Scene).is_none());
 }
