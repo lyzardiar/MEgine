@@ -53,7 +53,7 @@ impl Editor {
         let polygon = "shape: Polygon(vertices: [(-0.5, -1.0), (0.5, 1.0), (0.5, -1.0), (-0.5, 1.0)])";
         let scene = scene.replacen("shape: Rect(size: (1.0, 2.0), offset: (0.0, 0.0))", polygon, 1);
         require(scene.contains(polygon), "fixture is missing its authored Rect caster")?;
-        fs::write(invalid, scene)?;
+        fs::write(&invalid, scene)?;
         self.state.open_scene_document(&invalid, &mut self.app)?;
         self.select("WallCaster")?;
         let before = self.snapshot();

@@ -71,3 +71,14 @@ pub(crate) fn assign_document_ids(world: &mut World) {
         }
     }
 }
+
+/// Reapply authored identity after a replay allocated new ECS handles.
+pub(crate) fn restore_spawned_document_ids(world: &mut World, entities: &[Entity], ids: &[Option<SceneRecordId>]) {
+    if !ids.iter().any(Option::is_some) { return; }
+    let mut occupied: HashSet<_> = world.query::<&SceneRecordId>().iter(world).map(|id| id.0).collect();
+    for (&entity, id) in entities.iter().zip(ids) {
+        if let Some(id) = id && let Ok(mut entity) = world.get_entity_mut(entity) && occupied.insert(id.0) {
+            entity.insert(*id);
+        }
+    }
+}

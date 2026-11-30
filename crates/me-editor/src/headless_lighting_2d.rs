@@ -30,7 +30,7 @@ pub(crate) fn run_if_requested(args: &[String]) -> Option<Result> {
     let index = args.iter().position(|arg| arg == "--verify-lighting-2d")?;
     Some((|| {
         require(args.iter().any(|arg| arg == "--nographics"), "--verify-lighting-2d requires --nographics")?;
-        let output = args.get(index + 1).filter(|arg| !arg.is_empty() && !arg.starts_with("--")).ok_or("expected --verify-lighting-2d <output directory>")?;
+        let output = args.get(index + 1).filter(|arg| !arg.is_empty() && !arg.starts_with("--")).ok_or("expected --verify-lighting-2d <output directory>")?.clone();
         std::thread::Builder::new().name("lighting-2d-verification".into()).stack_size(8 * 1024 * 1024)
             .spawn(move || verify(Path::new(&output)).map_err(|error| error.to_string()))?
             .join().map_err(|_| "Lighting 2D verification thread panicked")??;
@@ -109,7 +109,7 @@ impl Editor {
 
     fn layout(&mut self, [w, h]: [u32; 2], inspector: f32) {
         let tabs = |id: &str| Box::new(DockNode::Tabs { tabs: vec![DockTab::new(id, id, true)], active: 0 });
-        let left = 120.0;
+        let left = 120.0_f32.max((w as f32 - 3.0) * 0.10);
         let available = w as f32 - left - 6.0;
         self.state.dock.main = DockNode::Split { axis: SplitAxis::Horizontal, ratio: left / (w as f32 - 3.0), first: tabs("hierarchy"),
             second: Box::new(DockNode::Split { axis: SplitAxis::Horizontal, ratio: (available - inspector) / available,
@@ -391,7 +391,7 @@ fn checked_hit(tree: &UiTree, id: &str, owner: &str) -> Result<[f32; 2]> {
     let r = rect(tree, id)?;
     let at = [r.x + r.width / 2.0, r.y + r.height / 2.0];
     let hit = hover_name(tree, at[0], at[1]);
-    require(r.width > 0.0 && r.height > 0.0 && hit == owner, format!("{id} hit {hit:?}, expected {owner}"))?;
+    require(r.width > 0.0 && r.height > 0.0 && hit == owner, format!("{id} has size {:.1}×{:.1} and hit {hit:?}, expected {owner}", r.width, r.height))?;
     Ok(at)
 }
 

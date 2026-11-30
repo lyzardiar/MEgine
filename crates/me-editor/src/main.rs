@@ -29,6 +29,7 @@ mod gizmo_drag;
 mod headless;
 mod headless_canvas;
 mod headless_frame_debugger;
+mod headless_lighting_2d;
 mod headless_script_ui;
 mod headless_urp;
 mod project_startup;
@@ -683,6 +684,13 @@ fn main() {
         return;
     }
     me_base::init_telemetry(true);
+    if let Some(result) = headless_lighting_2d::run_if_requested(&args) {
+        if let Err(error) = result {
+            eprintln!("2D lighting verification failed: {error}");
+            std::process::exit(1);
+        }
+        return;
+    }
     if headless_script_ui::run_if_requested(&args) { return; }
     if headless_canvas::anim2d::run_if_requested(&args) || headless_canvas::run_if_requested(&args) { return; }
     if args.iter().any(|a| a == "--verify-urp-materials") {

@@ -226,6 +226,7 @@ class Run:
         comparisons = {
             "legacy-canvas": Path("assets/canvas-2d-mvp/scenes/Main.mscene.ron"),
             "legacy-atlas": Path("assets/sprite-atlas-pixel-perfect/scenes/Main.mscene.ron"),
+            "legacy-v11": Path("assets/script-lifecycle-mvp/scenes/LegacyV11.mscene.bin"),
             "legacy-3d": None,
         }
         if "baseline" not in self.binaries:
@@ -233,13 +234,23 @@ class Run:
                 self.skip(name, "--baseline-player is required for byte-for-byte regression comparison")
             return
         project = self.output / "legacy-project"
-        for pack in ("canvas-2d-mvp", "sprite-atlas-pixel-perfect"):
+        for pack in ("canvas-2d-mvp", "sprite-atlas-pixel-perfect", "script-lifecycle-mvp"):
             shutil.copytree(ROOT / "assets" / pack, project / "assets" / pack)
+        v11_input = project / comparisons["legacy-v11"]
+        v11_bytes = (ROOT / "crates/me-scene/tests/fixtures/legacy-v11.bin").read_bytes()
+        require(v11_bytes.startswith(b"MSCENE11"), "script migration fixture is not MSCENE11")
+        v11_input.write_bytes(v11_bytes)
         self.case("Legacy atlas bake", lambda: self.invoke("legacy-cook", "cli", "cook", project))
 
         def compare(name, path):
-            a, _ = self.capture(f"{name}-baseline", path, (1280, 720), project=project, role="baseline")
-            b, _ = self.capture(f"{name}-candidate", path, (1280, 720), project=project)
+            v11 = name == "legacy-v11"
+            size = (320, 180) if v11 else (1280, 720)
+            a, _ = self.capture(f"{name}-baseline", path, size, project=project, role="baseline")
+            b, _ = self.capture(f"{name}-candidate", path, size, project=project, debug=v11)
+            if v11:
+                require(v11_input.read_bytes() == v11_bytes, "opening the v11 scene changed the input archive")
+                require("lightmap_2d" not in read(self.output / f"{name}-candidate-debug/report.ron"),
+                        "v11 zero-light scene ran a lightmap pass")
             require(self.gpu[f"{name}-baseline"] == self.gpu[f"{name}-candidate"], f"{name}: GPU adapter or backend changed")
             require(a.tobytes() == b.tobytes(), f"{name}: output differs from baseline")
         for name, path in comparisons.items():
@@ -248,9 +259,12 @@ class Run:
 
 def integration(run):
     run.case("Binary provenance", run.provenance)
-    run.case("Editor authoring and viewport verification", lambda: run.invoke(
-        "editor", "editor", "--nographics", "--verify-lighting-2d", run.output / "editor"))
     summary_path = run.output / "editor/summary.json"
+
+    def editor_verification():
+        run.invoke("editor", "editor", "--nographics", "--verify-lighting-2d", run.output / "editor")
+        require(summary_path.is_file(), "Editor exited without writing its lighting verification report")
+    run.case("Editor authoring and viewport verification", editor_verification)
     run.case("Saved scene GUIDs", run.saved_guid)
     try:
         editor = json.loads(read(summary_path))

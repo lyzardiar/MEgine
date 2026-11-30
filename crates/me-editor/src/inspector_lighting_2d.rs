@@ -258,6 +258,10 @@ pub(crate) fn input(tree: &mut UiTree, state: &EditorState, parent: UiNodeId, fi
 
 fn dropdown(tree: &mut UiTree, state: &EditorState, row: UiNodeId, id: &str, value: &str) {
     let menu = picker_field(tree, state, id, None, value, state.open_menu == OpenMenu::CanvasPicker && state.canvas_picker.as_deref() == Some(id));
+    if tree.get(row).is_some_and(|node| node.style.direction == me_ui::FlexDir::Column) {
+        let style = tree.get(menu).unwrap().style;
+        tree.set_style(menu, UiStyle { width: None, flex_grow: 0.0, flex_shrink: 0.0, ..style });
+    }
     tree.add_child(row, menu);
 }
 

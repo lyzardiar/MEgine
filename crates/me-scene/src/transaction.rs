@@ -33,6 +33,7 @@ pub use tilemap_transaction::{TileCellsChanged, TilemapStyle, tilemap_target_geo
 use canvas_transaction::{apply_canvas_edit, apply_control_binding, validate_canvas_spawn, validate_physics_settings_2d};
 use lighting_transaction::{LightingComponentBefore, LightingDryRun, LightingOp};
 use removed_entity::RemovedEntity;
+use crate::record_keys::{SceneRecordId, restore_spawned_document_ids};
 use crate::{CanvasBindingError, CanvasBindingSlot, RectTransform, RuntimeCanvasEntityBinding, SceneName, SceneTag};
 use tilemap_transaction::{PatchEffects, PatchPreview, entity_from_bits};
 use bevy_ecs::prelude::*;
@@ -194,6 +195,7 @@ pub struct CommittedTransaction {
     pub id: u64,
     pub label: String,
     pub spawned_entities: Vec<Entity>,
+    spawned_record_ids: Vec<Option<SceneRecordId>>,
     forward_ops: Vec<SceneOp>,
     inverse_ops: Vec<InverseOp>,
 }
@@ -422,6 +424,7 @@ impl TransactionLog {
             id,
             label: batch.label,
             spawned_entities: spawned_entities.clone(),
+            spawned_record_ids: Vec::new(),
             forward_ops: batch.ops,
             inverse_ops,
         });
@@ -442,6 +445,7 @@ impl TransactionLog {
         }
         let mut tx = self.undo_stack.pop().ok_or(TxError::NothingToUndo)?;
         let label = tx.label.clone();
+        tx.spawned_record_ids = tx.spawned_entities.iter().map(|&entity| world.get::<SceneRecordId>(entity).copied()).collect();
         let mut effects = PatchEffects::default();
         let remapped = reverse_ops(world, tx.inverse_ops.iter().cloned(), Some(&mut effects));
         self.rebind_scene_entities(&remapped);
@@ -478,6 +482,7 @@ impl TransactionLog {
             }
         }
         if !spawned.is_empty() {
+            restore_spawned_document_ids(world, &spawned, &tx.spawned_record_ids);
             let remapped = tx.spawned_entities.iter().zip(&spawned).map(|(old, &new)| (old.to_bits(), new)).collect();
             self.rebind_scene_entities(&remapped);
         }
@@ -485,6 +490,7 @@ impl TransactionLog {
             id: tx.id,
             label: batch.label,
             spawned_entities: spawned,
+            spawned_record_ids: Vec::new(),
             forward_ops: batch.ops,
             inverse_ops,
         });
