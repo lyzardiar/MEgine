@@ -21,6 +21,7 @@ mod quad_visuals;
 pub mod post_fx;
 pub mod primitives;
 pub mod particle_2d_assets;
+pub mod particle_2d_frame;
 pub mod sprite_assets;
 pub mod tilemap;
 pub mod tile_assets;
@@ -75,6 +76,8 @@ impl Plugin for RenderPlugin {
         lighting_2d::register_reflection(app);
         app.insert_resource(RenderPipelineAsset::default())
             .insert_resource(ExtractedScene::default())
+            .insert_resource(particle_2d_frame::ExtractedParticles2D::default())
+            .add_systems(Stage::RenderExtract, particle_2d_frame::extract_particles_2d)
             .add_systems(Stage::RenderExtract, extract_scene_system);
     }
 }

@@ -61,11 +61,17 @@ pub fn resolve_particle_sprite(assets: &mut SpriteAssets, renderer: &mut SceneRe
     -> Result<ParticleSpriteState, ParticleSpriteError>
 {
     let reference = particle_sprite_reference(system);
+    resolve_particle_sprite_reference(assets, renderer, entity, &reference, policy)
+}
+
+pub(crate) fn resolve_particle_sprite_reference(assets: &mut SpriteAssets, renderer: &mut SceneRenderer, entity: Entity, reference: &SpriteReference, policy: ParticleSpritePolicy)
+    -> Result<ParticleSpriteState, ParticleSpriteError>
+{
     if reference.is_empty() { return Ok(ParticleSpriteState::Solid); }
-    match assets.resolve_with_sampling(renderer, &reference) {
+    match assets.resolve_with_sampling(renderer, reference) {
         Ok((sprite, sampling)) => Ok(ParticleSpriteState::Sampled { key: sprite.key, texture: sprite.texture, sampling }),
         Err(reason) => {
-            let error = ParticleSpriteError { entity, reference, reason };
+            let error = ParticleSpriteError { entity, reference: reference.clone(), reason };
             match policy {
                 ParticleSpritePolicy::Editor => Ok(ParticleSpriteState::Missing(error)),
                 ParticleSpritePolicy::Player => Err(error),

@@ -57,6 +57,31 @@ fn frozen_v11_archive_matches_legacy_ron_and_preserves_lazy_wake_defaults() {
 }
 
 #[test]
+fn frozen_v13_archive_preserves_focus_and_upgrades_without_particles() {
+    // The pre-particle Editor's --verify-canvas-focus produced this Main roundtrip.
+    let root = Path::new(env!("CARGO_MANIFEST_DIR"));
+    let archive = root.join("tests/fixtures/canvas-navigation-v13.bin");
+    let bytes = std::fs::read(&archive).unwrap();
+    assert!(bytes.starts_with(binary::SCENE_BIN_MAGIC_V13));
+    let scene = load_scene_bin(&archive).unwrap();
+    assert_eq!(scene.schema_version, SCENE_SCHEMA_VERSION);
+    assert!(scene.entities.iter().all(|record| record.particle_system_2d.is_none()));
+    let source = load_scene_ron(&root.join("../../assets/canvas-focus-navigation/scenes/Main.mscene.ron")).unwrap();
+    for name in ["Canvas", "ExplicitA_Btn", "SelfDisable"] {
+        let record = scene.entities.iter().find(|record| record.name == name).unwrap();
+        let expected = source.entities.iter().find(|record| record.name == name).unwrap();
+        assert_eq!(record.ui_canvas, expected.ui_canvas);
+        assert_eq!(record.ui_navigation, expected.ui_navigation);
+        assert_eq!(record.ui_button, expected.ui_button);
+    }
+    let mut world = World::new();
+    let ids = restore_scene_snapshot(&mut world, &scene);
+    let canvas = scene.entities.iter().find(|record| record.name == "Canvas").unwrap();
+    assert_eq!(Slot::FirstSelected.resolve(&world, ids[&canvas.stable_id]), Ok(ids[&11]));
+    assert_eq!(std::fs::read(&archive).unwrap(), bytes);
+}
+
+#[test]
 fn focus_configuration_roundtrips_in_ron_and_binary() {
     let mut world = World::new();
     let scene = authored_scene();

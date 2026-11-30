@@ -128,6 +128,12 @@ impl EditorCompositor {
     }
 
     pub(crate) fn capture_game(&mut self, app: &mut me_app::App, state: &mut crate::state::EditorState, slot: me_ui::UiRect) -> Result<image::RgbaImage, Box<dyn std::error::Error>> {
+        self.capture_game_with_particles(app, state, slot).map(|(image, _)| image)
+    }
+
+    pub(crate) fn capture_game_with_particles(&mut self, app: &mut me_app::App, state: &mut crate::state::EditorState, slot: me_ui::UiRect)
+        -> Result<(image::RgbaImage, Vec<me_render::particle_2d_frame::ParticleEmitterDrawStats2D>), Box<dyn std::error::Error>>
+    {
         let mut paint = PaintOutput::default();
         paint.viewports.push(me_ui::paint::ViewportSlotRect { view_id: 2, rect: slot });
         let (_, _, game) = self.prepare_views(app, state, &paint);
@@ -139,7 +145,8 @@ impl EditorCompositor {
         self.scene_renderer.render_frame_with_draws(&scene, me_render::FrameTarget { color: &target.view, depth: Some(depth), size: [w, h], format: target.format },
             me_render::CanvasDraw { primitives, glyph_atlas: Some(&self.glyph_atlas) });
         let pixels = target.readback_rgba8(&self.gpu)?;
-        Ok(image::RgbaImage::from_raw(w, h, pixels).ok_or("Invalid Game readback size")?)
+        let image = image::RgbaImage::from_raw(w, h, pixels).ok_or("Invalid Game readback size")?;
+        Ok((image, scene.particle_draws_2d.stats().to_vec()))
     }
 
     fn ensure_blitter(&mut self, view_id: u32) {
@@ -242,11 +249,7 @@ impl EditorCompositor {
                 let primitives = self.canvas.primitives(view_id);
                 let canvas = me_render::CanvasDraw { primitives, glyph_atlas: (!primitives.is_empty()).then_some(&self.glyph_atlas) };
                 let preview = if view_id == 0 { self.scene_lighting_preview } else { me_render::Lighting2DPreview::Enabled };
-                let stats = if let Some(particles) = self.canvas.scene_particle_draw(view_id) {
-                    self.scene_renderer.render_frame_with_world_draws_lighting(scene, target, canvas, &[particles], preview)
-                } else {
-                    self.scene_renderer.render_frame_with_draws_lighting(scene, target, canvas, preview, None)
-                };
+                let stats = self.scene_renderer.render_frame_with_draws_lighting(scene, target, canvas, preview, None);
                 crate::lighting_2d_panel::report_stats(&mut self.lighting_stats, view_id, scene, stats.lighting);
                 if view_id == 2 { game_stats = Some(stats); }
                 if let Some((overlay, projection, depth)) = viewport_overlay(view_id, scene, [w, h], texture_limit, overlay, game_gizmos) {

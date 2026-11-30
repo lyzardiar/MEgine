@@ -212,8 +212,8 @@ fn actual_v11_script_scene_keeps_authoring_data_and_only_upgrades_on_save() {
     assert_eq!(std::fs::read(&bin).unwrap(), v11_bin);
     save_scene_ron(&ron, &scene).unwrap();
     save_scene_bin(&bin, &scene).unwrap();
-    assert!(std::fs::read(&bin).unwrap().starts_with(b"MSCENE13"));
-    assert!(std::fs::read_to_string(&ron).unwrap().contains("schema_version: 13"));
+    assert!(std::fs::read(&bin).unwrap().starts_with(SCENE_BIN_MAGIC));
+    assert!(std::fs::read_to_string(&ron).unwrap().contains(&format!("schema_version: {SCENE_SCHEMA_VERSION}")));
     assert_eq!(std::fs::read(&sidecar).unwrap(), meta_bytes);
     assert_eq!(load_scene_ron(&ron).unwrap(), scene);
     assert_eq!(load_scene_bin(&bin).unwrap(), scene);
@@ -249,7 +249,7 @@ fn actual_v12_lights_and_tilemap_survive_navigation_upgrade() {
     let bin = dir.join("Light.mscene.bin");
     save_scene_ron(&ron, &reopened).unwrap();
     save_scene_bin(&bin, &reopened).unwrap();
-    assert!(std::fs::read(&bin).unwrap().starts_with(b"MSCENE13"));
+    assert!(std::fs::read(&bin).unwrap().starts_with(SCENE_BIN_MAGIC));
     let reopened = load_scene_ron(&ron).unwrap();
     assert_eq!(load_scene_bin(&bin).unwrap(), reopened);
     for record in &scene.entities {

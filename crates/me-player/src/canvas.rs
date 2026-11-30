@@ -123,6 +123,17 @@ impl PlayerCanvas {
 
     pub fn tick(&self, app: &mut App, delta_seconds: f32) {
         if self.viewport.is_valid() { app.tick(delta_seconds); }
+        self.finish_frame(app);
+    }
+
+    pub fn tick_fixed(&self, app: &mut App) -> bool {
+        let stepped = self.viewport.is_valid();
+        if stepped { app.tick_fixed_once(); }
+        self.finish_frame(app);
+        stepped
+    }
+
+    fn finish_frame(&self, app: &mut App) {
         let mut game = app.world.resource_mut::<GameInputState>();
         game.keyboard_pointer.begin_frame();
         for (_, pad) in &mut game.gamepads { pad.begin_frame(); }

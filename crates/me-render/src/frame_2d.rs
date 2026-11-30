@@ -7,7 +7,7 @@ use crate::pbr_pipeline::SceneRenderer;
 use crate::pbr_pipeline::frame_debug_3d::{DebugAttachment, DebugPass, FrameDebug3d, elapsed_us, record_clear};
 use crate::pixel_perfect::PixelPerfectRenderer;
 use crate::tilemap::{TilemapCache, TilemapStats, WorldStream};
-use crate::sprite_pass::{build_sprite_quads, sprite_filter, SpriteTexture, World2dOrder};
+use crate::sprite_pass::{build_sprite_quads, sprite_filter, SpriteTexture, World2dDrawKind, World2dOrder};
 use me_asset::{CookedTexture, SpriteImportSettings};
 use me_base::AssetGuid;
 use me_gpu::{needs_srgb_encoding, wgpu, BindlessTextureTable, GlyphAtlas, GpuDevice, OrderedDrawInfo, OrderedDrawObserver, OrderedPassTrace, OrderedPrimitive, OrderedPrimitivePass, OrderedQuad, OrderedQuadDraw, OrderedQuadPass, OrderedQuadRenderer, OrderedQuadSpace, OrderedQuadStats, OrderedQuadStreamPass};
@@ -143,7 +143,6 @@ impl SceneRenderer {
     /// Equal keys retain caller order. Returns the combined world draw counts.
     /// Streamed groups default to Unlit. Attach `LightMode2D::Lit` to the
     /// source entity to sample the layer selected by its `World2dOrder`.
-    /// For linear-light blending use a GPU-managed sRGB target or a linear intermediate target.
     pub fn render_frame_with_world_draws(&mut self, scene: &ExtractedScene, target: FrameTarget<'_>, canvas: CanvasDraw<'_>, draws: &[World2dDraw<'_>]) -> OrderedQuadStats {
         self.render_frame_with_world_draws_lighting(scene, target, canvas, draws, Lighting2DPreview::Enabled).world
     }
@@ -169,10 +168,18 @@ impl SceneRenderer {
         external: &[World2dDraw<'_>], preview: Lighting2DPreview, mut observer: Option<&mut dyn LightMap2DObserver>, mut debug: Option<&mut dyn FrameDebug3d>,
     ) -> Frame2dStats {
         self.frame_2d.tilemaps.sync_scene(&scene.tilemaps);
-        let has_world_stream = TilemapCache::has_visible_layers(&scene.tilemaps) || external.iter().any(|item| !item.draw.is_empty());
         let mut stats = Frame2dStats { lighting: Lighting2DStats { active_lights: scene.lighting_2d.active_lights(),
             matched_layers: scene.lighting_2d.matched_layers(), preview, ..Default::default() }, ..Default::default() };
         if target.size.contains(&0) { return stats; }
+        let combined;
+        let external = if scene.particle_draws_2d.draws().next().is_some() {
+            combined = external.iter().copied().chain(scene.particle_draws_2d.draws()).collect::<Vec<_>>();
+            &combined
+        } else { external };
+        let has_world_stream = TilemapCache::has_visible_layers(&scene.tilemaps) || external.iter().any(|item| !item.draw.is_empty());
+        let srgb_world = requires_srgb_world(target.format, external)
+            .then(|| self.frame_2d.pixel_perfect.srgb_world_target(&self.gpu, target.size, target.format));
+        let (world_color, world_format) = srgb_world.as_ref().map_or((target.color, target.format), |(view, _)| (view, target.format.add_srgb_suffix()));
         let max_texture_side = self.gpu.device.limits().max_texture_dimension_2d;
         let pixel_layout = match scene.pixel_perfect_layout(target.size, max_texture_side) {
             Ok(layout) => layout,
@@ -187,9 +194,9 @@ impl SceneRenderer {
             && scene.camera.clear_flags == CameraClearFlags::SolidColor && scene.draws.is_empty();
         if !pure_ortho {
             if let Some(debug) = debug.as_deref_mut() {
-                self.render_urp_with_debug(scene, FrameTarget { ..target }, Some(debug));
+                self.render_urp_with_debug(scene, FrameTarget { color: world_color, format: world_format, ..target }, Some(debug));
             } else {
-                self.render_urp(scene, target.color, target.depth, target.size[0], target.size[1], target.format);
+                self.render_urp(scene, world_color, target.depth, target.size[0], target.size[1], world_format);
             }
             if stopped(&debug) || (scene.sprites.is_empty() && !has_world_stream && canvas.is_empty()) { return stats; }
         }
@@ -210,10 +217,10 @@ impl SceneRenderer {
         if let Some(debug) = debug.as_deref_mut() { debug.begin_submit("me-render-2d-frame"); }
         if !stopped(&debug) && (pixel_layout.is_some() || !scene.sprites.is_empty() || has_world_stream || !canvas.is_empty()) {
             let textures = state.textures.get_or_insert_with(|| BindlessTextureTable::new(gpu, 128));
-            let pipeline = state.pipelines.entry(target.format).or_insert_with(|| OrderedQuadRenderer::new(gpu, target.format, textures));
-            let reference = pixel_layout.map(|layout| state.pixel_perfect.reference_target(gpu, layout.reference_resolution, target.format));
+            let pipeline = state.pipelines.entry(world_format).or_insert_with(|| OrderedQuadRenderer::new(gpu, world_format, textures));
+            let reference = pixel_layout.map(|layout| state.pixel_perfect.reference_target(gpu, layout.reference_resolution, world_format));
             if !stopped(&debug) {
-                let view = reference.as_ref().unwrap_or(target.color);
+                let view = reference.as_ref().unwrap_or(world_color);
                 let space = OrderedQuadSpace::World(view_proj);
                 let attachment = if reference.is_some() { "pixel-perfect reference color" } else { "target_color" };
                 let mut info = color_pass("world_sprites_2d", attachment, view, wgpu::LoadOp::Load);
@@ -250,11 +257,11 @@ impl SceneRenderer {
                     map
                 };
                 if !stopped(&debug) && !stopped_by_observer {
-                    let color = || camera_clear_color(scene.camera.clear_color, target.format);
+                    let color = || camera_clear_color(scene.camera.clear_color, world_format);
                     if let Some(reference) = &reference {
                         clear_target(gpu, &mut encoder, &mut debug, "clear_pixel_perfect_ref", reference, color(), None);
                     } else if pure_ortho {
-                        clear_target(gpu, &mut encoder, &mut debug, "clear_2d_target", target.color, color(), target.depth);
+                        clear_target(gpu, &mut encoder, &mut debug, "clear_2d_target", world_color, color(), target.depth);
                     }
                 }
                 if !stopped(&debug) && !stopped_by_observer && has_world_stream {
@@ -275,10 +282,14 @@ impl SceneRenderer {
             }
 
             if !stopped(&debug) && !stopped_by_observer && let (Some(reference), Some(layout)) = (&reference, pixel_layout) {
-                state.pixel_perfect.composite(gpu, &mut encoder, reference, target.color, layout, target.format, &mut debug);
+                state.pixel_perfect.composite(gpu, &mut encoder, reference, world_color, layout, world_format, &mut debug);
                 tracing::trace!(?layout, world_quads = stats.world.quads, "pixel-perfect world composition");
             }
+            if !stopped(&debug) && !stopped_by_observer && let Some((_, encoded)) = &srgb_world {
+                state.pixel_perfect.resolve_srgb_world(gpu, &mut encoder, encoded, target.color, target.format, &mut debug);
+            }
             if !stopped(&debug) && !stopped_by_observer && !canvas.is_empty() {
+                let pipeline = state.pipelines.entry(target.format).or_insert_with(|| OrderedQuadRenderer::new(gpu, target.format, textures));
                 let space = OrderedQuadSpace::Screen(target.size);
                 let info = color_pass("canvas_overlay_2d", "target_color", target.color, wgpu::LoadOp::Load);
                 let mut run = |encoder: &mut wgpu::CommandEncoder, trace: Option<OrderedPassTrace<'_>>| match &canvas {
@@ -299,6 +310,10 @@ impl SceneRenderer {
         gpu.queue.submit(Some(encoder.finish()));
         stats
     }
+}
+
+pub(crate) fn requires_srgb_world(format: wgpu::TextureFormat, draws: &[World2dDraw<'_>]) -> bool {
+    needs_srgb_encoding(format) && draws.iter().any(|item| item.order.kind() == World2dDrawKind::Particle && !item.draw.is_empty())
 }
 
 fn stopped(debug: &Option<&mut dyn FrameDebug3d>) -> bool { debug.as_ref().is_some_and(|debug| debug.stopped()) }

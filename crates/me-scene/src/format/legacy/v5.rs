@@ -7,14 +7,14 @@ use crate::{CanvasCameraBinding, CanvasRenderMode};
 use rkyv::{Archive, Deserialize};
 
 #[derive(Archive, Deserialize)]
-enum RenderModeV5 {
+pub(super) enum RenderModeV5 {
     ScreenSpaceOverlay,
     ScreenSpaceCamera,
     WorldSpace,
 }
 
 #[derive(Archive, Deserialize)]
-enum CameraBindingV5 {
+pub(super) enum CameraBindingV5 {
     Unassigned,
     Entity(u64),
     Missing(u64),
@@ -34,23 +34,33 @@ pub(super) struct CanvasV5 {
     world_pixels_per_unit: f32,
 }
 
+impl From<RenderModeV5> for CanvasRenderMode {
+    fn from(mode: RenderModeV5) -> Self {
+        match mode {
+            RenderModeV5::ScreenSpaceOverlay => Self::ScreenSpaceOverlay,
+            RenderModeV5::ScreenSpaceCamera => Self::ScreenSpaceCamera,
+            RenderModeV5::WorldSpace => Self::WorldSpace,
+        }
+    }
+}
+
+impl From<CameraBindingV5> for CanvasCameraBinding {
+    fn from(binding: CameraBindingV5) -> Self {
+        match binding {
+            CameraBindingV5::Unassigned => Self::Unassigned,
+            CameraBindingV5::Entity(id) => Self::Entity(id),
+            CameraBindingV5::Missing(id) => Self::Missing(id),
+        }
+    }
+}
+
 impl From<CanvasV5> for SerializedUiCanvas {
     fn from(canvas: CanvasV5) -> Self {
-        let render_mode = match canvas.render_mode {
-            RenderModeV5::ScreenSpaceOverlay => CanvasRenderMode::ScreenSpaceOverlay,
-            RenderModeV5::ScreenSpaceCamera => CanvasRenderMode::ScreenSpaceCamera,
-            RenderModeV5::WorldSpace => CanvasRenderMode::WorldSpace,
-        };
-        let camera_binding = match canvas.camera_binding {
-            CameraBindingV5::Unassigned => CanvasCameraBinding::Unassigned,
-            CameraBindingV5::Entity(id) => CanvasCameraBinding::Entity(id),
-            CameraBindingV5::Missing(id) => CanvasCameraBinding::Missing(id),
-        };
         Self {
-            render_mode, sorting_order: canvas.sorting_order, pixel_perfect: canvas.pixel_perfect,
+            render_mode: canvas.render_mode.into(), sorting_order: canvas.sorting_order, pixel_perfect: canvas.pixel_perfect,
             scale_mode: canvas.scale_mode.into(), reference_resolution: canvas.reference_resolution,
             match_width_or_height: canvas.match_width_or_height, scale_factor: canvas.scale_factor,
-            camera_binding, first_selected: CanvasCameraBinding::Unassigned, send_navigation_events: true,
+            camera_binding: canvas.camera_binding.into(), first_selected: CanvasCameraBinding::Unassigned, send_navigation_events: true,
             plane_distance: canvas.plane_distance, world_pixels_per_unit: canvas.world_pixels_per_unit,
         }
     }
@@ -114,7 +124,7 @@ impl From<EntityV5> for EntityRecord {
             rigid_body_2d: None, collider_2d: None, tilemap_collider_2d: None, animation_player_2d: None, layout_group: None, layout_element: None, grid_2d: None, tilemap: None,
             ui_rect_mask_2d: None, ui_scroll_rect: None, ui_input_field: None,
             scripts: Vec::new(), scripts_next_slot_id: None,
-            ui_navigation: None, light_2d: None, shadow_caster_2d: None,
+            ui_navigation: None, particle_system_2d: None, light_2d: None, shadow_caster_2d: None,
         }
     }
 }

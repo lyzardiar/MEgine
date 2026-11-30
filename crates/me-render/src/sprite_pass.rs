@@ -58,6 +58,7 @@ impl World2dOrder {
     }
 
     pub(crate) fn entity_bits(self) -> u64 { self.entity_bits }
+    pub fn kind(self) -> World2dDrawKind { self.kind }
 }
 
 #[derive(Clone, Debug)]

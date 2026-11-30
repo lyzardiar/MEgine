@@ -34,6 +34,7 @@ mod headless;
 mod headless_canvas;
 mod headless_frame_debugger;
 mod headless_lighting_2d;
+mod headless_particles_2d;
 mod headless_script_ui;
 mod headless_urp;
 mod project_startup;
@@ -387,6 +388,7 @@ impl ApplicationHandler for NativeEditorRunner {
                 }) {
                     if self.editor_state.game_input.captured { self.editor_state.sync_game_slot(&mut self.app, me_ui::UiRect::default()); }
                     self.sync_game_text_window();
+                    self.editor_state.play_clock = None;
                     return;
                 }
                 let now = Instant::now();
@@ -406,9 +408,14 @@ impl ApplicationHandler for NativeEditorRunner {
                     script_ui::consume_diagnostics(&mut self.editor_state, &mut self.app);
                     me_scene::tilemap_physics::set_tilemap_physics_project(&mut self.app.world, &self.editor_state.project_root, self.editor_state.asset_index_revision);
                     if self.editor_state.game_live() {
-                        self.app.tick(dt_sec * self.editor_state.time_scale.clamp(0.0, 4.0));
+                        if let Some(last) = self.editor_state.play_clock.replace(now) {
+                            self.app.tick(now.duration_since(last).as_secs_f32() * self.editor_state.time_scale.clamp(0.0, 4.0));
+                        } else {
+                            self.app.tick_edit_only();
+                        }
                         script_ui::consume_diagnostics(&mut self.editor_state, &mut self.app);
                     } else {
+                        self.editor_state.play_clock = None;
                         self.app.tick_edit_only();
                     }
                     physics_2d::report_diagnostics(&mut self.editor_state, &mut self.app);
@@ -502,6 +509,13 @@ fn main() {
     if let Some(result) = headless_lighting_2d::run_if_requested(&args) {
         if let Err(error) = result {
             eprintln!("2D lighting verification failed: {error}");
+            std::process::exit(1);
+        }
+        return;
+    }
+    if let Some(result) = headless_particles_2d::run_if_requested(&args) {
+        if let Err(error) = result {
+            eprintln!("2D particle verification failed: {error}");
             std::process::exit(1);
         }
         return;

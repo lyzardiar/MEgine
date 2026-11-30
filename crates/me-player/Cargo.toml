@@ -20,6 +20,7 @@ me-scene.workspace = true
 me-script.workspace = true
 me-ui.workspace = true
 me-ui-bridge.workspace = true
+me-vfx.workspace = true
 image.workspace = true
 ron.workspace = true
 serde.workspace = true
