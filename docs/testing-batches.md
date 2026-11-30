@@ -51,6 +51,12 @@ Author: MiYu。2026-10-23起执行，规则入口为[AGENTS.md](../AGENTS.md)。
 - 快检 `cargo test --locked -p me-editor frame_debugger_ -- --nocapture` 为 5 通过、0 失败，覆盖三档布局与命中、自动暂停和恢复、附件偏好与重捕、物理像素裁剪、同一 GPU 预览双路贴图。架构和差异检查通过。后台入口在 RX 6800 XT / Vulkan 已走到三档冷态布局、菜单与捕获按钮命中，随后因共享捕获后端未注册退出 1。日志见 `tmp/docs-artifacts/testing-batches/frame-debugger/subtask_5d2093b2/headless.log`。
 - 待集成后按 [UE 验收 §5](designs/frame-debugger-ue.md#5-可复现后台走查步骤与实现后界面验收清单) 运行 `me-editor --nographics --verify-frame-debugger <输出目录>` 与 `--no-gpu-timestamps`，按实际 Pass 地址核验 FD-01～FD-12。关注共享冻结会话接入、非目标实时刷新、浮动层级、128 Pass 无计时尾部和资源重导入。证据写入 `tmp/docs-artifacts/testing-batches/frame-debugger/`。
 
+### Phase 2B Canvas 控件共享运行时快检（`subtask_90ec52ee`）
+
+- 变更路径包括 `crates/me-ui-bridge/Cargo.toml`、`crates/me-ui-bridge/src/` 与 `crates/me-script/src/vm.rs`。覆盖三模式遮罩求交和逆序命中、6 px 物理阈值和嵌套轴分流、输入框焦点与中文预编辑、脚本回调去重及密码脱敏。随父任务 `task_00ba9657` 统一计数。
+- `cargo test --locked --offline -p me-ui-bridge --lib -- --test-threads=1` 通过 22 项。RX 6800 XT／Vulkan 在三模式下通过 18 组像素、命中和点击对照。`cargo clippy --locked --offline -p me-ui-bridge -p me-script --all-targets -- -D warnings` 通过。宿主编译使用 `cargo check --locked --offline -p me-editor -p me-player`。定向日志位于 `tmp/docs-artifacts/subtask_90ec52ee/`。
+- 待批次验证按 [Canvas 控件技术规格](designs/canvas-mask-scroll-input.md) 运行 Editor `--nographics --verify-canvas-controls` 与 Player `--canvas-event-script`，核对 1280×720 和 960×540 的固定夹具。另在 Windows 桌面按 [UE 规格](designs/canvas-mask-scroll-input-ue.md) 验证系统候选窗、DPI、停靠黑边、编辑器焦点交接及合成期按键顺序。
+
 ## 当前批次 B001
 
 - 计数起点：`f90ccb1ac6fede47ff1b7a4909ecc93babed7d95`之后的新功能／修复任务。

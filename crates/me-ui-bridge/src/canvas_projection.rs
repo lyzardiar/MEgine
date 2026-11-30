@@ -1,7 +1,8 @@
 use me_base::{Mat3, Mat4, Vec2, Vec3, Vec4};
-use me_gpu::OrderedQuadSpace;
+use me_gpu::{OrderedQuad, OrderedQuadSpace, OrientedClip, ProjectedQuad};
 use me_render::FrameCamera;
 use me_ui::UiRect;
+use me_ui::canvas_clip::ClipRect;
 use me_ui::rect_layout::CanvasRect;
 
 #[derive(Clone, Copy, Debug)]
@@ -132,6 +133,20 @@ pub(crate) fn bounds(rect: CanvasRect, mut project: impl FnMut(Vec2) -> Option<V
     let min = tl.min(tr).min(bl).min(br);
     let size = tl.max(tr).max(bl).max(br) - min;
     Some(UiRect { x: min.x, y: min.y, width: size.x, height: size.y })
+}
+
+/// Use the render path's polygon intersection and zero-area rejection.
+pub(crate) fn clip_has_area<'a>(rect: CanvasRect, plane_from_local: Mat3, projection: CanvasProjection, chain: impl Iterator<Item = &'a ClipRect>) -> bool {
+    let mut clips = Vec::new();
+    for clip in chain {
+        let Some(inverse) = clip.plane_to_local else { return false; };
+        let size = clip.rect.size();
+        clips.push(OrientedClip::new([clip.rect.min[0], clip.rect.min[1], size.x, size.y], mat4_from_2d(inverse)));
+    }
+    clips.reverse();
+    let size = rect.size();
+    let quad = OrderedQuad::solid([rect.min[0], rect.min[1], size.x, size.y], [1.0; 4], 0.0, None);
+    ProjectedQuad::new(quad, mat4_from_2d(plane_from_local), projection.plane_to_clip, &clips, None).is_some()
 }
 
 pub(crate) fn snap_to_screen(rect: CanvasRect, transform: Mat3, screen: ScreenMap) -> Mat3 {

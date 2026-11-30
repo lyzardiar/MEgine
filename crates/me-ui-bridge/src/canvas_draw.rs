@@ -1,6 +1,7 @@
 //! Translate Canvas nodes to one back-to-front stream consumed by the GPU quad batch.
 
 use crate::CanvasRuntime;
+use crate::canvas_input_field::InputVisual;
 use crate::canvas_projection::mat4_from_2d;
 use bevy_ecs::prelude::*;
 use me_base::{AssetGuid, Mat4, SpriteDrawMode, Vec3};
@@ -8,7 +9,7 @@ use me_base::sprite_geometry::{SpriteGeometry, SpriteGeometryIssue, warn_sprite_
 use me_gpu::{GlyphAtlas, GpuDevice, OrderedPrimitive, OrderedQuad, OrientedClip, ProjectedQuad};
 pub use me_render::SpriteTexture as CanvasSprite;
 use me_render::{QuadChannel2D, QuadVisualOverrides2D};
-use me_scene::{UiButton, UiImage, UiText, UiTextAlignH, UiTextAlignV};
+use me_scene::{InputContentType, UiButton, UiImage, UiInputField, UiText, UiTextAlignH, UiTextAlignV};
 use me_ui::pointer::ButtonState;
 use me_ui::rect_layout::{clip_bounds, contain_aspect, intersect_rect, snap_rect};
 use me_ui::{CanvasTextLayout, FontKind, TextAlign, TextAlignV, TextEngine, TextRun, UiRect};
@@ -36,25 +37,36 @@ pub struct CanvasDrawCommand<'a> {
 impl CanvasRuntime {
     /// Read current visual components so click-driven text/color changes appear in the same frame.
     /// The host resolves asset GUID/path and slice ID against its shared Sprite texture cache.
-    pub fn draw_commands<'a>(&self, world: &'a World, mut resolve_sprite: impl FnMut(Option<AssetGuid>, &str, u32) -> Option<CanvasSprite>) -> Vec<CanvasDrawCommand<'a>> {
+    pub fn draw_commands<'a>(&'a self, world: &'a World, mut resolve_sprite: impl FnMut(Option<AssetGuid>, &str, u32) -> Option<CanvasSprite>) -> Vec<CanvasDrawCommand<'a>> {
         let mut commands = Vec::new();
         let visuals = world.get_resource::<QuadVisualOverrides2D>();
+        let mut hovered_input = None;
         for node in &self.frame().nodes {
-            if node.local_from_plane.is_none() { continue; }
+            if node.clipped_out || node.local_from_plane.is_none() { continue; }
             let projected = !node.legacy;
             let rect = if projected { node.local_rect.top_down() } else { node.target_rect };
             let Some(clip) = (if projected { Some(rect) } else { node.clip }) else { continue; };
             let Some(visible_rect) = intersect_rect(rect, clip) else { continue; };
+            let field = world.get::<UiInputField>(node.entity);
+            let focused = self.focused_input() == Some(node.entity);
+            let hovered = field.is_some() && *hovered_input.get_or_insert_with(|| self.hovered_input(world)) == Some(node.entity);
             if let Some(image) = world.get::<UiImage>(node.entity) {
                 let has_reference = image.sprite_guid.is_some() || !image.sprite_path.is_empty() || image.sprite_slice_id != 0;
                 let missing = visuals.is_some_and(|visuals| visuals.missing_frame(node.entity, QuadChannel2D::Image).is_some());
                 let sprite = if has_reference && !missing { resolve_sprite(image.sprite_guid, &image.sprite_path, image.sprite_slice_id) } else { None };
-                let tint = world.get::<UiButton>(node.entity).map_or([1.0; 4], |button| match self.button_state(node.entity, button.interactable) {
+                let tint = if let Some(field) = field {
+                    if !field.interactable { field.disabled_color }
+                    else if focused { field.focused_color }
+                    else if hovered {
+                        let [r, g, b, a] = field.normal_color;
+                        [(r + 0.035).min(1.0), (g + 0.035).min(1.0), (b + 0.035).min(1.0), a]
+                    } else { field.normal_color }
+                } else { world.get::<UiButton>(node.entity).map_or([1.0; 4], |button| match self.button_state(node.entity, button.interactable) {
                     ButtonState::Normal => button.normal_color,
                     ButtonState::Hovered => button.hovered_color,
                     ButtonState::Pressed => button.pressed_color,
                     ButtonState::Disabled => button.disabled_color,
-                });
+                }) };
                 let image_color = visuals.map_or(image.color, |visuals| visuals.tint(node.entity, QuadChannel2D::Image, image.color));
                 let color = std::array::from_fn(|i| image_color[i] * tint[i]);
                 if let Some(sprite) = sprite && image.draw_mode != SpriteDrawMode::Simple {
@@ -93,7 +105,48 @@ impl CanvasRuntime {
                     commands.push(CanvasDrawCommand { entity: node.entity, rect, clip, color, primitive, projected });
                 }
             }
-            if let Some(text) = world.get::<UiText>(node.entity) && !text.text.is_empty() {
+            let mut solid = |rect, clip, color| {
+                if intersect_rect(rect, clip).is_some() {
+                    commands.push(CanvasDrawCommand { entity: node.entity, rect, clip, color, primitive: CanvasPrimitive::Solid { corner_radius: 0.0 }, projected });
+                }
+            };
+            if let Some(field) = field {
+                let (width, color, dashed, outside) = if !field.interactable {
+                    (1.0, [75, 82, 99, 115], false, false)
+                } else if field.read_only {
+                    let color = if self.inputs.read_only_flash(node.entity) { [82, 139, 255, 255] } else { [75, 82, 99, 255] };
+                    (1.0, color, true, false)
+                } else if focused {
+                    (2.0, [97, 175, 239, 255], false, true)
+                } else if hovered {
+                    (1.5, [82, 139, 255, 255], false, false)
+                } else { (1.0, [62, 68, 81, 255], false, false) };
+                let width = width * node.target_scale_y;
+                let outer = if outside { outset(rect, width) } else { rect };
+                let border_clip = if projected { outer } else { clip };
+                for_each_outline(outer, width, dashed, |edge| solid(edge, border_clip, rgba(color)));
+            }
+            if self.inputs.hidden_placeholders.contains(&node.entity) { continue; }
+            if let Some(text) = world.get::<UiText>(node.entity) {
+                if let Some(&owner) = self.frame().input_text_owners.get(&node.entity) {
+                    let Some(visual) = self.inputs.visuals.get(&node.entity).filter(|visual| {
+                        visual.owner == owner && world.get::<UiInputField>(owner).is_some_and(|field| visual.password == (field.content_type == InputContentType::Password))
+                    }) else { continue; };
+                    for &selection in &visual.selections { solid(selection, visible_rect, rgba([38, 79, 120, 217])); }
+                    if !visual.text.is_empty() {
+                        let primitive = input_text_primitive(visual, text.font_size * node.target_scale_y);
+                        let rect = UiRect { x: rect.x - visual.scroll_x, ..rect };
+                        commands.push(CanvasDrawCommand { entity: node.entity, rect, clip: visible_rect, color: text.color, primitive, projected });
+                    }
+                    for decoration in visual.underlines.iter().copied().chain(self.inputs.visible_caret(owner, visual)) {
+                        if intersect_rect(decoration, visible_rect).is_some() {
+                            commands.push(CanvasDrawCommand { entity: node.entity, rect: decoration, clip: visible_rect, color: rgba([97, 175, 239, 255]),
+                                primitive: CanvasPrimitive::Solid { corner_radius: 0.0 }, projected });
+                        }
+                    }
+                    continue;
+                }
+                if text.text.is_empty() { continue; }
                 let horizontal = match text.h_align {
                     UiTextAlignH::Left => TextAlign::Left,
                     UiTextAlignH::Center => TextAlign::Center,
@@ -116,7 +169,7 @@ impl CanvasRuntime {
     /// Legacy adapter for the pixel-aligned Overlay path.
     pub fn append_quads(&self, world: &World, gpu: &GpuDevice, atlas: &mut GlyphAtlas, text_engine: &mut TextEngine, resolve_sprite: impl FnMut(Option<AssetGuid>, &str, u32) -> Option<CanvasSprite>, out: &mut Vec<OrderedQuad>) {
         let commands = self.draw_commands(world, resolve_sprite).into_iter().filter(|command| !command.projected);
-        Self::emit_quads(commands, gpu, atlas, text_engine, |_, quad| out.push(quad));
+        self.emit_quads(commands, gpu, atlas, text_engine, |_, quad| out.push(quad));
     }
 
     /// Append the full Canvas stream for `me_render::CanvasDraw`, preserving paint order.
@@ -125,7 +178,7 @@ impl CanvasRuntime {
         let mut clips = Vec::new();
         let mut previous = None;
         let mut empty = false;
-        Self::emit_quads(self.draw_commands(world, resolve_sprite), gpu, atlas, text_engine, |command, quad| {
+        self.emit_quads(self.draw_commands(world, resolve_sprite), gpu, atlas, text_engine, |command, quad| {
             if !command.projected {
                 out.push(OrderedPrimitive::Quad(quad));
                 return;
@@ -151,7 +204,7 @@ impl CanvasRuntime {
         });
     }
 
-    fn emit_quads<'a>(commands: impl IntoIterator<Item = CanvasDrawCommand<'a>>, gpu: &GpuDevice, atlas: &mut GlyphAtlas, text_engine: &mut TextEngine, mut emit: impl FnMut(CanvasDrawCommand<'a>, OrderedQuad)) {
+    fn emit_quads<'a>(&self, commands: impl IntoIterator<Item = CanvasDrawCommand<'a>>, gpu: &GpuDevice, atlas: &mut GlyphAtlas, text_engine: &mut TextEngine, mut emit: impl FnMut(CanvasDrawCommand<'a>, OrderedQuad)) {
         let mut glyphs = Vec::new();
         for command in commands {
             let rect = xywh(command.rect);
@@ -172,7 +225,11 @@ impl CanvasRuntime {
                 CanvasPrimitive::MissingSprite => OrderedQuad::missing_sprite(rect, clip),
                 CanvasPrimitive::Text { text, font_size, horizontal, layout } => {
                     let run = TextRun { text, font_size, font: FontKind::Sans, color: command.color, rect: command.rect, clip: clip_bounds(command.clip), align: horizontal, ellipsis: false };
-                    text_engine.emit_canvas_text(gpu, atlas, run, layout, &mut glyphs);
+                    if self.frame().input_text_owners.contains_key(&command.entity) {
+                        text_engine.emit_canvas_edit_text(gpu, atlas, run, layout, &mut glyphs);
+                    } else {
+                        text_engine.emit_canvas_text(gpu, atlas, run, layout, &mut glyphs);
+                    }
                     for glyph in glyphs.drain(..) {
                         emit(command, OrderedQuad::glyph(glyph.bounds, glyph.uv_rect, glyph.color, clip));
                     }
@@ -186,4 +243,39 @@ impl CanvasRuntime {
 
 fn xywh(rect: UiRect) -> [f32; 4] {
     [rect.x, rect.y, rect.width, rect.height]
+}
+
+fn input_text_primitive(visual: &InputVisual, font_size: f32) -> CanvasPrimitive<'_> {
+    CanvasPrimitive::Text { text: &visual.text, font_size, horizontal: TextAlign::Left, layout: visual.layout }
+}
+
+fn rgba(color: [u8; 4]) -> [f32; 4] { color.map(|channel| f32::from(channel) / 255.0) }
+
+fn outset(rect: UiRect, distance: f32) -> UiRect {
+    UiRect { x: rect.x - distance, y: rect.y - distance, width: rect.width + 2.0 * distance, height: rect.height + 2.0 * distance }
+}
+
+fn for_each_outline(rect: UiRect, width: f32, dashed: bool, mut emit: impl FnMut(UiRect)) {
+    let width = width.min(rect.width.min(rect.height) * 0.5);
+    if width <= 0.0 { return; }
+    let x = rect.x;
+    let y = rect.y;
+    for (edge, horizontal) in [
+        (UiRect { x, y, width: rect.width, height: width }, true),
+        (UiRect { x, y: y + rect.height - width, width: rect.width, height: width }, true),
+        (UiRect { x, y: y + width, width, height: rect.height - 2.0 * width }, false),
+        (UiRect { x: x + rect.width - width, y: y + width, width, height: rect.height - 2.0 * width }, false),
+    ] {
+        if !dashed { emit(edge); continue; }
+        let length = if horizontal { edge.width } else { edge.height };
+        let mut offset = 0.0;
+        let dash = 5.0 * width;
+        let step = (8.0 * width).max(length / 256.0);
+        while offset < length {
+            let end = (length - offset).min(dash);
+            emit(if horizontal { UiRect { x: edge.x + offset, width: end, ..edge } }
+                else { UiRect { y: edge.y + offset, height: end, ..edge } });
+            offset += step;
+        }
+    }
 }
