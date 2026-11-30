@@ -12,12 +12,14 @@ pub mod dock;
 mod dock_presets;
 pub mod icons;
 pub mod paint;
+pub mod rect_layout;
+pub mod pointer;
 pub mod text;
 pub mod tree;
 pub mod widgets;
 
 pub use dock::{DockDropZone, DockNode, DockTab, DockWorkspace, FloatingDockWindow, SplitAxis};
 pub use paint::{PaintOutput, UiPainter, ViewportSlotRect};
-pub use text::{FontKind, ShapedTextMetrics, TextAlign, TextEngine, TextRun};
+pub use text::{CanvasTextLayout, FontKind, ShapedTextMetrics, TextAlign, TextAlignV, TextEngine, TextRun};
 pub use tree::{Align, FlexDir, UiNode, UiNodeId, UiRect, UiStyle, UiTree, WidgetKind};
 pub use widgets::{Theme, UiEvent, UiInputRouter, VirtualListState};

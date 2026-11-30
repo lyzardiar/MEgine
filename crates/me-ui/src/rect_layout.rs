@@ -1,0 +1,230 @@
+//! Axis-aligned Canvas layout, viewport mapping, and pointer capture without ECS.
+
+use crate::UiRect;
+use me_base::Vec2;
+
+/// A rectangle in Y-up Canvas space, represented by its lower-left and upper-right edges.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct CanvasRect {
+    pub min: [f32; 2],
+    pub max: [f32; 2],
+}
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct RectTransformSpec {
+    pub anchor_min: [f32; 2],
+    pub anchor_max: [f32; 2],
+    pub pivot: [f32; 2],
+    pub anchored_position: [f32; 2],
+    pub size_delta: [f32; 2],
+}
+
+impl Default for RectTransformSpec {
+    fn default() -> Self {
+        Self { anchor_min: [0.5; 2], anchor_max: [0.5; 2], pivot: [0.5; 2], anchored_position: [0.0; 2], size_delta: [100.0; 2] }
+    }
+}
+
+impl RectTransformSpec {
+    pub fn solve(self, parent: CanvasRect) -> CanvasRect {
+        let parent_min = Vec2::from_array(parent.min);
+        let parent_size = Vec2::from_array(parent.max) - parent_min;
+        let anchor_min = Vec2::from_array(self.anchor_min);
+        let anchor_max = Vec2::from_array(self.anchor_max).max(anchor_min);
+        let pivot = Vec2::from_array(self.pivot);
+        let anchor_size = (anchor_max - anchor_min) * parent_size;
+        let size = (anchor_size + Vec2::from_array(self.size_delta)).max(Vec2::ZERO);
+        let min = parent_min + anchor_min * parent_size + pivot * (anchor_size - size) + Vec2::from_array(self.anchored_position);
+        CanvasRect { min: min.to_array(), max: (min + size).to_array() }
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum CanvasScaleSpec {
+    ConstantPixelSize { scale_factor: f32 },
+    ScaleWithScreenSize { reference_resolution: [f32; 2], match_width_or_height: f32 },
+}
+
+impl Default for CanvasScaleSpec {
+    fn default() -> Self {
+        Self::ScaleWithScreenSize { reference_resolution: [1920.0, 1080.0], match_width_or_height: 0.5 }
+    }
+}
+
+/// The physical window slot and the dimensions of the game render target can differ.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct CanvasViewport {
+    pub window_slot: UiRect,
+    pub target_size: [u32; 2],
+    pub dpi_scale: f32,
+}
+
+impl CanvasViewport {
+    pub fn from_target(width: u32, height: u32, dpi_scale: f32) -> Self {
+        Self { window_slot: UiRect { x: 0.0, y: 0.0, width: width as f32, height: height as f32 }, target_size: [width, height], dpi_scale }
+    }
+
+    pub fn target_rect(self) -> UiRect {
+        UiRect { x: 0.0, y: 0.0, width: self.target_size[0] as f32, height: self.target_size[1] as f32 }
+    }
+
+    fn window_fraction(self, position: [f32; 2]) -> Option<[f32; 2]> {
+        let slot = self.window_slot;
+        if slot.width <= 0.0 || slot.height <= 0.0 {
+            return None;
+        }
+        let x = (position[0] - slot.x) / slot.width.max(1.0);
+        let y_up = 1.0 - (position[1] - slot.y) / slot.height.max(1.0);
+        ((0.0..1.0).contains(&x) && (0.0..1.0).contains(&y_up)).then_some([x, y_up])
+    }
+
+    pub fn window_to_target(self, position: [f32; 2]) -> Option<[f32; 2]> {
+        let [x, y_up] = self.window_fraction(position)?;
+        let target = self.target_rect();
+        Some([x * target.width, (1.0 - y_up) * target.height])
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct CanvasLayout {
+    pub logical_size: [f32; 2],
+    pub scale_factor: f32,
+    pub viewport: CanvasViewport,
+}
+
+impl CanvasScaleSpec {
+    pub fn solve(self, viewport: CanvasViewport) -> CanvasLayout {
+        let size = Vec2::new(viewport.window_slot.width, viewport.window_slot.height).max(Vec2::ONE);
+        let scale_factor = match self {
+            Self::ConstantPixelSize { scale_factor } => scale_factor.clamp(0.01, 100.0) * viewport.dpi_scale.max(0.5),
+            Self::ScaleWithScreenSize { reference_resolution, match_width_or_height } => {
+                let ratio = size / Vec2::from_array(reference_resolution).max(Vec2::ONE);
+                let t = match_width_or_height.clamp(0.0, 1.0);
+                ((1.0 - t) * ratio.x.log2() + t * ratio.y.log2()).exp2()
+            }
+        };
+        CanvasLayout { logical_size: (size / scale_factor).to_array(), scale_factor, viewport }
+    }
+}
+
+impl CanvasLayout {
+    pub fn root(self) -> CanvasRect {
+        CanvasRect { min: [0.0; 2], max: self.logical_size }
+    }
+
+    pub fn target_scale(self) -> [f32; 2] {
+        let target = self.viewport.target_rect();
+        [target.width / self.logical_size[0], target.height / self.logical_size[1]]
+    }
+
+    pub fn to_target(self, rect: CanvasRect, pixel_perfect: bool) -> UiRect {
+        let [sx, sy] = self.target_scale();
+        let size = Vec2::from_array(rect.max) - Vec2::from_array(rect.min);
+        let pixels = UiRect { x: rect.min[0] * sx, y: (self.logical_size[1] - rect.max[1]) * sy, width: size.x * sx, height: size.y * sy };
+        if pixel_perfect { snap_rect(pixels) } else { pixels }
+    }
+
+    pub fn window_to_canvas(self, position: [f32; 2]) -> Option<[f32; 2]> {
+        let [x, y] = self.viewport.window_fraction(position)?;
+        Some([x * self.logical_size[0], y * self.logical_size[1]])
+    }
+}
+
+/// Round both edges so adjacent rectangles share a pixel boundary.
+pub fn snap_rect(rect: UiRect) -> UiRect {
+    let x = rect.x.round();
+    let y = rect.y.round();
+    UiRect { x, y, width: (rect.x + rect.width).round() - x, height: (rect.y + rect.height).round() - y }
+}
+
+pub fn intersect_rect(a: UiRect, b: UiRect) -> Option<UiRect> {
+    let x = a.x.max(b.x);
+    let y = a.y.max(b.y);
+    let width = (a.x + a.width).min(b.x + b.width) - x;
+    let height = (a.y + a.height).min(b.y + b.height) - y;
+    (width > 0.0 && height > 0.0).then_some(UiRect { x, y, width, height })
+}
+
+pub fn contain_aspect(rect: UiRect, [width, height]: [u32; 2]) -> UiRect {
+    if width == 0 || height == 0 {
+        return rect;
+    }
+    let width = width as f32;
+    let height = height as f32;
+    let scale = (rect.width / width).min(rect.height / height);
+    let width = width * scale;
+    let height = height * scale;
+    UiRect { x: rect.x + (rect.width - width) * 0.5, y: rect.y + (rect.height - height) * 0.5, width, height }
+}
+
+pub fn contains_pixel(rect: UiRect, [x, y]: [f32; 2]) -> bool {
+    x >= rect.x && y >= rect.y && x < rect.x + rect.width && y < rect.y + rect.height
+}
+
+pub fn clip_bounds(rect: UiRect) -> [f32; 4] {
+    [rect.x, rect.y, rect.x + rect.width, rect.y + rect.height]
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn near(a: f32, b: f32) {
+        assert!((a - b).abs() < 1e-4, "{a} != {b}");
+    }
+
+    #[test]
+    fn point_and_stretch_anchors_with_reversed_and_negative_sizes() {
+        let parent = CanvasRect { min: [30.0, 20.0], max: [530.0, 420.0] };
+        let stretch = RectTransformSpec { anchor_min: [0.0; 2], anchor_max: [1.0; 2], anchored_position: [-5.0, 6.0], size_delta: [-30.0, -32.0], ..Default::default() };
+        assert_eq!(stretch.solve(parent), CanvasRect { min: [40.0, 42.0], max: [510.0, 410.0] });
+        let point = RectTransformSpec { anchor_min: [0.5, 0.0], anchor_max: [0.25, 0.0], pivot: [0.5, 0.0], anchored_position: [0.0, 48.0], size_delta: [320.0, 68.0] };
+        assert_eq!(point.solve(parent), CanvasRect { min: [120.0, 68.0], max: [440.0, 136.0] });
+        let empty = RectTransformSpec { size_delta: [-1.0, -2.0], ..point }.solve(parent);
+        assert_eq!(empty.min, empty.max);
+    }
+
+    #[test]
+    fn viewport_resolution_dpi_supersampling_and_letterbox() {
+        for [width, height] in [[1280, 720], [1024, 768], [1080, 1920]] {
+            let (w, h) = (width as f32, height as f32);
+            let viewport = CanvasViewport {
+                window_slot: UiRect { x: 20.0, y: 30.0, width: w, height: h },
+                target_size: [width * 5 / 4, height * 5 / 4],
+                dpi_scale: 1.5,
+            };
+            let layout = CanvasScaleSpec::default().solve(viewport);
+            let expected = ((w / 1920.0) * (h / 1080.0)).sqrt();
+            near(layout.scale_factor, expected);
+            let center = [20.0 + w * 0.5, 30.0 + h * 0.5];
+            let [x, y] = layout.window_to_canvas(center).unwrap();
+            near(x, layout.logical_size[0] * 0.5);
+            near(y, layout.logical_size[1] * 0.5);
+            assert_eq!(viewport.window_to_target(center), Some([w * 0.625, h * 0.625]));
+            assert_eq!(layout.to_target(layout.root(), true), viewport.target_rect());
+            assert_eq!(layout.window_to_canvas([19.0, center[1]]), None);
+            assert_eq!(layout.window_to_canvas([center[0], 29.0]), None);
+            let constant = CanvasScaleSpec::ConstantPixelSize { scale_factor: 2.0 }.solve(viewport);
+            assert_eq!(constant.scale_factor, 3.0);
+            near(constant.logical_size[1], h / 3.0);
+        }
+    }
+
+    #[test]
+    fn pixel_projection_and_nested_clipping_use_shared_edges() {
+        let layout = CanvasScaleSpec::default().solve(CanvasViewport::from_target(1280, 720, 1.0));
+        let button = CanvasRect { min: [800.0, 48.0], max: [1120.0, 116.0] };
+        let px = layout.to_target(button, false);
+        near(px.x, 533.3333);
+        near(px.y, 642.6667);
+        near(px.width, 213.33333);
+        near(px.height, 45.33333);
+        let px = layout.to_target(button, true);
+        let clip = UiRect { x: 550.0, y: 625.0, width: 20.0, height: 55.0 };
+        let visible = intersect_rect(px, clip).unwrap();
+        assert_eq!(visible, UiRect { x: 550.0, y: 643.0, width: 20.0, height: 37.0 });
+        assert!(contains_pixel(visible, [550.0, 643.0]));
+        assert!(!contains_pixel(visible, [570.0, 643.0]));
+        assert!(intersect_rect(visible, UiRect { x: 570.0, ..clip }).is_none());
+    }
+}

@@ -2007,10 +2007,17 @@ dependencies = [
  "bevy_ecs",
  "me-agent",
  "me-app",
+ "me-base",
  "me-ecs",
+ "me-gpu",
+ "me-platform",
+ "me-render",
+ "me-scene",
+ "me-script",
  "me-ui",
  "parking_lot",
  "serde_json",
+ "tracing",
 ]
 
 [[package]]

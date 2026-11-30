@@ -85,6 +85,20 @@ impl QuickJsVm {
         self.reload_generation
     }
 
+    /// Dispatch a named scene UI callback using the same entity halves as the POD bridge.
+    pub fn call_canvas_click(&self, fn_name: &str, entity: me_ecs::Entity, click_count: u32) -> Result<(), ScriptError> {
+        let bits = entity.to_bits();
+        self.context.with(|ctx| {
+            let globals = ctx.globals();
+            let call = || {
+                let callback: Function<'_> = globals.get(fn_name)?;
+                // JS numbers represent all u32 values exactly without QuickJS's signed-int conversion.
+                callback.call::<_, ()>((rquickjs::function::This(globals), f64::from(bits as u32), f64::from((bits >> 32) as u32), f64::from(click_count)))
+            };
+            call().map_err(|err| ScriptError::Js(format_js_error(&ctx, err)))
+        })
+    }
+
     fn install_sdk_constants(&self) -> Result<(), ScriptError> {
         self.context.with(|ctx| {
             let globals = ctx.globals();

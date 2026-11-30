@@ -11,6 +11,15 @@ me-ecs.workspace = true
 me-app.workspace = true
 me-ui.workspace = true
 me-agent.workspace = true
+me-base.workspace = true
+me-gpu.workspace = true
+me-render.workspace = true
+me-scene.workspace = true
+me-script.workspace = true
 bevy_ecs.workspace = true
 parking_lot.workspace = true
 serde_json.workspace = true
+tracing.workspace = true
+
+[dev-dependencies]
+me-platform.workspace = true

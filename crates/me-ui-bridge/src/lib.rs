@@ -1,5 +1,5 @@
 //! Independent Layer-4 bridge connecting:
-//! 1. Game ECS `GameUiCanvas` components -> `me_ui::UiTree`
+//! 1. Scene Canvas components -> shared game layout, pointer input and ordered drawing
 //! 2. `me_ui` AccessKit & computed layout snapshot -> `me_agent::ToolProvider` (`ui.tree`, `ui.hit_test`)
 //!
 //! Because this lives in a separate crate (NOT a Cargo feature on `me-ui`), Cargo feature
@@ -12,6 +12,18 @@ use me_ui::{UiPainter, UiRect, UiTree};
 use parking_lot::RwLock;
 use serde_json::{json, Value};
 use std::sync::Arc;
+
+mod canvas;
+mod canvas_actions;
+mod canvas_draw;
+#[cfg(test)]
+mod canvas_tests;
+
+pub use canvas::{CanvasFrame, CanvasHit, CanvasNode, CanvasRuntime};
+pub use canvas_actions::CanvasClick;
+pub use canvas_draw::{CanvasDrawCommand, CanvasPrimitive, CanvasSprite};
+pub use me_ui::pointer::{ButtonState, PointerAction};
+pub use me_ui::rect_layout::CanvasViewport;
 
 #[derive(Component, Clone, Debug)]
 pub struct GameUiCanvas {
@@ -26,7 +38,15 @@ impl Plugin for GameUiBridgePlugin {
         "me.ui_bridge"
     }
 
-    fn build(&self, _app: &mut App) {}
+    fn build(&self, app: &mut App) {
+        app.world.register_component::<me_scene::UiCanvas>();
+        app.world.register_component::<me_scene::CanvasScaler>();
+        app.world.register_component::<me_scene::RectTransform>();
+        app.world.register_component::<me_scene::UiImage>();
+        app.world.register_component::<me_scene::UiText>();
+        app.world.register_component::<me_scene::UiButton>();
+        app.world.init_resource::<CanvasRuntime>();
+    }
 }
 
 #[derive(Clone, Debug)]
