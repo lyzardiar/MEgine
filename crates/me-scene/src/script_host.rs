@@ -3,9 +3,9 @@
 use crate::{DropdownOption, SceneName, UiButton, UiCanvas, UiDropdown, UiSlider, UiText, UiToggle, animation_2d::AnimationRuntime2D, normalize_dropdown_value, normalize_slider, record_keys::record_id};
 use me_base::Vec2;
 use me_ecs::{Entity, ParentEntity, World};
-use me_physics::{PhysicsEventKind, PhysicsEvents2D, PhysicsWorld2D, RigidBody2D};
+use me_physics::{FixedJoint2D, HingeJoint2D, JointKind2D, PhysicsEventKind, PhysicsEvents2D, PhysicsWorld2D, RigidBody2D, RuntimeBodyBinding, effective_joint_gizmo_2d};
 use me_render::{Light2D, Light2DKind, SpriteRenderer};
-use me_script::{CanvasControlCommand, CanvasControlValue, CanvasValueChange, ScriptBodyMotion2D, ScriptCanvasState, ScriptGameInput, ScriptHostAdapter, ScriptRuntimeCommand};
+use me_script::{CanvasControlCommand, CanvasControlValue, CanvasValueChange, ScriptBodyMotion2D, ScriptCanvasState, ScriptFixedJoint2D, ScriptGameInput, ScriptHingeJoint2D, ScriptHostAdapter, ScriptRuntimeCommand};
 
 pub struct SceneScriptHost;
 
@@ -35,6 +35,58 @@ mod tests {
         assert_eq!(world.query_filtered::<Entity, me_ecs::Changed<CanvasGroup>>().iter(&world).count(), 0);
         assert_eq!(host.apply_canvas_group(&mut world, plain, CanvasGroupWrite::Alpha(0.2)), None);
         assert!(host.get_canvas_group(&world, plain).is_none());
+    }
+
+    #[test]
+    fn joint_2d_adapter_validates_bindings_and_reads_live_physics() {
+        use crate::record_keys::SceneRecordId;
+        use me_base::{Quat, Vec3};
+        use me_ecs::LocalTransform;
+        use me_physics::{BodyKind, PhysicsPlugin, PhysicsSettings2D, reset_physics_2d, sync_bodies_and_colliders_2d};
+        use ScriptRuntimeCommand::*;
+
+        let mut app = me_app::App::new();
+        app.add_plugin(PhysicsPlugin);
+        let world = &mut app.world;
+        reset_physics_2d(world, PhysicsSettings2D { gravity: [0.0; 2] });
+        let host = SceneScriptHost;
+        let body = world.spawn((SceneRecordId(42), RigidBody2D { kind: BodyKind::Fixed, ..Default::default() })).id();
+        let fixed = world.spawn((FixedJoint2D::default(), LocalTransform::from_trs(Vec3::X, Quat::from_rotation_z(0.5), Vec3::ONE))).id();
+        let binding = RuntimeBodyBinding::Entity { entity: body, stable_id: 42 };
+        let hinge = world.spawn((HingeJoint2D { connected_body: binding, ..Default::default() },
+            RigidBody2D { angular_velocity: 0.75, ..Default::default() }, LocalTransform::from_trs(Vec3::Y, Quat::from_rotation_z(-0.5), Vec3::ONE))).id();
+
+        host.apply_runtime_command(world, fixed, FixedJointConnectedBody(Some((body, 43))));
+        assert_eq!(world.get::<FixedJoint2D>(fixed).unwrap().connected_body, RuntimeBodyBinding::Unassigned);
+        host.apply_runtime_command(world, fixed, FixedJointConnectedBody(Some((body, 42))));
+        assert_eq!(world.get::<FixedJoint2D>(fixed).unwrap().connected_body, binding);
+        let pending = host.get_fixed_joint_2d(world, fixed).unwrap();
+        assert_eq!(pending.connected_entity, Some(body));
+        assert!((pending.local_anchor_b[0] - 1.0).abs() < 1e-5);
+        assert!((pending.reference_angle_deg - 0.5_f32.to_degrees()).abs() < 1e-4);
+        assert!(!pending.is_active);
+        assert!(host.get_hinge_joint_2d(world, hinge).unwrap().current_angle_deg.is_none());
+
+        host.apply_runtime_command(world, hinge, HingeJointLimits { enabled: true, min_deg: -60.0, max_deg: 60.0 });
+        host.apply_runtime_command(world, hinge, HingeJointMotor { enabled: true, speed_deg: 15.0, max_torque: 9.0 });
+        sync_bodies_and_colliders_2d(world);
+        assert!(host.get_fixed_joint_2d(world, fixed).unwrap().is_active);
+        let active = host.get_hinge_joint_2d(world, hinge).unwrap();
+        assert!(active.joint.is_active && active.use_limits && active.use_motor);
+        assert_eq!((active.min_angle_deg, active.max_angle_deg, active.motor_speed_deg, active.max_torque), (-60.0, 60.0, 15.0, 9.0));
+        assert!((active.current_angle_deg.unwrap() - (-0.5_f32).to_degrees()).abs() < 1e-4);
+        assert!((active.current_speed_deg.unwrap() - 0.75_f32.to_degrees()).abs() < 1e-4);
+
+        host.apply_runtime_command(world, fixed, FixedJointConnectedBody(None));
+        host.apply_runtime_command(world, hinge, HingeJointEnabled(false));
+        sync_bodies_and_colliders_2d(world);
+        assert!(!host.get_fixed_joint_2d(world, fixed).unwrap().is_active);
+        let inactive = host.get_hinge_joint_2d(world, hinge).unwrap();
+        assert!(!inactive.joint.is_active && inactive.current_angle_deg.is_none() && inactive.current_speed_deg.is_none());
+        assert!(world.despawn(body));
+        host.apply_runtime_command(world, fixed, FixedJointConnectedBody(Some((body, 42))));
+        assert_eq!(world.get::<FixedJoint2D>(fixed).unwrap().connected_body, RuntimeBodyBinding::Unassigned);
+        assert!(host.get_hinge_joint_2d(world, hinge).unwrap().joint.connected_entity.is_none());
     }
 }
 
@@ -102,6 +154,45 @@ impl ScriptHostAdapter for SceneScriptHost {
         Some(ScriptBodyMotion2D { velocity, grounded: physics.body_grounded(entity) })
     }
 
+    fn get_fixed_joint_2d(&self, world: &World, entity: Entity) -> Option<ScriptFixedJoint2D> {
+        let joint = world.get::<FixedJoint2D>(entity)?;
+        Some(ScriptFixedJoint2D {
+            enabled: joint.enabled,
+            connected_entity: live_joint_body(world, joint.connected_body),
+            collide_connected: joint.collide_connected,
+            auto_configure: joint.auto_configure_connected_anchor,
+            local_anchor_a: joint.local_anchor_a,
+            local_anchor_b: joint.local_anchor_b,
+            reference_angle_deg: joint.reference_angle_deg,
+            is_active: world.get_resource::<PhysicsWorld2D>().is_some_and(|physics| physics.fixed_joint_handle(entity).is_some()),
+        })
+    }
+
+    fn get_hinge_joint_2d(&self, world: &World, entity: Entity) -> Option<ScriptHingeJoint2D> {
+        let joint = world.get::<HingeJoint2D>(entity)?;
+        let physics = world.get_resource::<PhysicsWorld2D>();
+        Some(ScriptHingeJoint2D {
+            joint: ScriptFixedJoint2D {
+                enabled: joint.enabled,
+                connected_entity: live_joint_body(world, joint.connected_body),
+                collide_connected: joint.collide_connected,
+                auto_configure: joint.auto_configure_connected_anchor,
+                local_anchor_a: joint.local_anchor_a,
+                local_anchor_b: joint.local_anchor_b,
+                reference_angle_deg: joint.reference_angle_deg,
+                is_active: physics.is_some_and(|physics| physics.hinge_joint_handle(entity).is_some()),
+            },
+            use_limits: joint.use_limits,
+            min_angle_deg: joint.limits.min_angle_deg,
+            max_angle_deg: joint.limits.max_angle_deg,
+            use_motor: joint.use_motor,
+            motor_speed_deg: joint.motor.target_speed_deg,
+            max_torque: joint.motor.max_torque,
+            current_angle_deg: physics.and_then(|physics| physics.hinge_angle_deg(entity)),
+            current_speed_deg: physics.and_then(|physics| physics.hinge_angular_speed_deg(entity)),
+        })
+    }
+
     fn trigger_enters_2d(&self, world: &World, cursor: &mut usize) -> Vec<(Entity, Entity)> {
         let Some(events) = world.get_resource::<PhysicsEvents2D>() else { return Vec::new(); };
         let start = (*cursor).min(events.triggers.len());
@@ -117,6 +208,47 @@ impl ScriptHostAdapter for SceneScriptHost {
             }
             BodyFrozen2D(frozen) => {
                 if let Some(mut physics) = world.get_resource_mut::<PhysicsWorld2D>() { physics.set_body_frozen(entity, frozen); }
+            }
+            FixedJointEnabled(enabled) => {
+                if let Some(mut joint) = world.get_mut::<FixedJoint2D>(entity) { joint.enabled = enabled; }
+            }
+            FixedJointConnectedBody(body) => {
+                let binding = match body {
+                    None => RuntimeBodyBinding::Unassigned,
+                    Some((body, stable_id)) => {
+                        let binding = RuntimeBodyBinding::Entity { entity: body, stable_id };
+                        if body == entity || live_joint_body(world, binding).is_none() { return; }
+                        binding
+                    }
+                };
+                let Some(mut joint) = world.get_mut::<FixedJoint2D>(entity) else { return; };
+                if joint.connected_body == binding { return; }
+                joint.connected_body = binding;
+                if joint.auto_configure_connected_anchor && matches!(binding, RuntimeBodyBinding::Entity { .. })
+                    && let Some(geometry) = effective_joint_gizmo_2d(world, entity, JointKind2D::Fixed)
+                    && geometry.world_anchor_b.is_some()
+                {
+                    let mut joint = world.get_mut::<FixedJoint2D>(entity).unwrap();
+                    joint.local_anchor_b = geometry.local_anchor_b;
+                    joint.reference_angle_deg = geometry.reference_angle_deg;
+                }
+            }
+            HingeJointEnabled(enabled) => {
+                if let Some(mut joint) = world.get_mut::<HingeJoint2D>(entity) { joint.enabled = enabled; }
+            }
+            HingeJointLimits { enabled, min_deg, max_deg } => {
+                if let Some(mut joint) = world.get_mut::<HingeJoint2D>(entity) {
+                    joint.use_limits = enabled;
+                    joint.limits.min_angle_deg = min_deg;
+                    joint.limits.max_angle_deg = max_deg;
+                }
+            }
+            HingeJointMotor { enabled, speed_deg, max_torque } => {
+                if let Some(mut joint) = world.get_mut::<HingeJoint2D>(entity) {
+                    joint.use_motor = enabled;
+                    joint.motor.target_speed_deg = speed_deg;
+                    joint.motor.max_torque = max_torque;
+                }
             }
             AnimatorFloat(name, value) => {
                 if let Some(mut runtime) = world.get_resource_mut::<AnimationRuntime2D>() && let Some(animator) = runtime.animator_mut(entity) {
@@ -208,6 +340,11 @@ impl ScriptHostAdapter for SceneScriptHost {
         };
         vec![CanvasValueChange { entity, value }]
     }
+}
+
+fn live_joint_body(world: &World, binding: RuntimeBodyBinding) -> Option<Entity> {
+    let RuntimeBodyBinding::Entity { entity, stable_id } = binding else { return None; };
+    (world.get_entity(entity).is_ok() && record_id(world, entity) == stable_id).then_some(entity)
 }
 
 fn is_canvas_descendant(world: &World, mut entity: Entity, canvas: Entity) -> bool {

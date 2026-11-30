@@ -3,7 +3,7 @@
 use crate::host_api::{array, entity_object, finite_vector, parse_target};
 use me_ecs::{Component, Entity, Resource, bevy_ecs};
 use me_platform::{GamepadButton, GamepadId, GamepadState, KeyCode};
-use rquickjs::{Ctx, Exception, FromJs, Object, Value};
+use rquickjs::{Coerced, Ctx, Exception, FromJs, Object, Value};
 
 #[derive(Clone, Copy, Default)]
 pub struct ScriptBodyMotion2D {
@@ -11,9 +11,71 @@ pub struct ScriptBodyMotion2D {
     pub grounded: bool,
 }
 
+#[derive(Clone, Copy)]
+pub struct ScriptFixedJoint2D {
+    pub enabled: bool,
+    pub connected_entity: Option<Entity>,
+    pub collide_connected: bool,
+    pub auto_configure: bool,
+    pub local_anchor_a: [f32; 2],
+    pub local_anchor_b: [f32; 2],
+    pub reference_angle_deg: f32,
+    pub is_active: bool,
+}
+
+impl ScriptFixedJoint2D {
+    pub(crate) fn to_js<'js>(self, ctx: &Ctx<'js>) -> rquickjs::Result<Object<'js>> {
+        let object = Object::new(ctx.clone())?;
+        object.set("enabled", self.enabled)?;
+        object.set("connectedEntity", optional_entity(ctx, self.connected_entity)?)?;
+        object.set("collideConnected", self.collide_connected)?;
+        object.set("autoConfigure", self.auto_configure)?;
+        object.set("localAnchorA", array(ctx, self.local_anchor_a)?)?;
+        object.set("localAnchorB", array(ctx, self.local_anchor_b)?)?;
+        object.set("referenceAngleDeg", self.reference_angle_deg)?;
+        object.set("isActive", self.is_active)?;
+        Ok(object)
+    }
+}
+
+#[derive(Clone, Copy)]
+pub struct ScriptHingeJoint2D {
+    pub joint: ScriptFixedJoint2D,
+    pub use_limits: bool,
+    pub min_angle_deg: f32,
+    pub max_angle_deg: f32,
+    pub use_motor: bool,
+    pub motor_speed_deg: f32,
+    pub max_torque: f32,
+    pub current_angle_deg: Option<f32>,
+    pub current_speed_deg: Option<f32>,
+}
+
+impl ScriptHingeJoint2D {
+    pub(crate) fn to_js<'js>(self, ctx: &Ctx<'js>) -> rquickjs::Result<Object<'js>> {
+        let object = self.joint.to_js(ctx)?;
+        object.set("useLimits", self.use_limits)?;
+        object.set("minAngleDeg", self.min_angle_deg)?;
+        object.set("maxAngleDeg", self.max_angle_deg)?;
+        object.set("useMotor", self.use_motor)?;
+        object.set("motorSpeedDeg", self.motor_speed_deg)?;
+        object.set("maxTorque", self.max_torque)?;
+        for (name, value) in [("currentAngleDeg", self.current_angle_deg), ("currentSpeedDeg", self.current_speed_deg)] {
+            if let Some(value) = value { object.set(name, value)?; }
+            else { object.set(name, Value::new_null(ctx.clone()))?; }
+        }
+        Ok(object)
+    }
+}
+
 pub enum ScriptRuntimeCommand {
     BodyVelocity2D([f32; 2]),
     BodyFrozen2D(bool),
+    FixedJointEnabled(bool),
+    FixedJointConnectedBody(Option<(Entity, u64)>),
+    HingeJointEnabled(bool),
+    HingeJointLimits { enabled: bool, min_deg: f32, max_deg: f32 },
+    HingeJointMotor { enabled: bool, speed_deg: f32, max_torque: f32 },
     AnimatorFloat(String, f32),
     AnimatorBool(String, bool),
     AnimationPaused(bool),
@@ -122,6 +184,22 @@ pub(crate) fn parse_runtime_write<'js>(ctx: &Ctx<'js>, op: &str, value: Value<'j
     Ok(match op {
         "setBodyVelocity2D" => BodyVelocity2D(finite_vector(ctx, value, "non-finite body velocity")?),
         "setBodyFrozen2D" => BodyFrozen2D(boolean(&value)?),
+        "setFixedJointEnabled" => FixedJointEnabled(Coerced::<bool>::from_js(ctx, value)?.0),
+        "setHingeJointEnabled" => HingeJointEnabled(Coerced::<bool>::from_js(ctx, value)?.0),
+        "setHingeJointLimits" => {
+            let limits = value.as_object().ok_or_else(|| Exception::throw_range(ctx, "invalid hinge limits"))?;
+            let min = joint_number(ctx, limits, "minDeg", "invalid hinge limits")?;
+            let max = joint_number(ctx, limits, "maxDeg", "invalid hinge limits")?;
+            if min > max { return Err(Exception::throw_range(ctx, "invalid hinge limits")); }
+            HingeJointLimits { enabled: limits.get::<_, Coerced<bool>>("enabled")?.0, min_deg: min as f32, max_deg: max as f32 }
+        }
+        "setHingeJointMotor" => {
+            let motor = value.as_object().ok_or_else(|| Exception::throw_range(ctx, "invalid hinge motor"))?;
+            let speed = joint_number(ctx, motor, "speedDeg", "invalid hinge motor")?;
+            let torque = joint_number(ctx, motor, "maxTorque", "invalid hinge motor")?;
+            if torque < 0.0 { return Err(Exception::throw_range(ctx, "invalid hinge motor")); }
+            HingeJointMotor { enabled: motor.get::<_, Coerced<bool>>("enabled")?.0, speed_deg: speed as f32, max_torque: torque as f32 }
+        }
         "setAnimatorFloat" | "setAnimatorBool" => {
             let parameter = Object::from_js(ctx, value)?;
             let name: String = parameter.get("name")?;
@@ -144,4 +222,9 @@ pub(crate) fn parse_runtime_write<'js>(ctx: &Ctx<'js>, op: &str, value: Value<'j
         "consumeCanvasInput" => ConsumeCanvasInput,
         _ => return Err(Exception::throw_type(ctx, "unknown script host operation")),
     })
+}
+
+fn joint_number<'js>(ctx: &Ctx<'js>, value: &Object<'js>, key: &str, message: &str) -> rquickjs::Result<f64> {
+    value.get::<_, Value>(key)?.as_number().filter(|number| (*number as f32).is_finite())
+        .ok_or_else(|| Exception::throw_range(ctx, message))
 }

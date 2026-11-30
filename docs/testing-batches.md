@@ -3699,6 +3699,12 @@ python -X utf8 "$proof/verify.py" run-05
 
 四条命令均退出 0。项目测试 4 通过、0 失败，包含超过 260 字符的最终回执、拒绝覆盖和暂存清理。逐进程命令、绝对路径、回执、退出码及四程序指纹见 `tmp/docs-artifacts/testing-batches/batch-12/task_f2231b7b/run-05/report.json`，同目录保存各组输出；上一级保存构建、测试和 Clippy 日志。该修复归入原批次，计数保持 **3/3**，待独立 QA 复验与批次结算。原生桌面验证沿原队列跟踪。
 
+## 2D 关节 QuickJS 宿主（`subtask_da414a42`）
+
+- 变更覆盖 `crates/me-script/src/{host_api.js,host_api.rs,runtime_api.rs,lib.rs,sdk_behavior.d.ts,lifecycle_tests.rs,joints_2d_tests.rs}` 和 `crates/me-scene/src/script_host.rs`，随 `task_94564d50` 集成后计入批次。
+- 快速检查通过 `cargo test --locked -q -p me-script joint_2d`（2 通过）。在共享物理运行时 `1a8fcf0` 上通过 `cargo check --locked -p me-script -p me-scene --message-format=short` 和 `cargo test --locked -q -p me-scene --lib joint_2d_adapter`（1 通过）。覆盖 `ctx`／`ME` 默认与显式目标、冻结查询结果、稳定 ID 校验、活跃及非活跃遥测、自连／非法限位／非法马达参数、异常和超时整次回滚。架构检查通过，产物为控制台摘要。
+- 运行时风险集中在回调提交与物理同步的时序。成功回调立即更新 ECS 作者字段，求解句柄和遥测随物理同步刷新。待集成候选执行 `me-editor --nographics --verify-physics-2d-joints <输出目录>` 和 [关节规格 §6.4](designs/physics-2d-joints.md#64-双端后台无窗口复现命令) 的 Player 固定帧对照，重点核对 `JU-09` 的运行期释放及 `JU-11` 的 Play／Stop 恢复。原生走查随 `JU-01～JU-12` 记录。
+
 ## v2 批次 13 · 双端 CanvasGroup 合成与输入门控（`task_79893066`）
 
 实现与固定 Release 候选为 `37cbd9486a05f3f1ca7e5955c1b92c9cbec332c6`，本项计入批次 13 **1/3**。合入场景与事务 `2bb2bb4`、QuickJS `52ae3be`、共享运行态 `a9955db`、Inspector `b07b3df`、夹具 `a95d254`。范围为 `crates/me-{scene,script,ui,ui-bridge,gpu,editor,player}/`、`assets/canvas-group/` 和 `scripts/check-canvas-group.py`。核对 [CanvasGroup 规格](designs/canvas-group.md) 与 [cf139b4 获批 UE 规格](designs/canvas-group-ue.md)。

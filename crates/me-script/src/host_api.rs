@@ -1,5 +1,5 @@
 use crate::{CanvasControlCommand, CanvasValueChange, CanvasValueEvent, MAX_UI_CALLBACK_DEPTH, ScriptLogLevel, canvas_controls::{CanvasDispatch, parse_canvas_write}};
-use crate::runtime_api::{ScriptBodyMotion2D, ScriptCanvasInputClaim, ScriptGameInput, ScriptInputSample, ScriptRuntimeCommand, parse_runtime_write};
+use crate::runtime_api::{ScriptBodyMotion2D, ScriptCanvasInputClaim, ScriptFixedJoint2D, ScriptGameInput, ScriptHingeJoint2D, ScriptInputSample, ScriptRuntimeCommand, parse_runtime_write};
 use me_app::Time;
 use me_ecs::{Entity, HierarchyOrder, LocalTransform, SceneActive, SceneHierarchy, World, bevy_ecs::system::SystemState};
 use rquickjs::{Array, Ctx, Error, Exception, FromJs, Function, IntoJs, Object, Persistent, Value, function::Opt, object::Property};
@@ -30,6 +30,8 @@ pub trait ScriptHostAdapter {
     fn set_sprite_color(&self, _world: &mut World, _entity: Entity, _rgba: [f32; 4]) {}
 
     fn get_body_motion_2d(&self, _world: &World, _entity: Entity) -> Option<ScriptBodyMotion2D> { None }
+    fn get_fixed_joint_2d(&self, _world: &World, _entity: Entity) -> Option<ScriptFixedJoint2D> { None }
+    fn get_hinge_joint_2d(&self, _world: &World, _entity: Entity) -> Option<ScriptHingeJoint2D> { None }
     fn apply_runtime_command(&self, _world: &mut World, _entity: Entity, _command: ScriptRuntimeCommand) {}
     fn trigger_enters_2d(&self, _world: &World, _cursor: &mut usize) -> Vec<(Entity, Entity)> { Vec::new() }
 
@@ -68,6 +70,7 @@ struct Snapshot {
 }
 
 struct EntitySnapshot {
+    stable_id: Option<u64>,
     canvas_group: Option<CanvasGroupState>,
     active: bool,
     transform: Option<LocalTransform>,
@@ -77,6 +80,8 @@ struct EntitySnapshot {
     toggle_on: Option<bool>,
     dropdown_value: Option<i32>,
     body_motion: Option<ScriptBodyMotion2D>,
+    fixed_joint: Option<Box<ScriptFixedJoint2D>>,
+    hinge_joint: Option<Box<ScriptHingeJoint2D>>,
     canvas_size: Option<[f32; 2]>,
 }
 
@@ -93,6 +98,7 @@ impl Snapshot {
                 if key < first.0 { *first = (key, entity); }
             }
             snapshot.entities.insert(entity, EntitySnapshot {
+                stable_id: adapter.entity_stable_id(world, entity),
                 canvas_group: adapter.get_canvas_group(world, entity),
                 active: hierarchy.is_active(entity),
                 transform: world.get::<LocalTransform>(entity).copied(),
@@ -102,6 +108,8 @@ impl Snapshot {
                 toggle_on: adapter.get_toggle_on(world, entity),
                 dropdown_value: adapter.get_dropdown_value(world, entity),
                 body_motion: adapter.get_body_motion_2d(world, entity),
+                fixed_joint: adapter.get_fixed_joint_2d(world, entity).map(Box::new),
+                hinge_joint: adapter.get_hinge_joint_2d(world, entity).map(Box::new),
                 canvas_size: world.get::<crate::ScriptCanvasState>(entity).and_then(|canvas| canvas.logical_size),
             });
         }
@@ -160,10 +168,15 @@ impl StagedOp {
                     if let Some(mut claim) = world.get_resource_mut::<ScriptCanvasInputClaim>() { claim.0 = true; }
                 }
                 command => {
-                    let changed_motion = matches!(command, ScriptRuntimeCommand::BodyVelocity2D(_) | ScriptRuntimeCommand::BodyFrozen2D(_));
+                    use ScriptRuntimeCommand::*;
+                    let refresh_motion = matches!(command, BodyVelocity2D(_) | BodyFrozen2D(_));
+                    let refresh_fixed = matches!(command, FixedJointEnabled(_) | FixedJointConnectedBody(_));
+                    let refresh_hinge = matches!(command, HingeJointEnabled(_) | HingeJointLimits { .. } | HingeJointMotor { .. });
                     adapter.apply_runtime_command(world, entity, command);
-                    if changed_motion && let Some(snapshot) = snapshot {
-                        snapshot.body_motion = adapter.get_body_motion_2d(world, entity);
+                    if let Some(snapshot) = snapshot {
+                        if refresh_motion { snapshot.body_motion = adapter.get_body_motion_2d(world, entity); }
+                        if refresh_fixed { snapshot.fixed_joint = adapter.get_fixed_joint_2d(world, entity).map(Box::new); }
+                        if refresh_hinge { snapshot.hinge_joint = adapter.get_hinge_joint_2d(world, entity).map(Box::new); }
                     }
                 }
             },
@@ -400,7 +413,7 @@ fn dispatch<'js>(ctx: &Ctx<'js>, current: &RefCell<Option<Invocation>>, token: u
             })
         } else {
             parse_target(ctx, a, entity).and_then(|target| {
-                parse_write(ctx, op, target.filter(|entity| snapshot.entities.contains_key(entity)), value, notify)
+                parse_write(ctx, op, target.filter(|entity| snapshot.entities.contains_key(entity)), value, notify, &snapshot)
             })
         };
         let mut active = current.borrow_mut();
@@ -430,6 +443,10 @@ fn dispatch<'js>(ctx: &Ctx<'js>, current: &RefCell<Option<Invocation>>, token: u
         "getDropdownValue" => or_null(ctx, state.and_then(|entry| entry.dropdown_value)),
         "getBodyVelocity2D" => state.and_then(|entry| entry.body_motion)
             .map_or_else(|| Ok(Value::new_null(ctx.clone())), |motion| array(ctx, motion.velocity).map(Array::into_value)),
+        "getFixedJoint2D" => state.and_then(|entry| entry.fixed_joint.as_deref())
+            .map_or_else(|| Ok(Value::new_null(ctx.clone())), |joint| joint.to_js(ctx).map(Object::into_value)),
+        "getHingeJoint2D" => state.and_then(|entry| entry.hinge_joint.as_deref())
+            .map_or_else(|| Ok(Value::new_null(ctx.clone())), |joint| joint.to_js(ctx).map(Object::into_value)),
         "isGrounded2D" => state.and_then(|entry| entry.body_motion).is_some_and(|motion| motion.grounded).into_js(ctx),
         "getCanvasSize" => state.and_then(|entry| entry.canvas_size)
             .map_or_else(|| Ok(Value::new_null(ctx.clone())), |size| array(ctx, size).map(Array::into_value)),
@@ -459,7 +476,7 @@ pub(crate) fn parse_target<'js>(ctx: &Ctx<'js>, target: Value<'js>, default: Opt
     Ok(Entity::try_from_bits(u64::from(half("lo")?) | (u64::from(half("hi")?) << 32)))
 }
 
-fn parse_write<'js>(ctx: &Ctx<'js>, op: &str, target: Option<Entity>, value: Value<'js>, notify: Option<Value<'js>>) -> rquickjs::Result<Option<StagedOp>> {
+fn parse_write<'js>(ctx: &Ctx<'js>, op: &str, target: Option<Entity>, value: Value<'js>, notify: Option<Value<'js>>, snapshot: &Snapshot) -> rquickjs::Result<Option<StagedOp>> {
     if matches!(op, "setSliderValue" | "setToggleOn" | "setDropdownValue" | "setDropdownOptions") {
         let (command, notify) = parse_canvas_write(ctx, op, value, notify)?;
         return Ok(target.map(|entity| StagedOp::Canvas(entity, command, notify)));
@@ -490,6 +507,16 @@ fn parse_write<'js>(ctx: &Ctx<'js>, op: &str, target: Option<Entity>, value: Val
         }
         "setSpriteColor" => StagedOp::SpriteColor(target, finite_vector::<4>(ctx, value, "non-finite sprite color")?.map(|value| value.clamp(0.0, 1.0))),
         "setActive" => StagedOp::Active(target, bool::from_js(ctx, value)?),
+        "setFixedJointConnectedBody" => {
+            let binding = if value.is_null() { None } else {
+                if value.is_undefined() { return Err(Exception::throw_type(ctx, "expected an entity reference")); }
+                let Some(body) = parse_target(ctx, value, None)? else { return Ok(None); };
+                if body == target { return Err(Exception::throw_range(ctx, "self-connected joint")); }
+                let Some(stable_id) = snapshot.entities.get(&body).and_then(|body| body.stable_id) else { return Ok(None); };
+                Some((body, stable_id))
+            };
+            StagedOp::Runtime(target, ScriptRuntimeCommand::FixedJointConnectedBody(binding))
+        }
         _ => StagedOp::Runtime(target, parse_runtime_write(ctx, op, value)?),
     };
     Ok(Some(operation))
