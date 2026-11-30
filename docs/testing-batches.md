@@ -2613,6 +2613,14 @@ GPU可见集选取Amazonia两个原始sheep节点，2实例／1pose／2绘制对
 
 待集成后按 [Frame Debugger 技术规格 §6](designs/frame-debugger.md#6-两组后台夹具可复现验收canvassprite-与旧-3d) 运行 Editor 与 Player 的固定夹具，核对全帧提交序、硬件时间戳／显式禁用、附件预览、退出恢复和 FD-06 至 FD-08。集成风险为共享游标须跨 URP、2D 和 Overlay 保持连续，且预览须在 `end_pass` 使用当前附件。接口交接位于 `tmp/docs-artifacts/testing-batches/frame-debugger/subtask_f4d37a44/handoff.md`。
 
+### Frame Debugger 附件归一化与字形冻结（`subtask_2ad12b46`）
+
+范围为 `crates/me-render/src/frame_debugger/{preview.rs,preview.wgsl}` 和 `crates/me-gpu/src/glyph_atlas.rs`，随 Frame Debugger 集成计入同一批次。
+
+局部验证通过。临时挂载预览模块后运行 `cargo check --locked -p me-gpu -p me-render --message-format=short`。在 RX 6800 XT / Vulkan 运行 3 项窄范围 GPU 探针，验证 RGBA/BGRA sRGB 共 512 个像素逐字节相等、HDR Mip 最近邻与曝光、Depth32Float 数组单层与线性化、附件缺失／无采样权限／销毁后可恢复，以及图集覆写隔离与释放后重捕。真实 URP 截断覆盖阴影、Forward 与 Bloom，Resolve 末步与实时渲染最大通道差为 0。
+
+待 FD_CORE 挂载并公开重导出 `Attachment`、`Channel`、`DepthProjection`、`FrameDebugPreview`、`PreviewError`、`PreviewOptions`。冻结会话持有 `FrameDebugPreview` 与可选的 `GlyphAtlas::snapshot(gpu)`，冻结图集可直接借给 `CanvasDraw::glyph_atlas`。仅在命中截断步骤的 `FrameDebug3d::end_pass` 内调用 `preview.encode(gpu, encoder, pass, options, depth_projection)`，提交后复用返回视图。线性深度模式需传对应附件的投影类型和透视近平面／远平面，棋盘格由 Editor 使用归一化视图的 Alpha 合成。集成后按 [Frame Debugger 技术规格 §6](designs/frame-debugger.md#6-两组后台夹具可复现验收canvassprite-与旧-3d) 运行 Editor 和 Player 固定夹具，核对双槽贴图、Canvas 字形冻结和退出恢复。
+
 ## Sprite／Canvas 2D 动画共享运行时（subtask_dec95f01）
 
 - 变更范围覆盖 `crates/me-scene/src/animation_2d/`、场景归档与事务、`crates/me-asset/src/animation_index.rs`、Sprite 解析与世界／Canvas Quad 绘制。Editor 旧 Animator 创建状态补齐缺省 `motion_2d` 字段。归档开发版使用 `MSCENE06`，父任务按合入顺序定版，保留冻结的 `MSCENE05` 解码。
