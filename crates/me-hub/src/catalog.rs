@@ -9,6 +9,7 @@ pub struct Entry {
     pub root: PathBuf,
     pub name: String,
     pub version: String,
+    #[serde(default, deserialize_with = "me_project::deserialize_template_opt")]
     pub template: Option<ProjectTemplate>,
     pub registered_at: u64,
     pub last_opened_at: Option<u64>,

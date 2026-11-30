@@ -9,6 +9,8 @@ use winit::keyboard::{Key, ModifiersState, NamedKey};
 
 #[path = "headless_polish.rs"]
 mod polish;
+#[path = "headless_templates.rs"]
+pub(crate) mod templates;
 
 pub fn verify(store: Store, output: &Path) -> Result<()> {
     let error = |err: std::io::Error| ProjectError::at("UiVerificationFailed", output, err);
@@ -22,6 +24,7 @@ pub fn verify(store: Store, output: &Path) -> Result<()> {
     };
     let install = engines.iter().filter_map(|path| Install::load(path).ok()).find(|install| install.manifest.player.is_some() && install.verify_registration().is_ok())
         .ok_or_else(|| verify_error("a verified CLI, Editor and Player installation is required"))?;
+    templates::verify(&root, &install)?;
     let isolated = Store::new(root.join("legacy-state"));
     isolated.update(|catalog| { catalog.engines = vec![install.root.clone()]; Ok(()) })?;
 

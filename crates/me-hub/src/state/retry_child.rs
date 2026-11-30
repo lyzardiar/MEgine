@@ -13,6 +13,10 @@ fn main() {
         println!("(schema_version:{schema},engine_version:{version:?},build_id:{build:?},host_os:{:?},host_arch:{:?},role:{role})", env::consts::OS, env::consts::ARCH);
         return;
     }
+    if role == "Cli" && args.get(1).is_some_and(|arg| arg == "new") {
+        scaffold(&args, exe.parent().unwrap(), version, build, schema);
+        return;
+    }
     let arg = |flag| PathBuf::from(&args[args.iter().position(|arg| arg == flag).unwrap() + 1]);
     let project = arg("--project");
     let scene = arg("--scene");
@@ -36,4 +40,28 @@ fn main() {
     let temporary = result.with_extension("tmp");
     fs::write(&temporary, report).unwrap();
     fs::rename(temporary, result).unwrap();
+}
+
+fn scaffold(args: &[std::ffi::OsString], engine: &std::path::Path, version: &str, build: &str, schema: u32) {
+    let path = PathBuf::from(&args[2]);
+    let option = |flag: &str| args.iter().position(|arg| arg == flag).and_then(|index| args[index + 1].to_str());
+    let flag = option("--template").unwrap_or("3d");
+    let name = option("--name").unwrap_or_else(|| path.file_name().unwrap().to_str().unwrap()).trim();
+    if engine.join("io-failure").exists() {
+        eprintln!("ScaffoldFailed: fixture I/O failure");
+        std::process::exit(3);
+    }
+    let template = match flag {
+        "2d" => "Canvas2D",
+        "3d" => "Basic3D",
+        "pixel-2d" if !engine.join("old-templates").exists() => "Pixel2D",
+        "empty" if !engine.join("old-templates").exists() => "Empty",
+        _ => {
+            eprintln!("InvalidArgument: expected 2d or 3d, got {flag:?}");
+            std::process::exit(2);
+        }
+    };
+    fs::create_dir(&path).unwrap();
+    fs::write(path.join("Main.mscene.ron"), "ready").unwrap();
+    fs::write(path.join("meproject.ron"), format!("(schema_version:{schema},name:{name:?},engine_version:{version:?},engine_build:Some({build:?}),template:Some({template}),startup_scene:\"Main.mscene.ron\",script_entry:\"\")")).unwrap();
 }

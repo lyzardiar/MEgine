@@ -12,6 +12,7 @@ mod projects_view;
 mod renderer;
 mod shell;
 mod state;
+mod templates;
 mod window;
 
 use catalog::Store;
@@ -45,11 +46,12 @@ fn run() -> Result<(), launch_runner::Failure> {
         println!("{}", cli::USAGE);
         return Ok(());
     }
-    if args.first().is_some_and(|arg| arg == "--verify-hub-ui") {
-        let output = match args.as_slice() {
-            [_, output] if output != "--output-dir" => output,
-            [_, flag, output] if flag == "--output-dir" => output,
-            _ => return Err(cli::error("--verify-hub-ui requires an output directory").into()),
+    if let Some(command) = args.first().and_then(|arg| arg.to_str()).filter(|arg| matches!(*arg, "--verify-hub-ui" | "ui-selfcheck")) {
+        let output = match (command, args.as_slice()) {
+            ("--verify-hub-ui", [_, output]) if output != "--output-dir" => output,
+            ("--verify-hub-ui", [_, flag, output]) if flag == "--output-dir" => output,
+            ("ui-selfcheck", [_, flag, output]) if flag == "--out-dir" && !output.to_string_lossy().starts_with("--") => output,
+            _ => return Err(cli::error(format!("{command} requires an output directory")).into()),
         };
         return headless_ui::verify(store, std::path::Path::new(output)).map_err(Into::into);
     }

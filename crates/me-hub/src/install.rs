@@ -135,8 +135,7 @@ pub fn scaffold(store: &Store, path: &Path, name: &str, template: ProjectTemplat
     if !output.status.success() {
         let error = String::from_utf8_lossy(&output.stderr);
         let message = error.trim();
-        let code = message.split_once(':').map(|(code, _)| code).unwrap_or("ScaffoldFailed");
-        return Err(ProjectError::at(code, path, message));
+        return Err(scaffold_error(output.status.code(), message, path, template));
     }
     let project = Project::open(path)?;
     if !install.matches(&project) || project.manifest.engine_build.as_deref() != Some(&install.manifest.build_id)
@@ -147,6 +146,20 @@ pub fn scaffold(store: &Store, path: &Path, name: &str, template: ProjectTemplat
     project.scene(None, Role::Editor, true)?;
     store.update(|state| Ok(state.register(&project)))?;
     Ok(project)
+}
+
+pub(crate) fn scaffold_error(exit: Option<i32>, message: &str, path: &Path, template: ProjectTemplate) -> ProjectError {
+    let (code, detail) = message.split_once(':').unwrap_or(("ScaffoldFailed", message));
+    let detail = detail.trim();
+    let template_argument = detail.starts_with("expected 2d or 3d,")
+        || detail.starts_with("expected 2d|3d,")
+        || detail.starts_with("--template ")
+        || (["unknown template", "invalid template", "unknown project template", "invalid project template"].iter()
+            .any(|prefix| detail.starts_with(prefix)) && detail.contains(template.flag()));
+    if exit == Some(2) && code == "InvalidArgument" && matches!(template, ProjectTemplate::Pixel2D | ProjectTemplate::Empty) && template_argument {
+        return ProjectError::new("UnsupportedTemplate", format!("The selected engine build does not support the {} template.\nSelect a newer engine or choose Canvas 2D or Basic 3D.", template.display_name()));
+    }
+    ProjectError::at(code, path, detail)
 }
 
 pub fn hide_console(command: &mut Command) {

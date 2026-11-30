@@ -519,6 +519,13 @@ python tmp/docs-artifacts/testing-batches/native-hub/verify.py
 
 四个程序的 SHA-256、逐命令退出码、启动回执、日志和截图存于 `tmp/docs-artifacts/testing-batches/native-hub/run-977a34a5ce29/`，摘要为 `summary.json`，构建和 Clippy 日志存于上一级。批次 7 累计 **1/3**。Windows 原生文件选择器、物理键鼠、跨屏 DPI／IME 及窗口模式就绪留待独立桌面会话复验。工程发现、安装核验和启动服务由本次后台验证覆盖。
 
+### v2 待批次 · 原生 Hub 四模板向导（subtask_8dad2500）
+
+- 变更位于 `crates/me-hub/src/`，包括向导与响应式布局、原生输入和路径展示、CLI 兼容、Catalog 元数据、启动恢复与无头自检。集成前置为生成分支的四模板共享契约 `ef55be4` 和脚手架 `4070f5a`。
+- 本次快速检查执行 `cargo check --offline -p me-hub --message-format=short`、`cargo test --offline -q -p me-hub`、`python scripts/check-arch.py`，Hub 测试 15 通过、0 失败。固定子进程覆盖键盘与 IME 状态、物理／逻辑 DPI 布局、旧 CLI 拒绝和 I/O 恢复、Create & Open 的匹配 Ready 回执及未来 RON 单元变体降级。实测旧版 me-cli 对两种新模板均映射为 Hub Exit 4，目标与 Catalog 零写入。两种自检入口均已验证参数分发。
+- 集成候选待在同构建的 Hub、CLI、Editor、Player 下执行 `cargo run -p me-hub -- ui-selfcheck --out-dir tmp/docs-artifacts/testing-batches/native-hub-extra-templates/hub-ui`（兼容入口 `--verify-hub-ui --output-dir <目录>`）及 `cargo test -p me-project -p me-cli -p me-hub`。结合 [HUB-T01～T12](designs/native-hub-extra-templates-ue.md) 核对真实模板产物、GUID、首帧与旧模板回归。
+- 原生待测覆盖 Windows 文件选择器、系统中文 IME 候选窗、物理键鼠、无边框拖边和跨屏动态 DPI、有窗口 Editor／Player Ready。重点复验超长中文路径的进程启动，以及 CLI 安装版本／模板兼容。实现已提交，集成候选与桌面复验待批次。
+
 ### v2 批次 7 · 2D 物理与场景持久化（`task_36cdc9e9`）
 
 基于 `0290e70` 集成到固定候选 `0ae2d55856b4908d9b06e9a25f285ef1f2e12937`。变更涉及 `crates/{me-app,me-physics,me-scene,me-editor,me-player}/`、`Cargo.lock` 和 `assets/physics-2d-mvp/scenes/Main.mscene.ron` 及其侧车。引擎以 60 Hz 固定步进运行 Rapier2D，提供同步查询、32 层双向过滤、实体级事件及清理。Tilemap 分块按坐标和修订号更新碰撞句柄。场景写出 `MSCENE06`，保留 v2～v5 冻结解码和 RON 往返。Inspector、重力与线框遵循 [Physics 2D UE](designs/physics-2d-ue.md)。冻结的 Frame Debugger 视口保持其捕获内容，场景切换同时复位物理表单和调试器。

@@ -1,9 +1,12 @@
-use crate::{catalog::{Catalog, Entry, Store, import_project}, cli::{add_engine, add_scan}, install::{Install, ROLES, roots, scaffold}, launch_runner::{Attempt, Failure, Poll, Request}};
+use crate::{catalog::{Catalog, Entry, Store, import_project}, cli::{add_engine, add_scan}, install::{Install, ROLES, roots}, launch_runner::{Attempt, Failure, Poll, Request}};
 use me_platform::ImeState;
-use me_project::{Project, ProjectError, ProjectTemplate, Result, Role, relative_path};
+use me_project::{Project, ProjectError, Result, Role};
 use std::{collections::{HashMap, HashSet}, path::{Path, PathBuf}, sync::mpsc, thread};
 
+mod new_project;
 mod retry;
+
+pub use new_project::Draft;
 
 #[cfg(test)]
 #[path = "state/retry_tests.rs"]
@@ -25,37 +28,6 @@ impl Prompt {
     }
 
     pub fn picks_folder(self) -> bool { !matches!(self, Self::ImportManifest | Self::Scene | Self::Remove) }
-}
-
-pub struct Draft {
-    pub name: String,
-    pub parent: String,
-    pub folder: String,
-    pub manual_folder: bool,
-    pub template: ProjectTemplate,
-    pub engine: Option<PathBuf>,
-    pub engine_menu: bool,
-    pub engine_offset: usize,
-    pub busy: bool,
-}
-
-impl Draft {
-    pub fn target(&self) -> Result<PathBuf> {
-        let folder = self.folder.trim();
-        let parent = Path::new(self.parent.trim());
-        if !parent.is_absolute() || !parent.is_dir() {
-            return Err(ProjectError::new("InvalidDestination", "choose an existing absolute parent folder"));
-        }
-        let folder = relative_path(Path::new(folder))?;
-        if folder.components().count() != 1 || self.name.trim().is_empty() {
-            return Err(ProjectError::new("InvalidDestination", "enter a project name and single folder name"));
-        }
-        let target = parent.join(folder);
-        if std::fs::symlink_metadata(&target).is_ok() {
-            return Err(ProjectError::at("DestinationExists", &target, "folder already exists"));
-        }
-        Ok(target)
-    }
 }
 
 pub enum Modal {
@@ -208,6 +180,11 @@ impl State {
                 Update::Refresh(..) => {}
                 Update::Created(Ok(project), engine) => {
                     self.modal = None;
+                    self.modal_error = None;
+                    self.page = Page::Projects;
+                    self.query.clear();
+                    self.offset = 0;
+                    self.set_focus("HubNewProjectBtn");
                     self.notice = format!("Created {}", project.manifest.name);
                     self.select(project.root.clone());
                     self.refresh_snapshot();
@@ -307,27 +284,6 @@ impl State {
     pub fn launch(&mut self, role: Role) {
         let Some(root) = self.selected.clone() else { return; };
         self.start(Request { root, role, scene: None, engine: None, headless: self.headless });
-    }
-
-    pub fn new_project(&mut self) {
-        if self.state_error.is_some() { return; }
-        self.add_menu = false;
-        self.modal = Some(Modal::New(Draft { name: String::new(), parent: std::env::home_dir().unwrap_or_default().display().to_string(),
-            folder: String::new(), manual_folder: false, template: ProjectTemplate::Canvas2D,
-            engine: self.snapshot.engines(Role::Cli).first().map(|install| install.root.clone()), engine_menu: false, engine_offset: 0, busy: false }));
-        self.modal_error = None;
-        self.set_focus("NewProjNameInput");
-    }
-
-    pub fn create(&mut self, open: bool) {
-        let Some(Modal::New(draft)) = &mut self.modal else { return; };
-        if draft.busy { return; }
-        let Ok(target) = draft.target() else { return; };
-        let Some(engine) = draft.engine.clone() else { return; };
-        draft.busy = true;
-        self.modal_error = None;
-        let (name, template, store, tx) = (draft.name.clone(), draft.template, self.store.clone(), self.tx.clone());
-        thread::spawn(move || { let _ = tx.send(Update::Created(scaffold(&store, &target, &name, template, &engine), open.then_some(engine))); });
     }
 
     pub fn open_prompt(&mut self, kind: Prompt) {
@@ -436,13 +392,21 @@ impl State {
         }
     }
 
-    pub fn text_field(&mut self) -> Option<&mut String> {
+    pub fn accepts_text(&self) -> bool {
+        match (&self.modal, self.focus.as_str()) {
+            (None, "HubSearchInput") | (Some(Modal::Path { .. }), "HubPathInput") => true,
+            (Some(Modal::New(draft)), "NewProjNameInput" | "NewProjFolderInput" | "NewProjParentInput") => !draft.busy,
+            _ => false,
+        }
+    }
+
+    fn text_field(&mut self) -> Option<&mut String> {
         match (self.modal.as_mut(), self.focus.as_str()) {
             (None, "HubSearchInput") => Some(&mut self.query),
             (Some(Modal::Path { value, .. }), "HubPathInput") => Some(value),
             (Some(Modal::New(draft)), id) if !draft.busy => match id {
                 "NewProjNameInput" => Some(&mut draft.name),
-                "NewProjFolderInput" => { draft.manual_folder = true; Some(&mut draft.folder) }
+                "NewProjFolderInput" => Some(&mut draft.folder),
                 "NewProjParentInput" => Some(&mut draft.parent),
                 _ => None,
             },
@@ -457,8 +421,15 @@ impl State {
         if let Some(text) = text { field.extend(text.chars().filter(|c| !c.is_control())); }
         else if !replace { field.pop(); }
         if self.focus == "HubSearchInput" { self.offset = 0; }
-        if let Some(Modal::New(draft)) = &mut self.modal && self.focus == "NewProjNameInput" && !draft.manual_folder {
-            draft.folder = draft.name.trim().chars().map(|c| if c.is_control() || "<>:\"/\\|?*".contains(c) { '_' } else { c }).collect();
+        if let Some(Modal::New(draft)) = &mut self.modal {
+            match self.focus.as_str() {
+                "NewProjNameInput" if !draft.manual_folder => {
+                    draft.folder = draft.name.trim().chars().map(|c| if c.is_control() || "<>:\"/\\|?*".contains(c) { '_' } else { c }).collect();
+                }
+                "NewProjFolderInput" => draft.manual_folder = true,
+                "NewProjParentInput" => draft.picked_parent = None,
+                _ => {}
+            }
         }
         if matches!(self.modal, Some(Modal::Path { duplicate: true, .. }))
             && let Some(Modal::Path { duplicate, .. }) = &mut self.modal { *duplicate = false; }

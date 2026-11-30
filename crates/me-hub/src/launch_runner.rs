@@ -46,6 +46,19 @@ pub enum Poll {
     Finished(std::result::Result<LaunchReport, Failure>),
 }
 
+fn usable_child_working_dir(path: &Path) -> bool {
+    #[cfg(windows)]
+    {
+        use std::os::windows::ffi::OsStrExt;
+        path.as_os_str().encode_wide().count() < 260
+    }
+    #[cfg(not(windows))]
+    {
+        let _ = path;
+        true
+    }
+}
+
 impl Attempt {
     pub fn start(store: Store, request: Request, timeout: Duration) -> std::result::Result<Self, Failure> {
         let project = Project::open(&request.root)?;
@@ -60,7 +73,9 @@ impl Attempt {
         let stderr = File::create(dir.join("stderr.log")).map_err(|err| failure("LaunchLogFailed", err))?;
         let mut command = Command::new(&executable);
         if request.headless { hide_console(&mut command); }
-        command.current_dir(&project.root).arg("--project").arg(&project.root)
+        // CreateProcessW limits the working directory even when an extended-length path is valid as an argument.
+        if usable_child_working_dir(&project.root) { command.current_dir(&project.root); }
+        command.arg("--project").arg(&project.root)
             .arg("--scene").arg(&scene.relative).arg("--hub-result").arg(dir.join("result.ron"))
             .stdin(Stdio::null()).stdout(stdout).stderr(stderr);
         if request.headless {

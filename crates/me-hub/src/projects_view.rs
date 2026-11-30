@@ -1,5 +1,5 @@
-use crate::{diagnostics_view::LaunchDiagnosticsCard, path_fmt::{clean_error_text, display_path, middle_elide_path, text_width}, shell::*, state::{ProjectRow, State}};
-use me_project::{Project, ProjectTemplate, Role, same_directory};
+use crate::{diagnostics_view::LaunchDiagnosticsCard, path_fmt::{clean_error_text, display_path, middle_elide_path, text_width}, shell::*, state::{ProjectRow, State}, templates};
+use me_project::{Project, Role, same_directory};
 use me_ui::{Align, FlexDir, TextAlign, icons::lucide, UiNodeId, UiStyle, WidgetKind};
 
 const MENU_HEIGHT: f32 = 28.0;
@@ -82,7 +82,7 @@ fn empty(ui: &mut Ui<'_>, list: UiNodeId) {
     let available = ui.state.state_error.is_none();
     let card = ui.panel(list, "HubEmpty", UiStyle { padding: 8.0, gap: 5.0, fill_color: DETAIL, ..Default::default() });
     ui.label(card, "HubEmpty::heading", "No Recent Projects Yet", TEXT, 16.0, 26.0);
-    ui.label(card, "HubEmpty::description", "Create a 2D / 3D starter project or add an existing meproject.ron folder.", MUTED, 11.0, 24.0);
+    ui.label(card, "HubEmpty::description", "Create a Canvas 2D, Pixel 2D, Basic 3D, or Empty project, add an existing folder, or configure scan directories.", MUTED, 11.0, 24.0);
     let buttons = ui.row(card, "HubEmpty::actions", Some(30.0), CLEAR);
     ui.button(buttons, "HubEmptyNewBtn", "+ New Project", (Some(105.0), 28.0), PINK, available);
     ui.button(buttons, "HubEmptyAddBtn", "Add Existing Folder…", (Some(140.0), 28.0), CARD, available);
@@ -94,18 +94,14 @@ fn project_row(ui: &mut Ui<'_>, list: UiNodeId, item: &ProjectRow, index: usize,
     let id = format!("ProjRow_{index}");
     let row = ui.action(list, &id, UiStyle { direction: FlexDir::Row, height: Some(row_height), gap: 4.0, padding: 4.0, corner_radius: 3.0,
         fill_color: if selected { SELECTED } else { CARD }, flex_shrink: 0.0, align_items: Some(Align::Center), ..Default::default() }, true, WidgetKind::Panel);
-    let template = match item.entry.template {
-        Some(ProjectTemplate::Canvas2D) => ("2D", CYAN),
-        Some(ProjectTemplate::Basic3D) => ("3D", PURPLE),
-        None => ("PRJ", MUTED),
-    };
-    ui.label_box(row, &format!("{id}::template"), template.0, UiStyle { width: Some(32.0), height: Some(24.0), text_color: template.1,
-        flex_shrink: 0.0, ..Default::default() }, 11.0);
+    let (badge, tint) = templates::badge(item.entry.template);
+    ui.styled_label(row, &format!("{id}::template"), badge,
+        UiStyle { width: Some(36.0), height: Some(24.0), text_color: tint, text_align: TextAlign::Center, padding: 2.0, flex_shrink: 0.0, ..Default::default() }, 11.0);
     let text = ui.panel(row, &format!("{id}::text"), UiStyle { flex_grow: 1.0, gap: 0.0, clip_children: true, ..Default::default() });
     ui.label(text, &format!("{id}::name"), &item.entry.name, TEXT, 13.0, 20.0);
     let (status, color) = status(ui.state, item);
     let prefix = if wide { format!("{status} · ") } else { format!("{} · {status} · ", item.entry.version) };
-    let fixed_width = 8.0 + 32.0 + 77.0 + 28.0 + 12.0 + if wide { 168.0 } else { 0.0 } + if recent { 0.0 } else { 62.0 };
+    let fixed_width = 8.0 + 36.0 + 77.0 + 28.0 + 12.0 + if wide { 168.0 } else { 0.0 } + if recent { 0.0 } else { 62.0 };
     let path = format!("{prefix}{}", middle_elide_path(&item.entry.root, width - fixed_width - 8.0 - text_width(&prefix, 10.5), 10.5));
     ui.label(text, &format!("{id}::path"), &path, color, 10.5, 18.0);
     if wide {
@@ -197,7 +193,7 @@ fn details(ui: &mut Ui<'_>, pane: UiNodeId, width: f32) {
     let path = middle_elide_path(&row.entry.root, width - 13.0 - text_width("Root: ", 11.0), 11.0);
     let mut rows = vec![(format!("Root: {path}"), MUTED), (code, color)];
     if let Some(project) = project {
-        rows.push((format!("Schema v{} · {}", project.manifest.schema_version, match project.manifest.template { Some(ProjectTemplate::Canvas2D) => "Canvas 2D", Some(ProjectTemplate::Basic3D) => "Basic 3D", None => "Existing project" }), MUTED));
+        rows.push((format!("Schema v{} · {}", project.manifest.schema_version, templates::detail_name(project.manifest.template)), MUTED));
         rows.push((format!("Required: {} {}", project.manifest.engine_version, project.manifest.engine_build.as_deref().unwrap_or("")), MUTED));
     }
     for (index, (text, color)) in rows.into_iter().enumerate() {
@@ -206,7 +202,7 @@ fn details(ui: &mut Ui<'_>, pane: UiNodeId, width: f32) {
     if let Some(project) = project {
         engine_and_scene(ui, content, row, project);
         if let Some(warning) = project.script_warning() {
-            ui.label(content, "HubDetails::script_missing", &clean_error_text(&warning.to_string()), AMBER, 11.0, 21.0);
+            ui.label(content, "HubScriptMissing", &clean_error_text(&warning.to_string()), AMBER, 11.0, 21.0);
         }
     }
     let tools = ui.row(content, "HubDetailActions", Some(28.0), CLEAR);

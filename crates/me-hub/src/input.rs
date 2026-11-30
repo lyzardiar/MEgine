@@ -1,11 +1,19 @@
-use crate::{new_project_modal::detected_root, projects_view, shell::Layout, state::{Effect, Modal, Page, Prompt, State}};
-use me_project::{ProjectTemplate, Role, same_directory};
+use crate::{new_project_modal::detected_root, projects_view, shell::Layout, state::{Effect, Modal, Page, Prompt, State}, templates::CARDS};
+use me_project::{Role, same_directory};
 use std::path::PathBuf;
 use winit::keyboard::{Key, ModifiersState, NamedKey};
 
 pub fn activate(state: &mut State, id: &str) -> Option<Effect> {
+    if let Some(Modal::New(draft)) = &state.modal {
+        if draft.busy || !(id == "HubModalCancel" || id.starts_with("NewProj") || CARDS.iter().any(|card| card.id == id)) { return None; }
+    }
     let row_menu = state.row_menu.take();
     state.set_focus(id);
+    if let Some(Modal::New(draft)) = &mut state.modal && let Some(card) = CARDS.iter().find(|card| card.id == id) {
+        draft.template = card.template;
+        state.modal_error = None;
+        return None;
+    }
     match id {
         "HubMinimize" => return Some(Effect::Minimize),
         "HubMaximize" => return Some(Effect::Maximize),
@@ -33,7 +41,11 @@ pub fn activate(state: &mut State, id: &str) -> Option<Effect> {
         "HubDetailsToggle" => state.detail = !state.detail,
         "HubProjEnginePickBtn" => state.engine_menu = !state.engine_menu,
         "HubClearSearch" => { state.query.clear(); state.offset = 0; }
-        "HubModalCancel" => { state.modal = None; state.modal_error = None; }
+        "HubModalCancel" => {
+            if matches!(&state.modal, Some(Modal::New(_))) { state.set_focus("HubNewProjectBtn"); }
+            state.modal = None;
+            state.modal_error = None;
+        }
         "ConfirmPath" => state.submit_prompt(false),
         "HubRelocateMerge" => state.submit_prompt(true),
         "HubImportDetected" => {
@@ -49,11 +61,6 @@ pub fn activate(state: &mut State, id: &str) -> Option<Effect> {
         "NewProjBrowseBtn" => return Some(Effect::Browse(true)),
         "HubPathBrowse" => {
             if let Some(Modal::Path { kind, .. }) = state.modal.as_ref() { return Some(Effect::Browse(kind.picks_folder())); }
-        }
-        "TemplateCard_2D" | "TemplateCard_3D" => {
-            if let Some(Modal::New(draft)) = &mut state.modal {
-                draft.template = if id == "TemplateCard_2D" { ProjectTemplate::Canvas2D } else { ProjectTemplate::Basic3D };
-            }
         }
         "NewProjEngineNext" => {
             let count = state.snapshot.engines(Role::Cli).len().max(1);
@@ -84,6 +91,7 @@ fn indexed_action(state: &mut State, id: &str, row_menu: Option<PathBuf>) -> Opt
             if let Some(Modal::New(draft)) = &mut state.modal && let Some(engine) = engines.get(index) {
                 draft.engine = Some(engine.root.clone());
                 draft.engine_menu = false;
+                state.modal_error = None;
                 state.set_focus("NewProjEnginePickBtn");
             }
             return None;
@@ -169,10 +177,10 @@ fn page(state: &mut State, page: Page) {
 
 pub fn key(state: &mut State, layout: &Layout, key: &Key, mods: ModifiersState, text: Option<&str>) -> Option<Effect> {
     let allowed = |id: &str| layout.actionable(id);
-    if state.ime.composing && !matches!(key, Key::Named(NamedKey::Tab)) { return None; }
+    if state.ime.composing || matches!(&state.modal, Some(Modal::New(draft)) if draft.busy) { return None; }
     if let Key::Character(character) = key && mods.control_key() {
         match character.to_lowercase().as_str() {
-            "a" if state.text_field().is_some() => state.replace_text = true,
+            "a" if state.accepts_text() => state.replace_text = true,
             "f" if state.modal.is_none() => { page(state, Page::Projects); state.set_focus("HubSearchInput"); }
             "n" if state.modal.is_none() => { state.row_menu = None; state.new_project(); }
             "o" if state.modal.is_none() && state.state_error.is_none() => { state.row_menu = None; state.open_prompt(Prompt::ImportFolder); }
@@ -191,7 +199,12 @@ pub fn key(state: &mut State, layout: &Layout, key: &Key, mods: ModifiersState, 
         }
         Key::Named(NamedKey::Escape) => {
             if state.modal.is_some() {
-                if !matches!(&state.modal, Some(Modal::New(draft)) if draft.busy) { state.modal = None; state.modal_error = None; }
+                if let Some(Modal::New(draft)) = &mut state.modal && draft.engine_menu {
+                    draft.engine_menu = false;
+                    state.set_focus("NewProjEnginePickBtn");
+                } else {
+                    return activate(state, "HubModalCancel");
+                }
             } else if let Some(root) = state.row_menu.take() {
                 let index = state.visible_rows().position(|(_, row)| row.entry.root == root);
                 if let Some(index) = index { state.set_focus(&format!("ProjMenu_{index}")); }
@@ -205,6 +218,17 @@ pub fn key(state: &mut State, layout: &Layout, key: &Key, mods: ModifiersState, 
         Key::Named(NamedKey::F5) if state.modal.is_none() => { state.row_menu = None; state.refresh(); }
         Key::Named(NamedKey::Delete) if state.modal.is_none() && state.focus != "HubSearchInput" && allowed("HubRemoveRecordBtn") => { state.row_menu = None; state.open_prompt(Prompt::Remove); }
         Key::Named(NamedKey::Backspace) => state.edit_text(None),
+        Key::Named(arrow @ (NamedKey::ArrowLeft | NamedKey::ArrowRight | NamedKey::ArrowUp | NamedKey::ArrowDown))
+            if matches!(&state.modal, Some(Modal::New(_))) => {
+            let index = CARDS.iter().position(|card| card.id == state.focus)?;
+            let next = if layout.new_project_grid == Some(true) {
+                index ^ if matches!(arrow, NamedKey::ArrowUp | NamedKey::ArrowDown) { 2 } else { 1 }
+            } else {
+                let step = if matches!(arrow, NamedKey::ArrowUp | NamedKey::ArrowLeft) { CARDS.len() - 1 } else { 1 };
+                (index + step) % CARDS.len()
+            };
+            return activate(state, CARDS[next].id);
+        }
         Key::Named(NamedKey::ArrowUp | NamedKey::ArrowDown) if state.modal.is_none() => {
             let forward = *key == Key::Named(NamedKey::ArrowDown);
             if state.focus.starts_with("Nav_") {
@@ -236,12 +260,19 @@ pub fn key(state: &mut State, layout: &Layout, key: &Key, mods: ModifiersState, 
                 return activate(state, &focus);
             }
         }
-        Key::Named(NamedKey::Space) if state.text_field().is_none() => {
-            let focus = state.focus.clone();
-            if allowed(&focus) { return activate(state, &focus); }
-        }
+        Key::Named(NamedKey::Space) => return space(state, layout),
+        Key::Character(value) if value == " " => return space(state, layout),
         _ if let Some(text) = text && !mods.super_key() => state.edit_text(Some(text)),
         _ => {}
+    }
+    None
+}
+
+fn space(state: &mut State, layout: &Layout) -> Option<Effect> {
+    if state.accepts_text() { state.edit_text(Some(" ")); }
+    else if layout.actionable(&state.focus) {
+        let focus = state.focus.clone();
+        return activate(state, &focus);
     }
     None
 }
