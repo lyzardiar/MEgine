@@ -19,5 +19,7 @@ me-script.workspace = true
 me-ui.workspace = true
 me-ui-bridge.workspace = true
 image.workspace = true
+ron.workspace = true
+serde.workspace = true
 winit.workspace = true
 tracing.workspace = true

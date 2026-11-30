@@ -1,7 +1,7 @@
 use me_app::App;
 use me_base::AssetGuid;
-use me_gpu::{wgpu, GlyphAtlas, GpuDevice, OrderedQuad};
-use me_render::{CanvasOverlay, ExtractedScene, FrameTarget, SceneRenderer, SpriteRenderer};
+use me_gpu::{wgpu, GlyphAtlas, GpuDevice, OrderedPrimitive};
+use me_render::{CanvasDraw, ExtractedScene, FrameTarget, SceneRenderer, SpriteRenderer};
 use me_render::sprite_assets::{SpriteAssets, SpriteReference};
 use me_scene::UiImage;
 use me_ui::TextEngine;
@@ -14,7 +14,7 @@ pub struct Presentation {
     renderer: SceneRenderer,
     sprites: HashMap<(Option<AssetGuid>, u32), HashMap<String, CanvasSprite>>,
     text: Option<(GlyphAtlas, TextEngine)>,
-    quads: Vec<OrderedQuad>,
+    primitives: Vec<OrderedPrimitive>,
 }
 
 impl Presentation {
@@ -40,30 +40,30 @@ impl Presentation {
                 }
             }
         }
-        Ok(Self { renderer, sprites, text: None, quads: Vec::new() })
+        Ok(Self { renderer, sprites, text: None, primitives: Vec::new() })
     }
 
     fn prepare_canvas(&mut self, app: &App, gpu: &GpuDevice) {
         let canvas = app.world.resource::<CanvasRuntime>();
-        self.quads.clear();
+        self.primitives.clear();
         if canvas.frame().nodes.is_empty() {
             return;
         }
         let (atlas, text) = self.text.get_or_insert_with(|| (GlyphAtlas::new(gpu, 2048), TextEngine::new()));
-        canvas.append_quads(&app.world, gpu, atlas, text, |guid, path, slice_id| {
+        canvas.append_primitives(&app.world, gpu, atlas, text, |guid, path, slice_id| {
             self.sprites.get(&(guid, slice_id)).and_then(|paths| paths.get(path).copied())
-        }, &mut self.quads);
+        }, &mut self.primitives);
     }
 
     pub fn render(&mut self, app: &App, gpu: &GpuDevice, target: FrameTarget<'_>) {
         self.prepare_canvas(app, gpu);
-        let canvas = CanvasOverlay { quads: &self.quads, glyph_atlas: self.text.as_ref().map(|(atlas, _)| atlas) };
-        self.renderer.render_frame(app.world.resource::<ExtractedScene>(), target, canvas);
+        let canvas = CanvasDraw { primitives: &self.primitives, glyph_atlas: self.text.as_ref().map(|(atlas, _)| atlas) };
+        self.renderer.render_frame_with_draws(app.world.resource::<ExtractedScene>(), target, canvas);
     }
 
     pub fn capture(&mut self, app: &App, gpu: &GpuDevice, width: u32, height: u32) -> Result<(Vec<u8>, me_render::CaptureStats), me_gpu::GpuError> {
         self.prepare_canvas(app, gpu);
-        let canvas = CanvasOverlay { quads: &self.quads, glyph_atlas: self.text.as_ref().map(|(atlas, _)| atlas) };
-        self.renderer.render_headless_capture_with_canvas(app.world.resource::<ExtractedScene>(), width, height, canvas)
+        let canvas = CanvasDraw { primitives: &self.primitives, glyph_atlas: self.text.as_ref().map(|(atlas, _)| atlas) };
+        self.renderer.render_headless_capture_with_draws(app.world.resource::<ExtractedScene>(), width, height, canvas)
     }
 }

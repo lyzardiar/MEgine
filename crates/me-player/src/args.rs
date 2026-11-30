@@ -4,9 +4,10 @@ use std::path::PathBuf;
 
 pub const USAGE: &str = "\
 Usage: me-player [--project DIR] [--scene PATH] [--width PIXELS] [--height PIXELS]
-                 [--headless-capture [PNG]] [--simulate-click X,Y]...
+                 [--headless-capture [PNG] [[--simulate-click X,Y]... | --canvas-event-script RON]]
 Relative scene paths start at --project (default: current directory).
-Capture paths are relative to the current directory. Clicks use top-left physical pixels.";
+Capture and event script paths are relative to the current directory.
+Clicks and script pointer events use top-left physical pixels.";
 
 pub struct Options {
     pub project: PathBuf,
@@ -15,6 +16,7 @@ pub struct Options {
     pub height: u32,
     pub capture: Option<PathBuf>,
     pub clicks: Vec<Vec2>,
+    pub event_script: Option<PathBuf>,
 }
 
 impl Options {
@@ -26,6 +28,7 @@ impl Options {
             height: 720,
             capture: None,
             clicks: Vec::new(),
+            event_script: None,
         };
         let mut args = args.into_iter().peekable();
         while let Some(flag) = args.next() {
@@ -45,7 +48,16 @@ impl Options {
                     options.capture = Some(path.into());
                 }
                 "--simulate-click" => options.clicks.push(click_position(value()?)?),
+                "--canvas-event-script" => options.event_script = Some(value()?.into()),
                 _ => return Err(format!("unknown option {flag}")),
+            }
+        }
+        if options.event_script.is_some() {
+            if !options.clicks.is_empty() {
+                return Err("--canvas-event-script conflicts with --simulate-click".into());
+            }
+            if options.capture.is_none() {
+                return Err("--canvas-event-script requires --headless-capture".into());
             }
         }
         if !options.clicks.is_empty() && options.capture.is_none() {
