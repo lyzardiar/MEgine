@@ -3032,3 +3032,15 @@ npm run check:asset-meta
 打包探针以 `Transparent.mscene.ron` 为 startup，设置发射器 Sprite 为 `assets/Textures/Green.png` 并保留其侧车。执行 `me-cli build <project> --target windows --out <package>`，再由包内 Player 使用 `--project <package> --width 320 --height 180 --frames 1 --headless-capture <png>`。候选、二进制 SHA-256、逐帧计数、像素和打包命令回执在 `tmp/docs-artifacts/task_c34c3c62-receipt.json`。临时工作树、抓图和导出包已回收。
 
 状态为已提交且固定候选定向验证通过。待批次项目包括 Windows 桌面真实输入、最小化恢复和人工视觉走查，以及其他 GPU 后端验证。后续真实瓦片专项覆盖完整混排矩阵。
+
+## 真实跨块瓦片与粒子双端验收矩阵（`subtask_12bbc2de`，归入 `task_6e002b77`）
+
+- 变更路径为 `assets/particles-2d/scenes/{MixedLegacyDefault,MixedLit,MixedLitSwapped,SeamParticles}.mscene.ron` 及其侧车、`assets/particles-2d/verify-lighting-matrix.py`、`crates/me-editor/src/headless_particles_2d.rs` 和 `headless_particles_2d/lighting_matrix.rs`。基线为 `f9712ec`，历史真值沿用 `task_c34c3c62` 的 Mixed 像素和 `task_21c2b121` 的 TilemapSeam 像素。
+- 待测覆盖真实绘制次序与对调、Alpha／Additive 的透明目标和亮暗层过滤、Tilemap 跨块接缝、同一文档删格／撤销后的轮廓刷新、点光阴影开关、保存重开，以及旧粒子默认 Unlit。风险集中在新字段持久化、Lit 粒子排序层切片、透明混合和跨块轮廓缓存。
+- 本次执行 `cargo check -q --locked -p me-editor --message-format=short`、Python 静态夹具和 staged 侧车检查。待主程序集成支持粒子 `light_mode` 的干净候选并统一执行下列生产 GPU 矩阵。原生窗口操作及视觉走查保留待测。回执写入 `tmp/docs-artifacts/testing-batches/task_6e002b77/<run>/summary.json`。
+
+```powershell
+$env:MENGINE_BUILD_ID = (git rev-parse HEAD).Trim()
+cargo build --locked -p me-editor -p me-player --message-format=short
+python assets/particles-2d/verify-lighting-matrix.py --editor target/debug/me-editor.exe --player target/debug/me-player.exe
+```
