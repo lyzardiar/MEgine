@@ -12,6 +12,7 @@ use me_ui::{UiRect, UiStyle, UiTree, WidgetKind};
 use std::path::Path;
 use winit::event::{ElementState, MouseButton};
 
+mod preview_navigation;
 pub(super) mod project_slices;
 
 const PACK: &str = "assets/sprite-atlas-pixel-perfect";
@@ -37,6 +38,7 @@ pub(super) fn verify(output: &Path) -> VerifyResult {
     capture_game(&mut editor, [960, 540], &output.join("slicing.png"))?;
     verify_pixel_game(&mut editor, &project, &output)?;
     verify_atlas_create(&output)?;
+    preview_navigation::verify(&mut editor, &project, &output)?;
     Ok(())
 }
 

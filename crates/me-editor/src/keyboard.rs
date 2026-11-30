@@ -355,6 +355,7 @@ impl EditorInputController {
             state.canvas_nav.pick = None;
             return true;
         }
+        if self.cancel_sprite_preview_drag(state) { return true; }
         if state.canvas_nav.focus_color.is_some() {
             crate::color_picker::finish_input_color_drag(app, state, true);
             state.close_menus();

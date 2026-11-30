@@ -100,8 +100,161 @@ pub(in crate::headless_canvas) fn verify(output: &Path) -> VerifyResult {
     assert_eq!(SpriteAtlas::load(&atlas)?.entries, expected);
     println!("UA-03: 5/5 drop targets accepted {PANEL} #{} ({}); scene create, Hierarchy parent, Inspector undo/redo and Atlas Apply/dedup passed", key.slice_id, key.guid);
 
+    verify_atlas_members(&mut editor, &path, key, &atlas)?;
     verify_cancel_and_refresh(&mut editor, &path, key, &single)?;
     Ok(())
+}
+
+fn verify_atlas_members(editor: &mut Verification, path: &Path, key: SpriteKey, atlas_path: &Path) -> VerifyResult {
+    let textures = path.parent().unwrap();
+    let fixture = textures.parent().unwrap();
+    let project = editor.state.project_root.clone();
+    let index = me_asset::SpriteAssetIndex::scan(&project)?;
+    let original = SpriteAtlas::load(atlas_path)?;
+    let base_keys = original.entries[0].resolve_keys(&project, &index)?;
+    let whole = SpriteKey { guid: key.guid, slice_id: 0 };
+    assert!(base_keys.contains(&key) && !base_keys.contains(&whole));
+    let atlas_guid = AssetMeta::read(atlas_path, "", ImporterKind::SpriteAtlas)?.guid;
+    let initial_transactions = undo_count(editor);
+    editor.state.project_search.clear();
+
+    editor.state.open_folder(fixture.to_owned());
+    editor.click("SpriteAtlasAddBtn");
+    editor.click("SpriteAtlasAddFolderBtn");
+    editor.click("SpriteAtlasFolder_current");
+    assert_label(&editor.tree(), "AtlasUniqueMemberCount", &format!("{} unique keys · {} shared", base_keys.len(), base_keys.len()));
+
+    editor.state.open_folder(textures.to_owned());
+    editor.click("SpriteAtlasAddBtn");
+    editor.click("SpriteAtlasAddSpriteBtn");
+    let item = |id| format!("SpriteAtlasSprite_{}-{id}-{}", asset_index(editor, path), key.guid);
+    let whole_item = item(0);
+    let child_item = item(key.slice_id);
+    let tree = editor.tree();
+    assert!(find_named_rect(&tree, &whole_item).is_some() && find_named_rect(&tree, &child_item).is_some());
+    assert!(tree.iter().any(|(_, node)| matches!(&node.kind, WidgetKind::Label { text, .. } if text == "Panel.png / Whole Sprite #0")));
+    editor.click(&whole_item);
+    assert_label(&editor.tree(), "AtlasUniqueMemberCount", &format!("{} unique keys · {} shared", base_keys.len() + 1, base_keys.len()));
+
+    editor.click("SpriteAtlasMemberMenu_1");
+    let tree = editor.tree();
+    for origin in [format!("Folder · {PACK}/Textures"), format!("Folder · {PACK}"), format!("Sprite · {PANEL}")] {
+        assert!(tree.iter().any(|(_, node)| matches!(&node.kind, WidgetKind::Label { text, .. } if text == &origin)), "missing duplicate origin {origin}");
+    }
+    let row = tree.iter().find(|(_, node)| node.name == "SpriteAtlasMemberMenu_1").unwrap().1;
+    assert_eq!(row.style.border_color, crate::theme_ext::pk::PINK);
+    editor.click("SpriteAtlasLocate_1");
+    assert_eq!(editor.state.selected_asset.as_deref(), Some(path));
+    assert_eq!(editor.state.project_sprite_slice, key.slice_id);
+    assert!(find_named_rect(&editor.tree(), &slice_id(editor, path, key)).is_some());
+
+    select_asset(editor, atlas_path);
+    editor.click("SpriteAtlasFold_2");
+    let tree = editor.tree();
+    assert_eq!(find_named_rect(&tree, "AtlasMemberRow2_0").unwrap().height, 22.0);
+    editor.click("SpriteAtlasMemberMenu_2");
+    editor.click("SpriteAtlasRemove_2");
+    assert!(find_named_rect(&editor.tree(), "AtlasMemberRow2_0").is_none());
+    assert_label(&editor.tree(), "AtlasUniqueMemberCount", &format!("{} unique keys · 1 shared", base_keys.len() + 1));
+
+    editor.state.open_folder(project.join("assets"));
+    let folder_index = editor.state.project_items().iter().position(|entry| entry.path == fixture).unwrap();
+    let folder_id = format!("ProjItem_{folder_index}");
+    let tree = editor.tree();
+    let target = center(find_named_rect(&tree, "SpriteAtlasMembers::Header").unwrap());
+    let from = point(&tree, &folder_id);
+    editor.pointer(from, ElementState::Pressed);
+    editor.move_cursor(target);
+    editor.controls.route_key(EditorKeyInput { code: Some(KeyCode::Escape), pressed: true, repeat: false, text: None }, &mut editor.state, &mut editor.app, None);
+    editor.pointer(target, ElementState::Released);
+    assert_label(&editor.tree(), "AtlasUniqueMemberCount", &format!("{} unique keys · 1 shared", base_keys.len() + 1));
+    for _ in 0..2 {
+        editor.pointer(from, ElementState::Pressed);
+        assert_eq!(editor.state.selected_asset.as_deref(), Some(atlas_path));
+        editor.pointer(target, ElementState::Released);
+    }
+    assert_label(&editor.tree(), "AtlasUniqueMemberCount", &format!("{} unique keys · {} shared", base_keys.len() + 1, base_keys.len()));
+    assert_label(&editor.tree(), "AtlasMemberCount", "Members (4)");
+
+    editor.state.open_folder(textures.to_owned());
+    editor.state.project_search = "Panel".into();
+    let whole_index = editor.state.project_items().iter().position(|entry| entry.path == path).unwrap();
+    let from = point(&editor.tree(), &format!("ProjItem_{whole_index}"));
+    editor.pointer(from, ElementState::Pressed);
+    assert_eq!(editor.state.selected_asset.as_deref(), Some(atlas_path));
+    editor.pointer(target, ElementState::Released);
+    assert_label(&editor.tree(), "AtlasMemberCount", "Members (4)");
+
+    let before = std::fs::read(atlas_path)?;
+    assert!(!crate::sprite_atlas_ui::add_entry(&mut editor.state, SpriteAtlasEntry::Folder { path: "assets/../Library".into() }));
+    assert!(!crate::sprite_atlas_ui::add_entry(&mut editor.state, SpriteAtlasEntry::Folder { path: "assets/Missing".into() }));
+    assert!(!crate::sprite_atlas_ui::add_entry(&mut editor.state, SpriteAtlasEntry::Sprite { guid: atlas_guid, path: PANEL.into(), slice_id: key.slice_id }));
+    assert!(!crate::sprite_atlas_ui::add_entry(&mut editor.state, SpriteAtlasEntry::Sprite { guid: key.guid, path: PANEL.into(), slice_id: u32::MAX }));
+    let tree = editor.tree();
+    assert_member_error(&tree, "missing slice ID");
+    assert_label(&tree, "AtlasMemberCount", "Members (4)");
+    assert_eq!(std::fs::read(atlas_path)?, before);
+
+    let source_id = slice_id(editor, path, key);
+    let from = point(&editor.tree(), &source_id);
+    editor.pointer(from, ElementState::Pressed);
+    assert!(editor.controls.active_drag.is_some());
+    let meta = AssetMeta::read(path, PANEL, ImporterKind::Sprite)?;
+    let mut replacement = meta.clone();
+    replacement.guid = atlas_guid;
+    replacement.write(path)?;
+    editor.pointer(target, ElementState::Released);
+    meta.write(path)?;
+    let tree = editor.tree();
+    assert_member_error(&tree, "expected Sprite GUID");
+    assert_label(&tree, "AtlasMemberCount", "Members (4)");
+    assert_eq!(undo_count(editor), initial_transactions);
+
+    editor.click("SpriteAtlasApplyBtn");
+    let mut expected = original.entries;
+    expected.push(SpriteAtlasEntry::Sprite { guid: key.guid, path: PANEL.into(), slice_id: 0 });
+    expected.push(SpriteAtlasEntry::Folder { path: PACK.into() });
+    assert_eq!(SpriteAtlas::load(atlas_path)?.entries, expected);
+    editor.state.project_search.clear();
+    editor.state.sprite_atlas = None;
+    select_asset(editor, atlas_path);
+    assert_eq!(AssetMeta::read(atlas_path, "", ImporterKind::SpriteAtlas)?.guid, atlas_guid);
+    assert_label(&editor.tree(), "AtlasMemberCount", "Members (4)");
+
+    editor.click("SpriteAtlasPackBtn");
+    let catalog = me_asset::SpriteAtlasCatalog::open(&project, &me_asset::SpriteAssetIndex::scan(&project)?)?;
+    let manifest = catalog.manifest(atlas_guid).expect("packed atlas");
+    let keys: std::collections::BTreeSet<_> = manifest.entries.iter().map(|entry| entry.key).collect();
+    assert_eq!(manifest.entries.len(), base_keys.len() + 1);
+    assert_eq!(keys, base_keys.into_iter().chain([whole]).collect());
+
+    let mut narrow = UiTree::new();
+    let inspector = crate::sprite_atlas_ui::build(&mut narrow, &editor.state, atlas_path, 200.0, 640.0);
+    narrow.set_root(inspector);
+    narrow.compute_layout(200.0, 640.0);
+    for id in ["SpriteAtlasAddBtn", "SpriteAtlasFold_0", "SpriteAtlasMemberMenu_1"] {
+        let rect = find_named_rect(&narrow, id).unwrap();
+        assert_eq!(rect.height, 22.0);
+        assert!(rect.x >= 0.0 && rect.x + rect.width <= 200.0);
+    }
+
+    editor.click("SpriteAtlasMemberMenu_3");
+    editor.click("SpriteAtlasRemove_3");
+    editor.click("SpriteAtlasMemberMenu_0");
+    editor.click("SpriteAtlasRemove_0");
+    assert_label(&editor.tree(), "AtlasUniqueMemberCount", "2 unique keys");
+    assert!(find_named_rect(&editor.tree(), "SpriteAtlasFold_0").is_none());
+    editor.state.open_folder(textures.to_owned());
+    editor.state.project_search = "Panel".into();
+    println!("UA-04: picker Whole Sprite #0 and applied child, folder picker/drag, Escape, three duplicate origins, Locate, invalid path/GUID/ID, save/reopen, packed dedup and 200 px member rows passed");
+    Ok(())
+}
+
+fn assert_member_error(tree: &UiTree, reason: &str) {
+    let lines: Vec<_> = tree.iter().filter_map(|(_, node)| {
+        if node.name.starts_with("AtlasMemberError") && let WidgetKind::Label { text, .. } = &node.kind { Some(text.as_str()) } else { None }
+    }).collect();
+    assert!(lines.join(" ").contains(reason), "expected {reason:?} in {lines:?}");
 }
 
 fn verify_apply_and_selection(editor: &mut Verification, path: &Path, single: &AssetMeta) -> Result<SpriteKey, Box<dyn std::error::Error>> {

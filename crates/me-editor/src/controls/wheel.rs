@@ -15,18 +15,15 @@ impl EditorInputController {
             if let Some(tree) = tree { crate::script_debug_ui::paused_wheel(tree, state, self.cursor_px, lines); }
             return;
         }
+        let scroll = match delta { MouseScrollDelta::LineDelta(_, y) => y, MouseScrollDelta::PixelDelta(p) => p.y as f32 / 36.0 };
+        if tree.is_some_and(|tree| self.wheel_sprite_preview(tree, state, scroll)) { return; }
         if tree.is_some_and(|tree| state.game_wheel(tree, self.cursor_px, delta, self.modifiers.shift_key(), app)) { return; }
         if crate::particle_preview::input::blocks_wheel(&state.particle_preview, tree, self.cursor_px) { return; }
-        let scroll = match delta { MouseScrollDelta::LineDelta(_, y) => y, MouseScrollDelta::PixelDelta(p) => p.y as f32 / 36.0 };
         if let Some(tree) = tree {
             if crate::inspector_particle_2d::scroll(state, tree, self.cursor_px, scroll) || crate::physics_2d::scroll(state, app, tree, self.cursor_px, scroll) { return; }
             let [x, y] = self.cursor_px;
             if crate::controls_ctx::region_at(tree, x, y, &["TilePalette"]).is_some() {
                 crate::tile_palette::scroll(state, scroll);
-                return;
-            }
-            if let Some(rect) = find_named_rect(tree, "SpriteSliceCanvas").filter(|rect| rect.contains(x, y)) {
-                crate::sprite_slice_editor::zoom(state, rect, self.cursor_px, scroll);
                 return;
             }
             if ["SpriteSliceProperties", "SpriteAtlasBody", "SpriteImporterBody"].iter().any(|name| find_named_rect(tree, name).is_some_and(|rect| rect.contains(x, y))) {
