@@ -3,17 +3,15 @@
 use crate::compositor::EditorCompositor;
 use crate::controls::EditorInputController;
 use crate::controls_ctx::find_named_rect;
-use crate::game_input::canvas_viewport;
 use crate::scene_document::CANVAS_SAMPLE;
 use crate::state::{EditorLayout, EditorState, GameAspect};
-use crate::{build_editor_app, overlay_cfg, viewport_dimensions, workspace};
+use crate::{build_editor_app, overlay_cfg, workspace};
 use me_app::App;
 use me_ecs::Entity;
 use me_gpu::{GpuDevice, GpuDeviceConfig, OffscreenCaptureTarget};
 use me_render::{Camera3D, CameraProjection, ExtractedScene, SpriteRenderer};
 use me_scene::{RectTransform, SceneActive, SceneName, UiText, capture_scene_snapshot};
 use me_ui::{UiRect, UiTree};
-use me_ui_bridge::CanvasRuntime;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use winit::event::{ElementState, MouseButton};
@@ -500,17 +498,17 @@ impl Verification {
     fn canvas_rect(&mut self, view: &str, name: &str) -> UiRect {
         let entity = self.entity(name);
         let slot = find_named_rect(&self.tree(), view).unwrap_or_else(|| panic!("missing viewport {view}"));
-        let size = [slot.width, slot.height];
-        let target_size = viewport_dimensions(&self.app.world, size);
-        let (slot, viewport) = if view == "scene_view" {
-            crate::rect_tool::scene_canvas_viewport(&self.state, slot, target_size)
-        } else { (slot, canvas_viewport(size, target_size)) };
-        let target_size = viewport.target_size;
-        let mut canvas = CanvasRuntime::default();
-        let frame = canvas.layout_frame(&mut self.app.world, viewport);
+        let frame = if view == "scene_view" {
+            crate::rect_tool::viewport_frame(&mut self.app, slot, &self.state)
+        } else {
+            let view = crate::game_input::sync_game_view(&mut self.app, &self.state, slot).1;
+            me_ui_bridge::layout_frame(&mut self.app.world, view)
+        };
+        let viewport = frame.view().unwrap().viewport;
         let UiRect { x, y, width, height } = frame.node(entity).unwrap().target_rect;
-        let [sx, sy] = [slot.width / target_size[0] as f32, slot.height / target_size[1] as f32];
-        UiRect { x: slot.x + x * sx, y: slot.y + y * sy, width: width * sx, height: height * sy }
+        let [right, bottom] = viewport.target_to_window([x + width, y + height]).unwrap();
+        let [x, y] = viewport.target_to_window([x, y]).unwrap();
+        UiRect { x, y, width: right - x, height: bottom - y }
     }
 
     fn game_center(&mut self) -> UiRect {

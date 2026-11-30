@@ -3,8 +3,8 @@
 use crate::canvas_preview::CanvasResources;
 use me_base::{AssetGuid, Mat3, Mat4, Vec2, Vec3, Vec4};
 use me_ecs::{DetectChangesMut, Entity, World};
-use me_gpu::{OrderedPrimitive, OrderedQuad, OrderedQuadSpace, OrientedClip, ProjectedQuad};
-use me_scene::{CanvasBindingSlot, CanvasRenderMode, RectMask2D, UiCanvas, UiImage, UiInputField};
+use me_gpu::{OrderedPrimitive, OrderedQuad, OrientedClip, ProjectedQuad};
+use me_scene::{CanvasBindingSlot, CanvasRenderMode, RectMask2D, UiImage, UiInputField};
 use me_ui::rect_layout::{clip_bounds, intersect_rect};
 use me_ui::{FontKind, TextRun, UiRect};
 use me_ui_bridge::{CanvasFrame, CanvasPrimitive, CanvasRuntime, CanvasSprite};
@@ -15,7 +15,10 @@ pub(crate) fn append(clipped: &CanvasFrame, ghost: &mut CanvasRuntime, world: &m
     if !clipped.nodes.iter().any(|node| node.clip_chain.is_some()) { return; }
     // Build the second layout from the same world and view, with its clip sources bypassed for this pass.
     let masks: Vec<_> = world.query::<(Entity, &RectMask2D)>().iter(world).filter_map(|(e, m)| m.enabled.then_some(e)).collect();
-    let images: Vec<_> = world.query::<(Entity, &UiImage)>().iter(world).filter_map(|(e, i)| i.clip_children.then_some(e)).collect();
+    let images: Vec<_> = world.query::<(Entity, &UiImage)>().iter(world).filter_map(|(entity, image)| {
+        let root = clipped.node(entity).and_then(|node| clipped.root(node.canvas));
+        (image.clip_children && root.is_none_or(|root| root.mode != CanvasRenderMode::ScreenSpaceOverlay)).then_some(entity)
+    }).collect();
     for &e in &masks { world.get_mut::<RectMask2D>(e).unwrap().bypass_change_detection().enabled = false; }
     for &e in &images { world.get_mut::<UiImage>(e).unwrap().bypass_change_detection().clip_children = false; }
     ghost.layout_frame(world, view);
@@ -26,13 +29,24 @@ pub(crate) fn append(clipped: &CanvasFrame, ghost: &mut CanvasRuntime, world: &m
     let edit_texts: std::collections::HashSet<_> = frame.nodes.iter().filter(|n| world.get::<UiInputField>(n.entity).is_some())
         .filter_map(|n| CanvasBindingSlot::InputText.resolve(world, n.entity).ok()).collect();
     let mut glyphs = Vec::new();
-    for mut command in ghost.draw_commands(world, resolve) {
+    'commands: for mut command in ghost.draw_commands(world, resolve) {
         let Some(original) = clipped.node(command.entity).filter(|n| n.clip_chain.is_some()) else { continue; };
         let node = frame.node(command.entity).unwrap();
         let mut project = None;
+        let mut view_clips = Vec::new();
         let fragments = if command.projected {
             let Some(local_to_plane) = node.local_from_plane.and_then(|m| m.try_inverse()) else { continue; };
-            let Some(plane_to_clip) = projection(frame, world, node.canvas) else { continue; };
+            let Some(plane_to_clip) = frame.plane_to_clip(node.canvas) else { continue; };
+            let root = frame.root(node.canvas).unwrap();
+            if root.mode == CanvasRenderMode::ScreenSpaceOverlay {
+                let [width, height] = root.local_rect.size().to_array();
+                view_clips.push(OrientedClip::new([root.local_rect.min[0], root.local_rect.min[1], width, height], Mat4::IDENTITY));
+                for clip in frame.clips().chain(node.clip_chain) {
+                    let Some(inverse) = clip.plane_to_local else { continue 'commands; };
+                    let [width, height] = clip.rect.size().to_array();
+                    view_clips.push(OrientedClip::new([clip.rect.min[0], clip.rect.min[1], width, height], mat4(inverse)));
+                }
+            }
             let pixels_to_plane = local_to_plane * Mat3::from_diagonal(Vec3::new(1.0, -1.0, 1.0));
             project = Some((mat4(pixels_to_plane), plane_to_clip, node.clip.map(xywh)));
             let bounds = transformed(command.rect, pixels_to_plane);
@@ -56,10 +70,11 @@ pub(crate) fn append(clipped: &CanvasFrame, ghost: &mut CanvasRuntime, world: &m
         let mut emit = |bounds, make: &mut dyn FnMut(Option<[f32; 4]>) -> OrderedQuad| {
             for &fragment in &fragments {
                 if let Some((local, projection, target)) = project {
-                    let clip = OrientedClip::new(xywh(fragment), Mat4::IDENTITY);
-                    if let Some(quad) = ProjectedQuad::new(make(Some(xywh(command.clip))), local, projection, &[clip], target) {
+                    view_clips.push(OrientedClip::new(xywh(fragment), Mat4::IDENTITY));
+                    if let Some(quad) = ProjectedQuad::new(make(Some(xywh(command.clip))), local, projection, &view_clips, target) {
                         out.push(OrderedPrimitive::Projected(quad));
                     }
+                    view_clips.pop();
                 } else if let Some(clip) = intersect_rect(fragment, bounds) {
                     out.push(OrderedPrimitive::Quad(make(Some(xywh(clip)))));
                 }
@@ -112,23 +127,6 @@ fn outside(bounds: UiRect, visible: Option<UiRect>) -> Vec<UiRect> {
 fn mat4(matrix: Mat3) -> Mat4 {
     let col = |v: Vec3| Vec4::new(v.x, v.y, 0.0, v.z);
     Mat4::from_cols(col(matrix.x_axis), col(matrix.y_axis), Vec4::Z, col(matrix.z_axis))
-}
-
-fn projection(frame: &CanvasFrame, world: &World, canvas: Entity) -> Option<Mat4> {
-    let view = frame.view()?;
-    let authored = world.get::<UiCanvas>(canvas)?;
-    if authored.render_mode == CanvasRenderMode::WorldSpace {
-        let camera = view.world_preview.or(view.camera)?;
-        let world_pose = world.get::<me_ecs::WorldTransform>(canvas)?.to_mat4();
-        let px = authored.world_pixels_per_unit.recip();
-        return Some(camera.target_view_proj() * world_pose * Mat4::from_scale(Vec3::new(px, px, 1.0)));
-    }
-    let root = frame.root(canvas)?;
-    let [w, h] = root.layout.logical_size;
-    let origin = Vec2::from_array(frame.project_plane(canvas, [0.0, 0.0])?);
-    let x = (Vec2::from_array(frame.project_plane(canvas, [w, 0.0])?) - origin) / w;
-    let y = (Vec2::from_array(frame.project_plane(canvas, [0.0, h])?) - origin) / h;
-    Some(OrderedQuadSpace::Screen(view.viewport.target_size).view_proj() * mat4(Mat3::from_cols(x.extend(0.0), y.extend(0.0), origin.extend(1.0))))
 }
 
 #[cfg(test)]

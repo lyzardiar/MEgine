@@ -2,7 +2,6 @@
 
 use crate::canvas_ops::edit_components;
 use crate::canvas_scene_camera::CameraCanvasPlane;
-use crate::game_input::canvas_viewport;
 use crate::rect_tool_layout::{self, GuideProjection, guide_label, outline, segment};
 use crate::rect_tool_projection::{corners, node_point, rotation_handle, scene_view, window_point, plane_point, scene_camera_plane, scene_cursor};
 use crate::state::EditorState;
@@ -15,7 +14,7 @@ use me_scene::transaction::CanvasComponentEdit as Edit;
 use me_scene::{CanvasRenderMode, RectTransform, SceneOp, TransactionBatch, UiCanvas};
 use me_ui::rect_layout::{CanvasRect, contains_pixel};
 use me_ui::{UiNodeId, UiRect, UiStyle, UiTree, WidgetKind};
-use me_ui_bridge::{CanvasFrame, CanvasRuntime};
+use me_ui_bridge::{CanvasFrame, CanvasView, overlay_plane};
 
 #[derive(Clone, Debug)]
 pub(crate) enum RectDrag {
@@ -40,18 +39,8 @@ pub(crate) enum RectHandle { Move, Pivot, Rotate, Resize(i8, i8), Recover([bool;
 pub(crate) fn viewport_frame(app: &mut App, viewport: UiRect, state: &EditorState) -> CanvasFrame {
     let target = crate::viewport_dimensions(&app.world, [viewport.width, viewport.height]);
     let scene = crate::build_viewport_scene(app, state, true, viewport.width / viewport.height.max(1.0));
-    let view = scene_view(&app.world, state, viewport, target, &scene);
+    let view = scene_view(&mut app.world, state, viewport, target, &scene);
     me_ui_bridge::layout_frame(&mut app.world, view)
-}
-
-pub(crate) fn scene_canvas_viewport(state: &EditorState, viewport: UiRect, target: [u32; 2]) -> (UiRect, me_ui_bridge::CanvasViewport) {
-    let center = screen_at(state, Vec3::ZERO, viewport);
-    let h = 10.8 * viewport.height / ortho_height(state);
-    let w = h * 16.0 / 9.0;
-    let area = UiRect { x: center.x - w * 0.5, y: center.y - h * 0.5, width: w, height: h };
-    let scale = [target[0] as f32 / viewport.width.max(1.0), target[1] as f32 / viewport.height.max(1.0)];
-    let dimensions = [(w * scale[0]).round().max(1.0) as u32, (h * scale[1]).round().max(1.0) as u32];
-    (area, canvas_viewport([w, h], dimensions))
 }
 
 pub(crate) fn world_at(state: &EditorState, cursor: [f32; 2], vp: UiRect) -> Vec3 {
@@ -64,21 +53,25 @@ fn ortho_height(state: &EditorState) -> f32 { (state.cam_distance * 0.45).max(0.
 
 pub(crate) fn focus(state: &mut EditorState, app: &mut App) -> bool {
     let Some(entity) = state.selected else { return false };
-    let size = [1920.0, 1080.0];
-    let mut runtime = CanvasRuntime::default();
-    let frame = runtime.layout_frame(&mut app.world, canvas_viewport(size, [1920, 1080]));
-    let bounds = if let Some(node) = frame.node(entity) {
-        node.target_rect
-    } else {
-        let viewport = UiRect { x: 0.0, y: 0.0, width: size[0], height: size[1] };
-        let Some((rect, _)) = sprite_rect(app, state, entity, viewport) else { return false };
-        let center = world_at(state, [rect.x + rect.width * 0.5, rect.y + rect.height * 0.5], viewport);
-        state.cam_target = center;
-        state.cam_distance = (rect.height.max(rect.width * 0.56) * ortho_height(state) / size[1] * 2.2 / 0.9).clamp(0.6, 250.0);
+    if crate::canvas_ops::canvas_ancestor(&app.world, entity)
+        .is_some_and(|root| app.world.get::<UiCanvas>(root).is_some_and(|canvas| canvas.render_mode == CanvasRenderMode::ScreenSpaceOverlay))
+    {
+        let viewport = state.canvas_reference(&mut app.world);
+        let frame = me_ui_bridge::layout_frame(&mut app.world, CanvasView::new(2, viewport, None));
+        let Some(node) = frame.node(entity) else { return false; };
+        let plane = overlay_plane(viewport, frame.root(node.canvas).unwrap().layout.logical_size.into());
+        let from_local = node.local_from_plane.and_then(|inverse| inverse.try_inverse()).unwrap_or(node.plane_from_local);
+        let world = |point| plane.transform_point3(from_local.transform_point2(Vec2::from_array(point)).extend(0.0));
+        state.cam_target = world(((Vec2::from_array(node.local_rect.min) + Vec2::from_array(node.local_rect.max)) * 0.5).to_array());
+        let half = corners(node.local_rect).map(|point| (world(point) - state.cam_target).abs()).into_iter().reduce(Vec3::max).unwrap();
+        state.cam_distance = (half.y.max(half.x * viewport.window_slot.height / viewport.window_slot.width) * 4.4 / 0.9).clamp(0.6, 250.0);
         return true;
-    };
-    state.cam_target = Vec3::new((bounds.x + bounds.width * 0.5 - size[0] * 0.5) * 0.01, (size[1] * 0.5 - bounds.y - bounds.height * 0.5) * 0.01, 0.0);
-    state.cam_distance = (bounds.height.max(bounds.width * 0.56) * 0.01 * 2.2 / 0.9).clamp(0.6, 250.0);
+    }
+    if !state.scene_is_2d { return false; }
+    let viewport = state.canvas_reference(&mut app.world).window_slot;
+    let Some((rect, _)) = sprite_rect(app, state, entity, viewport) else { return false };
+    state.cam_target = world_at(state, [rect.x + rect.width * 0.5, rect.y + rect.height * 0.5], viewport);
+    state.cam_distance = (rect.height.max(rect.width * 0.56) * ortho_height(state) / viewport.height * 2.2 / 0.9).clamp(0.6, 250.0);
     true
 }
 
@@ -93,11 +86,12 @@ fn visible(state: &EditorState, entity: Entity) -> bool {
 }
 
 pub(crate) fn pick(app: &mut App, state: &EditorState, cursor: [f32; 2], vp: UiRect) -> Option<Entity> {
+    if !contains_pixel(vp, cursor) { return None; }
     let frame = viewport_frame(app, vp, state);
     if let Some(node) = frame.nodes.iter().rev().find(|node| {
         visible(state, node.entity) && (node.entity != node.canvas || app.world.get::<UiCanvas>(node.entity).is_some_and(|c| c.render_mode == CanvasRenderMode::WorldSpace))
             && scene_cursor(scene_camera_plane(&app.world, &frame, node.canvas, state.scene_is_2d), cursor).is_some_and(|(cursor, depth)| {
-                depth && frame.window_to_local(node.entity, cursor).is_some_and(|point| point.in_view && point.in_frustum && point.in_rect && (point.in_clip || state.scene_is_2d && !state.scene_mask_clip))
+                depth && frame.window_to_local(node.entity, cursor).is_some_and(|point| point.in_view && point.in_frustum && point.in_rect && (point.in_clip || mask_preview_allows(state, &app.world, node.entity, node.canvas)))
             })
     })
     {
@@ -108,6 +102,17 @@ pub(crate) fn pick(app: &mut App, state: &EditorState, cursor: [f32; 2], vp: UiR
     scene.sprites.iter().rev().find(|sprite| {
         visible(state, sprite.entity) && sprite_rect(app, state, sprite.entity, vp).is_some_and(|(rect, _)| contains_pixel(rect, cursor))
     }).map(|sprite| sprite.entity)
+}
+
+fn mask_preview_allows(state: &EditorState, world: &me_ecs::World, mut entity: Entity, root: Entity) -> bool {
+    if !state.scene_is_2d || state.scene_mask_clip { return false; }
+    if world.get::<UiCanvas>(root).is_none_or(|canvas| canvas.render_mode != CanvasRenderMode::ScreenSpaceOverlay) { return true; }
+    while entity != root {
+        let Some(parent) = world.get::<ParentEntity>(entity) else { break; };
+        entity = parent.0;
+        if world.get::<me_scene::UiImage>(entity).is_some_and(|image| image.clip_children) { return false; }
+    }
+    true
 }
 
 fn sprite_rect(app: &App, state: &EditorState, entity: Entity, viewport: UiRect) -> Option<(UiRect, Vec2)> {
@@ -171,7 +176,7 @@ fn handle_at(area: UiRect, pivot: Option<[f32; 2]>, cursor: Vec2, collapsed: [bo
 }
 
 pub(crate) fn begin(app: &mut App, state: &EditorState, cursor: [f32; 2], vp: UiRect) -> Option<RectDrag> {
-    if !state.rect_tool || !state.show_gizmos || state.is_playing { return None; }
+    if !state.rect_tool || !state.show_gizmos || state.is_playing || !contains_pixel(vp, cursor) { return None; }
     let entity = state.selected.filter(|&entity| visible(state, entity))?;
     let start = Vec2::from_array(cursor);
     if let Some(initial) = app.world.get::<RectTransform>(entity).copied() {
@@ -183,11 +188,12 @@ pub(crate) fn begin(app: &mut App, state: &EditorState, cursor: [f32; 2], vp: Ui
         let camera_plane = scene_camera_plane(&app.world, &frame, node.canvas, state.scene_is_2d);
         let projected = GuideProjection { frame: &frame, node, viewport: vp, camera_plane };
         let control = frame.layout_driver(entity).map(|driver| driver.control_axes);
-        let handle = projected_handle_at(projected, start, world_root, control)?;
+        let handle = projected_handle_at(projected, start, world_root, control, state, &app.world)?;
         let (cursor, _) = scene_cursor(camera_plane, cursor)?;
         let start = frame.window_to_parent(entity, cursor)?.into();
         let pivot = node.plane_from_parent.try_inverse()?.transform_point2(node.plane_from_local.transform_point2(Vec2::ZERO));
-        let (area, parent) = (frame.layout_slot(entity).unwrap_or(node.logical_rect), node.parent_local_rect);
+        let parent = node.parent_local_rect;
+        let area = frame.layout_slot(entity).unwrap_or_else(|| if world_root { node.logical_rect } else { me_ui_bridge::rect_spec(&initial).solve(parent) });
         let projection = std::sync::Arc::new(DragProjection { frame, camera_plane });
         Some(RectDrag::Ui { entity, initial, area, parent, projection, start, pivot, handle, world_root, driven: control.is_some() })
     } else {
@@ -365,19 +371,25 @@ pub(crate) fn draw(tree: &mut UiTree, parent: UiNodeId, app: &mut App, state: &E
         decorate(tree, parent, [center.x, 0.0, 1.0, h], [0.32, 0.75, 0.42, 0.52], false);
     }
     if !state.show_gizmos { return; }
-    if state.scene_is_2d && let Some((cam, transform)) = app.world.query::<(&Camera3D, &WorldTransform)>().iter(&app.world)
-        .find(|(cam, _)| cam.active && cam.projection == CameraProjection::Orthographic)
+    let frame = viewport_frame(app, viewport, state);
+    if state.scene_is_2d && let Some((reference, _)) = frame.view().and_then(|view| view.overlay_preview)
+        && let Some((cam, transform)) = app.world.query::<(&Camera3D, &WorldTransform)>().iter(&app.world)
+            .find(|(cam, _)| cam.active && cam.projection == CameraProjection::Orthographic)
     {
         let half_h = cam.orthographic_size.max(0.01);
-        let half_w = half_h * state.game_aspect.ratio().unwrap_or(16.0 / 9.0);
+        let half_w = half_h * reference.window_slot.width / reference.window_slot.height;
         let center = transform.translation();
         let top_left = screen_at(state, center + Vec3::new(-half_w, half_h, 0.0), viewport);
         let bottom_right = screen_at(state, center + Vec3::new(half_w, -half_h, 0.0), viewport);
         decorate(tree, parent, [top_left.x, top_left.y, bottom_right.x - top_left.x, bottom_right.y - top_left.y], [0.91, 0.64, 0.24, 0.8], true);
     }
-    let frame = viewport_frame(app, viewport, state);
     let selected_root = state.selected.and_then(|entity| crate::canvas_ops::canvas_ancestor(&app.world, entity));
     let mut occupied = Vec::new();
+    let selected = state.selected.filter(|&entity| visible(state, entity));
+    let driver = selected.and_then(|entity| frame.layout_driver(entity));
+    if state.rect_tool && !state.is_playing && let Some(driver) = driver {
+        rect_tool_layout::draw_position_hint(tree, parent, viewport, &app.world, driver.parent, state, &mut occupied);
+    }
     for root in &frame.roots {
         let Some(node) = frame.node(root.entity) else { continue; };
         let camera_plane = scene_camera_plane(&app.world, &frame, root.entity, state.scene_is_2d);
@@ -414,7 +426,7 @@ pub(crate) fn draw(tree: &mut UiTree, parent: UiNodeId, app: &mut App, state: &E
         let name = app.world.get::<me_scene::SceneName>(root).map_or("Canvas", |name| &name.0);
         guide_label(tree, parent, viewport, &mut occupied, p - Vec2::new(24.0, 16.0), (root, &format!("{name} · {reason:?}")), (color, true));
     }
-    let Some(entity) = state.selected.filter(|&e| visible(state, e)) else { return };
+    let Some(entity) = selected else { return };
     let group = frame.layout_group_info(entity);
     let editing = state.rect_tool && !state.is_playing && app.world.get::<UiCanvas>(entity).is_none_or(|c| c.render_mode == CanvasRenderMode::WorldSpace);
     if !editing && group.is_none() {
@@ -425,12 +437,10 @@ pub(crate) fn draw(tree: &mut UiTree, parent: UiNodeId, app: &mut App, state: &E
         let camera_plane = scene_camera_plane(&app.world, &frame, node.canvas, state.scene_is_2d);
         let projected = GuideProjection { frame: &frame, node, viewport, camera_plane };
         if let Some(group) = group { projected.draw_group(tree, parent, &app.world, group, &mut occupied); }
-        let driver = frame.layout_driver(entity);
         let color = if group.is_some() || driver.is_some() || !missing_sprite(app, state, entity) { pk::RECT_OUTLINE } else { pk::ERR };
         outline(tree, parent, viewport, projected.quad(node.local_rect), color, false);
         projected.draw_clips(tree, parent, &app.world);
         if editing {
-            if let Some(driver) = driver { rect_tool_layout::draw_position_hint(tree, parent, viewport, &app.world, driver.parent); }
             draw_projected(tree, parent, app, projected, driver.map(|driver| driver.control_axes), color);
         }
         crate::canvas_clip_gizmos::draw(tree, parent, &frame, &app.world, state, viewport);
@@ -451,8 +461,8 @@ fn missing_sprite(app: &App, state: &EditorState, entity: Entity) -> bool {
     reference.is_some_and(|(guid, path, id)| (guid.is_some() || !path.is_empty() || id != 0) && crate::canvas_preview::sprite_preview_source_slice(state, guid, path, id).is_none())
 }
 
-fn projected_handle_at(projected: GuideProjection<'_>, cursor: Vec2, world_root: bool, control: Option<[bool; 2]>) -> Option<RectHandle> {
-    let GuideProjection { frame, node, camera_plane, .. } = projected;
+fn projected_handle_at(projected: GuideProjection<'_>, cursor: Vec2, world_root: bool, control: Option<[bool; 2]>, state: &EditorState, world: &me_ecs::World) -> Option<RectHandle> {
+    let GuideProjection { frame, node, camera_plane, viewport } = projected;
     let collapsed = collapsed_axes(node.local_rect);
     let recover = control.is_none() && collapsed.contains(&true);
     let pivot_handle = if recover { RectHandle::Recover(collapsed) } else { RectHandle::Pivot };
@@ -462,13 +472,13 @@ fn projected_handle_at(projected: GuideProjection<'_>, cursor: Vec2, world_root:
     let resize = projected.resize_points(control, collapsed).map(|(x, y, p)| (RectHandle::Resize(x, y), p, 8.0));
     if let Some((handle, _)) = pivot.into_iter().chain(rotate).chain(resize).filter_map(|(handle, point, radius)| {
         let distance = point.distance(cursor);
-        (distance <= radius).then_some((handle, distance))
+        (contains_pixel(viewport, point.to_array()) && distance <= radius).then_some((handle, distance))
     }).min_by(|a, b| a.1.total_cmp(&b.1)) {
         return Some(handle);
     }
     if world_root || control.is_some() { return None; }
     let (cursor, depth) = scene_cursor(camera_plane, cursor.to_array())?;
-    (depth && frame.window_to_local(node.entity, cursor).is_some_and(|point| point.in_frustum && point.in_rect)).then_some(RectHandle::Move)
+    (depth && frame.window_to_local(node.entity, cursor).is_some_and(|point| point.in_view && point.in_frustum && point.in_rect && (point.in_clip || mask_preview_allows(state, world, node.entity, node.canvas)))).then_some(RectHandle::Move)
 }
 
 fn draw_handle(tree: &mut UiTree, parent: UiNodeId, p: Vec2) {

@@ -126,9 +126,9 @@ impl EditorState {
         let mut records = Vec::new();
         let selected_index = match kind {
             "Canvas" => { records.push(root_canvas(&app.world)); 0 }
-            "Sprite" | "Camera2D" => {
+            "Sprite" | "Camera2D" | "MainCamera2D" => {
                 let mut record = CanvasSpawn { sibling_index: next_sibling(&app.world, dropped_parent), parent: dropped_parent.map(Parent::Existing), ..Default::default() };
-                let at = if kind == "Camera2D" { Vec3::new(0.0, 0.0, 10.0) } else {
+                let at = if kind != "Sprite" { Vec3::new(0.0, 0.0, 10.0) } else {
                     let point = position.unwrap_or(self.cam_target);
                     if dropped_parent.is_some() { Vec3::ZERO } else { Vec3::new(self.snap_val(point.x, false), self.snap_val(point.y, false), 0.0) }
                 };
@@ -140,7 +140,7 @@ impl EditorState {
                     };
                     record.components.push(Edit::Sprite(Some(SpriteRenderer { sprite_guid: guid, sprite_path: path, sprite_slice_id: slice_id, ..Default::default() })));
                 } else {
-                    record.name = "Camera 2D".into();
+                    record.name = if kind == "MainCamera2D" { "Main Camera 2D" } else { "Camera 2D" }.into();
                     record.components.push(Edit::Camera(Some(orthographic_camera())));
                 }
                 records.push(record);

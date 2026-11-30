@@ -1,8 +1,10 @@
+use crate::canvas::CanvasRoot;
 use me_base::{Mat3, Mat4, Vec2, Vec3, Vec4};
 use me_gpu::OrderedQuadSpace;
 use me_render::FrameCamera;
+use me_scene::UiCanvas;
 use me_ui::UiRect;
-use me_ui::rect_layout::CanvasRect;
+use me_ui::rect_layout::{CanvasRect, CanvasViewport};
 
 #[derive(Clone, Copy, Debug)]
 pub(crate) struct ScreenMap {
@@ -33,6 +35,11 @@ impl CanvasProjection {
             plane_to_clip: OrderedQuadSpace::Screen(target_size).view_proj() * mat4_from_2d(target_from_plane),
             visible: screen.rect, screen: Some(screen), target_size: target_size.map(|value| value as f32).into(), world: None,
         }
+    }
+
+    pub fn scene_overlay(target_size: [u32; 2], camera: FrameCamera, reference: CanvasViewport, logical: Vec2) -> Option<Self> {
+        let plane = overlay_plane(reference, logical);
+        Self::world(target_size, camera, plane, None)
     }
 
     pub fn camera(target_size: [u32; 2], camera: FrameCamera, screen: ScreenMap, distance: f32) -> Option<Self> {
@@ -117,6 +124,12 @@ fn ray(camera: FrameCamera, ndc: Vec2) -> Option<RaySegment> {
     Some(RaySegment { start, direction: delta.try_normalize()?, length: delta.length() })
 }
 
+pub fn overlay_plane(reference: CanvasViewport, logical: Vec2) -> Mat4 {
+    let size = Vec2::new(reference.window_slot.width, reference.window_slot.height) * 0.01;
+    let scale = size / logical;
+    Mat4::from_scale_rotation_translation(Vec3::new(scale.x, scale.y, 1.0), me_base::Quat::IDENTITY, (-size * 0.5).extend(0.0))
+}
+
 pub(crate) fn mat4_from_2d(transform: Mat3) -> Mat4 {
     let [x, y, origin] = [transform.x_axis, transform.y_axis, transform.z_axis];
     Mat4::from_cols(Vec4::new(x.x, x.y, 0.0, x.z), Vec4::new(y.x, y.y, 0.0, y.z), Vec4::Z, Vec4::new(origin.x, origin.y, 0.0, origin.z))
@@ -151,4 +164,27 @@ pub(crate) fn snap_to_screen(rect: CanvasRect, transform: Mat3, screen: ScreenMa
 pub(crate) fn axis_aligned(transform: Mat3) -> bool {
     let [x, y] = [transform.x_axis.truncate(), transform.y_axis.truncate()];
     (x.y.abs() <= 1e-6 && y.x.abs() <= 1e-6) || (x.x.abs() <= 1e-6 && y.y.abs() <= 1e-6)
+}
+
+pub(crate) fn paint_geometry(root: CanvasRoot, authored: UiCanvas, local: CanvasRect, logical: CanvasRect, plane_from_local: Mat3, legacy: bool) -> (Mat3, UiRect) {
+    let screen = root.projection.screen.or_else(|| root.is_projected_overlay().then(|| ScreenMap {
+        rect: root.layout.viewport.target_rect(), size: root.layout.logical_size.into(),
+    }));
+    if legacy {
+        let rect = root.layout.to_target(logical, authored.pixel_perfect);
+        let screen = screen.unwrap();
+        let local_size = local.size();
+        if local_size.min_element() <= 0.0 { return (plane_from_local, rect); }
+        let min = screen.to_plane(Vec2::new(rect.x, rect.y + rect.height));
+        let max = screen.to_plane(Vec2::new(rect.x + rect.width, rect.y));
+        let scale = (max - min) / local_size;
+        let transform = Mat3::from_scale_angle_translation(scale, 0.0, min - scale * Vec2::from_array(local.min));
+        (transform, rect)
+    } else {
+        let transform = if let Some(screen) = screen && authored.pixel_perfect && axis_aligned(plane_from_local) {
+            snap_to_screen(local, plane_from_local, screen)
+        } else { plane_from_local };
+        let rect = bounds(local, |p| root.projection.project(transform.transform_point2(p))).unwrap_or_default();
+        (transform, rect)
+    }
 }

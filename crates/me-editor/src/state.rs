@@ -3,6 +3,8 @@
 //! - Cascading submenu state, entity & component clipboards, Project inline `F2` rename, and custom texture bank
 //! - Dual-mode interactive 3D Mesh / Material Preview orbit state & live `MeshMetadata` snapshot.
 
+mod agent;
+
 pub use crate::theme_ext::{
     euler_deg_to_quat, layer_name, quat_to_euler_deg, ActiveModal, AssetFavorite, AssetTypeFilter,
     BuildTarget, ColorTarget, CompKind, EditorLayout, GameAspect, HandlePivot, HandleSpace,
@@ -10,12 +12,11 @@ pub use crate::theme_ext::{
 };
 use crate::tool_state::ToolWindowState;
 use me_agent::{
-    AgentHost, AgentKernel, AgentOrchestrator, AgentSandboxConfig, StepOutcome,
+    AgentKernel, AgentOrchestrator, AgentSandboxConfig,
 };
-use me_app::App;
 use me_base::{AssetGuid, Vec3};
 use me_ecs::{Entity, LocalTransform};
-use me_render::{DebugViewMode, GizmoAxis, GizmoMode, MeshMetadata, MeshRenderer, SceneRenderer};
+use me_render::{DebugViewMode, GizmoAxis, GizmoMode, MeshMetadata, MeshRenderer};
 use me_scene::{EntityRecord, SceneAsset};
 use me_ui::{DockDropZone, DockTab, DockWorkspace, SplitAxis, UiRect};
 use std::cell::{Cell, RefCell};
@@ -97,6 +98,7 @@ pub struct EditorState {
     pub(crate) pre_play_dirty: bool,
     pub(crate) pre_play_insp_scroll: f32,
     pub(crate) game_input: crate::game_input::GameInput,
+    pub(crate) last_valid_game_slot: Option<crate::game_input::GameSlot>,
 
     pub layout: EditorLayout,
     pub viewport_tab: ViewportTab,
@@ -315,6 +317,7 @@ impl EditorState {
             pre_play_dirty: false,
             pre_play_insp_scroll: 0.0,
             game_input: Default::default(),
+            last_valid_game_slot: None,
             layout,
             viewport_tab: ViewportTab::Scene,
             pre_play_viewport_tab: ViewportTab::Scene,
@@ -611,22 +614,5 @@ impl EditorState {
         } else {
             self.selected
         }
-    }
-
-    pub fn submit_agent_prompt(&mut self, prompt: String, app: &mut App, renderer: Option<&mut SceneRenderer>) {
-        if prompt.trim().is_empty() {
-            return;
-        }
-        let mut host = AgentHost { app, renderer };
-        self.agent.submit_or_steer(prompt, &mut host);
-        self.agent.run_to_completion(&self.agent_kernel, &mut host, 12);
-        self.scene_dirty = true;
-        app.tick_edit_only();
-        self.log("INFO", "Agent turn completed (Ctrl+Z to revert)");
-    }
-
-    pub fn step_agent_if_running(&mut self, app: &mut App, renderer: Option<&mut SceneRenderer>) -> StepOutcome {
-        let mut host = AgentHost { app, renderer };
-        self.agent.step_once(&self.agent_kernel, &mut host)
     }
 }
