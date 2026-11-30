@@ -185,6 +185,18 @@ fn verify_cancel_and_refresh(editor: &mut Verification, path: &Path, key: Sprite
     assert_eq!(undo_count(editor), transactions);
     editor.pointer(source, ElementState::Pressed);
     editor.move_cursor(scene);
+    let tree = editor.tree();
+    for action in [ElementState::Pressed, ElementState::Released] {
+        editor.controls.handle_mouse_button(MouseButton::Right, action, &tree, &mut editor.state, &mut editor.app, None);
+    }
+    assert!(editor.state.sprite_drop_hint);
+    editor.pointer(scene, ElementState::Released);
+    assert!(!editor.state.sprite_drop_hint);
+    assert_eq!(undo_count(editor), transactions + 1);
+    assert_eq!(editor.state.undo(&mut editor.app).as_deref(), Some("Create Sprite"));
+    println!("UA-03: secondary button events leave the left drag and its single drop transaction intact");
+    editor.pointer(source, ElementState::Pressed);
+    editor.move_cursor(scene);
     editor.pointer(source, ElementState::Released);
     assert_eq!(editor.state.inspected_entity(), inspected);
     assert_eq!(editor.state.selected_asset, selected);

@@ -321,8 +321,9 @@ impl EditorInputController {
         app: &mut App,
         mut renderer: Option<&mut SceneRenderer>,
     ) {
-        let sprite_release = btn_state == ElementState::Released && matches!(self.active_drag, Some(ActiveDrag::SpriteAsset { .. }));
-        if sprite_release && button != MouseButton::Left { return; }
+        let sprite_drag = matches!(self.active_drag, Some(ActiveDrag::SpriteAsset { .. }));
+        if sprite_drag && button != MouseButton::Left { return; }
+        let sprite_release = sprite_drag && btn_state == ElementState::Released;
         if !sprite_release && let Some(button) = crate::game_input::mouse_button(button) {
             let pressed = btn_state.is_pressed();
             let action = if pressed { PointerAction::Press(button) } else { PointerAction::Release(button) };
