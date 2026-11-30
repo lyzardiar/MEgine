@@ -101,15 +101,15 @@ pub(crate) fn pick(app: &mut App, state: &EditorState, cursor: [f32; 2], vp: UiR
 fn sprite_rect(app: &App, state: &EditorState, entity: Entity, viewport: UiRect) -> Option<(UiRect, Vec2)> {
     let sprite = app.world.get::<SpriteRenderer>(entity)?;
     let world = app.world.get::<WorldTransform>(entity)?.to_mat4();
-    let path = state.project_root.join(&sprite.sprite_path);
-    let ((width, height), settings) = if sprite.sprite_path.is_empty() {
-        ((100, 100), me_asset::SpriteImportSettings::default())
-    } else {
+    let (size, pivot) = if let Some(path) = crate::canvas_preview::sprite_preview_source(state, sprite.sprite_guid, &sprite.sprite_path)
+        && let Ok((width, height)) = image::image_dimensions(&path)
+    {
         let settings = crate::canvas_preview::asset_meta(&path).and_then(|m| m.sprite_settings()).unwrap_or_default();
-        (image::image_dimensions(path).unwrap_or((100, 100)), settings)
+        (Vec2::new(width as f32, height as f32) / settings.pixels_per_unit.max(1.0), settings.pivot.map(|p| p.clamp(0.0, 1.0)))
+    } else {
+        (Vec2::ONE, [0.5; 2])
     };
-    let size = Vec2::new(width as f32, height as f32) / settings.pixels_per_unit.max(1.0);
-    let low = -size * Vec2::from_array(settings.pivot);
+    let low = -size * Vec2::from_array(pivot);
     let high = low + size;
     let points = [low, high, Vec2::new(low.x, high.y), Vec2::new(high.x, low.y)];
     let mut min = Vec2::splat(f32::INFINITY);
@@ -310,7 +310,10 @@ pub(crate) fn draw(tree: &mut UiTree, parent: UiNodeId, app: &mut App, state: &E
     let Some(entity) = state.selected.filter(|&e| visible(state, e) && app.world.get::<UiCanvas>(e).is_none()) else { return };
     let area = display_rect(frame, entity, canvas_bounds).or_else(|| sprite_rect(app, state, entity, viewport).map(|v| v.0));
     let Some(area) = area else { return };
-    decorate(tree, parent, [area.x, area.y, area.width.max(1.0), area.height.max(1.0)], pk::RECT_OUTLINE, true);
+    let reference = app.world.get::<SpriteRenderer>(entity).map(|sprite| (sprite.sprite_guid, sprite.sprite_path.as_str()))
+        .or_else(|| app.world.get::<me_scene::UiImage>(entity).map(|image| (image.sprite_guid, image.sprite_path.as_str())));
+    let missing = reference.is_some_and(|(guid, path)| (guid.is_some() || !path.is_empty()) && crate::canvas_preview::sprite_preview_source(state, guid, path).is_none());
+    decorate(tree, parent, [area.x, area.y, area.width.max(1.0), area.height.max(1.0)], if missing { pk::ERR } else { pk::RECT_OUTLINE }, true);
     for (x, y) in HANDLES {
         let p = handle_position(area, x, y);
         decorate(tree, parent, [p.x - 3.0, p.y - 3.0, 6.0, 6.0], pk::WHITE, false);

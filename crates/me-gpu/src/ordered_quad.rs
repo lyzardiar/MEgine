@@ -30,6 +30,7 @@ pub struct OrderedQuad {
 impl OrderedQuad {
     const SPRITE: u32 = 1;
     const GLYPH: u32 = 2;
+    const MISSING_SPRITE: u32 = 3;
     const UNCLIPPED: [f32; 4] = [f32::MIN, f32::MIN, f32::MAX, f32::MAX];
 
     /// `bounds` and `clip` are pixel-space `[x, y, width, height]`. An empty clip suppresses the quad.
@@ -50,6 +51,10 @@ impl OrderedQuad {
 
     pub fn sprite(bounds: [f32; 4], uv_rect: [f32; 4], color: [f32; 4], texture: u16, filter: QuadFilter, clip: Option<[f32; 4]>) -> Self {
         Self { uv_rect, kind_texture_filter: [Self::SPRITE, u32::from(texture), filter as u32], ..Self::screen(bounds, color, clip) }
+    }
+
+    pub fn missing_sprite(bounds: [f32; 4], clip: Option<[f32; 4]>) -> Self {
+        Self { kind_texture_filter: [Self::MISSING_SPRITE, 0, 0], ..Self::screen(bounds, [1.0; 4], clip) }
     }
 
     pub fn glyph(bounds: [f32; 4], uv_rect: [f32; 4], color: [f32; 4], clip: Option<[f32; 4]>) -> Self {
@@ -74,6 +79,10 @@ impl OrderedQuad {
             origin, axis_x, axis_y, color, uv_rect, clip_edges: Self::UNCLIPPED,
             kind_texture_filter: [Self::SPRITE, u32::from(texture), filter as u32], ..Self::zeroed()
         }
+    }
+
+    pub fn world_missing_sprite(origin: [f32; 3], [axis_x, axis_y]: [[f32; 3]; 2]) -> Self {
+        Self { origin, axis_x, axis_y, clip_edges: Self::UNCLIPPED, kind_texture_filter: [Self::MISSING_SPRITE, 0, 0], ..Self::zeroed() }
     }
 
     fn texture(&self) -> Option<u16> {

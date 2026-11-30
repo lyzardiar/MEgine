@@ -209,6 +209,7 @@ pub fn handle_unity_command(
         // File & Project Asset actions
         "SaveSceneBtn" => state.save_current_scene(app),
         "New2DSceneBtn" => state.new_2d_scene(app),
+        "GameCreateCam2DBtn" => state.create_canvas_object(app, "Camera2D", None, None, None),
         "HierMoveUpBtn" => state.move_sibling(app, -1),
         "HierMoveDownBtn" => state.move_sibling(app, 1),
         "AssetPlaceSpriteBtn" => {

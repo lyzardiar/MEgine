@@ -20,12 +20,14 @@ pub(crate) struct CanvasPreview {
     textures: HashMap<(Option<AssetGuid>, String), SpriteCacheEntry>,
     scene_runtime: CanvasRuntime,
     cook_cache: Option<CookCache>,
+    project_root: PathBuf,
 }
 
 struct SpriteCacheEntry {
     path: PathBuf,
     stamp: (Option<SystemTime>, Option<SystemTime>),
     sprite: Option<(AssetGuid, CanvasSprite)>,
+    asset_index_revision: u64,
 }
 
 impl CanvasPreview {
@@ -33,12 +35,18 @@ impl CanvasPreview {
         self.views.get(&view_id).map_or(&[], Vec::as_slice)
     }
 
-    pub(crate) fn prepare(&mut self, app: &mut App, state: &EditorState, paint: &PaintOutput, scenes: [Option<&mut crate::ViewportSceneSlot>; 2], resources: CanvasResources<'_>) {
+    pub(crate) fn prepare(&mut self, app: &mut App, state: &mut EditorState, paint: &PaintOutput, scenes: [Option<&mut crate::ViewportSceneSlot>; 2], resources: CanvasResources<'_>) {
+        if self.project_root != state.project_root {
+            self.project_root.clone_from(&state.project_root);
+            self.textures.clear();
+            self.cook_cache = None;
+            state.missing_sprite_references.clear();
+        }
         for quads in self.views.values_mut() { quads.clear(); }
         if let Some(preview) = paint.viewports.iter().find(|slot| slot.view_id == crate::sprite_importer::VIEW_ID)
-            && let Some(path) = state.selected_asset.as_deref()
+            && let Some(path) = state.selected_asset.clone()
         {
-            self.prepare_sprite_preview(state, resources.renderer, path, [preview.rect.width.round(), preview.rect.height.round()]);
+            self.prepare_sprite_preview(state, resources.renderer, &path, [preview.rect.width.round(), preview.rect.height.round()]);
         }
         let mut references = Vec::new();
         for scene in scenes.iter().flatten().filter_map(|s| s.as_ref()) {
@@ -56,8 +64,12 @@ impl CanvasPreview {
         for (index, slot) in scenes.into_iter().enumerate() {
             let Some((scene, width, height)) = slot.and_then(Option::as_mut) else { continue };
             for sprite in &mut scene.sprites {
-                sprite.sprite_guid = self.textures.get(&(sprite.sprite_guid, sprite.sprite_path.clone()))
-                    .and_then(|entry| entry.sprite.map(|(guid, _)| guid));
+                if let Some(entry) = self.textures.get(&(sprite.sprite_guid, sprite.sprite_path.clone())) {
+                    sprite.missing_texture = entry.sprite.is_none();
+                    if let Some((guid, _)) = entry.sprite {
+                        sprite.sprite_guid = Some(guid);
+                    }
+                }
             }
             let id = [0, 2][index];
             if id == 0 && !state.scene_is_2d { continue; }
@@ -81,7 +93,7 @@ impl CanvasPreview {
         }
     }
 
-    fn prepare_sprite_preview(&mut self, state: &EditorState, renderer: &mut SceneRenderer, path: &Path, [width, height]: [f32; 2]) {
+    fn prepare_sprite_preview(&mut self, state: &mut EditorState, renderer: &mut SceneRenderer, path: &Path, [width, height]: [f32; 2]) {
         let relative = state.rel_path(path);
         let guid = asset_meta(path).map(|meta| meta.guid);
         self.sync_sprite(state, renderer, guid, relative.clone());
@@ -105,22 +117,26 @@ impl CanvasPreview {
         }
     }
 
-    fn sync_sprite(&mut self, state: &EditorState, renderer: &mut SceneRenderer, guid: Option<AssetGuid>, path: String) {
+    fn sync_sprite(&mut self, state: &mut EditorState, renderer: &mut SceneRenderer, guid: Option<AssetGuid>, path: String) {
         let key = (guid, path);
-        if let Some(entry) = self.textures.get(&key) && entry.stamp == sprite_stamp(&entry.path) {
+        if let Some(entry) = self.textures.get(&key) && entry.stamp == sprite_stamp(&entry.path)
+            && (entry.sprite.is_some() || entry.asset_index_revision == state.asset_index_revision)
+        {
             return;
         }
-        let path = state.project_root.join(&key.1);
-        let resolved = if guid.is_some_and(|guid| asset_meta(&path).is_none_or(|meta| meta.guid != guid)) {
-            state.asset_index.iter().filter(|entry| crate::canvas_ops::image_asset(&entry.path))
-                .find(|entry| asset_meta(&entry.path).is_some_and(|meta| Some(meta.guid) == guid))
-                .map(|entry| entry.path.clone()).or_else(|| asset_meta(&path).is_none().then(|| path.clone()))
-        } else { Some(path.clone()) };
+        let resolved = resolve_sprite_source(state, guid, &key.1);
         let sprite = resolved.as_deref().and_then(|resolved| self.load_sprite(state, renderer, key.0, resolved));
-        let resolved = resolved.unwrap_or(path);
+        let resolved = resolved.unwrap_or_else(|| state.project_root.join(&key.1));
         let stamp = sprite_stamp(&resolved);
-        if sprite.is_none() { tracing::warn!(path = %resolved.display(), "Could not load Sprite reference"); }
-        self.textures.insert(key, SpriteCacheEntry { path: resolved, stamp, sprite });
+        if sprite.is_some() {
+            state.missing_sprite_references.remove(&key);
+        } else if state.missing_sprite_references.insert(key.clone()) {
+            let reference = sprite_reference_label(key.0, &key.1);
+            let message = format!("Could not load Sprite reference: {reference}");
+            tracing::warn!("{message}");
+            state.log("WARN", message);
+        }
+        self.textures.insert(key, SpriteCacheEntry { path: resolved, stamp, sprite, asset_index_revision: state.asset_index_revision });
     }
 
     fn load_sprite(&mut self, state: &EditorState, renderer: &mut SceneRenderer, guid: Option<AssetGuid>, path: &Path) -> Option<(AssetGuid, CanvasSprite)> {
@@ -145,6 +161,27 @@ pub(crate) struct CanvasResources<'a> {
 
 pub(crate) fn asset_meta(path: &Path) -> Option<AssetMeta> {
     ron::from_str(&std::fs::read_to_string(AssetMeta::sidecar_path(path)).ok()?).ok()
+}
+
+pub(crate) fn resolve_sprite_source(state: &EditorState, guid: Option<AssetGuid>, relative: &str) -> Option<PathBuf> {
+    let path = state.project_root.join(relative);
+    let exists = !relative.is_empty() && path.is_file();
+    let Some(guid) = guid else { return exists.then_some(path) };
+    let meta = exists.then(|| asset_meta(&path)).flatten();
+    if meta.as_ref().is_some_and(|meta| meta.guid == guid) { return Some(path); }
+    state.asset_index.iter().filter(|entry| crate::canvas_ops::image_asset(&entry.path))
+        .find(|entry| asset_meta(&entry.path).is_some_and(|meta| meta.guid == guid) && entry.path.is_file())
+        .map(|entry| entry.path.clone())
+        .or_else(|| (exists && meta.is_none()).then_some(path))
+}
+
+pub(crate) fn sprite_preview_source(state: &EditorState, guid: Option<AssetGuid>, path: &str) -> Option<PathBuf> {
+    if state.missing_sprite_references.contains(&(guid, path.to_owned())) { return None; }
+    resolve_sprite_source(state, guid, path)
+}
+
+pub(crate) fn sprite_reference_label(guid: Option<AssetGuid>, path: &str) -> String {
+    if path.is_empty() { guid.map_or_else(String::new, |guid| guid.to_string()) } else { path.to_owned() }
 }
 
 fn sprite_stamp(path: &Path) -> (Option<SystemTime>, Option<SystemTime>) {

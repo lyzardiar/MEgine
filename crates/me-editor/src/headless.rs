@@ -368,7 +368,7 @@ pub fn run_capture_editor(out_path: &Path, args: &[String]) {
     let tree = workspace::build_editor_ui_tree(&theme, &mut app, &editor_state, width as f32, height as f32);
     let paint = compositor.collect_ui_paint(&tree);
     let (mut s0, s1, mut s2) = collect_active_views(&mut app, &editor_state, &paint);
-    compositor.prepare_canvas(&mut app, &editor_state, &paint, &mut s0, &mut s2);
+    compositor.prepare_canvas(&mut app, &mut editor_state, &paint, &mut s0, &mut s2);
     let ov = overlay_cfg(&app, &editor_state);
     let mut render_views: Vec<(u32, &ExtractedScene, u32, u32)> = Vec::with_capacity(3);
     if let Some((ref sc, w, h)) = s0 {

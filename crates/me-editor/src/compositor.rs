@@ -82,7 +82,7 @@ impl EditorCompositor {
         UiPainter::collect_with_text(tree, &self.gpu, &mut self.glyph_atlas, &mut self.text_engine)
     }
 
-    pub(crate) fn prepare_canvas(&mut self, app: &mut me_app::App, state: &crate::state::EditorState, paint: &PaintOutput, scene: &mut crate::ViewportSceneSlot, game: &mut crate::ViewportSceneSlot) {
+    pub(crate) fn prepare_canvas(&mut self, app: &mut me_app::App, state: &mut crate::state::EditorState, paint: &PaintOutput, scene: &mut crate::ViewportSceneSlot, game: &mut crate::ViewportSceneSlot) {
         let resources = CanvasResources { gpu: &self.gpu, renderer: &mut self.scene_renderer, atlas: &mut self.glyph_atlas, text: &mut self.text_engine };
         self.canvas.prepare(app, state, paint, [Some(scene), Some(game)], resources);
     }
@@ -173,7 +173,7 @@ impl EditorCompositor {
                         vp,
                         ov,
                     );
-                } else if view_id == 2 && game_gizmos {
+                } else if view_id == 2 && game_gizmos && scene.active_camera.is_some() {
                     let vp = scene.camera.proj * scene.camera.view;
                     let mut g_ov = overlay;
                     g_ov.show_grid = false;

@@ -165,7 +165,20 @@ pub(crate) fn overlay_cfg(app: &App, state: &EditorState) -> ViewportOverlayConf
 /// Build `ExtractedScene` for `Scene` (`view_id: 0`, independent editor camera + scene visibility)
 /// vs `Game` (`view_id: 2`, `MainCamera`).
 pub(crate) fn build_viewport_scene(app: &App, state: &EditorState, is_scene_view: bool, aspect: f32) -> ExtractedScene {
-    let mut scene = app.world.resource::<ExtractedScene>().clone();
+    let extracted = app.world.resource::<ExtractedScene>();
+    if !is_scene_view && extracted.active_camera.is_none() {
+        return ExtractedScene {
+            aspect,
+            camera: me_render::ExtractedCamera {
+                projection: me_render::CameraProjection::Orthographic,
+                clear_flags: me_render::CameraClearFlags::SolidColor,
+                clear_color: viewport_tabs::GAME_STAGE_COLOR,
+                ..Default::default()
+            },
+            ..Default::default()
+        };
+    }
+    let mut scene = extracted.clone();
     scene.aspect = aspect;
     if let Some(urp) = app.world.get_resource::<RenderPipelineAsset>() {
         scene.pipeline = *urp;
@@ -491,7 +504,7 @@ impl ApplicationHandler for NativeEditorRunner {
                     let tree = workspace::build_editor_ui_tree(&theme, &mut self.app, &self.editor_state, cfg.width as f32, cfg.height as f32);
                     let paint = comp.collect_ui_paint(&tree);
                     let (mut s0, s1, mut s2) = collect_active_views(&mut self.app, &self.editor_state, &paint);
-                    comp.prepare_canvas(&mut self.app, &self.editor_state, &paint, &mut s0, &mut s2);
+                    comp.prepare_canvas(&mut self.app, &mut self.editor_state, &paint, &mut s0, &mut s2);
                     let ov = overlay_cfg(&self.app, &self.editor_state);
 
                     if let Some(frame) = frame_opt {

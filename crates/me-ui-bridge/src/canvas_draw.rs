@@ -21,6 +21,7 @@ pub struct CanvasSprite {
 pub enum CanvasPrimitive<'a> {
     Solid { corner_radius: f32 },
     Sprite(CanvasSprite),
+    MissingSprite,
     Text { text: &'a str, font_size: f32, horizontal: TextAlign, layout: CanvasTextLayout },
 }
 
@@ -43,13 +44,16 @@ impl CanvasRuntime {
             let Some(visible_rect) = intersect_rect(node.target_rect, clip) else { continue };
             if let Some(image) = world.get::<UiImage>(node.entity) {
                 let mut rect = node.target_rect;
-                let sprite = if image.sprite_guid.is_some() || !image.sprite_path.is_empty() { resolve_sprite(image.sprite_guid, &image.sprite_path) } else { None };
+                let has_reference = image.sprite_guid.is_some() || !image.sprite_path.is_empty();
+                let sprite = if has_reference { resolve_sprite(image.sprite_guid, &image.sprite_path) } else { None };
                 let primitive = if let Some(sprite) = sprite {
                     if image.preserve_aspect {
                         rect = contain_aspect(rect, sprite.size);
                         if node.pixel_perfect { rect = snap_rect(rect); }
                     }
                     CanvasPrimitive::Sprite(sprite)
+                } else if has_reference {
+                    CanvasPrimitive::MissingSprite
                 } else {
                     CanvasPrimitive::Solid { corner_radius: (image.corner_radius * node.target_scale_y).max(0.0).min(rect.width.min(rect.height) * 0.5) }
                 };
@@ -90,6 +94,7 @@ impl CanvasRuntime {
             match command.primitive {
                 CanvasPrimitive::Solid { corner_radius } => out.push(OrderedQuad::solid(rect, command.color, corner_radius, clip)),
                 CanvasPrimitive::Sprite(sprite) => out.push(OrderedQuad::sprite(rect, sprite.uv_rect, command.color, sprite.texture, sprite.filter, clip)),
+                CanvasPrimitive::MissingSprite => out.push(OrderedQuad::missing_sprite(rect, clip)),
                 CanvasPrimitive::Text { text, font_size, horizontal, layout } => {
                     let run = TextRun { text, font_size, font: FontKind::Sans, color: command.color, rect: command.rect, clip: clip_bounds(command.clip), align: horizontal, ellipsis: false };
                     text_engine.emit_canvas_text(gpu, atlas, run, layout, &mut glyphs);

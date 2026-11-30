@@ -60,6 +60,10 @@ fn frame_layout_preserves_canvas_hierarchy_clip_and_draw_order_at_two_resolution
         assert!(matches!(commands[3].primitive, CanvasPrimitive::Sprite(CanvasSprite { filter: QuadFilter::Nearest, .. })));
         assert!((commands[3].rect.width - 2.0 * commands[3].rect.height).abs() <= 2.0);
         assert_eq!(commands[3].rect.x + commands[3].rect.width, viewport.target_size[0] as f32);
+        let unresolved = runtime.draw_commands(&world, |_, _| None);
+        assert!(matches!(unresolved[2].primitive, CanvasPrimitive::Solid { .. }));
+        assert!(matches!(unresolved[3].primitive, CanvasPrimitive::MissingSprite));
+        assert_eq!(unresolved[3].rect, runtime.frame().node(sprite).unwrap().target_rect);
     }
 }
 

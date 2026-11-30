@@ -84,6 +84,7 @@ impl EditorState {
     }
 
     pub fn refresh_assets(&mut self) {
+        self.asset_index_revision = self.asset_index_revision.wrapping_add(1);
         self.dir_cache.clear();
         self.asset_index.clear();
         self.asset_children.clear();

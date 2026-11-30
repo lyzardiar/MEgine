@@ -36,6 +36,8 @@ pub struct ExtractedSprite {
     pub sort_key: SpriteSortKey,
     pub sprite_guid: Option<AssetGuid>,
     pub sprite_path: String,
+    /// The host tried to resolve the source and could not use it, even if an old GPU slot is still cached.
+    pub missing_texture: bool,
     pub model: Mat4,
     pub color: [f32; 4],
     pub flip_x: bool,
@@ -72,7 +74,7 @@ pub(crate) fn extract_sprites(out: &mut Vec<ExtractedSprite>, sprites: &SpriteQu
         if !model.is_finite() { continue; }
         let sort_key = (sorting_layer_rank(&sprite.sorting_layer), sprite.order_in_layer,
             (model.w_axis.z * 10_000.0).round() as i32, order.map_or(entity.index_u32(), |index| index.0));
-        out.push(ExtractedSprite { entity, sort_key, sprite_guid: sprite.sprite_guid, sprite_path: sprite.sprite_path.clone(),
+        out.push(ExtractedSprite { entity, sort_key, sprite_guid: sprite.sprite_guid, sprite_path: sprite.sprite_path.clone(), missing_texture: false,
             model, color: sprite.color, flip_x: sprite.flip_x, flip_y: sprite.flip_y });
     }
     out.sort_by_key(|sprite| sprite.sort_key);
@@ -94,13 +96,16 @@ pub(crate) fn sprite_filter(mode: SpriteFilterMode) -> QuadFilter {
 pub(crate) fn build_sprite_quads(sprites: &[ExtractedSprite], textures: &HashMap<AssetGuid, SpriteTexture>, quads: &mut Vec<OrderedQuad>) {
     quads.clear();
     quads.extend(sprites.iter().map(|sprite| {
-        let texture = sprite.sprite_guid.and_then(|guid| textures.get(&guid));
+        let texture = sprite.sprite_guid.filter(|_| !sprite.missing_texture).and_then(|guid| textures.get(&guid));
         let ([w, h], [px, py], slot, filter) = texture.map_or(([1.0; 2], [0.5; 2], 0, QuadFilter::Linear), |tex| {
             let ppu = tex.settings.pixels_per_unit.max(1.0);
             (tex.size.map(|px| px as f32 / ppu), tex.settings.pivot.map(|p| p.clamp(0.0, 1.0)), tex.slot, sprite_filter(tex.settings.filter_mode))
         });
         let origin = sprite.model.transform_point3(Vec3::new(-px * w, (1.0 - py) * h, 0.0));
         let axes = [sprite.model.transform_vector3(Vec3::new(w, 0.0, 0.0)), sprite.model.transform_vector3(Vec3::new(0.0, -h, 0.0))];
+        if texture.is_none() && (sprite.sprite_guid.is_some() || !sprite.sprite_path.is_empty()) {
+            return OrderedQuad::world_missing_sprite(origin.to_array(), axes.map(|axis| axis.to_array()));
+        }
         let u = if sprite.flip_x { [1.0, 0.0] } else { [0.0, 1.0] };
         let v = if sprite.flip_y { [1.0, 0.0] } else { [0.0, 1.0] };
         OrderedQuad::world_sprite(origin.to_array(), axes.map(|axis| axis.to_array()), [u[0], v[0], u[1], v[1]], sprite.color, slot, filter)

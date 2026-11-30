@@ -13,7 +13,7 @@ use me_agent::{
     AgentHost, AgentKernel, AgentOrchestrator, AgentSandboxConfig, StepOutcome,
 };
 use me_app::App;
-use me_base::Vec3;
+use me_base::{AssetGuid, Vec3};
 use me_ecs::{Entity, LocalTransform};
 use me_render::{DebugViewMode, GizmoAxis, GizmoMode, MeshMetadata, MeshRenderer, SceneRenderer};
 use me_scene::{EntityRecord, SceneAsset};
@@ -226,6 +226,8 @@ pub struct EditorState {
     pub expanded_dirs: HashSet<PathBuf>,
     pub dir_cache: HashMap<PathBuf, Vec<DiskAssetEntry>>,
     pub asset_index: Vec<DiskAssetEntry>,
+    pub(crate) asset_index_revision: u64,
+    pub(crate) missing_sprite_references: HashSet<(Option<AssetGuid>, String)>,
     pub asset_children: HashMap<PathBuf, Vec<usize>>,
     pub project_favorite: Option<AssetFavorite>,
     pub project_type_filter: AssetTypeFilter,
@@ -402,6 +404,8 @@ impl Default for EditorState {
             expanded_dirs: HashSet::new(),
             dir_cache: HashMap::new(),
             asset_index: Vec::new(),
+            asset_index_revision: 0,
+            missing_sprite_references: HashSet::new(),
             asset_children: HashMap::new(),
             project_favorite: None,
             project_type_filter: AssetTypeFilter::All,

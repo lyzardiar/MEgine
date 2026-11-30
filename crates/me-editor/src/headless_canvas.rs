@@ -10,8 +10,8 @@ use crate::{build_editor_app, collect_active_views, overlay_cfg, viewport_dimens
 use me_app::App;
 use me_ecs::Entity;
 use me_gpu::{GpuDevice, GpuDeviceConfig, OffscreenCaptureTarget};
-use me_render::{CameraProjection, ExtractedScene, SpriteRenderer};
-use me_scene::{RectTransform, SceneName, UiText, capture_scene_snapshot};
+use me_render::{Camera3D, CameraProjection, ExtractedScene, SpriteRenderer};
+use me_scene::{RectTransform, SceneActive, SceneName, UiText, capture_scene_snapshot};
 use me_ui::{UiRect, UiTree};
 use me_ui_bridge::CanvasRuntime;
 use std::path::{Path, PathBuf};
@@ -137,6 +137,8 @@ fn verify(output: &Path) -> Result<(), Box<dyn std::error::Error>> {
     editor.capture(&output.join("04-portrait.png"))?;
     verify_importer(&mut editor, &fixture, &output)?;
     println!("Canvas 2D: File menu, Sprite order edit, RectTool undo/redo, Save/reopen, drag-off cancellation, Play/Pause and Stop passed ({changed} changed overlap pixels)");
+    verify_camera_recovery(&mut editor, &output)?;
+    verify_sprite_recovery(&mut editor, &output)?;
 
     editor.state.project_root = root.clone();
     editor.state.open_project_assets_dir(root.join("assets"));
@@ -221,6 +223,126 @@ fn verify_importer(editor: &mut Verification, fixture: &Path, output: &Path) -> 
     Ok(())
 }
 
+type VerifyResult = Result<(), Box<dyn std::error::Error>>;
+
+fn verify_camera_recovery(editor: &mut Verification, output: &Path) -> VerifyResult {
+    editor.state.game_aspect = GameAspect::Ratio16x9;
+    let original = editor.entity("Main Camera 2D");
+    let world_pixel = |[red, green, blue, _]: [u8; 4]| red < 30 && green > 145 && blue > 185;
+    let before = editor.capture(&output.join("07-active-camera.png"))?;
+    let baseline = pixel_count(&before, editor.game_center(), world_pixel);
+    assert!(baseline > 100, "expected a visibly rendered world sprite, got {baseline} pixels");
+
+    editor.app.world.get_mut::<Camera3D>(original).unwrap().active = false;
+    editor.app.tick_edit_only();
+    let missing = editor.capture(&output.join("08-no-active-camera.png"))?;
+    let tree = editor.tree();
+    let game = find_named_rect(&tree, "game_view").unwrap();
+    let warning = find_named_rect(&tree, "GameNoCameraWarning").unwrap();
+    assert!(warning.y + warning.height <= game.y + 0.5, "camera warning overlaps the Game viewport");
+    assert_eq!(pixel_count(&missing, editor.game_center(), world_pixel), 0);
+    let title = editor.canvas_rect("game_view", "Header_TitleText");
+    let title_pixels = pixel_count(&missing, title, |[r, g, b, _]| r > 170 && g > 170 && b > 170);
+    assert!(title_pixels > 10, "the Overlay Canvas title must render without a camera");
+
+    editor.click("GameCreateCam2DBtn");
+    let created = editor.state.selected.expect("created camera selected");
+    assert_ne!(original, created);
+    let camera = editor.app.world.get::<Camera3D>(created).unwrap();
+    assert!(camera.active && camera.projection == CameraProjection::Orthographic);
+    assert!(find_named_rect(&editor.tree(), "GameNoCameraWarning").is_none());
+    let recovered = editor.capture(&output.join("09-camera-recovered.png"))?;
+    let restored = pixel_count(&recovered, editor.game_center(), world_pixel);
+    assert_eq!(restored, baseline, "the default 2D camera must restore the sample framing");
+    assert!(editor.state.undo(&mut editor.app).is_some());
+    editor.app.tick_edit_only();
+    assert!(find_named_rect(&editor.tree(), "GameCreateCam2DBtn").is_some());
+
+    editor.app.world.get_mut::<Camera3D>(original).unwrap().active = true;
+    editor.app.world.entity_mut(original).insert(SceneActive(false));
+    editor.app.tick_edit_only();
+    assert!(find_named_rect(&editor.tree(), "GameCreateCam2DBtn").is_some());
+    editor.app.world.entity_mut(original).insert(SceneActive(true));
+    editor.app.tick_edit_only();
+    println!("Canvas camera: world pixels {baseline} -> 0 -> {restored}, {title_pixels} visible HUD title pixels, warning outside Game, camera creation/Undo and disabled entity passed");
+    Ok(())
+}
+
+fn verify_sprite_recovery(editor: &mut Verification, output: &Path) -> VerifyResult {
+    const ABSENT: &str = "assets/canvas-2d-mvp/Textures/absent.png";
+    let entity = editor.entity(CRATE);
+    let original = editor.app.world.get::<SpriteRenderer>(entity).unwrap().clone();
+    editor.state.focus_panel = crate::state::FocusPanel::Hierarchy;
+    editor.state.select_entity(Some(entity), &editor.app);
+    editor.state.open_dock_panel("console", "Console", &["project"]);
+    let valid = editor.capture(&output.join("10-sprite-valid.png"))?;
+    let magenta = |[r, g, b, _]: [u8; 4]| r > 125 && b > 125 && g.saturating_add(30) < r.min(b);
+    assert_eq!(pixel_count(&valid, editor.game_center(), magenta), 0);
+    check_sprite_picker(editor, "prop_crate.png", false);
+
+    {
+        let mut sprite = editor.app.world.get_mut::<SpriteRenderer>(entity).unwrap();
+        sprite.sprite_guid = Some(me_base::AssetGuid::from_hash(ABSENT.as_bytes()));
+        sprite.sprite_path = ABSENT.into();
+    }
+    editor.capture(&output.join("11-sprite-missing-first.png"))?;
+    let missing = editor.capture(&output.join("12-sprite-missing-console.png"))?;
+    let missing_pixels = pixel_count(&missing, editor.game_center(), magenta);
+    assert!(missing_pixels > 25, "missing sprite must be rendered in magenta, got {missing_pixels} pixels");
+    check_sprite_picker(editor, "Missing (absent.png)", true);
+    let warning_count = |state: &EditorState| state.console_logs.iter().filter(|entry| {
+        entry.level == "WARN" && entry.message.contains("Could not load Sprite reference") && entry.message.contains("absent.png")
+    }).count();
+    assert_eq!(warning_count(&editor.state), 1);
+    editor.click("SpriteAssetPickBtn");
+    editor.click("CanvasPick_SpriteAssetPickBtn_none");
+    let empty = editor.capture(&output.join("13-sprite-empty.png"))?;
+    let sprite = editor.app.world.get::<SpriteRenderer>(entity).unwrap();
+    assert!(sprite.sprite_guid.is_none() && sprite.sprite_path.is_empty());
+    assert_eq!(pixel_count(&empty, editor.game_center(), magenta), 0);
+    let white = |[r, g, b, _]: [u8; 4]| r > 245 && g > 245 && b > 245;
+    assert!(pixel_count(&empty, editor.game_center(), white) > pixel_count(&valid, editor.game_center(), white), "an empty source must render a solid white quad");
+    check_sprite_picker(editor, "None (Solid Quad)", false);
+    assert_eq!(warning_count(&editor.state), 1);
+
+    assert!(editor.state.undo(&mut editor.app).is_some());
+    editor.capture(&output.join("14-sprite-missing-undo.png"))?;
+    assert_eq!(warning_count(&editor.state), 1, "the missing reference must warn once across frames and reassignment");
+    let path = editor.state.project_root.join(&original.sprite_path);
+    let index = editor.state.asset_index.iter().position(|entry| entry.path == path).unwrap();
+    editor.click("SpriteAssetPickBtn");
+    editor.click(&format!("CanvasPick_SpriteAssetPickBtn_{index}"));
+    let sprite = editor.app.world.get::<SpriteRenderer>(entity).unwrap();
+    assert_eq!((&sprite.sprite_guid, &sprite.sprite_path), (&original.sprite_guid, &original.sprite_path));
+    let recovered = editor.capture(&output.join("15-sprite-rebound.png"))?;
+    check_sprite_picker(editor, "prop_crate.png", false);
+    let center = editor.game_center();
+    assert_eq!(pixel_count(&recovered, center, magenta), 0);
+    let bounds = pixel_bounds(&recovered, center);
+    assert_eq!(image::imageops::crop_imm(&valid, bounds[0], bounds[1], bounds[2] - bounds[0], bounds[3] - bounds[1]).to_image(),
+        image::imageops::crop_imm(&recovered, bounds[0], bounds[1], bounds[2] - bounds[0], bounds[3] - bounds[1]).to_image());
+    assert_eq!(warning_count(&editor.state), 1);
+    println!("Canvas Sprite: valid -> missing ({missing_pixels} magenta pixels) -> None -> missing -> rebound to matching Game pixels; one Console WARN");
+    Ok(())
+}
+
+fn check_sprite_picker(editor: &mut Verification, expected: &str, error: bool) {
+    let tree = editor.tree();
+    let picker = tree.iter().find(|(_, node)| node.name == "SpriteAssetPickBtn").unwrap().1;
+    assert_eq!(picker.style.border_color == crate::theme_ext::pk::ERR, error);
+    let label = tree.iter().find(|(_, node)| node.name == "SpriteAssetPickBtn::lbl").unwrap().1;
+    assert!(matches!(&label.kind, me_ui::WidgetKind::Label { text, .. } if text.contains(expected)), "unexpected Sprite asset label: {:?}", label.kind);
+}
+
+fn pixel_bounds(image: &image::RgbaImage, rect: UiRect) -> [u32; 4] {
+    [rect.x as u32, rect.y as u32, ((rect.x + rect.width) as u32).min(image.width()), ((rect.y + rect.height) as u32).min(image.height())]
+}
+
+fn pixel_count(image: &image::RgbaImage, rect: UiRect, predicate: impl Fn([u8; 4]) -> bool) -> usize {
+    let [x0, y0, x1, y1] = pixel_bounds(image, rect);
+    (y0..y1).flat_map(|y| (x0..x1).map(move |x| image.get_pixel(x, y).0)).filter(|&pixel| predicate(pixel)).count()
+}
+
 struct Verification {
     app: App,
     state: EditorState,
@@ -299,7 +421,12 @@ impl Verification {
     }
 
     fn button_position(&mut self, view: &str) -> [f32; 2] {
-        let entity = self.entity(BUTTON);
+        let rect = self.canvas_rect(view, BUTTON);
+        [rect.x + rect.width * 0.5, rect.y + rect.height * 0.5]
+    }
+
+    fn canvas_rect(&mut self, view: &str, name: &str) -> UiRect {
+        let entity = self.entity(name);
         let slot = find_named_rect(&self.tree(), view).unwrap_or_else(|| panic!("missing viewport {view}"));
         let size = [slot.width, slot.height];
         let target_size = viewport_dimensions(&self.app.world, size);
@@ -310,14 +437,20 @@ impl Verification {
         let mut canvas = CanvasRuntime::default();
         let frame = canvas.layout_frame(&mut self.app.world, viewport);
         let UiRect { x, y, width, height } = frame.node(entity).unwrap().target_rect;
-        [slot.x + (x + width * 0.5) * slot.width / target_size[0] as f32, slot.y + (y + height * 0.5) * slot.height / target_size[1] as f32]
+        let [sx, sy] = [slot.width / target_size[0] as f32, slot.height / target_size[1] as f32];
+        UiRect { x: slot.x + x * sx, y: slot.y + y * sy, width: width * sx, height: height * sy }
+    }
+
+    fn game_center(&mut self) -> UiRect {
+        let game = find_named_rect(&self.tree(), "game_view").unwrap();
+        UiRect { x: game.x + game.width * 0.25, y: game.y + game.height * 0.25, width: game.width * 0.5, height: game.height * 0.5 }
     }
 
     fn capture(&mut self, path: &Path) -> Result<image::RgbaImage, Box<dyn std::error::Error>> {
         let tree = self.tree();
         let paint = self.compositor.collect_ui_paint(&tree);
         let (mut scene, preview, mut game) = collect_active_views(&mut self.app, &self.state, &paint);
-        self.compositor.prepare_canvas(&mut self.app, &self.state, &paint, &mut scene, &mut game);
+        self.compositor.prepare_canvas(&mut self.app, &mut self.state, &paint, &mut scene, &mut game);
         let views: Vec<_> = [scene.as_ref(), preview.as_ref(), game.as_ref()].into_iter().enumerate()
             .filter_map(|(id, slot)| slot.map(|(scene, w, h)| (id as u32, scene, *w, *h))).collect();
         self.compositor.render_frame(&views, overlay_cfg(&self.app, &self.state), false, &paint, &self.target.view, DIMENSIONS);

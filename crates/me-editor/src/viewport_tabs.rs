@@ -9,11 +9,14 @@ use crate::state::{EditorState, HandlePivot, HandleSpace, OpenMenu};
 use crate::theme_ext::pk;
 use me_base::Vec3;
 use me_render::{DebugViewMode, ExtractedScene, GizmoMode};
+use me_scene::{CanvasRenderMode, UiCanvas};
 use me_ui::icons::lucide as ic;
 use me_ui::{Align, FlexDir, FontKind, TextAlign, UiNodeId, UiStyle, UiTree, WidgetKind};
 
 const CRUMB_H: f32 = 24.0;
 const GAME_BAR_H: f32 = 28.0;
+const GAME_CAMERA_WARNING_H: f32 = 76.0;
+pub(crate) const GAME_STAGE_COLOR: [f32; 4] = [0.05, 0.05, 0.06, 1.0];
 
 pub fn build_scene_pane(
     tree: &mut UiTree,
@@ -70,7 +73,15 @@ pub fn build_game_pane(
     let l = kit::hline(tree, "GameBar::line");
     tree.add_child(wrap, l);
 
-    let area_h = (h - GAME_BAR_H - 1.0).max(80.0);
+    let has_camera = app.world.resource::<ExtractedScene>().active_camera.is_some();
+    let has_overlay = !has_camera && app.world.query::<(me_ecs::Entity, &UiCanvas)>().iter(&app.world)
+        .any(|(entity, canvas)| canvas.render_mode == CanvasRenderMode::ScreenSpaceOverlay && EditorState::is_entity_active(app, entity));
+    if has_overlay {
+        let warning = build_no_camera_warning(tree, state, w, None);
+        tree.add_child(wrap, warning);
+    }
+    let content_h = (h - GAME_BAR_H - 1.0).max(80.0);
+    let area_h = if has_overlay { (content_h - GAME_CAMERA_WARNING_H).max(1.0) } else { content_h };
     let stage = tree.spawn(
         "GameViewportStage",
         WidgetKind::Panel,
@@ -78,7 +89,7 @@ pub fn build_game_pane(
             direction: FlexDir::Column,
             width: Some(w),
             height: Some(area_h),
-            fill_color: [0.05, 0.05, 0.06, 1.0],
+            fill_color: GAME_STAGE_COLOR,
             align_items: Some(Align::Center),
             justify: Some(Align::Center),
             clip_children: true,
@@ -102,12 +113,11 @@ pub fn build_game_pane(
         UiStyle { width: Some(gw), height: Some(gh), corner_radius: 0.0, fill_color: pk::CANVAS, clip_children: true, flex_shrink: 0.0, ..Default::default() },
     );
     tree.add_child(stage, vp);
-    let has_camera = app.world.query::<(me_ecs::Entity, &me_render::Camera3D)>().iter(&app.world)
-        .any(|(entity, camera)| camera.active && EditorState::is_entity_active(app, entity));
-    if !has_camera {
-        let warning = kit::text(tree, "game_view::no_camera", "No active camera", 13.0, pk::WARN, FontKind::SansSemibold, None);
-        tree.set_style(warning, UiStyle { absolute_pos: Some([10.0, 8.0]), overlay: true, ..tree.get(warning).unwrap().style });
-        tree.add_child(vp, warning);
+    if !has_camera && !has_overlay {
+        let width = (w - 16.0).clamp(1.0, 400.0);
+        let pos = [(w - width) * 0.5, (area_h - GAME_CAMERA_WARNING_H) * 0.5];
+        let warning = build_no_camera_warning(tree, state, width, Some(pos));
+        tree.add_child(stage, warning);
     }
     if state.game_input.captured {
         let border = tree.spawn("game_view::capture", WidgetKind::Panel, UiStyle {
@@ -121,6 +131,32 @@ pub fn build_game_pane(
     }
     tree.add_child(wrap, stage);
     wrap
+}
+
+fn build_no_camera_warning(tree: &mut UiTree, state: &EditorState, width: f32, pos: Option<[f32; 2]>) -> UiNodeId {
+    let warning = tree.spawn("GameNoCameraWarning", WidgetKind::Panel, UiStyle {
+        direction: FlexDir::Column, width: Some(width), height: Some(GAME_CAMERA_WARNING_H), gap: 3.0,
+        align_items: Some(Align::Center), justify: Some(Align::Center), absolute_pos: pos, overlay: pos.is_some(),
+        corner_radius: if pos.is_some() { 6.0 } else { 0.0 }, fill_color: [0.17, 0.13, 0.09, 1.0], clip_children: true,
+        flex_shrink: 0.0, ..Default::default()
+    });
+    let content_w = (width - 16.0).max(1.0);
+    let title_row = kit::row(tree, "GameNoCameraTitleRow", 19.0, 5.0, [0.0, 0.0]);
+    tree.set_style(title_row, UiStyle { width: Some(content_w), justify: Some(Align::Center), ..tree.get(title_row).unwrap().style });
+    let icon = kit::icon(tree, "GameNoCameraIcon", ic::VIDEO, 14.0, pk::WARN);
+    let title = kit::text(tree, "GameNoCameraTitle", "Display 1 — No cameras rendering", 12.0, pk::WARN, FontKind::SansSemibold, Some((content_w - 23.0).clamp(1.0, 210.0)));
+    tree.add_child(title_row, icon);
+    tree.add_child(title_row, title);
+    tree.add_child(warning, title_row);
+    let prompt = kit::text(tree, "GameNoCameraHelp", "Add or activate a Camera to render this view", 11.0, pk::TEXT, FontKind::Sans, Some(content_w));
+    tree.set_style(prompt, UiStyle { text_align: TextAlign::Center, ..tree.get(prompt).unwrap().style });
+    tree.add_child(warning, prompt);
+    let label = if width < 242.0 { "+ Create 2D Camera" } else { "+ Create Orthographic 2D Camera" };
+    let create = kit::text_btn(tree, state, "GameCreateCam2DBtn", None, label, false, 24.0, true, false, pk::WARN);
+    let style = tree.get(create).unwrap().style;
+    tree.set_style(create, UiStyle { width: style.width.map(|w| w.min(content_w)), ..style });
+    tree.add_child(warning, create);
+    warning
 }
 
 fn build_vp_breadcrumb(tree: &mut UiTree, state: &EditorState) -> UiNodeId {
@@ -213,7 +249,7 @@ fn build_game_stats_overlay(
     tree.add_child(panel, sep);
     let fps = if state.fps_ewma > 0.5 { format!("{:.1} FPS ({:.2} ms)", state.fps_ewma, state.render_cpu_ms) } else { "Ready".into() };
     let scene = app.world.resource::<ExtractedScene>();
-    let (draws, lights, sprites) = (scene.draws.len(), scene.point_lights.len(), scene.sprites.len());
+    let (draws, lights, sprites) = if scene.active_camera.is_some() { (scene.draws.len(), scene.point_lights.len(), scene.sprites.len()) } else { (0, 0, 0) };
     let size = [gw as f32, gh as f32];
     let mut canvas = me_ui_bridge::CanvasRuntime::default();
     let viewport = crate::game_input::canvas_viewport(size, crate::viewport_dimensions(&app.world, size));

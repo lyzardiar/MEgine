@@ -337,6 +337,8 @@ impl Default for SceneEnvironment {
 #[derive(Resource, Clone, Default)]
 pub struct ExtractedScene {
     pub camera: ExtractedCamera,
+    /// The active ECS camera, when one supplied the extracted camera matrices.
+    pub active_camera: Option<Entity>,
     pub aspect: f32,
     pub debug_mode: DebugViewMode,
     pub env: SceneEnvironment,
@@ -396,6 +398,7 @@ impl ExtractedScene {
                 projection: CameraProjection::Perspective,
                 clear_flags: CameraClearFlags::Skybox,
             },
+            active_camera: None,
             aspect: aspect.max(0.25),
             debug_mode,
             env: SceneEnvironment {
@@ -477,8 +480,9 @@ pub fn extract_scene_system(
         out.pipeline = *p;
     }
     let aspect = if out.aspect > 0.0 { out.aspect.max(0.05) } else { 16.0 / 9.0 };
-    out.camera = q_cams.iter().find(|(entity, cam, _)| cam.active && hierarchy.is_active(*entity))
-        .map_or_else(ExtractedCamera::default, |(_, cam, wt)| ExtractedCamera::from_component(cam, wt, aspect));
+    let active_camera = q_cams.iter().find(|(entity, cam, _)| cam.active && hierarchy.is_active(*entity));
+    out.active_camera = active_camera.map(|(entity, ..)| entity);
+    out.camera = active_camera.map_or_else(ExtractedCamera::default, |(_, cam, wt)| ExtractedCamera::from_component(cam, wt, aspect));
 
     out.dir_light = q_dir.iter().next().map(|(dl, wt)| {
         let m = wt.to_mat4();

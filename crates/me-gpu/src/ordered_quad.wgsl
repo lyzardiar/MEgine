@@ -73,6 +73,16 @@ fn fs_main(in: VsOut) -> @location(0) vec4<f32> {
     } else if (in.kind == 2u) {
         let glyph = textureSampleLevel(glyph_atlas, linear_clamp, in.uv, 0.0);
         color *= vec4<f32>(srgb_to_linear(glyph.rgb), glyph.a);
+    } else if (in.kind == 3u) {
+        let edge = min(in.corner, 1.0 - in.corner);
+        let along_edge = select(in.corner.x, in.corner.y, edge.x < edge.y);
+        if (min(edge.x, edge.y) < 0.035 && fract(along_edge * 12.0) < 0.65) {
+            color = vec4<f32>(1.0, 0.0, 1.0, 1.0);
+        } else {
+            let cell = vec2<u32>(in.corner * 8.0);
+            let magenta = select(0.045, 1.0, ((cell.x + cell.y) & 1u) == 0u);
+            color = vec4<f32>(magenta, 0.0, magenta, 0.85);
+        }
     } else if (in.rect_size_radius.z > 0.0) {
         let half_size = in.rect_size_radius.xy * 0.5;
         let radius = min(in.rect_size_radius.z, min(half_size.x, half_size.y));

@@ -52,7 +52,7 @@ pub(crate) fn build(tree: &mut UiTree, app: &App, state: &EditorState, parent: U
         && let Some(body) = section(tree, state, parent, FOLDS[1], "Sprite Renderer", ic::IMAGE, pk::IC_IMAGE)
     {
         checkbox_row(tree, body, "SpriteEnableToggle", "Enabled", sprite.enabled);
-        let row = picker(tree, state, body, "SpriteAssetPickBtn", "Sprite", &asset_name(state, sprite.sprite_guid, &sprite.sprite_path));
+        let row = sprite_picker(tree, state, body, "SpriteAssetPickBtn", "Sprite", (sprite.sprite_guid, &sprite.sprite_path));
         action(tree, state, row, "SpritePingAssetBtn", "Ping");
         swatch(tree, state, body, "OpenColor_Sprite", "Color", sprite.color);
         checkbox_row(tree, body, "SpriteFlipXToggle", "Flip X", sprite.flip_x);
@@ -84,7 +84,7 @@ pub(crate) fn build(tree: &mut UiTree, app: &App, state: &EditorState, parent: U
     if let Some(image) = world.get::<UiImage>(entity)
         && let Some(body) = section(tree, state, parent, FOLDS[4], "UI Image", ic::IMAGE, pk::IC_UI_WIDGET)
     {
-        picker(tree, state, body, "UiImgSpritePickBtn", "Source Image", &asset_name(state, image.sprite_guid, &image.sprite_path));
+        sprite_picker(tree, state, body, "UiImgSpritePickBtn", "Source Image", (image.sprite_guid, &image.sprite_path));
         swatch(tree, state, body, "OpenColor_UiImage", "Color", image.color);
         number(tree, state, body, "UiImageRadius", "Corner Radius", image.corner_radius);
         if image.sprite_guid.is_some() || !image.sprite_path.is_empty() { checkbox_row(tree, body, "UiImgPreserveAspectToggle", "Preserve Aspect", image.preserve_aspect); }
@@ -205,8 +205,19 @@ fn field_in_row(tree: &mut UiTree, state: &EditorState, row: UiNodeId, field: &s
     tree.add_child(row, button);
 }
 
-fn asset_name(state: &EditorState, guid: Option<me_base::AssetGuid>, path: &str) -> String {
-    if guid.is_none() && path.is_empty() { return "None (Solid Quad)".into(); }
-    let name = std::path::Path::new(path).file_name().unwrap_or_default().to_string_lossy();
-    if state.project_root.join(path).is_file() && !path.is_empty() { name.into_owned() } else { format!("Missing ({name})") }
+fn sprite_picker(tree: &mut UiTree, state: &EditorState, parent: UiNodeId, id: &str, title: &str, (guid, path): (Option<me_base::AssetGuid>, &str)) -> UiNodeId {
+    if guid.is_none() && path.is_empty() { return picker(tree, state, parent, id, title, "None (Solid Quad)"); }
+    if let Some(source) = crate::canvas_preview::sprite_preview_source(state, guid, path) {
+        let name = source.file_name().unwrap_or_default().to_string_lossy();
+        return picker(tree, state, parent, id, title, &name);
+    }
+    let row = prop_row(tree, parent, &format!("{id}Row"), title);
+    let reference = crate::canvas_preview::sprite_reference_label(guid, path);
+    let name = std::path::Path::new(&reference).file_name().unwrap_or_default().to_string_lossy();
+    let open = state.open_menu == OpenMenu::CanvasPicker && state.canvas_picker.as_deref() == Some(id);
+    let field = picker_field(tree, state, id, Some((ic::CIRCLE_X, pk::ERR)), &format!("Missing ({name})"), open);
+    let style = tree.get(field).unwrap().style;
+    tree.set_style(field, UiStyle { border_color: pk::ERR, ..style });
+    tree.add_child(row, field);
+    row
 }
