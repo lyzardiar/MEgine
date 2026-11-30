@@ -2566,4 +2566,5 @@ GPU可见集选取Amazonia两个原始sheep节点，2实例／1pose／2绘制对
 
 - 变更位于 `assets/lighting-2d-mvp/` 和 `scripts/verify-lighting-2d.py`。三组配对资产为 32×16 RGBA 原图、两张切片的 LightingMvp 图集和场景版本 6 的 Main。归入父任务计数。
 - 联合候选按[夹具运行说明](../assets/lighting-2d-mvp/README.md)构建 Editor、Player 和 CLI 的同一 Release，再运行专项脚本。验收覆盖 Editor 正式导出六变体、320×180 十点取样、源图与图集实际绑定、1280×720 的 4 倍块、1024×768 的 3 倍世界与黑边 HUD，以及批次 6 的旧 Canvas、图集／像素相机和 3D 同机 RGBA 对照。
-- 专项结果、命令、候选与 EXE 摘要、退出码和像素差异见 `tmp/docs-artifacts/testing-batches/lighting-2d/<run>/verification.json`。主线合入后以联合候选复验；场景版本合并、Frame Debugger、Tilemap 阴影接缝和原生窗口走查由父任务跟踪。
+- 独立联合候选 `21bb833` 在 RX 6800 XT／Vulkan 上通过 33 项断言，22 次原生命令均退出 0。Player 源图和图集全帧 RGBA 一致，两档倍率各 256 个阴影块逐字节恒等。批次 6 `c85a764` 参考 Player 的五组旧场景与候选逐像素一致。
+- 命令、候选与 EXE 摘要、退出码和像素差异见 `tmp/docs-artifacts/testing-batches/lighting-2d/subtask_1734d25e/run/verification.json`。主线合入后以联合候选复验。场景版本合并、Frame Debugger、Tilemap 阴影接缝和原生窗口走查由父任务跟踪。
