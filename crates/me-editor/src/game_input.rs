@@ -115,9 +115,8 @@ impl EditorState {
 
     pub(crate) fn sync_game_slot(&mut self, app: &mut App, slot: UiRect) {
         let view = sync_game_view(app, self, slot).1;
-        if self.remember_game_view(view.viewport) {
-            app.world.resource_scope(|world, mut canvas: me_ecs::Mut<CanvasRuntime>| { canvas.layout_frame(world, view); });
-        } else {
+        app.world.resource_scope(|world, mut canvas: me_ecs::Mut<CanvasRuntime>| { canvas.layout_frame(world, view); });
+        if !self.remember_game_view(view.viewport) {
             if self.game_input.captured {
                 self.release_game_input();
                 self.flush_game_pointer(app);
