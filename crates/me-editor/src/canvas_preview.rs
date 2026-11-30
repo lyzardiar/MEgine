@@ -53,6 +53,10 @@ impl CanvasPreview {
         self.views.get(&view_id).map_or(&[], Vec::as_slice)
     }
 
+    pub(crate) fn resolved_sprite(&self, reference: &SpriteReference) -> Option<LoadedSprite> {
+        self.textures.get(&(reference.guid, reference.slice_id))?.get(&reference.path)?.sprite
+    }
+
     pub(crate) fn primitives(&self, view_id: u32) -> &[OrderedPrimitive] {
         self.canvas_primitives.get(&view_id).map_or(&[], Vec::as_slice)
     }
@@ -64,7 +68,7 @@ impl CanvasPreview {
         self.prepare_asset_previews(state, paint, resources.renderer);
         let mut references = Vec::new();
         for scene in scenes.iter().flatten().filter_map(|s| s.as_ref()) {
-            references.extend(scene.0.sprites.iter().map(|s| SpriteReference { guid: s.sprite_guid, path: s.sprite_path.clone(), slice_id: s.sprite_slice_id }));
+            references.extend(scene.0.sprites.iter().filter(|sprite| !sprite.missing_texture).map(|s| SpriteReference { guid: s.sprite_guid, path: s.sprite_path.clone(), slice_id: s.sprite_slice_id }));
         }
         if !scenes.iter().flatten().any(|scene| scene.is_some()) { return; }
         references.extend(app.world.query::<&UiImage>().iter(&app.world).map(|image| SpriteReference { guid: image.sprite_guid, path: image.sprite_path.clone(), slice_id: image.sprite_slice_id }));
@@ -78,6 +82,7 @@ impl CanvasPreview {
         for (index, slot) in scenes.into_iter().enumerate() {
             let Some((scene, width, height)) = slot.and_then(Option::as_mut) else { continue };
             for sprite in &mut scene.sprites {
+                if sprite.missing_texture { continue; }
                 if let Some(entry) = self.textures.get(&(sprite.sprite_guid, sprite.sprite_slice_id)).and_then(|paths| paths.get(&sprite.sprite_path)) {
                     sprite.missing_texture = entry.sprite.is_none();
                     if let Some(resolved) = entry.sprite {
@@ -171,7 +176,18 @@ impl CanvasPreview {
             let id = slot.view_id;
             let size = [slot.rect.width.round(), slot.rect.height.round()];
             let is_editor = id == crate::sprite_importer::EDITOR_VIEW_ID;
-            if id == crate::sprite_atlas_ui::ATLAS_VIEW_ID {
+            if let Some((path, slice_id)) = crate::timeline_2d_panel::thumbnail(state, id) {
+                if self.views.get(&id).is_some_and(|quads| !quads.is_empty()) { continue; }
+                let reference = SpriteReference { guid: None, path: state.rel_path(path), slice_id };
+                let assets = self.assets.get_or_insert_with(|| SpriteAssets::open(&state.project_root));
+                let Ok(sprite) = assets.as_mut().map_err(|_| ()).and_then(|assets| assets.resolve(renderer, &reference).map_err(|_| ())) else { continue };
+                let (uv, source_size) = (sprite.texture.uv_rect(), sprite.texture.size());
+                let scale = (size[0] / source_size[0] as f32).min(size[1] / source_size[1] as f32);
+                let [w, h] = source_size.map(|axis| axis as f32 * scale);
+                let quads = self.views.entry(id).or_default();
+                checkerboard(quads, size);
+                quads.push(OrderedQuad::sprite([(size[0] - w) * 0.5, (size[1] - h) * 0.5, w, h], uv, [1.0; 4], sprite.texture.texture, QuadFilter::Nearest, None));
+            } else if id == crate::sprite_atlas_ui::ATLAS_VIEW_ID {
                 let Some((path, page_index)) = crate::sprite_atlas_ui::preview_atlas_page(state) else { continue };
                 let Some(meta) = asset_meta(&path) else { continue };
                 let assets = self.assets.get_or_insert_with(|| SpriteAssets::open(&state.project_root));

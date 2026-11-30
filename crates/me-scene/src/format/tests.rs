@@ -4,7 +4,7 @@ use me_base::{AssetGuid, SpriteDrawMode};
 use me_render::{CameraClearFlags, CameraProjection, PixelPerfectCamera2D};
 
 #[test]
-fn v6_roundtrip_and_play_restore_preserve_canvas_components_and_order() {
+fn scene_roundtrip_and_play_restore_preserve_authored_components_and_order() {
     let mut world = World::new();
     let guid = AssetGuid::from_hash(b"sprite");
     let mut canvas = UiCanvas {
@@ -39,7 +39,7 @@ fn v6_roundtrip_and_play_restore_preserve_canvas_components_and_order() {
     assert_eq!(ron_scene, expected);
     let path = path.with_extension("bin");
     save_scene_bin(&path, &unnormalized).unwrap();
-    assert!(std::fs::read(&path).unwrap().starts_with(b"MSCENE06"));
+    assert!(std::fs::read(&path).unwrap().starts_with(SCENE_BIN_MAGIC));
     let binary_scene = load_scene_bin(&path).unwrap();
     std::fs::remove_file(&path).unwrap();
     assert_eq!(binary_scene, expected);
@@ -115,6 +115,8 @@ fn frozen_v5_archive_keeps_projected_canvas_fields() {
     assert_eq!(binary.physics_2d, PhysicsSettings2D::default());
     assert!(binary.entities.iter().all(|record| record.rigid_body_2d.is_none() && record.collider_2d.is_none() && record.tilemap_collider_2d.is_none()));
 
+    assert!(binary.entities.iter().all(|record| record.animation_player_2d.is_none()));
+
     let canvas = binary.entities.iter().find(|record| record.name == "CameraCanvas").unwrap().ui_canvas.unwrap();
     assert_eq!(canvas.render_mode, CanvasRenderMode::ScreenSpaceCamera);
     assert_eq!(canvas.camera_binding, CanvasCameraBinding::Entity(1));
@@ -128,7 +130,7 @@ fn frozen_v5_archive_keeps_projected_canvas_fields() {
 #[test]
 fn scene_binary_rejects_unknown_headers_and_truncated_known_archives() {
     let path = std::env::temp_dir().join(format!("mengine-canvas-invalid-{}.mscene.bin", std::process::id()));
-    for header in [b"MSCENE03", b"MSCENE04", b"MSCENE05", b"MSCENE06", b"MSCENE99"] {
+    for header in [b"MSCENE03", b"MSCENE04", b"MSCENE05", b"MSCENE06", SCENE_BIN_MAGIC, b"MSCENE99"] {
         std::fs::write(&path, header).unwrap();
         assert!(matches!(load_scene_bin(&path), Err(SceneFormatError::Binary(_))));
     }

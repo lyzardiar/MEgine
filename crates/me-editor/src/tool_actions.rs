@@ -27,15 +27,13 @@ pub fn apply_tool_slider(id: &str, t: f32, state: &mut EditorState, app: &mut Ap
         return true;
     }
     if let Some(pi) = id.strip_prefix("Slider_AnimParam_").and_then(|s| s.parse::<usize>().ok()) {
-        if let Some(e) = state.inspected_entity()
-            && let Some(mut ctrl) = app.world.get_mut::<AnimatorController>(e)
-        {
-            if let Some(p) = ctrl.parameters.get_mut(pi) {
-                p.value = AnimatorParamValue::Float(t * 2.0);
+        crate::inspector_anim2d::edit_controller(state, app, |state, ctrl| {
+            if let Some(p) = ctrl.parameters.get_mut(pi) { p.value = AnimatorParamValue::Float(t * 2.0); }
+            if state.animator2d.active.is_none() {
+                let _ = ctrl.evaluate_transitions();
+                state.scene_dirty = true;
             }
-            let _ = ctrl.evaluate_transitions();
-            state.scene_dirty = true;
-        }
+        });
         return true;
     }
 
@@ -137,13 +135,9 @@ pub fn apply_tool_slider(id: &str, t: f32, state: &mut EditorState, app: &mut Ap
             true
         }
         "Slider_AnimStateSpeed" => {
-            if let AnimatorSelection::State(si) = state.tools.anim_selected
-                && let Some(e) = state.inspected_entity()
-                && let Some(mut ctrl) = app.world.get_mut::<AnimatorController>(e)
-                && let Some(st) = ctrl.states.get_mut(si)
-            {
-                st.speed = 0.1 + t * 2.9;
-            }
+            crate::inspector_anim2d::edit_controller(state, app, |state, ctrl| {
+                if let AnimatorSelection::State(si) = state.tools.anim_selected && let Some(st) = ctrl.states.get_mut(si) { st.speed = 0.1 + t * 2.9; }
+            });
             true
         }
         "Slider_AnimTransDur" => {
@@ -392,24 +386,19 @@ pub fn handle_tool_command(name: &str, state: &mut EditorState, app: &mut App) -
 fn handle_animator_dynamic_command(name: &str, state: &mut EditorState, app: &mut App) -> bool {
     if let Some(si) = name.strip_prefix("AnimState_").and_then(|s| s.parse::<usize>().ok()) {
         state.focus_panel = FocusPanel::Animator;
-        if let Some(src) = state.tools.anim_pending_src.take()
-            && let Some(e) = state.inspected_entity()
-            && let Some(mut ctrl) = app.world.get_mut::<AnimatorController>(e)
-            && let Some(dst) = ctrl.states.get(si).map(|s| s.name.clone())
-            && dst != src
-        {
-            ctrl.transitions.push(AnimatorTransition {
-                from_state: src.clone(),
-                to_state: dst.clone(),
-                duration: 0.20,
-                has_exit_time: true,
-                exit_time: 0.85,
-                condition: None,
-            });
-            let new_ti = ctrl.transitions.len() - 1;
-            state.tools.anim_selected = AnimatorSelection::Transition(new_ti);
-            state.log("INFO", format!("Created Animator transition '{src} → {dst}'"));
-            return true;
+        if let Some(src) = state.tools.anim_pending_src.take() {
+            let transition = crate::inspector_anim2d::edit_controller(state, app, |_, ctrl| {
+                let dst = ctrl.states.get(si)?.name.clone();
+                if dst == src { return None; }
+                let index = ctrl.transitions.len();
+                ctrl.transitions.push(AnimatorTransition { from_state: src.clone(), to_state: dst.clone(), duration: 0.20, has_exit_time: true, exit_time: 0.85, condition: None });
+                Some((index, dst))
+            }).flatten();
+            if let Some((index, dst)) = transition {
+                state.tools.anim_selected = AnimatorSelection::Transition(index);
+                state.log("INFO", format!("Created Animator transition '{src} → {dst}'"));
+                return true;
+            }
         }
         state.tools.anim_selected = AnimatorSelection::State(si);
         return true;
@@ -419,39 +408,20 @@ fn handle_animator_dynamic_command(name: &str, state: &mut EditorState, app: &mu
         state.tools.anim_selected = AnimatorSelection::Transition(ti);
         return true;
     }
-    if let Some(pi) = name.strip_prefix("AnimParamToggle_").and_then(|s| s.parse::<usize>().ok()) {
-        if let Some(e) = state.inspected_entity()
-            && let Some(mut ctrl) = app.world.get_mut::<AnimatorController>(e)
-        {
-            if let Some(p) = ctrl.parameters.get_mut(pi)
-                && let AnimatorParamValue::Bool(b) = &mut p.value
-            {
-                *b = !*b;
+    let route = |prefix: &str| name.strip_prefix(prefix).and_then(|s| s.parse::<usize>().ok());
+    if let Some(index) = ["AnimParamToggle_", "AnimParamTrig_", "AnimParamInc_", "AnimParamDec_"].into_iter().find_map(route) {
+        crate::inspector_anim2d::edit_controller(state, app, |state, ctrl| {
+            if let Some(param) = ctrl.parameters.get_mut(index) {
+                match (&mut param.value, name) {
+                    (AnimatorParamValue::Bool(value), name) if name.starts_with("AnimParamToggle_") => *value = !*value,
+                    (value, name) if name.starts_with("AnimParamTrig_") => *value = AnimatorParamValue::Trigger(true),
+                    (AnimatorParamValue::Int(value), name) if name.starts_with("AnimParamInc_") => *value = value.saturating_add(1),
+                    (AnimatorParamValue::Int(value), name) if name.starts_with("AnimParamDec_") => *value = value.saturating_sub(1),
+                    _ => {}
+                }
             }
-            let _ = ctrl.evaluate_transitions();
-        }
-        return true;
-    }
-    if let Some(pi) = name.strip_prefix("AnimParamTrig_").and_then(|s| s.parse::<usize>().ok()) {
-        if let Some(e) = state.inspected_entity()
-            && let Some(mut ctrl) = app.world.get_mut::<AnimatorController>(e)
-        {
-            if let Some(p) = ctrl.parameters.get_mut(pi) {
-                p.value = AnimatorParamValue::Trigger(true);
-            }
-            let _ = ctrl.evaluate_transitions();
-        }
-        return true;
-    }
-    if let Some(pi) = name.strip_prefix("AnimParamInc_").or_else(|| name.strip_prefix("AnimParamDec_")).and_then(|s| s.parse::<usize>().ok()) {
-        let delta = if name.starts_with("AnimParamInc_") { 1 } else { -1 };
-        if let Some(e) = state.inspected_entity()
-            && let Some(mut ctrl) = app.world.get_mut::<AnimatorController>(e)
-            && let Some(p) = ctrl.parameters.get_mut(pi)
-            && let AnimatorParamValue::Int(iv) = &mut p.value
-        {
-            *iv += delta;
-        }
+            if state.animator2d.active.is_none() && (name.starts_with("AnimParamToggle_") || name.starts_with("AnimParamTrig_")) { let _ = ctrl.evaluate_transitions(); }
+        });
         return true;
     }
 
@@ -460,87 +430,57 @@ fn handle_animator_dynamic_command(name: &str, state: &mut EditorState, app: &mu
         "AnimTab_Layers" => state.tools.anim_sidebar = AnimatorSidebarTab::Layers,
         "AnimLiveLinkBtn" => state.tools.anim_live_link = !state.tools.anim_live_link,
         "AnimResetViewBtn" => state.tools.anim_pan = [16.0, 14.0],
-        "AnimAddStateBtn" => {
-            if let Some(e) = state.inspected_entity()
-                && let Some(mut ctrl) = app.world.get_mut::<AnimatorController>(e)
-            {
-                let idx = ctrl.states.len() + 1;
-                ctrl.states.push(AnimatorStateNode {
-                    name: format!("State_{idx}"),
-                    motion: format!("Clips/Motion_{idx}.anim"),
-                    speed: 1.0,
-                    duration: 1.0,
-                    looping: true,
-                    position: [260.0 + (idx as f32 * 28.0) % 240.0, 220.0],
-                    bob_amp: 0.08,
-                    spin_deg: 20.0,
-                });
-                state.tools.anim_selected = AnimatorSelection::State(ctrl.states.len() - 1);
-            }
-        }
-        "AnimAddParam_Float" | "AnimAddParam_Bool" | "AnimAddParam_Trig" => {
-            if let Some(e) = state.inspected_entity()
-                && let Some(mut ctrl) = app.world.get_mut::<AnimatorController>(e)
-            {
-                let n = ctrl.parameters.len() + 1;
-                let (nm, val) = match name {
-                    "AnimAddParam_Bool" => (format!("Flag_{n}"), AnimatorParamValue::Bool(false)),
-                    "AnimAddParam_Trig" => (format!("Trigger_{n}"), AnimatorParamValue::Trigger(false)),
-                    _ => (format!("Param_{n}"), AnimatorParamValue::Float(0.0)),
-                };
-                ctrl.parameters.push(AnimatorParam { name: nm, value: val });
-            }
-        }
-        "AnimStateLoopToggle" => {
-            if let AnimatorSelection::State(si) = state.tools.anim_selected
-                && let Some(e) = state.inspected_entity()
-                && let Some(mut ctrl) = app.world.get_mut::<AnimatorController>(e)
-                && let Some(st) = ctrl.states.get_mut(si)
-            {
-                st.looping = !st.looping;
-            }
-        }
-        "AnimTransExitToggle" => {
-            if let AnimatorSelection::Transition(ti) = state.tools.anim_selected
-                && let Some(e) = state.inspected_entity()
-                && let Some(mut ctrl) = app.world.get_mut::<AnimatorController>(e)
-                && let Some(tr) = ctrl.transitions.get_mut(ti)
-            {
-                tr.has_exit_time = !tr.has_exit_time;
-            }
-        }
+        "AnimSaveAssetBtn" => if !crate::inspector_anim2d::save_controller(state) { save_animator_asset(state, app); },
         "AnimBeginTransBtn" => {
-            if let AnimatorSelection::State(si) = state.tools.anim_selected
-                && let Some(e) = state.inspected_entity()
-                && let Some(ctrl) = app.world.get::<AnimatorController>(e)
-                && let Some(st) = ctrl.states.get(si)
-            {
-                state.tools.anim_pending_src = Some(st.name.clone());
+            if let AnimatorSelection::State(si) = state.tools.anim_selected {
+                state.tools.anim_pending_src = crate::inspector_anim2d::controller(state, app).and_then(|ctrl| ctrl.states.get(si)).map(|st| st.name.clone());
             }
         }
-        "AnimSetDefaultBtn" => {
-            if let AnimatorSelection::State(si) = state.tools.anim_selected
-                && let Some(e) = state.inspected_entity()
-                && let Some(mut ctrl) = app.world.get_mut::<AnimatorController>(e)
-                && let Some(nm) = ctrl.states.get(si).map(|s| s.name.clone())
-            {
-                ctrl.default_state = nm.clone();
-                ctrl.current_state = nm;
-            }
+        "AnimAddStateBtn" | "AnimAddParam_Float" | "AnimAddParam_Bool" | "AnimAddParam_Trig" |
+        "AnimStateLoopToggle" | "AnimTransExitToggle" | "AnimSetDefaultBtn" | "AnimDelStateBtn" => {
+            crate::inspector_anim2d::edit_controller(state, app, |state, ctrl| {
+                match name {
+                    "AnimAddStateBtn" => {
+                        let idx = ctrl.states.len() + 1;
+                        ctrl.states.push(AnimatorStateNode { name: format!("State_{idx}"), motion: format!("Clips/Motion_{idx}.anim"), motion_2d: None,
+                            speed: 1.0, duration: 1.0, looping: true, position: [260.0 + (idx as f32 * 28.0) % 240.0, 220.0], bob_amp: 0.08, spin_deg: 20.0 });
+                        state.tools.anim_selected = AnimatorSelection::State(ctrl.states.len() - 1);
+                    }
+                    "AnimAddParam_Float" | "AnimAddParam_Bool" | "AnimAddParam_Trig" => {
+                        let n = ctrl.parameters.len() + 1;
+                        let (name, value) = match name {
+                            "AnimAddParam_Bool" => (format!("Flag_{n}"), AnimatorParamValue::Bool(false)),
+                            "AnimAddParam_Trig" => (format!("Trigger_{n}"), AnimatorParamValue::Trigger(false)),
+                            _ => (format!("Param_{n}"), AnimatorParamValue::Float(0.0)),
+                        };
+                        ctrl.parameters.push(AnimatorParam { name, value });
+                    }
+                    _ => match state.tools.anim_selected {
+                        AnimatorSelection::State(si) if si < ctrl.states.len() => match name {
+                            "AnimStateLoopToggle" => ctrl.states[si].looping = !ctrl.states[si].looping,
+                            "AnimSetDefaultBtn" => {
+                                ctrl.default_state.clone_from(&ctrl.states[si].name);
+                                ctrl.current_state.clone_from(&ctrl.default_state);
+                            }
+                            "AnimDelStateBtn" if ctrl.states.len() > 1 => {
+                                let removed = ctrl.states.remove(si).name;
+                                ctrl.transitions.retain(|t| t.from_state != removed && t.to_state != removed);
+                                if removed == ctrl.default_state {
+                                    ctrl.default_state.clone_from(&ctrl.states[0].name);
+                                    ctrl.current_state.clone_from(&ctrl.default_state);
+                                }
+                                state.tools.anim_selected = AnimatorSelection::State(0);
+                            }
+                            _ => {}
+                        },
+                        AnimatorSelection::Transition(ti) if name == "AnimTransExitToggle" => {
+                            if let Some(tr) = ctrl.transitions.get_mut(ti) { tr.has_exit_time = !tr.has_exit_time; }
+                        }
+                        _ => {}
+                    }
+                }
+            });
         }
-        "AnimDelStateBtn" => {
-            if let AnimatorSelection::State(si) = state.tools.anim_selected
-                && let Some(e) = state.inspected_entity()
-                && let Some(mut ctrl) = app.world.get_mut::<AnimatorController>(e)
-                && ctrl.states.len() > 1
-                && si < ctrl.states.len()
-            {
-                let removed = ctrl.states.remove(si).name;
-                ctrl.transitions.retain(|t| t.from_state != removed && t.to_state != removed);
-                state.tools.anim_selected = AnimatorSelection::State(0);
-            }
-        }
-        "AnimSaveAssetBtn" => save_animator_asset(state, app),
         _ => return false,
     }
     true

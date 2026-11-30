@@ -52,6 +52,7 @@ pub struct EditorCompositor {
     canvas: CanvasPreview,
     frame_debug_capture: Option<Capture>,
     frame_debug_blitters: Option<DebugBlitters>,
+    animation_preview: Option<me_app::App>,
 }
 
 impl EditorCompositor {
@@ -90,11 +91,25 @@ impl EditorCompositor {
             canvas: CanvasPreview::default(),
             frame_debug_capture: None,
             frame_debug_blitters: None,
+            animation_preview: None,
         }
     }
 
     pub fn collect_ui_paint(&mut self, tree: &UiTree) -> PaintOutput {
         UiPainter::collect_with_text(tree, &self.gpu, &mut self.glyph_atlas, &mut self.text_engine)
+    }
+
+    pub(crate) fn prepare_views(&mut self, app: &mut me_app::App, state: &mut crate::state::EditorState, paint: &PaintOutput) -> (crate::ViewportSceneSlot, crate::ViewportSceneSlot, crate::ViewportSceneSlot) {
+        let preview = crate::timeline_2d_actions::render_app(state, app, &mut self.animation_preview);
+        let presented = if preview { self.animation_preview.as_mut().unwrap() } else { app };
+        let (mut scene, mesh, mut game) = crate::collect_active_views(presented, state, paint);
+        let resources = CanvasResources { gpu: &self.gpu, renderer: &mut self.scene_renderer, atlas: &mut self.glyph_atlas, text: &mut self.text_engine };
+        self.canvas.prepare(presented, state, paint, [Some(&mut scene), Some(&mut game)], resources);
+        (scene, mesh, game)
+    }
+
+    pub(crate) fn resolved_sprite(&self, reference: &me_render::sprite_assets::SpriteReference) -> Option<me_render::sprite_assets::LoadedSprite> {
+        self.canvas.resolved_sprite(reference)
     }
 
     pub(crate) fn prepare_canvas(&mut self, app: &mut me_app::App, state: &mut crate::state::EditorState, paint: &PaintOutput, scene: &mut crate::ViewportSceneSlot, game: &mut crate::ViewportSceneSlot) {
@@ -103,12 +118,10 @@ impl EditorCompositor {
     }
 
     pub(crate) fn capture_game(&mut self, app: &mut me_app::App, state: &mut crate::state::EditorState, slot: me_ui::UiRect) -> Result<image::RgbaImage, Box<dyn std::error::Error>> {
-        let (mut game, view) = crate::game_input::sync_game_view(app, state, slot);
-        let [w, h] = view.viewport.target_size;
         let mut paint = PaintOutput::default();
         paint.viewports.push(me_ui::paint::ViewportSlotRect { view_id: 2, rect: slot });
-        self.prepare_canvas(app, state, &paint, &mut None, &mut game);
-        let (scene, _, _) = game.ok_or("Game viewport unavailable")?;
+        let (_, _, game) = self.prepare_views(app, state, &paint);
+        let (scene, w, h) = game.ok_or("Game viewport unavailable")?;
         let target = me_gpu::OffscreenCaptureTarget::new(&self.gpu, w, h);
         self.ensure_viewport_size(2, w, h);
         let depth = &self.viewports.iter().find(|vp| vp.view_id == 2).unwrap().depth_view;
@@ -221,10 +234,12 @@ impl EditorCompositor {
                 }
             }
         }
-        for slot in paint.viewports.iter().filter(|slot| matches!(slot.view_id, crate::sprite_importer::VIEW_ID | crate::sprite_importer::EDITOR_VIEW_ID | crate::sprite_atlas_ui::ATLAS_VIEW_ID)) {
+        let mut rendered = std::collections::HashSet::new();
+        for slot in paint.viewports.iter().filter(|slot| matches!(slot.view_id, crate::sprite_importer::VIEW_ID | crate::sprite_importer::EDITOR_VIEW_ID | crate::sprite_atlas_ui::ATLAS_VIEW_ID) || slot.view_id >= crate::timeline_2d_panel::FIRST_THUMBNAIL) {
             let id = slot.view_id;
             let size = [slot.rect.width.round().max(1.0) as u32, slot.rect.height.round().max(1.0) as u32];
-            self.ensure_viewport(id, size[0], size[1]);
+            if !rendered.insert(id) { continue; }
+            self.ensure_viewport_size(id, size[0], size[1]);
             let rt = self.viewports.iter().find(|target| target.view_id == id).unwrap();
             let mut scene = ExtractedScene::default();
             scene.camera.projection = me_render::CameraProjection::Orthographic;
@@ -256,7 +271,7 @@ impl EditorCompositor {
             &self.glyph_atlas,
             &paint.text_quads,
         );
-        for slot in &paint.viewports {
+        for slot in paint.viewports.iter().filter(|slot| slot.view_id < crate::timeline_2d_panel::PICKER_THUMBNAIL) {
             if let Some(debug) = &debug && (slot.view_id == PREVIEW_VIEW_ID || debug.target == slot.view_id)
                 && let Some(blitters) = &self.frame_debug_blitters {
                 if !paint.floating_viewports.contains(&slot.view_id) { debug.blit(blitters, &self.gpu, &mut enc, slot, swapchain_view, swapchain_size); }
@@ -299,6 +314,12 @@ impl EditorCompositor {
             for slot in paint.viewports.iter().filter(|slot| (slot.view_id == PREVIEW_VIEW_ID || slot.view_id == debug.target) && paint.floating_viewports.contains(&slot.view_id)) {
                 debug.blit(blitters, &self.gpu, &mut enc, slot, swapchain_view, swapchain_size);
             }
+        }
+        for slot in paint.viewports.iter().filter(|slot| slot.view_id >= crate::timeline_2d_panel::PICKER_THUMBNAIL) {
+            let Some(rt) = self.viewports.iter().find(|target| target.view_id == slot.view_id) else { continue };
+            let Some((_, blitter)) = self.blitters.iter().find(|(id, _)| *id == slot.view_id) else { continue };
+            blitter.blit(&self.gpu, &mut enc, &rt.view, swapchain_view, BlitParams { dst_size: swapchain_size,
+                rect_px: [slot.rect.x.round(), slot.rect.y.round(), rt.width as f32, rt.height as f32], corner_radius: 0.0 });
         }
         if !paint.popup_sdf_rects.is_empty() {
             self.popup_ui_renderer.render(&self.gpu, &mut enc, swapchain_view, swapchain_size, &paint.popup_sdf_rects, None);

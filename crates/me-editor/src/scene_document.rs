@@ -44,6 +44,7 @@ impl EditorState {
             });
             self.status_message = format!("Selected '{name}'");
         }
+        crate::timeline_2d_actions::sync(self, app);
     }
 
     pub(crate) fn remap_scene_selection(&mut self, ids: &std::collections::HashMap<u64, me_ecs::Entity>) {
@@ -107,6 +108,8 @@ impl EditorState {
         self.collapsed_nodes.clear();
         self.locked_entity = None;
         self.selected = None;
+        crate::timeline_2d_actions::activate(self, None, None, false);
+        self.anim2d.legacy = false;
         self.select_entity(None, app);
         self.selected_asset = None;
     }

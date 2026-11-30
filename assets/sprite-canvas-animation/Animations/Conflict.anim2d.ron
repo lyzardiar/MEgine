@@ -1,0 +1,8 @@
+(
+    version: 1,
+    name: "Conflict", ticks_per_second: 60, duration_ticks: 60, wrap_mode: Once,
+    tracks: [
+        (slot: 3, kind: TextRgb(interpolation: Linear, keys: [(tick: 0, value: (1.0, 0.0, 1.0))])),
+        (slot: 2, kind: ImageOpacity(interpolation: Linear, keys: [(tick: 0, value: 1.0), (tick: 30, value: 0.0), (tick: 60, value: 1.0)])),
+    ],
+)

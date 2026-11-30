@@ -12,7 +12,19 @@ fn sample_path() -> std::path::PathBuf {
 }
 
 #[test]
-fn v6_ron_and_binary_keep_authored_physics_and_scene_sidecar() {
+fn frozen_v6_archive_preserves_physics_and_defaults_animation() {
+    let fixtures = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures");
+    let bin = load_scene_bin(&fixtures.join("legacy-v6.bin")).unwrap();
+    let ron = load_scene_ron(&fixtures.join("legacy-v6.ron")).unwrap();
+    assert_eq!(bin, ron);
+    assert_eq!(bin.schema_version, SCENE_SCHEMA_VERSION);
+    assert!(bin.entities.iter().any(|record| record.rigid_body_2d.is_some() && record.collider_2d.is_some()));
+    assert!(bin.entities.iter().any(|record| record.tilemap_collider_2d.is_some()));
+    assert!(bin.entities.iter().all(|record| record.animation_player_2d.is_none()));
+}
+
+#[test]
+fn current_ron_and_binary_keep_authored_physics_and_scene_sidecar() {
     let source = sample_path();
     let scratch = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../tmp/docs-artifacts/me-scene-tests").join(std::process::id().to_string());
     std::fs::create_dir_all(&scratch).unwrap();
@@ -59,7 +71,7 @@ fn v6_ron_and_binary_keep_authored_physics_and_scene_sidecar() {
     assert_eq!((record.layer, record.rigid_body_2d, record.collider_2d, record.tilemap_collider_2d), (31, Some(body), Some(collider), Some(tilemap)));
     save_scene_ron(&ron_path, &expected).unwrap();
     save_scene_bin(&bin_path, &load_scene_ron(&ron_path).unwrap()).unwrap();
-    assert!(std::fs::read(&bin_path).unwrap().starts_with(b"MSCENE06"));
+    assert!(std::fs::read(&bin_path).unwrap().starts_with(SCENE_BIN_MAGIC));
     assert_eq!(std::fs::read(&sidecar).unwrap(), sidecar_bytes);
     let reopened = load_scene_bin(&bin_path).unwrap();
     assert_eq!(reopened, expected);

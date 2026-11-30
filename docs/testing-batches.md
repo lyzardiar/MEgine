@@ -2612,3 +2612,17 @@ GPU可见集选取Amazonia两个原始sheep节点，2实例／1pose／2绘制对
 必要检查已通过。执行 `cargo test --locked -p me-gpu --lib render_graph_culls_dead_passes_and_aliases_transient_rts` 和 `cargo test --locked -p me-render --lib frame_debug_3d_truncates_live_gpu_passes_and_preserves_final_color -- --nocapture`。局部 GPU 夹具采到 7 个存活节点、9 个 Bloom 子 Pass 和 23 条事件。主／局部深度、Forward 首网格、Bloom 中间级和 Overlay 截断通过，Resolve 末步与同夹具的实时输出最大通道差为 0。
 
 待集成后按 [Frame Debugger 技术规格 §6](designs/frame-debugger.md#6-两组后台夹具可复现验收canvassprite-与旧-3d) 运行 Editor 与 Player 的固定夹具，核对全帧提交序、硬件时间戳／显式禁用、附件预览、退出恢复和 FD-06 至 FD-08。集成风险为共享游标须跨 URP、2D 和 Overlay 保持连续，且预览须在 `end_pass` 使用当前附件。接口交接位于 `tmp/docs-artifacts/testing-batches/frame-debugger/subtask_f4d37a44/handoff.md`。
+
+## Sprite／Canvas 2D 动画共享运行时（subtask_dec95f01）
+
+- 变更范围覆盖 `crates/me-scene/src/animation_2d/`、场景归档与事务、`crates/me-asset/src/animation_index.rs`、Sprite 解析与世界／Canvas Quad 绘制。Editor 旧 Animator 创建状态补齐缺省 `motion_2d` 字段。归档开发版使用 `MSCENE06`，父任务按合入顺序定版，保留冻结的 `MSCENE05` 解码。
+- 定向检查 `cargo test --offline --locked -p me-scene -p me-anim` 共 35 项通过，覆盖真实旧归档、保存重开、复制、删除撤销、固定步与预览隔离。`cargo build --offline --locked -p me-editor -p me-player` 通过。
+- 在 RX 6800 XT/Vulkan 以父任务固定夹具执行共享运行时探针。Loop、Once、Animator、MissingTarget 和 Supplemental 的像素与命中通过。图集 Padding 2→8 后实际页内区域变化且作者文件字节一致，缺页回退源图，缺 ID 7 在首帧前预检失败。旧 Editor Canvas 后台验证通过，旧 Player 两种分辨率的点击像素均从 `#06B6D4` 切换为 `#F59E0B`。证据见 `tmp/docs-artifacts/subtask_dec95f01/`。
+- 父任务合批验证正式 Editor／Player 动画入口、动画 Play／Stop 六要素、图集热换及 AN-01 至 AN-12，命令见 [动画技术规格](designs/sprite-canvas-animation.md)。风险集中在宿主首帧调度、预览世界隔离、纹理集合登记及并行归档合并。本子任务随父功能计数。
+
+## Sprite／Canvas 2D 动画 Editor（subtask_8459f7c1）
+
+- 变更位于 `crates/me-editor/src/`，包括 `timeline_2d_panel.rs`、`timeline_2d_actions.rs`、`inspector_anim2d.rs`、`headless_anim2d.rs` 及 Project、Dock、输入、Canvas 合成和 Play／Stop 接线。编辑预览采样当前 Clip 草稿，全局 Play 冻结进入时的已保存动画资产并从 F0 起播。
+- 定向执行 `cargo build --locked --offline --release -p me-editor` 和 `me-editor --nographics --verify-animation-2d-editor <out>`。覆盖正常入口、相邻键、拖键覆盖 Undo、批量铺帧、Auto-Key、稳定槽重映射与删除撤销、Animator 资产保存、缺切片重选、动画后 Canvas 命中、六项 Stop 恢复及二次 Play。RX 6800 XT／Vulkan 实测图集区域 `[14,2,8,8]` → `[32,8,8,8]`，重烘焙前后 Game 像素和作者文件字节一致。另执行 `--nographics --verify-canvas-editor` 覆盖旧 Canvas 与 3D 场景。
+- 证据统一写入 `tmp/docs-artifacts/testing-batches/sprite-canvas-animation/subtask_8459f7c1/`，含 1600×900、880×640 和 200 px Inspector 离屏截图。此项随父任务计数，父任务合批核验正式 Player 固定帧与缺切片启动退出，视觉 QA 按 AN-01 至 AN-12 进行走查。
+- 合入风险集中在双方共享的 `main.rs`、`asset_db.rs`、`controls.rs`、`controls_ctx.rs`、`dock_host.rs`、`canvas_preview.rs`、`compositor.rs`、`scene_ops.rs` 和 `inspector_2d_actions.rs`。合并后复跑本入口与旧 Canvas 入口，核对 Play 固定子步和同帧 Canvas 输入。

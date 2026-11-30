@@ -41,7 +41,7 @@ pub(crate) enum ActiveDrag {
     Rect(crate::rect_tool::RectDrag),
     SpriteAsset { path: std::path::PathBuf, key: Option<me_asset::SpriteKey>, start: [f32; 2], moved: bool },
     SpriteSlice(Box<crate::sprite_slice_editor::SliceDrag>),
-    HierReparent { entity: Entity, start: [f32; 2], active: bool, camera_canvas: Option<Entity> },
+    HierReparent { entity: Entity, start: [f32; 2], active: bool, camera_canvas: Option<Entity>, preserve_inspector: bool },
     DockTab { src_path: String, src_idx: usize, label: String, start_pos: [f32; 2], active: bool },
     DockSplitter { path: String, axis: SplitAxis, parent_rect: UiRect },
     FloatMove { wid: u64, offset: [f32; 2] },
@@ -52,6 +52,7 @@ pub(crate) enum ActiveDrag {
     FrameDebugPan { rect: UiRect },
     FrameDebugSplit { left: bool, start_x: f32, start_width: f32 },
     LeftSplitV { start_y: f32, start_val: f32 },
+    Timeline2d(crate::timeline_2d_actions::PointerDrag),
     TimelineKey { track: u8, idx: usize, lane_x: f32, lane_w: f32 },
     AnimNode { state_idx: usize, start_cursor: [f32; 2], start_pos: [f32; 2] },
     AnimRmb { start_pos: [f32; 2], panning: bool },
@@ -188,11 +189,12 @@ impl EditorInputController {
                 state.sprite_drop_hint = crossed && state.scene_is_2d && tree.is_some_and(|tree| hover_name(tree, x, y) == "scene_view");
             }
             ActiveDrag::SpriteSlice(_) => {}
-            ActiveDrag::HierReparent { entity, start, mut active, camera_canvas } => {
+            ActiveDrag::Timeline2d(drag) => crate::timeline_2d_actions::move_pointer(drag, x, state),
+            ActiveDrag::HierReparent { entity, start, mut active, camera_canvas, preserve_inspector } => {
                 if !active && (y - start[1]).hypot(x - start[0]) > 5.0 {
                     active = true;
                     state.hier_drag_entity = Some(entity);
-                    self.active_drag = Some(ActiveDrag::HierReparent { entity, start, active, camera_canvas });
+                    self.active_drag = Some(ActiveDrag::HierReparent { entity, start, active, camera_canvas, preserve_inspector });
                 }
                 if active
                     && let Some(t) = tree
@@ -355,6 +357,8 @@ impl EditorInputController {
         }
         if btn_state == ElementState::Released {
             let released = self.active_drag.take();
+            crate::inspector_anim2d::finish_controller_drag(state);
+            crate::timeline_2d_actions::finish_color_drag(state);
             match released {
                 Some(ActiveDrag::SceneRmbFly { rect, moved: false, .. }) => {
                     if state.scene_is_2d {
@@ -417,7 +421,10 @@ impl EditorInputController {
                     return;
                 }
                 Some(ActiveDrag::HierReparent { entity, active: true, camera_canvas, .. }) => {
-                    if hover_name(tree, self.cursor_px[0], self.cursor_px[1]) == "CanvasCameraPickBtn"
+                    let hit = hover_name(tree, self.cursor_px[0], self.cursor_px[1]);
+                    if crate::timeline_2d_actions::drop_entity(state, app, &hit, entity) {
+                        state.hier_drop_target = None;
+                    } else if hit == "CanvasCameraPickBtn"
                         && let Some(canvas) = camera_canvas
                     {
                         crate::canvas_binding_ui::bind_camera(state, app, canvas, Some(entity));
@@ -434,7 +441,7 @@ impl EditorInputController {
                     state.hier_drop_edge = 0;
                     return;
                 }
-                Some(ActiveDrag::HierReparent { entity, active: false, camera_canvas: Some(_), .. }) => {
+                Some(ActiveDrag::HierReparent { entity, active: false, preserve_inspector: true, .. }) => {
                     state.focus_panel = FocusPanel::Hierarchy;
                     state.select_entity(Some(entity), app);
                     return;
@@ -476,6 +483,7 @@ impl EditorInputController {
                 }
                 Some(ActiveDrag::Gizmo(g)) => commit_transform_drag(state, app, g.initial, "gizmo_transform"),
                 Some(ActiveDrag::Rect(drag)) => crate::rect_tool::finish(drag, state, app),
+                Some(ActiveDrag::Timeline2d(drag)) => crate::timeline_2d_actions::finish_pointer(drag, state),
                 Some(ActiveDrag::SpriteSlice(drag)) => crate::sprite_slice_editor::finish_drag(state, *drag, self.cursor_px),
                 Some(ActiveDrag::SpriteAsset { path, key, start, moved }) => {
                     state.sprite_drop_hint = false;
@@ -483,7 +491,9 @@ impl EditorInputController {
                     let [x, y] = self.cursor_px;
                     let hit = hover_name(tree, x, y);
                     if moved || (x - start[0]).hypot(y - start[1]) >= 5.0 {
-                        drop_sprite(tree, state, app, self.cursor_px, &hit, &path, key);
+                        if !crate::timeline_2d_actions::drop_motion(state, app, &hit, &path) && crate::canvas_ops::image_asset(&path) {
+                            drop_sprite(tree, state, app, self.cursor_px, &hit, &path, key);
+                        }
                     } else if let Some(key) = key
                         && state.project_slice_at(&hit) == Some((path.as_path(), key))
                     {
@@ -583,6 +593,17 @@ impl EditorInputController {
         }
 
         let dbl = state.register_click(&name);
+        if name == "Timeline2dRuler" || ["Tl2dStepKey_", "Tl2dDiamond_", "Tl2dLane_"].iter().any(|p| name.starts_with(p)) {
+            state.close_menus();
+            state.focus_panel = FocusPanel::Timeline;
+            self.active_drag = crate::timeline_2d_actions::begin_pointer(&name, tree, self.cursor_px[0], dbl, state, app).map(ActiveDrag::Timeline2d);
+            return;
+        }
+        if name.starts_with("Btn_Tl2d") || name.starts_with("Tl2d") || name.starts_with("Input_Tl2d") || name == "Seg_Tl2dWrapMode" || name == "Timeline2dRoot" {
+            state.focus_panel = FocusPanel::Timeline;
+        } else if name == "Slot_AnimStateMotion2D" { state.focus_panel = FocusPanel::Animator; }
+        else if name.starts_with("Slot_Anim2d") || name.starts_with("Btn_Anim2d") || name.starts_with("Chk_Anim2d") || name.starts_with("Input_Anim2d") || name == "Seg_Anim2dDriver" { state.focus_panel = FocusPanel::Inspector; }
+
 
         // Dock Tab click / double-click Maximize / drag start
         if let Some((path, idx)) = parse_dock_tab_id(&name, "DockTab_") {
@@ -645,8 +666,9 @@ impl EditorInputController {
                 app.world.get::<me_render::Camera3D>(entity).is_some() && app.world.get::<me_scene::UiCanvas>(canvas)
                     .is_some_and(|canvas| canvas.render_mode != me_scene::CanvasRenderMode::ScreenSpaceOverlay)
             });
-            self.active_drag = Some(ActiveDrag::HierReparent { entity, start: self.cursor_px, active: false, camera_canvas });
-            if camera_canvas.is_some() { return; }
+            let preserve_inspector = camera_canvas.is_some() || crate::timeline_2d_actions::active_player(state, app).is_some();
+            self.active_drag = Some(ActiveDrag::HierReparent { entity, start: self.cursor_px, active: false, camera_canvas, preserve_inspector });
+            if preserve_inspector { return; }
         }
 
         if let Some(kind) = name.strip_prefix("Scrub_")
@@ -683,14 +705,12 @@ impl EditorInputController {
         if let Some(si) = name.strip_prefix("AnimState_").and_then(|s| s.parse::<usize>().ok()) {
             state.close_menus();
             let _ = handle_unity_command(&name, state, app, renderer.as_deref_mut());
-            if let Some(e) = state.inspected_entity()
-                && let Some(ctrl) = app.world.get::<me_anim::AnimatorController>(e)
-                && let Some(st) = ctrl.states.get(si)
-            {
+            if let Some(position) = crate::inspector_anim2d::controller(state, app).and_then(|ctrl| ctrl.states.get(si)).map(|st| st.position) {
+                crate::inspector_anim2d::begin_controller_drag(state);
                 self.active_drag = Some(ActiveDrag::AnimNode {
                     state_idx: si,
                     start_cursor: self.cursor_px,
-                    start_pos: st.position,
+                    start_pos: position,
                 });
             }
             return;
@@ -698,6 +718,8 @@ impl EditorInputController {
 
         if name.starts_with("Slider_") {
             let t = ((self.cursor_px[0] - rect.x) / rect.width.max(1.0)).clamp(0.0, 1.0);
+            if name.starts_with("Slider_Anim") { crate::inspector_anim2d::begin_controller_drag(state); }
+            if name.starts_with("Slider_Color") { crate::timeline_2d_actions::begin_color_drag(state); }
             apply_slider_value(&name, t, state, app);
             self.active_drag = Some(ActiveDrag::Slider { id: name.clone(), rect });
             if !name.starts_with("Slider_Color") {
@@ -764,7 +786,7 @@ impl EditorInputController {
             return;
         }
         if let Some(asset) = crate::canvas_ops::project_drag_asset(state, &name)
-            && !asset.is_dir && crate::canvas_ops::image_asset(&asset.path)
+            && !asset.is_dir && (crate::canvas_ops::image_asset(&asset.path) || asset.name.ends_with(".anim2d.ron") || asset.name.ends_with(".controller.ron"))
         {
             self.active_drag = Some(ActiveDrag::SpriteAsset { path: asset.path, key: None, start: self.cursor_px, moved: false });
         }

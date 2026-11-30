@@ -36,6 +36,7 @@ pub(crate) fn binding_name(binding: &Binding) -> &'static str {
 pub(crate) fn picker_entries(state: &EditorState, app: &App) -> Vec<MenuEntry> {
     let Some(picker) = state.canvas_picker.as_deref() else { return Vec::new() };
     if let Some(entries) = crate::physics_2d::picker_entries(picker) { return entries; }
+    if let Some(entries) = crate::timeline_2d_actions::pick_entries(state, app, picker) { return entries; }
     if let Some(entries) = crate::canvas_binding_ui::picker_entries(state, app, picker) { return entries; }
     if let Some(entries) = crate::sprite_importer::picker_entries(picker) { return entries; }
     if let Some(entries) = crate::sprite_slice_editor::picker_entries(state, picker) { return entries; }
@@ -142,7 +143,7 @@ pub(crate) fn handle_command(name: &str, state: &mut EditorState, app: &mut App)
     false
 }
 
-fn add_component(state: &mut EditorState, app: &mut App, entity: Entity, kind: &str) {
+pub(crate) fn add_component(state: &mut EditorState, app: &mut App, entity: Entity, kind: &str) {
     let world = &app.world;
     let mut edits = Vec::new();
     if kind != "Sprite" && world.get::<RectTransform>(entity).is_none() {
@@ -314,6 +315,12 @@ pub(crate) fn bind_asset(state: &mut EditorState, app: &mut App, picker: &str, p
 }
 
 pub(crate) fn edit_asset_reference(state: &mut EditorState, app: &mut App, entity: Entity, picker: &str, reference: (Option<me_base::AssetGuid>, String, u32)) {
+    if let Some(guid) = reference.0 {
+        use me_anim::anim2d::{SpriteFrameRef, TrackProperty2D, TrackValue2D};
+        let property = if picker == "SpriteAssetPickBtn" { TrackProperty2D::SpriteFrame } else { TrackProperty2D::ImageFrame };
+        let frame = SpriteFrameRef { sprite_guid: guid, sprite_path: reference.1.clone(), sprite_slice_id: reference.2 };
+        if crate::timeline_2d_actions::auto_record(state, &app.world, entity, [(property, TrackValue2D::SpriteFrame(frame))]) { return; }
+    }
     let edit = if picker == "SpriteAssetPickBtn" {
         let Some(mut sprite) = app.world.get::<SpriteRenderer>(entity).cloned() else { return };
         (sprite.sprite_guid, sprite.sprite_path, sprite.sprite_slice_id) = reference;
@@ -359,9 +366,13 @@ pub(crate) fn commit_field(state: &mut EditorState, app: &mut App) {
     state.focused_input = FocusedInput::None;
     let Some(field) = state.numeric_field.take() else { return };
     state.canvas_replace_draft = false;
-    if crate::sprite_importer::commit_field(state, &field) || crate::sprite_atlas_ui::commit_field(state, &field) { return; }
+    if crate::timeline_2d_actions::commit_field(state, app, &field) || crate::sprite_importer::commit_field(state, &field) || crate::sprite_atlas_ui::commit_field(state, &field) { return; }
     let Some(entity) = state.inspected_entity() else { return };
     if let Some((old, edit)) = field_edit(&app.world, entity, &field, Some(&state.numeric_draft)) {
+        if matches!(field.as_str(), "RectPosX" | "RectPosY") && let Edit::Rect(Some(rect)) = &edit {
+            use me_anim::anim2d::{TrackProperty2D, TrackValue2D};
+            if crate::timeline_2d_actions::auto_record(state, &app.world, entity, [(TrackProperty2D::AnchoredPosition, TrackValue2D::AnchoredPosition(rect.anchored_position))]) { return; }
+        }
         if old != state.numeric_draft { edit_components(state, app, entity, "Edit 2D Component", [edit]); }
     } else if field == "RectRotZ" {
         state.numeric_field = Some(field);

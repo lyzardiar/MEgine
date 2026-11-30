@@ -58,6 +58,7 @@ pub fn create_asset_entries() -> Vec<MenuEntry> {
         item("AssetCreate_Prefab", Some(ic::PACKAGE), "Prefab (.prefab.ron)", ""),
         item("AssetCreate_PhysMat", Some(ic::SHAPES), "Physics Material (.physmat.ron)", ""),
         item("AssetCreate_Timeline", Some(ic::HISTORY), "Timeline (.timeline.ron)", ""),
+        submenu("assets-create-animation", Some(ic::HISTORY), "Animation", vec![item("ProjCreate_Anim2dClip", Some(ic::HISTORY), "Animation 2D Clip", "")]),
     ]
 }
 

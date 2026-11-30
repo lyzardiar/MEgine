@@ -1,0 +1,15 @@
+(
+    schema_version: 2,
+    guid: ((228, 58, 152, 165, 158, 204, 80, 226, 176, 227, 192, 92, 114, 239, 39, 242)),
+    importer: Sprite,
+    sprite: (
+        pixels_per_unit: 8.0, pivot: (0.5, 0.5), border: (0.0, 0.0, 0.0, 0.0), filter_mode: Nearest, srgb: true,
+        mode: Multiple, next_slice_id: 24, slices: [
+            (id: 3, name: "Red", rect_px: (0, 0, 8, 8)),
+            (id: 7, name: "Green", rect_px: (8, 0, 8, 8)),
+            (id: 11, name: "Blue", rect_px: (16, 0, 8, 8)),
+            (id: 19, name: "Yellow", rect_px: (24, 0, 8, 8)),
+            (id: 23, name: "Magenta", rect_px: (32, 0, 8, 8)),
+        ],
+    ),
+)

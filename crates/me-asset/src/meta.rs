@@ -19,6 +19,8 @@ pub enum ImporterKind {
     Audio,
     Sprite,
     SpriteAtlas,
+    Animation2DClip,
+    AnimatorController,
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize)]
@@ -302,6 +304,18 @@ impl AssetDatabase {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn animation_sidecars_roundtrip_guid_and_importer() {
+        for (path, importer) in [("assets/Loop.anim2d.ron", ImporterKind::Animation2DClip), ("assets/States.controller.ron", ImporterKind::AnimatorController)] {
+            let meta = AssetMeta::for_path(path, importer);
+            let saved = ron::to_string(&meta).unwrap();
+            let loaded: AssetMeta = ron::from_str(&saved).unwrap();
+            assert_eq!(loaded.guid, meta.guid);
+            assert!(!loaded.guid.is_zero());
+            assert_eq!(loaded.importer, importer);
+        }
+    }
 
     #[test]
     fn extracts_legacy_v1_guid_without_rebuilding() {

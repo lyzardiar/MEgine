@@ -272,18 +272,15 @@ pub(crate) fn apply_anim_node_drag(
     cursor_px: [f32; 2],
     start_cursor: [f32; 2],
     start_pos: [f32; 2],
-    state: &EditorState,
+    state: &mut EditorState,
     app: &mut App,
 ) {
-    if let Some(e) = state.inspected_entity()
-        && let Some(mut ctrl) = app.world.get_mut::<me_anim::AnimatorController>(e)
-        && let Some(st) = ctrl.states.get_mut(state_idx)
-    {
+    crate::inspector_anim2d::edit_controller(state, app, |_, ctrl| if let Some(st) = ctrl.states.get_mut(state_idx) {
         st.position = [
             (start_pos[0] + cursor_px[0] - start_cursor[0]).clamp(-200.0, 1800.0),
             (start_pos[1] + cursor_px[1] - start_cursor[1]).clamp(-200.0, 1200.0),
         ];
-    }
+    });
 }
 
 pub(crate) fn find_named_rect(tree: &UiTree, target: &str) -> Option<UiRect> {
@@ -362,7 +359,7 @@ pub(crate) fn route_wheel_scroll(cursor_px: [f32; 2], delta: MouseScrollDelta, t
             t,
             cursor_px[0],
             cursor_px[1],
-            &["MaterialPreviewViewport", "scene_view", "HierarchySection", "AssetsSection", "ProjectFolders", "ProjectMain", "ConsoleBody", "InspectorBody", "LightingScroll", "FdTreeScroll", "FdStateScroll"],
+            &["MaterialPreviewViewport", "scene_view", "HierarchySection", "AssetsSection", "ProjectFolders", "ProjectMain", "ConsoleBody", "InspectorBody", "LightingScroll", "Tl2dTracks", "FdTreeScroll", "FdStateScroll"],
         )
     });
     let max = state.scroll_max.get();
@@ -373,6 +370,7 @@ pub(crate) fn route_wheel_scroll(cursor_px: [f32; 2], delta: MouseScrollDelta, t
         Some("AssetsSection" | "ProjectFolders") => state.assets_scroll = (state.assets_scroll - step).clamp(0.0, max[1]),
         Some("ProjectMain") => state.project_scroll = (state.project_scroll - step).clamp(0.0, max[2]),
         Some("InspectorBody") => state.insp_scroll = (state.insp_scroll - step).clamp(0.0, max[3]),
+        Some("Tl2dTracks") => state.anim2d.scroll = state.anim2d.scroll.min(crate::timeline_2d_actions::clip(state).map_or(0, |clip| clip.tracks.len() * 2)).saturating_add_signed((-lines).signum() as isize),
         Some("LightingScroll") => state.tools.light_scroll = (state.tools.light_scroll - step).clamp(0.0, state.tools.light_scroll_max.get()),
         Some("ConsoleBody") => state.console_scroll = (state.console_scroll + lines * 3.0).clamp(0.0, state.console_logs.len() as f32),
         Some("FdTreeScroll") => { let fd = &state.tools.frame_dbg; fd.tree_scroll.set((fd.tree_scroll.get() - step).clamp(0.0, fd.tree_max.get())); }

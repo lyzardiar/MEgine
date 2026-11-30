@@ -272,7 +272,12 @@ fn build_tabs_group(
         let (glyph, ic_col) = panel_icon(&tab.id);
         let can_close = tab.closable && !is_maximized;
         let font = if is_act { FontKind::SansSemibold } else { FontKind::Sans };
-        let tw = (48.0 + kit::measure(&tab.title, 11.5, font) + if can_close { 20.0 } else { 6.0 }).clamp(78.0, 188.0);
+        let title = match tab.id.as_str() {
+            "timeline" if !state.anim2d.legacy && state.anim2d.active.is_some() => if state.anim2d.dirty() { "Timeline · Clip *" } else { "Timeline · 2D Clip" },
+            "animator" if crate::inspector_anim2d::controller_dirty(state) => "Animator · Clip *",
+            _ => tab.title.as_str(),
+        };
+        let tw = (48.0 + kit::measure(title, 11.5, font) + if can_close { 20.0 } else { 6.0 }).clamp(78.0, 188.0);
         let hov = state.hovered == tab_node_id || state.hovered == close_id;
 
         let b = tree.spawn(
@@ -295,7 +300,7 @@ fn build_tabs_group(
         let lbl = kit::text_grow(
             tree,
             format!("{tab_node_id}::lbl"),
-            &tab.title,
+            title,
             11.5,
             if is_act { pk::HI } else { pk::MUTED },
             if is_act { FontKind::SansSemibold } else { FontKind::Sans },

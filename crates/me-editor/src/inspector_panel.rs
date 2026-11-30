@@ -27,9 +27,12 @@ use me_ui::{Align, FlexDir, FontKind, TextAlign, UiNodeId, UiStyle, UiTree, Widg
 
 pub fn build_inspector(tree: &mut UiTree, app: &App, state: &EditorState, w: f32, h: f32) -> UiNodeId {
     if !state.inspector_locked
-        && matches!(state.focus_panel, FocusPanel::Project | FocusPanel::Assets)
+        && (matches!(state.focus_panel, FocusPanel::Project | FocusPanel::Assets) || state.anim2d.read_only && state.selected.is_none())
         && let Some(ref asset_path) = state.selected_asset
     {
+        if crate::timeline_2d_actions::is_clip(asset_path) {
+            return crate::inspector_anim2d::asset(tree, state, asset_path, w, h);
+        }
         if crate::canvas_ops::image_asset(asset_path) {
             return crate::sprite_importer::build(tree, state, asset_path, w, h);
         }
@@ -233,6 +236,7 @@ pub fn build_inspector(tree: &mut UiTree, app: &App, state: &EditorState, w: f32
         }
     }
 
+    crate::inspector_anim2d::build(tree, app, state, content, e, w);
     crate::inspector_2d::build(tree, app, state, content, e);
     build_extended_components(tree, app, state, content, e);
     crate::physics_2d::build_inspector(tree, app, state, content, e, w);

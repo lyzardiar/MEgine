@@ -1,17 +1,17 @@
 use super::{TxError, rebind_entity};
 use crate::format::{EntityRecord, SCENE_SCHEMA_VERSION, capture_scene_snapshot, spawn_records};
-use crate::CanvasCameraBinding;
+use crate::{AnimationTarget2D, CanvasCameraBinding};
 use bevy_ecs::{prelude::*, world::WorldId};
 use me_base::Vec3;
 use me_ecs::{LocalTransform, ParentEntity};
 use std::collections::{HashMap, HashSet};
 
-/// A subtree plus the source-world identities of its external camera targets.
+/// A subtree plus the source-world identities of its external binding targets.
 #[derive(Clone, Debug)]
 pub struct SceneSubtree {
     source_world: WorldId,
     records: Vec<EntityRecord>,
-    external_cameras: HashMap<u64, Entity>,
+    external_targets: HashMap<u64, Entity>,
 }
 
 /// Capture a copyable subtree. The root is first and its source parent is removed.
@@ -33,7 +33,7 @@ pub fn capture_scene_subtree(world: &mut World, root: Entity) -> Option<SceneSub
         }
     }
     let mut records = Vec::with_capacity(ids.len());
-    let mut external_cameras = HashMap::new();
+    let mut external_targets = HashMap::new();
     for mut record in scene.entities.into_iter().filter(|record| ids.contains(&record.stable_id)) {
         if record.stable_id == root_id {
             record.parent_id = None;
@@ -42,13 +42,20 @@ pub fn capture_scene_subtree(world: &mut World, root: Entity) -> Option<SceneSub
             && let CanvasCameraBinding::Entity(id) = canvas.camera_binding
             && !ids.contains(&id)
         {
-            external_cameras.insert(id, Entity::from_bits(id));
+            external_targets.insert(id, Entity::from_bits(id));
+        }
+        if let Some(animation) = &record.animation_player_2d {
+            for binding in &animation.bindings {
+                if let AnimationTarget2D::Entity(id) = binding.target && !ids.contains(&id) {
+                    external_targets.insert(id, Entity::from_bits(id));
+                }
+            }
         }
         records.push(record);
     }
     let root_index = records.iter().position(|record| record.stable_id == root_id)?;
     records[..=root_index].rotate_right(1);
-    Some(SceneSubtree { source_world: world.id(), records, external_cameras })
+    Some(SceneSubtree { source_world: world.id(), records, external_targets })
 }
 
 impl SceneSubtree {
@@ -58,7 +65,7 @@ impl SceneSubtree {
         if let Some(parent) = parent && world.get_entity(parent).is_err() {
             return Err(TxError::UnknownEntity(parent.to_bits()));
         }
-        let external = (self.source_world == world.id()).then_some(&self.external_cameras);
+        let external = (self.source_world == world.id()).then_some(&self.external_targets);
         let entities = spawn_records(world, &self.records, SCENE_SCHEMA_VERSION, Some(Vec3::from_array(root_offset)), external);
         let created: Vec<_> = self.records.iter().map(|record| entities[&record.stable_id]).collect();
         if let Some(parent) = parent {
@@ -70,7 +77,7 @@ impl SceneSubtree {
 
     /// Update source handles using the map from restoring the original scene snapshot.
     pub fn rebind_scene_entities(&mut self, entities: &HashMap<u64, Entity>) {
-        for entity in self.external_cameras.values_mut() {
+        for entity in self.external_targets.values_mut() {
             rebind_entity(entities, entity);
         }
     }

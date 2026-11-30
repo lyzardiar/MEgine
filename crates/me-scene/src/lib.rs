@@ -4,7 +4,9 @@
 //! Prefab instantiation/overrides, World snapshot/restore (for instant Play Mode), and
 //! the engine's single `TransactionLog` shared by `me-agent` and `me-editor` (`Ctrl+Z`).
 
+pub mod animation_2d;
 mod canvas;
+pub use animation_2d::{AnimationDriver2D, AnimationPlayer2D, AnimationTarget2D, RuntimeAnimationTarget2D, SerializedAnimationBinding2D, SerializedAnimationPlayer2D};
 pub mod format;
 mod hierarchy;
 pub mod transaction;

@@ -1,0 +1,126 @@
+//! Effective values for exactly the channels owned by 2D animation.
+
+use crate::{EntityRecord, RectTransform, UiImage, UiText};
+use bevy_ecs::prelude::*;
+use me_anim::anim2d::{TrackProperty2D, TrackValue2D};
+use me_render::{SpriteRenderer, sprite_assets::SpriteReference};
+use super::sprite_reference_2d;
+
+#[derive(Clone, Debug, PartialEq)]
+pub enum AnimationValue2D {
+    Sprite(SpriteReference),
+    Rgb([f32; 3]),
+    Opacity(f32),
+    Position([f32; 2]),
+}
+
+impl From<TrackValue2D> for AnimationValue2D {
+    fn from(value: TrackValue2D) -> Self {
+        match value {
+            TrackValue2D::SpriteFrame(reference) => Self::Sprite(sprite_reference_2d(&reference)),
+            TrackValue2D::Rgb(rgb) => Self::Rgb(rgb),
+            TrackValue2D::Opacity(alpha) => Self::Opacity(alpha),
+            TrackValue2D::AnchoredPosition(position) => Self::Position(position),
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]
+pub struct AnimationChannel2D {
+    pub target: Entity,
+    pub property: TrackProperty2D,
+}
+
+impl AnimationChannel2D {
+    pub(super) fn read(self, world: &World) -> Option<AnimationValue2D> {
+        use TrackProperty2D::*;
+        let sprite = |guid, path: &String, slice_id| AnimationValue2D::Sprite(SpriteReference { guid, path: path.clone(), slice_id });
+        let rgb = |[r, g, b, _]: [f32; 4]| AnimationValue2D::Rgb([r, g, b]);
+        Some(match self.property {
+            SpriteFrame => {
+                let s = world.get::<SpriteRenderer>(self.target)?;
+                sprite(s.sprite_guid, &s.sprite_path, s.sprite_slice_id)
+            }
+            ImageFrame => {
+                let i = world.get::<UiImage>(self.target)?;
+                sprite(i.sprite_guid, &i.sprite_path, i.sprite_slice_id)
+            }
+            SpriteRgb => rgb(world.get::<SpriteRenderer>(self.target)?.color),
+            ImageRgb => rgb(world.get::<UiImage>(self.target)?.color),
+            TextRgb => rgb(world.get::<UiText>(self.target)?.color),
+            SpriteOpacity => AnimationValue2D::Opacity(world.get::<SpriteRenderer>(self.target)?.color[3]),
+            ImageOpacity => AnimationValue2D::Opacity(world.get::<UiImage>(self.target)?.color[3]),
+            TextOpacity => AnimationValue2D::Opacity(world.get::<UiText>(self.target)?.color[3]),
+            AnchoredPosition => AnimationValue2D::Position(world.get::<RectTransform>(self.target)?.anchored_position),
+        })
+    }
+
+    pub(super) fn write_record(self, record: &mut EntityRecord, value: &AnimationValue2D) {
+        use AnimationValue2D::*;
+        use TrackProperty2D::*;
+        match (self.property, value) {
+            (SpriteFrame, Sprite(frame)) => {
+                if let Some(sprite) = &mut record.sprite {
+                    sprite.sprite_guid = frame.guid;
+                    sprite.sprite_path.clone_from(&frame.path);
+                    sprite.sprite_slice_id = frame.slice_id;
+                }
+            }
+            (ImageFrame, Sprite(frame)) => {
+                if let Some(image) = &mut record.ui_image {
+                    image.sprite_guid = frame.guid;
+                    image.sprite_path.clone_from(&frame.path);
+                    image.sprite_slice_id = frame.slice_id;
+                }
+            }
+            (AnchoredPosition, Position(position)) => {
+                if let Some(rect) = &mut record.rect_transform { rect.anchored_position = *position; }
+            }
+            (property, value) => {
+                let color = match property {
+                    SpriteRgb | SpriteOpacity => record.sprite.as_mut().map(|sprite| &mut sprite.color),
+                    ImageRgb | ImageOpacity => record.ui_image.as_mut().map(|image| &mut image.color),
+                    TextRgb | TextOpacity => record.ui_text.as_mut().map(|text| &mut text.color),
+                    _ => None,
+                };
+                if let Some(color) = color {
+                    match value {
+                        Rgb(rgb) => color[..3].copy_from_slice(rgb),
+                        Opacity(alpha) => color[3] = *alpha,
+                        _ => {}
+                    }
+                }
+            }
+        }
+    }
+
+    pub(super) fn write(self, world: &mut World, value: &AnimationValue2D) {
+        use AnimationValue2D::*;
+        use TrackProperty2D::*;
+        let Some(current) = self.read(world) else { return };
+        if current == *value { return; }
+        let e = self.target;
+        match (self.property, value) {
+            (SpriteFrame, Sprite(reference)) => {
+                let mut item = world.get_mut::<SpriteRenderer>(e).unwrap();
+                item.sprite_guid = reference.guid;
+                item.sprite_path.clone_from(&reference.path);
+                item.sprite_slice_id = reference.slice_id;
+            }
+            (ImageFrame, Sprite(reference)) => {
+                let mut item = world.get_mut::<UiImage>(e).unwrap();
+                item.sprite_guid = reference.guid;
+                item.sprite_path.clone_from(&reference.path);
+                item.sprite_slice_id = reference.slice_id;
+            }
+            (SpriteRgb, Rgb(rgb)) => world.get_mut::<SpriteRenderer>(e).unwrap().color[..3].copy_from_slice(rgb),
+            (ImageRgb, Rgb(rgb)) => world.get_mut::<UiImage>(e).unwrap().color[..3].copy_from_slice(rgb),
+            (TextRgb, Rgb(rgb)) => world.get_mut::<UiText>(e).unwrap().color[..3].copy_from_slice(rgb),
+            (SpriteOpacity, Opacity(alpha)) => world.get_mut::<SpriteRenderer>(e).unwrap().color[3] = *alpha,
+            (ImageOpacity, Opacity(alpha)) => world.get_mut::<UiImage>(e).unwrap().color[3] = *alpha,
+            (TextOpacity, Opacity(alpha)) => world.get_mut::<UiText>(e).unwrap().color[3] = *alpha,
+            (AnchoredPosition, Position(position)) => world.get_mut::<RectTransform>(e).unwrap().anchored_position = *position,
+            _ => {}
+        }
+    }
+}

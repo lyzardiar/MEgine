@@ -1,0 +1,12 @@
+//! Shared 2D animation author data, pure sampling, and fixed-step clocks.
+
+mod asset;
+mod playback;
+mod track;
+
+pub use asset::{AnimationClip2D, ClipError2D, ClipRef, ControllerRef, SpriteFrameRef, WrapMode2D};
+pub use playback::{AnimatorClock2D, AnimatorError2D, AnimatorFrame2D, ClipTiming2D, FixedClock2D};
+pub use track::{Key2D, Track2D, TrackDiagnostic2D, TrackError2D, TrackKind2D, TrackProperty2D, TrackSample2D, TrackValue2D};
+
+#[cfg(test)]
+mod tests;

@@ -111,6 +111,9 @@ pub fn build_editor_ui_tree(
     if let (Some(c), Some(b)) = (find_rect(&tree, "LightingContent"), find_rect(&tree, "LightingScroll")) {
         state.tools.light_scroll_max.set((c.height - b.height + 14.0).max(0.0));
     }
+    crate::timeline_2d_panel::attach_banner(&mut tree, root, state);
+    crate::timeline_2d_panel::attach_picker(&mut tree, root, state, width, height);
+    if state.anim2d.slice_picker && state.open_menu != OpenMenu::None { tree.compute_layout(width, height); }
     if state.open_menu != OpenMenu::None {
         attach_active_popover(&mut tree, root, app, state, width, height);
     }

@@ -253,6 +253,7 @@ pub enum ColorTarget {
     SkyColor,
     FogColor,
     Canvas(crate::canvas_color::CanvasColor),
+    Timeline2dRgb,
 }
 
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
