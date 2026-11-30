@@ -236,6 +236,10 @@ impl SpriteAssets {
         Ok((LoadedSprite { key, texture }, sampling))
     }
 
+    pub fn preview_publication(&self, atlas_guid: AssetGuid) -> Option<(&SpriteAtlasManifest, Option<&str>)> {
+        Some((self.atlas.manifest(atlas_guid)?, self.atlas.stale_reason(atlas_guid)))
+    }
+
     pub fn preview_page(&mut self, renderer: &mut SceneRenderer, atlas_guid: AssetGuid, page_index: u32) -> Result<AtlasPageTexture, String> {
         let manifest = self.atlas.manifest(atlas_guid).ok_or_else(|| format!("Sprite atlas {atlas_guid} has no current bake"))?;
         load_page(&self.atlas, manifest, page_index, &mut self.resident, renderer)

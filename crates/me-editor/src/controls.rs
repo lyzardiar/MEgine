@@ -536,9 +536,7 @@ impl EditorInputController {
                     } else if let Some(key) = key && state.project_slice_is_current(&path, key)
                         && state.project_slice_at(&hit) == Some((path.as_path(), key))
                     {
-                        state.focus_panel = FocusPanel::Project;
-                        crate::control_actions::inspect_asset(state, path);
-                        state.project_sprite_slice = key.slice_id;
+                        crate::sprite_draft_leave::select_slice(state, path, key.slice_id);
                     }
                 }
                 _ => {}
