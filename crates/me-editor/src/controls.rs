@@ -6,6 +6,7 @@
 
 #[path = "tile_brush.rs"]
 pub(crate) mod tile_brush;
+mod sprite_preview;
 mod wheel;
 mod window;
 
@@ -48,6 +49,7 @@ pub(crate) enum ActiveDrag {
     CanvasField(crate::inspector_canvas_control_actions::FieldDrag),
     SpriteAsset { path: std::path::PathBuf, key: Option<me_asset::SpriteKey>, folder: bool, deferred_click: Option<bool>, start: [f32; 2], moved: bool },
     SpriteSlice(Box<crate::sprite_slice_editor::SliceDrag>),
+    SpritePreviewPan(sprite_preview::PreviewPan),
     HierReparent { entity: Entity, start: [f32; 2], active: bool, camera_canvas: Option<Entity>, preserve_inspector: bool },
     DockTab { src_path: String, src_idx: usize, label: String, start_pos: [f32; 2], active: bool },
     DockSplitter { path: String, axis: SplitAxis, parent_rect: UiRect },
@@ -144,6 +146,7 @@ impl EditorInputController {
         self.cursor_px = [x, y];
         if state.script_debug.paused.is_some() { return; }
         if state.canvas_nav.pick.is_some() { state.canvas_nav.cursor = tree.and_then(|tree| crate::canvas_nav_gizmos::scene_point(tree, [x, y])); }
+        if self.move_sprite_preview(state) { return; }
         if crate::inspector_panel::script_actions::move_scrub(state, app, x) { return; }
         if crate::inspector_particle_2d::pointer_move([x, y], state) || crate::particle_preview::input::captured_move(&mut state.particle_preview, x) { return; }
         if crate::lighting_2d_input::motion(state, app, self.cursor_px) { return; }
@@ -221,7 +224,7 @@ impl EditorInputController {
                 if let Some(ActiveDrag::SpriteAsset { moved, .. }) = &mut self.active_drag { *moved = crossed; }
                 state.sprite_drop_hint = crossed && state.scene_is_2d && matches!(self.active_drag.as_ref(), Some(ActiveDrag::SpriteAsset { path, folder: false, .. }) if crate::canvas_ops::image_asset(path)) && tree.is_some_and(|tree| hover_name(tree, x, y) == "scene_view");
             }
-            ActiveDrag::SpriteSlice(_) => {}
+            ActiveDrag::SpriteSlice(_) | ActiveDrag::SpritePreviewPan(_) => {}
             ActiveDrag::Timeline2d(drag) => crate::timeline_2d_actions::move_pointer(drag, x, state),
             ActiveDrag::HierReparent { entity, start, mut active, camera_canvas, preserve_inspector } => {
                 if !active && (y - start[1]).hypot(x - start[0]) > 5.0 {
@@ -339,6 +342,7 @@ impl EditorInputController {
     ) {
         if crate::script_debug_ui::guard_mouse(state, button, btn_state, tree, self.cursor_px) { return; }
         if self.group_alpha_drag() && button != MouseButton::Left { return; }
+        if self.sprite_preview_button(state, button, btn_state) { return; }
         if btn_state.is_pressed() && state.game_input.captured && !crate::game_input::game_view_hit(tree, self.cursor_px) {
             state.release_game_input();
             state.flush_game_pointer(app);
@@ -355,7 +359,7 @@ impl EditorInputController {
         let sprite_drag = matches!(self.active_drag, Some(ActiveDrag::SpriteAsset { .. }));
         if sprite_drag && button != MouseButton::Left { return; }
         if self.active_drag.is_none() && crate::particle_preview::input::pointer(state, app, tree, self.cursor_px, button, btn_state) { return; }
-        let sprite_release = sprite_drag && btn_state == ElementState::Released;
+        let sprite_release = (sprite_drag || matches!(self.active_drag, Some(ActiveDrag::SpriteSlice(_)))) && btn_state == ElementState::Released;
         if !sprite_release && !self.group_alpha_drag() && let Some(button) = crate::game_input::mouse_button(button) {
             let pressed = btn_state.is_pressed();
             let action = if pressed { PointerAction::Press(button) } else { PointerAction::Release(button) };
@@ -595,12 +599,7 @@ impl EditorInputController {
             }
         }
 
-        if name == "SpriteSliceCanvas" && matches!(button, MouseButton::Left | MouseButton::Middle) {
-            crate::keyboard::finish_text_focus(state, app);
-            state.close_menus();
-            self.active_drag = crate::sprite_slice_editor::begin_drag(state, rect, self.cursor_px, button == MouseButton::Middle).map(|drag| ActiveDrag::SpriteSlice(Box::new(drag)));
-            return;
-        }
+        if self.press_sprite_preview(state, app, &name, rect, button) { return; }
 
         if name == "scene_view" && button != MouseButton::Left {
             state.tile_brush.pointer_left();

@@ -1,5 +1,8 @@
 //! Sprite Atlas authoring and published-page inspection.
 
+use crate::canvas_preview::{PreviewCamera, PreviewTransform};
+use me_ui::UiRect;
+use std::collections::HashMap;
 use crate::inspector_2d::{action, field, picker};
 use crate::kit;
 use crate::menu_engine::{MenuEntry, item};
@@ -24,7 +27,8 @@ pub(crate) struct AtlasDraft {
     selected: Option<SpriteKey>,
     page: u32,
     padding_overlay: bool,
-    one_to_one: bool,
+    preview: PreviewCamera,
+    page_preview_errors: HashMap<u32, String>,
     error: Option<String>,
     stale: bool,
 }
@@ -36,12 +40,28 @@ impl AtlasDraft {
         let author = author.unwrap_or_default();
         Self {
             path: path.to_owned(), applied: author.clone(), author, members: Default::default(), original: std::fs::read(path).ok(), packed: None,
-            selected: None, page: 0, padding_overlay: false, one_to_one: false, error, stale: false,
+            selected: None, page: 0, padding_overlay: false, preview: PreviewCamera::default(), page_preview_errors: HashMap::new(), error, stale: false,
         }
+    }
+
+    pub(crate) fn preview_camera(&mut self) -> (&Path, &mut PreviewCamera) { (&self.path, &mut self.preview) }
+
+    pub(crate) fn preview_transform(&self, view: UiRect) -> Option<PreviewTransform> {
+        Some(self.preview.transform(view, self.page_size()?, 0.0))
+    }
+
+    fn page_size(&self) -> Option<[u32; 2]> {
+        let page = self.packed.as_ref()?.pages.get(self.page as usize)?;
+        Some([page.width, page.height])
+    }
+
+    pub(crate) fn page_preview_error(&self, page_index: u32) -> Option<&str> {
+        self.page_preview_errors.get(&page_index).map(String::as_str)
     }
 
     fn set_manifest(&mut self, packed: Option<SpriteAtlasManifest>) {
         self.packed = packed;
+        self.page_preview_errors.clear();
         if let Some(manifest) = &self.packed {
             if let Some(region) = self.selected.and_then(|key| manifest.entries.iter().find(|entry| entry.key == key)) {
                 self.page = region.page_index;
@@ -80,11 +100,25 @@ pub(crate) fn preview_atlas_page(state: &EditorState) -> Option<(PathBuf, u32)> 
     if draft.packed.is_some() && state.selected_asset.as_deref() == Some(&draft.path) { Some((draft.path.clone(), draft.page)) } else { None }
 }
 
-pub(crate) fn preview_page_rect(state: &EditorState, size: [u32; 2], view: [f32; 2]) -> [f32; 4] {
-    let size = size.map(|side| side.max(1) as f32);
-    let scale = if state.sprite_atlas.as_ref().is_some_and(|draft| draft.one_to_one) { 1.0 } else { (view[0] / size[0]).min(view[1] / size[1]) };
-    let [w, h] = size.map(|side| side * scale);
-    [(view[0] - w) * 0.5, (view[1] - h) * 0.5, w, h]
+pub(crate) fn set_page_preview_error(state: &mut EditorState, path: &Path, page_index: u32, error: Option<String>) {
+    let Some(draft) = state.sprite_atlas.as_mut().filter(|draft| draft.path == path) else { return };
+    if let Some(error) = error { draft.page_preview_errors.insert(page_index, error); } else { draft.page_preview_errors.remove(&page_index); }
+}
+
+pub(crate) fn zoom_preview(state: &mut EditorState, view: UiRect, pos: [f32; 2], delta: f32) {
+    let Some(draft) = &mut state.sprite_atlas else { return };
+    if let Some(size) = draft.page_size() { draft.preview.zoom_at(view, size, 0.0, pos, delta); }
+}
+
+pub(crate) fn select_preview_entry(state: &mut EditorState, view: UiRect, pos: [f32; 2]) {
+    let Some(draft) = &mut state.sprite_atlas else { return };
+    let Some(transform) = draft.preview_transform(view) else { return };
+    let [px, py] = transform.to_source(pos);
+    let Some(manifest) = &draft.packed else { return };
+    if let Some(entry) = manifest.entries.iter().find(|entry| {
+        let [x, y, w, h] = entry.content_rect_px.map(|side| side as f32);
+        entry.page_index == draft.page && px >= x && px < x + w && py >= y && py < y + h
+    }) { draft.selected = Some(entry.key); }
 }
 
 pub(crate) fn build(tree: &mut UiTree, state: &EditorState, path: &Path, w: f32, h: f32) -> UiNodeId {
@@ -125,25 +159,33 @@ pub(crate) fn build(tree: &mut UiTree, state: &EditorState, path: &Path, w: f32,
         action(tree, state, tools, id, name);
     }
     tree.add_child(body, tools);
-    let view_w = (w - 30.0).max(24.0);
-    let view_h = (h * 0.35).clamp(100.0, 320.0);
+    if let Some(error) = draft.page_preview_error(page.page_index) {
+        text(tree, body, "AtlasPagePreviewError", &format!("Source fallback · {error}"), pk::WARN, (w - 20.0).max(20.0));
+    }
+    let view_w = (w - 30.0).max(24.0).round();
+    let view_h = (h * 0.35).clamp(100.0, 320.0).round();
     let view = tree.spawn("SpriteAtlasPagePreview", WidgetKind::ViewportSlot { view_id: ATLAS_VIEW_ID, title: "Sprite atlas page".into() }, UiStyle {
         width: Some(view_w), height: Some(view_h), clip_children: true, flex_shrink: 0.0, fill_color: pk::INPUT, ..Default::default()
     });
-    let [px, py, pw, ph] = preview_page_rect(state, [page.width, page.height], [view_w, view_h]);
-    let [sx, sy] = [pw / page.width as f32, ph / page.height as f32];
-    for entry in manifest.entries.iter().filter(|entry| entry.page_index == page.page_index) {
-        let selected = Some(entry.key) == draft.selected;
-        let pad = if draft.padding_overlay { draft.applied.padding_px as f32 } else if selected { 0.0 } else { continue };
-        let [x, y, width, height] = entry.content_rect_px.map(|n| n as f32);
-        let size = [(width + 2.0 * pad) * sx, (height + 2.0 * pad) * sy];
-        let [w, h] = if selected { size.map(|side| side.max(4.0)) } else { size };
-        let outline = tree.spawn("SpriteAtlasPagePreview::region", WidgetKind::Panel, UiStyle {
-            absolute_pos: Some([px + (x - pad) * sx + (size[0] - w) * 0.5, py + (y - pad) * sy + (size[1] - h) * 0.5]),
-            width: Some(w), height: Some(h), overlay: true, corner_radius: 0.0,
-            border_color: if selected { pk::WARN } else { pk::IC_CANVAS }, border_width: 1.0, ..Default::default()
-        });
-        tree.add_child(view, outline);
+    let transform = draft.preview_transform(UiRect { x: 0.0, y: 0.0, width: view_w, height: view_h }).unwrap();
+    let entries = || manifest.entries.iter().filter(|entry| entry.page_index == page.page_index);
+    if draft.padding_overlay {
+        let pad = draft.applied.padding_px as f32;
+        for entry in entries() {
+            let [x, y, w, h] = entry.content_rect_px.map(|side| side as f32);
+            preview_outline(tree, view, "Padding", transform.rect([x - pad, y - pad, w + 2.0 * pad, h + 2.0 * pad]), pk::IC_CANVAS);
+        }
+    }
+    if let Some(entry) = entries().find(|entry| Some(entry.key) == draft.selected) {
+        let [x, y, w, h] = transform.rect(entry.content_rect_px.map(|side| side as f32));
+        if draft.preview.is_fit() && (w < 4.0 || h < 4.0) {
+            // Fit can reduce a small entry to a fraction of a pixel. Keep its locator visible.
+            let [marked_w, marked_h] = [w.max(4.0), h.max(4.0)];
+            preview_outline(tree, view, "region", [x + (w - marked_w) * 0.5, y + (h - marked_h) * 0.5, marked_w, marked_h], pk::WARN);
+            preview_outline(tree, view, "SelectedContent", [x, y, w, h], pk::WARN);
+        } else {
+            preview_outline(tree, view, "region", [x, y, w, h], pk::WARN);
+        }
     }
     tree.add_child(body, view);
     if let Some(entry) = draft.selected.and_then(|key| manifest.entries.iter().find(|entry| entry.key == key)) {
@@ -151,6 +193,16 @@ pub(crate) fn build(tree: &mut UiTree, state: &EditorState, path: &Path, w: f32,
         text(tree, body, "AtlasEntryDetail", &format!("{caption} · {:?} px · {:?}", entry.content_rect_px, entry.filter_mode), pk::HI, w);
     }
     root
+}
+
+fn preview_outline(tree: &mut UiTree, view: UiNodeId, name: &str, [x, y, w, h]: [f32; 4], color: [f32; 4]) {
+    let size = &tree.get(view).unwrap().style;
+    if x + w <= 0.0 || y + h <= 0.0 || x >= size.width.unwrap() || y >= size.height.unwrap() { return; }
+    let outline = tree.spawn(format!("SpriteAtlasPagePreview::{name}"), WidgetKind::Panel, UiStyle {
+        absolute_pos: Some([x, y]), width: Some(w), height: Some(h), overlay: true, corner_radius: 0.0,
+        border_color: color, border_width: 1.0, ..Default::default()
+    });
+    tree.add_child(view, outline);
 }
 
 fn text(tree: &mut UiTree, parent: UiNodeId, id: &str, value: &str, color: [f32; 4], width: f32) {
@@ -220,8 +272,8 @@ pub(crate) fn handle_command(name: &str, state: &mut EditorState) -> bool {
             "SpriteAtlasPrevPageBtn" => draft.page = draft.page.saturating_sub(1),
             "SpriteAtlasNextPageBtn" => if let Some(manifest) = &draft.packed { draft.page = (draft.page + 1).min(manifest.pages.len().saturating_sub(1) as u32); },
             "SpriteAtlasPaddingToggle" => draft.padding_overlay = !draft.padding_overlay,
-            "SpriteAtlasFitBtn" => draft.one_to_one = false,
-            "SpriteAtlasOneToOneBtn" => draft.one_to_one = true,
+            "SpriteAtlasFitBtn" => draft.preview = PreviewCamera::default(),
+            "SpriteAtlasOneToOneBtn" => draft.preview = PreviewCamera::one_to_one(),
             _ => return false,
         }
     }

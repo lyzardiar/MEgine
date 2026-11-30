@@ -20,6 +20,9 @@ use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant, SystemTime};
 
+mod geometry;
+pub(crate) use geometry::{PreviewCamera, PreviewTransform};
+
 #[derive(Default)]
 pub(crate) struct CanvasPreview {
     views: HashMap<u32, Vec<OrderedQuad>>,
@@ -256,7 +259,7 @@ impl CanvasPreview {
         }
     }
 
-    fn prepare_asset_previews(&mut self, state: &EditorState, paint: &PaintOutput, renderer: &mut SceneRenderer) {
+    fn prepare_asset_previews(&mut self, state: &mut EditorState, paint: &PaintOutput, renderer: &mut SceneRenderer) {
         for slot in &paint.viewports {
             let id = slot.view_id;
             let size = [slot.rect.width.round(), slot.rect.height.round()];
@@ -274,21 +277,25 @@ impl CanvasPreview {
                 quads.push(OrderedQuad::sprite([(size[0] - w) * 0.5, (size[1] - h) * 0.5, w, h], uv, [1.0; 4], sprite.texture.texture, QuadFilter::Nearest, None));
             } else if id == crate::sprite_atlas_ui::ATLAS_VIEW_ID {
                 let Some((path, page_index)) = crate::sprite_atlas_ui::preview_atlas_page(state) else { continue };
-                let Some(meta) = asset_meta(&path) else { continue };
-                let assets = self.assets.get_or_insert_with(|| SpriteAssets::open(&state.project_root));
-                let Ok(page) = assets.as_mut().map_err(|_| ()).and_then(|assets| assets.preview_page(renderer, meta.guid, page_index).map_err(|_| ())) else { continue };
-                let rect = crate::sprite_atlas_ui::preview_page_rect(state, page.size, size);
+                let page = asset_meta(&path).ok_or_else(|| format!("Missing atlas sidecar for {}", state.rel_path(&path))).and_then(|meta| {
+                    let assets = self.assets.get_or_insert_with(|| SpriteAssets::open(&state.project_root));
+                    assets.as_mut().map_err(|error| error.clone()).and_then(|assets| assets.preview_page(renderer, meta.guid, page_index))
+                });
+                crate::sprite_atlas_ui::set_page_preview_error(state, &path, page_index, page.as_ref().err().cloned());
+                let Ok(page) = page else { continue };
+                let Some(transform) = state.sprite_atlas.as_ref().and_then(|draft| draft.preview_transform(local_rect(slot.rect))) else { continue };
+                let rect = transform.image(page.size);
                 let quads = self.views.entry(id).or_default();
                 checkerboard(quads, size);
                 quads.push(OrderedQuad::sprite(rect, [0.0, 0.0, 1.0, 1.0], [1.0; 4], page.texture, QuadFilter::Nearest, None));
             } else if is_editor || id == crate::sprite_importer::VIEW_ID {
                 let path = if is_editor { state.sprite_import.as_ref().map(|draft| draft.path()) } else { state.selected_asset.as_deref() };
-                if let Some(path) = path { self.prepare_sprite_preview(state, renderer, id, path, size, is_editor); }
+                if let Some(path) = path { self.prepare_sprite_preview(state, renderer, id, path, local_rect(slot.rect), is_editor); }
             }
         }
     }
 
-    fn prepare_sprite_preview(&mut self, state: &EditorState, renderer: &mut SceneRenderer, id: u32, path: &Path, size: [f32; 2], is_editor: bool) {
+    fn prepare_sprite_preview(&mut self, state: &EditorState, renderer: &mut SceneRenderer, id: u32, path: &Path, view: me_ui::UiRect, is_editor: bool) {
         let stamp = sprite_stamp(path);
         if self.source_previews.get(&id).is_none_or(|preview| preview.path != path || preview.stamp != stamp) {
             let settings = asset_meta(path).and_then(|meta| meta.sprite_settings()).unwrap_or_default();
@@ -299,12 +306,14 @@ impl CanvasPreview {
         }
         let preview = &self.source_previews[&id];
         let image = preview.texture;
-        let (pivot, filter) = state.sprite_import.as_ref().filter(|draft| draft.path() == path)
-            .map_or((preview.pivot, preview.filter), |draft| (draft.settings.pivot, draft.settings.filter_mode));
-        let rect = crate::sprite_importer::preview_image_rect(state, path, image.size, size, is_editor);
+        let draft = state.sprite_import.as_ref().filter(|draft| draft.path() == path);
+        let (pivot, filter) = draft.map_or((preview.pivot, preview.filter), |draft| (draft.settings.pivot, draft.settings.filter_mode));
+        if is_editor && draft.is_none_or(|draft| draft.source_size != image.size) { return; }
+        let filter = if is_editor && draft.is_some_and(|draft| draft.preview.is_one_to_one()) { QuadFilter::Nearest } else { sprite_filter(filter) };
+        let rect = crate::sprite_importer::preview_image_rect(state, path, image.size, [view.width, view.height], is_editor);
         let output = self.views.entry(id).or_default();
-        checkerboard(output, size);
-        output.push(OrderedQuad::sprite(rect, [0.0, 0.0, 1.0, 1.0], [1.0; 4], image.texture, sprite_filter(filter), None));
+        checkerboard(output, [view.width.round(), view.height.round()]);
+        output.push(OrderedQuad::sprite(rect, [0.0, 0.0, 1.0, 1.0], [1.0; 4], image.texture, filter, None));
         if !is_editor {
             let [x, y, w, h] = rect;
             let pivot = [x + pivot[0] * w, y + (1.0 - pivot[1]) * h];
@@ -346,6 +355,8 @@ impl CanvasPreview {
         entries.insert(reference.path, SpriteCacheEntry { path, stamp, sprite, diagnostic });
     }
 }
+
+fn local_rect(rect: me_ui::UiRect) -> me_ui::UiRect { me_ui::UiRect { x: 0.0, y: 0.0, ..rect } }
 
 fn checkerboard(output: &mut Vec<OrderedQuad>, [width, height]: [f32; 2]) {
     for y in 0..(height as u32).div_ceil(12) {

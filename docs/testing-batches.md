@@ -449,6 +449,16 @@ python "$proof/verify-narrow.py" --bin $bin --candidate a1eb00a
 
 本项纳入批次 6 的图集补充，计数 **2/3**。原生拖放继续排队。
 
+##### UA-05 图集页与切片画布预览（`subtask_7b1d3718`）
+
+| 项目 | 记录 |
+| --- | --- |
+| 变更路径 | `crates/me-editor/src/canvas_preview{.rs,/geometry.rs}`、`sprite_atlas_ui.rs`、`sprite_importer.rs`、`sprite_slice_editor.rs`、`dock_host.rs`、`controls{.rs,/sprite_preview.rs,/wheel.rs,/window.rs}`、`keyboard.rs`、`headless_canvas/atlas{.rs,/preview_navigation.rs}` |
+| 验证命令 | `cargo check --locked --offline -p me-editor --message-format=short`、`cargo build --locked --offline -p me-editor`、`target/debug/me-editor.exe --nographics --verify-sprite-atlas-editor tmp/docs-artifacts/subtask_7b1d3718` |
+| 风险和待测 | 图集成员区、切片字段布局合入后的整合回归。桌面键鼠捕获、跨屏 DPI 切换及正式 Release Editor／CLI／Player 候选按批次验证。 |
+| 局部结果 | Windows Debug Editor 离屏验证退出 0。150% DPI 下两路各读回 32 个红青 texel，均为 1 物理 px／0.666667 逻辑 px。图集／切片滚轮锚点偏差为 0.000092／0.000000 物理 px，切片中键位移为 (23, −17) 物理 px。Fit、Padding 边界、Repack 稳定键与 0→1→0 页绑定、缺页恢复、1 px 手柄调整及 Pivot／Border 单次撤销通过。UA-01 冷启动三页与 16 个高亮像素、UA-02 四条引导线及四个标注通过。 |
+| 状态 | 局部验证通过，待合入批次复验。Debug 验证使用 `editbin /STACK:16777216 target/debug/me-editor.exe` 扩大测试 EXE 的栈预留。离屏产物已在回执前清理。 |
+
 ##### 进阶 Canvas 投影、裁剪与输入（`task_1b3d126a`）
 
 - 变更位于 `crates/me-{scene,render,gpu,ui,ui-bridge,editor,player}/`、`Cargo.lock`、`crates/me-scene/tests/fixtures/legacy-v4.*` 和 `assets/canvas-render-modes/scenes/Main.mscene.ron{,.meta}`。场景写入 v5，兼容读取 v2／v3／v4。共享运行时以同帧出图相机计算 World／Camera／Overlay 并保序绘制，按绘制逆序处理有向裁剪和指针命中。相机绑定随保存、删除撤销及 Play／Stop 恢复。

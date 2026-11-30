@@ -9,6 +9,7 @@ impl EditorInputController {
         if crate::lighting_2d_input::finish(state, app, false) { self.active_drag = None; }
         self.tile_brush_pointer_left(state);
         self.cancel_sprite_asset_drag(state);
+        self.cancel_sprite_preview_drag(state);
         self.space_held = false;
         state.canvas_nav.pick = None;
         state.canvas_nav.alt = false;
