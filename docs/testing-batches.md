@@ -3699,6 +3699,13 @@ python -X utf8 "$proof/verify.py" run-05
 
 四条命令均退出 0。项目测试 4 通过、0 失败，包含超过 260 字符的最终回执、拒绝覆盖和暂存清理。逐进程命令、绝对路径、回执、退出码及四程序指纹见 `tmp/docs-artifacts/testing-batches/batch-12/task_f2231b7b/run-05/report.json`，同目录保存各组输出；上一级保存构建、测试和 Clippy 日志。该修复归入原批次，计数保持 **3/3**，待独立 QA 复验与批次结算。原生桌面验证沿原队列跟踪。
 
+## Sprite 图集与像素相机 UE · Game 槽、输入与相机状态（`subtask_0b8e6e5d`）
+
+- 变更覆盖 `crates/me-editor/src/{game_input,viewport_tabs,compositor,canvas_preview,headless,main,inspector_2d,inspector_2d_actions}.rs`、`viewport_tabs/game_stats.rs` 及 `crates/me-render/src/{pixel_perfect,sprite_pass}.rs`。固定宽高比留边后取整物理槽，像素世界按槽 1:1 合成。Canvas 使用槽与原生 DPI，Stats 提前展示参考 RT、倍率、带符号世界矩形和 L/R/T/B 裁切。
+- 局部验证使用 `cargo check --locked --offline -p me-editor -p me-render --message-format=short`、`cargo test --locked --offline -q -p me-render --test pixel_perfect_frame`、Editor `--nographics --verify-sprite-atlas-editor <输出目录>` 和同候选 CLI `cook`、Player `--headless-capture`／`--simulate-click`。四组槽的红／青交替色段宽分别为 3／4／3／1 px，起点分别为 `(468,270)`、`(624,360)`、`(500,384)`、`(116,67)`。`240×135` 的矩形是 `(-40,-23,320,180)`，L/R/T/B 裁切 `40/40/23/22` px。`1025×769` 的左右留边 `32/33` px、上下 `114/115` px，`(8,8)` 命中且 `(2,2)` 无变化。固定 16:9 槽在 DPI 1.25、Render Scale 1.25 时为 `(70,29,960,540)`，按钮 `(5,5,30,25)`，逻辑指针 `(72,37.2)` 对应物理 `(90,46.5)` 并命中。槽外点击无变化。
+- 快速检查已通过。AMD Radeon RX 6800 XT／Vulkan 上，渲染定向测试 4 项及 Editor 槽位／DPI 测试 3 项通过。四组 Editor／Player 内容槽完整 RGBA 一致。Editor 验证另覆盖窄槽 Stats 可见性、零槽恢复、无效值缓冲、Undo／Redo、保存重开、主相机切换、回退条件和 Play／Pause／Stop。本地调试版 Editor 使用 8 MiB 链接栈复跑验证器。
+- 待 UE 统一 Release 候选复验 P1–P3，覆盖原生缩至零尺寸后的恢复、跨屏 DPI 切换、Frame Debugger 几何和普通 Canvas／3D Game 回归，并与 UA-08 执行 Inspector 窄栏与焦点走查。重点核对物理坐标桥接、输入捕获释放以及回退时 Render Scale 恢复。证据目录使用 `tmp/docs-artifacts/`，本任务的离屏图片和构建产物在回执前清理。
+
 ## v2 批次 13 · 双端 CanvasGroup 合成与输入门控（`task_79893066`）
 
 实现与固定 Release 候选为 `37cbd9486a05f3f1ca7e5955c1b92c9cbec332c6`，本项计入批次 13 **1/3**。合入场景与事务 `2bb2bb4`、QuickJS `52ae3be`、共享运行态 `a9955db`、Inspector `b07b3df`、夹具 `a95d254`。范围为 `crates/me-{scene,script,ui,ui-bridge,gpu,editor,player}/`、`assets/canvas-group/` 和 `scripts/check-canvas-group.py`。核对 [CanvasGroup 规格](designs/canvas-group.md) 与 [cf139b4 获批 UE 规格](designs/canvas-group-ue.md)。

@@ -15,14 +15,14 @@ fn pixel_perfect_layout_matches_integer_display_and_crops() {
         },
         ..Default::default()
     };
-    for (size, scale, offset, world_size) in [
-        ([960, 540], 3, [0, 0], [960, 540]),
-        ([1280, 720], 4, [0, 0], [1280, 720]),
-        ([1025, 769], 3, [32, 114], [960, 540]),
-        ([240, 135], 1, [-40, -23], [320, 180]),
+    for (size, scale, world_rect, crop) in [
+        ([960, 540], 3, [0, 0, 960, 540], [0; 4]),
+        ([1280, 720], 4, [0, 0, 1280, 720], [0; 4]),
+        ([1025, 769], 3, [32, 114, 960, 540], [0; 4]),
+        ([240, 135], 1, [-40, -23, 320, 180], [40, 40, 23, 22]),
     ] {
         let layout = scene.pixel_perfect_layout(size, 4096).unwrap().unwrap();
-        assert_eq!((layout.scale, layout.offset, layout.world_size), (scale, offset, world_size));
+        assert_eq!((layout.scale, layout.world_rect(), layout.crop()), (scale, world_rect, crop));
     }
     assert_eq!(scene.pixel_perfect_layout([640, 0], 4096), Ok(None));
     assert!(scene.pixel_perfect_layout([640, 480], 256).is_err());

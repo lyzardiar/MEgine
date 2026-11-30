@@ -32,6 +32,18 @@ pub struct PixelPerfectLayout {
 }
 
 impl PixelPerfectLayout {
+    /// Complete integer-scaled world rectangle, including any parts outside the output.
+    pub fn world_rect(self) -> [i64; 4] {
+        [self.offset[0], self.offset[1], i64::from(self.world_size[0]), i64::from(self.world_size[1])]
+    }
+
+    /// World pixels clipped from the left, right, top and bottom, respectively.
+    pub fn crop(self) -> [u32; 4] {
+        let [x, y, w, h] = self.world_rect();
+        let [width, height] = self.output_size.map(i64::from);
+        [(-x).max(0), (x + w - width).max(0), (-y).max(0), (y + h - height).max(0)].map(|edge| edge as u32)
+    }
+
     /// Map the snapped world into the display rectangle for editor guides, clipped to visible pixels.
     pub fn editor_overlay(self, camera: &ExtractedCamera) -> (Mat4, [u32; 4]) {
         let (rect, visible) = self.rectangles();
@@ -40,11 +52,9 @@ impl PixelPerfectLayout {
     }
 
     pub(crate) fn rectangles(self) -> ([i64; 4], [u32; 4]) {
-        let [x, y] = self.offset;
-        let [w, h] = self.world_size.map(i64::from);
         let min = self.offset.map(|axis| axis.max(0) as u32);
         let max = [0, 1].map(|axis| (self.offset[axis] + i64::from(self.world_size[axis])).min(i64::from(self.output_size[axis])) as u32);
-        ([x, y, w, h], [min[0], min[1], max[0] - min[0], max[1] - min[1]])
+        (self.world_rect(), [min[0], min[1], max[0] - min[0], max[1] - min[1]])
     }
 }
 

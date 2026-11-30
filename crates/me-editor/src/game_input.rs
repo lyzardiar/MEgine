@@ -7,6 +7,7 @@ use crate::state::{EditorState, FocusPanel};
 use me_app::App;
 use me_base::Vec2;
 use me_ecs::bevy_ecs;
+use me_render::{ExtractedScene, PixelPerfectLayout};
 use me_platform::{GamepadId, GamepadState, InputState, KeyCode, Modifiers, MouseButton};
 use me_scene::{CanvasScaleMode, CanvasScaler, UiCanvas};
 use me_ui::pointer::PointerAction;
@@ -28,6 +29,53 @@ pub(crate) fn game_viewport_metrics(world: &me_ecs::World) -> GameViewportMetric
     world.get_resource::<GameViewportMetrics>().copied().unwrap_or(GameViewportMetrics { texture_limit: 4096, dpi_scale: 1.0 })
 }
 
+/// Last measured live Game slot. Canvas authoring retains its separate last valid reference.
+#[derive(Clone, Copy, Default, me_ecs::Resource)]
+pub(crate) struct GameContentSlot(pub Option<UiRect>);
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(crate) enum GamePixelStatus {
+    NoCamera,
+    Disabled,
+    Paused,
+    Unavailable(&'static str),
+    Active(PixelPerfectLayout),
+}
+
+impl GamePixelStatus {
+    pub(crate) fn label(self) -> &'static str {
+        match self {
+            Self::NoCamera => "No active camera",
+            Self::Disabled => "Disabled",
+            Self::Paused => "Paused · zero Game slot",
+            Self::Unavailable(_) => "Pixel Perfect unavailable",
+            Self::Active(layout) if layout.crop() != [0; 4] => "Active · Cropped",
+            Self::Active(_) => "Active",
+        }
+    }
+}
+
+pub(crate) fn physical_game_slot(slot: UiRect) -> Option<UiRect> {
+    let size = [slot.width, slot.height];
+    (valid_game_size(size) && [slot.x, slot.y].into_iter().all(f32::is_finite)).then(|| UiRect {
+        x: slot.x.round(), y: slot.y.round(), width: slot.width.round(), height: slot.height.round(),
+    })
+}
+
+pub(crate) fn game_pixel_status(scene: &ExtractedScene, slot: UiRect, texture_limit: u32) -> GamePixelStatus {
+    if scene.active_camera.is_none() { return GamePixelStatus::NoCamera; }
+    if scene.camera.pixel_perfect_2d.is_none() { return GamePixelStatus::Disabled; }
+    let Some(slot) = physical_game_slot(slot) else { return GamePixelStatus::Paused; };
+    let size = physical_size([slot.width, slot.height]);
+    match scene.pixel_perfect_layout(size, texture_limit) {
+        Ok(None) => GamePixelStatus::Disabled,
+        Ok(Some(_)) if size.into_iter().any(|side| side > texture_limit) =>
+            GamePixelStatus::Unavailable("Game slot exceeds the GPU texture limit"),
+        Ok(Some(layout)) => GamePixelStatus::Active(layout),
+        Err(reason) => GamePixelStatus::Unavailable(reason),
+    }
+}
+
 pub(crate) type GameSlot = ([f32; 2], [u32; 2], f32);
 
 fn valid_game_size(size: [f32; 2]) -> bool { size.into_iter().all(|axis| axis.is_finite() && axis >= 1.0) }
@@ -38,11 +86,8 @@ fn valid_game_slot(viewport: CanvasViewport) -> Option<GameSlot> {
 }
 
 pub(crate) fn game_view_hit(tree: &UiTree, cursor: [f32; 2]) -> bool {
-    match hover_name(tree, cursor[0], cursor[1]).as_str() {
-        "game_view" => true,
-        "GameStatsOverlay" => find_named_rect(tree, "game_view").is_some_and(|slot| me_ui::rect_layout::contains_pixel(slot, cursor)),
-        _ => false,
-    }
+    matches!(hover_name(tree, cursor[0], cursor[1]).as_str(), "game_view" | "GameViewportStage" | "GameStatsOverlay")
+        && find_named_rect(tree, "game_view").and_then(physical_game_slot).is_some_and(|slot| me_ui::rect_layout::contains_pixel(slot, cursor))
 }
 
 #[derive(Default)]
@@ -137,6 +182,7 @@ impl EditorState {
     }
 
     pub(crate) fn sync_game_slot(&mut self, app: &mut App, slot: UiRect) {
+        app.world.insert_resource(GameContentSlot(physical_game_slot(slot)));
         let view = sync_game_view(app, self, slot).1;
         app.world.resource_scope(|world, mut canvas: me_ecs::Mut<CanvasRuntime>| { canvas.layout_frame_with_text(world, view, None); });
         if !self.remember_game_view(view.viewport) {
@@ -161,10 +207,11 @@ impl EditorState {
         let mut paint = collect(&tree);
         let slot = paint.viewports.iter().find(|slot| slot.view_id == 2).map(|slot| slot.rect);
         let prior = app.world.resource::<CanvasRuntime>().frame().view().map(|view| view.viewport);
-        let next = slot.map(|slot| game_slot_viewport(&app.world, slot)).filter(|viewport| valid_game_slot(*viewport).is_some());
+        let next = slot.and_then(|slot| game_slot_viewport(&app.world, slot));
         let reference_changed = next.is_some_and(|viewport| valid_game_slot(viewport) != self.last_valid_game_slot || Some(viewport) != prior);
-        if reference_changed || (self.game_input.captured && next.is_none()) {
-            self.sync_game_slot(app, next.map_or(UiRect::default(), |viewport| viewport.window_slot));
+        let current = app.world.get_resource::<GameContentSlot>().and_then(|slot| slot.0);
+        if reference_changed || slot.and_then(physical_game_slot) != current || (self.game_input.captured && next.is_none()) {
+            self.sync_game_slot(app, slot.unwrap_or_default());
             tree = crate::workspace::build_editor_ui_tree(&theme, app, self, width, height);
             paint = collect(&tree);
         }
@@ -240,7 +287,7 @@ impl EditorState {
         }
         let captured = self.game_captured();
         if !captured && (action != PointerAction::Move || !inside && self.game_input.last_hit.is_none()) { return false; }
-        let Some(slot) = find_named_rect(tree, "game_view") else {
+        let Some(slot) = find_named_rect(tree, "game_view").and_then(physical_game_slot) else {
             self.release_game_input();
             return false;
         };
@@ -273,7 +320,7 @@ impl EditorState {
     pub(crate) fn game_wheel(&mut self, tree: &UiTree, position: [f32; 2], delta: MouseScrollDelta, shift: bool, app: &mut App) -> bool {
         if !game_view_hit(tree, position) { return false; }
         if !self.game_live() || !self.game_input.window_accepts_input() { return self.is_playing; }
-        let Some(slot) = find_named_rect(tree, "game_view") else { return false; };
+        let Some(slot) = find_named_rect(tree, "game_view").and_then(physical_game_slot) else { return false; };
         self.flush_game_pointer(app);
         let view = sync_game_view(app, self, slot).1;
         let (delta, raw) = match delta {
@@ -314,57 +361,56 @@ pub(crate) fn viewport_dimensions(world: &me_ecs::World, size: [f32; 2]) -> [u32
     size.map(|value| ((value.round().max(64.0) * render_scale).round() as u32).clamp(64, 4096))
 }
 
-pub(crate) fn game_viewport_dimensions(world: &me_ecs::World, size: [f32; 2]) -> [u32; 2] {
-    if !valid_game_size(size) { return [0; 2]; }
-    let physical = physical_size(size);
-    if game_has_pixel_viewport(world, physical) { physical } else { viewport_dimensions(world, size) }
-}
-
-#[cfg(test)]
-fn game_canvas_viewport(world: &me_ecs::World, size: [f32; 2], target: [u32; 2]) -> CanvasViewport {
-    CanvasViewport { dpi_scale: game_viewport_metrics(world).dpi_scale, ..canvas_viewport(size, target) }
-}
-
-fn game_has_pixel_viewport(world: &me_ecs::World, physical: [u32; 2]) -> bool {
-    let max_side = game_viewport_metrics(world).texture_limit;
-    physical.into_iter().all(|side| side <= max_side) && world.get_resource::<me_render::ExtractedScene>()
-        .is_some_and(|scene| matches!(scene.pixel_perfect_layout(physical, max_side), Ok(Some(_))))
-}
-
 pub(crate) fn physical_size(size: [f32; 2]) -> [u32; 2] {
     size.map(|value| value.round().max(1.0) as u32)
 }
 
-fn game_slot_viewport(world: &me_ecs::World, slot: UiRect) -> CanvasViewport {
-    game_target_viewport(world, slot, game_viewport_dimensions(world, [slot.width, slot.height]))
-}
-
-pub(crate) fn game_target_viewport(world: &me_ecs::World, slot: UiRect, target_size: [u32; 2]) -> CanvasViewport {
-    CanvasViewport { window_slot: slot, target_size, dpi_scale: game_viewport_metrics(world).dpi_scale }
-}
-
-pub(crate) fn game_view(world: &me_ecs::World, slot: UiRect, target_size: [u32; 2], scene: &me_render::ExtractedScene) -> CanvasView {
+fn game_slot_viewport(world: &me_ecs::World, slot: UiRect) -> Option<CanvasViewport> {
+    let physical = physical_game_slot(slot)?;
     let metrics = game_viewport_metrics(world);
-    let viewport = game_target_viewport(world, slot, target_size);
+    let scene = world.resource::<ExtractedScene>();
+    let viewport = viewport_for_game_slot(world, physical, game_pixel_status(scene, physical, metrics.texture_limit));
+    valid_game_slot(viewport).map(|_| viewport)
+}
+
+fn viewport_for_game_slot(world: &me_ecs::World, physical: UiRect, pixel: GamePixelStatus) -> CanvasViewport {
+    let size = [physical.width, physical.height];
+    let metrics = game_viewport_metrics(world);
+    let target_size = if matches!(pixel, GamePixelStatus::Active(_)) { physical_size(size) }
+        else { viewport_dimensions(world, size).map(|side| side.min(metrics.texture_limit)) };
+    CanvasViewport { window_slot: physical, target_size, dpi_scale: metrics.dpi_scale }
+}
+
+pub(crate) fn live_game_pixel_status(world: &me_ecs::World) -> GamePixelStatus {
+    let slot = world.get_resource::<GameContentSlot>().and_then(|slot| slot.0).unwrap_or_default();
+    game_pixel_status(world.resource::<ExtractedScene>(), slot, game_viewport_metrics(world).texture_limit)
+}
+
+pub(crate) fn game_view(world: &me_ecs::World, slot: UiRect, target_size: [u32; 2], scene: &ExtractedScene) -> CanvasView {
+    let metrics = game_viewport_metrics(world);
+    let window_slot = physical_game_slot(slot).unwrap_or(slot);
+    let viewport = CanvasViewport { window_slot, target_size, dpi_scale: metrics.dpi_scale };
     CanvasView::from_extracted(2, viewport, scene, metrics.texture_limit)
 }
 
 pub(crate) fn sync_game_view(app: &mut App, state: &EditorState, slot: UiRect) -> (crate::ViewportSceneSlot, CanvasView) {
-    let size = [slot.width, slot.height];
-    let dpi_scale = game_viewport_metrics(&app.world).dpi_scale;
-    if !valid_game_size(size) || ![slot.x, slot.y, dpi_scale].into_iter().all(f32::is_finite) || dpi_scale <= 0.0 {
-        return (None, CanvasView::new(2, CanvasViewport { window_slot: slot, target_size: [0; 2], dpi_scale }, None));
-    }
-    let aspect = slot.width / slot.height;
-    app.world.resource_mut::<me_render::ExtractedScene>().aspect = aspect;
+    let metrics = game_viewport_metrics(&app.world);
+    let Some(physical) = physical_game_slot(slot).filter(|_| metrics.dpi_scale.is_finite() && metrics.dpi_scale > 0.0) else {
+        return (None, CanvasView::new(2, CanvasViewport { window_slot: slot, target_size: [0; 2], dpi_scale: metrics.dpi_scale }, None));
+    };
+    let aspect = physical.width / physical.height;
+    app.world.resource_mut::<ExtractedScene>().aspect = aspect;
     app.tick_edit_only();
-    let [w, h] = game_viewport_dimensions(&app.world, size);
     let mut scene = crate::build_viewport_scene(app, state, false, aspect);
-    if physical_size(size).into_iter().any(|side| side > game_viewport_metrics(&app.world).texture_limit) {
+    let pixel = game_pixel_status(&scene, physical, metrics.texture_limit);
+    let viewport = viewport_for_game_slot(&app.world, physical, pixel);
+    let [w, h] = viewport.target_size;
+    // An oversized physical slot can still have a smaller fallback target. Do not re-enable pixel rendering on it.
+    if [physical.width, physical.height].into_iter().any(|side| side > metrics.texture_limit as f32) {
         scene.camera.pixel_perfect_2d = None;
     }
-    let view = game_view(&app.world, slot, [w, h], &scene);
-    (valid_game_slot(view.viewport).map(|_| (scene, w, h)), view)
+    let view = CanvasView::from_extracted(2, viewport, &scene, metrics.texture_limit);
+    (valid_game_slot(viewport).map(|_| (scene, w, h)), view)
 }
 
 pub(crate) fn mouse_button(button: winit::event::MouseButton) -> Option<MouseButton> {
@@ -392,7 +438,7 @@ mod tests {
     fn pixel_perfect_game_input_uses_physical_size_and_native_dpi() {
         let mut world = me_ecs::World::new();
         world.insert_resource(RenderPipelineAsset { render_scale: 1.25, ..Default::default() });
-        world.insert_resource(GameViewportMetrics { texture_limit: 8192, dpi_scale: 1.5 });
+        world.insert_resource(GameViewportMetrics { texture_limit: 8192, dpi_scale: 1.25 });
         let camera = world.spawn_empty().id();
         world.insert_resource(ExtractedScene {
             active_camera: Some(camera),
@@ -401,16 +447,16 @@ mod tests {
                 pixel_perfect_2d: Some(PixelPerfectCamera2D::default()), ..Default::default()
             }, ..Default::default()
         });
-        let slot = [1025.0, 769.0];
-        let physical = game_viewport_dimensions(&world, slot);
-        assert_eq!(physical, [1025, 769]);
-        let viewport = game_canvas_viewport(&world, slot, physical);
-        assert_eq!(viewport.dpi_scale, 1.5);
-        let local = viewport.window_to_target([8.0, 8.0]).unwrap();
+        let slot = UiRect { x: 20.4, y: 14.6, width: 960.0, height: 540.0 };
+        let viewport = game_slot_viewport(&world, slot).unwrap();
+        assert_eq!(viewport.target_size, [960, 540]);
+        assert_eq!(viewport.dpi_scale, 1.25);
+        assert_eq!(viewport.window_slot, UiRect { x: 20.0, y: 15.0, ..slot });
+        let local = viewport.window_to_target([28.0, 23.0]).unwrap();
         assert!((Vec2::from_array(local) - Vec2::splat(8.0)).length() < 0.0001);
         world.resource_mut::<ExtractedScene>().camera.pixel_perfect_2d = None;
-        let scaled = game_viewport_dimensions(&world, slot);
-        assert_eq!(scaled, [1281, 961]);
-        assert_eq!(game_canvas_viewport(&world, slot, scaled).dpi_scale, 1.5);
+        let scaled = game_slot_viewport(&world, slot).unwrap();
+        assert_eq!(scaled.target_size, [1200, 675]);
+        assert_eq!(scaled.dpi_scale, 1.25);
     }
 }

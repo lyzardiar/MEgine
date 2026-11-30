@@ -148,10 +148,10 @@ impl CanvasPreview {
         if let Some(Ok(assets)) = &mut self.assets {
             for warning in assets.take_warnings() { state.log("WARN", warning); }
         }
-        if let Some(Some((_, width, height))) = scenes[1].as_deref()
+        if let Some(Some((scene, width, height))) = scenes[1].as_deref()
             && let Some(view) = paint.viewports.iter().find(|slot| slot.view_id == 2)
         {
-            state.remember_game_view(crate::game_input::game_target_viewport(&app.world, view.rect, [*width, *height]));
+            state.remember_game_view(game_view(&app.world, view.rect, [*width, *height], scene).viewport);
         }
         for (index, slot) in scenes.into_iter().enumerate() {
             let Some((scene, width, height)) = slot.and_then(Option::as_mut) else { continue };
