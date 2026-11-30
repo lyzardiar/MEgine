@@ -2720,3 +2720,62 @@ Windows RX 6800 XT／Vulkan，动画抓图目标为 sRGB、DPI 1。证据位于 
 | 兼容性与门禁 | 新 Player 以 `--frames 15` 打开两份候选 `MSCENE07` 二进制，分别与原 RON 的 320×180 RGBA 完全一致。架构门禁、Git 差异及资产元数据门禁通过，另核对两对原创 RON 夹具的 `.meta`、Scene Importer 和原 GUID。 |
 
 证据汇总 `tmp/docs-artifacts/testing-batches/canvas-auto-layout/task_ef8c85c1/receipt.md`。最终双端运行位于 `tmp/task-ef8c85c1-integration/tmp/docs-artifacts/testing-batches/canvas-auto-layout/14be9b432b0d4625a130ea00b51443bf/`。GPU 为 RX 6800 XT／Vulkan。定向离屏已完成。原生窗口拖拽、物理键鼠、跨屏 DPI 及其他显卡待批次验证。
+
+
+## Frame Debugger 双端集成与即时验收（`task_9dfcc2c0`）
+
+固定代码候选 `582c67b`，基线 `79e73c4`。Windows，AMD Radeon RX 6800 XT／Vulkan，Rust 1.100.1，Debug。复用了 `9696bb7` 的 Editor 后端及 `3924615` 的 Player 离屏入口，结合 `04a8791` 的图集冻结与预览视图校验。以 `13ef817` 核对实际 2D Draw 编码点、分页和混合提交，复用已接入冻结会话且带来源信息的 2D 路径。硬件查询从 `a0b2a9c` 纳入 `8b3e5ec`。修复 Vulkan 读回时，在各渲染提交内解析查询，随后独立提交复制到双缓冲 staging。该复制属于调试读回，报告按渲染提交和实际 Pass 编号。工作区同期 Editor 后台验证与时间戳草稿已逐项核对。
+
+变更覆盖 `crates/me-gpu/src/{timestamp,ordered_quad,draw_truncate,glyph_atlas,viewport_blit}.rs`、`crates/me-render/src/{frame_debugger.rs,frame_debugger/timing.rs,frame_debug_preview.rs,frame_2d.rs}`、`crates/me-editor/src/{compositor.rs,frame_debugger_capture.rs,frame_debugger_view.rs,headless_frame_debugger.rs,headless_frame_debugger/}`、`crates/me-player/src/{args,frame_debug_capture,legacy_scene,presentation,main}.rs` 和 `crates/me-ui-bridge/src/canvas_draw.rs`。
+
+| 夹具 | 实际 Pass／事件 | 指定步及像素证据 | 末步对常规渲染最大 RGBA 通道差 | 硬件总时长（Editor／Player，单次，ms） |
+| --- | --- | --- | --- | --- |
+| Canvas／Sprite | 3／3，清屏 → 世界 Sprite → Canvas | 0 为统一 RGBA `(20,26,38,255)`；1 绘出 4 个世界 Sprite，Player 的 Hero／Badge 采样分别为 `(6,182,212,255)`／`(250,204,21,255)`，HUD 和按钮仍为清屏色；2 绘制 Canvas | 0／0 | 0.05432／0.06504 |
+| 旧 PBR 展厅 | 19／193，7 个图节点，9 个 Bloom 子 Pass | 28 为主光阴影灰度图（Player 红通道 162～255）；145～179 为 Forward，178 到 179 加入唯一透明网格，Editor／Player 分别改变 239／683 像素；192 为最终 Resolve | 0／0 | 2.81264／2.88332 |
+
+两端开关计时的真实 Pass 范围、提交序号、Draw 参数与步骤顺序一致。禁用时各 Pass 和总耗时均为空，Editor 显示 `N/A`。缺特性测试用实际未启用 `TIMESTAMP_QUERY` 的设备模拟适配器的缺项状态，核对 `AdapterFeatureMissing`，并完成正交与 3D 的首末步回放。池上限探针读取 128 个有效 Pass，保留第 129、130 个无计时 Pass 的事件。
+
+Editor 三档离屏 Dock 为 1600×900、1024×720、880×640。移动相机后 Scene 变化 135,358 像素，冻结 Game 和内嵌预览均为 0。退出后 Game 更新 261,145 像素，再改相机更新 211,462 像素。Play 自动暂停及恢复、Stop 和资产重导入失效、目标不可用后的重捕和 Scene/Game 切换均通过。
+
+从仓库根目录执行的命令及退出码：
+
+```powershell
+# 退出 0
+cargo check --locked --offline -q --message-format=short -p me-editor -p me-player
+cargo build --locked --offline -q -p me-editor -p me-player
+python scripts/check-arch.py
+git diff --check 79e73c4..582c67b
+
+# 两次均退出 0
+$proof = 'tmp/docs-artifacts/frame-debugger-task-9dfcc2c0'
+& target/debug/me-editor.exe --nographics --verify-frame-debugger "$proof/editor-hw"
+& target/debug/me-editor.exe --nographics --verify-frame-debugger "$proof/editor-no-ts" --no-gpu-timestamps
+
+# 两种计时模式各执行一轮，各命令退出 0；末步使用同一进程的常规渲染对照
+$player = 'target/debug/me-player.exe'
+$project = "$proof/editor-hw/project"
+$canvas = 'assets/canvas-2d-mvp/scenes/Main.mscene.ron'
+$pbr = 'assets/pbr-showcase/scenes/Main.mscene'
+foreach ($mode in @('hw','disabled')) {
+    $timing = @()
+    if ($mode -eq 'disabled') { $timing += '--no-gpu-timestamps' }
+    foreach ($fixture in @(@('canvas',$canvas,@(0,1)), @('pbr',$pbr,@(28,145,178,179)))) {
+        $name, $scene, $steps = $fixture
+        $last = "$proof/player-$name-$mode-last"
+        & $player --project $project --scene $scene --width 1280 --height 720 --frame-debug-capture $last --headless-capture "$last/live.png" @timing
+        foreach ($step in $steps) {
+            & $player --project $project --scene $scene --width 1280 --height 720 --frame-debug-capture "$proof/player-$name-$mode-$step" --replay-step $step @timing
+        }
+    }
+}
+# 预期退出 1，并报告有效步骤范围
+& $player --project $project --scene $canvas --width 1280 --height 720 --frame-debug-capture "$proof/invalid-step" --replay-step 4294967295
+```
+
+定向命令 `cargo test --locked --offline -q -p <crate> <过滤词> -- --nocapture --test-threads=1` 均退出 0，共 27 通过、0 失败。过滤词为 `me-render frame_debug`（11）、`me-editor frame_debug`（6）、`me-editor debugger_blit`（1）、`me-player frame_debug`（4）、`me-player normal_capture`（2）、`me-gpu timestamp`（2）、`me-gpu draw_truncate`（1）。
+
+严格命令 `cargo clippy --locked --offline -q -p <crate> --all-targets --no-deps --message-format=short -- -D warnings` 中，`me-gpu`、`me-player` 退出 0，`me-render`、`me-editor` 退出 101。以相同命令比对 `79e73c4`，Render 剩余 6 条、Editor 剩余 10 条均为基线诊断，新增诊断为 0。架构门禁退出 0，8 条既有文件行数软提示。
+
+Editor 硬件／禁用模式生成的 `event_order.ron` SHA-256 均为 `e19e09ffad22088338616fcfd0a91f343f75b0da99a86c5d3acbb56e70cf4aad`。Player 末步 RGBA 哈希前缀为 Canvas `0c5b7c255cd8e801`、PBR `814e23cc2a4d5016`，两种模式一致。Editor／Player 可执行文件 SHA-256 分别为 `8cade867c8de08a5a4a5dde12046d14bca22b94ff354e5de829e0dc43eb286b6`／`268e51b847a97559e10aa3b7ae0783076690eff86795d7d59107090c8cc207d3`。原始报告、PNG 与日志按以上命令生成于 `$proof`，本次校验结束后已清理临时产物。
+
+状态为双端定向验收通过，计入 v2 下一批 1/3。原生 Dock 拖拽／跨窗口焦点、屏幕 DPI 与其他硬件适配器留待批次验证。
