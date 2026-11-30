@@ -483,6 +483,12 @@ python tmp/docs-artifacts/testing-batches/native-hub/verify.py
 
 四个程序的 SHA-256、逐命令退出码、启动回执、日志和截图存于 `tmp/docs-artifacts/testing-batches/native-hub/run-977a34a5ce29/`，摘要为 `summary.json`，构建和 Clippy 日志存于上一级。批次 7 累计 **1/3**。Windows 原生文件选择器、物理键鼠、跨屏 DPI／IME 及窗口模式就绪留待独立桌面会话复验。工程发现、安装核验和启动服务由本次后台验证覆盖。
 
+#### v2 · 2D 物理场景子模块快检（`subtask_2d76a177`）
+
+- 范围为 `crates/me-scene/`、`Cargo.lock` 和 `assets/physics-2d-mvp/scenes/Main.mscene.ron` 及侧车。场景写入 `MSCENE06`，兼容 v2～v5。2D 重力、物理组件、层号和 Tilemap 作者配置随场景保存，运行时分块由瓦片系统生成。
+- `cargo test --locked --offline -p me-scene` **18 通过、0 失败**，覆盖冻结归档、v5 绑定和旋转、v6 RON／二进制往返、场景侧车字节、撤销重做、复制及删除恢复，以及七实体夹具的零步射线和 36／90 步状态。v5 夹具取自 `66e0b87` 编码器，原始清单见 `tmp/docs-artifacts/task_36cdc9e9/baseline-v5/manifest.json`，验证日志见 `tmp/docs-artifacts/subtask_2d76a177/`。
+- 待集成验证 Editor 保存重开、物理 Inspector 和线框、旧 JSON 场景切换，以及 Player 的 0／36／90 帧像素。关注无物理字段场景加载时恢复默认重力、Play／Stop 的运行状态清理和新实体句柄重绑。功能批次由集成任务统一计数。
+
 ### B001 合并验证进度（2026-10-23）
 
 实现提交为 `4bf357b`、`9183cbf`、`a750f1b`；批次期间的解析性能修正、TCP测试夹具修正与验收脚本为同批补充，不增加任务数。原始证据位于 `tmp/docs-artifacts/testing-batches/B001/`；早期脚本库日志位于上一级 `B001-script-v8-tests.log`。原生编辑器报告为 `tmp/docs-artifacts/editor-performance-risk/b001-editor.json`，地形对照为 `tmp/docs-artifacts/frost-original-terrain/b001-booty-terrain.json`。

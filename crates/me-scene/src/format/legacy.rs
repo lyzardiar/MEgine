@@ -6,9 +6,11 @@ use rkyv::{Archive, Deserialize, Serialize};
 mod common;
 mod v3;
 mod v4;
+mod v5;
 use common::{DirLightRecord, MeshRecord, PointLightRecord};
 pub(super) use v3::decode_bin_v3;
 pub(super) use v4::decode_bin_v4;
+pub(super) use v5::decode_bin_v5;
 
 #[derive(Archive, Deserialize, Serialize)]
 struct CameraV2 {
@@ -50,6 +52,7 @@ pub(super) fn decode_bin_v2(bytes: &[u8]) -> Result<SceneAsset, SceneFormatError
     Ok(SceneAsset {
         schema_version: 2,
         name: scene.name,
+        physics_2d: Default::default(),
         entities: scene.entities.into_iter().map(|entity| EntityRecord {
             stable_id: entity.stable_id,
             name: entity.name,
@@ -80,6 +83,9 @@ pub(super) fn decode_bin_v2(bytes: &[u8]) -> Result<SceneAsset, SceneFormatError
             ui_image: None,
             ui_text: None,
             ui_button: None,
+            rigid_body_2d: None,
+            collider_2d: None,
+            tilemap_collider_2d: None,
         }).collect(),
     })
 }

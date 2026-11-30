@@ -5,6 +5,7 @@ use std::collections::HashMap;
 use crate::{CanvasScaler, RectTransform, RuntimeCanvasCameraBinding, SceneLayer, SceneName, SiblingIndex, UiButton, UiCanvas, UiImage, UiText};
 use bevy_ecs::prelude::*;
 use me_ecs::{LocalTransform, ParentEntity, WorldTransform};
+use me_physics::{Collider2D, PhysicsSettings2D, RigidBody2D, TilemapCollider2D, set_physics_settings_2d};
 use me_render::{Camera3D, SpriteRenderer};
 
 #[derive(Clone, Debug)]
@@ -18,6 +19,10 @@ pub enum CanvasComponentEdit {
     Image(Option<UiImage>),
     Text(Option<UiText>),
     Button(Option<UiButton>),
+    Layer(Option<u8>),
+    RigidBody2D(Option<RigidBody2D>),
+    Collider2D(Option<Collider2D>),
+    TilemapCollider2D(Option<TilemapCollider2D>),
 }
 
 impl CanvasComponentEdit {
@@ -41,6 +46,10 @@ impl CanvasComponentEdit {
             Self::Image(value) => Self::Image(swap(&mut entity, value)),
             Self::Text(value) => Self::Text(swap(&mut entity, value)),
             Self::Button(value) => Self::Button(swap(&mut entity, value)),
+            Self::Layer(layer) => Self::Layer(swap(&mut entity, &layer.map(SceneLayer)).map(|layer| layer.0)),
+            Self::RigidBody2D(value) => Self::RigidBody2D(swap(&mut entity, value)),
+            Self::Collider2D(value) => Self::Collider2D(swap(&mut entity, value)),
+            Self::TilemapCollider2D(value) => Self::TilemapCollider2D(swap(&mut entity, value)),
         }
     }
 
@@ -94,6 +103,17 @@ impl CanvasSpawn {
     }
 }
 
+pub(super) fn validate_physics_settings_2d(settings: PhysicsSettings2D) -> Result<(), TxError> {
+    if settings.gravity.into_iter().all(f32::is_finite) { Ok(()) } else { Err(TxError::InvalidPhysicsGravity) }
+}
+
+pub(super) fn apply_physics_settings_2d(world: &mut World, settings: PhysicsSettings2D) -> Result<InverseOp, TxError> {
+    validate_physics_settings_2d(settings)?;
+    let previous = world.get_resource::<PhysicsSettings2D>().copied().unwrap_or_default();
+    set_physics_settings_2d(world, settings);
+    Ok(InverseOp::RestorePhysicsSettings2D(previous))
+}
+
 impl TransactionLog {
     /// Rebind undo/redo history after a snapshot restore or replayed creation allocates new ECS handles.
     pub fn rebind_scene_entities(&mut self, entities: &HashMap<u64, Entity>) {
@@ -113,7 +133,7 @@ impl CommittedTransaction {
         self.spawned_entities.iter_mut().for_each(|entity| rebind_entity(entities, entity));
         for op in &mut self.forward_ops {
             match op {
-                SceneOp::Spawn { .. } => {}
+                SceneOp::Spawn { .. } | SceneOp::SetPhysicsSettings2D(_) => {}
                 SceneOp::SpawnCanvas(records) => {
                     for record in records {
                         if let Some(CanvasSpawnParent::Existing(entity)) = &mut record.parent { rebind_entity(entities, entity); }
@@ -156,6 +176,7 @@ impl InverseOp {
                 if let Some(parent) = parent { rebind(parent); }
             }
             Self::RespawnRemoved(removed) => removed.rebind(entities),
+            Self::RestorePhysicsSettings2D(_) => {}
         }
     }
 }

@@ -59,7 +59,7 @@ struct PixelCameraV4 {
 }
 
 #[derive(Archive, Deserialize)]
-struct CameraV4 {
+pub(super) struct CameraV4 {
     projection: ProjectionV4,
     orthographic_size: f32,
     clear_flags: ClearFlagsV4,
@@ -84,7 +84,7 @@ impl From<CameraV4> for Camera3D {
 }
 
 #[derive(Archive, Deserialize)]
-struct SpriteV4 {
+pub(super) struct SpriteV4 {
     enabled: bool,
     sprite_guid: Option<AssetGuid>,
     sprite_path: String,
@@ -109,7 +109,7 @@ impl From<SpriteV4> for SpriteRenderer {
 }
 
 #[derive(Archive, Deserialize)]
-struct ImageV4 {
+pub(super) struct ImageV4 {
     sprite_guid: Option<AssetGuid>,
     sprite_path: String,
     sprite_slice_id: u32,
@@ -166,6 +166,7 @@ impl From<EntityV4> for EntityRecord {
             point_light: entity.point_light.map(Into::into), sprite: entity.sprite.map(Into::into), rect_transform: entity.rect_transform.map(Into::into),
             ui_canvas: entity.ui_canvas.map(Into::into), canvas_scaler: entity.canvas_scaler.map(Into::into), ui_image: entity.ui_image.map(Into::into),
             ui_text: entity.ui_text.map(Into::into), ui_button: entity.ui_button.map(Into::into),
+            rigid_body_2d: None, collider_2d: None, tilemap_collider_2d: None,
         }
     }
 }
@@ -180,5 +181,5 @@ struct SceneV4 {
 pub(in crate::format) fn decode_bin_v4(payload: &[u8]) -> Result<SceneAsset, SceneFormatError> {
     let scene = rkyv::from_bytes::<SceneV4, rkyv::rancor::Error>(payload).map_err(|e| SceneFormatError::Binary(e.to_string()))?;
     if scene.schema_version != 4 { return Err(SceneFormatError::UnsupportedVersion(scene.schema_version)); }
-    Ok(SceneAsset { schema_version: 4, name: scene.name, entities: scene.entities.into_iter().map(Into::into).collect() })
+    Ok(SceneAsset { schema_version: 4, name: scene.name, physics_2d: Default::default(), entities: scene.entities.into_iter().map(Into::into).collect() })
 }

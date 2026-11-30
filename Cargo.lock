@@ -2010,6 +2010,7 @@ dependencies = [
  "me-asset",
  "me-base",
  "me-ecs",
+ "me-physics",
  "me-render",
  "rkyv",
  "ron",
