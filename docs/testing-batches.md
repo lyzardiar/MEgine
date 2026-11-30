@@ -58,12 +58,6 @@ Author: MiYu。2026-10-23起执行，规则入口为[AGENTS.md](../AGENTS.md)。
 - `cargo clippy --offline --locked -p me-gpu --all-targets --no-deps -- -D warnings` 基线报 `viewport_blit.rs` 两条 `too_many_arguments`，固定候选通过。联合检查 `cargo clippy --offline --locked -p me-gpu -p me-editor --all-targets --no-deps -- -D warnings` 中 `me-editor` 的 13 条不同诊断与基线逐项一致，现有捕获接线未使用和 `compositor.rs`、`frame_debugger_panel.rs`、`frame_debugger_input.rs`、`workspace.rs` 诊断仍阻塞整 crate。包含依赖的联合检查还受 `me-render` 四处参数数量诊断阻塞。完整冻结捕获预览随集成任务复验。
 - 可应用补丁、固定测试程序校验值及原始日志位于 `tmp/docs-artifacts/testing-batches/frame-debugger/task_b2edc260/`。
 
-### 2D 粒子 Sprite 解析与有序绘制（`subtask_e0456a97`，归入 `task_a0b0b69f`）
-
-变更路径为 `crates/me-render/src/particle_2d_assets.rs` 与 `crates/me-render/src/particle_2d_assets/tests.rs`。在隔离树复用仿真提交 `f7199bb` 并临时接入共享依赖及模块声明，执行 `cargo test --offline --locked -q -p me-render --lib particle_2d_assets`，3 项通过、0 项失败。其中 2 项离屏 GPU 用例覆盖源图、稳定切片、图集页缺失／损坏／过期回退、缺图与侧车、同一错误的 Editor／Player 策略、资源恢复、旋转边向量、索引保序与直通线性混合。仿真用例覆盖零尺寸／零 Alpha 省绘制后的存活和容量计数。
-
-待父任务在集成版本接入仿真抽取、Scene 预览资源刷新和 Player 启动预检，运行 [P2D-09](designs/particles-2d-ue.md#5-后台走查) 及世界保序验收。重点复核暂停预览恢复、像素相机路径、手动编码目标的线性合成，以及跨 Sprite、Tilemap 和粒子发射器的混排。
-
 ## 当前批次 B001
 
 - 计数起点：`f90ccb1ac6fede47ff1b7a4909ecc93babed7d95`之后的新功能／修复任务。
@@ -2803,22 +2797,6 @@ Editor 硬件／禁用模式生成的 `event_order.ron` SHA-256 均为 `e19e09ff
 变更路径为工作区 `Cargo.toml`、`Cargo.lock` 和 `crates/me-vfx/{Cargo.toml,src/lib.rs,src/config.rs,src/config/tests.rs}`。定向执行 `cargo check --locked --offline -p me-vfx`、`cargo test -q --locked --offline -p me-vfx --lib config::` 和 `git diff --check`，9 项通过、0 项失败。用例覆盖作者缺省值、主发射器 RON、数值边界、首错路径、原始 Sprite 引用往返及大小／RGBA 采样。
 
 状态为作者契约定向验证通过。随父任务集成验证场景保存重开和旧归档读取、Inspector 首错字段与修复事务、失效 Sprite 在 Editor 和 Player 中的诊断。风险集中在场景版本分配、消费方按字段路径定位错误以及 Sprite 解析接入。此底座随父任务计入批次。
-
-## 2D 粒子 Scene 局部预览（`subtask_ffbaf650`，归入 `task_a0b0b69f`）
-
-变更位于 `crates/me-editor/src/particle_preview*.rs`。Scene 预览持有独立固定步时钟和累计统计。Seek 在独立模拟上按帧分段重放，同代际最新目标一次发布；正在等待时沿用上一次画面。拖曳 Esc 恢复拖前快照，全局 Stop 用场景实体映射恢复进入 Play 前的最后完成帧。300／260／200 逻辑像素布局覆盖文字按钮、带提示的图标和下置控件行。
-
-快速检查在 `9475e19` 的隔离树接入模拟提交 `f7199bb` 和临时共享入口，执行 `cargo test -q -p me-editor --bin me-editor particle_preview`，11 项通过、0 失败。覆盖 P2D-04～08 的 CPU、播控和 UiTree 路由，以及 P2D-10 的静态宽度、焦点、命中检查。风险集中在集成后的场景序列化实体映射、两类粒子绘制流的切换以及真实 OS 的捕获事件。
-
-主程序接线点
-
-- `main.rs` 声明 `mod particle_preview`，在变换传播和编辑操作后、UI 构建前调用 `particle_preview::sync(state, app, now)`。在 `EditorState` 持有默认构造的 `ParticlePreview`，在 `me-editor` 声明 `me-vfx` 依赖。
-- `viewport_tabs.rs` 将扣除面包屑、工具栏与画笔后的可用高度传给 `ui::reserved_height`，再把剩余高度用于 Scene 视口并调用 `ui::build(tree, state, pane, viewport, width, viewport_height, reserved)`。
-- `controls.rs` 在 Scene／Canvas／Game 普通分发前接 `input::pointer`、`captured_move`、`blocks_wheel`、`window_blur`。捕获移动应先更新控制器游标坐标。局部按钮按下停止相机移动并清除画笔悬停。保留已有活动拖曳的拥有权。`keyboard.rs` 在全局 Esc 分支前接 `input::key`。Canvas 基线的 `controls.rs` 已接近架构门禁的 1000 行上限，共享入口只保留转发。
-- `scene_ops.rs` 进入全局 Play 时调用 `suspend()`，Stop 恢复 Edit 世界和选中项后调用 `restore(&id_map)`。全局 Step 调用 `App::tick_fixed_once()`。`scene_document.rs` 显式换场景调用 `reset()`。
-- Scene 合成调用 `particle_preview::scene_quads(state, app, view_id)`。交给 `resolve_particle_sprite` 的 Editor 策略及 `append_particle_quads`，按 `order.key` 并入世界 2D 保序流。局部出口只允许 Edit Scene；全局 Play 的 Scene 与 Game 继续使用运行时提取。
-
-待父任务批次验证正常菜单和序列化流程、合成后的像素与原生键鼠焦点，沿用 `--nographics --verify-particles-2d` 的上游夹具。子任务随父功能计入批次。
 
 ### Canvas 遮罩、滚动区域与文本输入（`task_fe8546fa`）
 

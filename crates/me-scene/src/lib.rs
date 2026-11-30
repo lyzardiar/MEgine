@@ -36,7 +36,9 @@ pub use transaction::{
     CommittedTransaction, DryRunReport, SceneOp, SceneSubtree, TransactionBatch, TransactionLog, TxError, capture_scene_subtree,
 };
 
-use me_app::{App, Plugin, Stage};
+use me_app::{App, PhysicsFixedUpdate, Plugin, Stage};
+use bevy_ecs::schedule::{IntoScheduleConfigs, common_conditions::{any_with_component, resource_exists}};
+use me_vfx::{ParticleRuntime2D, ParticleSystem2D, particle_fixed_update_2d};
 
 pub struct ScenePlugin;
 
@@ -47,5 +49,7 @@ impl Plugin for ScenePlugin {
 
     fn build(&self, app: &mut App) {
         app.insert_resource(TransactionLog::default()).add_systems(Stage::PostUpdate, hierarchy::sync_hierarchy_order);
+        app.add_systems(Stage::FixedUpdate, hierarchy::sync_hierarchy_order.after(PhysicsFixedUpdate).before(particle_fixed_update_2d)
+            .run_if(resource_exists::<ParticleRuntime2D>).run_if(any_with_component::<ParticleSystem2D>));
     }
 }

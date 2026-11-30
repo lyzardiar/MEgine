@@ -80,6 +80,8 @@ impl EditorState {
         self.pre_play_insp_scroll = self.insp_scroll;
         self.release_game_input();
         self.game_input.pointer.clear();
+        self.particle_preview.suspend();
+        app.world.resource_mut::<Time>().reset();
         self.tools.play_backup = Some(crate::tool_state::PlayModeRuntimeBackup::capture(app, self.selected));
         let script_entry = match me_project::Project::open(&self.project_root) {
             Ok(project) => Some(project.manifest.script_entry),
@@ -103,6 +105,8 @@ impl EditorState {
             self.open_dock_panel("game_view", "Game", &["scene_view"]);
         }
         crate::timeline_2d_actions::begin_play(self, app);
+        app.tick_edit_only();
+        if let Err(error) = me_vfx::initialize_particle_simulation_2d(&mut app.world) { self.log("ERR", error.to_string()); }
         self.is_playing = true;
         self.is_paused = false;
         self.play_step_count = 0;
@@ -130,10 +134,8 @@ impl EditorState {
         self.is_paused = true;
         self.release_game_input();
         self.flush_game_input(app);
-        let mut time = app.world.resource_mut::<Time>();
-        time.fixed_accumulator = 0.0;
-        let step_dt = time.fixed_dt;
-        app.tick(step_dt);
+        let step_dt = app.world.resource::<Time>().fixed_dt;
+        app.tick_fixed_once();
         crate::script_ui::consume_diagnostics(self, app);
         self.play_step_count += 1;
         self.log("INFO", format!("Stepped 1 frame ({:.2} ms, step #{})", step_dt * 1000.0, self.play_step_count));
@@ -149,6 +151,8 @@ impl EditorState {
         self.close_frame_debugger(Some("Play mode changed"));
         self.flush_game_pointer(app);
         me_script::end_play_session(&mut app.world);
+        me_vfx::reset_particle_simulation_2d(&mut app.world);
+        app.world.resource_mut::<Time>().reset();
         crate::script_ui::end_session(self, app);
         reset_physics_worlds(app);
         let id_map = self
@@ -186,6 +190,7 @@ impl EditorState {
         }
         self.selected = None;
         self.select_entity(restored_sel, app);
+        self.particle_preview.restore(&id_map);
         self.insp_scroll = self.pre_play_insp_scroll;
         app.tick_edit_only();
         let ms = t0.elapsed().as_secs_f64() * 1000.0;

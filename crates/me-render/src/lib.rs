@@ -16,6 +16,7 @@ mod pixel_perfect;
 mod quad_visuals;
 pub mod post_fx;
 pub mod primitives;
+pub mod particle_2d_assets;
 pub mod sprite_assets;
 pub mod tilemap;
 pub mod tile_assets;

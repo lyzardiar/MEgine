@@ -133,6 +133,7 @@ impl EditorInputController {
 
     pub(crate) fn handle_window_focus_lost(&mut self, state: &mut EditorState, app: &mut App) {
         crate::inspector_particle_2d::window_unfocus(state, app);
+        crate::particle_preview::input::window_blur(&mut state.particle_preview);
         state.tile_brush.cancel("Window lost focus");
         self.tile_brush_pointer_left(state);
         self.cancel_sprite_asset_drag(state);
@@ -164,7 +165,7 @@ impl EditorInputController {
         let dy = y - self.cursor_px[1];
         self.cursor_px = [x, y];
         if crate::inspector_panel::script_actions::move_scrub(state, app, x) { return; }
-        if crate::inspector_particle_2d::pointer_move([x, y], state) { return; }
+        if crate::inspector_particle_2d::pointer_move([x, y], state) || crate::particle_preview::input::captured_move(&mut state.particle_preview, x) { return; }
         self.tile_brush_has_pointer = true;
 
         if self.active_drag.is_some() || self.space_held {
@@ -363,6 +364,7 @@ impl EditorInputController {
         if button == MouseButton::Left && btn_state == ElementState::Released && crate::inspector_panel::script_actions::finish_scrub(state, app) { return; }
         let sprite_drag = matches!(self.active_drag, Some(ActiveDrag::SpriteAsset { .. }));
         if sprite_drag && button != MouseButton::Left { return; }
+        if self.active_drag.is_none() && crate::particle_preview::input::pointer(state, app, tree, self.cursor_px, button, btn_state) { return; }
         let sprite_release = sprite_drag && btn_state == ElementState::Released;
         if !sprite_release && let Some(button) = crate::game_input::mouse_button(button) {
             let pressed = btn_state.is_pressed();

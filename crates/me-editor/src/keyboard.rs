@@ -80,6 +80,7 @@ impl EditorInputController {
         }
         if state.route_game_text_key(app, input, modifiers) { return; }
         if pressed && let Some(code) = code && crate::inspector_particle_2d::key(code, ctrl, shift, alt, state, app) { return; }
+        if crate::particle_preview::input::key(state, EditorKeyInput { code, pressed, repeat, text }, [ctrl, shift, alt]) { return; }
         if pressed && !repeat && let Some(code) = code && self.handle_global_shortcut(code, state, app) {
             self.editor_shortcut_keys.insert(code);
             return;

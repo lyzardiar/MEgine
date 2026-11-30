@@ -1,6 +1,8 @@
 use std::collections::HashMap;
 
-use me_app::Time;
+use me_app::{App, PhysicsFixedUpdate, Plugin, Stage, Time};
+use me_ecs::bevy_ecs::schedule::{IntoScheduleConfigs, common_conditions::{any_with_component, resource_exists}};
+use me_ecs::propagate_transforms_system;
 use me_ecs::{Entity, HierarchyOrder, Query, ResMut, Resource, SceneHierarchy, World, WorldTransform};
 use me_ecs::bevy_ecs::system::RunSystemOnce;
 
@@ -8,6 +10,18 @@ use crate::ParticleSystem2D;
 use crate::simulation::{EmitterInput2D, InvalidParticleFixedStep2D, ParticleDiagnostic2D, ParticleSimulation2D};
 
 type EmitterQuery<'w, 's> = Query<'w, 's, (Entity, &'static ParticleSystem2D, Option<&'static HierarchyOrder>, &'static WorldTransform)>;
+
+/// Refresh the emitter pose after fixed scripts and physics before advancing particles.
+pub struct ParticlePlugin2D;
+
+impl Plugin for ParticlePlugin2D {
+    fn name(&self) -> &'static str { "me.vfx.particle_2d" }
+
+    fn build(&self, app: &mut App) {
+        app.add_systems(Stage::FixedUpdate, (propagate_transforms_system.run_if(any_with_component::<ParticleSystem2D>), particle_fixed_update_2d)
+            .chain().after(PhysicsFixedUpdate).run_if(resource_exists::<ParticleRuntime2D>));
+    }
+}
 
 /// A Play/Player session. RenderExtract reads its most recently completed fixed snapshot.
 #[derive(Resource)]

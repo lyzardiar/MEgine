@@ -13,6 +13,7 @@ bevy_ecs.workspace = true
 me-app.workspace = true
 me-asset.workspace = true
 me-gpu.workspace = true
+me-vfx.workspace = true
 bytemuck.workspace = true
 glam.workspace = true
 serde.workspace = true

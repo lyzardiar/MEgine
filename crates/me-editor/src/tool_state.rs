@@ -275,6 +275,7 @@ pub struct PlayModeRuntimeBackup {
     pub audio_listeners: Vec<u64>,
     pub timelines: Vec<(u64, TimelinePlayer)>,
     pub animators: Vec<(u64, AnimatorController)>,
+    pub particles: Vec<(u64, me_vfx::ParticleSystem2D)>,
 }
 
 impl PlayModeRuntimeBackup {
@@ -302,6 +303,7 @@ impl PlayModeRuntimeBackup {
                 if let Some(tl) = app.world.get::<TimelinePlayer>(e) {
                     out.timelines.push((bits, tl.clone()));
                 }
+                if let Some(config) = app.world.get::<me_vfx::ParticleSystem2D>(e) { out.particles.push((bits, config.clone())); }
                 if let Some(ctrl) = app.world.get::<AnimatorController>(e) {
                     out.animators.push((bits, ctrl.clone()));
                 }
@@ -340,6 +342,9 @@ impl PlayModeRuntimeBackup {
             if let Some(&e) = id_map.get(&bits) {
                 app.world.entity_mut(e).insert(ctrl);
             }
+        }
+        for (bits, config) in self.particles {
+            if let Some(&e) = id_map.get(&bits) { app.world.entity_mut(e).insert(config); }
         }
         self.selected_stable_id.and_then(|b| id_map.get(&b).copied())
     }

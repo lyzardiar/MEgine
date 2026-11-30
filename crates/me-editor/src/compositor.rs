@@ -231,8 +231,13 @@ impl EditorCompositor {
             if let Some(rt) = self.viewports.iter().find(|v| v.view_id == view_id) {
                 let target = me_render::FrameTarget { color: &rt.view, depth: Some(&rt.depth_view), size: [rt.width, rt.height], format: self.output_format };
                 let primitives = self.canvas.primitives(view_id);
-                let stats = self.scene_renderer.render_frame_with_draws(scene, target, me_render::CanvasDraw { primitives, glyph_atlas: (!primitives.is_empty()).then_some(&self.glyph_atlas) });
-                if view_id == 2 { game_stats = Some(stats); }
+                let canvas = me_render::CanvasDraw { primitives, glyph_atlas: (!primitives.is_empty()).then_some(&self.glyph_atlas) };
+                if let Some(particles) = self.canvas.scene_particle_draw(view_id) {
+                    self.scene_renderer.render_frame_with_world_draws(scene, target, canvas, &[particles]);
+                } else {
+                    let stats = self.scene_renderer.render_frame_with_draws(scene, target, canvas);
+                    if view_id == 2 { game_stats = Some(stats); }
+                }
                 if let Some((overlay, projection, depth)) = viewport_overlay(view_id, scene, [w, h], texture_limit, overlay, game_gizmos) {
                     self.overlay_renderer.render_desc_with_depth(&self.gpu, &rt.view, depth.then_some(&rt.depth_view), projection, overlay);
                 }

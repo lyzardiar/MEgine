@@ -102,6 +102,8 @@ impl EditorState {
         self.tile_brush.replace_scene();
         crate::inspector_particle_2d::discard(self);
         self.particle_inspector = Default::default();
+        self.particle_preview.reset();
+        me_vfx::reset_particle_simulation_2d(&mut app.world);
         crate::physics_2d::cancel_draft(self);
         crate::tile_palette::reset_scene(self);
         self.physics_ui = Default::default();

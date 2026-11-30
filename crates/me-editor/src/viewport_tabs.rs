@@ -37,7 +37,9 @@ pub fn build_scene_pane(
     tree.add_child(wrap, crumb);
     let brush_h = if tile_brush::visible(state) { tile_brush::HEIGHT } else { 0.0 };
     let tools_h = if w < SCENE_STACKED_W { 84.0 } else if w < SCENE_COMPACT_W || brush_h > 0.0 { 48.0 } else { 0.0 };
-    let vp_h = (h - CRUMB_H - tools_h - brush_h).max(1.0);
+    let available = (h - CRUMB_H - tools_h - brush_h).max(1.0);
+    let preview_h = crate::particle_preview::ui::reserved_height(state, w, available);
+    let vp_h = (available - preview_h).max(1.0);
     let scene = app.world.resource::<ExtractedScene>();
     if tools_h > 0.0 {
         let rail = tree.spawn("SceneToolRail", WidgetKind::Panel, UiStyle {
@@ -75,6 +77,7 @@ pub fn build_scene_pane(
         tree.add_child(vp, outline);
     }
     tree.add_child(wrap, vp);
+    crate::particle_preview::ui::build(tree, state, wrap, vp, w, vp_h, preview_h);
     if brush_h > 0.0 { tile_brush::popup(tree, wrap, app, state, w, CRUMB_H + tools_h + brush_h); }
     wrap
 }

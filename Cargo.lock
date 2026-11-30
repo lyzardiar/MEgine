@@ -2002,6 +2002,7 @@ dependencies = [
  "me-base",
  "me-ecs",
  "me-gpu",
+ "me-vfx",
  "rkyv",
  "serde",
  "tracing",
@@ -2085,10 +2086,13 @@ name = "me-vfx"
 version = "2.0.0-alpha.0"
 dependencies = [
  "bevy_ecs",
+ "me-app",
  "me-base",
+ "me-ecs",
  "rkyv",
  "ron",
  "serde",
+ "tracing",
 ]
 
 [[package]]

@@ -413,3 +413,41 @@ fn global_toolbar_step_calls_the_exact_fixed_entry_at_240_hz() {
     assert!(state.is_paused);
     assert_eq!((app.world.resource::<GlobalFixedCount>().0, app.world.resource::<Time>().fixed_steps_this_frame), (1, 1));
 }
+
+#[test]
+fn play_stop_restores_the_edit_preview_and_author_settings() {
+    use me_vfx::ParticleRuntime2D;
+
+    let (mut state, mut app, entity, now) = fixture(main_emitter(1.0 / 60.0));
+    let config = app.world.get::<ParticleSystem2D>(entity).unwrap().clone();
+    state.particle_preview.step(no_seed);
+    state.particle_preview.step(no_seed);
+    let edit_quads = state.particle_preview.quads().to_vec();
+    assert_eq!(state.particle_preview.frame(), 2);
+    assert_eq!(edit_quads.len(), 3);
+
+    state.enter_play_mode(&mut app);
+    assert_eq!(state.particle_preview.playback(), Playback::Suspended);
+    assert!(scene_quads(&state, &app, 0).is_none());
+    let runtime_frame = |app: &App| app.world.resource::<ParticleRuntime2D>().simulation().frame(entity.to_bits());
+    assert_eq!(runtime_frame(&app), Some(0));
+    state.step_play_frame(&mut app);
+    assert_eq!(runtime_frame(&app), Some(1));
+    let runtime = app.world.resource::<ParticleRuntime2D>().simulation();
+    assert_eq!(runtime.actual_seed(entity.to_bits()), Some(7));
+    assert_eq!(runtime.stats(entity.to_bits()).unwrap().spawned, 2);
+    app.tick_edit_only();
+    assert_eq!(runtime_frame(&app), Some(1));
+
+    app.world.get_mut::<ParticleSystem2D>(entity).unwrap().enabled = false;
+    state.exit_play_mode(&mut app);
+    let restored = state.selected.expect("restored emitter is selected");
+    assert_eq!(app.world.get::<ParticleSystem2D>(restored), Some(&config));
+    assert!(!app.world.contains_resource::<ParticleRuntime2D>());
+    sync(&mut state, &app, now);
+    assert_eq!(state.particle_preview.playback(), Playback::Paused);
+    assert_eq!(state.particle_preview.frame(), 2);
+    assert_eq!(state.particle_preview.seed(), Some(7));
+    assert_eq!(scene_quads(&state, &app, 0).unwrap().quads, edit_quads);
+    assert!(scene_quads(&state, &app, 2).is_none());
+}

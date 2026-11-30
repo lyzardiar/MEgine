@@ -37,6 +37,7 @@ mod inspector_actions;
 mod inspector_2d;
 mod inspector_particle_2d;
 mod particle_2d_ops;
+mod particle_preview;
 mod inspector_anim2d;
 mod inspector_2d_actions;
 mod inspector_canvas_controls;
@@ -118,6 +119,7 @@ pub(crate) fn build_editor_app(headless_audio: bool) -> App {
         .add_plugin(AnimPlugin)
         .add_plugin(me_scene::animation_2d::AnimationPlugin2D)
         .add_plugin(ScriptPlugin)
+        .add_plugin(me_vfx::ParticlePlugin2D)
         .insert_resource(FrameExecutionMode::EditorLowLatency)
         .insert_resource(game_input::GameInputState::default());
     if let Some(mut audio) = app.world.get_non_send_mut::<AudioEngine>() {
@@ -576,6 +578,7 @@ impl ApplicationHandler for NativeEditorRunner {
                         self.app.tick_edit_only();
                     }
                     physics_2d::report_diagnostics(&mut self.editor_state, &mut self.app);
+                    particle_preview::sync(&mut self.editor_state, &self.app, now);
                     inspector_particle_2d::report_invalid(&mut self.editor_state, &self.app);
                     let _ = self.editor_state.step_agent_if_running(&mut self.app, Some(&mut comp.scene_renderer));
                     mesh_inspector::sync_selected_glb_preview(&self.editor_state, &mut comp.scene_renderer);
