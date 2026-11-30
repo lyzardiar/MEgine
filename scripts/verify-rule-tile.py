@@ -361,6 +361,10 @@ def main():
         check(any(path.parts[-len(EVIDENCE.parts):] == EVIDENCE.parts for path in (evidence, *evidence.parents)),
               f"evidence root must be under {EVIDENCE.as_posix()}")
         out = evidence / f"acceptance-{uuid4().hex}"
+        if os.name == "nt" and not str(out).startswith("\\\\?\\"):
+            # Immutable atlas generations can put a page past the legacy Win32 path limit.
+            absolute = str(out)
+            out = Path("\\\\?\\UNC\\" + absolute[2:] if absolute.startswith("\\\\") else "\\\\?\\" + absolute)
         out.mkdir(parents=True)
         run = Run(repo, out, bins, candidate)
         verify_runtime(run, identities, args.build_number)
