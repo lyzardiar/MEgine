@@ -54,12 +54,12 @@ fn linear_to_srgb(c: vec3<f32>) -> vec3<f32> {
     return select(1.055 * pow(max(c, vec3<f32>(0.0)), vec3<f32>(1.0 / 2.4)) - 0.055, c * 12.92, c <= vec3<f32>(0.0031308));
 }
 
-fn quad_output(position: vec4<f32>, corner: vec2<f32>, quad: QuadMaterial) -> VsOut {
+fn quad_output(position: vec4<f32>, corner: vec2<f32>, quad: QuadMaterial, linear_tint: bool) -> VsOut {
     var out: VsOut;
     out.position = position;
     out.uv = mix(quad.uv_rect.xy, quad.uv_rect.zw, corner);
     out.corner = corner;
-    out.color = vec4<f32>(srgb_to_linear(quad.color.rgb), clamp(quad.color.a, 0.0, 1.0));
+    out.color = vec4<f32>(select(srgb_to_linear(quad.color.rgb), quad.color.rgb, linear_tint), clamp(quad.color.a, 0.0, 1.0));
     out.clip_edges = quad.clip_edges;
     out.rect_size_radius = quad.rect_size_radius;
     out.kind = quad.kind_texture_filter.x;
@@ -73,14 +73,37 @@ fn quad_output(position: vec4<f32>, corner: vec2<f32>, quad: QuadMaterial) -> Vs
 fn vs_main(@builtin(vertex_index) vid: u32, geometry: QuadGeometry, quad: QuadMaterial) -> VsOut {
     let corner = vec2<f32>(f32(vid & 1u), f32(vid >> 1u));
     let world = geometry.origin + geometry.axis_x * corner.x + geometry.axis_y * corner.y;
-    return quad_output(u.view_proj * vec4<f32>(world, 1.0), corner, quad);
+    return quad_output(u.view_proj * vec4<f32>(world, 1.0), corner, quad, false);
 }
 
 @vertex
 fn vs_projected(@builtin(vertex_index) vid: u32, geometry: ProjectedGeometry, quad: QuadMaterial) -> VsOut {
     let positions = array(geometry.position_0, geometry.position_1, geometry.position_2);
     let corners = array(geometry.corner_0, geometry.corner_1, geometry.corner_2);
-    return quad_output(positions[vid], corners[vid], quad);
+    return quad_output(positions[vid], corners[vid], quad, false);
+}
+
+struct ParticleVertex {
+    @location(0) origin: vec4<f32>,
+    @location(1) axes: vec4<f32>,
+    @location(3) tint: vec4<f32>,
+    @location(4) uv: vec4<f32>,
+    @location(8) uv_clamp: vec4<f32>,
+    @location(7) material: vec4<u32>,
+};
+
+@vertex
+fn vs_particle(@builtin(vertex_index) vid: u32, particle: ParticleVertex) -> VsOut {
+    let points = array(0u, 1u, 2u, 2u, 1u, 3u);
+    let i = points[vid];
+    let corner = vec2<f32>(f32(i & 1u), f32(i >> 1u));
+    let xy = particle.origin.xy + particle.axes.xy * corner.x + particle.axes.zw * corner.y;
+    let world = vec4<f32>(xy, particle.origin.z, 1.0);
+    let material = particle.material;
+    let unclip = vec4<f32>(-3.402823466e38, -3.402823466e38, 3.402823466e38, 3.402823466e38);
+    let texel = vec3<f32>(bitcast<f32>(material.z), bitcast<f32>(material.w), 0.0);
+    let quad = QuadMaterial(particle.tint, particle.uv, unclip, texel, vec3<u32>(material.x & 0xffu, material.x >> 8u, material.y), particle.uv_clamp);
+    return quad_output(u.view_proj * world, corner, quad, true);
 }
 
 @fragment

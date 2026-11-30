@@ -2,7 +2,7 @@
 //! WARP software fallback for headless CI, and Bindless / BC7 capability probing.
 
 use crate::GpuError;
-use std::sync::Arc;
+use std::sync::{Arc, Mutex, OnceLock};
 
 #[derive(Clone, Copy, Debug)]
 pub struct GpuDeviceConfig {
@@ -44,9 +44,18 @@ pub struct GpuDevice {
     pub device: wgpu::Device,
     pub queue: wgpu::Queue,
     pub caps: GpuCapabilities,
+    pub(crate) particle_pipelines: Mutex<Option<Result<Arc<crate::particle_compute::Pipelines>, String>>>,
+    pub(crate) particle_limits: OnceLock<(wgpu::DownlevelFlags, wgpu::Limits)>,
+    pub(crate) particle_device_loss: Arc<OnceLock<String>>,
 }
 
 impl GpuDevice {
+    pub(crate) fn particle_device_lost(&self) -> bool {
+        if self.particle_device_loss.get().is_none() { return false; }
+        if let Ok(mut pipelines) = self.particle_pipelines.try_lock() { pipelines.take(); }
+        true
+    }
+
     pub fn new_headless(config: GpuDeviceConfig) -> Result<Arc<Self>, GpuError> {
         pollster::block_on(Self::new_async(config, None))
     }
@@ -115,7 +124,7 @@ impl GpuDevice {
         let want_ts = !config.disable_timestamp_query && avail.contains(wgpu::Features::TIMESTAMP_QUERY);
         let want_mdi = avail.contains(wgpu::Features::MULTI_DRAW_INDIRECT_COUNT);
 
-        let mut required_features = wgpu::Features::empty();
+        let mut required_features = avail & wgpu::Features::INDIRECT_FIRST_INSTANCE;
         if want_bindless {
             required_features |= wgpu::Features::TEXTURE_BINDING_ARRAY;
         }
@@ -141,6 +150,7 @@ impl GpuDevice {
             16
         };
 
+        let default_limits = wgpu::Limits::default();
         let mut required_limits = wgpu::Limits {
             max_texture_dimension_2d: adapter_limits.max_texture_dimension_2d.min(8192),
             max_texture_array_layers: adapter_limits.max_texture_array_layers.min(512),
@@ -148,7 +158,15 @@ impl GpuDevice {
                 .max_storage_buffer_binding_size
                 .min(256 * 1024 * 1024),
             max_buffer_size: adapter_limits.max_buffer_size.min(512 * 1024 * 1024),
-            ..Default::default()
+            max_storage_buffers_per_shader_stage: default_limits.max_storage_buffers_per_shader_stage.min(adapter_limits.max_storage_buffers_per_shader_stage),
+            max_storage_textures_per_shader_stage: default_limits.max_storage_textures_per_shader_stage.min(adapter_limits.max_storage_textures_per_shader_stage),
+            max_compute_workgroup_storage_size: default_limits.max_compute_workgroup_storage_size.min(adapter_limits.max_compute_workgroup_storage_size),
+            max_compute_invocations_per_workgroup: default_limits.max_compute_invocations_per_workgroup.min(adapter_limits.max_compute_invocations_per_workgroup),
+            max_compute_workgroup_size_x: default_limits.max_compute_workgroup_size_x.min(adapter_limits.max_compute_workgroup_size_x),
+            max_compute_workgroup_size_y: default_limits.max_compute_workgroup_size_y.min(adapter_limits.max_compute_workgroup_size_y),
+            max_compute_workgroup_size_z: default_limits.max_compute_workgroup_size_z.min(adapter_limits.max_compute_workgroup_size_z),
+            max_compute_workgroups_per_dimension: default_limits.max_compute_workgroups_per_dimension.min(adapter_limits.max_compute_workgroups_per_dimension),
+            ..default_limits
         };
         if want_bindless {
             required_limits.max_sampled_textures_per_shader_stage = max_binding_array;
@@ -189,12 +207,19 @@ impl GpuDevice {
             "initialized single GpuDevice"
         );
 
+        let particle_device_loss = Arc::new(OnceLock::new());
+        let loss = Arc::clone(&particle_device_loss);
+        device.set_device_lost_callback(move |reason, message| { let _ = loss.set(format!("{reason:?}: {message}")); });
+
         Ok(Arc::new(Self {
             instance,
             adapter,
             device,
             queue,
             caps,
+            particle_pipelines: Mutex::new(None),
+            particle_limits: OnceLock::new(),
+            particle_device_loss,
         }))
     }
 }

@@ -11,6 +11,7 @@ pub mod glyph_atlas;
 pub mod graph;
 mod lightmap_2d;
 mod ordered_quad;
+pub mod particle_compute;
 mod projected_quad;
 mod timestamp;
 pub mod quad_batch;
@@ -20,13 +21,14 @@ pub mod ui_text;
 pub mod viewport_blit;
 
 pub use device::{GpuCapabilities, GpuDevice, GpuDeviceConfig};
-pub use draw_truncate::{DrawTruncateCursor, OrderedDrawInfo, OrderedDrawObserver, OrderedDrawSource, OrderedQuadKind, OrderedQuadSource};
+pub use draw_truncate::{DrawTruncateCursor, OrderedDrawInfo, OrderedDrawObserver, OrderedDrawSource, OrderedParticleDrawInfo, OrderedQuadKind, OrderedQuadSource};
 pub use glyph_atlas::{GlyphAtlas, GlyphRegion};
 pub use lightmap_2d::{LIGHTMAP_2D_FORMAT, LIGHTMAP_2D_PASS, LightMap2D, LightMap2DEvent, LightMap2DEventKind, LightMap2DFrame, LightMap2DObserver, LightMap2DPassInfo, LightMap2DPoint, LightMap2DRenderer, LightMap2DShadow, LightMap2DSlice};
 pub use graph::{
     CompiledGraph, GraphError, GraphResourceId, PassAccess, RenderGraph, RenderNode,
     RenderPassContext, ResourceDesc, TransientTexturePool,
 };
+pub use particle_compute::OrderedParticleIndirect;
 pub use ordered_quad::{needs_srgb_encoding, OrderedPassTrace, OrderedPrimitive, OrderedPrimitivePass, OrderedQuad, OrderedQuadBuffer, OrderedQuadDraw, OrderedQuadPass, OrderedQuadRenderer, OrderedQuadSpace, OrderedQuadStats, OrderedQuadStreamPass, QuadBlend, QuadFilter};
 pub use projected_quad::{OrientedClip, ProjectedQuad};
 pub use quad_batch::{QuadBatchRenderer, QuadInstance};

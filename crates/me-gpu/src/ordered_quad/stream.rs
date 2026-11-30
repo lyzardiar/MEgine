@@ -7,7 +7,10 @@ use crate::{BindlessTextureTable, GpuDevice, OrderedDrawInfo, OrderedDrawObserve
 use bytemuck::Pod;
 use std::ops::Range;
 
-pub(super) fn create_ordered_pipeline(gpu: &GpuDevice, shader: &wgpu::ShaderModule, layout: &wgpu::PipelineLayout, format: wgpu::TextureFormat, projected: bool, blend: QuadBlend) -> wgpu::RenderPipeline {
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(super) enum Geometry { Quad, Projected, Particle }
+
+pub(super) fn create_ordered_pipeline(gpu: &GpuDevice, shader: &wgpu::ShaderModule, layout: &wgpu::PipelineLayout, format: wgpu::TextureFormat, geometry: Geometry, blend: QuadBlend) -> wgpu::RenderPipeline {
     const ATTRS: [wgpu::VertexAttribute; 9] = wgpu::vertex_attr_array![
         0 => Float32x3, 1 => Float32x3, 2 => Float32x3, 3 => Float32x4,
         4 => Float32x4, 5 => Float32x4, 6 => Float32x3, 7 => Uint32x3, 8 => Float32x4
@@ -16,15 +19,19 @@ pub(super) fn create_ordered_pipeline(gpu: &GpuDevice, shader: &wgpu::ShaderModu
         0 => Float32x4, 1 => Float32x4, 2 => Float32x4, 9 => Float32x2, 10 => Float32x2, 11 => Float32x2,
         3 => Float32x4, 4 => Float32x4, 5 => Float32x4, 6 => Float32x3, 7 => Uint32x3, 8 => Float32x4
     ];
-    let (entry_point, array_stride, attributes, primitive) = if projected {
-        ("vs_projected", std::mem::size_of::<ProjectedTriangle>() as u64, PROJECTED_ATTRS.as_slice(), wgpu::PrimitiveState::default())
-    } else {
-        ("vs_main", std::mem::size_of::<QuadInstance>() as u64, ATTRS.as_slice(), quad_primitive())
+    const PARTICLE_ATTRS: [wgpu::VertexAttribute; 6] = wgpu::vertex_attr_array![
+        0 => Float32x4, 1 => Float32x4, 3 => Float32x4, 4 => Float32x4, 8 => Float32x4, 7 => Uint32x4
+    ];
+    let (entry_point, array_stride, attributes, primitive) = match geometry {
+        Geometry::Quad => ("vs_main", size_of::<QuadInstance>() as u64, ATTRS.as_slice(), quad_primitive()),
+        Geometry::Projected => ("vs_projected", size_of::<ProjectedTriangle>() as u64, PROJECTED_ATTRS.as_slice(), wgpu::PrimitiveState::default()),
+        Geometry::Particle => ("vs_particle", 96, PARTICLE_ATTRS.as_slice(), wgpu::PrimitiveState::default()),
     };
     let (label, blend) = match blend {
-        QuadBlend::Alpha if projected => ("me-gpu-ordered-projected-pipeline", wgpu::BlendState::ALPHA_BLENDING),
+        QuadBlend::Alpha if geometry == Geometry::Projected => ("me-gpu-ordered-projected-pipeline", wgpu::BlendState::ALPHA_BLENDING),
+        QuadBlend::Alpha if geometry == Geometry::Particle => ("me-gpu-ordered-particle-pipeline", wgpu::BlendState::ALPHA_BLENDING),
         QuadBlend::Alpha => ("me-gpu-ordered-quad-pipeline", wgpu::BlendState::ALPHA_BLENDING),
-        QuadBlend::Additive => ("me-gpu-ordered-additive-pipeline", wgpu::BlendState {
+        QuadBlend::Additive => (if geometry == Geometry::Particle { "me-gpu-ordered-particle-additive-pipeline" } else { "me-gpu-ordered-additive-pipeline" }, wgpu::BlendState {
             color: wgpu::BlendComponent { src_factor: wgpu::BlendFactor::SrcAlpha, dst_factor: wgpu::BlendFactor::One, operation: wgpu::BlendOperation::Add },
             alpha: wgpu::BlendComponent { src_factor: wgpu::BlendFactor::Zero, dst_factor: wgpu::BlendFactor::One, operation: wgpu::BlendOperation::Add },
         }),
@@ -44,6 +51,21 @@ pub(super) fn create_ordered_pipeline(gpu: &GpuDevice, shader: &wgpu::ShaderModu
         }),
         multiview_mask: None, cache: None,
     })
+}
+
+pub(super) fn draw_particle(gpu: &GpuDevice, textures: &mut BindlessTextureTable, pass: &mut wgpu::RenderPass<'_>, stats: &mut OrderedQuadStats,
+    particle: crate::particle_compute::OrderedParticleIndirect<'_>, observer: &mut Option<&mut dyn OrderedDrawObserver>,
+) -> bool {
+    pass.set_vertex_buffer(0, particle.instances.slice(particle.instance_buffer_range()));
+    pass.set_bind_group(1, textures.page_bind_group(gpu, particle.page), &[]);
+    let started = observer.as_ref().map(|_| std::time::Instant::now());
+    pass.draw_indirect(particle.args, particle.offset);
+    stats.batches += 1;
+    observer.as_deref_mut().is_some_and(|observer| observer.draw_particle_indirect(crate::OrderedParticleDrawInfo {
+        indirect_offset: particle.offset, first_instance: particle.first_instance, capacity: particle.capacity,
+        texture_page: particle.page, blend: particle.blend, source: particle.source,
+        cpu_encode_us: started.unwrap().elapsed().as_secs_f64() * 1_000_000.0,
+    }))
 }
 
 pub(super) struct InstanceBuffer {

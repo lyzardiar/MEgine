@@ -68,6 +68,12 @@ impl<'a> GpuTimestampFrame<'a> {
         })
     }
 
+    pub fn compute_pass_writes(&self, pass_index: u32) -> Option<wgpu::ComputePassTimestampWrites<'a>> {
+        let writes = self.pass_writes(pass_index)?;
+        Some(wgpu::ComputePassTimestampWrites { query_set: writes.query_set, beginning_of_pass_write_index: writes.beginning_of_pass_write_index,
+            end_of_pass_write_index: writes.end_of_pass_write_index })
+    }
+
     /// Resolve newly encoded passes before submitting this encoder. `pass_count` is cumulative.
     pub fn resolve_passes(&mut self, encoder: &mut wgpu::CommandEncoder, pass_count: u32) {
         let end = pass_count.min(MAX_TIMESTAMP_PASSES);

@@ -8,6 +8,7 @@ use bytemuck::{Pod, Zeroable};
 use me_base::Mat4;
 
 mod stream;
+use crate::particle_compute::OrderedParticleIndirect;
 use stream::{InstanceBuffer, create_ordered_pipeline, draw_instances, upload_instances};
 use std::sync::{Arc, OnceLock};
 
@@ -43,11 +44,11 @@ const _: () = assert!(std::mem::size_of::<QuadInstance>() == 128);
 #[derive(Clone, Copy, Debug, Pod, Zeroable)]
 pub(super) struct QuadMaterial {
     color: [f32; 4],
-    uv_rect: [f32; 4],
+    pub(super) uv_rect: [f32; 4],
     pub(super) clip_edges: [f32; 4],
-    rect_size_radius: [f32; 3],
-    kind_texture_filter: [u32; 3],
-    uv_clamp: [f32; 4],
+    pub(super) rect_size_radius: [f32; 3],
+    pub(super) kind_texture_filter: [u32; 3],
+    pub(super) uv_clamp: [f32; 4],
 }
 
 impl QuadMaterial {
@@ -61,7 +62,7 @@ impl QuadMaterial {
 
     pub(super) fn rect_edges([x, y, w, h]: [f32; 4]) -> [f32; 4] { [x, y, x + w, y + h] }
 
-    fn texture(&self) -> Option<u16> {
+    pub(super) fn texture(&self) -> Option<u16> {
         (self.kind_texture_filter[0] == Self::SPRITE).then_some(self.kind_texture_filter[1] as u16)
     }
     pub(super) fn is_glyph(&self) -> bool { self.kind_texture_filter[0] == Self::GLYPH }
@@ -253,6 +254,7 @@ pub enum OrderedQuadDraw<'a> {
     Stream(&'a [OrderedQuad]),
     Additive(&'a [OrderedQuad]),
     Cached(&'a OrderedQuadBuffer),
+    Particle(OrderedParticleIndirect<'a>),
 }
 
 impl<'a> OrderedQuadDraw<'a> {
@@ -267,7 +269,7 @@ impl<'a> OrderedQuadDraw<'a> {
         match self {
             Self::Stream(quads) => Some((quads, QuadBlend::Alpha)),
             Self::Additive(quads) => Some((quads, QuadBlend::Additive)),
-            Self::Cached(_) => None,
+            Self::Cached(_) | Self::Particle(_) => None,
         }
     }
 
@@ -275,6 +277,7 @@ impl<'a> OrderedQuadDraw<'a> {
         match self {
             Self::Stream(quads) | Self::Additive(quads) => quads.is_empty(),
             Self::Cached(buffer) => buffer.is_empty(),
+            Self::Particle(_) => false,
         }
     }
 }
@@ -317,7 +320,7 @@ pub struct OrderedPrimitivePass<'a> {
 pub struct OrderedQuadStats {
     /// Draw calls encoded for the pass, including texture-page and buffer splits.
     pub batches: usize,
-    /// Source quads encoded by those draw calls. A clipped polygon counts once.
+    /// CPU source quads encoded by those draw calls. GPU instance counts come from particle stats.
     pub quads: usize,
 }
 
@@ -325,6 +328,7 @@ pub struct OrderedQuadRenderer {
     pipeline: wgpu::RenderPipeline,
     projected_pipeline: wgpu::RenderPipeline,
     additive_pipeline: OnceLock<wgpu::RenderPipeline>,
+    particle_pipelines: [OnceLock<wgpu::RenderPipeline>; 2],
     shader: wgpu::ShaderModule,
     layout: wgpu::PipelineLayout,
     format: wgpu::TextureFormat,
@@ -376,9 +380,9 @@ impl OrderedQuadRenderer {
             label: Some("me-gpu-ordered-quad-layout"),
             bind_group_layouts: &[Some(&uniform_layout), Some(&textures.layout), Some(&glyph_layout)], immediate_size: 0,
         });
-        let pipeline = create_ordered_pipeline(gpu, &shader, &layout, format, false, QuadBlend::Alpha);
-        let projected_pipeline = create_ordered_pipeline(gpu, &shader, &layout, format, true, QuadBlend::Alpha);
-        Self { pipeline, projected_pipeline, additive_pipeline: OnceLock::new(), shader, layout, format, uniform_layout, glyph_layout, white_lightmap: white_lightmap(gpu) }
+        let pipeline = create_ordered_pipeline(gpu, &shader, &layout, format, stream::Geometry::Quad, QuadBlend::Alpha);
+        let projected_pipeline = create_ordered_pipeline(gpu, &shader, &layout, format, stream::Geometry::Projected, QuadBlend::Alpha);
+        Self { pipeline, projected_pipeline, additive_pipeline: OnceLock::new(), particle_pipelines: Default::default(), shader, layout, format, uniform_layout, glyph_layout, white_lightmap: white_lightmap(gpu) }
     }
 
     pub fn clear_target(encoder: &mut wgpu::CommandEncoder, target: &wgpu::TextureView, color: wgpu::Color, depth: Option<&wgpu::TextureView>) {
@@ -445,8 +449,10 @@ impl OrderedQuadRenderer {
         let mut draws = frame.draws.iter().copied().filter(|draw| !draw.is_empty()).peekable();
         if draws.peek().is_none() && frame.clear.is_none() { return OrderedQuadStats::default(); }
         for draw in frame.draws {
-            if let OrderedQuadDraw::Cached(buffer) = draw {
-                assert!(buffer.is_empty() || buffer.is_compatible(textures), "cached quads belong to a different texture table");
+            match draw {
+                OrderedQuadDraw::Cached(buffer) => assert!(buffer.is_empty() || buffer.is_compatible(textures), "cached quads belong to a different texture table"),
+                OrderedQuadDraw::Particle(particle) => assert!(Arc::ptr_eq(particle.table, &textures.identity), "particle quads belong to a different texture table"),
+                _ => {}
             }
         }
         let (label, writes, mut observer) = trace_parts(trace);
@@ -459,7 +465,7 @@ impl OrderedQuadRenderer {
             if let Some((first, blend)) = draw.streamed() {
                 let pipeline = match blend {
                     QuadBlend::Alpha => &self.pipeline,
-                    QuadBlend::Additive => self.additive_pipeline.get_or_init(|| create_ordered_pipeline(gpu, &self.shader, &self.layout, self.format, false, blend)),
+                    QuadBlend::Additive => self.additive_pipeline.get_or_init(|| create_ordered_pipeline(gpu, &self.shader, &self.layout, self.format, stream::Geometry::Quad, blend)),
                 };
                 pass.set_pipeline(pipeline);
                 let rest = std::iter::from_fn(|| draws.next_if(|draw| draw.streamed().is_some_and(|(_, next_blend)| next_blend == blend)));
@@ -468,6 +474,11 @@ impl OrderedQuadRenderer {
             } else if let OrderedQuadDraw::Cached(buffer) = draw {
                 pass.set_pipeline(&self.pipeline);
                 if buffer.buffers.iter().any(|instances| instances.draw(gpu, textures, &mut pass, &mut stats, &mut observer)) { break; }
+            } else if let OrderedQuadDraw::Particle(particle) = draw {
+                let index = usize::from(particle.blend == QuadBlend::Additive);
+                let pipeline = self.particle_pipelines[index].get_or_init(|| create_ordered_pipeline(gpu, &self.shader, &self.layout, self.format, stream::Geometry::Particle, particle.blend));
+                pass.set_pipeline(pipeline);
+                if stream::draw_particle(gpu, textures, &mut pass, &mut stats, particle, &mut observer) { break; }
             }
         }
         if observer.is_some() { pass.pop_debug_group(); }
