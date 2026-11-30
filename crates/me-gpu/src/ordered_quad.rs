@@ -2,7 +2,7 @@
 
 use crate::quad_batch::{begin_quad_pass, begin_quad_pass_with_debug, quad_instances, quad_primitive, quad_uniform};
 use crate::projected_quad::{ProjectedQuad, ProjectedTriangle};
-use crate::{BindlessTextureTable, GlyphAtlas, GpuDevice, OrderedDrawInfo, OrderedDrawObserver};
+use crate::{BindlessTextureTable, GlyphAtlas, GpuDevice, OrderedDrawInfo, OrderedDrawObserver, OrderedDrawSource, OrderedQuadKind, OrderedQuadSource};
 use bytemuck::{Pod, Zeroable};
 use me_base::Mat4;
 
@@ -15,9 +15,15 @@ pub enum QuadFilter {
 }
 
 /// Straight-alpha sRGB tint. Texture and glyph UV endpoints use a top-left origin.
+#[derive(Clone, Copy, Debug)]
+pub struct OrderedQuad {
+    pub(super) instance: QuadInstance,
+    pub(super) source: Option<OrderedQuadSource>,
+}
+
 #[repr(C)]
 #[derive(Clone, Copy, Debug, Pod, Zeroable)]
-pub struct OrderedQuad {
+pub(super) struct QuadInstance {
     pub(super) origin: [f32; 3],
     pub(super) axis_x: [f32; 3],
     pub(super) axis_y: [f32; 3],
@@ -49,91 +55,107 @@ impl QuadMaterial {
         (self.kind_texture_filter[0] == Self::SPRITE).then_some(self.kind_texture_filter[1] as u16)
     }
     pub(super) fn is_glyph(&self) -> bool { self.kind_texture_filter[0] == Self::GLYPH }
+
+    fn kind(&self) -> OrderedQuadKind {
+        match self.kind_texture_filter[0] {
+            Self::SPRITE => OrderedQuadKind::Sprite,
+            Self::GLYPH => OrderedQuadKind::Glyph,
+            Self::MISSING_SPRITE => OrderedQuadKind::Missing,
+            _ => OrderedQuadKind::Solid,
+        }
+    }
 }
 
 impl OrderedQuad {
     /// `bounds` and `clip` are pixel-space `[x, y, width, height]`. An empty clip suppresses the quad.
     fn screen(bounds: [f32; 4], color: [f32; 4], clip: Option<[f32; 4]>) -> Self {
         let [x, y, w, h] = bounds;
-        Self {
+        Self { instance: QuadInstance {
             origin: [x, y, 0.0], axis_x: [w, 0.0, 0.0], axis_y: [0.0, h, 0.0],
             material: QuadMaterial {
                 color, clip_edges: clip.map_or(QuadMaterial::UNCLIPPED, QuadMaterial::rect_edges),
                 rect_size_radius: [w, h, 0.0], uv_clamp: QuadMaterial::FULL_UV, ..QuadMaterial::zeroed()
             },
-        }
+        }, source: None }
+    }
+
+    pub fn with_debug_source(mut self, source: OrderedQuadSource) -> Self {
+        self.source = Some(source);
+        self
     }
 
     pub fn solid(bounds: [f32; 4], color: [f32; 4], corner_radius: f32, clip: Option<[f32; 4]>) -> Self {
         let mut quad = Self::screen(bounds, color, clip);
-        quad.material.rect_size_radius[2] = corner_radius;
+        quad.instance.material.rect_size_radius[2] = corner_radius;
         quad
     }
 
     pub fn sprite(bounds: [f32; 4], uv_rect: [f32; 4], color: [f32; 4], texture: u16, filter: QuadFilter, clip: Option<[f32; 4]>) -> Self {
         let mut quad = Self::screen(bounds, color, clip);
-        quad.material.uv_rect = uv_rect;
-        quad.material.kind_texture_filter = [QuadMaterial::SPRITE, u32::from(texture), filter as u32];
+        quad.instance.material.uv_rect = uv_rect;
+        quad.instance.material.kind_texture_filter = [QuadMaterial::SPRITE, u32::from(texture), filter as u32];
         quad
     }
 
     /// Limit interpolation to texel centers within a sprite or tile, keeping derivatives continuous.
     pub fn with_uv_clamp(mut self, bounds: [f32; 4]) -> Self {
-        self.material.uv_clamp = bounds;
+        self.instance.material.uv_clamp = bounds;
         self
     }
 
     /// Interpolate in source-local texels so moving the region to a page cannot change rounding.
     pub fn with_nearest_texels(mut self, edges: [f32; 4], bounds: [f32; 4], origin: [u32; 2]) -> Self {
-        self.material.uv_rect = edges;
-        self.material.uv_clamp = bounds;
+        let material = &mut self.instance.material;
+        material.uv_rect = edges;
+        material.uv_clamp = bounds;
         // Sprite quads use this field for the texture origin instead of a rounded rectangle.
-        self.material.rect_size_radius = [origin[0] as f32, origin[1] as f32, 0.0];
-        self.material.kind_texture_filter[2] = QuadMaterial::NEAREST_TEXEL;
+        material.rect_size_radius = [origin[0] as f32, origin[1] as f32, 0.0];
+        material.kind_texture_filter[2] = QuadMaterial::NEAREST_TEXEL;
         self
     }
 
     pub fn missing_sprite(bounds: [f32; 4], clip: Option<[f32; 4]>) -> Self {
         let mut quad = Self::screen(bounds, [1.0; 4], clip);
-        quad.material.kind_texture_filter[0] = QuadMaterial::MISSING_SPRITE;
+        quad.instance.material.kind_texture_filter[0] = QuadMaterial::MISSING_SPRITE;
         quad
     }
 
     pub fn glyph(bounds: [f32; 4], uv_rect: [f32; 4], color: [f32; 4], clip: Option<[f32; 4]>) -> Self {
         let mut quad = Self::screen(bounds, color, clip);
-        quad.material.uv_rect = uv_rect;
-        quad.material.kind_texture_filter[0] = QuadMaterial::GLYPH;
+        quad.instance.material.uv_rect = uv_rect;
+        quad.instance.material.kind_texture_filter[0] = QuadMaterial::GLYPH;
         quad
     }
 
     /// Place screen quads laid out in a local viewport into the enclosing render target.
     pub fn offset_screen(&mut self, [x, y]: [f32; 2]) {
-        self.origin[0] += x;
-        self.origin[1] += y;
-        if self.material.clip_edges != QuadMaterial::UNCLIPPED {
-            self.material.clip_edges[0] += x;
-            self.material.clip_edges[1] += y;
-            self.material.clip_edges[2] += x;
-            self.material.clip_edges[3] += y;
+        self.instance.origin[0] += x;
+        self.instance.origin[1] += y;
+        let edges = &mut self.instance.material.clip_edges;
+        if *edges != QuadMaterial::UNCLIPPED {
+            edges[0] += x;
+            edges[1] += y;
+            edges[2] += x;
+            edges[3] += y;
         }
     }
 
     /// World-space top-left corner and full right/down edge vectors after the entity transform.
     pub fn world_sprite(origin: [f32; 3], [axis_x, axis_y]: [[f32; 3]; 2], uv_rect: [f32; 4], color: [f32; 4], texture: u16, filter: QuadFilter) -> Self {
-        Self {
+        Self { instance: QuadInstance {
             origin, axis_x, axis_y,
             material: QuadMaterial {
                 color, uv_rect, clip_edges: QuadMaterial::UNCLIPPED, uv_clamp: QuadMaterial::FULL_UV,
                 kind_texture_filter: [QuadMaterial::SPRITE, u32::from(texture), filter as u32], ..QuadMaterial::zeroed()
             },
-        }
+        }, source: None }
     }
 
     pub fn world_missing_sprite(origin: [f32; 3], [axis_x, axis_y]: [[f32; 3]; 2]) -> Self {
-        Self {
+        Self { instance: QuadInstance {
             origin, axis_x, axis_y,
             material: QuadMaterial { clip_edges: QuadMaterial::UNCLIPPED, kind_texture_filter: [QuadMaterial::MISSING_SPRITE, 0, 0], ..QuadMaterial::zeroed() },
-        }
+        }, source: None }
     }
 }
 
@@ -174,7 +196,7 @@ pub enum OrderedPrimitive {
 
 impl OrderedPrimitive {
     pub fn uses_glyph_atlas(&self) -> bool {
-        match self { Self::Quad(quad) => quad.material.is_glyph(), Self::Projected(quad) => quad.uses_glyph_atlas() }
+        match self { Self::Quad(quad) => quad.instance.material.is_glyph(), Self::Projected(quad) => quad.uses_glyph_atlas() }
     }
 }
 
@@ -269,7 +291,7 @@ impl OrderedQuadRenderer {
             }),
             multiview_mask: None, cache: None,
         });
-        let pipeline = pipeline_for("me-gpu-ordered-quad-pipeline", "vs_main", std::mem::size_of::<OrderedQuad>() as u64, &ATTRS, quad_primitive());
+        let pipeline = pipeline_for("me-gpu-ordered-quad-pipeline", "vs_main", std::mem::size_of::<QuadInstance>() as u64, &ATTRS, quad_primitive());
         let projected_pipeline = pipeline_for("me-gpu-ordered-projected-pipeline", "vs_projected", std::mem::size_of::<ProjectedTriangle>() as u64, &PROJECTED_ATTRS, Default::default());
         Self { pipeline, projected_pipeline, uniform_layout, glyph_layout }
     }
@@ -305,7 +327,8 @@ impl OrderedQuadRenderer {
         self.bind_shared(gpu, textures, &mut pass, frame.space, frame.glyph_atlas);
         pass.set_pipeline(&self.pipeline);
         let mut stats = OrderedQuadStats::default();
-        draw_instances(gpu, textures, &mut pass, &mut stats, 4, frame.quads.iter().map(|&quad| (quad, 1)), |quad| &mut quad.material, &mut observer);
+        let quads = frame.quads.iter().map(|quad| (quad.instance, true, quad.source));
+        draw_instances(gpu, textures, &mut pass, &mut stats, 4, quads, |quad| &mut quad.material, &mut observer);
         if observer.is_some() { pass.pop_debug_group(); }
         stats
     }
@@ -330,7 +353,7 @@ impl OrderedQuadRenderer {
                 OrderedPrimitive::Quad(_) => {
                     pass.set_pipeline(&self.pipeline);
                     let quads = run.iter().map(|item| match item {
-                        OrderedPrimitive::Quad(quad) => (*quad, 1),
+                        OrderedPrimitive::Quad(quad) => (quad.instance, true, quad.source),
                         _ => unreachable!(),
                     });
                     draw_instances(gpu, textures, &mut pass, &mut stats, 4, quads, |quad| &mut quad.material, &mut observer)
@@ -338,7 +361,7 @@ impl OrderedQuadRenderer {
                 OrderedPrimitive::Projected(_) => {
                     pass.set_pipeline(&self.projected_pipeline);
                     let triangles = run.iter().flat_map(|item| match item {
-                        OrderedPrimitive::Projected(quad) => quad.triangles().enumerate().map(|(i, tri)| (tri, usize::from(i == 0))),
+                        OrderedPrimitive::Projected(quad) => quad.triangles().enumerate().map(|(i, tri)| (tri, i == 0, quad.source)),
                         _ => unreachable!(),
                     });
                     draw_instances(gpu, textures, &mut pass, &mut stats, 3, triangles, |tri| &mut tri.material, &mut observer)
@@ -368,20 +391,22 @@ fn trace_parts(trace: Option<OrderedPassTrace<'_>>) -> (&str, Option<wgpu::Rende
 
 #[allow(clippy::too_many_arguments)]
 fn draw_instances<T: Pod>(gpu: &GpuDevice, textures: &mut BindlessTextureTable, pass: &mut wgpu::RenderPass<'_>, stats: &mut OrderedQuadStats,
-    vertices: u32, mut source: impl Iterator<Item = (T, usize)>, material: impl Fn(&mut T) -> &mut QuadMaterial,
+    vertices: u32, mut source: impl Iterator<Item = (T, bool, Option<OrderedQuadSource>)>, material: impl Fn(&mut T) -> &mut QuadMaterial,
     observer: &mut Option<&mut dyn OrderedDrawObserver>,
 ) -> bool {
     let chunk_limit = (gpu.device.limits().max_buffer_size as usize / std::mem::size_of::<T>()).min(u32::MAX as usize);
     let mut instances = Vec::new();
     let mut runs = Vec::new();
-    let mut kinds = Vec::new();
+    let mut contributions = Vec::new();
     loop {
         instances.clear();
         runs.clear();
-        kinds.clear();
-        for (mut instance, quads) in source.by_ref().take(chunk_limit) {
+        contributions.clear();
+        for (mut instance, starts_quad, source) in source.by_ref().take(chunk_limit) {
             let material = material(&mut instance);
-            if observer.is_some() && quads > 0 { kinds.push((instances.len() as u32, material.kind_texture_filter[0])); }
+            if observer.is_some() && (starts_quad || instances.is_empty()) {
+                contributions.push(QuadContribution { start: instances.len() as u32, starts_quad, kind: material.kind(), source });
+            }
             if let Some(texture) = material.texture() {
                 let page = textures.batch_key(texture);
                 if runs.last().is_none_or(|&(last, _)| last != page) {
@@ -390,13 +415,13 @@ fn draw_instances<T: Pod>(gpu: &GpuDevice, textures: &mut BindlessTextureTable, 
                 material.kind_texture_filter[1] = textures.batch_slot(texture);
             }
             instances.push(instance);
-            if observer.is_none() { stats.quads += quads; }
+            if observer.is_none() { stats.quads += usize::from(starts_quad); }
         }
         if instances.is_empty() { break; }
         if let Some(first) = runs.first_mut() { first.1 = 0; } else { runs.push((0, 0)); }
         let buffer = quad_instances(gpu, &instances);
         pass.set_vertex_buffer(0, buffer.slice(..));
-        let mut kinds = kinds.iter().peekable();
+        let mut contributions = contributions.iter().peekable();
         for (i, &(page, start)) in runs.iter().enumerate() {
             let end = runs.get(i + 1).map_or(instances.len() as u32, |&(_, start)| start);
             pass.set_bind_group(1, textures.page_bind_group(gpu, page), &[]);
@@ -405,12 +430,38 @@ fn draw_instances<T: Pod>(gpu: &GpuDevice, textures: &mut BindlessTextureTable, 
             stats.batches += 1;
             if let Some(observer) = observer.as_deref_mut() {
                 let cpu_encode_us = started.unwrap().elapsed().as_secs_f64() * 1_000_000.0;
-                let mut quads_by_kind = [0; 4];
-                while let Some(&(_, kind)) = kinds.next_if(|&&(index, _)| index < end) { quads_by_kind[kind as usize] += 1; }
-                stats.quads += quads_by_kind.iter().sum::<u32>() as usize;
-                if observer.draw(OrderedDrawInfo { vertices: 0..vertices, instances: start..end, texture_page: page, quads_by_kind, cpu_encode_us }) { return true; }
+                let mut info = OrderedDrawInfo { vertices: 0..vertices, instances: start..end, texture_page: page, quads_by_kind: [0; 4],
+                    sources: Vec::new(), cpu_encode_us };
+                while let Some(contribution) = contributions.next_if(|quad| quad.start < end) {
+                    let stop = contributions.peek().map_or(end, |next| next.start.min(end));
+                    stats.quads += usize::from(contribution.starts_quad);
+                    contribution.report(&mut info, stop);
+                }
+                if observer.draw(info) { return true; }
             }
         }
     }
     false
+}
+
+struct QuadContribution {
+    start: u32,
+    starts_quad: bool,
+    kind: OrderedQuadKind,
+    source: Option<OrderedQuadSource>,
+}
+
+impl QuadContribution {
+    fn report(&self, draw: &mut OrderedDrawInfo, end: u32) {
+        draw.quads_by_kind[self.kind as usize] += 1;
+        if let Some(source) = self.source {
+            if let Some(last) = draw.sources.last_mut()
+                && last.source == source && last.kind == self.kind && last.instances.end == self.start
+            {
+                last.instances.end = end;
+            } else {
+                draw.sources.push(OrderedDrawSource { instances: self.start..end, kind: self.kind, source });
+            }
+        }
+    }
 }

@@ -19,7 +19,7 @@ pub mod ui_text;
 pub mod viewport_blit;
 
 pub use device::{GpuCapabilities, GpuDevice, GpuDeviceConfig};
-pub use draw_truncate::{DrawTruncateCursor, OrderedDrawInfo, OrderedDrawObserver};
+pub use draw_truncate::{DrawTruncateCursor, OrderedDrawInfo, OrderedDrawObserver, OrderedDrawSource, OrderedQuadKind, OrderedQuadSource};
 pub use glyph_atlas::{GlyphAtlas, GlyphRegion};
 pub use graph::{
     CompiledGraph, GraphError, GraphResourceId, PassAccess, RenderGraph, RenderNode,

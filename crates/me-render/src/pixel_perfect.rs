@@ -2,6 +2,7 @@
 
 use crate::extract::{CameraClearFlags, CameraProjection, ExtractedCamera, ExtractedScene};
 use crate::frame_camera::target_from_ndc;
+use crate::pbr_pipeline::frame_debug_3d::{DebugEventKind, DebugPipeline, FrameDebug3d, begin_pass, close_pass, encode_draw};
 use crate::sprite_pass::PixelGrid2D;
 use me_base::{Mat4, Vec3};
 use me_gpu::{wgpu, GpuDevice};
@@ -121,7 +122,7 @@ struct ReferenceTarget {
 }
 
 struct CompositePipeline {
-    pipeline: wgpu::RenderPipeline,
+    pipeline: DebugPipeline,
     bindings: wgpu::BindGroupLayout,
 }
 
@@ -149,9 +150,8 @@ impl PixelPerfectRenderer {
 
     #[allow(clippy::too_many_arguments)]
     pub(crate) fn composite(&mut self, gpu: &GpuDevice, encoder: &mut wgpu::CommandEncoder, inter: &wgpu::TextureView, target: &wgpu::TextureView, layout: PixelPerfectLayout, format: wgpu::TextureFormat,
-        debug: &mut Option<&mut dyn crate::pbr_pipeline::frame_debug_3d::FrameDebug3d>,
+        debug: &mut Option<&mut dyn FrameDebug3d>,
     ) {
-        use crate::pbr_pipeline::frame_debug_3d::{DebugEvent, DebugEventKind, DebugPipelineState, elapsed_us};
         use wgpu::util::DeviceExt;
         let pipeline = self.pipelines.entry(format).or_insert_with(|| CompositePipeline::new(gpu, format));
         let uniforms = CompositeUniform { offset: layout.offset.map(|v| v as i32), scale: layout.scale as i32, padding: 0 };
@@ -165,27 +165,21 @@ impl PixelPerfectRenderer {
                 wgpu::BindGroupEntry { binding: 1, resource: wgpu::BindingResource::TextureView(inter) },
             ],
         });
-        let info = debug.is_some().then(|| crate::frame_2d::color_pass("pixel_perfect_upscale", target, wgpu::LoadOp::Clear(wgpu::Color::BLACK)));
-        let timestamp_writes = info.as_ref().and_then(|info| debug.as_deref_mut()?.begin_pass(info));
-        let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
+        let info = debug.is_some().then(|| crate::frame_2d::color_pass("pixel_perfect_upscale", "target_color", target, wgpu::LoadOp::Clear(wgpu::Color::BLACK)));
+        let mut pass = begin_pass(encoder, debug, wgpu::RenderPassDescriptor {
             label: Some("pixel_perfect_upscale"),
             color_attachments: &[Some(wgpu::RenderPassColorAttachment {
                 view: target, depth_slice: None, resolve_target: None,
                 ops: wgpu::Operations { load: wgpu::LoadOp::Clear(wgpu::Color::BLACK), store: wgpu::StoreOp::Store },
             })],
-            depth_stencil_attachment: None, timestamp_writes, occlusion_query_set: None, multiview_mask: None,
-        });
-        pass.set_pipeline(&pipeline.pipeline);
+            depth_stencil_attachment: None, timestamp_writes: None, occlusion_query_set: None, multiview_mask: None,
+        }, info.as_ref());
+        pass.set_pipeline(&pipeline.pipeline.raw);
         pass.set_bind_group(0, &bindings, &[]);
-        let started = info.as_ref().map(|_| std::time::Instant::now());
-        pass.draw(0..3, 0..1);
-        drop(pass);
+        encode_draw(debug, &mut pass, DebugEventKind::Draw { vertices: (0, 3), instances: (0, 1) },
+            "pixel_perfect_blit", "pixel-perfect reference color", Some(&pipeline.pipeline), &["Integer offset and scale", "pixel-perfect reference color"], None);
+        close_pass(pass, info.as_ref());
         if let (Some(debug), Some(info)) = (debug, info.as_ref()) {
-            debug.event(DebugEvent { kind: DebugEventKind::Draw { vertices: (0, 3), instances: (0, 1) },
-                stage: "pixel_perfect_blit", source_label: "pixel-perfect reference color", mesh: None, bindings: &["pixel-perfect reference color"],
-                pipeline: Some(DebugPipelineState { label: "pixel-perfect integer resolve", blend: None, depth_compare: None,
-                    depth_write: false, cull_mode: None, topology: wgpu::PrimitiveTopology::TriangleList }),
-                cpu_encode_us: elapsed_us(started) });
             debug.end_pass(gpu, encoder, info);
         }
     }
@@ -210,8 +204,8 @@ impl CompositePipeline {
         let layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
             label: Some("pixel-perfect composition pipeline layout"), bind_group_layouts: &[Some(&bindings)], immediate_size: 0,
         });
-        let pipeline = device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
-            label: Some("pixel-perfect integer resolve"), layout: Some(&layout),
+        let pipeline = DebugPipeline::new(gpu, "pixel-perfect integer resolve", wgpu::RenderPipelineDescriptor {
+            label: None, layout: Some(&layout),
             vertex: wgpu::VertexState { module: &shader, entry_point: Some("vs_main"), compilation_options: Default::default(), buffers: &[] },
             fragment: Some(wgpu::FragmentState { module: &shader, entry_point: Some("fs_main"), compilation_options: Default::default(),
                 targets: &[Some(wgpu::ColorTargetState { format, blend: None, write_mask: wgpu::ColorWrites::ALL })] }),
