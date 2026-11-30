@@ -11,6 +11,7 @@ use me_app::{App, CorePlugin};
 use me_base::{Quat, Vec3};
 use me_ecs::{LocalTransform, WorldTransform};
 use me_gpu::{wgpu, GpuDevice, GpuDeviceConfig};
+use me_physics::{PhysicsPlugin, sync_bodies_and_colliders_2d};
 use me_render::{
     Camera3D, DirectionalLight, FrameTarget, MeshRenderer, PointLight, RenderPlugin,
 };
@@ -29,7 +30,7 @@ use winit::window::{Window, WindowId};
 
 fn build_app(project: &Path, scene_path: Option<&Path>) -> Result<App, String> {
     let mut app = App::new();
-    app.add_plugin(CorePlugin).add_plugin(RenderPlugin).add_plugin(ScriptPlugin).add_plugin(GameUiBridgePlugin);
+    app.add_plugin(CorePlugin).add_plugin(RenderPlugin).add_plugin(PhysicsPlugin).add_plugin(ScriptPlugin).add_plugin(GameUiBridgePlugin);
     if let Some(path) = scene_path {
         let path = project.join(path);
         let name = path.file_name().and_then(|name| name.to_str()).unwrap_or("");
@@ -44,6 +45,7 @@ fn build_app(project: &Path, scene_path: Option<&Path>) -> Result<App, String> {
         spawn_demo(&mut app);
     }
     app.world.resource_scope(|world, mut canvas: me_ecs::Mut<CanvasRuntime>| canvas.begin_play(world));
+    sync_bodies_and_colliders_2d(&mut app.world);
     Ok(app)
 }
 
@@ -283,13 +285,20 @@ fn capture(app: &mut App, project: &Path, options: &Options, path: &Path) -> Res
     let gpu = GpuDevice::new_headless(GpuDeviceConfig::default()).map_err(|err| format!("initialize headless GPU: {err}"))?;
     let mut canvas = PlayerCanvas::new(app, options.width, options.height, 1.0, gpu.device.limits().max_texture_dimension_2d)?;
     let mut presentation = Presentation::new(app, Arc::clone(&gpu), wgpu::TextureFormat::Rgba8UnormSrgb, project)?;
-    canvas.tick(app);
+    if options.frames == 0 {
+        canvas.refresh(app);
+    } else {
+        canvas.tick(app);
+    }
+    // Route ordered samples against the first available layout. Input itself never advances the clock.
     for event in events {
         if let CanvasEvent::Resize(width, height) = event {
             let [old_width, old_height] = canvas.target_size();
             println!("Canvas resize: {old_width}x{old_height} -> {width}x{height}");
         }
         canvas.apply(app, event)?;
+    }
+    for _ in 1..options.frames {
         canvas.tick(app);
     }
     let [width, height] = canvas.target_size();
@@ -349,5 +358,27 @@ fn main() -> ExitCode {
             eprintln!("me-player: {err}");
             ExitCode::FAILURE
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use me_app::Time;
+    use me_base::Vec2;
+    use me_physics::{PhysicsWorld2D, QueryFilter2D};
+    use me_scene::SceneName;
+
+    #[test]
+    fn loaded_scene_is_queryable_before_first_tick() {
+        let project = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+        let scene = Path::new("assets/physics-2d-mvp/scenes/Main.mscene.ron");
+        let app = build_app(&project, Some(scene)).unwrap();
+        let time = app.world.resource::<Time>();
+        assert_eq!((time.frame_count, time.fixed_steps_this_frame, time.fixed_accumulator), (0, 0, 0.0));
+        let hits = app.world.resource::<PhysicsWorld2D>().raycast_all(Vec2::new(-3.0, 4.5), Vec2::NEG_Y, 10.0, true, QueryFilter2D::default());
+        let names: Vec<_> = hits.iter().map(|hit| app.world.get::<SceneName>(hit.entity).unwrap().0.as_str()).collect();
+        assert_eq!(names, ["Dynamic_Crate", "Static_Floor"]);
+        assert!((hits[0].toi - 1.0).abs() < 1e-5);
     }
 }

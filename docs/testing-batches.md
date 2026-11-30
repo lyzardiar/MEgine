@@ -474,6 +474,13 @@ python "$proof/../../task_126ce689/verify-atlas.py" --bin $bin --candidate c85a7
 - `cargo test --locked --offline -p me-scene` **18 通过、0 失败**，覆盖冻结归档、v5 绑定和旋转、v6 RON／二进制往返、场景侧车字节、撤销重做、复制及删除恢复，以及七实体夹具的零步射线和 36／90 步状态。v5 夹具取自 `66e0b87` 编码器，原始清单见 `tmp/docs-artifacts/task_36cdc9e9/baseline-v5/manifest.json`，验证日志见 `tmp/docs-artifacts/subtask_2d76a177/`。
 - 待集成验证 Editor 保存重开、物理 Inspector 和线框、旧 JSON 场景切换，以及 Player 的 0／36／90 帧像素。关注无物理字段场景加载时恢复默认重力、Play／Stop 的运行状态清理和新实体句柄重绑。功能批次由集成任务统一计数。
 
+#### v2 · 2D 物理 Player 子模块快检（`subtask_4ea5e2c2`）
+
+- 范围为 `crates/me-player/Cargo.toml`、`crates/me-player/src/{args,canvas,main}.rs` 与 `Cargo.lock`。Player 注册物理插件，场景恢复应用重力并重置时钟，启动时同步零步进查询。抓图默认一步，`--frames 0` 只提取当前画面。Canvas 事件和点击后的重提取独立于固定步进，避免事件数影响仿真时间。
+- 执行 `cargo test --locked --offline -p me-player` 核对零步射线。执行 `cargo build --locked --offline --release -p me-player` 后，按 [物理规格 §8.4](designs/physics-2d.md#84-player-后台无窗口复现命令) 核对 0／36／90 步像素、场景重力及既有 Canvas 默认抓图、模拟点击、非零 Resize 捕获保留与零尺寸取消。复现脚本与本地证据见 `tmp/docs-artifacts/subtask_4ea5e2c2/`。
+- Player 快检通过。零步射线单测 1 通过、0 失败，Release 构建及严格 Clippy 通过。RX 6800 XT／Vulkan 下 0／36／90 步关键像素符合规格，零重力副本的木箱保持出生高度。旧 Canvas 默认抓图、点击抓图和顺序事件脚本输出均与批次 6 基准逐像素一致。
+- 待集成验证使用同一候选对照 Editor 和 Player 的 0／36／90 步状态，关注场景重力继承及真实窗口的帧推进。功能批次由集成任务统一计数。
+
 ### B001 合并验证进度（2026-10-23）
 
 实现提交为 `4bf357b`、`9183cbf`、`a750f1b`；批次期间的解析性能修正、TCP测试夹具修正与验收脚本为同批补充，不增加任务数。原始证据位于 `tmp/docs-artifacts/testing-batches/B001/`；早期脚本库日志位于上一级 `B001-script-v8-tests.log`。原生编辑器报告为 `tmp/docs-artifacts/editor-performance-risk/b001-editor.json`，地形对照为 `tmp/docs-artifacts/frost-original-terrain/b001-booty-terrain.json`。

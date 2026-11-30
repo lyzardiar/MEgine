@@ -1,4 +1,4 @@
-use me_app::App;
+use me_app::{App, Time};
 use me_ecs::Mut;
 use me_platform::MouseButton;
 use me_render::ExtractedScene;
@@ -94,14 +94,16 @@ impl PlayerCanvas {
                     let button = app.world.get::<SceneName>(click.button).map_or("", |name| name.0.as_str());
                     println!("Canvas click: button={button:?} count={}", click.count);
                 }
-                if event.layout_changed { self.refresh(app); }
+                // Click bindings can change a world Sprite without changing the Canvas hierarchy.
+                if event.layout_changed || event.click.is_some() { self.refresh(app); }
             }
         }
         Ok(())
     }
 
     pub fn tick(&self, app: &mut App) {
-        if self.viewport.is_valid() { app.tick(1.0 / 60.0); }
+        let step_dt = app.world.resource::<Time>().fixed_dt;
+        app.tick(step_dt);
         self.sync_layout(app);
     }
 

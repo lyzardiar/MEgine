@@ -12,6 +12,7 @@ me-ecs.workspace = true
 me-app.workspace = true
 me-asset.workspace = true
 me-gpu.workspace = true
+me-physics.workspace = true
 me-platform.workspace = true
 me-render.workspace = true
 me-scene.workspace = true
