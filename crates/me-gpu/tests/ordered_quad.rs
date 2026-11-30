@@ -41,7 +41,8 @@ fn ordered_stream_sampling_clipping_and_submit_lifetime() {
         let empty_stats = renderer.render(&gpu, &mut encoder, &mut textures, OrderedQuadPass {
             target: &second.view, space: OrderedQuadSpace::Screen([16, 8]), quads: &[], glyph_atlas: None, clear: None,
         });
-        assert_eq!(first_stats, OrderedQuadStats { batches: 3, quads: 6 });
+        // The final UV-clamped strip starts a fourth run after the red sprite.
+        assert_eq!(first_stats, OrderedQuadStats { batches: 4, quads: 7 });
         assert_eq!(second_stats, OrderedQuadStats { batches: 1, quads: 1 });
         assert_eq!(empty_stats, OrderedQuadStats::default());
         gpu.queue.submit(Some(encoder.finish()));

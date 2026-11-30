@@ -24,17 +24,16 @@ pub(super) fn verify(output: &Path) -> VerifyResult {
         println!("Canvas narrow {w}x{h}");
         let images = output.join(format!("{w}x{h}"));
         std::fs::create_dir_all(&images)?;
-        verify_layout(&mut editor, &fixture, &images)?;
-        verify_rect(&mut editor, &images)?;
-        verify_keys(&mut editor);
+        verify_layouts(&mut editor, &fixture, &images)?;
         verify_empty(&mut editor, &fixture, &images)?;
     }
     Ok(())
 }
 
-fn verify_layout(editor: &mut Verification, fixture: &Path, output: &Path) -> VerifyResult {
+fn verify_layouts(editor: &mut Verification, fixture: &Path, output: &Path) -> VerifyResult {
     editor.state.open_scene_document(&fixture.join(CANVAS_SAMPLE), &mut editor.app)?;
     for (layout, name) in [(EditorLayout::Default, "default"), (EditorLayout::TwoByThree, "2by3")] {
+        println!("Canvas layout {name}");
         editor.state.apply_layout(layout);
         editor.state.select_by_name(&mut editor.app, BUTTON);
         let entity = editor.entity(BUTTON);
@@ -64,6 +63,9 @@ fn verify_layout(editor: &mut Verification, fixture: &Path, output: &Path) -> Ve
         assert!(search.width >= 96.0, "Project Search is only {} px wide", search.width);
         if name == "2by3" { assert!(find_named_rect(&tree, "Slider_ProjZoom").is_none()); }
         editor.capture(&output.join(format!("{name}-scene.png")))?;
+        let rect_output = output.join(name);
+        std::fs::create_dir_all(&rect_output)?;
+        verify_rect(editor, &rect_output)?;
         if name == "default" { editor.state.open_dock_panel("game_view", "Game", &["scene_view"]); }
         let tree = editor.tree();
         for control in ["GameAspectBtn", "GameMaxOnPlayBtn", "GameStatsBtn", "GameGizmosBtn"] { assert_control(&tree, control); }
@@ -85,6 +87,7 @@ fn verify_layout(editor: &mut Verification, fixture: &Path, output: &Path) -> Ve
         println!("{name}: Scene/Inspector/Project/Game controls hit; narrowest numeric field {minimum_field:.1}px, Project Search {:.1}px; world {} batches/{} quads; UI {} batches/{} quads",
             search.width, frame.world.batches, frame.world.quads, frame.overlay.batches, frame.overlay.quads);
         editor.click("GameStatsBtn");
+        verify_keys(editor);
     }
     Ok(())
 }
@@ -96,7 +99,7 @@ fn verify_rect(editor: &mut Verification, output: &Path) -> VerifyResult {
     let tree = editor.tree();
     assert!(find_named_rect(&tree, "RectAnchorPresetPopover").is_some());
     let cells = [0, 1, 2, 7, 3, 8, 4, 5, 6].map(|index| assert_control(&tree, &format!("CanvasPick_RectAnchorPresetBtn_{index}")));
-    for row in cells.chunks_exact(3) {
+    for row in cells.as_chunks::<3>().0 {
         assert!(row.windows(2).all(|pair| (pair[0].y - pair[1].y).abs() < 0.5 && pair[0].x + pair[0].width <= pair[1].x + 0.5));
     }
     assert!(cells[0].y < cells[3].y && cells[3].y < cells[6].y);
@@ -230,6 +233,7 @@ fn verify_keys(editor: &mut Verification) {
     for (code, panel) in [(KeyCode::Digit1, FocusPanel::Scene), (KeyCode::Digit2, FocusPanel::Game), (KeyCode::Digit3, FocusPanel::Inspector),
         (KeyCode::Digit4, FocusPanel::Hierarchy), (KeyCode::Digit5, FocusPanel::Project)]
     {
+        editor.state.open_dock_panel("game_view", "Game", &["scene_view"]);
         let pixel = editor.button_position("game_view");
         editor.click_position(pixel);
         assert!(editor.state.game_input.captured);
@@ -242,6 +246,7 @@ fn verify_keys(editor: &mut Verification) {
     let pixel = editor.button_position("game_view");
     editor.click_position(pixel);
     press(editor, KeyCode::Escape, ModifiersState::default());
+    key(editor, KeyCode::Escape, false, false, ModifiersState::default());
     assert!(!editor.state.game_input.captured);
     editor.click("PlayButton");
     assert!(!editor.state.is_playing);
