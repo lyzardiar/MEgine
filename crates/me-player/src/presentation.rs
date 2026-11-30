@@ -1,7 +1,7 @@
 use me_app::App;
 use me_base::AssetGuid;
 use me_gpu::{wgpu, GlyphAtlas, GpuDevice, OrderedPrimitive};
-use me_render::frame_debugger::{FrameDebugCaptureInput, FrameDebugError, FrameDebugPreviewOptions, FrameDebugTarget, FrozenFrameSession};
+use me_render::frame_debugger::{FrameCaptureInput, FrameDebugTarget, FrozenFrameSession, PreviewOptions};
 use me_render::{CanvasDraw, ExtractedScene, FrameTarget, SceneRenderer, SpriteRenderer};
 use me_render::sprite_assets::{LoadedSprite, SpriteAssets, SpriteAtlasBinding, SpriteReference};
 use me_scene::UiImage;
@@ -27,8 +27,9 @@ pub struct SpriteSample {
 }
 
 impl Presentation {
-    pub fn new(app: &mut App, gpu: Arc<GpuDevice>, format: wgpu::TextureFormat, project: &Path) -> Result<Self, String> {
+    pub fn new(app: &mut App, gpu: Arc<GpuDevice>, format: wgpu::TextureFormat, project: &Path, legacy: Option<&Path>) -> Result<Self, String> {
         let mut renderer = SceneRenderer::new(gpu, format);
+        if let Some(path) = legacy { crate::legacy_scene::load(app, &mut renderer, path)?; }
         let mut authored = BTreeSet::new();
         authored.extend(app.world.query::<&SpriteRenderer>().iter(&app.world).map(|sprite| SpriteReference { guid: sprite.sprite_guid, path: sprite.sprite_path.clone(), slice_id: sprite.sprite_slice_id }));
         authored.extend(app.world.query::<&UiImage>().iter(&app.world).map(|image| SpriteReference { guid: image.sprite_guid, path: image.sprite_path.clone(), slice_id: image.sprite_slice_id }));
@@ -89,18 +90,22 @@ impl Presentation {
         self.renderer.render_headless_capture_with_draws(app.world.resource::<ExtractedScene>(), width, height, canvas)
     }
 
-    pub fn capture_frame_debug(&mut self, app: &App, gpu: &GpuDevice, size: [u32; 2], step: Option<u32>) -> Result<(FrozenFrameSession, u32), FrameDebugError> {
+    pub fn capture_frame_debug(&mut self, app: &App, gpu: &GpuDevice, size: [u32; 2], requested: Option<u32>, dir: &Path) -> Result<(), String> {
+        if size.contains(&0) { return Err(format!("Frame Debugger requires a nonzero render target ({}x{})", size[0], size[1])); }
         self.prepare_canvas(app, gpu);
         let canvas = CanvasDraw { primitives: &self.primitives, glyph_atlas: self.text.as_ref().map(|(atlas, _)| atlas) };
-        let mut session = self.renderer.capture_frame_debug(FrameDebugCaptureInput {
-            target: FrameDebugTarget::GameView, size, format: HEADLESS_FORMAT,
-            scene: app.world.resource::<ExtractedScene>(), canvas, overlay: None,
-        }, None)?;
-        let last = session.last_step();
-        let step = step.unwrap_or(last);
-        if step != last {
-            self.renderer.replay_frame_debug(&mut session, None, step, FrameDebugPreviewOptions::default())?;
-        }
-        Ok((session, step))
+        let mut session = FrozenFrameSession::capture(FrameCaptureInput {
+            gpu, renderer: &mut self.renderer, overlay_renderer: None, overlay: None, scene: app.world.resource::<ExtractedScene>(),
+            canvas, target: FrameDebugTarget::GameView, size, format: HEADLESS_FORMAT,
+        }).map_err(|err| format!("capture frame debugger: {err}"))?;
+        let last = session.report().events.len().checked_sub(1).ok_or("Frame Debugger capture contains no events")? as u32;
+        let step = requested.unwrap_or(last);
+        if step > last { return Err(format!("--replay-step {step} is out of range (valid steps 0..={last})")); }
+        let view = session.replay(gpu, &mut self.renderer, None, step as usize, PreviewOptions::default()).map_err(|err| format!("replay frame debugger step {step}: {err}"))?;
+        let [width, height] = [view.texture().width(), view.texture().height()];
+        let rgba = session.preview().read_rgba8(gpu).map_err(|err| format!("read frame debugger preview: {err}"))?;
+        crate::frame_debug_capture::write(dir, session.report(), &rgba, [width, height])?;
+        println!("me-player Frame Debugger capture OK -> {} ({width}x{height}, step={step}/{last})", dir.display());
+        Ok(())
     }
 }

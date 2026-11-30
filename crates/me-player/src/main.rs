@@ -5,6 +5,7 @@ mod animation_capture;
 mod args;
 mod canvas;
 mod frame_debug_capture;
+mod legacy_scene;
 mod presentation;
 
 use args::{Options, USAGE};
@@ -36,17 +37,17 @@ use winit::window::{Window, WindowId};
 fn build_app(project: &Path, scene_path: Option<&Path>) -> Result<App, String> {
     let mut app = App::new();
     app.add_plugin(CorePlugin).add_plugin(RenderPlugin).add_plugin(PhysicsPlugin).add_plugin(ScriptPlugin).add_plugin(GameUiBridgePlugin).add_plugin(AnimationPlugin2D);
-    if let Some(path) = scene_path {
+    if let Some(path) = scene_path.filter(|path| !legacy_scene::is_legacy(path)) {
         let path = project.join(path);
         let name = path.file_name().and_then(|name| name.to_str()).unwrap_or("");
         let load = match name {
             _ if name.ends_with(".mscene.ron") => load_scene_ron,
             _ if name.ends_with(".mscene.bin") => load_scene_bin,
-            _ => return Err(format!("expected a .mscene.ron or .mscene.bin scene: {}", path.display())),
+            _ => return Err(format!("expected a .mscene, .mscene.ron or .mscene.bin scene: {}", path.display())),
         };
         let scene = load(&path).map_err(|err| format!("load scene {}: {err}", path.display()))?;
         restore_scene_snapshot(&mut app.world, &scene);
-    } else {
+    } else if scene_path.is_none() {
         spawn_demo(&mut app);
     }
     app.world.resource_scope(|world, mut canvas: me_ecs::Mut<CanvasRuntime>| canvas.begin_play(world));
@@ -131,9 +132,9 @@ fn spawn_demo(app: &mut App) {
 struct PlayerWindowApp {
     app: App,
     project: PathBuf,
+    legacy_scene: Option<PathBuf>,
     width: u32,
     height: u32,
-    gpu_config: GpuDeviceConfig,
     cursor: Option<[f32; 2]>,
     canvas: Option<PlayerCanvas>,
     canvas_events: Vec<CanvasEvent>,
@@ -173,7 +174,7 @@ impl ApplicationHandler for PlayerWindowApp {
             Err(err) => { self.error = Some(err.to_string()); event_loop.exit(); return; }
         };
         let size = window.inner_size();
-        let (gpu, surface) = match GpuDevice::new_for_surface(self.gpu_config, Arc::clone(&window)) {
+        let (gpu, surface) = match GpuDevice::new_for_surface(GpuDeviceConfig::default(), Arc::clone(&window)) {
             Ok(gpu) => gpu,
             Err(err) => { self.error = Some(err.to_string()); event_loop.exit(); return; }
         };
@@ -198,7 +199,7 @@ impl ApplicationHandler for PlayerWindowApp {
         config.format = format;
         config.present_mode = wgpu::PresentMode::AutoVsync;
         surface.configure(&gpu.device, &config);
-        let presentation = match Presentation::new(&mut self.app, Arc::clone(&gpu), format, &self.project) {
+        let presentation = match Presentation::new(&mut self.app, Arc::clone(&gpu), format, &self.project, self.legacy_scene.as_deref()) {
             Ok(presentation) => presentation,
             Err(err) => {
                 self.error = Some(err);
@@ -295,7 +296,7 @@ impl ApplicationHandler for PlayerWindowApp {
     }
 }
 
-fn capture(app: &mut App, project: &Path, options: &Options, gpu_config: GpuDeviceConfig) -> Result<(), String> {
+fn capture(app: &mut App, project: &Path, legacy: Option<&Path>, options: &Options) -> Result<(), String> {
     let events = if let Some(script) = &options.event_script {
         load_event_script(script)?
     } else {
@@ -304,9 +305,10 @@ fn capture(app: &mut App, project: &Path, options: &Options, gpu_config: GpuDevi
             [CanvasEvent::left(position, true), CanvasEvent::left(position, false)]
         }).collect()
     };
-    let gpu = GpuDevice::new_headless(gpu_config).map_err(|err| format!("initialize headless GPU: {err}"))?;
+    let config = GpuDeviceConfig { disable_timestamp_query: options.no_gpu_timestamps, ..Default::default() };
+    let gpu = GpuDevice::new_headless(config).map_err(|err| format!("initialize headless GPU: {err}"))?;
     let mut canvas = PlayerCanvas::new(app, options.width, options.height, 1.0, gpu.device.limits().max_texture_dimension_2d)?;
-    let mut presentation = Presentation::new(app, Arc::clone(&gpu), HEADLESS_FORMAT, project)?;
+    let mut presentation = Presentation::new(app, Arc::clone(&gpu), HEADLESS_FORMAT, project, legacy)?;
     let fixed_dt = app.world.resource::<Time>().fixed_dt;
     if options.frames == 0 { canvas.refresh(app); }
     for _ in 0..options.frames { canvas.tick(app, fixed_dt); }
@@ -320,7 +322,7 @@ fn capture(app: &mut App, project: &Path, options: &Options, gpu_config: GpuDevi
     }
     let [width, height] = canvas.target_size();
     if let Some(dir) = &options.frame_debug_capture {
-        frame_debug_capture::write(&mut presentation, app, &gpu, [width, height], options.replay_step, dir)?;
+        presentation.capture_frame_debug(app, &gpu, [width, height], options.replay_step, dir)?;
     }
     let Some(path) = &options.capture else { return Ok(()); };
     if width == 0 || height == 0 {
@@ -359,22 +361,25 @@ fn run() -> me_project::Result<()> {
         let manifest = std::fs::symlink_metadata(project.join(me_project::PROJECT_FILE));
         let scene = if reporter.requested() || !matches!(manifest, Err(err) if err.kind() == std::io::ErrorKind::NotFound) {
             let project = Project::open(&project)?;
-            let scene = project.scene(options.scene.as_deref(), Role::Player, false)?;
+            let selected = options.scene.as_deref().unwrap_or(Path::new(&project.manifest.startup_scene));
+            // Project::scene validates path containment for both scene formats. Its legacy format is currently marked Editor-only.
+            let role = if legacy_scene::is_legacy(selected) { Role::Editor } else { Role::Player };
+            let scene = project.scene(options.scene.as_deref(), role, false)?;
             reporter.resolved(&project, &scene)?;
             Some(scene.absolute)
         } else {
             options.scene.clone()
         };
         let app = build_app(&project, scene.as_deref()).map_err(|err| ProjectError::new("SceneLoadFailed", err))?;
-        Ok((app, project))
+        let legacy = scene.filter(|path| legacy_scene::is_legacy(path)).map(|path| project.join(path));
+        Ok((app, project, legacy))
     })();
-    let (mut app, project) = match prepared {
+    let (mut app, project, legacy) = match prepared {
         Ok(prepared) => prepared,
         Err(err) => return publish_failure(&mut reporter, err),
     };
-    let gpu_config = GpuDeviceConfig { disable_timestamp_query: options.no_gpu_timestamps, ..Default::default() };
     if options.is_headless() {
-        if let Err(err) = capture(&mut app, &project, &options, gpu_config) {
+        if let Err(err) = capture(&mut app, &project, legacy.as_deref(), &options) {
             return publish_failure(&mut reporter, ProjectError::new("CaptureFailed", err));
         }
         if reporter.requested() && let Some(path) = &options.capture && !path.is_file() {
@@ -387,7 +392,7 @@ fn run() -> me_project::Result<()> {
         Err(err) => return publish_failure(&mut reporter, ProjectError::new("GraphicsInitFailed", err.to_string())),
     };
     let mut runner = PlayerWindowApp {
-        app, project, width: options.width, height: options.height, gpu_config, reporter,
+        app, project, legacy_scene: legacy, width: options.width, height: options.height, reporter,
         cursor: None, canvas: None, canvas_events: Vec::new(), window: None, gpu: None,
         surface: None, surface_config: None, presentation: None, last_frame: None, error: None,
     };

@@ -23,5 +23,6 @@ me-ui-bridge.workspace = true
 image.workspace = true
 ron.workspace = true
 serde.workspace = true
+serde_json.workspace = true
 winit.workspace = true
 tracing.workspace = true
