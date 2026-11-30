@@ -1,7 +1,7 @@
 //! Mouse wheel routing for the active editor surface.
 
 use super::{ActiveDrag, EditorInputController};
-use crate::controls_ctx::{find_named_rect, hover_name, route_wheel_scroll};
+use crate::controls_ctx::{hover_name, route_wheel_scroll};
 use crate::state::EditorState;
 use me_app::App;
 use me_ui::UiTree;

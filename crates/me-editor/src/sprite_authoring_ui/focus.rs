@@ -262,12 +262,8 @@ pub(crate) fn title(tree: &mut UiTree, state: &EditorState, parent: UiNodeId, id
 }
 
 pub(crate) fn escape(input: &mut crate::controls::EditorInputController, state: &mut EditorState) -> bool {
-    use crate::controls::ActiveDrag;
     use crate::sprite_authoring_ui::leave::{self, Leave};
-    if matches!(input.active_drag, Some(ActiveDrag::SpriteSlice(_))) {
-        input.active_drag = None;
-        return true;
-    }
+    if input.cancel_sprite_preview_drag(state) { return true; }
     if popup_open(state) {
         state.sprite_ui.target = state.canvas_picker.clone();
         state.close_menus();
@@ -276,6 +272,7 @@ pub(crate) fn escape(input: &mut crate::controls::EditorInputController, state: 
     if state.open_menu != OpenMenu::None || state.active_modal != ActiveModal::None { return false; }
     let sprite_editor = state.focus_panel == FocusPanel::SpriteEditor && state.dock.is_tab_active("sprite_editor");
     if sprite_editor && let Some(draft) = &mut state.sprite_import && draft.grid.take().is_some() {
+        draft.clear_grid_fields();
         if state.numeric_field.as_deref().is_some_and(|field| field.starts_with("SliceCell")) {
             state.focused_input = FocusedInput::None;
             state.numeric_field = None;

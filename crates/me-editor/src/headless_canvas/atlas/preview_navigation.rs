@@ -169,6 +169,7 @@ fn verify_atlas(editor: &mut Verification, project: &Path, output: &Path) -> Ver
     editor.click("SpriteImportApplyBtn");
     select_asset(editor, &atlas);
     editor.click("SpriteAtlasPackBtn");
+    super::wait_for_pack(editor);
     let updated = catalog(project).manifest(guid).unwrap().clone();
     let (_, moved) = region(&updated, project, PANEL, 3);
     assert_eq!(moved.key, panel.key);

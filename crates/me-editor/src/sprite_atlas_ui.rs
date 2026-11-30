@@ -118,6 +118,13 @@ pub(crate) fn inspect(state: &mut EditorState, path: &Path) {
     if !is_atlas(path) || state.selected_asset.as_deref() == Some(path) && state.sprite_atlas.as_ref().is_some_and(|draft| draft.path == path) { return; }
     if state.sprite_atlas.as_ref().is_some_and(|draft| draft.dirty() || draft.packing()) { return; }
     let mut draft = AtlasDraft::load(path);
+    if let Some(previous) = state.sprite_atlas.take().filter(|previous| previous.path == path) {
+        draft.selected = previous.selected;
+        draft.page = previous.page;
+        draft.padding_overlay = previous.padding_overlay;
+        draft.preview = previous.preview;
+        if draft.author.entries == previous.author.entries { draft.members = previous.members; }
+    }
     draft.read_publication(&state.project_root);
     state.sprite_atlas = Some(draft);
 }
