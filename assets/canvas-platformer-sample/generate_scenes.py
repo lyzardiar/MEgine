@@ -309,7 +309,7 @@ def build_inventory(scene):
     scene.ui(210, "Inv_Scroll", 200, rect(size=(0, 184)), layout_element=size_element(min_height=184),
              ui_scroll_rect=fields(enabled="true", viewport=ref(211), content=ref(212), horizontal="false", vertical="true",
                                    movement_type="Clamped", drag_threshold_px="6.0", normalized_position=vec(0, 1)))
-    scene.ui(211, "Inv_Viewport", 210, rect(), ui_rect_mask_2d=fields(enabled="true", padding=vec(4, 4, 4, 4)))
+    scene.ui(211, "Inv_Viewport", 210, rect(), ui_image=image("00000000"), ui_rect_mask_2d=fields(enabled="true", padding=vec(4, 4, 4, 4)))
     scene.ui(212, "Inv_GridContent", 211, rect(TOP, (0.5, 1), (0, -4), (-8, 0)),
              layout_group=fields(kind="Grid((cell_size: (104.0, 84.0), spacing: (10.0, 10.0), constraint: Flexible))",
                                  child_alignment="UpperCenter"),

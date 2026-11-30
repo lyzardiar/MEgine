@@ -242,13 +242,16 @@ fn narrow_scroll(editor: &mut Editor, id: Entity, checks: &mut Checks) -> Result
         json!({"bag": bag, "settings": settings}));
     let scroll = editor.entity("Inv_Scroll")?;
     let viewport = point(editor, "Inv_Viewport")?;
+    let viewport_entity = editor.entity("Inv_Viewport")?;
+    require(editor.canvas().frame().hit_test(viewport).is_some_and(|hit| hit.entity == viewport_entity), "scroll viewport gap must own pointer and wheel input")?;
     let before = editor.canvas().scroll_status(&editor.app.world, scroll).ok_or("inventory scroll unavailable")?;
     require(before.overflow[1] > 0.0, "wheel, drag and focus-to-reveal require vertical overflow in the authored narrow inventory")?;
     editor.wheel(viewport)?;
     editor.step()?;
     let wheel = editor.canvas().scroll_status(&editor.app.world, scroll).ok_or("inventory scroll unavailable after wheel")?;
     require(wheel.offset[1] > before.offset[1] && editor.app.world.resource::<GameInputState>().0.scroll_delta == Vec2::ZERO,
-        "wheel did not move inventory or leaked into Game")?;
+        format!("wheel did not move inventory or leaked into Game: {:?} -> {:?}, game scroll {:?}", before.offset, wheel.offset,
+            editor.app.world.resource::<GameInputState>().0.scroll_delta))?;
     editor.pointer(viewport, PointerAction::Press(MouseButton::Left))?;
     editor.step()?;
     let lower = [viewport[0], viewport[1] + 25.0];
@@ -366,7 +369,7 @@ fn playthrough(editor: &mut Editor, device: Device, checks: &mut Checks) -> Resu
     for (x, y, rgb) in pixels_in(&before, hud) {
         if rgb == COLD[..3] { foreground += 1; changed += usize::from(after.get_pixel(x, y).0[..3] != rgb); }
     }
-    let dark_points = [[-7.75, 3.75], [-6.75, 1.75], [-5.75, 2.75]];
+    let dark_points = [[-7.30, 3.93], [-6.75, 1.75], [-5.75, 2.75]];
     let deltas = |first: &image::RgbaImage, second: &image::RgbaImage| dark_points.map(|point| {
         let (_, first) = report::world_pixel(camera, first, point)?;
         let (_, second) = report::world_pixel(camera, second, point)?;

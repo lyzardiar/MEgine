@@ -412,6 +412,7 @@
             stable_id: 211, name: "Inv_Viewport", tag: "", parent_id: Some(210), sibling_index: 0,
             translation: (0.0, 0.0, 0.0), rotation: (0.0, 0.0, 0.0, 1.0), scale: (1.0, 1.0, 1.0),
             rect_transform: Some((anchor_min: (0.0, 0.0), anchor_max: (1.0, 1.0), pivot: (0.5, 0.5), anchored_position: (0.0, 0.0), size_delta: (0.0, 0.0))),
+            ui_image: Some((color: (0.000000000, 0.000000000, 0.000000000, 0.000000000), raycast_target: true)),
             ui_rect_mask_2d: Some((enabled: true, padding: (4.0, 4.0, 4.0, 4.0))),
         ),
         (
