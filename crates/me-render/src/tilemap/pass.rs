@@ -3,13 +3,14 @@
 use super::{ExtractedChunk, ExtractedTilemaps, TileAssetRef, TilemapSceneInstance};
 use crate::sprite_pass::{ExtractedSprite, SpriteTexture, World2dDrawKind, World2dOrder, append_extracted_sprites};
 use crate::frame_2d::World2dDraw;
+use crate::lighting_frame_2d::{LightingPlan2D, LitQuadRange, rank_bit};
 use crate::sprite_assets::SpriteSampling;
 use crate::frame_camera::FrameProjection;
 use crate::tile_assets::{ReadyTile, tile_tint};
 use me_base::{AssetGuid, Mat4, Vec3};
 use me_ecs::Entity;
 use me_ecs::tilemap::{CellCoord, GridGeometry2D, TileRef};
-use me_gpu::{BindlessTextureTable, GpuDevice, OrderedQuad, OrderedQuadBuffer, OrderedQuadDraw, OrderedQuadSource};
+use me_gpu::{BindlessTextureTable, GpuDevice, OrderedQuad, OrderedQuadBuffer, OrderedQuadDraw, OrderedQuadSource, QuadBlend};
 use std::collections::{HashMap, HashSet, hash_map::DefaultHasher};
 use std::hash::{Hash, Hasher};
 use std::ops::Range;
@@ -96,6 +97,7 @@ struct CachedBlock {
     samples: Vec<Option<Arc<ReadyTile>>>,
     sample_revision: u64,
     buffer: Option<OrderedQuadBuffer>,
+    lit_buffer: Option<(u8, OrderedQuadBuffer)>,
     sampling: TileSamplingStats,
 }
 
@@ -105,8 +107,8 @@ enum WorldItem<'a> {
 }
 
 enum WorldBatch {
-    Sprites(Range<usize>),
-    TileBlock(ChunkKey),
+    Stream(Range<usize>, QuadBlend),
+    TileBlock(ChunkKey, Option<i32>),
     External(usize),
 }
 
@@ -119,6 +121,7 @@ pub(crate) struct WorldStream<'a> {
     pub(crate) projection: &'a FrameProjection,
     pub(crate) external: &'a [World2dDraw<'a>],
     pub(crate) capture_sources: bool,
+    pub(crate) lit_external: &'a HashSet<u64>,
 }
 
 impl TilemapCache {
@@ -172,7 +175,7 @@ impl TilemapCache {
         scene.layers.iter().any(|layer| layer.visible && layer.grid.is_some() && !layer.chunks.is_empty())
     }
 
-    pub(crate) fn prepare(&mut self, stream: WorldStream<'_>, quads: &mut Vec<OrderedQuad>) -> TilemapStats {
+    pub(crate) fn prepare(&mut self, stream: WorldStream<'_>, quads: &mut Vec<OrderedQuad>, mut lighting: Option<&mut Vec<LitQuadRange>>) -> TilemapStats {
         self.batches.clear();
         quads.clear();
         let mut stats = TilemapStats::default();
@@ -185,11 +188,26 @@ impl TilemapCache {
         if !stream.external.is_empty() { items.sort_by_key(|(order, _)| *order); }
         for (order, item) in items {
             let split = sprites.partition_point(|sprite| sprite_order(sprite) < order);
-            self.append_sprites(&stream, quads, &sprites[..split]);
+            self.append_sprites(&stream, quads, &sprites[..split], lighting.as_deref_mut());
             sprites = &sprites[split..];
             let layer = match item {
                 WorldItem::Tilemap(layer) => layer,
-                WorldItem::External(index) => { self.batches.push(WorldBatch::External(index)); continue; }
+                WorldItem::External(index) => {
+                    let external = &stream.external[index];
+                    let source = match external.draw {
+                        OrderedQuadDraw::Stream(quads) => Some((quads, QuadBlend::Alpha)),
+                        OrderedQuadDraw::Additive(quads) => Some((quads, QuadBlend::Additive)),
+                        OrderedQuadDraw::Cached(_) => None,
+                    };
+                    if stream.lit_external.contains(&order.entity_bits()) && let Some(ranges) = lighting.as_deref_mut() && let Some((source, blend)) = source {
+                        let start = quads.len();
+                        quads.extend_from_slice(source);
+                        let range = start..quads.len();
+                        ranges.push(LitQuadRange { rank: order.key.0, quads: range.clone() });
+                        self.batches.push(WorldBatch::Stream(range, blend));
+                    } else { self.batches.push(WorldBatch::External(index)); }
+                    continue;
+                }
             };
             let grid = layer.grid.expect("world item has valid Grid geometry");
             let instance = instance.expect("extracted Tilemap scene instance");
@@ -208,25 +226,33 @@ impl TilemapCache {
                     && *entity == layer.entity && let Some(hidden) = mask.get(&key.coord)
                 {
                     let cells = chunk.cells.iter().filter(|(index, _)| !hidden.contains(index));
-                    if let Some((geometry, sampling)) = cell_quads(key.coord, cells, grid, layer.color, &self.samples) && !geometry.is_empty() {
+                    if let Some((geometry, sampling)) = cell_quads(key.coord, cells.clone(), grid, layer.color, &self.samples) && !geometry.is_empty() {
                         let start = quads.len();
                         stats.visible_chunks += 1;
                         stats.quads += geometry.len();
                         stats.sampling.add(sampling);
                         quads.extend(geometry);
-                        self.batches.push(WorldBatch::Sprites(start..quads.len()));
+                        if layer.light_mode.is_lit() && layer.color[3] > 0.0 && let Some(ranges) = lighting.as_deref_mut() {
+                            for (i, (_, tile)) in cells.enumerate() {
+                                if sample_for(&self.samples, tile).is_some() {
+                                    ranges.push(LitQuadRange { rank: layer.sort_key.0, quads: start + i..start + i + 1 });
+                                }
+                            }
+                        }
+                        self.batches.push(WorldBatch::Stream(start..quads.len(), QuadBlend::Alpha));
                     }
                     continue;
                 }
                 let block = self.blocks.entry(key).or_insert_with(|| CachedBlock {
                     source: Arc::clone(chunk), grid, grid_entity: layer.grid_entity, color: layer.color, samples: Vec::new(),
-                    sample_revision: self.sample_revision, buffer: None, sampling: TileSamplingStats::default(),
+                    sample_revision: self.sample_revision, buffer: None, lit_buffer: None, sampling: TileSamplingStats::default(),
                 });
                 if block.sample_revision != self.sample_revision || block.samples.is_empty() {
                     let current: Vec<_> = chunk.references.keys().map(|(guid, path)| self.samples.get(guid).and_then(|paths| paths.get(path)).cloned()).collect();
                     if block.samples != current {
                         block.samples = current;
                         block.buffer = None;
+                        block.lit_buffer = None;
                     }
                     block.sample_revision = self.sample_revision;
                 }
@@ -237,11 +263,8 @@ impl TilemapCache {
                     block.grid_entity = layer.grid_entity;
                     block.color = layer.color;
                     let (mut geometry, sampling) = chunk_quads([x, y], chunk, grid, layer.color, &self.samples).unwrap_or_default();
-                    for (quad, (_, tile)) in geometry.iter_mut().zip(&chunk.cells) {
-                        let sprite = sample_for(&self.samples, tile).map(|sample| sample.sprite);
-                        *quad = quad.with_debug_source(OrderedQuadSource { entity_bits: layer.entity.to_bits(), sprite_guid: sprite.map(|key| key.guid),
-                            sprite_slice_id: sprite.map_or(0, |key| key.slice_id), sprite_sort_key: None });
-                    }
+                    tag_cell_quads(&mut geometry, chunk, &self.samples, layer.entity, None);
+                    block.lit_buffer = None;
                     // An empty compatible buffer remembers a failed build.
                     block.buffer = Some(OrderedQuadBuffer::upload(stream.gpu, stream.textures, &geometry));
                     block.sampling = sampling;
@@ -257,23 +280,52 @@ impl TilemapCache {
                 stats.quads += buffer.len();
                 stats.batches += buffer.batches();
                 stats.sampling.add(block.sampling);
-                self.batches.push(WorldBatch::TileBlock(key));
+                let rank = (lighting.is_some() && layer.light_mode.is_lit() && layer.color[3] > 0.0 && block.sampling.missing < buffer.len()).then_some(layer.sort_key.0);
+                self.batches.push(WorldBatch::TileBlock(key, rank));
             }
         }
-        self.append_sprites(&stream, quads, sprites);
+        self.append_sprites(&stream, quads, sprites, lighting);
         stats
     }
 
-    fn append_sprites(&mut self, stream: &WorldStream<'_>, quads: &mut Vec<OrderedQuad>, sprites: &[ExtractedSprite]) {
+    fn append_sprites(&mut self, stream: &WorldStream<'_>, quads: &mut Vec<OrderedQuad>, sprites: &[ExtractedSprite], lighting: Option<&mut Vec<LitQuadRange>>) {
         let start = quads.len();
-        append_extracted_sprites(sprites, stream.sprite_textures, quads, stream.projection.grid, stream.capture_sources);
-        if quads.len() > start { self.batches.push(WorldBatch::Sprites(start..quads.len())); }
+        append_extracted_sprites(sprites, stream.sprite_textures, quads, stream.projection.grid, stream.capture_sources, lighting.map(|ranges| (stream.projection.view_proj(), ranges)));
+        if quads.len() > start { self.batches.push(WorldBatch::Stream(start..quads.len(), QuadBlend::Alpha)); }
     }
 
-    pub(crate) fn draws<'a>(&'a self, quads: &'a [OrderedQuad], external: &[World2dDraw<'a>]) -> Vec<OrderedQuadDraw<'a>> {
+    pub(crate) fn lit_layers(&self) -> u8 {
+        self.batches.iter().fold(0, |bits, batch| match batch {
+            WorldBatch::TileBlock(_, Some(rank)) => bits | rank_bit(*rank),
+            _ => bits,
+        })
+    }
+
+    /// Keep the original persistent geometry for unlit viewports. A visible block caches
+    /// at most one additional GPU buffer, keyed by the physical slice selected this frame.
+    pub(crate) fn prepare_lit_blocks(&mut self, gpu: &GpuDevice, textures: &BindlessTextureTable, plan: &LightingPlan2D) -> usize {
+        let mut uploaded = 0;
+        for batch in &self.batches {
+            let WorldBatch::TileBlock(key, Some(rank)) = batch else { continue; };
+            let Some(slice) = plan.slice(*rank) else { continue; };
+            let block = self.blocks.get_mut(key).expect("prepared Tilemap block");
+            if block.lit_buffer.as_ref().is_some_and(|(previous, _)| *previous == slice) { continue; }
+            let (mut geometry, _) = chunk_quads(key.coord, &block.source, block.grid, block.color, &self.samples).unwrap_or_default();
+            tag_cell_quads(&mut geometry, &block.source, &self.samples, key.layer, Some(slice));
+            block.lit_buffer = Some((slice, OrderedQuadBuffer::upload(gpu, textures, &geometry)));
+            uploaded += 1;
+        }
+        uploaded
+    }
+
+    pub(crate) fn draws<'a>(&'a self, quads: &'a [OrderedQuad], external: &[World2dDraw<'a>], plan: &LightingPlan2D) -> Vec<OrderedQuadDraw<'a>> {
         self.batches.iter().map(|batch| match batch {
-            WorldBatch::Sprites(range) => OrderedQuadDraw::Stream(&quads[range.clone()]),
-            WorldBatch::TileBlock(key) => OrderedQuadDraw::Cached(self.blocks[key].buffer.as_ref().expect("prepared Tilemap buffer")),
+            WorldBatch::Stream(range, blend) => OrderedQuadDraw::stream(&quads[range.clone()], *blend),
+            WorldBatch::TileBlock(key, rank) => {
+                let block = &self.blocks[key];
+                let lit = rank.and_then(|rank| plan.slice(rank)).and_then(|slice| block.lit_buffer.as_ref().filter(|(cached, _)| *cached == slice));
+                OrderedQuadDraw::Cached(lit.map_or_else(|| block.buffer.as_ref().expect("prepared Tilemap buffer"), |(_, buffer)| buffer))
+            }
             WorldBatch::External(index) => external[*index].draw,
         }).collect()
     }
@@ -319,6 +371,15 @@ fn cell_quad(coord: [i32; 2], index: u8, grid: GridGeometry2D) -> Option<(CellCo
     let corners = grid.cell_world_corners(cell)?;
     let axes = [corners[2] - corners[3], corners[0] - corners[3]];
     axes.iter().all(|axis| axis.is_finite()).then(|| (cell, corners, axes.map(|axis| axis.to_array())))
+}
+
+fn tag_cell_quads(quads: &mut [OrderedQuad], chunk: &ExtractedChunk, samples: &SamplesByGuid, entity: Entity, slice: Option<u8>) {
+    for (quad, (_, tile)) in quads.iter_mut().zip(&chunk.cells) {
+        let sprite = sample_for(samples, tile).map(|sample| sample.sprite);
+        if let Some(slice) = slice && sprite.is_some() { *quad = quad.with_light_slice(slice); }
+        *quad = quad.with_debug_source(OrderedQuadSource { entity_bits: entity.to_bits(), sprite_guid: sprite.map(|key| key.guid),
+            sprite_slice_id: sprite.map_or(0, |key| key.slice_id), sprite_sort_key: None });
+    }
 }
 
 fn chunk_quads(coord: [i32; 2], chunk: &ExtractedChunk, grid: GridGeometry2D, color: [f32; 4], samples: &SamplesByGuid) -> Option<(Vec<OrderedQuad>, TileSamplingStats)> {

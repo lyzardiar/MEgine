@@ -2,6 +2,7 @@
 
 mod pass;
 
+use crate::LightMode2D;
 pub use pass::{TileSamplingStats, TileSurface, TileSurfaceRevision, TilemapStats};
 pub(crate) use pass::{TilemapCache, WorldStream};
 
@@ -48,6 +49,7 @@ pub struct ExtractedTilemap {
     pub entity: Entity,
     pub grid_entity: Option<Entity>,
     pub visible: bool,
+    pub light_mode: LightMode2D,
     pub sort_key: World2dSortKey,
     color: [f32; 4],
     grid: Option<GridGeometry2D>,
@@ -130,7 +132,7 @@ pub fn authored_tile_references(world: &mut me_ecs::World) -> BTreeMap<TileAsset
     used
 }
 
-type TilemapLayerQuery = (Entity, Ref<'static, Tilemap>, Option<&'static ParentEntity>, Option<&'static LocalTransform>, Option<&'static HierarchyOrder>);
+type TilemapLayerQuery = (Entity, Ref<'static, Tilemap>, Option<&'static ParentEntity>, Option<&'static LocalTransform>, Option<&'static HierarchyOrder>, Option<&'static LightMode2D>);
 
 #[derive(SystemParam)]
 pub struct TilemapQueries<'w, 's> {
@@ -145,7 +147,7 @@ impl TilemapQueries<'_, '_> {
         let had_layers = !old.is_empty();
         let mut retained_layer = false;
         let mut changed = false;
-        for (entity, tilemap, parent, local, order) in &self.layers {
+        for (entity, tilemap, parent, local, order, light_mode) in &self.layers {
             let previous = old.remove(&entity);
             retained_layer |= previous.is_some();
             let previous = previous.filter(|_| !tilemap.is_added());
@@ -170,7 +172,7 @@ impl TilemapQueries<'_, '_> {
             } else { (None, None) };
             let z = grid.map_or(0.0, |grid| grid.world_z());
             out.layers.push(ExtractedTilemap { entity, grid_entity, visible: active, sort_key: world_sort_key(&tilemap.sorting_layer, tilemap.order_in_layer, z, entity, order),
-                color: tilemap.color, grid, issue, chunks });
+                color: tilemap.color, light_mode: light_mode.copied().unwrap_or_default(), grid, issue, chunks });
         }
         if had_layers && !retained_layer { out.instance = Some(TilemapSceneInstance::new()); }
         out.layers.sort_unstable_by_key(|layer| World2dOrder::new(layer.sort_key, layer.entity, World2dDrawKind::Tilemap));

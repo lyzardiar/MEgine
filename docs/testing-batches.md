@@ -2792,6 +2792,13 @@ Editor 硬件／禁用模式生成的 `event_order.ron` SHA-256 均为 `e19e09ff
 
 状态为本地提交及后台验证完成，批次累计 2/3。原生跨窗口捕获与释放、Alt+Tab、桌面缩放与分隔条、中文 IME 及其他图形适配器留待原生批次验证。定向日志、候选和二进制 SHA-256 回执位于 `tmp/docs-artifacts/testing-batches/tilemap-grid/task-a0c37d82-receipts/`。
 
+## 世界 2D 光照提取与双端共有合成（`subtask_f942bad8`）
+
+- 范围为 `crates/me-render/src/{lighting_2d.rs,lighting_2d/,extract.rs,extract_lighting_2d.rs,sprite_pass.rs,lighting_frame_2d.rs,lighting_frame_2d/,frame_2d.rs,lighting_frame_debug.rs,frame_debugger.rs,frame_debugger_tests.rs,pbr_pipeline/frame_debug_3d.rs,tilemap.rs,tilemap/pass.rs,tilemap/pass/tests.rs,lib.rs}`。依赖 `e17c1de` 的多边形几何和 `b31849f` 的 GPU 光图。Scene 按视口传入 `Lighting2DPreview`，Game、Player 及离屏渲染沿用默认共用入口。
+- `cargo check --locked --offline -p me-render --message-format=short` 通过。以 `cargo test --locked --offline -q -p me-render --lib <filter> -- --test-threads=1` 分别执行 `lighting_2d`、`tilemap_world_stream_reuses_visible_chunks_and_preserves_sampling_order`、`frame_debug_2d`，结果为 10、1、3 项通过，0 失败。覆盖三种遮挡几何、层签名、零光、参考像素网格、透明图集边界、外部保序流及光图附件回放。测试使用内存回读，交付不保存测试图片或原始日志。
+- Tilemap 绘制默认受光，可用 ECS `LightMode2D::Unlit` 覆盖。外部临时绘制组默认保持原色，生产者可在源实体挂载 `LightMode2D::Lit`。场景侧可从现有 `solid_cell_outlines` 按块修订发布经验证的世界多边形至 `TilemapShadowOutlines2D`，发布链路与含孔轮廓由集成任务校验。当前主线与场景候选 `28316c5` 的格式及旧归档迁移存在合入冲突。
+- 随 `task_21c2b121` 计入批次。待集成候选执行 `me-editor --nographics --verify-lighting-2d <输出目录>` 及光照规格 §5 的 Player 离屏用例，核对场景持久化、Scene 预览与 Game 隔离、三种 Canvas 模式、HDR 附件回放与像素相机。不同视口采用不同物理切片时，关注可见 Tilemap 受光缓存的重新上传。
+
 ## 2D 粒子作者配置（`subtask_d740a013`，归入 `task_a0b0b69f`）
 
 变更路径为工作区 `Cargo.toml`、`Cargo.lock` 和 `crates/me-vfx/{Cargo.toml,src/lib.rs,src/config.rs,src/config/tests.rs}`。定向执行 `cargo check --locked --offline -p me-vfx`、`cargo test -q --locked --offline -p me-vfx --lib config::` 和 `git diff --check`，9 项通过、0 项失败。用例覆盖作者缺省值、主发射器 RON、数值边界、首错路径、原始 Sprite 引用往返及大小／RGBA 采样。

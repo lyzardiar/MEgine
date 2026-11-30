@@ -21,6 +21,13 @@ mod tests;
 pub enum FrameDebugTarget { #[default] GameView, SceneView }
 
 impl FrameDebugTarget {
+    fn lighting_preview(self) -> crate::Lighting2DPreview {
+        match self {
+            Self::SceneView => crate::Lighting2DPreview::Scene { enabled: true },
+            Self::GameView => crate::Lighting2DPreview::Enabled,
+        }
+    }
+
     pub fn view_id(self) -> u32 { match self { Self::GameView => 2, Self::SceneView => 0 } }
 }
 
@@ -86,6 +93,15 @@ pub struct AttachmentMeta {
 }
 
 #[derive(Clone, Debug, Deserialize, PartialEq, Serialize)]
+pub struct StencilAttachmentMeta {
+    pub name: String,
+    pub size: [u32; 2],
+    pub format: String,
+    pub clear: Option<u32>,
+    pub stored: bool,
+}
+
+#[derive(Clone, Debug, Deserialize, PartialEq, Serialize)]
 pub struct PassGroupRecord {
     pub pass_index: u32,
     pub submit_index: u32,
@@ -93,6 +109,8 @@ pub struct PassGroupRecord {
     pub pass_label: String,
     pub color_target: Option<AttachmentMeta>,
     pub depth_target: Option<AttachmentMeta>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub stencil_target: Option<StencilAttachmentMeta>,
     pub event_range: (u32, u32),
     pub gpu_time_ms: Option<f64>,
     pub cpu_encode_us: f64,
@@ -238,6 +256,7 @@ struct FrozenFrameInputs {
     size: [u32; 2],
     format: wgpu::TextureFormat,
     scene: ExtractedScene,
+    lighting_preview: crate::Lighting2DPreview,
     primitives: Vec<OrderedPrimitive>,
     glyphs: Option<GlyphAtlas>,
     overlay: Option<FrameDebugOverlay>,
@@ -247,9 +266,14 @@ struct FrozenFrameInputs {
 
 impl FrozenFrameSession {
     pub fn capture(input: FrameCaptureInput<'_>) -> Result<Self, String> {
+        let preview = input.target.lighting_preview();
+        Self::capture_with_lighting(input, preview)
+    }
+
+    pub fn capture_with_lighting(input: FrameCaptureInput<'_>, preview: crate::Lighting2DPreview) -> Result<Self, String> {
         let FrameCaptureInput { gpu, renderer, overlay_renderer, overlay, scene, canvas, target, size, format } = input;
         if gpu.device != renderer.gpu.device { return Err("Frame Debugger GPU does not match the scene renderer".into()); }
-        renderer.capture_frame_debug(FrameDebugCaptureInput { target, size, format, scene, canvas, overlay }, overlay_renderer.as_deref())
+        renderer.capture_frame_debug_with_lighting(FrameDebugCaptureInput { target, size, format, scene, canvas, overlay }, overlay_renderer.as_deref(), preview)
             .map_err(|error| error.to_string())
     }
 
@@ -273,7 +297,7 @@ impl FrozenFrameInputs {
         let mut trace = FrameTrace { run, cursor, pass_started: None, projection: self.scene.camera.proj };
         let target = FrameTarget { color: &self.color, depth: Some(&self.depth), size: self.size, format: self.format };
         let canvas = CanvasDraw { primitives: &self.primitives, glyph_atlas: self.glyphs.as_ref() };
-        renderer.render_composed_frame_with_debug(&self.scene, target, CanvasPaint::Ordered(canvas), Some(&mut trace));
+        renderer.render_composed_frame_with_debug_lighting(&self.scene, target, CanvasPaint::Ordered(canvas), self.lighting_preview, &mut trace);
         if let (Some(overlay), Some(overlay_renderer)) = (self.overlay, overlay_renderer) && !trace.stopped() {
             let target = self.target.view_id();
             overlay_renderer.render_desc_with_debug(&renderer.gpu, &self.color, overlay.depth.then_some(&self.depth),
@@ -288,6 +312,13 @@ impl SceneRenderer {
     }
 
     pub fn capture_frame_debug(&mut self, input: FrameDebugCaptureInput<'_>, overlay: Option<&EditorOverlayRenderer>) -> Result<FrozenFrameSession, FrameDebugError> {
+        let preview = input.target.lighting_preview();
+        self.capture_frame_debug_with_lighting(input, overlay, preview)
+    }
+
+    pub fn capture_frame_debug_with_lighting(&mut self, input: FrameDebugCaptureInput<'_>, overlay: Option<&EditorOverlayRenderer>,
+        lighting_preview: crate::Lighting2DPreview,
+    ) -> Result<FrozenFrameSession, FrameDebugError> {
         let FrameDebugCaptureInput { target, size, format, scene, canvas, overlay: frozen_overlay } = input;
         let gpu = Arc::clone(&self.gpu);
         if size.contains(&0) || size.into_iter().max().unwrap() > gpu.device.limits().max_texture_dimension_2d {
@@ -311,7 +342,7 @@ impl SceneRenderer {
             usage: wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::TEXTURE_BINDING, view_formats: &[],
         }).create_view(&Default::default());
         let glyphs = canvas.glyph_atlas.filter(|_| canvas.primitives.iter().any(OrderedPrimitive::uses_glyph_atlas)).map(|atlas| atlas.snapshot(&gpu));
-        let inputs = FrozenFrameInputs { target, size, format, scene: scene.clone(),
+        let inputs = FrozenFrameInputs { target, size, format, scene: scene.clone(), lighting_preview,
             primitives: canvas.primitives.to_vec(), glyphs, overlay: frozen_overlay,
             color: target_view("Frame Debugger frozen scene color", format), depth: target_view("Frame Debugger frozen scene depth", wgpu::TextureFormat::Depth32Float) };
         inputs.encode(self, overlay, CaptureRun::Capture { report: &mut report, timing: &mut timing });
@@ -398,12 +429,17 @@ impl FrameDebug3d for FrameTrace<'_, '_> {
                 format!("{} [{}; slot {:?}]", r.label.unwrap_or("unnamed"), r.id.0, r.physical_slot)
             }).collect()
         }).unwrap_or_default();
+        let mut reads: Vec<String> = graph_resources(false);
+        if pass.sampled_lightmap { reads.push("lightmap_2d array".into()); }
         report.passes.push(PassGroupRecord { pass_index, submit_index: (report.submits.len() - 1) as u32,
             graph_node: pass.graph.map(|graph| graph.name.into()), pass_label: pass.label.into(),
             color_target: pass.color.as_ref().map(|a| attachment_meta(a, InspectAttachmentKind::Color0, |c| AttachmentLoad::ClearColor([c.r,c.g,c.b,c.a]))),
             depth_target: pass.depth.as_ref().map(|a| attachment_meta(a, InspectAttachmentKind::Depth, AttachmentLoad::ClearDepth)),
+            stencil_target: pass.stencil.as_ref().map(|a| StencilAttachmentMeta { name: a.name.into(), size: a.size,
+                format: format!("{:?}", a.format), stored: a.ops.store == wgpu::StoreOp::Store,
+                clear: match a.ops.load { wgpu::LoadOp::Clear(value) => Some(value), _ => None } }),
             event_range: (self.cursor.next_event(), self.cursor.next_event()), gpu_time_ms: None, cpu_encode_us: 0.0,
-            reads: graph_resources(false), writes: graph_resources(true) });
+            reads, writes: graph_resources(true) });
         timing.pass_writes(pass_index)
     }
     fn event(&mut self, event: DebugEvent) {

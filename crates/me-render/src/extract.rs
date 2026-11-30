@@ -3,6 +3,7 @@
 use crate::pipeline_asset::RenderPipelineAsset;
 use crate::QuadVisualOverrides2D;
 use crate::sprite_pass::{extract_sprites, ExtractedSprite, SpriteQuery};
+use crate::extract_lighting_2d::{ExtractedLighting2D, LightingQueries2D};
 use crate::tilemap::{ExtractedTilemaps, TilemapQueries};
 use me_base::{Mat4, Vec3, Vec4};
 use me_ecs::{Component, Entity, Query, Res, ResMut, Resource, SceneHierarchy, WorldTransform};
@@ -357,6 +358,7 @@ pub struct ExtractedScene {
     pub draws: Vec<ExtractedMeshDraw>,
     pub sprites: Vec<ExtractedSprite>,
     pub tilemaps: ExtractedTilemaps,
+    pub lighting_2d: ExtractedLighting2D,
 }
 
 impl ExtractedScene {
@@ -446,6 +448,7 @@ impl ExtractedScene {
             ],
             sprites: Vec::new(),
             tilemaps: ExtractedTilemaps::default(),
+            lighting_2d: ExtractedLighting2D::default(),
             draws: vec![ExtractedMeshDraw {
                 entity: Entity::PLACEHOLDER,
                 mesh_id,
@@ -488,6 +491,7 @@ pub fn extract_scene_system(
     q_sprites: SpriteQuery,
     visuals: Option<Res<QuadVisualOverrides2D>>,
     tilemaps: TilemapQueries,
+    mut lighting: LightingQueries2D,
 ) {
     me_base::profile_function!();
     if let Some(p) = pipe {
@@ -557,4 +561,5 @@ pub fn extract_scene_system(
     }
     extract_sprites(&mut out.sprites, &q_sprites, &hierarchy, visuals.as_deref());
     tilemaps.extract(&mut out.tilemaps, &hierarchy);
+    lighting.extract(&mut out.lighting_2d, &hierarchy);
 }

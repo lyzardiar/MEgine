@@ -154,6 +154,18 @@ fn tilemap_world_stream_reuses_visible_chunks_and_preserves_sampling_order() {
     Arc::make_mut(&mut red_sample).tint = [0.5, 1.0, 1.0, 1.0];
     renderer.frame_2d.tilemaps.set_sample(&red_ref, Some(red_sample));
     assert_eq!(pixel(&capture(&mut renderer, &app).0, 320, 162, 88), [137, 0, 0, 255], "half-linear tints multiply before display encoding");
+    use crate::{Light2D, Light2DKind, LightMode2D};
+    app.world.spawn(Light2D { kind: Light2DKind::Global, intensity: 0.0, ..Default::default() });
+    renderer.frame_2d.tilemaps.set_sample(blue_ref, None);
+    app.tick(0.0);
+    let (dark, lit) = capture(&mut renderer, &app);
+    assert_eq!(lit.frame_2d.lighting.lightmap_slices, 1);
+    assert_eq!(pixel(&dark, 320, 162, 88), BLACK);
+    assert_eq!(pixel(&dark, 320, 28, 86), [255, 0, 255, 255], "lighting preserves the solid missing Tile diagnostic");
+    assert_eq!(capture(&mut renderer, &app).1.frame_2d.tilemap.uploaded_chunks, 0);
+    app.world.entity_mut(combined).insert(LightMode2D::Unlit);
+    app.tick(0.0);
+    assert_eq!(pixel(&capture(&mut renderer, &app).0, 320, 162, 88), [137, 0, 0, 255]);
     assert!(app.world.get::<Camera3D>(camera).is_some());
     println!("Tilemap baseline: 8 visible, 1 culled, 40 quads, 8 batches; camera moves 0 reuploads of resident chunks; edit 1; blue failure/recovery 3 each");
 }
