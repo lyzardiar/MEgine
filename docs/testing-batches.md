@@ -3163,7 +3163,7 @@ python scripts/verify-rule-tile.py --binary-dir target/release --candidate 11230
 
 本地证据为 `tmp/docs-artifacts/testing-batches/tilemap-rule-tile/task-0f11d7a2/acceptance-b4e93c205d4c45c2a63fc3d3f7454dc7/summary.json`，含逐命令退出码与三端 SHA-256。同目录保存 Editor、Cook、Player 及旧夹具回执。构建及 Rust 输出分别为上级目录的 `fixed-release-build.log` 和 `tile-tests.log`。
 
-状态为已提交、后台定向验收通过。`task_39ba9d13` 接续原生桌面走查，覆盖物理鼠标捕获、Alt+Tab、实际拖栏、中文 IME、混合 DPI 及窗口呈现。旧夹具附加探针 ARC-01／GPU-01 本次未单独运行，列入批次队列。其他适配器仍待验证。
+状态为已提交、后台定向验收通过。`task_39ba9d13` 接续原生桌面走查，覆盖物理鼠标捕获、Alt+Tab、实际拖栏、中文 IME、混合 DPI 及窗口呈现。旧夹具附加探针 ARC-01／GPU-01 已由 `task_e99c8f91` 在批次 10 固定候选 `f1f3444` 上补验通过，详见下方独立后台结算。其他适配器仍待验证。
 
 ### RuleTile 规则编辑、跨块反馈与桌面走查回执（`task_39ba9d13`）
 
@@ -3210,9 +3210,27 @@ python scripts/verify-rule-tile.py --binary-dir target/debug --candidate $env:ME
 
 上述命令均退出 `0`。共享 UI 测试 44＋42 通过，Editor Fitter 与手柄筛选分别为 8 与 7 通过（交集 1 项），CLI 粒子打包 1 项通过。架构检查 22 个 crate、0 错、13 条既有行数软提示，提交门禁及夹具侧车检查通过。
 
-**批次 10 正式计数 3/3，受影响的后台自动化回归通过。** 范围为粒子双端集成 `f3926be`、RuleTile `7deffe0` 和本次 Fitter `f1f3444`。同候选粒子 Editor 8 项通过，16 组双端抓帧零差异，旧 Canvas／3D 路径复用本批其他入口。RuleTile 双端像素、坏切片拒绝、静态瓦片及 Windows 包通过，包内 Player 从 `MSCENE15` 启动。原生键鼠、跨窗焦点和 DPI、系统 IME、人工视觉、其他 GPU／后端及旧瓦片附加探针 ARC-01／GPU-01 保留待测。
+**批次 10 正式计数 3/3，受影响的后台自动化回归通过。** 范围为粒子双端集成 `f3926be`、RuleTile `7deffe0` 和本次 Fitter `f1f3444`。同候选粒子 Editor 8 项通过，16 组双端抓帧零差异，旧 Canvas／3D 路径复用本批其他入口。RuleTile 双端像素、坏切片拒绝、静态瓦片及 Windows 包通过，包内 Player 从 `MSCENE15` 启动。原生键鼠、跨窗焦点和 DPI、系统 IME、人工视觉及其他 GPU／后端保留待测。旧瓦片附加探针 ARC-01／GPU-01 已补验通过并销项。
 
 证据目录 `tmp/docs-artifacts/task_6da3ef43/` 内的 `binaries.json` 记录三端 SHA-256 和构建 ID，`steps.jsonl` 记录命令与退出码，`fit/report.json`、`particle/summary.json`、`rule-tile/summary.json` 保存结果。临时编译、原始抓帧与导出包已回收。
+
+### v2 批次 10 独立后台验收与补验结算（`task_e99c8f91`）
+
+**正式计数 3/3，独立后台验收通过。** 计入粒子场景持久化与双端保序（`task_c34c3c62`／`f3926be`）、RuleTile（`task_0f11d7a2`／`7deffe0`）和 Canvas Fitter（`task_6da3ef43`／`f1f3444`，由 `3d4b9c6` 合入）。固定候选为 `f1f34447eedcde60f93beb1209cf059deda66909`。
+
+- **复用同候选证据。** Fitter 20 通过、0 失败。粒子 Editor 8 通过，双端 16 组抓帧零像素差异。RuleTile 双端像素、缺图集页回退、坏切片拒绝、旧静态瓦片 24 项及 Windows 包从 `MSCENE15` 启动均通过。旧 Canvas／3D 由 Fitter 旧入口及 RuleTile 静态瓦片 REG-01 覆盖。各主验证命令均退出 `0`。
+- **复用依据与归属。** 原验证使用 AMD Radeon RX 6800 XT／Vulkan，同候选 Fitter、粒子、RuleTile 的 Editor／Player SHA-256 一致。Cook／打包按 `rule-tile/summary.json` 和 `rule-tile/static-summary.json` 记录的实际 CLI SHA-256 归属，三端构建身份均为 `f1f3444`。该 CLI 指纹与通用 `binaries.json` 有差异，留存材料未能确认差异原因。原回执位于 `tmp/docs-artifacts/task_6da3ef43/`，复用核对见独立 QA 的 `audit.json`。
+
+两项旧瓦片探针在固定候选的隔离目录中以 Windows 无窗口进程重新执行。旧档解码和 GPU 保序实现在历史候选 `3164882` 之后已有变更，本批采用以下实测结果。
+
+| 待测项 | 固定候选命令 | 退出码与结果 | 状态 |
+| --- | --- | --- | --- |
+| ARC-01 旧档迁移 | `cargo test --locked --offline -p me-scene --lib format:: --message-format=short -- --nocapture` | `0`，61 通过、0 失败。冻结 v6、v7 及 `MSCENE08` 迁移用例实际执行，无 GPU 依赖。 | 已补验通过，销项。 |
+| GPU-01 保序与缓存复用 | `cargo test --locked --offline -p me-gpu --test ordered_quad cached_quads_keep_gpu_page_order_and_reuse_in_flight_uploads --message-format=short -- --exact --nocapture` | `0`，1 通过、0 失败。AMD Radeon RX 6800 XT／Vulkan 上，两组 A→B→A 绑定页顺序正确，各 13 个像素断言通过，缓存重画第二次上传为 0。 | 已补验通过，销项。 |
+
+隔离导出初次缺少插件，两条命令在测试前退出 `101`。补齐插件后 ARC-01 有 14 项因缺少资产夹具失败，退出 `101`。补齐同一候选的夹具后重跑通过。逐命令退出码、初次失败及最终实测证据位于 `tmp/docs-artifacts/task_e99c8f91-20261201-011849/`，见 `receipt.md`、`audit.json`、`candidate.json`、`steps.jsonl`、`result.json`、`ARC-01-final.log` 和 `GPU-01-retry.log`。
+
+**仍待原生验证。** Fitter、RuleTile 和粒子的物理键鼠与手柄、跨窗捕获／焦点与 Alt+Tab、最小化恢复、混合 DPI、系统中文 IME、人工桌面视觉及其他 GPU／后端沿现有队列跟踪。本次补验对这些场景的覆盖为 0。
 
 ### Canvas 内容自适应、滚动反馈与桌面／多适配器走查回执（`task_f53dccd6`）
 
@@ -3384,6 +3402,22 @@ $env:ME_HUB_VERIFY_CANDIDATE = 'd9926fc836488532a15278a67c844a0eabe72804'
 ```
 
 本地证据在 `tmp/docs-artifacts/testing-batches/native-hub-polish/task_e59a517d/`。`binaries.json` 记录四程序身份和哈希，`run-b07d0a180d97291a8c430e300b8f503d/hp-results.txt`、`launch-receipts.json`、`capture-index.json` 对应各组后台验收，`native-windowed-ready.json` 与 `native-{editor,player}-ready.ron` 对应窗口回执。临时安装和项目夹具已清理。后续桌面风险集中在系统输入、跨屏缩放和原生选择器。
+
+### v2 批次 11 独立后台合并验收（`task_0148b98f`）
+
+**正式计数 3/3，独立后台合并验收通过。** `task_e99c8f91` 核对共享分支至 `045fb06` 时为 **2/3**，已计入 Canvas 双端标准控件 `6e4ba19` 和瓦片与粒子 2D 受光和遮挡 `dec982b4`。从第二项合入至该基线仅有文档变更。随后 Hub 窄窗、诊断与重试 `42c4575` 计为第三项，三项和固定候选 `d9926fc836488532a15278a67c844a0eabe72804` 见正式台账提交 `ae98378`。独立 QA 核对至 `46310b1`，该核对点与固定候选仅有文档差异。
+
+| 计入任务 | 提交 | 独立 QA 结论 |
+| --- | --- | --- |
+| Canvas 双端标准控件（`task_3930978f`） | `6e4ba19` | 复用 Release `86e2d6f` 的双端回放。Editor 6 组通过，720p／540p 双端各完成 33 步，每轮 29 行事件一致，14 个子进程全部退出 `0`。 |
+| 瓦片与粒子 2D 受光和遮挡（`task_6e002b77`） | `dec982b4` | 复用 Release `86e2d6f` 实测。受光矩阵 21 通过、0 失败，2D 光照回归 16 通过、0 失败，Scene 隔离 22/22。 |
+| Hub 窄窗、诊断与重试（`task_e59a517d`） | `42c4575` | 固定候选 `d9926fc` 无窗口补验。HP-01～HP-06 全通过，Hub 自检与严格 Clippy 均退出 `0`，定向 Rust 测试退出 `0`，13 通过、0 失败。 |
+
+复用前核对 `86e2d6f` 到 `d9926fc` 的非文档差异仅涉及 `crates/me-hub/src/` 的 17 个文件。Cargo 清单与锁文件、标准控件场景、受光矩阵 11 对资产及侧车、验收脚本和双端 Release 构建身份均已核对。复用结果沿用原候选的 AMD Radeon RX 6800 XT／Vulkan 证据，见 `tmp/docs-artifacts/task_3930978f-receipt.json` 和 `tmp/docs-artifacts/testing-batches/task_6e002b77/` 下的 `standard-controls-exit-codes.json`、`matrix-summary.json` 和 `lighting-preview-isolation.json`。
+
+Hub 使用 SHA-256 与原清单一致的四个程序，以隔离状态目录运行 `--verify-hub-ui`。HP-04 确认改绑或重验后按最新生效配置重试，单次场景覆盖只消费一次，只有匹配的 Ready 才更新最近访问。Player 子进程实测为 AMD Radeon RX 6800 XT／Vulkan。独立回执见 `tmp/docs-artifacts/task_0148b98f-20261201-014700/` 下的 `receipt.md`、`audit.json`、`hub-steps.jsonl`、`rust-steps.jsonl`、`hub-binaries.json` 和 `launch-receipts.json`。
+
+HP-07 已核实 Editor／Player 窗口启动，两次退出 `0`，PID、角色、版本、构建、工程和场景均匹配 Ready，并观测到两个对应的顶层窗口。四项 Hub 原生交互继续在下方 HP-07 记录跟踪。标准控件与受光遮挡的物理键鼠／手柄、跨窗焦点、最小化恢复、真实混合 DPI、系统中文 IME、桌面视觉及其他 GPU／后端沿既有原生队列待测。
 ### Hub 四项交互整改视觉与交互复验回执（`task_280ffee2`）
 
 以固定候选 `d9926fc836488532a15278a67c844a0eabe72804`（`MENGINE_BUILD_ID = hub-polish-d9926fc83648`，集成提交 `42c4575`，台账提交 `ae98378`）及获批界面规范 [native-hub-polish-ue.md](designs/native-hub-polish-ue.md)、[native-hub-project-launch-ue.md](designs/native-hub-project-launch-ue.md) 为基准执行实现后复验。核实 `d9926fc..HEAD` 在 `crates/me-{hub,project,cli}` 差异为 **`0`**，`crates/me-hub/src/` 共 21 个源文件（最高 `495` 行，`path_fmt.rs` `118` 行）且零 `me-ecs / me-app / serde_json` 依赖，`target/debug/me-{hub,cli,editor,player}.exe` SHA-256 与 `$proof/binaries.json`（`$proof = tmp/docs-artifacts/testing-batches/native-hub-polish/task_e59a517d`，`$run = $proof/run-b07d0a180d97291a8c430e300b8f503d`）逐字节一致（`84cea41a...dc19` / `1497cedd...0bad` / `adc83a3c...7176` / `bb7716f2...0a35`），直接复用匹配的 29 张离屏抓帧、15 份后台回执、2 份窗口回执与 `13/13` 定向单测并完成目视核验（阻塞缺陷 **`0`**）：
@@ -3403,6 +3437,19 @@ $env:ME_HUB_VERIFY_CANDIDATE = 'd9926fc836488532a15278a67c844a0eabe72804'
     3. **无边框实拖与边缘缩放（`DESK-HUB-02`，代码＋离屏四档断点已验，待独立桌面会话实拖）**：`window.rs` 已接线 `HubDragTitle` 拖移、`5.0 * scale_factor` 八向边缘 `drag_resize_window` 及 `640×480` 最小内尺寸限制，离屏已验 `1120×720`～`640×480` 布局；真实鼠标拖拽移动与连续缩边至 `640×480` 下限待独立桌面会话确认。
     4. **跨屏动态 DPI 切换（`DESK-HUB-03`，`150% DPI` 离屏已验，待多屏独立桌面会话实测）**：当前主机仅单屏 `3840×2160`；离屏已验 `1260×900 @ 1.5 DPI` 逻辑断点、状态栏悬停与物理滚轮分区，跨 `100% ↔ 150% / 200%` 双屏拖移触发 `WindowEvent::ScaleFactorChanged` 重配表面待多屏独立桌面会话验证。
     5. **系统中文 IME（`DESK-HUB-04`，合成预编辑与中文路径已验，待独立桌面会话实测）**：`window.rs` 已启用 `set_ime_allowed(true)` 并处理 `Ime::Preedit / Commit / Disabled`（`input.rs` 在 `ime.composing` 期间屏蔽非 `Tab` 快捷键），离屏已验中文空格输入与预编辑渲染；真实微软拼音候选窗定位、选词提交及 `Esc` 取消预编辑不误关弹窗待独立桌面会话验证（桌面复现入口：`target/debug/me-hub.exe --state-dir tmp/docs-artifacts/hub-desktop-check`）。本条为视觉与交互复验回执记录，不新增功能批次计数（批次 11 保持 `3/3` 已通过）。
+
+#### HP-07 原生桌面补验受阻回执（`task_16ff1e2d`）
+
+以固定候选 `d9926fc836488532a15278a67c844a0eabe72804`、台账提交 `5323104` 和构建 `hub-polish-d9926fc83648` 为基准。QA 核对四个候选程序的 SHA-256 全部匹配。现场只有正在使用的控制台会话，RDP 有监听但无独立登录会话，Hyper-V 客体枚举权限不足，未确认可用的独立桌面。主机仅观测到一块活动显示器。本次未启动 Hub 或发送输入，**实际执行 0/4，四项均因环境受阻而保留待测。**
+
+| 待测项 | 本次实际状态 | 恢复验证条件 | 本地证据 |
+| --- | --- | --- | --- |
+| DESK-HUB-01 原生文件选择 | 未执行。目录及清单回填、取消返焦均未观测。 | 有可接收键鼠输入的独立 Windows 桌面，准备含有效清单的测试工程。 | `session-preflight.json`，历史记录 `../task_e59a517d/native-desktop-ui.json`。 |
+| DESK-HUB-02 无边框实拖及边缘缩放 | 未执行。标题拖移、实际边缘与四角缩放、640×480 逻辑客户区下限均未实测。 | 有可进行真实鼠标拖动的独立 Windows 桌面。 | `session-preflight.json`，历史离屏记录 `../task_e59a517d/run-b07d0a180d97291a8c430e300b8f503d/hp-results.txt`。 |
+| DESK-HUB-03 跨屏动态 DPI | 未执行。跨屏切换后的布局、点击命中与滚轮分区均未实测。 | 有独立双屏桌面，两屏分别设为 100% 和 150% 或 200%。 | `session-preflight.json`，历史 150% DPI 离屏记录 `../task_e59a517d/run-b07d0a180d97291a8c430e300b8f503d/hp05-dpi150-hover-and-menu.png`。 |
+| DESK-HUB-04 系统中文 IME | 未执行。系统候选窗定位、选词提交、Esc 取消预编辑与弹窗保留均未观测。 | 有已启用微软拼音的独立 Windows 桌面。 | `session-preflight.json`，历史合成预编辑记录 `../task_e59a517d/run-b07d0a180d97291a8c430e300b8f503d/hp-results.txt`。 |
+
+表中相对路径以 `tmp/docs-artifacts/testing-batches/native-hub-polish/task_16ff1e2d/` 为基准。该目录内 `receipt.md` 保存逐项操作与通过判据，`session-preflight.json` 保存会话、显示器与哈希核查结果。HP-07 已验证的 Editor／Player 匹配 Ready 与顶层窗口、HP-01～HP-06 后台回归及 13 项定向单测通过结论继续有效，批次 11 保持 **3/3，后台验收通过**。
 
 ## v2 批次 12 · 原创横版样例《萤石矿脉》（`task_7ec1ce7d`）
 
