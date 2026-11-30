@@ -167,52 +167,123 @@ impl LinearLayout {
 }
 
 fn linear_measure(linear: LinearLayout, main: usize, items: &[LayoutItem]) -> [[f64; 2]; 2] {
-    let cross = 1 - main;
-    let mut min = [0.0_f64; 2];
-    let mut preferred = [0.0_f64; 2];
-    min[main] = linear.total_spacing(items.len());
-    preferred[main] = min[main];
-    for item in items {
-        let main_item = linear.item_axis(item, main);
-        let cross_item = linear.item_axis(item, cross);
-        min[main] += main_item.min;
-        preferred[main] += main_item.preferred;
-        min[cross] = min[cross].max(cross_item.min);
-        preferred[cross] = preferred[cross].max(cross_item.preferred);
-    }
-    [min, preferred]
+    let [min_x, pref_x] = linear_measure_axis(linear, main, 0, items);
+    let [min_y, pref_y] = linear_measure_axis(linear, main, 1, items);
+    [[min_x, min_y], [pref_x, pref_y]]
 }
 
 fn arrange_linear(linear: LinearLayout, main: usize, origin: [f64; 2], inner: [f64; 2], alignment: [f64; 2], items: &[LayoutItem]) -> Vec<CanvasRect> {
-    let cross = 1 - main;
+    let horizontal = linear_axis(linear, main, 0, origin[0], inner[0], alignment[0], items);
+    let vertical = linear_axis(linear, main, 1, origin[1], inner[1], alignment[1], items);
+    horizontal.into_iter().zip(vertical).map(|((x, w), (y, h))| canvas_rect([x, y], [w, h])).collect()
+}
+
+fn linear_axis(linear: LinearLayout, main: usize, axis: usize, origin: f64, inner: f64, alignment: f64, items: &[LayoutItem]) -> Vec<(f64, f64)> {
+    if axis != main {
+        return items.iter().map(|item| {
+            let across = linear.item_axis(item, axis);
+            let size = if across.flexible > 0.0 { inner } else { across.preferred.min(inner) }.max(across.min);
+            (origin + (inner - size) * alignment, size)
+        }).collect();
+    }
     let spacing = nonnegative(linear.spacing);
-    let available = inner[main] - linear.total_spacing(items.len());
-    let (min, preferred, weight) = items.iter().map(|item| linear.item_axis(item, main)).fold(
+    let available = inner - linear.total_spacing(items.len());
+    let (min, preferred, weight) = items.iter().map(|item| linear.item_axis(item, axis)).fold(
         (0.0, 0.0, 0.0),
         |(min, preferred, weight), item| (min + item.min, preferred + item.preferred, weight + item.flexible),
     );
     let blend = ((available - min) / (preferred - min).max(1e-6)).clamp(0.0, 1.0);
     let extra = (available - preferred).max(0.0);
-    let mut cursor = origin[main] + if weight > 0.0 { 0.0 } else { extra * alignment[main] };
-    let mut slots = vec![canvas_rect(origin, [0.0; 2]); items.len()];
+    let mut cursor = origin + if weight > 0.0 { 0.0 } else { extra * alignment };
+    let mut slots = vec![(0.0, 0.0); items.len()];
     for step in 0..items.len() {
         let index = if linear.reverse_arrangement { items.len() - 1 - step } else { step };
-        let along = linear.item_axis(&items[index], main);
-        let across = linear.item_axis(&items[index], cross);
-        let mut size = [0.0; 2];
-        size[main] = if available <= preferred {
+        let along = linear.item_axis(&items[index], axis);
+        let size = if available <= preferred {
             along.min + blend * (along.preferred - along.min)
         } else {
             along.preferred + if weight > 0.0 { extra * (along.flexible / weight) } else { 0.0 }
         };
-        size[cross] = if across.flexible > 0.0 { inner[cross] } else { across.preferred.min(inner[cross]) }.max(across.min);
-        let mut position = origin;
-        position[main] = cursor;
-        position[cross] += (inner[cross] - size[cross]) * alignment[cross];
-        slots[index] = canvas_rect(position, size);
-        cursor += size[main] + spacing;
+        slots[index] = (cursor, size);
+        cursor += size + spacing;
     }
     slots
+}
+
+/// Measure one axis, optionally using the solved cross extent to reflow a flexible grid.
+pub fn measure_axis(config: LayoutConfig, items: &[LayoutItem], axis: usize, grid_cross_extent: Option<f32>) -> [f32; 2] {
+    let [leading, trailing] = axis_padding(config, axis);
+    let [min, preferred] = match config.kind {
+        LayoutKind::Horizontal(linear) => linear_measure_axis(linear, 0, axis, items),
+        LayoutKind::Vertical(linear) => linear_measure_axis(linear, 1, axis, items),
+        LayoutKind::Grid(grid) => {
+            let inner = grid_cross_extent.map(|extent| {
+                let cross = 1 - axis;
+                let [leading, trailing] = axis_padding(config, cross);
+                let mut size = [0.0; 2];
+                size[cross] = (nonnegative(extent) - leading - trailing).max(0.0);
+                size
+            });
+            let preferred = grid.span(grid.used_counts(items.len(), inner))[axis];
+            let min = if grid.constraint == GridConstraint::Flexible && !items.is_empty() { grid.cell()[axis] } else { preferred };
+            [min, preferred]
+        }
+    };
+    [min, preferred].map(|value| finite_f32(value + leading + trailing))
+}
+
+fn axis_padding(config: LayoutConfig, axis: usize) -> [f64; 2] {
+    [config.padding[axis * 2], config.padding[axis * 2 + 1]].map(nonnegative)
+}
+
+fn linear_measure_axis(linear: LinearLayout, main: usize, axis: usize, items: &[LayoutItem]) -> [f64; 2] {
+    let along = axis == main;
+    let spacing = if along { linear.total_spacing(items.len()) } else { 0.0 };
+    items.iter().map(|item| linear.item_axis(item, axis)).fold([spacing; 2], |[min, preferred], item| {
+        if along { [min + item.min, preferred + item.preferred] } else { [min.max(item.min), preferred.max(item.preferred)] }
+    })
+}
+
+pub fn inner_rect(config: LayoutConfig, parent: CanvasRect) -> CanvasRect {
+    let [left, right, top, bottom] = config.padding.map(nonnegative);
+    let [x_min, y_min] = parent.min.map(finite);
+    let [x_max, y_max] = parent.max.map(finite);
+    canvas_rect([x_min + left, -y_max + top], [(x_max - x_min - left - right).max(0.0), (y_max - y_min - top - bottom).max(0.0)])
+}
+
+/// Arrange one axis of a linear group in parent-local Y-up coordinates.
+pub fn arrange_linear_axis(config: LayoutConfig, parent: [f32; 2], items: &[LayoutItem], axis: usize) -> Vec<[f32; 2]> {
+    let (linear, main) = match config.kind {
+        LayoutKind::Horizontal(linear) => (linear, 0),
+        LayoutKind::Vertical(linear) => (linear, 1),
+        LayoutKind::Grid(_) => return Vec::new(),
+    };
+    let [min, max] = parent.map(finite);
+    let [leading, trailing] = axis_padding(config, axis);
+    let origin = if axis == 0 { min + leading } else { -max + leading };
+    let inner = (max - min - leading - trailing).max(0.0);
+    let alignment = nonnegative(config.alignment[axis]).min(1.0);
+    linear_axis(linear, main, axis, origin, inner, alignment, items).into_iter().map(|(pos, size)| {
+        if axis == 0 { [pos, pos + size] } else { [-pos - size, -pos] }.map(finite_f32)
+    }).collect()
+}
+
+/// Select a fitted extent while leaving unconstrained axes to the caller.
+pub fn fitted_size(preferred: bool, min: f32, preferred_size: f32) -> f32 {
+    if preferred { preferred_size } else { min }
+}
+
+/// Resolve X-from-left and Y-from-top offsets in logical units.
+pub fn fit_scroll_offset(previous: Option<[f32; 2]>, authored: [f32; 2], overflow: [f32; 2], clamped: bool) -> [f32; 2] {
+    let [x, y] = authored;
+    let initial = [if x.is_finite() { x } else { 0.0 }, if y.is_finite() { 1.0 - y } else { 0.0 }];
+    let offset = previous.unwrap_or_else(|| std::array::from_fn(|axis| initial[axis] * overflow[axis]));
+    if clamped { std::array::from_fn(|axis| offset[axis].clamp(0.0, overflow[axis])) } else { offset }
+}
+
+pub fn fit_scroll_normalized(offset: [f32; 2], overflow: [f32; 2]) -> [f32; 2] {
+    [if overflow[0] > 0.0 { offset[0] / overflow[0] } else { 0.0 },
+     if overflow[1] > 0.0 { 1.0 - offset[1] / overflow[1] } else { 1.0 }]
 }
 
 impl GridLayout {

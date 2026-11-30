@@ -12,6 +12,10 @@ use me_ui_bridge::{CanvasFrame, CanvasRuntime};
 use std::collections::HashMap;
 use std::time::{Duration, Instant};
 
+pub(crate) mod content_fit;
+mod commands;
+pub(crate) use commands::{allows_rect_field, handle_command};
+
 pub(crate) const GROUP_FOLD: &str = "Fold_LayoutGroup";
 pub(crate) const ELEMENT_FOLD: &str = "Fold_LayoutElement";
 pub(crate) const GROUP_MENU: &str = "CompMenu_LayoutGroup";
@@ -80,23 +84,13 @@ pub(crate) fn driven_parent(app: &App, entity: Entity) -> Option<(Entity, UiLayo
     group.enabled.then_some((parent, group))
 }
 
-pub(crate) fn allows_rect_field(app: &App, entity: Entity, field: &str) -> bool {
-    let Some((_, group)) = driven_parent(app, entity) else { return true };
-    let rect = app.world.get::<RectTransform>(entity).unwrap();
-    match field {
-        "RectWidth" => !group.kind.control_axes()[0] && rect.anchor_min[0] >= rect.anchor_max[0],
-        "RectHeight" => !group.kind.control_axes()[1] && rect.anchor_min[1] >= rect.anchor_max[1],
-        "RectPosX" | "RectPosY" | "RectLeft" | "RectRight" | "RectTop" | "RectBottom" | "AnchorMinX" | "AnchorMinY" | "AnchorMaxX" | "AnchorMaxY" => false,
-        _ => true,
-    }
-}
-
 pub(crate) fn picker_entries(picker: &str) -> Option<&'static [&'static str]> {
     Some(match picker {
         "LayoutKindPickBtn" => &KINDS,
         "LayoutStartCornerPickBtn" => &CORNERS,
         "LayoutStartAxisPickBtn" => &AXES,
         "LayoutConstraintPickBtn" => &CONSTRAINTS,
+        key if content_fit::PICKERS.contains(&key) => &content_fit::MODES,
         _ => return None,
     })
 }
@@ -114,6 +108,12 @@ pub(crate) fn context_entries(state: &EditorState, app: &App) -> Option<Vec<Menu
         ELEMENT_MENU => vec![
             item("LayoutElemMenu_Reset", Some(ic::ROTATE_CCW), "Reset", ""),
             item("LayoutElemMenu_Remove", Some(ic::TRASH_2), "Remove Component", ""),
+        ],
+        content_fit::MENU => vec![
+            item_ex("FitterMenu_Reset", Some(ic::ROTATE_CCW), "Reset to Unconstrained", "", !state.is_playing, false),
+            item_ex(content_fit::BAKE, Some(ic::MAXIMIZE_2), "Bake Fitted Size to RectTransform & Disable", "",
+                !state.is_playing && state.inspected_entity().is_some_and(|e| content_fit::can_bake(&app.world, e)), false),
+            item_ex("FitterMenu_Remove", Some(ic::TRASH_2), "Remove Component", "", !state.is_playing, false),
         ],
         _ => return None,
     })
@@ -348,22 +348,6 @@ pub(crate) fn commit_field(state: &mut EditorState, app: &mut App, entity: Entit
     true
 }
 
-fn edit_preferred(state: &mut EditorState, app: &mut App, entity: Entity, group: UiLayoutGroup, rect: RectTransform) {
-    if matches!(group.kind, LayoutGroupKind::Grid(_)) { return; }
-    let axes = group.kind.control_axes();
-    let Some(first) = axes.iter().position(|&axis| axis) else { return };
-    let mut element = app.world.get::<UiLayoutElement>(entity).copied().unwrap_or_default();
-    for (axis, controlled) in axes.into_iter().enumerate() {
-        if controlled {
-            field_override(&mut element, 1, axis).get_or_insert(rect.size_delta[axis].max(0.0));
-        }
-    }
-    set_element(state, app, entity, Some(element));
-    state.canvas_fields_folded.remove(ELEMENT_FOLD);
-    let field = OVERRIDES[1][first].0;
-    if let Some(value) = field_value(&app.world, entity, field) { focus_number(state, field, value); }
-}
-
 // Invert RectTransformSpec::solve in the slot’s parent-local coordinates.
 pub(crate) fn rect_for_slot(mut rect: RectTransform, slot: CanvasRect, parent: CanvasRect) -> RectTransform {
     let span = parent.size().to_array();
@@ -375,121 +359,6 @@ pub(crate) fn rect_for_slot(mut rect: RectTransform, slot: CanvasRect, parent: C
         rect.anchored_position[axis] = slot.min[axis] - anchor_min + rect.pivot[axis] * rect.size_delta[axis];
     }
     rect
-}
-
-fn use_fixed_size(state: &mut EditorState, app: &mut App, entity: Entity, group: UiLayoutGroup, mut rect: RectTransform) {
-    let Some(size) = frame(&app.world).and_then(|frame| frame.layout_slot(entity)).map(|slot| slot.size().to_array()) else { return };
-    let mut changed = false;
-    for (axis, controlled) in group.kind.control_axes().into_iter().enumerate() {
-        if !controlled && rect.anchor_min[axis] < rect.anchor_max[axis] {
-            rect.anchor_min[axis] = 0.5;
-            rect.anchor_max[axis] = 0.5;
-            rect.size_delta[axis] = size[axis];
-            changed = true;
-        }
-    }
-    if changed { edit_components(state, app, entity, "Use Fixed Size", [Edit::Rect(Some(rect))]); }
-}
-
-fn bake(state: &mut EditorState, app: &mut App, entity: Entity) -> Option<()> {
-    let mut group = *app.world.get::<UiLayoutGroup>(entity)?;
-    if !group.enabled { return None; }
-    let frame = frame(&app.world)?;
-    let info = frame.layout_group_info(entity)?;
-    let mut ops = Vec::new();
-    let mut baked_count = 0;
-    for node in &frame.nodes {
-        if !frame.layout_driver(node.entity).is_some_and(|driver| driver.parent == entity) { continue; }
-        let rect = *app.world.get::<RectTransform>(node.entity)?;
-        let slot = frame.layout_slot(node.entity)?;
-        let baked = rect_for_slot(rect, slot, node.parent_local_rect);
-        if !baked.anchored_position.into_iter().chain(baked.size_delta).all(f32::is_finite) { return None; }
-        if baked != rect { ops.push(edit_op(node.entity, Edit::Rect(Some(baked)))); }
-        baked_count += 1;
-    }
-    if baked_count != info.participating { return None; }
-    group.enabled = false;
-    ops.push(edit_op(entity, Edit::LayoutGroup(Some(group))));
-    state.commit_tx(app, TransactionBatch { label: "Bake Layout Group".into(), ops })?;
-    Some(())
-}
-
-fn move_slot(state: &mut EditorState, app: &mut App, entity: Entity, after: bool) {
-    let Some(frame) = frame(&app.world) else { return };
-    let Some(driver) = frame.layout_driver(entity) else { return };
-    // Frame order follows the Hierarchy even when the layout reverses positions.
-    let siblings = frame.nodes.iter().filter(|node| frame.layout_driver(node.entity).is_some_and(|other| other.parent == driver.parent));
-    let target = if after {
-        siblings.skip_while(|node| node.entity != entity).nth(1)
-    } else {
-        siblings.take_while(|node| node.entity != entity).last()
-    };
-    if let Some(target) = target { state.drop_sibling(app, entity, target.entity, after); }
-}
-
-pub(crate) fn handle_command(name: &str, state: &mut EditorState, app: &mut App, entity: Entity) -> bool {
-    match name {
-        GROUP_FOLD | ELEMENT_FOLD => {
-            let fold = if name == GROUP_FOLD { GROUP_FOLD } else { ELEMENT_FOLD };
-            if !state.canvas_fields_folded.remove(fold) { state.canvas_fields_folded.insert(fold); }
-        }
-        GROUP_MENU | ELEMENT_MENU => {
-            state.context_anchor_id = name.into();
-            state.open_menu = OpenMenu::CompContext;
-        }
-        "LayoutMenu_Reset" => {
-            if let Some(group) = app.world.get::<UiLayoutGroup>(entity) {
-                let kind = [LayoutGroupKind::Horizontal(Default::default()), LayoutGroupKind::Vertical(Default::default()), LayoutGroupKind::Grid(Default::default())][kind_index(group.kind)];
-                set_group(state, app, entity, Some(UiLayoutGroup { kind, ..Default::default() }));
-            }
-        }
-        "LayoutMenu_Remove" => set_group(state, app, entity, None),
-        "LayoutMenu_BakeToRects" => {
-            if bake(state, app, entity).is_none() { state.status_message = "Layout preview is unavailable for Bake".into(); }
-        }
-        "LayoutElemMenu_Reset" => {
-            if app.world.get::<UiLayoutElement>(entity).is_some() { set_element(state, app, entity, Some(UiLayoutElement::default())); }
-        }
-        "LayoutElemMenu_Remove" => set_element(state, app, entity, None),
-        "Add2D_LayoutElement" => {
-            if app.world.get::<RectTransform>(entity).is_some() && app.world.get::<UiCanvas>(entity).is_none() {
-                if app.world.get::<UiLayoutElement>(entity).is_none() { set_element(state, app, entity, Some(UiLayoutElement::default())); }
-                state.canvas_fields_folded.remove(ELEMENT_FOLD);
-            }
-        }
-        "Add2D_LayoutHorizontal" | "Add2D_LayoutVertical" | "Add2D_LayoutGrid" => set_kind(state, app, entity, kind_named(&name[6..]).unwrap()),
-        "RectSelectLayoutParentBtn" | "RectEditPrefSizeBtn" | "RectConvertPointAnchorBtn" => {
-            if let Some((parent, group)) = driven_parent(app, entity) {
-                let rect = *app.world.get::<RectTransform>(entity).unwrap();
-                match name {
-                    "RectSelectLayoutParentBtn" => {
-                        if state.inspector_locked { state.locked_entity = Some(parent); state.insp_scroll = 0.0; }
-                        state.select_entity(Some(parent), app);
-                    }
-                    "RectEditPrefSizeBtn" => edit_preferred(state, app, entity, group, rect),
-                    _ => use_fixed_size(state, app, entity, group, rect),
-                }
-            }
-        }
-        "LayoutMovePrevBtn" | "LayoutMoveNextBtn" => move_slot(state, app, entity, name == "LayoutMoveNextBtn"),
-        _ => {
-            if picker_entries(name).is_some() {
-                state.canvas_picker = Some(name.into());
-                state.canvas_picker_page = 0;
-                state.open_menu = OpenMenu::CanvasPicker;
-            } else if let Some((picker, index)) = name.strip_prefix("CanvasPick_").and_then(|key| key.rsplit_once('_'))
-                && let Some(entries) = picker_entries(picker) {
-                if let Ok(index) = index.parse::<usize>() && index < entries.len() { apply_picker(state, app, entity, picker, index); }
-            } else if let Some(field) = name.strip_prefix("CanvasEdit_").filter(|field| field.starts_with("Layout")) {
-                if state.numeric_field.as_deref() != Some(field) || state.focused_input != FocusedInput::InspectorCanvas {
-                    if let Some(value) = field_value(&app.world, entity, field) { focus_number(state, field, value); }
-                }
-            } else if toggle_group(state, app, entity, name).is_none() && toggle_element(state, app, entity, name).is_none() {
-                return false;
-            }
-        }
-    }
-    true
 }
 
 #[cfg(test)]

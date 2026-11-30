@@ -12,7 +12,12 @@ use me_ecs::{Entity, World};
 use me_scene::{LayoutGroupKind, RectTransform, SceneName, UiImage, UiLayoutGroup};
 use me_ui::rect_layout::CanvasRect;
 use me_ui::{FontKind, UiNodeId, UiRect, UiStyle, UiTree, WidgetKind};
-use me_ui_bridge::{CanvasFrame, CanvasNode, LayoutGroupInfo};
+use me_ui_bridge::{CanvasFrame, CanvasLayoutAxisSource, CanvasNode, LayoutGroupInfo};
+
+#[path = "rect_tool_layout/content_fit.rs"]
+mod content_fit;
+mod strokes;
+pub(crate) use strokes::{finalize_strokes, named_stroke_segment, outline, segment, stroke_quad, stroke_segment};
 
 #[derive(Clone, Copy)]
 pub(crate) struct GuideProjection<'a> {
@@ -28,13 +33,15 @@ impl GuideProjection<'_> {
     pub fn quad(self, rect: CanvasRect) -> [Option<Vec2>; 4] { corners(rect).map(|p| self.point(p)) }
 
     pub fn resize_points(self, control: Option<[bool; 2]>, collapsed: [bool; 2]) -> impl Iterator<Item = (i8, i8, Vec2)> {
+        let fitted = self.fitted_axes();
         HANDLES.into_iter().filter_map(move |(x, y)| {
-            let locked = control.unwrap_or(collapsed);
+            let locked = control.unwrap_or(if fitted.contains(&true) { [false; 2] } else { collapsed });
+            let locked = [0, 1].map(|axis| locked[axis] || fitted[axis]);
             if (x != 0 && locked[0]) || (y != 0 && locked[1]) { return None; }
             let local = rect_point(self.node.local_rect, x, y);
             let mut point = self.point(local)?;
             // Keep editable edges reachable when an axis collapses or the pivot sits on a grip.
-            let near_pivot = control.is_some() && self.point([0.0; 2]).is_some_and(|p| p.distance(point) < 8.0);
+            let near_pivot = (control.is_some() || fitted.contains(&true)) && self.point([0.0; 2]).is_some_and(|p| p.distance(point) < 8.0);
             let offset = Vec2::new(if near_pivot || collapsed[0] { f32::from(x) } else { 0.0 }, if near_pivot || collapsed[1] { f32::from(y) } else { 0.0 });
             if offset != Vec2::ZERO {
                 let projected_step = self.point((Vec2::from_array(local) + offset).to_array())?;
@@ -240,84 +247,4 @@ fn place_label(tree: &mut UiTree, parent: UiNodeId, viewport: UiRect, occupied: 
     let style = tree.get(title).unwrap().style;
     tree.set_style(title, UiStyle { absolute_pos: Some(pos), height: Some(height), overlay: true, ..style });
     tree.add_child(parent, title);
-}
-
-pub(crate) fn outline(tree: &mut UiTree, parent: UiNodeId, viewport: UiRect, quad: [Option<Vec2>; 4], color: [f32; 4], dashed: bool) {
-    stroke_quad(tree, parent, viewport, quad, color, if dashed { 1.0 } else { 1.5 }, dashed);
-}
-
-pub(crate) fn stroke_quad(tree: &mut UiTree, parent: UiNodeId, viewport: UiRect, quad: [Option<Vec2>; 4], color: [f32; 4], thickness: f32, dashed: bool) {
-    for i in 0..4 {
-        if let (Some(a), Some(b)) = (quad[i], quad[(i + 1) % 4]) {
-            stroke_segment(tree, parent, viewport, [a, b], color, thickness, dashed);
-        }
-    }
-}
-
-pub(crate) fn segment(tree: &mut UiTree, parent: UiNodeId, viewport: UiRect, a: Vec2, b: Vec2, color: [f32; 4], dashed: bool) {
-    stroke_segment(tree, parent, viewport, [a, b], color, if dashed { 1.0 } else { 1.5 }, dashed);
-}
-
-pub(crate) fn stroke_segment(tree: &mut UiTree, parent: UiNodeId, viewport: UiRect, [a, b]: [Vec2; 2], color: [f32; 4], thickness: f32, dashed: bool) {
-    named_stroke_segment(tree, parent, viewport, [a, b], color, thickness, dashed, STROKE);
-}
-
-pub(crate) fn named_stroke_segment(tree: &mut UiTree, parent: UiNodeId, viewport: UiRect, [a, b]: [Vec2; 2], color: [f32; 4], thickness: f32, dashed: bool, name: &str) {
-    let delta = b - a;
-    let length = delta.length();
-    if !length.is_finite() || length <= f32::EPSILON { return; }
-    let min = Vec2::new(viewport.x, viewport.y);
-    let max = min + Vec2::new(viewport.width, viewport.height);
-    let mut enter: f32 = 0.0;
-    let mut exit: f32 = 1.0;
-    for i in 0..2 {
-        if delta[i].abs() < 1e-6 {
-            if a[i] < min[i] || a[i] > max[i] { return; }
-        } else {
-            let lo = (min[i] - a[i]) / delta[i];
-            let hi = (max[i] - a[i]) / delta[i];
-            enter = enter.max(lo.min(hi));
-            exit = exit.min(lo.max(hi));
-        }
-    }
-    if enter >= exit { return; }
-    let axis = usize::from(delta.y.abs() > delta.x.abs());
-    let cross = 1 - axis;
-    let direction = delta / length;
-    let axis_aligned = direction[cross].abs() < 1e-6;
-    let depth = thickness / direction[axis].abs();
-    let end = exit * length;
-    let mut step = enter * length;
-    while step < end {
-        let dash = if dashed { (step / 6.0).floor() as u32 } else { 0 };
-        let dash_end = if dashed { end.min((dash + 1) as f32 * 6.0) } else { end };
-        if dash % 2 == 1 { step = dash_end; continue; }
-        let next = if axis_aligned { dash_end } else { (step + 1.0 / direction[axis].abs()).min(dash_end) };
-        if next <= step { break; }
-        let center = a + direction * ((step + next) * 0.5);
-        let mut size = Vec2::splat(depth);
-        size[axis] = (next - step) * direction[axis].abs();
-        let pos = center - size * 0.5;
-        let id = tree.spawn(name, WidgetKind::Panel, UiStyle {
-            absolute_pos: Some(pos.to_array()), width: Some(size.x), height: Some(size.y), overlay: true,
-            fill_color: color, corner_radius: 0.0, ..Default::default()
-        });
-        tree.add_child(parent, id);
-        step = next;
-    }
-}
-
-const STROKE: &str = "scene_view::layout_stroke";
-
-pub(crate) fn finalize_strokes(tree: &mut UiTree) {
-    // Keep projected strokes at subpixel precision after Taffy rounds the dock layout.
-    let strokes: Vec<_> = tree.iter().filter_map(|(id, node)| {
-        if !matches!(node.name.as_str(), STROKE | "scene_view::nav_stroke") { return None; }
-        let bounds = tree.get(node.parent?)?.computed_rect;
-        let [x, y] = node.style.absolute_pos?;
-        Some((id, UiRect { x: bounds.x + x, y: bounds.y + y, width: node.style.width?, height: node.style.height? }))
-    }).collect();
-    for (id, rect) in strokes {
-        if let Some(node) = tree.get_mut(id) { node.computed_rect = rect; }
-    }
 }

@@ -125,7 +125,8 @@ fn edit_ops(app: &mut App, e: Entity, edit: Edit, move_content: Option<bool>) ->
                     }
                 } else { scroll.normalized_position = math.normalized_position().to_array(); }
                 let delta = if jump { math.delta_to_normalized(scroll.normalized_position.into()) } else { math.clamp_delta(Vec2::ZERO) };
-                if let Some(mut rect) = app.world.get::<RectTransform>(geo.content).copied() {
+                if !crate::canvas_layout_actions::content_fit::scroll_uses_layout(&app.world, geo.content)
+                    && let Some(mut rect) = app.world.get::<RectTransform>(geo.content).copied() {
                     let pos = Vec2::from_array(rect.anchored_position);
                     let next = pos + geo.parent_from_view.transform_vector2(delta);
                     if next.is_finite() && next != pos {
@@ -158,7 +159,11 @@ pub(crate) fn step(id: &str) -> Option<f32> {
 pub(crate) fn value(world: &World, e: Entity, id: &str) -> Option<String> {
     if let Some(i) = PADDING.iter().position(|&key| key == id) { return Some(format!("{:.1}", world.get::<RectMask2D>(e)?.padding[i])); }
     if let Some(i) = SOFTNESS.iter().position(|&key| key == id) { return Some(world.get::<RectMask2D>(e)?.softness[i].to_string()); }
-    if let Some(i) = NORM.iter().position(|&key| key == id) { return Some(format!("{:.2}", world.get::<ScrollRect>(e)?.normalized_position[i])); }
+    if let Some(i) = NORM.iter().position(|&key| key == id) {
+        let authored = world.get::<ScrollRect>(e)?.normalized_position;
+        let status = world.get_resource::<me_ui_bridge::CanvasRuntime>().and_then(|runtime| runtime.scroll_status(world, e));
+        return Some(format!("{:.2}", status.filter(|status| status.fitted).map_or(authored, |status| status.normalized_position)[i]));
+    }
     Some(match id {
         "Input_ScrollSensitivity" => world.get::<ScrollRect>(e)?.scroll_sensitivity.to_string(),
         "Input_ScrollDragThreshold" => world.get::<ScrollRect>(e)?.drag_threshold_px.to_string(),

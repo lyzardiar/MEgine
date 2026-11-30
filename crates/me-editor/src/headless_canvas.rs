@@ -20,6 +20,7 @@ mod atlas;
 #[path = "headless_anim2d.rs"]
 pub(crate) mod anim2d;
 mod auto_layout;
+mod content_fit;
 #[path = "headless_canvas_controls.rs"]
 mod controls;
 mod narrow;
@@ -35,6 +36,15 @@ const TEXT: &str = "Status_CounterText";
 const CRATE: &str = "Sprite_Crate";
 
 pub(crate) fn run_if_requested(args: &[String]) -> bool {
+    if let Some(index) = args.iter().position(|arg| arg == "--verify-canvas-content-fit") {
+        assert!(args.iter().any(|arg| arg == "--nographics"), "--verify-canvas-content-fit requires --nographics");
+        let output = args.get(index + 1).filter(|arg| !arg.starts_with("--")).expect("--verify-canvas-content-fit requires an output directory");
+        if let Err(err) = content_fit::verify(Path::new(output)) {
+            eprintln!("Canvas Content Fit Editor: {err}");
+            std::process::exit(1);
+        }
+        return true;
+    }
     if let Some(index) = args.iter().position(|arg| arg == "--verify-canvas-focus") {
         assert!(args.iter().any(|arg| arg == "--nographics"), "--verify-canvas-focus requires --nographics");
         let output = args.get(index + 1).filter(|arg| !arg.starts_with("--")).expect("--verify-canvas-focus requires an output directory");
@@ -72,7 +82,12 @@ pub(crate) fn run_if_requested(args: &[String]) -> bool {
     if let Some(index) = args.iter().position(|arg| arg == "--verify-canvas-auto-layout") {
         assert!(args.iter().any(|arg| arg == "--nographics"), "--verify-canvas-auto-layout requires --nographics");
         let output = args.get(index + 1).filter(|arg| !arg.starts_with("--")).expect("--verify-canvas-auto-layout requires an output directory");
-        auto_layout::verify(Path::new(output)).unwrap_or_else(|err| panic!("Canvas auto layout: {err}"));
+        std::thread::scope(|scope| {
+            let worker = std::thread::Builder::new().name("canvas-layout-verification".into()).stack_size(8 * 1024 * 1024);
+            let job = worker.spawn_scoped(scope, || auto_layout::verify(Path::new(output)).unwrap_or_else(|err| panic!("Canvas auto layout: {err}")))
+                .expect("spawn Canvas auto layout verification");
+            if let Err(panic) = job.join() { std::panic::resume_unwind(panic); }
+        });
         return true;
     }
     if let Some(index) = args.iter().position(|arg| arg == "--verify-physics-2d") {

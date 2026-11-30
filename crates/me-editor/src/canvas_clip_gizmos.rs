@@ -13,7 +13,7 @@ use me_scene::{RectMask2D, RectTransform, ScrollRect, UiImage};
 use me_ui::rect_layout::CanvasRect;
 use me_ui::scroll_math::padded_mask_rect;
 use me_ui::{FontKind, UiNodeId, UiRect, UiStyle, UiTree, WidgetKind};
-use me_ui_bridge::CanvasFrame;
+use me_ui_bridge::{CanvasFrame, CanvasLayoutAxisSource};
 use std::sync::Arc;
 
 const SIDES: [(i8, i8); 4] = [(-1, 0), (0, -1), (1, 0), (0, 1)];
@@ -137,7 +137,12 @@ pub(crate) fn draw(tree: &mut UiTree, parent: UiNodeId, frame: &CanvasFrame, wor
                 if let [Some(a), Some(b)] = [points[i], points[(i + 1) % 4]] { dot_dash(tree, parent, viewport, a, b, color); }
             }
             let overflow = [g.view.min[0] - g.bounds.min[0], g.view.min[1] - g.bounds.min[1], g.bounds.max[0] - g.view.max[0], g.bounds.max[1] - g.view.max[1]];
-            if g.bounds.size().cmple(g.view.size()).all() {
+            if let Some(axis) = frame.layout_axis(g.content, 1).filter(|axis| axis.source == CanvasLayoutAxisSource::SelfFitter) {
+                let overflow_y = (g.bounds.size().y - g.view.size().y).max(0.0);
+                let text = if overflow_y == 0.0 { "✓ Fits in Viewport (Δy: 0)".into() }
+                    else { format!("▼ Fit H: {:.0} px (Δy: +{overflow_y:.0} px)", axis.final_size) };
+                if let [_, _, Some(right), Some(left)] = viewport_quad { guide_text(tree, parent, viewport, (left + right) * 0.5, &text, color); }
+            } else if g.bounds.size().cmple(g.view.size()).all() {
                 if let Some(p) = viewport_quad[0] { guide_text(tree, parent, viewport, p, "No Overflow", color); }
             } else {
                 for (i, (amount, point)) in overflow.into_iter().zip(side_points(frame, g.viewport, g.view)).enumerate() {

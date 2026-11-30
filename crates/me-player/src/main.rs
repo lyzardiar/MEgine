@@ -14,7 +14,7 @@ mod tilemap_capture;
 
 use args::{Options, USAGE};
 use canvas::PlayerCanvas;
-use canvas_events::{CanvasEvent, load_event_script};
+use canvas_events::{CanvasEvent, ScriptFrame, load_event_script};
 use me_app::{App, CorePlugin};
 use me_base::{Quat, Vec3};
 use me_ecs::{LocalTransform, WorldTransform};
@@ -290,12 +290,12 @@ impl ApplicationHandler for PlayerWindowApp {
 }
 
 fn capture(app: &mut App, project: &Path, legacy: Option<&Path>, options: &Options) -> Result<(), String> {
-    let events = if let Some(script) = &options.event_script {
+    let frames = if let Some(script) = &options.event_script {
         load_event_script(script)?
     } else {
         options.clicks.iter().flat_map(|click| {
             let position = Some(click.to_array());
-            [vec![CanvasEvent::left(position, true)], vec![CanvasEvent::left(position, false)]]
+            [true, false].map(|pressed| ScriptFrame { events: vec![CanvasEvent::left(position, pressed)], ..Default::default() })
         }).collect()
     };
     let config = GpuDeviceConfig { disable_timestamp_query: options.no_gpu_timestamps, ..Default::default() };
@@ -307,9 +307,10 @@ fn capture(app: &mut App, project: &Path, legacy: Option<&Path>, options: &Optio
     for _ in 0..options.frames { fixed_steps += u64::from(canvas.tick_fixed(app)); }
     let scripted = options.event_script.is_some();
     if scripted { canvas.report_step(app, 0); } else { canvas.report_focus(app); }
-    for (index, events) in events.into_iter().enumerate() {
+    for (index, frame) in frames.into_iter().enumerate() {
         let old_size = canvas.target_size();
-        canvas.apply_frame(app, events, 0.0, &[], None)?;
+        canvas.apply_frame(app, frame.events, 0.0, &[], None)?;
+        for check in frame.checks { check.verify(app, &canvas, &mut presentation, &gpu, options.capture.as_deref())?; }
         let [width, height] = canvas.target_size();
         if [width, height] != old_size {
             let [old_width, old_height] = old_size;

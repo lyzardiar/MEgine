@@ -26,7 +26,7 @@ pub(crate) struct CanvasPreview {
     textures: HashMap<(Option<AssetGuid>, u32), HashMap<String, SpriteCacheEntry>>,
     scene_runtime: CanvasRuntime,
     ghost_scene_runtime: CanvasRuntime,
-    camera_scene_runtime: CanvasRuntime,
+    scene_without_camera_runtime: CanvasRuntime,
     overlay_scene_runtime: CanvasRuntime,
     canvas_primitives: HashMap<u32, Vec<OrderedPrimitive>>,
     assets: Option<Result<SpriteAssets, String>>,
@@ -185,9 +185,11 @@ impl CanvasPreview {
                 let authoring = crate::rect_tool_projection::scene_view(&mut app.world, state, local, target, scene);
                 let show_camera_planes = !state.scene_is_2d && authoring.camera.is_some()
                     && app.world.query::<&me_scene::UiCanvas>().iter(&app.world).any(|canvas| canvas.render_mode == me_scene::CanvasRenderMode::ScreenSpaceCamera);
+                self.scene_runtime.layout_frame_with_text(&mut app.world, authoring, &mut *resources.text);
+                state.log_content_fit_diagnostics(self.scene_runtime.take_content_fit_diagnostics());
                 if !show_camera_planes {
-                    self.scene_runtime.layout_frame(&mut app.world, authoring);
                     if state.scene_is_2d && !state.scene_mask_clip {
+                        self.ghost_scene_runtime.prepare_visual_subpass(self.scene_runtime.frame());
                         crate::canvas_clip_ghost::append(self.scene_runtime.frame(), &mut self.ghost_scene_runtime, &mut app.world, &mut resources, resolve, primitives);
                     }
                     self.scene_runtime.append_primitives(&app.world, resources.gpu, resources.atlas, resources.text, resolve, primitives);
@@ -195,24 +197,25 @@ impl CanvasPreview {
                     // Build the World/Overlay stream separately so Camera falls between both bands.
                     let mut without_camera_planes = authoring;
                     if let Some(camera) = &mut without_camera_planes.camera { camera.visible_rect = [0; 4]; }
-                    self.scene_runtime.layout_frame(&mut app.world, without_camera_planes);
-                    self.scene_runtime.append_primitives(&app.world, resources.gpu, resources.atlas, resources.text, resolve, primitives);
+                    self.scene_without_camera_runtime.prepare_visual_subpass(self.scene_runtime.frame());
+                    self.scene_without_camera_runtime.layout_frame_with_text(&mut app.world, without_camera_planes, &mut *resources.text);
+                    self.scene_without_camera_runtime.append_primitives(&app.world, resources.gpu, resources.atlas, resources.text, resolve, primitives);
                     // A zero-visible camera and disabled World preview leave the Overlay suffix.
                     let mut overlay_only = without_camera_planes;
                     overlay_only.world_preview = None;
-                    self.overlay_scene_runtime.layout_frame(&mut app.world, overlay_only);
+                    self.overlay_scene_runtime.prepare_visual_subpass(self.scene_runtime.frame());
+                    self.overlay_scene_runtime.layout_frame_with_text(&mut app.world, overlay_only, &mut *resources.text);
                     let mut suffix = Vec::new();
                     self.overlay_scene_runtime.append_primitives(&app.world, resources.gpu, resources.atlas, resources.text, resolve, &mut suffix);
                     primitives.truncate(primitives.len().saturating_sub(suffix.len()));
-                    self.camera_scene_runtime.layout_frame(&mut app.world, authoring);
-                    crate::canvas_scene_camera::append(&self.camera_scene_runtime, &app.world, &mut resources, resolve, primitives);
+                    crate::canvas_scene_camera::append(&self.scene_runtime, &app.world, &mut resources, resolve, primitives);
                     primitives.extend(suffix);
                 }
                 tile_brush::overlay::append(app, state, view.rect, target, scene, &self.tiles, primitives);
             } else {
                 let view = game_view(&app.world, view.rect, target, scene);
                 app.world.resource_scope(|world, mut runtime: me_ecs::Mut<CanvasRuntime>| {
-                    runtime.layout_frame(world, view);
+                    runtime.layout_frame_with_text(world, view, &mut *resources.text);
                     runtime.append_primitives(world, resources.gpu, resources.atlas, resources.text, resolve, primitives);
                 });
                 state.log_canvas_diagnostics(app);
