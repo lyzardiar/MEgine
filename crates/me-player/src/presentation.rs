@@ -1,6 +1,7 @@
 use me_app::App;
 use me_base::AssetGuid;
 use me_gpu::{wgpu, GlyphAtlas, GpuDevice, OrderedPrimitive};
+use me_render::frame_debugger::{FrameDebugCaptureInput, FrameDebugError, FrameDebugPreviewOptions, FrameDebugTarget, FrozenFrameSession};
 use me_render::{CanvasDraw, ExtractedScene, FrameTarget, SceneRenderer, SpriteRenderer};
 use me_render::sprite_assets::{LoadedSprite, SpriteAssets, SpriteAtlasBinding, SpriteReference};
 use me_scene::UiImage;
@@ -10,6 +11,8 @@ use me_ui_bridge::CanvasRuntime;
 use std::collections::{BTreeSet, HashMap};
 use std::path::Path;
 use std::sync::Arc;
+
+pub const HEADLESS_FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Rgba8UnormSrgb;
 
 pub struct Presentation {
     renderer: SceneRenderer,
@@ -84,5 +87,20 @@ impl Presentation {
         self.prepare_canvas(app, gpu);
         let canvas = CanvasDraw { primitives: &self.primitives, glyph_atlas: self.text.as_ref().map(|(atlas, _)| atlas) };
         self.renderer.render_headless_capture_with_draws(app.world.resource::<ExtractedScene>(), width, height, canvas)
+    }
+
+    pub fn capture_frame_debug(&mut self, app: &App, gpu: &GpuDevice, size: [u32; 2], step: Option<u32>) -> Result<(FrozenFrameSession, u32), FrameDebugError> {
+        self.prepare_canvas(app, gpu);
+        let canvas = CanvasDraw { primitives: &self.primitives, glyph_atlas: self.text.as_ref().map(|(atlas, _)| atlas) };
+        let mut session = self.renderer.capture_frame_debug(FrameDebugCaptureInput {
+            target: FrameDebugTarget::GameView, size, format: HEADLESS_FORMAT,
+            scene: app.world.resource::<ExtractedScene>(), canvas, overlay: None,
+        }, None)?;
+        let last = session.last_step();
+        let step = step.unwrap_or(last);
+        if step != last {
+            self.renderer.replay_frame_debug(&mut session, None, step, FrameDebugPreviewOptions::default())?;
+        }
+        Ok((session, step))
     }
 }

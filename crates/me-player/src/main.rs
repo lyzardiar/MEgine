@@ -4,6 +4,7 @@
 mod animation_capture;
 mod args;
 mod canvas;
+mod frame_debug_capture;
 mod presentation;
 
 use args::{Options, USAGE};
@@ -21,7 +22,7 @@ use me_scene::{load_scene_bin, load_scene_ron, restore_scene_snapshot};
 use me_scene::animation_2d::AnimationPlugin2D;
 use me_script::ScriptPlugin;
 use me_ui_bridge::{CanvasRuntime, GameUiBridgePlugin, PointerAction};
-use presentation::Presentation;
+use presentation::{HEADLESS_FORMAT, Presentation};
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 use std::sync::Arc;
@@ -132,6 +133,7 @@ struct PlayerWindowApp {
     project: PathBuf,
     width: u32,
     height: u32,
+    gpu_config: GpuDeviceConfig,
     cursor: Option<[f32; 2]>,
     canvas: Option<PlayerCanvas>,
     canvas_events: Vec<CanvasEvent>,
@@ -171,7 +173,7 @@ impl ApplicationHandler for PlayerWindowApp {
             Err(err) => { self.error = Some(err.to_string()); event_loop.exit(); return; }
         };
         let size = window.inner_size();
-        let (gpu, surface) = match GpuDevice::new_for_surface(GpuDeviceConfig::default(), Arc::clone(&window)) {
+        let (gpu, surface) = match GpuDevice::new_for_surface(self.gpu_config, Arc::clone(&window)) {
             Ok(gpu) => gpu,
             Err(err) => { self.error = Some(err.to_string()); event_loop.exit(); return; }
         };
@@ -293,7 +295,7 @@ impl ApplicationHandler for PlayerWindowApp {
     }
 }
 
-fn capture(app: &mut App, project: &Path, options: &Options, path: &Path) -> Result<(), String> {
+fn capture(app: &mut App, project: &Path, options: &Options, gpu_config: GpuDeviceConfig) -> Result<(), String> {
     let events = if let Some(script) = &options.event_script {
         load_event_script(script)?
     } else {
@@ -302,9 +304,9 @@ fn capture(app: &mut App, project: &Path, options: &Options, path: &Path) -> Res
             [CanvasEvent::left(position, true), CanvasEvent::left(position, false)]
         }).collect()
     };
-    let gpu = GpuDevice::new_headless(GpuDeviceConfig::default()).map_err(|err| format!("initialize headless GPU: {err}"))?;
+    let gpu = GpuDevice::new_headless(gpu_config).map_err(|err| format!("initialize headless GPU: {err}"))?;
     let mut canvas = PlayerCanvas::new(app, options.width, options.height, 1.0, gpu.device.limits().max_texture_dimension_2d)?;
-    let mut presentation = Presentation::new(app, Arc::clone(&gpu), wgpu::TextureFormat::Rgba8UnormSrgb, project)?;
+    let mut presentation = Presentation::new(app, Arc::clone(&gpu), HEADLESS_FORMAT, project)?;
     let fixed_dt = app.world.resource::<Time>().fixed_dt;
     if options.frames == 0 { canvas.refresh(app); }
     for _ in 0..options.frames { canvas.tick(app, fixed_dt); }
@@ -317,6 +319,10 @@ fn capture(app: &mut App, project: &Path, options: &Options, path: &Path) -> Res
         canvas.tick(app, fixed_dt);
     }
     let [width, height] = canvas.target_size();
+    if let Some(dir) = &options.frame_debug_capture {
+        frame_debug_capture::write(&mut presentation, app, &gpu, [width, height], options.replay_step, dir)?;
+    }
+    let Some(path) = &options.capture else { return Ok(()); };
     if width == 0 || height == 0 {
         println!("me-player headless capture suspended ({width}x{height})");
         return Ok(());
@@ -366,11 +372,12 @@ fn run() -> me_project::Result<()> {
         Ok(prepared) => prepared,
         Err(err) => return publish_failure(&mut reporter, err),
     };
-    if let Some(path) = &options.capture {
-        if let Err(err) = capture(&mut app, &project, &options, path) {
+    let gpu_config = GpuDeviceConfig { disable_timestamp_query: options.no_gpu_timestamps, ..Default::default() };
+    if options.is_headless() {
+        if let Err(err) = capture(&mut app, &project, &options, gpu_config) {
             return publish_failure(&mut reporter, ProjectError::new("CaptureFailed", err));
         }
-        if reporter.requested() && !path.is_file() {
+        if reporter.requested() && let Some(path) = &options.capture && !path.is_file() {
             return publish_failure(&mut reporter, ProjectError::at("CaptureFailed", path, "no frame written"));
         }
         return reporter.ready();
@@ -380,7 +387,7 @@ fn run() -> me_project::Result<()> {
         Err(err) => return publish_failure(&mut reporter, ProjectError::new("GraphicsInitFailed", err.to_string())),
     };
     let mut runner = PlayerWindowApp {
-        app, project, width: options.width, height: options.height, reporter,
+        app, project, width: options.width, height: options.height, gpu_config, reporter,
         cursor: None, canvas: None, canvas_events: Vec::new(), window: None, gpu: None,
         surface: None, surface_config: None, presentation: None, last_frame: None, error: None,
     };
