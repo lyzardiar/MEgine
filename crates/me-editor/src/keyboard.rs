@@ -82,6 +82,11 @@ impl EditorInputController {
             }
         }
         if self.route_captured_game_key(input, modifiers, state, app) { return; }
+        if pressed && code == Some(KeyCode::Escape) && matches!(self.active_drag, Some(ActiveDrag::HierReparent { .. })) {
+            self.active_drag = None;
+            crate::hierarchy_reparent::clear(state);
+            return;
+        }
         if pressed && state.rule_tile.create.is_some() && let Some(code) = code {
             if !crate::rule_tile_actions::key(code, ctrl, state, app) && !ctrl && !alt && let Some(text) = text { push_text(state, text); }
             return;
@@ -231,8 +236,9 @@ impl EditorInputController {
                 }
             }
             KeyCode::KeyA if pressed && alt && shift => state.toggle_active_selected(app),
-            KeyCode::ArrowDown if pressed && alt && state.focus_panel == FocusPanel::Hierarchy => state.move_sibling(app, 1),
-            KeyCode::ArrowUp if pressed && alt && state.focus_panel == FocusPanel::Hierarchy => state.move_sibling(app, -1),
+            KeyCode::ArrowUp if pressed && alt && !shift && (ctrl && state.focus_panel == FocusPanel::Hierarchy || !ctrl && state.focus_panel == FocusPanel::Scene) => crate::hierarchy_reparent::select_group(state, app),
+            KeyCode::ArrowDown if pressed && alt && !ctrl && !shift && state.focus_panel == FocusPanel::Hierarchy => state.move_sibling(app, 1),
+            KeyCode::ArrowUp if pressed && alt && !ctrl && !shift && state.focus_panel == FocusPanel::Hierarchy => state.move_sibling(app, -1),
             KeyCode::ArrowDown if pressed && state.focus_panel == FocusPanel::Hierarchy => state.step_hierarchy_selection(1, app),
             KeyCode::ArrowUp if pressed && state.focus_panel == FocusPanel::Hierarchy => state.step_hierarchy_selection(-1, app),
             KeyCode::ArrowLeft if pressed && state.focus_panel == FocusPanel::Hierarchy => {

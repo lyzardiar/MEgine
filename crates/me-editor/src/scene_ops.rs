@@ -231,6 +231,7 @@ impl EditorState {
         let res = log.apply(&mut app.world, batch);
         app.world.insert_resource(log);
         match res {
+            Ok((me_scene::transaction::NOOP_TRANSACTION_ID, spawned)) => Some(spawned),
             Ok((tx_id, spawned)) => {
                 self.scene_dirty = true;
                 self.sync_after_scene_edit(app);
@@ -477,7 +478,7 @@ impl EditorState {
         if app.world.get::<ParentEntity>(e).is_none() {
             return;
         }
-        self.reparent_entity(e, None, app);
+        crate::hierarchy_reparent::move_into(self, app, e, None);
     }
 
     pub fn reparent_entity(&mut self, child: Entity, new_parent: Option<Entity>, app: &mut App) {
@@ -585,11 +586,9 @@ impl EditorState {
 
     pub fn delete_selected(&mut self, app: &mut App) {
         let Some(e) = self.selected else { return };
-        if self.is_playing && crate::physics_2d::has_physics(&app.world, e) { return; }
-        let batch = TransactionBatch {
-            label: "delete_entity".into(),
-            ops: vec![SceneOp::Despawn { entity_bits: e.to_bits() }],
-        };
+        let ops = crate::hierarchy_reparent::delete_tree(&mut app.world, e);
+        if ops.is_empty() || self.is_playing && ops.iter().any(|op| matches!(op, SceneOp::Despawn { entity_bits } if crate::physics_2d::has_physics(&app.world, Entity::from_bits(*entity_bits)))) { return; }
+        let batch = TransactionBatch { label: "delete_entity".into(), ops };
         if self.commit_tx(app, batch).is_some() {
             self.selected = None;
         }

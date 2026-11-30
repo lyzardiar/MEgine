@@ -1,4 +1,4 @@
-use super::{App, EditorInputController, EditorState};
+use super::{ActiveDrag, App, EditorInputController, EditorState};
 
 impl EditorInputController {
     pub(crate) fn cancel_joint_drag_for_history(&mut self, code: winit::keyboard::KeyCode, state: &mut EditorState, app: &mut App) -> bool {
@@ -18,6 +18,10 @@ impl EditorInputController {
         self.tile_brush_pointer_left(state);
         self.cancel_sprite_asset_drag(state);
         self.cancel_sprite_preview_drag(state);
+        if matches!(self.active_drag, Some(ActiveDrag::HierReparent { .. })) {
+            self.active_drag = None;
+            crate::hierarchy_reparent::clear(state);
+        }
         self.space_held = false;
         state.canvas_nav.pick = None;
         state.canvas_nav.alt = false;
@@ -35,6 +39,8 @@ impl EditorInputController {
         state.hovered.clear();
         state.canvas_nav.cursor = None;
         state.canvas_nav.drop_slot = None;
+        state.hier_drag_cursor = [f32::NEG_INFINITY; 2];
+        state.hier_drop_invalid = false;
         state.hovered_gizmo_axis = None;
         state.game_pointer_left(app);
     }

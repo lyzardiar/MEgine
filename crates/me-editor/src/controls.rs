@@ -21,7 +21,6 @@ use crate::controls_ctx::{
 };
 use crate::gizmo_drag::{apply_gizmo_drag, scene_ray, try_begin_gizmo_drag, update_gizmo_hover, GizmoDragState};
 use crate::insp_widgets::fmt_num;
-use crate::panels::SCENE_ROOT_KEY;
 use crate::state::{
     quat_to_euler_deg, DockDragPreview, EditorState, FocusPanel, FocusedInput, OpenMenu,
     WindowAction,
@@ -221,25 +220,12 @@ impl EditorInputController {
             ActiveDrag::SpriteSlice(_) | ActiveDrag::SpritePreviewPan(_) => {}
             ActiveDrag::Timeline2d(drag) => crate::timeline_2d_actions::move_pointer(drag, x, state),
             ActiveDrag::HierReparent { entity, start, mut active, camera_canvas, preserve_inspector } => {
-                if !active && (y - start[1]).hypot(x - start[0]) > 5.0 {
+                if !active && (y - start[1]).hypot(x - start[0]) >= 5.0 {
                     active = true;
                     state.hier_drag_entity = Some(entity);
                     self.active_drag = Some(ActiveDrag::HierReparent { entity, start, active, camera_canvas, preserve_inspector });
                 }
-                if active
-                    && let Some(t) = tree
-                {
-                    let over = hover_name(t, x, y);
-                    state.canvas_nav.drop_slot = crate::canvas_nav_actions::slot_id(&over);
-                    state.hier_drop_target = if over == "HierSceneRoot" {
-                        Some(SCENE_ROOT_KEY)
-                    } else {
-                        over.strip_prefix("EntityRow_").and_then(|s| s.parse::<u64>().ok()).filter(|&b| b != entity.to_bits())
-                    };
-                    state.hier_drop_edge = state.hier_drop_target.filter(|&target| target != SCENE_ROOT_KEY)
-                        .and_then(|target| find_named_rect(t, &format!("EntityRow_{target}")))
-                        .map_or(0, |rect| if y - rect.y < 5.0 { -1 } else if rect.y + rect.height - y < 5.0 { 1 } else { 0 });
-                }
+                if active && let Some(tree) = tree { crate::hierarchy_reparent::track(tree, state, app, entity, [x, y]); }
             }
             ActiveDrag::DockTab { src_path, src_idx, label, start_pos, mut active } => {
                 if !active && (x - start_pos[0]).hypot(y - start_pos[1]) > 6.5 {
@@ -448,23 +434,13 @@ impl EditorInputController {
                 Some(ActiveDrag::HierReparent { entity, active: true, camera_canvas, .. }) => {
                     let hit = hover_name(tree, self.cursor_px[0], self.cursor_px[1]);
                     if crate::physics_2d::drop_joint_body(state, app, &hit, entity) || crate::canvas_nav_actions::drop_entity(state, app, &hit, entity) || crate::inspector_canvas_control_actions::drop_entity(state, app, &hit, entity) || crate::inspector_panel::script_assets::drop_entity(state, app, &hit, entity) || crate::timeline_2d_actions::drop_entity(state, app, &hit, entity) {
-                        state.hier_drop_target = None;
+                        crate::hierarchy_reparent::clear(state);
                     } else if hit == "CanvasCameraPickBtn"
                         && let Some(canvas) = camera_canvas
                     {
                         crate::canvas_binding_ui::bind_camera(state, app, canvas, Some(entity));
-                        state.hier_drop_target = None;
-                    } else if let Some(target) = state.hier_drop_target.take() {
-                        if target != SCENE_ROOT_KEY && state.hier_drop_edge != 0 {
-                            state.drop_sibling(app, entity, Entity::from_bits(target), state.hier_drop_edge > 0);
-                        } else {
-                            let new_parent = (target != SCENE_ROOT_KEY).then(|| Entity::from_bits(target));
-                            state.reparent_entity(entity, new_parent, app);
-                        }
-                    }
-                    state.hier_drag_entity = None;
-                    state.canvas_nav.drop_slot = None;
-                    state.hier_drop_edge = 0;
+                        crate::hierarchy_reparent::clear(state);
+                    } else { crate::hierarchy_reparent::finish(tree, state, app, entity, self.cursor_px, &hit); }
                     return;
                 }
                 Some(ActiveDrag::HierReparent { entity, active: false, preserve_inspector: true, .. }) => {
@@ -541,9 +517,7 @@ impl EditorInputController {
                 }
                 _ => {}
             }
-            state.hier_drag_entity = None;
-            state.canvas_nav.drop_slot = None;
-            state.hier_drop_target = None;
+            crate::hierarchy_reparent::clear(state);
             return;
         }
 

@@ -143,7 +143,9 @@ pub fn build_editor_ui_tree(
     let atlas_tooltip = crate::sprite_atlas_ui::attach_tooltip(&mut tree, root, state, [width, height]);
     let palette_tooltip = crate::tile_palette::attach_tooltip(&mut tree, root, state, [width, height]);
     let canvas_tooltip = crate::inspector_canvas_controls::attach_tooltip(&mut tree, root, app, state, [width, height]);
-    if crate::tool_state::frame_debugger_panel::attach_tooltip(&mut tree, root, state, [width, height]) || palette_tooltip || rule_tooltip || atlas_tooltip || canvas_tooltip || lighting_tooltip
+    let hierarchy_overlay = crate::hierarchy_reparent::overlay(&mut tree, root, state, app, [width, height]);
+    let hierarchy_tooltip = !hierarchy_overlay && !lighting_tooltip && state.open_menu == OpenMenu::None && crate::hierarchy_reparent::attach_tooltip(&mut tree, root, app, state, [width, height]);
+    if hierarchy_overlay || hierarchy_tooltip || crate::tool_state::frame_debugger_panel::attach_tooltip(&mut tree, root, state, [width, height]) || palette_tooltip || rule_tooltip || atlas_tooltip || canvas_tooltip || lighting_tooltip
         || state.open_menu != OpenMenu::None || state.anim2d.slice_picker_anchor.is_some() || state.anim2d.preview.is_some()
     {
         tree.compute_layout(width, height);

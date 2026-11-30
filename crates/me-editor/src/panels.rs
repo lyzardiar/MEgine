@@ -4,6 +4,7 @@
 //! - Unity `t:` type search (`t:Light`, `t:Camera`, `t:Mesh`, `t:Physics`, `t:Audio`, `t:Timeline`)
 //! - Inline `F2` Rename input + Drag-and-drop reparent highlight.
 
+use crate::hierarchy_reparent::{GroupRow, GroupRows, RowLayout};
 use crate::kit::{self, TreeRowSpec, ROW_H};
 use crate::state::{DiskAssetEntry, EditorState, FocusPanel, FocusedInput};
 use crate::theme_ext::pk;
@@ -80,7 +81,7 @@ struct HierNode {
     icon: char,
     color: [f32; 4],
     active: bool,
-    type_tags: &'static str,
+    type_tags: String,
     badge: Option<(String, [f32; 4])>,
     lighting_badges: crate::lighting_2d_panel::Badges,
     group_badge: Option<(String, [u32; 3])>,
@@ -104,7 +105,7 @@ fn build_hierarchy_section(tree: &mut UiTree, app: &mut App, state: &EditorState
     let add = kit::icon_btn(tree, state, "Hier_Create", ic::PLUS, 24.0, 16.0, state.open_menu == crate::state::OpenMenu::Create, pk::TEXT);
     tree.add_child(bar, add);
     let focused = state.focused_input == FocusedInput::HierarchySearch;
-    let search = kit::search_box(tree, "HierarchySearchInput", &state.hierarchy_search, "Search or t:Sprite / t:UI", focused, &state.ime_preedit);
+    let search = kit::search_box(tree, "HierarchySearchInput", &state.hierarchy_search, "Search or t:SortingGroup", focused, &state.ime_preedit);
     tree.add_child(bar, search);
     let collapse = kit::icon_btn(tree, state, "HierCollapseAll", ic::COPY_MINUS, 24.0, 14.0, false, pk::TEXT);
     tree.add_child(bar, collapse);
@@ -116,9 +117,11 @@ fn build_hierarchy_section(tree: &mut UiTree, app: &mut App, state: &EditorState
     let mut roots: Vec<Entity> = Vec::new();
     let entities: Vec<Entity> = app
         .world
-        .query_filtered::<Entity, me_ecs::With<LocalTransform>>()
+        .query_filtered::<Entity, me_ecs::Or<(me_ecs::With<LocalTransform>, me_ecs::With<me_ecs::tilemap::Tilemap>)>>()
         .iter(&app.world)
         .collect();
+    let groups = GroupRows::collect(app, state, entities.iter().copied());
+    let layout = RowLayout::new(w);
     for e in entities {
         let name = app.world.get::<SceneName>(e).map(|n| n.0.clone()).unwrap_or_else(|| format!("Entity#{}", e.index()));
         let active = EditorState::is_entity_active(app, e);
@@ -129,7 +132,10 @@ fn build_hierarchy_section(tree: &mut UiTree, app: &mut App, state: &EditorState
         let phys = app.world.get::<RigidBody3D>(e).is_some() || app.world.get::<Collider3D>(e).is_some();
         let audio = app.world.get::<AudioSource>(e).is_some() || app.world.get::<AudioListener>(e).is_some();
         let anim = app.world.get::<TimelinePlayer>(e).is_some();
-        let sprite = app.world.get::<me_render::SpriteRenderer>(e);
+        let group = app.world.get::<me_render::SortingGroup>(e);
+        let sprite = app.world.get::<me_render::SpriteRenderer>(e).is_some();
+        let tilemap = app.world.get::<me_ecs::tilemap::Tilemap>(e).is_some();
+        let particle = app.world.get::<me_vfx::ParticleSystem2D>(e).is_some();
         let (icon, color, type_tags) = if cam.is_some_and(|cam| cam.projection == me_render::CameraProjection::Orthographic) {
             (ic::VIDEO, pk::IC_CAMERA, "camera camera2d")
         } else if cam.is_some() {
@@ -140,6 +146,14 @@ fn build_hierarchy_section(tree: &mut UiTree, app: &mut App, state: &EditorState
             (glyph, color, "light light2d")
         } else if let Some(icon) = canvas_icon(app, e) {
             icon
+        } else if sprite {
+            (ic::IMAGE, pk::IC_IMAGE, "sprite renderer")
+        } else if tilemap {
+            (ic::LAYOUT_GRID, pk::IC_IMAGE, "tilemap renderer")
+        } else if particle {
+            (ic::SPARKLES, pk::IC_IMAGE, "particle renderer")
+        } else if let Some(group) = group {
+            (ic::LAYERS, if group.enabled { pk::IC_IMAGE } else { pk::MUTED }, "sortinggroup group2d")
         } else if sun {
             (ic::SUN, pk::IC_LIGHT, "light directional")
         } else if pt {
@@ -168,13 +182,10 @@ fn build_hierarchy_section(tree: &mut UiTree, app: &mut App, state: &EditorState
         };
         let badge = crate::canvas_binding_ui::badge(&app.world, e)
             .or_else(|| crate::canvas_nav_ui::badge(app, e).map(|(name, color)| (name.into(), color)));
-        let badge = badge.or_else(|| if let Some(sprite) = sprite {
-            let layer = match sprite.sorting_layer.as_str() { "Background" => "BG", "Gameplay" => "GP", "Foreground" => "FG", "Overlay2D" => "OV", _ => "DF" };
-            Some((format!("{layer}:{}", sprite.order_in_layer), pk::DIM))
-        } else if type_tags == "camera camera2d" { Some(("2D".into(), pk::DIM)) }
-        else { None });
+        let badge = badge.or_else(|| (type_tags == "camera camera2d").then(|| ("2D".into(), pk::DIM)));
         let lighting_badges = crate::lighting_2d_panel::hierarchy_badges(app, state, e, active);
         let group_badge = app.world.get::<me_scene::CanvasGroup>(e).map(|group| crate::inspector_canvas_group::hierarchy_badge(*group, w < 220.0));
+        let type_tags = if group.is_some() { format!("{type_tags} sortinggroup group2d") } else { type_tags.into() };
         nodes.insert(e, HierNode { name, icon, color, active, type_tags, badge, lighting_badges, group_badge, controls: crate::inspector_canvas_controls::badges(&app.world, e).into_iter().chain(crate::inspector_standard_controls::badges(&app.world, e)).collect(), children: Vec::new() });
         match app.world.get::<ParentEntity>(e) {
             Some(p) => parent_of.push((e, p.0)),
@@ -248,7 +259,7 @@ fn build_hierarchy_section(tree: &mut UiTree, app: &mut App, state: &EditorState
     let scene_label = format!("{}{dirty}", state.active_scene_name.trim_end_matches(".ron").trim_end_matches(".mscene"));
     let count_badge = nodes.len().to_string();
 
-    for f in flat.iter().skip(start).take(visible) {
+    for (index, f) in flat.iter().enumerate().skip(start).take(visible) {
         let row = match f.e {
             None => kit::tree_row(
                 tree,
@@ -270,7 +281,8 @@ fn build_hierarchy_section(tree: &mut UiTree, app: &mut App, state: &EditorState
             ),
             Some(e) => {
                 let Some(n) = nodes.get(&e) else { continue };
-                build_entity_row(tree, state, e, n, f.depth, focused_panel)
+                let next = flat.get(index + 1).and_then(|row| row.e).and_then(|e| groups.row(e));
+                build_entity_row(tree, state, e, n, f.depth, focused_panel, layout, groups.row(e), next)
             }
         };
         tree.add_child(body, row);
@@ -321,31 +333,28 @@ fn build_entity_row(
     n: &HierNode,
     depth: usize,
     focused_panel: bool,
+    layout: RowLayout,
+    group: Option<&GroupRow>,
+    next_group: Option<&GroupRow>,
 ) -> UiNodeId {
     let bits = e.to_bits();
     let id = format!("EntityRow_{bits}");
     let hidden = state.hidden_entities.contains(&bits);
     let locked = state.locked_entities.contains(&bits);
-    let edge = if state.hier_drop_target == Some(bits) { state.hier_drop_edge } else { 0 };
-    let is_drop = state.hier_drop_target == Some(bits) && edge == 0;
-    let selected = state.selected == Some(e) || is_drop;
+    let selected = state.selected == Some(e);
     let renaming = state.focused_input == FocusedInput::HierarchyRename && state.rename_entity == Some(e);
     let hovered_row = state.hovered == id || state.hovered == format!("HierVis_{bits}") || state.hovered == format!("HierLock_{bits}");
 
-    let (fill, bw, bc) = if is_drop {
-        (pk::SEL, 1.0, pk::PINK)
-    } else {
-        if state.script_ui.hierarchy_flash.is_some_and(|(entity, time)| entity == e && time.elapsed().as_secs_f32() < 1.2) { (pk::SEL, 1.5, pk::PINK) }
-        else { kit::row_fill(state, &id, selected, focused_panel) }
-    };
+    let (fill, bw, bc) = if state.script_ui.hierarchy_flash.is_some_and(|(entity, time)| entity == e && time.elapsed().as_secs_f32() < 1.2) { (pk::SEL, 1.5, pk::PINK) }
+        else { kit::row_fill(state, &id, selected, focused_panel) };
     let r = tree.spawn(
         id.clone(),
         WidgetKind::Button { label: String::new(), hovered: false, pressed: false },
         UiStyle {
             direction: FlexDir::Row,
             height: Some(ROW_H),
-            gap: 4.0,
-            pad: Some([4.0, 0.0, 8.0, 0.0]),
+            gap: layout.gap,
+            pad: Some(if layout.width < 200.0 { [3.0, 0.0, 5.0, 0.0] } else { [4.0, 0.0, 8.0, 0.0] }),
             corner_radius: 0.0,
             border_width: bw,
             border_color: bc,
@@ -358,53 +367,58 @@ fn build_entity_row(
     );
 
     // Unity left-gutter: Scene Visibility (Eye) + Picking Lock
-    let vis_col = if hidden { pk::PINK } else if hovered_row { pk::MUTED } else { [0.0; 4] };
-    let vis = tree.spawn(
-        format!("HierVis_{bits}"),
-        WidgetKind::Button { label: String::new(), hovered: false, pressed: false },
-        UiStyle { width: Some(15.0), height: Some(ROW_H), align_items: Some(Align::Center), justify: Some(Align::Center), flex_shrink: 0.0, ..Default::default() },
-    );
-    if vis_col[3] > 0.01 {
-        let i = kit::icon(tree, format!("HierVis_{bits}::ic"), ic::EYE, 11.0, vis_col);
-        tree.add_child(vis, i);
+    if layout.width >= 200.0 || !locked {
+        let vis_col = if hidden { pk::PINK } else if hovered_row { pk::MUTED } else { [0.0; 4] };
+        let vis = tree.spawn(
+            format!("HierVis_{bits}"),
+            WidgetKind::Button { label: String::new(), hovered: false, pressed: false },
+            UiStyle { width: Some(layout.gutter), height: Some(ROW_H), align_items: Some(Align::Center), justify: Some(Align::Center), flex_shrink: 0.0, ..Default::default() },
+        );
+        if vis_col[3] > 0.01 {
+            let i = kit::icon(tree, format!("HierVis_{bits}::ic"), ic::EYE, 11.0, vis_col);
+            tree.add_child(vis, i);
+        }
+        tree.add_child(r, vis);
     }
-    tree.add_child(r, vis);
 
-    let lock_col = if locked { pk::WARN } else if hovered_row { pk::MUTED } else { [0.0; 4] };
-    let lck = tree.spawn(
-        format!("HierLock_{bits}"),
-        WidgetKind::Button { label: String::new(), hovered: false, pressed: false },
-        UiStyle { width: Some(15.0), height: Some(ROW_H), align_items: Some(Align::Center), justify: Some(Align::Center), flex_shrink: 0.0, ..Default::default() },
-    );
-    if lock_col[3] > 0.01 {
-        let i = kit::icon(tree, format!("HierLock_{bits}::ic"), if locked { ic::LOCK } else { ic::LOCK_OPEN }, 11.0, lock_col);
-        tree.add_child(lck, i);
+    if layout.width >= 200.0 || locked {
+        let lock_col = if locked { pk::WARN } else if hovered_row { pk::MUTED } else { [0.0; 4] };
+        let lck = tree.spawn(
+            format!("HierLock_{bits}"),
+            WidgetKind::Button { label: String::new(), hovered: false, pressed: false },
+            UiStyle { width: Some(layout.gutter), height: Some(ROW_H), align_items: Some(Align::Center), justify: Some(Align::Center), flex_shrink: 0.0, ..Default::default() },
+        );
+        if lock_col[3] > 0.01 {
+            let i = kit::icon(tree, format!("HierLock_{bits}::ic"), if locked { ic::LOCK } else { ic::LOCK_OPEN }, 11.0, lock_col);
+            tree.add_child(lck, i);
+        }
+        tree.add_child(r, lck);
     }
-    tree.add_child(r, lck);
 
     // Tree indent + chevron
     if depth > 0 {
-        let ind = kit::fixed(tree, format!("{id}::ind"), depth as f32 * 14.0, ROW_H);
+        let ind = kit::fixed(tree, format!("{id}::ind"), depth as f32 * layout.step, ROW_H);
         tree.add_child(r, ind);
+        if let Some(group) = group { group.draw_rails(tree, &id, ind, depth, layout, next_group); }
     }
     if !n.children.is_empty() {
         let open = !state.collapsed_nodes.contains(&bits);
         let chev = tree.spawn(
             format!("Fold_Ent_{bits}"),
             WidgetKind::Button { label: String::new(), hovered: false, pressed: false },
-            UiStyle { width: Some(14.0), height: Some(ROW_H), align_items: Some(Align::Center), justify: Some(Align::Center), flex_shrink: 0.0, ..Default::default() },
+            UiStyle { width: Some(layout.chevron), height: Some(ROW_H), align_items: Some(Align::Center), justify: Some(Align::Center), flex_shrink: 0.0, ..Default::default() },
         );
         let g = if open { ic::CHEVRON_DOWN } else { ic::CHEVRON_RIGHT };
         let ci = kit::icon(tree, format!("Fold_Ent_{bits}::ic"), g, 12.0, pk::TEXT);
         tree.add_child(chev, ci);
         tree.add_child(r, chev);
     } else {
-        let pad = kit::fixed(tree, format!("{id}::pad"), 14.0, ROW_H);
+        let pad = kit::fixed(tree, format!("{id}::pad"), layout.chevron, ROW_H);
         tree.add_child(r, pad);
     }
 
     let ic_col = if !n.active || hidden { pk::DIM } else { n.color };
-    let icn = kit::icon(tree, format!("{id}::ic"), n.icon, 13.5, ic_col);
+    let icn = kit::icon(tree, format!("{id}::ic"), n.icon, if layout.width < 200.0 { 12.0 } else { 13.5 }, ic_col);
     tree.add_child(r, icn);
 
     if renaming {
@@ -444,19 +458,15 @@ fn build_entity_row(
         tree.add_child(r, t);
         if let Some((name, colors)) = &n.group_badge { crate::inspector_canvas_controls::badge(tree, r, &id, name, *colors); }
         for &(name, colors) in &n.controls { crate::inspector_canvas_controls::badge(tree, r, &id, name, colors); }
-        crate::lighting_2d_panel::draw_hierarchy_badges(tree, r, &id, &n.lighting_badges);
-        if n.lighting_badges.iter().all(Option::is_none) && let Some((badge, color)) = &n.badge {
+        let group_badge = group.is_some_and(GroupRow::has_badge);
+        if !group_badge || layout.width >= 260.0 { crate::lighting_2d_panel::draw_hierarchy_badges(tree, r, &id, &n.lighting_badges); }
+        if !group_badge && n.lighting_badges.iter().all(Option::is_none) && let Some((badge, color)) = &n.badge {
             let badge = kit::text(tree, format!("{id}::badge"), badge, 10.5, *color, FontKind::Mono, None);
             tree.add_child(r, badge);
         }
+        if let Some(group) = group { group.draw_badge(tree, r, &id, state, n.active, hidden, layout, depth); }
     }
-    if edge != 0 {
-        let line = tree.spawn(format!("{id}::insert"), WidgetKind::Panel, UiStyle {
-            absolute_pos: Some([2.0, if edge < 0 { 0.0 } else { ROW_H - 2.0 }]),
-            width: Some(360.0), height: Some(2.0), fill_color: pk::PINK, ..Default::default()
-        });
-        tree.add_child(r, line);
-    }
+
     r
 }
 

@@ -59,6 +59,8 @@ mod inspector_components;
 mod inspector_panel;
 use inspector_panel::script_ui;
 mod inspector_tilemap;
+mod hierarchy_reparent;
+mod headless_sorting_group;
 mod keyboard;
 mod kit;
 mod lighting_panel;
@@ -371,7 +373,7 @@ impl NativeEditorRunner {
                     &mut self.app,
                 );
                 self.editor_state.flush_game_pointer(&mut self.app);
-                if let Some(w) = &self.window { w.set_cursor(self.editor_state.game_cursor_icon(&self.app).unwrap_or(icon)); }
+                if let Some(w) = &self.window { w.set_cursor(if self.editor_state.hier_drop_invalid { CursorIcon::NotAllowed } else { self.editor_state.game_cursor_icon(&self.app).unwrap_or(icon) }); }
                 if let Some(tree) = &self.last_tree {
                     self.editor_state.hovered = hover_name(tree, position.x as f32, position.y as f32);
                 }
@@ -526,6 +528,7 @@ fn main() {
         return;
     }
     me_base::init_telemetry(true);
+    if headless_sorting_group::run_if_requested(&args) { return; }
     if args_os.first().is_some_and(|arg| arg == "--verify-empty-project-save") {
         if let Err(error) = headless_project_save::verify(&args_os[1..]) {
             eprintln!("Empty project save verification failed: {error}");

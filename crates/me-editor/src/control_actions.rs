@@ -248,6 +248,8 @@ pub fn handle_unity_command(
         "HierEmptyCreateCanvasBtn" => state.create_canvas_object(app, "Canvas", None, None, None),
         "HierMoveUpBtn" => state.move_sibling(app, -1),
         "HierMoveDownBtn" => state.move_sibling(app, 1),
+        "HierToggleVisibility" => { if let Some(e) = state.selected { toggle_set(&mut state.hidden_entities, e.to_bits()); } },
+        "HierTogglePicking" => { if let Some(e) = state.selected { toggle_set(&mut state.locked_entities, e.to_bits()); } },
         "AssetPlaceSpriteBtn" => {
             if let Some(path) = state.selected_asset.clone() { state.place_sprite(app, &path, None, None); }
         }

@@ -82,6 +82,8 @@ pub fn shading_mode_entries(debug: DebugViewMode) -> Vec<MenuEntry> {
 pub fn build_hierarchy_context_menu(app: &App, state: &EditorState) -> Vec<MenuEntry> {
     let has_sel = state.selected.is_some();
     let has_clip = state.copied_entity.is_some();
+    let hidden = state.selected.is_some_and(|e| state.hidden_entities.contains(&e.to_bits()));
+    let locked = state.selected.is_some_and(|e| state.locked_entities.contains(&e.to_bits()));
     let has_parent = state.selected.is_some_and(|e| app.world.get::<ParentEntity>(e).is_some());
     let has_child = state.selected.is_some_and(|sel| {
         app.world
@@ -108,6 +110,8 @@ pub fn build_hierarchy_context_menu(app: &App, state: &EditorState) -> Vec<MenuE
         item_ex("UnparentBtn", Some(ic::ARROW_LEFT), "Unparent", "", has_parent, false),
         item_ex("HierMoveUpBtn", None, "Move Up", "Alt+Up", has_sel, false),
         item_ex("HierMoveDownBtn", None, "Move Down", "Alt+Down", has_sel, false),
+        item_ex("HierToggleVisibility", Some(ic::EYE), if hidden { "Show in Scene" } else { "Hide in Scene" }, "", has_sel, false),
+        item_ex("HierTogglePicking", Some(ic::LOCK), if locked { "Unlock Picking" } else { "Lock Picking" }, "", has_sel, false),
         MenuEntry::Separator,
         item("CreateEmptyBtn", Some(ic::BOX), "Create Empty", "Ctrl+Shift+N"),
         item_ex("CreateParentBtn", Some(ic::FOLDER_PLUS), "Create Empty Parent", "", has_sel, false),
