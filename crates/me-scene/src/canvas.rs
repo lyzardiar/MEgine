@@ -1,7 +1,7 @@
 //! Shared authored Canvas components. Pointer and button state belong to the runtime bridge.
 
 use me_base::AssetGuid;
-use me_ecs::{Component, LocalTransform, WorldTransform};
+use me_ecs::{Component, Entity, LocalTransform, WorldTransform};
 use rkyv::{Archive, Deserialize as RkyvDeserialize, Serialize as RkyvSerialize};
 use serde::{Deserialize, Serialize};
 
@@ -9,6 +9,59 @@ use serde::{Deserialize, Serialize};
 pub enum CanvasRenderMode {
     #[default]
     ScreenSpaceOverlay,
+    ScreenSpaceCamera,
+    WorldSpace,
+}
+
+/// On-disk references are scoped to the records in the same scene.
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq, Serialize, Deserialize, Archive, RkyvSerialize, RkyvDeserialize)]
+pub enum CanvasCameraBinding {
+    #[default]
+    Unassigned,
+    Entity(u64),
+    Missing(u64),
+}
+
+/// A resolved reference carries the full ECS generation and its last authored record ID.
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+pub enum RuntimeCanvasCameraBinding {
+    #[default]
+    Unassigned,
+    Entity { entity: Entity, stable_id: u64 },
+    Missing(u64),
+}
+
+impl RuntimeCanvasCameraBinding {
+    pub fn bind(entity: Entity) -> Self {
+        Self::Entity { entity, stable_id: entity.to_bits() }
+    }
+
+    pub fn target(self) -> Option<Entity> {
+        match self {
+            Self::Entity { entity, .. } => Some(entity),
+            Self::Unassigned | Self::Missing(_) => None,
+        }
+    }
+
+    pub(crate) fn serialize_with(self, id_of: impl FnOnce(Entity) -> Option<u64>) -> CanvasCameraBinding {
+        match self {
+            Self::Unassigned => CanvasCameraBinding::Unassigned,
+            Self::Entity { entity, stable_id } => id_of(entity).map_or(CanvasCameraBinding::Missing(stable_id), CanvasCameraBinding::Entity),
+            Self::Missing(id) => CanvasCameraBinding::Missing(id),
+        }
+    }
+}
+
+impl CanvasCameraBinding {
+    pub(crate) fn resolve_with(self, resolve: impl FnOnce(u64) -> Option<Entity>) -> RuntimeCanvasCameraBinding {
+        match self {
+            Self::Unassigned => RuntimeCanvasCameraBinding::Unassigned,
+            Self::Entity(stable_id) => resolve(stable_id).map_or(RuntimeCanvasCameraBinding::Missing(stable_id), |entity| {
+                RuntimeCanvasCameraBinding::Entity { entity, stable_id }
+            }),
+            Self::Missing(id) => RuntimeCanvasCameraBinding::Missing(id),
+        }
+    }
 }
 
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq, Serialize, Deserialize, Archive, RkyvSerialize, RkyvDeserialize)]
@@ -24,11 +77,17 @@ pub struct UiCanvas {
     pub render_mode: CanvasRenderMode,
     pub sorting_order: i32,
     pub pixel_perfect: bool,
+    pub camera_binding: RuntimeCanvasCameraBinding,
+    pub plane_distance: f32,
+    pub world_pixels_per_unit: f32,
 }
 
 impl Default for UiCanvas {
     fn default() -> Self {
-        Self { render_mode: CanvasRenderMode::default(), sorting_order: 0, pixel_perfect: true }
+        Self {
+            render_mode: CanvasRenderMode::default(), sorting_order: 0, pixel_perfect: true,
+            camera_binding: RuntimeCanvasCameraBinding::Unassigned, plane_distance: 1.0, world_pixels_per_unit: 100.0,
+        }
     }
 }
 
@@ -58,16 +117,19 @@ pub struct SerializedUiCanvas {
     pub reference_resolution: [f32; 2],
     pub match_width_or_height: f32,
     pub scale_factor: f32,
+    pub camera_binding: CanvasCameraBinding,
+    pub plane_distance: f32,
+    pub world_pixels_per_unit: f32,
 }
 
 impl Default for SerializedUiCanvas {
     fn default() -> Self {
-        Self::from_components(UiCanvas::default(), CanvasScaler::default())
+        Self::from_components(UiCanvas::default(), CanvasScaler::default(), |_| None)
     }
 }
 
 impl SerializedUiCanvas {
-    pub(crate) fn from_components(canvas: UiCanvas, scaler: CanvasScaler) -> Self {
+    pub(crate) fn from_components(canvas: UiCanvas, scaler: CanvasScaler, id_of: impl FnOnce(Entity) -> Option<u64>) -> Self {
         Self {
             render_mode: canvas.render_mode,
             sorting_order: canvas.sorting_order,
@@ -76,11 +138,17 @@ impl SerializedUiCanvas {
             reference_resolution: scaler.reference_resolution,
             match_width_or_height: scaler.match_width_or_height,
             scale_factor: scaler.scale_factor,
+            camera_binding: canvas.camera_binding.serialize_with(id_of),
+            plane_distance: canvas.plane_distance,
+            world_pixels_per_unit: canvas.world_pixels_per_unit,
         }
     }
 
     pub(crate) fn into_components(self) -> (UiCanvas, CanvasScaler) {
-        let canvas = UiCanvas { render_mode: self.render_mode, sorting_order: self.sorting_order, pixel_perfect: self.pixel_perfect };
+        let canvas = UiCanvas {
+            render_mode: self.render_mode, sorting_order: self.sorting_order, pixel_perfect: self.pixel_perfect,
+            plane_distance: self.plane_distance, world_pixels_per_unit: self.world_pixels_per_unit, ..UiCanvas::default()
+        };
         let scaler = CanvasScaler {
             scale_mode: self.scale_mode,
             reference_resolution: self.reference_resolution,
@@ -100,11 +168,26 @@ pub struct RectTransform {
     pub pivot: [f32; 2],
     pub anchored_position: [f32; 2],
     pub size_delta: [f32; 2],
+    pub rotation_degrees: f32,
 }
 
 impl Default for RectTransform {
     fn default() -> Self {
-        Self { anchor_min: [0.5; 2], anchor_max: [0.5; 2], pivot: [0.5; 2], anchored_position: [0.0; 2], size_delta: [100.0; 2] }
+        Self { anchor_min: [0.5; 2], anchor_max: [0.5; 2], pivot: [0.5; 2], anchored_position: [0.0; 2], size_delta: [100.0; 2], rotation_degrees: 0.0 }
+    }
+}
+
+impl RectTransform {
+    pub(crate) fn rotation_needs_normalization(self) -> bool {
+        self.rotation_degrees.is_finite() && !(-180.0..180.0).contains(&self.rotation_degrees)
+    }
+
+    pub(crate) fn normalized(mut self) -> Self {
+        if self.rotation_needs_normalization() {
+            let angle = self.rotation_degrees % 360.0;
+            self.rotation_degrees = if angle >= 180.0 { angle - 360.0 } else if angle < -180.0 { angle + 360.0 } else { angle };
+        }
+        self
     }
 }
 

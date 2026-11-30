@@ -9,7 +9,7 @@ pub mod format;
 mod hierarchy;
 pub mod transaction;
 
-pub use canvas::{ButtonClickBinding, CanvasRenderMode, CanvasScaleMode, CanvasScaler, RectTransform, UiButton, UiCanvas, UiImage, UiText, UiTextAlignH, UiTextAlignV};
+pub use canvas::{ButtonClickBinding, CanvasCameraBinding, CanvasRenderMode, CanvasScaleMode, CanvasScaler, RectTransform, RuntimeCanvasCameraBinding, UiButton, UiCanvas, UiImage, UiText, UiTextAlignH, UiTextAlignV};
 pub use format::{
     capture_scene_snapshot, instantiate_prefab, load_scene_bin, load_scene_ron,
     restore_scene_snapshot, save_scene_bin, save_scene_ron, EntityRecord, PrefabAsset,
@@ -19,7 +19,7 @@ pub use format::{
 };
 pub use me_ecs::{HierarchyOrder, SiblingIndex, SiblingOrdinal, sibling_sort_key};
 pub use transaction::{
-    CommittedTransaction, DryRunReport, SceneOp, TransactionBatch, TransactionLog, TxError,
+    CommittedTransaction, DryRunReport, SceneOp, SceneSubtree, TransactionBatch, TransactionLog, TxError, capture_scene_subtree,
 };
 
 use me_app::{App, Plugin, Stage};

@@ -1,16 +1,19 @@
 use super::*;
-use crate::{ButtonClickBinding, CanvasScaleMode, HierarchyOrder, ScenePlugin, UiTextAlignH};
+use crate::{ButtonClickBinding, CanvasCameraBinding, CanvasRenderMode, CanvasScaleMode, HierarchyOrder, RuntimeCanvasCameraBinding, ScenePlugin, UiTextAlignH};
 use me_base::{AssetGuid, SpriteDrawMode};
 use me_render::{CameraClearFlags, CameraProjection, PixelPerfectCamera2D};
 
 #[test]
-fn v4_roundtrip_and_play_restore_preserve_authored_components_and_order() {
+fn v5_roundtrip_and_play_restore_preserve_authored_components_and_order() {
     let mut world = World::new();
     let guid = AssetGuid::from_hash(b"sprite");
-    let canvas = UiCanvas { sorting_order: -4, pixel_perfect: false, ..UiCanvas::default() };
+    let mut canvas = UiCanvas {
+        render_mode: CanvasRenderMode::ScreenSpaceCamera, sorting_order: -4, pixel_perfect: false,
+        plane_distance: 2.5, world_pixels_per_unit: 64.0, ..UiCanvas::default()
+    };
     let scaler = CanvasScaler { scale_mode: CanvasScaleMode::ConstantPixelSize, scale_factor: 1.25, ..CanvasScaler::default() };
     let root = world.spawn((SceneName("Canvas".into()), SiblingIndex(2), canvas, scaler)).id();
-    let rect = RectTransform { anchored_position: [12.0, -6.0], size_delta: [216.0, 40.0], ..RectTransform::default() };
+    let rect = RectTransform { anchored_position: [12.0, -6.0], size_delta: [216.0, 40.0], rotation_degrees: 45.0, ..RectTransform::default() };
     let image = UiImage { sprite_guid: Some(guid), sprite_path: "assets/Textures/Badge.png".into(), sprite_slice_id: 3, draw_mode: SpriteDrawMode::Tiled, preserve_aspect: true, clip_children: true, ..UiImage::default() };
     let text = UiText { text: "点击次数 Clicks: 0".into(), h_align: UiTextAlignH::Center, ..UiText::default() };
     let button = UiButton { on_click: ButtonClickBinding::ScriptCallback { fn_name: "onBadge".into() }, ..UiButton::default() };
@@ -20,17 +23,23 @@ fn v4_roundtrip_and_play_restore_preserve_authored_components_and_order() {
     let camera = Camera3D { projection: CameraProjection::Orthographic, orthographic_size: 4.5, clear_flags: CameraClearFlags::SolidColor,
         pixel_perfect_2d: Some(PixelPerfectCamera2D { reference_resolution: [320, 181], assets_pixels_per_unit: 32 }), ..Camera3D::default() };
     let camera_entity = world.spawn((SceneName("Camera".into()), LocalTransform::IDENTITY, camera, SiblingIndex(0))).id();
+    canvas.camera_binding = RuntimeCanvasCameraBinding::bind(camera_entity);
+    *world.get_mut::<UiCanvas>(root).unwrap() = canvas;
     let expected = capture_scene_snapshot(&mut world, "Canvas 2D");
     assert_eq!(expected.schema_version, SCENE_SCHEMA_VERSION);
+    let root_record = expected.entities.iter().find(|record| record.stable_id == root.to_bits()).unwrap();
+    assert_eq!(root_record.ui_canvas.unwrap().camera_binding, CanvasCameraBinding::Entity(camera_entity.to_bits()));
+    let mut unnormalized = expected.clone();
+    unnormalized.entities.iter_mut().find(|record| record.stable_id == child.to_bits()).unwrap().rect_transform.as_mut().unwrap().rotation_degrees = 405.0;
 
     let path = std::env::temp_dir().join(format!("mengine-canvas-v4-{}.mscene.ron", std::process::id()));
-    save_scene_ron(&path, &expected).unwrap();
+    save_scene_ron(&path, &unnormalized).unwrap();
     let ron_scene = load_scene_ron(&path).unwrap();
     std::fs::remove_file(&path).unwrap();
     assert_eq!(ron_scene, expected);
     let path = path.with_extension("bin");
-    save_scene_bin(&path, &expected).unwrap();
-    assert!(std::fs::read(&path).unwrap().starts_with(b"MSCENE04"));
+    save_scene_bin(&path, &unnormalized).unwrap();
+    assert!(std::fs::read(&path).unwrap().starts_with(b"MSCENE05"));
     let binary_scene = load_scene_bin(&path).unwrap();
     std::fs::remove_file(&path).unwrap();
     assert_eq!(binary_scene, expected);
@@ -40,11 +49,14 @@ fn v4_roundtrip_and_play_restore_preserve_authored_components_and_order() {
     world.get_mut::<SpriteRenderer>(sibling).unwrap().order_in_layer = 10;
     world.get_mut::<SpriteRenderer>(sibling).unwrap().sprite_slice_id = 0;
     world.get_mut::<Camera3D>(camera_entity).unwrap().pixel_perfect_2d = None;
+    world.get_mut::<UiCanvas>(root).unwrap().camera_binding = RuntimeCanvasCameraBinding::Missing(999);
     world.entity_mut(child).remove::<ParentEntity>();
     let runtime_only = world.spawn((SceneName("Runtime only".into()), LocalTransform::IDENTITY)).id();
     let restored = restore_scene_snapshot(&mut world, &binary_scene);
     assert!(world.get_entity(runtime_only).is_err());
+    let original_camera_id = camera_entity.to_bits();
     let [root, child, sibling, camera_entity] = [root, child, sibling, camera_entity].map(|entity| restored[&entity.to_bits()]);
+    canvas.camera_binding = RuntimeCanvasCameraBinding::Entity { entity: camera_entity, stable_id: original_camera_id };
     assert_eq!(world.get::<Camera3D>(camera_entity), Some(&camera));
     assert_eq!(world.get::<UiCanvas>(root), Some(&canvas));
     assert_eq!(world.get::<CanvasScaler>(root), Some(&scaler));
@@ -63,16 +75,114 @@ fn v4_roundtrip_and_play_restore_preserve_authored_components_and_order() {
 }
 
 #[test]
-fn frozen_v2_and_v3_archives_match_ron_migrations() {
+fn frozen_v2_v3_v4_archives_match_ron_migrations() {
     let root = Path::new(env!("CARGO_MANIFEST_DIR"));
-    for (version, ron_path) in [(2, "../../assets/pbr-showcase/scenes/Main.mscene.ron"), (3, "../../assets/canvas-2d-mvp/scenes/Main.mscene.ron")] {
+    for (version, ron_path) in [(2, "../../assets/pbr-showcase/scenes/Main.mscene.ron"), (3, "../../assets/canvas-2d-mvp/scenes/Main.mscene.ron"), (4, "tests/fixtures/legacy-v4.ron")] {
         let binary = load_scene_bin(&root.join(format!("tests/fixtures/legacy-v{version}.bin"))).unwrap();
         let ron = load_scene_ron(&root.join(ron_path)).unwrap();
         assert_eq!(binary, ron);
-        assert_eq!(binary.schema_version, 4);
-        assert!(binary.entities.iter().filter_map(|entity| entity.camera).all(|camera| camera.pixel_perfect_2d.is_none()));
-        assert!(binary.entities.iter().filter_map(|entity| entity.sprite.as_ref()).all(|sprite| sprite.sprite_slice_id == 0 && sprite.draw_mode == SpriteDrawMode::Simple && sprite.size.is_none()));
-        assert!(binary.entities.iter().filter_map(|entity| entity.ui_image.as_ref()).all(|image| image.sprite_slice_id == 0 && image.draw_mode == SpriteDrawMode::Simple));
+        assert_eq!(binary.schema_version, SCENE_SCHEMA_VERSION);
+        assert!(binary.entities.iter().filter_map(|entity| entity.ui_canvas).all(|canvas| {
+            canvas.render_mode == CanvasRenderMode::ScreenSpaceOverlay && canvas.camera_binding == CanvasCameraBinding::Unassigned
+                && canvas.plane_distance == 1.0 && canvas.world_pixels_per_unit == 100.0
+        }));
+        assert!(binary.entities.iter().filter_map(|entity| entity.rect_transform).all(|rect| rect.rotation_degrees == 0.0));
+        if version == 4 {
+            let camera = binary.entities.iter().find_map(|entity| entity.camera).unwrap();
+            assert_eq!(camera.pixel_perfect_2d, Some(PixelPerfectCamera2D { reference_resolution: [320, 181], assets_pixels_per_unit: 32 }));
+            let sprite = binary.entities.iter().find_map(|entity| entity.sprite.as_ref()).unwrap();
+            assert_eq!((sprite.sprite_guid, sprite.sprite_slice_id, sprite.draw_mode, sprite.size), (Some(AssetGuid::from_bytes([7; 16])), 9, SpriteDrawMode::Sliced, Some([2.0, 3.0])));
+            let image = binary.entities.iter().find_map(|entity| entity.ui_image.as_ref()).unwrap();
+            assert_eq!((image.sprite_slice_id, image.draw_mode), (17, SpriteDrawMode::Tiled));
+        } else {
+            assert!(binary.entities.iter().filter_map(|entity| entity.camera).all(|camera| camera.pixel_perfect_2d.is_none()));
+            assert!(binary.entities.iter().filter_map(|entity| entity.sprite.as_ref()).all(|sprite| sprite.sprite_slice_id == 0 && sprite.draw_mode == SpriteDrawMode::Simple && sprite.size.is_none()));
+            assert!(binary.entities.iter().filter_map(|entity| entity.ui_image.as_ref()).all(|image| image.sprite_slice_id == 0 && image.draw_mode == SpriteDrawMode::Simple));
+        }
+    }
+}
+
+#[test]
+fn scene_binary_rejects_unknown_headers_and_truncated_known_archives() {
+    let path = std::env::temp_dir().join(format!("mengine-canvas-invalid-{}.mscene.bin", std::process::id()));
+    for header in [b"MSCENE03", b"MSCENE04", b"MSCENE05", b"MSCENE99"] {
+        std::fs::write(&path, header).unwrap();
+        assert!(matches!(load_scene_bin(&path), Err(SceneFormatError::Binary(_))));
+    }
+    std::fs::remove_file(path).unwrap();
+}
+
+fn render_modes_fixture() -> std::path::PathBuf {
+    Path::new(env!("CARGO_MANIFEST_DIR")).join("../../assets/canvas-render-modes/scenes/Main.mscene.ron")
+}
+
+#[test]
+fn missing_camera_ids_never_resolve_and_live_entities_need_not_have_camera_components() {
+    let mut fixture = load_scene_ron(&render_modes_fixture()).unwrap();
+    for (name, binding) in [("WorldNear", CanvasCameraBinding::Missing(1)), ("WorldBack", CanvasCameraBinding::Entity(999))] {
+        fixture.entities.iter_mut().find(|record| record.name == name).unwrap().ui_canvas.as_mut().unwrap().camera_binding = binding;
+    }
+    let mut world = World::new();
+    let entities = restore_scene_snapshot(&mut world, &fixture);
+    assert_eq!(world.get::<UiCanvas>(entities[&20]).unwrap().camera_binding, RuntimeCanvasCameraBinding::Missing(1));
+    assert_eq!(world.get::<UiCanvas>(entities[&30]).unwrap().camera_binding, RuntimeCanvasCameraBinding::Missing(999));
+    let camera = entities[&1];
+    let canvas = entities[&40];
+    world.entity_mut(camera).insert(SceneActive(false)).remove::<Camera3D>();
+    let snapshot_binding = |world: &mut World| {
+        capture_scene_snapshot(world, "Missing camera").entities.into_iter()
+            .find(|record| record.stable_id == canvas.to_bits()).unwrap().ui_canvas.unwrap().camera_binding
+    };
+    assert_eq!(snapshot_binding(&mut world), CanvasCameraBinding::Entity(camera.to_bits()));
+    let recycled = world.despawn_no_free(camera).unwrap();
+    world.spawn_at(recycled, (LocalTransform::IDENTITY, Camera3D::default())).unwrap();
+    assert_eq!(recycled.index_u32(), camera.index_u32());
+    assert_ne!(recycled, camera);
+    assert_eq!(snapshot_binding(&mut world), CanvasCameraBinding::Missing(1));
+    let saved = capture_scene_snapshot(&mut world, "Missing camera");
+    let restored = restore_scene_snapshot(&mut world, &saved);
+    assert_eq!(world.get::<UiCanvas>(restored[&canvas.to_bits()]).unwrap().camera_binding, RuntimeCanvasCameraBinding::Missing(1));
+}
+
+#[test]
+fn fixed_render_modes_fixture_has_exact_bindings_and_visible_toggle_markers() {
+    let path = render_modes_fixture();
+    let fixture = load_scene_ron(&path).unwrap();
+    let meta: me_asset::AssetMeta = ron::from_str(&std::fs::read_to_string(me_asset::AssetMeta::sidecar_path(&path)).unwrap()).unwrap();
+    assert_eq!(meta.importer, me_asset::ImporterKind::Scene);
+    assert!(!meta.guid.is_zero());
+    let find = |name: &str| fixture.entities.iter().find(|record| record.name == name).unwrap();
+    assert_eq!(find("MainCamera").stable_id, 1);
+    let camera = find("MainCamera").camera.unwrap();
+    assert_eq!((camera.orthographic_size, camera.clear_color, camera.pixel_perfect_2d), (3.6, [0.0, 0.0, 0.0, 1.0], None));
+    assert_eq!(find("CameraCanvas").ui_canvas.unwrap().camera_binding, CanvasCameraBinding::Entity(1));
+    assert_eq!(find("WorldCenter").ui_canvas.unwrap().camera_binding, CanvasCameraBinding::Unassigned);
+    assert!(find("WorldNear").sibling_index < find("WorldBack").sibling_index);
+    assert_eq!(find("WorldNear").translation, [-3.0, 0.0, 2.0]);
+    assert_eq!(find("OuterClip").rect_transform.unwrap().rotation_degrees, 45.0);
+    for clip in ["OuterClip", "InnerClip"] {
+        let image = find(clip).ui_image.as_ref().unwrap();
+        assert!(image.clip_children && !image.raycast_target && image.color[3] == 0.0);
+    }
+    let mut targets = std::collections::HashSet::new();
+    for prefix in ["Center", "Back", "Near", "Camera", "Overlay"] {
+        let name = format!("{prefix}Button");
+        let button = find(&name).ui_button.as_ref().unwrap();
+        assert_eq!([button.normal_color, button.hovered_color, button.pressed_color, button.disabled_color], [[1.0; 4]; 4]);
+        let ButtonClickBinding::ToggleEntityActive { target_name } = &button.on_click else { panic!("missing marker action for {name}") };
+        assert!(targets.insert(target_name));
+        let marker = find(target_name);
+        assert!(!marker.active);
+        assert_eq!(marker.parent_id, Some(find("OverlayCanvas").stable_id));
+        let rect = marker.rect_transform.unwrap();
+        let image = marker.ui_image.as_ref().unwrap();
+        assert_eq!(rect.anchor_min, [0.0, 1.0]);
+        assert_eq!(rect.anchor_max, [0.0, 1.0]);
+        assert!(rect.anchored_position[0] - rect.size_delta[0] * 0.5 >= 0.0);
+        assert!(rect.anchored_position[0] + rect.size_delta[0] * 0.5 < 160.0);
+        assert!(-rect.anchored_position[1] - rect.size_delta[1] * 0.5 >= 0.0);
+        assert!(-rect.anchored_position[1] + rect.size_delta[1] * 0.5 < 64.0);
+        assert!(!image.raycast_target && image.color[3] == 1.0);
     }
 }
 

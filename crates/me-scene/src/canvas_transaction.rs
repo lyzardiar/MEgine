@@ -1,8 +1,8 @@
 //! Reversible edits and compound creation for authored 2D scene components.
 
-use super::{InverseOp, SceneOp, TransactionLog, TxError};
+use super::{CommittedTransaction, InverseOp, SceneOp, TransactionLog, TxError, rebind_entity};
 use std::collections::HashMap;
-use crate::{CanvasScaler, RectTransform, SceneLayer, SceneName, SiblingIndex, UiButton, UiCanvas, UiImage, UiText};
+use crate::{CanvasScaler, RectTransform, RuntimeCanvasCameraBinding, SceneLayer, SceneName, SiblingIndex, UiButton, UiCanvas, UiImage, UiText};
 use bevy_ecs::prelude::*;
 use me_ecs::{LocalTransform, ParentEntity, WorldTransform};
 use me_render::{Camera3D, SpriteRenderer};
@@ -35,12 +35,20 @@ impl CanvasComponentEdit {
             Self::Sibling(index) => Self::Sibling(swap(&mut entity, &index.map(SiblingIndex)).map(|i| i.0)),
             Self::Camera(value) => Self::Camera(swap(&mut entity, value)),
             Self::Sprite(value) => Self::Sprite(swap(&mut entity, value)),
-            Self::Rect(value) => Self::Rect(swap(&mut entity, value)),
+            Self::Rect(value) => Self::Rect(swap(&mut entity, &value.map(RectTransform::normalized))),
             Self::Canvas(value) => Self::Canvas(swap(&mut entity, value)),
             Self::Scaler(value) => Self::Scaler(swap(&mut entity, value)),
             Self::Image(value) => Self::Image(swap(&mut entity, value)),
             Self::Text(value) => Self::Text(swap(&mut entity, value)),
             Self::Button(value) => Self::Button(swap(&mut entity, value)),
+        }
+    }
+
+    fn rebind(&mut self, entities: &HashMap<u64, Entity>) {
+        if let Self::Canvas(Some(canvas)) = self
+            && let RuntimeCanvasCameraBinding::Entity { entity, .. } = &mut canvas.camera_binding
+        {
+            rebind_entity(entities, entity);
         }
     }
 }
@@ -89,42 +97,65 @@ impl CanvasSpawn {
 impl TransactionLog {
     /// Rebind undo/redo history after a snapshot restore or replayed creation allocates new ECS handles.
     pub fn rebind_scene_entities(&mut self, entities: &HashMap<u64, Entity>) {
-        let rebind = |entity: &mut Entity| {
-            if let Some(&new) = entities.get(&entity.to_bits()) { *entity = new; }
-        };
+        if entities.is_empty() { return; }
+        for tx in self.undo_stack.iter_mut().chain(&mut self.redo_stack) {
+            tx.rebind(entities);
+        }
+    }
+}
+
+impl CommittedTransaction {
+    pub(super) fn rebind(&mut self, entities: &HashMap<u64, Entity>) {
+        if entities.is_empty() { return; }
         let rebind_bits = |bits: &mut u64| {
             if let Some(new) = entities.get(bits) { *bits = new.to_bits(); }
         };
-        for tx in self.undo_stack.iter_mut().chain(&mut self.redo_stack) {
-            tx.spawned_entities.iter_mut().for_each(&rebind);
-            for op in &mut tx.forward_ops {
-                match op {
-                    SceneOp::Spawn { .. } => {}
-                    SceneOp::SpawnCanvas(records) => {
-                        for record in records {
-                            if let Some(CanvasSpawnParent::Existing(entity)) = &mut record.parent { rebind(entity); }
-                        }
-                    }
-                    SceneOp::Despawn { entity_bits } | SceneOp::SetName { entity_bits, .. } | SceneOp::SetTransform { entity_bits, .. }
-                    | SceneOp::SetMeshColor { entity_bits, .. } | SceneOp::SetCanvasComponent { entity_bits, .. } => rebind_bits(entity_bits),
-                    SceneOp::SetParent { entity_bits, parent_bits } => {
-                        rebind_bits(entity_bits);
-                        if let Some(parent) = parent_bits { rebind_bits(parent); }
+        self.spawned_entities.iter_mut().for_each(|entity| rebind_entity(entities, entity));
+        for op in &mut self.forward_ops {
+            match op {
+                SceneOp::Spawn { .. } => {}
+                SceneOp::SpawnCanvas(records) => {
+                    for record in records {
+                        if let Some(CanvasSpawnParent::Existing(entity)) = &mut record.parent { rebind_entity(entities, entity); }
+                        for component in &mut record.components { component.rebind(entities); }
                     }
                 }
-            }
-            for op in &mut tx.inverse_ops {
-                match op {
-                    InverseOp::DespawnSpawned(entity) | InverseOp::RestoreName(entity, _) | InverseOp::RestoreTransform(entity, _)
-                    | InverseOp::RestoreMesh(entity, _) | InverseOp::RestoreCanvasComponent(entity, _) => rebind(entity),
-                    InverseOp::DespawnCanvas(entities) => entities.iter_mut().for_each(&rebind),
-                    InverseOp::RestoreParent(entity, parent) => {
-                        rebind(entity);
-                        if let Some(parent) = parent { rebind(parent); }
-                    }
-                    InverseOp::RespawnRemoved { parent, .. } => { if let Some(parent) = parent { rebind(parent); } }
+                SceneOp::PasteSubtree { subtree, parent, .. } => {
+                    if let Some(parent) = parent { rebind_entity(entities, parent); }
+                    subtree.rebind_scene_entities(entities);
+                }
+                SceneOp::Despawn { entity_bits } | SceneOp::SetName { entity_bits, .. } | SceneOp::SetTransform { entity_bits, .. }
+                | SceneOp::SetMeshColor { entity_bits, .. } => rebind_bits(entity_bits),
+                SceneOp::SetCanvasComponent { entity_bits, component } => {
+                    rebind_bits(entity_bits);
+                    component.rebind(entities);
+                }
+                SceneOp::SetParent { entity_bits, parent_bits } => {
+                    rebind_bits(entity_bits);
+                    if let Some(parent) = parent_bits { rebind_bits(parent); }
                 }
             }
+        }
+        for op in &mut self.inverse_ops { op.rebind(entities); }
+    }
+}
+
+impl InverseOp {
+    pub(super) fn rebind(&mut self, entities: &HashMap<u64, Entity>) {
+        let rebind = |entity: &mut Entity| rebind_entity(entities, entity);
+        match self {
+            Self::DespawnSpawned(entity) | Self::RestoreName(entity, _) | Self::RestoreTransform(entity, _)
+            | Self::RestoreMesh(entity, _) => rebind(entity),
+            Self::RestoreCanvasComponent(entity, component) => {
+                rebind(entity);
+                component.rebind(entities);
+            }
+            Self::DespawnCanvas(entities) => entities.iter_mut().for_each(rebind),
+            Self::RestoreParent(entity, parent) => {
+                rebind(entity);
+                if let Some(parent) = parent { rebind(parent); }
+            }
+            Self::RespawnRemoved(removed) => removed.rebind(entities),
         }
     }
 }
