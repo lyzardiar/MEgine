@@ -162,7 +162,7 @@ onUpdate(ctx, dt) {
    }
    ```
    > [!NOTE]
-   > 使用 VS Code 标准内置 `"debugServer": 9229` 字段可令 VS Code 直接通过 TCP 连接本地 `127.0.0.1:9229` 的 `me-script-dap` 服务，**无需单独安装编译第三方 VS Code Marketplace 插件即可开箱调试**；若用户发起 `request: "launch"`，服务端返回清晰错误 `"MEngine scripts run inside me-editor; use request: \"attach\" with debugServer"`。
+   > VS Code 1.148.0 先检查 `mengine-js` 类型注册，再使用标准 `debugServer` 连接回环服务。仓内 [最小调试类型声明](../../scripts/vscode/mengine-js/package.json) 通过 `contributes.debuggers` 注册该类型，VS Code 直接建立 TCP 连接。隔离 profile 的复验入口见 [测试台账](../testing-batches.md#脚本调试器--dap-传输-subtask_2f4548dd)。若客户端发起 `request: "launch"`，服务端返回 `"MEngine scripts run inside me-editor; use request: \"attach\" with debugServer"`。
 
 ### 4.2 DAP 会话与 Play／Stop／断连状态机
 

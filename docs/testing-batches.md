@@ -4,6 +4,21 @@ Author: MiYu。2026-10-23起执行，规则入口为[AGENTS.md](../AGENTS.md)。
 
 任务完成时提交代码、必要资产和待测记录，默认累计3个功能／修复任务后合并验证。原始日志、截图、性能采样等写入`tmp/docs-artifacts/testing-batches/<批次号>/`；本文件只保留范围、状态和精简结论。
 
+## 脚本调试器 · DAP 传输 subtask_2f4548dd
+
+基线 `598cc44`。变更覆盖 `Cargo.toml`、`Cargo.lock`、`crates/me-script-dap/` 和 `scripts/vscode/mengine-js/package.json`。DAP 定向验证完成，Editor/QuickJS 接线和功能批次待验证。
+
+| 验证 | 命令 | 结果 |
+| --- | --- | --- |
+| 真实 TCP 与假引擎 | `cargo test --locked --offline -q -p me-script-dap` | 6 通过、0 失败。覆盖端口 0、冲突和繁忙拒绝、分片及合包、帧与队列限额、异常断连、重连隔离、请求和事件顺序、变量引用失效，以及终止 Play 后同连接再次挂接断点。 |
+| Release 四步协议延迟 | `cargo test --locked --offline --release -q -p me-script-dap --test loopback fake_engine_four_step_latency -- --nocapture` | 假引擎 20 轮均读到 `rawDelta=0.5`。真实回环 `stopped → stackTrace → scopes → variables` 耗时首轮 5.97 ms、最小 3.64 ms、中位 5.42 ms、p95 5.94 ms、最大 5.97 ms。 |
+| Windows 版 VS Code 1.148.0（`661626d0e7f97806550790a98fb87116c9db825`） | 将 `MENGINE_VSCODE_EXE` 指向本机 `Code.exe`，运行 `cargo test --locked --offline -q -p me-script-dap --test vscode_attach -- --ignored --nocapture` | 1 通过、0 失败。未注册时 VS Code 报 `Configured debug type 'mengine-js' is not supported.`，服务未收到 attach。隔离 profile 加载仓内声明后，VS Code 解析 `localRoot`，通过 `debugServer` 直连真实 socket。适配器和 VS Code tracker 双端确认 `initialize → attach → initialized → setBreakpoints / setExceptionBreakpoints → configurationDone → evaluate → terminate → thread exited → threads → disconnect`。 |
+| 架构和 Player 隔离 | `python scripts/check-arch.py`、`cargo tree --locked --offline -p me-player` | 架构检查通过 23 个 crate，13 个既有文件行数告警。Player 依赖树无 `me-script-dap`。 |
+
+**主程序和 Editor 接线**。从 `DapServer::start(port)` 获取监听器与 `EngineEndpoint`，用 `port()` 写会话元数据，用 `connected_client()`、`disconnect_client()` 和 `stop()` 管理连接。主线程在更新和暂停保活中消费 `EngineMessage`，用 `respond(RequestId, …)` 和 `emit(SessionId, …)` 发送结果和事件。引擎维护 Edit 断点与实际 VM 句柄，DAP 把变量句柄映射为当次暂停有效的客户端引用。`Terminate` 与 Editor Stop 共用退栈路径，完成后发 `PlayStopped`。下一轮 Play 发 `PlayStarted` 和断点验证事件。收到 `ClientDisconnected` 时清理客户端断点并恢复暂停中的 Play。完整入口见 [类型与接口说明](../crates/me-script-dap/src/lib.rs)。
+
+**待批次验证**。接通 QuickJS 后，按 [设计 §5.2–5.3](designs/script-debugger.md#52-断点位置单步轨迹变量预期值与恢复测试矩阵) 跑 `--nographics --verify-script-debugger` 的 S1–S9 与 20 轮实际命中延迟，再按 UE §6 核查暂停保活、Stop 快照还原与同一 TS 场景的 Player 运行。VS Code 探针复验会在 `tmp/docs-artifacts/vscode-dap-<pid>/` 生成两份隔离 profile 和短回执。
+
 ## MEngine v2（`rewrite/v2` 分支）
 
 批次 4、批次 5 已结算通过，Canvas 2D 进入下一批。详见 [v2 批次 4 验证记录](#v2-批次-4-验证记录2026-11-30)。

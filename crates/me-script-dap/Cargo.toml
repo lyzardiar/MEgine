@@ -1,0 +1,12 @@
+[package]
+name = "me-script-dap"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+authors.workspace = true
+description = "Editor-only loopback Debug Adapter Protocol transport"
+
+[dependencies]
+serde.workspace = true
+serde_json.workspace = true
+thiserror.workspace = true

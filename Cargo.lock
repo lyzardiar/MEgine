@@ -2051,6 +2051,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "me-script-dap"
+version = "2.0.0-alpha.0"
+dependencies = [
+ "serde",
+ "serde_json",
+ "thiserror 2.0.21",
+]
+
+[[package]]
 name = "me-ui"
 version = "2.0.0-alpha.0"
 dependencies = [

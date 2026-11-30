@@ -1,0 +1,28 @@
+{
+  "name": "mengine-js-debugger",
+  "displayName": "MEngine Script Debugger",
+  "publisher": "mengine",
+  "version": "0.0.1",
+  "engines": {
+    "vscode": "^1.74.0"
+  },
+  "contributes": {
+    "debuggers": [
+      {
+        "type": "mengine-js",
+        "label": "MEngine Script Debugger",
+        "configurationAttributes": {
+          "attach": {
+            "required": ["debugServer"],
+            "properties": {
+              "localRoot": {
+                "type": "string",
+                "description": "Local MEngine project directory."
+              }
+            }
+          }
+        }
+      }
+    ]
+  }
+}

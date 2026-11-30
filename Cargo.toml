@@ -16,6 +16,7 @@ members = [
     "crates/me-ui-bridge",
     "crates/me-agent",
     "crates/me-script",
+    "crates/me-script-dap",
     "crates/me-physics",
     "crates/me-audio",
     "crates/me-anim",
@@ -49,6 +50,7 @@ me-render   = { path = "crates/me-render" }
 me-scene    = { path = "crates/me-scene" }
 me-agent    = { path = "crates/me-agent" }
 me-script   = { path = "crates/me-script" }
+me-script-dap = { path = "crates/me-script-dap" }
 me-physics  = { path = "crates/me-physics" }
 me-audio    = { path = "crates/me-audio" }
 me-anim     = { path = "crates/me-anim" }
