@@ -16,7 +16,7 @@ pub enum ShadowPolygonError {
     Degenerate,
     #[error("polygon edge {first} intersects edge {second}")]
     IntersectingEdges { first: usize, second: usize },
-    #[error("polygon transform must be finite, invertible in XY, and parallel to the XY plane")]
+    #[error("polygon transform must be finite, invertible, and keep the local XY plane parallel to world XY")]
     InvalidTransform,
 }
 
@@ -50,7 +50,8 @@ impl ShadowPolygon2D {
     pub fn transformed(&self, world: Mat4) -> Result<Self, ShadowPolygonError> {
         let x = world.x_axis.truncate().as_dvec3();
         let y = world.y_axis.truncate().as_dvec3();
-        if !world.is_finite() || world.row(3) != glam::Vec4::W || x.x * y.y == x.y * y.x
+        let z = world.z_axis.truncate().as_dvec3();
+        if !world.is_finite() || world.row(3) != glam::Vec4::W || x.x * y.y == x.y * y.x || x.cross(y).dot(z) == 0.0
             || x.z.abs() > x.length() * MIN_EDGE || y.z.abs() > y.length() * MIN_EDGE
         {
             return Err(ShadowPolygonError::InvalidTransform);
@@ -60,15 +61,20 @@ impl ShadowPolygon2D {
     }
 
     fn prepare(vertices: &[Vec2], min_edge: f64) -> Result<Self, ShadowPolygonError> {
+        // Keep the original outgoing edge index alongside the retained position for diagnostics.
         let mut ring: Vec<(usize, DVec2)> = Vec::with_capacity(vertices.len());
         for (index, point) in vertices.iter().copied().enumerate() {
             if !point.is_finite() { return Err(ShadowPolygonError::NonFiniteVertex(index)); }
             let point = point.as_dvec2();
-            if ring.last().is_none_or(|&(_, previous)| previous.distance_squared(point) > min_edge * min_edge) {
-                ring.push((index, point));
+            if let Some((source_edge, previous)) = ring.last_mut()
+                && previous.distance_squared(point) <= min_edge * min_edge
+            {
+                *source_edge = index;
+                continue;
             }
+            ring.push((index, point));
         }
-        if ring.len() > 1 && ring[0].1.distance_squared(ring[ring.len() - 1].1) <= min_edge * min_edge { ring.pop(); }
+        while ring.len() > 1 && ring[0].1.distance_squared(ring[ring.len() - 1].1) <= min_edge * min_edge { ring.pop(); }
         if ring.len() < 3 { return Err(ShadowPolygonError::Degenerate); }
         let count = ring.len();
         for i in 0..count {
@@ -121,9 +127,20 @@ impl ShadowPolygon2D {
             let ray_a = a - light;
             let ray_b = b - light;
             if orient(a, b, light) <= MIN_AREA || ray_a.length_squared() <= MIN_EDGE * MIN_EDGE || ray_b.length_squared() <= MIN_EDGE * MIN_EDGE { continue; }
-            let far_a = a + ray_a.normalize() * extrusion;
-            let far_b = b + ray_b.normalize() * extrusion;
-            for triangle in [[a, b, far_b], [a, far_b, far_a]] {
+            let length_a = ray_a.length();
+            let length_b = ray_b.length();
+            let direction_a = ray_a / length_a;
+            let direction_b = ray_b / length_b;
+            let far_a = a + direction_a * extrusion;
+            let far_b = b + direction_b * extrusion;
+            // Split an obtuse wedge at its angular bisector so the far cap clears the light disk.
+            let far_mid = (ray_a.dot(ray_b) < 0.0).then(|| {
+                let mid = a.lerp(b, length_a / (length_a + length_b));
+                let direction = (direction_a - direction_b).perp().normalize();
+                mid + direction * extrusion
+            });
+            let triangles = [[a, b, far_b], [a, far_mid.unwrap_or(far_b), far_a]];
+            for triangle in triangles.into_iter().chain(far_mid.map(|mid| [a, far_b, mid])) {
                 if self.concave && !self_shadows {
                     // Keep a concave caster's own silhouette lit without clearing another caster's shadow.
                     let mut pieces = vec![triangle.to_vec()];
@@ -248,6 +265,9 @@ mod tests {
             let [a, b, c] = triangle.map(|i| mirrored.vertices()[i].as_dvec2());
             assert!(orient(a, b, c) > 0.0);
         }
+        let projection = mirrored.project(Vec2::new(-6.0, 1.0), 8.0, false);
+        assert!(covers(&projection, [1.0, 1.0]));
+        assert!(!covers(&projection, [-2.0, 1.0]));
         assert_eq!(shape.transformed(Mat4::from_rotation_x(0.5)), Err(ShadowPolygonError::InvalidTransform));
         assert_eq!(shape.transformed(Mat4::from_scale(Vec3::new(0.0, 1.0, 1.0))), Err(ShadowPolygonError::InvalidTransform));
         assert_eq!(shape.transformed(Mat4::from_cols(Vec4::X, Vec4::Y, Vec4::Z, Vec4::new(0.0, 0.0, 0.0, 2.0))), Err(ShadowPolygonError::InvalidTransform));
@@ -277,5 +297,92 @@ mod tests {
         assert!(!covers(&projection, [3.5, 2.15]));
         assert!(covers(&projection, [4.5, 2.2]));
         assert!(covers(&shape.project(light, 8.0, true), [3.5, 2.15]));
+        let notch = shape.project(Vec2::new(2.0, 3.0), 8.0, true);
+        assert!(matches!(notch, ShadowProjection2D::Triangles(_)));
+        assert!(!covers(&notch, [2.0, 3.0]));
+        assert_eq!(shape.project(Vec2::new(0.5, 3.0), 8.0, true), ShadowProjection2D::FullyOccluded);
+    }
+
+    #[test]
+    fn shadow_2d_merges_duplicate_runs_at_the_seam() {
+        let shape = polygon(&[[0.0, 0.0], [2.0, 0.0], [2.0, 2.0], [0.0, 2.0], [-0.000009, 0.0], [0.000009, 0.0]]);
+        assert_eq!(shape.vertices(), &[[0.0, 0.0], [2.0, 0.0], [2.0, 2.0], [0.0, 2.0]].map(Vec2::from_array));
+        assert_eq!(ShadowPolygon2D::new(&[Vec2::ZERO, Vec2::ZERO, Vec2::X]), Err(ShadowPolygonError::Degenerate));
+    }
+
+    #[test]
+    fn shadow_2d_reports_original_outgoing_edges_after_merging() {
+        let crossed = [[0.0, 0.0], [0.0, 0.0], [2.0, 2.0], [0.0, 2.0], [0.0, 2.000001], [2.0, 0.0], [0.0, 0.0]].map(Vec2::from_array);
+        assert_eq!(ShadowPolygon2D::new(&crossed), Err(ShadowPolygonError::IntersectingEdges { first: 1, second: 4 }));
+        let backtrack = [[0.0, 0.0], [0.0, 0.0], [2.0, 0.0], [2.0, 0.0], [1.0, 0.0], [2.0, 2.0]].map(Vec2::from_array);
+        assert_eq!(ShadowPolygon2D::new(&backtrack), Err(ShadowPolygonError::IntersectingEdges { first: 1, second: 3 }));
+    }
+
+    #[test]
+    fn shadow_2d_ear_clips_a_concave_ring_with_a_collinear_vertex() {
+        let mut points = [[0.0, 0.0], [2.0, 0.0], [4.0, 0.0], [4.0, 4.0], [3.0, 4.0], [3.0, 1.0], [1.0, 1.0], [1.0, 4.0], [0.0, 4.0]];
+        for _ in 0..2 {
+            let shape = polygon(&points);
+            let mut twice_area = 0.0;
+            assert_eq!(shape.vertices().len(), 9);
+            assert_eq!(shape.triangles().len(), 6);
+            for &indices in shape.triangles() {
+                let [a, b, c] = indices.map(|i| shape.vertices()[i].as_dvec2());
+                let area = orient(a, b, c);
+                assert!(area > 0.0);
+                assert!(!inside_triangle(DVec2::new(2.0, 3.0), [a, b, c]));
+                twice_area += area;
+            }
+            assert_eq!(twice_area, 20.0);
+            points.reverse();
+        }
+    }
+
+    #[test]
+    fn shadow_2d_skips_singular_or_collapsed_world_geometry() {
+        let shape = polygon(&[[0.0, 0.0], [2.0, 0.0], [2.0, 2.0], [0.0, 2.0]]);
+        let singular = Mat4::from_cols(Vec4::X, Vec4::Y, Vec4::X + Vec4::Y, Vec4::W);
+        assert_eq!(shape.transformed(singular), Err(ShadowPolygonError::InvalidTransform));
+        assert_eq!(shape.transformed(Mat4::from_translation(Vec3::splat(f32::INFINITY))), Err(ShadowPolygonError::InvalidTransform));
+        assert_eq!(shape.transformed(Mat4::from_scale(Vec3::new(1.0e-5, 1.0e-5, 1.0))), Err(ShadowPolygonError::Degenerate));
+        assert_eq!(shape.transformed(Mat4::from_translation(Vec3::splat(1.0e10))), Err(ShadowPolygonError::Degenerate));
+    }
+
+    #[test]
+    fn shadow_2d_near_edge_keeps_the_wide_wedge_shadowed_to_the_radius() {
+        let wall = polygon(&[[-1.0, 0.0], [1.0, 0.0], [1.0, 2.0], [-1.0, 2.0]]);
+        for light in [Vec2::new(0.0, 0.00001), Vec2::new(0.7, 0.00001)] {
+            let projection = wall.project(light, 8.0, false);
+            assert!(!covers(&projection, [0.0, 1.0]));
+            for sample in [[-2.0, -5.0], [0.0, -7.9], [2.0, -5.0]] {
+                assert!(covers(&projection, sample), "light {light}, sample {sample:?}");
+            }
+            assert_eq!(wall.project(light, 8.0, true), ShadowProjection2D::FullyOccluded);
+        }
+    }
+
+    #[test]
+    fn shadow_2d_handles_light_on_an_edge_or_vertex() {
+        let wall = polygon(&[[-1.0, 0.0], [1.0, 0.0], [1.0, 2.0], [-1.0, 2.0]]);
+        for light in [Vec2::ZERO, Vec2::new(-1.0, 0.0), Vec2::new(0.0, -0.00001)] {
+            let projection = wall.project(light, 8.0, false);
+            assert!(covers(&projection, [0.0, 3.0]));
+            assert!(!covers(&projection, [0.0, -1.0]));
+            assert!(!covers(&projection, [0.0, 1.0]));
+            let self_shadow = wall.project(light, 8.0, true);
+            assert!(matches!(self_shadow, ShadowProjection2D::Triangles(_)));
+            assert!(covers(&self_shadow, [0.0, 1.0]));
+            assert!(!covers(&self_shadow, [0.0, -1.0]));
+        }
+    }
+
+    #[test]
+    fn shadow_2d_culls_circle_outside_the_bounds_even_when_light_aabbs_overlap() {
+        let wall = polygon(&[[0.0, 0.0], [1.0, 0.0], [1.0, 1.0], [0.0, 1.0]]);
+        let light = Vec2::new(-3.0, -4.0);
+        for (position, radius) in [(light, 4.5), (light, 5.0), (light, f32::INFINITY), (Vec2::NAN, 8.0), (Vec2::ZERO, 0.0)] {
+            assert_eq!(wall.project(position, radius, true), ShadowProjection2D::None);
+        }
+        assert!(matches!(wall.project(light, 5.1, true), ShadowProjection2D::Triangles(_)));
     }
 }
