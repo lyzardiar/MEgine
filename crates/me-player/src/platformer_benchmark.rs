@@ -281,7 +281,11 @@ $bin = Split-Path -Parent $env:ME_PLAYER_BENCH_EXE
 $hashes = [ordered]@{}
 foreach ($name in 'me-player.exe', 'me-editor.exe', 'me-cli.exe') {
     $path = if ($name -eq 'me-player.exe') { $env:ME_PLAYER_BENCH_EXE } else { Join-Path $bin $name }
-    $hashes[$name] = if (Test-Path -LiteralPath $path -PathType Leaf) { (Get-FileHash -Algorithm SHA256 -LiteralPath $path).Hash } else { $null }
+    if (![IO.File]::Exists($path)) { $hashes[$name] = $null; continue }
+    $stream = [IO.File]::OpenRead($path)
+    $sha256 = [Security.Cryptography.SHA256]::Create()
+    try { $hashes[$name] = [BitConverter]::ToString($sha256.ComputeHash($stream)).Replace('-', '') }
+    finally { $sha256.Dispose(); $stream.Dispose() }
 }
 [ordered]@{
     os_version = $os.Version
