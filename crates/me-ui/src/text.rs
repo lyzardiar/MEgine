@@ -9,6 +9,7 @@ use crate::tree::UiRect;
 use cosmic_text::{Attrs, Buffer, Family, FontSystem, Metrics, Shaping, SwashCache, Weight, Wrap};
 use me_gpu::{GlyphAtlas, GlyphRegion, GpuDevice, TextQuadInstance};
 use std::collections::HashMap;
+use std::sync::Arc;
 
 const MAX_LAYOUT_CACHE_ENTRIES: usize = 4096;
 
@@ -53,11 +54,13 @@ pub struct CanvasTextLayout {
     pub pixel_perfect: bool,
 }
 
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone, Copy, Debug, Default)]
 pub struct ShapedTextMetrics {
     pub width: f32,
     pub height: f32,
     pub glyph_count: usize,
+    pub line_count: usize,
+    pub line_height: f32,
 }
 
 /// Parameters for [`TextEngine::emit_text`].
@@ -103,7 +106,7 @@ enum LayoutMode {
     Canvas { line_height_bits: u32, wrap: bool, edit: bool },
 }
 
-#[derive(Clone, Debug)]
+#[derive(Debug)]
 struct CachedRun {
     line_y: f32,
     line_w: f32,
@@ -111,9 +114,9 @@ struct CachedRun {
     edit_line: Option<TextEditLine>,
 }
 
-#[derive(Clone, Debug)]
+#[derive(Debug)]
 struct CachedLayout {
-    line_height: f32,
+    metrics: ShapedTextMetrics,
     runs: Vec<CachedRun>,
 }
 
@@ -121,7 +124,7 @@ pub struct TextEngine {
     font_system: FontSystem,
     swash_cache: SwashCache,
     glyph_cache: HashMap<GlyphCacheKey, CachedGlyph>,
-    layout_cache: HashMap<LayoutKey, CachedLayout>,
+    layout_cache: HashMap<LayoutKey, Arc<CachedLayout>>,
 }
 
 impl Default for TextEngine {
@@ -192,7 +195,18 @@ impl TextEngine {
             width: max_w,
             height: (lines.max(1) as f32) * line_height,
             glyph_count,
+            line_count: lines,
+            line_height,
         }
+    }
+
+    /// Measure plain Canvas text in logical units. A width only constrains text when wrapping is enabled.
+    /// Empty text has zero size and zero lines.
+    pub fn measure_canvas_text(&mut self, text: &str, font_size: f32, layout: CanvasTextLayout, max_width: Option<f32>) -> ShapedTextMetrics {
+        if text.is_empty() || !font_size.is_finite() || font_size <= 0.0 {
+            return ShapedTextMetrics::default();
+        }
+        self.shape_canvas_cached(text, font_size, FontKind::Sans, layout, max_width, false).metrics
     }
 
     fn fetch_or_upload(
@@ -255,9 +269,7 @@ impl TextEngine {
             }
             LayoutMode::Widget => buffer.set_size(Some(max_w.max(16.0)), Some(max_h.max(line_height))),
             LayoutMode::Canvas { wrap, .. } => {
-                if !wrap {
-                    buffer.set_wrap(Wrap::None);
-                }
+                buffer.set_wrap(if wrap { Wrap::WordOrGlyph } else { Wrap::None });
                 buffer.set_size(wrap.then_some(max_w), None);
             }
         }
@@ -275,7 +287,10 @@ impl TextEngine {
             }).collect::<Vec<_>>()
         });
         let mut runs = Vec::new();
+        let mut metrics = ShapedTextMetrics { line_height, ..Default::default() };
         for run in buffer.layout_runs() {
+            metrics.width = metrics.width.max(run.line_w);
+            metrics.glyph_count += run.glyphs.len();
             let mut glyphs = Vec::with_capacity(run.glyphs.len());
             for g in run.glyphs {
                 let phys = g.physical((0.0, 0.0), 1.0);
@@ -291,7 +306,9 @@ impl TextEngine {
                 break;
             }
         }
-        CachedLayout { line_height, runs }
+        metrics.line_count = runs.len();
+        metrics.height = metrics.line_count as f32 * line_height;
+        CachedLayout { metrics, runs }
     }
 
     fn shape_cached(
@@ -302,7 +319,7 @@ impl TextEngine {
         max_w: f32,
         max_h: f32,
         mode: LayoutMode,
-    ) -> CachedLayout {
+    ) -> Arc<CachedLayout> {
         let canvas = matches!(mode, LayoutMode::Canvas { .. });
         let key = LayoutKey {
             text: text.to_owned(),
@@ -338,8 +355,15 @@ impl TextEngine {
             }
             layout = best;
         }
+        let layout = Arc::new(layout);
         self.layout_cache.insert(key, layout.clone());
         layout
+    }
+
+    fn shape_canvas_cached(&mut self, text: &str, font_size: f32, font: FontKind, canvas: CanvasTextLayout, max_width: Option<f32>, edit: bool) -> Arc<CachedLayout> {
+        let max_width = max_width.filter(|_| canvas.wrap).map(|width| width.max(1.0)).filter(|width| width.is_finite());
+        let mode = canvas_mode(font_size, canvas, max_width.is_some(), edit);
+        self.shape_cached(text, font_size, font, max_width.unwrap_or_default(), 0.0, mode)
     }
 
     /// Legacy entry point (sans font, `center_in_rect` → Center, otherwise Auto-left with 6px inset).
@@ -395,11 +419,11 @@ impl TextEngine {
             || run.rect.width < 1.0 || run.rect.height < 1.0 || run.font_size <= 0.0 {
             return TextEditLayout::default();
         }
-        let layout = self.shape_cached(run.text, run.font_size, run.font, line_width(run), run.rect.height, canvas_mode(run, canvas, true));
+        let layout = self.shape_canvas_cached(run.text, run.font_size, run.font, canvas, Some(line_width(run)), true);
         let y = block_y(run, &layout, Some(canvas));
-        let lines = layout.runs.into_iter().filter_map(|line| {
+        let lines = layout.runs.iter().filter_map(|line| {
             let x = line_x(run, line.line_w, true);
-            let mut edit = line.edit_line?;
+            let mut edit = line.edit_line.clone()?;
             edit.x += x;
             edit.top += y;
             edit.baseline += y;
@@ -424,12 +448,14 @@ impl TextEngine {
         if run.text.is_empty() || rect.width < min_size || rect.height < min_size || !run.font_size.is_finite() || run.font_size <= 0.0 {
             return;
         }
-        let mode = match canvas {
-            Some(canvas) => canvas_mode(run, canvas, edit),
-            None if run.ellipsis => LayoutMode::Ellipsis,
-            None => LayoutMode::Widget,
+        let width = line_width(run);
+        let layout = match canvas {
+            Some(canvas) => self.shape_canvas_cached(run.text, run.font_size, run.font, canvas, Some(width), edit),
+            None => {
+                let mode = if run.ellipsis { LayoutMode::Ellipsis } else { LayoutMode::Widget };
+                self.shape_cached(run.text, run.font_size, run.font, width, rect.height, mode)
+            }
         };
-        let layout = self.shape_cached(run.text, run.font_size, run.font, line_width(run), rect.height, mode);
         let base_y = block_y(run, &layout, canvas);
 
         let snap = canvas.is_none_or(|layout| layout.pixel_perfect);
@@ -456,8 +482,13 @@ impl TextEngine {
     }
 }
 
-fn canvas_mode(run: TextRun<'_>, canvas: CanvasTextLayout, edit: bool) -> LayoutMode {
-    LayoutMode::Canvas { line_height_bits: (run.font_size * canvas.line_height_scale.max(0.01)).max(1.0).to_bits(), wrap: canvas.wrap, edit }
+fn canvas_mode(font_size: f32, canvas: CanvasTextLayout, wrap: bool, edit: bool) -> LayoutMode {
+    let line_height = if edit {
+        (font_size * canvas.line_height_scale.max(0.01)).max(1.0)
+    } else {
+        (font_size * canvas.line_height_scale.max(0.5)).max(font_size + 2.0)
+    };
+    LayoutMode::Canvas { line_height_bits: line_height.to_bits(), wrap, edit }
 }
 
 fn line_width(run: TextRun<'_>) -> f32 {
@@ -476,7 +507,7 @@ fn line_x(run: TextRun<'_>, width: f32, canvas: bool) -> f32 {
 }
 
 fn block_y(run: TextRun<'_>, layout: &CachedLayout, canvas: Option<CanvasTextLayout>) -> f32 {
-    let total_h = layout.runs.len().max(1) as f32 * layout.line_height;
+    let total_h = layout.metrics.height.max(layout.metrics.line_height);
     run.rect.y + match canvas.map(|layout| layout.vertical) {
         Some(TextAlignV::Top) => 0.0,
         Some(TextAlignV::Middle) => (run.rect.height - total_h) * 0.5,
@@ -506,6 +537,10 @@ fn edit_line(run: &cosmic_text::LayoutRun<'_>, (offset, bytes): &(usize, Vec<usi
     let end = spans.iter().map(|span| span.index + 1).max().unwrap_or(offset + bytes.len() - 1);
     TextEditLine { x: 0.0, top: run.line_top, height: run.line_height, baseline: run.line_y, start, end, spans }
 }
+
+#[cfg(test)]
+#[path = "text/canvas_tests.rs"]
+mod canvas_tests;
 
 #[cfg(test)]
 mod tests {
@@ -543,10 +578,10 @@ mod tests {
         let mode = LayoutMode::Canvas { line_height_bits: 24.0f32.to_bits(), wrap: false, edit: false };
         let unwrapped = engine.shape_cached(text, 16.0, FontKind::Sans, 70.0, 10.0, mode);
         assert_eq!(unwrapped.runs.len(), 2);
-        assert_eq!(unwrapped.line_height, 24.0);
+        assert_eq!(unwrapped.metrics.line_height, 24.0);
         let mode = LayoutMode::Canvas { line_height_bits: 20.0f32.to_bits(), wrap: true, edit: false };
         let wrapped = engine.shape_cached(text, 16.0, FontKind::Sans, 70.0, 10.0, mode);
         assert!(wrapped.runs.len() > 2);
-        assert_eq!(wrapped.line_height, 20.0);
+        assert_eq!(wrapped.metrics.line_height, 20.0);
     }
 }
