@@ -249,7 +249,7 @@ pub fn attach_active_popover(
         ),
         OpenMenu::HierContext => ("__CONTEXT__", build_hierarchy_context_menu(app, state)),
         OpenMenu::ProjectContext => ("__CONTEXT__", build_project_context_menu(state)),
-        OpenMenu::CompContext => ("__ANCHOR__", build_component_context_menu(state)),
+        OpenMenu::CompContext => ("__ANCHOR__", crate::canvas_layout_actions::context_entries(state, app).unwrap_or_else(|| build_component_context_menu(state))),
         OpenMenu::SceneContext => ("__CONTEXT__", build_scene_context_menu(app, state)),
         OpenMenu::DockTabContext => ("__ANCHOR__", build_dock_tab_context_menu(state)),
         OpenMenu::ConsoleContext => ("__CONTEXT__", build_console_context_menu(state)),
@@ -464,7 +464,7 @@ fn build_component_menu_tree(state: &EditorState, app: &App, enabled: bool) -> V
         ),
     ];
     entries.push(crate::physics_2d::component_menu(state, app));
-    entries.extend(crate::canvas_menus::component_entries(enabled));
+    entries.extend(crate::canvas_menus::component_entries(app, state.inspected_entity(), enabled));
     entries
 }
 

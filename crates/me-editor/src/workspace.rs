@@ -99,6 +99,7 @@ pub fn build_editor_ui_tree(
         *viewport = body;
         fields.extend(tree.iter().filter_map(|(_, node)| {
             let field = node.name.strip_prefix("CanvasEdit_").filter(|name| !name.contains("::"))?;
+            if matches!(node.kind, WidgetKind::Panel) && (field.starts_with("Layout") || field.starts_with("Rect") || field.starts_with("Anchor")) { return None; }
             if settings != field.starts_with("P2_Gravity_") { return None; }
             Some((field.to_owned(), node.computed_rect))
         }));

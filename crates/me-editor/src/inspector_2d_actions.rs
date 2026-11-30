@@ -41,7 +41,7 @@ pub(crate) fn picker_entries(state: &EditorState, app: &App) -> Vec<MenuEntry> {
     if let Some(entries) = crate::sprite_importer::picker_entries(picker) { return entries; }
     if let Some(entries) = crate::sprite_slice_editor::picker_entries(state, picker) { return entries; }
     if let Some(entries) = crate::sprite_atlas_ui::picker_entries(state, picker) { return entries; }
-    let values: &[&str] = match picker {
+    let values: &[&str] = if let Some(values) = crate::canvas_layout_actions::picker_entries(picker) { values } else { match picker {
         "SortingLayerPickBtn" => &SORTING_LAYERS,
         "CamProjPickBtn" => &["Perspective", "Orthographic"],
         "CamClearFlagsPickBtn" => &["Skybox", "Solid Color"],
@@ -64,7 +64,7 @@ pub(crate) fn picker_entries(state: &EditorState, app: &App) -> Vec<MenuEntry> {
             return entries;
         }
         _ => return Vec::new(),
-    };
+    }};
     values.iter().enumerate().map(|(i, name)| item(format!("CanvasPick_{picker}_{i}"), None, *name, "")).collect()
 }
 
@@ -92,12 +92,13 @@ pub(crate) fn handle_command(name: &str, state: &mut EditorState, app: &mut App)
         return true;
     }
     let Some(entity) = state.inspected_entity() else { return false };
-    if crate::canvas_binding_ui::handle_command(name, state, app, entity) { return true; }
+    if crate::canvas_layout_actions::handle_command(name, state, app, entity) || crate::canvas_binding_ui::handle_command(name, state, app, entity) { return true; }
     if let Some(kind) = name.strip_prefix("Add2D_") {
         add_component(state, app, entity, kind);
         return true;
     }
     if let Some(field) = name.strip_prefix("CanvasEdit_") {
+        if !crate::canvas_layout_actions::allows_rect_field(app, entity, field) { return true; }
         if state.focused_input == FocusedInput::InspectorCanvas && state.numeric_field.as_deref() == Some(field) { return true; }
         if let Some((value, _)) = field_edit(&app.world, entity, field, None) {
             state.focused_input = FocusedInput::InspectorCanvas;
@@ -224,6 +225,7 @@ fn apply_picker(state: &mut EditorState, app: &mut App, entity: Entity, picker: 
     let world = &app.world;
     let edit = match picker {
         "RectAnchorPresetBtn" => {
+            if crate::canvas_layout_actions::driven_parent(app, entity).is_some() { return; }
             let Some(mut rect) = world.get::<RectTransform>(entity).copied() else { return };
             let Some(&(_, min, max)) = index.and_then(|i| ANCHORS.get(i)) else { return };
             rect.anchor_min = min;
@@ -368,6 +370,7 @@ pub(crate) fn commit_field(state: &mut EditorState, app: &mut App) {
     state.canvas_replace_draft = false;
     if crate::timeline_2d_actions::commit_field(state, app, &field) || crate::sprite_importer::commit_field(state, &field) || crate::sprite_atlas_ui::commit_field(state, &field) { return; }
     let Some(entity) = state.inspected_entity() else { return };
+    if crate::canvas_layout_actions::commit_field(state, app, entity, &field) || !crate::canvas_layout_actions::allows_rect_field(app, entity, &field) { return; }
     if let Some((old, edit)) = field_edit(&app.world, entity, &field, Some(&state.numeric_draft)) {
         if matches!(field.as_str(), "RectPosX" | "RectPosY") && let Edit::Rect(Some(rect)) = &edit {
             use me_anim::anim2d::{TrackProperty2D, TrackValue2D};

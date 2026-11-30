@@ -1,6 +1,9 @@
 //! Shared Canvas and Sprite creation menus for the native editor.
 
 use crate::menu_engine::{MenuEntry, item, item_ex, submenu};
+use me_app::App;
+use me_ecs::Entity;
+use me_scene::{RectTransform, UiCanvas};
 use me_ui::icons::lucide as ic;
 
 pub(crate) fn sprite_menu(playing: bool) -> MenuEntry {
@@ -16,6 +19,10 @@ pub(crate) fn ui_menu() -> MenuEntry {
         item("CreateUiImageBtn", Some(ic::IMAGE), "Image", ""),
         item("CreateUiTextBtn", Some(ic::FILE_TEXT), "Text", ""),
         item("CreateUiButtonBtn", Some(ic::MOUSE_POINTER_2), "Button", ""),
+        MenuEntry::Separator,
+        item("CreateUiHBoxBtn", Some(ic::LAYOUT_GRID), "Horizontal Group", ""),
+        item("CreateUiVBoxBtn", Some(ic::LAYOUT_GRID), "Vertical Group", ""),
+        item("CreateUiGridBtn", Some(ic::LAYOUT_GRID), "Grid Group", ""),
     ])
 }
 
@@ -32,13 +39,22 @@ pub(crate) fn scene_create_entries(playing: bool) -> Vec<MenuEntry> {
     entries
 }
 
-pub(crate) fn component_entries(enabled: bool) -> [MenuEntry; 2] {
+pub(crate) fn component_entries(app: &App, entity: Option<Entity>, enabled: bool) -> [MenuEntry; 3] {
+    let has_rect = enabled && entity.is_some_and(|e| app.world.get::<RectTransform>(e).is_some());
+    let canvas_root = entity.is_some_and(|e| app.world.get::<UiCanvas>(e).is_some());
     let entry = |name: &str, id: &str, glyph| item_ex(id, Some(glyph), name, "", enabled, false);
     [
         submenu("comp-render-2d", Some(ic::IMAGE), "Rendering 2D", vec![entry("Sprite Renderer", "Add2D_Sprite", ic::IMAGE)]),
         submenu("comp-ui", Some(ic::LAYOUT_GRID), "UI", vec![
             entry("Canvas", "Add2D_Canvas", ic::LAYOUT_GRID), entry("Image", "Add2D_Image", ic::IMAGE),
             entry("Text", "Add2D_Text", ic::FILE_TEXT), entry("Button", "Add2D_Button", ic::MOUSE_POINTER_2),
+        ]),
+        submenu("comp-layout", Some(ic::LAYOUT_GRID), "Layout", vec![
+            item_ex("Add2D_LayoutHorizontal", Some(ic::LAYOUT_GRID), "Horizontal Layout Group", "", has_rect, false),
+            item_ex("Add2D_LayoutVertical", Some(ic::LAYOUT_GRID), "Vertical Layout Group", "", has_rect, false),
+            item_ex("Add2D_LayoutGrid", Some(ic::LAYOUT_GRID), "Grid Layout Group", "", has_rect, false),
+            item_ex("Add2D_LayoutElement", Some(ic::LAYOUT_GRID), "Layout Element",
+                if canvas_root { "Canvas root is not arranged by a parent group" } else { "" }, has_rect && !canvas_root, false),
         ]),
     ]
 }

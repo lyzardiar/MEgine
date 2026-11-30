@@ -237,7 +237,8 @@ pub fn handle_unity_command(
         "AssetPlaceSpriteBtn" => {
             if let Some(path) = state.selected_asset.clone() { state.place_sprite(app, &path, None, None); }
         }
-        "CreateSpriteBtn" | "CreateCamera2DBtn" | "CreateUiCanvasBtn" | "CreateUiPanelBtn" | "CreateUiImageBtn" | "CreateUiTextBtn" | "CreateUiButtonBtn" => {
+        "CreateSpriteBtn" | "CreateCamera2DBtn" | "CreateUiCanvasBtn" | "CreateUiPanelBtn" | "CreateUiImageBtn" | "CreateUiTextBtn" | "CreateUiButtonBtn"
+        | "CreateUiHBoxBtn" | "CreateUiVBoxBtn" | "CreateUiGridBtn" => {
             let kind = name.trim_start_matches("Create").trim_start_matches("Ui").trim_end_matches("Btn");
             let position = state.scene_ctx_point_2d.take();
             state.create_canvas_object(app, kind, None, position, None);
