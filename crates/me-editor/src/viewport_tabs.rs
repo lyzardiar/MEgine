@@ -4,6 +4,7 @@
 //! - `Game` View: independent `view_id: 2` (can run simultaneously side-by-side with `Scene`!),
 //!   Display 1, Aspect Ratio letterbox framing, Maximize on Play, Mute Audio, Stats HUD, Gizmos toggle.
 
+use crate::game_input::{GamePixelStatus, game_viewport_metrics, pixel_crop};
 use crate::kit;
 use crate::state::{EditorState, HandlePivot, HandleSpace, OpenMenu};
 use crate::theme_ext::pk;
@@ -108,10 +109,7 @@ pub fn build_game_pane(
         }
         None => (w, area_h),
     };
-    let display = [gw.round() as u32, gh.round() as u32];
-    let pixel = app.world.resource::<ExtractedScene>().pixel_perfect_layout(display, crate::game_input::game_viewport_metrics(&app.world).texture_limit);
-    let hidden = app.world.resource::<me_ui_bridge::CanvasRuntime>().frame().diagnostics().iter().filter(|d| d.canvas == d.entity).count();
-    let bar = build_game_toolbar(tree, state, &pixel, w, hidden);
+    let bar = kit::fixed(tree, "GameToolbarHost", w, GAME_BAR_H);
     tree.add_child(wrap, bar);
     let l = kit::hline(tree, "GameBar::line");
     tree.add_child(wrap, l);
@@ -134,9 +132,6 @@ pub fn build_game_pane(
             corner_radius: 0.0, border_width: 1.5, border_color: pk::PINK, ..Default::default()
         });
         tree.add_child(vp, border);
-    }
-    if state.game_show_stats {
-        build_game_stats_overlay(tree, stage, app, state, w, display, pixel);
     }
     tree.add_child(wrap, stage);
     wrap
@@ -192,15 +187,32 @@ fn build_vp_breadcrumb(tree: &mut UiTree, state: &EditorState) -> UiNodeId {
     crumb
 }
 
-fn build_game_toolbar(tree: &mut UiTree, state: &EditorState, pixel: &Result<Option<me_render::PixelPerfectLayout>, &'static str>, width: f32, hidden: usize) -> UiNodeId {
-    let compact = width < 520.0;
-    let narrow = width < 360.0;
-    let bar = kit::row(tree, "GameToolbar", GAME_BAR_H, if narrow { 4.0 } else { 6.0 }, [8.0, 8.0]);
+pub(crate) fn finalize_game_status(tree: &mut UiTree, app: &me_app::App, state: &EditorState, size: [u32; 2], pixel: GamePixelStatus) -> bool {
+    let node = |name| tree.iter().find(|(_, node)| node.name == name).map(|(id, node)| (id, node.computed_rect));
+    let Some((host, bounds)) = node("GameToolbarHost") else { return false };
+    let stage = state.game_show_stats.then(|| node("GameViewportStage")).flatten();
+    let hidden = app.world.resource::<me_ui_bridge::CanvasRuntime>().frame().diagnostics().iter().filter(|d| d.canvas == d.entity).count();
+    let dpi = game_viewport_metrics(&app.world).dpi_scale;
+    let bar = build_game_toolbar(tree, state, pixel, bounds.width, bounds.width / dpi, hidden);
+    tree.add_child(host, bar);
+    if let Some((stage, rect)) = stage { build_game_stats_overlay(tree, stage, app, state, [rect.width, rect.height], size, pixel); }
+    true
+}
+
+fn build_game_toolbar(tree: &mut UiTree, state: &EditorState, pixel: GamePixelStatus, width: f32, logical_width: f32, hidden: usize) -> UiNodeId {
+    let compact = logical_width < 520.0;
+    let narrow = logical_width < 360.0;
+    let icon_only = logical_width < 270.0 && !matches!(pixel, GamePixelStatus::Disabled);
+    let tight = width < 215.0 && icon_only;
+    let button_side = if tight { 18.0 } else { 22.0 };
+    let bar = kit::row(tree, "GameToolbar", GAME_BAR_H, if tight { 3.0 } else if narrow { 4.0 } else { 6.0 }, [if tight { 4.0 } else { 8.0 }; 2]);
     if !compact {
         let disp = kit::text(tree, "GameDisplayLbl", "Display 1", 11.5, pk::MUTED, FontKind::Sans, None);
         tree.add_child(bar, disp);
     }
-    let aspect = kit::text_btn(
+    let aspect = if tight {
+        kit::icon_btn(tree, state, "GameAspectBtn", ic::SCALING, button_side, 11.0, state.open_menu == OpenMenu::GameAspect, pk::HI)
+    } else { kit::text_btn(
         tree,
         state,
         "GameAspectBtn",
@@ -211,19 +223,35 @@ fn build_game_toolbar(tree: &mut UiTree, state: &EditorState, pixel: &Result<Opt
         true,
         state.open_menu == OpenMenu::GameAspect,
         pk::HI,
-    );
+    ) };
     tree.add_child(bar, aspect);
     if hidden > 0 {
         let caption = if width < 380.0 { format!("⚠ {hidden}") } else { format!("⚠ {hidden} Canvas Hidden") };
-        let badge = kit::text_btn(tree, state, "GameCanvasDiagBtn", None, &caption, false, 22.0, true, false, pk::WARN);
+        let badge = if icon_only { kit::icon_btn(tree, state, "GameCanvasDiagBtn", ic::TRIANGLE_ALERT, button_side, 11.0, false, pk::WARN) }
+            else { kit::text_btn(tree, state, "GameCanvasDiagBtn", None, &caption, false, 22.0, true, false, pk::WARN) };
         tree.add_child(bar, badge);
     }
     let badge = match pixel {
-        Ok(Some(layout)) => Some((if width < 480.0 { format!("{}×", layout.scale) } else { format!("Pixel Perfect {}×", layout.scale) }, pk::IC_CANVAS)),
-        Err(_) => Some((if width < 480.0 { "PP unavailable".into() } else { "Pixel Perfect unavailable".into() }, pk::WARN)),
-        Ok(None) => None,
+        GamePixelStatus::Active(layout) => {
+            let crop = pixel_crop(layout).iter().any(|&n| n > 0);
+            let caption = if width < 215.0 {
+                format!("{}× {}", layout.scale, if crop { "Cropped" } else { "Active" })
+            } else if logical_width < 480.0 {
+                format!("{} · {}×", if crop { "Cropped" } else { "Active" }, layout.scale)
+            } else {
+                format!("Pixel Perfect {}×{}", layout.scale, if crop { " · Cropped" } else { "" })
+            };
+            Some((caption, pk::IC_CANVAS))
+        }
+        GamePixelStatus::Unavailable(_) => Some((if logical_width < 480.0 { "Unavailable" } else { "Pixel Perfect unavailable" }.into(), pk::WARN)),
+        GamePixelStatus::Paused => Some((if logical_width < 480.0 { "Paused" } else { "Pixel Perfect paused" }.into(), pk::MUTED)),
+        GamePixelStatus::NoCamera | GamePixelStatus::Disabled => None,
     };
-    if let Some((caption, color)) = badge.filter(|_| hidden == 0 || width >= 300.0) {
+    if let Some((caption, color)) = badge {
+        if matches!(pixel, GamePixelStatus::Unavailable(_)) {
+            let icon = kit::icon(tree, "GamePixelPerfectStatus::warning", ic::TRIANGLE_ALERT, 12.0, pk::WARN);
+            tree.add_child(bar, icon);
+        }
         let label = kit::text(tree, "GamePixelPerfectStatus", &caption, 11.0, color, FontKind::SansSemibold, None);
         tree.add_child(bar, label);
     }
@@ -232,12 +260,12 @@ fn build_game_toolbar(tree: &mut UiTree, state: &EditorState, pixel: &Result<Opt
     for (id, label, icon, active) in [
         ("GameMaxOnPlayBtn", if compact { "Max" } else { "Maximize On Play" }, narrow.then_some(ic::MAXIMIZE_2), state.game_maximize_on_play),
         ("GameMuteBtn", "Mute Audio", compact.then_some(ic::BELL), state.game_mute_audio),
-        ("GameStatsBtn", "Stats", (width < 220.0).then_some(ic::ACTIVITY), state.game_show_stats),
-        ("GameGizmosBtn", "Gizmos", (width < 220.0).then_some(ic::EYE), state.game_show_gizmos),
+        ("GameStatsBtn", "Stats", (logical_width < 220.0 || icon_only).then_some(ic::ACTIVITY), state.game_show_stats),
+        ("GameGizmosBtn", "Gizmos", (logical_width < 220.0 || icon_only).then_some(ic::EYE), state.game_show_gizmos),
     ] {
         if narrow && id == "GameMuteBtn" { continue; }
         let color = if active { pk::PINK } else { pk::TEXT };
-        let b = if let Some(icon) = icon { kit::icon_btn(tree, state, id, icon, 22.0, 13.0, active, color) }
+        let b = if let Some(icon) = icon { kit::icon_btn(tree, state, id, icon, button_side, if tight { 11.0 } else { 13.0 }, active, color) }
             else { kit::text_btn(tree, state, id, None, label, false, 22.0, true, active, color) };
         tree.add_child(bar, b);
     }
@@ -247,22 +275,22 @@ fn build_game_toolbar(tree: &mut UiTree, state: &EditorState, pixel: &Result<Opt
 fn build_game_stats_overlay(
     tree: &mut UiTree,
     stage: UiNodeId,
-    app: &mut me_app::App,
+    app: &me_app::App,
     state: &EditorState,
-    stage_w: f32,
+    [stage_w, stage_h]: [f32; 2],
     [gw, gh]: [u32; 2],
-    pixel: Result<Option<me_render::PixelPerfectLayout>, &'static str>,
+    pixel: GamePixelStatus,
 ) {
-    let box_w = (stage_w - 16.0).clamp(80.0, 224.0);
+    let box_w = (stage_w - 16.0).clamp(64.0, 224.0);
+    let compact = stage_h < 280.0 && !matches!(pixel, GamePixelStatus::Disabled);
     let panel = tree.spawn(
         "GameStatsOverlay",
         WidgetKind::Panel,
         UiStyle {
             direction: FlexDir::Column,
             width: Some(box_w),
-            height: Some(if matches!(pixel, Ok(None)) { 176.0 } else { 222.0 }),
-            gap: 4.0,
-            pad: Some([10.0, 8.0, 10.0, 8.0]),
+            gap: if compact { 2.0 } else { 4.0 },
+            pad: Some([10.0, if compact { 4.0 } else { 8.0 }, 10.0, if compact { 4.0 } else { 8.0 }]),
             corner_radius: 6.0,
             border_width: 1.0,
             shadow_blur: 10.0,
@@ -296,18 +324,6 @@ fn build_game_stats_overlay(
         if is_2d { ("2D Sprites", counts(stats.map(|s| s.world), "quads")) } else { ("Point Lights", lights.to_string()) },
         if is_2d { ("UI Overlay", counts(stats.map(|s| s.overlay), "prim")) } else { ("Audio", if state.game_mute_audio { "Muted".into() } else { "Active".into() }) },
     ];
-    match pixel {
-        Ok(Some(layout)) => {
-            let [rx, ry] = layout.reference_resolution;
-            let [x, y] = layout.offset;
-            let [w, h] = layout.world_size;
-            let crop = if x < 0 || y < 0 { " · Cropped" } else { "" };
-            rows.push(("Reference", format!("{rx}×{ry} · {}×{crop}", layout.scale)));
-            rows.push(("World Rect", format!("{x},{y} · {w}×{h}")));
-        }
-        Err(reason) => { rows.push(("Pixel Perfect", "Unavailable".into())); rows.push(("Reason", reason.into())); }
-        Ok(None) => {}
-    }
     if is_2d {
         let count = |mode| frame.roots.iter().filter(|root| root.mode == mode).count();
         let hidden = frame.diagnostics().iter().filter(|d| d.canvas == d.entity).count();
@@ -317,13 +333,51 @@ fn build_game_stats_overlay(
             rows.push(("Last hit", hit.into()));
         }
     }
-    for (i, (k, v)) in rows.iter().enumerate() {
+    for (i, (k, v)) in rows.iter().enumerate().filter(|(i, _)| !compact || *i == 1) {
         let r = kit::row(tree, format!("GameStats::r{i}"), 18.0, 6.0, [0.0, 0.0]);
         let kl = kit::text(tree, format!("GameStats::k{i}"), k, 11.0, pk::MUTED, FontKind::Sans, Some(if is_2d { 62.0 } else { 78.0 }));
         let vl = kit::text_grow(tree, format!("GameStats::v{i}"), v, 11.0, pk::HI, FontKind::Mono);
         tree.add_child(r, kl);
         tree.add_child(r, vl);
         tree.add_child(panel, r);
+    }
+    let details = match pixel {
+        GamePixelStatus::Active(layout) => {
+            let [rx, ry] = layout.reference_resolution;
+            let [x, y] = layout.offset;
+            let [w, h] = layout.world_size;
+            let [left, top, right, bottom] = pixel_crop(layout);
+            let status = if [left, top, right, bottom] == [0; 4] { "Active" } else { "Active · Cropped" };
+            let dpi = game_viewport_metrics(&app.world).dpi_scale;
+            vec![
+                ("Status", format!("{status} · {}× · DPI {dpi}×", layout.scale)),
+                ("Reference", format!("Reference RT {rx}×{ry} px")),
+                ("Rect", format!("World Rect ({x}, {y}, {w}, {h})")),
+                ("Crop", format!("Crop L/T/R/B {left}/{top}/{right}/{bottom} px")),
+            ]
+        }
+        GamePixelStatus::Unavailable(reason) => vec![("Reason", reason.into())],
+        GamePixelStatus::Paused => vec![("Status", "Paused · Game slot has no area".into())],
+        GamePixelStatus::NoCamera => vec![("Status", "No active camera".into())],
+        GamePixelStatus::Disabled => Vec::new(),
+    };
+    if !details.is_empty() {
+        let line = kit::hline(tree, "GamePixelStats::line");
+        tree.add_child(panel, line);
+        for (name, text) in details {
+            if name == "Reason" {
+                let detail = kit::wrapped_text(tree, "GamePixelStats::Reason", &text, box_w - 42.0, pk::WARN);
+                let height = tree.get(detail).unwrap().style.height.unwrap_or(22.0).max(22.0);
+                let row = kit::row(tree, "GamePixelStats::warning", height, 4.0, [0.0; 2]);
+                let icon = kit::icon(tree, "GamePixelStats::warning_icon", ic::TRIANGLE_ALERT, 12.0, pk::WARN);
+                tree.add_child(row, icon);
+                tree.add_child(row, detail);
+                tree.add_child(panel, row);
+            } else {
+                let detail = kit::wrapped_text(tree, format!("GamePixelStats::{name}"), &text, box_w - 20.0, pk::HI);
+                tree.add_child(panel, detail);
+            }
+        }
     }
     tree.add_child(stage, panel);
 }

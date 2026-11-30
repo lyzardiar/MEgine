@@ -12,7 +12,7 @@ pub enum SpriteDrawMode {
     Tiled,
 }
 
-const MAX_QUADS: usize = 4096;
+pub const MAX_SPRITE_QUADS: usize = 4096;
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct SpriteQuadRegion {
@@ -31,28 +31,35 @@ pub struct SpriteGeometry {
     pub tile_limit: bool,
 }
 
+#[derive(Clone, Copy, Debug, Default)]
+pub struct SpriteGeometryDiagnostics {
+    pub zero_border: bool,
+    pub tile_limit: bool,
+}
+
+struct RegionPlan {
+    horizontal: Axis,
+    vertical: Axis,
+    source_size: [f64; 2],
+    invalid_border: bool,
+    diagnostics: SpriteGeometryDiagnostics,
+}
+
 impl SpriteGeometry {
+    /// Inspect the draw decision without expanding its quads.
+    pub fn diagnostics(mode: SpriteDrawMode, target: [f32; 2], source: [u32; 2], border: [f32; 4], units: [f32; 2]) -> SpriteGeometryDiagnostics {
+        RegionPlan::new(mode, target, source, border, units).map_or_else(SpriteGeometryDiagnostics::default, |plan| plan.diagnostics)
+    }
+
     /// `target_units_per_pixel` converts each source pixel into target units.
     /// The input is the complete sprite, before target clipping and pixel snapping.
     pub fn build(mode: SpriteDrawMode, target: [f32; 2], source: [u32; 2], border: [f32; 4], target_units_per_pixel: [f32; 2], flip: [bool; 2]) -> Self {
-        if source.contains(&0) || target.into_iter().chain(target_units_per_pixel).any(|v| !v.is_finite() || v <= 0.0) {
-            return Self::default();
-        }
-        let [width, height] = source.map(f64::from);
-        let [left, bottom, right, top] = if mode == SpriteDrawMode::Simple { [0.0; 4] } else { border.map(f64::from) };
-        let invalid_border = [left, bottom, right, top].iter().any(|v| !v.is_finite() || *v < 0.0)
-            || left + right > width || top + bottom > height;
-        let [left, bottom, right, top] = if invalid_border { [0.0; 4] } else { [left, bottom, right, top] };
-        let [w, h] = target.map(f64::from);
-        let [sx, sy] = target_units_per_pixel.map(f64::from);
-        let horizontal = Axis::new(width, w, [left, right], sx);
-        let vertical = Axis::new(height, h, [top, bottom], sy);
-        let tiled = mode == SpriteDrawMode::Tiled;
-        let tile_limit = tiled && horizontal.segment_count().zip(vertical.segment_count())
-            .and_then(|(cols, rows)| cols.checked_mul(rows)).is_none_or(|count| count > MAX_QUADS);
-        let tiled = tiled && !tile_limit;
-        let cols = horizontal.segments(tiled, flip[0]);
-        let rows = vertical.segments(tiled, flip[1]);
+        let Some(plan) = RegionPlan::new(mode, target, source, border, target_units_per_pixel) else { return Self::default() };
+        let tile_limit = plan.diagnostics.tile_limit;
+        let tiled = mode == SpriteDrawMode::Tiled && !tile_limit;
+        let cols = plan.horizontal.segments(tiled, flip[0]);
+        let rows = plan.vertical.segments(tiled, flip[1]);
+        let [width, height] = plan.source_size;
         let whole = [0.0, 0.0, width as f32, height as f32];
         let mut quads = Vec::with_capacity(cols.len() * rows.len());
         for row in rows {
@@ -66,7 +73,29 @@ impl SpriteGeometry {
                 });
             }
         }
-        Self { quads, invalid_border, tile_limit }
+        Self { quads, invalid_border: plan.invalid_border, tile_limit }
+    }
+}
+
+impl RegionPlan {
+    fn new(mode: SpriteDrawMode, target: [f32; 2], source: [u32; 2], border: [f32; 4], units: [f32; 2]) -> Option<Self> {
+        if source.contains(&0) || target.into_iter().chain(units).any(|v| !v.is_finite() || v <= 0.0) {
+            return None;
+        }
+        let [width, height] = source.map(f64::from);
+        let [left, bottom, right, top] = if mode == SpriteDrawMode::Simple { [0.0; 4] } else { border.map(f64::from) };
+        let invalid_border = [left, bottom, right, top].iter().any(|v| !v.is_finite() || *v < 0.0)
+            || left + right > width || top + bottom > height;
+        let [left, bottom, right, top] = if invalid_border { [0.0; 4] } else { [left, bottom, right, top] };
+        let [w, h] = target.map(f64::from);
+        let [sx, sy] = units.map(f64::from);
+        let horizontal = Axis::new(width, w, [left, right], sx);
+        let vertical = Axis::new(height, h, [top, bottom], sy);
+        let tiled = mode == SpriteDrawMode::Tiled;
+        let tile_limit = tiled && horizontal.segment_count().zip(vertical.segment_count())
+            .and_then(|(cols, rows)| cols.checked_mul(rows)).is_none_or(|count| count > MAX_SPRITE_QUADS);
+        let diagnostics = SpriteGeometryDiagnostics { zero_border: [left, bottom, right, top] == [0.0; 4], tile_limit };
+        Some(Self { horizontal, vertical, source_size: [width, height], invalid_border, diagnostics })
     }
 }
 
@@ -105,7 +134,7 @@ impl Axis {
         // The authored target and pixel scale arrive as f32. Preserve whole periods
         // that differ from an integer only by the input's representable precision.
         let count = if whole >= 1.0 && (span - whole).abs() <= span * f64::from(f32::EPSILON) { whole } else { span.ceil() };
-        (count <= MAX_QUADS as f64).then_some(count as usize)
+        (count <= MAX_SPRITE_QUADS as f64).then_some(count as usize)
     }
 
     fn segment_count(&self) -> Option<usize> {

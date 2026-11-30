@@ -6,6 +6,7 @@ use me_app::App;
 use me_base::Vec2;
 use me_ecs::bevy_ecs;
 use me_platform::{InputState, KeyCode, MouseButton};
+use me_render::{ExtractedScene, PixelPerfectLayout};
 use me_ui::pointer::PointerAction;
 use me_ui::{UiRect, UiTree};
 use me_ui_bridge::{CanvasPointerEvent, CanvasPointerSample, CanvasRuntime, CanvasView, CanvasViewport};
@@ -22,6 +23,36 @@ pub(crate) struct GameViewportMetrics {
 
 pub(crate) fn game_viewport_metrics(world: &me_ecs::World) -> GameViewportMetrics {
     world.get_resource::<GameViewportMetrics>().copied().unwrap_or(GameViewportMetrics { texture_limit: 4096, dpi_scale: 1.0 })
+}
+
+#[derive(Clone, Copy)]
+pub(crate) enum GamePixelStatus {
+    NoCamera,
+    Disabled,
+    Paused,
+    Active(PixelPerfectLayout),
+    Unavailable(&'static str),
+}
+
+impl GamePixelStatus {
+    pub(crate) fn for_slot(world: &me_ecs::World, size: [u32; 2]) -> Self {
+        let scene = world.resource::<ExtractedScene>();
+        if scene.active_camera.is_none() { return Self::NoCamera; }
+        if scene.camera.pixel_perfect_2d.is_none() { return Self::Disabled; }
+        if size.contains(&0) { return Self::Paused; }
+        match game_pixel_layout(scene, size, game_viewport_metrics(world).texture_limit) {
+            Ok(Some(layout)) => Self::Active(layout),
+            Ok(None) => Self::Paused,
+            Err(reason) => Self::Unavailable(reason),
+        }
+    }
+}
+
+pub(crate) fn pixel_crop(layout: PixelPerfectLayout) -> [i64; 4] {
+    let [x, y] = layout.offset;
+    let [w, h] = layout.world_size.map(i64::from);
+    let [sw, sh] = layout.output_size().map(i64::from);
+    [(-x).max(0), (-y).max(0), (x + w - sw).max(0), (y + h - sh).max(0)]
 }
 
 #[derive(Default)]
@@ -152,22 +183,28 @@ pub(crate) fn viewport_dimensions(world: &me_ecs::World, size: [f32; 2]) -> [u32
 }
 
 pub(crate) fn game_viewport_dimensions(world: &me_ecs::World, size: [f32; 2]) -> [u32; 2] {
-    if size.into_iter().any(|axis| !axis.is_finite() || axis <= 0.0) { return [0; 2]; }
     let physical = physical_size(size);
-    if game_has_pixel_viewport(world, physical) { physical } else { viewport_dimensions(world, size) }
+    if physical.contains(&0) { return physical; }
+    let max_side = game_viewport_metrics(world).texture_limit;
+    let pixel = world.get_resource::<ExtractedScene>()
+        .is_some_and(|scene| matches!(game_pixel_layout(scene, physical, max_side), Ok(Some(_))));
+    if pixel { physical } else { viewport_dimensions(world, size) }
 }
 
 pub(crate) fn game_canvas_viewport(world: &me_ecs::World, size: [f32; 2], target: [u32; 2]) -> CanvasViewport {
     CanvasViewport { dpi_scale: game_viewport_metrics(world).dpi_scale, ..canvas_viewport(size, target) }
 }
 
-fn game_has_pixel_viewport(world: &me_ecs::World, physical: [u32; 2]) -> bool {
-    let max_side = game_viewport_metrics(world).texture_limit;
-    physical.into_iter().all(|side| side <= max_side) && world.get_resource::<me_render::ExtractedScene>()
-        .is_some_and(|scene| matches!(scene.pixel_perfect_layout(physical, max_side), Ok(Some(_))))
+fn game_pixel_layout(scene: &ExtractedScene, size: [u32; 2], limit: u32) -> Result<Option<PixelPerfectLayout>, &'static str> {
+    if scene.camera.pixel_perfect_2d.is_some() && size.into_iter().any(|side| side > limit) {
+        return Err("Game slot exceeds the GPU texture limit");
+    }
+    scene.pixel_perfect_layout(size, limit)
 }
 
+// Dock slot bounds are already measured in window physical pixels.
 pub(crate) fn physical_size(size: [f32; 2]) -> [u32; 2] {
+    if size.into_iter().any(|axis| !axis.is_finite() || axis <= 0.0) { return [0; 2]; }
     size.map(|value| value.round().max(1.0) as u32)
 }
 

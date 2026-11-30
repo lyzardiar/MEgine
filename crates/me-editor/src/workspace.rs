@@ -86,7 +86,13 @@ pub fn build_editor_ui_tree(
 
     tree.set_root(root);
     tree.compute_layout(width, height);
-    if crate::inspector_2d::finalize_rect_clamp(&mut tree, app, state) { tree.compute_layout(width, height); }
+    let slot = find_rect(&tree, "game_view").filter(|_| width > 0.0 && height > 0.0);
+    let size = slot.map_or([0; 2], |slot| crate::game_input::physical_size([slot.width, slot.height]));
+    let pixel = crate::game_input::GamePixelStatus::for_slot(&app.world, size);
+    let rect = crate::inspector_2d::finalize_rect_clamp(&mut tree, app, state);
+    let inspector = crate::inspector_2d::finalize_draw_status(&mut tree, app, state, slot, pixel);
+    let game = crate::viewport_tabs::finalize_game_status(&mut tree, app, state, size, pixel);
+    if rect || inspector || game { tree.compute_layout(width, height); }
 
     crate::insp_widgets::finalize_sliders(&mut tree);
     let mut tab_order = state.canvas_tab_order.borrow_mut();

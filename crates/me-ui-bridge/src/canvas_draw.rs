@@ -1,10 +1,10 @@
 //! Translate Canvas nodes to one back-to-front stream consumed by the GPU quad batch.
 
-use crate::CanvasRuntime;
+use crate::{CanvasFrame, CanvasNode, CanvasRuntime};
 use crate::canvas_projection::mat4_from_2d;
 use bevy_ecs::prelude::*;
 use me_base::{AssetGuid, Mat4, SpriteDrawMode, Vec3};
-use me_base::sprite_geometry::{SpriteGeometry, SpriteGeometryIssue, warn_sprite_geometry};
+use me_base::sprite_geometry::{SpriteGeometry, SpriteGeometryDiagnostics, SpriteGeometryIssue, warn_sprite_geometry};
 use me_gpu::{GlyphAtlas, GpuDevice, OrderedPrimitive, OrderedQuad, OrientedClip, ProjectedQuad};
 pub use me_render::SpriteTexture as CanvasSprite;
 use me_scene::{UiButton, UiImage, UiText, UiTextAlignH, UiTextAlignV};
@@ -32,6 +32,31 @@ pub struct CanvasDrawCommand<'a> {
     pub projected: bool,
 }
 
+impl CanvasFrame {
+    /// The same pre-clip outer geometry and source scale used by UiImage drawing.
+    pub fn image_geometry_diagnostics(&self, entity: Entity, mode: SpriteDrawMode, sprite: CanvasSprite) -> Option<SpriteGeometryDiagnostics> {
+        let node = self.node(entity)?;
+        node.local_from_plane?;
+        let (rect, clip) = image_draw_rect(node);
+        intersect_rect(rect, clip?)?;
+        let (outer, units) = self.image_geometry(node, rect, sprite);
+        Some(SpriteGeometry::diagnostics(mode, [outer.width, outer.height], sprite.size(), sprite.border, units))
+    }
+
+    fn image_geometry(&self, node: &CanvasNode, rect: UiRect, sprite: CanvasSprite) -> (UiRect, [f32; 2]) {
+        let layout = self.roots[node.root_index].layout;
+        let (outer, units) = if node.legacy { (layout.to_target(node.logical_rect, false), layout.target_scale()) } else { (rect, [1.0; 2]) };
+        (outer, units.map(|scale| scale * (100.0 / sprite.pixels_per_unit.max(1.0))))
+    }
+}
+
+fn image_draw_rect(node: &CanvasNode) -> (UiRect, Option<UiRect>) {
+    if node.legacy { (node.target_rect, node.clip) } else {
+        let rect = node.local_rect.top_down();
+        (rect, Some(rect))
+    }
+}
+
 impl CanvasRuntime {
     /// Read current visual components so click-driven text/color changes appear in the same frame.
     /// The host resolves asset GUID/path and slice ID against its shared Sprite texture cache.
@@ -40,8 +65,8 @@ impl CanvasRuntime {
         for node in &self.frame().nodes {
             if node.local_from_plane.is_none() { continue; }
             let projected = !node.legacy;
-            let rect = if projected { node.local_rect.top_down() } else { node.target_rect };
-            let Some(clip) = (if projected { Some(rect) } else { node.clip }) else { continue; };
+            let (rect, clip) = image_draw_rect(node);
+            let Some(clip) = clip else { continue; };
             let Some(visible_rect) = intersect_rect(rect, clip) else { continue; };
             if let Some(image) = world.get::<UiImage>(node.entity) {
                 let has_reference = image.sprite_guid.is_some() || !image.sprite_path.is_empty() || image.sprite_slice_id != 0;
@@ -54,9 +79,7 @@ impl CanvasRuntime {
                 });
                 let color = std::array::from_fn(|i| image.color[i] * tint[i]);
                 if let Some(sprite) = sprite && image.draw_mode != SpriteDrawMode::Simple {
-                    let layout = self.frame().roots[node.root_index].layout;
-                    let (outer, units) = if projected { (rect, [1.0; 2]) } else { (layout.to_target(node.logical_rect, false), layout.target_scale()) };
-                    let units_per_pixel = units.map(|scale| scale * (100.0 / sprite.pixels_per_unit.max(1.0)));
+                    let (outer, units_per_pixel) = self.frame().image_geometry(node, rect, sprite);
                     let geometry = SpriteGeometry::build(image.draw_mode, [outer.width, outer.height], sprite.size(), sprite.border, units_per_pixel, [false; 2]);
                     let warn = |issue| warn_sprite_geometry(image.sprite_guid, &image.sprite_path, image.sprite_slice_id, issue);
                     if geometry.invalid_border { warn(SpriteGeometryIssue::InvalidBorder); }

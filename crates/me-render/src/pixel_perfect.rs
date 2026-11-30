@@ -31,6 +31,8 @@ pub struct PixelPerfectLayout {
 }
 
 impl PixelPerfectLayout {
+    pub fn output_size(self) -> [u32; 2] { self.output_size }
+
     /// Map the snapped world into the display rectangle for editor guides, clipped to visible pixels.
     pub fn editor_overlay(self, camera: &ExtractedCamera) -> (Mat4, [u32; 4]) {
         let (rect, visible) = self.rectangles();

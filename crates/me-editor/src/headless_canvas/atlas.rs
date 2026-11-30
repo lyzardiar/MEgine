@@ -13,6 +13,8 @@ use std::path::Path;
 use winit::event::{ElementState, MouseButton};
 
 pub(super) mod project_slices;
+#[cfg(test)]
+mod camera_diagnostics;
 
 const PACK: &str = "assets/sprite-atlas-pixel-perfect";
 const ATLAS: &str = "assets/sprite-atlas-pixel-perfect/Fixture.spriteatlas.ron";

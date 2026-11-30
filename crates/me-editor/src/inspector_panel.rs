@@ -210,17 +210,17 @@ pub fn build_inspector(tree: &mut UiTree, app: &App, state: &EditorState, w: f32
         component_header(tree, state, content, "Fold_Camera", Some((ic::VIDEO, pk::IC_CAMERA)), "Camera", open, Some(("CompMenu_Camera", ic::MORE_VERTICAL)));
         if open {
             let sec = section_body(tree, "InspCamBody");
+            tree.add_child(content, sec);
             checkbox_row(tree, sec, "CamActiveToggle", "Main Active", cam.active);
             let r = prop_row(tree, sec, "CamClearRow", "Background");
             let sw = color_swatch_btn(tree, state, "OpenColor_Camera", cam.clear_color);
             tree.add_child(r, sw);
-            crate::inspector_2d::camera_fields(tree, app, state, sec, cam, e);
+            crate::inspector_2d::camera_fields(tree, state, sec, cam, w / crate::game_input::game_viewport_metrics(&app.world).dpi_scale);
             if cam.projection == me_render::CameraProjection::Perspective {
                 slider_row(tree, sec, "Slider_CamFov", "Field of View", cam.fov_y_degrees, 20.0, 120.0);
             }
             slider_row(tree, sec, "Slider_CamNear", "Near Clip", cam.near, 0.02, 5.0);
             slider_row(tree, sec, "Slider_CamFar", "Far Clip", cam.far, 20.0, 2000.0);
-            tree.add_child(content, sec);
         }
     }
 

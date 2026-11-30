@@ -2,7 +2,7 @@
 
 use me_asset::SpriteFilterMode;
 use me_base::{AssetGuid, Mat4, SpriteDrawMode, Vec3};
-use me_base::sprite_geometry::{SpriteGeometry, SpriteGeometryIssue, warn_sprite_geometry};
+use me_base::sprite_geometry::{SpriteGeometry, SpriteGeometryDiagnostics, SpriteGeometryIssue, warn_sprite_geometry};
 use me_ecs::{Component, Entity, HierarchyOrder, LocalTransform, Query, SceneHierarchy, WorldTransform};
 use me_gpu::{OrderedQuad, QuadFilter};
 use std::collections::{HashMap, HashSet};
@@ -107,7 +107,36 @@ impl Default for SpriteTexture {
     }
 }
 
+#[derive(Clone, Copy, Debug)]
+pub struct SpritePixelAlignment {
+    pub ppu_matches: bool,
+    pub nearest: bool,
+    pub world_axes_aligned: bool,
+}
+
+impl SpritePixelAlignment {
+    pub fn can_snap(self) -> bool { self.ppu_matches && self.nearest && self.world_axes_aligned }
+}
+
 impl SpriteTexture {
+    pub fn pixel_alignment(self, model: Mat4, assets_ppu: u32) -> SpritePixelAlignment {
+        self.pixel_alignment_for_axes(model.transform_vector3(Vec3::X), model.transform_vector3(Vec3::NEG_Y), assets_ppu)
+    }
+
+    fn pixel_alignment_for_axes(self, x_axis: Vec3, down_axis: Vec3, assets_ppu: u32) -> SpritePixelAlignment {
+        SpritePixelAlignment {
+            ppu_matches: self.pixels_per_unit == assets_ppu as f32,
+            nearest: self.filter == QuadFilter::Nearest,
+            world_axes_aligned: x_axis.distance(Vec3::X) <= 1e-5 && down_axis.distance(Vec3::NEG_Y) <= 1e-5,
+        }
+    }
+
+    pub fn world_geometry_diagnostics(self, mode: SpriteDrawMode, size: Option<[f32; 2]>) -> SpriteGeometryDiagnostics {
+        let natural = self.size().map(|px| px as f32 / self.pixels_per_unit.max(1.0));
+        let (target, _) = sprite_size(mode, size, natural);
+        SpriteGeometry::diagnostics(mode, target, self.size(), self.border, [1.0 / self.pixels_per_unit.max(1.0); 2])
+    }
+
     pub fn size(self) -> [u32; 2] {
         [self.rect_px[2], self.rect_px[3]]
     }
@@ -175,27 +204,28 @@ pub(crate) fn build_sprite_quads(sprites: &[ExtractedSprite], textures: &HashMap
     }
 }
 
+fn sprite_size(mode: SpriteDrawMode, size: Option<[f32; 2]>, natural: [f32; 2]) -> ([f32; 2], bool) {
+    match size {
+        Some(size) if mode != SpriteDrawMode::Simple => {
+            if size.into_iter().all(|v| v.is_finite() && v >= 0.0) { (size, false) } else { (natural, true) }
+        }
+        _ => (natural, false),
+    }
+}
+
 fn append_sprite_quads(sprite: &ExtractedSprite, texture: Option<SpriteTexture>, quads: &mut Vec<OrderedQuad>, pixel_grid: Option<PixelGrid2D>) {
     let warn = |issue| warn_sprite_geometry(sprite.sprite_guid, &sprite.sprite_path, sprite.sprite_slice_id, issue);
     let natural = texture.map_or([1.0; 2], |tex| tex.size().map(|px| px as f32 / tex.pixels_per_unit.max(1.0)));
     let mode = sprite.draw_mode;
-    let [w, h] = match sprite.size {
-        Some(size) if mode != SpriteDrawMode::Simple => {
-            if size.into_iter().all(|v| v.is_finite() && v >= 0.0) { size } else {
-                warn(SpriteGeometryIssue::InvalidSize);
-                natural
-            }
-        }
-        _ => natural,
-    };
+    let ([w, h], invalid_size) = sprite_size(mode, sprite.size, natural);
+    if invalid_size { warn(SpriteGeometryIssue::InvalidSize); }
     if w == 0.0 || h == 0.0 { return; }
     let [px, py] = texture.map_or([0.5; 2], |tex| tex.pivot.map(|p| p.clamp(0.0, 1.0)));
     let mut origin = sprite.model.transform_point3(Vec3::new(-px * w, (1.0 - py) * h, 0.0));
     let x_axis = sprite.model.transform_vector3(Vec3::X);
     let down_axis = sprite.model.transform_vector3(Vec3::NEG_Y);
     if let (Some(grid), Some(tex)) = (pixel_grid, texture)
-        && tex.pixels_per_unit == grid.ppu as f32 && tex.filter == QuadFilter::Nearest
-        && x_axis.distance(Vec3::X) <= 1e-5 && down_axis.distance(Vec3::NEG_Y) <= 1e-5
+        && tex.pixel_alignment_for_axes(x_axis, down_axis, grid.ppu).can_snap()
     {
         let ppu = f64::from(grid.ppu);
         let x = f64::from(origin.x) * ppu - grid.left;

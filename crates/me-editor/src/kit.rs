@@ -132,6 +132,18 @@ pub fn text(tree: &mut UiTree, name: impl Into<String>, s: &str, size: f32, colo
     )
 }
 
+/// Multi-line readout sized to the same shaping width used for painting.
+pub(crate) fn wrapped_text(tree: &mut UiTree, name: impl Into<String>, text: &str, width: f32, color: [f32; 4]) -> UiNodeId {
+    let size = 11.0;
+    let font = FontKind::Sans;
+    let height = if measure(text, size, font) + 2.0 <= width { 17.0 } else {
+        MEASURE.with(|m| m.borrow_mut().0.as_mut().unwrap().measure_with(text, size, font, width).height.ceil() + 2.0)
+    };
+    tree.spawn(name, WidgetKind::Label { text: text.into(), font_size: size }, UiStyle {
+        width: Some(width), height: Some(height), text_color: color, text_align: TextAlign::Left, font, flex_shrink: 0.0, ..Default::default()
+    })
+}
+
 /// Text that takes the remaining row space (truncated with `…`).
 pub fn text_grow(tree: &mut UiTree, name: impl Into<String>, s: &str, size: f32, color: [f32; 4], font: FontKind) -> UiNodeId {
     tree.spawn(
