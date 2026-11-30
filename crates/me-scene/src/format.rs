@@ -33,6 +33,11 @@ use std::path::Path;
 mod binary;
 mod canvas_bindings;
 mod legacy;
+mod joints_2d;
+#[cfg(test)]
+mod joints_2d_tests;
+pub use joints_2d::{SerializedFixedJoint2D, SerializedHingeJoint2D};
+pub(crate) use joints_2d::JointComponents;
 mod tilemap;
 mod canvas_group;
 mod spawn;
@@ -83,7 +88,7 @@ pub type SerializedUiText = UiText;
 pub type SerializedUiButton = UiButton;
 pub type SerializedRectMask2D = RectMask2D;
 
-pub const SCENE_SCHEMA_VERSION: u32 = 18;
+pub const SCENE_SCHEMA_VERSION: u32 = 19;
 
 #[derive(Component, Clone, Debug, Default, Eq, PartialEq, Serialize, Deserialize)]
 pub struct SceneName(pub String);
@@ -258,6 +263,15 @@ pub struct EntityRecord {
     pub ui_dropdown: Option<SerializedUiDropdown>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub ui_canvas_group: Option<SerializedCanvasGroup>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub fixed_joint_2d: Option<SerializedFixedJoint2D>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub hinge_joint_2d: Option<SerializedHingeJoint2D>,
+    /// Authored ID for an in-memory snapshot keyed by ECS handles.
+    #[doc(hidden)]
+    #[serde(skip)]
+    #[rkyv(with = rkyv::with::Skip)]
+    pub snapshot_record_id: Option<u64>,
 }
 
 #[derive(
@@ -326,7 +340,15 @@ type SceneRecordData = (
 /// Snapshot all live scene entities from `World` into a deterministic `SceneAsset`.
 /// Uses ECS handle bits for Play/Stop and existing callers that rebind by those bits.
 pub fn capture_scene_snapshot(world: &mut World, name: impl Into<String>) -> SceneAsset {
-    capture_scene(world, name.into(), |_, entity| entity.to_bits())
+    let mut snapshot = capture_scene(world, name.into(), |_, entity| entity.to_bits());
+    if snapshot.entities.iter().any(|record| record.fixed_joint_2d.is_some() || record.hinge_joint_2d.is_some()) {
+        assign_document_ids(world);
+        for record in &mut snapshot.entities {
+            let entity = Entity::from_bits(record.stable_id);
+            record.snapshot_record_id = crate::record_keys::scene_record_id(world, entity).filter(|&id| id != record.stable_id);
+        }
+    }
+    snapshot
 }
 
 /// Capture a document for saving. Retains IDs from the loaded file and assigns IDs to new records.
@@ -360,6 +382,7 @@ fn snapshot_record(world: &World, row: <SceneRecordData as QueryData>::Item<'_, 
     let local = local.copied().unwrap_or_default();
     let target_id = |entity| world.get::<LocalTransform>(entity).map(|_| id_of(world, entity));
     let control_binding = |binding: RuntimeCanvasEntityBinding| binding.serialize_with(target_id);
+    let joints = JointComponents::capture(world, e);
     let mut record = EntityRecord {
         stable_id: id_of(world, e),
         name: sname.map(|s| s.0.clone()).unwrap_or_else(|| format!("Entity_{}", e.index_u32())),
@@ -437,6 +460,9 @@ fn snapshot_record(world: &World, row: <SceneRecordData as QueryData>::Item<'_, 
         ui_toggle_group: world.get::<UiToggleGroup>(e).copied(),
         ui_dropdown: world.get::<UiDropdown>(e).cloned().map(|dropdown| dropdown.map_bindings(control_binding)),
         ui_canvas_group: world.get::<CanvasGroup>(e).copied().map(CanvasGroup::normalized),
+        fixed_joint_2d: joints.fixed.map(|joint| SerializedFixedJoint2D::capture(joint, target_id)),
+        hinge_joint_2d: joints.hinge.map(|joint| SerializedHingeJoint2D::capture(joint, target_id)),
+        snapshot_record_id: None,
     };
     if let Some(scripts) = world.get::<ScriptComponents>(e) { record.capture_scripts(scripts, target_id); }
     if let Some(runtime) = world.get_resource::<AnimationRuntime2D>() { runtime.capture_authored_channels(e, &mut record); }

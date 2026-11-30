@@ -1,12 +1,13 @@
 //! Construct scene entities and resolve bindings after all handles are allocated.
 
-use super::{EntityRecord, SceneActive, SceneFormatError, SceneLayer, SceneName, SceneStatic, SceneTag, canvas_bindings, particle_record_error, tilemap};
+use super::{EntityRecord, JointComponents, SceneActive, SceneFormatError, SceneLayer, SceneName, SceneStatic, SceneTag, canvas_bindings, particle_record_error, tilemap};
 use super::upgrade::next_legacy_index;
 use crate::UiButton;
 use crate::record_keys::{SceneRecordId, record_id};
 use bevy_ecs::prelude::*;
 use me_base::{Quat, Vec3};
 use me_ecs::{LocalTransform, ParentEntity, SiblingIndex, SiblingOrdinal, WorldTransform, tilemap::{Grid2D, Tilemap}};
+use me_physics::{RuntimeBodyBinding, SerializedBodyBinding};
 use me_render::{DirectionalLight, MeshRenderer, PointLight, ShadowCastingMode};
 use me_script::model::ScriptEntityRef;
 use std::collections::HashMap;
@@ -35,14 +36,22 @@ pub(super) fn spawn_prepared_records(
 ) -> HashMap<u64, Entity> {
     let mut id_map = HashMap::with_capacity(records.len());
     let mut legacy_siblings = HashMap::new();
+    let restoring_scene = root_offset.is_none() && external_binding_ids.is_none();
     for (ordinal, (rec, tilemap)) in records.iter().zip(tilemaps).enumerate() {
         let sibling_index = if schema_version == 2 { next_legacy_index(&mut legacy_siblings, rec.parent_id) } else { rec.sibling_index };
         let entity = spawn_record(world, rec, sibling_index, Some(ordinal), root_offset.filter(|_| rec.parent_id.is_none()), tilemap);
-        if root_offset.is_none() && external_binding_ids.is_none() { world.entity_mut(entity).insert(SceneRecordId(rec.stable_id)); }
+        if restoring_scene { world.entity_mut(entity).insert(SceneRecordId(rec.snapshot_record_id.unwrap_or(rec.stable_id))); }
         if schema_version < 13 && let Some(mut button) = world.get_mut::<UiButton>(entity) {
             canvas_bindings::upgrade_legacy_button(&mut button);
         }
         id_map.insert(rec.stable_id, entity);
+    }
+    let mut authored_targets = HashMap::new();
+    if external_targets.is_some_and(|targets| targets.values().any(|&entity| world.get::<LocalTransform>(entity).is_none()))
+        && records.iter().any(|rec| rec.fixed_joint_2d.is_some() || rec.hinge_joint_2d.is_some())
+    {
+        authored_targets.extend(world.query_filtered::<(Entity, &SceneRecordId), With<LocalTransform>>()
+            .iter(world).map(|(entity, id)| (id.0, entity)));
     }
     for rec in records {
         let entity = id_map[&rec.stable_id];
@@ -61,8 +70,21 @@ pub(super) fn spawn_prepared_records(
             || ScriptEntityRef::Missing(missing_id(id)),
             |(target, stable_id)| ScriptEntityRef::bind_stable(target, stable_id),
         ));
+        let joints = JointComponents::resolve(rec, |binding| {
+            let (id, target) = match binding {
+                SerializedBodyBinding::Unassigned => return RuntimeBodyBinding::Unassigned,
+                SerializedBodyBinding::Entity(id) => (missing_id(id), resolve_target(id).or_else(|| {
+                    // A same-world clipboard target may have been restored under a new handle.
+                    let stable_id = external_binding_ids?.get(&id)?;
+                    authored_targets.get(stable_id).copied()
+                })),
+                SerializedBodyBinding::Missing(id) => return RuntimeBodyBinding::Missing(id),
+            };
+            target.map_or(RuntimeBodyBinding::Missing(id), |entity| RuntimeBodyBinding::Entity { entity, stable_id: record_id(world, entity) })
+        });
         let mut owner = world.entity_mut(entity);
         canvas.insert(&mut owner);
+        joints.insert(&mut owner);
         if let Some(player) = player { owner.insert(player); }
         if let Some(scripts) = scripts { owner.insert(scripts); }
     }

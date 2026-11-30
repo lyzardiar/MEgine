@@ -179,6 +179,9 @@ impl From<EntityV13> for EntityRecord {
             ui_navigation: entity.ui_navigation.map(Into::into), particle_system_2d: None, content_size_fitter: None,
             ui_slider: None, ui_toggle: None, ui_toggle_group: None, ui_dropdown: None,
             ui_canvas_group: None,
+            fixed_joint_2d: None,
+            hinge_joint_2d: None,
+            snapshot_record_id: None,
         }
     }
 }

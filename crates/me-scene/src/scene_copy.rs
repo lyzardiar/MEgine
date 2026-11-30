@@ -4,6 +4,7 @@ use crate::{AnimationTarget2D, CanvasCameraBinding, CanvasEntityBinding, record_
 use bevy_ecs::{prelude::*, world::WorldId};
 use me_base::Vec3;
 use me_ecs::{LocalTransform, ParentEntity};
+use me_physics::SerializedBodyBinding;
 use me_script::model::{ScriptEntityRef, ScriptFieldValue};
 use std::collections::{HashMap, HashSet};
 
@@ -13,7 +14,7 @@ pub struct SceneSubtree {
     source_world: WorldId,
     records: Vec<EntityRecord>,
     external_targets: HashMap<u64, Entity>,
-    // Preserve the authored ID of an external Canvas or script target if it cannot be resolved on paste.
+    // Preserve authored IDs of external Canvas, script and joint targets for unresolved paste bindings.
     external_binding_ids: HashMap<u64, u64>,
 }
 
@@ -67,6 +68,15 @@ pub fn capture_scene_subtree(world: &mut World, root: Entity) -> Option<SceneSub
             .chain(slider.into_iter().flatten()).chain(toggle.into_iter().flatten()).chain(dropdown.into_iter().flatten())
         {
             if let CanvasEntityBinding::Entity(id) = binding && !ids.contains(&id) {
+                let target = Entity::from_bits(id);
+                external_targets.insert(id, target);
+                external_binding_ids.insert(id, record_id(world, target));
+            }
+        }
+        let joints = record.fixed_joint_2d.as_ref().map(|joint| joint.connected_body)
+            .into_iter().chain(record.hinge_joint_2d.as_ref().map(|joint| joint.connected_body));
+        for binding in joints {
+            if let SerializedBodyBinding::Entity(id) = binding && !ids.contains(&id) {
                 let target = Entity::from_bits(id);
                 external_targets.insert(id, target);
                 external_binding_ids.insert(id, record_id(world, target));
