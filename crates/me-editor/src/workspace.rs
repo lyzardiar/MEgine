@@ -38,6 +38,7 @@ pub fn build_editor_ui_tree(
     let control_frame = state.inspected_entity().filter(|&e| app.world.get::<me_scene::RectMask2D>(e).is_some() || app.world.get::<me_scene::ScrollRect>(e).is_some())
         .map(|_| crate::inspector_canvas_control_actions::frame(app));
     *state.canvas_controls.frame.borrow_mut() = control_frame;
+    crate::sprite_authoring_ui::begin_frame(state);
     let mut tree = UiTree::new();
     let root = tree.spawn(
         "EditorRoot",
@@ -100,6 +101,7 @@ pub fn build_editor_ui_tree(
 
     crate::inspector_panel::script_input::register_tab_order(&mut tree, state);
     if crate::inspector_panel::script_console::place_inspector_reveal(&mut tree, state) { tree.compute_layout(width, height); }
+    if crate::sprite_authoring_ui::clamp_scroll(&mut tree, state) { tree.compute_layout(width, height); }
     crate::insp_widgets::finalize_sliders(&mut tree);
     if let Some(rect) = find_rect(&tree, "scene_view") { state.lighting_view_origin.set([rect.x, rect.y]); }
     crate::physics_2d::register_focus(&mut tree, app, state);
@@ -147,6 +149,8 @@ pub fn build_editor_ui_tree(
     }
     crate::rect_tool_layout::finalize_strokes(&mut tree);
     crate::inspector_particle_2d::register_focus(&mut tree, state);
+    crate::sprite_authoring_ui::register(&mut tree, state);
+    if crate::sprite_authoring_ui::attach_hint(&mut tree, root, state, [width, height]) { tree.compute_layout(width, height); }
     tree
 }
 

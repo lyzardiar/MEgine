@@ -1,13 +1,13 @@
 //! Sprite metadata editing and texture preview in the Project asset Inspector.
 
-use crate::insp_widgets::{checkbox_row, section_body};
+use crate::insp_widgets::checkbox_row;
 use crate::inspector_2d::{action, number, pair, picker};
 use crate::menu_engine::{MenuEntry, item};
 use crate::state::{EditorState, FocusedInput, OpenMenu};
 use crate::theme_ext::pk;
 use me_app::App;
 use me_asset::{AssetMeta, ImporterKind, SpriteFilterMode, SpriteImportSettings, SpriteMode};
-use me_ui::{FlexDir, FontKind, UiNodeId, UiStyle, UiTree, WidgetKind};
+use me_ui::{FlexDir, UiNodeId, UiStyle, UiTree, WidgetKind};
 use std::path::{Path, PathBuf};
 
 const TYPES: &[&str] = &["Sprite (2D and UI)", "Default (3D BC7)", "Normal Map (BC5)"];
@@ -54,6 +54,15 @@ impl SpriteImportDraft {
 
     pub(crate) fn path(&self) -> &Path { &self.path }
 
+    pub(crate) fn dirty(&self) -> bool {
+        let saved = self.original_meta.as_deref().and_then(|raw| ron::de::from_bytes::<AssetMeta>(raw).ok());
+        let importer = saved.as_ref().map_or(ImporterKind::Sprite, |meta| match meta.importer {
+            ImporterKind::TextureColor | ImporterKind::TextureNormal => meta.importer,
+            _ => ImporterKind::Sprite,
+        });
+        self.importer != importer || self.settings != saved.map_or_else(SpriteImportSettings::default, |meta| meta.sprite)
+    }
+
     pub(crate) fn checkpoint(&mut self) {
         self.undo.push(self.settings.clone());
         self.redo.clear();
@@ -75,18 +84,15 @@ pub(crate) fn build(tree: &mut UiTree, state: &EditorState, path: &Path, w: f32,
     let root = tree.spawn("SpriteImporter", WidgetKind::Panel, UiStyle {
         direction: FlexDir::Column, width: Some(w), height: Some(h), clip_children: true, fill_color: pk::SIDE, ..Default::default()
     });
-    let body = section_body(tree, "SpriteImporterBody");
-    tree.add_child(root, body);
+    let body = crate::sprite_authoring_ui::content(tree, root, "SpriteImporterBody", w, state.insp_scroll, 8.0);
     let filename = path.file_name().unwrap_or_default().to_string_lossy();
-    let header = crate::kit::text(tree, "SpriteImporterName", &filename, 13.0, pk::HI, FontKind::SansSemibold, None);
-    tree.add_child(body, header);
+    crate::sprite_authoring_ui::title(tree, state, body, "SpriteImporterName", &filename, path);
     let settings = &draft.settings;
     if let Ok((px, py)) = image::image_dimensions(path) {
         let format = if settings.srgb { "sRGB" } else { "Linear" };
         let scale = settings.pixels_per_unit.max(1.0);
         let detail = format!("{px} × {py} px · {format}  /  {:.2} × {:.2} u", px as f32 / scale, py as f32 / scale);
-        let banner = crate::kit::text(tree, "SpriteImporterDimensions", &detail, 11.0, pk::MUTED, FontKind::Sans, None);
-        tree.add_child(body, banner);
+        crate::sprite_authoring_ui::message(tree, body, "SpriteImporterDimensions", &detail, pk::MUTED);
     }
     let type_name = match draft.importer { ImporterKind::TextureColor => TYPES[1], ImporterKind::TextureNormal => TYPES[2], _ => TYPES[0] };
     picker(tree, state, body, "SpriteTexTypePickBtn", "Texture Type", type_name);
@@ -99,10 +105,8 @@ pub(crate) fn build(tree: &mut UiTree, state: &EditorState, path: &Path, w: f32,
     picker(tree, state, body, "SpritePivotPickBtn", "Pivot", pivot_name);
     pair(tree, state, body, ["ImportPivotX", "ImportPivotY"], "Pivot X / Y", settings.pivot);
     checkbox_row(tree, body, "SpriteSrgbToggle", "sRGB Color", settings.srgb);
-    let buttons = crate::kit::row(tree, "SpriteImporterActions", 30.0, 6.0, [0.0; 2]);
-    action(tree, state, buttons, "SpriteImportRevertBtn", "Revert");
-    action(tree, state, buttons, "SpriteImportApplyBtn", "Apply");
-    tree.add_child(body, buttons);
+    crate::sprite_authoring_ui::buttons(tree, state, body, "SpriteImporterActions", (w - 16.0).max(1.0), &[("SpriteImportRevertBtn", "Revert"), ("SpriteImportApplyBtn", "Apply")]);
+    if let Some(error) = &draft.error { crate::sprite_authoring_ui::error(tree, body, "SpriteImporterError", error); }
     if draft.importer == ImporterKind::Sprite {
         action(tree, state, body, "SpriteEditorOpenBtn", "Sprite Editor…");
     }
@@ -140,10 +144,13 @@ pub(crate) fn handle_command(name: &str, state: &mut EditorState, app: &mut App)
     if crate::sprite_slice_editor::handle_command(name, state, app) { return true; }
     let Some(path) = state.selected_asset.clone().filter(|path| crate::canvas_ops::image_asset(path)) else { return false };
     if name == "SpriteEditorOpenBtn" {
-        let id = state.project_sprite_slice;
-        let draft = draft_mut(state, &path);
-        if draft.settings.slices.iter().any(|slice| slice.id == id) { draft.selected_slice = id; }
-        state.open_dock_panel("sprite_editor", "Sprite Editor", &["scene_view", "game_view"]);
+        let slice = state.project_sprite_slice;
+        if state.sprite_import.as_ref().is_some_and(|draft| draft.path() != path && draft.dirty()) {
+            use crate::sprite_authoring_ui::leave::{self, Leave};
+            leave::request(state, Leave::Open { path, slice });
+        } else {
+            open_editor(state, &path, slice);
+        }
         return true;
     }
     if picker_entries(name).is_some() {
@@ -182,6 +189,16 @@ pub(crate) fn handle_command(name: &str, state: &mut EditorState, app: &mut App)
         _ => draft.settings.srgb = !draft.settings.srgb,
     }
     true
+}
+
+pub(crate) fn open_editor(state: &mut EditorState, path: &Path, slice: u32) {
+    let draft = draft_mut(state, path);
+    if draft.settings.slices.iter().any(|item| item.id == slice) { draft.selected_slice = slice; }
+    if !state.dock.is_tab_active("sprite_editor") { state.open_dock_panel("sprite_editor", "Sprite Editor", &["scene_view", "game_view"]); }
+    state.focus_panel = crate::state::FocusPanel::SpriteEditor;
+    state.sprite_ui.target = None;
+    state.sprite_ui.properties_scroll = 0.0;
+    state.sprite_ui.list_scroll = 0.0;
 }
 
 pub(crate) fn commit_field(state: &mut EditorState, field: &str) -> bool {

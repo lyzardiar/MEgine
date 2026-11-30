@@ -38,7 +38,7 @@ impl DebugBlit<'_> {
     }
 }
 
-fn scissor(rect: UiRect, size: [u32; 2]) -> Option<[u32; 4]> {
+pub(crate) fn scissor(rect: UiRect, size: [u32; 2]) -> Option<[u32; 4]> {
     let left = (rect.x.ceil() as u32).min(size[0]);
     let top = (rect.y.ceil() as u32).min(size[1]);
     let right = ((rect.x + rect.width).floor() as u32).min(size[0]);

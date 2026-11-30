@@ -381,6 +381,14 @@ pub fn handle_unity_command(
 
 fn handle_dock_widget_command(name: &str, state: &mut EditorState) -> bool {
     let closing = name.starts_with("DockClose_") || name.starts_with("FloatClose_") || name == "DockCtx_Close";
+    let target = if name == "DockCtx_Close" { state.context_dock_target.clone() }
+        else if let Some(window) = name.strip_prefix("FloatClose_") { Some((format!("f{window}_r"), 0)) }
+        else { parse_dock_tab_id(name, "DockClose_") };
+    if let Some((path, index)) = target && state.dock.get_tab(&path, index).is_some_and(|tab| tab.id == "sprite_editor") {
+        use crate::sprite_authoring_ui::leave::{self, Leave};
+        leave::request(state, Leave::Close);
+        return true;
+    }
     let palette_was_open = closing && state.dock.is_tab_present("tile_palette");
     let result = route_dock_widget_command(name, state);
     if palette_was_open && !state.dock.is_tab_present("tile_palette") { state.tile_brush.deactivate("Tile Palette closed"); }

@@ -87,6 +87,7 @@ mod scene_ops;
 mod script_debug_ui;
 mod sprite_importer;
 mod sprite_atlas_ui;
+mod sprite_authoring_ui;
 mod sprite_slice_editor;
 mod state;
 mod theme_ext;

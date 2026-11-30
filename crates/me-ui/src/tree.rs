@@ -55,6 +55,7 @@ pub struct UiStyle {
     pub clip_children: bool,
     /// When true, renders in the top overlay layer ABOVE 3D viewports (for floating HUDs).
     pub overlay: bool,
+    pub hit_test_transparent: bool,
     /// When true, renders in the topmost popup layer ABOVE both 3D viewports and floating HUDs (menus, modals, color pickers).
     pub popup: bool,
     /// Optional absolute `(x, y)` offset within parent (for floating HUDs, dropdowns, popovers).
@@ -97,6 +98,7 @@ impl Default for UiStyle {
             text_color: [0.92, 0.94, 0.98, 1.0],
             clip_children: false,
             overlay: false,
+            hit_test_transparent: false,
             popup: false,
             absolute_pos: None,
             text_align_left: false,
@@ -303,6 +305,7 @@ impl UiTree {
         want_layer: u8,
     ) -> Option<UiNodeId> {
         let node = self.nodes.get(id)?;
+        if node.style.hit_test_transparent { return None; }
         let layer = if node.style.popup {
             2
         } else if node.style.overlay {

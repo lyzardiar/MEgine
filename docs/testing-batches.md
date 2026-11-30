@@ -189,6 +189,13 @@ cargo build -p mengine-editor-tauri --release --features custom-protocol
 
 基准在同一进程交错比较逐条／批量 JSON 提交，先核对命令值和顺序；不含世界应用、绘制及 IPC。原生 SDK 与 EXE 一次构建后供本批所有集成场景使用。保留单命令路径的对照产物；相同最终二进制及场景无需因不同任务重复验收。
 
+## Sprite 图集、Sprite Editor 与像素相机 L1（`subtask_47efce2f`）
+
+- 变更范围含 `crates/me-editor/src/sprite_authoring_ui*`、`sprite_atlas_ui.rs`、`sprite_importer.rs`、`sprite_slice_editor.rs`、Camera Inspector、Dock 输入路由和 `crates/me-ui/src/{tree,paint}.rs`。重点复验焦点顺序、纵向裁切、资产路径提示、预览合成裁切和关闭脏稿事务。
+- 定向快检使用 `cargo test --locked --offline -p me-editor ua08_layout_focus -- --nocapture`。覆盖 Default／2 by 3 的 1600×900、1024×720、880×640，以及实测 200 px Inspector、478 px Sprite Editor 和 519／520／759／760 px 边界。通过实际 UiTree 命中、按键和鼠标回放核对 Atlas 24 个前进焦点、1 次反向回绕、2 行完整错误、11 个 Sprite 属性字段、8 个 Camera 焦点和 Apply／Discard／Stay。
+- 两条既有后台入口在隔离基线的 Windows Debug Editor 与 AMD Radeon RX 6800 XT／Vulkan 上退出 0。Windows Debug 命令使用 `cargo rustc --locked --offline -p me-editor --bin me-editor -- -C link-arg=/STACK:8388608`，避免嵌套验证的进程主线程栈耗尽。
+- 合入后由主管将 `crates/me-editor/src/headless_canvas/atlas/layout_focus.rs` 的 `verify` 接入统一入口，复验 `me-editor --nographics --verify-sprite-atlas-editor <out>`、`me-editor --nographics --verify-project-sprite-slices <out>` 和 `python scripts/check-arch.py`。当前状态为实现完成，待集成批次与原生系统焦点、IME、跨屏 DPI、实机视觉复核。运行报告写入 `tmp/docs-artifacts/`，临时项目和截图已按任务清理。
+
 ## 登记要求
 
 1. 每项功能或修复使用稳定任务标识，提交前补充一行待测记录。提交尚未产生时记录准确路径，批次执行时根据Git历史补齐提交范围。一个任务的补充提交更新同一行。

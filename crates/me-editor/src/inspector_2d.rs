@@ -356,7 +356,11 @@ pub(crate) fn camera_fields(tree: &mut UiTree, app: &App, state: &EditorState, b
                     Err(reason) => reason,
                 }
             };
-            label(tree, body, "CamPixelStatus", status, pk::MUTED);
+            if status.starts_with("Active") || status.starts_with("Waiting") {
+                crate::sprite_authoring_ui::message(tree, body, "CamPixelStatus", status, pk::MUTED);
+            } else {
+                crate::sprite_authoring_ui::error(tree, body, "CamPixelStatus", status);
+            }
             let [w, h] = settings.reference_resolution.map(|n| n as f32 / settings.assets_pixels_per_unit.max(1) as f32);
             label(tree, body, "CamPixelSize", &format!("View size {} × {} u", fmt_num(w), fmt_num(h)), pk::MUTED);
         }
@@ -392,8 +396,14 @@ pub(crate) fn swatch(tree: &mut UiTree, state: &EditorState, parent: UiNodeId, i
 pub(crate) fn picker(tree: &mut UiTree, state: &EditorState, parent: UiNodeId, id: &str, title: &str, value: &str) -> UiNodeId {
     let row = if matches!(id, "CanvasRenderModePickBtn" | "CanvasScaleModePickBtn" | "UiBtnActionPickBtn") {
         crate::canvas_binding_ui::property_row(tree, parent, &format!("{id}Row"), title)
+    } else if id.starts_with("SpriteAtlas") || id.starts_with("SpriteSlice") || matches!(id, "SpriteTexTypePickBtn" | "SpriteModePickBtn" | "SpriteFilterPickBtn" | "SpritePivotPickBtn" | "CamProjPickBtn" | "CamClearFlagsPickBtn") {
+        crate::sprite_authoring_ui::property_row(tree, parent, &format!("{id}Row"), title)
     } else { prop_row(tree, parent, &format!("{id}Row"), title) };
     let field = picker_field(tree, state, id, None, value, state.open_menu == OpenMenu::CanvasPicker && state.canvas_picker.as_deref() == Some(id));
+    if tree.get(row).unwrap().style.direction == FlexDir::Column {
+        let style = tree.get(field).unwrap().style;
+        tree.set_style(field, UiStyle { width: None, flex_grow: 0.0, flex_shrink: 0.0, ..style });
+    }
     tree.add_child(row, field);
     row
 }
@@ -405,6 +415,12 @@ pub(crate) fn number(tree: &mut UiTree, state: &EditorState, parent: UiNodeId, i
 pub(crate) fn pair(tree: &mut UiTree, state: &EditorState, parent: UiNodeId, ids: [&str; 2], title: &str, values: [f32; 2]) {
     let name = format!("{}Row", ids[0]);
     let width = crate::insp_widgets::inspector_available_width(tree, parent);
+    if ids[0] == "ImportPivotX" && crate::sprite_authoring_ui::inner_width(tree, parent) < crate::sprite_authoring_ui::NARROW {
+        for (i, (id, value)) in ids.into_iter().zip(values).enumerate() {
+            number(tree, state, parent, id, ["Pivot X", "Pivot Y"][i], value);
+        }
+        return;
+    }
     if width < 220.0 && (matches!(ids[0], "RectWidth" | "RefResX") || ids[0] == "PivotX" && title == "World Pivot") {
         for (i, (id, value)) in ids.into_iter().zip(values).enumerate() {
             number(tree, state, parent, id, &format!("{title} {}", ["X", "Y"][i]), value);
@@ -427,6 +443,8 @@ pub(crate) fn pair(tree: &mut UiTree, state: &EditorState, parent: UiNodeId, ids
 pub(crate) fn field(tree: &mut UiTree, state: &EditorState, parent: UiNodeId, id: &str, title: &str, value: &str, height: f32) -> UiNodeId {
     let row = if matches!(id, "RectRotZ" | "PlaneDistance" | "WorldPpu" | "RectWidth" | "RectHeight" | "RefResX" | "RefResY" | "CanvasSortOrder" | "ActionTarget") {
         crate::canvas_binding_ui::property_row(tree, parent, &format!("{id}Row"), title)
+    } else if id.starts_with("Slice") || id.starts_with("Import") || id.starts_with("CamPixel") || matches!(id, "AtlasPadding" | "CamOrthoSize") {
+        crate::sprite_authoring_ui::property_row(tree, parent, &format!("{id}Row"), title)
     } else { prop_row(tree, parent, &format!("{id}Row"), title) };
     if height > 24.0 { tree.set_style(row, UiStyle { height: Some(height), ..tree.get(row).unwrap().style }); }
     field_in_row(tree, state, row, id, value, height);
@@ -440,7 +458,10 @@ pub(crate) fn field_in_row(tree: &mut UiTree, state: &EditorState, row: UiNodeId
 pub(crate) fn field_in_row_with_prefix(tree: &mut UiTree, state: &EditorState, row: UiNodeId, field: &str, value: &str, height: f32, prefix: Option<&str>) {
     let id = format!("CanvasEdit_{field}");
     let button = field_box(tree, &id, state.hovered == id);
-    let style = UiStyle { height: Some(height), ..tree.get(button).unwrap().style };
+    let style = tree.get(button).unwrap().style;
+    let style = if tree.get(row).unwrap().style.direction == FlexDir::Column {
+        UiStyle { width: None, height: Some(height), flex_grow: 0.0, flex_shrink: 0.0, ..style }
+    } else { UiStyle { height: Some(height), ..style } };
     let style = if let Some(prefix) = prefix {
         let marker = kit::text(tree, format!("{id}::axis"), prefix, 10.5, pk::IC_CANVAS, FontKind::Sans, Some(9.0));
         tree.add_child(button, marker);
