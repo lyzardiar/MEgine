@@ -3054,6 +3054,20 @@ $repro = [Guid]::NewGuid().ToString('N')
 
 待复验两处 Editor 失败及被中断的脚本断言。原生队列保留物理键鼠与 Scene 拖拽、Xbox／DualSense 实机及漂移与断连、Windows 中文 TSF／IMM32 和多 DPI 候选窗、真实切窗与 Game 焦点交接、外部脚本编辑器跳转、桌面视觉走查及其他 GPU 适配器。
 
+### 批次 9 · Editor 修复与定向回归（`task_a0a58b3f`）
+
+**主程序定向回归通过，待 `task_5b20b58a` 独立复验。** 原失败候选为 `d888b6244b7a0cffe317ec3dd47013f7b60f0dfe`，批次仍为 3/3。两份补丁合入共享基线 `121270fc0305dfa8bb0f1ca062218be0a8ee2256`，本轮统一冻结在 `5f0bf9932e497beabb50dd2441634f8f3a548944`。Editor SHA-256 为 `376d401aab042b9df34552b0de01d743713777b55548777305e1d7d11decadf5`，`--engine-info` 退出 `0` 并返回固定 SHA。
+
+| 修复路径 | 根因与合入提交 | 固定候选结果 |
+| --- | --- | --- |
+| `crates/me-editor/src/headless_script_ui/lifecycle.rs` | Step 冻结 Canvas 输入，恢复后回放直接路由 Press，漏掉原生指针路径的 `sync_game_lifecycle`。复用该同步后再点击。`0f3df2a` → `e4ffc1a`。 | `--verify-script-lifecycle` 退出 `0`。字段、引用、保存重开与异常回滚通过。组件及旧按钮各回调一次，看门狗超时一次（52.3 ms），健康槽继续至 F5。反复 Play／Stop 恢复快照及选择，第二次 Play 到达 F30。旧 `MSCENE08`／RON 一致，旧 Canvas 点击的计数／层序从 1 到 10。 |
+| `crates/me-editor/src/headless_lighting_2d.rs` | 首个 Scene 帧继承上一项 Pixel Perfect 的 1024×768 Game 参考尺寸。以真实 Game 渲染先建立 320×180 参考，随后采集三帧并记录各断言。`7e3767ff` → `5f0bf99`。 | `--verify-lighting-2d` 退出 `0`，16 通过、0 失败。隔离断言 22/22，顶栏开关实际执行 `开 → 关 → 开`，关闭后 Scene 变化 9,363 像素，恢复后 0 差异。两次 Game 比较均 0 差异。三帧场景快照一致、脏标记为 false、Undo／Redo 深度为 0／0。 |
+| Editor Canvas 输入回归 | 同候选执行 `--verify-canvas-focus` 和 `--verify-canvas-controls`，复用 `scripts/check-canvas-focus.py` 对照 Editor 回放真值。 | 三条命令均退出 `0`。LegacyWake／Main 共 51 步及 51 项附加真值通过，双夹具保存重开、Play／Stop 通过。旧控件 9 通过、0 失败。 |
+
+隔离构建命令为 `cargo build --locked --offline -p me-editor --message-format=short`，退出 `0`。`git archive` 固定候选，`MENGINE_BUILD_ID` 为完整 SHA，dev profile 关闭调试符号。离屏入口均带 `--nographics`，以 `CREATE_NO_WINDOW` 在 AMD Radeon RX 6800 XT／Vulkan 上串行运行。`tmp/docs-artifacts/task_a0a58b3f/` 存放 `receipt.md`（QA 交接）、`retest.py`（复验命令）、`binaries.json`（指纹）、`steps.jsonl`（绝对命令和退出码）、`script-lifecycle.log`、`lighting-summary.json`、`preview-isolation.json` 和输入回归记录。
+
+独立 QA 复验使用上述固定候选。Player、双端逐像素比较及完整归档沿用首轮候选实测记录。本轮待测范围包括原生物理外设、系统中文 IME／多 DPI、真实切窗、脚本编辑器跳转、桌面视觉和其他 GPU，继续列入批次原生队列。
+
 ## v2 批次 10 · 粒子场景持久化与双端保序渲染（`task_c34c3c62`）
 
 固定候选 `f3926be88f7d7873ee95ac8537283ca3b4dd1511`，集成基线 `ac3d1cd` 已含 CPU 内核 `f19c0db` 与台账 `10997f0`。合入来源为 `08e62cb`／`708710f`／`1d4d861`。CPU 内核、Inspector、预览与双端集成合计为批次 10 的一项功能，下一批沿用下列定向验收及独立回执。
