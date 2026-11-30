@@ -2779,3 +2779,15 @@ foreach ($mode in @('hw','disabled')) {
 Editor 硬件／禁用模式生成的 `event_order.ron` SHA-256 均为 `e19e09ffad22088338616fcfd0a91f343f75b0da99a86c5d3acbb56e70cf4aad`。Player 末步 RGBA 哈希前缀为 Canvas `0c5b7c255cd8e801`、PBR `814e23cc2a4d5016`，两种模式一致。Editor／Player 可执行文件 SHA-256 分别为 `8cade867c8de08a5a4a5dde12046d14bca22b94ff354e5de829e0dc43eb286b6`／`268e51b847a97559e10aa3b7ae0783076690eff86795d7d59107090c8cc207d3`。原始报告、PNG 与日志按以上命令生成于 `$proof`，本次校验结束后已清理临时产物。
 
 状态为双端定向验收通过，计入 v2 下一批 1/3。原生 Dock 拖拽／跨窗口焦点、屏幕 DPI 与其他硬件适配器留待批次验证。
+
+## v2 批次 8 · 矩形 Tilemap、分块渲染与场景画笔（`task_a0c37d82`）
+
+固定候选 `3164882be48dc98042e34a809056e6c431822ccc`。变更涉及 `crates/me-{asset,ecs,scene,physics,render,gpu,ui,editor,player,cli}/`、`assets/tilemap-grid/` 和 `scripts/verify-tilemap.py`。场景写入 v9／`MSCENE09`，兼容 v2–v8 冻结归档。绘制共用 Sprite 排序与像素相机合成，碰撞在 Rapier 同步前发布合并矩形及跨块 SolidCell 轮廓。RuleTile 提供八邻域与首条规则匹配接口。粒子可用 `World2dDraw` 接入保序流，光照可复用瓦片表面和轮廓查询。 [Tilemap 规格与接口](designs/tilemap-grid-and-rendering.md)
+
+| 范围 | 执行与结论 |
+|---|---|
+| Release 构建与后台验收 | `cargo build --locked --offline --release -p me-editor -p me-player -p me-cli`，随后 `python scripts/verify-tilemap.py --binary-dir target/release --candidate 3164882`。RX 6800 XT／Vulkan 共 26 项通过、0 失败，含 Editor TP-01–TP-12、Player PL-01–PL-07、旧 Canvas／3D 回归、23 项场景格式测试和 GPU A→B→A 保序探针。 |
+| 固定夹具 | 一笔 34 格跨 4 块，撤销回收、重做恢复。保存重开 Base 40 格／8 块、Front 1 格／1 块。Player 可见 8 块、剔除 1 块、提交 40 个瓦片 Quad／8 段，Scene／Game 热帧和移动相机复用已有块。图集缺页回退，失效 Tile 或切片退出非零且带层格位置，保留 GUID 移位后像素一致。 |
+| 定向与提交检查 | Tilemap 相关 Rust 定向 56 项通过、0 失败。Player Frame Debugger 记录 10 个事件，缓存 Draw #1 可截断回放，末步与实时像素一致。架构检查通过，13 条文件行数软提示。资产侧车检查及提交钩子通过。 |
+
+状态为本地提交及后台验证完成，批次累计 2/3。原生跨窗口捕获与释放、Alt+Tab、桌面缩放与分隔条、中文 IME 及其他图形适配器留待原生批次验证。定向日志、候选和二进制 SHA-256 回执位于 `tmp/docs-artifacts/testing-batches/tilemap-grid/task-a0c37d82-receipts/`。
