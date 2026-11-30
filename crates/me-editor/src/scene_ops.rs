@@ -200,11 +200,17 @@ impl EditorState {
         if self.tile_brush.cancel("Undo") { return None; }
         self.tile_brush.clear_feedback();
         let mut log = app.world.remove_resource::<TransactionLog>()?;
-        let res = log.undo(&mut app.world).ok();
+        let (res, restored) = match log.undo_with_restored(&mut app.world) {
+            Ok((label, restored)) => (Some(label), restored),
+            Err(_) => (None, Vec::new()),
+        };
         app.world.insert_resource(log);
         if let Some(ref label) = res {
             self.scene_dirty = true;
             self.sync_after_scene_edit(app);
+            if label == "delete_entity" && let Some(e) = restored.into_iter().find(|&e| app.world.get::<me_render::Light2D>(e).is_some() || app.world.get::<me_render::ShadowCaster2D>(e).is_some()) {
+                self.select_entity(Some(e), app);
+            }
             self.log("INFO", format!("Undo `{label}`"));
         }
         res

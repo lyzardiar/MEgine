@@ -77,6 +77,7 @@ impl EditorInputController {
             }
         }
         if state.route_game_text_key(app, input, modifiers) { return; }
+        if pressed && ctrl && matches!(code, Some(KeyCode::KeyS | KeyCode::KeyZ | KeyCode::KeyY | KeyCode::KeyP)) && crate::lighting_2d_input::finish(state, app, false) { self.active_drag = None; }
         if pressed && !repeat && let Some(code) = code && self.handle_global_shortcut(code, state, app) {
             self.editor_shortcut_keys.insert(code);
             return;
@@ -229,6 +230,7 @@ impl EditorInputController {
                 }
             }
             KeyCode::Delete | KeyCode::Backspace if pressed && (code == KeyCode::Delete || state.focus_panel == FocusPanel::Timeline) => {
+                if code == KeyCode::Delete && crate::lighting_2d_gizmos::delete_vertex(state, app) { return; }
                 if state.focus_panel == FocusPanel::Timeline {
                     if let Some(sk) = state.tools.tl_selected_key.take() && let Some(e) = state.inspected_entity()
                         && let Some(mut tl) = app.world.get_mut::<me_anim::TimelinePlayer>(e)
@@ -317,6 +319,7 @@ impl EditorInputController {
             }
             KeyCode::Space if shift && state.focused_input == FocusedInput::None => state.toggle_maximize_focused_panel(),
             KeyCode::Escape => {
+                if crate::lighting_2d_input::finish(state, app, false) { self.active_drag = None; return true; }
                 if crate::tile_palette::escape(state) { return true; }
                 if state.focused_input == FocusedInput::FrameDebugSearch { return frame_debugger::search_key(Some(code), state); }
                 if state.focus_panel == FocusPanel::FrameDebugger && frame_debugger::key(code, state, ctrl, shift, self.modifiers.alt_key()) { return true; }
@@ -336,6 +339,7 @@ impl EditorInputController {
                     state.tile_brush.cancel("");
                 } else if state.tile_brush.mode().is_some() {
                     crate::tile_palette::deactivate_tool(state, "");
+                } else if crate::lighting_2d_input::exit_polygon(state) {
                 } else if state.dock_drag.is_some() {
                     state.dock_drag = None;
                     self.active_drag = None;

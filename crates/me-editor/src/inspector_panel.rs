@@ -240,6 +240,7 @@ pub fn build_inspector(tree: &mut UiTree, app: &App, state: &EditorState, w: f32
 
     crate::inspector_anim2d::build(tree, app, state, content, e, w);
     crate::inspector_2d::build(tree, app, state, content, e);
+    crate::inspector_lighting_2d::build(tree, app, state, content, e);
     build_extended_components(tree, app, state, content, e);
     crate::inspector_tilemap::build(tree, app, state, content, e, w);
     crate::physics_2d::build_inspector(tree, app, state, content, e, w);

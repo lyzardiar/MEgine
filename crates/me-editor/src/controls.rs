@@ -132,6 +132,7 @@ impl EditorInputController {
 
     pub(crate) fn handle_window_focus_lost(&mut self, state: &mut EditorState, app: &mut App) {
         state.tile_brush.cancel("Window lost focus");
+        if crate::lighting_2d_input::finish(state, app, false) { self.active_drag = None; }
         self.tile_brush_pointer_left(state);
         self.cancel_sprite_asset_drag(state);
         self.space_held = false;
@@ -161,6 +162,7 @@ impl EditorInputController {
         let dx = x - self.cursor_px[0];
         let dy = y - self.cursor_px[1];
         self.cursor_px = [x, y];
+        if crate::lighting_2d_input::motion(state, app, self.cursor_px) { return; }
         self.tile_brush_has_pointer = true;
 
         if self.active_drag.is_some() || self.space_held {
@@ -390,6 +392,7 @@ impl EditorInputController {
             tile_brush::release(state, app);
             return;
         }
+        if crate::lighting_2d_input::button(state, app, button, btn_state) { if button == MouseButton::Left && !btn_state.is_pressed() { self.active_drag = None; } return; }
         let sprite_drag = matches!(self.active_drag, Some(ActiveDrag::SpriteAsset { .. }));
         if sprite_drag && button != MouseButton::Left { return; }
         let sprite_release = sprite_drag && btn_state == ElementState::Released;
@@ -648,7 +651,7 @@ impl EditorInputController {
             return;
         }
         if button == MouseButton::Right {
-            self.handle_right_click(&name, tree, state, app);
+            dispatch_right_click(self.cursor_px, &name, tree, state, app);
             return;
         }
         if button != MouseButton::Left {
@@ -660,7 +663,7 @@ impl EditorInputController {
             "AgentPromptInput" | "HierarchySearchInput" | "HierRenameInput" | "ProjRenameInput" | "InspEntityName" | "AssetSearchInput" | "ProjectSearchInput" | "ConsoleSearchInput"
         ) && !name.starts_with("Scrub_") && !crate::physics_2d::same_draft_group(state, &name)
             && !(crate::inspector_canvas_control_actions::is_field(&name) && state.numeric_field.as_deref() == Some(&name))
-            && !(name.strip_prefix("CanvasEdit_").is_some_and(|field| state.numeric_field.as_deref() == Some(field)))
+            && !(name.strip_prefix("CanvasEdit_").or_else(|| crate::lighting_2d_actions::input_id(&name)).is_some_and(|field| state.numeric_field.as_deref() == Some(field)))
         {
             crate::keyboard::finish_text_focus(state, app);
         }
@@ -819,6 +822,7 @@ impl EditorInputController {
             if name.starts_with("Slider_Color") {
                 crate::timeline_2d_actions::begin_color_drag(state);
                 crate::color_picker::begin_input_color_drag(app, state);
+                crate::lighting_2d_input::begin_color(state, app);
             }
             apply_slider_value(&name, t, state, app);
             self.active_drag = Some(ActiveDrag::Slider { id: name.clone(), rect });
@@ -869,9 +873,10 @@ impl EditorInputController {
             return;
         }
         if state.open_menu != OpenMenu::SceneContext { state.scene_ctx_point_2d = None; }
-        state.close_menus();
+        if !crate::lighting_2d_input::keep_menu(state, &name) { state.close_menus(); }
         state.canvas_pick_modifiers = [self.modifiers.shift_key(), self.modifiers.alt_key()];
         if handle_unity_command(&name, state, app, renderer.as_deref_mut()) {
+            crate::lighting_2d_input::after_command(state, app, &name, self.cursor_px[0]);
             if name == "RectEditPrefSizeBtn" { crate::canvas_layout_ui::reveal_preferred(state, app, tree); }
             return;
         }
@@ -936,6 +941,7 @@ impl EditorInputController {
                 if alt && !state.scene_is_2d {
                     // Unity Alt + LMB: Orbit around pivot
                     self.active_drag = Some(ActiveDrag::SceneAltOrbit);
+                } else if !self.space_held && !alt && crate::lighting_2d_gizmos::press(state, app, self.cursor_px, rect, self.modifiers.control_key()) {
                 } else if self.space_held || (!state.rect_tool && state.gizmo_mode == GizmoMode::View) {
                     // Unity Space+LMB or Q (Hand/View) tool: Pan
                     state.tile_brush.pointer_left();
@@ -968,10 +974,6 @@ impl EditorInputController {
 
             other => route_dynamic_click(other, dbl, state, app, renderer),
         }
-    }
-
-    fn handle_right_click(&self, name: &str, tree: &UiTree, state: &mut EditorState, app: &mut App) {
-        dispatch_right_click(self.cursor_px, name, tree, state, app);
     }
 
     pub fn apply_camera_fly(&mut self, state: &mut EditorState, app: &mut App, dt: f32) {

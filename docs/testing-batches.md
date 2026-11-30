@@ -2825,3 +2825,9 @@ python scripts/verify-tilemap.py --binary-dir target/debug --candidate 3975d9a
 二进制 SHA-256 前缀为 Editor `debeadb79ff1`、Player `ed632d0a5fbf`、CLI `8f860a542226`。定向测试使用 `cargo test --locked --offline -q -p <crate> <filter> -- --test-threads=1`，按上表范围筛选。同批次临时日志、PNG 和构建产物生成于 `tmp/docs-artifacts/task_fe8546fa/`，交付时已清理。
 
 v2 批次 8 累计 3/3，自动化合并验证完成。Windows 系统中文 IME-01～IME-05 留待桌面验收，分别核对候选窗 DPI、内联组合取消、实际中文超限截断、候选窗打开时跨面板点击、黑边与多行跟随。原生 Inspector／Scene 视觉、物理鼠标和跨窗焦点另验。 [Windows 桌面验收步骤](designs/canvas-mask-scroll-input-ue.md#64-windows-桌面会话真机输入法必检清单-ime-01--ime-05)
+
+### Light2D 编辑器交互（`subtask_a696cb68`，并入 `task_21c2b121`）
+
+- 变更位于 `crates/me-editor/src/` 的 `inspector_lighting_2d.rs`、`lighting_2d_{actions,geometry,gizmos,input,panel,tests}.rs`、`lighting_2d_actions/fields.rs`、`lighting_panel.rs` 及共享入口。合入依赖场景作者提交 `28316c5` 的组件事务与 `undo_with_restored`、渲染提交 `23a3fe1` 的视口预览、Sprite 几何及光图统计。
+- 局部验证使用 `cargo test --locked -q -p me-editor --bin me-editor lighting_2d -- --include-ignored`。隔离候选使用 `23a3fe1` 的渲染代码，场景以 v10 基线连接对应作者组件的 RON 和事务接口。6 项通过，0 失败。覆盖菜单节点命中与重复挂载、双向半径联动、异常修复、200 px Inspector、Gizmo 拖拽和 Esc、顶点 Delete、撤销重选、RON 侧车 GUID 与 Play／Stop。以 `1600×900` 和 `880×640` 内存回读比较，关 Scene 预览后中心黑变白，两次 Game 内容区 RGBA 完全一致。测试项目和构建目录已清理。
+- 待随 2D 光照功能合批。串行收口共享接点后，在集成候选执行 [L2D-01～L2D-12](designs/lighting-2d-ue.md#52-实现后界面审核逐项检查表-l2d-01--l2d-12)。覆盖最终场景版本与旧归档兼容、Tilemap 实际阴影轮廓发布、合并后的 Tilemap／Particle 受光入口、Game 像素相机、Frame Debugger 光图附件及 Player 离屏样例。原生窗口视觉与键鼠交互参加联合验收。

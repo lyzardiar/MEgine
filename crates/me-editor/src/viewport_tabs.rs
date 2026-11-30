@@ -36,7 +36,7 @@ pub fn build_scene_pane(
     let crumb = build_vp_breadcrumb(tree, state, w);
     tree.add_child(wrap, crumb);
     let brush_h = if tile_brush::visible(state) { tile_brush::HEIGHT } else { 0.0 };
-    let tools_h = if w < SCENE_STACKED_W { 84.0 } else if w < SCENE_COMPACT_W || brush_h > 0.0 { 48.0 } else { 0.0 };
+    let tools_h = if scene_tools_stacked(state, w) { 84.0 } else if w < SCENE_COMPACT_W || brush_h > 0.0 { 48.0 } else { 0.0 };
     let vp_h = (h - CRUMB_H - tools_h - brush_h).max(1.0);
     let scene = app.world.resource::<ExtractedScene>();
     if tools_h > 0.0 {
@@ -62,6 +62,7 @@ pub fn build_scene_pane(
     }
     crate::physics_2d::draw(tree, vp, app, state, [w, vp_h]);
     crate::rect_tool::draw(tree, vp, app, state, [w, vp_h]);
+    if !state.is_playing && state.tile_brush.mode().is_none() { crate::lighting_2d_gizmos::draw(tree, vp, app, state, [w, vp_h]); }
     if tools_h == 0.0 { build_scene_tools(tree, vp, app.world.resource::<ExtractedScene>(), state, w); }
     if !state.scene_is_2d { build_orientation_gizmo(tree, vp, state, w, if tools_h > 0.0 { 10.0 } else { 50.0 }); }
     if state.sprite_drop_hint {
@@ -124,7 +125,8 @@ pub fn build_game_pane(
     let display = [gw.round() as u32, gh.round() as u32];
     let pixel = app.world.resource::<ExtractedScene>().pixel_perfect_layout(display, crate::game_input::game_viewport_metrics(&app.world).texture_limit);
     let hidden = app.world.resource::<me_ui_bridge::CanvasRuntime>().frame().diagnostics().iter().filter(|d| d.canvas == d.entity).count();
-    let bar = build_game_toolbar(tree, state, &pixel, w, hidden);
+    let lit = app.world.resource::<ExtractedScene>().lighting_2d.active_lights() > 0;
+    let bar = build_game_toolbar(tree, state, &pixel, w, hidden, lit);
     tree.add_child(wrap, bar);
     let l = kit::hline(tree, "GameBar::line");
     tree.add_child(wrap, l);
@@ -221,7 +223,7 @@ fn build_vp_breadcrumb(tree: &mut UiTree, state: &EditorState, width: f32) -> Ui
     crumb
 }
 
-fn build_game_toolbar(tree: &mut UiTree, state: &EditorState, pixel: &Result<Option<me_render::PixelPerfectLayout>, &'static str>, width: f32, hidden: usize) -> UiNodeId {
+fn build_game_toolbar(tree: &mut UiTree, state: &EditorState, pixel: &Result<Option<me_render::PixelPerfectLayout>, &'static str>, width: f32, hidden: usize, lit: bool) -> UiNodeId {
     let has_pixel_status = !matches!(pixel, Ok(None));
     let compact = width < if hidden == 0 { 520.0 } else if has_pixel_status { 720.0 } else { 640.0 };
     let narrow = width < 360.0;
@@ -257,6 +259,7 @@ fn build_game_toolbar(tree: &mut UiTree, state: &EditorState, pixel: &Result<Opt
     };
     if let Some((caption, color)) = badge.filter(|_| hidden == 0 || width >= 380.0) {
         let label = kit::text(tree, "GamePixelPerfectStatus", &caption, 11.0, color, FontKind::SansSemibold, None);
+        if lit && let Ok(Some(layout)) = pixel { state.lighting_game_tooltip.set(Some(layout.reference_resolution)); }
         tree.add_child(bar, label);
     }
     let sp = kit::spacer(tree, "GameToolbar::sp");
@@ -384,8 +387,11 @@ fn float_bar(tree: &mut UiTree, name: &str, x: f32, w: f32) -> UiNodeId {
     )
 }
 
+fn scene_tools_stacked(state: &EditorState, w: f32) -> bool { w < if state.scene_is_2d { 455.0 } else { SCENE_STACKED_W } }
+
 fn build_scene_tools(tree: &mut UiTree, parent: UiNodeId, scene: &ExtractedScene, state: &EditorState, w: f32) {
-    let compact = w < SCENE_COMPACT_W;
+    let light_icon_only = w < SCENE_COMPACT_W;
+    let compact = light_icon_only || state.scene_is_2d && w < 686.0;
     let tool_box = if compact { 22.0 } else { 26.0 };
     let pivot_lbl = match state.handle_pivot { HandlePivot::Pivot => "Pivot", HandlePivot::Center => "Center" };
     let space_lbl = match state.handle_space { HandleSpace::Global => "Global", HandleSpace::Local => "Local" };
@@ -437,8 +443,9 @@ fn build_scene_tools(tree: &mut UiTree, parent: UiNodeId, scene: &ExtractedScene
     };
     let d2_w = 18.0 + kit::measure("2D", 12.0, FontKind::Sans);
     let shade_w = 18.0 + 21.0 + kit::measure(shade, 12.0, FontKind::Sans) + 20.0;
-    let right_w = d2_w + if compact { tool_box } else { shade_w } + 3.0 * tool_box + 18.0;
-    let stack = w < SCENE_STACKED_W;
+    let lighting_width = if !state.scene_is_2d { 0.0 } else if light_icon_only { tool_box + 2.0 } else { 118.0 };
+    let right_w = d2_w + if compact { tool_box } else { shade_w } + 3.0 * tool_box + 18.0 + lighting_width;
+    let stack = scene_tools_stacked(state, w);
     let right = float_bar(tree, "SceneViewOverlay", if stack { 12.0 } else { w - right_w - 12.0 }, right_w);
     if stack {
         tree.set_style(right, UiStyle { absolute_pos: Some([12.0, 46.0]), ..tree.get(right).unwrap().style });
@@ -453,6 +460,15 @@ fn build_scene_tools(tree: &mut UiTree, parent: UiNodeId, scene: &ExtractedScene
     let gz_btn = kit::icon_btn(tree, state, "ToggleGizmosBtn", ic::EYE, tool_box, 14.0, state.show_gizmos, if state.show_gizmos { pk::WHITE } else { pk::MUTED });
     tree.set_style(gz_btn, UiStyle { height: Some(24.0), ..tree.get(gz_btn).unwrap().style });
     tree.add_child(right, gz_btn);
+    if state.scene_is_2d {
+        let id = "Btn_SceneToggle2dLighting";
+        let enabled = state.scene_lighting_2d;
+        let color = if enabled { pk::IC_LIGHT } else { pk::MUTED };
+        let button = if light_icon_only { kit::icon_btn(tree, state, id, ic::SUN, tool_box, 14.0, false, color) }
+            else { kit::text_btn(tree, state, id, Some(ic::SUN), if enabled { "2D Light: ON" } else { "2D Light: OFF" }, false, 24.0, false, false, color) };
+        if enabled { tree.set_style(button, UiStyle { fill_color: [0.231, 0.188, 0.086, 1.0], border_color: pk::IC_LIGHT, border_width: 1.0, ..tree.get(button).unwrap().style }); }
+        tree.add_child(right, button);
+    }
     let f = kit::icon_btn(tree, state, "InspFocusBtn", ic::CROSSHAIR, tool_box, 14.0, false, if state.selected.is_some() { pk::TEXT } else { pk::DIM });
     tree.set_style(f, UiStyle { height: Some(24.0), ..tree.get(f).unwrap().style });
     tree.add_child(right, f);

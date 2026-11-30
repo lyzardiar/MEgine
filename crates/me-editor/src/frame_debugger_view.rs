@@ -88,7 +88,9 @@ impl EditorCompositor {
         });
         if debug.is_some() { self.frame_debug_blitters.get_or_insert_with(|| DebugBlitters::new(&self.gpu, self.output_format)); }
         else { self.frame_debug_blitters = None; }
-        self.render_composite(scenes, overlay, game_gizmos, paint, swapchain_view, swapchain_size, debug)
+        let stats = self.render_composite(scenes, overlay, game_gizmos, paint, swapchain_view, swapchain_size, debug);
+        state.lighting_stats = self.lighting_stats;
+        stats
     }
 
     fn update_debugger(&mut self, scenes: &[(u32, &ExtractedScene, u32, u32)], overlay: ViewportOverlayConfig,

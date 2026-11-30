@@ -44,6 +44,14 @@ mod inspector_tilemap;
 mod keyboard;
 mod kit;
 mod lighting_panel;
+mod inspector_lighting_2d;
+mod lighting_2d_actions;
+mod lighting_2d_gizmos;
+mod lighting_2d_geometry;
+mod lighting_2d_input;
+mod lighting_2d_panel;
+#[cfg(test)]
+mod lighting_2d_tests;
 mod menu_engine;
 mod menus;
 mod mesh_inspector;

@@ -56,6 +56,7 @@ pub(crate) fn build(tree: &mut UiTree, app: &App, state: &EditorState, parent: U
         let row = field(tree, state, body, "OrderInLayer", "Order in Layer", &sprite.order_in_layer.to_string(), 24.0);
         action(tree, state, row, "OrderDecBtn", "−");
         action(tree, state, row, "OrderIncBtn", "+");
+        crate::inspector_lighting_2d::renderer_mode(tree, app, state, body, sprite);
         picker(tree, state, body, "SpriteDrawModePickBtn", "Draw Mode", &format!("{:?}", sprite.draw_mode));
         if sprite.draw_mode != SpriteDrawMode::Simple {
             let [x, y] = sprite.size.map_or([String::new(), String::new()], |size| size.map(fmt_num));

@@ -52,6 +52,8 @@ pub struct EditorCompositor {
     pub text_engine: TextEngine,
     viewports: Vec<ViewportRenderTarget>,
     pub(crate) canvas: CanvasPreview,
+    scene_lighting_preview: me_render::Lighting2DPreview,
+    pub(crate) lighting_stats: Option<me_render::Lighting2DStats>,
     frame_debug_capture: Capture,
     frame_debug_blitters: Option<DebugBlitters>,
     animation_preview: Option<me_app::App>,
@@ -91,6 +93,8 @@ impl EditorCompositor {
             text_engine,
             viewports: Vec::new(),
             canvas: CanvasPreview::default(),
+            scene_lighting_preview: Default::default(),
+            lighting_stats: None,
             frame_debug_capture: frame_debugger_capture::capture,
             frame_debug_blitters: None,
             animation_preview: None,
@@ -102,11 +106,13 @@ impl EditorCompositor {
     }
 
     pub(crate) fn prepare_views(&mut self, app: &mut me_app::App, state: &mut crate::state::EditorState, paint: &PaintOutput) -> (crate::ViewportSceneSlot, crate::ViewportSceneSlot, crate::ViewportSceneSlot) {
+        self.scene_lighting_preview = crate::lighting_2d_panel::preview(state);
         let preview = crate::timeline_2d_actions::render_app(state, app, &mut self.animation_preview);
         let presented = if preview { self.animation_preview.as_mut().unwrap() } else { app };
         let (mut scene, mesh, mut game) = crate::collect_active_views(presented, state, paint);
         let resources = CanvasResources { gpu: &self.gpu, renderer: &mut self.scene_renderer, atlas: &mut self.glyph_atlas, text: &mut self.text_engine };
         self.canvas.prepare(presented, state, paint, [Some(&mut scene), Some(&mut game)], resources);
+        crate::lighting_2d_geometry::sync_textures(state, &mut presented.world, &self.canvas);
         (scene, mesh, game)
     }
 
@@ -115,8 +121,10 @@ impl EditorCompositor {
     }
 
     pub(crate) fn prepare_canvas(&mut self, app: &mut me_app::App, state: &mut crate::state::EditorState, paint: &PaintOutput, scene: &mut crate::ViewportSceneSlot, game: &mut crate::ViewportSceneSlot) {
+        self.scene_lighting_preview = crate::lighting_2d_panel::preview(state);
         let resources = CanvasResources { gpu: &self.gpu, renderer: &mut self.scene_renderer, atlas: &mut self.glyph_atlas, text: &mut self.text_engine };
         self.canvas.prepare(app, state, paint, [Some(scene), Some(game)], resources);
+        crate::lighting_2d_geometry::sync_textures(state, &mut app.world, &self.canvas);
     }
 
     pub(crate) fn capture_game(&mut self, app: &mut me_app::App, state: &mut crate::state::EditorState, slot: me_ui::UiRect) -> Result<image::RgbaImage, Box<dyn std::error::Error>> {
@@ -217,6 +225,7 @@ impl EditorCompositor {
         let texture_limit = self.gpu.device.limits().max_texture_dimension_2d;
         let mut pixel_game = false;
         let mut game_stats = None;
+        self.lighting_stats = None;
         for &(view_id, scene, w, h) in scenes {
             if debug.as_ref().is_some_and(|debug| debug.target == view_id) { continue; }
             self.ensure_blitter(view_id);
@@ -231,7 +240,9 @@ impl EditorCompositor {
             if let Some(rt) = self.viewports.iter().find(|v| v.view_id == view_id) {
                 let target = me_render::FrameTarget { color: &rt.view, depth: Some(&rt.depth_view), size: [rt.width, rt.height], format: self.output_format };
                 let primitives = self.canvas.primitives(view_id);
-                let stats = self.scene_renderer.render_frame_with_draws(scene, target, me_render::CanvasDraw { primitives, glyph_atlas: (!primitives.is_empty()).then_some(&self.glyph_atlas) });
+                let preview = if view_id == 0 { self.scene_lighting_preview } else { me_render::Lighting2DPreview::Enabled };
+                let stats = self.scene_renderer.render_frame_with_draws_lighting(scene, target, me_render::CanvasDraw { primitives, glyph_atlas: (!primitives.is_empty()).then_some(&self.glyph_atlas) }, preview, None);
+                crate::lighting_2d_panel::report_stats(&mut self.lighting_stats, view_id, scene, stats.lighting);
                 if view_id == 2 { game_stats = Some(stats); }
                 if let Some((overlay, projection, depth)) = viewport_overlay(view_id, scene, [w, h], texture_limit, overlay, game_gizmos) {
                     self.overlay_renderer.render_desc_with_depth(&self.gpu, &rt.view, depth.then_some(&rt.depth_view), projection, overlay);
