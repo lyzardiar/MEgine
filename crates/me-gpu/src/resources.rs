@@ -123,6 +123,7 @@ impl StagingRing {
 
 /// Manages resident GPU textures & exposes a DX12 `TEXTURE_BINDING_ARRAY` bind group (slot 0 = white fallback).
 pub struct BindlessTextureTable {
+    pub(crate) identity: std::sync::Arc<()>,
     slots_per_page: u32,
     textures: Vec<(wgpu::Texture, wgpu::TextureView)>,
     pub layout: wgpu::BindGroupLayout,
@@ -187,6 +188,7 @@ impl BindlessTextureTable {
             label: Some(label), mag_filter: filter, min_filter: filter, mipmap_filter, ..Default::default()
         });
         let mut table = Self {
+            identity: std::sync::Arc::new(()),
             slots_per_page: count,
             textures: Vec::new(),
             layout,
@@ -248,7 +250,7 @@ impl BindlessTextureTable {
         let index = usize::from(slot);
         if slot == 0 || index >= self.textures.len() { return false; }
         self.textures[index] = Self::cooked_texture(gpu, cooked);
-        let page = self.batch_key(slot);
+        let page = self.binding_page(slot);
         self.groups[page] = None;
         true
     }
@@ -317,7 +319,7 @@ impl BindlessTextureTable {
             return 0;
         };
         self.textures.push((texture, view));
-        let page = self.batch_key(id);
+        let page = self.binding_page(id);
         if self.groups.len() <= page {
             self.groups.resize_with(page + 1, || None);
         }
@@ -333,7 +335,8 @@ impl BindlessTextureTable {
         &self.textures[0].1
     }
 
-    pub(crate) fn batch_key(&self, texture: u16) -> usize {
+    /// GPU binding page for a texture handle. Missing handles resolve to the white fallback.
+    pub fn binding_page(&self, texture: u16) -> usize {
         let id = usize::from(texture);
         if id >= self.textures.len() {
             return 0;

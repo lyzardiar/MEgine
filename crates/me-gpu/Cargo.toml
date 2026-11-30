@@ -19,3 +19,4 @@ tracing.workspace = true
 
 [dev-dependencies]
 me-jobs.workspace = true
+wgpu = { workspace = true, features = ["counters"] }
