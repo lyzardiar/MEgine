@@ -4,7 +4,7 @@ use me_asset::SpriteFilterMode;
 use me_base::{AssetGuid, Mat4, SpriteDrawMode, Vec3};
 use me_base::sprite_geometry::{SpriteGeometry, SpriteGeometryIssue, warn_sprite_geometry};
 use me_ecs::{Component, Entity, HierarchyOrder, LocalTransform, Query, SceneHierarchy, WorldTransform};
-use me_gpu::{OrderedQuad, QuadFilter};
+use me_gpu::{OrderedQuad, OrderedQuadSource, QuadFilter};
 use std::collections::{HashMap, HashSet};
 use std::sync::{Mutex, OnceLock};
 
@@ -162,12 +162,17 @@ pub(crate) struct PixelGrid2D {
     pub(crate) ppu: u32,
 }
 
-pub(crate) fn build_sprite_quads(sprites: &[ExtractedSprite], textures: &HashMap<(AssetGuid, u32), SpriteTexture>, quads: &mut Vec<OrderedQuad>, pixel_grid: Option<PixelGrid2D>) {
+pub(crate) fn build_sprite_quads(sprites: &[ExtractedSprite], textures: &HashMap<(AssetGuid, u32), SpriteTexture>, quads: &mut Vec<OrderedQuad>, pixel_grid: Option<PixelGrid2D>, capture_sources: bool) {
     quads.clear();
     for sprite in sprites {
         let texture = sprite.sprite_guid.filter(|_| !sprite.missing_texture).and_then(|guid| textures.get(&(guid, sprite.sprite_slice_id))).copied();
         let start = quads.len();
         append_sprite_quads(sprite, texture, quads, pixel_grid);
+        if capture_sources {
+            let source = OrderedQuadSource { entity_bits: sprite.entity.to_bits(), sprite_guid: sprite.sprite_guid,
+                sprite_slice_id: sprite.sprite_slice_id, sprite_sort_key: Some(sprite.sort_key) };
+            for quad in &mut quads[start..] { *quad = quad.with_debug_source(source); }
+        }
         if tracing::enabled!(tracing::Level::TRACE) && quads.len() > start {
             tracing::trace!(entity = ?sprite.entity, sort_key = ?sprite.sort_key, guid = ?sprite.sprite_guid, slice_id = sprite.sprite_slice_id,
                 slot = texture.map_or(0, |texture| texture.texture), draw_mode = ?sprite.draw_mode, quad_count = quads.len() - start, "Submit world sprite");

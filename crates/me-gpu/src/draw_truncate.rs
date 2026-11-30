@@ -19,6 +19,27 @@ impl DrawTruncateCursor {
     }
 }
 
+/// CPU-side identity carried by a source quad. Entity bits retain the generation.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct OrderedQuadSource {
+    pub entity_bits: u64,
+    pub sprite_guid: Option<me_base::AssetGuid>,
+    pub sprite_slice_id: u32,
+    pub sprite_sort_key: Option<(i32, i32, i32, u32)>,
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+#[repr(usize)]
+pub enum OrderedQuadKind { Solid, Sprite, Glyph, Missing }
+
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct OrderedDrawSource {
+    /// A range in the same instance buffer and index space as the actual draw.
+    pub instances: std::ops::Range<u32>,
+    pub kind: OrderedQuadKind,
+    pub source: OrderedQuadSource,
+}
+
 /// Debug information for one actual ordered quad or projected-triangle draw.
 pub struct OrderedDrawInfo {
     pub vertices: std::ops::Range<u32>,
@@ -26,6 +47,7 @@ pub struct OrderedDrawInfo {
     pub texture_page: usize,
     /// Solid, sprite, glyph, and missing sprite source quads, in that order.
     pub quads_by_kind: [u32; 4],
+    pub sources: Vec<OrderedDrawSource>,
     pub cpu_encode_us: f64,
 }
 

@@ -5,7 +5,8 @@ use me_ecs::{LocalTransform, ParentEntity, SceneActive, WorldTransform};
 use me_gpu::{GlyphAtlas, GpuDevice, GpuDeviceConfig, OrderedPrimitive, wgpu};
 use me_platform::MouseButton::Left;
 use me_render::{Camera3D, CameraProjection, CanvasDraw, ExtractedScene, PixelPerfectCamera2D, RenderPlugin, SceneRenderer};
-use me_scene::{CanvasScaleMode, CanvasScaler, RectTransform, RuntimeCanvasCameraBinding, UiButton, UiCanvas, UiImage, UiText, load_scene_ron, restore_scene_snapshot};
+use me_render::{FrameDebugCaptureInput, FrameDebugTarget};
+use me_scene::{CanvasRenderMode, CanvasScaleMode, CanvasScaler, RectTransform, RuntimeCanvasCameraBinding, UiButton, UiCanvas, UiImage, UiText, load_scene_ron, restore_scene_snapshot};
 use me_ui::{TextEngine, UiRect};
 use std::{collections::HashMap, path::Path};
 
@@ -62,6 +63,22 @@ fn fixture_gpu_pixels_hit_and_click_share_one_paint_order() {
         let [w, h] = size;
         let (rgba, _) = renderer.render_headless_capture_with_draws(app.world.resource::<ExtractedScene>(), w, h,
             CanvasDraw { primitives: &stream, glyph_atlas: Some(&atlas) }).unwrap();
+        if size == [1280, 720] {
+            let capture = renderer.capture_frame_debug(FrameDebugCaptureInput { target: FrameDebugTarget::GameView, size,
+                format: wgpu::TextureFormat::Rgba8UnormSrgb, scene: app.world.resource::<ExtractedScene>(),
+                canvas: CanvasDraw { primitives: &stream, glyph_atlas: Some(&atlas) }, overlay: None }, None).unwrap();
+            let mut modes = Vec::new();
+            for source in capture.report().events.iter().filter(|draw| draw.stage_tag == "canvas_quad_batch").flat_map(|draw| &draw.quad_sources) {
+                let entity = Entity::from_bits(source.entity_bits);
+                let node = runtime.frame().node(entity).expect("reported source is a real Canvas node");
+                let mode = runtime.frame().root(node.canvas).unwrap().mode;
+                if modes.last() != Some(&mode) { modes.push(mode); }
+            }
+            assert_eq!(modes, [CanvasRenderMode::WorldSpace, CanvasRenderMode::ScreenSpaceCamera, CanvasRenderMode::ScreenSpaceOverlay]);
+            let replay = capture.preview().read_rgba8(&gpu).unwrap();
+            assert_eq!(replay.len(), rgba.len());
+            assert_eq!(replay.iter().zip(&rgba).map(|(a, b)| a.abs_diff(*b)).max(), Some(0));
+        }
         for (i, ([x, y], expected)) in points.into_iter().zip(selected).enumerate() {
             let offset = ((y * w + x) * 4) as usize;
             assert_eq!(&rgba[offset..offset + 3], &colors[i], "{size:?} at {x},{y}");

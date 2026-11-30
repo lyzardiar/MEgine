@@ -5,7 +5,7 @@ use crate::canvas_projection::mat4_from_2d;
 use bevy_ecs::prelude::*;
 use me_base::{AssetGuid, Mat4, SpriteDrawMode, Vec3};
 use me_base::sprite_geometry::{SpriteGeometry, SpriteGeometryIssue, warn_sprite_geometry};
-use me_gpu::{GlyphAtlas, GpuDevice, OrderedPrimitive, OrderedQuad, OrientedClip, ProjectedQuad};
+use me_gpu::{GlyphAtlas, GpuDevice, OrderedPrimitive, OrderedQuad, OrderedQuadSource, OrientedClip, ProjectedQuad};
 pub use me_render::SpriteTexture as CanvasSprite;
 use me_scene::{UiButton, UiImage, UiText, UiTextAlignH, UiTextAlignV};
 use me_ui::pointer::ButtonState;
@@ -30,6 +30,14 @@ pub struct CanvasDrawCommand<'a> {
     pub primitive: CanvasPrimitive<'a>,
     /// Rect and clip are in the node's top-down local space for projected commands.
     pub projected: bool,
+    sprite_guid: Option<AssetGuid>,
+    sprite_slice_id: u32,
+}
+
+impl CanvasDrawCommand<'_> {
+    pub fn debug_source(&self) -> OrderedQuadSource {
+        OrderedQuadSource { entity_bits: self.entity.to_bits(), sprite_guid: self.sprite_guid, sprite_slice_id: self.sprite_slice_id, sprite_sort_key: None }
+    }
 }
 
 impl CanvasRuntime {
@@ -70,7 +78,8 @@ impl CanvasRuntime {
                         } else { UiRect { x, y, width: x1 - x0, height: y1 - y0 } };
                         if intersect_rect(rect, clip).is_some() {
                             let primitive = CanvasPrimitive::SpriteTile { sprite, source: region.source, sample: region.sample };
-                            commands.push(CanvasDrawCommand { entity: node.entity, rect, clip, color, primitive, projected });
+                            commands.push(CanvasDrawCommand { entity: node.entity, rect, clip, color, primitive, projected,
+                                sprite_guid: image.sprite_guid, sprite_slice_id: image.sprite_slice_id });
                         }
                     }
                 } else {
@@ -86,7 +95,8 @@ impl CanvasRuntime {
                     } else {
                         CanvasPrimitive::Solid { corner_radius: (image.corner_radius * node.target_scale_y).max(0.0).min(rect.width.min(rect.height) * 0.5) }
                     };
-                    commands.push(CanvasDrawCommand { entity: node.entity, rect, clip, color, primitive, projected });
+                    commands.push(CanvasDrawCommand { entity: node.entity, rect, clip, color, primitive, projected,
+                        sprite_guid: image.sprite_guid, sprite_slice_id: image.sprite_slice_id });
                 }
             }
             if let Some(text) = world.get::<UiText>(node.entity) && !text.text.is_empty() {
@@ -102,7 +112,8 @@ impl CanvasRuntime {
                 };
                 let layout = CanvasTextLayout { line_height_scale: text.line_height_scale, vertical, wrap: text.wrap, pixel_perfect: node.pixel_perfect };
                 let primitive = CanvasPrimitive::Text { text: &text.text, font_size: text.font_size * node.target_scale_y, horizontal, layout };
-                commands.push(CanvasDrawCommand { entity: node.entity, rect, clip: visible_rect, color: text.color, primitive, projected });
+                commands.push(CanvasDrawCommand { entity: node.entity, rect, clip: visible_rect, color: text.color, primitive, projected,
+                    sprite_guid: None, sprite_slice_id: 0 });
             }
         }
         commands
@@ -169,12 +180,12 @@ impl CanvasRuntime {
                     let run = TextRun { text, font_size, font: FontKind::Sans, color: command.color, rect: command.rect, clip: clip_bounds(command.clip), align: horizontal, ellipsis: false };
                     text_engine.emit_canvas_text(gpu, atlas, run, layout, &mut glyphs);
                     for glyph in glyphs.drain(..) {
-                        emit(command, OrderedQuad::glyph(glyph.bounds, glyph.uv_rect, glyph.color, clip));
+                        emit(command, OrderedQuad::glyph(glyph.bounds, glyph.uv_rect, glyph.color, clip).with_debug_source(command.debug_source()));
                     }
                     continue;
                 }
             };
-            emit(command, quad);
+            emit(command, quad.with_debug_source(command.debug_source()));
         }
     }
 }
