@@ -205,10 +205,8 @@ pub fn pick_gizmo_axis(
                     let r = radial.length();
                     let err = (r - radius).abs();
                     // Prefer front hemisphere of the rotation sphere just like Unity
-                    if err <= band && radial.normalize_or_zero().dot(view_dir) > -0.25 {
-                        if best.is_none_or(|(_, e)| err < e) {
-                            best = Some((ax, err));
-                        }
+                    if err <= band && radial.normalize_or_zero().dot(view_dir) > -0.25 && best.is_none_or(|(_, e)| err < e) {
+                        best = Some((ax, err));
                     }
                 }
             }
@@ -357,7 +355,7 @@ pub fn pick_entity_ray_meshes(
         let max_local_t = best_t * local_len;
         let mut hit_local_t = max_local_t;
         let mut hit_any = false;
-        for tri in pm.indices.chunks_exact(3) {
+        for tri in pm.indices.as_chunks::<3>().0 {
             let (i0, i1, i2) = (tri[0] as usize, tri[1] as usize, tri[2] as usize);
             if i0 >= pm.positions.len() || i1 >= pm.positions.len() || i2 >= pm.positions.len() {
                 continue;

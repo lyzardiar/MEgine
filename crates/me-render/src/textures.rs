@@ -467,7 +467,7 @@ fn linear_to_srgb_lut() -> &'static [u8; 4097] {
 }
 
 fn renormalize_normals(rgba: &mut [u8]) {
-    for px in rgba.chunks_exact_mut(4) {
+    for px in rgba.as_chunks_mut::<4>().0 {
         let nx = px[0] as f32 * (2.0 / 255.0) - 1.0;
         let ny = px[1] as f32 * (2.0 / 255.0) - 1.0;
         let nz = (px[2] as f32 * (2.0 / 255.0) - 1.0).max(0.05);
@@ -682,7 +682,7 @@ fn resample_rgba_bilinear(sw: u32, sh: u32, src: &[u8], dst: u32) -> Vec<u8> {
     if src.len() < expected || sw == 0 || sh == 0 {
         return out;
     }
-    if sw >= dst * 2 && sh >= dst * 2 && sw % dst == 0 && sh % dst == 0 {
+    if dst != 0 && sw >= dst * 2 && sh >= dst * 2 && sw.is_multiple_of(dst) && sh.is_multiple_of(dst) {
         let bx = (sw / dst) as usize;
         let by = (sh / dst) as usize;
         let count = (bx * by) as u32;

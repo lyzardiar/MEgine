@@ -3,8 +3,8 @@
 
 use crate::state::EditorState;
 use me_app::App;
-use me_base::{Quat, Vec2, Vec3};
-use me_ecs::LocalTransform;
+use me_base::{Mat3, Quat, Vec2, Vec3};
+use me_ecs::{LocalTransform, ParentEntity, WorldTransform};
 use me_render::{
     pick_gizmo_axis, ray_line_closest, ray_plane_intersect, screen_to_world_ray, GizmoAxis,
     GizmoMode,
@@ -23,6 +23,7 @@ pub struct GizmoDragState {
     pub start_cursor_x: f32,
     pub start_angle: f32,
     pub initial: LocalTransform,
+    world_to_parent: Mat3,
 }
 
 pub fn scene_ray(state: &EditorState, cursor: [f32; 2], vp_rect: UiRect) -> me_ecs::spatial_bvh::Ray3 {
@@ -114,6 +115,20 @@ pub fn try_begin_gizmo_drag(
     let basis_rot = state.gizmo_basis_rotation(app, e);
     let ray = scene_ray(state, cursor, vp_rect);
     let axis = pick_gizmo_axis(ray, state.gizmo_mode, origin, basis_rot, gizmo_scale_at(state, origin))?;
+    let mut world_to_parent = Mat3::IDENTITY;
+    if state.gizmo_mode == GizmoMode::Translate
+        && let Some(parent) = app.world.get::<ParentEntity>(e).and_then(|p| app.world.get::<WorldTransform>(p.0))
+    {
+        let parent_to_world = Mat3::from_mat4(parent.to_mat4());
+        let determinant = parent_to_world.determinant();
+        if determinant == 0.0 || !determinant.is_finite() {
+            return None;
+        }
+        world_to_parent = parent_to_world.inverse();
+        if !world_to_parent.is_finite() {
+            return None;
+        }
+    }
     state.hovered_gizmo_axis = Some(axis);
     let axis_dir = (basis_rot * axis.unit()).normalize_or_zero();
     let (start_param, _) = ray_line_closest(ray, origin, axis_dir);
@@ -132,6 +147,7 @@ pub fn try_begin_gizmo_drag(
         start_cursor_x: cursor[0],
         start_angle,
         initial,
+        world_to_parent,
     })
 }
 
@@ -152,21 +168,21 @@ pub fn apply_gizmo_drag(
     match drag.mode {
         GizmoMode::View => {}
         GizmoMode::Translate => {
-            if let (Some(pn_local), Some(start_hit)) = (drag.axis.plane_normal(), drag.start_plane_hit) {
+            let world_delta = if let Some(pn_local) = drag.axis.plane_normal() {
                 let pn = (drag.basis_rot * pn_local).normalize_or_zero();
-                if let Some(cur_hit) = ray_plane_intersect(ray, drag.origin, pn) {
-                    let delta = cur_hit - start_hit;
-                    let snapped = Vec3::new(
-                        state.snap_val(delta.x, force_snap),
-                        state.snap_val(delta.y, force_snap),
-                        state.snap_val(delta.z, force_snap),
-                    );
-                    tr.translation = (drag.origin + snapped).to_array();
-                }
+                let (Some(start_hit), Some(cur_hit)) = (drag.start_plane_hit, ray_plane_intersect(ray, drag.origin, pn)) else { return };
+                let delta = drag.basis_rot.conjugate() * (cur_hit - start_hit);
+                let snapped = Vec3::new(state.snap_val(delta.x, force_snap), state.snap_val(delta.y, force_snap), state.snap_val(delta.z, force_snap));
+                drag.basis_rot * (snapped * (Vec3::ONE - pn_local))
             } else {
                 let (cur_param, _) = ray_line_closest(ray, drag.origin, axis_dir);
                 let delta = state.snap_val(cur_param - drag.start_param, force_snap);
-                tr.translation = (drag.origin + axis_dir * delta).to_array();
+                axis_dir * delta
+            };
+            // The visible center may be offset from the entity pivot, and the delta is in world space.
+            let translation = Vec3::from_array(drag.initial.translation) + drag.world_to_parent * world_delta;
+            if translation.is_finite() {
+                tr.translation = translation.to_array();
             }
         }
         GizmoMode::Rotate => {
@@ -216,4 +232,129 @@ fn compute_ring_angle(
     let hit = ray_plane_intersect(ray, origin, normal)?;
     let d = hit - origin;
     Some(d.dot(v).atan2(d.dot(u)))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::state::{HandlePivot, HandleSpace};
+    use me_app::CorePlugin;
+    use me_render::{MeshMetadata, MeshRenderer};
+
+    const VIEWPORT: UiRect = UiRect { x: 30.0, y: 70.0, width: 1280.0, height: 720.0 };
+
+    fn cursor_for(state: &EditorState, point: Vec3) -> [f32; 2] {
+        let cam = state.build_scene_camera(VIEWPORT.width / VIEWPORT.height);
+        let ndc = (cam.proj * cam.view).project_point3(point);
+        [VIEWPORT.x + (1.0 + ndc.x) * 0.5 * VIEWPORT.width, VIEWPORT.y + (1.0 - ndc.y) * 0.5 * VIEWPORT.height]
+    }
+
+    fn point_on_handle(state: &mut EditorState, axis: GizmoAxis, origin: Vec3, basis: Quat) -> Vec3 {
+        state.cam_target = origin;
+        for yaw in [0.72, -0.72, 2.3, -2.3] {
+            state.cam_yaw = yaw;
+            state.cam_pitch = -0.55;
+            let scale = gizmo_scale_at(state, origin);
+            let offset = match axis.plane_normal() {
+                Some(normal) => (Vec3::ONE - normal) * 0.33,
+                None => axis.unit() * 0.90,
+            };
+            let point = origin + basis * offset * scale;
+            let ray = scene_ray(state, cursor_for(state, point), VIEWPORT);
+            if pick_gizmo_axis(ray, GizmoMode::Translate, origin, basis, scale) == Some(axis) {
+                return point;
+            }
+        }
+        panic!("Could not pick the {axis:?} translation handle");
+    }
+
+    fn assert_vec(actual: Vec3, expected: Vec3, axis: GizmoAxis) {
+        assert!(actual.abs_diff_eq(expected, 0.002), "{axis:?}: expected {expected:?}, got {actual:?}");
+    }
+
+    #[test]
+    fn translate_bistro_offset_mesh_on_all_axes_and_planes() {
+        let center = Vec3::new(-15.878, 0.89, 12.515);
+        for (parented, local_space) in [(false, false), (false, true), (true, false), (true, true)] {
+            let mut app = App::new();
+            app.add_plugin(CorePlugin);
+            let local_rotation = Quat::from_rotation_y(0.31);
+            let initial = LocalTransform { translation: if parented { [1.0, 2.0, 3.0] } else { [0.0; 3] }, rotation: local_rotation.to_array(), ..LocalTransform::IDENTITY };
+            let child = app.world.spawn((initial, WorldTransform::IDENTITY, MeshRenderer::default())).id();
+            let mut parent_rotation = Quat::IDENTITY;
+            if parented {
+                let grand = LocalTransform { translation: [9.0, -4.0, 8.0], rotation: Quat::from_rotation_z(0.48).to_array(), scale: [2.0, 0.7, 1.3], ..LocalTransform::IDENTITY };
+                let parent = LocalTransform { translation: [-2.0, 3.0, 6.0], rotation: Quat::from_rotation_x(-0.4).to_array(), scale: [0.9, 1.6, 0.5], ..LocalTransform::IDENTITY };
+                parent_rotation = Quat::from_array(grand.rotation) * Quat::from_array(parent.rotation);
+                let grand_id = app.world.spawn((grand, WorldTransform::IDENTITY)).id();
+                let parent_id = app.world.spawn((parent, WorldTransform::IDENTITY, ParentEntity(grand_id))).id();
+                app.world.entity_mut(child).insert(ParentEntity(parent_id));
+            }
+            app.tick_edit_only();
+            let mut state = EditorState::default();
+            state.selected = Some(child);
+            state.gizmo_mode = GizmoMode::Translate;
+            state.handle_pivot = HandlePivot::Center;
+            state.handle_space = if local_space { HandleSpace::Local } else { HandleSpace::Global };
+            state.snap_enabled = false;
+            state.snap_increment = 0.5;
+            state.mesh_registry_snapshot.push(MeshMetadata {
+                mesh_id: app.world.get::<MeshRenderer>(child).unwrap().mesh_id,
+                name: "Bistro Vespa".into(),
+                source_path: None,
+                is_builtin: false,
+                vertex_count: 0,
+                triangle_count: 0,
+                submesh_count: 0,
+                vertex_stride: 0,
+                vram_bytes: 0,
+                aabb_min: (center - Vec3::ONE).to_array(),
+                aabb_max: (center + Vec3::ONE).to_array(),
+                sphere_center: center.to_array(),
+                sphere_radius: 1.0,
+            });
+            let original_world = *app.world.get::<WorldTransform>(child).unwrap();
+            let origin = original_world.to_mat4().transform_point3(center);
+            let basis = if local_space { (parent_rotation * local_rotation).normalize() } else { Quat::IDENTITY };
+            assert!(state.gizmo_basis_rotation(&app, child).abs_diff_eq(basis, 0.0001));
+            for axis in [GizmoAxis::X, GizmoAxis::Y, GizmoAxis::Z, GizmoAxis::XY, GizmoAxis::XZ, GizmoAxis::YZ] {
+                let start = point_on_handle(&mut state, axis, origin, basis);
+                let cursor = cursor_for(&state, start);
+                let drag = try_begin_gizmo_drag(cursor, VIEWPORT, &mut state, &app).expect("translation handle");
+                assert_eq!(drag.axis, axis);
+                assert_vec(drag.origin, origin, axis);
+                apply_gizmo_drag(&drag, cursor, false, &state, &mut app);
+                assert_vec(Vec3::from_array(app.world.get::<LocalTransform>(child).unwrap().translation), Vec3::from_array(initial.translation), axis);
+
+                let mask = axis.plane_normal().map_or_else(|| axis.unit(), |normal| Vec3::ONE - normal);
+                let delta = Vec3::new(0.43, -0.79, 1.24) * mask;
+                let end = cursor_for(&state, start + basis * delta);
+                for snap in [false, true] {
+                    apply_gizmo_drag(&drag, end, snap, &state, &mut app);
+                    app.tick_edit_only();
+                    let observed = app.world.get::<WorldTransform>(child).unwrap().translation() - original_world.translation();
+                    let expected = if snap { Vec3::new(0.5, -1.0, 1.0) * mask } else { delta };
+                    assert_vec(observed, basis * expected, axis);
+                }
+                *app.world.get_mut::<LocalTransform>(child).unwrap() = initial;
+                app.tick_edit_only();
+            }
+        }
+    }
+
+    #[test]
+    fn translate_refuses_a_singular_parent() {
+        let mut app = App::new();
+        app.add_plugin(CorePlugin);
+        let parent = LocalTransform { scale: [0.0, 1.0, 1.0], ..LocalTransform::IDENTITY };
+        let parent_id = app.world.spawn((parent, WorldTransform::IDENTITY)).id();
+        let child = app.world.spawn((LocalTransform::IDENTITY, WorldTransform::IDENTITY, ParentEntity(parent_id))).id();
+        app.tick_edit_only();
+        let mut state = EditorState::default();
+        state.selected = Some(child);
+        state.gizmo_mode = GizmoMode::Translate;
+        let start = point_on_handle(&mut state, GizmoAxis::Y, Vec3::ZERO, Quat::IDENTITY);
+        let cursor = cursor_for(&state, start);
+        assert!(try_begin_gizmo_drag(cursor, VIEWPORT, &mut state, &app).is_none());
+    }
 }

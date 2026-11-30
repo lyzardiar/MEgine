@@ -46,8 +46,7 @@ pub(crate) fn emit_unity_gizmo(
     tris: &mut Vec<SolidVertex>,
     lines: &mut Vec<LineVertex>,
     mode: GizmoMode,
-    origin: Vec3,
-    rot: Quat,
+    (origin, rot): (Vec3, Quat),
     scale: f32,
     camera_pos: Vec3,
     active: Option<GizmoAxis>,
@@ -99,8 +98,8 @@ pub(crate) fn emit_unity_gizmo(
                 let shaft_start = origin + dir * (s * 0.04);
                 let shaft_end = origin + dir * (s * 0.82);
                 let tip = origin + dir * (s * 1.12);
-                emit_cylinder(tris, shaft_start, shaft_end, u, v, s * 0.024, 12, col);
-                emit_cone(tris, shaft_end, tip, u, v, s * 0.088, 16, col);
+                emit_cylinder(tris, shaft_start, shaft_end, (u, v), s * 0.024, 12, col);
+                emit_cone(tris, shaft_end, tip, (u, v), s * 0.088, 16, col);
             }
         }
         GizmoMode::Rotate => {
@@ -137,7 +136,7 @@ pub(crate) fn emit_unity_gizmo(
                 let shaft_start = origin + dir * (s * 0.08);
                 let shaft_end = origin + dir * (s * 0.88);
                 let cube_center = origin + dir * (s * 0.94);
-                emit_cylinder(tris, shaft_start, shaft_end, u, v, s * 0.024, 12, col);
+                emit_cylinder(tris, shaft_start, shaft_end, (u, v), s * 0.024, 12, col);
                 emit_cube(tris, cube_center, ax_x, ax_y, ax_z, s * 0.075, col);
             }
         }
@@ -173,24 +172,23 @@ fn push_line(out: &mut Vec<LineVertex>, a: Vec3, b: Vec3, color: [f32; 4]) {
     out.push(LineVertex { pos: b.to_array(), color });
 }
 
-fn push_tri(out: &mut Vec<SolidVertex>, a: Vec3, na: Vec3, b: Vec3, nb: Vec3, c: Vec3, nc: Vec3, color: [f32; 4]) {
-    out.push(SolidVertex { pos: a.to_array(), normal: na.to_array(), color });
-    out.push(SolidVertex { pos: b.to_array(), normal: nb.to_array(), color });
-    out.push(SolidVertex { pos: c.to_array(), normal: nc.to_array(), color });
+fn push_tri(out: &mut Vec<SolidVertex>, vertices: [(Vec3, Vec3); 3], color: [f32; 4]) {
+    for (pos, normal) in vertices {
+        out.push(SolidVertex { pos: pos.to_array(), normal: normal.to_array(), color });
+    }
 }
 
 fn push_unlit_quad(out: &mut Vec<SolidVertex>, p00: Vec3, p10: Vec3, p11: Vec3, p01: Vec3, color: [f32; 4]) {
     let z = Vec3::ZERO;
-    push_tri(out, p00, z, p10, z, p11, z, color);
-    push_tri(out, p00, z, p11, z, p01, z, color);
+    push_tri(out, [(p00, z), (p10, z), (p11, z)], color);
+    push_tri(out, [(p00, z), (p11, z), (p01, z)], color);
 }
 
 fn emit_cylinder(
     out: &mut Vec<SolidVertex>,
     start: Vec3,
     end: Vec3,
-    u: Vec3,
-    v: Vec3,
+    (u, v): (Vec3, Vec3),
     radius: f32,
     segs: usize,
     color: [f32; 4],
@@ -204,8 +202,8 @@ fn emit_cylinder(
         let p01 = start + n1 * radius;
         let p10 = end + n0 * radius;
         let p11 = end + n1 * radius;
-        push_tri(out, p00, n0, p10, n0, p11, n1, color);
-        push_tri(out, p00, n0, p11, n1, p01, n1, color);
+        push_tri(out, [(p00, n0), (p10, n0), (p11, n1)], color);
+        push_tri(out, [(p00, n0), (p11, n1), (p01, n1)], color);
     }
 }
 
@@ -213,8 +211,7 @@ fn emit_cone(
     out: &mut Vec<SolidVertex>,
     base: Vec3,
     tip: Vec3,
-    u: Vec3,
-    v: Vec3,
+    (u, v): (Vec3, Vec3),
     radius: f32,
     segs: usize,
     color: [f32; 4],
@@ -232,9 +229,9 @@ fn emit_cone(
         let nt = ((n0 + n1) * 0.5).normalize_or_zero();
         let b0 = base + r0 * radius;
         let b1 = base + r1 * radius;
-        push_tri(out, b0, n0, tip, nt, b1, n1, color);
+        push_tri(out, [(b0, n0), (tip, nt), (b1, n1)], color);
         // Base cap
-        push_tri(out, base, -axis, b1, -axis, b0, -axis, color);
+        push_tri(out, [(base, -axis), (b1, -axis), (b0, -axis)], color);
     }
 }
 
@@ -260,8 +257,8 @@ fn emit_cube(
         let p10 = fc + u * half - v * half;
         let p11 = fc + u * half + v * half;
         let p01 = fc - u * half + v * half;
-        push_tri(out, p00, n, p10, n, p11, n, color);
-        push_tri(out, p00, n, p11, n, p01, n, color);
+        push_tri(out, [(p00, n), (p10, n), (p11, n)], color);
+        push_tri(out, [(p00, n), (p11, n), (p01, n)], color);
     }
 }
 
@@ -288,8 +285,8 @@ fn emit_sphere(
             let v10 = center + n10 * radius;
             let v01 = center + n01 * radius;
             let v11 = center + n11 * radius;
-            push_tri(out, v00, n00, v01, n01, v11, n11, color);
-            push_tri(out, v00, n00, v11, n11, v10, n10, color);
+            push_tri(out, [(v00, n00), (v01, n01), (v11, n11)], color);
+            push_tri(out, [(v00, n00), (v11, n11), (v10, n10)], color);
         }
     }
 }
@@ -328,8 +325,8 @@ fn emit_torus_ring(
             let n01 = (rad0 * b1.cos() + normal_axis * b1.sin()).normalize_or_zero();
             let n10 = (rad1 * b0.cos() + normal_axis * b0.sin()).normalize_or_zero();
             let n11 = (rad1 * b1.cos() + normal_axis * b1.sin()).normalize_or_zero();
-            push_tri(out, c0 + n00 * r_minor, n00, c1 + n10 * r_minor, n10, c1 + n11 * r_minor, n11, seg_col);
-            push_tri(out, c0 + n00 * r_minor, n00, c1 + n11 * r_minor, n11, c0 + n01 * r_minor, n01, seg_col);
+            push_tri(out, [(c0 + n00 * r_minor, n00), (c1 + n10 * r_minor, n10), (c1 + n11 * r_minor, n11)], seg_col);
+            push_tri(out, [(c0 + n00 * r_minor, n00), (c1 + n11 * r_minor, n11), (c0 + n01 * r_minor, n01)], seg_col);
         }
     }
 }

@@ -126,7 +126,7 @@ impl EditorOverlayRenderer {
                     module: &shader,
                     entry_point: Some(frag_ep),
                     compilation_options: Default::default(),
-                    targets: &[color_target.clone()],
+                    targets: std::slice::from_ref(&color_target),
                 }),
                 primitive: wgpu::PrimitiveState {
                     topology: wgpu::PrimitiveTopology::TriangleList,
@@ -160,7 +160,7 @@ impl EditorOverlayRenderer {
                 module: &shader,
                 entry_point: Some("fs_solid"),
                 compilation_options: Default::default(),
-                targets: &[color_target.clone()],
+                targets: std::slice::from_ref(&color_target),
             }),
             primitive: wgpu::PrimitiveState {
                 topology: wgpu::PrimitiveTopology::TriangleList,
@@ -191,7 +191,7 @@ impl EditorOverlayRenderer {
                 module: &shader,
                 entry_point: Some("fs_line"),
                 compilation_options: Default::default(),
-                targets: &[color_target.clone()],
+                targets: std::slice::from_ref(&color_target),
             }),
             primitive: wgpu::PrimitiveState {
                 topology: wgpu::PrimitiveTopology::LineList,
@@ -330,8 +330,7 @@ impl EditorOverlayRenderer {
                     &mut solids,
                     &mut lines,
                     desc.gizmo_mode,
-                    o,
-                    desc.gizmo_rotation,
+                    (o, desc.gizmo_rotation),
                     s,
                     desc.camera_pos,
                     desc.active_axis,

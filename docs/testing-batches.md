@@ -229,7 +229,13 @@ cargo build -p mengine-editor-tauri --release --features custom-protocol
 - **固定版 Sun Temple**：从 Project 资产入口打开室内和室外，加载日志为 727 / 4 ms，窗口分别采到 133 / 146 FPS。室内点击胜利女神正确选中 `M_Statue_Inst`，按住右键加 W 后相机前移，选中保持。见 `baseline-04-interior.png`、`baseline-05-statue-picked.png`、`baseline-06-rmb-w-fly.png`、`baseline-08-exterior-open.png` 与 `baseline-stdout.log`。
 - **固定版资产与中心缩放**：Project 网格双击导入 `suntemple_m00.glb`（56,576 三角面）、应用 `st_m00_pbr.mmat`、给选中网格赋 `st_m00_base.jpg`，均获得对应状态反馈。默认场景 `HeroSphere` 的 Scale 中心拖拽将三轴同步从 1 调到 1.4，位置仍为 `(0.4,0.75,0)`。见 `baseline-10-glb-open.png`、`baseline-12-material-open.png`、`baseline-14-texture-open.png`、`baseline-16-uniform-scale.png`。两个验证进程均经窗口关闭，stderr 为空。
 
-**批次状态：3/3 已执行合并检查和桌面补测，验收未通过。** 严格 Clippy、Gizmo 平移修复与定向回归、持续帧率对照留在批次 4。复测按修复影响复用已通过的场景与用例。批次 4 关闭后放行下一批和新功能开发。
+#### 批次 4 阻断修复（`task_0129afd4` / `task_b4d9287d`）
+
+- 平移手柄保留实际网格中心用于画面和拾取，将世界位移转换为父级局部向量后叠加拖拽前局部位置。Local 平移手柄包含祖先旋转，平面吸附在手柄基底内完成。不可逆父级拒绝开始平移。修改 `crates/me-editor/src/{gizmo_drag,scene_camera}.rs`。
+- 严格 Clippy 整理 `crates/me-asset/src/cooker.rs` 和 `crates/me-render/src/{gizmo,gizmo_mesh,overlay,textures}.rs`，保持切线累加、拾取、网格绘制和有效尺寸采样规则。原诊断中编辑器旧版 `asset_import.rs` 的循环在现行 URP 候选源码中已移除。
+- `cargo clippy --locked --workspace --all-targets -- -D warnings` 退出 0，`cargo test --locked --workspace` 48 通过、0 失败、1 忽略，`cargo build --locked --release -p me-editor` 退出 0。新增两项定向测试走屏幕射线和拖拽入口。以 Bistro Vespa 偏心 AABB 为夹具，覆盖根实体与两层旋转及非均匀缩放父级、Global/Local 三轴及三平面，有无吸附均验证世界位移，另验证零缩放父级。原始结果位于 `task_0129afd4/` 的 `cargo-exits.json`、`clippy.log`、`workspace-test.log` 与 `gizmo-tests.log`。
+
+**批次状态：阻断修复的源码、严格 Clippy 和定向用例已通过，待 Bistro 原生复验与帧率对照。** 按修复影响复用已通过的场景和用例。批次 4 关闭后开启批次 5。
 
 #### v2 批次 5 候选队列（3/3，待批次 4 关闭）
 

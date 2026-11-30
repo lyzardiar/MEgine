@@ -3,8 +3,8 @@
 use crate::state::{EditorState, HandleSpace};
 use me_app::App;
 use me_base::{Quat, Vec3};
-use me_ecs::{Entity, LocalTransform};
-use me_render::ExtractedCamera;
+use me_ecs::{Entity, LocalTransform, ParentEntity};
+use me_render::{ExtractedCamera, GizmoMode};
 use std::f32::consts::FRAC_PI_2;
 
 impl EditorState {
@@ -43,11 +43,20 @@ impl EditorState {
     pub fn gizmo_basis_rotation(&self, app: &App, entity: Entity) -> Quat {
         match self.handle_space {
             HandleSpace::Global => Quat::IDENTITY,
-            HandleSpace::Local => app
-                .world
-                .get::<LocalTransform>(entity)
-                .map(|t| Quat::from_array(t.rotation).normalize())
-                .unwrap_or(Quat::IDENTITY),
+            HandleSpace::Local => {
+                let Some(local) = app.world.get::<LocalTransform>(entity) else { return Quat::IDENTITY };
+                let mut rotation = Quat::from_array(local.rotation);
+                if self.gizmo_mode == GizmoMode::Translate {
+                    let mut ancestor = entity;
+                    for _ in 0..app.world.entities().len() {
+                        let Some(parent) = app.world.get::<ParentEntity>(ancestor) else { break };
+                        let Some(transform) = app.world.get::<LocalTransform>(parent.0) else { break };
+                        rotation = Quat::from_array(transform.rotation) * rotation;
+                        ancestor = parent.0;
+                    }
+                }
+                rotation.normalize()
+            }
         }
     }
 

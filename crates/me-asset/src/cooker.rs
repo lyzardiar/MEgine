@@ -565,7 +565,7 @@ fn compute_uv_tangents(
     let mut tan1: Vec<[f32; 3]> = Vec::with_capacity(n_verts / 2 + 1);
     let mut tan2: Vec<[f32; 3]> = Vec::with_capacity(n_verts / 2 + 1);
 
-    for tri in indices.chunks_exact(3) {
+    for tri in indices.as_chunks::<3>().0 {
         let (i0, i1, i2) = (tri[0] as usize, tri[1] as usize, tri[2] as usize);
         if i0 >= n_verts || i1 >= n_verts || i2 >= n_verts {
             continue;
