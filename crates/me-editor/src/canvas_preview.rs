@@ -137,6 +137,7 @@ impl CanvasPreview {
             for message in self.tiles.sync(&state.project_root, resources.renderer, assets, &used_tiles) { state.log("WARN", message); }
         }
         state.tile_brush.set_asset_state(selected.as_ref().and_then(|reference| self.tiles.state(reference)));
+        state.tile_brush.set_rule_state(selected.as_ref().and_then(|reference| self.tiles.rule_state(reference)).map(|_| state.asset_index_revision));
         tile_brush::validate(state, app);
         self.tile_brush_active = state.tile_brush.mode().is_some();
         if !paint.viewports.iter().any(|slot| slot.view_id == 0) || state.tools.frame_dbg.frozen(0) {
@@ -210,7 +211,7 @@ impl CanvasPreview {
                         if let OrderedPrimitive::Quad(quad) = prim { quad.offset_screen(offset); }
                     }
                 }
-                tile_brush::overlay::append(app, state, view.rect, target, scene, primitives);
+                tile_brush::overlay::append(app, state, view.rect, target, scene, &self.tiles, primitives);
             } else {
                 let view = game_view(&app.world, view.rect, target, scene);
                 app.world.resource_scope(|world, mut runtime: me_ecs::Mut<CanvasRuntime>| {

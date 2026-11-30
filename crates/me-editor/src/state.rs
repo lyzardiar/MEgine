@@ -135,6 +135,7 @@ pub struct EditorState {
     pub(crate) scene_ctx_point_2d: Option<me_base::Vec3>,
     pub context_anchor_id: String,
     pub focus_panel: FocusPanel,
+    pub(crate) rule_tile: crate::rule_tile_actions::RuleTileState,
     pub(crate) tile_palette: crate::tile_palette::TilePalette,
 
     // Legacy sidebar split + component fold states
@@ -352,6 +353,7 @@ impl EditorState {
             scene_ctx_point_2d: None,
             context_anchor_id: String::new(),
             focus_panel: FocusPanel::Hierarchy,
+            rule_tile: Default::default(),
             tile_palette: Default::default(),
             left_split_ratio: 0.56,
             show_sidebar_assets: false,
@@ -549,8 +551,10 @@ impl EditorState {
     }
 
     pub fn close_menus(&mut self) {
+        crate::rule_tile_actions::finish_tint(self);
         self.tile_brush.menu_open = false;
         self.open_menu = OpenMenu::None;
+        self.rule_tile.picker_anchor = None;
         self.script_ui.popup = None;
         if self.focused_input == FocusedInput::ScriptMenuSearch { self.focused_input = FocusedInput::None; }
         self.submenu_id = None;

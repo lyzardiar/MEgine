@@ -19,7 +19,7 @@ pub const fn with_alpha(c: [f32; 4], a: f32) -> [f32; 4] {
 
 /// PinK design tokens (neutral dark greys + crisp Pink accent + Unity semantic accents).
 pub mod pk {
-    pub const IC_CANVAS: [f32; 4] = [0.22, 0.74, 0.97, 1.0];
+    pub const IC_CANVAS: [f32; 4] = hex(0x38BDF8);
     pub const IC_UI_WIDGET: [f32; 4] = [0.38, 0.65, 0.98, 1.0];
     pub const RECT_OUTLINE: [f32; 4] = [1.0, 0.56, 0.15, 1.0];
     use super::{hex, with_alpha};
@@ -266,6 +266,7 @@ pub enum ColorTarget {
     ScriptField { slot_id: u32, field_name: String },
     ParticleStart,
     ParticleGradient,
+    RuleTileTint,
 }
 
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]

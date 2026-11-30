@@ -21,7 +21,7 @@ pub(crate) struct EditorKeyInput<'a> {
 }
 
 pub fn push_text(state: &mut EditorState, s: &str) {
-    if crate::tile_palette::text(state, s) { return; }
+    if crate::rule_tile_actions::text(state, s) || crate::tile_palette::text(state, s) { return; }
     match state.focused_input {
         FocusedInput::InspectorScript => crate::inspector_panel::script_actions::input_text(state, s),
         FocusedInput::ScriptMenuSearch => crate::inspector_panel::script_input::update_search(state, s),
@@ -45,7 +45,7 @@ pub fn push_text(state: &mut EditorState, s: &str) {
         FocusedInput::ProjectSearch => state.project_search.push_str(s),
         FocusedInput::ConsoleSearch => state.console_search.push_str(s),
         FocusedInput::FrameDebugSearch => state.tools.frame_dbg.insert_search(s),
-        FocusedInput::None | FocusedInput::TilePaletteSearch | FocusedInput::TileCreateName => {}
+        FocusedInput::None | FocusedInput::TilePaletteSearch | FocusedInput::TileCreateName | FocusedInput::RuleTileCreateName | FocusedInput::RuleTileMatchGroup | FocusedInput::RuleTileConditionGroup => {}
     }
 }
 
@@ -79,6 +79,10 @@ impl EditorInputController {
             }
         }
         if state.route_game_text_key(app, input, modifiers) { return; }
+        if pressed && state.rule_tile.create.is_some() && let Some(code) = code {
+            if !crate::rule_tile_actions::key(code, ctrl, state, app) && !ctrl && !alt && let Some(text) = text { push_text(state, text); }
+            return;
+        }
         if pressed && let Some(code) = code && crate::inspector_particle_2d::key(code, ctrl, shift, alt, state, app) { return; }
         if crate::particle_preview::input::key(state, EditorKeyInput { code, pressed, repeat, text }, [ctrl, shift, alt]) { return; }
         if pressed && ctrl && matches!(code, Some(KeyCode::KeyS | KeyCode::KeyZ | KeyCode::KeyY | KeyCode::KeyP)) && crate::lighting_2d_input::finish(state, app, false) { self.active_drag = None; }
@@ -99,6 +103,7 @@ impl EditorInputController {
             return;
         }
 
+        if pressed && !state.tile_brush.captured() && let Some(code) = code && crate::rule_tile_actions::key(code, ctrl, state, app) { return; }
         if pressed && let Some(code) = code && crate::tile_palette::key(code, ctrl, shift, alt, state, app) { return; }
         if pressed && let Some(code) = code && crate::inspector_panel::script_input::key(state, app, code, ctrl, shift, alt) { return; }
 
@@ -133,7 +138,7 @@ impl EditorInputController {
                         FocusedInput::AssetSearch => { state.asset_search.pop(); state.assets_scroll = 0.0; }
                         FocusedInput::ProjectSearch => { state.project_search.pop(); state.project_scroll = 0.0; }
                         FocusedInput::ConsoleSearch => { state.console_search.pop(); }
-                        FocusedInput::None | FocusedInput::FrameDebugSearch | FocusedInput::TilePaletteSearch | FocusedInput::TileCreateName | FocusedInput::InspectorScript | FocusedInput::ScriptMenuSearch => {}
+                        FocusedInput::None | FocusedInput::FrameDebugSearch | FocusedInput::TilePaletteSearch | FocusedInput::TileCreateName | FocusedInput::RuleTileCreateName | FocusedInput::RuleTileMatchGroup | FocusedInput::RuleTileConditionGroup | FocusedInput::InspectorScript | FocusedInput::ScriptMenuSearch => {}
                     }
                     return;
                 }
@@ -169,8 +174,9 @@ impl EditorInputController {
         }
 
         let Some(code) = code else { return };
-        if code == KeyCode::KeyZ && ctrl && pressed && state.tile_brush.captured() {
-            state.tile_brush.cancel("Undo");
+        if matches!(code, KeyCode::KeyZ | KeyCode::KeyY) && ctrl && pressed && state.tile_brush.captured() {
+            state.tile_brush.cancel(if code == KeyCode::KeyZ { "Undo" } else { "Redo" });
+            self.tile_brush_pointer_left(state);
             self.editor_shortcut_keys.insert(code);
             return;
         }
@@ -344,6 +350,7 @@ impl EditorInputController {
                     state.active_modal = ActiveModal::None;
                 } else if state.tile_brush.captured() {
                     state.tile_brush.cancel("");
+                    self.tile_brush_pointer_left(state);
                 } else if state.tile_brush.mode().is_some() {
                     crate::tile_palette::deactivate_tool(state, "");
                 } else if crate::lighting_2d_input::exit_polygon(state) {
@@ -375,6 +382,7 @@ impl EditorInputController {
 }
 
 pub(crate) fn finish_text_focus(state: &mut EditorState, app: &mut App) {
+    if crate::rule_tile_actions::commit_text(state) { return; }
     if crate::inspector_particle_2d::fields::finish(state, app, false) { return; }
     if crate::physics_2d::commit_field(state, app, false) { return; }
     match state.focused_input {

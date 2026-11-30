@@ -196,7 +196,9 @@ impl EditorState {
 impl crate::NativeEditorRunner {
     pub(crate) fn sync_game_text_window(&mut self) {
         if let Some(window) = &self.window {
-            self.editor_state.sync_game_text_window(window, &self.app, [self.cursor_phys.0 as f32, self.cursor_phys.1 as f32]);
+            let cursor = [self.cursor_phys.0 as f32, self.cursor_phys.1 as f32];
+            let rule_tile_anchor = self.last_tree.as_ref().and_then(|tree| crate::rule_tile_ui::ime_anchor(tree, &self.editor_state));
+            self.editor_state.sync_game_text_window(window, &self.app, cursor, rule_tile_anchor);
         }
     }
 }

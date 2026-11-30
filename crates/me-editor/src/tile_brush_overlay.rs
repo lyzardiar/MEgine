@@ -2,11 +2,14 @@
 
 use super::{Mode, Target, TileBrush};
 use crate::state::EditorState;
+use crate::tile_brush_rule_preview::{self as rules, Paint};
 use me_app::App;
+use me_asset::QuadTransform2D;
 use me_base::{Vec2, Vec3};
 use me_ecs::tilemap::{CELL_MAX, CELL_MIN, CHUNK_SIZE, CellCoord, GridGeometry2D, Tilemap};
 use me_gpu::{OrderedPrimitive, OrderedQuad};
-use me_render::tile_assets::{ReadyTile, tile_tint};
+use me_render::tile_assets::{ReadyTile, TileAssets, tile_tint};
+use std::collections::HashMap;
 use me_render::{ExtractedCamera, screen_to_world_ray};
 use me_ui::UiRect;
 
@@ -64,7 +67,7 @@ impl Projection {
     }
 }
 
-pub(crate) fn append(app: &App, state: &EditorState, slot: UiRect, size: [u32; 2], scene: &mut me_render::ExtractedScene, out: &mut Vec<OrderedPrimitive>) {
+pub(crate) fn append(app: &App, state: &EditorState, slot: UiRect, size: [u32; 2], scene: &mut me_render::ExtractedScene, assets: &TileAssets, out: &mut Vec<OrderedPrimitive>) {
     if !state.scene_is_2d || state.is_playing || state.tools.frame_dbg.frozen(0) { return; }
     let brush = &state.tile_brush;
     let Ok(target) = brush.target_for(app, state) else { return; };
@@ -72,48 +75,44 @@ pub(crate) fn append(app: &App, state: &EditorState, slot: UiRect, size: [u32; 2
     if state.show_grid { draw_grid(&view, target.grid, out); }
     let Some(mode) = brush.mode() else { return; };
     let tilemap = app.world.get::<Tilemap>(target.layer).expect("validated target");
-    let mut hidden = Vec::new();
-    if let Some(stroke) = &brush.stroke {
-        for edit in stroke.changes() {
-            if edit.before.is_some() { hidden.push(edit.coord); }
-            draw_preview(&view, target, edit.coord, stroke.lock.sample.as_deref(), mode, out);
-        }
+    let Some(hover) = brush.hover else { return; };
+    let mut edits: HashMap<_, _> = brush.stroke.iter().flat_map(|stroke| stroke.changes()).map(|edit| (edit.coord, edit.after.as_ref())).collect();
+    match mode {
+        Mode::Paint if brush.can_paint() => { edits.entry(hover).or_insert_with(|| brush.tile()); }
+        Mode::Erase if tilemap.tile_at(hover).is_some() => { edits.entry(hover).or_insert(None); }
+        _ => {}
     }
-    if let Some(cell) = brush.hover {
-        let occupied = tilemap.tile_at(cell).is_some();
-        let already_previewed = brush.stroke.as_ref().is_some_and(|stroke| stroke.cells.contains_key(&cell));
-        if !already_previewed {
-            if mode == Mode::Erase && occupied { hidden.push(cell); }
-            if mode == Mode::Paint { draw_preview(&view, target, cell, brush.sample.as_deref(), mode, out); }
-        }
-        draw_hover(&view, brush, target.grid, cell, mode, out);
-    }
-    scene.tilemaps.mask_preview_cells(target.layer, hidden);
+    let preview = rules::preview(tilemap, assets, &edits);
+    scene.tilemaps.mask_preview_cells(target.layer, preview.iter().filter(|entry| entry.mask).map(|entry| entry.cell));
+    for entry in &preview { draw_preview(&view, target, entry.cell, entry.paint, if entry.direct { PREVIEW_ALPHA } else { 1.0 }, out); }
+    for entry in preview.iter().filter(|entry| entry.direct && entry.cell != hover) { draw_hover(&view, brush, target.grid, entry.cell, mode, out); }
+    draw_hover(&view, brush, target.grid, hover, mode, out);
 }
 
-fn draw_preview(view: &Projection, target: Target, cell: CellCoord, sample: Option<&ReadyTile>, mode: Mode, out: &mut Vec<OrderedPrimitive>) {
-    let Some(corners @ [bottom_left, _, top_right, top_left]) = view.corners(target.grid, cell) else { return; };
+fn draw_preview(view: &Projection, target: Target, cell: CellCoord, paint: Paint<'_>, alpha: f32, out: &mut Vec<OrderedPrimitive>) {
+    let Some(corners) = view.corners(target.grid, cell) else { return; };
     if !on_screen(corners, view.target) { return; }
-    let axes = [(top_right - top_left).extend(0.0).to_array(), (bottom_left - top_left).extend(0.0).to_array()];
-    let origin = top_left.extend(0.0).to_array();
-    match mode {
-        Mode::Paint => {
-            let Some(sample) = sample else { return; };
-            let texture = sample.texture;
-            let mut tint = tile_tint(target.color, sample.tint);
-            tint[3] *= PREVIEW_ALPHA;
+    let transform = match &paint { Paint::Cell { sample: Some(_), transform } => *transform, _ => QuadTransform2D::Identity };
+    let [bl, _, tr, tl] = transform.quad_corner_indices().map(|index| corners[index]);
+    let axes = [(tr - tl).extend(0.0).to_array(), (bl - tl).extend(0.0).to_array()];
+    let origin = tl.extend(0.0).to_array();
+    let quad = match paint {
+        Paint::Cell { sample: Some(ReadyTile { texture, tint, .. }), .. } => {
+            let mut tint = tile_tint(target.color, *tint);
+            tint[3] *= alpha;
             let quad = OrderedQuad::world_sprite(origin, axes, texture.uv_rect(), tint, texture.texture, texture.filter);
             let region = texture.source_rect();
-            out.push(OrderedPrimitive::Quad(texture.isolate_sampling(quad, region, region)));
+            texture.isolate_sampling(quad, region, region)
         }
-        Mode::Erase => out.push(OrderedPrimitive::Quad(OrderedQuad::world_solid(origin, axes, [PAINT[0], PAINT[1], PAINT[2], 0.16]))),
-        Mode::Pick => {}
-    }
+        Paint::Cell { sample: None, .. } => OrderedQuad::world_solid(origin, axes, [1.0, 0.0, 1.0, alpha]),
+        Paint::Erase => OrderedQuad::world_solid(origin, axes, [PAINT[0], PAINT[1], PAINT[2], 0.16]),
+    };
+    out.push(OrderedPrimitive::Quad(quad));
 }
 
 fn draw_hover(view: &Projection, brush: &TileBrush, grid: GridGeometry2D, cell: CellCoord, mode: Mode, out: &mut Vec<OrderedPrimitive>) {
     let Some(corners) = view.corners(grid, cell) else { return; };
-    let color = match mode { Mode::Pick => PICK, Mode::Paint if brush.sample.is_none() => NEUTRAL, _ => PAINT };
+    let color = match mode { Mode::Pick => PICK, Mode::Paint if !brush.can_paint() => NEUTRAL, _ => PAINT };
     for i in 0..4 {
         let corner = corners[i];
         let next = corners[(i + 1) % 4];

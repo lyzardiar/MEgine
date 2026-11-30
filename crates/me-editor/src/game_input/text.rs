@@ -168,7 +168,7 @@ impl EditorState {
         (previous, owner)
     }
 
-    pub(crate) fn sync_game_text_window(&mut self, window: &Window, app: &App, cursor: [f32; 2]) {
+    pub(crate) fn sync_game_text_window(&mut self, window: &Window, app: &App, cursor: [f32; 2], editor_anchor: Option<[f32; 4]>) {
         let (previous, owner) = self.sync_text_owner(app);
         let changed = previous != owner;
         if changed {
@@ -177,6 +177,7 @@ impl EditorState {
         }
         let physical = match owner {
             Some(TextOwner::Game(_)) => app.world.resource::<CanvasRuntime>().ime_cursor_area(&app.world).map(|rect| [rect.x, rect.y, rect.width, rect.height]),
+            Some(TextOwner::Editor(_)) if editor_anchor.is_some() => editor_anchor,
             Some(TextOwner::Editor(_)) if changed => Some([cursor[0], cursor[1], 0.0, 0.0]),
             _ => return,
         };

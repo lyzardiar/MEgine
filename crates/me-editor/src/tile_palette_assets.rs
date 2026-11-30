@@ -2,6 +2,7 @@
 
 use crate::{menu_engine::{MenuEntry, item, item_ex}, state::{EditorState, FocusPanel, FocusedInput, OpenMenu}};
 use me_asset::{AssetMeta, ImporterKind, SpriteAssetIndex, SpriteAtlas, SpriteAtlasCatalog, SpriteKey, TileAsset, TileAssetIndex};
+use me_asset::{ResolvedTileAsset, RuleTileAsset, RuleTileSpriteRef};
 use me_base::AssetGuid;
 use me_ecs::tilemap::TileRef;
 use std::{collections::HashMap, path::{Path, PathBuf}};
@@ -9,13 +10,14 @@ use std::{collections::HashMap, path::{Path, PathBuf}};
 #[derive(Default)]
 pub(super) struct Catalog {
     revision: Option<u64>,
-    tiles: Option<TileAssetIndex>,
+    pub(super) tiles: Option<TileAssetIndex>,
     sprites: Option<SpriteAssetIndex>,
     atlases: Option<SpriteAtlasCatalog>,
     atlas_paths: Vec<(AssetGuid, PathBuf)>,
     pages: HashMap<(AssetGuid, u32), bool>,
     sources: HashMap<(AssetGuid, String), TileDetails>,
     entries: Vec<TileRef>,
+    sprite_details_cache: HashMap<(SpriteKey, String), Option<(SpriteKey, String, String)>>,
 }
 
 #[derive(Clone)]
@@ -23,6 +25,8 @@ pub(super) struct TileDetails {
     pub source: Option<(SpriteKey, String, String)>,
     pub error: Option<String>,
     pub fallback: Option<PathBuf>,
+    pub rule: Option<(usize, usize, String)>,
+    pub source_error: Option<String>,
 }
 
 impl Catalog {
@@ -36,10 +40,16 @@ impl Catalog {
             .filter_map(|entry| Some((AssetMeta::read(&entry.path, "", ImporterKind::SpriteAtlas).ok()?.guid, entry.path.clone()))).collect();
         self.pages.clear();
         self.sources.clear();
-        self.entries = state.asset_index.iter().filter(|entry| TileAsset::is_asset_path(&entry.path))
+        self.sprite_details_cache.clear();
+        self.entries = state.asset_index.iter().filter(|entry| !entry.is_dir)
             .filter_map(|entry| {
-                let meta = AssetMeta::read(&entry.path, "", ImporterKind::Tile).ok()?;
-                Some(TileRef { tile_guid: meta.guid, tile_path: state.rel_path(&entry.path) })
+                let rule = RuleTileAsset::is_asset_path(&entry.path);
+                if !rule && !TileAsset::is_asset_path(&entry.path) { return None; }
+                let importer = if rule { ImporterKind::RuleTile } else { ImporterKind::Tile };
+                let meta = AssetMeta::read(&entry.path, "", importer).ok()?;
+                if meta.importer != importer || meta.guid.is_zero() { return None; }
+                let relative = state.rel_path(&entry.path);
+                Some(TileRef { tile_guid: meta.guid, tile_path: relative })
             }).collect();
         self.entries.sort_by(|a, b| tile_name(&a.tile_path).to_lowercase().cmp(&tile_name(&b.tile_path).to_lowercase()).then_with(|| a.tile_path.cmp(&b.tile_path)));
         let mut seen = std::collections::HashSet::new();
@@ -47,8 +57,11 @@ impl Catalog {
     }
 
     pub(super) fn reference(&self, reference: &TileRef) -> TileRef {
-        let path = self.tiles.as_ref().and_then(|tiles| tiles.resolve(reference.tile_guid, &reference.tile_path).ok())
-            .map_or_else(|| reference.tile_path.clone(), |tile| tile.source.relative.clone());
+        let path = match self.tiles.as_ref().and_then(|tiles| tiles.resolve_tile(reference.tile_guid, &reference.tile_path).ok()) {
+            Some(ResolvedTileAsset::Static(tile)) => tile.source.relative.clone(),
+            Some(ResolvedTileAsset::Rule(tile)) => tile.source.relative.clone(),
+            None => reference.tile_path.clone(),
+        };
         TileRef { tile_guid: reference.tile_guid, tile_path: path }
     }
 
@@ -69,11 +82,27 @@ impl Catalog {
         if let Some((key, _, _)) = &details.source {
             details.fallback = self.atlas_fallback(*key);
         }
+        if details.fallback.is_none() && details.rule.is_some() {
+            let outputs: Vec<_> = self.rule(reference.tile_guid, &reference.tile_path).into_iter()
+                .flat_map(|asset| asset.sprite_dependencies().map(|output| (output.sprite, output.sprite_path.to_owned()))).collect();
+            details.fallback = outputs.into_iter().find_map(|(key, path)| self.sprite_details(key, &path).and_then(|_| self.atlas_fallback(key)));
+        }
         details
     }
 
     fn source_details(&self, reference: &TileRef) -> TileDetails {
-        let mut details = TileDetails { source: None, error: None, fallback: None };
+        let mut details = TileDetails { source: None, error: None, fallback: None, rule: None, source_error: None };
+        if RuleTileAsset::is_asset_path(Path::new(&reference.tile_path)) || self.rule(reference.tile_guid, &reference.tile_path).is_ok() {
+            let asset = match self.rule(reference.tile_guid, &reference.tile_path) {
+                Ok(asset) => asset,
+                Err(error) => { details.error = Some(error); return details; }
+            };
+            details.rule = Some((asset.rules.iter().filter(|rule| rule.enabled).count(), asset.rules.len(), asset.match_group.clone()));
+            let key = asset.default_sprite_key();
+            details.source = self.read_sprite_details(key, &asset.default_sprite_path);
+            if details.source.is_none() { details.source_error = Some(format!("⊗ Missing Default Slice #{} · {}", key.slice_id, asset.default_sprite_path)); }
+            return details;
+        }
         let Some(tiles) = &self.tiles else {
             details.error = Some("Tile asset index is unavailable".into());
             return details;
@@ -97,7 +126,31 @@ impl Catalog {
         details
     }
 
-    fn atlas_fallback(&mut self, sprite: SpriteKey) -> Option<PathBuf> {
+    pub(super) fn rule(&self, guid: AssetGuid, hint: &str) -> Result<&RuleTileAsset, String> {
+        self.tiles.as_ref().ok_or("Tile asset index is unavailable")?.resolve_rule_tile(guid, hint)
+            .map(|tile| &tile.source.asset).map_err(|error| error.to_string())
+    }
+
+    pub(super) fn default_key(&self, guid: AssetGuid, path: &str) -> Option<SpriteKey> {
+        if let Ok(asset) = self.rule(guid, path) { return Some(asset.default_sprite_key()); }
+        self.tiles.as_ref()?.resolve(guid, path).ok().map(|tile| tile.source.asset.sprite_key())
+    }
+
+    pub(super) fn sprite_details(&mut self, key: SpriteKey, path: &str) -> Option<(SpriteKey, String, String)> {
+        let cache_key = (key, path.to_owned());
+        if let Some(cached) = self.sprite_details_cache.get(&cache_key) { return cached.clone(); }
+        let details = self.read_sprite_details(key, path);
+        self.sprite_details_cache.insert(cache_key, details.clone());
+        details
+    }
+
+    fn read_sprite_details(&self, key: SpriteKey, path: &str) -> Option<(SpriteKey, String, String)> {
+        let source = RuleTileSpriteRef { rule_id: None, rule_index: None, sprite: key, sprite_path: path }.resolve(self.sprites.as_ref()?).ok()?.source;
+        let name = if key.slice_id == 0 { "Whole Sprite" } else { &source.meta.sprite.slices.iter().find(|slice| slice.id == key.slice_id)?.name };
+        Some((key, source.relative.clone(), name.into()))
+    }
+
+    pub(super) fn atlas_fallback(&mut self, sprite: SpriteKey) -> Option<PathBuf> {
         let atlases = self.atlases.as_ref()?;
         if let Some((manifest, region)) = atlases.lookup(sprite) {
             let key = (manifest.atlas_guid, region.page_index);
@@ -111,18 +164,24 @@ impl Catalog {
     }
 
     pub(super) fn ping_path(&self, state: &EditorState, reference: &TileRef) -> Option<PathBuf> {
-        if let Some(resolved) = self.tiles.as_ref().and_then(|tiles| tiles.resolve(reference.tile_guid, &reference.tile_path).ok()) {
-            return Some(resolved.source.path.clone());
+        match self.tiles.as_ref().and_then(|tiles| tiles.resolve_tile(reference.tile_guid, &reference.tile_path).ok()) {
+            Some(ResolvedTileAsset::Static(tile)) => return Some(tile.source.path.clone()),
+            Some(ResolvedTileAsset::Rule(tile)) => return Some(tile.source.path.clone()),
+            None => {}
         }
         let path = state.project_root.join(&reference.tile_path);
-        (path.starts_with(&state.assets_root) && TileAsset::is_asset_path(&path) && path.is_file()
-            && AssetMeta::read(&path, "", ImporterKind::Tile).ok().is_none_or(|meta| meta.guid == reference.tile_guid)).then_some(path)
+        let importer = if RuleTileAsset::is_asset_path(&path) { ImporterKind::RuleTile } else if TileAsset::is_asset_path(&path) { ImporterKind::Tile } else { return None };
+        (path.starts_with(&state.assets_root) && path.is_file()
+            && AssetMeta::read(&path, "", importer).ok().is_none_or(|meta| meta.guid == reference.tile_guid)).then_some(path)
     }
 }
 
 pub(super) fn tile_name(path: &str) -> &str {
     let name = path.rsplit('/').next().unwrap_or(path);
-    name.strip_suffix(".tile.ron").unwrap_or(name)
+    [".ruletile.ron", ".tile.ron"].into_iter().find_map(|suffix| {
+        let end = name.len().checked_sub(suffix.len())?;
+        name.get(end..)?.eq_ignore_ascii_case(suffix).then(|| &name[..end])
+    }).unwrap_or(name)
 }
 
 pub(super) struct CreateTile {
@@ -220,7 +279,7 @@ pub(super) fn open_folder_picker(state: &mut EditorState) {
     state.focused_input = FocusedInput::None;
 }
 
-pub(super) fn ping(state: &mut EditorState, path: PathBuf) {
+pub(crate) fn ping(state: &mut EditorState, path: PathBuf) {
     state.open_dock_panel("project", "Project", &["tile_palette", "console"]);
     state.focus_panel = FocusPanel::Project;
     if let Some(folder) = path.parent() { state.open_folder(folder.to_owned()); }
@@ -230,4 +289,36 @@ pub(super) fn ping(state: &mut EditorState, path: PathBuf) {
     *state.tile_palette.project_reveal.borrow_mut() = Some(path.clone());
     state.project_type_filter = crate::state::AssetTypeFilter::All;
     crate::control_actions::inspect_asset(state, path);
+}
+
+pub(crate) fn resolve_rule(state: &EditorState, guid: me_base::AssetGuid, hint: &str) -> Result<me_asset::RuleTileAsset, String> {
+    let mut catalog = state.tile_palette.catalog.borrow_mut();
+    catalog.update(state);
+    catalog.rule(guid, hint).cloned()
+}
+
+pub(crate) fn with_tile_assets<T>(state: &EditorState, use_index: impl FnOnce(&me_asset::TileAssetIndex) -> T) -> Option<T> {
+    let mut catalog = state.tile_palette.catalog.borrow_mut();
+    catalog.update(state);
+    catalog.tiles.as_ref().map(use_index)
+}
+
+pub(crate) fn rule_default_key(state: &EditorState, guid: me_base::AssetGuid, path: &str) -> Option<me_asset::SpriteKey> {
+    let mut catalog = state.tile_palette.catalog.borrow_mut();
+    catalog.update(state);
+    catalog.default_key(guid, path)
+}
+
+pub(crate) fn rule_sprite_available(state: &EditorState, key: me_asset::SpriteKey, path: &str) -> bool {
+    let mut catalog = state.tile_palette.catalog.borrow_mut();
+    catalog.update(state);
+    catalog.sprite_details(key, path).is_some()
+}
+
+pub(crate) fn rule_atlas_fallback<'a>(state: &EditorState, outputs: impl IntoIterator<Item = RuleTileSpriteRef<'a>>) -> Option<PathBuf> {
+    let mut catalog = state.tile_palette.catalog.borrow_mut();
+    catalog.update(state);
+    outputs.into_iter().find_map(|output| {
+        catalog.sprite_details(output.sprite, output.sprite_path).and_then(|_| catalog.atlas_fallback(output.sprite))
+    })
 }

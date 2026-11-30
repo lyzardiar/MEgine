@@ -2912,3 +2912,10 @@ cargo test --offline --locked -q -p me-editor lighting_2d -- --include-ignored -
 - 快检 `cargo check --locked -p me-scene -p me-render -p me-player -p me-cli --message-format=short` 通过。渲染 `cargo test --locked -q -p me-render tile` 5 通过，覆盖非方格旋转、GPU 局部刷新和旧静态路径。物理 `cargo test --locked -q -p me-scene tilemap_physics` 15 通过，覆盖跨块笔划、匹配组热改、坏规则切片与独立块句柄。Player `cargo test --locked -q -p me-player player_startup_checks` 2 通过。架构检查 22 crate 通过，14 条既有文件长度提示。
 - 独立 Player 用 320 × 180 原生离屏核对 10 个真值点，源图、图集、缺页回退与 Windows 归档的 57,600 像素 RGBA 一致。Cook 验证 7 条 RuleTile 切片依赖及 1 条静态 Tile 依赖。删除启用规则切片后，Cook 与隐藏且屏外的 Player 实测均退出 1，Player 日志含场景、层、坐标和切片原因，未写 PNG。独立验证产物已清理。
 - 待批次验证 夹具集成后执行 `me-editor --nographics --verify-rule-tile <输出目录>`、合并后的 Player／Cook 重放及 UE `RT-01` 到 `RT-12` 桌面走查。重点覆盖虚拟格屏幕 Quad、画笔取消与撤销、规则调序及 Atlas 热刷新。静态 Tile tint 现有契约为线性乘色，规格金黄样本 `#FFD900` 的线性绿值是 `0.6938718`，`0.85` 的 GPU 实测为 `#FFED00`。独立验证使用临时夹具副本核对两种值。
+
+## RuleTile 原生编辑器（`subtask_61bb349e`）
+
+- 路径 `crates/me-editor/src/{rule_tile_*,tile_palette*,tile_brush*}.rs` 及 Inspector、Project、Sprite Editor、Scene 和键盘接线。设计依据为 [玩法规格](designs/tilemap-rule-tile.md) 与 [UE 规格](designs/tilemap-rule-tile-ue.md)。集成依赖为资产与 ECS `4e1c778`、共享运行时 `5e2bf70`。
+- 验证对接使用 `rule_tile_actions::{command, draft}`、`tile_brush_rule_preview::preview` 和画笔遮罩入口 `controls::tile_brush::overlay::append`。预览以 `TileAssets::resolve_cell` 查询工具拟写后的占用，使用 `QuadTransform2D::quad_corner_indices` 处理朝向，热改沿用 `Tilemap::refresh_rule_tile`。
+- 本次快检 `cargo check --locked -p me-editor --message-format=short`、`cargo test --locked -q -p me-editor tile_`（15 通过、0 失败）、`python scripts/check-arch.py`（22 crate、0 错误、14 条既有文件长度提示）和 `git diff --check`。覆盖三路创建、起始源图与切片、重名及非法文件名拦截，200 px 九宫格尺寸、节点冒泡、Palette 混排、草稿保留、调序原子回写、Play／Stop 与跨块虚拟查询。构建目录和临时测试项目随任务回收。
+- **已提交，待批次验证**。合入验收子项后执行 `me-editor --nographics --verify-rule-tile <输出目录>`、Cook、Player 离屏像素验证与 UE `RT-01` 至 `RT-12`。原生桌面重点关注中文 IME 候选窗、混合 DPI、跨窗拖拽，以及缺图集页和切片重绑的交互。

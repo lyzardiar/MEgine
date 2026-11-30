@@ -150,7 +150,7 @@ impl EditorInputController {
         state.game_pointer_left(app);
     }
 
-    fn tile_brush_pointer_left(&mut self, state: &mut EditorState) {
+    pub(crate) fn tile_brush_pointer_left(&mut self, state: &mut EditorState) {
         self.tile_brush_has_pointer = false;
         state.tile_brush.pointer_left();
     }
@@ -391,6 +391,7 @@ impl EditorInputController {
             crate::inspector_anim2d::finish_controller_drag(state);
             crate::timeline_2d_actions::finish_color_drag(state);
             crate::color_picker::finish_input_color_drag(app, state, true);
+            crate::rule_tile_actions::finish_tint(state);
             match released {
                 Some(ActiveDrag::Pan) if state.tile_brush.mode().is_some() && !self.space_held => {
                     tile_brush::update_hover(state, app, Some(tree), self.cursor_px);
@@ -563,6 +564,16 @@ impl EditorInputController {
             state.tile_brush.pointer_left();
             return;
         }
+        if state.rule_tile.create.is_some() {
+            if button == MouseButton::Left && crate::rule_tile_actions::create_press(&name, state, app) { return; }
+            if button == MouseButton::Left && state.open_menu == OpenMenu::CanvasPicker && matches!(name.as_str(), "CanvasPickerNext" | "CanvasPickerPrevious") {
+                crate::inspector_2d_actions::handle_command(&name, state, app);
+            }
+            return;
+        }
+        if crate::rule_tile_actions::is_selected(state) && crate::controls_ctx::region_at(tree, self.cursor_px[0], self.cursor_px[1], &["RuleTileInspector"]).is_some() {
+            state.focus_panel = FocusPanel::Inspector;
+        }
         if self.press_frame_debugger(button, &name, rect, tree, state, app) { return; }
         if crate::controls_ctx::region_at(tree, self.cursor_px[0], self.cursor_px[1], &["TilePalette"]).is_some() {
             if button == MouseButton::Left { crate::tile_palette::press(&name, state, app); }
@@ -635,7 +646,7 @@ impl EditorInputController {
 
         if !matches!(
             name.as_str(),
-            "AgentPromptInput" | "HierarchySearchInput" | "HierRenameInput" | "ProjRenameInput" | "InspEntityName" | "AssetSearchInput" | "ProjectSearchInput" | "ConsoleSearchInput" | "ScriptMenuSearchInput"
+            "AgentPromptInput" | "HierarchySearchInput" | "HierRenameInput" | "ProjRenameInput" | "InspEntityName" | "AssetSearchInput" | "ProjectSearchInput" | "ConsoleSearchInput" | "ScriptMenuSearchInput" | crate::rule_tile_actions::GROUP | crate::rule_tile_actions::COND_GROUP
         ) && !name.starts_with("Scrub_") && !crate::physics_2d::same_draft_group(state, &name) && !crate::inspector_particle_2d::keep_text_focus(state, &name)
             && !(crate::inspector_canvas_control_actions::is_field(&name) && state.numeric_field.as_deref() == Some(&name))
             && !(name.strip_prefix("CanvasEdit_").or_else(|| crate::lighting_2d_actions::input_id(&name)).is_some_and(|field| state.numeric_field.as_deref() == Some(field)))
@@ -798,6 +809,7 @@ impl EditorInputController {
             if name.starts_with("Slider_Color") {
                 crate::timeline_2d_actions::begin_color_drag(state);
                 crate::color_picker::begin_input_color_drag(app, state);
+                crate::rule_tile_actions::begin_tint(state);
                 crate::lighting_2d_input::begin_color(state, app);
             }
             apply_slider_value(&name, t, state, app);
