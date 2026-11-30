@@ -7,7 +7,8 @@ use crate::state::{EditorState, FocusedInput, OpenMenu};
 use crate::theme_ext::pk;
 use me_app::App;
 use me_asset::{AssetMeta, ImporterKind, SpriteFilterMode, SpriteImportSettings, SpriteMode};
-use me_ui::{FlexDir, FontKind, UiNodeId, UiStyle, UiTree, WidgetKind};
+use crate::canvas_preview::{PreviewCamera, PreviewTransform};
+use me_ui::{FlexDir, FontKind, UiNodeId, UiRect, UiStyle, UiTree, WidgetKind};
 use std::path::{Path, PathBuf};
 
 const TYPES: &[&str] = &["Sprite (2D and UI)", "Default (3D BC7)", "Normal Map (BC5)"];
@@ -15,6 +16,7 @@ const FILTERS: &[&str] = &["Linear", "Nearest"];
 const PIVOTS: &[&str] = &["Bottom Left", "Bottom Center", "Bottom Right", "Middle Left", "Center", "Middle Right", "Top Left", "Top Center", "Top Right"];
 pub(crate) const VIEW_ID: u32 = 3;
 pub(crate) const EDITOR_VIEW_ID: u32 = 4;
+const PREVIEW_INSET: f32 = 10.0;
 
 pub(crate) struct SpriteImportDraft {
     path: PathBuf,
@@ -24,8 +26,7 @@ pub(crate) struct SpriteImportDraft {
     pub(crate) selected_slice: u32,
     pub(crate) grid: Option<[u32; 2]>,
     pub(crate) show_border: bool,
-    pub(crate) zoom: Option<f32>,
-    pub(crate) pan: [f32; 2],
+    pub(crate) preview: PreviewCamera,
     pub(crate) create_rect: bool,
     pub(crate) error: Option<String>,
     pub(crate) confirm_removed: bool,
@@ -47,12 +48,18 @@ impl SpriteImportDraft {
         let selected_slice = settings.slices.first().map_or(0, |slice| slice.id);
         Self {
             path: path.to_owned(), importer, settings, selected_slice, source_size, grid: None, show_border: true,
-            zoom: None, pan: [0.0; 2], create_rect: false, error: None, confirm_removed: false, undo: Vec::new(), redo: Vec::new(),
+            preview: PreviewCamera::default(), create_rect: false, error: None, confirm_removed: false, undo: Vec::new(), redo: Vec::new(),
             original_meta: std::fs::read(AssetMeta::sidecar_path(path)).ok(), source_modified: source_modified(path),
         }
     }
 
     pub(crate) fn path(&self) -> &Path { &self.path }
+
+    pub(crate) fn preview_camera(&mut self) -> (&Path, &mut PreviewCamera) { (&self.path, &mut self.preview) }
+
+    pub(crate) fn preview_transform(&self, view: UiRect) -> PreviewTransform { self.preview.transform(view, self.source_size, PREVIEW_INSET) }
+
+    pub(crate) fn zoom_preview(&mut self, view: UiRect, pos: [f32; 2], delta: f32) { self.preview.zoom_at(view, self.source_size, PREVIEW_INSET, pos, delta); }
 
     pub(crate) fn checkpoint(&mut self) {
         self.undo.push(self.settings.clone());
@@ -119,14 +126,11 @@ pub(crate) fn draft_settings(state: &EditorState, path: &Path) -> SpriteImportSe
     state.sprite_import.as_ref().filter(|draft| draft.path == path).map_or_else(|| SpriteImportDraft::load(path).settings, |draft| draft.settings.clone())
 }
 
-pub(crate) fn preview_image_rect(state: &EditorState, path: &Path, source: [u32; 2], view: [f32; 2], editor: bool) -> [f32; 4] {
-    let source = source.map(|side| side.max(1) as f32);
-    let fit = ((view[0] - 20.0).max(1.0) / source[0]).min((view[1] - 20.0).max(1.0) / source[1]);
+pub(crate) fn preview_image_rect(state: &EditorState, path: &Path, source: [u32; 2], [width, height]: [f32; 2], editor: bool) -> [f32; 4] {
+    let view = UiRect { x: 0.0, y: 0.0, width, height };
     let draft = state.sprite_import.as_ref().filter(|draft| editor && draft.path == path);
-    let scale = draft.and_then(|draft| draft.zoom).unwrap_or(fit);
-    let [pan_x, pan_y] = draft.map_or([0.0; 2], |draft| draft.pan);
-    let [w, h] = source.map(|side| side * scale);
-    [(view[0] - w) * 0.5 + pan_x, (view[1] - h) * 0.5 + pan_y, w, h]
+    let transform = draft.map_or_else(|| PreviewCamera::default().transform(view, source, PREVIEW_INSET), |draft| draft.preview_transform(view));
+    transform.image(source)
 }
 
 pub(crate) fn picker_entries(id: &str) -> Option<Vec<MenuEntry>> {
@@ -219,6 +223,7 @@ pub(crate) fn apply_draft(state: &mut EditorState, path: &Path) -> bool {
         Ok(()) => {
             let selected = draft.selected_slice;
             let mut loaded = SpriteImportDraft::load(path);
+            loaded.preview = draft.preview;
             if loaded.settings.slices.iter().any(|slice| slice.id == selected) { loaded.selected_slice = selected; }
             state.sprite_import = Some(loaded);
             state.refresh_assets();
