@@ -43,10 +43,10 @@ use me_ui::{Align, FlexDir, FontKind, TextAlign, UiNodeId, UiStyle, UiTree, Widg
 
 pub fn build_inspector(tree: &mut UiTree, app: &App, state: &EditorState, w: f32, h: f32) -> UiNodeId {
     state.script_ui.focus_order.borrow_mut().clear();
-    if crate::rule_tile_actions::is_selected(state) && let Some(path) = &state.selected_asset {
+    if state.script_debug.paused.is_none() && crate::rule_tile_actions::is_selected(state) && let Some(path) = &state.selected_asset {
         return crate::rule_tile_ui::build(tree, state, path, w, h);
     }
-    if !state.inspector_locked
+    if state.script_debug.paused.is_none() && !state.inspector_locked
         && (matches!(state.focus_panel, FocusPanel::Project | FocusPanel::Assets) || state.anim2d.read_only && state.selected.is_none())
         && let Some(ref asset_path) = state.selected_asset
     {
@@ -81,10 +81,11 @@ pub fn build_inspector(tree: &mut UiTree, app: &App, state: &EditorState, w: f32
         UiStyle { direction: FlexDir::Column, width: Some(w), height: Some(h), gap: 0.0, corner_radius: 0.0, fill_color: pk::SIDE, flex_shrink: 0.0, ..Default::default() },
     );
 
+    let lock_h = crate::script_debug_ui::inspector_lock(tree, outer, state, w);
     let body = tree.spawn(
         "InspectorBody",
         WidgetKind::Panel,
-        UiStyle { direction: FlexDir::Column, width: Some(w), height: Some(scroll_h), gap: 0.0, corner_radius: 0.0, clip_children: true, flex_shrink: 0.0, ..Default::default() },
+        UiStyle { direction: FlexDir::Column, width: Some(w), height: Some((scroll_h - lock_h).max(1.0)), gap: 0.0, corner_radius: 0.0, clip_children: true, flex_shrink: 0.0, ..Default::default() },
     );
 
     let Some(e) = sel else {

@@ -38,9 +38,10 @@ pub fn build_scene_pane(
     );
     let crumb = build_vp_breadcrumb(tree, state, w);
     tree.add_child(wrap, crumb);
+    crate::script_debug_ui::build_paused_banner(tree, wrap, state, w);
     let brush_h = if tile_brush::visible(state) { tile_brush::HEIGHT } else { 0.0 };
     let tools_h = if scene_tools_stacked(state, w) { 84.0 } else if w < SCENE_COMPACT_W || brush_h > 0.0 { 48.0 } else { 0.0 };
-    let available = (h - CRUMB_H - tools_h - brush_h).max(1.0);
+    let available = (h - CRUMB_H - tools_h - brush_h - crate::script_debug_ui::paused_height(state, w)).max(1.0);
     let preview_h = crate::particle_preview::ui::reserved_height(state, w, available);
     let vp_h = (available - preview_h).max(1.0);
     let scene = app.world.resource::<ExtractedScene>();
@@ -102,7 +103,7 @@ pub fn build_game_pane(
     let has_camera = app.world.resource::<ExtractedScene>().active_camera.is_some();
     let has_overlay = !has_camera && app.world.query::<(me_ecs::Entity, &UiCanvas)>().iter(&app.world)
         .any(|(entity, canvas)| canvas.render_mode == CanvasRenderMode::ScreenSpaceOverlay && EditorState::is_entity_active(app, entity));
-    let content_h = (h - GAME_BAR_H - 1.0).max(1.0);
+    let content_h = (h - GAME_BAR_H - 1.0 - crate::script_debug_ui::paused_height(state, w)).max(1.0);
     let area_h = if has_overlay { (content_h - GAME_OVERLAY_NO_CAM_H).max(1.0) } else { content_h };
     let stage = tree.spawn(
         "GameViewportStage",
@@ -137,6 +138,7 @@ pub fn build_game_pane(
     tree.add_child(wrap, bar);
     let l = kit::hline(tree, "GameBar::line");
     tree.add_child(wrap, l);
+    crate::script_debug_ui::build_paused_banner(tree, wrap, state, w);
     if has_overlay {
         let warning = build_overlay_camera_warning(tree, state, w);
         tree.add_child(wrap, warning);

@@ -30,7 +30,7 @@ pub fn zoom_camera(state: &mut EditorState, app: &mut App, lines: f32) {
 pub fn toggle_play(state: &mut EditorState, app: &mut App) {
     if state.is_playing {
         state.exit_play_mode(app);
-    } else {
+    } else if !state.script_debug.queue_play_request(crate::script_debug_ui::PlayRequest::Start) {
         state.enter_play_mode(app);
     }
 }
@@ -106,6 +106,7 @@ pub fn handle_unity_command(
     app: &mut App,
     mut renderer: Option<&mut SceneRenderer>,
 ) -> bool {
+    if crate::script_debug_ui::command(state, name) { return true; }
     if crate::rule_tile_actions::command(name, state, app) || crate::lighting_2d_actions::command(name, state, app) { return true; }
     if crate::inspector_particle_2d::handle(name, state, app) || crate::tile_palette::command(name, state, app)
         || crate::inspector_tilemap::command(name, state, app)
@@ -271,6 +272,7 @@ pub fn handle_unity_command(
         "AssetCreate_Material" => state.create_asset_file("material"),
         "AssetCreate_Shader" => state.create_asset_file("shader"),
         "AssetCreate_Script" => state.create_asset_file("script"),
+        "AssetCreate_TsScript" => { crate::inspector_panel::script_assets::create_ts(state); }
         "AssetCreate_Prefab" => state.create_asset_file("prefab"),
         "AssetCreate_PhysMat" => state.create_asset_file("physmat"),
         "AssetCreate_Timeline" => state.create_asset_file("timeline"),

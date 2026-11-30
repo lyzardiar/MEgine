@@ -35,7 +35,6 @@ fn build_slot(tree: &mut UiTree, app: &App, state: &EditorState, parent: UiNodeI
     let schema = read.as_ref().and_then(|read| read.result.as_ref().ok());
     let compile = read.as_ref().and_then(|read| read.result.as_ref().err());
     let missing = matches!(compile, Some(ScriptError::Fault(fault)) if matches!(fault.kind, ScriptFaultKind::ScriptAssetMissing | ScriptFaultKind::InvalidScriptPath));
-    let unsupported = matches!(compile, Some(ScriptError::Fault(fault)) if fault.kind == ScriptFaultKind::TypeScriptTranspilerUnavailable);
     let runtime = state.is_playing.then(|| app.world.get_non_send::<ScriptHost>()?.slot_status(entity, id)).flatten();
     let fault = runtime.and_then(|runtime| runtime.fault.as_ref());
     let drift = schema.map_or(0, |schema| slot.fields.iter().filter(|saved| !schema.fields.iter().any(|field| field.name == saved.name && field.field_type == ScriptFieldType::of(&saved.value))).count());
@@ -44,7 +43,8 @@ fn build_slot(tree: &mut UiTree, app: &App, state: &EditorState, parent: UiNodeI
     let file = Path::new(resolved).file_name().and_then(|name| name.to_str()).unwrap_or("Script");
     let name = Path::new(file).file_stem().and_then(|name| name.to_str()).unwrap_or(file);
     let compact = width < 240.0;
-    let title = if missing { format!("Missing ({file})") } else if unsupported { "TS Transpiler Unavailable".into() }
+    let title = if missing { format!("Missing ({file})") }
+        else if let Some(ScriptError::Fault(fault)) = compile && file.to_ascii_lowercase().ends_with(".ts") { fault.location.as_ref().map_or("TS Compile Error".into(), |at| format!("TS Compile Error (:{})", at.line)) }
         else if compile.is_some() { "Compile Error".into() } else if !assigned { "Script (Unassigned)".into() }
         else if compact { name.to_owned() } else { format!("{name} (Script)") };
     let status = if fault.is_some() { format!("FAULTED · #{id}") }
@@ -55,14 +55,14 @@ fn build_slot(tree: &mut UiTree, app: &App, state: &EditorState, parent: UiNodeI
         else if compact { format!("#{id}") }
         else if slot.enabled { format!("Slot #{id} · {index}") }
         else { format!("Slot #{id} · Disabled") };
-    let tint = if fault.is_some() || compile.is_some() && !unsupported { pk::ERR }
-        else if unsupported || drift != 0 { pk::WARN }
+    let tint = if fault.is_some() || compile.is_some() { pk::ERR }
+        else if drift != 0 { pk::WARN }
         else if runtime.is_some_and(|runtime| runtime.currently_enabled) { pk::OK }
         else { pk::MUTED };
     let header_id = format!("Fold_Script_{id}");
     let header = kit::row(tree, &header_id, 28.0, if compact { 2.0 } else { 3.0 }, [if compact { 7.0 } else { ROW_PAD }; 2]);
     let header_style = tree.get(header).unwrap().style;
-    let error = fault.is_some() || compile.is_some() && !unsupported;
+    let error = fault.is_some() || compile.is_some();
     tree.set_style(header, UiStyle {
         fill_color: if error { FAULT } else if state.hovered == header_id { pk::HOVER } else { hex(0x202020) },
         border_color: if state.script_ui.flashing(&header_id) { pk::ERR } else if state.script_ui.keyboard.as_deref() == Some(&header_id) { pk::PINK } else { hex(0x2B2B2B) },
@@ -76,7 +76,7 @@ fn build_slot(tree: &mut UiTree, app: &App, state: &EditorState, parent: UiNodeI
         let icon = kit::icon(tree, format!("{header_id}::icon"), ic::FILE_CODE_2, 13.0, if slot.enabled { pk::OK } else { pk::DIM });
         tree.add_child(header, icon);
     }
-    let title = if compact && (error || drift != 0 || unsupported) { format!("{} {title}", if error { "✖" } else { "⚠" }) } else { title };
+    let title = if compact && (error || drift != 0) { format!("{} {title}", if error { "✖" } else { "⚠" }) } else { title };
     let title = kit::text_grow(tree, format!("{header_id}::lbl"), &title, 12.0, if error { pk::ERR } else if slot.enabled { pk::HI } else { pk::MUTED }, FontKind::SansSemibold);
     tree.add_child(header, title);
     let badge = if compact { format!("#{id}") } else { status };
@@ -100,7 +100,7 @@ fn build_slot(tree: &mut UiTree, app: &App, state: &EditorState, parent: UiNodeI
     picker(tree, state, row, &asset_id, hint, missing, !state.is_playing, Some(ic::FILE_CODE_2));
     let has_file = assigned && !missing && assets::safe_asset(state, resolved).is_some();
     button(tree, state, row, &format!("ScriptLocate_{id}"), if narrow { "" } else { "Locate" }, Some(ic::SEARCH), narrow.then_some(22.0), has_file);
-    button(tree, state, row, &format!("ScriptOpen_{id}"), if narrow { "" } else { "Open" }, Some(ic::LINK), narrow.then_some(22.0), has_file);
+    button(tree, state, row, &format!("ScriptOpen_{id}"), if narrow { "" } else if file.to_ascii_lowercase().ends_with(".ts") { "VS Code" } else { "Open" }, Some(ic::LINK), narrow.then_some(22.0), has_file);
     if state.is_playing && (state.hovered == asset_id || state.hovered == format!("ScriptMoveUp_{id}") || state.hovered == format!("ScriptMoveDown_{id}")) {
         wrapped(tree, body, "ScriptStructureLocked::hint", "Stop Play Mode to modify script slot structure", pk::MUTED, width - 16.0);
     }
@@ -279,9 +279,8 @@ fn input_box(tree: &mut UiTree, state: &EditorState, parent: UiNodeId, target: &
 }
 
 fn diagnostic(tree: &mut UiTree, state: &EditorState, parent: UiNodeId, width: f32, id: u32, fault: &ScriptFault, origin: Option<&me_script::ScriptLogOrigin>, runtime: bool) {
-    let unsupported = fault.kind == ScriptFaultKind::TypeScriptTranspilerUnavailable;
-    let color = if unsupported { pk::WARN } else { pk::ERR };
-    let card = card(tree, parent, &format!("ScriptDiagnostic_{id}"), if unsupported { DRIFT } else { FAULT }, color);
+    let color = pk::ERR;
+    let card = card(tree, parent, &format!("ScriptDiagnostic_{id}"), if runtime { FAULT } else { hex(0x2E1A1E) }, color);
     let at = fault.location.as_ref().map_or_else(|| fault.script_path.clone(), |at| format!("{}:{}:{}", at.script_path, at.line, at.col));
     wrapped(tree, card, "ScriptDiagnostic::location", &format!("{:?} at {at}", fault.kind), color, width - 32.0);
     let message = origin.map_or_else(|| fault.message.clone(), |origin| format!("{} · frame {}\n{}", origin.hook, origin.frame, fault.message));
@@ -290,7 +289,13 @@ fn diagnostic(tree: &mut UiTree, state: &EditorState, parent: UiNodeId, width: f
         wrapped(tree, card, "ScriptDiagnostic::rollback", "Uncommitted writes rolled back · Halted until Stop", pk::MUTED, width - 32.0);
     }
     button(tree, state, card, &format!("ScriptJumpConsole_{id}"), "Jump to Console", None, None, true);
-    if !runtime { button(tree, state, card, &format!("ScriptReload_{id}"), "Reload Schema", None, None, true); }
+    if !runtime {
+        if let Some(loc) = &fault.location {
+            let label = if width < 260.0 { format!("VS Code :{}:{}", loc.line, loc.col) } else { format!("Open in VS Code :{}:{}", loc.line, loc.col) };
+            button(tree, state, card, &format!("ScriptOpenIde_{id}"), &label, Some(ic::FILE_CODE_2), None, true);
+        }
+        button(tree, state, card, &format!("ScriptReload_{id}"), "Reload Schema", None, None, true);
+    }
 }
 
 pub(crate) fn column(tree: &mut UiTree, id: &str, gap: f32, pad: f32) -> UiNodeId {
@@ -377,8 +382,10 @@ fn wrap_line(line: &str, width: f32) -> Vec<String> {
 pub(crate) fn asset_summary(tree: &mut UiTree, state: &EditorState, parent: UiNodeId, path: &Path, width: f32) {
     let card = column(tree, "ScriptSchemaCard", 3.0, ROW_PAD);
     tree.add_child(parent, card);
-    button(tree, state, card, "AssetOpenScriptExternalBtn", "Open in External Editor", Some(ic::LINK), None, true);
-    button(tree, state, card, "AssetReloadSchemaBtn", "Reload Schema", Some(ic::ROTATE_CCW), None, true);
+    let narrow = (width < 260.0).then_some((width - 2.0 * ROW_PAD).max(22.0));
+    button(tree, state, card, "AssetOpenScriptExternalBtn", "Open in VS Code", Some(ic::FILE_CODE_2), narrow, true);
+    button(tree, state, card, "DbgRebuildCacheBtn", if narrow.is_some() { "Rebuild Cache" } else { "Rebuild Script Cache" }, Some(ic::REFRESH_CW), narrow, !state.is_playing);
+    button(tree, state, card, "AssetReloadSchemaBtn", "Reload Schema", Some(ic::ROTATE_CCW), narrow, true);
     let path = state.rel_path(path);
     match state.script_ui.schema(&state.project_root, None, &path, None).result {
         Ok(schema) => {
@@ -388,7 +395,10 @@ pub(crate) fn asset_summary(tree: &mut UiTree, state: &EditorState, parent: UiNo
                 wrapped(tree, card, "ScriptSchemaCard::field", &text, pk::TEXT, width - 16.0);
             }
         }
-        Err(error) => wrapped(tree, card, "ScriptSchemaCard::error", &error.to_string(), pk::WARN, width - 16.0),
+        Err(error) => {
+            tree.set_style(card, UiStyle { fill_color: hex(0x2E1A1E), ..tree.get(card).unwrap().style });
+            wrapped(tree, card, "ScriptSchemaCard::error", &error.to_string(), pk::ERR, width - 16.0);
+        }
     }
 }
 

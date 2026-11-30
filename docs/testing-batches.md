@@ -3243,3 +3243,10 @@ python scripts/verify-rule-tile.py --binary-dir target/debug --candidate $env:ME
 **SC-01～SC-14 走查接续**。离屏自动化已覆盖 `SC-01～04` 的架构、菜单、保存与原子撤销，`SC-05～12` 的值域、焦点、合成键鼠／手柄、禁用、滚动和 E01～E10，`SC-13～14` 的 200 px 窄栏几何、相同事件序及 Pause／Stop 还原。剩余风险集中于真实桌面事件顺序和设备差异。待在独立 Windows 桌面会话按获批 UE 逐项查看，并实测 Xbox／DualSense 热插拔与摇杆微漂、`Alt+Tab`、跨屏 DPI、系统键盘连发和中文 IME。启动 `assets/canvas-standard-controls/scenes/Main.mscene.ron` 复现。
 
 本地精简回执 `tmp/docs-artifacts/task_3930978f-receipt.json` 保存固定候选、构建哈希、命令退出码、逐步结果及旧路径回归摘要。临时工作树、构建和原始抓帧已回收。
+
+## Editor 脚本调试会话与暂停交互（`subtask_e7908385`）
+
+- 以 `598cc44` 为基线。入口、六态、非遮挡横幅、源码跳转与原生保活位于 `crates/me-editor/src/script_debug_ui.rs` 和 `script_debug_ui/`。挂点覆盖 `main.rs`、`scene_ops.rs`、状态栏、Game／Scene 视口、Console、Inspector、菜单与输入路由。端口改绑只写会话文件，`launch.json` 由显式操作合并。
+- 主程序合入时先于 `open_startup` 调用 `install_service`，通过 `DebugService::configure` 给 Play 注入 VM 选项与调试钩子。钩子在暂停期以 16 ms 调用 `keep_alive(&PausedSite)`。Editor Stop 须映射到 VM 的不可捕获中断，退栈后由 `frame_unwound` 恢复编辑快照。UI Detach 已调用服务断连入口，适配器需向 VM 投递断连并上报 `take_disconnect`。远端 terminate 用 `take_stop` 通知 Editor 完成同一恢复路径。
+- 离线 `cargo check --locked --offline -p me-editor --message-format=short` 与 `python scripts/check-arch.py` 通过。定向 `cargo test -q --locked --offline -p me-editor script -- --test-threads=1` 通过 9 项，同命令过滤 `keyboard::tests` 通过 3 项。测试夹具在 `tmp/docs-artifacts/` 自动清理。原生 Windows Stop 用私有 HWND 和 QuickJS 异常钩子复现。初始化、帧更新和单帧步进走完整暂停壳，同步 Canvas 回调保留原生播控脱困路径。
+- **待批次验证**。在统一候选运行 `me-editor --nographics --verify-script-debugger <输出目录>`，按 [脚本调试 UE](designs/script-debugger-ue.md) 的 D1–D12／S1–S9 验证真实 DAP、TypeScript 错误恢复、SourceMap、编辑快照及 20 轮协议延迟。随后执行同夹具的独立 Player 无监听回归。风险集中于 VM 中止与快照恢复顺序、真实 VS Code 断连重连及独立桌面缩放。

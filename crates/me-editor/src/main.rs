@@ -79,6 +79,7 @@ mod rect_tool_projection;
 mod scene_camera;
 mod scene_document;
 mod scene_ops;
+mod script_debug_ui;
 mod sprite_importer;
 mod sprite_atlas_ui;
 mod sprite_slice_editor;
@@ -125,6 +126,12 @@ pub(crate) use game_input::viewport_dimensions;
 pub(crate) use viewport_scene::{ViewportSceneSlot, build_viewport_scene, collect_active_views, overlay_cfg};
 
 pub(crate) fn build_editor_app(headless_audio: bool) -> App {
+    let mut app = build_editor_shell_app(headless_audio);
+    populate_default_scene(&mut app);
+    app
+}
+
+fn build_editor_shell_app(headless_audio: bool) -> App {
     let mut app = App::new();
     app.add_plugin(CorePlugin)
         .add_plugin(RenderPlugin)
@@ -143,7 +150,6 @@ pub(crate) fn build_editor_app(headless_audio: bool) -> App {
         audio.register_clip("chime", generate_sine_clip(523.25, 0.25, 48_000));
         audio.register_clip("beep", generate_sine_clip(440.0, 0.15, 48_000));
     }
-    populate_default_scene(&mut app);
     app
 }
 
@@ -281,6 +287,12 @@ impl ApplicationHandler for NativeEditorRunner {
     }
 
     fn window_event(&mut self, event_loop: &ActiveEventLoop, _id: WindowId, event: WindowEvent) {
+        script_debug_ui::route_window_event(self, event_loop, event);
+    }
+}
+
+impl NativeEditorRunner {
+    fn handle_window_event(&mut self, event_loop: &ActiveEventLoop, event: WindowEvent) {
         match event {
             WindowEvent::CloseRequested => event_loop.exit(),
             WindowEvent::Focused(true) => self.editor_state.game_window_focus(&mut self.app, true),
@@ -402,28 +414,20 @@ impl ApplicationHandler for NativeEditorRunner {
                 self.last_frame_instant = now;
                 let dt_sec = (frame_dt_ms * 0.001).clamp(0.001, 0.05);
 
-                if let (Some(gpu), Some(surface), Some(cfg), Some(comp)) = (&self.gpu, &self.surface, &self.config, &mut self.compositor) {
-                    let frame_opt = match surface.get_current_texture() {
-                        wgpu::CurrentSurfaceTexture::Success(f) | wgpu::CurrentSurfaceTexture::Suboptimal(f) => Some(f),
-                        _ => None,
-                    };
+                if let (Some(gpu), Some(surface), Some(cfg), Some(comp)) = (&self.gpu, &self.surface, &mut self.config, &mut self.compositor) {
                     let cpu_t0 = Instant::now();
                     self.controls.apply_camera_fly(&mut self.editor_state, &mut self.app, dt_sec);
                     let window = self.window.as_deref().map(|window| (window, [self.cursor_phys.0 as f32, self.cursor_phys.1 as f32]));
                     self.editor_state.flush_game_input_frame(&mut self.app, frame_dt_ms * 0.001, gamepads, window);
                     script_ui::consume_diagnostics(&mut self.editor_state, &mut self.app);
                     me_scene::tilemap_physics::set_tilemap_physics_project(&mut self.app.world, &self.editor_state.project_root, self.editor_state.asset_index_revision);
-                    if self.editor_state.game_live() {
-                        if let Some(last) = self.editor_state.play_clock.replace(now) {
-                            self.app.tick(now.duration_since(last).as_secs_f32() * self.editor_state.time_scale.clamp(0.0, 4.0));
-                        } else {
-                            self.app.tick_edit_only();
-                        }
-                        script_ui::consume_diagnostics(&mut self.editor_state, &mut self.app);
-                    } else {
-                        self.editor_state.play_clock = None;
-                        self.app.tick_edit_only();
+                    let mut close = false;
+                    let mut native = script_debug_ui::NativePauseFrame { window: self.window.as_deref(), gpu, surface, config: cfg, compositor: comp, close: &mut close };
+                    if native.advance(&mut self.editor_state, &mut self.app, now) {
+                        self.last_frame_instant = Instant::now();
+                        self.controls.active_drag = None;
                     }
+                    if close { event_loop.exit(); return; }
                     physics_2d::report_diagnostics(&mut self.editor_state, &mut self.app);
                     particle_preview::sync(&mut self.editor_state, &self.app, now);
                     inspector_particle_2d::report_invalid(&mut self.editor_state, &self.app);
@@ -439,7 +443,7 @@ impl ApplicationHandler for NativeEditorRunner {
                     let (s0, s1, s2) = comp.prepare_views(&mut self.app, &mut self.editor_state, &paint);
                     let ov = overlay_cfg(&self.app, &self.editor_state);
 
-                    if let Some(frame) = frame_opt {
+                    if let wgpu::CurrentSurfaceTexture::Success(frame) | wgpu::CurrentSurfaceTexture::Suboptimal(frame) = surface.get_current_texture() {
                         let view = frame.texture.create_view(&Default::default());
                         let mut views: Vec<(u32, &ExtractedScene, u32, u32)> = Vec::with_capacity(3);
                         if let Some((ref sc, w, h)) = s0 {
@@ -494,7 +498,6 @@ impl ApplicationHandler for NativeEditorRunner {
         }
         self.sync_game_text_window();
     }
-
 }
 
 fn main() {
@@ -551,8 +554,9 @@ fn main() {
 }
 
 fn run_editor(args: &[std::ffi::OsString]) -> me_project::Result<()> {
-    let project_startup::Startup { project, scene: startup_scene, mut reporter, nographics } = project_startup::Startup::parse(args)?;
+    let project_startup::Startup { project, scene: startup_scene, mut reporter, nographics, dap_port } = project_startup::Startup::parse(args)?;
     let mut state = project.map_or_else(EditorState::default, |project| EditorState::for_project(project.root, project.assets));
+    script_debug_ui::open_startup(&mut state, dap_port);
     if nographics {
         let mut app = build_editor_app(true);
         if let Some(path) = startup_scene && let Err(err) = state.open_scene_document(&path, &mut app) {
@@ -568,6 +572,7 @@ fn run_editor(args: &[std::ffi::OsString]) -> me_project::Result<()> {
         if let Err(report_error) = reporter.failed(&err) { eprintln!("{report_error}"); }
         err
     })?;
+    state.script_debug.enable_native_controls();
     let mut runner = NativeEditorRunner {
         app: build_editor_app(false),
         startup_scene,

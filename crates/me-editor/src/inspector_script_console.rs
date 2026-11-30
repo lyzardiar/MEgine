@@ -5,7 +5,7 @@ use crate::state::{ConsoleEntry, EditorState, FocusPanel};
 use me_app::App;
 use me_ecs::{Entity, ParentEntity};
 use me_ui::UiTree;
-use std::{io::Write, time::Instant};
+use std::time::Instant;
 
 pub(crate) fn reveal_entity(state: &mut EditorState, app: &mut App, entity: Entity, slot: Option<u32>) {
     if app.world.get_entity(entity).is_err() { return; }
@@ -115,13 +115,38 @@ pub(crate) fn paste_text() -> Option<String> {
 #[cfg(not(windows))]
 pub(crate) fn paste_text() -> Option<String> { None }
 
-fn copy_clipboard(text: &str) -> bool {
-    use std::process::{Command, Stdio};
-    #[cfg(windows)]
-    let (mut cmd, bytes) = (Command::new("clip.exe"), [0xFEFF].into_iter().chain(text.encode_utf16()).flat_map(u16::to_le_bytes).collect::<Vec<_>>());
+#[cfg(windows)]
+pub(crate) fn copy_clipboard(text: &str) -> bool {
+    use windows_sys::Win32::{
+        Foundation::GlobalFree,
+        System::{DataExchange::{CloseClipboard, EmptyClipboard, OpenClipboard, SetClipboardData}, Memory::{GMEM_MOVEABLE, GlobalAlloc, GlobalLock, GlobalUnlock}},
+        UI::Input::KeyboardAndMouse::GetActiveWindow,
+    };
+    let units = text.encode_utf16().chain([0]).collect::<Vec<_>>();
+    unsafe {
+        let owner = GetActiveWindow();
+        if owner.is_null() || OpenClipboard(owner) == 0 { return false; }
+        let memory = GlobalAlloc(GMEM_MOVEABLE, units.len() * size_of::<u16>());
+        if memory.is_null() { CloseClipboard(); return false; }
+        let destination = GlobalLock(memory).cast::<u16>();
+        let copied = if destination.is_null() { false } else {
+            std::ptr::copy_nonoverlapping(units.as_ptr(), destination, units.len());
+            GlobalUnlock(memory);
+            EmptyClipboard() != 0 && !SetClipboardData(13, memory).is_null()
+        };
+        // SetClipboardData takes ownership on success.
+        if !copied { GlobalFree(memory); }
+        CloseClipboard();
+        copied
+    }
+}
+
+#[cfg(not(windows))]
+pub(crate) fn copy_clipboard(text: &str) -> bool {
+    use std::{io::Write, process::{Command, Stdio}};
     #[cfg(target_os = "macos")]
     let (mut cmd, bytes) = (Command::new("pbcopy"), text.as_bytes());
-    #[cfg(not(any(windows, target_os = "macos")))]
+    #[cfg(not(target_os = "macos"))]
     let (mut cmd, bytes) = (Command::new("wl-copy"), text.as_bytes());
     let Ok(mut child) = cmd.stdin(Stdio::piped()).spawn() else { return false };
     let written = child.stdin.take().is_some_and(|mut input| input.write_all(bytes.as_ref()).is_ok());

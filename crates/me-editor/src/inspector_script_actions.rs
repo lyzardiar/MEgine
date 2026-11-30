@@ -305,7 +305,9 @@ pub(crate) fn slot_action(state: &mut EditorState, app: &mut App, entity: Entity
             });
         },
         "Locate" | "Open" => if let Some(path) = assets::slot_path(state, &slot) {
-            if action == "Locate" { assets::locate(state, &path); } else { assets::open_external(state, &path); }
+            if action == "Locate" { assets::locate(state, &path); }
+            else if path.to_ascii_lowercase().ends_with(".ts") { crate::script_debug_ui::open_source(state, &me_script::SourceLocation { script_path: path, line: 1, col: 1 }); }
+            else { assets::open_external(state, &path); }
         },
         "Reload" => { state.script_ui.invalidate_assets(); let _ = schema(state, &slot); }
         _ => {}

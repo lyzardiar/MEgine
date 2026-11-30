@@ -52,6 +52,7 @@ pub fn create_asset_entries(is_playing: bool) -> Vec<MenuEntry> {
         item("AssetCreate_Folder", Some(ic::FOLDER), "Folder", ""),
         MenuEntry::Separator,
         item("AssetCreate_Script", Some(ic::FILE_CODE_2), "JS Script (.js)", ""),
+        item_ex("AssetCreate_TsScript", Some(ic::FILE_CODE_2), "TS Script (.ts)", "", !is_playing, false),
         item("AssetCreate_Material", Some(ic::CIRCLE), "Material (.mat.ron)", ""),
         item("AssetCreate_Shader", Some(ic::SPARKLES), "PBR Shader (.wgsl)", ""),
         MenuEntry::Separator,

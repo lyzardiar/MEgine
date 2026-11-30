@@ -1,0 +1,80 @@
+use super::{DebugAction, PausedSite, PlayRequest};
+use crate::{EditorCompositor, state::EditorState};
+use me_app::App;
+use me_gpu::{GpuDevice, wgpu};
+use std::time::Instant;
+use winit::{event::WindowEvent, event_loop::ActiveEventLoop, window::Window};
+
+#[cfg(windows)]
+mod windows;
+
+pub(crate) fn route_window_event(runner: &mut crate::NativeEditorRunner, event_loop: &ActiveEventLoop, event: WindowEvent) {
+    #[cfg(windows)]
+    if runner.editor_state.script_debug.port().is_some()
+        && let Some(window) = runner.window.clone()
+        && let Some(fallback) = windows::Fallback::new(window, runner.last_tree.as_ref()) {
+        let outcome = fallback.run(|| runner.handle_window_event(event_loop, event));
+        if outcome.waited {
+            runner.editor_state.release_game_input();
+            runner.controls.active_drag = None;
+            if outcome.stop { runner.editor_state.script_debug.action = Some(DebugAction::Stop); }
+            super::frame_unwound(&mut runner.editor_state, &mut runner.app);
+            runner.last_frame_instant = Instant::now();
+            runner.sync_game_text_window();
+            if outcome.close { event_loop.exit(); }
+        }
+        return;
+    }
+    runner.handle_window_event(event_loop, event);
+}
+
+pub(crate) struct NativePauseFrame<'a> {
+    pub window: Option<&'a Window>,
+    pub gpu: &'a GpuDevice,
+    pub surface: &'a wgpu::Surface<'static>,
+    pub config: &'a mut wgpu::SurfaceConfiguration,
+    pub compositor: &'a mut EditorCompositor,
+    pub close: &'a mut bool,
+}
+
+// The VM hook invokes this on the same thread from its 16 ms paused wait.
+// Stop must be delivered to the VM interrupt path before frame_unwound restores the world.
+#[allow(dead_code)] // Called by the VM/DAP integration.
+pub(crate) fn keep_alive(site: &PausedSite) -> Option<DebugAction> {
+    #[cfg(windows)]
+    { windows::keep_alive(site) }
+    #[cfg(not(windows))]
+    { let _ = site; None }
+}
+
+impl NativePauseFrame<'_> {
+    pub(crate) fn advance(&mut self, state: &mut EditorState, app: &mut App, now: Instant) -> bool {
+        if let Some(request) = state.script_debug.take_play_request() {
+            if !state.is_playing {
+                state.enter_play_mode_with(app, |state, app, scripts| self.run(state, || me_script::begin_play_session(&mut app.world, scripts)));
+            }
+            if request == PlayRequest::Step && state.script_debug.action != Some(DebugAction::Stop) {
+                state.step_play_frame_with(app, |state, app| self.run(state, || app.tick_fixed_once()));
+            }
+        } else if state.game_live() {
+            if let Some(last) = state.play_clock.replace(now) {
+                let dt = now.duration_since(last).as_secs_f32() * state.time_scale.clamp(0.0, 4.0);
+                if state.script_debug.port().is_some() { self.run(state, || app.tick(dt)); }
+                else { app.tick(dt); }
+            } else { app.tick_edit_only(); }
+        } else {
+            state.play_clock = None;
+            app.tick_edit_only();
+        }
+        let waited = super::frame_unwound(state, app);
+        crate::inspector_panel::script_ui::consume_diagnostics(state, app);
+        waited
+    }
+
+    pub(crate) fn run<T>(&mut self, state: &mut EditorState, tick: impl FnOnce() -> T) -> T {
+        #[cfg(windows)]
+        { windows::run(self, state, tick) }
+        #[cfg(not(windows))]
+        { let _ = (self, state); tick() }
+    }
+}

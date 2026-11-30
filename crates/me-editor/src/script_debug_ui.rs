@@ -1,0 +1,347 @@
+//! Editor-side script debugger session and command boundary.
+
+mod console;
+mod files;
+mod native;
+mod navigation;
+mod view;
+#[cfg(test)]
+mod tests;
+
+pub(crate) use console::{build_stack_rows, detail_actions, jump_command, paused_wheel, stack_count};
+#[allow(unused_imports)] // Entry point for the integrated debug hook.
+pub(crate) use native::keep_alive;
+pub(crate) use native::{NativePauseFrame, route_window_event};
+pub(crate) use navigation::open_source;
+pub(crate) use view::{attach_popover, build_paused_banner, build_status_pill, inspector_lock, paused_height, play_badge, status_hover};
+
+use crate::{state::{EditorState, FocusPanel, FocusedInput}, theme_ext::OpenMenu};
+use me_script::{ScriptSessionOptions, SourceLocation};
+use std::{io, net::{Ipv4Addr, TcpListener}, path::Path};
+use winit::event::{ElementState, MouseButton};
+use winit::keyboard::KeyCode;
+
+pub(crate) const DEFAULT_PORT: u16 = 9229;
+#[allow(dead_code)] // Shared with the integrated debug hook's paused wait.
+pub(crate) const KEEP_ALIVE: std::time::Duration = std::time::Duration::from_millis(16);
+const LOCKED: &str = "Continue or Stop script debugging before editing the scene";
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(crate) enum DebugAction { Continue, StepOver, StepInto, StepOut, Stop, Detach }
+
+#[derive(Clone, Copy, Eq, PartialEq)]
+pub(crate) enum PlayRequest { Start, Step }
+
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub(crate) struct PausedSite {
+    pub location: SourceLocation,
+    pub function: String,
+    pub reason: &'static str,
+    pub entity: Option<me_ecs::Entity>,
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(crate) enum SessionPhase { Disabled, ListeningIdle, AttachedEdit, RunningPlay, PausedAtSite, PortConflict }
+
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub(crate) struct ClientStatus {
+    pub attached: bool,
+    pub breakpoints: usize,
+    pub hook_probe_ms: Option<f64>,
+    pub dap_p95_ms: Option<f64>,
+}
+
+// Transport and VM glue stay behind this boundary. It is called on the Editor thread.
+pub(crate) trait DebugService {
+    fn port(&self) -> u16;
+    fn status(&self) -> ClientStatus { ClientStatus::default() }
+    fn configure(&self, options: ScriptSessionOptions) -> ScriptSessionOptions { options }
+    fn on_play(&self, _playing: bool) {}
+    fn detach(&self) {}
+    fn take_disconnect(&self) -> Option<Disconnect> { None }
+    fn take_stop(&self) -> bool { false }
+    fn rebuild_cache(&self, root: &Path) -> io::Result<()> { files::invalidate_cache(root) }
+}
+
+#[allow(dead_code)] // Reported by the transport adapter.
+pub(crate) enum Disconnect { Requested, Lost }
+
+struct LoopbackListener(TcpListener);
+impl DebugService for LoopbackListener {
+    fn port(&self) -> u16 { self.0.local_addr().expect("bound listener").port() }
+}
+
+type ServiceFactory = fn(&Path, u16) -> io::Result<Box<dyn DebugService>>;
+
+fn bind_loopback(_: &Path, port: u16) -> io::Result<Box<dyn DebugService>> {
+    Ok(Box::new(LoopbackListener(TcpListener::bind((Ipv4Addr::LOCALHOST, port))?)))
+}
+
+pub(crate) struct ScriptDebugUiState {
+    factory: ServiceFactory,
+    service: Option<Box<dyn DebugService>>,
+    session_file: Option<files::SessionFile>,
+    requested_port: u16,
+    bind_error: Option<(io::ErrorKind, String)>,
+    pub paused: Option<PausedSite>,
+    pub(crate) action: Option<DebugAction>,
+    select_after_pause: Option<me_ecs::Entity>,
+    waited: bool,
+    native: bool,
+    play_request: Option<PlayRequest>,
+}
+
+impl Default for ScriptDebugUiState {
+    fn default() -> Self {
+        Self { factory: bind_loopback, service: None, session_file: None, requested_port: DEFAULT_PORT, bind_error: None, paused: None, action: None, select_after_pause: None, waited: false, native: false, play_request: None }
+    }
+}
+
+impl ScriptDebugUiState {
+    #[allow(dead_code)] // Installed by the DAP/VM integration.
+    pub(crate) fn install_service(&mut self, factory: ServiceFactory) {
+        assert!(self.service.is_none(), "install debugger factory before binding");
+        self.factory = factory;
+    }
+
+    pub(crate) fn enable(&mut self, root: &Path, port: u16) -> io::Result<u16> {
+        self.disable();
+        self.requested_port = port;
+        let result: io::Result<_> = (|| {
+            let service = (self.factory)(root, port)?;
+            let port = service.port();
+            let session = files::SessionFile::publish(root, port)?;
+            self.service = Some(service);
+            self.session_file = Some(session);
+            Ok(port)
+        })();
+        if let Err(error) = &result { self.bind_error = Some((error.kind(), error.to_string())); }
+        result
+    }
+
+    fn disable(&mut self) {
+        if let Some(service) = &self.service { service.detach(); }
+        self.service = None;
+        self.session_file = None;
+        self.bind_error = None;
+        self.play_request = None;
+    }
+
+    pub(crate) fn port(&self) -> Option<u16> { self.service.as_ref().map(|service| service.port()) }
+
+    pub(crate) fn enable_native_controls(&mut self) { self.native = cfg!(windows); }
+
+    pub(crate) fn queue_play_request(&mut self, request: PlayRequest) -> bool {
+        if !self.native || self.service.is_none() { return false; }
+        self.play_request = Some(request);
+        true
+    }
+
+    pub(crate) fn take_play_request(&mut self) -> Option<PlayRequest> { self.play_request.take() }
+
+    fn client(&self) -> ClientStatus { self.service.as_ref().map_or_else(ClientStatus::default, |service| service.status()) }
+    pub(crate) fn phase(&self, playing: bool) -> SessionPhase {
+        if self.paused.is_some() { SessionPhase::PausedAtSite }
+        else if self.bind_error.is_some() { SessionPhase::PortConflict }
+        else if self.service.is_none() { SessionPhase::Disabled }
+        else if playing { SessionPhase::RunningPlay }
+        else if self.client().attached { SessionPhase::AttachedEdit }
+        else { SessionPhase::ListeningIdle }
+    }
+
+    pub(crate) fn configure(&self, options: ScriptSessionOptions) -> ScriptSessionOptions {
+        if let Some(service) = &self.service { service.configure(options) } else { options }
+    }
+
+    pub(crate) fn play_changed(&mut self, playing: bool) {
+        self.paused = None;
+        self.action = None;
+        self.select_after_pause = None;
+        if let Some(service) = &self.service { service.on_play(playing); }
+    }
+}
+
+pub(crate) fn open_startup(state: &mut EditorState, port: Option<u16>) {
+    if let Some(port) = port { bind(state, port); }
+}
+
+fn bind(state: &mut EditorState, port: u16) {
+    match state.script_debug.enable(&state.project_root, port) {
+        Ok(port) => state.log("INFO", format!("Script debugger listening on 127.0.0.1:{port}")),
+        Err(err) => state.push_console("ERR", format!("Script debugger could not listen on 127.0.0.1:{port} · {err}"), None, false),
+    }
+}
+
+fn action_for_click(name: &str) -> Option<DebugAction> {
+    Some(match name {
+        "DbgResumeBtn" | "PauseButton" => DebugAction::Continue,
+        "DbgStepOverBtn" => DebugAction::StepOver,
+        "DbgStepIntoBtn" => DebugAction::StepInto,
+        "DbgStepOutBtn" => DebugAction::StepOut,
+        "DbgStopPlayBtn" | "PlayButton" | "StopButton" | "WinCloseBtn" => DebugAction::Stop,
+        "DbgDetachClientBtn" => DebugAction::Detach,
+        _ => return None,
+    })
+}
+
+fn action_for_key(key: KeyCode, ctrl: bool, shift: bool, alt: bool) -> Option<DebugAction> {
+    if alt { return None; }
+    Some(match (key, ctrl, shift) {
+        (KeyCode::F5, false, false) => DebugAction::Continue,
+        (KeyCode::F10, false, false) => DebugAction::StepOver,
+        (KeyCode::F11, false, false) => DebugAction::StepInto,
+        (KeyCode::F11, false, true) => DebugAction::StepOut,
+        (KeyCode::KeyP, true, false) => DebugAction::Stop,
+        _ => return None,
+    })
+}
+
+pub(crate) fn paused_key(state: &mut EditorState, key: Option<KeyCode>, text: Option<&str>, ctrl: bool, shift: bool, alt: bool, repeat: bool) {
+    if !repeat && let Some(action) = key.and_then(|key| action_for_key(key, ctrl, shift, alt)) { state.script_debug.action = Some(action); return; }
+    if !repeat && !ctrl && !alt && shift && key == Some(KeyCode::Space) { state.toggle_maximize_focused_panel(); return; }
+    if key == Some(KeyCode::Escape) { state.close_menus(); state.focused_input = FocusedInput::None; return; }
+    if state.focused_input == FocusedInput::ConsoleSearch {
+        match key {
+            Some(KeyCode::Backspace) => { state.console_search.pop(); }
+            Some(KeyCode::Enter) => state.focused_input = FocusedInput::None,
+            Some(KeyCode::KeyV) if ctrl && !alt => if let Some(text) = crate::inspector_panel::script_console::paste_text() { crate::keyboard::push_text(state, &text); },
+            _ if !ctrl && !alt => if let Some(text) = text { crate::keyboard::push_text(state, text); },
+            _ => {}
+        }
+    } else if key.is_some_and(|key| matches!(key, KeyCode::Delete | KeyCode::KeyS | KeyCode::KeyO | KeyCode::KeyN | KeyCode::KeyZ | KeyCode::KeyY)) {
+        state.status_message = LOCKED.into();
+    }
+}
+
+pub(crate) fn guard_key(state: &mut EditorState, input: &crate::keyboard::EditorKeyInput<'_>, modifiers: winit::keyboard::ModifiersState) -> bool {
+    if state.script_debug.paused.is_none() { return false; }
+    if input.pressed { paused_key(state, input.code, input.text, modifiers.control_key(), modifiers.shift_key(), modifiers.alt_key(), input.repeat); }
+    true
+}
+
+pub(crate) fn paused_click(state: &mut EditorState, name: &str, alt: bool) {
+    if let Some(action) = action_for_click(name) {
+        if action != DebugAction::Detach || state.script_debug.client().attached { state.script_debug.action = Some(action); }
+        return;
+    }
+    if command(state, name) { return; }
+    if console::jump_command(state, name, alt) || console::pause_click(state, name) { return; }
+    if let Some((path, index)) = crate::control_actions::parse_dock_tab_id(name, "DockTab_") {
+        state.close_menus();
+        state.dock.activate_tab(&path, index);
+        if let Some(tab) = state.dock.get_tab(&path, index) { crate::controls_ctx::sync_focus_panel_from_tab(state, &tab.id); }
+    } else if matches!(name, "StatusProblemsBtn" | "Win_Console") {
+        state.open_dock_panel("console", "Console", &["project", "profiler"]);
+        state.focus_panel = FocusPanel::Console;
+    } else if !name.starts_with("OpenMenu::") {
+        state.close_menus();
+        state.status_message = LOCKED.into();
+    }
+}
+
+pub(crate) fn guard_mouse(state: &mut EditorState, button: MouseButton, phase: ElementState, tree: &me_ui::UiTree, cursor: [f32; 2]) -> bool {
+    if state.script_debug.paused.is_none() { return false; }
+    if phase.is_pressed() && button == MouseButton::Left { paused_click(state, &crate::controls_ctx::hover_name(tree, cursor[0], cursor[1]), false); }
+    true
+}
+
+pub(crate) fn keep_menu(state: &EditorState, name: &str) -> bool {
+    name == "StatusDebugPill" || state.open_menu == OpenMenu::ScriptDebugPopover && name.starts_with("Dbg")
+}
+
+pub(crate) fn command(state: &mut EditorState, name: &str) -> bool {
+    let paused = state.script_debug.paused.is_some();
+    match name {
+        "StatusDebugPill" | "DbgOpenPopoverBtn" => {
+            let open = name == "DbgOpenPopoverBtn" || state.open_menu != OpenMenu::ScriptDebugPopover;
+            state.close_menus();
+            if open { state.open_menu = OpenMenu::ScriptDebugPopover; }
+        }
+        "DbgToggleServiceBtn" | "DbgBindDynamicPortBtn" | "DbgWriteLaunchJsonBtn" | "DbgRebuildCacheBtn" if paused => state.status_message = LOCKED.into(),
+        "DbgToggleServiceBtn" => {
+            if state.script_debug.port().is_some() { state.script_debug.disable(); state.log("INFO", "Script debugger disabled"); }
+            else { bind(state, state.script_debug.requested_port); }
+        }
+        "DbgBindDynamicPortBtn" => if state.script_debug.bind_error.as_ref().is_some_and(|(kind, _)| *kind == io::ErrorKind::AddrInUse) { bind(state, 0); },
+        "DbgWriteLaunchJsonBtn" => {
+            let port = state.script_debug.port().unwrap_or_else(|| if state.script_debug.requested_port == 0 { DEFAULT_PORT } else { state.script_debug.requested_port });
+            state.status_message = match files::write_launch(&state.project_root, port) {
+                Ok(()) => format!("Updated .vscode/launch.json (debugServer: {port})"),
+                Err(err) => format!("Could not update .vscode/launch.json · {err}"),
+            };
+        }
+        "DbgRebuildCacheBtn" => {
+            let result = state.script_debug.service.as_ref().map_or_else(|| files::invalidate_cache(&state.project_root), |service| service.rebuild_cache(&state.project_root));
+            state.status_message = match result {
+                Ok(()) => {
+                    state.script_ui.invalidate_assets();
+                    let source = state.selected_asset.as_ref().filter(|path| crate::inspector_panel::script_assets::is_script(path)).map(|path| state.rel_path(path));
+                    if let Some(source) = source {
+                        match state.script_ui.schema(&state.project_root, None, &source, None).result {
+                            Ok(_) => format!("Rebuilt script and SourceMap cache for {source}"),
+                            Err(err) => format!("Script cache cleared · {err}"),
+                        }
+                    } else { "Script and SourceMap cache cleared for the next load".into() }
+                }
+                Err(err) => format!("Could not rebuild script cache · {err}"),
+            };
+        }
+        "DbgOpenProjectInVscBtn" => navigation::open_project(state),
+        "DbgCopyEndpointBtn" => if let Some(port) = state.script_debug.port() { navigation::copy(state, &format!("127.0.0.1:{port}")); },
+        "DbgDetachClientBtn" => if state.script_debug.client().attached && let Some(service) = &state.script_debug.service { service.detach(); },
+        "DbgPausedLocBtn" => if let Some(site) = state.script_debug.paused.clone() {
+            state.script_debug.select_after_pause = site.entity;
+            if site.entity.is_some() {
+                state.open_dock_panel("hierarchy", "Hierarchy", &["scene_view"]);
+                state.hierarchy_search.clear();
+                state.fold_hierarchy = false;
+            }
+            open_source(state, &site.location);
+        },
+        _ => return false,
+    }
+    true
+}
+
+pub(crate) fn refresh_client(state: &mut EditorState) {
+    if let Some(disconnect) = state.script_debug.service.as_ref().and_then(|service| service.take_disconnect()) {
+        let (level, message) = match disconnect {
+            Disconnect::Requested => ("INFO", "[Debugger] VS Code detached; execution resumed"),
+            Disconnect::Lost => ("WARN", "[Debugger] Connection lost; cleared active breakpoints and resumed Play"),
+        };
+        state.log(level, message);
+    }
+}
+
+pub(crate) fn frame_unwound(state: &mut EditorState, app: &mut me_app::App) -> bool {
+    let waited = std::mem::take(&mut state.script_debug.waited);
+    state.script_debug.paused = None;
+    let remote_stop = state.script_debug.service.as_ref().is_some_and(|service| service.take_stop());
+    if state.script_debug.action.take() == Some(DebugAction::Stop) || remote_stop {
+        state.exit_play_mode(app);
+        if state.script_debug.client().attached { state.status_message = "Stopped Play Mode (VS Code connection retained)".into(); }
+    } else if let Some(entity) = state.script_debug.select_after_pause.take() {
+        crate::inspector_panel::script_console::reveal_entity(state, app, entity, None);
+    }
+    if waited { state.play_clock = None; }
+    refresh_client(state);
+    waited
+}
+
+// Usable by the integration harness without a native HWND.
+#[allow(dead_code)]
+pub(crate) fn keep_alive_with(state: &mut EditorState, site: &PausedSite, pump: impl FnOnce(&mut EditorState)) -> Option<DebugAction> {
+    if state.script_debug.paused.as_ref() != Some(site) {
+        state.script_debug.waited = true;
+        state.release_game_input();
+        if state.focused_input != FocusedInput::ConsoleSearch { state.focused_input = FocusedInput::None; }
+        state.close_menus();
+        state.script_debug.paused = Some(site.clone());
+    }
+    pump(state);
+    let action = state.script_debug.action.take();
+    if action == Some(DebugAction::Detach) && let Some(service) = &state.script_debug.service { service.detach(); }
+    if action == Some(DebugAction::Stop) { state.script_debug.action = action; }
+    if action.is_some() { state.script_debug.paused = None; }
+    action
+}

@@ -34,6 +34,7 @@ pub fn attach_active_popover(
     win_w: f32,
     win_h: f32,
 ) {
+    if state.open_menu == OpenMenu::ScriptDebugPopover { return crate::script_debug_ui::attach_popover(tree, root, state, win_w, win_h); }
     if matches!(state.open_menu, OpenMenu::ScriptAssetPick | OpenMenu::ScriptEntityPick | OpenMenu::ScriptSlotMenu) {
         crate::inspector_panel::script_input::attach_popup(tree, root, state, app, [win_w, win_h]);
         return;
@@ -50,7 +51,7 @@ pub fn attach_active_popover(
     let can_redo = !state.is_playing && tx_log.is_some_and(|l| l.redo_len() > 0);
 
     let (anchor, entries): (&str, Vec<MenuEntry>) = match state.open_menu {
-        OpenMenu::None | OpenMenu::ScriptAssetPick | OpenMenu::ScriptEntityPick | OpenMenu::ScriptSlotMenu => return,
+        OpenMenu::None | OpenMenu::ScriptDebugPopover | OpenMenu::ScriptAssetPick | OpenMenu::ScriptEntityPick | OpenMenu::ScriptSlotMenu => return,
         OpenMenu::PhysicsLayers => {
             crate::physics_2d::attach_popup(tree, root, state, app, [win_w, win_h]);
             return;
@@ -119,6 +120,11 @@ pub fn attach_active_popover(
                 item_ex("PauseButton", Some(ic::PAUSE), "Pause", "Ctrl+Shift+P", true, state.is_paused),
                 item("StepButton", Some(ic::ARROW_RIGHT), "Step Frame", "Ctrl+Alt+P"),
                 MenuEntry::Separator,
+                submenu("edit-script-debugger", Some(ic::TERMINAL), "Script Debugger", vec![
+                    item("DbgOpenPopoverBtn", Some(ic::TERMINAL), "Session Settings", ""),
+                    item("DbgToggleServiceBtn", Some(ic::CHECK), if state.script_debug.port().is_some() { "Disable Server" } else { "Enable Server" }, ""),
+                    item("DbgWriteLaunchJsonBtn", Some(ic::FILE_CODE_2), "Generate / Update launch.json", ""),
+                ]),
                 item("OpenProjectSettingsBtn", Some(ic::SETTINGS), "Project Settings...", ""),
             ],
         ),
