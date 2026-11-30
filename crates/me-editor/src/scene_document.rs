@@ -17,6 +17,7 @@ pub(crate) fn is_scene_document(path: &Path) -> bool {
 
 impl EditorState {
     pub fn select_entity(&mut self, entity: Option<me_ecs::Entity>, app: &App) {
+        if self.selected != entity { crate::inspector_particle_2d::on_selection(self); }
         if self.selected != entity && !self.inspector_locked {
             self.insp_scroll = 0.0;
             self.script_ui.reveal.set(None);
@@ -99,6 +100,8 @@ impl EditorState {
 
     pub(crate) fn reset_scene_editor_state(&mut self, app: &mut App) {
         self.tile_brush.replace_scene();
+        crate::inspector_particle_2d::discard(self);
+        self.particle_inspector = Default::default();
         crate::physics_2d::cancel_draft(self);
         crate::tile_palette::reset_scene(self);
         self.physics_ui = Default::default();

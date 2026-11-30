@@ -6,6 +6,7 @@
 
 #[path = "tile_brush.rs"]
 pub(crate) mod tile_brush;
+mod wheel;
 
 use crate::control_actions::{
     apply_slider_value, handle_unity_command, parse_dock_tab_id, route_dynamic_click,
@@ -14,7 +15,7 @@ pub use crate::controls_ctx::{hover_name, resolve_hit};
 use crate::controls_ctx::{
     apply_anim_node_drag, apply_scrub_transform, apply_scrub_uv, apply_timeline_key_drag,
     commit_transform_drag, compute_dock_drop, dispatch_right_click, find_named_rect,
-    route_wheel_scroll, sync_focus_panel_from_tab, update_menu_hover,
+    sync_focus_panel_from_tab, update_menu_hover,
 };
 use crate::gizmo_drag::{apply_gizmo_drag, scene_ray, try_begin_gizmo_drag, update_gizmo_hover, GizmoDragState};
 use crate::insp_widgets::fmt_num;
@@ -30,7 +31,7 @@ use me_render::{pick_entity_ray_filtered, GizmoMode, MeshRenderer, SceneRenderer
 use me_ui::pointer::PointerAction;
 use me_ui::{SplitAxis, UiRect, UiTree};
 use std::collections::HashSet;
-use winit::event::{ElementState, MouseButton, MouseScrollDelta};
+use winit::event::{ElementState, MouseButton};
 use winit::keyboard::{KeyCode, ModifiersState};
 
 #[derive(Clone, Debug)]
@@ -131,6 +132,7 @@ impl EditorInputController {
     }
 
     pub(crate) fn handle_window_focus_lost(&mut self, state: &mut EditorState, app: &mut App) {
+        crate::inspector_particle_2d::window_unfocus(state, app);
         state.tile_brush.cancel("Window lost focus");
         self.tile_brush_pointer_left(state);
         self.cancel_sprite_asset_drag(state);
@@ -162,6 +164,7 @@ impl EditorInputController {
         let dy = y - self.cursor_px[1];
         self.cursor_px = [x, y];
         if crate::inspector_panel::script_actions::move_scrub(state, app, x) { return; }
+        if crate::inspector_particle_2d::pointer_move([x, y], state) { return; }
         self.tile_brush_has_pointer = true;
 
         if self.active_drag.is_some() || self.space_held {
@@ -342,41 +345,6 @@ impl EditorInputController {
         }
     }
 
-    pub fn handle_wheel(&mut self, delta: MouseScrollDelta, tree: Option<&UiTree>, state: &mut EditorState, app: &mut App) {
-        if tree.is_some_and(|tree| state.game_wheel(tree, self.cursor_px, delta, self.modifiers.shift_key(), app)) { return; }
-        let scroll = match delta { MouseScrollDelta::LineDelta(_, y) => y, MouseScrollDelta::PixelDelta(p) => p.y as f32 / 36.0 };
-        if let Some(tree) = tree {
-            if crate::physics_2d::scroll(state, tree, self.cursor_px, scroll) { return; }
-            let [x, y] = self.cursor_px;
-            if crate::controls_ctx::region_at(tree, x, y, &["TilePalette"]).is_some() {
-                crate::tile_palette::scroll(state, scroll);
-                return;
-            }
-            if let Some(rect) = find_named_rect(tree, "SpriteSliceCanvas").filter(|rect| rect.contains(x, y)) {
-                crate::sprite_slice_editor::zoom(state, rect, self.cursor_px, scroll);
-                return;
-            }
-            if ["SpriteSliceProperties", "SpriteAtlasBody", "SpriteImporterBody"].iter().any(|name| find_named_rect(tree, name).is_some_and(|rect| rect.contains(x, y))) {
-                let max = state.scroll_max.get()[3];
-                state.insp_scroll = (state.insp_scroll - scroll * 24.0).clamp(0.0, max);
-                return;
-            }
-        }
-        if !state.scene_is_2d && matches!(self.active_drag, Some(ActiveDrag::SceneRmbFly { .. })) {
-            let dy = match delta {
-                MouseScrollDelta::LineDelta(_, y) => y,
-                MouseScrollDelta::PixelDelta(p) => p.y as f32 / 36.0,
-            };
-            self.fly_speed = (self.fly_speed * (1.0 + dy * 0.18).clamp(0.5, 1.8)).clamp(1.0, 80.0);
-            state.status_message = format!("Fly Speed: {:.1} m/s", self.fly_speed);
-            return;
-        }
-        if state.tile_brush.mode().is_some() && tree.is_some_and(|tree| hover_name(tree, self.cursor_px[0], self.cursor_px[1]) == "scene_view") {
-            state.tile_brush.begin_scroll();
-        }
-        route_wheel_scroll(self.cursor_px, delta, tree, state, app);
-    }
-
     pub fn handle_mouse_button(
         &mut self,
         button: MouseButton,
@@ -386,6 +354,7 @@ impl EditorInputController {
         app: &mut App,
         mut renderer: Option<&mut SceneRenderer>,
     ) {
+        if crate::inspector_particle_2d::pointer_button(button, btn_state, tree, self.cursor_px, state, app) { return; }
         if button == MouseButton::Left && btn_state == ElementState::Released && (self.tile_brush_left_held || state.tile_brush.captured()) {
             self.tile_brush_left_held = false;
             tile_brush::release(state, app);
@@ -617,7 +586,7 @@ impl EditorInputController {
         }
 
         if name == "SpriteSliceCanvas" && matches!(button, MouseButton::Left | MouseButton::Middle) {
-            if state.focused_input == FocusedInput::InspectorCanvas { crate::inspector_2d_actions::commit_field(state, app); }
+            crate::keyboard::finish_text_focus(state, app);
             state.close_menus();
             self.active_drag = crate::sprite_slice_editor::begin_drag(state, rect, self.cursor_px, button == MouseButton::Middle).map(|drag| ActiveDrag::SpriteSlice(Box::new(drag)));
             return;
@@ -662,7 +631,7 @@ impl EditorInputController {
         if !matches!(
             name.as_str(),
             "AgentPromptInput" | "HierarchySearchInput" | "HierRenameInput" | "ProjRenameInput" | "InspEntityName" | "AssetSearchInput" | "ProjectSearchInput" | "ConsoleSearchInput" | "ScriptMenuSearchInput"
-        ) && !name.starts_with("Scrub_") && !crate::physics_2d::same_draft_group(state, &name)
+        ) && !name.starts_with("Scrub_") && !crate::physics_2d::same_draft_group(state, &name) && !crate::inspector_particle_2d::keep_text_focus(state, &name)
             && !(crate::inspector_canvas_control_actions::is_field(&name) && state.numeric_field.as_deref() == Some(&name))
             && !(name.strip_prefix("CanvasEdit_").is_some_and(|field| state.numeric_field.as_deref() == Some(field)))
         {

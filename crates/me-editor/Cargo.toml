@@ -9,6 +9,7 @@ description = "MEngine v2 Layer-5 pure-Rust native editor built 100% on dogfoode
 [dependencies]
 me-project.workspace = true
 me-base.workspace = true
+me-vfx.workspace = true
 me-ecs.workspace = true
 me-app.workspace = true
 me-platform.workspace = true

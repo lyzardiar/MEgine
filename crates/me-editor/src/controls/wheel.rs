@@ -1,0 +1,45 @@
+//! Mouse wheel routing for the active editor surface.
+
+use super::{ActiveDrag, EditorInputController};
+use crate::controls_ctx::{find_named_rect, hover_name, route_wheel_scroll};
+use crate::state::EditorState;
+use me_app::App;
+use me_ui::UiTree;
+use winit::event::MouseScrollDelta;
+
+impl EditorInputController {
+    pub fn handle_wheel(&mut self, delta: MouseScrollDelta, tree: Option<&UiTree>, state: &mut EditorState, app: &mut App) {
+        if tree.is_some_and(|tree| state.game_wheel(tree, self.cursor_px, delta, self.modifiers.shift_key(), app)) { return; }
+        let scroll = match delta { MouseScrollDelta::LineDelta(_, y) => y, MouseScrollDelta::PixelDelta(p) => p.y as f32 / 36.0 };
+        if let Some(tree) = tree {
+            if crate::inspector_particle_2d::scroll(state, tree, self.cursor_px, scroll) || crate::physics_2d::scroll(state, tree, self.cursor_px, scroll) { return; }
+            let [x, y] = self.cursor_px;
+            if crate::controls_ctx::region_at(tree, x, y, &["TilePalette"]).is_some() {
+                crate::tile_palette::scroll(state, scroll);
+                return;
+            }
+            if let Some(rect) = find_named_rect(tree, "SpriteSliceCanvas").filter(|rect| rect.contains(x, y)) {
+                crate::sprite_slice_editor::zoom(state, rect, self.cursor_px, scroll);
+                return;
+            }
+            if ["SpriteSliceProperties", "SpriteAtlasBody", "SpriteImporterBody"].iter().any(|name| find_named_rect(tree, name).is_some_and(|rect| rect.contains(x, y))) {
+                let max = state.scroll_max.get()[3];
+                state.insp_scroll = (state.insp_scroll - scroll * 24.0).clamp(0.0, max);
+                return;
+            }
+        }
+        if !state.scene_is_2d && matches!(self.active_drag, Some(ActiveDrag::SceneRmbFly { .. })) {
+            let dy = match delta {
+                MouseScrollDelta::LineDelta(_, y) => y,
+                MouseScrollDelta::PixelDelta(p) => p.y as f32 / 36.0,
+            };
+            self.fly_speed = (self.fly_speed * (1.0 + dy * 0.18).clamp(0.5, 1.8)).clamp(1.0, 80.0);
+            state.status_message = format!("Fly Speed: {:.1} m/s", self.fly_speed);
+            return;
+        }
+        if state.tile_brush.mode().is_some() && tree.is_some_and(|tree| hover_name(tree, self.cursor_px[0], self.cursor_px[1]) == "scene_view") {
+            state.tile_brush.begin_scroll();
+        }
+        route_wheel_scroll(self.cursor_px, delta, tree, state, app);
+    }
+}

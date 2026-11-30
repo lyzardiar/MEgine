@@ -35,6 +35,7 @@ pub(crate) fn binding_name(binding: &Binding) -> &'static str {
 
 pub(crate) fn picker_entries(state: &EditorState, app: &App) -> Vec<MenuEntry> {
     let Some(picker) = state.canvas_picker.as_deref() else { return Vec::new() };
+    if let Some(entries) = crate::inspector_particle_2d::picker_entries(state, picker) { return entries; }
     if let Some(entries) = crate::tile_palette::picker_entries(state, app, picker) { return entries; }
     if let Some(entries) = crate::physics_2d::picker_entries(picker) { return entries; }
     if let Some(entries) = crate::timeline_2d_actions::pick_entries(state, app, picker) { return entries; }
@@ -53,21 +54,25 @@ pub(crate) fn picker_entries(state: &EditorState, app: &App) -> Vec<MenuEntry> {
         "UiAlignVPickBtn" => &["Top", "Middle", "Bottom"],
         "UiBtnActionPickBtn" => &["None", "Set Text", "Toggle Entity Active", "Swap Sprite Order & Counter", "Script Callback"],
         "SpriteAssetPickBtn" | "UiImgSpritePickBtn" => {
-            let mut entries = vec![item(format!("CanvasPick_{picker}_none"), None, "None (Solid Quad)", "")];
-            let sprites = sprite_choices(state);
-            const PAGE_SIZE: usize = 16;
-            let page = state.canvas_picker_page.min(sprites.len().saturating_sub(1) / PAGE_SIZE);
-            for (index, slice, name) in sprites.into_iter().skip(page * PAGE_SIZE).take(PAGE_SIZE + 1) {
-                if entries.len() > PAGE_SIZE { entries.push(item("CanvasPickerNext", None, "Next", "")); break; }
-                let key = if slice == 0 { index.to_string() } else { format!("{index}-{slice}") };
-                entries.push(item(format!("CanvasPick_{picker}_{key}"), None, &name, ""));
-            }
-            if page > 0 { entries.push(item("CanvasPickerPrevious", None, "Previous", "")); }
-            return entries;
+            return sprite_picker_entries(state, picker);
         }
         _ => return Vec::new(),
     }};
     values.iter().enumerate().map(|(i, name)| item(format!("CanvasPick_{picker}_{i}"), None, *name, "")).collect()
+}
+
+pub(crate) fn sprite_picker_entries(state: &EditorState, picker: &str) -> Vec<MenuEntry> {
+    let mut entries = vec![item(format!("CanvasPick_{picker}_none"), None, "None (Solid Quad)", "")];
+    let sprites = sprite_choices(state);
+    const PAGE_SIZE: usize = 16;
+    let page = state.canvas_picker_page.min(sprites.len().saturating_sub(1) / PAGE_SIZE);
+    for (index, slice, name) in sprites.into_iter().skip(page * PAGE_SIZE).take(PAGE_SIZE + 1) {
+        if entries.len() > PAGE_SIZE { entries.push(item("CanvasPickerNext", None, "Next", "")); break; }
+        let key = if slice == 0 { index.to_string() } else { format!("{index}-{slice}") };
+        entries.push(item(format!("CanvasPick_{picker}_{key}"), None, &name, ""));
+    }
+    if page > 0 { entries.push(item("CanvasPickerPrevious", None, "Previous", "")); }
+    entries
 }
 
 pub(crate) fn sprite_choices(state: &EditorState) -> Vec<(usize, u32, String)> {

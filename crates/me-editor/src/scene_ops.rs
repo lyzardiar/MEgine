@@ -60,6 +60,7 @@ impl EditorState {
         }
         let t0 = std::time::Instant::now();
         self.close_frame_debugger(Some("Play mode changed"));
+        crate::inspector_particle_2d::discard(self);
         self.tile_palette.deactivate();
         crate::inspector_tilemap::commit_field(self, app);
         if self.console_clear_on_play {
@@ -221,6 +222,7 @@ impl EditorState {
             self.scene_dirty = true;
             self.sync_after_scene_edit(app);
             self.log("INFO", format!("Undo `{label}`"));
+            crate::inspector_particle_2d::discard(self);
         }
         res
     }
@@ -234,6 +236,7 @@ impl EditorState {
             self.scene_dirty = true;
             self.sync_after_scene_edit(app);
             self.log("INFO", format!("Redo `{label}`"));
+            crate::inspector_particle_2d::discard(self);
         }
         res
     }

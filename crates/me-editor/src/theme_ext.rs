@@ -260,6 +260,8 @@ pub enum ColorTarget {
     Canvas(crate::canvas_color::CanvasColor),
     Timeline2dRgb,
     ScriptField { slot_id: u32, field_name: String },
+    ParticleStart,
+    ParticleGradient,
 }
 
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]

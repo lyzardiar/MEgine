@@ -313,6 +313,8 @@ pub fn attach_active_popover(
                 Some(ColorTarget::Canvas(target)) => target.trigger(),
                 Some(ColorTarget::Timeline2dRgb) => "Btn_Tl2dRgb",
                 Some(ColorTarget::ScriptField { .. }) => script_anchor.as_deref().unwrap_or("InspectorBody"),
+                Some(ColorTarget::ParticleStart) => "Particle2DStartColor",
+                Some(ColorTarget::ParticleGradient) => "Particle2DGradientColor",
                 Some(ColorTarget::SunColor) => "OpenColor_Sun",
                 Some(ColorTarget::SkyColor) => "OpenColor_Sky",
                 Some(ColorTarget::FogColor) => "OpenColor_Fog",
@@ -420,8 +422,12 @@ pub fn attach_active_popover(
 
 fn build_component_menu_tree(state: &EditorState, app: &App, enabled: bool) -> Vec<MenuEntry> {
     let scripts = crate::inspector_panel::script_input::menu_entry(state, app);
+    let from_inspector = state.open_menu == OpenMenu::AddComponent;
+    let target = if from_inspector { state.inspected_entity() } else { state.selected };
+    let command = if from_inspector { "InspAddParticle2D" } else { crate::particle_2d_ops::ATTACH };
+    let effects = crate::particle_2d_ops::component_menu(state, app, target, command);
     if !enabled {
-        return vec![scripts, crate::physics_2d::component_menu(state, app), item_ex("AddComp_Mesh", Some(ic::HEXAGON), "Select a GameObject first", "", false, false)];
+        return vec![scripts, crate::physics_2d::component_menu(state, app), effects, item_ex("AddComp_Mesh", Some(ic::HEXAGON), "Select a GameObject first", "", false, false)];
     }
     let mut entries = vec![
         scripts,
@@ -472,6 +478,7 @@ fn build_component_menu_tree(state: &EditorState, app: &App, enabled: bool) -> V
             ],
         ),
     ];
+    entries.push(effects);
     entries.push(crate::physics_2d::component_menu(state, app));
     entries.extend(crate::canvas_menus::component_entries(app, state.inspected_entity(), enabled));
     entries

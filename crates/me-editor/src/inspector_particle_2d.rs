@@ -1,0 +1,539 @@
+//! Particle Inspector routing and authoring drafts.
+
+#[path = "inspector_particle_2d_curve.rs"]
+mod curve;
+#[path = "inspector_particle_2d_fields.rs"]
+pub(crate) mod fields;
+#[path = "inspector_particle_2d_ui.rs"]
+mod ui;
+#[cfg(test)]
+#[path = "inspector_particle_2d_tests.rs"]
+mod tests;
+
+use crate::menu_engine::{MenuEntry, item, item_ex};
+use crate::particle_2d_ops;
+use crate::state::{ActiveModal, ColorTarget, EditorState, FocusPanel, FocusedInput, OpenMenu};
+use crate::theme_ext::pk;
+use crate::workspace::find_rect;
+use curve::Curve;
+use me_app::App;
+use me_ecs::Entity;
+use me_render::sprite_assets::SpriteReference;
+use me_scene::transaction::ParticleEdit;
+use me_ui::{UiNodeId, UiRect, UiStyle, UiTree, WidgetKind};
+use me_vfx::{ParticleBlendMode, ParticleBurst, ParticleSeed, ParticleShape, ParticleSimulationSpace, ParticleSortMode, ParticleSystem2D, ParticleValidationError};
+use std::cell::{Cell, RefCell};
+use std::collections::HashMap;
+use ui::{button, field_group, note};
+use winit::event::{ElementState, MouseButton};
+use winit::keyboard::KeyCode;
+
+const MENU: &str = "Particle2DComponentMenu";
+const SPRITE: &str = "Particle2DSprite";
+const COLOR: &str = "Particle2DStartColor";
+const GRADIENT: &str = "Particle2DGradientColor";
+const FOLDS: [&str; 6] = ["Component", "Main", "Emission", "Shape", "Appearance", "Rendering"];
+
+pub(crate) use ui::build;
+
+pub(crate) struct Inspector {
+    folds: [bool; 6],
+    repair: Option<ParticleSystem2D>,
+    text: fields::Draft,
+    curve: Option<Curve>,
+    color: Option<[f32; 4]>,
+    issue: Option<Issue>,
+    focus: Option<String>,
+    order: RefCell<Vec<(String, UiRect)>>,
+    inspector_bounds: Cell<UiRect>,
+    curve_bounds: Cell<UiRect>,
+    scroll_max: Cell<f32>,
+    reported: HashMap<Entity, Issue>,
+    pub(crate) sprite_diagnostic: Option<(SpriteReference, crate::canvas_preview::SpriteAssetProblem)>,
+}
+
+impl Default for Inspector {
+    fn default() -> Self {
+        Self {
+            folds: [true, true, true, false, false, false], repair: None, text: Default::default(), curve: None, color: None,
+            issue: None, focus: None, order: Default::default(), inspector_bounds: Default::default(), curve_bounds: Default::default(),
+            scroll_max: Cell::new(0.0), reported: HashMap::new(), sprite_diagnostic: None,
+        }
+    }
+}
+
+impl Inspector {
+    pub(crate) fn expand(&mut self) { self.folds[0] = true; }
+}
+
+#[derive(Clone, Debug, PartialEq)]
+struct Issue {
+    field: String,
+    reason: String,
+}
+
+impl Issue {
+    fn new(field: impl Into<String>, reason: impl Into<String>) -> Self { Self { field: field.into(), reason: reason.into() } }
+    fn description(&self) -> String { format!("{} · {}", self.field, self.reason) }
+    fn curve(&self) -> bool { self.field.starts_with("key.") || self.field.starts_with("size_curve") || self.field.starts_with("color_gradient") }
+}
+
+impl From<ParticleValidationError> for Issue {
+    fn from(error: ParticleValidationError) -> Self { Self::new(error.field, error.reason.to_string()) }
+}
+
+fn authored<'a>(state: &EditorState, app: &'a App) -> Option<&'a ParticleSystem2D> {
+    app.world.get::<ParticleSystem2D>(state.inspected_entity()?)
+}
+
+fn settings<'a>(state: &'a EditorState, app: &'a App) -> Option<&'a ParticleSystem2D> {
+    state.particle_inspector.repair.as_ref().or_else(|| authored(state, app))
+}
+
+fn editable(state: &EditorState, app: &App) -> bool {
+    !state.is_playing && (state.particle_inspector.repair.is_some() || authored(state, app).is_some_and(|value| value.validate().is_ok()))
+}
+
+fn commit(state: &mut EditorState, app: &mut App, value: ParticleSystem2D, label: &str) -> Result<(), Issue> {
+    value.validate().map_err(Issue::from)?;
+    let entity = state.inspected_entity().ok_or_else(|| Issue::new("Particle settings", "select an emitter"))?;
+    if !particle_2d_ops::edit(state, app, entity, label, ParticleEdit::Replace(Box::new(value))) {
+        return Err(Issue::new("Particle settings", "scene transaction failed"));
+    }
+    state.particle_inspector.issue = None;
+    Ok(())
+}
+
+fn apply_fields(state: &mut EditorState, app: &mut App, value: ParticleSystem2D, label: &str) -> Result<(), Issue> {
+    if let Some(repair) = &mut state.particle_inspector.repair {
+        state.particle_inspector.issue = value.validate().err().map(Issue::from);
+        *repair = value;
+        Ok(())
+    } else { commit(state, app, value, label) }
+}
+
+fn show_result(state: &mut EditorState, result: Result<(), Issue>) {
+    if let Err(issue) = result {
+        state.status_message = issue.description();
+        state.particle_inspector.issue = Some(issue);
+    }
+}
+
+fn change(state: &mut EditorState, app: &mut App, label: &str, edit: impl FnOnce(&mut ParticleSystem2D)) {
+    if let Some(mut value) = settings(state, app).cloned() {
+        edit(&mut value);
+        let result = apply_fields(state, app, value, label);
+        show_result(state, result);
+    }
+}
+
+pub(crate) fn discard(state: &mut EditorState) {
+    fields::cancel(state);
+    clear_color(state);
+    let inspector = &mut state.particle_inspector;
+    inspector.repair = None;
+    inspector.curve = None;
+    inspector.issue = None;
+    inspector.focus = None;
+}
+
+pub(crate) fn on_selection(state: &mut EditorState) {
+    discard(state);
+    state.particle_inspector.expand();
+}
+
+pub(crate) fn report_invalid(state: &mut EditorState, app: &App) {
+    state.particle_inspector.reported.retain(|&entity, _| app.world.get::<ParticleSystem2D>(entity).is_some_and(|value| value.validate().is_err()));
+    let Some(entity) = state.inspected_entity() else { return; };
+    let Some(issue) = authored(state, app).and_then(|value| value.validate().err()).map(Issue::from) else { return; };
+    if state.particle_inspector.reported.get(&entity) == Some(&issue) { return; }
+    let name = app.world.get::<me_scene::SceneName>(entity).map_or(particle_2d_ops::TITLE, |name| &name.0);
+    state.log("WARN", format!("{name} [{entity:?}] · Invalid particle settings · {}", issue.description()));
+    state.particle_inspector.reported.insert(entity, issue);
+}
+
+pub(crate) fn sprite_ref(value: &ParticleSystem2D) -> SpriteReference {
+    SpriteReference { guid: value.sprite_guid, path: value.sprite_path.clone(), slice_id: value.sprite_slice_id }
+}
+
+pub(crate) fn inspected_sprite(state: &EditorState, app: &App) -> Option<SpriteReference> {
+    settings(state, app).map(sprite_ref).filter(|reference| !reference.is_empty())
+}
+
+fn choices(id: &str) -> Option<&'static [&'static str]> {
+    Some(match id {
+        "Particle2DSpace" => &["Local", "World"],
+        "Particle2DSeedMode" => &["Fixed", "Random On Play"],
+        "Particle2DShape" => &["Point", "Box", "Disk"],
+        "Particle2DLayer" => &crate::canvas_ops::SORTING_LAYERS,
+        "Particle2DSort" => &["Oldest First", "Youngest First"],
+        "Particle2DBlend" => &["Alpha", "Additive"],
+        _ => return None,
+    })
+}
+
+pub(crate) fn picker_entries(state: &EditorState, id: &str) -> Option<Vec<MenuEntry>> {
+    if id == MENU {
+        return Some(vec![item_ex("Particle2DReset", None, "Reset", "", !state.is_playing, false),
+            item_ex("Particle2DRemove", None, "Remove Component", "", !state.is_playing, false)]);
+    }
+    if id == SPRITE { return Some(crate::inspector_2d_actions::sprite_picker_entries(state, SPRITE)); }
+    Some(choices(id)?.iter().enumerate().map(|(index, value)| item(format!("CanvasPick_{id}_{index}"), None, *value, "")).collect())
+}
+
+fn select_option(state: &mut EditorState, app: &mut App, field: &str, value: &str) {
+    if field == SPRITE {
+        let reference = if value == "none" { Some((None, String::new(), 0)) } else {
+            let (index, slice) = value.split_once('-').unwrap_or((value, "0"));
+            index.parse::<usize>().ok().zip(slice.parse::<u32>().ok()).and_then(|(index, slice)| {
+                let asset = state.asset_index.get(index)?;
+                let meta = crate::canvas_preview::asset_meta(&asset.path).filter(|meta| meta.importer == me_asset::ImporterKind::Sprite)?;
+                if slice != 0 && !meta.sprite.slices.iter().any(|part| part.id == slice) { return None; }
+                Some((Some(meta.guid), state.rel_path(&asset.path), slice))
+            })
+        };
+        if let Some((guid, path, slice)) = reference {
+            change(state, app, "Change Particle Sprite", |settings| {
+                settings.sprite_guid = guid;
+                settings.sprite_path = path;
+                settings.sprite_slice_id = slice;
+            });
+        }
+        return;
+    }
+    let Some(index) = value.parse::<usize>().ok().filter(|&i| choices(field).is_some_and(|choices| i < choices.len())) else { return; };
+    let label = choices(field).unwrap()[index];
+    change(state, app, "Edit Particle Settings", |settings| match field {
+        "Particle2DSpace" => settings.simulation_space = [ParticleSimulationSpace::Local, ParticleSimulationSpace::World][index],
+        "Particle2DSeedMode" if index == 0 && settings.seed == ParticleSeed::RandomOnPlay => settings.seed = ParticleSeed::default(),
+        "Particle2DSeedMode" if index == 1 => settings.seed = ParticleSeed::RandomOnPlay,
+        "Particle2DShape" => {
+            if matches!((index, settings.shape), (0, ParticleShape::Point) | (1, ParticleShape::Box { .. }) | (2, ParticleShape::Disk { .. })) { return; }
+            settings.shape = [ParticleShape::Point, ParticleShape::Box { half_extents: [0.5; 2] }, ParticleShape::Disk { inner_radius: 0.0, radius: 0.5 }][index];
+        }
+        "Particle2DLayer" => settings.sorting_layer = label.into(),
+        "Particle2DSort" => settings.sort_mode = [ParticleSortMode::OldestFirst, ParticleSortMode::YoungestFirst][index],
+        "Particle2DBlend" => settings.blend_mode = [ParticleBlendMode::Alpha, ParticleBlendMode::Additive][index],
+        _ => {}
+    });
+    if matches!(field, "Particle2DSort" | "Particle2DBlend") { state.status_message = label.into(); }
+}
+
+pub(crate) fn handle(name: &str, state: &mut EditorState, app: &mut App) -> bool {
+    if particle_2d_ops::handle(name, state, app) { return true; }
+    let pick = name.strip_prefix("CanvasPick_Particle2D").and_then(|_| name.strip_prefix("CanvasPick_")?.rsplit_once('_'));
+    if let Some((field, value)) = pick {
+        if editable(state, app) { select_option(state, app, field, value); }
+        return true;
+    }
+    let Some(command) = name.strip_prefix("Particle2D") else { return false; };
+    let Some(entity) = state.inspected_entity() else { return true; };
+    if authored(state, app).is_none() { return true; }
+    state.focus_panel = FocusPanel::Inspector;
+    state.particle_inspector.focus = Some(name.into());
+    if let Some(fold) = command.strip_prefix("Fold").and_then(|fold| FOLDS.iter().position(|&group| group == fold)) {
+        state.particle_inspector.folds[fold] ^= true;
+        return true;
+    }
+    if command == "Ping" {
+        if let Some(reference) = inspected_sprite(state, app)
+            && let Some(source) = crate::canvas_preview::resolve_sprite_source(state, reference.guid, &reference.path)
+            && let Some(parent) = source.parent() {
+            state.open_folder(parent.to_owned());
+            state.selected_asset = Some(source);
+            state.project_sprite_slice = reference.slice_id;
+            state.focus_panel = FocusPanel::Project;
+        }
+        return true;
+    }
+    if state.is_playing { return true; }
+    match command {
+        "ComponentMenu" => open_picker(state, name),
+        "Reset" | "Remove" => {
+            discard(state);
+            let (label, edit) = if command == "Reset" { ("Reset Particle System 2D", ParticleEdit::Replace(Box::default())) }
+                else { ("Remove Particle System 2D", ParticleEdit::Remove) };
+            particle_2d_ops::edit(state, app, entity, label, edit);
+        }
+        "Repair" if authored(state, app).is_some_and(|value| value.validate().is_err()) => {
+            state.particle_inspector.repair = authored(state, app).cloned();
+        }
+        "RepairCancel" => discard(state),
+        "RepairApply" => {
+            if fields::finish(state, app, true) && fields::current(state).is_some() { return true; }
+            if let Some(repair) = state.particle_inspector.repair.clone() {
+                match commit(state, app, repair, "Repair Particle Parameters") {
+                    Ok(()) => discard(state),
+                    Err(issue) => show_result(state, Err(issue)),
+                }
+            }
+        }
+        _ if editable(state, app) => author_command(name, command, state, app),
+        _ => {}
+    }
+    true
+}
+
+fn open_picker(state: &mut EditorState, name: &str) {
+    state.canvas_picker = Some(name.into());
+    state.canvas_picker_page = 0;
+    state.open_menu = OpenMenu::CanvasPicker;
+}
+
+fn author_command(name: &str, command: &str, state: &mut EditorState, app: &mut App) {
+    if let Some(field) = name.strip_prefix(fields::PREFIX) {
+        fields::begin(field, state, app);
+    } else if choices(name).is_some() || name == SPRITE {
+        open_picker(state, name);
+    } else if let Some(index) = command.strip_prefix("DeleteBurst_").and_then(|i| i.parse::<usize>().ok()) {
+        change(state, app, "Remove Particle Burst", |value| { if index < value.bursts.len() { value.bursts.remove(index); } });
+    } else {
+        match command {
+            "Enabled" => change(state, app, "Toggle Particle System 2D", |value| value.enabled ^= true),
+            "Awake" => change(state, app, "Toggle Play On Awake", |value| value.play_on_awake ^= true),
+            "Loop" => change(state, app, "Toggle Loop", |value| value.looping ^= true),
+            "AddBurst" => change(state, app, "Add Particle Burst", |value| { if value.bursts.len() < 64 { value.bursts.push(ParticleBurst::default()); } }),
+            "SizeCurve" | "ColorCurve" => {
+                state.particle_inspector.curve = settings(state, app).map(|value| Curve::new(value, command == "ColorCurve"));
+                state.particle_inspector.issue = None;
+                state.particle_inspector.focus = Some("Particle2DCurveCancel".into());
+            }
+            "CurveApply" => apply_curve(state, app),
+            "CurveCancel" | "CurveClose" => close_curve(state),
+            "CurveInsert" | "CurveDelete" | "CurvePrevious" | "CurveNext" => {
+                if let Some(curve) = &mut state.particle_inspector.curve {
+                    match command {
+                        "CurveInsert" if curve.len() < 32 => curve.insert ^= true,
+                        "CurveDelete" => curve.delete_key(),
+                        "CurvePrevious" => curve.step_key(false),
+                        "CurveNext" => curve.step_key(true),
+                        _ => {}
+                    }
+                    state.particle_inspector.issue = None;
+                }
+            }
+            "StartColor" | "GradientColor" => {
+                state.particle_inspector.color = if name == GRADIENT {
+                    state.particle_inspector.curve.as_ref().and_then(Curve::rgba)
+                } else { settings(state, app).map(|value| value.start_color) };
+                if state.particle_inspector.color.is_some() {
+                    state.color_target = Some(if name == GRADIENT { ColorTarget::ParticleGradient } else { ColorTarget::ParticleStart });
+                    state.open_menu = OpenMenu::ColorPicker;
+                }
+            }
+            "ColorApply" => finish_color(state, app),
+            "ColorCancel" => clear_color(state),
+            _ => {}
+        }
+    }
+}
+
+fn apply_curve(state: &mut EditorState, app: &mut App) {
+    if fields::finish(state, app, true) && fields::current(state).is_some() { return; }
+    let Some(curve) = state.particle_inspector.curve.clone() else { return; };
+    let result = curve.validate().and_then(|()| {
+        let Some(mut value) = settings(state, app).cloned() else { return Ok(()); };
+        curve.write_to(&mut value);
+        apply_fields(state, app, value, if curve.color() { "Edit Particle Color Gradient" } else { "Edit Particle Size Curve" })
+    });
+    match result {
+        Ok(()) => close_curve(state),
+        Err(issue) => show_result(state, Err(issue)),
+    }
+}
+
+fn close_curve(state: &mut EditorState) {
+    fields::cancel(state);
+    clear_color(state);
+    let inspector = &mut state.particle_inspector;
+    if let Some(curve) = inspector.curve.take() { inspector.focus = Some(if curve.color() { "Particle2DColorCurve" } else { "Particle2DSizeCurve" }.into()); }
+    if inspector.issue.as_ref().is_some_and(Issue::curve) { inspector.issue = None; }
+}
+
+pub(crate) fn keep_text_focus(state: &EditorState, name: &str) -> bool {
+    fields::same_group(state, name) || fields::current(state).is_some() && matches!(name,
+        "Particle2DCurveApply" | "Particle2DCurveCancel" | "Particle2DCurveClose" | "Particle2DRepairApply" | "Particle2DRepairCancel")
+}
+
+pub(crate) fn color_actions(tree: &mut UiTree, state: &EditorState, parent: UiNodeId) {
+    let row = crate::kit::row(tree, "Particle2DColor::actions", 24.0, 6.0, [0.0, 0.0]);
+    button(tree, state, row, "Particle2DColorCancel", "Cancel", true);
+    button(tree, state, row, "Particle2DColorApply", "Apply", true);
+    tree.add_child(parent, row);
+}
+
+pub(crate) fn color_target(state: &EditorState) -> bool {
+    matches!(state.color_target, Some(ColorTarget::ParticleStart | ColorTarget::ParticleGradient))
+}
+
+pub(crate) fn picker_color(state: &EditorState) -> [f32; 4] { state.particle_inspector.color.unwrap_or([1.0; 4]) }
+pub(crate) fn stage_color(state: &mut EditorState, value: [f32; 4]) { if !state.is_playing { state.particle_inspector.color = Some(value); } }
+
+fn finish_color(state: &mut EditorState, app: &mut App) {
+    if let Some(value) = state.particle_inspector.color.take() {
+        if state.color_target == Some(ColorTarget::ParticleGradient) {
+            if let Some(curve) = &mut state.particle_inspector.curve { curve.set_rgba(value); }
+        } else { change(state, app, "Edit Particle Start Color", |settings| settings.start_color = value); }
+    }
+    clear_color(state);
+}
+
+pub(crate) fn clear_color(state: &mut EditorState) {
+    if color_target(state) {
+        state.particle_inspector.color = None;
+        state.color_target = None;
+        if state.open_menu == OpenMenu::ColorPicker { state.open_menu = OpenMenu::None; }
+    }
+}
+
+pub(crate) fn attach(tree: &mut UiTree, root: UiNodeId, state: &EditorState, size: [f32; 2]) -> bool {
+    curve::attach(tree, root, state, size)
+}
+
+pub(crate) fn register_focus(tree: &mut UiTree, state: &EditorState) {
+    let inspector = &state.particle_inspector;
+    let mut order = inspector.order.borrow_mut();
+    order.clear();
+    inspector.inspector_bounds.set(find_rect(tree, "InspectorBody").unwrap_or_default());
+    inspector.curve_bounds.set(find_rect(tree, curve::SCROLL).unwrap_or_default());
+    if let Some(content) = find_rect(tree, "Particle2DCurveContent") {
+        inspector.scroll_max.set((content.height - inspector.curve_bounds.get().height).max(0.0));
+    }
+    let curve_open = inspector.curve.is_some();
+    let color_open = color_target(state) && state.open_menu == OpenMenu::ColorPicker;
+    let mut highlight = None;
+    for (id, node) in tree.iter() {
+        let name = node.name.as_str();
+        if !name.starts_with("Particle2D") || name.contains("::") || !matches!(node.kind, WidgetKind::Button { .. }) { continue; }
+        let eligible = if color_open { matches!(name, "Particle2DColorApply" | "Particle2DColorCancel") }
+            else if curve_open { name.starts_with("Particle2DCurve") || matches!(name, GRADIENT | curve::PLOT) || name.starts_with("Particle2DField_key.") }
+            else { true };
+        if eligible {
+            order.push((name.into(), node.computed_rect));
+            if inspector.focus.as_deref() == Some(name) { highlight = Some((id, node.style)); }
+        }
+    }
+    order.sort_by(|a, b| a.1.y.total_cmp(&b.1.y).then(a.1.x.total_cmp(&b.1.x)));
+    if let Some((id, style)) = highlight {
+        let border_color = if style.border_color == pk::ERR { pk::ERR } else { pk::PINK };
+        tree.set_style(id, UiStyle { border_width: 1.0, border_color, ..style });
+    }
+}
+
+pub(crate) fn pointer_button(button: MouseButton, event: ElementState, tree: &UiTree, cursor: [f32; 2], state: &mut EditorState, app: &mut App) -> bool {
+    if button != MouseButton::Left { return false; }
+    if !event.is_pressed() { return pointer_end(state, false); }
+    if state.particle_inspector.focus.is_none() && state.particle_inspector.curve.is_none() && !color_target(state) { return false; }
+    if color_target(state) && (state.open_menu != OpenMenu::ColorPicker
+        || crate::controls_ctx::region_at(tree, cursor[0], cursor[1], &["ColorPickerPopover"]).is_none()) {
+        clear_color(state);
+    }
+    let name = crate::controls_ctx::hover_name(tree, cursor[0], cursor[1]);
+    if !name.starts_with("Particle2D") && state.particle_inspector.curve.is_none() && !color_target(state) {
+        state.particle_inspector.focus = None;
+    }
+    if state.open_menu != OpenMenu::None || name != curve::PLOT { return false; }
+    let Some(rect) = find_rect(tree, curve::PLOT) else { return false; };
+    fields::finish(state, app, false);
+    if let Some(curve) = &mut state.particle_inspector.curve {
+        let result = curve.press(rect, cursor);
+        state.particle_inspector.focus = Some(curve::PLOT.into());
+        show_result(state, result);
+    }
+    true
+}
+
+pub(crate) fn pointer_move(cursor: [f32; 2], state: &mut EditorState) -> bool {
+    let Some(curve) = state.particle_inspector.curve.as_mut().filter(|curve| curve.drag.is_some()) else { return false; };
+    curve.move_pointer(cursor);
+    state.particle_inspector.issue = None;
+    true
+}
+
+fn pointer_end(state: &mut EditorState, cancel: bool) -> bool {
+    let Some(curve) = &mut state.particle_inspector.curve else { return false; };
+    let Some((_, initial)) = curve.drag.take() else { return false; };
+    if cancel { curve.keys = initial; }
+    true
+}
+
+pub(crate) fn window_unfocus(state: &mut EditorState, app: &mut App) {
+    pointer_end(state, true);
+    fields::finish(state, app, false);
+}
+
+pub(crate) fn scroll(state: &mut EditorState, tree: &UiTree, cursor: [f32; 2], delta: f32) -> bool {
+    if crate::controls_ctx::region_at(tree, cursor[0], cursor[1], &["Particle2DCurvePopup"]).is_none() { return false; }
+    let max = state.particle_inspector.scroll_max.get();
+    if let Some(curve) = &mut state.particle_inspector.curve { curve.scroll = (curve.scroll - delta * 24.0).clamp(0.0, max); }
+    true
+}
+
+pub(crate) fn key(key: KeyCode, ctrl: bool, shift: bool, alt: bool, state: &mut EditorState, app: &mut App) -> bool {
+    if key == KeyCode::Escape {
+        if color_target(state) && state.open_menu == OpenMenu::ColorPicker { clear_color(state); return true; }
+        if state.open_menu != OpenMenu::None { return false; }
+        if fields::current(state).is_some() {
+            fields::cancel(state);
+            state.particle_inspector.issue = None;
+            return true;
+        }
+        if pointer_end(state, true) { return true; }
+        if state.particle_inspector.curve.is_some() { close_curve(state); return true; }
+        if state.particle_inspector.repair.is_some() { discard(state); return true; }
+    }
+    if key == KeyCode::Enter && fields::finish(state, app, true) { return true; }
+    if ctrl || alt || state.active_modal != ActiveModal::None || state.focus_panel != FocusPanel::Inspector
+        || !matches!(state.focused_input, FocusedInput::None | FocusedInput::InspectorCanvas)
+        || state.open_menu != OpenMenu::None && !color_target(state) { return false; }
+    if key == KeyCode::Tab && (state.particle_inspector.focus.is_some() || state.particle_inspector.curve.is_some()) {
+        return tab(state, app, shift);
+    }
+    if matches!(key, KeyCode::ArrowLeft | KeyCode::ArrowRight) && state.particle_inspector.curve.is_some() && !color_target(state) {
+        let at_time = fields::current(state) == Some("key.t");
+        if at_time || state.focused_input == FocusedInput::None {
+            if at_time && fields::finish(state, app, true) && fields::current(state).is_some() { return true; }
+            if let Some(curve) = &mut state.particle_inspector.curve { curve.step_key(key == KeyCode::ArrowRight); }
+            state.particle_inspector.issue = None;
+            if at_time { fields::begin("key.t", state, app); }
+            return true;
+        }
+    }
+    if matches!(key, KeyCode::Enter | KeyCode::Space) && state.focused_input == FocusedInput::None
+        && let Some(target) = state.particle_inspector.focus.clone()
+        && state.particle_inspector.order.borrow().iter().any(|(name, _)| *name == target) {
+        return handle(&target, state, app);
+    }
+    false
+}
+
+fn tab(state: &mut EditorState, app: &mut App, reverse: bool) -> bool {
+    let inspector = &state.particle_inspector;
+    let (target, rect) = {
+        let order = inspector.order.borrow();
+        let count = order.len();
+        if count == 0 { return false; }
+        let current = inspector.focus.as_ref().and_then(|target| order.iter().position(|(name, _)| name == target));
+        let index = match current {
+            Some(i) if reverse => (i + count - 1) % count,
+            Some(i) => (i + 1) % count,
+            None if reverse => count - 1,
+            None => 0,
+        };
+        order[index].clone()
+    };
+    if state.focused_input == FocusedInput::InspectorCanvas && fields::current(state).is_none() { return false; }
+    if !fields::same_group(state, &target) { fields::finish(state, app, false); }
+    let inspector = &mut state.particle_inspector;
+    let reveal = |bounds: UiRect| if rect.y < bounds.y { rect.y - bounds.y } else { (rect.y + rect.height - bounds.y - bounds.height).max(0.0) };
+    if let Some(curve) = &mut inspector.curve {
+        if inspector.curve_bounds.get().height > 0.0 && !matches!(target.as_str(), "Particle2DCurveClose" | "Particle2DCurveCancel" | "Particle2DCurveApply" | "Particle2DColorCancel" | "Particle2DColorApply") {
+            curve.scroll = (curve.scroll + reveal(inspector.curve_bounds.get())).clamp(0.0, inspector.scroll_max.get());
+        }
+    } else if !color_target(state) {
+        state.insp_scroll = (state.insp_scroll + reveal(state.particle_inspector.inspector_bounds.get())).max(0.0);
+    }
+    state.particle_inspector.focus = Some(target.clone());
+    if let Some(field) = target.strip_prefix(fields::PREFIX) { fields::begin(field, state, app); }
+    true
+}
