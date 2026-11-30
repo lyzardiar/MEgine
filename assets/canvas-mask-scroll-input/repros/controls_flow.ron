@@ -1,0 +1,41 @@
+// Start with a fresh scene at 1280 x 720. Coordinates are physical pixels from the top left.
+// Each "click" comment states the next expected Canvas click. The drag adds none.
+[
+    // Initial PNG: (60, 160) is #FF00FF, (280, 500) is #00FFFF.
+    Press(60.0, 160.0), Release(60.0, 160.0), // click Underlay_StripBtn #1
+    Press(280.0, 160.0), Release(280.0, 160.0), // click ItemBtn_0 #1
+    Press(280.0, 500.0), Release(280.0, 500.0), // click Outside_LegacyBtn #1, Legacy:1
+
+    Press(280.0, 380.0), Move(280.0, 377.0), Release(280.0, 377.0), // click ItemBtn_2 #1
+    Press(280.0, 380.0), Move(280.0, 220.0), Release(280.0, 220.0), // no click, offset +160, normalized Y 0.5
+    Press(280.0, 360.0), Release(280.0, 360.0), // click ItemBtn_3 #1, visible at Y 320..400
+
+    Press(700.0, 168.0), Release(700.0, 168.0),
+    // Composing on an empty field hides the placeholder while retaining its committed value.
+    ImePreedit("ce'shi", Some((0, 6))), // Val:
+    ImePreedit("", None), // Val:, focus retained
+    Text("Hero"), // Val:Hero
+    ImePreedit("zhang", Some((0, 5))),
+    Key(Backspace), // composition owns the key, Val:Hero stays unchanged
+    ImeCommit("张三丰李四王五"), // Val:Hero张三丰李, 8 Unicode chars, Sub: unchanged
+    Key(Enter), // Sub:Hero张三丰李, focus released
+
+    Press(700.0, 168.0), Release(700.0, 168.0),
+    Key(End), Key(Backspace), Key(Backspace), // Val:Hero张三
+    Key(Escape), // Val:Hero张三丰李, focus released, Sub: unchanged
+
+    Press(700.0, 168.0), Release(700.0, 168.0),
+    Key(End), Key(Backspace), Key(Backspace), // Val:Hero张三
+    ImePreedit("wei", Some((0, 3))),
+    Press(710.0, 258.0), Release(710.0, 258.0), // click Confirm_Btn #1, drops preedit, Val:Hero张三 retained
+
+    Wheel(280.0, 300.0, 0.0, -10.0), // +320 requested, clamped to +320 total, normalized Y 0.0
+    Resize(960, 540),
+    // Bottom item: Y 480..560 minus 320 = 160..240; at 0.75x this becomes Y 120..180.
+    // Final PNG: (45, 120) is #FF00FF, (210, 375) is #00FFFF, (210, 150) is #00FF00.
+    Press(210.0, 150.0), Release(210.0, 150.0), // click ItemBtn_3 #2
+    Press(525.0, 126.0), Release(525.0, 126.0),
+    Key(End),
+    ImeCommit("甲"), // Val:Hero张三甲 at 960 x 540
+    FocusLost, // keeps value, drops focus, Sub:Hero张三丰李, Confirm:1
+]

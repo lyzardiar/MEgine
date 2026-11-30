@@ -2653,6 +2653,12 @@ GPU可见集选取Amazonia两个原始sheep节点，2实例／1pose／2绘制对
 
 Windows RX 6800 XT／Vulkan，动画抓图目标为 sRGB、DPI 1。证据位于 `tmp/docs-artifacts/testing-batches/sprite-canvas-animation/task_a1b6a4e8/`，含 `fixed-03/` 的候选及 EXE 哈希、Editor 命令和对比结果，`fixed-01/player/` 的 Player 命令、进程退出码、图集和故障注入证据，以及 `fixed-targeted-tests.log`。本任务的定向验收已完成。原生窗口实时计时和鼠标交互走查待批次验证。集成风险集中在场景归档版本、窗口与离屏的时钟来源和叠层点击顺序。
 
+## Canvas 遮罩、滚动与输入离屏验收（subtask_3e36cfa8）
+
+- 变更覆盖 assets/canvas-mask-scroll-input/、crates/me-editor/src/headless_canvas_controls.rs 及同名子目录。两组历史资产侧车 GUID 原样保留，场景声明升级为 MSCENE09。此子项随父功能计数。
+- 在 96ee2b0 上叠加至 b4feadc 的集成依赖，临时接入 Editor 参数后实跑 9 组通过、0 失败。Player 通过原生后台参数解析和 RON 回放实跑 4 组通过、0 失败。覆盖裁剪命中、旧按钮、双分辨率下的滚动与拖拽、中文合成及截断、保存重开、Content 删除撤销和 Play／Stop。
+- 待父任务接入 Editor 正式分流后，复跑 me-editor --nographics --verify-canvas-controls <out>、python assets/canvas-mask-scroll-input/repros/verify_player.py <me-player> <out> 和整套旧 Canvas 回归。宿主快捷键、Game 与 Editor 面板输入交接、Inspector 桌面走查、Windows IME-01～IME-05 另验。风险集中于宿主事件顺序和候选窗 DPI 映射。本次证据位于 tmp/docs-artifacts/subtask_3e36cfa8/。
+
 ## Canvas 自动布局与双端共享求解（`task_ef8c85c1`）
 
 - 固定代码候选 `0ebdf705d7e18ef818e23d320d8b3ccbdc1056b6`，分支 `codex/task-ef8c85c1-integration`，基线 `b781698`。七个子项合计一项功能。变更位于 `crates/me-ui/src/auto_layout*`、`crates/me-ui-bridge/src/canvas*`、`crates/me-scene/src/{canvas_layout,canvas_transaction,format*}`、`crates/me-editor/src/{canvas_layout*,rect_tool*,headless_canvas*}` 及编辑器入口、`assets/canvas-auto-layout/scenes/`、`scripts/verify-canvas-auto-layout.ps1`。
