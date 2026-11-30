@@ -1932,6 +1932,7 @@ dependencies = [
  "me-base",
  "me-ecs",
  "me-gpu",
+ "me-physics",
  "me-platform",
  "me-project",
  "me-render",
