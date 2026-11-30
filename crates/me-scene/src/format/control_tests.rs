@@ -1,6 +1,6 @@
 use super::*;
 use crate::transaction::{CanvasComponentEdit as Edit, CanvasEntityTarget as Target, CanvasSpawn, CanvasSpawnParent};
-use crate::{CanvasBindingError as BindingError, CanvasBindingSlot as Slot, InputContentType, InputLineType, InputTextBinding,
+use crate::{CanvasBindingError as BindingError, CanvasBindingSlot as Slot, CanvasEntityBinding, InputContentType, InputLineType, InputTextBinding,
     SceneOp, ScrollMovementType, TransactionBatch, TransactionLog, capture_scene_subtree};
 
 fn run(log: &mut TransactionLog, world: &mut World, ops: Vec<SceneOp>) -> Vec<Entity> {

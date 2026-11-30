@@ -1,0 +1,42 @@
+(
+    schema_version: 11,
+    name: "Legacy focus defaults",
+    physics_2d: (gravity: (0.0, -12.0)),
+    entities: [
+        (
+            stable_id: 100, name: "Canvas", tag: "", parent_id: None,
+            translation: (0.0, 0.0, 0.0), rotation: (0.0, 0.0, 0.0, 1.0), scale: (1.0, 1.0, 1.0),
+            ui_canvas: Some((render_mode: ScreenSpaceCamera, camera_binding: Entity(400), plane_distance: 2.5)),
+        ),
+        (
+            stable_id: 200, name: "Flat", tag: "", parent_id: Some(100), sibling_index: 1,
+            translation: (0.0, 0.0, 0.0), rotation: (0.0, 0.0, 0.0, 1.0), scale: (1.0, 1.0, 1.0),
+            ui_button: Some((
+                normal_color: (0.25, 0.5, 0.75, 1.0), hovered_color: (0.25, 0.5, 0.75, 1.0),
+                on_click: ScriptCallback(fn_name: "on legacy button"),
+            )),
+            scripts: [(
+                slot_id: 7, enabled: false, script_guid: Some(((1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16))),
+                script_path: "canvas.js",
+                fields: [
+                    (name: "target", value: EntityRef(Entity(300))),
+                    (name: "missing", value: EntityRef(Missing(777))),
+                    (name: "tint", value: Color((0.12, 0.34, 0.56, 1.0))),
+                    (name: "icon", value: AssetRef(guid: Some(((16, 15, 14, 13, 12, 11, 10, 9, 8, 7, 6, 5, 4, 3, 2, 1))), path: "assets/icon.png")),
+                ],
+            )],
+            scripts_next_slot_id: Some(12),
+        ),
+        (
+            stable_id: 300, name: "Styled", tag: "", parent_id: Some(100), sibling_index: 2,
+            translation: (0.0, 0.0, 0.0), rotation: (0.0, 0.0, 0.0, 1.0), scale: (1.0, 1.0, 1.0),
+            ui_button: Some((on_click: ToggleEntityActive(target_name: "Flat"))),
+            ui_input_field: Some((text: "Saved text", text_entity: Missing(999))),
+        ),
+        (
+            stable_id: 400, name: "Camera", tag: "MainCamera", parent_id: None,
+            translation: (0.0, 0.0, 0.0), rotation: (0.0, 0.0, 0.0, 1.0), scale: (1.0, 1.0, 1.0),
+            camera: Some((fov_y_degrees: 60.0, near: 0.1, far: 1000.0, clear_color: (0.1, 0.2, 0.3, 1.0), active: true)),
+        ),
+    ],
+)

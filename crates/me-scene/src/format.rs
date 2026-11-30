@@ -3,11 +3,12 @@
 use crate::animation_2d::AnimationRuntime2D;
 use crate::{AnimationPlayer2D, AnimationTarget2D, SerializedAnimationPlayer2D};
 use crate::canvas::{CanvasScaler, RectTransform, UiButton, UiCanvas, UiImage, UiText};
-use crate::{CanvasEntityBinding, RectMask2D, RuntimeCanvasEntityBinding, ScrollRect, UiInputField};
+use crate::{RectMask2D, RuntimeCanvasEntityBinding, ScrollRect, UiInputField, UiNavigation};
 use crate::record_keys::{SceneRecordId, assign_document_ids, record_id};
 pub use crate::canvas::SerializedUiCanvas;
 use crate::{UiLayoutElement, UiLayoutGroup};
 pub use crate::canvas_controls::{SerializedScrollRect, SerializedUiInputField};
+pub use crate::SerializedUiNavigation;
 use bevy_ecs::prelude::*;
 use bevy_ecs::query::QueryData;
 use me_base::{Quat, Vec3};
@@ -24,6 +25,7 @@ use std::collections::HashMap;
 use std::path::Path;
 
 mod binary;
+mod canvas_bindings;
 mod legacy;
 mod tilemap;
 #[cfg(test)]
@@ -36,6 +38,8 @@ mod control_tests;
 mod scripts;
 #[cfg(test)]
 mod layout_tests;
+#[cfg(test)]
+mod navigation_tests;
 #[cfg(test)]
 mod physics_tests;
 #[cfg(test)]
@@ -54,7 +58,7 @@ pub type SerializedUiText = UiText;
 pub type SerializedUiButton = UiButton;
 pub type SerializedRectMask2D = RectMask2D;
 
-pub const SCENE_SCHEMA_VERSION: u32 = 11;
+pub const SCENE_SCHEMA_VERSION: u32 = 12;
 
 #[derive(Component, Clone, Debug, Default, Eq, PartialEq, Serialize, Deserialize)]
 pub struct SceneName(pub String);
@@ -204,6 +208,8 @@ pub struct EntityRecord {
     pub ui_scroll_rect: Option<SerializedScrollRect>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub ui_input_field: Option<SerializedUiInputField>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub ui_navigation: Option<SerializedUiNavigation>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub scripts: Vec<ScriptSlot>,
     /// Omitted if the next ID can be inferred from the surviving slots.
@@ -372,6 +378,7 @@ fn snapshot_record(world: &World, row: <SceneRecordData as QueryData>::Item<'_, 
         ui_rect_mask_2d: mask.copied(),
         ui_scroll_rect: scroll.copied().map(|scroll| scroll.map_bindings(control_binding)),
         ui_input_field: input.cloned().map(|input| input.map_bindings(control_binding)),
+        ui_navigation: world.get::<UiNavigation>(e).map(|nav| nav.map_bindings(control_binding)),
         scripts: Vec::new(),
         scripts_next_slot_id: None,
     };
@@ -472,6 +479,9 @@ fn spawn_prepared_records(
         let sibling_index = if schema_version == 2 { next_legacy_index(&mut legacy_siblings, rec.parent_id) } else { rec.sibling_index };
         let entity = spawn_record(world, rec, sibling_index, Some(ordinal), root_offset.filter(|_| rec.parent_id.is_none()), tilemap);
         if root_offset.is_none() && external_binding_ids.is_none() { world.entity_mut(entity).insert(SceneRecordId(rec.stable_id)); }
+        if schema_version < SCENE_SCHEMA_VERSION && let Some(mut button) = world.get_mut::<UiButton>(entity) {
+            canvas_bindings::upgrade_legacy_button(&mut button);
+        }
         id_map.insert(rec.stable_id, entity);
     }
     for rec in records {
@@ -484,26 +494,17 @@ fn spawn_prepared_records(
             world.get::<LocalTransform>(candidate).map(|_| candidate)
         });
         let player = rec.animation_player_2d.as_ref().map(|animation| animation.resolve(resolve_target));
-        let camera_binding = rec.ui_canvas.map(|canvas| canvas.camera_binding.resolve_with(resolve_target));
-        let resolve_control = |binding: CanvasEntityBinding| {
-            match binding.resolve_with(|id| resolve_target(id).map(|target| (target, record_id(world, target)))) {
-                RuntimeCanvasEntityBinding::Missing(id) if matches!(binding, CanvasEntityBinding::Entity(_)) => {
-                    RuntimeCanvasEntityBinding::Missing(external_binding_ids.and_then(|ids| ids.get(&id)).copied().unwrap_or(id))
-                }
-                binding => binding,
-            }
-        };
-        let scroll = rec.ui_scroll_rect.map(|scroll| scroll.map_bindings(resolve_control));
-        let input = rec.ui_input_field.clone().map(|input| input.map_bindings(resolve_control));
-        let scripts = rec.resolve_scripts(|id| resolve_target(id).map_or_else(
-            || ScriptEntityRef::Missing(external_binding_ids.and_then(|ids| ids.get(&id)).copied().unwrap_or(id)),
-            |target| ScriptEntityRef::bind_stable(target, record_id(world, target)),
+        let stable_target = |id| resolve_target(id).map(|target| (target, record_id(world, target)));
+        let missing_id = |id| external_binding_ids.and_then(|ids| ids.get(&id)).copied().unwrap_or(id);
+        let canvas = canvas_bindings::resolve(rec, stable_target, missing_id);
+        let scripts = rec.resolve_scripts(|id| stable_target(id).map_or_else(
+            || ScriptEntityRef::Missing(missing_id(id)),
+            |(target, stable_id)| ScriptEntityRef::bind_stable(target, stable_id),
         ));
-        if let Some(player) = player { world.entity_mut(entity).insert(player); }
-        if let Some(binding) = camera_binding { world.get_mut::<UiCanvas>(entity).unwrap().camera_binding = binding; }
-        if let Some(scroll) = scroll { world.entity_mut(entity).insert(scroll); }
-        if let Some(input) = input { world.entity_mut(entity).insert(input); }
-        if let Some(scripts) = scripts { world.entity_mut(entity).insert(scripts); }
+        let mut owner = world.entity_mut(entity);
+        canvas.insert(&mut owner);
+        if let Some(player) = player { owner.insert(player); }
+        if let Some(scripts) = scripts { owner.insert(scripts); }
     }
     crate::hierarchy::update_hierarchy_order(world);
     id_map
@@ -594,6 +595,7 @@ fn next_legacy_index(siblings: &mut HashMap<Option<u64>, u32>, parent_id: Option
 }
 
 fn upgrade_scene(mut scene: SceneAsset) -> Result<SceneAsset, SceneFormatError> {
+    let legacy_focus = scene.schema_version < SCENE_SCHEMA_VERSION;
     match scene.schema_version {
         SCENE_SCHEMA_VERSION => {}
         3..SCENE_SCHEMA_VERSION => scene.schema_version = SCENE_SCHEMA_VERSION,
@@ -605,6 +607,11 @@ fn upgrade_scene(mut scene: SceneAsset) -> Result<SceneAsset, SceneFormatError> 
             scene.schema_version = SCENE_SCHEMA_VERSION;
         }
         version => return Err(SceneFormatError::UnsupportedVersion(version)),
+    }
+    if legacy_focus {
+        for button in scene.entities.iter_mut().filter_map(|record| record.ui_button.as_mut()) {
+            canvas_bindings::upgrade_legacy_button(button);
+        }
     }
     if scene.entities.iter().any(|record| record.animation_player_2d.is_some()) {
         let ids: std::collections::HashSet<_> = scene.entities.iter().map(|record| record.stable_id).collect();

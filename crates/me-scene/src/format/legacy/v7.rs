@@ -106,7 +106,7 @@ impl From<EntityV7> for EntityRecord {
             collider_2d: entity.collider_2d.map(Into::into), tilemap_collider_2d: entity.tilemap_collider_2d.map(Into::into),
             animation_player_2d: entity.animation_player_2d.map(Into::into), layout_group: None, layout_element: None, grid_2d: None, tilemap: None,
             ui_rect_mask_2d: None, ui_scroll_rect: None, ui_input_field: None,
-            scripts: Vec::new(), scripts_next_slot_id: None,
+            ui_navigation: None, scripts: Vec::new(), scripts_next_slot_id: None,
         }
     }
 }
