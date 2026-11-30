@@ -24,6 +24,7 @@ mod canvas_standard_controls;
 pub mod canvas_toggle;
 pub use canvas_dropdown::OpenDropdownState;
 mod canvas_focus;
+mod canvas_group;
 mod canvas_fit_scroll;
 pub mod canvas_replay;
 pub mod canvas_replay_trace;
@@ -40,6 +41,8 @@ mod canvas_controls_tests;
 mod canvas_content_fit_tests;
 #[cfg(test)]
 mod canvas_focus_tests;
+#[cfg(test)]
+mod canvas_group_tests;
 #[cfg(test)]
 mod canvas_layout_tests;
 #[cfg(test)]
@@ -78,6 +81,7 @@ impl Plugin for GameUiBridgePlugin {
 
     fn build(&self, app: &mut App) {
         app.world.register_component::<me_scene::UiCanvas>();
+        app.world.register_component::<me_scene::CanvasGroup>();
         app.world.register_component::<me_scene::CanvasScaler>();
         app.world.register_component::<me_scene::RectTransform>();
         app.world.register_component::<me_scene::UiImage>();

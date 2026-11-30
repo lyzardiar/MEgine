@@ -170,7 +170,8 @@ impl CanvasRuntime {
     /// Also usable after a pointer, wheel, layout or lifecycle event with no navigation frame.
     pub fn nav_ime_request(&self, world: &World) -> CanvasImeRequest {
         let allowed = !self.nav.paused && self.focused_input().is_some_and(|entity| {
-            world.get::<UiInputField>(entity).is_some_and(|field| field.interactable && !field.read_only)
+            self.frame().group_interactable(entity)
+                && world.get::<UiInputField>(entity).is_some_and(|field| field.interactable && !field.read_only)
                 && self.frame().clipped_screen_rect(entity).is_some()
         });
         let cursor_area_px = if allowed { self.ime_cursor_area(world).map(|rect| [rect.x, rect.y, rect.width, rect.height]) } else { None };

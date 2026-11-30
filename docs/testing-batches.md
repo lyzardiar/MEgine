@@ -3331,3 +3331,10 @@ python scripts/verify-rule-tile.py --binary-dir target/debug --candidate $env:ME
 | `git diff --check`、`python scripts/check-arch.py`、`npm run check:asset-meta` | 通过。矩阵额外核对四组新场景及其侧车 GUID |
 
 Cargo 测试基于 `bc77e06` 的 Rust 源码，固定候选随后补齐了新 RON 夹具字段。实测命令、二进制哈希、轮廓与像素差异见 `tmp/docs-artifacts/testing-batches/task_6e002b77/` 下的 `binaries.json`、`matrix-summary.json`、`lighting-preview-isolation.json` 和 `exit-codes.json`。集中批次待 3/3 执行。原生窗口输入、最小化恢复、人工视觉走查与其他 GPU／后端仍在待测队列。
+
+
+### CanvasGroup 共享合成与交互（`subtask_d986a6d2`）
+
+- 范围为 `crates/me-ui-bridge/src/canvas*.rs`、`crates/me-editor/src/{game_input,game_nav_bridge}.rs`、`crates/me-player/src/canvas.rs` 与 `crates/me-gpu/src/ordered_quad.{rs,wgsl}`。风险集中在透明孔径内的豁免子树、同帧捕获与焦点的重叠迁移、Slider 回调次数，以及 Dropdown 和 IME 的宿主收尾。
+- 快检基于场景提交 `2bb2bb4`、脚本提交 `52ae3be` 与 Inspector 子项源码快照。`cargo check -p me-ui-bridge -p me-editor -p me-player --message-format=short` 退出 0。`cargo test -q -p me-ui-bridge --lib canvas_group_` 通过 8 项，`cargo test -q -p me-ui-bridge --lib canvas_controls_tests` 通过 9 项。`python scripts/check-arch.py` 退出 0。双端验收随 CanvasGroup 集成版本合并计数。
+- 待批次执行 [CG-01～CG-12](designs/canvas-group-ue.md#5-界面验收走查清单cg-01--cg-12与七场景对账矩阵)，覆盖 Editor `--nographics --verify-canvas-group`、1280×720 与 960×540 双端共享事件回放，以及原生 IME 和 Inspector 拖拽专项。按规格将临时产物写入 `tmp/docs-artifacts/testing-batches/canvas-group/`。图像模板遮罩依赖 `UiMask` 和 stencil 渲染路径合入后复验。

@@ -5,7 +5,7 @@ use crate::canvas_scroll;
 use bevy_ecs::prelude::*;
 use me_ecs::{ParentEntity, SiblingIndex, SiblingOrdinal, sibling_sort_key};
 use me_platform::NavDirection;
-use me_scene::{NavigationMode, RuntimeCanvasEntityBinding as Binding, UiButton, UiCanvas, UiInputField, UiNavigation};
+use me_scene::{NavigationMode, RuntimeCanvasEntityBinding as Binding, UiCanvas, UiNavigation};
 use me_ui::{UiRect, focus_nav::{self, DirectionalNavigation, FocusCandidate}};
 use std::collections::HashSet;
 
@@ -206,14 +206,12 @@ pub(crate) fn has_focus_candidates(frame: &CanvasFrame, world: &World) -> bool {
 
 fn candidate(frame: &CanvasFrame, world: &World, entity: Entity, navigation: bool) -> Option<Candidate> {
     let node = frame.node(entity)?;
-    let interactable = world.get::<UiInputField>(entity).map(|field| field.interactable)
-        .or_else(|| world.get::<UiButton>(entity).map(|button| button.interactable))
-        .or_else(|| crate::canvas_standard_controls::interactable(world, entity)).unwrap_or(false);
+    let interactable = node.effective_group.effective_interactable && crate::canvas_group::own_interactable(world, entity) == Some(true);
     if !interactable || !frame.active_in_world(world, entity, node.canvas) { return None; }
     if navigation && (!world.get::<UiCanvas>(node.canvas)?.send_navigation_events
         || world.get::<UiNavigation>(entity).is_some_and(|nav| nav.mode == NavigationMode::None)) { return None; }
     let rect = frame.clipped_screen_rect(entity)?;
-    Some(Candidate { id: entity, rect, canvas_priority: node.root_index, hierarchy_order: frame.node_indices[&entity], stable_id: entity.to_bits() })
+    Some(Candidate { id: entity, rect, canvas_priority: node.root_index, hierarchy_order: frame.node_indices[&entity], stable_id: me_scene::scene_record_id(world, entity).unwrap_or_else(|| entity.to_bits()) })
 }
 
 fn candidates<'a>(frame: &'a CanvasFrame, world: &'a World) -> impl Iterator<Item = Candidate> + 'a {

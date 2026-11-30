@@ -117,6 +117,20 @@ impl CanvasDropdown {
         result
     }
 
+    /// Return modal left presses whose host lost either pointer gate. The runtime owns suppression through release.
+    pub(crate) fn take_invalid_group_presses(&mut self, frame: &CanvasFrame) -> Vec<(u64, CanvasReceiver)> {
+        let Some(state) = self.open_dropdown.filter(|state| !frame.group_accepts_pointer(state.host.entity)) else { return Vec::new(); };
+        let mut cancelled = Vec::new();
+        self.presses.retain(|&(id, button), choice| {
+            *choice = None;
+            if button != MouseButton::Left { return true; }
+            cancelled.push((id, state.host));
+            false
+        });
+        cancelled.sort_unstable_by_key(|&(id, _)| id);
+        cancelled
+    }
+
     /// Window focus loss, Stop, or view replacement releases transient state and physical gestures.
     pub fn reset(&mut self) -> DropdownResult {
         self.presses.clear();
@@ -132,7 +146,7 @@ impl CanvasDropdown {
     /// Route before normal hit/drag handling. Pointer Cancel releases ownership for that pointer.
     pub fn pointer(&mut self, frame: &CanvasFrame, world: &mut World, sample: CanvasPointerSample) -> DropdownResult {
         let mut result = self.reconcile(frame, world);
-        let state = self.open_dropdown;
+        let state = self.open_dropdown.filter(|state| frame.group_accepts_pointer(state.host.entity));
         let point = state.and_then(|state| sample.position.and_then(|p| popup_point(frame, state, p)));
         let row = state.zip(point).and_then(|(state, point)| state.layout.hit_item(point, state.scroll_offset));
         let hit = state.zip(row).and_then(|(state, index)| {
@@ -181,7 +195,7 @@ impl CanvasDropdown {
     /// Wheel is modal throughout the view, and scrolls only over the popup.
     pub fn wheel(&mut self, frame: &CanvasFrame, world: &World, sample: CanvasWheelSample) -> DropdownResult {
         let mut result = self.reconcile(frame, world);
-        let Some(state) = self.open_dropdown.as_mut() else { return result; };
+        let Some(state) = self.open_dropdown.as_mut().filter(|state| frame.group_accepts_pointer(state.host.entity)) else { return result; };
         result.consumed = true;
         if self.paused || popup_point(frame, *state, sample.position).is_none() { return result; }
         let dpi = frame.view().map_or(1.0, |view| view.viewport.dpi_scale);
@@ -274,7 +288,7 @@ fn initial_highlight(control: &UiDropdown) -> Option<usize> {
 }
 
 fn popup_layout(frame: &CanvasFrame, world: &World, host: CanvasReceiver, control: &UiDropdown) -> Option<DropdownLayout> {
-    if !control.interactable || !frame.view()?.viewport.is_valid() || !frame.active_in_world(world, host.entity, host.canvas) { return None; }
+    if !control.interactable || !frame.group_interactable(host.entity) || !frame.view()?.viewport.is_valid() || !frame.active_in_world(world, host.entity, host.canvas) { return None; }
     frame.clipped_screen_rect(host.entity)?;
     let node = frame.node(host.entity)?;
     let root = frame.root(host.canvas)?;
@@ -321,7 +335,7 @@ impl CanvasDropdown {
                 result.entry(target).or_default().image = Some(image);
             }
             if let Some(target) = control.target_graphic.target().filter(|&target| world.get::<UiImage>(target).is_some() && binding(target, true)) {
-                let state = if !control.interactable { SelectableVisualState::Disabled }
+                let state = if !control.interactable || !node.effective_group.effective_interactable { SelectableVisualState::Disabled }
                     else if is_open { SelectableVisualState::Pressed } else { visual_state(entity) };
                 let (authored, fallback) = match state {
                     SelectableVisualState::Normal => (control.normal_color, [1.0; 4]),

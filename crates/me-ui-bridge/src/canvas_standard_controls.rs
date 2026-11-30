@@ -166,6 +166,10 @@ fn apply_binding(world: &mut World, event: &CanvasValueEvent) {
                 set_text(world, &target_name, format!("{prefix}{value:.precision$}", precision = usize::from(decimals.min(6))));
                 None
             }
+            FloatValueBinding::SetCanvasGroupAlpha { target_name } => {
+                crate::canvas_group::edit_named_group(world, &target_name, |group| group.alpha = *value);
+                None
+            }
             FloatValueBinding::SetSpriteAlpha { target_name } => {
                 let alpha = value.clamp(0.0, 1.0);
                 if let Some(target) = named_target::<SpriteRenderer>(world, &target_name) { world.get_mut::<SpriteRenderer>(target).unwrap().color[3] = alpha; }
@@ -178,6 +182,14 @@ fn apply_binding(world: &mut World, event: &CanvasValueEvent) {
             BoolValueBinding::ScriptCallback { fn_name } => Some(fn_name),
             BoolValueBinding::SyncText { target_name, on_text, off_text } => {
                 set_text(world, &target_name, if *is_on { on_text } else { off_text });
+                None
+            }
+            BoolValueBinding::SetCanvasGroupInteractable { target_name, invert } => {
+                crate::canvas_group::edit_named_group(world, &target_name, |group| group.interactable = *is_on ^ invert);
+                None
+            }
+            BoolValueBinding::SetCanvasGroupBlocksRaycasts { target_name, invert } => {
+                crate::canvas_group::edit_named_group(world, &target_name, |group| group.blocks_raycasts = *is_on ^ invert);
                 None
             }
             BoolValueBinding::SetEntityActive { target_name, invert } => {

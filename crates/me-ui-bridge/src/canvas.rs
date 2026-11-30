@@ -117,9 +117,11 @@ pub struct CanvasNode {
     pub(crate) target_scale_y: f32,
     pub(crate) pixel_perfect: bool,
     authored_preferred: [f32; 2],
-    raycast_target: bool,
+    pub(crate) raycast_target: bool,
+    pub effective_group: me_ui::EffectiveCanvasGroup,
     button: Option<Entity>,
-    button_interactable: bool,
+    receiver_interactable: Option<bool>,
+    receiver_accepts_pointer: bool,
     input: Option<Entity>,
 }
 
@@ -160,6 +162,7 @@ pub struct CanvasFrame {
     pub(crate) view: Option<CanvasView>,
     pub(crate) clips: CanvasClip,
     pub(crate) owners: HashMap<Entity, Entity>,
+    pub(crate) group_states: HashMap<Entity, me_ui::EffectiveCanvasGroup>,
     pub(crate) diagnostics: Vec<CanvasDiagnostic>,
     pub(crate) control_diagnostics: Vec<CanvasControlDiagnostic>,
     pub(crate) input_text_owners: HashMap<Entity, Entity>,
@@ -267,7 +270,7 @@ impl CanvasFrame {
         let old_target = viewport.window_to_target(window);
         let mut current_root = None;
         let mut sample = None;
-        self.nodes.iter().rev().filter(|node| node.raycast_target && !node.clipped_out).find_map(|node| {
+        self.nodes.iter().rev().filter(|node| node.raycast_target && node.effective_group.effective_blocks_raycasts && !node.clipped_out).find_map(|node| {
             let projection = self.roots[node.root_index].projection;
             let point = if node.legacy {
                 let pixel = old_target?;
@@ -282,9 +285,14 @@ impl CanvasFrame {
                 self.local_at(node, target, old_target, sample?)?
             };
             (point.in_view && point.in_frustum && point.in_rect && point.in_clip).then_some(CanvasHitDetail {
-                entity: node.entity, canvas: node.canvas, button: node.button, input: node.input, interactable: node.button_interactable, point,
+                entity: node.entity, canvas: node.canvas, button: node.button, input: node.input,
+                interactable: node.effective_group.effective_interactable && node.receiver_interactable == Some(true) && node.receiver_accepts_pointer, point,
             })
         })
+    }
+
+    pub(crate) fn hit_shields(&self, entity: Entity) -> bool {
+        self.node(entity).is_some_and(|node| !node.effective_group.effective_interactable || node.receiver_interactable == Some(false))
     }
 
     pub fn hit_test(&self, window: [f32; 2]) -> Option<CanvasHit> {
@@ -298,6 +306,7 @@ impl CanvasFrame {
         self.nodes.clear();
         self.roots.clear();
         self.owners.clear();
+        self.group_states.clear();
         self.clips.clear();
         self.node_indices.clear();
         self.diagnostics.clear();
@@ -311,6 +320,7 @@ impl CanvasFrame {
             return;
         }
         let hierarchy = CanvasHierarchy::extract(world);
+        self.group_states = crate::canvas_group::resolve_groups(world, &hierarchy.active_preorder);
         let mut roots = Vec::new();
         for &entity in &hierarchy.active_preorder {
             let Some(canvas) = world.get::<UiCanvas>(entity) else { continue; };

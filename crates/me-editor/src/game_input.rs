@@ -156,6 +156,7 @@ impl EditorState {
         let theme = crate::theme_ext::build_ide_theme();
         let [width, height] = size.map(|axis| axis as f32);
         self.refresh_canvas_reference(app);
+        self.log_canvas_diagnostics(app);
         let mut tree = crate::workspace::build_editor_ui_tree(&theme, app, self, width, height);
         let mut paint = collect(&tree);
         let slot = paint.viewports.iter().find(|slot| slot.view_id == 2).map(|slot| slot.rect);

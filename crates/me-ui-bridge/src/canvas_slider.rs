@@ -68,10 +68,6 @@ pub(crate) fn slider_rects(world: &mut World, hierarchy: &CanvasHierarchy) -> Ha
     rects
 }
 
-pub(crate) fn slider_visual_state(slider: &UiSlider, pressed: bool, focused: bool, hovered: bool) -> SelectableVisualState {
-    SelectableVisualState::resolve(slider.interactable, pressed, focused, hovered)
-}
-
 fn state_tint(slider: &UiSlider, state: SelectableVisualState) -> [f32; 4] {
     let (authored, fallback) = match state {
         SelectableVisualState::Normal => (slider.normal_color, [1.0; 4]),
@@ -112,6 +108,7 @@ fn change(receiver: CanvasReceiver, slider: &UiSlider, values: SliderValues, raw
 }
 
 fn enabled_slider<'a>(frame: &CanvasFrame, world: &'a World, receiver: CanvasReceiver) -> Option<&'a UiSlider> {
+    if !frame.group_interactable(receiver.entity) { return None; }
     let slider = world.get::<UiSlider>(receiver.entity).filter(|slider| slider.interactable)?;
     (frame.active_in_world(world, receiver.entity, receiver.canvas) && frame.clipped_screen_rect(receiver.entity).is_some()).then_some(slider)
 }
@@ -236,14 +233,14 @@ impl SliderPointer {
 
     pub(crate) fn revalidate(&mut self, frame: &CanvasFrame, world: &World) -> Option<CanvasReceiver> {
         let Some(projection) = self.projection() else { return None; };
-        let current = enabled_slider(frame, world, projection.receiver)
+        let current = frame.group_accepts_pointer(projection.receiver.entity).then(|| enabled_slider(frame, world, projection.receiver)).flatten()
             .and_then(|slider| SliderProjection::resolve(frame, world, projection.receiver, slider));
         if current == Some(projection) { None } else { self.cancel() }
     }
 
     /// Call for a fresh left press after hit routing, before the generic ScrollRect press path.
     pub(crate) fn press(&mut self, frame: &CanvasFrame, world: &World, receiver: CanvasReceiver, sample: CanvasPointerSample) -> SliderPointerResult {
-        if sample.action != PointerAction::Press(Left) || !matches!(self.gesture, SliderGesture::Idle) { return SliderPointerResult::default(); }
+        if sample.action != PointerAction::Press(Left) || !matches!(self.gesture, SliderGesture::Idle) || !frame.group_accepts_pointer(receiver.entity) { return SliderPointerResult::default(); }
         let (Some(position), Some(slider)) = (sample.position.filter(|p| p.iter().all(|v| v.is_finite())), enabled_slider(frame, world, receiver)) else {
             return SliderPointerResult::default();
         };
@@ -258,7 +255,7 @@ impl SliderPointer {
         } else {
             let orthogonal = scroll_axis(slider.direction);
             let scroll: Vec<_> = canvas_scroll::candidates(frame, world, receiver.entity, position).into_iter()
-                .filter(|&target| target.receiver.entity != receiver.entity && canvas_scroll::geometry_for(frame, world, target).is_some_and(|geometry| geometry.supports(orthogonal)))
+                .filter(|&target| target.receiver.entity != receiver.entity && canvas_scroll::pointer_geometry(frame, world, target).is_some_and(|geometry| geometry.supports(orthogonal)))
                 .collect();
             if scroll.is_empty() {
                 self.gesture = SliderGesture::Drag { projection, grab_offset: 0.0, last: position };
@@ -291,7 +288,7 @@ impl SliderPointer {
                         let slider = world.get::<UiSlider>(projection.receiver.entity).expect("validated Slider");
                         let orthogonal = scroll_axis(projection.direction);
                         let scroll = (crossed && parallel.perp_dot(delta).abs() > parallel.dot(delta).abs()).then(|| {
-                            scroll.iter().find_map(|&target| canvas_scroll::geometry_for(frame, world, target).filter(|geometry| geometry.supports(orthogonal)))
+                            scroll.iter().find_map(|&target| canvas_scroll::pointer_geometry(frame, world, target).filter(|geometry| geometry.supports(orthogonal)))
                         }).flatten();
                         if let Some(geometry) = scroll {
                             let gesture = if geometry.can_drag(orthogonal) { ScrollGesture::Drag { target: geometry.target, axis: orthogonal } } else { ScrollGesture::Suppressed };
@@ -588,11 +585,11 @@ mod tests {
             ((false, true, true), [0.88, 0.94, 1.0, 1.0]), ((true, true, true), [0.76, 0.80, 0.88, 1.0]),
         ];
         for ((pressed, focused, hovered), tint) in cases {
-            assert_eq!(slider_tints(&frame, &f.world, |_, slider| slider_visual_state(slider, pressed, focused, hovered))[&f.handle], tint);
+            assert_eq!(slider_tints(&frame, &f.world, |_, slider| SelectableVisualState::resolve(slider.interactable, pressed, focused, hovered))[&f.handle], tint);
         }
         f.edit().interactable = false;
         f.edit().disabled_color = [f32::NAN, f32::INFINITY, 3.0, -2.0];
-        let tint = slider_tints(&frame, &f.world, |_, slider| slider_visual_state(slider, true, true, true));
+        let tint = slider_tints(&frame, &f.world, |_, slider| SelectableVisualState::resolve(slider.interactable, true, true, true));
         assert_eq!(tint[&f.handle], [0.55, 0.55, 1.0, 0.0]);
         assert_eq!(f.world.get::<UiImage>(f.handle).unwrap().color, authored);
     }

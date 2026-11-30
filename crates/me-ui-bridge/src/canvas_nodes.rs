@@ -21,7 +21,7 @@ impl CanvasFrame {
         let overlay = root.mode == CanvasRenderMode::ScreenSpaceOverlay;
         let mut stack = vec![Branch {
             entity: root.entity, parent_local: root.local_rect, parent_logical: root.local_rect, plane_from_parent: Mat3::IDENTITY,
-            clip: Some(root.projection.visible), chain: None, button: None, input: None, legacy: overlay, clipped_out: false, plane_clip: None,
+            clip: Some(root.projection.visible), chain: None, button: None, input: None, receiver: None, legacy: overlay, clipped_out: false, plane_clip: None,
         }];
         while let Some(branch) = stack.pop() {
             let entity = branch.entity;
@@ -33,7 +33,9 @@ impl CanvasFrame {
                 else { (branch.button, branch.input) };
             let authored_rect = world.get::<RectTransform>(entity).filter(|_| !is_root);
             let rect_spec = |rect| rect_spec(slider_rects.get(&entity).unwrap_or(rect));
-            let mut child = Branch { button, input, ..branch };
+            let receiver = crate::canvas_group::own_interactable(world, entity).map(|_| entity).or(branch.receiver);
+            let effective_group = self.group_states.get(&entity).copied().unwrap_or_default();
+            let mut child = Branch { button, input, receiver, ..branch };
             if is_root || authored_rect.is_some() {
                 let angle = authored_rect.map_or(0.0, |rect| rect.rotation_degrees % 360.0);
                 if authored_rect.is_some_and(|rect| !rect_is_finite(rect)) {
@@ -80,8 +82,10 @@ impl CanvasFrame {
                 let clip = if branch.clipped_out { None } else if legacy { branch.clip } else { Some(root.projection.visible) };
                 let image = world.get::<UiImage>(entity);
                 let raycast_target = is_input || crate::canvas_standard_controls::interactable(world, entity).is_some() || image.is_some_and(|image| image.raycast_target) || world.get::<UiText>(entity).is_some_and(|text| text.raycast_target);
-                let button_interactable = input.and_then(|input| world.get::<UiInputField>(input)).is_some_and(|field| field.interactable)
-                    || button.and_then(|button| world.get::<UiButton>(button)).is_some_and(|button| button.interactable);
+                let receiver_group = receiver.and_then(|entity| self.group_states.get(&entity)).copied().unwrap_or_default();
+                let receiver_interactable = receiver.and_then(|entity| crate::canvas_group::own_interactable(world, entity))
+                    .map(|enabled| enabled && receiver_group.effective_interactable);
+                let receiver_accepts_pointer = receiver_group.effective_blocks_raycasts;
                 child = Branch { parent_local: local_rect, parent_logical: logical_rect, plane_from_parent: plane_from_local, legacy, ..child };
                 let image_clip = image.is_some_and(|image| image.clip_children);
                 let mask = world.get::<RectMask2D>(entity).filter(|mask| mask.enabled);
@@ -107,7 +111,7 @@ impl CanvasFrame {
                     clipped_out: branch.clipped_out,
                     local_rect, plane_from_parent: branch.plane_from_parent, plane_from_local,
                     local_from_plane, paint_to_plane, root_index, legacy, pixel_perfect: legacy && authored.pixel_perfect,
-                    target_scale_y: if legacy { root.layout.target_scale()[1] } else { 1.0 }, raycast_target, button, button_interactable, input,
+                    target_scale_y: if legacy { root.layout.target_scale()[1] } else { 1.0 }, raycast_target, effective_group, button, receiver_interactable, receiver_accepts_pointer, input,
                     authored_preferred: authored_rect.map_or([0.0; 2], authored_preferred_size),
                 });
                 if let Some(group) = self.auto_layout.groups.get_mut(&entity) { group.clipped = child.chain.is_some(); }
@@ -132,6 +136,7 @@ struct Branch {
     chain: Option<ClipChainId>,
     button: Option<Entity>,
     input: Option<Entity>,
+    receiver: Option<Entity>,
     legacy: bool,
     clipped_out: bool,
     plane_clip: Option<UiRect>,

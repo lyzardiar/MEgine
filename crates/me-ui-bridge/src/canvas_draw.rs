@@ -42,6 +42,11 @@ impl CanvasDrawCommand<'_> {
     }
 }
 
+fn with_alpha(mut color: [f32; 4], alpha: f32) -> [f32; 4] {
+    color[3] *= alpha;
+    color
+}
+
 impl CanvasRuntime {
     /// Read current visual components so click-driven text/color changes appear in the same frame.
     /// The host resolves asset GUID/path and slice ID against its shared Sprite texture cache.
@@ -53,7 +58,8 @@ impl CanvasRuntime {
         let dropdowns = self.standard.dropdown.visual_overrides(self.frame(), world, |entity| self.selectable_visual_state(world, entity));
         let mut hovered_input = None;
         for node in &self.frame().nodes {
-            if node.clipped_out || node.local_from_plane.is_none() || toggles.is_suppressed(node.entity) { continue; }
+            let alpha = node.effective_group.effective_alpha;
+            if alpha <= 0.0 || node.clipped_out || node.local_from_plane.is_none() || toggles.is_suppressed(node.entity) { continue; }
             let dropdown = dropdowns.get(&node.entity);
             let projected = !node.legacy;
             let rect = if projected { node.local_rect.top_down() } else { node.target_rect };
@@ -96,7 +102,7 @@ impl CanvasRuntime {
                 let slider_tint = slider_tints.get(&node.entity).copied().unwrap_or([1.0; 4]);
                 let toggle_tint = toggles.color_multiplier(node.entity);
                 let dropdown_tint = dropdown.and_then(|value| value.tint).unwrap_or([1.0; 4]);
-                let color = std::array::from_fn(|i| image_color[i] * tint[i] * slider_tint[i] * toggle_tint[i] * dropdown_tint[i]);
+                let color = with_alpha(std::array::from_fn(|i| image_color[i] * tint[i] * slider_tint[i] * toggle_tint[i] * dropdown_tint[i]), alpha);
                 if let Some(arrow) = dropdown.and_then(|value| value.arrow) {
                     let layout = me_ui::CanvasTextLayout { line_height_scale: 1.0, vertical: me_ui::TextAlignV::Middle, wrap: false, pixel_perfect: node.pixel_perfect };
                     let primitive = CanvasPrimitive::Text { text: arrow, font_size: rect.height, horizontal: TextAlign::Center, layout };
@@ -141,10 +147,10 @@ impl CanvasRuntime {
                 }
             }
             let mut solid = |rect, clip, color| {
-                push_solid(&mut commands, node.entity, rect, clip, color, projected);
+                push_solid(&mut commands, node.entity, rect, clip, with_alpha(color, alpha), projected);
             };
             if let Some(field) = field {
-                let (width, color, dashed, outside) = if !field.interactable {
+                let (width, color, dashed, outside) = if state == SelectableVisualState::Disabled {
                     (1.0, [75, 82, 99, 115], false, false)
                 } else if field.read_only {
                     let color = if self.inputs.read_only_flash(node.entity) { [82, 139, 255, 255] } else { [75, 82, 99, 255] };
@@ -172,12 +178,13 @@ impl CanvasRuntime {
                         let primitive = input_text_primitive(visual, text.font_size * node.target_scale_y);
                         let rect = UiRect { x: rect.x - visual.scroll_x, ..rect };
                         let mut color = text.color;
-                        color[3] *= input_text_opacity(field);
+                        color[3] *= input_text_opacity(field, field.interactable && self.frame().group_interactable(owner));
+                        let color = with_alpha(color, alpha);
                         commands.push(CanvasDrawCommand { entity: node.entity, rect, clip: visible_rect, color, primitive, projected, sprite_guid: None, sprite_slice_id: 0 });
                     }
-                    for &underline in &visual.underlines { push_solid(&mut commands, node.entity, underline, visible_rect, rgba([56, 189, 248, 255]), projected); }
+                    for &underline in &visual.underlines { push_solid(&mut commands, node.entity, underline, visible_rect, with_alpha(rgba([56, 189, 248, 255]), alpha), projected); }
                     if let Some(caret) = self.inputs.visible_caret(owner, visual) {
-                        push_solid(&mut commands, node.entity, caret, visible_rect, rgba([97, 175, 239, 255]), projected);
+                        push_solid(&mut commands, node.entity, caret, visible_rect, with_alpha(rgba([97, 175, 239, 255]), alpha), projected);
                     }
                     continue;
                 }
@@ -192,6 +199,7 @@ impl CanvasRuntime {
                 let primitive = CanvasPrimitive::Text { text: display, font_size: text.font_size * node.target_scale_y, horizontal, layout };
                 let mut color = visuals.map_or(text.color, |visuals| visuals.tint(node.entity, QuadChannel2D::Text, text.color));
                 color[3] *= placeholder_opacity;
+                let color = with_alpha(color, alpha);
                 commands.push(CanvasDrawCommand { entity: node.entity, rect, clip: visible_rect, color, primitive, projected, sprite_guid: None, sprite_slice_id: 0 });
             }
         }
@@ -239,10 +247,14 @@ impl CanvasRuntime {
                 out.push(OrderedPrimitive::Projected(projected));
             }
         });
-        if let Some(popup) = self.open_dropdown() && let Some(root) = frame.root(popup.host.canvas) {
+        if let Some(popup) = self.open_dropdown()
+            && let Some(node) = frame.node(popup.host.entity) && node.effective_group.effective_alpha > 0.0
+            && let Some(root) = frame.root(popup.host.canvas)
+        {
+            let alpha = node.effective_group.effective_alpha;
             let mut commands = Vec::new();
             self.standard.dropdown.draw_popup(root.entity, world, resolve_sprite, |draw| {
-                commands.push(CanvasDrawCommand { entity: popup.host.entity, rect: draw.rect, clip: draw.clip, color: draw.color,
+                commands.push(CanvasDrawCommand { entity: popup.host.entity, rect: draw.rect, clip: draw.clip, color: with_alpha(draw.color, alpha),
                     primitive: draw.primitive, projected: true, sprite_guid: draw.sprite_guid, sprite_slice_id: draw.sprite_slice_id });
             });
             self.emit_quads(commands, gpu, atlas, text_engine, |_, quad| {
@@ -269,7 +281,8 @@ impl CanvasRuntime {
                     tracing::trace!(target: "me_ui_bridge::canvas_geometry", entity = ?command.entity, target_rect = ?rect, source_rect = ?source, ?uv, ?uv_clamp, "Submit Canvas sprite region");
                     sprite.isolate_sampling(OrderedQuad::sprite(rect, uv, command.color, sprite.texture, sprite.filter, clip), source, sample)
                 }
-                CanvasPrimitive::MissingSprite => OrderedQuad::missing_sprite(rect, clip),
+                CanvasPrimitive::MissingSprite => OrderedQuad::missing_sprite(rect, clip)
+                    .with_opacity(self.frame().effective_group(command.entity).effective_alpha),
                 CanvasPrimitive::Text { text, font_size, horizontal, layout } => {
                     let run = TextRun { text, font_size, font: FontKind::Sans, color: command.color, rect: command.rect, clip: clip_bounds(command.clip), align: horizontal, ellipsis: false };
                     if self.frame().input_text_owners.contains_key(&command.entity) {

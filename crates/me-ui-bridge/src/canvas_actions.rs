@@ -68,6 +68,14 @@ impl ButtonHistory {
             ButtonClickBinding::DemoCounterAndSwapSpriteOrder { counter_text_name, sprite_entity_name, alt_order } => {
                 self.swap_demo_sprite(world, counter_text_name, sprite_entity_name, *alt_order);
             }
+            ButtonClickBinding::SetCanvasGroupState { target_name, alpha, interactable, blocks_raycasts, ignore_parent_groups } => {
+                layout_changed = crate::canvas_group::edit_named_group(world, target_name, |group| {
+                    if let Some(alpha) = alpha { group.alpha = *alpha; }
+                    if let Some(interactable) = interactable { group.interactable = *interactable; }
+                    if let Some(blocks) = blocks_raycasts { group.blocks_raycasts = *blocks; }
+                    if let Some(ignore) = ignore_parent_groups { group.ignore_parent_groups = *ignore; }
+                });
+            }
             ButtonClickBinding::ScriptCallback { .. } => {}
         }
         let callback = match &binding { ButtonClickBinding::ScriptCallback { fn_name } => Some(fn_name.as_str()), _ => None };

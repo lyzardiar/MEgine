@@ -151,6 +151,7 @@ impl PlayerCanvas {
         game.keyboard_pointer.begin_frame();
         for (_, pad) in &mut game.gamepads { pad.begin_frame(); }
         self.sync_layout(app);
+        self.trace.focus(&app.world);
     }
 
     pub fn refresh(&self, app: &mut App) {
@@ -203,6 +204,7 @@ impl PlayerCanvas {
             canvas.take_diagnostics();
         });
         self.report_cancels(app);
+        report_standard_logs(app);
     }
 
     fn report_cancels(&self, app: &mut App) {
