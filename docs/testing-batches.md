@@ -394,6 +394,12 @@ python "$proof/verify-atlas.py" --bin "$proof/bin-c74d427" --candidate c74d427
 
 后台定向验收通过。原生待测沿用 NATIVE-01 窗口拖边、Dock 调整和系统 DPI，NATIVE-02 实际锚点修饰键、跨视口拖动恢复及图集拖放，NATIVE-03 Windows 中文 IME 与系统焦点，以及 NATIVE-04 实际 Game 捕获、系统键盘重复和跨窗焦点切换。
 
+##### Canvas 多模式场景数据与夹具（`subtask_4517cf64`）
+
+- 变更范围为 `crates/me-scene/src/`、`crates/me-scene/tests/fixtures/legacy-v4.*` 和 `assets/canvas-render-modes/scenes/Main.mscene.ron{,.meta}`。v4 固定归档由基线 `57e9450` 的编码器生成，其中保留 Sprite 切片与 Draw Mode、UiImage 切片和像素相机字段。
+- 快速检查运行 `cargo test --locked --offline -p me-scene`，13 通过、0 失败。覆盖 v5 RON／归档往返、v2／v3／v4 读取、相机代际复用、删除撤销重做、快照恢复和跨场景复制。严格 Clippy 和架构检查通过，日志见 `tmp/docs-artifacts/testing-batches/canvas-render-modes/subtask_4517cf64/`。
+- 待在集成候选执行 `me-editor --nographics --verify-canvas-render-modes <输出目录>`，并用 Player 验证两种分辨率的像素、点击和 MissingCamera 副本。重点核对运行时相机选择、旋转裁剪、保存重开、源侧车字节和宿主复制入口。场景子任务随 Canvas 多模式整体计入批次。
+
 ### B001 合并验证进度（2026-10-23）
 
 实现提交为 `4bf357b`、`9183cbf`、`a750f1b`；批次期间的解析性能修正、TCP测试夹具修正与验收脚本为同批补充，不增加任务数。原始证据位于 `tmp/docs-artifacts/testing-batches/B001/`；早期脚本库日志位于上一级 `B001-script-v8-tests.log`。原生编辑器报告为 `tmp/docs-artifacts/editor-performance-risk/b001-editor.json`，地形对照为 `tmp/docs-artifacts/frost-original-terrain/b001-booty-terrain.json`。

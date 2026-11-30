@@ -3,6 +3,7 @@
 use crate::canvas::{CanvasScaler, RectTransform, UiButton, UiCanvas, UiImage, UiText};
 pub use crate::canvas::SerializedUiCanvas;
 use bevy_ecs::prelude::*;
+use bevy_ecs::query::QueryData;
 use me_base::{Quat, Vec3};
 use me_ecs::{LocalTransform, ParentEntity, SiblingIndex, SiblingOrdinal, WorldTransform, sibling_sort_key};
 pub use me_ecs::SceneActive;
@@ -24,8 +25,9 @@ pub type SerializedUiImage = UiImage;
 pub type SerializedUiText = UiText;
 pub type SerializedUiButton = UiButton;
 
-pub const SCENE_SCHEMA_VERSION: u32 = 4;
-const SCENE_BIN_MAGIC: &[u8; 8] = b"MSCENE04";
+pub const SCENE_SCHEMA_VERSION: u32 = 5;
+const SCENE_BIN_MAGIC: &[u8; 8] = b"MSCENE05";
+const SCENE_BIN_MAGIC_V4: &[u8; 8] = b"MSCENE04";
 const SCENE_BIN_MAGIC_V3: &[u8; 8] = b"MSCENE03";
 
 #[derive(Component, Clone, Debug, Default, Eq, PartialEq, Serialize, Deserialize)]
@@ -197,89 +199,104 @@ pub enum SceneFormatError {
     UnsupportedVersion(u32),
 }
 
+type SceneRecordData = (
+    Entity,
+    Option<&'static SceneName>,
+    Option<&'static SceneTag>,
+    Option<&'static SceneActive>,
+    Option<&'static SceneLayer>,
+    Option<&'static SceneStatic>,
+    Option<&'static ParentEntity>,
+    Option<&'static LocalTransform>,
+    Option<&'static MeshRenderer>,
+    Option<&'static Camera3D>,
+    Option<&'static DirectionalLight>,
+    Option<&'static PointLight>,
+    Option<&'static SiblingIndex>,
+    Option<&'static SiblingOrdinal>,
+    (Option<&'static SpriteRenderer>, Option<&'static RectTransform>, Option<&'static UiCanvas>, Option<&'static CanvasScaler>,
+     Option<&'static UiImage>, Option<&'static UiText>, Option<&'static UiButton>),
+);
+
 /// Snapshot all live scene entities from `World` into a deterministic `SceneAsset`.
 pub fn capture_scene_snapshot(world: &mut World, name: impl Into<String>) -> SceneAsset {
-    let mut query = world.query::<(
-        Entity,
-        Option<&SceneName>,
-        Option<&SceneTag>,
-        Option<&SceneActive>,
-        Option<&SceneLayer>,
-        Option<&SceneStatic>,
-        Option<&ParentEntity>,
-        &LocalTransform,
-        Option<&MeshRenderer>,
-        Option<&Camera3D>,
-        Option<&DirectionalLight>,
-        Option<&PointLight>,
-        Option<&SiblingIndex>,
-        Option<&SiblingOrdinal>,
-        (Option<&SpriteRenderer>, Option<&RectTransform>, Option<&UiCanvas>, Option<&CanvasScaler>, Option<&UiImage>, Option<&UiText>, Option<&UiButton>),
-    )>();
-    let mut entities = Vec::new();
-    for (e, sname, stag, sact, slay, sstat, parent, local, mesh, cam, dlight, plight, sibling, ordinal, (sprite, rect, canvas, scaler, image, text, button)) in query.iter(world) {
-        let key = sibling_sort_key(e, sibling, ordinal);
-        let record = EntityRecord {
-            stable_id: e.to_bits(),
-            name: sname.map(|s| s.0.clone()).unwrap_or_else(|| format!("Entity_{}", e.index_u32())),
-            tag: stag.map(|t| t.0.clone()).unwrap_or_default(),
-            active: sact.map(|a| a.0).unwrap_or(true),
-            layer: slay.map(|l| l.0).unwrap_or(0),
-            is_static: sstat.map(|s| s.0).unwrap_or(false),
-            parent_id: parent.map(|p| p.0.to_bits()),
-            sibling_index: key.0,
-            translation: local.translation,
-            rotation: local.rotation,
-            scale: local.scale,
-            mesh: mesh.map(|m| SerializedMeshRenderer {
-                mesh_id: m.mesh_id,
-                enabled: m.enabled,
-                base_color: m.base_color,
-                metallic: m.metallic,
-                roughness: m.roughness,
-                emissive: m.emissive,
-                shading_model: m.shading_model,
-                albedo_tex: m.albedo_tex,
-                normal_tex: m.normal_tex,
-                orm_tex: m.orm_tex,
-                emissive_tex: m.emissive_tex,
-                alpha_cutoff: m.alpha_cutoff,
-                double_sided: m.double_sided,
-                transparent: m.transparent,
-                cast_shadows: m.cast_shadows as u8,
-                receive_shadows: m.receive_shadows,
-                dynamic_occlusion: m.dynamic_occlusion,
-                normal_scale: m.normal_scale,
-                uv_tiling: m.uv_tiling,
-                uv_offset: m.uv_offset,
-            }),
-            camera: cam.copied(),
-            dir_light: dlight.map(|l| SerializedDirLight {
-                color: l.color,
-                intensity: l.intensity,
-                cast_shadows: l.cast_shadows,
-            }),
-            point_light: plight.map(|l| SerializedPointLight {
-                color: l.color,
-                intensity: l.intensity,
-                range: l.range,
-            }),
-            sprite: sprite.cloned(),
-            rect_transform: rect.copied(),
-            ui_canvas: canvas.map(|c| SerializedUiCanvas::from_components(*c, scaler.copied().unwrap_or_default())),
-            canvas_scaler: scaler.copied().filter(|_| canvas.is_none()),
-            ui_image: image.cloned(),
-            ui_text: text.cloned(),
-            ui_button: button.cloned(),
-        };
-        entities.push((key, record));
-    }
+    let mut query = world.query_filtered::<SceneRecordData, With<LocalTransform>>();
+    let mut entities: Vec<_> = query.iter(world).map(|row| snapshot_record(world, row)).collect();
     entities.sort_unstable_by_key(|(key, _)| *key);
     SceneAsset {
         schema_version: SCENE_SCHEMA_VERSION,
         name: name.into(),
         entities: entities.into_iter().map(|(_, record)| record).collect(),
     }
+}
+
+pub(crate) fn capture_entity_record(world: &mut World, entity: Entity) -> Option<EntityRecord> {
+    let mut query = world.query::<SceneRecordData>();
+    let row = query.get(world, entity).ok()?;
+    Some(snapshot_record(world, row).1)
+}
+
+fn snapshot_record(world: &World, row: <SceneRecordData as QueryData>::Item<'_, '_>) -> ((u32, usize, u32), EntityRecord) {
+    let (e, sname, stag, sact, slay, sstat, parent, local, mesh, cam, dlight, plight, sibling, ordinal, (sprite, rect, canvas, scaler, image, text, button)) = row;
+    let key = sibling_sort_key(e, sibling, ordinal);
+    let local = local.copied().unwrap_or_default();
+    let record = EntityRecord {
+        stable_id: e.to_bits(),
+        name: sname.map(|s| s.0.clone()).unwrap_or_else(|| format!("Entity_{}", e.index_u32())),
+        tag: stag.map(|t| t.0.clone()).unwrap_or_default(),
+        active: sact.map(|a| a.0).unwrap_or(true),
+        layer: slay.map(|l| l.0).unwrap_or(0),
+        is_static: sstat.map(|s| s.0).unwrap_or(false),
+        parent_id: parent.map(|p| p.0.to_bits()),
+        sibling_index: key.0,
+        translation: local.translation,
+        rotation: local.rotation,
+        scale: local.scale,
+        mesh: mesh.map(|m| SerializedMeshRenderer {
+            mesh_id: m.mesh_id,
+            enabled: m.enabled,
+            base_color: m.base_color,
+            metallic: m.metallic,
+            roughness: m.roughness,
+            emissive: m.emissive,
+            shading_model: m.shading_model,
+            albedo_tex: m.albedo_tex,
+            normal_tex: m.normal_tex,
+            orm_tex: m.orm_tex,
+            emissive_tex: m.emissive_tex,
+            alpha_cutoff: m.alpha_cutoff,
+            double_sided: m.double_sided,
+            transparent: m.transparent,
+            cast_shadows: m.cast_shadows as u8,
+            receive_shadows: m.receive_shadows,
+            dynamic_occlusion: m.dynamic_occlusion,
+            normal_scale: m.normal_scale,
+            uv_tiling: m.uv_tiling,
+            uv_offset: m.uv_offset,
+        }),
+        camera: cam.copied(),
+        dir_light: dlight.map(|l| SerializedDirLight {
+            color: l.color,
+            intensity: l.intensity,
+            cast_shadows: l.cast_shadows,
+        }),
+        point_light: plight.map(|l| SerializedPointLight {
+            color: l.color,
+            intensity: l.intensity,
+            range: l.range,
+        }),
+        sprite: sprite.cloned(),
+        rect_transform: rect.copied().map(RectTransform::normalized),
+        ui_canvas: canvas.map(|c| SerializedUiCanvas::from_components(*c, scaler.copied().unwrap_or_default(), |entity| {
+            // The snapshot emits these exact ID bits for every entity with LocalTransform.
+            world.get::<LocalTransform>(entity).map(|_| entity.to_bits())
+        })),
+        canvas_scaler: scaler.copied().filter(|_| canvas.is_none()),
+        ui_image: image.cloned(),
+        ui_text: text.cloned(),
+        ui_button: button.cloned(),
+    };
+    (key, record)
 }
 
 /// Clear scene entities in `World` and restore from a `SceneAsset` snapshot.
@@ -291,7 +308,7 @@ pub fn restore_scene_snapshot(world: &mut World, scene: &SceneAsset) -> HashMap<
     for e in existing {
         world.despawn(e);
     }
-    spawn_records(world, &scene.entities, scene.schema_version, None)
+    spawn_records(world, &scene.entities, scene.schema_version, None, None)
 }
 
 pub fn instantiate_prefab(
@@ -300,7 +317,7 @@ pub fn instantiate_prefab(
     root_offset: Vec3,
     overrides: &[PrefabOverride],
 ) -> Vec<Entity> {
-    let map = spawn_records(world, &prefab.entities, prefab.schema_version, Some(root_offset));
+    let map = spawn_records(world, &prefab.entities, prefab.schema_version, Some(root_offset), None);
     for ov in overrides {
         for &e in map.values() {
             let matches = world
@@ -323,96 +340,106 @@ pub fn instantiate_prefab(
     map.into_values().collect()
 }
 
-fn spawn_records(
+pub(crate) fn spawn_records(
     world: &mut World,
     records: &[EntityRecord],
     schema_version: u32,
     root_offset: Option<Vec3>,
+    external_cameras: Option<&HashMap<u64, Entity>>,
 ) -> HashMap<u64, Entity> {
     let mut id_map = HashMap::with_capacity(records.len());
     let mut legacy_siblings = HashMap::new();
     for (ordinal, rec) in records.iter().enumerate() {
         let sibling_index = if schema_version == 2 { next_legacy_index(&mut legacy_siblings, rec.parent_id) } else { rec.sibling_index };
-        let mut t = Vec3::from_array(rec.translation);
-        if rec.parent_id.is_none()
-            && let Some(off) = root_offset
-        {
-            t += off;
-        }
-        let mut cmd = world.spawn((
-            SceneName(rec.name.clone()),
-            SceneTag(rec.tag.clone()),
-            SceneActive(rec.active),
-            SceneLayer(rec.layer),
-            SceneStatic(rec.is_static),
-            SiblingIndex(sibling_index),
-            SiblingOrdinal(ordinal),
-            LocalTransform::from_trs(
-                t,
-                Quat::from_array(rec.rotation),
-                Vec3::from_array(rec.scale),
-            ),
-            WorldTransform::IDENTITY,
-        ));
-        if let Some(m) = &rec.mesh {
-            cmd.insert(MeshRenderer {
-                mesh_id: m.mesh_id,
-                enabled: m.enabled,
-                base_color: m.base_color,
-                metallic: m.metallic,
-                roughness: m.roughness,
-                emissive: m.emissive,
-                shading_model: m.shading_model,
-                albedo_tex: m.albedo_tex,
-                normal_tex: m.normal_tex,
-                orm_tex: m.orm_tex,
-                emissive_tex: m.emissive_tex,
-                alpha_cutoff: m.alpha_cutoff,
-                double_sided: m.double_sided,
-                transparent: m.transparent,
-                cast_shadows: ShadowCastingMode::from_u8(m.cast_shadows),
-                receive_shadows: m.receive_shadows,
-                dynamic_occlusion: m.dynamic_occlusion,
-                normal_scale: m.normal_scale,
-                uv_tiling: m.uv_tiling,
-                uv_offset: m.uv_offset,
-            });
-        }
-        if let Some(c) = &rec.camera {
-            cmd.insert(*c);
-        }
-        if let Some(l) = &rec.dir_light {
-            cmd.insert(DirectionalLight {
-                color: l.color,
-                intensity: l.intensity,
-                cast_shadows: l.cast_shadows,
-            });
-        }
-        if let Some(l) = &rec.point_light {
-            cmd.insert(PointLight {
-                color: l.color,
-                intensity: l.intensity,
-                range: l.range,
-            });
-        }
-        if let Some(sprite) = &rec.sprite { cmd.insert(sprite.clone()); }
-        if let Some(rect) = rec.rect_transform { cmd.insert(rect); }
-        if let Some(canvas) = rec.ui_canvas { cmd.insert(canvas.into_components()); }
-        if let Some(scaler) = rec.canvas_scaler { cmd.insert(scaler); }
-        if let Some(image) = &rec.ui_image { cmd.insert(image.clone()); }
-        if let Some(text) = &rec.ui_text { cmd.insert(text.clone()); }
-        if let Some(button) = &rec.ui_button { cmd.insert(button.clone()); }
-        id_map.insert(rec.stable_id, cmd.id());
+        let entity = spawn_record(world, rec, sibling_index, Some(ordinal), root_offset.filter(|_| rec.parent_id.is_none()));
+        id_map.insert(rec.stable_id, entity);
     }
     for rec in records {
-        if let Some(pid) = rec.parent_id
-            && let (Some(&child), Some(&parent)) = (id_map.get(&rec.stable_id), id_map.get(&pid))
-        {
-            world.entity_mut(child).insert(ParentEntity(parent));
+        let entity = id_map[&rec.stable_id];
+        if let Some(parent) = rec.parent_id.and_then(|id| id_map.get(&id).copied()) {
+            world.entity_mut(entity).insert(ParentEntity(parent));
+        }
+        if let Some(canvas) = rec.ui_canvas {
+            let binding = canvas.camera_binding.resolve_with(|id| {
+                id_map.get(&id).copied().or_else(|| {
+                    let candidate = *external_cameras?.get(&id)?;
+                    world.get::<LocalTransform>(candidate).map(|_| candidate)
+                })
+            });
+            world.get_mut::<UiCanvas>(entity).unwrap().camera_binding = binding;
         }
     }
     crate::hierarchy::update_hierarchy_order(world);
     id_map
+}
+
+pub(crate) fn spawn_record(world: &mut World, rec: &EntityRecord, sibling_index: u32, ordinal: Option<usize>, offset: Option<Vec3>) -> Entity {
+    let mut translation = Vec3::from_array(rec.translation);
+    if let Some(offset) = offset { translation += offset; }
+    let mut cmd = world.spawn((
+        SceneName(rec.name.clone()),
+        SceneTag(rec.tag.clone()),
+        SceneActive(rec.active),
+        SceneLayer(rec.layer),
+        SceneStatic(rec.is_static),
+        SiblingIndex(sibling_index),
+        LocalTransform::from_trs(
+            translation,
+            Quat::from_array(rec.rotation),
+            Vec3::from_array(rec.scale),
+        ),
+        WorldTransform::IDENTITY,
+    ));
+    if let Some(m) = &rec.mesh {
+        cmd.insert(MeshRenderer {
+            mesh_id: m.mesh_id,
+            enabled: m.enabled,
+            base_color: m.base_color,
+            metallic: m.metallic,
+            roughness: m.roughness,
+            emissive: m.emissive,
+            shading_model: m.shading_model,
+            albedo_tex: m.albedo_tex,
+            normal_tex: m.normal_tex,
+            orm_tex: m.orm_tex,
+            emissive_tex: m.emissive_tex,
+            alpha_cutoff: m.alpha_cutoff,
+            double_sided: m.double_sided,
+            transparent: m.transparent,
+            cast_shadows: ShadowCastingMode::from_u8(m.cast_shadows),
+            receive_shadows: m.receive_shadows,
+            dynamic_occlusion: m.dynamic_occlusion,
+            normal_scale: m.normal_scale,
+            uv_tiling: m.uv_tiling,
+            uv_offset: m.uv_offset,
+        });
+    }
+    if let Some(c) = &rec.camera {
+        cmd.insert(*c);
+    }
+    if let Some(l) = &rec.dir_light {
+        cmd.insert(DirectionalLight {
+            color: l.color,
+            intensity: l.intensity,
+            cast_shadows: l.cast_shadows,
+        });
+    }
+    if let Some(l) = &rec.point_light {
+        cmd.insert(PointLight {
+            color: l.color,
+            intensity: l.intensity,
+            range: l.range,
+        });
+    }
+    if let Some(sprite) = &rec.sprite { cmd.insert(sprite.clone()); }
+    if let Some(ordinal) = ordinal { cmd.insert(SiblingOrdinal(ordinal)); }
+    if let Some(rect) = rec.rect_transform { cmd.insert(rect.normalized()); }
+    if let Some(canvas) = rec.ui_canvas { cmd.insert(canvas.into_components()); }
+    if let Some(scaler) = rec.canvas_scaler { cmd.insert(scaler); }
+    if let Some(image) = &rec.ui_image { cmd.insert(image.clone()); }
+    if let Some(text) = &rec.ui_text { cmd.insert(text.clone()); }
+    if let Some(button) = &rec.ui_button { cmd.insert(button.clone()); }
+    cmd.id()
 }
 
 fn next_legacy_index(siblings: &mut HashMap<Option<u64>, u32>, parent_id: Option<u64>) -> u32 {
@@ -425,7 +452,7 @@ fn next_legacy_index(siblings: &mut HashMap<Option<u64>, u32>, parent_id: Option
 fn upgrade_scene(mut scene: SceneAsset) -> Result<SceneAsset, SceneFormatError> {
     match scene.schema_version {
         SCENE_SCHEMA_VERSION => {}
-        3 => scene.schema_version = SCENE_SCHEMA_VERSION,
+        3 | 4 => scene.schema_version = SCENE_SCHEMA_VERSION,
         2 => {
             let mut siblings = HashMap::new();
             for record in &mut scene.entities {
@@ -439,8 +466,13 @@ fn upgrade_scene(mut scene: SceneAsset) -> Result<SceneAsset, SceneFormatError> 
 }
 
 fn scene_for_save(scene: &SceneAsset) -> Result<Cow<'_, SceneAsset>, SceneFormatError> {
-    if scene.schema_version == SCENE_SCHEMA_VERSION { return Ok(Cow::Borrowed(scene)); }
-    Ok(Cow::Owned(upgrade_scene(scene.clone())?))
+    let normalize = scene.entities.iter().any(|record| record.rect_transform.is_some_and(RectTransform::rotation_needs_normalization));
+    if scene.schema_version == SCENE_SCHEMA_VERSION && !normalize { return Ok(Cow::Borrowed(scene)); }
+    let mut scene = upgrade_scene(scene.clone())?;
+    for record in &mut scene.entities {
+        record.rect_transform = record.rect_transform.map(RectTransform::normalized);
+    }
+    Ok(Cow::Owned(scene))
 }
 
 pub fn save_scene_ron(path: &Path, scene: &SceneAsset) -> Result<(), SceneFormatError> {
@@ -472,6 +504,9 @@ pub fn save_scene_bin(path: &Path, scene: &SceneAsset) -> Result<(), SceneFormat
 
 pub fn load_scene_bin(path: &Path) -> Result<SceneAsset, SceneFormatError> {
     let bytes = std::fs::read(path)?;
+    if let Some(payload) = bytes.strip_prefix(SCENE_BIN_MAGIC_V4) {
+        return upgrade_scene(legacy::decode_bin_v4(payload)?);
+    }
     if let Some(payload) = bytes.strip_prefix(SCENE_BIN_MAGIC_V3) {
         return upgrade_scene(legacy::decode_bin_v3(payload)?);
     }

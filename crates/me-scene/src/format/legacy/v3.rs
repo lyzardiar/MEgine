@@ -1,15 +1,17 @@
 //! The MSCENE03 layout predates Sprite slices, draw modes and pixel cameras.
 
-use super::super::{CanvasScaler, EntityRecord, SceneAsset, SceneFormatError, SerializedDirLight, SerializedMeshRenderer, SerializedPointLight, SerializedUiCanvas, UiButton, UiImage, UiText, RectTransform};
+use super::super::{EntityRecord, SceneAsset, SceneFormatError, UiImage};
+use super::common::{ButtonV4, ClearFlagsV4, DirLightRecord, MeshRecord, PointLightRecord, ProjectionV4, ScalerV4, TextV4};
+use super::v4::{CanvasV4, RectV4};
 use me_base::AssetGuid;
-use me_render::{Camera3D, CameraClearFlags, CameraProjection, SpriteRenderer};
+use me_render::{Camera3D, SpriteRenderer};
 use rkyv::{Archive, Deserialize};
 
 #[derive(Archive, Deserialize)]
 struct CameraV3 {
-    projection: CameraProjection,
+    projection: ProjectionV4,
     orthographic_size: f32,
-    clear_flags: CameraClearFlags,
+    clear_flags: ClearFlagsV4,
     fov_y_degrees: f32,
     near: f32,
     far: f32,
@@ -19,7 +21,7 @@ struct CameraV3 {
 
 impl From<CameraV3> for Camera3D {
     fn from(camera: CameraV3) -> Self {
-        Self { projection: camera.projection, orthographic_size: camera.orthographic_size, clear_flags: camera.clear_flags,
+        Self { projection: camera.projection.into(), orthographic_size: camera.orthographic_size, clear_flags: camera.clear_flags.into(),
             fov_y_degrees: camera.fov_y_degrees, near: camera.near, far: camera.far, clear_color: camera.clear_color,
             active: camera.active, pixel_perfect_2d: None }
     }
@@ -75,26 +77,26 @@ struct EntityV3 {
     translation: [f32; 3],
     rotation: [f32; 4],
     scale: [f32; 3],
-    mesh: Option<SerializedMeshRenderer>,
+    mesh: Option<MeshRecord>,
     camera: Option<CameraV3>,
-    dir_light: Option<SerializedDirLight>,
-    point_light: Option<SerializedPointLight>,
+    dir_light: Option<DirLightRecord>,
+    point_light: Option<PointLightRecord>,
     sprite: Option<SpriteV3>,
-    rect_transform: Option<RectTransform>,
-    ui_canvas: Option<SerializedUiCanvas>,
-    canvas_scaler: Option<CanvasScaler>,
+    rect_transform: Option<RectV4>,
+    ui_canvas: Option<CanvasV4>,
+    canvas_scaler: Option<ScalerV4>,
     ui_image: Option<ImageV3>,
-    ui_text: Option<UiText>,
-    ui_button: Option<UiButton>,
+    ui_text: Option<TextV4>,
+    ui_button: Option<ButtonV4>,
 }
 
 impl From<EntityV3> for EntityRecord {
     fn from(entity: EntityV3) -> Self {
         Self { stable_id: entity.stable_id, name: entity.name, tag: entity.tag, active: entity.active, layer: entity.layer,
             is_static: entity.is_static, parent_id: entity.parent_id, sibling_index: entity.sibling_index, translation: entity.translation,
-            rotation: entity.rotation, scale: entity.scale, mesh: entity.mesh, camera: entity.camera.map(Into::into), dir_light: entity.dir_light,
-            point_light: entity.point_light, sprite: entity.sprite.map(Into::into), rect_transform: entity.rect_transform, ui_canvas: entity.ui_canvas,
-            canvas_scaler: entity.canvas_scaler, ui_image: entity.ui_image.map(Into::into), ui_text: entity.ui_text, ui_button: entity.ui_button }
+            rotation: entity.rotation, scale: entity.scale, mesh: entity.mesh.map(Into::into), camera: entity.camera.map(Into::into), dir_light: entity.dir_light.map(Into::into),
+            point_light: entity.point_light.map(Into::into), sprite: entity.sprite.map(Into::into), rect_transform: entity.rect_transform.map(Into::into), ui_canvas: entity.ui_canvas.map(Into::into),
+            canvas_scaler: entity.canvas_scaler.map(Into::into), ui_image: entity.ui_image.map(Into::into), ui_text: entity.ui_text.map(Into::into), ui_button: entity.ui_button.map(Into::into) }
     }
 }
 

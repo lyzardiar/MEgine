@@ -1,10 +1,14 @@
 //! Archived layouts kept for reading existing `.mscene.bin` files.
 
-use super::{EntityRecord, SceneAsset, SceneFormatError, SerializedCamera3D, SerializedDirLight, SerializedMeshRenderer, SerializedPointLight};
+use super::{EntityRecord, SceneAsset, SceneFormatError, SerializedCamera3D};
 use rkyv::{Archive, Deserialize, Serialize};
 
+mod common;
 mod v3;
+mod v4;
+use common::{DirLightRecord, MeshRecord, PointLightRecord};
 pub(super) use v3::decode_bin_v3;
+pub(super) use v4::decode_bin_v4;
 
 #[derive(Archive, Deserialize, Serialize)]
 struct CameraV2 {
@@ -27,10 +31,10 @@ struct EntityV2 {
     translation: [f32; 3],
     rotation: [f32; 4],
     scale: [f32; 3],
-    mesh: Option<SerializedMeshRenderer>,
+    mesh: Option<MeshRecord>,
     camera: Option<CameraV2>,
-    dir_light: Option<SerializedDirLight>,
-    point_light: Option<SerializedPointLight>,
+    dir_light: Option<DirLightRecord>,
+    point_light: Option<PointLightRecord>,
 }
 
 #[derive(Archive, Deserialize, Serialize)]
@@ -58,7 +62,7 @@ pub(super) fn decode_bin_v2(bytes: &[u8]) -> Result<SceneAsset, SceneFormatError
             translation: entity.translation,
             rotation: entity.rotation,
             scale: entity.scale,
-            mesh: entity.mesh,
+            mesh: entity.mesh.map(Into::into),
             camera: entity.camera.map(|camera| SerializedCamera3D {
                 fov_y_degrees: camera.fov_y_degrees,
                 near: camera.near,
@@ -67,8 +71,8 @@ pub(super) fn decode_bin_v2(bytes: &[u8]) -> Result<SceneAsset, SceneFormatError
                 active: camera.active,
                 ..SerializedCamera3D::default()
             }),
-            dir_light: entity.dir_light,
-            point_light: entity.point_light,
+            dir_light: entity.dir_light.map(Into::into),
+            point_light: entity.point_light.map(Into::into),
             sprite: None,
             rect_transform: None,
             ui_canvas: None,

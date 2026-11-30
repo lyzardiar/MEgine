@@ -1,9 +1,9 @@
 use me_app::{App, CorePlugin};
 use me_asset::{CookedTexture, CookedTextureFormat, SpriteFilterMode, SpriteImportSettings, cooker::MipSlice};
-use me_base::{AssetGuid, Mat4, Vec3};
+use me_base::{AssetGuid, Mat4, Vec3, Vec4};
 use me_ecs::{Entity, LocalTransform, WorldTransform};
-use me_gpu::{GpuDevice, GpuDeviceConfig, OrderedQuad, wgpu};
-use me_render::{Camera3D, CameraClearFlags, CameraProjection, CanvasOverlay, ExtractedCamera, ExtractedScene, PixelPerfectCamera2D, RenderPlugin, SceneRenderer, SpriteRenderer};
+use me_gpu::{GpuDevice, GpuDeviceConfig, OffscreenCaptureTarget, OrderedPrimitive, OrderedQuad, OrderedQuadStats, ProjectedQuad, wgpu};
+use me_render::{Camera3D, CameraClearFlags, CameraProjection, CanvasDraw, CanvasOverlay, ExtractedCamera, ExtractedScene, FrameTarget, PixelPerfectCamera2D, RenderPlugin, SceneRenderer, SpriteRenderer};
 
 #[test]
 fn pixel_perfect_layout_matches_integer_display_and_crops() {
@@ -88,5 +88,89 @@ fn integer_resolve_preserves_source_pixels_and_overlays_canvas_in_bars() {
             assert_eq!(pixel(992, 114), [0, 0, 0, 255]);
             assert_eq!(pixel(32, 654), [0, 0, 0, 255]);
         }
+    }
+}
+
+#[test]
+fn frame_camera_reports_effective_projection_and_fallback_identity() {
+    let mut app = App::new();
+    app.add_plugin(CorePlugin).add_plugin(RenderPlugin);
+    let eye = Vec3::new(2.0, 3.0, 12.0);
+    let entity = app.world.spawn((Camera3D {
+        near: -1.0, far: 17.5, ..Default::default()
+    }, LocalTransform::from_translation(eye), WorldTransform::default())).id();
+    app.tick(0.0);
+    let mut scene = app.world.resource::<ExtractedScene>().clone();
+    let target = [720, 512];
+    let camera = scene.frame_camera(target, 4096).unwrap();
+    assert_eq!(camera.entity, Some(entity));
+    assert_eq!(camera.projection, CameraProjection::Perspective);
+    assert_eq!((camera.position, camera.right, camera.up, camera.forward), (eye, Vec3::X, Vec3::Y, -Vec3::Z));
+    assert!((camera.near - 0.01).abs() < 1e-6 && (camera.far - 17.5).abs() < 0.002, "{camera:?}");
+    assert_eq!(camera.projection_rect, [0, 0, 720, 512]);
+    assert_eq!(camera.visible_rect, [0, 0, 720, 512]);
+    assert_eq!(camera.view_proj, scene.camera.proj * scene.camera.view);
+    let clip = camera.view_proj * (eye - Vec3::Z).extend(1.0);
+    let restored = camera.inv_view_proj * clip;
+    assert!((restored.truncate() / restored.w).abs_diff_eq(eye - Vec3::Z, 0.0002), "{restored:?}");
+    assert!(scene.frame_camera([720, 0], 4096).is_none());
+    scene.camera.view = Mat4::ZERO;
+    assert!(scene.frame_camera(target, 4096).is_none());
+    assert_eq!(ExtractedScene::default().frame_camera(target, 4096).unwrap().entity, None);
+}
+
+#[test]
+fn camera_description_drives_projected_canvas_on_the_final_pixel_target() {
+    let mut app = App::new();
+    app.add_plugin(CorePlugin).add_plugin(RenderPlugin);
+    let entity = app.world.spawn((Camera3D {
+        projection: CameraProjection::Orthographic, clear_flags: CameraClearFlags::SolidColor,
+        clear_color: [0.0, 0.0, 0.0, 1.0], orthographic_size: 6.0, near: 1.0, far: 21.0,
+        pixel_perfect_2d: Some(PixelPerfectCamera2D::default()), ..Default::default()
+    }, LocalTransform::from_translation(Vec3::new(0.018, -0.018, 10.0)), WorldTransform::default())).id();
+    app.world.spawn((SpriteRenderer { color: [1.0, 0.0, 1.0, 1.0], ..Default::default() }, LocalTransform::default()));
+    app.tick(0.0);
+    let scene = app.world.resource::<ExtractedScene>();
+    let fallback = scene.frame_camera([1024, 768], 256).unwrap();
+    assert_eq!(fallback.projection_rect, [0, 0, 1024, 768]);
+    assert!((fallback.view_proj.x_axis.x - fallback.view_proj.y_axis.y * 0.75).abs() < 1e-6);
+    let gpu = GpuDevice::new_headless(GpuDeviceConfig::default()).expect("headless adapter");
+    let mut renderer = SceneRenderer::new(gpu.clone(), wgpu::TextureFormat::Rgba8UnormSrgb);
+    for (size, rect, visible) in [
+        ([1024, 768], [32, 114, 960, 540], [32, 114, 960, 540]),
+        ([240, 135], [-40, -23, 320, 180], [0, 0, 240, 135]),
+    ] {
+        let camera = renderer.frame_camera(scene, size).unwrap();
+        assert_eq!(camera.entity, Some(entity));
+        assert_eq!((camera.projection_rect, camera.visible_rect), (rect, visible));
+        assert!((camera.near - 1.0).abs() < 1e-5 && (camera.far - 21.0).abs() < 1e-5);
+        assert_eq!(camera.position, Vec3::new(1.0 / 32.0, -1.0 / 32.0, 10.0));
+        let center = camera.inv_view_proj * Vec4::new(0.0, 0.0, 0.0, 1.0);
+        assert!((center.truncate() / center.w).abs_diff_eq(camera.position + camera.forward, 1e-5));
+        let [w, h] = size;
+        let world = OrderedQuad::solid([-10.0, -10.0, 20.0, 20.0], [0.0, 0.0, 1.0, 1.0], 0.0, None);
+        let overlay = OrderedQuad::solid([0.0, 0.0, 16.0, 16.0], [1.0, 1.0, 0.0, 1.0], 0.0, None);
+        let draws = [
+            OrderedPrimitive::Projected(ProjectedQuad::new(world, Mat4::IDENTITY, camera.target_view_proj(), &[], Some(camera.target_clip())).unwrap()),
+            OrderedPrimitive::Quad(overlay),
+        ];
+        let target = OffscreenCaptureTarget::new(&gpu, w, h);
+        let stats = renderer.render_frame_with_draws(scene, FrameTarget { color: &target.view, depth: None, size, format: target.format },
+            CanvasDraw { primitives: &draws, glyph_atlas: None });
+        let rgba = target.readback_rgba8(&gpu).unwrap();
+        let pixel = |x: u32, y: u32| -> [u8; 4] { rgba[((y * w + x) * 4) as usize..][..4].try_into().unwrap() };
+        assert_eq!(stats.world, OrderedQuadStats { batches: 1, quads: 1 });
+        assert_eq!(stats.overlay, OrderedQuadStats { batches: 2, quads: 2 });
+        assert_eq!(pixel(8, 8), [255, 255, 0, 255], "Overlay runs after the camera-projected Canvas");
+        assert_eq!(pixel(w / 2, h / 2), [0, 0, 255, 255], "the projected Canvas paints over world sprites");
+        if w == 1024 {
+            assert_eq!(pixel(32, 114), [0, 0, 255, 255]);
+            assert_eq!(pixel(991, 653), [0, 0, 255, 255]);
+            assert_eq!(pixel(31, 114), [0, 0, 0, 255]);
+            assert_eq!(pixel(992, 653), [0, 0, 0, 255]);
+        } else {
+            assert_eq!(pixel(w - 1, h - 1), [0, 0, 255, 255]);
+        }
+        eprintln!("{} {:?}: {size:?}, R={rect:?}, V={visible:?}; sprites 1 batch / 1 quad, canvas 2 batches / 2 quads", gpu.caps.adapter_name, gpu.caps.backend);
     }
 }
