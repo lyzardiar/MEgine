@@ -1953,6 +1953,8 @@ dependencies = [
  "me-base",
  "me-ecs",
  "me-gpu",
+ "rkyv",
+ "serde",
  "tracing",
 ]
 

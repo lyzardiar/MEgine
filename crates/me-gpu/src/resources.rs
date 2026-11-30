@@ -123,18 +123,20 @@ impl StagingRing {
 
 /// Manages resident GPU textures & exposes a DX12 `TEXTURE_BINDING_ARRAY` bind group (slot 0 = white fallback).
 pub struct BindlessTextureTable {
-    max_textures: u32,
+    slots_per_page: u32,
     textures: Vec<(wgpu::Texture, wgpu::TextureView)>,
     pub layout: wgpu::BindGroupLayout,
     pub sampler: wgpu::Sampler,
-    bind_group: Option<wgpu::BindGroup>,
-    dirty: bool,
+    pub linear_clamp: wgpu::Sampler,
+    pub nearest_clamp: wgpu::Sampler,
+    groups: Vec<Option<wgpu::BindGroup>>,
 }
 
 impl BindlessTextureTable {
     pub fn new(gpu: &GpuDevice, max_textures: u32) -> Self {
-        let count = if gpu.caps.supports_bindless_textures {
-            max_textures.clamp(16, gpu.caps.max_binding_array_elements)
+        let count = if gpu.caps.supports_bindless_textures && gpu.caps.supports_non_uniform_indexing {
+            // Leave one sampled texture binding for the glyph atlas.
+            max_textures.min(gpu.caps.max_binding_array_elements.saturating_sub(1)).max(1)
         } else {
             1
         };
@@ -152,7 +154,7 @@ impl BindlessTextureTable {
                             view_dimension: wgpu::TextureViewDimension::D2,
                             multisampled: false,
                         },
-                        count: if gpu.caps.supports_bindless_textures {
+                        count: if count > 1 {
                             NonZeroU32::new(count)
                         } else {
                             None
@@ -164,6 +166,8 @@ impl BindlessTextureTable {
                         ty: wgpu::BindingType::Sampler(wgpu::SamplerBindingType::Filtering),
                         count: None,
                     },
+                    clamp_sampler_entry(2),
+                    clamp_sampler_entry(3),
                 ],
             });
 
@@ -179,13 +183,17 @@ impl BindlessTextureTable {
             ..Default::default()
         });
 
+        let clamp = |label, filter, mipmap_filter| gpu.device.create_sampler(&wgpu::SamplerDescriptor {
+            label: Some(label), mag_filter: filter, min_filter: filter, mipmap_filter, ..Default::default()
+        });
         let mut table = Self {
-            max_textures: count,
+            slots_per_page: count,
             textures: Vec::new(),
             layout,
             sampler,
-            bind_group: None,
-            dirty: true,
+            linear_clamp: clamp("me-gpu-linear-clamp", wgpu::FilterMode::Linear, wgpu::MipmapFilterMode::Linear),
+            nearest_clamp: clamp("me-gpu-nearest-clamp", wgpu::FilterMode::Nearest, wgpu::MipmapFilterMode::Nearest),
+            groups: Vec::new(),
         };
         // Slot 0 is always 1x1 opaque white fallback.
         table.upload_rgba8(gpu, 1, 1, &[255, 255, 255, 255], true);
@@ -227,10 +235,7 @@ impl BindlessTextureTable {
             },
         );
         let view = tex.create_view(&wgpu::TextureViewDescriptor::default());
-        let id = self.textures.len() as u16;
-        self.textures.push((tex, view));
-        self.dirty = true;
-        id
+        self.push_texture(tex, view)
     }
 
     pub fn upload_cooked(&mut self, gpu: &GpuDevice, cooked: &CookedTexture) -> u16 {
@@ -239,12 +244,13 @@ impl BindlessTextureTable {
             CookedTextureFormat::Bc7RgbaUnorm => (wgpu::TextureFormat::Bc7RgbaUnorm, 16u32),
             CookedTextureFormat::Bc5RgUnorm => (wgpu::TextureFormat::Bc5RgUnorm, 16u32),
             CookedTextureFormat::Rgba8Srgb => (wgpu::TextureFormat::Rgba8UnormSrgb, 4u32),
+            CookedTextureFormat::Rgba8Unorm => (wgpu::TextureFormat::Rgba8Unorm, 4u32),
         };
         let tex = gpu.device.create_texture(&wgpu::TextureDescriptor {
             label: Some("me-gpu-cooked-tex"),
             size: wgpu::Extent3d {
-                width: cooked.width.max(4),
-                height: cooked.height.max(4),
+                width: if block_bytes == 16 { cooked.width.max(4) } else { cooked.width.max(1) },
+                height: if block_bytes == 16 { cooked.height.max(4) } else { cooked.height.max(1) },
                 depth_or_array_layers: 1,
             },
             mip_level_count: cooked.mips.len().max(1) as u32,
@@ -287,56 +293,80 @@ impl BindlessTextureTable {
             );
         }
         let view = tex.create_view(&wgpu::TextureViewDescriptor::default());
-        let id = self.textures.len() as u16;
-        self.textures.push((tex, view));
-        self.dirty = true;
+        self.push_texture(tex, view)
+    }
+
+    fn push_texture(&mut self, texture: wgpu::Texture, view: wgpu::TextureView) -> u16 {
+        let Ok(id) = u16::try_from(self.textures.len()) else {
+            tracing::warn!("quad texture table is full");
+            return 0;
+        };
+        self.textures.push((texture, view));
+        let page = self.batch_key(id);
+        if self.groups.len() <= page {
+            self.groups.resize_with(page + 1, || None);
+        }
+        self.groups[page] = None;
         id
     }
 
-    pub fn bind_group(&mut self, gpu: &GpuDevice) -> &wgpu::BindGroup {
-        if self.dirty || self.bind_group.is_none() {
-            let fallback = &self.textures[0].1;
-            let bg = if gpu.caps.supports_bindless_textures {
-                let mut view_refs: Vec<&wgpu::TextureView> =
-                    Vec::with_capacity(self.max_textures as usize);
-                for i in 0..self.max_textures as usize {
-                    view_refs.push(self.textures.get(i).map(|t| &t.1).unwrap_or(fallback));
-                }
-                gpu.device.create_bind_group(&wgpu::BindGroupDescriptor {
-                    label: Some("me-gpu-bindless-tex-bg"),
-                    layout: &self.layout,
-                    entries: &[
-                        wgpu::BindGroupEntry {
-                            binding: 0,
-                            resource: wgpu::BindingResource::TextureViewArray(&view_refs),
-                        },
-                        wgpu::BindGroupEntry {
-                            binding: 1,
-                            resource: wgpu::BindingResource::Sampler(&self.sampler),
-                        },
-                    ],
-                })
-            } else {
-                gpu.device.create_bind_group(&wgpu::BindGroupDescriptor {
-                    label: Some("me-gpu-single-tex-bg"),
-                    layout: &self.layout,
-                    entries: &[
-                        wgpu::BindGroupEntry {
-                            binding: 0,
-                            resource: wgpu::BindingResource::TextureView(fallback),
-                        },
-                        wgpu::BindGroupEntry {
-                            binding: 1,
-                            resource: wgpu::BindingResource::Sampler(&self.sampler),
-                        },
-                    ],
-                })
-            };
-            self.bind_group = Some(bg);
-            self.dirty = false;
-        }
-        self.bind_group.as_ref().unwrap()
+    pub(crate) fn slots_per_page(&self) -> u32 {
+        self.slots_per_page
     }
+
+    pub(crate) fn white_view(&self) -> &wgpu::TextureView {
+        &self.textures[0].1
+    }
+
+    pub(crate) fn batch_key(&self, texture: u16) -> usize {
+        let id = usize::from(texture);
+        if id >= self.textures.len() {
+            return 0;
+        }
+        if self.slots_per_page == 1 { id } else { id.saturating_sub(1) / (self.slots_per_page as usize - 1) }
+    }
+
+    pub(crate) fn batch_slot(&self, texture: u16) -> u32 {
+        if texture == 0 || usize::from(texture) >= self.textures.len() || self.slots_per_page == 1 {
+            0
+        } else {
+            1 + (u32::from(texture) - 1) % (self.slots_per_page - 1)
+        }
+    }
+
+    pub fn bind_group(&mut self, gpu: &GpuDevice) -> &wgpu::BindGroup {
+        self.page_bind_group(gpu, 0)
+    }
+
+    pub(crate) fn page_bind_group(&mut self, gpu: &GpuDevice, page: usize) -> &wgpu::BindGroup {
+        self.groups[page].get_or_insert_with(|| {
+            let fallback = &self.textures[0].1;
+            let views;
+            let binding = if self.slots_per_page > 1 {
+                let page_len = self.slots_per_page as usize - 1;
+                views = std::iter::once(fallback).chain((1 + page * page_len..1 + (page + 1) * page_len)
+                    .map(|i| self.textures.get(i).map_or(fallback, |t| &t.1))).collect::<Vec<_>>();
+                wgpu::BindingResource::TextureViewArray(&views)
+            } else {
+                wgpu::BindingResource::TextureView(&self.textures[page].1)
+            };
+            gpu.device.create_bind_group(&wgpu::BindGroupDescriptor {
+                label: Some("me-gpu-quad-texture-page"),
+                layout: &self.layout,
+                entries: &[
+                    wgpu::BindGroupEntry { binding: 0, resource: binding },
+                    wgpu::BindGroupEntry { binding: 1, resource: wgpu::BindingResource::Sampler(&self.sampler) },
+                    wgpu::BindGroupEntry { binding: 2, resource: wgpu::BindingResource::Sampler(&self.linear_clamp) },
+                    wgpu::BindGroupEntry { binding: 3, resource: wgpu::BindingResource::Sampler(&self.nearest_clamp) },
+                ],
+            })
+        })
+    }
+}
+
+fn clamp_sampler_entry(binding: u32) -> wgpu::BindGroupLayoutEntry {
+    wgpu::BindGroupLayoutEntry { binding, visibility: wgpu::ShaderStages::FRAGMENT,
+        ty: wgpu::BindingType::Sampler(wgpu::SamplerBindingType::Filtering), count: None }
 }
 
 /// Offscreen render target ONLY for explicit headless `render.capture` & golden verification

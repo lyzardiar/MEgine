@@ -1,0 +1,84 @@
+struct Uniforms { view_proj: mat4x4<f32> };
+@group(0) @binding(0) var<uniform> u: Uniforms;
+@group(1) @binding(0) var sprite_tex: texture_2d<f32>;
+@group(1) @binding(2) var linear_clamp: sampler;
+@group(1) @binding(3) var nearest_clamp: sampler;
+@group(2) @binding(0) var glyph_atlas: texture_2d<f32>;
+
+override encode_srgb: bool = false;
+
+struct Quad {
+    @location(0) origin: vec3<f32>,
+    @location(1) axis_x: vec3<f32>,
+    @location(2) axis_y: vec3<f32>,
+    @location(3) color: vec4<f32>,
+    @location(4) uv_rect: vec4<f32>,
+    @location(5) clip_edges: vec4<f32>,
+    @location(6) rect_size_radius: vec3<f32>,
+    @location(7) kind_texture_filter: vec3<u32>,
+};
+
+struct VsOut {
+    @builtin(position) position: vec4<f32>,
+    @location(0) uv: vec2<f32>,
+    @location(1) corner: vec2<f32>,
+    @location(2) @interpolate(flat) color: vec4<f32>,
+    @location(3) @interpolate(flat) clip_edges: vec4<f32>,
+    @location(4) @interpolate(flat) rect_size_radius: vec3<f32>,
+    @location(5) @interpolate(flat) kind: u32,
+    @location(6) @interpolate(flat) texture_slot: u32,
+    @location(7) @interpolate(flat) filter_mode: u32,
+};
+
+fn srgb_to_linear(rgb: vec3<f32>) -> vec3<f32> {
+    let c = clamp(rgb, vec3<f32>(0.0), vec3<f32>(1.0));
+    return select(pow((c + 0.055) / 1.055, vec3<f32>(2.4)), c / 12.92, c <= vec3<f32>(0.04045));
+}
+
+fn linear_to_srgb(c: vec3<f32>) -> vec3<f32> {
+    return select(1.055 * pow(max(c, vec3<f32>(0.0)), vec3<f32>(1.0 / 2.4)) - 0.055, c * 12.92, c <= vec3<f32>(0.0031308));
+}
+
+@vertex
+fn vs_main(@builtin(vertex_index) vid: u32, quad: Quad) -> VsOut {
+    let corner = vec2<f32>(f32(vid & 1u), f32(vid >> 1u));
+    let world = quad.origin + quad.axis_x * corner.x + quad.axis_y * corner.y;
+    var out: VsOut;
+    out.position = u.view_proj * vec4<f32>(world, 1.0);
+    out.uv = mix(quad.uv_rect.xy, quad.uv_rect.zw, corner);
+    out.corner = corner;
+    out.color = vec4<f32>(srgb_to_linear(quad.color.rgb), clamp(quad.color.a, 0.0, 1.0));
+    out.clip_edges = quad.clip_edges;
+    out.rect_size_radius = quad.rect_size_radius;
+    out.kind = quad.kind_texture_filter.x;
+    out.texture_slot = quad.kind_texture_filter.y;
+    out.filter_mode = quad.kind_texture_filter.z;
+    return out;
+}
+
+@fragment
+fn fs_main(in: VsOut) -> @location(0) vec4<f32> {
+    let uv_dx = dpdx(in.uv);
+    let uv_dy = dpdy(in.uv);
+    if (any(in.position.xy < in.clip_edges.xy) || any(in.position.xy >= in.clip_edges.zw)) {
+        discard;
+    }
+    var color = in.color;
+    if (in.kind == 1u) {
+        if (in.filter_mode == 1u) {
+            color *= textureSampleGrad(sprite_tex, nearest_clamp, in.uv, uv_dx, uv_dy);
+        } else {
+            color *= textureSampleGrad(sprite_tex, linear_clamp, in.uv, uv_dx, uv_dy);
+        }
+    } else if (in.kind == 2u) {
+        let glyph = textureSampleLevel(glyph_atlas, linear_clamp, in.uv, 0.0);
+        color *= vec4<f32>(srgb_to_linear(glyph.rgb), glyph.a);
+    } else if (in.rect_size_radius.z > 0.0) {
+        let half_size = in.rect_size_radius.xy * 0.5;
+        let radius = min(in.rect_size_radius.z, min(half_size.x, half_size.y));
+        let delta = abs((in.corner - 0.5) * in.rect_size_radius.xy) - half_size + radius;
+        let distance = length(max(delta, vec2<f32>(0.0))) + min(max(delta.x, delta.y), 0.0) - radius;
+        color.a *= 1.0 - smoothstep(-0.5, 0.5, distance);
+    }
+    return vec4<f32>(select(color.rgb, linear_to_srgb(color.rgb), encode_srgb), color.a);
+}

@@ -15,4 +15,6 @@ me-asset.workspace = true
 me-gpu.workspace = true
 bytemuck.workspace = true
 glam.workspace = true
+serde.workspace = true
+rkyv.workspace = true
 tracing.workspace = true

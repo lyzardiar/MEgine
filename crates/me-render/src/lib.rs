@@ -1,6 +1,7 @@
 //! MEngine v2 Layer-3 Scene Renderer built cleanly on `me-gpu::RenderGraph` + `me-ecs`.
 
 pub mod extract;
+mod frame_2d;
 pub mod gizmo;
 mod gizmo_mesh;
 pub mod overlay;
@@ -10,13 +11,15 @@ mod pbr_resources;
 pub mod pipeline_asset;
 pub mod post_fx;
 pub mod primitives;
+mod sprite_pass;
 pub mod textures;
 
 pub use extract::{
-    extract_scene_system, Camera3D, DebugViewMode, DirectionalLight, ExtractedCamera,
+    extract_scene_system, Camera3D, CameraClearFlags, CameraProjection, DebugViewMode, DirectionalLight, ExtractedCamera,
     ExtractedDirLight, ExtractedMeshDraw, ExtractedPointLight, ExtractedScene, MeshRenderer,
     PointLight, SceneEnvironment, ShadowCastingMode,
 };
+pub use frame_2d::{CanvasOverlay, FrameTarget};
 pub use gizmo::{
     pick_entity_ray, pick_entity_ray_filtered, pick_gizmo_axis, ray_line_closest,
     ray_plane_intersect, screen_to_world_ray, GizmoAxis, GizmoMode,
@@ -28,6 +31,7 @@ pub use pipeline_asset::{
     UpscalingFilter, UrpQualityTier,
 };
 pub use post_fx::{PostFxPipelines, PostFxSettings};
+pub use sprite_pass::{ExtractedSprite, SpriteRenderer, SpriteSortKey};
 pub use primitives::{
     builtin_mesh_aabb, create_capsule_mesh, create_cube_mesh, create_cylinder_mesh,
     create_plane_mesh, create_quad_mesh, create_sphere_mesh, extract_wireframe_indices,

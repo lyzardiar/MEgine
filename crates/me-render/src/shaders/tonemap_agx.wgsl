@@ -13,9 +13,10 @@ struct FrameGlobals {
     amb_ibl: vec4<f32>,    // x=ambient_intensity, y=ibl_intensity, z=shadow_texel_size, w=sky_exposure
     params: vec4<u32>,     // x=point_light_count, y=debug_mode, z=tonemap_mode, w=output_is_srgb
     urp_params: vec4<f32>, // x=mip_lod_bias, y=ssao_intensity, z=ssao_direct_strength, w=cas_sharpness
-    urp_extra: vec4<f32>,  // x=shadow_softness, y=aa_enabled, z=0, w=0
+    urp_extra: vec4<f32>,  // x=shadow_softness, y=aa_enabled, z=solid_clear, w=0
     local_shadow_vp: array<mat4x4<f32>, 8>,
     local_shadow_indices: array<vec4<i32>, 2>,
+    clear_srgb: vec4<f32>,
 };
 
 @group(0) @binding(0) var hdr_tex: texture_2d<f32>;
@@ -103,6 +104,7 @@ fn fs_tonemap(in: VsOut) -> @location(0) vec4<f32> {
     let hdr = textureSample(hdr_tex, hdr_sampler, in.uv);
     let ssao_s = textureSample(ssao_tex, hdr_sampler, in.uv);
     var col = hdr.rgb;
+    var coverage = 1.0;
 
     // Unity URP SSAO: occlude Indirect/IBL diffuse cleanly; protect direct sunlight & specular!
     if (hdr.a >= 0.995 && ssao_s.a > 0.2 && globals.env_post.w > 0.001) {
@@ -116,7 +118,10 @@ fn fs_tonemap(in: VsOut) -> @location(0) vec4<f32> {
     }
 
     let fog_d = globals.fog_color.w;
-    if (hdr.a < 0.995) {
+    if (hdr.a < 0.995 && globals.urp_extra.z > 0.5) {
+        coverage = clamp(hdr.a, 0.0, 1.0);
+        col /= max(coverage, 1e-5);
+    } else if (hdr.a < 0.995) {
         let ndc = vec2<f32>(in.uv.x * 2.0 - 1.0, 1.0 - in.uv.y * 2.0);
         let wp = globals.inv_view_proj * vec4<f32>(ndc, 1.0, 1.0);
         let ray_dir = normalize(wp.xyz / max(abs(wp.w), 1e-5) - globals.camera_pos.xyz);
@@ -148,6 +153,12 @@ fn fs_tonemap(in: VsOut) -> @location(0) vec4<f32> {
         out_srgb = tonemap_agx_base(col);
     } else {
         out_srgb = tonemap_agx_punchy(col);
+    }
+    if (globals.urp_extra.z > 0.5) {
+        let background = globals.clear_srgb.a * (1.0 - coverage);
+        let alpha = coverage + background;
+        let rgb = select(globals.clear_srgb.rgb, (out_srgb * coverage + globals.clear_srgb.rgb * background) / max(alpha, 1e-5), alpha > 0.0);
+        return vec4<f32>(rgb, alpha);
     }
     return vec4<f32>(out_srgb, 1.0);
 }

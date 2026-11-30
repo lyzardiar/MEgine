@@ -3,6 +3,7 @@
 
 use crate::GpuDevice;
 use bytemuck::{Pod, Zeroable};
+use wgpu::util::DeviceExt;
 
 /// Strictly 48-byte GPU instance layout (inspired by `xx2d_shader_quad` + Bindless `tex_index`).
 #[repr(C)]
@@ -84,9 +85,7 @@ fn fs_main(in: VsOut) -> @location(0) vec4<f32> {
 
 pub struct QuadBatchRenderer {
     pipeline: wgpu::RenderPipeline,
-    uniform_buf: wgpu::Buffer,
-    uniform_bg: wgpu::BindGroup,
-    instance_buf: wgpu::Buffer,
+    uniform_layout: wgpu::BindGroupLayout,
     max_instances: usize,
 }
 
@@ -99,14 +98,7 @@ impl QuadBatchRenderer {
                 source: wgpu::ShaderSource::Wgsl(QUAD_SHADER_WGSL.into()),
             });
 
-        let uniform_buf = gpu.device.create_buffer(&wgpu::BufferDescriptor {
-            label: Some("me-gpu-quad-uniform"),
-            size: std::mem::size_of::<QuadUniforms>() as u64,
-            usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
-            mapped_at_creation: false,
-        });
-
-        let bg_layout = gpu
+        let uniform_layout = gpu
             .device
             .create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
                 label: Some("me-gpu-quad-bgl"),
@@ -122,20 +114,11 @@ impl QuadBatchRenderer {
                 }],
             });
 
-        let uniform_bg = gpu.device.create_bind_group(&wgpu::BindGroupDescriptor {
-            label: Some("me-gpu-quad-bg"),
-            layout: &bg_layout,
-            entries: &[wgpu::BindGroupEntry {
-                binding: 0,
-                resource: uniform_buf.as_entire_binding(),
-            }],
-        });
-
         let pipeline_layout = gpu
             .device
             .create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
                 label: Some("me-gpu-quad-pl"),
-                bind_group_layouts: &[Some(&bg_layout)],
+                bind_group_layouts: &[Some(&uniform_layout)],
                 immediate_size: 0,
             });
 
@@ -164,10 +147,7 @@ impl QuadBatchRenderer {
                         attributes: &attrs,
                     })],
                 },
-                primitive: wgpu::PrimitiveState {
-                    topology: wgpu::PrimitiveTopology::TriangleStrip,
-                    ..Default::default()
-                },
+                primitive: quad_primitive(),
                 depth_stencil: None,
                 multisample: wgpu::MultisampleState::default(),
                 fragment: Some(wgpu::FragmentState {
@@ -184,18 +164,9 @@ impl QuadBatchRenderer {
                 cache: None,
             });
 
-        let instance_buf = gpu.device.create_buffer(&wgpu::BufferDescriptor {
-            label: Some("me-gpu-quad-instances"),
-            size: (max_instances * std::mem::size_of::<QuadInstance>()) as u64,
-            usage: wgpu::BufferUsages::VERTEX | wgpu::BufferUsages::COPY_DST,
-            mapped_at_creation: false,
-        });
-
         Self {
             pipeline,
-            uniform_buf,
-            uniform_bg,
-            instance_buf,
+            uniform_layout,
             max_instances,
         }
     }
@@ -214,37 +185,63 @@ impl QuadBatchRenderer {
             viewport_inv: [1.0 / viewport[0].max(1) as f32, 1.0 / viewport[1].max(1) as f32],
             _pad: [0.0; 2],
         };
-        gpu.queue.write_buffer(&self.uniform_buf, 0, bytemuck::bytes_of(&u));
+        let mut pass = begin_quad_pass(encoder, target, clear, None);
         if count > 0 {
-            gpu.queue
-                .write_buffer(&self.instance_buf, 0, bytemuck::cast_slice(&instances[..count]));
-        }
-
-        let load = match clear {
-            Some(c) => wgpu::LoadOp::Clear(c),
-            None => wgpu::LoadOp::Load,
-        };
-        let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
-            label: Some("me-gpu-quad-batch-pass"),
-            color_attachments: &[Some(wgpu::RenderPassColorAttachment {
-                view: target,
-                depth_slice: None,
-                resolve_target: None,
-                ops: wgpu::Operations {
-                    load,
-                    store: wgpu::StoreOp::Store,
-                },
-            })],
-            depth_stencil_attachment: None,
-            timestamp_writes: None,
-            occlusion_query_set: None,
-            multiview_mask: None,
-        });
-        if count > 0 {
+            let uniform_bg = quad_uniform(gpu, &self.uniform_layout, &u);
+            let instance_buf = quad_instances(gpu, &instances[..count]);
             pass.set_pipeline(&self.pipeline);
-            pass.set_bind_group(0, &self.uniform_bg, &[]);
-            pass.set_vertex_buffer(0, self.instance_buf.slice(..));
+            pass.set_bind_group(0, &uniform_bg, &[]);
+            pass.set_vertex_buffer(0, instance_buf.slice(..));
             pass.draw(0..4, 0..count as u32);
         }
     }
+}
+
+pub(crate) fn quad_primitive() -> wgpu::PrimitiveState {
+    wgpu::PrimitiveState { topology: wgpu::PrimitiveTopology::TriangleStrip, ..Default::default() }
+}
+
+// Every encode owns the uploaded data until its command buffer finishes on the GPU.
+pub(crate) fn quad_instances<T: Pod>(gpu: &GpuDevice, instances: &[T]) -> wgpu::Buffer {
+    gpu.device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
+        label: Some("me-gpu-quad-instances"),
+        contents: bytemuck::cast_slice(instances),
+        usage: wgpu::BufferUsages::VERTEX,
+    })
+}
+
+pub(crate) fn quad_uniform<T: Pod>(gpu: &GpuDevice, layout: &wgpu::BindGroupLayout, value: &T) -> wgpu::BindGroup {
+    let buffer = gpu.device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
+        label: Some("me-gpu-quad-uniform"),
+        contents: bytemuck::bytes_of(value),
+        usage: wgpu::BufferUsages::UNIFORM,
+    });
+    gpu.device.create_bind_group(&wgpu::BindGroupDescriptor {
+        label: Some("me-gpu-quad-bg"),
+        layout,
+        entries: &[wgpu::BindGroupEntry { binding: 0, resource: buffer.as_entire_binding() }],
+    })
+}
+
+pub(crate) fn begin_quad_pass<'a>(encoder: &'a mut wgpu::CommandEncoder, target: &wgpu::TextureView, clear: Option<wgpu::Color>, clear_depth: Option<&wgpu::TextureView>) -> wgpu::RenderPass<'a> {
+    encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
+        label: Some("me-gpu-quad-batch-pass"),
+        color_attachments: &[Some(wgpu::RenderPassColorAttachment {
+            view: target,
+            depth_slice: None,
+            resolve_target: None,
+            ops: wgpu::Operations {
+                load: clear.map_or(wgpu::LoadOp::Load, wgpu::LoadOp::Clear),
+                store: wgpu::StoreOp::Store,
+            },
+        })],
+        depth_stencil_attachment: clear_depth.map(|view| wgpu::RenderPassDepthStencilAttachment {
+            view,
+            depth_ops: Some(wgpu::Operations { load: wgpu::LoadOp::Clear(1.0), store: wgpu::StoreOp::Store }),
+            stencil_ops: None,
+        }),
+        timestamp_writes: None,
+        occlusion_query_set: None,
+        multiview_mask: None,
+    })
 }

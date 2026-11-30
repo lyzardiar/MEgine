@@ -625,6 +625,7 @@ fn load_orca_mscene(
                     far: cam.far,
                     clear_color: [0.0, 0.0, 0.0, 0.0],
                     active: true,
+                    ..Default::default()
                 },
                 tr,
                 WorldTransform::IDENTITY,

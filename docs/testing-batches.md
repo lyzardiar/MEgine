@@ -285,6 +285,12 @@ cargo build -p mengine-editor-tauri --release --features custom-protocol
 
 **批次 5 已结算通过。** 原始失败记录保留。Canvas 2D 进入下一批。
 
+#### v2 批次 6 · Canvas 2D
+
+| 任务 | 变更路径 | 快速检查 | 待批次验证 | 风险与状态 |
+| --- | --- | --- | --- | --- |
+| `subtask_aa236e72` 正交相机、精灵排序与保序 Quad | `crates/me-render/`、`crates/me-gpu/`、`crates/me-ecs/src/{lib,scene_hierarchy}.rs`、`crates/me-scene/src/format.rs`、`crates/me-editor/src/asset_import.rs`、`Cargo.lock` | `cargo test -p me-render --test canvas_2d`、`cargo test -p me-gpu --test ordered_quad`、`cargo test -p me-render --lib` 共 9 通过。覆盖跨层、负序、Z 量化与层级决胜、祖先失活、纯正交清屏与 URP 混合、两种采样、裁剪和同帧重复编码。两 crate 严格 Clippy 和架构检查通过。Player 640×360 离屏单击换序，交叠像素由 `(6,182,212)` 切到 `(255,196,97)`，清屏像素保持 `(20,26,38)`。产物位于 `tmp/docs-artifacts/testing-batches/canvas-2d-render/` | 集成版本用 Editor 无窗口捕获复测 Game 与 Player 的同尺寸输出、多视口重复绘制、重排后保存重载，并复验批次 5 纹理上限 | 本地实现与定向检查完成，待合并验证。重点关注不同适配器和透明图元的合成结果 |
+
 ### B001 合并验证进度（2026-10-23）
 
 实现提交为 `4bf357b`、`9183cbf`、`a750f1b`；批次期间的解析性能修正、TCP测试夹具修正与验收脚本为同批补充，不增加任务数。原始证据位于 `tmp/docs-artifacts/testing-batches/B001/`；早期脚本库日志位于上一级 `B001-script-v8-tests.log`。原生编辑器报告为 `tmp/docs-artifacts/editor-performance-risk/b001-editor.json`，地形对照为 `tmp/docs-artifacts/frost-original-terrain/b001-booty-terrain.json`。

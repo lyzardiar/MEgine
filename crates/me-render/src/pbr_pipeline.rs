@@ -2,7 +2,8 @@
 //! 8-Layer Local Shadow Array + Half-Res Depth SSAO + 5-Mip Dual-Kawase Bloom + AgX ToneMap
 //! executed strictly via `me_gpu::RenderGraph`.
 
-use crate::extract::ExtractedScene;
+use crate::extract::{CameraClearFlags, ExtractedScene};
+use crate::frame_2d::{CanvasOverlay, Frame2d, FrameTarget};
 use crate::passes::{
     BloomPyramidPassNode, DrawPacket, ForwardPbrPassNode, PostResolvePassNode, SceneTextureViews,
     ShadowPassNode, SsaoBlurPassNode, SsaoPassNode, ToneMapPassNode,
@@ -45,7 +46,8 @@ struct BloomMipPyramid {
 /// Complete scene renderer executing Shadow -> HDR Forward+ PBR (Opaque + Glass) -> Depth SSAO
 /// -> 5-Mip Dual-Kawase Bloom -> AgX ToneMap via `RenderGraph`.
 pub struct SceneRenderer {
-    gpu: Arc<GpuDevice>,
+    pub(crate) gpu: Arc<GpuDevice>,
+    pub(crate) frame_2d: Frame2d,
     pipelines: Arc<SharedPipelines>,
     textures: MaterialTextureBank,
     mega_buffer: Arc<MegaBuffer>,
@@ -105,6 +107,7 @@ impl SceneRenderer {
 
         Self {
             gpu,
+            frame_2d: Frame2d::default(),
             pipelines,
             textures,
             mega_buffer: Arc::new(mega),
@@ -299,8 +302,21 @@ impl SceneRenderer {
         height: u32,
         output_format: wgpu::TextureFormat,
     ) {
+        self.render_frame(scene, FrameTarget { color: target_view, depth: external_depth, size: [width, height], format: output_format }, CanvasOverlay::default());
+    }
+
+    pub(crate) fn render_urp(
+        &mut self,
+        scene: &ExtractedScene,
+        target_view: &wgpu::TextureView,
+        external_depth: Option<&wgpu::TextureView>,
+        width: u32,
+        height: u32,
+        output_format: wgpu::TextureFormat,
+    ) {
         me_base::profile_function!();
         let urp = &scene.pipeline;
+        let solid_clear = scene.camera.clear_flags == CameraClearFlags::SolidColor;
         let draw_count = scene.draws.len().min(MAX_DRAWS);
         let shadow_size = if self.gpu.caps.is_software {
             SHADOW_SIZE_SW
@@ -392,7 +408,7 @@ impl SceneRenderer {
             );
         }
 
-        let view_proj_mat = scene.camera.proj * scene.camera.view;
+        let view_proj_mat = scene.camera.projection_for_target(width, height) * scene.camera.view;
         let inv_view_proj_mat = view_proj_mat.inverse();
 
         let env = &scene.env;
@@ -441,11 +457,12 @@ impl SceneRenderer {
             urp_extra: [
                 if urp.soft_shadows { urp.shadow_softness.clamp(0.2, 2.0) } else { 0.18 },
                 if urp.anti_aliasing == AntiAliasingMode::FxaaQuality { 1.0 } else { 0.0 },
-                0.0,
+                f32::from(solid_clear),
                 0.0,
             ],
             local_shadow_vp: local_vps,
             local_shadow_indices: local_indices,
+            clear_srgb: scene.camera.clear_color.map(|channel| channel.clamp(0.0, 1.0)),
         };
         self.gpu.queue.write_buffer(&self.pipelines.globals_buf, 0, bytemuck::bytes_of(&globals));
 
@@ -564,7 +581,7 @@ impl SceneRenderer {
                 shadow_id,
                 depth_id,
                 hdr_id,
-                clear: scene.camera.clear_color,
+                clear: if solid_clear { [0.0; 4] } else { scene.camera.clear_color },
                 debug_mode: scene.debug_mode as u32,
             }),
             &[PassAccess::Read(shadow_id), PassAccess::Write(depth_id), PassAccess::Write(hdr_id)],
@@ -635,8 +652,14 @@ impl SceneRenderer {
         width: u32,
         height: u32,
     ) -> Result<(Vec<u8>, CaptureStats), GpuError> {
+        self.render_headless_capture_with_canvas(scene, width, height, CanvasOverlay::default())
+    }
+
+    pub fn render_headless_capture_with_canvas(
+        &mut self, scene: &ExtractedScene, width: u32, height: u32, canvas: CanvasOverlay<'_>,
+    ) -> Result<(Vec<u8>, CaptureStats), GpuError> {
         let target = OffscreenCaptureTarget::new(&self.gpu, width, height);
-        self.render_to_view(scene, &target.view, width, height, target.format);
+        self.render_frame(scene, FrameTarget { color: &target.view, depth: None, size: [width, height], format: target.format }, canvas);
         let rgba = target.readback_rgba8(&self.gpu)?;
         let pixel_count = (width * height).max(1) as f32;
         let mut luma_sum = 0.0f64;

@@ -36,6 +36,7 @@ pub(crate) struct FrameGlobals {
     pub(crate) urp_extra: [f32; 4],
     pub(crate) local_shadow_vp: [[[f32; 4]; 4]; MAX_LOCAL_SHADOWS],
     pub(crate) local_shadow_indices: [[i32; 4]; 2],
+    pub(crate) clear_srgb: [f32; 4],
 }
 
 #[repr(C)]

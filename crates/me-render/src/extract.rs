@@ -1,8 +1,9 @@
 //! Incremental ECS -> RenderWorld extraction (`Camera3D`, `MeshRenderer`, lights, `DebugViewMode`).
 
 use crate::pipeline_asset::RenderPipelineAsset;
-use me_base::{Mat4, Quat, Vec3, Vec4};
-use me_ecs::{Component, Entity, Query, Res, ResMut, Resource, WorldTransform};
+use crate::sprite_pass::{extract_sprites, ExtractedSprite, SpriteQuery};
+use me_base::{Mat4, Vec3, Vec4};
+use me_ecs::{Component, Entity, Query, Res, ResMut, Resource, SceneHierarchy, WorldTransform};
 
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
 #[repr(u32)]
@@ -48,8 +49,28 @@ impl ShadowCastingMode {
     }
 }
 
-#[derive(Component, Clone, Copy, Debug)]
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq, serde::Serialize, serde::Deserialize, rkyv::Archive, rkyv::Serialize, rkyv::Deserialize)]
+pub enum CameraProjection {
+    #[default]
+    Perspective,
+    Orthographic,
+}
+
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq, serde::Serialize, serde::Deserialize, rkyv::Archive, rkyv::Serialize, rkyv::Deserialize)]
+pub enum CameraClearFlags {
+    #[default]
+    Skybox,
+    SolidColor,
+}
+
+#[derive(Component, Clone, Copy, Debug, PartialEq, serde::Serialize, serde::Deserialize, rkyv::Archive, rkyv::Serialize, rkyv::Deserialize)]
 pub struct Camera3D {
+    #[serde(default)]
+    pub projection: CameraProjection,
+    #[serde(default = "default_ortho_size")]
+    pub orthographic_size: f32,
+    #[serde(default)]
+    pub clear_flags: CameraClearFlags,
     pub fov_y_degrees: f32,
     pub near: f32,
     pub far: f32,
@@ -57,9 +78,14 @@ pub struct Camera3D {
     pub active: bool,
 }
 
+fn default_ortho_size() -> f32 { 5.0 }
+
 impl Default for Camera3D {
     fn default() -> Self {
         Self {
+            projection: CameraProjection::default(),
+            orthographic_size: default_ortho_size(),
+            clear_flags: CameraClearFlags::default(),
             fov_y_degrees: 60.0,
             near: 0.1,
             far: 500.0,
@@ -161,6 +187,8 @@ pub struct ExtractedCamera {
     pub proj: Mat4,
     pub position: Vec3,
     pub clear_color: [f32; 4],
+    pub projection: CameraProjection,
+    pub clear_flags: CameraClearFlags,
 }
 
 impl ExtractedCamera {
@@ -175,6 +203,8 @@ impl ExtractedCamera {
             ),
             position: pos,
             clear_color: [0.0, 0.0, 0.0, 0.0],
+            projection: CameraProjection::Perspective,
+            clear_flags: CameraClearFlags::Skybox,
         }
     }
 
@@ -186,7 +216,40 @@ impl ExtractedCamera {
             proj: glam::camera::rh::proj::directx::orthographic(-hw, hw, -hh, hh, -200.0, 500.0),
             position: pos,
             clear_color: [0.0, 0.0, 0.0, 0.0],
+            projection: CameraProjection::Orthographic,
+            clear_flags: CameraClearFlags::Skybox,
         }
+    }
+
+    fn from_component(cam: &Camera3D, wt: &WorldTransform, aspect: f32) -> Self {
+        let m = wt.to_mat4();
+        let pos = m.w_axis.truncate();
+        let forward = -m.z_axis.truncate().normalize_or_zero();
+        let up = m.y_axis.truncate().normalize_or_zero();
+        let f = if forward.length_squared() < 1e-4 { -Vec3::Z } else { forward };
+        let u = if up.length_squared() < 1e-4 { Vec3::Y } else { up };
+        let near = cam.near.max(0.01);
+        let far = cam.far.max(near + 0.01);
+        let proj = match cam.projection {
+            CameraProjection::Perspective => glam::camera::rh::proj::directx::perspective(cam.fov_y_degrees.clamp(15.0, 140.0).to_radians(), aspect, near, far),
+            CameraProjection::Orthographic => {
+                let hh = cam.orthographic_size.clamp(0.01, 10000.0);
+                let hw = hh * aspect.max(0.05);
+                glam::camera::rh::proj::directx::orthographic(-hw, hw, -hh, hh, near, far)
+            }
+        };
+        Self { view: glam::camera::rh::view::look_at_mat4(pos, pos + f, u), proj, position: pos,
+            clear_color: cam.clear_color, projection: cam.projection, clear_flags: cam.clear_flags }
+    }
+
+    /// Uses the actual render target aspect for scene orthographic cameras.
+    pub(crate) fn projection_for_target(&self, width: u32, height: u32) -> Mat4 {
+        let mut proj = self.proj;
+        if self.projection == CameraProjection::Orthographic {
+            let aspect = (width as f32 / height.max(1) as f32).max(0.05);
+            proj.x_axis.x = proj.y_axis.y / aspect;
+        }
+        proj
     }
 }
 
@@ -198,6 +261,8 @@ impl Default for ExtractedCamera {
             proj: glam::camera::rh::proj::directx::perspective(60.0f32.to_radians(), 16.0 / 9.0, 0.1, 500.0),
             position: eye,
             clear_color: [0.06, 0.08, 0.12, 1.0],
+            projection: CameraProjection::Perspective,
+            clear_flags: CameraClearFlags::Skybox,
         }
     }
 }
@@ -279,6 +344,7 @@ pub struct ExtractedScene {
     pub dir_light: Option<ExtractedDirLight>,
     pub point_lights: Vec<ExtractedPointLight>,
     pub draws: Vec<ExtractedMeshDraw>,
+    pub sprites: Vec<ExtractedSprite>,
 }
 
 impl ExtractedScene {
@@ -327,6 +393,8 @@ impl ExtractedScene {
                 proj,
                 position: eye,
                 clear_color: [0.0012, 0.0015, 0.0022, 1.0],
+                projection: CameraProjection::Perspective,
+                clear_flags: CameraClearFlags::Skybox,
             },
             aspect: aspect.max(0.25),
             debug_mode,
@@ -362,6 +430,7 @@ impl ExtractedScene {
                     intensity: 4.2,
                 },
             ],
+            sprites: Vec::new(),
             draws: vec![ExtractedMeshDraw {
                 entity: Entity::PLACEHOLDER,
                 mesh_id,
@@ -392,43 +461,24 @@ impl ExtractedScene {
     }
 }
 
+#[allow(clippy::too_many_arguments)]
 pub fn extract_scene_system(
     mut out: ResMut<ExtractedScene>,
     pipe: Option<Res<RenderPipelineAsset>>,
-    q_cams: Query<(&Camera3D, &WorldTransform)>,
+    hierarchy: SceneHierarchy,
+    q_cams: Query<(Entity, &Camera3D, &WorldTransform)>,
     q_dir: Query<(&DirectionalLight, &WorldTransform)>,
     q_pts: Query<(&PointLight, &WorldTransform)>,
     q_meshes: Query<(Entity, &MeshRenderer, &WorldTransform)>,
+    q_sprites: SpriteQuery,
 ) {
     me_base::profile_function!();
     if let Some(p) = pipe {
         out.pipeline = *p;
     }
-    let aspect = if out.aspect > 0.05 { out.aspect } else { 16.0 / 9.0 };
-    for (cam, wt) in &q_cams {
-        if !cam.active {
-            continue;
-        }
-        let m = wt.to_mat4();
-        let pos = m.w_axis.truncate();
-        let forward = -(m * Vec4::new(0.0, 0.0, 1.0, 0.0)).truncate().normalize_or_zero();
-        let up = (m * Vec4::new(0.0, 1.0, 0.0, 0.0)).truncate().normalize_or_zero();
-        let f = if forward.length_squared() < 1e-4 { -Vec3::Z } else { forward };
-        let u = if up.length_squared() < 1e-4 { Vec3::Y } else { up };
-        let _ = Quat::IDENTITY;
-        out.camera = ExtractedCamera {
-            view: glam::camera::rh::view::look_at_mat4(pos, pos + f, u),
-            proj: glam::camera::rh::proj::directx::perspective(
-                cam.fov_y_degrees.to_radians(),
-                aspect,
-                cam.near.max(0.01),
-                cam.far.max(cam.near + 1.0),
-            ),
-            position: pos,
-            clear_color: cam.clear_color,
-        };
-        break;
-    }
+    let aspect = if out.aspect > 0.0 { out.aspect.max(0.05) } else { 16.0 / 9.0 };
+    out.camera = q_cams.iter().find(|(entity, cam, _)| cam.active && hierarchy.is_active(*entity))
+        .map_or_else(ExtractedCamera::default, |(_, cam, wt)| ExtractedCamera::from_component(cam, wt, aspect));
 
     out.dir_light = q_dir.iter().next().map(|(dl, wt)| {
         let m = wt.to_mat4();
@@ -457,7 +507,7 @@ pub fn extract_scene_system(
 
     out.draws.clear();
     for (entity, mr, wt) in &q_meshes {
-        if !mr.enabled {
+        if !mr.enabled || !hierarchy.is_active(entity) {
             continue;
         }
         out.draws.push(ExtractedMeshDraw {
@@ -487,4 +537,5 @@ pub fn extract_scene_system(
             ],
         });
     }
+    extract_sprites(&mut out.sprites, &q_sprites, &hierarchy);
 }

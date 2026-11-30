@@ -14,9 +14,10 @@ struct FrameGlobals {
     amb_ibl: vec4<f32>,   // x=ambient_intensity, y=ibl_intensity, z=shadow_texel_size, w=sky_exposure
     params: vec4<u32>,    // x=point_light_count, y=debug_mode, z=tonemap_mode, w=output_is_srgb
     urp_params: vec4<f32>,// x=mip_lod_bias, y=ssao_intensity, z=ssao_direct_strength, w=cas_sharpness
-    urp_extra: vec4<f32>, // x=shadow_softness, y=aa_enabled, z=0, w=0
+    urp_extra: vec4<f32>, // x=shadow_softness, y=aa_enabled, z=solid_clear, w=0
     local_shadow_vp: array<mat4x4<f32>, 8>,
     local_shadow_indices: array<vec4<i32>, 2>, // point light index per local shadow layer (-1 = inactive)
+    clear_srgb: vec4<f32>,
 };
 struct GpuPointLight {
     pos_range: vec4<f32>,

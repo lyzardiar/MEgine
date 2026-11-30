@@ -15,9 +15,10 @@ struct FrameGlobals {
     amb_ibl: vec4<f32>,
     params: vec4<u32>,     // x=point_light_count, y=debug_mode, z=tonemap_mode, w=output_is_srgb
     urp_params: vec4<f32>, // x=mip_lod_bias, y=ssao_intensity, z=ssao_direct_strength, w=cas_sharpness
-    urp_extra: vec4<f32>,  // x=shadow_softness, y=aa_enabled, z=0, w=0
+    urp_extra: vec4<f32>,  // x=shadow_softness, y=aa_enabled, z=solid_clear, w=0
     local_shadow_vp: array<mat4x4<f32>, 8>,
     local_shadow_indices: array<vec4<i32>, 2>,
+    clear_srgb: vec4<f32>,
 };
 
 struct VsOut {
@@ -334,6 +335,9 @@ fn fs_cas_fxaa(in: VsOut) -> @location(0) vec4<f32> {
 
     if (globals.params.w != 0u) {
         col = vec3<f32>(srgb_to_linear_ch(col.r), srgb_to_linear_ch(col.g), srgb_to_linear_ch(col.b));
+    }
+    if (globals.urp_extra.z > 0.5) {
+        return vec4<f32>(col, textureSample(src_tex, src_sampler, in.uv).a);
     }
     return vec4<f32>(col, 1.0);
 }

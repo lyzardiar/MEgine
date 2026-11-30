@@ -3,6 +3,7 @@
 use bevy_ecs::prelude::*;
 use me_base::{Quat, Vec3};
 use me_ecs::{LocalTransform, ParentEntity, WorldTransform};
+pub use me_ecs::SceneActive;
 use me_render::{Camera3D, DirectionalLight, MeshRenderer, PointLight, ShadowCastingMode};
 use rkyv::{Archive, Deserialize as RkyvDeserialize, Serialize as RkyvSerialize};
 use serde::{Deserialize, Serialize};
@@ -16,16 +17,6 @@ pub struct SceneName(pub String);
 
 #[derive(Component, Clone, Debug, Default, Eq, PartialEq, Serialize, Deserialize)]
 pub struct SceneTag(pub String);
-
-/// Unity-equivalent GameObject active flag (inactive entities are skipped during rendering & picking).
-#[derive(Component, Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize)]
-pub struct SceneActive(pub bool);
-
-impl Default for SceneActive {
-    fn default() -> Self {
-        Self(true)
-    }
-}
 
 /// Unity-equivalent 0..31 Layer index (0 = Default, 1 = TransparentFX, 2 = Ignore Raycast, 4 = Water, 5 = UI, ...).
 #[derive(Component, Clone, Copy, Debug, Default, Eq, PartialEq, Serialize, Deserialize)]
@@ -353,6 +344,7 @@ fn spawn_records(
                 far: c.far,
                 clear_color: c.clear_color,
                 active: c.active,
+                ..Default::default()
             });
         }
         if let Some(l) = &rec.dir_light {
