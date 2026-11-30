@@ -7,7 +7,7 @@ use me_ecs::{
     pack_pod_transforms, LocalTransform, PackedEntityTransform,
     SetPositionCommand, SetTransformCommand, World, OP_SET_LOCAL_POSITION, OP_SET_LOCAL_TRANSFORM,
 };
-use crate::{NoScriptHostAdapter, ScriptFault, ScriptFaultKind, ScriptHostAdapter, diagnostics::{Watchdog, js_fault}, host_api::Invocation, vm_runtime::{VmRuntime, ensure_synchronous}};
+use crate::{NoScriptHostAdapter, ScriptFault, ScriptFaultKind, ScriptHostAdapter, diagnostics::{Watchdog, js_fault}, host_api::{CommitOutcome, Invocation}, vm_runtime::{VmRuntime, ensure_synchronous}};
 use rquickjs::{ArrayBuffer, Context, Function, Runtime, Value, context::EvalOptions, function::This};
 use std::time::Instant;
 
@@ -188,20 +188,20 @@ impl QuickJsVm {
         Ok(())
     }
 
-    pub(crate) fn tick_batch(&mut self, world: &mut World, dt: f32, adapter: &dyn ScriptHostAdapter, path: &str, collect_logs: impl FnOnce(&mut Invocation)) -> Result<ScriptTickMetrics, ScriptError> {
+    pub(crate) fn tick_batch(&mut self, world: &mut World, dt: f32, adapter: &dyn ScriptHostAdapter, path: &str, collect_logs: impl FnOnce(&mut Invocation)) -> Result<(ScriptTickMetrics, CommitOutcome), ScriptError> {
         let t_total = Instant::now();
         let func = self.budget(path, || self.context.with(|ctx| {
             let callback: Value = ctx.globals().get("onBatchUpdate")
                 .map_err(|error| js_fault(&ctx, error, path, ScriptFaultKind::RuntimeException))?;
             Ok(callback.into_function().map(|function| rquickjs::Persistent::save(&ctx, function)))
         }))?;
-        let Some(func) = func else { return Ok(ScriptTickMetrics::default()); };
+        let Some(func) = func else { return Ok((ScriptTickMetrics::default(), CommitOutcome::default())); };
 
         let t_pack = Instant::now();
         let count = pack_pod_transforms(world, &mut self.packed_transforms);
         let pack_us = t_pack.elapsed().as_secs_f64() * 1e6;
         if count == 0 {
-            return Ok(ScriptTickMetrics { pack_us, total_us: t_total.elapsed().as_secs_f64() * 1e6, ..Default::default() });
+            return Ok((ScriptTickMetrics { pack_us, total_us: t_total.elapsed().as_secs_f64() * 1e6, ..Default::default() }, CommitOutcome::default()));
         }
         self.ensure_command_buffer(count * TRANSFORM_CMD_STRIDE_BYTES)?;
         let cmd_capacity = self.cmd_capacity;
@@ -234,13 +234,13 @@ impl QuickJsVm {
 
         let t_commit = Instant::now();
         let applied = invocation.stage_pod(&bytes)?;
-        self.script.host.commit(invocation, world, adapter);
+        let outcome = self.script.host.commit(invocation, world, adapter, None);
         let commit_us = t_commit.elapsed().as_secs_f64() * 1e6;
 
-        Ok(ScriptTickMetrics {
+        Ok((ScriptTickMetrics {
             entity_count: count, pack_us, js_exec_us, commit_us, total_us: t_total.elapsed().as_secs_f64() * 1e6,
             command_bytes: bytes.len(), commands_applied: applied,
-        })
+        }, outcome))
     }
 
     pub(crate) fn eval_named(&self, source: &str, path: &str) -> Result<(), ScriptFault> {
@@ -286,6 +286,9 @@ impl ScriptVm for QuickJsVm {
                     crate::ScriptLogLevel::Error => tracing::error!(%message),
                 }
             }
+        }).map(|(metrics, outcome)| {
+            for target in outcome.missing_canvas_groups { tracing::warn!(message = %crate::canvas_group::missing_group_message(target)); }
+            metrics
         })
     }
 

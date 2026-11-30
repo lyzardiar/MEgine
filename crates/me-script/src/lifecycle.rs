@@ -231,7 +231,10 @@ impl PlaySession {
         let origin = origin(world, self.adapter.as_ref(), &self.global_path, None, None, "onBatchUpdate");
         let dt = ScriptTime::read(world).dt;
         let metrics = match vm.tick_batch(world, dt, self.adapter.as_ref(), &self.global_path, |invocation| diagnostics.callback_logs(&origin, invocation)) {
-            Ok(metrics) => metrics,
+            Ok((metrics, outcome)) => {
+                diagnostics.canvas_group_warnings(&origin, outcome.missing_canvas_groups);
+                metrics
+            },
             Err(error) => {
                 diagnostics.fault(origin, to_fault(error, &self.global_path), true, false);
                 crate::ScriptTickMetrics::default()

@@ -6,6 +6,7 @@
             call(token, op, target, args.length === 1 ? args[0] : args[1]);
         };
         const controlWrite = (op) => (target, value, notify) => call(token, op, target, value, notify);
+        const groupWrite = (op) => entity === undefined ? controlWrite(op) : write(op);
         const read = (op) => (target = entity) => call(token, op, target);
         return {
             findEntityByName(name) {
@@ -18,6 +19,14 @@
             getSliderValue: read("getSliderValue"),
             getToggleOn: read("getToggleOn"),
             getDropdownValue: read("getDropdownValue"),
+            getCanvasGroupAlpha: read("getCanvasGroupAlpha"),
+            setCanvasGroupAlpha: groupWrite("setCanvasGroupAlpha"),
+            getCanvasGroupInteractable: read("getCanvasGroupInteractable"),
+            setCanvasGroupInteractable: groupWrite("setCanvasGroupInteractable"),
+            getCanvasGroupBlocksRaycasts: read("getCanvasGroupBlocksRaycasts"),
+            setCanvasGroupBlocksRaycasts: groupWrite("setCanvasGroupBlocksRaycasts"),
+            getCanvasGroupIgnoreParentGroups: read("getCanvasGroupIgnoreParentGroups"),
+            setCanvasGroupIgnoreParentGroups: groupWrite("setCanvasGroupIgnoreParentGroups"),
             isActive: read("isActive"),
             setPosition: write("setPosition"),
             setTransform: write("setTransform"),

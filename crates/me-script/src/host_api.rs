@@ -2,7 +2,8 @@ use crate::{CanvasControlCommand, CanvasValueChange, CanvasValueEvent, MAX_UI_CA
 use me_app::Time;
 use me_ecs::{Entity, HierarchyOrder, LocalTransform, SceneActive, SceneHierarchy, World, bevy_ecs::system::SystemState};
 use rquickjs::{Array, Ctx, Error, Exception, FromJs, Function, IntoJs, Object, Persistent, Value, function::Opt, object::Property};
-use std::{cell::RefCell, collections::HashMap, rc::Rc};
+use std::{cell::RefCell, collections::{HashMap, HashSet}, rc::Rc};
+use crate::{CanvasGroupState, CanvasGroupWrite, canvas_group::{CanvasGroupLayoutChanged, GroupField, group_target}};
 
 pub(crate) const MAX_TEXT_BYTES: usize = 16 * 1024;
 pub(crate) const LOGS_PER_FRAME: usize = 64;
@@ -18,6 +19,11 @@ pub trait ScriptHostAdapter {
     fn get_slider_value(&self, _world: &World, _entity: Entity) -> Option<f32> { None }
     fn get_toggle_on(&self, _world: &World, _entity: Entity) -> Option<bool> { None }
     fn get_dropdown_value(&self, _world: &World, _entity: Entity) -> Option<i32> { None }
+    fn get_canvas_group(&self, _world: &World, _entity: Entity) -> Option<CanvasGroupState> { None }
+
+    /// Edit an attached group, returning whether it changed. None means no group exists.
+    fn apply_canvas_group(&self, _world: &mut World, _entity: Entity, _write: CanvasGroupWrite) -> Option<bool> { None }
+
     fn set_text(&self, _world: &mut World, _entity: Entity, _text: String) {}
     fn set_sprite_order(&self, _world: &mut World, _entity: Entity, _order: i32) {}
     fn set_sprite_color(&self, _world: &mut World, _entity: Entity, _rgba: [f32; 4]) {}
@@ -56,6 +62,7 @@ struct Snapshot {
 }
 
 struct EntitySnapshot {
+    canvas_group: Option<CanvasGroupState>,
     active: bool,
     transform: Option<LocalTransform>,
     text: Option<String>,
@@ -78,6 +85,7 @@ impl Snapshot {
                 if key < first.0 { *first = (key, entity); }
             }
             snapshot.entities.insert(entity, EntitySnapshot {
+                canvas_group: adapter.get_canvas_group(world, entity),
                 active: hierarchy.is_active(entity),
                 transform: world.get::<LocalTransform>(entity).copied(),
                 text: adapter.get_text(world, entity).map(str::to_owned),
@@ -93,6 +101,7 @@ impl Snapshot {
 }
 
 enum StagedOp {
+    CanvasGroup(Entity, CanvasGroupWrite),
     Position(Entity, [f32; 3]),
     Transform(Entity, LocalTransform),
     Text(Entity, String),
@@ -105,6 +114,7 @@ enum StagedOp {
 impl StagedOp {
     fn target(&self) -> Entity {
         match self {
+            Self::CanvasGroup(entity, _) => *entity,
             Self::Position(entity, _) | Self::Transform(entity, _) | Self::Text(entity, _)
             | Self::SpriteOrder(entity, _) | Self::SpriteColor(entity, _) | Self::Active(entity, _) | Self::Canvas(entity, _, _) => *entity,
         }
@@ -112,6 +122,7 @@ impl StagedOp {
 
     fn commit(self, world: &mut World, adapter: &dyn ScriptHostAdapter, snapshot: Option<&mut EntitySnapshot>) -> bool {
         match self {
+            Self::CanvasGroup(..) => unreachable!("CanvasGroup writes need the full commit outcome"),
             Self::Position(entity, position) => {
                 if let Some(mut transform) = world.get_mut::<LocalTransform>(entity) {
                     transform.translation = position;
@@ -208,12 +219,14 @@ pub(crate) struct HostBridge {
     next_token: u32,
     canvas_dispatch: Option<CanvasDispatch>,
     canvas_events: Vec<CanvasValueEvent>,
+    warned_canvas_groups: HashSet<(Option<(u64, u32)>, u64)>,
 }
 
 #[derive(Default)]
 pub(crate) struct CommitOutcome {
     pub active_changed: bool,
     pub canvas_depth_exceeded: bool,
+    pub missing_canvas_groups: Vec<Entity>,
 }
 
 impl HostBridge {
@@ -246,7 +259,7 @@ impl HostBridge {
         token
     }
 
-    pub fn commit(&mut self, invocation: Invocation, world: &mut World, adapter: &dyn ScriptHostAdapter) -> CommitOutcome {
+    pub fn commit(&mut self, invocation: Invocation, world: &mut World, adapter: &dyn ScriptHostAdapter, slot_key: Option<(u64, u32)>) -> CommitOutcome {
         let Invocation { snapshot, ops, .. } = invocation;
         drop(snapshot);
         if ops.is_empty() { return CommitOutcome::default(); }
@@ -254,6 +267,7 @@ impl HostBridge {
         let mut dispatch = self.canvas_dispatch.clone();
         let mut cached = self.snapshot.as_mut().and_then(Rc::get_mut);
         let mut invalidate_snapshot = cached.is_none();
+        let mut canvas_group_changed = false;
         for op in ops {
             if let StagedOp::Canvas(entity, command, notify) = op {
                 let changes = adapter.apply_canvas_control(world, entity, command);
@@ -268,11 +282,24 @@ impl HostBridge {
                     let child = CanvasDispatch { depth: parent.depth + 1, warned: parent.warned.clone() };
                     self.canvas_events.extend(changes.into_iter().map(|change| CanvasValueEvent::with_dispatch(change, child.clone())));
                 }
+            } else if let StagedOp::CanvasGroup(entity, write) = op {
+                match adapter.apply_canvas_group(world, entity, write) {
+                    Some(true) => {
+                        canvas_group_changed = true;
+                        if let Some(state) = cached.as_deref_mut().and_then(|snapshot| snapshot.entities.get_mut(&entity)) {
+                            state.canvas_group = adapter.get_canvas_group(world, entity);
+                        }
+                    }
+                    Some(false) => {}
+                    None if world.get_entity(entity).is_ok() && self.warned_canvas_groups.insert((slot_key, entity.to_bits())) => outcome.missing_canvas_groups.push(entity),
+                    None => {}
+                }
             } else {
                 let entity = cached.as_deref_mut().and_then(|snapshot| snapshot.entities.get_mut(&op.target()));
                 outcome.active_changed |= op.commit(world, adapter, entity);
             }
         }
+        if canvas_group_changed { world.get_resource_or_init::<CanvasGroupLayoutChanged>().0 = true; }
         if outcome.active_changed || invalidate_snapshot { self.invalidate_snapshot(); }
         outcome
     }
@@ -328,10 +355,23 @@ fn dispatch<'js>(ctx: &Ctx<'js>, current: &RefCell<Option<Invocation>>, token: u
         if logs.len() <= LOGS_PER_FRAME { logs.push((level, message)); }
         return Ok(Value::new_undefined(ctx.clone()));
     }
-    if let Some(value) = b {
-        let parsed = parse_target(ctx, a, entity).and_then(|target| {
-            parse_write(ctx, op, target.filter(|entity| snapshot.entities.contains_key(entity)), value, notify)
-        });
+    if let Some(field) = GroupField::getter(op) {
+        let target = group_target(ctx, a, entity, token == 0, false)?;
+        return field.read(ctx, target.and_then(|entity| snapshot.entities.get(&entity)?.canvas_group));
+    }
+    let group_field = GroupField::setter(op);
+    if b.is_some() || group_field.is_some() {
+        let value = b.unwrap_or_else(|| Value::new_undefined(ctx.clone()));
+        let parsed = if let Some(field) = group_field {
+            group_target(ctx, a, entity, token == 0, true).and_then(|target| {
+                let write = field.write(ctx, value)?;
+                Ok(target.filter(|entity| snapshot.entities.contains_key(entity)).map(|entity| StagedOp::CanvasGroup(entity, write)))
+            })
+        } else {
+            parse_target(ctx, a, entity).and_then(|target| {
+                parse_write(ctx, op, target.filter(|entity| snapshot.entities.contains_key(entity)), value, notify)
+            })
+        };
         let mut active = current.borrow_mut();
         let invocation = active.as_mut().unwrap();
         match parsed {

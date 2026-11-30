@@ -4,6 +4,7 @@
 //! command ring writeback, hot-reload, and `TypeRegistry` -> `@mengine/sdk` `.d.ts` codegen.
 
 mod canvas_controls;
+mod canvas_group;
 pub mod codegen;
 mod diagnostics;
 mod host_api;
@@ -17,6 +18,7 @@ mod vm_runtime;
 pub mod watcher;
 
 pub use canvas_controls::{CanvasControlCommand, CanvasControlValue, CanvasValueChange, CanvasValueEvent, MAX_SCRIPT_DROPDOWN_OPTIONS, MAX_UI_CALLBACK_DEPTH, ScriptDropdownOption};
+pub use canvas_group::{CanvasGroupState, CanvasGroupWrite, take_canvas_group_layout_changed};
 pub use codegen::generate_sdk_dts;
 pub use diagnostics::{DebugResumeAction, JsStackInspector, ScriptDebugHook, ScriptFault, ScriptFaultKind, ScriptLog, ScriptLogLevel, ScriptLogOrigin, SourceLocation, StackFrameMapper};
 pub use host_api::{NoScriptHostAdapter, ScriptHostAdapter};

@@ -8,6 +8,9 @@ use std::{fs, path::{Path, PathBuf}, sync::atomic::{AtomicU64, Ordering}};
 #[path = "canvas_control_tests.rs"]
 mod canvas_control_tests;
 
+#[path = "canvas_group_tests.rs"]
+mod canvas_group_tests;
+
 struct Project(PathBuf);
 
 impl Project {
