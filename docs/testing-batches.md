@@ -3622,3 +3622,34 @@ npm run check:asset-meta
   6. **⑥ 系统 IME（离屏 `ime.composing`／`preedit` 组字拦截、`set_ime_cursor_area` 接线与 UTF-8 中文工程落盘已实测，真实微软拼音 TSF 候选窗跟随与 `Esc` 取消预编辑待独立桌面会话补验）**：`WindowEvent::Ime` 组字宽度预留与按键归属已在 `HUB-T04` 验证；真实系统输入法浮动候选窗渲染位置与实机按键组合需在独立交互桌面会话人工走查。
 
 - **批次计数说明**：本条为固定候选 `ca2d348`（对应批次 12 台账 `0b1e141`）的模板选择与新建工程反馈走查回执，不单独增加功能测试批次计数（批次 12 保持 **3/3**）。
+
+## v2 批次 13 · 双端 CanvasGroup 合成与输入门控（`task_79893066`）
+
+实现与固定 Release 候选为 `37cbd9486a05f3f1ca7e5955c1b92c9cbec332c6`，本项计入批次 13 **1/3**。合入场景与事务 `2bb2bb4`、QuickJS `52ae3be`、共享运行态 `a9955db`、Inspector `b07b3df`、夹具 `a95d254`。范围为 `crates/me-{scene,script,ui,ui-bridge,gpu,editor,player}/`、`assets/canvas-group/` 和 `scripts/check-canvas-group.py`。核对 [CanvasGroup 规格](designs/canvas-group.md) 与 [cf139b4 获批 UE 规格](designs/canvas-group-ue.md)。
+
+Editor Game 与 Player 共用祖先链上的 Alpha 乘算、交互门和射线门。豁免组从自身作者值重新计算子树。按钮、Slider、Toggle 声明式写入复用同名目标解析，QuickJS 写入随成功回调提交。屏蔽层点击会清除旧焦点并拦底层点击与滚动。双端按顺序处理同一事件批中先输入的普通文本和后到的 IME 预编辑。写入版本顺延至 `MSCENE18`，保留 v2～v17 归档读取。
+
+| 走查 | 固定候选实测 |
+| --- | --- |
+| CG-01～CG-03 | 双入口挂载、防重、补 RectTransform 并单次撤销，Alpha 滑条逐步刷新、一次撤销、Escape 回滚，以及数值钳制和非法输入反馈通过。 |
+| CG-04～CG-07 | 四态反馈、祖先归因与恢复入口，200 px Inspector 的滑轨、输入框、胶囊、按钮几何与命中，Scene 隐形／穿透节点拾取和 Game 输出隔离通过。 |
+| CG-08～CG-09 | 双端在 1280×720、960×540 的 G0～G23 均对齐 28 行事件真值。隐形区拦截、屏蔽／穿透、嵌套 Alpha 像素和 7 个滚动偏移检查点通过。两组失效当帧取消，偏移保持 48 px，松手无串击。 |
+| CG-10 | 合成预编辑中断时保留 `Hero!`、丢弃 `zhang` 并撤销 IME 请求。焦点同帧移到豁免按钮，继而移到组外后备按钮，两次确认各触发一次。 |
+| CG-11 | 移除／撤销、作者值保存重开、Play／Stop 快照、脏标与恢复像素通过。 |
+| CG-12 | Canvas 2D、裁剪／滚动／输入、焦点导航三份旧场景无 CanvasGroup。Editor 往返后首末帧 RGBA 与输入轨迹一致，亦与 `c34ca78` 的旧 Player 一致。冻结 MSCENE17 二进制和旧 Prefab 默认无组件，Fitter、标准控件字段及绑定往返保真。 |
+| 标准控件补测 | 双端两档 C0～C31 使用实际 Slider／Dropdown。Slider 在两类门失效时单次取消并保留末值，Dropdown 清理失效指针捕获和遮挡层，射线关闭时保持键柄可操作。回调计数、焦点迁移和浮层像素采样通过。 |
+
+AMD Radeon RX 6800 XT / Vulkan 上的 Release 构建、验收脚本与 39 个子进程均退出 0。六包测试 402 通过、0 失败、2 项忽略。架构检查退出 0（14 条文件行数软警告），资产侧车和差异检查退出 0，夹具 10 对资产侧车通过唯一性检查。
+
+```powershell
+cargo build --locked --offline --release -p me-editor -p me-player -p me-cli --message-format=short
+cargo test --locked --offline -q -p me-ui -p me-scene -p me-ui-bridge -p me-script -p me-editor -p me-player --all-targets
+python scripts/check-canvas-group.py --verify --baseline-player tmp/docs-artifacts/testing-batches/canvas-group/baseline-player.exe
+python scripts/check-arch.py
+npm run check:asset-meta
+git diff --cached --check
+```
+
+执行时 `--baseline-player` 指向已核对指纹的 `c34ca78` Release Player 副本。复跑旧版对照时可提供同一候选的旧版二进制。验收命令、退出码、程序指纹、逐步状态和像素摘要见 `tmp/docs-artifacts/task_79893066-receipt.json`。五个交付 worktree 和临时项目、抓帧、旧版二进制副本已回收。
+
+待批次验证包括 Windows 原生中文 IME 候选窗同帧收起、鼠标拖出主窗口松手、实体手柄及桌面视觉走查。当前分支已核对 `RectMask2D` 和 `UiImage.clip_children` 裁剪路径。纹理 Alpha `UiMask` 与 `Stencil8` 的联动待 [图像遮罩规格](designs/canvas-image-mask.md) 对应实现合入后验证。
