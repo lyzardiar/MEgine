@@ -325,6 +325,28 @@ python "$proof/verify-player.py" tmp/docs-artifacts/task_e0f2a180/bin/me-player.
 
 `$proof` 下的 `integration.json` 记录候选和 Release 二进制 SHA-256，`editor.log`、`editor/`、`player/` 保存后台实测结果。活动桌面物理输入、其他适配器及更多 DPI／渲染倍率沿用批次队列。
 
+##### Canvas 无相机预览与 Sprite 缺图反馈补验（`task_f3def53b`）
+
+修复提交 `81438b9612f8a89c580684b290b42b1f8ebe5c6e`，处理 Canvas UE E-01／E-05 和走查 UE-01／UE-03，计入首版补充，批次 6 仍为 1/3。涉及 `crates/me-editor/src/` 的 Game 视口、合成、Sprite 缓存、Inspector、RectTool 和后台验收，及 `crates/me-render/src/{extract,sprite_pass}.rs`、`crates/me-gpu/src/ordered_quad.{rs,wgsl}`、`crates/me-ui-bridge/src/{canvas_draw,canvas_tests}.rs`。
+
+- **相机恢复**。Game 使用渲染提取确认是否有激活相机。无相机时清除世界绘制并保留 Overlay Canvas，告警在独立区域。后台停用唯一相机、点击 `GameCreateCam2DBtn`，Game 中心抽样的世界精灵像素为 669→0→669，无相机帧的 HUD 标题仍有 81 个亮色像素。创建相机可撤销，停用相机实体也能触发告警。
+- **Sprite 恢复**。未解析引用使用洋红棋盘及红色错误状态，复用 Inspector 资产拾取器。Game 中心抽样捕获 222 个洋红像素。连续帧及撤销后的同一缺失引用只产生 1 条 Console `WARN`。选 `None` 显示纯色方块，重绑 `prop_crate.png` 后中心 RGB 区域恢复到有效参考帧。Overlay UiImage 的缺图与空引用分支也有定向单测。
+- **定向回归**。Editor 与 UI Bridge 14 通过、1 忽略，Ordered Quad 与 2D 渲染集成测试 4 通过，合计 18 通过、0 失败、1 忽略。严格 Clippy、Release 构建及架构检查通过，架构检查有 8 条软行数提示。PBR Calibration 保持透视并进入 Play。独立 Player 用同一保存副本在 1280×720 和 1024×768 各单击一次，两个 PNG 均与走查候选逐字节一致。其他适配器、DPI、物理输入及此次范围外的 UE 走查项仍在后续队列。
+
+在仓库根目录复现，输出目录与临时样例副本均在 `tmp/docs-artifacts/testing-batches/v2-batch-6/canvas-preview-feedback/`。`editor.log` 和 `editor/07-*.png` 至 `editor/15-*.png` 为主要后台证据，`integration.json` 保存候选、二进制及 PNG SHA-256。
+
+```powershell
+$proof = 'tmp/docs-artifacts/testing-batches/v2-batch-6/canvas-preview-feedback'
+cargo test --locked --offline -p me-editor -p me-ui-bridge --bin me-editor --lib
+cargo test --locked --offline -p me-gpu -p me-render --test ordered_quad --test canvas_2d
+cargo clippy --locked --offline -p me-editor -p me-render -p me-gpu -p me-ui-bridge -p me-player --all-targets -- -D warnings
+python scripts/check-arch.py
+cargo build --locked --offline --release -p me-editor -p me-player
+& target/release/me-editor.exe --nographics --verify-canvas-editor "$proof/editor"
+& target/release/me-player.exe --project "$proof/editor/project" --scene assets/canvas-2d-mvp/scenes/Main.mscene.ron --width 1280 --height 720 --simulate-click '755,661' --headless-capture "$proof/player-1280x720.png"
+& target/release/me-player.exe --project "$proof/editor/project" --scene assets/canvas-2d-mvp/scenes/Main.mscene.ron --width 1024 --height 768 --simulate-click '626,713' --headless-capture "$proof/player-1024x768.png"
+```
+
 ### B001 合并验证进度（2026-10-23）
 
 实现提交为 `4bf357b`、`9183cbf`、`a750f1b`；批次期间的解析性能修正、TCP测试夹具修正与验收脚本为同批补充，不增加任务数。原始证据位于 `tmp/docs-artifacts/testing-batches/B001/`；早期脚本库日志位于上一级 `B001-script-v8-tests.log`。原生编辑器报告为 `tmp/docs-artifacts/editor-performance-risk/b001-editor.json`，地形对照为 `tmp/docs-artifacts/frost-original-terrain/b001-booty-terrain.json`。
