@@ -2705,3 +2705,30 @@ Windows RX 6800 XT／Vulkan，动画抓图目标为 sRGB、DPI 1。证据位于 
 | 兼容性与门禁 | 新 Player 以 `--frames 15` 打开两份候选 `MSCENE07` 二进制，分别与原 RON 的 320×180 RGBA 完全一致。架构门禁、Git 差异及资产元数据门禁通过，另核对两对原创 RON 夹具的 `.meta`、Scene Importer 和原 GUID。 |
 
 证据汇总 `tmp/docs-artifacts/testing-batches/canvas-auto-layout/task_ef8c85c1/receipt.md`。最终双端运行位于 `tmp/task-ef8c85c1-integration/tmp/docs-artifacts/testing-batches/canvas-auto-layout/14be9b432b0d4625a130ea00b51443bf/`。GPU 为 RX 6800 XT／Vulkan。定向离屏已完成。原生窗口拖拽、物理键鼠、跨屏 DPI 及其他显卡待批次验证。
+
+### Tilemap 固定夹具与双端离屏验收（`subtask_ba152baa`）
+
+迁入 `assets/tilemap-grid/` 的 Main／Pixel、红蓝 Tile、Swatches／Green 与作者图集，7 对资产及侧车逐字节对应 `38ba022`。验收代码位于 `crates/me-editor/src/headless_canvas/tilemap.rs`、`crates/me-editor/src/headless_canvas/tilemap/`、`crates/me-player/src/tilemap_capture.rs` 和 `scripts/verify-tilemap.py`。各故障和移动测试只修改本次输出目录里的工程副本。
+
+固定候选就绪后，在工作区运行下面的命令。候选需要同一批次构建的 Editor、CLI 和 Player。脚本读取三端的 `--engine-info`，记录实际构建号、候选 SHA、二进制 SHA-256、参数、退出码和各用例状态。Python 需要 Pillow。
+
+```powershell
+python -B scripts/verify-tilemap.py --repo <candidate-worktree> --candidate <git-sha> --binary-dir <fixed-release-dir> --evidence-root tmp/docs-artifacts/testing-batches/tilemap-grid
+```
+
+也可用 `--editor <exe> --player <exe> --cli <exe>` 分别指定路径，或用 `--build-number <id>` 核对预期构建号。默认执行 `format::` 冻结归档测试和定向 GPU A→B→A 测试。仅重跑双端时可加 `--skip-targeted-tests`，摘要将对应检查标为待测。原始证据写入该路径下的 `acceptance-*/`，包括 `summary.json`、`editor/ue/input.tsv`、抓帧及子进程日志。
+
+主程序集成接线：
+
+- 在共享 `crates/me-editor/src/headless_canvas.rs` 声明 `mod tilemap;`。现有 `run_if_requested` 识别 `--nographics --verify-tilemap-editor <out>` 后调用 `tilemap::verify(Path::new(out))`，失败输出错误并返回非零进程退出码。保留已有 Canvas、物理与其他后台入口。测试复用 `Verification` 的绘制、输入与读回接口。
+- 将 `crates/me-editor/src/main.rs` 的 `WindowEvent::Focused(false)` 接入 `EditorInputController::handle_window_focus_lost(&mut state, &mut app)`。同一函数取消当前 Tile 笔划及指针捕获，并保留原 Sprite 拖拽和 Game 指针释放逻辑。TP-08 直接调用此窗口事件处理函数。
+- `crates/me-player/src/main.rs` 声明 `mod tilemap_capture;`。离屏入口提取场景后调用 `report_adapter`，抓帧后调用 `report_frame`，后者读取实际提交统计及整数视口。 `presentation.rs` 在 Tile 资产同步后、PNG 写入前执行 `tiles.preflight(&used_tiles)?`，离屏路径通过后调用 `tilemap_capture::report`。两条路径继续复用已有 Sprite、动画与 Canvas 绑定流程。旧 `MSCENE08` 的冻结读取检查需要候选提供 `format::...::frozen_v8_*` 定向测试。
+
+| 范围 | 断言及本次状态 |
+| --- | --- |
+| 快速检查 | 基于 `79e73c4` 的 `cargo test --locked --offline -p me-scene --lib format::` 为 **20 通过、0 失败**，包含冻结 v6/v7 读取、MSCENE08 写入往返。Frostbound `npm run check:asset-meta` 退出 0，其 Tilemap 范围由本脚本 `--fixture-only` 检查。 |
+| Editor TP-01–TP-12 | 待集成候选执行。实际菜单、UiTree 命中、鼠标／键盘、场景事务和保存链。覆盖负坐标、34 格跨 4 块的一笔 Undo／Redo、末格擦除、Base 40/8 与 Front 1/1、保存侧车字节、静止和移动相机时的零上传。 |
+| Player PL-01–PL-07 | 待集成候选执行。320×180 固定像素、1024×768 像素相机视口、source／atlas／missing-page 回退、missing-tile／missing-slice 退出非零及无 PNG，诊断包含 Tile／Sprite 身份与使用位置。另验同 GUID 文件恢复与移动。 |
+| REG-01、ARC-01、GPU-01 | 待集成候选执行。Canvas Overlay／旧 3D Play 与 Player Canvas 点击回归，冻结 MSCENE08/v7/v6 读取，持久缓冲跨页 A→B→A 顺序。 |
+
+集成风险涉及共享入口合并、画笔窗口失焦、场景序列化版本和 Player 采样日志契约。跨窗捕获、Alt+Tab、实际分隔条、中文 IME、混合 DPI 和实机呈现仍属原生验收范围。本提交随 Tilemap 功能一并计入批次。

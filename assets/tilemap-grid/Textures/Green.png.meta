@@ -1,0 +1,6 @@
+(
+    schema_version: 2,
+    guid: ((196, 56, 207, 188, 107, 86, 80, 86, 152, 36, 180, 197, 205, 168, 192, 86)),
+    importer: Sprite,
+    sprite: (pixels_per_unit: 8.0, filter_mode: Nearest, srgb: true),
+)
