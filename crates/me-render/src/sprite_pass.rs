@@ -248,12 +248,21 @@ fn sprite_size(natural: [f32; 2], mode: SpriteDrawMode, size: Option<[f32; 2]>) 
     size.filter(|size| mode != SpriteDrawMode::Simple && size.iter().all(|v| v.is_finite() && *v >= 0.0)).unwrap_or(natural)
 }
 
+/// Reports the first property that prevents a Sprite from snapping to the active camera grid.
+pub fn sprite_pixel_grid_issue([right, up]: [Vec3; 2], pixels_per_unit: f32, nearest: bool, camera_ppu: u32) -> Option<&'static str> {
+    if pixels_per_unit != camera_ppu as f32 { return Some("Sprite PPU differs from camera Assets PPU"); }
+    if !nearest { return Some("Sprite Filter Mode must be Nearest to snap"); }
+    if !(right.distance(Vec3::X) <= 1e-5 && up.distance(Vec3::Y) <= 1e-5) {
+        return Some("Sprite world rotation or scale prevents pixel snapping");
+    }
+    None
+}
+
 fn sprite_axes(model: Mat4, mut origin: Vec3, texture: Option<SpriteTexture>, pixel_grid: Option<PixelGrid2D>) -> (Vec3, Vec3, Vec3) {
     let x_axis = model.transform_vector3(Vec3::X);
     let down_axis = model.transform_vector3(Vec3::NEG_Y);
     if let (Some(grid), Some(tex)) = (pixel_grid, texture)
-        && tex.pixels_per_unit == grid.ppu as f32 && tex.filter == QuadFilter::Nearest
-        && x_axis.distance(Vec3::X) <= 1e-5 && down_axis.distance(Vec3::NEG_Y) <= 1e-5
+        && sprite_pixel_grid_issue([x_axis, -down_axis], tex.pixels_per_unit, tex.filter == QuadFilter::Nearest, grid.ppu).is_none()
     {
         let ppu = f64::from(grid.ppu);
         let x = f64::from(origin.x) * ppu - grid.left;

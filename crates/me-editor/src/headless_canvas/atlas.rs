@@ -2,15 +2,17 @@
 
 use super::{Verification, VerifyResult, copy_fixture};
 use crate::controls_ctx::find_named_rect;
-use crate::game_input::GameViewportMetrics;
+use crate::game_input::{GamePixelStatus, GameViewportMetrics, live_game_pixel_status, physical_game_slot};
+use crate::keyboard::EditorKeyInput;
 use crate::state::{EditorLayout, FocusPanel, GameAspect};
 use me_base::SpriteDrawMode;
 use me_gpu::OffscreenCaptureTarget;
-use me_render::{Camera3D, ExtractedScene, RenderPipelineAsset, SpriteRenderer};
+use me_render::{Camera3D, CameraClearFlags, CameraProjection, PixelPerfectLayout, RenderPipelineAsset, SpriteRenderer};
 use me_scene::{SceneActive, UiImage};
 use me_ui::{UiRect, UiStyle, UiTree, WidgetKind};
 use std::path::Path;
 use winit::event::{ElementState, MouseButton};
+use winit::keyboard::{KeyCode, ModifiersState};
 
 mod preview_navigation;
 pub(super) mod project_slices;
@@ -250,50 +252,249 @@ fn capture_game(editor: &mut Verification, size: [u32; 2], path: &Path) -> Verif
     Ok(())
 }
 
-fn click_game(editor: &mut Verification, size: [u32; 2], x: f32, y: f32) {
-    let tree = viewport_tree(size);
-    assert_eq!(find_named_rect(&tree, "game_view").unwrap().width, size[0] as f32);
+fn game_pane(editor: &mut Verification, size: [u32; 2]) -> (UiTree, UiRect) {
+    editor.app.tick_edit_only();
+    let mut tree = UiTree::new();
+    let [w, h] = size.map(|axis| axis as f32);
+    let root = crate::viewport_tabs::build_game_pane(&mut tree, &mut editor.app, &editor.state, w, h);
+    tree.set_root(root);
+    tree.compute_layout(w, h);
+    let paint = me_ui::UiPainter::collect(&tree);
+    let slot = paint.viewports.iter().find(|slot| slot.view_id == 2).map_or(UiRect::default(), |slot| slot.rect);
+    editor.state.sync_game_slot(&mut editor.app, slot);
+    (tree, physical_game_slot(slot).unwrap_or_default())
+}
+
+fn click_game(editor: &mut Verification, tree: &UiTree, [x, y]: [f32; 2]) {
     for action in [ElementState::Pressed, ElementState::Released] {
-        editor.controls.handle_cursor_moved(x, y, Some(&tree), &mut editor.state, &mut editor.app);
-        editor.controls.handle_mouse_button(MouseButton::Left, action, &tree, &mut editor.state, &mut editor.app, Some(&mut editor.compositor.scene_renderer));
+        editor.controls.handle_cursor_moved(x, y, Some(tree), &mut editor.state, &mut editor.app);
+        editor.controls.handle_mouse_button(MouseButton::Left, action, tree, &mut editor.state, &mut editor.app, Some(&mut editor.compositor.scene_renderer));
         editor.state.flush_game_input(&mut editor.app);
     }
+}
+
+fn active_pixel_layout(editor: &Verification) -> PixelPerfectLayout {
+    let GamePixelStatus::Active(layout) = live_game_pixel_status(&editor.app.world) else {
+        panic!("Expected active pixel camera, found {:?}", live_game_pixel_status(&editor.app.world));
+    };
+    layout
+}
+
+fn capture_pixel_slot(editor: &mut Verification, tree: &UiTree, pane: [u32; 2], slot: UiRect, path: &Path) -> Result<image::RgbaImage, Box<dyn std::error::Error>> {
+    let target = OffscreenCaptureTarget::new(&editor.gpu, pane[0], pane[1]);
+    let pixels = editor.capture_tree(tree, Some((&target, pane)), path)?;
+    let [x, y, w, h] = [slot.x, slot.y, slot.width, slot.height].map(|axis| axis as u32);
+    let frame = editor.app.world.resource::<me_ui_bridge::CanvasRuntime>().frame();
+    assert_eq!(frame.view().unwrap().viewport.target_size, [w, h]);
+    Ok(image::imageops::crop_imm(&pixels, x, y, w, h).to_image())
+}
+
+fn check_stripes(image: &image::RgbaImage, layout: PixelPerfectLayout) {
+    let [ox, oy, _, _] = layout.world_rect();
+    let k = layout.scale;
+    let x = (ox + i64::from(156 * k)) as u32;
+    let y = (oy + i64::from(90 * k)) as u32;
+    for i in 0..8 * k {
+        let expected = if (i / k).is_multiple_of(2) { [255, 0, 0, 255] } else { [0, 255, 255, 255] };
+        assert_eq!(image.get_pixel(x + i, y).0, expected, "stripe {i} at ({x},{y}) with {image:?}", image = image.dimensions());
+    }
+    println!("Game {}x{}: RT {:?}, {}x, world {:?}, crop {:?}, 8 stripe runs of {} px at ({x},{y})",
+        image.width(), image.height(), layout.reference_resolution, k, layout.world_rect(), layout.crop(), k);
 }
 
 fn verify_pixel_game(editor: &mut Verification, project: &Path, output: &Path) -> VerifyResult {
     open_scene(editor, &project.join(MAIN));
     editor.state.game_aspect = GameAspect::Free;
     editor.app.world.resource_mut::<RenderPipelineAsset>().render_scale = 1.25;
-    select_entity(editor, "Camera");
-    let camera = editor.entity("Camera");
-    editor.click("CamPixelPerfectToggle");
-    assert!(editor.app.world.get::<Camera3D>(camera).unwrap().pixel_perfect_2d.is_none());
-    editor.click("CamPixelPerfectToggle");
-    assert!(editor.app.world.get::<Camera3D>(camera).unwrap().pixel_perfect_2d.is_some());
+    verify_pixel_camera_fields(editor, project);
     let edit_pose = editor.snapshot();
     editor.click("PlayButton");
     let marker = editor.entity("Marker");
-    assert!(!editor.app.world.get::<SceneActive>(marker).unwrap().0);
-    for [w, h] in [[960, 540], [1280, 720], [1025, 769], [240, 135]] {
-        let layout = editor.app.world.resource::<ExtractedScene>().pixel_perfect_layout([w, h], editor.gpu.device.limits().max_texture_dimension_2d)?.unwrap();
-        println!("Pixel camera Game {w}x{h}: scale={} offset={:?}, world={:?}", layout.scale, layout.offset, layout.world_size);
-        capture_game(editor, [w, h], &output.join(format!("pixel-{w}-{h}.png")))?;
+    let marker_active = |editor: &Verification| editor.app.world.get::<SceneActive>(marker).unwrap().0;
+    assert!(!marker_active(editor));
+    for ([w, h], scale, rect, crop) in [
+        ([960, 540], 3, [0, 0, 960, 540], [0; 4]),
+        ([1280, 720], 4, [0, 0, 1280, 720], [0; 4]),
+        ([1025, 769], 3, [32, 114, 960, 540], [0; 4]),
+        ([240, 135], 1, [-40, -23, 320, 180], [40, 40, 23, 22]),
+    ] {
+        let pane = [w, h + 29];
+        let (tree, slot) = game_pane(editor, pane);
+        let layout = active_pixel_layout(editor);
+        assert_eq!((layout.scale, layout.world_rect(), layout.crop()), (scale, rect, crop));
+        assert_eq!([slot.width, slot.height], [w as f32, h as f32]);
+        let name = format!("pixel-{w}-{h}");
+        let image = capture_pixel_slot(editor, &tree, pane, slot, &output.join(format!("{name}-pane.png")))?;
+        check_stripes(&image, layout);
+        image.save(output.join(format!("{name}.png")))?;
+        if [w, h] == [1025, 769] {
+            for (x, y) in [(2, 2), (31, 114), (992, 114), (32, 113), (32, 654)] {
+                assert_eq!(image.get_pixel(x, y).0, [0, 0, 0, 255]);
+            }
+            assert_ne!(image.get_pixel(8, 8).0, [0, 0, 0, 255], "Canvas paints in the world black bar");
+            for (x, y) in [(32, 114), (991, 653)] { assert_ne!(image.get_pixel(x, y).0, [0, 0, 0, 255]); }
+        }
     }
-    click_game(editor, [1025, 769], 2.0, 2.0);
-    assert!(!editor.app.world.get::<SceneActive>(marker).unwrap().0);
-    click_game(editor, [1025, 769], 8.0, 8.0);
-    assert!(editor.app.world.get::<SceneActive>(marker).unwrap().0);
-    capture_game(editor, [1025, 769], &output.join("pixel-click.png"))?;
+
+    editor.state.game_show_stats = true;
+    let (tree, slot) = game_pane(editor, [240, 164]);
+    for text in ["240×135 px · Free", "Active · Cropped", "320×180 px · 1×", "(-40,-23,320,180)", "40/40/23/22 px"] {
+        let node = tree.iter().map(|(_, node)| node).find(|node| matches!(&node.kind, WidgetKind::Label { text: value, .. } if value == text))
+            .unwrap_or_else(|| panic!("missing narrow Game Stats value {text}"));
+        assert!(node.computed_rect.y + node.computed_rect.height <= slot.y + slot.height, "{text} must be visible in the narrow Game slot");
+    }
+    let toolbar_stats = find_named_rect(&tree, "GameStatsBtn").unwrap();
+    assert!(toolbar_stats.x + toolbar_stats.width <= 240.0);
+    editor.state.game_show_stats = false;
+
+    let (tree, _) = game_pane(editor, [1025, 29]);
+    assert_eq!(live_game_pixel_status(&editor.app.world), GamePixelStatus::Paused);
+    let paint = me_ui::UiPainter::collect(&tree);
+    assert!(crate::collect_active_views(&mut editor.app, &editor.state, &paint).2.is_none());
+    let [w, h] = [1025, 798];
+    let (tree, slot) = game_pane(editor, [w, h]);
+    assert_eq!(active_pixel_layout(editor).world_rect(), [32, 114, 960, 540]);
+    click_game(editor, &tree, [slot.x + 2.0, slot.y + 2.0]);
+    assert!(!marker_active(editor));
+    click_game(editor, &tree, [slot.x + 8.0, slot.y + 8.0]);
+    assert!(marker_active(editor));
+    capture_pixel_slot(editor, &tree, [w, h], slot, &output.join("pixel-click-pane.png"))?.save(output.join("pixel-click.png"))?;
+
+    editor.state.game_aspect = GameAspect::Ratio16x9;
+    editor.app.world.resource_mut::<GameViewportMetrics>().dpi_scale = 1.25;
+    let pane = [1100, 569];
+    let (tree, slot) = game_pane(editor, pane);
+    assert_eq!(slot, UiRect { x: 70.0, y: 29.0, width: 960.0, height: 540.0 });
+    let layout = active_pixel_layout(editor);
+    assert_eq!((layout.scale, layout.world_rect()), (3, [0, 0, 960, 540]));
+    let image = capture_pixel_slot(editor, &tree, pane, slot, &output.join("pixel-dpi-125-pane.png"))?;
+    check_stripes(&image, layout);
+    let toggle = editor.entity("Toggle");
+    let frame = editor.app.world.resource::<me_ui_bridge::CanvasRuntime>().frame();
+    let button = frame.node(toggle).unwrap().target_rect;
+    let viewport = frame.view().unwrap().viewport;
+    assert_eq!(viewport.dpi_scale, 1.25);
+    assert_eq!(button, UiRect { x: 5.0, y: 5.0, width: 30.0, height: 25.0 });
+    let target = [button.x + button.width * 0.5, button.y + button.height * 0.5];
+    let logical = viewport.target_to_window(target).unwrap().map(|axis| axis / viewport.dpi_scale);
+    let physical = logical.map(|axis| axis * viewport.dpi_scale);
+    click_game(editor, &tree, [slot.x - 2.0, physical[1]]);
+    assert!(marker_active(editor), "pane letterbox must not trigger Canvas");
+    click_game(editor, &tree, physical);
+    assert!(!marker_active(editor), "DPI 1.25 click in the actual button must toggle");
+    println!("Game DPI 1.25 + Render Scale 1.25: slot {slot:?}, button {button:?}, logical pointer {logical:?} -> physical {physical:?}");
+
+    editor.state.game_aspect = GameAspect::Free;
+    editor.app.world.resource_mut::<GameViewportMetrics>().dpi_scale = 1.0;
     editor.click("PauseButton");
-    click_game(editor, [1025, 769], 8.0, 8.0);
-    assert!(editor.app.world.get::<SceneActive>(marker).unwrap().0);
+    click_game(editor, &tree, physical);
+    assert!(!marker_active(editor));
     editor.click("PlayButton");
     assert!(!editor.state.is_playing);
     assert_eq!(editor.snapshot(), edit_pose);
     let camera = editor.entity("Camera");
     assert_eq!(editor.state.selected, Some(camera));
-    editor.app.world.resource_mut::<GameViewportMetrics>().dpi_scale = 1.50;
-    capture_game(editor, [1025, 769], &output.join("pixel-dpi-150.png"))?;
-    println!("Pixel camera Game: integer composition at four physical sizes, 150% DPI, render_scale 1.25, HUD click in letterbox and Play/Pause/Stop passed");
+    println!("Game pixel camera: zero slot and recovery, world-bar and panel-bar clicks, DPI hit, Play/Pause/Stop passed");
     Ok(())
+}
+
+fn enter_pixel_field(editor: &mut Verification, value: &str) {
+    let key = |editor: &mut Verification, code, text| {
+        editor.controls.route_key(EditorKeyInput { code, pressed: true, repeat: false, text }, &mut editor.state, &mut editor.app, None);
+    };
+    editor.controls.modifiers = ModifiersState::CONTROL;
+    key(editor, Some(KeyCode::KeyA), None);
+    editor.controls.modifiers = ModifiersState::empty();
+    key(editor, None, Some(value));
+    key(editor, Some(KeyCode::Enter), None);
+}
+
+fn verify_pixel_camera_fields(editor: &mut Verification, project: &Path) {
+    select_entity(editor, "Camera");
+    let camera = editor.entity("Camera");
+    editor.click("CamPixelPerfectToggle");
+    assert!(editor.app.world.get::<Camera3D>(camera).unwrap().pixel_perfect_2d.is_none());
+    editor.click("CamPixelPerfectToggle");
+    let original = *editor.app.world.get::<Camera3D>(camera).unwrap();
+    game_pane(editor, [960, 569]);
+
+    for (field, invalid) in [("CamPixelRefX", "0"), ("CamPixelRefY", "4097"), ("CamPixelPpu", "1.5")] {
+        editor.click(&format!("CanvasEdit_{field}"));
+        let before = editor.app.world.resource::<me_scene::TransactionLog>().undo_len();
+        enter_pixel_field(editor, invalid);
+        assert_eq!(editor.state.numeric_field.as_deref(), Some(field));
+        assert_eq!(editor.state.numeric_draft, invalid);
+        assert!(find_named_rect(&editor.tree(), "CamPixelFieldError").is_some());
+        assert_eq!(*editor.app.world.get::<Camera3D>(camera).unwrap(), original);
+        assert_eq!(editor.app.world.resource::<me_scene::TransactionLog>().undo_len(), before);
+        assert_eq!(active_pixel_layout(editor).reference_resolution, [320, 180]);
+    }
+    enter_pixel_field(editor, "16");
+    assert_eq!(editor.app.world.get::<Camera3D>(camera).unwrap().pixel_perfect_2d.unwrap().assets_pixels_per_unit, 16);
+    assert!(editor.state.undo(&mut editor.app).is_some());
+    assert_eq!(*editor.app.world.get::<Camera3D>(camera).unwrap(), original);
+    assert!(editor.state.redo(&mut editor.app).is_some());
+    select_entity(editor, "Stripes");
+    assert!(find_named_rect(&editor.tree(), "SpritePixelGridStatus").is_some());
+    assert_eq!(active_pixel_layout(editor).scale, 3);
+
+    editor.click("Menu_File");
+    editor.click("SaveSceneBtn");
+    open_scene(editor, &project.join(MAIN));
+    select_entity(editor, "Camera");
+    let camera = editor.entity("Camera");
+    assert_eq!(editor.app.world.get::<Camera3D>(camera).unwrap().pixel_perfect_2d.unwrap().assets_pixels_per_unit, 16);
+    editor.click("CanvasEdit_CamPixelPpu");
+    enter_pixel_field(editor, "32");
+    editor.click("Menu_File");
+    editor.click("SaveSceneBtn");
+    assert!(!editor.state.scene_dirty);
+
+    verify_pixel_camera_fallbacks(editor, camera, original);
+    println!("Game pixel camera fields: independent invalid buffers, valid transaction, Undo/Redo, Sprite PPU, save/reopen and fallbacks passed");
+}
+
+fn verify_pixel_camera_fallbacks(editor: &mut Verification, camera: me_ecs::Entity, original: Camera3D) {
+    let fallback = |editor: &mut Verification, reason: &str| {
+        let (tree, _) = game_pane(editor, [960, 569]);
+        let status = live_game_pixel_status(&editor.app.world);
+        assert!(matches!(status, GamePixelStatus::Unavailable(actual) if actual.contains(reason)), "{status:?}");
+        assert!(tree.iter().any(|(_, node)| node.name == "GamePixelPerfectStatus" && matches!(&node.kind, WidgetKind::Label { text, .. } if text == "Pixel Perfect unavailable")));
+        let frame = editor.app.world.resource::<me_ui_bridge::CanvasRuntime>().frame();
+        assert_eq!(frame.view().unwrap().viewport.target_size, [1200, 675]);
+    };
+    for (settings, reason) in [
+        (Camera3D { projection: CameraProjection::Perspective, ..original }, "Orthographic"),
+        (Camera3D { clear_flags: CameraClearFlags::Skybox, ..original }, "Solid Color"),
+        (Camera3D { pixel_perfect_2d: Some(me_render::PixelPerfectCamera2D { reference_resolution: [0, 180], assets_pixels_per_unit: 32 }), ..original }, "1..=4096"),
+    ] {
+        *editor.app.world.get_mut::<Camera3D>(camera).unwrap() = settings;
+        fallback(editor, reason);
+    }
+    *editor.app.world.get_mut::<Camera3D>(camera).unwrap() = original;
+    let pose = *editor.app.world.get::<me_ecs::LocalTransform>(camera).unwrap();
+    editor.app.world.get_mut::<me_ecs::LocalTransform>(camera).unwrap().rotation = me_base::Quat::from_rotation_z(0.1).to_array();
+    fallback(editor, "aligned to world XY");
+    *editor.app.world.get_mut::<me_ecs::LocalTransform>(camera).unwrap() = pose;
+    let mesh = editor.app.world.spawn((me_render::MeshRenderer::default(), me_ecs::WorldTransform::default())).id();
+    fallback(editor, "3D draws");
+    editor.app.world.despawn(mesh);
+
+    let limit = editor.app.world.resource::<GameViewportMetrics>().texture_limit;
+    editor.app.world.resource_mut::<GameViewportMetrics>().texture_limit = 256;
+    game_pane(editor, [960, 569]);
+    assert!(matches!(live_game_pixel_status(&editor.app.world), GamePixelStatus::Unavailable(reason) if reason.contains("Reference Resolution exceeds")));
+    editor.app.world.resource_mut::<GameViewportMetrics>().texture_limit = limit;
+
+    let replacement = editor.app.world.spawn((Camera3D { pixel_perfect_2d: None, ..original }, pose, me_ecs::WorldTransform::default())).id();
+    editor.app.world.get_mut::<Camera3D>(camera).unwrap().active = false;
+    game_pane(editor, [960, 569]);
+    assert_eq!(live_game_pixel_status(&editor.app.world), GamePixelStatus::Disabled);
+    assert!(find_named_rect(&editor.tree(), "CamPixelStatus").is_some());
+    editor.app.world.despawn(replacement);
+    game_pane(editor, [960, 569]);
+    assert_eq!(live_game_pixel_status(&editor.app.world), GamePixelStatus::NoCamera);
+    editor.app.world.get_mut::<Camera3D>(camera).unwrap().active = true;
+    game_pane(editor, [960, 569]);
+    assert_eq!(active_pixel_layout(editor).scale, 3);
 }

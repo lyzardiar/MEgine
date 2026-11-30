@@ -294,7 +294,6 @@ pub fn run_capture_editor(out_path: &Path, args: &[String]) {
         editor_state.color_target = Some(state::ColorTarget::BaseColor);
         editor_state.open_menu = state::OpenMenu::ColorPicker;
     }
-    let theme = build_ide_theme();
     let width = arg_value(args, "--width").and_then(|v| v.parse().ok()).unwrap_or(1600u32);
     let height = arg_value(args, "--height").and_then(|v| v.parse().ok()).unwrap_or(900u32);
     let target = OffscreenCaptureTarget::new(&gpu, width, height);
@@ -370,8 +369,7 @@ pub fn run_capture_editor(out_path: &Path, args: &[String]) {
 
     let mut needs_stats = editor_state.game_show_stats;
     let (tree, paint, view_count, game_stats) = loop {
-        let tree = workspace::build_editor_ui_tree(&theme, &mut app, &editor_state, width as f32, height as f32);
-        let paint = compositor.collect_ui_paint(&tree);
+        let (tree, paint) = editor_state.build_live_viewport_tree(&mut app, [width, height], |tree| compositor.collect_ui_paint(tree));
         let (mut s0, s1, mut s2) = collect_active_views(&mut app, &editor_state, &paint);
         compositor.prepare_canvas(&mut app, &mut editor_state, &paint, &mut s0, &mut s2);
         let ov = overlay_cfg(&app, &editor_state);
