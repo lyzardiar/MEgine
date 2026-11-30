@@ -266,6 +266,8 @@ cargo build -p mengine-editor-tauri --release --features custom-protocol
 
 #### 批次 5 URP 纹理上限修复
 
+本轮固定候选为 `5138928e006f63b74e9de6e862cfb1dc06be5946`，EXE SHA-256、资产树及锁文件标识见 `urp-cap-fix/integration.json`。
+
 场景导入使用当前 `RenderPipelineAsset.max_texture_size` 计算一次材质尺寸，烘焙、磁盘缓存和 GPU 纹理库使用同一计划。GPU 尺寸与计划一致时才复用显存资源，磁盘缓存按目标尺寸区分并校验缓存头。HDRI 使用原有独立策略。新增 `--nographics` 与离屏复验命令，在调用窗口事件循环前退出。
 
 - `cargo clippy --locked --workspace --all-targets -- -D warnings` 退出 0。`cargo test --locked -p me-render -p me-editor` 13 通过、0 失败、1 忽略。一次 `cargo build --locked --release -p me-editor` 通过。架构、原批次合并结果与本批 4K 界面、样例导航证据继续沿用。
