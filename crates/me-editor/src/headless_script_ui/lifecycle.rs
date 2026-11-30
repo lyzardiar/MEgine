@@ -195,6 +195,8 @@ fn errors(editor: &Replay) -> Vec<&str> {
 
 fn game_click(editor: &mut Replay, point: [f32; 2], name: &str) {
     assert!(editor.state.is_playing && !editor.state.is_paused);
+    // Native pointer flushing synchronizes Canvas input after resuming from Step.
+    editor.state.sync_game_lifecycle(&mut editor.app);
     let expected = editor.entity(name);
     let slot = UiRect { x: 0.0, y: 0.0, width: 1280.0, height: 720.0 };
     let down = editor.state.route_game_pointer(&mut editor.app, slot, Some(point), PointerAction::Press(GameMouseButton::Left));
