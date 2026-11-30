@@ -9,7 +9,7 @@ import uuid
 ROOT = pathlib.Path(__file__).resolve().parents[1]
 PREFIX = 'samples/frostbound-realms/Assets/'
 NATIVE_PREFIX = 'assets/'
-NATIVE_TYPES = {'tile': 'Tile', 'rule-tile': 'RuleTile', 'script': 'Script'}
+NATIVE_TYPES = {'tile': 'Tile', 'rule-tile': 'RuleTile', 'script': 'Script', 'sprite-rig': 'SpriteRig2D'}
 IMPORTERS = {suffix: kind for kind, suffixes in {
     'scene': ['mscene'], 'script': ['ts', 'js', 'mjs'], 'sprite-atlas': ['matlas'],
     'animation': ['manim'], 'animator-controller': ['mcontroller'], 'avatar-mask': ['mavatar'], 'timeline': ['mtimeline'], 'particle': ['mparticle'],
@@ -26,6 +26,8 @@ def asset_kind(relative):
         return None
     if relative.startswith(NATIVE_PREFIX):
         name = path.name.lower()
+        if name.endswith('.spriterig.ron'):
+            return 'sprite-rig'
         if name.endswith('.ruletile.ron'):
             return 'rule-tile'
         if name.endswith('.tile.ron'):
