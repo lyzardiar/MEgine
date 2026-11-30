@@ -379,6 +379,8 @@ impl EditorInputController {
             state.ime_preedit.clear();
         } else if state.open_menu != OpenMenu::None || state.tile_brush.menu_open {
             state.close_menus();
+        } else if state.active_modal == ActiveModal::SpriteDraftLeave {
+            crate::sprite_draft_leave::stay(state);
         } else if state.active_modal != ActiveModal::None {
             state.active_modal = ActiveModal::None;
         } else if state.tile_brush.captured() {

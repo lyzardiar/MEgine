@@ -449,6 +449,13 @@ python "$proof/verify-narrow.py" --bin $bin --candidate a1eb00a
 
 本项纳入批次 6 的图集补充，计数 **2/3**。原生拖放继续排队。
 
+##### UA-06 Sprite Atlas 与 Slice 草稿恢复（`subtask_1a5c280d`）
+
+- 范围为 `crates/me-editor/src/{sprite_atlas_ui*,sprite_importer*,sprite_slice_editor*,sprite_draft_*,canvas_preview.rs}` 及 Dock／Project 离开接线，`crates/me-asset/src/{sprite_atlas*,meta.rs}` 和 `crates/me-render/src/sprite_assets.rs`。基线 `788e56b`。
+- 快检 `cargo check --locked --offline -p me-editor -p me-asset --message-format=short`、`cargo test --locked --offline -q -p me-asset --lib sprite_atlas:: -- --nocapture`、`cargo test --locked --offline -q -p me-editor --bin me-editor sprite_recovery -- --nocapture`。`me-asset` 5 通过，`me-editor` 3 通过，失败 0。A3 覆盖非法 Padding、缺成员／子图、归属冲突、超尺寸／页数、过期任务、并发发布、发布写入失败与坏页隔离。S3 覆盖无效字段、空 Multiple、PNG／侧车丢失与外改、恢复后重试、关闭／重开及删除引用确认。
+- 定向故障前后对比：拒绝的作者输入保持作者文件、侧车、目录索引及已有页的字节一致；过期和索引写入失败回收未发布代际。坏页 `page_index 0` 走源图，`page_index 1` 保持 Atlas 命中，重烘焙恢复。切片无效输入保留原文本、选中 ID 与有效几何，恢复原 PNG／侧车后可重试，GUID 与 ID 分配高水位保持。故障注入夹具由测试创建并清理，核对结论保留在测试断言和本条记录。
+- **待批次验证**：按 Sprite Atlas UE §5 A3／S3 在同一 Release Editor、CLI、Player 候选走查。关注桌面布局／焦点、GPU 上传拒绝、Editor Missing Slice 占位及 Player 进程错误退出，产物写入 `tmp/docs-artifacts/testing-batches/`。
+
 ##### 进阶 Canvas 投影、裁剪与输入（`task_1b3d126a`）
 
 - 变更位于 `crates/me-{scene,render,gpu,ui,ui-bridge,editor,player}/`、`Cargo.lock`、`crates/me-scene/tests/fixtures/legacy-v4.*` 和 `assets/canvas-render-modes/scenes/Main.mscene.ron{,.meta}`。场景写入 v5，兼容读取 v2／v3／v4。共享运行时以同帧出图相机计算 World／Camera／Overlay 并保序绘制，按绘制逆序处理有向裁剪和指针命中。相机绑定随保存、删除撤销及 Play／Stop 恢复。

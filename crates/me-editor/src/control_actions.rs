@@ -84,6 +84,7 @@ pub(crate) fn inspect_asset(state: &mut EditorState, path: PathBuf) {
     state.rule_tile.show_inspector = crate::rule_tile_actions::is_asset(&path);
     crate::rule_tile_actions::inspect(state, &path);
     crate::sprite_atlas_ui::inspect(state, &path);
+    crate::sprite_importer::inspect(state, &path);
     state.selected_asset = Some(path);
     state.project_sprite_slice = 0;
 }
@@ -106,6 +107,7 @@ pub fn handle_unity_command(
     app: &mut App,
     mut renderer: Option<&mut SceneRenderer>,
 ) -> bool {
+    if crate::sprite_draft_leave::command(name, state, app, renderer.as_deref_mut()) || crate::sprite_draft_leave::guard_command(name, state) { return true; }
     if crate::script_debug_ui::command(state, name) { return true; }
     if crate::rule_tile_actions::command(name, state, app) || crate::lighting_2d_actions::command(name, state, app) { return true; }
     if crate::inspector_particle_2d::handle(name, state, app) || crate::tile_palette::command(name, state, app)
@@ -473,6 +475,7 @@ pub fn route_dynamic_click(
     app: &mut App,
     renderer: Option<&mut SceneRenderer>,
 ) {
+    if crate::sprite_draft_leave::guard_dynamic(other, dbl, state) { return; }
     match other {
         "Fold_Hierarchy" => { state.fold_hierarchy = !state.fold_hierarchy; return; }
         "Fold_SceneRoot" => { toggle_set(&mut state.collapsed_nodes, SCENE_ROOT_KEY); return; }

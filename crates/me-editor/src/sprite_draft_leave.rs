@@ -1,0 +1,159 @@
+//! Confirmation for leaving a dirty asset Inspector or closing the Sprite Editor.
+
+use crate::control_actions::{handle_unity_command, inspect_asset, parse_dock_tab_id, route_dynamic_click};
+use crate::sprite_draft_feedback::{guarded_action, issue};
+use crate::state::{ActiveModal, EditorState, FocusPanel};
+use crate::theme_ext::pk;
+use me_app::App;
+use me_render::SceneRenderer;
+use me_ui::{DockNode, FontKind, UiNodeId, UiTree};
+use std::path::{Path, PathBuf};
+
+pub(crate) enum LeaveAction {
+    Dynamic(String, bool),
+    Command(String),
+    Slice(PathBuf, u32),
+}
+
+#[derive(Clone, Copy)]
+enum DraftKind { Atlas, Sprite }
+
+pub(crate) struct PendingLeave {
+    kind: DraftKind,
+    action: LeaveAction,
+}
+
+fn request(state: &mut EditorState, kind: Option<DraftKind>, action: LeaveAction) -> bool {
+    let Some(kind) = kind else { return false };
+    state.pending_sprite_leave = Some(PendingLeave { kind, action });
+    state.active_modal = ActiveModal::SpriteDraftLeave;
+    true
+}
+
+fn leaving_asset(state: &EditorState, next: Option<&Path>) -> Option<DraftKind> {
+    let current = state.selected_asset.as_deref();
+    if state.sprite_atlas.as_ref().is_some_and(|draft| draft.dirty() && current == Some(draft.path()) && next != Some(draft.path())) {
+        return Some(DraftKind::Atlas);
+    }
+    if state.sprite_import.as_ref().is_some_and(|draft| draft.dirty() && next != Some(draft.path())
+        && (current == Some(draft.path()) || next.is_some_and(crate::canvas_ops::image_asset)))
+    {
+        return Some(DraftKind::Sprite);
+    }
+    None
+}
+
+fn atlas_packing(state: &EditorState, next: Option<&Path>) -> bool {
+    state.sprite_atlas.as_ref().is_some_and(|draft| draft.packing() && next != Some(draft.path()))
+}
+
+pub(crate) fn guard_dynamic(name: &str, dbl: bool, state: &mut EditorState) -> bool {
+    let target = if let Some(index) = name.strip_prefix("ProjItem_").and_then(|raw| raw.parse::<usize>().ok()) {
+        state.project_items().get(index).filter(|entry| !entry.is_dir).map(|entry| entry.path.clone())
+    } else if let Some(index) = ["ProjDir_", "AssetRow_"].into_iter().find_map(|prefix| name.strip_prefix(prefix).and_then(|raw| raw.parse::<usize>().ok())) {
+        state.asset_index.get(index).filter(|entry| !entry.is_dir).map(|entry| entry.path.clone())
+    } else if matches!(name, "AssetDir_Root" | "ProjDir_Root" | "HierSceneRoot") || ["Fav_", "Crumb_", "EntityRow_"].into_iter().any(|prefix| name.starts_with(prefix)) {
+        None
+    } else { return false };
+    if atlas_packing(state, target.as_deref()) { return true; }
+    let kind = leaving_asset(state, target.as_deref());
+    request(state, kind, LeaveAction::Dynamic(name.into(), dbl))
+}
+
+pub(crate) fn select_slice(state: &mut EditorState, path: PathBuf, id: u32) {
+    if atlas_packing(state, Some(&path)) { return; }
+    if let Some(kind) = leaving_asset(state, Some(&path)) {
+        request(state, Some(kind), LeaveAction::Slice(path, id));
+    } else {
+        state.focus_panel = FocusPanel::Project;
+        inspect_asset(state, path);
+        state.project_sprite_slice = id;
+    }
+}
+
+fn contains_tab(node: &DockNode, id: &str) -> bool {
+    match node {
+        DockNode::Tabs { tabs, .. } => tabs.iter().any(|tab| tab.id == id),
+        DockNode::Split { first, second, .. } => contains_tab(first, id) || contains_tab(second, id),
+    }
+}
+
+fn closes_tab(name: &str, state: &EditorState, id: &str) -> bool {
+    if let Some(window) = name.strip_prefix("FloatClose_").and_then(|raw| raw.parse::<u64>().ok()) {
+        return state.dock.floating.iter().any(|floating| floating.window_id == window && contains_tab(&floating.root, id));
+    }
+    let tab = if name == "DockCtx_Close" { state.context_dock_target.clone() } else { parse_dock_tab_id(name, "DockClose_") };
+    tab.and_then(|(path, index)| state.dock.get_tab(&path, index)).is_some_and(|tab| tab.id == id)
+}
+
+pub(crate) fn guard_command(name: &str, state: &mut EditorState) -> bool {
+    if atlas_packing(state, None) && (closes_tab(name, state, "inspector") || name == "AssetCreate_SpriteAtlas" || name.starts_with("SpriteAtlasLocate_")) {
+        return true;
+    }
+    let kind = if name.starts_with("DockClose_") || name.starts_with("FloatClose_") || name == "DockCtx_Close" {
+        if closes_tab(name, state, "sprite_editor") && state.sprite_import.as_ref().is_some_and(|draft| draft.dirty()) {
+            Some(DraftKind::Sprite)
+        } else if closes_tab(name, state, "inspector") { leaving_asset(state, None) } else { None }
+    } else if name == "AssetCreate_SpriteAtlas" || name.starts_with("SpriteAtlasLocate_") {
+        leaving_asset(state, None)
+    } else if name == "SpriteEditorOpenBtn" {
+        leaving_asset(state, state.selected_asset.as_deref())
+    } else { return false };
+    request(state, kind, LeaveAction::Command(name.into()))
+}
+
+pub(crate) fn stay(state: &mut EditorState) {
+    state.pending_sprite_leave = None;
+    state.active_modal = ActiveModal::None;
+}
+
+pub(crate) fn command(name: &str, state: &mut EditorState, app: &mut App, renderer: Option<&mut SceneRenderer>) -> bool {
+    if state.active_modal != ActiveModal::SpriteDraftLeave { return false; }
+    if matches!(name, "SpriteDraftStay" | "CloseModalBtn" | "ModalBackdrop") { stay(state); return true; }
+    let Some(pending) = state.pending_sprite_leave.as_ref() else { return false };
+    match name {
+        "SpriteDraftApply" => {
+            let applied = match pending.kind {
+                DraftKind::Atlas => crate::sprite_atlas_ui::save(state, false),
+                DraftKind::Sprite => state.sprite_import.as_ref().map(|draft| draft.path().to_owned())
+                    .is_some_and(|path| crate::sprite_slice_editor::apply_checked(state, app, &path)),
+            };
+            if !applied { return true; }
+        }
+        "SpriteDraftDiscard" => match pending.kind {
+            DraftKind::Atlas => crate::sprite_atlas_ui::revert(state),
+            DraftKind::Sprite => crate::sprite_importer::revert(state),
+        },
+        _ => return false,
+    }
+    let action = state.pending_sprite_leave.take().unwrap().action;
+    state.active_modal = ActiveModal::None;
+    match action {
+        LeaveAction::Dynamic(name, dbl) => route_dynamic_click(&name, dbl, state, app, renderer),
+        LeaveAction::Command(name) => { handle_unity_command(&name, state, app, renderer); }
+        LeaveAction::Slice(path, id) => select_slice(state, path, id),
+    }
+    true
+}
+
+pub(crate) fn build(tree: &mut UiTree, parent: UiNodeId, state: &EditorState, width: f32) {
+    let Some(pending) = &state.pending_sprite_leave else { return };
+    let (path, error, can_apply) = match pending.kind {
+        DraftKind::Atlas => {
+            let Some(draft) = &state.sprite_atlas else { return };
+            (draft.path(), draft.leave_error(), draft.can_apply())
+        }
+        DraftKind::Sprite => {
+            let Some(draft) = &state.sprite_import else { return };
+            (draft.path(), draft.diagnostics().next(), draft.can_apply())
+        }
+    };
+    let content = crate::kit::row(tree, "SpriteDraftLeaveActions", 30.0, 8.0, [12.0, 0.0]);
+    for (id, label, enabled) in [("SpriteDraftApply", "Apply", can_apply), ("SpriteDraftDiscard", "Discard", true), ("SpriteDraftStay", "Stay", true)] {
+        guarded_action(tree, state, content, id, label, enabled);
+    }
+    tree.add_child(parent, content);
+    let title = crate::kit::text(tree, "SpriteDraftLeaveAsset", &path.file_name().unwrap_or_default().to_string_lossy(), 12.0, pk::TEXT, FontKind::Sans, Some(width - 20.0));
+    tree.add_child(parent, title);
+    if let Some(error) = error { issue(tree, parent, "SpriteDraftLeaveError", &error, width - 20.0); }
+}

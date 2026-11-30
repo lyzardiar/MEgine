@@ -19,7 +19,7 @@ struct Placement {
     start: [u32; 2],
 }
 
-pub(super) fn pack(atlas: &PreparedAtlas, dir: &Path) -> Result<SpriteAtlasManifest, AssetError> {
+fn layout(atlas: &PreparedAtlas) -> Result<Vec<Page>, AssetError> {
     let mut pages: Vec<Page> = Vec::new();
     let mut entries: Vec<_> = atlas.entries.iter().collect();
     entries.sort_unstable_by_key(|&(&key, region)| (Reverse(atlas.sources[&key.guid].srgb), Reverse(region.rect_px[3]), Reverse(region.rect_px[2]), key));
@@ -43,8 +43,17 @@ pub(super) fn pack(atlas: &PreparedAtlas, dir: &Path) -> Result<SpriteAtlasManif
         page.used[1] = page.used[1].max(start[1] + required.height as u32);
         page.placements.push(Placement { key, region, start });
     }
+    Ok(pages)
+}
+
+pub(super) fn validate_layout(atlas: &PreparedAtlas) -> Result<(), AssetError> { layout(atlas).map(|_| ()) }
+
+pub(super) fn pack(atlas: &PreparedAtlas, dir: &Path) -> Result<SpriteAtlasManifest, AssetError> {
+    let pages = layout(atlas)?;
     let mut manifest = SpriteAtlasManifest { magic: MANIFEST_MAGIC.into(), schema_version: VERSION, atlas_guid: atlas.guid, content_key: atlas.content_key.clone(), pages: Vec::new(), entries: Vec::new() };
-    for (index, page) in pages.into_iter().enumerate() { encode_page(atlas, dir, &mut manifest, index as u32, page)?; }
+    for (index, page) in pages.into_iter().enumerate() {
+        encode_page(atlas, dir, &mut manifest, index as u32, page).map_err(|err| invalid(format!("Encode page_index {index}: {err}")))?;
+    }
     manifest.entries.sort_unstable_by_key(|entry| entry.key);
     Ok(manifest)
 }

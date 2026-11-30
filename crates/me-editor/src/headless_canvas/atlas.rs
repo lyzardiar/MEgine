@@ -13,6 +13,8 @@ use std::path::Path;
 use winit::event::{ElementState, MouseButton};
 
 pub(super) mod project_slices;
+#[cfg(test)]
+mod sprite_recovery;
 
 const PACK: &str = "assets/sprite-atlas-pixel-perfect";
 const ATLAS: &str = "assets/sprite-atlas-pixel-perfect/Fixture.spriteatlas.ron";
@@ -67,10 +69,20 @@ fn verify_cold_preview(editor: &mut Verification, project: &Path, output: &Path)
     let highlight_pixels = preview_pixels(&after, highlight, warm).saturating_sub(preview_pixels(&before, highlight, warm));
     assert!(highlight_pixels > 0, "selected outline must be visible in the captured pixels");
     editor.click("SpriteAtlasPackBtn");
+    wait_for_pack(editor);
     assert_eq!(crate::sprite_atlas_ui::preview_atlas_page(&editor.state), Some((atlas_path, entry.page_index)));
     assert!(find_named_rect(&editor.tree(), "AtlasEntryDetail").is_some());
     println!("Cold Sprite Atlas: 3 published pages, first page texture visible, {highlight_pixels} new highlight pixels for slice #3, selection retained after Repack");
     Ok(())
+}
+
+fn wait_for_pack(editor: &mut Verification) {
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(60);
+    while editor.state.sprite_atlas.as_ref().is_some_and(crate::sprite_atlas_ui::AtlasDraft::packing) {
+        assert!(std::time::Instant::now() < deadline, "Sprite Atlas Pack timed out");
+        std::thread::sleep(std::time::Duration::from_millis(10));
+        crate::sprite_atlas_ui::poll_pack(&mut editor.state);
+    }
 }
 
 fn preview_pixels(image: &image::RgbaImage, rect: UiRect, mut matches: impl FnMut([u8; 4]) -> bool) -> usize {
@@ -137,6 +149,7 @@ fn verify_authoring(editor: &mut Verification, project: &Path, output: &Path) ->
 
     select_asset(editor, &project.join(ATLAS));
     editor.click("SpriteAtlasPackBtn");
+    wait_for_pack(editor);
     editor.capture(&output.join("02-atlas-inspector.png"))?;
     let catalog = me_asset::SpriteAtlasCatalog::open(project, &me_asset::SpriteAssetIndex::scan(project)?)?;
     let (_, packed) = catalog.lookup(me_asset::SpriteKey { guid: meta.guid, slice_id: 3 }).expect("Editor Pack published slice #3");
@@ -204,6 +217,7 @@ fn verify_atlas_create(output: &Path) -> VerifyResult {
     editor.click("SpriteAtlasAddFolderBtn");
     editor.click("SpriteAtlasFolder_current");
     editor.click("SpriteAtlasPackBtn");
+    wait_for_pack(&mut editor);
     let atlas = me_asset::SpriteAtlas::load(&path)?;
     assert_eq!(atlas.entries.len(), 1);
     let catalog = me_asset::SpriteAtlasCatalog::open(&project, &me_asset::SpriteAssetIndex::scan(&project)?)?;

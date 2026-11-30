@@ -8,8 +8,12 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 
 mod packing;
+mod draft_validation;
+pub use draft_validation::validate_atlas_draft;
 #[cfg(test)]
 mod tests;
+#[cfg(test)]
+mod recovery_tests;
 
 const CACHE_PATH: &str = "Library/Cache/sprite-atlas";
 const VERSION: u32 = 1;
@@ -53,9 +57,9 @@ impl SpriteAtlas {
     }
 
     fn validate_parameters(&self) -> Result<(), AssetError> {
-        if self.schema_version != VERSION || !matches!(self.max_page_size, 2048 | 4096) || !(2..=8).contains(&self.padding_px) {
-            return Err(invalid("expected schema 1, maximum page size 2048 or 4096, and padding in 2..=8"));
-        }
+        if self.schema_version != VERSION { return Err(invalid(format!("Unsupported Atlas schema {}; expected {VERSION}", self.schema_version))); }
+        if !matches!(self.max_page_size, 2048 | 4096) { return Err(invalid(format!("Max Page Size is {} px; choose 2048 or 4096 px", self.max_page_size))); }
+        if !(2..=8).contains(&self.padding_px) { return Err(invalid(format!("Padding is {} px; enter an integer in 2..=8 px", self.padding_px))); }
         Ok(())
     }
 }
@@ -168,6 +172,8 @@ impl SpriteAtlasCatalog {
 
     pub fn is_current(&self, atlas_guid: AssetGuid) -> bool { self.current.contains(&atlas_guid) }
 
+    pub fn stale_reason(&self, atlas_guid: AssetGuid) -> Option<&str> { self.stale.get(&atlas_guid).map(String::as_str) }
+
     pub fn manifest(&self, atlas_guid: AssetGuid) -> Option<&SpriteAtlasManifest> {
         self.manifests.get(&atlas_guid).map(|(_, manifest)| manifest)
     }
@@ -207,10 +213,18 @@ impl SpriteAtlasCatalog {
 
 /// Bake or reuse immutable atlas generations, then replace one shared catalog index.
 pub fn bake_sprite_atlases(project: &Path, clean: bool) -> Result<Vec<SpriteAtlasManifest>, AssetError> {
-    let prepared = snapshot(project)?;
+    bake(project, clean, || {})
+}
+
+fn bake(project: &Path, clean: bool, before_recheck: impl FnOnce()) -> Result<Vec<SpriteAtlasManifest>, AssetError> {
     let index_path = SpriteAtlasCatalog::index_path(project);
-    if prepared.is_empty() && !index_path.exists() { return Ok(Vec::new()); }
     let root = project.join(CACHE_PATH);
+    std::fs::create_dir_all(&root).map_err(|err| invalid(format!("Open atlas cache {}: {err}", root.display())))?;
+    let lock = std::fs::OpenOptions::new().create(true).truncate(false).read(true).write(true).open(root.join("publish.lock"))
+        .map_err(|err| invalid(format!("Open atlas publication lock: {err}")))?;
+    lock.try_lock().map_err(|err| invalid(format!("Atlas publication is busy or unavailable: {err}. Retry Pack.")))?;
+    let prepared = snapshot(project).map_err(|err| invalid(format!("Validate pack inputs: {err}")))?;
+    if prepared.is_empty() && !index_path.exists() { return Ok(Vec::new()); }
     let previous = load_published(project).unwrap_or_default();
     let mut next = PublishedCatalog::default();
     let mut manifests = Vec::new();
@@ -225,10 +239,10 @@ pub fn bake_sprite_atlases(project: &Path, clean: bool) -> Result<Vec<SpriteAtla
         }
         let id = crate::file::unique_name();
         let stage = TempGeneration(root.join("generations").join(format!(".stage-{id}")));
-        std::fs::create_dir_all(&stage.0)?;
-        let manifest = packing::pack(atlas, &stage.0)?;
-        write_ron(&stage.0.join("manifest.ron"), &manifest)?;
-        let manifest = complete_manifest(&stage.0, atlas)?;
+        std::fs::create_dir_all(&stage.0).map_err(|err| invalid(format!("Stage atlas {}: {err}", atlas.guid)))?;
+        let manifest = packing::pack(atlas, &stage.0).map_err(|err| invalid(format!("Pack atlas {}: {err}", atlas.guid)))?;
+        write_ron(&stage.0.join("manifest.ron"), &manifest).map_err(|err| invalid(format!("Write atlas {} manifest: {err}", atlas.guid)))?;
+        let manifest = complete_manifest(&stage.0, atlas).map_err(|err| invalid(format!("Verify staged atlas {}: {err}", atlas.guid)))?;
         if let Some((record, old)) = existing && old == manifest {
             next.atlases.push(record.clone());
         } else {
@@ -239,19 +253,27 @@ pub fn bake_sprite_atlases(project: &Path, clean: bool) -> Result<Vec<SpriteAtla
         }
         manifests.push(manifest);
     }
-    let current = snapshot(project)?;
+    before_recheck();
+    let current = snapshot(project).map_err(|err| invalid(format!("Out of date: recheck pack inputs: {err}. Previous catalog retained; retry Repack.")))?;
     if !current.iter().map(|atlas| (atlas.guid, &atlas.content_key)).eq(prepared.iter().map(|atlas| (atlas.guid, &atlas.content_key))) {
-        return Err(invalid("inputs changed during packing; the previous catalog remains active"));
+        return Err(invalid("Out of date: inputs changed during packing. Previous catalog retained; retry Repack."));
     }
-    for (stage, target) in pending { std::fs::rename(&stage.0, target)?; }
-    if next != previous || !index_path.is_file() { write_ron(&index_path, &next)?; }
+    let mut unpublished = Vec::new();
+    for (stage, target) in pending {
+        std::fs::rename(&stage.0, &target).map_err(|err| invalid(format!("Finalize atlas generation {}: {err}", target.display())))?;
+        unpublished.push(TempGeneration(target));
+    }
+    if next != previous || !index_path.is_file() {
+        write_ron(&index_path, &next).map_err(|err| invalid(format!("Publish atlas index {}: {err}", index_path.display())))?;
+    }
+    for generation in &mut unpublished { generation.0.clear(); }
     Ok(manifests)
 }
 
 struct TempGeneration(PathBuf);
 
 impl Drop for TempGeneration {
-    fn drop(&mut self) { let _ = std::fs::remove_dir_all(&self.0); }
+    fn drop(&mut self) { if !self.0.as_os_str().is_empty() { let _ = std::fs::remove_dir_all(&self.0); } }
 }
 
 #[derive(Debug)]
@@ -324,7 +346,7 @@ fn prepare(project: &Path, index: &SpriteAssetIndex, guid: AssetGuid, atlas: &Sp
     for entry in &atlas.entries {
         match entry {
             SpriteAtlasEntry::Sprite { guid, path, slice_id } => {
-                index.resolve(Some(*guid), path)?;
+                index.resolve(Some(*guid), path).map_err(|err| invalid(format!("Sprite member {path} / GUID {guid} slice #{slice_id}: {err}")))?;
                 keys.insert(SpriteKey { guid: *guid, slice_id: *slice_id });
             }
             SpriteAtlasEntry::Folder { path } => {
@@ -356,8 +378,9 @@ fn prepare(project: &Path, index: &SpriteAssetIndex, guid: AssetGuid, atlas: &Sp
         let source = index.resolve(Some(key.guid), "")?;
         let settings = &source.meta.sprite;
         if let std::collections::btree_map::Entry::Vacant(entry) = sources.entry(key.guid) {
-            let bytes = std::fs::read(&source.path)?;
-            let (w, h) = image::ImageReader::new(std::io::Cursor::new(&bytes)).with_guessed_format()?.into_dimensions()?;
+            let bytes = std::fs::read(&source.path).map_err(|err| invalid(format!("Read source {}: {err}", source.relative)))?;
+            let (w, h) = (|| -> image::ImageResult<_> { image::ImageReader::new(std::io::Cursor::new(&bytes)).with_guessed_format()?.into_dimensions() })()
+                .map_err(|err| invalid(format!("Read source dimensions {}: {err}", source.relative)))?;
             settings.validate_slices([w, h]).map_err(|error| invalid(format!("{}: {error}", source.relative)))?;
             entry.insert(SourceContent { hash: blake3::hash(&bytes), bytes, size: [w, h], srgb: settings.srgb });
         }
@@ -366,7 +389,7 @@ fn prepare(project: &Path, index: &SpriteAssetIndex, guid: AssetGuid, atlas: &Sp
         let [_, _, w, h] = region.rect_px;
         let padding = atlas.padding_px * 2;
         if w.checked_add(padding).is_none_or(|w| w > atlas.max_page_size) || h.checked_add(padding).is_none_or(|h| h > atlas.max_page_size) {
-            return Err(invalid(format!("Sprite GUID {} slice {} ({w}x{h}, padding {}) exceeds maximum {}x{}", key.guid, key.slice_id, atlas.padding_px, atlas.max_page_size, atlas.max_page_size)));
+            return Err(invalid(format!("Sprite {} / GUID {} slice #{} ({w}×{h} px, padding {} px) exceeds maximum {}×{} px", source.relative, key.guid, key.slice_id, atlas.padding_px, atlas.max_page_size, atlas.max_page_size)));
         }
         hasher.update(key.guid.as_bytes());
         hasher.update(&key.slice_id.to_le_bytes());

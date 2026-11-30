@@ -88,6 +88,8 @@ mod script_debug_ui;
 mod sprite_importer;
 mod sprite_atlas_ui;
 mod sprite_slice_editor;
+mod sprite_draft_feedback;
+mod sprite_draft_leave;
 mod state;
 mod theme_ext;
 mod rule_tile_actions;
