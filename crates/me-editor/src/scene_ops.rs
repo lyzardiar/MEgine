@@ -18,6 +18,10 @@ use me_scene::{
 use me_ui::DockTab;
 
 impl EditorState {
+    pub(crate) fn update_tilemap_physics_project(&self, app: &mut App) {
+        me_scene::set_tilemap_physics_project(&mut app.world, &self.project_root, self.asset_index_revision);
+    }
+
     pub fn select_by_name(&mut self, app: &mut App, target: &str) {
         let mut q = app.world.query::<(Entity, &SceneName)>();
         if let Some((e, _)) = q.iter(&app.world).find(|(_, n)| n.0 == target) {
@@ -65,6 +69,7 @@ impl EditorState {
         crate::physics_2d::commit_field(self, app, false);
         let snapshot = capture_scene_snapshot(&mut app.world, "EditWorldBackup");
         reset_physics_2d(&mut app.world, snapshot.physics_2d);
+        self.update_tilemap_physics_project(app);
         sync_bodies_and_colliders_2d(&mut app.world);
         self.edit_snapshot = Some(snapshot);
         self.edit_transactions = app.world.remove_resource::<TransactionLog>();
@@ -111,6 +116,7 @@ impl EditorState {
         self.is_paused = true;
         self.release_game_input();
         self.flush_game_input(app);
+        self.update_tilemap_physics_project(app);
         let mut time = app.world.resource_mut::<Time>();
         time.fixed_accumulator = 0.0;
         let step_dt = time.fixed_dt;
@@ -159,6 +165,8 @@ impl EditorState {
         self.selected = None;
         self.select_entity(restored_sel, app);
         self.insp_scroll = self.pre_play_insp_scroll;
+        self.update_tilemap_physics_project(app);
+        me_scene::sync_edit_tilemap_physics(&mut app.world);
         app.tick_edit_only();
         let ms = t0.elapsed().as_secs_f64() * 1000.0;
         self.log("INFO", format!("Exited Play Mode & restored ({ms:.2} ms)"));

@@ -16,7 +16,7 @@ use me_render::{
     Camera3D, DirectionalLight, FrameTarget, MeshRenderer, PointLight, RenderPlugin,
 };
 use me_project::{Project, ProjectError, Role, StartupReporter};
-use me_scene::{load_scene_bin, load_scene_ron, restore_scene_snapshot};
+use me_scene::{TilemapPhysicsPlugin, load_scene_bin, load_scene_ron, restore_scene_snapshot, set_tilemap_physics_project};
 use me_script::ScriptPlugin;
 use me_ui_bridge::{CanvasRuntime, GameUiBridgePlugin, PointerAction};
 use presentation::Presentation;
@@ -32,6 +32,8 @@ use winit::window::{Window, WindowId};
 fn build_app(project: &Path, scene_path: Option<&Path>) -> Result<App, String> {
     let mut app = App::new();
     app.add_plugin(CorePlugin).add_plugin(RenderPlugin).add_plugin(PhysicsPlugin).add_plugin(ScriptPlugin).add_plugin(GameUiBridgePlugin);
+    app.add_plugin(TilemapPhysicsPlugin);
+    set_tilemap_physics_project(&mut app.world, project, 0);
     if let Some(path) = scene_path {
         let path = project.join(path);
         let name = path.file_name().and_then(|name| name.to_str()).unwrap_or("");

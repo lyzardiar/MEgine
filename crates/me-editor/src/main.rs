@@ -75,7 +75,7 @@ use me_render::{
     builtin_mesh_aabb, Camera3D, DirectionalLight, ExtractedScene, MeshRenderer, PointLight,
     RenderPipelineAsset, RenderPlugin,
 };
-use me_scene::ScenePlugin;
+use me_scene::{ScenePlugin, TilemapPhysicsPlugin};
 use me_script::ScriptPlugin;
 use me_ui::{PaintOutput, SplitAxis, UiTree};
 use mesh_inspector::resolve_mesh_meta;
@@ -96,6 +96,7 @@ pub(crate) fn build_editor_app(headless_audio: bool) -> App {
         .add_plugin(ScenePlugin)
         .add_plugin(me_ui_bridge::GameUiBridgePlugin)
         .add_plugin(PhysicsPlugin)
+        .add_plugin(TilemapPhysicsPlugin)
         .add_plugin(AudioPlugin { headless: headless_audio })
         .add_plugin(AnimPlugin)
         .add_plugin(ScriptPlugin)
@@ -554,10 +555,12 @@ impl ApplicationHandler for NativeEditorRunner {
                     };
                     let cpu_t0 = Instant::now();
                     self.controls.apply_camera_fly(&mut self.editor_state, &mut self.app, dt_sec);
+                    self.editor_state.update_tilemap_physics_project(&mut self.app);
                     self.editor_state.flush_game_input(&mut self.app);
                     if self.editor_state.is_playing && !self.editor_state.is_paused {
                         self.app.tick(dt_sec * self.editor_state.time_scale.clamp(0.0, 4.0));
                     } else {
+                        if !self.editor_state.is_playing { me_scene::sync_edit_tilemap_physics(&mut self.app.world); }
                         self.app.tick_edit_only();
                     }
                     physics_2d::report_diagnostics(&mut self.editor_state, &mut self.app);

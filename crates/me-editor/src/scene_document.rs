@@ -78,6 +78,8 @@ impl EditorState {
         if let Some(dir) = path.parent().filter(|dir| dir.starts_with(&self.assets_root)) {
             self.open_folder(dir.to_owned());
         }
+        self.update_tilemap_physics_project(app);
+        me_scene::sync_edit_tilemap_physics(&mut app.world);
         app.tick_edit_only();
         crate::physics_2d::report_diagnostics(self, app);
         self.log("INFO", format!("Opened scene '{}'", self.rel_path(&path)));

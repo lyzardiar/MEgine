@@ -7,6 +7,7 @@
 mod canvas;
 pub mod format;
 mod hierarchy;
+mod tilemap_physics;
 pub mod transaction;
 
 pub use canvas::{ButtonClickBinding, CanvasCameraBinding, CanvasRenderMode, CanvasScaleMode, CanvasScaler, RectTransform, RuntimeCanvasCameraBinding, UiButton, UiCanvas, UiImage, UiText, UiTextAlignH, UiTextAlignV};
@@ -18,6 +19,7 @@ pub use format::{
     SerializedUiCanvas, SerializedUiImage, SerializedUiText,
 };
 pub use me_ecs::{HierarchyOrder, SiblingIndex, SiblingOrdinal, sibling_sort_key};
+pub use tilemap_physics::{TilemapPhysicsPlugin, set_tilemap_physics_project, sync_edit_tilemap_physics};
 pub use transaction::{
     CommittedTransaction, DryRunReport, SceneOp, SceneSubtree, TransactionBatch, TransactionLog, TxError, capture_scene_subtree,
 };

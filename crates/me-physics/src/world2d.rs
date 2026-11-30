@@ -1,12 +1,12 @@
 use crate::{
-    BodyKind, ComputedTileColliderChunks2D, PhysicsEvents2D, PhysicsSettings2D, SceneLayer, TilemapCollider2D,
+    BodyKind, ComputedTileColliderChunks2D, PhysicsEvents2D, PhysicsSettings2D, SceneLayer, TileColliderProvider2D, TilemapCollider2D,
     colliders2d::{ColliderBinding, ColliderSlot, collider_specs},
     events2d::{EventCollector, Overlaps, order_key},
     transforms2d::{HierarchyTransform, TransformFrame, hierarchy_transform, local_from_pose, pose_changed},
 };
 pub use crate::components2d::{Collider2D, ColliderShape2D, RigidBody2D};
 use me_app::Time;
-use me_base::Vec2;
+use me_base::{Mat4, Vec2};
 use me_ecs::{Entity, HierarchyOrder, LocalTransform, Or, ParentEntity, Resource, With, World, bevy_ecs};
 use rapier2d::prelude::*;
 use std::collections::{BTreeMap, HashMap, HashSet};
@@ -23,6 +23,12 @@ pub(crate) struct ColliderOwner {
     pub entity: Entity,
     pub group: u32,
     pub is_sensor: bool,
+}
+
+struct ColliderReplacement {
+    handle: ColliderHandle,
+    owner: ColliderOwner,
+    slot: ColliderSlot,
 }
 
 #[derive(Clone, Copy, Eq, Hash, PartialEq)]
@@ -55,7 +61,7 @@ pub struct PhysicsWorld2D {
     pub(crate) collider_to_entity: HashMap<ColliderHandle, ColliderOwner>,
     pub(crate) orders: HashMap<Entity, u32>,
     overlaps: Overlaps,
-    replaced_colliders: Vec<ColliderHandle>,
+    replaced_colliders: Vec<ColliderReplacement>,
     changed_sensors: HashSet<ColliderHandle>,
     diagnostics: HashSet<(Entity, Diagnostic)>,
     warned_gravity: bool,
@@ -150,7 +156,7 @@ impl PhysicsWorld2D {
     fn remove_body_and_colliders(&mut self, world: &World, entity: Entity, events: &mut PhysicsEvents2D) {
         if let Some(bindings) = self.entity_to_colliders.remove(&entity) {
             for binding in bindings.into_values() {
-                self.remove_collider(world, binding.handle, false, events);
+                self.remove_collider(world, binding.handle, None, events);
             }
         }
         if let Some(binding) = self.entity_to_body.remove(&entity) {
@@ -160,12 +166,12 @@ impl PhysicsWorld2D {
         }
     }
 
-    fn remove_collider(&mut self, world: &World, handle: ColliderHandle, replacing: bool, events: &mut PhysicsEvents2D) {
-        self.collider_to_entity.remove(&handle);
+    fn remove_collider(&mut self, world: &World, handle: ColliderHandle, replacement: Option<ColliderSlot>, events: &mut PhysicsEvents2D) {
+        let owner = self.collider_to_entity.remove(&handle).unwrap();
         self.changed_sensors.remove(&handle);
-        if replacing {
+        if let Some(slot) = replacement.filter(|_| self.overlaps.has_collider(handle)) {
             // The solver can report contact on the replacement in this substep.
-            self.replaced_colliders.push(handle);
+            self.replaced_colliders.push(ColliderReplacement { handle, owner, slot });
         } else {
             self.overlaps.remove_collider(handle, world, &self.orders, events);
         }
@@ -206,11 +212,11 @@ impl PhysicsWorld2D {
         Some(handle)
     }
 
-    fn sync_colliders(&mut self, world: &World, entity: Entity, frame: TransformFrame, parent: Option<RigidBodyHandle>, events: &mut PhysicsEvents2D) {
+    fn sync_colliders(&mut self, world: &World, entity: Entity, frame: TransformFrame, matrix: Mat4, parent: Option<RigidBodyHandle>, events: &mut PhysicsEvents2D) {
         let layer = world.get::<SceneLayer>(entity).map_or(0, |layer| layer.0.min(31));
         let group = 1u32 << layer;
         let computed = world.get::<ComputedTileColliderChunks2D>(entity);
-        let specs = collider_specs(frame, parent.is_some(), group, world.get::<Collider2D>(entity).copied(),
+        let specs = collider_specs(frame, matrix, parent.is_some(), group, world.get::<Collider2D>(entity).copied(),
             world.get::<TilemapCollider2D>(entity).copied(), computed);
         let mut previous = self.entity_to_colliders.remove(&entity).unwrap_or_default();
         let mut current = BTreeMap::new();
@@ -253,7 +259,7 @@ impl PhysicsWorld2D {
             if let Some(previous) = previous {
                 let replacing = shape.is_some() && self.collider_set[previous.handle].parent() == parent
                     && previous.spec.surface.sensor == spec.surface.sensor;
-                self.remove_collider(world, previous.handle, replacing, events);
+                self.remove_collider(world, previous.handle, replacing.then_some(slot), events);
             }
             if let Some(shape) = shape {
                 let collider = spec.surface.build(shape, spec.pose);
@@ -266,8 +272,12 @@ impl PhysicsWorld2D {
                 current.insert(slot, ColliderBinding { handle, spec });
             }
         }
-        for binding in previous.into_values() {
-            self.remove_collider(world, binding.handle, false, events);
+        let surviving_chunk = current.range(ColliderSlot::Chunk([i32::MIN; 2])..).next().map(|(_, binding)| binding.spec.surface.sensor);
+        for (slot, binding) in previous {
+            // A contour may move to another owner chunk after a split or merge.
+            // Keep the old pair counted until the solver sees the new owner.
+            let replacing = matches!(slot, ColliderSlot::Chunk(_)) && surviving_chunk == Some(binding.spec.surface.sensor);
+            self.remove_collider(world, binding.handle, replacing.then_some(slot), events);
         }
         if !current.is_empty() {
             self.entity_to_colliders.insert(entity, current);
@@ -312,8 +322,18 @@ impl PhysicsWorld2D {
         self.cleanup(world, &active, events);
         for &(entity, frame) in &frames {
             let handle = self.sync_body(world, entity, world.get::<RigidBody2D>(entity).copied(), frame, events);
-            self.sync_colliders(world, entity, frame, handle, events);
+            self.sync_colliders(world, entity, frame, hierarchy[&entity].matrix, handle, events);
         }
+        self.replaced_colliders.retain(|replacement| {
+            let bindings = self.entity_to_colliders.get(&replacement.owner.entity);
+            let live = bindings.and_then(|bindings| match replacement.slot {
+                ColliderSlot::Single => bindings.get(&ColliderSlot::Single),
+                ColliderSlot::Chunk(_) => bindings.range(ColliderSlot::Chunk([i32::MIN; 2])..).next().map(|(_, binding)| binding),
+            });
+            let retain = live.is_some_and(|binding| binding.spec.surface.sensor == replacement.owner.is_sensor);
+            if !retain { self.overlaps.remove_collider(replacement.handle, world, &self.orders, events); }
+            retain
+        });
         frames
     }
 
@@ -357,8 +377,8 @@ impl PhysicsWorld2D {
             collector.restore_intersections(&self.narrow_phase, intersections);
             self.overlaps.collect(collector, &self.collider_to_entity, &self.orders, events);
         }
-        for handle in self.replaced_colliders.drain(..) {
-            self.overlaps.remove_collider(handle, world, &self.orders, events);
+        for replacement in self.replaced_colliders.drain(..) {
+            self.overlaps.remove_collider(replacement.handle, world, &self.orders, events);
         }
     }
 
@@ -454,6 +474,9 @@ pub(crate) fn step_physics_2d_system(world: &mut World) {
 }
 
 fn synchronize_physics(world: &mut World, dt: Option<f32>) {
+    if let Some(provider) = world.get_resource::<TileColliderProvider2D>().map(|provider| provider.0) {
+        provider(world);
+    }
     world.resource_scope(|world, mut physics: me_ecs::Mut<PhysicsWorld2D>| {
         let mut events = PhysicsEvents2D::default();
         let frames = physics.synchronize(world, &mut events);

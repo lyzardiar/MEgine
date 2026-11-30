@@ -90,9 +90,9 @@ impl Geometry {
             Self::Single(ColliderShape2D::CapsuleX { half_height: 0.0, radius } | ColliderShape2D::CapsuleY { half_height: 0.0, radius }) => SharedShape::ball(radius),
             Self::Single(ColliderShape2D::CapsuleX { half_height, radius }) => SharedShape::capsule_x(half_height, radius),
             Self::Single(ColliderShape2D::CapsuleY { half_height, radius }) => SharedShape::capsule_y(half_height, radius),
-            Self::Chunk { mode, .. } => {
+            Self::Chunk { mode, signed_scale, .. } => {
                 let ColliderSlot::Chunk(coord) = slot else { return None };
-                return computed?.chunks.get(&coord)?.shape.build(mode, frame);
+                return computed?.chunks.get(&coord)?.shape.build(mode, TransformFrame { signed_scale, ..frame });
             }
         };
         Some(shape)
@@ -113,7 +113,7 @@ pub(crate) struct ColliderSpec {
 }
 
 pub(crate) fn collider_specs(
-    frame: TransformFrame, attached: bool, group: u32, collider: Option<Collider2D>,
+    frame: TransformFrame, matrix: me_base::Mat4, attached: bool, group: u32, collider: Option<Collider2D>,
     tilemap: Option<TilemapCollider2D>, computed: Option<&ComputedTileColliderChunks2D>,
 ) -> BTreeMap<ColliderSlot, ColliderSpec> {
     let pose_with_offset = |offset: Vec2| {
@@ -130,11 +130,12 @@ pub(crate) fn collider_specs(
         });
     }
     if let (Some(config), Some(computed)) = (tilemap.filter(|config| config.enabled), computed) {
-        let pose = pose_with_offset(frame.scaled_offset(config.offset));
+        let tile_frame = frame.tilemap_frame(matrix);
+        let pose = pose_with_offset(tile_frame.scaled_offset(config.offset));
         if pose.translation.is_finite() {
             specs.extend(computed.chunks.iter().map(|(&coord, chunk)| {
                 (ColliderSlot::Chunk(coord), ColliderSpec {
-                    geometry: Geometry::Chunk { revision: chunk.revision, signed_scale: frame.signed_scale, mode: config.geometry_mode },
+                    geometry: Geometry::Chunk { revision: chunk.revision, signed_scale: tile_frame.signed_scale, mode: config.geometry_mode },
                     surface: Surface::tilemap(config, group),
                     pose,
                 })
