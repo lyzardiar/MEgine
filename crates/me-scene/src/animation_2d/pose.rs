@@ -7,7 +7,8 @@ use me_anim::anim2d::{AnimationClip2D, TrackProperty2D, TrackSample2D};
 use me_base::AssetGuid;
 use me_ecs::ParentEntity;
 use me_render::{QuadChannel2D, QuadVisualOverrides2D, sprite_assets::SpriteReference};
-use std::collections::{HashMap, HashSet, hash_map::Entry};
+use me_render::sprite_skin::{SpriteSkin2D, SpriteSkinPose2D, resolved_sprite_rig_2d};
+use std::collections::{BTreeMap, HashMap, HashSet, hash_map::Entry};
 
 #[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]
 pub enum AnimationFaultKind2D {
@@ -19,6 +20,7 @@ pub enum AnimationFaultKind2D {
     MissingSpriteSlice,
     MotionMissing,
     Overridden,
+    UnknownJointTrack,
 }
 
 #[derive(Clone, Debug, Eq, Hash, PartialEq)]
@@ -40,6 +42,20 @@ pub struct AnimationDiagnostic2D {
     pub detail: String,
 }
 
+impl AnimationDiagnostic2D {
+    /// Continuous-fault identity for runtime and authoring log consumers.
+    pub fn dedup_key(&self) -> AnimationFaultKey2D {
+        let mut key = self.key.clone();
+        if key.kind == AnimationFaultKind2D::UnknownJointTrack && let Some(target) = self.target {
+            // Several players and slots may address the same joint of the same target.
+            key.player = target;
+            key.target_id = Some(target.to_bits());
+            key.slot = None;
+        }
+        key
+    }
+}
+
 #[derive(Clone, Debug, PartialEq)]
 pub struct AnimationWrite2D {
     pub channel: AnimationChannel2D,
@@ -52,8 +68,12 @@ pub struct AnimationWrite2D {
 pub struct AnimationPose2D {
     writes: Vec<AnimationWrite2D>,
     diagnostics: Vec<AnimationDiagnostic2D>,
+    fault_keys: HashSet<AnimationFaultKey2D>,
     winners: HashMap<AnimationChannel2D, Entity>,
 }
+
+#[derive(Resource)]
+struct PublishedBonePoseTargets2D(HashSet<Entity>);
 
 impl AnimationPose2D {
     pub fn writes(&self) -> &[AnimationWrite2D] { &self.writes }
@@ -61,6 +81,8 @@ impl AnimationPose2D {
     pub(super) fn drives(&self, channel: &AnimationChannel2D) -> bool { self.winners.contains_key(channel) }
 
     pub fn diagnostics(&self) -> &[AnimationDiagnostic2D] { &self.diagnostics }
+
+    pub(super) fn has_fault(&self, diagnostic: &AnimationDiagnostic2D) -> bool { self.fault_keys.contains(&diagnostic.dedup_key()) }
 
     /// Apply the pose only to an isolated preview world restored from an author snapshot.
     /// The map is the one returned by restore_scene_snapshot for that preview world.
@@ -71,6 +93,34 @@ impl AnimationPose2D {
             }
         }
         self.publish_visuals(preview, |target| entities.get(&target.to_bits()).copied());
+        self.publish_bone_poses(preview, |target| entities.get(&target.to_bits()).copied());
+    }
+
+    pub(super) fn publish_bone_poses(&self, world: &mut World, remap: impl Fn(Entity) -> Option<Entity>) {
+        let mut poses: HashMap<Entity, BTreeMap<_, _>> = HashMap::new();
+        for write in &self.writes {
+            if let (TrackProperty2D::BonePose2D(joint_id), AnimationValue2D::BonePose2D(pose)) = (write.channel.property, &write.value)
+                && let Some(target) = remap(write.channel.target) {
+                poses.entry(target).or_default().insert(joint_id, *pose);
+            }
+        }
+        if let Some(previous) = world.remove_resource::<PublishedBonePoseTargets2D>() {
+            for target in previous.0 {
+                if !poses.contains_key(&target) && let Ok(mut entity) = world.get_entity_mut(target) {
+                    entity.remove::<SpriteSkinPose2D>();
+                }
+            }
+        }
+        let mut published = HashSet::new();
+        for (target, overrides) in poses {
+            if let Ok(mut entity) = world.get_entity_mut(target) {
+                if entity.get::<SpriteSkinPose2D>().is_none_or(|pose| pose.overrides != overrides) {
+                    entity.insert(SpriteSkinPose2D { overrides });
+                }
+                published.insert(target);
+            }
+        }
+        if !published.is_empty() { world.insert_resource(PublishedBonePoseTargets2D(published)); }
     }
 
     pub(super) fn publish_visuals(&self, world: &mut World, remap: impl Fn(Entity) -> Option<Entity>) {
@@ -100,10 +150,14 @@ impl AnimationPose2D {
     }
 
     pub(super) fn motion_missing(&mut self, player: Entity, asset: AssetGuid, detail: String) {
-        self.diagnostics.push(AnimationDiagnostic2D {
+        self.record_fault(AnimationDiagnostic2D {
             key: AnimationFaultKey2D { player, asset, slot: None, target_id: None, property: None, kind: AnimationFaultKind2D::MotionMissing },
             target: None, winner: None, sprite: None, detail,
         });
+    }
+
+    fn record_fault(&mut self, fault: AnimationDiagnostic2D) {
+        if self.fault_keys.insert(fault.dedup_key()) { self.diagnostics.push(fault); }
     }
 
     pub(super) fn sample(&mut self, world: &World, owner: Entity, player: &AnimationPlayer2D, asset: AssetGuid, samples: impl Iterator<Item = TrackSample2D>, sprite_faults: &SpriteFaults2D) {
@@ -117,15 +171,21 @@ impl AnimationPose2D {
             let key = |kind| AnimationFaultKey2D {
                 player: owner, asset, slot: Some(sample.slot), target_id, property: Some(sample.property), kind,
             };
-            let mut fault = |kind, winner, sprite, detail| {
-                self.diagnostics.push(AnimationDiagnostic2D { key: key(kind), target, winner, sprite, detail });
-            };
+            let fault = |kind, winner, sprite, detail| AnimationDiagnostic2D { key: key(kind), target, winner, sprite, detail };
             let channel = match resolve_channel(world, target, target_id, sample.property) {
-                Ok(channel) => channel,
-                Err(kind) => { fault(kind, None, None, String::new()); continue; }
+                Ok(Some(channel)) => channel,
+                Ok(None) => continue,
+                Err(kind) => {
+                    let detail = match (kind, sample.property) {
+                        (AnimationFaultKind2D::UnknownJointTrack, TrackProperty2D::BonePose2D(joint_id)) => format!("joint #{joint_id} is missing in the target sprite rig"),
+                        _ => String::new(),
+                    };
+                    self.record_fault(fault(kind, None, None, detail));
+                    continue;
+                }
             };
             if let AnimationValue2D::Sprite(reference) = &value && let Some(error) = sprite_faults.get(reference) {
-                fault(AnimationFaultKind2D::MissingSpriteSlice, None, Some(reference.clone()), error.clone());
+                self.record_fault(fault(AnimationFaultKind2D::MissingSpriteSlice, None, Some(reference.clone()), error.clone()));
                 continue;
             }
             match self.winners.entry(channel) {
@@ -135,7 +195,7 @@ impl AnimationPose2D {
                 }
                 Entry::Occupied(winner) => {
                     let winner = *winner.get();
-                    fault(AnimationFaultKind2D::Overridden, Some(winner), None, String::new());
+                    self.record_fault(fault(AnimationFaultKind2D::Overridden, Some(winner), None, String::new()));
                 }
             }
         }
@@ -152,19 +212,27 @@ pub fn sample_animation_preview_2d(world: &World, player: Entity, clip_guid: Ass
     pose
 }
 
-fn resolve_channel(world: &World, target: Option<Entity>, target_id: Option<u64>, property: TrackProperty2D) -> Result<AnimationChannel2D, AnimationFaultKind2D> {
+fn resolve_channel(world: &World, target: Option<Entity>, target_id: Option<u64>, property: TrackProperty2D) -> Result<Option<AnimationChannel2D>, AnimationFaultKind2D> {
     use AnimationFaultKind2D::*;
     use TrackProperty2D::*;
     let target = target.ok_or(if target_id.is_some() { TargetMissing } else { BindingMissing })?;
     let (active, canvas) = ancestry(world, target);
     if !active { return Err(TargetInactive); }
     let channel = AnimationChannel2D { target, property };
+    if let BonePose2D(joint_id) = property {
+        let skin = world.get::<SpriteSkin2D>(target).ok_or(ComponentMissing)?;
+        if !skin.enabled { return Err(TargetInactive); }
+        // Unresolved rigs are diagnosed by the shared render asset loader.
+        let Some(rig) = resolved_sprite_rig_2d(world, target) else { return Ok(None) };
+        if rig.joint_index(joint_id).is_none() { return Err(UnknownJointTrack); }
+        return Ok(Some(channel));
+    }
     if channel.read(world).is_none() { return Err(ComponentMissing); }
     let is_canvas_property = !matches!(property, SpriteFrame | SpriteRgb | SpriteOpacity);
     if is_canvas_property && (canvas.is_none() || (property == AnchoredPosition && canvas == Some(target))) {
         return Err(UnsupportedTargetProperty);
     }
-    Ok(channel)
+    Ok(Some(channel))
 }
 
 pub(super) fn ancestry(world: &World, target: Entity) -> (bool, Option<Entity>) {
@@ -177,4 +245,61 @@ pub(super) fn ancestry(world: &World, target: Entity) -> (bool, Option<Entity>) 
         current = world.get::<ParentEntity>(entity).map(|parent| parent.0);
     }
     (true, canvas)
+}
+
+#[cfg(test)]
+mod bone_tests {
+    use super::*;
+    use me_base::JointPose2D;
+
+    fn write_bone(target: Entity, joint_id: u32, rotation_deg: f32) -> AnimationWrite2D {
+        AnimationWrite2D {
+            channel: AnimationChannel2D { target, property: TrackProperty2D::BonePose2D(joint_id) },
+            player: target, slot: 0,
+            value: AnimationValue2D::BonePose2D(JointPose2D { translation: [0.0; 2], rotation_deg, scale: [1.0; 2] }),
+        }
+    }
+
+    #[test]
+    fn bone_preview_remaps_targets_and_replaces_and_releases_overrides() {
+        let mut author = World::new();
+        let target = author.spawn_empty().id();
+        let mut preview = World::new();
+        let unrelated = preview.spawn(SpriteSkinPose2D { overrides: BTreeMap::new() }).id();
+        let remapped = preview.spawn_empty().id();
+        let ids = HashMap::from([(target.to_bits(), remapped)]);
+        let mut pose = AnimationPose2D { writes: vec![write_bone(target, 1, 0.0), write_bone(target, 2, 45.0)], ..Default::default() };
+        pose.apply_to_preview(&mut preview, &ids);
+        assert!(author.get::<SpriteSkinPose2D>(target).is_none());
+        assert_eq!(preview.get::<SpriteSkinPose2D>(remapped).unwrap().overrides[&2].rotation_deg, 45.0);
+
+        pose.writes = vec![write_bone(target, 2, 90.0)];
+        pose.apply_to_preview(&mut preview, &ids);
+        let overrides = &preview.get::<SpriteSkinPose2D>(remapped).unwrap().overrides;
+        assert!(!overrides.contains_key(&1));
+        assert_eq!(overrides[&2].rotation_deg, 90.0);
+
+        AnimationPose2D::default().apply_to_preview(&mut preview, &ids);
+        assert!(preview.get::<SpriteSkinPose2D>(remapped).is_none());
+        assert!(preview.get::<SpriteSkinPose2D>(unrelated).is_some());
+    }
+
+    #[test]
+    fn unknown_joint_diagnostic_is_shared_by_slots_and_players_on_the_same_target() {
+        let mut world = World::new();
+        let (target, player, second) = (world.spawn_empty().id(), world.spawn_empty().id(), world.spawn_empty().id());
+        let asset = AssetGuid::from_hash(b"broken bone track");
+        let fault = |player, slot, target: Entity, joint_id| AnimationDiagnostic2D {
+            key: AnimationFaultKey2D { player, asset, slot: Some(slot), target_id: Some(target.to_bits()), property: Some(TrackProperty2D::BonePose2D(joint_id)), kind: AnimationFaultKind2D::UnknownJointTrack },
+            target: Some(target), winner: None, sprite: None, detail: String::new(),
+        };
+        let mut pose = AnimationPose2D::default();
+        pose.record_fault(fault(player, 1, target, 999));
+        pose.record_fault(fault(second, 2, target, 999));
+        assert_eq!(pose.diagnostics().len(), 1);
+        assert_eq!(pose.diagnostics()[0].key.player, player);
+        pose.record_fault(fault(second, 2, target, 998));
+        pose.record_fault(fault(second, 2, second, 999));
+        assert_eq!(pose.diagnostics().len(), 3);
+    }
 }

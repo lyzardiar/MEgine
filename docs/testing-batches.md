@@ -3814,3 +3814,12 @@ git diff --cached --check
 执行时 `--baseline-player` 指向已核对指纹的 `c34ca78` Release Player 副本。复跑旧版对照时可提供同一候选的旧版二进制。验收命令、退出码、程序指纹、逐步状态和像素摘要见 `tmp/docs-artifacts/task_79893066-receipt.json`。五个交付 worktree 和临时项目、抓帧、旧版二进制副本已回收。
 
 待批次验证包括 Windows 原生中文 IME 候选窗同帧收起、鼠标拖出主窗口松手、实体手柄及桌面视觉走查。当前分支已核对 `RectMask2D` 和 `UiImage.clip_children` 裁剪路径。纹理 Alpha `UiMask` 与 `Stencil8` 的联动待 [图像遮罩规格](designs/canvas-image-mask.md) 对应实现合入后验证。
+
+### Sprite 蒙皮骨骼轨采样与共享姿态发布（`subtask_d53488de`）
+
+归属 `task_156a2747`，随父任务计入批次。范围为 `crates/me-anim/src/{anim2d,skeleton.rs}` 和 `crates/me-scene/src/animation_2d/{pose,property,runtime}.rs`。Clip 保持 v1，按 `(slot, BonePose2D(joint_id))` 校验和采样。共享运行态按层级先序发布目标实体的稀疏覆盖，预览复用同一发布器和场景快照恢复映射。状态硬切、解绑、禁用及停止会回收失效覆盖。
+
+- Editor 接线使用 `TrackProperty2D::BonePose2D(joint_id)`、`TrackKind2D::BonePose2D`、`TrackValue2D::BonePose2D(JointPose2D)`、`AnimationValue2D::BonePose2D(JointPose2D)`。`TrackProperty2D::ALL` 枚举内建属性，动态骨骼菜单从已解析 Rig 列出。Timeline 的属性匹配、插值切换及关键帧字段需接入新增变体，曲线可调用 `shortest_angle_delta_deg`。以 `sample_animation_preview_2d` 读取作者 World，`AnimationPose2D::apply_to_preview` 发布到独立 World。
+- 渲染接口为 `me_render::sprite_skin::{SpriteSkin2D, SpriteSkinPose2D, resolved_sprite_rig_2d}`。`resolved_sprite_rig_2d(&World, Entity)` 读取已解析的当前 Rig，通过 `joint_index(u32) -> Option<usize>` 判断 ID。`SpriteSkinPose2D.overrides` 为 `BTreeMap<u32, me_base::JointPose2D>`，逐次替换，缺项按 `bind_pose` 填充。`me_anim::JointPose::from` 提供局部 TRS 转换，调色板调用 `SkinMatrices::evaluate`。真实 Rig 缓存需要在双端 F0 和 Edit 预览采样前就绪。
+- `UnknownJointTrack` 按目标实体、Clip GUID、故障码和关节 ID 去重。Editor 连续故障日志可用 `AnimationDiagnostic2D::dedup_key()`，以 `diagnostic.key.property` 读取 `BonePose2D(joint_id)`，以原始 `key.slot` 定位轨道。未解析 Rig 交给渲染资产诊断，冲突沿用 `Overridden`，失效槽位沿用既有绑定诊断。
+- 使用资产提交 `675d836` 的共享类型执行 `cargo check --locked --offline -p me-anim --message-format=short`，退出 0。`cargo test --locked --offline -q -p me-anim` 为 19 通过、0 失败。`cargo test --locked --offline -q -p me-scene --lib animation_2d` 使用临时渲染接口桩及一项临时运行时用例，9 通过、0 失败。待合入正式渲染后复跑场景测试，再按 [骨架规格 §6.4](designs/sprite-skinning-2d.md#64-验收项目与复现命令) 验证 SK-04/05/08/10。待确认双端 F0/F15/F30、未知 `#999` 隔离和去重，以及 Stop 后的绑定姿态与暂停预览恢复。主要集成风险为两端 Rig 缓存在初次采样时的就绪顺序、Timeline 新枚举匹配和预览 World 的实体重映射。
