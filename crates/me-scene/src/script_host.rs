@@ -16,6 +16,34 @@ mod tests {
     use me_script::{CanvasGroupState, CanvasGroupWrite};
 
     #[test]
+    fn sorting_group_adapter_updates_only_attached_components_and_tracks_actual_changes() {
+        use me_render::SortingGroup;
+        use me_script::{SortingGroupState, SortingGroupWrite};
+
+        let mut world = World::new();
+        let group = world.spawn(SortingGroup::default()).id();
+        let plain = world.spawn_empty().id();
+        let stale = world.spawn(SortingGroup::default()).id();
+        assert!(world.despawn(stale));
+        let host = SceneScriptHost;
+
+        assert_eq!(host.get_sorting_group(&world, group), Some(SortingGroupState { enabled: true, sorting_layer: "Default".into(), order_in_layer: 0, sort_at_root: false }));
+        assert_eq!(host.apply_sorting_group(&mut world, group, SortingGroupWrite::Enabled(false)), Some(true));
+        assert_eq!(host.apply_sorting_group(&mut world, group, SortingGroupWrite::Layer(" 未知层 ".into())), Some(true));
+        assert_eq!(host.apply_sorting_group(&mut world, group, SortingGroupWrite::Order(i32::MIN)), Some(true));
+        assert_eq!(host.apply_sorting_group(&mut world, group, SortingGroupWrite::SortAtRoot(true)), Some(true));
+        assert_eq!(host.get_sorting_group(&world, group), Some(SortingGroupState { enabled: false, sorting_layer: " 未知层 ".into(), order_in_layer: i32::MIN, sort_at_root: true }));
+
+        world.clear_trackers();
+        assert_eq!(host.apply_sorting_group(&mut world, group, SortingGroupWrite::Order(i32::MIN)), Some(false));
+        assert_eq!(world.query_filtered::<Entity, me_ecs::Changed<SortingGroup>>().iter(&world).count(), 0);
+        for entity in [plain, stale] {
+            assert_eq!(host.apply_sorting_group(&mut world, entity, SortingGroupWrite::Order(5)), None);
+            assert!(host.get_sorting_group(&world, entity).is_none());
+        }
+    }
+
+    #[test]
     fn canvas_group_adapter_normalizes_attached_group_and_preserves_noop_change_tick() {
         let mut world = World::new();
         let group = world.spawn(CanvasGroup { alpha: -0.0, ..CanvasGroup::default() }).id();
@@ -85,6 +113,24 @@ impl ScriptHostAdapter for SceneScriptHost {
         let next = next.normalized();
         if next == *group && next.alpha.to_bits() == group.alpha.to_bits() { return Some(false); }
         *group = next;
+        Some(true)
+    }
+
+    fn get_sorting_group(&self, world: &World, entity: Entity) -> Option<me_script::SortingGroupState> {
+        let group = world.get::<me_render::SortingGroup>(entity)?;
+        Some(me_script::SortingGroupState { enabled: group.enabled, sorting_layer: group.sorting_layer.clone(), order_in_layer: group.order_in_layer, sort_at_root: group.sort_at_root })
+    }
+
+    fn apply_sorting_group(&self, world: &mut World, entity: Entity, write: me_script::SortingGroupWrite) -> Option<bool> {
+        use me_script::SortingGroupWrite;
+        let mut group = world.get_mut::<me_render::SortingGroup>(entity)?;
+        match write {
+            SortingGroupWrite::Enabled(value) if group.enabled != value => group.enabled = value,
+            SortingGroupWrite::Layer(value) if group.sorting_layer != value => group.sorting_layer = value,
+            SortingGroupWrite::Order(value) if group.order_in_layer != value => group.order_in_layer = value,
+            SortingGroupWrite::SortAtRoot(value) if group.sort_at_root != value => group.sort_at_root = value,
+            _ => return Some(false),
+        }
         Some(true)
     }
 

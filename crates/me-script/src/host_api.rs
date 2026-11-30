@@ -4,7 +4,7 @@ use me_app::Time;
 use me_ecs::{Entity, HierarchyOrder, LocalTransform, SceneActive, SceneHierarchy, World, bevy_ecs::system::SystemState};
 use rquickjs::{Array, Ctx, Error, Exception, FromJs, Function, IntoJs, Object, Persistent, Value, function::Opt, object::Property};
 use std::{cell::{Cell, RefCell}, collections::{HashMap, HashSet}, rc::Rc};
-use crate::{CanvasGroupState, CanvasGroupWrite, canvas_group::{CanvasGroupLayoutChanged, GroupField, group_target}};
+use crate::{CanvasGroupState, CanvasGroupWrite, SortingGroupState, SortingGroupWrite, canvas_group::{CanvasGroupLayoutChanged, GroupField}, sorting_group::SortingGroupField};
 
 pub(crate) const MAX_TEXT_BYTES: usize = 16 * 1024;
 pub(crate) const LOGS_PER_FRAME: usize = 64;
@@ -24,6 +24,11 @@ pub trait ScriptHostAdapter {
 
     /// Edit an attached group, returning whether it changed. None means no group exists.
     fn apply_canvas_group(&self, _world: &mut World, _entity: Entity, _write: CanvasGroupWrite) -> Option<bool> { None }
+
+    fn get_sorting_group(&self, _world: &World, _entity: Entity) -> Option<SortingGroupState> { None }
+
+    /// Edit an attached group. None means the target has no group at commit time.
+    fn apply_sorting_group(&self, _world: &mut World, _entity: Entity, _write: SortingGroupWrite) -> Option<bool> { None }
 
     fn set_text(&self, _world: &mut World, _entity: Entity, _text: String) {}
     fn set_sprite_order(&self, _world: &mut World, _entity: Entity, _order: i32) {}
@@ -69,6 +74,7 @@ struct Snapshot {
 
 struct EntitySnapshot {
     canvas_group: Option<CanvasGroupState>,
+    sorting_group: Option<SortingGroupState>,
     active: bool,
     transform: Option<LocalTransform>,
     text: Option<String>,
@@ -94,6 +100,7 @@ impl Snapshot {
             }
             snapshot.entities.insert(entity, EntitySnapshot {
                 canvas_group: adapter.get_canvas_group(world, entity),
+                sorting_group: adapter.get_sorting_group(world, entity),
                 active: hierarchy.is_active(entity),
                 transform: world.get::<LocalTransform>(entity).copied(),
                 text: adapter.get_text(world, entity).map(str::to_owned),
@@ -112,6 +119,7 @@ impl Snapshot {
 
 enum StagedOp {
     CanvasGroup(Entity, CanvasGroupWrite),
+    SortingGroup(Entity, SortingGroupWrite),
     Position(Entity, [f32; 3]),
     Transform(Entity, LocalTransform),
     Text(Entity, String),
@@ -125,7 +133,7 @@ enum StagedOp {
 impl StagedOp {
     fn target(&self) -> Entity {
         match self {
-            Self::CanvasGroup(entity, _) => *entity,
+            Self::CanvasGroup(entity, _) | Self::SortingGroup(entity, _) => *entity,
             Self::Position(entity, _) | Self::Transform(entity, _) | Self::Text(entity, _)
             | Self::SpriteOrder(entity, _) | Self::SpriteColor(entity, _) | Self::Active(entity, _) | Self::Canvas(entity, _, _) | Self::Runtime(entity, _) => *entity,
         }
@@ -134,6 +142,11 @@ impl StagedOp {
     fn commit(self, world: &mut World, adapter: &dyn ScriptHostAdapter, snapshot: Option<&mut EntitySnapshot>) -> bool {
         match self {
             Self::CanvasGroup(..) => unreachable!("CanvasGroup writes need the full commit outcome"),
+            Self::SortingGroup(entity, write) => {
+                if adapter.apply_sorting_group(world, entity, write) != Some(false) && let Some(snapshot) = snapshot {
+                    snapshot.sorting_group = adapter.get_sorting_group(world, entity);
+                }
+            }
             Self::Position(entity, position) => {
                 if let Some(mut transform) = world.get_mut::<LocalTransform>(entity) {
                     transform.translation = position;
@@ -386,15 +399,36 @@ fn dispatch<'js>(ctx: &Ctx<'js>, current: &RefCell<Option<Invocation>>, token: u
         if logs.len() <= LOGS_PER_FRAME { logs.push((level, message)); }
         return Ok(Value::new_undefined(ctx.clone()));
     }
+    if let Some(field) = SortingGroupField::getter(op) {
+        let target = group_target(ctx, a, entity, false, false, "SortingGroup")?;
+        let Some(target) = target else { return Ok(Value::new_null(ctx.clone())); };
+        let Some(state) = snapshot.entities.get(&target).and_then(|entry| entry.sorting_group.as_ref()) else {
+            return Ok(Value::new_null(ctx.clone()));
+        };
+        let active = current.borrow();
+        let pending = active.as_ref().unwrap().ops.iter().rev().find_map(|op| match op {
+            StagedOp::SortingGroup(entity, write) if *entity == target => field.read_pending(ctx, write),
+            _ => None,
+        });
+        return pending.unwrap_or_else(|| field.read(ctx, state));
+    }
+    if let Some(field) = SortingGroupField::setter(op) {
+        let target = group_target(ctx, a, entity, token == 0, true, "SortingGroup")?;
+        let write = field.write(ctx, b.unwrap_or_else(|| Value::new_undefined(ctx.clone())))?;
+        if let Some(target) = target.filter(|entity| snapshot.entities.contains_key(entity)) {
+            current.borrow_mut().as_mut().unwrap().ops.push(StagedOp::SortingGroup(target, write));
+        }
+        return Ok(Value::new_undefined(ctx.clone()));
+    }
     if let Some(field) = GroupField::getter(op) {
-        let target = group_target(ctx, a, entity, token == 0, false)?;
+        let target = group_target(ctx, a, entity, token == 0, false, "CanvasGroup")?;
         return field.read(ctx, target.and_then(|entity| snapshot.entities.get(&entity)?.canvas_group));
     }
     let group_field = GroupField::setter(op);
     if b.is_some() || group_field.is_some() {
         let value = b.unwrap_or_else(|| Value::new_undefined(ctx.clone()));
         let parsed = if let Some(field) = group_field {
-            group_target(ctx, a, entity, token == 0, true).and_then(|target| {
+            group_target(ctx, a, entity, token == 0, true, "CanvasGroup").and_then(|target| {
                 let write = field.write(ctx, value)?;
                 Ok(target.filter(|entity| snapshot.entities.contains_key(entity)).map(|entity| StagedOp::CanvasGroup(entity, write)))
             })
@@ -443,6 +477,24 @@ fn or_null<'js>(ctx: &Ctx<'js>, value: Option<impl IntoJs<'js>>) -> rquickjs::Re
 
 fn valid_invocation(invocation: Option<&Invocation>, token: u32) -> Option<&Invocation> {
     invocation.filter(|invocation| token == 0 || invocation.token == token)
+}
+
+fn group_target<'js>(ctx: &Ctx<'js>, value: Value<'js>, default: Option<Entity>, explicit: bool, write: bool, group: &str) -> rquickjs::Result<Option<Entity>> {
+    if value.is_undefined() {
+        if explicit { return Err(Exception::throw_type(ctx, &format!("ME {group} API requires a target"))); }
+        return Ok(default);
+    }
+    if value.is_null() { return Ok(None); }
+    let invalid = || {
+        if write { Err(Exception::throw_type(ctx, &format!("expected a {group} entity reference"))) } else { Ok(None) }
+    };
+    let Some(target) = value.as_object() else { return invalid(); };
+    let half = |key| -> rquickjs::Result<Option<u32>> {
+        let part: Value = target.get(key)?;
+        Ok(part.as_number().filter(|number| (0.0..=f64::from(u32::MAX)).contains(number) && number.fract() == 0.0).map(|number| number as u32))
+    };
+    let (Some(lo), Some(hi)) = (half("lo")?, half("hi")?) else { return invalid(); };
+    Ok(Entity::try_from_bits(u64::from(lo) | (u64::from(hi) << 32)))
 }
 
 pub(crate) fn parse_target<'js>(ctx: &Ctx<'js>, target: Value<'js>, default: Option<Entity>) -> rquickjs::Result<Option<Entity>> {

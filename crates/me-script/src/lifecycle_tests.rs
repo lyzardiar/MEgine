@@ -71,6 +71,9 @@ fn logs(world: &mut World) -> Vec<ScriptLog> { world.non_send_mut::<ScriptHost>(
 
 fn trace(world: &mut World) -> Vec<String> { logs(world).into_iter().map(|entry| entry.message).collect() }
 
+#[path = "sorting_group_tests.rs"]
+mod sorting_group_tests;
+
 #[test]
 fn hierarchy_slot_order_activation_rebind_and_fresh_restart() {
     let project = Project::new();

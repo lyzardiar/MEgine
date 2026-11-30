@@ -21,6 +21,7 @@ pub mod model;
 mod runtime_api;
 mod schema;
 mod session;
+mod sorting_group;
 mod sourcemap;
 mod ts_strip;
 pub mod vm;
@@ -40,6 +41,7 @@ pub use model::{ScriptComponents, ScriptEntityRef, ScriptFieldEntry, ScriptField
 pub use runtime_api::{ScriptBodyMotion2D, ScriptCanvasState, ScriptGameInput, ScriptInputSample, ScriptRuntimeCommand};
 pub use schema::{ScriptFieldSchema, ScriptFieldStatus, ScriptFieldType, ScriptSchema, ScriptSchemaCache, query_script_schema};
 pub use session::{ScriptPreflightError, ScriptSessionMode, ScriptSessionOptions, ScriptSessionStartError, begin_play_session, call_canvas_action, call_canvas_input, call_canvas_entity_click, call_canvas_entity_value, call_canvas_global_callback, call_canvas_global_input, call_canvas_global_value, dispatch_canvas_click, drain_canvas_value_events, end_play_session, preflight, sync_canvas_value_session, sync_play_session};
+pub use sorting_group::{SortingGroupState, SortingGroupWrite};
 pub use sourcemap::{SourceMapError, SourceMapV3};
 pub use vm::{QuickJsVm, ScriptError, ScriptTickMetrics, ScriptVm, TRANSFORM_CMD_STRIDE_BYTES};
 pub use watcher::ScriptWatcher;

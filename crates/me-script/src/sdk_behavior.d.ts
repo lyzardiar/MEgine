@@ -66,6 +66,15 @@ export interface ScriptHostApi {
   setCanvasGroupBlocksRaycasts(target: EntityId | null, value: boolean): void;
   getCanvasGroupIgnoreParentGroups(target: EntityId | null): boolean | null;
   setCanvasGroupIgnoreParentGroups(target: EntityId | null, value: boolean): void;
+  /** Omitted targets use the current callback entity. A null target returns null. */
+  getSortingGroupEnabled(target?: EntityId | null): boolean | null;
+  setSortingGroupEnabled(target: EntityId | null, value: boolean): void;
+  getSortingGroupLayer(target?: EntityId | null): string | null;
+  setSortingGroupLayer(target: EntityId | null, value: string): void;
+  getSortingGroupOrder(target?: EntityId | null): number | null;
+  setSortingGroupOrder(target: EntityId | null, value: number): void;
+  getSortingGroupSortAtRoot(target?: EntityId | null): boolean | null;
+  setSortingGroupSortAtRoot(target: EntityId | null, value: boolean): void;
   isActive(target?: EntityId | null): boolean;
   setPosition(target: EntityId | null, value: ScriptVec3): void;
   setPosition(value: ScriptVec3): void;
@@ -102,6 +111,14 @@ export interface ScriptContext extends ScriptHostApi {
   getCanvasGroupIgnoreParentGroups(target?: EntityId | null): boolean | null;
   setCanvasGroupIgnoreParentGroups(value: boolean): void;
   setCanvasGroupIgnoreParentGroups(target: EntityId | null, value: boolean): void;
+  setSortingGroupEnabled(value: boolean): void;
+  setSortingGroupEnabled(target: EntityId | null, value: boolean): void;
+  setSortingGroupLayer(value: string): void;
+  setSortingGroupLayer(target: EntityId | null, value: string): void;
+  setSortingGroupOrder(value: number): void;
+  setSortingGroupOrder(target: EntityId | null, value: number): void;
+  setSortingGroupSortAtRoot(value: boolean): void;
+  setSortingGroupSortAtRoot(target: EntityId | null, value: boolean): void;
   readonly entity: EntityId;
   readonly slotId: number;
   readonly time: Readonly<{dt: number; fixedDt: number; elapsed: number; frame: number}>;
