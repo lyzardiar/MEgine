@@ -570,6 +570,13 @@ me-player --project <project> --scene <scene> --width <w> --height <h> --frames 
 
 证据目录为 `tmp/docs-artifacts/task_36acf132-batch7-b781698/`。`build.log`、`targeted-tests.log` 和 `provenance.log` 记录构建、测试和提交树。`results-first-pass.json`、`results-retry-pass.json` 分别保留首轮和复核，`verify.py`、`retry.py`、`finalize.py` 可复现。 [QA 回执](../tmp/docs-artifacts/task_36acf132-batch7-b781698/receipt.md) · [逐项结果](../tmp/docs-artifacts/task_36acf132-batch7-b781698/results.json)
 
+### v2 批次 8 · Tilemap 网格和资产底座（`subtask_cd3f4453`）
+
+- 基线 `79e73c4`，迁移 `979257a` 和 `9a781d1`，按 `1f5ae3b` 的 Tilemap 规格执行。变更位于 `crates/me-ecs/src/{lib.rs,tilemap.rs,tilemap/}`、`crates/me-asset/src/{lib.rs,meta.rs,sprite_index.rs,tile.rs,tile/}`、`crates/me-cli/{src/cook.rs,tests/tile_cook.rs}` 和 `scripts/check-frost-asset-meta.py`。
+- 网格由直接父级的已传播世界变换定位，层局部 TRS 为单位变换。编辑用 `Tilemap::apply_patch` 获取去重的格和块失效范围，规则从 `Tilemap::variant_input` 读取逻辑身份。静态 Tile 保留原 `SpriteKey`，规则派生只在内存中求值。
+- 快速检查已通过。`cargo check -p me-ecs -p me-asset -p me-cli --message-format=short` 退出 0。 `cargo test -q -p me-ecs -p me-asset --lib tile` 共 17 通过，`cargo test -q -p me-cli --test tile_cook` 共 1 通过，均为 0 失败。`npm run check:asset-meta` 退出 0，隔离暂存区通过 5 项 Tile 侧车配对检查。
+- 待集成后按规格第 6 节执行 `me-editor --nographics --verify-tilemap-editor <输出目录>`、`me-cli cook <项目目录>` 和 Player 固定帧离屏，产物放在 `tmp/docs-artifacts/testing-batches/tilemap-grid/`。验证跨块笔划与撤销、保存重开、缺 Tile 占位与恢复、图集缺页回退和 Player 严格预检。集成重点是沿当前场景 v8 延续归档版本链，以及在相邻块作者数据未变时消费规则失效通知。本子项随 Tilemap 集成交付计数。
+
 ### B001 合并验证进度（2026-10-23）
 
 实现提交为 `4bf357b`、`9183cbf`、`a750f1b`；批次期间的解析性能修正、TCP测试夹具修正与验收脚本为同批补充，不增加任务数。原始证据位于 `tmp/docs-artifacts/testing-batches/B001/`；早期脚本库日志位于上一级 `B001-script-v8-tests.log`。原生编辑器报告为 `tmp/docs-artifacts/editor-performance-risk/b001-editor.json`，地形对照为 `tmp/docs-artifacts/frost-original-terrain/b001-booty-terrain.json`。
