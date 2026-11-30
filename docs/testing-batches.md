@@ -3438,3 +3438,47 @@ python scripts/verify-canvas-platformer-sample.py
 ```
 
 本地证据 `tmp/docs-artifacts/testing-batches/canvas-platformer-sample/task_7ec1ce7d/fixed-54ef5c7/` 中，`summary.json` 含复现命令、退出码、三端指纹与四帧对账，`editor/verify-platformer-sample.json` 保存功能断言，两端各有 `bench-1440p.txt`、终态与关键帧。集中批次待达到 3/3 后执行。
+
+### 原创横版样例《萤石矿脉》可玩流程与 Canvas 反馈走查回执（`task_0f843fd5`）
+
+- **候选基线、零差异复用与二进制指纹核对**：
+  - 固定 Release 候选提交：`54ef5c7514c8b92b4059683530f0674b4a00e4ec`（样例实现提交 `5daad89`，台账登记提交 `91e8f4c`，走查时 `HEAD` 为 `e0ec4cf96fd34e0a505979616a164e8a6d872eb3`）。
+  - 复用核查：`git diff --name-status 54ef5c7514c8b92b4059683530f0674b4a00e4ec..HEAD -- assets/canvas-platformer-sample crates/me-editor crates/me-player crates/me-ui-bridge crates/me-script crates/me-scene crates/me-physics scripts/verify-canvas-platformer-sample.py` 输出为 `0` 差异（其间提交均为纯文档更新），满足 `AGENTS.md` 同候选证据直接复用规则。
+  - 候选三端 Release 二进制 SHA-256 指纹（干净工作树构建，见 `summary.json` 与双端 `bench-1440p.txt`）：
+    - `me-cli.exe`：`5de141626785659d902d8c5a09ddb9c94bbeae52d3e656f1ff96d625bdb76a6e`
+    - `me-editor.exe`：`013fabe56ae7e3254bea202370e74e3205ed8461ba9e4cb7d40daaf03f2488f7`
+    - `me-player.exe`：`dfae010e389834da93af03f6cbb3707c8a487d9bb2778f20909d0b4a97505689`
+
+- **五步通关主线与 `PS-01 ~ PS-11` 逐项走查实况**：
+  - **可玩五步通关流转（`Main.mscene.ron` 键鼠／手柄双路由 ＆ `BenchmarkRun.mscene.ron` 固定步回放）**：
+    1. **开局待机（`F0`，`PS-02 / PS-06`）**：`Hero` 位于 `(-7.50, -1.45)`，`UiModalState::Playing`，`focused_entity = None`；顶栏显示 `"Crystals: 0/2"`（`#F0F6FC`）、`"Lantern: Dim"`（`#94A3B8`，`Hero_Lantern` 外半径 `2.5 m`）、`"CAVERN LANTERN · COLLECT 2 LUMITE"`（`#F0F6FC`），`Bag_ReadyDot = false`、`Goal_Portal = false`；祭坛暗区亮度 `3.936 < 35`，火把受光柱面亮度 `15.489` 对背光阴影区 `3.936`（`> 2.5×`），顶栏按钮峰值亮度 `245.158 > 160`。
+    2. **首枚水晶与起跳（`F45 ~ F75`，`PS-02 / PS-10`）**：向右移动于 `F45` 拾取 `Crystal_1`（`"Crystals: 1/2"`），`F56` 起跳，`F75` 到达 `(-1.874970, 0.279572)` 且切换 `Jump` 动画切片（`sprite_slice_id = 6`）。
+    3. **次枚水晶与充能提示（`F115`，`PS-02 / PS-10`）**：拾取 `Crystal_2` 后顶栏刷新为 `"Crystals: 2/2"` 与 `"OPEN BAG TO INFUSE LANTERN"`，`Bag_Btn` 右上角暖金徽标 `Bag_ReadyDot`（`#FBBF24`）点亮；`F115` 处 `Hero` 位于 `(1.125028, 0.049845)`，并在保持 `4.5 m/s` 移速与 `60 Hz` 固定步下于 `F119`（`x = 1.425028`）进入规格区间 `[1.4, 2.0]`。
+    4. **开启背包与提灯充能（`F126 ~ F135`，`PS-03 / PS-04`）**：按 `I`／手柄 `North`（或点击 `Bag_Btn`）进入 `InventoryOpen`，全屏遮罩 `Modal_Backdrop`（`#090C14B8`，`raycast_target = true`）拦截面板外点击且不向 `GameInputState` 透传，`Hero` 刚体与动画冻结（`gameplay_frozen = true`），焦点自动落于可用态 `Infuse_Btn`（未集齐 2 枚时落于 `Inv_Slot_0` 且 `Infuse_Btn` 呈禁用色 `[0.50, 0.52, 0.58, 0.60]` 拒收点击）。按下 `Space`／手柄 `South` 时 `Infuse_Btn` 锁定 `Pressed` 态且不透传跳跃；松开后执行一次充能（`clicks = 1`），`Hero_Lantern` 外半径扩至 `6.5 m`、激活 `Goal_Portal` 与 `Portal_Light`、顶栏切换暖金 `"Lantern: Charged"`（`#FBBF24`）并自动收起背包、清空焦点（`focused_entity = None`），当帧与下一固定步纵向位移零跳变（无误跳透传）。
+    5. **暂停调光、暗场对比与祭坛通关／重开（`F140 ~ F210`，`PS-05 / PS-06 / PS-07`）**：按 `P`／手柄 `Start` 进入 `SettingsPaused`，焦点落于 `Toggle_CaveVis_Btn`；提交后 `GlobalLight2D` 由 `0.12` 升至 `0.28`（按钮文案同步为 `"High Cave Visibility: ON (0.28)"`），遮罩下 3 处暗场世界采样点（`[-7.30, 3.93]`、`[-6.75, 1.75]`、`[-5.75, 2.75]`）即时增亮 `+7.647 / +4.932 / +4.932`，按 `Escape`／手柄 `East` 恢复运行后净增亮 `+16.651 / +13.723 / +13.723`（满足 `≥ 15.0`），同时 `HUD_Canvas`（`ScreenSpaceOverlay`＋`Unlit`）顶栏 `Crystal_Text` 的 `43` 个不透明前景像素 **RGB 变化像素数为 `0`**。下移焦点至 `Toggle_Shadows_Btn` 可实时关闭火把硬阴影（`"Torch Hard Shadows: OFF"`，`Cave_Torch.shadows_enabled = false`）。关闭设置后首帧按跳跃即生效（`vy > 1.0`），跃上右侧祭坛触发 `Goal_Portal` 后进入 `StageCleared`，横幅切换翠绿 `"STAGE CLEAR · 2/2"`（`#34D399`）、右端按钮改为 `"Menu"`；再次打开菜单触发 `Restart_Run_Btn` 完整重置出生点、水晶、提灯半径、环境光与阴影初始态。
+  - **背包九宫格、裁切滚动与窄屏双列重排（`PS-01 / PS-03 / PS-09`）**：
+    - `TopBar_Root`、`Inventory_Panel`（`520×360`）与 `Settings_Panel`（`440×340`）统一绑定单页 sRGB 合图 `PropsAndUi.png` 切片 `#6`（`SpriteDrawMode::Sliced`，`#161C2AE6`，Cook 产物 `1` 页图集、`19` 个切片、`16` 对资产与 `.meta` 零缺失），装饰子节点 `raycast_target = false`，全部交互按钮具备一致五态色值。
+    - 标准宽屏（`1280×720`）下 `Inv_GridContent` 排布为 `4×1` 单行；窄屏紧凑态（`< 960 px`，含 `880×640` 编辑器分栏对应的 `480×640` Game 槽位）自动切换为 `2×2` 双列网格（`clipped = true`，纵向间距 `24`），`Inv_Viewport`（`RectMask2D` 内边距 `4 px`）与 `Inv_Scroll`（`Clamped`，拖拽阈值 `6 px`）完整消费鼠标滚轮（`GameInputState.scroll_delta = 0`）与左键回拖，键盘 `ArrowDown`（`Inv_Slot_0 -> Inv_Slot_2`）自动滚动显露第 2 行并支持点击刷新详情 `"Empty ore slot."`。
+  - **四档视口适配与黑边区域点击（`PS-09`）**：
+    - `PixelPerfectCamera`（`320×180`、`16 PPU`）与 `ScreenSpaceOverlay`（`1280×720`、`match = 0.5`）在 `2560×1440`（`8×`，`[0, 0, 2560, 1440]`）、`1280×720`（`4×`，`[0, 0, 1280, 720]`）、`1024×768`（`3×`，`[32, 114, 960, 540]`）及 `880×640`（`2×`，`[120, 140, 640, 360]`）四档视口均精确整数倍缩放；在 `1024×768` 顶部黑边区 `[784.5, 25.5]`（`y < 114`）点击 `Bag_Btn` 正常命中打开背包。窄屏顶栏自动缩写为 `"Bag"`／`"Set"` 与短横幅，按钮触控盒均 `≥ 64×36` 逻辑像素且文字零裁切；窄窗 `Settings_Panel` 居中自适应宽度，双列底栏 `Resume_Btn`／`Restart_Run_Btn` 等宽无溢出。
+  - **输入设备切换、焦点归属与三层 `Escape` 契约（`PS-07 / PS-08`）**：
+    - `me-editor` 与 `me-player` 均通过同一套脚本完成纯键盘（`ArrowRight / Space / I / P / Escape`）与纯手柄（`DPadRight + LeftStick / South / North / Start / East`）双路径通关，脚本异常与故障槽均为 `0`（`player/main-keyboard.json` 与 `player/main-gamepad.json` 均于 `F211` 抵达 `(6.247456, 1.045672)` 并输出 `"STAGE CLEAR · 2/2"`）。
+    - `Playing` 态默认 `focused_entity = None`，移动方向键与十字键不误夺顶栏焦点；按 `Tab` 显式聚焦 `Bag_Btn`。Editor Game 视图三层 `Escape` 逐级验证通过：第 1 层关闭打开的模态面板并保持 `game_input.captured = true`；第 2 层清除显式顶栏焦点（`Bag_Btn -> None`）并保持 `game_input.captured = true`；第 3 层在无模态且无焦点时释放编辑器捕获（`game_input.captured = false`）。
+  - **双端视觉一致性、编辑器回退与 1440p 硬件准出核对（`PS-10 / PS-11`）**：
+    - 双端 `BenchmarkRun` 关键帧（`F0 / F75 / F115 / F210`）对账：刚体坐标最大差 `0.0`，状态差异为空，不同 RGB 像素数 `0 / 0 / 0 / 1056`，最大通道差 `0 / 0 / 0 / 1 ≤ 1`；人工抽检关键帧 PNG 确认九宫格圆角像素锐利、火把斜向柱影边界清晰、暖金徽标与翠绿通关横幅对比鲜明、瓦片无接缝闪烁。Editor 场景保存重开、`Play -> Stop` 快照恢复、选中项、脏标记与 `Undo / Redo`（`[1, 1]`）全部通过。
+    - 1440p 硬件准出（`AMD Radeon RX 6800 XT`／`Vulkan`，`2560×1440`，预热 `120` 帧＋采样 `600` 帧，`F240~F360` 含 `121` 帧展开背包）：Editor 平均 `729.585 FPS`（`P50 1.364 ms`、`P95 1.676 ms`，GPU Pass 均值 `0.323 ms`：World2D `0.018 ms`／Light2D `0.025 ms`／Canvas `0.063 ms`），Player 平均 `865.987 FPS`（`P50 1.129 ms`、`P95 1.398 ms`，GPU Pass 均值 `0.325 ms`：World2D `0.018 ms`／Light2D `0.025 ms`／Canvas `0.064 ms`），世界 DrawCall 峰值 `7 ≤ 8`，稳态瓦片块重上传 `0`，Canvas DrawCall／顶点峰值 `1 / 1380`，终帧平均亮度 `40.131 > 8`，脚本故障槽 `0`。
+
+- **证据文件路径索引**：
+  - 汇总与复现对账：`tmp/docs-artifacts/testing-batches/canvas-platformer-sample/task_7ec1ce7d/fixed-54ef5c7/summary.json`
+  - Editor 44 项功能与 UI 走查报告：`tmp/docs-artifacts/testing-batches/canvas-platformer-sample/task_7ec1ce7d/fixed-54ef5c7/editor/verify-platformer-sample.json`
+  - Player `Main` 键鼠／手柄通关脚本与终态报告：`tmp/docs-artifacts/testing-batches/canvas-platformer-sample/task_7ec1ce7d/fixed-54ef5c7/player/main-keyboard.{ron,json}`、`main-gamepad.{ron,json}`
+  - 双端 `720p` 四关键帧图像与状态快照：`tmp/docs-artifacts/testing-batches/canvas-platformer-sample/task_7ec1ce7d/fixed-54ef5c7/editor/editor-720p-f{0,75,115,210}.{png,json}`、`player/player-720p-f{0,75,115,210}.{png,json}`
+  - 双端 `1440p` 硬件基准与终帧图像：`tmp/docs-artifacts/testing-batches/canvas-platformer-sample/task_7ec1ce7d/fixed-54ef5c7/editor/{bench-1440p.txt,editor-1440p-final.png}`、`player/{bench-1440p.txt,player-1440p-final.png}`
+
+- **物理输入覆盖边界与待独立桌面会话验收项（`PS-12`）**：
+  - 本次已通过真实 `AMD Radeon RX 6800 XT`／`Vulkan` GPU 渲染管线、`me-editor` 原生事件注入与 `me-player --canvas-event-script` 完成 `PS-01 ~ PS-11` 全量可玩路径、四档视口与键鼠／手柄逻辑切换验证。当前主机（`qwinsta`）仅存在 `Session 0 (services, Disc)` 与活跃控制台 `Session 1 (console, Active)`（单屏 `3840×2160`），按不抢占活跃桌面会话前台焦点规则，以下 `PS-12` 物理外设与桌面窗口体验项留待独立 Windows 桌面会话实机验收（其他 GPU／图形后端沿用批次队列）：
+    1. **物理手柄与键鼠实机手感（`DESK-PS-01`）**：连接真实 Xbox／DualSense 手柄（`gilrs` 热插拔、左摇杆 `0.45` 阈值死区手感、实体按键连按）与真实鼠标键盘在 `me-editor`／`me-player` 窗口完成一局通关。
+    2. **窗口化实时呈现与连续缩窗（`DESK-PS-02`）**：桌面窗口交换链 `PresentMode::Immediate`／VSync 帧率体感、画面撕裂检查，以及鼠标连续拖拽缩放窗口跨越 `880×640 ↔ 2560×1440` 断点时的实时重排平滑度。
+    3. **系统切窗与最小化焦点恢复（`DESK-PS-03`）**：在 `Playing` 按住移动键及 `InventoryOpen / SettingsPaused` 模态期间执行 `Alt+Tab`、`Win+D` 最小化与恢复，确认无卡键残留及 Editor Game 捕获态正确恢复。
+    4. **双屏混合 DPI 动态迁移（`DESK-PS-04`）**：在 `100% ↔ 150% / 200%` 多显示器间拖移窗口触发 `WindowEvent::ScaleFactorChanged`，确认交换链重配、`PixelPerfectCamera` 整数视口与 `ScreenSpaceOverlay` 点击命中无偏移。
+  - 批次计数说明：本条为已提交样例（`task_7ec1ce7d`）的可玩流程与界面走查回执，属于验证结论归档，不新增功能／修复任务计数（批次 12 保持 **1/3**）。
