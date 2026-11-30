@@ -11,6 +11,7 @@ mod scene_hierarchy;
 pub mod script_bridge;
 pub mod space_grid;
 pub mod spatial_bvh;
+pub mod tilemap;
 pub mod transform;
 
 pub use bevy_ecs;
