@@ -2729,6 +2729,22 @@ Windows RX 6800 XT／Vulkan，动画抓图目标为 sRGB、DPI 1。证据位于 
 - 快速检查已通过。`cargo test --locked -q -p me-ui --lib` 共 38 通过、0 失败，覆盖空文本、连续及末尾换行、窄宽折行、离屏字形行数和缓存复用。`python scripts/check-arch.py` 通过。
 - 待与内容自适应功能一起验证。按 [UE F3](designs/canvas-content-fit-ue.md#6-逐项走查验收步骤f1f11) 执行 `me-editor --nographics --verify-canvas-content-fit <out>` 与 `me-player --canvas-event-script`，核对 Inspector 读数、运行时矩形、裁剪及命中。缩放回归需覆盖 Overlay 传入目标像素字号和对齐后宽度时的折行临界值与行高下限。
 
+## Canvas 逐轴求解和滚动内容自适应（`subtask_a18f45d6`）
+
+- 场景数据独立提交 `bffc788`。在粒子集成 `f3926be` 上冻结 `MSCENE14`，写入 `MSCENE15`。原版 `MSCENE12–14`、RON、Fitter 事务与快照恢复均由 `crates/me-scene/src/format/` 的测试覆盖。
+- 布局涉及 `crates/me-ui/src/auto_layout.rs`、`crates/me-ui-bridge/src/canvas*.rs`、`crates/me-editor/src/{canvas_preview,game_input}.rs` 和 `crates/me-player/src/{canvas,presentation}.rs`。折行使用 FIT_TEXT `a77c6f7` 的移植提交 `de92fd9`。
+- 定向验证覆盖轴权冲突、嵌套 Canvas 分界、拉伸环、停用恢复、ScreenSpace／WorldSpace 根、Flexible Grid 和 260／140 px 折行。滚动用例覆盖 `110 → 40`、QuickJS 回调 `110 → 0`、追加内容时保留顶部或中段偏移、Unrestricted、作者值保留及同一 Player 事件队列内的后续命中。
+- 本次检查通过 `me-scene` 97 项、`me-ui` 44 项、`me-ui-bridge` 42 项、Editor Game 输入 1 项、Player Canvas 7 项，共 191 通过、0 失败。四个目标包编译检查和架构检查通过。
+- 待统一批次执行固定夹具的 Editor／Player 离屏对照和 UE F1–F11 的界面走查。验收重点包括 200 px Inspector、显式 Bake 的撤销、不同 DPI 下的折行与像素命中，以及 3D Scene 的投影裁剪。
+
+```powershell
+cargo check --locked -q --message-format=short -p me-scene -p me-ui-bridge -p me-editor -p me-player
+cargo test --locked -q -p me-scene -p me-ui -p me-ui-bridge --lib -- --test-threads=1
+cargo test --locked -q -p me-editor game_input::tests -- --test-threads=1
+cargo test --locked -q -p me-player canvas -- --test-threads=1
+python scripts/check-arch.py
+```
+
 ## Frame Debugger 双端集成与即时验收（`task_9dfcc2c0`）
 
 固定代码候选 `582c67b`，基线 `79e73c4`。Windows，AMD Radeon RX 6800 XT／Vulkan，Rust 1.100.1，Debug。复用了 `9696bb7` 的 Editor 后端及 `3924615` 的 Player 离屏入口，结合 `04a8791` 的图集冻结与预览视图校验。以 `13ef817` 核对实际 2D Draw 编码点、分页和混合提交，复用已接入冻结会话且带来源信息的 2D 路径。硬件查询从 `a0b2a9c` 纳入 `8b3e5ec`。修复 Vulkan 读回时，在各渲染提交内解析查询，随后独立提交复制到双缓冲 staging。该复制属于调试读回，报告按渲染提交和实际 Pass 编号。工作区同期 Editor 后台验证与时间戳草稿已逐项核对。

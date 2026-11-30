@@ -68,7 +68,8 @@ impl PlayerCanvas {
                     self.report_cancels(app);
                     self.report_cancel(result);
                     if let Some(click) = result.click { self.trace.click(&app.world, click); }
-                    refresh |= result.layout_changed || result.click.is_some();
+                    if result.click.is_some() { self.refresh(app); }
+                    else { refresh |= result.layout_changed; }
                 }
                 CanvasEvent::MouseButton(button, pressed) => self.input.mouse_button(button, pressed, false),
                 CanvasEvent::Wheel { position, delta, shift } => {
@@ -155,7 +156,8 @@ impl PlayerCanvas {
     fn sync_layout(&self, app: &mut App) {
         let view = CanvasView::from_extracted(PLAYER_VIEW_ID, self.viewport, app.world.resource::<ExtractedScene>(), self.max_texture_side);
         app.world.resource_scope(|world, mut canvas: Mut<CanvasRuntime>| {
-            canvas.layout_frame(world, view);
+            canvas.layout_frame_with_text(world, view, None);
+            canvas.take_content_fit_diagnostics();
             canvas.take_diagnostics();
         });
         self.report_cancels(app);
@@ -173,5 +175,56 @@ impl PlayerCanvas {
             Some(reason) => println!("Canvas cancel: reason={reason:?}"),
             None => {}
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use me_ecs::{ParentEntity, SiblingIndex};
+    use me_scene::{ButtonClickBinding, CanvasScaleMode, CanvasScaler, ContentFitMode, ContentSizeFitter, LayoutGroupKind,
+        LinearLayout, RectMask2D, RectTransform, RuntimeCanvasEntityBinding, ScrollRect, UiButton, UiCanvas, UiImage, UiLayoutGroup};
+    use std::path::Path;
+
+    fn top_left(size_delta: [f32; 2], anchored_position: [f32; 2]) -> RectTransform {
+        RectTransform { anchor_min: [0.0, 1.0], anchor_max: [0.0, 1.0], pivot: [0.0, 1.0], size_delta, anchored_position, ..Default::default() }
+    }
+
+    #[test]
+    fn content_fit_replay_clamps_before_the_next_pointer_sample() {
+        let mut app = crate::build_app(Path::new("."), None, None).unwrap();
+        let world = &mut app.world;
+        let root = world.spawn((UiCanvas { pixel_perfect: true, ..Default::default() }, CanvasScaler {
+            scale_mode: CanvasScaleMode::ConstantPixelSize, ..Default::default()
+        })).id();
+        let scroll = world.spawn((ParentEntity(root), top_left([280.0, 160.0], [20.0, -50.0]), RectMask2D::default())).id();
+        let authored = top_left([280.0, 300.0], [0.0; 2]);
+        let content = world.spawn((ParentEntity(scroll), authored, ContentSizeFitter { vertical_fit: ContentFitMode::PreferredSize, ..Default::default() },
+            UiLayoutGroup { kind: LayoutGroupKind::Vertical(LinearLayout { spacing: 10.0, ..Default::default() }), ..Default::default() })).id();
+        world.entity_mut(scroll).insert(ScrollRect { content: RuntimeCanvasEntityBinding::bind(content), ..Default::default() });
+        let items: Vec<_> = [130.0, 60.0, 60.0].into_iter().enumerate().map(|(index, height)| world.spawn((
+            ParentEntity(content), SiblingIndex(index as u32), top_left([280.0, height], [0.0; 2]), UiButton::default(), UiImage::default(),
+        )).id()).collect();
+        world.spawn((ParentEntity(root), top_left([80.0, 30.0], [0.0; 2]), UiImage::default(), UiButton {
+            on_click: ButtonClickBinding::ScriptCallback { fn_name: "shorten".into() }, ..Default::default()
+        }));
+        let bits = items[2].to_bits();
+        world.non_send_mut::<me_script::ScriptHost>().load_module(&format!("globalThis.shorten = () => ME.setActive({{lo: {}, hi: {}}}, false);",
+            bits as u32, bits >> 32)).unwrap();
+
+        let mut canvas = PlayerCanvas::new(&mut app, 320, 240, 1.0, 4096).unwrap();
+        canvas.refresh(&mut app);
+        let events = me_ui_bridge::canvas_replay::parse_event_script(
+            "[Frame([Wheel(160,160,0,-10),Press(20,10),Release(20,10),Press(160,170),Release(160,170)])]",
+            Path::new("content-fit.ron"),
+        ).unwrap().pop().unwrap();
+        canvas.apply_frame(&mut app, events, 0.0, &[], None).unwrap();
+
+        let runtime = app.world.resource::<CanvasRuntime>();
+        let status = runtime.scroll_status(&app.world, scroll).unwrap();
+        assert_eq!((status.offset[1], status.overflow[1]), (40.0, 40.0));
+        assert_eq!(runtime.click_count(items[1]), 1);
+        assert_eq!(runtime.click_count(items[2]), 0);
+        assert_eq!(app.world.get::<RectTransform>(content), Some(&authored));
     }
 }

@@ -122,6 +122,9 @@ pub struct CanvasRuntime {
     pub(crate) inputs: CanvasInputFields,
     initialize_scrolls: bool,
     initialized_scrolls: HashMap<Entity, ScrollLayout>,
+    previous_content_fit_issues: HashMap<u64, HashSet<(Entity, Entity, crate::ContentFitIssueKind, usize)>>,
+    new_content_fit_issues: Vec<(u64, crate::ContentFitIssue)>,
+    pub(crate) visual_subpass: bool,
 }
 
 impl CanvasRuntime {
@@ -137,7 +140,12 @@ impl CanvasRuntime {
 
     /// Supply the same extracted camera and target size used to render this frame.
     pub fn layout_frame(&mut self, world: &mut World, view: impl Into<CanvasView>) -> &CanvasFrame {
+        self.layout_frame_with_text(world, view, None)
+    }
+
+    pub fn layout_frame_with_text<'a>(&mut self, world: &mut World, view: impl Into<CanvasView>, text: impl Into<Option<&'a mut me_ui::TextEngine>>) -> &CanvasFrame {
         let view = view.into();
+        let mut text = text.into();
         let old_id = self.frame.view().map_or(view.id, |old| old.id);
         if old_id != view.id {
             self.cancel_all(CanvasCancelReason::ViewChanged);
@@ -146,10 +154,10 @@ impl CanvasRuntime {
             self.pointer_clicked = false;
             self.pointer_ended_edit = false;
         }
-        self.frame.rebuild(world, view);
+        self.frame.rebuild_with_text(world, view, text.as_deref_mut());
         if self.initialize_scrolls && view.viewport.is_valid() {
             if canvas_scroll::reconcile_scrolls(&self.frame, world, &mut self.initialized_scrolls) {
-                self.frame.rebuild(world, view);
+                self.frame.rebuild_with_text(world, view, text.as_deref_mut());
             }
             for &entity in self.initialized_scrolls.keys() {
                 if let Some(status) = self.scroll_status(world, entity) { canvas_scroll::store_position(world, status); }
@@ -158,7 +166,7 @@ impl CanvasRuntime {
         self.sync_focus(world, view);
         self.inputs.refresh(&self.frame, world);
         if view.viewport.is_valid() {
-            self.record_diagnostics();
+            self.record_diagnostics(view.id);
         }
         self.refresh_pointers(world, view.id);
         &self.frame
@@ -174,7 +182,20 @@ impl CanvasRuntime {
         }
     }
 
-    fn record_diagnostics(&mut self) {
+    fn record_diagnostics(&mut self, view_id: u64) {
+        if !self.visual_subpass {
+            let previous = self.previous_content_fit_issues.entry(view_id).or_default();
+            let mut current = HashSet::new();
+            for &issue in self.frame.content_fit_issues() {
+                let key = (issue.canvas, issue.entity, issue.kind, issue.axis);
+                if current.insert(key) && !previous.contains(&key) {
+                    tracing::warn!(view_id, canvas_id = issue.canvas.to_bits(), node_id = issue.entity.to_bits(),
+                        parent = ?issue.parent, axis = issue.axis, kind = ?issue.kind, "Canvas content fit diagnostic");
+                    self.new_content_fit_issues.push((view_id, issue));
+                }
+            }
+            *previous = current;
+        }
         for now in &self.frame.diagnostics {
             if self.previous_diagnostics.iter().any(|old| {
                 old.view_id == now.view_id && old.canvas == now.canvas && old.entity == now.entity
@@ -203,6 +224,8 @@ impl CanvasRuntime {
         }
         self.previous_control_diagnostics.clone_from(&self.frame.control_diagnostics);
     }
+
+    pub fn take_content_fit_diagnostics(&mut self) -> Vec<(u64, crate::ContentFitIssue)> { std::mem::take(&mut self.new_content_fit_issues) }
 
     pub fn take_diagnostics(&mut self) -> Vec<CanvasDiagnostic> { std::mem::take(&mut self.new_diagnostics) }
     pub fn take_control_diagnostics(&mut self) -> Vec<CanvasControlDiagnostic> { std::mem::take(&mut self.new_control_diagnostics) }
@@ -336,7 +359,7 @@ impl CanvasRuntime {
         }
         let ScrollGesture::Drag { target, axis } = pointer.scroll else { return (None, false); };
         let (changed, ended) = canvas_scroll::geometry_for(&self.frame, world, target)
-            .map_or((false, true), |geometry| geometry.drag(world, &self.frame, axis, from, position));
+            .map_or((false, true), |geometry| geometry.drag(world, &mut self.frame, axis, from, position));
         if ended { pointer.scroll = ScrollGesture::Suppressed; }
         (Some(target), changed)
     }
@@ -351,7 +374,7 @@ impl CanvasRuntime {
             self.cancels.extend(pointer.cancel_child(view.id, cancel, CanvasCancelReason::Wheel));
             pointer.scroll = ScrollGesture::Suppressed;
         }
-        let layout_changed = geometry.wheel(world, lines);
+        let layout_changed = geometry.wheel(world, &mut self.frame.fitted_scrolls, lines);
         if layout_changed { self.layout_frame(world, view); }
         let scroll = self.store_scroll_position(world, geometry.target.receiver.entity);
         CanvasWheelResult { consumed: true, scroll, layout_changed }
@@ -476,6 +499,8 @@ impl CanvasRuntime {
         self.frame = CanvasFrame::default();
         self.previous_diagnostics.clear();
         self.previous_layout_diagnostics.clear();
+        self.previous_content_fit_issues.clear();
+        self.new_content_fit_issues.clear();
         self.new_diagnostics.clear();
         self.previous_control_diagnostics.clear();
         self.new_control_diagnostics.clear();

@@ -9,10 +9,10 @@ use me_base::sprite_geometry::{SpriteGeometry, SpriteGeometryIssue, warn_sprite_
 use me_gpu::{GlyphAtlas, GpuDevice, OrderedPrimitive, OrderedQuad, OrderedQuadSource, OrientedClip, ProjectedQuad};
 pub use me_render::SpriteTexture as CanvasSprite;
 use me_render::{QuadChannel2D, QuadVisualOverrides2D};
-use me_scene::{InputContentType, UiButton, UiImage, UiInputField, UiText, UiTextAlignH, UiTextAlignV};
+use me_scene::{InputContentType, UiButton, UiImage, UiInputField, UiText, UiTextAlignH};
 use me_ui::pointer::SelectableVisualState;
 use me_ui::rect_layout::{clip_bounds, contain_aspect, intersect_rect, snap_rect};
-use me_ui::{CanvasTextLayout, FontKind, TextAlign, TextAlignV, TextEngine, TextRun, UiRect};
+use me_ui::{CanvasTextLayout, FontKind, TextAlign, TextEngine, TextRun, UiRect};
 
 #[derive(Clone, Copy, Debug)]
 pub enum CanvasPrimitive<'a> {
@@ -168,12 +168,7 @@ impl CanvasRuntime {
                     UiTextAlignH::Center => TextAlign::Center,
                     UiTextAlignH::Right => TextAlign::Right,
                 };
-                let vertical = match text.v_align {
-                    UiTextAlignV::Top => TextAlignV::Top,
-                    UiTextAlignV::Middle => TextAlignV::Middle,
-                    UiTextAlignV::Bottom => TextAlignV::Bottom,
-                };
-                let layout = CanvasTextLayout { line_height_scale: text.line_height_scale, vertical, wrap: text.wrap, pixel_perfect: node.pixel_perfect };
+                let layout = crate::canvas_content_fit::canvas_text_layout(text, node.pixel_perfect);
                 let primitive = CanvasPrimitive::Text { text: &text.text, font_size: text.font_size * node.target_scale_y, horizontal, layout };
                 let mut color = visuals.map_or(text.color, |visuals| visuals.tint(node.entity, QuadChannel2D::Text, text.color));
                 color[3] *= placeholder_opacity;
