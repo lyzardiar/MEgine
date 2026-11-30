@@ -8,6 +8,7 @@
 //! - O(1) 100k-row `VirtualList` & `TreeView`
 //! - OS Accessibility & AI UI automation tree via `accesskit`
 
+pub mod auto_layout;
 pub mod canvas_clip;
 pub mod dock;
 mod dock_presets;
