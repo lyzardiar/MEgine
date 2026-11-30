@@ -3001,3 +3001,34 @@ npm run check:asset-meta
 | Alt+Tab 与编辑器搜索框到 Game 输入框的焦点交接 | 应用失焦事件注入和跨面板交接验证。真实切窗和桌面视觉走查待测。 |
 
 状态为已提交、固定候选后台验收通过。原生外设、系统输入法、真实窗口焦点和界面走查保留在批次验收队列。
+
+## v2 批次 9 · 粒子场景持久化与双端保序渲染（`task_c34c3c62`）
+
+固定候选 `f3926be88f7d7873ee95ac8537283ca3b4dd1511`，集成基线 `ac3d1cd` 已含 CPU 内核 `f19c0db` 与台账 `10997f0`。合入来源为 `08e62cb`／`708710f`／`1d4d861`。本交付与 CPU 内核、Inspector 和预览合计一个粒子功能，供批次 9 固定候选复用。
+
+- `crates/me-scene/src/format*` 和 `crates/me-cli/src/build_cmd.rs` 持久化 Scene RON、Prefab、快照与 Windows 包的粒子作者参数和 Sprite 引用。当前主线的 Canvas 导航已使用 v13，本功能写入 v14／`MSCENE14`。保留 v2–v13 解码器。场景单测核对真实 v12 光照／Sprite／Tilemap 归档和旧 Editor 生成的 `crates/me-scene/tests/fixtures/canvas-navigation-v13.bin` 的焦点字段、绑定和读盘字节。非法参数可在场景中保留并修复，固定步会话在恢复快照后从 F0 开始。
+- `crates/me-{editor,player,render,vfx}/` 复用 `ParticlePlugin2D`、`initialize_particle_simulation_2d` 和 `particle_2d_assets`。按排序层、层内序、量化世界 Z、层级先序合并保序流，同实体同键依次 Tilemap、Sprite、粒子。粒子组内沿用年龄顺序，Alpha／Additive 在线性空间混合。无有效粒子 Quad 时保持原渲染路径。
+- `assets/particles-2d/` 提供八个场景及稳定侧车、固定帧计数、`contract.json` 的混排参数和 `verify.py` 的像素与顺序断言。真实瓦片混排专项 `task_6e002b77` 可从同一候选和 `Mixed.mscene.ron` 复用。
+
+| 验收范围 | 固定候选实测 |
+| --- | --- |
+| 场景与构建 | Windows dev 构建 Editor／Player／CLI 通过。场景单测 **94 通过、0 失败**，粒子跨包定向 **34 通过、0 失败**，其中 9 项与场景单测重叠。覆盖历史归档、Prefab、保存重开、快照、资源回退、固定步容量和保序 GPU 路径。Windows 独立包从 `MSCENE14` 启动，F1 纹理粒子 `alive=1, quads=1`，像素 RGBA `[0,188,0,64]`。合法发射器缺 Sprite 在 F0 退出 1，非法 duration 同时缺图时发出诊断且 F1 为 `alive=0, quads=0`。 |
+| Editor 与粒子双端 | AMD Radeon RX 6800 XT／Vulkan。Editor **8 通过、0 失败**，涵盖保存重开、Scrub、Edit Game 隔离、Play／Pause／Step／Stop、种子复演和 Local／World 位姿。**16 组** 320×180 Editor／Player 离屏全帧逐像素一致。Main 的 F0／1／2／3／4／5／6／10 存活数为 `0/2/3/3/3/1/1/0`，F6 存活序号 7，F10 请求／出生／到期／容量丢弃为 `8/4/4/4`。 |
+| 真实混排冒烟 | 红色 TileAsset → 蓝色 Alpha 粒子 → 绿色 Sprite → 红色 Additive 粒子。双端中心像素均为 `[188,188,137,255]`，透明目标的 Additive 保留 Alpha 64。原生与扩展混排矩阵由 `task_6e002b77` 验收。 |
+| 旧路径与交付完整性 | 旧 Canvas 与 PBR Calibration 3D JSON 的 Editor 后台回归通过。Canvas 焦点两端共 102 步，4 组首末帧像素零差异。架构检查覆盖 22 crate，0 错、13 条既有文件尺寸软提示。资产门禁和 8 组场景侧车配对／GUID 唯一性检查通过。 |
+
+```powershell
+$env:MENGINE_BUILD_ID = 'task_c34c3c62'
+$out = 'tmp/docs-artifacts/task_c34c3c62'
+cargo build --offline --locked -p me-editor -p me-player -p me-cli --message-format=short
+cargo test --offline --locked -q -p me-scene --lib -- --test-threads=1
+cargo test --offline --locked -q -p me-vfx -p me-scene -p me-render -p me-player -p me-cli -p me-editor particle -- --test-threads=1
+python assets/particles-2d/verify.py --editor target/debug/me-editor.exe --player target/debug/me-player.exe --output "$out/fixed"
+python scripts/check-canvas-focus.py target/debug/me-editor.exe target/debug/me-player.exe "$out/fixed-focus"
+python scripts/check-arch.py
+npm run check:asset-meta
+```
+
+打包探针以 `Transparent.mscene.ron` 为 startup，设置发射器 Sprite 为 `assets/Textures/Green.png` 并保留其侧车。执行 `me-cli build <project> --target windows --out <package>`，再由包内 Player 使用 `--project <package> --width 320 --height 180 --frames 1 --headless-capture <png>`。候选、二进制 SHA-256、逐帧计数、像素和打包命令回执在 `tmp/docs-artifacts/task_c34c3c62-receipt.json`。临时工作树、抓图和导出包已回收。
+
+状态为已提交且固定候选定向验证通过。待批次项目包括 Windows 桌面真实输入、最小化恢复和人工视觉走查，以及其他 GPU 后端验证。后续真实瓦片专项覆盖完整混排矩阵。
