@@ -1,0 +1,127 @@
+//! MSCENE05 archive layout. Unchanged payloads reuse the frozen v4 types.
+
+use super::super::{EntityRecord, RectTransform, SceneAsset, SceneFormatError, SerializedUiCanvas};
+use super::common::{ButtonV4, DirLightRecord, MeshRecord, PointLightRecord, ScaleModeV4, ScalerV4, TextV4};
+use super::v4::{CameraV4, ImageV4, SpriteV4};
+use crate::{CanvasCameraBinding, CanvasRenderMode};
+use rkyv::{Archive, Deserialize};
+
+#[derive(Archive, Deserialize)]
+enum RenderModeV5 {
+    ScreenSpaceOverlay,
+    ScreenSpaceCamera,
+    WorldSpace,
+}
+
+#[derive(Archive, Deserialize)]
+enum CameraBindingV5 {
+    Unassigned,
+    Entity(u64),
+    Missing(u64),
+}
+
+#[derive(Archive, Deserialize)]
+struct CanvasV5 {
+    render_mode: RenderModeV5,
+    sorting_order: i32,
+    pixel_perfect: bool,
+    scale_mode: ScaleModeV4,
+    reference_resolution: [f32; 2],
+    match_width_or_height: f32,
+    scale_factor: f32,
+    camera_binding: CameraBindingV5,
+    plane_distance: f32,
+    world_pixels_per_unit: f32,
+}
+
+impl From<CanvasV5> for SerializedUiCanvas {
+    fn from(canvas: CanvasV5) -> Self {
+        let render_mode = match canvas.render_mode {
+            RenderModeV5::ScreenSpaceOverlay => CanvasRenderMode::ScreenSpaceOverlay,
+            RenderModeV5::ScreenSpaceCamera => CanvasRenderMode::ScreenSpaceCamera,
+            RenderModeV5::WorldSpace => CanvasRenderMode::WorldSpace,
+        };
+        let camera_binding = match canvas.camera_binding {
+            CameraBindingV5::Unassigned => CanvasCameraBinding::Unassigned,
+            CameraBindingV5::Entity(id) => CanvasCameraBinding::Entity(id),
+            CameraBindingV5::Missing(id) => CanvasCameraBinding::Missing(id),
+        };
+        Self {
+            render_mode, sorting_order: canvas.sorting_order, pixel_perfect: canvas.pixel_perfect,
+            scale_mode: canvas.scale_mode.into(), reference_resolution: canvas.reference_resolution,
+            match_width_or_height: canvas.match_width_or_height, scale_factor: canvas.scale_factor,
+            camera_binding, plane_distance: canvas.plane_distance, world_pixels_per_unit: canvas.world_pixels_per_unit,
+        }
+    }
+}
+
+#[derive(Archive, Deserialize)]
+struct RectV5 {
+    anchor_min: [f32; 2],
+    anchor_max: [f32; 2],
+    pivot: [f32; 2],
+    anchored_position: [f32; 2],
+    size_delta: [f32; 2],
+    rotation_degrees: f32,
+}
+
+impl From<RectV5> for RectTransform {
+    fn from(rect: RectV5) -> Self {
+        Self {
+            anchor_min: rect.anchor_min, anchor_max: rect.anchor_max, pivot: rect.pivot,
+            anchored_position: rect.anchored_position, size_delta: rect.size_delta, rotation_degrees: rect.rotation_degrees,
+        }
+    }
+}
+
+#[derive(Archive, Deserialize)]
+struct EntityV5 {
+    stable_id: u64,
+    name: String,
+    tag: String,
+    active: bool,
+    layer: u8,
+    is_static: bool,
+    parent_id: Option<u64>,
+    sibling_index: u32,
+    translation: [f32; 3],
+    rotation: [f32; 4],
+    scale: [f32; 3],
+    mesh: Option<MeshRecord>,
+    camera: Option<CameraV4>,
+    dir_light: Option<DirLightRecord>,
+    point_light: Option<PointLightRecord>,
+    sprite: Option<SpriteV4>,
+    rect_transform: Option<RectV5>,
+    ui_canvas: Option<CanvasV5>,
+    canvas_scaler: Option<ScalerV4>,
+    ui_image: Option<ImageV4>,
+    ui_text: Option<TextV4>,
+    ui_button: Option<ButtonV4>,
+}
+
+impl From<EntityV5> for EntityRecord {
+    fn from(entity: EntityV5) -> Self {
+        Self {
+            stable_id: entity.stable_id, name: entity.name, tag: entity.tag, active: entity.active, layer: entity.layer,
+            is_static: entity.is_static, parent_id: entity.parent_id, sibling_index: entity.sibling_index, translation: entity.translation,
+            rotation: entity.rotation, scale: entity.scale, mesh: entity.mesh.map(Into::into), camera: entity.camera.map(Into::into), dir_light: entity.dir_light.map(Into::into),
+            point_light: entity.point_light.map(Into::into), sprite: entity.sprite.map(Into::into), rect_transform: entity.rect_transform.map(Into::into),
+            ui_canvas: entity.ui_canvas.map(Into::into), canvas_scaler: entity.canvas_scaler.map(Into::into), ui_image: entity.ui_image.map(Into::into),
+            ui_text: entity.ui_text.map(Into::into), ui_button: entity.ui_button.map(Into::into), light_2d: None, shadow_caster_2d: None,
+        }
+    }
+}
+
+#[derive(Archive, Deserialize)]
+struct SceneV5 {
+    schema_version: u32,
+    name: String,
+    entities: Vec<EntityV5>,
+}
+
+pub(in crate::format) fn decode_bin_v5(payload: &[u8]) -> Result<SceneAsset, SceneFormatError> {
+    let scene = rkyv::from_bytes::<SceneV5, rkyv::rancor::Error>(payload).map_err(|e| SceneFormatError::Binary(e.to_string()))?;
+    if scene.schema_version != 5 { return Err(SceneFormatError::UnsupportedVersion(scene.schema_version)); }
+    Ok(SceneAsset { schema_version: 5, name: scene.name, entities: scene.entities.into_iter().map(Into::into).collect() })
+}
