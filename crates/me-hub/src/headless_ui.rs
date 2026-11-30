@@ -175,7 +175,7 @@ fn verify_legacy(review: &mut Review<'_>, store: Store) -> Result<()> {
         state.ime.preedit = "候选".into();
         let layout = review.layout(&state);
         let card_a = node(&layout, "TemplateCard_2D")?.computed_rect;
-        let card_b = node(&layout, "TemplateCard_3D")?.computed_rect;
+        let card_b = node(&layout, "TemplateCard_Pixel2D")?.computed_rect;
         check((size[0] >= 760 && card_a.y == card_b.y && card_a.x < card_b.x)
             || (size[0] < 760 && card_a.x == card_b.x && card_a.y < card_b.y), "template cards did not follow breakpoint")?;
         review.clickable(&state, "NewProjCreateOpenBtn")?;

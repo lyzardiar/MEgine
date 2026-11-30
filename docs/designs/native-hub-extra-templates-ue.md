@@ -197,5 +197,5 @@ stateDiagram-v2
 8. **`HUB-T08` 深层长路径显示与空文件夹冲突拦截**：构造深层中文空格父路径，验证 `NewProjTargetPreview` 首尾保留末尾 `<Folder>\meproject.ron`；预先创建同名**空文件夹**，验证立即高亮 `NewProjFolderInput` 红框、报 `DestinationExists` 且禁用创建按钮，原空目录零改动。
 9. **`HUB-T09` 跨版本旧引擎 `UnsupportedTemplate` 草稿保留恢复**：绑定仅支持 `2d|3d` 的模拟旧版 `me-cli` 选择 `Pixel 2D` 或 `Empty` 点击创建，验证 Hub CLI 退出码为 `4`（`UnsupportedTemplate`）、磁盘与 `hub_projects.ron` 零残留、弹窗保持打开且完整保留已填名称／路径／引擎草稿，切换新版引擎或改选 `2D` 后可一键创建成功。
 10. **`HUB-T10` `Create & Open` 创建成功但启动失败的详情栏重试**：模拟 Editor 角色启动失败后对 `Pixel 2D` / `Empty` 点击 `Create & Open`，验证弹窗关闭、新工程保留在 `Recent Projects`（`last_opened_at == None`）、详情栏自动展开显示 `LaunchDiagnosticsCard` 与 `HubRetryLaunch`，恢复 Editor 后点击 `Retry Launch` 成功握手并更新 `last_opened_at`。
-11. **`HUB-T11` 未来未知模板变体前向兼容降级**：手工将测试工程 `meproject.ron`（`schema_version: 1`）的 `template` 改为 `Some("future-vr")`，验证 Hub 正常加载为 `Available`（不报 `ProjectUnreadable`），列表显示 `MUTED` `"PRJ"` 徽章、详情显示 `"Schema v1 · Existing project"`。
+11. **`HUB-T11` 未来未知模板变体前向兼容降级**：手工将测试工程 `meproject.ron`（`schema_version: 1`）的 `template` 改为未知 RON 单元枚举 `Some(FutureVr)`，验证 Hub 正常加载为 `Available`，列表显示 `MUTED` `"PRJ"` 徽章、详情显示 `"Schema v1 · Existing project"`。字符串字面量仍按工程清单的类型错误处理。
 12. **`HUB-T12` 无头自检命令收敛**：执行 `cargo run -p me-hub -- ui-selfcheck --out-dir tmp/docs-artifacts/testing-batches/native-hub-extra-templates/hub-ui` 与 `cargo test -p me-project -p me-cli -p me-hub`，验证全量断言零失败通过。

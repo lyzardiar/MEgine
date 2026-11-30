@@ -2,6 +2,7 @@
 """Verify a fixed me-cli/me-hub/me-editor/me-player candidate (see --help)."""
 
 import argparse
+import hashlib
 import json
 import os
 from pathlib import Path
@@ -14,7 +15,7 @@ from collections import Counter
 
 
 ROOT = Path(__file__).resolve().parents[1]
-ARTIFACTS = ROOT / "tmp/docs-artifacts/testing-batches/native-hub-extra-templates/subtask-b9f7c8b1"
+ARTIFACTS = ROOT / "tmp/docs-artifacts/testing-batches/native-hub-extra-templates"
 STARTUP = "assets/scenes/Main.mscene.ron"
 SIDECAR = STARTUP + ".meta"
 SCRIPT = "scripts/main.js"
@@ -226,6 +227,11 @@ def check_pixel_frame(image, scale):
     reconstructed = world.resize((320, 180), Image.Resampling.NEAREST).resize(world.size, Image.Resampling.NEAREST)
     # The HUD is rendered at physical resolution and owns this area of the 720p frame.
     hud = (12, 12, 292, 60)
+    top = image.crop((0, 0, 320, 80)).convert("RGB")
+    background = Image.new("RGB", top.size, top.getpixel((0, 0)))
+    require(ImageChops.difference(top, background).getbbox() == hud, "HUD does not occupy its fixed physical bounds")
+    for point, color in [((250, 15), (247, 200, 68, 255)), ((250, 34), (34, 48, 76, 255)), ((250, 55), (201, 134, 30, 255))]:
+        require(image.getpixel(point) == color, f"HUD nine-slice color differs at {point}")
     if scale == 4:
         reconstructed.paste(world.crop(hud), hud[:2])
         for box in [(0, 0, width, 1), (0, height - 1, width, height), (0, 0, 1, height), (width - 1, 0, width, height)]:
@@ -243,7 +249,7 @@ def check_pixel_frame(image, scale):
         require(all(lo == hi and abs(lo - value) <= (tolerance if channel < 3 else 0)
                     for channel, ((lo, hi), value) in enumerate(zip(extrema, expected))),
                 f"{scale}x {label}: expected {expected} (RGB tolerance {tolerance}), observed {extrema}")
-    return {"size": [width, height], "scale": scale, "validated_samples": len(PIXEL_SAMPLES), "bars_lrtb": [x, x, y, y]}
+    return {"size": [width, height], "scale": scale, "validated_samples": len(PIXEL_SAMPLES), "bars_lrtb": [x, x, y, y], "hud_bounds": hud}
 
 
 def check_empty_frame(image):
@@ -281,6 +287,7 @@ class Fixture:
         self.install = links / "候选 安装"
         self.catalog = self.state / "hub_projects.ron"
         self.identity = {}
+        self.hashes = {}
         self.rows = []
         self.receipts = []
 
@@ -326,6 +333,8 @@ class Fixture:
     def preflight(self):
         for path in self.binaries.values():
             require(path.is_file(), f"fixed candidate binary missing: {path}")
+            with path.open("rb") as binary:
+                self.hashes[path.name] = hashlib.file_digest(binary, "sha256").hexdigest()
         manifest = self.hub("engine", "describe")
         self.identity = {"schema_version": number(manifest, "schema_version"),
                          **{key: string(manifest, key) for key in ("engine_version", "build_id", "host_os", "host_arch")}}
@@ -612,7 +621,7 @@ def main():
         fixture = Fixture(args, output, Path(temporary))
         fixture.run()
     failures = sum(row["status"] == "failed" for row in fixture.rows)
-    report = {"candidate": str(args.bin_dir), "checks": fixture.rows, "receipts": fixture.receipts,
+    report = {"candidate": str(args.bin_dir), "candidate_sha256": fixture.hashes, "checks": fixture.rows, "receipts": fixture.receipts,
               "hub_ui_selfcheck": {test: {"status": "not_run", "scope": scope} for test, scope in HUB_UI.items()},
               "native_desktop": dict.fromkeys(DESKTOP, "not_run")}
     (output / "report.json").write_text(json.dumps(report, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
