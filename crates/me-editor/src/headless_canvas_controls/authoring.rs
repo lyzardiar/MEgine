@@ -119,7 +119,8 @@ pub(super) fn reopen(controls: &mut Controls, output: &Path) -> VerifyResult {
 
         let bin_path = output.join("controls_roundtrip.mscene.bin");
         save_scene_bin(&bin_path, &ron)?;
-        assert_eq!(&fs::read(&bin_path)?[..8], b"MSCENE10");
+        let archive_magic = format!("MSCENE{SCENE_SCHEMA_VERSION:02}");
+        assert!(fs::read(&bin_path)?.starts_with(archive_magic.as_bytes()));
         let binary = load_scene_bin(&bin_path)?;
         assert_eq!(binary.schema_version, SCENE_SCHEMA_VERSION);
         me_scene::restore_scene_snapshot(&mut controls.editor.app.world, &binary);

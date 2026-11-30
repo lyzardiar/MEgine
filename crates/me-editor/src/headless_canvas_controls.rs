@@ -49,7 +49,7 @@ pub(crate) fn verify(output: &Path) -> VerifyResult {
         ("C6/C7 nested", "Nested wheel axis routing and drag cancellation of a child input", variants::nested_input),
         ("C2/C8 visual commands", "Square caret and preedit underline, horizontal caret tracking", variants::text_geometry),
         ("C8/C9/C10/C11", "Canvas text, synthetic IME, candidate anchor and focus", text_input),
-        ("SaveReopen", "Editor transactions, RON and MSCENE10 round trip, four bindings and sidecar", authoring::reopen),
+        ("SaveReopen", "Editor transactions, RON and scene archive round trip, four bindings and sidecar", authoring::reopen),
         ("PlayStop", "Editor Play/Stop snapshot and runtime state reset", play_stop),
     ];
     let mut results = Vec::<Value>::new();
@@ -82,7 +82,7 @@ pub(crate) fn verify(output: &Path) -> VerifyResult {
             "C4": "Inspector presentation and recovery buttons",
             "C6": "Editor wheel host and Scene camera isolation",
             "C8": "Desktop appearance of the full input state matrix",
-            "C9": "Editor shortcut isolation and second Escape releasing Game capture",
+            "C9": "Editor shortcut isolation and third Escape releasing Game capture",
             "C10": "Editor panel focus transfer",
             "C12": "Desktop 880x640 / 200px narrow Inspector",
             "IME-01": "Windows native candidate position and DPI",
