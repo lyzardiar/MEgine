@@ -2792,8 +2792,36 @@ Editor 硬件／禁用模式生成的 `event_order.ron` SHA-256 均为 `e19e09ff
 
 状态为本地提交及后台验证完成，批次累计 2/3。原生跨窗口捕获与释放、Alt+Tab、桌面缩放与分隔条、中文 IME 及其他图形适配器留待原生批次验证。定向日志、候选和二进制 SHA-256 回执位于 `tmp/docs-artifacts/testing-batches/tilemap-grid/task-a0c37d82-receipts/`。
 
+## 2D 粒子作者配置（`subtask_d740a013`，归入 `task_a0b0b69f`）
+
+变更路径为工作区 `Cargo.toml`、`Cargo.lock` 和 `crates/me-vfx/{Cargo.toml,src/lib.rs,src/config.rs,src/config/tests.rs}`。定向执行 `cargo check --locked --offline -p me-vfx`、`cargo test -q --locked --offline -p me-vfx --lib config::` 和 `git diff --check`，9 项通过、0 项失败。用例覆盖作者缺省值、主发射器 RON、数值边界、首错路径、原始 Sprite 引用往返及大小／RGBA 采样。
+
+状态为作者契约定向验证通过。随父任务集成验证场景保存重开和旧归档读取、Inspector 首错字段与修复事务、失效 Sprite 在 Editor 和 Player 中的诊断。风险集中在场景版本分配、消费方按字段路径定位错误以及 Sprite 解析接入。此底座随父任务计入批次。
+
 ### Canvas 遮罩、滚动区域与文本输入（`task_fe8546fa`）
 
-实现合入 `crates/me-{platform,scene,ui,ui-bridge,script,editor,player}/` 与 `assets/canvas-mask-scroll-input/`。覆盖三个控件的创建、检视、可撤销引用、共享运行时及双宿主输入接线。统一场景写入 v10／`MSCENE10`，保留 Tilemap v9 和更早归档的读取。内容自适应、导航、文本事件和原生输入法验收步骤见 [Canvas 控件规格](designs/canvas-mask-scroll-input.md)。
+实现候选 `3975d9aae0dd6d1b9b238b38b52768b6cdebc003`。变更涉及 `crates/me-{platform,scene,ui,ui-bridge,script,editor,player}/`、`assets/canvas-mask-scroll-input/` 和 `Cargo.lock`。Editor 和 Player 共用裁剪、滚轮路由、拖拽接管及文本焦点，Editor 接通创建、Inspector、Scene 裁剪手柄和撤销。独立 `RectMask2D` 使用 Canvas 平面 AABB，既有 `UiImage.clip_children` 保留旋转裁剪。场景归档写入 v10／`MSCENE10`，读取 v2–v9，新增 Tilemap v9 冻结夹具。保存、Play／Stop 和撤销保留场景持久 ID 与引用。 [Canvas 控件规格与复用契约](designs/canvas-mask-scroll-input.md)
 
-本项为 v2 批次 8 的第 3 项。计划验证固定候选的双端 Canvas、同批受影响的 Tilemap 和 Frame Debugger，另登记系统 IME-01～IME-05 及桌面视觉走查。候选验证结论将在下方补记。
+| 范围 | 固定候选结果 |
+|---|---|
+| 双端控件 | AMD Radeon RX 6800 XT／Vulkan。Editor 9 组、Player 4 组通过，0 失败。覆盖嵌套裁剪与穿透、6 物理 px 接管和子控件取消、缩放、IME 预编辑取消与提交、中文 8 字符截断、同次点击失焦并触发外部按钮、保存重开、删除撤销和 Play／Stop。 |
+| Rust 定向 | 106 项通过、0 失败，含场景归档 34 项及 Tilemap 保序 GPU 绘制 1 项。另覆盖平台输入、滚动数学、Unicode 编辑、场景事务、共享 Canvas、Editor Game／Inspector／RectTool 和 Player 原生事件映射及命令行。 |
+| v2 批次 8 的受影响回归 | Canvas 三模式 M1–M15、自动布局 12 项、旧 Canvas 按钮及 3D Play 回归通过。Tilemap Editor TP-01～TP-12、Player PL-01～PL-07 和档案／GPU 探针通过。Frame Debugger 的 Canvas 和 PBR 回放末步像素一致。 |
+| 提交检查 | 架构检查 22 个 crate、13 条行数软提示，退出 0。资产侧车门禁退出 0，两份 Canvas 夹具侧车的 Git blob 与交接提交一致。 |
+
+在固定候选的干净检出中，从仓库根目录执行以下命令。验证使用 dev 构建，设置 `CARGO_PROFILE_DEV_DEBUG=0`。
+
+```powershell
+cargo build --locked --offline -p me-editor -p me-player -p me-cli --message-format=short
+$proof = 'tmp/docs-artifacts/testing-batches/canvas-mask-scroll-input'
+& target/debug/me-editor.exe --nographics --verify-canvas-controls "$proof/editor"
+python assets/canvas-mask-scroll-input/repros/verify_player.py target/debug/me-player.exe "$proof/player"
+& target/debug/me-editor.exe --nographics --verify-canvas-render-modes "$proof/modes"
+& target/debug/me-editor.exe --nographics --verify-canvas-auto-layout "$proof/auto-layout"
+& target/debug/me-editor.exe --nographics --verify-frame-debugger "$proof/frame-debugger"
+python scripts/verify-tilemap.py --binary-dir target/debug --candidate 3975d9a
+```
+
+二进制 SHA-256 前缀为 Editor `debeadb79ff1`、Player `ed632d0a5fbf`、CLI `8f860a542226`。定向测试使用 `cargo test --locked --offline -q -p <crate> <filter> -- --test-threads=1`，按上表范围筛选。同批次临时日志、PNG 和构建产物生成于 `tmp/docs-artifacts/task_fe8546fa/`，交付时已清理。
+
+v2 批次 8 累计 3/3，自动化合并验证完成。Windows 系统中文 IME-01～IME-05 留待桌面验收，分别核对候选窗 DPI、内联组合取消、实际中文超限截断、候选窗打开时跨面板点击、黑边与多行跟随。原生 Inspector／Scene 视觉、物理鼠标和跨窗焦点另验。 [Windows 桌面验收步骤](designs/canvas-mask-scroll-input-ue.md#64-windows-桌面会话真机输入法必检清单-ime-01--ime-05)
