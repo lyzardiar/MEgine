@@ -1,4 +1,4 @@
-use me_app::{App, Time};
+use me_app::App;
 use me_ecs::Mut;
 use me_platform::MouseButton;
 use me_render::ExtractedScene;
