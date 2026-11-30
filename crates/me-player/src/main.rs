@@ -7,6 +7,7 @@ mod canvas;
 mod frame_debug_capture;
 mod legacy_scene;
 mod canvas_events;
+mod canvas_input;
 mod native_canvas;
 mod presentation;
 mod tilemap_capture;
@@ -154,17 +155,6 @@ struct PlayerWindowApp {
     reporter: StartupReporter,
 }
 
-impl PlayerWindowApp {
-    fn flush_canvas_keys(&mut self, event_loop: &ActiveEventLoop) {
-        if let (Some(window), Some(canvas)) = (&self.window, &mut self.canvas)
-            && let Err(err) = self.canvas_input.flush_keys(window, canvas, &mut self.app)
-        {
-            self.error = Some(err);
-            event_loop.exit();
-        }
-    }
-}
-
 impl ApplicationHandler for PlayerWindowApp {
     fn resumed(&mut self, event_loop: &ActiveEventLoop) {
         if self.window.is_some() {
@@ -182,7 +172,7 @@ impl ApplicationHandler for PlayerWindowApp {
             Ok(gpu) => gpu,
             Err(err) => { self.error = Some(err.to_string()); event_loop.exit(); return; }
         };
-        let canvas = match PlayerCanvas::new(&mut self.app, size.width, size.height, window.scale_factor() as f32, gpu.device.limits().max_texture_dimension_2d) {
+        let mut canvas = match PlayerCanvas::new(&mut self.app, size.width, size.height, window.scale_factor() as f32, gpu.device.limits().max_texture_dimension_2d) {
             Ok(canvas) => canvas,
             Err(err) => {
                 self.error = Some(err);
@@ -213,6 +203,8 @@ impl ApplicationHandler for PlayerWindowApp {
         };
 
         canvas.refresh(&mut self.app);
+        canvas.report_focus(&self.app);
+        self.canvas_input.attach(&window);
         window.request_redraw();
         self.canvas = Some(canvas);
         self.window = Some(window);
@@ -226,14 +218,24 @@ impl ApplicationHandler for PlayerWindowApp {
         match event {
             WindowEvent::CloseRequested => event_loop.exit(),
             WindowEvent::RedrawRequested => {
-                self.flush_canvas_keys(event_loop);
-                if self.error.is_some() || self.window.as_ref().is_some_and(|window| window.is_minimized() == Some(true)) {
+                if self.error.is_some() {
                     self.last_frame = None;
                     return;
                 }
-                if let (Some(gpu), Some(surface), Some(cfg), Some(presentation), Some(canvas)) =
-                    (&self.gpu, &self.surface, &mut self.surface_config, &mut self.presentation, &self.canvas)
+                if let (Some(window), Some(gpu), Some(surface), Some(cfg), Some(presentation), Some(canvas)) =
+                    (&self.window, &self.gpu, &self.surface, &mut self.surface_config, &mut self.presentation, &mut self.canvas)
                 {
+                    let now = Instant::now();
+                    let delta = self.last_frame.replace(now).map_or(0.0, |last| now.duration_since(last).as_secs_f32());
+                    if let Err(err) = self.canvas_input.flush_frame(window, canvas, &mut self.app, delta) {
+                        self.error = Some(err);
+                        event_loop.exit();
+                        return;
+                    }
+                    if window.is_minimized() == Some(true) {
+                        self.last_frame = None;
+                        return;
+                    }
                     let [width, height] = canvas.target_size();
                     if width == 0 || height == 0 { return; }
                     if [cfg.width, cfg.height] != [width, height] {
@@ -241,10 +243,9 @@ impl ApplicationHandler for PlayerWindowApp {
                         cfg.height = height;
                         surface.configure(&gpu.device, cfg);
                     }
-                    let now = Instant::now();
-                    let delta = self.last_frame.replace(now).map_or(0.0, |last| now.duration_since(last).as_secs_f32());
                     canvas.tick(&mut self.app, delta);
-                    if let Some(window) = &self.window { self.canvas_input.sync_window(window, &self.app); }
+                    canvas.report_focus(&self.app);
+                    self.canvas_input.sync_window(window, &self.app);
                     let frame_opt = match surface.get_current_texture() {
                         wgpu::CurrentSurfaceTexture::Success(f)
                         | wgpu::CurrentSurfaceTexture::Suboptimal(f) => Some(f),
@@ -269,18 +270,11 @@ impl ApplicationHandler for PlayerWindowApp {
                 if let (Some(window), Some(canvas)) = (&self.window, &mut self.canvas) {
                     if matches!(&event, WindowEvent::Resized(size) if size.width == 0 || size.height == 0) { self.last_frame = None; }
                     let resize = matches!(event, WindowEvent::Resized(_) | WindowEvent::ScaleFactorChanged { .. });
-                    if let Err(err) = self.canvas_input.handle(window, canvas, &mut self.app, event) {
-                        self.error = Some(err);
-                        event_loop.exit();
-                    }
+                    self.canvas_input.handle(window, canvas, &mut self.app, event);
                     if resize { window.request_redraw(); }
                 }
             }
         }
-    }
-
-    fn about_to_wait(&mut self, event_loop: &ActiveEventLoop) {
-        self.flush_canvas_keys(event_loop);
     }
 }
 
@@ -290,7 +284,7 @@ fn capture(app: &mut App, project: &Path, legacy: Option<&Path>, options: &Optio
     } else {
         options.clicks.iter().flat_map(|click| {
             let position = Some(click.to_array());
-            [CanvasEvent::left(position, true), CanvasEvent::left(position, false)]
+            [vec![CanvasEvent::left(position, true)], vec![CanvasEvent::left(position, false)]]
         }).collect()
     };
     let config = GpuDeviceConfig { disable_timestamp_query: options.no_gpu_timestamps, ..Default::default() };
@@ -300,13 +294,18 @@ fn capture(app: &mut App, project: &Path, legacy: Option<&Path>, options: &Optio
     let fixed_dt = app.world.resource::<Time>().fixed_dt;
     if options.frames == 0 { canvas.refresh(app); }
     for _ in 0..options.frames { canvas.tick(app, fixed_dt); }
-    for event in events {
-        if let CanvasEvent::Resize(width, height) = event {
-            let [old_width, old_height] = canvas.target_size();
+    let scripted = options.event_script.is_some();
+    if scripted { canvas.report_step(app, 0); } else { canvas.report_focus(app); }
+    for (index, events) in events.into_iter().enumerate() {
+        let old_size = canvas.target_size();
+        canvas.apply_frame(app, events, 0.0, &[], None)?;
+        let [width, height] = canvas.target_size();
+        if [width, height] != old_size {
+            let [old_width, old_height] = old_size;
             println!("Canvas resize: {old_width}x{old_height} -> {width}x{height}");
         }
-        canvas.apply(app, event)?;
         canvas.tick(app, fixed_dt);
+        if scripted { canvas.report_step(app, index + 1); } else { canvas.report_focus(app); }
     }
     let [width, height] = canvas.target_size();
     if let Some(dir) = &options.frame_debug_capture {

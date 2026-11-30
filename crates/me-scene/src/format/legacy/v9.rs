@@ -119,7 +119,7 @@ impl From<EntityV9> for EntityRecord {
             grid_2d: entity.grid_2d.map(Into::into), tilemap: entity.tilemap.map(Into::into),
             ui_rect_mask_2d: None, ui_scroll_rect: None, ui_input_field: None,
             scripts: Vec::new(), scripts_next_slot_id: None,
-            light_2d: None, shadow_caster_2d: None,
+            ui_navigation: None, light_2d: None, shadow_caster_2d: None,
         }
     }
 }

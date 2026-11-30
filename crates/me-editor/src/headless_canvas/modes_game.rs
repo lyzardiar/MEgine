@@ -185,7 +185,7 @@ fn dpi_and_cancel(editor: &mut Verification, wide: UiRect, tall: UiRect) {
     assert!(release(editor).is_none());
     press(editor);
     key(editor, KeyCode::Escape, ModifiersState::empty());
-    editor.state.flush_game_pointer(&mut editor.app);
+    editor.state.flush_game_input(&mut editor.app);
     assert!(release(editor).is_none());
     press(editor);
     let camera_root = editor.entity("CameraCanvas");

@@ -158,7 +158,7 @@ pub struct CanvasFrame {
     pub(crate) diagnostics: Vec<CanvasDiagnostic>,
     pub(crate) control_diagnostics: Vec<CanvasControlDiagnostic>,
     pub(crate) input_text_owners: HashMap<Entity, Entity>,
-    node_indices: HashMap<Entity, usize>,
+    pub(crate) node_indices: HashMap<Entity, usize>,
     auto_layout: CanvasAutoLayout,
 }
 

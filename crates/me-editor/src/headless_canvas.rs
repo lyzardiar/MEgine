@@ -23,6 +23,7 @@ mod auto_layout;
 #[path = "headless_canvas_controls.rs"]
 mod controls;
 mod narrow;
+mod focus_nav;
 mod modes;
 mod physics;
 mod tilemap;
@@ -33,6 +34,12 @@ const TEXT: &str = "Status_CounterText";
 const CRATE: &str = "Sprite_Crate";
 
 pub(crate) fn run_if_requested(args: &[String]) -> bool {
+    if let Some(index) = args.iter().position(|arg| arg == "--verify-canvas-focus") {
+        assert!(args.iter().any(|arg| arg == "--nographics"), "--verify-canvas-focus requires --nographics");
+        let output = args.get(index + 1).filter(|arg| !arg.starts_with("--")).expect("--verify-canvas-focus requires an output directory");
+        focus_nav::verify(Path::new(output)).expect("Canvas focus verification");
+        return true;
+    }
     if let Some(index) = args.iter().position(|arg| arg == "--verify-canvas-controls") {
         assert!(args.iter().any(|arg| arg == "--nographics"), "--verify-canvas-controls requires --nographics");
         let output = args.get(index + 1).filter(|arg| !arg.starts_with("--")).expect("--verify-canvas-controls requires an output directory");

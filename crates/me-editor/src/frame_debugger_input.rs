@@ -8,7 +8,7 @@ impl EditorInputController {
     pub(crate) fn press_frame_debugger(&mut self, button: MouseButton, name: &str, rect: UiRect, tree: &UiTree, state: &mut EditorState, app: &mut App) -> bool {
         let [x, y] = self.cursor_px;
         if region_at(tree, x, y, &["FrameDebuggerBody"]).is_some() {
-            state.release_game_input();
+            if state.game_input.captured { state.release_game_input(); }
             state.focus_panel = FocusPanel::FrameDebugger;
             self.move_axes = [0.0; 3];
             self.space_held = false;

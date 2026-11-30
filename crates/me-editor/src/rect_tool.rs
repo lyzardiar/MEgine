@@ -88,15 +88,7 @@ fn visible(state: &EditorState, entity: Entity) -> bool {
 pub(crate) fn pick(app: &mut App, state: &EditorState, cursor: [f32; 2], vp: UiRect) -> Option<Entity> {
     if !contains_pixel(vp, cursor) { return None; }
     let frame = viewport_frame(app, vp, state);
-    if let Some(node) = frame.nodes.iter().rev().find(|node| {
-        visible(state, node.entity) && (node.entity != node.canvas || app.world.get::<UiCanvas>(node.entity).is_some_and(|c| c.render_mode == CanvasRenderMode::WorldSpace))
-            && scene_cursor(scene_camera_plane(&app.world, &frame, node.canvas, state.scene_is_2d), cursor).is_some_and(|(cursor, depth)| {
-                depth && frame.window_to_local(node.entity, cursor).is_some_and(|point| point.in_view && point.in_frustum && point.in_rect && (point.in_clip || mask_preview_allows(state, &app.world, node.entity, node.canvas)))
-            })
-    })
-    {
-        return Some(node.entity);
-    }
+    if let Some(entity) = pick_in_frame(&app.world, state, &frame, cursor, |_| true) { return Some(entity); }
     if !state.scene_is_2d { return None; }
     let scene = app.world.resource::<ExtractedScene>();
     scene.sprites.iter().rev().find(|sprite| {
@@ -113,6 +105,16 @@ fn mask_preview_allows(state: &EditorState, world: &me_ecs::World, mut entity: E
         if world.get::<me_scene::UiImage>(entity).is_some_and(|image| image.clip_children) { return false; }
     }
     true
+}
+
+pub(crate) fn pick_in_frame(world: &me_ecs::World, state: &EditorState, frame: &CanvasFrame, cursor: [f32; 2], accepts: impl Fn(Entity) -> bool) -> Option<Entity> {
+    frame.nodes.iter().rev().find(|node| {
+        accepts(node.entity) && visible(state, node.entity)
+            && (node.entity != node.canvas || world.get::<UiCanvas>(node.entity).is_some_and(|c| c.render_mode == CanvasRenderMode::WorldSpace))
+            && scene_cursor(scene_camera_plane(world, frame, node.canvas, state.scene_is_2d), cursor).is_some_and(|(cursor, depth)| {
+                depth && frame.window_to_local(node.entity, cursor).is_some_and(|point| point.in_view && point.in_frustum && point.in_rect && (point.in_clip || mask_preview_allows(state, world, node.entity, node.canvas)))
+            })
+    }).map(|node| node.entity)
 }
 
 fn sprite_rect(app: &App, state: &EditorState, entity: Entity, viewport: UiRect) -> Option<(UiRect, Vec2)> {

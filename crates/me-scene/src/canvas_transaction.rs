@@ -3,8 +3,8 @@
 use super::{CommittedTransaction, InverseOp, SceneOp, TransactionLog, TxError, rebind_entity};
 use super::removed_entity::rebind_control_binding;
 use std::collections::HashMap;
-use crate::{AnimationPlayer2D, CanvasBindingError, CanvasBindingSlot, CanvasScaler, RectMask2D, RectTransform, RuntimeCanvasCameraBinding, RuntimeCanvasEntityBinding,
-    SceneLayer, SceneName, ScrollRect, SiblingIndex, UiButton, UiCanvas, UiImage, UiInputField, UiLayoutElement, UiLayoutGroup, UiText};
+use crate::{AnimationPlayer2D, CanvasBindingError, CanvasBindingSlot, CanvasScaler, RectMask2D, RectTransform, RuntimeCanvasEntityBinding,
+    SceneLayer, SceneName, ScrollRect, SiblingIndex, UiButton, UiCanvas, UiImage, UiInputField, UiLayoutElement, UiLayoutGroup, UiNavigation, UiText};
 use bevy_ecs::prelude::*;
 use me_ecs::{LocalTransform, ParentEntity, WorldTransform};
 use me_physics::{Collider2D, PhysicsSettings2D, RigidBody2D, TilemapCollider2D, set_physics_settings_2d};
@@ -34,6 +34,7 @@ pub enum CanvasComponentEdit {
     RectMask2D(Option<RectMask2D>),
     ScrollRect(Option<ScrollRect>),
     InputField(Option<UiInputField>),
+    Navigation(Option<UiNavigation>),
 }
 
 impl CanvasComponentEdit {
@@ -70,20 +71,20 @@ impl CanvasComponentEdit {
             Self::RectMask2D(value) => Self::RectMask2D(swap(&mut entity, value)),
             Self::ScrollRect(value) => Self::ScrollRect(swap(&mut entity, value)),
             Self::InputField(value) => Self::InputField(swap(&mut entity, value)),
+            Self::Navigation(value) => Self::Navigation(swap(&mut entity, value)),
         }
     }
 
     fn attaches_control(&self) -> bool {
-        matches!(self, Self::RectMask2D(Some(_)) | Self::ScrollRect(Some(_)) | Self::InputField(Some(_)))
+        matches!(self, Self::RectMask2D(Some(_)) | Self::ScrollRect(Some(_)) | Self::InputField(Some(_)) | Self::Navigation(Some(_)))
     }
 
     fn rebind(&mut self, entities: &HashMap<u64, Entity>) {
         match self {
             Self::AnimationPlayer2D(Some(player)) => player.rebind_scene_entities(entities),
             Self::Canvas(Some(canvas)) => {
-                if let RuntimeCanvasCameraBinding::Entity { entity, .. } = &mut canvas.camera_binding {
-                    rebind_entity(entities, entity);
-                }
+                rebind_control_binding(entities, &mut canvas.camera_binding);
+                rebind_control_binding(entities, &mut canvas.first_selected);
             }
             Self::ScrollRect(Some(scroll)) => {
                 rebind_control_binding(entities, &mut scroll.viewport);
@@ -92,6 +93,12 @@ impl CanvasComponentEdit {
             Self::InputField(Some(input)) => {
                 rebind_control_binding(entities, &mut input.text_entity);
                 rebind_control_binding(entities, &mut input.placeholder_entity);
+            }
+            Self::Navigation(Some(navigation)) => {
+                *navigation = navigation.map_bindings(|mut binding| {
+                    rebind_control_binding(entities, &mut binding);
+                    binding
+                });
             }
             _ => {}
         }

@@ -247,6 +247,7 @@ fn verify_keys(editor: &mut Verification) {
     editor.click_position(pixel);
     press(editor, KeyCode::Escape, ModifiersState::default());
     key(editor, KeyCode::Escape, false, false, ModifiersState::default());
+    editor.state.flush_game_input(&mut editor.app);
     assert!(!editor.state.game_input.captured);
     editor.click("PlayButton");
     assert!(!editor.state.is_playing);

@@ -30,6 +30,7 @@ pub(crate) fn binding_name(binding: &Binding) -> &'static str {
         Binding::ToggleEntityActive { .. } => "Toggle Entity Active",
         Binding::DemoCounterAndSwapSpriteOrder { .. } => "Swap Sprite Order & Counter",
         Binding::ScriptCallback { .. } => "Script Callback",
+        Binding::SetButtonInteractable { .. } => "Set Button Interactable",
     }
 }
 
@@ -40,6 +41,7 @@ pub(crate) fn picker_entries(state: &EditorState, app: &App) -> Vec<MenuEntry> {
     if let Some(entries) = crate::tile_palette::picker_entries(state, app, picker) { return entries; }
     if let Some(entries) = crate::physics_2d::picker_entries(picker) { return entries; }
     if let Some(entries) = crate::timeline_2d_actions::pick_entries(state, app, picker) { return entries; }
+    if let Some(entries) = crate::canvas_nav_actions::picker_entries(state, app, picker) { return entries; }
     if let Some(entries) = crate::canvas_binding_ui::picker_entries(state, app, picker) { return entries; }
     if let Some(entries) = crate::sprite_importer::picker_entries(picker) { return entries; }
     if let Some(entries) = crate::sprite_slice_editor::picker_entries(state, picker) { return entries; }
@@ -53,7 +55,7 @@ pub(crate) fn picker_entries(state: &EditorState, app: &App) -> Vec<MenuEntry> {
         "CanvasScaleModePickBtn" => &["Scale With Screen Size", "Constant Pixel Size"],
         "UiAlignHPickBtn" => &["Left", "Center", "Right"],
         "UiAlignVPickBtn" => &["Top", "Middle", "Bottom"],
-        "UiBtnActionPickBtn" => &["None", "Set Text", "Toggle Entity Active", "Swap Sprite Order & Counter", "Script Callback"],
+        "UiBtnActionPickBtn" => &["None", "Set Text", "Toggle Entity Active", "Swap Sprite Order & Counter", "Script Callback", "Set Button Interactable"],
         "SpriteAssetPickBtn" | "UiImgSpritePickBtn" => {
             return sprite_picker_entries(state, picker);
         }
@@ -100,6 +102,7 @@ pub(crate) fn handle_command(name: &str, state: &mut EditorState, app: &mut App)
         return true;
     }
     let Some(entity) = state.inspected_entity() else { return false };
+    if crate::canvas_nav_actions::handle(name, state, app, entity) { return true; }
     if crate::inspector_canvas_control_actions::handle(name, state, app, entity) { return true; }
     if crate::canvas_layout_actions::handle_command(name, state, app, entity) || crate::canvas_binding_ui::handle_command(name, state, app, entity) { return true; }
     if let Some(kind) = name.strip_prefix("Add2D_") {
@@ -155,6 +158,7 @@ pub(crate) fn handle_command(name: &str, state: &mut EditorState, app: &mut App)
 }
 
 pub(crate) fn add_component(state: &mut EditorState, app: &mut App, entity: Entity, kind: &str) {
+    if kind == "Navigation" { crate::canvas_nav_actions::add(state, app, entity); return; }
     let world = &app.world;
     let mut edits = Vec::new();
     if kind != "Sprite" && world.get::<RectTransform>(entity).is_none() {
@@ -289,11 +293,13 @@ fn apply_picker(state: &mut EditorState, app: &mut App, entity: Entity, picker: 
         }
         "UiBtnActionPickBtn" => {
             let Some(mut button) = world.get::<UiButton>(entity).cloned() else { return };
+            if index == Some(5) && matches!(button.on_click, Binding::SetButtonInteractable { .. }) { return; }
             button.on_click = match index {
                 Some(1) => Binding::SetText { target_name: String::new(), template: "{clicks}".into() },
                 Some(2) => Binding::ToggleEntityActive { target_name: String::new() },
                 Some(3) => Binding::DemoCounterAndSwapSpriteOrder { counter_text_name: String::new(), sprite_entity_name: String::new(), alt_order: 10 },
                 Some(4) => Binding::ScriptCallback { fn_name: String::new() },
+                Some(5) => Binding::SetButtonInteractable { target_name: String::new(), interactable: false },
                 _ => Binding::None,
             };
             Edit::Button(Some(button))
@@ -490,7 +496,7 @@ fn field_edit(world: &World, entity: Entity, field: &str, draft: Option<&str>) -
         "ActionTarget" | "ActionTemplate" | "ActionCounter" | "ActionSprite" | "ActionOrder" | "ActionScript" => {
             let mut v = world.get::<UiButton>(entity)?.clone();
             let old = match (&mut v.on_click, field) {
-                (Binding::SetText { target_name, .. } | Binding::ToggleEntityActive { target_name }, "ActionTarget") => text(target_name, draft),
+                (Binding::SetText { target_name, .. } | Binding::ToggleEntityActive { target_name } | Binding::SetButtonInteractable { target_name, .. }, "ActionTarget") => text(target_name, draft),
                 (Binding::SetText { template, .. }, "ActionTemplate") => text(template, draft),
                 (Binding::DemoCounterAndSwapSpriteOrder { counter_text_name, .. }, "ActionCounter") => text(counter_text_name, draft),
                 (Binding::DemoCounterAndSwapSpriteOrder { sprite_entity_name, .. }, "ActionSprite") => text(sprite_entity_name, draft),

@@ -305,7 +305,7 @@ fn canvas_controls_text_ime_quota_cancel_callback_dedup_two_esc_and_confirm() {
     assert!(matches!(text_draws[0].primitive, CanvasPrimitive::Text { .. }));
     assert!(matches!(text_draws[1].primitive, CanvasPrimitive::Solid { corner_radius: 0.0 }));
     assert_eq!(text_draws[1].rect.height, 1.5);
-    assert_eq!(text_draws[1].color, [86_u8, 182, 194, 255].map(|value| f32::from(value) / 255.0));
+    assert_eq!(text_draws[1].color, [56_u8, 189, 248, 255].map(|value| f32::from(value) / 255.0));
     assert!(matches!(text_draws[2].primitive, CanvasPrimitive::Solid { corner_radius: 0.0 }));
     assert_eq!(text_draws[2].rect.width, 2.0);
     assert!(key(&mut runtime, &mut world, KeyCode::Escape, 10).consumed);
@@ -370,7 +370,7 @@ fn canvas_controls_password_masks_every_runtime_export_and_disabled_focus_is_rel
     }
     let text_draws: Vec<_> = runtime.draw_commands(&world, |_, _, _| None).into_iter().filter(|draw| draw.entity == text).collect();
     assert!(matches!(text_draws[0].primitive, CanvasPrimitive::Solid { corner_radius: 0.0 }));
-    assert_eq!(text_draws[0].color, [38_u8, 79, 120, 217].map(|value| f32::from(value) / 255.0));
+    assert_eq!(text_draws[0].color, [0.24, 0.52, 0.96, 0.38]);
     assert!(matches!(text_draws[1].primitive, CanvasPrimitive::Text { .. }));
     assert_eq!(world.get::<UiInputField>(field).unwrap().text, "私密");
     assert_eq!(world.get::<UiText>(echo).unwrap().text, "Val:••");
@@ -430,4 +430,114 @@ fn canvas_controls_multiline_readonly_and_ime_window_mapping() {
     assert!(!runtime.route_key(&mut world, CanvasKeySample { key: KeyCode::V, ..select }, Some("overwritten")).value_changed);
     assert!(!runtime.route_ime(&mut world, CanvasImeEvent::Commit("输入"), 5).value_changed);
     assert_eq!(world.get::<UiInputField>(field).unwrap().text, "A\n");
+}
+
+#[test]
+fn canvas_controls_nav_text_has_three_substates_ime_consumption_and_three_escapes() {
+    let mut world = World::new();
+    let TextFixture { field, text, placeholder, echo, confirm } = text_fixture(&mut world);
+    let canvas = world.get::<ParentEntity>(field).unwrap().0;
+    world.get_mut::<UiCanvas>(canvas).unwrap().first_selected = RuntimeCanvasEntityBinding::bind(confirm);
+    let mut runtime = CanvasRuntime::default();
+    runtime.begin_play(&mut world);
+    let viewport = CanvasViewport { window_slot: me_ui::UiRect { x: 120.0, y: 60.0, width: 315.0, height: 270.0 },
+        target_size: [420, 360], dpi_scale: 1.5 };
+    runtime.layout_frame(&mut world, viewport);
+    let pulse = |runtime: &mut CanvasRuntime, world: &mut World, key| runtime.route_nav_input(world, &CanvasNavInput {
+        keys_just_pressed: vec![key], keys_just_released: vec![key], ..Default::default()
+    });
+    let down = pulse(&mut runtime, &mut world, KeyCode::ArrowDown);
+    assert_eq!(down.focused_entity, Some(field));
+    assert_eq!(down.focus_state, CanvasFocusState::Selected);
+    assert!(!down.ime_request.allowed);
+    let draws = runtime.draw_commands(&world, |_, _, _| None);
+    assert!(draws.iter().any(|draw| draw.entity == placeholder));
+    assert!(!draws.iter().any(|draw| draw.entity == text));
+    assert_eq!(draws.iter().find(|draw| draw.entity == field).unwrap().color, [0.88, 0.94, 1.0, 1.0]);
+
+    assert_eq!(pulse(&mut runtime, &mut world, KeyCode::ArrowUp).focused_entity, Some(confirm));
+    let tab = pulse(&mut runtime, &mut world, KeyCode::Tab);
+    assert_eq!(tab.focused_entity, Some(field));
+    assert_eq!(tab.focus_state, CanvasFocusState::Editing);
+    let [x, y, w, h] = tab.ime_request.cursor_area_px.unwrap();
+    assert!(tab.ime_request.allowed && x > 120.0 && y > 60.0 && w > 0.0 && h > 0.0);
+    let editing = runtime.route_nav_input(&mut world, &CanvasNavInput { typed_chars: "Hero".into(), keys_down: vec![KeyCode::W], ..Default::default() });
+    assert!(editing.consumption.typed_chars && editing.consumption.consumes_key(KeyCode::W));
+    assert_eq!(world.get::<UiText>(echo).unwrap().text, "Val:Hero");
+    let submit = pulse(&mut runtime, &mut world, KeyCode::NumpadEnter);
+    assert_eq!(submit.focus_state, CanvasFocusState::Selected);
+    assert!(!submit.ime_request.allowed);
+    assert_eq!(runtime.input_history(&world, field).submitted, 1);
+
+    let activate = pulse(&mut runtime, &mut world, KeyCode::Enter);
+    assert_eq!(activate.focus_state, CanvasFocusState::Editing);
+    let left = pulse(&mut runtime, &mut world, KeyCode::ArrowLeft);
+    assert_eq!(left.focused_entity, Some(field));
+    assert!(left.consumption.consumes_key(KeyCode::ArrowLeft));
+    let preedit = |runtime: &mut CanvasRuntime, world: &mut World| runtime.route_nav_input(world, &CanvasNavInput {
+        ime_preedit: Some(("zhang".into(), Some((0, 5)))), ..Default::default()
+    });
+    assert_eq!(preedit(&mut runtime, &mut world).focus_state, CanvasFocusState::Composing);
+    let draws = runtime.draw_commands(&world, |_, _, _| None);
+    let underline = draws.iter().find(|d| d.entity == text && d.color == [56_u8, 189, 248, 255].map(|channel| f32::from(channel) / 255.0)).unwrap();
+    assert!(matches!(underline.primitive, CanvasPrimitive::Solid { corner_radius: 0.0 }));
+    assert!((underline.rect.height * 0.75 - 1.5).abs() < 0.001);
+
+    let composed = runtime.route_nav_input(&mut world, &CanvasNavInput {
+        keys_just_pressed: vec![KeyCode::Enter, KeyCode::Tab, KeyCode::F2], typed_chars: "duplicate".into(), ..Default::default()
+    });
+    assert_eq!(composed.focus_state, CanvasFocusState::Composing);
+    assert!(composed.consumption.consumes_key(KeyCode::F2));
+    assert_eq!(runtime.input_history(&world, field).submitted, 1);
+    let first_escape = pulse(&mut runtime, &mut world, KeyCode::Escape);
+    assert!(first_escape.cancel_consumed && first_escape.ime_request.allowed);
+    assert_eq!(first_escape.focus_state, CanvasFocusState::Editing);
+
+    preedit(&mut runtime, &mut world);
+    let committed = runtime.route_nav_input(&mut world, &CanvasNavInput { ime_committed: "张三丰李四王五".into(),
+        typed_chars: "should not leak".into(), ..Default::default() });
+    assert_eq!(committed.focus_state, CanvasFocusState::Editing);
+    assert_eq!(world.get::<UiInputField>(field).unwrap().text, "Her张三丰李o");
+    assert_eq!(runtime.input_history(&world, field).value_changed, 2);
+    let second_escape = pulse(&mut runtime, &mut world, KeyCode::Escape);
+    assert!(second_escape.cancel_consumed && !second_escape.ime_request.allowed);
+    assert_eq!(second_escape.focus_state, CanvasFocusState::Selected);
+    assert_eq!(world.get::<UiInputField>(field).unwrap().text, "Hero");
+    assert_eq!(runtime.input_history(&world, field).value_changed, 3);
+    let third_escape = pulse(&mut runtime, &mut world, KeyCode::Escape);
+    assert!(!third_escape.cancel_consumed && !third_escape.consumption.consumes_key(KeyCode::Escape));
+    assert_eq!(third_escape.canvas_cancel, Some(CanvasCancelSource::Escape));
+    assert_eq!(third_escape.focused_entity, Some(field));
+
+    let typed = runtime.route_nav_input(&mut world, &CanvasNavInput { typed_chars: "界".into(), ..Default::default() });
+    assert_eq!(typed.focus_state, CanvasFocusState::Editing);
+    assert_eq!(world.get::<UiInputField>(field).unwrap().text, "Hero界");
+    preedit(&mut runtime, &mut world);
+    assert!(!runtime.set_nav_paused(&world, true).allowed);
+    assert_eq!(runtime.focus_state(), CanvasFocusState::Editing);
+    runtime.set_nav_paused(&world, false);
+    assert!(runtime.nav_ime_request(&world).allowed);
+    let point = local(&runtime, confirm, [0.0, 0.0]);
+    route(&mut runtime, &mut world, point, PointerAction::Move);
+    assert_eq!(runtime.selectable_visual_state(&world, confirm), SelectableVisualState::Hovered);
+    assert_eq!(runtime.focused_entity(), Some(field));
+    preedit(&mut runtime, &mut world);
+    let point = local(&runtime, confirm, [0.0, 0.0]);
+    route(&mut runtime, &mut world, point, PointerAction::Press(Left));
+    assert!(!runtime.nav_ime_request(&world).allowed);
+    assert_eq!(route(&mut runtime, &mut world, point, PointerAction::Release(Left)).click.unwrap().button, confirm);
+    assert_eq!(runtime.focused_entity(), Some(confirm));
+    assert_eq!(world.get::<UiInputField>(field).unwrap().text, "Hero界");
+    let late_commit = runtime.route_nav_input(&mut world, &CanvasNavInput { ime_committed: "残留".into(), ..Default::default() });
+    assert!(late_commit.consumption.ime);
+    assert_eq!(world.get::<UiInputField>(field).unwrap().text, "Hero界");
+
+    world.get_mut::<UiCanvas>(canvas).unwrap().send_navigation_events = false;
+    runtime.layout_frame(&mut world, viewport);
+    assert_eq!(runtime.focused_entity(), None);
+    let point = local(&runtime, field, [0.0, 0.0]);
+    click(&mut runtime, &mut world, point);
+    assert_eq!(runtime.focus_state(), CanvasFocusState::Editing);
+    assert!(runtime.nav_ime_request(&world).allowed);
+    assert_eq!(pulse(&mut runtime, &mut world, KeyCode::Escape).focus_state, CanvasFocusState::None);
 }

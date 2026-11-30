@@ -259,6 +259,10 @@ pub(crate) fn segment(tree: &mut UiTree, parent: UiNodeId, viewport: UiRect, a: 
 }
 
 pub(crate) fn stroke_segment(tree: &mut UiTree, parent: UiNodeId, viewport: UiRect, [a, b]: [Vec2; 2], color: [f32; 4], thickness: f32, dashed: bool) {
+    named_stroke_segment(tree, parent, viewport, [a, b], color, thickness, dashed, STROKE);
+}
+
+pub(crate) fn named_stroke_segment(tree: &mut UiTree, parent: UiNodeId, viewport: UiRect, [a, b]: [Vec2; 2], color: [f32; 4], thickness: f32, dashed: bool, name: &str) {
     let delta = b - a;
     let length = delta.length();
     if !length.is_finite() || length <= f32::EPSILON { return; }
@@ -294,7 +298,7 @@ pub(crate) fn stroke_segment(tree: &mut UiTree, parent: UiNodeId, viewport: UiRe
         let mut size = Vec2::splat(depth);
         size[axis] = (next - step) * direction[axis].abs();
         let pos = center - size * 0.5;
-        let id = tree.spawn(STROKE, WidgetKind::Panel, UiStyle {
+        let id = tree.spawn(name, WidgetKind::Panel, UiStyle {
             absolute_pos: Some(pos.to_array()), width: Some(size.x), height: Some(size.y), overlay: true,
             fill_color: color, corner_radius: 0.0, ..Default::default()
         });
@@ -308,7 +312,7 @@ const STROKE: &str = "scene_view::layout_stroke";
 pub(crate) fn finalize_strokes(tree: &mut UiTree) {
     // Keep projected strokes at subpixel precision after Taffy rounds the dock layout.
     let strokes: Vec<_> = tree.iter().filter_map(|(id, node)| {
-        if node.name != STROKE { return None; }
+        if !matches!(node.name.as_str(), STROKE | "scene_view::nav_stroke") { return None; }
         let bounds = tree.get(node.parent?)?.computed_rect;
         let [x, y] = node.style.absolute_pos?;
         Some((id, UiRect { x: bounds.x + x, y: bounds.y + y, width: node.style.width?, height: node.style.height? }))

@@ -212,9 +212,51 @@ fn actual_v11_script_scene_keeps_authoring_data_and_only_upgrades_on_save() {
     assert_eq!(std::fs::read(&bin).unwrap(), v11_bin);
     save_scene_ron(&ron, &scene).unwrap();
     save_scene_bin(&bin, &scene).unwrap();
-    assert!(std::fs::read(&bin).unwrap().starts_with(b"MSCENE12"));
-    assert!(std::fs::read_to_string(&ron).unwrap().contains("schema_version: 12"));
+    assert!(std::fs::read(&bin).unwrap().starts_with(b"MSCENE13"));
+    assert!(std::fs::read_to_string(&ron).unwrap().contains("schema_version: 13"));
     assert_eq!(std::fs::read(&sidecar).unwrap(), meta_bytes);
     assert_eq!(load_scene_ron(&ron).unwrap(), scene);
     assert_eq!(load_scene_bin(&bin).unwrap(), scene);
+}
+
+
+#[test]
+fn actual_v12_lights_and_tilemap_survive_navigation_upgrade() {
+    // Written by the shared 4b1d2a4 MSCENE12 writer from Main and Grid/SeamWall.
+    let source = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../assets/lighting-2d-mvp/scenes");
+    let mut expected = load_scene_ron(&source.join("Main.mscene.ron")).unwrap();
+    let layer = load_scene_ron(&source.join("TilemapSeam.mscene.ron")).unwrap();
+    for mut record in layer.entities.into_iter().filter(|record| record.grid_2d.is_some() || record.tilemap.is_some()) {
+        record.stable_id += 100;
+        record.parent_id = record.parent_id.map(|id| id + 100);
+        if let Some(tilemap) = &mut record.tilemap { tilemap.light_mode = LightMode2D::Unlit; }
+        expected.entities.push(record);
+    }
+    let path = fixture("legacy-v12.bin");
+    assert!(std::fs::read(&path).unwrap().starts_with(binary::SCENE_BIN_MAGIC_V12));
+    let scene = load_scene_bin(&path).unwrap();
+    assert_eq!(scene, expected);
+    assert!(scene.entities.iter().any(|record| record.light_2d.is_some()));
+    assert!(scene.entities.iter().any(|record| matches!(record.shadow_caster_2d.as_ref().map(|caster| &caster.shape), Some(ShadowShape2D::TilemapSolidCells))));
+    assert!(scene.entities.iter().any(|record| record.sprite.as_ref().is_some_and(|sprite| sprite.light_mode == LightMode2D::Unlit)));
+    assert!(scene.entities.iter().any(|record| record.tilemap.as_ref().is_some_and(|map| map.light_mode == LightMode2D::Unlit)));
+
+    let mut world = World::new();
+    restore_scene_snapshot(&mut world, &scene);
+    let reopened = capture_scene_document(&mut world, &scene.name);
+    let dir = ArtifactDir::new("v12");
+    let ron = dir.join("Light.mscene.ron");
+    let bin = dir.join("Light.mscene.bin");
+    save_scene_ron(&ron, &reopened).unwrap();
+    save_scene_bin(&bin, &reopened).unwrap();
+    assert!(std::fs::read(&bin).unwrap().starts_with(b"MSCENE13"));
+    let reopened = load_scene_ron(&ron).unwrap();
+    assert_eq!(load_scene_bin(&bin).unwrap(), reopened);
+    for record in &scene.entities {
+        let after = reopened.entities.iter().find(|after| after.stable_id == record.stable_id).unwrap();
+        assert_eq!(after.light_2d, record.light_2d);
+        assert_eq!(after.shadow_caster_2d, record.shadow_caster_2d);
+        assert_eq!(after.sprite.as_ref().map(|sprite| sprite.light_mode), record.sprite.as_ref().map(|sprite| sprite.light_mode));
+        assert_eq!(after.tilemap.as_ref().map(|map| map.light_mode), record.tilemap.as_ref().map(|map| map.light_mode));
+    }
 }

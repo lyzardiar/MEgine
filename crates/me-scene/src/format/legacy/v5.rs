@@ -50,7 +50,8 @@ impl From<CanvasV5> for SerializedUiCanvas {
             render_mode, sorting_order: canvas.sorting_order, pixel_perfect: canvas.pixel_perfect,
             scale_mode: canvas.scale_mode.into(), reference_resolution: canvas.reference_resolution,
             match_width_or_height: canvas.match_width_or_height, scale_factor: canvas.scale_factor,
-            camera_binding, plane_distance: canvas.plane_distance, world_pixels_per_unit: canvas.world_pixels_per_unit,
+            camera_binding, first_selected: CanvasCameraBinding::Unassigned, send_navigation_events: true,
+            plane_distance: canvas.plane_distance, world_pixels_per_unit: canvas.world_pixels_per_unit,
         }
     }
 }
@@ -113,7 +114,7 @@ impl From<EntityV5> for EntityRecord {
             rigid_body_2d: None, collider_2d: None, tilemap_collider_2d: None, animation_player_2d: None, layout_group: None, layout_element: None, grid_2d: None, tilemap: None,
             ui_rect_mask_2d: None, ui_scroll_rect: None, ui_input_field: None,
             scripts: Vec::new(), scripts_next_slot_id: None,
-            light_2d: None, shadow_caster_2d: None,
+            ui_navigation: None, light_2d: None, shadow_caster_2d: None,
         }
     }
 }

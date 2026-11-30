@@ -1,15 +1,15 @@
 //! Window input translation and IME ownership for the standalone Player.
 
 use crate::canvas::PlayerCanvas;
-use crate::canvas_events::{CanvasEvent, ImeEvent};
-use me_platform::{clipboard, text_input::{ImeSession, logical_candidate_area, set_ime_cursor_area}};
+use crate::canvas_events::{CanvasEvent, ImeEvent, KeyPhase};
 use me_app::App;
 use me_ecs::Entity;
-use me_platform::{KeyCode, Modifiers};
-use me_scene::UiInputField;
+use me_platform::{GamepadButtonSet, GamepadId, KeyCode, Modifiers, MouseButton, NativeGamepads, clipboard};
+use me_platform::text_input::{ImeSession, logical_candidate_area, set_ime_cursor_area};
 use me_ui_bridge::{CanvasRuntime, CanvasWheelDelta, PointerAction};
-use winit::event::{Ime, MouseButton, MouseScrollDelta, WindowEvent};
-use winit::keyboard::{Key, NamedKey, PhysicalKey};
+use std::collections::HashSet;
+use winit::event::{Ime, MouseButton as NativeButton, MouseScrollDelta, WindowEvent};
+use winit::keyboard::PhysicalKey;
 use winit::window::{CursorIcon, Window};
 
 #[derive(Default)]
@@ -19,105 +19,119 @@ pub struct NativeCanvasInput {
     modifiers: Modifiers,
     focus: Option<Entity>,
     ime: ImeSession<Entity>,
-    batch_time: Option<u64>,
-    pending_keys: Vec<CanvasEvent>,
+    pending: Vec<CanvasEvent>,
+    gamepads: NativeGamepads,
+    focused: bool,
+    reset_gamepads: bool,
+    awaiting_neutral: HashSet<GamepadId>,
     candidate_area: Option<([f64; 2], [f64; 2])>,
     text_cursor: bool,
 }
 
 impl NativeCanvasInput {
-    pub fn handle(&mut self, window: &Window, canvas: &mut PlayerCanvas, app: &mut App, event: WindowEvent) -> Result<(), String> {
+    pub fn attach(&mut self, window: &Window) { self.focused = window.has_focus(); }
+
+    pub fn handle(&mut self, window: &Window, canvas: &mut PlayerCanvas, app: &mut App, event: WindowEvent) {
         let event = match event {
+            WindowEvent::Focused(focused) => {
+                self.focused = focused;
+                if !focused {
+                    self.pending.retain(|event| matches!(event, CanvasEvent::Resize(..) | CanvasEvent::Dpi(_)));
+                    self.modifiers = Modifiers::default();
+                    self.cursor = None;
+                    self.reset_gamepads = true;
+                    canvas.focus_lost(app);
+                    self.sync_window(window, app);
+                }
+                return;
+            }
+            WindowEvent::ScaleFactorChanged { scale_factor, .. } => CanvasEvent::Dpi(scale_factor as f32),
+            WindowEvent::Resized(size) => CanvasEvent::Resize(size.width, size.height),
+            _ if !self.focused => return,
             WindowEvent::CursorMoved { position, .. } => {
                 self.cursor = Some([position.x as f32, position.y as f32]);
                 self.last_cursor = self.cursor;
                 CanvasEvent::Pointer(PointerAction::Move, self.cursor)
             }
             WindowEvent::CursorEntered { .. } => {
-                // Winit can omit a move when the cursor re-enters at its last pixel.
                 self.cursor = self.last_cursor;
-                return Ok(());
+                return;
             }
             WindowEvent::CursorLeft { .. } => {
                 self.cursor = None;
                 CanvasEvent::Pointer(PointerAction::Move, None)
             }
-            WindowEvent::MouseInput { state, button: MouseButton::Left, .. } => CanvasEvent::left(self.cursor, state.is_pressed()),
+            WindowEvent::MouseInput { state, button, .. } => {
+                let pressed = state.is_pressed();
+                match button {
+                    NativeButton::Left => CanvasEvent::left(self.cursor, pressed),
+                    NativeButton::Right => CanvasEvent::MouseButton(MouseButton::Right, pressed),
+                    NativeButton::Middle => CanvasEvent::MouseButton(MouseButton::Middle, pressed),
+                    NativeButton::Back => CanvasEvent::MouseButton(MouseButton::Back, pressed),
+                    NativeButton::Forward => CanvasEvent::MouseButton(MouseButton::Forward, pressed),
+                    NativeButton::Other(_) => return,
+                }
+            }
             WindowEvent::MouseWheel { delta, .. } => {
-                let Some(position) = self.cursor else { return Ok(()); };
+                let Some(position) = self.cursor else { return; };
                 let delta = match delta {
                     MouseScrollDelta::LineDelta(x, y) => CanvasWheelDelta::Lines([x, y]),
                     MouseScrollDelta::PixelDelta(pos) => CanvasWheelDelta::PhysicalPixels([pos.x as f32, pos.y as f32]),
                 };
                 CanvasEvent::Wheel { position, delta, shift: self.modifiers.shift }
             }
-            WindowEvent::Focused(false) => {
-                self.modifiers = Modifiers::default();
-                self.pending_keys.clear();
-                self.batch_time = None;
-                CanvasEvent::FocusLost
-            }
             WindowEvent::ModifiersChanged(modifiers) => {
-                let state = modifiers.state();
-                self.modifiers = Modifiers { shift: state.shift_key(), ctrl: state.control_key(), alt: state.alt_key(), super_key: state.super_key() };
-                return Ok(());
+                self.modifiers = Modifiers::from_winit(modifiers.state());
+                CanvasEvent::Modifiers(self.modifiers)
             }
-            WindowEvent::KeyboardInput { event, is_synthetic: false, .. } if event.state.is_pressed() => {
-                if let Some(event) = keyboard_event(&event.logical_key, event.physical_key, event.text.as_deref(), self.modifiers) {
-                    self.pending_keys.push(event);
+            WindowEvent::KeyboardInput { event, is_synthetic: false, .. } => {
+                let pressed = event.state.is_pressed();
+                if let PhysicalKey::Code(key) = event.physical_key {
+                    let phase = if !pressed { KeyPhase::Up } else if event.repeat { KeyPhase::Repeat } else { KeyPhase::Down };
+                    self.pending.push(CanvasEvent::Key { key: KeyCode::from_winit(key), phase, modifiers: self.modifiers });
                 }
-                return Ok(());
+                if pressed && let Some(text) = printable_text(event.text.as_deref(), self.modifiers) {
+                    self.pending.push(CanvasEvent::Text(text));
+                }
+                return;
             }
             WindowEvent::Ime(event) => {
-                let phase = match &event {
-                    Ime::Enabled => "enabled",
-                    Ime::Preedit(text, _) if text.is_empty() => "preedit cleared",
-                    Ime::Preedit(..) => "preedit",
-                    Ime::Commit(_) => "commit",
-                    Ime::Disabled => "disabled",
-                };
-                if event == Ime::Enabled { self.candidate_area = None; }
-                tracing::trace!(phase, focused = self.focus.is_some(), "Canvas native IME notification");
-                if let Some(event) = ime_event(&mut self.ime, self.focus, event) {
-                    // Winit may deliver the selection/cancel key alongside the IME event.
-                    // Apply composition first and share the runtime's guard timestamp.
-                    let time = *self.batch_time.get_or_insert_with(|| canvas.next_sample_time());
-                    canvas.apply_at(app, CanvasEvent::Ime(event), time, None)?;
+                if event == Ime::Enabled {
+                    self.candidate_area = None;
+                    self.sync_window(window, app);
                 }
-                self.sync_window(window, app);
-                return Ok(());
+                let Some(event) = ime_event(&mut self.ime, self.focus, event) else { return; };
+                CanvasEvent::Ime(event)
             }
-            WindowEvent::ScaleFactorChanged { scale_factor, .. } => CanvasEvent::Dpi(scale_factor as f32),
-            WindowEvent::Resized(size) => CanvasEvent::Resize(size.width, size.height),
-            _ => return Ok(()),
+            _ => return,
         };
-        self.flush_keys(window, canvas, app)?;
-        canvas.apply(app, event)?;
-        self.sync_window(window, app);
-        Ok(())
+        self.pending.push(event);
     }
 
-    pub fn flush_keys(&mut self, window: &Window, canvas: &mut PlayerCanvas, app: &mut App) -> Result<(), String> {
-        let batch_time = self.batch_time.take();
-        if self.pending_keys.is_empty() { return Ok(()); }
-        let time = batch_time.unwrap_or_else(|| canvas.next_sample_time());
-        for event in self.pending_keys.drain(..) {
-            let runtime = app.world.resource::<CanvasRuntime>();
-            let read_clipboard = !runtime.input_is_composing()
-                && runtime.focused_input().and_then(|entity| app.world.get::<UiInputField>(entity)).is_some_and(|field| !field.read_only)
-                && matches!(&event, CanvasEvent::Key { key: KeyCode::V, modifiers } if modifiers.ctrl);
-            let paste = if read_clipboard { clipboard::read(window) } else { None };
-            if let Some(text) = canvas.apply_at(app, event, time, paste.as_deref())? {
-                clipboard::write(window, &text);
+    pub fn flush_frame(&mut self, window: &Window, canvas: &mut PlayerCanvas, app: &mut App, dt: f32) -> Result<(), String> {
+        if !self.focused && self.pending.is_empty() { return Ok(()); }
+        let events = std::mem::take(&mut self.pending);
+        let paste = events.iter().any(|event| matches!(event, CanvasEvent::Key { key: KeyCode::V, phase: KeyPhase::Down, modifiers }
+            if modifiers.ctrl && !modifiers.alt && !modifiers.super_key)).then(|| clipboard::read(window)).flatten();
+        let mut pads = Vec::new();
+        if self.focused {
+            let samples = self.gamepads.poll();
+            let neutral = |state: &me_platform::GamepadState| state.pressed == GamepadButtonSet::EMPTY && state.left_stick.length() < 0.35;
+            if std::mem::take(&mut self.reset_gamepads) {
+                self.awaiting_neutral = samples.iter().filter(|(_, state)| state.connected && !neutral(state)).map(|(id, _)| *id).collect();
             }
+            pads.extend(samples.iter().copied().filter(|(id, _)| !self.awaiting_neutral.contains(id)));
+            self.awaiting_neutral.retain(|id| samples.iter().any(|(present, state)| present == id && state.connected && !neutral(state)));
         }
+        if let Some(text) = canvas.apply_frame(app, events, dt, &pads, paste)? { clipboard::write(window, &text); }
         self.sync_window(window, app);
         Ok(())
     }
 
     pub fn sync_window(&mut self, window: &Window, app: &App) {
         let canvas = app.world.resource::<CanvasRuntime>();
-        let focus = canvas.focused_input();
+        let request = canvas.nav_ime_request(&app.world);
+        let focus = if request.allowed && self.focused { canvas.focused_input() } else { None };
         if self.focus != focus {
             self.ime = ImeSession::default();
             self.candidate_area = None;
@@ -125,15 +139,15 @@ impl NativeCanvasInput {
             if focus.is_some() { window.set_ime_allowed(true); }
             self.focus = focus;
         }
-        let caret = canvas.ime_cursor_area(&app.world).map(|area| logical_candidate_area([area.x, area.y, area.width, area.height], window.scale_factor()));
+        let caret = focus.and(request.cursor_area_px).map(|area| logical_candidate_area(area, window.scale_factor()));
         if self.candidate_area != caret {
             self.candidate_area = caret;
-            if let Some(([x, y], [width, height])) = caret {
-                set_ime_cursor_area(window, ([x, y], [width, height]));
-                tracing::trace!(x, y, width, height, dpi = window.scale_factor(), "Canvas IME cursor area");
+            if let Some(area) = caret {
+                set_ime_cursor_area(window, area);
+                tracing::trace!(?area, dpi = window.scale_factor(), "Canvas IME cursor area");
             }
         }
-        let text_cursor = canvas.hovered_input(&app.world).is_some();
+        let text_cursor = self.focused && canvas.hovered_input(&app.world).is_some();
         if self.text_cursor != text_cursor {
             self.text_cursor = text_cursor;
             window.set_cursor(if text_cursor { CursorIcon::Text } else { CursorIcon::Default });
@@ -151,45 +165,26 @@ fn ime_event(session: &mut ImeSession<Entity>, focus: Option<Entity>, event: Ime
     })
 }
 
-fn keyboard_event(logical: &Key, physical: PhysicalKey, text: Option<&str>, modifiers: Modifiers) -> Option<CanvasEvent> {
-    let shortcut = modifiers.ctrl && !modifiers.alt && !modifiers.super_key;
-    let key = match logical {
-        Key::Named(NamedKey::Enter) => Some(KeyCode::Enter),
-        Key::Named(NamedKey::Escape) => Some(KeyCode::Escape),
-        Key::Named(NamedKey::Backspace) => Some(KeyCode::Backspace),
-        Key::Named(NamedKey::Delete) => Some(KeyCode::Delete),
-        Key::Named(NamedKey::ArrowLeft) => Some(KeyCode::ArrowLeft),
-        Key::Named(NamedKey::ArrowRight) => Some(KeyCode::ArrowRight),
-        Key::Named(NamedKey::Home) => Some(KeyCode::Home),
-        Key::Named(NamedKey::End) => Some(KeyCode::End),
-        _ if shortcut => match physical {
-            PhysicalKey::Code(code) => Some(KeyCode::from_winit(code)).filter(|key| matches!(key, KeyCode::A | KeyCode::C | KeyCode::V | KeyCode::X)),
-            PhysicalKey::Unidentified(_) => None,
-        },
-        _ => None,
-    };
-    if let Some(key) = key { return Some(CanvasEvent::Key { key, modifiers }); }
-    if shortcut || modifiers.super_key { return None; }
+fn printable_text(text: Option<&str>, modifiers: Modifiers) -> Option<String> {
+    if modifiers.ctrl || modifiers.alt || modifiers.super_key { return None; }
     let text = text?.chars().filter(|ch| !ch.is_control()).collect::<String>();
-    (!text.is_empty()).then_some(CanvasEvent::Text(text))
+    (!text.is_empty()).then_some(text)
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use winit::keyboard::KeyCode as NativeKey;
 
     #[test]
-    fn editing_keys_and_printable_text_take_exclusive_paths() {
+    fn printable_text_preserves_unicode_and_filters_shortcuts() {
         let modifiers = Modifiers::default();
-        assert!(matches!(keyboard_event(&Key::Named(NamedKey::Enter), PhysicalKey::Code(NativeKey::NumpadEnter), Some("\r"), modifiers),
-            Some(CanvasEvent::Key { key: KeyCode::Enter, .. })));
-        assert!(matches!(keyboard_event(&Key::Character("é".into()), PhysicalKey::Code(NativeKey::KeyE), Some("é"), modifiers),
-            Some(CanvasEvent::Text(text)) if text == "é"));
-        let ctrl = Modifiers { ctrl: true, ..modifiers };
-        assert!(matches!(keyboard_event(&Key::Character("v".into()), PhysicalKey::Code(NativeKey::KeyV), Some("v"), ctrl),
-            Some(CanvasEvent::Key { key: KeyCode::V, .. })));
+        assert_eq!(printable_text(Some("é "), modifiers).as_deref(), Some("é "));
+        assert_eq!(printable_text(Some("\r"), modifiers), None);
+        for modifiers in [Modifiers { ctrl: true, ..modifiers }, Modifiers { alt: true, ..modifiers }, Modifiers { super_key: true, ..modifiers }] {
+            assert_eq!(printable_text(Some("v"), modifiers), None);
+        }
     }
+
 
     #[test]
     fn late_ime_cannot_follow_a_focus_handoff() {

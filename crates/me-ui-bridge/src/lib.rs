@@ -17,13 +17,20 @@ mod canvas;
 mod canvas_actions;
 mod canvas_controls;
 mod canvas_draw;
+mod canvas_focus;
+pub mod canvas_replay;
+pub mod canvas_replay_trace;
+mod canvas_focus_geometry;
 mod canvas_input;
 mod canvas_input_field;
 mod canvas_layout;
+mod canvas_nav_input;
 mod canvas_projection;
 mod canvas_scroll;
 #[cfg(test)]
 mod canvas_controls_tests;
+#[cfg(test)]
+mod canvas_focus_tests;
 #[cfg(test)]
 mod canvas_layout_tests;
 #[cfg(test)]
@@ -36,12 +43,14 @@ pub use canvas_projection::overlay_plane;
 pub use canvas_actions::CanvasClick;
 pub use canvas_controls::{CanvasControlDiagnostic, CanvasControlIssue};
 pub use canvas_draw::{CanvasDrawCommand, CanvasPrimitive, CanvasSprite};
+pub use canvas_focus::{CanvasFocusDiagnostic, CanvasFocusIssue, CanvasFocusState};
+pub use canvas_nav_input::{CanvasCancelSource, CanvasImeRequest, CanvasNavConsumption, CanvasNavInput, CanvasNavOutput};
 pub use canvas_input::{CanvasCancelReason, CanvasPointerEvent, CanvasPointerSample, CanvasReceiver, CanvasRuntime, MOUSE_POINTER_ID};
 pub use canvas_layout::{LayoutDiagnostic, LayoutDriver, LayoutElementFallback, LayoutGroupInfo};
 pub use canvas_input_field::{CanvasImeEvent, CanvasInputHistory, CanvasKeySample, CanvasTextResult};
 pub use canvas_scroll::{CanvasScrollStatus, CanvasWheelDelta, CanvasWheelResult, CanvasWheelSample};
 pub use me_ui::canvas_clip::{CanvasClip, ClipChainId, ClipRect};
-pub use me_ui::pointer::{ButtonState, PointerAction};
+pub use me_ui::pointer::{ButtonState, PointerAction, SelectableVisualState};
 pub use me_ui::rect_layout::CanvasViewport;
 
 #[derive(Component, Clone, Debug)]
@@ -64,6 +73,7 @@ impl Plugin for GameUiBridgePlugin {
         app.world.register_component::<me_scene::UiImage>();
         app.world.register_component::<me_scene::UiText>();
         app.world.register_component::<me_scene::UiButton>();
+        app.world.register_component::<me_scene::UiNavigation>();
         app.world.register_component::<me_scene::UiLayoutGroup>();
         app.world.register_component::<me_scene::UiLayoutElement>();
         app.world.register_component::<me_scene::RectMask2D>();

@@ -83,6 +83,12 @@ pub(crate) fn attach_tooltip(tree: &mut UiTree, root: UiNodeId, app: &App, state
     let id = state.hovered.as_str();
     let tip = if id == "Btn_SceneToggleMaskClip" {
         "Mask Clip · Toggle 25% overflow preview".into()
+    } else if id == crate::canvas_nav_actions::FLOW {
+        "Nav Flow · Show Canvas navigation in Scene 2D".into()
+    } else if let Some(slot) = state.canvas_nav.drop_slot.filter(|_| state.hier_drag_entity.is_some()) {
+        let (Some(owner), Some(target)) = (state.inspected_entity(), state.hier_drag_entity) else { return false };
+        let Err(reason) = crate::canvas_nav_actions::validate(app, owner, slot, target) else { return false };
+        reason.into()
     } else {
         let Some((slot, owner)) = actions::slot_by_id(id).zip(state.inspected_entity()) else { return false; };
         if let Some(target) = state.hier_drag_entity {
@@ -93,7 +99,8 @@ pub(crate) fn attach_tooltip(tree: &mut UiTree, root: UiNodeId, app: &App, state
             actions::path(&app.world, target)
         }
     };
-    let Some(anchor) = crate::workspace::find_rect(tree, id) else { return false; };
+    let trigger = state.canvas_nav.drop_slot.filter(|_| state.hier_drag_entity.is_some()).unwrap_or(id);
+    let Some(anchor) = crate::workspace::find_rect(tree, trigger) else { return false; };
     let width = (kit::measure(&tip, 11.0, FontKind::Sans) + 14.0).clamp(20.0, (w - 8.0).max(20.0));
     let x = anchor.x.clamp(4.0, (w - width - 4.0).max(4.0));
     let y = if anchor.y + anchor.height + 26.0 < h { anchor.y + anchor.height + 3.0 } else { (anchor.y - 25.0).max(0.0) };

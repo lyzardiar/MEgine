@@ -14,7 +14,7 @@ use me_ui::icons::lucide as ic;
 use me_ui::rect_layout::{CanvasRect, CanvasViewport};
 use me_ui::{Align, FlexDir, FontKind, TextAlign, UiNodeId, UiRect, UiStyle, UiTree, WidgetKind};
 
-pub(crate) const FOLDS: [&str; 8] = ["Fold_Rect", "Fold_Sprite", "Fold_Canvas", "Fold_CanvasScaler", "Fold_UiImage", "Fold_UiText", "Fold_UiButton", "Fold_PixelPerfect2D"];
+pub(crate) const FOLDS: [&str; 9] = ["Fold_Rect", "Fold_Sprite", "Fold_Canvas", "Fold_CanvasScaler", "Fold_UiImage", "Fold_UiText", "Fold_UiButton", "Fold_PixelPerfect2D", crate::canvas_nav_actions::FOLD];
 
 pub(crate) fn build(tree: &mut UiTree, app: &App, state: &EditorState, parent: UiNodeId, entity: Entity) {
     crate::inspector_canvas_controls::build(tree, app, state, parent, entity);
@@ -73,6 +73,7 @@ pub(crate) fn build(tree: &mut UiTree, app: &App, state: &EditorState, parent: U
             checkbox_row(tree, body, "CanvasPixelPerfectToggle", "Pixel Perfect", canvas.pixel_perfect);
         }
         field(tree, state, body, "CanvasSortOrder", "Sort Order", &canvas.sorting_order.to_string(), 24.0);
+        crate::canvas_nav_ui::canvas(tree, state, app, body, entity, *canvas);
     }
     if let Some(scaler) = world.get::<CanvasScaler>(entity)
         && let Some(body) = section(tree, state, parent, FOLDS[3], "Canvas Scaler", ic::SCALING, pk::IC_CANVAS)
@@ -123,6 +124,7 @@ pub(crate) fn build(tree: &mut UiTree, app: &App, state: &EditorState, parent: U
         checkbox_row(tree, body, "UiBtnInteractableToggle", "Interactable", button.interactable);
         for (id, name, rgba) in [
             ("OpenColor_BtnNormal", "Normal", button.normal_color), ("OpenColor_BtnHover", "Hovered", button.hovered_color),
+            ("OpenColor_BtnFocus", "Focused", state.canvas_nav.focus_color.filter(|(owner, _)| *owner == entity).map_or(button.focused_color, |(_, color)| color)),
             ("OpenColor_BtnPress", "Pressed", button.pressed_color), ("OpenColor_BtnDisabled", "Disabled", button.disabled_color),
         ] { swatch(tree, state, body, id, name, rgba); }
         let name = crate::inspector_2d_actions::binding_name(&button.on_click);
@@ -138,10 +140,16 @@ pub(crate) fn build(tree: &mut UiTree, app: &App, state: &EditorState, parent: U
                 field(tree, state, body, "ActionSprite", "Target Sprite", sprite_entity_name, 24.0);
                 field(tree, state, body, "ActionOrder", "Alt Order", &alt_order.to_string(), 24.0);
             }
+            ButtonClickBinding::SetButtonInteractable { target_name, interactable } => {
+                field(tree, state, body, "ActionTarget", "Target Entity", target_name, 24.0);
+                crate::canvas_nav_ui::toggle(tree, body, "UiBtnActionInteractableToggle", "Set Interactable", *interactable);
+            }
             ButtonClickBinding::ScriptCallback { fn_name } => { field(tree, state, body, "ActionScript", "JS Function", fn_name, 24.0); }
             ButtonClickBinding::None => {}
         }
+        if world.get::<me_scene::UiInputField>(entity).is_none() { crate::canvas_nav_ui::implicit(tree, state, body, world, entity); }
     }
+    crate::canvas_nav_ui::navigation(tree, state, app, parent, entity);
 }
 
 fn build_authored_rect(tree: &mut UiTree, state: &EditorState, body: UiNodeId, rect: &RectTransform) {
@@ -373,7 +381,7 @@ pub(crate) fn swatch(tree: &mut UiTree, state: &EditorState, parent: UiNodeId, i
 }
 
 pub(crate) fn picker(tree: &mut UiTree, state: &EditorState, parent: UiNodeId, id: &str, title: &str, value: &str) -> UiNodeId {
-    let row = if matches!(id, "CanvasRenderModePickBtn" | "CanvasScaleModePickBtn") {
+    let row = if matches!(id, "CanvasRenderModePickBtn" | "CanvasScaleModePickBtn" | "UiBtnActionPickBtn") {
         crate::canvas_binding_ui::property_row(tree, parent, &format!("{id}Row"), title)
     } else { prop_row(tree, parent, &format!("{id}Row"), title) };
     let field = picker_field(tree, state, id, None, value, state.open_menu == OpenMenu::CanvasPicker && state.canvas_picker.as_deref() == Some(id));
@@ -408,7 +416,7 @@ pub(crate) fn pair(tree: &mut UiTree, state: &EditorState, parent: UiNodeId, ids
 }
 
 pub(crate) fn field(tree: &mut UiTree, state: &EditorState, parent: UiNodeId, id: &str, title: &str, value: &str, height: f32) -> UiNodeId {
-    let row = if matches!(id, "RectRotZ" | "PlaneDistance" | "WorldPpu" | "RectWidth" | "RectHeight" | "RefResX" | "RefResY") {
+    let row = if matches!(id, "RectRotZ" | "PlaneDistance" | "WorldPpu" | "RectWidth" | "RectHeight" | "RefResX" | "RefResY" | "CanvasSortOrder" | "ActionTarget") {
         crate::canvas_binding_ui::property_row(tree, parent, &format!("{id}Row"), title)
     } else { prop_row(tree, parent, &format!("{id}Row"), title) };
     if height > 24.0 { tree.set_style(row, UiStyle { height: Some(height), ..tree.get(row).unwrap().style }); }

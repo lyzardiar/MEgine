@@ -11,7 +11,8 @@ Relative scene paths start at --project (default: current directory).
 Capture and event script paths are relative to the current directory.
 Capture advances N fixed steps (default: 1, 0 captures the initial state).
 Frame Debugger writes report.ron and preview.png (default: last step).
-Replay events can advance additional steps.
+Each script entry advances one fixed step. Frame([...]) groups events into that step.
+StepMs(N) advances the unscaled Canvas input clock.
 Clicks and script pointer events use top-left physical pixels.";
 
 pub struct Options {

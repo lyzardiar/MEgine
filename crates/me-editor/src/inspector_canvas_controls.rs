@@ -44,7 +44,10 @@ pub(crate) fn build(tree: &mut UiTree, app: &App, state: &EditorState, parent: U
         match kind {
             Control::Mask => form.mask(app.world.get::<RectMask2D>(e).unwrap()),
             Control::Scroll => form.scroll(app.world.get::<ScrollRect>(e).unwrap()),
-            Control::Input => form.input(app.world.get::<UiInputField>(e).unwrap()),
+            Control::Input => {
+                form.input(app.world.get::<UiInputField>(e).unwrap());
+                crate::canvas_nav_ui::implicit(tree, state, body, &app.world, e);
+            }
         }
     }
 }

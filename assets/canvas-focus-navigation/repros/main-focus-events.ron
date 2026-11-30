@@ -1,0 +1,49 @@
+// Step S0 is the initial layout. Each item advances one step.
+[
+    Key(Space), // S1
+    Key(ArrowDown), // S2
+    Key(ArrowDown), // S3
+    Key(Tab), // S4
+    Key(ShiftTab), // S5
+    GamepadStick(0.0, 0.62), // S6
+    GamepadStick(0.0, 0.42), // S7
+    GamepadStick(0.0, 0.20), // S8
+    Frame([GamepadButton(DPadDown, true), GamepadButton(DPadDown, false)]), // S9
+    GamepadButton(DPadRight, true), // S10
+    StepMs(400), // S11
+    GamepadButton(DPadRight, false), // S12
+    Key(ArrowLeft), // S13
+    Key(ArrowUp), // S14
+    Key(ArrowRight), // S15
+    KeyDown(Enter), // S16
+    KeyRepeat(Enter), // S17
+    StepMs(500), // S18
+    Frame([GamepadButton(South, true), KeyUp(Enter)]), // S19
+    GamepadButton(South, false), // S20
+    Key(ArrowDown), // S21
+    Key(Enter), // S22
+    Key(ArrowLeft), // S23
+    Key(ArrowDown), // S24
+    Wheel(200.0, 620.0, 0.0, -8.0), // S25
+    Key(ArrowRight), // S26
+    Key(ArrowRight), // S27
+    Key(ArrowUp), // S28
+    Key(ArrowDown), // S29
+    Key(ArrowUp), // S30
+    Key(Enter), // S31
+    Text("Hero"), // S32
+    Key(Enter), // S33
+    Key(Enter), // S34
+    Key(ArrowLeft), // S35
+    ImePreedit("zhang", Some((0, 5))), // S36
+    Frame([Key(Enter), Key(Tab)]), // S37
+    Key(Escape), // S38
+    ImePreedit("zhang", Some((0, 5))), // S39
+    ImeCommit("张三丰李四王五"), // S40
+    Key(Escape), // S41
+    Move(300.0, 100.0), // S42
+    Frame([Press(1076.0, 620.0), Release(1076.0, 620.0)]), // S43
+    Frame([Press(640.0, 36.0), Release(640.0, 36.0)]), // S44
+    Resize(960, 540), // S45
+    Frame([Press(720.0, 465.0), Release(720.0, 465.0)]), // S46
+]

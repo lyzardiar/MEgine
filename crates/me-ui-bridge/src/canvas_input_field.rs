@@ -1,14 +1,13 @@
 //! Focused text editing, callbacks and caret geometry shared by both hosts.
 
 use crate::canvas_actions::named_target;
-use crate::canvas_projection::bounds;
 use crate::{CanvasFrame, CanvasNode, CanvasReceiver};
 use bevy_ecs::prelude::*;
 use me_base::Vec2;
 use me_platform::{KeyCode, Modifiers};
 use me_scene::{CanvasBindingSlot, InputContentType, InputLineType, InputTextBinding, UiInputField, UiText, UiTextAlignV};
 use me_script::call_canvas_global_input;
-use me_ui::rect_layout::{CanvasRect, clip_bounds, intersect_rect};
+use me_ui::rect_layout::{clip_bounds, intersect_rect};
 use me_ui::text_edit::{CARET_BLINK_INTERVAL_MS, TextEdit, TextEditLayout, TextEditOptions, TextMove};
 use me_ui::{CanvasTextLayout, FontKind, TextAlign, TextAlignV, TextEngine, TextRun, UiRect};
 use std::collections::HashMap;
@@ -71,7 +70,7 @@ pub(crate) struct InputVisual {
 }
 
 impl InputVisual {
-    fn new(owner: Entity, node: &CanvasNode, text: &UiText, field: &UiInputField, focus: Option<&mut FocusedInput>, engine: &mut TextEngine) -> Self {
+    fn new(frame: &CanvasFrame, owner: Entity, node: &CanvasNode, text: &UiText, field: &UiInputField, focus: Option<&mut FocusedInput>, engine: &mut TextEngine) -> Self {
         let rect = if node.legacy { node.target_rect } else { node.local_rect.top_down() };
         let single_line = field.line_type == InputLineType::SingleLine;
         let vertical = match text.v_align {
@@ -91,18 +90,19 @@ impl InputVisual {
             let geometry = engine.layout_canvas_edit_text(run, layout);
             focus.scroll_x = if single_line { geometry.horizontal_scroll(display.caret, focus.scroll_x, rect) } else { 0.0 };
             visual.scroll_x = focus.scroll_x;
-            let scale = node.target_scale_y;
+            let scale_x = if node.legacy { frame.roots[node.root_index].layout.target_scale()[0] } else { 1.0 };
             let shift = |mut decoration: UiRect| { decoration.x -= focus.scroll_x; decoration };
             visual.caret = geometry.caret_rect(display.caret).map(|mut caret| {
-                caret.width *= scale;
+                caret.width *= scale_x;
                 shift(caret)
             });
             visual.selections = geometry.selection_rects(display.selection).into_iter().map(shift).collect();
-            visual.underlines = geometry.preedit_underlines(display.preedit).into_iter().map(|mut rect| {
-                let height = rect.height * scale;
+            visual.underlines = geometry.preedit_underlines(display.preedit).into_iter().map(|rect| {
+                let mut rect = shift(rect);
+                let height = underline_height(frame, node, rect);
                 rect.y += rect.height - height;
                 rect.height = height;
-                shift(rect)
+                rect
             }).collect();
             visual.geometry = Some(geometry);
         }
@@ -122,6 +122,13 @@ pub(crate) struct CanvasInputFields {
 impl CanvasInputFields {
     pub fn focused(&self) -> Option<Entity> { self.focus.as_ref().map(|state| state.receiver.entity) }
 
+    pub(crate) fn replay_edit_state(&self, entity: Entity, text: &str) -> (Option<usize>, String) {
+        let Some(focus) = self.focus.as_ref().filter(|focus| focus.receiver.entity == entity) else { return (None, String::new()); };
+        let display = focus.edit.display(text, me_ui::text_edit::InputContentType::Standard, false);
+        let preedit: String = display.text.chars().skip(display.preedit.start).take(display.preedit.len()).collect();
+        (Some(focus.edit.caret()), preedit)
+    }
+
     pub fn composing(&self) -> bool { self.focus.as_ref().is_some_and(|focus| focus.edit.is_composing()) }
 
     pub fn history(&self, world: &World, entity: Entity) -> CanvasInputHistory {
@@ -137,6 +144,14 @@ impl CanvasInputFields {
         // Refresh on the next layout or event. Suppress stale selection and preedit immediately.
         self.visuals.clear();
         self.placeholder_opacity.clear();
+    }
+
+    pub fn cancel_preedit(&mut self) {
+        if let Some(focus) = &mut self.focus {
+            focus.edit.cancel_preedit();
+            focus.ime_guard_time = None;
+            focus.blink_start = Instant::now();
+        }
     }
 
     pub fn normalize_scene(world: &mut World) {
@@ -161,7 +176,7 @@ impl CanvasInputFields {
             let Ok(entity) = CanvasBindingSlot::InputText.resolve(world, node.entity) else { continue };
             let (Some(text_node), Some(text)) = (frame.node(entity), world.get::<UiText>(entity)) else { continue };
             let engine = self.engine.get_or_insert_with(TextEngine::new);
-            let visual = InputVisual::new(node.entity, text_node, text, field, focus, engine);
+            let visual = InputVisual::new(frame, node.entity, text_node, text, field, focus, engine);
             self.visuals.insert(entity, visual);
         }
     }
@@ -180,21 +195,38 @@ impl CanvasInputFields {
 
     pub fn focus_at(&mut self, frame: &CanvasFrame, world: &World, receiver: CanvasReceiver, position: [f32; 2]) {
         if !self.focus(frame, world, receiver) { return; }
-        let field = world.get::<UiInputField>(receiver.entity).unwrap();
+        self.cancel_preedit();
         let prior_scroll = self.focus.as_ref().map_or(0.0, |focus| focus.scroll_x);
         self.refresh(frame, world);
+        self.move_caret_at(frame, world, receiver, position, prior_scroll, false);
+    }
+
+    pub fn is_text_hit(&self, frame: &CanvasFrame, world: &World, owner: Entity, position: [f32; 2]) -> bool {
+        CanvasBindingSlot::InputText.resolve(world, owner).ok().and_then(|text| frame.window_to_local(text, position))
+            .is_some_and(|point| point.in_rect && point.in_clip && point.in_frustum && point.in_view)
+    }
+
+    pub fn extend_selection_at(&mut self, frame: &CanvasFrame, world: &World, receiver: CanvasReceiver, position: [f32; 2]) {
+        let scroll = self.focus.as_ref().map_or(0.0, |focus| focus.scroll_x);
+        self.move_caret_at(frame, world, receiver, position, scroll, true);
+    }
+
+    fn move_caret_at(&mut self, frame: &CanvasFrame, world: &World, receiver: CanvasReceiver, position: [f32; 2], scroll: f32, extend: bool) {
         let next_caret = (|| {
             let text_entity = CanvasBindingSlot::InputText.resolve(world, receiver.entity).ok()?;
             let visual = self.visuals.get(&text_entity)?;
             let node = frame.node(text_entity)?;
             let point = frame.window_to_local(text_entity, position)?;
             let [x, y] = if node.legacy { point.target } else { [point.local[0], -point.local[1]] };
-            visual.geometry.as_ref()?.hit_test([x + prior_scroll, y])
+            visual.geometry.as_ref()?.hit_test([x + scroll, y])
         })();
-        let focus = self.focus.as_mut().unwrap();
-        focus.scroll_x = prior_scroll;
-        focus.blink_start = Instant::now();
-        if let Some(caret) = next_caret { focus.edit.move_to(&field.text, caret, false); }
+        if let Some(focus) = self.focus.as_mut().filter(|focus| focus.receiver == receiver) {
+            focus.scroll_x = scroll;
+            focus.blink_start = Instant::now();
+            if let Some(caret) = next_caret && let Some(field) = world.get::<UiInputField>(receiver.entity) {
+                focus.edit.move_to(&field.text, caret, extend);
+            }
+        }
         self.refresh(frame, world);
     }
 
@@ -332,7 +364,7 @@ impl CanvasInputFields {
     pub fn visible_caret(&self, owner: Entity, visual: &InputVisual) -> Option<UiRect> {
         let focus = self.focus.as_ref().filter(|focus| focus.receiver.entity == owner)?;
         let interval = focus.blink_start.elapsed().as_millis() / u128::from(CARET_BLINK_INTERVAL_MS);
-        (interval.is_multiple_of(2)).then_some(visual.caret).flatten()
+        (focus.edit.is_composing() || interval.is_multiple_of(2)).then_some(visual.caret).flatten()
     }
 
     pub fn read_only_flash(&self, owner: Entity) -> bool {
@@ -346,32 +378,33 @@ impl CanvasInputFields {
         let target = CanvasBindingSlot::InputText.resolve(world, owner).ok().unwrap_or(owner);
         let node = frame.node(target)?;
         if node.clipped_out { return None; }
-        let target_rect = if let Some(visual) = self.visuals.get(&target) {
-            let caret = intersect_rect(visual.caret?, visual.rect)?;
-            if node.legacy { caret } else {
-                let local = CanvasRect { min: [caret.x, -caret.y - caret.height], max: [caret.x + caret.width, -caret.y] };
-                bounds(local, |p| frame.project_local(target, p.to_array()).map(Vec2::from_array))?
-            }
+        let rect = if let Some(visual) = self.visuals.get(&target) {
+            intersect_rect(visual.caret?, visual.rect)?
         } else {
-            let rect = node.target_rect;
-            UiRect { x: rect.x, y: rect.y, width: 2.0, height: rect.height }
+            let rect = if node.legacy { node.target_rect } else { node.local_rect.top_down() };
+            UiRect { width: rect.width.min(2.0), ..rect }
         };
-        let clipped = intersect_rect(target_rect, node.clip?)?;
-        let viewport = frame.view()?.viewport;
-        let center = viewport.target_to_window([clipped.x + clipped.width * 0.5, clipped.y + clipped.height * 0.5])?;
-        let point = frame.window_to_local(target, center)?;
-        if !point.in_view || !point.in_frustum || !point.in_clip { return None; }
-        let [x, y] = viewport.target_to_window([clipped.x, clipped.y])?;
-        let [right, bottom] = viewport.target_to_window([clipped.x + clipped.width, clipped.y + clipped.height])?;
-        Some(UiRect { x, y, width: right - x, height: bottom - y })
+        frame.clipped_paint_rect(node, rect)
     }
 }
 
+fn underline_height(frame: &CanvasFrame, node: &CanvasNode, rect: UiRect) -> f32 {
+    let Some(view) = frame.view() else { return rect.height; };
+    if node.legacy { return rect.height * view.viewport.target_size[1] as f32 / view.viewport.window_slot.height; }
+    let x = rect.x + rect.width * 0.5;
+    let y = -rect.y - rect.height;
+    let window = |p| frame.project_local(node.entity, p).and_then(|point| view.viewport.target_to_window(point)).map(Vec2::from_array);
+    let Some((origin, down)) = window([x, y]).zip(window([x, y - 1.0])) else { return rect.height; };
+    let Some(right) = window([x + 1.0, y]) else { return rect.height; };
+    let tangent = right - origin;
+    let scale = tangent.perp_dot(down - origin).abs() / tangent.length();
+    if scale.is_finite() && scale > 0.0 { rect.height / scale } else { rect.height }
+}
+
 pub(crate) fn input_valid(frame: &CanvasFrame, world: &World, receiver: CanvasReceiver) -> bool {
-    frame.node(receiver.entity).is_some_and(|node| node.clip.is_some() && !node.clipped_out && node.local_from_plane.is_some()
-        && node.local_rect.size().cmpgt(Vec2::ZERO).all())
+    world.get::<UiInputField>(receiver.entity).is_some_and(|field| field.interactable)
         && frame.active_in_world(world, receiver.entity, receiver.canvas)
-        && world.get::<UiInputField>(receiver.entity).is_some_and(|field| field.interactable)
+        && frame.clipped_screen_rect(receiver.entity).is_some()
 }
 
 pub(crate) fn input_text_opacity(field: &UiInputField) -> f32 {

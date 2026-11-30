@@ -192,7 +192,7 @@ impl From<EntityV10> for EntityRecord {
             grid_2d: entity.grid_2d.map(Into::into), tilemap: entity.tilemap.map(Into::into),
             ui_rect_mask_2d: entity.ui_rect_mask_2d.map(Into::into), ui_scroll_rect: entity.ui_scroll_rect.map(Into::into), ui_input_field: entity.ui_input_field.map(Into::into),
             scripts: Vec::new(), scripts_next_slot_id: None,
-            light_2d: None, shadow_caster_2d: None,
+            ui_navigation: None, light_2d: None, shadow_caster_2d: None,
         }
     }
 }

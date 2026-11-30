@@ -1,5 +1,6 @@
 //! Shared authored Canvas components. Pointer and button state belong to the runtime bridge.
 
+use crate::{CanvasEntityBinding, RuntimeCanvasEntityBinding, canvas_navigation::default_focused_color};
 use me_base::AssetGuid;
 use me_ecs::{Component, Entity, LocalTransform, WorldTransform};
 use rkyv::{Archive, Deserialize as RkyvDeserialize, Serialize as RkyvSerialize};
@@ -13,56 +14,7 @@ pub enum CanvasRenderMode {
     WorldSpace,
 }
 
-/// On-disk references are scoped to the records in the same scene.
-#[derive(Clone, Copy, Debug, Default, Eq, PartialEq, Serialize, Deserialize, Archive, RkyvSerialize, RkyvDeserialize)]
-pub enum CanvasCameraBinding {
-    #[default]
-    Unassigned,
-    Entity(u64),
-    Missing(u64),
-}
-
-/// A resolved reference carries the full ECS generation and its last authored record ID.
-#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
-pub enum RuntimeCanvasCameraBinding {
-    #[default]
-    Unassigned,
-    Entity { entity: Entity, stable_id: u64 },
-    Missing(u64),
-}
-
-impl RuntimeCanvasCameraBinding {
-    pub fn bind(entity: Entity) -> Self {
-        Self::Entity { entity, stable_id: entity.to_bits() }
-    }
-
-    pub fn target(self) -> Option<Entity> {
-        match self {
-            Self::Entity { entity, .. } => Some(entity),
-            Self::Unassigned | Self::Missing(_) => None,
-        }
-    }
-
-    pub(crate) fn serialize_with(self, id_of: impl FnOnce(Entity) -> Option<u64>) -> CanvasCameraBinding {
-        match self {
-            Self::Unassigned => CanvasCameraBinding::Unassigned,
-            Self::Entity { entity, stable_id } => id_of(entity).map_or(CanvasCameraBinding::Missing(stable_id), CanvasCameraBinding::Entity),
-            Self::Missing(id) => CanvasCameraBinding::Missing(id),
-        }
-    }
-}
-
-impl CanvasCameraBinding {
-    pub(crate) fn resolve_with(self, resolve: impl FnOnce(u64) -> Option<Entity>) -> RuntimeCanvasCameraBinding {
-        match self {
-            Self::Unassigned => RuntimeCanvasCameraBinding::Unassigned,
-            Self::Entity(stable_id) => resolve(stable_id).map_or(RuntimeCanvasCameraBinding::Missing(stable_id), |entity| {
-                RuntimeCanvasCameraBinding::Entity { entity, stable_id }
-            }),
-            Self::Missing(id) => RuntimeCanvasCameraBinding::Missing(id),
-        }
-    }
-}
+pub use crate::canvas_navigation::{CanvasEntityBinding as CanvasCameraBinding, RuntimeCanvasEntityBinding as RuntimeCanvasCameraBinding};
 
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq, Serialize, Deserialize, Archive, RkyvSerialize, RkyvDeserialize)]
 pub enum CanvasScaleMode {
@@ -80,6 +32,8 @@ pub struct UiCanvas {
     pub camera_binding: RuntimeCanvasCameraBinding,
     pub plane_distance: f32,
     pub world_pixels_per_unit: f32,
+    pub first_selected: RuntimeCanvasEntityBinding,
+    pub send_navigation_events: bool,
 }
 
 impl Default for UiCanvas {
@@ -87,6 +41,7 @@ impl Default for UiCanvas {
         Self {
             render_mode: CanvasRenderMode::default(), sorting_order: 0, pixel_perfect: true,
             camera_binding: RuntimeCanvasCameraBinding::Unassigned, plane_distance: 1.0, world_pixels_per_unit: 100.0,
+            first_selected: RuntimeCanvasEntityBinding::Unassigned, send_navigation_events: default_true(),
         }
     }
 }
@@ -120,7 +75,13 @@ pub struct SerializedUiCanvas {
     pub camera_binding: CanvasCameraBinding,
     pub plane_distance: f32,
     pub world_pixels_per_unit: f32,
+    #[serde(default)]
+    pub first_selected: CanvasEntityBinding,
+    #[serde(default = "default_true")]
+    pub send_navigation_events: bool,
 }
+
+fn default_true() -> bool { true }
 
 impl Default for SerializedUiCanvas {
     fn default() -> Self {
@@ -129,7 +90,7 @@ impl Default for SerializedUiCanvas {
 }
 
 impl SerializedUiCanvas {
-    pub(crate) fn from_components(canvas: UiCanvas, scaler: CanvasScaler, id_of: impl FnOnce(Entity) -> Option<u64>) -> Self {
+    pub(crate) fn from_components(canvas: UiCanvas, scaler: CanvasScaler, id_of: impl Fn(Entity) -> Option<u64>) -> Self {
         Self {
             render_mode: canvas.render_mode,
             sorting_order: canvas.sorting_order,
@@ -138,7 +99,9 @@ impl SerializedUiCanvas {
             reference_resolution: scaler.reference_resolution,
             match_width_or_height: scaler.match_width_or_height,
             scale_factor: scaler.scale_factor,
-            camera_binding: canvas.camera_binding.serialize_with(id_of),
+            camera_binding: canvas.camera_binding.serialize_with(&id_of),
+            first_selected: canvas.first_selected.serialize_with(id_of),
+            send_navigation_events: canvas.send_navigation_events,
             plane_distance: canvas.plane_distance,
             world_pixels_per_unit: canvas.world_pixels_per_unit,
         }
@@ -147,7 +110,8 @@ impl SerializedUiCanvas {
     pub(crate) fn into_components(self) -> (UiCanvas, CanvasScaler) {
         let canvas = UiCanvas {
             render_mode: self.render_mode, sorting_order: self.sorting_order, pixel_perfect: self.pixel_perfect,
-            plane_distance: self.plane_distance, world_pixels_per_unit: self.world_pixels_per_unit, ..UiCanvas::default()
+            plane_distance: self.plane_distance, world_pixels_per_unit: self.world_pixels_per_unit,
+            send_navigation_events: self.send_navigation_events, ..UiCanvas::default()
         };
         let scaler = CanvasScaler {
             scale_mode: self.scale_mode,
@@ -259,6 +223,7 @@ pub enum ButtonClickBinding {
     ToggleEntityActive { target_name: String },
     DemoCounterAndSwapSpriteOrder { counter_text_name: String, sprite_entity_name: String, alt_order: i32 },
     ScriptCallback { fn_name: String },
+    SetButtonInteractable { target_name: String, interactable: bool },
 }
 
 #[derive(Component, Clone, Debug, PartialEq, Serialize, Deserialize, Archive, RkyvSerialize, RkyvDeserialize)]
@@ -268,6 +233,8 @@ pub struct UiButton {
     pub interactable: bool,
     pub normal_color: [f32; 4],
     pub hovered_color: [f32; 4],
+    #[serde(default = "default_focused_color")]
+    pub focused_color: [f32; 4],
     pub pressed_color: [f32; 4],
     pub disabled_color: [f32; 4],
     pub on_click: ButtonClickBinding,
@@ -276,7 +243,7 @@ pub struct UiButton {
 impl Default for UiButton {
     fn default() -> Self {
         Self {
-            interactable: true, normal_color: [1.0; 4], hovered_color: [0.92, 0.95, 1.0, 1.0],
+            interactable: true, normal_color: [1.0; 4], hovered_color: [0.92, 0.95, 1.0, 1.0], focused_color: default_focused_color(),
             pressed_color: [0.76, 0.80, 0.88, 1.0], disabled_color: [0.55, 0.55, 0.58, 0.65], on_click: ButtonClickBinding::None,
         }
     }

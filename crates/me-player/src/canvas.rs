@@ -1,10 +1,12 @@
 use crate::canvas_events::CanvasEvent;
+use crate::canvas_input::{CanvasInput, GameInputState};
+use me_ui_bridge::canvas_replay_trace::CanvasTrace;
 use me_app::App;
+use me_base::Vec2;
 use me_ecs::Mut;
-use me_platform::KeyCode;
+use me_platform::{GamepadId, GamepadState};
 use me_render::ExtractedScene;
-use me_scene::SceneName;
-use me_ui_bridge::{CanvasCancelReason, CanvasKeySample, CanvasPointerEvent, CanvasPointerSample, CanvasRuntime, CanvasView, CanvasViewport, CanvasWheelSample, MOUSE_POINTER_ID, PointerAction};
+use me_ui_bridge::{CanvasCancelReason, CanvasPointerEvent, CanvasPointerSample, CanvasRuntime, CanvasView, CanvasViewport, CanvasWheelDelta, CanvasWheelSample, MOUSE_POINTER_ID, PointerAction};
 
 const PLAYER_VIEW_ID: u64 = 1;
 
@@ -12,12 +14,15 @@ pub struct PlayerCanvas {
     viewport: CanvasViewport,
     max_texture_side: u32,
     sample_time: u64,
+    input: CanvasInput,
+    trace: CanvasTrace,
 }
 
 impl PlayerCanvas {
     pub fn new(app: &mut App, width: u32, height: u32, dpi: f32, max_texture_side: u32) -> Result<Self, String> {
-        let mut canvas = Self { viewport: CanvasViewport::from_target(0, 0, dpi), max_texture_side, sample_time: 0 };
+        let mut canvas = Self { viewport: CanvasViewport::from_target(0, 0, dpi), max_texture_side, sample_time: 0, input: CanvasInput::default(), trace: CanvasTrace::default() };
         canvas.set_size(app, width, height)?;
+        app.world.init_resource::<GameInputState>();
         Ok(canvas)
     }
 
@@ -34,88 +39,112 @@ impl PlayerCanvas {
         Ok(())
     }
 
-    pub fn apply(&mut self, app: &mut App, event: CanvasEvent) -> Result<(), String> {
-        let time = self.next_sample_time();
-        self.apply_at(app, event, time, None).map(|_| ())
-    }
-
-    pub fn next_sample_time(&mut self) -> u64 {
-        self.sample_time += 1;
-        self.sample_time
-    }
-
-    pub fn apply_at(&mut self, app: &mut App, event: CanvasEvent, time: u64, clipboard: Option<&str>) -> Result<Option<String>, String> {
-        let mut clipboard_write = None;
-        match event {
-            CanvasEvent::Resize(width, height) => {
-                self.set_size(app, width, height)?;
-                self.refresh(app);
-            }
-            CanvasEvent::Dpi(dpi) => {
-                self.viewport.dpi_scale = dpi;
-                self.sync_layout(app);
-            }
-            CanvasEvent::Pointer(action, position) => {
-                let sample = CanvasPointerSample { pointer_id: MOUSE_POINTER_ID, action, position, time };
-                let event = app.world.resource_scope(|world, mut canvas: Mut<CanvasRuntime>| canvas.route_pointer(world, sample));
-                self.report_cancels(app);
-                self.report_cancel(event);
-                if let Some(click) = event.click {
-                    let button = app.world.get::<SceneName>(click.button).map_or("", |name| name.0.as_str());
-                    println!("Canvas click: button={button:?} count={}", click.count);
+    pub fn apply_frame(&mut self, app: &mut App, events: Vec<CanvasEvent>, mut dt: f32, pads: &[(GamepadId, GamepadState)], clipboard: Option<String>) -> Result<Option<String>, String> {
+        let focus_lost = events.iter().any(|event| matches!(event, CanvasEvent::FocusLost));
+        if focus_lost { self.focus_lost(app); }
+        self.sample_time = self.sample_time.wrapping_add(1);
+        let time = self.sample_time;
+        let mut refresh = false;
+        for event in events {
+            match event {
+                CanvasEvent::Resize(width, height) => {
+                    self.set_size(app, width, height)?;
+                    self.refresh(app);
                 }
-                // Click bindings can change a world Sprite without changing the Canvas hierarchy.
-                if event.layout_changed || event.click.is_some() { self.refresh(app); }
-            }
-            CanvasEvent::Wheel { position, delta, shift } => {
-                let sample = CanvasWheelSample { pointer_id: MOUSE_POINTER_ID, position, delta, shift, time };
-                let result = app.world.resource_scope(|world, mut canvas: Mut<CanvasRuntime>| canvas.route_wheel(world, sample));
-                self.report_cancels(app);
-                if result.layout_changed { self.refresh(app); }
-            }
-            CanvasEvent::Key { key, modifiers } => {
-                let sample = CanvasKeySample { key, modifiers, time };
-                let result = app.world.resource_scope(|world, mut canvas: Mut<CanvasRuntime>| canvas.route_key(world, sample, clipboard));
-                if !result.consumed && key == KeyCode::Escape {
-                    let sample = CanvasPointerSample { pointer_id: MOUSE_POINTER_ID, action: PointerAction::Cancel, position: None, time };
-                    let event = app.world.resource_scope(|world, mut canvas: Mut<CanvasRuntime>| canvas.route_pointer(world, sample));
-                    self.report_cancel(event);
+                CanvasEvent::Dpi(dpi) => {
+                    self.viewport.dpi_scale = dpi;
+                    self.sync_layout(app);
                 }
-                if result.value_changed || result.submitted { self.refresh(app); }
-                clipboard_write = result.clipboard;
-            }
-            CanvasEvent::Text(text) => {
-                let result = app.world.resource_scope(|world, mut canvas: Mut<CanvasRuntime>| canvas.route_text(world, &text, time));
-                if result.value_changed { self.refresh(app); }
-            }
-            CanvasEvent::Ime(event) => {
-                let result = app.world.resource_scope(|world, mut canvas: Mut<CanvasRuntime>| canvas.route_ime(world, event.sample(), time));
-                if result.value_changed { self.refresh(app); }
-            }
-            CanvasEvent::FocusLost => {
-                app.world.resource_scope(|world, mut canvas: Mut<CanvasRuntime>| canvas.focus_lost(world));
-                self.report_cancels(app);
+                _ if focus_lost => continue,
+                CanvasEvent::Pointer(action, position) => {
+                    let sample = CanvasPointerSample { pointer_id: MOUSE_POINTER_ID, action, position, time };
+                    let result = app.world.resource_scope(|world, mut canvas: Mut<CanvasRuntime>| canvas.route_pointer(world, sample));
+                    self.input.pointer(position, result.consumed);
+                    match action {
+                        PointerAction::Press(button) => self.input.mouse_button(button, true, result.consumed),
+                        PointerAction::Release(button) => self.input.mouse_button(button, false, result.consumed),
+                        _ => {}
+                    }
+                    self.report_cancels(app);
+                    self.report_cancel(result);
+                    if let Some(click) = result.click { self.trace.click(&app.world, click); }
+                    refresh |= result.layout_changed || result.click.is_some();
+                }
+                CanvasEvent::MouseButton(button, pressed) => self.input.mouse_button(button, pressed, false),
+                CanvasEvent::Wheel { position, delta, shift } => {
+                    let sample = CanvasWheelSample { pointer_id: MOUSE_POINTER_ID, position, delta, shift, time };
+                    let result = app.world.resource_scope(|world, mut canvas: Mut<CanvasRuntime>| canvas.route_wheel(world, sample));
+                    if !result.consumed {
+                        let axes = match delta { CanvasWheelDelta::Lines(axes) | CanvasWheelDelta::PhysicalPixels(axes) => axes };
+                        self.input.wheel(Vec2::from_array(axes));
+                    }
+                    self.report_cancels(app);
+                    refresh |= result.layout_changed;
+                }
+                CanvasEvent::Key { key, phase, modifiers } => self.input.key(key, phase, modifiers),
+                CanvasEvent::Modifiers(modifiers) => self.input.modifiers(modifiers),
+                CanvasEvent::Text(text) => self.input.text(&text),
+                CanvasEvent::Ime(event) => self.input.ime(event),
+                CanvasEvent::GamepadButton(button, pressed) => self.input.gamepad_button(button, pressed),
+                CanvasEvent::GamepadStick(axes) => self.input.gamepad_stick(axes),
+                CanvasEvent::StepMs(ms) => dt += ms as f32 * 0.001,
+                CanvasEvent::FocusLost => unreachable!(),
             }
         }
-        Ok(clipboard_write)
+        if focus_lost { return Ok(None); }
+        let input = self.input.nav_input(dt, pads, clipboard);
+        let (output, previous) = app.world.resource_scope(|world, mut canvas: Mut<CanvasRuntime>| {
+            let previous = canvas.focused_input().or_else(|| canvas.focused_entity());
+            let output = canvas.route_nav_input(world, &input);
+            (output, previous)
+        });
+        *app.world.resource_mut::<GameInputState>() = self.input.publish(input, &output.consumption);
+        for click in output.clicks { self.trace.click(&app.world, click); }
+        for diagnostic in output.diagnostics { self.trace.diagnostic(&app.world, diagnostic); }
+        if output.layout_changed {
+            if let Some(entity) = previous { self.trace.input_callbacks(&app.world, entity); }
+            if let Some(entity) = output.focused_entity.filter(|&entity| Some(entity) != previous) {
+                self.trace.input_callbacks(&app.world, entity);
+            }
+        }
+        if let Some(source) = output.canvas_cancel { println!("Canvas navigation cancel: source={source:?}"); }
+        if refresh || output.layout_changed { self.refresh(app); }
+        self.report_focus(app);
+        Ok(output.clipboard)
+    }
+
+    pub fn focus_lost(&mut self, app: &mut App) {
+        self.input = CanvasInput::default();
+        *app.world.resource_mut::<GameInputState>() = GameInputState::default();
+        app.world.resource_scope(|world, mut canvas: Mut<CanvasRuntime>| canvas.focus_lost(world));
+        self.report_cancels(app);
+        self.report_focus(app);
     }
 
     pub fn tick(&self, app: &mut App, delta_seconds: f32) {
         if self.viewport.is_valid() { app.tick(delta_seconds); }
+        let mut game = app.world.resource_mut::<GameInputState>();
+        game.keyboard_pointer.begin_frame();
+        for (_, pad) in &mut game.gamepads { pad.begin_frame(); }
         self.sync_layout(app);
     }
 
     pub fn refresh(&self, app: &mut App) {
-        // Re-extract after a resize or an action that changes visibility, without advancing simulation.
         if self.viewport.is_valid() { app.tick_edit_only(); }
         self.sync_layout(app);
+    }
+
+    pub fn report_focus(&mut self, app: &App) { self.trace.focus(&app.world); }
+
+    pub fn report_step(&mut self, app: &App, index: usize) {
+        self.report_focus(app);
+        self.trace.step(&app.world, self.target_size(), index);
     }
 
     fn sync_layout(&self, app: &mut App) {
         let view = CanvasView::from_extracted(PLAYER_VIEW_ID, self.viewport, app.world.resource::<ExtractedScene>(), self.max_texture_side);
         app.world.resource_scope(|world, mut canvas: Mut<CanvasRuntime>| {
             canvas.layout_frame(world, view);
-            // CanvasRuntime already logs new diagnostics and deduplicates continuous failures.
             canvas.take_diagnostics();
         });
         self.report_cancels(app);

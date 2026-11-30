@@ -47,6 +47,7 @@ pub(crate) fn scene_create_entries(playing: bool, is_2d: bool) -> Vec<MenuEntry>
 
 pub(crate) fn component_entries(app: &App, entity: Option<Entity>, enabled: bool) -> [MenuEntry; 3] {
     let has_rect = enabled && entity.is_some_and(|e| app.world.get::<RectTransform>(e).is_some());
+    let navigation = entity.is_some_and(|e| app.world.get::<me_scene::UiNavigation>(e).is_some());
     let canvas_root = entity.is_some_and(|e| app.world.get::<UiCanvas>(e).is_some());
     let entry = |name: &str, id: &str, glyph| item_ex(id, Some(glyph), name, "", enabled, false);
     let control = |kind: crate::inspector_canvas_control_actions::Control| {
@@ -65,6 +66,7 @@ pub(crate) fn component_entries(app: &App, entity: Option<Entity>, enabled: bool
             MenuEntry::Separator,
             control(crate::inspector_canvas_control_actions::Control::Mask), control(crate::inspector_canvas_control_actions::Control::Scroll),
             control(crate::inspector_canvas_control_actions::Control::Input),
+            item_ex("Add2D_Navigation", Some(ic::COMPASS), "Navigation", if navigation { "Already added" } else { "" }, enabled && !navigation, false),
         ]),
         submenu("comp-layout", Some(ic::LAYOUT_GRID), "Layout", vec![
             item_ex("Add2D_LayoutHorizontal", Some(ic::LAYOUT_GRID), "Horizontal Layout Group", "", has_rect, false),

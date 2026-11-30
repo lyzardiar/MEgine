@@ -1,11 +1,16 @@
 use super::*;
 use crate::controls::EditorInputController;
 use crate::controls_ctx::find_named_rect;
+use crate::game_input::GameInputState;
+use crate::keyboard::EditorKeyInput;
 use me_ecs::ParentEntity;
-use me_scene::{CanvasScaleMode, CanvasScaler, RectTransform, RuntimeCanvasEntityBinding, ScrollRect, UiButton, UiCanvas, UiImage, UiText};
+use me_platform::{GamepadButton, GamepadId, GamepadState, MouseButton as GameMouseButton};
+use me_scene::{CanvasScaleMode, CanvasScaler, RectTransform, RuntimeCanvasEntityBinding, ScrollRect, UiButton, UiCanvas, UiImage, UiInputField, UiText};
 use me_ui::{FlexDir, UiStyle, UiTree, WidgetKind};
+use me_ui_bridge::{CanvasFocusState, SelectableVisualState};
 use winit::dpi::PhysicalPosition;
 use winit::event::{ElementState, MouseButton, MouseScrollDelta};
+use winit::keyboard::{KeyCode as NativeKey, ModifiersState};
 
 struct Editor {
     controls: EditorInputController,
@@ -38,7 +43,7 @@ impl Editor {
             UiInputField { character_limit: 8, ..Default::default() })).id();
         let label = world.spawn((ParentEntity(field), RectTransform { size_delta: [140.0, 32.0], ..Default::default() }, UiText::default())).id();
         world.get_mut::<UiInputField>(field).unwrap().text_entity = RuntimeCanvasEntityBinding::bind(label);
-        let confirm = world.spawn((ParentEntity(canvas), RectTransform { anchored_position: [90.0, 65.0], size_delta: [110.0, 42.0], ..Default::default() }, UiImage::default(), UiButton::default())).id();
+        let confirm = world.spawn((me_scene::SceneName("Confirm".into()), ParentEntity(canvas), RectTransform { anchored_position: [90.0, 65.0], size_delta: [110.0, 42.0], ..Default::default() }, UiImage::default(), UiButton::default())).id();
         let scroll = world.spawn((ParentEntity(canvas), RectTransform { anchored_position: [0.0, -65.0], size_delta: [240.0, 100.0], ..Default::default() })).id();
         let content = world.spawn((ParentEntity(scroll), RectTransform { anchor_min: [0.5, 1.0], anchor_max: [0.5, 1.0], pivot: [0.5, 1.0], size_delta: [240.0, 220.0], ..Default::default() })).id();
         let list_item = world.spawn((ParentEntity(content), RectTransform { anchor_min: [0.5, 1.0], anchor_max: [0.5, 1.0], anchored_position: [0.0, -37.0], size_delta: [220.0, 48.0], ..Default::default() }, UiImage::default(), UiButton::default())).id();
@@ -62,7 +67,7 @@ impl Editor {
     fn mouse(&mut self, point: [f32; 2], edge: ElementState) {
         self.controls.cursor_px = point;
         self.controls.handle_mouse_button(MouseButton::Left, edge, &self.tree, &mut self.state, &mut self.app, None);
-        self.state.sync_text_owner(&self.app);
+        self.sync_text_owner();
     }
 
     fn click(&mut self, point: [f32; 2]) {
@@ -72,14 +77,23 @@ impl Editor {
 
     fn key(&mut self, code: NativeKey, text: Option<&str>) {
         for pressed in [true, false] {
-            self.controls.route_key(EditorKeyInput { code: Some(code), pressed, repeat: false, text }, &mut self.state, &mut self.app, None);
+            self.key_edge(code, pressed, text);
         }
+    }
+
+    fn key_edge(&mut self, code: NativeKey, pressed: bool, text: Option<&str>) {
+        self.controls.route_key(EditorKeyInput { code: Some(code), pressed, repeat: false, text }, &mut self.state, &mut self.app, None);
     }
 
     fn ime(&mut self, event: Ime) { self.state.route_native_ime(&mut self.app, event); }
     fn flush(&mut self) {
         self.state.flush_game_input(&mut self.app);
-        self.state.sync_text_owner(&self.app);
+        self.sync_text_owner();
+    }
+
+    fn sync_text_owner(&mut self) {
+        let request = self.runtime().nav_ime_request(&self.app.world);
+        self.state.sync_text_owner(&self.app, request);
     }
 }
 
@@ -101,6 +115,22 @@ fn game_canvas_text_handoff_commit_cancel_and_same_click() {
     editor.flush();
     assert_eq!(editor.value(), "w");
     assert!(editor.app.world.resource::<crate::game_input::GameInputState>().0.typed_chars.is_empty());
+    editor.controls.modifiers = ModifiersState::SHIFT;
+    editor.key(NativeKey::Space, Some(" "));
+    editor.controls.modifiers = ModifiersState::CONTROL;
+    for code in [NativeKey::KeyS, NativeKey::KeyZ] { editor.key(code, None); }
+    editor.controls.modifiers = ModifiersState::empty();
+    editor.flush();
+    assert_eq!(editor.value(), "w ");
+    assert!(editor.state.dock.maximized.is_none());
+    assert!(!editor.state.scene_dirty);
+    for key in [KeyCode::Space, KeyCode::S, KeyCode::Z] {
+        let input = &editor.app.world.resource::<GameInputState>().0;
+        assert!(!input.is_key_just_pressed(key) && !input.is_key_just_released(key));
+    }
+    editor.key(NativeKey::Backspace, None);
+    editor.flush();
+    assert_eq!(editor.value(), "w");
     editor.ime(Ime::Enabled);
     editor.ime(Ime::Preedit("zhong".into(), Some((0, 5))));
     editor.key(NativeKey::Escape, None);
@@ -109,10 +139,14 @@ fn game_canvas_text_handoff_commit_cancel_and_same_click() {
     editor.flush();
     assert_eq!(editor.value(), "w");
     assert_eq!(editor.runtime().focused_input(), Some(editor.field));
+    assert!(editor.state.game_captured());
+    assert_eq!(editor.runtime().focus_state(), CanvasFocusState::Editing);
 
     editor.ime(Ime::Enabled);
     editor.key(NativeKey::Enter, Some("\r"));
     editor.ime(Ime::Commit("中文输入测试甲乙".into()));
+    assert!(editor.state.game_input.platform.typed_chars.is_empty());
+    assert_eq!(editor.state.game_input.platform.ime.committed, "中文输入测试甲乙");
     editor.ime(Ime::Disabled);
     editor.flush();
     assert_eq!(editor.value(), "w中文输入测试甲");
@@ -143,9 +177,11 @@ fn game_canvas_text_handoff_commit_cancel_and_same_click() {
     editor.flush();
     assert_eq!(editor.value(), "w中文输入测试甲");
     assert!(editor.state.game_input.captured);
+    assert_eq!(editor.runtime().focus_state(), CanvasFocusState::Selected);
     editor.key(NativeKey::Escape, None);
     editor.flush();
     assert!(!editor.state.game_input.captured);
+    assert_eq!(editor.runtime().focused_entity(), None);
 
     editor.click(editor.point(editor.field));
     editor.ime(Ime::Enabled);
@@ -158,6 +194,140 @@ fn game_canvas_text_handoff_commit_cancel_and_same_click() {
     editor.state.exit_play_mode(&mut editor.app);
     let mut fields = editor.app.world.query::<&UiInputField>();
     assert!(fields.single(&editor.app.world).unwrap().text.is_empty());
+}
+
+#[test]
+fn game_canvas_focus_consumes_keyboard_pointer_and_gamepad_snapshot() {
+    let mut editor = Editor::new();
+    editor.click(editor.point(editor.confirm));
+    editor.flush();
+    assert_eq!(editor.runtime().click_count(editor.confirm), 1);
+    assert_eq!(crate::game_nav_bridge::game_focus_label(&editor.app), "Focus: Confirm (Selected)");
+    let mouse = &editor.app.world.resource::<GameInputState>().0;
+    assert!(!mouse.is_mouse_just_pressed(GameMouseButton::Left) && !mouse.is_mouse_just_released(GameMouseButton::Left));
+
+    editor.key(NativeKey::Space, Some(" "));
+    editor.key(NativeKey::KeyW, Some("w"));
+    editor.flush();
+    assert_eq!(editor.runtime().click_count(editor.confirm), 2);
+    let keyboard = &editor.app.world.resource::<GameInputState>().0;
+    assert_eq!(keyboard.typed_chars, "w");
+    assert!(!keyboard.is_key_just_pressed(KeyCode::Space) && !keyboard.is_key_just_released(KeyCode::Space));
+    assert!(keyboard.is_key_just_pressed(KeyCode::W) && keyboard.is_key_just_released(KeyCode::W));
+
+    let id = GamepadId(7);
+    let mut pad = GamepadState::default();
+    pad.update([GamepadButton::South, GamepadButton::West].into_iter().collect(), me_base::Vec2::ZERO);
+    editor.state.flush_game_input_frame(&mut editor.app, 0.0, &[(id, pad)], None);
+    assert_eq!(editor.runtime().click_count(editor.confirm), 2);
+    let snapshot = editor.app.world.resource::<GameInputState>().1[0].1;
+    assert!(!snapshot.just_pressed.contains(GamepadButton::South) && !snapshot.pressed.contains(GamepadButton::South));
+    assert!(snapshot.just_pressed.contains(GamepadButton::West) && snapshot.pressed.contains(GamepadButton::West));
+    pad.begin_frame();
+    pad.update([GamepadButton::West].into_iter().collect(), me_base::Vec2::ZERO);
+    editor.state.flush_game_input_frame(&mut editor.app, 0.0, &[(id, pad)], None);
+    assert_eq!(editor.runtime().click_count(editor.confirm), 3);
+    assert!(!editor.app.world.resource::<GameInputState>().1[0].1.just_released.contains(GamepadButton::South));
+
+    editor.click([150.0, 5.0]);
+    editor.flush();
+    assert_eq!(editor.runtime().focused_entity(), None);
+    let mouse = &editor.app.world.resource::<GameInputState>().0;
+    assert!(mouse.is_mouse_just_pressed(GameMouseButton::Left) && mouse.is_mouse_just_released(GameMouseButton::Left));
+}
+
+#[test]
+fn game_canvas_focus_freeze_step_and_window_loss_cancel_pending_submit() {
+    use crate::tool_state::frame_debugger_actions::Status;
+    let mut editor = Editor::new();
+    editor.click(editor.point(editor.confirm));
+    editor.flush();
+    editor.key_edge(NativeKey::Enter, true, None);
+    editor.flush();
+    assert_eq!(editor.runtime().selectable_visual_state(&editor.app.world, editor.confirm), SelectableVisualState::Pressed);
+    editor.state.tools.frame_dbg.status = Status::Frozen;
+    editor.flush();
+    assert!(editor.state.game_capture_owned() && !editor.state.game_captured());
+    assert_eq!(editor.runtime().focused_entity(), Some(editor.confirm));
+    assert_eq!(editor.runtime().selectable_visual_state(&editor.app.world, editor.confirm), SelectableVisualState::Focused);
+    editor.key_edge(NativeKey::Enter, false, None);
+    editor.key(NativeKey::KeyW, Some("w"));
+    editor.flush();
+    let input = &editor.app.world.resource::<GameInputState>().0;
+    assert!(!input.is_key_just_released(KeyCode::Enter) && !input.is_key_just_pressed(KeyCode::W));
+
+    editor.state.tools.frame_dbg.status = Status::Disabled;
+    editor.flush();
+    assert!(editor.state.game_captured());
+    assert_eq!(editor.runtime().click_count(editor.confirm), 1);
+    editor.controls.modifiers = ModifiersState::CONTROL | ModifiersState::ALT;
+    editor.key(NativeKey::KeyP, None);
+    editor.controls.modifiers = ModifiersState::empty();
+    assert!(editor.state.is_paused);
+    assert_eq!(editor.state.play_step_count, 1);
+    assert_eq!(editor.runtime().focused_entity(), Some(editor.confirm));
+    assert_eq!(editor.runtime().click_count(editor.confirm), 1);
+    assert!(!editor.app.world.resource::<GameInputState>().0.is_key_just_pressed(KeyCode::P));
+
+    editor.state.game_window_focus(&mut editor.app, false);
+    assert!(!editor.state.game_capture_owned());
+    assert_eq!(editor.runtime().focused_entity(), None);
+    assert_eq!(crate::game_nav_bridge::game_focus_label(&editor.app), "Focus: None");
+}
+
+#[test]
+fn game_canvas_focus_step_advances_repeat_once_by_fixed_dt() {
+    let mut editor = Editor::new();
+    editor.click(editor.point(editor.confirm));
+    editor.flush();
+    editor.key_edge(NativeKey::Tab, true, None);
+    editor.flush();
+    let before = editor.runtime().focused_entity();
+    assert!(before.is_some_and(|entity| entity != editor.confirm));
+    editor.state.flush_game_input_frame(&mut editor.app, 0.390, &[], None);
+    assert_eq!(editor.runtime().focused_entity(), before);
+    let elapsed = editor.app.world.resource::<me_app::Time>().elapsed_seconds;
+    let fixed = f64::from(editor.app.world.resource::<me_app::Time>().fixed_dt);
+    editor.state.step_play_frame(&mut editor.app);
+    assert!(editor.state.is_paused);
+    assert_eq!(editor.state.play_step_count, 1);
+    assert!((editor.app.world.resource::<me_app::Time>().elapsed_seconds - elapsed - fixed).abs() < 1e-7);
+    let after = editor.runtime().focused_entity();
+    assert!(after.is_some_and(|entity| Some(entity) != before));
+    editor.state.flush_game_input_frame(&mut editor.app, 0.500, &[], None);
+    assert_eq!(editor.runtime().focused_entity(), after);
+}
+
+#[test]
+fn game_canvas_focus_feedback_uses_capture_tokens_and_an_optional_stats_row() {
+    let mut editor = Editor::new();
+    editor.click(editor.point(editor.confirm));
+    editor.flush();
+    let build = |editor: &mut Editor| {
+        let mut tree = UiTree::new();
+        let pane = crate::viewport_tabs::build_game_pane(&mut tree, &mut editor.app, &editor.state, 640.0, 360.0);
+        tree.set_root(pane);
+        tree.compute_layout(640.0, 360.0);
+        tree
+    };
+    editor.state.game_show_stats = false;
+    let tree = build(&mut editor);
+    let (_, outline) = tree.iter().find(|(_, node)| node.name == "game_view::capture").unwrap();
+    assert_eq!(outline.style.border_width, 1.5);
+    assert_eq!(outline.style.corner_radius, 0.0);
+    assert_eq!(outline.style.border_color, crate::theme_ext::pk::PINK);
+    assert_eq!(tree.get(outline.parent.unwrap()).unwrap().name, "game_view");
+    assert!(find_named_rect(&tree, "GameStats::focus").is_none());
+
+    editor.state.game_show_stats = true;
+    let tree = build(&mut editor);
+    let (_, row) = tree.iter().find(|(_, node)| node.name == "GameStats::focus").unwrap();
+    assert!(row.computed_rect.width > 0.0 && row.computed_rect.height > 0.0);
+    assert!(matches!(&row.kind, WidgetKind::Label { text, .. } if text == "Focus: Confirm (Selected)"));
+    assert!(crate::game_input::game_view_hit(&tree, [row.computed_rect.x + 1.0, row.computed_rect.y + 1.0]));
+
+    editor.state.toggle_pause();
+    assert!(find_named_rect(&build(&mut editor), "game_view::capture").is_none());
 }
 
 #[test]
@@ -226,16 +396,19 @@ fn game_canvas_ime_area_applies_black_bars_slot_offset_and_window_dpi() {
     for dpi in [1.0, 1.5, 2.0] {
         editor.app.world.resource_mut::<crate::game_input::GameViewportMetrics>().dpi_scale = dpi;
         editor.state.sync_game_slot(&mut editor.app, slot);
-        let rect = editor.runtime().ime_cursor_area(&editor.app.world).unwrap();
+        let request = editor.runtime().nav_ime_request(&editor.app.world);
+        assert!(request.allowed);
+        let area = request.cursor_area_px.unwrap();
+        let width = 2.0 * dpi * sx;
         let height = 32.0 * dpi * sy;
-        for (actual, expected) in [rect.x, rect.y, rect.width, rect.height].into_iter().zip([x, y, 2.0 * sx, height]) {
+        for (actual, expected) in area.into_iter().zip([x, y, width, height]) {
             assert!((actual - expected).abs() < 0.001, "{actual} != {expected}");
         }
         let dpi = f64::from(dpi);
-        let (position, size) = logical_candidate_area([rect.x, rect.y, rect.width, rect.height], dpi);
+        let (position, size) = logical_candidate_area(area, dpi);
         assert!((position[0] * dpi - f64::from(x)).abs() < 0.001);
         assert!((position[1] * dpi - f64::from(y)).abs() < 0.001);
-        assert!((size[0] - (f64::from(2.0 * sx) / dpi).max(2.0)).abs() < 0.001);
+        assert!((size[0] - (f64::from(width) / dpi).max(2.0)).abs() < 0.001);
         assert!((size[1] - (f64::from(height) / dpi).max(16.0)).abs() < 0.001);
     }
 }

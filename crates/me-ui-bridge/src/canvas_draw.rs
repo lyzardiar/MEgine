@@ -10,7 +10,7 @@ use me_gpu::{GlyphAtlas, GpuDevice, OrderedPrimitive, OrderedQuad, OrderedQuadSo
 pub use me_render::SpriteTexture as CanvasSprite;
 use me_render::{QuadChannel2D, QuadVisualOverrides2D};
 use me_scene::{InputContentType, UiButton, UiImage, UiInputField, UiText, UiTextAlignH, UiTextAlignV};
-use me_ui::pointer::ButtonState;
+use me_ui::pointer::SelectableVisualState;
 use me_ui::rect_layout::{clip_bounds, contain_aspect, intersect_rect, snap_rect};
 use me_ui::{CanvasTextLayout, FontKind, TextAlign, TextAlignV, TextEngine, TextRun, UiRect};
 
@@ -56,24 +56,30 @@ impl CanvasRuntime {
             let Some(clip) = (if projected { Some(rect) } else { node.clip }) else { continue; };
             let Some(visible_rect) = intersect_rect(rect, clip) else { continue; };
             let field = world.get::<UiInputField>(node.entity);
-            let focused = self.focused_input() == Some(node.entity);
-            let hovered = field.is_some() && *hovered_input.get_or_insert_with(|| self.hovered_input(world)) == Some(node.entity);
+            let button = world.get::<UiButton>(node.entity);
+            let input_hover = if field.is_some() { *hovered_input.get_or_insert_with(|| self.hovered_input(world)) } else { None };
+            let state = if field.is_some() || button.is_some() { self.control_visual_state(world, node.entity, input_hover) } else { SelectableVisualState::Normal };
             if let Some(image) = world.get::<UiImage>(node.entity) {
                 let has_reference = image.sprite_guid.is_some() || !image.sprite_path.is_empty() || image.sprite_slice_id != 0;
                 let missing = visuals.is_some_and(|visuals| visuals.missing_frame(node.entity, QuadChannel2D::Image).is_some());
                 let sprite = if has_reference && !missing { resolve_sprite(image.sprite_guid, &image.sprite_path, image.sprite_slice_id) } else { None };
+                // Existing components supply their authored palette. Translate the two previous stock tokens.
                 let tint = if let Some(field) = field {
-                    if !field.interactable { field.disabled_color }
-                    else if focused { field.focused_color }
-                    else if hovered {
-                        let [r, g, b, a] = field.normal_color;
-                        [(r + 0.035).min(1.0), (g + 0.035).min(1.0), (b + 0.035).min(1.0), a]
-                    } else { field.normal_color }
-                } else { world.get::<UiButton>(node.entity).map_or([1.0; 4], |button| match self.button_state(node.entity, button.interactable) {
-                    ButtonState::Normal => button.normal_color,
-                    ButtonState::Hovered => button.hovered_color,
-                    ButtonState::Pressed => button.pressed_color,
-                    ButtonState::Disabled => button.disabled_color,
+                    match state {
+                        SelectableVisualState::Disabled => field.disabled_color,
+                        SelectableVisualState::Pressed => [0.78, 0.82, 0.90, 1.0],
+                        SelectableVisualState::Focused if field.focused_color == [0.12, 0.16, 0.24, 1.0] => [0.88, 0.94, 1.0, 1.0],
+                        SelectableVisualState::Focused => field.focused_color,
+                        SelectableVisualState::Hovered => [0.92, 0.95, 1.0, 1.0],
+                        SelectableVisualState::Normal => field.normal_color,
+                    }
+                } else { button.map_or([1.0; 4], |button| match state {
+                    SelectableVisualState::Normal => button.normal_color,
+                    SelectableVisualState::Hovered => button.hovered_color,
+                    SelectableVisualState::Focused => button.focused_color,
+                    SelectableVisualState::Pressed if button.pressed_color == [0.76, 0.80, 0.88, 1.0] => [0.78, 0.82, 0.90, 1.0],
+                    SelectableVisualState::Pressed => button.pressed_color,
+                    SelectableVisualState::Disabled => button.disabled_color,
                 }) };
                 let image_color = visuals.map_or(image.color, |visuals| visuals.tint(node.entity, QuadChannel2D::Image, image.color));
                 let color = std::array::from_fn(|i| image_color[i] * tint[i]);
@@ -124,9 +130,9 @@ impl CanvasRuntime {
                 } else if field.read_only {
                     let color = if self.inputs.read_only_flash(node.entity) { [82, 139, 255, 255] } else { [75, 82, 99, 255] };
                     (1.0, color, true, false)
-                } else if focused {
+                } else if state == SelectableVisualState::Focused {
                     (2.0, [97, 175, 239, 255], false, true)
-                } else if hovered {
+                } else if state == SelectableVisualState::Hovered {
                     (1.5, [82, 139, 255, 255], false, false)
                 } else { (1.0, [62, 68, 81, 255], false, false) };
                 let width = width * node.target_scale_y;
@@ -142,7 +148,7 @@ impl CanvasRuntime {
                     let Some(visual) = self.inputs.visuals.get(&node.entity).filter(|visual| {
                         visual.owner == owner && visual.password == (field.content_type == InputContentType::Password)
                     }) else { continue; };
-                    for &selection in &visual.selections { solid(selection, visible_rect, rgba([38, 79, 120, 217])); }
+                    for &selection in &visual.selections { solid(selection, visible_rect, [0.24, 0.52, 0.96, 0.38]); }
                     if !visual.text.is_empty() {
                         let primitive = input_text_primitive(visual, text.font_size * node.target_scale_y);
                         let rect = UiRect { x: rect.x - visual.scroll_x, ..rect };
@@ -150,7 +156,7 @@ impl CanvasRuntime {
                         color[3] *= input_text_opacity(field);
                         commands.push(CanvasDrawCommand { entity: node.entity, rect, clip: visible_rect, color, primitive, projected, sprite_guid: None, sprite_slice_id: 0 });
                     }
-                    for &underline in &visual.underlines { push_solid(&mut commands, node.entity, underline, visible_rect, rgba([86, 182, 194, 255]), projected); }
+                    for &underline in &visual.underlines { push_solid(&mut commands, node.entity, underline, visible_rect, rgba([56, 189, 248, 255]), projected); }
                     if let Some(caret) = self.inputs.visible_caret(owner, visual) {
                         push_solid(&mut commands, node.entity, caret, visible_rect, rgba([97, 175, 239, 255]), projected);
                     }

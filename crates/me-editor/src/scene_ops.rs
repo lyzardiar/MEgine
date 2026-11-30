@@ -122,7 +122,6 @@ impl EditorState {
         }
         self.frame_debug_pause_override();
         self.is_paused = !self.is_paused;
-        self.release_game_input();
         self.log("INFO", if self.is_paused { "Simulation paused" } else { "Simulation resumed" });
     }
 
@@ -132,9 +131,8 @@ impl EditorState {
         }
         self.frame_debug_pause_override();
         self.is_paused = true;
-        self.release_game_input();
-        self.flush_game_input(app);
         let step_dt = app.world.resource::<Time>().fixed_dt;
+        self.flush_game_step(app, step_dt);
         app.tick_fixed_once();
         crate::script_ui::consume_diagnostics(self, app);
         self.play_step_count += 1;
@@ -178,6 +176,7 @@ impl EditorState {
         self.is_playing = false;
         self.is_paused = false;
         self.release_game_input();
+        self.game_input.frozen = false;
         self.game_input.pointer.clear();
         app.world.resource_mut::<me_ui_bridge::CanvasRuntime>().reset_interaction();
         self.scene_dirty = self.pre_play_dirty;

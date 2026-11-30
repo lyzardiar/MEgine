@@ -1,7 +1,7 @@
 use super::{TxError, rebind_entity, tilemap_transaction::TileNode};
 use super::script_transaction::{RemovedScriptReference, rebind_scripts};
 use crate::format::{EntityRecord, capture_entity_record, spawn_record};
-use crate::{AnimationPlayer2D, CanvasBindingSlot, RuntimeAnimationTarget2D, RuntimeCanvasCameraBinding, RuntimeCanvasEntityBinding, ScrollRect, SiblingOrdinal, UiCanvas, UiInputField};
+use crate::{AnimationPlayer2D, CanvasBindingSlot, RuntimeAnimationTarget2D, RuntimeCanvasCameraBinding, RuntimeCanvasEntityBinding, ScrollRect, SiblingOrdinal, UiCanvas, UiInputField, UiNavigation};
 use crate::record_keys::{SceneRecordId, assign_document_ids};
 use bevy_ecs::prelude::*;
 use me_ecs::ParentEntity;
@@ -19,7 +19,8 @@ pub(super) struct RemovedEntity {
     // Keep emitter author data until the scene record itself carries this component.
     particle: Option<Box<me_vfx::ParticleSystem2D>>,
     ordinal: Option<usize>,
-    camera_binding: RuntimeCanvasCameraBinding,
+    canvas: Option<UiCanvas>,
+    navigation: Option<UiNavigation>,
     referencing_canvases: Vec<(Entity, u64)>,
     animation: Option<AnimationPlayer2D>,
     animation_slots: Vec<(Entity, u32, u64)>,
@@ -35,11 +36,10 @@ pub(super) struct RemovedEntity {
 impl RemovedEntity {
     pub(super) fn remove(world: &mut World, entity: Entity) -> Result<Self, TxError> {
         if world.get::<LocalTransform>(entity).is_none() { return Err(TxError::UnknownEntity(entity.to_bits())); }
-        let light_mode = world.get::<me_render::LightMode2D>(entity).copied();
         let tilemap = world.entity_mut(entity).take::<Tilemap>();
+        let light_mode = world.get::<me_render::LightMode2D>(entity).copied();
         let record = capture_entity_record(world, entity).expect("entity with LocalTransform");
         let ordinal = world.get::<SiblingOrdinal>(entity).map(|order| order.0);
-        let camera_binding = world.get::<UiCanvas>(entity).map_or(RuntimeCanvasCameraBinding::Unassigned, |canvas| canvas.camera_binding);
         let mut canvases = world.query::<(Entity, &mut UiCanvas)>();
         let referencing_canvases = canvases.iter_mut(world).filter_map(|(owner, mut canvas)| {
             let RuntimeCanvasCameraBinding::Entity { entity: target, stable_id } = canvas.camera_binding else { return None };
@@ -68,6 +68,8 @@ impl RemovedEntity {
             assign_document_ids(world);
         }
         let authored_id = world.get::<SceneRecordId>(entity).copied();
+        let canvas = world.get::<UiCanvas>(entity).copied();
+        let navigation = world.get::<UiNavigation>(entity).copied();
         let scroll = world.get::<ScrollRect>(entity).copied();
         let input = world.get::<UiInputField>(entity).cloned();
         for (owner, slot, stable_id) in &mut referencing_controls {
@@ -76,7 +78,7 @@ impl RemovedEntity {
         }
         let particle = world.get::<me_vfx::ParticleSystem2D>(entity).cloned().map(Box::new);
         world.despawn(entity);
-        Ok(Self { entity, record, tilemap, light_mode, particle, ordinal, camera_binding, referencing_canvases, animation, animation_slots, record_id: authored_id, scroll, input, referencing_controls, scripts, script_references, children })
+        Ok(Self { entity, record, tilemap, light_mode, particle, ordinal, canvas, navigation, referencing_canvases, animation, animation_slots, record_id: authored_id, scroll, input, referencing_controls, scripts, script_references, children })
     }
 
     pub(super) fn tile_state(&self) -> (Entity, TileNode, Option<&Tilemap>, &[Entity]) {
@@ -103,15 +105,12 @@ impl RemovedEntity {
         if let Some(parent) = self.record.parent_id {
             world.entity_mut(restored).insert(ParentEntity(Entity::from_bits(parent)));
         }
-        if let Some(mut canvas) = world.get_mut::<UiCanvas>(restored) {
-            let mut binding = self.camera_binding;
-            if let RuntimeCanvasCameraBinding::Entity { entity, .. } = &mut binding
-                && *entity == self.entity
-            {
-                *entity = restored;
-            }
-            canvas.camera_binding = binding;
+        if let Some(mut canvas) = self.canvas {
+            canvas.camera_binding = rebind_self(canvas.camera_binding);
+            canvas.first_selected = rebind_self(canvas.first_selected);
+            world.entity_mut(restored).insert(canvas);
         }
+        if let Some(navigation) = self.navigation { world.entity_mut(restored).insert(navigation.map_bindings(rebind_self)); }
         for (owner, stable_id) in self.referencing_canvases {
             if let Some(mut canvas) = world.get_mut::<UiCanvas>(owner)
                 && canvas.camera_binding == RuntimeCanvasCameraBinding::Missing(stable_id)
@@ -154,8 +153,9 @@ impl RemovedEntity {
         {
             *parent = new.to_bits();
         }
-        if let RuntimeCanvasCameraBinding::Entity { entity, .. } = &mut self.camera_binding {
-            rebind_entity(entities, entity);
+        if let Some(canvas) = &mut self.canvas {
+            rebind_control_binding(entities, &mut canvas.camera_binding);
+            rebind_control_binding(entities, &mut canvas.first_selected);
         }
         for (owner, _) in &mut self.referencing_canvases {
             rebind_entity(entities, owner);
@@ -166,6 +166,7 @@ impl RemovedEntity {
             rebind_control_binding(entities, &mut binding);
             binding
         };
+        self.navigation = self.navigation.map(|navigation| navigation.map_bindings(rebind));
         self.scroll = self.scroll.map(|scroll| scroll.map_bindings(rebind));
         self.input = self.input.take().map(|input| input.map_bindings(rebind));
         for (owner, _, _) in &mut self.referencing_controls {

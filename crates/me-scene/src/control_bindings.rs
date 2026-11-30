@@ -1,4 +1,4 @@
-use crate::{RectTransform, RuntimeCanvasEntityBinding, ScrollRect, UiCanvas, UiInputField, UiText};
+use crate::{RectTransform, RuntimeCanvasEntityBinding, ScrollRect, UiButton, UiCanvas, UiInputField, UiNavigation, UiText};
 use bevy_ecs::prelude::*;
 use me_ecs::ParentEntity;
 
@@ -8,6 +8,11 @@ pub enum CanvasBindingSlot {
     ScrollContent,
     InputText,
     InputPlaceholder,
+    FirstSelected,
+    SelectOnUp,
+    SelectOnDown,
+    SelectOnLeft,
+    SelectOnRight,
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -19,7 +24,8 @@ pub enum CanvasBindingError {
 }
 
 impl CanvasBindingSlot {
-    pub(crate) const ALL: [Self; 4] = [Self::ScrollViewport, Self::ScrollContent, Self::InputText, Self::InputPlaceholder];
+    pub(crate) const ALL: [Self; 9] = [Self::ScrollViewport, Self::ScrollContent, Self::InputText, Self::InputPlaceholder,
+        Self::FirstSelected, Self::SelectOnUp, Self::SelectOnDown, Self::SelectOnLeft, Self::SelectOnRight];
 
     pub fn binding(self, world: &World, owner: Entity) -> Option<RuntimeCanvasEntityBinding> {
         match self {
@@ -27,6 +33,11 @@ impl CanvasBindingSlot {
             Self::ScrollContent => Some(world.get::<ScrollRect>(owner)?.content),
             Self::InputText => Some(world.get::<UiInputField>(owner)?.text_entity),
             Self::InputPlaceholder => Some(world.get::<UiInputField>(owner)?.placeholder_entity),
+            Self::FirstSelected => Some(world.get::<UiCanvas>(owner)?.first_selected),
+            Self::SelectOnUp => Some(world.get::<UiNavigation>(owner)?.select_on_up),
+            Self::SelectOnDown => Some(world.get::<UiNavigation>(owner)?.select_on_down),
+            Self::SelectOnLeft => Some(world.get::<UiNavigation>(owner)?.select_on_left),
+            Self::SelectOnRight => Some(world.get::<UiNavigation>(owner)?.select_on_right),
         }
     }
 
@@ -47,20 +58,23 @@ impl CanvasBindingSlot {
     /// Use for an Inspector pick or drop. Invalid saved bindings remain available for repair.
     pub fn validate_target(self, world: &World, owner: Entity, target: Entity) -> Result<(), CanvasBindingError> {
         let canvas = canvas_root(world, owner).ok_or(CanvasBindingError::InvalidTarget)?;
-        if world.get_entity(target).is_err() || canvas_root(world, target) != Some(canvas) {
-            return Err(CanvasBindingError::InvalidTarget);
-        }
+        let target_canvas = canvas_root(world, target);
+        let same_canvas = target_canvas == Some(canvas);
+        let selectable = || world.get::<UiButton>(target).is_some() || world.get::<UiInputField>(target).is_some();
         let valid = match self {
-            Self::ScrollViewport => {
+            Self::ScrollViewport if same_canvas => {
                 let content = world.get::<ScrollRect>(owner).and_then(|scroll| scroll.content.target());
                 world.get::<RectTransform>(target).is_some() && in_subtree(world, target, owner)
                     && (target == owner || !content.is_some_and(|content| content != target && in_subtree(world, target, content)))
             }
-            Self::ScrollContent => {
+            Self::ScrollContent if same_canvas => {
                 let viewport = Self::ScrollViewport.resolve(world, owner)?;
                 target != viewport && world.get::<RectTransform>(target).is_some() && in_subtree(world, target, viewport)
             }
-            Self::InputText | Self::InputPlaceholder => world.get::<UiText>(target).is_some() && in_subtree(world, target, owner),
+            Self::InputText | Self::InputPlaceholder => same_canvas && world.get::<UiText>(target).is_some() && in_subtree(world, target, owner),
+            Self::FirstSelected => target != owner && same_canvas && selectable(),
+            Self::SelectOnUp | Self::SelectOnDown | Self::SelectOnLeft | Self::SelectOnRight => target != owner && target_canvas.is_some() && selectable(),
+            _ => false,
         };
         if valid { Ok(()) } else { Err(CanvasBindingError::InvalidTarget) }
     }
@@ -77,6 +91,22 @@ impl CanvasBindingSlot {
                     if self == Self::InputText { input.text_entity = binding; } else { input.placeholder_entity = binding; }
                 }
             }
+            Self::FirstSelected => {
+                if let Some(mut canvas) = world.get_mut::<UiCanvas>(owner) { canvas.first_selected = binding; }
+            }
+            _ => {
+                if let Some(mut navigation) = world.get_mut::<UiNavigation>(owner) { *self.navigation_binding(&mut navigation) = binding; }
+            }
+        }
+    }
+
+    fn navigation_binding(self, navigation: &mut UiNavigation) -> &mut RuntimeCanvasEntityBinding {
+        match self {
+            Self::SelectOnUp => &mut navigation.select_on_up,
+            Self::SelectOnDown => &mut navigation.select_on_down,
+            Self::SelectOnLeft => &mut navigation.select_on_left,
+            Self::SelectOnRight => &mut navigation.select_on_right,
+            _ => unreachable!("not a navigation direction"),
         }
     }
 
@@ -92,6 +122,10 @@ impl CanvasBindingSlot {
                     matching(owner, if self == Self::InputText { input.text_entity } else { input.placeholder_entity }, target)
                 }).collect()
             }
+            Self::FirstSelected => world.query::<(Entity, &UiCanvas)>().iter(world)
+                .filter_map(|(owner, canvas)| matching(owner, canvas.first_selected, target)).collect(),
+            _ => world.query_filtered::<Entity, With<UiNavigation>>().iter(world)
+                .filter_map(|owner| matching(owner, self.binding(world, owner)?, target)).collect(),
         }
     }
 }

@@ -1,0 +1,154 @@
+//! Shared event payloads and RON adapter for Canvas input replay.
+
+use me_platform::{GamepadButton, KeyCode, Modifiers, MouseButton};
+use crate::{CanvasWheelDelta, PointerAction};
+use serde::Deserialize;
+use std::path::Path;
+
+pub enum CanvasEvent {
+    Resize(u32, u32),
+    Dpi(f32),
+    Pointer(PointerAction, Option<[f32; 2]>),
+    MouseButton(MouseButton, bool),
+    Wheel { position: [f32; 2], delta: CanvasWheelDelta, shift: bool },
+    Key { key: KeyCode, phase: KeyPhase, modifiers: Modifiers },
+    Modifiers(Modifiers),
+    Text(String),
+    Ime(ImeEvent),
+    GamepadButton(GamepadButton, bool),
+    GamepadStick([f32; 2]),
+    StepMs(u32),
+    FocusLost,
+}
+
+impl CanvasEvent {
+    pub fn left(position: Option<[f32; 2]>, pressed: bool) -> Self {
+        let action = if pressed { PointerAction::Press(MouseButton::Left) } else { PointerAction::Release(MouseButton::Left) };
+        Self::Pointer(action, position)
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum KeyPhase { Tap, Down, Repeat, Up }
+
+pub enum ImeEvent {
+    Preedit(String, Option<(usize, usize)>),
+    Commit(String),
+    Disabled,
+}
+
+#[derive(Deserialize)]
+enum ScriptEvent {
+    Resize(u32, u32),
+    Move(f32, f32),
+    Press(f32, f32),
+    Release(f32, f32),
+    Wheel(f32, f32, f32, f32),
+    Key(ScriptKey),
+    KeyDown(ScriptKey),
+    KeyRepeat(ScriptKey),
+    KeyUp(ScriptKey),
+    Text(String),
+    ImePreedit(String, Option<(usize, usize)>),
+    ImeCommit(String),
+    GamepadButton(ScriptButton, bool),
+    GamepadStick(f32, f32),
+    StepMs(u32),
+    Frame(Vec<ScriptEvent>),
+    FocusLost,
+}
+
+#[derive(Clone, Copy, Deserialize)]
+enum ScriptKey {
+    Tab, ShiftTab, Enter, NumpadEnter, Space, Escape, ArrowUp, ArrowDown, ArrowLeft, ArrowRight,
+    Backspace, Delete, Home, End,
+}
+
+#[derive(Deserialize)]
+enum ScriptButton { South, East, DPadUp, DPadDown, DPadLeft, DPadRight }
+
+pub fn load_event_script(path: &Path) -> Result<Vec<Vec<CanvasEvent>>, String> {
+    let source = std::fs::read_to_string(path).map_err(|err| format!("read Canvas event script {}: {err}", path.display()))?;
+    parse_event_script(&source, path)
+}
+
+pub fn parse_event_script(source: &str, path: &Path) -> Result<Vec<Vec<CanvasEvent>>, String> {
+    let source = source.strip_prefix('\u{feff}').unwrap_or(source);
+    let events: Vec<ScriptEvent> = ron::from_str(source).map_err(|err| format!("parse Canvas event script {} at {}", path.display(), err.span))?;
+    events.into_iter().enumerate().map(|(index, event)| {
+        let mut frame = Vec::new();
+        event.append_to(&mut frame).map_err(|error| format!("Canvas event script {} event #{} {error}", path.display(), index + 1))?;
+        Ok(frame)
+    }).collect()
+}
+
+impl ScriptEvent {
+    fn append_to(self, frame: &mut Vec<CanvasEvent>) -> Result<(), &'static str> {
+        let event = match self {
+            Self::Resize(width, height) => CanvasEvent::Resize(width, height),
+            Self::Move(x, y) => CanvasEvent::Pointer(PointerAction::Move, Some(finite_pair(x, y)?)),
+            Self::Press(x, y) => CanvasEvent::left(Some(finite_pair(x, y)?), true),
+            Self::Release(x, y) => CanvasEvent::left(Some(finite_pair(x, y)?), false),
+            Self::Wheel(x, y, dx, dy) => CanvasEvent::Wheel { position: finite_pair(x, y)?, delta: CanvasWheelDelta::Lines(finite_pair(dx, dy)?), shift: false },
+            Self::Key(key) => key.event(KeyPhase::Tap, frame),
+            Self::KeyDown(key) => key.event(KeyPhase::Down, frame),
+            Self::KeyRepeat(key) => key.event(KeyPhase::Repeat, frame),
+            Self::KeyUp(key) => key.event(KeyPhase::Up, frame),
+            Self::Text(text) => CanvasEvent::Text(text),
+            Self::ImePreedit(text, cursor) => CanvasEvent::Ime(ImeEvent::Preedit(text, cursor)),
+            Self::ImeCommit(text) => CanvasEvent::Ime(ImeEvent::Commit(text)),
+            Self::GamepadButton(button, pressed) => CanvasEvent::GamepadButton(button.into(), pressed),
+            Self::GamepadStick(x, y) => CanvasEvent::GamepadStick(finite_pair(x, y)?),
+            Self::StepMs(ms) => CanvasEvent::StepMs(ms),
+            Self::FocusLost => CanvasEvent::FocusLost,
+            Self::Frame(events) => {
+                for event in events { event.append_to(frame)?; }
+                return Ok(());
+            }
+        };
+        frame.push(event);
+        Ok(())
+    }
+}
+
+fn finite_pair(x: f32, y: f32) -> Result<[f32; 2], &'static str> {
+    [x, y].into_iter().all(f32::is_finite).then_some([x, y]).ok_or("requires finite coordinates, wheel deltas and stick axes")
+}
+
+impl ScriptKey {
+    fn event(self, phase: KeyPhase, frame: &mut Vec<CanvasEvent>) -> CanvasEvent {
+        let key = match self {
+            Self::Tab | Self::ShiftTab => KeyCode::Tab,
+            Self::Enter => KeyCode::Enter,
+            Self::NumpadEnter => KeyCode::NumpadEnter,
+            Self::Space => KeyCode::Space,
+            Self::Escape => KeyCode::Escape,
+            Self::Backspace => KeyCode::Backspace,
+            Self::Delete => KeyCode::Delete,
+            Self::ArrowUp => KeyCode::ArrowUp,
+            Self::ArrowDown => KeyCode::ArrowDown,
+            Self::ArrowLeft => KeyCode::ArrowLeft,
+            Self::ArrowRight => KeyCode::ArrowRight,
+            Self::Home => KeyCode::Home,
+            Self::End => KeyCode::End,
+        };
+        let shift = matches!(self, Self::ShiftTab);
+        if shift && matches!(phase, KeyPhase::Down | KeyPhase::Up) {
+            frame.push(CanvasEvent::Modifiers(Modifiers { shift: phase == KeyPhase::Down, ..Default::default() }));
+        }
+        CanvasEvent::Key { key, phase, modifiers: Modifiers { shift, ..Default::default() } }
+    }
+}
+
+impl From<ScriptButton> for GamepadButton {
+    fn from(button: ScriptButton) -> Self {
+        match button {
+            ScriptButton::South => Self::South,
+            ScriptButton::East => Self::East,
+            ScriptButton::DPadUp => Self::DPadUp,
+            ScriptButton::DPadDown => Self::DPadDown,
+            ScriptButton::DPadLeft => Self::DPadLeft,
+            ScriptButton::DPadRight => Self::DPadRight,
+        }
+    }
+}
