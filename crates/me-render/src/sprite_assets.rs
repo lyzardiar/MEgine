@@ -176,7 +176,8 @@ impl SpriteAssets {
         })
     }
 
-    pub(crate) fn resolve_with_sampling(&mut self, renderer: &mut SceneRenderer, reference: &SpriteReference) -> Result<(LoadedSprite, SpriteSampling), String> {
+    /// Resolve a Sprite and report the actual source or atlas sampling path.
+    pub fn resolve_with_sampling(&mut self, renderer: &mut SceneRenderer, reference: &SpriteReference) -> Result<(LoadedSprite, SpriteSampling), String> {
         let (key, region, relative) = self.source_region(reference)?;
         if !reference.path.is_empty() && relative != reference.path.replace('\\', "/") {
             let message = format!("Sprite {key:?} moved from {} to {relative}", reference.path);

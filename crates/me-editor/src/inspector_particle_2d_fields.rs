@@ -1,0 +1,197 @@
+//! Text drafts for atomic scalar, range, axis, burst and color edits.
+
+use super::{Curve, Issue, settings};
+use crate::state::{EditorState, FocusPanel, FocusedInput};
+use me_app::App;
+use me_vfx::{ParticleSeed, ParticleShape, ParticleSystem2D};
+use std::collections::BTreeMap;
+
+pub(super) const PREFIX: &str = "Particle2DField_";
+
+#[derive(Default)]
+pub(super) struct Draft {
+    values: BTreeMap<String, String>,
+}
+
+fn group(field: &str) -> &str {
+    if field.starts_with("bursts[") { return field.split_once('.').map_or(field, |(group, _)| group); }
+    if field.starts_with("key.") { return "key"; }
+    if field.starts_with("shape.") { return "shape"; }
+    field.split_once('[').map_or(field, |(group, _)| group)
+}
+
+pub(super) fn current(state: &EditorState) -> Option<&str> {
+    if state.focused_input != FocusedInput::InspectorCanvas { return None; }
+    state.numeric_field.as_deref()?.strip_prefix(PREFIX)
+}
+
+pub(crate) fn same_group(state: &EditorState, name: &str) -> bool {
+    current(state).zip(name.strip_prefix(PREFIX)).is_some_and(|(before, after)| group(before) == group(after))
+}
+
+fn store_current(state: &mut EditorState) {
+    if let Some(field) = current(state).map(str::to_owned) {
+        state.particle_inspector.text.values.insert(field, state.numeric_draft.clone());
+    }
+}
+
+pub(super) fn begin(field: &str, state: &mut EditorState, app: &App) {
+    if current(state) == Some(field) { return; }
+    let value = if field.starts_with("key.") {
+        state.particle_inspector.curve.as_ref().and_then(|curve| curve.read(field))
+    } else { settings(state, app).and_then(|value| read(value, field)) };
+    let Some(value) = value else { return; };
+    store_current(state);
+    state.focused_input = FocusedInput::InspectorCanvas;
+    state.focus_panel = FocusPanel::Inspector;
+    state.numeric_field = Some(format!("{PREFIX}{field}"));
+    state.numeric_draft = state.particle_inspector.text.values.get(field).cloned().unwrap_or(value);
+    state.canvas_replace_draft = true;
+    state.ime_preedit.clear();
+}
+
+pub(super) fn display<'a>(state: &'a EditorState, field: &str, value: &'a str) -> &'a str {
+    if current(state) == Some(field) { &state.numeric_draft }
+    else { state.particle_inspector.text.values.get(field).map_or(value, String::as_str) }
+}
+
+pub(super) fn cancel(state: &mut EditorState) {
+    if current(state).is_some() {
+        state.numeric_field = None;
+        state.focused_input = FocusedInput::None;
+        state.numeric_draft.clear();
+        state.ime_preedit.clear();
+        state.canvas_replace_draft = false;
+    }
+    state.particle_inspector.text = Draft::default();
+}
+
+pub(crate) fn finish(state: &mut EditorState, app: &mut App, enter: bool) -> bool {
+    let Some(field) = current(state).map(str::to_owned) else { return false; };
+    store_current(state);
+    let values = &state.particle_inspector.text.values;
+    let result = if state.is_playing { Ok(()) }
+    else if field.starts_with("key.") {
+        if let Some(mut curve) = state.particle_inspector.curve.clone() {
+            curve.assign(values).map(|()| {
+                state.particle_inspector.curve = Some(curve);
+                state.particle_inspector.issue = None;
+            })
+        } else { Ok(()) }
+    } else if let Some(mut candidate) = settings(state, app).cloned() {
+        let result = values.iter().try_for_each(|(field, value)| assign(&mut candidate, field, value));
+        result.and_then(|()| super::apply_fields(state, app, candidate, "Edit Particle Parameters"))
+    } else { Ok(()) };
+    match result {
+        Ok(()) => cancel(state),
+        Err(mut issue) => {
+            if !enter {
+                cancel(state);
+                issue.reason.push_str(" (restored committed values)");
+            } else if group(&issue.field) == group(&field) && state.particle_inspector.text.values.contains_key(&issue.field) {
+                begin(&issue.field, state, app);
+            }
+            state.status_message = issue.description();
+            state.particle_inspector.issue = Some(issue);
+        }
+    }
+    true
+}
+
+pub(super) fn parse<T: std::str::FromStr>(field: &str, value: &str, expected: &str) -> Result<T, Issue> {
+    value.trim().parse().map_err(|_| Issue::new(field, expected))
+}
+
+pub(super) fn parse_f32(field: &str, value: &str) -> Result<f32, Issue> {
+    let value: f32 = parse(field, value, "enter a number")?;
+    if !value.is_finite() { return Err(Issue::new(field, "must be finite")); }
+    Ok(value)
+}
+
+fn parse_f64(field: &str, value: &str) -> Result<f64, Issue> {
+    let value: f64 = parse(field, value, "enter a number")?;
+    if !value.is_finite() { return Err(Issue::new(field, "must be finite")); }
+    Ok(value)
+}
+
+fn indexed(field: &str) -> Option<(&str, usize, &str)> {
+    let (base, rest) = field.split_once('[')?;
+    let (index, suffix) = rest.split_once(']')?;
+    Some((base, index.parse().ok()?, suffix))
+}
+
+fn read(value: &ParticleSystem2D, field: &str) -> Option<String> {
+    let format = |v: f32| v.to_string();
+    Some(match field {
+        "duration" => value.duration.to_string(),
+        "rate_per_second" => value.rate_per_second.to_string(),
+        "max_particles" => value.max_particles.to_string(),
+        "order_in_layer" => value.order_in_layer.to_string(),
+        "seed" => if let ParticleSeed::Fixed(seed) = value.seed { seed.to_string() } else { return None; },
+        "shape.inner_radius" => if let ParticleShape::Disk { inner_radius, .. } = value.shape { format(inner_radius) } else { return None; },
+        "shape.radius" => if let ParticleShape::Disk { radius, .. } = value.shape { format(radius) } else { return None; },
+        _ => {
+            let (base, i, suffix) = indexed(field)?;
+            match (base, suffix) {
+                ("bursts", ".time_seconds") => value.bursts.get(i)?.time_seconds.to_string(),
+                ("bursts", ".count") => value.bursts.get(i)?.count.to_string(),
+                ("lifetime", "") => value.lifetime.get(i)?.to_string(),
+                ("direction_degrees", "") => format(*value.direction_degrees.get(i)?),
+                ("start_speed", "") => format(*value.start_speed.get(i)?),
+                ("acceleration", "") => format(*value.acceleration.get(i)?),
+                ("start_size", "") => format(*value.start_size.get(i)?),
+                ("start_color", "") => format(*value.start_color.get(i)?),
+                ("shape.half_extents", "") => if let ParticleShape::Box { half_extents } = value.shape { format(*half_extents.get(i)?) } else { return None; },
+                _ => return None,
+            }
+        }
+    })
+}
+
+fn assign(value: &mut ParticleSystem2D, field: &str, raw: &str) -> Result<(), Issue> {
+    let stale = || Issue::new(field, "the field is no longer available");
+    let float = || parse_f32(field, raw);
+    let double = || parse_f64(field, raw);
+    let unsigned = || parse::<u32>(field, raw, "enter an integer from 0 to 4294967295");
+    match field {
+        "duration" => value.duration = double()?,
+        "rate_per_second" => value.rate_per_second = double()?,
+        "max_particles" => value.max_particles = parse(field, raw, "enter an integer from 1 to 16384")?,
+        "order_in_layer" => value.order_in_layer = parse(field, raw, "enter a signed 32-bit integer")?,
+        "seed" if matches!(value.seed, ParticleSeed::Fixed(_)) => value.seed = ParticleSeed::Fixed(unsigned()?),
+        "shape.inner_radius" => if let ParticleShape::Disk { inner_radius, .. } = &mut value.shape { *inner_radius = float()?; } else { return Err(stale()); },
+        "shape.radius" => if let ParticleShape::Disk { radius, .. } = &mut value.shape { *radius = float()?; } else { return Err(stale()); },
+        _ => {
+            let (base, i, suffix) = indexed(field).ok_or_else(stale)?;
+            let axis = match (base, suffix) {
+                ("bursts", ".time_seconds") => { value.bursts.get_mut(i).ok_or_else(stale)?.time_seconds = double()?; return Ok(()); }
+                ("bursts", ".count") => { value.bursts.get_mut(i).ok_or_else(stale)?.count = parse(field, raw, "enter an integer from 0 to 16384")?; return Ok(()); }
+                ("lifetime", "") => { *value.lifetime.get_mut(i).ok_or_else(stale)? = double()?; return Ok(()); }
+                ("direction_degrees", "") => value.direction_degrees.get_mut(i),
+                ("start_speed", "") => value.start_speed.get_mut(i),
+                ("acceleration", "") => value.acceleration.get_mut(i),
+                ("start_size", "") => value.start_size.get_mut(i),
+                ("start_color", "") => value.start_color.get_mut(i),
+                ("shape.half_extents", "") => match &mut value.shape { ParticleShape::Box { half_extents } => half_extents.get_mut(i), _ => None },
+                _ => None,
+            };
+            *axis.ok_or_else(stale)? = float()?;
+        }
+    }
+    Ok(())
+}
+
+impl Curve {
+    pub(super) fn assign(&mut self, fields: &BTreeMap<String, String>) -> Result<(), Issue> {
+        let Some(key) = self.selected else { return Ok(()); };
+        for (field, raw) in fields {
+            let value = parse_f32(field, raw)?;
+            match field.as_str() {
+                "key.t" => self.set_time(key, value),
+                "key.multiplier" => self.set_size(key, value),
+                _ => if let Some((_, channel, _)) = indexed(field) { self.set_channel(key, channel, value); },
+            }
+        }
+        self.validate_key(key)
+    }
+}

@@ -254,6 +254,8 @@ pub enum ColorTarget {
     FogColor,
     Canvas(crate::canvas_color::CanvasColor),
     Timeline2dRgb,
+    ParticleStart,
+    ParticleGradient,
 }
 
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]

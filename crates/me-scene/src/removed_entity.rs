@@ -13,6 +13,8 @@ pub(super) struct RemovedEntity {
     entity: Entity,
     record: EntityRecord,
     tilemap: Option<Tilemap>,
+    // Keep emitter author data until the scene record itself carries this component.
+    particle: Option<Box<me_vfx::ParticleSystem2D>>,
     ordinal: Option<usize>,
     camera_binding: RuntimeCanvasCameraBinding,
     referencing_canvases: Vec<(Entity, u64)>,
@@ -64,8 +66,9 @@ impl RemovedEntity {
             if let Some(id) = authored_id { *stable_id = id.0; }
             slot.set(world, *owner, RuntimeCanvasEntityBinding::Missing(*stable_id));
         }
+        let particle = world.get::<me_vfx::ParticleSystem2D>(entity).cloned().map(Box::new);
         world.despawn(entity);
-        Ok(Self { entity, record, tilemap, ordinal, camera_binding, referencing_canvases, animation, animation_slots, record_id: authored_id, scroll, input, referencing_controls, children })
+        Ok(Self { entity, record, tilemap, particle, ordinal, camera_binding, referencing_canvases, animation, animation_slots, record_id: authored_id, scroll, input, referencing_controls, children })
     }
 
     pub(super) fn tile_state(&self) -> (Entity, TileNode, Option<&Tilemap>, &[Entity]) {
@@ -80,6 +83,7 @@ impl RemovedEntity {
 
     pub(super) fn restore(self, world: &mut World) -> (Entity, Entity) {
         let restored = spawn_record(world, &self.record, self.record.sibling_index, self.ordinal, None, self.tilemap);
+        if let Some(settings) = self.particle { world.entity_mut(restored).insert(*settings); }
         if let Some(id) = self.record_id { world.entity_mut(restored).insert(id); }
         let rebind_self = |binding| match binding {
             RuntimeCanvasEntityBinding::Entity { entity, stable_id } if entity == self.entity => RuntimeCanvasEntityBinding::Entity { entity: restored, stable_id },

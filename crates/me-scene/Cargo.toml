@@ -8,6 +8,7 @@ description = "MEngine v2 Layer-3 scene serialization (.mscene.ron & rkyv .mscen
 
 [dependencies]
 me-base.workspace = true
+me-vfx.workspace = true
 me-ecs.workspace = true
 me-app.workspace = true
 me-anim.workspace = true

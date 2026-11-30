@@ -27,6 +27,7 @@ pub const SWATCHES: [[f32; 4]; 12] = [
 ];
 
 pub fn current_color(app: &App, state: &EditorState) -> [f32; 4] {
+    if crate::inspector_particle_2d::color_target(state) { return crate::inspector_particle_2d::picker_color(state); }
     match state.color_target {
         Some(ColorTarget::SunColor) => find_sun_entity(app)
             .and_then(|e| app.world.get::<DirectionalLight>(e))
@@ -64,6 +65,7 @@ pub fn current_color(app: &App, state: &EditorState) -> [f32; 4] {
 }
 
 pub fn apply_color(app: &mut App, state: &mut EditorState, rgba: [f32; 4]) {
+    if crate::inspector_particle_2d::color_target(state) { crate::inspector_particle_2d::stage_color(state, rgba); return; }
     if state.is_playing && state.color_target == Some(ColorTarget::Canvas(crate::canvas_color::CanvasColor::Tilemap)) { return; }
     match state.color_target {
         Some(ColorTarget::Timeline2dRgb) => { crate::timeline_2d_actions::set_key_color(state, rgba); return; }
@@ -160,8 +162,9 @@ pub fn attach_color_picker(
     win: [f32; 2],
 ) {
     let rgba = current_color(app, state);
-    let w = 248.0f32;
-    let h = 232.0f32;
+    let particle = crate::inspector_particle_2d::color_target(state);
+    let w = if particle { (win[0] - 16.0).clamp(176.0, 248.0) } else { 248.0 };
+    let h = if particle { 264.0 } else { 232.0 };
     let x = (anchor.x - w - 8.0).max(8.0).min(win[0] - w - 8.0);
     let y = anchor.y.clamp(44.0, (win[1] - h - 28.0).max(44.0));
 
@@ -194,6 +197,7 @@ pub fn attach_color_picker(
         Some(ColorTarget::SkyColor) => "Color · Sky Clear",
         Some(ColorTarget::FogColor) => "Color · Atmospheric Fog",
         Some(ColorTarget::Timeline2dRgb) => "Color · Timeline RGB",
+        Some(ColorTarget::ParticleStart | ColorTarget::ParticleGradient) => "Linear RGBA",
         Some(ColorTarget::Canvas(_)) | None => "Color",
     };
     let hex_str = format!(
@@ -235,7 +239,7 @@ pub fn attach_color_picker(
         let row = kit::row(tree, format!("{id}_Row"), 20.0, 6.0, [0.0, 0.0]);
         let l = kit::text(tree, format!("{id}::l"), ch_lbl, 11.0, col, FontKind::SansSemibold, Some(14.0));
         tree.add_child(row, l);
-        let track_w = 160.0f32;
+        let track_w = 160.0_f32.min(w - 80.0);
         let hit = tree.spawn(
             id,
             WidgetKind::Panel,
@@ -295,5 +299,6 @@ pub fn attach_color_picker(
         tree.add_child(pop, sr);
     }
 
+    if particle { crate::inspector_particle_2d::color_actions(tree, state, pop); }
     tree.add_child(root, pop);
 }

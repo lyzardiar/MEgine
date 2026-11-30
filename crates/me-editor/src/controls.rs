@@ -131,6 +131,7 @@ impl EditorInputController {
     }
 
     pub(crate) fn handle_window_focus_lost(&mut self, state: &mut EditorState, app: &mut App) {
+        crate::inspector_particle_2d::window_unfocus(state, app);
         state.tile_brush.cancel("Window lost focus");
         self.tile_brush_pointer_left(state);
         self.cancel_sprite_asset_drag(state);
@@ -161,6 +162,7 @@ impl EditorInputController {
         let dx = x - self.cursor_px[0];
         let dy = y - self.cursor_px[1];
         self.cursor_px = [x, y];
+        if crate::inspector_particle_2d::pointer_move([x, y], state) { return; }
         self.tile_brush_has_pointer = true;
 
         if self.active_drag.is_some() || self.space_held {
@@ -345,7 +347,7 @@ impl EditorInputController {
         if tree.is_some_and(|tree| state.game_wheel(tree, self.cursor_px, delta, self.modifiers.shift_key(), app)) { return; }
         let scroll = match delta { MouseScrollDelta::LineDelta(_, y) => y, MouseScrollDelta::PixelDelta(p) => p.y as f32 / 36.0 };
         if let Some(tree) = tree {
-            if crate::physics_2d::scroll(state, tree, self.cursor_px, scroll) { return; }
+            if crate::inspector_particle_2d::scroll(state, tree, self.cursor_px, scroll) || crate::physics_2d::scroll(state, tree, self.cursor_px, scroll) { return; }
             let [x, y] = self.cursor_px;
             if crate::controls_ctx::region_at(tree, x, y, &["TilePalette"]).is_some() {
                 crate::tile_palette::scroll(state, scroll);
@@ -385,6 +387,7 @@ impl EditorInputController {
         app: &mut App,
         mut renderer: Option<&mut SceneRenderer>,
     ) {
+        if crate::inspector_particle_2d::pointer_button(button, btn_state, tree, self.cursor_px, state, app) { return; }
         if button == MouseButton::Left && btn_state == ElementState::Released && (self.tile_brush_left_held || state.tile_brush.captured()) {
             self.tile_brush_left_held = false;
             tile_brush::release(state, app);
@@ -614,7 +617,7 @@ impl EditorInputController {
         }
 
         if name == "SpriteSliceCanvas" && matches!(button, MouseButton::Left | MouseButton::Middle) {
-            if state.focused_input == FocusedInput::InspectorCanvas { crate::inspector_2d_actions::commit_field(state, app); }
+            crate::keyboard::finish_text_focus(state, app);
             state.close_menus();
             self.active_drag = crate::sprite_slice_editor::begin_drag(state, rect, self.cursor_px, button == MouseButton::Middle).map(|drag| ActiveDrag::SpriteSlice(Box::new(drag)));
             return;
@@ -658,7 +661,7 @@ impl EditorInputController {
         if !matches!(
             name.as_str(),
             "AgentPromptInput" | "HierarchySearchInput" | "HierRenameInput" | "ProjRenameInput" | "InspEntityName" | "AssetSearchInput" | "ProjectSearchInput" | "ConsoleSearchInput"
-        ) && !name.starts_with("Scrub_") && !crate::physics_2d::same_draft_group(state, &name)
+        ) && !name.starts_with("Scrub_") && !crate::physics_2d::same_draft_group(state, &name) && !crate::inspector_particle_2d::keep_text_focus(state, &name)
             && !(crate::inspector_canvas_control_actions::is_field(&name) && state.numeric_field.as_deref() == Some(&name))
             && !(name.strip_prefix("CanvasEdit_").is_some_and(|field| state.numeric_field.as_deref() == Some(field)))
         {

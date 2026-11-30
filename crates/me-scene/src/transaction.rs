@@ -5,6 +5,9 @@
 
 #[path = "canvas_transaction.rs"]
 mod canvas_transaction;
+#[path = "particle_2d_transaction.rs"]
+mod particle_2d_transaction;
+pub use particle_2d_transaction::ParticleEdit;
 #[path = "removed_entity.rs"]
 mod removed_entity;
 #[path = "scene_copy.rs"]
@@ -47,6 +50,12 @@ pub enum TxError {
     UnknownSpawnIndex(usize),
     #[error("invalid Canvas binding {0:?}: {1:?}")]
     InvalidCanvasBinding(CanvasBindingSlot, CanvasBindingError),
+    #[error("entity {0} already has Particle System 2D")]
+    ParticleAlreadyAttached(u64),
+    #[error("entity {0} has no Particle System 2D")]
+    MissingParticleComponent(u64),
+    #[error("entity {entity}: {source}")]
+    InvalidParticleSettings { entity: u64, source: me_vfx::ParticleValidationError },
     #[error("transaction stack is empty")]
     NothingToUndo,
     #[error("redo stack is empty")]
@@ -61,6 +70,10 @@ pub enum TxError {
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub enum SceneOp {
+    #[serde(skip)]
+    SpawnParticle2D { local: LocalTransform, sibling_index: u32 },
+    #[serde(skip)]
+    EditParticle2D { entity_bits: u64, edit: ParticleEdit },
     #[serde(skip)]
     SpawnCanvas(Vec<CanvasSpawn>),
     #[serde(skip)]
@@ -134,6 +147,7 @@ pub struct DryRunReport {
 enum InverseOp {
     Noop,
     DespawnCanvas(Vec<Entity>),
+    RestoreParticle(Entity, Option<Box<me_vfx::ParticleSystem2D>>),
     RestoreCanvasComponent(Entity, Box<CanvasComponentEdit>, bool),
     RestoreControlBinding(Entity, CanvasBindingSlot, RuntimeCanvasEntityBinding),
     DespawnSpawned(Entity),
@@ -207,6 +221,7 @@ impl TransactionLog {
         let mut spawns = 0;
         let mut mutations = 0;
         let mut despawns = 0;
+        let mut particle_presence = HashMap::new();
         let mut preview = batch.ops.iter().any(is_tile_patch).then(|| PatchPreview::forward(world, &batch.ops, false));
         for op in &batch.ops {
             if let Some(preview) = &mut preview {
@@ -237,7 +252,18 @@ impl TransactionLog {
                     });
                     if let Err(err) = validate { errors.push(err.to_string()); }
                 }
-                SceneOp::Spawn { .. } => spawns += 1,
+                SceneOp::Spawn { .. } | SceneOp::SpawnParticle2D { .. } => spawns += 1,
+                SceneOp::EditParticle2D { entity_bits, edit } => {
+                    mutations += 1;
+                    let result = entity_from_bits(*entity_bits).and_then(|entity| {
+                        if world.get_entity(entity).is_err() { return Err(TxError::UnknownEntity(*entity_bits)); }
+                        let present = particle_presence.entry(entity).or_insert_with(|| world.get::<me_vfx::ParticleSystem2D>(entity).is_some());
+                        edit.validate(*entity_bits, *present)?;
+                        *present = !matches!(edit, ParticleEdit::Remove);
+                        Ok(())
+                    });
+                    if let Err(error) = result { errors.push(error.to_string()); }
+                }
                 SceneOp::SpawnCanvas(records) => {
                     spawns += records.len();
                     if let Err(err) = validate_canvas_spawn(world, records) {
@@ -479,6 +505,8 @@ fn apply_single_op(
             spawned.extend(&created);
             Ok(InverseOp::DespawnCanvas(created))
         }
+        SceneOp::SpawnParticle2D { local, sibling_index } => Ok(particle_2d_transaction::spawn(world, *local, *sibling_index, spawned)),
+        SceneOp::EditParticle2D { entity_bits, edit } => particle_2d_transaction::apply(world, *entity_bits, edit),
         SceneOp::SetCanvasComponent { entity_bits, component } => apply_canvas_edit(world, *entity_bits, component),
         SceneOp::BindCanvasControl { owner, slot, target } => apply_control_binding(world, *owner, *slot, *target, spawned),
         SceneOp::SetPhysicsSettings2D(settings) => canvas_transaction::apply_physics_settings_2d(world, *settings),
@@ -647,6 +675,7 @@ fn apply_inverse_op(world: &mut World, inv: InverseOp) -> Option<(Entity, Entity
                 world.despawn(entity);
             }
         }
+        InverseOp::RestoreParticle(entity, previous) => particle_2d_transaction::restore(world, entity, previous),
         InverseOp::RestoreCanvasComponent(entity, component, remove_rect) => {
             if let Ok(live) = world.get_entity_mut(entity) {
                 component.exchange(live);

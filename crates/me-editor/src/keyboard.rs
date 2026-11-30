@@ -77,6 +77,7 @@ impl EditorInputController {
             }
         }
         if state.route_game_text_key(app, input, modifiers) { return; }
+        if pressed && let Some(code) = code && crate::inspector_particle_2d::key(code, ctrl, shift, alt, state, app) { return; }
         if pressed && !repeat && let Some(code) = code && self.handle_global_shortcut(code, state, app) {
             self.editor_shortcut_keys.insert(code);
             return;
@@ -363,11 +364,13 @@ impl EditorInputController {
 }
 
 fn commit_canvas_draft(state: &mut EditorState, app: &mut App) {
+    if crate::inspector_particle_2d::fields::finish(state, app, false) { return; }
     if crate::physics_2d::commit_field(state, app, false) { return; }
     if state.focused_input == FocusedInput::InspectorCanvas { crate::inspector_2d_actions::commit_field(state, app); }
 }
 
 pub(crate) fn finish_text_focus(state: &mut EditorState, app: &mut App) {
+    if crate::inspector_particle_2d::fields::finish(state, app, false) { return; }
     if crate::physics_2d::commit_field(state, app, false) { return; }
     match state.focused_input {
         FocusedInput::HierarchyRename => state.commit_rename(app),

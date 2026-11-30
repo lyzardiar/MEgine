@@ -2798,6 +2798,12 @@ Editor 硬件／禁用模式生成的 `event_order.ron` SHA-256 均为 `e19e09ff
 
 状态为作者契约定向验证通过。随父任务集成验证场景保存重开和旧归档读取、Inspector 首错字段与修复事务、失效 Sprite 在 Editor 和 Player 中的诊断。风险集中在场景版本分配、消费方按字段路径定位错误以及 Sprite 解析接入。此底座随父任务计入批次。
 
+## 2D 粒子 Inspector 与编辑事务（`subtask_097ff177`，归入 `task_a0b0b69f`）
+
+- 变更路径为 `crates/me-editor/src/inspector_particle_2d*.rs`、`crates/me-editor/src/particle_2d_ops.rs`、`crates/me-scene/src/particle_2d_transaction.rs` 及菜单、输入、拾色器、Sprite 解析和事务分发接点。
+- 快速检查覆盖 P2D-01～03 的 UiTree 菜单、字段组、修复、曲线和渐变操作，以及 P2D-10 的 200／259／260／299／300 逻辑像素布局和焦点路径。分别运行 `cargo test --locked --offline -q -p me-scene --lib particle_2d_transaction` 与 `cargo test --locked --offline -q -p me-editor --bin me-editor particle_2d_inspector`，共 8 项通过、0 项失败。事务测试同时确认无效和同值编辑不写入组件，合法编辑及 Undo／Redo 可被配置同步感知。
+- 待父任务集成后执行 P2D-01～03、P2D-09 和 P2D-10 离屏验证。使用 `me-editor --nographics --verify-particles-2d <output>` 核对保存重开、Scene 预览回到 Ready、Sprite 缺失与图集回退及 200 px 原生焦点。集成风险集中在档案迁移与预览同步，按父任务单次计入批次。
+
 ### Canvas 遮罩、滚动区域与文本输入（`task_fe8546fa`）
 
 实现候选 `3975d9aae0dd6d1b9b238b38b52768b6cdebc003`。变更涉及 `crates/me-{platform,scene,ui,ui-bridge,script,editor,player}/`、`assets/canvas-mask-scroll-input/` 和 `Cargo.lock`。Editor 和 Player 共用裁剪、滚轮路由、拖拽接管及文本焦点，Editor 接通创建、Inspector、Scene 裁剪手柄和撤销。独立 `RectMask2D` 使用 Canvas 平面 AABB，既有 `UiImage.clip_children` 保留旋转裁剪。场景归档写入 v10／`MSCENE10`，读取 v2–v9，新增 Tilemap v9 冻结夹具。保存、Play／Stop 和撤销保留场景持久 ID 与引用。 [Canvas 控件规格与复用契约](designs/canvas-mask-scroll-input.md)

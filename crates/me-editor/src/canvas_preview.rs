@@ -9,7 +9,7 @@ use me_base::AssetGuid;
 use me_gpu::{GlyphAtlas, GpuDevice, OrderedPrimitive, OrderedQuad, QuadFilter};
 use me_render::SceneRenderer;
 use me_render::tile_assets::TileAssets;
-use me_render::sprite_assets::{AtlasPageTexture, LoadedSprite, SpriteAssets, SpriteReference, cook_source, sprite_filter};
+use me_render::sprite_assets::{AtlasPageTexture, LoadedSprite, SpriteAssets, SpriteReference, SpriteSampling, cook_source, sprite_filter};
 use me_scene::UiImage;
 use me_ui::{PaintOutput, TextEngine};
 use me_ui_bridge::CanvasRuntime;
@@ -44,6 +44,13 @@ struct SpriteCacheEntry {
     path: PathBuf,
     stamp: SpriteStamp,
     sprite: Option<LoadedSprite>,
+    diagnostic: Option<SpriteAssetProblem>,
+}
+
+#[derive(Clone)]
+pub(crate) enum SpriteAssetProblem {
+    Missing(String),
+    SourceFallback(String),
 }
 
 struct SourcePreview {
@@ -72,6 +79,12 @@ impl CanvasPreview {
         for quads in self.views.values_mut() { quads.clear(); }
         for primitives in self.canvas_primitives.values_mut() { primitives.clear(); }
         self.prepare_asset_previews(state, paint, resources.renderer);
+        let inspected = crate::inspector_particle_2d::inspected_sprite(state, app);
+        state.particle_inspector.sprite_diagnostic = inspected.and_then(|reference| {
+            self.sync_sprite(state, resources.renderer, reference.clone());
+            let issue = self.textures.get(&(reference.guid, reference.slice_id))?.get(&reference.path)?.diagnostic.clone()?;
+            Some((reference, issue))
+        });
         let mut references = Vec::new();
         for scene in scenes.iter().flatten().filter_map(|s| s.as_ref()) {
             references.extend(scene.0.sprites.iter().filter(|sprite| !sprite.missing_texture).map(|s| SpriteReference { guid: s.sprite_guid, path: s.sprite_path.clone(), slice_id: s.sprite_slice_id }));
@@ -280,21 +293,28 @@ impl CanvasPreview {
             .unwrap_or_else(|| state.project_root.join(&reference.path));
         let missing_key = (reference.guid, reference.path.clone(), reference.slice_id);
         let mut sprite = None;
-        match assets.as_mut().map_err(|error| error.clone()).and_then(|assets| assets.resolve(renderer, &reference)) {
-            Ok(loaded) => {
+        let mut diagnostic = None;
+        match assets.as_mut().map_err(|error| error.clone()).and_then(|assets| assets.resolve_with_sampling(renderer, &reference)) {
+            Ok((loaded, sampling)) => {
+                if let SpriteSampling::SourceFallback { reason, .. } = sampling {
+                    diagnostic = Some(SpriteAssetProblem::SourceFallback(reason));
+                }
                 state.missing_sprite_references.remove(&missing_key);
                 renderer.bind_sprite_asset(loaded);
                 sprite = Some(loaded);
             }
-            Err(error) => if state.missing_sprite_references.insert(missing_key) {
-                let description = sprite_reference_label(reference.guid, &reference.path);
-                let message = format!("Could not load Sprite reference: {description} (slice {}): {error}", reference.slice_id);
-                tracing::warn!("{message}");
-                state.log("WARN", message);
+            Err(error) => {
+                if state.missing_sprite_references.insert(missing_key) {
+                    let description = sprite_reference_label(reference.guid, &reference.path);
+                    let message = format!("Could not load Sprite reference: {description} (slice {}): {error}", reference.slice_id);
+                    tracing::warn!("{message}");
+                    state.log("WARN", message);
+                }
+                diagnostic = Some(SpriteAssetProblem::Missing(error));
             },
         }
         let stamp = sprite_stamp(&path);
-        entries.insert(reference.path, SpriteCacheEntry { path, stamp, sprite });
+        entries.insert(reference.path, SpriteCacheEntry { path, stamp, sprite, diagnostic });
     }
 }
 

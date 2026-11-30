@@ -89,6 +89,7 @@ pub fn build_editor_ui_tree(
 
     crate::tile_palette::sync(state, app);
     crate::tile_palette::attach_create_dialog(&mut tree, root, state, width, height);
+    crate::inspector_particle_2d::attach(&mut tree, root, state, [width, height]);
     tree.set_root(root);
     tree.compute_layout(width, height);
     if crate::inspector_2d::finalize_rect_clamp(&mut tree, app, state) { tree.compute_layout(width, height); }
@@ -135,6 +136,7 @@ pub fn build_editor_ui_tree(
         tree.compute_layout(width, height);
     }
     crate::rect_tool_layout::finalize_strokes(&mut tree);
+    crate::inspector_particle_2d::register_focus(&mut tree, state);
     tree
 }
 

@@ -34,6 +34,8 @@ mod project_startup;
 mod insp_widgets;
 mod inspector_actions;
 mod inspector_2d;
+mod inspector_particle_2d;
+mod particle_2d_ops;
 mod inspector_anim2d;
 mod inspector_2d_actions;
 mod inspector_canvas_controls;
@@ -570,6 +572,7 @@ impl ApplicationHandler for NativeEditorRunner {
                         self.app.tick_edit_only();
                     }
                     physics_2d::report_diagnostics(&mut self.editor_state, &mut self.app);
+                    inspector_particle_2d::report_invalid(&mut self.editor_state, &self.app);
                     let _ = self.editor_state.step_agent_if_running(&mut self.app, Some(&mut comp.scene_renderer));
                     mesh_inspector::sync_selected_glb_preview(&self.editor_state, &mut comp.scene_renderer);
                     self.editor_state.mesh_registry_snapshot = comp.scene_renderer.all_meshes().to_vec();
