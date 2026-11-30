@@ -51,6 +51,7 @@ fn build_app(project: &Path, scene_path: Option<&Path>, script_entry: Option<Str
         };
         let scene = load(&path).map_err(|err| format!("load scene {}: {err}", path.display()))?;
         restore_scene_snapshot(&mut app.world, &scene);
+        tilemap_capture::preflight(project, &path, &mut app.world)?;
     } else if scene_path.is_none() {
         spawn_demo(&mut app);
     }

@@ -2905,3 +2905,10 @@ cargo test --offline --locked -q -p me-editor lighting_2d -- --include-ignored -
 ```
 
 状态为已提交及定向双端验收完成。物理鼠标拖拽、桌面视觉和其他 GPU 适配器留待原生批次，风险集中在驱动与真实输入差异。
+
+## RuleTile 共享渲染、物理与 Player／Cook（`subtask_e5a7b309`）
+
+- 变更路径 `crates/me-render/src/{sprite_assets,tile_assets,tilemap}.rs` 及其子模块，`crates/me-scene/src/tilemap_physics.rs` 及其子模块，`crates/me-player/src/{main,tilemap_capture,presentation/tests}.rs`，`crates/me-cli/src/{cook,build_cmd}.rs`。消费资产与 ECS 子项 `4e1c778`。
+- 快检 `cargo check --locked -p me-scene -p me-render -p me-player -p me-cli --message-format=short` 通过。渲染 `cargo test --locked -q -p me-render tile` 5 通过，覆盖非方格旋转、GPU 局部刷新和旧静态路径。物理 `cargo test --locked -q -p me-scene tilemap_physics` 15 通过，覆盖跨块笔划、匹配组热改、坏规则切片与独立块句柄。Player `cargo test --locked -q -p me-player player_startup_checks` 2 通过。架构检查 22 crate 通过，14 条既有文件长度提示。
+- 独立 Player 用 320 × 180 原生离屏核对 10 个真值点，源图、图集、缺页回退与 Windows 归档的 57,600 像素 RGBA 一致。Cook 验证 7 条 RuleTile 切片依赖及 1 条静态 Tile 依赖。删除启用规则切片后，Cook 与隐藏且屏外的 Player 实测均退出 1，Player 日志含场景、层、坐标和切片原因，未写 PNG。独立验证产物已清理。
+- 待批次验证 夹具集成后执行 `me-editor --nographics --verify-rule-tile <输出目录>`、合并后的 Player／Cook 重放及 UE `RT-01` 到 `RT-12` 桌面走查。重点覆盖虚拟格屏幕 Quad、画笔取消与撤销、规则调序及 Atlas 热刷新。静态 Tile tint 现有契约为线性乘色，规格金黄样本 `#FFD900` 的线性绿值是 `0.6938718`，`0.85` 的 GPU 实测为 `#FFED00`。独立验证使用临时夹具副本核对两种值。

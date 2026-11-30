@@ -3,7 +3,7 @@
 use crate::SceneRenderer;
 use crate::sprite_pass::SpriteTexture;
 pub use crate::sprite_pass::sprite_filter;
-use me_asset::{CookCache, TileAsset, CookedTexture, CookedTextureFormat, SpriteAssetIndex, SpriteAtlasCatalog, SpriteAtlasManifest, SpriteImportSettings, SpriteKey, SpriteRegion, cook_sprite};
+use me_asset::{CookCache, CookedTexture, CookedTextureFormat, SpriteAssetIndex, SpriteAtlasCatalog, SpriteAtlasManifest, SpriteImportSettings, SpriteKey, SpriteRegion, cook_sprite};
 use me_base::AssetGuid;
 use me_gpu::BindlessTextureTable;
 use std::collections::{HashMap, HashSet};
@@ -124,6 +124,14 @@ impl SpriteAssets {
 
     pub fn take_warnings(&mut self) -> Vec<String> { std::mem::take(&mut self.warnings) }
 
+    // TileAssets emits the location-aware version of this Console warning.
+    pub(crate) fn take_tile_fallback(&mut self, sampling: &SpriteSampling) {
+        let SpriteSampling::SourceFallback { atlas, reason, .. } = sampling else { return };
+        let page_warning = page_fallback_warning(atlas, reason);
+        let stale_warning = format!("Sprite Atlas {}: {reason}; using source Sprites", atlas.guid);
+        self.warnings.retain(|warning| warning != &page_warning && warning != &stale_warning);
+    }
+
     pub fn atlas_pages_changed(&self) -> bool {
         self.resident.pages.values().any(|page| page.path.as_deref().and_then(file_stamp) != page.modified)
     }
@@ -137,10 +145,6 @@ impl SpriteAssets {
 
     pub fn source_path(&self, reference: &SpriteReference) -> Option<&Path> {
         self.index.resolve(reference.guid, &reference.path).ok().map(|source| source.path.as_path())
-    }
-
-    pub(crate) fn validate_tile_sprite(&self, tile: &TileAsset) -> Result<(), String> {
-        tile.resolve_sprite(&self.index).map(|_| ()).map_err(|error| error.to_string())
     }
 
     /// Check the authored identity and source slice without uploading any textures.
@@ -193,7 +197,7 @@ impl SpriteAssets {
                     return Ok((LoadedSprite { key, texture }, SpriteSampling::Atlas(atlas)));
                 }
                 Err(error) => {
-                    self.warn_once(format!("Sprite atlas {} generation {} page {}: {error}. Using source Sprite", atlas.guid, atlas.generation, atlas.page));
+                    self.warn_once(page_fallback_warning(&atlas, &error));
                     Some((atlas, error))
                 }
             }
@@ -236,6 +240,10 @@ impl SpriteAssets {
         let manifest = self.atlas.manifest(atlas_guid).ok_or_else(|| format!("Sprite atlas {atlas_guid} has no current bake"))?;
         load_page(&self.atlas, manifest, page_index, &mut self.resident, renderer)
     }
+}
+
+fn page_fallback_warning(atlas: &AtlasSample, reason: &str) -> String {
+    format!("Sprite atlas {} generation {} page {}: {reason}. Using source Sprite", atlas.guid, atlas.generation, atlas.page)
 }
 
 fn open_catalog(project: &Path, index: &SpriteAssetIndex) -> (SpriteAtlasCatalog, Vec<String>) {

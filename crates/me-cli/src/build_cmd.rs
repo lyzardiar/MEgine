@@ -117,6 +117,8 @@ pub fn build_project(project_dir: &Path, out_dir: &Path) -> Result<(CookSummary,
         }
     }
 
+    copy_tile_payload(project_dir, out_dir, &summary)?;
+
     let player_name = if cfg!(windows) {
         "me-player.exe"
     } else {
@@ -156,6 +158,18 @@ pub fn build_project(project_dir: &Path, out_dir: &Path) -> Result<(CookSummary,
         .map_err(|e| e.to_string())?;
     std::fs::write(&manifest_path, ron_str).map_err(|e| e.to_string())?;
     Ok((summary, manifest_path))
+}
+
+pub(crate) fn copy_tile_payload(project: &Path, output: &Path, summary: &CookSummary) -> Result<(), String> {
+    for relative in &summary.tile_payload {
+        let source = project.join(relative);
+        let destination = output.join(relative);
+        if let Some(parent) = destination.parent() { std::fs::create_dir_all(parent).map_err(|error| error.to_string())?; }
+        std::fs::copy(&source, &destination).map_err(|error| format!("package {relative}: {error}"))?;
+        let meta = me_asset::AssetMeta::sidecar_path(&source);
+        std::fs::copy(&meta, me_asset::AssetMeta::sidecar_path(&destination)).map_err(|error| format!("package {}: {error}", meta.display()))?;
+    }
+    Ok(())
 }
 
 fn copy_dir_recursive(src: &Path, dst: &Path) -> Result<(), String> {

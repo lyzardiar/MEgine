@@ -1,12 +1,13 @@
 //! Persistent chunk geometry and per-camera world-stream selection.
 
-use super::{ExtractedChunk, ExtractedTilemaps, TileAssetRef, TilemapSceneInstance};
+use super::{ExtractedChunk, ExtractedTilemap, ExtractedTilemaps, TileAssetRef, TilemapSceneInstance};
 use crate::sprite_pass::{ExtractedSprite, SpriteTexture, World2dDrawKind, World2dOrder, append_extracted_sprites};
 use crate::frame_2d::World2dDraw;
 use crate::lighting_frame_2d::{LightingPlan2D, LitQuadRange, rank_bit};
 use crate::sprite_assets::SpriteSampling;
 use crate::frame_camera::FrameProjection;
-use crate::tile_assets::{ReadyTile, tile_tint};
+use crate::tile_assets::{ReadyTile, RuleTileGroups, RuleTileState, TileAssetState, rule_output_diagnostic, tile_tint};
+use me_asset::{QuadTransform2D, SpriteKey};
 use me_base::{AssetGuid, Mat4, Vec3};
 use me_ecs::Entity;
 use me_ecs::tilemap::{CellCoord, GridGeometry2D, TileRef};
@@ -36,6 +37,15 @@ pub struct TileSamplingStats {
 }
 
 impl TileSamplingStats {
+    fn count(&mut self, sample: Option<&ReadyTile>) {
+        match sample.map(|sample| &sample.sampling) {
+            Some(SpriteSampling::Source { .. }) => self.source += 1,
+            Some(SpriteSampling::Atlas(_)) => self.atlas += 1,
+            Some(SpriteSampling::SourceFallback { .. }) => self.source_fallback += 1,
+            None => self.missing += 1,
+        }
+    }
+
     fn add(&mut self, other: Self) {
         self.source += other.source;
         self.atlas += other.atlas;
@@ -64,6 +74,7 @@ pub struct TileSurface<'a> {
     pub tile: &'a TileRef,
     /// The exact Sprite source, UV region and GPU binding. Missing samples use the Editor placeholder.
     pub sample: Option<&'a ReadyTile>,
+    pub transform: QuadTransform2D,
     /// Layer times Tile asset color, in linear RGBA.
     pub color: [f32; 4],
     pub revision: TileSurfaceRevision,
@@ -76,13 +87,59 @@ struct ChunkKey {
     coord: [i32; 2],
     revision: u64,
 }
-type SamplesByGuid = HashMap<AssetGuid, HashMap<String, Arc<ReadyTile>>>;
+type AssetsByGuid<T> = HashMap<AssetGuid, HashMap<String, Arc<T>>>;
+
+#[derive(Default)]
+struct TileSamples {
+    static_tiles: AssetsByGuid<ReadyTile>,
+    rules: AssetsByGuid<RuleTileState>,
+    groups: RuleTileGroups,
+}
+
+#[derive(Clone, Default)]
+struct CellSample {
+    sample: Option<Arc<ReadyTile>>,
+    transform: QuadTransform2D,
+}
+
+impl CellSample {
+    fn same_geometry(&self, other: &Self) -> bool {
+        self.transform == other.transform && match (&self.sample, &other.sample) {
+            (Some(a), Some(b)) => a.sprite == b.sprite && a.tint == b.tint && a.texture == b.texture && a.gpu == b.gpu,
+            (None, None) => true,
+            _ => false,
+        }
+    }
+}
+
+#[derive(Default)]
+struct RuleIssues {
+    reported: HashSet<(AssetGuid, Option<u32>, SpriteKey)>,
+    pending: Vec<String>,
+}
+
+impl RuleIssues {
+    fn prune(&mut self, rules: &AssetsByGuid<RuleTileState>) {
+        self.reported.retain(|(guid, rule, key)| rules.get(guid).is_some_and(|paths| paths.values().any(|state| {
+            matches!(state.outputs.get(rule), Some(TileAssetState::Missing { sprite: Some(sprite), .. }) if sprite == key)
+        })));
+    }
+
+    fn report(&mut self, tile: &TileRef, id: Option<u32>, sprite: SpriteKey, reason: &str) {
+        if self.reported.insert((tile.tile_guid, id, sprite)) {
+            let message = rule_output_diagnostic(&(tile.tile_guid, tile.tile_path.clone()), id, sprite, reason);
+            tracing::warn!("{message}");
+            self.pending.push(message);
+        }
+    }
+}
 
 #[derive(Default)]
 pub(crate) struct TilemapCache {
     blocks: HashMap<ChunkKey, CachedBlock>,
     scene: Option<TilemapSceneInstance>,
-    samples: SamplesByGuid,
+    samples: TileSamples,
+    rule_issues: RuleIssues,
     sample_revision: u64,
     issues: HashSet<(Entity, Option<[i32; 2]>, String)>,
     new_issues: Vec<String>,
@@ -94,7 +151,7 @@ struct CachedBlock {
     grid: GridGeometry2D,
     grid_entity: Option<Entity>,
     color: [f32; 4],
-    samples: Vec<Option<Arc<ReadyTile>>>,
+    samples: Vec<CellSample>,
     sample_revision: u64,
     buffer: Option<OrderedQuadBuffer>,
     lit_buffer: Option<(u8, OrderedQuadBuffer)>,
@@ -126,14 +183,22 @@ pub(crate) struct WorldStream<'a> {
 
 impl TilemapCache {
     pub(crate) fn set_sample(&mut self, (guid, path): &TileAssetRef, sample: Option<Arc<ReadyTile>>) {
-        if self.samples.get(guid).and_then(|paths| paths.get(path)) == sample.as_ref() { return; }
-        if let Some(sample) = sample {
-            self.samples.entry(*guid).or_default().insert(path.clone(), sample);
-        } else if let Some(paths) = self.samples.get_mut(guid) {
-            paths.remove(path);
-            if paths.is_empty() { self.samples.remove(guid); }
+        if set_asset(&mut self.samples.static_tiles, *guid, path, sample) {
+            self.sample_revision = self.sample_revision.wrapping_add(1);
         }
-        self.sample_revision = self.sample_revision.wrapping_add(1);
+    }
+
+    pub(crate) fn set_rule(&mut self, (guid, path): &TileAssetRef, rule: Option<Arc<RuleTileState>>) {
+        if set_asset(&mut self.samples.rules, *guid, path, rule) {
+            self.sample_revision = self.sample_revision.wrapping_add(1);
+        }
+    }
+
+    pub(crate) fn set_groups(&mut self, groups: &RuleTileGroups) {
+        if &self.samples.groups != groups {
+            self.samples.groups.clone_from(groups);
+            self.sample_revision = self.sample_revision.wrapping_add(1);
+        }
     }
 
     pub(crate) fn sync_scene(&mut self, scene: &ExtractedTilemaps) {
@@ -160,7 +225,10 @@ impl TilemapCache {
         }
     }
 
-    pub(crate) fn take_warnings(&mut self) -> Vec<String> { std::mem::take(&mut self.new_issues) }
+    pub(crate) fn take_warnings(&mut self) -> Vec<String> {
+        self.new_issues.append(&mut self.rule_issues.pending);
+        std::mem::take(&mut self.new_issues)
+    }
 
     fn report(&mut self, entity: Entity, coord: Option<[i32; 2]>, issue: &str) {
         if self.issues.insert((entity, coord, issue.to_owned())) {
@@ -177,6 +245,7 @@ impl TilemapCache {
 
     pub(crate) fn prepare(&mut self, stream: WorldStream<'_>, quads: &mut Vec<OrderedQuad>, mut lighting: Option<&mut Vec<LitQuadRange>>) -> TilemapStats {
         self.batches.clear();
+        self.rule_issues.prune(&self.samples.rules);
         quads.clear();
         let mut stats = TilemapStats::default();
         let mut sprites = stream.sprites;
@@ -225,16 +294,17 @@ impl TilemapCache {
                 if let Some((entity, mask)) = &stream.layers.preview_mask
                     && *entity == layer.entity && let Some(hidden) = mask.get(&key.coord)
                 {
-                    let cells = chunk.cells.iter().filter(|(index, _)| !hidden.contains(index));
-                    if let Some((geometry, sampling)) = cell_quads(key.coord, cells.clone(), grid, layer.color, &self.samples) && !geometry.is_empty() {
+                    let cells: Vec<_> = chunk.cells.iter().filter(|(index, _)| !hidden.contains(index))
+                        .map(|(index, tile)| (*index, self.samples.resolve(layer, key.coord, *index, tile, Some(&mut self.rule_issues)))).collect();
+                    if let Some((geometry, sampling)) = cell_quads(key.coord, cells.iter().map(|(index, sample)| (*index, sample)), grid, layer.color) && !geometry.is_empty() {
                         let start = quads.len();
                         stats.visible_chunks += 1;
                         stats.quads += geometry.len();
                         stats.sampling.add(sampling);
                         quads.extend(geometry);
                         if layer.light_mode.is_lit() && layer.color[3] > 0.0 && let Some(ranges) = lighting.as_deref_mut() {
-                            for (i, (_, tile)) in cells.enumerate() {
-                                if sample_for(&self.samples, tile).is_some() {
+                            for (i, (_, sample)) in cells.iter().enumerate() {
+                                if sample.sample.is_some() {
                                     ranges.push(LitQuadRange { rank: layer.sort_key.0, quads: start + i..start + i + 1 });
                                 }
                             }
@@ -248,12 +318,14 @@ impl TilemapCache {
                     sample_revision: self.sample_revision, buffer: None, lit_buffer: None, sampling: TileSamplingStats::default(),
                 });
                 if block.sample_revision != self.sample_revision || block.samples.is_empty() {
-                    let current: Vec<_> = chunk.references.keys().map(|(guid, path)| self.samples.get(guid).and_then(|paths| paths.get(path)).cloned()).collect();
-                    if block.samples != current {
-                        block.samples = current;
+                    let current: Vec<_> = chunk.cells.iter().map(|(index, tile)| self.samples.resolve(layer, key.coord, *index, tile, Some(&mut self.rule_issues))).collect();
+                    if block.samples.len() != current.len() || block.samples.iter().zip(&current).any(|(old, next)| !old.same_geometry(next)) {
                         block.buffer = None;
                         block.lit_buffer = None;
                     }
+                    block.sampling = TileSamplingStats::default();
+                    for cell in &current { block.sampling.count(cell.sample.as_deref()); }
+                    block.samples = current;
                     block.sample_revision = self.sample_revision;
                 }
                 let rebuilt = block.buffer.as_ref().is_none_or(|buffer| !buffer.is_compatible(stream.textures))
@@ -262,8 +334,8 @@ impl TilemapCache {
                     block.grid = grid;
                     block.grid_entity = layer.grid_entity;
                     block.color = layer.color;
-                    let (mut geometry, sampling) = chunk_quads([x, y], chunk, grid, layer.color, &self.samples).unwrap_or_default();
-                    tag_cell_quads(&mut geometry, chunk, &self.samples, layer.entity, None);
+                    let (mut geometry, sampling) = chunk_quads([x, y], chunk, grid, layer.color, &block.samples).unwrap_or_default();
+                    tag_cell_quads(&mut geometry, &block.samples, layer.entity, None);
                     block.lit_buffer = None;
                     // An empty compatible buffer remembers a failed build.
                     block.buffer = Some(OrderedQuadBuffer::upload(stream.gpu, stream.textures, &geometry));
@@ -310,8 +382,8 @@ impl TilemapCache {
             let Some(slice) = plan.slice(*rank) else { continue; };
             let block = self.blocks.get_mut(key).expect("prepared Tilemap block");
             if block.lit_buffer.as_ref().is_some_and(|(previous, _)| *previous == slice) { continue; }
-            let (mut geometry, _) = chunk_quads(key.coord, &block.source, block.grid, block.color, &self.samples).unwrap_or_default();
-            tag_cell_quads(&mut geometry, &block.source, &self.samples, key.layer, Some(slice));
+            let (mut geometry, _) = chunk_quads(key.coord, &block.source, block.grid, block.color, &block.samples).unwrap_or_default();
+            tag_cell_quads(&mut geometry, &block.samples, key.layer, Some(slice));
             block.lit_buffer = Some((slice, OrderedQuadBuffer::upload(gpu, textures, &geometry)));
             uploaded += 1;
         }
@@ -337,11 +409,13 @@ impl TilemapCache {
             let order = World2dOrder::new(layer.sort_key, layer.entity, World2dDrawKind::Tilemap);
             for (&(y, x), chunk) in layer.chunks.iter() {
                 for (index, tile) in &chunk.cells {
-                    let Some((cell, world_quad, _)) = cell_quad([x, y], *index, grid) else { continue };
-                    let sample = sample_for(&self.samples, tile);
+                    let Some(cell) = CellCoord::from_chunk_index([x, y], *index) else { continue };
+                    let Some(world_quad) = grid.cell_world_corners(cell) else { continue };
+                    let (sample, transform) = self.samples.select(layer, cell, tile, None);
+                    let sample = sample.map(Arc::as_ref);
                     let color = sample.map_or([1.0, 0.0, 1.0, 1.0], |sample| std::array::from_fn(|channel| layer.color[channel] * sample.tint[channel]));
                     let mut surface = TileSurface { scene, entity: layer.entity, cell, chunk: [x, y], index: *index, world_quad, order, tile,
-                        sample, color, revision: TileSurfaceRevision { chunk: chunk.revision, signature: 0 } };
+                        sample, transform, color, revision: TileSurfaceRevision { chunk: chunk.revision, signature: 0 } };
                     surface.revision.signature = surface_signature(&surface, layer.grid_entity);
                     visit(surface);
                 }
@@ -362,49 +436,85 @@ fn intersects_clip(view_proj: Mat4, corners: [Vec3; 4]) -> bool {
         && !clip.iter().all(|p| p.z < 0.0) && !clip.iter().all(|p| p.z > p.w)
 }
 
-fn sample_for<'a>(samples: &'a SamplesByGuid, tile: &TileRef) -> Option<&'a ReadyTile> {
-    samples.get(&tile.tile_guid)?.get(&tile.tile_path).map(Arc::as_ref)
+fn set_asset<T: PartialEq>(assets: &mut AssetsByGuid<T>, guid: AssetGuid, path: &str, value: Option<Arc<T>>) -> bool {
+    if assets.get(&guid).and_then(|paths| paths.get(path)) == value.as_ref() { return false; }
+    if let Some(value) = value {
+        assets.entry(guid).or_default().insert(path.to_owned(), value);
+    } else if let Some(paths) = assets.get_mut(&guid) {
+        paths.remove(path);
+        if paths.is_empty() { assets.remove(&guid); }
+    }
+    true
 }
 
-fn cell_quad(coord: [i32; 2], index: u8, grid: GridGeometry2D) -> Option<(CellCoord, [Vec3; 4], [[f32; 3]; 2])> {
-    let cell = CellCoord::from_chunk_index(coord, index)?;
-    let corners = grid.cell_world_corners(cell)?;
-    let axes = [corners[2] - corners[3], corners[0] - corners[3]];
-    axes.iter().all(|axis| axis.is_finite()).then(|| (cell, corners, axes.map(|axis| axis.to_array())))
+impl TileSamples {
+    fn select<'a>(&'a self, layer: &ExtractedTilemap, cell: CellCoord, tile: &TileRef, issues: Option<&mut RuleIssues>) -> (Option<&'a Arc<ReadyTile>>, QuadTransform2D) {
+        if let Some(rule) = self.rules.get(&tile.tile_guid).and_then(|paths| paths.get(&tile.tile_path)) {
+            let selected = rule.resolve(tile, cell, |cell| layer.tile_at(cell).map(|tile| tile.tile_guid), &self.groups);
+            match selected.state {
+                Some(TileAssetState::Ready(sample)) => return (Some(sample), selected.transform()),
+                Some(TileAssetState::Missing { sprite: Some(sprite), reason }) => {
+                    if let Some(issues) = issues {
+                        issues.report(tile, selected.matched.and_then(|matched| matched.rule_id), *sprite, reason);
+                    }
+                }
+                _ => {}
+            }
+            return (None, QuadTransform2D::Identity);
+        }
+        (self.static_tiles.get(&tile.tile_guid).and_then(|paths| paths.get(&tile.tile_path)), QuadTransform2D::Identity)
+    }
+
+    fn resolve(&self, layer: &ExtractedTilemap, coord: [i32; 2], index: u8, tile: &TileRef, issues: Option<&mut RuleIssues>) -> CellSample {
+        let cell = CellCoord::from_chunk_index(coord, index).expect("validated Tilemap coordinate");
+        let (sample, transform) = self.select(layer, cell, tile, issues);
+        CellSample { sample: sample.cloned(), transform }
+    }
 }
 
-fn tag_cell_quads(quads: &mut [OrderedQuad], chunk: &ExtractedChunk, samples: &SamplesByGuid, entity: Entity, slice: Option<u8>) {
-    for (quad, (_, tile)) in quads.iter_mut().zip(&chunk.cells) {
-        let sprite = sample_for(samples, tile).map(|sample| sample.sprite);
+/// Build a world quad from the same normalized corners and sampling rules used by cached chunks.
+pub fn tile_quad(grid: GridGeometry2D, cell: CellCoord, color: [f32; 4], sample: Option<&ReadyTile>, transform: QuadTransform2D) -> Option<OrderedQuad> {
+    tile_quad_from_corners(grid.cell_world_corners(cell)?, color, sample, transform, 1.0)
+}
+
+/// Same sampled Quad in caller-provided coordinates, including projected brush corners.
+/// Corners are in BL, BR, TR, TL order. Opacity applies to the Sprite and to the solid placeholder.
+pub fn tile_quad_from_corners(corners: [Vec3; 4], color: [f32; 4], sample: Option<&ReadyTile>, transform: QuadTransform2D, opacity: f32) -> Option<OrderedQuad> {
+    // The permutation is in normalized coordinates. Applying it to the world corners
+    // keeps the footprint of rectangular cells as well as rotated or mirrored grids.
+    let permutation = if sample.is_some() { transform.quad_corner_indices() } else { [0, 1, 2, 3] };
+    let [bl, _, tr, tl] = permutation.map(|index| corners[index]);
+    let axes = [tr - tl, bl - tl];
+    if !axes.iter().all(|axis| axis.is_finite()) { return None; }
+    let axes = axes.map(|axis| axis.to_array());
+    let Some(sample) = sample else { return Some(OrderedQuad::world_solid(tl.to_array(), axes, [1.0, 0.0, 1.0, opacity])) };
+    let texture = sample.texture;
+    let mut tint = tile_tint(color, sample.tint);
+    tint[3] *= opacity;
+    let quad = OrderedQuad::world_sprite(tl.to_array(), axes, texture.uv_rect(), tint, texture.texture, texture.filter);
+    let region = texture.source_rect();
+    Some(texture.isolate_sampling(quad, region, region))
+}
+
+fn tag_cell_quads(quads: &mut [OrderedQuad], samples: &[CellSample], entity: Entity, slice: Option<u8>) {
+    for (quad, cell) in quads.iter_mut().zip(samples) {
+        let sprite = cell.sample.as_ref().map(|sample| sample.sprite);
         if let Some(slice) = slice && sprite.is_some() { *quad = quad.with_light_slice(slice); }
         *quad = quad.with_debug_source(OrderedQuadSource { entity_bits: entity.to_bits(), sprite_guid: sprite.map(|key| key.guid),
             sprite_slice_id: sprite.map_or(0, |key| key.slice_id), sprite_sort_key: None });
     }
 }
 
-fn chunk_quads(coord: [i32; 2], chunk: &ExtractedChunk, grid: GridGeometry2D, color: [f32; 4], samples: &SamplesByGuid) -> Option<(Vec<OrderedQuad>, TileSamplingStats)> {
-    cell_quads(coord, chunk.cells.iter(), grid, color, samples)
+fn chunk_quads(coord: [i32; 2], chunk: &ExtractedChunk, grid: GridGeometry2D, color: [f32; 4], samples: &[CellSample]) -> Option<(Vec<OrderedQuad>, TileSamplingStats)> {
+    cell_quads(coord, chunk.cells.iter().map(|(index, _)| *index).zip(samples), grid, color)
 }
 
-fn cell_quads<'a>(coord: [i32; 2], cells: impl Iterator<Item = &'a (u8, TileRef)>, grid: GridGeometry2D, color: [f32; 4], samples: &SamplesByGuid) -> Option<(Vec<OrderedQuad>, TileSamplingStats)> {
+fn cell_quads<'a>(coord: [i32; 2], cells: impl Iterator<Item = (u8, &'a CellSample)>, grid: GridGeometry2D, color: [f32; 4]) -> Option<(Vec<OrderedQuad>, TileSamplingStats)> {
     let mut stats = TileSamplingStats::default();
-    let quads = cells.map(|(index, tile)| {
-        let (_, corners, axes) = cell_quad(coord, *index, grid)?;
-        let origin = corners[3].to_array();
-        let Some(sample) = sample_for(samples, tile) else {
-            stats.missing += 1;
-            return Some(OrderedQuad::world_solid(origin, axes, [1.0, 0.0, 1.0, 1.0]));
-        };
-        match &sample.sampling {
-            SpriteSampling::Source { .. } => stats.source += 1,
-            SpriteSampling::Atlas(_) => stats.atlas += 1,
-            SpriteSampling::SourceFallback { .. } => stats.source_fallback += 1,
-        }
-        let texture = sample.texture;
-        let tint = tile_tint(color, sample.tint);
-        let quad = OrderedQuad::world_sprite(origin, axes, texture.uv_rect(), tint, texture.texture, texture.filter);
-        let region = texture.source_rect();
-        Some(texture.isolate_sampling(quad, region, region))
+    let quads = cells.map(|(index, cell)| {
+        let sample = cell.sample.as_deref();
+        stats.count(sample);
+        tile_quad(grid, CellCoord::from_chunk_index(coord, index)?, color, sample, cell.transform)
     }).collect::<Option<_>>()?;
     Some((quads, stats))
 }
@@ -417,6 +527,7 @@ fn surface_signature(surface: &TileSurface<'_>, grid: Option<Entity>) -> u64 {
     surface.tile.tile_path.hash(&mut hash);
     surface.world_quad.map(|point| point.to_array().map(f32::to_bits)).hash(&mut hash);
     surface.color.map(f32::to_bits).hash(&mut hash);
+    surface.transform.quad_corner_indices().hash(&mut hash);
     if let Some(sample) = surface.sample {
         sample.sprite.hash(&mut hash);
         sample.sampling.hash(&mut hash);

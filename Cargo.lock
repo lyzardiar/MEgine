@@ -1994,6 +1994,7 @@ dependencies = [
 name = "me-render"
 version = "2.0.0-alpha.0"
 dependencies = [
+ "image",
  "bevy_ecs",
  "bytemuck",
  "glam 0.33.12",

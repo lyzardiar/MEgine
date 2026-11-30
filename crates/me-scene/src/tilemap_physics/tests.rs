@@ -1,5 +1,5 @@
 use super::*;
-use me_asset::{AssetMeta, ImporterKind, SpriteAssetIndex, SpriteAtlas, SpriteAtlasCatalog, SpriteAtlasEntry, SpriteKey, TileAsset, bake_sprite_atlases};
+use me_asset::{AssetMeta, ImporterKind, SpriteAssetIndex, SpriteAtlas, SpriteAtlasCatalog, SpriteAtlasEntry, SpriteKey, TileAsset, TileCollision, bake_sprite_atlases};
 use me_base::{Quat, Vec2, Vec3};
 use me_ecs::SceneActive;
 use me_ecs::tilemap::TileRef;
@@ -478,4 +478,67 @@ fn outline_owner_transfer_keeps_trigger_contact_and_disable_emits_one_exit() {
     assert_eq!(events(&app), [me_physics::TriggerEvent2D { kind: PhysicsEventKind::Exit, sensor: layer, other }]);
     sync_bodies_and_colliders_2d(&mut app.world);
     assert_eq!(events(&app).len(), 1);
+}
+
+#[test]
+fn rule_tile_collision_tracks_cross_chunk_neighbors_and_damaged_output() {
+    use me_asset::{NeighborCondition, RuleTileAsset, SpriteMode};
+    let project = Project::new();
+    let (mut app, _, layer, _) = fixture(&project, TileColliderGeometryMode::MergedRects, [[16, 0]]);
+    app.world.entity_mut(layer).insert(TrackSolidCellOutlines2D);
+    let sprite_path = "assets/ground.png";
+    let source = project.0.join(sprite_path);
+    fs::write(&source, [137, 80, 78, 71, 13, 10, 26, 10, 0, 0, 0, 13, 73, 72, 68, 82, 0, 0, 0, 2, 0, 0, 0, 1, 8, 6, 0, 0, 0, 244, 34, 127, 138, 0, 0, 0, 14, 73, 68, 65, 84, 120, 156, 99, 248, 207, 192, 0, 66, 255, 1, 15, 249, 3, 253, 133, 17, 153, 118, 0, 0, 0, 0, 73, 69, 78, 68, 174, 66, 96, 130]).unwrap();
+    let mut sprite = AssetMeta::for_path(sprite_path, ImporterKind::Sprite);
+    sprite.sprite.mode = SpriteMode::Multiple;
+    let empty = sprite.sprite.add_slice("Empty".into(), [0, 0, 1, 1]).unwrap();
+    let solid = sprite.sprite.add_slice("Solid".into(), [1, 0, 1, 1]).unwrap();
+    sprite.write(&source).unwrap();
+    let mut rule = RuleTileAsset::new(SpriteKey { guid: sprite.guid, slice_id: empty }, sprite_path);
+    rule.add_rule().unwrap();
+    rule.rules[0].neighbors[4] = NeighborCondition::MatchGroup("ground".into());
+    rule.rules[0].sprite_slice_id = solid;
+    rule.rules[0].collision_override = Some(TileCollision::SolidCell);
+    let rule = rule.create(&project.0, "assets/ground.ruletile.ron").unwrap();
+    let tile = TileRef { tile_guid: rule.meta.guid, tile_path: rule.relative };
+    let mut support = RuleTileAsset::new(SpriteKey { guid: sprite.guid, slice_id: empty }, sprite_path);
+    support.match_group = "ground".into();
+    let support_asset = support.create(&project.0, "assets/support.ruletile.ron").unwrap();
+    let neighbor = TileRef { tile_guid: support_asset.meta.guid, tile_path: support_asset.relative };
+    edit(&mut app, layer, [-1, 0], Some(tile));
+    sync_bodies_and_colliders_2d(&mut app.world);
+    let handle = |app: &App, x| physics(app).chunk_collider_handle(layer, [x, 0]);
+    let far = handle(&app, 1).unwrap();
+    assert!(handle(&app, -1).is_none());
+    edit(&mut app, layer, [0, 0], Some(neighbor.clone()));
+    sync_bodies_and_colliders_2d(&mut app.world);
+    assert!(handle(&app, -1).is_some());
+    assert!(solid_cell_outlines(&app.world, layer).unwrap().chunks().contains_key(&[-1, 0]));
+    assert!(handle(&app, 0).is_none());
+    edit(&mut app, layer, [0, 0], None);
+    sync_bodies_and_colliders_2d(&mut app.world);
+    assert!(handle(&app, -1).is_none());
+    edit(&mut app, layer, [0, 0], Some(neighbor.clone()));
+    sync_bodies_and_colliders_2d(&mut app.world);
+    assert!(handle(&app, -1).is_some());
+
+    support.match_group.clear();
+    support.update(&project.0, &neighbor.tile_path, neighbor.tile_guid).unwrap();
+    set_tilemap_physics_project(&mut app.world, &project.0, 1);
+    sync_bodies_and_colliders_2d(&mut app.world);
+    assert!(handle(&app, -1).is_none());
+    assert_eq!(handle(&app, 1), Some(far));
+    support.match_group = "ground".into();
+    support.update(&project.0, &neighbor.tile_path, neighbor.tile_guid).unwrap();
+    set_tilemap_physics_project(&mut app.world, &project.0, 2);
+    sync_bodies_and_colliders_2d(&mut app.world);
+    assert!(handle(&app, -1).is_some());
+
+    sprite.sprite.slices.retain(|slice| slice.id != solid);
+    sprite.write(&source).unwrap();
+    set_tilemap_physics_project(&mut app.world, &project.0, 3);
+    sync_bodies_and_colliders_2d(&mut app.world);
+    assert!(handle(&app, -1).is_none());
+    assert!(!solid_cell_outlines(&app.world, layer).unwrap().chunks().contains_key(&[-1, 0]));
+    assert_eq!(handle(&app, 1), Some(far));
 }
