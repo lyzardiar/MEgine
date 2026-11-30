@@ -191,7 +191,7 @@ fn demo_hud_uses_saved_sprite_order_at_play_start_and_after_clicks() {
     let status = world.spawn((ParentEntity(canvas), SceneName("Status_CounterText".into()), UiText { text: authored_text.into(), ..Default::default() })).id();
     let button = world.spawn((
         ParentEntity(canvas),
-        RectTransform { anchor_min: [0.5, 0.0], anchor_max: [0.5, 0.0], pivot: [0.5, 0.0], size_delta: [320.0, 68.0], anchored_position: [0.0, 48.0] },
+        RectTransform { anchor_min: [0.5, 0.0], anchor_max: [0.5, 0.0], pivot: [0.5, 0.0], size_delta: [320.0, 68.0], anchored_position: [0.0, 48.0], ..Default::default() },
         UiImage::default(),
         UiButton { on_click: ButtonClickBinding::DemoCounterAndSwapSpriteOrder { counter_text_name: "Status_CounterText".into(), sprite_entity_name: "Sprite_Crate".into(), alt_order: 10 }, ..Default::default() },
     )).id();

@@ -6,10 +6,12 @@ mod animator_panel;
 mod asset_cache;
 mod asset_db;
 mod asset_import;
+mod canvas_binding_ui;
 mod canvas_color;
 mod canvas_menus;
 mod canvas_ops;
 mod canvas_preview;
+mod canvas_scene_camera;
 mod color_picker;
 mod compositor;
 mod console_panel;
@@ -40,6 +42,7 @@ mod panels;
 mod profiler_panel;
 mod project_panel;
 mod rect_tool;
+mod rect_tool_projection;
 mod scene_camera;
 mod scene_document;
 mod scene_ops;
@@ -267,11 +270,8 @@ pub(crate) fn collect_active_views(
     let vp1 = paint.viewports.iter().find(|v| v.view_id == 1);
     let vp2 = paint.viewports.iter().find(|v| v.view_id == 2);
 
-    if let Some(g) = vp2 {
-        let ga = (g.rect.width.max(1.0)) / (g.rect.height.max(1.0));
-        app.world.resource_mut::<ExtractedScene>().aspect = ga;
-        app.tick_edit_only();
-    } else if let Some(s) = vp0 {
+    let s2 = vp2.and_then(|slot| game_input::sync_game_view(app, state, slot.rect).0);
+    if vp2.is_none() && let Some(s) = vp0 {
         let sa = (s.rect.width.max(1.0)) / (s.rect.height.max(1.0));
         app.world.resource_mut::<ExtractedScene>().aspect = sa;
     }
@@ -286,17 +286,6 @@ pub(crate) fn collect_active_views(
         let w = (s.rect.width.round() as u32).max(64);
         let h = (s.rect.height.round() as u32).max(64);
         (build_preview_scene(app, state, w as f32 / h as f32), w, h)
-    });
-    let s2 = vp2.map(|s| {
-        let size = [s.rect.width, s.rect.height];
-        let [w, h] = game_input::game_viewport_dimensions(&app.world, size);
-        let aspect = s.rect.width.round().max(64.0) / s.rect.height.round().max(64.0);
-        let mut scene = build_viewport_scene(app, state, false, aspect);
-        let max_side = game_input::game_viewport_metrics(&app.world).texture_limit;
-        if game_input::physical_size(size).into_iter().any(|side| side > max_side) {
-            scene.camera.pixel_perfect_2d = None;
-        }
-        (scene, w, h)
     });
     (s0, s1, s2)
 }
@@ -319,6 +308,20 @@ struct NativeEditorRunner {
 }
 
 impl NativeEditorRunner {
+    fn sync_game_layout(&mut self, size: [u32; 2]) {
+        use me_ui::UiRect;
+        let slot = if size.contains(&0) {
+            self.last_tree = None;
+            UiRect::default()
+        } else {
+            let tree = workspace::build_editor_ui_tree(&build_ide_theme(), &mut self.app, &self.editor_state, size[0] as f32, size[1] as f32);
+            let slot = controls_ctx::find_named_rect(&tree, "game_view").unwrap_or_default();
+            self.last_tree = Some(tree);
+            slot
+        };
+        self.editor_state.sync_game_slot(&mut self.app, slot);
+    }
+
     fn resize_direction(&self) -> Option<ResizeDirection> {
         let w = self.window.as_ref()?;
         if w.is_maximized() {
@@ -405,6 +408,7 @@ impl ApplicationHandler for NativeEditorRunner {
             WindowEvent::Focused(false) => {
                 self.controls.cancel_sprite_asset_drag(&mut self.editor_state);
                 self.editor_state.release_game_input();
+                self.editor_state.flush_game_pointer(&mut self.app);
             }
             WindowEvent::Resized(new_size) => {
                 if let (Some(gpu), Some(surface), Some(cfg)) = (&self.gpu, &self.surface, &mut self.config)
@@ -416,10 +420,14 @@ impl ApplicationHandler for NativeEditorRunner {
                     surface.configure(&gpu.device, cfg);
                     if let Some(window) = &self.window { window.request_redraw(); }
                 }
+                self.sync_game_layout([new_size.width, new_size.height]);
             }
             WindowEvent::ScaleFactorChanged { scale_factor, .. } => {
                 if let Some(mut metrics) = self.app.world.get_resource_mut::<game_input::GameViewportMetrics>() {
                     metrics.dpi_scale = scale_factor as f32;
+                }
+                if let Some(size) = self.window.as_ref().map(|window| window.inner_size()) {
+                    self.sync_game_layout([size.width, size.height]);
                 }
             }
             WindowEvent::ModifiersChanged(mods) => self.controls.modifiers = mods.state(),
@@ -460,6 +468,7 @@ impl ApplicationHandler for NativeEditorRunner {
                     &mut self.editor_state,
                     &mut self.app,
                 );
+                self.editor_state.flush_game_pointer(&mut self.app);
                 if let Some(tree) = &self.last_tree {
                     self.editor_state.hovered = hover_name(tree, position.x as f32, position.y as f32);
                 }
@@ -468,7 +477,10 @@ impl ApplicationHandler for NativeEditorRunner {
                 self.controls.cancel_sprite_asset_drag(&mut self.editor_state);
                 self.editor_state.hovered.clear();
                 self.editor_state.hovered_gizmo_axis = None;
-                if self.editor_state.game_input.captured { self.editor_state.game_cursor_left(); }
+                if self.editor_state.game_input.captured {
+                    self.editor_state.game_cursor_left();
+                    self.editor_state.flush_game_pointer(&mut self.app);
+                }
             }
             WindowEvent::MouseWheel { delta, .. } => {
                 self.controls.handle_wheel(delta, self.last_tree.as_ref(), &mut self.editor_state, &mut self.app);
@@ -487,6 +499,7 @@ impl ApplicationHandler for NativeEditorRunner {
             WindowEvent::KeyboardInput { event, .. } => {
                 let renderer = self.compositor.as_mut().map(|c| &mut c.scene_renderer);
                 self.controls.handle_key_event(&event, &mut self.editor_state, &mut self.app, renderer);
+                self.editor_state.flush_game_pointer(&mut self.app);
             }
             WindowEvent::MouseInput { state, button, .. } => {
                 if state == ElementState::Pressed
@@ -501,6 +514,7 @@ impl ApplicationHandler for NativeEditorRunner {
                     let renderer = self.compositor.as_mut().map(|c| &mut c.scene_renderer);
                     self.controls.handle_mouse_button(button, state, tree, &mut self.editor_state, &mut self.app, renderer);
                 }
+                self.editor_state.flush_game_pointer(&mut self.app);
                 self.apply_window_action(event_loop);
             }
             WindowEvent::RedrawRequested => {
@@ -533,6 +547,10 @@ impl ApplicationHandler for NativeEditorRunner {
                     let theme = build_ide_theme();
                     let tree = workspace::build_editor_ui_tree(&theme, &mut self.app, &self.editor_state, cfg.width as f32, cfg.height as f32);
                     let paint = comp.collect_ui_paint(&tree);
+                    if self.editor_state.game_input.captured && paint.viewports.iter().all(|slot| slot.view_id != 2) {
+                        self.editor_state.release_game_input();
+                        self.editor_state.flush_game_pointer(&mut self.app);
+                    }
                     let (mut s0, s1, mut s2) = collect_active_views(&mut self.app, &self.editor_state, &paint);
                     comp.prepare_canvas(&mut self.app, &mut self.editor_state, &paint, &mut s0, &mut s2);
                     let ov = overlay_cfg(&self.app, &self.editor_state);

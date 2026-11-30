@@ -1,0 +1,313 @@
+//! Inspector and Hierarchy controls for Canvas projection and camera references.
+
+use crate::canvas_ops::{edit_components, order_key};
+use crate::insp_widgets::{compact_inspector_section, inspector_available_width, picker_field, prop_row};
+use crate::inspector_2d::{action, field, label, number, pair, picker};
+use crate::kit;
+use crate::menu_engine::{item, MenuEntry};
+use crate::state::{EditorState, FocusPanel, OpenMenu};
+use crate::theme_ext::pk;
+use me_app::App;
+use me_ecs::{Entity, ParentEntity, World};
+use me_render::{Camera3D, ExtractedScene};
+use me_scene::transaction::CanvasComponentEdit as Edit;
+use me_scene::{CanvasRenderMode as Mode, RectTransform, RuntimeCanvasCameraBinding as Binding, SceneName, UiCanvas};
+use me_ui::{FontKind, UiNodeId, UiStyle, UiTree, WidgetKind};
+use me_ui_bridge::{CanvasIssue, CanvasRuntime};
+
+const MODES: [(Mode, &str); 3] = [
+    (Mode::ScreenSpaceOverlay, "Screen Space - Overlay"),
+    (Mode::ScreenSpaceCamera, "Screen Space - Camera"),
+    (Mode::WorldSpace, "World Space"),
+];
+
+pub(crate) fn presented(world: &World) -> Option<Entity> {
+    world.resource::<ExtractedScene>().active_camera
+}
+
+pub(crate) fn issue(world: &World, entity: Entity) -> Option<CanvasIssue> {
+    world.get_resource::<CanvasRuntime>()?.frame().diagnostics().iter().find(|d| d.canvas == entity && d.entity == entity).map(|d| d.reason)
+}
+
+pub(crate) fn property_row(tree: &mut UiTree, parent: UiNodeId, name: &str, title: &str) -> UiNodeId {
+    let width = inspector_available_width(tree, parent);
+    if width >= 260.0 { return prop_row(tree, parent, name, title); }
+    compact_inspector_section(tree, parent, width);
+    let group = tree.spawn(format!("{name}Group"), WidgetKind::Panel, UiStyle { gap: 2.0, flex_shrink: 0.0, ..Default::default() });
+    label(tree, group, &format!("{name}::lbl"), title, pk::TEXT);
+    let row = kit::row(tree, name, 24.0, 4.0, [0.0; 2]);
+    tree.add_child(group, row);
+    tree.add_child(parent, group);
+    row
+}
+
+fn entity_name(world: &World, entity: Entity) -> &str {
+    world.get::<SceneName>(entity).map_or("Camera", |name| name.0.as_str())
+}
+
+fn camera_label(world: &World, entity: Entity, id: u64) -> String {
+    format!("{} (#{id})", entity_name(world, entity))
+}
+
+pub(crate) fn build_rect(tree: &mut UiTree, app: &App, state: &EditorState, body: UiNodeId, entity: Entity, canvas: UiCanvas, rect: RectTransform) {
+    if canvas.render_mode == Mode::WorldSpace {
+        pair(tree, state, body, ["RectWidth", "RectHeight"], "World Size", rect.size_delta);
+        pair(tree, state, body, ["PivotX", "PivotY"], "World Pivot", rect.pivot);
+        if canvas.world_pixels_per_unit > 0.0 {
+            let [w, h] = rect.size_delta.map(|size| size / canvas.world_pixels_per_unit);
+            label(tree, body, "RectReference", &format!("{w:.2} × {h:.2} world units"), pk::MUTED);
+        }
+    } else {
+        let camera = canvas.render_mode == Mode::ScreenSpaceCamera;
+        label(tree, body, "RectDriven", if camera { "Driven by Camera Projection" } else { "Driven by Canvas & Canvas Scaler" }, pk::MUTED);
+        if let Some(layout) = app.world.resource::<CanvasRuntime>().frame().layout(entity) {
+            let [w, h] = layout.logical_size;
+            label(tree, body, "RectReference", &format!("{w:.0} × {h:.0}  ({:.2}×)", layout.scale_factor), pk::HI);
+        }
+    }
+}
+
+pub(crate) fn build_canvas(tree: &mut UiTree, app: &App, state: &EditorState, body: UiNodeId, entity: Entity, canvas: UiCanvas) {
+    let world = &app.world;
+    let mode = canvas.render_mode;
+    let narrow = inspector_available_width(tree, body) < 260.0;
+    let label_mode = MODES.iter().find(|&&(value, _)| value == mode).unwrap().1;
+    picker(tree, state, body, "CanvasRenderModePickBtn", "Render Mode", label_mode);
+    if mode == Mode::ScreenSpaceOverlay { return; }
+
+    let reason = issue(world, entity);
+    let camera = mode == Mode::ScreenSpaceCamera;
+    let binding = canvas.camera_binding;
+    let active = presented(world);
+    let caption = match binding {
+        Binding::Unassigned if camera => "None (Camera Required)".into(),
+        Binding::Unassigned => active.map_or_else(|| "Auto (No Active Camera)".into(), |e| format!("Auto ({})", entity_name(world, e))),
+        Binding::Entity { entity, stable_id } if world.get_entity(entity).is_ok() => camera_label(world, entity, stable_id),
+        Binding::Entity { stable_id, .. } | Binding::Missing(stable_id) => format!("Missing Camera (ID #{stable_id})"),
+    };
+    let title = if camera { "Render Camera" } else { "Event Camera" };
+    let id = "CanvasCameraPickBtn";
+    let row = property_row(tree, body, "CanvasCameraPickBtnRow", title);
+    let open = state.open_menu == OpenMenu::CanvasPicker && state.canvas_picker.as_deref() == Some(id);
+    let lead = match reason {
+        Some(CanvasIssue::CameraMissing) => Some((me_ui::icons::lucide::CIRCLE_X, pk::ERR)),
+        Some(_) => Some((me_ui::icons::lucide::VIDEO, pk::WARN)),
+        None => None,
+    };
+    let control = picker_field(tree, state, id, lead, &caption, open);
+    tree.add_child(row, control);
+    if binding != Binding::Unassigned {
+        let buttons = if narrow {
+            let row = kit::row(tree, "CanvasCameraActions", 24.0, 5.0, [0.0; 2]);
+            tree.add_child(body, row);
+            row
+        } else { row };
+        if binding.target().is_some_and(|e| world.get_entity(e).is_ok()) { action(tree, state, buttons, "CanvasPingCameraBtn", "Select"); }
+        action(tree, state, buttons, "CanvasClearCameraBtn", "Unbind");
+    }
+    if camera {
+        number(tree, state, body, "PlaneDistance", "Plane Distance", canvas.plane_distance);
+        if let Some(camera) = binding.target().and_then(|entity| world.get::<Camera3D>(entity)) {
+            label(tree, body, "CanvasPlaneRange", &format!("Range  ({:.3}, {:.3})", camera.near, camera.far), pk::MUTED);
+        }
+    } else {
+        number(tree, state, body, "WorldPpu", "World PPU", canvas.world_pixels_per_unit);
+    }
+
+    let Some(reason) = reason else {
+        if let Some(camera) = active {
+            label(tree, body, "CanvasStatusBanner::label", &format!("Rendering via {}", entity_name(world, camera)), pk::OK);
+        }
+        return;
+    };
+    let banner = tree.spawn("CanvasStatusBanner", WidgetKind::Panel, UiStyle { gap: 3.0, flex_shrink: 0.0, ..Default::default() });
+    tree.add_child(body, banner);
+    label(tree, banner, "CanvasStatusBanner::reason", &format!("{reason:?}"), issue_color(reason));
+    let (message, fix) = match reason {
+        CanvasIssue::CameraRequired | CanvasIssue::CameraMissing | CanvasIssue::CameraNotPresented =>
+            ("Assign the presenting camera.", active.map(|_| ("CanvasBindActiveCamBtn", "Bind Active Camera"))),
+        CanvasIssue::NoPresentedSceneCamera => ("Game needs a scene camera.", Some(("GameCreateCam2DBtn", "Create 2D Camera"))),
+        CanvasIssue::CameraInactive => ("Enable the camera and its parents.", None),
+        CanvasIssue::CameraComponentMissing => ("Add a Camera component.", None),
+        CanvasIssue::InvalidPlaneDistance => ("Use a distance inside the clip range.", Some(("CanvasClampPlaneBtn", "Fit Plane Distance"))),
+        CanvasIssue::InvalidCanvasTransform => ("Check world size, scale and PPU.", Some(("CanvasFixWorldSizeBtn", "Set 200 × 120"))),
+        CanvasIssue::InvalidProjection => ("Check the camera projection.", None),
+    };
+    let wrap_width = inspector_available_width(tree, body) - 20.0;
+    let mut line = String::new();
+    for word in message.split_whitespace() {
+        let next = if line.is_empty() { word.to_owned() } else { format!("{line} {word}") };
+        if !line.is_empty() && kit::measure(&next, 11.0, FontKind::Sans) > wrap_width {
+            label(tree, banner, "CanvasStatusBanner::help", &line, pk::TEXT);
+            line = word.to_owned();
+        } else {
+            line = next;
+        }
+    }
+    label(tree, banner, "CanvasStatusBanner::help", &line, pk::TEXT);
+    if let Some((id, caption)) = fix { action(tree, state, banner, id, caption); }
+}
+
+pub(crate) fn rotation(tree: &mut UiTree, state: &EditorState, body: UiNodeId, rect: RectTransform, continuous: bool) {
+    let row = field(tree, state, body, "RectRotZ", "Rotation Z", &rect.rotation_degrees.to_string(), 24.0);
+    action(tree, state, row, "RectRotResetBtn", "0°");
+    action(tree, state, row, "RectRotStep90Btn", "+90°");
+    if !rect.rotation_degrees.is_finite() {
+        label(tree, body, "RectRotZ::invalid", "Non-finite Rotation Z", pk::ERR);
+    } else if continuous {
+        label(tree, body, "RectRotZ::continuous", "Rotated edges use continuous pixels", pk::MUTED);
+    }
+}
+
+fn camera_id(world: &World, camera: Entity) -> u64 {
+    world.archetypes().iter().flat_map(|a| a.entities()).filter_map(|e| world.get::<UiCanvas>(e.id())).find_map(|canvas| match canvas.camera_binding {
+        Binding::Entity { entity, stable_id } if entity == camera => Some(stable_id),
+        _ => None,
+    }).unwrap_or(camera.to_bits())
+}
+
+fn hierarchy_key(world: &World, entity: Entity) -> Vec<(u32, usize, u32)> {
+    let mut key = Vec::new();
+    let mut node = Some(entity);
+    while let Some(e) = node.filter(|_| key.len() < world.entities().len() as usize) {
+        key.push(order_key(world, e));
+        node = world.get::<ParentEntity>(e).map(|parent| parent.0);
+    }
+    key.reverse();
+    key
+}
+
+pub(crate) fn picker_entries(state: &EditorState, app: &App, picker: &str) -> Option<Vec<MenuEntry>> {
+    match picker {
+        "CanvasRenderModePickBtn" => Some(MODES.iter().enumerate().map(|(i, (_, name))| item(format!("CanvasPick_{picker}_{i}"), None, *name, "")).collect()),
+        "CanvasCameraPickBtn" => {
+            let world = &app.world;
+            let camera_mode = state.inspected_entity().and_then(|e| world.get::<UiCanvas>(e)).is_some_and(|c| c.render_mode == Mode::ScreenSpaceCamera);
+            let mut entries = vec![item(format!("CanvasPick_{picker}_none"), None, if camera_mode { "None (Camera Required)" } else { "None (Auto)" }, "")];
+            let mut cameras: Vec<_> = world.archetypes().iter().flat_map(|a| a.entities()).map(|e| e.id()).filter(|e| world.get::<Camera3D>(*e).is_some()).collect();
+            cameras.sort_by_cached_key(|&e| hierarchy_key(world, e));
+            let page = state.canvas_picker_page.min(cameras.len().saturating_sub(1) / 16);
+            let active = presented(world);
+            let total = cameras.len();
+            for entity in cameras.into_iter().skip(page * 16).take(16) {
+                let camera = world.get::<Camera3D>(entity).unwrap();
+                let status = if active == Some(entity) { "Presenting" } else if camera.active && EditorState::is_entity_active(app, entity) { "Active" } else { "Inactive" };
+                let caption = format!("{} · {:?} · {status}", camera_label(world, entity, camera_id(world, entity)), camera.projection);
+                entries.push(item(format!("CanvasPick_{picker}_{}", entity.to_bits()), None, &caption, ""));
+            }
+            if (page + 1) * 16 < total { entries.push(item("CanvasPickerNext", None, "Next", "")); }
+            if page > 0 { entries.push(item("CanvasPickerPrevious", None, "Previous", "")); }
+            Some(entries)
+        }
+        _ => None,
+    }
+}
+
+pub(crate) fn bind_camera(state: &mut EditorState, app: &mut App, canvas: Entity, target: Option<Entity>) {
+    let Some(mut authored) = app.world.get::<UiCanvas>(canvas).copied() else { return };
+    let binding = match target {
+        Some(entity) if app.world.get::<Camera3D>(entity).is_some() => Binding::Entity { entity, stable_id: camera_id(&app.world, entity) },
+        Some(_) => return,
+        None => Binding::Unassigned,
+    };
+    if authored.camera_binding == binding { return; }
+    authored.camera_binding = binding;
+    edit_components(state, app, canvas, "Bind Canvas Camera", [Edit::Canvas(Some(authored))]);
+}
+
+pub(crate) fn handle_command(name: &str, state: &mut EditorState, app: &mut App, entity: Entity) -> bool {
+    match name {
+        "CanvasClearCameraBtn" => bind_camera(state, app, entity, None),
+        "CanvasBindActiveCamBtn" => { if let Some(camera) = presented(&app.world) { bind_camera(state, app, entity, Some(camera)); } }
+        "CanvasPingCameraBtn" => {
+            if let Some(camera) = app.world.get::<UiCanvas>(entity).and_then(|c| c.camera_binding.target()).filter(|e| app.world.get_entity(*e).is_ok()) {
+                select_in_hierarchy(state, app, camera);
+            }
+        }
+        "CanvasClampPlaneBtn" => {
+            if let Some(mut canvas) = app.world.get::<UiCanvas>(entity).copied()
+                && let Some(camera) = canvas.camera_binding.target().and_then(|e| app.world.get::<Camera3D>(e))
+            {
+                let (near, far) = (camera.near, camera.far);
+                canvas.plane_distance = if near < 1.0 && 1.0 < far { 1.0 } else { near + (far - near) * 0.5 };
+                edit_components(state, app, entity, "Fit Canvas Plane Distance", [Edit::Canvas(Some(canvas))]);
+            }
+        }
+        "CanvasFixWorldSizeBtn" => {
+            if let Some(mut rect) = app.world.get::<RectTransform>(entity).copied() {
+                rect.size_delta = [200.0, 120.0];
+                edit_components(state, app, entity, "Set World Canvas Size", [Edit::Rect(Some(rect))]);
+            }
+        }
+        "RectRotResetBtn" | "RectRotStep90Btn" => {
+            if let Some(mut rect) = app.world.get::<RectTransform>(entity).copied() {
+                rect.rotation_degrees = if name == "RectRotResetBtn" { 0.0 } else { rect.rotation_degrees + 90.0 };
+                if rect.rotation_degrees.is_finite() { edit_components(state, app, entity, "Rotate Rect", [Edit::Rect(Some(rect))]); }
+            }
+        }
+        _ => return false,
+    }
+    true
+}
+
+pub(crate) fn select_in_hierarchy(state: &mut EditorState, app: &App, entity: Entity) {
+    let mut parent = app.world.get::<ParentEntity>(entity);
+    for _ in 0..app.world.entities().len() {
+        let Some(ancestor) = parent else { break; };
+        state.collapsed_nodes.remove(&ancestor.0.to_bits());
+        parent = app.world.get::<ParentEntity>(ancestor.0);
+    }
+    state.collapsed_nodes.remove(&crate::panels::SCENE_ROOT_KEY);
+    state.select_entity(Some(entity), app);
+    state.focus_panel = FocusPanel::Hierarchy;
+}
+
+pub(crate) fn apply_picker(state: &mut EditorState, app: &mut App, entity: Entity, picker: &str, value: &str) -> bool {
+    match picker {
+        "CanvasCameraPickBtn" => {
+            if value == "none" { bind_camera(state, app, entity, None); }
+            else if let Ok(bits) = value.parse() && let Some(camera) = Entity::try_from_bits(bits) { bind_camera(state, app, entity, Some(camera)); }
+        }
+        "CanvasRenderModePickBtn" => {
+            if let Some(&mode) = value.parse::<usize>().ok().and_then(|i| MODES.get(i)).map(|(mode, _)| mode)
+                && let Some(mut canvas) = app.world.get::<UiCanvas>(entity).copied() && canvas.render_mode != mode
+            {
+                canvas.render_mode = mode;
+                edit_components(state, app, entity, "Change Canvas Render Mode", [Edit::Canvas(Some(canvas))]);
+            }
+        }
+        _ => return false,
+    }
+    true
+}
+
+pub(crate) fn issue_color(reason: CanvasIssue) -> [f32; 4] {
+    match reason {
+        CanvasIssue::CameraMissing | CanvasIssue::InvalidCanvasTransform | CanvasIssue::InvalidPlaneDistance | CanvasIssue::InvalidProjection => pk::ERR,
+        _ => pk::WARN,
+    }
+}
+
+pub(crate) fn badge(world: &World, entity: Entity) -> Option<(String, [f32; 4])> {
+    if let Some(canvas) = world.get::<UiCanvas>(entity) {
+        if let Some(reason) = issue(world, entity) {
+            let caption = match reason {
+                CanvasIssue::CameraRequired | CanvasIssue::NoPresentedSceneCamera => "NoCam",
+                CanvasIssue::CameraMissing => "MissCam",
+                CanvasIssue::CameraInactive => "CamOff",
+                CanvasIssue::CameraComponentMissing => "NoComp",
+                CanvasIssue::CameraNotPresented => "NotPres",
+                CanvasIssue::InvalidPlaneDistance => "Plane",
+                CanvasIssue::InvalidCanvasTransform => "BadTRS",
+                CanvasIssue::InvalidProjection => "BadProj",
+            };
+            return Some((caption.into(), issue_color(reason)));
+        }
+        let name = match canvas.render_mode { Mode::ScreenSpaceOverlay => "Overlay", Mode::ScreenSpaceCamera => "Cam", Mode::WorldSpace => "World" };
+        return Some((if canvas.sorting_order == 0 { name.into() } else { format!("{name}:{}", canvas.sorting_order) }, pk::IC_CANVAS));
+    }
+    world.get::<me_scene::UiImage>(entity).filter(|i| i.clip_children).map(|_| {
+        let rotated = world.get::<RectTransform>(entity).is_some_and(|rect| rect.rotation_degrees != 0.0);
+        (if rotated { "Clip·Rot" } else { "Clip" }.into(), pk::IC_CANVAS)
+    })
+}

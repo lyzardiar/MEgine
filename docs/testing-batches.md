@@ -434,7 +434,13 @@ python "$proof/verify-narrow.py" --bin $bin --candidate a1eb00a
 
 进阶 Canvas 联调在 `tmp/task-126ce689-canvas-joint/` 把 `6ec7592` 的场景契约和 `42179f1` 的渲染契约叠加到固定候选。源码和夹具应用通过，台账同区段的合并冲突待正式集成时合并记录。`cargo check --locked --offline -p me-editor -p me-player` 退出 0，`cargo test --locked --offline -p me-scene --lib` 13 通过、0 失败。运行 `cargo test --locked --offline -p me-render --test pixel_perfect_frame` 时，默认 DX12 路径 3 通过、1 失败，FXC 对 PBR 着色器报 X3511。用隔离工作树的 `canvas-joint-vulkan-probe.patch` 选用 Vulkan 后复测 4 通过、0 失败，包含最终像素目标的整数留边和 1:1 裁切。探针已从源码撤回，两种后端的日志均保存在 `bin-a1eb00a/canvas-joint-*.log`。
 
-本项纳入批次 6 的图集补充，计数 **2/3**。进阶 Canvas 运行时分支仍在开发，联合运行验收和原生拖放继续排队。
+本项纳入批次 6 的图集补充，计数 **2/3**。原生拖放继续排队。
+
+##### 进阶 Canvas 投影、裁剪与输入（`task_1b3d126a`）
+
+- 变更位于 `crates/me-{scene,render,gpu,ui,ui-bridge,editor,player}/`、`Cargo.lock`、`crates/me-scene/tests/fixtures/legacy-v4.*` 和 `assets/canvas-render-modes/scenes/Main.mscene.ron{,.meta}`。场景写入 v5，兼容读取 v2／v3／v4。共享运行时以同帧出图相机计算 World／Camera／Overlay 并保序绘制，按绘制逆序处理有向裁剪和指针命中。相机绑定随保存、删除撤销及 Play／Stop 恢复。
+- 待验证 1280×720、1024×768 的 Editor／Player 双端色样、按钮点击和状态标记，覆盖相机缺失、旋转裁剪、顺序 Resize、模拟 DPI、保存重开、Play／Stop 和 Phase 2A 回归。风险集中在投影矩形与可见范围、宿主事件顺序及相机句柄生命周期。
+- 执行 `cargo build --locked --offline --release -p me-editor -p me-player -p me-cli`，以 `me-editor --nographics --verify-canvas-render-modes` 和 Player `--headless-capture`／`--canvas-event-script` 运行固定夹具，证据位于 `tmp/docs-artifacts/testing-batches/canvas-render-modes/`。本项提交后批次 6 累计 **3/3，待合并验证**。
 
 ### B001 合并验证进度（2026-10-23）
 

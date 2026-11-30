@@ -19,6 +19,10 @@ impl EditorState {
     pub fn select_entity(&mut self, entity: Option<me_ecs::Entity>, app: &App) {
         if self.selected != entity && !self.inspector_locked {
             self.insp_scroll = 0.0;
+            if self.focused_input == crate::state::FocusedInput::InspectorCanvas {
+                self.focused_input = crate::state::FocusedInput::None;
+                self.numeric_field = None;
+            }
         }
         self.selected = entity;
         if let Some(e) = entity {
@@ -85,6 +89,8 @@ impl EditorState {
 
     pub(crate) fn reset_scene_editor_state(&mut self, app: &mut App) {
         app.world.insert_resource(TransactionLog::default());
+        self.release_game_input();
+        app.world.insert_resource(me_ui_bridge::CanvasRuntime::default());
         self.scene_dirty = false;
         self.scene_is_2d = false;
         self.scene_is_iso = false;

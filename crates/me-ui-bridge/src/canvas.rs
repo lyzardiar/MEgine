@@ -1,26 +1,111 @@
-//! Scene hierarchy extraction, Canvas frame layout and pixel pointer routing.
+//! Layout and projection shared by Canvas drawing, hit testing and editing tools.
 
-use crate::canvas_actions::{ButtonHistory, CanvasClick, sync_demo_counters};
+use crate::canvas_projection::{CanvasProjection, ScreenMap, axis_aligned, bounds, snap_to_screen};
 use bevy_ecs::prelude::*;
-use me_ecs::{ParentEntity, SceneActive, SiblingIndex, SiblingOrdinal, sibling_sort_key};
-use me_scene::{CanvasRenderMode, CanvasScaleMode, CanvasScaler, RectTransform, UiButton, UiCanvas, UiImage, UiText};
+use me_base::{Mat3, Mat4, Vec2, Vec3};
+use me_ecs::{ParentEntity, SceneActive, SiblingIndex, SiblingOrdinal, WorldTransform, sibling_sort_key};
+use me_render::{Camera3D, ExtractedScene, FrameCamera};
+use me_scene::{CanvasRenderMode, CanvasScaleMode, CanvasScaler, RectTransform, RuntimeCanvasCameraBinding, SceneName, UiButton, UiCanvas, UiImage, UiText};
 use me_ui::UiRect;
-use me_ui::pointer::{ButtonPointer, ButtonState, PointerAction};
+use me_ui::canvas_clip::{CanvasClip, ClipChainId};
 use me_ui::rect_layout::{CanvasLayout, CanvasRect, CanvasScaleSpec, CanvasViewport, RectTransformSpec, contains_pixel, intersect_rect};
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
+
+#[derive(Clone, Copy, Debug)]
+pub struct CanvasView {
+    pub id: u64,
+    pub viewport: CanvasViewport,
+    pub camera: Option<FrameCamera>,
+    /// Retains the extraction's selected identity when its matrices fail validation.
+    pub presented_camera: Option<Entity>,
+    /// Optional Scene camera for editing World canvases independently of the Game binding.
+    pub world_preview: Option<FrameCamera>,
+}
+
+impl CanvasView {
+    pub fn new(id: u64, viewport: CanvasViewport, camera: Option<FrameCamera>) -> Self {
+        Self { id, viewport, camera, presented_camera: camera.and_then(|camera| camera.entity), world_preview: None }
+    }
+
+    pub fn from_extracted(id: u64, viewport: CanvasViewport, scene: &ExtractedScene, max_texture_side: u32) -> Self {
+        Self { presented_camera: scene.active_camera, ..Self::new(id, viewport, scene.frame_camera(viewport.target_size, max_texture_side)) }
+    }
+}
+
+impl From<CanvasViewport> for CanvasView {
+    fn from(viewport: CanvasViewport) -> Self { Self::new(0, viewport, None) }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum CanvasIssue {
+    CameraRequired,
+    NoPresentedSceneCamera,
+    CameraMissing,
+    CameraComponentMissing,
+    CameraInactive,
+    CameraNotPresented,
+    InvalidProjection,
+    InvalidCanvasTransform,
+    InvalidPlaneDistance,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct CanvasDiagnostic {
+    pub view_id: u64,
+    pub canvas: Entity,
+    pub name: String,
+    pub entity: Entity,
+    pub mode: CanvasRenderMode,
+    pub binding: RuntimeCanvasCameraBinding,
+    pub reason: CanvasIssue,
+}
+
+impl CanvasDiagnostic {
+    pub fn binding_id(&self) -> Option<u64> {
+        match self.binding {
+            RuntimeCanvasCameraBinding::Unassigned => None,
+            RuntimeCanvasCameraBinding::Entity { stable_id, .. } | RuntimeCanvasCameraBinding::Missing(stable_id) => Some(stable_id),
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug)]
+pub struct CanvasRoot {
+    pub entity: Entity,
+    pub mode: CanvasRenderMode,
+    pub sorting_order: i32,
+    pub depth: f32,
+    pub layout: CanvasLayout,
+    pub local_rect: CanvasRect,
+    pub(crate) projection: CanvasProjection,
+}
 
 #[derive(Clone, Copy, Debug)]
 pub struct CanvasNode {
     pub entity: Entity,
     pub canvas: Entity,
+    /// The solved rect in parent space, in root coordinates along the legacy path.
     pub logical_rect: CanvasRect,
     pub parent_rect: CanvasRect,
+    pub parent_local_rect: CanvasRect,
     pub target_rect: UiRect,
+    /// Exact axis-aligned inherited clip for the legacy path, otherwise the viewport's coarse clip.
     pub clip: Option<UiRect>,
+    pub clip_chain: Option<ClipChainId>,
+    pub local_rect: CanvasRect,
+    /// Unsnapped transform, for authoring relative to the parent.
+    pub plane_from_parent: Mat3,
+    pub plane_from_local: Mat3,
+    /// Inverse of the rendered transform, including any screen-space edge snapping.
+    pub local_from_plane: Option<Mat3>,
+    pub(crate) paint_to_plane: Mat3,
+    pub(crate) root_index: usize,
+    pub(crate) legacy: bool,
     pub(crate) target_scale_y: f32,
     pub(crate) pixel_perfect: bool,
     raycast_target: bool,
     button: Option<Entity>,
+    button_interactable: bool,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -30,116 +115,335 @@ pub struct CanvasHit {
     pub button: Option<Entity>,
 }
 
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct CanvasHitDetail {
+    pub entity: Entity,
+    pub canvas: Entity,
+    pub button: Option<Entity>,
+    /// An accepted hit blocks lower layers even if this flag is false.
+    pub interactable: bool,
+    pub point: CanvasLocalPoint,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct CanvasLocalPoint {
+    pub target: [f32; 2],
+    pub plane: [f32; 2],
+    pub local: [f32; 2],
+    pub in_view: bool,
+    pub in_frustum: bool,
+    pub in_rect: bool,
+    pub in_clip: bool,
+}
+
 #[derive(Default)]
 pub struct CanvasFrame {
+    pub roots: Vec<CanvasRoot>,
     pub nodes: Vec<CanvasNode>,
-    viewport: Option<CanvasViewport>,
-    layouts: HashMap<Entity, CanvasLayout>,
+    pub(crate) view: Option<CanvasView>,
+    pub(crate) clips: CanvasClip,
+    pub(crate) owners: HashMap<Entity, Entity>,
+    pub(crate) diagnostics: Vec<CanvasDiagnostic>,
+    node_indices: HashMap<Entity, usize>,
 }
 
 impl CanvasFrame {
-    pub fn node(&self, entity: Entity) -> Option<&CanvasNode> {
-        self.nodes.iter().find(|node| node.entity == entity)
+    pub fn view(&self) -> Option<CanvasView> { self.view }
+    pub fn node(&self, entity: Entity) -> Option<&CanvasNode> { self.nodes.get(*self.node_indices.get(&entity)?) }
+    pub fn root(&self, entity: Entity) -> Option<&CanvasRoot> { self.roots.iter().find(|root| root.entity == entity) }
+    pub fn layout(&self, canvas: Entity) -> Option<CanvasLayout> { Some(self.root(canvas)?.layout) }
+    pub fn clips(&self) -> &CanvasClip { &self.clips }
+    pub fn diagnostics(&self) -> &[CanvasDiagnostic] { &self.diagnostics }
+
+    /// Project from the node's Y-up local space to final target pixels, including edge snapping.
+    pub fn project_local(&self, entity: Entity, local: [f32; 2]) -> Option<[f32; 2]> {
+        let node = self.node(entity)?;
+        let projection = self.roots[node.root_index].projection;
+        Some(projection.project(node.paint_to_plane.transform_point2(local.into()))?.to_array())
     }
 
-    pub fn layout(&self, canvas: Entity) -> Option<CanvasLayout> {
-        self.layouts.get(&canvas).copied()
+    /// Project a point in the root's common plane, for Clip and authoring guides.
+    pub fn project_plane(&self, canvas: Entity, plane: [f32; 2]) -> Option<[f32; 2]> {
+        Some(self.root(canvas)?.projection.project(plane.into())?.to_array())
     }
 
-    pub fn hit_test(&self, window_pixel: [f32; 2]) -> Option<CanvasHit> {
-        let pixel = self.viewport?.window_to_target(window_pixel)?;
-        self.nodes.iter().rev().find(|node| {
-            node.raycast_target && contains_pixel(node.target_rect, pixel) && node.clip.is_some_and(|clip| contains_pixel(clip, pixel))
-        }).map(|node| CanvasHit { entity: node.entity, button: node.button })
-    }
-}
-
-/// One shared runtime for each game view. The host lays out before routing events and drawing.
-#[derive(Resource, Default)]
-pub struct CanvasRuntime {
-    frame: CanvasFrame,
-    pointer: ButtonPointer<Entity>,
-    pointer_position: Option<[f32; 2]>,
-    history: HashMap<Entity, ButtonHistory>,
-}
-
-impl CanvasRuntime {
-    /// Start a play session after the host has loaded the scene or captured its edit snapshot.
-    pub fn begin_play(&mut self, world: &mut World) {
-        self.reset_interaction();
-        sync_demo_counters(world);
+    /// Return the plane intersection even outside the rect, Clip chain, viewport or clip depth.
+    pub fn window_to_local(&self, entity: Entity, window: [f32; 2]) -> Option<CanvasLocalPoint> {
+        let node = self.node(entity)?;
+        let viewport = self.view?.viewport;
+        let old_target = viewport.window_to_target(window);
+        let mut target = viewport.window_to_target_unbounded(window)?;
+        if node.legacy { target = old_target.unwrap_or(target); }
+        let sample = self.roots[node.root_index].projection.unproject(target.into())?;
+        self.local_at(node, target, old_target, sample)
     }
 
-    pub fn frame(&self) -> &CanvasFrame {
-        &self.frame
+    pub fn window_to_parent(&self, entity: Entity, window: [f32; 2]) -> Option<[f32; 2]> {
+        let node = self.node(entity)?;
+        let point = self.window_to_local(entity, window)?;
+        Some(node.plane_from_parent.try_inverse()?.transform_point2(point.plane.into()).to_array())
     }
 
-    /// Use a full target viewport in Player and the letterboxed game slot in Editor.
-    pub fn layout_frame(&mut self, world: &mut World, viewport: CanvasViewport) -> &CanvasFrame {
-        self.frame.nodes.clear();
-        self.frame.layouts.clear();
-        self.frame.viewport = Some(viewport);
-        if world.query::<&UiCanvas>().iter(world).next().is_some() {
-            let hierarchy = CanvasHierarchy::extract(world);
-            let mut canvases: Vec<_> = hierarchy.active_preorder.iter().enumerate()
-                .filter_map(|(index, &entity)| Some((entity, world.get::<UiCanvas>(entity)?, index)))
-                .filter(|(_, canvas, _)| canvas.render_mode == CanvasRenderMode::ScreenSpaceOverlay)
-                .collect();
-            canvases.sort_unstable_by_key(|&(_, canvas, index)| (canvas.sorting_order, index));
-            for (entity, canvas, _) in canvases {
-                self.frame.extract_canvas(world, &hierarchy, entity, canvas, viewport);
+    fn local_at(&self, node: &CanvasNode, target: [f32; 2], old_target: Option<[f32; 2]>, (plane, in_frustum): (Vec2, bool)) -> Option<CanvasLocalPoint> {
+        let projection = self.roots[node.root_index].projection;
+        let local = node.local_from_plane?.transform_point2(plane);
+        if !local.is_finite() { return None; }
+        let (in_view, in_rect, in_clip) = if node.legacy {
+            let pixel = old_target.unwrap_or(target);
+            (old_target.is_some(), contains_pixel(node.target_rect, pixel), node.clip.is_some_and(|clip| contains_pixel(clip, pixel)))
+        } else {
+            (contains_pixel(projection.visible, target), node.local_rect.contains(local), self.clips.contains(node.clip_chain, plane))
+        };
+        Some(CanvasLocalPoint { target, plane: plane.to_array(), local: local.to_array(), in_view, in_frustum, in_rect, in_clip })
+    }
+
+    pub fn hit_test_detail(&self, window: [f32; 2]) -> Option<CanvasHitDetail> {
+        let viewport = self.view?.viewport;
+        let target = viewport.window_to_target_unbounded(window)?;
+        let old_target = viewport.window_to_target(window);
+        let mut current_root = None;
+        let mut sample = None;
+        self.nodes.iter().rev().filter(|node| node.raycast_target).find_map(|node| {
+            let projection = self.roots[node.root_index].projection;
+            let point = if node.legacy {
+                let pixel = old_target?;
+                if !contains_pixel(node.target_rect, pixel) || !node.clip.is_some_and(|clip| contains_pixel(clip, pixel)) { return None; }
+                self.local_at(node, pixel, old_target, projection.unproject(pixel.into())?)?
+            } else {
+                if !contains_pixel(projection.visible, target) { return None; }
+                if current_root != Some(node.root_index) {
+                    current_root = Some(node.root_index);
+                    sample = projection.unproject(target.into());
+                }
+                self.local_at(node, target, old_target, sample?)?
+            };
+            (point.in_view && point.in_frustum && point.in_rect && point.in_clip).then_some(CanvasHitDetail {
+                entity: node.entity, canvas: node.canvas, button: node.button, interactable: node.button_interactable, point,
+            })
+        })
+    }
+
+    pub fn hit_test(&self, window: [f32; 2]) -> Option<CanvasHit> {
+        self.hit_test_detail(window).map(|hit| CanvasHit { entity: hit.entity, button: hit.button })
+    }
+
+    pub(crate) fn rebuild(&mut self, world: &mut World, view: CanvasView) {
+        self.nodes.clear();
+        self.roots.clear();
+        self.owners.clear();
+        self.clips.clear();
+        self.node_indices.clear();
+        self.diagnostics.clear();
+        self.view = Some(view);
+        if !view.viewport.is_valid() || world.query::<&UiCanvas>().iter(world).next().is_none() { return; }
+        let hierarchy = CanvasHierarchy::extract(world);
+        let mut roots = Vec::new();
+        for &entity in &hierarchy.active_preorder {
+            let Some(canvas) = world.get::<UiCanvas>(entity) else { continue; };
+            match prepare_root(world, &hierarchy, view, entity, *canvas) {
+                Ok(Some(root)) => roots.push(root),
+                Ok(None) => {}
+                Err(reason) => self.report(world, view.id, entity, entity, *canvas, reason),
             }
         }
-        self.pointer.retain_capture(|entity| self.frame.node(entity).is_some() && enabled_button(world, entity));
-        self.pointer.update(self.enabled_hit(world, self.pointer_position), PointerAction::Move);
-        &self.frame
-    }
-
-    /// Pass physical window pixels. A missing position represents a cursor outside the window.
-    pub fn handle_pointer(&mut self, world: &mut World, position: Option<[f32; 2]>, action: PointerAction) -> Option<CanvasClick> {
-        if action.cancels_capture() {
-            self.cancel_pointer();
-            return None;
+        roots.sort_by(|a, b| {
+            mode_order(a.mode).cmp(&mode_order(b.mode)).then_with(|| a.sorting_order.cmp(&b.sorting_order))
+                .then_with(|| b.depth.partial_cmp(&a.depth).unwrap_or(std::cmp::Ordering::Equal))
+        });
+        self.roots = roots;
+        for index in 0..self.roots.len() {
+            self.append_root(world, &hierarchy, view, index);
         }
-        self.pointer_position = position;
-        let button = self.pointer.update(self.enabled_hit(world, position), action)?;
-        let history = self.history.entry(button).or_default();
-        let (click, hierarchy_changed) = history.dispatch(world, button);
-        if hierarchy_changed && let Some(viewport) = self.frame.viewport {
-            self.layout_frame(world, viewport);
+    }
+
+    fn report(&mut self, world: &World, view_id: u64, canvas: Entity, entity: Entity, authored: UiCanvas, reason: CanvasIssue) {
+        self.diagnostics.push(CanvasDiagnostic {
+            view_id, canvas, entity, mode: authored.render_mode, binding: authored.camera_binding, reason,
+            name: world.get::<SceneName>(canvas).map_or_else(String::new, |name| name.0.clone()),
+        });
+    }
+
+    fn append_root(&mut self, world: &World, hierarchy: &CanvasHierarchy, view: CanvasView, root_index: usize) {
+        let root = self.roots[root_index];
+        let authored = *world.get::<UiCanvas>(root.entity).unwrap();
+        let overlay = root.mode == CanvasRenderMode::ScreenSpaceOverlay;
+        let mut stack = vec![Branch {
+            entity: root.entity, parent_local: root.local_rect, parent_logical: root.local_rect, plane_from_parent: Mat3::IDENTITY,
+            clip: Some(root.projection.visible), chain: None, button: None, legacy: overlay,
+        }];
+        while let Some(branch) = stack.pop() {
+            let entity = branch.entity;
+            let is_root = entity == root.entity;
+            if !is_root && (world.get::<UiCanvas>(entity).is_some() || !hierarchy.active.contains(&entity)) { continue; }
+            let button = if world.get::<UiButton>(entity).is_some() { Some(entity) } else { branch.button };
+            let authored_rect = world.get::<RectTransform>(entity).filter(|_| !is_root);
+            let mut child = Branch { button, ..branch };
+            if is_root || authored_rect.is_some() {
+                let angle = authored_rect.map_or(0.0, |rect| rect.rotation_degrees % 360.0);
+                if !angle.is_finite() || authored_rect.is_some_and(|r| ![r.anchor_min, r.anchor_max, r.pivot, r.anchored_position, r.size_delta].into_iter().flatten().all(f32::is_finite)) {
+                    self.report(world, view.id, root.entity, entity, authored, CanvasIssue::InvalidCanvasTransform);
+                    continue;
+                }
+                let legacy = branch.legacy && angle == 0.0;
+                let (local_rect, placed, plane_from_local) = authored_rect.map_or(
+                    (root.local_rect, root.local_rect, Mat3::IDENTITY),
+                    |rect| place_node(branch, rect, angle),
+                );
+                let logical_rect = if legacy { authored_rect.map_or(root.local_rect, |rect| rect_spec(rect).solve(branch.parent_logical)) } else { placed };
+                if !plane_from_local.is_finite() || !local_rect.size().is_finite() || !logical_rect.size().is_finite() {
+                    self.report(world, view.id, root.entity, entity, authored, CanvasIssue::InvalidCanvasTransform);
+                    continue;
+                }
+                let (paint_to_plane, target_rect) = paint_geometry(root, authored, local_rect, logical_rect, plane_from_local, legacy);
+                let local_from_plane = paint_to_plane.try_inverse().filter(Mat3::is_finite);
+                let clip = if legacy { branch.clip } else { Some(root.projection.visible) };
+                let image = world.get::<UiImage>(entity);
+                let raycast_target = image.is_some_and(|image| image.raycast_target) || world.get::<UiText>(entity).is_some_and(|text| text.raycast_target);
+                let button_interactable = button.and_then(|button| world.get::<UiButton>(button)).is_some_and(|button| button.interactable);
+                self.node_indices.insert(entity, self.nodes.len());
+                self.nodes.push(CanvasNode {
+                    entity, canvas: root.entity, logical_rect, parent_rect: if legacy { branch.parent_logical } else { branch.parent_local }, parent_local_rect: branch.parent_local,
+                    target_rect, clip, clip_chain: branch.chain, local_rect, plane_from_parent: branch.plane_from_parent, plane_from_local,
+                    local_from_plane, paint_to_plane, root_index, legacy, pixel_perfect: legacy && authored.pixel_perfect,
+                    target_scale_y: if legacy { root.layout.target_scale()[1] } else { 1.0 }, raycast_target, button, button_interactable,
+                });
+                child = Branch { parent_local: local_rect, parent_logical: logical_rect, plane_from_parent: plane_from_local, legacy, ..child };
+                if image.is_some_and(|image| image.clip_children) {
+                    child.chain = Some(self.clips.push_rect(branch.chain, local_rect, local_from_plane));
+                    if legacy { child.clip = branch.clip.and_then(|clip| intersect_rect(clip, target_rect)); }
+                }
+            }
+            self.owners.insert(entity, root.entity);
+            if let Some(children) = hierarchy.children.get(&entity) {
+                stack.extend(children.iter().rev().map(|&(_, entity)| Branch { entity, ..child }));
+            }
         }
-        Some(click)
-    }
-
-    pub fn button_state(&self, entity: Entity, interactable: bool) -> ButtonState {
-        self.pointer.state(entity, interactable)
-    }
-
-    /// Clear capture and hover on focus loss, editor Pause, or input cancellation.
-    pub fn cancel_pointer(&mut self) {
-        self.pointer = ButtonPointer::default();
-        self.pointer_position = None;
-    }
-
-    /// Reset a play session on Stop, restart or scene replacement.
-    pub fn reset_interaction(&mut self) {
-        self.cancel_pointer();
-        self.history.clear();
-        self.frame = CanvasFrame::default();
-    }
-
-    fn enabled_hit(&self, world: &World, position: Option<[f32; 2]>) -> Option<Entity> {
-        self.frame.hit_test(position?)?.button.filter(|&entity| enabled_button(world, entity))
     }
 }
 
-fn enabled_button(world: &World, entity: Entity) -> bool {
-    world.get::<UiButton>(entity).is_some_and(|button| button.interactable)
+fn mode_order(mode: CanvasRenderMode) -> u8 {
+    match mode {
+        CanvasRenderMode::WorldSpace => 0,
+        CanvasRenderMode::ScreenSpaceCamera => 1,
+        CanvasRenderMode::ScreenSpaceOverlay => 2,
+    }
+}
+
+/// Build a standalone frame for drawing, tool guides and hit testing.
+pub fn layout_frame(world: &mut World, view: CanvasView) -> CanvasFrame {
+    let mut frame = CanvasFrame::default();
+    frame.rebuild(world, view);
+    frame
+}
+
+fn prepare_root(world: &World, hierarchy: &CanvasHierarchy, view: CanvasView, entity: Entity, canvas: UiCanvas) -> Result<Option<CanvasRoot>, CanvasIssue> {
+    let viewport = view.viewport;
+    let target_size = viewport.target_size;
+    let mode = canvas.render_mode;
+    let (layout, local_rect, projection, depth) = if mode == CanvasRenderMode::ScreenSpaceOverlay {
+        let layout = canvas_layout(world, entity, viewport);
+        let screen = ScreenMap { rect: viewport.target_rect(), size: valid_size(layout.logical_size)? };
+        (layout, layout.root(), CanvasProjection::overlay(target_size, screen), 0.0)
+    } else {
+        let camera = match view.world_preview {
+            Some(camera) if mode == CanvasRenderMode::WorldSpace => camera,
+            _ => bound_camera(world, hierarchy, view, canvas)?,
+        };
+        if camera.visible_rect[2..].contains(&0) || camera.projection_rect[2..].contains(&0) { return Ok(None); }
+        if mode == CanvasRenderMode::ScreenSpaceCamera {
+            let d = canvas.plane_distance;
+            if !d.is_finite() || d <= camera.near || d >= camera.far { return Err(CanvasIssue::InvalidPlaneDistance); }
+            let [x, y, w, h] = camera.projection_rect.map(|v| v as f32);
+            let mut slot = viewport.window_slot;
+            slot.width *= w / target_size[0] as f32;
+            slot.height *= h / target_size[1] as f32;
+            let layout = canvas_layout(world, entity, CanvasViewport { window_slot: slot, target_size: [w as u32, h as u32], ..viewport });
+            let screen = ScreenMap { rect: UiRect { x, y, width: w, height: h }, size: valid_size(layout.logical_size)? };
+            let projection = CanvasProjection::camera(target_size, camera, screen, d).ok_or(CanvasIssue::InvalidProjection)?;
+            (layout, layout.root(), projection, 0.0)
+        } else {
+            let rect = world.get::<RectTransform>(entity).ok_or(CanvasIssue::InvalidCanvasTransform)?;
+            let size = valid_size(rect.size_delta)?;
+            let pivot = Vec2::from_array(rect.pivot);
+            let ppu = canvas.world_pixels_per_unit;
+            if !rect.pivot.into_iter().all(|v| (0.0..=1.0).contains(&v)) || !ppu.is_finite() || ppu <= 0.0 { return Err(CanvasIssue::InvalidCanvasTransform); }
+            let transform = world.get::<WorldTransform>(entity).ok_or(CanvasIssue::InvalidCanvasTransform)?.to_mat4();
+            let world_from_plane = transform * Mat4::from_scale(Vec3::new(ppu.recip(), ppu.recip(), 1.0));
+            let projection = CanvasProjection::world(target_size, camera, world_from_plane, None).ok_or(CanvasIssue::InvalidCanvasTransform)?;
+            let depth = (transform.w_axis.truncate() - camera.position).dot(camera.forward);
+            if !depth.is_finite() { return Err(CanvasIssue::InvalidCanvasTransform); }
+            let layout = CanvasLayout { viewport, logical_size: rect.size_delta, scale_factor: 1.0 };
+            (layout, CanvasRect { min: (-pivot * size).to_array(), max: ((Vec2::ONE - pivot) * size).to_array() }, projection, depth)
+        }
+    };
+    Ok(Some(CanvasRoot { entity, mode, sorting_order: canvas.sorting_order, depth, layout, local_rect, projection }))
+}
+
+fn bound_camera(world: &World, hierarchy: &CanvasHierarchy, view: CanvasView, canvas: UiCanvas) -> Result<FrameCamera, CanvasIssue> {
+    let entity = match canvas.camera_binding {
+        RuntimeCanvasCameraBinding::Unassigned if canvas.render_mode == CanvasRenderMode::ScreenSpaceCamera => return Err(CanvasIssue::CameraRequired),
+        RuntimeCanvasCameraBinding::Unassigned => view.presented_camera.ok_or(CanvasIssue::NoPresentedSceneCamera)?,
+        RuntimeCanvasCameraBinding::Missing(_) => return Err(CanvasIssue::CameraMissing),
+        RuntimeCanvasCameraBinding::Entity { entity, .. } => entity,
+    };
+    if world.get_entity(entity).is_err() { return Err(CanvasIssue::CameraMissing); }
+    let component = world.get::<Camera3D>(entity).ok_or(CanvasIssue::CameraComponentMissing)?;
+    if !component.active || !hierarchy.active.contains(&entity) { return Err(CanvasIssue::CameraInactive); }
+    if view.presented_camera != Some(entity) { return Err(CanvasIssue::CameraNotPresented); }
+    view.camera.filter(|camera| camera.entity == Some(entity)).ok_or(CanvasIssue::InvalidProjection)
+}
+
+fn valid_size(size: [f32; 2]) -> Result<Vec2, CanvasIssue> {
+    let size = Vec2::from_array(size);
+    if size.is_finite() && size.min_element() > 0.0 { Ok(size) } else { Err(CanvasIssue::InvalidCanvasTransform) }
+}
+
+#[derive(Clone, Copy)]
+struct Branch {
+    entity: Entity,
+    parent_local: CanvasRect,
+    parent_logical: CanvasRect,
+    plane_from_parent: Mat3,
+    clip: Option<UiRect>,
+    chain: Option<ClipChainId>,
+    button: Option<Entity>,
+    legacy: bool,
+}
+
+fn place_node(branch: Branch, rect: &RectTransform, angle: f32) -> (CanvasRect, CanvasRect, Mat3) {
+    let placed = rect_spec(rect).solve(branch.parent_local);
+    let size = placed.size();
+    let pivot = Vec2::from_array(rect.pivot) * size;
+    let origin = Vec2::from_array(placed.min) + pivot;
+    let local_rect = CanvasRect { min: (-pivot).to_array(), max: (size - pivot).to_array() };
+    (local_rect, placed, branch.plane_from_parent * Mat3::from_scale_angle_translation(Vec2::ONE, angle.to_radians(), origin))
+}
+
+fn paint_geometry(root: CanvasRoot, authored: UiCanvas, local: CanvasRect, logical: CanvasRect, plane_from_local: Mat3, legacy: bool) -> (Mat3, UiRect) {
+    let screen = root.projection.screen;
+    if legacy {
+        let rect = root.layout.to_target(logical, authored.pixel_perfect);
+        let screen = screen.unwrap();
+        let local_size = local.size();
+        if local_size.min_element() <= 0.0 { return (plane_from_local, rect); }
+        let min = screen.to_plane(Vec2::new(rect.x, rect.y + rect.height));
+        let max = screen.to_plane(Vec2::new(rect.x + rect.width, rect.y));
+        let scale = (max - min) / local_size;
+        let transform = Mat3::from_scale_angle_translation(scale, 0.0, min - scale * Vec2::from_array(local.min));
+        (transform, rect)
+    } else {
+        let transform = if let Some(screen) = screen && authored.pixel_perfect && axis_aligned(plane_from_local) {
+            snap_to_screen(local, plane_from_local, screen)
+        } else { plane_from_local };
+        let rect = bounds(local, |p| root.projection.project(transform.transform_point2(p))).unwrap_or_default();
+        (transform, rect)
+    }
 }
 
 struct CanvasHierarchy {
     children: HashMap<Entity, Vec<Child>>,
     active_preorder: Vec<Entity>,
+    active: HashSet<Entity>,
 }
 
 type Child = ((u32, usize, u32), Entity);
@@ -156,52 +460,17 @@ impl CanvasHierarchy {
                 roots.push(entry);
             }
         }
-        for siblings in children.values_mut() {
-            siblings.sort_unstable_by_key(|&(order, _)| order);
-        }
+        for siblings in children.values_mut() { siblings.sort_unstable_by_key(|&(order, _)| order); }
         roots.sort_unstable_by_key(|&(order, _)| order);
         let mut active_preorder = Vec::new();
+        let mut active = HashSet::new();
         let mut stack: Vec<_> = roots.into_iter().rev().collect();
         while let Some((_, entity)) = stack.pop() {
-            if world.get::<SceneActive>(entity).is_some_and(|active| !active.0) { continue; }
+            if world.get::<SceneActive>(entity).is_some_and(|active| !active.0) || !active.insert(entity) { continue; }
             active_preorder.push(entity);
-            if let Some(siblings) = children.get(&entity) {
-                stack.extend(siblings.iter().rev().copied());
-            }
+            if let Some(siblings) = children.get(&entity) { stack.extend(siblings.iter().rev().copied()); }
         }
-        Self { children, active_preorder }
-    }
-}
-
-struct Branch {
-    entity: Entity,
-    parent_rect: CanvasRect,
-    clip: Option<UiRect>,
-    button: Option<Entity>,
-}
-
-impl CanvasFrame {
-    fn extract_canvas(&mut self, world: &World, hierarchy: &CanvasHierarchy, root: Entity, canvas: &UiCanvas, viewport: CanvasViewport) {
-        let layout = canvas_layout(world, root, viewport);
-        self.layouts.insert(root, layout);
-        let mut stack = vec![Branch { entity: root, parent_rect: layout.root(), clip: Some(viewport.target_rect()), button: None }];
-        let target_scale_y = layout.target_scale()[1];
-        while let Some(Branch { entity, parent_rect, clip, button }) = stack.pop() {
-            if entity != root && (world.get::<UiCanvas>(entity).is_some() || world.get::<SceneActive>(entity).is_some_and(|active| !active.0)) { continue; }
-            let button = if world.get::<UiButton>(entity).is_some() { Some(entity) } else { button };
-            let transform = world.get::<RectTransform>(entity);
-            let logical_rect = if entity == root { layout.root() } else { transform.map_or(parent_rect, |rect| rect_spec(rect).solve(parent_rect)) };
-            let target_rect = layout.to_target(logical_rect, canvas.pixel_perfect);
-            let image = world.get::<UiImage>(entity);
-            if entity == root || transform.is_some() {
-                let raycast_target = image.is_some_and(|image| image.raycast_target) || world.get::<UiText>(entity).is_some_and(|text| text.raycast_target);
-                self.nodes.push(CanvasNode { entity, canvas: root, logical_rect, parent_rect, target_rect, clip, target_scale_y, pixel_perfect: canvas.pixel_perfect, raycast_target, button });
-            }
-            let child_clip = if image.is_some_and(|image| image.clip_children) { clip.and_then(|clip| intersect_rect(clip, target_rect)) } else { clip };
-            if let Some(children) = hierarchy.children.get(&entity) {
-                stack.extend(children.iter().rev().map(|&(_, entity)| Branch { entity, parent_rect: logical_rect, clip: child_clip, button }));
-            }
-        }
+        Self { children, active_preorder, active }
     }
 }
 

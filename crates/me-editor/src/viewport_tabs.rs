@@ -49,9 +49,7 @@ pub fn build_scene_pane(
         WidgetKind::ViewportSlot { view_id: 0, title: "Scene".into() },
         UiStyle { width: Some(w), height: Some(vp_h), corner_radius: 0.0, fill_color: pk::CANVAS, clip_children: true, flex_shrink: 0.0, ..Default::default() },
     );
-    if state.scene_is_2d {
-        crate::rect_tool::draw(tree, vp, app, state, [w, vp_h]);
-    }
+    crate::rect_tool::draw(tree, vp, app, state, [w, vp_h]);
     if tools_h == 0.0 { build_scene_tools(tree, vp, app.world.resource::<ExtractedScene>(), state, w); }
     if !state.scene_is_2d { build_orientation_gizmo(tree, vp, state, w, if tools_h > 0.0 { 10.0 } else { 50.0 }); }
     if state.sprite_drop_hint {
@@ -112,7 +110,8 @@ pub fn build_game_pane(
     };
     let display = [gw.round() as u32, gh.round() as u32];
     let pixel = app.world.resource::<ExtractedScene>().pixel_perfect_layout(display, crate::game_input::game_viewport_metrics(&app.world).texture_limit);
-    let bar = build_game_toolbar(tree, state, &pixel, w);
+    let hidden = app.world.resource::<me_ui_bridge::CanvasRuntime>().frame().diagnostics().iter().filter(|d| d.canvas == d.entity).count();
+    let bar = build_game_toolbar(tree, state, &pixel, w, hidden);
     tree.add_child(wrap, bar);
     let l = kit::hline(tree, "GameBar::line");
     tree.add_child(wrap, l);
@@ -193,7 +192,7 @@ fn build_vp_breadcrumb(tree: &mut UiTree, state: &EditorState) -> UiNodeId {
     crumb
 }
 
-fn build_game_toolbar(tree: &mut UiTree, state: &EditorState, pixel: &Result<Option<me_render::PixelPerfectLayout>, &'static str>, width: f32) -> UiNodeId {
+fn build_game_toolbar(tree: &mut UiTree, state: &EditorState, pixel: &Result<Option<me_render::PixelPerfectLayout>, &'static str>, width: f32, hidden: usize) -> UiNodeId {
     let compact = width < 520.0;
     let narrow = width < 360.0;
     let bar = kit::row(tree, "GameToolbar", GAME_BAR_H, if narrow { 4.0 } else { 6.0 }, [8.0, 8.0]);
@@ -214,12 +213,17 @@ fn build_game_toolbar(tree: &mut UiTree, state: &EditorState, pixel: &Result<Opt
         pk::HI,
     );
     tree.add_child(bar, aspect);
+    if hidden > 0 {
+        let caption = if width < 380.0 { format!("⚠ {hidden}") } else { format!("⚠ {hidden} Canvas Hidden") };
+        let badge = kit::text_btn(tree, state, "GameCanvasDiagBtn", None, &caption, false, 22.0, true, false, pk::WARN);
+        tree.add_child(bar, badge);
+    }
     let badge = match pixel {
         Ok(Some(layout)) => Some((if width < 480.0 { format!("{}×", layout.scale) } else { format!("Pixel Perfect {}×", layout.scale) }, pk::IC_CANVAS)),
         Err(_) => Some((if width < 480.0 { "PP unavailable".into() } else { "Pixel Perfect unavailable".into() }, pk::WARN)),
         Ok(None) => None,
     };
-    if let Some((caption, color)) = badge {
+    if let Some((caption, color)) = badge.filter(|_| hidden == 0 || width >= 300.0) {
         let label = kit::text(tree, "GamePixelPerfectStatus", &caption, 11.0, color, FontKind::SansSemibold, None);
         tree.add_child(bar, label);
     }
@@ -256,7 +260,7 @@ fn build_game_stats_overlay(
         UiStyle {
             direction: FlexDir::Column,
             width: Some(box_w),
-            height: Some(if matches!(pixel, Ok(None)) { 152.0 } else { 222.0 }),
+            height: Some(if matches!(pixel, Ok(None)) { 176.0 } else { 222.0 }),
             gap: 4.0,
             pad: Some([10.0, 8.0, 10.0, 8.0]),
             corner_radius: 6.0,
@@ -276,11 +280,8 @@ fn build_game_stats_overlay(
     let fps = if state.fps_ewma > 0.5 { format!("{:.1} FPS ({:.2} ms)", state.fps_ewma, state.render_cpu_ms) } else { "Ready".into() };
     let scene = app.world.resource::<ExtractedScene>();
     let (draws, lights, sprites) = if scene.active_camera.is_some() { (scene.draws.len(), scene.point_lights.len(), scene.sprites.len()) } else { (0, 0, 0) };
-    let size = [gw as f32, gh as f32];
-    let mut canvas = me_ui_bridge::CanvasRuntime::default();
-    let viewport = crate::game_input::game_canvas_viewport(&app.world, size, crate::game_input::game_viewport_dimensions(&app.world, size));
-    let frame = canvas.layout_frame(&mut app.world, viewport);
-    let layout = frame.nodes.iter().find_map(|node| frame.layout(node.canvas));
+    let frame = app.world.resource::<me_ui_bridge::CanvasRuntime>().frame();
+    let layout = frame.roots.first().map(|root| root.layout);
     let is_2d = state.scene_is_2d || sprites > 0 || layout.is_some();
     let stats = app.world.get_resource::<crate::compositor::GameFrameStats>().and_then(|stats| stats.0);
     let counts = |stats: Option<me_gpu::OrderedQuadStats>, unit| stats.map_or_else(|| "—".into(), |s| {
@@ -306,6 +307,15 @@ fn build_game_stats_overlay(
         }
         Err(reason) => { rows.push(("Pixel Perfect", "Unavailable".into())); rows.push(("Reason", reason.into())); }
         Ok(None) => {}
+    }
+    if is_2d {
+        let count = |mode| frame.roots.iter().filter(|root| root.mode == mode).count();
+        let hidden = frame.diagnostics().iter().filter(|d| d.canvas == d.entity).count();
+        rows.push(("Canvases", format!("{}/{}/{} · {hidden} hidden", count(CanvasRenderMode::ScreenSpaceOverlay), count(CanvasRenderMode::ScreenSpaceCamera), count(CanvasRenderMode::WorldSpace))));
+        if state.is_playing {
+            let hit = state.game_input.last_hit.and_then(|entity| app.world.get::<me_scene::SceneName>(entity)).map_or("—", |name| name.0.as_str());
+            rows.push(("Last hit", hit.into()));
+        }
     }
     for (i, (k, v)) in rows.iter().enumerate() {
         let r = kit::row(tree, format!("GameStats::r{i}"), 18.0, 6.0, [0.0, 0.0]);

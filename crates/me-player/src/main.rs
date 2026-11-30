@@ -2,20 +2,21 @@
 //! Runs a scene in a native window or captures it to PNG in a background process.
 
 mod args;
+mod canvas;
 mod presentation;
 
 use args::{Options, USAGE};
+use canvas::{CanvasEvent, PlayerCanvas, load_event_script};
 use me_app::{App, CorePlugin};
 use me_base::{Quat, Vec3};
 use me_ecs::{LocalTransform, WorldTransform};
 use me_gpu::{wgpu, GpuDevice, GpuDeviceConfig};
-use me_platform::MouseButton;
 use me_render::{
-    Camera3D, DirectionalLight, ExtractedScene, FrameTarget, MeshRenderer, PointLight, RenderPlugin,
+    Camera3D, DirectionalLight, FrameTarget, MeshRenderer, PointLight, RenderPlugin,
 };
-use me_scene::{load_scene_bin, load_scene_ron, restore_scene_snapshot, SceneName};
+use me_scene::{load_scene_bin, load_scene_ron, restore_scene_snapshot};
 use me_script::ScriptPlugin;
-use me_ui_bridge::{CanvasClick, CanvasRuntime, CanvasViewport, GameUiBridgePlugin, PointerAction};
+use me_ui_bridge::{CanvasRuntime, GameUiBridgePlugin, PointerAction};
 use presentation::Presentation;
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
@@ -23,6 +24,7 @@ use std::sync::Arc;
 use winit::application::ApplicationHandler;
 use winit::event::WindowEvent;
 use winit::event_loop::{ActiveEventLoop, EventLoop};
+use winit::keyboard::{Key, NamedKey};
 use winit::window::{Window, WindowId};
 
 fn build_app(project: &Path, scene_path: Option<&Path>) -> Result<App, String> {
@@ -125,13 +127,27 @@ struct PlayerWindowApp {
     width: u32,
     height: u32,
     cursor: Option<[f32; 2]>,
-    pointer: Vec<(PointerAction, Option<[f32; 2]>)>,
+    canvas: Option<PlayerCanvas>,
+    canvas_events: Vec<CanvasEvent>,
     window: Option<Arc<Window>>,
     gpu: Option<Arc<GpuDevice>>,
     surface: Option<wgpu::Surface<'static>>,
     surface_config: Option<wgpu::SurfaceConfiguration>,
     presentation: Option<Presentation>,
     error: Option<String>,
+}
+
+impl PlayerWindowApp {
+    fn apply_canvas_events(&mut self, event_loop: &ActiveEventLoop) {
+        let Some(canvas) = &mut self.canvas else { return; };
+        for event in self.canvas_events.drain(..) {
+            if let Err(err) = canvas.apply(&mut self.app, event) {
+                self.error = Some(err);
+                event_loop.exit();
+                break;
+            }
+        }
+    }
 }
 
 impl ApplicationHandler for PlayerWindowApp {
@@ -147,6 +163,14 @@ impl ApplicationHandler for PlayerWindowApp {
         let (gpu, surface) =
             GpuDevice::new_for_surface(GpuDeviceConfig::default(), Arc::clone(&window))
                 .expect("init surface gpu");
+        let canvas = match PlayerCanvas::new(&mut self.app, size.width, size.height, window.scale_factor() as f32, gpu.device.limits().max_texture_dimension_2d) {
+            Ok(canvas) => canvas,
+            Err(err) => {
+                self.error = Some(err);
+                event_loop.exit();
+                return;
+            }
+        };
         let caps = surface.get_capabilities(&gpu.adapter);
         let format = caps
             .formats
@@ -169,6 +193,9 @@ impl ApplicationHandler for PlayerWindowApp {
             }
         };
 
+        canvas.refresh(&mut self.app);
+        window.request_redraw();
+        self.canvas = Some(canvas);
         self.window = Some(window);
         self.gpu = Some(gpu);
         self.surface = Some(surface);
@@ -181,49 +208,43 @@ impl ApplicationHandler for PlayerWindowApp {
             WindowEvent::CloseRequested => event_loop.exit(),
             WindowEvent::CursorMoved { position, .. } => {
                 self.cursor = Some([position.x as f32, position.y as f32]);
-                self.pointer.push((PointerAction::Move, self.cursor));
+                self.canvas_events.push(CanvasEvent::Pointer(PointerAction::Move, self.cursor));
             }
             WindowEvent::CursorLeft { .. } => {
                 self.cursor = None;
-                self.pointer.push((PointerAction::Move, None));
+                self.canvas_events.push(CanvasEvent::Pointer(PointerAction::Move, None));
             }
-            WindowEvent::MouseInput { state, button, .. } => {
-                use winit::event::MouseButton as NativeButton;
-                let action = match (button, state.is_pressed()) {
-                    (NativeButton::Left, true) => PointerAction::Press(MouseButton::Left),
-                    (NativeButton::Left, false) => PointerAction::Release(MouseButton::Left),
-                    _ => PointerAction::Cancel,
-                };
-                self.pointer.push((action, self.cursor));
+            WindowEvent::MouseInput { state, button: winit::event::MouseButton::Left, .. } => {
+                self.canvas_events.push(CanvasEvent::left(self.cursor, state.is_pressed()));
             }
             WindowEvent::Focused(false) => {
                 self.cursor = None;
-                self.pointer.clear();
-                self.pointer.push((PointerAction::Cancel, None));
+                self.canvas_events.push(CanvasEvent::Pointer(PointerAction::Cancel, None));
+            }
+            WindowEvent::KeyboardInput { event, .. } if event.state.is_pressed() && event.logical_key == Key::Named(NamedKey::Escape) => {
+                self.canvas_events.push(CanvasEvent::Pointer(PointerAction::Cancel, self.cursor));
+            }
+            WindowEvent::ScaleFactorChanged { scale_factor, .. } => {
+                self.canvas_events.push(CanvasEvent::Dpi(scale_factor as f32));
             }
             WindowEvent::Resized(new_size) => {
-                if let (Some(gpu), Some(surface), Some(cfg)) =
-                    (&self.gpu, &self.surface, &mut self.surface_config)
-                    && new_size.width > 0
-                    && new_size.height > 0
-                {
-                    cfg.width = new_size.width;
-                    cfg.height = new_size.height;
-                    surface.configure(&gpu.device, cfg);
-                    if let Some(window) = &self.window { window.request_redraw(); }
-                }
+                self.canvas_events.push(CanvasEvent::Resize(new_size.width, new_size.height));
+                if let Some(window) = &self.window { window.request_redraw(); }
             }
             WindowEvent::RedrawRequested => {
-                if self.window.as_ref().is_some_and(|window| {
-                    let size = window.inner_size();
-                    size.width == 0 || size.height == 0 || window.is_minimized() == Some(true)
-                }) { return; }
-                if let (Some(gpu), Some(surface), Some(cfg), Some(presentation)) =
-                    (&self.gpu, &self.surface, &self.surface_config, &mut self.presentation)
+                self.apply_canvas_events(event_loop);
+                if self.error.is_some() || self.window.as_ref().is_some_and(|window| window.is_minimized() == Some(true)) { return; }
+                if let (Some(gpu), Some(surface), Some(cfg), Some(presentation), Some(canvas)) =
+                    (&self.gpu, &self.surface, &mut self.surface_config, &mut self.presentation, &self.canvas)
                 {
-                    let dpi = self.window.as_ref().map_or(1.0, |window| window.scale_factor() as f32);
-                    let viewport = CanvasViewport::from_target(cfg.width, cfg.height, dpi);
-                    tick(&mut self.app, viewport, self.pointer.drain(..));
+                    let [width, height] = canvas.target_size();
+                    if width == 0 || height == 0 { return; }
+                    if [cfg.width, cfg.height] != [width, height] {
+                        cfg.width = width;
+                        cfg.height = height;
+                        surface.configure(&gpu.device, cfg);
+                    }
+                    canvas.tick(&mut self.app);
                     let frame_opt = match surface.get_current_texture() {
                         wgpu::CurrentSurfaceTexture::Success(f)
                         | wgpu::CurrentSurfaceTexture::Suboptimal(f) => Some(f),
@@ -243,45 +264,38 @@ impl ApplicationHandler for PlayerWindowApp {
             _ => {}
         }
     }
-}
 
-fn tick(app: &mut App, viewport: CanvasViewport, pointer: impl IntoIterator<Item = (PointerAction, Option<[f32; 2]>)>) -> Vec<CanvasClick> {
-    let [width, height] = viewport.target_size;
-    app.world.resource_mut::<ExtractedScene>().aspect = width as f32 / height as f32;
-    let mut pointer = pointer.into_iter().peekable();
-    let clicks = app.world.resource_scope(|world, mut canvas: me_ecs::Mut<CanvasRuntime>| {
-        let mut clicks = Vec::new();
-        if pointer.peek().is_some() {
-            canvas.layout_frame(world, viewport);
-            for (action, position) in pointer {
-                clicks.extend(canvas.handle_pointer(world, position, action));
-            }
-        }
-        clicks
-    });
-    app.tick(1.0 / 60.0);
-    app.world.resource_scope(|world, mut canvas: me_ecs::Mut<CanvasRuntime>| { canvas.layout_frame(world, viewport); });
-    clicks
+    fn about_to_wait(&mut self, event_loop: &ActiveEventLoop) {
+        // Minimized windows may never receive a redraw for their zero-sized resize.
+        self.apply_canvas_events(event_loop);
+    }
 }
 
 fn capture(app: &mut App, project: &Path, options: &Options, path: &Path) -> Result<(), String> {
+    let events = if let Some(script) = &options.event_script {
+        load_event_script(script)?
+    } else {
+        options.clicks.iter().flat_map(|click| {
+            let position = Some(click.to_array());
+            [CanvasEvent::left(position, true), CanvasEvent::left(position, false)]
+        }).collect()
+    };
     let gpu = GpuDevice::new_headless(GpuDeviceConfig::default()).map_err(|err| format!("initialize headless GPU: {err}"))?;
-    let (width, height) = (options.width, options.height);
-    let max_side = gpu.device.limits().max_texture_dimension_2d;
-    if width > max_side || height > max_side {
-        return Err(format!("requested capture {width}x{height} exceeds GPU limit {max_side}"));
-    }
+    let mut canvas = PlayerCanvas::new(app, options.width, options.height, 1.0, gpu.device.limits().max_texture_dimension_2d)?;
     let mut presentation = Presentation::new(app, Arc::clone(&gpu), wgpu::TextureFormat::Rgba8UnormSrgb, project)?;
-    let viewport = CanvasViewport::from_target(width, height, 1.0);
-    tick(app, viewport, []);
-    for click in &options.clicks {
-        let position = Some(click.to_array());
-        tick(app, viewport, [(PointerAction::Press(MouseButton::Left), position)]);
-        let clicks = tick(app, viewport, [(PointerAction::Release(MouseButton::Left), position)]);
-        for click in clicks {
-            let button = app.world.get::<SceneName>(click.button).map_or("", |name| name.0.as_str());
-            println!("Canvas click: button={button:?} count={}", click.count);
+    canvas.tick(app);
+    for event in events {
+        if let CanvasEvent::Resize(width, height) = event {
+            let [old_width, old_height] = canvas.target_size();
+            println!("Canvas resize: {old_width}x{old_height} -> {width}x{height}");
         }
+        canvas.apply(app, event)?;
+        canvas.tick(app);
+    }
+    let [width, height] = canvas.target_size();
+    if width == 0 || height == 0 {
+        println!("me-player headless capture suspended ({width}x{height})");
+        return Ok(());
     }
     let (rgba, stats) = presentation.capture(app, &gpu, width, height)
         .map_err(|err| format!("capture {width}x{height}: {err}"))?;
@@ -315,7 +329,8 @@ fn run() -> Result<(), String> {
         width: options.width,
         height: options.height,
         cursor: None,
-        pointer: Vec::new(),
+        canvas: None,
+        canvas_events: Vec::new(),
         window: None,
         gpu: None,
         surface: None,

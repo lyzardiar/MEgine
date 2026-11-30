@@ -5,14 +5,24 @@
 
 #[path = "canvas_transaction.rs"]
 mod canvas_transaction;
+#[path = "removed_entity.rs"]
+mod removed_entity;
+#[path = "scene_copy.rs"]
+mod scene_copy;
+#[cfg(test)]
+#[path = "canvas_binding_tests.rs"]
+mod canvas_binding_tests;
 pub use canvas_transaction::{CanvasComponentEdit, CanvasSpawn, CanvasSpawnParent};
+pub use scene_copy::{SceneSubtree, capture_scene_subtree};
 use canvas_transaction::validate_canvas_spawn;
+use removed_entity::RemovedEntity;
 use crate::format::{SceneName, SceneTag};
 use bevy_ecs::prelude::*;
 use me_base::{Quat, Vec3};
 use me_ecs::{LocalTransform, ParentEntity, WorldTransform};
-use me_render::{Camera3D, MeshRenderer, PointLight};
+use me_render::{MeshRenderer, PointLight};
 use serde::{Deserialize, Serialize};
+use std::collections::HashMap;
 
 #[derive(Debug, thiserror::Error)]
 pub enum TxError {
@@ -34,6 +44,8 @@ pub enum SceneOp {
     SpawnCanvas(Vec<CanvasSpawn>),
     #[serde(skip)]
     SetCanvasComponent { entity_bits: u64, component: Box<CanvasComponentEdit> },
+    #[serde(skip)]
+    PasteSubtree { subtree: Box<SceneSubtree>, parent: Option<Entity>, root_offset: [f32; 3] },
     Spawn {
         name: String,
         tag: String,
@@ -89,15 +101,7 @@ enum InverseOp {
     DespawnCanvas(Vec<Entity>),
     RestoreCanvasComponent(Entity, Box<CanvasComponentEdit>),
     DespawnSpawned(Entity),
-    RespawnRemoved {
-        name: String,
-        tag: String,
-        local: LocalTransform,
-        parent: Option<Entity>,
-        mesh: Option<MeshRenderer>,
-        camera: Option<Camera3D>,
-        point_light: Option<PointLight>,
-    },
+    RespawnRemoved(Box<RemovedEntity>),
     RestoreName(Entity, String),
     RestoreTransform(Entity, LocalTransform),
     RestoreParent(Entity, Option<Entity>),
@@ -169,6 +173,12 @@ impl TransactionLog {
                         errors.push(err.to_string());
                     }
                 }
+                SceneOp::PasteSubtree { subtree, parent, .. } => {
+                    spawns += subtree.len();
+                    if let Some(parent) = parent && world.get_entity(*parent).is_err() {
+                        errors.push(format!("unknown parent entity {}", parent.to_bits()));
+                    }
+                }
                 SceneOp::Despawn { entity_bits } => {
                     despawns += 1;
                     if world.get_entity(Entity::from_bits(*entity_bits)).is_err() {
@@ -226,9 +236,8 @@ impl TransactionLog {
                 Ok(inv) => inverse_ops.push(inv),
                 Err(err) => {
                     // Atomic rollback of partially applied ops
-                    for inv in inverse_ops.into_iter().rev() {
-                        apply_inverse_op(world, inv);
-                    }
+                    let remapped = reverse_ops(world, inverse_ops);
+                    self.rebind_scene_entities(&remapped);
                     return Err(err);
                 }
             }
@@ -252,11 +261,11 @@ impl TransactionLog {
     }
 
     pub fn undo(&mut self, world: &mut World) -> Result<String, TxError> {
-        let tx = self.undo_stack.pop().ok_or(TxError::NothingToUndo)?;
+        let mut tx = self.undo_stack.pop().ok_or(TxError::NothingToUndo)?;
         let label = tx.label.clone();
-        for inv in tx.inverse_ops.iter().rev().cloned() {
-            apply_inverse_op(world, inv);
-        }
+        let remapped = reverse_ops(world, tx.inverse_ops.iter().cloned());
+        self.rebind_scene_entities(&remapped);
+        tx.rebind(&remapped);
         self.redo_stack.push(tx);
         Ok(label)
     }
@@ -274,8 +283,9 @@ impl TransactionLog {
             match apply_single_op(world, op, &mut spawned) {
                 Ok(inverse) => inverse_ops.push(inverse),
                 Err(err) => {
-                    for inverse in inverse_ops.into_iter().rev() { apply_inverse_op(world, inverse); }
                     self.redo_stack.push(CommittedTransaction { label: batch.label, forward_ops: batch.ops, ..tx });
+                    let remapped = reverse_ops(world, inverse_ops);
+                    self.rebind_scene_entities(&remapped);
                     return Err(err);
                 }
             }
@@ -307,6 +317,11 @@ fn apply_single_op(
             for record in records {
                 created.push(record.spawn(world, &created));
             }
+            spawned.extend(&created);
+            Ok(InverseOp::DespawnCanvas(created))
+        }
+        SceneOp::PasteSubtree { subtree, parent, root_offset } => {
+            let created = subtree.spawn(world, *parent, *root_offset)?;
             spawned.extend(&created);
             Ok(InverseOp::DespawnCanvas(created))
         }
@@ -357,21 +372,8 @@ fn apply_single_op(
             Ok(InverseOp::DespawnSpawned(e))
         }
         SceneOp::Despawn { entity_bits } => {
-            let e = Entity::from_bits(*entity_bits);
-            let Ok(er) = world.get_entity(e) else {
-                return Err(TxError::UnknownEntity(*entity_bits));
-            };
-            let inv = InverseOp::RespawnRemoved {
-                name: er.get::<SceneName>().map(|s| s.0.clone()).unwrap_or_default(),
-                tag: er.get::<SceneTag>().map(|s| s.0.clone()).unwrap_or_default(),
-                local: er.get::<LocalTransform>().copied().unwrap_or_default(),
-                parent: er.get::<ParentEntity>().map(|p| p.0),
-                mesh: er.get::<MeshRenderer>().copied(),
-                camera: er.get::<Camera3D>().copied(),
-                point_light: er.get::<PointLight>().copied(),
-            };
-            world.despawn(e);
-            Ok(inv)
+            let removed = RemovedEntity::remove(world, Entity::from_bits(*entity_bits))?;
+            Ok(InverseOp::RespawnRemoved(Box::new(removed)))
         }
         SceneOp::SetName { entity_bits, name } => {
             let e = Entity::from_bits(*entity_bits);
@@ -460,7 +462,22 @@ fn apply_single_op(
     }
 }
 
-fn apply_inverse_op(world: &mut World, inv: InverseOp) {
+fn reverse_ops(world: &mut World, inverses: impl IntoIterator<Item = InverseOp, IntoIter: DoubleEndedIterator>) -> HashMap<u64, Entity> {
+    let mut remapped = HashMap::new();
+    for mut inverse in inverses.into_iter().rev() {
+        inverse.rebind(&remapped);
+        if let Some((before, restored)) = apply_inverse_op(world, inverse) {
+            remapped.insert(before.to_bits(), restored);
+        }
+    }
+    remapped
+}
+
+fn rebind_entity(entities: &HashMap<u64, Entity>, entity: &mut Entity) {
+    if let Some(&new) = entities.get(&entity.to_bits()) { *entity = new; }
+}
+
+fn apply_inverse_op(world: &mut World, inv: InverseOp) -> Option<(Entity, Entity)> {
     match inv {
         InverseOp::DespawnCanvas(entities) => {
             for entity in entities.into_iter().rev() {
@@ -475,29 +492,7 @@ fn apply_inverse_op(world: &mut World, inv: InverseOp) {
         InverseOp::DespawnSpawned(e) => {
             let _ = world.despawn(e);
         }
-        InverseOp::RespawnRemoved {
-            name,
-            tag,
-            local,
-            parent,
-            mesh,
-            camera,
-            point_light,
-        } => {
-            let mut ec = world.spawn((SceneName(name), SceneTag(tag), local, WorldTransform::IDENTITY));
-            if let Some(p) = parent {
-                ec.insert(ParentEntity(p));
-            }
-            if let Some(m) = mesh {
-                ec.insert(m);
-            }
-            if let Some(c) = camera {
-                ec.insert(c);
-            }
-            if let Some(l) = point_light {
-                ec.insert(l);
-            }
-        }
+        InverseOp::RespawnRemoved(removed) => return Some(removed.restore(world)),
         InverseOp::RestoreName(e, prev) => {
             if let Ok(mut em) = world.get_entity_mut(e) {
                 em.insert(SceneName(prev));
@@ -523,6 +518,7 @@ fn apply_inverse_op(world: &mut World, inv: InverseOp) {
             }
         }
     }
+    None
 }
 
 #[cfg(test)]

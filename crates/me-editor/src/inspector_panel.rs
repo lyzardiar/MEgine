@@ -150,7 +150,8 @@ pub fn build_inspector(tree: &mut UiTree, app: &App, state: &EditorState, w: f32
     tree.add_child(content, meta);
 
     // Transform component (with Unity `⋮` kebab menu!)
-    if let Some(tr) = app.world.get::<LocalTransform>(e).filter(|_| app.world.get::<me_scene::RectTransform>(e).is_none()) {
+    if let Some(tr) = app.world.get::<LocalTransform>(e).filter(|_| app.world.get::<me_scene::RectTransform>(e).is_none()
+        || app.world.get::<me_scene::UiCanvas>(e).is_some_and(|canvas| canvas.render_mode == me_scene::CanvasRenderMode::WorldSpace)) {
         let open = !state.fold_transform;
         component_header(
             tree,

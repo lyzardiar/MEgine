@@ -55,7 +55,7 @@ pub fn attach_active_popover(
             }
             return;
         }
-        OpenMenu::CanvasPicker => (state.canvas_picker.as_deref().unwrap_or(""), crate::inspector_2d_actions::picker_entries(state)),
+        OpenMenu::CanvasPicker => (state.canvas_picker.as_deref().unwrap_or(""), crate::inspector_2d_actions::picker_entries(state, app)),
         OpenMenu::File => (
             "Menu_File",
             vec![

@@ -115,6 +115,8 @@ impl EditorState {
             return 0.0;
         }
         let t0 = std::time::Instant::now();
+        self.release_game_input();
+        self.flush_game_pointer(app);
         reset_physics_worlds(app);
         let id_map = self
             .edit_snapshot
@@ -161,7 +163,7 @@ impl EditorState {
         match res {
             Ok((tx_id, spawned)) => {
                 self.scene_dirty = true;
-                app.tick_edit_only();
+                self.sync_after_scene_edit(app);
                 self.log("INFO", format!("Applied `{label}` (tx #{tx_id})"));
                 Some(spawned)
             }
@@ -178,7 +180,7 @@ impl EditorState {
         app.world.insert_resource(log);
         if let Some(ref label) = res {
             self.scene_dirty = true;
-            app.tick_edit_only();
+            self.sync_after_scene_edit(app);
             self.log("INFO", format!("Undo `{label}`"));
         }
         res
@@ -190,7 +192,7 @@ impl EditorState {
         app.world.insert_resource(log);
         if let Some(ref label) = res {
             self.scene_dirty = true;
-            app.tick_edit_only();
+            self.sync_after_scene_edit(app);
             self.log("INFO", format!("Redo `{label}`"));
         }
         res
@@ -497,10 +499,6 @@ impl EditorState {
 
     pub fn delete_selected(&mut self, app: &mut App) {
         let Some(e) = self.selected else { return };
-        if app.world.get::<Camera3D>(e).is_some() {
-            self.log("WARN", "Cannot delete active MainCamera");
-            return;
-        }
         let batch = TransactionBatch {
             label: "delete_entity".into(),
             ops: vec![SceneOp::Despawn { entity_bits: e.to_bits() }],

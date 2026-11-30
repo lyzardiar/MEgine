@@ -89,6 +89,12 @@ impl EditorInputController {
             return;
         }
 
+        if code == Some(KeyCode::Tab) && pressed && !ctrl && !alt && state.open_menu == OpenMenu::None
+            && state.focus_panel == FocusPanel::Inspector
+            && matches!(state.focused_input, FocusedInput::None | FocusedInput::InspectorCanvas)
+            && crate::inspector_2d_actions::tab_field(state, app, shift)
+        { return; }
+
         if state.focused_input != FocusedInput::None {
             if !pressed {
                 return;

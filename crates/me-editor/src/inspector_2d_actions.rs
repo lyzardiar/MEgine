@@ -33,8 +33,9 @@ pub(crate) fn binding_name(binding: &Binding) -> &'static str {
     }
 }
 
-pub(crate) fn picker_entries(state: &EditorState) -> Vec<MenuEntry> {
+pub(crate) fn picker_entries(state: &EditorState, app: &App) -> Vec<MenuEntry> {
     let Some(picker) = state.canvas_picker.as_deref() else { return Vec::new() };
+    if let Some(entries) = crate::canvas_binding_ui::picker_entries(state, app, picker) { return entries; }
     if let Some(entries) = crate::sprite_importer::picker_entries(picker) { return entries; }
     if let Some(entries) = crate::sprite_slice_editor::picker_entries(state, picker) { return entries; }
     if let Some(entries) = crate::sprite_atlas_ui::picker_entries(state, picker) { return entries; }
@@ -89,6 +90,7 @@ pub(crate) fn handle_command(name: &str, state: &mut EditorState, app: &mut App)
         return true;
     }
     let Some(entity) = state.inspected_entity() else { return false };
+    if crate::canvas_binding_ui::handle_command(name, state, app, entity) { return true; }
     if let Some(kind) = name.strip_prefix("Add2D_") {
         add_component(state, app, entity, kind);
         return true;
@@ -104,7 +106,7 @@ pub(crate) fn handle_command(name: &str, state: &mut EditorState, app: &mut App)
         }
         return true;
     }
-    if matches!(name, "SortingLayerPickBtn" | "CamProjPickBtn" | "CamClearFlagsPickBtn" | "CanvasScaleModePickBtn"
+    if matches!(name, "CanvasRenderModePickBtn" | "CanvasCameraPickBtn" | "SortingLayerPickBtn" | "CamProjPickBtn" | "CamClearFlagsPickBtn" | "CanvasScaleModePickBtn"
         | "UiAlignHPickBtn" | "UiAlignVPickBtn" | "UiBtnActionPickBtn" | "SpriteAssetPickBtn" | "UiImgSpritePickBtn" | "SpriteDrawModePickBtn" | "UiImgDrawModePickBtn") {
         state.canvas_picker = Some(name.into());
         state.canvas_picker_page = 0;
@@ -112,7 +114,7 @@ pub(crate) fn handle_command(name: &str, state: &mut EditorState, app: &mut App)
         return true;
     }
     if let Some((picker, value)) = name.strip_prefix("CanvasPick_").and_then(|name| name.rsplit_once('_')) {
-        apply_picker(state, app, entity, picker, value);
+        if !crate::canvas_binding_ui::apply_picker(state, app, entity, picker, value) { apply_picker(state, app, entity, picker, value); }
         return true;
     }
     if matches!(name, "SpritePingAssetBtn" | "UiImgPingAssetBtn") {
@@ -323,16 +325,43 @@ pub(crate) fn edit_asset_reference(state: &mut EditorState, app: &mut App, entit
     edit_components(state, app, entity, "Edit 2D Component", [edit]);
 }
 
+pub(crate) fn tab_field(state: &mut EditorState, app: &mut App, reverse: bool) -> bool {
+    let (body, next) = {
+        let order = state.canvas_tab_order.borrow();
+        let (body, fields) = &*order;
+        let count = fields.len();
+        if count == 0 { return false; }
+        let current = state.numeric_field.as_ref().and_then(|field| fields.iter().position(|(name, _)| name == field));
+        let index = match current {
+            Some(i) if reverse => (i + count - 1) % count,
+            Some(i) => (i + 1) % count,
+            None if reverse => count - 1,
+            None => 0,
+        };
+        (*body, fields[index].clone())
+    };
+    if state.focused_input == FocusedInput::InspectorCanvas {
+        commit_field(state, app);
+        if state.focused_input == FocusedInput::InspectorCanvas { return true; }
+    }
+    let (field, rect) = next;
+    let offset = if rect.y < body.y { rect.y - body.y } else { (rect.y + rect.height - body.y - body.height).max(0.0) };
+    state.insp_scroll = (state.insp_scroll + offset).max(0.0);
+    handle_command(&format!("CanvasEdit_{field}"), state, app);
+    true
+}
+
 pub(crate) fn commit_field(state: &mut EditorState, app: &mut App) {
     state.focused_input = FocusedInput::None;
     let Some(field) = state.numeric_field.take() else { return };
     state.canvas_replace_draft = false;
     if crate::sprite_importer::commit_field(state, &field) || crate::sprite_atlas_ui::commit_field(state, &field) { return; }
     let Some(entity) = state.inspected_entity() else { return };
-    if let Some((old, edit)) = field_edit(&app.world, entity, &field, Some(&state.numeric_draft))
-        && old != state.numeric_draft
-    {
-        edit_components(state, app, entity, "Edit 2D Component", [edit]);
+    if let Some((old, edit)) = field_edit(&app.world, entity, &field, Some(&state.numeric_draft)) {
+        if old != state.numeric_draft { edit_components(state, app, entity, "Edit 2D Component", [edit]); }
+    } else if field == "RectRotZ" {
+        state.numeric_field = Some(field);
+        state.focused_input = FocusedInput::InspectorCanvas;
     } else if field.starts_with("CamPixel") && state.numeric_draft.trim().parse::<u32>().ok().is_none_or(|value| !(1..=4096).contains(&value)) {
         state.log("WARN", "Pixel Perfect 2D values require an integer from 1 to 4096");
     }
@@ -362,6 +391,16 @@ fn field_edit(world: &World, entity: Entity, field: &str, draft: Option<&str>) -
         "OrderInLayer" => {
             let mut v = world.get::<SpriteRenderer>(entity)?.clone();
             (integer(&mut v.order_in_layer, draft)?, Edit::Sprite(Some(v)))
+        }
+        "PlaneDistance" | "WorldPpu" => {
+            let mut v = *world.get::<UiCanvas>(entity)?;
+            let old = if field == "PlaneDistance" {
+                float(&mut v.plane_distance, draft, f32::MIN..=f32::MAX)?
+            } else {
+                if draft.is_some_and(|input| input.trim().parse::<f32>().ok().is_none_or(|value| value <= 0.0)) { return None; }
+                float(&mut v.world_pixels_per_unit, draft, f32::MIN..=f32::MAX)?
+            };
+            (old, Edit::Canvas(Some(v)))
         }
         "CanvasSortOrder" => {
             let mut v = *world.get::<UiCanvas>(entity)?;
@@ -430,6 +469,7 @@ fn field_edit(world: &World, entity: Entity, field: &str, draft: Option<&str>) -
             let mut r = *world.get::<RectTransform>(entity)?;
             let p = r.pivot[axis];
             let old = match field {
+                "RectRotZ" => float(&mut r.rotation_degrees, draft, f32::MIN..=f32::MAX)?,
                 "RectPosX" | "RectPosY" => float(&mut r.anchored_position[axis], draft, wide)?,
                 "RectWidth" | "RectHeight" => float(&mut r.size_delta[axis], draft, 0.0..=1_000_000.0)?,
                 "AnchorMinX" | "AnchorMinY" => float(&mut r.anchor_min[axis], draft, 0.0..=r.anchor_max[axis])?,

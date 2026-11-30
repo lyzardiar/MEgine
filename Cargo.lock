@@ -1917,6 +1917,8 @@ dependencies = [
  "me-script",
  "me-ui",
  "me-ui-bridge",
+ "ron",
+ "serde",
  "tracing",
  "winit",
 ]

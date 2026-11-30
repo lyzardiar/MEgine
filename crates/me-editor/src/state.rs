@@ -92,6 +92,7 @@ pub struct EditorState {
     pub dock_drag: Option<DockDragPreview>,
     pub dock_leaf_rects: RefCell<Vec<(String, UiRect)>>,
     pub dock_split_rects: RefCell<Vec<(String, SplitAxis, UiRect)>>,
+    pub(crate) canvas_tab_order: RefCell<(UiRect, Vec<(String, UiRect)>)>,
     pub context_dock_target: Option<(String, usize)>,
 
     pub selected: Option<Entity>,
@@ -284,6 +285,7 @@ impl Default for EditorState {
             dock_drag: None,
             dock_leaf_rects: RefCell::new(Vec::new()),
             dock_split_rects: RefCell::new(Vec::new()),
+            canvas_tab_order: RefCell::default(),
             context_dock_target: None,
             selected: None,
             gizmo_mode: GizmoMode::Translate,
