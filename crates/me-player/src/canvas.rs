@@ -1,52 +1,12 @@
+use crate::canvas_events::CanvasEvent;
 use me_app::App;
 use me_ecs::Mut;
-use me_platform::MouseButton;
+use me_platform::KeyCode;
 use me_render::ExtractedScene;
 use me_scene::SceneName;
-use me_ui_bridge::{CanvasCancelReason, CanvasPointerEvent, CanvasPointerSample, CanvasRuntime, CanvasView, CanvasViewport, MOUSE_POINTER_ID, PointerAction};
-use serde::Deserialize;
-use std::path::Path;
+use me_ui_bridge::{CanvasCancelReason, CanvasKeySample, CanvasPointerEvent, CanvasPointerSample, CanvasRuntime, CanvasView, CanvasViewport, CanvasWheelSample, MOUSE_POINTER_ID, PointerAction};
 
 const PLAYER_VIEW_ID: u64 = 1;
-
-pub enum CanvasEvent {
-    Resize(u32, u32),
-    Dpi(f32),
-    Pointer(PointerAction, Option<[f32; 2]>),
-}
-
-impl CanvasEvent {
-    pub fn left(position: Option<[f32; 2]>, pressed: bool) -> Self {
-        let action = if pressed { PointerAction::Press(MouseButton::Left) } else { PointerAction::Release(MouseButton::Left) };
-        Self::Pointer(action, position)
-    }
-}
-
-#[derive(Deserialize)]
-enum ScriptEvent {
-    Resize(u32, u32),
-    Move(f32, f32),
-    Press(f32, f32),
-    Release(f32, f32),
-}
-
-pub fn load_event_script(path: &Path) -> Result<Vec<CanvasEvent>, String> {
-    let source = std::fs::read_to_string(path).map_err(|err| format!("read Canvas event script {}: {err}", path.display()))?;
-    let events: Vec<ScriptEvent> = ron::from_str(&source).map_err(|err| format!("parse Canvas event script {}: {err}", path.display()))?;
-    events.into_iter().enumerate().map(|(index, event)| {
-        let point = |x: f32, y: f32| {
-            [x, y].into_iter().all(f32::is_finite).then_some([x, y]).ok_or_else(|| {
-                format!("Canvas event script {} event #{} requires finite coordinates", path.display(), index + 1)
-            })
-        };
-        Ok(match event {
-            ScriptEvent::Resize(width, height) => CanvasEvent::Resize(width, height),
-            ScriptEvent::Move(x, y) => CanvasEvent::Pointer(PointerAction::Move, Some(point(x, y)?)),
-            ScriptEvent::Press(x, y) => CanvasEvent::left(Some(point(x, y)?), true),
-            ScriptEvent::Release(x, y) => CanvasEvent::left(Some(point(x, y)?), false),
-        })
-    }).collect()
-}
 
 pub struct PlayerCanvas {
     viewport: CanvasViewport,
@@ -75,6 +35,17 @@ impl PlayerCanvas {
     }
 
     pub fn apply(&mut self, app: &mut App, event: CanvasEvent) -> Result<(), String> {
+        let time = self.next_sample_time();
+        self.apply_at(app, event, time, None).map(|_| ())
+    }
+
+    pub fn next_sample_time(&mut self) -> u64 {
+        self.sample_time += 1;
+        self.sample_time
+    }
+
+    pub fn apply_at(&mut self, app: &mut App, event: CanvasEvent, time: u64, clipboard: Option<&str>) -> Result<Option<String>, String> {
+        let mut clipboard_write = None;
         match event {
             CanvasEvent::Resize(width, height) => {
                 self.set_size(app, width, height)?;
@@ -85,8 +56,7 @@ impl PlayerCanvas {
                 self.sync_layout(app);
             }
             CanvasEvent::Pointer(action, position) => {
-                self.sample_time += 1;
-                let sample = CanvasPointerSample { pointer_id: MOUSE_POINTER_ID, action, position, time: self.sample_time };
+                let sample = CanvasPointerSample { pointer_id: MOUSE_POINTER_ID, action, position, time };
                 let event = app.world.resource_scope(|world, mut canvas: Mut<CanvasRuntime>| canvas.route_pointer(world, sample));
                 self.report_cancels(app);
                 self.report_cancel(event);
@@ -94,10 +64,39 @@ impl PlayerCanvas {
                     let button = app.world.get::<SceneName>(click.button).map_or("", |name| name.0.as_str());
                     println!("Canvas click: button={button:?} count={}", click.count);
                 }
-                if event.layout_changed { self.refresh(app); }
+                if event.layout_changed || event.click.is_some() { self.refresh(app); }
+            }
+            CanvasEvent::Wheel { position, delta, shift } => {
+                let sample = CanvasWheelSample { pointer_id: MOUSE_POINTER_ID, position, delta, shift, time };
+                let result = app.world.resource_scope(|world, mut canvas: Mut<CanvasRuntime>| canvas.route_wheel(world, sample));
+                self.report_cancels(app);
+                if result.layout_changed { self.refresh(app); }
+            }
+            CanvasEvent::Key { key, modifiers } => {
+                let sample = CanvasKeySample { key, modifiers, time };
+                let result = app.world.resource_scope(|world, mut canvas: Mut<CanvasRuntime>| canvas.route_key(world, sample, clipboard));
+                if !result.consumed && key == KeyCode::Escape {
+                    let sample = CanvasPointerSample { pointer_id: MOUSE_POINTER_ID, action: PointerAction::Cancel, position: None, time };
+                    let event = app.world.resource_scope(|world, mut canvas: Mut<CanvasRuntime>| canvas.route_pointer(world, sample));
+                    self.report_cancel(event);
+                }
+                if result.value_changed || result.submitted { self.refresh(app); }
+                clipboard_write = result.clipboard;
+            }
+            CanvasEvent::Text(text) => {
+                let result = app.world.resource_scope(|world, mut canvas: Mut<CanvasRuntime>| canvas.route_text(world, &text, time));
+                if result.value_changed { self.refresh(app); }
+            }
+            CanvasEvent::Ime(event) => {
+                let result = app.world.resource_scope(|world, mut canvas: Mut<CanvasRuntime>| canvas.route_ime(world, event.sample(), time));
+                if result.value_changed { self.refresh(app); }
+            }
+            CanvasEvent::FocusLost => {
+                app.world.resource_scope(|world, mut canvas: Mut<CanvasRuntime>| canvas.focus_lost(world));
+                self.report_cancels(app);
             }
         }
-        Ok(())
+        Ok(clipboard_write)
     }
 
     pub fn tick(&self, app: &mut App) {
