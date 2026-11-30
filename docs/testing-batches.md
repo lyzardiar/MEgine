@@ -2561,3 +2561,11 @@ GPU可见集选取Amazonia两个原始sheep节点，2实例／1pose／2绘制对
 - 构图调整将蝠鲼移至 `(-12.5, 17.8, -15.7)`，让轮廓从岩拱西肩上方露出。水面顶棚在可漫游海床外继续延伸，遮住出生取景里的水面网格边缘。
 
 证据位于 `tmp/docs-artifacts/abyssal-garden/`，包括 `00-spawn.png` 至 `03-purple-cave.png` 及同名日志、`editor-open-scene-button.png`、`editor-spawn.png`、`editor-roam-{arch,cave}.png`、`editor-live-stdout.log`、`build.log` 和 `check-validation.log`。后续同类任务合批覆盖低档或软件适配器的透明层和纹理降采样。当前仅验证 Windows 硬件路径。
+
+
+## LightMap2D GPU 定向验证（subtask_cb7e42f0，task_e6505ca2）
+
+- 范围为 GPU 提交 `bcf1a3f`。涉及 `crates/me-gpu/src/{lightmap_2d.rs,lightmap_2d.wgsl,ordered_quad.rs,ordered_quad.wgsl,resources.rs,lib.rs}` 和 `crates/me-gpu/tests/lightmap_2d.rs`。测试覆盖模板遮蔽、切片与图集采样，作为光照集成任务的局部证据。
+- 快速检查 `cargo test --locked -p me-gpu --test lightmap_2d --test ordered_quad --test projected_quad -- --nocapture` 在 Radeon RX 6800 XT / Vulkan 上 6 通过、0 失败。全遮蔽和半遮蔽输出分别为 sRGB 137、207。透明纹素 RGBA 为 0，半透明 Alpha 为 128。零光源画面逐字节一致。258 盏带阴影点光编码 2 个 Pass、517 个 Draw，模板参考值由 255 回到 1，续 Pass 保留 HDR，回放可停在第 511 个 Draw。逐层 D2 预览的 GPU 采样通过。
+- 待批次在合并候选运行 `docs/designs/lighting-2d.md` §5 的 Editor 和 Player 验收。重点核对层签名与实际切片一致、像素相机与世界绘制共享参考目标、三种 Canvas 保持原色，以及旧 Sprite／3D 回归。Frame Debugger 联调需核对有光时显示实际 Pass／Draw 与 HDR 附件，全关光源时无该 Pass。
+- 证据与接入说明位于 `tmp/docs-artifacts/subtask_cb7e42f0/`。本子任务随 `task_e6505ca2` 集成计数。
