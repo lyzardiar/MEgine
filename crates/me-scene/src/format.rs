@@ -20,7 +20,7 @@ use me_base::Vec3;
 use me_ecs::{LocalTransform, ParentEntity, SiblingIndex, SiblingOrdinal, sibling_sort_key};
 pub use me_ecs::SceneActive;
 pub use me_physics::SceneLayer;
-use me_physics::{Collider2D, PhysicsSettings2D, PhysicsWorld2D, RigidBody2D, SerializedTilemapCollider2D, reset_physics_2d, set_physics_settings_2d};
+use me_physics::{Collider2D, PhysicsSettings2D, PhysicsSettings3D, PhysicsWorld2D, PhysicsWorld3D, RigidBody2D, RigidBody3D, Collider3D, SerializedTilemapCollider2D, reset_physics_2d, reset_physics_3d, set_physics_settings_2d, set_physics_settings_3d};
 use me_render::{Camera3D, DirectionalLight, MeshRenderer, PointLight, SpriteRenderer};
 use me_script::model::{ScriptComponents, ScriptSlot};
 #[cfg(test)]
@@ -71,6 +71,8 @@ mod navigation_tests;
 #[cfg(test)]
 mod physics_tests;
 #[cfg(test)]
+mod physics_3d_tests;
+#[cfg(test)]
 mod script_tests;
 #[cfg(test)]
 mod tests;
@@ -88,7 +90,7 @@ pub type SerializedUiText = UiText;
 pub type SerializedUiButton = UiButton;
 pub type SerializedRectMask2D = RectMask2D;
 
-pub const SCENE_SCHEMA_VERSION: u32 = 19;
+pub const SCENE_SCHEMA_VERSION: u32 = 20;
 
 #[derive(Component, Clone, Debug, Default, Eq, PartialEq, Serialize, Deserialize)]
 pub struct SceneName(pub String);
@@ -267,6 +269,10 @@ pub struct EntityRecord {
     pub fixed_joint_2d: Option<SerializedFixedJoint2D>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub hinge_joint_2d: Option<SerializedHingeJoint2D>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub rigid_body_3d: Option<RigidBody3D>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub collider_3d: Option<Collider3D>,
     /// Authored ID for an in-memory snapshot keyed by ECS handles.
     #[doc(hidden)]
     #[serde(skip)]
@@ -282,6 +288,8 @@ pub struct SceneAsset {
     pub name: String,
     #[serde(default)]
     pub physics_2d: PhysicsSettings2D,
+    #[serde(default)]
+    pub physics_3d: PhysicsSettings3D,
     pub entities: Vec<EntityRecord>,
 }
 
@@ -341,8 +349,11 @@ type SceneRecordData = (
 /// Uses ECS handle bits for Play/Stop and existing callers that rebind by those bits.
 pub fn capture_scene_snapshot(world: &mut World, name: impl Into<String>) -> SceneAsset {
     let mut snapshot = capture_scene(world, name.into(), |_, entity| entity.to_bits());
-    if snapshot.entities.iter().any(|record| record.fixed_joint_2d.is_some() || record.hinge_joint_2d.is_some()) {
-        assign_document_ids(world);
+    let has_joints_2d = snapshot.entities.iter().any(|record| record.fixed_joint_2d.is_some() || record.hinge_joint_2d.is_some());
+    if has_joints_2d { assign_document_ids(world); }
+    if has_joints_2d || snapshot.physics_3d != PhysicsSettings3D::default()
+        || snapshot.entities.iter().any(|record| record.rigid_body_3d.is_some() || record.collider_3d.is_some())
+    {
         for record in &mut snapshot.entities {
             let entity = Entity::from_bits(record.stable_id);
             record.snapshot_record_id = crate::record_keys::scene_record_id(world, entity).filter(|&id| id != record.stable_id);
@@ -365,6 +376,7 @@ fn capture_scene(world: &mut World, name: String, id_of: impl Fn(&World, Entity)
         schema_version: SCENE_SCHEMA_VERSION,
         name,
         physics_2d: world.get_resource::<PhysicsSettings2D>().copied().unwrap_or_default(),
+        physics_3d: world.get_resource::<PhysicsSettings3D>().copied().unwrap_or_default(),
         entities: entities.into_iter().map(|(_, record)| record).collect(),
     }
 }
@@ -462,6 +474,8 @@ fn snapshot_record(world: &World, row: <SceneRecordData as QueryData>::Item<'_, 
         ui_canvas_group: world.get::<CanvasGroup>(e).copied().map(CanvasGroup::normalized),
         fixed_joint_2d: joints.fixed.map(|joint| SerializedFixedJoint2D::capture(joint, target_id)),
         hinge_joint_2d: joints.hinge.map(|joint| SerializedHingeJoint2D::capture(joint, target_id)),
+        rigid_body_3d: world.get::<RigidBody3D>(e).copied(),
+        collider_3d: world.get::<Collider3D>(e).copied(),
         snapshot_record_id: None,
     };
     if let Some(scripts) = world.get::<ScriptComponents>(e) { record.capture_scripts(scripts, target_id); }
@@ -505,6 +519,11 @@ pub fn try_restore_scene_snapshot(world: &mut World, scene: &SceneAsset) -> Resu
         if let Some(mut time) = world.get_resource_mut::<me_app::Time>() {
             time.reset();
         }
+    }
+    if world.contains_resource::<PhysicsWorld3D>() {
+        reset_physics_3d(world, scene.physics_3d);
+    } else {
+        set_physics_settings_3d(world, scene.physics_3d);
     }
     Ok(spawn_prepared_records(world, &scene.entities, scene.schema_version, None, None, None, tilemaps))
 }

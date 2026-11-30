@@ -43,6 +43,7 @@ impl RemovedEntity {
         let joints = JointComponents::capture(world, entity);
         let tilemap = world.entity_mut(entity).take::<Tilemap>();
         let light_mode = world.get::<me_render::LightMode2D>(entity).copied();
+        // The record includes authored 3D physics. Runtime handles are rebuilt after restore.
         let record = capture_entity_record(world, entity).expect("entity with LocalTransform");
         let ordinal = world.get::<SiblingOrdinal>(entity).map(|order| order.0);
         let mut canvases = world.query::<(Entity, &mut UiCanvas)>();

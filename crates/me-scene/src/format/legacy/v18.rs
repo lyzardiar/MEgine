@@ -16,7 +16,7 @@ use super::v14::particle_v17::ParticleV17;
 use super::v15::FitterV15;
 use super::v16::controls::{DropdownV16, ToggleGroupV16};
 
-mod controls;
+pub(super) mod controls;
 use controls::{ButtonV18, CanvasGroupV18, SliderV18, ToggleV18};
 use me_physics::PhysicsSettings2D;
 use rkyv::{Archive, Deserialize};
@@ -92,6 +92,8 @@ impl From<EntityV18> for EntityRecord {
             ui_canvas_group: entity.ui_canvas_group.map(Into::into),
             fixed_joint_2d: None,
             hinge_joint_2d: None,
+            rigid_body_3d: None,
+            collider_3d: None,
             snapshot_record_id: None,
         }
     }
@@ -110,6 +112,7 @@ pub(in crate::format) fn decode_bin_v18(payload: &[u8]) -> Result<SceneAsset, Sc
     if scene.schema_version != 18 { return Err(SceneFormatError::UnsupportedVersion(scene.schema_version)); }
     Ok(SceneAsset {
         schema_version: 18, name: scene.name, physics_2d: PhysicsSettings2D { gravity: scene.physics_2d.gravity },
+        physics_3d: Default::default(),
         entities: scene.entities.into_iter().map(Into::into).collect(),
     })
 }

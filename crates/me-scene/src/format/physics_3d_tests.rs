@@ -1,0 +1,302 @@
+use super::*;
+use crate::{Physics3DPreset, SceneOp, TransactionBatch, TransactionLog, capture_scene_subtree, reciprocate_collision_mask_3d, scene_record_id};
+use me_asset::AssetMeta;
+use me_physics::{BodyKind, ColliderShape3D};
+
+const HIGH_BIT: u32 = 1 << 31;
+const ACTOR_ID: u64 = 3101;
+const CHILD_ID: u64 = 3102;
+
+fn root() -> &'static Path { Path::new(env!("CARGO_MANIFEST_DIR")) }
+
+struct Scratch(std::path::PathBuf);
+
+impl Scratch {
+    fn new(case: &str) -> Self {
+        let dir = root().join("../../tmp/docs-artifacts/subtask-4be669c8").join(format!("{case}-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        Self(dir)
+    }
+}
+
+impl Drop for Scratch {
+    fn drop(&mut self) { let _ = std::fs::remove_dir_all(&self.0); }
+}
+
+fn batch(ops: Vec<SceneOp>) -> TransactionBatch { TransactionBatch { label: "3D physics authoring".into(), ops } }
+
+fn spawn(world: &mut World, id: u64) -> Entity {
+    world.spawn((LocalTransform::IDENTITY, SceneRecordId(id))).id()
+}
+
+fn set_body(entity: Entity, body: Option<RigidBody3D>) -> SceneOp {
+    SceneOp::SetRigidBody3D { entity_bits: entity.to_bits(), body }
+}
+
+fn set_collider(entity: Entity, collider: Option<Collider3D>) -> SceneOp {
+    SceneOp::SetCollider3D { entity_bits: entity.to_bits(), collider }
+}
+
+fn set_layer(entity: Entity, layer: u8) -> SceneOp { SceneOp::SetSceneLayer { entity_bits: entity.to_bits(), layer } }
+
+fn authored_body() -> RigidBody3D {
+    RigidBody3D { enabled: false, kind: BodyKind::KinematicPosition, gravity_scale: -2.0, linear_damping: 0.125, angular_damping: 0.25,
+        linear_velocity: [1.5, -2.5, 3.25], angular_velocity: [-4.0, 5.0, -6.0], lock_rotation: [true, false, true], ccd_enabled: true, can_sleep: false }
+}
+
+fn authored_collider(shape: ColliderShape3D) -> Collider3D {
+    Collider3D { enabled: false, shape, offset: [-0.25, 0.5, 1.25], friction: 0.875, restitution: 0.625, density: 1.75, is_sensor: true, collision_mask: HIGH_BIT | 1 }
+}
+
+#[test]
+fn physics_3d_roundtrips_all_shapes_gravity_high_bit_and_sidecar() {
+    let work = Scratch::new("roundtrip");
+    let mut world = World::new();
+    let shapes = [ColliderShape3D::Cuboid { half_extents: Vec3::new(0.75, 1.0, 2.0) }, ColliderShape3D::Ball { radius: 1.25 },
+        ColliderShape3D::CapsuleX { half_height: 0.0, radius: 0.375 }, ColliderShape3D::CapsuleY { half_height: 0.625, radius: 0.5 },
+        ColliderShape3D::CapsuleZ { half_height: 0.875, radius: 0.75 }];
+    let body = authored_body();
+    let physics_2d = PhysicsSettings2D { gravity: [0.75, -2.5] };
+    let physics_3d = PhysicsSettings3D { gravity: [1.5, -1.62, 0.75] };
+    world.insert_resource(physics_2d);
+    world.insert_resource(physics_3d);
+    let entities: Vec<_> = shapes.into_iter().zip(41..).map(|(shape, id)| {
+        let entity = spawn(&mut world, id);
+        world.entity_mut(entity).insert((SceneLayer(31), body, authored_collider(shape)));
+        entity
+    }).collect();
+    world.entity_mut(entities[0]).insert((RigidBody2D::default(), Collider2D::default()));
+    world.entity_mut(entities[1]).remove::<RigidBody3D>();
+    let document = capture_scene_document(&mut world, "3D physics");
+    let ron = work.0.join("Main.mscene.ron");
+    let binary = work.0.join("Main.mscene.bin");
+    let meta = AssetMeta::sidecar_path(&ron);
+    let original_meta = std::fs::read(root().join("../../assets/physics-2d-mvp/scenes/Main.mscene.ron.meta")).unwrap();
+    std::fs::write(&meta, &original_meta).unwrap();
+    save_scene_ron(&ron, &document).unwrap();
+    save_scene_bin(&binary, &document).unwrap();
+    assert_eq!(std::fs::read(&meta).unwrap(), original_meta);
+    assert!(std::fs::read(&binary).unwrap().starts_with(SCENE_BIN_MAGIC));
+    for reopened in [load_scene_ron(&ron).unwrap(), load_scene_bin(&binary).unwrap()] {
+        assert_eq!(reopened, document);
+        let mut fresh = World::new();
+        let map = restore_scene_snapshot(&mut fresh, &reopened);
+        assert_eq!(*fresh.resource::<PhysicsSettings2D>(), physics_2d);
+        assert_eq!(*fresh.resource::<PhysicsSettings3D>(), physics_3d);
+        for (index, shape) in shapes.into_iter().enumerate() {
+            let id = 41 + index as u64;
+            let entity = map[&id];
+            assert_eq!(scene_record_id(&fresh, entity), Some(id));
+            assert_eq!(fresh.get::<SceneLayer>(entity), Some(&SceneLayer(31)));
+            assert_eq!(fresh.get::<Collider3D>(entity), Some(&authored_collider(shape)));
+            assert_eq!(fresh.get::<RigidBody3D>(entity), (index != 1).then_some(&body));
+            assert_eq!(fresh.get::<RigidBody2D>(entity).is_some(), index == 0);
+            assert_eq!(fresh.get::<Collider2D>(entity).is_some(), index == 0);
+        }
+    }
+}
+
+#[test]
+fn physics_3d_defaults_for_every_frozen_archive_and_old_ron() {
+    let old = "tests/fixtures";
+    let recent = "src/format/fixtures";
+    let binary = [
+        (old, "legacy-v2.bin"), (old, "legacy-v3.bin"), (old, "legacy-v4.bin"), (old, "legacy-v5.bin"),
+        (old, "legacy-v6.bin"), (old, "legacy-v7.bin"), (old, "legacy-v8.bin"), (old, "legacy-v9.bin"),
+        (old, "legacy-v10.bin"), (old, "legacy-v11.bin"), (old, "legacy-v12.bin"), (old, "canvas-navigation-v13.bin"),
+        (old, "legacy-v14.bin"), (old, "fitter-particle-v15.bin"), (old, "particle-lighting-v16.bin"),
+        (recent, "canvas_group_v17.bin"), (recent, "joints_v18.bin"), (recent, "physics_joints_v19.bin"),
+    ];
+    let assert_defaults = |scene: &SceneAsset| {
+        assert_eq!(scene.schema_version, SCENE_SCHEMA_VERSION);
+        assert_eq!(scene.physics_3d.gravity, [0.0, -9.81, 0.0]);
+        assert!(scene.entities.iter().all(|record| record.rigid_body_3d.is_none() && record.collider_3d.is_none()));
+    };
+    for (dir, file) in binary {
+        let scene = load_scene_bin(&root().join(dir).join(file)).unwrap_or_else(|err| panic!("{file}: {err}"));
+        assert_defaults(&scene);
+    }
+    for version in 2..SCENE_SCHEMA_VERSION {
+        let old_ron = format!(r#"(schema_version:{version},name:"Legacy",entities:[(stable_id:5,name:"Old",tag:"",parent_id:None,translation:(0.0,0.0,0.0),rotation:(0.0,0.0,0.0,1.0),scale:(1.0,1.0,1.0))])"#);
+        let scene = upgrade_scene(ron::from_str(&old_ron).unwrap()).unwrap();
+        assert_defaults(&scene);
+    }
+    // The adjacent binary was written from this RON by the MSCENE19 writer at 105decf.
+    let v19 = root().join(recent).join("physics_joints_v19.ron");
+    let scene = load_scene_bin(&v19.with_extension("bin")).unwrap();
+    assert_eq!(scene, load_scene_ron(&v19).unwrap());
+    assert!(scene.entities[0].fixed_joint_2d.is_some() && scene.entities[1].hinge_joint_2d.is_some());
+}
+
+#[test]
+fn physics_3d_snapshot_prefab_copy_and_delete_undo_share_record_path() {
+    let mut world = World::new();
+    let mut log = TransactionLog::default();
+    let actor = spawn(&mut world, ACTOR_ID);
+    let child = spawn(&mut world, CHILD_ID);
+    let body = authored_body();
+    let collider = authored_collider(ColliderShape3D::Ball { radius: 0.625 });
+    world.entity_mut(child).insert(ParentEntity(actor));
+    log.apply(&mut world, batch(vec![set_body(actor, Some(body)), set_collider(child, Some(collider)), set_layer(child, 31)])).unwrap();
+    world.insert_resource(PhysicsSettings3D::default());
+    let gravity = PhysicsSettings3D { gravity: [0.25, -1.62, 0.75] };
+    log.apply(&mut world, batch(vec![SceneOp::SetPhysicsSettings3D(gravity)])).unwrap();
+    let document = capture_scene_document(&mut world, "Authoring");
+    let prefab = PrefabAsset { schema_version: SCENE_SCHEMA_VERSION, name: document.name.clone(), entities: document.entities.clone() };
+    let prefab = ron::from_str(&ron::to_string(&prefab).unwrap()).unwrap();
+    let subtree = capture_scene_subtree(&mut world, actor).unwrap();
+    for created in [
+        instantiate_prefab(&mut world, &prefab, Vec3::X, &[]),
+        log.apply(&mut world, batch(vec![SceneOp::PasteSubtree { subtree: Box::new(subtree), parent: None, root_offset: [2.0, 0.0, 0.0] }])).unwrap().1,
+    ] {
+        assert_eq!(created.len(), 2);
+        let copied_child = *created.iter().find(|&&entity| world.get::<ParentEntity>(entity).is_some()).unwrap();
+        let copied_actor = world.get::<ParentEntity>(copied_child).unwrap().0;
+        assert_eq!(world.get::<RigidBody3D>(copied_actor), Some(&body));
+        assert_eq!(world.get::<Collider3D>(copied_child), Some(&collider));
+        assert_eq!(world.get::<SceneLayer>(copied_child), Some(&SceneLayer(31)));
+        assert_ne!(scene_record_id(&world, copied_child), Some(CHILD_ID));
+        assert_eq!(*world.resource::<PhysicsSettings3D>(), gravity);
+    }
+    log.undo(&mut world).unwrap();
+    let snapshot = capture_scene_snapshot(&mut world, "Play");
+    world.despawn(child);
+    world.entity_mut(actor).remove::<RigidBody3D>();
+    world.resource_mut::<PhysicsSettings3D>().gravity = [0.0; 3];
+    let map = restore_scene_snapshot(&mut world, &snapshot);
+    log.rebind_scene_entities(&map);
+    let actor = map[&actor.to_bits()];
+    let child = map[&child.to_bits()];
+    assert_eq!(scene_record_id(&world, actor), Some(ACTOR_ID));
+    assert_eq!(scene_record_id(&world, child), Some(CHILD_ID));
+    assert_eq!(world.get::<Collider3D>(child), Some(&collider));
+    assert_eq!(*world.resource::<PhysicsSettings3D>(), gravity);
+    log.apply(&mut world, batch(vec![SceneOp::Despawn { entity_bits: child.to_bits() }])).unwrap();
+    let replaced = log.undo_with_restored(&mut world).unwrap().1[0];
+    assert_ne!(replaced, child);
+    assert_eq!(scene_record_id(&world, replaced), Some(CHILD_ID));
+    assert_eq!(world.get::<ParentEntity>(replaced).unwrap().0, actor);
+    assert_eq!(world.get::<Collider3D>(replaced), Some(&collider));
+    log.undo(&mut world).unwrap();
+    assert_eq!(*world.resource::<PhysicsSettings3D>(), PhysicsSettings3D::default());
+    log.undo(&mut world).unwrap();
+    assert!(world.get::<RigidBody3D>(actor).is_none());
+    assert!(world.get::<Collider3D>(replaced).is_none());
+    log.redo(&mut world).unwrap();
+    assert_eq!(world.get::<RigidBody3D>(actor), Some(&body));
+    assert_eq!(world.get::<Collider3D>(replaced), Some(&collider));
+    assert_eq!(world.get::<SceneLayer>(replaced), Some(&SceneLayer(31)));
+}
+
+#[test]
+fn physics_3d_mask_repair_is_atomic_and_rebinds_all_targets() {
+    let mut world = World::new();
+    let mut log = TransactionLog::default();
+    let source = spawn(&mut world, 1);
+    let a = spawn(&mut world, 2);
+    let b = spawn(&mut world, 3);
+    let unrelated = spawn(&mut world, 4);
+    let collider = Collider3D { collision_mask: 0, ..Default::default() };
+    world.entity_mut(source).insert((SceneLayer(31), Collider3D { collision_mask: 1 << 4, ..collider }));
+    world.entity_mut(a).insert((SceneLayer(4), collider));
+    let body = authored_body();
+    world.entity_mut(b).insert((SceneLayer(4), body, Collider3D { collision_mask: 8, ..collider }));
+    world.entity_mut(unrelated).insert((SceneLayer(5), collider));
+    let invalid = batch(vec![set_layer(a, 3), SceneOp::SetCollisionMasks3D { updates: vec![(a.to_bits(), HIGH_BIT), (b.to_bits() ^ (1 << 32), HIGH_BIT)] }]);
+    assert!(!log.dry_run(&world, &invalid).valid);
+    assert!(log.apply(&mut world, invalid).is_err());
+    assert_eq!(log.undo_len(), 0);
+    assert_eq!(world.get::<SceneLayer>(a), Some(&SceneLayer(4)));
+    assert_eq!(world.get::<Collider3D>(a).unwrap().collision_mask, 0);
+    let repair = reciprocate_collision_mask_3d(&mut world, source, 4).unwrap();
+    let repair = batch(vec![repair]);
+    assert!(log.dry_run(&world, &repair).valid);
+    log.apply(&mut world, repair).unwrap();
+    assert_eq!(log.undo_len(), 1);
+    assert_eq!(world.get::<Collider3D>(source).unwrap().collision_mask, 1 << 4);
+    assert_eq!(world.get::<Collider3D>(unrelated).unwrap().collision_mask, 0);
+    assert_eq!(world.get::<Collider3D>(a).unwrap().collision_mask, HIGH_BIT);
+    assert_eq!(world.get::<Collider3D>(b).unwrap().collision_mask, HIGH_BIT | 8);
+    log.apply(&mut world, batch(vec![SceneOp::Despawn { entity_bits: b.to_bits() }])).unwrap();
+    let b = log.undo_with_restored(&mut world).unwrap().1[0];
+    assert_eq!(scene_record_id(&world, b), Some(3));
+    assert_eq!(world.get::<RigidBody3D>(b), Some(&body));
+    log.undo(&mut world).unwrap();
+    assert_eq!(world.get::<Collider3D>(a).unwrap().collision_mask, 0);
+    assert_eq!(world.get::<Collider3D>(b).unwrap().collision_mask, 8);
+    log.redo(&mut world).unwrap();
+    assert_eq!(world.get::<Collider3D>(b).unwrap().collision_mask, HIGH_BIT | 8);
+}
+
+#[test]
+fn physics_3d_presets_and_component_removal_have_single_step_history() {
+    let mut world = World::new();
+    let mut log = TransactionLog::default();
+    for (preset, expected_kind, expected_scale) in [
+        (Physics3DPreset::DynamicBox, Some(BodyKind::Dynamic), [1.0; 3]),
+        (Physics3DPreset::StaticFloor, Some(BodyKind::Fixed), [10.0, 1.0, 10.0]),
+        (Physics3DPreset::TriggerZone, None, [1.0; 3]),
+    ] {
+        let local = LocalTransform { translation: [1.0, 2.0, 3.0], ..LocalTransform::IDENTITY };
+        let before = log.undo_len();
+        let entity = log.apply(&mut world, batch(vec![SceneOp::SpawnPhysics3D { preset, local, sibling_index: 5 }])).unwrap().1[0];
+        let col = *world.get::<Collider3D>(entity).unwrap();
+        assert_eq!(world.get::<RigidBody3D>(entity).map(|body| body.kind), expected_kind);
+        assert_eq!(world.get::<LocalTransform>(entity).unwrap().scale, expected_scale);
+        assert_eq!(world.get::<LocalTransform>(entity).unwrap().translation, local.translation);
+        assert_eq!(world.get::<SiblingIndex>(entity), Some(&SiblingIndex(5)));
+        assert_eq!(world.get::<MeshRenderer>(entity).map(|mesh| mesh.mesh_id), expected_kind.map(|_| 0));
+        assert_eq!(col.is_sensor, expected_kind.is_none());
+        assert_eq!(col.shape, ColliderShape3D::Cuboid { half_extents: Vec3::splat(if col.is_sensor { 1.0 } else { 0.5 }) });
+        let stable_id = capture_scene_document(&mut world, "").entities.into_iter().find(|record| record.name == world.get::<SceneName>(entity).unwrap().0).unwrap().stable_id;
+        assert_eq!(log.undo_len(), before + 1);
+        log.undo(&mut world).unwrap();
+        assert!(world.get_entity(entity).is_err());
+        log.redo(&mut world).unwrap();
+        let restored = world.query::<(Entity, &SceneRecordId)>().iter(&world).find(|(_, id)| id.0 == stable_id).unwrap().0;
+        assert_eq!(world.get::<Collider3D>(restored), Some(&col));
+        let body = world.get::<RigidBody3D>(restored).copied();
+        log.apply(&mut world, batch(vec![set_body(restored, None), set_collider(restored, None)])).unwrap();
+        assert!(world.get::<Collider3D>(restored).is_none() && world.get::<RigidBody3D>(restored).is_none());
+        log.undo(&mut world).unwrap();
+        assert_eq!(world.get::<Collider3D>(restored), Some(&col));
+        assert_eq!(world.get::<RigidBody3D>(restored).copied(), body);
+    }
+}
+
+#[test]
+fn physics_3d_handwritten_invalid_fields_remain_available_for_explicit_repair() {
+    let work = Scratch::new("repair");
+    let ron = work.0.join("Invalid.mscene.ron");
+    std::fs::write(&ron, r#"(
+        schema_version: 19, name: "Repair", physics_3d: (gravity: (NaN, -9.81, inf)), entities: [(
+            stable_id: 17, name: "Invalid", tag: "", layer: 255, parent_id: None,
+            translation: (0.0, 0.0, 0.0), rotation: (0.0, 0.0, 0.0, 1.0), scale: (1.0, 1.0, 1.0),
+            rigid_body_3d: Some((gravity_scale: NaN, linear_damping: -2.0)),
+            collider_3d: Some((shape: Ball(radius: -1.0), density: inf, collision_mask: 2147483648)),
+        )],
+    )"#).unwrap();
+    let scene = load_scene_ron(&ron).unwrap();
+    let mut world = World::new();
+    let entity = restore_scene_snapshot(&mut world, &scene)[&17];
+    assert_eq!(world.get::<SceneLayer>(entity), Some(&SceneLayer(255)));
+    assert!(world.resource::<PhysicsSettings3D>().gravity[0].is_nan());
+    let body = *world.get::<RigidBody3D>(entity).unwrap();
+    let col = *world.get::<Collider3D>(entity).unwrap();
+    assert!(body.gravity_scale.is_nan() && col.density.is_infinite());
+    let mut log = TransactionLog::default();
+    let fix = batch(vec![set_layer(entity, 31), set_body(entity, Some(RigidBody3D { gravity_scale: 1.0, ..body })),
+        set_collider(entity, Some(Collider3D { shape: ColliderShape3D::Ball { radius: 0.5 }, ..col })),
+        SceneOp::SetPhysicsSettings3D(PhysicsSettings3D::default())]);
+    assert!(log.dry_run(&world, &fix).valid);
+    log.apply(&mut world, fix).unwrap();
+    assert_eq!(world.get::<SceneLayer>(entity), Some(&SceneLayer(31)));
+    assert_eq!(world.get::<Collider3D>(entity).unwrap().collision_mask, HIGH_BIT);
+    assert_eq!(world.get::<RigidBody3D>(entity).unwrap().linear_damping, -2.0);
+    assert!(world.get::<Collider3D>(entity).unwrap().density.is_infinite());
+    log.undo(&mut world).unwrap();
+    assert_eq!(world.get::<SceneLayer>(entity), Some(&SceneLayer(255)));
+    assert!(world.get::<RigidBody3D>(entity).unwrap().gravity_scale.is_nan());
+    assert_eq!(world.get::<Collider3D>(entity).unwrap().shape, ColliderShape3D::Ball { radius: -1.0 });
+    assert!(world.resource::<PhysicsSettings3D>().gravity[0].is_nan());
+}

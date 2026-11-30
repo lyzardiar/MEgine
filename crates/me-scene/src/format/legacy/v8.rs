@@ -212,6 +212,8 @@ impl From<EntityV8> for EntityRecord {
             ui_canvas_group: None,
             fixed_joint_2d: None,
             hinge_joint_2d: None,
+            rigid_body_3d: None,
+            collider_3d: None,
             snapshot_record_id: None,
         }
     }
@@ -230,6 +232,7 @@ pub(in crate::format) fn decode_bin_v8(payload: &[u8]) -> Result<SceneAsset, Sce
     if scene.schema_version != 8 { return Err(SceneFormatError::UnsupportedVersion(scene.schema_version)); }
     Ok(SceneAsset {
         schema_version: 8, name: scene.name, physics_2d: PhysicsSettings2D { gravity: scene.physics_2d.gravity },
+        physics_3d: Default::default(),
         entities: scene.entities.into_iter().map(Into::into).collect(),
     })
 }
