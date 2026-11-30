@@ -1,0 +1,88 @@
+use super::*;
+use me_base::FollowTransitionMode;
+use me_render::{CameraFollow2D, CameraProjection, RuntimeEntityBinding as Runtime, SceneEntityBinding as Binding};
+
+fn artifact(name: &str) -> std::path::PathBuf {
+    let directory = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../../tmp/docs-artifacts").join(format!("camera-follow-scene-tests-{}", std::process::id()));
+    std::fs::create_dir_all(&directory).unwrap();
+    directory.join(name)
+}
+
+fn author_scene() -> SceneAsset {
+    let rows = [
+        (10, "Live", "Some((target: Entity(50), offset: (NaN, inf), dead_zone: (-3.0, 0.0), damping: (-0.25, 0.15), on_target_changed: Snap, bounds_enabled: true, bounds_min: (8.0, -3.0), bounds_max: (2.0, 3.0)))"),
+        (20, "Explicit missing", "Some((target: Missing(50)))"),
+        (30, "Unassigned", "Some(())"),
+        (40, "Unresolved", "Some((target: Entity(999)))"),
+        (50, "Target", "None"),
+    ];
+    let entities = rows.map(|(id, name, follow)| format!(
+        r#"(stable_id: {id}, name: "{name}", tag: "", parent_id: None, sibling_index: {id}, translation: (0.0, 0.0, 10.0),
+            rotation: (0.0, 0.0, 0.0, 1.0), scale: (1.0, 1.0, 1.0), camera_follow_2d: {follow})"#
+    ));
+    let mut scene: SceneAsset = ron::from_str(&format!(
+        r#"(schema_version: {SCENE_SCHEMA_VERSION}, name: "Follow", entities: [{}])"#, entities.join(",")
+    )).unwrap();
+    for row in &mut scene.entities[..4] { row.camera = Some(Camera3D { projection: CameraProjection::Orthographic, ..Default::default() }); }
+    scene
+}
+
+#[test]
+fn camera_follow_ron_and_bin_keep_authored_values_and_binding_states() {
+    let scene = author_scene();
+    let ron = artifact("follow.mscene.ron");
+    let bin = artifact("follow.mscene.bin");
+    save_scene_ron(&ron, &scene).unwrap();
+    save_scene_bin(&bin, &scene).unwrap();
+    let text = std::fs::read_to_string(&ron).unwrap();
+    assert_eq!(text.matches("camera_follow_2d:").count(), 4);
+    assert!(text.contains("target: Missing(50)"));
+    assert_eq!(&std::fs::read(&bin).unwrap()[..8], format!("MSCENE{SCENE_SCHEMA_VERSION:02}").as_bytes());
+    let decoded = [load_scene_ron(&ron).unwrap(), load_scene_bin(&bin).unwrap()];
+    std::fs::remove_file(ron).unwrap();
+    std::fs::remove_file(bin).unwrap();
+
+    for scene in decoded {
+        let mut world = World::new();
+        let ids = try_restore_scene_snapshot(&mut world, &scene).unwrap();
+        let bound = world.get::<CameraFollow2D>(ids[&10]).unwrap();
+        assert_eq!(bound.target, Runtime::Entity { entity: ids[&50], stable_id: 50 });
+        assert!(bound.offset[0].is_nan());
+        assert_eq!(bound.offset[1], f32::INFINITY);
+        assert_eq!(bound.dead_zone, [-3.0, 0.0]);
+        assert_eq!(bound.damping, [-0.25, 0.15]);
+        assert_eq!(bound.on_target_changed, FollowTransitionMode::Snap);
+        assert_eq!((bound.bounds_min, bound.bounds_max), ([8.0, -3.0], [2.0, 3.0]));
+        for (id, target) in [(20, Runtime::Missing(50)), (30, Runtime::Unassigned), (40, Runtime::Missing(999))] {
+            assert_eq!(world.get::<CameraFollow2D>(ids[&id]).unwrap().target, target);
+        }
+        let document = capture_scene_document(&mut world, "Follow");
+        let follows: Vec<_> = document.entities.iter().filter_map(|record| record.camera_follow_2d).collect();
+        assert_eq!(follows.iter().map(|follow| follow.target).collect::<Vec<_>>(),
+            [Binding::Entity(50), Binding::Missing(50), Binding::Unassigned, Binding::Missing(999)]);
+        assert_eq!(follows[0].damping, [-0.25, 0.15]);
+        assert!(follows[0].offset[0].is_nan());
+    }
+}
+
+#[test]
+fn camera_follow_old_ron_and_frozen_v18_keep_camera_properties() {
+    let bin = artifact("frozen-v18.mscene.bin");
+    let ron = artifact("frozen-v18.mscene.ron");
+    std::fs::write(&bin, include_bytes!("fixtures/joints_v18.bin")).unwrap();
+    std::fs::write(&ron, include_bytes!("fixtures/joints_v18.ron")).unwrap();
+    let binary = load_scene_bin(&bin).unwrap();
+    let author = load_scene_ron(&ron).unwrap();
+    std::fs::remove_file(bin).unwrap();
+    std::fs::remove_file(ron).unwrap();
+    assert_eq!(binary, author);
+    assert!(binary.entities.iter().all(|record| record.camera_follow_2d.is_none()));
+    let camera = binary.entities.iter().find(|record| record.camera.is_some()).unwrap();
+    let mut world = World::new();
+    let ids = try_restore_scene_snapshot(&mut world, &binary).unwrap();
+    assert_eq!(world.get::<Camera3D>(ids[&camera.stable_id]), camera.camera.as_ref());
+    assert_eq!(world.get::<LocalTransform>(ids[&camera.stable_id]).unwrap().translation, camera.translation);
+    assert!(world.get::<CameraFollow2D>(ids[&camera.stable_id]).is_none());
+    assert!(!ron::to_string(&binary).unwrap().contains("camera_follow_2d"));
+}

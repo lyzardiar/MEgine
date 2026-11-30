@@ -1,6 +1,6 @@
 //! Construct scene entities and resolve bindings after all handles are allocated.
 
-use super::{EntityRecord, SceneActive, SceneFormatError, SceneLayer, SceneName, SceneStatic, SceneTag, canvas_bindings, particle_record_error, tilemap};
+use super::{EntityRecord, SceneActive, SceneFormatError, SceneLayer, SceneName, SceneStatic, SceneTag, camera_follow, canvas_bindings, particle_record_error, tilemap};
 use super::upgrade::next_legacy_index;
 use crate::UiButton;
 use crate::record_keys::{SceneRecordId, record_id};
@@ -35,10 +35,11 @@ pub(super) fn spawn_prepared_records(
 ) -> HashMap<u64, Entity> {
     let mut id_map = HashMap::with_capacity(records.len());
     let mut legacy_siblings = HashMap::new();
+    let restoring_scene = root_offset.is_none() && external_binding_ids.is_none();
     for (ordinal, (rec, tilemap)) in records.iter().zip(tilemaps).enumerate() {
         let sibling_index = if schema_version == 2 { next_legacy_index(&mut legacy_siblings, rec.parent_id) } else { rec.sibling_index };
         let entity = spawn_record(world, rec, sibling_index, Some(ordinal), root_offset.filter(|_| rec.parent_id.is_none()), tilemap);
-        if root_offset.is_none() && external_binding_ids.is_none() { world.entity_mut(entity).insert(SceneRecordId(rec.stable_id)); }
+        if restoring_scene { world.entity_mut(entity).insert(SceneRecordId(rec.snapshot_record_id.unwrap_or(rec.stable_id))); }
         if schema_version < 13 && let Some(mut button) = world.get_mut::<UiButton>(entity) {
             canvas_bindings::upgrade_legacy_button(&mut button);
         }
@@ -57,12 +58,14 @@ pub(super) fn spawn_prepared_records(
         let stable_target = |id| resolve_target(id).map(|target| (target, record_id(world, target)));
         let missing_id = |id| external_binding_ids.and_then(|ids| ids.get(&id)).copied().unwrap_or(id);
         let canvas = canvas_bindings::resolve(rec, stable_target, missing_id);
+        let follow = rec.camera_follow_2d.map(|follow| camera_follow::resolve(follow, stable_target, missing_id));
         let scripts = rec.resolve_scripts(|id| stable_target(id).map_or_else(
             || ScriptEntityRef::Missing(missing_id(id)),
             |(target, stable_id)| ScriptEntityRef::bind_stable(target, stable_id),
         ));
         let mut owner = world.entity_mut(entity);
         canvas.insert(&mut owner);
+        if let Some(follow) = follow { owner.insert(follow); }
         if let Some(player) = player { owner.insert(player); }
         if let Some(scripts) = scripts { owner.insert(scripts); }
     }

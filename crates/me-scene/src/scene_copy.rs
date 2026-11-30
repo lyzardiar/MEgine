@@ -3,6 +3,7 @@ use crate::format::{EntityRecord, SCENE_SCHEMA_VERSION, capture_scene_snapshot, 
 use crate::{AnimationTarget2D, CanvasCameraBinding, CanvasEntityBinding, record_keys::{assign_document_ids, record_id}};
 use bevy_ecs::{prelude::*, world::WorldId};
 use me_base::Vec3;
+use me_render::SceneEntityBinding;
 use me_ecs::{LocalTransform, ParentEntity};
 use me_script::model::{ScriptEntityRef, ScriptFieldValue};
 use std::collections::{HashMap, HashSet};
@@ -13,7 +14,7 @@ pub struct SceneSubtree {
     source_world: WorldId,
     records: Vec<EntityRecord>,
     external_targets: HashMap<u64, Entity>,
-    // Preserve the authored ID of an external Canvas or script target if it cannot be resolved on paste.
+    // Preserve the authored ID of an external binding target if it cannot be resolved on paste.
     external_binding_ids: HashMap<u64, u64>,
 }
 
@@ -71,6 +72,13 @@ pub fn capture_scene_subtree(world: &mut World, root: Entity) -> Option<SceneSub
                 external_targets.insert(id, target);
                 external_binding_ids.insert(id, record_id(world, target));
             }
+        }
+        if let Some(follow) = record.camera_follow_2d
+            && let SceneEntityBinding::Entity(id) = follow.target && !ids.contains(&id)
+        {
+            let target = Entity::from_bits(id);
+            external_targets.insert(id, target);
+            external_binding_ids.insert(id, record_id(world, target));
         }
         for field in record.scripts.iter().flat_map(|slot| &slot.fields) {
             if let ScriptFieldValue::EntityRef(ScriptEntityRef::Entity(id)) = field.value

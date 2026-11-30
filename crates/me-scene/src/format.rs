@@ -32,6 +32,7 @@ use std::path::Path;
 
 mod binary;
 mod canvas_bindings;
+pub(crate) mod camera_follow;
 mod legacy;
 mod tilemap;
 mod canvas_group;
@@ -42,6 +43,8 @@ pub(crate) use spawn::{spawn_record, spawn_records};
 use upgrade::{scene_for_save, upgrade_scene};
 #[cfg(test)]
 mod canvas_group_tests;
+#[cfg(test)]
+mod camera_follow_tests;
 #[cfg(test)]
 mod tilemap_tests;
 pub use binary::{load_scene_bin, save_scene_bin};
@@ -70,7 +73,7 @@ mod script_tests;
 #[cfg(test)]
 mod tests;
 
-pub use me_render::Camera3D as SerializedCamera3D;
+pub use me_render::{Camera3D as SerializedCamera3D, SerializedCameraFollow2D};
 use me_vfx::{ParticleValidationError, reset_particle_simulation_2d};
 pub use me_vfx::SerializedParticleSystem2D;
 pub use me_render::{Light2D as SerializedLight2D, ShadowCaster2D as SerializedShadowCaster2D, SpriteRenderer as SerializedSpriteRenderer};
@@ -83,7 +86,7 @@ pub type SerializedUiText = UiText;
 pub type SerializedUiButton = UiButton;
 pub type SerializedRectMask2D = RectMask2D;
 
-pub const SCENE_SCHEMA_VERSION: u32 = 18;
+pub const SCENE_SCHEMA_VERSION: u32 = 19;
 
 #[derive(Component, Clone, Debug, Default, Eq, PartialEq, Serialize, Deserialize)]
 pub struct SceneName(pub String);
@@ -258,6 +261,13 @@ pub struct EntityRecord {
     pub ui_dropdown: Option<SerializedUiDropdown>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub ui_canvas_group: Option<SerializedCanvasGroup>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub camera_follow_2d: Option<SerializedCameraFollow2D>,
+    /// Authored identity for in-memory snapshots keyed by the previous ECS handles.
+    #[doc(hidden)]
+    #[serde(skip)]
+    #[rkyv(with = rkyv::with::Skip)]
+    pub snapshot_record_id: Option<u64>,
 }
 
 #[derive(
@@ -326,7 +336,15 @@ type SceneRecordData = (
 /// Snapshot all live scene entities from `World` into a deterministic `SceneAsset`.
 /// Uses ECS handle bits for Play/Stop and existing callers that rebind by those bits.
 pub fn capture_scene_snapshot(world: &mut World, name: impl Into<String>) -> SceneAsset {
-    capture_scene(world, name.into(), |_, entity| entity.to_bits())
+    let preserve_ids = world.query::<&me_render::CameraFollow2D>().iter(world).next().is_some();
+    if preserve_ids { assign_document_ids(world); }
+    let mut snapshot = capture_scene(world, name.into(), |_, entity| entity.to_bits());
+    if preserve_ids {
+        for record in &mut snapshot.entities {
+            record.snapshot_record_id = crate::scene_record_id(world, Entity::from_bits(record.stable_id)).filter(|&id| id != record.stable_id);
+        }
+    }
+    snapshot
 }
 
 /// Capture a document for saving. Retains IDs from the loaded file and assigns IDs to new records.
@@ -395,6 +413,8 @@ fn snapshot_record(world: &World, row: <SceneRecordData as QueryData>::Item<'_, 
             uv_offset: m.uv_offset,
         }),
         camera: cam.copied(),
+        camera_follow_2d: world.get::<me_render::CameraFollow2D>(e).map(|follow| camera_follow::capture(*follow, target_id)),
+        snapshot_record_id: None,
         dir_light: dlight.map(|l| SerializedDirLight {
             color: l.color,
             intensity: l.intensity,
@@ -496,6 +516,7 @@ pub fn instantiate_prefab(
             return Vec::new();
         }
     };
+    if prefab.entities.iter().any(|record| record.camera_follow_2d.is_some()) { assign_document_ids(world); }
     for ov in overrides {
         for &e in map.values() {
             let matches = world

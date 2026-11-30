@@ -21,6 +21,7 @@ pub(crate) fn assign_document_ids(world: &mut World) {
     let mut unassigned: Vec<_> = world.query_filtered::<Entity, (With<LocalTransform>, Without<SceneRecordId>)>().iter(world).collect();
     if unassigned.is_empty() { return; }
     let mut occupied: HashSet<_> = world.query::<&SceneRecordId>().iter(world).map(|id| id.0).collect();
+    crate::format::camera_follow::reserve_missing_ids(world, &mut occupied);
     let missing_id = |binding: RuntimeCanvasEntityBinding, world: &World| match binding.status(world) {
         CanvasEntityBinding::Missing(id) => Some(id),
         _ => None,
@@ -65,6 +66,7 @@ pub(crate) fn assign_document_ids(world: &mut World) {
             if changed { scripts.set_changed(); }
         }
     }
+    crate::format::camera_follow::sync_document_ids(world);
     for (entity, id) in reassigned {
         for slot in CanvasBindingSlot::ALL {
             for (owner, _) in slot.matching(world, entity) {
@@ -86,4 +88,5 @@ pub(crate) fn restore_spawned_document_ids(world: &mut World, entities: &[Entity
             entity.insert(*id);
         }
     }
+    crate::format::camera_follow::sync_document_ids(world);
 }

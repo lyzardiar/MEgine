@@ -1,5 +1,6 @@
 //! MEngine v2 Layer-3 Scene Renderer built cleanly on `me-gpu::RenderGraph` + `me-ecs`.
 
+mod camera_follow_data;
 pub mod extract;
 mod extract_lighting_2d;
 mod lighting_frame_2d;
@@ -28,6 +29,7 @@ pub mod tile_assets;
 mod sprite_pass;
 pub mod textures;
 
+pub use camera_follow_data::{CameraFollow2D, CameraFollow2DData, RuntimeEntityBinding, SceneEntityBinding, SerializedCameraFollow2D};
 pub use extract::{
     extract_scene_system, Camera3D, CameraClearFlags, CameraProjection, DebugViewMode, DirectionalLight, ExtractedCamera,
     ExtractedDirLight, ExtractedMeshDraw, ExtractedPointLight, ExtractedScene, MeshRenderer,
