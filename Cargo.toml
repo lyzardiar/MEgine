@@ -19,6 +19,7 @@ members = [
     "crates/me-physics",
     "crates/me-audio",
     "crates/me-anim",
+    "crates/me-vfx",
     "crates/me-player",
     "crates/me-editor",
     "crates/me-cli",
@@ -51,6 +52,7 @@ me-script   = { path = "crates/me-script" }
 me-physics  = { path = "crates/me-physics" }
 me-audio    = { path = "crates/me-audio" }
 me-anim     = { path = "crates/me-anim" }
+me-vfx      = { path = "crates/me-vfx" }
 
 # Locked Dependency Version Matrix (M0 + M1)
 glam               = { version = "0.33.2", features = ["serde", "bytemuck"] }

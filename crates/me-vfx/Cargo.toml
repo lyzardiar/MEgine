@@ -1,0 +1,16 @@
+[package]
+name = "me-vfx"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+authors.workspace = true
+description = "MEngine v2 particle effects"
+
+[dependencies]
+bevy_ecs.workspace = true
+me-base.workspace = true
+rkyv.workspace = true
+serde.workspace = true
+
+[dev-dependencies]
+ron.workspace = true

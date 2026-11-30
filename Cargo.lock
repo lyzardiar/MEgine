@@ -2072,6 +2072,17 @@ dependencies = [
 ]
 
 [[package]]
+name = "me-vfx"
+version = "2.0.0-alpha.0"
+dependencies = [
+ "bevy_ecs",
+ "me-base",
+ "rkyv",
+ "ron",
+ "serde",
+]
+
+[[package]]
 name = "memchr"
 version = "2.8.3"
 source = "registry+https://github.com/rust-lang/crates.io-index"
