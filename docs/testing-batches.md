@@ -462,6 +462,27 @@ python "$proof/../../task_126ce689/verify-atlas.py" --bin $bin --candidate c85a7
 
 沿用 NATIVE-01～04 队列验证实际焦点、跨屏 DPI、窗口／Dock 拖动、物理键鼠及 IME。DX12／FXC 旧 PBR 路径保留在相应后端验证队列。
 
+### v2 批次 7 · 原生 Hub 工程管理与启动（`task_d874b949`）
+
+- 实现候选 `9e0cef104c1bb05abfe23456b66d5e16c357cc69`，Windows x64 构建 ID `hub-d874b949-win64-r1`。变更位于 `crates/me-hub/`、`crates/me-project/`、`crates/me-cli/src/`、`crates/me-editor/src/`、`crates/me-player/src/` 及 `crates/me-asset/src/sprite_index.rs`。切片索引与 Editor 资产树接入旧工程平铺挂载。引擎清单由同构建的 `me-hub engine describe` 生成。
+- 四个 Release 程序构建成功，五个相关 crate 的严格 Clippy 退出 0。55 次外部命令的退出码和内容均符合预期，7 组断言通过，Hub 原生 UiTree 输出 20 张离屏截图。素材侧车提交门禁和架构检查通过，Hub 依赖图无 ECS。
+
+| 验收范围 | 固定候选实测 |
+| --- | --- |
+| 工程管理 | 中文含空格的 2D／3D 模板、四组 Sprite 及场景侧车、两份 2D 工程独立 GUID、并发创建仅一项成功。扫描、目录／清单／大小写／Junction 去重，路径迁移后保留原登记，清单、场景和侧车摘要一致。 |
+| 实际启动 | 两种模板分别由 Editor 和 Player 返回匹配的 `Ready`。Player 两组 1280×720 抓图保留 Canvas HUD 和按钮层序变化，基础 3D 提交 2 个 draw。中文场景覆盖和旧 v2 平铺默认场景加载通过。 |
+| 失败与恢复 | 缺场景、根外路径、目标格式及版本预检在创建启动尝试前阻断。两端的损坏 RON 返回结构化 `SceneLoadFailed`。替身覆盖身份不符、同版本多构建、早退及 100 ms 超时。失败保持最近访问时间，修复后重试返回 `Ready`。 |
+| 离屏界面 | UiTree 实际命中覆盖空态及坏状态备份、两个模板、引擎角色徽章、导入与重定位、启动失败重试及「创建并打开」半成功恢复。核对 1120×720、840×600、680×560、640×480 与模拟 150% DPI。 |
+
+```powershell
+$env:MENGINE_BUILD_ID = 'hub-d874b949-win64-r1'
+cargo build --locked --offline --release -p me-hub -p me-cli -p me-editor -p me-player
+cargo clippy --locked --offline -p me-hub -p me-project -p me-cli -p me-editor -p me-player --all-targets -- -D warnings
+python tmp/docs-artifacts/testing-batches/native-hub/verify.py
+```
+
+四个程序的 SHA-256、逐命令退出码、启动回执、日志和截图存于 `tmp/docs-artifacts/testing-batches/native-hub/run-977a34a5ce29/`，摘要为 `summary.json`，构建和 Clippy 日志存于上一级。批次 7 累计 **1/3**。Windows 原生文件选择器、物理键鼠、跨屏 DPI／IME 及窗口模式就绪留待独立桌面会话复验。工程发现、安装核验和启动服务由本次后台验证覆盖。
+
 ### B001 合并验证进度（2026-10-23）
 
 实现提交为 `4bf357b`、`9183cbf`、`a750f1b`；批次期间的解析性能修正、TCP测试夹具修正与验收脚本为同批补充，不增加任务数。原始证据位于 `tmp/docs-artifacts/testing-batches/B001/`；早期脚本库日志位于上一级 `B001-script-v8-tests.log`。原生编辑器报告为 `tmp/docs-artifacts/editor-performance-risk/b001-editor.json`，地形对照为 `tmp/docs-artifacts/frost-original-terrain/b001-booty-terrain.json`。
