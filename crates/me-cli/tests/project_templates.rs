@@ -1,0 +1,276 @@
+use me_asset::{AssetMeta, ImporterKind, SpriteFilterMode};
+use me_base::AssetGuid;
+use me_project::{PROJECT_FILE, Project, ProjectTemplate, Role, StagingDir};
+use me_render::{CameraClearFlags, CameraProjection};
+use me_scene::{SCENE_SCHEMA_VERSION, SceneAsset, load_scene_bin, load_scene_ron};
+use std::collections::{BTreeSet, HashMap, HashSet};
+use std::fs;
+use std::path::Path;
+use std::process::{Command, Output};
+
+const STARTUP: &str = "assets/scenes/Main.mscene.ron";
+const COMMON_FILES: [&str; 3] = [PROJECT_FILE, STARTUP, "assets/scenes/Main.mscene.ron.meta"];
+const SCRIPT_FILES: [&str; 2] = ["scripts/main.js", "scripts/sdk/mengine.d.ts"];
+const PIXEL_TEXTURES: [&str; 4] = ["px_sky_hills.png", "px_hero_knight.png", "px_coin_gem.png", "px_hud_frame.png"];
+const CANVAS_TEXTURES: [&str; 4] = ["bg_checker.png", "prop_crate.png", "hero_sentinel.png", "fg_shield_badge.png"];
+
+fn test_dir() -> StagingDir {
+    let base = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../tmp/docs-artifacts/testing-batches/native-hub-extra-templates");
+    fs::create_dir_all(&base).unwrap();
+    StagingDir::new(&base).unwrap()
+}
+
+fn cli() -> Command { Command::new(env!("CARGO_BIN_EXE_me-cli")) }
+
+fn assert_exit(output: Output, code: i32) -> Output {
+    assert_eq!(output.status.code(), Some(code), "{}", String::from_utf8_lossy(&output.stderr));
+    output
+}
+
+fn create(path: &Path, flags: &[&str]) -> Project {
+    assert_exit(cli().arg("new").arg(path).args(flags).output().unwrap(), 0);
+    Project::open(path).unwrap()
+}
+
+fn assert_layout(project: &Path, dirs: &[&str], scripts: bool, textures: &[&str]) {
+    fn collect(root: &Path, dir: &Path, paths: &mut BTreeSet<String>) {
+        for entry in fs::read_dir(dir).unwrap() {
+            let entry = entry.unwrap();
+            let path = entry.path();
+            let relative = path.strip_prefix(root).unwrap().to_str().unwrap().replace('\\', "/");
+            if entry.file_type().unwrap().is_dir() {
+                paths.insert(format!("{relative}/"));
+                collect(root, &path, paths);
+            } else {
+                assert!(entry.file_type().unwrap().is_file());
+                paths.insert(relative);
+            }
+        }
+    }
+
+    let mut expected: BTreeSet<_> = ["assets/", "assets/scenes/"].into_iter().chain(dirs.iter().copied()).chain(COMMON_FILES).map(str::to_owned).collect();
+    if scripts { expected.extend(["scripts/", "scripts/sdk/"].into_iter().chain(SCRIPT_FILES).map(str::to_owned)); }
+    for texture in textures {
+        expected.extend([format!("assets/textures/{texture}"), format!("assets/textures/{texture}.meta")]);
+    }
+    let mut actual = BTreeSet::new();
+    collect(project, project, &mut actual);
+    assert_eq!(actual, expected);
+}
+
+fn assert_scene_guid(guid: AssetGuid) {
+    assert!(!guid.is_zero());
+    assert_eq!(guid.as_bytes()[6] & 0xf0, 0x40);
+    assert_eq!(guid.as_bytes()[8] & 0xc0, 0x80);
+}
+
+fn read_scene(project: &Project) -> SceneAsset {
+    let startup = project.scene(None, Role::Editor, true).unwrap();
+    assert_eq!(startup.relative, Path::new(STARTUP));
+    load_scene_ron(&startup.absolute).unwrap()
+}
+
+#[test]
+fn canvas_and_default_basic_3d_keep_their_initial_layouts_and_scenes() {
+    let root = test_dir();
+    let name = "工程 默认";
+    for (folder, flags, template, entities, textures) in [
+        (name, &[][..], ProjectTemplate::Basic3D, 4, &[][..]),
+        ("Explicit 3D", &["--template", "3d"][..], ProjectTemplate::Basic3D, 4, &[][..]),
+        ("Canvas", &["--template", "2d"][..], ProjectTemplate::Canvas2D, 12, &CANVAS_TEXTURES[..]),
+    ] {
+        let path = root.path().join(folder);
+        let project = create(&path, flags);
+        assert_layout(&path, &["assets/models/", "assets/textures/"], true, textures);
+        assert_eq!(project.manifest.name, folder);
+        assert_eq!(project.manifest.template, Some(template));
+        assert_eq!(project.manifest.script_entry, "scripts/main.js");
+        assert!(project.script_warning().is_none());
+        let scene = read_scene(&project);
+        assert_eq!(scene.entities.len(), entities);
+        let camera = scene.entities.iter().find_map(|entity| entity.camera).unwrap();
+        if template == ProjectTemplate::Basic3D {
+            assert_eq!(camera.projection, CameraProjection::Perspective);
+            assert!(scene.entities.iter().any(|entity| entity.name == "HeroCube" && entity.mesh.is_some()));
+        } else {
+            assert_eq!(camera.projection, CameraProjection::Orthographic);
+            assert_eq!(scene.entities.iter().filter(|entity| entity.sprite.is_some()).count(), 4);
+            assert!(scene.entities.iter().any(|entity| entity.ui_button.is_some()));
+        }
+    }
+}
+
+#[test]
+fn pixel_template_preserves_source_imports_and_rebinds_every_scene_sprite() {
+    let root = test_dir();
+    let source = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../assets/pixel-2d-template");
+    let source_scene_file = source.join("scenes/Main.mscene.ron");
+    let raw: SceneAsset = ron::from_str(&fs::read_to_string(&source_scene_file).unwrap()).unwrap();
+    assert_eq!(raw.schema_version, 12);
+    assert_eq!(raw.entities.len(), 10);
+    let source_scene = load_scene_ron(&source_scene_file).unwrap();
+
+    let mut source_paths = vec![(STARTUP.to_owned(), source_scene_file, ImporterKind::Scene)];
+    source_paths.extend(PIXEL_TEXTURES.map(|texture| (format!("assets/textures/{texture}"), source.join("Textures").join(texture), ImporterKind::Sprite)));
+    let sources: Vec<_> = source_paths.into_iter().map(|(relative, path, importer)| {
+        let meta = AssetMeta::read(&path, &relative, importer).unwrap();
+        (relative, path, meta)
+    }).collect();
+    let source_guids: HashSet<_> = sources.iter().map(|(_, _, meta)| meta.guid).collect();
+    assert_eq!(source_guids.len(), 5);
+    let mut guids = HashSet::new();
+
+    let parent = root.path().join("含 空格的上级");
+    fs::create_dir(&parent).unwrap();
+    for folder in ["像素 一", "像素 二"] {
+        let path = parent.join(folder);
+        let project = create(&path, &["--template", "pixel-2d", "--name", "像素 工程"]);
+        assert_layout(&path, &["assets/textures/"], true, &PIXEL_TEXTURES);
+        assert_eq!(project.manifest.template, Some(ProjectTemplate::Pixel2D));
+        assert_eq!(project.manifest.script_entry, "scripts/main.js");
+        assert_eq!(project.manifest.name, "像素 工程");
+        assert!(project.script_warning().is_none());
+
+        let mut rebinding = HashMap::new();
+        for (relative, source_path, source_meta) in &sources {
+            let file = path.join(relative);
+            let meta = AssetMeta::read(&file, relative, source_meta.importer).unwrap();
+            assert_eq!(meta.schema_version, 2);
+            assert_eq!(meta.schema_version, source_meta.schema_version);
+            assert_eq!(meta.importer, source_meta.importer);
+            assert_eq!(meta.texture, source_meta.texture);
+            assert_eq!(meta.sprite, source_meta.sprite);
+            assert_scene_guid(meta.guid);
+            assert!(!source_guids.contains(&meta.guid));
+            assert!(guids.insert(meta.guid), "duplicate GUID at {relative}");
+            if meta.importer == ImporterKind::Sprite {
+                assert_eq!(meta.sprite.pixels_per_unit, 32.0);
+                assert_eq!(meta.sprite.filter_mode, SpriteFilterMode::Nearest);
+                assert!(meta.sprite.srgb);
+                assert_eq!(fs::read(&file).unwrap(), fs::read(source_path).unwrap());
+                rebinding.insert(source_meta.guid, (meta.guid, relative));
+            }
+        }
+
+        let mut expected = source_scene.clone();
+        expected.name = "像素 工程 Main".into();
+        for record in &mut expected.entities {
+            if let Some(sprite) = &mut record.sprite {
+                let (guid, relative) = rebinding[&sprite.sprite_guid.unwrap()];
+                sprite.sprite_guid = Some(guid);
+                sprite.sprite_path = relative.to_string();
+            }
+            if let Some(image) = &mut record.ui_image && let Some(source_guid) = image.sprite_guid {
+                let (guid, relative) = rebinding[&source_guid];
+                image.sprite_guid = Some(guid);
+                image.sprite_path = relative.to_string();
+            }
+        }
+        assert_eq!(read_scene(&project), expected);
+        let serialized: SceneAsset = ron::from_str(&fs::read_to_string(path.join(STARTUP)).unwrap()).unwrap();
+        assert_eq!(serialized.schema_version, SCENE_SCHEMA_VERSION);
+    }
+    assert_eq!(guids.len(), 10);
+}
+
+#[test]
+fn empty_template_is_camera_only_and_cooks_and_builds_without_scripts() {
+    let root = test_dir();
+    let mut guids = HashSet::new();
+    for folder in ["Empty A", "Empty B"] {
+        let path = root.path().join(folder);
+        let project = create(&path, &["--template", "empty"]);
+        assert_layout(&path, &[], false, &[]);
+        assert_eq!(project.manifest.template, Some(ProjectTemplate::Empty));
+        assert_eq!(project.manifest.script_entry, "");
+        assert!(project.script_warning().is_none());
+        assert_eq!(project.assets, project.root.join("assets"));
+
+        let scene = read_scene(&project);
+        let [camera] = scene.entities.as_slice() else { panic!("expected a single camera"); };
+        assert_eq!(camera.stable_id, 1);
+        assert_eq!(camera.name, "MainCamera");
+        assert_eq!(camera.parent_id, None);
+        assert_eq!(camera.translation, [0.0, 0.0, 10.0]);
+        assert_eq!(camera.rotation, [0.0, 0.0, 0.0, 1.0]);
+        assert!(camera.active);
+        assert!(camera.mesh.is_none() && camera.sprite.is_none() && camera.ui_canvas.is_none());
+        assert!(camera.dir_light.is_none() && camera.point_light.is_none());
+        let camera = camera.camera.unwrap();
+        assert!(camera.active);
+        assert_eq!(camera.projection, CameraProjection::Orthographic);
+        assert_eq!(camera.orthographic_size, 5.0);
+        assert_eq!(camera.clear_flags, CameraClearFlags::SolidColor);
+        assert_eq!(camera.clear_color, [0.13, 0.16, 0.20, 1.0]);
+        assert_eq!(camera.pixel_perfect_2d, None);
+
+        let meta = AssetMeta::read(&path.join(STARTUP), STARTUP, ImporterKind::Scene).unwrap();
+        assert_eq!(meta.schema_version, 2);
+        assert_eq!(meta.importer, ImporterKind::Scene);
+        assert_scene_guid(meta.guid);
+        assert!(guids.insert(meta.guid));
+    }
+
+    let path = root.path().join("Empty A");
+    let package = root.path().join("Package");
+    assert_exit(cli().arg("cook").arg(&path).output().unwrap(), 0);
+    assert_exit(cli().arg("build").arg(&path).arg("--out").arg(&package).output().unwrap(), 0);
+    assert!(!path.join("scripts").exists() && !package.join("scripts").exists());
+    let report = fs::read_to_string(package.join("build-manifest.ron")).unwrap();
+    for count in ["textures_cooked: 0", "meshes_cooked: 0", "total_triangles: 0"] { assert!(report.contains(count)); }
+    let packaged = Project::open(&package).unwrap();
+    assert_eq!(packaged.manifest.script_entry, "");
+    assert!(packaged.script_warning().is_none());
+    let startup = packaged.scene(None, Role::Player, true).unwrap();
+    assert_eq!(load_scene_bin(&startup.absolute).unwrap(), read_scene(&Project::open(&path).unwrap()));
+}
+
+#[test]
+fn invalid_arguments_and_conflicting_or_invalid_paths_have_distinct_exit_codes() {
+    let root = test_dir();
+    let path = root.path().join("existing");
+    fs::create_dir(&path).unwrap();
+    let missing_dir = assert_exit(cli().arg("new").output().unwrap(), 2);
+    assert!(String::from_utf8_lossy(&missing_dir.stderr).contains("InvalidArgument"));
+
+    for args in [
+        &["--template", "2D"][..], &["--template", "pixel2d"], &["--template", "future-vr"], &["--template"],
+        &["--template", "2d", "--template", "3d"], &["--name", " "], &["--name", "a", "--name", "b"], &["--bogus", "value"],
+    ] {
+        let output = assert_exit(cli().arg("new").arg(&path).args(args).output().unwrap(), 2);
+        assert!(String::from_utf8_lossy(&output.stderr).contains("InvalidArgument"));
+    }
+
+    let first = assert_exit(cli().arg("new").arg(&path).args(["--template", "empty"]).output().unwrap(), 3);
+    assert!(String::from_utf8_lossy(&first.stderr).contains("DestinationExists"));
+    assert_eq!(fs::read_dir(&path).unwrap().count(), 0);
+    let marker = path.join("user.txt");
+    fs::write(&marker, b"keep me").unwrap();
+    let second = assert_exit(cli().arg("new").arg(&path).args(["--template", "empty"]).output().unwrap(), 3);
+    assert!(String::from_utf8_lossy(&second.stderr).contains("DestinationExists"));
+    assert_eq!(fs::read_dir(&path).unwrap().count(), 1);
+    assert_eq!(fs::read(&marker).unwrap(), b"keep me");
+    let invalid = root.path().join("missing parent").join("project");
+    assert_exit(cli().arg("new").arg(&invalid).output().unwrap(), 3);
+    assert_exit(cli().arg("new").arg(path.join("..")).output().unwrap(), 3);
+    assert_eq!(fs::read_dir(root.path()).unwrap().count(), 1);
+}
+
+#[test]
+fn concurrent_new_commands_publish_once_and_leave_no_stage() {
+    let root = test_dir();
+    let path = root.path().join("concurrent");
+    let children = ["First", "Second"].map(|name| {
+        cli().arg("new").arg(&path).args(["--template", "empty", "--name", name])
+            .stdout(std::process::Stdio::piped()).stderr(std::process::Stdio::piped()).spawn().unwrap()
+    });
+    let outputs = children.map(|child| child.wait_with_output().unwrap());
+    let mut codes = outputs.each_ref().map(|output| output.status.code().unwrap());
+    codes.sort_unstable();
+    assert_eq!(codes, [0, 3]);
+    let conflict = outputs.iter().find(|output| !output.status.success()).unwrap();
+    assert!(String::from_utf8_lossy(&conflict.stderr).contains("DestinationExists"));
+    assert_eq!(fs::read_dir(root.path()).unwrap().count(), 1);
+    assert_layout(&path, &[], false, &[]);
+    assert_eq!(read_scene(&Project::open(&path).unwrap()).entities.len(), 1);
+}

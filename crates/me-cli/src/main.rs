@@ -18,7 +18,7 @@ use std::path::PathBuf;
 fn print_usage() {
     println!("MEngine v2 CLI (me-cli)");
     println!("Usage:");
-    println!("  me-cli new <dir> [--template 2d|3d] [--name NAME]");
+    println!("  me-cli new <dir> [--template 2d|pixel-2d|3d|empty] [--name NAME]");
     println!("  me-cli cook <project> [--clean]       Parallel BC7/BC5/glTF cook into Library/Cache");
     println!("  me-cli build <project> [--target windows|web-wasm|android] --out <dir>");
     println!("  me-cli bench [--scene <dir>] [--out <json>]");
