@@ -1,0 +1,102 @@
+//! Archived V2 layout kept for reading existing `.mscene.bin` files.
+
+use super::{EntityRecord, SceneAsset, SceneFormatError, SerializedCamera3D, SerializedDirLight, SerializedMeshRenderer, SerializedPointLight};
+use rkyv::{Archive, Deserialize, Serialize};
+
+#[derive(Archive, Deserialize, Serialize)]
+struct CameraV2 {
+    fov_y_degrees: f32,
+    near: f32,
+    far: f32,
+    clear_color: [f32; 4],
+    active: bool,
+}
+
+#[derive(Archive, Deserialize, Serialize)]
+struct EntityV2 {
+    stable_id: u64,
+    name: String,
+    tag: String,
+    active: bool,
+    layer: u8,
+    is_static: bool,
+    parent_id: Option<u64>,
+    translation: [f32; 3],
+    rotation: [f32; 4],
+    scale: [f32; 3],
+    mesh: Option<SerializedMeshRenderer>,
+    camera: Option<CameraV2>,
+    dir_light: Option<SerializedDirLight>,
+    point_light: Option<SerializedPointLight>,
+}
+
+#[derive(Archive, Deserialize, Serialize)]
+struct SceneV2 {
+    schema_version: u32,
+    name: String,
+    entities: Vec<EntityV2>,
+}
+
+pub(super) fn decode_bin_v2(bytes: &[u8]) -> Result<SceneAsset, SceneFormatError> {
+    let scene = rkyv::from_bytes::<SceneV2, rkyv::rancor::Error>(bytes).map_err(|e| SceneFormatError::Binary(e.to_string()))?;
+    if scene.schema_version != 2 { return Err(SceneFormatError::UnsupportedVersion(scene.schema_version)); }
+    Ok(SceneAsset {
+        schema_version: 2,
+        name: scene.name,
+        entities: scene.entities.into_iter().map(|entity| EntityRecord {
+            stable_id: entity.stable_id,
+            name: entity.name,
+            tag: entity.tag,
+            active: entity.active,
+            layer: entity.layer,
+            is_static: entity.is_static,
+            parent_id: entity.parent_id,
+            sibling_index: 0,
+            translation: entity.translation,
+            rotation: entity.rotation,
+            scale: entity.scale,
+            mesh: entity.mesh,
+            camera: entity.camera.map(|camera| SerializedCamera3D {
+                fov_y_degrees: camera.fov_y_degrees,
+                near: camera.near,
+                far: camera.far,
+                clear_color: camera.clear_color,
+                active: camera.active,
+                ..SerializedCamera3D::default()
+            }),
+            dir_light: entity.dir_light,
+            point_light: entity.point_light,
+            sprite: None,
+            rect_transform: None,
+            ui_canvas: None,
+            canvas_scaler: None,
+            ui_image: None,
+            ui_text: None,
+            ui_button: None,
+        }).collect(),
+    })
+}
+
+#[cfg(test)]
+#[test]
+fn loads_unprefixed_v2_archive() {
+    let record = EntityV2 {
+        stable_id: 51, name: "Classic camera".into(), tag: "MainCamera".into(), active: false, layer: 2, is_static: true,
+        parent_id: None, translation: [1.0, 2.0, 3.0], rotation: [0.0, 0.0, 0.0, 1.0], scale: [1.0; 3], mesh: None,
+        camera: Some(CameraV2 { fov_y_degrees: 65.0, near: 0.3, far: 500.0, clear_color: [0.2, 0.3, 0.4, 1.0], active: true }),
+        dir_light: None, point_light: None,
+    };
+    let scene = SceneV2 { schema_version: 2, name: "Legacy archive".into(), entities: vec![record] };
+    let path = std::env::temp_dir().join(format!("mengine-legacy-v2-{}.mscene.bin", std::process::id()));
+    std::fs::write(&path, rkyv::to_bytes::<rkyv::rancor::Error>(&scene).unwrap()).unwrap();
+    let upgraded = super::load_scene_bin(&path).unwrap();
+    std::fs::remove_file(&path).unwrap();
+    let record = &upgraded.entities[0];
+    assert_eq!(upgraded.schema_version, super::SCENE_SCHEMA_VERSION);
+    assert_eq!(record.stable_id, 51);
+    assert_eq!(record.translation, [1.0, 2.0, 3.0]);
+    assert_eq!((record.active, record.layer, record.is_static), (false, 2, true));
+    assert_eq!(record.camera.unwrap().fov_y_degrees, 65.0);
+    assert_eq!(record.camera.unwrap().projection, me_render::CameraProjection::Perspective);
+    assert!(record.sprite.is_none());
+}

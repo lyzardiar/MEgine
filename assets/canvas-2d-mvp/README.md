@@ -4,6 +4,8 @@
 
 在编辑器中用 **File > Open Sample Scene > Canvas 2D MVP** 打开样例，也可以从 Project 面板打开 `assets/canvas-2d-mvp/scenes/Main.mscene.ron`。
 
+后台验证编辑器创建、保存重开和 Play／Stop 时，在仓库根目录执行 `cargo run --locked --release -p me-editor -- --nographics --verify-canvas-editor tmp/docs-artifacts/testing-batches/v2-batch-6/canvas-2d-mvp/editor`。验收会复制样例到输出目录中的测试工程，保存操作写入该副本。
+
 在仓库根目录运行下列 PowerShell 命令。省略 `--headless-capture` 可启动独立窗口。
 
 ```powershell

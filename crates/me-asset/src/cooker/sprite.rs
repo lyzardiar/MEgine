@@ -1,0 +1,79 @@
+use super::{CookCache, CookKey, CookedTexture, CookedTextureFormat, CookedTextureHeader, MipSlice, load_cooked_texture};
+use crate::{AssetError, AssetMeta, ImporterKind, SpriteImportSettings};
+use std::path::Path;
+
+/// Decode a Sprite source and cache one original-size, lossless RGBA8 mip.
+pub fn cook_sprite(cache: &CookCache, source: &[u8], settings: &SpriteImportSettings) -> Result<CookedTexture, AssetError> {
+    let tag: &[u8] = if settings.srgb { b"sprite_rgba8_srgb" } else { b"sprite_rgba8_unorm" };
+    let key = CookKey::compute(source, &[], tag);
+    if cache.contains(key) {
+        return load_cooked_texture(&cache.path_for(key));
+    }
+    let image = image::load_from_memory(source)?.into_rgba8();
+    let (width, height) = image.dimensions();
+    let data = image.into_raw();
+    let byte_len = u32::try_from(data.len()).map_err(|_| AssetError::InvalidSprite("RGBA8 payload exceeds the cooked mip size limit".into()))?;
+    let format = if settings.srgb { CookedTextureFormat::Rgba8Srgb } else { CookedTextureFormat::Rgba8Unorm };
+    let mips = vec![MipSlice { width, height, offset: 0, byte_len }];
+    let header = CookedTextureHeader { width, height, format, mips: mips.clone() };
+    let bytes = rkyv::to_bytes::<rkyv::rancor::Error>(&header).map_err(|e| AssetError::CorruptCooked(e.to_string()))?;
+    cache.write_mcook(key, &bytes, &data)?;
+    Ok(CookedTexture { width, height, format, mips, data })
+}
+
+/// Import a Sprite from disk using its adjacent `.meta` for identity and import settings.
+pub fn import_sprite(cache: &CookCache, source_path: &Path, rel_path: &str) -> Result<(AssetMeta, CookedTexture), AssetError> {
+    let source = std::fs::read(source_path)?;
+    let meta = AssetMeta::load_or_create(source_path, rel_path, ImporterKind::Sprite)?;
+    let settings = meta.sprite_settings().ok_or_else(|| AssetError::InvalidSprite(format!("{rel_path} does not use the Sprite importer")))?;
+    let texture = cook_sprite(cache, &source, &settings)?;
+    Ok((meta, texture))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::{AssetDatabase, SpriteFilterMode};
+    use image::ImageEncoder;
+    use me_base::AssetGuid;
+
+    #[test]
+    fn sprite_sidecar_preserves_guid_and_rgba_pixels_across_imports() {
+        let temp = std::env::temp_dir().join(format!("mengine-sprite-import-{}", std::process::id()));
+        let source = temp.join("original.png");
+        let cache = CookCache::new(temp.join("cache"), 1024 * 1024).unwrap();
+        let mut png = Vec::new();
+        let rgba = [1, 2, 3, 0, 90, 100, 110, 37, 250, 25, 128, 255, 4, 8, 15, 42, 0, 128, 255, 92, 12, 19, 23, 255];
+        image::codecs::png::PngEncoder::new(&mut png).write_image(&rgba, 3, 2, image::ExtendedColorType::Rgba8).unwrap();
+        std::fs::write(&source, &png).unwrap();
+
+        let mut meta = AssetMeta::for_path("original.png", ImporterKind::Sprite);
+        meta.guid = AssetGuid::from_hash(b"existing authored identity");
+        meta.sprite = SpriteImportSettings { pixels_per_unit: 32.0, pivot: [0.25, 0.75], border: [1.0, 2.0, 3.0, 4.0], filter_mode: SpriteFilterMode::Nearest, srgb: true };
+        let authored = ron::to_string(&meta).unwrap();
+        std::fs::write(AssetMeta::sidecar_path(&source), &authored).unwrap();
+        let (first_meta, first) = import_sprite(&cache, &source, "original.png").unwrap();
+        assert_eq!(first_meta.guid, meta.guid);
+        assert_eq!(first_meta.sprite_settings(), Some(meta.sprite));
+        assert_eq!(first.format, CookedTextureFormat::Rgba8Srgb);
+        assert_eq!((first.width, first.height, first.mips.len()), (3, 2, 1));
+        assert_eq!((first.mips[0].offset, first.mips[0].byte_len), (0, 24));
+        assert_eq!(first.data, rgba);
+
+        let moved = temp.join("moved.png");
+        std::fs::rename(&source, &moved).unwrap();
+        std::fs::rename(AssetMeta::sidecar_path(&source), AssetMeta::sidecar_path(&moved)).unwrap();
+        let (moved_meta, warm) = import_sprite(&cache, &moved, "moved.png").unwrap();
+        assert_eq!(moved_meta.guid, meta.guid);
+        assert_eq!(warm.data, rgba);
+        assert_eq!(std::fs::read_to_string(AssetMeta::sidecar_path(&moved)).unwrap(), authored);
+        let mut database = AssetDatabase::new();
+        database.register("moved.png", moved_meta);
+        assert_eq!(database.path_of(meta.guid), Some("moved.png"));
+
+        let linear = cook_sprite(&cache, &png, &SpriteImportSettings { srgb: false, ..meta.sprite }).unwrap();
+        assert_eq!(linear.format, CookedTextureFormat::Rgba8Unorm);
+        assert_eq!(linear.data, rgba);
+        std::fs::remove_dir_all(&temp).unwrap();
+    }
+}

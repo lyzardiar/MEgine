@@ -17,6 +17,7 @@ pub enum ImporterKind {
     Scene,
     Shader,
     Audio,
+    Sprite,
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize)]
@@ -38,6 +39,35 @@ impl Default for TextureImportSettings {
     }
 }
 
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq, Serialize, Deserialize)]
+pub enum SpriteFilterMode {
+    #[default]
+    Linear,
+    Nearest,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct SpriteImportSettings {
+    pub pixels_per_unit: f32,
+    pub pivot: [f32; 2],
+    pub border: [f32; 4],
+    pub filter_mode: SpriteFilterMode,
+    pub srgb: bool,
+}
+
+impl Default for SpriteImportSettings {
+    fn default() -> Self {
+        Self { pixels_per_unit: 100.0, pivot: [0.5; 2], border: [0.0; 4], filter_mode: SpriteFilterMode::Linear, srgb: true }
+    }
+}
+
+impl SpriteImportSettings {
+    fn is_default(&self) -> bool {
+        *self == Self::default()
+    }
+}
+
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct AssetMeta {
     pub schema_version: u32,
@@ -45,6 +75,8 @@ pub struct AssetMeta {
     pub importer: ImporterKind,
     #[serde(default)]
     pub texture: TextureImportSettings,
+    #[serde(default, skip_serializing_if = "SpriteImportSettings::is_default")]
+    pub sprite: SpriteImportSettings,
 }
 
 impl AssetMeta {
@@ -59,7 +91,12 @@ impl AssetMeta {
             guid: AssetGuid::from_hash(rel_path.as_bytes()),
             importer,
             texture,
+            sprite: SpriteImportSettings::default(),
         }
+    }
+
+    pub fn sprite_settings(&self) -> Option<SpriteImportSettings> {
+        (self.importer == ImporterKind::Sprite).then_some(self.sprite)
     }
 
     pub fn sidecar_path(asset_path: &Path) -> PathBuf {
@@ -72,17 +109,14 @@ impl AssetMeta {
         let sidecar = Self::sidecar_path(asset_path);
         if sidecar.is_file() {
             let text = std::fs::read_to_string(&sidecar)?;
-            if let Ok(meta) = ron::from_str::<AssetMeta>(&text) {
-                return Ok(meta);
-            }
-            // Also tolerate legacy v1 simple key/value or JSON-ish guid line without regenerating GUID.
-            if let Some(guid) = extract_legacy_guid(&text) {
-                return Ok(Self {
-                    schema_version: 2,
-                    guid,
-                    importer,
-                    texture: TextureImportSettings::default(),
-                });
+            let text = text.trim_start_matches('\u{feff}');
+            match ron::from_str::<AssetMeta>(text) {
+                Ok(meta) => return Ok(meta),
+                Err(err) => {
+                    // Legacy key/value and JSON sidecars keep their original GUID and bytes.
+                    let guid = extract_legacy_guid(text).ok_or(err)?;
+                    return Ok(Self { guid, texture: TextureImportSettings::default(), ..Self::for_path(rel_path, importer) });
+                }
             }
         }
         let created = Self::for_path(rel_path, importer);

@@ -6,6 +6,7 @@
 //! Pod column packing for scripting bridges.
 
 pub mod frame_task;
+mod hierarchy;
 mod scene_hierarchy;
 pub mod script_bridge;
 pub mod space_grid;
@@ -15,6 +16,7 @@ pub mod transform;
 pub use bevy_ecs;
 pub use bevy_ecs::prelude::*;
 pub use frame_task::{yield_frames, wait_seconds, FrameTaskPool};
+pub use hierarchy::{SiblingIndex, SiblingOrdinal, sibling_sort_key};
 pub use scene_hierarchy::{HierarchyOrder, SceneActive, SceneHierarchy};
 pub use script_bridge::{
     apply_pod_transform_commands, pack_pod_transforms, PackedEntityTransform, SetPositionCommand,

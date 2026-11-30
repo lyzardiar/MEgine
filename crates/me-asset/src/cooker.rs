@@ -10,6 +10,10 @@ use memmap2::Mmap;
 use rkyv::{Archive, Deserialize as RkyvDeserialize, Serialize as RkyvSerialize};
 use std::fs::File;
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicU64, Ordering};
+
+mod sprite;
+pub use sprite::{cook_sprite, import_sprite};
 
 const MCOOK_MAGIC: &[u8; 8] = b"MECOOK02";
 const COOKER_VERSION: u32 = 2;
@@ -51,6 +55,7 @@ pub enum CookedTextureFormat {
     Bc7RgbaUnorm,
     Bc5RgUnorm,
     Rgba8Srgb,
+    Rgba8Unorm,
 }
 
 #[derive(Clone, Copy, Debug, Archive, RkyvSerialize, RkyvDeserialize)]
@@ -150,9 +155,13 @@ impl CookCache {
         if let Some(parent) = target.parent() {
             std::fs::create_dir_all(parent)?;
         }
-        let tmp = target.with_extension("mcook.tmp");
-        std::fs::write(&tmp, &file_bytes)?;
-        std::fs::rename(&tmp, &target)?;
+        static NEXT_TEMP: AtomicU64 = AtomicU64::new(0);
+        let serial = NEXT_TEMP.fetch_add(1, Ordering::Relaxed);
+        let tmp = target.with_extension(format!("mcook.{}.{serial}.tmp", std::process::id()));
+        if let Err(err) = std::fs::write(&tmp, &file_bytes).and_then(|()| std::fs::rename(&tmp, &target)) {
+            let _ = std::fs::remove_file(&tmp);
+            return Err(err.into());
+        }
         Ok(target)
     }
 

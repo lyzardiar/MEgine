@@ -1,16 +1,30 @@
 //! `.mscene.ron` + `rkyv` `.mscene.bin` scene serialization, Prefabs, and World snapshot/restore.
 
+use crate::canvas::{CanvasScaler, RectTransform, UiButton, UiCanvas, UiImage, UiText};
+pub use crate::canvas::SerializedUiCanvas;
 use bevy_ecs::prelude::*;
 use me_base::{Quat, Vec3};
-use me_ecs::{LocalTransform, ParentEntity, WorldTransform};
+use me_ecs::{LocalTransform, ParentEntity, SiblingIndex, SiblingOrdinal, WorldTransform, sibling_sort_key};
 pub use me_ecs::SceneActive;
-use me_render::{Camera3D, DirectionalLight, MeshRenderer, PointLight, ShadowCastingMode};
+use me_render::{Camera3D, DirectionalLight, MeshRenderer, PointLight, ShadowCastingMode, SpriteRenderer};
 use rkyv::{Archive, Deserialize as RkyvDeserialize, Serialize as RkyvSerialize};
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
 use std::path::Path;
 
-pub const SCENE_SCHEMA_VERSION: u32 = 2;
+mod legacy;
+#[cfg(test)]
+mod tests;
+
+pub use me_render::Camera3D as SerializedCamera3D;
+pub use me_render::SpriteRenderer as SerializedSpriteRenderer;
+pub type SerializedRectTransform = RectTransform;
+pub type SerializedUiImage = UiImage;
+pub type SerializedUiText = UiText;
+pub type SerializedUiButton = UiButton;
+
+pub const SCENE_SCHEMA_VERSION: u32 = 3;
+const SCENE_BIN_MAGIC: &[u8; 8] = b"MSCENE03";
 
 #[derive(Component, Clone, Debug, Default, Eq, PartialEq, Serialize, Deserialize)]
 pub struct SceneName(pub String);
@@ -85,17 +99,6 @@ pub struct SerializedMeshRenderer {
 #[derive(
     Clone, Debug, PartialEq, Serialize, Deserialize, Archive, RkyvSerialize, RkyvDeserialize,
 )]
-pub struct SerializedCamera3D {
-    pub fov_y_degrees: f32,
-    pub near: f32,
-    pub far: f32,
-    pub clear_color: [f32; 4],
-    pub active: bool,
-}
-
-#[derive(
-    Clone, Debug, PartialEq, Serialize, Deserialize, Archive, RkyvSerialize, RkyvDeserialize,
-)]
 pub struct SerializedDirLight {
     pub color: [f32; 3],
     pub intensity: f32,
@@ -125,13 +128,34 @@ pub struct EntityRecord {
     #[serde(default)]
     pub is_static: bool,
     pub parent_id: Option<u64>,
+    #[serde(default)]
+    pub sibling_index: u32,
     pub translation: [f32; 3],
     pub rotation: [f32; 4],
     pub scale: [f32; 3],
+    #[serde(default)]
     pub mesh: Option<SerializedMeshRenderer>,
+    #[serde(default)]
     pub camera: Option<SerializedCamera3D>,
+    #[serde(default)]
     pub dir_light: Option<SerializedDirLight>,
+    #[serde(default)]
     pub point_light: Option<SerializedPointLight>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub sprite: Option<SerializedSpriteRenderer>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub rect_transform: Option<SerializedRectTransform>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub ui_canvas: Option<SerializedUiCanvas>,
+    /// Standalone scaler. Scalers on Canvas roots are stored in `ui_canvas`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub canvas_scaler: Option<CanvasScaler>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub ui_image: Option<SerializedUiImage>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub ui_text: Option<SerializedUiText>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub ui_button: Option<SerializedUiButton>,
 }
 
 #[derive(
@@ -167,6 +191,8 @@ pub enum SceneFormatError {
     RonSer(#[from] ron::Error),
     #[error("binary scene decode error: {0}")]
     Binary(String),
+    #[error("unsupported scene schema version {0}")]
+    UnsupportedVersion(u32),
 }
 
 /// Snapshot all live scene entities from `World` into a deterministic `SceneAsset`.
@@ -184,10 +210,14 @@ pub fn capture_scene_snapshot(world: &mut World, name: impl Into<String>) -> Sce
         Option<&Camera3D>,
         Option<&DirectionalLight>,
         Option<&PointLight>,
+        Option<&SiblingIndex>,
+        Option<&SiblingOrdinal>,
+        (Option<&SpriteRenderer>, Option<&RectTransform>, Option<&UiCanvas>, Option<&CanvasScaler>, Option<&UiImage>, Option<&UiText>, Option<&UiButton>),
     )>();
     let mut entities = Vec::new();
-    for (e, sname, stag, sact, slay, sstat, parent, local, mesh, cam, dlight, plight) in query.iter(world) {
-        entities.push(EntityRecord {
+    for (e, sname, stag, sact, slay, sstat, parent, local, mesh, cam, dlight, plight, sibling, ordinal, (sprite, rect, canvas, scaler, image, text, button)) in query.iter(world) {
+        let key = sibling_sort_key(e, sibling, ordinal);
+        let record = EntityRecord {
             stable_id: e.to_bits(),
             name: sname.map(|s| s.0.clone()).unwrap_or_else(|| format!("Entity_{}", e.index_u32())),
             tag: stag.map(|t| t.0.clone()).unwrap_or_default(),
@@ -195,6 +225,7 @@ pub fn capture_scene_snapshot(world: &mut World, name: impl Into<String>) -> Sce
             layer: slay.map(|l| l.0).unwrap_or(0),
             is_static: sstat.map(|s| s.0).unwrap_or(false),
             parent_id: parent.map(|p| p.0.to_bits()),
+            sibling_index: key.0,
             translation: local.translation,
             rotation: local.rotation,
             scale: local.scale,
@@ -220,13 +251,7 @@ pub fn capture_scene_snapshot(world: &mut World, name: impl Into<String>) -> Sce
                 uv_tiling: m.uv_tiling,
                 uv_offset: m.uv_offset,
             }),
-            camera: cam.map(|c| SerializedCamera3D {
-                fov_y_degrees: c.fov_y_degrees,
-                near: c.near,
-                far: c.far,
-                clear_color: c.clear_color,
-                active: c.active,
-            }),
+            camera: cam.copied(),
             dir_light: dlight.map(|l| SerializedDirLight {
                 color: l.color,
                 intensity: l.intensity,
@@ -237,12 +262,21 @@ pub fn capture_scene_snapshot(world: &mut World, name: impl Into<String>) -> Sce
                 intensity: l.intensity,
                 range: l.range,
             }),
-        });
+            sprite: sprite.cloned(),
+            rect_transform: rect.copied(),
+            ui_canvas: canvas.map(|c| SerializedUiCanvas::from_components(*c, scaler.copied().unwrap_or_default())),
+            canvas_scaler: scaler.copied().filter(|_| canvas.is_none()),
+            ui_image: image.cloned(),
+            ui_text: text.cloned(),
+            ui_button: button.cloned(),
+        };
+        entities.push((key, record));
     }
+    entities.sort_unstable_by_key(|(key, _)| *key);
     SceneAsset {
         schema_version: SCENE_SCHEMA_VERSION,
         name: name.into(),
-        entities,
+        entities: entities.into_iter().map(|(_, record)| record).collect(),
     }
 }
 
@@ -255,7 +289,7 @@ pub fn restore_scene_snapshot(world: &mut World, scene: &SceneAsset) -> HashMap<
     for e in existing {
         world.despawn(e);
     }
-    spawn_records(world, &scene.entities, None)
+    spawn_records(world, &scene.entities, scene.schema_version, None)
 }
 
 pub fn instantiate_prefab(
@@ -264,7 +298,7 @@ pub fn instantiate_prefab(
     root_offset: Vec3,
     overrides: &[PrefabOverride],
 ) -> Vec<Entity> {
-    let map = spawn_records(world, &prefab.entities, Some(root_offset));
+    let map = spawn_records(world, &prefab.entities, prefab.schema_version, Some(root_offset));
     for ov in overrides {
         for &e in map.values() {
             let matches = world
@@ -290,10 +324,13 @@ pub fn instantiate_prefab(
 fn spawn_records(
     world: &mut World,
     records: &[EntityRecord],
+    schema_version: u32,
     root_offset: Option<Vec3>,
 ) -> HashMap<u64, Entity> {
     let mut id_map = HashMap::with_capacity(records.len());
-    for rec in records {
+    let mut legacy_siblings = HashMap::new();
+    for (ordinal, rec) in records.iter().enumerate() {
+        let sibling_index = if schema_version == 2 { next_legacy_index(&mut legacy_siblings, rec.parent_id) } else { rec.sibling_index };
         let mut t = Vec3::from_array(rec.translation);
         if rec.parent_id.is_none()
             && let Some(off) = root_offset
@@ -306,6 +343,8 @@ fn spawn_records(
             SceneActive(rec.active),
             SceneLayer(rec.layer),
             SceneStatic(rec.is_static),
+            SiblingIndex(sibling_index),
+            SiblingOrdinal(ordinal),
             LocalTransform::from_trs(
                 t,
                 Quat::from_array(rec.rotation),
@@ -338,14 +377,7 @@ fn spawn_records(
             });
         }
         if let Some(c) = &rec.camera {
-            cmd.insert(Camera3D {
-                fov_y_degrees: c.fov_y_degrees,
-                near: c.near,
-                far: c.far,
-                clear_color: c.clear_color,
-                active: c.active,
-                ..Default::default()
-            });
+            cmd.insert(*c);
         }
         if let Some(l) = &rec.dir_light {
             cmd.insert(DirectionalLight {
@@ -361,6 +393,13 @@ fn spawn_records(
                 range: l.range,
             });
         }
+        if let Some(sprite) = &rec.sprite { cmd.insert(sprite.clone()); }
+        if let Some(rect) = rec.rect_transform { cmd.insert(rect); }
+        if let Some(canvas) = rec.ui_canvas { cmd.insert(canvas.into_components()); }
+        if let Some(scaler) = rec.canvas_scaler { cmd.insert(scaler); }
+        if let Some(image) = &rec.ui_image { cmd.insert(image.clone()); }
+        if let Some(text) = &rec.ui_text { cmd.insert(text.clone()); }
+        if let Some(button) = &rec.ui_button { cmd.insert(button.clone()); }
         id_map.insert(rec.stable_id, cmd.id());
     }
     for rec in records {
@@ -370,7 +409,30 @@ fn spawn_records(
             world.entity_mut(child).insert(ParentEntity(parent));
         }
     }
+    crate::hierarchy::update_hierarchy_order(world);
     id_map
+}
+
+fn next_legacy_index(siblings: &mut HashMap<Option<u64>, u32>, parent_id: Option<u64>) -> u32 {
+    let next = siblings.entry(parent_id).or_default();
+    let index = *next;
+    *next = index.saturating_add(1);
+    index
+}
+
+fn upgrade_scene(mut scene: SceneAsset) -> Result<SceneAsset, SceneFormatError> {
+    match scene.schema_version {
+        SCENE_SCHEMA_VERSION => {}
+        2 => {
+            let mut siblings = HashMap::new();
+            for record in &mut scene.entities {
+                record.sibling_index = next_legacy_index(&mut siblings, record.parent_id);
+            }
+            scene.schema_version = SCENE_SCHEMA_VERSION;
+        }
+        version => return Err(SceneFormatError::UnsupportedVersion(version)),
+    }
+    Ok(scene)
 }
 
 pub fn save_scene_ron(path: &Path, scene: &SceneAsset) -> Result<(), SceneFormatError> {
@@ -384,7 +446,7 @@ pub fn save_scene_ron(path: &Path, scene: &SceneAsset) -> Result<(), SceneFormat
 
 pub fn load_scene_ron(path: &Path) -> Result<SceneAsset, SceneFormatError> {
     let text = std::fs::read_to_string(path)?;
-    Ok(ron::from_str(&text)?)
+    upgrade_scene(ron::from_str(&text)?)
 }
 
 pub fn save_scene_bin(path: &Path, scene: &SceneAsset) -> Result<(), SceneFormatError> {
@@ -393,14 +455,21 @@ pub fn save_scene_bin(path: &Path, scene: &SceneAsset) -> Result<(), SceneFormat
     if let Some(p) = path.parent() {
         std::fs::create_dir_all(p)?;
     }
-    std::fs::write(path, &bytes)?;
+    let mut output = Vec::with_capacity(SCENE_BIN_MAGIC.len() + bytes.len());
+    output.extend_from_slice(SCENE_BIN_MAGIC);
+    output.extend_from_slice(&bytes);
+    std::fs::write(path, output)?;
     Ok(())
 }
 
 pub fn load_scene_bin(path: &Path) -> Result<SceneAsset, SceneFormatError> {
     let bytes = std::fs::read(path)?;
-    let archived = rkyv::access::<ArchivedSceneAsset, rkyv::rancor::Error>(&bytes)
+    let Some(payload) = bytes.strip_prefix(SCENE_BIN_MAGIC) else {
+        return upgrade_scene(legacy::decode_bin_v2(&bytes)?);
+    };
+    let archived = rkyv::access::<ArchivedSceneAsset, rkyv::rancor::Error>(payload)
         .map_err(|e| SceneFormatError::Binary(e.to_string()))?;
-    rkyv::deserialize::<SceneAsset, rkyv::rancor::Error>(archived)
-        .map_err(|e| SceneFormatError::Binary(e.to_string()))
+    let scene = rkyv::deserialize::<SceneAsset, rkyv::rancor::Error>(archived)
+        .map_err(|e| SceneFormatError::Binary(e.to_string()))?;
+    upgrade_scene(scene)
 }
