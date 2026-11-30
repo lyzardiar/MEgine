@@ -2646,3 +2646,18 @@ GPU可见集选取Amazonia两个原始sheep节点，2实例／1pose／2绘制对
 | 共用入口回归 | `me-editor --nographics --verify-canvas-editor <out>` 与 `--verify-physics-2d <out>` 均退出 0。Player 两种分辨率的旧 Canvas 点击、脚本事件、透明 UiImage 命中及 Hub 后台回执通过。架构门禁和 Git 空白检查通过，另逐对核对 15 个夹具侧车、Importer 和 GUID。 |
 
 Windows RX 6800 XT／Vulkan，动画抓图目标为 sRGB、DPI 1。证据位于 `tmp/docs-artifacts/testing-batches/sprite-canvas-animation/task_a1b6a4e8/`，含 `fixed-03/` 的候选及 EXE 哈希、Editor 命令和对比结果，`fixed-01/player/` 的 Player 命令、进程退出码、图集和故障注入证据，以及 `fixed-targeted-tests.log`。本任务的定向验收已完成。原生窗口实时计时和鼠标交互走查待批次验证。集成风险集中在场景归档版本、窗口与离屏的时钟来源和叠层点击顺序。
+
+## Canvas 自动布局与双端共享求解（`task_ef8c85c1`）
+
+- 固定代码候选 `0ebdf705d7e18ef818e23d320d8b3ccbdc1056b6`，分支 `codex/task-ef8c85c1-integration`，基线 `b781698`。七个子项合计一项功能。变更位于 `crates/me-ui/src/auto_layout*`、`crates/me-ui-bridge/src/canvas*`、`crates/me-scene/src/{canvas_layout,canvas_transaction,format*}`、`crates/me-editor/src/{canvas_layout*,rect_tool*,headless_canvas*}` 及编辑器入口、`assets/canvas-auto-layout/scenes/`、`scripts/verify-canvas-auto-layout.ps1`。
+- Editor 与 Player 共用自底向上测量与自顶向下排布，绘制、裁剪、命中使用共享 `CanvasNode`。Inspector 与 Scene 按轴解锁，停用、移除或忽略布局时恢复作者矩形。Bake 连同停用容器构成一笔事务。交互及测试矩阵见 [自动布局规格](designs/canvas-auto-layout.md) 和 [Inspector／Scene UE](designs/canvas-auto-layout-ue.md)。
+- 当前写入 RON v8／`MSCENE08`。动画 `MSCENE07` 由 `format/legacy/v7.rs` 冻结读取，沿用 `MSCENE06` 及更早归档解码。`crates/me-scene/tests/fixtures/legacy-v7.bin` 来自获批动画候选的 `MissingTarget` 样本。合入重点为动画与布局字段共同往返、编辑入口共存及恢复作者值。
+
+| 验证 | 命令与实测结果 |
+| --- | --- |
+| Release 构建与单测 | `cargo build --locked --offline --release -p me-editor -p me-player` 通过。`cargo test --locked --offline --release -p me-ui -p me-scene -p me-ui-bridge --lib` 共 **73 通过、0 失败**，分别为 24／30／19。覆盖 v6 物理、v7 动画以及 v8 动画与布局共同往返。 |
+| Editor／Player 定向复验 | `pwsh -File scripts/verify-canvas-auto-layout.ps1 -Editor <me-editor.exe> -Player <me-player.exe>` 退出 0，Editor **L1–L12** 与旧 Canvas、Player **9 项**全部通过。Inspector 实测 352／235／200 px，保存重开、Undo／Redo、Play／Stop 通过。九对截图 RGBA 最大通道差均为 0。 |
+| 矩形、裁剪与层序 | 640×360 激活 `BtnHidden` 后，弹性项宽度从 368 缩至 260 px。400×300 网格为 3 列 2 行。400×210 裁剪内命中 `Card_4`，外侧无命中。L9 反向前后重叠点均为红色并命中 `Item_1`，交换兄弟顺序后变蓝并命中 `Item_0`。 |
+| 兼容性与门禁 | 新 Player 以 `--frames 15` 打开两份候选 `MSCENE07` 二进制，分别与原 RON 的 320×180 RGBA 完全一致。架构门禁、Git 差异及资产元数据门禁通过，另核对两对原创 RON 夹具的 `.meta`、Scene Importer 和原 GUID。 |
+
+证据汇总 `tmp/docs-artifacts/testing-batches/canvas-auto-layout/task_ef8c85c1/receipt.md`。最终双端运行位于 `tmp/task-ef8c85c1-integration/tmp/docs-artifacts/testing-batches/canvas-auto-layout/14be9b432b0d4625a130ea00b51443bf/`。GPU 为 RX 6800 XT／Vulkan。定向离屏已完成。原生窗口拖拽、物理键鼠、跨屏 DPI 及其他显卡待批次验证。
