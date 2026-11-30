@@ -8,6 +8,7 @@ use crate::pbr_pipeline::frame_debug_3d::{DebugAttachment, DebugPass, FrameDebug
 use crate::pixel_perfect::PixelPerfectRenderer;
 use crate::tilemap::{TilemapCache, TilemapStats, WorldStream};
 use crate::sprite_pass::{build_sprite_quads, sprite_filter, SpriteTexture, World2dDrawKind, World2dOrder};
+use crate::LightMode2D;
 use me_asset::{CookedTexture, SpriteImportSettings};
 use me_base::AssetGuid;
 use me_gpu::{needs_srgb_encoding, wgpu, BindlessTextureTable, GlyphAtlas, GpuDevice, OrderedDrawInfo, OrderedDrawObserver, OrderedPassTrace, OrderedPrimitive, OrderedPrimitivePass, OrderedQuad, OrderedQuadDraw, OrderedQuadPass, OrderedQuadRenderer, OrderedQuadSpace, OrderedQuadStats, OrderedQuadStreamPass};
@@ -54,6 +55,17 @@ impl CanvasPaint<'_> {
 pub struct World2dDraw<'a> {
     pub order: World2dOrder,
     pub draw: OrderedQuadDraw<'a>,
+    /// An explicit receiver mode overrides the source entity's ECS mode for this group only.
+    pub light_mode: Option<LightMode2D>,
+}
+
+impl<'a> World2dDraw<'a> {
+    pub fn new(order: World2dOrder, draw: OrderedQuadDraw<'a>) -> Self { Self { order, draw, light_mode: None } }
+
+    pub fn with_light_mode(mut self, light_mode: LightMode2D) -> Self {
+        self.light_mode = Some(light_mode);
+        self
+    }
 }
 
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
@@ -141,8 +153,8 @@ impl SceneRenderer {
 
     /// Merge additional groups into the world stream before pixel-camera and Canvas composition.
     /// Equal keys retain caller order. Returns the combined world draw counts.
-    /// Streamed groups default to Unlit. Attach `LightMode2D::Lit` to the
-    /// source entity to sample the layer selected by its `World2dOrder`.
+    /// Streamed groups sample the sorting layer selected by their `World2dOrder`
+    /// when their explicit mode or the source entity's fallback ECS mode is Lit.
     pub fn render_frame_with_world_draws(&mut self, scene: &ExtractedScene, target: FrameTarget<'_>, canvas: CanvasDraw<'_>, draws: &[World2dDraw<'_>]) -> OrderedQuadStats {
         self.render_frame_with_world_draws_lighting(scene, target, canvas, draws, Lighting2DPreview::Enabled).world
     }

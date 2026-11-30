@@ -26,6 +26,7 @@ fn lighting_2d_extraction_checks_activation_order_and_invalid_authoring() {
     app.world.spawn((Light2D::default(), ParentEntity(hidden), HierarchyOrder(0)));
     app.world.spawn(Light2D { inner_radius: 9.0, ..Default::default() });
     app.world.spawn(Light2D { intensity: f32::NAN, ..Default::default() });
+    app.world.spawn((Light2D::default(), LocalTransform::from_translation(Vec3::new(f32::NAN, 0.0, 0.0))));
     app.world.spawn(ShadowCaster2D { shape: ShadowShape2D::TilemapSolidCells, ..Default::default() });
     app.world.spawn(ShadowCaster2D { shape: ShadowShape2D::SpriteBounds, ..Default::default() });
     app.world.spawn(ShadowCaster2D { shape: ShadowShape2D::Polygon { vertices: vec![[0.0, 0.0], [1.0, 1.0], [0.0, 1.0], [1.0, 0.0]] }, ..Default::default() });
@@ -274,10 +275,8 @@ fn lighting_2d_rendered_lighting_respects_shadows_layers_preview_and_reference_c
     let left = [OrderedQuad::world_solid([-7.0, -3.0, 0.0], [[1.0, 0.0, 0.0], [0.0, -1.0, 0.0]], [1.0; 4])];
     let right = [OrderedQuad::world_solid([-5.0, -3.0, 0.0], [[1.0, 0.0, 0.0], [0.0, -1.0, 0.0]], [1.0; 4])];
     let external = [
-        World2dDraw { order: World2dOrder::new((100, 0, 0, 0), external_entity, World2dDrawKind::Particle),
-            draw: OrderedQuadDraw::stream(&left, QuadBlend::Additive) },
-        World2dDraw { order: World2dOrder::new((100, 0, 0, 0), always_unlit, World2dDrawKind::Particle),
-            draw: OrderedQuadDraw::stream(&right, QuadBlend::Alpha) },
+        World2dDraw::new(World2dOrder::new((100, 0, 0, 0), external_entity, World2dDrawKind::Particle), OrderedQuadDraw::stream(&left, QuadBlend::Additive)),
+        World2dDraw::new(World2dOrder::new((100, 0, 0, 0), always_unlit, World2dDrawKind::Particle), OrderedQuadDraw::stream(&right, QuadBlend::Alpha)),
     ];
     let output = OffscreenCaptureTarget::new(&gpu, 320, 180);
     let composed = renderer.render_frame_with_world_draws_lighting(app.world.resource::<ExtractedScene>(),
