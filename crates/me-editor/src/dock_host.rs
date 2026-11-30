@@ -39,6 +39,7 @@ pub fn panel_icon(id: &str) -> (char, [f32; 4]) {
         "lighting" => (ic::SUN, pk::IC_LIGHT),
         "profiler" => (ic::ACTIVITY, pk::WARN),
         "frame_debugger" => (ic::LAYERS, pk::IC_CANVAS),
+        crate::tile_palette::ID => (ic::LAYOUT_GRID, pk::IC_CANVAS),
         "timeline" => (ic::HISTORY, pk::IC_ANIM),
         "animator" => (ic::GIT_BRANCH, pk::IC_ANIM),
         "copilot" => (ic::SPARKLES, pk::PINK),
@@ -433,6 +434,7 @@ pub fn build_panel_content(
         }
         "hierarchy" => build_hierarchy_pane(tree, app, state, w, h),
         "project" => build_project_body(tree, state, w, h),
+        crate::tile_palette::ID => crate::tile_palette::build(tree, app, state, w, h),
         "console" => build_console_body(tree, state, w, h),
         "profiler" => build_profiler_body(tree, app, state, w, h),
         "frame_debugger" => crate::tool_state::frame_debugger_panel::build(tree, app, state, w, h),

@@ -59,6 +59,8 @@ impl EditorState {
         }
         let t0 = std::time::Instant::now();
         self.close_frame_debugger(Some("Play mode changed"));
+        self.tile_palette.deactivate();
+        crate::inspector_tilemap::commit_field(self, app);
         if self.console_clear_on_play {
             self.clear_console();
         }

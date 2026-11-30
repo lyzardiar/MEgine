@@ -81,7 +81,7 @@ pub(crate) fn project_drag_asset(state: &EditorState, node: &str) -> Option<crat
 impl EditorState {
     pub(crate) fn set_rect_tool(&mut self, on: bool) {
         self.rect_tool = on;
-        if on { self.scene_is_2d = true; }
+        if on { self.tile_palette.deactivate(); self.scene_is_2d = true; }
     }
 
     pub(crate) fn frame_2d_scene(&mut self) {

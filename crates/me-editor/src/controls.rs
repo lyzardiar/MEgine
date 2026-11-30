@@ -299,6 +299,10 @@ impl EditorInputController {
         if let Some(tree) = tree {
             if crate::physics_2d::scroll(state, tree, self.cursor_px, scroll) { return; }
             let [x, y] = self.cursor_px;
+            if crate::controls_ctx::region_at(tree, x, y, &["TilePalette"]).is_some() {
+                crate::tile_palette::scroll(state, scroll);
+                return;
+            }
             if let Some(rect) = find_named_rect(tree, "SpriteSliceCanvas").filter(|rect| rect.contains(x, y)) {
                 crate::sprite_slice_editor::zoom(state, rect, self.cursor_px, scroll);
                 return;
@@ -515,7 +519,23 @@ impl EditorInputController {
         };
 
         if self.press_frame_debugger(button, &name, rect, tree, state, app) { return; }
-        if state.focus_panel == FocusPanel::FrameDebugger {
+        if crate::controls_ctx::region_at(tree, self.cursor_px[0], self.cursor_px[1], &["TilePalette"]).is_some() {
+            if button == MouseButton::Left { crate::tile_palette::press(&name, state, app); }
+            self.space_held = false;
+            self.move_axes = [0.0; 3];
+            return;
+        }
+        if name == "TileCreateBackdrop" || name == "TileCreateDialog" { return; }
+        if name == "scene_view" && button == MouseButton::Left && !state.is_playing && state.scene_is_2d
+            && state.tile_palette.active_tool().is_some()
+            && (state.focused_input != FocusedInput::None || state.open_menu != OpenMenu::None)
+        {
+            crate::keyboard::finish_text_focus(state, app);
+            state.close_menus();
+            state.focus_panel = FocusPanel::Scene;
+            return;
+        }
+        if matches!(state.focus_panel, FocusPanel::FrameDebugger | FocusPanel::TilePalette) {
             match crate::controls_ctx::region_at(tree, self.cursor_px[0], self.cursor_px[1], &["InspectorBody", "HierarchySection", "GamePane", "ScenePane"]).as_deref() {
                 Some("InspectorBody") => state.focus_panel = FocusPanel::Inspector,
                 Some("HierarchySection") => state.focus_panel = FocusPanel::Hierarchy,
@@ -810,9 +830,9 @@ impl EditorInputController {
             "HierDelBtn" => state.delete_selected(app),
             "InspFocusBtn" => state.focus_selected(app),
 
-            "GizmoMoveBtn" => { state.set_rect_tool(false); state.gizmo_mode = GizmoMode::Translate; }
-            "GizmoRotBtn" => { state.set_rect_tool(false); state.gizmo_mode = GizmoMode::Rotate; }
-            "GizmoScaleBtn" => { state.set_rect_tool(false); state.gizmo_mode = GizmoMode::Scale; }
+            "GizmoMoveBtn" => { state.tile_palette.deactivate(); state.set_rect_tool(false); state.gizmo_mode = GizmoMode::Translate; }
+            "GizmoRotBtn" => { state.tile_palette.deactivate(); state.set_rect_tool(false); state.gizmo_mode = GizmoMode::Rotate; }
+            "GizmoScaleBtn" => { state.tile_palette.deactivate(); state.set_rect_tool(false); state.gizmo_mode = GizmoMode::Scale; }
             "ToggleGridBtn" => state.show_grid = !state.show_grid,
             "CamPreset_X" => state.set_camera_preset("X", app),
             "CamPreset_Y" => state.set_camera_preset("Y", app),

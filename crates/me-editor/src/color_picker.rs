@@ -64,6 +64,7 @@ pub fn current_color(app: &App, state: &EditorState) -> [f32; 4] {
 }
 
 pub fn apply_color(app: &mut App, state: &mut EditorState, rgba: [f32; 4]) {
+    if state.is_playing && state.color_target == Some(ColorTarget::Canvas(crate::canvas_color::CanvasColor::Tilemap)) { return; }
     match state.color_target {
         Some(ColorTarget::Timeline2dRgb) => { crate::timeline_2d_actions::set_key_color(state, rgba); return; }
         Some(ColorTarget::SunColor) => {

@@ -84,6 +84,8 @@ pub fn build_editor_ui_tree(
         attach_active_modal(&mut tree, root, app, state, width, height);
     }
 
+    crate::tile_palette::sync(state, app);
+    crate::tile_palette::attach_create_dialog(&mut tree, root, state, width, height);
     tree.set_root(root);
     tree.compute_layout(width, height);
     if crate::inspector_2d::finalize_rect_clamp(&mut tree, app, state) { tree.compute_layout(width, height); }
@@ -118,7 +120,8 @@ pub fn build_editor_ui_tree(
     if state.open_menu != OpenMenu::None {
         attach_active_popover(&mut tree, root, app, state, width, height);
     }
-    if crate::tool_state::frame_debugger_panel::attach_tooltip(&mut tree, root, state, [width, height])
+    let palette_tooltip = crate::tile_palette::attach_tooltip(&mut tree, root, state, [width, height]);
+    if crate::tool_state::frame_debugger_panel::attach_tooltip(&mut tree, root, state, [width, height]) || palette_tooltip
         || state.open_menu != OpenMenu::None || state.anim2d.slice_picker || state.anim2d.preview.is_some()
     {
         tree.compute_layout(width, height);

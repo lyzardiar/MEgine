@@ -21,6 +21,7 @@ pub(crate) struct EditorKeyInput<'a> {
 }
 
 pub fn push_text(state: &mut EditorState, s: &str) {
+    if crate::tile_palette::text(state, s) { return; }
     match state.focused_input {
         FocusedInput::AgentPrompt => state.agent_draft.push_str(s),
         FocusedInput::HierarchySearch => state.hierarchy_search.push_str(s),
@@ -42,7 +43,7 @@ pub fn push_text(state: &mut EditorState, s: &str) {
         FocusedInput::ProjectSearch => state.project_search.push_str(s),
         FocusedInput::ConsoleSearch => state.console_search.push_str(s),
         FocusedInput::FrameDebugSearch => state.tools.frame_dbg.insert_search(s),
-        FocusedInput::None => {}
+        FocusedInput::None | FocusedInput::TilePaletteSearch | FocusedInput::TileCreateName => {}
     }
 }
 
@@ -91,6 +92,7 @@ impl EditorInputController {
             return;
         }
 
+        if pressed && let Some(code) = code && crate::tile_palette::key(code, ctrl, shift, alt, state, app) { return; }
         if pressed && !ctrl && !alt && let Some(code) = code
             && (crate::physics_2d::popup_key(code, shift, state, app) || crate::physics_2d::navigate_focus(code, shift, state, app)) { return; }
 
@@ -122,7 +124,7 @@ impl EditorInputController {
                         FocusedInput::AssetSearch => { state.asset_search.pop(); state.assets_scroll = 0.0; }
                         FocusedInput::ProjectSearch => { state.project_search.pop(); state.project_scroll = 0.0; }
                         FocusedInput::ConsoleSearch => { state.console_search.pop(); }
-                        FocusedInput::None | FocusedInput::FrameDebugSearch => {}
+                        FocusedInput::None | FocusedInput::FrameDebugSearch | FocusedInput::TilePaletteSearch | FocusedInput::TileCreateName => {}
                     }
                     return;
                 }
@@ -158,6 +160,7 @@ impl EditorInputController {
         }
 
         let Some(code) = code else { return };
+        if state.focus_panel == FocusPanel::TilePalette && !ctrl && !alt { return; }
         if state.focus_panel == FocusPanel::FrameDebugger && (pressed && frame_debugger::key(code, state, ctrl, shift, alt) || !ctrl && !alt) {
             self.move_axes = [0.0; 3];
             self.space_held = false;
@@ -237,6 +240,7 @@ impl EditorInputController {
             KeyCode::KeyF if pressed && !ctrl => state.focus_selected(app),
             KeyCode::KeyW if !ctrl && !alt => {
                 if pressed && !matches!(self.active_drag, Some(ActiveDrag::SceneRmbFly { .. })) {
+                    state.tile_palette.deactivate();
                     state.set_rect_tool(false);
                     state.gizmo_mode = GizmoMode::Translate;
                 }
@@ -247,6 +251,7 @@ impl EditorInputController {
             KeyCode::KeyD if !ctrl && !alt => self.move_axes[0] = if pressed { 1.0 } else { 0.0 },
             KeyCode::KeyQ if !ctrl && !alt => {
                 if pressed && !matches!(self.active_drag, Some(ActiveDrag::SceneRmbFly { .. })) {
+                    state.tile_palette.deactivate();
                     state.set_rect_tool(false);
                     state.gizmo_mode = GizmoMode::View;
                 }
@@ -254,12 +259,13 @@ impl EditorInputController {
             }
             KeyCode::KeyE if !ctrl && !alt => {
                 if pressed && !matches!(self.active_drag, Some(ActiveDrag::SceneRmbFly { .. })) {
+                    state.tile_palette.deactivate();
                     state.set_rect_tool(false);
                     state.gizmo_mode = GizmoMode::Rotate;
                 }
                 self.move_axes[1] = if pressed { 1.0 } else { 0.0 };
             }
-            KeyCode::KeyR if pressed && !ctrl && !alt => { state.set_rect_tool(false); state.gizmo_mode = GizmoMode::Scale; }
+            KeyCode::KeyR if pressed && !ctrl && !alt => { state.tile_palette.deactivate(); state.set_rect_tool(false); state.gizmo_mode = GizmoMode::Scale; }
             KeyCode::KeyT if pressed && !ctrl && !alt => state.set_rect_tool(true),
             KeyCode::KeyX if pressed && !ctrl && !alt => {
                 state.handle_space = match state.handle_space {
@@ -301,6 +307,7 @@ impl EditorInputController {
             }
             KeyCode::Space if shift && state.focused_input == FocusedInput::None => state.toggle_maximize_focused_panel(),
             KeyCode::Escape => {
+                if crate::tile_palette::escape(state) { return true; }
                 if state.focused_input == FocusedInput::FrameDebugSearch { return frame_debugger::search_key(Some(code), state); }
                 if state.focus_panel == FocusPanel::FrameDebugger && frame_debugger::key(code, state, ctrl, shift, self.modifiers.alt_key()) { return true; }
                 if self.cancel_sprite_asset_drag(state) { return true; }

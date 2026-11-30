@@ -124,7 +124,7 @@ pub fn build_hierarchy_context_menu(app: &App, state: &EditorState) -> Vec<MenuE
 pub fn build_project_context_menu(state: &EditorState) -> Vec<MenuEntry> {
     let has_asset = state.selected_asset.is_some();
     let is_file = state.selected_asset.as_ref().is_some_and(|p| p.is_file());
-    vec![
+    let mut entries = vec![
         submenu("create", Some(ic::PLUS), "Create", create_asset_entries()),
         MenuEntry::Separator,
         item("AssetRevealBtn", Some(ic::FOLDER_OPEN), "Show in Explorer", ""),
@@ -140,7 +140,9 @@ pub fn build_project_context_menu(state: &EditorState) -> Vec<MenuEntry> {
         MenuEntry::Separator,
         item_ex("AssetFindRefsBtn", Some(ic::SEARCH), "Find References In Scene", "", is_file, false),
         item_ex("Win_Inspector", Some(ic::SETTINGS), "Properties...", "Alt+P", has_asset, false),
-    ]
+    ];
+    if let Some(entry) = crate::tile_palette::project_entry(state) { entries.insert(5, entry); }
+    entries
 }
 
 pub fn build_component_context_menu(state: &EditorState) -> Vec<MenuEntry> {

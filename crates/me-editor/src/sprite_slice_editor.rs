@@ -100,6 +100,9 @@ pub(crate) fn build(tree: &mut UiTree, state: &EditorState, w: f32, h: f32) -> U
         rows.extend(BORDER_FIELDS.into_iter().zip(["Left (px)", "Bottom (px)", "Right (px)", "Top (px)"]).zip(border).map(|((id, label), v)| (id, label, v.to_string())));
         let top = kit::row(tree, "SlicePropertyActions", 26.0, 3.0, [0.0; 2]);
         action(tree, state, top, "SpriteSliceDeleteBtn", "Remove");
+        if !state.is_playing && crate::canvas_preview::asset_meta(draft.path()).is_some_and(|meta| meta.sprite.slices.iter().any(|saved| saved.id == slice.id)) {
+            action(tree, state, props, "SpriteSliceCreateTileBtn", "Create Tile…");
+        }
         action(tree, state, top, "SpriteSliceBorderInheritBtn", if slice.border.is_none() { "Custom Border" } else { "Inherit Border" });
         tree.add_child(props, top);
         picker(tree, state, props, "SpriteSlicePivotPickBtn", "Pivot", if slice.pivot.is_some() { "Custom / Preset" } else { "Inherit" });

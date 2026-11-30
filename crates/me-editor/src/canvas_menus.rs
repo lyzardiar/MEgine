@@ -7,7 +7,8 @@ use me_scene::{RectTransform, UiCanvas};
 use me_ui::icons::lucide as ic;
 
 pub(crate) fn sprite_menu(playing: bool) -> MenuEntry {
-    let mut entries = vec![item("CreateSpriteBtn", Some(ic::IMAGE), "Sprite", "")];
+    let mut entries = vec![item("CreateSpriteBtn", Some(ic::IMAGE), "Sprite", ""),
+        item_ex("CreateTilemapBtn", Some(ic::LAYOUT_GRID), "Tilemap", "", !playing, false)];
     entries.extend(crate::physics_2d::creation_entries(playing));
     submenu("go-2d", Some(ic::IMAGE), "2D Object", entries)
 }

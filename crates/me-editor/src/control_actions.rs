@@ -78,6 +78,9 @@ pub fn click_asset(
 }
 
 pub(crate) fn inspect_asset(state: &mut EditorState, path: PathBuf) {
+    if state.tile_palette.project_reveal().as_ref().is_some_and(|asset| *asset != path) {
+        if let Some(scroll) = state.tile_palette.take_project_reveal_offset() { state.project_scroll = scroll; }
+    }
     crate::sprite_atlas_ui::inspect(state, &path);
     state.selected_asset = Some(path);
     state.project_sprite_slice = 0;
@@ -101,7 +104,9 @@ pub fn handle_unity_command(
     app: &mut App,
     mut renderer: Option<&mut SceneRenderer>,
 ) -> bool {
-    if crate::physics_2d::handle_command(name, state, app)
+    if crate::tile_palette::command(name, state, app)
+        || crate::inspector_tilemap::command(name, state, app)
+        || crate::physics_2d::handle_command(name, state, app)
         || crate::timeline_2d_actions::command(name, state, app)
         || handle_dock_widget_command(name, state)
         || handle_inspector_command(name, state, app, renderer.as_deref_mut())
@@ -167,7 +172,7 @@ pub fn handle_unity_command(
         "GameGizmosBtn" => state.game_show_gizmos = !state.game_show_gizmos,
 
         // Scene View Tools & Context actions
-        "GizmoViewBtn" => { state.set_rect_tool(false); state.gizmo_mode = GizmoMode::View; }
+        "GizmoViewBtn" => { state.tile_palette.deactivate(); state.set_rect_tool(false); state.gizmo_mode = GizmoMode::View; }
         "GizmoRectBtn" => state.set_rect_tool(true),
         "HandlePivotBtn" => {
             state.handle_pivot = match state.handle_pivot {
@@ -194,7 +199,7 @@ pub fn handle_unity_command(
         }
         "Scene2DBtn" => {
             state.scene_is_2d = !state.scene_is_2d;
-            if !state.scene_is_2d { state.set_rect_tool(false); }
+            if !state.scene_is_2d { state.tile_palette.deactivate(); state.set_rect_tool(false); }
             state.log("INFO", if state.scene_is_2d { "Scene View -> 2D mode" } else { "Scene View -> 3D mode" });
         }
         "ToggleGizmosBtn" => state.show_gizmos = !state.show_gizmos,
@@ -369,6 +374,10 @@ pub fn handle_unity_command(
 fn handle_dock_widget_command(name: &str, state: &mut EditorState) -> bool {
     if let Some((path, idx)) = parse_dock_tab_id(name, "DockClose_") {
         if let Some(removed) = state.dock.close_tab(&path, idx) {
+            if removed.id == crate::tile_palette::ID {
+                state.tile_palette.deactivate();
+                if state.focus_panel == FocusPanel::TilePalette { state.focus_panel = FocusPanel::Project; }
+            }
             state.log("INFO", format!("Closed '{}' tab", removed.title));
         }
         return true;

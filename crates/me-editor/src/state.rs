@@ -118,6 +118,7 @@ pub struct EditorState {
     pub(crate) scene_ctx_point_2d: Option<me_base::Vec3>,
     pub context_anchor_id: String,
     pub focus_panel: FocusPanel,
+    pub(crate) tile_palette: crate::tile_palette::TilePalette,
 
     // Legacy sidebar split + component fold states
     pub left_split_ratio: f32,
@@ -319,6 +320,7 @@ impl EditorState {
             scene_ctx_point_2d: None,
             context_anchor_id: String::new(),
             focus_panel: FocusPanel::Hierarchy,
+            tile_palette: Default::default(),
             left_split_ratio: 0.56,
             show_sidebar_assets: false,
             fold_hierarchy: false,
@@ -500,6 +502,7 @@ impl EditorState {
             FocusPanel::Timeline => ("timeline", "Timeline"),
             FocusPanel::Animator => ("animator", "Animator"),
             FocusPanel::FrameDebugger => ("frame_debugger", "Frame Debugger"),
+            FocusPanel::TilePalette => (crate::tile_palette::ID, crate::tile_palette::TITLE),
         };
         self.dock.toggle_maximize(DockTab::new(id, title, id != "scene_view"));
         self.log(

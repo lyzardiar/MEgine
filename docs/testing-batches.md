@@ -2718,3 +2718,9 @@ Windows RX 6800 XT／Vulkan，动画抓图目标为 sRGB、DPI 1。证据位于 
 - 变更位于 `crates/me-scene/src/{format.rs,format/,transaction.rs,tilemap_transaction*.rs,canvas_transaction.rs,removed_entity.rs,scene_copy.rs}` 和历史夹具 `crates/me-scene/tests/fixtures/legacy-v8.bin`。基线 `79e73c4`，依赖 Tilemap ECS 模型 `979257a`。场景独立候选写 RON v9 和二进制 `MSCENE09`，集成时按脚本组件与 Tilemap 的实际顺序锁定各自版本号和魔数。
 - 快速检查运行 `cargo check -q -p me-scene --message-format=short` 和 `cargo test -q -p me-scene -- --test-threads=1`，37 通过、0 失败。覆盖 RON／二进制确定性、场景侧车、v2–v8 冻结归档、坏记录整景拒绝、34 格跨 4 块单笔回放、空块回收、冲突零写入、Grid／层属性编辑、清空与删除恢复、复制和 Play／Stop 后的事务重绑。
 - 双端集成待验证。用同一集成构建执行 `me-editor --nographics --verify-tilemap-editor <out>`，重点核对 TP-01、TP-05、TP-06、TP-08、TP-12 的创建、跨块笔划、冲突与空笔划脏标记、保存重开及 Play／Stop。按 Tilemap 固定夹具运行 Player 离屏验收，并在 Editor 从项目入口打开一份旧 3D JSON `.mscene`。关注版本合入顺序、场景切换后缓存失效、路径提示压缩后的回放，以及调用方按事务 ID `0` 跳过脏标记。双端证据目录为 `tmp/docs-artifacts/testing-batches/tilemap-grid/`。本子项随 Tilemap 功能计入批次。
+
+## Tile Palette、创建菜单和 Tilemap Inspector（`subtask_3e78ba16`）
+
+- 变更位于 `crates/me-editor/src/tile_palette*.rs`、`inspector_tilemap.rs` 及同目录的菜单、Dock、输入、Project、Sprite Editor、Inspector 和场景生命周期入口。沿用 `dc870c3` Tile 资产接口与 `77c0a47` 场景事务接口。
+- 定向检查通过。执行 `cargo check -p me-editor --message-format=short`，以及 `cargo test -q -p me-editor --bin me-editor tile_palette::tests`，后者为 3 通过、0 失败。覆盖三档布局的六个宽度点、200 px 控件命中及 Tab 滚动、整图 ID 0 和子图 ID 7、重名与 GUID 移动、图集缺页回退及恢复、创建与修复撤销、Grid 数值校验和 Play／Stop 格数据恢复。
+- 待同一候选集成 Scene Brush 后执行 `me-editor --nographics --verify-tilemap-editor <out>`，复核 TP-01、02、03、09、10、11 的实际菜单和指针路由。集成重点是 Palette 和 Scene 工具栏复用唯一的活动画笔状态，保持目标层和 GUID 同步，将 `take_pick` 的结果交给 `tile_palette::pick_tile`，并确认搜索或输入框移焦后的第二次按下才可起笔。原生焦点、IME 和 DPI 验收随批次安排。

@@ -1,0 +1,549 @@
+//! Tile Palette state and commands. Scene pointer input and the brush overlay are owned by the Scene tool.
+
+#[path = "tile_palette_assets.rs"]
+mod assets;
+#[path = "tile_palette_ui.rs"]
+mod ui;
+#[cfg(test)]
+#[path = "tile_palette_tests.rs"]
+mod tests;
+
+use crate::{menu_engine::{MenuEntry, item, item_ex}, state::{EditorState, FocusPanel, FocusedInput, OpenMenu, ViewportTab}};
+use me_app::App;
+use me_ecs::{Entity, LocalTransform, ParentEntity, SceneActive, World, WorldTransform, tilemap::{Grid2D, TileRef, Tilemap}};
+use me_ui::{UiNodeId, UiTree, icons::lucide as ic};
+use std::cell::{Cell, RefCell};
+use winit::keyboard::KeyCode;
+
+pub(crate) use assets::project_entry;
+pub(crate) use ui::{attach_create_dialog, attach_tooltip, build};
+
+pub(crate) const ID: &str = "tile_palette";
+pub(crate) const TITLE: &str = "Tile Palette";
+pub(crate) const EDIT_ONLY: &str = "Tile editing is available in Edit Mode";
+
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+pub(crate) enum TileTool { #[default] Paint, Erase, Pick }
+
+impl TileTool {
+    const ALL: [Self; 3] = [Self::Paint, Self::Erase, Self::Pick];
+    pub(crate) fn name(self) -> &'static str { match self { Self::Paint => "Paint", Self::Erase => "Erase", Self::Pick => "Pick" } }
+    fn button(self) -> &'static str { match self { Self::Paint => "TilePalettePaint", Self::Erase => "TilePaletteErase", Self::Pick => "TilePalettePick" } }
+}
+
+#[derive(Default)]
+pub(crate) struct TilePalette {
+    catalog: RefCell<assets::Catalog>,
+    chosen: Option<TileRef>,
+    target: Cell<Option<Entity>>,
+    inactive_target: Cell<Option<Entity>>,
+    group: Cell<Option<Entity>>,
+    active: Cell<bool>,
+    pub(crate) tool: TileTool,
+    search: String,
+    cursor: usize,
+    replace_text: bool,
+    focus: Option<String>,
+    list_focus: Option<String>,
+    scroll: Cell<f32>,
+    layout: RefCell<ui::FocusLayout>,
+    create: Option<assets::CreateTile>,
+    layer_page: usize,
+    picker_focus: Option<String>,
+    project_reveal: RefCell<Option<std::path::PathBuf>>,
+    project_reveal_offset: Cell<Option<f32>>,
+    reported_errors: std::collections::HashMap<me_base::AssetGuid, (TileRef, String)>,
+}
+
+impl TilePalette {
+    pub(crate) fn deactivate(&self) { self.active.set(false); }
+    pub(crate) fn project_reveal(&self) -> Option<std::path::PathBuf> { self.project_reveal.borrow().clone() }
+    pub(crate) fn set_project_reveal_offset(&self, offset: f32) { self.project_reveal_offset.set(Some(offset)); }
+    pub(crate) fn take_project_reveal_offset(&self) -> Option<f32> { self.project_reveal.borrow_mut().take(); self.project_reveal_offset.take() }
+    pub(crate) fn active_tool(&self) -> Option<TileTool> { self.active.get().then_some(self.tool) }
+    pub(crate) fn target_layer(&self, world: &World) -> Option<Entity> {
+        self.target.get().filter(|&entity| layer_problem(world, entity).is_none())
+    }
+    pub(crate) fn selected_tile(&self, state: &EditorState) -> Option<TileRef> {
+        let mut catalog = self.catalog.borrow_mut();
+        catalog.update(state);
+        let reference = catalog.reference(self.chosen.as_ref()?);
+        catalog.details(&reference).error.is_none().then_some(reference)
+    }
+}
+
+pub(crate) fn open(state: &mut EditorState) {
+    if !state.dock.is_tab_active(ID) { state.open_dock_panel(ID, TITLE, &["project", "console"]); }
+    state.focus_panel = FocusPanel::TilePalette;
+}
+
+pub(crate) fn select_from_hierarchy(state: &mut EditorState, world: &World, entity: Option<Entity>) {
+    let palette = &state.tile_palette;
+    if let Some(layer) = entity.filter(|&e| world.get::<Tilemap>(e).is_some()) {
+        palette.group.set(world.get::<ParentEntity>(layer).map(|parent| parent.0));
+        set_target(state, world, layer);
+    } else {
+        palette.target.set(None);
+        palette.inactive_target.set(None);
+        palette.group.set(entity.filter(|&e| world.get::<Grid2D>(e).is_some()));
+        palette.deactivate();
+    }
+}
+
+fn set_target(state: &mut EditorState, world: &World, layer: Entity) {
+    let palette = &state.tile_palette;
+    if let Some(problem) = layer_problem(world, layer) {
+        palette.target.set(None);
+        palette.inactive_target.set(Some(layer));
+        palette.deactivate();
+        state.status_message = problem.message().into();
+        return;
+    }
+    palette.target.set(Some(layer));
+    palette.inactive_target.set(None);
+}
+
+pub(crate) fn sync(state: &EditorState, app: &App) {
+    let palette = &state.tile_palette;
+    if state.is_playing || !state.scene_is_2d || !state.dock.is_tab_present(ID) { palette.deactivate(); }
+    if palette.group.get().is_some_and(|group| app.world.get::<Grid2D>(group).is_none()) { palette.group.set(None); }
+    if let Some(entity) = palette.target.get().filter(|&e| layer_problem(&app.world, e).is_some()) {
+        palette.inactive_target.set(Some(entity));
+        palette.target.set(None);
+        palette.deactivate();
+    }
+}
+
+pub(crate) fn reset_scene(state: &mut EditorState) {
+    state.tile_palette.target.set(None);
+    state.tile_palette.inactive_target.set(None);
+    state.tile_palette.group.set(None);
+    state.tile_palette.deactivate();
+}
+
+pub(crate) fn pick_tile(state: &mut EditorState, reference: Option<TileRef>) {
+    let from_scene = state.focus_panel == FocusPanel::Scene;
+    state.tile_palette.chosen = reference;
+    if diagnose(state) && from_scene {
+        open(state);
+        state.focus_panel = FocusPanel::Scene;
+    }
+}
+
+pub(crate) fn refresh_selected(state: &mut EditorState) {
+    if state.tile_palette.reported_errors.is_empty() && state.tile_palette.chosen.is_none() { return; }
+    let mut catalog = state.tile_palette.catalog.borrow_mut();
+    catalog.update(state);
+    state.tile_palette.reported_errors.retain(|_, (reference, _)| catalog.details(reference).error.is_some());
+    drop(catalog);
+    diagnose(state);
+}
+
+pub(crate) fn escape(state: &mut EditorState) -> bool {
+    if state.open_menu == OpenMenu::CanvasPicker && state.canvas_picker.as_deref() == Some("TileCreateFolderPick") {
+        state.close_menus();
+        state.focused_input = FocusedInput::TileCreateName;
+        return true;
+    }
+    if state.open_menu != OpenMenu::None { return false; }
+    if state.tile_palette.create.is_some() { assets::cancel(state); return true; }
+    if state.focused_input == FocusedInput::TilePaletteSearch {
+        state.focused_input = FocusedInput::None;
+        state.ime_preedit.clear();
+        return true;
+    }
+    if state.focus_panel == FocusPanel::TilePalette && state.tile_palette.active_tool().is_some() && state.focused_input == FocusedInput::None {
+        state.tile_palette.deactivate();
+        return true;
+    }
+    false
+}
+
+fn diagnose(state: &mut EditorState) -> bool {
+    let Some(reference) = state.tile_palette.chosen.clone() else { return false; };
+    let error = {
+        let mut catalog = state.tile_palette.catalog.borrow_mut();
+        catalog.update(state);
+        catalog.details(&reference).error
+    };
+    let Some(error) = error else { state.tile_palette.reported_errors.remove(&reference.tile_guid); return false; };
+    if state.tile_palette.reported_errors.get(&reference.tile_guid).is_none_or(|(_, previous)| *previous != error) {
+        let message = format!("Tile {} · {} · {error}", reference.tile_guid, reference.tile_path);
+        state.tile_palette.reported_errors.insert(reference.tile_guid, (reference, error));
+        state.log("WARN", message);
+    }
+    true
+}
+
+#[derive(Clone, Copy)]
+pub(crate) enum LayerProblem {
+    Missing, Disabled, Inactive, NoParentGrid, NonUnitTransform, BadGrid(me_ecs::tilemap::GridError2D),
+}
+
+impl LayerProblem {
+    pub(crate) fn message(self) -> &'static str {
+        use me_ecs::tilemap::GridError2D::*;
+        match self {
+            Self::Missing => "Target Layer was removed · Select Layer",
+            Self::Disabled => "Layer is disabled · Select Layer",
+            Self::Inactive => "Layer or an ancestor is inactive · Select Layer",
+            Self::NoParentGrid | Self::BadGrid(MissingParentGrid) => "Layer requires a parent Grid · Reparent in Hierarchy",
+            Self::NonUnitTransform | Self::BadGrid(NonIdentityLayerTransform) => "Layer Local Transform must be identity",
+            Self::BadGrid(InvalidCellSize) => "Grid cell sizes must be finite and positive",
+            Self::BadGrid(NonFiniteMatrix | NonAffineMatrix) => "Grid Transform must be finite and affine",
+            Self::BadGrid(TiltedPlane) => "Grid plane must be parallel to world XY",
+            Self::BadGrid(DegenerateMatrix) => "Grid Transform must be invertible",
+            Self::BadGrid(ShearedMatrix) => "Grid Transform contains shear",
+        }
+    }
+}
+
+pub(crate) fn layer_problem(world: &World, entity: Entity) -> Option<LayerProblem> {
+    let Some(layer) = world.get::<Tilemap>(entity) else { return Some(LayerProblem::Missing) };
+    if !layer.enabled { return Some(LayerProblem::Disabled); }
+    if !ancestors_active(world, entity) { return Some(LayerProblem::Inactive); }
+    me_ecs::tilemap::layer_grid_geometry(world, entity).err().map(|error| match error {
+        me_ecs::tilemap::GridError2D::MissingParentGrid => LayerProblem::NoParentGrid,
+        me_ecs::tilemap::GridError2D::NonIdentityLayerTransform => LayerProblem::NonUnitTransform,
+        error => LayerProblem::BadGrid(error),
+    })
+}
+
+pub(crate) fn unit_trs(local: &LocalTransform) -> bool {
+    local.translation == [0.0; 3] && local.scale == [1.0; 3] && (local.rotation == [0.0, 0.0, 0.0, 1.0] || local.rotation == [0.0, 0.0, 0.0, -1.0])
+}
+
+fn usable_grid(world: &World, entity: Entity) -> bool {
+    world.get::<Grid2D>(entity).is_some() && ancestors_active(world, entity) && grid_problem(world, entity).is_none()
+}
+
+pub(crate) fn grid_problem(world: &World, entity: Entity) -> Option<LayerProblem> {
+    let grid = world.get::<Grid2D>(entity)?;
+    let matrix = world.get::<WorldTransform>(entity).map(WorldTransform::to_mat4)
+        .or_else(|| world.get::<LocalTransform>(entity).map(|local| me_base::Mat4::from(local.to_affine()))).unwrap_or(me_base::Mat4::IDENTITY);
+    grid.geometry(matrix).err().map(LayerProblem::BadGrid)
+}
+
+fn ancestors_active(world: &World, mut entity: Entity) -> bool {
+    for _ in 0..world.entities().len() {
+        if world.get::<SceneActive>(entity).is_some_and(|active| !active.0) { return false; }
+        let Some(parent) = world.get::<ParentEntity>(entity) else { return true };
+        entity = parent.0;
+    }
+    false
+}
+
+pub(crate) fn hierarchy_path(world: &World, mut entity: Entity) -> String {
+    let mut path = Vec::new();
+    for _ in 0..world.entities().len() {
+        path.push(world.get::<me_scene::SceneName>(entity).map_or_else(|| format!("Entity #{}", entity.index()), |name| name.0.clone()));
+        let Some(parent) = world.get::<ParentEntity>(entity) else { break };
+        entity = parent.0;
+    }
+    path.reverse();
+    path.join(" / ")
+}
+
+pub(super) fn layers(world: &World) -> Vec<Entity> {
+    #[allow(deprecated)]
+    let mut layers: Vec<_> = world.iter_entities().filter(|entity| entity.contains::<Tilemap>()).map(|entity| entity.id()).collect();
+    layers.sort_by_key(|&layer| {
+        let mut path = Vec::new();
+        let mut entity = layer;
+        for _ in 0..world.entities().len() {
+            path.push(me_ecs::sibling_sort_key(entity, world.get(entity), world.get(entity)));
+            let Some(parent) = world.get::<ParentEntity>(entity) else { break };
+            entity = parent.0;
+        }
+        path.reverse();
+        path
+    });
+    layers
+}
+
+fn select_layer(state: &mut EditorState, app: &App, layer: Entity) {
+    if !app.world.entities().contains(layer) { return; }
+    state.select_entity(Some(layer), app);
+    state.selected_asset = None;
+    let mut entity = layer;
+    for _ in 0..app.world.entities().len() {
+        let Some(parent) = app.world.get::<ParentEntity>(entity) else { break };
+        entity = parent.0;
+        state.collapsed_nodes.remove(&entity.to_bits());
+    }
+    state.collapsed_nodes.remove(&crate::panels::SCENE_ROOT_KEY);
+}
+
+fn create_layer(state: &mut EditorState, app: &mut App, grid: Option<Entity>) {
+    if state.is_playing { return; }
+    let grid = grid.filter(|&entity| usable_grid(&app.world, entity));
+    let Some(layer) = crate::inspector_tilemap::spawn(state, app, grid) else { return };
+    state.tile_palette.deactivate();
+    select_layer(state, app, layer);
+    state.scene_is_2d = true;
+    state.set_rect_tool(false);
+    state.viewport_tab = ViewportTab::Scene;
+    state.open_dock_panel("scene_view", "Scene", &["game_view"]);
+    open(state);
+    state.focus_panel = FocusPanel::Scene;
+}
+
+pub(crate) fn activate_tool(state: &mut EditorState, app: &App, tool: TileTool) -> bool {
+    sync(state, app);
+    if state.is_playing || state.tile_palette.target_layer(&app.world).is_none() || !state.scene_is_2d || !state.dock.is_tab_present(ID) { return false; }
+    if tool == TileTool::Paint && state.tile_palette.selected_tile(state).is_none() {
+        state.status_message = "Select a Tile to paint".into();
+        if state.tile_palette.chosen.is_some() { return false; }
+    }
+    state.set_rect_tool(false);
+    state.gizmo_mode = me_render::GizmoMode::View;
+    state.tile_palette.tool = tool;
+    state.tile_palette.active.set(true);
+    true
+}
+
+pub(crate) fn picker_entries(state: &EditorState, app: &App, picker: &str) -> Option<Vec<MenuEntry>> {
+    if picker == "TileCreateFolderPick" { return Some(assets::folders(state)); }
+    if picker != "TilePaletteTarget" { return None; }
+    let layers = layers(&app.world);
+    let page = state.tile_palette.layer_page.min(layers.len().saturating_sub(1) / 10);
+    let mut entries = Vec::new();
+    let mut previous_grid = None;
+    for &layer in layers.iter().skip(page * 10).take(10) {
+        let grid = app.world.get::<ParentEntity>(layer).map(|parent| parent.0);
+        if !entries.is_empty() && previous_grid != grid { entries.push(MenuEntry::Separator); }
+        previous_grid = grid;
+        let path = hierarchy_path(&app.world, layer);
+        let problem = layer_problem(&app.world, layer);
+        let hint = problem.map_or("", LayerProblem::message);
+        entries.push(item_ex(format!("TilePaletteLayer_{}", layer.to_bits()), Some(ic::LAYERS), path, hint, !state.is_playing, state.tile_palette.target.get() == Some(layer)));
+    }
+    if page > 0 { entries.push(item("TileTargetPrevious", None, "Previous", "")); }
+    if layers.len() > (page + 1) * 10 { entries.push(item("TileTargetNext", None, "Next", "")); }
+    if entries.is_empty() { entries.push(item_ex("TileTargetEmpty", None, "No Tilemap in this scene", "", false, false)); }
+    Some(entries)
+}
+
+pub(crate) fn command(name: &str, state: &mut EditorState, app: &mut App) -> bool {
+    if let Some(tool) = TileTool::ALL.into_iter().find(|tool| tool.button() == name) {
+        activate_tool(state, app, tool);
+        return true;
+    }
+    if let Some(bits) = name.strip_prefix("TilePaletteLayer_").and_then(|tail| tail.parse::<u64>().ok()) {
+        if !state.is_playing { select_layer(state, app, Entity::from_bits(bits)); }
+        return true;
+    }
+    if let Some(raw) = name.strip_prefix("TilePaletteTile_").and_then(|raw| raw.parse::<me_base::AssetGuid>().ok()) {
+        let reference = state.tile_palette.catalog.borrow().entries(&state.tile_palette.search).into_iter().find(|reference| reference.tile_guid == raw);
+        if let Some(reference) = reference { pick_tile(state, Some(reference)); }
+        return true;
+    }
+    if assets::folder_command(state, name) { return true; }
+    match name {
+        "Win_TilePalette" => open(state),
+        "CreateTilemapBtn" => create_layer(state, app, state.selected),
+        "TilePaletteCreate" => create_layer(state, app, state.tile_palette.group.get()),
+        "TilePaletteTarget" | "TileTargetNext" | "TileTargetPrevious" => {
+            if state.is_playing { return true; }
+            state.tile_palette.layer_page = match name {
+                "TileTargetNext" => state.tile_palette.layer_page + 1,
+                "TileTargetPrevious" => state.tile_palette.layer_page.saturating_sub(1),
+                _ => 0,
+            };
+            state.tile_palette.picker_focus = None;
+            state.canvas_picker = Some("TilePaletteTarget".into());
+            state.open_menu = OpenMenu::CanvasPicker;
+        }
+        "TilePaletteSearch" => {
+            state.tile_palette.replace_text = false;
+            state.focused_input = FocusedInput::TilePaletteSearch;
+            state.tile_palette.cursor = state.tile_palette.search.len();
+        }
+        "TilePaletteClearFilter" | "TilePaletteClearSelectedFilter" => {
+            state.tile_palette.search.clear();
+            state.tile_palette.replace_text = false;
+            state.tile_palette.cursor = 0;
+            state.tile_palette.scroll.set(0.0);
+            state.tile_palette.focus = Some("TilePaletteSearch".into());
+            state.focused_input = FocusedInput::TilePaletteSearch;
+        }
+        "TilePaletteSelectLayer" => {
+            if let Some(layer) = state.tile_palette.inactive_target.get().filter(|&e| app.world.entities().contains(e)) {
+                select_layer(state, app, layer);
+                state.open_dock_panel("hierarchy", "Hierarchy", &["scene_view"]);
+            } else { return command("TilePaletteTarget", state, app); }
+        }
+        "TilePaletteProject" => {
+            state.open_dock_panel("project", "Project", &[ID, "console"]);
+            state.focus_panel = FocusPanel::Project;
+        }
+        "TilePalettePing" | "TilePaletteReimport" | "TilePaletteAtlas" => {
+            let Some(reference) = &state.tile_palette.chosen else { return true };
+            let path = {
+                let mut catalog = state.tile_palette.catalog.borrow_mut();
+                catalog.update(state);
+                if name == "TilePaletteAtlas" { catalog.details(reference).fallback }
+                else { catalog.ping_path(state, reference) }
+            };
+            if let Some(path) = path {
+                assets::ping(state, path);
+                if name == "TilePaletteReimport" && !state.is_playing {
+                    state.reimport_selected_asset();
+                    diagnose(state);
+                }
+            }
+        }
+        "AssetCreateTileBtn" => {
+            if let Some(path) = state.selected_asset.clone() { assets::begin(state, &path, 0); }
+        }
+        "SpriteSliceCreateTileBtn" => {
+            if let Some(draft) = &state.sprite_import {
+                let (path, id) = (draft.path().to_owned(), draft.selected_slice);
+                if id != 0 { assets::begin(state, &path, id); }
+            }
+        }
+        "TileCreateFolderPick" => assets::open_folder_picker(state),
+        "TileCreateName" => state.focused_input = FocusedInput::TileCreateName,
+        "TileCreateConfirm" => assets::create(state),
+        "TileCreateCancel" => assets::cancel(state),
+        _ => return false,
+    }
+    true
+}
+
+pub(crate) fn press(name: &str, state: &mut EditorState, app: &mut App) {
+    state.release_game_input();
+    state.focus_panel = FocusPanel::TilePalette;
+    if name != "TilePaletteSearch" { crate::keyboard::finish_text_focus(state, app); }
+    state.close_menus();
+    state.tile_palette.focus = Some(name.into());
+    if name.starts_with("TilePaletteTile_") { state.tile_palette.list_focus = Some(name.into()); }
+    command(name, state, app);
+}
+
+pub(crate) fn scroll(state: &EditorState, delta: f32) {
+    let palette = &state.tile_palette;
+    palette.scroll.set((palette.scroll.get() - delta * 30.0).clamp(0.0, palette.layout.borrow().max_scroll));
+}
+
+pub(crate) fn text(state: &mut EditorState, text: &str) -> bool {
+    let palette = &mut state.tile_palette;
+    match state.focused_input {
+        FocusedInput::TilePaletteSearch => {
+            if std::mem::take(&mut palette.replace_text) { palette.search.clear(); palette.cursor = 0; }
+            palette.search.insert_str(palette.cursor, text);
+            palette.cursor += text.len();
+            palette.scroll.set(0.0);
+        }
+        FocusedInput::TileCreateName => {
+            if let Some(draft) = &mut palette.create {
+                if std::mem::take(&mut palette.replace_text) { draft.name.clear(); }
+                draft.name.push_str(text);
+                draft.error = None;
+            }
+        }
+        _ => return false,
+    }
+    true
+}
+
+pub(crate) fn picker_focused(state: &EditorState, id: &str) -> bool {
+    state.open_menu == OpenMenu::CanvasPicker && matches!(state.canvas_picker.as_deref(), Some("TilePaletteTarget" | "TileCreateFolderPick"))
+        && state.tile_palette.picker_focus.as_deref() == Some(id)
+}
+
+fn picker_key(state: &mut EditorState, app: &mut App, code: KeyCode, reverse: bool) -> bool {
+    if state.open_menu != OpenMenu::CanvasPicker { return false; }
+    let Some(picker @ ("TilePaletteTarget" | "TileCreateFolderPick")) = state.canvas_picker.as_deref() else { return false; };
+    let ids: Vec<_> = picker_entries(state, app, picker).unwrap_or_default().into_iter().filter_map(|entry| match entry {
+        MenuEntry::Item { id, enabled: true, .. } => Some(id), _ => None,
+    }).collect();
+    if ids.is_empty() { return true; }
+    let focus = state.tile_palette.picker_focus.as_deref().and_then(|focus| ids.iter().position(|id| id == focus));
+    match code {
+        KeyCode::Enter | KeyCode::NumpadEnter | KeyCode::Space => {
+            let i = focus.unwrap_or(0);
+            state.close_menus();
+            state.tile_palette.picker_focus = None;
+            if !command(&ids[i], state, app) { crate::inspector_2d_actions::handle_command(&ids[i], state, app); }
+        }
+        KeyCode::ArrowUp | KeyCode::ArrowDown | KeyCode::Tab | KeyCode::Home | KeyCode::End => {
+            let prev = code == KeyCode::ArrowUp || code == KeyCode::Tab && reverse;
+            let index = match code {
+                KeyCode::Home => 0,
+                KeyCode::End => ids.len() - 1,
+                _ if prev => focus.map_or(ids.len() - 1, |i| (i + ids.len() - 1) % ids.len()),
+                _ => focus.map_or(0, |i| (i + 1) % ids.len()),
+            };
+            state.tile_palette.picker_focus = Some(ids[index].clone());
+        }
+        _ => {}
+    }
+    true
+}
+
+pub(crate) fn key(code: KeyCode, ctrl: bool, shift: bool, alt: bool, state: &mut EditorState, app: &mut App) -> bool {
+    if state.open_menu != OpenMenu::None { return picker_key(state, app, code, shift); }
+    if state.tile_palette.create.is_some() {
+        let palette = &mut state.tile_palette;
+        match code {
+            KeyCode::Escape => assets::cancel(state),
+            KeyCode::Enter | KeyCode::NumpadEnter => assets::create(state),
+            KeyCode::KeyA if ctrl => palette.replace_text = true,
+            KeyCode::Backspace => if let Some(draft) = &mut palette.create {
+                if std::mem::take(&mut palette.replace_text) { draft.name.clear(); } else { draft.name.pop(); }
+                draft.error = None;
+            },
+            _ => return state.focused_input != FocusedInput::TileCreateName,
+        }
+        return true;
+    }
+    if state.focus_panel != FocusPanel::TilePalette || !state.dock.is_tab_active(ID) { return false; }
+    let search = state.focused_input == FocusedInput::TilePaletteSearch;
+    if search && code != KeyCode::Tab {
+        let palette = &mut state.tile_palette;
+        match code {
+            KeyCode::KeyA if ctrl => palette.replace_text = true,
+            KeyCode::Escape | KeyCode::Enter | KeyCode::NumpadEnter => state.focused_input = FocusedInput::None,
+            KeyCode::ArrowLeft => palette.cursor = palette.search[..palette.cursor].char_indices().next_back().map_or(0, |(i, _)| i),
+            KeyCode::ArrowRight => palette.cursor += palette.search[palette.cursor..].chars().next().map_or(0, char::len_utf8),
+            KeyCode::Home => palette.cursor = 0,
+            KeyCode::End => palette.cursor = palette.search.len(),
+            KeyCode::Backspace | KeyCode::Delete => {
+                if std::mem::take(&mut palette.replace_text) { palette.search.clear(); palette.cursor = 0; }
+                else if code == KeyCode::Backspace {
+                    let start = palette.search[..palette.cursor].char_indices().next_back().map_or(0, |(i, _)| i);
+                    palette.search.drain(start..palette.cursor);
+                    palette.cursor = start;
+                } else {
+                    let end = palette.cursor + palette.search[palette.cursor..].chars().next().map_or(0, char::len_utf8);
+                    palette.search.drain(palette.cursor..end);
+                }
+                palette.scroll.set(0.0);
+            }
+            _ => return false,
+        }
+        return true;
+    }
+    if ctrl || alt { return false; }
+    let palette = &mut state.tile_palette;
+    if code == KeyCode::Escape { palette.deactivate(); return true; }
+    let focus = palette.focus.as_deref().unwrap_or("");
+    let next = {
+        let layout = palette.layout.borrow();
+        if code == KeyCode::Tab { layout.tab(focus, shift) } else { layout.direction(focus, code) }
+    };
+    if let Some(next) = next {
+        if next.starts_with("TilePaletteTile_") { palette.list_focus = Some(next.clone()); }
+        palette.layout.borrow().reveal(palette, &next);
+        palette.focus = Some(next.clone());
+        state.focused_input = FocusedInput::None;
+        if next == "TilePaletteSearch" { command(&next, state, app); }
+        return true;
+    }
+    if matches!(code, KeyCode::Enter | KeyCode::NumpadEnter | KeyCode::Space) && !shift {
+        let focus = focus.to_owned();
+        return command(&focus, state, app);
+    }
+    false
+}
