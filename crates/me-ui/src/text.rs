@@ -4,6 +4,7 @@
 //! Font roles (`FontKind`): UI sans (Segoe UI on Windows, CJK via system fallback), semibold
 //! sans for headers, monospace for logs, and the embedded Lucide outline icon font (ISC).
 
+use crate::text_edit::{CharSpan, TextEditLayout, TextEditLine};
 use crate::tree::UiRect;
 use cosmic_text::{Attrs, Buffer, Family, FontSystem, Metrics, Shaping, SwashCache, Weight, Wrap};
 use me_gpu::{GlyphAtlas, GlyphRegion, GpuDevice, TextQuadInstance};
@@ -99,7 +100,7 @@ struct LayoutKey {
 enum LayoutMode {
     Widget,
     Ellipsis,
-    Canvas { line_height_bits: u32, wrap: bool },
+    Canvas { line_height_bits: u32, wrap: bool, edit: bool },
 }
 
 #[derive(Clone, Debug)]
@@ -107,6 +108,7 @@ struct CachedRun {
     line_y: f32,
     line_w: f32,
     glyphs: Vec<(cosmic_text::CacheKey, f32, f32)>,
+    edit_line: Option<TextEditLine>,
 }
 
 #[derive(Clone, Debug)]
@@ -262,6 +264,16 @@ impl TextEngine {
         buffer.set_text(text, &attrs_for(font), Shaping::Advanced, None);
         buffer.shape_until_scroll(&mut self.font_system, false);
 
+        let edit_maps = matches!(mode, LayoutMode::Canvas { edit: true, .. }).then(|| {
+            let mut offset = 0;
+            buffer.lines.iter().map(|line| {
+                let text = line.text();
+                let bytes: Vec<_> = text.char_indices().map(|(i, _)| i).chain([text.len()]).collect();
+                let start = offset;
+                offset += bytes.len() - 1 + line.ending().as_str().len();
+                (start, bytes)
+            }).collect::<Vec<_>>()
+        });
         let mut runs = Vec::new();
         for run in buffer.layout_runs() {
             let mut glyphs = Vec::with_capacity(run.glyphs.len());
@@ -273,6 +285,7 @@ impl TextEngine {
                 line_y: run.line_y,
                 line_w: run.line_w,
                 glyphs,
+                edit_line: edit_maps.as_ref().map(|maps| edit_line(&run, &maps[run.line_i])),
             });
             if mode == LayoutMode::Ellipsis {
                 break;
@@ -362,46 +375,66 @@ impl TextEngine {
 
     /// Shape text (O(1) cached after first frame), upload missing glyphs, and emit `TextQuadInstance`s.
     pub fn emit_text(&mut self, gpu: &GpuDevice, atlas: &mut GlyphAtlas, run: TextRun<'_>, out_quads: &mut Vec<TextQuadInstance>) {
-        self.emit_run(gpu, atlas, run, None, out_quads);
+        self.emit_run(gpu, atlas, run, None, false, out_quads);
     }
 
     pub fn emit_canvas_text(&mut self, gpu: &GpuDevice, atlas: &mut GlyphAtlas, run: TextRun<'_>, layout: CanvasTextLayout, out_quads: &mut Vec<TextQuadInstance>) {
-        self.emit_run(gpu, atlas, run, Some(layout), out_quads);
+        self.emit_run(gpu, atlas, run, Some(layout), false, out_quads);
     }
 
-    fn emit_run(&mut self, gpu: &GpuDevice, atlas: &mut GlyphAtlas, run: TextRun<'_>, canvas: Option<CanvasTextLayout>, out_quads: &mut Vec<TextQuadInstance>) {
+    /// Shape editable text via the same cache used by the caret and hit-test geometry.
+    /// Pass an already-masked display string for password values.
+    pub fn emit_canvas_edit_text(&mut self, gpu: &GpuDevice, atlas: &mut GlyphAtlas, run: TextRun<'_>, layout: CanvasTextLayout, out_quads: &mut Vec<TextQuadInstance>) {
+        self.emit_run(gpu, atlas, run, Some(layout), true, out_quads);
+    }
+
+    /// Metrics share the draw call's text, origin, wrapping and alignment. Empty
+    /// text still has one line so an empty focused field can position its caret.
+    pub fn layout_canvas_edit_text(&mut self, run: TextRun<'_>, canvas: CanvasTextLayout) -> TextEditLayout {
+        if ![run.rect.x, run.rect.y, run.rect.width, run.rect.height, run.font_size].into_iter().all(f32::is_finite)
+            || run.rect.width < 1.0 || run.rect.height < 1.0 || run.font_size <= 0.0 {
+            return TextEditLayout::default();
+        }
+        let layout = self.shape_cached(run.text, run.font_size, run.font, line_width(run), run.rect.height, canvas_mode(run, canvas, true));
+        let y = block_y(run, &layout, Some(canvas));
+        let lines = layout.runs.into_iter().filter_map(|line| {
+            let x = line_x(run, line.line_w, true);
+            let mut edit = line.edit_line?;
+            edit.x += x;
+            edit.top += y;
+            edit.baseline += y;
+            for span in &mut edit.spans {
+                span.leading += x;
+                span.trailing += x;
+            }
+            Some(edit)
+        }).collect();
+        TextEditLayout { lines }
+    }
+
+    pub fn supports_password_bullet(&mut self, font: FontKind) -> bool {
+        let mode = LayoutMode::Canvas { line_height_bits: 16.0_f32.to_bits(), wrap: false, edit: false };
+        self.shape_cached("•", 16.0, font, 64.0, 32.0, mode).runs.iter()
+            .any(|line| line.glyphs.iter().any(|(key, _, _)| key.glyph_id != 0))
+    }
+
+    fn emit_run(&mut self, gpu: &GpuDevice, atlas: &mut GlyphAtlas, run: TextRun<'_>, canvas: Option<CanvasTextLayout>, edit: bool, out_quads: &mut Vec<TextQuadInstance>) {
         let rect = run.rect;
         let min_size = if canvas.is_some() { 1.0 } else { 4.0 };
         if run.text.is_empty() || rect.width < min_size || rect.height < min_size || !run.font_size.is_finite() || run.font_size <= 0.0 {
             return;
         }
-        let legacy = run.align == TextAlign::Auto;
-        let max_w = if legacy { (rect.width - 4.0).max(16.0) } else { rect.width };
         let mode = match canvas {
-            Some(canvas) => LayoutMode::Canvas { line_height_bits: (run.font_size * canvas.line_height_scale.max(0.01)).max(1.0).to_bits(), wrap: canvas.wrap },
+            Some(canvas) => canvas_mode(run, canvas, edit),
             None if run.ellipsis => LayoutMode::Ellipsis,
             None => LayoutMode::Widget,
         };
-        let layout = self.shape_cached(run.text, run.font_size, run.font, max_w, rect.height, mode);
-        let total_h = (layout.runs.len().max(1) as f32) * layout.line_height;
-        let base_y = rect.y + match canvas.map(|layout| layout.vertical) {
-            Some(TextAlignV::Top) => 0.0,
-            Some(TextAlignV::Middle) => (rect.height - total_h) * 0.5,
-            Some(TextAlignV::Bottom) => rect.height - total_h,
-            None if legacy => ((rect.height - total_h) * 0.5).clamp(2.0, 6.0),
-            None => ((rect.height - total_h) * 0.5).max(0.0),
-        };
+        let layout = self.shape_cached(run.text, run.font_size, run.font, line_width(run), rect.height, mode);
+        let base_y = block_y(run, &layout, canvas);
 
         let snap = canvas.is_none_or(|layout| layout.pixel_perfect);
         for line in &layout.runs {
-            let free_width = rect.width - line.line_w;
-            let free_width = if canvas.is_some() { free_width } else { free_width.max(0.0) };
-            let base_x = match run.align {
-                TextAlign::Auto => rect.x + 6.0,
-                TextAlign::Left => rect.x,
-                TextAlign::Center => rect.x + free_width * 0.5,
-                TextAlign::Right => rect.x + free_width,
-            };
+            let base_x = line_x(run, line.line_w, canvas.is_some());
             for &(cache_key, gx, gy) in &line.glyphs {
                 if let Some(cached) = self.fetch_or_upload(gpu, atlas, cache_key) {
                     let x = base_x + gx + cached.left as f32;
@@ -421,6 +454,57 @@ impl TextEngine {
             }
         }
     }
+}
+
+fn canvas_mode(run: TextRun<'_>, canvas: CanvasTextLayout, edit: bool) -> LayoutMode {
+    LayoutMode::Canvas { line_height_bits: (run.font_size * canvas.line_height_scale.max(0.01)).max(1.0).to_bits(), wrap: canvas.wrap, edit }
+}
+
+fn line_width(run: TextRun<'_>) -> f32 {
+    if run.align == TextAlign::Auto { (run.rect.width - 4.0).max(16.0) } else { run.rect.width }
+}
+
+fn line_x(run: TextRun<'_>, width: f32, canvas: bool) -> f32 {
+    let free = run.rect.width - width;
+    let free = if canvas { free } else { free.max(0.0) };
+    match run.align {
+        TextAlign::Auto => run.rect.x + 6.0,
+        TextAlign::Left => run.rect.x,
+        TextAlign::Center => run.rect.x + free * 0.5,
+        TextAlign::Right => run.rect.x + free,
+    }
+}
+
+fn block_y(run: TextRun<'_>, layout: &CachedLayout, canvas: Option<CanvasTextLayout>) -> f32 {
+    let total_h = layout.runs.len().max(1) as f32 * layout.line_height;
+    run.rect.y + match canvas.map(|layout| layout.vertical) {
+        Some(TextAlignV::Top) => 0.0,
+        Some(TextAlignV::Middle) => (run.rect.height - total_h) * 0.5,
+        Some(TextAlignV::Bottom) => run.rect.height - total_h,
+        None if run.align == TextAlign::Auto => ((run.rect.height - total_h) * 0.5).clamp(2.0, 6.0),
+        None => ((run.rect.height - total_h) * 0.5).max(0.0),
+    }
+}
+
+fn edit_line(run: &cosmic_text::LayoutRun<'_>, (offset, bytes): &(usize, Vec<usize>)) -> TextEditLine {
+    let mut spans = Vec::new();
+    for cluster in run.glyphs.chunk_by(|a, b| a.start == b.start && a.end == b.end) {
+        let glyph = &cluster[0];
+        let start = bytes.partition_point(|&byte| byte < glyph.start);
+        let end = bytes.partition_point(|&byte| byte < glyph.end);
+        let left = cluster.iter().map(|g| g.x).fold(glyph.x, f32::min);
+        let right = cluster.iter().map(|g| g.x + g.w).fold(glyph.x + glyph.w, f32::max);
+        let (leading, trailing) = if glyph.level.is_rtl() { (right, left) } else { (left, right) };
+        // A ligature or combining cluster can still contain several editable scalar boundaries.
+        let advance = (trailing - leading) / end.saturating_sub(start).max(1) as f32;
+        for index in start..end {
+            let a = leading + (index - start) as f32 * advance;
+            spans.push(CharSpan { index: offset + index, leading: a, trailing: a + advance });
+        }
+    }
+    let start = spans.iter().map(|span| span.index).min().unwrap_or(*offset);
+    let end = spans.iter().map(|span| span.index + 1).max().unwrap_or(offset + bytes.len() - 1);
+    TextEditLine { x: 0.0, top: run.line_top, height: run.line_height, baseline: run.line_y, start, end, spans }
 }
 
 #[cfg(test)]
@@ -456,11 +540,11 @@ mod tests {
     fn canvas_shaping_respects_wrap_explicit_lines_and_line_height() {
         let mut engine = TextEngine::new();
         let text = "Canvas layout with wrapping\n第二行";
-        let mode = LayoutMode::Canvas { line_height_bits: 24.0f32.to_bits(), wrap: false };
+        let mode = LayoutMode::Canvas { line_height_bits: 24.0f32.to_bits(), wrap: false, edit: false };
         let unwrapped = engine.shape_cached(text, 16.0, FontKind::Sans, 70.0, 10.0, mode);
         assert_eq!(unwrapped.runs.len(), 2);
         assert_eq!(unwrapped.line_height, 24.0);
-        let mode = LayoutMode::Canvas { line_height_bits: 20.0f32.to_bits(), wrap: true };
+        let mode = LayoutMode::Canvas { line_height_bits: 20.0f32.to_bits(), wrap: true, edit: false };
         let wrapped = engine.shape_cached(text, 16.0, FontKind::Sans, 70.0, 10.0, mode);
         assert!(wrapped.runs.len() > 2);
         assert_eq!(wrapped.line_height, 20.0);

@@ -1,0 +1,282 @@
+//! Scroll geometry, viewport picking and physical-pointer arbitration.
+
+use crate::canvas::CanvasHierarchy;
+use crate::{CanvasControlIssue, CanvasFrame, CanvasReceiver};
+use bevy_ecs::prelude::*;
+use me_base::{Mat3, Vec2};
+use me_ecs::ParentEntity;
+use me_scene::{CanvasBindingError, CanvasBindingSlot, RectTransform, ScrollMovementType, ScrollRect};
+use me_ui::rect_layout::CanvasRect;
+use me_ui::scroll_math::{ScrollBounds, ScrollMovement, scroll_drag_delta, scroll_wheel_delta};
+use std::collections::{HashMap, HashSet};
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum CanvasWheelDelta {
+    Lines([f32; 2]),
+    PhysicalPixels([f32; 2]),
+}
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct CanvasWheelSample {
+    pub pointer_id: u64,
+    /// Physical window position, including the host's content-slot offset.
+    pub position: [f32; 2],
+    pub delta: CanvasWheelDelta,
+    pub shift: bool,
+    /// Host clock or deterministic replay time in milliseconds.
+    pub time: u64,
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct CanvasWheelResult {
+    pub consumed: bool,
+    pub scroll: Option<CanvasScrollStatus>,
+    pub layout_changed: bool,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct CanvasScrollStatus {
+    pub receiver: CanvasReceiver,
+    pub viewport: Entity,
+    pub content: Entity,
+    pub normalized_position: [f32; 2],
+    pub overflow: [f32; 2],
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct ScrollTarget {
+    pub receiver: CanvasReceiver,
+    viewport: Entity,
+    content: Entity,
+}
+
+#[derive(Clone, Copy)]
+pub(crate) struct ScrollLayout {
+    target: ScrollTarget,
+    overflow: Vec2,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum ScrollAxis { Horizontal, Vertical }
+
+impl ScrollAxis {
+    fn dominant(vector: Vec2) -> Self { if vector.x.abs() > vector.y.abs() { Self::Horizontal } else { Self::Vertical } }
+
+    fn other(self) -> Self { if self == Self::Horizontal { Self::Vertical } else { Self::Horizontal } }
+    fn index(self) -> usize { if self == Self::Horizontal { 0 } else { 1 } }
+
+    fn enabled(self, scroll: ScrollRect) -> bool {
+        if self == Self::Horizontal { scroll.horizontal } else { scroll.vertical }
+    }
+}
+
+#[derive(Default)]
+pub(crate) enum ScrollGesture {
+    #[default]
+    Idle,
+    Pending { origin: Vec2, targets: Vec<ScrollTarget> },
+    Drag { target: ScrollTarget, axis: ScrollAxis },
+    // A cancelled press cannot be revived before the matching Up or Cancel.
+    Suppressed,
+}
+
+impl ScrollGesture {
+    pub fn receiver(&self) -> Option<CanvasReceiver> {
+        match self {
+            Self::Drag { target, .. } => Some(target.receiver),
+            _ => None,
+        }
+    }
+
+    pub fn consumes_pointer(&self) -> bool { matches!(self, Self::Drag { .. } | Self::Suppressed) }
+}
+
+#[derive(Clone, Copy)]
+pub(crate) struct ScrollGeometry {
+    pub target: ScrollTarget,
+    scroll: ScrollRect,
+    bounds: ScrollBounds,
+    parent_from_viewport: Mat3,
+}
+
+impl ScrollGeometry {
+    pub fn status(self) -> CanvasScrollStatus {
+        CanvasScrollStatus {
+            receiver: self.target.receiver, viewport: self.target.viewport, content: self.target.content,
+            normalized_position: self.bounds.normalized_position().to_array(), overflow: self.bounds.overflow().to_array(),
+        }
+    }
+
+    pub fn supports(self, axis: ScrollAxis) -> bool { axis.enabled(self.scroll) }
+
+    pub(crate) fn can_drag(self, axis: ScrollAxis) -> bool {
+        self.supports(axis) && (self.scroll.movement_type == ScrollMovementType::Unrestricted || self.bounds.overflow()[axis.index()] > 0.0)
+    }
+
+    fn threshold(self) -> f32 {
+        let threshold = self.scroll.drag_threshold_px;
+        if threshold.is_finite() { threshold.max(0.0) } else { 6.0 }
+    }
+
+    fn move_content(self, world: &mut World, applied: Vec2) -> bool {
+        let Some(mut rect) = world.get_mut::<RectTransform>(self.target.content) else { return false };
+        let delta = self.parent_from_viewport.transform_vector2(applied);
+        let before = Vec2::from_array(rect.anchored_position);
+        let after = before + delta;
+        if !after.is_finite() || after == before { return false; }
+        rect.anchored_position = after.to_array();
+        true
+    }
+
+    pub fn wheel(self, world: &mut World, lines: Vec2) -> bool {
+        self.move_content(world, self.bounds.clamp_delta(scroll_wheel_delta(lines, self.scroll.scroll_sensitivity)))
+    }
+
+    pub fn drag(self, world: &mut World, frame: &CanvasFrame, axis: ScrollAxis, from: [f32; 2], to: [f32; 2]) -> (bool, bool) {
+        if !self.can_drag(axis) { return (false, true); }
+        let Some(previous) = frame.window_to_local(self.target.viewport, from) else { return (false, true); };
+        let Some(current) = frame.window_to_local(self.target.viewport, to) else { return (false, true); };
+        if !previous.in_frustum || !current.in_frustum { return (false, true); }
+        let requested = scroll_drag_delta(previous.local.into(), current.local.into());
+        let applied = self.bounds.clamp_delta(requested);
+        let changed = self.move_content(world, applied);
+        let axis = axis.index();
+        let clamped = self.scroll.movement_type == ScrollMovementType::Clamped;
+        let limit = self.bounds.clamp_delta(Vec2::splat(requested[axis].signum() * f32::MAX));
+        let at_edge = clamped && requested[axis] != 0.0 && (applied[axis] - limit[axis]).abs() <= 0.0001;
+        (changed, at_edge)
+    }
+}
+
+pub(crate) fn scroll_binding(world: &World, owner: Entity) -> Result<(Entity, Entity), CanvasControlIssue> {
+    let viewport = CanvasBindingSlot::ScrollViewport.resolve(world, owner).map_err(CanvasControlIssue::InvalidScrollViewport)?;
+    let content = CanvasBindingSlot::ScrollContent.resolve(world, owner).map_err(|error| match error {
+        CanvasBindingError::Unassigned => CanvasControlIssue::ScrollContentUnassigned,
+        _ => CanvasControlIssue::InvalidScrollContent(error),
+    })?;
+    Ok((viewport, content))
+}
+
+pub(crate) fn layout_contents(world: &mut World, hierarchy: &CanvasHierarchy) -> HashSet<Entity> {
+    let mut query = world.query::<(Entity, &ScrollRect)>();
+    query.iter(world).filter(|(entity, scroll)| hierarchy.is_active(*entity) && scroll.enabled && (scroll.horizontal || scroll.vertical))
+        .filter_map(|(entity, _)| scroll_binding(world, entity).ok())
+        .filter_map(|(viewport, content)| (hierarchy.is_active(viewport) && hierarchy.is_active(content)).then_some(content))
+        .collect()
+}
+
+pub(crate) fn scroll_geometry(frame: &CanvasFrame, world: &World, owner: Entity) -> Option<ScrollGeometry> {
+    let scroll = *world.get::<ScrollRect>(owner)?;
+    if !scroll.enabled || (!scroll.horizontal && !scroll.vertical) { return None; }
+    let owner_node = frame.node(owner)?;
+    let (viewport, content) = scroll_binding(world, owner).ok()?;
+    let viewport_node = frame.node(viewport)?;
+    let content_node = frame.node(content)?;
+    if viewport_node.children_clipped_out || !viewport_node.local_rect.size().cmpgt(Vec2::ZERO).all() { return None; }
+    if !content_node.local_rect.size().cmpgt(Vec2::ZERO).all() { return None; }
+    if ![owner, viewport, content].into_iter().all(|entity| frame.active_in_world(world, entity, owner_node.canvas)) { return None; }
+    let viewport_from_content = viewport_node.plane_from_local.try_inverse()? * content_node.plane_from_local;
+    let parent_from_viewport = content_node.plane_from_parent.try_inverse()? * viewport_node.plane_from_local;
+    let [left, bottom] = content_node.local_rect.min;
+    let [right, top] = content_node.local_rect.max;
+    let corners = [[left, bottom], [left, top], [right, bottom], [right, top]].map(|p| viewport_from_content.transform_point2(p.into()));
+    if !corners.iter().all(|point| point.is_finite()) || !parent_from_viewport.is_finite() { return None; }
+    let min = corners.into_iter().reduce(Vec2::min)?.to_array();
+    let max = corners.into_iter().reduce(Vec2::max)?.to_array();
+    let movement = if scroll.movement_type == ScrollMovementType::Clamped { ScrollMovement::Clamped } else { ScrollMovement::Unrestricted };
+    let bounds = ScrollBounds::new(viewport_node.local_rect, CanvasRect { min, max }, [scroll.horizontal, scroll.vertical], movement);
+    let receiver = CanvasReceiver { entity: owner, canvas: owner_node.canvas };
+    Some(ScrollGeometry { target: ScrollTarget { receiver, viewport, content }, scroll, bounds, parent_from_viewport })
+}
+
+pub(crate) fn geometry_for(frame: &CanvasFrame, world: &World, target: ScrollTarget) -> Option<ScrollGeometry> {
+    scroll_geometry(frame, world, target.receiver.entity).filter(|geometry| geometry.target == target)
+}
+
+fn visible_viewport(frame: &CanvasFrame, target: ScrollTarget, position: [f32; 2]) -> bool {
+    let Some(point) = frame.window_to_local(target.viewport, position) else { return false };
+    let Some(node) = frame.node(target.viewport) else { return false };
+    point.in_view && point.in_frustum && point.in_rect && point.in_clip && frame.clips().contains(node.children_clip_chain, point.plane.into())
+}
+
+pub(crate) fn candidates(frame: &CanvasFrame, world: &World, leaf: Entity, position: [f32; 2]) -> Vec<ScrollTarget> {
+    let Some(canvas) = frame.node(leaf).map(|node| node.canvas) else { return Vec::new(); };
+    let mut candidate = leaf;
+    let mut result = Vec::new();
+    while frame.owners.get(&candidate) == Some(&canvas) {
+        if let Some(geometry) = scroll_geometry(frame, world, candidate) && visible_viewport(frame, geometry.target, position) {
+            result.push(geometry.target);
+        }
+        if candidate == canvas { break; }
+        let Some(parent) = world.get::<ParentEntity>(candidate) else { break; };
+        candidate = parent.0;
+    }
+    result
+}
+
+pub(crate) fn upgrade_drag(frame: &CanvasFrame, world: &World, origin: Vec2, position: Vec2, targets: &[ScrollTarget]) -> Option<ScrollGesture> {
+    let displacement = position - origin;
+    if !displacement.is_finite() || displacement == Vec2::ZERO { return None; }
+    let distance = displacement.length();
+    let axis = ScrollAxis::dominant(displacement);
+    let mut crossed_threshold = false;
+    for &target in targets {
+        let Some(geometry) = geometry_for(frame, world, target) else { continue; };
+        if distance < geometry.threshold() { continue; }
+        crossed_threshold = true;
+        if geometry.supports(axis) {
+            return Some(if geometry.can_drag(axis) { ScrollGesture::Drag { target, axis } } else { ScrollGesture::Suppressed });
+        }
+    }
+    // Honour a matching ancestor's custom threshold before discarding the pending click.
+    if targets.iter().any(|&target| geometry_for(frame, world, target).is_some_and(|geometry| geometry.supports(axis))) {
+        return None;
+    }
+    crossed_threshold.then_some(ScrollGesture::Suppressed)
+}
+
+pub(crate) fn wheel_target(frame: &CanvasFrame, world: &World, leaf: Entity, sample: CanvasWheelSample) -> Option<(ScrollGeometry, Vec2)> {
+    let dpi = frame.view()?.viewport.dpi_scale;
+    let lines = match sample.delta {
+        CanvasWheelDelta::Lines(lines) => Vec2::from_array(lines),
+        CanvasWheelDelta::PhysicalPixels(pixels) if dpi > 0.0 => Vec2::from_array(pixels) / (24.0 * dpi),
+        CanvasWheelDelta::PhysicalPixels(_) => return None,
+    };
+    if !lines.is_finite() || lines == Vec2::ZERO { return None; }
+    let targets = candidates(frame, world, leaf, sample.position);
+    let dominant = ScrollAxis::dominant(lines);
+    for axis in [dominant, dominant.other()] {
+        let mut movement = Vec2::ZERO;
+        movement[axis.index()] = if axis == ScrollAxis::Horizontal && lines.x == 0.0 && sample.shift { lines.y } else { lines[axis.index()] };
+        if movement == Vec2::ZERO { continue; }
+        if let Some(geometry) = targets.iter().find_map(|&target| geometry_for(frame, world, target).filter(|geometry| geometry.supports(axis))) {
+            return Some((geometry, movement));
+        }
+    }
+    None
+}
+
+pub(crate) fn reconcile_scrolls(frame: &CanvasFrame, world: &mut World, initialized: &mut HashMap<Entity, ScrollLayout>) -> bool {
+    initialized.retain(|_, previous| geometry_for(frame, world, previous.target).is_some());
+    let mut layout_changed = false;
+    for node in &frame.nodes {
+        let Some(geometry) = scroll_geometry(frame, world, node.entity) else { continue; };
+        let layout = ScrollLayout { target: geometry.target, overflow: geometry.bounds.overflow() };
+        let previous = initialized.insert(node.entity, layout);
+        let changed_frame = previous.is_none_or(|old| old.target != layout.target || (old.overflow - layout.overflow).abs().max_element() > 0.001);
+        if geometry.scroll.movement_type != ScrollMovementType::Clamped { continue; }
+        let delta = if changed_frame { geometry.bounds.delta_to_normalized(geometry.scroll.normalized_position.into()) }
+            else { geometry.bounds.clamp_delta(Vec2::ZERO) };
+        layout_changed |= geometry.move_content(world, delta);
+    }
+    layout_changed
+}
+
+pub(crate) fn store_position(world: &mut World, status: CanvasScrollStatus) {
+    if let Some(mut scroll) = world.get_mut::<ScrollRect>(status.receiver.entity) {
+        let [x, y] = status.normalized_position;
+        let previous = scroll.normalized_position;
+        let next = [if scroll.horizontal { x } else { previous[0] }, if scroll.vertical { y } else { previous[1] }];
+        if previous != next { scroll.normalized_position = next; }
+    }
+}
