@@ -3346,3 +3346,41 @@ Cargo 测试基于 `bc77e06` 的 Rust 源码，固定候选随后补齐了新 RO
     2. `DESK-PL2D-02`（**待独立桌面会话验证**）：粒子预览播放期间用 Tile Palette 画笔／橡皮擦跨块边界 `(-1,0)|(0,0)` 连续涂擦 `Wall` 瓦片并撤销，目视确认粒子阴影锥实时伸缩且无接缝闪烁。
     3. `DESK-PL2D-03`（**待独立桌面会话验证**）：受光粒子预览播放期最小化窗口 `5 s` 恢复与 `Alt+Tab` 失焦，及 `150% / 200%` DPI、`200 px` 窄栏下 `Lit / Unlit` 按钮与告警折行目视清晰度。
     4. `DESK-PL2D-04`（**待独立桌面会话验证**）：在核显 `Intel(R) Graphics` 与有窗口 `DX12` 后端下重跑 `python assets/particles-2d/verify-lighting-matrix.py` 复核线性空间混合与模板硬阴影一致性。此项为复验回执登记，不新增功能批次计数（批次 11 维持 `2/3`）。
+
+## v2 批次 11 · Hub 窄窗、诊断与重试（`task_e59a517d`）
+
+**批次 11 正式计数 3/3，后台验证通过。** 共享父基线 `045fb06`，Hub 集成提交 `42c4575`，固定候选 `d9926fc836488532a15278a67c844a0eabe72804`。并入 `b1dfb1a`、`cc00902`、`985224a`、`31a3624` 的代码及自检入口依赖 `bc560aa`。`crates/me-hub/src/` 包含抽屉、路径和诊断、输入和菜单、重试、窗口及后台自检变更，单文件最高 495 行。标准目录 `assets/scenes/Main.mscene.ron` 和更深的场景均可沿祖先找到最近的工程清单。
+
+| 验收 | 固定候选实测 |
+| --- | --- |
+| HP-01 | 680×560 和 640×480 故障抽屉、3 px 滚动条、底部控件命中及 Tab 自动滚入通过。 |
+| HP-02 | 中文空格长路径保留末尾工程名，状态损坏、目标冲突、标准场景误选和启动失败四类诊断通过。 |
+| HP-03 | 正反向焦点顺序、行 Enter 和 Shift+Enter、原生后台 Editor／Player 启动及预检状态通过。 |
+| HP-04 | 改绑和重验后使用生效构建，覆盖场景只消费一次。只有 PID、角色、版本、构建、工程及场景一致的 Ready 才更新最近访问，错配保持原值，覆盖流程中的 `meproject.ron` 字节一致。 |
+| HP-05 | 1260×900 物理像素对应 840×600 逻辑视口的 150% DPI 模拟。滚轮分区、悬停提示、行菜单返焦点与节点 ID 唯一性通过。 |
+| HP-06 | H1～H10 及实际 CLI 退出码 0／3／4／5 均通过。 |
+| HP-07 | Windows 会话 1 中通过 Hub `project open` 窗口模式分别启动 Editor、Player。两次退出 0，回执为匹配的 Ready，两个进程均观测到顶层窗口。文件对话框、无边框实拖及边缘缩放、跨屏动态 DPI 和系统中文 IME 待独立桌面验证。 |
+
+严格 Clippy 在父基线退出 0，合入初轮新增 3 条诊断，修复后固定候选退出 0。`me-project`／`me-hub` 定向测试共 13 通过、0 失败。四程序 Windows Debug 编译通过，构建标识 `hub-polish-d9926fc83648`，验收前后 SHA-256 一致。架构检查及资产侧车门禁通过。后台自检 7 组断言通过，生成 29 张离屏截图和 15 份启动回执。
+
+固定候选与 `86e2d6f` 的构建源码、依赖、资产及验证入口差异限定在 `crates/me-hub/`。粒子光照候选 `86e2d6f` 已覆盖标准控件双端回放、粒子与瓦片矩阵和归档。批次复用该候选的相关结果，本候选新增 Hub 验证，并保留前两项已登记的原生待测场景。
+
+在固定候选上复现后台验证。先准备一个空的临时引擎目录 `$engine`，以四个构建产物的硬链接和清单作为一套安装。
+
+```powershell
+$env:MENGINE_BUILD_ID = 'hub-polish-d9926fc83648'
+cargo clippy --locked --offline -p me-hub --all-targets --no-deps --message-format=short -- -D warnings
+cargo test --locked --offline -q -p me-project -p me-hub
+cargo build --locked --offline -p me-hub -p me-cli -p me-editor -p me-player --message-format=short
+$engine = New-Item -ItemType Directory -Path 'tmp/docs-artifacts/testing-batches/native-hub-polish/repro-install'
+foreach ($role in 'hub','cli','editor','player') {
+    $exe = "me-$role.exe"
+    New-Item -ItemType HardLink -Path (Join-Path $engine.FullName $exe) -Target (Resolve-Path "target/debug/$exe") | Out-Null
+}
+$identity = & "$($engine.FullName)/me-cli.exe" --engine-info
+$identity -replace ',role:Cli\)$', ',editor:"me-editor.exe",cli:"me-cli.exe",player:Some("me-player.exe"))' | Set-Content "$($engine.FullName)/me-engine.ron" -Encoding utf8NoBOM
+$env:ME_HUB_VERIFY_CANDIDATE = 'd9926fc836488532a15278a67c844a0eabe72804'
+& "$($engine.FullName)/me-hub.exe" --verify-hub-ui --output-dir 'tmp/docs-artifacts/testing-batches/native-hub-polish/repro'
+```
+
+本地证据在 `tmp/docs-artifacts/testing-batches/native-hub-polish/task_e59a517d/`。`binaries.json` 记录四程序身份和哈希，`run-b07d0a180d97291a8c430e300b8f503d/hp-results.txt`、`launch-receipts.json`、`capture-index.json` 对应各组后台验收，`native-windowed-ready.json` 与 `native-{editor,player}-ready.ron` 对应窗口回执。临时安装和项目夹具已清理。后续桌面风险集中在系统输入、跨屏缩放和原生选择器。
