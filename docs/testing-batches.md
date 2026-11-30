@@ -2865,3 +2865,10 @@ npm.cmd run check:asset-meta
 双端后台程序共运行 18 次，17 次正常退出，1 次预期预检失败。Release SHA-256 为 Editor `94700d16e72752b51ed8c17f68f0c62030d2e8fd1a09a477219145f148f1ef83`、Player `fc9ad8877f68eee067463bb3117219053c44a9f2754fa46bcec0bcf1d98933aa`。逐命令与退出码见 `tmp/docs-artifacts/task_db13cd39/run-v2q3zl50/result.json`，构建、Rust 和运行日志同在任务证据目录。
 
 本功能计入 v2 批次 9 的 1/3。后台验收已完成，Windows 桌面物理输入、系统 IME 与人工视觉走查留待后续批次。风险集中在跨窗焦点、外部脚本编辑器定位及其他 GPU 的画面一致性。
+
+## 2D 光照双端离屏夹具（`subtask_efa0cc5d`，归入 `task_21c2b121`）
+
+- 路径为 `assets/lighting-2d-mvp/`、`crates/me-editor/src/headless_lighting_2d.rs` 及其子模块、`scripts/verify-lighting-2d.py`。
+- 快速检查覆盖 6 组资产与侧车、512 个 RGBA 纹素、两种整数倍率的 4 项正负断言探针。现有 CLI 在隔离副本烘焙出 1 个 atlas、1 张 `40×20` 页，验证 1 条 Tile → Sprite 依赖。
+- 待批次验证时，在集成 Release 构建后运行 `python scripts/verify-lighting-2d.py --bin-dir target/release --baseline-player <变更前的-me-player.exe>`。Editor 入口为 `--nographics --verify-lighting-2d <out>`，由主程序接入。单独检查夹具用 `python scripts/verify-lighting-2d.py --fixture-only`。
+- 待测覆盖六个场景变体、十点表、三种 Canvas、跨块阴影、源图及图集实绑定、像素相机、帧调试、旧 2D 与 3D 像素回归，以及两种尺寸的 Inspector 边界和命中。视觉节点复核 `editor/ui/` 的正式输出。风险集中在新场景 Schema、控件命令和 GPU 光照合成的集成。结果、GPU 后端和二进制版本将存于 `tmp/docs-artifacts/testing-batches/lighting-2d/<run>/summary.json`。

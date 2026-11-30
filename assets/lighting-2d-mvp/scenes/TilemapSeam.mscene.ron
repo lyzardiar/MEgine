@@ -1,0 +1,45 @@
+(
+    schema_version: 11, name: "TilemapSeam", entities: [
+        (
+            stable_id: 1, name: "MainCamera", tag: "", parent_id: None, sibling_index: 1, active: true,
+            translation: (0.0, 0.0, 10.0), rotation: (0.0, 0.0, 0.0, 1.0), scale: (1.0, 1.0, 1.0),
+            camera: Some((projection: Orthographic, orthographic_size: 5.625, clear_flags: SolidColor,
+                fov_y_degrees: 60.0, near: 0.1, far: 100.0, clear_color: (0.0, 0.0, 0.0, 1.0), active: true)),
+        ),
+        (
+            stable_id: 2, name: "GlobalAmbient", tag: "", parent_id: None, sibling_index: 2, active: true,
+            translation: (0.0, 0.0, 0.0), rotation: (0.0, 0.0, 0.0, 1.0), scale: (1.0, 1.0, 1.0),
+            light_2d: Some((enabled: true, kind: Global, color: (1.0, 1.0, 1.0), intensity: 0.25, target_sorting_layers: Layers(["Background", "Gameplay"]))),
+        ),
+        (
+            stable_id: 3, name: "SeamTorch", tag: "", parent_id: None, sibling_index: 3, active: true,
+            translation: (0.0, -3.0, 0.0), rotation: (0.0, 0.0, 0.0, 1.0), scale: (1.0, 1.0, 1.0),
+            light_2d: Some((enabled: true, kind: Point, color: (1.0, 1.0, 1.0), intensity: 0.75,
+                target_sorting_layers: Layers(["Gameplay"]), inner_radius: 5.0, outer_radius: 7.0,
+                falloff_exponent: 1.0, shadows_enabled: true, shadow_strength: 1.0)),
+        ),
+        (
+            stable_id: 5, name: "GameplayFloor", tag: "", parent_id: None, sibling_index: 5, active: true,
+            translation: (0.0, 0.0, 0.0), rotation: (0.0, 0.0, 0.0, 1.0), scale: (1.0, 1.0, 1.0),
+            sprite: Some((sprite_guid: Some(((195, 55, 197, 197, 65, 224, 88, 134, 136, 193, 112, 216, 244, 16, 112, 204))), sprite_path: "assets/lighting-2d-mvp/Textures/lighting_sheet.png", sprite_slice_id: 1,
+                draw_mode: Sliced, size: Some((16.0, 3.0)), color: (1.0, 1.0, 1.0, 1.0), sorting_layer: "Gameplay", order_in_layer: 0, light_mode: Lit)),
+        ),
+        (
+            stable_id: 6, name: "Grid", tag: "", parent_id: None, sibling_index: 6, active: true,
+            translation: (0.0, 0.0, 0.0), rotation: (0.0, 0.0, 0.0, 1.0), scale: (1.0, 1.0, 1.0),
+            grid_2d: Some((layout: Rectangular, cell_size: (1.0, 1.0))),
+        ),
+        (
+            stable_id: 7, name: "SeamWall", tag: "", parent_id: Some(6), sibling_index: 7, active: true,
+            translation: (0.0, 0.0, 0.0), rotation: (0.0, 0.0, 0.0, 1.0), scale: (1.0, 1.0, 1.0),
+            tilemap: Some((enabled: true, sorting_layer: "Gameplay", order_in_layer: 2, light_mode: Lit,
+                tiles: [(tile_guid: ((11, 63, 5, 81, 2, 88, 89, 192, 129, 222, 65, 49, 203, 47, 29, 116)), tile_path: "assets/lighting-2d-mvp/Tiles/Wall.tile.ron")],
+                chunks: [
+                    (coord: (-1, 0), cells: [(index: 15, tile_index: 0)]),
+                    (coord: (0, 0), cells: [(index: 0, tile_index: 0)]),
+                ],
+            )),
+            shadow_caster_2d: Some((enabled: true, shape: TilemapSolidCells, self_shadows: false, target_sorting_layers: Layers(["Gameplay"]))),
+        ),
+    ],
+)

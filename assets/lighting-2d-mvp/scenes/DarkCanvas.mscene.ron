@@ -1,0 +1,57 @@
+(
+    schema_version: 11, name: "DarkCanvas", entities: [
+        (
+            stable_id: 1, name: "MainCamera", tag: "", parent_id: None, sibling_index: 1, active: true,
+            translation: (0.0, 0.0, 10.0), rotation: (0.0, 0.0, 0.0, 1.0), scale: (1.0, 1.0, 1.0),
+            camera: Some((projection: Orthographic, orthographic_size: 5.625, clear_flags: SolidColor,
+                fov_y_degrees: 60.0, near: 0.1, far: 100.0, clear_color: (0.0, 0.0, 0.0, 1.0), active: true)),
+        ),
+        (
+            stable_id: 2, name: "GlobalAmbient", tag: "", parent_id: None, sibling_index: 2, active: true,
+            translation: (0.0, 0.0, 0.0), rotation: (0.0, 0.0, 0.0, 1.0), scale: (1.0, 1.0, 1.0),
+            light_2d: Some((enabled: true, kind: Global, color: (1.0, 1.0, 1.0), intensity: 0.0, target_sorting_layers: Layers(["Background", "Gameplay"]))),
+        ),
+        (
+            stable_id: 5, name: "GameplayFloor", tag: "", parent_id: None, sibling_index: 5, active: true,
+            translation: (0.0, 0.0, 0.0), rotation: (0.0, 0.0, 0.0, 1.0), scale: (1.0, 1.0, 1.0),
+            sprite: Some((sprite_guid: Some(((195, 55, 197, 197, 65, 224, 88, 134, 136, 193, 112, 216, 244, 16, 112, 204))), sprite_path: "assets/lighting-2d-mvp/Textures/lighting_sheet.png", sprite_slice_id: 1,
+                draw_mode: Sliced, size: Some((16.0, 3.0)), color: (1.0, 1.0, 1.0, 1.0), sorting_layer: "Gameplay", order_in_layer: 0, light_mode: Lit)),
+        ),
+        (
+            stable_id: 10, name: "HudOverlay", tag: "", parent_id: None, sibling_index: 10, active: true,
+            translation: (0.0, 0.0, 0.0), rotation: (0.0, 0.0, 0.0, 1.0), scale: (1.0, 1.0, 1.0),
+            rect_transform: Some((anchor_min: (0.0, 0.0), anchor_max: (1.0, 1.0), size_delta: (0.0, 0.0))),
+            ui_canvas: Some((render_mode: ScreenSpaceOverlay, scale_mode: ConstantPixelSize, scale_factor: 1.0)),
+        ),
+        (
+            stable_id: 11, name: "HudGreen", tag: "", parent_id: Some(10), sibling_index: 11, active: true,
+            translation: (0.0, 0.0, 0.0), rotation: (0.0, 0.0, 0.0, 1.0), scale: (1.0, 1.0, 1.0),
+            rect_transform: Some((anchor_min: (0.0, 1.0), anchor_max: (0.0, 1.0), pivot: (0.0, 1.0), anchored_position: (16.0, -16.0), size_delta: (48.0, 24.0))),
+            ui_image: Some((color: (0.0, 1.0, 0.0, 1.0), raycast_target: false)),
+        ),
+        (
+            stable_id: 12, name: "CameraCanvas", tag: "", parent_id: None, sibling_index: 12, active: true,
+            translation: (0.0, 0.0, 0.0), rotation: (0.0, 0.0, 0.0, 1.0), scale: (1.0, 1.0, 1.0),
+            rect_transform: Some((anchor_min: (0.0, 0.0), anchor_max: (1.0, 1.0), size_delta: (0.0, 0.0))),
+            ui_canvas: Some((render_mode: ScreenSpaceCamera, camera_binding: Entity(1), plane_distance: 1.0, scale_mode: ConstantPixelSize, scale_factor: 1.0)),
+        ),
+        (
+            stable_id: 13, name: "CameraBlue", tag: "", parent_id: Some(12), sibling_index: 13, active: true,
+            translation: (0.0, 0.0, 0.0), rotation: (0.0, 0.0, 0.0, 1.0), scale: (1.0, 1.0, 1.0),
+            rect_transform: Some((anchor_min: (0.0, 1.0), anchor_max: (0.0, 1.0), pivot: (0.0, 1.0), anchored_position: (224.0, -16.0), size_delta: (48.0, 24.0))),
+            ui_image: Some((color: (0.0, 0.0, 1.0, 1.0), raycast_target: false)),
+        ),
+        (
+            stable_id: 14, name: "WorldCanvas", tag: "", parent_id: None, sibling_index: 14, active: true,
+            translation: (0.0, 0.0, 1.0), rotation: (0.0, 0.0, 0.0, 1.0), scale: (1.0, 1.0, 1.0),
+            rect_transform: Some((size_delta: (48.0, 24.0))),
+            ui_canvas: Some((render_mode: WorldSpace, camera_binding: Entity(1), world_pixels_per_unit: 16.0)),
+        ),
+        (
+            stable_id: 15, name: "WorldRed", tag: "", parent_id: Some(14), sibling_index: 15, active: true,
+            translation: (0.0, 0.0, 0.0), rotation: (0.0, 0.0, 0.0, 1.0), scale: (1.0, 1.0, 1.0),
+            rect_transform: Some((anchor_min: (0.0, 0.0), anchor_max: (1.0, 1.0), size_delta: (0.0, 0.0))),
+            ui_image: Some((color: (1.0, 0.0, 0.0, 1.0), raycast_target: false)),
+        ),
+    ],
+)

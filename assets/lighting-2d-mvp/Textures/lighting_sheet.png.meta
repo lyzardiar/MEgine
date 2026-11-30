@@ -1,0 +1,11 @@
+(
+    schema_version: 2,
+    guid: ((195, 55, 197, 197, 65, 224, 88, 134, 136, 193, 112, 216, 244, 16, 112, 204)),
+    importer: Sprite,
+    sprite: (pixels_per_unit: 16.0, filter_mode: Nearest, srgb: true,
+        mode: Multiple, next_slice_id: 3, slices: [
+            (id: 1, name: "WhiteTile", rect_px: (0, 0, 16, 16), pivot: Some((0.5, 0.5)), border: Some((4.0, 4.0, 4.0, 4.0))),
+            (id: 2, name: "CutoutCross", rect_px: (16, 0, 16, 16), pivot: Some((0.5, 0.5)), border: None),
+        ],
+    ),
+)

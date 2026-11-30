@@ -1,0 +1,8 @@
+(
+    version: 1,
+    sprite_guid: ((195, 55, 197, 197, 65, 224, 88, 134, 136, 193, 112, 216, 244, 16, 112, 204)),
+    sprite_slice_id: 1,
+    sprite_path: "assets/lighting-2d-mvp/Textures/lighting_sheet.png",
+    tint: (1.0, 0.0, 0.0, 1.0),
+    collision: SolidCell,
+)
