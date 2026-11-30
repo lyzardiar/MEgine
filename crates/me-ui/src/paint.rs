@@ -21,6 +21,7 @@ pub struct PaintOutput {
     pub sdf_rects: Vec<SdfRectInstance>,
     pub text_quads: Vec<TextQuadInstance>,
     pub viewports: Vec<ViewportSlotRect>,
+    pub floating_viewports: Vec<u32>,
     pub overlay_sdf_rects: Vec<SdfRectInstance>,
     pub overlay_text_quads: Vec<TextQuadInstance>,
     pub popup_sdf_rects: Vec<SdfRectInstance>,
@@ -86,10 +87,8 @@ impl UiPainter {
         }
 
         if let WidgetKind::ViewportSlot { view_id, .. } = &node.kind {
-            out.viewports.push(ViewportSlotRect {
-                view_id: *view_id,
-                rect: r,
-            });
+            out.viewports.push(ViewportSlotRect { view_id: *view_id, rect: r });
+            if layer == 1 { out.floating_viewports.push(*view_id); }
         }
         if node.style.fill_color[3] > 0.001 || node.style.border_width > 0.0 {
             let inst = SdfRectInstance {

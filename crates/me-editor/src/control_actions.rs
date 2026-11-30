@@ -84,7 +84,7 @@ pub(crate) fn inspect_asset(state: &mut EditorState, path: PathBuf) {
 }
 
 pub fn apply_slider_value(id: &str, t: f32, state: &mut EditorState, app: &mut App) {
-    if apply_inspector_slider(id, t, state, app) || apply_tool_slider(id, t, state, app) {
+    if crate::tool_state::frame_debugger_actions::slider(id, t, &mut state.tools.frame_dbg) || apply_inspector_slider(id, t, state, app) || apply_tool_slider(id, t, state, app) {
         return;
     }
     if id == "Slider_ProjZoom" {
@@ -134,6 +134,7 @@ pub fn handle_unity_command(
         "Win_Hierarchy" | "ToggleSidebarBtn" => state.open_dock_panel("hierarchy", "Hierarchy", &["scene_view"]),
         "Win_Project" => state.open_dock_panel("project", "Project", &["console", "profiler"]),
         "Win_Console" | "StatusProblemsBtn" => state.open_dock_panel("console", "Console", &["project", "profiler"]),
+        "Win_FrameDebugger" => state.open_frame_debugger(),
         "Win_Profiler" => state.open_dock_panel("profiler", "Profiler", &["console", "project"]),
         "Win_Timeline" => state.open_dock_panel("timeline", "Timeline", &["console", "project"]),
         "Win_Animator" => state.open_dock_panel("animator", "Animator", &["scene_view", "timeline"]),

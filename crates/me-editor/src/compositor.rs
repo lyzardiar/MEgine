@@ -12,6 +12,10 @@ use me_render::{EditorOverlayRenderer, ExtractedScene, Frame2dStats, OverlayDraw
 use me_ui::{PaintOutput, TextEngine, UiPainter, UiTree};
 use std::sync::Arc;
 use crate::canvas_preview::{CanvasPreview, CanvasResources};
+use crate::tool_state::frame_debugger_actions::{Capture, PREVIEW_VIEW_ID};
+#[path = "frame_debugger_view.rs"]
+mod frame_debugger_view;
+use frame_debugger_view::{DebugBlit, DebugBlitters, viewport_overlay};
 
 pub struct ViewportRenderTarget {
     pub view_id: u32,
@@ -46,6 +50,8 @@ pub struct EditorCompositor {
     pub text_engine: TextEngine,
     viewports: Vec<ViewportRenderTarget>,
     canvas: CanvasPreview,
+    frame_debug_capture: Option<Capture>,
+    frame_debug_blitters: Option<DebugBlitters>,
 }
 
 impl EditorCompositor {
@@ -82,6 +88,8 @@ impl EditorCompositor {
             text_engine,
             viewports: Vec::new(),
             canvas: CanvasPreview::default(),
+            frame_debug_capture: None,
+            frame_debug_blitters: None,
         }
     }
 
@@ -180,11 +188,20 @@ impl EditorCompositor {
         swapchain_view: &wgpu::TextureView,
         swapchain_size: [u32; 2],
     ) -> Option<Frame2dStats> {
+        self.render_composite(scenes, overlay, game_gizmos, paint, swapchain_view, swapchain_size, None)
+    }
+
+    fn render_composite(
+        &mut self, scenes: &[(u32, &ExtractedScene, u32, u32)], overlay: ViewportOverlayConfig,
+        game_gizmos: bool, paint: &PaintOutput, swapchain_view: &wgpu::TextureView, swapchain_size: [u32; 2],
+        debug: Option<DebugBlit<'_>>,
+    ) -> Option<Frame2dStats> {
         me_base::profile_function!();
         let texture_limit = self.gpu.device.limits().max_texture_dimension_2d;
         let mut pixel_game = false;
         let mut game_stats = None;
         for &(view_id, scene, w, h) in scenes {
+            if debug.as_ref().is_some_and(|debug| debug.target == view_id) { continue; }
             self.ensure_blitter(view_id);
             let layout = if view_id == 2 { scene.pixel_perfect_layout([w, h], texture_limit).ok().flatten() } else { None };
             if layout.is_some() {
@@ -199,35 +216,8 @@ impl EditorCompositor {
                 let primitives = self.canvas.primitives(view_id);
                 let stats = self.scene_renderer.render_frame_with_draws(scene, target, me_render::CanvasDraw { primitives, glyph_atlas: (!primitives.is_empty()).then_some(&self.glyph_atlas) });
                 if view_id == 2 { game_stats = Some(stats); }
-                if view_id == 0 && (overlay.show_grid || overlay.show_gizmos) {
-                    let vp = scene.camera.proj * scene.camera.view;
-                    let mut ov = overlay;
-                    ov.camera_pos = scene.camera.position;
-                    self.overlay_renderer.render_desc_with_depth(
-                        &self.gpu,
-                        &rt.view,
-                        Some(&rt.depth_view),
-                        vp,
-                        ov,
-                    );
-                } else if view_id == 2 && game_gizmos && scene.active_camera.is_some() {
-                    let mut g_ov = overlay;
-                    g_ov.show_grid = false;
-                    g_ov.show_gizmos = true;
-                    g_ov.gizmo_mode = me_render::GizmoMode::View;
-                    g_ov.camera_pos = scene.camera.position;
-                    let (vp, depth_view) = if let Some(layout) = layout {
-                        let (vp, clip) = layout.editor_overlay(&scene.camera);
-                        g_ov.clip_pixels = Some(clip);
-                        (vp, None)
-                    } else { (scene.camera.proj * scene.camera.view, Some(&rt.depth_view)) };
-                    self.overlay_renderer.render_desc_with_depth(
-                        &self.gpu,
-                        &rt.view,
-                        depth_view,
-                        vp,
-                        g_ov,
-                    );
+                if let Some((overlay, projection, depth)) = viewport_overlay(view_id, scene, [w, h], texture_limit, overlay, game_gizmos) {
+                    self.overlay_renderer.render_desc_with_depth(&self.gpu, &rt.view, depth.then_some(&rt.depth_view), projection, overlay);
                 }
             }
         }
@@ -244,7 +234,7 @@ impl EditorCompositor {
             self.scene_renderer.render_frame(&scene, target, me_render::CanvasOverlay { quads: self.canvas.quads(id), glyph_atlas: None });
         }
         for slot in &paint.viewports {
-            self.ensure_blitter(slot.view_id);
+            if slot.view_id != PREVIEW_VIEW_ID && debug.as_ref().is_none_or(|debug| debug.target != slot.view_id) { self.ensure_blitter(slot.view_id); }
         }
 
         let mut enc = self.gpu.device.create_command_encoder(&wgpu::CommandEncoderDescriptor {
@@ -267,6 +257,12 @@ impl EditorCompositor {
             &paint.text_quads,
         );
         for slot in &paint.viewports {
+            if let Some(debug) = &debug && (slot.view_id == PREVIEW_VIEW_ID || debug.target == slot.view_id)
+                && let Some(blitters) = &self.frame_debug_blitters {
+                if !paint.floating_viewports.contains(&slot.view_id) { debug.blit(blitters, &self.gpu, &mut enc, slot, swapchain_view, swapchain_size); }
+                continue;
+            }
+            if slot.view_id == PREVIEW_VIEW_ID { continue; }
             let blitter = if slot.view_id == 2 && pixel_game {
                 self.pixel_game_blitter.as_ref()
             } else {
@@ -298,6 +294,11 @@ impl EditorCompositor {
         }
         if !paint.overlay_text_quads.is_empty() {
             self.overlay_text_renderer.render(&self.gpu, &mut enc, swapchain_view, swapchain_size, &self.glyph_atlas, &paint.overlay_text_quads);
+        }
+        if let Some(debug) = &debug && let Some(blitters) = &self.frame_debug_blitters {
+            for slot in paint.viewports.iter().filter(|slot| (slot.view_id == PREVIEW_VIEW_ID || slot.view_id == debug.target) && paint.floating_viewports.contains(&slot.view_id)) {
+                debug.blit(blitters, &self.gpu, &mut enc, slot, swapchain_view, swapchain_size);
+            }
         }
         if !paint.popup_sdf_rects.is_empty() {
             self.popup_ui_renderer.render(&self.gpu, &mut enc, swapchain_view, swapchain_size, &paint.popup_sdf_rects, None);

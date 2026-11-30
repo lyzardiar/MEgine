@@ -114,7 +114,11 @@ pub fn build_editor_ui_tree(
     if state.open_menu != OpenMenu::None {
         attach_active_popover(&mut tree, root, app, state, width, height);
     }
-    tree.compute_layout(width, height);
+    if crate::tool_state::frame_debugger_panel::attach_tooltip(&mut tree, root, state, [width, height]) {
+        tree.compute_layout(width, height);
+    } else if state.open_menu != OpenMenu::None {
+        tree.compute_layout(width, height);
+    }
     tree
 }
 

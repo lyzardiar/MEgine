@@ -232,6 +232,7 @@ pub(crate) fn sync_focus_panel_from_tab(state: &mut EditorState, tab_id: &str) {
         "inspector" => FocusPanel::Inspector,
         "timeline" => FocusPanel::Timeline,
         "animator" => FocusPanel::Animator,
+        "frame_debugger" => FocusPanel::FrameDebugger,
         _ => state.focus_panel,
     };
 }
@@ -361,7 +362,7 @@ pub(crate) fn route_wheel_scroll(cursor_px: [f32; 2], delta: MouseScrollDelta, t
             t,
             cursor_px[0],
             cursor_px[1],
-            &["MaterialPreviewViewport", "scene_view", "HierarchySection", "AssetsSection", "ProjectFolders", "ProjectMain", "ConsoleBody", "InspectorBody", "LightingScroll"],
+            &["MaterialPreviewViewport", "scene_view", "HierarchySection", "AssetsSection", "ProjectFolders", "ProjectMain", "ConsoleBody", "InspectorBody", "LightingScroll", "FdTreeScroll", "FdStateScroll"],
         )
     });
     let max = state.scroll_max.get();
@@ -374,7 +375,9 @@ pub(crate) fn route_wheel_scroll(cursor_px: [f32; 2], delta: MouseScrollDelta, t
         Some("InspectorBody") => state.insp_scroll = (state.insp_scroll - step).clamp(0.0, max[3]),
         Some("LightingScroll") => state.tools.light_scroll = (state.tools.light_scroll - step).clamp(0.0, state.tools.light_scroll_max.get()),
         Some("ConsoleBody") => state.console_scroll = (state.console_scroll + lines * 3.0).clamp(0.0, state.console_logs.len() as f32),
-        Some("scene_view") => zoom_camera(state, app, lines),
+        Some("FdTreeScroll") => { let fd = &state.tools.frame_dbg; fd.tree_scroll.set((fd.tree_scroll.get() - step).clamp(0.0, fd.tree_max.get())); }
+        Some("FdStateScroll") => { let fd = &state.tools.frame_dbg; fd.details_scroll.set((fd.details_scroll.get() - step).clamp(0.0, fd.details_max.get())); }
+        Some("scene_view") if !state.tools.frame_dbg.frozen(0) => zoom_camera(state, app, lines),
         None if tree.is_none() => zoom_camera(state, app, lines),
         _ => {}
     }

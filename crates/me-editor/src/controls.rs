@@ -49,6 +49,8 @@ pub(crate) enum ActiveDrag {
     ScrubTransform { kind: String, start_x: f32, initial: LocalTransform },
     ScrubUv { kind: String, start_x: f32, initial: [f32; 4] },
     Slider { id: String, rect: UiRect },
+    FrameDebugPan { rect: UiRect },
+    FrameDebugSplit { left: bool, start_x: f32, start_width: f32 },
     LeftSplitV { start_y: f32, start_val: f32 },
     TimelineKey { track: u8, idx: usize, lane_x: f32, lane_w: f32 },
     AnimNode { state_idx: usize, start_cursor: [f32; 2], start_pos: [f32; 2] },
@@ -257,6 +259,18 @@ impl EditorInputController {
             ActiveDrag::Slider { id, rect } => {
                 let t = ((x - rect.x) / rect.width.max(1.0)).clamp(0.0, 1.0);
                 apply_slider_value(&id, t, state, app);
+            }
+            ActiveDrag::FrameDebugPan { rect } => {
+                let fd = &mut state.tools.frame_dbg;
+                if let Some(size) = fd.attachment(fd.options.attachment).map(|a| a.size) {
+                    let max = [((size[0] as f32 - rect.width) * 0.5).max(0.0), ((size[1] as f32 - rect.height) * 0.5).max(0.0)];
+                    fd.pan = [(fd.pan[0] + dx).clamp(-max[0], max[0]), (fd.pan[1] + dy).clamp(-max[1], max[1])];
+                }
+            }
+            ActiveDrag::FrameDebugSplit { left, start_x, start_width } => {
+                let fd = &mut state.tools.frame_dbg;
+                if left { fd.left_width = Some((start_width + x - start_x).clamp(260.0, 380.0)); }
+                else { fd.right_width = Some((start_width + start_x - x).clamp(280.0, 400.0)); }
             }
             ActiveDrag::TimelineKey { track, idx, lane_x, lane_w } => {
                 let new_idx = apply_timeline_key_drag(track, idx, x, lane_x, lane_w, state, app);
@@ -489,6 +503,17 @@ impl EditorInputController {
             state.close_menus();
             return;
         };
+
+        if self.press_frame_debugger(button, &name, rect, tree, state, app) { return; }
+        if state.focus_panel == FocusPanel::FrameDebugger {
+            match crate::controls_ctx::region_at(tree, self.cursor_px[0], self.cursor_px[1], &["InspectorBody", "HierarchySection", "GamePane", "ScenePane"]).as_deref() {
+                Some("InspectorBody") => state.focus_panel = FocusPanel::Inspector,
+                Some("HierarchySection") => state.focus_panel = FocusPanel::Hierarchy,
+                Some("GamePane") => state.focus_panel = FocusPanel::Game,
+                Some("ScenePane") => state.focus_panel = FocusPanel::Scene,
+                _ => {}
+            }
+        }
 
         if name == "SpriteSliceCanvas" && matches!(button, MouseButton::Left | MouseButton::Middle) {
             if state.focused_input == FocusedInput::InspectorCanvas { crate::inspector_2d_actions::commit_field(state, app); }

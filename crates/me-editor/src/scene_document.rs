@@ -85,6 +85,7 @@ impl EditorState {
     }
 
     pub(crate) fn warn_scene_replacement(&mut self) {
+        self.close_frame_debugger(Some("Scene changed"));
         if self.scene_dirty {
             self.log("WARN", format!("Replacing unsaved scene '{}'", self.active_scene_name));
         }
@@ -93,6 +94,7 @@ impl EditorState {
     pub(crate) fn reset_scene_editor_state(&mut self, app: &mut App) {
         crate::physics_2d::cancel_draft(self);
         self.physics_ui = Default::default();
+        self.close_frame_debugger(Some("Scene changed"));
         app.world.insert_resource(TransactionLog::default());
         self.release_game_input();
         app.world.insert_resource(me_ui_bridge::CanvasRuntime::default());

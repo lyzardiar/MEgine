@@ -6,6 +6,7 @@
 use crate::control_actions::{set_view_mode, toggle_play};
 use crate::controls::{ActiveDrag, EditorInputController};
 use crate::inspector_actions::{commit_inspector_name, commit_inspector_number};
+use crate::tool_state::frame_debugger_actions as frame_debugger;
 use crate::state::{ActiveModal, EditorState, FocusPanel, FocusedInput, OpenMenu, ViewportTab};
 use me_app::App;
 use me_render::{DebugViewMode, GizmoMode, SceneRenderer};
@@ -40,6 +41,7 @@ pub fn push_text(state: &mut EditorState, s: &str) {
         FocusedInput::AssetSearch => state.asset_search.push_str(s),
         FocusedInput::ProjectSearch => state.project_search.push_str(s),
         FocusedInput::ConsoleSearch => state.console_search.push_str(s),
+        FocusedInput::FrameDebugSearch => state.tools.frame_dbg.insert_search(s),
         FocusedInput::None => {}
     }
 }
@@ -102,6 +104,7 @@ impl EditorInputController {
             if !pressed {
                 return;
             }
+            if state.focused_input == FocusedInput::FrameDebugSearch && frame_debugger::search_key(code, state) { return; }
             match code {
                 Some(KeyCode::KeyA) if ctrl && state.focused_input == FocusedInput::InspectorCanvas => {
                     state.canvas_replace_draft = true;
@@ -119,7 +122,7 @@ impl EditorInputController {
                         FocusedInput::AssetSearch => { state.asset_search.pop(); state.assets_scroll = 0.0; }
                         FocusedInput::ProjectSearch => { state.project_search.pop(); state.project_scroll = 0.0; }
                         FocusedInput::ConsoleSearch => { state.console_search.pop(); }
-                        FocusedInput::None => {}
+                        FocusedInput::None | FocusedInput::FrameDebugSearch => {}
                     }
                     return;
                 }
@@ -155,6 +158,11 @@ impl EditorInputController {
         }
 
         let Some(code) = code else { return };
+        if state.focus_panel == FocusPanel::FrameDebugger && (pressed && frame_debugger::key(code, state, ctrl, shift, alt) || !ctrl && !alt) {
+            self.move_axes = [0.0; 3];
+            self.space_held = false;
+            return;
+        }
         let in_project = matches!(state.focus_panel, FocusPanel::Project | FocusPanel::Assets);
 
         match code {
@@ -294,6 +302,8 @@ impl EditorInputController {
             }
             KeyCode::Space if shift && state.focused_input == FocusedInput::None => state.toggle_maximize_focused_panel(),
             KeyCode::Escape => {
+                if state.focused_input == FocusedInput::FrameDebugSearch { return frame_debugger::search_key(Some(code), state); }
+                if state.focus_panel == FocusPanel::FrameDebugger && frame_debugger::key(code, state, ctrl, shift, self.modifiers.alt_key()) { return true; }
                 if self.cancel_sprite_asset_drag(state) { return true; }
                 if state.focused_input != FocusedInput::None {
                     crate::physics_2d::cancel_draft(state);
@@ -318,6 +328,7 @@ impl EditorInputController {
             KeyCode::Digit3 if ctrl => focus_panel(state, app, FocusPanel::Inspector, "inspector", "Inspector", &["lighting"]),
             KeyCode::Digit4 if ctrl => focus_panel(state, app, FocusPanel::Hierarchy, "hierarchy", "Hierarchy", &["scene_view"]),
             KeyCode::Digit5 if ctrl => focus_panel(state, app, FocusPanel::Project, "project", "Project", &["console"]),
+            KeyCode::Digit8 if ctrl => { finish_text_focus(state, app); self.move_axes = [0.0; 3]; self.space_held = false; state.open_frame_debugger(); }
             _ => return false,
         }
         true

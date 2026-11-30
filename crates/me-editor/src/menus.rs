@@ -194,7 +194,8 @@ pub fn attach_active_popover(
                     "win-analysis",
                     Some(ic::ACTIVITY),
                     "Analysis",
-                    vec![item_ex("Win_Profiler", Some(ic::ACTIVITY), "Profiler", "Ctrl+7", true, state.dock.is_tab_active("profiler"))],
+                    vec![item_ex("Win_Profiler", Some(ic::ACTIVITY), "Profiler", "Ctrl+7", true, state.dock.is_tab_active("profiler")),
+                         item_ex("Win_FrameDebugger", Some(ic::LAYERS), "Frame Debugger", "Ctrl+8", true, state.dock.is_tab_active("frame_debugger"))],
                 ),
                 submenu(
                     "win-sequencing",

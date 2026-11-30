@@ -345,7 +345,47 @@ impl PlayModeRuntimeBackup {
     }
 }
 
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+pub enum FocusedInput {
+    #[default]
+    None,
+    AgentPrompt,
+    HierarchySearch,
+    HierarchyRename,
+    ProjectRename,
+    InspectorName,
+    InspectorNumber,
+    InspectorCanvas,
+    AssetSearch,
+    ProjectSearch,
+    ConsoleSearch,
+    FrameDebugSearch,
+}
+
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+pub enum FocusPanel {
+    #[default]
+    Hierarchy,
+    Assets,
+    Project,
+    Scene,
+    Game,
+    Inspector,
+    Console,
+    Timeline,
+    Animator,
+    FrameDebugger,
+}
+
+#[path = "frame_debugger_actions.rs"]
+pub(crate) mod frame_debugger_actions;
+#[path = "frame_debugger_panel.rs"]
+pub(crate) mod frame_debugger_panel;
+#[path = "frame_debugger_input.rs"]
+mod frame_debugger_input;
+
 pub struct ToolWindowState {
+    pub(crate) frame_dbg: frame_debugger_actions::FrameDebuggerUiState,
     // Profiler
     pub prof_frame_counter: u64,
     pub prof_frames: VecDeque<ProfilerFrameSample>,
@@ -395,6 +435,7 @@ pub struct ToolWindowState {
 impl Default for ToolWindowState {
     fn default() -> Self {
         Self {
+            frame_dbg: Default::default(),
             prof_frame_counter: 1,
             prof_frames: VecDeque::with_capacity(MAX_PROFILER_FRAMES),
             prof_selected_frame: None,

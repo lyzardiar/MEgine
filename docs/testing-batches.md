@@ -45,6 +45,12 @@ Author: MiYu。2026-10-23起执行，规则入口为[AGENTS.md](../AGENTS.md)。
 - 样例 Player 离屏：`cargo build --locked -p me-player` 后用 `target/debug/me-player.exe --project . --scene assets/canvas-2d-mvp/scenes/Main.mscene.ron --width <宽> --height <高> --headless-capture <PNG>`。1280×720 使用 `--simulate-click 640,666`，1024×768 使用 `--simulate-click 512,717`。每次触发计数 1，Sprite 重叠采样均由 RGB `(6,182,212)` 变为 `(245,158,11)`，状态文本像素变化，徽章区域逐像素一致。本地产物位于 `tmp/docs-artifacts/canvas-2d-mvp/subtask_a6b63391/`。
 - 待批次验证：在同一集成版本上按规格 §7 验证 Editor 离屏 Game 视口的不同宽高比与渲染倍率、Play／Pause／Stop 状态恢复和现有 3D 场景兼容。重点风险为视口黑边输入、场景切换残留交互状态和透明图元混排。
 
+### Frame Debugger Editor 面板与冻结视口（`subtask_5d2093b2`）
+
+- 范围为 `crates/me-editor/src/frame_debugger_*.rs`、同 crate 的 Dock、菜单、键鼠、Compositor、视口、场景／Play／资产生命周期接线，以及 `crates/me-gpu/src/viewport_blit.rs` 和 `crates/me-ui/src/paint.rs` 的预览合成接线。此项随 `task_4ace28ed` 合并计数。
+- 快检 `cargo test --locked -p me-editor frame_debugger_ -- --nocapture` 为 5 通过、0 失败，覆盖三档布局与命中、自动暂停和恢复、附件偏好与重捕、物理像素裁剪、同一 GPU 预览双路贴图。架构和差异检查通过。后台入口在 RX 6800 XT / Vulkan 已走到三档冷态布局、菜单与捕获按钮命中，随后因共享捕获后端未注册退出 1。日志见 `tmp/docs-artifacts/testing-batches/frame-debugger/subtask_5d2093b2/headless.log`。
+- 待集成后按 [UE 验收 §5](designs/frame-debugger-ue.md#5-可复现后台走查步骤与实现后界面验收清单) 运行 `me-editor --nographics --verify-frame-debugger <输出目录>` 与 `--no-gpu-timestamps`，按实际 Pass 地址核验 FD-01～FD-12。关注共享冻结会话接入、非目标实时刷新、浮动层级、128 Pass 无计时尾部和资源重导入。证据写入 `tmp/docs-artifacts/testing-batches/frame-debugger/`。
+
 ## 当前批次 B001
 
 - 计数起点：`f90ccb1ac6fede47ff1b7a4909ecc93babed7d95`之后的新功能／修复任务。
