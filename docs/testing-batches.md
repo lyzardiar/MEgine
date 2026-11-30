@@ -2871,7 +2871,7 @@ npm.cmd run check:asset-meta
 
 双端后台程序共运行 18 次，17 次正常退出，1 次预期预检失败。Release SHA-256 为 Editor `94700d16e72752b51ed8c17f68f0c62030d2e8fd1a09a477219145f148f1ef83`、Player `fc9ad8877f68eee067463bb3117219053c44a9f2754fa46bcec0bcf1d98933aa`。逐命令与退出码见 `tmp/docs-artifacts/task_db13cd39/run-v2q3zl50/result.json`，构建、Rust 和运行日志同在任务证据目录。
 
-本功能计入 v2 批次 9 的 1/3。后台验收已完成，Windows 桌面物理输入、系统 IME 与人工视觉走查留待后续批次。风险集中在跨窗焦点、外部脚本编辑器定位及其他 GPU 的画面一致性。
+本功能计入 v2 批次 9 的 1/3。上述结果属于功能 Release 候选。批次固定候选的 Editor Game 点击失败及后续未执行项见首轮合并验收。Windows 桌面物理输入、系统 IME 与人工视觉走查待原生验证，风险集中在跨窗焦点、外部脚本编辑器定位及其他 GPU 的画面一致性。
 
 ## 2D 光照双端离屏夹具（`subtask_efa0cc5d`，归入 `task_21c2b121`）
 
@@ -2904,7 +2904,7 @@ cargo test --offline --locked -q -p me-scene --lib -- --test-threads=1
 cargo test --offline --locked -q -p me-editor lighting_2d -- --include-ignored --test-threads=1
 ```
 
-状态为已提交及定向双端验收完成。物理鼠标拖拽、桌面视觉和其他 GPU 适配器留待原生批次，风险集中在驱动与真实输入差异。
+本功能计入 v2 批次 9 的 2/3。上述定向双端验收对应功能 Release 候选。批次固定候选的 Editor Scene／Game 隔离失败见首轮合并验收。物理鼠标拖拽、桌面视觉和其他 GPU 适配器待原生验证。
 
 ## Cargo 编辑器启动 BAT 固定候选（`task_363450f1`）
 
@@ -3000,11 +3000,63 @@ npm run check:asset-meta
 | 真实拼音组合期的 Enter／Esc／Tab／方向键 | 合成预编辑按键拦截、提交和取消验证。系统拦截待测。 |
 | Alt+Tab 与编辑器搜索框到 Game 输入框的焦点交接 | 应用失焦事件注入和跨面板交接验证。真实切窗和桌面视觉走查待测。 |
 
-状态为已提交、固定候选后台验收通过。原生外设、系统输入法、真实窗口焦点和界面走查保留在批次验收队列。
+本功能计入 v2 批次 9 的 3/3。固定候选焦点导航后台验收通过。原生外设、系统输入法、真实窗口焦点和界面走查保留在批次验收队列。
 
-## v2 批次 9 · 粒子场景持久化与双端保序渲染（`task_c34c3c62`）
+## v2 批次 9 · 固定候选首轮合并验收（`task_8bd2b282`，`task_81f88ec9`）
 
-固定候选 `f3926be88f7d7873ee95ac8537283ca3b4dd1511`，集成基线 `ac3d1cd` 已含 CPU 内核 `f19c0db` 与台账 `10997f0`。合入来源为 `08e62cb`／`708710f`／`1d4d861`。本交付与 CPU 内核、Inspector 和预览合计一个粒子功能，供批次 9 固定候选复用。
+**本轮未通过，正式计数 3/3。** QA 在 `rewrite/v2` 的固定候选 `d888b6244b7a0cffe317ec3dd47013f7b60f0dfe` 上合并验收，并独立复现两处 Editor 失败。开测时共享 HEAD `ac3d1cd` 与候选只差文档。粒子双端集成 `f3926be` 随后合入，归入批次 10。以下记录保留首轮状态，修复、独立复验和追加台账由既有任务接续。
+
+| 合入顺序与计数 | 功能 | first-parent 提交范围 |
+| --- | --- | --- |
+| 1/3 | 脚本组件与双端生命周期 `task_db13cd39` | `609017c^..3bbe8f5`，主集成 `cbc3eb4`，前序台账 `b9d5e5b`。覆盖 `me-script`、场景脚本槽、Inspector、双端 Canvas 回调及 `assets/script-lifecycle-mvp/`。 |
+| 2/3 | 2D 光照、Sprite 硬阴影与编辑入口 `task_21c2b121` | `10997f0..965faf9`，v12 集成 `7e204e2`，前序台账 `4b1d2a4`。覆盖阴影几何、GPU 光图、共享绘制、归档、Editor 预览及 `assets/lighting-2d-mvp/`。 |
+| 3/3 | Canvas 双端焦点导航 `task_071f710d` | `96f9ca6..d888b62`，主集成 `7693682`，前序台账 `b034a84`。覆盖平台输入、场景导航、UI 桥、双端路由及 `assets/canvas-focus-navigation/`。 |
+
+QA 用 `git archive` 隔离候选与光照前基线。Windows dev 构建关闭调试符号，候选三端来自同次构建，`--engine-info` 均退出 0 并返回上述固定提交。离屏子进程用 `CREATE_NO_WINDOW`，GPU 用例在 AMD Radeon RX 6800 XT／Vulkan 上串行执行。
+
+| 二进制 | SHA-256 |
+| --- | --- |
+| 候选 Editor | `dd2cce35ae95cf98a8cdd89baf6778c928feb8a57728b8698c8cb06475520755` |
+| 候选 Player | `d97cecc6f034a0db0f6dbba2289f24b9565ecfb3a9432991f373a9b148930e35` |
+| 候选 CLI | `927c0a5b0c49e20869afd8dbddd82d72a819cf2d8a9fc2423dd215901bf652eb` |
+| 光照前 Player `10997f0` | `992ecf9748bcb03e5cbc05eed05d1c67cbf5c834021623e382fe6a20f5dc2fa2` |
+
+| 验收项 | 首轮实测与退出码 |
+| --- | --- |
+| 脚本生命周期 | 外层退出 `1`。Editor 字段撤销／重做、孤儿字段、实体引用、RON／二进制及侧车保存重开、F1 生命周期顺序、F2 异常隔离与回滚通过。独立 Inspector 的 5 个布局状态通过。Editor Game 点击 `(440,650)` 未命中 `Comp_ClickBtn`，独立复现退出 `101`。后续 Editor 点击回调、看门狗、反复 Play／Stop 与旧场景点击断言未执行。Player 使用 Editor 保存的工程副本补测 16 次，15 次退出 `0`，缺脚本预检按预期退出 `1`。组件按钮与旧按钮各回调一次。 |
+| 归档兼容 | 退出 `0`，54 通过、0 失败、0 忽略，另 36 项被命令筛选。真实 v11 脚本与 v12 光照归档写为 `MSCENE13` 后重开，脚本槽和引用、光源和遮挡参数、Sprite／Tilemap 受光作者值及 GUID／侧车断言通过。此项随三项功能验证。 |
+| 2D 光照 | 外层退出 `1`，37 通过、2 条失败报告、0 跳过。两条报告对应同一个 Editor `Scene preview and Game isolation` 用例，Editor 子报告 15 通过、1 失败。独立复现退出 `1`，Scene 切换与恢复、Game 像素、快照、脏标记和 Undo 的复合断言尚未定位到具体条件。Player 六变体十点表、Canvas 原色与黑底、透明边缘、图集、整数像素块和黑边通过。Tilemap 接缝两侧均为 RGB `(137,137,137)`。旧 Canvas、图集、真实 v11 和默认 3D 四项逐字节匹配光照前基线。 |
+| Canvas 焦点导航 | 焦点与旧控件均退出 `0`。Editor 与 Player 各 51 步通过，附加真值分别通过 51、49 项，四组首末帧跨端像素差均为 0。双夹具保存重开、Play／Stop 及旧 Canvas 控件 9 项通过。 |
+
+QA 验证命令如下。构建时将 `CARGO_TARGET_DIR` 指向本地验证目录的 `target/`，`MENGINE_BUILD_ID` 分别设为候选或光照前基线的完整 SHA。Python 验证由 `run-batch9.py --trace` 封装，绝对参数与逐次退出码见本地证据。
+
+```powershell
+# candidate/，构建退出 0
+cargo build --locked --offline -p me-editor -p me-player -p me-cli --message-format=short
+cargo test --locked --offline -q -p me-scene --lib format -- --test-threads=1
+# pre-lighting/，基线 10997f0bbc1160768e31614b3cda51c2739b8f99，构建退出 0
+cargo build --locked --offline -p me-player --message-format=short
+# candidate/，完整验收与两处独立复现
+python scripts/verify-script-lifecycle.py --build-dir ../candidate-bin --candidate d888b6244b7a0cffe317ec3dd47013f7b60f0dfe --output ../script-lifecycle
+python scripts/verify-lighting-2d.py --bin-dir ../candidate-bin --baseline-player ../pre-lighting-player.exe
+python scripts/check-canvas-focus.py ../candidate-bin/me-editor.exe ../candidate-bin/me-player.exe ../focus
+& ..\candidate-bin\me-editor.exe --nographics --verify-canvas-controls ../legacy-controls
+$repro = [Guid]::NewGuid().ToString('N')
+& ..\candidate-bin\me-editor.exe --nographics --verify-script-lifecycle "../script-isolated/repro-$repro"
+& ..\candidate-bin\me-editor.exe --nographics --verify-lighting-2d "tmp/docs-artifacts/testing-batches/lighting-2d/repro-$repro"
+```
+
+本地证据目录为 `tmp/docs-artifacts/task_8bd2b282-20261130-143958/`。其中 `acceptance.md` 记载逐项结果与最小复现，`provenance.txt` 记载提交范围与输入差异，`binaries.json`、`build-exit.txt`、`steps.jsonl` 记载构建身份、退出码与真实命令。脚本补测与复现见 `script-isolated/status.json` 和 `script-isolated-children.jsonl`，归档见 `archive-compat.log`，光照见 `lighting-children.jsonl` 和 `lighting-minimal-result.json`，焦点像素见 `focus/comparison.json`，旧控件见 `legacy-controls/controls_report.json`。
+
+- 脚本 QuickJS 与脚本资产定向结果沿用 `3bbe8f5` 回执，相关源码、样例和验证脚本相对固定候选的路径限定差异为空。归档与 Canvas 路由采用本轮结果。原脚本回执位于 `tmp/docs-artifacts/task_db13cd39/run-v2q3zl50/result.json`。
+- 光照沿用 `965faf9` 的阴影几何、GPU 光图和光照渲染定向检查，相关源码、夹具和验证脚本差异为空。历史原始目录已回收，依据为台账提交 `4b1d2a4`。双端与像素结果采用本轮实测。
+- 焦点沿用同候选的 277 项 Rust 通过、2 项原有忽略及 LegacyWake L0 对历史 `96f9ca6` Player 的 0 像素差。历史对照使用原回执的二进制，本轮重验双端像素、回调真值和归档。原焦点回执位于 `tmp/docs-artifacts/task_071f710d-receipt.json`。
+
+待复验两处 Editor 失败及被中断的脚本断言。原生队列保留物理键鼠与 Scene 拖拽、Xbox／DualSense 实机及漂移与断连、Windows 中文 TSF／IMM32 和多 DPI 候选窗、真实切窗与 Game 焦点交接、外部脚本编辑器跳转、桌面视觉走查及其他 GPU 适配器。
+
+## v2 批次 10 · 粒子场景持久化与双端保序渲染（`task_c34c3c62`）
+
+固定候选 `f3926be88f7d7873ee95ac8537283ca3b4dd1511`，集成基线 `ac3d1cd` 已含 CPU 内核 `f19c0db` 与台账 `10997f0`。合入来源为 `08e62cb`／`708710f`／`1d4d861`。CPU 内核、Inspector、预览与双端集成合计为批次 10 的一项功能，下一批沿用下列定向验收及独立回执。
 
 - `crates/me-scene/src/format*` 和 `crates/me-cli/src/build_cmd.rs` 持久化 Scene RON、Prefab、快照与 Windows 包的粒子作者参数和 Sprite 引用。当前主线的 Canvas 导航已使用 v13，本功能写入 v14／`MSCENE14`。保留 v2–v13 解码器。场景单测核对真实 v12 光照／Sprite／Tilemap 归档和旧 Editor 生成的 `crates/me-scene/tests/fixtures/canvas-navigation-v13.bin` 的焦点字段、绑定和读盘字节。非法参数可在场景中保留并修复，固定步会话在恢复快照后从 F0 开始。
 - `crates/me-{editor,player,render,vfx}/` 复用 `ParticlePlugin2D`、`initialize_particle_simulation_2d` 和 `particle_2d_assets`。按排序层、层内序、量化世界 Z、层级先序合并保序流，同实体同键依次 Tilemap、Sprite、粒子。粒子组内沿用年龄顺序，Alpha／Additive 在线性空间混合。无有效粒子 Quad 时保持原渲染路径。
