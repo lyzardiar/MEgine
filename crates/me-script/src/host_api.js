@@ -30,6 +30,10 @@
             isActive: read("isActive"),
             getInput: read("getInput"),
             getBodyVelocity2D: read("getBodyVelocity2D"),
+            physics2d: freeze({
+                allowOneWayPassThrough: (actor, platform, durationSec = 0.2) => call(token, "allowOneWayPassThrough", actor, platform, durationSec),
+                clearOneWayPassThrough: (actor) => call(token, "clearOneWayPassThrough", actor, true),
+            }),
             isGrounded2D: read("isGrounded2D"),
             getCanvasSize: read("getCanvasSize"),
             setBodyVelocity2D: write("setBodyVelocity2D"),

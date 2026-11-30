@@ -12,6 +12,8 @@ mod typescript_tests;
 
 #[path = "canvas_group_tests.rs"]
 mod canvas_group_tests;
+#[path = "one_way_tests.rs"]
+mod one_way_tests;
 
 struct Project(PathBuf);
 

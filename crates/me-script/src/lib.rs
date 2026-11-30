@@ -33,7 +33,7 @@ pub use codegen::generate_sdk_dts;
 pub use debug_protocol::*;
 pub use debug_rewrite::{DebugFunction, DebugModule, DebugRewrite, StatementSite, rewrite_script_module};
 pub use diagnostics::{DebugResumeAction, JsStackInspector, ScriptDebugHook, ScriptFault, ScriptFaultKind, ScriptLog, ScriptLogLevel, ScriptLogOrigin, SourceLocation, StackFrameMapper};
-pub use host_api::{NoScriptHostAdapter, ScriptHostAdapter};
+pub use host_api::{NoScriptHostAdapter, ScriptHostAdapter, ScriptOneWaySupport2D};
 pub use lifecycle::ScriptSlotStatus;
 pub use loader::{CachedTsTranspileLoader, LoadedScriptModule, RawJsSourceLoader, ScriptSourceLoader};
 pub use model::{ScriptComponents, ScriptEntityRef, ScriptFieldEntry, ScriptFieldValue, ScriptSlot};

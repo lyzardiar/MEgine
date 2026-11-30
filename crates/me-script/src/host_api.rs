@@ -6,6 +6,10 @@ use rquickjs::{Array, Ctx, Error, Exception, FromJs, Function, IntoJs, Object, P
 use std::{cell::{Cell, RefCell}, collections::{HashMap, HashSet}, rc::Rc};
 use crate::{CanvasGroupState, CanvasGroupWrite, canvas_group::{CanvasGroupLayoutChanged, GroupField, group_target}};
 
+#[path = "host_physics2d.rs"]
+mod physics2d;
+pub use physics2d::ScriptOneWaySupport2D;
+
 pub(crate) const MAX_TEXT_BYTES: usize = 16 * 1024;
 pub(crate) const LOGS_PER_FRAME: usize = 64;
 
@@ -30,6 +34,7 @@ pub trait ScriptHostAdapter {
     fn set_sprite_color(&self, _world: &mut World, _entity: Entity, _rgba: [f32; 4]) {}
 
     fn get_body_motion_2d(&self, _world: &World, _entity: Entity) -> Option<ScriptBodyMotion2D> { None }
+    fn one_way_support_2d(&self, _world: &World, _entity: Entity) -> ScriptOneWaySupport2D { ScriptOneWaySupport2D::Unsupported }
     fn apply_runtime_command(&self, _world: &mut World, _entity: Entity, _command: ScriptRuntimeCommand) {}
     fn trigger_enters_2d(&self, _world: &World, _cursor: &mut usize) -> Vec<(Entity, Entity)> { Vec::new() }
 
@@ -77,6 +82,7 @@ struct EntitySnapshot {
     toggle_on: Option<bool>,
     dropdown_value: Option<i32>,
     body_motion: Option<ScriptBodyMotion2D>,
+    one_way_support: ScriptOneWaySupport2D,
     canvas_size: Option<[f32; 2]>,
 }
 
@@ -102,6 +108,7 @@ impl Snapshot {
                 toggle_on: adapter.get_toggle_on(world, entity),
                 dropdown_value: adapter.get_dropdown_value(world, entity),
                 body_motion: adapter.get_body_motion_2d(world, entity),
+                one_way_support: adapter.one_way_support_2d(world, entity),
                 canvas_size: world.get::<crate::ScriptCanvasState>(entity).and_then(|canvas| canvas.logical_size),
             });
         }
@@ -265,7 +272,9 @@ impl HostBridge {
         })?;
         let factory: Function = ctx.eval(include_str!("host_api.js"))?;
         let bridge: Object = factory.call((call,))?;
-        ctx.globals().prop("ME", Property::from(bridge.get::<_, Object>("global")?))?;
+        let global: Object = bridge.get("global")?;
+        ctx.globals().prop("ME", Property::from(global.clone()))?;
+        ctx.globals().prop("me", Property::from(global))?;
         Ok(Persistent::save(ctx, bridge))
     }
 
@@ -365,6 +374,7 @@ fn dispatch<'js>(ctx: &Ctx<'js>, current: &RefCell<Option<Invocation>>, token: u
         (invocation.entity, invocation.snapshot.clone())
     };
     let a = a.unwrap_or_else(|| Value::new_undefined(ctx.clone()));
+    if let Some(result) = physics2d::dispatch(ctx, current, &snapshot, op, &a, b.as_ref(), notify.as_ref()) { return result; }
     if op == "getInput" { return snapshot.input.to_js(ctx).map(Object::into_value); }
     if op == "findEntityByName" {
         let name = String::from_js(ctx, a)?;
@@ -448,15 +458,23 @@ fn valid_invocation(invocation: Option<&Invocation>, token: u32) -> Option<&Invo
 pub(crate) fn parse_target<'js>(ctx: &Ctx<'js>, target: Value<'js>, default: Option<Entity>) -> rquickjs::Result<Option<Entity>> {
     if target.is_undefined() { return Ok(default); }
     if target.is_null() { return Ok(None); }
-    let target = target.as_object().ok_or_else(|| Exception::throw_type(ctx, "expected an entity reference"))?;
-    let half = |key| -> rquickjs::Result<u32> {
-        let number: f64 = target.get(key)?;
-        if !(0.0..=f64::from(u32::MAX)).contains(&number) || number.fract() != 0.0 {
-            return Err(Exception::throw_range(ctx, "invalid entity reference"));
-        }
-        Ok(number as u32)
+    parse_entity_ref(ctx, &target, true)
+}
+
+fn parse_entity_ref<'js>(ctx: &Ctx<'js>, target: &Value<'js>, strict: bool) -> rquickjs::Result<Option<Entity>> {
+    let Some(target) = target.as_object() else {
+        return if strict { Err(Exception::throw_type(ctx, "expected an entity reference")) } else { Ok(None) };
     };
-    Ok(Entity::try_from_bits(u64::from(half("lo")?) | (u64::from(half("hi")?) << 32)))
+    let half = |key| -> rquickjs::Result<Option<u32>> {
+        let value: Value = target.get(key)?;
+        let number = if strict { Some(f64::from_js(ctx, value)?) } else { value.as_number() };
+        let half = number.filter(|n| (0.0..=f64::from(u32::MAX)).contains(n) && n.fract() == 0.0);
+        if half.is_none() && strict { return Err(Exception::throw_range(ctx, "invalid entity reference")); }
+        Ok(half.map(|n| n as u32))
+    };
+    let Some(lo) = half("lo")? else { return Ok(None); };
+    let Some(hi) = half("hi")? else { return Ok(None); };
+    Ok(Entity::try_from_bits(u64::from(lo) | (u64::from(hi) << 32)))
 }
 
 fn parse_write<'js>(ctx: &Ctx<'js>, op: &str, target: Option<Entity>, value: Value<'js>, notify: Option<Value<'js>>) -> rquickjs::Result<Option<StagedOp>> {

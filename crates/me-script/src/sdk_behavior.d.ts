@@ -27,7 +27,14 @@ export interface ScriptInputSample {
     leftStick: ScriptVec2;
   }>[];
 }
+export interface ScriptPhysics2D {
+  /** Suppress support from one platform, or pass null for all one-way platforms. Defaults to 0.2 seconds. */
+  allowOneWayPassThrough(actorEntityId: EntityId, platformEntityIdOrNull: EntityId | null, durationSec?: number): boolean;
+  /** Remove all one-way pass-through requests for the actor. */
+  clearOneWayPassThrough(actorEntityId: EntityId): void;
+}
 export interface ScriptHostApi {
+  readonly physics2d: ScriptPhysics2D;
   getInput(): ScriptInputSample;
   getBodyVelocity2D(target?: EntityId | null): ScriptVec2 | null;
   getCanvasSize(target?: EntityId | null): ScriptVec2 | null;
@@ -143,4 +150,5 @@ export type BehaviourModule<F extends Record<string, ScriptFieldSchema> = Record
 } & ThisType<{[K in keyof F]: ScriptFieldTypes[F[K]["type"]]} & Record<string, unknown>>;
 declare global {
   const ME: ScriptHostApi;
+  const me: ScriptHostApi;
 }

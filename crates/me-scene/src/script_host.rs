@@ -2,10 +2,10 @@
 
 use crate::{DropdownOption, SceneName, UiButton, UiCanvas, UiDropdown, UiSlider, UiText, UiToggle, animation_2d::AnimationRuntime2D, normalize_dropdown_value, normalize_slider, record_keys::record_id};
 use me_base::Vec2;
-use me_ecs::{Entity, ParentEntity, World};
-use me_physics::{PhysicsEventKind, PhysicsEvents2D, PhysicsWorld2D, RigidBody2D};
+use me_ecs::{DetectChangesMut, Entity, ParentEntity, World};
+use me_physics::{OneWayPlatform2D, PhysicsEventKind, PhysicsEvents2D, PhysicsWorld2D, RigidBody2D};
 use me_render::{Light2D, Light2DKind, SpriteRenderer};
-use me_script::{CanvasControlCommand, CanvasControlValue, CanvasValueChange, ScriptBodyMotion2D, ScriptCanvasState, ScriptGameInput, ScriptHostAdapter, ScriptRuntimeCommand};
+use me_script::{CanvasControlCommand, CanvasControlValue, CanvasValueChange, ScriptBodyMotion2D, ScriptCanvasState, ScriptGameInput, ScriptHostAdapter, ScriptOneWaySupport2D, ScriptRuntimeCommand};
 
 pub struct SceneScriptHost;
 
@@ -13,7 +13,47 @@ pub struct SceneScriptHost;
 mod tests {
     use super::*;
     use crate::CanvasGroup;
+    use me_ecs::{LocalTransform, SceneActive, WorldTransform};
+    use me_physics::Collider2D;
     use me_script::{CanvasGroupState, CanvasGroupWrite};
+
+    #[test]
+    fn one_way_runtime_commands_apply_and_revalidate_live_scene() {
+        use ScriptRuntimeCommand::{AllowOneWayPassThrough2D, ClearOneWayPassThrough2D};
+        let mut world = World::new();
+        world.insert_resource(PhysicsWorld2D::default());
+        let host = SceneScriptHost;
+        let actor = world.spawn((LocalTransform::IDENTITY, WorldTransform::IDENTITY, Collider2D::default())).id();
+        let parent = world.spawn(SceneActive(true)).id();
+        let platform = world.spawn((LocalTransform::IDENTITY, WorldTransform::IDENTITY, Collider2D::default(), OneWayPlatform2D::default(), ParentEntity(parent))).id();
+        let accepts = |world: &World| world.resource::<PhysicsWorld2D>().is_one_way_pass_through_active(platform, actor);
+        let request = |world: &mut World| host.apply_runtime_command(world, actor, AllowOneWayPassThrough2D { platform: Some(platform), duration_sec: 0.0 });
+        assert_eq!(host.one_way_support_2d(&world, actor), ScriptOneWaySupport2D::Actor);
+        assert_eq!(host.one_way_support_2d(&world, platform), ScriptOneWaySupport2D::Platform);
+        request(&mut world);
+        assert!(accepts(&world));
+        host.apply_runtime_command(&mut world, actor, ClearOneWayPassThrough2D);
+        assert!(!accepts(&world));
+
+        world.get_mut::<Collider2D>(actor).unwrap().is_sensor = true;
+        request(&mut world);
+        assert!(!accepts(&world));
+        world.get_mut::<Collider2D>(actor).unwrap().is_sensor = false;
+        world.get_mut::<OneWayPlatform2D>(platform).unwrap().enabled = false;
+        request(&mut world);
+        assert!(!accepts(&world));
+        world.get_mut::<OneWayPlatform2D>(platform).unwrap().enabled = true;
+        world.get_mut::<SceneActive>(parent).unwrap().0 = false;
+        request(&mut world);
+        assert!(!accepts(&world));
+
+        assert!(world.despawn(platform));
+        let replacement = world.spawn((LocalTransform::IDENTITY, WorldTransform::IDENTITY, Collider2D::default(), OneWayPlatform2D::default())).id();
+        request(&mut world);
+        let physics = world.resource::<PhysicsWorld2D>();
+        assert!(!physics.is_one_way_pass_through_active(platform, actor));
+        assert!(!physics.is_one_way_pass_through_active(replacement, actor));
+    }
 
     #[test]
     fn canvas_group_adapter_normalizes_attached_group_and_preserves_noop_change_tick() {
@@ -102,6 +142,17 @@ impl ScriptHostAdapter for SceneScriptHost {
         Some(ScriptBodyMotion2D { velocity, grounded: physics.body_grounded(entity) })
     }
 
+    fn one_way_support_2d(&self, world: &World, entity: Entity) -> ScriptOneWaySupport2D {
+        if !world.contains_resource::<PhysicsWorld2D>() || !PhysicsWorld2D::can_allow_one_way_pass_through(world, entity, None, 0.0) {
+            return ScriptOneWaySupport2D::Unsupported;
+        }
+        if world.get::<OneWayPlatform2D>(entity).is_some_and(|platform| platform.enabled) {
+            ScriptOneWaySupport2D::Platform
+        } else {
+            ScriptOneWaySupport2D::Actor
+        }
+    }
+
     fn trigger_enters_2d(&self, world: &World, cursor: &mut usize) -> Vec<(Entity, Entity)> {
         let Some(events) = world.get_resource::<PhysicsEvents2D>() else { return Vec::new(); };
         let start = (*cursor).min(events.triggers.len());
@@ -117,6 +168,18 @@ impl ScriptHostAdapter for SceneScriptHost {
             }
             BodyFrozen2D(frozen) => {
                 if let Some(mut physics) = world.get_resource_mut::<PhysicsWorld2D>() { physics.set_body_frozen(entity, frozen); }
+            }
+            AllowOneWayPassThrough2D { platform, duration_sec } => {
+                world.try_resource_scope(|world, mut physics: me_ecs::Mut<PhysicsWorld2D>| {
+                    if physics.bypass_change_detection().allow_one_way_pass_through(world, entity, platform, duration_sec) { physics.set_changed(); }
+                });
+            }
+            ClearOneWayPassThrough2D => {
+                if !PhysicsWorld2D::can_allow_one_way_pass_through(world, entity, None, 0.0) { return; }
+                if let Some(mut physics) = world.get_resource_mut::<PhysicsWorld2D>()
+                    && physics.bypass_change_detection().clear_one_way_pass_through(entity) {
+                    physics.set_changed();
+                }
             }
             AnimatorFloat(name, value) => {
                 if let Some(mut runtime) = world.get_resource_mut::<AnimationRuntime2D>() && let Some(animator) = runtime.animator_mut(entity) {

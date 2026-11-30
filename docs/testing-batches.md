@@ -6,6 +6,13 @@ Author: MiYu。2026-10-23起执行，规则入口为[AGENTS.md](../AGENTS.md)。
 
 ## MEngine v2（`rewrite/v2` 分支）
 
+### 2D 单向平台脚本桥（`subtask_7fbdf28a`）
+
+- 路径为 `crates/me-script/src/{host_api.rs,host_api.js,host_physics2d.rs,runtime_api.rs,sdk_behavior.d.ts,lib.rs,lifecycle_tests.rs,one_way_tests.rs}` 和 `crates/me-scene/src/script_host.rs`。
+- `cargo test --locked -q -p me-script one_way` 通过 3 项，覆盖固定步前按序提交、默认 0.2 秒、零时长脉冲、明确 `null`、非法输入、目标删除和异常整批回滚。共用实体解析回归 `cargo test --locked -q -p me-script canvas_group_tests` 通过 4 项。
+- 合入原生下穿实现后运行 `cargo check --locked --message-format=short -p me-scene` 与 `cargo test --locked -q -p me-scene one_way_runtime_commands`，核对提交时的活动层级、碰撞体、平台启用态与实体世代。风险点为回调快照与实时场景之间的状态变化，以及无效指令造成额外唤醒。
+- 状态为待原生联编及单向平台整项批次验证。批次按单向平台整项计数。
+
 批次 4、批次 5 已结算通过，Canvas 2D 进入下一批。详见 [v2 批次 4 验证记录](#v2-批次-4-验证记录2026-11-30)。
 
 | 里程碑 / 任务 | 变更路径 | 验证范围与命令 | 实机结论与产物路径（Ultra 7 265K / RX 6800 XT, Release） | 状态 |

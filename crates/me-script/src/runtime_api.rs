@@ -14,6 +14,8 @@ pub struct ScriptBodyMotion2D {
 pub enum ScriptRuntimeCommand {
     BodyVelocity2D([f32; 2]),
     BodyFrozen2D(bool),
+    AllowOneWayPassThrough2D { platform: Option<Entity>, duration_sec: f32 },
+    ClearOneWayPassThrough2D,
     AnimatorFloat(String, f32),
     AnimatorBool(String, bool),
     AnimationPaused(bool),
