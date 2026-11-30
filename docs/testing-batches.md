@@ -45,6 +45,12 @@ Author: MiYu。2026-10-23起执行，规则入口为[AGENTS.md](../AGENTS.md)。
 - 样例 Player 离屏：`cargo build --locked -p me-player` 后用 `target/debug/me-player.exe --project . --scene assets/canvas-2d-mvp/scenes/Main.mscene.ron --width <宽> --height <高> --headless-capture <PNG>`。1280×720 使用 `--simulate-click 640,666`，1024×768 使用 `--simulate-click 512,717`。每次触发计数 1，Sprite 重叠采样均由 RGB `(6,182,212)` 变为 `(245,158,11)`，状态文本像素变化，徽章区域逐像素一致。本地产物位于 `tmp/docs-artifacts/canvas-2d-mvp/subtask_a6b63391/`。
 - 待批次验证：在同一集成版本上按规格 §7 验证 Editor 离屏 Game 视口的不同宽高比与渲染倍率、Play／Pause／Stop 状态恢复和现有 3D 场景兼容。重点风险为视口黑边输入、场景切换残留交互状态和透明图元混排。
 
+### 3D GPU 蒙皮固定步与 Animator 混合（`subtask_7f620276`）
+
+- 范围与风险：`crates/me-anim/src/{clip,controller,lib,skeleton,skinned}.rs`、`crates/me-anim/src/skinned/tests.rs`。重点核对导入通道时间、实例时钟隔离、状态 Motion 映射、首姿态与根变换。
+- 定向检查：`cargo test --locked -p me-anim`（6/6，含普通 Animator 和 Timeline）；`cargo clippy --locked -p me-anim --all-targets --no-deps -- -D warnings` 通过。60 Hz 在 F0、F29、Pause、Step、F30 检查 CPU 蒙皮，F30 两实例六点世界坐标及地面阴影投影容差 `1e-5`。结合烘焙提交 `8336470` 的 GLB 契约探针通过 1/1。命令、转换示例和日志在 `tmp/docs-artifacts/testing-batches/gpu-skinning-3d/subtask_7f620276/`。
+- 待批次：按 [双端技术验收](designs/gpu-skinning-3d.md#53-双端验收项目与复现命令) 和 [GS-01 到 GS-12](designs/gpu-skinning-3d-ue.md#62-实现后界面审核逐项检查表gs-01gs-12) 在同一候选核对场景持久化、Stop 恢复撤销栈与脏标、Editor 静态回退、Player 预检、主画面/深度/线框/阴影及 200px Inspector。状态为已定向验证，待双端集成。
+
 ### Frame Debugger Editor 面板与冻结视口（`subtask_5d2093b2`）
 
 - 范围为 `crates/me-editor/src/frame_debugger_*.rs`、同 crate 的 Dock、菜单、键鼠、Compositor、视口、场景／Play／资产生命周期接线，以及 `crates/me-gpu/src/viewport_blit.rs` 和 `crates/me-ui/src/paint.rs` 的预览合成接线。此项随 `task_4ace28ed` 合并计数。

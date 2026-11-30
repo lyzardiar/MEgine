@@ -4,20 +4,23 @@
 pub mod clip;
 pub mod controller;
 pub mod skeleton;
+mod skinned;
 
-pub use clip::{upsert_key, AnimationClip, AnimatorStateMachine, CurveInterpMode, JointTrack, TimelinePlayer};
+pub use clip::{upsert_key, AnimationClip, AnimatorStateMachine, CurveInterpMode, JointChannel, JointTrack, TimelinePlayer};
 pub use controller::{
     AnimatorController, AnimatorParam, AnimatorParamValue, AnimatorStateNode, AnimatorTransition,
     ConditionOp, ParamCondition,
 };
 pub use skeleton::{Joint, JointPose, Skeleton, SkinMatrices, SkinMatrixGpu};
 
+pub use skinned::{SkinClipStatus, SkinnedPlayback, sample_skin_pose};
+
 use me_app::{App, Plugin, Stage, Time};
-use me_ecs::{LocalTransform, Query, Res};
+use me_ecs::{LocalTransform, Query, Res, Without};
 
 pub fn update_animators_system(
     time: Res<Time>,
-    mut q: Query<(&Skeleton, &mut AnimatorStateMachine, &mut SkinMatrices)>,
+    mut q: Query<(&Skeleton, &mut AnimatorStateMachine, &mut SkinMatrices), Without<SkinnedPlayback>>,
 ) {
     let dt = time.delta_seconds;
     let mut rest = Vec::new();
@@ -29,14 +32,13 @@ pub fn update_animators_system(
     }
 }
 
-pub fn update_animator_controllers_system(
-    time: Res<Time>,
-    mut q: Query<(
-        &mut AnimatorController,
-        Option<&mut LocalTransform>,
-        Option<&mut AnimatorStateMachine>,
-    )>,
-) {
+type AnimatorControllerQuery = (
+    &'static mut AnimatorController,
+    Option<&'static mut LocalTransform>,
+    Option<&'static mut AnimatorStateMachine>,
+);
+
+pub fn update_animator_controllers_system(time: Res<Time>, mut q: Query<AnimatorControllerQuery, Without<SkinnedPlayback>>) {
     let dt = time.delta_seconds;
     for (mut ctrl, mut tr_opt, mut sm_opt) in &mut q {
         if let Some((next_state, fade_dur)) = ctrl.advance(dt, tr_opt.as_deref_mut())
@@ -72,6 +74,7 @@ impl Plugin for AnimPlugin {
                 update_animator_controllers_system,
                 update_animators_system,
                 update_timelines_system,
+                skinned::update_skinned_animators_system,
             ),
         );
     }
@@ -94,12 +97,14 @@ mod tests {
                     name: "root".into(),
                     parent: None,
                     inverse_bind_matrix: Mat4::IDENTITY,
+                    parent_transform: Mat4::IDENTITY,
                     rest_pose: JointPose::default(),
                 },
                 Joint {
                     name: "arm".into(),
                     parent: Some(0),
                     inverse_bind_matrix: Mat4::IDENTITY,
+                    parent_transform: Mat4::IDENTITY,
                     rest_pose: JointPose {
                         translation: Vec3::new(0.0, 1.0, 0.0),
                         ..Default::default()
@@ -113,24 +118,16 @@ mod tests {
             name: "idle".into(),
             duration: 1.0,
             looping: true,
-            tracks: vec![JointTrack {
-                joint_index: 0,
-                times: vec![0.0, 1.0],
-                poses: vec![JointPose::default(), JointPose::default()],
-            }],
+            tracks: vec![JointTrack::from_poses(0, &[0.0, 1.0], &[JointPose::default(), JointPose::default()])],
         });
         sm.add_clip(AnimationClip {
             name: "walk".into(),
             duration: 1.0,
             looping: true,
-            tracks: vec![JointTrack {
-                joint_index: 0,
-                times: vec![0.0, 1.0],
-                poses: vec![
-                    JointPose { translation: Vec3::new(2.0, 0.0, 0.0), ..Default::default() },
-                    JointPose { translation: Vec3::new(4.0, 0.0, 0.0), ..Default::default() },
-                ],
-            }],
+            tracks: vec![JointTrack::from_poses(0, &[0.0, 1.0], &[
+                JointPose { translation: Vec3::new(2.0, 0.0, 0.0), ..Default::default() },
+                JointPose { translation: Vec3::new(4.0, 0.0, 0.0), ..Default::default() },
+            ])],
         });
         sm.transition_to("walk", 0.2);
 
