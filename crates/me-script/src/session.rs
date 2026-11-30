@@ -1,0 +1,345 @@
+use crate::{
+    JsStackInspector, NoScriptHostAdapter, QuickJsVm, RawJsSourceLoader, ScriptDebugHook, ScriptError, ScriptFault, ScriptFaultKind,
+    ScriptHost, ScriptHostAdapter, ScriptLog, ScriptLogLevel, ScriptLogOrigin, ScriptSourceLoader, StackFrameMapper,
+    host_api::{Invocation, LOGS_PER_FRAME, ScriptTime},
+    lifecycle::{PlaySession, SlotKey, world_slots},
+};
+use me_ecs::{Entity, World};
+use std::{cell::RefCell, collections::{HashMap, VecDeque}, fmt, path::PathBuf, rc::Rc, sync::Arc};
+
+const LEGACY_PATH: &str = "mengine:legacy";
+const MAX_BUFFERED_LOGS: usize = 8192;
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum ScriptSessionMode { Editor, Player }
+
+pub struct ScriptSessionOptions {
+    pub project_root: PathBuf,
+    pub script_entry: Option<String>,
+    pub mode: ScriptSessionMode,
+    pub adapter: Rc<dyn ScriptHostAdapter>,
+    pub loader: Option<Arc<dyn ScriptSourceLoader>>,
+    pub stack_mapper: Option<Rc<dyn StackFrameMapper>>,
+    pub debug_hook: Option<Rc<RefCell<dyn ScriptDebugHook>>>,
+}
+
+impl ScriptSessionOptions {
+    pub fn editor(project_root: impl Into<PathBuf>, script_entry: Option<String>) -> Self {
+        Self {
+            project_root: project_root.into(), script_entry, mode: ScriptSessionMode::Editor,
+            adapter: Rc::new(NoScriptHostAdapter), loader: None, stack_mapper: None, debug_hook: None,
+        }
+    }
+
+    pub fn player(project_root: impl Into<PathBuf>, script_entry: Option<String>) -> Self {
+        Self { mode: ScriptSessionMode::Player, ..Self::editor(project_root, script_entry) }
+    }
+
+    pub fn with_adapter(mut self, adapter: impl ScriptHostAdapter + 'static) -> Self {
+        self.adapter = Rc::new(adapter);
+        self
+    }
+
+    fn source_loader(&self) -> Result<Arc<dyn ScriptSourceLoader>, ScriptError> {
+        if let Some(loader) = &self.loader { return Ok(loader.clone()); }
+        Ok(Arc::new(RawJsSourceLoader::new(&self.project_root)?))
+    }
+}
+
+#[derive(Debug)]
+pub struct ScriptPreflightError {
+    pub failures: Vec<ScriptLog>,
+}
+
+impl fmt::Display for ScriptPreflightError {
+    fn fmt(&self, output: &mut fmt::Formatter<'_>) -> fmt::Result {
+        writeln!(output, "script asset preflight failed")?;
+        for failure in &self.failures {
+            let origin = &failure.origin;
+            write!(output, "  {}", failure.formatted_message())?;
+            if let Some(bits) = origin.entity_bits {
+                write!(output, " (entity {} bits={bits})", origin.entity_name.as_deref().unwrap_or("<unnamed>"))?;
+            }
+            writeln!(output)?;
+        }
+        Ok(())
+    }
+}
+impl std::error::Error for ScriptPreflightError {}
+
+#[derive(Debug, thiserror::Error)]
+pub enum ScriptSessionStartError {
+    #[error(transparent)]
+    Preflight(#[from] ScriptPreflightError),
+    #[error(transparent)]
+    Host(#[from] ScriptError),
+}
+
+/// Check assigned assets and the explicitly resolved entry. This does not evaluate JavaScript.
+pub fn preflight(world: &mut World, options: &ScriptSessionOptions) -> Result<(), ScriptPreflightError> {
+    let loader = options.source_loader().map_err(|error| ScriptPreflightError {
+        failures: vec![fault_log(ScriptLogOrigin { script_path: options.project_root.display().to_string(), hook: "preflight".into(), ..Default::default() }, &to_fault(error, "project"))],
+    })?;
+    preflight_with(world, options, loader.as_ref())
+}
+
+fn preflight_with(world: &mut World, options: &ScriptSessionOptions, loader: &dyn ScriptSourceLoader) -> Result<(), ScriptPreflightError> {
+    let mut failures = Vec::new();
+    let slots = world_slots(world);
+    let origin = |path: &str, entity, slot_id| origin(world, options.adapter.as_ref(), path, entity, slot_id, "preflight");
+    if let Some(entry) = options.script_entry.as_deref().filter(|entry| !entry.is_empty())
+        && let Err(error) = loader.preflight(None, entry)
+    {
+        failures.push(fault_log(origin(entry, None, None), &to_fault(error, entry)));
+    }
+    for (key, slot) in slots {
+        if is_unassigned(&slot) { continue; }
+        if let Err(error) = loader.preflight(slot.script_guid, &slot.script_path) {
+            failures.push(fault_log(origin(&slot.script_path, Some(key.0), Some(key.1)), &to_fault(error, &slot.script_path)));
+        }
+    }
+    if failures.is_empty() { Ok(()) } else { Err(ScriptPreflightError { failures }) }
+}
+
+/// Create the Play VM and execute initial Awake/Enable before Canvas enters Play.
+/// The project host supplies the validated root and its resolved optional entry.
+pub fn begin_play_session(world: &mut World, options: ScriptSessionOptions) -> Result<(), ScriptSessionStartError> {
+    let loader = options.source_loader()?;
+    if options.mode == ScriptSessionMode::Player { preflight_with(world, &options, loader.as_ref())?; }
+    let mut next = ScriptHost::new()?;
+    if let Some(mut previous) = world.remove_non_send::<ScriptHost>() {
+        shutdown(world, &mut previous);
+        next.diagnostics.queue = std::mem::take(&mut previous.diagnostics.queue);
+    }
+    next.enabled = true;
+    next.vm.configure_loader(loader.clone());
+    let mut session = PlaySession::new(options.adapter, loader);
+    next.diagnostics.mapper = options.stack_mapper;
+    next.diagnostics.debug_hook = options.debug_hook;
+    next.diagnostics.begin_frame(ScriptTime::read(world).frame);
+    if let Some(entry) = options.script_entry.as_deref().filter(|entry| !entry.is_empty()) {
+        session.global_path = entry.to_owned();
+        let result = session.loader.load(None, entry).and_then(|source| {
+            session.global_path = source.module_specifier;
+            next.vm.eval_named(&source.executable_js, &session.global_path).map_err(Into::into)
+        });
+        if let Err(error) = result {
+            let origin = origin(world, session.adapter.as_ref(), &session.global_path, None, None, "script_entry");
+            next.diagnostics.fault(origin, to_fault(error, &session.global_path), true, false);
+        }
+    }
+    session.synchronize(world, &mut next.vm, &mut next.diagnostics);
+    next.session = Some(session);
+    world.insert_non_send(next);
+    Ok(())
+}
+
+/// Run reverse-order teardown, destroy the VM and retain pending logs for the host to drain.
+pub fn end_play_session(world: &mut World) {
+    let Some(mut host) = world.remove_non_send::<ScriptHost>() else { return; };
+    if !host.enabled {
+        world.insert_non_send(host);
+        return;
+    }
+    shutdown(world, &mut host);
+    match QuickJsVm::new() {
+        Ok(vm) => {
+            host.vm = vm;
+            host.enabled = false;
+            host.last_metrics = Default::default();
+            host.diagnostics.mapper = None;
+            host.diagnostics.debug_hook = None;
+            world.insert_non_send(host);
+        }
+        Err(error) => tracing::error!(%error, "failed to recreate idle script host"),
+    }
+}
+
+fn shutdown(world: &mut World, host: &mut ScriptHost) {
+    host.vm.script.host.invalidate_snapshot();
+    if let Some(mut session) = host.session.take() {
+        session.stop(world, &mut host.vm, &mut host.diagnostics);
+    }
+    host.diagnostics.pause_requested = false;
+}
+
+/// Apply runtime field edits and reconcile activation immediately at an external mutation boundary.
+pub fn sync_play_session(world: &mut World) {
+    with_host(world, |host, world| {
+        if let Some(session) = &mut host.session { session.synchronize(world, &mut host.vm, &mut host.diagnostics); }
+    });
+}
+
+pub fn call_canvas_global_callback(world: &mut World, entity: Entity, fn_name: &str, count: u32) -> Result<(), ScriptError> {
+    with_host(world, |host, world| invoke_global(host, world, entity, fn_name, count)).unwrap_or(Ok(()))
+}
+
+pub fn call_canvas_entity_click(world: &mut World, entity: Entity, count: u32) {
+    with_host(world, |host, world| invoke_entity(host, world, entity, count));
+}
+
+/// Dispatch the legacy binding first, then all eligible component slots even when it fails.
+pub fn dispatch_canvas_click(world: &mut World, entity: Entity, count: u32, fn_name: Option<&str>) -> Result<(), ScriptError> {
+    with_host(world, |host, world| {
+        let result = fn_name.map_or(Ok(()), |name| invoke_global(host, world, entity, name, count));
+        invoke_entity(host, world, entity, count);
+        result
+    }).unwrap_or(Ok(()))
+}
+
+fn invoke_entity(host: &mut ScriptHost, world: &mut World, entity: Entity, count: u32) {
+    if let Some(session) = &mut host.session { session.click(world, &mut host.vm, &mut host.diagnostics, entity, count); }
+}
+
+fn invoke_global(host: &mut ScriptHost, world: &mut World, entity: Entity, fn_name: &str, count: u32) -> Result<(), ScriptError> {
+    let adapter: &dyn ScriptHostAdapter = host.session.as_ref().map_or(&NoScriptHostAdapter as &dyn ScriptHostAdapter, |session| session.adapter.as_ref());
+    let path = host.session.as_ref().map_or(LEGACY_PATH, |session| session.global_path.as_str());
+    let origin = origin(world, adapter, path, Some(entity), None, fn_name);
+    host.vm.script.host.begin(world, adapter, Some(entity));
+    let result = host.vm.invoke_global_click(fn_name, entity, count, path);
+    let invocation = host.vm.script.host.finish();
+    let changed_active = finish_callback(world, &mut host.vm, &mut host.diagnostics, adapter, origin, invocation, result, false)?;
+    if changed_active && let Some(session) = &mut host.session {
+        session.synchronize(world, &mut host.vm, &mut host.diagnostics);
+    }
+    Ok(())
+}
+
+pub(crate) fn with_host<T>(world: &mut World, call: impl FnOnce(&mut ScriptHost, &mut World) -> T) -> Option<T> {
+    let mut host = world.remove_non_send::<ScriptHost>()?;
+    let result = if host.enabled {
+        host.vm.script.host.invalidate_snapshot();
+        host.diagnostics.begin_frame(ScriptTime::read(world).frame);
+        Some(call(&mut host, world))
+    } else {
+        None
+    };
+    world.insert_non_send(host);
+    result
+}
+
+pub(crate) fn is_unassigned(slot: &crate::ScriptSlot) -> bool { slot.script_guid.is_none() && slot.script_path.is_empty() }
+
+pub(crate) fn origin(world: &World, adapter: &dyn ScriptHostAdapter, path: &str, entity: Option<Entity>, slot_id: Option<u32>, hook: &str) -> ScriptLogOrigin {
+    ScriptLogOrigin {
+        frame: ScriptTime::read(world).frame,
+        entity_stable_id: entity.and_then(|entity| adapter.entity_stable_id(world, entity)),
+        entity_bits: entity.map(Entity::to_bits),
+        entity_name: entity.and_then(|entity| adapter.entity_name(world, entity)).map(str::to_owned),
+        slot_id,
+        script_path: path.to_owned(),
+        hook: hook.to_owned(),
+        ..Default::default()
+    }
+}
+
+pub(crate) fn to_fault(error: ScriptError, path: &str) -> ScriptFault {
+    match error {
+        ScriptError::Fault(fault) => fault,
+        error => ScriptFault::new(ScriptFaultKind::RuntimeException, path, error.to_string()),
+    }
+}
+
+pub(crate) fn fault_origin(mut origin: ScriptLogOrigin, fault: &ScriptFault) -> ScriptLogOrigin {
+    if let Some(location) = &fault.location {
+        origin.line = Some(location.line);
+        origin.col = (location.col != 0).then_some(location.col);
+    }
+    origin.source_location = fault.location.clone();
+    origin.stack_trace = fault.stack_trace.clone();
+    origin
+}
+
+fn fault_log(origin: ScriptLogOrigin, fault: &ScriptFault) -> ScriptLog {
+    ScriptLog { level: ScriptLogLevel::Error, message: fault.message.clone(), origin: fault_origin(origin, fault), fault_kind: Some(fault.kind) }
+}
+
+#[derive(Default)]
+pub(crate) struct ScriptDiagnostics {
+    queue: VecDeque<ScriptLog>,
+    pub pause_requested: bool,
+    frame: u64,
+    log_counts: HashMap<(Option<u64>, Option<u32>), usize>,
+    pub mapper: Option<Rc<dyn StackFrameMapper>>,
+    pub debug_hook: Option<Rc<RefCell<dyn ScriptDebugHook>>>,
+}
+
+impl ScriptDiagnostics {
+    pub fn drain(&mut self) -> Vec<ScriptLog> { self.queue.drain(..).collect() }
+
+    pub fn begin_frame(&mut self, frame: u64) {
+        if self.frame != frame {
+            self.frame = frame;
+            self.log_counts.clear();
+        }
+    }
+
+    fn push(&mut self, log: ScriptLog) {
+        let message = log.formatted_message();
+        match log.level {
+            ScriptLogLevel::Info => tracing::info!(%message),
+            ScriptLogLevel::Warn => tracing::warn!(%message),
+            ScriptLogLevel::Error => tracing::error!(%message),
+        }
+        if self.queue.len() == MAX_BUFFERED_LOGS { self.queue.pop_front(); }
+        self.queue.push_back(log);
+    }
+
+    pub fn diagnostic(&mut self, origin: ScriptLogOrigin, level: ScriptLogLevel, message: String) {
+        self.push(ScriptLog { level, origin, message, fault_kind: None });
+    }
+
+    pub fn callback_logs(&mut self, origin: &ScriptLogOrigin, invocation: &mut Invocation) {
+        for (level, message) in invocation.logs.drain(..) {
+            let key = (origin.entity_bits.filter(|_| origin.slot_id.is_some()), origin.slot_id);
+            let count = self.log_counts.entry(key).or_default();
+            if *count > LOGS_PER_FRAME { continue; }
+            *count += 1;
+            if *count == LOGS_PER_FRAME + 1 {
+                self.diagnostic(origin.clone(), ScriptLogLevel::Warn, "Rate limit 64 logs/frame reached; remaining logs dropped this frame".into());
+            } else {
+                self.diagnostic(origin.clone(), level, message);
+            }
+        }
+    }
+
+    pub fn fault(&mut self, origin: ScriptLogOrigin, mut fault: ScriptFault, emit: bool, pause: bool) -> ScriptFault {
+        if let Some(mapper) = &self.mapper { fault.map_stack(mapper.as_ref()); }
+        if emit {
+            if let Some(hook) = &self.debug_hook {
+                // Debugger callbacks run outside the watchdog's JS execution interval.
+                hook.borrow_mut().on_exception_thrown(fault.location.as_ref(), &fault.message, true, &UnavailableStack);
+            }
+            self.push(fault_log(origin, &fault));
+        }
+        self.pause_requested |= pause;
+        fault
+    }
+
+    pub fn module_evaluated(&mut self, path: &str, line_count: u32) {
+        if let Some(hook) = &self.debug_hook { hook.borrow_mut().on_module_evaluated(path, (1, line_count.max(1))); }
+    }
+}
+
+struct UnavailableStack;
+impl JsStackInspector for UnavailableStack {}
+
+pub(crate) fn finish_callback(
+    world: &mut World, vm: &mut QuickJsVm, diagnostics: &mut ScriptDiagnostics,
+    adapter: &dyn ScriptHostAdapter, origin: ScriptLogOrigin, mut invocation: Invocation,
+    result: Result<(), ScriptFault>, pause: bool,
+) -> Result<bool, ScriptFault> {
+    diagnostics.callback_logs(&origin, &mut invocation);
+    let result = result.and_then(|_| match invocation.invalid() {
+        Some(reason) => Err(ScriptFault::new(ScriptFaultKind::RuntimeException, &origin.script_path, reason)),
+        None => Ok(()),
+    });
+    match result {
+        Ok(()) => Ok(vm.script.host.commit(invocation, world, adapter)),
+        Err(fault) => Err(diagnostics.fault(origin, fault, true, pause)),
+    }
+}
+
+pub(crate) fn slot_origin(world: &World, adapter: &dyn ScriptHostAdapter, key: SlotKey, path: &str) -> ScriptLogOrigin {
+    origin(world, adapter, path, Some(key.0), Some(key.1), "load")
+}

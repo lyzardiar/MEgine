@@ -1,0 +1,316 @@
+use crate::{
+    QuickJsVm, ScriptComponents, ScriptEntityRef, ScriptFault, ScriptHostAdapter, ScriptLogLevel, ScriptLogOrigin, ScriptSlot, ScriptSourceLoader,
+    host_api::ScriptTime,
+    session::{ScriptDiagnostics, fault_origin, finish_callback, is_unassigned, origin, slot_origin, to_fault},
+    vm_runtime::{Behavior, Hook, Instance, ResolvedField, SlotCallback, live_entities},
+};
+use me_base::AssetGuid;
+use me_ecs::{Entity, HierarchyOrder, SceneHierarchy, World, bevy_ecs::system::SystemState};
+use std::{collections::{HashMap, HashSet}, rc::Rc, sync::Arc};
+
+pub(crate) type SlotKey = (Entity, u32);
+
+#[derive(Clone, Debug, Default)]
+pub struct ScriptSlotStatus {
+    pub awake_called: bool,
+    pub currently_enabled: bool,
+    pub start_called: bool,
+    pub fault: Option<ScriptFault>,
+    pub fault_origin: Option<ScriptLogOrigin>,
+}
+
+struct TrackedSlot {
+    assignment: (Option<AssetGuid>, String),
+    enabled: bool,
+    origin: ScriptLogOrigin,
+    status: ScriptSlotStatus,
+    instance: Option<(Behavior, Instance)>,
+    fields: Vec<ResolvedField>,
+    warnings: Vec<String>,
+}
+
+impl TrackedSlot {
+    fn mark_fault(&mut self, origin: ScriptLogOrigin, fault: ScriptFault) {
+        self.status.currently_enabled = false;
+        self.status.fault_origin = Some(fault_origin(origin, &fault));
+        self.status.fault = Some(fault);
+    }
+
+    fn eligible(&self) -> bool {
+        self.enabled && self.instance.is_some() && self.status.fault.is_none()
+    }
+}
+
+pub(crate) struct PlaySession {
+    pub adapter: Rc<dyn ScriptHostAdapter>,
+    pub loader: Arc<dyn ScriptSourceLoader>,
+    pub global_path: String,
+    slots: HashMap<SlotKey, TrackedSlot>,
+    order: Vec<SlotKey>,
+    reported_module_faults: HashSet<String>,
+}
+
+impl PlaySession {
+    pub fn new(adapter: Rc<dyn ScriptHostAdapter>, loader: Arc<dyn ScriptSourceLoader>) -> Self {
+        Self {
+            adapter, loader, global_path: "mengine:legacy".into(),
+            slots: HashMap::new(), order: Vec::new(), reported_module_faults: HashSet::new(),
+        }
+    }
+
+    pub fn status(&self, entity: Entity, slot_id: u32) -> Option<&ScriptSlotStatus> {
+        self.slots.get(&(entity, slot_id)).map(|slot| &slot.status)
+    }
+
+    pub fn synchronize(&mut self, world: &mut World, vm: &mut QuickJsVm, diagnostics: &mut ScriptDiagnostics) {
+        let slots = world_slots(world);
+        let present: HashMap<_, _> = slots.iter().filter(|(_, slot)| !is_unassigned(slot)).map(|(key, slot)| (*key, slot)).collect();
+        let previous = std::mem::take(&mut self.order);
+        for key in previous.into_iter().rev() {
+            let keep = present.get(&key).is_some_and(|slot| {
+                self.slots.get(&key).is_some_and(|running| running.assignment.0 == slot.script_guid && running.assignment.1 == slot.script_path)
+            });
+            if !keep { self.destroy(world, vm, diagnostics, key); }
+        }
+
+        let mut live = None;
+        let mut seen = HashSet::new();
+        for (key, slot) in slots {
+            if is_unassigned(&slot) || !seen.insert(key) { continue; }
+            if !self.slots.contains_key(&key) { self.register(world, vm, diagnostics, key, &slot); }
+            self.order.push(key);
+            let running = self.slots.get_mut(&key).unwrap();
+            running.enabled = slot.enabled;
+            if running.status.fault.is_some() { continue; }
+            let Some((behavior, instance)) = &running.instance else { continue; };
+            let (fields, warnings) = behavior.schema.merged(&slot.fields);
+            if warnings != running.warnings {
+                for message in &warnings {
+                    if !running.warnings.contains(message) {
+                        diagnostics.diagnostic(slot_origin(world, self.adapter.as_ref(), key, &running.origin.script_path), ScriptLogLevel::Warn, message.clone());
+                    }
+                }
+                running.warnings = warnings;
+            }
+            let fields: Vec<_> = fields.into_iter().map(|field| {
+                let entity = match field.value {
+                    crate::ScriptFieldValue::EntityRef(reference) => match reference {
+                        ScriptEntityRef::Entity(stable) => live.get_or_insert_with(|| live_entities(world, self.adapter.as_ref())).get(&stable).copied(),
+                        _ => reference.target(world),
+                    },
+                    _ => None,
+                };
+                ResolvedField { field, entity }
+            }).collect();
+            let changed: Vec<_> = fields.iter().enumerate().filter(|(index, field)| running.fields.get(*index) != Some(*field))
+                .map(|(_, field)| field.clone()).collect();
+            if !changed.is_empty() {
+                let path = &running.origin.script_path;
+                if let Err(fault) = vm.inject_fields(instance, path, &changed) {
+                    let origin = origin(world, self.adapter.as_ref(), path, Some(key.0), Some(key.1), "fields");
+                    let fault = diagnostics.fault(origin.clone(), fault, true, true);
+                    running.mark_fault(origin, fault);
+                }
+            }
+            running.fields = fields;
+        }
+        self.reconcile(world, vm, diagnostics);
+    }
+
+    fn register(&mut self, world: &World, vm: &mut QuickJsVm, diagnostics: &mut ScriptDiagnostics, key: SlotKey, slot: &ScriptSlot) {
+        let mut running = TrackedSlot {
+            assignment: (slot.script_guid, slot.script_path.clone()), enabled: slot.enabled,
+            origin: slot_origin(world, self.adapter.as_ref(), key, &slot.script_path), status: ScriptSlotStatus::default(),
+            instance: None, fields: Vec::new(), warnings: Vec::new(),
+        };
+        let result = self.loader.load(slot.script_guid, &slot.script_path);
+        match result {
+            Ok(module) => {
+                let path = module.module_specifier.clone();
+                let lines = module.executable_js.lines().count() as u32;
+                running.origin.script_path = path.clone();
+                if slot.script_guid.is_some() && !slot.script_path.is_empty() && slot.script_path.replace('\\', "/") != path {
+                    diagnostics.diagnostic(running.origin.clone(), ScriptLogLevel::Info, format!("Moved -> {path} (updates on Save)"));
+                }
+                let (result, first) = vm.load_behavior(module);
+                match result {
+                    Ok(behavior) => {
+                        if first { diagnostics.module_evaluated(&path, lines); }
+                        match vm.instantiate(&behavior) {
+                            Ok(instance) => running.instance = Some((behavior, instance)),
+                            Err(fault) => {
+                                let fault = diagnostics.fault(running.origin.clone(), fault, true, false);
+                                running.mark_fault(running.origin.clone(), fault);
+                            }
+                        }
+                    }
+                    Err(fault) => {
+                        let emit = self.reported_module_faults.insert(path);
+                        let fault = diagnostics.fault(running.origin.clone(), fault, emit, false);
+                        running.mark_fault(running.origin.clone(), fault);
+                    }
+                }
+            }
+            Err(error) => {
+                let fault = diagnostics.fault(running.origin.clone(), to_fault(error, &slot.script_path), true, false);
+                running.mark_fault(running.origin.clone(), fault);
+            }
+        }
+        self.slots.insert(key, running);
+    }
+
+    fn reconcile(&mut self, world: &mut World, vm: &mut QuickJsVm, diagnostics: &mut ScriptDiagnostics) {
+        let mut disabled = HashSet::new();
+        let mut enabled = HashSet::new();
+        let order = self.order.clone();
+        let mut active = active_slots(world, &order);
+        loop {
+            let mut changed = false;
+            for &key in order.iter().rev() {
+                let slot = &self.slots[&key];
+                if slot.status.currently_enabled && (!slot.eligible() || !active.contains(&key.0)) && disabled.insert(key) {
+                    self.slots.get_mut(&key).unwrap().status.currently_enabled = false;
+                    if self.call(world, vm, diagnostics, key, Hook::Disable, 0) {
+                        active = active_slots(world, &order);
+                        changed = true;
+                    }
+                }
+            }
+            for &key in &order {
+                let slot = &self.slots[&key];
+                if slot.status.currently_enabled || !slot.eligible() || !active.contains(&key.0) || !enabled.insert(key) { continue; }
+                if !slot.status.awake_called {
+                    self.slots.get_mut(&key).unwrap().status.awake_called = true;
+                    if self.call(world, vm, diagnostics, key, Hook::Awake, 0) {
+                        active = active_slots(world, &order);
+                        changed = true;
+                    }
+                }
+                if self.slots[&key].eligible() && active.contains(&key.0) {
+                    self.slots.get_mut(&key).unwrap().status.currently_enabled = true;
+                    if self.call(world, vm, diagnostics, key, Hook::Enable, 0) {
+                        active = active_slots(world, &order);
+                        changed = true;
+                    }
+                }
+            }
+            // A callback can trigger a second pass. Each slot gets at most one enable and
+            // one disable at this boundary, so mutually toggling scripts cannot stall a frame.
+            if !changed { break; }
+        }
+    }
+
+    fn run_phase(&mut self, world: &mut World, vm: &mut QuickJsVm, diagnostics: &mut ScriptDiagnostics, hook: Hook) {
+        self.synchronize(world, vm, diagnostics);
+        let deferred = matches!(hook, Hook::Update);
+        let order = self.order.clone();
+        let mut active = active_slots(world, &order);
+        for &key in &order {
+            if !self.slots[&key].status.currently_enabled || !active.contains(&key.0) { continue; }
+            let changed_start = !self.slots[&key].status.start_called && {
+                self.slots.get_mut(&key).unwrap().status.start_called = true;
+                self.call(world, vm, diagnostics, key, Hook::Start, 0)
+            };
+            if changed_start {
+                if !deferred { self.reconcile(world, vm, diagnostics); }
+                active = active_slots(world, &order);
+            }
+            if self.slots[&key].status.currently_enabled && active.contains(&key.0) && self.call(world, vm, diagnostics, key, hook, 0) {
+                if !deferred { self.reconcile(world, vm, diagnostics); }
+                active = active_slots(world, &order);
+            }
+        }
+    }
+
+    pub fn fixed_update(&mut self, world: &mut World, vm: &mut QuickJsVm, diagnostics: &mut ScriptDiagnostics) {
+        self.run_phase(world, vm, diagnostics, Hook::FixedUpdate);
+    }
+
+    pub fn update(&mut self, world: &mut World, vm: &mut QuickJsVm, diagnostics: &mut ScriptDiagnostics) -> crate::ScriptTickMetrics {
+        self.run_phase(world, vm, diagnostics, Hook::Update);
+        let origin = origin(world, self.adapter.as_ref(), &self.global_path, None, None, "onBatchUpdate");
+        let dt = ScriptTime::read(world).dt;
+        let metrics = match vm.tick_batch(world, dt, self.adapter.as_ref(), &self.global_path, |invocation| diagnostics.callback_logs(&origin, invocation)) {
+            Ok(metrics) => metrics,
+            Err(error) => {
+                diagnostics.fault(origin, to_fault(error, &self.global_path), true, false);
+                crate::ScriptTickMetrics::default()
+            }
+        };
+        self.reconcile(world, vm, diagnostics);
+        metrics
+    }
+
+    pub fn click(&mut self, world: &mut World, vm: &mut QuickJsVm, diagnostics: &mut ScriptDiagnostics, entity: Entity, count: u32) {
+        self.synchronize(world, vm, diagnostics);
+        for key in self.order.iter().copied().filter(|key| key.0 == entity).collect::<Vec<_>>() {
+            if self.slots[&key].status.currently_enabled && self.call(world, vm, diagnostics, key, Hook::Click, count) {
+                self.reconcile(world, vm, diagnostics);
+            }
+        }
+    }
+
+    fn call(&mut self, world: &mut World, vm: &mut QuickJsVm, diagnostics: &mut ScriptDiagnostics, key: SlotKey, hook: Hook, click_count: u32) -> bool {
+        let slot = self.slots.get_mut(&key).unwrap();
+        if slot.status.fault.is_some() { return false; }
+        let Some((behavior, instance)) = &slot.instance else { return false; };
+        if !behavior.has_hook(hook) { return false; }
+
+        let time = ScriptTime::read(world);
+        let (entity, slot_id) = key;
+        let adapter = self.adapter.as_ref();
+        let mut origin = origin(world, adapter, &slot.origin.script_path, Some(entity), Some(slot_id), hook.name());
+        if origin.entity_name.is_none() { origin.entity_name.clone_from(&slot.origin.entity_name); }
+        if origin.entity_stable_id.is_none() { origin.entity_stable_id = slot.origin.entity_stable_id; }
+        let token = vm.script.host.begin(world, adapter, Some(entity));
+        let result = vm.call_behavior(instance, behavior, SlotCallback { hook, token, entity, slot_id, time, click_count });
+        let invocation = vm.script.host.finish();
+        match finish_callback(world, vm, diagnostics, adapter, origin.clone(), invocation, result, true) {
+            Ok(changed) => changed,
+            Err(fault) => {
+                slot.mark_fault(origin, fault);
+                false
+            }
+        }
+    }
+
+    fn destroy(&mut self, world: &mut World, vm: &mut QuickJsVm, diagnostics: &mut ScriptDiagnostics, key: SlotKey) {
+        let Some(slot) = self.slots.get_mut(&key) else { return; };
+        if slot.status.currently_enabled {
+            slot.status.currently_enabled = false;
+            self.call(world, vm, diagnostics, key, Hook::Disable, 0);
+        }
+        if self.slots[&key].status.awake_called {
+            self.call(world, vm, diagnostics, key, Hook::Destroy, 0);
+        }
+        self.slots.remove(&key);
+    }
+
+    pub fn stop(&mut self, world: &mut World, vm: &mut QuickJsVm, diagnostics: &mut ScriptDiagnostics) {
+        let current: Vec<_> = world_slots(world).into_iter().map(|(key, _)| key).collect();
+        let present: HashSet<_> = current.iter().copied().collect();
+        for key in std::mem::take(&mut self.order).into_iter().rev().filter(|key| !present.contains(key)).chain(current.into_iter().rev()) {
+            self.destroy(world, vm, diagnostics, key);
+        }
+    }
+}
+
+pub(crate) fn world_slots(world: &mut World) -> Vec<(SlotKey, ScriptSlot)> {
+    let mut query = world.query::<(Entity, Option<&HierarchyOrder>, &ScriptComponents)>();
+    let mut entities: Vec<_> = query.iter(world).collect();
+    entities.sort_unstable_by_key(|(entity, order, _)| (order.map_or(u32::MAX, |order| order.0), entity.to_bits()));
+    entities.into_iter().flat_map(|(entity, _, component)| component.slots.iter().map(move |slot| ((entity, slot.slot_id), slot.clone()))).collect()
+}
+
+fn active_slots(world: &mut World, order: &[SlotKey]) -> HashSet<Entity> {
+    let mut state: SystemState<SceneHierarchy> = SystemState::new(world);
+    let hierarchy = state.get(world).expect("scene hierarchy query is available");
+    let mut active = HashSet::new();
+    let mut previous = None;
+    for &(entity, _) in order {
+        if previous == Some(entity) { continue; }
+        previous = Some(entity);
+        if hierarchy.is_active(entity) { active.insert(entity); }
+    }
+    active
+}

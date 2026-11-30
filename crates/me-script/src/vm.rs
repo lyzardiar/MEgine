@@ -4,10 +4,11 @@
 //! Zero `serde_json` dependency on the script hot path.
 
 use me_ecs::{
-    apply_pod_transform_commands, pack_pod_transforms, LocalTransform, PackedEntityTransform,
+    pack_pod_transforms, LocalTransform, PackedEntityTransform,
     SetPositionCommand, SetTransformCommand, World, OP_SET_LOCAL_POSITION, OP_SET_LOCAL_TRANSFORM,
 };
-use rquickjs::{ArrayBuffer, Context, Function, Runtime, Value};
+use crate::{NoScriptHostAdapter, ScriptFault, ScriptFaultKind, ScriptHostAdapter, diagnostics::{Watchdog, js_fault}, host_api::Invocation, vm_runtime::{VmRuntime, ensure_synchronous}};
+use rquickjs::{ArrayBuffer, Context, Function, Runtime, Value, context::EvalOptions, function::This};
 use std::time::Instant;
 
 /// Command record stride in bytes: 8B `PodCommandHeader` + 56B `SetTransformCommand` = 64B.
@@ -15,6 +16,8 @@ pub const TRANSFORM_CMD_STRIDE_BYTES: usize = 64;
 
 #[derive(Debug, thiserror::Error)]
 pub enum ScriptError {
+    #[error(transparent)]
+    Fault(#[from] ScriptFault),
     #[error("QuickJS runtime error: {0}")]
     Js(String),
     #[error("missing script entry point `{0}`")]
@@ -55,8 +58,10 @@ pub trait ScriptVm {
 
 /// QuickJS-NG scripting runtime using safe POD ArrayBuffer copies and a reusable command ring.
 pub struct QuickJsVm {
-    _runtime: Runtime,
-    context: Context,
+    pub(crate) script: VmRuntime,
+    pub(crate) context: Context,
+    pub(crate) runtime: Runtime,
+    watchdog: Watchdog,
     packed_transforms: Vec<PackedEntityTransform>,
     cmd_capacity: usize,
     reload_generation: u64,
@@ -64,21 +69,28 @@ pub struct QuickJsVm {
 
 impl QuickJsVm {
     pub fn new() -> Result<Self, ScriptError> {
+        let mut vm = Self::with_memory_limit(128 * 1024 * 1024)?;
+        vm.install_sdk_constants()?;
+        vm.install_host()?;
+        vm.ensure_command_buffer(1024 * TRANSFORM_CMD_STRIDE_BYTES)?;
+        Ok(vm)
+    }
+
+    pub(crate) fn with_memory_limit(bytes: usize) -> Result<Self, ScriptError> {
         let runtime = Runtime::new().map_err(|e| ScriptError::Js(e.to_string()))?;
-        // Generous 128 MiB limit for batch TypedArray workloads without unbounded leaks.
-        runtime.set_memory_limit(128 * 1024 * 1024);
+        runtime.set_memory_limit(bytes);
+        let watchdog = Watchdog::install(&runtime);
         let context = Context::full(&runtime).map_err(|e| ScriptError::Js(e.to_string()))?;
 
-        let mut vm = Self {
-            _runtime: runtime,
+        Ok(Self {
+            script: VmRuntime::default(),
             context,
+            runtime,
+            watchdog,
             packed_transforms: Vec::with_capacity(1024),
             cmd_capacity: 0,
             reload_generation: 0,
-        };
-        vm.install_sdk_constants()?;
-        vm.ensure_command_buffer(1024 * TRANSFORM_CMD_STRIDE_BYTES)?;
-        Ok(vm)
+        })
     }
 
     pub fn reload_generation(&self) -> u64 {
@@ -87,16 +99,24 @@ impl QuickJsVm {
 
     /// Dispatch a named scene UI callback using the same entity halves as the POD bridge.
     pub fn call_canvas_click(&self, fn_name: &str, entity: me_ecs::Entity, click_count: u32) -> Result<(), ScriptError> {
+        self.invoke_global_click(fn_name, entity, click_count, "mengine:legacy").map_err(Into::into)
+    }
+
+    pub(crate) fn invoke_global_click(&self, fn_name: &str, entity: me_ecs::Entity, click_count: u32, path: &str) -> Result<(), ScriptFault> {
         let bits = entity.to_bits();
-        self.context.with(|ctx| {
-            let globals = ctx.globals();
-            let call = || {
-                let callback: Function<'_> = globals.get(fn_name)?;
-                // JS numbers represent all u32 values exactly without QuickJS's signed-int conversion.
-                callback.call::<_, ()>((rquickjs::function::This(globals), f64::from(bits as u32), f64::from((bits >> 32) as u32), f64::from(click_count)))
+        self.budget(path, || self.context.with(|ctx| {
+            let result = || {
+                let globals = ctx.globals();
+                let callback: Function = globals.get(fn_name)?;
+                let value: Value = callback.call((This(globals), f64::from(bits as u32), f64::from((bits >> 32) as u32), f64::from(click_count)))?;
+                ensure_synchronous(&ctx, value)
             };
-            call().map_err(|err| ScriptError::Js(format_js_error(&ctx, err)))
-        })
+            result().map_err(|error| js_fault(&ctx, error, path, ScriptFaultKind::RuntimeException))
+        }))
+    }
+
+    pub(crate) fn budget<T>(&self, path: &str, call: impl FnOnce() -> Result<T, ScriptFault>) -> Result<T, ScriptFault> {
+        self.watchdog.run(&self.runtime, path, call)
     }
 
     fn install_sdk_constants(&self) -> Result<(), ScriptError> {
@@ -150,26 +170,69 @@ impl QuickJsVm {
         Ok(())
     }
 
-    fn eval_source(&self, source: &str) -> Result<(), ScriptError> {
-        self.context.with(|ctx| {
-            ctx.eval::<Value, _>(source)
-                .map_err(|e| ScriptError::Js(format_js_error(&ctx, e)))?;
-            Ok(())
+    pub(crate) fn tick_batch(&mut self, world: &mut World, dt: f32, adapter: &dyn ScriptHostAdapter, path: &str, collect_logs: impl FnOnce(&mut Invocation)) -> Result<ScriptTickMetrics, ScriptError> {
+        let t_total = Instant::now();
+        let func = self.budget(path, || self.context.with(|ctx| {
+            let callback: Value = ctx.globals().get("onBatchUpdate")
+                .map_err(|error| js_fault(&ctx, error, path, ScriptFaultKind::RuntimeException))?;
+            Ok(callback.into_function().map(|function| rquickjs::Persistent::save(&ctx, function)))
+        }))?;
+        let Some(func) = func else { return Ok(ScriptTickMetrics::default()); };
+
+        let t_pack = Instant::now();
+        let count = pack_pod_transforms(world, &mut self.packed_transforms);
+        let pack_us = t_pack.elapsed().as_secs_f64() * 1e6;
+        if count == 0 {
+            return Ok(ScriptTickMetrics { pack_us, total_us: t_total.elapsed().as_secs_f64() * 1e6, ..Default::default() });
+        }
+        self.ensure_command_buffer(count * TRANSFORM_CMD_STRIDE_BYTES)?;
+        let cmd_capacity = self.cmd_capacity;
+        let input_bytes: &[u8] = bytemuck::cast_slice(&self.packed_transforms);
+        self.script.host.begin(world, adapter, None);
+
+        let t_js = Instant::now();
+        let call = self.budget(path, || self.context.with(|ctx| {
+            let result = || {
+                let globals = ctx.globals();
+                let func = func.restore(&ctx)?;
+                let input = ArrayBuffer::new_copy(ctx.clone(), input_bytes)?;
+                let command: ArrayBuffer = globals.get("__me_cmd_ab")?;
+                let value: Value = func.call((dt, count as u32, input, command.clone()))?;
+                let written = value.as_number().filter(|number| number.is_finite() && *number >= 0.0 && number.fract() == 0.0)
+                    .ok_or_else(|| rquickjs::Exception::throw_range(&ctx, "invalid command ring writeback length"))? as usize;
+                if written > cmd_capacity { return Ok(Err(ScriptError::InvalidCommandLength { written, capacity: cmd_capacity })); }
+                // SAFETY: No JS runs while the single-threaded VM copies the buffer to owned bytes.
+                let bytes = unsafe { command.as_bytes() }.and_then(|bytes| bytes.get(..written))
+                    .ok_or_else(|| rquickjs::Exception::throw_range(&ctx, "command ArrayBuffer detached or resized"))?;
+                Ok(Ok(bytes.to_vec()))
+            };
+            result().map_err(|error| js_fault(&ctx, error, path, ScriptFaultKind::RuntimeException))
+        }));
+        let js_exec_us = t_js.elapsed().as_secs_f64() * 1e6;
+        let mut invocation = self.script.host.finish();
+        collect_logs(&mut invocation);
+        let bytes = call??;
+        if let Some(reason) = invocation.invalid() { return Err(ScriptFault::new(ScriptFaultKind::RuntimeException, path, reason).into()); }
+
+        let t_commit = Instant::now();
+        let applied = invocation.stage_pod(&bytes)?;
+        self.script.host.commit(invocation, world, adapter);
+        let commit_us = t_commit.elapsed().as_secs_f64() * 1e6;
+
+        Ok(ScriptTickMetrics {
+            entity_count: count, pack_us, js_exec_us, commit_us, total_us: t_total.elapsed().as_secs_f64() * 1e6,
+            command_bytes: bytes.len(), commands_applied: applied,
         })
     }
-}
 
-fn format_js_error(ctx: &rquickjs::Ctx<'_>, err: rquickjs::Error) -> String {
-    if matches!(err, rquickjs::Error::Exception) {
-        let exc = ctx.catch();
-        if let Some(obj) = exc.as_object()
-            && let Ok(msg) = obj.get::<_, String>("message")
-        {
-            return msg;
-        }
-        return format!("JS exception: {exc:?}");
+    pub(crate) fn eval_named(&self, source: &str, path: &str) -> Result<(), ScriptFault> {
+        let mut options = EvalOptions::default();
+        options.filename = Some(path.to_owned());
+        self.budget(path, || self.context.with(|ctx| {
+            ctx.eval_with_options::<Value, _>(source, options).map(|_| ())
+                .map_err(|error| js_fault(&ctx, error, path, ScriptFaultKind::SyntaxError))
+        }))
     }
-    err.to_string()
 }
 
 impl ScriptVm for QuickJsVm {
@@ -178,11 +241,11 @@ impl ScriptVm for QuickJsVm {
     }
 
     fn load_module(&mut self, source: &str) -> Result<(), ScriptError> {
-        self.eval_source(source)
+        self.eval_named(source, "mengine:legacy").map_err(Into::into)
     }
 
     fn reload_module(&mut self, source: &str) -> Result<(), ScriptError> {
-        self.eval_source(source)?;
+        self.eval_named(source, "mengine:legacy")?;
         self.reload_generation += 1;
         tracing::info!(
             generation = self.reload_generation,
@@ -196,67 +259,15 @@ impl ScriptVm for QuickJsVm {
         world: &mut World,
         dt: f32,
     ) -> Result<ScriptTickMetrics, ScriptError> {
-        let t_total = Instant::now();
-
-        let t_pack = Instant::now();
-        let count = pack_pod_transforms(world, &mut self.packed_transforms);
-        let pack_us = t_pack.elapsed().as_secs_f64() * 1e6;
-        if count == 0 {
-            return Ok(ScriptTickMetrics {
-                pack_us,
-                total_us: t_total.elapsed().as_secs_f64() * 1e6,
-                ..Default::default()
-            });
-        }
-
-        let required_cmd_bytes = count * TRANSFORM_CMD_STRIDE_BYTES;
-        self.ensure_command_buffer(required_cmd_bytes)?;
-
-        let input_bytes: &[u8] = bytemuck::cast_slice(&self.packed_transforms);
-        let cmd_capacity = self.cmd_capacity;
-
-        let t_js = Instant::now();
-        let (written, cmd_copy): (usize, Vec<u8>) = self.context.with(|ctx| {
-            let globals = ctx.globals();
-            let func: Function = globals
-                .get("onBatchUpdate")
-                .map_err(|_| ScriptError::MissingEntryPoint("onBatchUpdate"))?;
-            let in_ab = ArrayBuffer::new_copy(ctx.clone(), input_bytes)
-                .map_err(|e| ScriptError::Js(e.to_string()))?;
-            let cmd_ab: ArrayBuffer = globals
-                .get("__me_cmd_ab")
-                .map_err(|e| ScriptError::Js(e.to_string()))?;
-
-            let written_u32: u32 = func
-                .call((dt, count as u32, in_ab, cmd_ab.clone()))
-                .map_err(|e| ScriptError::Js(format_js_error(&ctx, e)))?;
-            let written = written_u32 as usize;
-            if written > cmd_capacity {
-                return Err(ScriptError::InvalidCommandLength {
-                    written,
-                    capacity: cmd_capacity,
-                });
+        self.script.host.invalidate_snapshot();
+        self.tick_batch(world, dt, &NoScriptHostAdapter, "mengine:legacy", |invocation| {
+            for (level, message) in invocation.logs.drain(..) {
+                match level {
+                    crate::ScriptLogLevel::Info => tracing::info!(%message),
+                    crate::ScriptLogLevel::Warn => tracing::warn!(%message),
+                    crate::ScriptLogLevel::Error => tracing::error!(%message),
+                }
             }
-            // SAFETY: QuickJS `Context` is single-threaded and no JS code executes while
-            // we copy `bytes[..written]` out of the backing buffer into an owned Rust `Vec<u8>`.
-            let bytes = unsafe { cmd_ab.as_bytes() }
-                .ok_or_else(|| ScriptError::Js("command ArrayBuffer detached".to_string()))?;
-            Ok((written, bytes[..written].to_vec()))
-        })?;
-        let js_exec_us = t_js.elapsed().as_secs_f64() * 1e6;
-
-        let t_commit = Instant::now();
-        let applied = apply_pod_transform_commands(world, &cmd_copy)?;
-        let commit_us = t_commit.elapsed().as_secs_f64() * 1e6;
-
-        Ok(ScriptTickMetrics {
-            entity_count: count,
-            pack_us,
-            js_exec_us,
-            commit_us,
-            total_us: t_total.elapsed().as_secs_f64() * 1e6,
-            command_bytes: written,
-            commands_applied: applied,
         })
     }
 
@@ -275,11 +286,11 @@ impl ScriptVm for QuickJsVm {
 
         let t_js = Instant::now();
         let mut updates: Vec<(me_ecs::Entity, LocalTransform)> = Vec::with_capacity(count);
-        self.context.with(|ctx| {
+        self.budget("mengine:legacy", || self.context.with(|ctx| {
             let globals = ctx.globals();
             let func: Function = globals
                 .get("onEntityUpdate")
-                .map_err(|_| ScriptError::MissingEntryPoint("onEntityUpdate"))?;
+                .map_err(|error| js_fault(&ctx, error, "mengine:legacy", ScriptFaultKind::RuntimeException))?;
             for rec in &self.packed_transforms {
                 let next_x: f32 = func
                     .call((
@@ -290,14 +301,14 @@ impl ScriptVm for QuickJsVm {
                         rec.transform.translation[1],
                         rec.transform.translation[2],
                     ))
-                    .map_err(|e| ScriptError::Js(format_js_error(&ctx, e)))?;
+                    .map_err(|error| js_fault(&ctx, error, "mengine:legacy", ScriptFaultKind::RuntimeException))?;
                 let mut tr = rec.transform;
                 tr.translation[0] = next_x;
                 let bits = (rec.entity_lo as u64) | ((rec.entity_hi as u64) << 32);
                 updates.push((me_ecs::Entity::from_bits(bits), tr));
             }
-            Ok::<_, ScriptError>(())
-        })?;
+            Ok(())
+        }))?;
         let js_exec_us = t_js.elapsed().as_secs_f64() * 1e6;
 
         let t_commit = Instant::now();

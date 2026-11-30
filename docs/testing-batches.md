@@ -2667,3 +2667,8 @@ Windows RX 6800 XT／Vulkan，动画抓图目标为 sRGB、DPI 1。证据位于 
 - 基线 `96ee2b0`。变更涉及 `crates/me-script/{Cargo.toml,src/model.rs}`、`crates/me-asset/src/{meta,script_index,lib}.rs`、`crates/me-scene/{Cargo.toml,src/format*,src/*transaction*,src/removed_entity.rs,src/scene_copy.rs,tests/fixtures/legacy-v8.bin}`。写入 v9／`MSCENE09`，v8 夹具由基线归档结构生成。
 - 快检通过 `cargo check -p me-scene --message-format=short`、`cargo check -p me-editor -p me-player --message-format=short`。`cargo test -q -p me-scene -p me-asset --lib script` 通过 6 项，`cargo test -q -p me-scene --lib frozen` 及 `cargo test -q -p me-scene --lib transaction` 各通过 7 项，均为 0 失败。编译验证在独立树临时接入 `pub mod model;`。
 - 待批次联验 Editor 显式保存、Inspector 单操作撤销／重做、反复 Play／Stop 与 Player 加载。合入后执行 `me-editor --nographics --verify-script-lifecycle <输出目录>` 及双端夹具流程。关注其它任务的场景版本递增顺序、GUID 路径修复及实体代际重绑。状态为子任务局部验证完成，双端集成待批次验证。
+
+## 脚本组件生命周期（`task_cc7752c9`）
+
+- QuickJS 宿主子项 `subtask_703a6250` 覆盖 `crates/me-script/` 的模块加载、Schema、受控宿主事务、生命周期和旧批处理。`cargo check -p me-script --message-format=short` 通过，`cargo test -q -p me-script` 实测 7 项通过、0 项失败，覆盖顺序、实例隔离、停用／销毁、回调回滚、语法／超时／OOM、故障隔离、GUID 移动和日志限流。
+- **待批次验证**。整合数据模型、Editor 和 Player 的适配器及 Canvas 桥后，按 [生命周期规格](designs/script-component-lifecycle.md) 第 6 节验证重复 Play／Stop、物理前固定步、点击顺序、Player 启动失败路径和 Console 定位。该子项随脚本组件功能统一计数。
