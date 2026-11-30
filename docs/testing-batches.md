@@ -3705,6 +3705,12 @@ python -X utf8 "$proof/verify.py" run-05
 
 四条命令均退出 0。项目测试 4 通过、0 失败，包含超过 260 字符的最终回执、拒绝覆盖和暂存清理。逐进程命令、绝对路径、回执、退出码及四程序指纹见 `tmp/docs-artifacts/testing-batches/batch-12/task_f2231b7b/run-05/report.json`，同目录保存各组输出；上一级保存构建、测试和 Clippy 日志。该修复归入原批次，计数保持 **3/3**，待独立 QA 复验与批次结算。原生桌面验证沿原队列跟踪。
 
+## v2 待入批 · 2D 关节归档与场景事务（`subtask_667ce902`）
+
+- 变更涉及 `crates/me-scene/src/format{.rs,/**}`、`{canvas_transaction,joint_bindings,record_keys,removed_entity,scene_copy,transaction,lib}.rs`。新档写 `MSCENE19`，`MSCENE18` 冻结夹具由 `213b2a2` 的原写入器生成。恢复按照场景 ID 重建关节绑定，删除保留 `Missing(id)`，撤销恢复当前关节及历史快照的句柄。
+- 本次快速检查（组合运行时 `1a8fcf0`）：`cargo check --locked -p me-scene --message-format=short` 通过。`cargo test --locked -q -p me-scene -- joints_2d frozen format::physics_tests format::canvas_group_tests canvas_binding_tests transaction::tests` 实测 38 通过、0 失败，覆盖新旧归档、侧车字节、缺刚体、批量回滚、历史重绑、Prefab／子树粘贴与 Play 快照。架构检查退出 0。
+- 待集成、待批次验证 JU-02／04／07／08／11／12。用 `me-editor --nographics --verify-physics-2d-joints <输出目录>` 核对补刚体、锚点和角限编辑单步撤销、目标删除／复活及 Play／Stop，再用 `me-player --frames {0,60,90} --headless-capture <PNG>` 核对新旧档和双端固定步。Windows 桌面补验拖拽取消、失焦及实际复制入口。风险集中在调用方是否采用 `PasteSubtree`、原生捕获取消，以及编辑态与运行态目标句柄切换。父任务统一计入批次。
+
 ## v2 批次 13 · 双端 CanvasGroup 合成与输入门控（`task_79893066`）
 
 实现与固定 Release 候选为 `37cbd9486a05f3f1ca7e5955c1b92c9cbec332c6`，本项计入批次 13 **1/3**。合入场景与事务 `2bb2bb4`、QuickJS `52ae3be`、共享运行态 `a9955db`、Inspector `b07b3df`、夹具 `a95d254`。范围为 `crates/me-{scene,script,ui,ui-bridge,gpu,editor,player}/`、`assets/canvas-group/` 和 `scripts/check-canvas-group.py`。核对 [CanvasGroup 规格](designs/canvas-group.md) 与 [cf139b4 获批 UE 规格](designs/canvas-group-ue.md)。
