@@ -39,6 +39,7 @@ pub(crate) fn assign_document_ids(world: &mut World) {
                 if Entity::try_from_bits(entity_bits).is_none_or(|entity| world.get::<LocalTransform>(entity).is_none()) => Some(stable_id),
             _ => None,
         }));
+    crate::joint_bindings::reserve_missing_ids(world, &mut occupied);
     unassigned.sort_unstable_by_key(|entity| entity.to_bits());
     let mut next = 1;
     let mut reassigned = HashMap::new();
@@ -65,6 +66,7 @@ pub(crate) fn assign_document_ids(world: &mut World) {
             if changed { scripts.set_changed(); }
         }
     }
+    crate::joint_bindings::reassign_target_ids(world, &reassigned);
     for (entity, id) in reassigned {
         for slot in CanvasBindingSlot::ALL {
             for (owner, _) in slot.matching(world, entity) {

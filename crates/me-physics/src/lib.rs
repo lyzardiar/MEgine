@@ -3,6 +3,8 @@
 mod colliders2d;
 mod components2d;
 mod events2d;
+pub mod joints2d;
+pub mod joints2d_math;
 mod queries2d;
 pub mod tilemap_contract;
 mod transforms2d;
@@ -10,9 +12,13 @@ pub mod world2d;
 pub mod world3d;
 #[cfg(test)]
 mod world2d_tests;
+#[cfg(test)]
+mod joints2d_tests;
 
 pub use components2d::{Collider2D, ColliderShape2D, MIN_COLLIDER_SIZE_2D, PhysicsSettings2D, RigidBody2D, SceneLayer};
 pub use events2d::{CollisionEvent2D, PhysicsEventKind, PhysicsEvents2D, TriggerEvent2D};
+pub use joints2d::{FixedJoint2D, HingeJoint2D, JointAngleLimits2D, JointKind2D, JointMotor2D, RuntimeBodyBinding, SerializedBodyBinding};
+pub use joints2d_math::{EffectiveJointGizmo2D, effective_joint_gizmo_2d, effective_runtime_joint_gizmo_2d, joint_anchor_local_to_world_2d, joint_anchor_world_to_local_2d, wrap_joint_angle_2d};
 pub use queries2d::{PhysicsRayHit2D, QueryFilter2D};
 pub use tilemap_contract::{
     ComputedTileColliderChunks2D, SerializedTilemapCollider2D, TileChunkCollisionShape2D, TileColliderChunk2D, TileColliderGeometryMode, TileColliderProvider2D, TilemapCollider2D,

@@ -30,6 +30,7 @@ mod narrow;
 mod focus_nav;
 mod modes;
 mod physics;
+mod physics_joints;
 mod rule_tile;
 mod tilemap;
 
@@ -100,12 +101,7 @@ pub(crate) fn run_if_requested(args: &[String]) -> bool {
         });
         return true;
     }
-    if let Some(index) = args.iter().position(|arg| arg == "--verify-physics-2d") {
-        assert!(args.iter().any(|arg| arg == "--nographics"), "--verify-physics-2d requires --nographics");
-        let output = args.get(index + 1).filter(|arg| !arg.starts_with("--")).expect("--verify-physics-2d requires an output directory");
-        physics::verify(Path::new(output)).expect("Physics 2D editor verification");
-        return true;
-    }
+    if physics::run_if_requested(args) { return true; }
     if let Some(index) = args.iter().position(|arg| arg == "--verify-canvas-render-modes") {
         assert!(args.iter().any(|a| a == "--nographics"), "--verify-canvas-render-modes requires --nographics");
         let output = args.get(index + 1).filter(|arg| !arg.starts_with("--")).expect("--verify-canvas-render-modes requires an output directory");

@@ -568,6 +568,10 @@ impl EditorState {
         self.rule_tile.picker_anchor = None;
         self.script_ui.popup = None;
         if self.focused_input == FocusedInput::ScriptMenuSearch { self.focused_input = FocusedInput::None; }
+        if self.focused_input == FocusedInput::PhysicsBodySearch {
+            self.focused_input = FocusedInput::None;
+            self.ime_preedit.clear();
+        }
         self.submenu_id = None;
         self.nested_submenu_id = None;
     }

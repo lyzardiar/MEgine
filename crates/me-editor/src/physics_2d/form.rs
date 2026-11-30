@@ -12,15 +12,15 @@ use me_physics::{BodyKind, Collider2D, ColliderShape2D, PhysicsWorld2D, RigidBod
 use me_ui::icons::lucide as ic;
 use me_ui::{FontKind, UiNodeId, UiStyle, UiTree, WidgetKind};
 
-struct Form<'a> {
-    app: &'a App,
-    state: &'a EditorState,
-    entity: Option<Entity>,
-    width: f32,
+pub(super) struct Form<'a> {
+    pub(super) app: &'a App,
+    pub(super) state: &'a EditorState,
+    pub(super) entity: Option<Entity>,
+    pub(super) width: f32,
 }
 
 impl Form<'_> {
-    fn message(&self, tree: &mut UiTree, parent: UiNodeId, id: &str, text: &str, color: [f32; 4]) {
+    pub(super) fn message(&self, tree: &mut UiTree, parent: UiNodeId, id: &str, text: &str, color: [f32; 4]) {
         let mut line = String::new();
         let mut index = 0;
         for word in text.split_whitespace() {
@@ -34,36 +34,43 @@ impl Form<'_> {
         label(tree, parent, &format!("{id}::{index}"), &line, color);
     }
 
-    fn section(&self, tree: &mut UiTree, parent: UiNodeId, id: &str) -> UiNodeId {
+    pub(super) fn section(&self, tree: &mut UiTree, parent: UiNodeId, id: &str) -> UiNodeId {
         let section = section_body(tree, id);
         crate::insp_widgets::compact_inspector_section(tree, section, self.width);
         tree.add_child(parent, section);
         section
     }
 
-    fn row(&self, tree: &mut UiTree, parent: UiNodeId, id: &str, title: &str) -> UiNodeId {
-        let narrow = self.width < 260.0 || (self.width < 300.0 && kit::measure(title, 11.5, FontKind::Sans) > 100.0);
-        if narrow { label(tree, parent, &format!("{id}::title"), title, pk::TEXT); }
+    pub(super) fn row(&self, tree: &mut UiTree, parent: UiNodeId, id: &str, title: &str) -> UiNodeId {
+        let caption_width = if self.width < 300.0 { 100.0 } else { 126.0 };
+        let narrow = self.width < 260.0 || (self.width < 300.0 || title.ends_with("(Auto-derived)")) && kit::measure(title, 11.5, FontKind::Sans) > caption_width;
+        if narrow {
+            let title_id = format!("{id}::title");
+            if title.ends_with("(Auto-derived)") { self.message(tree, parent, &title_id, title, pk::TEXT); }
+            else { label(tree, parent, &title_id, title, pk::TEXT); }
+        }
         let row = kit::row(tree, id, 24.0, 5.0, [0.0; 2]);
         if !narrow {
-            let width = if self.width < 300.0 { 100.0 } else { 126.0 };
-            let caption = kit::text(tree, format!("{id}::title"), title, 11.5, pk::TEXT, FontKind::Sans, Some(width));
+            let caption = kit::text(tree, format!("{id}::title"), title, 11.5, pk::TEXT, FontKind::Sans, Some(caption_width));
             tree.add_child(row, caption);
         }
         tree.add_child(parent, row);
         row
     }
 
-    fn number(&self, tree: &mut UiTree, parent: UiNodeId, field: Field, title: &str) {
-        let Some((values, allowed)) = field.read(&self.app.world, self.entity) else { return };
+    pub(super) fn number(&self, tree: &mut UiTree, parent: UiNodeId, field: Field, title: &str) {
+        let data = if let Field::Joint(kind, number) = field && self.state.is_playing {
+            self.entity.and_then(|entity| number.read(&self.app.world, entity, kind, true))
+        } else { field.read(&self.app.world, self.entity) };
+        let Some((values, allowed)) = data else { return };
         let editable = allowed && !self.state.is_playing;
-        let group = format!("P2{}Row", field.name());
+        let group = if matches!(field, Field::Joint(..)) { format!("{}::row", field.key(0)) } else { format!("P2{}Row", field.name()) };
         let row = self.row(tree, parent, &group, title);
         let draft = self.state.physics_ui.draft.as_ref().filter(|d| d.field == field && d.entity == self.entity);
         for (axis, value) in values.into_iter().enumerate().take(field.count()) {
             let mut row = row;
             if axis == 1 && self.width < 220.0 {
-                row = kit::row(tree, format!("{group}Y"), 24.0, 5.0, [0.0; 2]);
+                row = kit::row(tree, if matches!(field, Field::Joint(..)) { format!("{group}::Y") } else { format!("{group}Y") }, 24.0, 5.0, [0.0; 2]);
                 tree.add_child(parent, row);
             }
             if field.count() == 2 {
@@ -75,7 +82,7 @@ impl Form<'_> {
             let button = field_box(tree, &id, editable && self.state.hovered == id);
             let focused = editable && self.state.focused_input == FocusedInput::InspectorCanvas && self.state.numeric_field.as_deref() == Some(&key);
             let invalid = draft.is_some_and(|d| d.error.is_some_and(|(i, _)| i == axis))
-                || (matches!(field, Field::Extents | Field::Radius | Field::HalfLength) && field.validate(&value.to_string()).is_err());
+                || (matches!(field, Field::Extents | Field::Radius | Field::HalfLength | Field::Joint(..)) && field.validate(&value.to_string()).is_err());
             let style = tree.get(button).unwrap().style;
             if focused || invalid {
                 tree.set_style(button, UiStyle { border_color: if invalid { pk::ERR } else { pk::PINK }, ..style });
@@ -111,11 +118,17 @@ impl Form<'_> {
         tree.add_child(row, button);
     }
 
-    fn toggle(&self, tree: &mut UiTree, parent: UiNodeId, id: &str, title: &str, value: bool, allowed: bool) {
-        let row = kit::row(tree, format!("{id}Row"), 22.0, 7.0, [0.0; 2]);
+    pub(super) fn toggle(&self, tree: &mut UiTree, parent: UiNodeId, id: &str, title: &str, value: bool, allowed: bool) {
         let enabled = allowed && !self.state.is_playing;
         let control = if enabled { id.to_owned() } else { format!("{id}::readonly") };
-        let check = checkbox_box(tree, &control, value);
+        let joint = super::joints::is_joint_control(id);
+        let row_id = if joint { control.clone() } else { format!("{id}Row") };
+        let row = kit::row(tree, row_id, 22.0, 7.0, [0.0; 2]);
+        if joint { tree.get_mut(row).unwrap().kind = WidgetKind::Button { label: String::new(), hovered: false, pressed: false }; }
+        let check = checkbox_box(tree, &if joint { format!("{id}::check") } else { control }, value);
+        if joint && !enabled {
+            tree.set_style(check, UiStyle { border_color: pk::INPUT_BORDER, fill_color: if value { pk::MUTED } else { pk::INPUT }, ..tree.get(check).unwrap().style });
+        }
         let label = kit::text(tree, format!("{id}::label"), title, 11.5, if enabled { pk::TEXT } else { pk::MUTED }, FontKind::Sans, None);
         tree.add_child(row, check);
         tree.add_child(row, label);
@@ -137,6 +150,7 @@ fn fallback(field: Field, values: [f32; 2]) -> Option<String> {
         Field::Restitution if !v.is_finite() => "0.1".into(),
         Field::Restitution => v.clamp(0.0, 1.0).to_string(),
         Field::Extents | Field::Radius | Field::HalfLength => return None,
+        Field::Joint(_, number) => number.fallback(v).to_string(),
         Field::Velocity | Field::Offset => {
             let [x, y] = values.map(|v| if v.is_finite() { v } else { 0.0 });
             format!("({x}, {y})")
@@ -156,6 +170,7 @@ pub(crate) fn build_inspector(tree: &mut UiTree, app: &App, state: &EditorState,
     let body = app.world.get::<RigidBody2D>(entity);
     if let Some(rb) = body { build_body(tree, &form, parent, rb); }
     if let Some(co) = app.world.get::<Collider2D>(entity) { build_collider(tree, &form, parent, entity, co, body); }
+    super::joints_form::build(tree, &form, parent, entity);
 }
 
 fn build_body(tree: &mut UiTree, form: &Form<'_>, parent: UiNodeId, rb: &RigidBody2D) {
@@ -239,7 +254,9 @@ pub(crate) fn build_settings(tree: &mut UiTree, parent: UiNodeId, app: &App, sta
     form.message(tree, parent, "P2SettingsSaved", "Saved with the active scene", pk::MUTED);
     let info = if state.is_playing {
         let world = app.world.resource::<PhysicsWorld2D>();
-        format!("Runtime · {} rigid bodies · {} colliders", world.rigid_body_count(), world.collider_count())
+        format!("Runtime · {} rigid bodies · {} colliders · {} active joints", world.rigid_body_count(), world.collider_count(), world.joint_count())
     } else { "Runtime counts available in Play".into() };
-    form.message(tree, parent, "P2RuntimeCounts", &info, pk::MUTED);
+    let counts = tree.spawn("P2RuntimeCounts", WidgetKind::Panel, UiStyle { gap: 0.0, flex_shrink: 0.0, ..Default::default() });
+    form.message(tree, counts, "P2RuntimeCounts::line", &info, pk::MUTED);
+    tree.add_child(parent, counts);
 }

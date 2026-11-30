@@ -68,23 +68,31 @@ pub(crate) struct EventCollector(Mutex<Vec<RawEvent>>);
 
 impl EventHandler for EventCollector {
     fn handle_collision_event(&self, bodies: &RigidBodySet, _: &ColliderSet, event: CollisionEvent, pair: Option<&ContactPair>) {
-        let contact = pair.filter(|_| event.started()).and_then(|pair| {
-            pair.manifolds().iter().find_map(|manifold| {
-                let normal = manifold.data.normal.try_normalize()?;
-                let normal = if pair.collider1 == event.collider1() { normal } else { -normal };
-                manifold.data.solver_contacts.iter().find_map(|contact| {
-                    let (a, b) = manifold.data.solver_contact_world_points(contact, bodies);
-                    let point = a * 0.5 + b * 0.5;
-                    point.is_finite().then_some(Contact { point, normal })
-                })
-            })
-        }).unwrap_or_default();
+        let contact = pair.filter(|_| event.started()).map_or_else(Contact::default, |pair| contact_data(pair, event.collider1(), bodies));
         self.0.lock().unwrap().push(RawEvent { event, contact });
     }
 
     fn handle_contact_force_event(&self, _: f32, _: &RigidBodySet, _: &ColliderSet, _: &ContactPair, _: f32) {}
 
     fn handle_soft_body_tear_event(&self, _: &SoftBodySet, _: &SoftBodyTearEvent) {}
+}
+
+fn contact_data(pair: &ContactPair, first: ColliderHandle, bodies: &RigidBodySet) -> Contact {
+    pair.manifolds().iter().find_map(|manifold| {
+        let normal = manifold.data.normal.try_normalize()?;
+        let normal = if pair.collider1 == first { normal } else { -normal };
+        manifold.data.solver_contacts.iter().find_map(|contact| {
+            let (a, b) = manifold.data.solver_contact_world_points(contact, bodies);
+            let point = a * 0.5 + b * 0.5;
+            point.is_finite().then_some(Contact { point, normal })
+        })
+    }).unwrap_or_default()
+}
+
+pub(crate) type SolidEntityPair = (Entity, Entity);
+
+pub(crate) fn solid_entity_pair(a: Entity, b: Entity) -> SolidEntityPair {
+    if a.to_bits() > b.to_bits() { (b, a) } else { (a, b) }
 }
 
 pub(crate) type ColliderPair = (ColliderHandle, ColliderHandle);
@@ -94,6 +102,18 @@ fn pair_key(a: ColliderHandle, b: ColliderHandle) -> ColliderPair {
 }
 
 impl EventCollector {
+    pub fn restore_contacts(&self, narrow_phase: &NarrowPhase, bodies: &RigidBodySet, pairs: impl Iterator<Item = ColliderPair>) {
+        // F0 can close and reopen contact between solves. Rapier then retains the same
+        // active manifold and emits no start, though our overlap was already closed.
+        let mut events = self.0.lock().unwrap();
+        for (a, b) in pairs {
+            if let Some(pair) = narrow_phase.contact_pair(a, b).filter(|pair| pair.has_any_active_contact()) {
+                let event = CollisionEvent::Started(a, b, CollisionEventFlags::empty());
+                events.push(RawEvent { event, contact: contact_data(pair, a, bodies) });
+            }
+        }
+    }
+
     pub fn restore_intersections(&self, narrow_phase: &NarrowPhase, pairs: Vec<ColliderPair>) {
         let mut events = self.0.lock().unwrap();
         for (a, b) in pairs {
@@ -151,6 +171,26 @@ pub(crate) struct Overlaps {
 }
 
 impl Overlaps {
+    pub(crate) fn has_solid_pair(&self, a: Entity, b: Entity) -> bool {
+        let (first, second) = solid_entity_pair(a, b);
+        self.counts.contains_key(&EntityPair { first, second, kind: PairKind::Solid })
+    }
+
+    pub fn suppress_solids(
+        &mut self, blocked: &HashSet<SolidEntityPair>, orders: &HashMap<Entity, u32>, events: &mut PhysicsEvents2D,
+        suppressed: &mut Vec<ColliderPair>,
+    ) {
+        let start = suppressed.len();
+        suppressed.extend(self.pairs.iter().filter_map(|(&handles, pair)| {
+            (pair.kind == PairKind::Solid && blocked.contains(&(pair.first, pair.second))).then_some(handles)
+        }));
+        for &handles in &suppressed[start..] {
+            if let Some(pair) = self.remove_pair(handles) {
+                pair.emit(events, orders, PhysicsEventKind::Exit, Contact::default(), pair.first);
+            }
+        }
+    }
+
     pub fn has_collider(&self, handle: ColliderHandle) -> bool {
         self.neighbors.contains_key(&handle)
     }

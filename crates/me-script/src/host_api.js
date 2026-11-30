@@ -8,6 +8,14 @@
         const controlWrite = (op) => (target, value, notify) => call(token, op, target, value, notify);
         const groupWrite = (op) => entity === undefined ? controlWrite(op) : write(op);
         const read = (op) => (target = entity) => call(token, op, target);
+        const jointRead = (op) => (target = entity) => {
+            const joint = call(token, op, target);
+            if (joint === null) return null;
+            freeze(joint.localAnchorA);
+            freeze(joint.localAnchorB);
+            if (joint.connectedEntity !== null) freeze(joint.connectedEntity);
+            return freeze(joint);
+        };
         return {
             findEntityByName(name) {
                 const entity = call(token, "findEntityByName", name);
@@ -30,6 +38,13 @@
             isActive: read("isActive"),
             getInput: read("getInput"),
             getBodyVelocity2D: read("getBodyVelocity2D"),
+            getFixedJoint2D: jointRead("getFixedJoint2D"),
+            getHingeJoint2D: jointRead("getHingeJoint2D"),
+            setFixedJointEnabled: write("setFixedJointEnabled"),
+            setFixedJointConnectedBody: write("setFixedJointConnectedBody"),
+            setHingeJointEnabled: write("setHingeJointEnabled"),
+            setHingeJointLimits: write("setHingeJointLimits"),
+            setHingeJointMotor: write("setHingeJointMotor"),
             isGrounded2D: read("isGrounded2D"),
             getCanvasSize: read("getCanvasSize"),
             setBodyVelocity2D: write("setBodyVelocity2D"),

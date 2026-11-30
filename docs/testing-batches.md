@@ -3845,3 +3845,33 @@ git diff --cached --check
   3. **`DESK-CG-03` 实体手柄在 `blocks_raycasts = false` 下的 `Slider / Dropdown` 操作（`XInput`／DualSense 轮询与 `C12..C29` 合成回放已验证，待接入实体手柄的独立会话实测）**：本机当前无物理 Xbox／DualSense 控制器连接，待连接实体硬件后在前台窗口复核方向步进、`South` 确认与鼠标穿透并存体验。
   4. **图像 Alpha 遮罩跨特性边界**：`RectMask2D` 与 `UiImage.clip_children` 在父组 `effective_alpha == 0.0` 下对豁免子节点的裁剪正交性已核对通过；源纹理 Alpha `UiMask` 与 `Stencil8` 模板裁剪联动待 [canvas-image-mask.md](designs/canvas-image-mask.md) 对应实现合入 `rewrite/v2` 后验证。
 - **批次计数说明**：本条为固定候选 `37cbd94`（批次 13 `task_79893066`）的配置与输入反馈走查回执，不单独增加功能测试批次计数（批次 13 保持 **1/3**）。
+
+## v2 批次 13 · 双端 2D 固定与铰链关节（`task_94564d50`）
+
+本任务计入批次 13，累计 **2/3**。基于 `c24419e` 合入共享求解 `1a8fcf0`、场景归档 `9bfc226`、QuickJS `f026070`、Editor 作者态 `85e48b0` 和双端夹具 `7a9a16b`，统一放置两条物理验证入口。覆盖 `crates/me-{physics,scene,script,editor,player}/`、`assets/physics-2d-joints/scenes/` 和 `scripts/verify-physics-2d-joints.py`。验收依据是 `6ed2d0f` 的 [关节系统规格](designs/physics-2d-joints.md) 和 [Inspector／Scene UE](designs/physics-2d-joints-ue.md)。
+
+双端共用 Rapier2D 固定步。关节先于关联刚体移除，唤醒存活端。同一配对的锚点、角限、马达与碰撞开关原地更新。相对角以宿主相对连接刚体的逆时针方向为正，镜像缩放后的锚点由求解与手柄共用。新二进制写 `MSCENE19`，稳定 ID 贯通序列化、复制和撤销，目标删除时保留 `Missing(id)`。QuickJS 在回调成功后提交写入，下一次同步刷新物理状态。
+
+| 走查 | 最终 Release 后台实测 |
+| --- | --- |
+| JU-01～JU-05 | Scene 2D 叠层与 Game 隔离，创建补刚体一笔撤销，搜索／Hierarchy 拖入／拒绝自连，镜像锚点与 Rapier 误差 ≤ `1e-5`，两个锚点拖拽和错位虚线。 |
+| JU-06～JU-08 | 36 px 角限扇区及 15° 吸附回放，拖拽取消保留脏标、松手一笔撤销／重做，删除支点保留稳定 ID、撤销重绑及目标补刚体。 |
+| JU-09 | F31 活跃关节从 4 减至 2，删除目标仅报一次诊断。两重物唤醒并下落，至 F65 捕获传感器 Enter 一次，关闭交叠碰撞同子步 Exit 一次。 |
+| JU-10～JU-11 | 三档布局和 200 px 窄栏通过，Inspector 焦点隔离、暂停单步、Stop 恢复作者值和撤销栈通过。 |
+| JU-12 | Main／BrokenRef 的 RON、MSCENE19 与侧车字节往返，冻结 v6 RON、v6／v7／v18 二进制回读。Main F0／F90（F90 两档分辨率）和 BrokenRef F60 共四组双端 RGBA 差异像素 0，坐标与角度最大差 0。F30 补查位姿差 0。 |
+| 旧 2D 物理 | Editor 旧验收退出 0。Player F0／F36／F90 始终 5 刚体、0 关节，木箱 Y 为 3.000 → 1.222 → -2.500，运动学滑块终点 X 为 3.500。 |
+
+双端 Release 构建通过（RX 6800 XT／Vulkan）。五个相关 Rust 包 **319 通过、0 失败、2 项既有用例忽略**。架构门禁通过（23 crate，14 条既有行数软警告），Git 差异检查及资产门禁通过，新增场景与侧车 2 对。
+
+```powershell
+cargo build --locked --offline --release -p me-editor -p me-player --message-format=short
+cargo test --locked --offline -q -p me-physics -p me-scene -p me-script -p me-editor -p me-player
+python scripts/verify-physics-2d-joints.py --editor target/release/me-editor.exe --player target/release/me-player.exe
+me-editor --nographics --verify-physics-2d <out>
+me-player --project <project> --scene <relative-scene> --frames <N> --width <w> --height <h> --headless-capture <PNG> --physics-2d-joints-state <JSON>
+python scripts/check-arch.py
+npm run check:asset-meta
+git diff --cached --check
+```
+
+验收命令、候选提交与程序 SHA-256、逐项状态和离屏比较摘要见 [本地回执](../tmp/docs-artifacts/task_94564d50-receipt.json)。当前在批次 13 队列保留两项风险，由 `task_0c5f8002` 在独立 Windows 桌面复验 JU-06 的物理鼠标连续圆弧与 Shift 吸附、JU-07 的 Alt+Tab 失焦取消，检查捕获释放、初值、脏标与撤销栈。
