@@ -3,6 +3,7 @@
 pub mod extract;
 mod frame_2d;
 mod frame_camera;
+pub mod lighting_2d;
 pub mod frame_debugger;
 mod frame_debug_preview;
 pub mod gizmo;
@@ -30,6 +31,7 @@ pub use extract::{
 };
 pub use frame_2d::{CanvasDraw, CanvasOverlay, Frame2dStats, FrameTarget, World2dDraw};
 pub use frame_camera::FrameCamera;
+pub use lighting_2d::{Light2D, Light2DIssue, Light2DKind, LightMode2D, ShadowCaster2D, ShadowCaster2DIssue, ShadowShape2D, SortingLayerMask2D, SORTING_LAYERS_2D, sorting_layer_bit, sorting_layer_rank};
 pub use frame_debugger::*;
 pub use gizmo::{
     pick_entity_ray, pick_entity_ray_filtered, pick_gizmo_axis, ray_line_closest,
@@ -44,7 +46,7 @@ pub use pipeline_asset::{
 pub use pixel_perfect::{PixelPerfectCamera2D, PixelPerfectLayout};
 pub use quad_visuals::{QuadChannel2D, QuadVisualOverrides2D};
 pub use post_fx::{PostFxPipelines, PostFxSettings};
-pub use sprite_pass::{ExtractedSprite, SpriteRenderer, SpriteSortKey, SpriteTexture, World2dDrawKind, World2dOrder, World2dSortKey, sorting_layer_rank, world_sort_key};
+pub use sprite_pass::{ExtractedSprite, SpriteRenderer, SpriteSortKey, SpriteTexture, World2dDrawKind, World2dOrder, World2dSortKey, world_sort_key};
 pub use primitives::{
     builtin_mesh_aabb, create_capsule_mesh, create_cube_mesh, create_cylinder_mesh,
     create_plane_mesh, create_quad_mesh, create_sphere_mesh, extract_wireframe_indices,
@@ -65,6 +67,7 @@ impl Plugin for RenderPlugin {
     }
 
     fn build(&self, app: &mut App) {
+        lighting_2d::register_reflection(app);
         app.insert_resource(RenderPipelineAsset::default())
             .insert_resource(ExtractedScene::default())
             .add_systems(Stage::RenderExtract, extract_scene_system);
