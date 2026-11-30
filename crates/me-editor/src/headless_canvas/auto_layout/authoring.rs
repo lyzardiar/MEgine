@@ -127,7 +127,7 @@ pub(super) fn driven_axes(editor: &mut Verification, output: &Path) -> VerifyRes
     assert_eq!(count(&tree, "scene_view::rect_rotate"), 1);
     let original = rect(editor, spacer);
     let transactions = history(editor).undo_len();
-    let area = editor.canvas_rect("scene_view", "SpacerFlex");
+    let area = scene_preview::scene_node_box(editor, "SpacerFlex");
     for start in [[area.x + area.width * 0.7, area.y + area.height * 0.5], [area.x + area.width, area.y + area.height * 0.5]] {
         drag(editor, start, [start[0] + 20., start[1]]);
     }
@@ -149,13 +149,13 @@ pub(super) fn driven_axes(editor: &mut Verification, output: &Path) -> VerifyRes
     assert_eq!(geometry(editor, "SpacerFlex")[0], initial_spacer_x + 20.);
     undo(editor);
     assert_eq!(rect(editor, button), original);
-    let area = editor.canvas_rect("scene_view", "BtnA");
-    let previous_spacer = editor.canvas_rect("scene_view", "SpacerFlex");
+    let area = scene_preview::scene_node_box(editor, "BtnA");
+    let previous_spacer = scene_preview::scene_node_box(editor, "SpacerFlex");
     let start = [area.x + area.width, area.y + area.height * 0.5];
     let end = [start[0] + area.width * 0.2, start[1]];
     editor.pointer(start, ElementState::Pressed);
     editor.move_cursor(end);
-    let preview = editor.canvas_rect("scene_view", "SpacerFlex");
+    let preview = scene_preview::scene_node_box(editor, "SpacerFlex");
     assert!((preview.x - previous_spacer.x - (end[0] - start[0])).abs() <= 0.5, "Scene did not reflow by 20 layout pixels during resize");
     editor.pointer(end, ElementState::Released);
     let edited = rect(editor, button);
