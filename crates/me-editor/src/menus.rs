@@ -52,7 +52,7 @@ pub fn attach_active_popover(
 
     let (anchor, entries): (&str, Vec<MenuEntry>) = match state.open_menu {
         OpenMenu::None | OpenMenu::ScriptDebugPopover | OpenMenu::ScriptAssetPick | OpenMenu::ScriptEntityPick | OpenMenu::ScriptSlotMenu => return,
-        OpenMenu::PhysicsLayers => {
+        OpenMenu::PhysicsLayers | OpenMenu::PhysicsBodies => {
             crate::physics_2d::attach_popup(tree, root, state, app, [win_w, win_h]);
             return;
         }

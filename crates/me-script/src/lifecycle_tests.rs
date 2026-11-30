@@ -13,6 +13,9 @@ mod typescript_tests;
 #[path = "canvas_group_tests.rs"]
 mod canvas_group_tests;
 
+#[path = "joints_2d_tests.rs"]
+mod joints_2d_tests;
+
 struct Project(PathBuf);
 
 impl Project {

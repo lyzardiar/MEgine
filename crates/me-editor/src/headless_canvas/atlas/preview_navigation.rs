@@ -1,7 +1,7 @@
 //! GPU and real editor-input checks for source-pixel preview navigation.
 
 use super::{ATLAS, PACK, PANEL, Verification, VerifyResult, find_named_rect, open_scene, select_asset};
-use crate::canvas_preview::PreviewTransform;
+use crate::canvas_preview::{PreviewCamera, PreviewTransform};
 use crate::game_input::GameViewportMetrics;
 use me_asset::{SpriteAtlasCatalog, SpriteAtlasManifest, SpriteAtlasRegion, SpriteKey};
 use me_render::sprite_assets::SpriteReference;
@@ -15,6 +15,11 @@ const STRIPES: &str = "assets/sprite-atlas-pixel-perfect/Textures/Stripes.png";
 const DPI: f32 = 1.5;
 
 pub(super) fn verify(editor: &mut Verification, project: &Path, output: &Path) -> VerifyResult {
+    let odd_canvas = UiRect { x: 0.0, y: 0.0, width: 17.0, height: 9.0 };
+    let mut camera = PreviewCamera::one_to_one();
+    let centered = camera.transform(odd_canvas, [18, 10], 0.0).to_canvas([0.0; 2]);
+    camera.pan_px = [1.0; 2];
+    assert_eq!(camera.transform(odd_canvas, [18, 10], 0.0).to_canvas([0.0; 2]), centered.map(|axis| axis + 1.0));
     editor.app.world.resource_mut::<GameViewportMetrics>().dpi_scale = DPI;
     verify_atlas(editor, project, output)?;
     verify_slice(editor, project, output)

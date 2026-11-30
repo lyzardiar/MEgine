@@ -35,7 +35,8 @@ impl PreviewCamera {
         let view_origin = [view.x.round(), view.y.round()];
         let origin = std::array::from_fn(|axis| {
             let offset = (canvas[axis] - size[axis] * scale) * 0.5 + self.pan_px[axis];
-            view_origin[axis] + if self.is_one_to_one() { offset.round() } else { offset }
+            // Keep integer pan deltas exact on both sides of a half-pixel tie.
+            view_origin[axis] + if self.is_one_to_one() { (offset + 0.5).floor() } else { offset }
         });
         PreviewTransform { origin, scale }
     }

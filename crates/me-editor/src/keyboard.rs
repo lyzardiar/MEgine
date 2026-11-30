@@ -25,6 +25,7 @@ pub fn push_text(state: &mut EditorState, s: &str) {
     match state.focused_input {
         FocusedInput::InspectorScript => crate::inspector_panel::script_actions::input_text(state, s),
         FocusedInput::ScriptMenuSearch => crate::inspector_panel::script_input::update_search(state, s),
+        FocusedInput::PhysicsBodySearch => crate::physics_2d::connected_search_text(state, s),
         FocusedInput::AgentPrompt => state.agent_draft.push_str(s),
         FocusedInput::HierarchySearch => state.hierarchy_search.push_str(s),
         FocusedInput::HierarchyRename => state.rename_draft.push_str(s),
@@ -89,9 +90,10 @@ impl EditorInputController {
             self.editor_shortcut_keys.insert(KeyCode::Escape);
             return;
         }
-        if pressed && let Some(code) = code && crate::inspector_particle_2d::key(code, ctrl, shift, alt, state, app) { return; }
+        if pressed && let Some(code) = code && (crate::physics_2d::connected_search_key(code, shift, ctrl, state, app) || crate::inspector_particle_2d::key(code, ctrl, shift, alt, state, app)) { return; }
         if crate::particle_preview::input::key(state, EditorKeyInput { code, pressed, repeat, text }, [ctrl, shift, alt]) { return; }
         if pressed && ctrl && matches!(code, Some(KeyCode::KeyS | KeyCode::KeyZ | KeyCode::KeyY | KeyCode::KeyP)) {
+            if self.cancel_joint_drag_for_history(code.unwrap(), state, app) { return; }
             self.cancel_canvas_field_drag(state, app);
             if crate::lighting_2d_input::finish(state, app, false) { self.active_drag = None; }
         }
@@ -135,7 +137,7 @@ impl EditorInputController {
                         FocusedInput::AssetSearch => { state.asset_search.pop(); state.assets_scroll = 0.0; }
                         FocusedInput::ProjectSearch => { state.project_search.pop(); state.project_scroll = 0.0; }
                         FocusedInput::ConsoleSearch => { state.console_search.pop(); }
-                        FocusedInput::None | FocusedInput::FrameDebugSearch | FocusedInput::TilePaletteSearch | FocusedInput::TileCreateName | FocusedInput::RuleTileCreateName | FocusedInput::RuleTileMatchGroup | FocusedInput::RuleTileConditionGroup | FocusedInput::InspectorScript | FocusedInput::ScriptMenuSearch => {}
+                        FocusedInput::None | FocusedInput::FrameDebugSearch | FocusedInput::TilePaletteSearch | FocusedInput::TileCreateName | FocusedInput::RuleTileCreateName | FocusedInput::RuleTileMatchGroup | FocusedInput::RuleTileConditionGroup | FocusedInput::InspectorScript | FocusedInput::ScriptMenuSearch | FocusedInput::PhysicsBodySearch => {}
                     }
                     return;
                 }
@@ -348,7 +350,7 @@ impl EditorInputController {
     }
 
     fn dismiss_canvas_authoring_escape(&mut self, state: &mut EditorState, app: &mut App) -> bool {
-        if self.cancel_canvas_field_drag(state, app) { return true; }
+        if crate::physics_2d::joints_gizmo::finish(state, app, false) || self.cancel_canvas_field_drag(state, app) { return true; }
         if crate::canvas_nav_actions::active_pick(state, &app.world).is_some() {
             state.canvas_nav.pick = None;
             return true;
@@ -391,8 +393,8 @@ impl EditorInputController {
         } else if state.dock_drag.is_some() {
             state.dock_drag = None;
             self.active_drag = None;
-        } else if state.anim2d.slice_picker {
-            state.anim2d.slice_picker = false;
+        } else if state.anim2d.slice_picker_anchor.is_some() {
+            state.anim2d.slice_picker_anchor = None;
         } else {
             return false;
         }

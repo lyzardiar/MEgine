@@ -27,9 +27,51 @@ export interface ScriptInputSample {
     leftStick: ScriptVec2;
   }>[];
 }
+export interface ScriptFixedJoint2D {
+  readonly enabled: boolean;
+  readonly connectedEntity: EntityId | null;
+  readonly collideConnected: boolean;
+  readonly autoConfigure: boolean;
+  readonly localAnchorA: readonly [number, number];
+  readonly localAnchorB: readonly [number, number];
+  readonly referenceAngleDeg: number;
+  readonly isActive: boolean;
+}
+export interface ScriptHingeJoint2D extends ScriptFixedJoint2D {
+  readonly useLimits: boolean;
+  readonly minAngleDeg: number;
+  readonly maxAngleDeg: number;
+  readonly useMotor: boolean;
+  readonly motorSpeedDeg: number;
+  readonly maxTorque: number;
+  readonly currentAngleDeg: number | null;
+  readonly currentSpeedDeg: number | null;
+}
+export interface ScriptHingeJointLimits2D {
+  enabled: boolean;
+  minDeg: number;
+  maxDeg: number;
+}
+export interface ScriptHingeJointMotor2D {
+  enabled: boolean;
+  speedDeg: number;
+  maxTorque: number;
+}
 export interface ScriptHostApi {
   getInput(): ScriptInputSample;
   getBodyVelocity2D(target?: EntityId | null): ScriptVec2 | null;
+  getFixedJoint2D(target?: EntityId | null): ScriptFixedJoint2D | null;
+  getHingeJoint2D(target?: EntityId | null): ScriptHingeJoint2D | null;
+  setFixedJointEnabled(target: EntityId | null, enabled: boolean): void;
+  setFixedJointEnabled(enabled: boolean): void;
+  setFixedJointConnectedBody(target: EntityId | null, body: EntityId | null): void;
+  setFixedJointConnectedBody(body: EntityId | null): void;
+  setHingeJointEnabled(target: EntityId | null, enabled: boolean): void;
+  setHingeJointEnabled(enabled: boolean): void;
+  setHingeJointLimits(target: EntityId | null, limits: ScriptHingeJointLimits2D): void;
+  setHingeJointLimits(limits: ScriptHingeJointLimits2D): void;
+  setHingeJointMotor(target: EntityId | null, motor: ScriptHingeJointMotor2D): void;
+  setHingeJointMotor(motor: ScriptHingeJointMotor2D): void;
   getCanvasSize(target?: EntityId | null): ScriptVec2 | null;
   isGrounded2D(target?: EntityId | null): boolean;
   setBodyVelocity2D(target: EntityId | null, velocity: ScriptVec2): void;

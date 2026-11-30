@@ -16,7 +16,16 @@ use std::path::Path;
 use winit::event::MouseScrollDelta;
 use winit::keyboard::{KeyCode, ModifiersState};
 
-pub(super) fn verify(output: &Path) -> VerifyResult {
+pub(super) fn run_if_requested(args: &[String]) -> bool {
+    if let Some(index) = args.iter().position(|arg| arg == "--verify-physics-2d-joints") { return super::physics_joints::run(args, index); }
+    let Some(index) = args.iter().position(|arg| arg == "--verify-physics-2d") else { return false; };
+    assert!(args.iter().any(|arg| arg == "--nographics"), "--verify-physics-2d requires --nographics");
+    let output = args.get(index + 1).filter(|arg| !arg.starts_with("--")).expect("--verify-physics-2d requires an output directory");
+    verify(Path::new(output)).expect("Physics 2D editor verification");
+    true
+}
+
+fn verify(output: &Path) -> VerifyResult {
     std::fs::create_dir_all(output)?;
     let output = output.canonicalize()?;
     let root = std::env::current_dir()?;

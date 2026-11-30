@@ -125,6 +125,7 @@ impl EditorState {
 
     pub(crate) fn sync_after_scene_edit(&mut self, app: &mut App) {
         app.tick_edit_only();
+        if !self.is_playing { crate::physics_2d::refresh_auto_anchors(&mut app.world); }
         self.refresh_canvas_reference(app);
         self.log_canvas_diagnostics(app);
         crate::physics_2d::report_diagnostics(self, app);

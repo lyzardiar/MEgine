@@ -1,6 +1,7 @@
 use super::{TxError, rebind_entity, tilemap_transaction::TileNode};
 use super::script_transaction::{RemovedScriptReference, rebind_scripts};
-use crate::format::{EntityRecord, capture_entity_record, spawn_record};
+use crate::format::{EntityRecord, JointComponents, capture_entity_record, spawn_record};
+use crate::joint_bindings;
 use crate::{AnimationPlayer2D, CanvasBindingSlot, RuntimeAnimationTarget2D, RuntimeCanvasCameraBinding, RuntimeCanvasEntityBinding, ScrollRect, SiblingOrdinal, UiCanvas, UiDropdown, UiInputField, UiNavigation, UiSlider, UiToggle};
 use crate::record_keys::{SceneRecordId, assign_document_ids};
 use bevy_ecs::prelude::*;
@@ -15,6 +16,7 @@ pub(super) struct RemovedEntity {
     entity: Entity,
     record: EntityRecord,
     tilemap: Option<Tilemap>,
+    joints: JointComponents,
     light_mode: Option<me_render::LightMode2D>,
     ordinal: Option<usize>,
     canvas: Option<UiCanvas>,
@@ -37,6 +39,8 @@ pub(super) struct RemovedEntity {
 impl RemovedEntity {
     pub(super) fn remove(world: &mut World, entity: Entity) -> Result<Self, TxError> {
         if world.get::<LocalTransform>(entity).is_none() { return Err(TxError::UnknownEntity(entity.to_bits())); }
+        joint_bindings::assign_joint_target_ids(world, &[entity]);
+        let joints = JointComponents::capture(world, entity);
         let tilemap = world.entity_mut(entity).take::<Tilemap>();
         let light_mode = world.get::<me_render::LightMode2D>(entity).copied();
         let record = capture_entity_record(world, entity).expect("entity with LocalTransform");
@@ -80,8 +84,9 @@ impl RemovedEntity {
             if let Some(id) = authored_id { *stable_id = id.0; }
             slot.set(world, *owner, RuntimeCanvasEntityBinding::Missing(*stable_id));
         }
+        joint_bindings::mark_targets_removed(world, &[entity]);
         world.despawn(entity);
-        Ok(Self { entity, record, tilemap, light_mode, ordinal, canvas, navigation, referencing_canvases, animation, animation_slots, record_id: authored_id, scroll, slider, toggle, dropdown, input, referencing_controls, scripts, script_references, children })
+        Ok(Self { entity, record, tilemap, joints, light_mode, ordinal, canvas, navigation, referencing_canvases, animation, animation_slots, record_id: authored_id, scroll, slider, toggle, dropdown, input, referencing_controls, scripts, script_references, children })
     }
 
     pub(super) fn tile_state(&self) -> (Entity, TileNode, Option<&Tilemap>, &[Entity]) {
@@ -94,10 +99,12 @@ impl RemovedEntity {
         (self.entity, node, self.tilemap.as_ref(), &self.children)
     }
 
-    pub(super) fn restore(self, world: &mut World) -> (Entity, Entity) {
+    pub(super) fn restore(mut self, world: &mut World) -> (Entity, Entity) {
         let restored = spawn_record(world, &self.record, self.record.sibling_index, self.ordinal, None, self.tilemap);
         if let Some(mode) = self.light_mode { world.entity_mut(restored).insert(mode); }
         if let Some(id) = self.record_id { world.entity_mut(restored).insert(id); }
+        self.joints.resolve_live(world);
+        self.joints.insert(&mut world.entity_mut(restored));
         let rebind_self = |binding| match binding {
             RuntimeCanvasEntityBinding::Entity { entity, stable_id } if entity == self.entity => RuntimeCanvasEntityBinding::Entity { entity: restored, stable_id },
             binding => binding,
@@ -151,8 +158,10 @@ impl RemovedEntity {
         (self.entity, restored)
     }
 
-    pub(super) fn rebind(&mut self, entities: &HashMap<u64, Entity>) {
+    pub(super) fn rebind(&mut self, entities: &HashMap<u64, Entity>, stable_ids: &HashMap<u64, Entity>) {
         rebind_entity(entities, &mut self.entity);
+        if let Some(joint) = &mut self.joints.fixed { joint_bindings::rebind(&mut joint.connected_body, entities, stable_ids); }
+        if let Some(joint) = &mut self.joints.hinge { joint_bindings::rebind(&mut joint.connected_body, entities, stable_ids); }
         if let Some(parent) = &mut self.record.parent_id
             && let Some(new) = entities.get(parent)
         {

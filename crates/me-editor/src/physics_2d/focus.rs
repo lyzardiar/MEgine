@@ -24,7 +24,7 @@ pub(crate) fn register(tree: &mut UiTree, app: &App, state: &EditorState) {
         let eligible = if settings {
             name.starts_with("CanvasEdit_P2_Gravity_") || matches!(name, "P2ResetEarth" | "P2ZeroGravity")
         } else {
-            name == "InspLayerPick" || name.starts_with("CanvasEdit_") || matches!(node.kind, me_ui::WidgetKind::Button { .. })
+            name == "InspLayerPick" || name.starts_with("CanvasEdit_") || (matches!(node.kind, me_ui::WidgetKind::Button { .. }) && super::joints::is_joint_control(name) && !name.starts_with("P2Fold") && !name.ends_with("Menu")) || matches!(node.kind, me_ui::WidgetKind::Button { .. })
                 && (crate::inspector_canvas_control_actions::is_field(name) || crate::inspector_canvas_control_actions::is_check(name)) || matches!(name,
                 "P2FoldBody" | "P2FoldCollider" | "P2FoldSurface" | "P2BodyEnabled" | "P2ColliderEnabled" | "P2BodyMenu" | "P2ColliderMenu"
                 | "P2BodyKind" | "P2Shape" | "P2Direction" | "P2Lock" | "P2Ccd" | "P2Sleep" | "P2Trigger" | "P2Mask")

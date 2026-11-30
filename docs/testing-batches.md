@@ -2716,6 +2716,39 @@ GPU可见集选取Amazonia两个原始sheep节点，2实例／1pose／2绘制对
 
 Windows RX 6800 XT／Vulkan，动画抓图目标为 sRGB、DPI 1。证据位于 `tmp/docs-artifacts/testing-batches/sprite-canvas-animation/task_a1b6a4e8/`，含 `fixed-03/` 的候选及 EXE 哈希、Editor 命令和对比结果，`fixed-01/player/` 的 Player 命令、进程退出码、图集和故障注入证据，以及 `fixed-targeted-tests.log`。本任务的定向验收已完成。原生窗口实时计时和鼠标交互走查待批次验证。集成风险集中在场景归档版本、窗口与离屏的时钟来源和叠层点击顺序。
 
+### 动画预览、切片浮窗和 Animator 窄窗整改（`task_8534820e`）
+
+原代码候选 `dd77d2f`、原验证记录 `bb098a9`。共享集成 `task_ba18aa94` 的固定代码为 `ee65883bbc8818661f1dd342289ad76ff5215f4c`，以 `5114309` 为基线。逐文件核对原补丁，Animator、时间轴动作、切片浮窗和相应回放的六个文件内容沿用原候选，动画夹具和侧车的树哈希为 `7cca264fc40c8e75ba3ffeca056a7da988b4b220`。原记录中的双端固定帧结果继续归其对应候选。本补充随原任务登记。
+
+- `crates/me-editor/src/workspace.rs` 沿用共享叠层布局和辅助线收尾，动画横幅避让 Scene 工具条、Canvas 和自动布局标注。`keyboard.rs`、`controls.rs` 和 `tile_brush.rs` 共用切片浮窗锚点状态。`crates/me-gpu/src/ordered_quad.rs` 将世界缺图占位初始化为不透明，兼容共享着色器的透明度乘算。
+- `cargo build --locked --offline --release -p me-editor --message-format=short` 及 `me-editor --nographics --verify-animation-2d-editor <out>`、`--verify-canvas-auto-layout <out>`、`--verify-canvas-editor <out>` 均退出 0。RX 6800 XT／Vulkan 下，1600×900 和 880×640 都通过 Scene 工具点击、辅助标注和动画横幅互不遮挡、退出预览、切片 #11 拾取与关闭及 Animator Save 保存重开。窄窗 Inspector 实测 200 px，切片浮窗高 165 px，Save 为 64×21 px，`Has Exit Time` 标签宽 73 px。自动布局通过 16 项，缺切片占位实测 156 个品红像素。
+- Editor SHA-256 为 `e0b4ae9a242116a642950a7dd1cd01dde36f6805f494f41ead0c33e109b9cd4e`，命令、退出码与几何记录见 `tmp/docs-artifacts/task_ba18aa94-receipt.json`。架构门禁通过，保留 14 个既有行数软警告。原生窗口停靠／缩放、系统拖放、失焦和实时预览帧钟随原任务待批次验证。
+
+#### 动画预览、切片浮窗与 Animator 窄窗视觉复验回执（`task_50e439b4`）
+
+- **固定候选与实测／复用边界**：
+  - **候选与台账基线**：固定共享集成提交 `ee65883bbc8818661f1dd342289ad76ff5215f4c`（`ee65883`，基线 `5114309`，对应台账提交 `48ba2eb`；`me-editor.exe` SHA-256 `e0b4ae9a242116a642950a7dd1cd01dde36f6805f494f41ead0c33e109b9cd4e`，`Vulkan · AMD Radeon RX 6800 XT`）。
+  - **本轮实测**：实测 `git diff --name-status ee65883..HEAD -- crates assets Cargo.toml Cargo.lock` 为 **`0` 差异**；实测 `git rev-parse HEAD:assets/sprite-canvas-animation` 树哈希为 `7cca264fc40c8e75ba3ffeca056a7da988b4b220`；逐文件走查 `ee65883` 修改的 `13` 个源码文件并执行 `python scripts/check-arch.py`（修改文件最高 `558` 行，通过）与 `npm run check:asset-meta`（`0` 错误）。
+  - **复用有效离屏结果**：因代码、依赖与夹具零变化，按规则直接复用 `48ba2eb` 与 `tmp/docs-artifacts/task_ba18aa94-receipt.json` 中三套离屏套件（`--verify-animation-2d-editor`、`--verify-canvas-auto-layout` `16/16`、`--verify-canvas-editor`，退出码均为 `0`）的实测几何与像素数据。
+
+- **`1600×900` 与 `880×640` 六项界面复验明细**：
+
+| 编号 | 复现步骤与输入条件 | 实际界面、几何与像素反馈 | 证据来源（复用离屏 + 本轮核查） |
+| --- | --- | --- | --- |
+| `AV-01` Scene 工具条与横幅避让 | 打开 `Loop.mscene.ron`，在 `1600×900` 与 `880×640`（`Inspector = 200 px`）点击 `Btn_Tl2dTogglePreview`，依次点击 `GizmoRotBtn`、`GizmoMoveBtn`、`Btn_Tl2dExitPreview`。 | `1600×900` 横幅位于 `UiRect { x: 5.0, y: 138.0, w: 355.0, h: 26.0 }`（避开内嵌 `SceneToolsOverlay`、`SceneViewOverlay` 与 `OrientationGizmo`）；`880×640` 窄工具条停靠视口上方（`SceneToolRail`），横幅位于 `UiRect { x: 108.0, y: 146.0, w: 355.0, h: 26.0 }`。两档下 `Rotate / Move` 点击直达且不中断预览，`Exit Preview` 立即关闭预览并移除横幅。 | `task_ba18aa94-receipt.json`（`P2-1`）<br>`timeline_2d_panel.rs`（`attach_banner`）<br>`layout_fixes.rs:42-66` |
+| `AV-02` 自动布局辅助线与横幅共存 | 在自动布局场景选 `SpacerFlex` 按 `T` 开 `RectTool` 并启动 2D 预览，核验 `1600×900`、`880×640` 及拖拽 `DockSplit_r00` 缩高至 `110 px` / `72 px`。 | `1600×900`（单行 `20 px` 提示条）与 `880×640`（双行 `34 px` 提示条）下，预览横幅、底部 `position_hint_bar`、`scene_view::canvas::*` 引导签、`HeaderRow` 布局框与工具栏两两零重叠；缩至 `110 px` 切紧凑提示且共存，缩至 `72 px` 提示条自动隐藏让出预览横幅安全区，Inspector 保留 `RectDrivenBanner`。 | `task_ba18aa94-receipt.json`（`L15`）<br>`auto_layout/viewport_hints.rs:64-201` |
+| `AV-03` 切片拾取浮窗锚点与翻页 | 在 `1600×900` 与 `880×640` 依次从底栏 `Btn_Tl2dOpenSlicePicker`、顶栏 `Btn_Tl2dAddKeyTop` 及双击 `Tl2dStepKey_0_15` 唤起 `Popover_Tl2dSpriteSlicePicker`，执行窄窗翻页、选 `#11` 与点 `Close`。 | 浮窗完全落于 `DockBody` 内且不遮挡触发钮、`Tl2dTransport / Metadata`、Scene 工具条与预览横幅（`Btn_Tl2dPlay` 中心保持命中）。`1600×900` 呈 2 行高 `238.0 px`（`x: 195.0, y: 611.0, w: 416.0`）；`880×640` 自动降为 1 行高 `165.0 px`（`x: 146.0, y: 201.0, w: 416.0`）并启用 `▸ / ◂` 翻页访问 `#23`；点 `#11` 准确写入 `tick 15` 并自动关闭。 | `task_ba18aa94-receipt.json`（`P2-2`）<br>`timeline_2d_panel/slice_picker.rs:42-139` |
+| `AV-04` 浮窗 `Esc` 与笔刷门控 | 打开切片浮窗后按 `Escape`，另核查画布右击失焦、退出预览及 `Tile Brush` 阻塞条件。 | 统一由 `slice_picker_anchor: Option<String>` 维护状态；按 `Escape` 优先清空锚点当帧收起浮窗，右击画布与 `exit_preview` 同步收起，且浮窗开启期间 `tile_brush::blocked == true` 防穿透误涂。 | `keyboard.rs:393` · `controls.rs:556` · `tile_brush.rs:282` · `layout_fixes.rs:83-87` |
+| `AV-05` 缺切片品红棋盘格占位 | 在 `AN-07/08` 移除源侧车目标切片 ID，推进至故障刻度采样世界 `SpriteRenderer`。 | `OrderedQuad::world_missing_sprite` 显式初始化 `QuadMaterial.color = [1.0; 4]`（修复原全零 `alpha` 透明丢失），实测输出 **`156` 个不透明品红棋盘格像素**，单坏轨仅记 `1` 条去重告警且 `Ctrl+Z` 恢复重连 `T15` 正常。 | `task_ba18aa94-receipt.json`（`AN-07/08`）<br>`crates/me-gpu/src/ordered_quad.rs:180-185` |
+| `AV-06` Animator 窄窗与 `Save` 重开 | 打开 `Animator.mscene.ron`，在 `1600×900` 与 `880×640`（`Timeline` 头 `144 px`、`Inspector` `200 px`）选 `AnimTrans_0` 切换 `AnimTransExitToggle` 点 `Save`，清空内存重开场景并复原。 | `w < 680 px` 顶栏精简为控制器短名与 `"Live Link"`，`AnimSaveAssetBtn`（`64×21 px`）在 `1600×900`（`x: 1214, y: 74`）与 `880×640`（`x: 604, y: 74`）均完整处于 `AnimatorBar` 内；侧栏 `"Has Exit Time"` 标签宽 `73 px` 与复选框无挤压；`Save` 清除 `Clip *` 脏标，重开磁盘确认持久化生效且 `.controller.ron.meta` 字节零变化。 | `task_ba18aa94-receipt.json`（`P3-1`, `AN-12`）<br>`animator_panel.rs:69-99, 293-298`<br>`layout_fixes.rs:96-131` |
+
+- **独立 Windows 桌面会话四项原生交互登记**：
+  1. **原生窗口停靠与缩放**：离屏已覆盖 `DockSplit_r00` 分割拖拽与 `1600×900` / `880×640` 布局；真实 Win32 窗口边缘缩放、跨屏 DPI 与浮动窗拖出停靠留待独立 Windows 桌面会话实测。
+  2. **系统拖放**：内部资产拾取已覆盖；从资源管理器跨进程拖入资产留待独立 Windows 桌面会话实测。
+  3. **窗口失焦**：代码已核实指针与浮窗锚点清理分支；真实 `Alt+Tab` 系统级 `Focused(false)` 留待独立 Windows 桌面会话实测。
+  4. **实时预览帧钟**：固定步进与 `preview::advance` 累积逻辑已核实；真实窗口 `VSync` 连续播放帧率体感留待独立 Windows 桌面会话实测。
+- **批次计数说明**：本条为固定候选 `ee65883`（对应台账 `48ba2eb`）的定向视觉复验回执，不单独增加功能测试批次计数。
+
 ## Canvas 自动布局与双端共享求解（`task_ef8c85c1`）
 
 - 固定代码候选 `0ebdf705d7e18ef818e23d320d8b3ccbdc1056b6`，分支 `codex/task-ef8c85c1-integration`，基线 `b781698`。七个子项合计一项功能。变更位于 `crates/me-ui/src/auto_layout*`、`crates/me-ui-bridge/src/canvas*`、`crates/me-scene/src/{canvas_layout,canvas_transaction,format*}`、`crates/me-editor/src/{canvas_layout*,rect_tool*,headless_canvas*}` 及编辑器入口、`assets/canvas-auto-layout/scenes/`、`scripts/verify-canvas-auto-layout.ps1`。
@@ -3707,7 +3740,59 @@ cargo clippy --locked --offline -p me-project --all-targets --no-deps --message-
 python -X utf8 "$proof/verify.py" run-05
 ```
 
-四条命令均退出 0。项目测试 4 通过、0 失败，包含超过 260 字符的最终回执、拒绝覆盖和暂存清理。逐进程命令、绝对路径、回执、退出码及四程序指纹见 `tmp/docs-artifacts/testing-batches/batch-12/task_f2231b7b/run-05/report.json`，同目录保存各组输出；上一级保存构建、测试和 Clippy 日志。该修复归入原批次，计数保持 **3/3**，待独立 QA 复验与批次结算。原生桌面验证沿原队列跟踪。
+四条命令均退出 0。项目测试 4 通过、0 失败，包含超过 260 字符的最终回执、拒绝覆盖和暂存清理。逐进程命令、绝对路径、回执、退出码及四程序指纹见 `tmp/docs-artifacts/testing-batches/batch-12/task_f2231b7b/run-05/report.json`，同目录保存各组输出；上一级保存构建、测试和 Clippy 日志。该修复归入原批次，计数保持 **3/3**，独立复验结论及原生待测项见下节。
+
+### 批次 12 独立复验与结算（`task_7e23c390`）
+
+**后台验收通过，功能计数 3/3。** 依据 `task_03c99a2b` 独立 QA 回执，固定修复候选为 `213b2a272bf2306822f24e0369c2486c697acbff`，独立构建为 Windows x86_64 Debug，构建标识 `batch12-213b2a2-win64-qa1`。Windows 长路径发布阻塞已关闭，`DESK-HUB-01`～`DESK-HUB-04` 仍待测。证据根目录为 `tmp/docs-artifacts/testing-batches/batch-12/task_03c99a2b/`。[QA 回执](../tmp/docs-artifacts/testing-batches/batch-12/task_03c99a2b/receipt.md) · [结算摘要](../tmp/docs-artifacts/testing-batches/batch-12/task_03c99a2b/settlement.json)
+
+四个候选程序在复验前后的 SHA-256 一致，清单也记录了实际安装路径及文件大小。[二进制清单](../tmp/docs-artifacts/testing-batches/batch-12/task_03c99a2b/binaries.json)
+
+| 程序 | SHA-256 |
+| --- | --- |
+| `me-hub.exe` | `f458fe3d4c20a1b8e23b2c48e27b422fe80288553bf549e8bdc5029de38cb72c` |
+| `me-cli.exe` | `f6991ec72c47a1a47b28bfba8a28990411c581b1b72d45f3dd38cbdcdee01015` |
+| `me-editor.exe` | `e24e89dcf0cf782abe6e503f8acb71aeff538b2877c3c00b923ab56be944ff35` |
+| `me-player.exe` | `ab1c56099fcb40f1cd9bf46b9e7851f25044beb758431208aa756ba8d2d4b6a8` |
+
+以下三条实际执行入口均退出 `0`。构建在证据目录下的 `candidate/` 执行，构建产物位于同级 `cargo-target/debug/`。后两条命令中的 `$proof` 指向上述证据根目录。[构建日志](../tmp/docs-artifacts/testing-batches/batch-12/task_03c99a2b/build.log) · [定向回归完整参数与退出码](../tmp/docs-artifacts/testing-batches/batch-12/task_03c99a2b/commands.json)
+
+```powershell
+cargo build --locked --offline -p me-cli -p me-hub -p me-editor -p me-player --message-format=short
+python -B -X utf8 "$proof/verify-matrix.py"
+python -B -X utf8 "$proof/run-affected.py"
+```
+
+矩阵用候选 CLI 执行 `me-cli.exe new <工程> --template empty` 创建夹具，再逐组执行 `me-hub.exe --state-dir <状态目录> project open <工程> --target <editor 或 player> --engine <候选安装目录> --headless`。缺失组在实际子进程读取时移走场景，运行后恢复。逐组完整参数、磁盘回执、Windows 实际进程退出码和子进程日志均有记录。[八组执行矩阵](../tmp/docs-artifacts/testing-batches/batch-12/task_03c99a2b/matrix.json)
+
+| 状态目录／最终回执／暂存路径 UTF-16 长度 | 角色 | 有效场景，Hub／子进程退出码 | 缺失场景，Hub／子进程退出码 |
+| --- | --- | --- | --- |
+| 108／161／207 | Editor | `Ready`，`0/0` | `SceneLoadFailed`，`5/1` |
+| 108／161／207 | Player | `Ready`，`0/0` | `SceneLoadFailed`，`5/1` |
+| 171／224／270 | Editor | `Ready`，`0/0` | `SceneLoadFailed`，`5/1` |
+| 171／224／270 | Player | `Ready`，`0/0` | `SceneLoadFailed`，`5/1` |
+
+**矩阵 8/8 通过、0 失败。** 四份 `Ready` 和四份预期的 `Failed` 回执齐全，schema 版本、真实 PID、角色、引擎版本、构建标识、工程根目录和相对场景路径共 **56/56** 字段匹配。八组均无 `WriteFailed` 和暂存目录残留。状态目录及最终回执按实际路径计量，暂存路径按实际父路径、固定 32 字符目录 ID 和 `data.ron` 计算。
+
+| 受影响回归 | 实测结果 | 证据 |
+| --- | --- | --- |
+| `hub-template.py` 调用 `verify-native-hub-templates.py` | 10 通过、0 失败，13 份回执。覆盖四模板双端 Ready、两组故障恢复、Pixel 2D 两档首帧及 Empty 保存重开。 | [模板报告](../tmp/docs-artifacts/testing-batches/batch-12/task_03c99a2b/hub-fixture/run-modfozn5/report.json) |
+| `me-hub.exe ui-selfcheck` | 退出 `0`，四卡模板断言、HP-01～06 和 H1～H10 通过，生成 29 张离屏图。 | [Hub 日志](../tmp/docs-artifacts/testing-batches/batch-12/task_03c99a2b/hub-ui.log) |
+| `verify-canvas-platformer-sample.py --skip-benchmark` | Editor 43 通过、0 失败，CLI cook 通过，Player 键鼠和手柄通关，双端关键帧 4/4 一致。 | [横版样例报告](../tmp/docs-artifacts/testing-batches/batch-12/task_03c99a2b/platformer/summary.json) |
+| `me-editor.exe --nographics --verify-script-debugger` 与 Player TypeScript 离屏四帧 | 双端退出 `0`，S1～S9 全部通过，20 轮本地 DAP p95 为 12.790 ms。 | [Editor 日志](../tmp/docs-artifacts/testing-batches/batch-12/task_03c99a2b/editor-script-debugger.log) · [Player 日志](../tmp/docs-artifacts/testing-batches/batch-12/task_03c99a2b/player-typescript.log) |
+| `cargo test --locked --offline -q -p me-project` | 4 通过、0 失败，覆盖超过 260 字符的最终回执、拒绝覆盖和暂存清理。 | [单测日志](../tmp/docs-artifacts/testing-batches/batch-12/task_03c99a2b/project-unit-tests.log) |
+| `python scripts/check-arch.py` | 退出 `0`，检查 23 个 crate，有 14 条软警告。 | [架构日志](../tmp/docs-artifacts/testing-batches/batch-12/task_03c99a2b/architecture.log) |
+
+复用独立 QA 已核对的基线。`ca2d348` 的故障对照、150% DPI 窄窗、系统输入队列建项、文件夹选择器打开与取消及四次原生窗口 Ready 均保留原候选归属。脚本调试的真实 VS Code 断点、跨文件单步、局部变量和 Player TCP 零监听记录归 `c34ca78`，横版样例 1440p 性能记录归 Release 候选 `54ef5c7`。固定修复候选中的共享运行时及发布器受影响主链已按上表复跑。[源码范围与复用指纹](../tmp/docs-artifacts/testing-batches/batch-12/task_03c99a2b/source-and-reuse.json) · [原候选故障对照](../tmp/docs-artifacts/testing-batches/batch-12/task_7231df7a/receipt.md) · [模板原生回执](../tmp/docs-artifacts/testing-batches/native-hub-extra-templates/desktop.json) · [VS Code 回执](../tmp/docs-artifacts/task_fd2cf63a/vscode-receipt.json) · [横版样例历史性能](../tmp/docs-artifacts/testing-batches/canvas-platformer-sample/task_7ec1ce7d/fixed-54ef5c7/summary.json)
+
+本轮原生交互执行 **0/4**。四项继续在有真实键鼠输入的独立 Windows 桌面验证，使用独立状态目录启动 `me-hub.exe --state-dir <状态目录>`。`DESK-DBG-01`～`DESK-DBG-03` 沿原队列跟踪。[桌面恢复步骤与判据](../tmp/docs-artifacts/testing-batches/native-hub-polish/task_16ff1e2d/receipt.md)
+
+| 原生项 | 状态 | 补验条件及判据 |
+| --- | --- | --- |
+| `DESK-HUB-01` 原生文件选择 | 待测 | 准备有有效清单的工程，分别选择目录和 `meproject.ron`，核对路径回填及取消后焦点返回发起控件。 |
+| `DESK-HUB-02` 无边框拖动与缩放 | 待测 | 用真实鼠标拖动标题栏、边和角，核对窗体移动、缩放及 640×480 逻辑客户区下限。 |
+| `DESK-HUB-03` 跨屏动态 DPI | 待测 | 需双屏，分别设置为 100% 和 150% 或 200%，窗口往返跨屏后核对布局、点击命中与滚轮分区。 |
+| `DESK-HUB-04` 系统中文 IME | 待测 | 启用微软拼音，核对候选窗定位、选词仅提交一次、Esc 取消预编辑且保留已提交文本和弹窗。 |
 
 ## v2 批次 13 · 双端 CanvasGroup 合成与输入门控（`task_79893066`）
 
@@ -3739,3 +3824,64 @@ git diff --cached --check
 执行时 `--baseline-player` 指向已核对指纹的 `c34ca78` Release Player 副本。复跑旧版对照时可提供同一候选的旧版二进制。验收命令、退出码、程序指纹、逐步状态和像素摘要见 `tmp/docs-artifacts/task_79893066-receipt.json`。五个交付 worktree 和临时项目、抓帧、旧版二进制副本已回收。
 
 待批次验证包括 Windows 原生中文 IME 候选窗同帧收起、鼠标拖出主窗口松手、实体手柄及桌面视觉走查。当前分支已核对 `RectMask2D` 和 `UiImage.clip_children` 裁剪路径。纹理 Alpha `UiMask` 与 `Stencil8` 的联动待 [图像遮罩规格](designs/canvas-image-mask.md) 对应实现合入后验证。
+### CanvasGroup 配置与输入反馈走查回执（`task_ec716418`）
+
+- **固定候选与零差异复用核验**：
+  - **固定候选与基线**：候选提交 `37cbd9486a05f3f1ca7e5955c1b92c9cbec332c6`（`37cbd94`），对照获批 UE 规格 [canvas-group-ue.md](designs/canvas-group-ue.md)（`cf139b4`）、系统规格 [canvas-group.md](designs/canvas-group.md) 与批次 13 台账（`b9ca54f`）；历史回归基线为 `c34ca787c898af041fafb67fad92a0a184d6fd21`。
+  - **零差异与指纹校验**：执行 `git diff 37cbd94..HEAD` 核查 `crates/me-{ui,ui-bridge,scene,script,player}`、`inspector_canvas_group*`、`headless_canvas/canvas_group*`、`rect_tool*`、`canvas_nav_gizmos.rs`、`assets/canvas-group/` 与 `scripts/check-canvas-group.py` 均为 **`0` 差异**；候选 Release 二进制哈希与 `tmp/docs-artifacts/task_79893066-receipt.json` 完全一致（`me-editor.exe`: `2cd8652d3f3b5c168483ba7349f6571af5a3fcbf64a339d735265bf1b270f9f1`；`me-player.exe`: `01144155c73817bc51c066d947a28030cdc25312812e37538e65039801bc31f5`；`me-cli.exe`: `a9fbe688efc00b74927bf75d3d535fbb2828648f09321eb6974694b3ca992847`；`baseline-player.exe`: `0466ffae2a46a6350e0f7baae0d37c2fe8798ad52499c6b1ee501c551d2be00c`），按规则复用匹配的双端离屏实测证据。
+  - **自绘门禁核对**：`inspector_canvas_group.rs`（`309` 行）、`inspector_canvas_group_actions.rs`（`213` 行）、`headless_canvas/canvas_group.rs`（`167` 行）均严守单文件门禁；全部按钮、滑轨、输入框、胶囊与微章内部子节点均带 `"::"` 命中冒泡；`1.0 px` 分隔线、`4.0 px` 滑轨槽／填充及 Scene 选中线框显式设置 `corner_radius: 0.0`。
+
+- **`CG-01 ~ CG-12` 与 `C0 ~ C31` 逐项走查记录**（实测回执 `tmp/docs-artifacts/task_79893066-receipt.json`，GPU：`AMD Radeon RX 6800 XT / Vulkan`）：
+
+| 编号 | 复现步骤与 `cf139b4` UE 预期 | 固定候选 `37cbd94` 实际界面与双端反馈 | 源码与实测证据锚点 |
+| --- | --- | --- | --- |
+| `CG-01` | 从顶栏 `Component > UI` 与 `Add Component > UI` 向空实体挂载 `Add2D_CanvasGroup`，复查重复添加置灰与单步 `Ctrl+Z / Ctrl+Y`。 | **通过**。单笔 `"Add Canvas Group"` 事务同步补齐 `RectTransform::default()` 与默认 `(1.0, T, T, F)` 并展开 `Fold_CanvasGroup`；二次打开菜单呈 `_Disabled_` 置灰 `"Already added"`（点击 `0` 事务）；单次 `Undo / Redo` 同步撤回与恢复两组件。 | `canvas_menus.rs` · `inspector_canvas_group_actions.rs` · `receipt.editor_checks[0]` |
+| `CG-02` | 按住 `#310 S3_Nested_OuterGroup` 的 `CanvasGroupAlphaSlider` 连续拖动 `0.4->0.3->0.2` 松手并 `Undo/Redo`；再次拖至 `0.7` 按 `Escape`（及切选／失焦／进 `Play`）。 | **通过**。拖动期 Scene／Game 实时更新 `#320` 半透明亮度，豁免孤岛 `#330` `(912,224)` 保持 `[0,231,231,255]` `±0` 不变且撤销栈 `0` 增长；松手精确合并为 **`1` 笔** `"Edit Canvas Group Alpha"`；中途 `Escape`、窗口失焦、切选或进 `Play` 当帧回滚初值且 `0` 事务。 | `inspector_canvas_group_actions.rs` · `authoring.rs` · `receipt.editor_checks[1]` |
+| `CG-03` | 在 `CanvasEdit_CanvasGroupAlpha` 依次输入提交 `"0.125"`、`"1.5"`、`"-0.2"`、`"-0.0"` 与非法 `"abc"`。 | **通过**。`"0.125"` 保留三位小数；`"1.5"`／`"-0.2"` 钳制为 `1.00`／`0.00`；`0.0` 下提交 `"-0.0"` 归一为 `+0.0`（位模式 `0`）且 `0` 冗余事务；输入 `"abc"` 实时描 `pk::ERR` 红框，`Enter` 拒绝写入、触发 `200 ms` 红框闪烁回显原值且 `0` 事务；`Tab` 顺序正常。 | `inspector_canvas_group.rs` · `canvas_group_math.rs` · `receipt.editor_checks[1]` |
+| `CG-04` | 依次选中 `#102` `(0,T,T,F)`、`#202` `(0.6,F,T,F)`、`#220` `(0.5,F,F,F)`、`#330` `(0.8,T,T,T)` 及 `(1,T,F,F)`，核对四态胶囊、Hierarchy 微章与 Scene 角标。 | **通过**。单位元态折叠单行灰字；四类降权精确呈现 `2×2` 胶囊（`Visible / Clickable / Blocks / Focusable`）；Hierarchy `15 px` 五态微章（`Group`、`Group·50%`、`Group↑`、`Group·Shield`、`Group·0%`／`Group·Pass` 及 `< 220 px` 缩写 `CG / CG↑ / CG! / CG∅`）与 `"scene_view::cg_tag"` 语义色逐项对齐。 | `inspector_canvas_group/feedback.rs` · `panels.rs` · `receipt.editor_checks[2]` |
+| `CG-05` | 选中嵌套子组 `#320` 与无组件受控子按钮 `#203`，核对归因链、局部消歧、源跳转与一键豁免／恢复。 | **通过**。`#320` 并列作者值 `(0.50,T,T,F)` 与有效态 `(0.25,F,F)`，列出乘式与约束源 `#310`；`#203` 在 `Fold_Rect` 下方渲染 `CanvasGroupInheritedBanner` 消歧 `"Local Interactable is On, but overridden to Disabled by 'S2_BlockerA_Group' (#202)"`；`Ping` `0` 事务跳源，`Exempt This Node` 单笔事务挂载 `(1,T,T,T)` 且 `Ctrl+Z` 单步还原。 | `inspector_canvas_group.rs` · `inspector_2d.rs` · `receipt.editor_checks[2]` |
+| `CG-06` | 在 `880×640` 窗口将 `InspectorBody` 收窄至 `200.0 px`，测量 `#320` 与挂 `SetCanvasGroupState` 的 `#510` 全部控件盒模型与中心命中。 | **通过**。净宽 `184.0 px`、右留白恒为 `8.0 px >= 6.0 px`；`Alpha` 拆为首行 `64.0 px` 数值框＋次行 `184.0 px` 全宽滑轨；`"Ignore Parent Groups"` 单行完整无截断；四态胶囊精确 `88×20 px`，三枚恢复钮单列 `184×24 px` 堆叠；`SetCanvasGroupState` 覆写区零越界且中心 `hover_name` 全部命中。 | `authoring.rs::narrow` · `inspector_canvas_group/tests.rs` · `receipt.editor_checks[2]` |
+| `CG-07` | 在 Scene 2D（`view_id=0`）点选全透明 `#103` 与穿透 `#221`，开启 `Nav Flow` 检查组禁用显式目标，对比 `Game`（`view_id=2`）与 `me-player`（`view_id=1`）。 | **通过**。`rect_tool::pick` 直接命中 `#103` 与 `#221`，橙框与 `6×6 px` 手柄恒 `alpha=1.0`、`corner_radius=0.0`，左上挂载 `"scene_view::cg_tag"`；`Nav Flow` 对组禁用显式目标绘琥珀虚线与 `"Disabled by Group"`（零误报红 `Missing`）；`Game` 视口零叠层泄漏，选中前后帧逐像素相等。 | `rect_tool.rs` · `canvas_nav_gizmos.rs` · `compositor.rs` · `receipt.editor_checks[3]` |
+| `CG-08` | 在 `1280×720` 与 `960×540` 双端执行 `Main.mscene.ron` 的 `G0..G11`，核对隐形拦截、屏蔽／穿透、滚轮与四档嵌套 Alpha 色块。 | **通过**。`#103` 抑制颜色 Quad（`(256,128)==[32,160,240,255]` `±0`）且拦截点击与键盘确认（`Ghost=2, Under=0`）；`#202` 吞没点击并清焦；`#220` 点击与滚轮双穿透使 `#210` 上移 `64.0 px`（`540p` 物理 `48.0 px`）；`0.50 / 0.25 / 0.80 / 0.40` 四色块与参考块误差均为 **`±0`**。 | `canvas_draw.rs` · `canvas_pointer.rs` · `receipt.playback.{720p,540p}` |
+| `CG-09` | 在双端双档执行 `G12..G19`：对 `#401` 与 `#411` 上拖 `48.0 px` 进入滚动捕获后，同帧分别置 `interactable=false`（`G13`）与 `blocks_raycasts=false`（`G17`）并继续拖动松手。 | **通过**。`G13` 与 `G17` 均当帧输出单次 `Canvas cancel: reason=ReceiverInvalid` 并锁存 `ScrollGesture::Suppressed`；未松手续拖与释放被吞没，两列表偏移严格定格 `48.0 px`（`normalized=0.76`），内外按钮 `0` 串击；`G15` 被模态盾吞没，`G19` 新点击正常穿透命中 `#420`（`count=1`）。 | `canvas_scroll.rs` · `canvas_input.rs` · `receipt.playback.{720p,540p}.group_steps[12..19]` |
+| `CG-10` | 在双端双档执行 `G20..G23`：`#501` 同批注入 `Text("!")` 与 `ImePreedit("zhang")` 后，`G21` 置父组 `#500.interactable=false`，`G22` 按 `Enter` 触发 `#510` 自禁用，`G23` 按 `Space`。 | **通过**。`G20` 保序先提交 `"Hero!"` 再入 `Composing("zhang")`（`ime=true`）；`G21` 同帧弃 `"zhang"` 保 `"Hero!"`（`0` 额外回调，`ime=false`），第 1 级跳过 `#504` 迁焦豁免兄弟 `#510`；`G22` 确认 `#510` 自禁用后第 3 级按最小距离迁焦组外 `#530`；`G23` 确认 `#530`（被动迁入输入框保 `Selected`、重启用零抢焦单测全绿）。 | `canvas_nav_input.rs` · `canvas_focus.rs` · `receipt.playback.{720p,540p}.group_steps[20..23]` |
+| `CG-11` | 编辑态移除 `#310` `CanvasGroup`、`Ctrl+Z` 撤销并保存重开 `Reopened.mscene.ron`；`720p / 540p` 跑完 `G0..G23` 后点击 `Stop`。 | **通过**。移除 `#310` 同帧将 `#320` 有效态翻为 `(0.50,T,T)`（像素 `137->188`），`Undo` 与 RON 重开均 `±0` 还原；`Stop` 后全部运行期修改清零，`scene_dirty == false`，恢复画面与 `Play` 前 `G0` 在双档分辨率下 `100%` 逐像素相等（`±0`），编辑撤销栈完好保留。 | `scene_ops.rs` · `authoring.rs::persistence` · `receipt.editor_checks[4,5,7]` |
+| `CG-12` | 校验 `MSCENE17`／旧 `Prefab` 升级、`MSCENE18` 写出，三份旧 Canvas 场景相对 `c34ca78` Player 往返对照，以及 `720p / 540p` 28 行日志同构。 | **通过**。`canvas_group_v17.bin` 与 `v17` `Prefab` 升级无损（`ui_canvas_group == None`）；`canvas-2d-mvp`、`canvas-mask-scroll-input`、`canvas-focus-navigation` 在 `original / reopened / baseline` 三态的首末帧 RGBA SHA-256 逐字节全等；双端双档 `28` 行核心日志 `100%` 逐行同构。 | `format/legacy/v17.rs` · `check-canvas-group.py` · `receipt.legacy_rgba_sha256` |
+| `C0~C31` | 在双端双档运行 `Controls.mscene.ron`：验证真实 `UiSlider`（`#701/#721`）与 `UiDropdown`（`#742/#762`）在 `!I_eff` 与 `!B_eff` 两类门失效下的取消、遮挡清理与键柄保留。 | **通过**。`Slider` 两类失效均仅发 `1` 次 `ReceiverInvalid` 并冻结末值 `75`，`!I_eff`（`C3`）迁焦，`!B_eff`（`C10..C13`）保焦并支持 `DPadLeft` 步进至 `50`；`Dropdown` 在 `!I_eff`（`C17..C19`）同帧关浮层清 `Blocker` 使新点击命中 `#740`，在 `!B_eff`（`C24..C31`）仅取消指针而保留浮层供 `DPadDown+South` 确认 `"Gold"`，且 `C31` 鼠标点击穿透浮层命中 `#760`。 | `canvas_slider.rs` · `canvas_dropdown.rs` · `receipt.playback.{720p,540p}.control_steps` |
+
+- **独立会话原生输入与跨特性边界登记**（当前宿主为共用单活动控制台 `Session 1`，且 `Win32_PnPEntity` 枚举无物理游戏手柄接入；遵循不抢占前台焦点与不伪造硬件事件原则逐项如实登记）：
+  1. **`DESK-CG-01` Windows 原生中文 IME 候选窗同帧收起（运行态与 `window.set_ime_allowed(false)` 双端接线已验证，待独立交互桌面会话实测）**：微软拼音等 TSF 候选浮窗依赖真实前台活动 HWND 键盘焦点，留待独立桌面会话输入拼音 `"zhang"` 展开系统候选窗并目视确认父组 `interactable = false` 同帧收起且保留 `"Hero!"`。
+  2. **`DESK-CG-02` 物理鼠标拖出 Editor 主窗口外松手单次撤销（`AlphaDragSession`、面板外拖拽与 `CursorLeft` 保活已验证，待独立交互桌面会话实测）**：跨 HWND 外框的 Win32 `SetCapture / ReleaseCapture` 需移动物理鼠标光标跨越可见前台窗口边界，留待独立桌面会话实测窗外松手单笔 `Undo` 还原。
+  3. **`DESK-CG-03` 实体手柄在 `blocks_raycasts = false` 下的 `Slider / Dropdown` 操作（`XInput`／DualSense 轮询与 `C12..C29` 合成回放已验证，待接入实体手柄的独立会话实测）**：本机当前无物理 Xbox／DualSense 控制器连接，待连接实体硬件后在前台窗口复核方向步进、`South` 确认与鼠标穿透并存体验。
+  4. **图像 Alpha 遮罩跨特性边界**：`RectMask2D` 与 `UiImage.clip_children` 在父组 `effective_alpha == 0.0` 下对豁免子节点的裁剪正交性已核对通过；源纹理 Alpha `UiMask` 与 `Stencil8` 模板裁剪联动待 [canvas-image-mask.md](designs/canvas-image-mask.md) 对应实现合入 `rewrite/v2` 后验证。
+- **批次计数说明**：本条为固定候选 `37cbd94`（批次 13 `task_79893066`）的配置与输入反馈走查回执，不单独增加功能测试批次计数（批次 13 保持 **1/3**）。
+
+## v2 批次 13 · 双端 2D 固定与铰链关节（`task_94564d50`）
+
+本任务计入批次 13，累计 **2/3**。基于 `c24419e` 合入共享求解 `1a8fcf0`、场景归档 `9bfc226`、QuickJS `f026070`、Editor 作者态 `85e48b0` 和双端夹具 `7a9a16b`，统一放置两条物理验证入口。覆盖 `crates/me-{physics,scene,script,editor,player}/`、`assets/physics-2d-joints/scenes/` 和 `scripts/verify-physics-2d-joints.py`。验收依据是 `6ed2d0f` 的 [关节系统规格](designs/physics-2d-joints.md) 和 [Inspector／Scene UE](designs/physics-2d-joints-ue.md)。
+
+双端共用 Rapier2D 固定步。关节先于关联刚体移除，唤醒存活端。同一配对的锚点、角限、马达与碰撞开关原地更新。相对角以宿主相对连接刚体的逆时针方向为正，镜像缩放后的锚点由求解与手柄共用。新二进制写 `MSCENE19`，稳定 ID 贯通序列化、复制和撤销，目标删除时保留 `Missing(id)`。QuickJS 在回调成功后提交写入，下一次同步刷新物理状态。
+
+| 走查 | 最终 Release 后台实测 |
+| --- | --- |
+| JU-01～JU-05 | Scene 2D 叠层与 Game 隔离，创建补刚体一笔撤销，搜索／Hierarchy 拖入／拒绝自连，镜像锚点与 Rapier 误差 ≤ `1e-5`，两个锚点拖拽和错位虚线。 |
+| JU-06～JU-08 | 36 px 角限扇区及 15° 吸附回放，拖拽取消保留脏标、松手一笔撤销／重做，删除支点保留稳定 ID、撤销重绑及目标补刚体。 |
+| JU-09 | F31 活跃关节从 4 减至 2，删除目标仅报一次诊断。两重物唤醒并下落，至 F65 捕获传感器 Enter 一次，关闭交叠碰撞同子步 Exit 一次。 |
+| JU-10～JU-11 | 三档布局和 200 px 窄栏通过，Inspector 焦点隔离、暂停单步、Stop 恢复作者值和撤销栈通过。 |
+| JU-12 | Main／BrokenRef 的 RON、MSCENE19 与侧车字节往返，冻结 v6 RON、v6／v7／v18 二进制回读。Main F0／F90（F90 两档分辨率）和 BrokenRef F60 共四组双端 RGBA 差异像素 0，坐标与角度最大差 0。F30 补查位姿差 0。 |
+| 旧 2D 物理 | Editor 旧验收退出 0。Player F0／F36／F90 始终 5 刚体、0 关节，木箱 Y 为 3.000 → 1.222 → -2.500，运动学滑块终点 X 为 3.500。 |
+
+双端 Release 构建通过（RX 6800 XT／Vulkan）。五个相关 Rust 包 **319 通过、0 失败、2 项既有用例忽略**。架构门禁通过（23 crate，14 条既有行数软警告），Git 差异检查及资产门禁通过，新增场景与侧车 2 对。
+
+```powershell
+cargo build --locked --offline --release -p me-editor -p me-player --message-format=short
+cargo test --locked --offline -q -p me-physics -p me-scene -p me-script -p me-editor -p me-player
+python scripts/verify-physics-2d-joints.py --editor target/release/me-editor.exe --player target/release/me-player.exe
+me-editor --nographics --verify-physics-2d <out>
+me-player --project <project> --scene <relative-scene> --frames <N> --width <w> --height <h> --headless-capture <PNG> --physics-2d-joints-state <JSON>
+python scripts/check-arch.py
+npm run check:asset-meta
+git diff --cached --check
+```
+
+验收命令、候选提交与程序 SHA-256、逐项状态和离屏比较摘要见 [本地回执](../tmp/docs-artifacts/task_94564d50-receipt.json)。当前在批次 13 队列保留两项风险，由 `task_0c5f8002` 在独立 Windows 桌面复验 JU-06 的物理鼠标连续圆弧与 Shift 吸附、JU-07 的 Alt+Tab 失焦取消，检查捕获释放、初值、脏标与撤销栈。

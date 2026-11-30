@@ -1,7 +1,15 @@
 use super::{App, EditorInputController, EditorState};
 
 impl EditorInputController {
+    pub(crate) fn cancel_joint_drag_for_history(&mut self, code: winit::keyboard::KeyCode, state: &mut EditorState, app: &mut App) -> bool {
+        use winit::keyboard::KeyCode;
+        if !matches!(code, KeyCode::KeyZ | KeyCode::KeyY) || !crate::physics_2d::joints_gizmo::finish(state, app, false) { return false; }
+        self.editor_shortcut_keys.insert(code);
+        true
+    }
+
     pub(crate) fn handle_window_focus_lost(&mut self, state: &mut EditorState, app: &mut App) {
+        crate::physics_2d::joints_gizmo::finish(state, app, false);
         self.cancel_canvas_field_drag(state, app);
         crate::inspector_particle_2d::window_unfocus(state, app);
         crate::particle_preview::input::window_blur(&mut state.particle_preview);

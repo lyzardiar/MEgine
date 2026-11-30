@@ -78,6 +78,22 @@ fn check_hint(tree: &UiTree, height: f32, expected: &str, context: &str) -> UiRe
     r
 }
 
+fn check_preview_guides(tree: &UiTree, guide: &str, context: &str) {
+    let banner = bounds(tree, ANIMATION);
+    let scene = bounds(tree, "scene_view");
+    assert!(encloses(scene, banner), "{context}: preview banner escaped Scene");
+    assert!(encloses(scene, bounds(tree, guide)), "{context}: missing or clipped {guide}");
+    for id in [guide, BAR, "SceneToolsOverlay", "SceneViewOverlay", "SceneToolRail"] {
+        if let Some(rect) = find_named_rect(tree, id) {
+            assert!(!overlap(banner, rect), "{context}: preview banner covers {id}");
+        }
+    }
+    let exit = bounds(tree, "Btn_Tl2dExitPreview");
+    assert!(encloses(banner, exit), "{context}: Exit Preview escaped its banner");
+    let [x, y] = center(exit);
+    assert_eq!(hover_name(tree, x, y), "Btn_Tl2dExitPreview", "{context}: Exit Preview hit");
+}
+
 fn shrink_scene(editor: &mut Verification, height: f32) {
     let tree = editor.tree();
     let vp = bounds(&tree, "scene_view");
@@ -149,7 +165,21 @@ pub(super) fn position(editor: &mut Verification, _: &Path) -> VerifyResult {
     assert!(bottom(bounds(&tree, &canvas_label)) <= hint.y + 0.05, "occupied hint should move the canvas label above it");
 
     editor.state.cam_target = Vec3::ZERO;
-    editor.dimensions = WINDOWS[2];
+    assert!(crate::timeline_2d_actions::command("Btn_Tl2dCreateClip", &mut editor.state, &mut editor.app));
+    assert!(crate::timeline_2d_actions::command("Btn_Tl2dTogglePreview", &mut editor.state, &mut editor.app));
+    for (window, height) in [(WINDOWS[0], 20.0), (WINDOWS[2], 34.0)] {
+        editor.dimensions = window;
+        let tree = editor.tree();
+        let context = format!("{}x{} with Timeline", window[0], window[1]);
+        check_hint(&tree, height, FULL, &context);
+        check_preview_guides(&tree, &canvas_label, &context);
+        let row = select(editor, "HeaderRow");
+        check_preview_guides(&editor.tree(), &format!("scene_view::layout::{}", row.to_bits()), &context);
+        select(editor, "SpacerFlex");
+        println!("L15 {context}: guides, Scene tools and Exit Preview have separate bounds");
+    }
+    click(editor, "Btn_Tl2dExitPreview");
+    assert!(editor.state.anim2d.preview.is_none());
     let tree = editor.tree();
     let scene = bounds(&tree, "scene_view");
     assert!(scene.width < 420.0 && scene.height >= 132.0, "narrow Scene did not enter the two-line range: {scene:?}");
@@ -158,7 +188,6 @@ pub(super) fn position(editor: &mut Verification, _: &Path) -> VerifyResult {
 
     shrink_scene(editor, 110.0);
     check_hint(&editor.tree(), 20.0, COMPACT, "110px Scene without Timeline");
-    assert!(crate::timeline_2d_actions::command("Btn_Tl2dCreateClip", &mut editor.state, &mut editor.app));
     assert!(crate::timeline_2d_actions::command("Btn_Tl2dTogglePreview", &mut editor.state, &mut editor.app));
     assert!(editor.state.anim2d.preview.is_some(), "Timeline 2D preview failed to start");
     let tree = editor.tree();

@@ -15,6 +15,8 @@ use winit::keyboard::{KeyCode, ModifiersState};
 mod authoring;
 #[path = "headless_anim2d/playback.rs"]
 mod playback;
+#[path = "headless_anim2d/layout_fixes.rs"]
+mod layout_fixes;
 
 const PACK: &str = "assets/sprite-canvas-animation";
 const LOOP: &str = "assets/sprite-canvas-animation/scenes/Loop.mscene.ron";
@@ -50,6 +52,7 @@ fn verify(output: &Path) -> VerifyResult {
     verify_animator(&mut editor, &project, &ui)?;
     playback::verify(&mut editor, &project, &output)?;
     verify_legacy(&mut editor, &project)?;
+    layout_fixes::verify(&mut editor, &project, &ui, 310.0)?;
 
     let mut narrow = Verification::with_dimensions(&project, [880, 640])?;
     layout(&mut narrow, "scene_view", "timeline", 200.0);
@@ -75,6 +78,7 @@ fn verify(output: &Path) -> VerifyResult {
     narrow.state.tools.anim_selected = AnimatorSelection::State(0);
     assert!(find_named_rect(&narrow.tree(), "Slot_AnimStateMotion2D").is_some());
     narrow.capture(&ui.join("animator-880x640.png"))?;
+    layout_fixes::verify(&mut narrow, &project, &ui, 200.0)?;
     println!("AN-12: 880x640 output, Timeline header 144 px and Inspector {:.0} px with stacked bindings", bounds.width);
     println!("AN Editor verification passed");
     Ok(())

@@ -33,8 +33,9 @@ pub use tilemap_transaction::{TileCellsChanged, TilemapStyle, tilemap_target_geo
 use canvas_transaction::{apply_canvas_edit, apply_control_binding, validate_canvas_spawn, validate_physics_settings_2d};
 use lighting_transaction::{LightingComponentBefore, LightingDryRun, LightingOp};
 use removed_entity::RemovedEntity;
-use crate::record_keys::{SceneRecordId, restore_spawned_document_ids};
-use crate::{CanvasBindingError, CanvasBindingSlot, RectTransform, RuntimeCanvasEntityBinding, SceneName, SceneTag};
+use crate::joint_bindings;
+use crate::record_keys::{SceneRecordId, record_id, restore_spawned_document_ids};
+use crate::{CanvasBindingError, CanvasBindingSlot, RuntimeCanvasEntityBinding, SceneName, SceneTag};
 use tilemap_transaction::{PatchEffects, PatchPreview, entity_from_bits};
 use bevy_ecs::prelude::*;
 use me_base::{Quat, Vec3};
@@ -173,7 +174,7 @@ enum InverseOp {
     Noop,
     DespawnCanvas(Vec<Entity>),
     RestoreParticle(Entity, Option<Box<me_vfx::ParticleSystem2D>>),
-    RestoreCanvasComponent(Entity, Box<CanvasComponentEdit>, bool),
+    RestoreCanvasComponent(Entity, Box<CanvasComponentEdit>, canvas_transaction::AddedDependency),
     RestoreControlBinding(Entity, CanvasBindingSlot, RuntimeCanvasEntityBinding),
     RestoreScripts(Entity, ScriptComponents),
     RestoreLightingComponent(Entity, Box<LightingComponentBefore>),
@@ -401,7 +402,7 @@ impl TransactionLog {
                     // Atomic rollback of partially applied ops
                     let remapped = reverse_ops(world, inverse_ops, None);
                     effects.rollback(world, &remapped);
-                    self.rebind_scene_entities(&remapped);
+                    self.rebind_history(&remapped, &restored_stable_ids(world, &remapped));
                     return Err(err);
                 }
             }
@@ -445,11 +446,13 @@ impl TransactionLog {
         }
         let mut tx = self.undo_stack.pop().ok_or(TxError::NothingToUndo)?;
         let label = tx.label.clone();
+        joint_bindings::assign_joint_target_ids(world, &tx.spawned_entities);
         tx.spawned_record_ids = tx.spawned_entities.iter().map(|&entity| world.get::<SceneRecordId>(entity).copied()).collect();
         let mut effects = PatchEffects::default();
         let remapped = reverse_ops(world, tx.inverse_ops.iter().cloned(), Some(&mut effects));
-        self.rebind_scene_entities(&remapped);
-        tx.rebind(&remapped);
+        let stable_ids = restored_stable_ids(world, &remapped);
+        self.rebind_history(&remapped, &stable_ids);
+        tx.rebind(&remapped, &stable_ids);
         self.redo_stack.push(tx);
         effects.publish(world);
         let mut restored: Vec<_> = remapped.into_iter().collect();
@@ -476,7 +479,7 @@ impl TransactionLog {
                     self.redo_stack.push(CommittedTransaction { label: batch.label, forward_ops: batch.ops, ..tx });
                     let remapped = reverse_ops(world, inverse_ops, None);
                     effects.rollback(world, &remapped);
-                    self.rebind_scene_entities(&remapped);
+                    self.rebind_history(&remapped, &restored_stable_ids(world, &remapped));
                     return Err(err);
                 }
             }
@@ -484,7 +487,9 @@ impl TransactionLog {
         if !spawned.is_empty() {
             restore_spawned_document_ids(world, &spawned, &tx.spawned_record_ids);
             let remapped = tx.spawned_entities.iter().zip(&spawned).map(|(old, &new)| (old.to_bits(), new)).collect();
-            self.rebind_scene_entities(&remapped);
+            let stable_ids = restored_stable_ids(world, &remapped);
+            joint_bindings::rebind_world(world, &remapped, &stable_ids);
+            self.rebind_history(&remapped, &stable_ids);
         }
         self.undo_stack.push(CommittedTransaction {
             id: tx.id,
@@ -709,8 +714,9 @@ fn apply_single_op(
 
 fn reverse_ops(world: &mut World, inverses: impl IntoIterator<Item = InverseOp, IntoIter: DoubleEndedIterator>, mut effects: Option<&mut PatchEffects>) -> HashMap<u64, Entity> {
     let mut remapped = HashMap::new();
+    let mut stable_ids = HashMap::new();
     for mut inverse in inverses.into_iter().rev() {
-        inverse.rebind(&remapped);
+        inverse.rebind(&remapped, &stable_ids);
         if let InverseOp::PatchTileCells(entity, edits) = inverse {
             if let Some(effects) = &mut effects {
                 effects.write_inverse(world, entity, &edits).expect("preflighted inverse Tilemap patch");
@@ -719,10 +725,17 @@ fn reverse_ops(world: &mut World, inverses: impl IntoIterator<Item = InverseOp, 
         }
         if let Some((before, restored)) = apply_inverse_op(world, inverse, effects.is_none()) {
             remapped.insert(before.to_bits(), restored);
+            stable_ids.insert(record_id(world, restored), restored);
         }
     }
+    stable_ids.retain(|_, &mut entity| world.get_entity(entity).is_ok());
+    joint_bindings::rebind_world(world, &remapped, &stable_ids);
     script_transaction::rebind_world_scripts(world, &remapped);
     remapped
+}
+
+fn restored_stable_ids(world: &World, handles: &HashMap<u64, Entity>) -> HashMap<u64, Entity> {
+    handles.values().copied().filter(|&entity| world.get_entity(entity).is_ok()).map(|entity| (record_id(world, entity), entity)).collect()
 }
 
 fn rebind_entity(entities: &HashMap<u64, Entity>, entity: &mut Entity) {
@@ -739,17 +752,13 @@ fn apply_inverse_op(world: &mut World, inv: InverseOp, rollback: bool) -> Option
             if let Some(mut live) = world.get_mut::<Tilemap>(entity) { style.apply_to(&mut live); }
         }
         InverseOp::DespawnCanvas(entities) => {
+            joint_bindings::mark_targets_removed(world, &entities);
             for entity in entities.into_iter().rev() {
                 world.despawn(entity);
             }
         }
         InverseOp::RestoreParticle(entity, previous) => particle_2d_transaction::restore(world, entity, previous),
-        InverseOp::RestoreCanvasComponent(entity, component, remove_rect) => {
-            if let Ok(live) = world.get_entity_mut(entity) {
-                component.exchange(live);
-                if remove_rect { world.entity_mut(entity).remove::<RectTransform>(); }
-            }
-        }
+        InverseOp::RestoreCanvasComponent(entity, component, added) => canvas_transaction::restore_canvas_edit(world, entity, &component, added),
         InverseOp::RestoreLightingComponent(entity, before) => before.restore(world, entity),
         InverseOp::RestoreSpriteLightMode(entity, light_mode) => {
             if let Some(mut sprite) = world.get_mut::<SpriteRenderer>(entity) { sprite.light_mode = light_mode; }
@@ -758,6 +767,7 @@ fn apply_inverse_op(world: &mut World, inv: InverseOp, rollback: bool) -> Option
         InverseOp::RestoreControlBinding(entity, slot, binding) => slot.set(world, entity, binding),
         InverseOp::RestoreScripts(entity, scripts) => script_transaction::restore(world, entity, scripts, rollback),
         InverseOp::DespawnSpawned(e) => {
+            joint_bindings::mark_targets_removed(world, &[e]);
             let _ = world.despawn(e);
         }
         InverseOp::RespawnRemoved(removed) => return Some(removed.restore(world)),

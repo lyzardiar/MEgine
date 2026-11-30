@@ -30,7 +30,7 @@ impl EditorState {
         if self.is_playing {
             self.exit_play_mode(app);
         }
-        self.warn_scene_replacement();
+        self.warn_scene_replacement(app);
         let existing: Vec<Entity> = app
             .world
             .query_filtered::<Entity, me_ecs::With<LocalTransform>>()
@@ -60,6 +60,7 @@ impl EditorState {
 
     pub(crate) fn enter_play_mode_with(&mut self, app: &mut App, start_scripts: impl FnOnce(&mut Self, &mut App, me_script::ScriptSessionOptions) -> Result<(), me_script::ScriptSessionStartError>) -> f64 {
         if self.is_playing { return 0.0; }
+        crate::physics_2d::joints_gizmo::finish(self, app, false);
         crate::inspector_canvas_group_actions::AlphaDragSession::cancel(self, app);
         self.rule_tile.play_inspector = self.rule_tile.show_inspector;
         self.rule_tile.play_brush = crate::tile_palette::rule_play_brush(self);
@@ -224,6 +225,7 @@ impl EditorState {
     }
 
     pub fn commit_tx(&mut self, app: &mut App, batch: TransactionBatch) -> Option<Vec<Entity>> {
+        crate::physics_2d::joints_gizmo::finish(self, app, false);
         let label = batch.label.clone();
         let mut log = app.world.remove_resource::<TransactionLog>()?;
         let res = log.apply(&mut app.world, batch);
@@ -243,6 +245,7 @@ impl EditorState {
     }
 
     pub fn undo(&mut self, app: &mut App) -> Option<String> {
+        if crate::physics_2d::joints_gizmo::finish(self, app, false) { return None; }
         crate::inspector_canvas_group_actions::AlphaDragSession::cancel(self, app);
         if self.tile_brush.cancel("Undo") { return None; }
         self.tile_brush.clear_feedback();
@@ -265,6 +268,7 @@ impl EditorState {
     }
 
     pub fn redo(&mut self, app: &mut App) -> Option<String> {
+        if crate::physics_2d::joints_gizmo::finish(self, app, false) { return None; }
         crate::inspector_canvas_group_actions::AlphaDragSession::cancel(self, app);
         self.tile_brush.clear_feedback();
         let mut log = app.world.remove_resource::<TransactionLog>()?;
@@ -666,7 +670,7 @@ impl EditorState {
     }
 
     pub(crate) fn apply_loaded_orca_scene(&mut self, app: &mut App, loaded: asset_import::LoadedOrcaScene) {
-        self.warn_scene_replacement();
+        self.warn_scene_replacement(app);
         reset_physics_2d(&mut app.world, PhysicsSettings2D::default());
         self.reset_scene_editor_state(app);
         self.active_scene_name = loaded.title.clone();

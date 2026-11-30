@@ -42,6 +42,13 @@ impl PreviewPan {
 }
 
 impl EditorInputController {
+    pub(crate) fn cancel_sprite_asset_drag(&mut self, state: &mut EditorState) -> bool {
+        if !matches!(self.active_drag, Some(ActiveDrag::SpriteAsset { .. })) { return false; }
+        self.active_drag = None;
+        state.sprite_drop_hint = false;
+        true
+    }
+
     pub(super) fn press_sprite_preview(&mut self, state: &mut EditorState, app: &mut App, name: &str, rect: UiRect, button: MouseButton) -> bool {
         let Some(canvas) = Canvas::named(name) else { return false };
         if !matches!(button, MouseButton::Left | MouseButton::Middle) { return false; }

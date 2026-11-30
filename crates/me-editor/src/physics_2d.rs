@@ -2,12 +2,21 @@
 
 mod focus;
 mod form;
+mod joints;
+pub(crate) use joints::refresh_auto_anchors;
+mod joints_form;
+mod joints_picker;
+#[cfg(test)]
+mod joints_tests;
+pub(crate) mod joints_gizmo;
 mod popup;
 mod wireframe;
 
 pub(crate) use focus::{navigate as navigate_focus, register as register_focus};
 pub(crate) use form::{build_inspector, build_settings};
 pub(crate) use popup::{attach_popup, popup_key, popup_press, scroll};
+pub(crate) use joints_picker::{connected_search_key, connected_search_text};
+pub(crate) use joints::{drop_entity as drop_joint_body, is_joint_control};
 pub(crate) use wireframe::draw;
 
 use crate::canvas_ops::{edit_components, next_sibling};
@@ -43,6 +52,8 @@ pub(crate) struct PhysicsUi {
     pub(crate) keyboard_target: Option<String>,
     keyboard_order: RefCell<focus::TabOrder>,
     popup: Option<popup::LayerPopup>,
+    connected_popup: Option<joints_picker::ConnectedBodyPopup>,
+    pub(crate) joint_drag: Option<joints_gizmo::Drag>,
     diagnosed: HashSet<(Entity, &'static str)>,
 }
 
@@ -58,6 +69,7 @@ struct Draft {
 enum Field {
     Gravity, GravityScale, LinearDamping, AngularDamping, Velocity, AngularVelocity,
     Extents, Offset, Radius, HalfLength, Friction, Restitution, Density,
+    Joint(me_physics::JointKind2D, joints::Number),
 }
 
 impl Field {
@@ -72,18 +84,22 @@ impl Field {
             Self::AngularDamping => "AngularDamping", Self::Velocity => "Velocity", Self::AngularVelocity => "AngularVelocity",
             Self::Extents => "Extents", Self::Offset => "Offset", Self::Radius => "Radius", Self::HalfLength => "HalfLength",
             Self::Friction => "Friction", Self::Restitution => "Restitution", Self::Density => "Density",
+            Self::Joint(_, number) => number.name(),
         }
     }
 
     fn count(self) -> usize {
-        if matches!(self, Self::Gravity | Self::Velocity | Self::Extents | Self::Offset) { 2 } else { 1 }
+        if matches!(self, Self::Gravity | Self::Velocity | Self::Extents | Self::Offset | Self::Joint(_, joints::Number::AnchorA | joints::Number::AnchorB)) { 2 } else { 1 }
     }
 
-    fn key(self, axis: usize) -> String { format!("P2_{}_{axis}", self.name()) }
+    fn key(self, axis: usize) -> String {
+        let prefix = if let Self::Joint(kind, _) = self { joints::prefix(kind) } else { "" };
+        format!("P2_{prefix}{}_{axis}", self.name())
+    }
 
     fn parse_key(key: &str) -> Option<(Self, usize)> {
         let (name, axis) = key.strip_prefix("P2_")?.rsplit_once('_')?;
-        let field = Self::ALL.into_iter().find(|f| f.name() == name)?;
+        let field = Self::ALL.into_iter().find(|f| f.name() == name).or_else(|| joints::Number::parse(name))?;
         let axis = axis.parse::<usize>().ok().filter(|&i| i < field.count())?;
         Some((field, axis))
     }
@@ -92,7 +108,7 @@ impl Field {
         let value = text.trim().parse::<f32>().ok().filter(|v| v.is_finite()).ok_or("Enter a finite number")?;
         match self {
             Self::Radius | Self::Extents | Self::Density if value < MIN_COLLIDER_SIZE_2D => Err("Must be at least 0.0001"),
-            Self::LinearDamping | Self::AngularDamping | Self::HalfLength | Self::Friction if value < 0.0 => Err("Must be at least 0"),
+            Self::LinearDamping | Self::AngularDamping | Self::HalfLength | Self::Friction | Self::Joint(_, joints::Number::MotorTorque) if value < 0.0 => Err("Must be at least 0"),
             Self::Restitution if !(0.0..=1.0).contains(&value) => Err("Bounciness must be between 0 and 1"),
             _ => Ok(value),
         }
@@ -102,6 +118,7 @@ impl Field {
         let scalar = |v: f32, enabled| Some(([v, 0.0], enabled));
         if self == Self::Gravity { return Some((settings(world).gravity, true)); }
         let entity = entity?;
+        if let Self::Joint(kind, number) = self { return number.read(world, entity, kind, false); }
         let body = world.get::<RigidBody2D>(entity);
         if matches!(self, Self::GravityScale | Self::LinearDamping | Self::AngularDamping | Self::Velocity | Self::AngularVelocity) {
             let rb = body?;
@@ -137,6 +154,7 @@ impl Field {
     }
 
     fn edit(self, world: &World, entity: Entity, v: [f32; 2]) -> Option<Edit> {
+        if let Self::Joint(kind, number) = self { return number.edit(world, entity, kind, v); }
         if matches!(self, Self::GravityScale | Self::LinearDamping | Self::AngularDamping | Self::Velocity | Self::AngularVelocity) {
             let mut rb = *world.get::<RigidBody2D>(entity)?;
             match self {
@@ -174,8 +192,13 @@ pub(crate) fn settings(world: &World) -> PhysicsSettings2D {
     world.get_resource::<PhysicsSettings2D>().copied().unwrap_or_default()
 }
 
+pub(crate) fn has_joint(world: &World, entity: Entity) -> bool {
+    world.get::<me_physics::FixedJoint2D>(entity).is_some() || world.get::<me_physics::HingeJoint2D>(entity).is_some()
+}
+
 pub(crate) fn has_physics(world: &World, entity: Entity) -> bool {
-    world.get::<RigidBody2D>(entity).is_some() || world.get::<Collider2D>(entity).is_some() || world.get::<me_physics::TilemapCollider2D>(entity).is_some()
+    world.get::<RigidBody2D>(entity).is_some() || world.get::<Collider2D>(entity).is_some()
+        || has_joint(world, entity) || world.get::<me_physics::TilemapCollider2D>(entity).is_some()
 }
 
 pub(crate) fn layer_label(layer: u8) -> String {
@@ -235,6 +258,7 @@ pub(crate) fn commit_field(state: &mut EditorState, app: &mut App, keep_invalid:
     let Some((old, true)) = draft.field.read(&app.world, draft.entity) else { return true };
     let mut next = old;
     for (axis, value) in next.iter_mut().enumerate().take(draft.field.count()) {
+        if matches!(draft.field, Field::Joint(..)) && !draft.changed[axis] { continue; }
         match draft.field.validate(&draft.text[axis]) {
             Ok(parsed) => *value = parsed,
             Err(error) => {
@@ -251,7 +275,7 @@ pub(crate) fn commit_field(state: &mut EditorState, app: &mut App, keep_invalid:
             }
         }
     }
-    if next != old {
+    if next.map(f32::to_bits) != old.map(f32::to_bits) {
         if draft.field == Field::Gravity { set_gravity(state, app, next); }
         else if let Some(entity) = draft.entity && let Some(edit) = draft.field.edit(&app.world, entity, next) {
             edit_components(state, app, entity, "Edit Physics 2D", [edit]);
@@ -276,6 +300,7 @@ pub(crate) fn creation_entries(playing: bool) -> Vec<MenuEntry> {
 }
 
 pub(crate) fn component_menu(state: &EditorState, app: &App) -> MenuEntry {
+    let entity = if state.open_menu == OpenMenu::Component { state.selected } else { state.inspected_entity() };
     let entries = [
         ("P2AddBody", "Rigidbody 2D"), ("P2AddBox", "Box Collider 2D"),
         ("P2AddCircle", "Circle Collider 2D"), ("P2AddCapsule", "Capsule Collider 2D"),
@@ -286,11 +311,12 @@ pub(crate) fn component_menu(state: &EditorState, app: &App) -> MenuEntry {
         let hint = if state.is_playing { "Read-only while playing" } else if entity.is_none() { "Select an object" }
             else if present { if body { "Already added" } else { "Already added · use Shape to change" } } else { "" };
         item_ex(id, Some(ic::PACKAGE), name, hint, hint.is_empty(), false)
-    }).collect();
+    }).chain(joints::menu_entries(state, app, entity)).collect();
     submenu("comp-physics-2d", Some(ic::PACKAGE), "Physics 2D", entries)
 }
 
 pub(crate) fn picker_entries(picker: &str) -> Option<Vec<MenuEntry>> {
+    if let Some(entries) = joints::picker_entries(picker) { return Some(entries); }
     let options: &[(&str, &str)] = match picker {
         "P2BodyKind" => &[("P2KindFixed", "Fixed"), ("P2KindDynamic", "Dynamic"), ("P2KindKinematic", "Kinematic")],
         "P2Shape" => &[("P2ShapeBox", "Box"), ("P2ShapeCircle", "Circle"), ("P2ShapeCapsule", "Capsule")],
@@ -390,6 +416,7 @@ fn collider_edit(name: &str, current: Option<Collider2D>) -> Option<Edit> {
 pub(crate) fn handle_command(name: &str, state: &mut EditorState, app: &mut App) -> bool {
     if begin_field(name, state, app) { return true; }
     if !name.starts_with("P2") { return false; }
+    if joints::repair(name, state, app) || joints::handle(name, state, app) { return true; }
     if let Some(fold) = ["P2FoldBody", "P2FoldCollider", "P2FoldSurface"].into_iter().find(|&fold| fold == name) {
         if !state.canvas_fields_folded.remove(fold) { state.canvas_fields_folded.insert(fold); }
         return true;
@@ -434,12 +461,13 @@ fn collider_issue(app: &App, e: Entity, collider: &Collider2D) -> Option<(&'stat
 
 pub(crate) fn report_diagnostics(state: &mut EditorState, app: &mut App) {
     let mut query = app.world.query::<(Entity, &Collider2D)>();
-    let active: HashSet<_> = query.iter(&app.world).filter_map(|(e, c)| collider_issue(app, e, c).map(|(code, _)| (e, code))).collect();
+    let mut active: HashSet<_> = query.iter(&app.world).filter_map(|(e, c)| collider_issue(app, e, c).map(|(code, _)| (e, code))).collect();
+    joints_form::collect_diagnostics(app, &mut active);
     let mut new: Vec<_> = active.difference(&state.physics_ui.diagnosed).copied().collect();
     new.sort_unstable_by_key(|(entity, _)| entity.to_bits());
     state.physics_ui.diagnosed = active;
     for (entity, issue) in new {
-        let name = app.world.get::<SceneName>(entity).map_or("Collider 2D", |name| name.0.as_str());
+        let name = app.world.get::<SceneName>(entity).map_or("Physics 2D", |name| name.0.as_str());
         state.log("WARN", format!("{name} · {issue}"));
     }
 }

@@ -83,7 +83,7 @@ pub(crate) struct Timeline2D {
     pub seconds: bool,
     pub pending_duration: Option<u32>,
     pub dragged_tick: Option<u32>,
-    pub slice_picker: bool,
+    pub slice_picker_anchor: Option<String>,
     pub slice_source: Option<AssetGuid>,
     pub slice_filter: String,
     pub source_filter: String,
@@ -201,7 +201,7 @@ impl Timeline2D {
     pub fn exit_preview(&mut self) {
         self.preview = None;
         self.auto_key = false;
-        self.slice_picker = false;
+        self.slice_picker_anchor = None;
         self.logged.clear();
     }
 

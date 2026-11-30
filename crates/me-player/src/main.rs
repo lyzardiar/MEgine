@@ -12,6 +12,7 @@ mod native_canvas;
 mod presentation;
 mod platformer_benchmark;
 mod platformer_capture;
+mod physics_joints_capture;
 mod tilemap_capture;
 
 use args::{Options, USAGE};
@@ -366,6 +367,9 @@ fn capture(app: &mut App, project: &Path, scene: Option<&Path>, legacy: Option<&
                 render_evidence = Some((stats, probes));
             }
         }
+    }
+    if let Some(path) = &options.physics_2d_joints_state {
+        physics_joints_capture::write(app, path, fixed_steps, [width, height])?;
     }
     if report_platformer {
         let mut state = platformer_capture::snapshot(app)?;

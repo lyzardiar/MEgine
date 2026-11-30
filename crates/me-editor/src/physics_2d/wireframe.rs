@@ -122,7 +122,7 @@ impl Outline {
     }
 }
 
-fn clip_segment(start: Vec2, delta: Vec2, viewport: Vec2) -> Option<[f32; 2]> {
+pub(super) fn clip_segment(start: Vec2, delta: Vec2, viewport: Vec2) -> Option<[f32; 2]> {
     let (mut entry, mut exit) = (0.0_f32, 1.0_f32);
     for i in 0..2 {
         if delta[i].abs() < 1e-6 {

@@ -2,12 +2,14 @@
 
 use super::{CommittedTransaction, InverseOp, SceneOp, TransactionLog, TxError, rebind_entity};
 use super::removed_entity::rebind_control_binding;
+use crate::joint_bindings;
+use std::borrow::Cow;
 use std::collections::HashMap;
 use crate::{AnimationPlayer2D, CanvasBindingError, CanvasBindingSlot, CanvasGroup, CanvasScaler, ContentSizeFitter, RectMask2D, RectTransform, RuntimeCanvasEntityBinding,
     SceneLayer, SceneName, ScrollRect, SiblingIndex, UiButton, UiCanvas, UiDropdown, UiImage, UiInputField, UiLayoutElement, UiLayoutGroup, UiNavigation, UiSlider, UiText, UiToggle, UiToggleGroup};
 use bevy_ecs::prelude::*;
 use me_ecs::{LocalTransform, ParentEntity, WorldTransform};
-use me_physics::{Collider2D, PhysicsSettings2D, RigidBody2D, TilemapCollider2D, set_physics_settings_2d};
+use me_physics::{Collider2D, FixedJoint2D, HingeJoint2D, PhysicsSettings2D, RigidBody2D, RuntimeBodyBinding, TilemapCollider2D, set_physics_settings_2d};
 use me_render::{Camera3D, Light2D, LightMode2D, ShadowCaster2D, SpriteRenderer};
 
 #[derive(Clone, Debug)]
@@ -26,6 +28,8 @@ pub enum CanvasComponentEdit {
     Button(Option<UiButton>),
     Layer(Option<u8>),
     RigidBody2D(Option<RigidBody2D>),
+    FixedJoint2D(Option<FixedJoint2D>),
+    HingeJoint2D(Option<HingeJoint2D>),
     Collider2D(Option<Collider2D>),
     TilemapCollider2D(Option<TilemapCollider2D>),
     AnimationPlayer2D(Option<AnimationPlayer2D>),
@@ -69,6 +73,8 @@ impl CanvasComponentEdit {
             Self::Button(value) => Self::Button(swap(&mut entity, value)),
             Self::Layer(layer) => Self::Layer(swap(&mut entity, &layer.map(SceneLayer)).map(|layer| layer.0)),
             Self::RigidBody2D(value) => Self::RigidBody2D(swap(&mut entity, value)),
+            Self::FixedJoint2D(value) => Self::FixedJoint2D(swap(&mut entity, value)),
+            Self::HingeJoint2D(value) => Self::HingeJoint2D(swap(&mut entity, value)),
             Self::Collider2D(value) => Self::Collider2D(swap(&mut entity, value)),
             Self::TilemapCollider2D(value) => Self::TilemapCollider2D(swap(&mut entity, value)),
             Self::AnimationPlayer2D(value) => Self::AnimationPlayer2D(swap(&mut entity, value)),
@@ -92,7 +98,27 @@ impl CanvasComponentEdit {
             | Self::Slider(Some(_)) | Self::Toggle(Some(_)) | Self::Dropdown(Some(_)) | Self::CanvasGroup(Some(_)))
     }
 
-    fn rebind(&mut self, entities: &HashMap<u64, Entity>) {
+    fn joint_binding(&mut self) -> Option<&mut RuntimeBodyBinding> {
+        match self {
+            Self::FixedJoint2D(Some(joint)) => Some(&mut joint.connected_body),
+            Self::HingeJoint2D(Some(joint)) => Some(&mut joint.connected_body),
+            _ => None,
+        }
+    }
+
+    fn attaches_joint(&self) -> bool {
+        matches!(self, Self::FixedJoint2D(Some(_)) | Self::HingeJoint2D(Some(_)))
+    }
+
+    fn resolve_joint<'a>(&'a self, world: &mut World) -> Cow<'a, Self> {
+        if !self.attaches_joint() { return Cow::Borrowed(self); }
+        let mut component = self.clone();
+        if let Some(binding) = component.joint_binding() { *binding = joint_bindings::resolve_live_binding(world, *binding); }
+        Cow::Owned(component)
+    }
+
+    fn rebind(&mut self, entities: &HashMap<u64, Entity>, stable_ids: &HashMap<u64, Entity>) {
+        if let Some(binding) = self.joint_binding() { joint_bindings::rebind(binding, entities, stable_ids); }
         let rebind = |mut binding| {
             rebind_control_binding(entities, &mut binding);
             binding
@@ -120,11 +146,43 @@ impl CanvasComponentEdit {
     }
 }
 
+#[derive(Clone, Copy, Debug)]
+pub(super) enum AddedDependency {
+    None,
+    RectTransform,
+    RigidBody2D,
+}
+
 pub(super) fn apply_canvas_edit(world: &mut World, entity_bits: u64, component: &CanvasComponentEdit) -> Result<InverseOp, TxError> {
     let entity = Entity::from_bits(entity_bits);
+    let component = component.resolve_joint(world);
     let live = world.get_entity_mut(entity).map_err(|_| TxError::UnknownEntity(entity_bits))?;
-    let remove_rect = component.attaches_control() && !live.contains::<RectTransform>();
-    Ok(InverseOp::RestoreCanvasComponent(entity, Box::new(component.exchange(live)), remove_rect))
+    let added_rect = component.attaches_control() && !live.contains::<RectTransform>();
+    let missing_body = component.attaches_joint() && !live.contains::<RigidBody2D>();
+    let before = component.exchange(live);
+    let added = if added_rect {
+        AddedDependency::RectTransform
+    } else if missing_body && !before.attaches_joint() {
+        AddedDependency::RigidBody2D
+    } else {
+        if missing_body { world.entity_mut(entity).remove::<RigidBody2D>(); }
+        AddedDependency::None
+    };
+    Ok(InverseOp::RestoreCanvasComponent(entity, Box::new(before), added))
+}
+
+pub(super) fn restore_canvas_edit(world: &mut World, entity: Entity, component: &CanvasComponentEdit, added: AddedDependency) {
+    let component = component.resolve_joint(world);
+    if let Ok(live) = world.get_entity_mut(entity) {
+        let missing_body = component.attaches_joint() && !live.contains::<RigidBody2D>();
+        component.exchange(live);
+        match added {
+            AddedDependency::RectTransform => { world.entity_mut(entity).remove::<RectTransform>(); }
+            AddedDependency::RigidBody2D => { world.entity_mut(entity).remove::<RigidBody2D>(); }
+            AddedDependency::None if missing_body => { world.entity_mut(entity).remove::<RigidBody2D>(); }
+            AddedDependency::None => {}
+        }
+    }
 }
 
 /// An existing handle or a zero-based index into entities created earlier in this transaction.
@@ -212,7 +270,7 @@ impl CanvasSpawn {
             world.entity_mut(entity).insert(ParentEntity(parent));
         }
         for component in &self.components {
-            component.exchange(world.entity_mut(entity));
+            component.resolve_joint(world).exchange(world.entity_mut(entity));
         }
     }
 }
@@ -231,15 +289,19 @@ pub(super) fn apply_physics_settings_2d(world: &mut World, settings: PhysicsSett
 impl TransactionLog {
     /// Rebind undo/redo history after a snapshot restore or replayed creation allocates new ECS handles.
     pub fn rebind_scene_entities(&mut self, entities: &HashMap<u64, Entity>) {
+        self.rebind_history(entities, &HashMap::new());
+    }
+
+    pub(super) fn rebind_history(&mut self, entities: &HashMap<u64, Entity>, stable_ids: &HashMap<u64, Entity>) {
         if entities.is_empty() { return; }
         for tx in self.undo_stack.iter_mut().chain(&mut self.redo_stack) {
-            tx.rebind(entities);
+            tx.rebind(entities, stable_ids);
         }
     }
 }
 
 impl CommittedTransaction {
-    pub(super) fn rebind(&mut self, entities: &HashMap<u64, Entity>) {
+    pub(super) fn rebind(&mut self, entities: &HashMap<u64, Entity>, stable_ids: &HashMap<u64, Entity>) {
         if entities.is_empty() { return; }
         let rebind_bits = |bits: &mut u64| {
             if let Some(new) = entities.get(bits) { *bits = new.to_bits(); }
@@ -254,7 +316,7 @@ impl CommittedTransaction {
                 SceneOp::SpawnCanvas(records) => {
                     for record in records {
                         if let Some(CanvasSpawnParent::Existing(entity)) = &mut record.parent { rebind_entity(entities, entity); }
-                        for component in &mut record.components { component.rebind(entities); }
+                        for component in &mut record.components { component.rebind(entities, stable_ids); }
                     }
                 }
                 SceneOp::PasteSubtree { subtree, parent, .. } => {
@@ -269,7 +331,7 @@ impl CommittedTransaction {
                 | SceneOp::RemoveShadowCaster2D { entity_bits } | SceneOp::SetSpriteLightMode { entity_bits, .. } => rebind_bits(entity_bits),
                 SceneOp::SetCanvasComponent { entity_bits, component } => {
                     rebind_bits(entity_bits);
-                    component.rebind(entities);
+                    component.rebind(entities, stable_ids);
                 }
                 SceneOp::BindCanvasControl { owner, target, .. } => {
                     owner.rebind(entities);
@@ -286,12 +348,12 @@ impl CommittedTransaction {
                 }
             }
         }
-        for op in &mut self.inverse_ops { op.rebind(entities); }
+        for op in &mut self.inverse_ops { op.rebind(entities, stable_ids); }
     }
 }
 
 impl InverseOp {
-    pub(super) fn rebind(&mut self, entities: &HashMap<u64, Entity>) {
+    pub(super) fn rebind(&mut self, entities: &HashMap<u64, Entity>, stable_ids: &HashMap<u64, Entity>) {
         let rebind = |entity: &mut Entity| rebind_entity(entities, entity);
         match self {
             Self::DespawnSpawned(entity) | Self::RestoreName(entity, _) | Self::RestoreTransform(entity, _)
@@ -300,7 +362,7 @@ impl InverseOp {
             | Self::RestoreLightingComponent(entity, _) | Self::RestoreSpriteLightMode(entity, _) => rebind(entity),
             Self::RestoreCanvasComponent(entity, component, _) => {
                 rebind(entity);
-                component.rebind(entities);
+                component.rebind(entities, stable_ids);
             }
             Self::RestoreControlBinding(entity, _, binding) => {
                 rebind(entity);
@@ -315,7 +377,7 @@ impl InverseOp {
                 rebind(entity);
                 if let Some(parent) = parent { rebind(parent); }
             }
-            Self::RespawnRemoved(removed) => removed.rebind(entities),
+            Self::RespawnRemoved(removed) => removed.rebind(entities, stable_ids),
             Self::RestorePhysicsSettings2D(_) | Self::Noop => {}
         }
     }

@@ -115,7 +115,7 @@ pub(crate) fn source_path(state: &EditorState) -> Option<&Path> {
         && crate::canvas_preview::asset_meta(&entry.path).is_some_and(|meta| meta.guid == guid)).map(|entry| entry.path.as_path())
 }
 
-fn add_key(state: &mut EditorState, app: &App) {
+fn add_key(state: &mut EditorState, app: &App, anchor: &str) {
     let Some(selected) = state.anim2d.selection else { return };
     let Some(track) = clip(state).and_then(|clip| clip.tracks.get(selected.track)) else { return };
     let tick = state.anim2d.cursor;
@@ -128,7 +128,7 @@ fn add_key(state: &mut EditorState, app: &App) {
         state.anim2d.slice_filter.clear();
         state.anim2d.source_filter.clear();
         state.anim2d.slice_page = 0;
-        state.anim2d.slice_picker = true;
+        state.anim2d.slice_picker_anchor = Some(anchor.to_owned());
     } else if let Some(value) = author.or(sampled) { state.anim2d.write_key(selected.track, tick, value); }
 }
 
@@ -154,7 +154,7 @@ fn append_slices(state: &mut EditorState) {
     });
     if last > duration { state.log("INFO", format!("Animation 2D Clip extended to {last} ticks")); }
     state.anim2d.seek(tick);
-    state.anim2d.slice_picker = false;
+    state.anim2d.slice_picker_anchor = None;
 }
 
 fn choice(name: &str, state: &mut EditorState, app: &mut App) -> bool {
@@ -196,7 +196,7 @@ fn choice(name: &str, state: &mut EditorState, app: &mut App) -> bool {
         {
             let value = SpriteFrameRef { sprite_guid: meta.guid, sprite_path: state.rel_path(path), sprite_slice_id: id };
             state.anim2d.write_key(track, tick, TrackValue2D::SpriteFrame(value));
-            state.anim2d.slice_picker = false;
+            state.anim2d.slice_picker_anchor = None;
         }
     } else { return false; }
     true
@@ -238,9 +238,9 @@ pub(crate) fn command(name: &str, state: &mut EditorState, app: &mut App) -> boo
         "Btn_Tl2dBack" => state.anim2d.seek(state.anim2d.cursor.saturating_sub(1)),
         "Btn_Tl2dNext" => state.anim2d.seek(state.anim2d.cursor.saturating_add(1)),
         "Btn_Tl2dAutoKey" => { if state.anim2d.preview.is_none() { state.anim2d.seek(state.anim2d.cursor); } state.anim2d.auto_key = !state.anim2d.auto_key; }
-        "Btn_Tl2dAddKey" | "Btn_Tl2dAddKeyTop" | "Btn_Tl2dOpenSlicePicker" | "Btn_Tl2dFixMissingSlice" => add_key(state, app),
+        "Btn_Tl2dAddKey" | "Btn_Tl2dAddKeyTop" | "Btn_Tl2dOpenSlicePicker" | "Btn_Tl2dFixMissingSlice" => add_key(state, app, name),
         "Btn_Tl2dRgb" => { state.color_target = Some(crate::state::ColorTarget::Timeline2dRgb); state.open_menu = OpenMenu::ColorPicker; }
-        "Btn_Tl2dCloseSlicePicker" => state.anim2d.slice_picker = false,
+        "Btn_Tl2dCloseSlicePicker" => state.anim2d.slice_picker_anchor = None,
         "Btn_Tl2dSlicePrev" => state.anim2d.slice_page = state.anim2d.slice_page.saturating_sub(1),
         "Btn_Tl2dSliceNext" => state.anim2d.slice_page += 1,
         "Btn_Tl2dBatchAppendSlices" => append_slices(state),
@@ -363,7 +363,7 @@ pub(crate) fn key(code: KeyCode, control: bool, state: &mut EditorState, app: &m
         (KeyCode::Period, false) => { command("Btn_Tl2dNext", state, app); }
         (KeyCode::Home, false) => state.anim2d.seek(0),
         (KeyCode::End, false) => if let Some(duration) = clip(state).map(|c| c.duration_ticks) { state.anim2d.seek(duration); },
-        (KeyCode::KeyK, false) => add_key(state, app),
+        (KeyCode::KeyK, false) => add_key(state, app, "Btn_Tl2dAddKey"),
         (KeyCode::Delete | KeyCode::Backspace, _) => if let Some(selected) = state.anim2d.selection.take() {
             state.anim2d.edit(|clip| if let Some(track) = clip.tracks.get_mut(selected.track) {
                 if let Some(tick) = selected.tick { track.kind.delete_key(tick); }
@@ -393,7 +393,7 @@ pub(crate) fn begin_pointer(name: &str, tree: &UiTree, x: f32, double: bool, sta
         let key = KeySelection { track, tick: Some(tick as u32) };
         state.anim2d.selection = Some(key);
         state.anim2d.seek(tick as u32);
-        if double && name.starts_with("Tl2dStepKey_") && !state.anim2d.read_only { add_key(state, app); return None; }
+        if double && name.starts_with("Tl2dStepKey_") && !state.anim2d.read_only { add_key(state, app, name); return None; }
         (Some(key), crate::workspace::find_rect(tree, &format!("Tl2dLane_{track}"))?)
     } else if name == "Timeline2dRuler" || name.starts_with("Tl2dLane_") {
         (None, crate::workspace::find_rect(tree, name)?)

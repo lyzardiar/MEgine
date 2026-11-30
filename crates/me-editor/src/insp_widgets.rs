@@ -65,7 +65,7 @@ pub fn component_header_checkable(
     title: &str,
     open: bool,
     menu_id: &str,
-) {
+) -> UiNodeId {
     let line = kit::hline(tree, format!("{fold_id}::top"));
     tree.add_child(parent, line);
     let h = tree.spawn(
@@ -96,6 +96,7 @@ pub fn component_header_checkable(
     let b = kit::icon_btn(tree, state, menu_id, ic::MORE_VERTICAL, 22.0, 13.0, false, pk::TEXT);
     tree.add_child(h, b);
     tree.add_child(parent, h);
+    cb
 }
 
 pub fn section_body(tree: &mut UiTree, name: &str) -> UiNodeId {

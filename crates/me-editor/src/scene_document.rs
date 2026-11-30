@@ -23,6 +23,7 @@ impl EditorState {
             crate::lighting_2d_input::clear_selection(self);
         }
         if self.selected != entity && !self.inspector_locked {
+            if self.open_menu == crate::state::OpenMenu::PhysicsBodies { self.close_menus(); }
             self.insp_scroll = 0.0;
             self.script_ui.reveal.set(None);
             self.script_ui.focus_reveal.set(false);
@@ -76,7 +77,7 @@ impl EditorState {
         if self.is_playing {
             self.exit_play_mode(app);
         }
-        self.warn_scene_replacement();
+        self.warn_scene_replacement(app);
         reset_physics_worlds(app);
         restore_scene_snapshot(&mut app.world, &scene);
         self.reset_scene_editor_state(app);
@@ -95,7 +96,8 @@ impl EditorState {
         Ok(())
     }
 
-    pub(crate) fn warn_scene_replacement(&mut self) {
+    pub(crate) fn warn_scene_replacement(&mut self, app: &mut App) {
+        crate::physics_2d::joints_gizmo::finish(self, app, false);
         self.close_frame_debugger(Some("Scene changed"));
         if self.scene_dirty {
             self.log("WARN", format!("Replacing unsaved scene '{}'", self.active_scene_name));
@@ -103,6 +105,8 @@ impl EditorState {
     }
 
     pub(crate) fn reset_scene_editor_state(&mut self, app: &mut App) {
+        crate::physics_2d::joints_gizmo::finish(self, app, false);
+        self.close_menus();
         self.tile_brush.replace_scene();
         crate::inspector_particle_2d::discard(self);
         self.particle_inspector = Default::default();
@@ -137,8 +141,10 @@ impl EditorState {
             self.log("WARN", "Cannot save scene during Play Mode; exit Play Mode first");
             return;
         }
+        crate::physics_2d::joints_gizmo::finish(self, app, false);
         let stem = self.active_scene_name.trim_end_matches(".ron").trim_end_matches(".mscene");
         let path = self.active_scene_path.clone().unwrap_or_else(|| available_scene_path(&self.assets_root.join("scenes"), stem));
+        crate::physics_2d::refresh_auto_anchors(&mut app.world);
         let mut snapshot = capture_scene_document(&mut app.world, stem);
         canonicalize_sprite_references(&self.project_root, &mut snapshot);
         if let Ok(index) = me_asset::ScriptAssetIndex::scan(&self.project_root) { snapshot.refresh_script_paths(&index); }
