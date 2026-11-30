@@ -11,6 +11,7 @@ pub mod glyph_atlas;
 pub mod graph;
 mod ordered_quad;
 mod projected_quad;
+mod timestamp;
 pub mod quad_batch;
 pub mod resources;
 pub mod sdf_ui;
@@ -31,6 +32,7 @@ pub use resources::{
     BindlessTextureTable, MegaBuffer, MeshAllocation, OffscreenCaptureTarget, StagingRing,
 };
 pub use sdf_ui::{SdfRectInstance, SdfUiRenderer};
+pub use timestamp::{GpuTimestampCollector, GpuTimestampFrame, GpuTimestampReadback, MAX_TIMESTAMP_PASSES};
 pub use ui_text::{TextQuadInstance, UiTextRenderer};
 pub use viewport_blit::{BlitParams, ViewportBlitRenderer};
 pub use wgpu;
