@@ -315,6 +315,10 @@ fn relocate_key<T: Copy>(keys: &mut [(f32, T)], idx: usize, new_time: f32) -> Op
         })
 }
 
+pub(crate) fn key_at_or_before<T>(keys: &[T], is_at_or_before: impl FnMut(&T) -> bool) -> usize {
+    keys.partition_point(is_at_or_before).saturating_sub(1)
+}
+
 fn sample_vec3_keys(keys: &[(f32, Vec3)], time: f32, mode: CurveInterpMode) -> Option<Vec3> {
     if keys.is_empty() {
         return None;
@@ -326,7 +330,7 @@ fn sample_vec3_keys(keys: &[(f32, Vec3)], time: f32, mode: CurveInterpMode) -> O
     if time >= keys[last].0 {
         return Some(keys[last].1);
     }
-    let idx = keys.partition_point(|(t, _)| *t <= time).saturating_sub(1);
+    let idx = key_at_or_before(keys, |(t, _)| *t <= time);
     let (t0, v0) = keys[idx];
     let (t1, v1) = keys[idx + 1];
     let a = mode.remap_alpha((time - t0) / (t1 - t0).max(1e-6));
@@ -344,7 +348,7 @@ fn sample_quat_keys(keys: &[(f32, Quat)], time: f32, mode: CurveInterpMode) -> O
     if time >= keys[last].0 {
         return Some(keys[last].1);
     }
-    let idx = keys.partition_point(|(t, _)| *t <= time).saturating_sub(1);
+    let idx = key_at_or_before(keys, |(t, _)| *t <= time);
     let (t0, q0) = keys[idx];
     let (t1, q1) = keys[idx + 1];
     let a = mode.remap_alpha((time - t0) / (t1 - t0).max(1e-6));

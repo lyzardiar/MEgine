@@ -3,6 +3,7 @@
 //! - Positioned Graph States (`Entry`, `Any State`, `Exit`, `Default` orange state, custom states)
 //! - Conditional & Exit-Time Transitions with real-time crossfade progress & locomotion evaluation.
 
+use crate::ClipRef;
 use me_base::Quat;
 use me_ecs::{bevy_ecs, Component, LocalTransform};
 use serde::{Deserialize, Serialize};
@@ -74,6 +75,8 @@ impl ParamCondition {
 pub struct AnimatorStateNode {
     pub name: String,
     pub motion: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub motion_2d: Option<ClipRef>,
     pub speed: f32,
     pub duration: f32,
     pub looping: bool,
@@ -131,6 +134,7 @@ impl AnimatorController {
                 AnimatorStateNode {
                     name: "Idle".into(),
                     motion: "Clips/Idle_Breathe.anim".into(),
+                    motion_2d: None,
                     speed: 1.0,
                     duration: 2.0,
                     looping: true,
@@ -141,6 +145,7 @@ impl AnimatorController {
                 AnimatorStateNode {
                     name: "Walk".into(),
                     motion: "Clips/Walk_Forward.anim".into(),
+                    motion_2d: None,
                     speed: 1.15,
                     duration: 1.2,
                     looping: true,
@@ -151,6 +156,7 @@ impl AnimatorController {
                 AnimatorStateNode {
                     name: "Run".into(),
                     motion: "Clips/Run_Sprint.anim".into(),
+                    motion_2d: None,
                     speed: 1.5,
                     duration: 0.75,
                     looping: true,
@@ -161,6 +167,7 @@ impl AnimatorController {
                 AnimatorStateNode {
                     name: "Jump".into(),
                     motion: "Clips/Jump_Arc.anim".into(),
+                    motion_2d: None,
                     speed: 1.0,
                     duration: 0.90,
                     looping: false,
@@ -252,17 +259,27 @@ impl AnimatorController {
     }
 
     pub fn evaluate_transitions(&mut self) -> Option<(String, f32)> {
-        let norm = self.normalized_time;
-        let cur = self.current_state.clone();
+        let idx = self.take_matching_transition(f64::from(self.normalized_time))?;
+        let next = self.transitions[idx].to_state.clone();
+        let dur = self.transitions[idx].duration;
+        self.current_state = next.clone();
+        self.state_time = 0.0;
+        self.normalized_time = 0.0;
+        self.active_transition = Some((idx, 0.0));
+        Some((next, dur))
+    }
+
+    pub(crate) fn take_matching_transition(&mut self, normalized_time: f64) -> Option<usize> {
+        let cur = &self.current_state;
         let mut fired_idx: Option<usize> = None;
         let mut consume_trigger: Option<String> = None;
 
         for (i, tr) in self.transitions.iter().enumerate() {
-            let matches_src = tr.from_state == cur || (tr.from_state == "Any State" && tr.to_state != cur);
+            let matches_src = tr.from_state == *cur || (tr.from_state == "Any State" && tr.to_state != *cur);
             if !matches_src {
                 continue;
             }
-            if tr.has_exit_time && norm < tr.exit_time {
+            if tr.has_exit_time && normalized_time < f64::from(tr.exit_time) {
                 continue;
             }
             let cond_ok = match &tr.condition {
@@ -286,16 +303,7 @@ impl AnimatorController {
             p.value = AnimatorParamValue::Trigger(false);
         }
 
-        if let Some(idx) = fired_idx {
-            let next = self.transitions[idx].to_state.clone();
-            let dur = self.transitions[idx].duration;
-            self.current_state = next.clone();
-            self.state_time = 0.0;
-            self.normalized_time = 0.0;
-            self.active_transition = Some((idx, 0.0));
-            return Some((next, dur));
-        }
-        None
+        fired_idx
     }
 
     pub fn advance(&mut self, dt: f32, tr: Option<&mut LocalTransform>) -> Option<(String, f32)> {

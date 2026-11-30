@@ -1,10 +1,16 @@
 //! MEngine v2 Layer-4 Animation crate (`me-anim`): GPU skinning matrix palettes,
 //! `AnimatorStateMachine` with cross-fading, `AnimatorController` state-machine graphs, and `TimelinePlayer`.
 
+pub mod anim2d;
 pub mod clip;
 pub mod controller;
 pub mod skeleton;
 
+pub use anim2d::{
+    AnimationClip2D, AnimatorClock2D, AnimatorError2D, AnimatorFrame2D, ClipError2D, ClipRef, ClipTiming2D,
+    ControllerRef, FixedClock2D, Key2D, SpriteFrameRef, Track2D, TrackDiagnostic2D, TrackError2D,
+    TrackKind2D, TrackProperty2D, TrackSample2D, TrackValue2D, WrapMode2D,
+};
 pub use clip::{upsert_key, AnimationClip, AnimatorStateMachine, CurveInterpMode, JointTrack, TimelinePlayer};
 pub use controller::{
     AnimatorController, AnimatorParam, AnimatorParamValue, AnimatorStateNode, AnimatorTransition,

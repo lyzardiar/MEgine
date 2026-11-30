@@ -11,3 +11,5 @@ me-app   = { workspace = true }
 bytemuck = { workspace = true }
 serde    = { workspace = true }
 tracing  = { workspace = true }
+ron      = { workspace = true }
+rkyv     = { workspace = true }
