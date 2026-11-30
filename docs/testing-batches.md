@@ -408,7 +408,33 @@ python "$proof/verify-atlas.py" --bin "$proof/bin-0bd02c1" --candidate 0bd02c1
 python "$proof/verify-narrow.py" --bin "$proof/bin-0bd02c1" --candidate 0bd02c1
 ```
 
-证据位于 `tmp/docs-artifacts/task_126ce689/` 的 `bin-0bd02c1/manifest.json`、`atlas-20261130-054524-619351/integration.json`、其 `editor/atlas-*.png` 与 `editor/01-sprite-editor.png`，以及 `narrow-20261130-054524-594622/integration.json` 和 `cli-cold-*.{log,png}`。UA-03 的 Project 子图展开与跨面板拖放待合入后定向验证。进阶 Canvas 共用入口的联合验收及原生拖放仍在批次 6 的队列中。此项为图集补充，当前计数 **2/3**。
+局部证据位于 `tmp/docs-artifacts/task_126ce689/` 的 `bin-0bd02c1/manifest.json`、`atlas-20261130-054524-619351/integration.json`、其 `editor/atlas-*.png` 与 `editor/01-sprite-editor.png`，以及 `narrow-20261130-054524-594622/integration.json` 和 `cli-cold-*.{log,png}`。
+
+**UA-01～UA-03 集成候选**为 `a1eb00a6134725ea19034de2ac46d599fa718cf2`。`690c962` 合入 UA-03，`e82c701` 让左键独占当前拖放。变更位于 `crates/me-editor/src/` 的 `asset_db.rs`、`project_panel.rs`、`state.rs`、`controls.rs`、`keyboard.rs`、`main.rs`、`inspector_2d_actions.rs`、`sprite_atlas_ui.rs` 和 `headless_canvas{.rs,/atlas.rs,/atlas/project_slices.rs}`。Project 列表和网格读取已 Apply 的 Multiple 子图，按源 GUID 记住展开状态。按下保留 Inspector 对象，释放时校验 GUID、相对路径和子图 ID，再走现有场景事务或图集成员编辑。
+
+| 定向检查 | 固定候选实测 |
+| --- | --- |
+| 冷选中与像素 | 三页发布图集首次选中即显示纹理，Repack 保留选中键及页码。切片 #3 新增 12 个高亮像素，四条九宫格引导线均可见，四边标注齐全。CLI 冷烘焙后 1600×900、880×640 两张捕获与 UA-01／UA-02 局部证据逐像素一致。 |
+| 缺页与渲染回归 | Editor／CLI／Player 的图集与像素相机共 18 条命令达到预期，含无效图集、失效子图两次预期错误。缺页的源图回退像素一致，七张基准图通过对照。 |
+| Project 与窄窗 | 正式 UiTree 和指针入口验证 Scene、Hierarchy、SpriteRenderer、UiImage、Sprite Atlas 五个目标均保存相同源 GUID、路径和 ID #4。覆盖 Inspector Undo／Redo、图集 Apply 去重、单次拖放事务、Esc、右键干扰、失效键和 880×640 列表展开。Canvas 窄窗脚本五个进程退出 0，校验 39 张 PNG，覆盖两尺寸和两种布局。 |
+| 编译与测试 | Editor／Player／CLI Release 构建及 Editor 严格 Clippy 退出 0。Editor 测试 13 通过、0 失败、1 忽略，含 Gizmo 平移两项。 |
+
+```powershell
+$proof = 'tmp/docs-artifacts/task_126ce689'
+$bin = "$proof/bin-a1eb00a"
+cargo clippy --locked --offline -p me-editor --all-targets -- -D warnings
+cargo test --locked --offline -p me-editor --bin me-editor
+cargo build --locked --offline --release -p me-editor -p me-player -p me-cli
+& "$bin/me-editor.exe" --nographics --verify-project-sprite-slices "$bin/project-slices"
+python "$proof/verify-atlas.py" --bin $bin --candidate a1eb00a
+python "$proof/verify-narrow.py" --bin $bin --candidate a1eb00a
+```
+
+二进制摘要、命令日志和 CLI 冷选中捕获在 `bin-a1eb00a/`。图集像素证据在 `atlas-20261130-060603-213406/` 的 `integration.json`、`editor.log`、`editor/atlas-small-entry-{unselected,selected}.png`、`editor/01-sprite-editor.png`，窄窗报告在 `narrow-20261130-060603-192826/integration.json`。以上路径均相对于 `tmp/docs-artifacts/task_126ce689/`。
+
+进阶 Canvas 联调在 `tmp/task-126ce689-canvas-joint/` 把 `6ec7592` 的场景契约和 `42179f1` 的渲染契约叠加到固定候选。源码和夹具应用通过，台账同区段的合并冲突待正式集成时合并记录。`cargo check --locked --offline -p me-editor -p me-player` 退出 0，`cargo test --locked --offline -p me-scene --lib` 13 通过、0 失败。运行 `cargo test --locked --offline -p me-render --test pixel_perfect_frame` 时，默认 DX12 路径 3 通过、1 失败，FXC 对 PBR 着色器报 X3511。用隔离工作树的 `canvas-joint-vulkan-probe.patch` 选用 Vulkan 后复测 4 通过、0 失败，包含最终像素目标的整数留边和 1:1 裁切。探针已从源码撤回，两种后端的日志均保存在 `bin-a1eb00a/canvas-joint-*.log`。
+
+本项纳入批次 6 的图集补充，计数 **2/3**。进阶 Canvas 运行时分支仍在开发，联合运行验收和原生拖放继续排队。
 
 ### B001 合并验证进度（2026-10-23）
 
