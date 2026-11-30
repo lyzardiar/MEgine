@@ -195,7 +195,7 @@ impl From<ButtonV4> for UiButton {
     fn from(old: ButtonV4) -> Self {
         Self {
             interactable: old.interactable, normal_color: old.normal_color, hovered_color: old.hovered_color,
-            pressed_color: old.pressed_color, disabled_color: old.disabled_color, on_click: old.on_click.into(),
+            pressed_color: old.pressed_color, disabled_color: old.disabled_color, on_click: old.on_click.into(), ..Self::default()
         }
     }
 }

@@ -168,7 +168,7 @@ impl From<EntityV4> for EntityRecord {
             ui_text: entity.ui_text.map(Into::into), ui_button: entity.ui_button.map(Into::into),
             rigid_body_2d: None, collider_2d: None, tilemap_collider_2d: None, animation_player_2d: None, layout_group: None, layout_element: None, grid_2d: None, tilemap: None,
             ui_rect_mask_2d: None, ui_scroll_rect: None, ui_input_field: None,
-            scripts: Vec::new(), scripts_next_slot_id: None,
+            ui_navigation: None, scripts: Vec::new(), scripts_next_slot_id: None,
         }
     }
 }

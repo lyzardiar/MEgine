@@ -9,6 +9,7 @@ mod canvas;
 pub use animation_2d::{AnimationDriver2D, AnimationPlayer2D, AnimationTarget2D, RuntimeAnimationTarget2D, SerializedAnimationBinding2D, SerializedAnimationPlayer2D};
 mod canvas_layout;
 mod canvas_controls;
+mod canvas_navigation;
 mod control_bindings;
 pub mod format;
 mod hierarchy;
@@ -20,8 +21,9 @@ pub mod tilemap_physics;
 
 pub use canvas::{ButtonClickBinding, CanvasCameraBinding, CanvasRenderMode, CanvasScaleMode, CanvasScaler, RectTransform, RuntimeCanvasCameraBinding, UiButton, UiCanvas, UiImage, UiText, UiTextAlignH, UiTextAlignV};
 pub use canvas_layout::{GridConstraint, GridLayout, GridStartAxis, GridStartCorner, LayoutAlignment, LayoutGroupKind, LayoutPadding, LinearLayout, UiLayoutElement, UiLayoutGroup};
-pub use canvas_controls::{CanvasEntityBinding, InputContentType, InputLineType, InputTextBinding, RectMask2D, RuntimeCanvasEntityBinding,
+pub use canvas_controls::{InputContentType, InputLineType, InputTextBinding, RectMask2D,
     ScrollMovementType, ScrollRect, SerializedScrollRect, SerializedUiInputField, UiInputField};
+pub use canvas_navigation::{CanvasEntityBinding, NavigationMode, RuntimeCanvasEntityBinding, SerializedUiNavigation, UiNavigation};
 pub use control_bindings::{CanvasBindingError, CanvasBindingSlot};
 pub use format::{
     capture_scene_document, capture_scene_snapshot, instantiate_prefab, load_scene_bin, load_scene_ron,

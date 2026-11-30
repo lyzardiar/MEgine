@@ -2832,6 +2832,12 @@ v2 批次 8 累计 3/3，自动化合并验证完成。Windows 系统中文 IME-
 - 快检 `cargo test -q --locked -p me-gpu --lib lightmap_2d -- --nocapture` 在 RX 6800 XT／Vulkan 为 4 通过、0 失败。左右 sRGB8 样点的全阴影、关闭阴影、半强度、逐灯隔离和 255→1 续段分别为 `[137,255]`、`[255,255]`、`[207,255]`、`[188,255]`、`[137,187]`。等距衰减中心、中点和截止为 `[255,137,0]`。图集半透明像素在白色回退和 HDR 光图下的 Alpha 均为 128，透明边缘为 `[0,0,0,0]`。覆盖零光无 Pass、回放截断、光图冻结、缺图直通及跨页保序。`me-gpu` 定向 Clippy 与架构检查均退出 0。本次仅输出控制台摘要。
 - 已完成 GPU 子任务，随 `task_21c2b121` 计入批次。待集成版运行 `me-editor --nographics --verify-lighting-2d <输出目录>` 和规格 §5 的 Player 离屏用例，核对排序层切片、像素完美参考目标、Canvas 及 Frame Debugger 的 Color0 回放。重点核对调用端在捕获时冻结光源与模板几何，以及缓存世界图元随切片映射重建。
 
+## Canvas 焦点导航场景层（`subtask_c7c9e581`）
+
+- 范围为 `crates/me-scene/src/` 的 Canvas 字段、稳定引用、事务、快照和场景格式，以及 `crates/me-scene/tests/fixtures/legacy-v11.{bin,ron}`。写出 `MSCENE12`，冻结 `MSCENE11`，继续读取 v2–v11。缺省首选为空，旧纯色按钮继承原正常色。
+- 快检 `cargo check --locked -p me-scene --message-format=short` 和 `cargo test --locked -q -p me-scene --lib format::` 通过，48 通过、0 失败、27 项未选中。覆盖真实旧归档、RON/二进制往返、模式切换、单次撤销重连、快照重绑、Prefab 实例与跨 World 复制。
+- 本子项随 Canvas 焦点导航功能计入集成批次。待 Editor 与 Player 接线后按上游规格执行 `--nographics --verify-canvas-focus`、`me-player --canvas-event-script` 和 FN-01～FN-14。重点核对旧场景首帧像素、声明式自禁用回调、Editor 复制/粘贴入口、Play/Stop 的交互状态和撤销栈。
+
 ## v2 批次 9 · 脚本组件与双端生命周期（`task_db13cd39`）
 
 集成实现为 `cbc3eb4`，固定 Release 候选为 `3bbe8f5f92f1adad6d16836f9c2a873c657c3440`，含主线的 2D 光照 GPU 更新。接入数据侧 `2ed338a`／`91e327a`、QuickJS 宿主 `6bdd861`、Inspector 与 Console `87179de`，以及由 `6defd81` 应用为 `30accdd` 的后台夹具。

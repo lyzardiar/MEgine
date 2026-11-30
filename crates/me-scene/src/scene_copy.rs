@@ -58,7 +58,9 @@ pub fn capture_scene_subtree(world: &mut World, root: Entity) -> Option<SceneSub
         }
         let scroll = record.ui_scroll_rect.map_or([CanvasEntityBinding::Unassigned; 2], |scroll| [scroll.viewport, scroll.content]);
         let text = record.ui_input_field.as_ref().map_or([CanvasEntityBinding::Unassigned; 2], |input| [input.text_entity, input.placeholder_entity]);
-        for binding in scroll.into_iter().chain(text) {
+        let first = record.ui_canvas.map(|canvas| canvas.first_selected);
+        let navigation = record.ui_navigation.map(|navigation| navigation.bindings());
+        for binding in scroll.into_iter().chain(text).chain(first).chain(navigation.into_iter().flatten()) {
             if let CanvasEntityBinding::Entity(id) = binding && !ids.contains(&id) {
                 let target = Entity::from_bits(id);
                 external_targets.insert(id, target);
