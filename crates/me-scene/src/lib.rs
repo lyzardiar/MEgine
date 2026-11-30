@@ -38,14 +38,16 @@ pub use format::{
     PrefabOverride, SceneActive, SceneAsset, SceneLayer, SceneName, SceneStatic, SceneTag,
     SerializedFixedJoint2D, SerializedHingeJoint2D, SerializedLight2D, SerializedParticleSystem2D, SerializedShadowCaster2D,
     SCENE_SCHEMA_VERSION, SerializedCamera3D, SerializedRectTransform, SerializedSpriteRenderer, SerializedUiButton,
-    SerializedRectMask2D, SerializedUiCanvas, SerializedUiImage, SerializedUiText,
+    SerializedRectMask2D, SerializedSortingGroup, SerializedUiCanvas, SerializedUiImage, SerializedUiText,
 };
+pub use hierarchy::scene_preorder;
 pub use me_ecs::{HierarchyOrder, SiblingIndex, SiblingOrdinal, sibling_sort_key};
 pub use record_keys::scene_record_id;
 pub use transaction::CanvasComponentEdit;
 pub use transaction::CanvasComponentEdit as CanvasEdit;
 pub use transaction::{
-    CommittedTransaction, DryRunReport, SceneOp, SceneSubtree, TransactionBatch, TransactionLog, TxError, capture_scene_subtree,
+    CommittedTransaction, DryRunReport, NOOP_TRANSACTION_ID, SceneOp, SceneSubtree, TransactionBatch, TransactionLog, TxError, capture_scene_subtree,
+    reparent_local_preserving_world, validate_reparent,
 };
 
 use me_app::{App, PhysicsFixedUpdate, Plugin, Stage};
@@ -60,7 +62,7 @@ impl Plugin for ScenePlugin {
     }
 
     fn build(&self, app: &mut App) {
-        app.insert_resource(TransactionLog::default()).add_systems(Stage::PostUpdate, hierarchy::sync_hierarchy_order);
+        app.insert_resource(TransactionLog::default()).add_systems(Stage::PostUpdate, hierarchy::sync_hierarchy_order.before(me_ecs::propagate_transforms_system));
         app.add_systems(Stage::FixedUpdate, hierarchy::sync_hierarchy_order.after(PhysicsFixedUpdate).before(particle_fixed_update_2d)
             .run_if(resource_exists::<ParticleRuntime2D>).run_if(any_with_component::<ParticleSystem2D>));
     }

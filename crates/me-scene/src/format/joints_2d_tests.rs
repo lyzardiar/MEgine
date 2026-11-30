@@ -33,7 +33,7 @@ fn joints_2d_frozen_mscene18_reads_reference_from_original_writer() {
     assert!(std::fs::read(&path).unwrap().starts_with(b"MSCENE18"));
     let migrated = load_scene_bin(&path).unwrap();
     assert_eq!(migrated, load_scene_ron(&fixtures().join("joints_v18.ron")).unwrap());
-    assert_eq!(migrated.schema_version, 19);
+    assert_eq!(migrated.schema_version, crate::SCENE_SCHEMA_VERSION);
     assert_eq!(migrated.entities.len(), 13);
     assert_eq!(migrated.entities[0].ui_canvas_group.unwrap().alpha, 0.375);
     assert!(migrated.entities.iter().any(|record| record.rigid_body_2d.is_some() && record.collider_2d.is_some()));
@@ -73,7 +73,7 @@ fn joints_2d_ron_bin_and_snapshot_preserve_authoring_and_body_absence() {
     let authored = std::fs::read_to_string(&ron).unwrap();
     assert!(authored.contains("connected_body: Entity(907)") && authored.contains("connected_body: Missing(1937)"));
     assert_eq!(authored.matches("hinge_joint_2d:").count(), 1);
-    assert!(std::fs::read(&bin).unwrap().starts_with(b"MSCENE19"));
+    assert!(std::fs::read(&bin).unwrap().starts_with(SCENE_BIN_MAGIC));
     assert_eq!(std::fs::read(&meta).unwrap(), sidecar);
     for loaded in [load_scene_ron(&ron).unwrap(), load_scene_bin(&bin).unwrap()] {
         assert_eq!(loaded, doc);

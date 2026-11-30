@@ -198,6 +198,7 @@ impl From<EntityV14> for EntityRecord {
             fixed_joint_2d: None,
             hinge_joint_2d: None,
             snapshot_record_id: None,
+            sorting_group: None,
         }
     }
 }
