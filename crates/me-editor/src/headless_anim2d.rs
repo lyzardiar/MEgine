@@ -13,6 +13,8 @@ use winit::keyboard::{KeyCode, ModifiersState};
 
 #[path = "headless_anim2d/authoring.rs"]
 mod authoring;
+#[path = "headless_anim2d/playback.rs"]
+mod playback;
 
 const PACK: &str = "assets/sprite-canvas-animation";
 const LOOP: &str = "assets/sprite-canvas-animation/scenes/Loop.mscene.ron";
@@ -46,6 +48,7 @@ fn verify(output: &Path) -> VerifyResult {
     verify_faults(&mut editor, &project, &output)?;
     verify_atlas(&mut editor, &project, &output)?;
     verify_animator(&mut editor, &project, &ui)?;
+    playback::verify(&mut editor, &project, &output)?;
     verify_legacy(&mut editor, &project)?;
 
     let mut narrow = Verification::with_dimensions(&project, [880, 640])?;
@@ -231,19 +234,27 @@ fn verify_preview_play(editor: &mut Verification, project: &Path, output: &Path)
     assert_eq!(step_count(editor), 0);
     assert_eq!(editor.app.world.resource::<AnimationRuntime2D>().frame(owner).unwrap().tick, Some(0.0));
     click(editor, "PauseButton");
-    for _ in 0..14 { cmd(editor, "StepButton"); }
     let sprite = editor.entity("Sprite Visible");
-    assert_eq!(editor.app.world.get::<SpriteRenderer>(sprite).unwrap().sprite_slice_id, 3);
-    for (steps, position, point, color) in [(15, [30.0, 15.0], [190,75], [137,137,0]), (30, [60.0,30.0], [220,60], [0,225,0]), (45, [90.0,45.0], [250,45], [0,137,137])] {
+    for (steps, tick, slice, point, color) in [
+        (0, 0, 3, [160, 90], [137, 0, 0]),
+        (14, 14, 3, [188, 76], [139, 131, 0]),
+        (15, 15, 7, [190, 75], [137, 137, 0]),
+        (30, 30, 11, [220, 60], [0, 225, 0]),
+        (45, 45, 19, [250, 45], [0, 137, 137]),
+        (60, 0, 3, [160, 90], [137, 0, 0]),
+        (75, 15, 7, [190, 75], [137, 137, 0]),
+    ] {
         while step_count(editor) < steps { cmd(editor, "StepButton"); }
         assert_eq!(step_count(editor), steps);
-        assert_eq!(editor.app.world.get::<RectTransform>(panel).unwrap().anchored_position, position);
+        assert_eq!(editor.app.world.resource::<AnimationRuntime2D>().frame(owner).unwrap().tick, Some(f64::from(tick)));
+        assert_eq!(editor.app.world.get::<SpriteRenderer>(sprite).unwrap().sprite_slice_id, slice);
+        assert_eq!(editor.app.world.get::<RectTransform>(panel).unwrap().anchored_position, [2.0 * tick as f32, tick as f32]);
         let frame = capture_game(editor)?;
         pixel(&frame, point, color);
-        frame.save(output.join(format!("loop-f{steps}.png")))?;
+        frame.save(output.join(format!("Loop-f{steps}.png")))?;
         let canvas = editor.app.world.resource::<me_ui_bridge::CanvasRuntime>();
         assert!(canvas.frame().hit_test(point.map(|v| v as f32)).is_some_and(|hit| hit.entity == panel));
-        assert!(canvas.frame().hit_test([160.0, 90.0]).is_none_or(|hit| hit.entity != panel));
+        if tick != 0 { assert!(canvas.frame().hit_test([160.0, 90.0]).is_none_or(|hit| hit.entity != panel)); }
         for _ in 0..3 { editor.app.tick_edit_only(); }
         assert_eq!(step_count(editor), steps);
     }
@@ -267,7 +278,7 @@ fn verify_preview_play(editor: &mut Verification, project: &Path, output: &Path)
     editor.state.focus_panel = FocusPanel::Timeline;
     press(editor, KeyCode::KeyZ, ModifiersState::CONTROL);
     assert!(!editor.state.anim2d.dirty());
-    println!("AN-10/11: preview T45 pixels, F0/14/15/30/45, Pause/Step, animated layout hit, six Stop restores, repeat F0");
+    println!("AN-10/11: preview T45 pixels, F0/14/15/30/45/60/75, Pause/Step, animated layout hit, six Stop restores, repeat F0");
     Ok(())
 }
 
@@ -379,12 +390,14 @@ fn verify_animator(editor: &mut Verification, project: &Path, ui: &Path) -> Veri
     cmd(editor, "PlayButton");
     for _ in 0..29 { cmd(editor, "StepButton"); }
     assert_eq!(editor.app.world.resource::<AnimationRuntime2D>().frame(owner).unwrap().state.as_deref(), Some("Idle"));
+    capture_game(editor)?.save(ui.parent().unwrap().join("Animator-f29.png"))?;
     cmd(editor, "StepButton");
     let frame = editor.app.world.resource::<AnimationRuntime2D>().frame(owner).unwrap();
     assert_eq!((frame.state.as_deref(), frame.tick), (Some("Alert"), Some(0.0)));
     let panel = editor.entity("Panel");
     assert_eq!(editor.app.world.get::<UiImage>(panel).unwrap().color, [1.0; 4]);
     assert_eq!(editor.app.world.get::<RectTransform>(panel).unwrap().anchored_position, [0.0; 2]);
+    capture_game(editor)?.save(ui.parent().unwrap().join("Animator-f30.png"))?;
     cmd(editor, "StopButton");
     println!("AN-09: Motion slot, Instant Cut, F29 Idle → F30 Alert tick 0, Slot 2 returns baseline");
     Ok(())
