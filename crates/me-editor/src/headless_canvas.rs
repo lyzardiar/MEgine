@@ -30,6 +30,7 @@ mod narrow;
 mod focus_nav;
 mod modes;
 mod physics;
+mod physics_joints;
 mod rule_tile;
 mod tilemap;
 
@@ -100,6 +101,7 @@ pub(crate) fn run_if_requested(args: &[String]) -> bool {
         });
         return true;
     }
+    if let Some(index) = args.iter().position(|arg| arg == "--verify-physics-2d-joints") { return physics_joints::run(args, index); }
     if let Some(index) = args.iter().position(|arg| arg == "--verify-physics-2d") {
         assert!(args.iter().any(|arg| arg == "--nographics"), "--verify-physics-2d requires --nographics");
         let output = args.get(index + 1).filter(|arg| !arg.starts_with("--")).expect("--verify-physics-2d requires an output directory");

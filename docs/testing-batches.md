@@ -3457,6 +3457,40 @@ HP-07 已核实 Editor／Player 窗口启动，两次退出 `0`，PID、角色�
 
 表中相对路径以 `tmp/docs-artifacts/testing-batches/native-hub-polish/task_16ff1e2d/` 为基准。该目录内 `receipt.md` 保存逐项操作与通过判据，`session-preflight.json` 保存会话、显示器与哈希核查结果。HP-07 已验证的 Editor／Player 匹配 Ready 与顶层窗口、HP-01～HP-06 后台回归及 13 项定向单测通过结论继续有效，批次 11 保持 **3/3，后台验收通过**。
 
+## v2 待入批 · 四工位 2D 关节夹具与双端后台验收（`subtask_b7cff015`）
+
+变更路径为 `assets/physics-2d-joints/scenes/`、`crates/me-editor/src/headless_canvas{.rs,/physics_joints.rs,/physics_joints/}`、`crates/me-player/src/{args,main,physics_joints_capture}.rs`、`crates/me-physics/src/{events2d,world2d}.rs`、`scripts/verify-physics-2d-joints.py`。夹具采用正交相机、重力 `[0, -9.81]`、引擎默认 `1/60 s` 固定步。载具使用现有双端共用的 `KinematicPosition.linear_velocity = [1.5, 0]`。实色精灵子节点将画面尺寸与碰撞形状、局部锚点的单位缩放隔离。两场景使用独立 Scene GUID。
+
+| 走查 | 后台断言与证据范围 |
+| --- | --- |
+| JU-01 | 架构门禁、Scene 2D 叠层边界、装饰子节点透传与细线圆角，切 3D 后移除关节叠层。Game 和 Player 另做逐像素对照。 |
+| JU-02 | Component 与 Add Component 入口、重复项禁用、自动补动态刚体和单事务撤销。 |
+| JU-03 | 搜索过滤及排除宿主、首次绑定锚点对齐、锁定 Inspector 后 Hierarchy 真实输入路由接受目标并拒绝自连接。 |
+| JU-04 | 自动派生与手动编辑切换、Snap 单事务、父级镜像缩放 `[-2, 1.5, 1]` 下 Scene 和 Rapier 世界锚点差 `<= 1e-5`。 |
+| JU-05 | A、B 两端分别拖拽、命中优先级、局部回写和错位琥珀虚线。 |
+| JU-06 | 36 px 右手系扇区、两角限手柄、合成 Shift 15° 吸附、Inspector 数值写入与 F90 止挡。独立 Windows 桌面会话待验真实鼠标连续圆弧手感。 |
+| JU-07 | 合成 Esc 与窗口失焦回调取消、拖动中历史和脏标不变、释放后一次 Undo／Redo。独立 Windows 桌面会话待验原生 Alt+Tab。 |
+| JU-08 | BrokenRef 和删除后的红框、保留稳定 ID、Undo 重绑以及缺失刚体一键修复。 |
+| JU-09 | F0／F30／F31／F65／F90 动态释放、去重 Missing 告警、实测睡眠及唤醒、单次 TriggerEnter2D、同子步 CollisionExit2D 和活跃碰撞对清空。 |
+| JU-10 | 1600×900、1024×720、880×640 三档，200 px 下 X／Y 分行，控件无横向裁切或重叠，输入焦点拦截快捷键。 |
+| JU-11 | Play 遥测与手柄隐藏、Pause 冻结、Step 单步、Stop 恢复支点和场景快照、清空句柄、还原两种脏标及 Undo/Redo 绑定。 |
+| JU-12 | Main 与 BrokenRef 经 Editor 保存重开，RON／二进制完整比较、原 sidecar 字节保留，冻结 v6/v7/v18 档案及 MVP 旧夹具的 F0/F90 查询、位姿和事件。四组无干预双端世界位姿与 RGBA 对照。 |
+
+本次定向验证使用 `213b2a2` 隔离基线及物理 `1a8fcf0`、归档 `9bfc226`、Inspector／Scene `85e48b0`。隔离候选的 Debug 二进制在 AMD Radeon RX 6800 XT / Vulkan 上完成 JU-01～JU-12 后台断言。Main F0、Main F90 两档分辨率及 BrokenRef F60 的最大跨端世界坐标差均为 0，四组 RGBA 差异像素均为 0。F31 句柄从 4 降至 2，F65 两个释放件的 Y 均约 -0.181，传感器 Enter 1 次。独立唤醒对照在 F60 观察到两刚体休眠，F61 释放后均唤醒。重叠连接对只在关闭碰撞的子步产生 1 次 Exit。关节内核定向测试 7 通过、0 失败，双包 check、架构检查及暂存资产检查通过。待批次在最终集成修订上复跑后台脚本，并补两项原生桌面检查。重点观察合入后采样步数、视口输出和历史绑定恢复。
+
+精简本地证据位于 `tmp/docs-artifacts/testing-batches/physics-2d-joints/b4b0c2f5af3544c8bef3fab387516265/`。
+
+```powershell
+cargo check --locked -p me-editor -p me-player --message-format=short
+cargo test --locked -q -p me-physics joints2d
+cargo build --locked --release -p me-editor -p me-player --message-format=short
+python scripts/verify-physics-2d-joints.py --editor .\target\release\me-editor.exe --player .\target\release\me-player.exe
+python scripts/check-arch.py
+npm run check:asset-meta
+```
+
+脚本需 Python 与 Pillow。它调用 `me-editor --nographics --verify-physics-2d-joints <out>` 和 Player 的 `--frames`、`--headless-capture`、`--physics-2d-joints-state`。JSON 位于 `tmp/docs-artifacts/testing-batches/physics-2d-joints/`，默认比较后清除 PNG。
+
 ## v2 批次 12 · 原创横版样例《萤石矿脉》（`task_7ec1ce7d`）
 
 本项为一个功能，批次 12 累计 **1/3**。样例实现提交 `5daad89`，固定 Release 候选 `54ef5c7514c8b92b4059683530f0674b4a00e4ec`。合入原创资产、双场景、三份玩法脚本及双端准出入口，沿用现有 Rust 依赖。变更位于 `assets/canvas-platformer-sample/`、`crates/me-{physics,scene,script,ui-bridge,editor,player}/`、`scripts/verify-canvas-platformer-sample.py` 和 [正式规格](designs/canvas-platformer-sample.md)。界面走查按[已验收 UE](designs/canvas-platformer-sample-ue.md)执行。

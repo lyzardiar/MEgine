@@ -122,6 +122,17 @@ impl PhysicsWorld2D {
         body.is_dynamic().then(|| body.linvel())
     }
 
+    /// Read the Rapier sleep state of a registered dynamic body.
+    pub fn body_is_sleeping(&self, entity: Entity) -> Option<bool> {
+        let body = self.rigid_body_set.get(self.body_handle(entity)?)?;
+        body.is_dynamic().then(|| body.is_sleeping())
+    }
+
+    /// Whether this pair currently contributes an active solid collision event.
+    pub fn has_active_collision_pair(&self, a: Entity, b: Entity) -> bool {
+        self.overlaps.has_solid_pair(a, b)
+    }
+
     pub fn set_body_velocity(&mut self, entity: Entity, velocity: Vec2) {
         if !velocity.is_finite() { return; }
         let Some(binding) = self.entity_to_body.get(&entity).filter(|binding| binding.frozen.is_none()) else { return; };

@@ -171,6 +171,11 @@ pub(crate) struct Overlaps {
 }
 
 impl Overlaps {
+    pub(crate) fn has_solid_pair(&self, a: Entity, b: Entity) -> bool {
+        let (first, second) = solid_entity_pair(a, b);
+        self.counts.contains_key(&EntityPair { first, second, kind: PairKind::Solid })
+    }
+
     pub fn suppress_solids(
         &mut self, blocked: &HashSet<SolidEntityPair>, orders: &HashMap<Entity, u32>, events: &mut PhysicsEvents2D,
         suppressed: &mut Vec<ColliderPair>,

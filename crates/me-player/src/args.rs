@@ -6,6 +6,7 @@ pub const USAGE: &str = "\
 Usage: me-player [--project DIR] [--scene PATH] [--width PIXELS] [--height PIXELS]
                  [--headless-capture [PNG]] [--frame-debug-capture DIR [--replay-step N] [--no-gpu-timestamps]]
                  [--frames N] [[--simulate-click X,Y]... | --canvas-event-script RON]
+                 [--physics-2d-joints-state JSON]
                  [--platformer-state-report JSON] [--warmup-frames N --bench-frames N]
        me-player --project DIR --nographics --out DIR [--frames N] [--canvas-event-script RON]
 Relative scene paths start at --project (default: current directory).
@@ -31,6 +32,7 @@ pub struct Options {
     pub hub_result: Option<PathBuf>,
     pub frames: u32,
     pub benchmark: Option<BenchmarkFrames>,
+    pub physics_2d_joints_state: Option<PathBuf>,
     pub platformer_state_report: Option<PathBuf>,
     pub clicks: Vec<Vec2>,
     pub event_script: Option<PathBuf>,
@@ -57,6 +59,7 @@ impl Options {
             hub_result: None,
             frames: 1,
             benchmark: None,
+            physics_2d_joints_state: None,
             platformer_state_report: None,
             clicks: Vec::new(),
             event_script: None,
@@ -82,6 +85,7 @@ impl Options {
                 "--frames" => frames = Some(unsigned_integer(value()?, flag)?),
                 "--warmup-frames" => warmup = Some(unsigned_integer(value()?, flag)?),
                 "--bench-frames" => samples = Some(dimension(value()?, flag)?),
+                "--physics-2d-joints-state" => options.physics_2d_joints_state = Some(value()?.into()),
                 "--platformer-state-report" => options.platformer_state_report = Some(value()?.into()),
                 "--headless-capture" => {
                     let path = value().unwrap_or_else(|_| "tmp/docs-artifacts/M1/player_pbr.png".into());
@@ -136,6 +140,15 @@ impl Options {
         }
         if let (Some(report), Some(png)) = (&options.platformer_state_report, &options.capture) && report == png {
             return Err("--platformer-state-report and --headless-capture require distinct output paths".into());
+        }
+        if let Some(report) = &options.physics_2d_joints_state {
+            let capture = options.capture.as_ref().ok_or("--physics-2d-joints-state requires --headless-capture")?;
+            if report == capture || options.platformer_state_report.as_ref() == Some(report) {
+                return Err("--physics-2d-joints-state requires a distinct output path".into());
+            }
+            if options.benchmark.is_some() {
+                return Err("--physics-2d-joints-state conflicts with benchmark mode".into());
+            }
         }
         if let Some(frames) = frames { options.frames = frames; }
         Ok(Some(options))
