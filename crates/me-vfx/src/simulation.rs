@@ -36,6 +36,8 @@ pub struct ParticleQuad2D {
     pub edge_y: Vec3,
     /// Straight-alpha linear RGBA.
     pub color: [f32; 4],
+    /// Index into the emitter's active flipbook, including explicit empty frame slots.
+    pub frame_index: Option<u8>,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -194,7 +196,7 @@ impl ParticleSimulation2D {
     pub fn quads(&self, key: u64) -> Vec<ParticleQuad2D> {
         let Some(emitter) = self.emitters.get(&key) else { return Vec::new() };
         let (Some(session), Some(plane)) = (&emitter.session, emitter.plane) else { return Vec::new() };
-        let mut quads: Vec<_> = session.particles.iter().filter_map(|particle| particle.quad(&emitter.config, plane)).collect();
+        let mut quads: Vec<_> = session.particles.iter().filter_map(|particle| particle.quad(&emitter.config, plane, self.fixed_dt)).collect();
         if matches!(emitter.config.sort_mode, ParticleSortMode::YoungestFirst) { quads.reverse(); }
         quads
     }
@@ -392,6 +394,7 @@ struct Particle {
     ordinal: u64,
     age: u64,
     life: u64,
+    start_offset: u8,
     size: f32,
     position: Vec3,
     velocity: Vec3,
@@ -412,6 +415,7 @@ impl Particle {
             ordinal,
             age: 0,
             life: quantize_ticks(sample.lifetime, fixed_dt).max(1),
+            start_offset: config.flipbook.sample_start_offset(seed, ordinal),
             size: sample.size,
             position,
             velocity,
@@ -433,11 +437,14 @@ impl Particle {
         center.is_finite() && edge_x.is_finite() && edge_y.is_finite() && self.velocity.is_finite() && self.acceleration.is_finite()
     }
 
-    fn quad(&self, config: &ParticleSystem2D, plane: Plane2D) -> Option<ParticleQuad2D> {
+    fn quad(&self, config: &ParticleSystem2D, plane: Plane2D, fixed_dt: f64) -> Option<ParticleQuad2D> {
         let (center, [edge_x, edge_y], size) = self.geometry(config, plane);
         let gradient = config.sample_color_gradient(self.normalized_age());
         let color = std::array::from_fn(|i| config.start_color[i] * gradient[i]);
-        (size > 0.0 && color[3] > 0.0 && center.is_finite() && edge_x.is_finite() && edge_y.is_finite()).then_some(ParticleQuad2D { ordinal: self.ordinal, center, edge_x, edge_y, color })
+        (size > 0.0 && color[3] > 0.0 && center.is_finite() && edge_x.is_finite() && edge_y.is_finite()).then(|| ParticleQuad2D {
+            ordinal: self.ordinal, center, edge_x, edge_y, color,
+            frame_index: config.flipbook.frame_index(self.start_offset, self.age, self.life, fixed_dt),
+        })
     }
 }
 
