@@ -15,7 +15,7 @@ use crate::state::{
 };
 use crate::workspace::{find_rect, TITLE_H};
 use me_app::App;
-use me_audio::AudioSource;
+use crate::state::audio;
 use me_ecs::ParentEntity;
 use me_physics::{BodyKind, Collider3D, ColliderShape3D, RigidBody3D};
 use me_render::{ExtractedScene, MeshRenderer, ShadowCastingMode};
@@ -34,6 +34,7 @@ pub fn attach_active_popover(
     win_w: f32,
     win_h: f32,
 ) {
+    if state.open_menu == OpenMenu::AudioClipPick { return audio::input::clip_popup(tree, root, state, app, [win_w, win_h]); }
     if state.open_menu == OpenMenu::ScriptDebugPopover { return crate::script_debug_ui::attach_popover(tree, root, state, win_w, win_h); }
     if matches!(state.open_menu, OpenMenu::ScriptAssetPick | OpenMenu::ScriptEntityPick | OpenMenu::ScriptSlotMenu) {
         crate::inspector_panel::script_input::attach_popup(tree, root, state, app, [win_w, win_h]);
@@ -154,7 +155,7 @@ pub fn attach_active_popover(
                 crate::canvas_menus::sprite_menu(state.is_playing),
                 crate::canvas_menus::ui_menu(state.is_playing),
                 submenu("go-light", Some(ic::SUN), "Light", create_light_entries()),
-                submenu("go-audio", Some(ic::MUSIC), "Audio", create_audio_entries()),
+                submenu("go-audio", Some(ic::MUSIC), "Audio", create_audio_entries(!state.is_playing)),
                 crate::canvas_menus::camera_menu(),
                 MenuEntry::Separator,
                 item_ex("AlignWithViewBtn", Some(ic::COMPASS), "Align With View", "Ctrl+Shift+F", has_sel, false),
@@ -259,7 +260,7 @@ pub fn attach_active_popover(
                 crate::canvas_menus::sprite_menu(state.is_playing),
                 crate::canvas_menus::ui_menu(state.is_playing),
                 submenu("create-light", Some(ic::SUN), "Light", create_light_entries()),
-                submenu("create-audio", Some(ic::MUSIC), "Audio", create_audio_entries()),
+                submenu("create-audio", Some(ic::MUSIC), "Audio", create_audio_entries(!state.is_playing)),
                 crate::canvas_menus::camera_menu(),
             ],
         ),
@@ -376,16 +377,17 @@ pub fn attach_active_popover(
                 ],
             )
         }
-        OpenMenu::AudioClipPick => {
-            let cur = state.inspected_entity().and_then(|e| app.world.get::<AudioSource>(e)).map(|s| s.clip_id.as_str()).unwrap_or("");
-            (
-                "AudioClipPickBtn",
-                vec![
-                    item_ex("AudioClip_chime", Some(ic::MUSIC), "chime (built-in)", "", true, cur == "chime"),
-                    item_ex("AudioClip_beep", Some(ic::MUSIC), "beep (built-in)", "", true, cur == "beep"),
-                ],
-            )
-        }
+        OpenMenu::AudioClipPick => return,
+        OpenMenu::AudioBusPick => ("AudioBusPickBtn", audio::Bus::ALL.into_iter().map(|bus| {
+            let id = format!("AudioBusPick_{}", bus.label());
+            let current = state.inspected_entity().and_then(|e| audio::actions::source(app, e)).is_some_and(|source| source.bus == bus);
+            item_ex(&id, Some(ic::ACTIVITY), if bus == audio::Bus::Sfx { "Sfx (Default)" } else { bus.label() }, "", true, current)
+        }).collect()),
+        OpenMenu::AudioLoadTypePick => ("AudioImportLoadTypePickBtn", audio::LoadType::ALL.into_iter().enumerate().map(|(i, kind)| {
+            let id = format!("AudioImportType_{i}");
+            let current = state.audio.draft.as_ref().and_then(|draft| draft.settings).is_some_and(|settings| settings.load_type == kind);
+            item_ex(&id, None, kind.label(), "", true, current)
+        }).collect()),
         OpenMenu::ProjectCreate => ("ProjCreateBtn", create_asset_entries(state.is_playing)),
         OpenMenu::ProjectTypeFilter => {
             let cur = state.project_type_filter;
@@ -438,8 +440,9 @@ fn build_component_menu_tree(state: &EditorState, app: &App, enabled: bool) -> V
     let target = if from_inspector { state.inspected_entity() } else { state.selected };
     let command = if from_inspector { "InspAddParticle2D" } else { crate::particle_2d_ops::ATTACH };
     let effects = crate::particle_2d_ops::component_menu(state, app, target, command);
+    let audio = audio_component_menu(app, state, target);
     if !enabled {
-        return vec![scripts, crate::physics_2d::component_menu(state, app), effects, item_ex("AddComp_Mesh", Some(ic::HEXAGON), "Select a GameObject first", "", false, false)];
+        return vec![scripts, crate::physics_2d::component_menu(state, app), effects, audio, item_ex("AddComp_Mesh", Some(ic::HEXAGON), "Select a GameObject first", "", false, false)];
     }
     let mut entries = vec![
         scripts,
@@ -534,4 +537,13 @@ fn build_texture_pick_entries(state: &EditorState, is_normal: bool, current_laye
         }
     }
     out
+}
+
+fn audio_component_menu(app: &App, state: &EditorState, target: Option<me_ecs::Entity>) -> MenuEntry {
+    let added = [target.is_some_and(|e| audio::actions::source(app, e).is_some()), target.is_some_and(|e| app.world.get::<me_audio::AudioListener>(e).is_some())];
+    let entries = [("AddComp_AudioSrc", ic::MUSIC, "Audio Source"), ("AddComp_AudioLst", ic::BELL, "Audio Listener")];
+    submenu("audio", Some(ic::MUSIC), "Audio", entries.into_iter().zip(added).map(|((id, icon, label), added)| {
+        let detail = if target.is_none() { "Select a GameObject first" } else if added { "Already added" } else { "" };
+        item_ex(id, Some(icon), label, detail, target.is_some() && !added && !state.is_playing, false)
+    }).collect())
 }

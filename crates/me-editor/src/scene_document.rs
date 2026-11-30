@@ -71,11 +71,13 @@ impl EditorState {
     }
 
     pub(crate) fn open_scene_document(&mut self, path: &Path, app: &mut App) -> Result<(), String> {
+        if crate::state::audio::importer::guard(self, crate::state::audio::importer::Deferred::Scene(path.to_owned())) { return Ok(()); }
         let path = self.absolute_scene_path(path);
         let scene = load_scene_ron(&path).map_err(|err| format!("Open {} failed: {err}", path.display()))?;
         if self.is_playing {
             self.exit_play_mode(app);
         }
+        self.close_scene_audio(app);
         self.warn_scene_replacement();
         reset_physics_worlds(app);
         restore_scene_snapshot(&mut app.world, &scene);
@@ -93,6 +95,15 @@ impl EditorState {
         crate::physics_2d::report_diagnostics(self, app);
         self.log("INFO", format!("Opened scene '{}'", self.rel_path(&path)));
         Ok(())
+    }
+
+    pub(crate) fn close_scene_audio(&mut self, app: &mut App) {
+        use crate::state::audio::{self, Lifecycle};
+        audio::input::cancel_drag(self, app);
+        self.audio.number = None;
+        audio::importer::invalidate_preview(self, app);
+        audio::lifecycle(app, Lifecycle::SceneChanging);
+        self.audio.draft = None;
     }
 
     pub(crate) fn warn_scene_replacement(&mut self) {

@@ -3814,3 +3814,12 @@ git diff --cached --check
 执行时 `--baseline-player` 指向已核对指纹的 `c34ca78` Release Player 副本。复跑旧版对照时可提供同一候选的旧版二进制。验收命令、退出码、程序指纹、逐步状态和像素摘要见 `tmp/docs-artifacts/task_79893066-receipt.json`。五个交付 worktree 和临时项目、抓帧、旧版二进制副本已回收。
 
 待批次验证包括 Windows 原生中文 IME 候选窗同帧收起、鼠标拖出主窗口松手、实体手柄及桌面视觉走查。当前分支已核对 `RectMask2D` 和 `UiImage.clip_children` 裁剪路径。纹理 Alpha `UiMask` 与 `Stencil8` 的联动待 [图像遮罩规格](designs/canvas-image-mask.md) 对应实现合入后验证。
+
+
+## WAV／OGG 编辑器音频交互（subtask_65e372c6）
+
+- 状态为编辑器提交待宿主接入和批次验证。基线为 `f4f87f8`，按 `docs/designs/audio-streaming-ue.md` §1–5 与 `docs/designs/audio-streaming.md` 实施。
+- 编辑器面板与交互位于 `crates/me-editor/src/{audio_importer_ui,audio_importer_actions,inspector_audio,inspector_audio_actions,audio_editor_input,audio_scene_overlay,editor_audio}.rs`。通过 `control_actions.rs`、`controls.rs`、`scene_ops.rs` 和 `scene_document.rs` 进入原生点击、拖放与场景生命周期。
+- 宿主接入点为 `state::audio::AudioHost`。将共享引擎适配器注册为 `state::audio::Host`，映射 `Mutation` 至场景组的音频事务。导入与运行控制分别接入烘焙和共享引擎。Preview Stop、场景切换和 Play Stop 在适配器方法返回前释放对应句柄。
+- 快速检查命令为 `cargo check --offline -p me-editor --message-format=short`、`cargo test --offline -q -p me-editor audio_editor_ -- --test-threads=1`、`python scripts/check-arch.py`。包检查通过。定向测试通过 4 项，失败 0 项，覆盖 200 px UiTree、波形拖拽、试听脏标与撤销隔离、数字焦点和四总线操作。测试使用真实 UiTree、编辑器输入控制器和 TransactionLog，音频宿主使用测试适配器。
+- 批次待测 `AUD-01～AUD-12`。接入共享宿主和场景 Schema 后用 `me-editor --nographics --verify-audio-streaming-editor <dir>` 与 `me-player --nographics` 验证真实 WAV／OGG 烘焙、三处投放和组件事务、试听同帧解锁、双端 800 帧单步及 Stop 快照恢复。桌面走查覆盖 `DESK-AUD-01～DESK-AUD-04` 的实听、设备热插拔、拖放和高 DPI。

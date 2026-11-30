@@ -21,7 +21,7 @@ pub(crate) struct EditorKeyInput<'a> {
 }
 
 pub fn push_text(state: &mut EditorState, s: &str) {
-    if crate::rule_tile_actions::text(state, s) || crate::tile_palette::text(state, s) { return; }
+    if crate::state::audio::input::text_input(state, s) || crate::rule_tile_actions::text(state, s) || crate::tile_palette::text(state, s) { return; }
     match state.focused_input {
         FocusedInput::InspectorScript => crate::inspector_panel::script_actions::input_text(state, s),
         FocusedInput::ScriptMenuSearch => crate::inspector_panel::script_input::update_search(state, s),
@@ -80,6 +80,7 @@ impl EditorInputController {
                 if !pressed && was_editor_key { return; }
             }
         }
+        if crate::state::audio::input::key(state, app, EditorKeyInput { code, pressed, repeat, text }, [ctrl, shift, alt]) { return; }
         if self.route_captured_game_key(input, modifiers, state, app) { return; }
         if pressed && state.rule_tile.create.is_some() && let Some(code) = code {
             if !crate::rule_tile_actions::key(code, ctrl, state, app) && !ctrl && !alt && let Some(text) = text { push_text(state, text); }
@@ -319,7 +320,7 @@ impl EditorInputController {
             KeyCode::KeyP if ctrl => {
                 crate::inspector_panel::script_actions::prepare_play(state, app);
                 if self.modifiers.alt_key() { state.step_play_frame(app); }
-                else if shift { state.toggle_pause(); }
+                else if shift { state.toggle_audio_pause(app); }
                 else { finish_text_focus(state, app); toggle_play(state, app); }
             }
             KeyCode::KeyS if ctrl => {
@@ -411,6 +412,7 @@ pub(crate) fn handle_ime_commit(state: &mut EditorState, text: &str) {
 }
 
 pub(crate) fn finish_text_focus(state: &mut EditorState, app: &mut App) {
+    crate::state::audio::input::finish_number(state, app, false);
     if crate::rule_tile_actions::commit_text(state) { return; }
     if crate::inspector_particle_2d::fields::finish(state, app, false) { return; }
     if crate::physics_2d::commit_field(state, app, false) { return; }

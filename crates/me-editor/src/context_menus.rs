@@ -40,10 +40,10 @@ pub fn create_light_entries() -> Vec<MenuEntry> {
     ]
 }
 
-pub fn create_audio_entries() -> Vec<MenuEntry> {
+pub fn create_audio_entries(enabled: bool) -> Vec<MenuEntry> {
     vec![
-        item("CreateAudioBtn", Some(ic::MUSIC), "Audio Source", ""),
-        item("CreateAudioListenerBtn", Some(ic::BELL), "Audio Listener", ""),
+        item_ex("CreateAudioBtn", Some(ic::MUSIC), "Audio Source", "", enabled, false),
+        item_ex("CreateAudioListenerBtn", Some(ic::BELL), "Audio Listener", "", enabled, false),
     ]
 }
 
@@ -116,7 +116,7 @@ pub fn build_hierarchy_context_menu(app: &App, state: &EditorState) -> Vec<MenuE
         crate::canvas_menus::sprite_menu(state.is_playing),
         crate::canvas_menus::ui_menu(state.is_playing),
         submenu("light", Some(ic::SUN), "Light", create_light_entries()),
-        submenu("audio", Some(ic::MUSIC), "Audio", create_audio_entries()),
+        submenu("audio", Some(ic::MUSIC), "Audio", create_audio_entries(!state.is_playing)),
         submenu("anim", Some(ic::ACTIVITY), "Animation", vec![item("CreateTimelineDirectorBtn", Some(ic::HISTORY), "Timeline Director", "")]),
         crate::canvas_menus::camera_menu(),
         MenuEntry::Separator,

@@ -1,0 +1,221 @@
+//! Asset importer draft, preview ownership and deferred navigation.
+
+use super::{host, is_audio, AssetInfo, ImportError, ImportSettings, Lifecycle, LoadType, Owner, Playback, Transport};
+use crate::state::{EditorState, FocusPanel, OpenMenu};
+use me_app::App;
+use me_render::SceneRenderer;
+use std::path::{Path, PathBuf};
+
+pub(crate) struct AudioImportDraft {
+    pub path: PathBuf,
+    pub asset: Result<AssetInfo, ImportError>,
+    pub settings: Option<ImportSettings>,
+    pub error: Option<String>,
+    undo: Vec<ImportSettings>,
+    redo: Vec<ImportSettings>,
+}
+
+impl AudioImportDraft {
+    fn new(path: &Path, asset: Result<AssetInfo, ImportError>) -> Self {
+        let settings = asset.as_ref().ok().map(|asset| asset.settings);
+        Self { path: path.to_owned(), asset, settings, error: None, undo: Vec::new(), redo: Vec::new() }
+    }
+
+    pub(crate) fn dirty(&self) -> bool { self.asset.as_ref().is_ok_and(|asset| Some(asset.settings) != self.settings) }
+
+    fn set(&mut self, next: ImportSettings) {
+        let Some(old) = self.settings.replace(next) else { return };
+        if old == next { return; }
+        self.undo.push(old);
+        self.redo.clear();
+        self.error = None;
+    }
+
+    fn history(&mut self, redo: bool) {
+        let (from, to) = if redo { (&mut self.redo, &mut self.undo) } else { (&mut self.undo, &mut self.redo) };
+        if let Some(settings) = from.pop() && let Some(old) = self.settings.replace(settings) { to.push(old); }
+        self.error = None;
+    }
+}
+
+#[derive(Clone)]
+pub(crate) enum Deferred {
+    Asset { path: PathBuf, directory: bool, double: bool },
+    ClearAsset,
+    Command(String),
+    Select(Option<me_ecs::Entity>, FocusPanel),
+    Scene(PathBuf),
+    Play,
+}
+
+pub(crate) fn inspect(state: &mut EditorState, app: &mut App, path: &Path) {
+    if state.audio.draft.as_ref().is_some_and(|draft| draft.path == path) { return; }
+    invalidate_preview(state, app);
+    state.audio.draft = if is_audio(path) {
+        host(app).map(|host| {
+            let result = if me_asset::AssetMeta::sidecar_path(path).is_file() { host.asset(app, &state.project_root, path) }
+                else { host.import(app, &state.project_root, path, None) };
+            AudioImportDraft::new(path, result)
+        })
+    } else { None };
+}
+
+pub(crate) fn invalidate_preview(state: &mut EditorState, app: &mut App) {
+    super::lifecycle(app, Lifecycle::StopPreview);
+    state.audio.preview_owner = None;
+    state.audio.asset_loop = false;
+    state.audio.preview_spatial = false;
+    state.audio.preview_cursor = 0;
+    state.audio.transport_error = None;
+}
+
+pub(crate) fn guard(state: &mut EditorState, next: Deferred) -> bool {
+    if state.audio.draft.as_ref().is_some_and(AudioImportDraft::dirty) {
+        state.audio.deferred = Some(next);
+        state.insp_scroll = 0.0;
+        state.close_menus();
+        return true;
+    }
+    false
+}
+
+pub(crate) fn active(state: &EditorState) -> bool {
+    state.audio.deferred.is_some() || !state.inspector_locked
+        && matches!(state.focus_panel, FocusPanel::Project | FocusPanel::Assets)
+        && state.audio.draft.as_ref().is_some_and(|draft| state.selected_asset.as_ref() == Some(&draft.path))
+}
+
+pub(crate) fn history(state: &mut EditorState, redo: bool) -> bool {
+    if !active(state) { return false; }
+    if let Some(draft) = &mut state.audio.draft { draft.history(redo); }
+    true
+}
+
+fn apply(state: &mut EditorState, app: &mut App, reimport: bool) -> bool {
+    let Some(host) = host(app) else { return false };
+    let Some(draft) = &state.audio.draft else { return false };
+    if !reimport && !draft.dirty() { return true; }
+    let path = draft.path.clone();
+    let settings = if reimport { None } else { draft.settings };
+    invalidate_preview(state, app);
+    match host.import(app, &state.project_root, &path, settings) {
+        Ok(asset) => {
+            state.audio.draft = Some(AudioImportDraft::new(&path, Ok(asset)));
+            super::input::index_project(state, app);
+            true
+        }
+        Err(error) => {
+            if let Some(draft) = &mut state.audio.draft {
+                if reimport { *draft = AudioImportDraft::new(&path, Err(error)); }
+                else { draft.error = Some(error.message); }
+            }
+            false
+        }
+    }
+}
+
+pub(crate) fn voice(state: &EditorState, app: &App, owner: &Owner) -> super::Voice {
+    let mut voice = host(app).map_or_else(super::Voice::default, |host| host.voice(app, owner));
+    if !matches!(owner, Owner::Runtime(_)) && state.audio.preview_owner.as_ref() == Some(owner) && voice.playback == Playback::Stopped {
+        voice.frame = state.audio.preview_cursor;
+    }
+    voice
+}
+
+pub(crate) fn transport(state: &mut EditorState, app: &mut App, owner: Owner, action: Transport) {
+    let Some(host) = host(app) else { return };
+    let preview = !matches!(owner, Owner::Runtime(_));
+    if preview && state.is_playing { return; }
+    let owns = state.audio.preview_owner.as_ref() == Some(&owner);
+    if preview && matches!(action, Transport::Play | Transport::Seek(_)) && !owns {
+        super::lifecycle(app, Lifecycle::StopPreview);
+        state.audio.preview_owner = Some(owner.clone());
+        state.audio.preview_cursor = 0;
+    }
+    let playback = host.voice(app, &owner).playback;
+    let mut result = match action {
+        Transport::Seek(frame) if preview && playback == Playback::Stopped => { state.audio.preview_cursor = frame; Ok(()) }
+        _ => host.transport(app, &state.project_root, &owner, action),
+    };
+    if preview && matches!(action, Transport::Play) && result.is_ok() {
+        let option = match owner { Owner::Asset(_) => Transport::Loop(state.audio.asset_loop), _ => Transport::Spatial(state.audio.preview_spatial) };
+        result = host.transport(app, &state.project_root, &owner, option);
+        if result.is_ok() && state.audio.preview_cursor != 0 {
+            result = host.transport(app, &state.project_root, &owner, Transport::Seek(state.audio.preview_cursor));
+        }
+        state.audio.preview_cursor = 0;
+    }
+    if preview && matches!(action, Transport::Stop) && owns { state.audio.preview_cursor = 0; }
+    state.audio.transport_error = result.err().map(|message| (owner, message));
+}
+
+pub(crate) fn toggle_transport(state: &mut EditorState, app: &mut App, owner: Owner) {
+    let action = match voice(state, app, &owner).playback {
+        Playback::Stopped => Transport::Play, Playback::Playing => Transport::Pause, Playback::Paused => Transport::Resume,
+    };
+    transport(state, app, owner, action);
+}
+
+pub(crate) fn command(id: &str, state: &mut EditorState, app: &mut App, mut renderer: Option<&mut SceneRenderer>) -> bool {
+    if !id.starts_with("AudioImport") && !id.starts_with("AudioAssetPreview") { return false; }
+    if !active(state) || state.is_playing { return true; }
+    let Some(draft) = &state.audio.draft else { return true };
+    let owner = Owner::Asset(draft.path.clone());
+    match id {
+        "AudioImportDirtyStayBtn" => state.audio.deferred = None,
+        "AudioImportDirtyApplyBtn" | "AudioImportDirtyDiscardBtn" => {
+            if id == "AudioImportDirtyApplyBtn" && !apply(state, app, false) { return true; }
+            if id == "AudioImportDirtyDiscardBtn" {
+                let draft = state.audio.draft.as_mut().unwrap();
+                *draft = AudioImportDraft::new(&draft.path, draft.asset.clone());
+            }
+            match state.audio.deferred.take() {
+                Some(Deferred::ClearAsset) => {
+                    invalidate_preview(state, app);
+                    state.audio.draft = None;
+                    state.selected_asset = None;
+                    state.focus_panel = FocusPanel::Project;
+                }
+                Some(Deferred::Asset { path, directory, double }) => crate::control_actions::click_asset(state, path, directory, double, app, renderer),
+                Some(Deferred::Command(command)) => {
+                    if !crate::control_actions::handle_unity_command(&command, state, app, renderer.as_deref_mut()) {
+                        crate::control_actions::route_dynamic_click(&command, false, state, app, renderer);
+                    }
+                }
+                Some(Deferred::Select(entity, panel)) => super::actions::select(state, app, entity, panel),
+                Some(Deferred::Scene(path)) => state.load_mscene_path_into_viewport(&path, app, renderer),
+                Some(Deferred::Play) => crate::control_actions::toggle_play(state, app),
+                None => {}
+            }
+        }
+        "AudioImportApplyBtn" => { apply(state, app, false); }
+        "AudioImportReimportBtn" => { apply(state, app, true); }
+        "AudioImportRevertBtn" => {
+            let draft = state.audio.draft.as_mut().unwrap();
+            *draft = AudioImportDraft::new(&draft.path, draft.asset.clone());
+        }
+        "AudioImportLoadTypePickBtn" if draft.settings.is_some() => state.open_menu = OpenMenu::AudioLoadTypePick,
+        "AudioAssetPreviewPlayPauseBtn" if draft.settings.is_some() => toggle_transport(state, app, owner),
+        "AudioAssetPreviewStopBtn" if draft.settings.is_some() => transport(state, app, owner, Transport::Stop),
+        "AudioAssetPreviewLoopToggle" if draft.settings.is_some() => {
+            state.audio.asset_loop = !state.audio.asset_loop;
+            if state.audio.preview_owner.as_ref() == Some(&owner) {
+                transport(state, app, owner, Transport::Loop(state.audio.asset_loop));
+            }
+        }
+        _ => {
+            let Some(mut next) = draft.settings else { return true };
+            match id {
+                "AudioImportForceMonoToggle" => next.force_to_mono = !next.force_to_mono,
+                "AudioImportPreloadToggle" if next.load_type != LoadType::Streaming => next.preload = !next.preload,
+                _ => {
+                    let Some(kind) = id.strip_prefix("AudioImportType_").and_then(|i| i.parse::<usize>().ok()).and_then(|i| LoadType::ALL.get(i)) else { return true };
+                    next.load_type = *kind;
+                    state.close_menus();
+                }
+            }
+            state.audio.draft.as_mut().unwrap().set(next);
+        }
+    }
+    true
+}

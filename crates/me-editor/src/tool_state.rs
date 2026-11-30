@@ -294,11 +294,9 @@ impl PlayModeRuntimeBackup {
                 if let Some(&col) = app.world.get::<Collider3D>(e) {
                     out.colliders.push((bits, col));
                 }
-                if let Some(src) = app.world.get::<AudioSource>(e) {
-                    out.audio_sources.push((bits, src.clone()));
-                }
-                if app.world.get::<AudioListener>(e).is_some() {
-                    out.audio_listeners.push(bits);
+                if crate::state::audio::host(app).is_none() {
+                    if let Some(src) = app.world.get::<AudioSource>(e) { out.audio_sources.push((bits, src.clone())); }
+                    if app.world.get::<AudioListener>(e).is_some() { out.audio_listeners.push(bits); }
                 }
                 if let Some(tl) = app.world.get::<TimelinePlayer>(e) {
                     out.timelines.push((bits, tl.clone()));

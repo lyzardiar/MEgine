@@ -46,6 +46,7 @@ pub(crate) enum ActiveDrag {
     Rect(crate::rect_tool::RectDrag),
     Mask(crate::canvas_clip_gizmos::MaskDrag),
     CanvasField(crate::inspector_canvas_control_actions::FieldDrag),
+    AudioAsset { path: std::path::PathBuf, start: [f32; 2], double: bool },
     SpriteAsset { path: std::path::PathBuf, key: Option<me_asset::SpriteKey>, start: [f32; 2], moved: bool },
     SpriteSlice(Box<crate::sprite_slice_editor::SliceDrag>),
     HierReparent { entity: Entity, start: [f32; 2], active: bool, camera_canvas: Option<Entity>, preserve_inspector: bool },
@@ -127,8 +128,9 @@ fn drop_sprite(tree: &UiTree, state: &mut EditorState, app: &mut App, [x, y]: [f
 
 impl EditorInputController {
     pub(crate) fn cancel_sprite_asset_drag(&mut self, state: &mut EditorState) -> bool {
-        if !matches!(self.active_drag, Some(ActiveDrag::SpriteAsset { .. })) { return false; }
+        if !matches!(self.active_drag, Some(ActiveDrag::SpriteAsset { .. } | ActiveDrag::AudioAsset { .. })) { return false; }
         self.active_drag = None;
+        state.audio.drop_feedback = None;
         state.sprite_drop_hint = false;
         true
     }
@@ -148,6 +150,7 @@ impl EditorInputController {
         let [dx, dy] = [x - self.cursor_px[0], y - self.cursor_px[1]];
         self.cursor_px = [x, y];
         if state.script_debug.paused.is_some() { return; }
+        if crate::state::audio::input::update_drag(state, app, x) { return; }
         if state.canvas_nav.pick.is_some() { state.canvas_nav.cursor = tree.and_then(|tree| crate::canvas_nav_gizmos::scene_point(tree, [x, y])); }
         if crate::inspector_panel::script_actions::move_scrub(state, app, x) { return; }
         if crate::inspector_particle_2d::pointer_move([x, y], state) || crate::particle_preview::input::captured_move(&mut state.particle_preview, x) { return; }
@@ -221,6 +224,11 @@ impl EditorInputController {
             ActiveDrag::Mask(drag) => crate::canvas_clip_gizmos::update(&drag, [x, y], app),
             ActiveDrag::CanvasField(drag) => drag.update(x, state, app),
             ActiveDrag::Rect(drag) => crate::rect_tool::update(&drag, [x, y], self.modifiers.shift_key(), self.modifiers.control_key(), app),
+            ActiveDrag::AudioAsset { path, start, .. } => {
+                if (x - start[0]).hypot(y - start[1]) >= 5.0 && let Some(tree) = tree {
+                    crate::state::audio::input::hover_drop(tree, [x, y], state, app, &path);
+                } else { state.audio.drop_feedback = None; }
+            }
             ActiveDrag::SpriteAsset { start, moved, .. } => {
                 let crossed = moved || (x - start[0]).hypot(y - start[1]) >= 5.0;
                 if let Some(ActiveDrag::SpriteAsset { moved, .. }) = &mut self.active_drag { *moved = crossed; }
@@ -344,6 +352,11 @@ impl EditorInputController {
     ) {
         if crate::script_debug_ui::guard_mouse(state, button, btn_state, tree, self.cursor_px) { return; }
         if self.group_alpha_drag() && button != MouseButton::Left { return; }
+        if button == MouseButton::Left {
+            if btn_state.is_pressed() {
+                if crate::state::audio::input::mouse_press(tree, self.cursor_px, state, app) { return; }
+            } else if crate::state::audio::input::finish_drag(state, app, self.cursor_px[0]) { return; }
+        }
         if btn_state.is_pressed() && state.game_input.captured && !crate::game_input::game_view_hit(tree, self.cursor_px) {
             state.release_game_input();
             state.flush_game_pointer(app);
@@ -357,7 +370,7 @@ impl EditorInputController {
         }
         if crate::lighting_2d_input::button(state, app, button, btn_state) { if button == MouseButton::Left && !btn_state.is_pressed() { self.active_drag = None; } return; }
         if button == MouseButton::Left && btn_state == ElementState::Released && crate::inspector_panel::script_actions::finish_scrub(state, app) { return; }
-        let sprite_drag = matches!(self.active_drag, Some(ActiveDrag::SpriteAsset { .. }));
+        let sprite_drag = matches!(self.active_drag, Some(ActiveDrag::SpriteAsset { .. } | ActiveDrag::AudioAsset { .. }));
         if sprite_drag && button != MouseButton::Left { return; }
         if self.active_drag.is_none() && crate::particle_preview::input::pointer(state, app, tree, self.cursor_px, button, btn_state) { return; }
         let sprite_release = sprite_drag && btn_state == ElementState::Released;
@@ -411,7 +424,7 @@ impl EditorInputController {
                     }
                     .filter(|h| EditorState::is_entity_active(app, h.entity));
                     if let Some(h) = hit {
-                        state.select_entity(Some(h.entity), app);
+                        crate::state::audio::actions::select(state, app, Some(h.entity), FocusPanel::Hierarchy);
                         state.scene_ctx_hit = Some((h.entity, h.point));
                     } else {
                         state.scene_ctx_hit = None;
@@ -472,7 +485,7 @@ impl EditorInputController {
                 }
                 Some(ActiveDrag::HierReparent { entity, active: false, preserve_inspector: true, .. }) => {
                     state.focus_panel = FocusPanel::Hierarchy;
-                    state.select_entity(Some(entity), app);
+                    crate::state::audio::actions::select(state, app, Some(entity), FocusPanel::Hierarchy);
                     return;
                 }
                 Some(ActiveDrag::ScrubUv { kind, start_x, initial }) => {
@@ -516,6 +529,7 @@ impl EditorInputController {
                 Some(ActiveDrag::Rect(drag)) => crate::rect_tool::finish(drag, state, app),
                 Some(ActiveDrag::Timeline2d(drag)) => crate::timeline_2d_actions::finish_pointer(drag, state),
                 Some(ActiveDrag::SpriteSlice(drag)) => crate::sprite_slice_editor::finish_drag(state, *drag, self.cursor_px),
+                Some(ActiveDrag::AudioAsset { path, start, double }) => crate::state::audio::input::finish_asset_pointer(tree, self.cursor_px, state, app, path, start, double, renderer),
                 Some(ActiveDrag::SpriteAsset { path, key, start, moved }) => {
                     state.sprite_drop_hint = false;
                     if key.is_some_and(|key| !state.project_slice_is_current(&path, key)) { return; }
@@ -828,7 +842,6 @@ impl EditorInputController {
             "InspLayerPick" => Some(OpenMenu::LayerPick),
             "RbKindPickBtn" => Some(OpenMenu::BodyKindPick),
             "ColShapePickBtn" => Some(OpenMenu::ColliderShapePick),
-            "AudioClipPickBtn" => Some(OpenMenu::AudioClipPick),
             "ProjCreateBtn" => Some(OpenMenu::ProjectCreate),
             "ProjTypeFilterBtn" => Some(OpenMenu::ProjectTypeFilter),
             "ShadingBtn" => Some(OpenMenu::Shading),
@@ -850,7 +863,8 @@ impl EditorInputController {
         }
         if state.open_menu != OpenMenu::SceneContext { state.scene_ctx_point_2d = None; }
         let keep_group_menu = state.open_menu == OpenMenu::Component && name == crate::inspector_canvas_group_actions::ADD;
-        if !keep_group_menu && !crate::script_debug_ui::keep_menu(state, &name) && !crate::lighting_2d_input::keep_menu(state, &name) { state.close_menus(); }
+        let keep_audio_menu = crate::state::audio::input::is_popup(state.open_menu) && name.starts_with("Audio") || matches!(name.as_str(), "AddComp_AudioSrc" | "AddComp_AudioLst");
+        if !keep_group_menu && !keep_audio_menu && !crate::script_debug_ui::keep_menu(state, &name) && !crate::lighting_2d_input::keep_menu(state, &name) { state.close_menus(); }
         state.canvas_pick_modifiers = [self.modifiers.shift_key(), self.modifiers.alt_key()];
         if handle_unity_command(&name, state, app, renderer.as_deref_mut()) {
             crate::lighting_2d_input::after_command(state, app, &name, self.cursor_px[0]);
@@ -875,6 +889,10 @@ impl EditorInputController {
             return;
         }
         if let Some(asset) = crate::canvas_ops::project_drag_asset(state, &name) && !asset.is_dir {
+            if crate::state::audio::is_audio(&asset.path) {
+                self.active_drag = Some(ActiveDrag::AudioAsset { path: asset.path, start: self.cursor_px, double: dbl });
+                return;
+            }
             self.active_drag = Some(ActiveDrag::SpriteAsset { path: asset.path, key: None, start: self.cursor_px, moved: false });
         }
 
@@ -928,7 +946,7 @@ impl EditorInputController {
                 } else if !state.rect_tool && let Some(g) = try_begin_gizmo_drag(self.cursor_px, rect, state, app) {
                     self.active_drag = Some(ActiveDrag::Gizmo(g));
                 } else if let Some(hit) = crate::rect_tool::pick(app, state, self.cursor_px, rect) {
-                    state.select_entity(Some(hit), app);
+                    crate::state::audio::actions::select(state, app, Some(hit), FocusPanel::Scene);
                 } else {
                     let ray = scene_ray(state, self.cursor_px, rect);
                     let hidden = &state.hidden_entities;
@@ -943,7 +961,7 @@ impl EditorInputController {
                     }
                     .map(|h| h.entity)
                     .filter(|&e| EditorState::is_entity_active(app, e));
-                    state.select_entity(picked, app);
+                    crate::state::audio::actions::select(state, app, picked, FocusPanel::Scene);
                 }
             }
 

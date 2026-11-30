@@ -43,6 +43,10 @@ use me_ui::{Align, FlexDir, FontKind, TextAlign, UiNodeId, UiStyle, UiTree, Widg
 
 pub fn build_inspector(tree: &mut UiTree, app: &App, state: &EditorState, w: f32, h: f32) -> UiNodeId {
     state.script_ui.focus_order.borrow_mut().clear();
+    state.audio.focus_order.borrow_mut().clear();
+    if state.audio.deferred.is_some() && let Some(draft) = &state.audio.draft {
+        return crate::state::audio::importer_ui::build(tree, app, state, &draft.path, w, h);
+    }
     if state.script_debug.paused.is_none() && crate::rule_tile_actions::is_selected(state) && let Some(path) = &state.selected_asset {
         return crate::rule_tile_ui::build(tree, state, path, w, h);
     }
@@ -50,6 +54,9 @@ pub fn build_inspector(tree: &mut UiTree, app: &App, state: &EditorState, w: f32
         && (matches!(state.focus_panel, FocusPanel::Project | FocusPanel::Assets) || state.anim2d.read_only && state.selected.is_none())
         && let Some(ref asset_path) = state.selected_asset
     {
+        if crate::state::audio::is_audio(asset_path) || crate::state::audio::unsupported(asset_path) {
+            return crate::state::audio::importer_ui::build(tree, app, state, asset_path, w, h);
+        }
         if crate::timeline_2d_actions::is_clip(asset_path) {
             return crate::inspector_anim2d::asset(tree, state, asset_path, w, h);
         }
@@ -267,6 +274,7 @@ pub fn build_inspector(tree: &mut UiTree, app: &App, state: &EditorState, w: f32
     crate::inspector_tilemap::build(tree, app, state, content, e, w);
     crate::physics_2d::build_inspector(tree, app, state, content, e, w);
     build_extended_components(tree, app, state, content, e);
+    crate::state::audio::ui::build(tree, app, state, content, e, w);
     script::build(tree, app, state, content, e, w);
 
     // + Add Component button

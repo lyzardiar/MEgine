@@ -32,7 +32,7 @@ pub fn component_header(
             gap: 6.0,
             pad: Some([6.0, 0.0, 8.0, 0.0]),
             corner_radius: 0.0,
-            fill_color: if state.hovered == fold_id { pk::HOVER } else { pk::CLEAR },
+            fill_color: if state.audio.keyboard.as_deref() == Some(fold_id) { pk::PRESSED } else if state.hovered == fold_id { pk::HOVER } else { pk::CLEAR },
             align_items: Some(Align::Center),
             flex_shrink: 0.0,
             ..Default::default()

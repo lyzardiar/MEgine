@@ -3,6 +3,7 @@ use super::{App, EditorInputController, EditorState};
 impl EditorInputController {
     pub(crate) fn handle_window_focus_lost(&mut self, state: &mut EditorState, app: &mut App) {
         self.cancel_canvas_field_drag(state, app);
+        crate::state::audio::input::cancel_drag(state, app);
         crate::inspector_particle_2d::window_unfocus(state, app);
         crate::particle_preview::input::window_blur(&mut state.particle_preview);
         state.tile_brush.cancel("Window lost focus");

@@ -99,6 +99,8 @@ impl EditorState {
 
     pub(crate) fn new_2d_scene(&mut self, app: &mut App) {
         if self.is_playing { self.exit_play_mode(app); }
+        if crate::state::audio::importer::guard(self, crate::state::audio::importer::Deferred::Command("New2DSceneBtn".into())) { return; }
+        self.close_scene_audio(app);
         self.warn_scene_replacement();
         crate::scene_ops::reset_physics_worlds(app);
         let scene = new_2d_template();

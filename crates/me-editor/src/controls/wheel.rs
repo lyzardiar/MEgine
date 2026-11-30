@@ -28,7 +28,7 @@ impl EditorInputController {
                 crate::sprite_slice_editor::zoom(state, rect, self.cursor_px, scroll);
                 return;
             }
-            if ["SpriteSliceProperties", "SpriteAtlasBody", "SpriteImporterBody"].iter().any(|name| find_named_rect(tree, name).is_some_and(|rect| rect.contains(x, y))) {
+            if ["SpriteSliceProperties", "SpriteAtlasBody", "SpriteImporterBody", "AudioImporter"].iter().any(|name| find_named_rect(tree, name).is_some_and(|rect| rect.contains(x, y))) {
                 let max = state.scroll_max.get()[3];
                 state.insp_scroll = (state.insp_scroll - scroll * 24.0).clamp(0.0, max);
                 return;

@@ -67,6 +67,7 @@ pub fn build_scene_pane(
         return wrap;
     }
     crate::physics_2d::draw(tree, vp, app, state, [w, vp_h]);
+    crate::state::audio::overlay::draw(tree, vp, app, state, [w, vp_h]);
     crate::rect_tool::draw(tree, vp, app, state, [w, vp_h]);
     if !state.is_playing && state.tile_brush.mode().is_none() { crate::lighting_2d_gizmos::draw(tree, vp, app, state, [w, vp_h]); }
     crate::canvas_nav_gizmos::draw(tree, vp, app, state, me_ui::UiRect { x: 0.0, y: 0.0, width: w, height: vp_h }, tools_h == 0.0);
@@ -280,7 +281,7 @@ fn build_vp_breadcrumb(tree: &mut UiTree, state: &EditorState, width: f32) -> Ui
     crumb
 }
 
-fn build_game_toolbar(tree: &mut UiTree, state: &EditorState, pixel: &Result<Option<me_render::PixelPerfectLayout>, &'static str>, width: f32, hidden: usize, lit: bool) -> UiNodeId {
+pub(crate) fn build_game_toolbar(tree: &mut UiTree, state: &EditorState, pixel: &Result<Option<me_render::PixelPerfectLayout>, &'static str>, width: f32, hidden: usize, lit: bool) -> UiNodeId {
     let has_pixel_status = !matches!(pixel, Ok(None));
     let compact = width < if hidden == 0 { 520.0 } else if has_pixel_status { 720.0 } else { 640.0 };
     let narrow = width < 360.0;
@@ -321,14 +322,13 @@ fn build_game_toolbar(tree: &mut UiTree, state: &EditorState, pixel: &Result<Opt
     }
     let sp = kit::spacer(tree, "GameToolbar::sp");
     tree.add_child(bar, sp);
-    let icon_only = width < if hidden > 0 { 260.0 } else { 220.0 };
+    let icon_only = narrow;
     for (id, label, icon, active) in [
         ("GameMaxOnPlayBtn", if compact { "Max" } else { "Maximize On Play" }, narrow.then_some(ic::MAXIMIZE_2), state.game_maximize_on_play),
         ("GameMuteBtn", "Mute Audio", compact.then_some(ic::BELL), state.game_mute_audio),
         ("GameStatsBtn", "Stats", icon_only.then_some(ic::ACTIVITY), state.game_show_stats),
         ("GameGizmosBtn", "Gizmos", icon_only.then_some(ic::EYE), state.game_show_gizmos),
     ] {
-        if narrow && id == "GameMuteBtn" { continue; }
         let color = if active { pk::PINK } else { pk::TEXT };
         let b = if let Some(icon) = icon { kit::icon_btn(tree, state, id, icon, 22.0, 13.0, active, color) }
             else { kit::text_btn(tree, state, id, None, label, false, 22.0, true, active, color) };
