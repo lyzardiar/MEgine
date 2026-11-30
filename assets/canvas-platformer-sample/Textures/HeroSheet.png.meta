@@ -1,0 +1,17 @@
+(
+    schema_version: 2,
+    guid: ((93, 72, 215, 163, 168, 24, 92, 249, 151, 189, 232, 115, 23, 170, 9, 184)),
+    importer: Sprite,
+    sprite: (
+        pixels_per_unit: 16.0, filter_mode: Nearest, srgb: true,
+        mode: Multiple, next_slice_id: 7,
+        slices: [
+            (id: 1, name: "Idle_0", rect_px: (0, 0, 16, 32), pivot: None, border: None),
+            (id: 2, name: "Idle_1", rect_px: (16, 0, 16, 32), pivot: None, border: None),
+            (id: 3, name: "Run_0", rect_px: (32, 0, 16, 32), pivot: None, border: None),
+            (id: 4, name: "Run_1", rect_px: (48, 0, 16, 32), pivot: None, border: None),
+            (id: 5, name: "Run_2", rect_px: (64, 0, 16, 32), pivot: None, border: None),
+            (id: 6, name: "Jump", rect_px: (80, 0, 16, 32), pivot: None, border: None),
+        ],
+    ),
+)

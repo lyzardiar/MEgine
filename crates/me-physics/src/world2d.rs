@@ -16,6 +16,14 @@ struct BodyBinding {
     handle: RigidBodyHandle,
     config: RigidBody2D,
     observed_pose: Pose,
+    frozen: Option<FrozenBody>,
+}
+
+#[derive(Clone, Copy)]
+struct FrozenBody {
+    linear: Vec2,
+    angular: f32,
+    axes: LockedAxes,
 }
 
 #[derive(Clone, Copy)]
@@ -104,6 +112,35 @@ impl PhysicsWorld2D {
         self.entity_to_body.get(&entity).map(|binding| binding.handle)
     }
 
+    pub fn body_velocity(&self, entity: Entity) -> Option<Vec2> {
+        let body = self.rigid_body_set.get(self.body_handle(entity)?)?;
+        body.is_dynamic().then(|| body.linvel())
+    }
+
+    pub fn set_body_velocity(&mut self, entity: Entity, velocity: Vec2) {
+        if !velocity.is_finite() { return; }
+        let Some(binding) = self.entity_to_body.get(&entity).filter(|binding| binding.frozen.is_none()) else { return; };
+        let body = &mut self.rigid_body_set[binding.handle];
+        if body.is_dynamic() && body.linvel() != velocity { body.set_linvel(velocity, true); }
+    }
+
+    /// Freeze a live dynamic body in place, retaining its exact pre-freeze velocity.
+    pub fn set_body_frozen(&mut self, entity: Entity, frozen: bool) {
+        let Some(binding) = self.entity_to_body.get_mut(&entity) else { return; };
+        let body = &mut self.rigid_body_set[binding.handle];
+        if !body.is_dynamic() || frozen == binding.frozen.is_some() { return; }
+        if frozen {
+            binding.frozen = Some(FrozenBody { linear: body.linvel(), angular: body.angvel(), axes: body.locked_axes() });
+            freeze_body(body);
+        } else if let Some(saved) = binding.frozen.take() {
+            body.set_locked_axes(saved.axes, true);
+            body.lock_rotations(binding.config.lock_rotation, true);
+            body.set_gravity_scale(binding.config.gravity_scale, true);
+            body.set_linvel(saved.linear, true);
+            if !binding.config.lock_rotation { body.set_angvel(saved.angular, true); }
+        }
+    }
+
     pub fn body_entity(&self, handle: RigidBodyHandle) -> Option<Entity> {
         self.body_to_entity.get(&handle).copied()
     }
@@ -186,6 +223,7 @@ impl PhysicsWorld2D {
                 let binding = self.entity_to_body.get_mut(&entity).unwrap();
                 if config != binding.config {
                     update_body(&mut self.rigid_body_set[binding.handle], config, binding.config);
+                    if binding.frozen.is_some() { freeze_body(&mut self.rigid_body_set[binding.handle]); }
                     binding.config = config;
                 }
                 return Some(binding.handle);
@@ -207,7 +245,7 @@ impl PhysicsWorld2D {
             }
         }
         let handle = self.rigid_body_set.insert(body);
-        self.entity_to_body.insert(entity, BodyBinding { handle, config, observed_pose: frame.pose });
+        self.entity_to_body.insert(entity, BodyBinding { handle, config, observed_pose: frame.pose, frozen: None });
         self.body_to_entity.insert(handle, entity);
         Some(handle)
     }
@@ -405,6 +443,14 @@ impl PhysicsWorld2D {
             self.entity_to_body.get_mut(&entity).unwrap().observed_pose = observed_pose;
         }
     }
+}
+
+fn freeze_body(body: &mut RigidBody) {
+    body.set_linvel(Vec2::ZERO, true);
+    body.set_angvel(0.0, true);
+    body.set_gravity_scale(0.0, true);
+    body.lock_translations(true, true);
+    body.lock_rotations(true, true);
 }
 
 fn update_body(body: &mut RigidBody, config: RigidBody2D, previous: RigidBody2D) {

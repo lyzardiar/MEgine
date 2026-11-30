@@ -48,6 +48,8 @@ pub(crate) struct PlaySession {
     slots: HashMap<SlotKey, TrackedSlot>,
     order: Vec<SlotKey>,
     reported_module_faults: HashSet<String>,
+    physics_event_frame: u64,
+    physics_event_cursor: usize,
 }
 
 impl PlaySession {
@@ -55,6 +57,7 @@ impl PlaySession {
         Self {
             adapter, loader, global_path: "mengine:legacy".into(),
             slots: HashMap::new(), order: Vec::new(), reported_module_faults: HashSet::new(),
+            physics_event_frame: 0, physics_event_cursor: 0,
         }
     }
 
@@ -241,13 +244,29 @@ impl PlaySession {
         metrics
     }
 
-    pub fn canvas_callback(&mut self, world: &mut World, vm: &mut QuickJsVm, diagnostics: &mut ScriptDiagnostics, entity: Entity, args: SlotArgs<'_>) {
-        self.synchronize(world, vm, diagnostics);
-        for key in self.order.iter().copied().filter(|key| key.0 == entity).collect::<Vec<_>>() {
-            if self.slots[&key].status.currently_enabled && self.call(world, vm, diagnostics, key, args) {
-                self.reconcile(world, vm, diagnostics);
-            }
+    pub fn physics_events(&mut self, world: &mut World, vm: &mut QuickJsVm, diagnostics: &mut ScriptDiagnostics) {
+        let frame = ScriptTime::read(world).frame;
+        if frame != self.physics_event_frame {
+            self.physics_event_frame = frame;
+            self.physics_event_cursor = 0;
         }
+        for (sensor, other) in self.adapter.trigger_enters_2d(world, &mut self.physics_event_cursor) {
+            let args = SlotArgs::TriggerEnter2D(sensor, other);
+            self.canvas_callback(world, vm, diagnostics, sensor, args);
+            self.canvas_callback(world, vm, diagnostics, other, args);
+        }
+    }
+
+    pub fn canvas_callback(&mut self, world: &mut World, vm: &mut QuickJsVm, diagnostics: &mut ScriptDiagnostics, entity: Entity, args: SlotArgs<'_>) -> bool {
+        self.synchronize(world, vm, diagnostics);
+        let mut handled = false;
+        for key in self.order.iter().copied().filter(|key| key.0 == entity).collect::<Vec<_>>() {
+            let slot = &self.slots[&key];
+            if !slot.status.currently_enabled || !slot.instance.as_ref().is_some_and(|(behavior, _)| behavior.has_hook(args.hook())) { continue; }
+            handled = true;
+            if self.call(world, vm, diagnostics, key, args) { self.reconcile(world, vm, diagnostics); }
+        }
+        handled
     }
 
     fn call(&mut self, world: &mut World, vm: &mut QuickJsVm, diagnostics: &mut ScriptDiagnostics, key: SlotKey, args: SlotArgs<'_>) -> bool {

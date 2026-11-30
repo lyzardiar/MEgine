@@ -8,6 +8,7 @@ license.workspace = true
 me-base   = { workspace = true }
 me-ecs    = { workspace = true }
 me-app    = { workspace = true }
+me-platform.workspace = true
 bevy_ecs  = { workspace = true }
 rquickjs  = { workspace = true, features = ["loader"] }
 me-asset  = { workspace = true }

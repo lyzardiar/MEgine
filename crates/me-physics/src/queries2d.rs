@@ -36,6 +36,19 @@ pub struct PhysicsRayHit2D {
 }
 
 impl PhysicsWorld2D {
+    /// Probe the sole of each solid collider owned by the dynamic body.
+    pub fn body_grounded(&self, entity: Entity) -> bool {
+        if self.body_velocity(entity).is_none() { return false; }
+        self.collider_handles(entity).any(|handle| {
+            let collider = &self.collider_set[handle];
+            if collider.is_sensor() { return false; }
+            let bounds = collider.compute_aabb();
+            let origin = Vec2::new(bounds.center().x, bounds.mins.y + 0.025);
+            let filter = QueryFilter2D { exclude_entity: Some(entity), layer_mask: collider.collision_groups().filter.bits(), ..Default::default() };
+            self.raycast(origin, Vec2::NEG_Y, 0.09, true, filter).is_some_and(|hit| hit.normal.y > 0.5)
+        })
+    }
+
     pub fn raycast(&self, origin: Vec2, dir: Vec2, max_toi: f32, solid: bool, filter: QueryFilter2D) -> Option<PhysicsRayHit2D> {
         let hits = self.raycast_all(origin, dir, max_toi, solid, filter);
         let earliest = hits.first()?.toi;

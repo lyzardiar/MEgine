@@ -61,11 +61,11 @@ enum ScriptEvent {
 #[derive(Clone, Copy, Deserialize)]
 enum ScriptKey {
     Tab, ShiftTab, Enter, NumpadEnter, Space, Escape, ArrowUp, ArrowDown, ArrowLeft, ArrowRight,
-    Backspace, Delete, Home, End,
+    Backspace, Delete, Home, End, A, B, D, I, P, W,
 }
 
 #[derive(Deserialize)]
-enum ScriptButton { South, East, DPadUp, DPadDown, DPadLeft, DPadRight }
+enum ScriptButton { South, East, North, Start, DPadUp, DPadDown, DPadLeft, DPadRight }
 
 pub fn load_event_script(path: &Path) -> Result<Vec<Vec<CanvasEvent>>, String> {
     let source = std::fs::read_to_string(path).map_err(|err| format!("read Canvas event script {}: {err}", path.display()))?;
@@ -131,6 +131,12 @@ impl ScriptKey {
             Self::ArrowRight => KeyCode::ArrowRight,
             Self::Home => KeyCode::Home,
             Self::End => KeyCode::End,
+            Self::A => KeyCode::A,
+            Self::B => KeyCode::B,
+            Self::D => KeyCode::D,
+            Self::I => KeyCode::I,
+            Self::P => KeyCode::P,
+            Self::W => KeyCode::W,
         };
         let shift = matches!(self, Self::ShiftTab);
         if shift && matches!(phase, KeyPhase::Down | KeyPhase::Up) {
@@ -145,6 +151,8 @@ impl From<ScriptButton> for GamepadButton {
         match button {
             ScriptButton::South => Self::South,
             ScriptButton::East => Self::East,
+            ScriptButton::North => Self::North,
+            ScriptButton::Start => Self::Start,
             ScriptButton::DPadUp => Self::DPadUp,
             ScriptButton::DPadDown => Self::DPadDown,
             ScriptButton::DPadLeft => Self::DPadLeft,

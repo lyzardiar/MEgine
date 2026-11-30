@@ -10,6 +10,8 @@ mod canvas_events;
 mod canvas_input;
 mod native_canvas;
 mod presentation;
+mod platformer_benchmark;
+mod platformer_capture;
 mod tilemap_capture;
 
 use args::{Options, USAGE};
@@ -289,7 +291,15 @@ impl ApplicationHandler for PlayerWindowApp {
     }
 }
 
-fn capture(app: &mut App, project: &Path, legacy: Option<&Path>, options: &Options) -> Result<(), String> {
+fn capture(app: &mut App, project: &Path, scene: Option<&Path>, legacy: Option<&Path>, script_entry: Option<String>, options: &Options) -> Result<(), String> {
+    let benchmark_scene = scene.is_some_and(|path| path.ends_with(platformer_capture::BENCHMARK_SCENE));
+    if options.benchmark.is_some() && !benchmark_scene {
+        return Err("benchmark requires assets/canvas-platformer-sample/scenes/BenchmarkRun.mscene.ron".into());
+    }
+    let report_platformer = options.platformer_state_report.is_some() || (options.capture.is_some()
+        && (benchmark_scene || scene.is_some_and(|path| path.ends_with(platformer_capture::MAIN_SCENE))));
+    let mut script_exceptions = Vec::new();
+    if report_platformer && options.benchmark.is_none() { platformer_capture::take_script_exceptions(app, &mut script_exceptions); }
     let frames = if let Some(script) = &options.event_script {
         load_event_script(script)?
     } else {
@@ -300,11 +310,25 @@ fn capture(app: &mut App, project: &Path, legacy: Option<&Path>, options: &Optio
     };
     let config = GpuDeviceConfig { disable_timestamp_query: options.no_gpu_timestamps, ..Default::default() };
     let gpu = GpuDevice::new_headless(config).map_err(|err| format!("initialize headless GPU: {err}"))?;
-    let mut canvas = PlayerCanvas::new(app, options.width, options.height, 1.0, gpu.device.limits().max_texture_dimension_2d)?;
-    let mut presentation = Presentation::new(app, Arc::clone(&gpu), HEADLESS_FORMAT, project, legacy)?;
+    let setup = |app: &mut App| -> Result<_, String> {
+        let canvas = PlayerCanvas::new(app, options.width, options.height, 1.0, gpu.device.limits().max_texture_dimension_2d)?;
+        let presentation = Presentation::new(app, Arc::clone(&gpu), HEADLESS_FORMAT, project, legacy)?;
+        Ok((canvas, presentation))
+    };
+    let (mut canvas, mut presentation) = setup(app)?;
+    if let Some(bench) = options.benchmark {
+        return platformer_benchmark::run(app, &canvas, &mut presentation, &gpu, options, bench, || {
+            let mut replay = build_app(project, scene, script_entry)?;
+            let (canvas, presentation) = setup(&mut replay)?;
+            Ok((replay, canvas, presentation))
+        });
+    }
     if options.frames == 0 { canvas.refresh(app); }
     let mut fixed_steps = 0u64;
-    for _ in 0..options.frames { fixed_steps += u64::from(canvas.tick_fixed(app)); }
+    for _ in 0..options.frames {
+        fixed_steps += u64::from(canvas.tick_fixed(app));
+        if report_platformer { platformer_capture::take_script_exceptions(app, &mut script_exceptions); }
+    }
     let scripted = options.event_script.is_some();
     if scripted { canvas.report_step(app, 0); } else { canvas.report_focus(app); }
     for (index, frame) in frames.into_iter().enumerate() {
@@ -318,29 +342,55 @@ fn capture(app: &mut App, project: &Path, legacy: Option<&Path>, options: &Optio
         }
         fixed_steps += u64::from(canvas.tick_fixed(app));
         if scripted { canvas.report_step(app, index + 1); } else { canvas.report_focus(app); }
+        if report_platformer { platformer_capture::take_script_exceptions(app, &mut script_exceptions); }
     }
     let [width, height] = canvas.target_size();
     if let Some(dir) = &options.frame_debug_capture {
         presentation.capture_frame_debug(app, &gpu, [width, height], options.replay_step, dir)?;
     }
-    let Some(path) = &options.capture else { return Ok(()); };
-    if width == 0 || height == 0 {
-        println!("me-player headless capture suspended ({width}x{height})");
-        return Ok(());
+    let mut render_evidence = None;
+    if let Some(path) = &options.capture {
+        if width == 0 || height == 0 {
+            println!("me-player headless capture suspended ({width}x{height})");
+        } else {
+            let (rgba, stats) = presentation.capture(app, &gpu, width, height)?;
+            write_png(path, &rgba, width, height)?;
+            let scene = app.world.resource::<me_render::ExtractedScene>();
+            tilemap_capture::report_adapter(scene, &gpu);
+            tilemap_capture::report_frame(scene, &gpu, &stats);
+            animation_capture::report(app, &presentation);
+            presentation::report_particles(app, fixed_steps);
+            println!("me-player headless capture OK -> {} ({width}x{height}, draws={}, mean_luma={:.3})", path.display(), stats.draw_count, stats.mean_luma);
+            if report_platformer {
+                let probes = platformer_capture::pixel_probes(app, &rgba, [width, height], gpu.device.limits().max_texture_dimension_2d);
+                render_evidence = Some((stats, probes));
+            }
+        }
     }
-    let (rgba, stats) = presentation.capture(app, &gpu, width, height)?;
+    if report_platformer {
+        let mut state = platformer_capture::snapshot(app)?;
+        state["script_exceptions"] = serde_json::json!(script_exceptions);
+        if let Some((stats, probes)) = render_evidence {
+            platformer_capture::add_render_evidence(&mut state, stats.frame_2d, width, height, f64::from(stats.mean_luma) * 255.0);
+            state["render"]["pixel_probes"] = probes;
+        }
+        if let Some(path) = &options.platformer_state_report { platformer_capture::write_json(path, &state)?; }
+        println!("Platformer Player state: {state}");
+    }
+    Ok(())
+}
+
+fn create_output_parent(path: &Path) -> Result<(), String> {
     if let Some(parent) = path.parent().filter(|parent| !parent.as_os_str().is_empty()) {
         std::fs::create_dir_all(parent).map_err(|err| format!("create {}: {err}", parent.display()))?;
     }
-    image::save_buffer_with_format(path, &rgba, width, height, image::ColorType::Rgba8, image::ImageFormat::Png)
-        .map_err(|err| format!("save {}: {err}", path.display()))?;
-    let scene = app.world.resource::<me_render::ExtractedScene>();
-    tilemap_capture::report_adapter(scene, &gpu);
-    tilemap_capture::report_frame(scene, &gpu, &stats);
-    animation_capture::report(app, &presentation);
-    presentation::report_particles(app, fixed_steps);
-    println!("me-player headless capture OK -> {} ({width}x{height}, draws={}, mean_luma={:.3})", path.display(), stats.draw_count, stats.mean_luma);
     Ok(())
+}
+
+fn write_png(path: &Path, rgba: &[u8], width: u32, height: u32) -> Result<(), String> {
+    create_output_parent(path)?;
+    image::save_buffer_with_format(path, rgba, width, height, image::ColorType::Rgba8, image::ImageFormat::Png)
+        .map_err(|err| format!("save {}: {err}", path.display()))
 }
 
 fn run() -> me_project::Result<()> {
@@ -376,16 +426,16 @@ fn run() -> me_project::Result<()> {
             });
             (scene, me_project::conventional_script_entry(&project))
         };
-        let app = build_app(&project, scene.as_deref(), script_entry).map_err(|err| ProjectError::new("SceneLoadFailed", err))?;
-        let legacy = scene.filter(|path| legacy_scene::is_legacy(path)).map(|path| project.join(path));
-        Ok((app, project, legacy))
+        let app = build_app(&project, scene.as_deref(), script_entry.clone()).map_err(|err| ProjectError::new("SceneLoadFailed", err))?;
+        let legacy = scene.as_deref().filter(|path| legacy_scene::is_legacy(path)).map(|path| project.join(path));
+        Ok((app, project, scene, legacy, script_entry))
     })();
-    let (mut app, project, legacy) = match prepared {
+    let (mut app, project, scene, legacy, script_entry) = match prepared {
         Ok(prepared) => prepared,
         Err(err) => return publish_failure(&mut reporter, err),
     };
     if options.is_headless() {
-        let result = capture(&mut app, &project, legacy.as_deref(), &options);
+        let result = capture(&mut app, &project, scene.as_deref(), legacy.as_deref(), script_entry, &options);
         me_script::end_play_session(&mut app.world);
         if let Err(err) = result {
             return publish_failure(&mut reporter, ProjectError::new("CaptureFailed", err));

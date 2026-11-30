@@ -1,0 +1,10 @@
+(
+    version: 1,
+    name: "Portal_Spin", ticks_per_second: 60, duration_ticks: 24, wrap_mode: Loop,
+    tracks: [
+        (slot: 0, kind: SpriteFrame(keys: [
+            (tick: 0, value: (sprite_guid: ((36, 122, 228, 30, 13, 201, 80, 37, 142, 205, 235, 131, 179, 125, 83, 235)), sprite_path: "assets/canvas-platformer-sample/Textures/PropsAndUi.png", sprite_slice_id: 4)),
+            (tick: 12, value: (sprite_guid: ((36, 122, 228, 30, 13, 201, 80, 37, 142, 205, 235, 131, 179, 125, 83, 235)), sprite_path: "assets/canvas-platformer-sample/Textures/PropsAndUi.png", sprite_slice_id: 5)),
+        ])),
+    ],
+)

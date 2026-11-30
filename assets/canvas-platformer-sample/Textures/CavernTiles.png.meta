@@ -1,0 +1,17 @@
+(
+    schema_version: 2,
+    guid: ((212, 91, 151, 91, 139, 123, 95, 200, 136, 223, 124, 224, 217, 198, 254, 231)),
+    importer: Sprite,
+    sprite: (
+        pixels_per_unit: 16.0, filter_mode: Nearest, srgb: true,
+        mode: Multiple, next_slice_id: 7,
+        slices: [
+            (id: 1, name: "OuterCorner", rect_px: (0, 0, 16, 16), pivot: None, border: None),
+            (id: 2, name: "StraightEdge", rect_px: (16, 0, 16, 16), pivot: None, border: None),
+            (id: 3, name: "InnerCorner", rect_px: (32, 0, 16, 16), pivot: None, border: None),
+            (id: 4, name: "SolidCenter", rect_px: (48, 0, 16, 16), pivot: None, border: None),
+            (id: 5, name: "BackBrick", rect_px: (64, 0, 16, 16), pivot: None, border: None),
+            (id: 6, name: "LumiteOre", rect_px: (80, 0, 16, 16), pivot: None, border: None),
+        ],
+    ),
+)

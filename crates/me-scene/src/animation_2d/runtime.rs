@@ -15,7 +15,7 @@ impl Plugin for AnimationPlugin2D {
     fn name(&self) -> &'static str { "me.scene.animation2d" }
 
     fn build(&self, app: &mut App) {
-        app.add_systems(Stage::FixedUpdate, fixed_step).add_systems(Stage::Animation, AnimationRuntime2D::refresh);
+        app.add_systems(Stage::FixedUpdate, fixed_step.after(me_script::ScriptPhysicsEvents)).add_systems(Stage::Animation, AnimationRuntime2D::refresh);
     }
 }
 
@@ -148,6 +148,12 @@ impl AnimationRuntime2D {
     pub fn pause_player(&mut self, entity: Entity) {
         if let Some(state) = self.players.get_mut(&entity) && state.mode == Playback::Playing {
             state.mode = Playback::Paused;
+        }
+    }
+
+    pub fn resume_player(&mut self, entity: Entity) {
+        if let Some(state) = self.players.get_mut(&entity) && state.mode == Playback::Paused {
+            state.mode = Playback::Playing;
         }
     }
 

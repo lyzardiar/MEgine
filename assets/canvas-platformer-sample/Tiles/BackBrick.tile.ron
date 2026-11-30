@@ -1,0 +1,8 @@
+(
+    version: 1,
+    sprite_guid: ((212, 91, 151, 91, 139, 123, 95, 200, 136, 223, 124, 224, 217, 198, 254, 231)),
+    sprite_slice_id: 5,
+    sprite_path: "assets/canvas-platformer-sample/Textures/CavernTiles.png",
+    tint: (1.0, 1.0, 1.0, 1.0),
+    collision: None,
+)

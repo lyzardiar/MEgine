@@ -6,11 +6,14 @@ pub const USAGE: &str = "\
 Usage: me-player [--project DIR] [--scene PATH] [--width PIXELS] [--height PIXELS]
                  [--headless-capture [PNG]] [--frame-debug-capture DIR [--replay-step N] [--no-gpu-timestamps]]
                  [--frames N] [[--simulate-click X,Y]... | --canvas-event-script RON]
+                 [--platformer-state-report JSON] [--warmup-frames N --bench-frames N]
        me-player --project DIR --nographics --out DIR [--frames N] [--canvas-event-script RON]
 Relative scene paths start at --project (default: current directory).
 Capture and event script paths are relative to the current directory.
 Capture advances N fixed steps (default: 1, 0 captures the initial state).
 Frame Debugger writes report.ron and preview.png (default: last step).
+Platformer state reports read the live scene after the last fixed step.
+BenchmarkRun uses the 2560x1440 offscreen target, with a single PNG after sampling.
 Each script entry advances one fixed step. Frame([...]) groups events into that step.
 StepMs(N) advances the unscaled Canvas input clock.
 Clicks and script pointer events use top-left physical pixels.";
@@ -27,8 +30,16 @@ pub struct Options {
     pub nographics: bool,
     pub hub_result: Option<PathBuf>,
     pub frames: u32,
+    pub benchmark: Option<BenchmarkFrames>,
+    pub platformer_state_report: Option<PathBuf>,
     pub clicks: Vec<Vec2>,
     pub event_script: Option<PathBuf>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct BenchmarkFrames {
+    pub warmup: u32,
+    pub samples: u32,
 }
 
 impl Options {
@@ -45,10 +56,14 @@ impl Options {
             nographics: false,
             hub_result: None,
             frames: 1,
+            benchmark: None,
+            platformer_state_report: None,
             clicks: Vec::new(),
             event_script: None,
         };
         let mut frames = None;
+        let mut warmup = None;
+        let mut samples = None;
         let mut args = args.into_iter().peekable();
         let mut output_dir: Option<PathBuf> = None;
         while let Some(flag) = args.next() {
@@ -65,6 +80,9 @@ impl Options {
                 "--width" => options.width = dimension(value()?, flag)?,
                 "--height" => options.height = dimension(value()?, flag)?,
                 "--frames" => frames = Some(unsigned_integer(value()?, flag)?),
+                "--warmup-frames" => warmup = Some(unsigned_integer(value()?, flag)?),
+                "--bench-frames" => samples = Some(dimension(value()?, flag)?),
+                "--platformer-state-report" => options.platformer_state_report = Some(value()?.into()),
                 "--headless-capture" => {
                     let path = value().unwrap_or_else(|_| "tmp/docs-artifacts/M1/player_pbr.png".into());
                     options.capture = Some(path.into());
@@ -90,6 +108,20 @@ impl Options {
             (false, Some(_)) => return Err("--out requires --nographics".into()),
             (false, None) => {}
         }
+        match (warmup, samples) {
+            (Some(warmup), Some(samples)) => {
+                if options.capture.is_none() || [options.width, options.height] != [2560, 1440] {
+                    return Err("benchmark requires --headless-capture and a 2560x1440 target".into());
+                }
+                if frames.is_some() || options.frame_debug_capture.is_some() || options.event_script.is_some() || !options.clicks.is_empty() {
+                    return Err("benchmark uses scene auto-replay and conflicts with --frames, --frame-debug-capture and external input".into());
+                }
+                if warmup.checked_add(samples).is_none() { return Err("benchmark frame count exceeds a 32-bit integer".into()); }
+                options.benchmark = Some(BenchmarkFrames { warmup, samples });
+            }
+            (None, None) => {}
+            _ => return Err("--warmup-frames and --bench-frames must be supplied together".into()),
+        }
         if options.frame_debug_capture.is_none() {
             if options.replay_step.is_some() { return Err("--replay-step requires --frame-debug-capture".into()); }
             if options.no_gpu_timestamps { return Err("--no-gpu-timestamps requires --frame-debug-capture".into()); }
@@ -102,11 +134,14 @@ impl Options {
                 if used { return Err(format!("{flag} requires --headless-capture or --frame-debug-capture")); }
             }
         }
+        if let (Some(report), Some(png)) = (&options.platformer_state_report, &options.capture) && report == png {
+            return Err("--platformer-state-report and --headless-capture require distinct output paths".into());
+        }
         if let Some(frames) = frames { options.frames = frames; }
         Ok(Some(options))
     }
 
-    pub fn is_headless(&self) -> bool { self.capture.is_some() || self.frame_debug_capture.is_some() }
+    pub fn is_headless(&self) -> bool { self.capture.is_some() || self.frame_debug_capture.is_some() || self.platformer_state_report.is_some() }
 }
 
 fn unsigned_integer(value: OsString, flag: &str) -> Result<u32, String> {
@@ -172,6 +207,34 @@ mod tests {
     fn frame_debug_modifiers_require_frame_debug_capture() {
         assert_eq!(parse(&["--headless-capture", "--replay-step", "0"]).err().unwrap(), "--replay-step requires --frame-debug-capture");
         assert_eq!(parse(&["--no-gpu-timestamps"]).err().unwrap(), "--no-gpu-timestamps requires --frame-debug-capture");
+    }
+
+    #[test]
+    fn platformer_accepts_spec_benchmark_and_zero_step_report() {
+        let options = parse(&["--project", "test project", "--scene", "assets/canvas-platformer-sample/scenes/BenchmarkRun.mscene.ron",
+            "--width", "2560", "--height", "1440", "--warmup-frames", "120", "--bench-frames", "600", "--headless-capture", "final.png"]).unwrap().unwrap();
+        assert_eq!(options.benchmark, Some(BenchmarkFrames { warmup: 120, samples: 600 }));
+        assert_eq!(options.capture, Some(PathBuf::from("final.png")));
+        let options = parse(&["--platformer-state-report", "f0.json", "--frames", "0", "--canvas-event-script", "input.ron"]).unwrap().unwrap();
+        assert!(options.is_headless());
+        assert_eq!(options.frames, 0);
+        assert_eq!(options.event_script, Some(PathBuf::from("input.ron")));
+        assert_eq!(options.platformer_state_report, Some(PathBuf::from("f0.json")));
+    }
+
+    #[test]
+    fn platformer_rejects_invalid_benchmark_combinations() {
+        let base = ["--headless-capture", "final.png", "--width", "2560", "--height", "1440"];
+        for (tail, error) in [
+            (&["--warmup-frames", "120"][..], "must be supplied together"),
+            (&["--warmup-frames", "120", "--bench-frames", "0"][..], "positive integer"),
+            (&["--warmup-frames", "4294967295", "--bench-frames", "1"][..], "exceeds a 32-bit integer"),
+            (&["--warmup-frames", "120", "--bench-frames", "600", "--frames", "0"][..], "conflicts with --frames"),
+            (&["--warmup-frames", "120", "--bench-frames", "600", "--height", "720"][..], "2560x1440 target"),
+            (&["--platformer-state-report", "final.png"][..], "distinct output paths"),
+        ] {
+            assert!(parse(&[&base[..], tail].concat()).err().unwrap().contains(error));
+        }
     }
 
     #[test]

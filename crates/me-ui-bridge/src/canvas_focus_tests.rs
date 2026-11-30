@@ -222,3 +222,84 @@ fn oriented_clip_requires_positive_polygon_area_and_applies_window_slot_mapping(
     assert!(runtime.frame().clipped_screen_rect(outside).is_none());
     assert_eq!(pulse(&mut runtime, &mut world, KeyCode::Tab).focused_entity, Some(across_edge));
 }
+
+#[test]
+fn script_modal_owns_confirm_and_cancel_and_clears_focus() {
+    use me_scene::SceneScriptHost;
+    use me_script::{ScriptComponents, ScriptSessionOptions, ScriptSlot, begin_play_session, end_play_session};
+
+    let root = std::env::temp_dir().join(format!("me-script-modal-{}", std::process::id()));
+    std::fs::create_dir_all(root.join("assets")).unwrap();
+    std::fs::write(root.join("assets/modal.js"), r#"
+        function modal(ctx, open) {
+            const panel = ctx.findEntityByName("Panel");
+            ctx.setActive(panel, open);
+            ctx.setCanvasModal(ctx.entity, open ? panel : null);
+            ctx.setCanvasFocus(ctx.entity, open ? ctx.findEntityByName("Done") : null);
+        }
+        export default {
+            onEnable(ctx) { ctx.setCanvasInputEnabled(ctx.entity, true); },
+            onCanvasAction(ctx, action) {
+                if (action === "open") modal(ctx, true);
+                if (action === "close") modal(ctx, false);
+            },
+            onCanvasInput(ctx, input) {
+                const open = ctx.isActive(ctx.findEntityByName("Panel"));
+                if (input.gamepads.some(pad => pad.buttonsPressed.includes("North")) || (open && input.keysPressed.includes("Escape"))) {
+                    modal(ctx, !open);
+                    ctx.consumeCanvasInput();
+                }
+            },
+        };
+    "#).unwrap();
+
+    let mut world = World::new();
+    let canvas = overlay(&mut world, 0);
+    world.entity_mut(canvas).insert(ScriptComponents::from_slots(vec![
+        ScriptSlot { slot_id: 1, script_path: "assets/modal.js".into(), ..Default::default() },
+    ], 2));
+    let top = button(&mut world, canvas, 0, [-100.0, 0.0]);
+    let panel = world.spawn((ParentEntity(canvas), RectTransform::default(), SceneName("Panel".into()), SceneActive(false))).id();
+    let done = button(&mut world, panel, 0, [0.0, 0.0]);
+    world.entity_mut(done).insert(SceneName("Done".into()));
+    for (button, name) in [(top, "open"), (done, "close")] {
+        world.get_mut::<UiButton>(button).unwrap().on_click = ButtonClickBinding::ScriptCallback { fn_name: name.into() };
+    }
+    begin_play_session(&mut world, ScriptSessionOptions::editor(&root, None).with_adapter(SceneScriptHost)).unwrap();
+    std::fs::remove_file(root.join("assets/modal.js")).unwrap();
+    std::fs::remove_dir(root.join("assets")).unwrap();
+    std::fs::remove_dir(root).unwrap();
+    let mut runtime = CanvasRuntime::default();
+    runtime.begin_play(&mut world);
+    present(&mut runtime, &mut world, 1);
+
+    let moved = pulse(&mut runtime, &mut world, KeyCode::ArrowRight);
+    assert!(moved.focused_entity.is_none() && !moved.consumption.consumes_key(KeyCode::ArrowRight));
+    assert_eq!(pulse(&mut runtime, &mut world, KeyCode::Tab).focused_entity, Some(top));
+    let opened = pulse(&mut runtime, &mut world, KeyCode::Space);
+    assert_eq!(opened.focused_entity, Some(done));
+    assert!(opened.consumption.consumes_key(KeyCode::Space));
+    assert_eq!(pulse(&mut runtime, &mut world, KeyCode::Tab).focused_entity, Some(done));
+    let closed = pulse(&mut runtime, &mut world, KeyCode::Space);
+    assert!(closed.focused_entity.is_none() && closed.consumption.consumes_key(KeyCode::Space));
+    assert!(!pulse(&mut runtime, &mut world, KeyCode::Space).consumption.consumes_key(KeyCode::Space));
+
+    assert_eq!(pulse(&mut runtime, &mut world, KeyCode::Tab).focused_entity, Some(top));
+    assert_eq!(pulse(&mut runtime, &mut world, KeyCode::Enter).focused_entity, Some(done));
+    let cancelled = pulse(&mut runtime, &mut world, KeyCode::Escape);
+    assert!(cancelled.cancel_consumed && cancelled.canvas_cancel.is_none() && cancelled.focused_entity.is_none());
+    assert_eq!(pulse(&mut runtime, &mut world, KeyCode::Escape).canvas_cancel, Some(CanvasCancelSource::Escape));
+
+    let pad = |button| CanvasNavInput {
+        gamepads: vec![(GamepadId(1), GamepadState {
+            connected: true, just_pressed: [button].into_iter().collect(), just_released: [button].into_iter().collect(), ..Default::default()
+        })], ..Default::default()
+    };
+    let moved = runtime.route_nav_input(&mut world, &pad(GamepadButton::DPadRight));
+    assert!(moved.focused_entity.is_none() && !moved.consumption.consumes_gamepad_button(GamepadId(1), GamepadButton::DPadRight));
+    assert_eq!(runtime.route_nav_input(&mut world, &pad(GamepadButton::North)).focused_entity, Some(done));
+    let closed = runtime.route_nav_input(&mut world, &pad(GamepadButton::South));
+    assert!(closed.focused_entity.is_none() && closed.consumption.consumes_gamepad_button(GamepadId(1), GamepadButton::South));
+    assert!(!runtime.route_nav_input(&mut world, &pad(GamepadButton::South)).consumption.consumes_gamepad_button(GamepadId(1), GamepadButton::South));
+    end_play_session(&mut world);
+}

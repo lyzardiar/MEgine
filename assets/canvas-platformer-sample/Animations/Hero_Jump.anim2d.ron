@@ -1,0 +1,9 @@
+(
+    version: 1,
+    name: "Hero_Jump", ticks_per_second: 60, duration_ticks: 24, wrap_mode: Once,
+    tracks: [
+        (slot: 0, kind: SpriteFrame(keys: [
+            (tick: 0, value: (sprite_guid: ((93, 72, 215, 163, 168, 24, 92, 249, 151, 189, 232, 115, 23, 170, 9, 184)), sprite_path: "assets/canvas-platformer-sample/Textures/HeroSheet.png", sprite_slice_id: 6)),
+        ])),
+    ],
+)

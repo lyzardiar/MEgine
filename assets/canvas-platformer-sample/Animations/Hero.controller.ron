@@ -1,0 +1,25 @@
+(
+    controller_name: "Hero",
+    entry_pos: (12.0, 96.0), any_state_pos: (12.0, 232.0), exit_pos: (568.0, 232.0),
+    default_state: "Idle",
+    states: [
+        (name: "Idle", motion: "", motion_2d: Some((guid: ((72, 36, 71, 64, 173, 139, 81, 64, 169, 252, 227, 65, 175, 20, 219, 37)), path: "assets/canvas-platformer-sample/Animations/Hero_Idle.anim2d.ron")), speed: 1.0,
+            duration: 0.8, looping: true, position: (184.0, 96.0), bob_amp: 0.0, spin_deg: 0.0),
+        (name: "Run", motion: "", motion_2d: Some((guid: ((10, 46, 221, 2, 156, 230, 81, 139, 169, 188, 91, 93, 169, 124, 210, 194)), path: "assets/canvas-platformer-sample/Animations/Hero_Run.anim2d.ron")), speed: 1.0,
+            duration: 0.3, looping: true, position: (396.0, 96.0), bob_amp: 0.0, spin_deg: 0.0),
+        (name: "Jump", motion: "", motion_2d: Some((guid: ((249, 69, 202, 222, 217, 242, 94, 157, 144, 222, 10, 26, 23, 166, 237, 35)), path: "assets/canvas-platformer-sample/Animations/Hero_Jump.anim2d.ron")), speed: 1.0,
+            duration: 0.4, looping: false, position: (288.0, 232.0), bob_amp: 0.0, spin_deg: 0.0),
+    ],
+    transitions: [
+        (from_state: "Any State", to_state: "Jump", duration: 0.0, has_exit_time: false, exit_time: 0.0,
+            condition: Some((param: "grounded", op: IfFalse, threshold: 0.0))),
+        (from_state: "Jump", to_state: "Idle", duration: 0.0, has_exit_time: false, exit_time: 0.0,
+            condition: Some((param: "grounded", op: IfTrue, threshold: 0.0))),
+        (from_state: "Idle", to_state: "Run", duration: 0.0, has_exit_time: false, exit_time: 0.0,
+            condition: Some((param: "speed", op: Greater, threshold: 0.10))),
+        (from_state: "Run", to_state: "Idle", duration: 0.0, has_exit_time: false, exit_time: 0.0,
+            condition: Some((param: "speed", op: Less, threshold: 0.05))),
+    ],
+    parameters: [(name: "speed", value: Float(0.0)), (name: "grounded", value: Bool(true))],
+    current_state: "Idle", state_time: 0.0, normalized_time: 0.0, active_transition: None,
+)

@@ -4,7 +4,7 @@ use bevy_ecs::prelude::*;
 use me_ecs::{SceneActive, SiblingIndex, SiblingOrdinal, sibling_sort_key};
 use me_render::SpriteRenderer;
 use me_scene::{ButtonClickBinding, SceneName, UiButton, UiText};
-use me_script::{ScriptComponents, dispatch_canvas_click};
+use me_script::{ScriptComponents, call_canvas_action, dispatch_canvas_click};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct CanvasClick {
@@ -35,7 +35,7 @@ pub(crate) fn sync_demo_counters(world: &mut World) {
 impl ButtonHistory {
     pub(crate) fn count(&self) -> u32 { self.count }
 
-    pub(crate) fn dispatch(&mut self, world: &mut World, button: Entity) -> (CanvasClick, bool) {
+    pub(crate) fn dispatch(&mut self, world: &mut World, button: Entity, canvas: Option<Entity>) -> (CanvasClick, bool) {
         self.count = self.count.saturating_add(1);
         let click = CanvasClick { button, count: self.count };
         let binding = world.get::<UiButton>(button).map(|button| button.on_click.clone()).unwrap_or_default();
@@ -73,7 +73,8 @@ impl ButtonHistory {
         let callback = match &binding { ButtonClickBinding::ScriptCallback { fn_name } => Some(fn_name.as_str()), _ => None };
         let has_slots = world.get::<ScriptComponents>(button).is_some_and(|scripts| !scripts.slots.is_empty());
         if callback.is_some() || has_slots {
-            let _ = dispatch_canvas_click(world, button, click.count, callback);
+            let routed = canvas.zip(callback).is_some_and(|(root, action)| call_canvas_action(world, root, action, button, click.count));
+            if !routed || has_slots { let _ = dispatch_canvas_click(world, button, click.count, if routed { None } else { callback }); }
             layout_changed = true;
         }
         (click, layout_changed)

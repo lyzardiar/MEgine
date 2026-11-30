@@ -107,10 +107,13 @@ impl Presentation {
     }
 
     pub fn render(&mut self, app: &mut App, gpu: &GpuDevice, target: FrameTarget<'_>) -> Result<(), String> {
+        self.render_with_stats(app, gpu, target).map(|_| ())
+    }
+
+    pub fn render_with_stats(&mut self, app: &mut App, gpu: &GpuDevice, target: FrameTarget<'_>) -> Result<me_render::Frame2dStats, String> {
         self.prepare_frame(app, gpu)?;
         let canvas = CanvasDraw { primitives: &self.primitives, glyph_atlas: self.text.as_ref() };
-        self.renderer.render_frame_with_draws(app.world.resource::<ExtractedScene>(), target, canvas);
-        Ok(())
+        Ok(self.renderer.render_frame_with_draws(app.world.resource::<ExtractedScene>(), target, canvas))
     }
 
     pub fn capture(&mut self, app: &mut App, gpu: &GpuDevice, width: u32, height: u32) -> Result<(Vec<u8>, me_render::CaptureStats), String> {
@@ -121,13 +124,7 @@ impl Presentation {
     }
 
     pub fn capture_frame_debug(&mut self, app: &mut App, gpu: &GpuDevice, size: [u32; 2], requested: Option<u32>, dir: &Path) -> Result<(), String> {
-        if size.contains(&0) { return Err(format!("Frame Debugger requires a nonzero render target ({}x{})", size[0], size[1])); }
-        self.prepare_frame(app, gpu)?;
-        let canvas = CanvasDraw { primitives: &self.primitives, glyph_atlas: self.text.as_ref() };
-        let mut session = FrozenFrameSession::capture(FrameCaptureInput {
-            gpu, renderer: &mut self.renderer, overlay_renderer: None, overlay: None, scene: app.world.resource::<ExtractedScene>(),
-            canvas, target: FrameDebugTarget::GameView, size, format: HEADLESS_FORMAT,
-        }).map_err(|err| format!("capture frame debugger: {err}"))?;
+        let mut session = self.freeze_frame(app, gpu, size)?;
         let last = session.report().events.len().checked_sub(1).ok_or("Frame Debugger capture contains no events")? as u32;
         let step = requested.unwrap_or(last);
         if step > last { return Err(format!("--replay-step {step} is out of range (valid steps 0..={last})")); }
@@ -137,6 +134,16 @@ impl Presentation {
         crate::frame_debug_capture::write(dir, session.report(), &rgba, [width, height])?;
         println!("me-player Frame Debugger capture OK -> {} ({width}x{height}, step={step}/{last})", dir.display());
         Ok(())
+    }
+
+    pub fn freeze_frame(&mut self, app: &mut App, gpu: &GpuDevice, size: [u32; 2]) -> Result<FrozenFrameSession, String> {
+        if size.contains(&0) { return Err(format!("Frame Debugger requires a nonzero render target ({}x{})", size[0], size[1])); }
+        self.prepare_frame(app, gpu)?;
+        let canvas = CanvasDraw { primitives: &self.primitives, glyph_atlas: self.text.as_ref() };
+        FrozenFrameSession::capture(FrameCaptureInput {
+            gpu, renderer: &mut self.renderer, overlay_renderer: None, overlay: None, scene: app.world.resource::<ExtractedScene>(),
+            canvas, target: FrameDebugTarget::GameView, size, format: HEADLESS_FORMAT,
+        }).map_err(|err| format!("capture frame debugger: {err}"))
     }
 }
 

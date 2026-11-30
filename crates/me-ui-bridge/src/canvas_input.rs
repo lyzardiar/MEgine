@@ -168,6 +168,13 @@ impl CanvasRuntime {
         }
         self.dispatch_pending_script_values(world);
         self.frame.rebuild_with_text(world, view, text.as_deref_mut());
+        if !self.visual_subpass && view.viewport.is_valid() && view.world_preview.is_none() && view.overlay_preview.is_none() {
+            for root in &self.frame.roots {
+                if let Some(mut script) = world.get_mut::<me_script::ScriptCanvasState>(root.entity) && script.logical_size != Some(root.layout.logical_size) {
+                    script.logical_size = Some(root.layout.logical_size);
+                }
+            }
+        }
         if self.initialize_scrolls && view.viewport.is_valid() {
             if canvas_scroll::reconcile_scrolls(&self.frame, world, &mut self.initialized_scrolls) {
                 self.frame.rebuild_with_text(world, view, text.as_deref_mut());
@@ -424,7 +431,8 @@ impl CanvasRuntime {
     }
 
     pub(crate) fn dispatch_button_click(&mut self, world: &mut World, entity: Entity) -> (CanvasClick, bool) {
-        self.history.entry(entity).or_default().dispatch(world, entity)
+        let canvas = self.frame.node(entity).map(|node| node.canvas);
+        self.history.entry(entity).or_default().dispatch(world, entity, canvas)
     }
 
     pub(crate) fn pointer_press_active(&self) -> bool { self.pointers.values().any(|pointer| pointer.left_down) }

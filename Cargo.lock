@@ -1995,10 +1995,10 @@ dependencies = [
 name = "me-render"
 version = "2.0.0-alpha.0"
 dependencies = [
- "image",
  "bevy_ecs",
  "bytemuck",
  "glam 0.33.12",
+ "image",
  "me-app",
  "me-asset",
  "me-base",
@@ -2043,6 +2043,7 @@ dependencies = [
  "me-asset",
  "me-base",
  "me-ecs",
+ "me-platform",
  "rkyv",
  "rquickjs",
  "serde",
