@@ -1,0 +1,155 @@
+{
+  "camera": {"size": [320, 180], "format": "Rgba8UnormSrgb", "orthographic_half_height": 4.5, "position": [0, 0, 10], "forward": [0, 0, -1], "origin_px": [160, 90], "pixels_per_unit": 20, "clear_rgba": [0, 0, 0, 1]},
+  "tolerance": {"channel": 1, "world_units": 0.0001},
+  "seed7_shape_samples": [0.1817077994, 0.2101742029],
+  "mixing": {"sorting_layer": "Default", "emitter_scene": "scenes/Blend.mscene.ron", "swap_scene": "scenes/BlendSwapped.mscene.ron", "linear_red": [1, 0, 0, 0.5], "linear_green": [0, 1, 0, 0.5], "base_order": 0, "top_order": 1, "left_world": [-2, 0], "right_world": [2, 0], "alpha_rgba": [137, 188, 0, 255], "swapped_rgba": [188, 137, 0, 255], "additive_rgba": [188, 188, 0, 255]},
+  "frames": {
+    "Main-f0": {
+      "scene": "Main", "frame": 0, "player": true,
+      "emitters": {
+        "MainEmitter": {"seed": 7, "requested": 0, "spawned": 0, "expired": 0, "dropped_capacity": 0, "alive": 0, "quads": 0, "first_ordinal": null, "last_ordinal": null},
+        "SeedProbe": {"seed": 7, "requested": 0, "spawned": 0, "expired": 0, "dropped_capacity": 0, "alive": 0, "quads": 0, "first_ordinal": null, "last_ordinal": null},
+        "ZeroProbe": {"seed": 7, "requested": 0, "spawned": 0, "expired": 0, "dropped_capacity": 0, "alive": 0, "quads": 0, "first_ordinal": null, "last_ordinal": null}
+      },
+      "samples": [],
+      "clear": [0, 0, 0, 255]
+    },
+    "Main-f1": {
+      "scene": "Main", "frame": 1, "player": true,
+      "emitters": {
+        "MainEmitter": {"seed": 7, "requested": 2, "spawned": 2, "expired": 0, "dropped_capacity": 0, "alive": 2, "quads": 2, "first_ordinal": 0, "last_ordinal": 1},
+        "SeedProbe": {"seed": 7, "requested": 1, "spawned": 1, "expired": 0, "dropped_capacity": 0, "alive": 1, "quads": 1, "first_ordinal": 0, "last_ordinal": 0},
+        "ZeroProbe": {"seed": 7, "requested": 0, "spawned": 0, "expired": 0, "dropped_capacity": 0, "alive": 0, "quads": 0, "first_ordinal": null, "last_ordinal": null}
+      },
+      "samples": [[[160, 90], [255, 0, 0, 255]], [[247, 62], [255, 255, 255, 255]], [[255, 37], [0, 0, 0, 255]]],
+      "scanline_width": [90, [255, 0, 0, 255], 20]
+    },
+    "Main-f2": {
+      "scene": "Main", "frame": 2, "player": true,
+      "emitters": {
+        "MainEmitter": {"seed": 7, "requested": 3, "spawned": 3, "expired": 0, "dropped_capacity": 0, "alive": 3, "quads": 3, "first_ordinal": 0, "last_ordinal": 2},
+        "SeedProbe": {"seed": 7, "requested": 1, "spawned": 1, "expired": 0, "dropped_capacity": 0, "alive": 1, "quads": 1, "first_ordinal": 0, "last_ordinal": 0},
+        "ZeroProbe": {"seed": 7, "requested": 0, "spawned": 0, "expired": 0, "dropped_capacity": 0, "alive": 0, "quads": 0, "first_ordinal": null, "last_ordinal": null}
+      },
+      "samples": [[[180, 90], [225, 0, 137, 255]]],
+      "scanline_width": [90, [225, 0, 137, 255], 15]
+    },
+    "Main-f3": {
+      "scene": "Main", "frame": 3, "player": true,
+      "emitters": {
+        "MainEmitter": {"seed": 7, "requested": 6, "spawned": 3, "expired": 0, "dropped_capacity": 3, "alive": 3, "quads": 3, "first_ordinal": 0, "last_ordinal": 2},
+        "SeedProbe": {"seed": 7, "requested": 1, "spawned": 1, "expired": 0, "dropped_capacity": 0, "alive": 1, "quads": 1, "first_ordinal": 0, "last_ordinal": 0},
+        "ZeroProbe": {"seed": 7, "requested": 0, "spawned": 0, "expired": 0, "dropped_capacity": 0, "alive": 0, "quads": 0, "first_ordinal": null, "last_ordinal": null}
+      },
+      "samples": []
+    },
+    "Main-f4": {
+      "scene": "Main", "frame": 4, "player": true,
+      "emitters": {
+        "MainEmitter": {"seed": 7, "requested": 7, "spawned": 3, "expired": 0, "dropped_capacity": 4, "alive": 3, "quads": 3, "first_ordinal": 0, "last_ordinal": 2},
+        "SeedProbe": {"seed": 7, "requested": 1, "spawned": 1, "expired": 0, "dropped_capacity": 0, "alive": 1, "quads": 1, "first_ordinal": 0, "last_ordinal": 0},
+        "ZeroProbe": {"seed": 7, "requested": 0, "spawned": 0, "expired": 0, "dropped_capacity": 0, "alive": 0, "quads": 0, "first_ordinal": null, "last_ordinal": null}
+      },
+      "samples": [[[200, 90], [188, 0, 188, 255]]]
+    },
+    "Main-f5": {
+      "scene": "Main", "frame": 5, "player": true,
+      "emitters": {
+        "MainEmitter": {"seed": 7, "requested": 7, "spawned": 3, "expired": 2, "dropped_capacity": 4, "alive": 1, "quads": 1, "first_ordinal": 2, "last_ordinal": 2},
+        "SeedProbe": {"seed": 7, "requested": 1, "spawned": 1, "expired": 1, "dropped_capacity": 0, "alive": 0, "quads": 0, "first_ordinal": null, "last_ordinal": null},
+        "ZeroProbe": {"seed": 7, "requested": 0, "spawned": 0, "expired": 0, "dropped_capacity": 0, "alive": 0, "quads": 0, "first_ordinal": null, "last_ordinal": null}
+      },
+      "samples": [[[247, 62], [0, 0, 0, 255]]]
+    },
+    "Main-f6": {
+      "scene": "Main", "frame": 6, "player": true,
+      "emitters": {
+        "MainEmitter": {"seed": 7, "requested": 8, "spawned": 4, "expired": 3, "dropped_capacity": 4, "alive": 1, "quads": 1, "first_ordinal": 7, "last_ordinal": 7},
+        "SeedProbe": {"seed": 7, "requested": 1, "spawned": 1, "expired": 1, "dropped_capacity": 0, "alive": 0, "quads": 0, "first_ordinal": null, "last_ordinal": null},
+        "ZeroProbe": {"seed": 7, "requested": 0, "spawned": 0, "expired": 0, "dropped_capacity": 0, "alive": 0, "quads": 0, "first_ordinal": null, "last_ordinal": null}
+      },
+      "samples": [[[160, 90], [255, 0, 0, 255]], [[247, 62], [0, 0, 0, 255]]]
+    },
+    "Main-f10": {
+      "scene": "Main", "frame": 10, "player": true,
+      "emitters": {
+        "MainEmitter": {"seed": 7, "requested": 8, "spawned": 4, "expired": 4, "dropped_capacity": 4, "alive": 0, "quads": 0, "first_ordinal": null, "last_ordinal": null},
+        "SeedProbe": {"seed": 7, "requested": 1, "spawned": 1, "expired": 1, "dropped_capacity": 0, "alive": 0, "quads": 0, "first_ordinal": null, "last_ordinal": null},
+        "ZeroProbe": {"seed": 7, "requested": 0, "spawned": 0, "expired": 0, "dropped_capacity": 0, "alive": 0, "quads": 0, "first_ordinal": null, "last_ordinal": null}
+      },
+      "samples": [],
+      "clear": [0, 0, 0, 255]
+    },
+    "Seed8-f1": {
+      "scene": "Seed8", "frame": 1, "player": true,
+      "emitters": {
+        "MainEmitter": {"seed": 7, "requested": 2, "spawned": 2, "expired": 0, "dropped_capacity": 0, "alive": 2, "quads": 2, "first_ordinal": 0, "last_ordinal": 1},
+        "SeedProbe": {"seed": 8, "requested": 1, "spawned": 1, "expired": 0, "dropped_capacity": 0, "alive": 1, "quads": 1, "first_ordinal": 0, "last_ordinal": 0},
+        "ZeroProbe": {"seed": 7, "requested": 0, "spawned": 0, "expired": 0, "dropped_capacity": 0, "alive": 0, "quads": 0, "first_ordinal": null, "last_ordinal": null}
+      },
+      "samples": [[[247, 62], [0, 0, 0, 255]], [[255, 37], [255, 255, 255, 255]]]
+    },
+    "Seed8-f5": {
+      "scene": "Seed8", "frame": 5, "player": true,
+      "emitters": {
+        "MainEmitter": {"seed": 7, "requested": 7, "spawned": 3, "expired": 2, "dropped_capacity": 4, "alive": 1, "quads": 1, "first_ordinal": 2, "last_ordinal": 2},
+        "SeedProbe": {"seed": 8, "requested": 1, "spawned": 1, "expired": 1, "dropped_capacity": 0, "alive": 0, "quads": 0, "first_ordinal": null, "last_ordinal": null},
+        "ZeroProbe": {"seed": 7, "requested": 0, "spawned": 0, "expired": 0, "dropped_capacity": 0, "alive": 0, "quads": 0, "first_ordinal": null, "last_ordinal": null}
+      },
+      "samples": [[[247, 62], [0, 0, 0, 255]], [[255, 37], [0, 0, 0, 255]]]
+    },
+    "Blend-f1": {
+      "scene": "Blend", "frame": 1, "player": true,
+      "emitters": {
+        "LeftRed": {"seed": 7, "requested": 1, "spawned": 1, "expired": 0, "dropped_capacity": 0, "alive": 1, "quads": 1, "first_ordinal": 0, "last_ordinal": 0},
+        "LeftGreen": {"seed": 7, "requested": 1, "spawned": 1, "expired": 0, "dropped_capacity": 0, "alive": 1, "quads": 1, "first_ordinal": 0, "last_ordinal": 0},
+        "RightRed": {"seed": 7, "requested": 1, "spawned": 1, "expired": 0, "dropped_capacity": 0, "alive": 1, "quads": 1, "first_ordinal": 0, "last_ordinal": 0},
+        "RightGreen": {"seed": 7, "requested": 1, "spawned": 1, "expired": 0, "dropped_capacity": 0, "alive": 1, "quads": 1, "first_ordinal": 0, "last_ordinal": 0}
+      },
+      "submission_order": ["LeftRed", "RightRed", "LeftGreen", "RightGreen"],
+      "samples": [[[120, 90], [137, 188, 0, 255]], [[200, 90], [188, 188, 0, 255]]]
+    },
+    "BlendSwapped-f1": {
+      "scene": "BlendSwapped", "frame": 1, "player": true,
+      "emitters": {
+        "LeftRed": {"seed": 7, "requested": 1, "spawned": 1, "expired": 0, "dropped_capacity": 0, "alive": 1, "quads": 1, "first_ordinal": 0, "last_ordinal": 0},
+        "LeftGreen": {"seed": 7, "requested": 1, "spawned": 1, "expired": 0, "dropped_capacity": 0, "alive": 1, "quads": 1, "first_ordinal": 0, "last_ordinal": 0},
+        "RightRed": {"seed": 7, "requested": 1, "spawned": 1, "expired": 0, "dropped_capacity": 0, "alive": 1, "quads": 1, "first_ordinal": 0, "last_ordinal": 0},
+        "RightGreen": {"seed": 7, "requested": 1, "spawned": 1, "expired": 0, "dropped_capacity": 0, "alive": 1, "quads": 1, "first_ordinal": 0, "last_ordinal": 0}
+      },
+      "submission_order": ["LeftGreen", "RightRed", "LeftRed", "RightGreen"],
+      "samples": [[[120, 90], [188, 137, 0, 255]], [[200, 90], [188, 188, 0, 255]]]
+    },
+    "Transparent-f1": {
+      "scene": "Transparent", "frame": 1, "player": true,
+      "emitters": {
+        "GreenAdditive": {"seed": 7, "requested": 1, "spawned": 1, "expired": 0, "dropped_capacity": 0, "alive": 1, "quads": 1, "first_ordinal": 0, "last_ordinal": 0}
+      },
+      "samples": [[[200, 90], [0, 188, 0, 64]], [[160, 90], [0, 0, 0, 64]]]
+    },
+    "Sort-f2": {
+      "scene": "Sort", "frame": 2, "player": true,
+      "emitters": {
+        "Oldest": {"seed": 7, "requested": 2, "spawned": 2, "expired": 0, "dropped_capacity": 0, "alive": 2, "quads": 2, "first_ordinal": 0, "last_ordinal": 1},
+        "Youngest": {"seed": 7, "requested": 2, "spawned": 2, "expired": 0, "dropped_capacity": 0, "alive": 2, "quads": 2, "first_ordinal": 0, "last_ordinal": 1}
+      },
+      "samples": [[[120, 90], [188, 137, 0, 255]], [[200, 90], [137, 188, 0, 255]]]
+    },
+    "Space-f1": {
+      "scene": "Space", "frame": 1, "player": true,
+      "emitters": {
+        "LocalProbe": {"seed": 7, "requested": 1, "spawned": 1, "expired": 0, "dropped_capacity": 0, "alive": 1, "quads": 1, "first_ordinal": 0, "last_ordinal": 0},
+        "WorldProbe": {"seed": 7, "requested": 1, "spawned": 1, "expired": 0, "dropped_capacity": 0, "alive": 1, "quads": 1, "first_ordinal": 0, "last_ordinal": 0}
+      },
+      "samples": [[[80, 70], [255, 255, 255, 255]], [[80, 110], [255, 255, 255, 255]], [[140, 70], [0, 0, 0, 255]], [[140, 110], [0, 0, 0, 255]]]
+    },
+    "Space-f2": {
+      "scene": "Space", "frame": 2, "player": false,
+      "emitters": {
+        "LocalProbe": {"seed": 7, "requested": 2, "spawned": 2, "expired": 0, "dropped_capacity": 0, "alive": 2, "quads": 2, "first_ordinal": 0, "last_ordinal": 1},
+        "WorldProbe": {"seed": 7, "requested": 2, "spawned": 2, "expired": 0, "dropped_capacity": 0, "alive": 2, "quads": 2, "first_ordinal": 0, "last_ordinal": 1}
+      },
+      "samples": [[[80, 70], [0, 0, 0, 255]], [[80, 110], [255, 255, 255, 255]], [[140, 70], [255, 255, 255, 255]], [[140, 110], [255, 255, 255, 255]]]
+    }
+  }
+}
