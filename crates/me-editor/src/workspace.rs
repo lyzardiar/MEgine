@@ -89,13 +89,17 @@ pub fn build_editor_ui_tree(
     if crate::inspector_2d::finalize_rect_clamp(&mut tree, app, state) { tree.compute_layout(width, height); }
 
     crate::insp_widgets::finalize_sliders(&mut tree);
+    crate::physics_2d::register_focus(&mut tree, app, state);
     let mut tab_order = state.canvas_tab_order.borrow_mut();
     let (viewport, fields) = &mut *tab_order;
     fields.clear();
-    if let Some(body) = find_rect(&tree, "InspectorBody") {
+    let settings = state.active_modal == ActiveModal::ProjectSettings;
+    let bounds = if settings { find_rect(&tree, "SettingsPane") } else { find_rect(&tree, "InspectorBody") };
+    if let Some(body) = bounds {
         *viewport = body;
         fields.extend(tree.iter().filter_map(|(_, node)| {
             let field = node.name.strip_prefix("CanvasEdit_").filter(|name| !name.contains("::"))?;
+            if settings != field.starts_with("P2_Gravity_") { return None; }
             Some((field.to_owned(), node.computed_rect))
         }));
         fields.sort_by(|a, b| a.1.y.total_cmp(&b.1.y).then(a.1.x.total_cmp(&b.1.x)));

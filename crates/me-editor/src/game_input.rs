@@ -59,6 +59,7 @@ impl EditorState {
         } else {
             app.tick_edit_only();
         }
+        crate::physics_2d::report_diagnostics(self, app);
     }
 
     pub(crate) fn sync_game_slot(&mut self, app: &mut App, slot: UiRect) {

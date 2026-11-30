@@ -3,8 +3,10 @@
 use crate::menu_engine::{MenuEntry, item, item_ex, submenu};
 use me_ui::icons::lucide as ic;
 
-pub(crate) fn sprite_menu() -> MenuEntry {
-    submenu("go-2d", Some(ic::IMAGE), "2D Object", vec![item("CreateSpriteBtn", Some(ic::IMAGE), "Sprite", "")])
+pub(crate) fn sprite_menu(playing: bool) -> MenuEntry {
+    let mut entries = vec![item("CreateSpriteBtn", Some(ic::IMAGE), "Sprite", "")];
+    entries.extend(crate::physics_2d::creation_entries(playing));
+    submenu("go-2d", Some(ic::IMAGE), "2D Object", entries)
 }
 
 pub(crate) fn ui_menu() -> MenuEntry {
@@ -24,9 +26,9 @@ pub(crate) fn camera_menu() -> MenuEntry {
     ])
 }
 
-pub(crate) fn scene_create_entries() -> Vec<MenuEntry> {
+pub(crate) fn scene_create_entries(playing: bool) -> Vec<MenuEntry> {
     let mut entries = crate::context_menus::create_3d_object_entries();
-    entries.extend([MenuEntry::Separator, sprite_menu(), camera_menu(), ui_menu()]);
+    entries.extend([MenuEntry::Separator, sprite_menu(playing), camera_menu(), ui_menu()]);
     entries
 }
 

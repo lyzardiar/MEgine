@@ -19,6 +19,8 @@ impl EditorState {
     pub fn select_entity(&mut self, entity: Option<me_ecs::Entity>, app: &App) {
         if self.selected != entity && !self.inspector_locked {
             self.insp_scroll = 0.0;
+            crate::physics_2d::cancel_draft(self);
+            self.physics_ui.keyboard_target = None;
             if self.focused_input == crate::state::FocusedInput::InspectorCanvas {
                 self.focused_input = crate::state::FocusedInput::None;
                 self.numeric_field = None;
@@ -77,6 +79,7 @@ impl EditorState {
             self.open_folder(dir.to_owned());
         }
         app.tick_edit_only();
+        crate::physics_2d::report_diagnostics(self, app);
         self.log("INFO", format!("Opened scene '{}'", self.rel_path(&path)));
         Ok(())
     }
@@ -88,6 +91,8 @@ impl EditorState {
     }
 
     pub(crate) fn reset_scene_editor_state(&mut self, app: &mut App) {
+        crate::physics_2d::cancel_draft(self);
+        self.physics_ui = Default::default();
         app.world.insert_resource(TransactionLog::default());
         self.release_game_input();
         app.world.insert_resource(me_ui_bridge::CanvasRuntime::default());
