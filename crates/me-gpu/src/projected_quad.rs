@@ -1,0 +1,152 @@
+//! Convex clipping in the plane of a quad, with homogeneous output for rasterization.
+
+use crate::ordered_quad::{OrderedQuad, QuadMaterial};
+use bytemuck::{Pod, Zeroable};
+use me_base::{Mat4, Vec2, Vec3, Vec4};
+
+/// A local XY rectangle `[x, y, width, height]` and the transform from the common plane into it.
+/// Pass every inherited rectangle in the chain. An empty rectangle suppresses the whole primitive.
+#[derive(Clone, Copy, Debug)]
+pub struct OrientedClip {
+    bounds: [f32; 4],
+    plane_to_local: Mat4,
+}
+
+impl OrientedClip {
+    pub fn new(bounds: [f32; 4], plane_to_local: Mat4) -> Self {
+        Self { bounds, plane_to_local }
+    }
+}
+
+#[derive(Clone, Debug)]
+pub struct ProjectedQuad {
+    material: QuadMaterial,
+    polygon: Vec<ProjectedCorner>,
+}
+
+impl ProjectedQuad {
+    /// Build from a local-pixel quad (solid, sprite, missing sprite or glyph).
+    /// The quad's origin is the UV origin, and increasing local X/Y follow its UV axes.
+    /// `local_to_plane` and the clip rectangles' transforms are affine. `plane_to_clip`
+    /// maps the common plane to the final target's homogeneous WGPU clip coordinates.
+    /// `target_clip` is an optional final target rectangle `[x, y, width, height]` in pixels.
+    pub fn new(quad: OrderedQuad, local_to_plane: Mat4, plane_to_clip: Mat4, clips: &[OrientedClip], target_clip: Option<[f32; 4]>) -> Option<Self> {
+        let corner_to_local = Mat4::from_cols(
+            Vec3::from_array(quad.axis_x).extend(0.0), Vec3::from_array(quad.axis_y).extend(0.0),
+            Vec4::Z, Vec3::from_array(quad.origin).extend(1.0),
+        );
+
+        let mut polygon = ClipPolygon::default();
+        let mut material = quad.material;
+        if material.clip_edges != QuadMaterial::UNCLIPPED
+            && !polygon.clip_rect(material.clip_edges, corner_to_local)
+        {
+            return None;
+        }
+        let corner_to_plane = local_to_plane * corner_to_local;
+        for clip in clips {
+            let edges = QuadMaterial::rect_edges(clip.bounds);
+            if !polygon.clip_rect(edges, clip.plane_to_local * corner_to_plane) { return None; }
+        }
+        material.clip_edges = target_clip.map_or(QuadMaterial::UNCLIPPED, QuadMaterial::rect_edges);
+        if target_clip.is_some() && !valid_edges(material.clip_edges) { return None; }
+
+        let corner_to_clip = plane_to_clip * corner_to_plane;
+        let clip_corner = |p| transform_corner(corner_to_clip, p);
+        // Test before dividing by W, so edges crossing the eye or near plane remain valid.
+        for plane in [
+            Vec4::new(1.0, 0.0, 0.0, 1.0), Vec4::new(-1.0, 0.0, 0.0, 1.0),
+            Vec4::new(0.0, 1.0, 0.0, 1.0), Vec4::new(0.0, -1.0, 0.0, 1.0),
+            Vec4::Z, Vec4::new(0.0, 0.0, -1.0, 1.0),
+        ] {
+            if !polygon.clip(|p| plane.dot(clip_corner(p))) { return None; }
+        }
+        let polygon: Vec<_> = polygon.points.into_iter().map(|corner| ProjectedCorner {
+            position: clip_corner(corner).to_array(),
+            corner: corner.to_array(),
+        }).collect();
+        if polygon.iter().any(|p| p.position[3] <= 0.0 || !Vec4::from_array(p.position).is_finite()) { return None; }
+        let anchor = polygon[0].ndc_xy();
+        if !polygon[1..].windows(2).any(|edge| (edge[0].ndc_xy() - anchor).perp_dot(edge[1].ndc_xy() - anchor) != 0.0) { return None; }
+        Some(Self { material, polygon })
+    }
+
+    pub(super) fn triangles(&self) -> impl Iterator<Item = ProjectedTriangle> + '_ {
+        self.polygon[1..].windows(2).map(|edge| ProjectedTriangle {
+            position_0: self.polygon[0].position, position_1: edge[0].position, position_2: edge[1].position,
+            corner_0: self.polygon[0].corner, corner_1: edge[0].corner, corner_2: edge[1].corner,
+            material: self.material,
+        })
+    }
+}
+
+#[derive(Clone, Copy, Debug)]
+struct ProjectedCorner {
+    position: [f32; 4],
+    corner: [f32; 2],
+}
+
+impl ProjectedCorner {
+    fn ndc_xy(self) -> Vec2 {
+        let [x, y, _, w] = self.position;
+        Vec2::new(x / w, y / w)
+    }
+}
+
+#[repr(C)]
+#[derive(Clone, Copy, Pod, Zeroable)]
+pub(super) struct ProjectedTriangle {
+    position_0: [f32; 4],
+    position_1: [f32; 4],
+    position_2: [f32; 4],
+    corner_0: [f32; 2],
+    corner_1: [f32; 2],
+    corner_2: [f32; 2],
+    pub(super) material: QuadMaterial,
+}
+
+struct ClipPolygon {
+    points: Vec<Vec2>,
+    scratch: Vec<Vec2>,
+}
+
+impl Default for ClipPolygon {
+    fn default() -> Self {
+        Self { points: vec![Vec2::ZERO, Vec2::X, Vec2::ONE, Vec2::Y], scratch: Vec::new() }
+    }
+}
+
+impl ClipPolygon {
+    fn clip_rect(&mut self, [left, top, right, bottom]: [f32; 4], transform: Mat4) -> bool {
+        let position = |p| transform_corner(transform, p);
+        valid_edges([left, top, right, bottom])
+            && self.clip(|p| position(p).x - left) && self.clip(|p| right - position(p).x)
+            && self.clip(|p| position(p).y - top) && self.clip(|p| bottom - position(p).y)
+    }
+
+    fn clip(&mut self, distance: impl Fn(Vec2) -> f32) -> bool {
+        self.scratch.clear();
+        let mut previous = *self.points.last().unwrap();
+        let mut previous_distance = distance(previous);
+        for &point in &self.points {
+            let current_distance = distance(point);
+            if !current_distance.is_finite() || !previous_distance.is_finite() { return false; }
+            if (current_distance > 0.0 && previous_distance < 0.0) || (current_distance < 0.0 && previous_distance > 0.0) {
+                self.scratch.push(previous.lerp(point, previous_distance / (previous_distance - current_distance)));
+            }
+            if current_distance >= 0.0 { self.scratch.push(point); }
+            previous = point;
+            previous_distance = current_distance;
+        }
+        std::mem::swap(&mut self.points, &mut self.scratch);
+        self.points.len() >= 3
+    }
+}
+
+fn transform_corner(transform: Mat4, p: Vec2) -> Vec4 {
+    transform.x_axis * p.x + transform.y_axis * p.y + transform.w_axis
+}
+
+fn valid_edges([left, top, right, bottom]: [f32; 4]) -> bool {
+    [left, top, right, bottom].into_iter().all(f32::is_finite) && left < right && top < bottom
+}

@@ -7,10 +7,22 @@ struct Uniforms { view_proj: mat4x4<f32> };
 
 override encode_srgb: bool = false;
 
-struct Quad {
+struct QuadGeometry {
     @location(0) origin: vec3<f32>,
     @location(1) axis_x: vec3<f32>,
     @location(2) axis_y: vec3<f32>,
+};
+
+struct ProjectedGeometry {
+    @location(0) position_0: vec4<f32>,
+    @location(1) position_1: vec4<f32>,
+    @location(2) position_2: vec4<f32>,
+    @location(9) corner_0: vec2<f32>,
+    @location(10) corner_1: vec2<f32>,
+    @location(11) corner_2: vec2<f32>,
+};
+
+struct QuadMaterial {
     @location(3) color: vec4<f32>,
     @location(4) uv_rect: vec4<f32>,
     @location(5) clip_edges: vec4<f32>,
@@ -41,12 +53,9 @@ fn linear_to_srgb(c: vec3<f32>) -> vec3<f32> {
     return select(1.055 * pow(max(c, vec3<f32>(0.0)), vec3<f32>(1.0 / 2.4)) - 0.055, c * 12.92, c <= vec3<f32>(0.0031308));
 }
 
-@vertex
-fn vs_main(@builtin(vertex_index) vid: u32, quad: Quad) -> VsOut {
-    let corner = vec2<f32>(f32(vid & 1u), f32(vid >> 1u));
-    let world = quad.origin + quad.axis_x * corner.x + quad.axis_y * corner.y;
+fn quad_output(position: vec4<f32>, corner: vec2<f32>, quad: QuadMaterial) -> VsOut {
     var out: VsOut;
-    out.position = u.view_proj * vec4<f32>(world, 1.0);
+    out.position = position;
     out.uv = mix(quad.uv_rect.xy, quad.uv_rect.zw, corner);
     out.corner = corner;
     out.color = vec4<f32>(srgb_to_linear(quad.color.rgb), clamp(quad.color.a, 0.0, 1.0));
@@ -57,6 +66,20 @@ fn vs_main(@builtin(vertex_index) vid: u32, quad: Quad) -> VsOut {
     out.filter_mode = quad.kind_texture_filter.z;
     out.uv_clamp = quad.uv_clamp;
     return out;
+}
+
+@vertex
+fn vs_main(@builtin(vertex_index) vid: u32, geometry: QuadGeometry, quad: QuadMaterial) -> VsOut {
+    let corner = vec2<f32>(f32(vid & 1u), f32(vid >> 1u));
+    let world = geometry.origin + geometry.axis_x * corner.x + geometry.axis_y * corner.y;
+    return quad_output(u.view_proj * vec4<f32>(world, 1.0), corner, quad);
+}
+
+@vertex
+fn vs_projected(@builtin(vertex_index) vid: u32, geometry: ProjectedGeometry, quad: QuadMaterial) -> VsOut {
+    let positions = array(geometry.position_0, geometry.position_1, geometry.position_2);
+    let corners = array(geometry.corner_0, geometry.corner_1, geometry.corner_2);
+    return quad_output(positions[vid], corners[vid], quad);
 }
 
 @fragment

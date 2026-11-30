@@ -9,6 +9,7 @@ pub mod device;
 pub mod glyph_atlas;
 pub mod graph;
 mod ordered_quad;
+mod projected_quad;
 pub mod quad_batch;
 pub mod resources;
 pub mod sdf_ui;
@@ -21,8 +22,9 @@ pub use graph::{
     CompiledGraph, GraphError, GraphResourceId, PassAccess, RenderGraph, RenderNode,
     RenderPassContext, ResourceDesc, TransientTexturePool,
 };
+pub use ordered_quad::{needs_srgb_encoding, OrderedPrimitive, OrderedPrimitivePass, OrderedQuad, OrderedQuadPass, OrderedQuadRenderer, OrderedQuadSpace, OrderedQuadStats, QuadFilter};
+pub use projected_quad::{OrientedClip, ProjectedQuad};
 pub use quad_batch::{QuadBatchRenderer, QuadInstance};
-pub use ordered_quad::{needs_srgb_encoding, OrderedQuad, OrderedQuadPass, OrderedQuadRenderer, OrderedQuadSpace, OrderedQuadStats, QuadFilter};
 pub use resources::{
     BindlessTextureTable, MegaBuffer, MeshAllocation, OffscreenCaptureTarget, StagingRing,
 };

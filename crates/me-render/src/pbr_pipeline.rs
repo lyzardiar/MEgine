@@ -3,7 +3,7 @@
 //! executed strictly via `me_gpu::RenderGraph`.
 
 use crate::extract::{CameraClearFlags, ExtractedScene};
-use crate::frame_2d::{CanvasOverlay, Frame2d, FrameTarget};
+use crate::frame_2d::{CanvasDraw, CanvasOverlay, CanvasPaint, Frame2d, FrameTarget};
 use crate::passes::{
     BloomPyramidPassNode, DrawPacket, ForwardPbrPassNode, PostResolvePassNode, SceneTextureViews,
     ShadowPassNode, SsaoBlurPassNode, SsaoPassNode, ToneMapPassNode,
@@ -408,7 +408,7 @@ impl SceneRenderer {
             );
         }
 
-        let view_proj_mat = scene.camera.projection_for_target(width, height) * scene.camera.view;
+        let view_proj_mat = scene.frame_projection([width, height], None).view_proj();
         let inv_view_proj_mat = view_proj_mat.inverse();
 
         let env = &scene.env;
@@ -658,8 +658,20 @@ impl SceneRenderer {
     pub fn render_headless_capture_with_canvas(
         &mut self, scene: &ExtractedScene, width: u32, height: u32, canvas: CanvasOverlay<'_>,
     ) -> Result<(Vec<u8>, CaptureStats), GpuError> {
+        self.capture_composed_frame(scene, width, height, CanvasPaint::Overlay(canvas))
+    }
+
+    pub fn render_headless_capture_with_draws(
+        &mut self, scene: &ExtractedScene, width: u32, height: u32, canvas: CanvasDraw<'_>,
+    ) -> Result<(Vec<u8>, CaptureStats), GpuError> {
+        self.capture_composed_frame(scene, width, height, CanvasPaint::Ordered(canvas))
+    }
+
+    fn capture_composed_frame(
+        &mut self, scene: &ExtractedScene, width: u32, height: u32, canvas: CanvasPaint<'_>,
+    ) -> Result<(Vec<u8>, CaptureStats), GpuError> {
         let target = OffscreenCaptureTarget::new(&self.gpu, width, height);
-        self.render_frame(scene, FrameTarget { color: &target.view, depth: None, size: [width, height], format: target.format }, canvas);
+        self.render_composed_frame(scene, FrameTarget { color: &target.view, depth: None, size: [width, height], format: target.format }, canvas);
         let rgba = target.readback_rgba8(&self.gpu)?;
         let pixel_count = (width * height).max(1) as f32;
         let mut luma_sum = 0.0f64;

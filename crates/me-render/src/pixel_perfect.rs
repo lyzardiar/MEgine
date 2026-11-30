@@ -1,6 +1,7 @@
 //! Pixel-perfect world viewport and exact integer composition over the output target.
 
 use crate::extract::{CameraClearFlags, CameraProjection, ExtractedCamera, ExtractedScene};
+use crate::frame_camera::target_from_ndc;
 use crate::sprite_pass::PixelGrid2D;
 use me_base::{Mat4, Vec3};
 use me_gpu::{wgpu, GpuDevice};
@@ -32,16 +33,17 @@ pub struct PixelPerfectLayout {
 impl PixelPerfectLayout {
     /// Map the snapped world into the display rectangle for editor guides, clipped to visible pixels.
     pub fn editor_overlay(self, camera: &ExtractedCamera) -> (Mat4, [u32; 4]) {
-        let output = self.output_size;
-        let viewport = Vec3::new(output[0] as f32, output[1] as f32, 1.0);
-        let scale = Vec3::new(self.world_size[0] as f32, self.world_size[1] as f32, 1.0) / viewport;
-        let center = Vec3::new((2 * self.offset[0] + i64::from(self.world_size[0])) as f32, (2 * self.offset[1] + i64::from(self.world_size[1])) as f32, 0.0) / viewport;
-        let shift = Vec3::new(center.x - 1.0, 1.0 - center.y, 0.0);
+        let (rect, visible) = self.rectangles();
+        let (proj, view, _) = reference_projection(camera, self);
+        (target_from_ndc(self.output_size, rect) * (proj * view), visible)
+    }
+
+    pub(crate) fn rectangles(self) -> ([i64; 4], [u32; 4]) {
+        let [x, y] = self.offset;
+        let [w, h] = self.world_size.map(i64::from);
         let min = self.offset.map(|axis| axis.max(0) as u32);
-        let max = [0, 1].map(|axis| (self.offset[axis] + i64::from(self.world_size[axis])).min(i64::from(output[axis])) as u32);
-        let clip = [min[0], min[1], max[0] - min[0], max[1] - min[1]];
-        let view_proj = Mat4::from_translation(shift) * Mat4::from_scale(scale) * reference_projection(camera, self).0;
-        (view_proj, clip)
+        let max = [0, 1].map(|axis| (self.offset[axis] + i64::from(self.world_size[axis])).min(i64::from(self.output_size[axis])) as u32);
+        ([x, y, w, h], [min[0], min[1], max[0] - min[0], max[1] - min[1]])
     }
 }
 
@@ -92,7 +94,7 @@ fn reference_grid(camera: &ExtractedCamera, size: [u32; 2]) -> PixelGrid2D {
     PixelGrid2D { left, top, ppu: settings.assets_pixels_per_unit }
 }
 
-pub(crate) fn reference_projection(camera: &ExtractedCamera, layout: PixelPerfectLayout) -> (Mat4, PixelGrid2D) {
+pub(crate) fn reference_projection(camera: &ExtractedCamera, layout: PixelPerfectLayout) -> (Mat4, Mat4, PixelGrid2D) {
     let [half_x, half_y] = layout.reference_resolution.map(|n| f64::from(n) * 0.5);
     let grid = reference_grid(camera, layout.reference_resolution);
     let ppu = f64::from(grid.ppu);
@@ -100,7 +102,7 @@ pub(crate) fn reference_projection(camera: &ExtractedCamera, layout: PixelPerfec
     proj.x_axis.x = (ppu / half_x) as f32;
     proj.y_axis.y = (ppu / half_y) as f32;
     let view = Mat4::from_translation(Vec3::new(-((grid.left + half_x) / ppu) as f32, -((grid.top - half_y) / ppu) as f32, -camera.position.z));
-    (proj * view, grid)
+    (proj, view, grid)
 }
 
 #[repr(C)]
