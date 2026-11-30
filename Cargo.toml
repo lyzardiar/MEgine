@@ -6,6 +6,8 @@ members = [
     "crates/me-ecs",
     "crates/me-app",
     "crates/me-platform",
+    "crates/me-project",
+    "crates/me-hub",
     "crates/me-asset",
     "crates/me-gpu",
     "crates/me-ui",
@@ -37,6 +39,7 @@ me-jobs     = { path = "crates/me-jobs" }
 me-ecs      = { path = "crates/me-ecs" }
 me-app      = { path = "crates/me-app" }
 me-platform = { path = "crates/me-platform" }
+me-project  = { path = "crates/me-project" }
 me-asset    = { path = "crates/me-asset" }
 me-gpu      = { path = "crates/me-gpu" }
 me-ui       = { path = "crates/me-ui" }

@@ -1746,6 +1746,7 @@ dependencies = [
  "me-base",
  "me-jobs",
  "me-platform",
+ "me-project",
  "memmap2",
  "parking_lot",
  "rkyv",
@@ -1800,6 +1801,7 @@ dependencies = [
  "me-gpu",
  "me-jobs",
  "me-physics",
+ "me-project",
  "me-render",
  "me-scene",
  "me-script",
@@ -1841,6 +1843,7 @@ dependencies = [
  "me-gpu",
  "me-physics",
  "me-platform",
+ "me-project",
  "me-render",
  "me-scene",
  "me-script",
@@ -1867,6 +1870,22 @@ dependencies = [
  "thiserror 2.0.21",
  "tracing",
  "wgpu",
+ "winit",
+]
+
+[[package]]
+name = "me-hub"
+version = "2.0.0-alpha.0"
+dependencies = [
+ "image",
+ "me-gpu",
+ "me-platform",
+ "me-project",
+ "me-ui",
+ "ron",
+ "semver",
+ "serde",
+ "windows",
  "winit",
 ]
 
@@ -1912,6 +1931,7 @@ dependencies = [
  "me-ecs",
  "me-gpu",
  "me-platform",
+ "me-project",
  "me-render",
  "me-scene",
  "me-script",
@@ -1948,6 +1968,18 @@ dependencies = [
  "me-base",
  "me-ecs",
  "serde_json",
+]
+
+[[package]]
+name = "me-project"
+version = "2.0.0-alpha.0"
+dependencies = [
+ "getrandom",
+ "libc",
+ "ron",
+ "semver",
+ "serde",
+ "windows-sys 0.61.2",
 ]
 
 [[package]]

@@ -26,6 +26,7 @@ impl SpriteAssetSource {
 
 #[derive(Default)]
 pub struct SpriteAssetIndex {
+    flat: bool,
     sources: BTreeMap<String, SpriteAssetSource>,
     by_guid: BTreeMap<AssetGuid, Vec<String>>,
     invalid_sidecars: BTreeMap<String, String>,
@@ -33,8 +34,17 @@ pub struct SpriteAssetIndex {
 
 impl SpriteAssetIndex {
     pub fn scan(project: &Path) -> Result<Self, AssetError> {
-        let mut index = Self::default();
-        for (relative, path) in asset_files(project)? {
+        let flat = me_project::asset_mount(project) == project;
+        let mut index = Self { flat, ..Self::default() };
+        let files = if flat {
+            let mut files = Vec::new();
+            collect(project, "", &mut files)?;
+            files.sort_unstable_by(|a, b| a.0.cmp(&b.0));
+            files
+        } else {
+            asset_files(project)?
+        };
+        for (relative, path) in files {
             if !is_image(&path) || !regular_file(&AssetMeta::sidecar_path(&path)) { continue; }
             match AssetMeta::read(&path, &relative, ImporterKind::Sprite) {
                 Ok(meta) if meta.importer == ImporterKind::Sprite => {
@@ -49,7 +59,14 @@ impl SpriteAssetIndex {
     }
 
     pub fn resolve(&self, guid: Option<AssetGuid>, path: &str) -> Result<&SpriteAssetSource, AssetError> {
-        let hint = if path.is_empty() { None } else { Some(normalize_asset_path(path)?) };
+        let hint = if path.is_empty() {
+            None
+        } else if self.flat {
+            let path = me_project::relative_path(Path::new(path)).map_err(|err| AssetError::InvalidSprite(err.to_string()))?;
+            Some(path.to_string_lossy().replace('\\', "/"))
+        } else {
+            Some(normalize_asset_path(path)?)
+        };
         if let Some(guid) = guid {
             match self.by_guid.get(&guid).map(Vec::as_slice) {
                 Some([relative]) => {
@@ -124,13 +141,15 @@ fn collect(dir: &Path, relative: &str, out: &mut Vec<(String, PathBuf)>) -> Resu
         let entry = entry?;
         let name = entry.file_name();
         let Some(name) = name.to_str().filter(|name| !name.starts_with('.')) else { continue };
+        if relative.is_empty() && !me_project::asset_entry_visible(&entry) { continue; }
         let path = entry.path();
+        let relative = if relative.is_empty() { name.to_owned() } else { format!("{relative}/{name}") };
         let metadata = std::fs::symlink_metadata(&path)?;
         if crate::file::is_link(&metadata) { continue; }
         if metadata.is_dir() {
-            collect(&path, &format!("{relative}/{name}"), out)?;
+            collect(&path, &relative, out)?;
         } else if metadata.is_file() {
-            out.push((format!("{relative}/{name}"), path));
+            out.push((relative, path));
         }
     }
     Ok(())

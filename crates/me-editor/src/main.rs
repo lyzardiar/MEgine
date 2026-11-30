@@ -25,6 +25,7 @@ mod gizmo_drag;
 mod headless;
 mod headless_canvas;
 mod headless_urp;
+mod project_startup;
 mod insp_widgets;
 mod inspector_actions;
 mod inspector_2d;
@@ -295,6 +296,8 @@ const RESIZE_BAND: f64 = 5.0;
 struct NativeEditorRunner {
     app: App,
     startup_scene: Option<std::path::PathBuf>,
+    startup_reporter: me_project::StartupReporter,
+    startup_error: Option<me_project::ProjectError>,
     editor_state: EditorState,
     controls: EditorInputController,
     last_tree: Option<UiTree>,
@@ -308,6 +311,11 @@ struct NativeEditorRunner {
 }
 
 impl NativeEditorRunner {
+    fn fail_startup(&mut self, event_loop: &ActiveEventLoop, error: me_project::ProjectError) {
+        if let Err(report_error) = self.startup_reporter.failed(&error) { eprintln!("{report_error}"); }
+        self.startup_error = Some(error);
+        event_loop.exit();
+    }
     fn sync_game_layout(&mut self, size: [u32; 2]) {
         use me_ui::UiRect;
         let slot = if size.contains(&0) {
@@ -365,10 +373,16 @@ impl ApplicationHandler for NativeEditorRunner {
             .with_title("MEngine")
             .with_decorations(false)
             .with_inner_size(winit::dpi::LogicalSize::new(1600u32, 900u32));
-        let window = Arc::new(event_loop.create_window(attrs).expect("create editor window"));
+        let window = match event_loop.create_window(attrs) {
+            Ok(window) => Arc::new(window),
+            Err(err) => return self.fail_startup(event_loop, me_project::ProjectError::new("GraphicsInitFailed", err.to_string())),
+        };
         window.set_ime_allowed(true);
         let size = window.inner_size();
-        let (gpu, surface) = GpuDevice::new_for_surface(GpuDeviceConfig::default(), Arc::clone(&window)).expect("editor gpu");
+        let (gpu, surface) = match GpuDevice::new_for_surface(GpuDeviceConfig::default(), Arc::clone(&window)) {
+            Ok(resources) => resources,
+            Err(err) => return self.fail_startup(event_loop, me_project::ProjectError::new("GraphicsInitFailed", err.to_string())),
+        };
         self.app.world.insert_resource(game_input::GameViewportMetrics {
             texture_limit: gpu.device.limits().max_texture_dimension_2d, dpi_scale: window.scale_factor() as f32,
         });
@@ -387,7 +401,12 @@ impl ApplicationHandler for NativeEditorRunner {
         surface.configure(&gpu.device, &config);
         let mut compositor = EditorCompositor::new(Arc::clone(&gpu), format);
         if let Some(path) = self.startup_scene.take() {
-            self.editor_state.load_mscene_path_into_viewport(&path, &mut self.app, Some(&mut compositor.scene_renderer));
+            if let Err(err) = self.editor_state.try_load_mscene_path_into_viewport(&path, &mut self.app, Some(&mut compositor.scene_renderer)) {
+                if self.startup_reporter.requested() {
+                    return self.fail_startup(event_loop, me_project::ProjectError::at("SceneLoadFailed", &path, err));
+                }
+                self.editor_state.log("ERR", err);
+            }
         } else {
             self.editor_state.select_by_name(&mut self.app, "HeroSphere");
         }
@@ -571,6 +590,9 @@ impl ApplicationHandler for NativeEditorRunner {
                         self.app.world.insert_resource(compositor::GameFrameStats(stats));
                         let cpu_ms = cpu_t0.elapsed().as_secs_f32() * 1000.0;
                         gpu.queue.present(frame);
+                        if let Err(err) = self.startup_reporter.ready() {
+                            return self.fail_startup(event_loop, err);
+                        }
                         me_base::new_profiler_frame();
                         self.editor_state.record_frame_timing(cpu_ms, frame_dt_ms);
                         if self.editor_state.profiler_recording {
@@ -609,8 +631,13 @@ impl ApplicationHandler for NativeEditorRunner {
 }
 
 fn main() {
+    let args_os: Vec<_> = std::env::args_os().skip(1).collect();
+    if args_os.len() == 1 && args_os[0] == "--engine-info" {
+        me_project::print_engine_info(me_project::Role::Editor);
+        return;
+    }
     me_base::init_telemetry(true);
-    let args: Vec<String> = std::env::args().skip(1).collect();
+    let args: Vec<_> = args_os.iter().map(|arg| arg.to_string_lossy().into_owned()).collect();
     if headless_canvas::run_if_requested(&args) { return; }
     if args.iter().any(|a| a == "--verify-urp-materials") {
         if let Err(error) = headless_urp::verify(&args) {
@@ -628,24 +655,36 @@ fn main() {
         headless::run_capture_editor(Path::new(out), &args);
         return;
     }
-    let startup_scene = args.windows(2).find(|pair| pair[0] == "--mscene").map(|pair| std::path::PathBuf::from(&pair[1]));
-    if args.iter().any(|a| a == "--nographics" || a == "-nographics") {
+    if let Err(err) = run_editor(&args_os) {
+        eprintln!("me-editor: {err}");
+        std::process::exit(1);
+    }
+}
+
+fn run_editor(args: &[std::ffi::OsString]) -> me_project::Result<()> {
+    let project_startup::Startup { project, scene: startup_scene, mut reporter, nographics } = project_startup::Startup::parse(args)?;
+    let mut state = project.map_or_else(EditorState::default, |project| EditorState::for_project(project.root, project.assets));
+    if nographics {
         let mut app = build_editor_app(true);
-        if let Some(path) = startup_scene {
-            let mut state = EditorState::default();
-            if let Err(err) = state.open_scene_document(&path, &mut app) {
-                eprintln!("{err}");
-                std::process::exit(1);
-            }
+        if let Some(path) = startup_scene && let Err(err) = state.open_scene_document(&path, &mut app) {
+            let err = me_project::ProjectError::at("SceneLoadFailed", &path, err);
+            if let Err(report_error) = reporter.failed(&err) { eprintln!("{report_error}"); }
+            return Err(err);
         }
         app.tick_edit_only();
-        return;
+        return reporter.ready();
     }
-    let event_loop = EventLoop::new().expect("event loop");
+    let event_loop = EventLoop::new().map_err(|err| {
+        let err = me_project::ProjectError::new("GraphicsInitFailed", err.to_string());
+        if let Err(report_error) = reporter.failed(&err) { eprintln!("{report_error}"); }
+        err
+    })?;
     let mut runner = NativeEditorRunner {
         app: build_editor_app(false),
         startup_scene,
-        editor_state: EditorState::default(),
+        startup_reporter: reporter,
+        startup_error: None,
+        editor_state: state,
         controls: EditorInputController::default(),
         last_tree: None,
         last_frame_instant: Instant::now(),
@@ -656,5 +695,6 @@ fn main() {
         config: None,
         compositor: None,
     };
-    let _ = event_loop.run_app(&mut runner);
+    event_loop.run_app(&mut runner).map_err(|err| me_project::ProjectError::new("GraphicsInitFailed", err.to_string()))?;
+    runner.startup_error.map_or(Ok(()), Err)
 }

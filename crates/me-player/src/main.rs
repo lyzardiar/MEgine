@@ -14,6 +14,7 @@ use me_gpu::{wgpu, GpuDevice, GpuDeviceConfig};
 use me_render::{
     Camera3D, DirectionalLight, FrameTarget, MeshRenderer, PointLight, RenderPlugin,
 };
+use me_project::{Project, ProjectError, Role, StartupReporter};
 use me_scene::{load_scene_bin, load_scene_ron, restore_scene_snapshot};
 use me_script::ScriptPlugin;
 use me_ui_bridge::{CanvasRuntime, GameUiBridgePlugin, PointerAction};
@@ -135,6 +136,7 @@ struct PlayerWindowApp {
     surface_config: Option<wgpu::SurfaceConfiguration>,
     presentation: Option<Presentation>,
     error: Option<String>,
+    reporter: StartupReporter,
 }
 
 impl PlayerWindowApp {
@@ -158,11 +160,15 @@ impl ApplicationHandler for PlayerWindowApp {
         let attrs = Window::default_attributes()
             .with_title("MEngine v2 Player")
             .with_inner_size(winit::dpi::PhysicalSize::new(self.width, self.height));
-        let window = Arc::new(event_loop.create_window(attrs).expect("create window"));
+        let window = match event_loop.create_window(attrs) {
+            Ok(window) => Arc::new(window),
+            Err(err) => { self.error = Some(err.to_string()); event_loop.exit(); return; }
+        };
         let size = window.inner_size();
-        let (gpu, surface) =
-            GpuDevice::new_for_surface(GpuDeviceConfig::default(), Arc::clone(&window))
-                .expect("init surface gpu");
+        let (gpu, surface) = match GpuDevice::new_for_surface(GpuDeviceConfig::default(), Arc::clone(&window)) {
+            Ok(gpu) => gpu,
+            Err(err) => { self.error = Some(err.to_string()); event_loop.exit(); return; }
+        };
         let canvas = match PlayerCanvas::new(&mut self.app, size.width, size.height, window.scale_factor() as f32, gpu.device.limits().max_texture_dimension_2d) {
             Ok(canvas) => canvas,
             Err(err) => {
@@ -255,6 +261,10 @@ impl ApplicationHandler for PlayerWindowApp {
                         let target = FrameTarget { color: &view, depth: None, size: [cfg.width, cfg.height], format: cfg.format };
                         presentation.render(&self.app, gpu, target);
                         gpu.queue.present(frame);
+                        if let Err(err) = self.reporter.ready() {
+                            self.error = Some(err.to_string());
+                            event_loop.exit();
+                        }
                     }
                 }
                 if let Some(w) = &self.window {
@@ -308,38 +318,67 @@ fn capture(app: &mut App, project: &Path, options: &Options, path: &Path) -> Res
     Ok(())
 }
 
-fn run() -> Result<(), String> {
-    let Some(options) = Options::parse(std::env::args_os().skip(1))? else {
+fn run() -> me_project::Result<()> {
+    let args: Vec<_> = std::env::args_os().skip(1).collect();
+    if args == ["--engine-info"] {
+        me_project::print_engine_info(Role::Player);
+        return Ok(());
+    }
+    let Some(options) = Options::parse(args).map_err(|err| ProjectError::new("InvalidArgument", err))? else {
         println!("{USAGE}");
         return Ok(());
     };
     me_base::init_telemetry(false);
-    let project = options.project.canonicalize().map_err(|err| format!("open project {}: {err}", options.project.display()))?;
-    if !project.is_dir() {
-        return Err(format!("project is not a directory: {}", project.display()));
-    }
-    let mut app = build_app(&project, options.scene.as_deref())?;
-    if let Some(path) = &options.capture {
-        return capture(&mut app, &project, &options, path);
-    }
-    let event_loop = EventLoop::new().map_err(|err| err.to_string())?;
-    let mut runner = PlayerWindowApp {
-        app,
-        project,
-        width: options.width,
-        height: options.height,
-        cursor: None,
-        canvas: None,
-        canvas_events: Vec::new(),
-        window: None,
-        gpu: None,
-        surface: None,
-        surface_config: None,
-        presentation: None,
-        error: None,
+    let mut reporter = StartupReporter::new(options.hub_result.clone(), Role::Player, &options.project, options.scene.as_deref())?;
+    let prepared = (|| {
+        let project = options.project.canonicalize().map_err(|err| ProjectError::at("ProjectMissing", &options.project, err))?;
+        if !project.is_dir() {
+            return Err(ProjectError::at("ProjectUnreadable", &project, "expected a directory"));
+        }
+        let manifest = std::fs::symlink_metadata(project.join(me_project::PROJECT_FILE));
+        let scene = if reporter.requested() || !matches!(manifest, Err(err) if err.kind() == std::io::ErrorKind::NotFound) {
+            let project = Project::open(&project)?;
+            let scene = project.scene(options.scene.as_deref(), Role::Player, false)?;
+            reporter.resolved(&project, &scene)?;
+            Some(scene.absolute)
+        } else {
+            options.scene.clone()
+        };
+        let app = build_app(&project, scene.as_deref()).map_err(|err| ProjectError::new("SceneLoadFailed", err))?;
+        Ok((app, project))
+    })();
+    let (mut app, project) = match prepared {
+        Ok(prepared) => prepared,
+        Err(err) => return publish_failure(&mut reporter, err),
     };
-    event_loop.run_app(&mut runner).map_err(|err| err.to_string())?;
-    runner.error.map_or(Ok(()), Err)
+    if let Some(path) = &options.capture {
+        if let Err(err) = capture(&mut app, &project, &options, path) {
+            return publish_failure(&mut reporter, ProjectError::new("CaptureFailed", err));
+        }
+        if reporter.requested() && !path.is_file() {
+            return publish_failure(&mut reporter, ProjectError::at("CaptureFailed", path, "no frame written"));
+        }
+        return reporter.ready();
+    }
+    let event_loop = match EventLoop::new() {
+        Ok(loop_) => loop_,
+        Err(err) => return publish_failure(&mut reporter, ProjectError::new("GraphicsInitFailed", err.to_string())),
+    };
+    let mut runner = PlayerWindowApp {
+        app, project, width: options.width, height: options.height, reporter,
+        cursor: None, canvas: None, canvas_events: Vec::new(), window: None, gpu: None,
+        surface: None, surface_config: None, presentation: None, error: None,
+    };
+    let result = event_loop.run_app(&mut runner).map_err(|err| err.to_string());
+    match result.err().or(runner.error) {
+        Some(err) => publish_failure(&mut runner.reporter, ProjectError::new("GraphicsInitFailed", err)),
+        None => Ok(()),
+    }
+}
+
+fn publish_failure(reporter: &mut StartupReporter, error: ProjectError) -> me_project::Result<()> {
+    if let Err(err) = reporter.failed(&error) { eprintln!("{err}"); }
+    Err(error)
 }
 
 fn main() -> ExitCode {

@@ -5,6 +5,7 @@ mod bench;
 mod build_cmd;
 mod cook;
 mod export;
+mod scaffold;
 
 use me_agent::mcp::{handle_mcp_jsonrpc, serve_http_once};
 use me_agent::{AgentHost, AgentKernel, AgentSandboxConfig};
@@ -17,7 +18,7 @@ use std::path::PathBuf;
 fn print_usage() {
     println!("MEngine v2 CLI (me-cli)");
     println!("Usage:");
-    println!("  me-cli new <dir>                      Scaffold a new MEngine v2 project");
+    println!("  me-cli new <dir> [--template 2d|3d] [--name NAME]");
     println!("  me-cli cook <project> [--clean]       Parallel BC7/BC5/glTF cook into Library/Cache");
     println!("  me-cli build <project> [--target windows|web-wasm|android] --out <dir>");
     println!("  me-cli bench [--scene <dir>] [--out <json>]");
@@ -90,6 +91,21 @@ fn run_agent_http(addr: &str, token: Option<String>) -> Result<(), String> {
 }
 
 fn main() {
+    let os_args: Vec<_> = std::env::args_os().skip(1).collect();
+    if os_args == ["--engine-info"] {
+        me_project::print_engine_info(me_project::Role::Cli);
+        return;
+    }
+    if os_args.first().is_some_and(|arg| arg == "new") {
+        match scaffold::run(&os_args[1..]) {
+            Ok(path) => println!("Created MEngine v2 project at {}", path.display()),
+            Err(err) => {
+                eprintln!("{err}");
+                std::process::exit(if err.code == "InvalidArgument" { 2 } else { 3 });
+            }
+        }
+        return;
+    }
     me_base::init_telemetry(false);
     let args: Vec<String> = std::env::args().skip(1).collect();
     let Some(cmd) = args.first().map(|s| s.as_str()) else {
@@ -98,17 +114,6 @@ fn main() {
     };
 
     let result: Result<(), String> = match cmd {
-        "new" => {
-            let dir = args
-                .get(1)
-                .map(PathBuf::from)
-                .ok_or_else(|| "missing <dir>".to_string());
-            dir.and_then(|d| {
-                build_cmd::new_project(&d)?;
-                println!("Created MEngine v2 project at {}", d.display());
-                Ok(())
-            })
-        }
         "cook" => {
             let dir = args
                 .get(1)

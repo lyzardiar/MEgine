@@ -1,0 +1,45 @@
+//! Shared on-disk project and engine launch contracts.
+
+mod paths;
+mod publish;
+mod startup;
+
+pub use paths::{Project, ProjectManifest, ProjectTemplate, SceneLocation, asset_entry_visible, asset_mount, contained_file, relative_path, same_directory};
+pub use publish::{StagingDir, atomic_ron, unique_id};
+pub use startup::{EngineInfo, EngineManifest, LaunchReport, LaunchStatus, Role, StartupReporter, print_engine_info};
+
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
+pub struct ProjectError {
+    pub code: String,
+    pub message: String,
+}
+
+impl ProjectError {
+    pub fn new(code: &str, message: impl Into<String>) -> Self {
+        Self { code: code.into(), message: message.into() }
+    }
+
+    pub fn at(code: &str, path: &std::path::Path, message: impl std::fmt::Display) -> Self {
+        Self::new(code, format!("{}: {message}", path.display()))
+    }
+}
+
+impl std::fmt::Display for ProjectError {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(formatter, "{}: {}", self.code, self.message)
+    }
+}
+
+impl std::error::Error for ProjectError {}
+
+pub type Result<T> = std::result::Result<T, ProjectError>;
+
+pub const SCHEMA_VERSION: u32 = 1;
+pub const PROJECT_FILE: &str = "meproject.ron";
+pub const ENGINE_FILE: &str = "me-engine.ron";
+pub const ENGINE_VERSION: &str = env!("CARGO_PKG_VERSION");
+// Distributions supply the same explicit build ID to every binary in the pack.
+pub const BUILD_ID: &str = match option_env!("MENGINE_BUILD_ID") {
+    Some(id) => id,
+    None => concat!("dev-", env!("CARGO_PKG_VERSION"), "-", env!("MENGINE_HOST_ID")),
+};

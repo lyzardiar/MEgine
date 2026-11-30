@@ -272,6 +272,12 @@ impl Default for EditorState {
         let root = std::env::current_dir().unwrap_or_else(|_| PathBuf::from("."));
         let assets_root = root.join("assets");
         let _ = std::fs::create_dir_all(&assets_root);
+        Self::for_project(root, assets_root)
+    }
+}
+
+impl EditorState {
+    pub(crate) fn for_project(root: PathBuf, assets_root: PathBuf) -> Self {
         let saved_dock = std::fs::read_to_string(root.join("Library/EditorLayouts/custom.ron"))
             .ok()
             .and_then(|s| ron::from_str::<DockWorkspace>(&s).ok());
@@ -472,9 +478,6 @@ impl Default for EditorState {
         s.log("INFO", format!("Asset database mounted at {}", s.rel_path(&s.assets_root.clone())));
         s
     }
-}
-
-impl EditorState {
     pub fn apply_layout(&mut self, layout: EditorLayout) {
         self.layout = layout;
         self.dock = match layout {

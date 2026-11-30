@@ -1,0 +1,272 @@
+use crate::{PROJECT_FILE, ProjectError, Result, Role, SCHEMA_VERSION};
+use semver::Version;
+use serde::{Deserialize, Serialize};
+use std::fs;
+use std::path::{Component, Path, PathBuf};
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub enum ProjectTemplate {
+    Canvas2D,
+    Basic3D,
+}
+
+impl ProjectTemplate {
+    pub fn flag(self) -> &'static str {
+        match self {
+            Self::Canvas2D => "2d",
+            Self::Basic3D => "3d",
+        }
+    }
+
+    pub fn parse(value: &str) -> Result<Self> {
+        match value {
+            "2d" => Ok(Self::Canvas2D),
+            "3d" => Ok(Self::Basic3D),
+            _ => Err(ProjectError::new("InvalidArgument", format!("expected 2d or 3d, got {value:?}"))),
+        }
+    }
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct ProjectManifest {
+    #[serde(default = "schema_version")]
+    pub schema_version: u32,
+    pub name: String,
+    pub engine_version: String,
+    #[serde(default)]
+    pub engine_build: Option<String>,
+    #[serde(default)]
+    pub template: Option<ProjectTemplate>,
+    pub startup_scene: String,
+    #[serde(default)]
+    pub script_entry: String,
+}
+
+fn schema_version() -> u32 { SCHEMA_VERSION }
+
+impl ProjectManifest {
+    pub fn matches(&self, version: &str, build: &str) -> bool {
+        matches!((Version::parse(&self.engine_version), Version::parse(version)), (Ok(required), Ok(installed)) if required == installed)
+            && self.engine_build.as_deref().is_none_or(|required| required == build)
+    }
+}
+
+#[derive(Debug, Clone)]
+pub struct Project {
+    pub root: PathBuf,
+    pub assets: PathBuf,
+    pub manifest: ProjectManifest,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SceneLocation {
+    pub relative: PathBuf,
+    pub absolute: PathBuf,
+    pub flat_fallback: bool,
+}
+
+impl Project {
+    pub fn open(path: &Path) -> Result<Self> {
+        let dir = if path.file_name().is_some_and(|name| name.eq_ignore_ascii_case(PROJECT_FILE)) {
+            path.parent().filter(|path| !path.as_os_str().is_empty()).unwrap_or(Path::new("."))
+        } else {
+            path
+        };
+        let root = fs::canonicalize(dir).map_err(|err| {
+            let code = if err.kind() == std::io::ErrorKind::NotFound { "ProjectMissing" } else { "ProjectUnreadable" };
+            ProjectError::at(code, dir, err)
+        })?;
+        if !root.is_dir() {
+            return Err(ProjectError::at("ProjectUnreadable", dir, "select the directory containing meproject.ron"));
+        }
+        let path = root.join(PROJECT_FILE);
+        let source = fs::read_to_string(&path).map_err(|err| {
+            let code = if err.kind() == std::io::ErrorKind::NotFound { "ManifestMissing" } else { "InvalidManifest" };
+            ProjectError::at(code, &path, err)
+        })?;
+        // Read the header first so future schemas receive a version error even when their fields differ.
+        #[derive(Deserialize)]
+        struct Header {
+            #[serde(default = "schema_version")]
+            schema_version: u32,
+        }
+        let invalid = |err| ProjectError::at("InvalidManifest", &path, err);
+        let header: Header = ron::from_str(&source).map_err(invalid)?;
+        if header.schema_version != SCHEMA_VERSION {
+            return Err(ProjectError::at("UnsupportedProjectSchema", &path, header.schema_version));
+        }
+        let mut manifest: ProjectManifest = ron::from_str(&source).map_err(invalid)?;
+        manifest.name = manifest.name.trim().into();
+        if manifest.name.is_empty() || Version::parse(&manifest.engine_version).is_err()
+            || manifest.engine_build.as_ref().is_some_and(|build| build.trim().is_empty())
+        {
+            return Err(ProjectError::at("InvalidManifest", &path, "invalid name, engine_version or engine_build"));
+        }
+        for value in std::iter::once(manifest.startup_scene.as_str()).chain((!manifest.script_entry.is_empty()).then_some(manifest.script_entry.as_str())) {
+            relative_path(Path::new(value)).map_err(|err| ProjectError::at("InvalidManifest", &path, err))?;
+        }
+        let assets = asset_mount(&root);
+        Ok(Self { root, assets, manifest })
+    }
+
+    pub fn scene(&self, override_path: Option<&Path>, role: Role, nographics: bool) -> Result<SceneLocation> {
+        let mut relative = relative_path(override_path.unwrap_or(Path::new(&self.manifest.startup_scene)))?;
+        let fallback = override_path.is_none() && self.assets == self.root
+            && matches!(fs::symlink_metadata(self.root.join(&relative)), Err(err) if err.kind() == std::io::ErrorKind::NotFound);
+        let mut flat_fallback = false;
+        if fallback && let Ok(tail) = relative.strip_prefix("assets/scenes")
+            && tail.components().count() == 1
+        {
+            let candidate = Path::new("scenes").join(tail);
+            if self.root.join(&candidate).is_file() {
+                relative = candidate;
+                flat_fallback = true;
+            }
+        }
+        let absolute = contained_file(&self.root, &relative, "StartupSceneMissing")?;
+        let name = relative.file_name().and_then(|s| s.to_str()).unwrap_or_default();
+        let supported = name.ends_with(".mscene.ron")
+            || match role {
+                Role::Editor => name.ends_with(".mscene"),
+                Role::Player => name.ends_with(".mscene.bin"),
+                Role::Cli => false,
+            };
+        if !supported {
+            return Err(ProjectError::at("UnsupportedSceneForTarget", &relative, role.flag()));
+        }
+        if role == Role::Editor && nographics && name.ends_with(".mscene") {
+            return Err(ProjectError::at("RendererRequired", &relative, "legacy scene needs the windowed Editor"));
+        }
+        Ok(SceneLocation { relative, absolute, flat_fallback })
+    }
+
+    pub fn script_warning(&self) -> Option<ProjectError> {
+        if self.manifest.script_entry.is_empty() {
+            return None;
+        }
+        relative_path(Path::new(&self.manifest.script_entry))
+            .and_then(|path| contained_file(&self.root, &path, "ScriptEntryMissing")).err()
+    }
+}
+
+pub fn relative_path(path: &Path) -> Result<PathBuf> {
+    let invalid = || ProjectError::at("InvalidRelativePath", path, "expected a safe project-relative path");
+    let value = path.to_str().ok_or_else(invalid)?.replace('\\', "/");
+    let mut normalized = PathBuf::new();
+    for part in value.split('/') {
+        if part.is_empty() || part == ".." || part.contains([':', '\0']) || (cfg!(windows) && reserved_windows_name(part)) {
+            return Err(invalid());
+        }
+        if part != "." {
+            normalized.push(part);
+        }
+    }
+    if normalized.as_os_str().is_empty() || !normalized.components().all(|part| matches!(part, Component::Normal(_))) {
+        return Err(invalid());
+    }
+    Ok(normalized)
+}
+
+fn reserved_windows_name(part: &str) -> bool {
+    if part == "." { return false; }
+    let upper = part.split('.').next().unwrap_or_default().trim_end().to_ascii_uppercase();
+    part.ends_with(['.', ' ']) || part.contains(['<', '>', '"', '|', '?', '*'])
+        || matches!(upper.as_str(), "CON" | "PRN" | "AUX" | "NUL" | "CONIN$" | "CONOUT$")
+        || ["COM", "LPT"].iter().any(|prefix| upper.strip_prefix(prefix).is_some_and(|suffix| matches!(suffix, "1" | "2" | "3" | "4" | "5" | "6" | "7" | "8" | "9" | "¹" | "²" | "³")))
+}
+
+// The caller supplies a resolved root. A file alias is accepted only within that root.
+pub fn contained_file(root: &Path, relative: &Path, missing: &str) -> Result<PathBuf> {
+    let path = root.join(relative_path(relative)?);
+    let actual = path.canonicalize().map_err(|err| ProjectError::at(missing, &path, err))?;
+    if !actual.starts_with(root) {
+        return Err(ProjectError::at("PathOutsideRoot", &path, "resolved file escapes its root"));
+    }
+    if !actual.is_file() {
+        return Err(ProjectError::at(missing, &path, "expected a regular file"));
+    }
+    Ok(actual)
+}
+
+pub fn asset_mount(root: &Path) -> PathBuf {
+    let assets = root.join("assets");
+    if matches!(fs::symlink_metadata(&assets), Err(err) if err.kind() == std::io::ErrorKind::NotFound)
+        && root.join("scenes").is_dir()
+    {
+        root.to_owned()
+    } else {
+        assets
+    }
+}
+
+pub fn asset_entry_visible(entry: &fs::DirEntry) -> bool {
+    let name = entry.file_name();
+    let name = name.to_string_lossy();
+    !name.starts_with('.') && !name.eq_ignore_ascii_case("Library")
+        && !matches!(name.as_ref(), "tmp" | "target" | PROJECT_FILE)
+        && entry.file_type().is_ok_and(|kind| !kind.is_symlink())
+        && !is_reparse_point(entry)
+}
+
+#[cfg(windows)]
+fn is_reparse_point(entry: &fs::DirEntry) -> bool {
+    use std::os::windows::fs::MetadataExt;
+    entry.metadata().is_ok_and(|metadata| metadata.file_attributes() & 0x400 != 0)
+}
+
+#[cfg(not(windows))]
+fn is_reparse_point(_entry: &fs::DirEntry) -> bool { false }
+
+pub fn same_directory(a: &Path, b: &Path) -> bool {
+    if a == b { return true; }
+    match (directory_id(a), directory_id(b)) {
+        (Ok(a), Ok(b)) => a == b,
+        (Err(a_err), Err(b_err)) if a_err.kind() == std::io::ErrorKind::NotFound && b_err.kind() == std::io::ErrorKind::NotFound => missing_path_eq(a, b),
+        _ => false,
+    }
+}
+
+#[cfg(windows)]
+fn missing_path_eq(a: &Path, b: &Path) -> bool {
+    use std::os::windows::ffi::OsStrExt;
+    use windows_sys::Win32::Globalization::CompareStringOrdinal;
+
+    fn dos_path(path: &Path) -> Vec<u16> {
+        let path = std::path::absolute(path).unwrap_or_else(|_| path.to_owned());
+        let mut units = path.as_os_str().encode_wide().map(|unit| if unit == b'/' as u16 { b'\\' as u16 } else { unit }).collect::<Vec<_>>();
+        const PREFIX: &[u16] = &[92, 92, 63, 92]; // \\?\
+        const UNC: &[u16] = &[85, 78, 67, 92]; // UNC\
+        if let Some(rest) = units.strip_prefix(PREFIX) {
+            units = if let Some(rest) = rest.strip_prefix(UNC) { [92, 92].into_iter().chain(rest.iter().copied()).collect() } else { rest.to_vec() };
+        }
+        units
+    }
+
+    let (a, b) = (dos_path(a), dos_path(b));
+    // The buffers are valid for the explicit lengths passed to the Windows ordinal comparator.
+    unsafe { CompareStringOrdinal(a.as_ptr(), a.len() as i32, b.as_ptr(), b.len() as i32, 1) == 2 }
+}
+
+#[cfg(not(windows))]
+fn missing_path_eq(a: &Path, b: &Path) -> bool {
+    matches!((std::path::absolute(a), std::path::absolute(b)), (Ok(a), Ok(b)) if a == b)
+}
+
+#[cfg(windows)]
+fn directory_id(path: &Path) -> std::io::Result<(u64, [u8; 16])> {
+    use std::os::windows::{fs::OpenOptionsExt, io::AsRawHandle};
+    use windows_sys::Win32::Storage::FileSystem::{FILE_FLAG_BACKUP_SEMANTICS, FILE_ID_INFO, FileIdInfo, GetFileInformationByHandleEx};
+    let dir = fs::OpenOptions::new().read(true).custom_flags(FILE_FLAG_BACKUP_SEMANTICS).open(path)?;
+    let mut info = FILE_ID_INFO::default();
+    // The open directory handle and writable FILE_ID_INFO remain valid throughout the call.
+    let success = unsafe { GetFileInformationByHandleEx(dir.as_raw_handle(), FileIdInfo, (&raw mut info).cast(), size_of::<FILE_ID_INFO>() as u32) };
+    if success == 0 { return Err(std::io::Error::last_os_error()); }
+    Ok((info.VolumeSerialNumber, info.FileId.Identifier))
+}
+
+#[cfg(unix)]
+fn directory_id(path: &Path) -> std::io::Result<(u64, u64)> {
+    use std::os::unix::fs::MetadataExt;
+    let info = path.metadata()?;
+    Ok((info.dev(), info.ino()))
+}

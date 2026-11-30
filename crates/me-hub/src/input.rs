@@ -1,0 +1,209 @@
+use crate::{new_project_modal::detected_root, projects_view, shell::Layout, state::{Effect, Modal, Page, Prompt, State}};
+use me_project::{ProjectTemplate, Role, same_directory};
+use winit::keyboard::{Key, ModifiersState, NamedKey};
+
+pub fn activate(state: &mut State, id: &str) -> Option<Effect> {
+    state.set_focus(id);
+    match id {
+        "HubMinimize" => return Some(Effect::Minimize),
+        "HubMaximize" => return Some(Effect::Maximize),
+        "HubClose" => return Some(Effect::Close),
+        "HubDragTitle" => return Some(Effect::Drag),
+        "Nav_Projects" => page(state, Page::Projects),
+        "Nav_Installs" => page(state, Page::Installs),
+        "Nav_ScanDirs" => page(state, Page::Scans),
+        "HubRefreshBtn" | "HubReverifyEnginesBtn" | "HubScanRefresh" => state.refresh(),
+        "HubAddBtn" => state.add_menu = !state.add_menu,
+        "HubAddFolder" | "HubEmptyAddBtn" => state.open_prompt(Prompt::ImportFolder),
+        "HubAddManifest" => state.open_prompt(Prompt::ImportManifest),
+        "HubEmptyScanBtn" => page(state, Page::Scans),
+        "HubAddScanDir" => state.open_prompt(Prompt::Scan),
+        "HubAddEngineBtn" | "HubLocateMatching" => state.open_prompt(Prompt::Engine),
+        "HubRelocateBtn" => state.open_prompt(Prompt::Relocate),
+        "HubSceneOverridePickBtn" | "HubPickCompatibleScene" => state.open_prompt(Prompt::Scene),
+        "HubRemoveRecordBtn" => state.open_prompt(Prompt::Remove),
+        "HubNewProjectBtn" | "HubEmptyNewBtn" => state.new_project(),
+        "HubOpenEditorBtn" | "HubOpenInEditorInstead" => state.launch(Role::Editor),
+        "HubRunPlayerBtn" => state.launch(Role::Player),
+        "HubRetryLaunch" => state.retry(),
+        "HubKeepWaiting" => state.wait_more(),
+        "HubCancelLaunch" => state.cancel(),
+        "HubDetailsToggle" => state.detail = !state.detail,
+        "HubProjEnginePickBtn" => state.engine_menu = !state.engine_menu,
+        "HubClearSearch" => { state.query.clear(); state.offset = 0; }
+        "HubModalCancel" => { state.modal = None; state.modal_error = None; }
+        "ConfirmPath" => state.submit_prompt(false),
+        "HubRelocateMerge" => state.submit_prompt(true),
+        "HubImportDetected" => {
+            if let Some(Modal::Path { value, .. }) = &state.modal && let Some(path) = detected_root(value) {
+                match state.import_path(&path) {
+                    Ok(()) => { state.modal = None; state.refresh(); }
+                    Err(err) => state.modal_error = Some(err),
+                }
+            }
+        }
+        "NewProjCreateOnlyBtn" => state.create(false),
+        "NewProjCreateOpenBtn" => state.create(true),
+        "NewProjBrowseBtn" => return Some(Effect::Browse(true)),
+        "HubPathBrowse" => {
+            if let Some(Modal::Path { kind, .. }) = state.modal.as_ref() { return Some(Effect::Browse(kind.picks_folder())); }
+        }
+        "TemplateCard_2D" | "TemplateCard_3D" => {
+            if let Some(Modal::New(draft)) = &mut state.modal {
+                draft.template = if id == "TemplateCard_2D" { ProjectTemplate::Canvas2D } else { ProjectTemplate::Basic3D };
+            }
+        }
+        "NewProjEngineNext" => {
+            let count = state.snapshot.engines(Role::Cli).len().max(1);
+            if let Some(Modal::New(draft)) = &mut state.modal { draft.engine_offset = if draft.engine_offset + 3 < count { draft.engine_offset + 3 } else { 0 }; }
+        }
+        "NewProjEnginePickBtn" => {
+            if let Some(Modal::New(draft)) = &mut state.modal { draft.engine_menu = !draft.engine_menu; }
+        }
+        "HubRevealBtn" => return state.selected.clone().map(Effect::Reveal),
+        "HubOpenLogs" => return state.selected.as_ref().and_then(|key| state.diagnostics.get(key)).and_then(|failure| failure.attempt_dir.clone()).map(Effect::Reveal),
+        "HubBackupResetStateBtn" => {
+            match state.store.reset_corrupt() {
+                Ok(path) => { state.notice = format!("Backed up state to {}", path.display()); state.refresh(); }
+                Err(err) => state.notice = err.to_string(),
+            }
+        }
+        _ => indexed_action(state, id),
+    }
+    None
+}
+
+fn indexed_action(state: &mut State, id: &str) {
+    let Some((name, index)) = id.rsplit_once('_').and_then(|(name, index)| Some((name, index.parse::<usize>().ok()?))) else { return; };
+    match name {
+        "HubProjectEngine" => { state.choose_project_engine(index); return; }
+        "NewProjEngineChoice" => {
+            let engines = state.snapshot.engines(Role::Cli);
+            if let Some(Modal::New(draft)) = &mut state.modal && let Some(engine) = engines.get(index) {
+                draft.engine = Some(engine.root.clone());
+                draft.engine_menu = false;
+                state.set_focus("NewProjEnginePickBtn");
+            }
+            return;
+        }
+        _ => {}
+    }
+    if let Some(path) = match name {
+        "HubRemoveScan" => state.snapshot.catalog.scan_dirs.get(index).cloned(),
+        "HubRemoveEngine" => state.snapshot.installs.get(index).map(|item| item.root.clone()),
+        _ => None,
+    } {
+        if let Err(err) = state.store.update(|catalog| {
+            let paths = if name == "HubRemoveScan" { &mut catalog.scan_dirs } else { &mut catalog.engines };
+            paths.retain(|root| !same_directory(root, &path));
+            Ok(())
+        }) { state.notice = err.to_string(); }
+        state.offset = 0;
+        state.refresh();
+        return;
+    }
+    let Some((_, row)) = state.visible_rows().nth(index) else { return; };
+    let path = row.entry.root.clone();
+    let (status, _) = projects_view::status(state, row);
+    state.select(path.clone());
+    match name {
+        "ProjImport" => {
+            if let Err(err) = state.import_path(&path) { state.notice = err.to_string(); }
+            state.refresh();
+        }
+        "ProjQuick" => match status.as_str() {
+            "ProjectMissing" | "ProjectUnreadable" => state.open_prompt(Prompt::Relocate),
+            "VersionMismatch" | "EngineUnavailable" | "EngineIdentityMismatch" => page(state, Page::Installs),
+            _ => state.launch(Role::Editor),
+        },
+        "ProjMenu" => state.open_prompt(Prompt::Remove),
+        _ => {}
+    }
+}
+
+fn page(state: &mut State, page: Page) {
+    state.offset = 0;
+    state.add_menu = false;
+    state.engine_menu = false;
+    state.page = page;
+}
+
+pub fn key(state: &mut State, layout: &Layout, key: &Key, mods: ModifiersState, text: Option<&str>) -> Option<Effect> {
+    let allowed = |id: &str| layout.focus.iter().any(|focus| focus == id);
+    if state.ime.composing && !matches!(key, Key::Named(NamedKey::Tab)) { return None; }
+    if let Key::Character(character) = key && mods.control_key() {
+        match character.to_lowercase().as_str() {
+            "a" if state.text_field().is_some() => state.replace_text = true,
+            "f" if state.modal.is_none() => { page(state, Page::Projects); state.set_focus("HubSearchInput"); }
+            "n" if state.modal.is_none() => state.new_project(),
+            "o" if state.modal.is_none() && state.state_error.is_none() => state.open_prompt(Prompt::ImportFolder),
+            _ => {}
+        }
+        return None;
+    }
+    match key {
+        Key::Named(NamedKey::Tab) if !layout.focus.is_empty() => {
+            let count = layout.focus.len();
+            let index = layout.focus.iter().position(|id| id == &state.focus);
+            let next = if mods.shift_key() { index.map_or(count - 1, |index| (index + count - 1) % count) } else { index.map_or(0, |index| (index + 1) % count) };
+            state.set_focus(&layout.focus[next]);
+        }
+        Key::Named(NamedKey::Escape) => {
+            if state.modal.is_some() {
+                if !matches!(&state.modal, Some(Modal::New(draft)) if draft.busy) { state.modal = None; state.modal_error = None; }
+            } else if state.add_menu { state.add_menu = false; }
+            else if state.engine_menu { state.engine_menu = false; }
+            else if state.focus == "HubSearchInput" { state.query.clear(); state.offset = 0; }
+        }
+        Key::Named(NamedKey::F5) if state.modal.is_none() => state.refresh(),
+        Key::Named(NamedKey::Delete) if state.modal.is_none() && state.focus != "HubSearchInput" && allowed("HubRemoveRecordBtn") => state.open_prompt(Prompt::Remove),
+        Key::Named(NamedKey::Backspace) => state.edit_text(None),
+        Key::Named(NamedKey::ArrowUp | NamedKey::ArrowDown) if state.modal.is_none() => {
+            let forward = *key == Key::Named(NamedKey::ArrowDown);
+            if state.focus.starts_with("Nav_") {
+                let current = match state.page { Page::Projects => 0, Page::Installs => 1, Page::Scans => 2 };
+                let next = (current + if forward { 1 } else { 2 }) % 3;
+                return activate(state, ["Nav_Projects", "Nav_Installs", "Nav_ScanDirs"][next]);
+            }
+            if state.page == Page::Projects && state.focus != "HubSearchInput" {
+                let roots = state.visible_rows().map(|(_, row)| row.entry.root.clone()).collect::<Vec<_>>();
+                let index = roots.iter().position(|path| state.selected.as_ref() == Some(path));
+                let next = index.map_or(0, |index| if forward { index.saturating_add(1) } else { index.saturating_sub(1) }).min(roots.len().saturating_sub(1));
+                if let Some(path) = roots.get(next) {
+                    state.select(path.clone());
+                    let id = format!("ProjRow_{next}");
+                    if !allowed(&id) { state.offset = next; }
+                    state.set_focus(&id);
+                }
+            }
+        }
+        Key::Named(NamedKey::Enter) => {
+            let focus = state.focus.clone();
+            if focus.starts_with("ProjRow_") && state.modal.is_none() {
+                state.launch(if mods.shift_key() { Role::Player } else { Role::Editor });
+            } else if state.modal.is_some() && focus == "HubPathInput" && allowed("ConfirmPath") {
+                state.submit_prompt(false);
+            } else if allowed(&focus) {
+                return activate(state, &focus);
+            }
+        }
+        Key::Named(NamedKey::Space) if state.text_field().is_none() => {
+            let focus = state.focus.clone();
+            if allowed(&focus) { return activate(state, &focus); }
+        }
+        _ if let Some(text) = text && !mods.super_key() => state.edit_text(Some(text)),
+        _ => {}
+    }
+    None
+}
+
+pub fn scroll(state: &mut State, detail: bool, down: bool) {
+    if state.modal.is_some() { return; }
+    let count = match state.page {
+        Page::Projects if detail => { state.detail_offset = if down { (state.detail_offset + 1).min(4) } else { state.detail_offset.saturating_sub(1) }; return; }
+        Page::Projects => state.visible_rows().count(),
+        Page::Installs => state.snapshot.installs.len(),
+        Page::Scans => state.snapshot.catalog.scan_dirs.len(),
+    };
+    state.offset = if down { (state.offset + 1).min(count.saturating_sub(1)) } else { state.offset.saturating_sub(1) };
+}

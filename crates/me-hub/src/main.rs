@@ -1,0 +1,57 @@
+mod catalog;
+mod cli;
+mod headless_ui;
+mod install;
+mod launch_runner;
+mod installs_view;
+mod input;
+mod new_project_modal;
+mod projects_view;
+mod renderer;
+mod shell;
+mod state;
+mod window;
+
+use catalog::Store;
+use std::{ffi::OsString, path::PathBuf, process::ExitCode};
+
+fn main() -> ExitCode {
+    match run() {
+        Ok(()) => ExitCode::SUCCESS,
+        Err(failure) => {
+            cli::emit(&failure);
+            ExitCode::from(cli::failure_exit(&failure))
+        }
+    }
+}
+
+fn run() -> Result<(), launch_runner::Failure> {
+    let mut args: Vec<OsString> = std::env::args_os().skip(1).collect();
+    let state = if args.first().is_some_and(|arg| arg == "--state-dir") {
+        if args.len() < 2 || args[1].to_string_lossy().starts_with("--") {
+            return Err(cli::error("--state-dir requires a directory").into());
+        }
+        let path = PathBuf::from(args.remove(1));
+        args.remove(0);
+        path
+    } else {
+        std::env::home_dir().ok_or_else(|| cli::error("cannot resolve user directory; pass --state-dir"))?.join(".mengine")
+    };
+    let state = std::path::absolute(state).map_err(|err| cli::error(err.to_string()))?;
+    let store = Store::new(state);
+    if args == ["--help"] || args == ["-h"] {
+        println!("{}", cli::USAGE);
+        return Ok(());
+    }
+    if args.first().is_some_and(|arg| arg == "--verify-hub-ui") {
+        if args.len() != 2 { return Err(cli::error("--verify-hub-ui requires an output directory").into()); }
+        return headless_ui::verify(store, std::path::Path::new(&args[1])).map_err(Into::into);
+    }
+    if args.is_empty() {
+        #[cfg(windows)]
+        // A windowed invocation does not need its own Windows console.
+        unsafe { let _ = windows::Win32::System::Console::FreeConsole(); }
+        return window::run(store).map_err(Into::into);
+    }
+    cli::execute(&store, &args)
+}

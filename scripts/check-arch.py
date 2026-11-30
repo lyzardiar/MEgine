@@ -4,7 +4,7 @@
 Enforces hard structural invariants as a commit-integrity check:
 1. Rust source file size: soft warn > 600 lines, hard fail > 1000 lines.
 2. Acyclic crate dependency DAG across `crates/me-*`.
-3. Strict ECS isolation: `me-gpu`, `me-ui`, `me-asset`, `me-platform` must NEVER
+3. Strict ECS isolation: `me-gpu`, `me-ui`, `me-asset`, `me-platform` plus me-project and me-hub must NEVER
    depend (directly or transitively) on `me-ecs` or `me-app`.
 4. Zero `serde_json` in hot-path crates (`me-base`, `me-jobs`, `me-ecs`, `me-app`,
    `me-gpu`, `me-render`, `me-ui`, `me-script`).
@@ -26,7 +26,7 @@ CRATES_DIR = ROOT / "crates"
 SOFT_LINE_LIMIT = 600
 HARD_LINE_LIMIT = 1000
 
-ECS_FORBIDDEN_CRATES = {"me-base", "me-jobs", "me-platform", "me-asset", "me-gpu", "me-ui"}
+ECS_FORBIDDEN_CRATES = {"me-base", "me-jobs", "me-platform", "me-asset", "me-gpu", "me-ui", "me-project", "me-hub"}
 ECS_CRATES = {"me-ecs", "me-app"}
 
 NO_SERDE_JSON_CRATES = {
@@ -38,6 +38,8 @@ NO_SERDE_JSON_CRATES = {
     "me-render",
     "me-ui",
     "me-script",
+    "me-hub",
+    "me-project",
 }
 
 FORBIDDEN_CORE_TOKENS = [

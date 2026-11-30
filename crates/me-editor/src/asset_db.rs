@@ -58,6 +58,7 @@ impl EditorState {
     }
 
     pub fn asset_rel(&self, p: &Path) -> String {
+        if self.assets_root == self.project_root { return self.rel_path(p); }
         let root_name = self
             .assets_root
             .file_name()
@@ -83,7 +84,7 @@ impl EditorState {
         for entry in rd.flatten() {
             let p = entry.path();
             let name = entry.file_name().to_string_lossy().to_string();
-            if name.starts_with('.') || name == "target" || name.ends_with(".meta") {
+            if !me_project::asset_entry_visible(&entry) || name.ends_with(".meta") {
                 continue;
             }
             let is_dir = p.is_dir();

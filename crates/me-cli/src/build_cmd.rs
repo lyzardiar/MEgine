@@ -1,23 +1,14 @@
 //! `me-cli new` project scaffolding and `me-cli build` standalone Player packaging.
 
 use crate::cook::{cook_project, CookSummary};
-use me_app::{App, CorePlugin};
+use me_app::App;
 use me_base::Vec3;
 use me_ecs::{LocalTransform, WorldTransform};
-use me_physics::PhysicsPlugin;
 use me_render::{Camera3D, DirectionalLight, MeshRenderer};
-use me_scene::{capture_scene_snapshot, save_scene_ron, SceneName};
+use me_scene::{capture_scene_snapshot, SceneName};
 use me_script::generate_sdk_dts;
 use serde::Serialize;
 use std::path::{Path, PathBuf};
-
-#[derive(Serialize)]
-struct ProjectManifest {
-    name: String,
-    engine_version: String,
-    startup_scene: String,
-    script_entry: String,
-}
 
 #[derive(Serialize)]
 struct BuildManifest {
@@ -30,36 +21,11 @@ struct BuildManifest {
     total_triangles: u64,
 }
 
-/// Scaffold a clean MEngine v2 project with `meproject.ron`, `Main.mscene.ron`, QuickJS script,
-/// and generated `@mengine/sdk/mengine.d.ts`.
-pub fn new_project(dir: &Path) -> Result<(), String> {
-    std::fs::create_dir_all(dir.join("assets").join("scenes")).map_err(|e| e.to_string())?;
-    std::fs::create_dir_all(dir.join("assets").join("textures")).map_err(|e| e.to_string())?;
-    std::fs::create_dir_all(dir.join("assets").join("models")).map_err(|e| e.to_string())?;
-    std::fs::create_dir_all(dir.join("scripts").join("sdk")).map_err(|e| e.to_string())?;
-
-    let project_name = dir
-        .file_name()
-        .and_then(|s| s.to_str())
-        .unwrap_or("MEngineProject")
-        .to_string();
-
-    let manifest = ProjectManifest {
-        name: project_name.clone(),
-        engine_version: "2.0.0-alpha.0".into(),
-        startup_scene: "assets/scenes/Main.mscene.ron".into(),
-        script_entry: "scripts/main.js".into(),
-    };
-    let manifest_ron = ron::ser::to_string_pretty(&manifest, ron::ser::PrettyConfig::default())
-        .map_err(|e| e.to_string())?;
-    std::fs::write(dir.join("meproject.ron"), manifest_ron).map_err(|e| e.to_string())?;
-
-    let mut app = App::new();
-    app.add_plugin(CorePlugin).add_plugin(PhysicsPlugin);
+pub(crate) fn basic_scene(app: &mut App, name: String) -> me_scene::SceneAsset {
     app.world.spawn((
         SceneName("MainCamera".into()),
         Camera3D::default(),
-        LocalTransform::from_translation(Vec3::new(0.0, 2.5, 6.0)),
+        LocalTransform::from_trs(Vec3::new(0.0, 2.5, 6.0), me_base::Quat::from_rotation_x(-0.28), Vec3::ONE),
         WorldTransform::IDENTITY,
     ));
     app.world.spawn((
@@ -93,13 +59,10 @@ pub fn new_project(dir: &Path) -> Result<(), String> {
         WorldTransform::IDENTITY,
     ));
 
-    let scene = capture_scene_snapshot(&mut app.world, format!("{project_name} Main"));
-    save_scene_ron(
-        &dir.join("assets").join("scenes").join("Main.mscene.ron"),
-        &scene,
-    )
-    .map_err(|e| e.to_string())?;
+    capture_scene_snapshot(&mut app.world, name)
+}
 
+pub(crate) fn write_starter_scripts(dir: &Path, app: &App) -> Result<(), String> {
     let dts = generate_sdk_dts(&app.world.resource::<me_app::AppTypeRegistry>().0);
     std::fs::write(dir.join("scripts").join("sdk").join("mengine.d.ts"), dts)
         .map_err(|e| e.to_string())?;

@@ -15,6 +15,7 @@ pub struct Options {
     pub width: u32,
     pub height: u32,
     pub capture: Option<PathBuf>,
+    pub hub_result: Option<PathBuf>,
     pub clicks: Vec<Vec2>,
     pub event_script: Option<PathBuf>,
 }
@@ -27,6 +28,7 @@ impl Options {
             width: 1280,
             height: 720,
             capture: None,
+            hub_result: None,
             clicks: Vec::new(),
             event_script: None,
         };
@@ -41,6 +43,7 @@ impl Options {
                 "--help" | "-h" => return Ok(None),
                 "--project" => options.project = value()?.into(),
                 "--scene" => options.scene = Some(value()?.into()),
+                "--hub-result" => options.hub_result = Some(value()?.into()),
                 "--width" => options.width = dimension(value()?, flag)?,
                 "--height" => options.height = dimension(value()?, flag)?,
                 "--headless-capture" => {

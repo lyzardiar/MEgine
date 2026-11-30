@@ -673,21 +673,28 @@ impl EditorState {
         app: &mut App,
         renderer: Option<&mut SceneRenderer>,
     ) {
-        if crate::scene_document::is_scene_document(scene_path) {
-            if let Err(err) = self.open_scene_document(scene_path, app) {
-                self.log("ERR", err);
-            }
-            return;
+        if let Err(err) = self.try_load_mscene_path_into_viewport(scene_path, app, renderer) {
+            self.log("ERR", err);
         }
-        let Some(r) = renderer else { return };
+    }
+
+    pub(crate) fn try_load_mscene_path_into_viewport(
+        &mut self,
+        scene_path: &std::path::Path,
+        app: &mut App,
+        renderer: Option<&mut SceneRenderer>,
+    ) -> Result<(), String> {
+        if crate::scene_document::is_scene_document(scene_path) {
+            return self.open_scene_document(scene_path, app);
+        }
+        let r = renderer.ok_or_else(|| "legacy scene requires a renderer".to_owned())?;
         if self.is_playing {
             self.exit_play_mode(app);
         }
         let scene_path = self.absolute_scene_path(scene_path);
-        match asset_import::load_mscene_file(&self.project_root, &scene_path, app, r) {
-            Ok(loaded) => self.apply_loaded_orca_scene(app, loaded),
-            Err(err) => self.log("ERR", err),
-        }
+        let loaded = asset_import::load_mscene_file(&self.project_root, &scene_path, app, r)?;
+        self.apply_loaded_orca_scene(app, loaded);
+        Ok(())
     }
 
     pub fn load_sample_preset(

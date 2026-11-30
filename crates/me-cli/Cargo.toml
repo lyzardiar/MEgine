@@ -9,6 +9,7 @@ name = "me-cli"
 path = "src/main.rs"
 
 [dependencies]
+me-project.workspace = true
 me-base            = { workspace = true }
 me-jobs            = { workspace = true }
 me-ecs             = { workspace = true }
