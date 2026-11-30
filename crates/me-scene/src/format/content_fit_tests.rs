@@ -19,7 +19,7 @@ fn mscene14_preserves_particles_and_defaults_missing_fitter() {
 
     let migrated = std::env::temp_dir().join(format!("mengine-v14-content-fit-{}.mscene.bin", std::process::id()));
     save_scene_bin(&migrated, &scene).unwrap();
-    assert!(std::fs::read(&migrated).unwrap().starts_with(b"MSCENE15"));
+    assert!(std::fs::read(&migrated).unwrap().starts_with(b"MSCENE16"));
     assert_eq!(load_scene_bin(&migrated).unwrap(), scene);
     std::fs::remove_file(migrated).unwrap();
 }
@@ -38,7 +38,7 @@ fn fitter_round_trips_in_ron_binary_prefab_and_edit_snapshot() {
     let binary = std::env::temp_dir().join(format!("{stem}.mscene.bin"));
     save_scene_ron(&text, &snapshot).unwrap();
     save_scene_bin(&binary, &snapshot).unwrap();
-    assert!(std::fs::read(&binary).unwrap().starts_with(b"MSCENE15"));
+    assert!(std::fs::read(&binary).unwrap().starts_with(b"MSCENE16"));
     assert_eq!(load_scene_ron(&text).unwrap(), snapshot);
     assert_eq!(load_scene_bin(&binary).unwrap(), snapshot);
     std::fs::remove_file(text).unwrap();

@@ -67,7 +67,7 @@ struct ParticleColorKeyV14 {
 }
 
 #[derive(Archive, Deserialize)]
-struct ParticleV14 {
+pub(super) struct ParticleV14 {
     enabled: bool,
     play_on_awake: bool,
     duration: f64,
@@ -191,6 +191,7 @@ impl From<EntityV14> for EntityRecord {
             scripts: entity.scripts.into_iter().map(Into::into).collect(), scripts_next_slot_id: entity.scripts_next_slot_id,
             light_2d: entity.light_2d.map(Into::into), shadow_caster_2d: entity.shadow_caster_2d.map(Into::into),
             ui_navigation: entity.ui_navigation.map(Into::into), particle_system_2d: entity.particle_system_2d.map(Into::into), content_size_fitter: None,
+            ui_slider: None, ui_toggle: None, ui_toggle_group: None, ui_dropdown: None,
         }
     }
 }

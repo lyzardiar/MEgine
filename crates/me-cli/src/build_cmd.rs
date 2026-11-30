@@ -7,6 +7,7 @@ use me_base::Vec3;
 use me_ecs::{LocalTransform, WorldTransform};
 use me_render::{Camera3D, DirectionalLight, MeshRenderer};
 use me_render::particle_2d_assets::particle_sprite_reference;
+use me_render::sprite_assets::SpriteReference;
 use me_scene::{SceneAsset, SceneName, capture_scene_snapshot, load_scene_bin, load_scene_ron, save_scene_bin};
 use me_script::generate_sdk_dts;
 use serde::Serialize;
@@ -247,31 +248,46 @@ impl SceneArchive<'_> {
         let scene_error = |err| format!("{}: {err}", relative.display());
         if is_scene_file(relative, ".mscene.ron") {
             let scene = load_scene_ron(&source).map_err(scene_error)?;
-            self.copy_particle_sprites(relative, &scene)?;
+            self.copy_scene_sprites(relative, &scene)?;
             save_scene_bin(&self.output.join(relative).with_extension("bin"), &scene).map_err(scene_error)?;
         } else if is_scene_file(relative, ".mscene.bin") {
             let scene = load_scene_bin(&source).map_err(scene_error)?;
-            self.copy_particle_sprites(relative, &scene)?;
+            self.copy_scene_sprites(relative, &scene)?;
         }
         Ok(())
     }
 
-    fn copy_particle_sprites(&mut self, relative: &Path, scene: &SceneAsset) -> Result<(), String> {
+    fn copy_scene_sprites(&mut self, relative: &Path, scene: &SceneAsset) -> Result<(), String> {
         for record in &scene.entities {
-            let Some(particle) = &record.particle_system_2d else { continue; };
-            let reference = particle_sprite_reference(particle);
-            if reference.is_empty() || particle.validate().is_err() { continue; }
-            let sprite_error = |err| format!("{}: entity {} ({}) ParticleSystem2D Sprite {:?} #{}: {err}",
-                relative.display(), record.stable_id, record.name, reference.path, reference.slice_id);
-            if self.sprites.is_none() {
-                self.sprites = Some(SpriteAssetIndex::scan(self.project).map_err(sprite_error)?);
+            if let Some(particle) = &record.particle_system_2d && particle.validate().is_ok() {
+                let reference = particle_sprite_reference(particle);
+                if !reference.is_empty() {
+                    self.copy_scene_sprite(&reference, |err| format!("{}: entity {} ({}) ParticleSystem2D Sprite {:?} #{}: {err}",
+                        relative.display(), record.stable_id, record.name, reference.path, reference.slice_id))?;
+                }
             }
-            let sprites = self.sprites.as_ref().expect("Sprite index was loaded");
-            let source = sprites.resolve(reference.guid, &reference.path).map_err(sprite_error)?;
-            source.meta.sprite.region(source.dimensions().map_err(sprite_error)?, reference.slice_id).map_err(sprite_error)?;
-            if self.copied_sprites.insert(source.relative.clone()) {
-                copy_asset_with_meta(&source.path, &self.output.join(&source.relative))?;
+            if let Some(dropdown) = &record.ui_dropdown {
+                for (index, option) in dropdown.options.iter().enumerate() {
+                    if option.sprite_guid.is_none() && option.sprite_path.is_empty() { continue; }
+                    let reference = SpriteReference { guid: option.sprite_guid, path: option.sprite_path.clone(), slice_id: option.sprite_slice_id };
+                    self.copy_scene_sprite(&reference, |err| format!("{}: entity {} ({}) UiDropdown option {index} Sprite {:?} #{}: {err}",
+                        relative.display(), record.stable_id, record.name, reference.path, reference.slice_id))?;
+                }
             }
+        }
+        Ok(())
+    }
+
+    fn copy_scene_sprite(&mut self, reference: &SpriteReference, context: impl Fn(String) -> String) -> Result<(), String> {
+        if self.sprites.is_none() {
+            self.sprites = Some(SpriteAssetIndex::scan(self.project).map_err(|err| context(err.to_string()))?);
+        }
+        let sprites = self.sprites.as_ref().expect("Sprite index was loaded");
+        let source = sprites.resolve(reference.guid, &reference.path).map_err(|err| context(err.to_string()))?;
+        source.meta.sprite.region(source.dimensions().map_err(|err| context(err.to_string()))?, reference.slice_id)
+            .map_err(|err| context(err.to_string()))?;
+        if self.copied_sprites.insert(source.relative.clone()) {
+            copy_asset_with_meta(&source.path, &self.output.join(&source.relative))?;
         }
         Ok(())
     }

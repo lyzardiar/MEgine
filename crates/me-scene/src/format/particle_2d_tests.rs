@@ -158,3 +158,27 @@ fn particle_schema_reads_actual_v12_lights_sprite_and_tilemap() {
     assert!(scene.entities.iter().any(|record| record.sprite.as_ref().is_some_and(|sprite| sprite.light_mode == LightMode2D::Unlit)));
     assert!(scene.entities.iter().any(|record| record.tilemap.as_ref().is_some_and(|map| map.light_mode == LightMode2D::Unlit)));
 }
+
+#[test]
+fn canvas_frozen_v14_preserves_particle_and_navigation() {
+    use crate::{CanvasEntityBinding as Binding, NavigationMode, RuntimeCanvasEntityBinding, UiNavigation};
+    let path = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/canvas-particle-navigation-v14.bin");
+    assert!(std::fs::read(&path).unwrap().starts_with(b"MSCENE14"));
+    let scene = load_scene_bin(&path).unwrap();
+    let authored: SceneAsset = ron::from_str(PARTICLE_RON).unwrap();
+    let emitter = &scene.entities[0];
+    assert_eq!(scene.schema_version, SCENE_SCHEMA_VERSION);
+    assert_eq!(emitter.particle_system_2d, authored.entities[0].particle_system_2d);
+    assert!(emitter.ui_slider.is_none() && emitter.ui_toggle.is_none() && emitter.ui_toggle_group.is_none() && emitter.ui_dropdown.is_none());
+    let navigation = emitter.ui_navigation.unwrap();
+    assert_eq!(navigation.mode, NavigationMode::Explicit);
+    assert!(navigation.wrap_around);
+    assert_eq!(navigation.select_on_up, Binding::Entity(19));
+    assert_eq!(navigation.select_on_right, Binding::Missing(77));
+    let mut world = World::new();
+    let entity = try_restore_scene_snapshot(&mut world, &scene).unwrap()[&19];
+    assert_eq!(world.get::<SerializedParticleSystem2D>(entity), emitter.particle_system_2d.as_ref());
+    let navigation = world.get::<UiNavigation>(entity).unwrap();
+    assert_eq!(navigation.select_on_up.resolve(&world), Some(entity));
+    assert_eq!(navigation.select_on_right, RuntimeCanvasEntityBinding::Missing(77));
+}

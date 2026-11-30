@@ -1,4 +1,4 @@
-use crate::{CanvasBindingSlot, CanvasEntityBinding, RuntimeCanvasEntityBinding, ScrollRect, UiCanvas, UiInputField, UiNavigation};
+use crate::{CanvasBindingSlot, CanvasEntityBinding, RuntimeCanvasEntityBinding, ScrollRect, UiCanvas, UiDropdown, UiInputField, UiNavigation, UiSlider, UiToggle};
 use bevy_ecs::prelude::*;
 use me_ecs::LocalTransform;
 use me_script::model::{ScriptComponents, ScriptEntityRef, ScriptFieldValue};
@@ -29,6 +29,9 @@ pub(crate) fn assign_document_ids(world: &mut World) {
     occupied.extend(world.query::<&UiInputField>().iter(world).flat_map(|input| [input.text_entity, input.placeholder_entity]).filter_map(|binding| missing_id(binding, world)));
     occupied.extend(world.query::<&UiCanvas>().iter(world).filter_map(|canvas| missing_id(canvas.first_selected, world)));
     occupied.extend(world.query::<&UiNavigation>().iter(world).flat_map(|nav| nav.bindings()).filter_map(|binding| missing_id(binding, world)));
+    occupied.extend(world.query::<&UiSlider>().iter(world).flat_map(|slider| slider.bindings()).filter_map(|binding| missing_id(binding, world)));
+    occupied.extend(world.query::<&UiToggle>().iter(world).flat_map(|toggle| toggle.bindings()).filter_map(|binding| missing_id(binding, world)));
+    occupied.extend(world.query::<&UiDropdown>().iter(world).flat_map(|dropdown| dropdown.bindings()).filter_map(|binding| missing_id(binding, world)));
     occupied.extend(world.query::<&ScriptComponents>().iter(world).flat_map(|scripts| scripts.slots.iter().flat_map(|slot| &slot.fields))
         .filter_map(|field| match field.value {
             ScriptFieldValue::EntityRef(ScriptEntityRef::Missing(id)) => Some(id),

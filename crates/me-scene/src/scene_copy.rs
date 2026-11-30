@@ -60,7 +60,12 @@ pub fn capture_scene_subtree(world: &mut World, root: Entity) -> Option<SceneSub
         let text = record.ui_input_field.as_ref().map_or([CanvasEntityBinding::Unassigned; 2], |input| [input.text_entity, input.placeholder_entity]);
         let first = record.ui_canvas.map(|canvas| canvas.first_selected);
         let navigation = record.ui_navigation.map(|navigation| navigation.bindings());
-        for binding in scroll.into_iter().chain(text).chain(first).chain(navigation.into_iter().flatten()) {
+        let slider = record.ui_slider.as_ref().map(|slider| slider.bindings());
+        let toggle = record.ui_toggle.as_ref().map(|toggle| toggle.bindings());
+        let dropdown = record.ui_dropdown.as_ref().map(|dropdown| dropdown.bindings());
+        for binding in scroll.into_iter().chain(text).chain(first).chain(navigation.into_iter().flatten())
+            .chain(slider.into_iter().flatten()).chain(toggle.into_iter().flatten()).chain(dropdown.into_iter().flatten())
+        {
             if let CanvasEntityBinding::Entity(id) = binding && !ids.contains(&id) {
                 let target = Entity::from_bits(id);
                 external_targets.insert(id, target);

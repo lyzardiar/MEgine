@@ -208,6 +208,7 @@ impl From<EntityV8> for EntityRecord {
             ui_rect_mask_2d: None, ui_scroll_rect: None, ui_input_field: None,
             scripts: Vec::new(), scripts_next_slot_id: None,
             ui_navigation: None, particle_system_2d: None, content_size_fitter: None, light_2d: None, shadow_caster_2d: None,
+            ui_slider: None, ui_toggle: None, ui_toggle_group: None, ui_dropdown: None,
         }
     }
 }

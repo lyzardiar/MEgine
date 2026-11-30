@@ -1,7 +1,7 @@
 use super::{TxError, rebind_entity, tilemap_transaction::TileNode};
 use super::script_transaction::{RemovedScriptReference, rebind_scripts};
 use crate::format::{EntityRecord, capture_entity_record, spawn_record};
-use crate::{AnimationPlayer2D, CanvasBindingSlot, RuntimeAnimationTarget2D, RuntimeCanvasCameraBinding, RuntimeCanvasEntityBinding, ScrollRect, SiblingOrdinal, UiCanvas, UiInputField, UiNavigation};
+use crate::{AnimationPlayer2D, CanvasBindingSlot, RuntimeAnimationTarget2D, RuntimeCanvasCameraBinding, RuntimeCanvasEntityBinding, ScrollRect, SiblingOrdinal, UiCanvas, UiDropdown, UiInputField, UiNavigation, UiSlider, UiToggle};
 use crate::record_keys::{SceneRecordId, assign_document_ids};
 use bevy_ecs::prelude::*;
 use me_ecs::ParentEntity;
@@ -24,6 +24,9 @@ pub(super) struct RemovedEntity {
     animation_slots: Vec<(Entity, u32, u64)>,
     record_id: Option<SceneRecordId>,
     scroll: Option<ScrollRect>,
+    slider: Option<UiSlider>,
+    toggle: Option<UiToggle>,
+    dropdown: Option<UiDropdown>,
     input: Option<UiInputField>,
     referencing_controls: Vec<(Entity, CanvasBindingSlot, u64)>,
     scripts: Option<ScriptComponents>,
@@ -69,13 +72,16 @@ impl RemovedEntity {
         let canvas = world.get::<UiCanvas>(entity).copied();
         let navigation = world.get::<UiNavigation>(entity).copied();
         let scroll = world.get::<ScrollRect>(entity).copied();
+        let slider = world.get::<UiSlider>(entity).cloned();
+        let toggle = world.get::<UiToggle>(entity).cloned();
+        let dropdown = world.get::<UiDropdown>(entity).cloned();
         let input = world.get::<UiInputField>(entity).cloned();
         for (owner, slot, stable_id) in &mut referencing_controls {
             if let Some(id) = authored_id { *stable_id = id.0; }
             slot.set(world, *owner, RuntimeCanvasEntityBinding::Missing(*stable_id));
         }
         world.despawn(entity);
-        Ok(Self { entity, record, tilemap, light_mode, ordinal, canvas, navigation, referencing_canvases, animation, animation_slots, record_id: authored_id, scroll, input, referencing_controls, scripts, script_references, children })
+        Ok(Self { entity, record, tilemap, light_mode, ordinal, canvas, navigation, referencing_canvases, animation, animation_slots, record_id: authored_id, scroll, slider, toggle, dropdown, input, referencing_controls, scripts, script_references, children })
     }
 
     pub(super) fn tile_state(&self) -> (Entity, TileNode, Option<&Tilemap>, &[Entity]) {
@@ -97,6 +103,9 @@ impl RemovedEntity {
             binding => binding,
         };
         if let Some(scroll) = self.scroll { world.entity_mut(restored).insert(scroll.map_bindings(rebind_self)); }
+        if let Some(slider) = self.slider { world.entity_mut(restored).insert(slider.map_bindings(rebind_self)); }
+        if let Some(toggle) = self.toggle { world.entity_mut(restored).insert(toggle.map_bindings(rebind_self)); }
+        if let Some(dropdown) = self.dropdown { world.entity_mut(restored).insert(dropdown.map_bindings(rebind_self)); }
         if let Some(input) = self.input { world.entity_mut(restored).insert(input.map_bindings(rebind_self)); }
         if let Some(parent) = self.record.parent_id {
             world.entity_mut(restored).insert(ParentEntity(Entity::from_bits(parent)));
@@ -164,6 +173,9 @@ impl RemovedEntity {
         };
         self.navigation = self.navigation.map(|navigation| navigation.map_bindings(rebind));
         self.scroll = self.scroll.map(|scroll| scroll.map_bindings(rebind));
+        self.slider = self.slider.take().map(|slider| slider.map_bindings(rebind));
+        self.toggle = self.toggle.take().map(|toggle| toggle.map_bindings(rebind));
+        self.dropdown = self.dropdown.take().map(|dropdown| dropdown.map_bindings(rebind));
         self.input = self.input.take().map(|input| input.map_bindings(rebind));
         for (owner, _, _) in &mut self.referencing_controls {
             rebind_entity(entities, owner);
