@@ -300,7 +300,11 @@ impl EditorCompositor {
                 if !paint.floating_viewports.contains(&slot.view_id) { debug.blit(blitters, &self.gpu, &mut enc, slot, swapchain_view, swapchain_size); }
                 continue;
             }
-            if slot.view_id == PREVIEW_VIEW_ID { continue; }
+            if slot.view_id == PREVIEW_VIEW_ID || (slot.view_id == 2 && game_stats.is_none()) { continue; }
+            let dst = if slot.view_id == 2 {
+                let Some(rect) = crate::game_input::physical_game_slot(slot.rect) else { continue; };
+                rect
+            } else { slot.rect };
             let blitter = if slot.view_id == 2 && pixel_game {
                 self.pixel_game_blitter.as_ref()
             } else {
@@ -309,22 +313,24 @@ impl EditorCompositor {
             if let Some(rt) = self.viewports.iter().find(|v| v.view_id == slot.view_id)
                 && let Some(blitter) = blitter
             {
-                blitter.blit(
-                    &self.gpu,
-                    &mut enc,
-                    &rt.view,
-                    swapchain_view,
-                    BlitParams {
-                        dst_size: swapchain_size,
-                        rect_px: [
-                            slot.rect.x.round(),
-                            slot.rect.y.round(),
-                            if slot.view_id == 2 && pixel_game { rt.width as f32 } else { slot.rect.width.round().max(2.0) },
-                            if slot.view_id == 2 && pixel_game { rt.height as f32 } else { slot.rect.height.round().max(2.0) },
-                        ],
-                        corner_radius: 0.0,
-                    },
-                );
+                let params = BlitParams {
+                    dst_size: swapchain_size,
+                    rect_px: [
+                        dst.x.round(),
+                        dst.y.round(),
+                        if slot.view_id == 2 { dst.width } else { dst.width.round().max(2.0) },
+                        if slot.view_id == 2 { dst.height } else { dst.height.round().max(2.0) },
+                    ],
+                    corner_radius: 0.0,
+                };
+                let clip = matches!(slot.view_id, crate::sprite_importer::VIEW_ID | crate::sprite_atlas_ui::ATLAS_VIEW_ID)
+                    .then(|| paint.viewport_clips.iter().find(|(id, _)| *id == slot.view_id)).flatten();
+                if let Some((_, clip)) = clip {
+                    let Some(scissor) = frame_debugger_view::scissor(*clip, swapchain_size) else { continue; };
+                    blitter.blit_preview(&self.gpu, &mut enc, &rt.view, swapchain_view, params, me_gpu::viewport_blit::BlitPreviewOptions { scissor, checker: None });
+                } else {
+                    blitter.blit(&self.gpu, &mut enc, &rt.view, swapchain_view, params);
+                }
             }
         }
         if !paint.overlay_sdf_rects.is_empty() {

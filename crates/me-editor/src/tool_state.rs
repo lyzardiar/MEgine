@@ -384,6 +384,8 @@ pub enum FocusPanel {
     Scene,
     Game,
     Inspector,
+    SpriteAssetInspector,
+    SpriteEditor,
     Console,
     Timeline,
     Animator,

@@ -67,7 +67,8 @@ pub fn attach_active_popover(
         OpenMenu::CanvasPicker => {
             let picker = state.canvas_picker.as_deref().unwrap_or("");
             let anchor = if picker == "RuleSpecificPicker" { state.rule_tile.condition_target.as_ref().map_or(picker, |(_, _, anchor)| anchor) }
-                else if picker.starts_with("Rule") { state.rule_tile.picker_anchor.as_deref().unwrap_or(picker) } else { picker };
+                else if picker.starts_with("Rule") { state.rule_tile.picker_anchor.as_deref().unwrap_or(picker) }
+                else if matches!(picker, "SpriteAtlasAddSpriteBtn" | "SpriteAtlasAddFolderBtn") { "SpriteAtlasAddBtn" } else { picker };
             (anchor, crate::inspector_2d_actions::picker_entries(state, app))
         },
         OpenMenu::File => (

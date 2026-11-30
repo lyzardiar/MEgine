@@ -1,6 +1,8 @@
 //! Canvas Inspector controls built from the native editor's existing form widgets.
 
 use crate::canvas_ops::canvas_ancestor;
+use crate::game_input::{GamePixelStatus, live_game_pixel_status};
+use crate::inspector_2d_actions::{PIXEL_CAMERA_FIELD_ERROR, PIXEL_CAMERA_FIELDS, pixel_camera_value};
 use crate::insp_widgets::{checkbox_row, color_swatch_btn, component_header, field_box, fmt_num, picker_field, prop_row, section_body};
 use crate::kit;
 use crate::state::{EditorState, FocusedInput, OpenMenu};
@@ -60,6 +62,17 @@ pub(crate) fn build(tree: &mut UiTree, app: &App, state: &EditorState, parent: U
         action(tree, state, row, "OrderDecBtn", "−");
         action(tree, state, row, "OrderIncBtn", "+");
         crate::inspector_lighting_2d::renderer_mode(tree, app, state, body, sprite);
+        if let GamePixelStatus::Active(_) = live_game_pixel_status(world)
+            && let Some(settings) = world.resource::<me_render::ExtractedScene>().camera.pixel_perfect_2d
+            && let Some(model) = world.get::<me_ecs::WorldTransform>(entity).map(me_ecs::WorldTransform::to_mat4)
+            && let Some(meta) = crate::canvas_preview::sprite_preview_source_slice(state, sprite.sprite_guid, &sprite.sprite_path, sprite.sprite_slice_id)
+                .as_deref().and_then(crate::canvas_preview::asset_meta)
+            && let Some(reason) = me_render::sprite_pixel_grid_issue([model.x_axis.truncate(), model.y_axis.truncate()], meta.sprite.pixels_per_unit.max(1.0),
+                meta.sprite.filter_mode == me_asset::SpriteFilterMode::Nearest, settings.assets_pixels_per_unit)
+        {
+            let wrap = (crate::insp_widgets::inspector_available_width(tree, body) - 16.0).max(100.0);
+            crate::canvas_binding_ui::wrapped_label(tree, body, "SpritePixelGridStatus", reason, pk::WARN, wrap);
+        }
         picker(tree, state, body, "SpriteDrawModePickBtn", "Draw Mode", &format!("{:?}", sprite.draw_mode));
         if sprite.draw_mode != SpriteDrawMode::Simple {
             let [x, y] = sprite.size.map_or([String::new(), String::new()], |size| size.map(fmt_num));
@@ -333,8 +346,14 @@ pub(crate) fn camera_fields(tree: &mut UiTree, app: &App, state: &EditorState, b
     picker(tree, state, body, "CamProjPickBtn", "Projection", &format!("{:?}", camera.projection));
     let clear = match camera.clear_flags { me_render::CameraClearFlags::SolidColor => "Solid Color", _ => "Skybox" };
     picker(tree, state, body, "CamClearFlagsPickBtn", "Clear Flags", clear);
+    let is_game_camera = app.world.resource::<me_render::ExtractedScene>().active_camera == Some(entity);
+    let pixel = if is_game_camera { live_game_pixel_status(&app.world) } else { GamePixelStatus::Disabled };
+    let wrap = (crate::insp_widgets::inspector_available_width(tree, body) - 16.0).max(100.0);
     if camera.projection == CameraProjection::Orthographic {
         number(tree, state, body, "CamOrthoSize", "Size", camera.orthographic_size);
+        if matches!(pixel, GamePixelStatus::Active(_)) {
+            crate::canvas_binding_ui::wrapped_label(tree, body, "CamPixelOrthoHint", "Game Size follows Pixel Perfect 2D", pk::MUTED, wrap);
+        }
     }
     if camera.projection == CameraProjection::Orthographic || camera.pixel_perfect_2d.is_some() {
         let open = !state.canvas_fields_folded.contains(FOLDS[7]);
@@ -344,21 +363,31 @@ pub(crate) fn camera_fields(tree: &mut UiTree, app: &App, state: &EditorState, b
         checkbox_row(tree, body, "CamPixelPerfectToggle", "Enable", camera.pixel_perfect_2d.is_some());
         if let Some(settings) = camera.pixel_perfect_2d {
             for (id, title, value) in [
-                ("CamPixelRefX", "Ref Width (px)", settings.reference_resolution[0]),
-                ("CamPixelRefY", "Ref Height (px)", settings.reference_resolution[1]),
-                ("CamPixelPpu", "Assets PPU", settings.assets_pixels_per_unit),
+                (PIXEL_CAMERA_FIELDS[0], "Ref Width (px)", settings.reference_resolution[0]),
+                (PIXEL_CAMERA_FIELDS[1], "Ref Height (px)", settings.reference_resolution[1]),
+                (PIXEL_CAMERA_FIELDS[2], "Assets PPU", settings.assets_pixels_per_unit),
             ] { field(tree, state, body, id, title, &value.to_string(), 24.0); }
-            let scene = app.world.resource::<me_render::ExtractedScene>();
-            let status = if scene.active_camera != Some(entity) { "Selected camera is not the active Game camera" } else {
-                match scene.pixel_perfect_layout(settings.reference_resolution, 4096) {
-                    Ok(Some(_)) => "Active · orthographic size follows reference resolution",
-                    Ok(None) => "Waiting for active Game viewport",
-                    Err(reason) => reason,
-                }
+            if state.focused_input == FocusedInput::InspectorCanvas && state.numeric_field.as_deref().is_some_and(|field| PIXEL_CAMERA_FIELDS.contains(&field))
+                && pixel_camera_value(&state.numeric_draft).is_none()
+            {
+                crate::canvas_binding_ui::wrapped_label(tree, body, "CamPixelFieldError", PIXEL_CAMERA_FIELD_ERROR, pk::ERR, wrap);
+            }
+            let (status, color) = match pixel {
+                _ if !is_game_camera => ("Only the active Game camera can use Pixel Perfect", pk::WARN),
+                GamePixelStatus::Unavailable(reason) => (reason, pk::WARN),
+                GamePixelStatus::Active(_) => (pixel.label(), pk::IC_CANVAS),
+                _ => (pixel.label(), pk::MUTED),
             };
-            label(tree, body, "CamPixelStatus", status, pk::MUTED);
-            let [w, h] = settings.reference_resolution.map(|n| n as f32 / settings.assets_pixels_per_unit.max(1) as f32);
-            label(tree, body, "CamPixelSize", &format!("View size {} × {} u", fmt_num(w), fmt_num(h)), pk::MUTED);
+            crate::canvas_binding_ui::wrapped_label(tree, body, "CamPixelStatus", status, color, wrap);
+            if let GamePixelStatus::Active(layout) = pixel {
+                let [rw, rh] = layout.reference_resolution;
+                label(tree, body, "CamPixelTarget", &format!("Reference RT {rw} × {rh} px"), pk::MUTED);
+                let world_size = |pixels| {
+                    let value = f64::from(pixels) / f64::from(settings.assets_pixels_per_unit);
+                    format!("{value:.6}").trim_end_matches('0').trim_end_matches('.').to_owned()
+                };
+                label(tree, body, "CamPixelSize", &format!("View size {} × {} u", world_size(rw), world_size(rh)), pk::MUTED);
+            }
         }
     }
 }
@@ -392,8 +421,14 @@ pub(crate) fn swatch(tree: &mut UiTree, state: &EditorState, parent: UiNodeId, i
 pub(crate) fn picker(tree: &mut UiTree, state: &EditorState, parent: UiNodeId, id: &str, title: &str, value: &str) -> UiNodeId {
     let row = if matches!(id, "CanvasRenderModePickBtn" | "CanvasScaleModePickBtn" | "UiBtnActionPickBtn") {
         crate::canvas_binding_ui::property_row(tree, parent, &format!("{id}Row"), title)
+    } else if id.starts_with("SpriteAtlas") || id.starts_with("SpriteSlice") || matches!(id, "SpriteTexTypePickBtn" | "SpriteModePickBtn" | "SpriteFilterPickBtn" | "SpritePivotPickBtn" | "CamProjPickBtn" | "CamClearFlagsPickBtn") {
+        crate::sprite_authoring_ui::property_row(tree, parent, &format!("{id}Row"), title)
     } else { prop_row(tree, parent, &format!("{id}Row"), title) };
     let field = picker_field(tree, state, id, None, value, state.open_menu == OpenMenu::CanvasPicker && state.canvas_picker.as_deref() == Some(id));
+    if tree.get(row).unwrap().style.direction == FlexDir::Column {
+        let style = tree.get(field).unwrap().style;
+        tree.set_style(field, UiStyle { width: None, flex_grow: 0.0, flex_shrink: 0.0, ..style });
+    }
     tree.add_child(row, field);
     row
 }
@@ -405,6 +440,12 @@ pub(crate) fn number(tree: &mut UiTree, state: &EditorState, parent: UiNodeId, i
 pub(crate) fn pair(tree: &mut UiTree, state: &EditorState, parent: UiNodeId, ids: [&str; 2], title: &str, values: [f32; 2]) {
     let name = format!("{}Row", ids[0]);
     let width = crate::insp_widgets::inspector_available_width(tree, parent);
+    if ids[0] == "ImportPivotX" && crate::sprite_authoring_ui::inner_width(tree, parent) < crate::sprite_authoring_ui::NARROW {
+        for (i, (id, value)) in ids.into_iter().zip(values).enumerate() {
+            number(tree, state, parent, id, ["Pivot X", "Pivot Y"][i], value);
+        }
+        return;
+    }
     if width < 220.0 && (matches!(ids[0], "RectWidth" | "RefResX") || ids[0] == "PivotX" && title == "World Pivot") {
         for (i, (id, value)) in ids.into_iter().zip(values).enumerate() {
             number(tree, state, parent, id, &format!("{title} {}", ["X", "Y"][i]), value);
@@ -427,6 +468,8 @@ pub(crate) fn pair(tree: &mut UiTree, state: &EditorState, parent: UiNodeId, ids
 pub(crate) fn field(tree: &mut UiTree, state: &EditorState, parent: UiNodeId, id: &str, title: &str, value: &str, height: f32) -> UiNodeId {
     let row = if matches!(id, "RectRotZ" | "PlaneDistance" | "WorldPpu" | "RectWidth" | "RectHeight" | "RefResX" | "RefResY" | "CanvasSortOrder" | "ActionTarget") {
         crate::canvas_binding_ui::property_row(tree, parent, &format!("{id}Row"), title)
+    } else if id.starts_with("Slice") || id.starts_with("Import") || id.starts_with("CamPixel") || matches!(id, "AtlasPadding" | "CamOrthoSize") {
+        crate::sprite_authoring_ui::property_row(tree, parent, &format!("{id}Row"), title)
     } else { prop_row(tree, parent, &format!("{id}Row"), title) };
     if height > 24.0 { tree.set_style(row, UiStyle { height: Some(height), ..tree.get(row).unwrap().style }); }
     field_in_row(tree, state, row, id, value, height);
@@ -440,7 +483,10 @@ pub(crate) fn field_in_row(tree: &mut UiTree, state: &EditorState, row: UiNodeId
 pub(crate) fn field_in_row_with_prefix(tree: &mut UiTree, state: &EditorState, row: UiNodeId, field: &str, value: &str, height: f32, prefix: Option<&str>) {
     let id = format!("CanvasEdit_{field}");
     let button = field_box(tree, &id, state.hovered == id);
-    let style = UiStyle { height: Some(height), ..tree.get(button).unwrap().style };
+    let style = tree.get(button).unwrap().style;
+    let style = if tree.get(row).unwrap().style.direction == FlexDir::Column {
+        UiStyle { width: None, height: Some(height), flex_grow: 0.0, flex_shrink: 0.0, ..style }
+    } else { UiStyle { height: Some(height), ..style } };
     let style = if let Some(prefix) = prefix {
         let marker = kit::text(tree, format!("{id}::axis"), prefix, 10.5, pk::IC_CANVAS, FontKind::Sans, Some(9.0));
         tree.add_child(button, marker);
@@ -448,7 +494,8 @@ pub(crate) fn field_in_row_with_prefix(tree: &mut UiTree, state: &EditorState, r
     } else { style };
     tree.set_style(button, style);
     let node = if state.focused_input == FocusedInput::InspectorCanvas && state.numeric_field.as_deref() == Some(field) {
-        let invalid = (field == "RectRotZ" || field.starts_with("Layout")) && !crate::canvas_layout_actions::valid_number(field, &state.numeric_draft);
+        let invalid = (field == "RectRotZ" || field.starts_with("Layout")) && !crate::canvas_layout_actions::valid_number(field, &state.numeric_draft)
+            || PIXEL_CAMERA_FIELDS.contains(&field) && pixel_camera_value(&state.numeric_draft).is_none();
         tree.set_style(button, UiStyle { border_color: if invalid { pk::ERR } else { pk::PINK }, ..style });
         tree.spawn(format!("{id}::draft"), WidgetKind::TextInput {
             value: state.numeric_draft.clone(), placeholder: String::new(), focused: true, ime_preedit: state.ime_preedit.clone(),

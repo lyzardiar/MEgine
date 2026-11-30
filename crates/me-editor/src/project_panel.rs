@@ -405,8 +405,11 @@ fn build_project_rows(tree: &mut UiTree, state: &EditorState, grid: UiNodeId, it
     let requested = if script_reveal { state.selected_asset.as_ref() } else { requested.as_ref() };
     let mut offset = 0.0;
     let initial_scroll = if let Some(path) = requested {
+        let selected_slice = state.project_sprite_slice;
+        let slice_row = |row: &ProjectRow<'_>| matches!(row, ProjectRow::Slice(entry, _, slice) if &entry.path == path && slice.id == selected_slice);
+        let reveal_slice = selected_slice != 0 && rows.iter().any(slice_row);
         let row = rows.iter().find(|row| {
-            let contains = matches!(row, ProjectRow::Assets(_, entries) if entries.iter().any(|entry| &entry.path == path));
+            let contains = if reveal_slice { slice_row(row) } else { matches!(row, ProjectRow::Assets(_, entries) if entries.iter().any(|entry| &entry.path == path)) };
             if !contains { offset += stride(row); }
             contains
         });

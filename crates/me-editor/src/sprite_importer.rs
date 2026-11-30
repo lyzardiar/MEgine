@@ -1,20 +1,27 @@
 //! Sprite metadata editing and texture preview in the Project asset Inspector.
 
-use crate::insp_widgets::{checkbox_row, section_body};
-use crate::inspector_2d::{action, number, pair, picker};
+use crate::insp_widgets::checkbox_row;
+use crate::inspector_2d::{action, picker};
+use crate::sprite_draft_feedback::{FileStamp, edit_field, guarded_action, issue};
 use crate::menu_engine::{MenuEntry, item};
 use crate::state::{EditorState, FocusedInput, OpenMenu};
 use crate::theme_ext::pk;
 use me_app::App;
 use me_asset::{AssetMeta, ImporterKind, SpriteFilterMode, SpriteImportSettings, SpriteMode};
-use me_ui::{FlexDir, FontKind, UiNodeId, UiStyle, UiTree, WidgetKind};
+use crate::canvas_preview::{PreviewCamera, PreviewTransform};
+use me_ui::{FlexDir, UiNodeId, UiRect, UiStyle, UiTree, WidgetKind};
+use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
+
+mod validation;
+use validation::{ImportSnapshot, InputError, disk_stamps, same_settings, scalar};
 
 const TYPES: &[&str] = &["Sprite (2D and UI)", "Default (3D BC7)", "Normal Map (BC5)"];
 const FILTERS: &[&str] = &["Linear", "Nearest"];
 const PIVOTS: &[&str] = &["Bottom Left", "Bottom Center", "Bottom Right", "Middle Left", "Center", "Middle Right", "Top Left", "Top Center", "Top Right"];
 pub(crate) const VIEW_ID: u32 = 3;
 pub(crate) const EDITOR_VIEW_ID: u32 = 4;
+const PREVIEW_INSET: f32 = 10.0;
 
 pub(crate) struct SpriteImportDraft {
     path: PathBuf,
@@ -24,35 +31,86 @@ pub(crate) struct SpriteImportDraft {
     pub(crate) selected_slice: u32,
     pub(crate) grid: Option<[u32; 2]>,
     pub(crate) show_border: bool,
-    pub(crate) zoom: Option<f32>,
-    pub(crate) pan: [f32; 2],
+    pub(crate) preview: PreviewCamera,
     pub(crate) create_rect: bool,
     pub(crate) error: Option<String>,
     pub(crate) confirm_removed: bool,
     pub(crate) undo: Vec<SpriteImportSettings>,
     pub(crate) redo: Vec<SpriteImportSettings>,
-    original_meta: Option<Vec<u8>>,
-    source_modified: Option<std::time::SystemTime>,
+    applied: SpriteImportSettings,
+    applied_importer: ImporterKind,
+    original: Result<ImportSnapshot, String>,
+    invalid_fields: BTreeMap<(u32, String), InputError>,
+    save_error: Option<String>,
+    disk_error: Option<String>,
+    disk_stamps: [FileStamp; 2],
 }
 
 impl SpriteImportDraft {
     fn load(path: &Path) -> Self {
-        let meta = crate::canvas_preview::asset_meta(path);
+        let disk_stamps = disk_stamps(path);
+        let (original, source_size) = match ImportSnapshot::read(path) {
+            Ok((snapshot, size)) => (Ok(snapshot), size),
+            Err(reason) => (Err(reason), image::image_dimensions(path).map_or([0, 0], |(w, h)| [w, h])),
+        };
+        let meta = original.as_ref().ok().and_then(|snapshot| snapshot.meta.as_ref());
         let importer = meta.as_ref().map_or(ImporterKind::Sprite, |m| match m.importer {
             ImporterKind::TextureColor | ImporterKind::TextureNormal => m.importer,
             _ => ImporterKind::Sprite,
         });
-        let settings = meta.map_or_else(SpriteImportSettings::default, |m| m.sprite);
-        let source_size = image::image_dimensions(path).map_or([0, 0], |(w, h)| [w, h]);
+        let settings = meta.map_or_else(SpriteImportSettings::default, |m| m.sprite.clone());
         let selected_slice = settings.slices.first().map_or(0, |slice| slice.id);
         Self {
-            path: path.to_owned(), importer, settings, selected_slice, source_size, grid: None, show_border: true,
-            zoom: None, pan: [0.0; 2], create_rect: false, error: None, confirm_removed: false, undo: Vec::new(), redo: Vec::new(),
-            original_meta: std::fs::read(AssetMeta::sidecar_path(path)).ok(), source_modified: source_modified(path),
+            path: path.to_owned(), importer, applied: settings.clone(), applied_importer: importer, settings, selected_slice, source_size, grid: None, show_border: true,
+            preview: PreviewCamera::default(), create_rect: false, error: None, confirm_removed: false, undo: Vec::new(), redo: Vec::new(),
+            original, invalid_fields: BTreeMap::new(), save_error: None, disk_error: None, disk_stamps,
         }
     }
 
     pub(crate) fn path(&self) -> &Path { &self.path }
+
+    pub(crate) fn preview_camera(&mut self) -> (&Path, &mut PreviewCamera) { (&self.path, &mut self.preview) }
+
+    pub(crate) fn preview_transform(&self, view: UiRect) -> PreviewTransform { self.preview.transform(view, self.source_size, PREVIEW_INSET) }
+
+    pub(crate) fn zoom_preview(&mut self, view: UiRect, pos: [f32; 2], delta: f32) { self.preview.zoom_at(view, self.source_size, PREVIEW_INSET, pos, delta); }
+
+    pub(crate) fn dirty(&self) -> bool { self.has_field_errors() || !same_settings(&self.settings, &self.applied) || self.importer != self.applied_importer }
+
+    pub(crate) fn can_apply(&self) -> bool { self.original.is_ok() && !self.has_field_errors() && self.validation_error().is_none() }
+
+    fn has_field_errors(&self) -> bool { self.invalid_fields.keys().any(|(_, field)| !field.starts_with("SliceCell")) }
+
+    fn validation_error(&self) -> Option<String> {
+        (self.importer == ImporterKind::Sprite).then(|| self.settings.validate(self.source_size).err()).flatten().map(|err| err.to_string())
+    }
+
+    pub(crate) fn diagnostics(&self) -> impl Iterator<Item = String> + '_ {
+        self.original.as_ref().err().or(self.disk_error.as_ref()).or(self.save_error.as_ref()).or(self.error.as_ref()).cloned().into_iter()
+            .chain(self.invalid_fields.values().map(|issue| issue.reason.clone()))
+            .chain(self.validation_error())
+    }
+
+    fn field_key(&self, field: &str) -> (u32, String) {
+        (if field.starts_with("Slice") && !field.starts_with("SliceCell") { self.selected_slice } else { 0 }, field.into())
+    }
+
+    pub(crate) fn field_raw(&self, field: &str) -> Option<&str> { self.invalid_fields.get(&self.field_key(field)).map(|issue| issue.raw.as_str()) }
+
+    pub(crate) fn field_result(&mut self, field: &str, raw: &str, reason: Option<String>) {
+        let key = self.field_key(field);
+        if let Some(reason) = reason {
+            let reason = if key.0 == 0 { reason } else { format!("Slice #{} · {reason}", key.0) };
+            self.invalid_fields.insert(key, InputError { raw: raw.into(), reason });
+            self.confirm_removed = false;
+        } else { self.invalid_fields.remove(&key); }
+    }
+
+    pub(crate) fn clear_grid_fields(&mut self) { self.invalid_fields.retain(|(_, field), _| !field.starts_with("SliceCell")); }
+
+    pub(crate) fn clear_removed_fields(&mut self) {
+        self.invalid_fields.retain(|(id, _), _| *id == 0 || self.settings.slices.iter().any(|slice| slice.id == *id));
+    }
 
     pub(crate) fn checkpoint(&mut self) {
         self.undo.push(self.settings.clone());
@@ -61,8 +119,6 @@ impl SpriteImportDraft {
         self.confirm_removed = false;
     }
 }
-
-fn source_modified(path: &Path) -> Option<std::time::SystemTime> { std::fs::metadata(path).and_then(|meta| meta.modified()).ok() }
 
 pub(crate) fn build(tree: &mut UiTree, state: &EditorState, path: &Path, w: f32, h: f32) -> UiNodeId {
     let fallback;
@@ -75,34 +131,36 @@ pub(crate) fn build(tree: &mut UiTree, state: &EditorState, path: &Path, w: f32,
     let root = tree.spawn("SpriteImporter", WidgetKind::Panel, UiStyle {
         direction: FlexDir::Column, width: Some(w), height: Some(h), clip_children: true, fill_color: pk::SIDE, ..Default::default()
     });
-    let body = section_body(tree, "SpriteImporterBody");
-    tree.add_child(root, body);
+    let body = crate::sprite_authoring_ui::content(tree, root, "SpriteImporterBody", w, state.insp_scroll, 8.0);
     let filename = path.file_name().unwrap_or_default().to_string_lossy();
-    let header = crate::kit::text(tree, "SpriteImporterName", &filename, 13.0, pk::HI, FontKind::SansSemibold, None);
-    tree.add_child(body, header);
+    crate::sprite_authoring_ui::title(tree, state, body, "SpriteImporterName", &filename, path);
     let settings = &draft.settings;
     if let Ok((px, py)) = image::image_dimensions(path) {
         let format = if settings.srgb { "sRGB" } else { "Linear" };
         let scale = settings.pixels_per_unit.max(1.0);
         let detail = format!("{px} × {py} px · {format}  /  {:.2} × {:.2} u", px as f32 / scale, py as f32 / scale);
-        let banner = crate::kit::text(tree, "SpriteImporterDimensions", &detail, 11.0, pk::MUTED, FontKind::Sans, None);
-        tree.add_child(body, banner);
+        crate::sprite_authoring_ui::message(tree, body, "SpriteImporterDimensions", &detail, pk::MUTED);
     }
     let type_name = match draft.importer { ImporterKind::TextureColor => TYPES[1], ImporterKind::TextureNormal => TYPES[2], _ => TYPES[0] };
     picker(tree, state, body, "SpriteTexTypePickBtn", "Texture Type", type_name);
     if draft.importer == ImporterKind::Sprite {
         picker(tree, state, body, "SpriteModePickBtn", "Sprite Mode", if settings.mode == SpriteMode::Multiple { "Multiple" } else { "Single" });
     }
-    number(tree, state, body, "ImportPpu", "Pixels Per Unit", settings.pixels_per_unit);
+    import_field(tree, state, body, draft, "ImportPpu", "Pixels Per Unit", settings.pixels_per_unit);
     picker(tree, state, body, "SpriteFilterPickBtn", "Filter Mode", FILTERS[usize::from(settings.filter_mode == SpriteFilterMode::Nearest)]);
     let pivot_name = (0..9).find(|i| settings.pivot == pivot(*i)).map_or("Custom", |i| PIVOTS[i]);
     picker(tree, state, body, "SpritePivotPickBtn", "Pivot", pivot_name);
-    pair(tree, state, body, ["ImportPivotX", "ImportPivotY"], "Pivot X / Y", settings.pivot);
+    for ((field, label), value) in [("ImportPivotX", "Pivot X (0–1)"), ("ImportPivotY", "Pivot Y (0–1)")].into_iter().zip(settings.pivot) {
+        import_field(tree, state, body, draft, field, label, value);
+    }
     checkbox_row(tree, body, "SpriteSrgbToggle", "sRGB Color", settings.srgb);
     let buttons = crate::kit::row(tree, "SpriteImporterActions", 30.0, 6.0, [0.0; 2]);
-    action(tree, state, buttons, "SpriteImportRevertBtn", "Revert");
-    action(tree, state, buttons, "SpriteImportApplyBtn", "Apply");
+    action(tree, state, buttons, "SpriteImportRevertBtn", "Cancel");
+    guarded_action(tree, state, buttons, "SpriteImportApplyBtn", "Apply", draft.can_apply());
     tree.add_child(body, buttons);
+    for (i, error) in draft.diagnostics().enumerate() {
+        issue(tree, body, &format!("SpriteImportError_{i}"), &error, w - 20.0);
+    }
     if draft.importer == ImporterKind::Sprite {
         action(tree, state, body, "SpriteEditorOpenBtn", "Sprite Editor…");
     }
@@ -113,20 +171,18 @@ pub(crate) fn build(tree: &mut UiTree, state: &EditorState, path: &Path, w: f32,
     root
 }
 
-fn pivot(index: usize) -> [f32; 2] { [(index % 3) as f32 * 0.5, (index / 3) as f32 * 0.5] }
-
-pub(crate) fn draft_settings(state: &EditorState, path: &Path) -> SpriteImportSettings {
-    state.sprite_import.as_ref().filter(|draft| draft.path == path).map_or_else(|| SpriteImportDraft::load(path).settings, |draft| draft.settings.clone())
+fn import_field(tree: &mut UiTree, state: &EditorState, parent: UiNodeId, draft: &SpriteImportDraft, field: &str, label: &str, value: f32) {
+    let invalid = draft.field_raw(field);
+    edit_field(tree, state, parent, field, label, invalid.unwrap_or(&value.to_string()), invalid.is_some());
 }
 
-pub(crate) fn preview_image_rect(state: &EditorState, path: &Path, source: [u32; 2], view: [f32; 2], editor: bool) -> [f32; 4] {
-    let source = source.map(|side| side.max(1) as f32);
-    let fit = ((view[0] - 20.0).max(1.0) / source[0]).min((view[1] - 20.0).max(1.0) / source[1]);
+fn pivot(index: usize) -> [f32; 2] { [(index % 3) as f32 * 0.5, (index / 3) as f32 * 0.5] }
+
+pub(crate) fn preview_image_rect(state: &EditorState, path: &Path, source: [u32; 2], [width, height]: [f32; 2], editor: bool) -> [f32; 4] {
+    let view = UiRect { x: 0.0, y: 0.0, width, height };
     let draft = state.sprite_import.as_ref().filter(|draft| editor && draft.path == path);
-    let scale = draft.and_then(|draft| draft.zoom).unwrap_or(fit);
-    let [pan_x, pan_y] = draft.map_or([0.0; 2], |draft| draft.pan);
-    let [w, h] = source.map(|side| side * scale);
-    [(view[0] - w) * 0.5 + pan_x, (view[1] - h) * 0.5 + pan_y, w, h]
+    let transform = draft.map_or_else(|| PreviewCamera::default().transform(view, source, PREVIEW_INSET), |draft| draft.preview_transform(view));
+    transform.image(source)
 }
 
 pub(crate) fn picker_entries(id: &str) -> Option<Vec<MenuEntry>> {
@@ -140,10 +196,13 @@ pub(crate) fn handle_command(name: &str, state: &mut EditorState, app: &mut App)
     if crate::sprite_slice_editor::handle_command(name, state, app) { return true; }
     let Some(path) = state.selected_asset.clone().filter(|path| crate::canvas_ops::image_asset(path)) else { return false };
     if name == "SpriteEditorOpenBtn" {
-        let id = state.project_sprite_slice;
-        let draft = draft_mut(state, &path);
-        if draft.settings.slices.iter().any(|slice| slice.id == id) { draft.selected_slice = id; }
-        state.open_dock_panel("sprite_editor", "Sprite Editor", &["scene_view", "game_view"]);
+        let slice = state.project_sprite_slice;
+        if state.sprite_import.as_ref().is_some_and(|draft| draft.path() != path && draft.dirty()) {
+            use crate::sprite_authoring_ui::leave::{self, Leave};
+            leave::request(state, Leave::Open { path, slice });
+        } else {
+            open_editor(state, &path, slice);
+        }
         return true;
     }
     if picker_entries(name).is_some() {
@@ -153,89 +212,142 @@ pub(crate) fn handle_command(name: &str, state: &mut EditorState, app: &mut App)
     }
     if let Some(key) = name.strip_prefix("CanvasEdit_Import") {
         if state.focused_input == FocusedInput::InspectorCanvas && state.numeric_field.as_deref() == name.strip_prefix("CanvasEdit_") { return true; }
-        let settings = draft_settings(state, &path);
-        let current = match key { "Ppu" => settings.pixels_per_unit, "PivotX" => settings.pivot[0], "PivotY" => settings.pivot[1], _ => return false };
+        let Some(draft) = draft_mut(state, &path) else { return true };
+        let current = match key { "Ppu" => draft.settings.pixels_per_unit, "PivotX" => draft.settings.pivot[0], "PivotY" => draft.settings.pivot[1], _ => return false };
+        let value = draft.field_raw(name.strip_prefix("CanvasEdit_").unwrap()).map_or_else(|| current.to_string(), str::to_owned);
         state.focused_input = FocusedInput::InspectorCanvas;
         state.numeric_field = name.strip_prefix("CanvasEdit_").map(str::to_owned);
-        state.numeric_draft = current.to_string();
+        state.numeric_draft = value;
         state.canvas_replace_draft = true;
         return true;
     }
     if name == "SpriteImportRevertBtn" {
-        state.sprite_import = None;
+        if state.sprite_import.as_ref().is_some_and(|draft| draft.path() == path) { revert(state); }
         return true;
     }
     if name == "SpriteImportApplyBtn" {
-        apply_draft(state, &path);
+        crate::sprite_slice_editor::apply_checked(state, app, &path);
         return true;
     }
     let choice = name.strip_prefix("SpriteImportPick_").and_then(|rest| rest.rsplit_once('_')).and_then(|(picker, index)| Some((picker, index.parse::<usize>().ok()?)));
     if name != "SpriteSrgbToggle" && choice.is_none() { return false; }
-    let draft = draft_mut(state, &path);
+    let Some(draft) = draft_mut(state, &path) else { return true };
     match choice {
         Some(("SpriteTexTypePickBtn", index)) => {
             draft.importer = [ImporterKind::Sprite, ImporterKind::TextureColor, ImporterKind::TextureNormal][index.min(2)];
         }
         Some(("SpriteFilterPickBtn", index)) => { draft.settings.filter_mode = if index == 1 { SpriteFilterMode::Nearest } else { SpriteFilterMode::Linear }; }
-        Some(("SpritePivotPickBtn", index)) => { draft.settings.pivot = pivot(index.min(8)); }
+        Some(("SpritePivotPickBtn", index)) => {
+            draft.settings.pivot = pivot(index.min(8));
+            for field in ["ImportPivotX", "ImportPivotY"] { draft.field_result(field, "", None); }
+        }
         Some(("SpriteModePickBtn", index)) => { draft.settings.mode = if index == 1 { SpriteMode::Multiple } else { SpriteMode::Single }; }
         _ => draft.settings.srgb = !draft.settings.srgb,
     }
     true
 }
 
+pub(crate) fn open_editor(state: &mut EditorState, path: &Path, slice: u32) {
+    let Some(draft) = draft_mut(state, path) else { return };
+    if draft.settings.slices.iter().any(|item| item.id == slice) { draft.selected_slice = slice; }
+    if !state.dock.is_tab_active("sprite_editor") { state.open_dock_panel("sprite_editor", "Sprite Editor", &["scene_view", "game_view"]); }
+    state.focus_panel = crate::state::FocusPanel::SpriteEditor;
+    state.sprite_ui.target = None;
+    state.sprite_ui.properties_scroll = 0.0;
+    state.sprite_ui.list_scroll = 0.0;
+}
+
 pub(crate) fn commit_field(state: &mut EditorState, field: &str) -> bool {
     if crate::sprite_slice_editor::commit_field(state, field) { return true; }
     if !field.starts_with("Import") { return false; }
-    if let Some(path) = state.selected_asset.clone()
-        && let Ok(value) = state.numeric_draft.trim().parse::<f32>() && value.is_finite()
-    {
-        let draft = draft_mut(state, &path);
-        match field {
-            "ImportPpu" => draft.settings.pixels_per_unit = value.clamp(1.0, 100000.0),
-            "ImportPivotX" => draft.settings.pivot[0] = value.clamp(0.0, 1.0),
-            "ImportPivotY" => draft.settings.pivot[1] = value.clamp(0.0, 1.0),
-            _ => {}
+    let Some(path) = state.selected_asset.clone() else { return true };
+    let raw = state.numeric_draft.clone();
+    let Some(draft) = draft_mut(state, &path) else { return true };
+    let value = match field {
+        "ImportPpu" => raw.trim().parse::<f32>().ok().filter(|value| value.is_finite() && *value >= 1.0)
+            .ok_or_else(|| "Pixels Per Unit requires a finite value of at least 1 px/unit.".into()),
+        "ImportPivotX" => scalar(&raw, "Pivot X", 0.0..=1.0, ""),
+        "ImportPivotY" => scalar(&raw, "Pivot Y", 0.0..=1.0, ""),
+        _ => return false,
+    };
+    match value {
+        Ok(value) => {
+            match field {
+                "ImportPpu" => draft.settings.pixels_per_unit = value,
+                "ImportPivotX" => draft.settings.pivot[0] = value,
+                _ => draft.settings.pivot[1] = value,
+            }
+            draft.field_result(field, &raw, None);
         }
+        Err(reason) => draft.field_result(field, &raw, Some(reason)),
     }
     true
 }
 
 pub(crate) fn apply_draft(state: &mut EditorState, path: &Path) -> bool {
     let Some(draft) = state.sprite_import.as_ref().filter(|draft| draft.path == path) else { return false };
-    let result = (|| -> Result<(), Box<dyn std::error::Error>> {
-        if source_modified(path).is_none() || source_modified(path) != draft.source_modified { return Err("source changed on disk; reload the draft before applying".into()); }
-        if std::fs::read(AssetMeta::sidecar_path(path)).ok() != draft.original_meta { return Err("Sprite sidecar changed on disk; reload the draft before applying".into()); }
-        if draft.importer == ImporterKind::Sprite { draft.settings.validate(draft.source_size)?; }
-        let mut meta = crate::canvas_preview::asset_meta(path).unwrap_or_else(|| AssetMeta::for_path(&state.rel_path(path), ImporterKind::Sprite));
+    if !draft.can_apply() { return false; }
+    if !draft.dirty() && draft.original.as_ref().is_ok_and(|snapshot| snapshot.meta.is_some()) { return true; }
+    let result = (|| -> Result<(), String> {
+        let snapshot = draft.original.as_ref().map_err(Clone::clone)?;
+        snapshot.check(path)?;
+        let mut meta = snapshot.meta.clone().unwrap_or_else(|| AssetMeta::for_path(&state.rel_path(path), ImporterKind::Sprite));
         meta.importer = draft.importer;
         meta.sprite = draft.settings.clone();
         meta.texture.srgb = draft.settings.srgb && draft.importer != ImporterKind::TextureNormal;
         meta.texture.normal_map = draft.importer == ImporterKind::TextureNormal;
-        meta.write(path)?;
-        Ok(())
+        snapshot.check_sidecar(path)?;
+        meta.write(path).map_err(|err| format!("Save Sprite sidecar {}: {err}. Retry Apply.", AssetMeta::sidecar_path(path).display()))
     })();
     match result {
         Ok(()) => {
             let selected = draft.selected_slice;
             let mut loaded = SpriteImportDraft::load(path);
+            loaded.preview = draft.preview;
             if loaded.settings.slices.iter().any(|slice| slice.id == selected) { loaded.selected_slice = selected; }
+            loaded.show_border = draft.show_border;
             state.sprite_import = Some(loaded);
             state.refresh_assets();
             state.log("INFO", format!("Applied Sprite import settings to {}", state.rel_path(path)));
             true
         }
         Err(err) => {
-            state.sprite_import.as_mut().unwrap().error = Some(err.to_string());
+            let draft = state.sprite_import.as_mut().unwrap();
+            draft.save_error = Some(err.clone());
             state.log("ERR", format!("Sprite import settings: {err}"));
             false
         }
     }
 }
 
-fn draft_mut<'a>(state: &'a mut EditorState, path: &Path) -> &'a mut SpriteImportDraft {
+pub(crate) fn poll_disk(state: &mut EditorState) {
+    let Some(draft) = state.sprite_import.as_mut() else { return };
+    let stamps = disk_stamps(draft.path());
+    if stamps == draft.disk_stamps { return; }
+    draft.disk_stamps = stamps;
+    if let Ok(snapshot) = &draft.original { draft.disk_error = snapshot.check(draft.path()).err(); }
+}
+
+pub(crate) fn inspect(state: &mut EditorState, path: &Path) {
+    if !crate::canvas_ops::image_asset(path) { return; }
+    if state.selected_asset.as_deref() != Some(path) && state.sprite_import.as_ref().is_some_and(|draft| draft.path() == path && !draft.dirty()) {
+        revert(state);
+    } else { draft_mut(state, path); }
+}
+
+pub(crate) fn revert(state: &mut EditorState) {
+    let Some(draft) = state.sprite_import.take() else { return };
+    let mut loaded = SpriteImportDraft::load(draft.path());
+    loaded.preview = draft.preview;
+    loaded.show_border = draft.show_border;
+    if loaded.settings.slices.iter().any(|slice| slice.id == draft.selected_slice) { loaded.selected_slice = draft.selected_slice; }
+    state.sprite_import = Some(loaded);
+}
+
+fn draft_mut<'a>(state: &'a mut EditorState, path: &Path) -> Option<&'a mut SpriteImportDraft> {
     if state.sprite_import.as_ref().is_none_or(|draft| draft.path != path) {
+        if state.sprite_import.as_ref().is_some_and(SpriteImportDraft::dirty) { return None; }
         state.sprite_import = Some(SpriteImportDraft::load(path));
     }
-    state.sprite_import.as_mut().unwrap()
+    state.sprite_import.as_mut()
 }

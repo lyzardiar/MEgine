@@ -43,6 +43,7 @@ pub fn attach_active_modal(
         ActiveModal::ProjectSettings => ("Project Settings", ic::SETTINGS, 720.0f32, 470.0f32),
         ActiveModal::BuildSettings => ("Build Settings", ic::PACKAGE, 620.0f32, 430.0f32),
         ActiveModal::UndoHistory => ("Undo History", ic::HISTORY, 460.0f32, 430.0f32),
+        ActiveModal::SpriteDraftLeave => ("Unsaved Sprite Changes", ic::SETTINGS, 460.0f32, 260.0f32),
         ActiveModal::None => return,
     };
     let mw = mw.min((win_w - 40.0).max(320.0));
@@ -87,6 +88,7 @@ pub fn attach_active_modal(
         ActiveModal::ProjectSettings => build_project_settings(tree, dlg, app, state, mw, body_h),
         ActiveModal::BuildSettings => build_build_settings(tree, dlg, state, mw, body_h),
         ActiveModal::UndoHistory => build_undo_history(tree, dlg, app, state, mw, body_h),
+        ActiveModal::SpriteDraftLeave => crate::sprite_draft_leave::build(tree, dlg, state, mw),
         ActiveModal::None => {}
     }
 

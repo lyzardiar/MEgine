@@ -87,7 +87,10 @@ mod scene_ops;
 mod script_debug_ui;
 mod sprite_importer;
 mod sprite_atlas_ui;
+mod sprite_authoring_ui;
 mod sprite_slice_editor;
+mod sprite_draft_feedback;
+mod sprite_draft_leave;
 mod state;
 mod theme_ext;
 mod rule_tile_actions;
@@ -412,7 +415,7 @@ impl NativeEditorRunner {
                     let size = window.inner_size();
                     size.width == 0 || size.height == 0 || window.is_minimized() == Some(true)
                 }) {
-                    if self.editor_state.game_input.captured { self.editor_state.sync_game_slot(&mut self.app, me_ui::UiRect::default()); }
+                    if self.last_tree.is_some() || self.editor_state.game_input.captured { self.sync_game_layout([0; 2]); }
                     self.sync_game_text_window();
                     self.editor_state.play_clock = None;
                     return;

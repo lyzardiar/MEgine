@@ -278,6 +278,7 @@ pub enum ActiveModal {
     ProjectSettings,
     BuildSettings,
     UndoHistory,
+    SpriteDraftLeave,
 }
 
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]

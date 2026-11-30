@@ -121,8 +121,14 @@ impl SpriteImportSettings {
 
     /// Validate the editable source and the entire stable sub-asset table.
     pub fn validate(&self, size: [u32; 2]) -> Result<(), AssetError> {
-        if !self.pixels_per_unit.is_finite() || self.pixels_per_unit < 1.0 || !valid_pivot(self.pivot) || !valid_border(self.border, size) {
-            return Err(AssetError::InvalidSprite("invalid source PPU, Pivot or Border".into()));
+        if !self.pixels_per_unit.is_finite() || self.pixels_per_unit < 1.0 {
+            return Err(AssetError::InvalidSprite(format!("Pixels Per Unit is {}; enter a finite value of at least 1 px/unit", self.pixels_per_unit)));
+        }
+        if !valid_pivot(self.pivot) {
+            return Err(AssetError::InvalidSprite(format!("Source Pivot {:?} requires X and Y in 0–1", self.pivot)));
+        }
+        if !valid_border(self.border, size) {
+            return Err(AssetError::InvalidSprite(format!("Source Border {:?} px requires nonnegative finite values and opposite edges within {} × {} px", self.border, size[0], size[1])));
         }
         self.validate_slices(size)
     }
@@ -141,7 +147,7 @@ impl SpriteImportSettings {
                 return Err(AssetError::InvalidSprite(format!("invalid or duplicate slice ID {} (next_slice_id {})", slice.id, self.next_slice_id)));
             }
             if slice.name.trim().is_empty() || !names.insert(slice.name.trim()) {
-                return Err(AssetError::InvalidSprite(format!("blank or duplicate slice name {:?}", slice.name)));
+                return Err(AssetError::InvalidSprite(format!("Slice #{} Name {:?} is blank or already in use", slice.id, slice.name)));
             }
             self.slice_region(slice, size)?;
         }
@@ -168,8 +174,14 @@ impl SpriteImportSettings {
         if w == 0 || h == 0 || x.checked_add(w).is_none_or(|right| right > size[0]) || y.checked_add(h).is_none_or(|bottom| bottom > size[1]) {
             return Err(AssetError::InvalidSprite(format!("slice {} rect {:?} is outside source {:?}", slice.id, slice.rect_px, size)));
         }
-        if !self.pixels_per_unit.is_finite() || self.pixels_per_unit < 1.0 || !valid_pivot(pivot) || !valid_border(border, [w, h]) {
-            return Err(AssetError::InvalidSprite(format!("slice {} has invalid PPU, Pivot or Border", slice.id)));
+        if !valid_pivot(pivot) {
+            return Err(AssetError::InvalidSprite(format!("Slice #{} Pivot {pivot:?} requires X and Y in 0–1", slice.id)));
+        }
+        if !valid_border(border, [w, h]) {
+            return Err(AssetError::InvalidSprite(format!("Slice #{} Border {border:?} px requires nonnegative finite values and opposite edges within {w} × {h} px", slice.id)));
+        }
+        if !self.pixels_per_unit.is_finite() || self.pixels_per_unit < 1.0 {
+            return Err(AssetError::InvalidSprite(format!("Slice #{} requires a finite value of at least 1 px/unit", slice.id)));
         }
         Ok(SpriteRegion { rect_px: slice.rect_px, pixels_per_unit: self.pixels_per_unit, pivot, border, filter_mode: self.filter_mode })
     }

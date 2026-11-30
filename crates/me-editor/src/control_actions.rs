@@ -84,6 +84,7 @@ pub(crate) fn inspect_asset(state: &mut EditorState, path: PathBuf) {
     state.rule_tile.show_inspector = crate::rule_tile_actions::is_asset(&path);
     crate::rule_tile_actions::inspect(state, &path);
     crate::sprite_atlas_ui::inspect(state, &path);
+    crate::sprite_importer::inspect(state, &path);
     state.selected_asset = Some(path);
     state.project_sprite_slice = 0;
 }
@@ -106,6 +107,7 @@ pub fn handle_unity_command(
     app: &mut App,
     mut renderer: Option<&mut SceneRenderer>,
 ) -> bool {
+    if crate::sprite_draft_leave::command(name, state, app, renderer.as_deref_mut()) || crate::sprite_draft_leave::guard_command(name, state) { return true; }
     if crate::script_debug_ui::command(state, name) { return true; }
     if crate::rule_tile_actions::command(name, state, app) || crate::lighting_2d_actions::command(name, state, app) { return true; }
     if crate::inspector_particle_2d::handle(name, state, app) || crate::tile_palette::command(name, state, app)
@@ -381,6 +383,14 @@ pub fn handle_unity_command(
 
 fn handle_dock_widget_command(name: &str, state: &mut EditorState) -> bool {
     let closing = name.starts_with("DockClose_") || name.starts_with("FloatClose_") || name == "DockCtx_Close";
+    let target = if name == "DockCtx_Close" { state.context_dock_target.clone() }
+        else if let Some(window) = name.strip_prefix("FloatClose_") { Some((format!("f{window}_r"), 0)) }
+        else { parse_dock_tab_id(name, "DockClose_") };
+    if let Some((path, index)) = target && state.dock.get_tab(&path, index).is_some_and(|tab| tab.id == "sprite_editor") {
+        use crate::sprite_authoring_ui::leave::{self, Leave};
+        leave::request(state, Leave::Close);
+        return true;
+    }
     let palette_was_open = closing && state.dock.is_tab_present("tile_palette");
     let result = route_dock_widget_command(name, state);
     if palette_was_open && !state.dock.is_tab_present("tile_palette") { state.tile_brush.deactivate("Tile Palette closed"); }
@@ -473,6 +483,7 @@ pub fn route_dynamic_click(
     app: &mut App,
     renderer: Option<&mut SceneRenderer>,
 ) {
+    if crate::sprite_draft_leave::guard_dynamic(other, dbl, state) { return; }
     match other {
         "Fold_Hierarchy" => { state.fold_hierarchy = !state.fold_hierarchy; return; }
         "Fold_SceneRoot" => { toggle_set(&mut state.collapsed_nodes, SCENE_ROOT_KEY); return; }

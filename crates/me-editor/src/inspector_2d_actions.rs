@@ -400,15 +400,34 @@ pub(crate) fn tab_field(state: &mut EditorState, app: &mut App, reverse: bool) -
     true
 }
 
+pub(crate) const PIXEL_CAMERA_FIELDS: [&str; 3] = ["CamPixelRefX", "CamPixelRefY", "CamPixelPpu"];
+pub(crate) const PIXEL_CAMERA_FIELD_ERROR: &str = "Enter an integer from 1 to 4096.";
+
+pub(crate) fn pixel_camera_value(input: &str) -> Option<u32> {
+    input.trim().parse::<u32>().ok().filter(|value| (1..=4096).contains(value))
+}
+
 pub(crate) fn commit_field(state: &mut EditorState, app: &mut App) {
     if crate::inspector_tilemap::commit_field(state, app) { return; }
     if crate::physics_2d::commit_field(state, app, true) { return; }
     state.focused_input = FocusedInput::None;
     let Some(field) = state.numeric_field.take() else { return };
     state.canvas_replace_draft = false;
+    if crate::sprite_authoring_ui::unchanged_input(state, &field) { return; }
     if crate::lighting_2d_actions::commit_field(state, app, &field) { return; }
     if crate::timeline_2d_actions::commit_field(state, app, &field) || crate::sprite_importer::commit_field(state, &field) || crate::sprite_atlas_ui::commit_field(state, &field) { return; }
     let Some(entity) = state.inspected_entity() else { return };
+    if PIXEL_CAMERA_FIELDS.contains(&field.as_str()) {
+        if let Some((_, Edit::Camera(Some(camera)))) = field_edit(&app.world, entity, &field, Some(&state.numeric_draft)) {
+            if app.world.get::<Camera3D>(entity).and_then(|original| original.pixel_perfect_2d) != camera.pixel_perfect_2d {
+                edit_components(state, app, entity, "Edit Pixel Perfect 2D", [Edit::Camera(Some(camera))]);
+            }
+        } else if app.world.get::<Camera3D>(entity).is_some_and(|camera| camera.pixel_perfect_2d.is_some()) {
+            state.numeric_field = Some(field);
+            state.focused_input = FocusedInput::InspectorCanvas;
+        }
+        return;
+    }
     let draft = state.numeric_draft.clone();
     if groups::commit_field(state, app, entity, &field, &draft) || groups::edit_action_field(state, app, entity, &field, &draft) { return; }
     if crate::inspector_canvas_control_actions::edit_field(state, app, entity, &field, &draft) { return; }
@@ -422,8 +441,6 @@ pub(crate) fn commit_field(state: &mut EditorState, app: &mut App) {
     } else if field == "RectRotZ" {
         state.numeric_field = Some(field);
         state.focused_input = FocusedInput::InspectorCanvas;
-    } else if field.starts_with("CamPixel") && state.numeric_draft.trim().parse::<u32>().ok().is_none_or(|value| !(1..=4096).contains(&value)) {
-        state.log("WARN", "Pixel Perfect 2D values require an integer from 1 to 4096");
     }
 }
 
@@ -484,7 +501,7 @@ fn field_edit(world: &World, entity: Entity, field: &str, draft: Option<&str>) -
             let settings = camera.pixel_perfect_2d.as_mut()?;
             let value = if field == "CamPixelPpu" { &mut settings.assets_pixels_per_unit } else { &mut settings.reference_resolution[axis] };
             let old = value.to_string();
-            if let Some(input) = draft { *value = input.trim().parse::<u32>().ok().filter(|value| (1..=4096).contains(value))?; }
+            if let Some(input) = draft { *value = pixel_camera_value(input)?; }
             (old, Edit::Camera(Some(camera)))
         }
         "SpriteSizeX" | "SpriteSizeY" => {
