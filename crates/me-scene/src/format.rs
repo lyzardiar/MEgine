@@ -20,6 +20,9 @@ use std::collections::HashMap;
 use std::path::Path;
 
 mod legacy;
+mod tilemap;
+#[cfg(test)]
+mod tilemap_tests;
 #[cfg(test)]
 mod layout_tests;
 #[cfg(test)]
@@ -29,13 +32,17 @@ mod tests;
 
 pub use me_render::Camera3D as SerializedCamera3D;
 pub use me_render::SpriteRenderer as SerializedSpriteRenderer;
+pub use tilemap::{SerializedGrid2D, SerializedGridLayout2D, SerializedTileCell, SerializedTileChunk, SerializedTileRef, SerializedTilemap};
+pub(crate) use tilemap::validate_tile_ref;
+use me_ecs::tilemap::{Grid2D, Tilemap};
 pub type SerializedRectTransform = RectTransform;
 pub type SerializedUiImage = UiImage;
 pub type SerializedUiText = UiText;
 pub type SerializedUiButton = UiButton;
 
-pub const SCENE_SCHEMA_VERSION: u32 = 8;
-const SCENE_BIN_MAGIC: &[u8; 8] = b"MSCENE08";
+pub const SCENE_SCHEMA_VERSION: u32 = 9;
+const SCENE_BIN_MAGIC: &[u8; 8] = b"MSCENE09";
+const SCENE_BIN_MAGIC_V8: &[u8; 8] = b"MSCENE08";
 const SCENE_BIN_MAGIC_V7: &[u8; 8] = b"MSCENE07";
 const SCENE_BIN_MAGIC_V6: &[u8; 8] = b"MSCENE06";
 const SCENE_BIN_MAGIC_V5: &[u8; 8] = b"MSCENE05";
@@ -180,6 +187,10 @@ pub struct EntityRecord {
     pub layout_group: Option<UiLayoutGroup>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub layout_element: Option<UiLayoutElement>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub grid_2d: Option<SerializedGrid2D>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub tilemap: Option<SerializedTilemap>,
 }
 
 #[derive(
@@ -219,6 +230,8 @@ pub enum SceneFormatError {
     Binary(String),
     #[error("unsupported scene schema version {0}")]
     UnsupportedVersion(u32),
+    #[error("entity {entity}: {reason}")]
+    InvalidTilemap { entity: u64, reason: String },
 }
 
 type SceneRecordData = (
@@ -325,6 +338,8 @@ fn snapshot_record(world: &World, row: <SceneRecordData as QueryData>::Item<'_, 
         animation_player_2d: animation.map(|player| player.serialize(world)),
         layout_group: layout_group.copied(),
         layout_element: layout_element.copied(),
+        grid_2d: world.get::<Grid2D>(e).copied().map(Into::into),
+        tilemap: world.get::<Tilemap>(e).map(Into::into),
     };
     if let Some(runtime) = world.get_resource::<AnimationRuntime2D>() { runtime.capture_authored_channels(e, &mut record); }
     (key, record)
@@ -332,6 +347,15 @@ fn snapshot_record(world: &World, row: <SceneRecordData as QueryData>::Item<'_, 
 
 /// Clear scene entities in `World` and restore from a `SceneAsset` snapshot.
 pub fn restore_scene_snapshot(world: &mut World, scene: &SceneAsset) -> HashMap<u64, Entity> {
+    try_restore_scene_snapshot(world, scene).unwrap_or_else(|err| {
+        tracing::warn!(%err, "scene snapshot restore rejected");
+        HashMap::new()
+    })
+}
+
+/// Validate all Tilemap records before replacing any part of the current scene.
+pub fn try_restore_scene_snapshot(world: &mut World, scene: &SceneAsset) -> Result<HashMap<u64, Entity>, SceneFormatError> {
+    let tilemaps = tilemap::prepare_records(&scene.entities)?;
     AnimationRuntime2D::stop(world);
     let existing: Vec<Entity> = world
         .query_filtered::<Entity, With<LocalTransform>>()
@@ -348,7 +372,7 @@ pub fn restore_scene_snapshot(world: &mut World, scene: &SceneAsset) -> HashMap<
             time.reset();
         }
     }
-    spawn_records(world, &scene.entities, scene.schema_version, None, None)
+    Ok(spawn_prepared_records(world, &scene.entities, scene.schema_version, None, None, tilemaps))
 }
 
 pub fn instantiate_prefab(
@@ -357,7 +381,13 @@ pub fn instantiate_prefab(
     root_offset: Vec3,
     overrides: &[PrefabOverride],
 ) -> Vec<Entity> {
-    let map = spawn_records(world, &prefab.entities, prefab.schema_version, Some(root_offset), None);
+    let map = match spawn_records(world, &prefab.entities, prefab.schema_version, Some(root_offset), None) {
+        Ok(map) => map,
+        Err(err) => {
+            tracing::warn!(%err, "prefab instantiation rejected");
+            return Vec::new();
+        }
+    };
     for ov in overrides {
         for &e in map.values() {
             let matches = world
@@ -386,12 +416,24 @@ pub(crate) fn spawn_records(
     schema_version: u32,
     root_offset: Option<Vec3>,
     external_targets: Option<&HashMap<u64, Entity>>,
+) -> Result<HashMap<u64, Entity>, SceneFormatError> {
+    let tilemaps = tilemap::prepare_records(records)?;
+    Ok(spawn_prepared_records(world, records, schema_version, root_offset, external_targets, tilemaps))
+}
+
+fn spawn_prepared_records(
+    world: &mut World,
+    records: &[EntityRecord],
+    schema_version: u32,
+    root_offset: Option<Vec3>,
+    external_targets: Option<&HashMap<u64, Entity>>,
+    tilemaps: Vec<Option<Tilemap>>,
 ) -> HashMap<u64, Entity> {
     let mut id_map = HashMap::with_capacity(records.len());
     let mut legacy_siblings = HashMap::new();
-    for (ordinal, rec) in records.iter().enumerate() {
+    for (ordinal, (rec, tilemap)) in records.iter().zip(tilemaps).enumerate() {
         let sibling_index = if schema_version == 2 { next_legacy_index(&mut legacy_siblings, rec.parent_id) } else { rec.sibling_index };
-        let entity = spawn_record(world, rec, sibling_index, Some(ordinal), root_offset.filter(|_| rec.parent_id.is_none()));
+        let entity = spawn_record(world, rec, sibling_index, Some(ordinal), root_offset.filter(|_| rec.parent_id.is_none()), tilemap);
         id_map.insert(rec.stable_id, entity);
     }
     for rec in records {
@@ -412,7 +454,7 @@ pub(crate) fn spawn_records(
     id_map
 }
 
-pub(crate) fn spawn_record(world: &mut World, rec: &EntityRecord, sibling_index: u32, ordinal: Option<usize>, offset: Option<Vec3>) -> Entity {
+pub(crate) fn spawn_record(world: &mut World, rec: &EntityRecord, sibling_index: u32, ordinal: Option<usize>, offset: Option<Vec3>, tilemap: Option<Tilemap>) -> Entity {
     let mut translation = Vec3::from_array(rec.translation);
     if let Some(offset) = offset { translation += offset; }
     let mut cmd = world.spawn((
@@ -483,6 +525,8 @@ pub(crate) fn spawn_record(world: &mut World, rec: &EntityRecord, sibling_index:
     if let Some(tilemap) = rec.tilemap_collider_2d { cmd.insert(tilemap); }
     if let Some(group) = rec.layout_group { cmd.insert(group); }
     if let Some(element) = rec.layout_element { cmd.insert(element); }
+    if let Some(grid) = rec.grid_2d { cmd.insert(Grid2D::from(grid)); }
+    if let Some(tilemap) = tilemap { cmd.insert(tilemap); }
     cmd.id()
 }
 
@@ -496,7 +540,7 @@ fn next_legacy_index(siblings: &mut HashMap<Option<u64>, u32>, parent_id: Option
 fn upgrade_scene(mut scene: SceneAsset) -> Result<SceneAsset, SceneFormatError> {
     match scene.schema_version {
         SCENE_SCHEMA_VERSION => {}
-        3..=7 => scene.schema_version = SCENE_SCHEMA_VERSION,
+        3..=8 => scene.schema_version = SCENE_SCHEMA_VERSION,
         2 => {
             let mut siblings = HashMap::new();
             for record in &mut scene.entities {
@@ -521,15 +565,24 @@ fn upgrade_scene(mut scene: SceneAsset) -> Result<SceneAsset, SceneFormatError> 
             }
         }
     }
+    tilemap::validate_records(&scene.entities)?;
     Ok(scene)
 }
 
 fn scene_for_save(scene: &SceneAsset) -> Result<Cow<'_, SceneAsset>, SceneFormatError> {
     let normalize = scene.entities.iter().any(|record| record.rect_transform.is_some_and(RectTransform::rotation_needs_normalization));
-    if scene.schema_version == SCENE_SCHEMA_VERSION && !normalize && scene.entities.iter().all(|record| record.animation_player_2d.is_none()) { return Ok(Cow::Borrowed(scene)); }
+    if scene.schema_version == SCENE_SCHEMA_VERSION && !normalize
+        && scene.entities.iter().all(|record| record.animation_player_2d.is_none())
+    {
+        tilemap::validate_records(&scene.entities)?;
+        if scene.entities.iter().all(|record| record.tilemap.as_ref().is_none_or(SerializedTilemap::is_canonical)) {
+            return Ok(Cow::Borrowed(scene));
+        }
+    }
     let mut scene = upgrade_scene(scene.clone())?;
     for record in &mut scene.entities {
         record.rect_transform = record.rect_transform.map(RectTransform::normalized);
+        if let Some(tilemap) = &mut record.tilemap { tilemap.canonicalize(); }
     }
     Ok(Cow::Owned(scene))
 }
@@ -563,6 +616,9 @@ pub fn save_scene_bin(path: &Path, scene: &SceneAsset) -> Result<(), SceneFormat
 
 pub fn load_scene_bin(path: &Path) -> Result<SceneAsset, SceneFormatError> {
     let bytes = std::fs::read(path)?;
+    if let Some(payload) = bytes.strip_prefix(SCENE_BIN_MAGIC_V8) {
+        return upgrade_scene(legacy::decode_bin_v8(payload)?);
+    }
     if let Some(payload) = bytes.strip_prefix(SCENE_BIN_MAGIC_V7) {
         return upgrade_scene(legacy::decode_bin_v7(payload)?);
     }

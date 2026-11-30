@@ -1,14 +1,17 @@
-use super::{TxError, rebind_entity};
+use super::{TxError, rebind_entity, tilemap_transaction::TileNode};
 use crate::format::{EntityRecord, capture_entity_record, spawn_record};
 use crate::{AnimationPlayer2D, RuntimeAnimationTarget2D, RuntimeCanvasCameraBinding, SiblingOrdinal, UiCanvas};
 use bevy_ecs::prelude::*;
 use me_ecs::ParentEntity;
+use me_ecs::tilemap::Tilemap;
+use me_ecs::LocalTransform;
 use std::collections::HashMap;
 
 #[derive(Clone, Debug)]
 pub(super) struct RemovedEntity {
     entity: Entity,
     record: EntityRecord,
+    tilemap: Option<Tilemap>,
     ordinal: Option<usize>,
     camera_binding: RuntimeCanvasCameraBinding,
     referencing_canvases: Vec<(Entity, u64)>,
@@ -19,7 +22,9 @@ pub(super) struct RemovedEntity {
 
 impl RemovedEntity {
     pub(super) fn remove(world: &mut World, entity: Entity) -> Result<Self, TxError> {
-        let record = capture_entity_record(world, entity).ok_or(TxError::UnknownEntity(entity.to_bits()))?;
+        if world.get::<LocalTransform>(entity).is_none() { return Err(TxError::UnknownEntity(entity.to_bits())); }
+        let tilemap = world.entity_mut(entity).take::<Tilemap>();
+        let record = capture_entity_record(world, entity).expect("entity with LocalTransform");
         let ordinal = world.get::<SiblingOrdinal>(entity).map(|order| order.0);
         let camera_binding = world.get::<UiCanvas>(entity).map_or(RuntimeCanvasCameraBinding::Unassigned, |canvas| canvas.camera_binding);
         let mut canvases = world.query::<(Entity, &mut UiCanvas)>();
@@ -39,11 +44,21 @@ impl RemovedEntity {
         let children = world.query::<(Entity, &ParentEntity)>().iter(world)
             .filter_map(|(child, parent)| (parent.0 == entity).then_some(child)).collect();
         world.despawn(entity);
-        Ok(Self { entity, record, ordinal, camera_binding, referencing_canvases, animation, animation_slots, children })
+        Ok(Self { entity, record, tilemap, ordinal, camera_binding, referencing_canvases, animation, animation_slots, children })
+    }
+
+    pub(super) fn tile_state(&self) -> (Entity, TileNode, Option<&Tilemap>, &[Entity]) {
+        let record = &self.record;
+        let node = TileNode {
+            parent: record.parent_id.and_then(Entity::try_from_bits),
+            local: Some(LocalTransform { translation: record.translation, rotation: record.rotation, scale: record.scale, ..LocalTransform::IDENTITY }),
+            active: record.active, grid: record.grid_2d.map(Into::into), enabled: self.tilemap.as_ref().map(|map| map.enabled),
+        };
+        (self.entity, node, self.tilemap.as_ref(), &self.children)
     }
 
     pub(super) fn restore(self, world: &mut World) -> (Entity, Entity) {
-        let restored = spawn_record(world, &self.record, self.record.sibling_index, self.ordinal, None);
+        let restored = spawn_record(world, &self.record, self.record.sibling_index, self.ordinal, None, self.tilemap);
         if let Some(parent) = self.record.parent_id {
             world.entity_mut(restored).insert(ParentEntity(Entity::from_bits(parent)));
         }
