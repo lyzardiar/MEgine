@@ -1,0 +1,13 @@
+(
+    schema_version: 2,
+    guid: ((211, 14, 94, 201, 132, 52, 80, 75, 154, 129, 180, 22, 125, 97, 61, 28)),
+    importer: Sprite,
+    sprite: (
+        pixels_per_unit: 8.0, filter_mode: Nearest, srgb: true,
+        mode: Multiple, next_slice_id: 8,
+        slices: [
+            (id: 3, name: "Red", rect_px: (0, 0, 8, 8)),
+            (id: 7, name: "Blue", rect_px: (8, 0, 8, 8)),
+        ],
+    ),
+)

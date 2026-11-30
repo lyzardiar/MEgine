@@ -1,0 +1,83 @@
+(
+    schema_version: 6,
+    name: "Main",
+    entities: [
+        (
+            stable_id: 1, name: "MainCamera2D", tag: "MainCamera", parent_id: None, sibling_index: 0,
+            translation: (0.0, 0.0, 10.0),
+            rotation: (0.0, 0.0, 0.0, 1.0),
+            scale: (1.0, 1.0, 1.0),
+            camera: Some((
+                projection: Orthographic, orthographic_size: 11.25,
+                clear_flags: SolidColor, clear_color: (0.0, 0.0, 0.0, 1.0),
+                fov_y_degrees: 60.0, near: 0.1, far: 100.0, active: true,
+            )),
+        ),
+        (
+            stable_id: 2, name: "Grid", tag: "", parent_id: None, sibling_index: 1,
+            translation: (0.0, 0.0, 0.0),
+            rotation: (0.0, 0.0, 0.0, 1.0),
+            scale: (1.0, 1.0, 1.0),
+            grid_2d: Some((layout: Rectangular, cell_size: (1.0, 1.0))),
+        ),
+        (
+            stable_id: 3, name: "Base", tag: "", parent_id: Some(2), sibling_index: 0,
+            translation: (0.0, 0.0, 0.0),
+            rotation: (0.0, 0.0, 0.0, 1.0),
+            scale: (1.0, 1.0, 1.0),
+            tilemap: Some((
+                enabled: true, sorting_layer: "Default", order_in_layer: -1,
+                color: (1.0, 1.0, 1.0, 1.0),
+                tiles: [
+                    (tile_guid: ((63, 45, 242, 109, 239, 228, 90, 140, 144, 227, 163, 35, 220, 162, 155, 197)), tile_path: "assets/tilemap-grid/Tiles/Red.tile.ron"),
+                    (tile_guid: ((230, 13, 58, 110, 175, 140, 84, 146, 161, 126, 237, 234, 36, 91, 194, 153)), tile_path: "assets/tilemap-grid/Tiles/Blue.tile.ron"),
+                ],
+                chunks: [
+                    (coord: (-2, 0), cells: [(index: 15, tile_index: 1)]),
+                    (coord: (-1, 0), cells: [(index: 0, tile_index: 0), (index: 15, tile_index: 1)]),
+                    (coord: (0, 0), cells: [(index: 0, tile_index: 0), (index: 15, tile_index: 1)]),
+                    (coord: (1, 0), cells: [(index: 0, tile_index: 0)]),
+                    (coord: (20, 0), cells: [(index: 0, tile_index: 0)]),
+                ],
+            )),
+        ),
+        (
+            stable_id: 4, name: "Front", tag: "", parent_id: Some(2), sibling_index: 1,
+            translation: (0.0, 0.0, 0.0),
+            rotation: (0.0, 0.0, 0.0, 1.0),
+            scale: (1.0, 1.0, 1.0),
+            tilemap: Some((
+                enabled: true, sorting_layer: "Default", order_in_layer: 1,
+                color: (1.0, 1.0, 1.0, 1.0),
+                tiles: [
+                    (tile_guid: ((63, 45, 242, 109, 239, 228, 90, 140, 144, 227, 163, 35, 220, 162, 155, 197)), tile_path: "assets/tilemap-grid/Tiles/Red.tile.ron"),
+                ],
+                chunks: [
+                    (coord: (0, 0), cells: [(index: 15, tile_index: 0)]),
+                ],
+            )),
+        ),
+        (
+            stable_id: 5, name: "GreenAtZero", tag: "", parent_id: None, sibling_index: 2,
+            translation: (0.5, 0.5, 0.0),
+            rotation: (0.0, 0.0, 0.0, 1.0),
+            scale: (1.0, 1.0, 1.0),
+            sprite: Some((
+                sprite_guid: Some(((196, 56, 207, 188, 107, 86, 80, 86, 152, 36, 180, 197, 205, 168, 192, 86))), sprite_path: "assets/tilemap-grid/Textures/Green.png",
+                sprite_slice_id: 0, draw_mode: Simple,
+                color: (1.0, 1.0, 1.0, 1.0), sorting_layer: "Default", order_in_layer: 0,
+            )),
+        ),
+        (
+            stable_id: 6, name: "GreenAtFifteen", tag: "", parent_id: None, sibling_index: 3,
+            translation: (15.5, 0.5, 0.0),
+            rotation: (0.0, 0.0, 0.0, 1.0),
+            scale: (1.0, 1.0, 1.0),
+            sprite: Some((
+                sprite_guid: Some(((196, 56, 207, 188, 107, 86, 80, 86, 152, 36, 180, 197, 205, 168, 192, 86))), sprite_path: "assets/tilemap-grid/Textures/Green.png",
+                sprite_slice_id: 0, draw_mode: Simple,
+                color: (1.0, 1.0, 1.0, 1.0), sorting_layer: "Default", order_in_layer: 0,
+            )),
+        ),
+    ],
+)
