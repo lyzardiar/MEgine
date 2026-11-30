@@ -34,6 +34,9 @@ use binary::SCENE_BIN_MAGIC;
 #[cfg(test)]
 mod control_tests;
 mod scripts;
+mod lighting_2d;
+#[cfg(test)]
+mod lighting_2d_tests;
 #[cfg(test)]
 mod layout_tests;
 #[cfg(test)]
@@ -44,7 +47,7 @@ mod script_tests;
 mod tests;
 
 pub use me_render::Camera3D as SerializedCamera3D;
-pub use me_render::SpriteRenderer as SerializedSpriteRenderer;
+pub use me_render::{Light2D as SerializedLight2D, ShadowCaster2D as SerializedShadowCaster2D, SpriteRenderer as SerializedSpriteRenderer};
 pub use tilemap::{SerializedGrid2D, SerializedGridLayout2D, SerializedTileCell, SerializedTileChunk, SerializedTileRef, SerializedTilemap};
 pub(crate) use tilemap::validate_tile_ref;
 use me_ecs::tilemap::{Grid2D, Tilemap};
@@ -54,7 +57,7 @@ pub type SerializedUiText = UiText;
 pub type SerializedUiButton = UiButton;
 pub type SerializedRectMask2D = RectMask2D;
 
-pub const SCENE_SCHEMA_VERSION: u32 = 11;
+pub const SCENE_SCHEMA_VERSION: u32 = 12;
 
 #[derive(Component, Clone, Debug, Default, Eq, PartialEq, Serialize, Deserialize)]
 pub struct SceneName(pub String);
@@ -209,6 +212,9 @@ pub struct EntityRecord {
     /// Omitted if the next ID can be inferred from the surviving slots.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub scripts_next_slot_id: Option<u32>,
+    pub light_2d: Option<SerializedLight2D>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub shadow_caster_2d: Option<SerializedShadowCaster2D>,
 }
 
 #[derive(
@@ -374,6 +380,8 @@ fn snapshot_record(world: &World, row: <SceneRecordData as QueryData>::Item<'_, 
         ui_input_field: input.cloned().map(|input| input.map_bindings(control_binding)),
         scripts: Vec::new(),
         scripts_next_slot_id: None,
+        light_2d: world.get::<SerializedLight2D>(e).cloned(),
+        shadow_caster_2d: world.get::<SerializedShadowCaster2D>(e).cloned(),
     };
     if let Some(scripts) = world.get::<ScriptComponents>(e) { record.capture_scripts(scripts, target_id); }
     if let Some(runtime) = world.get_resource::<AnimationRuntime2D>() { runtime.capture_authored_channels(e, &mut record); }
@@ -568,6 +576,8 @@ pub(crate) fn spawn_record(world: &mut World, rec: &EntityRecord, sibling_index:
         });
     }
     if let Some(sprite) = &rec.sprite { cmd.insert(sprite.clone()); }
+    if let Some(light) = &rec.light_2d { cmd.insert(light.clone()); }
+    if let Some(caster) = &rec.shadow_caster_2d { cmd.insert(caster.clone()); }
     if let Some(ordinal) = ordinal { cmd.insert(SiblingOrdinal(ordinal)); }
     if let Some(rect) = rec.rect_transform { cmd.insert(rect.normalized()); }
     if let Some(canvas) = rec.ui_canvas { cmd.insert(canvas.into_components()); }
@@ -623,13 +633,14 @@ fn upgrade_scene(mut scene: SceneAsset) -> Result<SceneAsset, SceneFormatError> 
     }
     tilemap::validate_records(&scene.entities)?;
     scene.normalize_script_records();
+    scene.entities.iter_mut().for_each(lighting_2d::normalize_layer_masks);
     Ok(scene)
 }
 
 fn scene_for_save(scene: &SceneAsset) -> Result<Cow<'_, SceneAsset>, SceneFormatError> {
     let normalize = scene.entities.iter().any(|record| record.rect_transform.is_some_and(RectTransform::rotation_needs_normalization));
     if scene.schema_version == SCENE_SCHEMA_VERSION && !normalize
-        && scene.entities.iter().all(|record| record.animation_player_2d.is_none() && !record.has_scripts())
+        && scene.entities.iter().all(|record| record.animation_player_2d.is_none() && !record.has_scripts() && !lighting_2d::needs_mask_normalization(record))
     {
         tilemap::validate_records(&scene.entities)?;
         if scene.entities.iter().all(|record| record.tilemap.as_ref().is_none_or(SerializedTilemap::is_canonical)) {

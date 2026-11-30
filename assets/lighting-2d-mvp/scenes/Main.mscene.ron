@@ -1,5 +1,5 @@
 (
-    schema_version: 11, name: "Main", entities: [
+    schema_version: 12, name: "Main", entities: [
         (
             stable_id: 1, name: "MainCamera", tag: "", parent_id: None, sibling_index: 1, active: true,
             translation: (0.0, 0.0, 10.0), rotation: (0.0, 0.0, 0.0, 1.0), scale: (1.0, 1.0, 1.0),

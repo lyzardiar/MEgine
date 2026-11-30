@@ -113,6 +113,7 @@ impl From<EntityV5> for EntityRecord {
             rigid_body_2d: None, collider_2d: None, tilemap_collider_2d: None, animation_player_2d: None, layout_group: None, layout_element: None, grid_2d: None, tilemap: None,
             ui_rect_mask_2d: None, ui_scroll_rect: None, ui_input_field: None,
             scripts: Vec::new(), scripts_next_slot_id: None,
+            light_2d: None, shadow_caster_2d: None,
         }
     }
 }

@@ -103,7 +103,7 @@ impl From<SpriteV4> for SpriteRenderer {
         Self {
             enabled: sprite.enabled, sprite_guid: sprite.sprite_guid, sprite_path: sprite.sprite_path, sprite_slice_id: sprite.sprite_slice_id,
             draw_mode: sprite.draw_mode.into(), size: sprite.size, color: sprite.color, flip_x: sprite.flip_x, flip_y: sprite.flip_y,
-            sorting_layer: sprite.sorting_layer, order_in_layer: sprite.order_in_layer,
+            sorting_layer: sprite.sorting_layer, order_in_layer: sprite.order_in_layer, light_mode: me_render::LightMode2D::Lit,
         }
     }
 }
@@ -169,6 +169,7 @@ impl From<EntityV4> for EntityRecord {
             rigid_body_2d: None, collider_2d: None, tilemap_collider_2d: None, animation_player_2d: None, layout_group: None, layout_element: None, grid_2d: None, tilemap: None,
             ui_rect_mask_2d: None, ui_scroll_rect: None, ui_input_field: None,
             scripts: Vec::new(), scripts_next_slot_id: None,
+            light_2d: None, shadow_caster_2d: None,
         }
     }
 }

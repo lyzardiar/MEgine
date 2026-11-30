@@ -20,7 +20,7 @@ enum BindingV10 {
 }
 
 #[derive(Archive, Deserialize)]
-struct RectMaskV10 {
+pub(super) struct RectMaskV10 {
     enabled: bool,
     padding: [f32; 4],
     softness: [u32; 2],
@@ -33,7 +33,7 @@ enum MovementV10 {
 }
 
 #[derive(Archive, Deserialize)]
-struct ScrollV10 {
+pub(super) struct ScrollV10 {
     enabled: bool,
     viewport: BindingV10,
     content: BindingV10,
@@ -68,7 +68,7 @@ enum TextBindingV10 {
 }
 
 #[derive(Archive, Deserialize)]
-struct InputV10 {
+pub(super) struct InputV10 {
     interactable: bool,
     text: String,
     character_limit: u32,
@@ -192,6 +192,7 @@ impl From<EntityV10> for EntityRecord {
             grid_2d: entity.grid_2d.map(Into::into), tilemap: entity.tilemap.map(Into::into),
             ui_rect_mask_2d: entity.ui_rect_mask_2d.map(Into::into), ui_scroll_rect: entity.ui_scroll_rect.map(Into::into), ui_input_field: entity.ui_input_field.map(Into::into),
             scripts: Vec::new(), scripts_next_slot_id: None,
+            light_2d: None, shadow_caster_2d: None,
         }
     }
 }

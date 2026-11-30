@@ -8,13 +8,15 @@ use crate::{AnimationPlayer2D, CanvasBindingError, CanvasBindingSlot, CanvasScal
 use bevy_ecs::prelude::*;
 use me_ecs::{LocalTransform, ParentEntity, WorldTransform};
 use me_physics::{Collider2D, PhysicsSettings2D, RigidBody2D, TilemapCollider2D, set_physics_settings_2d};
-use me_render::{Camera3D, SpriteRenderer};
+use me_render::{Camera3D, Light2D, ShadowCaster2D, SpriteRenderer};
 
 #[derive(Clone, Debug)]
 pub enum CanvasComponentEdit {
     Sibling(Option<u32>),
     Camera(Option<Camera3D>),
     Sprite(Option<SpriteRenderer>),
+    Light2D(Option<Light2D>),
+    ShadowCaster2D(Option<ShadowCaster2D>),
     Rect(Option<RectTransform>),
     Canvas(Option<UiCanvas>),
     Scaler(Option<CanvasScaler>),
@@ -48,6 +50,8 @@ impl CanvasComponentEdit {
             Self::Sibling(index) => Self::Sibling(swap(&mut entity, &index.map(SiblingIndex)).map(|i| i.0)),
             Self::Camera(value) => Self::Camera(swap(&mut entity, value)),
             Self::Sprite(value) => Self::Sprite(swap(&mut entity, value)),
+            Self::Light2D(value) => Self::Light2D(swap(&mut entity, value)),
+            Self::ShadowCaster2D(value) => Self::ShadowCaster2D(swap(&mut entity, value)),
             Self::Rect(value) => Self::Rect(swap(&mut entity, &value.map(RectTransform::normalized))),
             Self::Canvas(value) => Self::Canvas(swap(&mut entity, value)),
             Self::Scaler(value) => Self::Scaler(swap(&mut entity, value)),
@@ -227,7 +231,10 @@ impl CommittedTransaction {
                 }
                 SceneOp::Despawn { entity_bits } | SceneOp::SetName { entity_bits, .. } | SceneOp::SetTransform { entity_bits, .. }
                 | SceneOp::SetMeshColor { entity_bits, .. } | SceneOp::PatchTileCells { entity_bits, .. }
-                | SceneOp::EditParticle2D { entity_bits, .. } | SceneOp::SetGridCellSize { entity_bits, .. } | SceneOp::SetTilemapStyle { entity_bits, .. } => rebind_bits(entity_bits),
+                | SceneOp::EditParticle2D { entity_bits, .. } | SceneOp::SetGridCellSize { entity_bits, .. } | SceneOp::SetTilemapStyle { entity_bits, .. }
+                | SceneOp::AddLight2D { entity_bits, .. } | SceneOp::UpdateLight2D { entity_bits, .. }
+                | SceneOp::RemoveLight2D { entity_bits } | SceneOp::AddShadowCaster2D { entity_bits, .. } | SceneOp::UpdateShadowCaster2D { entity_bits, .. }
+                | SceneOp::RemoveShadowCaster2D { entity_bits } | SceneOp::SetSpriteLightMode { entity_bits, .. } => rebind_bits(entity_bits),
                 SceneOp::SetCanvasComponent { entity_bits, component } => {
                     rebind_bits(entity_bits);
                     component.rebind(entities);
@@ -257,7 +264,8 @@ impl InverseOp {
         match self {
             Self::DespawnSpawned(entity) | Self::RestoreName(entity, _) | Self::RestoreTransform(entity, _)
             | Self::RestoreMesh(entity, _) | Self::RestoreGrid2D(entity, _) | Self::RestoreTilemapStyle(entity, _)
-            | Self::PatchTileCells(entity, _) | Self::RestoreParticle(entity, _) => rebind(entity),
+            | Self::PatchTileCells(entity, _) | Self::RestoreParticle(entity, _)
+            | Self::RestoreLightingComponent(entity, _) | Self::RestoreSpriteLightMode(entity, _) => rebind(entity),
             Self::RestoreCanvasComponent(entity, component, _) => {
                 rebind(entity);
                 component.rebind(entities);
