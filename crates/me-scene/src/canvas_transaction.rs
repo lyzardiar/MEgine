@@ -2,7 +2,7 @@
 
 use super::{CommittedTransaction, InverseOp, SceneOp, TransactionLog, TxError, rebind_entity};
 use std::collections::HashMap;
-use crate::{CanvasScaler, RectTransform, RuntimeCanvasCameraBinding, SceneLayer, SceneName, SiblingIndex, UiButton, UiCanvas, UiImage, UiText};
+use crate::{AnimationPlayer2D, CanvasScaler, RectTransform, RuntimeCanvasCameraBinding, SceneLayer, SceneName, SiblingIndex, UiButton, UiCanvas, UiImage, UiText};
 use bevy_ecs::prelude::*;
 use me_ecs::{LocalTransform, ParentEntity, WorldTransform};
 use me_render::{Camera3D, SpriteRenderer};
@@ -18,6 +18,7 @@ pub enum CanvasComponentEdit {
     Image(Option<UiImage>),
     Text(Option<UiText>),
     Button(Option<UiButton>),
+    AnimationPlayer2D(Option<AnimationPlayer2D>),
 }
 
 impl CanvasComponentEdit {
@@ -41,10 +42,12 @@ impl CanvasComponentEdit {
             Self::Image(value) => Self::Image(swap(&mut entity, value)),
             Self::Text(value) => Self::Text(swap(&mut entity, value)),
             Self::Button(value) => Self::Button(swap(&mut entity, value)),
+            Self::AnimationPlayer2D(value) => Self::AnimationPlayer2D(swap(&mut entity, value)),
         }
     }
 
     fn rebind(&mut self, entities: &HashMap<u64, Entity>) {
+        if let Self::AnimationPlayer2D(Some(player)) = self { player.rebind_scene_entities(entities); }
         if let Self::Canvas(Some(canvas)) = self
             && let RuntimeCanvasCameraBinding::Entity { entity, .. } = &mut canvas.camera_binding
         {

@@ -98,8 +98,12 @@ impl SpriteAssets {
         self.index.resolve(reference.guid, &reference.path).ok().map(|source| source.path.as_path())
     }
 
-    /// Validate the source identity and slice first. A usable atlas page can then replace its sample.
-    pub fn resolve(&mut self, renderer: &mut SceneRenderer, reference: &SpriteReference) -> Result<LoadedSprite, String> {
+    /// Check the authored identity and source slice without uploading any textures.
+    pub fn validate_source(&mut self, reference: &SpriteReference) -> Result<SpriteKey, String> {
+        self.source_region(reference).map(|(key, _, _)| key)
+    }
+
+    fn source_region(&mut self, reference: &SpriteReference) -> Result<(SpriteKey, SpriteRegion, &str), String> {
         let source = self.index.resolve(reference.guid, &reference.path).map_err(|err| err.to_string())?;
         let key = SpriteKey { guid: source.meta.guid, slice_id: reference.slice_id };
         let size = if let Some(&size) = self.resident.source_sizes.get(&key.guid) { size } else {
@@ -108,8 +112,14 @@ impl SpriteAssets {
             size
         };
         let region = source.meta.sprite.region(size, key.slice_id).map_err(|err| format!("Sprite {}: {err}", source.relative))?;
-        if !reference.path.is_empty() && source.relative != reference.path.replace('\\', "/") {
-            let message = format!("Sprite {key:?} moved from {} to {}", reference.path, source.relative);
+        Ok((key, region, &source.relative))
+    }
+
+    /// Validate the source identity and slice first. A usable atlas page can then replace its sample.
+    pub fn resolve(&mut self, renderer: &mut SceneRenderer, reference: &SpriteReference) -> Result<LoadedSprite, String> {
+        let (key, region, relative) = self.source_region(reference)?;
+        if !reference.path.is_empty() && relative != reference.path.replace('\\', "/") {
+            let message = format!("Sprite {key:?} moved from {} to {relative}", reference.path);
             self.warn_once(message);
         }
         if let Some((manifest, entry)) = self.atlas.lookup(key) {

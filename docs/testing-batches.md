@@ -2561,3 +2561,10 @@ GPU可见集选取Amazonia两个原始sheep节点，2实例／1pose／2绘制对
 - 构图调整将蝠鲼移至 `(-12.5, 17.8, -15.7)`，让轮廓从岩拱西肩上方露出。水面顶棚在可漫游海床外继续延伸，遮住出生取景里的水面网格边缘。
 
 证据位于 `tmp/docs-artifacts/abyssal-garden/`，包括 `00-spawn.png` 至 `03-purple-cave.png` 及同名日志、`editor-open-scene-button.png`、`editor-spawn.png`、`editor-roam-{arch,cave}.png`、`editor-live-stdout.log`、`build.log` 和 `check-validation.log`。后续同类任务合批覆盖低档或软件适配器的透明层和纹理降采样。当前仅验证 Windows 硬件路径。
+
+## Sprite／Canvas 2D 动画共享运行时（subtask_dec95f01）
+
+- 变更范围覆盖 `crates/me-scene/src/animation_2d/`、场景归档与事务、`crates/me-asset/src/animation_index.rs`、Sprite 解析与世界／Canvas Quad 绘制。Editor 旧 Animator 创建状态补齐缺省 `motion_2d` 字段。归档开发版使用 `MSCENE06`，父任务按合入顺序定版，保留冻结的 `MSCENE05` 解码。
+- 定向检查 `cargo test --offline --locked -p me-scene -p me-anim` 共 35 项通过，覆盖真实旧归档、保存重开、复制、删除撤销、固定步与预览隔离。`cargo build --offline --locked -p me-editor -p me-player` 通过。
+- 在 RX 6800 XT/Vulkan 以父任务固定夹具执行共享运行时探针。Loop、Once、Animator、MissingTarget 和 Supplemental 的像素与命中通过。图集 Padding 2→8 后实际页内区域变化且作者文件字节一致，缺页回退源图，缺 ID 7 在首帧前预检失败。旧 Editor Canvas 后台验证通过，旧 Player 两种分辨率的点击像素均从 `#06B6D4` 切换为 `#F59E0B`。证据见 `tmp/docs-artifacts/subtask_dec95f01/`。
+- 父任务合批验证正式 Editor／Player 动画入口、动画 Play／Stop 六要素、图集热换及 AN-01 至 AN-12，命令见 [动画技术规格](designs/sprite-canvas-animation.md)。风险集中在宿主首帧调度、预览世界隔离、纹理集合登记及并行归档合并。本子任务随父功能计数。

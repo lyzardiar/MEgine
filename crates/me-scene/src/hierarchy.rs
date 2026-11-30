@@ -31,12 +31,19 @@ pub(crate) fn update_hierarchy_order(world: &mut World) {
     }
 }
 
+pub(crate) fn scene_preorder(world: &mut World) -> Vec<Entity> {
+    preorder(world.query_filtered::<HierarchyNodes, With<LocalTransform>>().iter(world), false).into_iter().map(|(entity, _, _, _)| entity).collect()
+}
+
 fn changed_orders<'a>(nodes: impl Iterator<Item = HierarchyNode<'a>>) -> Vec<(Entity, HierarchyOrder)> {
+    preorder(nodes, true).into_iter().filter_map(|(entity, order, previous, sprite)| (sprite && previous != Some(order)).then_some((entity, order))).collect()
+}
+
+fn preorder<'a>(nodes: impl Iterator<Item = HierarchyNode<'a>>, sprites_only: bool) -> Vec<(Entity, HierarchyOrder, Option<HierarchyOrder>, bool)> {
     let mut nodes: Vec<_> = nodes.map(|(entity, parent, sibling, ordinal, order, sprite)| {
         (sibling_sort_key(entity, sibling, ordinal), entity, parent.map(|p| p.0), order.copied(), sprite)
     }).collect();
-    // Moving lights or 3D meshes between ECS archetypes changes the renderer's iteration order.
-    if !nodes.iter().any(|node| node.4) { return Vec::new(); }
+    if sprites_only && !nodes.iter().any(|node| node.4) { return Vec::new(); }
     nodes.sort_unstable_by_key(|node| node.0);
     let existing: HashMap<_, _> = nodes.iter().map(|&(_, entity, _, order, sprite)| (entity, (order, sprite))).collect();
     let mut children: HashMap<Entity, Vec<Entity>> = HashMap::new();
@@ -62,7 +69,7 @@ fn changed_orders<'a>(nodes: impl Iterator<Item = HierarchyNode<'a>>) -> Vec<(En
             let order = HierarchyOrder(seen.len() as u32);
             if !seen.insert(entity) { continue; }
             let (previous, sprite) = existing[&entity];
-            if sprite && previous != Some(order) { updates.push((entity, order)); }
+            updates.push((entity, order, previous, sprite));
             if let Some(children) = children.remove(&entity) { stack.extend(children.into_iter().rev()); }
         }
         if seen.len() == nodes.len() { break; }

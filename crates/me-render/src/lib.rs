@@ -11,6 +11,7 @@ pub mod pbr_pipeline;
 mod pbr_resources;
 pub mod pipeline_asset;
 mod pixel_perfect;
+mod quad_visuals;
 pub mod post_fx;
 pub mod primitives;
 pub mod sprite_assets;
@@ -35,6 +36,7 @@ pub use pipeline_asset::{
     UpscalingFilter, UrpQualityTier,
 };
 pub use pixel_perfect::{PixelPerfectCamera2D, PixelPerfectLayout};
+pub use quad_visuals::{QuadChannel2D, QuadVisualOverrides2D};
 pub use post_fx::{PostFxPipelines, PostFxSettings};
 pub use sprite_pass::{ExtractedSprite, SpriteRenderer, SpriteSortKey, SpriteTexture};
 pub use primitives::{

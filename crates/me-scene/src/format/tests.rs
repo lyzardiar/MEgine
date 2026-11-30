@@ -4,7 +4,7 @@ use me_base::{AssetGuid, SpriteDrawMode};
 use me_render::{CameraClearFlags, CameraProjection, PixelPerfectCamera2D};
 
 #[test]
-fn v5_roundtrip_and_play_restore_preserve_authored_components_and_order() {
+fn scene_roundtrip_and_play_restore_preserve_authored_components_and_order() {
     let mut world = World::new();
     let guid = AssetGuid::from_hash(b"sprite");
     let mut canvas = UiCanvas {
@@ -39,7 +39,7 @@ fn v5_roundtrip_and_play_restore_preserve_authored_components_and_order() {
     assert_eq!(ron_scene, expected);
     let path = path.with_extension("bin");
     save_scene_bin(&path, &unnormalized).unwrap();
-    assert!(std::fs::read(&path).unwrap().starts_with(b"MSCENE05"));
+    assert!(std::fs::read(&path).unwrap().starts_with(SCENE_BIN_MAGIC));
     let binary_scene = load_scene_bin(&path).unwrap();
     std::fs::remove_file(&path).unwrap();
     assert_eq!(binary_scene, expected);
@@ -103,9 +103,18 @@ fn frozen_v2_v3_v4_archives_match_ron_migrations() {
 }
 
 #[test]
+fn frozen_v5_archive_preserves_camera_canvas_and_rotation() {
+    let root = Path::new(env!("CARGO_MANIFEST_DIR"));
+    let binary = load_scene_bin(&root.join("tests/fixtures/legacy-v5.bin")).unwrap();
+    assert_eq!(binary, load_scene_ron(&render_modes_fixture()).unwrap());
+    assert_eq!(binary.schema_version, SCENE_SCHEMA_VERSION);
+    assert!(binary.entities.iter().all(|record| record.animation_player_2d.is_none()));
+}
+
+#[test]
 fn scene_binary_rejects_unknown_headers_and_truncated_known_archives() {
     let path = std::env::temp_dir().join(format!("mengine-canvas-invalid-{}.mscene.bin", std::process::id()));
-    for header in [b"MSCENE03", b"MSCENE04", b"MSCENE05", b"MSCENE99"] {
+    for header in [b"MSCENE03", b"MSCENE04", b"MSCENE05", SCENE_BIN_MAGIC, b"MSCENE99"] {
         std::fs::write(&path, header).unwrap();
         assert!(matches!(load_scene_bin(&path), Err(SceneFormatError::Binary(_))));
     }

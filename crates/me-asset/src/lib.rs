@@ -9,6 +9,9 @@
 //! - `AssetServer` decodes/cooks asynchronously on `me_jobs::io_pool()` and swaps handles
 //!   atomically without stalling the main frame loop.
 
+mod animation_index;
+pub use animation_index::AnimationAssetIndex;
+
 pub mod cooker;
 mod file;
 pub mod material;

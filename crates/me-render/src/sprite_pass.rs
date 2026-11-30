@@ -1,5 +1,6 @@
 //! Extract ECS sprites and build painter-ordered world-space quads.
 
+use crate::{QuadChannel2D, QuadVisualOverrides2D};
 use me_asset::SpriteFilterMode;
 use me_base::{AssetGuid, Mat4, SpriteDrawMode, Vec3};
 use me_base::sprite_geometry::{SpriteGeometry, SpriteGeometryIssue, warn_sprite_geometry};
@@ -74,7 +75,7 @@ fn sorting_layer_rank(layer: &str) -> i32 {
 
 pub(crate) type SpriteQuery<'w, 's> = Query<'w, 's, (Entity, &'static SpriteRenderer, &'static WorldTransform, Option<&'static HierarchyOrder>)>;
 
-pub(crate) fn extract_sprites(out: &mut Vec<ExtractedSprite>, sprites: &SpriteQuery, hierarchy: &SceneHierarchy) {
+pub(crate) fn extract_sprites(out: &mut Vec<ExtractedSprite>, sprites: &SpriteQuery, hierarchy: &SceneHierarchy, visuals: Option<&QuadVisualOverrides2D>) {
     out.clear();
     for (entity, sprite, transform, order) in sprites {
         if !sprite.enabled || !hierarchy.is_active(entity) { continue; }
@@ -82,9 +83,15 @@ pub(crate) fn extract_sprites(out: &mut Vec<ExtractedSprite>, sprites: &SpriteQu
         if !model.is_finite() { continue; }
         let sort_key = (sorting_layer_rank(&sprite.sorting_layer), sprite.order_in_layer,
             (model.w_axis.z * 10_000.0).round() as i32, order.map_or(entity.index_u32(), |index| index.0));
-        out.push(ExtractedSprite { entity, sort_key, sprite_guid: sprite.sprite_guid, sprite_path: sprite.sprite_path.clone(), sprite_slice_id: sprite.sprite_slice_id,
-            draw_mode: sprite.draw_mode, size: sprite.size, missing_texture: false,
-            model, color: sprite.color, flip_x: sprite.flip_x, flip_y: sprite.flip_y });
+        let missing = visuals.and_then(|visuals| visuals.missing_frame(entity, QuadChannel2D::Sprite));
+        let (sprite_guid, sprite_path, sprite_slice_id) = missing.map_or_else(
+            || (sprite.sprite_guid, sprite.sprite_path.clone(), sprite.sprite_slice_id),
+            |frame| (frame.guid, frame.path.clone(), frame.slice_id),
+        );
+        let color = visuals.map_or(sprite.color, |visuals| visuals.tint(entity, QuadChannel2D::Sprite, sprite.color));
+        out.push(ExtractedSprite { entity, sort_key, sprite_guid, sprite_path, sprite_slice_id,
+            draw_mode: sprite.draw_mode, size: sprite.size, missing_texture: missing.is_some(),
+            model, color, flip_x: sprite.flip_x, flip_y: sprite.flip_y });
     }
     out.sort_by_key(|sprite| sprite.sort_key);
 }

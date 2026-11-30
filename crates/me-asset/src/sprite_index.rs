@@ -34,16 +34,8 @@ pub struct SpriteAssetIndex {
 
 impl SpriteAssetIndex {
     pub fn scan(project: &Path) -> Result<Self, AssetError> {
-        let flat = me_project::asset_mount(project) == project;
+        let (flat, files) = project_asset_files(project)?;
         let mut index = Self { flat, ..Self::default() };
-        let files = if flat {
-            let mut files = Vec::new();
-            collect(project, "", &mut files)?;
-            files.sort_unstable_by(|a, b| a.0.cmp(&b.0));
-            files
-        } else {
-            asset_files(project)?
-        };
         for (relative, path) in files {
             if !is_image(&path) || !regular_file(&AssetMeta::sidecar_path(&path)) { continue; }
             match AssetMeta::read(&path, &relative, ImporterKind::Sprite) {
@@ -118,6 +110,15 @@ pub(crate) fn normalize_asset_path(path: &str) -> Result<String, AssetError> {
         out.push_str(part);
     }
     Ok(out)
+}
+
+pub(crate) fn project_asset_files(project: &Path) -> Result<(bool, Vec<(String, PathBuf)>), AssetError> {
+    let flat = me_project::asset_mount(project) == project;
+    if !flat { return Ok((false, asset_files(project)?)); }
+    let mut files = Vec::new();
+    collect(project, "", &mut files)?;
+    files.sort_unstable_by(|a, b| a.0.cmp(&b.0));
+    Ok((true, files))
 }
 
 pub(crate) fn asset_files(project: &Path) -> Result<Vec<(String, PathBuf)>, AssetError> {

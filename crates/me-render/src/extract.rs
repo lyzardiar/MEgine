@@ -1,6 +1,7 @@
 //! Incremental ECS -> RenderWorld extraction (`Camera3D`, `MeshRenderer`, lights, `DebugViewMode`).
 
 use crate::pipeline_asset::RenderPipelineAsset;
+use crate::QuadVisualOverrides2D;
 use crate::sprite_pass::{extract_sprites, ExtractedSprite, SpriteQuery};
 use me_base::{Mat4, Vec3, Vec4};
 use me_ecs::{Component, Entity, Query, Res, ResMut, Resource, SceneHierarchy, WorldTransform};
@@ -482,6 +483,7 @@ pub fn extract_scene_system(
     q_pts: Query<(&PointLight, &WorldTransform)>,
     q_meshes: Query<(Entity, &MeshRenderer, &WorldTransform)>,
     q_sprites: SpriteQuery,
+    visuals: Option<Res<QuadVisualOverrides2D>>,
 ) {
     me_base::profile_function!();
     if let Some(p) = pipe {
@@ -549,5 +551,5 @@ pub fn extract_scene_system(
             ],
         });
     }
-    extract_sprites(&mut out.sprites, &q_sprites, &hierarchy);
+    extract_sprites(&mut out.sprites, &q_sprites, &hierarchy, visuals.as_deref());
 }

@@ -1,0 +1,131 @@
+//! Frozen motion data and shared future-frame Sprite preflight.
+
+use super::{AnimationDriver2D, AnimationPlayer2D};
+use bevy_ecs::prelude::*;
+use me_anim::{anim2d::{AnimationClip2D, ClipRef, ControllerRef, SpriteFrameRef}, controller::AnimatorController};
+use me_asset::{AnimationAssetIndex, ImporterKind};
+use me_base::AssetGuid;
+use me_render::{SceneRenderer, sprite_assets::{LoadedSprite, SpriteAssets, SpriteReference}};
+use std::{collections::{BTreeMap, BTreeSet}, path::Path};
+
+#[derive(Default)]
+struct Motions<T> {
+    by_guid: BTreeMap<AssetGuid, Result<T, String>>,
+    reference_errors: BTreeMap<AssetGuid, BTreeMap<String, String>>,
+}
+
+impl<T> Motions<T> {
+    fn load(&mut self, index: &AnimationAssetIndex, guid: AssetGuid, hint: &str, importer: ImporterKind, parse: impl FnOnce(&str) -> Result<T, String>) {
+        match index.resolve(guid, hint, importer) {
+            Ok(path) => {
+                self.by_guid.entry(guid).or_insert_with(|| {
+                    let source = std::fs::read_to_string(path).map_err(|error| format!("{}: {error}", path.display()))?;
+                    parse(&source)
+                });
+            }
+            Err(error) => { self.reference_errors.entry(guid).or_default().insert(hint.to_owned(), error); }
+        }
+    }
+
+    fn get(&self, guid: AssetGuid, hint: &str) -> Result<&T, &str> {
+        if let Some(error) = self.reference_errors.get(&guid).and_then(|errors| errors.get(hint)) { return Err(error); }
+        self.by_guid.get(&guid).ok_or("motion is not configured in this session")?.as_ref().map_err(String::as_str)
+    }
+}
+
+#[derive(Default)]
+pub struct AnimationAssets2D {
+    clips: Motions<AnimationClip2D>,
+    controllers: Motions<AnimatorController>,
+    sprite_references: BTreeSet<SpriteReference>,
+    sprite_faults: SpriteFaults2D,
+}
+
+pub type SpriteFaults2D = BTreeMap<SpriteReference, String>;
+
+pub fn sprite_reference_2d(frame: &SpriteFrameRef) -> SpriteReference {
+    SpriteReference { guid: Some(frame.sprite_guid), path: frame.sprite_path.clone(), slice_id: frame.sprite_slice_id }
+}
+
+impl AnimationAssets2D {
+    /// Load every configured motion and all states reachable from the default state. Asset
+    /// failures remain attached to the frozen session so other motions can still run.
+    pub fn load(world: &mut World, project: &Path) -> Result<Self, String> {
+        let drivers: Vec<_> = world.query::<&AnimationPlayer2D>().iter(world).map(|player| &player.driver)
+            .filter(|driver| **driver != AnimationDriver2D::Unassigned).cloned().collect();
+        if drivers.is_empty() { return Ok(Self::default()); }
+        let index = AnimationAssetIndex::scan(project)?;
+        let mut assets = Self::default();
+        for driver in drivers {
+            match driver {
+                AnimationDriver2D::Unassigned => {}
+                AnimationDriver2D::Timeline(reference) => assets.load_clip(&index, &reference),
+                AnimationDriver2D::Animator(reference) => {
+                    assets.controllers.load(&index, reference.guid, &reference.path, ImporterKind::AnimatorController, |source| {
+                        ron::from_str::<AnimatorController>(source).map_err(|error| error.to_string())
+                    });
+                    if let Ok(controller) = assets.controller(&reference) {
+                        for clip in reachable_clips(controller) { assets.load_clip(&index, &clip); }
+                    }
+                }
+            }
+        }
+        Ok(assets)
+    }
+
+    fn load_clip(&mut self, index: &AnimationAssetIndex, reference: &ClipRef) {
+        self.clips.load(index, reference.guid, &reference.path, ImporterKind::Animation2DClip, |source| {
+            let (clip, diagnostics) = AnimationClip2D::from_ron(source).map_err(|error| error.to_string())?;
+            for diagnostic in diagnostics {
+                tracing::warn!(guid = %reference.guid, path = %reference.path, %diagnostic, "Ignored 2D animation track");
+            }
+            Ok(clip)
+        });
+        if let Ok(clip) = self.clips.get(reference.guid, &reference.path) {
+            self.sprite_references.extend(clip.sprite_frames().map(sprite_reference_2d));
+        }
+    }
+
+    pub fn clip(&self, reference: &ClipRef) -> Result<&AnimationClip2D, &str> {
+        self.clips.get(reference.guid, &reference.path)
+    }
+
+    pub fn controller(&self, reference: &ControllerRef) -> Result<&AnimatorController, &str> {
+        self.controllers.get(reference.guid, &reference.path)
+    }
+
+    pub fn sprite_references(&self) -> &BTreeSet<SpriteReference> { &self.sprite_references }
+
+    pub fn sprite_faults(&self) -> &SpriteFaults2D { &self.sprite_faults }
+
+    /// Refresh source validation at the host's asset generation boundary. Motion data stays frozen.
+    pub fn validate_sprites(&mut self, sprites: &mut SpriteAssets) {
+        self.sprite_faults = validate_sprite_references_2d(sprites, self.sprite_references.iter().cloned());
+    }
+
+    /// Strict Player startup path. Every configured future frame uses the same GPU resolver
+    /// as static Sprites, including atlas page fallback. The host retains the resulting textures.
+    pub fn preflight_sprites(&self, sprites: &mut SpriteAssets, renderer: &mut SceneRenderer) -> Result<Vec<(SpriteReference, LoadedSprite)>, String> {
+        self.sprite_references.iter().map(|reference| {
+            sprites.resolve(renderer, reference).map(|loaded| (reference.clone(), loaded))
+                .map_err(|error| format!("2D animation {:?} slice #{} ({}): {error}", reference.guid, reference.slice_id, reference.path))
+        }).collect()
+    }
+}
+
+pub fn validate_sprite_references_2d(sprites: &mut SpriteAssets, references: impl IntoIterator<Item = SpriteReference>) -> SpriteFaults2D {
+    references.into_iter().filter_map(|reference| sprites.validate_source(&reference).err().map(|error| (reference, error))).collect()
+}
+
+fn reachable_clips(controller: &AnimatorController) -> Vec<ClipRef> {
+    let mut stack = vec![controller.default_state.as_str()];
+    let mut reached = BTreeSet::new();
+    let mut clips = Vec::new();
+    while let Some(name) = stack.pop() {
+        if !reached.insert(name) { continue; }
+        let Some(state) = controller.states.iter().find(|state| state.name == name) else { continue };
+        if let Some(clip) = &state.motion_2d { clips.push(clip.clone()); }
+        stack.extend(controller.transitions.iter().filter(|link| link.from_state == name || link.from_state == "Any State").map(|link| link.to_state.as_str()));
+    }
+    clips
+}

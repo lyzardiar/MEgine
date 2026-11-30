@@ -1,6 +1,6 @@
 use super::{TxError, rebind_entity};
 use crate::format::{EntityRecord, capture_entity_record, spawn_record};
-use crate::{RuntimeCanvasCameraBinding, SiblingOrdinal, UiCanvas};
+use crate::{AnimationPlayer2D, RuntimeAnimationTarget2D, RuntimeCanvasCameraBinding, SiblingOrdinal, UiCanvas};
 use bevy_ecs::prelude::*;
 use me_ecs::ParentEntity;
 use std::collections::HashMap;
@@ -12,6 +12,8 @@ pub(super) struct RemovedEntity {
     ordinal: Option<usize>,
     camera_binding: RuntimeCanvasCameraBinding,
     referencing_canvases: Vec<(Entity, u64)>,
+    animation: Option<AnimationPlayer2D>,
+    animation_slots: Vec<(Entity, u32, u64)>,
     children: Vec<Entity>,
 }
 
@@ -27,10 +29,17 @@ impl RemovedEntity {
             canvas.camera_binding = RuntimeCanvasCameraBinding::Missing(stable_id);
             Some((owner, stable_id))
         }).collect();
+        let animation = world.get::<AnimationPlayer2D>(entity).cloned();
+        let mut animation_slots = Vec::new();
+        for (owner, mut player) in world.query::<(Entity, &mut AnimationPlayer2D)>().iter_mut(world) {
+            if owner != entity {
+                animation_slots.extend(player.mark_removed(entity).into_iter().map(|(slot, id)| (owner, slot, id)));
+            }
+        }
         let children = world.query::<(Entity, &ParentEntity)>().iter(world)
             .filter_map(|(child, parent)| (parent.0 == entity).then_some(child)).collect();
         world.despawn(entity);
-        Ok(Self { entity, record, ordinal, camera_binding, referencing_canvases, children })
+        Ok(Self { entity, record, ordinal, camera_binding, referencing_canvases, animation, animation_slots, children })
     }
 
     pub(super) fn restore(self, world: &mut World) -> (Entity, Entity) {
@@ -52,6 +61,17 @@ impl RemovedEntity {
                 && canvas.camera_binding == RuntimeCanvasCameraBinding::Missing(stable_id)
             {
                 canvas.camera_binding = RuntimeCanvasCameraBinding::Entity { entity: restored, stable_id };
+            }
+        }
+        if let Some(mut player) = self.animation {
+            player.rebind_scene_entities(&HashMap::from([(self.entity.to_bits(), restored)]));
+            world.entity_mut(restored).insert(player);
+        }
+        for (owner, slot, stable_id) in self.animation_slots {
+            if let Some(mut player) = world.get_mut::<AnimationPlayer2D>(owner)
+                && player.bindings().get(&slot) == Some(&RuntimeAnimationTarget2D::Missing(stable_id))
+            {
+                player.set_binding(slot, Some(RuntimeAnimationTarget2D::Entity { entity: restored, stable_id }));
             }
         }
         for child in self.children {
@@ -77,6 +97,8 @@ impl RemovedEntity {
         for (owner, _) in &mut self.referencing_canvases {
             rebind_entity(entities, owner);
         }
+        if let Some(player) = &mut self.animation { player.rebind_scene_entities(entities); }
+        for (owner, _, _) in &mut self.animation_slots { rebind_entity(entities, owner); }
         for child in &mut self.children {
             rebind_entity(entities, child);
         }

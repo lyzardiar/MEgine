@@ -468,6 +468,7 @@ fn handle_animator_dynamic_command(name: &str, state: &mut EditorState, app: &mu
                 ctrl.states.push(AnimatorStateNode {
                     name: format!("State_{idx}"),
                     motion: format!("Clips/Motion_{idx}.anim"),
+                    motion_2d: None,
                     speed: 1.0,
                     duration: 1.0,
                     looping: true,

@@ -7,6 +7,7 @@ use me_base::{AssetGuid, Mat4, SpriteDrawMode, Vec3};
 use me_base::sprite_geometry::{SpriteGeometry, SpriteGeometryIssue, warn_sprite_geometry};
 use me_gpu::{GlyphAtlas, GpuDevice, OrderedPrimitive, OrderedQuad, OrientedClip, ProjectedQuad};
 pub use me_render::SpriteTexture as CanvasSprite;
+use me_render::{QuadChannel2D, QuadVisualOverrides2D};
 use me_scene::{UiButton, UiImage, UiText, UiTextAlignH, UiTextAlignV};
 use me_ui::pointer::ButtonState;
 use me_ui::rect_layout::{clip_bounds, contain_aspect, intersect_rect, snap_rect};
@@ -37,6 +38,7 @@ impl CanvasRuntime {
     /// The host resolves asset GUID/path and slice ID against its shared Sprite texture cache.
     pub fn draw_commands<'a>(&self, world: &'a World, mut resolve_sprite: impl FnMut(Option<AssetGuid>, &str, u32) -> Option<CanvasSprite>) -> Vec<CanvasDrawCommand<'a>> {
         let mut commands = Vec::new();
+        let visuals = world.get_resource::<QuadVisualOverrides2D>();
         for node in &self.frame().nodes {
             if node.local_from_plane.is_none() { continue; }
             let projected = !node.legacy;
@@ -45,14 +47,16 @@ impl CanvasRuntime {
             let Some(visible_rect) = intersect_rect(rect, clip) else { continue; };
             if let Some(image) = world.get::<UiImage>(node.entity) {
                 let has_reference = image.sprite_guid.is_some() || !image.sprite_path.is_empty() || image.sprite_slice_id != 0;
-                let sprite = if has_reference { resolve_sprite(image.sprite_guid, &image.sprite_path, image.sprite_slice_id) } else { None };
+                let missing = visuals.is_some_and(|visuals| visuals.missing_frame(node.entity, QuadChannel2D::Image).is_some());
+                let sprite = if has_reference && !missing { resolve_sprite(image.sprite_guid, &image.sprite_path, image.sprite_slice_id) } else { None };
                 let tint = world.get::<UiButton>(node.entity).map_or([1.0; 4], |button| match self.button_state(node.entity, button.interactable) {
                     ButtonState::Normal => button.normal_color,
                     ButtonState::Hovered => button.hovered_color,
                     ButtonState::Pressed => button.pressed_color,
                     ButtonState::Disabled => button.disabled_color,
                 });
-                let color = std::array::from_fn(|i| image.color[i] * tint[i]);
+                let image_color = visuals.map_or(image.color, |visuals| visuals.tint(node.entity, QuadChannel2D::Image, image.color));
+                let color = std::array::from_fn(|i| image_color[i] * tint[i]);
                 if let Some(sprite) = sprite && image.draw_mode != SpriteDrawMode::Simple {
                     let layout = self.frame().roots[node.root_index].layout;
                     let (outer, units) = if projected { (rect, [1.0; 2]) } else { (layout.to_target(node.logical_rect, false), layout.target_scale()) };
@@ -81,7 +85,7 @@ impl CanvasRuntime {
                             if node.pixel_perfect { rect = snap_rect(rect); }
                         }
                         CanvasPrimitive::Sprite(sprite)
-                    } else if has_reference {
+                    } else if has_reference || missing {
                         CanvasPrimitive::MissingSprite
                     } else {
                         CanvasPrimitive::Solid { corner_radius: (image.corner_radius * node.target_scale_y).max(0.0).min(rect.width.min(rect.height) * 0.5) }
@@ -102,7 +106,8 @@ impl CanvasRuntime {
                 };
                 let layout = CanvasTextLayout { line_height_scale: text.line_height_scale, vertical, wrap: text.wrap, pixel_perfect: node.pixel_perfect };
                 let primitive = CanvasPrimitive::Text { text: &text.text, font_size: text.font_size * node.target_scale_y, horizontal, layout };
-                commands.push(CanvasDrawCommand { entity: node.entity, rect, clip: visible_rect, color: text.color, primitive, projected });
+                let color = visuals.map_or(text.color, |visuals| visuals.tint(node.entity, QuadChannel2D::Text, text.color));
+                commands.push(CanvasDrawCommand { entity: node.entity, rect, clip: visible_rect, color, primitive, projected });
             }
         }
         commands

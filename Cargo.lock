@@ -1718,6 +1718,8 @@ dependencies = [
  "me-app",
  "me-base",
  "me-ecs",
+ "rkyv",
+ "ron",
  "serde",
  "tracing",
 ]
@@ -2004,6 +2006,7 @@ name = "me-scene"
 version = "2.0.0-alpha.0"
 dependencies = [
  "bevy_ecs",
+ "me-anim",
  "me-app",
  "me-asset",
  "me-base",
