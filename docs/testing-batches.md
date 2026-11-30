@@ -3670,6 +3670,35 @@ npm run check:asset-meta
 
 - **批次计数说明**：本条为固定候选 `ca2d348`（对应批次 12 台账 `0b1e141`）的模板选择与新建工程反馈走查回执，不单独增加功能测试批次计数（批次 12 保持 **3/3**）。
 
+### 批次 12 Windows 长路径启动回执修复（`task_f2231b7b`）
+
+针对 `task_7231df7a` 在 `ca2d348` 上复现的 Windows 长路径故障。171 字符状态目录下，`result.ron` 的绝对路径为 224 字符，实际写入用的同目录暂存路径为 270 字符。原先未转换的暂存路径在 Windows 独占重命名时触发 `WriteFailed`（Win32 错误 3）。`crates/me-project/src/publish.rs` 在调用 `MoveFileExW` 前将源和目标转为绝对路径，并为达到 Windows 传统长度上限的普通本地及 UNC 路径补上扩展长度前缀。仍先完整写入并同步数据，再用单次独占重命名发布。Hub 仍按 schema、PID、角色、版本、构建、工程及场景匹配回执。
+
+**修复专项后台验证 8/8 通过。** 固定源码输入为 `180cd8037d83cb0e087dd0e0e48fbda70f3fdc5b` 加发布器 Git blob `a058e9ded70ccd1d47667712003e9d22ab099eb9`。Windows x64 Debug 构建标识为 `batch12-receipt-a058e9ded70ccd1d47667712003e9d22ab099eb9`，四个程序的 SHA-256 在矩阵前后一致。
+
+| 状态目录／最终回执／暂存文件（绝对路径 UTF-16 长度） | Editor | Player |
+| --- | --- | --- |
+| 108／161／207 | Ready 的 Hub／子进程退出 0／0。缺文件的 SceneLoadFailed 为 5／1。 | Ready 的 Hub／子进程退出 0／0。缺文件的 SceneLoadFailed 为 5／1。 |
+| 171／224／270 | Ready 的 Hub／子进程退出 0／0。缺文件的 SceneLoadFailed 为 5／1。 | Ready 的 Hub／子进程退出 0／0。缺文件的 SceneLoadFailed 为 5／1。 |
+
+全部场景通过 `me-hub.exe --state-dir <绝对状态目录> project open <Empty 工程> --target editor|player --engine <固定安装> --headless` 运行。失败组在真实子进程通过路径预检后、调用 Windows 文件读取前移走同一个场景文件，日志确认文件不存在（Win32 错误 2），Hub 接收包含子进程真实 PID 的匹配 `Failed` 回执并报告 `SceneLoadFailed`。场景在启动前即不存在的两个对照仍由 Hub 预检报告 `StartupSceneMissing`，退出 3。各尝试目录均无残留暂存目录，表内暂存长度按固定的 32 字符随机目录名计算。
+
+构建和复验命令如下。用新的运行目录名可重复执行探针，脚本会生成独立的状态目录和临时安装清单。
+
+```powershell
+$proof = 'tmp/docs-artifacts/testing-batches/batch-12/task_f2231b7b'
+$env:MENGINE_BUILD_ID = Get-Content "$proof/build-id.txt"
+$env:CARGO_PROFILE_DEV_DEBUG = '0'
+$env:CARGO_PROFILE_TEST_DEBUG = '0'
+$env:CARGO_INCREMENTAL = '0'
+cargo build --locked --offline -p me-hub -p me-cli -p me-editor -p me-player --message-format=short
+cargo test --locked --offline -q -p me-project
+cargo clippy --locked --offline -p me-project --all-targets --no-deps --message-format=short -- -D warnings
+python -X utf8 "$proof/verify.py" run-05
+```
+
+四条命令均退出 0。项目测试 4 通过、0 失败，包含超过 260 字符的最终回执、拒绝覆盖和暂存清理。逐进程命令、绝对路径、回执、退出码及四程序指纹见 `tmp/docs-artifacts/testing-batches/batch-12/task_f2231b7b/run-05/report.json`，同目录保存各组输出；上一级保存构建、测试和 Clippy 日志。该修复归入原批次，计数保持 **3/3**，待独立 QA 复验与批次结算。原生桌面验证沿原队列跟踪。
+
 ## v2 批次 13 · 双端 CanvasGroup 合成与输入门控（`task_79893066`）
 
 实现与固定 Release 候选为 `37cbd9486a05f3f1ca7e5955c1b92c9cbec332c6`，本项计入批次 13 **1/3**。合入场景与事务 `2bb2bb4`、QuickJS `52ae3be`、共享运行态 `a9955db`、Inspector `b07b3df`、夹具 `a95d254`。范围为 `crates/me-{scene,script,ui,ui-bridge,gpu,editor,player}/`、`assets/canvas-group/` 和 `scripts/check-canvas-group.py`。核对 [CanvasGroup 规格](designs/canvas-group.md) 与 [cf139b4 获批 UE 规格](designs/canvas-group-ue.md)。

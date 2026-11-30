@@ -65,9 +65,22 @@ pub fn atomic_ron(path: &Path, value: &impl Serialize, replace: bool) -> Result<
 #[cfg(windows)]
 fn rename_exclusive(source: &Path, target: &Path) -> io::Result<()> {
     use std::os::windows::ffi::OsStrExt;
+    use std::path::{Component, Prefix};
     use windows_sys::Win32::Storage::FileSystem::MoveFileExW;
-    let wide = |path: &Path| path.as_os_str().encode_wide().chain(std::iter::once(0)).collect::<Vec<_>>();
-    let (source, target) = (wide(source), wide(target));
+    let wide = |path: &Path| -> io::Result<Vec<u16>> {
+        let path = std::path::absolute(path)?;
+        let mut units = path.as_os_str().encode_wide().chain(std::iter::once(0)).collect::<Vec<_>>();
+        // MoveFileExW needs verbatim paths at MAX_PATH, including when only the staging file exceeds it.
+        if units.len() >= 260 && let Some(Component::Prefix(prefix)) = path.components().next() {
+            match prefix.kind() {
+                Prefix::Disk(_) => { units.splice(..0, r"\\?\".encode_utf16()); }
+                Prefix::UNC(..) => { units.splice(..2, r"\\?\UNC\".encode_utf16()); }
+                _ => {}
+            }
+        }
+        Ok(units)
+    };
+    let (source, target) = (wide(source)?, wide(target)?);
     // Both buffers are NUL-terminated and valid until the call returns.
     if unsafe { MoveFileExW(source.as_ptr(), target.as_ptr(), 0) } != 0 { Ok(()) } else { Err(io::Error::last_os_error()) }
 }
@@ -88,4 +101,23 @@ fn rename_exclusive(source: &Path, target: &Path) -> io::Result<()> {
 #[cfg(not(any(windows, target_os = "linux", target_os = "macos")))]
 fn rename_exclusive(_source: &Path, _target: &Path) -> io::Result<()> {
     Err(io::Error::new(io::ErrorKind::Unsupported, "exclusive rename unavailable"))
+}
+
+#[cfg(all(test, windows))]
+mod tests {
+    use super::*;
+    use std::os::windows::ffi::OsStrExt;
+
+    #[test]
+    fn atomic_ron_publishes_long_paths_without_overwriting() {
+        let root = StagingDir::new(&std::env::temp_dir()).unwrap();
+        let parent = root.path().join("long state ".repeat(12) + "data").join("状态".repeat(60));
+        fs::create_dir_all(&parent).unwrap();
+        let receipt = parent.join("result.ron");
+        assert!(receipt.as_os_str().encode_wide().count() >= 260);
+        atomic_ron(&receipt, &"Ready", false).unwrap();
+        assert_eq!(atomic_ron(&receipt, &"Failed", false).unwrap_err().code, "WriteFailed");
+        assert_eq!(fs::read_to_string(&receipt).unwrap(), r#""Ready""#);
+        assert_eq!(fs::read_dir(parent).unwrap().count(), 1);
+    }
 }
