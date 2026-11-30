@@ -3,7 +3,8 @@
 use crate::{canvas_ops::SORTING_LAYERS, inspector_2d::{action, field, label, picker, section, swatch}, insp_widgets::checkbox_row, state::{EditorState, FocusedInput, OpenMenu}, theme_ext::pk, tile_palette::{self, LayerProblem}};
 use me_app::App;
 use me_ecs::{Entity, LocalTransform, ParentEntity, tilemap::{Grid2D, Tilemap}};
-use me_scene::{SceneOp, TransactionBatch, transaction::TilemapStyle};
+use me_render::LightMode2D;
+use me_scene::{SceneOp, TransactionBatch, transaction::{CanvasComponentEdit, TilemapStyle}};
 use me_ui::{UiNodeId, UiTree, icons::lucide as ic};
 
 const GRID_FOLD: &str = "Fold_Grid2D";
@@ -36,6 +37,8 @@ pub(crate) fn build(tree: &mut UiTree, app: &App, state: &EditorState, parent: U
             action(tree, state, row, "TilemapOrderDecBtn", "−");
             action(tree, state, row, "TilemapOrderIncBtn", "+");
         }
+        let lit = world.get::<LightMode2D>(entity).is_none_or(LightMode2D::is_lit);
+        crate::inspector_lighting_2d::light_mode(tree, app, state, body, "Seg_TilemapLightMode", &tilemap.sorting_layer, lit, !disabled);
         swatch(tree, state, body, readonly("OpenColor_Tilemap", disabled), "Color", tilemap.color);
         summary(tree, body, "TilemapCells", &format!("{} cells", tilemap.occupied_count()), width, pk::MUTED);
         summary(tree, body, "TilemapTransformPolicy", "Layer uses identity local Transform. Move, rotate or scale its Grid.", width, pk::MUTED);
@@ -77,6 +80,20 @@ pub(crate) fn command(name: &str, state: &mut EditorState, app: &mut App) -> boo
         return true;
     }
     let Some(entity) = state.inspected_entity() else { return false; };
+    if let Some(mode) = match name {
+        "Seg_TilemapLightMode_Lit" => Some(LightMode2D::Lit),
+        "Seg_TilemapLightMode_Unlit" => Some(LightMode2D::Unlit),
+        _ => None,
+    } {
+        if !state.is_playing && app.world.get::<Tilemap>(entity).is_some()
+            && app.world.get::<LightMode2D>(entity).copied().unwrap_or_default() != mode
+        {
+            state.commit_tx(app, TransactionBatch { label: "Edit Tilemap Light Mode".into(), ops: vec![SceneOp::SetCanvasComponent {
+                entity_bits: entity.to_bits(), component: Box::new(CanvasComponentEdit::LightMode2D(Some(mode))),
+            }] });
+        }
+        return true;
+    }
     if name == "TilemapSelectGrid" {
         if let Some(parent) = app.world.get::<ParentEntity>(entity) {
             state.select_entity(Some(parent.0), app);

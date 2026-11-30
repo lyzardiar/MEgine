@@ -1,14 +1,13 @@
 //! Build a light map only for the visible, lit world layers. Quad ranges preserve painter order.
 
-use crate::extract_lighting_2d::{ExtractedLight2D, ExtractedLighting2D, LightingDiagnostics2D, Point2D};
+use crate::extract_lighting_2d::{CasterGeometry, ExtractedLight2D, ExtractedLighting2D, LightingDiagnostics2D, Point2D};
 use crate::lighting_2d::{SORTING_LAYERS_2D, sorting_layer_bit};
 use crate::sprite_pass::PixelGrid2D;
 use crate::{ExtractedSprite, SpriteTexture};
-use me_base::shadow_2d::{ShadowPolygon2D, ShadowProjection2D};
+use me_base::shadow_2d::ShadowProjection2D;
 use me_base::{AssetGuid, Mat4, Vec3, Vec4};
 use me_ecs::Entity;
 use me_gpu::{LightMap2DPoint, LightMap2DShadow, LightMap2DSlice, OrderedQuad};
-use std::borrow::Cow;
 use std::collections::HashMap;
 use std::ops::Range;
 
@@ -57,9 +56,9 @@ impl LightingPlan2D {
         let sprites_by_entity = if extracted.has_sprite_bounds() {
             sprites.iter().map(|sprite| (sprite.entity, sprite)).collect()
         } else { HashMap::new() };
-        let casters = extracted.casters.iter().filter_map(|caster| match caster.polygons(&sprites_by_entity, textures, grid) {
-            Ok(polygons) if !polygons.is_empty() => Some(ResolvedCaster { entity: caster.entity, layers: caster.layers, self_shadows: caster.self_shadows, polygons }),
-            Ok(_) => None,
+        let casters = extracted.casters.iter().filter_map(|caster| match caster.geometry(&sprites_by_entity, textures, grid) {
+            Ok(Some(geometry)) => Some(ResolvedCaster { entity: caster.entity, layers: caster.layers, self_shadows: caster.self_shadows, geometry }),
+            Ok(None) => None,
             Err(issue) => { diagnostics.warn(caster.entity, issue); None }
         }).collect::<Vec<_>>();
 
@@ -131,7 +130,7 @@ struct ResolvedCaster<'a> {
     entity: Entity,
     layers: u8,
     self_shadows: bool,
-    polygons: Vec<Cow<'a, ShadowPolygon2D>>,
+    geometry: CasterGeometry<'a>,
 }
 
 struct Slice2D {
@@ -182,15 +181,11 @@ fn prepare_point(light: &ExtractedLight2D, casters: &[&ResolvedCaster<'_>], cach
     if point.shadow_strength > 0.0 && light.radiance != [0.0; 3] {
         for caster in casters {
             let projection = cache.entry((light.entity, caster.entity)).or_insert_with(|| {
-                let mut union = PointShadow::None;
-                for polygon in &caster.polygons {
-                    match polygon.project(point.position, point.outer_radius, caster.self_shadows) {
-                        ShadowProjection2D::None => {}
-                        ShadowProjection2D::FullyOccluded => return PointShadow::FullyOccluded,
-                        ShadowProjection2D::Triangles(triangles) => union.extend(triangles.into_iter().map(|triangle| triangle.map(|point| point.to_array()))),
-                    }
+                match caster.geometry.project(point.position, point.outer_radius, caster.self_shadows) {
+                    ShadowProjection2D::None => PointShadow::None,
+                    ShadowProjection2D::FullyOccluded => PointShadow::FullyOccluded,
+                    ShadowProjection2D::Triangles(triangles) => PointShadow::Triangles(triangles.into_iter().map(|triangle| triangle.map(|point| point.to_array())).collect()),
                 }
-                union
             });
             match projection {
                 PointShadow::None => {}

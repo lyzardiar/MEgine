@@ -1,5 +1,8 @@
 //! World XY geometry shared by 2D lighting and the editor's caster tools.
 
+mod contours;
+pub use contours::ShadowContours2D;
+
 use glam::{DVec2, Mat4, Vec2};
 
 const MIN_EDGE: f64 = 1.0e-5;
@@ -124,32 +127,10 @@ impl ShadowPolygon2D {
         let extrusion = 2.5 * radius + max.distance(min);
         let mut output = Vec::new();
         for (a, b) in edges(&points) {
-            let ray_a = a - light;
-            let ray_b = b - light;
-            if orient(a, b, light) <= MIN_AREA || ray_a.length_squared() <= MIN_EDGE * MIN_EDGE || ray_b.length_squared() <= MIN_EDGE * MIN_EDGE { continue; }
-            let length_a = ray_a.length();
-            let length_b = ray_b.length();
-            let direction_a = ray_a / length_a;
-            let direction_b = ray_b / length_b;
-            let far_a = a + direction_a * extrusion;
-            let far_b = b + direction_b * extrusion;
-            // Split an obtuse wedge at its angular bisector so the far cap clears the light disk.
-            let far_mid = (ray_a.dot(ray_b) < 0.0).then(|| {
-                let mid = a.lerp(b, length_a / (length_a + length_b));
-                let direction = (direction_a - direction_b).perp().normalize();
-                mid + direction * extrusion
-            });
-            let triangles = [[a, b, far_b], [a, far_mid.unwrap_or(far_b), far_a]];
-            for triangle in triangles.into_iter().chain(far_mid.map(|mid| [a, far_b, mid])) {
+            for triangle in extruded_edge(a, b, light, extrusion).into_iter().flatten() {
                 if self.concave && !self_shadows {
                     // Keep a concave caster's own silhouette lit without clearing another caster's shadow.
-                    let mut pieces = vec![triangle.to_vec()];
-                    for &clip in &interior {
-                        pieces = pieces.into_iter().flat_map(|piece| subtract_triangle(piece, clip)).collect();
-                    }
-                    for piece in pieces {
-                        for edge in piece[1..].windows(2) { push_triangle(&mut output, [piece[0], edge[0], edge[1]]); }
-                    }
+                    append_clipped(&mut output, triangle, &interior);
                 } else {
                     push_triangle(&mut output, triangle);
                 }
@@ -161,6 +142,42 @@ impl ShadowPolygon2D {
         if output.is_empty() { ShadowProjection2D::None } else { ShadowProjection2D::Triangles(output) }
     }
 }
+
+fn extruded_edge(a: DVec2, b: DVec2, light: DVec2, extrusion: f64) -> [Option<[DVec2; 3]>; 3] {
+    let ray_a = a - light;
+    let ray_b = b - light;
+    if orient(a, b, light) <= MIN_AREA || ray_a.length_squared() <= MIN_EDGE * MIN_EDGE || ray_b.length_squared() <= MIN_EDGE * MIN_EDGE {
+        return [None; 3];
+    }
+    let length_a = ray_a.length();
+    let length_b = ray_b.length();
+    let direction_a = ray_a / length_a;
+    let direction_b = ray_b / length_b;
+    let far_a = a + direction_a * extrusion;
+    let far_b = b + direction_b * extrusion;
+    // Split an obtuse wedge at its angular bisector so the far cap clears the light disk.
+    let far_mid = (ray_a.dot(ray_b) < 0.0).then(|| {
+        let mid = a.lerp(b, length_a / (length_a + length_b));
+        mid + (direction_a - direction_b).perp().normalize() * extrusion
+    });
+    [Some([a, b, far_b]), Some([a, far_mid.unwrap_or(far_b), far_a]), far_mid.map(|mid| [a, far_b, mid])]
+}
+
+fn append_clipped(out: &mut Vec<[Vec2; 3]>, triangle: [DVec2; 3], interior: &[[DVec2; 3]]) {
+    let [min, max] = triangle_bounds(triangle);
+    let mut pieces = vec![triangle.to_vec()];
+    for &clip in interior {
+        let [clip_min, clip_max] = triangle_bounds(clip);
+        if min.cmpgt(clip_max).any() || max.cmplt(clip_min).any() { continue; }
+        pieces = pieces.into_iter().flat_map(|piece| subtract_triangle(piece, clip)).collect();
+        if pieces.is_empty() { break; }
+    }
+    for piece in pieces {
+        for edge in piece[1..].windows(2) { push_triangle(out, [piece[0], edge[0], edge[1]]); }
+    }
+}
+
+fn triangle_bounds([a, b, c]: [DVec2; 3]) -> [DVec2; 2] { [a.min(b).min(c), a.max(b).max(c)] }
 
 fn orient(a: DVec2, b: DVec2, c: DVec2) -> f64 { (b - a).perp_dot(c - a) }
 

@@ -346,7 +346,7 @@ fn lighting_2d_extracts_world_xy_and_rejects_degenerate_caster_transforms() {
 }
 
 #[test]
-fn lighting_2d_solid_cell_producer_publishes_revisioned_world_polygons() {
+fn lighting_2d_solid_cell_producer_publishes_revisioned_world_contours() {
     use crate::TilemapShadowOutlines2D;
     use me_ecs::tilemap::Tilemap;
 
@@ -354,9 +354,10 @@ fn lighting_2d_solid_cell_producer_publishes_revisioned_world_polygons() {
     app.world.spawn(Light2D::default());
     let caster = app.world.spawn((Tilemap::default(), ShadowCaster2D { shape: ShadowShape2D::TilemapSolidCells, ..Default::default() })).id();
     let mut outlines = TilemapShadowOutlines2D::default();
-    let geometry = || vec![ShadowPolygon2D::new(&[Vec2::new(1.0, -1.0), Vec2::new(2.0, -1.0), Vec2::new(2.0, 1.0), Vec2::new(1.0, 1.0)]).unwrap()];
-    outlines.update_chunk([0, 0], 1, geometry);
-    outlines.update_chunk([0, 0], 1, || panic!("matching revision must reuse geometry"));
+    let geometry = || me_base::shadow_2d::ShadowContours2D::new(
+        vec![vec![Vec2::new(1.0, -1.0), Vec2::new(2.0, -1.0), Vec2::new(2.0, 1.0), Vec2::new(1.0, 1.0)]], vec![]);
+    outlines.update([([0, 0], 1)].into_iter(), geometry);
+    outlines.update([([0, 0], 1)].into_iter(), || panic!("matching revision must reuse geometry"));
     app.world.entity_mut(caster).insert(outlines);
     app.tick(0.0);
     let mut diagnostics = LightingDiagnostics2D::default();
@@ -364,7 +365,7 @@ fn lighting_2d_solid_cell_producer_publishes_revisioned_world_polygons() {
     let plan = LightingPlan2D::build(lighting, &[], &HashMap::new(), None, rank_bit(0), &mut diagnostics);
     assert!(matches!(plan.slices[0].points[0].shadow, PointShadow::Triangles(_)));
 
-    app.world.get_mut::<TilemapShadowOutlines2D>(caster).unwrap().retain_chunks(|_| false);
+    app.world.get_mut::<TilemapShadowOutlines2D>(caster).unwrap().update(std::iter::empty(), || panic!("no live contours"));
     app.tick(0.0);
     let lighting = &app.world.resource::<ExtractedScene>().lighting_2d;
     let plan = LightingPlan2D::build(lighting, &[], &HashMap::new(), None, rank_bit(0), &mut diagnostics);

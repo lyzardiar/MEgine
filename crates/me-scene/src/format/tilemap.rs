@@ -2,6 +2,7 @@
 
 use super::{EntityRecord, SceneFormatError, default_true};
 use me_base::AssetGuid;
+use me_render::LightMode2D;
 use me_ecs::tilemap::{CHUNK_CAPACITY, CellCoord, Grid2D, GridLayout2D, TileRef, Tilemap};
 use rkyv::{Archive, Deserialize as RkyvDeserialize, Serialize as RkyvSerialize};
 use serde::{Deserialize, Serialize};
@@ -73,6 +74,8 @@ pub struct SerializedTilemap {
     pub order_in_layer: i32,
     #[serde(default = "default_color")]
     pub color: [f32; 4],
+    #[serde(default, skip_serializing_if = "LightMode2D::is_lit")]
+    pub light_mode: LightMode2D,
     #[serde(default)]
     pub tiles: Vec<SerializedTileRef>,
     #[serde(default)]
@@ -101,7 +104,7 @@ impl From<&Tilemap> for SerializedTilemap {
             cells: chunk.cells().map(|(index, tile)| SerializedTileCell { index, tile_index: indices[&tile.tile_guid] }).collect(),
         }).collect::<Vec<_>>();
         chunks.sort_unstable_by_key(|chunk| (chunk.coord[1], chunk.coord[0]));
-        Self { enabled: map.enabled, sorting_layer: map.sorting_layer.clone(), order_in_layer: map.order_in_layer, color: map.color, tiles, chunks }
+        Self { enabled: map.enabled, sorting_layer: map.sorting_layer.clone(), order_in_layer: map.order_in_layer, color: map.color, light_mode: LightMode2D::Lit, tiles, chunks }
     }
 }
 

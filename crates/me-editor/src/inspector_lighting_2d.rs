@@ -31,18 +31,21 @@ pub(crate) fn renderer_mode(tree: &mut UiTree, app: &App, state: &EditorState, b
     if (sprite.sprite_guid.is_some() || !sprite.sprite_path.is_empty() || sprite.sprite_slice_id != 0)
         && state.missing_sprite_references.contains(&(sprite.sprite_guid, sprite.sprite_path.clone(), sprite.sprite_slice_id))
     { note(tree, body, "Renderer2dMissing", "Missing Sprite · diagnostic checker stays Unlit", pk::PINK); }
-    let lit = sprite.light_mode.is_lit();
-    let row = property(tree, body, "Seg_Renderer2dLightMode", "Light Mode");
-    button(tree, state, row, "Seg_Renderer2dLightMode_Lit", "Lit", lit, pk::PINK, true);
-    button(tree, state, row, "Seg_Renderer2dLightMode_Unlit", "Unlit", !lit, pk::PINK, true);
+    light_mode(tree, app, state, body, "Seg_Renderer2dLightMode", &sprite.sorting_layer, sprite.light_mode.is_lit(), true);
+}
+
+pub(crate) fn light_mode(tree: &mut UiTree, app: &App, state: &EditorState, body: UiNodeId, id: &str, sorting_layer: &str, lit: bool, enabled: bool) {
+    let row = property(tree, body, id, "Light Mode");
+    button(tree, state, row, &format!("{id}_Lit"), "Lit", lit, pk::PINK, enabled);
+    button(tree, state, row, &format!("{id}_Unlit"), "Unlit", !lit, pk::PINK, enabled);
     if !lit { return; }
     let active: Vec<_> = actions::lights(&app.world).filter(|(e, l)| actions::active(app, *e, l)).collect();
     if active.is_empty() {
         note(tree, body, "Renderer2dStatus", "Zero-Light Passthrough active: renders at 100% albedo until a Light 2D is enabled.", pk::MUTED);
     } else {
-        let bit = me_render::lighting_2d::sorting_layer_bit(&sprite.sorting_layer);
+        let bit = me_render::lighting_2d::sorting_layer_bit(sorting_layer);
         if !active.iter().any(|(_, l)| l.intensity > 0.0 && l.color.iter().any(|v| *v > 0.0) && l.target_sorting_layers.bits() & bit != 0) {
-            note(tree, body, "Renderer2dStatus", &format!("Sorting layer '{}' receives 0 light (renders pitch black).", sprite.sorting_layer), pk::WARN);
+            note(tree, body, "Renderer2dStatus", &format!("Sorting layer '{sorting_layer}' receives 0 light (renders pitch black)."), pk::WARN);
         }
     }
 }

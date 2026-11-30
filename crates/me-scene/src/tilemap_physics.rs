@@ -2,11 +2,12 @@
 
 mod geometry;
 mod outline;
+mod shadow;
 #[cfg(test)]
 mod tests;
 
 use geometry::{cell_in_chunk, merged_rectangles, representable};
-use me_app::{App, Plugin};
+use me_app::{App, Plugin, Stage};
 use me_asset::{TileAssetIndex, TileCollision};
 use me_base::{AssetGuid, Mat4, Vec3};
 use me_ecs::bevy_ecs::{lifecycle::Discard, observer::On};
@@ -14,6 +15,7 @@ use me_ecs::tilemap::{CHUNK_CAPACITY, CellCoord, Grid2D, Tilemap};
 use me_ecs::{Component, Entity, LocalTransform, ParentEntity, ResMut, Resource, World, bevy_ecs};
 use me_physics::{ComputedTileColliderChunks2D, TileChunkCollisionShape2D, TileColliderChunk2D, TileColliderGeometryMode, TileColliderProvider2D, TilemapCollider2D, live_physics_transform_2d};
 use outline::Outlines;
+use me_render::{ShadowCaster2D, TilemapShadowOutlines2D};
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::path::{Path, PathBuf};
 
@@ -66,6 +68,7 @@ impl Plugin for TilemapPhysicsPlugin {
 
     fn build(&self, app: &mut App) {
         app.insert_resource(TilePhysicsAssets::default()).insert_resource(TileColliderProvider2D(refresh_tilemap_geometry));
+        app.add_systems(Stage::PostUpdate, shadow::refresh_before_extract);
         app.world.add_observer(|discard: On<Discard<Tilemap>>, mut assets: ResMut<TilePhysicsAssets>| {
             if let Some(layer) = assets.layers.get_mut(&discard.entity) { layer.source_replaced = true; }
         });
@@ -147,10 +150,10 @@ struct TileCollisionCache {
 }
 
 fn candidates(world: &mut World) -> Vec<(Entity, Option<TileColliderGeometryMode>, bool)> {
-    world.query::<(Entity, &Tilemap, Option<&TilemapCollider2D>, Option<&TrackSolidCellOutlines2D>)>()
-        .iter(world).filter_map(|(entity, map, config, tracking)| {
+    world.query::<(Entity, &Tilemap, Option<&TilemapCollider2D>, Option<&TrackSolidCellOutlines2D>, Option<&ShadowCaster2D>)>()
+        .iter(world).filter_map(|(entity, map, config, tracking, caster)| {
             let mode = config.filter(|config| config.enabled).map(|config| config.geometry_mode);
-            let outlines = tracking.is_some() || mode == Some(TileColliderGeometryMode::OutlinePolylines);
+            let outlines = tracking.is_some() || caster.is_some_and(shadow::casts_solid_cells) || mode == Some(TileColliderGeometryMode::OutlinePolylines);
             (map.enabled && (mode.is_some() || outlines)).then_some((entity, mode, outlines))
         }).collect()
 }
@@ -182,10 +185,11 @@ pub fn refresh_tilemap_geometry(world: &mut World) {
             };
             publish_colliders(world, entity, mode_changed, collider_changes, next_shape_revision);
             publish_outlines(world, entity, grid_world, outlines, transform_changed, rings, next_shape_revision);
+            shadow::publish(world, entity);
         }
         layers.retain(|&entity, _| {
             if active.contains(&entity) { return true; }
-            if let Ok(mut entity) = world.get_entity_mut(entity) { entity.remove::<(ComputedTileColliderChunks2D, SolidCellOutlines2D)>(); }
+            if let Ok(mut entity) = world.get_entity_mut(entity) { entity.remove::<(ComputedTileColliderChunks2D, SolidCellOutlines2D, TilemapShadowOutlines2D)>(); }
             false
         });
     });

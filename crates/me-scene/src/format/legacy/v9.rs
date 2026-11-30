@@ -60,7 +60,7 @@ pub(super) struct TilemapV9 {
 impl From<TilemapV9> for SerializedTilemap {
     fn from(map: TilemapV9) -> Self {
         Self {
-            enabled: map.enabled, sorting_layer: map.sorting_layer, order_in_layer: map.order_in_layer, color: map.color,
+            enabled: map.enabled, sorting_layer: map.sorting_layer, order_in_layer: map.order_in_layer, color: map.color, light_mode: me_render::LightMode2D::Lit,
             tiles: map.tiles.into_iter().map(|tile| SerializedTileRef { tile_guid: AssetGuid(tile.tile_guid), tile_path: tile.tile_path }).collect(),
             chunks: map.chunks.into_iter().map(|chunk| SerializedTileChunk {
                 coord: chunk.coord,

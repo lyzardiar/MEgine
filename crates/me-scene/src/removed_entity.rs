@@ -15,6 +15,7 @@ pub(super) struct RemovedEntity {
     entity: Entity,
     record: EntityRecord,
     tilemap: Option<Tilemap>,
+    light_mode: Option<me_render::LightMode2D>,
     // Keep emitter author data until the scene record itself carries this component.
     particle: Option<Box<me_vfx::ParticleSystem2D>>,
     ordinal: Option<usize>,
@@ -34,6 +35,7 @@ pub(super) struct RemovedEntity {
 impl RemovedEntity {
     pub(super) fn remove(world: &mut World, entity: Entity) -> Result<Self, TxError> {
         if world.get::<LocalTransform>(entity).is_none() { return Err(TxError::UnknownEntity(entity.to_bits())); }
+        let light_mode = world.get::<me_render::LightMode2D>(entity).copied();
         let tilemap = world.entity_mut(entity).take::<Tilemap>();
         let record = capture_entity_record(world, entity).expect("entity with LocalTransform");
         let ordinal = world.get::<SiblingOrdinal>(entity).map(|order| order.0);
@@ -74,7 +76,7 @@ impl RemovedEntity {
         }
         let particle = world.get::<me_vfx::ParticleSystem2D>(entity).cloned().map(Box::new);
         world.despawn(entity);
-        Ok(Self { entity, record, tilemap, particle, ordinal, camera_binding, referencing_canvases, animation, animation_slots, record_id: authored_id, scroll, input, referencing_controls, scripts, script_references, children })
+        Ok(Self { entity, record, tilemap, light_mode, particle, ordinal, camera_binding, referencing_canvases, animation, animation_slots, record_id: authored_id, scroll, input, referencing_controls, scripts, script_references, children })
     }
 
     pub(super) fn tile_state(&self) -> (Entity, TileNode, Option<&Tilemap>, &[Entity]) {
@@ -89,6 +91,7 @@ impl RemovedEntity {
 
     pub(super) fn restore(self, world: &mut World) -> (Entity, Entity) {
         let restored = spawn_record(world, &self.record, self.record.sibling_index, self.ordinal, None, self.tilemap);
+        if let Some(mode) = self.light_mode { world.entity_mut(restored).insert(mode); }
         if let Some(settings) = self.particle { world.entity_mut(restored).insert(*settings); }
         if let Some(id) = self.record_id { world.entity_mut(restored).insert(id); }
         let rebind_self = |binding| match binding {

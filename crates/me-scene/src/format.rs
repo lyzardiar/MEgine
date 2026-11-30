@@ -212,6 +212,7 @@ pub struct EntityRecord {
     /// Omitted if the next ID can be inferred from the surviving slots.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub scripts_next_slot_id: Option<u32>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub light_2d: Option<SerializedLight2D>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub shadow_caster_2d: Option<SerializedShadowCaster2D>,
@@ -374,7 +375,9 @@ fn snapshot_record(world: &World, row: <SceneRecordData as QueryData>::Item<'_, 
         layout_group: layout_group.copied(),
         layout_element: layout_element.copied(),
         grid_2d: world.get::<Grid2D>(e).copied().map(Into::into),
-        tilemap: world.get::<Tilemap>(e).map(Into::into),
+        tilemap: world.get::<Tilemap>(e).map(|map| SerializedTilemap {
+            light_mode: world.get::<me_render::LightMode2D>(e).copied().unwrap_or_default(), ..map.into()
+        }),
         ui_rect_mask_2d: mask.copied(),
         ui_scroll_rect: scroll.copied().map(|scroll| scroll.map_bindings(control_binding)),
         ui_input_field: input.cloned().map(|input| input.map_bindings(control_binding)),
@@ -591,7 +594,10 @@ pub(crate) fn spawn_record(world: &mut World, rec: &EntityRecord, sibling_index:
     if let Some(group) = rec.layout_group { cmd.insert(group); }
     if let Some(element) = rec.layout_element { cmd.insert(element); }
     if let Some(grid) = rec.grid_2d { cmd.insert(Grid2D::from(grid)); }
-    if let Some(tilemap) = tilemap { cmd.insert(tilemap); }
+    if let Some(tilemap) = tilemap {
+        cmd.insert(tilemap);
+        if let Some(map) = &rec.tilemap && !map.light_mode.is_lit() { cmd.insert(map.light_mode); }
+    }
     if let Some(mask) = rec.ui_rect_mask_2d { cmd.insert(mask); }
     cmd.id()
 }

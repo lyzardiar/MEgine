@@ -3,30 +3,28 @@
 use crate::lighting_2d::{Light2D, Light2DKind, Light2DIssue, ShadowCaster2D, ShadowCaster2DIssue, ShadowShape2D};
 use crate::sprite_pass::PixelGrid2D;
 use crate::{ExtractedSprite, SpriteRenderer, SpriteTexture};
-use me_base::shadow_2d::{ShadowPolygon2D, ShadowPolygonError};
+use me_base::shadow_2d::{ShadowContours2D, ShadowPolygon2D, ShadowPolygonError, ShadowProjection2D};
 use me_base::{AssetGuid, Mat4, Vec2};
 use me_ecs::{Component, Entity, HierarchyOrder, Local, Query, SceneHierarchy, WorldTransform};
 use me_ecs::bevy_ecs::system::SystemParam;
 use me_ecs::tilemap::Tilemap;
 use std::borrow::Cow;
-use std::collections::{BTreeMap, HashMap, HashSet};
+use std::collections::{HashMap, HashSet};
 use std::sync::{Arc, OnceLock};
 
 /// Runtime-only world-space shadow geometry published by a solid-cell outline producer.
 #[derive(Clone, Component, Default)]
 pub struct TilemapShadowOutlines2D {
-    chunks: BTreeMap<[i32; 2], (u64, Arc<[ShadowPolygon2D]>)>,
+    revisions: Vec<([i32; 2], u64)>,
+    contours: Option<Arc<ShadowContours2D>>,
 }
 
 impl TilemapShadowOutlines2D {
-    /// Reuse validated world geometry while the producer's owner-chunk revision stays the same.
-    pub fn update_chunk(&mut self, owner_chunk: [i32; 2], revision: u64, build: impl FnOnce() -> Vec<ShadowPolygon2D>) {
-        if self.chunks.get(&owner_chunk).is_some_and(|(cached, _)| *cached == revision) { return; }
-        self.chunks.insert(owner_chunk, (revision, build().into()));
-    }
-
-    pub fn retain_chunks(&mut self, mut live: impl FnMut([i32; 2]) -> bool) {
-        self.chunks.retain(|&coord, _| live(coord));
+    /// Rebuild the solid region when any owner-chunk revision changes. Revisions are in stable chunk order.
+    pub fn update(&mut self, revisions: impl Iterator<Item = ([i32; 2], u64)> + Clone, build: impl FnOnce() -> ShadowContours2D) {
+        if revisions.clone().eq(self.revisions.iter().copied()) { return; }
+        self.revisions = revisions.collect();
+        self.contours = (!self.revisions.is_empty()).then(|| Arc::new(build()));
     }
 }
 
@@ -81,21 +79,35 @@ pub(crate) struct ExtractedCaster2D {
 enum CasterShape {
     Polygon(ShadowPolygon2D),
     SpriteBounds,
-    Tilemap(Vec<Arc<[ShadowPolygon2D]>>),
+    Tilemap(Option<Arc<ShadowContours2D>>),
 }
 
 impl ExtractedCaster2D {
     pub(crate) fn uses_sprite_bounds(&self) -> bool { matches!(self.shape, CasterShape::SpriteBounds) }
 
-    pub(crate) fn polygons<'a>(&'a self, sprites: &HashMap<Entity, &ExtractedSprite>, textures: &HashMap<(AssetGuid, u32), SpriteTexture>, grid: Option<PixelGrid2D>) -> Result<Vec<Cow<'a, ShadowPolygon2D>>, LightingIssue> {
+    pub(crate) fn geometry<'a>(&'a self, sprites: &HashMap<Entity, &ExtractedSprite>, textures: &HashMap<(AssetGuid, u32), SpriteTexture>, grid: Option<PixelGrid2D>) -> Result<Option<CasterGeometry<'a>>, LightingIssue> {
         match &self.shape {
-            CasterShape::Polygon(polygon) => Ok(vec![Cow::Borrowed(polygon)]),
-            CasterShape::Tilemap(chunks) => Ok(chunks.iter().flat_map(|polygons| polygons.iter().map(Cow::Borrowed)).collect()),
+            CasterShape::Polygon(polygon) => Ok(Some(CasterGeometry::Polygon(Cow::Borrowed(polygon)))),
+            CasterShape::Tilemap(contours) => Ok(contours.as_deref().map(CasterGeometry::Contours)),
             CasterShape::SpriteBounds => {
                 let sprite = sprites.get(&self.entity).ok_or(LightingIssue::Caster(ShadowCaster2DIssue::MissingSpriteBounds))?;
                 let (bounds, model) = sprite.shadow_geometry(textures, grid).ok_or(LightingIssue::SpriteGeometry)?;
-                Ok(vec![Cow::Owned(rect_polygon(bounds, model)?)])
+                Ok(Some(CasterGeometry::Polygon(Cow::Owned(rect_polygon(bounds, model)?))))
             }
+        }
+    }
+}
+
+pub(crate) enum CasterGeometry<'a> {
+    Polygon(Cow<'a, ShadowPolygon2D>),
+    Contours(&'a ShadowContours2D),
+}
+
+impl CasterGeometry<'_> {
+    pub(crate) fn project(&self, position: Vec2, radius: f32, self_shadows: bool) -> ShadowProjection2D {
+        match self {
+            Self::Polygon(polygon) => polygon.project(position, radius, self_shadows),
+            Self::Contours(contours) => contours.project(position, radius, self_shadows),
         }
     }
 }
@@ -223,9 +235,8 @@ fn extract_caster(caster: &ShadowCaster2D, world: Mat4, has_sprite: bool, tilema
             else { Err(LightingIssue::Caster(ShadowCaster2DIssue::MissingSpriteBounds)) },
         ShadowShape2D::TilemapSolidCells => {
             let tilemap = tilemap.ok_or(LightingIssue::Caster(ShadowCaster2DIssue::MissingTilemap))?;
-            let chunks = outlines.into_iter().filter(|_| tilemap.enabled)
-                .flat_map(|outlines| outlines.chunks.values().map(|(_, polygons)| Arc::clone(polygons))).collect();
-            return Ok(CasterShape::Tilemap(chunks));
+            let contours = outlines.filter(|_| tilemap.enabled).and_then(|outlines| outlines.contours.clone());
+            return Ok(CasterShape::Tilemap(contours));
         }
     };
     Ok(CasterShape::Polygon(polygon))
