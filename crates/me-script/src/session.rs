@@ -8,6 +8,7 @@ use crate::{
 };
 use me_ecs::{Entity, World};
 use std::{cell::RefCell, collections::{HashMap, VecDeque}, fmt, path::PathBuf, rc::Rc, sync::Arc};
+use crate::canvas_group::missing_group_message;
 
 const LEGACY_PATH: &str = "mengine:legacy";
 const MAX_BUFFERED_LOGS: usize = 8192;
@@ -365,6 +366,12 @@ impl ScriptDiagnostics {
         self.push(ScriptLog { level, origin, message, fault_kind: None });
     }
 
+    pub fn canvas_group_warnings(&mut self, origin: &ScriptLogOrigin, targets: Vec<Entity>) {
+        for target in targets {
+            self.diagnostic(origin.clone(), ScriptLogLevel::Warn, missing_group_message(target));
+        }
+    }
+
     pub fn callback_logs(&mut self, origin: &ScriptLogOrigin, invocation: &mut Invocation) {
         for (level, message) in invocation.logs.drain(..) {
             let key = (origin.entity_bits.filter(|_| origin.slot_id.is_some()), origin.slot_id);
@@ -407,7 +414,8 @@ pub(crate) fn finish_callback(
     });
     match result {
         Ok(()) => {
-            let outcome = vm.script.host.commit(invocation, world, adapter);
+            let outcome = vm.script.host.commit(invocation, world, adapter, origin.entity_bits.zip(origin.slot_id));
+            diagnostics.canvas_group_warnings(&origin, outcome.missing_canvas_groups);
             if outcome.canvas_depth_exceeded {
                 diagnostics.diagnostic(origin, ScriptLogLevel::Warn, format!("Canvas value callback depth limit ({MAX_UI_CALLBACK_DEPTH}) reached"));
             }

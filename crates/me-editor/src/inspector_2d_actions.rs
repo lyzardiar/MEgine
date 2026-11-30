@@ -2,6 +2,7 @@
 
 use crate::canvas_ops::{SORTING_LAYERS, edit_components};
 use crate::menu_engine::{MenuEntry, item};
+use crate::inspector_canvas_group_actions as groups;
 use crate::state::{EditorState, FocusPanel, FocusedInput, OpenMenu};
 use me_app::App;
 use me_asset::{AssetMeta, ImporterKind};
@@ -31,6 +32,7 @@ pub(crate) fn binding_name(binding: &Binding) -> &'static str {
         Binding::DemoCounterAndSwapSpriteOrder { .. } => "Swap Sprite Order & Counter",
         Binding::ScriptCallback { .. } => "Script Callback",
         Binding::SetButtonInteractable { .. } => "Set Button Interactable",
+        Binding::SetCanvasGroupState { .. } => groups::BINDING_NAME,
     }
 }
 
@@ -42,6 +44,7 @@ pub(crate) fn picker_entries(state: &EditorState, app: &App) -> Vec<MenuEntry> {
     if let Some(entries) = crate::rule_tile_actions::picker_entries(state, picker) { return entries; }
     if let Some(entries) = crate::physics_2d::picker_entries(picker) { return entries; }
     if let Some(entries) = crate::timeline_2d_actions::pick_entries(state, app, picker) { return entries; }
+    if let Some(entries) = groups::picker_entries(state, app, picker) { return entries; }
     if let Some(entries) = crate::canvas_nav_actions::picker_entries(state, app, picker) { return entries; }
     if let Some(entries) = crate::canvas_binding_ui::picker_entries(state, app, picker) { return entries; }
     if let Some(entries) = crate::sprite_importer::picker_entries(picker) { return entries; }
@@ -57,7 +60,7 @@ pub(crate) fn picker_entries(state: &EditorState, app: &App) -> Vec<MenuEntry> {
         "CanvasScaleModePickBtn" => &["Scale With Screen Size", "Constant Pixel Size"],
         "UiAlignHPickBtn" => &["Left", "Center", "Right"],
         "UiAlignVPickBtn" => &["Top", "Middle", "Bottom"],
-        "UiBtnActionPickBtn" => &["None", "Set Text", "Toggle Entity Active", "Swap Sprite Order & Counter", "Script Callback", "Set Button Interactable"],
+        "UiBtnActionPickBtn" => &["None", "Set Text", "Toggle Entity Active", "Swap Sprite Order & Counter", "Script Callback", "Set Button Interactable", groups::BINDING_NAME],
         "SpriteAssetPickBtn" | "UiImgSpritePickBtn" => {
             return sprite_picker_entries(state, picker);
         }
@@ -103,7 +106,12 @@ pub(crate) fn handle_command(name: &str, state: &mut EditorState, app: &mut App)
         state.open_menu = OpenMenu::CanvasPicker;
         return true;
     }
+    if name == groups::ADD && state.open_menu == OpenMenu::Component {
+        state.close_menus();
+        return state.selected.is_some_and(|entity| groups::handle(name, state, app, entity));
+    }
     let Some(entity) = state.inspected_entity() else { return false };
+    if groups::handle(name, state, app, entity) { return true; }
     if crate::canvas_nav_actions::handle(name, state, app, entity) { return true; }
     if crate::inspector_canvas_control_actions::handle(name, state, app, entity) { return true; }
     if crate::canvas_layout_actions::handle_command(name, state, app, entity) || crate::canvas_binding_ui::handle_command(name, state, app, entity) { return true; }
@@ -115,7 +123,8 @@ pub(crate) fn handle_command(name: &str, state: &mut EditorState, app: &mut App)
     if let Some(field) = name.strip_prefix("CanvasEdit_") {
         if !crate::canvas_layout_actions::allows_rect_field(app, entity, field) { return true; }
         if state.focused_input == FocusedInput::InspectorCanvas && state.numeric_field.as_deref() == Some(field) { return true; }
-        if let Some((value, _)) = field_edit(&app.world, entity, field, None) {
+        if groups::is_alpha_field(field) && state.locked_entities.contains(&entity.to_bits()) { return true; }
+        if let Some(value) = groups::field_value(&app.world, entity, field).or_else(|| field_edit(&app.world, entity, field, None).map(|(value, _)| value)) {
             state.focused_input = FocusedInput::InspectorCanvas;
             state.focus_panel = FocusPanel::Inspector;
             state.numeric_field = Some(field.into());
@@ -298,15 +307,19 @@ fn apply_picker(state: &mut EditorState, app: &mut App, entity: Entity, picker: 
         }
         "UiBtnActionPickBtn" => {
             let Some(mut button) = world.get::<UiButton>(entity).cloned() else { return };
-            if index == Some(5) && matches!(button.on_click, Binding::SetButtonInteractable { .. }) { return; }
+            let was_group = matches!(button.on_click, Binding::SetCanvasGroupState { .. });
+            if index == Some(5) && matches!(button.on_click, Binding::SetButtonInteractable { .. }) || index == Some(6) && was_group { return; }
+            if (was_group || index == Some(6)) && state.locked_entities.contains(&entity.to_bits()) { return; }
             button.on_click = match index {
                 Some(1) => Binding::SetText { target_name: String::new(), template: "{clicks}".into() },
                 Some(2) => Binding::ToggleEntityActive { target_name: String::new() },
                 Some(3) => Binding::DemoCounterAndSwapSpriteOrder { counter_text_name: String::new(), sprite_entity_name: String::new(), alt_order: 10 },
                 Some(4) => Binding::ScriptCallback { fn_name: String::new() },
                 Some(5) => Binding::SetButtonInteractable { target_name: String::new(), interactable: false },
+                Some(6) => groups::new_binding(),
                 _ => Binding::None,
             };
+            if was_group || index == Some(6) { groups::write_binding(state, app, entity, button); return; }
             Edit::Button(Some(button))
         }
         "SpriteAssetPickBtn" | "UiImgSpritePickBtn" => {
@@ -397,6 +410,7 @@ pub(crate) fn commit_field(state: &mut EditorState, app: &mut App) {
     if crate::timeline_2d_actions::commit_field(state, app, &field) || crate::sprite_importer::commit_field(state, &field) || crate::sprite_atlas_ui::commit_field(state, &field) { return; }
     let Some(entity) = state.inspected_entity() else { return };
     let draft = state.numeric_draft.clone();
+    if groups::commit_field(state, app, entity, &field, &draft) || groups::edit_action_field(state, app, entity, &field, &draft) { return; }
     if crate::inspector_canvas_control_actions::edit_field(state, app, entity, &field, &draft) { return; }
     if crate::canvas_layout_actions::commit_field(state, app, entity, &field) || !crate::canvas_layout_actions::allows_rect_field(app, entity, &field) { return; }
     if let Some((old, edit)) = field_edit(&app.world, entity, &field, Some(&state.numeric_draft)) {
@@ -501,7 +515,7 @@ fn field_edit(world: &World, entity: Entity, field: &str, draft: Option<&str>) -
         "ActionTarget" | "ActionTemplate" | "ActionCounter" | "ActionSprite" | "ActionOrder" | "ActionScript" => {
             let mut v = world.get::<UiButton>(entity)?.clone();
             let old = match (&mut v.on_click, field) {
-                (Binding::SetText { target_name, .. } | Binding::ToggleEntityActive { target_name } | Binding::SetButtonInteractable { target_name, .. }, "ActionTarget") => text(target_name, draft),
+                (Binding::SetText { target_name, .. } | Binding::ToggleEntityActive { target_name } | Binding::SetButtonInteractable { target_name, .. } | Binding::SetCanvasGroupState { target_name, .. }, "ActionTarget") => text(target_name, draft),
                 (Binding::SetText { template, .. }, "ActionTemplate") => text(template, draft),
                 (Binding::DemoCounterAndSwapSpriteOrder { counter_text_name, .. }, "ActionCounter") => text(counter_text_name, draft),
                 (Binding::DemoCounterAndSwapSpriteOrder { sprite_entity_name, .. }, "ActionSprite") => text(sprite_entity_name, draft),

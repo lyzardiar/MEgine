@@ -170,8 +170,9 @@ impl CanvasInputFields {
             let mut focus = self.focus.as_mut().filter(|focus| focus.receiver.entity == node.entity);
             if field.read_only && let Some(focus) = focus.as_mut() { focus.edit.cancel_preedit(); }
             let has_value = !field.text.is_empty() || focus.as_ref().is_some_and(|focus| focus.edit.is_composing());
-            if let Ok(placeholder) = CanvasBindingSlot::InputPlaceholder.resolve(world, node.entity) && (has_value || !field.interactable) {
-                self.placeholder_opacity.insert(placeholder, if has_value { 0.0 } else { input_text_opacity(field) });
+            let enabled = field.interactable && node.effective_group.effective_interactable;
+            if let Ok(placeholder) = CanvasBindingSlot::InputPlaceholder.resolve(world, node.entity) && (has_value || !enabled) {
+                self.placeholder_opacity.insert(placeholder, if has_value { 0.0 } else { input_text_opacity(field, enabled) });
             }
             let Ok(entity) = CanvasBindingSlot::InputText.resolve(world, node.entity) else { continue };
             let (Some(text_node), Some(text)) = (frame.node(entity), world.get::<UiText>(entity)) else { continue };
@@ -402,13 +403,13 @@ fn underline_height(frame: &CanvasFrame, node: &CanvasNode, rect: UiRect) -> f32
 }
 
 pub(crate) fn input_valid(frame: &CanvasFrame, world: &World, receiver: CanvasReceiver) -> bool {
-    world.get::<UiInputField>(receiver.entity).is_some_and(|field| field.interactable)
+    frame.group_interactable(receiver.entity) && world.get::<UiInputField>(receiver.entity).is_some_and(|field| field.interactable)
         && frame.active_in_world(world, receiver.entity, receiver.canvas)
         && frame.clipped_screen_rect(receiver.entity).is_some()
 }
 
-pub(crate) fn input_text_opacity(field: &UiInputField) -> f32 {
-    if field.interactable { 1.0 } else { field.disabled_color[3].clamp(0.0, 1.0) }
+pub(crate) fn input_text_opacity(field: &UiInputField, enabled: bool) -> f32 {
+    if enabled { 1.0 } else { field.disabled_color[3].clamp(0.0, 1.0) }
 }
 
 fn options(field: &UiInputField) -> TextEditOptions {

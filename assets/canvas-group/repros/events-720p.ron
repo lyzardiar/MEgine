@@ -1,0 +1,26 @@
+// Run Player with --frames 0. The initial layout is step 0; every entry advances one engine frame.
+[
+    Frame([Press(256.0, 128.0), Release(256.0, 128.0)]), // G1
+    Key(ShiftTab), // G2
+    Key(Tab), // G3
+    Key(Space), // G4
+    Frame([Press(524.0, 128.0), Release(524.0, 128.0)]), // G5
+    Frame([Press(732.0, 128.0), Release(732.0, 128.0)]), // G6
+    Wheel(732.0, 176.0, 0.0, -2.0), // G7
+    Frame([Press(1004.0, 128.0), Release(1004.0, 128.0)]), // G8
+    Key(Tab), // G9
+    Key(Space), // G10
+    Frame([Press(1088.0, 300.0), Release(1088.0, 300.0)]), // G11
+    Press(208.0, 440.0), // G12
+    Move(208.0, 392.0), // G13
+    Frame([Move(208.0, 344.0), Release(208.0, 344.0)]), // G14
+    Frame([Press(208.0, 440.0), Release(208.0, 440.0)]), // G15
+    Press(208.0, 568.0), // G16
+    Move(208.0, 520.0), // G17
+    Frame([Move(208.0, 472.0), Release(208.0, 472.0)]), // G18
+    Frame([Press(208.0, 576.0), Release(208.0, 576.0)]), // G19
+    Frame([Press(704.0, 436.0), Release(704.0, 436.0), Text("!"), ImePreedit("zhang", Some((0, 5)))]), // G20
+    StepMs(16), // G21
+    Key(Enter), // G22
+    Key(Space), // G23
+]

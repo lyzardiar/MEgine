@@ -58,6 +58,14 @@ export interface ScriptHostApi {
   getSliderValue(target?: EntityId | null): number | null;
   getToggleOn(target?: EntityId | null): boolean | null;
   getDropdownValue(target?: EntityId | null): number | null;
+  getCanvasGroupAlpha(target: EntityId | null): number | null;
+  setCanvasGroupAlpha(target: EntityId | null, value: number): void;
+  getCanvasGroupInteractable(target: EntityId | null): boolean | null;
+  setCanvasGroupInteractable(target: EntityId | null, value: boolean): void;
+  getCanvasGroupBlocksRaycasts(target: EntityId | null): boolean | null;
+  setCanvasGroupBlocksRaycasts(target: EntityId | null, value: boolean): void;
+  getCanvasGroupIgnoreParentGroups(target: EntityId | null): boolean | null;
+  setCanvasGroupIgnoreParentGroups(target: EntityId | null, value: boolean): void;
   isActive(target?: EntityId | null): boolean;
   setPosition(target: EntityId | null, value: ScriptVec3): void;
   setPosition(value: ScriptVec3): void;
@@ -82,6 +90,18 @@ export interface ScriptHostApi {
   }>;
 }
 export interface ScriptContext extends ScriptHostApi {
+  getCanvasGroupAlpha(target?: EntityId | null): number | null;
+  setCanvasGroupAlpha(value: number): void;
+  setCanvasGroupAlpha(target: EntityId | null, value: number): void;
+  getCanvasGroupInteractable(target?: EntityId | null): boolean | null;
+  setCanvasGroupInteractable(value: boolean): void;
+  setCanvasGroupInteractable(target: EntityId | null, value: boolean): void;
+  getCanvasGroupBlocksRaycasts(target?: EntityId | null): boolean | null;
+  setCanvasGroupBlocksRaycasts(value: boolean): void;
+  setCanvasGroupBlocksRaycasts(target: EntityId | null, value: boolean): void;
+  getCanvasGroupIgnoreParentGroups(target?: EntityId | null): boolean | null;
+  setCanvasGroupIgnoreParentGroups(value: boolean): void;
+  setCanvasGroupIgnoreParentGroups(target: EntityId | null, value: boolean): void;
   readonly entity: EntityId;
   readonly slotId: number;
   readonly time: Readonly<{dt: number; fixedDt: number; elapsed: number; frame: number}>;

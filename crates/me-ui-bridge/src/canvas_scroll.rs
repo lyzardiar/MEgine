@@ -201,6 +201,11 @@ pub(crate) fn geometry_for(frame: &CanvasFrame, world: &World, target: ScrollTar
     scroll_geometry(frame, world, target.receiver.entity).filter(|geometry| geometry.target == target)
 }
 
+pub(crate) fn pointer_geometry(frame: &CanvasFrame, world: &World, target: ScrollTarget) -> Option<ScrollGeometry> {
+    if !frame.group_accepts_pointer(target.receiver.entity) { return None; }
+    geometry_for(frame, world, target)
+}
+
 fn visible_viewport(frame: &CanvasFrame, target: ScrollTarget, position: [f32; 2]) -> bool {
     let Some(point) = frame.window_to_local(target.viewport, position) else { return false };
     let Some(node) = frame.node(target.viewport) else { return false };
@@ -212,7 +217,7 @@ pub(crate) fn candidates(frame: &CanvasFrame, world: &World, leaf: Entity, posit
     let mut candidate = leaf;
     let mut result = Vec::new();
     while frame.owners.get(&candidate) == Some(&canvas) {
-        if let Some(geometry) = scroll_geometry(frame, world, candidate) && visible_viewport(frame, geometry.target, position) {
+        if frame.group_accepts_pointer(candidate) && let Some(geometry) = scroll_geometry(frame, world, candidate) && visible_viewport(frame, geometry.target, position) {
             result.push(geometry.target);
         }
         if candidate == canvas { break; }
@@ -229,7 +234,7 @@ pub(crate) fn upgrade_drag(frame: &CanvasFrame, world: &World, origin: Vec2, pos
     let axis = ScrollAxis::dominant(displacement);
     let mut crossed_threshold = false;
     for &target in targets {
-        let Some(geometry) = geometry_for(frame, world, target) else { continue; };
+        let Some(geometry) = pointer_geometry(frame, world, target) else { continue; };
         if distance < geometry.threshold() { continue; }
         crossed_threshold = true;
         if geometry.supports(axis) {
@@ -237,7 +242,7 @@ pub(crate) fn upgrade_drag(frame: &CanvasFrame, world: &World, origin: Vec2, pos
         }
     }
     // Honour a matching ancestor's custom threshold before discarding the pending click.
-    if targets.iter().any(|&target| geometry_for(frame, world, target).is_some_and(|geometry| geometry.supports(axis))) {
+    if targets.iter().any(|&target| pointer_geometry(frame, world, target).is_some_and(|geometry| geometry.supports(axis))) {
         return None;
     }
     crossed_threshold.then_some(ScrollGesture::Suppressed)
@@ -257,7 +262,7 @@ pub(crate) fn wheel_target(frame: &CanvasFrame, world: &World, leaf: Entity, sam
         let mut movement = Vec2::ZERO;
         movement[axis.index()] = if axis == ScrollAxis::Horizontal && lines.x == 0.0 && sample.shift { lines.y } else { lines[axis.index()] };
         if movement == Vec2::ZERO { continue; }
-        if let Some(geometry) = targets.iter().find_map(|&target| geometry_for(frame, world, target).filter(|geometry| geometry.supports(axis))) {
+        if let Some(geometry) = targets.iter().find_map(|&target| pointer_geometry(frame, world, target).filter(|geometry| geometry.supports(axis))) {
             return Some((geometry, movement));
         }
     }
@@ -299,7 +304,7 @@ pub(crate) fn reveal(frame: &mut CanvasFrame, world: &mut World, entity: Entity,
     let mut changed = false;
     while let Some(parent) = world.get::<ParentEntity>(inside).map(|parent| parent.0) {
         if frame.owners.get(&parent) != Some(&canvas) || !path.insert(inside) { break; }
-        if let Some(geometry) = scroll_geometry(frame, world, parent)
+        if frame.group_interactable(parent) && let Some(geometry) = scroll_geometry(frame, world, parent)
             && path.contains(&geometry.target.content)
             && let Some(delta) = reveal_delta(frame, world, entity, geometry.target.viewport)
         {

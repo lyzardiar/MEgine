@@ -29,6 +29,8 @@ pub struct CanvasNavInput {
     pub keys_just_pressed: Vec<KeyCode>,
     pub keys_just_released: Vec<KeyCode>,
     pub typed_chars: String,
+    /// Byte length of the typed prefix received before the first preedit update in this batch.
+    pub typed_before_preedit: usize,
     /// None means no update. An empty preedit clears an active composition.
     pub ime_preedit: Option<(String, Option<(usize, usize)>)>,
     pub ime_committed: String,
@@ -171,7 +173,8 @@ impl CanvasRuntime {
     /// Also usable after a pointer, wheel, layout or lifecycle event with no navigation frame.
     pub fn nav_ime_request(&self, world: &World) -> CanvasImeRequest {
         let allowed = !self.nav.paused && self.focused_input().is_some_and(|entity| {
-            world.get::<UiInputField>(entity).is_some_and(|field| field.interactable && !field.read_only)
+            self.frame().group_interactable(entity)
+                && world.get::<UiInputField>(entity).is_some_and(|field| field.interactable && !field.read_only)
                 && self.frame().clipped_screen_rect(entity).is_some()
         });
         let cursor_area_px = if allowed { self.ime_cursor_area(world).map(|rect| [rect.x, rect.y, rect.width, rect.height]) } else { None };
@@ -427,6 +430,14 @@ impl CanvasRuntime {
             self.inputs.refresh(&self.frame, world);
         }
         if let Some((text, cursor)) = &input.ime_preedit {
+            if !text.is_empty() && !self.input_is_composing() {
+                let skipped = input.typed_chars.len() - typed.len();
+                let end = input.typed_before_preedit.saturating_sub(skipped);
+                if let Some(prefix) = typed.get(..end).filter(|prefix| !prefix.is_empty()) {
+                    let result = self.inputs.route_text(&self.frame, world, prefix, time);
+                    self.apply_text_result(world, result, output);
+                }
+            }
             self.inputs.route_ime(&self.frame, world, CanvasImeEvent::Preedit(text, *cursor), time);
         }
         let result = if !input.ime_committed.is_empty() {

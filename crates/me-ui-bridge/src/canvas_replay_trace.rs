@@ -4,11 +4,11 @@ use me_ecs::{Entity, World};
 use me_scene::{SceneName, ScrollRect, UiButton, UiInputField, UiText};
 use me_ui::SelectableVisualState;
 use crate::{CanvasClick, CanvasFocusDiagnostic, CanvasFocusIssue, CanvasFocusState, CanvasRuntime};
-use std::collections::HashMap;
+use std::{cell::Cell, collections::HashMap};
 
 #[derive(Default)]
 pub struct CanvasTrace {
-    focus: Option<(Option<Entity>, CanvasFocusState)>,
+    focus: Cell<Option<(Option<Entity>, CanvasFocusState)>>,
     input_counts: HashMap<Entity, (u32, u32)>,
     echoes: HashMap<Entity, String>,
     visuals: HashMap<Entity, SelectableVisualState>,
@@ -19,11 +19,10 @@ pub struct CanvasTrace {
 }
 
 impl CanvasTrace {
-    pub fn focus(&mut self, world: &World) {
+    pub fn focus(&self, world: &World) {
         let runtime = world.resource::<CanvasRuntime>();
         let state = (runtime.focused_entity(), runtime.focus_state());
-        if self.focus == Some(state) { return; }
-        self.focus = Some(state);
+        if self.focus.replace(Some(state)) == Some(state) { return; }
         let entity = focus_label(world, state.0);
         println!("Canvas focus: entity={entity} mode={:?}", state.1);
     }

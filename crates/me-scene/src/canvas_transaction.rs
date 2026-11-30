@@ -3,7 +3,7 @@
 use super::{CommittedTransaction, InverseOp, SceneOp, TransactionLog, TxError, rebind_entity};
 use super::removed_entity::rebind_control_binding;
 use std::collections::HashMap;
-use crate::{AnimationPlayer2D, CanvasBindingError, CanvasBindingSlot, CanvasScaler, ContentSizeFitter, RectMask2D, RectTransform, RuntimeCanvasEntityBinding,
+use crate::{AnimationPlayer2D, CanvasBindingError, CanvasBindingSlot, CanvasGroup, CanvasScaler, ContentSizeFitter, RectMask2D, RectTransform, RuntimeCanvasEntityBinding,
     SceneLayer, SceneName, ScrollRect, SiblingIndex, UiButton, UiCanvas, UiDropdown, UiImage, UiInputField, UiLayoutElement, UiLayoutGroup, UiNavigation, UiSlider, UiText, UiToggle, UiToggleGroup};
 use bevy_ecs::prelude::*;
 use me_ecs::{LocalTransform, ParentEntity, WorldTransform};
@@ -40,6 +40,7 @@ pub enum CanvasComponentEdit {
     ToggleGroup(Option<UiToggleGroup>),
     Dropdown(Option<UiDropdown>),
     Navigation(Option<UiNavigation>),
+    CanvasGroup(Option<CanvasGroup>),
 }
 
 impl CanvasComponentEdit {
@@ -82,12 +83,13 @@ impl CanvasComponentEdit {
             Self::ToggleGroup(value) => Self::ToggleGroup(swap(&mut entity, value)),
             Self::Dropdown(value) => Self::Dropdown(swap(&mut entity, value)),
             Self::Navigation(value) => Self::Navigation(swap(&mut entity, value)),
+            Self::CanvasGroup(value) => Self::CanvasGroup(swap(&mut entity, &value.map(CanvasGroup::normalized))),
         }
     }
 
     fn attaches_control(&self) -> bool {
         matches!(self, Self::ContentSizeFitter(Some(_)) | Self::RectMask2D(Some(_)) | Self::ScrollRect(Some(_)) | Self::InputField(Some(_)) | Self::Navigation(Some(_))
-            | Self::Slider(Some(_)) | Self::Toggle(Some(_)) | Self::Dropdown(Some(_)))
+            | Self::Slider(Some(_)) | Self::Toggle(Some(_)) | Self::Dropdown(Some(_)) | Self::CanvasGroup(Some(_)))
     }
 
     fn rebind(&mut self, entities: &HashMap<u64, Entity>) {

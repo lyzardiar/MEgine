@@ -68,6 +68,9 @@ impl ButtonHistory {
             ButtonClickBinding::DemoCounterAndSwapSpriteOrder { counter_text_name, sprite_entity_name, alt_order } => {
                 self.swap_demo_sprite(world, counter_text_name, sprite_entity_name, *alt_order);
             }
+            ButtonClickBinding::SetCanvasGroupState { target_name, alpha, interactable, blocks_raycasts, ignore_parent_groups } => {
+                layout_changed = me_scene::apply_canvas_group_overrides(world, target_name, *alpha, *interactable, *blocks_raycasts, *ignore_parent_groups);
+            }
             ButtonClickBinding::ScriptCallback { .. } => {}
         }
         let callback = match &binding { ButtonClickBinding::ScriptCallback { fn_name } => Some(fn_name.as_str()), _ => None };

@@ -60,6 +60,7 @@ impl EditorState {
 
     pub(crate) fn enter_play_mode_with(&mut self, app: &mut App, start_scripts: impl FnOnce(&mut Self, &mut App, me_script::ScriptSessionOptions) -> Result<(), me_script::ScriptSessionStartError>) -> f64 {
         if self.is_playing { return 0.0; }
+        crate::inspector_canvas_group_actions::AlphaDragSession::cancel(self, app);
         self.rule_tile.play_inspector = self.rule_tile.show_inspector;
         self.rule_tile.play_brush = crate::tile_palette::rule_play_brush(self);
         if self.rule_tile.create.is_some() { crate::rule_tile_actions::cancel(self); }
@@ -158,6 +159,7 @@ impl EditorState {
     }
 
     pub fn exit_play_mode(&mut self, app: &mut App) -> f64 {
+        crate::inspector_canvas_group_actions::AlphaDragSession::cancel(self, app);
         self.tile_brush.deactivate("Stop");
         if !self.is_playing {
             return 0.0;
@@ -241,6 +243,7 @@ impl EditorState {
     }
 
     pub fn undo(&mut self, app: &mut App) -> Option<String> {
+        crate::inspector_canvas_group_actions::AlphaDragSession::cancel(self, app);
         if self.tile_brush.cancel("Undo") { return None; }
         self.tile_brush.clear_feedback();
         let mut log = app.world.remove_resource::<TransactionLog>()?;
@@ -262,6 +265,7 @@ impl EditorState {
     }
 
     pub fn redo(&mut self, app: &mut App) -> Option<String> {
+        crate::inspector_canvas_group_actions::AlphaDragSession::cancel(self, app);
         self.tile_brush.clear_feedback();
         let mut log = app.world.remove_resource::<TransactionLog>()?;
         let res = log.redo(&mut app.world).ok();

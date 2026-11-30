@@ -88,7 +88,7 @@ fn field_edit(world: &World, e: Entity, id: &str, draft: Option<&str>) -> Option
             "Input_SliderValue" => { let mut value = slider.effective_values().effective_value; let old = number(&mut value); if draft.is_some() { slider.value = value; } old }
             "Input_SliderStep" => number(&mut slider.step_size),
             _ => match (&mut slider.on_value_changed, id) {
-                (Float::SyncText { target_name, .. } | Float::SetSpriteAlpha { target_name }, "Input_SliderTarget") => text(target_name),
+                (Float::SyncText { target_name, .. } | Float::SetSpriteAlpha { target_name } | Float::SetCanvasGroupAlpha { target_name }, "Input_SliderTarget") => text(target_name),
                 (Float::SyncText { prefix, .. }, "Input_SliderPrefix") => text(prefix),
                 (Float::SyncText { decimals, .. }, "Input_SliderDecimals") => { let old = decimals.to_string(); *decimals = integer(u32::from(*decimals), 255) as u8; old }
                 (Float::ScriptCallback { fn_name }, "Input_SliderScript") => text(fn_name),
@@ -100,7 +100,7 @@ fn field_edit(world: &World, e: Entity, id: &str, draft: Option<&str>) -> Option
     if id.starts_with("Input_Toggle") {
         let mut toggle = world.get::<UiToggle>(e)?.clone();
         let stored = match (&mut toggle.on_value_changed, id) {
-            (Bool::SyncText { target_name, .. } | Bool::SetEntityActive { target_name, .. }, "Input_ToggleTarget") => text(target_name),
+            (Bool::SyncText { target_name, .. } | Bool::SetEntityActive { target_name, .. } | Bool::SetCanvasGroupInteractable { target_name, .. } | Bool::SetCanvasGroupBlocksRaycasts { target_name, .. }, "Input_ToggleTarget") => text(target_name),
             (Bool::SyncText { on_text, .. }, "Input_ToggleOnText") => text(on_text),
             (Bool::SyncText { off_text, .. }, "Input_ToggleOffText") => text(off_text),
             (Bool::ScriptCallback { fn_name }, "Input_ToggleScript") => text(fn_name),
@@ -136,6 +136,7 @@ pub(super) fn callback_edit(world: &World, e: Entity, id: &str, index: usize) ->
                 1 => Float::SyncText { target_name: String::new(), prefix: String::new(), decimals: 2 },
                 2 => Float::SetSpriteAlpha { target_name: String::new() },
                 3 => Float::ScriptCallback { fn_name: String::new() },
+                4 => Float::SetCanvasGroupAlpha { target_name: String::new() },
                 _ => return None,
             };
             Edit::Slider(Some(value))
@@ -148,6 +149,8 @@ pub(super) fn callback_edit(world: &World, e: Entity, id: &str, index: usize) ->
                 1 => Bool::SyncText { target_name: String::new(), on_text: "On".into(), off_text: "Off".into() },
                 2 => Bool::SetEntityActive { target_name: String::new(), invert: false },
                 3 => Bool::ScriptCallback { fn_name: String::new() },
+                4 => Bool::SetCanvasGroupInteractable { target_name: String::new(), invert: false },
+                5 => Bool::SetCanvasGroupBlocksRaycasts { target_name: String::new(), invert: false },
                 _ => return None,
             };
             Edit::Toggle(Some(value))
@@ -168,10 +171,10 @@ pub(super) fn callback_edit(world: &World, e: Entity, id: &str, index: usize) ->
 }
 
 pub(crate) fn float_choice(value: &Float) -> usize {
-    match value { Float::None => 0, Float::SyncText { .. } => 1, Float::SetSpriteAlpha { .. } => 2, Float::ScriptCallback { .. } => 3 }
+    match value { Float::None => 0, Float::SyncText { .. } => 1, Float::SetSpriteAlpha { .. } => 2, Float::ScriptCallback { .. } => 3, Float::SetCanvasGroupAlpha { .. } => 4 }
 }
 pub(crate) fn bool_choice(value: &Bool) -> usize {
-    match value { Bool::None => 0, Bool::SyncText { .. } => 1, Bool::SetEntityActive { .. } => 2, Bool::ScriptCallback { .. } => 3 }
+    match value { Bool::None => 0, Bool::SyncText { .. } => 1, Bool::SetEntityActive { .. } => 2, Bool::ScriptCallback { .. } => 3, Bool::SetCanvasGroupInteractable { .. } => 4, Bool::SetCanvasGroupBlocksRaycasts { .. } => 5 }
 }
 pub(crate) fn int_choice(value: &Int) -> usize {
     match value { Int::None => 0, Int::SyncText { .. } => 1, Int::ScriptCallback { .. } => 2 }
@@ -180,7 +183,7 @@ pub(crate) fn int_choice(value: &Int) -> usize {
 pub(super) fn toggle_parameter(state: &mut EditorState, app: &mut App, owner: Entity, name: &str) {
     let world = &app.world;
     let edit = if name == "Chk_ToggleInvert" {
-        if let Some(mut value) = world.get::<UiToggle>(owner).cloned() && let Bool::SetEntityActive { invert, .. } = &mut value.on_value_changed {
+        if let Some(mut value) = world.get::<UiToggle>(owner).cloned() && let Bool::SetEntityActive { invert, .. } | Bool::SetCanvasGroupInteractable { invert, .. } | Bool::SetCanvasGroupBlocksRaycasts { invert, .. } = &mut value.on_value_changed {
             *invert = !*invert;
             Edit::Toggle(Some(value))
         } else { return }

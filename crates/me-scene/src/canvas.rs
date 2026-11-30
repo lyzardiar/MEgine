@@ -215,7 +215,7 @@ impl Default for UiText {
     }
 }
 
-#[derive(Clone, Debug, Default, Eq, PartialEq, Serialize, Deserialize, Archive, RkyvSerialize, RkyvDeserialize)]
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize, Archive, RkyvSerialize, RkyvDeserialize)]
 pub enum ButtonClickBinding {
     #[default]
     None,
@@ -224,6 +224,17 @@ pub enum ButtonClickBinding {
     DemoCounterAndSwapSpriteOrder { counter_text_name: String, sprite_entity_name: String, alt_order: i32 },
     ScriptCallback { fn_name: String },
     SetButtonInteractable { target_name: String, interactable: bool },
+    SetCanvasGroupState {
+        target_name: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        alpha: Option<f32>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        interactable: Option<bool>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        blocks_raycasts: Option<bool>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        ignore_parent_groups: Option<bool>,
+    },
 }
 
 #[derive(Component, Clone, Debug, PartialEq, Serialize, Deserialize, Archive, RkyvSerialize, RkyvDeserialize)]

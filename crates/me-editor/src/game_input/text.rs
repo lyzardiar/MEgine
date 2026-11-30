@@ -24,6 +24,7 @@ pub(super) struct GameTextInput {
     ime: ImeSession<TextOwner>,
     caret: Option<([f64; 2], [f64; 2])>,
     preedit: Option<Preedit>,
+    typed_before_preedit: Option<usize>,
     preedit_cleared: bool,
     disabled: bool,
 }
@@ -33,6 +34,7 @@ impl super::GameInput {
 
     pub(crate) fn clear_pending_text(&mut self) {
         self.text.preedit = None;
+        self.text.typed_before_preedit = None;
         self.text.preedit_cleared = false;
         self.text.disabled = false;
         self.platform.ime = Default::default();
@@ -41,6 +43,7 @@ impl super::GameInput {
     pub(crate) fn take_game_ime(&mut self, input: &mut CanvasNavInput) {
         let escape = input.keys_just_pressed.contains(&KeyCode::Escape);
         let preedit = self.text.preedit.take();
+        input.typed_before_preedit = self.text.typed_before_preedit.take().unwrap_or_default();
         // Windows can close a composition and deliver its Escape in the same event batch.
         input.ime_preedit = if self.text.preedit_cleared && !(escape && preedit.is_some()) {
             Some((String::new(), None))
@@ -80,6 +83,7 @@ impl EditorState {
                 let input = &mut self.game_input;
                 match event {
                     Ime::Preedit(text, cursor) if !text.is_empty() => {
+                        input.text.typed_before_preedit.get_or_insert(input.platform.typed_chars.len());
                         input.text.preedit = Some((text, cursor));
                         input.text.preedit_cleared = false;
                         input.text.disabled = false;

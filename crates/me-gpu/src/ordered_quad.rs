@@ -131,6 +131,11 @@ impl OrderedQuad {
         self
     }
 
+    pub fn with_opacity(mut self, opacity: f32) -> Self {
+        self.instance.material.color[3] *= opacity;
+        self
+    }
+
     pub fn missing_sprite(bounds: [f32; 4], clip: Option<[f32; 4]>) -> Self {
         let mut quad = Self::screen(bounds, [1.0; 4], clip);
         quad.instance.material.kind_texture_filter[0] = QuadMaterial::MISSING_SPRITE;

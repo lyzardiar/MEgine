@@ -110,7 +110,6 @@ impl EditorState {
             let output = app.world.resource_scope(|world, mut canvas: me_ecs::Mut<CanvasRuntime>| canvas.route_nav_input(world, &input));
             self.log_canvas_diagnostics(app);
             for click in output.clicks.iter().copied() { self.log_canvas_click(app, click); }
-            ime_request = output.ime_request;
             if let (Some((window, _)), Some(text)) = (window, output.clipboard) { me_platform::clipboard::write(window, &text); }
             for diagnostic in output.diagnostics {
                 let name = entity_name(app, diagnostic.entity);
@@ -122,13 +121,13 @@ impl EditorState {
             }
             if output.layout_changed && let Some(view) = app.world.resource::<CanvasRuntime>().frame().view() {
                 self.sync_game_slot(app, view.viewport.window_slot);
-                ime_request = app.world.resource::<CanvasRuntime>().nav_ime_request(&app.world);
             }
             if output.canvas_cancel == Some(CanvasCancelSource::Escape) {
                 self.release_game_input();
                 self.flush_game_pointer(app);
             }
             if self.game_capture_owned() && !output.consumption.blocked {
+                ime_request = app.world.resource::<CanvasRuntime>().nav_ime_request(&app.world);
                 snapshot = self.game_input.filtered_snapshot(&output.consumption);
             }
         }

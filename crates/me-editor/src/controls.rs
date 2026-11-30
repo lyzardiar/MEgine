@@ -7,6 +7,7 @@
 #[path = "tile_brush.rs"]
 pub(crate) mod tile_brush;
 mod wheel;
+mod window;
 
 use crate::control_actions::{
     apply_slider_value, handle_unity_command, parse_dock_tab_id, route_dynamic_click,
@@ -132,35 +133,6 @@ impl EditorInputController {
         true
     }
 
-    pub(crate) fn handle_window_focus_lost(&mut self, state: &mut EditorState, app: &mut App) {
-        self.cancel_canvas_field_drag(state, app);
-        crate::inspector_particle_2d::window_unfocus(state, app);
-        crate::particle_preview::input::window_blur(&mut state.particle_preview);
-        state.tile_brush.cancel("Window lost focus");
-        if crate::lighting_2d_input::finish(state, app, false) { self.active_drag = None; }
-        self.tile_brush_pointer_left(state);
-        self.cancel_sprite_asset_drag(state);
-        self.space_held = false;
-        state.canvas_nav.pick = None;
-        state.canvas_nav.alt = false;
-        state.canvas_nav.drop_slot = None;
-        if state.canvas_nav.focus_color.is_some() {
-            crate::color_picker::finish_input_color_drag(app, state, true);
-            self.active_drag = None;
-        }
-        state.game_window_focus(app, false);
-    }
-
-    pub(crate) fn handle_window_cursor_left(&mut self, state: &mut EditorState, app: &mut App) {
-        self.tile_brush_pointer_left(state);
-        self.cancel_sprite_asset_drag(state);
-        state.hovered.clear();
-        state.canvas_nav.cursor = None;
-        state.canvas_nav.drop_slot = None;
-        state.hovered_gizmo_axis = None;
-        state.game_pointer_left(app);
-    }
-
     pub(crate) fn tile_brush_pointer_left(&mut self, state: &mut EditorState) {
         self.tile_brush_has_pointer = false;
         state.tile_brush.pointer_left();
@@ -192,7 +164,7 @@ impl EditorInputController {
 
         if let Some(t) = tree {
             update_menu_hover(t, x, y, state);
-            if state.game_pointer(t, self.cursor_px, PointerAction::Move) {
+            if !self.group_alpha_drag() && state.game_pointer(t, self.cursor_px, PointerAction::Move) {
                 return;
             }
         }
@@ -371,6 +343,7 @@ impl EditorInputController {
         mut renderer: Option<&mut SceneRenderer>,
     ) {
         if crate::script_debug_ui::guard_mouse(state, button, btn_state, tree, self.cursor_px) { return; }
+        if self.group_alpha_drag() && button != MouseButton::Left { return; }
         if btn_state.is_pressed() && state.game_input.captured && !crate::game_input::game_view_hit(tree, self.cursor_px) {
             state.release_game_input();
             state.flush_game_pointer(app);
@@ -388,7 +361,7 @@ impl EditorInputController {
         if sprite_drag && button != MouseButton::Left { return; }
         if self.active_drag.is_none() && crate::particle_preview::input::pointer(state, app, tree, self.cursor_px, button, btn_state) { return; }
         let sprite_release = sprite_drag && btn_state == ElementState::Released;
-        if !sprite_release && let Some(button) = crate::game_input::mouse_button(button) {
+        if !sprite_release && !self.group_alpha_drag() && let Some(button) = crate::game_input::mouse_button(button) {
             let pressed = btn_state.is_pressed();
             let action = if pressed { PointerAction::Press(button) } else { PointerAction::Release(button) };
             if state.game_pointer(tree, self.cursor_px, action) {
@@ -876,7 +849,8 @@ impl EditorInputController {
             return;
         }
         if state.open_menu != OpenMenu::SceneContext { state.scene_ctx_point_2d = None; }
-        if !crate::script_debug_ui::keep_menu(state, &name) && !crate::lighting_2d_input::keep_menu(state, &name) { state.close_menus(); }
+        let keep_group_menu = state.open_menu == OpenMenu::Component && name == crate::inspector_canvas_group_actions::ADD;
+        if !keep_group_menu && !crate::script_debug_ui::keep_menu(state, &name) && !crate::lighting_2d_input::keep_menu(state, &name) { state.close_menus(); }
         state.canvas_pick_modifiers = [self.modifiers.shift_key(), self.modifiers.alt_key()];
         if handle_unity_command(&name, state, app, renderer.as_deref_mut()) {
             crate::lighting_2d_input::after_command(state, app, &name, self.cursor_px[0]);

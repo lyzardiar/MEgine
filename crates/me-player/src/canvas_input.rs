@@ -26,6 +26,7 @@ pub(crate) struct CanvasInput {
     edge_modifiers: Option<Modifiers>,
     tab_modifiers: Option<Modifiers>,
     ime_preedit: bool,
+    typed_before_preedit: Option<usize>,
     composition_sample: Option<(String, Option<(usize, usize)>)>,
     ime_disabled: bool,
     pad: GamepadState,
@@ -58,7 +59,10 @@ impl CanvasInput {
         match event {
             ImeEvent::Preedit(text, cursor) => {
                 ime.composing = !text.is_empty();
-                if ime.composing { self.composition_sample = Some((text.clone(), cursor)); }
+                if ime.composing {
+                    self.typed_before_preedit.get_or_insert(self.raw.typed_chars.len());
+                    self.composition_sample = Some((text.clone(), cursor));
+                }
                 ime.preedit = text;
                 ime.cursor_range = cursor;
                 self.ime_preedit = true;
@@ -129,6 +133,7 @@ impl CanvasInput {
             keys_just_pressed: self.pressed.clone(),
             keys_just_released: self.raw.keys_just_released().collect(),
             typed_chars: self.raw.typed_chars.clone(),
+            typed_before_preedit: self.typed_before_preedit.unwrap_or_default(),
             ime_preedit: preedit,
             ime_committed: self.raw.ime.committed.clone(),
             ime_disabled: self.ime_disabled,
@@ -194,6 +199,7 @@ impl CanvasInput {
         self.edge_modifiers = None;
         self.tab_modifiers = None;
         self.ime_preedit = false;
+        self.typed_before_preedit = None;
         self.composition_sample = None;
         self.ime_disabled = false;
         self.pad.begin_frame();
