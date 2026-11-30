@@ -3498,3 +3498,48 @@ python scripts/verify-canvas-platformer-sample.py
 真实 VS Code **1.148.0** 在隔离会话附加正式 Editor，命中 `DebugMover.ts:21`，单步到 `MathHelper.js:2`，读取 `rawDelta=0.5` 和 TDZ 并执行 terminate／disconnect。锁定离线 Release 构建、架构门禁、资产侧车检查与 65 项定向测试通过。普通 Editor 的脚本生命周期和旧 Canvas／旧场景入口回归通过，CLI 的 TS 打包侧车与 JS／TS 依赖收集通过。
 
 复现使用 `cargo build --release --locked --offline -p me-editor -p me-player`，再执行 `target/release/me-editor.exe --nographics --verify-script-debugger tmp/docs-artifacts/task_fd2cf63a/editor`。真实客户端测试把 `MENGINE_VSCODE_EXE` 与 `MENGINE_DAP_EDITOR_EXE` 指向两程序后执行 `cargo test --locked --offline -p me-script-dap --test vscode_attach -- --ignored --nocapture`。编译指纹、延迟、VS Code 与双端回执位于 `tmp/docs-artifacts/task_fd2cf63a/`。人工视觉、连续拖窗和跨屏 DPI 保活留待独立桌面走查。
+
+### Editor 与 VS Code 脚本调试会话走查回执（`task_db9a4b1f`）
+
+- **固定候选、复用核查与二进制指纹**：
+  - 固定实现候选：`c34ca787c898af041fafb67fad92a0a184d6fd21`（短哈希 `c34ca78`）；对照 [script-debugger-ue.md](designs/script-debugger-ue.md) 执行全项界面与协议走查。
+  - 零差异复用核查：`git diff --name-status c34ca787c898af041fafb67fad92a0a184d6fd21..HEAD` 在 `crates/me-script`、`crates/me-script-dap`、`crates/me-editor/src/{script_debug_ui*,headless_script_debugger*,console_panel.rs,inspector_script.rs,viewport_tabs.rs,workspace.rs}`、`assets/script-debugger-mvp` 与 `scripts/vscode` 上输出为 `0` 差异，满足同候选后台证据复用条件。
+  - Release 二进制 SHA-256 指纹（见 `tmp/docs-artifacts/task_fd2cf63a/binaries.json`）：
+    - `me-editor.exe`：`9C3520545DA1A41CAAC892C7AE93318D33D1FE223162666BD91E41F5D8C5ED70`
+    - `me-player.exe`：`0466FFAE2A46A6350E0F7BAAE0D37C2FE8798AD52499C6B1EE501C551D2BE00C`
+
+- **复现步骤与命令**：
+  ```powershell
+  cargo build --release --locked --offline -p me-editor -p me-player
+  .\target\release\me-editor.exe --nographics --verify-script-debugger tmp/docs-artifacts/task_fd2cf63a/editor
+  .\target\release\me-player.exe --project tmp/docs-artifacts/task_fd2cf63a/editor/project `
+      --scene assets/script-debugger-mvp/scenes/Main.mscene.ron --width 1280 --height 720 --frames 4 `
+      --headless-capture tmp/docs-artifacts/task_fd2cf63a/player-ts-f4.png
+  $env:MENGINE_VSCODE_EXE = '<Code.exe>'; $env:MENGINE_DAP_EDITOR_EXE = "$PWD\target\release\me-editor.exe"
+  cargo test --locked --offline -p me-script-dap --test vscode_attach -- --ignored --nocapture
+  ```
+
+- **按 UE `D1 ~ D12` 逐项走查实测矩阵**：
+
+| UE 项 | 走查模块与关注点 | 实测状态与核对结论 | 对应证据路径与锚点 |
+| --- | --- | --- | --- |
+| **D1** | 会话入口、六态胶囊、端口冲突自愈与 `launch.json` 合并 | **通过**。`StatusDebugPill` 六态色值、边框与 `::ic / ::lbl` 冒泡一致；默认关闭，开启仅监听 `127.0.0.1` 并写 `Library/Temp/dap-session.json`（退出自动删除）；遇 `AddrInUse` 点 `DbgBindDynamicPortBtn` 自愈改绑空闲端口；显式点 `DbgWriteLaunchJsonBtn` 幂等合并 `"Attach to MEngine Editor"` 并保留其余配置与 JSONC 注释（畸形文件拒绝覆盖）。 | `crates/me-editor/src/script_debug_ui/{view.rs,files.rs,tests.rs}` · `editor-dap.log` · `unit-editor.log` |
+| **D2** | Edit 态预连、`.ts` 正向吸附与首帧暂停（`S1`） | **通过**。Edit 态接入客户端呈绿标 `VS Code (:port · 2 BPs)`；`DebugMover.ts:18`（`type LocalVec`）正向吸附返回 `verified: true, line: 19`；进入 `Play` 首帧停于 `:19`（`rawDelta == "<uninitialized (TDZ)>"`，`this.speed == 30`）。 | `crates/me-editor/src/headless_script_debugger.rs` · `editor-dap.log` |
+| **D3** | `GameDebugPausedBar` 非遮挡、捕获释放与编辑锁（`S1–S2`） | **通过**。暂停当帧强制释放 `game_input.captured = false`；`GameDebugPausedBar` 位于 `GameToolbar` 下方、`GameViewportStage`（`game_view`）正上方（`bar.y + bar.height <= stage.y`），对游戏画面 `0` 遮挡；`Inspector` 展示琥珀锁卡 `InspectorScriptDebugLock`，拦截场景改写与 `Ctrl+S / Delete / Ctrl+Z / Ctrl+Y` 且零污染撤销栈。 | `crates/me-editor/src/script_debug_ui.rs` · `headless_script_debugger/checks.rs` |
+| **D4** | 跨 `.ts -> .js` 单步与双端位置同步（`S3–S5`） | **通过**。`Step In (F11)` 从 `DebugMover.ts:21` 跨模块进入 `MathHelper.js:2`（`DbgPausedLocBtn` 同步更新 `MathHelper.js:2 · clampStep()`），`Step Over (F10)` 至 `:3`，`Step Out (Shift+F11)` 返回 `DebugMover.ts:22`；真实 VS Code `1.148.0` 实测附加命中 `DebugMover.ts:21` 并单步进入 `MathHelper.js:2`、读取 `rawDelta = "0.5"`。 | `tmp/docs-artifacts/task_fd2cf63a/vscode-receipt.json` · `vscode-release.log` |
+| **D5** | 多帧调用栈、作用域、TDZ 与 `TypedArray` 分页（`S3 / S6`） | **通过**。双帧栈切换分别返回对应词法闭包 `Locals` 与 `Instance (this)`；TDZ 未初始化变量安全显示 `"<uninitialized (TDZ)>"`；嵌套对象 `stats`（`frame="1", appliedDelta="0.25"`）正常展开；大 `TypedArray` `100` 项分页经 VM 定向测试通过。 | `headless_script_debugger.rs` · `unit-runtime.log` |
+| **D6** | 只读求值屏障、`25 ms` 子超时与 `50 ms` 看门狗豁免（`S6–S7`） | **通过**。`evaluate("stats.appliedDelta * 4")` 返回 `"1"`；写宿主调用 `ctx.setText(...)` 被只读写屏障拦截且不熔断脚本槽；求值 `while(true){}` 在 `25 ms` 子超时独立中止且暂停栈存活；暂停 `250 ms` 后 `Continue` 无误杀完成 `F1`，恢复后的非暂停死循环准时命中 `50 ms` `ExecutionTimeout`。 | `headless_script_debugger.rs` · `editor-dap.log` |
+| **D7** | 暂停期 `Stop` / DAP `terminate` 还原与连接保留（`S9`） | **通过**。暂停态触发 `DbgStopPlayBtn / PlayButton / Ctrl+P`（含真实 HWND 消息泵测试）在 **`1.074 ms`** 内退栈，发 `thread(exited)` 并保留底层 `127.0.0.1` TCP 连接回落至 `AttachedEdit`；实体变换、HUD 文本、选中项、干净／预脏 `scene_dirty` 及 `Undo / Redo`（`1/1`）完整恢复；再次 `Play` 免重连直中第 `21` 行断点，VS Code `terminate` 走同一路径。 | `editor/latency-report.ron` · `vscode-receipt.json` · `script_debug_ui/native/windows.rs` |
+| **D8** | 主动 `Disconnect` 与异常断连自动续跑（`S8`） | **通过**。主动点击 `DbgDetachClientBtn`（记 `INFO`）与模拟客户端 Socket 断开（记 `1` 条去重 `WARN`）均即时清空活动断点、收起暂停横幅并无缝跑完当前帧（`TS:F2:D0.25`），监听端口立即可重连。 | `headless_script_debugger.rs` · `script_debug_ui/tests.rs` |
+| **D9** | `ConsoleDetailPane` 源码定位与无 `code` CLI 回退 | **通过**。插桩与普通运行跨文件异常栈一致还原 `MathHelper.js:2:9` 与 `DebugMover.ts:21:25`；点击 `ConsoleStackRow_<idx>`、`ConsoleOpenIdeBtn` 或 `Alt+双击` 经 `assets/` 安全边界校验后调起 `code --reuse-window --goto`；无 `code` CLI 时安全走编辑器关联动词打开（规避 WSH 误执行 `.js`）并复制 `"<rel_path>:<line>:<col>"` 至剪贴板。 | `script_debug_ui/{console.rs,navigation.rs,tests.rs}` |
+| **D10** | 非法 TS 语法字段保护与 SourceMap 缺失／损坏恢复 | **通过**。`@decorator` 精确报 `TsUnsupportedSyntax`（`1:1`），`Inspector` 槽标红 `TS Compile Error (:1)` 且 `ScriptSlot.fields` 100% 保留；损坏 `.mjs.map` 在源 `.ts` 存在时自动重转译自愈，缺列号帧回退显示 `(col ?)  [SourceMap fallback]` 零崩溃，点 `DbgRebuildCacheBtn` 即时重建缓存恢复。 | `headless_script_debugger/checks.rs` · `editor-dap.log` |
+| **D11** | 三档窄窗（`1600×900 / 1024×720 / 880×640`）与 `200 px` 窄栏 | **通过**。三档窗口与 `200 px` `Inspector` 下 `StatusDebugPill`（`< 900 px` 悬停回显全名）、`GameDebugPausedBar`（`< 420 px` 自动折双行 `48 px`，`< 280 px` 切图标钮）、`ConsoleDetailPane`（`< 440 px` 切 `22×20 px` 图标钮）及 `.ts` `ScriptSchemaCard` 全部通过 `UiTree` 边界与 `hover_name` 命中校验，零越界零重叠。 | `headless_script_debugger/checks.rs` · `script_debug_ui/tests.rs` |
+| **D12** | 双口径延迟门禁与独立 `me-player` 零调试隔离 | **通过**。`latency-report.ron` 区分记录 `vm_hook_probe_ms = 0.122 ms` 与 20 轮完整四步 DAP `dap_roundtrip_ms`（`median = 11.535 ms`，**`p95 = 13.377 ms < 50.0 ms`**，`max = 13.458 ms`）；`me-player` 无 `me-script-dap` 依赖，Vulkan 离屏运行同一 `.ts` 四帧退出 `0`，运行期 2 次 TCP 快照确认 **`0` 个监听端口**；旧脚本生命周期与 Canvas 回归全绿。 | `editor/latency-report.ron` · `player-ts.log` · `player-network.txt` · `reg-lifecycle.log` · `reg-canvas.log` |
+
+- **非阻塞观察项与待独立桌面会话验收边界**：
+  - **非阻塞细项记录（零功能缺陷）**：① `unit-editor.log` 存在 1 条内部辅助方法 `ScriptDebugUiState::install_service` 未使用编译提示，不影响运行与架构护栏；② `--verify-script-debugger` 直接在内存对三档分辨率 `UiTree` 执行完备几何包含与中心点命中断言，未额外落盘 UE 示例图文件，符合仓库精简验证产物原则。
+  - **独立 Windows 桌面会话待测项**（当前主机 `qwinsta` 仅单屏 `3840×2160` 活跃控制台 `Session 1`，未抢占前台窗口执行人工操作）：
+    1. **双窗分屏人工视觉与 IDE 前台跳转（`DESK-DBG-01`）**：真实桌面上 MEngine Editor 与 VS Code 并排联调时，琥珀暂停横幅、六态胶囊与堆栈行视觉可读性，以及单击 `DbgPausedLocBtn`／`ConsoleStackRow_<idx>` 唤起已打开 VS Code 聚焦对应 `.ts / .js` 行列的前台切换体验。
+    2. **断点暂停期 `16 ms` 保活连续拖窗体感（`DESK-DBG-02`）**：脚本停在断点期间，用真实鼠标连续拖拽移动 Editor 窗口、连续拖拽缩放窗口边框跨越 `1600×900 ↔ 880×640` 及拖动分隔条至 `200 px` 窄栏，验证窗口标题栏无“未响应”闪烁且双行横幅平滑折行。
+    3. **多显示器混合 DPI 跨屏保活（`DESK-DBG-03`）**：在断点暂停保活循环内将 Editor 窗口跨 `100% ↔ 150% / 200%` 显示器拖移触发 `ScaleFactorChanged`，验证交换链重配、非遮挡横幅几何与按钮点击命中无偏移。
+  - **批次计数说明**：本条为已合入功能（`task_fd2cf63a`）的界面与会话走查回执，不单独增加功能测试批次计数（批次 12 保持 **2/3**）。
