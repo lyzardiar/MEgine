@@ -2899,3 +2899,9 @@ npm.cmd run check:asset-meta
 - `cargo test --offline --locked -q -p me-render --lib particle_2d_assets` 通过 3 项。GPU 离屏定向读回检查 Sprite／图集回退、保序 Quad、Alpha／Additive 混合和不可见粒子容量统计。 `cargo test --offline --locked -q -p me-scene -p me-editor particle -- --test-threads=1` 通过 21 项，覆盖固定步内层级序更新、非法和同值编辑无脏标记及历史副作用、曲线草稿一次 Apply 与撤销、窄栏输入、暂停/单步/Restart、Scrub 和真实 Editor Play/Stop 入口的 F0 启动及编辑预览恢复（F2、种子 7、3 个 Quad）。合计 45 通过、0 失败。
 - `cargo check --offline --locked -q -p me-vfx -p me-editor -p me-player --message-format=short`、`python scripts/check-arch.py`（22 crate、0 错、14 个文件尺寸软告警）与 `git diff --check 266ba95 f19c0db` 通过。本地证据 `tmp/docs-artifacts/testing-batches/task-a0b0b69f/`。
 - 已提交内核和编辑预览，待既有后续任务完成双端验收。后续从 `ParticlePlugin2D` 与 `initialize_particle_simulation_2d` 接入 Player，使用 `ParticleRuntime2D::simulation` 和 `particle_2d_assets` 接入 Game/Player 绘制。场景、Prefab 与导出归档、双端固定帧像素对齐及原生桌面走查均进入后续集成验证。重点风险为固定时钟顺序、版本归档和实际输出色空间。
+
+## Player 窗口与离屏 Canvas 焦点事件流（`subtask_8d1bca37`）
+
+- 范围为 `crates/me-player/src/{args,canvas,canvas_events,canvas_input,canvas_trace,main,native_canvas}.rs`。以 `b6213e5` 为基线，窗口与脚本先路由指针／滚轮，再每输入帧调用一次 `CanvasRuntime::route_nav_input`，并向执行当帧的游戏系统发布过滤后的输入。离屏 `Frame` 保留键盘和手柄在同一帧的按下／松开，`StepMs` 驱动非缩放导航时钟，场景模拟沿用每条顶层脚本事件一个固定步。`--simulate-click` 保留按下、松开各一步。
+- 隔离快检 `cargo check --locked -p me-player --message-format=short` 通过。`cargo test --locked -q -p me-player --bin me-player canvas -- --test-threads=1` 通过 6 项，0 失败。`cargo test --locked -q -p me-player --bin me-player args:: -- --test-threads=1` 通过 5 项，0 失败。覆盖旧 RON、Unicode／合成 IME、剪贴板快捷键文本过滤、候选窗矩形的三档 DPI 换算、同帧按下／松开、确认锁存和指针去重、焦点丢失、消费掩码及 400 ms 导航连发。`python scripts/check-arch.py` 通过，有 14 个已有文件长度软警告。
+- 待批次验证。由主程序在同一候选上对 `LegacyWake` 与 `Main` 使用 `me-player --project <项目> --scene <场景> --canvas-event-script <RON> --headless-capture <PNG>`，按 `*-truth.ron` 核对 `Canvas step`、回显、诊断、缩放命中和像素。另在 Windows 桌面验收 Xbox／DualSense 热插拔和切窗、系统 IME 候选窗 DPI 与输入交接。手柄和 IME 的本次测试均为合成输入。系统重复可打印字符沿文本通道处理，删除／光标等编辑控制键的自动重复受共享运行时的真实边沿接口限制。
