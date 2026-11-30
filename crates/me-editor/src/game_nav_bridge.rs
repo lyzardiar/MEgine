@@ -133,7 +133,7 @@ impl EditorState {
         let mut published = app.world.resource_mut::<GameInputState>();
         published.0 = snapshot.0;
         published.1 = snapshot.1;
-        if let Some((window, cursor)) = window { self.sync_game_text_window(window, app, cursor, ime_request); }
+        if let Some((window, cursor)) = window { self.sync_game_text_window(window, app, cursor, ime_request, None); }
         self.game_input.finish_input_frame();
     }
 }

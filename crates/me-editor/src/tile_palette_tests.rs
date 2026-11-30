@@ -256,3 +256,215 @@ fn tile_palette_geometry_focus_and_hit_routing() {
     assert!(state.tile_palette.search.is_empty());
     assert_eq!(state.tile_palette.chosen.as_ref().unwrap().tile_guid, guid);
 }
+
+mod rule_tile {
+    use super::*;
+    use crate::{control_actions::{handle_unity_command, inspect_asset}, rule_tile_actions as author, rule_tile_ui};
+    use me_asset::{NeighborCondition, RuleSymmetry, RuleTileAsset, SpriteKey, TilingRule};
+
+    fn dispatch(id: &str, state: &mut EditorState, app: &mut App) {
+        assert!(handle_unity_command(id, state, app, None), "unhandled {id}");
+    }
+
+    fn inspector(state: &EditorState, w: f32, h: f32) -> UiTree {
+        let mut tree = UiTree::new();
+        let root = rule_tile_ui::build(&mut tree, state, state.selected_asset.as_deref().unwrap(), w, h);
+        tree.set_root(root);
+        tree.compute_layout(w, h);
+        tree
+    }
+
+    fn save_rule(state: &mut EditorState, guid: me_base::AssetGuid, name: &str, rules: Vec<TilingRule>) -> me_asset::RuleTileAssetSource {
+        let mut asset = RuleTileAsset::new(SpriteKey { guid, slice_id: 7 }, "assets/Swatches.png");
+        asset.next_rule_id = rules.iter().map(|rule| rule.id).max().unwrap_or(0) + 1;
+        asset.rules = rules;
+        let source = asset.create(&state.project_root, &format!("assets/{name}.ruletile.ron")).unwrap();
+        state.refresh_assets();
+        source
+    }
+
+    #[test]
+    fn tile_rule_three_creation_entries_preserve_source_identity_and_validate_before_publish() {
+        let (_project, mut state, mut app) = editor();
+        let mut input = EditorInputController::default();
+        dispatch("AssetCreate_RuleTile", &mut state, &mut app);
+        key(&mut input, KeyCode::Enter, ModifiersState::empty(), &mut state, &mut app);
+        assert!(state.rule_tile.create.as_ref().unwrap().error.as_deref().unwrap().contains("Sprite"));
+        key(&mut input, KeyCode::Escape, ModifiersState::empty(), &mut state, &mut app);
+
+        let (path, guid) = source(&mut state);
+        dispatch("AssetCreate_RuleTile", &mut state, &mut app);
+        let dialog = state.rule_tile.create.as_ref().unwrap();
+        assert_eq!(dialog.sprite.as_ref().unwrap().0, SpriteKey { guid, slice_id: 0 });
+        assert_eq!(dialog.name, "Swatches");
+        let theme = me_ui::Theme::default();
+        let tree = crate::workspace::build_editor_ui_tree(&theme, &mut app, &state, 880.0, 640.0);
+        for id in ["RuleTileCreateDialog", "RuleTileCreateFolderPick", "RuleTileCreateSpritePick", "RuleTileCreateName", "RuleTileCreateCancel", "RuleTileCreateConfirm"] { rect(&tree, id); }
+        click(&mut input, &tree, "RuleTileCreateSpritePick", &mut state, &mut app);
+        let tree = crate::workspace::build_editor_ui_tree(&theme, &mut app, &state, 880.0, 640.0);
+        let index = state.asset_index.iter().position(|entry| entry.path == path).unwrap();
+        click(&mut input, &tree, &format!("CanvasPick_RuleTileCreateSpritePick_{index}-0"), &mut state, &mut app);
+        assert_eq!(state.focused_input, FocusedInput::RuleTileCreateName);
+        let tree = crate::workspace::build_editor_ui_tree(&theme, &mut app, &state, 880.0, 640.0);
+        click(&mut input, &tree, "RuleTileCreateConfirm", &mut state, &mut app);
+        let created = state.selected_asset.clone().unwrap();
+        assert_eq!(created, state.assets_root.join("Swatches.ruletile.ron"));
+        assert!(author::draft(&state).unwrap().author.rules.is_empty());
+        assert_eq!(state.focus_panel, FocusPanel::Inspector);
+        assert_eq!(state.tile_palette.chosen.as_ref().unwrap().tile_path, "assets/Swatches.ruletile.ron");
+        let meta_path = AssetMeta::sidecar_path(&created);
+        let unchanged = fs::read(&meta_path).unwrap();
+
+        inspect_asset(&mut state, path.clone());
+        dispatch("AssetCreateRuleTileBtn", &mut state, &mut app);
+        assert_eq!(state.rule_tile.create.as_ref().unwrap().sprite.as_ref().unwrap().0.slice_id, 0);
+        dispatch("RuleTileCreateConfirm", &mut state, &mut app);
+        assert!(state.rule_tile.create.as_ref().unwrap().error.is_some());
+        state.rule_tile.create.as_mut().unwrap().name = "../invalid".into();
+        dispatch("RuleTileCreateConfirm", &mut state, &mut app);
+        assert!(state.rule_tile.create.as_ref().unwrap().error.as_deref().unwrap().contains("valid"));
+        assert_eq!(fs::read(meta_path).unwrap(), unchanged);
+        dispatch("RuleTileCreateCancel", &mut state, &mut app);
+
+        state.project_sprite_slice = 7;
+        dispatch("SpriteEditorOpenBtn", &mut state, &mut app);
+        dispatch("SpriteSliceCreateRuleTileBtn", &mut state, &mut app);
+        let dialog = state.rule_tile.create.as_ref().unwrap();
+        assert_eq!(dialog.name, "Blue");
+        assert_eq!(dialog.sprite.as_ref().unwrap().0, SpriteKey { guid, slice_id: 7 });
+        dispatch("RuleTileCreateConfirm", &mut state, &mut app);
+        assert_eq!(author::draft(&state).unwrap().author.default_sprite_slice_id, 7);
+    }
+
+    #[test]
+    fn tile_rule_narrow_matrix_clicks_bubble_and_palette_filters_both_asset_kinds() {
+        let (_project, mut state, mut app) = editor();
+        let (_, guid) = source(&mut state);
+        TileAsset::new(SpriteKey { guid, slice_id: 7 }, "assets/Swatches.png").create(&state.project_root, "assets/aStatic.tile.ron").unwrap();
+        let asset = save_rule(&mut state, guid, "ZRule", vec![TilingRule::new(1), TilingRule::new(2)]);
+        let reference = TileRef { tile_guid: asset.meta.guid, tile_path: asset.relative };
+        pick_tile(&mut state, Some(reference.clone()));
+        author::edit_rules(&mut state, asset.path);
+        let mut input = EditorInputController::default();
+        let tree = inspector(&state, 200.0, 1200.0);
+        let mut y = f32::MIN;
+        for slot in 0..8 {
+            let name = format!("RuleCell_0_{slot}");
+            let cell = rect(&tree, &name);
+            assert_eq!([cell.width, cell.height], [26.0, 26.0]);
+            assert!(cell.x >= 0.0 && cell.x + cell.width < 200.0 && cell.y >= y);
+            y = cell.y;
+            let glyph = rect(&tree, &format!("{name}::glyph"));
+            let hit = tree.hit_test(glyph.x + 8.0, glyph.y + 8.0).and_then(|id| crate::controls_ctx::resolve_hit(&tree, id));
+            assert_eq!(hit.map(|value| value.0).as_deref(), Some(name.as_str()));
+        }
+        assert!(rect(&tree, "RuleTileDefaultSpritePickBtn").width >= 140.0);
+        assert!(rect(&tree, "RuleSpriteSourcePick_0").y >= rect(&tree, "RuleCell_0_5").y + 26.0);
+        let warning: Vec<_> = tree.iter().filter(|(_, node)| node.name.starts_with("RuleShadowWarn_1::line")).collect();
+        assert!(warning.len() > 1);
+        assert!(warning.iter().all(|(_, node)| node.computed_rect.x + node.computed_rect.width <= 194.0));
+        click(&mut input, &tree, "RuleCell_0_0::glyph", &mut state, &mut app);
+        assert_eq!(author::draft(&state).unwrap().author.rules[0].neighbors[0], NeighborCondition::This);
+        let cell = rect(&tree, "RuleCell_0_0");
+        input.cursor_px = [cell.x + 5.0, cell.y + 5.0];
+        input.handle_mouse_button(MouseButton::Right, ElementState::Pressed, &tree, &mut state, &mut app, None);
+        assert_eq!(state.canvas_picker.as_deref(), Some("RuleCell_0_0"));
+        assert_eq!(author::picker_entries(&state, "RuleCell_0_0").unwrap().len(), 7);
+        dispatch("CanvasPick_RuleCell_0_0_4", &mut state, &mut app);
+        assert_eq!(author::draft(&state).unwrap().author.rules[0].neighbors[0], NeighborCondition::AnyNonEmpty);
+        state.close_menus();
+        dispatch("RuleAdvancedCondBtn_0", &mut state, &mut app);
+        dispatch("CanvasPick_RuleAdvancedCondBtn_0_6", &mut state, &mut app);
+        crate::keyboard::push_text(&mut state, "  城墙  ");
+        key(&mut input, KeyCode::Enter, ModifiersState::empty(), &mut state, &mut app);
+        assert_eq!(author::draft(&state).unwrap().author.rules[0].neighbors[0], NeighborCondition::MatchGroup("城墙".into()));
+        state.close_menus();
+        click(&mut input, &tree, "RuleCenter_0::glyph", &mut state, &mut app);
+        assert_eq!(author::draft(&state).unwrap().author.rules[0].symmetry, RuleSymmetry::Rotate90);
+
+        open(&mut state);
+        let tree = panel(&state, &app, 200.0, 720.0);
+        let id = format!("TilePaletteTile_{}", reference.tile_guid);
+        let (_, badge) = tree.iter().find(|(_, n)| n.name == format!("{id}::rule_badge")).unwrap();
+        assert_eq!([badge.computed_rect.width, badge.computed_rect.height, badge.style.corner_radius], [7.0, 7.0, 0.0]);
+        assert_eq!(badge.style.fill_color, crate::theme_ext::hex(0x38BDF8));
+        let title = tree.iter().filter_map(|(_, node)| {
+            if node.name.starts_with("TilePaletteBody::selected") && let WidgetKind::Label { text, .. } = &node.kind { Some(text.as_str()) } else { None }
+        }).collect::<Vec<_>>().join(" ");
+        assert_eq!(title, "ZRule (Rule Tile · 2/2 rules)");
+        let refs = state.tile_palette.catalog.borrow().entries("");
+        assert_eq!(refs.iter().map(|tile| assets::tile_name(&tile.tile_path)).collect::<Vec<_>>(), ["aStatic", "ZRule"]);
+        state.tile_palette.search = "zruLE".into();
+        let filtered = panel(&state, &app, 200.0, 720.0);
+        assert!(has_text(&filtered, "Rule"));
+        assert!(!has_text(&filtered, "aStatic"));
+        click(&mut input, &filtered, "TilePaletteEditRulesBtn", &mut state, &mut app);
+        assert_eq!(state.focus_panel, FocusPanel::Inspector);
+    }
+
+    #[test]
+    fn tile_rule_persisted_history_is_independent_from_scene_and_unapplied_redo() {
+        let (_project, mut state, mut app) = editor();
+        let (_, guid) = source(&mut state);
+        let mut rule = TilingRule::new(1);
+        rule.neighbors[2] = NeighborCondition::This;
+        let asset = save_rule(&mut state, guid, "Wall", vec![rule.clone(), TilingRule { id: 2, ..rule }]);
+        let sidecar = AssetMeta::sidecar_path(&asset.path);
+        let sidecar_bytes = fs::read(&sidecar).unwrap();
+        assert!(command("CreateTilemapBtn", &mut state, &mut app));
+        let layer = state.selected.unwrap();
+        let cell = me_ecs::tilemap::CellCoord::new(-1, -1);
+        let neighbor = me_ecs::tilemap::CellCoord::new(0, 0);
+        let reference = TileRef { tile_guid: asset.meta.guid, tile_path: asset.relative };
+        for coord in [cell, neighbor] {
+            app.world.get_mut::<Tilemap>(layer).unwrap().set_tile(coord, Some(reference.clone())).unwrap();
+        }
+        let revisions = |app: &App| [cell, neighbor].map(|coord| app.world.get::<Tilemap>(layer).unwrap().chunk(coord.split().unwrap().0).unwrap().revision());
+        let original_revisions = revisions(&app);
+        author::edit_rules(&mut state, asset.path.clone());
+        let mut input = EditorInputController::default();
+        let ctrl = ModifiersState::CONTROL;
+        let scene_history = app.world.resource::<TransactionLog>().undo_len();
+        state.scene_dirty = false;
+        dispatch("RulePromoteAbove_1", &mut state, &mut app);
+        assert_eq!(author::draft(&state).unwrap().author.rules[0].id, 2);
+        key(&mut input, KeyCode::KeyZ, ctrl, &mut state, &mut app);
+        assert!(!author::draft(&state).unwrap().dirty());
+        key(&mut input, KeyCode::KeyY, ctrl, &mut state, &mut app);
+        assert!(author::draft(&state).unwrap().dirty());
+        assert_eq!(RuleTileAsset::load(&asset.path).unwrap().rules[0].id, 1);
+        assert_eq!(revisions(&app), original_revisions);
+
+        dispatch("RuleTileApplyBtn", &mut state, &mut app);
+        assert_eq!(RuleTileAsset::load(&asset.path).unwrap().rules[0].id, 2);
+        assert!(revisions(&app).into_iter().zip(original_revisions).all(|(after, before)| after > before));
+        let map = app.world.get::<Tilemap>(layer).unwrap();
+        let matched = crate::tile_brush_rule_preview::pick(&state, map, cell).unwrap();
+        assert_eq!(crate::tile_brush_rule_preview::summary(matched), "Rule #0 (ID:2, 0°)");
+        key(&mut input, KeyCode::KeyZ, ctrl, &mut state, &mut app);
+        assert_eq!(RuleTileAsset::load(&asset.path).unwrap().rules[0].id, 1);
+        key(&mut input, KeyCode::KeyY, ctrl, &mut state, &mut app);
+        assert_eq!(RuleTileAsset::load(&asset.path).unwrap().rules[0].id, 2);
+        assert_eq!(fs::read(&sidecar).unwrap(), sidecar_bytes);
+        assert_eq!(app.world.resource::<TransactionLog>().undo_len(), scene_history);
+        assert!(!state.scene_dirty);
+
+        dispatch("RuleTileAddRuleBtn", &mut state, &mut app);
+        let sprite = state.assets_root.join("Swatches.png");
+        inspect_asset(&mut state, sprite);
+        author::edit_rules(&mut state, asset.path.clone());
+        assert!(author::draft(&state).unwrap().dirty());
+        pick_tile(&mut state, Some(reference));
+        assert!(activate_tool(&mut state, &app, TileTool::Paint));
+        state.enter_play_mode(&mut app);
+        assert_eq!(state.tile_brush.mode(), None);
+        dispatch("RuleTileApplyBtn", &mut state, &mut app);
+        assert_eq!(RuleTileAsset::load(&asset.path).unwrap().rules.len(), 2);
+        state.exit_play_mode(&mut app);
+        assert_eq!(state.tile_brush.mode(), Some(TileTool::Paint.brush_mode()));
+        assert_eq!(state.focus_panel, FocusPanel::Inspector);
+        assert_eq!(author::draft(&state).unwrap().author.rules.len(), 3);
+        dispatch("RuleTileRevertBtn", &mut state, &mut app);
+        assert!(!author::draft(&state).unwrap().dirty());
+    }
+}

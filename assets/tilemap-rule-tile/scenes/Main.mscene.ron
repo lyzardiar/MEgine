@@ -1,0 +1,69 @@
+(
+    schema_version: 12,
+    name: "Main",
+    entities: [
+        (
+            stable_id: 1, name: "MainCamera2D", tag: "MainCamera", parent_id: None, sibling_index: 0,
+            translation: (0.0, 0.0, 10.0),
+            rotation: (0.0, 0.0, 0.0, 1.0),
+            scale: (1.0, 1.0, 1.0),
+            camera: Some((
+                projection: Orthographic, orthographic_size: 11.25,
+                clear_flags: SolidColor, clear_color: (0.0, 0.0, 0.0, 1.0),
+                fov_y_degrees: 60.0, near: 0.1, far: 100.0, active: true,
+                pixel_perfect_2d: Some((reference_resolution: (320, 180), assets_pixels_per_unit: 8)),
+            )),
+        ),
+        (
+            stable_id: 2, name: "Grid", tag: "", parent_id: None, sibling_index: 1,
+            translation: (0.0, 0.0, 0.0),
+            rotation: (0.0, 0.0, 0.0, 1.0),
+            scale: (1.0, 1.0, 1.0),
+            grid_2d: Some((layout: Rectangular, cell_size: (1.0, 1.0))),
+        ),
+        (
+            stable_id: 3, name: "WallLayer", tag: "", parent_id: Some(2), sibling_index: 0,
+            translation: (0.0, 0.0, 0.0),
+            rotation: (0.0, 0.0, 0.0, 1.0),
+            scale: (1.0, 1.0, 1.0),
+            tilemap: Some((
+                enabled: true, sorting_layer: "Default", order_in_layer: -1,
+                color: (1.0, 1.0, 1.0, 1.0),
+                tiles: [
+                    (tile_guid: ((73, 138, 181, 164, 57, 121, 84, 148, 167, 93, 151, 31, 16, 203, 82, 96)), tile_path: "assets/tilemap-rule-tile/Tiles/Wall.ruletile.ron"),
+                    (tile_guid: ((148, 59, 28, 178, 43, 252, 84, 119, 129, 57, 151, 24, 129, 189, 76, 45)), tile_path: "assets/tilemap-rule-tile/Tiles/StaticGold.tile.ron"),
+                ],
+                chunks: [
+                    (coord: (-1, -1), cells: [
+                        (index: 238, tile_index: 0),
+                        (index: 239, tile_index: 0),
+                        (index: 254, tile_index: 0),
+                        (index: 255, tile_index: 0),
+                    ]),
+                    (coord: (0, -1), cells: [
+                        (index: 224, tile_index: 0),
+                        (index: 225, tile_index: 0),
+                        (index: 240, tile_index: 0),
+                        (index: 241, tile_index: 0),
+                        (index: 248, tile_index: 0),
+                    ]),
+                    (coord: (-1, 0), cells: [
+                        (index: 14, tile_index: 0),
+                        (index: 15, tile_index: 0),
+                        (index: 30, tile_index: 0),
+                        (index: 31, tile_index: 0),
+                    ]),
+                    (coord: (0, 0), cells: [
+                        (index: 0, tile_index: 0),
+                        (index: 1, tile_index: 0),
+                        (index: 5, tile_index: 0),
+                        (index: 8, tile_index: 0),
+                        (index: 11, tile_index: 1),
+                        (index: 16, tile_index: 0),
+                        (index: 24, tile_index: 0),
+                    ]),
+                ],
+            )),
+        ),
+    ],
+)

@@ -125,6 +125,7 @@ pub(crate) fn dispatch_right_click(
     state.submenu_id = None;
     state.context_pos = cursor_px;
 
+    if crate::rule_tile_actions::right_click(name, state) { return; }
     if let Some((path, idx)) = parse_dock_tab_id(name, "DockTab_") {
         state.dock.activate_tab(&path, idx);
         state.context_dock_target = Some((path, idx));

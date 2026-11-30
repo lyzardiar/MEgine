@@ -55,10 +55,13 @@ impl EditorState {
     }
 
     pub fn enter_play_mode(&mut self, app: &mut App) -> f64 {
+        if self.is_playing { return 0.0; }
+        self.rule_tile.play_inspector = self.rule_tile.show_inspector;
+        self.rule_tile.play_brush = crate::tile_palette::rule_play_brush(self);
+        if self.rule_tile.create.is_some() { crate::rule_tile_actions::cancel(self); }
+        crate::rule_tile_actions::commit_text(self);
+        self.close_menus();
         self.tile_brush.deactivate("Play Mode");
-        if self.is_playing {
-            return 0.0;
-        }
         let t0 = std::time::Instant::now();
         self.close_frame_debugger(Some("Play mode changed"));
         crate::inspector_particle_2d::discard(self);
@@ -195,6 +198,8 @@ impl EditorState {
         }
         self.selected = None;
         self.select_entity(restored_sel, app);
+        self.rule_tile.show_inspector = self.rule_tile.play_inspector;
+        crate::tile_palette::restore_rule_play_brush(self, app, &id_map);
         self.particle_preview.restore(&id_map);
         self.insp_scroll = self.pre_play_insp_scroll;
         app.tick_edit_only();

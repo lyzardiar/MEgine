@@ -367,6 +367,10 @@ def main():
     if not any(path.parts[-len(EVIDENCE.parts):] == EVIDENCE.parts for path in (evidence, *evidence.parents)):
         parser.error(f"--evidence-root must be under {EVIDENCE.as_posix()}")
     output = evidence / f"acceptance-{uuid4().hex}"
+    if os.name == "nt" and not str(output).startswith("\\\\?\\"):
+        # Combined acceptance runs may nest this output below their own evidence directory.
+        absolute = str(output)
+        output = Path("\\\\?\\UNC\\" + absolute[2:] if absolute.startswith("\\\\") else "\\\\?\\" + absolute)
     output.mkdir(parents=True)
     run = Run(checkout, output, binaries)
     result = {"mode": "fixture-only" if args.fixture_only else "headless Editor UI replay and native Player offscreen capture",

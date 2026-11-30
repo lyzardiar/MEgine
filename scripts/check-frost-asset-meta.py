@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Author: MiYu. Verify Frostbound metadata and staged native Tile asset pairs."""
+"""Author: MiYu. Verify Frostbound metadata and staged native Tile and RuleTile asset pairs."""
 import argparse
 import json
 import pathlib
@@ -9,6 +9,7 @@ import uuid
 ROOT = pathlib.Path(__file__).resolve().parents[1]
 PREFIX = 'samples/frostbound-realms/Assets/'
 NATIVE_PREFIX = 'assets/'
+NATIVE_TILE_TYPES = {'tile': 'Tile', 'rule-tile': 'RuleTile'}
 IMPORTERS = {suffix: kind for kind, suffixes in {
     'scene': ['mscene'], 'script': ['ts', 'js', 'mjs'], 'sprite-atlas': ['matlas'],
     'animation': ['manim'], 'animator-controller': ['mcontroller'], 'avatar-mask': ['mavatar'], 'timeline': ['mtimeline'], 'particle': ['mparticle'],
@@ -24,7 +25,10 @@ def asset_kind(relative):
     if any(part.startswith('.') for part in path.parts) or path.name.lower().endswith('.sprite.json'):
         return None
     if relative.startswith(NATIVE_PREFIX):
-        return 'tile' if path.name.lower().endswith('.tile.ron') else None
+        name = path.name.lower()
+        if name.endswith('.ruletile.ron'):
+            return 'rule-tile'
+        return 'tile' if name.endswith('.tile.ron') else None
     return IMPORTERS.get(path.suffix.lower().lstrip('.'))
 
 
@@ -50,12 +54,15 @@ def check(root, write=False):
     assets = sorted(path for path in tracked if path and asset_kind(path))
     report = dict(assets=len(assets), created=[], missing=[], untracked=[], errors=[], byImporter={})
     for relative in sorted(tracked):
-        if relative.endswith('.meta') and asset_kind(relative[:-5]) == 'tile' and relative[:-5] not in tracked:
-            report['errors'].append(dict(path=relative, error='Tile sidecar has no staged asset'))
+        if relative.endswith('.meta') and relative[:-5] not in tracked:
+            native_type = NATIVE_TILE_TYPES.get(asset_kind(relative[:-5]))
+            if native_type:
+                report['errors'].append(dict(path=relative, error=f'{native_type} sidecar has no staged asset'))
     with subprocess.Popen(['git', 'cat-file', '--batch'], cwd=root, stdin=subprocess.PIPE, stdout=subprocess.PIPE) as git:
         try:
             for asset in assets:
                 kind = asset_kind(asset)
+                native_type = NATIVE_TILE_TYPES.get(kind)
                 report['byImporter'][kind] = report['byImporter'].get(kind, 0) + 1
                 relative = asset + '.meta'
                 try:
@@ -69,7 +76,7 @@ def check(root, write=False):
                         target = root / relative
                         if target.is_symlink() or any(parent.is_symlink() for parent in target.parents if parent != root):
                             raise ValueError('metadata path must not traverse symlinks')
-                        if not target.exists() and write and kind != 'tile':
+                        if not target.exists() and write and not native_type:
                             target.parent.mkdir(parents=True, exist_ok=True)
                             identity = 'mengine/frostbound-realms/' + asset[len('samples/frostbound-realms/'):]
                             data = dict(schemaVersion=1, guid=str(uuid.uuid5(uuid.NAMESPACE_URL, identity)), importer=kind)
@@ -81,10 +88,10 @@ def check(root, write=False):
                             continue
                         raw = target.read_bytes()
                         report['untracked'].append(relative)
-                    if kind != 'tile':
+                    if not native_type:
                         validate_metadata(raw)
                     elif not raw.strip():
-                        raise ValueError('empty Tile sidecar')
+                        raise ValueError(f'empty {native_type} sidecar')
                 except (OSError, ValueError, KeyError, TypeError, AttributeError) as error:
                     report['errors'].append(dict(path=relative, error=str(error)))
         finally:

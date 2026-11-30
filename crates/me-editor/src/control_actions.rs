@@ -81,6 +81,8 @@ pub(crate) fn inspect_asset(state: &mut EditorState, path: PathBuf) {
     if state.tile_palette.project_reveal().as_ref().is_some_and(|asset| *asset != path) {
         if let Some(scroll) = state.tile_palette.take_project_reveal_offset() { state.project_scroll = scroll; }
     }
+    state.rule_tile.show_inspector = crate::rule_tile_actions::is_asset(&path);
+    crate::rule_tile_actions::inspect(state, &path);
     crate::sprite_atlas_ui::inspect(state, &path);
     state.selected_asset = Some(path);
     state.project_sprite_slice = 0;
@@ -104,7 +106,7 @@ pub fn handle_unity_command(
     app: &mut App,
     mut renderer: Option<&mut SceneRenderer>,
 ) -> bool {
-    if crate::lighting_2d_actions::command(name, state, app) { return true; }
+    if crate::rule_tile_actions::command(name, state, app) || crate::lighting_2d_actions::command(name, state, app) { return true; }
     if crate::inspector_particle_2d::handle(name, state, app) || crate::tile_palette::command(name, state, app)
         || crate::inspector_tilemap::command(name, state, app)
         || crate::physics_2d::handle_command(name, state, app)

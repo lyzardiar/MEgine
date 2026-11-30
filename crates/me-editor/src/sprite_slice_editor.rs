@@ -100,13 +100,20 @@ pub(crate) fn build(tree: &mut UiTree, state: &EditorState, w: f32, h: f32) -> U
         rows.extend(BORDER_FIELDS.into_iter().zip(["Left (px)", "Bottom (px)", "Right (px)", "Top (px)"]).zip(border).map(|((id, label), v)| (id, label, v.to_string())));
         let top = kit::row(tree, "SlicePropertyActions", 26.0, 3.0, [0.0; 2]);
         action(tree, state, top, "SpriteSliceDeleteBtn", "Remove");
-        if !state.is_playing && crate::canvas_preview::asset_meta(draft.path()).is_some_and(|meta| meta.sprite.slices.iter().any(|saved| saved.id == slice.id)) {
-            action(tree, state, props, "SpriteSliceCreateTileBtn", "Create Tile…");
+        let saved = crate::canvas_preview::asset_meta(draft.path()).is_some_and(|meta| meta.sprite.slices.iter().any(|saved| saved.id == slice.id));
+        let creation = kit::row(tree, "SpriteSliceCreation", 26.0, 3.0, [0.0; 2]);
+        for (id, label) in [("SpriteSliceCreateTileBtn", "Create Tile…"), ("SpriteSliceCreateRuleTileBtn", "Create Rule Tile…")] {
+            if !state.is_playing && saved { action(tree, state, creation, id, label); }
+            else {
+                let disabled = kit::text(tree, format!("{id}::disabled"), label, 11.0, pk::DIM, me_ui::FontKind::Sans, None);
+                tree.add_child(creation, disabled);
+            }
         }
+        tree.add_child(props, creation);
         action(tree, state, top, "SpriteSliceBorderInheritBtn", if slice.border.is_none() { "Custom Border" } else { "Inherit Border" });
         tree.add_child(props, top);
         picker(tree, state, props, "SpriteSlicePivotPickBtn", "Pivot", if slice.pivot.is_some() { "Custom / Preset" } else { "Inherit" });
-        let viewport_h = (if wide { free_h } else { free_h - view_h } - 76.0).max(26.0);
+        let viewport_h = (if wide { free_h } else { free_h - view_h } - 102.0).max(26.0);
         crate::panels::set_scroll_max(state, 1, (rows.len() as f32 * 24.0 - viewport_h + 6.0).max(0.0));
         let start = (state.insp_scroll / 24.0) as usize;
         for (id, label, value) in rows.into_iter().skip(start) { field(tree, state, props, id, label, &value, 24.0); }
