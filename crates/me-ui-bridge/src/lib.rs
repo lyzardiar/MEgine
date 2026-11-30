@@ -17,7 +17,10 @@ mod canvas;
 mod canvas_actions;
 mod canvas_draw;
 mod canvas_input;
+mod canvas_layout;
 mod canvas_projection;
+#[cfg(test)]
+mod canvas_layout_tests;
 #[cfg(test)]
 mod canvas_modes_tests;
 #[cfg(test)]
@@ -27,6 +30,7 @@ pub use canvas::{CanvasDiagnostic, CanvasFrame, CanvasHit, CanvasHitDetail, Canv
 pub use canvas_actions::CanvasClick;
 pub use canvas_draw::{CanvasDrawCommand, CanvasPrimitive, CanvasSprite};
 pub use canvas_input::{CanvasCancelReason, CanvasPointerEvent, CanvasPointerSample, CanvasReceiver, CanvasRuntime, MOUSE_POINTER_ID};
+pub use canvas_layout::{LayoutDiagnostic, LayoutDriver, LayoutElementFallback, LayoutGroupInfo};
 pub use me_ui::canvas_clip::{CanvasClip, ClipChainId, ClipRect};
 pub use me_ui::pointer::{ButtonState, PointerAction};
 pub use me_ui::rect_layout::CanvasViewport;
@@ -51,6 +55,8 @@ impl Plugin for GameUiBridgePlugin {
         app.world.register_component::<me_scene::UiImage>();
         app.world.register_component::<me_scene::UiText>();
         app.world.register_component::<me_scene::UiButton>();
+        app.world.register_component::<me_scene::UiLayoutGroup>();
+        app.world.register_component::<me_scene::UiLayoutElement>();
         app.world.init_resource::<CanvasRuntime>();
     }
 }
