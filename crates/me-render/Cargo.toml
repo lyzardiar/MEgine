@@ -11,6 +11,7 @@ me-base.workspace = true
 me-ecs.workspace = true
 bevy_ecs.workspace = true
 me-app.workspace = true
+me-anim.workspace = true
 me-asset.workspace = true
 image.workspace = true
 me-gpu.workspace = true

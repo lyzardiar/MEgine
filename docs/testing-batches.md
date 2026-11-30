@@ -3792,6 +3792,14 @@ python -B -X utf8 "$proof/run-affected.py"
 - 接入时由 SpriteRigAssetIndex 按 GUID 延迟加载，资产移动后刷新索引。Inspector 通过 SpriteRig2DAsset 创建、读草稿、归一化和按 GUID 保存。撤销草稿时保留 next_joint_id 的最高值。
 - 已提交，待父任务 task_156a2747 集成验证 SK-01、SK-07、SK-09。通过 Inspector 创建、归一化、保存重开并移动资产，验证旧路径提示可按 GUID 定位。在 Editor 和 Player 打开 TwoJointArm 与 InvalidWeights 对照场景，核对正常蒙皮、Editor 静态回退和 Player 非零退出。主要风险为 Inspector 保存入口绕过资产门禁、缓存未随资源移动刷新、启动预检读取未引用的无效 Rig。
 
+## Sprite 2D CPU 蒙皮与 Player 预检（subtask_aa051893）
+
+- 变更范围为 `crates/me-render/src/{sprite_skin.rs,sprite_pass.rs,extract.rs,frame_2d.rs,tilemap/pass.rs}`、`crates/me-gpu/src/{projected_quad.rs,ordered_quad.rs,ordered_quad/stream.rs}`、`crates/me-player/src/presentation.rs`、渲染依赖与 `Cargo.lock`。规格为 [技术 §3.3、§4、§6](designs/sprite-skinning-2d.md) 与 [UE SK-03、SK-09～11](designs/sprite-skinning-2d-ue.md)。
+- Editor 在作者与预览世界变更后、F0 或 Scrub 采样前调用 `SpriteRigAssets2D::sync_with_ids(world, project, me_scene::scene_record_id)`，由 Inspector 读取 `diagnostics()`。动画通过 `resolved_sprite_rig_2d(world, target).joint_index(id)` 查询稳定关节 ID，写入 `SpriteSkinPose2D::overrides`。无效绑定与渲染诊断归 Rig 缓存，`UnknownJointTrack` 由共享动画逐轨去重。
+- Scene 线框调用 `SceneRenderer::evaluate_sprite_skin(scene, entity)` 获取与世界绘制同源的关节矩阵、顶点和索引。Player 夹具调用 `Presentation::sprite_skin_evaluation(app, entity)`，按 `texture` 读取当前采样区域，按 `clip_positions(view_proj)` 读取同一帧相机下的齐次坐标。Player 预检失败信息以 `SpriteSkin2D preflight failed: ` 为前缀，后跟含 `code` 和 `diagnostics` 的 JSON。
+- 定向命令为 `cargo check --offline --locked -p me-render -p me-gpu -p me-player --target-dir .task-target --message-format=short`、`cargo test --offline --locked -q -p me-render -p me-player --target-dir .task-target sprite_skin`，另以 `frame_debug_2d_tracks_real_single_slot_and_array_draws_and_sources` 筛选现有 Projected 绘制追踪回归。定向编译通过，三项蒙皮用例和一项绘制追踪回归通过。原图与偏移后的图集区域 Nearest 输出逐字节一致，Linear 每通道差不超过 1。
+- 已提交，待父任务 `task_156a2747` 集成验证 SK-03、SK-09～11。按规格执行同一候选的 Editor/Player F0、F15、F30 像素对照、`InvalidWeights` 无输出非零退出、`BrokenTrack` 逐轨诊断、`me-cli cook` 重烘焙与删页回退、像素相机两档整倍放大。主要风险为 Editor 资产重新解析时机及生产场景持久化与夹具参数接线。
+
 ## v2 批次 13 · 双端 CanvasGroup 合成与输入门控（`task_79893066`）
 
 实现与固定 Release 候选为 `37cbd9486a05f3f1ca7e5955c1b92c9cbec332c6`，本项计入批次 13 **1/3**。合入场景与事务 `2bb2bb4`、QuickJS `52ae3be`、共享运行态 `a9955db`、Inspector `b07b3df`、夹具 `a95d254`。范围为 `crates/me-{scene,script,ui,ui-bridge,gpu,editor,player}/`、`assets/canvas-group/` 和 `scripts/check-canvas-group.py`。核对 [CanvasGroup 规格](designs/canvas-group.md) 与 [cf139b4 获批 UE 规格](designs/canvas-group-ue.md)。
