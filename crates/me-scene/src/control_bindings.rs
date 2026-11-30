@@ -1,0 +1,120 @@
+use crate::{RectTransform, RuntimeCanvasEntityBinding, ScrollRect, UiCanvas, UiInputField, UiText};
+use bevy_ecs::prelude::*;
+use me_ecs::ParentEntity;
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum CanvasBindingSlot {
+    ScrollViewport,
+    ScrollContent,
+    InputText,
+    InputPlaceholder,
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum CanvasBindingError {
+    ComponentMissing,
+    Unassigned,
+    Missing(u64),
+    InvalidTarget,
+}
+
+impl CanvasBindingSlot {
+    pub(crate) const ALL: [Self; 4] = [Self::ScrollViewport, Self::ScrollContent, Self::InputText, Self::InputPlaceholder];
+
+    pub fn binding(self, world: &World, owner: Entity) -> Option<RuntimeCanvasEntityBinding> {
+        match self {
+            Self::ScrollViewport => Some(world.get::<ScrollRect>(owner)?.viewport),
+            Self::ScrollContent => Some(world.get::<ScrollRect>(owner)?.content),
+            Self::InputText => Some(world.get::<UiInputField>(owner)?.text_entity),
+            Self::InputPlaceholder => Some(world.get::<UiInputField>(owner)?.placeholder_entity),
+        }
+    }
+
+    /// Resolve a live binding and check the current Canvas topology. An empty Viewport uses the host.
+    pub fn resolve(self, world: &World, owner: Entity) -> Result<Entity, CanvasBindingError> {
+        let binding = self.binding(world, owner).ok_or(CanvasBindingError::ComponentMissing)?;
+        let target = match binding {
+            RuntimeCanvasEntityBinding::Unassigned if self == Self::ScrollViewport => owner,
+            RuntimeCanvasEntityBinding::Unassigned => return Err(CanvasBindingError::Unassigned),
+            RuntimeCanvasEntityBinding::Missing(id) => return Err(CanvasBindingError::Missing(id)),
+            RuntimeCanvasEntityBinding::Entity { entity, .. } if world.get_entity(entity).is_ok() => entity,
+            RuntimeCanvasEntityBinding::Entity { stable_id, .. } => return Err(CanvasBindingError::Missing(stable_id)),
+        };
+        self.validate_target(world, owner, target)?;
+        Ok(target)
+    }
+
+    /// Use for an Inspector pick or drop. Invalid saved bindings remain available for repair.
+    pub fn validate_target(self, world: &World, owner: Entity, target: Entity) -> Result<(), CanvasBindingError> {
+        let canvas = canvas_root(world, owner).ok_or(CanvasBindingError::InvalidTarget)?;
+        if world.get_entity(target).is_err() || canvas_root(world, target) != Some(canvas) {
+            return Err(CanvasBindingError::InvalidTarget);
+        }
+        let valid = match self {
+            Self::ScrollViewport => {
+                let content = world.get::<ScrollRect>(owner).and_then(|scroll| scroll.content.target());
+                world.get::<RectTransform>(target).is_some() && in_subtree(world, target, owner)
+                    && (target == owner || !content.is_some_and(|content| content != target && in_subtree(world, target, content)))
+            }
+            Self::ScrollContent => {
+                let viewport = Self::ScrollViewport.resolve(world, owner)?;
+                target != viewport && world.get::<RectTransform>(target).is_some() && in_subtree(world, target, viewport)
+            }
+            Self::InputText | Self::InputPlaceholder => world.get::<UiText>(target).is_some() && in_subtree(world, target, owner),
+        };
+        if valid { Ok(()) } else { Err(CanvasBindingError::InvalidTarget) }
+    }
+
+    pub(crate) fn set(self, world: &mut World, owner: Entity, binding: RuntimeCanvasEntityBinding) {
+        match self {
+            Self::ScrollViewport | Self::ScrollContent => {
+                if let Some(mut scroll) = world.get_mut::<ScrollRect>(owner) {
+                    if self == Self::ScrollViewport { scroll.viewport = binding; } else { scroll.content = binding; }
+                }
+            }
+            Self::InputText | Self::InputPlaceholder => {
+                if let Some(mut input) = world.get_mut::<UiInputField>(owner) {
+                    if self == Self::InputText { input.text_entity = binding; } else { input.placeholder_entity = binding; }
+                }
+            }
+        }
+    }
+
+    pub(crate) fn matching(self, world: &mut World, target: Entity) -> Vec<(Entity, u64)> {
+        match self {
+            Self::ScrollViewport | Self::ScrollContent => {
+                world.query::<(Entity, &ScrollRect)>().iter(world).filter_map(|(owner, scroll)| {
+                    matching(owner, if self == Self::ScrollViewport { scroll.viewport } else { scroll.content }, target)
+                }).collect()
+            }
+            Self::InputText | Self::InputPlaceholder => {
+                world.query::<(Entity, &UiInputField)>().iter(world).filter_map(|(owner, input)| {
+                    matching(owner, if self == Self::InputText { input.text_entity } else { input.placeholder_entity }, target)
+                }).collect()
+            }
+        }
+    }
+}
+
+fn matching(owner: Entity, binding: RuntimeCanvasEntityBinding, target: Entity) -> Option<(Entity, u64)> {
+    match binding {
+        RuntimeCanvasEntityBinding::Entity { entity, stable_id } if owner != target && entity == target => Some((owner, stable_id)),
+        _ => None,
+    }
+}
+
+fn find_ancestor(world: &World, mut entity: Entity, predicate: impl Fn(Entity) -> bool) -> Option<Entity> {
+    for _ in 0..world.entities().len() {
+        if predicate(entity) { return Some(entity); }
+        entity = world.get::<ParentEntity>(entity)?.0;
+    }
+    None
+}
+
+fn canvas_root(world: &World, entity: Entity) -> Option<Entity> {
+    find_ancestor(world, entity, |entity| world.get::<UiCanvas>(entity).is_some())
+}
+
+fn in_subtree(world: &World, entity: Entity, root: Entity) -> bool {
+    find_ancestor(world, entity, |entity| entity == root).is_some()
+}

@@ -12,11 +12,11 @@ mod scene_copy;
 #[cfg(test)]
 #[path = "canvas_binding_tests.rs"]
 mod canvas_binding_tests;
-pub use canvas_transaction::{CanvasComponentEdit, CanvasSpawn, CanvasSpawnParent};
+pub use canvas_transaction::{CanvasComponentEdit, CanvasEntityTarget, CanvasSpawn, CanvasSpawnParent};
 pub use scene_copy::{SceneSubtree, capture_scene_subtree};
-use canvas_transaction::{validate_canvas_spawn, validate_physics_settings_2d};
+use canvas_transaction::{apply_canvas_edit, apply_control_binding, validate_canvas_spawn, validate_physics_settings_2d};
 use removed_entity::RemovedEntity;
-use crate::format::{SceneName, SceneTag};
+use crate::{CanvasBindingError, CanvasBindingSlot, RectTransform, RuntimeCanvasEntityBinding, SceneName, SceneTag};
 use bevy_ecs::prelude::*;
 use me_base::{Quat, Vec3};
 use me_ecs::{LocalTransform, ParentEntity, WorldTransform};
@@ -35,6 +35,10 @@ pub enum TxError {
     InvalidSpawnParent,
     #[error("2D gravity must contain only finite values")]
     InvalidPhysicsGravity,
+    #[error("no entity spawned at transaction index {0}")]
+    UnknownSpawnIndex(usize),
+    #[error("invalid Canvas binding {0:?}: {1:?}")]
+    InvalidCanvasBinding(CanvasBindingSlot, CanvasBindingError),
     #[error("transaction stack is empty")]
     NothingToUndo,
     #[error("redo stack is empty")]
@@ -47,6 +51,8 @@ pub enum SceneOp {
     SpawnCanvas(Vec<CanvasSpawn>),
     #[serde(skip)]
     SetCanvasComponent { entity_bits: u64, component: Box<CanvasComponentEdit> },
+    #[serde(skip)]
+    BindCanvasControl { owner: CanvasEntityTarget, slot: CanvasBindingSlot, target: Option<CanvasEntityTarget> },
     #[serde(skip)]
     PasteSubtree { subtree: Box<SceneSubtree>, parent: Option<Entity>, root_offset: [f32; 3] },
     Spawn {
@@ -103,7 +109,8 @@ pub struct DryRunReport {
 #[derive(Clone, Debug)]
 enum InverseOp {
     DespawnCanvas(Vec<Entity>),
-    RestoreCanvasComponent(Entity, Box<CanvasComponentEdit>),
+    RestoreCanvasComponent(Entity, Box<CanvasComponentEdit>, bool),
+    RestoreControlBinding(Entity, CanvasBindingSlot, RuntimeCanvasEntityBinding),
     DespawnSpawned(Entity),
     RespawnRemoved(Box<RemovedEntity>),
     RestoreName(Entity, String),
@@ -188,6 +195,12 @@ impl TransactionLog {
                     despawns += 1;
                     if world.get_entity(Entity::from_bits(*entity_bits)).is_err() {
                         errors.push(format!("unknown entity {entity_bits}"));
+                    }
+                }
+                SceneOp::BindCanvasControl { owner, target, .. } => {
+                    mutations += 1;
+                    for entity in std::iter::once(*owner).chain(*target) {
+                        if let Err(err) = entity.validate(world, spawns) { errors.push(err.to_string()); }
                     }
                 }
                 SceneOp::SetName { entity_bits, .. }
@@ -334,11 +347,8 @@ fn apply_single_op(
             spawned.extend(&created);
             Ok(InverseOp::DespawnCanvas(created))
         }
-        SceneOp::SetCanvasComponent { entity_bits, component } => {
-            let entity = Entity::from_bits(*entity_bits);
-            let live = world.get_entity_mut(entity).map_err(|_| TxError::UnknownEntity(*entity_bits))?;
-            Ok(InverseOp::RestoreCanvasComponent(entity, Box::new(component.exchange(live))))
-        }
+        SceneOp::SetCanvasComponent { entity_bits, component } => apply_canvas_edit(world, *entity_bits, component),
+        SceneOp::BindCanvasControl { owner, slot, target } => apply_control_binding(world, *owner, *slot, *target, spawned),
         SceneOp::SetPhysicsSettings2D(settings) => canvas_transaction::apply_physics_settings_2d(world, *settings),
         SceneOp::Spawn {
             name,
@@ -494,12 +504,14 @@ fn apply_inverse_op(world: &mut World, inv: InverseOp) -> Option<(Entity, Entity
                 world.despawn(entity);
             }
         }
-        InverseOp::RestoreCanvasComponent(entity, component) => {
-            if let Ok(entity) = world.get_entity_mut(entity) {
-                component.exchange(entity);
+        InverseOp::RestoreCanvasComponent(entity, component, remove_rect) => {
+            if let Ok(live) = world.get_entity_mut(entity) {
+                component.exchange(live);
+                if remove_rect { world.entity_mut(entity).remove::<RectTransform>(); }
             }
         }
         InverseOp::RestorePhysicsSettings2D(settings) => set_physics_settings_2d(world, settings),
+        InverseOp::RestoreControlBinding(entity, slot, binding) => slot.set(world, entity, binding),
         InverseOp::DespawnSpawned(e) => {
             let _ = world.despawn(e);
         }
@@ -533,67 +545,4 @@ fn apply_inverse_op(world: &mut World, inv: InverseOp) -> Option<(Entity, Entity
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn transaction_atomic_rollback_and_single_ctrl_z_undo() {
-        let mut world = World::new();
-        let mut log = TransactionLog::new(32);
-
-        // Batch with a valid spawn followed by an invalid entity mutation MUST roll back completely!
-        let bad = TransactionBatch {
-            label: "should_fail".into(),
-            ops: vec![
-                SceneOp::Spawn {
-                    name: "Temp".into(),
-                    tag: String::new(),
-                    translation: [1.0, 2.0, 3.0],
-                    rotation: [0.0, 0.0, 0.0, 1.0],
-                    scale: [1.0; 3],
-                    mesh: None,
-                    point_light: None,
-                },
-                SceneOp::SetName {
-                    entity_bits: 999_999,
-                    name: "Ghost".into(),
-                },
-            ],
-        };
-        assert!(log.apply(&mut world, bad).is_err());
-        assert_eq!(world.query::<&SceneName>().iter(&world).count(), 0);
-
-        // Valid multi-op transaction rolls back in 1 undo step
-        let good = TransactionBatch {
-            label: "ai_place_props".into(),
-            ops: vec![
-                SceneOp::Spawn {
-                    name: "CrateA".into(),
-                    tag: "Prop".into(),
-                    translation: [0.0, 1.0, 0.0],
-                    rotation: [0.0, 0.0, 0.0, 1.0],
-                    scale: [1.0; 3],
-                    mesh: Some((0, [0.8, 0.5, 0.2, 1.0], 0.1, 0.5, 0)),
-                    point_light: None,
-                },
-                SceneOp::Spawn {
-                    name: "CrateB".into(),
-                    tag: "Prop".into(),
-                    translation: [2.0, 1.0, 0.0],
-                    rotation: [0.0, 0.0, 0.0, 1.0],
-                    scale: [1.0; 3],
-                    mesh: Some((0, [0.2, 0.5, 0.8, 1.0], 0.1, 0.5, 0)),
-                    point_light: None,
-                },
-            ],
-        };
-        let (_, spawned) = log.apply(&mut world, good).unwrap();
-        assert_eq!(spawned.len(), 2);
-        assert_eq!(world.query::<&SceneName>().iter(&world).count(), 2);
-
-        log.undo(&mut world).unwrap();
-        assert_eq!(world.query::<&SceneName>().iter(&world).count(), 0);
-        log.redo(&mut world).unwrap();
-        assert_eq!(world.query::<&SceneName>().iter(&world).count(), 2);
-    }
-}
+mod tests;

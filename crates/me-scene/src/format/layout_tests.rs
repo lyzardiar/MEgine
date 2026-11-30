@@ -118,7 +118,7 @@ fn layout_components_survive_scene_save_snapshot_and_prefab() {
 }
 
 #[test]
-fn frozen_v7_animation_migrates_and_roundtrips_with_v8_layout() {
+fn frozen_v7_animation_migrates_and_roundtrips_with_layout() {
     let fixtures = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures");
     let v7_path = fixtures.join("legacy-v7.bin");
     assert!(std::fs::read(&v7_path).unwrap().starts_with(b"MSCENE07"));
@@ -136,9 +136,35 @@ fn frozen_v7_animation_migrates_and_roundtrips_with_v8_layout() {
     let artifact_dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../tmp/docs-artifacts/testing-batches/canvas-auto-layout");
     let path = artifact_dir.join(format!("migrated-animation-{}.mscene.bin", std::process::id()));
     save_scene_bin(&path, &scene).unwrap();
-    assert!(std::fs::read(&path).unwrap().starts_with(b"MSCENE08"));
+    assert!(std::fs::read(&path).unwrap().starts_with(b"MSCENE09"));
     assert_eq!(load_scene_bin(&path).unwrap(), scene);
     std::fs::remove_file(path).unwrap();
+}
+
+#[test]
+fn frozen_v8_keeps_auto_layout_and_defaults_controls() {
+    // Written by the original MSCENE08 writer at 96ee2b0.
+    let path = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/legacy-v8.bin");
+    assert!(std::fs::read(&path).unwrap().starts_with(b"MSCENE08"));
+    let scene = load_scene_bin(&path).unwrap();
+    assert_eq!(scene.schema_version, SCENE_SCHEMA_VERSION);
+    assert_eq!(scene.name, "Canvas Layout V8");
+    assert_eq!(scene.entities.len(), 2);
+    let row = scene.entities.iter().find(|record| record.name == "Row").unwrap();
+    let item = scene.entities.iter().find(|record| record.name == "Layout item").unwrap();
+    assert_eq!(item.parent_id, Some(row.stable_id));
+    assert_eq!(row.layout_group, Some(horizontal_group()));
+    assert!(row.layout_element.is_none() && item.layout_group.is_none());
+    assert_eq!(item.layout_element, Some(layout_element()));
+    let rect = RectTransform { anchored_position: [13.0, -7.0], size_delta: [120.0, 42.0], rotation_degrees: 45.0, ..Default::default() };
+    assert_eq!(item.rect_transform, Some(rect));
+    assert!(scene.entities.iter().all(|record| record.ui_rect_mask_2d.is_none()
+        && record.ui_scroll_rect.is_none() && record.ui_input_field.is_none()));
+
+    let mut world = World::new();
+    let restored = restore_scene_snapshot(&mut world, &scene);
+    assert_eq!(world.get::<UiLayoutGroup>(restored[&row.stable_id]), Some(&horizontal_group()));
+    assert_eq!(world.get::<UiLayoutElement>(restored[&item.stable_id]), Some(&layout_element()));
 }
 
 fn edit(entity: Entity, component: CanvasComponentEdit) -> SceneOp {

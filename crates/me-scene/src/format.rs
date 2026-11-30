@@ -3,8 +3,11 @@
 use crate::animation_2d::AnimationRuntime2D;
 use crate::{AnimationPlayer2D, AnimationTarget2D, SerializedAnimationPlayer2D};
 use crate::canvas::{CanvasScaler, RectTransform, UiButton, UiCanvas, UiImage, UiText};
+use crate::{CanvasEntityBinding, RectMask2D, RuntimeCanvasEntityBinding, ScrollRect, UiInputField};
+use crate::record_keys::{SceneRecordId, assign_document_ids, record_id};
 pub use crate::canvas::SerializedUiCanvas;
 use crate::{UiLayoutElement, UiLayoutGroup};
+pub use crate::canvas_controls::{SerializedScrollRect, SerializedUiInputField};
 use bevy_ecs::prelude::*;
 use bevy_ecs::query::QueryData;
 use me_base::{Quat, Vec3};
@@ -19,7 +22,13 @@ use std::borrow::Cow;
 use std::collections::HashMap;
 use std::path::Path;
 
+mod binary;
 mod legacy;
+pub use binary::{load_scene_bin, save_scene_bin};
+#[cfg(test)]
+use binary::SCENE_BIN_MAGIC;
+#[cfg(test)]
+mod control_tests;
 #[cfg(test)]
 mod layout_tests;
 #[cfg(test)]
@@ -33,14 +42,9 @@ pub type SerializedRectTransform = RectTransform;
 pub type SerializedUiImage = UiImage;
 pub type SerializedUiText = UiText;
 pub type SerializedUiButton = UiButton;
+pub type SerializedRectMask2D = RectMask2D;
 
-pub const SCENE_SCHEMA_VERSION: u32 = 8;
-const SCENE_BIN_MAGIC: &[u8; 8] = b"MSCENE08";
-const SCENE_BIN_MAGIC_V7: &[u8; 8] = b"MSCENE07";
-const SCENE_BIN_MAGIC_V6: &[u8; 8] = b"MSCENE06";
-const SCENE_BIN_MAGIC_V5: &[u8; 8] = b"MSCENE05";
-const SCENE_BIN_MAGIC_V4: &[u8; 8] = b"MSCENE04";
-const SCENE_BIN_MAGIC_V3: &[u8; 8] = b"MSCENE03";
+pub const SCENE_SCHEMA_VERSION: u32 = 9;
 
 #[derive(Component, Clone, Debug, Default, Eq, PartialEq, Serialize, Deserialize)]
 pub struct SceneName(pub String);
@@ -180,6 +184,12 @@ pub struct EntityRecord {
     pub layout_group: Option<UiLayoutGroup>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub layout_element: Option<UiLayoutElement>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub ui_rect_mask_2d: Option<SerializedRectMask2D>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub ui_scroll_rect: Option<SerializedScrollRect>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub ui_input_field: Option<SerializedUiInputField>,
 }
 
 #[derive(
@@ -237,17 +247,29 @@ type SceneRecordData = (
     Option<&'static SiblingIndex>,
     Option<&'static SiblingOrdinal>,
     (Option<&'static SpriteRenderer>, Option<&'static RectTransform>, Option<&'static UiCanvas>, Option<&'static CanvasScaler>,
-     Option<&'static UiImage>, Option<&'static UiText>, Option<&'static UiButton>, Option<&'static AnimationPlayer2D>, Option<&'static UiLayoutGroup>, Option<&'static UiLayoutElement>),
+     Option<&'static UiImage>, Option<&'static UiText>, Option<&'static UiButton>, Option<&'static AnimationPlayer2D>, Option<&'static UiLayoutGroup>, Option<&'static UiLayoutElement>,
+     Option<&'static RectMask2D>, Option<&'static ScrollRect>, Option<&'static UiInputField>),
 );
 
 /// Snapshot all live scene entities from `World` into a deterministic `SceneAsset`.
+/// Uses ECS handle bits for Play/Stop and existing callers that rebind by those bits.
 pub fn capture_scene_snapshot(world: &mut World, name: impl Into<String>) -> SceneAsset {
+    capture_scene(world, name.into(), |_, entity| entity.to_bits())
+}
+
+/// Capture a document for saving. Retains IDs from the loaded file and assigns IDs to new records.
+pub fn capture_scene_document(world: &mut World, name: impl Into<String>) -> SceneAsset {
+    assign_document_ids(world);
+    capture_scene(world, name.into(), record_id)
+}
+
+fn capture_scene(world: &mut World, name: String, id_of: impl Fn(&World, Entity) -> u64) -> SceneAsset {
     let mut query = world.query_filtered::<SceneRecordData, With<LocalTransform>>();
-    let mut entities: Vec<_> = query.iter(world).map(|row| snapshot_record(world, row)).collect();
+    let mut entities: Vec<_> = query.iter(world).map(|row| snapshot_record(world, row, &id_of)).collect();
     entities.sort_unstable_by_key(|(key, _)| *key);
     SceneAsset {
         schema_version: SCENE_SCHEMA_VERSION,
-        name: name.into(),
+        name,
         physics_2d: world.get_resource::<PhysicsSettings2D>().copied().unwrap_or_default(),
         entities: entities.into_iter().map(|(_, record)| record).collect(),
     }
@@ -256,22 +278,24 @@ pub fn capture_scene_snapshot(world: &mut World, name: impl Into<String>) -> Sce
 pub(crate) fn capture_entity_record(world: &mut World, entity: Entity) -> Option<EntityRecord> {
     let mut query = world.query::<SceneRecordData>();
     let row = query.get(world, entity).ok()?;
-    Some(snapshot_record(world, row).1)
+    Some(snapshot_record(world, row, &|_, entity| entity.to_bits()).1)
 }
 
-fn snapshot_record(world: &World, row: <SceneRecordData as QueryData>::Item<'_, '_>) -> ((u32, usize, u32), EntityRecord) {
+fn snapshot_record(world: &World, row: <SceneRecordData as QueryData>::Item<'_, '_>, id_of: &impl Fn(&World, Entity) -> u64) -> ((u32, usize, u32), EntityRecord) {
     let (e, sname, stag, sact, slay, sstat, parent, local, mesh, cam, dlight, plight, sibling, ordinal, canvas_components) = row;
-    let (sprite, rect, canvas, scaler, image, text, button, animation, layout_group, layout_element) = canvas_components;
+    let (sprite, rect, canvas, scaler, image, text, button, animation, layout_group, layout_element, mask, scroll, input) = canvas_components;
     let key = sibling_sort_key(e, sibling, ordinal);
     let local = local.copied().unwrap_or_default();
+    let target_id = |entity| world.get::<LocalTransform>(entity).map(|_| id_of(world, entity));
+    let control_binding = |binding: RuntimeCanvasEntityBinding| binding.serialize_with(target_id);
     let mut record = EntityRecord {
-        stable_id: e.to_bits(),
+        stable_id: id_of(world, e),
         name: sname.map(|s| s.0.clone()).unwrap_or_else(|| format!("Entity_{}", e.index_u32())),
         tag: stag.map(|t| t.0.clone()).unwrap_or_default(),
         active: sact.map(|a| a.0).unwrap_or(true),
         layer: slay.map(|l| l.0).unwrap_or(0),
         is_static: sstat.map(|s| s.0).unwrap_or(false),
-        parent_id: parent.map(|p| p.0.to_bits()),
+        parent_id: parent.map(|p| id_of(world, p.0)),
         sibling_index: key.0,
         translation: local.translation,
         rotation: local.rotation,
@@ -311,10 +335,7 @@ fn snapshot_record(world: &World, row: <SceneRecordData as QueryData>::Item<'_, 
         }),
         sprite: sprite.cloned(),
         rect_transform: rect.copied().map(RectTransform::normalized),
-        ui_canvas: canvas.map(|c| SerializedUiCanvas::from_components(*c, scaler.copied().unwrap_or_default(), |entity| {
-            // The snapshot emits these exact ID bits for every entity with LocalTransform.
-            world.get::<LocalTransform>(entity).map(|_| entity.to_bits())
-        })),
+        ui_canvas: canvas.map(|c| SerializedUiCanvas::from_components(*c, scaler.copied().unwrap_or_default(), target_id)),
         canvas_scaler: scaler.copied().filter(|_| canvas.is_none()),
         ui_image: image.cloned(),
         ui_text: text.cloned(),
@@ -322,9 +343,12 @@ fn snapshot_record(world: &World, row: <SceneRecordData as QueryData>::Item<'_, 
         rigid_body_2d: world.get::<RigidBody2D>(e).copied(),
         collider_2d: world.get::<Collider2D>(e).copied(),
         tilemap_collider_2d: world.get::<SerializedTilemapCollider2D>(e).copied(),
-        animation_player_2d: animation.map(|player| player.serialize(world)),
+        animation_player_2d: animation.map(|player| player.serialize_with(target_id)),
         layout_group: layout_group.copied(),
         layout_element: layout_element.copied(),
+        ui_rect_mask_2d: mask.copied(),
+        ui_scroll_rect: scroll.copied().map(|scroll| scroll.map_bindings(control_binding)),
+        ui_input_field: input.cloned().map(|input| input.map_bindings(control_binding)),
     };
     if let Some(runtime) = world.get_resource::<AnimationRuntime2D>() { runtime.capture_authored_channels(e, &mut record); }
     (key, record)
@@ -348,7 +372,7 @@ pub fn restore_scene_snapshot(world: &mut World, scene: &SceneAsset) -> HashMap<
             time.reset();
         }
     }
-    spawn_records(world, &scene.entities, scene.schema_version, None, None)
+    spawn_records(world, &scene.entities, scene.schema_version, None, None, None)
 }
 
 pub fn instantiate_prefab(
@@ -357,7 +381,7 @@ pub fn instantiate_prefab(
     root_offset: Vec3,
     overrides: &[PrefabOverride],
 ) -> Vec<Entity> {
-    let map = spawn_records(world, &prefab.entities, prefab.schema_version, Some(root_offset), None);
+    let map = spawn_records(world, &prefab.entities, prefab.schema_version, Some(root_offset), None, None);
     for ov in overrides {
         for &e in map.values() {
             let matches = world
@@ -386,12 +410,14 @@ pub(crate) fn spawn_records(
     schema_version: u32,
     root_offset: Option<Vec3>,
     external_targets: Option<&HashMap<u64, Entity>>,
+    external_control_ids: Option<&HashMap<u64, u64>>,
 ) -> HashMap<u64, Entity> {
     let mut id_map = HashMap::with_capacity(records.len());
     let mut legacy_siblings = HashMap::new();
     for (ordinal, rec) in records.iter().enumerate() {
         let sibling_index = if schema_version == 2 { next_legacy_index(&mut legacy_siblings, rec.parent_id) } else { rec.sibling_index };
         let entity = spawn_record(world, rec, sibling_index, Some(ordinal), root_offset.filter(|_| rec.parent_id.is_none()));
+        if root_offset.is_none() { world.entity_mut(entity).insert(SceneRecordId(rec.stable_id)); }
         id_map.insert(rec.stable_id, entity);
     }
     for rec in records {
@@ -405,8 +431,20 @@ pub(crate) fn spawn_records(
         });
         let player = rec.animation_player_2d.as_ref().map(|animation| animation.resolve(resolve_target));
         let camera_binding = rec.ui_canvas.map(|canvas| canvas.camera_binding.resolve_with(resolve_target));
+        let resolve_control = |binding: CanvasEntityBinding| {
+            match binding.resolve_with(|id| resolve_target(id).map(|target| (target, record_id(world, target)))) {
+                RuntimeCanvasEntityBinding::Missing(id) if matches!(binding, CanvasEntityBinding::Entity(_)) => {
+                    RuntimeCanvasEntityBinding::Missing(external_control_ids.and_then(|ids| ids.get(&id)).copied().unwrap_or(id))
+                }
+                binding => binding,
+            }
+        };
+        let scroll = rec.ui_scroll_rect.map(|scroll| scroll.map_bindings(resolve_control));
+        let input = rec.ui_input_field.clone().map(|input| input.map_bindings(resolve_control));
         if let Some(player) = player { world.entity_mut(entity).insert(player); }
         if let Some(binding) = camera_binding { world.get_mut::<UiCanvas>(entity).unwrap().camera_binding = binding; }
+        if let Some(scroll) = scroll { world.entity_mut(entity).insert(scroll); }
+        if let Some(input) = input { world.entity_mut(entity).insert(input); }
     }
     crate::hierarchy::update_hierarchy_order(world);
     id_map
@@ -483,6 +521,7 @@ pub(crate) fn spawn_record(world: &mut World, rec: &EntityRecord, sibling_index:
     if let Some(tilemap) = rec.tilemap_collider_2d { cmd.insert(tilemap); }
     if let Some(group) = rec.layout_group { cmd.insert(group); }
     if let Some(element) = rec.layout_element { cmd.insert(element); }
+    if let Some(mask) = rec.ui_rect_mask_2d { cmd.insert(mask); }
     cmd.id()
 }
 
@@ -496,7 +535,7 @@ fn next_legacy_index(siblings: &mut HashMap<Option<u64>, u32>, parent_id: Option
 fn upgrade_scene(mut scene: SceneAsset) -> Result<SceneAsset, SceneFormatError> {
     match scene.schema_version {
         SCENE_SCHEMA_VERSION => {}
-        3..=7 => scene.schema_version = SCENE_SCHEMA_VERSION,
+        3..=8 => scene.schema_version = SCENE_SCHEMA_VERSION,
         2 => {
             let mut siblings = HashMap::new();
             for record in &mut scene.entities {
@@ -546,46 +585,4 @@ pub fn save_scene_ron(path: &Path, scene: &SceneAsset) -> Result<(), SceneFormat
 pub fn load_scene_ron(path: &Path) -> Result<SceneAsset, SceneFormatError> {
     let text = std::fs::read_to_string(path)?;
     upgrade_scene(ron::from_str(&text)?)
-}
-
-pub fn save_scene_bin(path: &Path, scene: &SceneAsset) -> Result<(), SceneFormatError> {
-    let bytes = rkyv::to_bytes::<rkyv::rancor::Error>(scene_for_save(scene)?.as_ref())
-        .map_err(|e| SceneFormatError::Binary(e.to_string()))?;
-    if let Some(p) = path.parent() {
-        std::fs::create_dir_all(p)?;
-    }
-    let mut output = Vec::with_capacity(SCENE_BIN_MAGIC.len() + bytes.len());
-    output.extend_from_slice(SCENE_BIN_MAGIC);
-    output.extend_from_slice(&bytes);
-    std::fs::write(path, output)?;
-    Ok(())
-}
-
-pub fn load_scene_bin(path: &Path) -> Result<SceneAsset, SceneFormatError> {
-    let bytes = std::fs::read(path)?;
-    if let Some(payload) = bytes.strip_prefix(SCENE_BIN_MAGIC_V7) {
-        return upgrade_scene(legacy::decode_bin_v7(payload)?);
-    }
-    if let Some(payload) = bytes.strip_prefix(SCENE_BIN_MAGIC_V6) {
-        return upgrade_scene(legacy::decode_bin_v6(payload)?);
-    }
-    if let Some(payload) = bytes.strip_prefix(SCENE_BIN_MAGIC_V5) {
-        return upgrade_scene(legacy::decode_bin_v5(payload)?);
-    }
-    if let Some(payload) = bytes.strip_prefix(SCENE_BIN_MAGIC_V4) {
-        return upgrade_scene(legacy::decode_bin_v4(payload)?);
-    }
-    if let Some(payload) = bytes.strip_prefix(SCENE_BIN_MAGIC_V3) {
-        return upgrade_scene(legacy::decode_bin_v3(payload)?);
-    }
-    let Some(payload) = bytes.strip_prefix(SCENE_BIN_MAGIC) else {
-        if bytes.starts_with(b"MSCENE") { return Err(SceneFormatError::Binary("unknown MSCENE archive header".into())); }
-        return upgrade_scene(legacy::decode_bin_v2(&bytes)?);
-    };
-    let archived = rkyv::access::<ArchivedSceneAsset, rkyv::rancor::Error>(payload)
-        .map_err(|e| SceneFormatError::Binary(e.to_string()))?;
-    let scene = rkyv::deserialize::<SceneAsset, rkyv::rancor::Error>(archived)
-        .map_err(|e| SceneFormatError::Binary(e.to_string()))?;
-    if scene.schema_version != SCENE_SCHEMA_VERSION { return Err(SceneFormatError::UnsupportedVersion(scene.schema_version)); }
-    upgrade_scene(scene)
 }
