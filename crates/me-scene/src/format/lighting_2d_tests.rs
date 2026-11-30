@@ -28,7 +28,7 @@ impl Drop for ArtifactDir {
 fn assert_zero_light_defaults(scene: &SceneAsset) {
     assert_eq!(scene.schema_version, SCENE_SCHEMA_VERSION);
     assert!(scene.entities.iter().all(|record| record.light_2d.is_none() && record.shadow_caster_2d.is_none()
-        && record.sprite.as_ref().is_none_or(|sprite| sprite.light_mode == LightMode2D::Lit)));
+        && record.sprite.as_ref().is_none_or(|sprite| sprite.light_mode == LightMode2D::Lit && sprite.normal_scale == 1.0)));
 }
 
 #[test]
@@ -63,7 +63,7 @@ fn actual_v8_archives_keep_sprite_and_layout_and_only_upgrade_on_explicit_save()
     let expected = SpriteRenderer {
         enabled: false, sprite_guid: Some(AssetGuid::from_bytes([23; 16])), sprite_path: "assets/Frozen/Sprite.png".into(),
         sprite_slice_id: 37, draw_mode: SpriteDrawMode::Tiled, size: Some([4.0, 6.0]), color: [0.25, 0.5, 0.75, 0.875],
-        flip_x: true, flip_y: true, sorting_layer: "Foreground".into(), order_in_layer: -23, light_mode: LightMode2D::Lit,
+        flip_x: true, flip_y: true, sorting_layer: "Foreground".into(), order_in_layer: -23, light_mode: LightMode2D::Lit, normal_scale: 1.0,
     };
     assert_eq!(child.sprite.as_ref(), Some(&expected));
     let mut world = World::new();
@@ -77,7 +77,7 @@ fn actual_v8_archives_keep_sprite_and_layout_and_only_upgrade_on_explicit_save()
     save_scene_bin(&bin, &scene).unwrap();
     let text = std::fs::read_to_string(&ron).unwrap();
     assert!(text.contains(&format!("schema_version: {SCENE_SCHEMA_VERSION}")));
-    for key in ["light_2d:", "shadow_caster_2d:", "light_mode:"] { assert!(!text.contains(key)); }
+    for key in ["light_2d:", "shadow_caster_2d:", "light_mode:", "normal_scale:"] { assert!(!text.contains(key)); }
     assert!(std::fs::read(&bin).unwrap().starts_with(SCENE_BIN_MAGIC));
     assert_eq!(load_scene_ron(&ron).unwrap(), scene);
     assert_eq!(load_scene_bin(&bin).unwrap(), scene);
@@ -87,12 +87,54 @@ fn actual_v8_archives_keep_sprite_and_layout_and_only_upgrade_on_explicit_save()
 }
 
 #[test]
+fn actual_v18_archives_keep_layout_and_default_normal_parameters() {
+    // Both fixtures were written by ea1382f's original MSCENE18 writer.
+    // Lighting Main IDs 2/3/6/9 and CanvasGroup Controls IDs 700..=702,
+    // with the three CanvasGroup bindings added to 701 using the v18 runtime types.
+    let v18_ron = std::fs::read(fixture("sprite-normal-legacy-v18.ron")).unwrap();
+    let v18_bin = std::fs::read(fixture("sprite-normal-legacy-v18.bin")).unwrap();
+    assert!(v18_bin.starts_with(binary::SCENE_BIN_MAGIC_V18));
+    let dir = ArtifactDir::new("v18-normal");
+    let ron = dir.join("Scene.mscene.ron");
+    let bin = dir.join("Scene.mscene.bin");
+    let sidecar = AssetMeta::sidecar_path(&ron);
+    let meta = AssetMeta::for_path("assets/Frozen/Scene.mscene.ron", ImporterKind::Scene);
+    let meta_bytes = ron::to_string(&meta).unwrap().into_bytes();
+    for (path, bytes) in [(&ron, &v18_ron), (&bin, &v18_bin), (&sidecar, &meta_bytes)] { std::fs::write(path, bytes).unwrap(); }
+
+    let scene = load_scene_bin(&bin).unwrap();
+    assert_eq!(scene, load_scene_ron(&ron).unwrap());
+    assert_eq!(scene.schema_version, SCENE_SCHEMA_VERSION);
+    assert_eq!(scene.entities.len(), 7);
+    let record = |id| scene.entities.iter().find(|record| record.stable_id == id).unwrap();
+    assert_eq!(record(3).light_2d.as_ref().unwrap().height, 1.0);
+    let sprite = record(9).sprite.as_ref().unwrap();
+    assert_eq!((sprite.normal_scale, sprite.light_mode), (1.0, LightMode2D::Unlit));
+    assert_eq!(record(700).ui_canvas_group.unwrap().alpha, 0.375);
+    assert_eq!(record(701).parent_id, Some(700));
+
+    assert_eq!(std::fs::read(&ron).unwrap(), v18_ron);
+    assert_eq!(std::fs::read(&bin).unwrap(), v18_bin);
+    assert_eq!(std::fs::read(&sidecar).unwrap(), meta_bytes);
+    save_scene_ron(&ron, &scene).unwrap();
+    save_scene_bin(&bin, &scene).unwrap();
+    let text = std::fs::read_to_string(&ron).unwrap();
+    assert!(text.contains(&format!("schema_version: {SCENE_SCHEMA_VERSION}")));
+    assert!(!text.contains("normal_scale:"));
+    assert!(!text.lines().any(|line| line.trim_start().starts_with("height:")));
+    assert!(std::fs::read(&bin).unwrap().starts_with(SCENE_BIN_MAGIC));
+    assert_eq!(std::fs::read(&sidecar).unwrap(), meta_bytes);
+    assert_eq!(load_scene_ron(&ron).unwrap(), scene);
+    assert_eq!(load_scene_bin(&bin).unwrap(), scene);
+}
+
+#[test]
 fn ron_and_binary_keep_authored_parameters_and_normalize_layer_names() {
     let layers = SortingLayerMask2D::Layers(vec!["Gameplay".into(), "Typo".into(), "Background".into(), "Gameplay".into(), "Default".into()]);
     let expected_layers = SortingLayerMask2D::Layers(vec!["Background".into(), "Default".into(), "Gameplay".into(), "Typo".into()]);
     let light = Light2D {
         enabled: false, color: [0.25, 0.5, 0.75], intensity: 2.5, inner_radius: 0.625, outer_radius: 6.75,
-        falloff_exponent: 2.0, shadows_enabled: false, shadow_strength: 0.5, target_sorting_layers: layers.clone(), ..Light2D::default()
+        falloff_exponent: 2.0, shadows_enabled: false, shadow_strength: 0.5, height: 128.0, target_sorting_layers: layers.clone(), ..Light2D::default()
     };
     let caster = ShadowCaster2D {
         enabled: false, self_shadows: true, shape: ShadowShape2D::Polygon { vertices: vec![[0.0, 0.0], [2.0, 0.0], [1.0, 1.5]] },
@@ -100,7 +142,7 @@ fn ron_and_binary_keep_authored_parameters_and_normalize_layer_names() {
     };
     let sprite = SpriteRenderer {
         sprite_guid: Some(AssetGuid::from_hash(b"lighting-atlas")), sprite_path: "assets/Lighting/Torch.png".into(),
-        sprite_slice_id: 13, light_mode: LightMode2D::Unlit, ..Default::default()
+        sprite_slice_id: 13, light_mode: LightMode2D::Unlit, normal_scale: 0.0, ..Default::default()
     };
     let mut world = World::new();
     let root = world.spawn((light.clone(), caster.clone(), sprite.clone())).id();
@@ -112,6 +154,8 @@ fn ron_and_binary_keep_authored_parameters_and_normalize_layer_names() {
     save_scene_bin(&bin, &authored).unwrap();
     let text = std::fs::read_to_string(&ron).unwrap();
     assert!(text.contains("light_mode: Unlit"));
+    assert!(text.contains("normal_scale: 0.0"));
+    assert!(text.contains("height: 128.0"));
     assert!(text.find("\"Background\"").unwrap() < text.find("\"Gameplay\"").unwrap());
 
     let reopened = load_scene_ron(&ron).unwrap();
@@ -120,7 +164,9 @@ fn ron_and_binary_keep_authored_parameters_and_normalize_layer_names() {
     assert_eq!(reopened.entities[0].light_2d.as_ref(), Some(&Light2D { target_sorting_layers: expected_layers.clone(), ..light }));
     assert_eq!(reopened.entities[0].shadow_caster_2d.as_ref(), Some(&ShadowCaster2D { target_sorting_layers: expected_layers, ..caster }));
     let restored = restore_scene_snapshot(&mut world, &reopened);
-    assert_eq!(world.get::<SpriteRenderer>(restored[&root.to_bits()]), Some(&sprite));
+    let root = restored[&root.to_bits()];
+    assert_eq!(world.get::<SpriteRenderer>(root), Some(&sprite));
+    assert_eq!(world.get::<Light2D>(root).unwrap().height, 128.0);
 }
 
 #[test]
@@ -237,6 +283,8 @@ fn actual_v12_lights_and_tilemap_survive_navigation_upgrade() {
     let scene = load_scene_bin(&path).unwrap();
     assert_eq!(scene, expected);
     assert!(scene.entities.iter().any(|record| record.light_2d.is_some()));
+    assert!(scene.entities.iter().filter_map(|record| record.light_2d.as_ref()).all(|light| light.height == 1.0));
+    assert!(scene.entities.iter().filter_map(|record| record.sprite.as_ref()).all(|sprite| sprite.normal_scale == 1.0));
     assert!(scene.entities.iter().any(|record| matches!(record.shadow_caster_2d.as_ref().map(|caster| &caster.shape), Some(ShadowShape2D::TilemapSolidCells))));
     assert!(scene.entities.iter().any(|record| record.sprite.as_ref().is_some_and(|sprite| sprite.light_mode == LightMode2D::Unlit)));
     assert!(scene.entities.iter().any(|record| record.tilemap.as_ref().is_some_and(|map| map.light_mode == LightMode2D::Unlit)));

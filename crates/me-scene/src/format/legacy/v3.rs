@@ -42,7 +42,8 @@ struct SpriteV3 {
 impl From<SpriteV3> for SpriteRenderer {
     fn from(sprite: SpriteV3) -> Self {
         Self { enabled: sprite.enabled, sprite_guid: sprite.sprite_guid, sprite_path: sprite.sprite_path, color: sprite.color,
-            flip_x: sprite.flip_x, flip_y: sprite.flip_y, sorting_layer: sprite.sorting_layer, order_in_layer: sprite.order_in_layer, light_mode: me_render::LightMode2D::Lit, ..Self::default() }
+            flip_x: sprite.flip_x, flip_y: sprite.flip_y, sorting_layer: sprite.sorting_layer, order_in_layer: sprite.order_in_layer, light_mode: me_render::LightMode2D::Lit,
+            normal_scale: 1.0, ..Self::default() }
     }
 }
 
