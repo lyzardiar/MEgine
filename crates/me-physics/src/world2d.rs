@@ -11,6 +11,9 @@ use me_ecs::{Entity, HierarchyOrder, LocalTransform, Or, ParentEntity, Resource,
 use rapier2d::prelude::*;
 use std::collections::{BTreeMap, HashMap, HashSet};
 
+mod joints;
+use joints::JointState;
+
 #[derive(Clone, Copy)]
 struct BodyBinding {
     handle: RigidBodyHandle,
@@ -60,6 +63,7 @@ pub struct PhysicsWorld2D {
     pub(crate) rigid_body_set: RigidBodySet,
     pub(crate) collider_set: ColliderSet,
     impulse_joint_set: ImpulseJointSet,
+    joints: JointState,
     multibody_joint_set: MultibodyJointSet,
     soft_body_set: SoftBodySet,
     ccd_solver: CCDSolver,
@@ -87,6 +91,7 @@ impl Default for PhysicsWorld2D {
             rigid_body_set: RigidBodySet::new(),
             collider_set: ColliderSet::new(),
             impulse_joint_set: ImpulseJointSet::new(),
+            joints: JointState::default(),
             multibody_joint_set: MultibodyJointSet::new(),
             soft_body_set: SoftBodySet::new(),
             ccd_solver: CCDSolver::new(),
@@ -357,6 +362,7 @@ impl PhysicsWorld2D {
                 active.insert(entity);
             }
         }
+        let pending_joints = self.prepare_joints(world, &mut hierarchy);
         self.cleanup(world, &active, events);
         for &(entity, frame) in &frames {
             let handle = self.sync_body(world, entity, world.get::<RigidBody2D>(entity).copied(), frame, events);
@@ -372,6 +378,7 @@ impl PhysicsWorld2D {
             if !retain { self.overlaps.remove_collider(replacement.handle, world, &self.orders, events); }
             retain
         });
+        self.sync_joints(pending_joints, events);
         frames
     }
 
@@ -413,6 +420,9 @@ impl PhysicsWorld2D {
                 &mut self.narrow_phase, &mut self.rigid_body_set, &mut self.collider_set, &mut self.impulse_joint_set,
                 &mut self.multibody_joint_set, &mut self.soft_body_set, &mut self.ccd_solver, &(), &collector);
             collector.restore_intersections(&self.narrow_phase, intersections);
+            if !self.joints.suppressed_overlaps.is_empty() {
+                collector.restore_contacts(&self.narrow_phase, &self.rigid_body_set, self.joints.suppressed_overlaps.drain(..));
+            }
             self.overlaps.collect(collector, &self.collider_to_entity, &self.orders, events);
         }
         for replacement in self.replaced_colliders.drain(..) {
@@ -509,7 +519,7 @@ pub fn reset_physics_2d(world: &mut World, settings: PhysicsSettings2D) {
     }
 }
 
-/// Register or refresh live bodies and collider bounds without advancing time or the solver.
+/// Register or refresh live bodies, collider bounds, and joints without advancing time or the solver.
 pub fn sync_bodies_and_colliders_2d(world: &mut World) {
     synchronize_physics(world, None);
 }
