@@ -4,6 +4,7 @@
 mod animation_capture;
 mod args;
 mod canvas;
+mod camera_follow_report;
 mod frame_debug_capture;
 mod legacy_scene;
 mod canvas_events;
@@ -29,6 +30,7 @@ use me_render::{
 use me_project::{Project, ProjectError, Role, StartupReporter};
 use me_scene::{load_scene_bin, load_scene_ron, restore_scene_snapshot};
 use me_scene::animation_2d::AnimationPlugin2D;
+use me_scene::camera_follow_2d::{CameraFollow2DPlugin, begin_play_camera_follow_2d};
 use me_script::ScriptPlugin;
 use me_ui_bridge::{CanvasRuntime, GameUiBridgePlugin};
 use native_canvas::NativeCanvasInput;
@@ -42,9 +44,9 @@ use winit::event::WindowEvent;
 use winit::event_loop::{ActiveEventLoop, EventLoop};
 use winit::window::{Window, WindowId};
 
-fn build_app(project: &Path, scene_path: Option<&Path>, script_entry: Option<String>) -> Result<App, String> {
+fn load_app(project: &Path, scene_path: Option<&Path>) -> Result<App, String> {
     let mut app = App::new();
-    app.add_plugin(CorePlugin).add_plugin(RenderPlugin).add_plugin(PhysicsPlugin).add_plugin(me_scene::tilemap_physics::TilemapPhysicsPlugin).add_plugin(ScriptPlugin).add_plugin(GameUiBridgePlugin).add_plugin(AnimationPlugin2D).add_plugin(me_vfx::ParticlePlugin2D);
+    app.add_plugin(CorePlugin).add_plugin(RenderPlugin).add_plugin(PhysicsPlugin).add_plugin(me_scene::tilemap_physics::TilemapPhysicsPlugin).add_plugin(ScriptPlugin).add_plugin(CameraFollow2DPlugin).add_plugin(GameUiBridgePlugin).add_plugin(AnimationPlugin2D).add_plugin(me_vfx::ParticlePlugin2D);
     if let Some(path) = scene_path.filter(|path| !legacy_scene::is_legacy(path)) {
         let path = project.join(path);
         let name = path.file_name().and_then(|name| name.to_str()).unwrap_or("");
@@ -59,6 +61,10 @@ fn build_app(project: &Path, scene_path: Option<&Path>, script_entry: Option<Str
     } else if scene_path.is_none() {
         spawn_demo(&mut app);
     }
+    Ok(app)
+}
+
+fn begin_player_session(app: &mut App, project: &Path, script_entry: Option<String>) -> Result<(), String> {
     let scripts = me_script::ScriptSessionOptions::player(project, script_entry).with_adapter(me_scene::SceneScriptHost);
     me_script::begin_play_session(&mut app.world, scripts).map_err(|error| error.to_string())?;
     app.world.resource_scope(|world, mut canvas: me_ecs::Mut<CanvasRuntime>| canvas.begin_play(world));
@@ -68,7 +74,21 @@ fn build_app(project: &Path, scene_path: Option<&Path>, script_entry: Option<Str
         app.world.run_system_once(me_ecs::propagate_transforms_system).map_err(|error| error.to_string())?;
     }
     me_vfx::initialize_particle_simulation_2d(&mut app.world).map_err(|error| error.to_string())?;
+    Ok(())
+}
+
+#[cfg(test)]
+fn build_app(project: &Path, scene_path: Option<&Path>, script_entry: Option<String>) -> Result<App, String> {
+    let mut app = load_app(project, scene_path)?;
+    begin_player_session(&mut app, project, script_entry)?;
     Ok(app)
+}
+
+fn sync_camera_follow_viewport(app: &mut App, size: [u32; 2], texture_limit: u32) {
+    if let Some(mut viewport) = app.world.get_resource_mut::<me_render::CameraFollowViewport2D>() {
+        viewport.target_size = size;
+        viewport.max_texture_side = texture_limit;
+    }
 }
 
 fn spawn_demo(app: &mut App) {
@@ -149,6 +169,7 @@ struct PlayerWindowApp {
     app: App,
     project: PathBuf,
     legacy_scene: Option<PathBuf>,
+    script_entry: Option<String>,
     width: u32,
     height: u32,
     canvas: Option<PlayerCanvas>,
@@ -188,6 +209,11 @@ impl ApplicationHandler for PlayerWindowApp {
                 return;
             }
         };
+        if let Err(err) = begin_player_session(&mut self.app, &self.project, self.script_entry.take()) {
+            self.error = Some(err);
+            event_loop.exit();
+            return;
+        }
         let caps = surface.get_capabilities(&gpu.adapter);
         let format = caps
             .formats
@@ -210,6 +236,7 @@ impl ApplicationHandler for PlayerWindowApp {
             }
         };
 
+        begin_play_camera_follow_2d(&mut self.app.world);
         canvas.refresh(&mut self.app);
         canvas.report_focus(&self.app);
         self.canvas_input.attach(&window);
@@ -299,7 +326,6 @@ fn capture(app: &mut App, project: &Path, scene: Option<&Path>, legacy: Option<&
     let report_platformer = options.platformer_state_report.is_some() || (options.capture.is_some()
         && (benchmark_scene || scene.is_some_and(|path| path.ends_with(platformer_capture::MAIN_SCENE))));
     let mut script_exceptions = Vec::new();
-    if report_platformer && options.benchmark.is_none() { platformer_capture::take_script_exceptions(app, &mut script_exceptions); }
     let frames = if let Some(script) = &options.event_script {
         load_event_script(script)?
     } else {
@@ -310,23 +336,36 @@ fn capture(app: &mut App, project: &Path, scene: Option<&Path>, legacy: Option<&
     };
     let config = GpuDeviceConfig { disable_timestamp_query: options.no_gpu_timestamps, ..Default::default() };
     let gpu = GpuDevice::new_headless(config).map_err(|err| format!("initialize headless GPU: {err}"))?;
-    let setup = |app: &mut App| -> Result<_, String> {
+    let setup = |app: &mut App, script_entry| -> Result<_, String> {
         let canvas = PlayerCanvas::new(app, options.width, options.height, 1.0, gpu.device.limits().max_texture_dimension_2d)?;
+        begin_player_session(app, project, script_entry)?;
         let presentation = Presentation::new(app, Arc::clone(&gpu), HEADLESS_FORMAT, project, legacy)?;
+        begin_play_camera_follow_2d(&mut app.world);
+        if options.frames == 0 || options.camera_follow_report.is_some() { canvas.refresh(app); }
         Ok((canvas, presentation))
     };
-    let (mut canvas, mut presentation) = setup(app)?;
+    let (mut canvas, mut presentation) = setup(app, script_entry.clone())?;
+    if report_platformer && options.benchmark.is_none() { platformer_capture::take_script_exceptions(app, &mut script_exceptions); }
     if let Some(bench) = options.benchmark {
         return platformer_benchmark::run(app, &canvas, &mut presentation, &gpu, options, bench, || {
-            let mut replay = build_app(project, scene, script_entry)?;
-            let (canvas, presentation) = setup(&mut replay)?;
+            let mut replay = load_app(project, scene)?;
+            let (canvas, presentation) = setup(&mut replay, script_entry)?;
             Ok((replay, canvas, presentation))
         });
     }
-    if options.frames == 0 { canvas.refresh(app); }
+    let mut follow_samples = Vec::new();
+    let mut sample_follow = |app: &mut App, canvas: &PlayerCanvas| -> Result<(), String> {
+        if options.camera_follow_report.is_some() {
+            camera_follow_report::check_scripts(app)?;
+            follow_samples.push(camera_follow_report::sample(app, canvas.target_size(), gpu.device.limits().max_texture_dimension_2d)?);
+        }
+        Ok(())
+    };
+    sample_follow(app, &canvas)?;
     let mut fixed_steps = 0u64;
     for _ in 0..options.frames {
         fixed_steps += u64::from(canvas.tick_fixed(app));
+        sample_follow(app, &canvas)?;
         if report_platformer { platformer_capture::take_script_exceptions(app, &mut script_exceptions); }
     }
     let scripted = options.event_script.is_some();
@@ -341,6 +380,7 @@ fn capture(app: &mut App, project: &Path, scene: Option<&Path>, legacy: Option<&
             println!("Canvas resize: {old_width}x{old_height} -> {width}x{height}");
         }
         fixed_steps += u64::from(canvas.tick_fixed(app));
+        sample_follow(app, &canvas)?;
         if scripted { canvas.report_step(app, index + 1); } else { canvas.report_focus(app); }
         if report_platformer { platformer_capture::take_script_exceptions(app, &mut script_exceptions); }
     }
@@ -366,6 +406,9 @@ fn capture(app: &mut App, project: &Path, scene: Option<&Path>, legacy: Option<&
                 render_evidence = Some((stats, probes));
             }
         }
+    }
+    if let Some(path) = &options.camera_follow_report {
+        platformer_capture::write_json(path, &serde_json::json!({"samples": follow_samples}))?;
     }
     if report_platformer {
         let mut state = platformer_capture::snapshot(app)?;
@@ -426,7 +469,7 @@ fn run() -> me_project::Result<()> {
             });
             (scene, me_project::conventional_script_entry(&project))
         };
-        let app = build_app(&project, scene.as_deref(), script_entry.clone()).map_err(|err| ProjectError::new("SceneLoadFailed", err))?;
+        let app = load_app(&project, scene.as_deref()).map_err(|err| ProjectError::new("SceneLoadFailed", err))?;
         let legacy = scene.as_deref().filter(|path| legacy_scene::is_legacy(path)).map(|path| project.join(path));
         Ok((app, project, scene, legacy, script_entry))
     })();
@@ -450,7 +493,7 @@ fn run() -> me_project::Result<()> {
         Err(err) => return publish_failure(&mut reporter, ProjectError::new("GraphicsInitFailed", err.to_string())),
     };
     let mut runner = PlayerWindowApp {
-        app, project, legacy_scene: legacy, width: options.width, height: options.height, reporter,
+        app, project, legacy_scene: legacy, script_entry, width: options.width, height: options.height, reporter,
         canvas: None, canvas_input: NativeCanvasInput::default(), window: None, gpu: None,
         surface: None, surface_config: None, presentation: None, last_frame: None, error: None,
     };

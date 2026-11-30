@@ -6,7 +6,7 @@ pub const USAGE: &str = "\
 Usage: me-player [--project DIR] [--scene PATH] [--width PIXELS] [--height PIXELS]
                  [--headless-capture [PNG]] [--frame-debug-capture DIR [--replay-step N] [--no-gpu-timestamps]]
                  [--frames N] [[--simulate-click X,Y]... | --canvas-event-script RON]
-                 [--platformer-state-report JSON] [--warmup-frames N --bench-frames N]
+                 [--platformer-state-report JSON] [--camera-follow-report JSON] [--warmup-frames N --bench-frames N]
        me-player --project DIR --nographics --out DIR [--frames N] [--canvas-event-script RON]
 Relative scene paths start at --project (default: current directory).
 Capture and event script paths are relative to the current directory.
@@ -32,6 +32,7 @@ pub struct Options {
     pub frames: u32,
     pub benchmark: Option<BenchmarkFrames>,
     pub platformer_state_report: Option<PathBuf>,
+    pub camera_follow_report: Option<PathBuf>,
     pub clicks: Vec<Vec2>,
     pub event_script: Option<PathBuf>,
 }
@@ -58,6 +59,7 @@ impl Options {
             frames: 1,
             benchmark: None,
             platformer_state_report: None,
+            camera_follow_report: None,
             clicks: Vec::new(),
             event_script: None,
         };
@@ -83,6 +85,7 @@ impl Options {
                 "--warmup-frames" => warmup = Some(unsigned_integer(value()?, flag)?),
                 "--bench-frames" => samples = Some(dimension(value()?, flag)?),
                 "--platformer-state-report" => options.platformer_state_report = Some(value()?.into()),
+                "--camera-follow-report" => options.camera_follow_report = Some(value()?.into()),
                 "--headless-capture" => {
                     let path = value().unwrap_or_else(|_| "tmp/docs-artifacts/M1/player_pbr.png".into());
                     options.capture = Some(path.into());
@@ -113,7 +116,7 @@ impl Options {
                 if options.capture.is_none() || [options.width, options.height] != [2560, 1440] {
                     return Err("benchmark requires --headless-capture and a 2560x1440 target".into());
                 }
-                if frames.is_some() || options.frame_debug_capture.is_some() || options.event_script.is_some() || !options.clicks.is_empty() {
+                if frames.is_some() || options.frame_debug_capture.is_some() || options.camera_follow_report.is_some() || options.event_script.is_some() || !options.clicks.is_empty() {
                     return Err("benchmark uses scene auto-replay and conflicts with --frames, --frame-debug-capture and external input".into());
                 }
                 if warmup.checked_add(samples).is_none() { return Err("benchmark frame count exceeds a 32-bit integer".into()); }
@@ -137,11 +140,16 @@ impl Options {
         if let (Some(report), Some(png)) = (&options.platformer_state_report, &options.capture) && report == png {
             return Err("--platformer-state-report and --headless-capture require distinct output paths".into());
         }
+        if let Some(path) = &options.camera_follow_report
+            && (options.capture.as_ref() == Some(path) || options.platformer_state_report.is_some())
+        {
+            return Err("--camera-follow-report requires its own output and cannot share --platformer-state-report".into());
+        }
         if let Some(frames) = frames { options.frames = frames; }
         Ok(Some(options))
     }
 
-    pub fn is_headless(&self) -> bool { self.capture.is_some() || self.frame_debug_capture.is_some() || self.platformer_state_report.is_some() }
+    pub fn is_headless(&self) -> bool { self.capture.is_some() || self.frame_debug_capture.is_some() || self.platformer_state_report.is_some() || self.camera_follow_report.is_some() }
 }
 
 fn unsigned_integer(value: OsString, flag: &str) -> Result<u32, String> {

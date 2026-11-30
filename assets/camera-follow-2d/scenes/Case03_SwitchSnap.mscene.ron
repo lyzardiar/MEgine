@@ -1,0 +1,21 @@
+(
+    schema_version: 19, name: "Case03_SwitchSnap", entities: [
+        (
+            stable_id: 1, name: "Camera", parent_id: None, sibling_index: 1, active: true,
+            translation: (0.0, 0.0, 10.0), rotation: (0.0, 0.0, 0.0, 1.0), scale: (1.0, 1.0, 1.0),
+            camera: Some((projection: Orthographic, orthographic_size: 2.8125, clear_flags: SolidColor, clear_color: (0.08, 0.02, 0.10, 1.0), pixel_perfect_2d: Some((reference_resolution: (320, 180), assets_pixels_per_unit: 32)))),
+            camera_follow_2d: Some((target: Entity(2), dead_zone: (2.0, 1.0), damping: (0.1, 0.1), snap_on_start: true, on_target_changed: Snap, teleport_distance: 8.0, bounds_enabled: true, bounds_min: (-8.0, -4.0), bounds_max: (12.0, 4.0))),
+        ),
+        (
+            stable_id: 2, name: "Target_A", parent_id: None, sibling_index: 2, active: true,
+            translation: (2.0, 0.0, 0.0), rotation: (0.0, 0.0, 0.0, 1.0), scale: (1.0, 1.0, 1.0),
+            sprite: Some((sprite_guid: Some(((154, 197, 243, 250, 177, 196, 88, 64, 150, 22, 16, 172, 152, 60, 95, 23))), sprite_path: "Textures/FollowMarkers.png", sprite_slice_id: 1, order_in_layer: 0)),
+            scripts: [(slot_id: 1, enabled: true, script_path: "Scripts/TeleportAndSwitchController.js", script_guid: Some(((221, 122, 162, 121, 15, 68, 84, 107, 177, 62, 51, 49, 131, 95, 227, 206))), fields: [(name: "snap", value: Bool(true))])],
+        ),
+        (
+            stable_id: 3, name: "Target_B", parent_id: None, sibling_index: 3, active: true,
+            translation: (-6.0, 0.0, 0.0), rotation: (0.0, 0.0, 0.0, 1.0), scale: (1.0, 1.0, 1.0),
+            sprite: Some((sprite_guid: Some(((154, 197, 243, 250, 177, 196, 88, 64, 150, 22, 16, 172, 152, 60, 95, 23))), sprite_path: "Textures/FollowMarkers.png", sprite_slice_id: 2, order_in_layer: 0)),
+        ),
+    ],
+)
