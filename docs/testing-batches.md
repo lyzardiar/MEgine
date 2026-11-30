@@ -3112,3 +3112,17 @@ python scripts/verify-rule-tile.py --binary-dir target/release --candidate 11230
 本地证据为 `tmp/docs-artifacts/testing-batches/tilemap-rule-tile/task-0f11d7a2/acceptance-b4e93c205d4c45c2a63fc3d3f7454dc7/summary.json`，含逐命令退出码与三端 SHA-256。同目录保存 Editor、Cook、Player 及旧夹具回执。构建及 Rust 输出分别为上级目录的 `fixed-release-build.log` 和 `tile-tests.log`。
 
 状态为已提交、后台定向验收通过。`task_39ba9d13` 接续原生桌面走查，覆盖物理鼠标捕获、Alt+Tab、实际拖栏、中文 IME、混合 DPI 及窗口呈现。旧夹具附加探针 ARC-01／GPU-01 本次未单独运行，列入批次队列。其他适配器仍待验证。
+
+### RuleTile 规则编辑、跨块反馈与桌面走查回执（`task_39ba9d13`）
+
+以 [RuleTile UE 规格](designs/tilemap-rule-tile-ue.md) 与 `da1d268` 台账为基准核对主线 `7deffe0..HEAD`，确认全部 RuleTile 相关 crate、夹具 `assets/tilemap-rule-tile/` 与 `scripts/verify-rule-tile.py` 路径差异为 `0`，直接复用固定候选 `179115b061daf7a87e10ca507a9040fba91a9c36`（脚本候选 `11230035e9efb36aa9dec09d74a41ce4dd17e2c8`）的三端二进制与离屏证据完成走查：
+
+- **规则重排、Palette 混排与跨块笔刷／取消核对（`RT-01 ~ RT-12` 后台全通过）**：
+  - **规则重排与双轨撤销（`RT-04 ~ RT-06`）**：`Wall.ruletile.ron` 同条件 `rules[1]` 准确呈现 `RuleShadowWarn_1` 与 `RulePromoteAbove_1`；点击上移并 `Apply` 后交换顺序且保留原 `rule.id`（`2, 1`）、侧车字节不变，`(5, 0)` 中心 `(204, 86)` 当帧由 `[255,0,0,255]` 翻为 `[0,255,0,255]`（`editor/rule-reordered.png`）；资产 `Ctrl+Z / Ctrl+Y` 独立往返且不污染场景 `TransactionLog` 与 `scene_dirty`，场景存档零派生字段泄漏。
+  - **Palette 混排（`RT-03`）**：`Wall` 与 `StaticGold` 同盘混排，宽栏 `7×7 px` `#38BDF8` `"R"` 角标（`corner_radius == 0.0`）点击冒泡命中父项，`< 420 px`（含 `200 px`）切 `22 px` 单列附 `"Rule"`；搜索过滤双类生效，`Edit Rules` 保留 `WallLayer` 目标层；静态邻格按 `NotThis` 处理，`Pick` 精确吸取逻辑 `RuleTile` `AssetGuid`。
+  - **跨块笔刷预览与取消反馈（`RT-07 ~ RT-08`）**：悬停与按住缺口 `(1, 1)` 时（`editor/preview-hover.png`、`preview-stroke.png`），拟写格呈 `1.6 px` 橙框 + `0.55` 半透明右上外凸蓝 `[0,0,196,255]`，已占邻格 `(0, 0)` 原位实时变形为 `1.0` 纯绿 `[0,255,0,255]` 且 `uploaded_chunks == 0`；按 `Esc` 取消后状态栏显示 `"Stroke canceled"`、整帧与 `scene-warm.png` `0` 像素差且 `0` 块重传；落笔 `(1, 1)` 仅推进 `1` 块，擦除接缝 `(-1, 0)`（`editor/erased.png`）同步推进 `4` 块并将 `(0, 0)` 刷新为青色左直边（左缘 `(160, 86)` 亮黄 `#FFFF00`）。
+- **独立 Windows 桌面会话核查与待测登记（`DESK-RT-01 ~ DESK-RT-06`）**：
+  - `qwinsta` 核实当前主机仅存在隔离服务会话 `Session 0 (services)` 与唯一活动控制台 `Session 1 (>console Administrator)`，无独立第二桌面会话，避免抢占活动前台焦点。
+  - **已验合成与源码接线**：`CursorLeft` 断线保捕获（`tile_brush_tests.rs:169`）、`Focused(false)` 失焦取消笔划并提示 `"Stroke canceled · Window lost focus"`（`controls.rs:137`、`tile_brush_tests.rs:195`）、三档窗口下 `DockSplit_` 实测拖至 `200 ± 2 px`（`headless_canvas/rule_tile/ui.rs:390`）、三处 `RuleTile*` 文本框 `ime_anchor` 逻辑坐标换算与中文 `"城墙"` `trim()` 提交（`rule_tile_ui.rs:335`、`tile_palette_tests.rs:378`）、`dpi_scale = 1.5` 射线落格及最小化跳过渲染均已核实。
+  - **代码级观察（P3 非阻塞，随桌面批次一并复核）**：① `controls.rs:134` `handle_window_focus_lost` 已取消画笔笔划，但未同步清空通用 `active_drag`（如 `DockSplitter` 拖栏中途 `Alt+Tab` 在窗外松键）；② `TilePaletteSearch` 未单独接入 `ime_anchor` 矩形，回退使用点击坐标定位候选窗；③ `CELL = 26.0` 为物理像素常量，需在 `150% / 200%` 高 DPI 屏确认实机点击舒适度。
+  - **独立桌面会话复现命令与待测队列**：保留 `DESK-RT-01`（跨窗边界物理鼠标释放）、`DESK-RT-02`（真实 `Alt+Tab` 笔刷与拖栏切窗）、`DESK-RT-03`（物理鼠标连续往返拖栏）、`DESK-RT-04`（Windows 微软拼音候选浮窗跟随与 `Esc` 取消预编辑）、`DESK-RT-05`（`100% ↔ 150% / 200%` 跨显示器混合 DPI 拖动）、`DESK-RT-06`（有窗口 Vulkan/DX12 最大化／最小化恢复／无边框拖边呈现）。独立会话复现入口：`.\scripts\run-editor.bat --project . --scene assets/tilemap-rule-tile/scenes/Main.mscene.ron`，逐步操作与完整逐项矩阵见 `tmp/docs-artifacts/testing-batches/tilemap-rule-tile/task-0f11d7a2/task_39ba9d13-walkthrough-receipt.md`。此项为走查回执登记，不新增功能任务批次计数。
