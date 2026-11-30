@@ -1,11 +1,13 @@
 mod catalog;
 mod cli;
+mod diagnostics_view;
 mod headless_ui;
 mod install;
 mod launch_runner;
 mod installs_view;
 mod input;
 mod new_project_modal;
+mod path_fmt;
 mod projects_view;
 mod renderer;
 mod shell;

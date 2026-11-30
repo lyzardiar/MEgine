@@ -1,5 +1,10 @@
-use crate::{installs_view, new_project_modal, projects_view, state::{Page, State}};
-use me_ui::{Align, FlexDir, TextAlign, UiNodeId, UiStyle, UiTree, WidgetKind, icons::lucide};
+#[path = "detail_scroll.rs"]
+mod detail_scroll;
+
+use crate::{diagnostics_view::StateCorruptBanner, installs_view, path_fmt, new_project_modal, projects_view, state::{Page, State}};
+use me_ui::{Align, FlexDir, TextAlign, UiNodeId, UiRect, UiStyle, UiTree, WidgetKind, icons::lucide};
+
+use std::collections::HashSet;
 
 pub type Color = [f32; 4];
 pub const fn rgb(value: u32) -> Color {
@@ -33,15 +38,27 @@ pub struct FieldStyle {
 pub struct Layout {
     pub tree: UiTree,
     pub focus: Vec<String>,
+    pub detail_scroll: Option<detail_scroll::DetailScroll>,
+    pub project_offset: usize,
+    pub focused: String,
+    visible_actions: HashSet<String>,
 }
 
 impl Layout {
+    pub fn actionable(&self, id: &str) -> bool { self.visible_actions.contains(id) }
+
+    pub fn detail_contains(&self, x: f32, y: f32) -> bool {
+        self.tree.iter().any(|(_, node)| node.name == "HubProjectDetails" && node.computed_rect.contains(x, y))
+    }
+
+
     pub fn hit(&self, x: f32, y: f32) -> Option<String> {
         let mut hit = self.tree.hit_test(x, y);
         while let Some(node) = hit.and_then(|id| self.tree.get(id)) {
-            if self.focus.iter().any(|name| name == &node.name) || (node.name == "HubDragTitle" && self.tree.iter().all(|(_, node)| node.name != "HubModalBackdrop")) {
+            if self.actionable(&node.name) || (node.name == "HubDragTitle" && self.tree.iter().all(|(_, node)| node.name != "HubModalBackdrop")) {
                 return Some(node.name.clone());
             }
+            if matches!(node.kind, WidgetKind::Button { .. } | WidgetKind::TextInput { .. }) { return None; }
             hit = node.parent;
         }
         None
@@ -51,7 +68,9 @@ impl Layout {
 pub struct Ui<'a> {
     pub state: &'a State,
     tree: UiTree,
-    focus: Vec<String>,
+    actions: Vec<(String, UiNodeId)>,
+    detail_content: Option<(UiNodeId, UiNodeId)>,
+    project_offset: usize,
     modal: bool,
     scale: f32,
     hover: Option<&'a str>,
@@ -60,7 +79,7 @@ pub struct Ui<'a> {
 pub fn build(state: &State, size: [u32; 2], dpi: f32, hover: Option<&str>) -> Layout {
     let width = size[0] as f32 / dpi;
     let height = size[1] as f32 / dpi;
-    let mut ui = Ui { state, tree: UiTree::new(), focus: vec![], modal: false, scale: dpi, hover };
+    let mut ui = Ui { state, tree: UiTree::new(), actions: vec![], detail_content: None, project_offset: state.offset, modal: false, scale: dpi, hover };
     ui.tree.set_scale_factor(dpi);
     let root = ui.node(None, "Hub", WidgetKind::Panel, UiStyle { width: Some(width), height: Some(height), gap: 0.0, fill_color: SHELL, ..Default::default() });
     ui.tree.set_root(root);
@@ -70,28 +89,62 @@ pub fn build(state: &State, size: [u32; 2], dpi: f32, hover: Option<&str>) -> La
     let body = ui.panel(root, "HubBody", UiStyle { direction: FlexDir::Row, flex_grow: 1.0, gap: 0.0, clip_children: true, fill_color: LIST, ..Default::default() });
     if !narrow { navigation(&mut ui, body, Some(if width < 1040.0 { 56.0 } else { 192.0 })); }
     let main = ui.panel(body, "HubPage", UiStyle { flex_grow: 1.0, gap: 0.0, clip_children: true, ..Default::default() });
-    if let Some(err) = &state.state_error {
-        let banner = ui.panel(main, "HubStateCorruptBanner", UiStyle { height: Some(64.0), padding: 6.0, gap: 2.0, fill_color: CARD, flex_shrink: 0.0, ..Default::default() });
-        ui.label(banner, "HubStateCorruptBanner::message", &err.to_string(), RED, 12.0, 22.0);
-        if err.code == "StateCorrupt" { ui.button(banner, "HubBackupResetStateBtn", "Backup Original & Reset Clean State", (None, 26.0), CARD, true); }
-    }
+    let page_width = width - if narrow { 0.0 } else if width < 1040.0 { 56.0 } else { 192.0 };
+    let banner_height = if let Some(err) = &state.state_error {
+        let banner = StateCorruptBanner::new(err, page_width);
+        banner.build(&mut ui, main);
+        banner.height()
+    } else { 0.0 };
     match state.page {
-        Page::Projects => projects_view::build(&mut ui, main, width, height),
-        Page::Installs | Page::Scans => installs_view::build(&mut ui, main),
+        Page::Projects => projects_view::build(&mut ui, main, width, height, banner_height),
+        Page::Installs | Page::Scans => installs_view::build(&mut ui, main, page_width),
     }
-    let status = if !state.notice.is_empty() { state.notice.clone() } else if !state.snapshot.warnings.is_empty() {
+    let status = (760.0..1040.0).contains(&width).then(|| hover.and_then(|id| status_hint(state, id)).or_else(|| status_hint(state, &state.focus))).flatten();
+    let status = status.unwrap_or_else(|| if !state.notice.is_empty() { path_fmt::clean_error_text(&state.notice) } else if !state.snapshot.warnings.is_empty() {
         format!("Skipped {} unreadable scan folders", state.snapshot.warnings.len())
-    } else { format!("Scan roots: {} configured", state.snapshot.catalog.scan_dirs.len()) };
+    } else { format!("Scan roots: {} configured", state.snapshot.catalog.scan_dirs.len()) });
     ui.label_box(root, "HubStatusBar", &status, UiStyle { height: Some(26.0), border_width: 1.0, border_color: LINE, corner_radius: 0.0,
         fill_color: SHELL, text_color: MUTED, flex_shrink: 0.0, ..Default::default() }, 11.0);
-    ui.prioritize_focus(&["Nav_Projects", "Nav_Installs", "Nav_ScanDirs", "HubSearchInput", "HubRefreshBtn", "HubAddBtn", "HubNewProjectBtn"]);
+    ui.deprioritize_focus(&["HubMinimize", "HubMaximize", "HubClose"]);
     if state.modal.is_some() {
-        ui.focus.clear();
+        ui.actions.clear();
         ui.modal = true;
         new_project_modal::build(&mut ui, root, width, height);
     }
     ui.tree.compute_layout(size[0] as f32, size[1] as f32);
-    Layout { tree: ui.tree, focus: ui.focus }
+    let detail_scroll = detail_scroll::finish(&mut ui, size);
+    let visible_actions = ui.actions.iter().filter(|(_, id)| fully_visible(&ui.tree, *id)).map(|(name, _)| name.clone()).collect::<HashSet<_>>();
+    let focus = ui.actions.into_iter().filter(|(name, _)| visible_actions.contains(name) || detail_scroll.as_ref().is_some_and(|scroll| scroll.reveal(name, 0).is_some()))
+        .map(|(name, _)| name).collect();
+    Layout { tree: ui.tree, focus, detail_scroll, project_offset: ui.project_offset, focused: state.focus.clone(), visible_actions }
+}
+
+fn fully_visible(tree: &UiTree, id: UiNodeId) -> bool {
+    let Some(node) = tree.get(id) else { return false; };
+    let UiRect { x, y, width, height } = node.computed_rect;
+    if width <= 0.0 || height <= 0.0 { return false; }
+    let mut parent = node.parent;
+    while let Some(node) = parent.and_then(|id| tree.get(id)) {
+        if node.style.clip_children && (!node.computed_rect.contains(x, y) || !node.computed_rect.contains(x + width, y + height)) { return false; }
+        parent = node.parent;
+    }
+    true
+}
+
+fn status_hint(state: &State, id: &str) -> Option<String> {
+    let snapshot = &state.snapshot;
+    Some(match id {
+        "Nav_Projects" => format!("Navigation · Projects ({} recent, {} discovered)", snapshot.recent.len(), snapshot.discovered.len()),
+        "Nav_Installs" => format!("Navigation · Engine Installs ({} registered)", snapshot.catalog.engines.len()),
+        "Nav_ScanDirs" => format!("Navigation · Scan Folders ({} configured)", snapshot.catalog.scan_dirs.len()),
+        "HubRefreshBtn" => "Action · Refresh Projects, Installs & Scan Folders (F5)".into(),
+        _ => {
+            let (kind, index) = id.rsplit_once('_')?;
+            if !matches!(kind, "ProjRow" | "ProjQuick" | "ProjMenu") { return None; }
+            let (_, row) = state.visible_rows().nth(index.parse().ok()?)?;
+            format!("{} · {} · {}", row.entry.name, projects_view::status(state, row).0, path_fmt::display_path(&row.entry.root))
+        }
+    })
 }
 
 fn title(ui: &mut Ui<'_>, root: UiNodeId) {
@@ -169,7 +222,6 @@ impl Ui<'_> {
 
     pub fn action(&mut self, parent: UiNodeId, id: &str, mut style: UiStyle, enabled: bool, kind: WidgetKind) -> UiNodeId {
         if enabled {
-            if self.modal || self.state.modal.is_none() { self.focus.push(id.into()); }
             if self.state.focus == id {
                 style.border_width = 1.5;
                 style.border_color = PINK;
@@ -181,7 +233,19 @@ impl Ui<'_> {
             style.text_color = MUTED;
             if style.fill_color == PINK { style.fill_color = SELECTED; }
         }
-        self.node(Some(parent), id, kind, style)
+        let node = self.node(Some(parent), id, kind, style);
+        if enabled && (self.modal || self.state.modal.is_none()) { self.actions.push((id.into(), node)); }
+        node
+    }
+
+    pub fn detail_content(&mut self, parent: UiNodeId, width: f32) -> UiNodeId { detail_scroll::content(self, parent, width) }
+
+    pub fn set_project_offset(&mut self, offset: usize) { self.project_offset = offset; }
+
+    pub fn focus_after_add_menu(&mut self) {
+        if let Some(index) = self.actions.iter().position(|(name, _)| name == "HubNewProjectBtn") {
+            self.actions[index..].rotate_left(1);
+        }
     }
 
     pub fn button(&mut self, parent: UiNodeId, id: &str, label: &str, size: (Option<f32>, f32), fill_color: Color, enabled: bool) -> UiNodeId {
@@ -218,7 +282,7 @@ impl Ui<'_> {
         });
     }
 
-    fn prioritize_focus(&mut self, names: &[&str]) {
-        self.focus.sort_by_key(|id| names.iter().position(|name| id == name).unwrap_or(names.len()));
+    fn deprioritize_focus(&mut self, names: &[&str]) {
+        self.actions.sort_by_key(|(id, _)| names.iter().position(|name| id == name).map_or(0, |index| index + 1));
     }
 }

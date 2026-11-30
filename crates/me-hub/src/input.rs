@@ -1,8 +1,10 @@
 use crate::{new_project_modal::detected_root, projects_view, shell::Layout, state::{Effect, Modal, Page, Prompt, State}};
 use me_project::{ProjectTemplate, Role, same_directory};
+use std::path::PathBuf;
 use winit::keyboard::{Key, ModifiersState, NamedKey};
 
 pub fn activate(state: &mut State, id: &str) -> Option<Effect> {
+    let row_menu = state.row_menu.take();
     state.set_focus(id);
     match id {
         "HubMinimize" => return Some(Effect::Minimize),
@@ -68,15 +70,15 @@ pub fn activate(state: &mut State, id: &str) -> Option<Effect> {
                 Err(err) => state.notice = err.to_string(),
             }
         }
-        _ => indexed_action(state, id),
+        _ => return indexed_action(state, id, row_menu),
     }
     None
 }
 
-fn indexed_action(state: &mut State, id: &str) {
-    let Some((name, index)) = id.rsplit_once('_').and_then(|(name, index)| Some((name, index.parse::<usize>().ok()?))) else { return; };
+fn indexed_action(state: &mut State, id: &str, row_menu: Option<PathBuf>) -> Option<Effect> {
+    let (name, index) = indexed_id(id)?;
     match name {
-        "HubProjectEngine" => { state.choose_project_engine(index); return; }
+        "HubProjectEngine" => { state.choose_project_engine(index); state.set_focus("HubProjEnginePickBtn"); return None; }
         "NewProjEngineChoice" => {
             let engines = state.snapshot.engines(Role::Cli);
             if let Some(Modal::New(draft)) = &mut state.modal && let Some(engine) = engines.get(index) {
@@ -84,7 +86,7 @@ fn indexed_action(state: &mut State, id: &str) {
                 draft.engine_menu = false;
                 state.set_focus("NewProjEnginePickBtn");
             }
-            return;
+            return None;
         }
         _ => {}
     }
@@ -100,43 +102,80 @@ fn indexed_action(state: &mut State, id: &str) {
         }) { state.notice = err.to_string(); }
         state.offset = 0;
         state.refresh();
-        return;
+        return None;
     }
-    let Some((_, row)) = state.visible_rows().nth(index) else { return; };
+    if name == "ProjQuick" {
+        trigger_project_primary(state, index, false);
+        return None;
+    }
+    if !matches!(name, "ProjRow" | "ProjImport" | "ProjMenu" | "ProjMenuPlayer" | "ProjMenuReveal" | "ProjMenuRemove") { return None; }
+    let (recent, row) = state.visible_rows().nth(index)?;
     let path = row.entry.root.clone();
-    let (status, _) = projects_view::status(state, row);
+    let playable = row.project.is_ok() && !state.active.contains(&path);
+    if matches!(name, "ProjMenuPlayer" | "ProjMenuReveal" | "ProjMenuRemove") && row_menu.as_ref() != Some(&path) { return None; }
     state.select(path.clone());
     match name {
         "ProjImport" => {
             if let Err(err) = state.import_path(&path) { state.notice = err.to_string(); }
             state.refresh();
         }
-        "ProjQuick" => match status.as_str() {
-            "ProjectMissing" | "ProjectUnreadable" => state.open_prompt(Prompt::Relocate),
-            "VersionMismatch" | "EngineUnavailable" | "EngineIdentityMismatch" => page(state, Page::Installs),
-            _ => state.launch(Role::Editor),
-        },
-        "ProjMenu" => state.open_prompt(Prompt::Remove),
+        "ProjMenu" => {
+            state.add_menu = false;
+            if row_menu.as_ref() != Some(&path) { state.row_menu = Some(path); }
+        }
+        "ProjMenuPlayer" if playable => state.launch(Role::Player),
+        "ProjMenuReveal" if path.exists() => return Some(Effect::Reveal(path)),
+        "ProjMenuRemove" if recent => state.open_prompt(Prompt::Remove),
         _ => {}
+    }
+    None
+}
+
+fn indexed_id(id: &str) -> Option<(&str, usize)> {
+    let (name, index) = id.rsplit_once('_')?;
+    Some((name, index.parse().ok()?))
+}
+
+pub fn trigger_project_primary(state: &mut State, index: usize, prefer_player: bool) {
+    let Some((_, row)) = state.visible_rows().nth(index) else { return; };
+    let path = row.entry.root.clone();
+    if state.active.contains(&path) { return; }
+    let (status, _) = projects_view::status(state, row);
+    let has_choices = projects_view::has_engine_choices(state, row);
+    state.select(path);
+    match status.as_str() {
+        "ProjectMissing" | "ProjectUnreadable" => state.open_prompt(Prompt::Relocate),
+        "SelectEngine" | "VersionMismatch" | "EngineUnavailable" | "EngineIdentityMismatch" => {
+            if has_choices {
+                state.engine_menu = true;
+                state.set_focus("HubProjEnginePickBtn");
+            } else {
+                page(state, Page::Installs);
+                state.set_focus("HubAddEngineBtn");
+            }
+        }
+        "StartupSceneMissing" => state.open_prompt(Prompt::Scene),
+        _ => state.launch(if prefer_player { Role::Player } else { Role::Editor }),
     }
 }
 
 fn page(state: &mut State, page: Page) {
     state.offset = 0;
     state.add_menu = false;
+    state.row_menu = None;
     state.engine_menu = false;
     state.page = page;
 }
 
 pub fn key(state: &mut State, layout: &Layout, key: &Key, mods: ModifiersState, text: Option<&str>) -> Option<Effect> {
-    let allowed = |id: &str| layout.focus.iter().any(|focus| focus == id);
+    let allowed = |id: &str| layout.actionable(id);
     if state.ime.composing && !matches!(key, Key::Named(NamedKey::Tab)) { return None; }
     if let Key::Character(character) = key && mods.control_key() {
         match character.to_lowercase().as_str() {
             "a" if state.text_field().is_some() => state.replace_text = true,
             "f" if state.modal.is_none() => { page(state, Page::Projects); state.set_focus("HubSearchInput"); }
-            "n" if state.modal.is_none() => state.new_project(),
-            "o" if state.modal.is_none() && state.state_error.is_none() => state.open_prompt(Prompt::ImportFolder),
+            "n" if state.modal.is_none() => { state.row_menu = None; state.new_project(); }
+            "o" if state.modal.is_none() && state.state_error.is_none() => { state.row_menu = None; state.open_prompt(Prompt::ImportFolder); }
             _ => {}
         }
         return None;
@@ -146,17 +185,25 @@ pub fn key(state: &mut State, layout: &Layout, key: &Key, mods: ModifiersState, 
             let count = layout.focus.len();
             let index = layout.focus.iter().position(|id| id == &state.focus);
             let next = if mods.shift_key() { index.map_or(count - 1, |index| (index + count - 1) % count) } else { index.map_or(0, |index| (index + 1) % count) };
-            state.set_focus(&layout.focus[next]);
+            let id = &layout.focus[next];
+            if let Some(offset) = layout.detail_scroll.as_ref().and_then(|scroll| scroll.reveal(id, state.detail_offset)) { state.detail_offset = offset; }
+            state.set_focus(id);
         }
         Key::Named(NamedKey::Escape) => {
             if state.modal.is_some() {
                 if !matches!(&state.modal, Some(Modal::New(draft)) if draft.busy) { state.modal = None; state.modal_error = None; }
-            } else if state.add_menu { state.add_menu = false; }
-            else if state.engine_menu { state.engine_menu = false; }
+            } else if let Some(root) = state.row_menu.take() {
+                let index = state.visible_rows().position(|(_, row)| row.entry.root == root);
+                if let Some(index) = index { state.set_focus(&format!("ProjMenu_{index}")); }
+            } else if state.add_menu { state.add_menu = false; state.set_focus("HubAddBtn"); }
+            else if state.engine_menu {
+                state.engine_menu = false;
+                state.set_focus("HubProjEnginePickBtn");
+            }
             else if state.focus == "HubSearchInput" { state.query.clear(); state.offset = 0; }
         }
-        Key::Named(NamedKey::F5) if state.modal.is_none() => state.refresh(),
-        Key::Named(NamedKey::Delete) if state.modal.is_none() && state.focus != "HubSearchInput" && allowed("HubRemoveRecordBtn") => state.open_prompt(Prompt::Remove),
+        Key::Named(NamedKey::F5) if state.modal.is_none() => { state.row_menu = None; state.refresh(); }
+        Key::Named(NamedKey::Delete) if state.modal.is_none() && state.focus != "HubSearchInput" && allowed("HubRemoveRecordBtn") => { state.row_menu = None; state.open_prompt(Prompt::Remove); }
         Key::Named(NamedKey::Backspace) => state.edit_text(None),
         Key::Named(NamedKey::ArrowUp | NamedKey::ArrowDown) if state.modal.is_none() => {
             let forward = *key == Key::Named(NamedKey::ArrowDown);
@@ -170,6 +217,7 @@ pub fn key(state: &mut State, layout: &Layout, key: &Key, mods: ModifiersState, 
                 let index = roots.iter().position(|path| state.selected.as_ref() == Some(path));
                 let next = index.map_or(0, |index| if forward { index.saturating_add(1) } else { index.saturating_sub(1) }).min(roots.len().saturating_sub(1));
                 if let Some(path) = roots.get(next) {
+                    state.row_menu = None;
                     state.select(path.clone());
                     let id = format!("ProjRow_{next}");
                     if !allowed(&id) { state.offset = next; }
@@ -179,8 +227,9 @@ pub fn key(state: &mut State, layout: &Layout, key: &Key, mods: ModifiersState, 
         }
         Key::Named(NamedKey::Enter) => {
             let focus = state.focus.clone();
-            if focus.starts_with("ProjRow_") && state.modal.is_none() {
-                state.launch(if mods.shift_key() { Role::Player } else { Role::Editor });
+            if state.modal.is_none() && allowed(&focus) && let Some(("ProjRow", index)) = indexed_id(&focus) {
+                state.row_menu = None;
+                trigger_project_primary(state, index, mods.shift_key());
             } else if state.modal.is_some() && focus == "HubPathInput" && allowed("ConfirmPath") {
                 state.submit_prompt(false);
             } else if allowed(&focus) {
@@ -197,13 +246,20 @@ pub fn key(state: &mut State, layout: &Layout, key: &Key, mods: ModifiersState, 
     None
 }
 
-pub fn scroll(state: &mut State, detail: bool, down: bool) {
+pub fn scroll(state: &mut State, layout: &Layout, detail: bool, down: bool) {
     if state.modal.is_some() { return; }
     let count = match state.page {
-        Page::Projects if detail => { state.detail_offset = if down { (state.detail_offset + 1).min(4) } else { state.detail_offset.saturating_sub(1) }; return; }
+        Page::Projects if detail => {
+            if let Some(scroll) = &layout.detail_scroll {
+                let current = state.detail_offset.min(scroll.max_offset);
+                state.detail_offset = if down { (current + 1).min(scroll.max_offset) } else { current.saturating_sub(1) };
+            }
+            return;
+        }
         Page::Projects => state.visible_rows().count(),
         Page::Installs => state.snapshot.installs.len(),
         Page::Scans => state.snapshot.catalog.scan_dirs.len(),
     };
+    state.row_menu = None;
     state.offset = if down { (state.offset + 1).min(count.saturating_sub(1)) } else { state.offset.saturating_sub(1) };
 }

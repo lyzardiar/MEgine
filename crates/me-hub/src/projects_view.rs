@@ -1,52 +1,80 @@
-use crate::{shell::*, state::{ProjectRow, State}};
+use crate::{diagnostics_view::LaunchDiagnosticsCard, path_fmt::{clean_error_text, display_path, middle_elide_path, text_width}, shell::*, state::{ProjectRow, State}};
 use me_project::{Project, ProjectTemplate, Role, same_directory};
-use me_ui::{FlexDir, UiNodeId, UiStyle, WidgetKind};
+use me_ui::{Align, FlexDir, TextAlign, icons::lucide, UiNodeId, UiStyle, WidgetKind};
 
-pub fn build(ui: &mut Ui<'_>, parent: UiNodeId, width: f32, height: f32) {
+const MENU_HEIGHT: f32 = 28.0;
+
+pub fn build(ui: &mut Ui<'_>, parent: UiNodeId, width: f32, height: f32, banner_height: f32) {
     let narrow = width < 760.0;
+    let page_width = if narrow { width } else { width - if width < 1040.0 { 56.0 } else { 192.0 } };
+    let detail_width = if narrow { page_width } else if width >= 1040.0 { 320.0 } else { 256.0 };
+    let list_width = if narrow { page_width } else { page_width - detail_width };
+    let detail_height = if !narrow { 0.0 } else if ui.state.detail { (height * 0.42).clamp(210.0, 240.0) } else { 30.0 };
+    let (padding, gap, heading, row_height) = if narrow { (6.0, 4.0, 18.0, 44.0) } else { (10.0, 5.0, 22.0, 48.0) };
     let split = ui.panel(parent, "HubProjectSplit", UiStyle { direction: if narrow { FlexDir::Column } else { FlexDir::Row }, gap: 0.0, flex_grow: 1.0, clip_children: true, ..Default::default() });
-    let list = ui.panel(split, "HubProjectList", UiStyle { flex_grow: 1.0, padding: 10.0, gap: 5.0, clip_children: true, fill_color: LIST, ..Default::default() });
+    let list = ui.panel(split, "HubProjectList", UiStyle { flex_grow: 1.0, padding, gap, clip_children: true, fill_color: LIST, ..Default::default() });
     toolbar(ui, list, narrow);
-    let detail_height = if narrow { if ui.state.detail { 210.0 } else { 30.0 } } else { 0.0 };
-    let header = (if narrow { 64.0 } else { 34.0 }) + if ui.state.add_menu { 35.0 } else { 0.0 };
-    let available = height - 66.0 - header - detail_height - if narrow { 36.0 } else { 0.0 } - if ui.state.state_error.is_some() { 64.0 } else { 0.0 };
-    let capacity = ((available - 56.0) / 54.0).floor().max(1.0) as usize;
-    let rows = ui.state.visible_rows().enumerate().skip(ui.state.offset).take(capacity).collect::<Vec<_>>();
-    if ui.state.visible_rows().next().is_none() && !ui.state.query.is_empty() {
+    let header = 34.0 + if ui.state.add_menu { 30.0 + gap } else { 0.0 };
+    let available = height - 66.0 - banner_height - header - detail_height - 2.0 * padding - if narrow { 36.0 } else { 0.0 };
+    let compact_sections = narrow && available < 2.0 * (row_height + heading + 2.0 * gap);
+    let section_heading = |group: Option<bool>, recent| group.is_none() || (!compact_sections && group != Some(recent));
+    let total = ui.state.visible_rows().count();
+    let open_index = ui.state.row_menu.as_ref().and_then(|root| ui.state.visible_rows().position(|(_, row)| &row.entry.root == root));
+    let visible_rows = |offset| {
+        let mut remaining = available - if open_index.is_some() { MENU_HEIGHT + gap } else { 0.0 };
+        let mut group = None;
+        ui.state.visible_rows().enumerate().skip(offset).take_while(move |(_, (recent, _))| {
+            remaining -= row_height + gap;
+            if section_heading(group, *recent) { remaining -= heading + gap; }
+            group = Some(*recent);
+            remaining >= 0.0
+        })
+    };
+    let mut offset = ui.state.offset.min(total.saturating_sub(1));
+    let mut rows = visible_rows(offset).collect::<Vec<_>>();
+    if let Some(index) = open_index && !rows.iter().any(|(visible, _)| *visible == index) {
+        offset = index;
+        rows = visible_rows(offset).collect();
+    }
+    ui.set_project_offset(offset);
+    if total == 0 && !ui.state.query.is_empty() {
         ui.label(list, "HubNoMatch", &format!("No projects match ‘{}’", ui.state.query), TEXT, 15.0, 30.0);
         ui.button(list, "HubClearSearch", "Clear Search", (Some(120.0), 30.0), CARD, true);
     } else if ui.state.snapshot.recent.is_empty() && ui.state.snapshot.discovered.is_empty() {
         empty(ui, list);
     } else {
+        let mixed = compact_sections && rows.first().zip(rows.last()).is_some_and(|(first, last)| first.1.0 != last.1.0);
         let mut group = None;
         for (index, (recent, item)) in rows {
-            if group != Some(recent) {
-                let (id, title) = if recent { ("HubRecent", "RECENT PROJECTS") } else { ("HubDiscovered", "DISCOVERED IN SCAN FOLDERS") };
-                ui.label(list, id, title, MUTED, 11.0, 22.0);
-                group = Some(recent);
+            if section_heading(group, recent) {
+                let (id, title) = if mixed { ("HubProjectList::heading", "PROJECTS") }
+                    else if recent { ("HubRecent", "RECENT PROJECTS") } else { ("HubDiscovered", "DISCOVERED IN SCAN FOLDERS") };
+                ui.label(list, id, title, MUTED, 11.0, heading);
             }
-            project_row(ui, list, item, index, recent, width >= 1040.0);
+            group = Some(recent);
+            project_row(ui, list, item, index, recent, width >= 1040.0, list_width - 2.0 * padding, row_height);
+            if Some(index) == open_index { row_menu(ui, list, item, index, recent); }
         }
     }
 
-    let pane = ui.panel(split, "HubProjectDetails", UiStyle { width: (!narrow).then_some(if width >= 1040.0 { 320.0 } else { 256.0 }),
-        height: narrow.then_some(detail_height), padding: 8.0, gap: 4.0, flex_shrink: 0.0, clip_children: true, fill_color: DETAIL, ..Default::default() });
+    let pane = ui.panel(split, "HubProjectDetails", UiStyle { width: (!narrow).then_some(detail_width),
+        height: narrow.then_some(detail_height), padding: 8.0, pad: (narrow && !ui.state.detail).then_some([8.0, 4.0, 8.0, 5.0]),
+        gap: 4.0, flex_shrink: 0.0, clip_children: true, fill_color: DETAIL, ..Default::default() });
     if narrow { ui.button(pane, "HubDetailsToggle", if ui.state.detail { "Project Details  ▾" } else { "Project Details  ▸" }, (None, 21.0), CARD, true); }
-    if !narrow || ui.state.detail { details(ui, pane); }
+    if !narrow || ui.state.detail { details(ui, pane, detail_width - 16.0); }
 }
 
 fn toolbar(ui: &mut Ui<'_>, list: UiNodeId, narrow: bool) {
     let tools = ui.row(list, "HubProjectToolbar", Some(34.0), CLEAR);
-    if narrow { ui.input(tools, "HubSearchInput", &ui.state.query, "Search name or path…", FieldStyle { grow: true, invalid: false, enabled: true }); }
-    let actions = if narrow { ui.row(list, "HubProjectActions", Some(30.0), CLEAR) } else { tools };
-    if !narrow { ui.input(actions, "HubSearchInput", &ui.state.query, "Search name or path…", FieldStyle { grow: true, invalid: false, enabled: true }); }
-    if narrow { ui.button(actions, "HubRefreshBtn", "Refresh", (Some(65.0), 27.0), CARD, true); }
-    ui.button(actions, "HubAddBtn", "Add Existing ▾", (Some(104.0), 27.0), CARD, ui.state.state_error.is_none());
-    ui.button(actions, "HubNewProjectBtn", "+ New Project", (Some(102.0), 27.0), PINK, ui.state.state_error.is_none());
+    ui.input(tools, "HubSearchInput", &ui.state.query, "Search name or path…", FieldStyle { grow: true, invalid: false, enabled: true });
+    if narrow { ui.button(tools, "HubRefreshBtn", "Refresh", (Some(65.0), 27.0), CARD, true); }
+    ui.button(tools, "HubAddBtn", "Add Existing ▾", (Some(104.0), 27.0), CARD, ui.state.state_error.is_none());
+    ui.button(tools, "HubNewProjectBtn", "+ New Project", (Some(102.0), 27.0), PINK, ui.state.state_error.is_none());
     if ui.state.add_menu {
         let menu = ui.row(list, "HubAddMenu", Some(30.0), DETAIL);
         ui.button(menu, "HubAddFolder", "Add Project Folder…", (Some(138.0), 26.0), CARD, true);
         ui.button(menu, "HubAddManifest", "Add meproject.ron…", (Some(148.0), 26.0), CARD, true);
+        ui.focus_after_add_menu();
     }
 }
 
@@ -61,11 +89,11 @@ fn empty(ui: &mut Ui<'_>, list: UiNodeId) {
     ui.button(card, "HubEmptyScanBtn", "Configure Scan Folders…", (Some(166.0), 28.0), CARD, available);
 }
 
-fn project_row(ui: &mut Ui<'_>, list: UiNodeId, item: &ProjectRow, index: usize, recent: bool, wide: bool) {
+fn project_row(ui: &mut Ui<'_>, list: UiNodeId, item: &ProjectRow, index: usize, recent: bool, wide: bool, width: f32, row_height: f32) {
     let selected = ui.state.selected.as_ref() == Some(&item.entry.root);
     let id = format!("ProjRow_{index}");
-    let row = ui.action(list, &id, UiStyle { direction: FlexDir::Row, height: Some(48.0), gap: 4.0, padding: 4.0, corner_radius: 3.0,
-        fill_color: if selected { SELECTED } else { CARD }, flex_shrink: 0.0, align_items: Some(me_ui::Align::Center), ..Default::default() }, true, WidgetKind::Panel);
+    let row = ui.action(list, &id, UiStyle { direction: FlexDir::Row, height: Some(row_height), gap: 4.0, padding: 4.0, corner_radius: 3.0,
+        fill_color: if selected { SELECTED } else { CARD }, flex_shrink: 0.0, align_items: Some(Align::Center), ..Default::default() }, true, WidgetKind::Panel);
     let template = match item.entry.template {
         Some(ProjectTemplate::Canvas2D) => ("2D", CYAN),
         Some(ProjectTemplate::Basic3D) => ("3D", PURPLE),
@@ -76,17 +104,36 @@ fn project_row(ui: &mut Ui<'_>, list: UiNodeId, item: &ProjectRow, index: usize,
     let text = ui.panel(row, &format!("{id}::text"), UiStyle { flex_grow: 1.0, gap: 0.0, clip_children: true, ..Default::default() });
     ui.label(text, &format!("{id}::name"), &item.entry.name, TEXT, 13.0, 20.0);
     let (status, color) = status(ui.state, item);
-    let path = if wide { format!("{} · {}", item.entry.root.display(), status) } else { format!("{} · {status} · {}", item.entry.version, item.entry.root.display()) };
+    let prefix = if wide { format!("{status} · ") } else { format!("{} · {status} · ", item.entry.version) };
+    let fixed_width = 8.0 + 32.0 + 77.0 + 28.0 + 12.0 + if wide { 168.0 } else { 0.0 } + if recent { 0.0 } else { 62.0 };
+    let path = format!("{prefix}{}", middle_elide_path(&item.entry.root, width - fixed_width - 8.0 - text_width(&prefix, 10.5), 10.5));
     ui.label(text, &format!("{id}::path"), &path, color, 10.5, 18.0);
     if wide {
         ui.label_box(row, &format!("{id}::version"), &item.entry.version, UiStyle { width: Some(92.0), height: Some(22.0), text_color: MUTED, flex_shrink: 0.0, ..Default::default() }, 11.0);
         ui.label_box(row, &format!("{id}::opened"), &opened(item.entry.last_opened_at), UiStyle { width: Some(68.0), height: Some(22.0), text_color: MUTED, flex_shrink: 0.0, ..Default::default() }, 10.0);
     }
-    let label = if ui.state.active.contains(&item.entry.root) { "Opening…" } else if matches!(status.as_str(), "ProjectMissing" | "ProjectUnreadable") { "Relocate…" }
-        else if matches!(status.as_str(), "VersionMismatch" | "EngineUnavailable" | "EngineIdentityMismatch") { "Installs…" } else { "Open" };
+    let label = match status.as_str() {
+        "Opening…" => "Opening…",
+        "ProjectMissing" | "ProjectUnreadable" => "Relocate…",
+        "SelectEngine" => "Choose…",
+        "VersionMismatch" | "EngineUnavailable" | "EngineIdentityMismatch" => if has_engine_choices(ui.state, item) { "Choose…" } else { "Installs…" },
+        "StartupSceneMissing" => "Scene…",
+        _ => "Open",
+    };
     if !recent { ui.button(row, &format!("ProjImport_{index}"), "Import", (Some(58.0), 25.0), CARD, true); }
     ui.button(row, &format!("ProjQuick_{index}"), label, (Some(77.0), 25.0), if label == "Open" { PINK } else { CARD }, !ui.state.active.contains(&item.entry.root));
-    if recent { ui.button(row, &format!("ProjMenu_{index}"), "⋯", (Some(23.0), 25.0), CARD, true); }
+    ui.icon_button(row, &format!("ProjMenu_{index}"), lucide::ELLIPSIS, None, [28.0, 25.0], false);
+}
+
+fn row_menu(ui: &mut Ui<'_>, list: UiNodeId, item: &ProjectRow, index: usize, recent: bool) {
+    let slot = ui.panel(list, "HubRowMenu::slot", UiStyle { direction: FlexDir::Row, height: Some(MENU_HEIGHT), flex_shrink: 0.0, justify: Some(Align::End), ..Default::default() });
+    let menu = ui.panel(slot, "HubRowMenu", UiStyle { direction: FlexDir::Row, width: Some(340.0), height: Some(MENU_HEIGHT), flex_shrink: 0.0,
+        align_items: Some(Align::Center), gap: 6.0, fill_color: DETAIL, border_width: 1.0, border_color: EDGE, ..Default::default() });
+    let pending = ui.state.active.contains(&item.entry.root);
+    ui.button(menu, &format!("ProjMenuPlayer_{index}"), "Run in Player", (Some(98.0), 24.0), DETAIL, item.project.is_ok() && !pending);
+    ui.button(menu, &format!("ProjMenuReveal_{index}"), "Reveal in Explorer", (Some(118.0), 24.0), DETAIL, item.entry.root.exists());
+    ui.action(menu, &format!("ProjMenuRemove_{index}"), UiStyle { width: Some(112.0), height: Some(24.0), flex_shrink: 0.0, fill_color: DETAIL,
+        text_color: RED, text_align: TextAlign::Center, padding: 3.0, ..Default::default() }, recent, WidgetKind::Button { label: "Remove Record…".into(), hovered: false, pressed: false });
 }
 
 fn opened(time: Option<u64>) -> String {
@@ -106,16 +153,27 @@ pub fn status(state: &State, row: &ProjectRow) -> (String, Color) {
         Ok(project) => project,
         Err(err) => return (err.code.clone(), if err.code.starts_with("Project") { AMBER } else { RED }),
     };
-    if let Err(err) = project.scene(None, Role::Editor, false) { return (err.code, RED); }
+    let override_path = state.override_path().filter(|_| state.selected.as_ref() == Some(&row.entry.root));
+    if let Err(err) = project.scene(override_path, Role::Editor, false) { return (err.code, RED); }
     let installs = state.snapshot.engines(Role::Editor);
-    if installs.iter().any(|install| install.matches(project)) { return ("Available".into(), GREEN); }
+    let mut matching = installs.iter().filter(|install| install.matches(project)).peekable();
+    if let Some(first) = matching.next() {
+        if matching.peek().is_some() && !row.entry.engine.as_ref().is_some_and(|root| std::iter::once(first).chain(matching).any(|install| same_directory(&install.root, root))) {
+            return ("SelectEngine".into(), AMBER);
+        }
+        return ("Available".into(), GREEN);
+    }
     if state.snapshot.installs.iter().any(|item| item.install.as_ref().is_ok_and(|install| install.matches(project)) &&
         item.roles.first().is_some_and(|check| check.as_ref().is_err_and(|err| err.code == "EngineIdentityMismatch")))
     { return ("EngineIdentityMismatch".into(), RED); }
     (if installs.is_empty() { "EngineUnavailable" } else { "VersionMismatch" }.into(), RED)
 }
 
-fn details(ui: &mut Ui<'_>, pane: UiNodeId) {
+pub fn has_engine_choices(state: &State, row: &ProjectRow) -> bool {
+    row.project.as_ref().is_ok_and(|project| state.snapshot.project_engines(project).len() > 1)
+}
+
+fn details(ui: &mut Ui<'_>, pane: UiNodeId, width: f32) {
     let Some(row) = ui.state.selected_row() else {
         ui.label(pane, "HubDetailsEmpty", "Select a project", MUTED, 13.0, 28.0);
         return;
@@ -131,32 +189,33 @@ fn details(ui: &mut Ui<'_>, pane: UiNodeId) {
         ui.button(actions, "HubOpenEditorBtn", if pending { "Opening…" } else { "Open in Editor" }, (Some(107.0), 28.0), PINK, project.is_some() && !pending);
         ui.button(actions, "HubRunPlayerBtn", "Run in Player", (Some(103.0), 28.0), CARD, project.is_some() && !pending);
     }
-    if let Some(failure) = ui.state.diagnostics.get(&row.entry.root) { diagnostics(ui, pane, failure); }
-    let content = ui.panel(pane, "HubProjectDetailsScroll", UiStyle { clip_children: true, flex_grow: 1.0, gap: 2.0, ..Default::default() });
-    let mut rows = vec![(format!("Root: {}", row.entry.root.display()), MUTED), (code, color)];
+    let content = ui.detail_content(pane, width);
+    if let Some(failure) = ui.state.diagnostics.get(&row.entry.root) {
+        let hint = ui.state.retry_hint(&row.entry.root);
+        LaunchDiagnosticsCard::new(failure, hint.as_deref(), width - 5.0).build(ui, content);
+    }
+    let path = middle_elide_path(&row.entry.root, width - 13.0 - text_width("Root: ", 11.0), 11.0);
+    let mut rows = vec![(format!("Root: {path}"), MUTED), (code, color)];
     if let Some(project) = project {
         rows.push((format!("Schema v{} · {}", project.manifest.schema_version, match project.manifest.template { Some(ProjectTemplate::Canvas2D) => "Canvas 2D", Some(ProjectTemplate::Basic3D) => "Basic 3D", None => "Existing project" }), MUTED));
         rows.push((format!("Required: {} {}", project.manifest.engine_version, project.manifest.engine_build.as_deref().unwrap_or("")), MUTED));
     }
-    let offset = ui.state.detail_offset;
-    let mut step = 0;
-    for (text, color) in rows {
-        if step >= offset { ui.label(content, &format!("HubDetails::{step}"), &text, color, 11.0, 21.0); }
-        step += 1;
+    for (index, (text, color)) in rows.into_iter().enumerate() {
+        ui.label(content, &format!("HubDetails::{index}"), &text, color, 11.0, 21.0);
     }
     if let Some(project) = project {
-        if step >= offset { engine_and_scene(ui, content, row, project); }
+        engine_and_scene(ui, content, row, project);
         if let Some(warning) = project.script_warning() {
-            ui.label(content, "HubScriptMissing", &warning.to_string(), AMBER, 11.0, 21.0);
+            ui.label(content, "HubDetails::script_missing", &clean_error_text(&warning.to_string()), AMBER, 11.0, 21.0);
         }
     }
     let tools = ui.row(content, "HubDetailActions", Some(28.0), CLEAR);
-    ui.button(tools, "HubRevealBtn", "Reveal", (Some(65.0), 26.0), CARD, project.is_some());
+    ui.button(tools, "HubRevealBtn", "Reveal", (Some(65.0), 26.0), CARD, row.entry.root.exists());
     ui.button(tools, "HubRemoveRecordBtn", "Remove Record", (Some(110.0), 26.0), CARD, ui.state.snapshot.catalog.lookup(&row.entry.root).is_some() && !pending);
 }
 
 fn engine_and_scene(ui: &mut Ui<'_>, pane: UiNodeId, row: &ProjectRow, project: &Project) {
-    ui.label(pane, "HubEngineLabel", "Engine Installation", MUTED, 11.0, 18.0);
+    ui.label(pane, "HubDetails::engine", "Engine Installation", MUTED, 11.0, 18.0);
     let engines = ui.state.snapshot.project_engines(project);
     let selected = engines.iter().find(|install| row.entry.engine.as_ref().is_some_and(|root| same_directory(&install.root, root)))
         .copied().or_else(|| (engines.len() == 1).then(|| engines[0]));
@@ -167,7 +226,7 @@ fn engine_and_scene(ui: &mut Ui<'_>, pane: UiNodeId, row: &ProjectRow, project: 
     } else {
         let installed = ui.state.snapshot.engines(Role::Editor).into_iter()
             .map(|install| format!("{} [{}]", install.manifest.engine_version, install.manifest.build_id)).collect::<Vec<_>>();
-        if !installed.is_empty() { ui.label(pane, "HubInstalledVersions", &format!("Installed: {}", installed.join(", ")), MUTED, 11.0, 21.0); }
+        if !installed.is_empty() { ui.label(pane, "HubDetails::installed_versions", &format!("Installed: {}", installed.join(", ")), MUTED, 11.0, 21.0); }
         ui.button(pane, "HubLocateMatching", "+ Locate Matching Engine…", (None, 27.0), CARD, true);
     }
     if ui.state.engine_menu {
@@ -175,29 +234,10 @@ fn engine_and_scene(ui: &mut Ui<'_>, pane: UiNodeId, row: &ProjectRow, project: 
             ui.button(pane, &format!("HubProjectEngine_{index}"), &format!("{} [{}]", engine.manifest.engine_version, engine.manifest.build_id), (None, 24.0), CARD, true);
         }
     }
-    ui.label(pane, "HubSceneLabel", "Startup Scene", MUTED, 11.0, 18.0);
+    ui.label(pane, "HubDetails::scene", "Startup Scene", MUTED, 11.0, 18.0);
     let scene = project.scene(ui.state.override_path(), Role::Editor, false);
-    let label = scene.as_ref().map_or_else(|_| ui.state.override_path().map_or_else(|| project.manifest.startup_scene.clone(), |path| path.display().to_string()), |scene| scene.relative.display().to_string());
+    let label = scene.as_ref().map_or_else(|_| ui.state.override_path().map_or_else(|| project.manifest.startup_scene.clone(), display_path), |scene| display_path(&scene.relative));
     ui.button(pane, "HubSceneOverridePickBtn", &format!("{label} ▾"), (None, 27.0), CARD, true);
-    if ui.state.override_path().is_some() { ui.label(pane, "HubSceneOverride", "One-shot override for next launch", CYAN, 11.0, 19.0); }
-    if scene.is_ok_and(|scene| scene.flat_fallback) { ui.label(pane, "HubSceneFallback", &format!("Resolved flat fallback: {label}"), CYAN, 11.0, 19.0); }
-}
-
-fn diagnostics(ui: &mut Ui<'_>, pane: UiNodeId, failure: &crate::launch_runner::Failure) {
-    let card = ui.panel(pane, "LaunchDiagnosticsCard", UiStyle { padding: 4.0, gap: 2.0, fill_color: CARD, flex_shrink: 0.0, ..Default::default() });
-    let timeout = failure.error.code == "StartupTimeout";
-    ui.label(card, "LaunchDiagnosticsCard::code", &failure.error.code, if timeout { AMBER } else { RED }, 12.0, 19.0);
-    ui.label(card, "LaunchDiagnosticsCard::message", &failure.error.message, TEXT, 10.0, 18.0);
-    let actions = ui.row(card, "LaunchDiagnosticsCard::actions", Some(26.0), CLEAR);
-    if timeout {
-        ui.button(actions, "HubKeepWaiting", "Keep Waiting", (Some(90.0), 24.0), CARD, true);
-        ui.button(actions, "HubCancelLaunch", "Cancel & Unlock", (Some(112.0), 24.0), CARD, true);
-    } else {
-        ui.button(actions, "HubRetryLaunch", "Retry Launch", (Some(89.0), 24.0), CARD, true);
-        if failure.attempt_dir.is_some() { ui.button(actions, "HubOpenLogs", "Open Logs", (Some(76.0), 24.0), CARD, true); }
-        if failure.error.code == "UnsupportedSceneForTarget" {
-            ui.button(actions, "HubOpenInEditorInstead", "Open in Editor", (Some(100.0), 24.0), CARD, true);
-            ui.button(card, "HubPickCompatibleScene", "Choose Compatible Scene…", (None, 24.0), CARD, true);
-        }
-    }
+    if ui.state.override_path().is_some() { ui.label(pane, "HubDetails::scene_override", "One-shot override for next launch", CYAN, 11.0, 19.0); }
+    if scene.is_ok_and(|scene| scene.flat_fallback) { ui.label(pane, "HubDetails::scene_fallback", &format!("Resolved flat fallback: {label}"), CYAN, 11.0, 19.0); }
 }

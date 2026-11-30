@@ -2798,6 +2798,13 @@ Editor 硬件／禁用模式生成的 `event_order.ron` SHA-256 均为 `e19e09ff
 
 状态为作者契约定向验证通过。随父任务集成验证场景保存重开和旧归档读取、Inspector 首错字段与修复事务、失效 Sprite 在 Editor 和 Player 中的诊断。风险集中在场景版本分配、消费方按字段路径定位错误以及 Sprite 解析接入。此底座随父任务计入批次。
 
+### Hub 详情可达性与工程行操作（`subtask_38030af4`，归入 `task_e59a517d`）
+
+- 变更路径包括 `crates/me-hub/src/{projects_view,shell,detail_scroll,input,window,installs_view,main}.rs`。
+- 快速检查使用 `cargo check --offline --locked -p me-hub --message-format=short`、`cargo test --offline --locked -q -p me-hub` 和 `git diff --check`。集成重试组 `cc00902` 和诊断组 `985224a` 后，包内 13 项测试通过。新增三组输入用例覆盖 680×560、640×480、150% DPI 的几何和命中、双向 Tab、行菜单、恢复分发及 Editor／Player 前置校验。
+- 组间接口复用重试组的 `State::row_menu` 和 `State::retry_hint`、诊断组的 `LaunchDiagnosticsCard` 与 `StateCorruptBanner`，并通过 `path_fmt` 清洁及测量界面路径。诊断卡作为详情滚动内容的首个子节点。离屏滚轮调用 `input::scroll(state, layout, layout.detail_contains(x, y), down)`，其中坐标是物理像素，`Layout::focus` 用于 Tab 顺序，`Layout::hit` 校验完整可见的鼠标目标。
+- 待同版本验收 HP-01、HP-03、HP-05，并覆盖多行诊断卡、真机滚轮及切屏 DPI、窗口态 Editor／Player 启动。按父任务安排运行 `me-hub --verify-hub-ui --output-dir <dir>` 和桌面复验。主要风险为多行诊断实际高度与启动握手。测试夹具随本次隔离验证清理。
+
 ### Canvas 遮罩、滚动区域与文本输入（`task_fe8546fa`）
 
 实现候选 `3975d9aae0dd6d1b9b238b38b52768b6cdebc003`。变更涉及 `crates/me-{platform,scene,ui,ui-bridge,script,editor,player}/`、`assets/canvas-mask-scroll-input/` 和 `Cargo.lock`。Editor 和 Player 共用裁剪、滚轮路由、拖拽接管及文本焦点，Editor 接通创建、Inspector、Scene 裁剪手柄和撤销。独立 `RectMask2D` 使用 Canvas 平面 AABB，既有 `UiImage.clip_children` 保留旋转裁剪。场景归档写入 v10／`MSCENE10`，读取 v2–v9，新增 Tilemap v9 冻结夹具。保存、Play／Stop 和撤销保留场景持久 ID 与引用。 [Canvas 控件规格与复用契约](designs/canvas-mask-scroll-input.md)
