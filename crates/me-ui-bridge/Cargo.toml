@@ -16,10 +16,8 @@ me-gpu.workspace = true
 me-render.workspace = true
 me-scene.workspace = true
 me-script.workspace = true
+me-platform.workspace = true
 bevy_ecs.workspace = true
 parking_lot.workspace = true
 serde_json.workspace = true
 tracing.workspace = true
-
-[dev-dependencies]
-me-platform.workspace = true

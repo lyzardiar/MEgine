@@ -1,0 +1,433 @@
+use crate::*;
+use me_ecs::{ParentEntity, SceneActive, SiblingIndex};
+use me_platform::{KeyCode, Modifiers, MouseButton::Left};
+use me_scene::{CanvasBindingError, CanvasScaleMode, CanvasScaler, InputContentType, InputLineType, InputTextBinding, RectMask2D, RectTransform, RuntimeCanvasEntityBinding, SceneName, ScrollRect, UiButton, UiCanvas, UiImage, UiInputField, UiText};
+use me_script::ScriptHost;
+
+fn overlay(world: &mut World) -> Entity {
+    world.spawn((UiCanvas::default(), CanvasScaler { scale_mode: CanvasScaleMode::ConstantPixelSize, ..Default::default() })).id()
+}
+
+fn local(window: &CanvasRuntime, entity: Entity, point: [f32; 2]) -> [f32; 2] {
+    let target = window.frame().project_local(entity, point).unwrap();
+    window.frame().view().unwrap().viewport.target_to_window(target).unwrap()
+}
+
+fn route(runtime: &mut CanvasRuntime, world: &mut World, point: [f32; 2], action: PointerAction) -> CanvasPointerEvent {
+    runtime.route_pointer(world, CanvasPointerSample { pointer_id: MOUSE_POINTER_ID, position: Some(point), action, time: 1 })
+}
+
+fn click(runtime: &mut CanvasRuntime, world: &mut World, point: [f32; 2]) -> Option<CanvasClick> {
+    route(runtime, world, point, PointerAction::Press(Left));
+    route(runtime, world, point, PointerAction::Release(Left)).click
+}
+
+fn wheel(runtime: &mut CanvasRuntime, world: &mut World, position: [f32; 2], delta: CanvasWheelDelta, shift: bool) -> CanvasWheelResult {
+    runtime.route_wheel(world, CanvasWheelSample { pointer_id: MOUSE_POINTER_ID, position, delta, shift, time: 1 })
+}
+
+struct NestedScroll {
+    outer: Entity,
+    outer_content: Entity,
+    inner: Entity,
+    button: Entity,
+}
+
+fn nested_scroll(world: &mut World) -> NestedScroll {
+    let canvas = overlay(world);
+    let outer = world.spawn((ParentEntity(canvas), RectTransform { size_delta: [160.0, 120.0], ..Default::default() }, RectMask2D::default())).id();
+    let outer_content = world.spawn((ParentEntity(outer), RectTransform {
+        anchor_min: [0.5, 1.0], anchor_max: [0.5, 1.0], pivot: [0.5, 1.0], size_delta: [160.0, 300.0], ..Default::default()
+    })).id();
+    let inner = world.spawn((ParentEntity(outer_content), RectTransform {
+        anchor_min: [0.5, 1.0], anchor_max: [0.5, 1.0], anchored_position: [0.0, -50.0], size_delta: [120.0, 64.0], ..Default::default()
+    }, RectMask2D::default())).id();
+    let inner_content = world.spawn((ParentEntity(inner), RectTransform {
+        anchor_min: [0.0, 0.5], anchor_max: [0.0, 0.5], pivot: [0.0, 0.5], size_delta: [260.0, 64.0], ..Default::default()
+    })).id();
+    let button = world.spawn((ParentEntity(inner_content), RectTransform {
+        anchor_min: [0.0, 0.5], anchor_max: [0.0, 0.5], anchored_position: [55.0, 0.0], size_delta: [70.0, 45.0], ..Default::default()
+    }, UiImage::default(), UiButton::default())).id();
+    world.entity_mut(outer).insert(ScrollRect { content: RuntimeCanvasEntityBinding::bind(outer_content), ..Default::default() });
+    world.entity_mut(inner).insert(ScrollRect { content: RuntimeCanvasEntityBinding::bind(inner_content), horizontal: true, vertical: false, ..Default::default() });
+    NestedScroll { outer, outer_content, inner, button }
+}
+
+#[test]
+fn canvas_controls_nested_wheel_uses_dominant_axis_pixel_dpi_and_shift_fallback() {
+    let mut world = World::new();
+    let NestedScroll { outer, inner, button, .. } = nested_scroll(&mut world);
+    let mut runtime = CanvasRuntime::default();
+    runtime.begin_play(&mut world);
+    runtime.layout_frame(&mut world, CanvasViewport { window_slot: me_ui::UiRect { x: 60.0, y: 90.0, width: 420.0, height: 360.0 }, target_size: [525, 450], dpi_scale: 1.5 });
+
+    let point = local(&runtime, button, [0.0; 2]);
+    let vertical = wheel(&mut runtime, &mut world, point, CanvasWheelDelta::Lines([0.5, -1.0]), false);
+    let status = vertical.scroll.unwrap();
+    assert!(vertical.consumed && vertical.layout_changed);
+    assert_eq!(status.receiver.entity, outer);
+    assert!((status.normalized_position[1] - (1.0 - 24.0 / 180.0)).abs() < 0.001);
+    assert_eq!(runtime.scroll_status(&world, inner).unwrap().normalized_position[0], 0.0);
+
+    let point = local(&runtime, button, [0.0; 2]);
+    let horizontal = wheel(&mut runtime, &mut world, point, CanvasWheelDelta::PhysicalPixels([36.0, 0.0]), false).scroll.unwrap();
+    assert_eq!(horizontal.receiver.entity, inner);
+    assert!((horizontal.normalized_position[0] - 24.0 / 140.0).abs() < 0.001);
+    let point = local(&runtime, button, [0.0; 2]);
+    let horizontal = wheel(&mut runtime, &mut world, point, CanvasWheelDelta::Lines([-2.0, -1.0]), false).scroll.unwrap();
+    assert_eq!(horizontal.receiver.entity, inner);
+    assert_eq!(horizontal.normalized_position[0], 0.0);
+    assert_eq!(runtime.scroll_status(&world, outer).unwrap().normalized_position, status.normalized_position);
+    let point = local(&runtime, button, [0.0; 2]);
+    world.get_mut::<ScrollRect>(outer).unwrap().vertical = false;
+    assert!(!wheel(&mut runtime, &mut world, point, CanvasWheelDelta::Lines([0.0, 1.0]), false).consumed);
+    assert_eq!(wheel(&mut runtime, &mut world, point, CanvasWheelDelta::Lines([0.0, 1.0]), true).scroll.unwrap().receiver.entity, inner);
+
+    let point = local(&runtime, button, [0.0; 2]);
+    route(&mut runtime, &mut world, point, PointerAction::Press(Left));
+    assert!(wheel(&mut runtime, &mut world, point, CanvasWheelDelta::Lines([1.0, 0.0]), false).consumed);
+    let cancels = runtime.take_pointer_cancels();
+    assert_eq!(cancels[0].cancel_reason, Some(CanvasCancelReason::Wheel));
+    assert_eq!(cancels[0].receiver.unwrap().entity, button);
+    assert!(route(&mut runtime, &mut world, point, PointerAction::Release(Left)).click.is_none());
+}
+
+#[test]
+fn canvas_controls_drag_threshold_is_physical_and_cancellation_survives_return_edge_and_outside_up() {
+    let mut world = World::new();
+    let NestedScroll { outer, button, inner, .. } = nested_scroll(&mut world);
+    let mut runtime = CanvasRuntime::default();
+    runtime.begin_play(&mut world);
+    runtime.layout_frame(&mut world, CanvasViewport { window_slot: me_ui::UiRect { x: 60.0, y: 90.0, width: 420.0, height: 360.0 }, target_size: [525, 450], dpi_scale: 1.5 });
+    let [x, y] = local(&runtime, button, [0.0; 2]);
+    route(&mut runtime, &mut world, [x, y], PointerAction::Press(Left));
+    assert_eq!(runtime.button_state(button, true), ButtonState::Pressed);
+    route(&mut runtime, &mut world, [x, y - 5.9], PointerAction::Move);
+    assert_eq!(route(&mut runtime, &mut world, [x, y - 5.9], PointerAction::Release(Left)).click.unwrap().count, 1);
+
+    route(&mut runtime, &mut world, [x, y], PointerAction::Press(Left));
+    let moved = route(&mut runtime, &mut world, [x, y - 6.0], PointerAction::Move);
+    assert!(moved.consumed && moved.layout_changed);
+    assert_eq!(moved.capture.unwrap().entity, outer);
+    assert_eq!(moved.scroll.unwrap().receiver.entity, outer);
+    assert_eq!(runtime.active_scroll_drag(MOUSE_POINTER_ID).unwrap().entity, outer);
+    assert_eq!(runtime.button_state(button, true), ButtonState::Normal);
+    let cancels = runtime.take_pointer_cancels();
+    assert_eq!(cancels.len(), 1);
+    assert_eq!(cancels[0].receiver.unwrap().entity, button);
+    assert_eq!(cancels[0].cancel_reason, Some(CanvasCancelReason::ScrollCapture));
+    route(&mut runtime, &mut world, [x, y + 1.0], PointerAction::Move);
+    assert!(runtime.active_scroll_drag(MOUSE_POINTER_ID).is_none());
+    assert_eq!(runtime.scroll_status(&world, outer).unwrap().normalized_position[1], 1.0);
+    let release = route(&mut runtime, &mut world, [x, y], PointerAction::Release(Left));
+    assert!(release.consumed && release.click.is_none());
+    assert_eq!(runtime.click_count(button), 1);
+
+    route(&mut runtime, &mut world, [x, y], PointerAction::Press(Left));
+    assert_eq!(route(&mut runtime, &mut world, [x - 10.0, y], PointerAction::Move).capture.unwrap().entity, inner);
+    let release = runtime.route_pointer(&mut world, CanvasPointerSample { pointer_id: MOUSE_POINTER_ID, position: None, action: PointerAction::Release(Left), time: 2 });
+    assert!(release.click.is_none() && release.consumed);
+    assert!(runtime.active_scroll_drag(MOUSE_POINTER_ID).is_none());
+}
+
+#[test]
+fn canvas_controls_scroll_initialization_resize_lost_focus_and_missing_content() {
+    let mut world = World::new();
+    let NestedScroll { outer, outer_content, button, .. } = nested_scroll(&mut world);
+    let mut runtime = CanvasRuntime::default();
+    let viewport = CanvasViewport::from_target(420, 360, 1.0);
+    world.get_mut::<ScrollRect>(outer).unwrap().normalized_position[1] = 0.75;
+    runtime.layout_frame(&mut world, viewport);
+    assert!(world.get::<RectTransform>(outer_content).unwrap().anchored_position[1].abs() < 0.001);
+    runtime.begin_play(&mut world);
+    runtime.layout_frame(&mut world, viewport);
+    assert_eq!(world.get::<RectTransform>(outer_content).unwrap().anchored_position[1], 45.0);
+    let point = local(&runtime, button, [0.0; 2]);
+    assert!(wheel(&mut runtime, &mut world, point, CanvasWheelDelta::Lines([0.0, 3.0]), false).consumed);
+    let [x, y] = local(&runtime, button, [0.0; 2]);
+
+    route(&mut runtime, &mut world, [x, y], PointerAction::Press(Left));
+    route(&mut runtime, &mut world, [x, y - 18.0], PointerAction::Move);
+    assert!(runtime.active_scroll_drag(MOUSE_POINTER_ID).is_some());
+    runtime.focus_lost(&world);
+    assert!(runtime.active_scroll_drag(MOUSE_POINTER_ID).is_none());
+    assert!(route(&mut runtime, &mut world, [x, y], PointerAction::Release(Left)).click.is_none());
+
+    let [x, y] = local(&runtime, button, [0.0; 2]);
+    route(&mut runtime, &mut world, [x, y], PointerAction::Press(Left));
+    route(&mut runtime, &mut world, [x, y - 10.0], PointerAction::Move);
+    assert!(runtime.active_scroll_drag(MOUSE_POINTER_ID).is_some());
+    world.get_mut::<RectTransform>(outer_content).unwrap().size_delta[1] = 100.0;
+    runtime.layout_frame(&mut world, viewport);
+    assert_eq!(runtime.scroll_status(&world, outer).unwrap().overflow[1], 0.0);
+    assert!(runtime.active_scroll_drag(MOUSE_POINTER_ID).is_none());
+    assert!(world.get::<RectTransform>(outer_content).unwrap().anchored_position[1].abs() < 0.001);
+    assert!(route(&mut runtime, &mut world, [x, y], PointerAction::Release(Left)).click.is_none());
+
+    world.get_mut::<RectTransform>(outer_content).unwrap().size_delta[1] = 300.0;
+    runtime.layout_frame(&mut world, viewport);
+    let [x, y] = local(&runtime, button, [0.0; 2]);
+    route(&mut runtime, &mut world, [x, y], PointerAction::Press(Left));
+    route(&mut runtime, &mut world, [x, y - 10.0], PointerAction::Move);
+    assert_eq!(runtime.active_scroll_drag(MOUSE_POINTER_ID).unwrap().entity, outer);
+    runtime.take_pointer_cancels();
+
+    world.despawn(outer_content);
+    runtime.layout_frame(&mut world, viewport);
+    assert!(runtime.active_scroll_drag(MOUSE_POINTER_ID).is_none());
+    let cancels = runtime.take_pointer_cancels();
+    assert_eq!(cancels.len(), 1);
+    assert_eq!(cancels[0].receiver.unwrap().entity, outer);
+    assert_eq!(cancels[0].cancel_reason, Some(CanvasCancelReason::ReceiverInvalid));
+    assert!(route(&mut runtime, &mut world, [x, y], PointerAction::Release(Left)).click.is_none());
+    assert_eq!(runtime.take_control_diagnostics().iter().filter(|diag| diag.entity == outer).map(|diag| diag.issue).collect::<Vec<_>>(),
+        [CanvasControlIssue::InvalidScrollContent(CanvasBindingError::Missing(outer_content.to_bits()))]);
+    runtime.layout_frame(&mut world, viewport);
+    assert!(runtime.take_control_diagnostics().is_empty());
+}
+
+#[test]
+fn canvas_controls_layout_driven_content_scrolls_and_reclamps_before_draw_and_hit() {
+    use me_scene::{GridLayout, LayoutGroupKind, UiLayoutGroup};
+
+    let mut world = World::new();
+    let canvas = overlay(&mut world);
+    let viewport = world.spawn((ParentEntity(canvas), RectTransform { anchor_min: [0.0; 2], anchor_max: [1.0; 2], size_delta: [0.0; 2], ..Default::default() },
+        RectMask2D::default(), UiLayoutGroup { kind: LayoutGroupKind::Grid(GridLayout { cell_size: [120.0, 300.0], ..Default::default() }), ..Default::default() })).id();
+    let content = world.spawn((ParentEntity(viewport), RectTransform { size_delta: [5.0; 2], ..Default::default() })).id();
+    let button = world.spawn((ParentEntity(content),
+        RectTransform { anchor_min: [0.5, 1.0], anchor_max: [0.5, 1.0], anchored_position: [0.0, -80.0], size_delta: [60.0, 20.0], ..Default::default() },
+        UiImage::default(), UiButton::default())).id();
+    world.entity_mut(viewport).insert(ScrollRect { content: RuntimeCanvasEntityBinding::bind(content), normalized_position: [0.0, 0.75], ..Default::default() });
+
+    let mut runtime = CanvasRuntime::default();
+    runtime.begin_play(&mut world);
+    runtime.layout_frame(&mut world, CanvasViewport::from_target(120, 120, 1.0));
+    assert_eq!(runtime.frame().layout_slot(content).unwrap().size().to_array(), [120.0, 300.0]);
+    assert_eq!(runtime.scroll_status(&world, viewport).unwrap().overflow, [0.0, 180.0]);
+    assert_eq!(world.get::<RectTransform>(content).unwrap().anchored_position[1], 45.0);
+    let point = local(&runtime, button, [0.0; 2]);
+    let moved = wheel(&mut runtime, &mut world, point, CanvasWheelDelta::Lines([0.0, -1.0]), false);
+    assert!(moved.consumed && moved.layout_changed);
+    assert_eq!(local(&runtime, button, [0.0; 2]), [point[0], point[1] - 24.0]);
+    let position = moved.scroll.unwrap().normalized_position[1];
+
+    runtime.layout_frame(&mut world, CanvasViewport::from_target(120, 160, 1.0));
+    let status = runtime.scroll_status(&world, viewport).unwrap();
+    assert_eq!(status.overflow, [0.0, 140.0]);
+    assert!((status.normalized_position[1] - position).abs() < 0.0001);
+    let point = local(&runtime, button, [0.0; 2]);
+    assert_eq!(runtime.frame().hit_test_detail(point).unwrap().entity, button);
+    let draw = runtime.draw_commands(&world, |_, _, _| None).into_iter().find(|draw| draw.entity == button).unwrap();
+    assert_eq!(draw.rect, runtime.frame().node(button).unwrap().target_rect);
+
+    runtime.layout_frame(&mut world, CanvasViewport::from_target(120, 340, 1.0));
+    assert!(world.get::<RectTransform>(content).unwrap().anchored_position[1].abs() < 0.0001);
+    assert_eq!(runtime.scroll_status(&world, viewport).unwrap().normalized_position, [0.0, 1.0]);
+}
+
+#[test]
+fn canvas_controls_scroll_pending_input_focus_is_cancelled_by_drag() {
+    let mut world = World::new();
+    let NestedScroll { outer, button: input, .. } = nested_scroll(&mut world);
+    world.entity_mut(input).remove::<UiButton>().insert(UiInputField::default());
+    let mut runtime = CanvasRuntime::default();
+    runtime.begin_play(&mut world);
+    runtime.layout_frame(&mut world, CanvasViewport::from_target(420, 360, 1.0));
+    let [x, y] = local(&runtime, input, [0.0; 2]);
+    route(&mut runtime, &mut world, [x, y], PointerAction::Press(Left));
+    assert_eq!(runtime.focused_input(), None);
+    route(&mut runtime, &mut world, [x, y - 5.9], PointerAction::Release(Left));
+    assert_eq!(runtime.focused_input(), Some(input));
+    runtime.focus_lost(&world);
+
+    route(&mut runtime, &mut world, [x, y], PointerAction::Press(Left));
+    assert_eq!(route(&mut runtime, &mut world, [x, y - 6.0], PointerAction::Move).scroll.unwrap().receiver.entity, outer);
+    route(&mut runtime, &mut world, [x, y], PointerAction::Release(Left));
+    assert_eq!(runtime.focused_input(), None);
+    assert_eq!(runtime.take_pointer_cancels()[0].receiver.unwrap().entity, input);
+}
+
+struct TextFixture {
+    field: Entity,
+    text: Entity,
+    placeholder: Entity,
+    echo: Entity,
+    confirm: Entity,
+}
+
+fn text_fixture(world: &mut World) -> TextFixture {
+    let canvas = overlay(world);
+    let field = world.spawn((ParentEntity(canvas), RectTransform { size_delta: [170.0, 44.0], ..Default::default() }, UiImage::default(), UiInputField {
+        character_limit: 8,
+        on_value_changed: InputTextBinding::SyncText { target_name: "Echo".into(), prefix: "Val:".into() },
+        on_submit: InputTextBinding::ScriptCallback { fn_name: "submit".into() },
+        ..Default::default()
+    })).id();
+    let area = world.spawn((ParentEntity(field), RectTransform { size_delta: [150.0, 32.0], ..Default::default() }, RectMask2D::default())).id();
+    let placeholder = world.spawn((ParentEntity(area), SiblingIndex(0), UiText { text: "Name".into(), ..Default::default() })).id();
+    let text = world.spawn((ParentEntity(area), SiblingIndex(1), RectTransform { size_delta: [150.0, 32.0], ..Default::default() }, UiText::default())).id();
+    let mut component = world.get_mut::<UiInputField>(field).unwrap();
+    component.text_entity = RuntimeCanvasEntityBinding::bind(text);
+    component.placeholder_entity = RuntimeCanvasEntityBinding::bind(placeholder);
+    let echo = world.spawn((ParentEntity(canvas), SceneName("Echo".into()), RectTransform { anchored_position: [0.0, -120.0], ..Default::default() }, UiText::default())).id();
+    let confirm = world.spawn((ParentEntity(canvas), RectTransform { anchored_position: [0.0, 80.0], size_delta: [80.0, 36.0], ..Default::default() }, UiImage::default(), UiButton::default())).id();
+    TextFixture { field, text, placeholder, echo, confirm }
+}
+
+fn key(runtime: &mut CanvasRuntime, world: &mut World, key: KeyCode, time: u64) -> CanvasTextResult {
+    runtime.route_key(world, CanvasKeySample { key, time, modifiers: Modifiers::default() }, None)
+}
+
+#[test]
+fn canvas_controls_text_ime_quota_cancel_callback_dedup_two_esc_and_confirm() {
+    let mut world = World::new();
+    let TextFixture { field, text, placeholder, echo, confirm } = text_fixture(&mut world);
+    let mut host = ScriptHost::new().unwrap();
+    host.load_module("globalThis.submits = []; globalThis.submit = function (...args) { if (this === globalThis) submits.push(args); };").unwrap();
+    world.insert_non_send(host);
+    let mut runtime = CanvasRuntime::default();
+    runtime.begin_play(&mut world);
+    runtime.layout_frame(&mut world, CanvasViewport::from_target(420, 360, 1.0));
+
+    let draws = |runtime: &CanvasRuntime, world: &World, entity| runtime.draw_commands(world, |_, _, _| None).into_iter().any(|draw| draw.entity == entity);
+    let point = local(&runtime, text, [60.0, 0.0]);
+    assert!(draws(&runtime, &world, placeholder));
+    route(&mut runtime, &mut world, point, PointerAction::Press(Left));
+    assert!(runtime.focused_input().is_none());
+    route(&mut runtime, &mut world, point, PointerAction::Release(Left));
+    assert_eq!(runtime.focused_input(), Some(field));
+    assert!(runtime.ime_cursor_area(&world).is_some());
+
+    runtime.route_ime(&mut world, CanvasImeEvent::Preedit("ce'shi", Some((0, 6))), 10);
+    assert!(runtime.input_is_composing() && !draws(&runtime, &world, placeholder));
+    let text_draws: Vec<_> = runtime.draw_commands(&world, |_, _, _| None).into_iter().filter(|draw| draw.entity == text).collect();
+    assert!(matches!(text_draws[0].primitive, CanvasPrimitive::Text { .. }));
+    assert!(matches!(text_draws[1].primitive, CanvasPrimitive::Solid { corner_radius: 0.0 }));
+    assert_eq!(text_draws[1].rect.height, 1.5);
+    assert_eq!(text_draws[1].color, [86_u8, 182, 194, 255].map(|value| f32::from(value) / 255.0));
+    assert!(matches!(text_draws[2].primitive, CanvasPrimitive::Solid { corner_radius: 0.0 }));
+    assert_eq!(text_draws[2].rect.width, 2.0);
+    assert!(key(&mut runtime, &mut world, KeyCode::Escape, 10).consumed);
+    runtime.route_ime(&mut world, CanvasImeEvent::Preedit("", None), 10);
+    assert!(key(&mut runtime, &mut world, KeyCode::Escape, 10).consumed);
+    assert_eq!(runtime.focused_input(), Some(field));
+    assert!(draws(&runtime, &world, placeholder));
+    assert_eq!(runtime.input_history(&world, field).value_changed, 0);
+
+    assert!(runtime.route_text(&mut world, "Hero", 11).value_changed);
+    runtime.route_ime(&mut world, CanvasImeEvent::Preedit("zhang", Some((0, 5))), 12);
+    assert!(!runtime.route_text(&mut world, "a", 12).value_changed);
+    assert!(runtime.route_ime(&mut world, CanvasImeEvent::Commit("张三丰李四王五"), 12).value_changed);
+    assert!(!runtime.route_text(&mut world, "e", 12).value_changed);
+    assert!(!runtime.route_ime(&mut world, CanvasImeEvent::Commit("甲"), 13).value_changed);
+    assert_eq!(world.get::<UiInputField>(field).unwrap().text, "Hero张三丰李");
+    assert_eq!(world.get::<UiText>(echo).unwrap().text, "Val:Hero张三丰李");
+    assert_eq!(runtime.input_history(&world, field).value_changed, 2);
+    assert!(key(&mut runtime, &mut world, KeyCode::Enter, 14).submitted);
+    assert!(!key(&mut runtime, &mut world, KeyCode::Enter, 15).consumed);
+    assert_eq!(runtime.input_history(&world, field).submitted, 1);
+    let bits = field.to_bits();
+    let verify = format!("if (JSON.stringify(submits) !== '[[{},{},\"Hero张三丰李\",1]]') throw new Error('unexpected callback');", bits as u32, (bits >> 32) as u32);
+    world.non_send_mut::<ScriptHost>().load_module(&verify).unwrap();
+
+    click(&mut runtime, &mut world, point);
+    assert!(key(&mut runtime, &mut world, KeyCode::End, 16).consumed);
+    assert!(key(&mut runtime, &mut world, KeyCode::Backspace, 16).value_changed);
+    assert!(key(&mut runtime, &mut world, KeyCode::Escape, 17).value_changed);
+    assert!(!key(&mut runtime, &mut world, KeyCode::Escape, 18).consumed);
+    assert_eq!(world.get::<UiInputField>(field).unwrap().text, "Hero张三丰李");
+    assert_eq!(runtime.input_history(&world, field).submitted, 1);
+
+    click(&mut runtime, &mut world, point);
+    assert!(key(&mut runtime, &mut world, KeyCode::End, 19).consumed);
+    assert!(key(&mut runtime, &mut world, KeyCode::Backspace, 19).value_changed);
+    runtime.route_ime(&mut world, CanvasImeEvent::Preedit("a", None), 20);
+    let confirm_point = local(&runtime, confirm, [0.0; 2]);
+    route(&mut runtime, &mut world, confirm_point, PointerAction::Press(Left));
+    assert!(!runtime.input_is_composing() && runtime.focused_input().is_none());
+    assert_eq!(route(&mut runtime, &mut world, confirm_point, PointerAction::Release(Left)).click.unwrap().button, confirm);
+    assert_eq!(runtime.click_count(confirm), 1);
+    assert_eq!(world.get::<UiInputField>(field).unwrap().text, "Hero张三丰");
+    assert_eq!(runtime.input_history(&world, field).value_changed, 5);
+}
+
+#[test]
+fn canvas_controls_password_masks_every_runtime_export_and_disabled_focus_is_released() {
+    let mut world = World::new();
+    let TextFixture { field, text, echo, .. } = text_fixture(&mut world);
+    world.get_mut::<UiInputField>(field).unwrap().content_type = InputContentType::Password;
+    world.get_mut::<UiText>(text).unwrap().text = "authored fallback plaintext".into();
+    let mut runtime = CanvasRuntime::default();
+    let viewport = CanvasViewport::from_target(420, 360, 1.0);
+    runtime.layout_frame(&mut world, viewport);
+    let point = local(&runtime, field, [0.0; 2]);
+    click(&mut runtime, &mut world, point);
+    runtime.route_text(&mut world, "私密", 2);
+    for key in [KeyCode::A, KeyCode::C, KeyCode::X] {
+        let result = runtime.route_key(&mut world, CanvasKeySample { key, modifiers: Modifiers { ctrl: true, ..Default::default() }, time: 3 }, None);
+        assert!(result.consumed && result.clipboard.is_none() && !result.value_changed);
+    }
+    let text_draws: Vec<_> = runtime.draw_commands(&world, |_, _, _| None).into_iter().filter(|draw| draw.entity == text).collect();
+    assert!(matches!(text_draws[0].primitive, CanvasPrimitive::Solid { corner_radius: 0.0 }));
+    assert_eq!(text_draws[0].color, [38_u8, 79, 120, 217].map(|value| f32::from(value) / 255.0));
+    assert!(matches!(text_draws[1].primitive, CanvasPrimitive::Text { .. }));
+    assert_eq!(world.get::<UiInputField>(field).unwrap().text, "私密");
+    assert_eq!(world.get::<UiText>(echo).unwrap().text, "Val:••");
+    assert_eq!(runtime.input_history(&world, field).last_value, None);
+    runtime.route_ime(&mut world, CanvasImeEvent::Preedit("mi", None), 4);
+    runtime.cancel_pointer();
+    assert!(runtime.input_is_composing(), "cursor cancellation alone does not release keyboard focus");
+    runtime.focus_lost(&world);
+    assert!(runtime.draw_commands(&world, |_, _, _| None).iter().all(|draw|
+        !matches!(draw.primitive, CanvasPrimitive::Text { text, .. } if text.contains("私密") || text.contains("plaintext") || text.contains("mi"))));
+    world.get_mut::<UiInputField>(field).unwrap().interactable = false;
+    runtime.layout_frame(&mut world, viewport);
+    click(&mut runtime, &mut world, point);
+    assert!(runtime.focused_input().is_none());
+    let disabled_draw = runtime.draw_commands(&world, |_, _, _| None).into_iter().find(|draw| draw.entity == text).unwrap();
+    let field_state = world.get::<UiInputField>(field).unwrap();
+    assert_eq!(disabled_draw.color[3], world.get::<UiText>(text).unwrap().color[3] * field_state.disabled_color[3]);
+
+    world.get_mut::<UiInputField>(field).unwrap().interactable = true;
+    runtime.layout_frame(&mut world, viewport);
+    click(&mut runtime, &mut world, point);
+    world.entity_mut(field).insert(SceneActive(false));
+    runtime.layout_frame(&mut world, viewport);
+    assert!(runtime.focused_input().is_none() && runtime.ime_cursor_area(&world).is_none());
+}
+
+#[test]
+fn canvas_controls_multiline_readonly_and_ime_window_mapping() {
+    let mut world = World::new();
+    let TextFixture { field, text, .. } = text_fixture(&mut world);
+    let mut runtime = CanvasRuntime::default();
+    let viewport = CanvasViewport::from_target(420, 360, 1.0);
+    world.get_mut::<UiInputField>(field).unwrap().line_type = InputLineType::MultiLineNewline;
+    runtime.layout_frame(&mut world, viewport);
+    let point = local(&runtime, text, [0.0; 2]);
+    click(&mut runtime, &mut world, point);
+    let first = runtime.ime_cursor_area(&world).unwrap();
+    assert!(runtime.route_text(&mut world, "A", 2).value_changed);
+    assert!(key(&mut runtime, &mut world, KeyCode::Enter, 3).value_changed);
+    assert_eq!(world.get::<UiInputField>(field).unwrap().text, "A\n");
+    let second = runtime.ime_cursor_area(&world).unwrap();
+    assert!(second.y > first.y);
+    assert!(key(&mut runtime, &mut world, KeyCode::ArrowUp, 4).consumed);
+    assert!(runtime.ime_cursor_area(&world).unwrap().y < second.y);
+    assert!(key(&mut runtime, &mut world, KeyCode::ArrowDown, 4).consumed);
+    assert_eq!(runtime.ime_cursor_area(&world).unwrap().y, second.y);
+    let view = CanvasViewport { window_slot: me_ui::UiRect { x: 41.0, y: 73.0, ..viewport.window_slot }, dpi_scale: 1.5, target_size: [525, 450] };
+    runtime.layout_frame(&mut world, view);
+    let mapped = runtime.ime_cursor_area(&world).unwrap();
+    assert!(mapped.x > second.x && mapped.y > second.y);
+    assert!(mapped.width >= 1.9 && mapped.height > 0.0);
+
+    world.get_mut::<UiInputField>(field).unwrap().read_only = true;
+    let select = CanvasKeySample { key: KeyCode::A, modifiers: Modifiers { ctrl: true, ..Default::default() }, time: 4 };
+    runtime.route_key(&mut world, select, None);
+    assert_eq!(runtime.route_key(&mut world, CanvasKeySample { key: KeyCode::C, ..select }, None).clipboard.as_deref(), Some("A\n"));
+    assert!(!runtime.route_key(&mut world, CanvasKeySample { key: KeyCode::V, ..select }, Some("overwritten")).value_changed);
+    assert!(!runtime.route_ime(&mut world, CanvasImeEvent::Commit("输入"), 5).value_changed);
+    assert_eq!(world.get::<UiInputField>(field).unwrap().text, "A\n");
+}

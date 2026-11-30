@@ -329,6 +329,74 @@ fn rotated_overlay_shapes_text_locally_and_collapsed_parent_still_lays_out_child
 }
 
 #[test]
+fn canvas_controls_mask_gpu_pixels_match_reverse_hits_in_all_three_modes() {
+    use me_ecs::SiblingIndex;
+    use me_scene::RectMask2D;
+    let gpu = GpuDevice::new_headless(GpuDeviceConfig::default()).expect("headless adapter");
+    let mut renderer = SceneRenderer::new(gpu.clone(), wgpu::TextureFormat::Rgba8UnormSrgb);
+    let mut atlas = GlyphAtlas::new(&gpu, 256);
+    let mut text = TextEngine::new();
+    let [width, height] = [800, 600];
+    for (mode, root_id, existing_child) in [
+        (me_scene::CanvasRenderMode::WorldSpace, 20, 21),
+        (me_scene::CanvasRenderMode::ScreenSpaceCamera, 40, 41),
+        (me_scene::CanvasRenderMode::ScreenSpaceOverlay, 50, 51),
+    ] {
+        let (mut app, ids) = fixture();
+        for root in [10, 20, 30, 40, 50] {
+            if root != root_id { app.world.entity_mut(ids[&root]).insert(SceneActive(false)); }
+        }
+        app.world.entity_mut(ids[&existing_child]).insert(SceneActive(false));
+        let canvas = ids[&root_id];
+        let base = app.world.spawn((ParentEntity(canvas), SiblingIndex(0),
+            RectTransform { size_delta: [220.0, 120.0], ..Default::default() },
+            UiImage { color: [1.0, 0.0, 1.0, 1.0], ..Default::default() }, UiButton { hovered_color: [1.0; 4], pressed_color: [1.0; 4], ..Default::default() })).id();
+        let outer = app.world.spawn((ParentEntity(canvas), SiblingIndex(1),
+            RectTransform { size_delta: [120.0, 80.0], ..Default::default() },
+            UiImage { color: [0.0; 4], clip_children: true, raycast_target: false, ..Default::default() },
+            RectMask2D { padding: [30.0, 0.0, -15.0, 0.0], ..Default::default() })).id();
+        let inner = app.world.spawn((ParentEntity(outer),
+            RectTransform { size_delta: [180.0, 72.0], rotation_degrees: 30.0, ..Default::default() },
+            RectMask2D::default())).id();
+        let top = app.world.spawn((ParentEntity(inner), RectTransform { size_delta: [220.0, 160.0], ..Default::default() },
+            UiImage { color: [0.0, 1.0, 0.0, 1.0], ..Default::default() }, UiButton { hovered_color: [1.0; 4], pressed_color: [1.0; 4], ..Default::default() })).id();
+        app.tick(0.0);
+        let view = view(&app, width, height);
+        let mut runtime = CanvasRuntime::default();
+        for empty in [false, true] {
+            if empty { app.world.get_mut::<RectMask2D>(inner).unwrap().padding = [90.0, 0.0, 90.0, 0.0]; }
+            runtime.layout_frame(&mut app.world, view);
+            // The fourth point is outside the oriented inner rectangle and inside its Canvas AABB.
+            let coords = [[-45.0, 0.0], [0.0, 0.0], [65.0, 0.0], [-20.0, 37.0]].map(|local| {
+                runtime.frame().project_local(outer, local).unwrap().map(|p| p.round() as u32)
+            });
+            let (visible, color) = if empty { (base, MAGENTA) } else { (top, GREEN) };
+            let expected = [base, visible, base, visible];
+            let colors = [MAGENTA, color, MAGENTA, color];
+            let mut stream = Vec::new();
+            runtime.append_primitives(&app.world, &gpu, &mut atlas, &mut text, |_, _, _| None, &mut stream);
+            let commands = runtime.draw_commands(&app.world, |_, _, _| None);
+            assert!(!commands.iter().any(|command| command.entity == inner));
+            if empty {
+                assert!(!commands.iter().any(|command| command.entity == top));
+                assert!(runtime.frame().control_diagnostics().iter().any(|diagnostic| diagnostic.entity == inner && diagnostic.issue == crate::CanvasControlIssue::EmptyMask));
+            }
+            let (rgba, _) = renderer.render_headless_capture_with_draws(app.world.resource::<ExtractedScene>(), width, height,
+                CanvasDraw { primitives: &stream, glyph_atlas: Some(&atlas) }).unwrap();
+            for (([x, y], entity), color) in coords.into_iter().zip(expected).zip(colors) {
+                let offset = ((y * width + x) * 4) as usize;
+                assert_eq!(&rgba[offset..offset + 3], &color, "{mode:?} mask empty={empty} at {x},{y}");
+                let point = [x as f32 + 0.5, y as f32 + 0.5];
+                assert_eq!(runtime.frame().hit_test_detail(point).unwrap().entity, entity, "{mode:?} at {x},{y}");
+                event(&mut runtime, &mut app.world, point, PointerAction::Press(Left));
+                assert_eq!(event(&mut runtime, &mut app.world, point, PointerAction::Release(Left)).click.unwrap().button, entity);
+            }
+        }
+    }
+    eprintln!("{} {:?}: 24 pixel, hit and click samples across all three Canvas modes", gpu.caps.adapter_name, gpu.caps.backend);
+}
+
+#[test]
 fn scene_preview_projects_world_with_its_own_camera_even_without_game_camera() {
     let (mut app, ids) = fixture();
     let game = view(&app, 1280, 720);

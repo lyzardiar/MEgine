@@ -1,0 +1,485 @@
+//! UTF-8 input editing and Canvas text geometry without ECS or window state.
+
+use crate::UiRect;
+use std::ops::Range;
+
+pub const MAX_TEXT_CHARS: usize = 4096;
+pub const CARET_WIDTH: f32 = 2.0;
+pub const PREEDIT_UNDERLINE_HEIGHT: f32 = 1.5;
+pub const CARET_BLINK_INTERVAL_MS: u64 = 530;
+pub const TEXT_SCROLL_INSET: f32 = 4.0;
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum InputLineType {
+    #[default]
+    SingleLine,
+    MultiLineSubmit,
+    MultiLineNewline,
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum InputContentType {
+    #[default]
+    Standard,
+    IntegerNumber,
+    DecimalNumber,
+    Password,
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct TextEditOptions {
+    pub character_limit: u32,
+    pub line_type: InputLineType,
+    pub content_type: InputContentType,
+    pub read_only: bool,
+}
+
+impl TextEditOptions {
+    pub fn effective_limit(self) -> usize {
+        if self.character_limit == 0 { MAX_TEXT_CHARS } else { (self.character_limit as usize).min(MAX_TEXT_CHARS) }
+    }
+
+    /// Normalize an initial or loaded value without applying runtime read-only restrictions.
+    pub fn normalize(self, text: &str) -> String { self.filter(text, "", "", self.effective_limit()) }
+
+    fn filter(self, text: &str, prefix: &str, suffix: &str, quota: usize) -> String {
+        let numeric = matches!(self.content_type, InputContentType::IntegerNumber | InputContentType::DecimalNumber);
+        let mut has_dot = numeric && (prefix.contains('.') || suffix.contains('.'));
+        if numeric && suffix.starts_with('-') { return String::new(); }
+        let mut result = String::new();
+        let mut chars = text.chars().peekable();
+        let mut remaining = quota;
+        while remaining > 0 {
+            let Some(mut c) = chars.next() else { break; };
+            if c == '\r' {
+                chars.next_if_eq(&'\n');
+                c = '\n';
+            }
+            let accepted = if numeric {
+                match c {
+                    '0'..='9' => true,
+                    '-' => prefix.is_empty() && result.is_empty(),
+                    '.' => self.content_type == InputContentType::DecimalNumber && !has_dot,
+                    _ => false,
+                }
+            } else {
+                !c.is_control() || (c == '\n' && self.line_type != InputLineType::SingleLine)
+            };
+            if accepted {
+                has_dot |= c == '.';
+                result.push(c);
+                remaining -= 1;
+            }
+        }
+        result
+    }
+}
+
+/// The host owns the committed value and focus snapshot. All positions below are
+/// Unicode scalar offsets, independent of UTF-8 byte lengths.
+#[derive(Default)]
+pub struct TextEdit {
+    caret: usize,
+    anchor: usize,
+    preedit: String,
+    preedit_caret: usize,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum TextMove { Left, Right, Home, End }
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct TextEditDisplay {
+    pub text: String,
+    pub caret: usize,
+    pub selection: Range<usize>,
+    pub preedit: Range<usize>,
+}
+
+impl TextEdit {
+    pub fn new(caret: usize) -> Self { Self { caret, anchor: caret, ..Self::default() } }
+    pub fn caret(&self) -> usize { self.caret }
+    pub fn is_composing(&self) -> bool { !self.preedit.is_empty() }
+
+    pub fn selection(&self) -> Range<usize> { self.anchor.min(self.caret)..self.anchor.max(self.caret) }
+
+    pub fn move_to(&mut self, text: &str, caret: usize, extend: bool) {
+        if self.is_composing() { return; }
+        let count = text.chars().count();
+        self.caret = caret.min(count);
+        self.anchor = if extend { self.anchor.min(count) } else { self.caret };
+    }
+
+    pub fn move_caret(&mut self, text: &str, direction: TextMove, extend: bool) {
+        let count = text.chars().count();
+        let caret = self.caret.min(count);
+        let selection = self.selection();
+        let next = match direction {
+            TextMove::Left if !extend && !selection.is_empty() => selection.start,
+            TextMove::Right if !extend && !selection.is_empty() => selection.end,
+            TextMove::Left => caret.saturating_sub(1),
+            TextMove::Right => caret + 1,
+            TextMove::Home => caret - text[..byte_at(text, caret)].chars().rev().take_while(|&c| c != '\n').count(),
+            TextMove::End => caret + text[byte_at(text, caret)..].chars().take_while(|&c| c != '\n').count(),
+        };
+        self.move_to(text, next, extend);
+    }
+
+    pub fn select_all(&mut self, text: &str) {
+        if self.is_composing() { return; }
+        self.anchor = 0;
+        self.move_to(text, usize::MAX, true);
+    }
+
+    /// Update the transient Winit UTF-8 range. Its active end positions the caret.
+    /// An absent, inverted, out-of-range or non-character-aligned range uses the end.
+    pub fn set_preedit(&mut self, text: &str, utf8_cursor: Option<(usize, usize)>, options: TextEditOptions) {
+        if options.read_only {
+            self.cancel_preedit();
+            return;
+        }
+        let cursor = utf8_cursor.filter(|&(start, end)| start <= end && text.is_char_boundary(start) && text.is_char_boundary(end));
+        self.preedit_caret = text[..cursor.map_or(text.len(), |(_, end)| end)].chars().count();
+        text.clone_into(&mut self.preedit);
+    }
+
+    pub fn cancel_preedit(&mut self) {
+        self.preedit.clear();
+        self.preedit_caret = 0;
+    }
+
+    /// Use for normal input and paste. Returns true only when the committed value changes.
+    pub fn insert(&mut self, text: &mut String, input: &str, options: TextEditOptions) -> bool {
+        if options.read_only || self.is_composing() || input.is_empty() { return false; }
+        self.replace(text, self.selection(), input, options)
+    }
+
+    pub fn commit_preedit(&mut self, text: &mut String, input: &str, options: TextEditOptions) -> bool {
+        self.cancel_preedit();
+        self.insert(text, input, options)
+    }
+
+    /// Backspace deletes backward, Delete forward. A selection takes precedence.
+    pub fn delete(&mut self, text: &mut String, backward: bool, options: TextEditOptions) -> bool {
+        if options.read_only || self.is_composing() { return false; }
+        let mut range = self.selection();
+        if range.is_empty() {
+            let caret = self.caret.min(text.chars().count());
+            range = if backward { caret.saturating_sub(1)..caret } else { caret..caret + 1 };
+        }
+        self.replace(text, range, "", options)
+    }
+
+    pub fn copy_selection<'a>(&self, text: &'a str, options: TextEditOptions) -> Option<&'a str> {
+        if self.is_composing() || options.content_type == InputContentType::Password { return None; }
+        let selected = &text[byte_range(text, self.selection())];
+        (!selected.is_empty()).then_some(selected)
+    }
+
+    pub fn cut_selection(&mut self, text: &mut String, options: TextEditOptions) -> Option<String> {
+        if options.read_only { return None; }
+        let copied = self.copy_selection(text, options)?.to_owned();
+        self.replace(text, self.selection(), "", options);
+        Some(copied)
+    }
+
+    fn replace(&mut self, text: &mut String, selection: Range<usize>, input: &str, options: TextEditOptions) -> bool {
+        let bytes = byte_range(text, selection);
+        let before = &text[..bytes.start];
+        let after = &text[bytes.end..];
+        let prefix_chars = before.chars().count();
+        let quota = options.effective_limit().saturating_sub(prefix_chars + after.chars().count());
+        let insert = options.filter(input, before, after, quota);
+        self.caret = prefix_chars + insert.chars().count();
+        self.anchor = self.caret;
+        if text[bytes.clone()] == insert { return false; }
+        text.replace_range(bytes, &insert);
+        true
+    }
+
+    /// During composition the preedit visually replaces the selection. Committed password
+    /// characters remain masked on both sides, and the preedit itself remains readable.
+    pub fn display(&self, text: &str, content: InputContentType, bullet_supported: bool) -> TextEditDisplay {
+        let count = text.chars().count();
+        let mut selection = self.selection();
+        selection.start = selection.start.min(count);
+        selection.end = selection.end.min(count);
+        let mut text = if content == InputContentType::Password {
+            std::iter::repeat_n(if bullet_supported { '•' } else { '*' }, count).collect()
+        } else {
+            text.to_owned()
+        };
+        let mut caret = self.caret.min(count);
+        let mut preedit = caret..caret;
+        if self.is_composing() {
+            let range = byte_range(&text, selection.clone());
+            text.replace_range(range, &self.preedit);
+            preedit = selection.start..selection.start + self.preedit.chars().count();
+            caret = selection.start + self.preedit_caret;
+            selection = caret..caret;
+        }
+        TextEditDisplay { text, caret, selection, preedit }
+    }
+}
+
+fn byte_at(text: &str, index: usize) -> usize { text.char_indices().nth(index).map_or(text.len(), |(byte, _)| byte) }
+
+fn byte_range(text: &str, chars: Range<usize>) -> Range<usize> {
+    byte_at(text, chars.start)..byte_at(text, chars.end)
+}
+
+/// A scalar's leading and trailing edges in one shaped visual line.
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct CharSpan {
+    pub index: usize,
+    pub leading: f32,
+    pub trailing: f32,
+}
+
+#[derive(Default, Debug)]
+pub struct TextEditLayout {
+    pub(crate) lines: Vec<TextEditLine>,
+}
+
+#[derive(Clone, Debug)]
+pub(crate) struct TextEditLine {
+    pub x: f32,
+    pub top: f32,
+    pub height: f32,
+    pub baseline: f32,
+    pub start: usize,
+    pub end: usize,
+    pub spans: Vec<CharSpan>,
+}
+
+fn nearest_caret(line: &TextEditLine, x: f32) -> usize {
+    let edges = line.spans.iter().flat_map(|span| [(span.index, span.leading), (span.index + 1, span.trailing)]);
+    edges.min_by(|(_, a), (_, b)| (x - *a).abs().total_cmp(&(x - *b).abs())).map_or(line.start, |(index, _)| index)
+}
+
+impl TextEditLayout {
+    /// Rectangles and points use the same top-down coordinates as the glyph draw call.
+    pub fn caret_rect(&self, index: usize) -> Option<UiRect> {
+        let line = self.lines.iter().rev().find(|line| (line.start..=line.end).contains(&index))?;
+        let x = line.spans.iter().find(|span| span.index == index).map(|span| span.leading)
+            .or_else(|| line.spans.iter().find(|span| span.index + 1 == index).map(|span| span.trailing)).unwrap_or(line.x);
+        Some(UiRect { x, y: line.top, width: CARET_WIDTH, height: line.height })
+    }
+
+    pub fn hit_test(&self, point: [f32; 2]) -> Option<usize> {
+        if !point.into_iter().all(f32::is_finite) { return None; }
+        let line = self.lines.iter().min_by(|a, b| {
+            let distance = |line: &TextEditLine| (point[1] - (line.top + line.height * 0.5)).abs();
+            distance(a).total_cmp(&distance(b))
+        })?;
+        Some(nearest_caret(line, point[0]))
+    }
+
+    pub fn caret_on_adjacent_line(&self, index: usize, down: bool) -> Option<usize> {
+        let current = self.lines.iter().rposition(|line| (line.start..=line.end).contains(&index))?;
+        let adjacent = if down { current + 1 } else { current.checked_sub(1)? };
+        Some(nearest_caret(self.lines.get(adjacent)?, self.caret_rect(index)?.x))
+    }
+
+    pub fn selection_rects(&self, range: Range<usize>) -> Vec<UiRect> { self.range_rects(range, false) }
+
+    pub fn preedit_underlines(&self, range: Range<usize>) -> Vec<UiRect> { self.range_rects(range, true) }
+
+    /// Compute the single-line scroll offset using unscrolled, left-aligned metrics.
+    /// Subtract it from glyph and decoration origins, or add it to a hit position.
+    pub fn horizontal_scroll(&self, caret: usize, current: f32, viewport: UiRect) -> f32 {
+        let Some(caret) = self.caret_rect(caret) else { return 0.0; };
+        let end = self.lines.iter().flat_map(|line| &line.spans)
+            .map(|span| span.leading.max(span.trailing)).fold(caret.x, f32::max);
+        follow_horizontal_scroll(current, caret, end, viewport)
+    }
+
+    fn range_rects(&self, range: Range<usize>, underline: bool) -> Vec<UiRect> {
+        let mut rects = Vec::new();
+        for line in &self.lines {
+            let start = rects.len();
+            let height = if underline { PREEDIT_UNDERLINE_HEIGHT } else { line.height };
+            let y = if underline { (line.baseline + 1.0).min(line.top + line.height - height) } else { line.top };
+            let mut spans: Vec<_> = line.spans.iter().filter(|span| range.contains(&span.index))
+                .map(|span| (span.leading.min(span.trailing), span.leading.max(span.trailing))).collect();
+            spans.sort_by(|a, b| a.0.total_cmp(&b.0));
+            for (left, right) in spans {
+                if right <= left { continue; }
+                if rects.len() > start {
+                    let last: &mut UiRect = rects.last_mut().unwrap();
+                    if left <= last.x + last.width + 0.01 {
+                        last.width = (last.x + last.width).max(right) - last.x;
+                        continue;
+                    }
+                }
+                rects.push(UiRect { x: left, y, width: right - left, height });
+            }
+        }
+        rects
+    }
+}
+
+fn follow_horizontal_scroll(current: f32, caret: UiRect, text_end: f32, viewport: UiRect) -> f32 {
+    if ![caret.x, caret.width, text_end, viewport.x, viewport.width].into_iter().all(f32::is_finite) || viewport.width <= 0.0 { return 0.0; }
+    let inset = TEXT_SCROLL_INSET.min(((viewport.width - caret.width) * 0.5).max(0.0));
+    let left_limit = (caret.x - viewport.x - inset).max(0.0);
+    let right_limit = (caret.x - viewport.x + caret.width + inset - viewport.width).max(0.0);
+    let max_scroll = (text_end - viewport.x + caret.width + inset - viewport.width).max(0.0);
+    let high = left_limit.min(max_scroll);
+    if !high.is_finite() || !right_limit.is_finite() { return 0.0; }
+    let current = if current.is_finite() { current } else { 0.0 };
+    current.clamp(right_limit.min(high), high)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::{CanvasTextLayout, FontKind, TextAlign, TextAlignV, TextEngine, TextRun};
+
+    #[test]
+    fn unicode_selection_replacement_and_commit_quota() {
+        let options = TextEditOptions { character_limit: 8, ..Default::default() };
+        let mut text = "Hero".to_owned();
+        let mut edit = TextEdit::new(4);
+        assert!(edit.commit_preedit(&mut text, "张三丰李四", options));
+        assert_eq!(text, "Hero张三丰李");
+        assert_eq!(edit.caret(), 8);
+        assert!(!edit.insert(&mut text, "超", options));
+        edit.move_to(&text, 6, true);
+        assert_eq!(edit.selection(), 6..8);
+        assert!(edit.insert(&mut text, "🙂猫狗", options));
+        assert_eq!(text, "Hero张三🙂猫");
+        assert!(edit.delete(&mut text, true, options));
+        assert_eq!(text, "Hero张三🙂");
+        edit.move_caret(&text, TextMove::Left, false);
+        assert!(edit.delete(&mut text, false, options));
+        assert_eq!(text, "Hero张三");
+        let long = TextEditOptions::default().normalize(&"🎨".repeat(MAX_TEXT_CHARS + 1));
+        assert_eq!(long.chars().count(), MAX_TEXT_CHARS);
+        assert_eq!(long.len(), 16_384);
+    }
+
+    #[test]
+    fn filters_numeric_replacement_control_characters_and_newlines() {
+        let mut options = TextEditOptions { content_type: InputContentType::DecimalNumber, ..Default::default() };
+        assert_eq!(options.normalize("-12.3-.四.4"), "-12.34");
+        let mut text = "-1.2".to_owned();
+        let mut edit = TextEdit::new(0);
+        assert!(!edit.insert(&mut text, "97", options));
+        edit.move_to(&text, 2, false);
+        edit.move_to(&text, 3, true);
+        assert!(edit.insert(&mut text, "3..x", options));
+        assert_eq!(text, "-13.2");
+        edit.move_to(&text, 1, false);
+        assert!(!edit.insert(&mut text, ".", options));
+        options.content_type = InputContentType::IntegerNumber;
+        assert_eq!(options.normalize("-1.2－٣\r\n"), "-12");
+        options.content_type = InputContentType::Standard;
+        assert_eq!(options.normalize("a\r\nb\r中文\t"), "ab中文");
+        options.line_type = InputLineType::MultiLineNewline;
+        assert_eq!(options.normalize("a\r\nb\r中文\t"), "a\nb\n中文");
+    }
+
+    #[test]
+    fn preedit_validates_utf8_range_and_isolates_committed_text() {
+        let options = TextEditOptions { character_limit: 3, ..Default::default() };
+        let mut text = "甲乙丙".to_owned();
+        let mut edit = TextEdit::new(1);
+        edit.move_to(&text, 2, true);
+        edit.set_preedit("中文🙂", Some((0, 3)), options);
+        assert_eq!(edit.display(&text, options.content_type, true), TextEditDisplay {
+            text: "甲中文🙂丙".to_owned(), caret: 2, selection: 2..2, preedit: 1..4,
+        });
+        for invalid in [Some((0, 2)), Some((1, 3)), Some((0, 11)), Some((6, 3)), None] {
+            edit.set_preedit("中文🙂", invalid, options);
+            assert_eq!(edit.display(&text, options.content_type, true).caret, 4);
+        }
+        edit.move_caret(&text, TextMove::End, false);
+        assert!(!edit.delete(&mut text, true, options));
+        assert!(!edit.insert(&mut text, "a", options));
+        assert_eq!(text, "甲乙丙");
+        edit.set_preedit("", None, options);
+        assert!(!edit.is_composing());
+        assert_eq!(edit.selection(), 1..2);
+        edit.set_preedit("zhongwenshuru", None, options);
+        assert_eq!(edit.display(&text, options.content_type, true).preedit.len(), 13);
+        assert!(edit.commit_preedit(&mut text, "中英", options));
+        assert_eq!(text, "甲中丙");
+        assert!(!edit.is_composing());
+        assert_eq!(edit.selection(), 2..2);
+    }
+
+    #[test]
+    fn read_only_keeps_navigation_and_password_keeps_selection_private() {
+        let mut text = "密🙂码".to_owned();
+        let readonly = TextEditOptions { read_only: true, ..Default::default() };
+        let mut edit = TextEdit::default();
+        edit.select_all(&text);
+        assert_eq!(edit.copy_selection(&text, readonly), Some(text.as_str()));
+        assert_eq!(edit.cut_selection(&mut text, readonly), None);
+        assert!(!edit.delete(&mut text, true, readonly));
+        assert!(!edit.insert(&mut text, "x", readonly));
+        edit.set_preedit("pin", None, readonly);
+        assert!(!edit.is_composing());
+        assert!(!edit.commit_preedit(&mut text, "串", readonly));
+        assert_eq!(text, "密🙂码");
+        let password = TextEditOptions { content_type: InputContentType::Password, ..Default::default() };
+        assert_eq!(edit.copy_selection(&text, password), None);
+        assert_eq!(edit.cut_selection(&mut text, password), None);
+        assert_eq!(edit.display(&text, password.content_type, true).text, "•••");
+        assert_eq!(edit.display(&text, password.content_type, false).text, "***");
+        edit.move_to(&text, 1, false);
+        edit.set_preedit("han", Some((0, 2)), password);
+        assert_eq!(edit.display(&text, password.content_type, true).text, "•han••");
+        assert!(edit.commit_preedit(&mut text, "汉", password));
+        assert_eq!(edit.display(&text, password.content_type, true).text, "••••");
+        assert_eq!(text, "密汉🙂码");
+    }
+
+    fn measure(engine: &mut TextEngine, text: &str, width: f32, wrap: bool) -> TextEditLayout {
+        let rect = UiRect { x: 10.0, y: 20.0, width, height: 180.0 };
+        let run = TextRun { text, rect, font_size: 16.0, font: FontKind::Sans, color: [1.0; 4], clip: [0.0; 4], align: TextAlign::Left, ellipsis: false };
+        engine.layout_canvas_edit_text(run, CanvasTextLayout { line_height_scale: 1.5, vertical: TextAlignV::Top, wrap, pixel_perfect: false })
+    }
+
+    #[test]
+    fn shaped_geometry_provides_caret_selection_ime_and_horizontal_scroll() {
+        let mut engine = TextEngine::new();
+        let layout = measure(&mut engine, "Aa中文Ww0123456789", 64.0, false);
+        let caret = layout.caret_rect(3).unwrap();
+        assert_eq!([caret.y, caret.width, caret.height], [20.0, 2.0, 24.0]);
+        assert_eq!(layout.hit_test([caret.x, caret.y + 4.0]), Some(3));
+        let selected = layout.selection_rects(2..4);
+        let underline = layout.preedit_underlines(2..4);
+        assert_eq!(selected.len(), 1);
+        assert_eq!(underline.len(), 1);
+        assert_eq!(underline[0].height, 1.5);
+        assert_eq!((selected[0].x, selected[0].width), (underline[0].x, underline[0].width));
+        let view = UiRect { x: 10.0, y: 20.0, width: 64.0, height: 24.0 };
+        let end = layout.caret_rect(16).unwrap();
+        let scroll = layout.horizontal_scroll(16, 0.0, view);
+        assert!(scroll > 0.0);
+        assert!((end.x + end.width - scroll - (view.x + view.width - 4.0)).abs() < 0.001);
+        assert_eq!(layout.horizontal_scroll(0, scroll, view), 0.0);
+        assert_eq!(layout.horizontal_scroll(16, scroll, UiRect { width: 512.0, ..view }), 0.0);
+    }
+
+    #[test]
+    fn multiline_hit_testing_tracks_wrap_and_empty_final_line() {
+        let mut engine = TextEngine::new();
+        let empty = measure(&mut engine, "", 64.0, false);
+        assert_eq!(empty.caret_rect(0).unwrap().x, 10.0);
+        let layout = measure(&mut engine, "甲乙\nA\n", 64.0, true);
+        let first = layout.caret_rect(0).unwrap();
+        let second = layout.caret_rect(3).unwrap();
+        let third = layout.caret_rect(5).unwrap();
+        assert_eq!([first.y, second.y, third.y], [20.0, 44.0, 68.0]);
+        assert_eq!(layout.hit_test([third.x, third.y + 4.0]), Some(5));
+        assert_eq!(layout.selection_rects(0..4).len(), 2);
+        let wrapped = measure(&mut engine, "ABCD EF", 35.0, true);
+        assert!(wrapped.caret_rect(7).unwrap().y > first.y);
+        for i in 0..=7 {
+            assert!(wrapped.caret_rect(i).is_some(), "missing char boundary {i}");
+        }
+    }
+}
