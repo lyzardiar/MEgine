@@ -7,6 +7,8 @@ use bevy_ecs::query::QueryData;
 use me_base::{Quat, Vec3};
 use me_ecs::{LocalTransform, ParentEntity, SiblingIndex, SiblingOrdinal, WorldTransform, sibling_sort_key};
 pub use me_ecs::SceneActive;
+pub use me_physics::SceneLayer;
+use me_physics::{Collider2D, PhysicsSettings2D, PhysicsWorld2D, RigidBody2D, SerializedTilemapCollider2D, reset_physics_2d, set_physics_settings_2d};
 use me_render::{Camera3D, DirectionalLight, MeshRenderer, PointLight, ShadowCastingMode, SpriteRenderer};
 use rkyv::{Archive, Deserialize as RkyvDeserialize, Serialize as RkyvSerialize};
 use serde::{Deserialize, Serialize};
@@ -15,6 +17,8 @@ use std::collections::HashMap;
 use std::path::Path;
 
 mod legacy;
+#[cfg(test)]
+mod physics_tests;
 #[cfg(test)]
 mod tests;
 
@@ -25,8 +29,9 @@ pub type SerializedUiImage = UiImage;
 pub type SerializedUiText = UiText;
 pub type SerializedUiButton = UiButton;
 
-pub const SCENE_SCHEMA_VERSION: u32 = 5;
-const SCENE_BIN_MAGIC: &[u8; 8] = b"MSCENE05";
+pub const SCENE_SCHEMA_VERSION: u32 = 6;
+const SCENE_BIN_MAGIC: &[u8; 8] = b"MSCENE06";
+const SCENE_BIN_MAGIC_V5: &[u8; 8] = b"MSCENE05";
 const SCENE_BIN_MAGIC_V4: &[u8; 8] = b"MSCENE04";
 const SCENE_BIN_MAGIC_V3: &[u8; 8] = b"MSCENE03";
 
@@ -35,10 +40,6 @@ pub struct SceneName(pub String);
 
 #[derive(Component, Clone, Debug, Default, Eq, PartialEq, Serialize, Deserialize)]
 pub struct SceneTag(pub String);
-
-/// Unity-equivalent 0..31 Layer index (0 = Default, 1 = TransparentFX, 2 = Ignore Raycast, 4 = Water, 5 = UI, ...).
-#[derive(Component, Clone, Copy, Debug, Default, Eq, PartialEq, Serialize, Deserialize)]
-pub struct SceneLayer(pub u8);
 
 /// Unity-equivalent Static flag for batching/lightmapping hints.
 #[derive(Component, Clone, Copy, Debug, Default, Eq, PartialEq, Serialize, Deserialize)]
@@ -160,6 +161,12 @@ pub struct EntityRecord {
     pub ui_text: Option<SerializedUiText>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub ui_button: Option<SerializedUiButton>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub rigid_body_2d: Option<RigidBody2D>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub collider_2d: Option<Collider2D>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub tilemap_collider_2d: Option<SerializedTilemapCollider2D>,
 }
 
 #[derive(
@@ -168,6 +175,8 @@ pub struct EntityRecord {
 pub struct SceneAsset {
     pub schema_version: u32,
     pub name: String,
+    #[serde(default)]
+    pub physics_2d: PhysicsSettings2D,
     pub entities: Vec<EntityRecord>,
 }
 
@@ -226,6 +235,7 @@ pub fn capture_scene_snapshot(world: &mut World, name: impl Into<String>) -> Sce
     SceneAsset {
         schema_version: SCENE_SCHEMA_VERSION,
         name: name.into(),
+        physics_2d: world.get_resource::<PhysicsSettings2D>().copied().unwrap_or_default(),
         entities: entities.into_iter().map(|(_, record)| record).collect(),
     }
 }
@@ -295,6 +305,9 @@ fn snapshot_record(world: &World, row: <SceneRecordData as QueryData>::Item<'_, 
         ui_image: image.cloned(),
         ui_text: text.cloned(),
         ui_button: button.cloned(),
+        rigid_body_2d: world.get::<RigidBody2D>(e).copied(),
+        collider_2d: world.get::<Collider2D>(e).copied(),
+        tilemap_collider_2d: world.get::<SerializedTilemapCollider2D>(e).copied(),
     };
     (key, record)
 }
@@ -307,6 +320,14 @@ pub fn restore_scene_snapshot(world: &mut World, scene: &SceneAsset) -> HashMap<
         .collect();
     for e in existing {
         world.despawn(e);
+    }
+    if world.contains_resource::<PhysicsWorld2D>() {
+        reset_physics_2d(world, scene.physics_2d);
+    } else {
+        set_physics_settings_2d(world, scene.physics_2d);
+        if let Some(mut time) = world.get_resource_mut::<me_app::Time>() {
+            time.reset();
+        }
     }
     spawn_records(world, &scene.entities, scene.schema_version, None, None)
 }
@@ -439,6 +460,9 @@ pub(crate) fn spawn_record(world: &mut World, rec: &EntityRecord, sibling_index:
     if let Some(image) = &rec.ui_image { cmd.insert(image.clone()); }
     if let Some(text) = &rec.ui_text { cmd.insert(text.clone()); }
     if let Some(button) = &rec.ui_button { cmd.insert(button.clone()); }
+    if let Some(body) = rec.rigid_body_2d { cmd.insert(body); }
+    if let Some(collider) = rec.collider_2d { cmd.insert(collider); }
+    if let Some(tilemap) = rec.tilemap_collider_2d { cmd.insert(tilemap); }
     cmd.id()
 }
 
@@ -452,7 +476,7 @@ fn next_legacy_index(siblings: &mut HashMap<Option<u64>, u32>, parent_id: Option
 fn upgrade_scene(mut scene: SceneAsset) -> Result<SceneAsset, SceneFormatError> {
     match scene.schema_version {
         SCENE_SCHEMA_VERSION => {}
-        3 | 4 => scene.schema_version = SCENE_SCHEMA_VERSION,
+        3..=5 => scene.schema_version = SCENE_SCHEMA_VERSION,
         2 => {
             let mut siblings = HashMap::new();
             for record in &mut scene.entities {
@@ -504,6 +528,9 @@ pub fn save_scene_bin(path: &Path, scene: &SceneAsset) -> Result<(), SceneFormat
 
 pub fn load_scene_bin(path: &Path) -> Result<SceneAsset, SceneFormatError> {
     let bytes = std::fs::read(path)?;
+    if let Some(payload) = bytes.strip_prefix(SCENE_BIN_MAGIC_V5) {
+        return upgrade_scene(legacy::decode_bin_v5(payload)?);
+    }
     if let Some(payload) = bytes.strip_prefix(SCENE_BIN_MAGIC_V4) {
         return upgrade_scene(legacy::decode_bin_v4(payload)?);
     }

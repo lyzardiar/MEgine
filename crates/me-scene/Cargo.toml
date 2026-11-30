@@ -11,6 +11,7 @@ me-base.workspace = true
 me-ecs.workspace = true
 me-app.workspace = true
 me-asset.workspace = true
+me-physics.workspace = true
 me-render.workspace = true
 bevy_ecs.workspace = true
 rkyv.workspace = true

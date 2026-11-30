@@ -96,7 +96,9 @@ impl From<EntityV3> for EntityRecord {
             is_static: entity.is_static, parent_id: entity.parent_id, sibling_index: entity.sibling_index, translation: entity.translation,
             rotation: entity.rotation, scale: entity.scale, mesh: entity.mesh.map(Into::into), camera: entity.camera.map(Into::into), dir_light: entity.dir_light.map(Into::into),
             point_light: entity.point_light.map(Into::into), sprite: entity.sprite.map(Into::into), rect_transform: entity.rect_transform.map(Into::into), ui_canvas: entity.ui_canvas.map(Into::into),
-            canvas_scaler: entity.canvas_scaler.map(Into::into), ui_image: entity.ui_image.map(Into::into), ui_text: entity.ui_text.map(Into::into), ui_button: entity.ui_button.map(Into::into) }
+            canvas_scaler: entity.canvas_scaler.map(Into::into), ui_image: entity.ui_image.map(Into::into), ui_text: entity.ui_text.map(Into::into), ui_button: entity.ui_button.map(Into::into),
+            rigid_body_2d: None, collider_2d: None, tilemap_collider_2d: None,
+        }
     }
 }
 
@@ -110,5 +112,5 @@ struct SceneV3 {
 pub(in crate::format) fn decode_bin_v3(payload: &[u8]) -> Result<SceneAsset, SceneFormatError> {
     let scene = rkyv::from_bytes::<SceneV3, rkyv::rancor::Error>(payload).map_err(|e| SceneFormatError::Binary(e.to_string()))?;
     if scene.schema_version != 3 { return Err(SceneFormatError::UnsupportedVersion(scene.schema_version)); }
-    Ok(SceneAsset { schema_version: 3, name: scene.name, entities: scene.entities.into_iter().map(Into::into).collect() })
+    Ok(SceneAsset { schema_version: 3, name: scene.name, physics_2d: Default::default(), entities: scene.entities.into_iter().map(Into::into).collect() })
 }
