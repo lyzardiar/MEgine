@@ -14,4 +14,5 @@ taffy.workspace = true
 cosmic-text.workspace = true
 accesskit.workspace = true
 serde.workspace = true
+rkyv.workspace = true
 tracing.workspace = true
