@@ -2825,3 +2825,9 @@ python scripts/verify-tilemap.py --binary-dir target/debug --candidate 3975d9a
 二进制 SHA-256 前缀为 Editor `debeadb79ff1`、Player `ed632d0a5fbf`、CLI `8f860a542226`。定向测试使用 `cargo test --locked --offline -q -p <crate> <filter> -- --test-threads=1`，按上表范围筛选。同批次临时日志、PNG 和构建产物生成于 `tmp/docs-artifacts/task_fe8546fa/`，交付时已清理。
 
 v2 批次 8 累计 3/3，自动化合并验证完成。Windows 系统中文 IME-01～IME-05 留待桌面验收，分别核对候选窗 DPI、内联组合取消、实际中文超限截断、候选窗打开时跨面板点击、黑边与多行跟随。原生 Inspector／Scene 视觉、物理鼠标和跨窗焦点另验。 [Windows 桌面验收步骤](designs/canvas-mask-scroll-input-ue.md#64-windows-桌面会话真机输入法必检清单-ime-01--ime-05)
+
+### 2D 光照 GPU 切片与 Quad 采样（`subtask_9b4007e4`）
+
+- 范围为 `crates/me-gpu/src/{lightmap_2d.rs,lightmap_2d.wgsl,lightmap_2d/tests.rs,ordered_quad.rs,ordered_quad.wgsl,ordered_quad/stream.rs,resources.rs,lib.rs}`。`LightMap2DRenderer::render` 接受世界目标尺寸、相同 view-proj、切片与可选 `LightMap2DObserver`。世界图元用 `OrderedQuad::with_light_slice` 标记，经 `render_lit_with_trace` 或对应 stream／primitives 入口传入光图。捕获可用 `LightMap2D::snapshot` 将纹理冻结在当前命令流。
+- 快检 `cargo test -q --locked -p me-gpu --lib lightmap_2d -- --nocapture` 在 RX 6800 XT／Vulkan 为 4 通过、0 失败。左右 sRGB8 样点的全阴影、关闭阴影、半强度、逐灯隔离和 255→1 续段分别为 `[137,255]`、`[255,255]`、`[207,255]`、`[188,255]`、`[137,187]`。等距衰减中心、中点和截止为 `[255,137,0]`。图集半透明像素在白色回退和 HDR 光图下的 Alpha 均为 128，透明边缘为 `[0,0,0,0]`。覆盖零光无 Pass、回放截断、光图冻结、缺图直通及跨页保序。`me-gpu` 定向 Clippy 与架构检查均退出 0。本次仅输出控制台摘要。
+- 已完成 GPU 子任务，随 `task_21c2b121` 计入批次。待集成版运行 `me-editor --nographics --verify-lighting-2d <输出目录>` 和规格 §5 的 Player 离屏用例，核对排序层切片、像素完美参考目标、Canvas 及 Frame Debugger 的 Color0 回放。重点核对调用端在捕获时冻结光源与模板几何，以及缓存世界图元随切片映射重建。

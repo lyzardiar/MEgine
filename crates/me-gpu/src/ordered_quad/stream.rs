@@ -1,9 +1,10 @@
 //! Persistent ordered quads retain GPU page runs and CPU draw identities.
 
-use super::{OrderedQuad, OrderedQuadStats, QuadBlend, QuadContribution, QuadInstance, needs_srgb_encoding};
+use super::{OrderedQuad, OrderedQuadStats, QuadBlend, QuadInstance, QuadMaterial, needs_srgb_encoding};
 use crate::quad_batch::{quad_instances, quad_primitive};
 use crate::projected_quad::ProjectedTriangle;
-use crate::{BindlessTextureTable, GpuDevice, OrderedDrawInfo, OrderedDrawObserver};
+use crate::{BindlessTextureTable, GpuDevice, OrderedDrawInfo, OrderedDrawObserver, OrderedDrawSource, OrderedQuadKind, OrderedQuadSource};
+use bytemuck::Pod;
 use std::ops::Range;
 
 pub(super) fn create_ordered_pipeline(gpu: &GpuDevice, shader: &wgpu::ShaderModule, layout: &wgpu::PipelineLayout, format: wgpu::TextureFormat, projected: bool, blend: QuadBlend) -> wgpu::RenderPipeline {
@@ -103,4 +104,81 @@ pub(super) fn upload_instances(gpu: &GpuDevice, textures: &BindlessTextureTable,
         end = range.start;
     }
     Some(InstanceBuffer { buffer: quad_instances(gpu, &instances), runs, contributions })
+}
+
+#[allow(clippy::too_many_arguments)]
+pub(super) fn draw_instances<T: Pod>(gpu: &GpuDevice, textures: &mut BindlessTextureTable, pass: &mut wgpu::RenderPass<'_>, stats: &mut OrderedQuadStats,
+    vertices: u32, mut source: impl Iterator<Item = (T, bool, Option<OrderedQuadSource>)>, material: impl Fn(&mut T) -> &mut QuadMaterial,
+    observer: &mut Option<&mut dyn OrderedDrawObserver>,
+) -> bool {
+    let chunk_limit = (gpu.device.limits().max_buffer_size as usize / std::mem::size_of::<T>()).min(u32::MAX as usize);
+    let mut instances = Vec::new();
+    let mut runs = Vec::new();
+    let mut contributions = Vec::new();
+    loop {
+        instances.clear();
+        runs.clear();
+        contributions.clear();
+        for (mut instance, starts_quad, source) in source.by_ref().take(chunk_limit) {
+            let material = material(&mut instance);
+            if observer.is_some() && (starts_quad || instances.is_empty()) {
+                contributions.push(QuadContribution { start: instances.len() as u32, starts_quad, kind: material.kind(), source });
+            }
+            if let Some(texture) = material.texture() {
+                let page = textures.binding_page(texture);
+                if runs.last().is_none_or(|&(last, _)| last != page) {
+                    runs.push((page, instances.len() as u32));
+                }
+                material.kind_texture_filter[1] = textures.batch_slot(texture);
+            }
+            instances.push(instance);
+            if observer.is_none() { stats.quads += usize::from(starts_quad); }
+        }
+        if instances.is_empty() { break; }
+        if let Some(first) = runs.first_mut() { first.1 = 0; } else { runs.push((0, 0)); }
+        let buffer = quad_instances(gpu, &instances);
+        pass.set_vertex_buffer(0, buffer.slice(..));
+        let mut contributions = contributions.iter().peekable();
+        for (i, &(page, start)) in runs.iter().enumerate() {
+            let end = runs.get(i + 1).map_or(instances.len() as u32, |&(_, start)| start);
+            pass.set_bind_group(1, textures.page_bind_group(gpu, page), &[]);
+            let started = observer.as_ref().map(|_| std::time::Instant::now());
+            pass.draw(0..vertices, start..end);
+            stats.batches += 1;
+            if let Some(observer) = observer.as_deref_mut() {
+                let cpu_encode_us = started.unwrap().elapsed().as_secs_f64() * 1_000_000.0;
+                let mut info = OrderedDrawInfo { vertices: 0..vertices, instances: start..end, texture_page: page, quads_by_kind: [0; 4],
+                    sources: Vec::new(), cpu_encode_us };
+                while let Some(contribution) = contributions.next_if(|quad| quad.start < end) {
+                    let stop = contributions.peek().map_or(end, |next| next.start.min(end));
+                    stats.quads += usize::from(contribution.starts_quad);
+                    contribution.report(&mut info, stop);
+                }
+                if observer.draw(info) { return true; }
+            }
+        }
+    }
+    false
+}
+
+struct QuadContribution {
+    start: u32,
+    starts_quad: bool,
+    kind: OrderedQuadKind,
+    source: Option<OrderedQuadSource>,
+}
+
+impl QuadContribution {
+    fn report(&self, draw: &mut OrderedDrawInfo, end: u32) {
+        draw.quads_by_kind[self.kind as usize] += 1;
+        if let Some(source) = self.source {
+            if let Some(last) = draw.sources.last_mut()
+                && last.source == source && last.kind == self.kind && last.instances.end == self.start
+            {
+                last.instances.end = end;
+            } else {
+                draw.sources.push(OrderedDrawSource { instances: self.start..end, kind: self.kind, source });
+            }
+        }
+    }
 }

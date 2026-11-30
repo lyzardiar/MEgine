@@ -1,0 +1,406 @@
+//! Per-sorting-layer HDR point lighting and hard shadows for world 2D.
+
+use crate::quad_batch::{quad_instances, quad_primitive, quad_uniform};
+use crate::GpuDevice;
+use bytemuck::{Pod, Zeroable};
+use me_base::{Mat4, Vec4};
+use std::ops::Range;
+
+pub const LIGHTMAP_2D_FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Rgba16Float;
+const STENCIL_FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Depth24PlusStencil8;
+
+/// World XY triangles already clipped or extruded by the caller to represent hard shadows.
+#[derive(Clone, Copy, Debug, Default)]
+pub enum LightMap2DShadow<'a> {
+    #[default]
+    None,
+    FullyOccluded,
+    Triangles(&'a [[[f32; 2]; 3]]),
+}
+
+#[derive(Clone, Copy, Debug)]
+pub struct LightMap2DPoint<'a> {
+    pub center: [f32; 2],
+    pub inner_radius: f32,
+    pub outer_radius: f32,
+    pub linear_rgb: [f32; 3],
+    pub falloff_exponent: f32,
+    pub shadow_strength: f32,
+    pub shadow: LightMap2DShadow<'a>,
+}
+
+#[derive(Clone, Copy, Debug)]
+pub struct LightMap2DSlice<'a> {
+    pub global_linear_rgb: [f32; 3],
+    pub points: &'a [LightMap2DPoint<'a>],
+}
+
+/// Match the world quad target dimensions and its view-projection. Empty slices encode no passes.
+#[derive(Clone, Copy, Debug)]
+pub struct LightMap2DFrame<'a> {
+    pub size: [u32; 2],
+    pub view_proj: Mat4,
+    pub slices: &'a [LightMap2DSlice<'a>],
+}
+
+pub struct LightMap2D {
+    texture: wgpu::Texture,
+    view: wgpu::TextureView,
+}
+
+impl LightMap2D {
+    fn new(gpu: &GpuDevice, size: wgpu::Extent3d) -> Self {
+        let texture = gpu.device.create_texture(&wgpu::TextureDescriptor {
+            label: Some("lightmap_2d"), size, mip_level_count: 1, sample_count: 1,
+            dimension: wgpu::TextureDimension::D2, format: LIGHTMAP_2D_FORMAT, view_formats: &[],
+            usage: wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::TEXTURE_BINDING
+                | wgpu::TextureUsages::COPY_SRC | wgpu::TextureUsages::COPY_DST,
+        });
+        let view = texture.create_view(&wgpu::TextureViewDescriptor {
+            dimension: Some(wgpu::TextureViewDimension::D2Array), ..Default::default()
+        });
+        Self { texture, view }
+    }
+
+    pub fn view(&self) -> &wgpu::TextureView { &self.view }
+
+    /// Freeze the array in the current command buffer after lighting and before another frame writes it.
+    /// Submit the encoder in frame order, as with any captured color attachment.
+    pub fn snapshot(&self, gpu: &GpuDevice, encoder: &mut wgpu::CommandEncoder) -> Self {
+        let snapshot = Self::new(gpu, self.texture.size());
+        encoder.copy_texture_to_texture(self.texture.as_image_copy(), snapshot.texture.as_image_copy(), self.texture.size());
+        snapshot
+    }
+}
+
+pub(crate) fn white_lightmap(gpu: &GpuDevice) -> LightMap2D {
+    let size = wgpu::Extent3d { width: 1, height: 1, depth_or_array_layers: 1 };
+    let map = LightMap2D::new(gpu, size);
+    let white = [0x3c00u16; 4]; // IEEE 754 binary16 1.0
+    gpu.queue.write_texture(map.texture.as_image_copy(), bytemuck::bytes_of(&white), wgpu::TexelCopyBufferLayout::default(), size);
+    map
+}
+
+pub const LIGHTMAP_2D_PASS: &str = "lightmap_2d";
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum LightMap2DEventKind { Clear, ShadowStencil, Accumulate }
+
+impl LightMap2DEventKind {
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::Clear => LIGHTMAP_2D_PASS,
+            Self::ShadowStencil => "light_2d_shadow_stencil",
+            Self::Accumulate => "light_2d_accumulate",
+        }
+    }
+}
+
+pub struct LightMap2DEvent {
+    pub kind: LightMap2DEventKind,
+    pub point_index: Option<usize>,
+    pub vertices: Range<u32>,
+    pub instances: Range<u32>,
+    pub cpu_encode_us: f64,
+}
+
+pub struct LightMap2DPassInfo<'a> {
+    pub color: &'a wgpu::TextureView,
+    pub slice: u32,
+    pub color_load: wgpu::LoadOp<wgpu::Color>,
+}
+
+/// Receives physical pass boundaries, including the continuation after stencil rollover.
+pub trait LightMap2DObserver {
+    fn begin_pass(&mut self, info: &LightMap2DPassInfo<'_>) -> Option<wgpu::RenderPassTimestampWrites<'_>>;
+    /// Returns true to stop encoding immediately after the reported event, for replay.
+    fn event(&mut self, event: LightMap2DEvent) -> bool;
+    fn end_pass(&mut self, gpu: &GpuDevice, encoder: &mut wgpu::CommandEncoder, info: &LightMap2DPassInfo<'_>);
+}
+
+struct Targets {
+    map: LightMap2D,
+    layers: Vec<wgpu::TextureView>,
+    stencil: wgpu::TextureView,
+}
+
+impl Targets {
+    fn new(gpu: &GpuDevice, size: wgpu::Extent3d, stencil: wgpu::TextureView) -> Self {
+        let map = LightMap2D::new(gpu, size);
+        let layers = (0..size.depth_or_array_layers).map(|base_array_layer| {
+            map.texture.create_view(&wgpu::TextureViewDescriptor {
+                dimension: Some(wgpu::TextureViewDimension::D2), base_array_layer, array_layer_count: Some(1), ..Default::default()
+            })
+        }).collect();
+        Self { map, layers, stencil }
+    }
+}
+
+#[repr(C)]
+#[derive(Clone, Copy, Pod, Zeroable)]
+struct PointInstance {
+    center_radii: [f32; 4],
+    rgb_exponent: [f32; 4],
+    transmission: f32,
+}
+
+struct PointDraw {
+    point_index: usize,
+    instance: u32,
+    scissor: [u32; 4],
+    stencil_vertices: Range<u32>,
+    partial_shadow: bool,
+}
+
+pub struct LightMap2DRenderer {
+    layout: wgpu::BindGroupLayout,
+    stencil: wgpu::RenderPipeline,
+    unshadowed: wgpu::RenderPipeline,
+    lit: wgpu::RenderPipeline,
+    shadowed: wgpu::RenderPipeline,
+    targets: Option<Targets>,
+}
+
+impl LightMap2DRenderer {
+    pub fn new(gpu: &GpuDevice) -> Self {
+        let shader = gpu.device.create_shader_module(wgpu::ShaderModuleDescriptor {
+            label: Some(LIGHTMAP_2D_PASS), source: wgpu::ShaderSource::Wgsl(include_str!("lightmap_2d.wgsl").into()),
+        });
+        let layout = gpu.device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
+            label: Some("lightmap_2d_view_proj"),
+            entries: &[wgpu::BindGroupLayoutEntry {
+                binding: 0, visibility: wgpu::ShaderStages::VERTEX,
+                ty: wgpu::BindingType::Buffer { ty: wgpu::BufferBindingType::Uniform, has_dynamic_offset: false, min_binding_size: None },
+                count: None,
+            }],
+        });
+        let pipeline_layout = gpu.device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
+            label: Some(LIGHTMAP_2D_PASS), bind_group_layouts: &[Some(&layout)], immediate_size: 0,
+        });
+        let pipeline = |label, compare, write_stencil| create_pipeline(gpu, &shader, &pipeline_layout, label, compare, write_stencil);
+        Self {
+            layout, targets: None,
+            stencil: pipeline("light_2d_shadow_stencil", wgpu::CompareFunction::Always, true),
+            unshadowed: pipeline("light_2d_accumulate", wgpu::CompareFunction::Always, false),
+            lit: pipeline("light_2d_accumulate_lit", wgpu::CompareFunction::NotEqual, false),
+            shadowed: pipeline("light_2d_accumulate_shadowed", wgpu::CompareFunction::Equal, false),
+        }
+    }
+
+    /// Encode lighting in the caller's command buffer and return the array for ordered quads.
+    /// Slices may contain zero-energy lighting. Pass an empty slice list for full passthrough.
+    /// If an observer stops early, the array may contain only a prefix of this frame's lighting.
+    pub fn render(&mut self, gpu: &GpuDevice, encoder: &mut wgpu::CommandEncoder, frame: LightMap2DFrame<'_>,
+        mut observer: Option<&mut dyn LightMap2DObserver>,
+    ) -> Option<&LightMap2D> {
+        if frame.slices.is_empty() || frame.size.contains(&0) { return None; }
+        let [width, height] = frame.size;
+        let size = wgpu::Extent3d { width, height, depth_or_array_layers: frame.slices.len() as u32 };
+        if self.targets.as_ref().is_none_or(|targets| targets.map.texture.size() != size) {
+            let reused_stencil = self.targets.as_ref().filter(|targets| {
+                let prev = targets.map.texture.size();
+                prev.width == width && prev.height == height
+            }).map(|targets| targets.stencil.clone());
+            let stencil = reused_stencil.unwrap_or_else(|| gpu.device.create_texture(&wgpu::TextureDescriptor {
+                label: Some("lightmap_2d_stencil"),
+                size: wgpu::Extent3d { depth_or_array_layers: 1, ..size },
+                mip_level_count: 1, sample_count: 1, dimension: wgpu::TextureDimension::D2,
+                format: STENCIL_FORMAT, usage: wgpu::TextureUsages::RENDER_ATTACHMENT, view_formats: &[],
+            }).create_view(&wgpu::TextureViewDescriptor::default()));
+            self.targets = Some(Targets::new(gpu, size, stencil));
+        }
+        let targets = self.targets.as_ref().unwrap();
+        let uniform = quad_uniform(gpu, &self.layout, &frame.view_proj.to_cols_array_2d());
+        for (index, slice) in frame.slices.iter().enumerate() {
+            let [r, g, b] = slice.global_linear_rgb.map(f64::from);
+            let mut info = LightMap2DPassInfo { color: &targets.layers[index], slice: index as u32,
+                color_load: wgpu::LoadOp::Clear(wgpu::Color { r, g, b, a: 1.0 }) };
+            let (draws, points, triangles) = prepare_slice(frame.size, frame.view_proj, slice.points);
+            let points = (!points.is_empty()).then(|| quad_instances(gpu, &points));
+            let triangles = (!triangles.is_empty()).then(|| quad_instances(gpu, &triangles));
+            let mut remaining = draws.as_slice();
+            loop {
+                let mut stencil_count = 0;
+                let end = remaining.iter().position(|draw| {
+                    stencil_count += usize::from(!draw.stencil_vertices.is_empty());
+                    stencil_count > usize::from(u8::MAX)
+                }).unwrap_or(remaining.len());
+                let buffers = SliceBuffers { uniform: &uniform, points: points.as_ref(), triangles: triangles.as_ref() };
+                if self.render_pass(gpu, encoder, &info, &targets.stencil, buffers, &remaining[..end], &mut observer) {
+                    return Some(&targets.map);
+                }
+                remaining = &remaining[end..];
+                if remaining.is_empty() { break; }
+                info.color_load = wgpu::LoadOp::Load;
+            }
+        }
+        Some(&targets.map)
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn render_pass(&self, gpu: &GpuDevice, encoder: &mut wgpu::CommandEncoder, info: &LightMap2DPassInfo<'_>,
+        stencil: &wgpu::TextureView, buffers: SliceBuffers<'_>, draws: &[PointDraw], observer: &mut Option<&mut dyn LightMap2DObserver>,
+    ) -> bool {
+        let query = observer.as_deref_mut().and_then(|o| o.begin_pass(info))
+            .map(|w| (w.query_set.clone(), w.beginning_of_pass_write_index, w.end_of_pass_write_index));
+        let started = observer.as_ref().map(|_| std::time::Instant::now());
+        let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
+            label: Some(LIGHTMAP_2D_PASS),
+            color_attachments: &[Some(wgpu::RenderPassColorAttachment {
+                view: info.color, depth_slice: None, resolve_target: None,
+                ops: wgpu::Operations { load: info.color_load, store: wgpu::StoreOp::Store },
+            })],
+            depth_stencil_attachment: Some(wgpu::RenderPassDepthStencilAttachment {
+                view: stencil, depth_ops: None,
+                stencil_ops: Some(wgpu::Operations { load: wgpu::LoadOp::Clear(0), store: wgpu::StoreOp::Discard }),
+            }),
+            timestamp_writes: query.as_ref().map(|(query_set, begin, end)| wgpu::RenderPassTimestampWrites {
+                query_set, beginning_of_pass_write_index: *begin, end_of_pass_write_index: *end,
+            }),
+            occlusion_query_set: None, multiview_mask: None,
+        });
+        let mut stopped = report(observer, started, LightMap2DEventKind::Clear, None, 0..0, 0..0);
+        if !stopped && !draws.is_empty() {
+            pass.set_bind_group(0, buffers.uniform, &[]);
+            let mut stencil_ref = 0;
+            for draw in draws {
+                let [x, y, w, h] = draw.scissor;
+                pass.set_scissor_rect(x, y, w, h);
+                let has_shadow = !draw.stencil_vertices.is_empty();
+                if has_shadow {
+                    stencil_ref += 1;
+                    pass.set_stencil_reference(stencil_ref);
+                    let started = observer.as_ref().map(|_| std::time::Instant::now());
+                    pass.set_pipeline(&self.stencil);
+                    pass.set_vertex_buffer(0, buffers.triangles.unwrap().slice(..));
+                    if observer.is_some() { pass.insert_debug_marker(LightMap2DEventKind::ShadowStencil.label()); }
+                    pass.draw(draw.stencil_vertices.clone(), 0..1);
+                    stopped = report(observer, started, LightMap2DEventKind::ShadowStencil, Some(draw.point_index), draw.stencil_vertices.clone(), 0..1);
+                    if stopped { break; }
+                }
+                pass.set_vertex_buffer(0, buffers.points.unwrap().slice(..));
+                let pipeline = if has_shadow { &self.lit } else { &self.unshadowed };
+                for pipeline in std::iter::once(pipeline).chain(draw.partial_shadow.then_some(&self.shadowed)) {
+                    let started = observer.as_ref().map(|_| std::time::Instant::now());
+                    pass.set_pipeline(pipeline);
+                    if observer.is_some() { pass.insert_debug_marker(LightMap2DEventKind::Accumulate.label()); }
+                    let instances = draw.instance..draw.instance + 1;
+                    pass.draw(0..4, instances.clone());
+                    stopped = report(observer, started, LightMap2DEventKind::Accumulate, Some(draw.point_index), 0..4, instances);
+                    if stopped { break; }
+                }
+                if stopped { break; }
+            }
+        }
+        drop(pass);
+        if let Some(observer) = observer { observer.end_pass(gpu, encoder, info); }
+        stopped
+    }
+}
+
+struct SliceBuffers<'a> {
+    uniform: &'a wgpu::BindGroup,
+    points: Option<&'a wgpu::Buffer>,
+    triangles: Option<&'a wgpu::Buffer>,
+}
+
+fn report(observer: &mut Option<&mut dyn LightMap2DObserver>, started: Option<std::time::Instant>, kind: LightMap2DEventKind,
+    point_index: Option<usize>, vertices: Range<u32>, instances: Range<u32>,
+) -> bool {
+    observer.as_deref_mut().is_some_and(|o| o.event(LightMap2DEvent {
+        kind, point_index, vertices, instances, cpu_encode_us: started.unwrap().elapsed().as_secs_f64() * 1_000_000.0,
+    }))
+}
+
+fn prepare_slice(size: [u32; 2], view_proj: Mat4, inputs: &[LightMap2DPoint<'_>]) -> (Vec<PointDraw>, Vec<PointInstance>, Vec<[f32; 2]>) {
+    let mut draws = Vec::new();
+    let mut points = Vec::new();
+    let mut triangles = Vec::new();
+    for (point_index, point) in inputs.iter().enumerate() {
+        if point.outer_radius <= 1e-5 || point.linear_rgb == [0.0; 3] { continue; }
+        let Some(scissor) = point_scissor(size, view_proj, point.center, point.outer_radius) else { continue; };
+        let strength = point.shadow_strength.clamp(0.0, 1.0);
+        let mut rgb = point.linear_rgb;
+        let start = triangles.len() as u32;
+        if strength > 0.0 {
+            match point.shadow {
+                LightMap2DShadow::FullyOccluded => {
+                    if strength == 1.0 { continue; }
+                    rgb = rgb.map(|c| c * (1.0 - strength));
+                }
+                LightMap2DShadow::Triangles(geometry) => triangles.extend_from_slice(geometry.as_flattened()),
+                LightMap2DShadow::None => {}
+            }
+        }
+        let end = triangles.len() as u32;
+        draws.push(PointDraw { point_index, instance: points.len() as u32, scissor, stencil_vertices: start..end, partial_shadow: start != end && strength < 1.0 });
+        let [x, y] = point.center;
+        points.push(PointInstance {
+            center_radii: [x, y, point.inner_radius, point.outer_radius],
+            rgb_exponent: [rgb[0], rgb[1], rgb[2], point.falloff_exponent],
+            transmission: 1.0 - strength,
+        });
+    }
+    (draws, points, triangles)
+}
+
+fn point_scissor([width, height]: [u32; 2], view_proj: Mat4, [x, y]: [f32; 2], radius: f32) -> Option<[u32; 4]> {
+    let corners = [[x - radius, y - radius], [x - radius, y + radius], [x + radius, y - radius], [x + radius, y + radius]]
+        .map(|[x, y]| view_proj * Vec4::new(x, y, 0.0, 1.0));
+    if corners.iter().any(|p| !p.is_finite()) || corners.iter().all(|p| p.w <= 0.0) { return None; }
+    // A perspective quad crossing the eye plane can cover more than its projected corners.
+    if corners.iter().any(|p| p.w <= 0.0) { return Some([0, 0, width, height]); }
+    let pixels = corners.map(|p| [(p.x / p.w * 0.5 + 0.5) * width as f32, (0.5 - p.y / p.w * 0.5) * height as f32]);
+    let bounds = |axis: usize, extent: u32| {
+        let min = pixels.iter().map(|p| p[axis]).fold(f32::INFINITY, f32::min);
+        let max = pixels.iter().map(|p| p[axis]).fold(f32::NEG_INFINITY, f32::max);
+        (min.floor().clamp(0.0, extent as f32) as u32, max.ceil().clamp(0.0, extent as f32) as u32)
+    };
+    let (x0, x1) = bounds(0, width);
+    let (y0, y1) = bounds(1, height);
+    (x0 < x1 && y0 < y1).then(|| [x0, y0, x1 - x0, y1 - y0])
+}
+
+fn create_pipeline(gpu: &GpuDevice, shader: &wgpu::ShaderModule, layout: &wgpu::PipelineLayout, label: &str,
+    compare: wgpu::CompareFunction, write_stencil: bool,
+) -> wgpu::RenderPipeline {
+    const STENCIL_ATTRS: [wgpu::VertexAttribute; 1] = wgpu::vertex_attr_array![0 => Float32x2];
+    const POINT_ATTRS: [wgpu::VertexAttribute; 3] = wgpu::vertex_attr_array![0 => Float32x4, 1 => Float32x4, 2 => Float32];
+    let buffer = if write_stencil {
+        wgpu::VertexBufferLayout { array_stride: 8, step_mode: wgpu::VertexStepMode::Vertex, attributes: &STENCIL_ATTRS }
+    } else {
+        wgpu::VertexBufferLayout { array_stride: std::mem::size_of::<PointInstance>() as u64, step_mode: wgpu::VertexStepMode::Instance, attributes: &POINT_ATTRS }
+    };
+    let face = wgpu::StencilFaceState {
+        compare, fail_op: wgpu::StencilOperation::Keep, depth_fail_op: wgpu::StencilOperation::Keep,
+        pass_op: if write_stencil { wgpu::StencilOperation::Replace } else { wgpu::StencilOperation::Keep },
+    };
+    let add = wgpu::BlendComponent { src_factor: wgpu::BlendFactor::One, dst_factor: wgpu::BlendFactor::One, operation: wgpu::BlendOperation::Add };
+    let constants = [("shadowed", f64::from(compare == wgpu::CompareFunction::Equal))];
+    gpu.device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
+        label: Some(label), layout: Some(layout),
+        vertex: wgpu::VertexState {
+            module: shader, entry_point: Some(if write_stencil { "vs_stencil" } else { "vs_point" }),
+            buffers: &[Some(buffer)], compilation_options: Default::default(),
+        },
+        primitive: if write_stencil { Default::default() } else { quad_primitive() },
+        depth_stencil: Some(wgpu::DepthStencilState {
+            format: STENCIL_FORMAT, depth_write_enabled: Some(false), depth_compare: Some(wgpu::CompareFunction::Always),
+            stencil: wgpu::StencilState { front: face, back: face, read_mask: 0xff, write_mask: if write_stencil { 0xff } else { 0 } },
+            bias: Default::default(),
+        }),
+        multisample: Default::default(),
+        fragment: Some(wgpu::FragmentState {
+            module: shader, entry_point: Some(if write_stencil { "fs_stencil" } else { "fs_point" }),
+            compilation_options: wgpu::PipelineCompilationOptions { constants: if write_stencil { &[] } else { &constants }, ..Default::default() },
+            targets: &[Some(wgpu::ColorTargetState {
+                format: LIGHTMAP_2D_FORMAT, blend: (!write_stencil).then_some(wgpu::BlendState { color: add, alpha: add }),
+                write_mask: if write_stencil { wgpu::ColorWrites::empty() } else { wgpu::ColorWrites::COLOR },
+            })],
+        }),
+        multiview_mask: None, cache: None,
+    })
+}
+
+#[cfg(test)]
+mod tests;
