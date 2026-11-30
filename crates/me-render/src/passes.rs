@@ -4,6 +4,7 @@
 use crate::pbr_resources::{SharedPipelines, MAX_LOCAL_SHADOWS};
 use crate::pbr_pipeline::frame_debug_3d::{DebugEventKind, DebugMeshDraw, DebugPass, DebugPipeline, FrameDebug3d, begin_pass, close_pass, elapsed_us, encode_draw, record_clear};
 use me_asset::CookedVertex;
+use me_gpu::resources::SkinMeshAllocation;
 use me_gpu::{wgpu, GraphResourceId, MegaBuffer, MeshAllocation, RenderNode, RenderPassContext};
 use std::sync::Arc;
 
@@ -15,6 +16,8 @@ pub(crate) struct DrawPacket {
     pub texture_layers: [u32; 4],
     pub mesh: MeshAllocation,
     pub wire: MeshAllocation,
+    pub skin_mesh: Option<SkinMeshAllocation>,
+    pub skin_info: [u32; 4],
     pub cast_shadows: u8, // 0=Off, 1=On, 2=TwoSided, 3=ShadowsOnly
     pub double_sided: bool,
     pub transparent: bool,

@@ -9,12 +9,14 @@ struct GpuDrawObject {
     uv_st: vec4<f32>,
     flags: vec4<f32>,
     tex_extra: vec4<f32>, // x=orm_layer, y=emissive_layer, z=alpha_cutoff, w=double_sided
+    skin_info: vec4<u32>,
 };
 
 @group(0) @binding(0) var<uniform> shadow_u: ShadowPassUniform;
 @group(0) @binding(1) var<storage, read> objects: array<GpuDrawObject>;
 @group(0) @binding(2) var albedo_array: texture_2d_array<f32>;
 @group(0) @binding(3) var mat_sampler: sampler;
+@group(0) @binding(4) var<storage, read> skin_matrices: array<mat4x4<f32>>;
 
 struct ShadowVsOut {
     @builtin(position) clip_pos: vec4<f32>,
@@ -29,10 +31,24 @@ fn vs_shadow(
     @builtin(instance_index) inst: u32,
 ) -> ShadowVsOut {
     let obj = objects[inst];
-    let world = obj.model * vec4<f32>(pos, 1.0);
+    return shadow_vout(obj.model * vec4<f32>(pos, 1.0), uv, inst, obj.uv_st);
+}
+
+@vertex
+fn vs_shadow_skinned(
+    @location(0) pos: vec3<f32>, @location(2) uv: vec2<f32>,
+    @location(4) joints: vec4<u32>, @location(5) weights: vec4<f32>,
+    @builtin(instance_index) inst: u32,
+) -> ShadowVsOut {
+    let obj = objects[inst];
+    let world_skin = obj.model * compute_skin_mat(obj.skin_info, joints, weights);
+    return shadow_vout(world_skin * vec4<f32>(pos, 1.0), uv, inst, obj.uv_st);
+}
+
+fn shadow_vout(world: vec4<f32>, uv: vec2<f32>, inst: u32, uv_st: vec4<f32>) -> ShadowVsOut {
     var out: ShadowVsOut;
     out.clip_pos = shadow_u.light_vp * world;
-    out.uv = uv * obj.uv_st.xy + obj.uv_st.zw;
+    out.uv = uv * uv_st.xy + uv_st.zw;
     out.obj_idx = inst;
     return out;
 }

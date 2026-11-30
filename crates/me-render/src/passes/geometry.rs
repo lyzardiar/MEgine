@@ -1,10 +1,10 @@
 use super::*;
 
-const SHADOW_BINDINGS: &[&str] = &["light view-projection", "objects", "albedo texture array", "material sampler"];
+const SHADOW_BINDINGS: &[&str] = &["light view-projection", "objects", "albedo texture array", "material sampler", "skin matrices"];
 const FORWARD_BINDINGS: &[&str] = &[
     "frame globals", "objects", "point lights", "shadow_csm_depth", "shadow comparison sampler",
     "albedo texture array", "normal texture array", "material sampler", "ORM texture array",
-    "emissive texture array", "environment HDR", "environment sampler", "local shadow array",
+    "emissive texture array", "environment HDR", "environment sampler", "local shadow array", "skin matrices",
 ];
 
 fn draw_mesh(
@@ -15,6 +15,7 @@ fn draw_mesh(
         mesh_id: pkt.mesh_id, entity: pkt.entity, obj_idx: pkt.obj_idx,
         vertex_count: pkt.mesh.vertex_count, triangle_count: pkt.mesh.index_count / 3,
         vertex_offset_bytes: pkt.mesh.vertex_offset_bytes, index_offset_bytes: indices.index_offset_bytes,
+        skin_stream_offset_bytes: pkt.skin_mesh.map(|stream| stream.vertex_offset_bytes), skin_info: pkt.skin_info,
         double_sided: pkt.double_sided || (stage == "shadow_caster" && pkt.cast_shadows == 2),
         transparent: pkt.transparent, texture_layers: pkt.texture_layers,
     });
@@ -22,10 +23,22 @@ fn draw_mesh(
     encode_draw(debug, pass, kind, stage, stage, Some(pipeline), group, mesh)
 }
 
+fn bind_mesh_streams(pass: &mut wgpu::RenderPass<'_>, mega: &MegaBuffer, packet: &DrawPacket, indices: MeshAllocation) {
+    let mesh = packet.mesh;
+    let vertex_bytes = u64::from(mesh.vertex_count) * std::mem::size_of::<CookedVertex>() as u64;
+    let index_bytes = u64::from(indices.index_count) * std::mem::size_of::<u32>() as u64;
+    pass.set_vertex_buffer(0, mega.vertex_buffer.slice(mesh.vertex_offset_bytes..mesh.vertex_offset_bytes + vertex_bytes));
+    if let Some(skin) = packet.skin_mesh {
+        pass.set_vertex_buffer(1, mega.skin_vertex_buffer().expect("resident skin stream").slice(skin.byte_range()));
+    }
+    pass.set_index_buffer(mega.index_buffer.slice(indices.index_offset_bytes..indices.index_offset_bytes + index_bytes), wgpu::IndexFormat::Uint32);
+}
+
 pub(crate) struct ShadowPassNode {
     pub(crate) pipelines: Arc<SharedPipelines>,
     pub(crate) views: SceneTextureViews,
     pub(crate) mega: Arc<MegaBuffer>,
+    pub(crate) skin_palette: wgpu::Buffer,
     pub(crate) draws: Arc<Vec<DrawPacket>>,
     pub(crate) shadow_id: GraphResourceId,
     pub(crate) sun_shadows: bool,
@@ -51,6 +64,7 @@ impl ShadowPassNode {
                 wgpu::BindGroupEntry { binding: 1, resource: self.pipelines.objects_buf.as_entire_binding() },
                 wgpu::BindGroupEntry { binding: 2, resource: wgpu::BindingResource::TextureView(&self.views.albedo) },
                 wgpu::BindGroupEntry { binding: 3, resource: wgpu::BindingResource::Sampler(&self.pipelines.mat_sampler) },
+                wgpu::BindGroupEntry { binding: 4, resource: self.skin_palette.as_entire_binding() },
             ],
         });
         let desc = wgpu::RenderPassDescriptor {
@@ -71,24 +85,22 @@ impl ShadowPassNode {
         let clear_encode_us = elapsed_us(clear_started);
         let mut drew = false;
         if draw_casters {
-            let mut current_two_sided = false;
-            pass.set_pipeline(&self.pipelines.shadow_pipeline.raw);
+            let mut current = None;
             pass.set_bind_group(0, &bg, &[]);
             for pkt in self.draws.iter() {
                 if pkt.cast_shadows == 0 || pkt.transparent {
                     continue;
                 }
                 let want_two_sided = pkt.cast_shadows == 2 || pkt.double_sided;
-                let pipeline = if want_two_sided { &self.pipelines.shadow_double_sided_pipeline } else { &self.pipelines.shadow_pipeline };
-                if want_two_sided != current_two_sided {
+                let skinned = pkt.skin_mesh.is_some();
+                let variants = if want_two_sided { &self.pipelines.shadow_double_sided_pipeline } else { &self.pipelines.shadow_pipeline };
+                let pipeline = &variants[usize::from(skinned)];
+                if current != Some((want_two_sided, skinned)) {
                     pass.set_pipeline(&pipeline.raw);
-                    current_two_sided = want_two_sided;
+                    current = Some((want_two_sided, skinned));
                 }
                 let alloc = pkt.mesh;
-                let v_bytes = alloc.vertex_count as u64 * std::mem::size_of::<CookedVertex>() as u64;
-                let i_bytes = alloc.index_count as u64 * std::mem::size_of::<u32>() as u64;
-                pass.set_vertex_buffer(0, self.mega.vertex_buffer.slice(alloc.vertex_offset_bytes..alloc.vertex_offset_bytes + v_bytes));
-                pass.set_index_buffer(self.mega.index_buffer.slice(alloc.index_offset_bytes..alloc.index_offset_bytes + i_bytes), wgpu::IndexFormat::Uint32);
+                bind_mesh_streams(&mut pass, &self.mega, pkt, alloc);
                 drew = true;
                 if draw_mesh(ctx.data, &mut pass, pkt, pipeline, "shadow_caster", SHADOW_BINDINGS, alloc) {
                     break;
@@ -148,6 +160,7 @@ pub(crate) struct ForwardPbrPassNode {
     pub(crate) pipelines: Arc<SharedPipelines>,
     pub(crate) views: SceneTextureViews,
     pub(crate) mega: Arc<MegaBuffer>,
+    pub(crate) skin_palette: wgpu::Buffer,
     pub(crate) draws: Arc<Vec<DrawPacket>>,
     pub(crate) shadow_id: GraphResourceId,
     pub(crate) depth_id: GraphResourceId,
@@ -182,6 +195,7 @@ impl RenderNode<Option<&mut dyn FrameDebug3d>> for ForwardPbrPassNode {
                 wgpu::BindGroupEntry { binding: 10, resource: wgpu::BindingResource::TextureView(&self.views.env_hdr) },
                 wgpu::BindGroupEntry { binding: 11, resource: wgpu::BindingResource::Sampler(&self.pipelines.env_sampler) },
                 wgpu::BindGroupEntry { binding: 12, resource: wgpu::BindingResource::TextureView(&self.pipelines.local_shadow_array_view) },
+                wgpu::BindGroupEntry { binding: 13, resource: self.skin_palette.as_entire_binding() },
             ],
         });
         let desc = wgpu::RenderPassDescriptor {
@@ -216,26 +230,23 @@ impl RenderNode<Option<&mut dyn FrameDebug3d>> for ForwardPbrPassNode {
 
         let mut drew = false;
         'geometry: {
-            let stride = std::mem::size_of::<CookedVertex>() as u64;
+            pass.set_bind_group(0, &bg, &[]);
             if self.debug_mode != 4 {
                 // 1. Opaque & alpha-cutout geometry first (writes depth)
-                let mut current_double = false;
-                pass.set_pipeline(&self.pipelines.pbr_pipeline.raw);
-                pass.set_bind_group(0, &bg, &[]);
+                let mut current = None;
                 for pkt in self.draws.iter() {
                     if pkt.cast_shadows == 3 || pkt.transparent {
                         continue;
                     }
-                    let pipeline = if pkt.double_sided { &self.pipelines.pbr_double_sided_pipeline } else { &self.pipelines.pbr_pipeline };
-                    if pkt.double_sided != current_double {
+                    let skinned = pkt.skin_mesh.is_some();
+                    let variants = if pkt.double_sided { &self.pipelines.pbr_double_sided_pipeline } else { &self.pipelines.pbr_pipeline };
+                    let pipeline = &variants[usize::from(skinned)];
+                    if current != Some((pkt.double_sided, skinned)) {
                         pass.set_pipeline(&pipeline.raw);
-                        current_double = pkt.double_sided;
+                        current = Some((pkt.double_sided, skinned));
                     }
                     let alloc = pkt.mesh;
-                    let v_bytes = alloc.vertex_count as u64 * stride;
-                    let i_bytes = alloc.index_count as u64 * 4;
-                    pass.set_vertex_buffer(0, self.mega.vertex_buffer.slice(alloc.vertex_offset_bytes..alloc.vertex_offset_bytes + v_bytes));
-                    pass.set_index_buffer(self.mega.index_buffer.slice(alloc.index_offset_bytes..alloc.index_offset_bytes + i_bytes), wgpu::IndexFormat::Uint32);
+                    bind_mesh_streams(&mut pass, &self.mega, pkt, alloc);
                     drew = true;
                     if draw_mesh(ctx.data, &mut pass, pkt, pipeline, "pbr_opaque", FORWARD_BINDINGS, alloc) {
                         break 'geometry;
@@ -243,41 +254,41 @@ impl RenderNode<Option<&mut dyn FrameDebug3d>> for ForwardPbrPassNode {
                 }
 
                 // 2. Transparent glass & decals second (alpha-blended, depth test on, depth write off)
-                let mut bound_trans = false;
+                let mut current = None;
                 for pkt in self.draws.iter() {
                     if pkt.cast_shadows == 3 || !pkt.transparent {
                         continue;
                     }
-                    if !bound_trans {
-                        pass.set_pipeline(&self.pipelines.pbr_transparent_pipeline.raw);
-                        pass.set_bind_group(0, &bg, &[]);
-                        bound_trans = true;
+                    let skinned = pkt.skin_mesh.is_some();
+                    let pipeline = &self.pipelines.pbr_transparent_pipeline[usize::from(skinned)];
+                    if current != Some(skinned) {
+                        pass.set_pipeline(&pipeline.raw);
+                        current = Some(skinned);
                     }
                     let alloc = pkt.mesh;
-                    let v_bytes = alloc.vertex_count as u64 * stride;
-                    let i_bytes = alloc.index_count as u64 * 4;
-                    pass.set_vertex_buffer(0, self.mega.vertex_buffer.slice(alloc.vertex_offset_bytes..alloc.vertex_offset_bytes + v_bytes));
-                    pass.set_index_buffer(self.mega.index_buffer.slice(alloc.index_offset_bytes..alloc.index_offset_bytes + i_bytes), wgpu::IndexFormat::Uint32);
+                    bind_mesh_streams(&mut pass, &self.mega, pkt, alloc);
                     drew = true;
-                    if draw_mesh(ctx.data, &mut pass, pkt, &self.pipelines.pbr_transparent_pipeline, "pbr_transparent", FORWARD_BINDINGS, alloc) {
+                    if draw_mesh(ctx.data, &mut pass, pkt, pipeline, "pbr_transparent", FORWARD_BINDINGS, alloc) {
                         break 'geometry;
                     }
                 }
             }
 
             if self.debug_mode == 4 || self.debug_mode == 6 {
-                pass.set_pipeline(&self.pipelines.wire_pipeline.raw);
-                pass.set_bind_group(0, &bg, &[]);
+                let mut current = None;
                 for pkt in self.draws.iter() {
                     if pkt.cast_shadows == 3 || pkt.wire.index_count == 0 {
                         continue;
                     }
-                    let v_bytes = pkt.mesh.vertex_count as u64 * stride;
-                    let w_bytes = pkt.wire.index_count as u64 * 4;
-                    pass.set_vertex_buffer(0, self.mega.vertex_buffer.slice(pkt.mesh.vertex_offset_bytes..pkt.mesh.vertex_offset_bytes + v_bytes));
-                    pass.set_index_buffer(self.mega.index_buffer.slice(pkt.wire.index_offset_bytes..pkt.wire.index_offset_bytes + w_bytes), wgpu::IndexFormat::Uint32);
+                    let skinned = pkt.skin_mesh.is_some();
+                    let pipeline = &self.pipelines.wire_pipeline[usize::from(skinned)];
+                    if current != Some(skinned) {
+                        pass.set_pipeline(&pipeline.raw);
+                        current = Some(skinned);
+                    }
+                    bind_mesh_streams(&mut pass, &self.mega, pkt, pkt.wire);
                     drew = true;
-                    if draw_mesh(ctx.data, &mut pass, pkt, &self.pipelines.wire_pipeline, "wireframe", FORWARD_BINDINGS, pkt.wire) {
+                    if draw_mesh(ctx.data, &mut pass, pkt, pipeline, "wireframe", FORWARD_BINDINGS, pkt.wire) {
                         break 'geometry;
                     }
                 }
