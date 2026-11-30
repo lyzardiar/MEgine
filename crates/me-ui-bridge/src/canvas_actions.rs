@@ -39,19 +39,30 @@ impl ButtonHistory {
         self.count = self.count.saturating_add(1);
         let click = CanvasClick { button, count: self.count };
         let binding = world.get::<UiButton>(button).map(|button| button.on_click.clone()).unwrap_or_default();
-        let mut hierarchy_changed = false;
+        let mut layout_changed = false;
         match &binding {
             ButtonClickBinding::None => {}
             ButtonClickBinding::SetText { target_name, template } => {
                 if let Some(target) = named_target::<UiText>(world, target_name) && let Some(mut text) = world.get_mut::<UiText>(target) {
-                    text.text = template.replace("{clickCount}", &click.count.to_string());
+                    let value = template.replace("{clickCount}", &click.count.to_string());
+                    if text.text != value {
+                        text.text = value;
+                        layout_changed = true;
+                    }
+                }
+            }
+            ButtonClickBinding::SetButtonInteractable { target_name, interactable } => {
+                if let Some(target) = named_target::<UiButton>(world, target_name) && let Some(mut target) = world.get_mut::<UiButton>(target) {
+                    layout_changed = target.interactable != *interactable;
+                    target.interactable = *interactable;
                 }
             }
             ButtonClickBinding::ToggleEntityActive { target_name } => {
                 if let Some(target) = named_target::<SceneName>(world, target_name) {
                     let active = world.get::<SceneActive>(target).is_none_or(|active| active.0);
                     world.entity_mut(target).insert(SceneActive(!active));
-                    hierarchy_changed = true;
+                    me_script::sync_play_session(world);
+                    layout_changed = true;
                 }
             }
             ButtonClickBinding::DemoCounterAndSwapSpriteOrder { counter_text_name, sprite_entity_name, alt_order } => {
@@ -61,12 +72,11 @@ impl ButtonHistory {
         }
         let callback = match &binding { ButtonClickBinding::ScriptCallback { fn_name } => Some(fn_name.as_str()), _ => None };
         let has_slots = world.get::<ScriptComponents>(button).is_some_and(|scripts| !scripts.slots.is_empty());
-        if hierarchy_changed { me_script::sync_play_session(world); }
         if callback.is_some() || has_slots {
             let _ = dispatch_canvas_click(world, button, click.count, callback);
-            hierarchy_changed = true;
+            layout_changed = true;
         }
-        (click, hierarchy_changed)
+        (click, layout_changed)
     }
 
     fn swap_demo_sprite(&mut self, world: &mut World, counter_name: &str, sprite_name: &str, alt_order: i32) {
