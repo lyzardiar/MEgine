@@ -18,6 +18,7 @@ pub(crate) const FOLDS: [&str; 9] = ["Fold_Rect", "Fold_Sprite", "Fold_Canvas", 
 
 pub(crate) fn build(tree: &mut UiTree, app: &App, state: &EditorState, parent: UiNodeId, entity: Entity) {
     crate::inspector_canvas_controls::build(tree, app, state, parent, entity);
+    crate::inspector_standard_controls::build(tree, app, state, parent, entity);
     let world = &app.world;
     if crate::timeline_2d_actions::driven(state, world, entity, &crate::timeline_2d_actions::PROPERTIES) {
         label(tree, parent, "Anim2dDrivenPreview", "● Driven by Timeline Preview", crate::inspector_anim2d::CYAN);

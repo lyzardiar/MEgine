@@ -3039,3 +3039,10 @@ npm run check:asset-meta
 - 定向检查：`cargo check --offline --locked -p me-editor --message-format=short` 退出 0；`cargo test --offline --locked -q -p me-editor standard_control_creation -- --test-threads=1` 退出 0，4 通过、0 失败。覆盖三处创建菜单、Overlay 回退、模板绑定撤销重做、组件补 RectTransform 和重复挂载。
 - 批次待测：在同一集成版本运行 `me-editor --nographics --verify-canvas-standard-controls tmp/docs-artifacts/canvas-standard-controls`，并按 UE 规格执行 `SC-02` 原生桌面走查，核对三处创建菜单、组件重复项、模板在 Scene／Game 的默认呈现与单步撤销重做。
 - 风险与状态：运行时视觉依赖 Slider 派生锚点、Toggle 未勾选图形抑制和 Dropdown 空图标抑制。创建与挂载纳入待批次验收。
+
+## Canvas 标准控件 Inspector、联动编辑与 Hierarchy 微章（`subtask_aaa3d619`）
+
+- 变更集中在 `crates/me-editor/src/inspector_standard_controls.rs`、`inspector_standard_controls/dropdown.rs`、`inspector_standard_control_actions.rs` 及其子模块。接线位于 Inspector、Hierarchy、Canvas 焦点导航及共享拾取、键盘和颜色编辑入口。
+- 快速检查已通过。`cargo check --offline --locked -p me-editor --message-format=short` 退出 0。`cargo test --offline --locked -q -p me-editor <filter>` 分别运行 `standard_inspector`（5 项）、`canvas_control_editor`（4 项）与 `canvas_nav`（4 项），共 13 通过、0 失败。覆盖值域与轴向联动、拖动合并与取消、Toggle 组兜底、自愈与 Missing 重连、Dropdown 列表／索引／标题单次撤销重做、回调参数、状态色和 200 px 命中几何。
+- 同一集成版本待运行 `me-editor --nographics --verify-canvas-standard-controls tmp/docs-artifacts/canvas-standard-controls`，并按 `docs/designs/canvas-standard-controls.md` §6.4 执行 Player 的 `--canvas-event-script` 对照。原生桌面依 `docs/designs/canvas-standard-controls-ue.md` 走查 `SC-03`、`SC-04`、`SC-13`，核对 200 px Inspector、Undo/Redo、删除重连及告警去重。
+- 风险集中在运行态绘制与输入整合。批次验证核对 Slider 的 Scene／Game 预览、Dropdown 空图标绘制抑制与 Play 内禁用后的捕获释放，定向结果见本条。

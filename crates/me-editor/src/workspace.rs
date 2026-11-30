@@ -110,7 +110,7 @@ pub fn build_editor_ui_tree(
         *viewport = body;
         fields.extend(tree.iter().filter_map(|(_, node)| {
             use crate::inspector_canvas_control_actions as canvas;
-            if !settings && matches!(node.kind, WidgetKind::Button { .. }) && (canvas::is_field(&node.name) || canvas::CHECKS.contains(&node.name.as_str())) {
+            if !settings && matches!(node.kind, WidgetKind::Button { .. }) && (canvas::is_field(&node.name) || canvas::is_check(&node.name)) {
                 return Some((node.name.clone(), node.computed_rect));
             }
             let field = node.name.strip_prefix("CanvasEdit_").or_else(|| crate::lighting_2d_actions::input_id(&node.name)).filter(|name| !name.contains("::"))?;

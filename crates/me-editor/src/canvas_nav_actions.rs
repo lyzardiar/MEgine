@@ -7,7 +7,7 @@ use me_app::App;
 use me_ecs::{Entity, ParentEntity, World};
 use me_platform::NavDirection;
 use me_scene::transaction::CanvasComponentEdit as Edit;
-use me_scene::{CanvasEntityBinding, NavigationMode as Mode, RectTransform, RuntimeCanvasEntityBinding as Binding, SceneName, UiButton, UiCanvas, UiInputField, UiNavigation};
+use me_scene::{CanvasEntityBinding, NavigationMode as Mode, RectTransform, RuntimeCanvasEntityBinding as Binding, SceneName, UiButton, UiCanvas, UiDropdown, UiInputField, UiNavigation, UiSlider, UiToggle};
 use me_ui_bridge::CanvasRuntime;
 
 pub(crate) const FOLD: &str = "Fold_UiNavigation";
@@ -81,6 +81,9 @@ pub(crate) fn target_label(world: &World, entity: Entity) -> String {
 
 pub(crate) fn kind(world: &World, entity: Entity) -> Option<&'static str> {
     if world.get::<UiInputField>(entity).is_some() { Some("Input") }
+    else if world.get::<UiSlider>(entity).is_some() { Some("Slider") }
+    else if world.get::<UiToggle>(entity).is_some() { Some("Toggle") }
+    else if world.get::<UiDropdown>(entity).is_some() { Some("Dropdown") }
     else if world.get::<UiButton>(entity).is_some() { Some("Button") }
     else { None }
 }
@@ -88,7 +91,9 @@ pub(crate) fn kind(world: &World, entity: Entity) -> Option<&'static str> {
 pub(crate) fn activity(app: &App, entity: Entity) -> Option<(&'static str, &'static str)> {
     let world = &app.world;
     if !EditorState::is_entity_active(app, entity) { return Some(("Inactive", "is inactive")); }
-    let interactable = world.get::<UiInputField>(entity).map(|v| v.interactable).or_else(|| world.get::<UiButton>(entity).map(|v| v.interactable));
+    let interactable = world.get::<UiInputField>(entity).map(|v| v.interactable)
+        .or_else(|| world.get::<UiSlider>(entity).map(|v| v.interactable)).or_else(|| world.get::<UiToggle>(entity).map(|v| v.interactable))
+        .or_else(|| world.get::<UiDropdown>(entity).map(|v| v.interactable)).or_else(|| world.get::<UiButton>(entity).map(|v| v.interactable));
     if interactable == Some(false) { return Some(("Disabled", "is not interactable")); }
     if world.get::<UiNavigation>(entity).is_some_and(|v| v.mode == Mode::None) { return Some(("Nav:None", "has Navigation Mode = None")); }
     None
@@ -97,7 +102,7 @@ pub(crate) fn activity(app: &App, entity: Entity) -> Option<(&'static str, &'sta
 pub(crate) fn validate(app: &App, owner: Entity, picker: &str, target: Entity) -> Result<(), &'static str> {
     let world = &app.world;
     if target == owner { return Err("Choose a different entity."); }
-    if kind(world, target).is_none() { return Err("Choose a UI Button or InputField."); }
+    if kind(world, target).is_none() { return Err("Choose a selectable Canvas control."); }
     let root = canvas_ancestor(world, target).ok_or("The target has no Canvas.")?;
     if picker == FIRST && root != owner { return Err("Choose a control on this Canvas."); }
     if picker != FIRST && crate::canvas_binding_ui::issue(world, root).is_some() { return Err("The target Canvas has a projection issue."); }
@@ -123,7 +128,7 @@ pub(crate) fn first_issue(app: &App, owner: Entity, binding: Binding) -> Option<
         CanvasEntityBinding::Missing(_) => Some(("was deleted", true)),
         CanvasEntityBinding::Entity(_) => {
             let entity = binding.resolve(&app.world)?;
-            if kind(&app.world, entity).is_none() { Some(("has no UI Button or InputField", false)) }
+            if kind(&app.world, entity).is_none() { Some(("has no selectable Canvas control", false)) }
             else if canvas_ancestor(&app.world, entity) != Some(owner) || entity == owner { Some(("is outside this Canvas's selectable children", false)) }
             else if let Some((_, reason)) = activity(app, entity) { Some((reason, false)) }
             else { unavailable(app, entity).map(|reason| (reason, false)) }

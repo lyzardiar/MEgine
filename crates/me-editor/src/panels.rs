@@ -173,7 +173,7 @@ fn build_hierarchy_section(tree: &mut UiTree, app: &mut App, state: &EditorState
         } else if type_tags == "camera camera2d" { Some(("2D".into(), pk::DIM)) }
         else { None });
         let lighting_badges = crate::lighting_2d_panel::hierarchy_badges(app, state, e, active);
-        nodes.insert(e, HierNode { name, icon, color, active, type_tags, badge, lighting_badges, controls: crate::inspector_canvas_controls::badges(&app.world, e), children: Vec::new() });
+        nodes.insert(e, HierNode { name, icon, color, active, type_tags, badge, lighting_badges, controls: crate::inspector_canvas_controls::badges(&app.world, e).into_iter().chain(crate::inspector_standard_controls::badges(&app.world, e)).collect(), children: Vec::new() });
         match app.world.get::<ParentEntity>(e) {
             Some(p) => parent_of.push((e, p.0)),
             None => roots.push(e),

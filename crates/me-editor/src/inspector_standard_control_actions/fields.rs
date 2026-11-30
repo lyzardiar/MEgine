@@ -1,0 +1,192 @@
+use super::*;
+use me_scene::{BoolValueBinding as Bool, FloatValueBinding as Float, IntValueBinding as Int};
+
+const SLIDER_NUMBERS: [&str; 4] = ["Input_SliderMin", "Input_SliderMax", "Input_SliderValue", "Input_SliderStep"];
+const TEXT_FIELDS: [&str; 11] = ["Input_SliderTarget", "Input_SliderPrefix", "Input_SliderScript", "Input_ToggleTarget", "Input_ToggleOnText",
+    "Input_ToggleOffText", "Input_ToggleScript", "Input_DropdownTarget", "Input_DropdownPrefix", "Input_DropdownScript", "Input_DropdownPlaceholder"];
+
+pub(crate) fn is_field(id: &str) -> bool {
+    SLIDER_NUMBERS.contains(&id) || TEXT_FIELDS.contains(&id)
+        || matches!(id, "Input_SliderDecimals" | "Input_DropdownMaxVisible" | "Input_DropdownItemHeight")
+        || options::option_index(id, "Input_DropdownOptText_").is_some()
+}
+
+pub(crate) fn valid_draft(id: &str, draft: &str) -> bool {
+    if matches!(id, "Input_SliderDecimals" | "Input_DropdownMaxVisible") { return draft.trim().parse::<i64>().is_ok(); }
+    if SLIDER_NUMBERS.contains(&id) || id == "Input_DropdownItemHeight" { return float(draft).is_some(); }
+    true
+}
+
+pub(crate) fn copy_on_input(id: &str) -> bool {
+    SLIDER_NUMBERS.contains(&id) || matches!(id, "Input_SliderDecimals" | "Input_DropdownMaxVisible" | "Input_DropdownItemHeight")
+}
+
+fn float(draft: &str) -> Option<f32> { draft.trim().parse::<f32>().ok().filter(|v| v.is_finite()) }
+
+pub(crate) fn value(world: &World, owner: Entity, id: &str) -> Option<String> {
+    if id.starts_with("Input_Dropdown") {
+        let value = world.get::<UiDropdown>(owner)?;
+        return Some(match (id, &value.on_value_changed) {
+            ("Input_DropdownPlaceholder", _) => value.placeholder_text.clone(),
+            ("Input_DropdownMaxVisible", _) => value.effective_max_visible_items().to_string(),
+            ("Input_DropdownItemHeight", _) => value.effective_item_height().to_string(),
+            ("Input_DropdownTarget", Int::SyncText { target_name, .. }) => target_name.clone(),
+            ("Input_DropdownPrefix", Int::SyncText { prefix, .. }) => prefix.clone(),
+            ("Input_DropdownScript", Int::ScriptCallback { fn_name }) => fn_name.clone(),
+            _ => value.options.get(options::option_index(id, "Input_DropdownOptText_")?)?.text.clone(),
+        });
+    }
+    let (stored, _) = field_edit(world, owner, id, None)?;
+    Some(stored)
+}
+
+pub(crate) fn field_ops(world: &World, owner: Entity, id: &str, draft: &str) -> Option<(&'static str, Vec<SceneOp>)> {
+    if !valid_draft(id, draft) { return None; }
+    let (_, edit) = field_edit(world, owner, id, Some(draft))?;
+    let result = match edit {
+        Edit::Slider(Some(value)) => {
+            let unmodified = world.get::<UiSlider>(owner) == Some(&value);
+            (if SLIDER_NUMBERS.contains(&id) { "Edit Slider Values" } else { "Edit Slider Callback" },
+                if unmodified { Vec::new() } else if SLIDER_NUMBERS.contains(&id) { slider::value_ops(world, owner, value) } else { vec![edit_op(owner, Edit::Slider(Some(value)))] })
+        }
+        Edit::Dropdown(Some(value)) if matches!(id, "Input_DropdownPlaceholder" | "Input_DropdownMaxVisible" | "Input_DropdownItemHeight")
+            || options::option_index(id, "Input_DropdownOptText_").is_some() => ("Edit Dropdown Values", options::edit_ops(world, owner, value)),
+        Edit::Toggle(Some(ref value)) if world.get::<UiToggle>(owner) == Some(value) => ("Edit Toggle Callback", Vec::new()),
+        Edit::Dropdown(Some(ref value)) if world.get::<UiDropdown>(owner) == Some(value) => ("Edit Dropdown Callback", Vec::new()),
+        edit => ("Edit Value Callback", vec![edit_op(owner, edit)]),
+    };
+    Some(result)
+}
+
+pub(crate) fn edit_field(state: &mut EditorState, app: &mut App, owner: Entity, id: &str, draft: &str) -> bool {
+    if !is_field(id) { return false; }
+    if !valid_draft(id, draft) {
+        state.canvas_controls.flash = Some((owner, id.into(), std::time::Instant::now()));
+        return true;
+    }
+    if let Some((label, ops)) = field_ops(&app.world, owner, id, draft) { commit(state, app, label, ops); }
+    true
+}
+
+fn field_edit(world: &World, e: Entity, id: &str, draft: Option<&str>) -> Option<(String, Edit)> {
+    let text = |value: &mut String| {
+        let original = value.clone();
+        if let Some(draft) = draft { *value = draft.into(); }
+        original
+    };
+    let number = |value: &mut f32| {
+        let original = value.to_string();
+        if let Some(draft) = draft.and_then(float) { *value = draft; }
+        original
+    };
+    let integer = |value: u32, max| draft.and_then(|s| s.trim().parse::<i64>().ok()).map_or(value, |v| v.clamp(0, max) as u32);
+    if id.starts_with("Input_Slider") {
+        let mut slider = world.get::<UiSlider>(e)?.clone();
+        let stored = match id {
+            "Input_SliderMin" => number(&mut slider.min_value),
+            "Input_SliderMax" => number(&mut slider.max_value),
+            "Input_SliderValue" => { let mut value = slider.effective_values().effective_value; let old = number(&mut value); if draft.is_some() { slider.value = value; } old }
+            "Input_SliderStep" => number(&mut slider.step_size),
+            _ => match (&mut slider.on_value_changed, id) {
+                (Float::SyncText { target_name, .. } | Float::SetSpriteAlpha { target_name }, "Input_SliderTarget") => text(target_name),
+                (Float::SyncText { prefix, .. }, "Input_SliderPrefix") => text(prefix),
+                (Float::SyncText { decimals, .. }, "Input_SliderDecimals") => { let old = decimals.to_string(); *decimals = integer(u32::from(*decimals), 255) as u8; old }
+                (Float::ScriptCallback { fn_name }, "Input_SliderScript") => text(fn_name),
+                _ => return None,
+            }
+        };
+        return Some((stored, Edit::Slider(Some(slider))));
+    }
+    if id.starts_with("Input_Toggle") {
+        let mut toggle = world.get::<UiToggle>(e)?.clone();
+        let stored = match (&mut toggle.on_value_changed, id) {
+            (Bool::SyncText { target_name, .. } | Bool::SetEntityActive { target_name, .. }, "Input_ToggleTarget") => text(target_name),
+            (Bool::SyncText { on_text, .. }, "Input_ToggleOnText") => text(on_text),
+            (Bool::SyncText { off_text, .. }, "Input_ToggleOffText") => text(off_text),
+            (Bool::ScriptCallback { fn_name }, "Input_ToggleScript") => text(fn_name),
+            _ => return None,
+        };
+        return Some((stored, Edit::Toggle(Some(toggle))));
+    }
+    if !id.starts_with("Input_Dropdown") { return None; }
+    let mut dropdown = world.get::<UiDropdown>(e)?.clone();
+    let stored = match id {
+        "Input_DropdownPlaceholder" => text(&mut dropdown.placeholder_text),
+        "Input_DropdownMaxVisible" => { let old = dropdown.effective_max_visible_items().to_string(); dropdown.max_visible_items = integer(dropdown.max_visible_items, 32); old }
+        "Input_DropdownItemHeight" => { let old = dropdown.effective_item_height().to_string(); number(&mut dropdown.item_height); old }
+        _ => if let Some(i) = options::option_index(id, "Input_DropdownOptText_") { text(&mut dropdown.options.get_mut(i)?.text) } else {
+            match (&mut dropdown.on_value_changed, id) {
+                (Int::SyncText { target_name, .. }, "Input_DropdownTarget") => text(target_name),
+                (Int::SyncText { prefix, .. }, "Input_DropdownPrefix") => text(prefix),
+                (Int::ScriptCallback { fn_name }, "Input_DropdownScript") => text(fn_name),
+                _ => return None,
+            }
+        },
+    };
+    Some((stored, Edit::Dropdown(Some(dropdown))))
+}
+
+pub(super) fn callback_edit(world: &World, e: Entity, id: &str, index: usize) -> Option<Edit> {
+    Some(match id {
+        "Drop_SliderOnChanged" => {
+            let mut value = world.get::<UiSlider>(e)?.clone();
+            if float_choice(&value.on_value_changed) == index { return None; }
+            value.on_value_changed = match index {
+                0 => Float::None,
+                1 => Float::SyncText { target_name: String::new(), prefix: String::new(), decimals: 2 },
+                2 => Float::SetSpriteAlpha { target_name: String::new() },
+                3 => Float::ScriptCallback { fn_name: String::new() },
+                _ => return None,
+            };
+            Edit::Slider(Some(value))
+        }
+        "Drop_ToggleOnChanged" => {
+            let mut value = world.get::<UiToggle>(e)?.clone();
+            if bool_choice(&value.on_value_changed) == index { return None; }
+            value.on_value_changed = match index {
+                0 => Bool::None,
+                1 => Bool::SyncText { target_name: String::new(), on_text: "On".into(), off_text: "Off".into() },
+                2 => Bool::SetEntityActive { target_name: String::new(), invert: false },
+                3 => Bool::ScriptCallback { fn_name: String::new() },
+                _ => return None,
+            };
+            Edit::Toggle(Some(value))
+        }
+        "Drop_DropdownOnChanged" => {
+            let mut value = world.get::<UiDropdown>(e)?.clone();
+            if int_choice(&value.on_value_changed) == index { return None; }
+            value.on_value_changed = match index {
+                0 => Int::None,
+                1 => Int::SyncText { target_name: String::new(), prefix: String::new(), use_option_text: false },
+                2 => Int::ScriptCallback { fn_name: String::new() },
+                _ => return None,
+            };
+            Edit::Dropdown(Some(value))
+        }
+        _ => return None,
+    })
+}
+
+pub(crate) fn float_choice(value: &Float) -> usize {
+    match value { Float::None => 0, Float::SyncText { .. } => 1, Float::SetSpriteAlpha { .. } => 2, Float::ScriptCallback { .. } => 3 }
+}
+pub(crate) fn bool_choice(value: &Bool) -> usize {
+    match value { Bool::None => 0, Bool::SyncText { .. } => 1, Bool::SetEntityActive { .. } => 2, Bool::ScriptCallback { .. } => 3 }
+}
+pub(crate) fn int_choice(value: &Int) -> usize {
+    match value { Int::None => 0, Int::SyncText { .. } => 1, Int::ScriptCallback { .. } => 2 }
+}
+
+pub(super) fn toggle_parameter(state: &mut EditorState, app: &mut App, owner: Entity, name: &str) {
+    let world = &app.world;
+    let edit = if name == "Chk_ToggleInvert" {
+        if let Some(mut value) = world.get::<UiToggle>(owner).cloned() && let Bool::SetEntityActive { invert, .. } = &mut value.on_value_changed {
+            *invert = !*invert;
+            Edit::Toggle(Some(value))
+        } else { return }
+    } else if let Some(mut value) = world.get::<UiDropdown>(owner).cloned() && let Int::SyncText { use_option_text, .. } = &mut value.on_value_changed {
+        *use_option_text = !*use_option_text;
+        Edit::Dropdown(Some(value))
+    } else { return };
+    commit(state, app, "Edit Value Callback", vec![edit_op(owner, edit)]);
+}
