@@ -1,0 +1,242 @@
+//! Shared URP upload and shadow slot selection for PBR local lights.
+
+use crate::pbr_resources::{GpuLocalLight, MAX_LIGHTS, MAX_LOCAL_SHADOWS};
+use crate::{ExtractedPointLight, ExtractedScene, ExtractedSpotLight, PointLightSource, SpotLight};
+use me_base::{Mat4, Vec3};
+use me_ecs::Entity;
+use std::collections::HashMap;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum LocalLightShadowStatus {
+    Assigned(usize),
+    Unassigned,
+    Disabled,
+    AngleLimitExceeded,
+    NotUploaded,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct LocalLightShadowState {
+    pub entity: Entity,
+    pub status: LocalLightShadowStatus,
+}
+
+impl LocalLightShadowState {
+    /// Index into the shared local shadow array, starting at zero.
+    pub fn slot(self) -> Option<usize> {
+        if let LocalLightShadowStatus::Assigned(slot) = self.status { Some(slot) } else { None }
+    }
+}
+
+impl ExtractedScene {
+    /// Shadow allocation for this camera and pipeline, computed by the same plan as the URP draw.
+    /// Only extracted ECS lights have entity states. An inactive or degenerate light is absent.
+    pub fn local_light_shadow_states(&self) -> Vec<LocalLightShadowState> {
+        let plan = LocalLightPlan::new(self);
+        let uploaded: HashMap<_, _> = plan.lights.iter().filter_map(|entry| Some((entry.light.entity()?, entry.slot))).collect();
+        all_lights(self).filter_map(|light| {
+            let entity = light.entity()?;
+            let status = if let Some(Some(slot)) = uploaded.get(&entity) {
+                LocalLightShadowStatus::Assigned(*slot)
+            } else if !light.cast_shadows() {
+                LocalLightShadowStatus::Disabled
+            } else if light.exceeds_shadow_angle() {
+                LocalLightShadowStatus::AngleLimitExceeded
+            } else if !self.pipeline.additional_light_shadows {
+                LocalLightShadowStatus::Disabled
+            } else if uploaded.contains_key(&entity) {
+                LocalLightShadowStatus::Unassigned
+            } else {
+                LocalLightShadowStatus::NotUploaded
+            };
+            Some(LocalLightShadowState { entity, status })
+        }).collect()
+    }
+
+    pub fn local_light_shadow_state(&self, entity: Entity) -> Option<LocalLightShadowState> {
+        self.local_light_shadow_states().into_iter().find(|state| state.entity == entity)
+    }
+}
+
+#[derive(Clone, Copy)]
+enum LocalLight<'a> {
+    Point(&'a ExtractedPointLight, Option<&'a PointLightSource>),
+    Spot(&'a ExtractedSpotLight),
+}
+
+impl LocalLight<'_> {
+    fn entity(self) -> Option<Entity> {
+        match self {
+            Self::Point(_, source) => source.map(|source| source.entity),
+            Self::Spot(light) => Some(light.entity),
+        }
+    }
+
+    fn hierarchy_key(self) -> (u32, u64) {
+        let order = match self {
+            Self::Point(_, source) => source.map_or(u32::MAX, |source| source.hierarchy_order),
+            Self::Spot(light) => light.hierarchy_order,
+        };
+        (order, self.entity().map_or(u64::MAX, Entity::to_bits))
+    }
+
+    fn position(self) -> Vec3 {
+        match self { Self::Point(light, _) => light.position, Self::Spot(light) => light.position }
+    }
+
+    fn intensity(self) -> f32 {
+        match self { Self::Point(light, _) => light.intensity, Self::Spot(light) => light.light.intensity }
+    }
+
+    fn cast_shadows(self) -> bool {
+        match self {
+            Self::Point(_, source) => source.is_none_or(|source| source.cast_shadows),
+            Self::Spot(light) => light.light.cast_shadows,
+        }
+    }
+
+    fn exceeds_shadow_angle(self) -> bool {
+        matches!(self, Self::Spot(light) if light.light.outer_angle_deg > SpotLight::MAX_SHADOW_OUTER_ANGLE_DEG)
+    }
+
+    fn is_point(self) -> bool { matches!(self, Self::Point(..)) }
+
+    fn gpu(self, slot: Option<usize>) -> GpuLocalLight {
+        let slot = slot.map_or(-1.0, |slot| slot as f32);
+        match self {
+            Self::Point(light, _) => GpuLocalLight {
+                pos_range: light.position.extend(light.range).to_array(),
+                color_intensity: light.color.extend(light.intensity).to_array(),
+                dir_scale: [0.0, -1.0, 0.0, 0.0],
+                offset_shadow: [1.0, slot, 0.0, 0.0],
+            },
+            Self::Spot(spot) => {
+                let light = spot.light;
+                let (scale, outer_cos) = cone_parameters(light);
+                GpuLocalLight {
+                    pos_range: spot.position.extend(light.range).to_array(),
+                    color_intensity: [light.color[0], light.color[1], light.color[2], light.intensity],
+                    dir_scale: spot.direction.extend(scale).to_array(),
+                    offset_shadow: [-outer_cos * scale, slot, light.shadow_bias, outer_cos],
+                }
+            }
+        }
+    }
+
+    fn shadow_view_projection(self) -> Mat4 {
+        match self {
+            Self::Point(light, _) => {
+                let target = Vec3::new(light.position.x, light.position.y - 4.0, light.position.z);
+                let view = glam::camera::rh::view::look_at_mat4(light.position, target, Vec3::Z);
+                let proj = glam::camera::rh::proj::directx::perspective(142.0f32.to_radians(), 1.0, 0.55, light.range.clamp(8.0, 22.0));
+                proj * view
+            }
+            Self::Spot(spot) => spot_shadow_view_projection(*spot),
+        }
+    }
+}
+
+fn cone_parameters(light: SpotLight) -> (f32, f32) {
+    let inner_cos = (light.inner_angle_deg.to_radians() * 0.5).cos();
+    let outer_cos = (light.outer_angle_deg.to_radians() * 0.5).cos();
+    let width = inner_cos - outer_cos;
+    // A negative scale represents a hard cutoff, including angles that quantize to one cosine.
+    if width <= 0.0 { return (-1.0, outer_cos); }
+    // Subtract the outer cosine before scaling on the GPU. The actual width keeps narrow cones
+    // fully lit at the inner edge, and upward rounding avoids a one-ulp loss there.
+    let scale = width.recip();
+    (if width * scale < 1.0 { scale.next_up() } else { scale }, outer_cos)
+}
+
+fn spot_shadow_view_projection(spot: ExtractedSpotLight) -> Mat4 {
+    let up = if spot.direction.y.abs() < 0.99 { Vec3::Y } else { Vec3::Z };
+    let view = glam::camera::rh::view::look_at_mat4(Vec3::ZERO, spot.direction, up) * Mat4::from_translation(-spot.position);
+    let light = spot.light;
+    let proj = glam::camera::rh::proj::directx::perspective(light.outer_angle_deg.max(4.0).to_radians(), 1.0, light.shadow_near, light.range);
+    proj * view
+}
+
+fn all_lights(scene: &ExtractedScene) -> impl Iterator<Item = LocalLight<'_>> {
+    scene.point_lights.iter().enumerate().map(|(index, light)| LocalLight::Point(light, scene.point_light_sources.get(index)))
+        .chain(scene.spot_lights.iter().map(LocalLight::Spot))
+}
+
+struct SelectedLight<'a> {
+    light: LocalLight<'a>,
+    slot: Option<usize>,
+}
+
+pub(crate) struct LocalLightPlan<'a> {
+    lights: Vec<SelectedLight<'a>>,
+    pub(crate) shadow_matrices: [Option<Mat4>; MAX_LOCAL_SHADOWS],
+}
+
+impl<'a> LocalLightPlan<'a> {
+    pub(crate) fn new(scene: &'a ExtractedScene) -> Self {
+        let row2 = scene.camera.view.row(2);
+        let forward = Vec3::new(-row2.x, -row2.y, -row2.z).normalize_or_zero();
+        let focus = scene.camera.position + forward * 9.0;
+        let metrics = |light: LocalLight<'_>| {
+            let distance = (light.position() - focus).length().max(0.5);
+            let to_camera = light.position() - scene.camera.position;
+            let in_front = to_camera.dot(forward) / to_camera.length().max(0.5);
+            let view_boost = 0.50 + in_front.clamp(-0.2, 1.0) * 0.50;
+            (distance, in_front, light.intensity() * view_boost / (distance + 2.5))
+        };
+        let mixed = !scene.spot_lights.is_empty();
+        let exceeds_budget = scene.point_lights.len() + scene.spot_lights.len() > MAX_LIGHTS;
+        let lights: Vec<_> = if mixed && exceeds_budget {
+            let mut ranked: Vec<_> = all_lights(scene).map(|light| (metrics(light).2, light)).collect();
+            ranked.sort_by(|(score_a, a), (score_b, b)| score_b.total_cmp(score_a).then_with(|| a.hierarchy_key().cmp(&b.hierarchy_key())));
+            ranked.into_iter().take(MAX_LIGHTS).map(|(_, light)| light).collect()
+        } else {
+            all_lights(scene).take(MAX_LIGHTS).collect()
+        };
+
+        let mut plan = Self {
+            lights: lights.into_iter().map(|light| SelectedLight { light, slot: None }).collect(),
+            shadow_matrices: [None; MAX_LOCAL_SHADOWS],
+        };
+        if !scene.pipeline.additional_light_shadows { return plan; }
+
+        let mut candidates = Vec::new();
+        for (index, entry) in plan.lights.iter().enumerate() {
+            let light = entry.light;
+            if !light.cast_shadows() || light.exceeds_shadow_angle() { continue; }
+            let (distance, in_front, score) = metrics(light);
+            if light.is_point() {
+                if light.intensity() < 6.0 || light.position().y < 1.2
+                    || distance > 40.0 || (in_front < -0.35 && distance > 16.0) { continue; }
+            } else if light.intensity() <= 0.0 {
+                continue;
+            }
+            candidates.push((score, index));
+        }
+        // Stable sorting preserves legacy point-light tie order and the mixed upload ordering.
+        candidates.sort_by(|a, b| b.0.total_cmp(&a.0));
+        let mut chosen_points = Vec::<Vec3>::with_capacity(MAX_LOCAL_SHADOWS);
+        let mut slot = 0;
+        for (_, index) in candidates {
+            let entry = &mut plan.lights[index];
+            let light = entry.light;
+            if light.is_point() {
+                // Coincident spotlights can aim in distinct directions. Deduplicate legacy bulbs.
+                if chosen_points.iter().any(|pos| pos.distance_squared(light.position()) < 0.25) { continue; }
+                chosen_points.push(light.position());
+            }
+            entry.slot = Some(slot);
+            plan.shadow_matrices[slot] = Some(light.shadow_view_projection());
+            slot += 1;
+            if slot == MAX_LOCAL_SHADOWS { break; }
+        }
+        plan
+    }
+
+    pub(crate) fn gpu_lights(&self) -> Vec<GpuLocalLight> {
+        self.lights.iter().map(|entry| entry.light.gpu(entry.slot)).collect()
+    }
+}
+
+#[cfg(test)]
+#[path = "spot_light_tests.rs"]
+mod tests;

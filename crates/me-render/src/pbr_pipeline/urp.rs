@@ -1,12 +1,13 @@
 use super::*;
 use super::frame_debug_3d::FrameDebug3d;
+use crate::local_lights::LocalLightPlan;
 use crate::passes::{
     BloomPyramidPassNode, DrawPacket, ForwardPbrPassNode, PostResolvePassNode, SceneTextureViews,
     ShadowPassNode, SsaoBlurPassNode, SsaoPassNode, ToneMapPassNode,
 };
 use crate::pbr_resources::{
-    FrameGlobals, GpuDrawObject, GpuPointLight, ShadowPassUniform, MAX_DRAWS,
-    MAX_LIGHTS, MAX_LOCAL_SHADOWS, SHADOW_SIZE_SW,
+    FrameGlobals, GpuDrawObject, ShadowPassUniform, MAX_DRAWS, MAX_LOCAL_SHADOWS, SHADOW_SIZE_SW,
+    LOCAL_SHADOW_SIZE_HW, LOCAL_SHADOW_SIZE_SW,
 };
 use crate::pipeline_asset::{AntiAliasingMode, UpscalingFilter};
 use crate::extract::CameraClearFlags;
@@ -102,61 +103,16 @@ impl SceneRenderer {
             bytemuck::bytes_of(&ShadowPassUniform { light_vp: dir_light_vp }),
         );
 
-        // Select up to 8 strongest elevated local lights around the camera's look focus to cast
-        // real 1024x1024 GPU shadows (works identically at street level AND from overhead angles!).
-        let pt_count = scene.point_lights.len().min(MAX_LIGHTS);
-        let look_focus = scene.camera.position + cam_forward * 9.0;
-        let mut local_candidates: Vec<(f32, usize)> = Vec::new();
-        for (idx, pl) in scene.point_lights[..pt_count].iter().enumerate() {
-            if pl.intensity < 6.0 || pl.position.y < 1.2 {
-                continue;
-            }
-            let dist_focus = (pl.position - look_focus).length().max(0.5);
-            let to_cam = pl.position - scene.camera.position;
-            let cam_dist = to_cam.length().max(0.5);
-            let in_front = to_cam.dot(cam_forward) / cam_dist;
-            if dist_focus > 40.0 || (in_front < -0.35 && dist_focus > 16.0) {
-                continue;
-            }
-            let view_boost = 0.50 + in_front.clamp(-0.2, 1.0) * 0.50;
-            let score = pl.intensity * view_boost / (dist_focus + 2.5);
-            local_candidates.push((score, idx));
-        }
-        local_candidates.sort_by(|a, b| b.0.total_cmp(&a.0));
-
+        let local_lights = LocalLightPlan::new(scene);
+        let gpu_lights = local_lights.gpu_lights();
         let mut local_vps = [me_base::Mat4::IDENTITY.to_cols_array_2d(); MAX_LOCAL_SHADOWS];
-        let mut local_indices = [[-1i32; 4]; 2];
-        let mut local_active = [false; MAX_LOCAL_SHADOWS];
-        let mut chosen_pos: Vec<Vec3> = Vec::with_capacity(MAX_LOCAL_SHADOWS);
-        let max_local_slots = if urp.additional_light_shadows { MAX_LOCAL_SHADOWS } else { 0 };
-        for &(_, pl_idx) in &local_candidates {
-            if chosen_pos.len() >= max_local_slots {
-                break;
-            }
-            let pl = scene.point_lights[pl_idx];
-            // Only deduplicate nearly coincident bulbs (< 0.5m) so closely spaced hero key lights
-            // (e.g. Bike_MenuStand + PointLight_027 at 1.69m) BOTH cast real GPU shadows!
-            if chosen_pos.iter().any(|p| p.distance_squared(pl.position) < 0.25) {
-                continue;
-            }
-            let slot = chosen_pos.len();
-            chosen_pos.push(pl.position);
-            let target = Vec3::new(pl.position.x, pl.position.y - 4.0, pl.position.z);
-            let lv = glam::camera::rh::view::look_at_mat4(pl.position, target, Vec3::Z);
-            let lp = glam::camera::rh::proj::directx::perspective(
-                142.0f32.to_radians(),
-                1.0,
-                0.55,
-                pl.range.clamp(8.0, 22.0),
-            );
-            let vp = (lp * lv).to_cols_array_2d();
-            local_vps[slot] = vp;
-            local_indices[slot / 4][slot % 4] = pl_idx as i32;
-            local_active[slot] = true;
+        for (slot, vp) in local_lights.shadow_matrices.iter().enumerate() {
+            let Some(vp) = vp else { continue };
+            local_vps[slot] = vp.to_cols_array_2d();
             self.gpu.queue.write_buffer(
                 &self.pipelines.local_shadow_vp_bufs[slot],
                 0,
-                bytemuck::bytes_of(&ShadowPassUniform { light_vp: vp }),
+                bytemuck::bytes_of(&ShadowPassUniform { light_vp: local_vps[slot] }),
             );
         }
 
@@ -191,7 +147,7 @@ impl SceneRenderer {
                 env.ibl_intensity.clamp(0.04, 4.0),
             ],
             params: [
-                pt_count as u32,
+                gpu_lights.len() as u32,
                 scene.debug_mode as u32,
                 urp.tonemap_mode as u32,
                 u32::from(output_format.is_srgb()),
@@ -210,10 +166,9 @@ impl SceneRenderer {
                 if urp.soft_shadows { urp.shadow_softness.clamp(0.2, 2.0) } else { 0.18 },
                 if urp.anti_aliasing == AntiAliasingMode::FxaaQuality { 1.0 } else { 0.0 },
                 f32::from(solid_clear),
-                0.0,
+                1.0 / if self.gpu.caps.is_software { LOCAL_SHADOW_SIZE_SW } else { LOCAL_SHADOW_SIZE_HW } as f32,
             ],
             local_shadow_vp: local_vps,
-            local_shadow_indices: local_indices,
             clear_srgb: scene.camera.clear_color.map(|channel| channel.clamp(0.0, 1.0)),
         };
         self.gpu.queue.write_buffer(&self.pipelines.globals_buf, 0, bytemuck::bytes_of(&globals));
@@ -252,16 +207,8 @@ impl SceneRenderer {
             self.gpu.queue.write_buffer(&self.pipelines.objects_buf, 0, bytemuck::cast_slice(&gpu_objs));
         }
 
-        let pt_count = scene.point_lights.len().min(MAX_LIGHTS);
-        if pt_count > 0 {
-            let gpu_pts: Vec<GpuPointLight> = scene.point_lights[..pt_count]
-                .iter()
-                .map(|p| GpuPointLight {
-                    pos_range: p.position.extend(p.range).to_array(),
-                    color_intensity: p.color.extend(p.intensity).to_array(),
-                })
-                .collect();
-            self.gpu.queue.write_buffer(&self.pipelines.lights_buf, 0, bytemuck::cast_slice(&gpu_pts));
+        if !gpu_lights.is_empty() {
+            self.gpu.queue.write_buffer(&self.pipelines.lights_buf, 0, bytemuck::cast_slice(&gpu_lights));
         }
 
         let views = SceneTextureViews {
@@ -339,9 +286,7 @@ impl SceneRenderer {
             "shadow_local_depth[4]", "shadow_local_depth[5]", "shadow_local_depth[6]", "shadow_local_depth[7]",
         ];
         let local_shadow_ids = std::array::from_fn(|slot| {
-            if !local_active[slot] {
-                return None;
-            }
+            local_lights.shadow_matrices[slot]?;
             let view = &self.pipelines.local_shadow_layer_views[slot];
             let id = import_view(view, LOCAL_DEPTH_LABELS[slot]);
             ext.insert(id, view);

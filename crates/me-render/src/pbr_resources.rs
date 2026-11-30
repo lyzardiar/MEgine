@@ -36,16 +36,19 @@ pub(crate) struct FrameGlobals {
     pub(crate) urp_params: [f32; 4],
     pub(crate) urp_extra: [f32; 4],
     pub(crate) local_shadow_vp: [[[f32; 4]; 4]; MAX_LOCAL_SHADOWS],
-    pub(crate) local_shadow_indices: [[i32; 4]; 2],
     pub(crate) clear_srgb: [f32; 4],
 }
 
-#[repr(C)]
+#[repr(C, align(16))]
 #[derive(Clone, Copy, Pod, Zeroable)]
-pub(crate) struct GpuPointLight {
+pub(crate) struct GpuLocalLight {
     pub(crate) pos_range: [f32; 4],
     pub(crate) color_intensity: [f32; 4],
+    pub(crate) dir_scale: [f32; 4],
+    pub(crate) offset_shadow: [f32; 4], // angle offset, shadow slot, depth bias, outer cosine
 }
+
+const _: () = assert!(std::mem::size_of::<GpuLocalLight>() == 64);
 
 #[repr(C)]
 #[derive(Clone, Copy, Pod, Zeroable)]
@@ -136,7 +139,7 @@ impl SharedPipelines {
         });
         let lights_buf = gpu.device.create_buffer(&wgpu::BufferDescriptor {
             label: Some("me-render-lights"),
-            size: (MAX_LIGHTS * std::mem::size_of::<GpuPointLight>()) as u64,
+            size: (MAX_LIGHTS * std::mem::size_of::<GpuLocalLight>()) as u64,
             usage: wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::COPY_DST,
             mapped_at_creation: false,
         });

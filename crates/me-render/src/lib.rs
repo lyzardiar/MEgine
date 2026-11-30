@@ -2,6 +2,8 @@
 
 pub mod extract;
 mod extract_lighting_2d;
+mod lights_3d;
+mod local_lights;
 mod lighting_frame_2d;
 mod lighting_frame_debug;
 mod frame_2d;
@@ -35,6 +37,8 @@ pub use extract::{
 };
 pub use frame_2d::{CanvasDraw, CanvasOverlay, Frame2dStats, FrameTarget, World2dDraw};
 pub use frame_camera::FrameCamera;
+pub use lights_3d::{ExtractedSpotLight, PointLightShadows, PointLightSource, SpotLight, spot_light_world_direction};
+pub use local_lights::{LocalLightShadowState, LocalLightShadowStatus};
 pub use extract_lighting_2d::{ExtractedLighting2D, LightingQueries2D, TilemapShadowOutlines2D};
 pub use lighting_frame_2d::{Lighting2DPreview, Lighting2DStats};
 pub use lighting_2d::{Light2D, Light2DIssue, Light2DKind, LightMode2D, ShadowCaster2D, ShadowCaster2DIssue, ShadowShape2D, SortingLayerMask2D, SORTING_LAYERS_2D, sorting_layer_bit, sorting_layer_rank};

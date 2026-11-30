@@ -1,11 +1,12 @@
 //! Incremental ECS -> RenderWorld extraction (`Camera3D`, `MeshRenderer`, lights, `DebugViewMode`).
 
 use crate::pipeline_asset::RenderPipelineAsset;
+use crate::lights_3d::{ExtractedSpotLight, LightingQueries3D, PointLightSource};
 use crate::QuadVisualOverrides2D;
 use crate::sprite_pass::{extract_sprites, ExtractedSprite, SpriteQuery};
 use crate::extract_lighting_2d::{ExtractedLighting2D, LightingQueries2D};
 use crate::tilemap::{ExtractedTilemaps, TilemapQueries};
-use me_base::{Mat4, Vec3, Vec4};
+use me_base::{Mat4, Vec3};
 use me_ecs::{Component, Entity, Query, Res, ResMut, Resource, SceneHierarchy, WorldTransform};
 
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
@@ -355,6 +356,9 @@ pub struct ExtractedScene {
     pub pipeline: RenderPipelineAsset,
     pub dir_light: Option<ExtractedDirLight>,
     pub point_lights: Vec<ExtractedPointLight>,
+    /// Source metadata in the same order as ECS point lights. Standalone fixtures may leave it empty.
+    pub point_light_sources: Vec<PointLightSource>,
+    pub spot_lights: Vec<ExtractedSpotLight>,
     pub draws: Vec<ExtractedMeshDraw>,
     pub sprites: Vec<ExtractedSprite>,
     pub particle_draws_2d: crate::particle_2d_frame::ParticleDrawFrame2D,
@@ -447,6 +451,8 @@ impl ExtractedScene {
                     intensity: 4.2,
                 },
             ],
+            point_light_sources: Vec::new(),
+            spot_lights: Vec::new(),
             sprites: Vec::new(),
             particle_draws_2d: Default::default(),
             tilemaps: ExtractedTilemaps::default(),
@@ -487,8 +493,7 @@ pub fn extract_scene_system(
     pipe: Option<Res<RenderPipelineAsset>>,
     hierarchy: SceneHierarchy,
     q_cams: Query<(Entity, &Camera3D, &WorldTransform)>,
-    q_dir: Query<(&DirectionalLight, &WorldTransform)>,
-    q_pts: Query<(&PointLight, &WorldTransform)>,
+    mut lights_3d: LightingQueries3D,
     q_meshes: Query<(Entity, &MeshRenderer, &WorldTransform)>,
     q_sprites: SpriteQuery,
     visuals: Option<Res<QuadVisualOverrides2D>>,
@@ -504,30 +509,7 @@ pub fn extract_scene_system(
     out.active_camera = active_camera.map(|(entity, ..)| entity);
     out.camera = active_camera.map_or_else(ExtractedCamera::default, |(_, cam, wt)| ExtractedCamera::from_component(cam, wt, aspect));
 
-    out.dir_light = q_dir.iter().next().map(|(dl, wt)| {
-        let m = wt.to_mat4();
-        let d = (m * Vec4::new(0.0, 0.0, -1.0, 0.0)).truncate();
-        let dir = if d.length_squared() < 1e-4 || (d.x.abs() < 1e-3 && d.y.abs() < 1e-3) {
-            Vec3::new(-0.45, -0.82, -0.35).normalize()
-        } else {
-            d.normalize()
-        };
-        ExtractedDirLight {
-            direction: dir,
-            color: Vec3::from_array(dl.color),
-            intensity: if dl.cast_shadows { dl.intensity } else { dl.intensity * 0.9999 },
-        }
-    });
-
-    out.point_lights.clear();
-    for (pl, wt) in &q_pts {
-        out.point_lights.push(ExtractedPointLight {
-            position: wt.translation(),
-            range: pl.range,
-            color: Vec3::from_array(pl.color),
-            intensity: pl.intensity,
-        });
-    }
+    lights_3d.extract(&mut out, &hierarchy);
 
     out.draws.clear();
     for (entity, mr, wt) in &q_meshes {
