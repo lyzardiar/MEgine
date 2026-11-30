@@ -1992,6 +1992,7 @@ dependencies = [
  "bevy_ecs",
  "bytemuck",
  "glam 0.33.12",
+ "me-anim",
  "me-app",
  "me-asset",
  "me-base",

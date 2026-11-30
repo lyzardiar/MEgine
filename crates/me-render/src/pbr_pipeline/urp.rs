@@ -220,8 +220,11 @@ impl SceneRenderer {
 
         let mut gpu_objs = Vec::with_capacity(draw_count);
         let mut packets = Vec::with_capacity(draw_count);
+        let uploaded_matrices = self.skin_palette.upload(&self.gpu, &scene.skin_matrices);
+        self.skin_meshes.begin_view(&scene.draws[..draw_count]);
         for d in &scene.draws[..draw_count] {
             if let Some(&mesh) = self.meshes.get(d.mesh_id as usize) {
+                let (skin_info, skin_mesh) = self.skin_meshes.resolve(d, uploaded_matrices);
                 let wire = self.wire_meshes.get(d.mesh_id as usize).copied().unwrap_or(MeshAllocation {
                     vertex_offset_bytes: 0, vertex_count: 0, index_offset_bytes: 0, index_count: 0,
                 });
@@ -234,6 +237,7 @@ impl SceneRenderer {
                     uv_st: d.uv_scale_offset,
                     flags: d.render_flags,
                     tex_extra: d.tex_extra,
+                    skin_info,
                 });
                 packets.push(DrawPacket {
                     obj_idx,
@@ -242,6 +246,8 @@ impl SceneRenderer {
                     texture_layers: [d.metallic_roughness_model[3], d.emissive[3], d.tex_extra[0], d.tex_extra[1]].map(|layer| layer.round() as u32),
                     mesh,
                     wire,
+                    skin_mesh,
+                    skin_info,
                     cast_shadows: d.render_flags[2].round() as u8,
                     double_sided: d.tex_extra[3] > 0.5,
                     transparent: d.is_transparent(),
@@ -364,6 +370,7 @@ impl SceneRenderer {
                 pipelines: Arc::clone(&self.pipelines),
                 views: views.clone(),
                 mega: Arc::clone(&self.mega_buffer),
+                skin_palette: self.skin_palette.buffer.clone(),
                 draws: Arc::clone(&packets),
                 shadow_id,
                 sun_shadows: scene.dir_light.is_some(),
@@ -376,6 +383,7 @@ impl SceneRenderer {
                 pipelines: Arc::clone(&self.pipelines),
                 views: views.clone(),
                 mega: Arc::clone(&self.mega_buffer),
+                skin_palette: self.skin_palette.buffer.clone(),
                 draws: packets,
                 shadow_id,
                 depth_id,

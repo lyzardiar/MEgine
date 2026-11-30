@@ -51,6 +51,13 @@ Author: MiYu。2026-10-23起执行，规则入口为[AGENTS.md](../AGENTS.md)。
 - 快检 `cargo test --locked -p me-editor frame_debugger_ -- --nocapture` 为 5 通过、0 失败，覆盖三档布局与命中、自动暂停和恢复、附件偏好与重捕、物理像素裁剪、同一 GPU 预览双路贴图。架构和差异检查通过。后台入口在 RX 6800 XT / Vulkan 已走到三档冷态布局、菜单与捕获按钮命中，随后因共享捕获后端未注册退出 1。日志见 `tmp/docs-artifacts/testing-batches/frame-debugger/subtask_5d2093b2/headless.log`。
 - 待集成后按 [UE 验收 §5](designs/frame-debugger-ue.md#5-可复现后台走查步骤与实现后界面验收清单) 运行 `me-editor --nographics --verify-frame-debugger <输出目录>` 与 `--no-gpu-timestamps`，按实际 Pass 地址核验 FD-01～FD-12。关注共享冻结会话接入、非目标实时刷新、浮动层级、128 Pass 无计时尾部和资源重导入。证据写入 `tmp/docs-artifacts/testing-batches/frame-debugger/`。
 
+## 3D GPU 蒙皮渲染（`subtask_5419d8e3`）
+
+- 变更范围为 `crates/me-gpu/src/resources.rs`、`crates/me-render/{Cargo.toml,src,tests/gpu_skinning_3d.rs}` 与 `Cargo.lock`。静态几何使用 48 B 的 Slot 0，蒙皮几何增加 24 B 的 Slot 1，所有 3D 绘制通道从同一帧级调色板读姿态。
+- 定向命令为 `cargo check --locked -p me-gpu -p me-render --all-targets`、`cargo test --locked -p me-render --lib frame_debug_3d_truncates_live_gpu_passes_and_preserves_final_color -- --nocapture` 和 `cargo test --locked -p me-render --test gpu_skinning_3d -- --nocapture`。设置 `ME_REQUIRE_HARDWARE_GPU=1` 要求硬件适配器，`ME_SKIN_CAPTURE_DIR` 指定本地读回目录。
+- RX 6800 XT / Vulkan 定向通过。Mesh #6 共享 768 B Slot 1，双实例切片为 `[1..3)` 和 `[3..5)`。主深度、方向光深度、首层局部光深度分别有 5751、269、427 个有效变化像素，八层局部光均编码蒙皮 Draw。非均匀缩放法线与 CPU 真值在 3 色阶容差内零差异。禁用回退画面与 F0 逐像素一致，短调色板、缺调色板和越限实例走 Slot 0。切场清除查找键、流游标和实例遥测。产物位于 `tmp/docs-artifacts/testing-batches/gpu-skinning-3d/subtask_5419d8e3/`。
+- 待集成批次用正式 `TwoJointBar` / `MultiInstance` 按规格跑 Editor／Player 双端、保存重开、Play/Stop、无效权重静态回退与启动拒绝、Sun Temple / Bistro 回归。定向夹具按各世界点实际重投影，新增阴影探测点使用无遮挡接收面 `(409,191)`。基线方向光通道名为 `shadow_csm`，当前生成单张方向光深度图，显卡结果以实际通道为准。
+
 ## 当前批次 B001
 
 - 计数起点：`f90ccb1ac6fede47ff1b7a4909ecc93babed7d95`之后的新功能／修复任务。

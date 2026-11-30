@@ -109,6 +109,8 @@ pub struct DebugMeshDraw {
     pub triangle_count: u32,
     pub vertex_offset_bytes: u64,
     pub index_offset_bytes: u64,
+    pub skin_stream_offset_bytes: Option<u64>,
+    pub skin_info: [u32; 4],
     pub double_sided: bool,
     pub transparent: bool,
     /// Albedo, normal, ORM and emissive layers of the bound material texture arrays.
