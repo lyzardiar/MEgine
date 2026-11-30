@@ -2722,6 +2722,13 @@ Windows RX 6800 XT／Vulkan，动画抓图目标为 sRGB、DPI 1。证据位于 
 证据汇总 `tmp/docs-artifacts/testing-batches/canvas-auto-layout/task_ef8c85c1/receipt.md`。最终双端运行位于 `tmp/task-ef8c85c1-integration/tmp/docs-artifacts/testing-batches/canvas-auto-layout/14be9b432b0d4625a130ea00b51443bf/`。GPU 为 RX 6800 XT／Vulkan。定向离屏已完成。原生窗口拖拽、物理键鼠、跨屏 DPI 及其他显卡待批次验证。
 
 
+## Canvas 文本固有尺寸（`subtask_daf037d8`）
+
+- 变更位于 `crates/me-ui/src/text.rs` 和 `crates/me-ui/src/text/canvas_tests.rs`。普通文本的逻辑测量与绘制共用字体回退、行高、折行参数和整形缓存。
+- F3 夹具使用 `Short note` 和 `Calm waves roll past quiet shores as ocean winds chase white clouds.`，字体大小 16，行高倍率 1.25。短文 1 行，长文在 260／140 px 分别为 2／4 行，单行高 20 px。
+- 快速检查已通过。`cargo test --locked -q -p me-ui --lib` 共 38 通过、0 失败，覆盖空文本、连续及末尾换行、窄宽折行、离屏字形行数和缓存复用。`python scripts/check-arch.py` 通过。
+- 待与内容自适应功能一起验证。按 [UE F3](designs/canvas-content-fit-ue.md#6-逐项走查验收步骤f1f11) 执行 `me-editor --nographics --verify-canvas-content-fit <out>` 与 `me-player --canvas-event-script`，核对 Inspector 读数、运行时矩形、裁剪及命中。缩放回归需覆盖 Overlay 传入目标像素字号和对齐后宽度时的折行临界值与行高下限。
+
 ## Frame Debugger 双端集成与即时验收（`task_9dfcc2c0`）
 
 固定代码候选 `582c67b`，基线 `79e73c4`。Windows，AMD Radeon RX 6800 XT／Vulkan，Rust 1.100.1，Debug。复用了 `9696bb7` 的 Editor 后端及 `3924615` 的 Player 离屏入口，结合 `04a8791` 的图集冻结与预览视图校验。以 `13ef817` 核对实际 2D Draw 编码点、分页和混合提交，复用已接入冻结会话且带来源信息的 2D 路径。硬件查询从 `a0b2a9c` 纳入 `8b3e5ec`。修复 Vulkan 读回时，在各渲染提交内解析查询，随后独立提交复制到双缓冲 staging。该复制属于调试读回，报告按渲染提交和实际 Pass 编号。工作区同期 Editor 后台验证与时间戳草稿已逐项核对。
