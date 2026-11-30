@@ -194,6 +194,7 @@ fn verify_cancel_and_refresh(editor: &mut Verification, path: &Path, key: Sprite
     assert!(!editor.state.sprite_drop_hint);
     assert_eq!(undo_count(editor), transactions + 1);
     assert_eq!(editor.state.undo(&mut editor.app).as_deref(), Some("Create Sprite"));
+    select_entity(editor, "World Panel");
     println!("UA-03: secondary button events leave the left drag and its single drop transaction intact");
     editor.pointer(source, ElementState::Pressed);
     editor.move_cursor(scene);
