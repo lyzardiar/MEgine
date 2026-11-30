@@ -19,6 +19,7 @@ impl EditorState {
     pub fn select_entity(&mut self, entity: Option<me_ecs::Entity>, app: &App) {
         if matches!(self.focus_panel, crate::state::FocusPanel::Scene | crate::state::FocusPanel::Hierarchy) { self.rule_tile.show_inspector = false; }
         if self.selected != entity {
+            crate::inspector_sorting_group::actions::selection_changed(self);
             crate::inspector_particle_2d::on_selection(self);
             crate::lighting_2d_input::clear_selection(self);
         }

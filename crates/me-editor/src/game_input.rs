@@ -299,8 +299,12 @@ impl crate::NativeEditorRunner {
         if let Some(window) = &self.window {
             let request = self.app.world.resource::<CanvasRuntime>().nav_ime_request(&self.app.world);
             let cursor = [self.cursor_phys.0 as f32, self.cursor_phys.1 as f32];
-            let rule_tile_anchor = self.last_tree.as_ref().and_then(|tree| crate::rule_tile_ui::ime_anchor(tree, &self.editor_state));
-            self.editor_state.sync_game_text_window(window, &self.app, cursor, request, rule_tile_anchor);
+            let editor_anchor = self.last_tree.as_ref().and_then(|tree| {
+                if self.editor_state.open_menu == crate::state::OpenMenu::AddComponent {
+                    crate::workspace::find_rect(tree, crate::component_search::INPUT).map(|rect| [rect.x, rect.y, rect.width, rect.height])
+                } else { crate::rule_tile_ui::ime_anchor(tree, &self.editor_state) }
+            });
+            self.editor_state.sync_game_text_window(window, &self.app, cursor, request, editor_anchor);
         }
     }
 }

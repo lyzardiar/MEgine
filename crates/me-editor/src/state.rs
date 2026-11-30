@@ -129,6 +129,8 @@ pub struct EditorState {
     pub(crate) scene_lighting_2d: bool,
     pub(crate) lighting_gizmo: crate::lighting_2d_gizmos::State,
     pub(crate) lighting_slider: Option<(me_ecs::Entity, me_render::Light2D)>,
+    pub(crate) sorting_group: crate::inspector_sorting_group::actions::Authoring,
+    pub(crate) component_search: crate::component_search::Search,
     pub(crate) lighting_number: Option<crate::lighting_2d_actions::NumberDrag>,
     pub(crate) lighting_poly_scroll: f32,
     pub(crate) lighting_gizmo_cursor: [f32; 2],
@@ -351,6 +353,8 @@ impl EditorState {
             scene_lighting_2d: true,
             lighting_gizmo: Default::default(),
             lighting_slider: None,
+            sorting_group: Default::default(),
+            component_search: Default::default(),
             lighting_number: None,
             lighting_poly_scroll: 0.0,
             lighting_gizmo_cursor: [0.0; 2],
@@ -564,6 +568,8 @@ impl EditorState {
     pub fn close_menus(&mut self) {
         crate::rule_tile_actions::finish_tint(self);
         self.tile_brush.menu_open = false;
+        if self.open_menu == OpenMenu::AddComponent { self.ime_preedit.clear(); }
+        self.component_search = Default::default();
         self.open_menu = OpenMenu::None;
         self.rule_tile.picker_anchor = None;
         self.script_ui.popup = None;

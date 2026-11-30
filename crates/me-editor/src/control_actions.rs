@@ -107,6 +107,7 @@ pub fn handle_unity_command(
     mut renderer: Option<&mut SceneRenderer>,
 ) -> bool {
     if crate::script_debug_ui::command(state, name) { return true; }
+    if name == crate::component_search::INPUT || crate::inspector_sorting_group::actions::command(name, state, app) { return true; }
     if crate::rule_tile_actions::command(name, state, app) || crate::lighting_2d_actions::command(name, state, app) { return true; }
     if crate::inspector_particle_2d::handle(name, state, app) || crate::tile_palette::command(name, state, app)
         || crate::inspector_tilemap::command(name, state, app)

@@ -14,7 +14,7 @@ use me_ui::icons::lucide as ic;
 use me_ui::rect_layout::{CanvasRect, CanvasViewport};
 use me_ui::{Align, FlexDir, FontKind, TextAlign, UiNodeId, UiRect, UiStyle, UiTree, WidgetKind};
 
-pub(crate) const FOLDS: [&str; 10] = ["Fold_Rect", "Fold_Sprite", "Fold_Canvas", "Fold_CanvasScaler", "Fold_UiImage", "Fold_UiText", "Fold_UiButton", "Fold_PixelPerfect2D", crate::canvas_nav_actions::FOLD, crate::inspector_canvas_group_actions::FOLD];
+pub(crate) const FOLDS: [&str; 11] = ["Fold_Rect", "Fold_Sprite", "Fold_Canvas", "Fold_CanvasScaler", "Fold_UiImage", "Fold_UiText", "Fold_UiButton", "Fold_PixelPerfect2D", crate::canvas_nav_actions::FOLD, crate::inspector_canvas_group_actions::FOLD, crate::inspector_sorting_group::FOLD];
 
 pub(crate) fn build(tree: &mut UiTree, app: &App, state: &EditorState, parent: UiNodeId, entity: Entity) {
     let world = &app.world;
@@ -55,11 +55,13 @@ pub(crate) fn build(tree: &mut UiTree, app: &App, state: &EditorState, parent: U
         swatch(tree, state, body, "OpenColor_Sprite", "Color", sprite.color);
         checkbox_row(tree, body, "SpriteFlipXToggle", "Flip X", sprite.flip_x);
         checkbox_row(tree, body, "SpriteFlipYToggle", "Flip Y", sprite.flip_y);
-        picker(tree, state, body, "SortingLayerPickBtn", "Sorting Layer", &sprite.sorting_layer);
-        let row = field(tree, state, body, "OrderInLayer", "Order in Layer", &sprite.order_in_layer.to_string(), 24.0);
+        let width = crate::insp_widgets::inspector_available_width(tree, body);
+        let (layer, order) = crate::inspector_sorting_group::renderer_scope(tree, state, body, world, entity, (&sprite.sorting_layer, sprite.order_in_layer), width);
+        picker(tree, state, body, "SortingLayerPickBtn", layer, &sprite.sorting_layer);
+        let row = field(tree, state, body, "OrderInLayer", order, &sprite.order_in_layer.to_string(), 24.0);
         action(tree, state, row, "OrderDecBtn", "−");
         action(tree, state, row, "OrderIncBtn", "+");
-        crate::inspector_lighting_2d::renderer_mode(tree, app, state, body, sprite);
+        crate::inspector_lighting_2d::renderer_mode(tree, app, state, body, entity, sprite);
         picker(tree, state, body, "SpriteDrawModePickBtn", "Draw Mode", &format!("{:?}", sprite.draw_mode));
         if sprite.draw_mode != SpriteDrawMode::Simple {
             let [x, y] = sprite.size.map_or([String::new(), String::new()], |size| size.map(fmt_num));

@@ -379,7 +379,7 @@ fn lighting_2d_zero_light_and_black_base_have_separate_status() {
     let status = |app: &App, state: &EditorState| {
         let mut tree = UiTree::new();
         let body = tree.spawn("test", me_ui::WidgetKind::Panel, me_ui::UiStyle { width: Some(200.0), ..Default::default() });
-        crate::inspector_lighting_2d::renderer_mode(&mut tree, app, state, body, app.world.get::<SpriteRenderer>(sprite).unwrap());
+        crate::inspector_lighting_2d::renderer_mode(&mut tree, app, state, body, sprite, app.world.get::<SpriteRenderer>(sprite).unwrap());
         tree.iter().filter_map(|(_, node)| match &node.kind {
             me_ui::WidgetKind::Label { text, .. } if node.name.starts_with("Renderer2dStatus::") => Some(text.as_str()), _ => None,
         }).collect::<Vec<_>>().join(" ")

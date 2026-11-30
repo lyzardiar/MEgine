@@ -12,6 +12,7 @@ use me_ui::icons::lucide as ic;
 pub(crate) fn sprite_menu(playing: bool) -> MenuEntry {
     let mut entries = vec![item("CreateSpriteBtn", Some(ic::IMAGE), "Sprite", ""),
         item_ex("CreateTilemapBtn", Some(ic::LAYOUT_GRID), "Tilemap", "", !playing, false)];
+    entries.push(item_ex(crate::inspector_sorting_group::actions::CREATE, Some(ic::LAYERS), "Sorting Group", if playing { "Read-only while playing" } else { "" }, !playing, false));
     entries.push(crate::particle_2d_ops::creation_entry(playing));
     entries.extend(crate::physics_2d::creation_entries(playing));
     entries.push(item("Create_ShadowCaster2D", Some(ic::SQUARE), "Shadow Caster 2D", ""));
@@ -68,6 +69,7 @@ pub(crate) fn component_entries(app: &App, entity: Option<Entity>, enabled: bool
     [
         submenu("comp-render-2d", Some(ic::IMAGE), "Rendering 2D", {
             let mut entries = vec![entry("Sprite Renderer", "Add2D_Sprite", ic::IMAGE)];
+            entries.push(crate::inspector_sorting_group::actions::add_entry(&app.world, group_target, state.is_playing, group_editable));
             entries.extend(crate::lighting_2d_actions::component_entries(&app.world, entity));
             entries
         }),

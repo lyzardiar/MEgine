@@ -60,6 +60,7 @@ impl EditorState {
 
     pub(crate) fn enter_play_mode_with(&mut self, app: &mut App, start_scripts: impl FnOnce(&mut Self, &mut App, me_script::ScriptSessionOptions) -> Result<(), me_script::ScriptSessionStartError>) -> f64 {
         if self.is_playing { return 0.0; }
+        crate::inspector_sorting_group::actions::cancel(self, app);
         crate::inspector_canvas_group_actions::AlphaDragSession::cancel(self, app);
         self.rule_tile.play_inspector = self.rule_tile.show_inspector;
         self.rule_tile.play_brush = crate::tile_palette::rule_play_brush(self);
@@ -159,6 +160,7 @@ impl EditorState {
     }
 
     pub fn exit_play_mode(&mut self, app: &mut App) -> f64 {
+        crate::inspector_sorting_group::actions::cancel(self, app);
         crate::inspector_canvas_group_actions::AlphaDragSession::cancel(self, app);
         self.tile_brush.deactivate("Stop");
         if !self.is_playing {
@@ -224,6 +226,7 @@ impl EditorState {
     }
 
     pub fn commit_tx(&mut self, app: &mut App, batch: TransactionBatch) -> Option<Vec<Entity>> {
+        crate::inspector_sorting_group::actions::cancel(self, app);
         let label = batch.label.clone();
         let mut log = app.world.remove_resource::<TransactionLog>()?;
         let res = log.apply(&mut app.world, batch);

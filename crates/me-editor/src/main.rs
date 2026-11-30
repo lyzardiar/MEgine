@@ -67,6 +67,8 @@ mod lighting_2d_actions;
 mod lighting_2d_gizmos;
 mod lighting_2d_geometry;
 mod lighting_2d_input;
+mod inspector_sorting_group;
+mod component_search;
 mod lighting_2d_panel;
 #[cfg(test)]
 mod lighting_2d_tests;
@@ -331,6 +333,7 @@ impl NativeEditorRunner {
             }
             WindowEvent::ModifiersChanged(mods) => {
                 self.controls.modifiers = mods.state();
+                self.editor_state.sorting_group.modifiers = [mods.state().shift_key(), mods.state().alt_key()];
                 if self.editor_state.game_capture_owned() { self.editor_state.game_input.platform.modifiers = me_platform::Modifiers::from_winit(mods.state()); }
             }
             WindowEvent::CursorMoved { position, .. } => {
@@ -342,7 +345,8 @@ impl NativeEditorRunner {
                     Some(ResizeDirection::NorthEast | ResizeDirection::SouthWest) => CursorIcon::NeswResize,
                     None => {
                         let over = self.last_tree.as_ref().map(|t| hover_name(t, position.x as f32, position.y as f32)).unwrap_or_default();
-                        if let Some(sp) = over.strip_prefix("DockSplit_") {
+                        if over == "SortingGroupOrderScrub" || inspector_sorting_group::actions::dragging(&self.editor_state) { CursorIcon::EwResize }
+                        else if let Some(sp) = over.strip_prefix("DockSplit_") {
                             let is_h = self
                                 .editor_state
                                 .dock_split_rects
@@ -384,6 +388,7 @@ impl NativeEditorRunner {
                 let renderer = self.compositor.as_mut().map(|c| &mut c.scene_renderer);
                 if !is_synthetic || !self.editor_state.game_capture_owned() {
                     self.controls.handle_key_event(&event, &mut self.editor_state, &mut self.app, renderer);
+                    inspector_sorting_group::actions::cancel_stale(&mut self.editor_state, &mut self.app);
                 }
                 self.editor_state.flush_game_pointer(&mut self.app);
             }
@@ -402,11 +407,13 @@ impl NativeEditorRunner {
                 if let Some(tree) = &self.last_tree {
                     let renderer = self.compositor.as_mut().map(|c| &mut c.scene_renderer);
                     self.controls.handle_mouse_button(button, state, tree, &mut self.editor_state, &mut self.app, renderer);
+                    inspector_sorting_group::actions::cancel_stale(&mut self.editor_state, &mut self.app);
                 }
                 self.editor_state.flush_game_pointer(&mut self.app);
                 self.apply_window_action(event_loop);
             }
             WindowEvent::RedrawRequested => {
+                inspector_sorting_group::actions::cancel_stale(&mut self.editor_state, &mut self.app);
                 let gamepads = self.gamepads.poll();
                 if self.window.as_ref().is_some_and(|window| {
                     let size = window.inner_size();

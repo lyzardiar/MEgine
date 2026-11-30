@@ -31,14 +31,15 @@ pub(crate) fn build(tree: &mut UiTree, app: &App, state: &EditorState, parent: U
         && let Some(body) = section(tree, state, parent, TILEMAP_FOLD, "Tilemap", ic::LAYERS, pk::IC_CANVAS)
     {
         checkbox_row(tree, body, readonly("TilemapEnabledToggle", disabled), "Enabled", tilemap.enabled);
-        picker(tree, state, body, readonly("TilemapSortingLayerPickBtn", disabled), "Sorting Layer", &tilemap.sorting_layer);
-        let row = field(tree, state, body, readonly("TilemapOrder", disabled), "Order in Layer", &tilemap.order_in_layer.to_string(), 24.0);
+        let (layer, order) = crate::inspector_sorting_group::renderer_scope(tree, state, body, world, entity, (&tilemap.sorting_layer, tilemap.order_in_layer), width);
+        picker(tree, state, body, readonly("TilemapSortingLayerPickBtn", disabled), layer, &tilemap.sorting_layer);
+        let row = field(tree, state, body, readonly("TilemapOrder", disabled), order, &tilemap.order_in_layer.to_string(), 24.0);
         if !disabled && width >= 285.0 {
             action(tree, state, row, "TilemapOrderDecBtn", "−");
             action(tree, state, row, "TilemapOrderIncBtn", "+");
         }
         let lit = world.get::<LightMode2D>(entity).is_none_or(LightMode2D::is_lit);
-        crate::inspector_lighting_2d::light_mode(tree, app, state, body, "Seg_TilemapLightMode", &tilemap.sorting_layer, lit, !disabled);
+        crate::inspector_lighting_2d::light_mode(tree, app, state, body, "Seg_TilemapLightMode", &tilemap.sorting_layer, lit, !disabled, crate::inspector_sorting_group::light_root(world, entity));
         swatch(tree, state, body, readonly("OpenColor_Tilemap", disabled), "Color", tilemap.color);
         summary(tree, body, "TilemapCells", &format!("{} cells", tilemap.occupied_count()), width, pk::MUTED);
         summary(tree, body, "TilemapTransformPolicy", "Layer uses identity local Transform. Move, rotate or scale its Grid.", width, pk::MUTED);

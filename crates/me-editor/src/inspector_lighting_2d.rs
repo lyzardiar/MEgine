@@ -27,19 +27,22 @@ pub(crate) fn build(tree: &mut UiTree, app: &App, state: &EditorState, parent: U
     }
 }
 
-pub(crate) fn renderer_mode(tree: &mut UiTree, app: &App, state: &EditorState, body: UiNodeId, sprite: &SpriteRenderer) {
-    if (sprite.sprite_guid.is_some() || !sprite.sprite_path.is_empty() || sprite.sprite_slice_id != 0)
-        && state.missing_sprite_references.contains(&(sprite.sprite_guid, sprite.sprite_path.clone(), sprite.sprite_slice_id))
-    { note(tree, body, "Renderer2dMissing", "Missing Sprite · diagnostic checker stays Unlit", pk::PINK); }
-    light_mode(tree, app, state, body, "Seg_Renderer2dLightMode", &sprite.sorting_layer, sprite.light_mode.is_lit(), true);
+pub(crate) fn renderer_mode(tree: &mut UiTree, app: &App, state: &EditorState, body: UiNodeId, entity: Entity, sprite: &SpriteRenderer) {
+    let missing = (sprite.sprite_guid.is_some() || !sprite.sprite_path.is_empty() || sprite.sprite_slice_id != 0)
+        && state.missing_sprite_references.contains(&(sprite.sprite_guid, sprite.sprite_path.clone(), sprite.sprite_slice_id));
+    if missing { note(tree, body, "Renderer2dMissing", "Missing Sprite · diagnostic checker stays Unlit", pk::PINK); }
+    light_mode(tree, app, state, body, "Seg_Renderer2dLightMode", &sprite.sorting_layer, sprite.light_mode.is_lit(), true,
+        (!missing).then(|| crate::inspector_sorting_group::light_root(&app.world, entity)).flatten());
 }
 
-pub(crate) fn light_mode(tree: &mut UiTree, app: &App, state: &EditorState, body: UiNodeId, id: &str, sorting_layer: &str, lit: bool, enabled: bool) {
+pub(crate) fn light_mode(tree: &mut UiTree, app: &App, state: &EditorState, body: UiNodeId, id: &str, sorting_layer: &str, lit: bool, enabled: bool, root: Option<(String, &str)>) {
     let row = property(tree, body, id, "Light Mode");
     button(tree, state, row, &format!("{id}_Lit"), "Lit", lit, pk::PINK, enabled);
     button(tree, state, row, &format!("{id}_Unlit"), "Unlit", !lit, pk::PINK, enabled);
     if !lit { return; }
+    let sorting_layer = root.as_ref().map_or(sorting_layer, |(_, layer)| *layer);
     let active: Vec<_> = actions::lights(&app.world).filter(|(e, l)| actions::active(app, *e, l)).collect();
+    if let Some((name, _)) = root { note(tree, body, &format!("{id}::root"), &format!("Lit via root SortingGroup '{name}' (layer '{sorting_layer}')."), if active.is_empty() { pk::WARN } else { pk::INFO }); }
     if active.is_empty() {
         note(tree, body, "Renderer2dStatus", "Zero-Light Passthrough active: renders at 100% albedo until a Light 2D is enabled.", pk::MUTED);
     } else {

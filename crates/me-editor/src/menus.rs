@@ -429,17 +429,20 @@ pub fn attach_active_popover(
     } else {
         find_rect(tree, anchor).unwrap_or(UiRect { x: 100.0, y: TITLE_H, width: 0.0, height: 0.0 })
     };
-    menu_popover(tree, state, root, [r.x, r.y, r.width, r.height], [win_w, win_h], &entries);
+    let search_focus = crate::component_search::focused(state, app);
+    let entries = if state.open_menu == OpenMenu::AddComponent { crate::component_search::entries(state, entries) } else { entries };
+    menu_popover(tree, state, root, [r.x, r.y, r.width, r.height], [win_w, win_h], &entries, search_focus.as_deref());
 }
 
-fn build_component_menu_tree(state: &EditorState, app: &App, enabled: bool) -> Vec<MenuEntry> {
+pub(crate) fn build_component_menu_tree(state: &EditorState, app: &App, enabled: bool) -> Vec<MenuEntry> {
     let scripts = crate::inspector_panel::script_input::menu_entry(state, app);
     let from_inspector = state.open_menu == OpenMenu::AddComponent;
     let target = if from_inspector { state.inspected_entity() } else { state.selected };
     let command = if from_inspector { "InspAddParticle2D" } else { crate::particle_2d_ops::ATTACH };
     let effects = crate::particle_2d_ops::component_menu(state, app, target, command);
     if !enabled {
-        return vec![scripts, crate::physics_2d::component_menu(state, app), effects, item_ex("AddComp_Mesh", Some(ic::HEXAGON), "Select a GameObject first", "", false, false)];
+        return vec![scripts, crate::physics_2d::component_menu(state, app), effects, item_ex("AddComp_Mesh", Some(ic::HEXAGON), "Select a GameObject", "", false, false),
+            submenu("comp-render-2d", Some(ic::IMAGE), "Rendering 2D", vec![crate::inspector_sorting_group::actions::add_entry(&app.world, target, state.is_playing, false)])];
     }
     let mut entries = vec![
         scripts,

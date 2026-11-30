@@ -12,6 +12,7 @@ use winit::window::Window;
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum TextOwner {
     Editor(FocusedInput),
+    ComponentSearch,
     Game(Entity),
 }
 
@@ -61,6 +62,7 @@ impl EditorState {
         if self.game_captured() {
             return request.allowed.then(|| app.world.resource::<CanvasRuntime>().focused_input()).flatten().map(TextOwner::Game);
         }
+        if self.open_menu == crate::state::OpenMenu::AddComponent { return Some(TextOwner::ComponentSearch); }
         (self.focused_input != FocusedInput::None).then_some(TextOwner::Editor(self.focused_input))
     }
 
@@ -100,7 +102,7 @@ impl EditorState {
                     Ime::Enabled => unreachable!(),
                 }
             }
-            Some(TextOwner::Editor(_)) => match event {
+            Some(TextOwner::Editor(_) | TextOwner::ComponentSearch) => match event {
                 Ime::Preedit(text, _) => self.ime_preedit = text,
                 Ime::Commit(text) => crate::keyboard::handle_ime_commit(self, &text),
                 Ime::Disabled => self.ime_preedit.clear(),
@@ -138,8 +140,8 @@ impl EditorState {
         }
         let physical = match owner {
             Some(TextOwner::Game(_)) => request.cursor_area_px,
-            Some(TextOwner::Editor(_)) if editor_anchor.is_some() => editor_anchor,
-            Some(TextOwner::Editor(_)) if changed => Some([cursor[0], cursor[1], 0.0, 0.0]),
+            Some(TextOwner::Editor(_) | TextOwner::ComponentSearch) if editor_anchor.is_some() => editor_anchor,
+            Some(TextOwner::Editor(_) | TextOwner::ComponentSearch) if changed => Some([cursor[0], cursor[1], 0.0, 0.0]),
             _ => return,
         };
         let caret = physical.map(|area| logical_candidate_area(area, window.scale_factor()));

@@ -3845,3 +3845,13 @@ git diff --cached --check
   3. **`DESK-CG-03` 实体手柄在 `blocks_raycasts = false` 下的 `Slider / Dropdown` 操作（`XInput`／DualSense 轮询与 `C12..C29` 合成回放已验证，待接入实体手柄的独立会话实测）**：本机当前无物理 Xbox／DualSense 控制器连接，待连接实体硬件后在前台窗口复核方向步进、`South` 确认与鼠标穿透并存体验。
   4. **图像 Alpha 遮罩跨特性边界**：`RectMask2D` 与 `UiImage.clip_children` 在父组 `effective_alpha == 0.0` 下对豁免子节点的裁剪正交性已核对通过；源纹理 Alpha `UiMask` 与 `Stencil8` 模板裁剪联动待 [canvas-image-mask.md](designs/canvas-image-mask.md) 对应实现合入 `rewrite/v2` 后验证。
 - **批次计数说明**：本条为固定候选 `37cbd94`（批次 13 `task_79893066`）的配置与输入反馈走查回执，不单独增加功能测试批次计数（批次 13 保持 **1/3**）。
+
+
+## 待测 · Sprite Sorting Group Inspector（subtask_0cca4456）
+
+- 变更路径为 `crates/me-editor/src/inspector_sorting_group.rs`、`crates/me-editor/src/inspector_sorting_group/actions.rs`、`crates/me-editor/src/component_search.rs` 及菜单、Inspector、输入与 Play 接线。依赖共享 `SortingGroup` 组件和 `SceneOp` 事务原语。
+- 先以 `cargo check --locked --offline -p me-editor --message-format=short` 检查集成，再以 `cargo test --locked --offline -q -p me-editor sorting_group -- --test-threads=1` 回放创建、搜索挂载、重复拒绝、移除撤销、未知层原样恢复、四档 UiTree 几何、Scrub 松手与中断、三种渲染器作用域和定位。回放用例位于 `crates/me-editor/src/inspector_sorting_group/actions/tests.rs`。
+- 批次验收覆盖 `WT-01`、`WT-02`、`WT-04`、`WT-06A/B`、`WT-07` 的 Inspector 与交互步骤。聚合后按获批 UE 走查顶栏、Hierarchy 和 Scene 的四处入口，并由编辑器无图形验证及 Player 双分辨率对账确认叠放、受光和旧场景读档。重点核对排序归属与渲染器排序路径一致、Play 快照回退，以及 220px 下全部控件的边界和命中。 [走查规范](designs/sprite-sorting-group-ue.md#53-六大必验维度与回归闭环分步走查表wt-01--wt-07)
+- 本次包级检查在独立工作树叠加 `07fe8ab` 的共享渲染组件和 `036e3ff` 的场景事务后通过。架构检查及暂存区资产配对检查通过。
+- 联调边界为渲染排序路径归属。当前 Inspector 从共享 `SortingGroup` 与 `SORTING_LAYERS_2D` 读取作者字段和层秩，在 `inspector_sorting_group::scope` 集中计算祖先归属。共享 `World2dSortPath` 查询接口可用后，将归属与根受光层切到同一条渲染路径，再执行双端对账。
+- 定向回放结果为 4 通过、0 失败。UiTree 验证了 200/220/260/320px 分档与固定命中节点，输入回放验证了搜索挂载和重复拒绝、未知层修复撤销、Scrub 单笔提交及四种取消，以及三类渲染器横条、根受光说明和定位。批次中的双端像素与跨面板走查待集成候选验证。
