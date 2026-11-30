@@ -24,6 +24,30 @@ pub enum ButtonState {
     Disabled,
 }
 
+/// The shared runtime state of an interactable Canvas control.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum SelectableVisualState {
+    #[default]
+    Normal,
+    Hovered,
+    Focused,
+    Pressed,
+    Disabled,
+}
+
+impl SelectableVisualState {
+    /// Combine pointer or submit press, navigation focus, and hover in priority order.
+    pub fn resolve(interactable: bool, pressed: bool, focused: bool, hovered: bool) -> Self {
+        match (interactable, pressed, focused, hovered) {
+            (false, _, _, _) => Self::Disabled,
+            (true, true, _, _) => Self::Pressed,
+            (true, false, true, _) => Self::Focused,
+            (true, false, false, true) => Self::Hovered,
+            _ => Self::Normal,
+        }
+    }
+}
+
 pub struct ButtonPointer<T> {
     hit: Option<T>,
     press: Option<T>,
@@ -73,6 +97,12 @@ impl<T: Copy + Eq> ButtonPointer<T> {
 
     pub fn release_capture(&mut self) -> Option<T> { self.press.take() }
 
+    pub fn selectable_state(&self, id: T, interactable: bool, focused: bool, submit_pressed: bool) -> SelectableVisualState {
+        let hovered = self.hit == Some(id);
+        let pointer_pressed = self.left_down && hovered && self.press == Some(id);
+        SelectableVisualState::resolve(interactable, pointer_pressed || submit_pressed, focused, hovered)
+    }
+
     pub fn state(&self, id: T, interactable: bool) -> ButtonState {
         if !interactable {
             ButtonState::Disabled
@@ -85,5 +115,28 @@ impl<T: Copy + Eq> ButtonPointer<T> {
         } else {
             ButtonState::Normal
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn selectable_binding_prioritizes_disabled_press_focus_and_hover() {
+        use SelectableVisualState::*;
+        let mut pointer = ButtonPointer::default();
+        pointer.update(Some(1), PointerAction::Move);
+        assert_eq!(pointer.selectable_state(1, true, false, false), Hovered);
+        assert_eq!(pointer.selectable_state(2, true, false, false), Normal);
+        assert_eq!(pointer.selectable_state(2, true, true, false), Focused);
+        assert_eq!(pointer.selectable_state(1, true, true, false), Focused);
+        pointer.update(Some(1), PointerAction::Press(MouseButton::Left));
+        assert_eq!(pointer.selectable_state(1, true, true, false), Pressed);
+        assert_eq!(pointer.selectable_state(1, false, true, true), Disabled);
+        pointer.update(Some(2), PointerAction::Move);
+        assert_eq!(pointer.selectable_state(1, true, true, false), Focused);
+        assert_eq!(pointer.selectable_state(2, true, false, false), Hovered);
+        assert_eq!(pointer.selectable_state(1, true, true, true), Pressed);
     }
 }

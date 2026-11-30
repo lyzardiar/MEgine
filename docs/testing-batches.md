@@ -2826,6 +2826,12 @@ python scripts/verify-tilemap.py --binary-dir target/debug --candidate 3975d9a
 
 v2 批次 8 累计 3/3，自动化合并验证完成。Windows 系统中文 IME-01～IME-05 留待桌面验收，分别核对候选窗 DPI、内联组合取消、实际中文超限截断、候选窗打开时跨面板点击、黑边与多行跟随。原生 Inspector／Scene 视觉、物理鼠标和跨窗焦点另验。 [Windows 桌面验收步骤](designs/canvas-mask-scroll-input-ue.md#64-windows-桌面会话真机输入法必检清单-ime-01--ime-05)
 
+### Canvas 焦点导航输入与几何（subtask_6d4dbe62）
+
+- 路径为 `crates/me-platform/src/{input.rs,lib.rs,gamepad.rs,gamepad/}` 与 `crates/me-ui/src/{focus_nav.rs,focus_nav/,pointer.rs,lib.rs}`。
+- Windows 离线快速检查通过。运行 `cargo check --offline --locked -p me-platform -p me-ui --message-format=short`；`cargo test --offline --locked -q -p me-platform --lib` 通过 11 项；`cargo test --offline --locked -q -p me-ui --lib focus_nav::` 通过 5 项；`cargo test --offline --locked -q -p me-ui --lib pointer::tests::selectable_binding` 通过 1 项。覆盖合成按键和手柄边沿、Windows 报告解码与接口过滤、摇杆迟滞与节拍、对称评分、Tab 互逆、单轴环绕和视觉优先级。
+- 待批次验证。Editor 与 Player 各接入一份 `NativeGamepads`，按输入帧调用 `poll`，并以 `connected=false` 取消对应设备锁存。集成后各运行窗口态，连接 Xbox XInput 与 DualSense 手柄的 USB 及蓝牙模式，检查 `+Y` 上推、物理方位、XInput 重复接口过滤、双手柄并存，以及按住确认键或摇杆中途拔插时的释放清理。风险集中于驱动的设备枚举和重连时序，以及宿主对断连释放与正常提交释放的区分。
+
 ### 2D 光照 GPU 切片与 Quad 采样（`subtask_9b4007e4`）
 
 - 范围为 `crates/me-gpu/src/{lightmap_2d.rs,lightmap_2d.wgsl,lightmap_2d/tests.rs,ordered_quad.rs,ordered_quad.wgsl,ordered_quad/stream.rs,resources.rs,lib.rs}`。`LightMap2DRenderer::render` 接受世界目标尺寸、相同 view-proj、切片与可选 `LightMap2DObserver`。世界图元用 `OrderedQuad::with_light_slice` 标记，经 `render_lit_with_trace` 或对应 stream／primitives 入口传入光图。捕获可用 `LightMap2D::snapshot` 将纹理冻结在当前命令流。

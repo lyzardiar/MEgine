@@ -9,9 +9,9 @@ pub enum KeyCode {
     N, O, P, Q, R, S, T, U, V, W, X, Y, Z,
     Digit0, Digit1, Digit2, Digit3, Digit4,
     Digit5, Digit6, Digit7, Digit8, Digit9,
-    Space, Enter, Escape, Tab, Backspace, Delete, Home, End,
+    Space, Enter, NumpadEnter, Escape, Tab, Backspace, Delete, Home, End,
     ArrowUp, ArrowDown, ArrowLeft, ArrowRight,
-    ShiftLeft, ControlLeft, AltLeft,
+    ShiftLeft, ShiftRight, ControlLeft, ControlRight, AltLeft, AltRight,
     F1, F2, F3, F4, F5, F6, F7, F8, F9, F10, F11, F12,
     Other(u32),
 }
@@ -31,6 +31,12 @@ pub struct Modifiers {
     pub ctrl: bool,
     pub alt: bool,
     pub super_key: bool,
+}
+
+impl Modifiers {
+    pub fn from_winit(state: winit::keyboard::ModifiersState) -> Self {
+        Self { shift: state.shift_key(), ctrl: state.control_key(), alt: state.alt_key(), super_key: state.super_key() }
+    }
 }
 
 #[derive(Clone, Debug, Default, Eq, PartialEq)]
@@ -67,6 +73,46 @@ impl InputState {
         self.scroll_delta = Vec2::ZERO;
         self.ime.committed.clear();
         self.typed_chars.clear();
+    }
+
+    /// Cancel held input on focus loss. Cancellation must not look like a submit release.
+    pub fn clear_all_holds(&mut self) {
+        self.begin_frame();
+        self.pressed_keys.clear();
+        self.pressed_mouse.clear();
+        self.modifiers = Modifiers::default();
+        self.ime = ImeState::default();
+    }
+
+    pub fn keys_down(&self) -> impl Iterator<Item = KeyCode> + '_ {
+        self.pressed_keys.iter().copied()
+    }
+
+    pub fn keys_just_pressed(&self) -> impl Iterator<Item = KeyCode> + '_ {
+        self.just_pressed_keys.iter().copied()
+    }
+
+    pub fn keys_just_released(&self) -> impl Iterator<Item = KeyCode> + '_ {
+        self.just_released_keys.iter().copied()
+    }
+
+    pub fn mouse_buttons_down(&self) -> impl Iterator<Item = MouseButton> + '_ {
+        self.pressed_mouse.iter().copied()
+    }
+
+    pub fn mouse_buttons_just_pressed(&self) -> impl Iterator<Item = MouseButton> + '_ {
+        self.just_pressed_mouse.iter().copied()
+    }
+
+    pub fn mouse_buttons_just_released(&self) -> impl Iterator<Item = MouseButton> + '_ {
+        self.just_released_mouse.iter().copied()
+    }
+
+    /// Apply a physical key event, excluding operating-system auto-repeat presses.
+    pub fn set_key_event(&mut self, key: KeyCode, pressed: bool, repeat: bool) {
+        if !pressed || !repeat {
+            self.set_key(key, pressed);
+        }
     }
 
     pub fn set_key(&mut self, key: KeyCode, pressed: bool) {
@@ -124,19 +170,45 @@ impl KeyCode {
     pub fn from_winit(key: winit::keyboard::KeyCode) -> Self {
         use winit::keyboard::KeyCode as W;
         match key {
-            W::KeyW => Self::W,
             W::KeyA => Self::A,
+            W::KeyB => Self::B,
             W::KeyC => Self::C,
-            W::KeyV => Self::V,
-            W::KeyX => Self::X,
-            W::KeyS => Self::S,
             W::KeyD => Self::D,
-            W::KeyQ => Self::Q,
             W::KeyE => Self::E,
-            W::KeyZ => Self::Z,
+            W::KeyF => Self::F,
+            W::KeyG => Self::G,
+            W::KeyH => Self::H,
+            W::KeyI => Self::I,
+            W::KeyJ => Self::J,
+            W::KeyK => Self::K,
+            W::KeyL => Self::L,
+            W::KeyM => Self::M,
+            W::KeyN => Self::N,
+            W::KeyO => Self::O,
+            W::KeyP => Self::P,
+            W::KeyQ => Self::Q,
+            W::KeyR => Self::R,
+            W::KeyS => Self::S,
+            W::KeyT => Self::T,
+            W::KeyU => Self::U,
+            W::KeyV => Self::V,
+            W::KeyW => Self::W,
+            W::KeyX => Self::X,
             W::KeyY => Self::Y,
+            W::KeyZ => Self::Z,
+            W::Digit0 => Self::Digit0,
+            W::Digit1 => Self::Digit1,
+            W::Digit2 => Self::Digit2,
+            W::Digit3 => Self::Digit3,
+            W::Digit4 => Self::Digit4,
+            W::Digit5 => Self::Digit5,
+            W::Digit6 => Self::Digit6,
+            W::Digit7 => Self::Digit7,
+            W::Digit8 => Self::Digit8,
+            W::Digit9 => Self::Digit9,
             W::Space => Self::Space,
             W::Enter => Self::Enter,
+            W::NumpadEnter => Self::NumpadEnter,
             W::Escape => Self::Escape,
             W::Tab => Self::Tab,
             W::Backspace => Self::Backspace,
@@ -148,11 +220,23 @@ impl KeyCode {
             W::ArrowLeft => Self::ArrowLeft,
             W::ArrowRight => Self::ArrowRight,
             W::ShiftLeft => Self::ShiftLeft,
+            W::ShiftRight => Self::ShiftRight,
             W::ControlLeft => Self::ControlLeft,
+            W::ControlRight => Self::ControlRight,
             W::AltLeft => Self::AltLeft,
+            W::AltRight => Self::AltRight,
             W::F1 => Self::F1,
             W::F2 => Self::F2,
+            W::F3 => Self::F3,
+            W::F4 => Self::F4,
             W::F5 => Self::F5,
+            W::F6 => Self::F6,
+            W::F7 => Self::F7,
+            W::F8 => Self::F8,
+            W::F9 => Self::F9,
+            W::F10 => Self::F10,
+            W::F11 => Self::F11,
+            W::F12 => Self::F12,
             other => Self::Other(other as u32),
         }
     }
@@ -163,11 +247,28 @@ mod tests {
     use super::*;
 
     #[test]
-    fn text_edit_keys_have_platform_mappings() {
+    fn text_edit_and_navigation_keys_have_platform_mappings() {
         use winit::keyboard::KeyCode as W;
-        for (native, expected) in [(W::Home, KeyCode::Home), (W::End, KeyCode::End), (W::KeyC, KeyCode::C), (W::KeyV, KeyCode::V), (W::KeyX, KeyCode::X)] {
+        for (native, expected) in [(W::Home, KeyCode::Home), (W::End, KeyCode::End), (W::KeyC, KeyCode::C), (W::KeyV, KeyCode::V), (W::KeyX, KeyCode::X), (W::NumpadEnter, KeyCode::NumpadEnter), (W::ShiftRight, KeyCode::ShiftRight), (W::ControlRight, KeyCode::ControlRight), (W::AltRight, KeyCode::AltRight), (W::KeyB, KeyCode::B), (W::Digit9, KeyCode::Digit9), (W::F12, KeyCode::F12)] {
             assert_eq!(KeyCode::from_winit(native), expected);
         }
+    }
+
+    #[test]
+    fn keyboard_repeat_and_focus_loss_do_not_fabricate_edges() {
+        let mut state = InputState::default();
+        let key = KeyCode::NumpadEnter;
+        state.set_key_event(key, true, true);
+        assert_eq!(state.keys_down().next(), None);
+        state.set_key_event(key, true, false);
+        state.set_mouse_button(MouseButton::Left, true);
+        assert_eq!(state.keys_just_pressed().next(), Some(key));
+        assert_eq!(state.mouse_buttons_just_pressed().next(), Some(MouseButton::Left));
+        state.clear_all_holds();
+        state.set_key_event(key, false, false);
+        state.set_mouse_button(MouseButton::Left, false);
+        assert_eq!(state.keys_just_released().next(), None);
+        assert_eq!(state.mouse_buttons_just_released().next(), None);
     }
 
     #[test]

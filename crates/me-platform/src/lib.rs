@@ -4,11 +4,13 @@
 //! floating dock windows in M2.5), and a sandboxed overlay Virtual Filesystem (`Vfs`).
 
 pub mod clipboard;
+pub mod gamepad;
 pub mod input;
 pub mod text_input;
 pub mod vfs;
 pub mod window;
 
+pub use gamepad::{DirectionRepeatState, GamepadButton, GamepadButtonSet, GamepadId, GamepadState, NativeGamepads, NavDirection, NavMove, NavMoveSet, StickCardinalState};
 pub use input::{ImeState, InputState, KeyCode, Modifiers, MouseButton};
 pub use vfs::{FileStamp, MemoryMount, OsDirectoryMount, Vfs, VfsError, VfsMount};
 pub use window::{PlatformEvent, WindowConfig, WindowId};
