@@ -1,0 +1,68 @@
+use std::collections::HashMap;
+
+use me_app::Time;
+use me_ecs::{Entity, HierarchyOrder, Query, ResMut, Resource, SceneHierarchy, World, WorldTransform};
+use me_ecs::bevy_ecs::system::RunSystemOnce;
+
+use crate::ParticleSystem2D;
+use crate::simulation::{EmitterInput2D, InvalidParticleFixedStep2D, ParticleDiagnostic2D, ParticleSimulation2D};
+
+type EmitterQuery<'w, 's> = Query<'w, 's, (Entity, &'static ParticleSystem2D, Option<&'static HierarchyOrder>, &'static WorldTransform)>;
+
+/// A Play/Player session. RenderExtract reads its most recently completed fixed snapshot.
+#[derive(Resource)]
+pub struct ParticleRuntime2D {
+    simulation: ParticleSimulation2D,
+    reported: HashMap<u64, ParticleDiagnostic2D>,
+}
+
+impl ParticleRuntime2D {
+    pub fn simulation(&self) -> &ParticleSimulation2D { &self.simulation }
+    pub fn simulation_mut(&mut self) -> &mut ParticleSimulation2D { &mut self.simulation }
+
+    fn sync(&mut self, emitters: &EmitterQuery<'_, '_>, hierarchy: &SceneHierarchy<'_, '_>) {
+        self.simulation.sync_inputs(emitters.iter().map(|(entity, config, hierarchy_order, transform)| EmitterInput2D {
+            key: entity.to_bits(),
+            hierarchy_order: hierarchy_order.map_or(u32::MAX, |order| order.0),
+            hierarchy_active: hierarchy.is_active(entity),
+            config,
+            world_transform: transform.to_mat4(),
+        }));
+    }
+
+    fn report_diagnostics(&mut self) {
+        let simulation = &self.simulation;
+        self.reported.retain(|key, _| simulation.emitter(*key).is_some_and(|emitter| emitter.diagnostic.is_some()));
+        for emitter in simulation.emitters() {
+            if let Some(diagnostic) = emitter.diagnostic
+                && self.reported.get(&emitter.key) != Some(diagnostic)
+            {
+                tracing::warn!(entity = emitter.key, %diagnostic, "ParticleSystem2D");
+                self.reported.insert(emitter.key, diagnostic.clone());
+            }
+        }
+    }
+}
+
+/// Reset and populate the F0 snapshot once the initial hierarchy has propagated.
+pub fn initialize_particle_simulation_2d(world: &mut World) -> Result<(), InvalidParticleFixedStep2D> {
+    reset_particle_simulation_2d(world);
+    let simulation = ParticleSimulation2D::new(world.resource::<Time>().fixed_step_seconds())?;
+    world.insert_resource(ParticleRuntime2D { simulation, reported: HashMap::new() });
+    world.run_system_once(|mut runtime: ResMut<ParticleRuntime2D>, emitters: EmitterQuery, hierarchy: SceneHierarchy| {
+        runtime.sync(&emitters, &hierarchy);
+        runtime.report_diagnostics();
+    }).expect("particle initialization has the ParticleRuntime2D resource");
+    Ok(())
+}
+
+/// Clear the snapshot on Stop or scene replacement.
+pub fn reset_particle_simulation_2d(world: &mut World) { world.remove_resource::<ParticleRuntime2D>(); }
+
+/// Schedule in FixedUpdate after fixed scripts, physics writeback and hierarchy propagation.
+pub fn particle_fixed_update_2d(runtime: Option<ResMut<ParticleRuntime2D>>, emitters: EmitterQuery, hierarchy: SceneHierarchy) {
+    let Some(mut runtime) = runtime else { return };
+    runtime.sync(&emitters, &hierarchy);
+    runtime.simulation.step();
+    runtime.report_diagnostics();
+}
