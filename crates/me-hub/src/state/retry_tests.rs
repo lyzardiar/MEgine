@@ -1,0 +1,275 @@
+use super::*;
+use me_project::{ENGINE_FILE, EngineManifest, PROJECT_FILE, ProjectManifest, SCHEMA_VERSION, atomic_ron, unique_id};
+use std::{env, fs, process::Command, time::{Duration, Instant}};
+
+const VERSION: &str = "1.2.3";
+const BUILD: &str = "retry-fixture";
+const DEFAULT: &str = "Main.mscene.ron";
+const ALTERNATE: &str = "备用 中文场景.mscene.ron";
+
+struct Fixture { root: PathBuf, child: PathBuf, store: Store }
+
+impl Fixture {
+    fn new() -> Self {
+        let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../tmp/docs-artifacts/subtask-1bb02368").join(format!("retry-{}", unique_id().unwrap()));
+        fs::create_dir_all(&root).unwrap();
+        let root = root.canonicalize().unwrap();
+        let fixture = Self { child: root.join(format!("child{}", env::consts::EXE_SUFFIX)), store: Store::new(root.join("hub")), root };
+        let source = Path::new(env!("CARGO_MANIFEST_DIR")).join("src/state/retry_child.rs");
+        let output = Command::new(env::var_os("RUSTC").unwrap_or_else(|| "rustc".into())).arg(source).arg("-o").arg(&fixture.child)
+            .env("RETRY_FIXTURE_VERSION", VERSION).env("RETRY_FIXTURE_BUILD", BUILD).env("RETRY_FIXTURE_SCHEMA", SCHEMA_VERSION.to_string()).output().unwrap();
+        assert!(output.status.success(), "{}", String::from_utf8_lossy(&output.stderr));
+        fixture
+    }
+
+    fn project(&self, name: &str, scene: &str) -> Project {
+        let root = self.root.join(name);
+        fs::create_dir(&root).unwrap();
+        let manifest = ProjectManifest { schema_version: SCHEMA_VERSION, name: name.into(), engine_version: VERSION.into(), engine_build: Some(BUILD.into()),
+            template: Some(ProjectTemplate::Canvas2D), startup_scene: DEFAULT.into(), script_entry: String::new() };
+        atomic_ron(&root.join(PROJECT_FILE), &manifest, false).unwrap();
+        fs::write(root.join(DEFAULT), scene).unwrap();
+        let project = Project::open(&root).unwrap();
+        self.store.update(|catalog| Ok(catalog.register(&project))).unwrap();
+        project
+    }
+
+    fn engine(&self, name: &str, roles: &[Role], registered: bool) -> PathBuf {
+        let root = self.root.join(name);
+        fs::create_dir_all(&root).unwrap();
+        let executable = |role: Role| PathBuf::from(format!("{}{}", role.flag(), env::consts::EXE_SUFFIX));
+        let manifest = EngineManifest { schema_version: SCHEMA_VERSION, engine_version: VERSION.into(), build_id: BUILD.into(),
+            host_os: env::consts::OS.into(), host_arch: env::consts::ARCH.into(), editor: executable(Role::Editor), cli: executable(Role::Cli),
+            player: roles.contains(&Role::Player).then(|| executable(Role::Player)) };
+        for &role in roles {
+            let path = root.join(executable(role));
+            if !path.exists() { fs::copy(&self.child, path).unwrap(); }
+        }
+        atomic_ron(&root.join(ENGINE_FILE), &manifest, true).unwrap();
+        if registered { self.store.update(|catalog| { catalog.engines.push(root.clone()); Ok(()) }).unwrap(); }
+        root
+    }
+
+    fn state(&self, project: &Project) -> State {
+        let mut state = State::new(self.store.clone(), true);
+        wait(&mut state, |state| !state.snapshot.recent.is_empty());
+        state.select(project.root.clone());
+        state
+    }
+
+    fn opened(&self, project: &Project) -> Option<u64> {
+        let catalog = self.store.load().unwrap();
+        catalog.entries[catalog.lookup(&project.root).unwrap()].last_opened_at
+    }
+
+    fn launch_dirs(&self) -> Vec<PathBuf> {
+        fs::read_dir(self.store.dir.join("launches")).unwrap().map(|item| item.unwrap().path()).filter(|path| path.is_dir()).collect()
+    }
+}
+
+impl Drop for Fixture {
+    fn drop(&mut self) {
+        // A superseded refresh can still have a fixture executable open on Windows.
+        let deadline = Instant::now() + Duration::from_secs(3);
+        loop {
+            match fs::remove_dir_all(&self.root) {
+                Ok(()) => return,
+                Err(error) if error.kind() == std::io::ErrorKind::NotFound => return,
+                Err(error) if Instant::now() >= deadline => {
+                    if !thread::panicking() { panic!("{}: {error}", self.root.display()); }
+                    return;
+                }
+                Err(_) => thread::sleep(Duration::from_millis(10)),
+            }
+        }
+    }
+}
+
+fn wait(state: &mut State, condition: impl Fn(&State) -> bool) {
+    let deadline = Instant::now() + Duration::from_secs(12);
+    loop {
+        state.poll();
+        if condition(state) { return; }
+        assert!(Instant::now() < deadline, "notice: {}; diagnostics: {:?}", state.notice, state.diagnostics);
+        thread::sleep(Duration::from_millis(10));
+    }
+}
+
+fn wait_for_failure(state: &mut State, project: &Project, code: &str) {
+    wait(state, |state| state.diagnostics.get(&project.root).is_some_and(|failure| failure.error.code == code));
+}
+
+fn wait_for_ready(state: &mut State, project: &Project, role: Role) {
+    let notice = format!("Ready · {}", role.flag());
+    wait(state, |state| state.notice.starts_with(&notice) && state.snapshot.recent.iter()
+        .any(|row| row.entry.root == project.root && row.entry.last_opened_at.is_some_and(|opened| opened > 1)));
+}
+
+#[test]
+fn retry_cli_only_rebind_selects_the_persisted_engine() {
+    let fixture = Fixture::new();
+    let project = fixture.project("Create & Open", "ready");
+    let cli = fixture.engine("CLI Only", &[Role::Cli], true);
+    fixture.engine("Other Engine", &[Role::Editor], true);
+    let chosen = fixture.engine("Chosen Engine", &[Role::Editor], true);
+    let mut state = fixture.state(&project);
+    state.tx.send(Update::Created(Ok(project.clone()), Some(cli.clone()))).unwrap();
+    wait_for_failure(&mut state, &project, "EngineUnavailable");
+    assert_eq!(state.requests[&project.root].engine.as_ref(), Some(&cli));
+    assert_eq!(fixture.opened(&project), None);
+    let index = state.snapshot.project_engines(&project).iter().position(|install| install.root == chosen).unwrap();
+    state.choose_project_engine(index);
+    assert_eq!(state.requests[&project.root].engine, None);
+    assert_eq!(state.retry_hint(&project.root).as_deref(), Some("EngineUpdated · Ready to Retry"));
+    assert_eq!(fixture.opened(&project), None);
+    state.retry();
+    state.retry();
+    wait_for_ready(&mut state, &project, Role::Editor);
+    assert!(fixture.opened(&project).is_some());
+    assert!(!state.diagnostics.contains_key(&project.root));
+    let dirs = fixture.launch_dirs();
+    assert_eq!(dirs.len(), 1);
+    assert_eq!(fs::read_to_string(dirs[0].join("stdout.log")).unwrap().trim(), "Chosen Engine");
+}
+
+#[test]
+fn retry_reverify_accepts_only_current_snapshots_for_the_failed_role() {
+    let fixture = Fixture::new();
+    let project = fixture.project("Player Project", "ready");
+    let other = fixture.project("Other Project", "ready");
+    let cli = fixture.engine("CLI Only", &[Role::Cli], true);
+    let editor = fixture.engine("Editor Only", &[Role::Editor, Role::Cli], false);
+    let mut state = fixture.state(&project);
+    state.start(Request { root: project.root.clone(), role: Role::Player, engine: Some(cli.clone()), scene: None, headless: true });
+    wait_for_failure(&mut state, &project, "EngineUnavailable");
+    state.tx.send(Update::Engine(add_engine(&fixture.store, &editor))).unwrap();
+    wait(&mut state, |state| state.snapshot.engines(Role::Editor).iter().any(|engine| engine.root == editor));
+    assert_eq!(state.requests[&project.root].engine.as_ref(), Some(&cli));
+    assert_eq!(state.retry_hint(&project.root), None);
+
+    let old_snapshot = Snapshot::load(&fixture.store).unwrap();
+    fixture.engine("Editor Only", &[Role::Editor, Role::Player, Role::Cli], false);
+    let current = Snapshot::load(&fixture.store).unwrap();
+    // Hold the re-verify result so both delivery order and retry reentry are deterministic.
+    state.verifying_engines = true;
+    state.generation += 2;
+    state.tx.send(Update::Refresh(state.generation - 1, Box::new(Ok(old_snapshot)))).unwrap();
+    state.poll();
+    assert_eq!(state.requests[&project.root].engine.as_ref(), Some(&cli));
+    state.retry();
+    state.retry();
+    assert!(!state.active.contains(&project.root));
+    state.select(other.root.clone());
+    fs::write(other.root.join(ALTERNATE), "failed").unwrap();
+    state.set_override(&other.root, Path::new(ALTERNATE)).unwrap();
+    assert_eq!(fixture.opened(&project), None);
+    state.tx.send(Update::Refresh(state.generation, Box::new(Ok(current)))).unwrap();
+    wait_for_ready(&mut state, &project, Role::Player);
+    assert_eq!(state.override_path(), Some(Path::new(ALTERNATE)));
+    assert!(fixture.opened(&project).is_some());
+    assert_eq!(fixture.opened(&other), None);
+    assert_eq!(fixture.launch_dirs().len(), 1);
+}
+
+#[test]
+fn retry_late_engine_failure_uses_accepted_verification() {
+    let fixture = Fixture::new();
+    let project = fixture.project("Late Failure", "ready");
+    let cli = fixture.engine("CLI Only", &[Role::Cli], true);
+    let replacement = fixture.engine("Replacement", &[Role::Editor, Role::Player, Role::Cli], false);
+    let mut state = fixture.state(&project);
+    state.requests.insert(project.root.clone(), Request { root: project.root.clone(), role: Role::Player, engine: Some(cli), scene: None, headless: true });
+    state.active.insert(project.root.clone());
+    let original = state.verified_generation;
+    state.tx.send(Update::Engine(add_engine(&fixture.store, &replacement))).unwrap();
+    wait(&mut state, |state| state.verified_generation > original);
+    let error = ProjectError::new("EngineIdentityMismatch", "old verification").into();
+    state.tx.send(Update::Attempt(project.root.clone(), original, Box::new(Err(error)))).unwrap();
+    state.poll();
+    assert_eq!(state.requests[&project.root].engine, None);
+    assert_eq!(state.retry_hint(&project.root).as_deref(), Some("Matching engine verified · Click Retry Launch"));
+    assert_eq!(fixture.opened(&project), None);
+}
+
+#[test]
+fn retry_uses_one_scene_override_and_only_matching_ready_updates_recency() {
+    let fixture = Fixture::new();
+    let mut project = fixture.project("Broken Default", "failed");
+    let other = fixture.project("Other Project", "ready");
+    let engine = fixture.engine("Player", &[Role::Player], true);
+    let mut state = fixture.state(&project);
+    state.start(Request { root: project.root.clone(), role: Role::Player, engine: Some(engine.clone()), scene: None, headless: true });
+    wait_for_failure(&mut state, &project, "SceneLoadFailed");
+    state.refresh();
+    wait(&mut state, |state| !state.verifying_engines);
+    assert_eq!(state.requests[&project.root].engine.as_ref(), Some(&engine));
+    let manifest_path = project.root.join(PROJECT_FILE);
+    let manifest = fs::read(&manifest_path).unwrap();
+    for (index, behavior) in ["schema", "pid", "role", "version", "build", "project", "scene"].into_iter().enumerate() {
+        fs::write(project.root.join(ALTERNATE), behavior).unwrap();
+        state.open_prompt(Prompt::Scene);
+        if let Some(Modal::Path { value, .. }) = &mut state.modal { *value = project.root.join(ALTERNATE).display().to_string(); }
+        state.select(other.root.clone());
+        state.submit_prompt(false);
+        assert_eq!(state.override_path(), None);
+        state.select(project.root.clone());
+        assert_eq!(state.requests[&project.root].scene.as_deref(), Some(Path::new(ALTERNATE)));
+        assert_eq!(state.retry_hint(&project.root), Some(format!("Scene override set to {ALTERNATE} · Click Retry Launch")));
+        state.retry();
+        assert_eq!(state.override_path(), None);
+        assert_eq!(state.requests[&project.root].role, Role::Player);
+        assert_eq!(state.requests[&project.root].scene, None);
+        wait_for_failure(&mut state, &project, "InvalidLaunchReceipt");
+        assert_eq!(fixture.opened(&project), None);
+        assert_eq!(fs::read(&manifest_path).unwrap(), manifest);
+        assert_eq!(fixture.launch_dirs().len(), index + 2);
+    }
+    project.manifest.startup_scene = "New Default.mscene.ron".into();
+    fs::write(project.root.join(&project.manifest.startup_scene), "ready").unwrap();
+    atomic_ron(&manifest_path, &project.manifest, true).unwrap();
+    let manifest = fs::read(&manifest_path).unwrap();
+    state.retry();
+    wait_for_ready(&mut state, &project, Role::Player);
+    assert!(fixture.opened(&project).is_some());
+    fixture.store.update(|catalog| { let index = catalog.lookup(&project.root).unwrap(); catalog.entries[index].last_opened_at = Some(1); Ok(()) }).unwrap();
+    state.refresh();
+    wait(&mut state, |state| state.snapshot.recent.iter().any(|row| row.entry.root == project.root && row.entry.last_opened_at == Some(1)));
+    state.set_override(&project.root, Path::new(ALTERNATE)).unwrap();
+    state.launch(Role::Player);
+    wait_for_failure(&mut state, &project, "InvalidLaunchReceipt");
+    assert_eq!(fixture.opened(&project), Some(1));
+    state.retry();
+    wait_for_ready(&mut state, &project, Role::Player);
+    assert!(fixture.opened(&project).unwrap() > 1);
+    assert_eq!(fixture.opened(&other), None);
+    assert_eq!(fs::read(&manifest_path).unwrap(), manifest);
+}
+
+#[test]
+fn retry_timeout_keeps_attempt_locked_and_leaves_new_override_for_next_launch() {
+    let fixture = Fixture::new();
+    let project = fixture.project("Timeout", "timeout");
+    fixture.engine("Editor", &[Role::Editor], true);
+    let mut state = fixture.state(&project);
+    let request = Request { root: project.root.clone(), role: Role::Editor, engine: None, scene: None, headless: true };
+    let attempt = Attempt::start(fixture.store.clone(), request.clone(), Duration::ZERO).unwrap();
+    state.requests.insert(project.root.clone(), request.clone());
+    state.attempts.insert(project.root.clone(), (attempt, 0));
+    state.active.insert(project.root.clone());
+    wait_for_failure(&mut state, &project, "StartupTimeout");
+    fs::write(project.root.join(ALTERNATE), "ready").unwrap();
+    state.set_override(&project.root, Path::new(ALTERNATE)).unwrap();
+    state.retry();
+    state.launch(Role::Editor);
+    assert_eq!(state.override_path(), Some(Path::new(ALTERNATE)));
+    assert_eq!(Attempt::start(fixture.store.clone(), request, WAIT).err().unwrap().error.code, "LaunchInProgress");
+    assert_eq!(fixture.opened(&project), None);
+    state.cancel();
+    assert!(!state.active.contains(&project.root));
+    assert_eq!(fixture.opened(&project), None);
+    state.launch(Role::Editor);
+    wait_for_ready(&mut state, &project, Role::Editor);
+    assert_eq!(state.override_path(), None);
+    assert!(fixture.opened(&project).is_some());
+    assert_eq!(fixture.launch_dirs().len(), 2);
+}

@@ -4,7 +4,7 @@ use serde::Serialize;
 use std::{ffi::OsString, path::{Path, PathBuf}, thread, time::Duration};
 
 pub const USAGE: &str = "\
-me-hub [--state-dir DIR] [--verify-hub-ui DIR]
+me-hub [--state-dir DIR] [--verify-hub-ui [--output-dir] DIR]
 me-hub [--state-dir DIR] engine add DIR | engine describe
 me-hub [--state-dir DIR] project list | scan DIR | add DIR-OR-MANIFEST | relocate OLD NEW
 me-hub [--state-dir DIR] project new DIR --template 2d|3d --name NAME --engine DIR

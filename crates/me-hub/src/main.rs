@@ -1,11 +1,13 @@
 mod catalog;
 mod cli;
+mod diagnostics_view;
 mod headless_ui;
 mod install;
 mod launch_runner;
 mod installs_view;
 mod input;
 mod new_project_modal;
+mod path_fmt;
 mod projects_view;
 mod renderer;
 mod shell;
@@ -44,8 +46,12 @@ fn run() -> Result<(), launch_runner::Failure> {
         return Ok(());
     }
     if args.first().is_some_and(|arg| arg == "--verify-hub-ui") {
-        if args.len() != 2 { return Err(cli::error("--verify-hub-ui requires an output directory").into()); }
-        return headless_ui::verify(store, std::path::Path::new(&args[1])).map_err(Into::into);
+        let output = match args.as_slice() {
+            [_, output] if output != "--output-dir" => output,
+            [_, flag, output] if flag == "--output-dir" => output,
+            _ => return Err(cli::error("--verify-hub-ui requires an output directory").into()),
+        };
+        return headless_ui::verify(store, std::path::Path::new(output)).map_err(Into::into);
     }
     if args.is_empty() {
         #[cfg(windows)]

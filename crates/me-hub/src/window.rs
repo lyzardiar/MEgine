@@ -151,7 +151,26 @@ impl ApplicationHandler for HubWindow {
                 let size = surface.window.inner_size();
                 if size.width == 0 || size.height == 0 { return; }
                 let size = [size.width, size.height];
-                let layout = shell::build(&self.state, size, surface.window.scale_factor() as f32, self.hover.as_deref());
+                let dpi = surface.window.scale_factor() as f32;
+                let build = |state: &State, hover: Option<&str>| shell::build(state, size, dpi, hover);
+                let mut layout = build(&self.state, self.hover.as_deref());
+                self.state.offset = layout.project_offset;
+                if let Some(scroll) = &layout.detail_scroll {
+                    self.state.detail_offset = scroll.offset;
+                    if self.layout.as_ref().is_some_and(|old| old.focused != self.state.focus)
+                        && let Some(offset) = scroll.reveal(&self.state.focus, scroll.offset) && offset != scroll.offset
+                    {
+                        self.state.detail_offset = offset;
+                        layout = build(&self.state, self.hover.as_deref());
+                    }
+                } else if self.state.selected_row().is_none() {
+                    self.state.detail_offset = 0;
+                }
+                let hover = self.cursor.and_then(|pos| layout.hit(pos.x as f32, pos.y as f32));
+                if self.hover != hover {
+                    self.hover = hover;
+                    layout = build(&self.state, self.hover.as_deref());
+                }
                 surface.draw(&layout.tree, size);
                 self.layout = Some(layout);
                 return;
@@ -171,7 +190,7 @@ impl ApplicationHandler for HubWindow {
                     return;
                 }
                 self.down = self.hit();
-                if self.down.as_deref() == Some("HubDragTitle") { self.effect(event_loop, Some(Effect::Drag)); }
+                if self.down.as_deref() == Some("HubDragTitle") { self.state.row_menu = None; self.effect(event_loop, Some(Effect::Drag)); }
             }
             WindowEvent::MouseInput { button: MouseButton::Left, state: ElementState::Released, .. } => {
                 let target = self.down.take();
@@ -182,10 +201,10 @@ impl ApplicationHandler for HubWindow {
             }
             WindowEvent::MouseWheel { delta, .. } => {
                 let vertical = match delta { MouseScrollDelta::LineDelta(_, y) => y, MouseScrollDelta::PixelDelta(pos) => pos.y as f32 };
-                let detail = self.layout.as_ref().zip(self.cursor).is_some_and(|(layout, pos)| {
-                    layout.tree.iter().any(|(_, node)| node.name == "HubProjectDetails" && node.computed_rect.contains(pos.x as f32, pos.y as f32))
-                });
-                if vertical != 0.0 { input::scroll(&mut self.state, detail, vertical < 0.0); }
+                if vertical != 0.0 && let Some(layout) = &self.layout {
+                    let detail = self.cursor.is_some_and(|pos| layout.detail_contains(pos.x as f32, pos.y as f32));
+                    input::scroll(&mut self.state, layout, detail, vertical < 0.0);
+                }
             }
             WindowEvent::ModifiersChanged(mods) => self.mods = mods.state(),
             WindowEvent::KeyboardInput { event, .. } if event.state.is_pressed() => {
@@ -227,24 +246,10 @@ fn reveal(path: &Path) -> Result<()> {
     #[cfg(all(unix, not(target_os = "macos")))]
     let mut process = Command::new("xdg-open");
     #[cfg(windows)]
-    let path = {
-        use std::path::{Component, Prefix};
-        // Explorer expects a DOS/UNC path rather than Rust's extended-length prefix.
-        let mut parts = path.components();
-        match parts.next() {
-            Some(Component::Prefix(prefix)) => match prefix.kind() {
-                Prefix::VerbatimDisk(drive) => PathBuf::from(format!("{}:\\", drive as char)).join(parts.as_path().strip_prefix("\\").unwrap_or(parts.as_path())),
-                Prefix::VerbatimUNC(host, share) => {
-                    let mut unc = std::ffi::OsString::from("\\\\");
-                    unc.push(host); unc.push("\\"); unc.push(share); unc.push("\\");
-                    PathBuf::from(unc).join(parts.as_path().strip_prefix("\\").unwrap_or(parts.as_path()))
-                }
-                _ => path.to_owned(),
-            },
-            _ => path.to_owned(),
-        }
-    };
-    process.arg(&path).spawn().map_err(|err| ProjectError::at("RevealFailed", &path, err))?;
+    let shown = path.to_str().map(|_| crate::path_fmt::display_path(path));
+    #[cfg(windows)]
+    let path = shown.as_deref().map_or(path, Path::new);
+    process.arg(path).spawn().map_err(|err| ProjectError::at("RevealFailed", path, err))?;
     Ok(())
 }
 
