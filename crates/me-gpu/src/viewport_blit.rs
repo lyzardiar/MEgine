@@ -81,6 +81,13 @@ pub struct BlitParams {
     pub corner_radius: f32,
 }
 
+#[derive(Clone, Copy, Debug)]
+pub struct BlitPreviewOptions {
+    pub scissor: [u32; 4],
+    /// None uses the source color directly; Some composites its alpha over black or a checkerboard.
+    pub checker: Option<bool>,
+}
+
 impl ViewportBlitRenderer {
     pub fn new(gpu: &GpuDevice, target_format: wgpu::TextureFormat) -> Self {
         Self::with_filter(gpu, target_format, wgpu::FilterMode::Linear)
@@ -189,19 +196,19 @@ impl ViewportBlitRenderer {
         dst_view: &wgpu::TextureView,
         params: BlitParams,
     ) {
-        self.blit_region(gpu, encoder, src_view, dst_view, params, None, 0.0);
+        self.blit_region(gpu, encoder, src_view, dst_view, params, None);
     }
 
     pub fn blit_preview(
         &self, gpu: &GpuDevice, encoder: &mut wgpu::CommandEncoder, src_view: &wgpu::TextureView, dst_view: &wgpu::TextureView,
-        params: BlitParams, scissor: [u32; 4], checker: Option<bool>,
+        params: BlitParams, preview: BlitPreviewOptions,
     ) {
-        self.blit_region(gpu, encoder, src_view, dst_view, params, Some(scissor), checker.map_or(0.0, |on| if on { 2.0 } else { 1.0 }));
+        self.blit_region(gpu, encoder, src_view, dst_view, params, Some(preview));
     }
 
     fn blit_region(
         &self, gpu: &GpuDevice, encoder: &mut wgpu::CommandEncoder, src_view: &wgpu::TextureView, dst_view: &wgpu::TextureView,
-        params: BlitParams, scissor: Option<[u32; 4]>, preview_background: f32,
+        params: BlitParams, preview: Option<BlitPreviewOptions>,
     ) {
         if params.rect_px[2] < self.min_extent || params.rect_px[3] < self.min_extent {
             return;
@@ -213,7 +220,7 @@ impl ViewportBlitRenderer {
                 1.0 / (params.dst_size[1].max(1) as f32),
             ],
             corner_radius: params.corner_radius,
-            preview_background,
+            preview_background: preview.and_then(|options| options.checker).map_or(0.0, |on| if on { 2.0 } else { 1.0 }),
         };
         gpu.queue.write_buffer(&self.uniform_buf, 0, bytemuck::bytes_of(&uniforms));
 
@@ -252,7 +259,7 @@ impl ViewportBlitRenderer {
             occlusion_query_set: None,
             multiview_mask: None,
         });
-        if let Some([x, y, width, height]) = scissor { pass.set_scissor_rect(x, y, width, height); }
+        if let Some(BlitPreviewOptions { scissor: [x, y, width, height], .. }) = preview { pass.set_scissor_rect(x, y, width, height); }
         pass.set_pipeline(&self.pipeline);
         pass.set_bind_group(0, &bg, &[]);
         pass.draw(0..4, 0..1);

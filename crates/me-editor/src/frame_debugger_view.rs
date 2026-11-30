@@ -2,7 +2,7 @@ use super::{EditorCompositor, ViewportOverlayConfig};
 use crate::state::EditorState;
 use crate::tool_state::frame_debugger_actions::{Attachment, Capture, CaptureInput, Channel, PREVIEW_VIEW_ID, Status, Target};
 use me_base::Mat4;
-use me_gpu::{BlitParams, GpuDevice, ViewportBlitRenderer, wgpu};
+use me_gpu::{BlitParams, GpuDevice, ViewportBlitRenderer, viewport_blit::BlitPreviewOptions, wgpu};
 use me_render::{CanvasDraw, ExtractedScene, Frame2dStats, GizmoMode};
 use me_ui::{PaintOutput, UiRect, ViewportSlotRect};
 
@@ -33,7 +33,7 @@ impl DebugBlit<'_> {
         let Some(scissor) = scissor(slot.rect, output_size) else { return };
         let rect_px = image_rect(slot.rect, self.size, panel && self.native_pixels, if panel { self.pan } else { [0.0; 2] });
         let blitter = if panel { &blitters.panel } else { &blitters.target };
-        blitter.blit_preview(gpu, encoder, self.view, output, BlitParams { dst_size: output_size, rect_px, corner_radius: 0.0 }, scissor, self.checker);
+        blitter.blit_preview(gpu, encoder, self.view, output, BlitParams { dst_size: output_size, rect_px, corner_radius: 0.0 }, BlitPreviewOptions { scissor, checker: self.checker });
     }
 }
 
@@ -183,5 +183,31 @@ mod tests {
         assert_eq!(pixel(16, 40), pixel(176, 40));
         assert!(pixel(8, 40)[0] > 0 && pixel(8, 40) != pixel(16, 40));
         assert_eq!(pixel(8, 5), [0, 0, 0, 255]);
+
+        let render = |preview| {
+            let mut enc = gpu.device.create_command_encoder(&Default::default());
+            clear(&mut enc, &output.view, wgpu::Color::BLACK);
+            let params = BlitParams { dst_size: [320, 120], rect_px: [0.0, 0.0, 160.0, 120.0], corner_radius: 0.0 };
+            if let Some(options) = preview {
+                blitters.target.blit_preview(&gpu, &mut enc, &view, &output.view, params, options);
+            } else {
+                blitters.target.blit(&gpu, &mut enc, &view, &output.view, params);
+            }
+            gpu.queue.submit(Some(enc.finish()));
+            let pixels = output.readback_rgba8(&gpu).unwrap();
+            [8, 24, 32].map(|x| -> [u8; 4] { pixels[(320 * 40 + x)*4..][..4].try_into().unwrap() })
+        };
+        let preview = |checker| Some(BlitPreviewOptions { scissor: [16, 0, 144, 120], checker });
+        let normal = render(None);
+        let direct = render(preview(None));
+        let black = render(preview(Some(false)));
+        let checkerboard = render(preview(Some(true)));
+        assert_eq!(normal, [normal[0]; 3]);
+        assert!(normal[0][0] > 0);
+        assert_eq!(direct, [[0, 0, 0, 255], normal[1], normal[2]]);
+        assert_eq!(black[0], direct[0]);
+        assert!(black[1][0] < direct[1][0] && black[1] == black[2]);
+        assert_eq!(checkerboard[0], direct[0]);
+        assert!(checkerboard[1][1] > black[1][1] && checkerboard[1] != checkerboard[2]);
     }
 }
