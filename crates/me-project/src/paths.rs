@@ -7,24 +7,60 @@ use std::path::{Component, Path, PathBuf};
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub enum ProjectTemplate {
     Canvas2D,
+    Pixel2D,
     Basic3D,
+    Empty,
 }
 
 impl ProjectTemplate {
     pub fn flag(self) -> &'static str {
         match self {
             Self::Canvas2D => "2d",
+            Self::Pixel2D => "pixel-2d",
             Self::Basic3D => "3d",
+            Self::Empty => "empty",
+        }
+    }
+
+    pub fn display_name(self) -> &'static str {
+        match self {
+            Self::Canvas2D => "Canvas 2D Starter",
+            Self::Pixel2D => "Pixel 2D",
+            Self::Basic3D => "Basic 3D",
+            Self::Empty => "Empty",
         }
     }
 
     pub fn parse(value: &str) -> Result<Self> {
         match value {
             "2d" => Ok(Self::Canvas2D),
+            "pixel-2d" => Ok(Self::Pixel2D),
             "3d" => Ok(Self::Basic3D),
-            _ => Err(ProjectError::new("InvalidArgument", format!("expected 2d or 3d, got {value:?}"))),
+            "empty" => Ok(Self::Empty),
+            _ => Err(ProjectError::new("InvalidArgument", format!("expected 2d, pixel-2d, 3d or empty, got {value:?}"))),
         }
     }
+}
+
+/// Read an optional unit template, ignoring future template identifiers in schema v1.
+pub fn deserialize_template_opt<'de, D: serde::Deserializer<'de>>(deserializer: D) -> std::result::Result<Option<ProjectTemplate>, D::Error> {
+    #[derive(Deserialize)]
+    enum Template {
+        Canvas2D,
+        Pixel2D,
+        Basic3D,
+        Empty,
+        #[serde(other)]
+        Unknown,
+    }
+
+    Ok(match Option::<Template>::deserialize(deserializer)? {
+        Some(Template::Canvas2D) => Some(ProjectTemplate::Canvas2D),
+        Some(Template::Pixel2D) => Some(ProjectTemplate::Pixel2D),
+        Some(Template::Basic3D) => Some(ProjectTemplate::Basic3D),
+        Some(Template::Empty) => Some(ProjectTemplate::Empty),
+        Some(Template::Unknown) | None => None,
+    })
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -35,7 +71,7 @@ pub struct ProjectManifest {
     pub engine_version: String,
     #[serde(default)]
     pub engine_build: Option<String>,
-    #[serde(default)]
+    #[serde(default, deserialize_with = "deserialize_template_opt")]
     pub template: Option<ProjectTemplate>,
     pub startup_scene: String,
     #[serde(default)]

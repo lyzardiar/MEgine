@@ -4,7 +4,7 @@ mod paths;
 mod publish;
 mod startup;
 
-pub use paths::{Project, ProjectManifest, ProjectTemplate, SceneLocation, asset_entry_visible, asset_mount, contained_file, relative_path, same_directory};
+pub use paths::{Project, ProjectManifest, ProjectTemplate, SceneLocation, asset_entry_visible, asset_mount, contained_file, deserialize_template_opt, relative_path, same_directory};
 pub use publish::{StagingDir, atomic_ron, unique_id};
 pub use startup::{EngineInfo, EngineManifest, LaunchReport, LaunchStatus, Role, StartupReporter, print_engine_info};
 
