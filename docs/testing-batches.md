@@ -4,6 +4,27 @@ Author: MiYu。2026-10-23起执行，规则入口为[AGENTS.md](../AGENTS.md)。
 
 任务完成时提交代码、必要资产和待测记录，默认累计3个功能／修复任务后合并验证。原始日志、截图、性能采样等写入`tmp/docs-artifacts/testing-batches/<批次号>/`；本文件只保留范围、状态和精简结论。
 
+## Sprite Skin 2D · TwoJointArm 双端夹具（子任务 `subtask_af624f63`）
+
+待主程序构建同一集成候选后验证，随父任务 `task_156a2747` 计入批次。变更覆盖 `assets/sprite-skinning-2d/`、`crates/me-editor/src/headless_skinning_2d*`、`crates/me-editor/src/headless_canvas.rs`、`crates/me-player/src/{args,animation_capture,main}.rs` 和 `scripts/verify-sprite-skinning-2d.py`。
+
+本地检查通过 `--fixture-only`、暂存资产侧车检查和 `git diff --cached --check`。在合入上游蒙皮实现的隔离树中执行 `cargo check --offline --locked -p me-editor -p me-player --message-format=short` 通过。
+
+```powershell
+npm run check:asset-meta
+python scripts/verify-sprite-skinning-2d.py --fixture-only
+python scripts/verify-sprite-skinning-2d.py --binary-dir <固定候选 Release 程序目录>
+```
+
+| 待测范围 | 判据与风险 |
+| --- | --- |
+| 两端 F0、F15、F30 | 共享渲染求值读回六顶点，世界误差 ≤ 1e-3，采样误差 ≤ 1，整帧 RGBA 一致。包含普通绿、蒙皮红、普通蓝的交错排序。 |
+| 故障、重烘焙及缺页 | Editor 静态回退；Player 权重预检非零且无 PNG；未知轨道 #999 去重并保持有效 F30。图集代际与页内位移、三个作者文件哈希及回退 RGBA 同时对账。 |
+| 两档 PixelPerfect | 检查 1280×720 的 4×4 像素块，及 1025×769 的 (32,114) 偏移与纯黑边。 |
+| UiTree 与旧路径 | 验证保存重开、三域撤销、复活槽位、Play/Pause/Step/Stop、Scene/Game 隔离与窄栏几何。执行旧动画、Canvas、Sprite Atlas 无窗口入口及 `cargo test -q --locked -p me-anim`。 |
+
+每次执行在 `tmp/docs-artifacts/testing-batches/sprite-skinning-2d/run-*/` 留存报告、真实程序路径和 SHA-256、退出码、帧断言及五张离屏 UI 证据。视觉走查单独验收。规格见 [夹具真值](designs/sprite-skinning-2d.md#6-原创双关节夹具与无窗口验收) 与 [SK-01～SK-12](designs/sprite-skinning-2d-ue.md#6-基于-twojointarm-真值的复现流程与逐项走查清单)。
+
 ## MEngine v2（`rewrite/v2` 分支）
 
 批次 4、批次 5 已结算通过，Canvas 2D 进入下一批。详见 [v2 批次 4 验证记录](#v2-批次-4-验证记录2026-11-30)。

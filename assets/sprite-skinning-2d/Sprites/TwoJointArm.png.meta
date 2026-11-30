@@ -1,0 +1,10 @@
+(
+    schema_version: 2,
+    guid: ((16, 32, 48, 64, 80, 96, 112, 128, 144, 160, 176, 192, 208, 224, 240, 1)),
+    importer: Sprite,
+    sprite: (
+        pixels_per_unit: 8.0, pivot: (0.0, 0.5), filter_mode: Nearest, srgb: true,
+        mode: Multiple, next_slice_id: 6,
+        slices: [(id: 5, name: "Arm", rect_px: (0, 0, 16, 8), pivot: Some((0.0, 0.5)))],
+    ),
+)

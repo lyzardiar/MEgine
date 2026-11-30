@@ -6,6 +6,7 @@ pub const USAGE: &str = "\
 Usage: me-player [--project DIR] [--scene PATH] [--width PIXELS] [--height PIXELS]
                  [--headless-capture [PNG]] [--frame-debug-capture DIR [--replay-step N] [--no-gpu-timestamps]]
                  [--frames N] [[--simulate-click X,Y]... | --canvas-event-script RON]
+                 [--sprite-skin-report JSON]
                  [--platformer-state-report JSON] [--warmup-frames N --bench-frames N]
        me-player --project DIR --nographics --out DIR [--frames N] [--canvas-event-script RON]
 Relative scene paths start at --project (default: current directory).
@@ -24,6 +25,7 @@ pub struct Options {
     pub width: u32,
     pub height: u32,
     pub capture: Option<PathBuf>,
+    pub sprite_skin_report: Option<PathBuf>,
     pub frame_debug_capture: Option<PathBuf>,
     pub replay_step: Option<u32>,
     pub no_gpu_timestamps: bool,
@@ -50,6 +52,7 @@ impl Options {
             width: 1280,
             height: 720,
             capture: None,
+            sprite_skin_report: None,
             frame_debug_capture: None,
             replay_step: None,
             no_gpu_timestamps: false,
@@ -83,6 +86,7 @@ impl Options {
                 "--warmup-frames" => warmup = Some(unsigned_integer(value()?, flag)?),
                 "--bench-frames" => samples = Some(dimension(value()?, flag)?),
                 "--platformer-state-report" => options.platformer_state_report = Some(value()?.into()),
+                "--sprite-skin-report" => options.sprite_skin_report = Some(value()?.into()),
                 "--headless-capture" => {
                     let path = value().unwrap_or_else(|_| "tmp/docs-artifacts/M1/player_pbr.png".into());
                     options.capture = Some(path.into());
@@ -136,6 +140,13 @@ impl Options {
         }
         if let (Some(report), Some(png)) = (&options.platformer_state_report, &options.capture) && report == png {
             return Err("--platformer-state-report and --headless-capture require distinct output paths".into());
+        }
+        if let Some(report) = &options.sprite_skin_report {
+            let png = options.capture.as_ref().ok_or("--sprite-skin-report requires --headless-capture")?;
+            if report == png || options.platformer_state_report.as_ref() == Some(report) {
+                return Err("--sprite-skin-report requires a distinct output path".into());
+            }
+            if options.benchmark.is_some() { return Err("--sprite-skin-report conflicts with benchmark mode".into()); }
         }
         if let Some(frames) = frames { options.frames = frames; }
         Ok(Some(options))

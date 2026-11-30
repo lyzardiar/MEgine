@@ -359,6 +359,9 @@ fn capture(app: &mut App, project: &Path, scene: Option<&Path>, legacy: Option<&
             tilemap_capture::report_adapter(scene, &gpu);
             tilemap_capture::report_frame(scene, &gpu, &stats);
             animation_capture::report(app, &presentation);
+            if let Some(report) = &options.sprite_skin_report {
+                animation_capture::report_skin(app, &presentation, &gpu, report)?;
+            }
             presentation::report_particles(app, fixed_steps);
             println!("me-player headless capture OK -> {} ({width}x{height}, draws={}, mean_luma={:.3})", path.display(), stats.draw_count, stats.mean_luma);
             if report_platformer {
