@@ -1,8 +1,8 @@
 //! One painter-ordered stream for world sprites and pixel-space Canvas primitives.
 
-use crate::quad_batch::{begin_quad_pass, quad_instances, quad_primitive, quad_uniform};
+use crate::quad_batch::{begin_quad_pass, begin_quad_pass_with_debug, quad_instances, quad_primitive, quad_uniform};
 use crate::projected_quad::{ProjectedQuad, ProjectedTriangle};
-use crate::{BindlessTextureTable, GlyphAtlas, GpuDevice};
+use crate::{BindlessTextureTable, GlyphAtlas, GpuDevice, OrderedDrawInfo, OrderedDrawObserver};
 use bytemuck::{Pod, Zeroable};
 use me_base::Mat4;
 
@@ -48,6 +48,7 @@ impl QuadMaterial {
     fn texture(&self) -> Option<u16> {
         (self.kind_texture_filter[0] == Self::SPRITE).then_some(self.kind_texture_filter[1] as u16)
     }
+    pub(super) fn is_glyph(&self) -> bool { self.kind_texture_filter[0] == Self::GLYPH }
 }
 
 impl OrderedQuad {
@@ -171,6 +172,18 @@ pub enum OrderedPrimitive {
     Projected(ProjectedQuad),
 }
 
+impl OrderedPrimitive {
+    pub fn uses_glyph_atlas(&self) -> bool {
+        match self { Self::Quad(quad) => quad.material.is_glyph(), Self::Projected(quad) => quad.uses_glyph_atlas() }
+    }
+}
+
+pub struct OrderedPassTrace<'a> {
+    pub label: &'a str,
+    pub writes: Option<wgpu::RenderPassTimestampWrites<'a>>,
+    pub draws: &'a mut dyn OrderedDrawObserver,
+}
+
 pub struct OrderedPrimitivePass<'a> {
     pub target: &'a wgpu::TextureView,
     pub space: OrderedQuadSpace,
@@ -265,38 +278,62 @@ impl OrderedQuadRenderer {
         begin_quad_pass(encoder, target, Some(color), depth);
     }
 
+    pub fn clear_target_with_timing(encoder: &mut wgpu::CommandEncoder, target: &wgpu::TextureView, color: wgpu::Color, depth: Option<&wgpu::TextureView>, label: &str,
+        writes: Option<wgpu::RenderPassTimestampWrites<'_>>,
+    ) {
+        let mut pass = begin_quad_pass_with_debug(encoder, target, Some(color), depth, label, writes);
+        pass.insert_debug_marker(label);
+    }
+
     /// Submit in slice order, splitting only at consecutive texture page boundaries.
     pub fn render(&self, gpu: &GpuDevice, encoder: &mut wgpu::CommandEncoder, textures: &mut BindlessTextureTable, frame: OrderedQuadPass<'_>) -> OrderedQuadStats {
+        self.render_with_trace(gpu, encoder, textures, frame, None)
+    }
+
+    pub fn render_with_trace(&self, gpu: &GpuDevice, encoder: &mut wgpu::CommandEncoder, textures: &mut BindlessTextureTable, frame: OrderedQuadPass<'_>,
+        trace: Option<OrderedPassTrace<'_>>,
+    ) -> OrderedQuadStats {
         if frame.quads.is_empty() && frame.clear.is_none() {
             return OrderedQuadStats::default();
         }
-        let mut pass = begin_quad_pass(encoder, frame.target, frame.clear, None);
+        let (label, writes, mut observer) = trace_parts(trace);
+        let mut pass = begin_quad_pass_with_debug(encoder, frame.target, frame.clear, None, label, writes);
         if frame.quads.is_empty() {
             return OrderedQuadStats::default();
         }
+        if observer.is_some() { pass.push_debug_group(label); }
         self.bind_shared(gpu, textures, &mut pass, frame.space, frame.glyph_atlas);
         pass.set_pipeline(&self.pipeline);
         let mut stats = OrderedQuadStats::default();
-        draw_instances(gpu, textures, &mut pass, &mut stats, 4, frame.quads.iter().map(|&quad| (quad, 1)), |quad| &mut quad.material);
+        draw_instances(gpu, textures, &mut pass, &mut stats, 4, frame.quads.iter().map(|&quad| (quad, 1)), |quad| &mut quad.material, &mut observer);
+        if observer.is_some() { pass.pop_debug_group(); }
         stats
     }
 
     /// Submit both geometry types in slice order, batching only consecutive compatible primitives.
     pub fn render_primitives(&self, gpu: &GpuDevice, encoder: &mut wgpu::CommandEncoder, textures: &mut BindlessTextureTable, frame: OrderedPrimitivePass<'_>) -> OrderedQuadStats {
+        self.render_primitives_with_trace(gpu, encoder, textures, frame, None)
+    }
+
+    pub fn render_primitives_with_trace(&self, gpu: &GpuDevice, encoder: &mut wgpu::CommandEncoder, textures: &mut BindlessTextureTable, frame: OrderedPrimitivePass<'_>,
+        trace: Option<OrderedPassTrace<'_>>,
+    ) -> OrderedQuadStats {
         if frame.primitives.is_empty() && frame.clear.is_none() { return OrderedQuadStats::default(); }
-        let mut pass = begin_quad_pass(encoder, frame.target, frame.clear, None);
+        let (label, writes, mut observer) = trace_parts(trace);
+        let mut pass = begin_quad_pass_with_debug(encoder, frame.target, frame.clear, None, label, writes);
         if frame.primitives.is_empty() { return OrderedQuadStats::default(); }
+        if observer.is_some() { pass.push_debug_group(label); }
         self.bind_shared(gpu, textures, &mut pass, frame.space, frame.glyph_atlas);
         let mut stats = OrderedQuadStats::default();
         for run in frame.primitives.chunk_by(|a, b| std::mem::discriminant(a) == std::mem::discriminant(b)) {
-            match &run[0] {
+            let stopped = match &run[0] {
                 OrderedPrimitive::Quad(_) => {
                     pass.set_pipeline(&self.pipeline);
                     let quads = run.iter().map(|item| match item {
                         OrderedPrimitive::Quad(quad) => (*quad, 1),
                         _ => unreachable!(),
                     });
-                    draw_instances(gpu, textures, &mut pass, &mut stats, 4, quads, |quad| &mut quad.material);
+                    draw_instances(gpu, textures, &mut pass, &mut stats, 4, quads, |quad| &mut quad.material, &mut observer)
                 }
                 OrderedPrimitive::Projected(_) => {
                     pass.set_pipeline(&self.projected_pipeline);
@@ -304,10 +341,12 @@ impl OrderedQuadRenderer {
                         OrderedPrimitive::Projected(quad) => quad.triangles().enumerate().map(|(i, tri)| (tri, usize::from(i == 0))),
                         _ => unreachable!(),
                     });
-                    draw_instances(gpu, textures, &mut pass, &mut stats, 3, triangles, |tri| &mut tri.material);
+                    draw_instances(gpu, textures, &mut pass, &mut stats, 3, triangles, |tri| &mut tri.material, &mut observer)
                 }
-            }
+            };
+            if stopped { break; }
         }
+        if observer.is_some() { pass.pop_debug_group(); }
         stats
     }
 
@@ -323,17 +362,26 @@ impl OrderedQuadRenderer {
     }
 }
 
+fn trace_parts(trace: Option<OrderedPassTrace<'_>>) -> (&str, Option<wgpu::RenderPassTimestampWrites<'_>>, Option<&mut dyn OrderedDrawObserver>) {
+    trace.map_or(("me-gpu-quad-batch-pass", None, None), |trace| (trace.label, trace.writes, Some(trace.draws)))
+}
+
+#[allow(clippy::too_many_arguments)]
 fn draw_instances<T: Pod>(gpu: &GpuDevice, textures: &mut BindlessTextureTable, pass: &mut wgpu::RenderPass<'_>, stats: &mut OrderedQuadStats,
     vertices: u32, mut source: impl Iterator<Item = (T, usize)>, material: impl Fn(&mut T) -> &mut QuadMaterial,
-) {
+    observer: &mut Option<&mut dyn OrderedDrawObserver>,
+) -> bool {
     let chunk_limit = (gpu.device.limits().max_buffer_size as usize / std::mem::size_of::<T>()).min(u32::MAX as usize);
     let mut instances = Vec::new();
     let mut runs = Vec::new();
+    let mut kinds = Vec::new();
     loop {
         instances.clear();
         runs.clear();
+        kinds.clear();
         for (mut instance, quads) in source.by_ref().take(chunk_limit) {
             let material = material(&mut instance);
+            if observer.is_some() && quads > 0 { kinds.push((instances.len() as u32, material.kind_texture_filter[0])); }
             if let Some(texture) = material.texture() {
                 let page = textures.batch_key(texture);
                 if runs.last().is_none_or(|&(last, _)| last != page) {
@@ -342,17 +390,27 @@ fn draw_instances<T: Pod>(gpu: &GpuDevice, textures: &mut BindlessTextureTable, 
                 material.kind_texture_filter[1] = textures.batch_slot(texture);
             }
             instances.push(instance);
-            stats.quads += quads;
+            if observer.is_none() { stats.quads += quads; }
         }
         if instances.is_empty() { break; }
         if let Some(first) = runs.first_mut() { first.1 = 0; } else { runs.push((0, 0)); }
         let buffer = quad_instances(gpu, &instances);
         pass.set_vertex_buffer(0, buffer.slice(..));
+        let mut kinds = kinds.iter().peekable();
         for (i, &(page, start)) in runs.iter().enumerate() {
             let end = runs.get(i + 1).map_or(instances.len() as u32, |&(_, start)| start);
             pass.set_bind_group(1, textures.page_bind_group(gpu, page), &[]);
+            let started = observer.as_ref().map(|_| std::time::Instant::now());
             pass.draw(0..vertices, start..end);
             stats.batches += 1;
+            if let Some(observer) = observer.as_deref_mut() {
+                let cpu_encode_us = started.unwrap().elapsed().as_secs_f64() * 1_000_000.0;
+                let mut quads_by_kind = [0; 4];
+                while let Some(&(_, kind)) = kinds.next_if(|&&(index, _)| index < end) { quads_by_kind[kind as usize] += 1; }
+                stats.quads += quads_by_kind.iter().sum::<u32>() as usize;
+                if observer.draw(OrderedDrawInfo { vertices: 0..vertices, instances: start..end, texture_page: page, quads_by_kind, cpu_encode_us }) { return true; }
+            }
         }
     }
+    false
 }

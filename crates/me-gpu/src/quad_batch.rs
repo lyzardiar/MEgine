@@ -224,8 +224,14 @@ pub(crate) fn quad_uniform<T: Pod>(gpu: &GpuDevice, layout: &wgpu::BindGroupLayo
 }
 
 pub(crate) fn begin_quad_pass<'a>(encoder: &'a mut wgpu::CommandEncoder, target: &wgpu::TextureView, clear: Option<wgpu::Color>, clear_depth: Option<&wgpu::TextureView>) -> wgpu::RenderPass<'a> {
+    begin_quad_pass_with_debug(encoder, target, clear, clear_depth, "me-gpu-quad-batch-pass", None)
+}
+
+pub(crate) fn begin_quad_pass_with_debug<'a>(encoder: &'a mut wgpu::CommandEncoder, target: &wgpu::TextureView, clear: Option<wgpu::Color>,
+    clear_depth: Option<&wgpu::TextureView>, label: &str, timestamp_writes: Option<wgpu::RenderPassTimestampWrites<'_>>,
+) -> wgpu::RenderPass<'a> {
     encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
-        label: Some("me-gpu-quad-batch-pass"),
+        label: Some(label),
         color_attachments: &[Some(wgpu::RenderPassColorAttachment {
             view: target,
             depth_slice: None,
@@ -240,7 +246,7 @@ pub(crate) fn begin_quad_pass<'a>(encoder: &'a mut wgpu::CommandEncoder, target:
             depth_ops: Some(wgpu::Operations { load: wgpu::LoadOp::Clear(1.0), store: wgpu::StoreOp::Store }),
             stencil_ops: None,
         }),
-        timestamp_writes: None,
+        timestamp_writes,
         occlusion_query_set: None,
         multiview_mask: None,
     })

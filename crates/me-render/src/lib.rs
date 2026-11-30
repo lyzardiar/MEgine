@@ -3,6 +3,8 @@
 pub mod extract;
 mod frame_2d;
 mod frame_camera;
+pub mod frame_debugger;
+mod frame_debug_preview;
 pub mod gizmo;
 mod gizmo_mesh;
 pub mod overlay;
@@ -25,6 +27,7 @@ pub use extract::{
 };
 pub use frame_2d::{CanvasDraw, CanvasOverlay, Frame2dStats, FrameTarget};
 pub use frame_camera::FrameCamera;
+pub use frame_debugger::*;
 pub use gizmo::{
     pick_entity_ray, pick_entity_ray_filtered, pick_gizmo_axis, ray_line_closest,
     ray_plane_intersect, screen_to_world_ray, GizmoAxis, GizmoMode,

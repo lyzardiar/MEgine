@@ -120,4 +120,20 @@ impl GlyphAtlas {
             allocator.clear();
         }
     }
+
+    /// Copy the sampled texels in queue order. The frozen atlas is used only for drawing.
+    pub fn snapshot(&self, gpu: &GpuDevice) -> Self {
+        let size = self.texture.size();
+        let texture = gpu.device.create_texture(&wgpu::TextureDescriptor {
+            label: Some("frame debugger frozen glyph atlas"), size,
+            mip_level_count: 1, sample_count: 1, dimension: wgpu::TextureDimension::D2,
+            format: self.texture.format(), usage: wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST,
+            view_formats: &[],
+        });
+        let mut encoder = gpu.device.create_command_encoder(&Default::default());
+        encoder.copy_texture_to_texture(self.texture.as_image_copy(), texture.as_image_copy(), size);
+        gpu.queue.submit(Some(encoder.finish()));
+        let view = texture.create_view(&Default::default());
+        Self { width: self.width, height: self.height, allocator: BucketedAtlasAllocator::new(size2(self.width as i32, self.height as i32)), texture, view }
+    }
 }

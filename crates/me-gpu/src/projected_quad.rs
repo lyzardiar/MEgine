@@ -25,6 +25,7 @@ pub struct ProjectedQuad {
 }
 
 impl ProjectedQuad {
+    pub(super) fn uses_glyph_atlas(&self) -> bool { self.material.is_glyph() }
     /// Build from a local-pixel quad (solid, sprite, missing sprite or glyph).
     /// The quad's origin is the UV origin, and increasing local X/Y follow its UV axes.
     /// `local_to_plane` and the clip rectangles' transforms are affine. `plane_to_clip`
