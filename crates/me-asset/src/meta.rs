@@ -22,6 +22,7 @@ pub enum ImporterKind {
     Animation2DClip,
     AnimatorController,
     Tile,
+    Script,
 }
 
 pub(crate) const ASSET_META_SCHEMA_VERSION: u32 = 2;

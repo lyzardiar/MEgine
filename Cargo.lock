@@ -1856,6 +1856,7 @@ dependencies = [
  "serde",
  "serde_json",
  "tracing",
+ "windows-sys 0.61.2",
  "winit",
 ]
 
@@ -2017,6 +2018,7 @@ dependencies = [
  "me-ecs",
  "me-physics",
  "me-render",
+ "me-script",
  "rkyv",
  "ron",
  "serde",
@@ -2028,11 +2030,16 @@ dependencies = [
 name = "me-script"
 version = "2.0.0-alpha.0"
 dependencies = [
+ "bevy_ecs",
+ "blake3",
  "bytemuck",
  "me-app",
+ "me-asset",
  "me-base",
  "me-ecs",
+ "rkyv",
  "rquickjs",
+ "serde",
  "thiserror 2.0.21",
  "tracing",
 ]

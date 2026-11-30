@@ -4,29 +4,47 @@
 //! command ring writeback, hot-reload, and `TypeRegistry` -> `@mengine/sdk` `.d.ts` codegen.
 
 pub mod codegen;
+mod diagnostics;
+mod host_api;
+mod lifecycle;
+mod loader;
+pub mod model;
+mod schema;
+mod session;
 pub mod vm;
+mod vm_runtime;
 pub mod watcher;
 
 pub use codegen::generate_sdk_dts;
+pub use diagnostics::{DebugResumeAction, JsStackInspector, ScriptDebugHook, ScriptFault, ScriptFaultKind, ScriptLog, ScriptLogLevel, ScriptLogOrigin, SourceLocation, StackFrameMapper};
+pub use host_api::{NoScriptHostAdapter, ScriptHostAdapter};
+pub use lifecycle::ScriptSlotStatus;
+pub use loader::{LoadedScriptModule, RawJsSourceLoader, ScriptSourceLoader};
+pub use model::{ScriptComponents, ScriptEntityRef, ScriptFieldEntry, ScriptFieldValue, ScriptSlot};
+pub use schema::{ScriptFieldSchema, ScriptFieldStatus, ScriptFieldType, ScriptSchema, ScriptSchemaCache, query_script_schema};
+pub use session::{ScriptPreflightError, ScriptSessionMode, ScriptSessionOptions, ScriptSessionStartError, begin_play_session, call_canvas_entity_click, call_canvas_global_callback, dispatch_canvas_click, end_play_session, preflight, sync_play_session};
 pub use vm::{QuickJsVm, ScriptError, ScriptTickMetrics, ScriptVm, TRANSFORM_CMD_STRIDE_BYTES};
 pub use watcher::ScriptWatcher;
 
 use me_app::{App, Plugin, Stage, Time};
-use me_ecs::World;
+use me_ecs::{Entity, IntoScheduleConfigs, World, bevy_ecs::schedule::SystemSet};
+use session::{ScriptDiagnostics, with_host};
 
 /// Non-Send QuickJS runtime host stored on the main simulation thread.
 pub struct ScriptHost {
+    // Drop persistent slot objects before their QuickJS runtime.
+    pub(crate) session: Option<lifecycle::PlaySession>,
     pub vm: QuickJsVm,
     pub last_metrics: ScriptTickMetrics,
     pub enabled: bool,
+    pub(crate) diagnostics: ScriptDiagnostics,
 }
 
 impl ScriptHost {
     pub fn new() -> Result<Self, ScriptError> {
         Ok(Self {
-            vm: QuickJsVm::new()?,
-            last_metrics: ScriptTickMetrics::default(),
-            enabled: false,
+            session: None, vm: QuickJsVm::new()?, last_metrics: ScriptTickMetrics::default(),
+            enabled: false, diagnostics: ScriptDiagnostics::default(),
         })
     }
 
@@ -41,43 +59,61 @@ impl ScriptHost {
         self.enabled = true;
         Ok(())
     }
-}
 
-/// Exclusive ECS system executing the active QuickJS batch script during `Stage::ScriptUpdate`.
-pub fn script_update_system(world: &mut World) {
-    let dt = world.resource::<Time>().delta_seconds;
-    let Some(mut host) = world.remove_non_send::<ScriptHost>() else {
-        return;
-    };
-    if host.enabled {
-        match host.vm.tick_batch_transforms(world, dt) {
-            Ok(metrics) => host.last_metrics = metrics,
-            Err(err) => tracing::error!(error = %err, "script batch tick failed"),
-        }
+    pub fn slot_status(&self, entity: Entity, slot_id: u32) -> Option<&ScriptSlotStatus> {
+        self.session.as_ref()?.status(entity, slot_id)
     }
-    world.insert_non_send(host);
+
+    pub fn drain_logs(&mut self) -> Vec<ScriptLog> { self.diagnostics.drain() }
+
+    /// Consume a runtime-slot fault signal for the Editor's Error Pause toggle.
+    pub fn take_error_pause_request(&mut self) -> bool { std::mem::take(&mut self.diagnostics.pause_requested) }
 }
 
-/// Plugin installing QuickJS-NG scripting on `Stage::ScriptUpdate`.
+/// A public ordering point for fixed-step consumers such as physics.
+#[derive(SystemSet, Clone, Copy, Debug, Eq, PartialEq, Hash)]
+pub struct ScriptFixedUpdate;
+
+pub fn script_fixed_update_system(world: &mut World) {
+    with_host(world, |host, world| {
+        if let Some(session) = &mut host.session { session.fixed_update(world, &mut host.vm, &mut host.diagnostics); }
+    });
+}
+
+/// Exclusive ECS system executing slot updates, then the optional legacy POD batch.
+pub fn script_update_system(world: &mut World) {
+    with_host(world, |host, world| {
+        if let Some(session) = &mut host.session {
+            host.last_metrics = session.update(world, &mut host.vm, &mut host.diagnostics);
+        } else {
+            let dt = world.resource::<Time>().delta_seconds;
+            match host.vm.tick_batch_transforms(world, dt) {
+                Ok(metrics) => host.last_metrics = metrics,
+                Err(err) => tracing::error!(error = %err, "script batch tick failed"),
+            }
+        }
+    });
+}
+
 pub struct ScriptPlugin;
 
 impl Plugin for ScriptPlugin {
-    fn name(&self) -> &'static str {
-        "me.script"
-    }
+    fn name(&self) -> &'static str { "me.script" }
 
     fn build(&self, app: &mut App) {
         match ScriptHost::new() {
             Ok(host) => {
                 app.world.insert_non_send(host);
+                app.add_systems(Stage::FixedUpdate, script_fixed_update_system.in_set(ScriptFixedUpdate));
                 app.add_systems(Stage::ScriptUpdate, script_update_system);
             }
-            Err(err) => {
-                tracing::error!(error = %err, "failed to initialize QuickJsVm");
-            }
+            Err(err) => tracing::error!(error = %err, "failed to initialize QuickJsVm"),
         }
     }
 }
+
+#[cfg(test)]
+mod lifecycle_tests;
 
 #[cfg(test)]
 mod tests {

@@ -23,6 +23,9 @@ pub fn generate_sdk_dts(registry: &TypeRegistry) -> String {
         "export type BatchTransformSystem = (\n  dt: number,\n  count: number,\n  transformsBuf: ArrayBuffer,\n  cmdBuf: ArrayBuffer,\n) => number;\n\n",
     );
 
+    out.push_str(include_str!("sdk_behavior.d.ts"));
+    out.push('\n');
+
     let mut types: Vec<&TypeMeta> = registry.iter().collect();
     types.sort_by_key(|t| t.name);
 

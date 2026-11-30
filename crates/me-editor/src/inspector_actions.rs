@@ -185,7 +185,7 @@ pub fn handle_inspector_command(
         "OpenColor_Camera" => Some(ColorTarget::CameraClear),
         id => crate::canvas_color::CanvasColor::from_trigger(id).map(ColorTarget::Canvas),
     } {
-        if state.open_menu == OpenMenu::ColorPicker && state.color_target == Some(target) {
+        if state.open_menu == OpenMenu::ColorPicker && state.color_target.as_ref() == Some(&target) {
             state.open_menu = OpenMenu::None;
         } else {
             state.color_target = Some(target);
@@ -403,6 +403,7 @@ fn set_all_folds(state: &mut EditorState, collapsed: bool) {
 fn reset_component(state: &mut EditorState, app: &mut App, e: me_ecs::Entity) {
     let Some(kind) = state.context_comp else { return };
     match kind {
+        CompKind::ScriptSlot(id) => { crate::inspector_panel::script_actions::slot_action(state, app, e, id, "Reset"); return; }
         CompKind::Transform => state.edit_selected_transform(app, |t| *t = LocalTransform::IDENTITY, "reset_transform"),
         CompKind::MeshFilter => { if let Some(mut m) = app.world.get_mut::<MeshRenderer>(e) { m.mesh_id = 0; } }
         CompKind::MeshRenderer | CompKind::Material => {
@@ -461,6 +462,7 @@ fn paste_component(state: &mut EditorState, app: &mut App, e: me_ecs::Entity) {
 fn remove_component(state: &mut EditorState, app: &mut App, e: me_ecs::Entity) {
     let Some(kind) = state.context_comp else { return };
     match kind {
+        CompKind::ScriptSlot(id) => { crate::inspector_panel::script_actions::slot_action(state, app, e, id, "Remove"); return; }
         CompKind::MeshFilter | CompKind::MeshRenderer => { app.world.entity_mut(e).remove::<MeshRenderer>(); }
         CompKind::DirectionalLight => { app.world.entity_mut(e).remove::<DirectionalLight>(); }
         CompKind::PointLight => { app.world.entity_mut(e).remove::<PointLight>(); }

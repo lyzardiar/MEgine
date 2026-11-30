@@ -193,6 +193,7 @@ pub fn build_extended_components(tree: &mut UiTree, app: &App, state: &EditorSta
 
 pub fn build_asset_inspector(tree: &mut UiTree, state: &EditorState, path: &Path, w: f32, h: f32) -> UiNodeId {
     let ext = path.extension().and_then(|e| e.to_str()).unwrap_or("").to_ascii_lowercase();
+    let script = path.is_file() && crate::inspector_panel::script_assets::is_script(path);
     if matches!(ext.as_str(), "glb" | "gltf") && path.is_file() {
         return build_glb_model_inspector(tree, state, path, w, h);
     }
@@ -205,7 +206,7 @@ pub fn build_asset_inspector(tree: &mut UiTree, state: &EditorState, path: &Path
     let content = tree.spawn(
         "InspectorContent",
         WidgetKind::Panel,
-        UiStyle { direction: FlexDir::Column, gap: 0.0, width: Some(w), ..Default::default() },
+        UiStyle { direction: FlexDir::Column, gap: 0.0, width: Some(w), absolute_pos: script.then_some([0.0, -state.insp_scroll]), ..Default::default() },
     );
     let name = path.file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_default();
     let is_dir = path.is_dir();
@@ -223,6 +224,10 @@ pub fn build_asset_inspector(tree: &mut UiTree, state: &EditorState, path: &Path
 
     let sec = section_body(tree, "AssetInspMeta");
     meta_row(tree, sec, "Path", &state.asset_rel(path));
+    if script {
+        let guid = crate::inspector_panel::script_assets::safe_meta(state, path).map_or_else(|| "Unassigned".into(), |meta| meta.guid.to_string());
+        meta_row(tree, sec, "GUID", &guid);
+    }
     meta_row(
         tree,
         sec,
@@ -258,6 +263,7 @@ pub fn build_asset_inspector(tree: &mut UiTree, state: &EditorState, path: &Path
     }
     tree.add_child(content, sec);
 
+    if script { crate::inspector_panel::script::asset_summary(tree, state, content, path, w); }
     let act = kit::row(tree, "AssetInspActions", 38.0, 8.0, [14.0, 14.0]);
     if !is_dir && (ext == "mscene" || name.ends_with(".mscene.ron")) {
         let b = kit::text_btn(tree, state, "AssetOpenSelectedBtn", Some(ic::IMPORT), "Open Scene", false, 26.0, true, false, pk::PINK);
@@ -267,7 +273,8 @@ pub fn build_asset_inspector(tree: &mut UiTree, state: &EditorState, path: &Path
     tree.add_child(act, rev);
     tree.add_child(content, act);
 
-    if matches!(ext.as_str(), "ron" | "js" | "ts" | "rs" | "wgsl" | "json" | "toml" | "md")
+    if matches!(ext.as_str(), "ron" | "js" | "mjs" | "ts" | "rs" | "wgsl" | "json" | "toml" | "md")
+        && (!script || crate::inspector_panel::script_assets::safe_asset(state, &state.rel_path(path)).is_some())
         && let Ok(raw) = std::fs::read_to_string(path)
     {
         let sep2 = kit::hline(tree, "AssetInsp::sep2");

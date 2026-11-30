@@ -4,7 +4,8 @@
 //! - Selectable zebra-striped rows with collapse repeat badges (`xN`)
 //! - Bottom detail pane displaying full timestamp, level, and message for the selected log entry.
 
-use crate::kit;
+use crate::{kit, inspector_panel::{script, script_assets, script_console}};
+use me_app::App;
 use crate::state::{ConsoleEntry, EditorState, FocusedInput};
 use crate::theme_ext::pk;
 use me_ui::icons::lucide as ic;
@@ -12,7 +13,6 @@ use me_ui::{Align, FlexDir, FontKind, TextAlign, UiNodeId, UiStyle, UiTree, Widg
 
 const BAR_H: f32 = 32.0;
 const LOG_H: f32 = 24.0;
-const DETAIL_H: f32 = 62.0;
 
 pub fn level_icon(level: &str) -> (char, [f32; 4]) {
     match level {
@@ -24,10 +24,58 @@ pub fn level_icon(level: &str) -> (char, [f32; 4]) {
 
 struct DisplayRow<'a> {
     entry: &'a ConsoleEntry,
+    index: usize,
+    selected: bool,
     count: usize,
 }
 
-pub fn build_console_body(tree: &mut UiTree, state: &EditorState, w: f32, h: f32) -> UiNodeId {
+fn display_rows(state: &EditorState) -> Vec<DisplayRow<'_>> {
+    let query = state.console_search.trim().to_ascii_lowercase();
+    let mut rows: Vec<DisplayRow<'_>> = Vec::new();
+    for (index, entry) in state.console_logs.iter().enumerate() {
+        let visible = match entry.level { "ERR" => state.console_show_err, "WARN" => state.console_show_warn, _ => state.console_show_info };
+        let matches = |text: &str| text.to_ascii_lowercase().contains(&query);
+        if !visible || !query.is_empty() && !matches(&entry.message) && !entry.origin.as_ref().is_some_and(|origin| matches(&origin.script_path) || origin.entity_name.as_deref().is_some_and(matches)) { continue; }
+        let selected = state.console_selected == Some(index);
+        if state.console_collapse && let Some(existing) = rows.iter_mut().find(|row| {
+            let origin_key = |entry: &ConsoleEntry| entry.origin.as_ref().map(|origin| (origin.script_path.clone(), origin.slot_id));
+            row.entry.level == entry.level && row.entry.message == entry.message && origin_key(row.entry) == origin_key(entry)
+        }) {
+            existing.count += 1;
+            if selected || !existing.selected { existing.entry = entry; existing.index = index; existing.selected = selected; }
+        } else {
+            rows.push(DisplayRow { entry, index, selected, count: 1 });
+        }
+    }
+    rows
+}
+
+pub(crate) fn display_record(state: &EditorState, row: usize) -> Option<usize> { display_rows(state).get(row).map(|row| row.index) }
+
+pub(crate) fn reveal_record(state: &mut EditorState, index: Option<usize>) {
+    state.console_selected = index;
+    let rows = display_rows(state);
+    state.console_scroll = rows.iter().position(|row| row.selected).map_or(0.0, |position| (rows.len() - 1 - position) as f32);
+}
+
+pub(crate) fn detail_entry(state: &EditorState) -> Option<&ConsoleEntry> {
+    let rows = display_rows(state);
+    rows.iter().find(|row| row.selected).or_else(|| rows.last()).map(|row| row.entry)
+}
+
+fn detail_text(entry: &ConsoleEntry) -> String {
+    let Some(origin) = &entry.origin else { return entry.message.clone() };
+    let path = origin.source_location.as_ref().map_or(origin.script_path.as_str(), |location| location.script_path.as_str());
+    let location = origin.line.zip(origin.col).map_or_else(|| path.to_owned(), |(line, col)| format!("{path}:{line}:{col}"));
+    format!("{}\n{} · {}\n{}", entry.message, location, origin.hook, origin.stack_trace)
+}
+
+pub(crate) fn scroll_detail(state: &mut EditorState, lines: f32) {
+    let count = detail_entry(state).map_or(0, |entry| detail_text(entry).lines().count());
+    state.script_ui.console_detail_scroll = state.script_ui.console_detail_scroll.saturating_add_signed((-lines).signum() as isize).min(count.saturating_sub(1));
+}
+
+pub fn build_console_body(tree: &mut UiTree, app: &App, state: &EditorState, w: f32, h: f32) -> UiNodeId {
     let body = tree.spawn(
         "ConsoleBody",
         WidgetKind::Panel,
@@ -43,13 +91,15 @@ pub fn build_console_body(tree: &mut UiTree, state: &EditorState, w: f32, h: f32
     }
 
     // Unity Console toolbar
-    let bar = kit::row(tree, "ConsoleToolbar", BAR_H, 5.0, [10.0, 10.0]);
+    let compact = w < 520.0;
+    let tiny = w < 410.0;
+    let bar = kit::row(tree, "ConsoleToolbar", BAR_H, if compact { 2.0 } else { 5.0 }, if compact { [4.0; 2] } else { [10.0; 2] });
     let clear = kit::text_btn(tree, state, "ConsoleClearBtn", None, "Clear", false, 22.0, true, false, pk::TEXT);
     tree.add_child(bar, clear);
     for (id, label, active) in [
-        ("ConsoleCollapseBtn", "Collapse", state.console_collapse),
-        ("ConsoleClearOnPlayBtn", "Clear on Play", state.console_clear_on_play),
-        ("ConsoleErrorPauseBtn", "Error Pause", state.console_error_pause),
+        ("ConsoleCollapseBtn", if compact { "Col" } else { "Collapse" }, state.console_collapse),
+        ("ConsoleClearOnPlayBtn", if compact { "ClrPlay" } else { "Clear on Play" }, state.console_clear_on_play),
+        ("ConsoleErrorPauseBtn", if compact { "ErrPause" } else { "Error Pause" }, state.console_error_pause),
     ] {
         let b = kit::text_btn(tree, state, id, None, label, false, 22.0, true, active, if active { pk::PINK } else { pk::TEXT });
         tree.add_child(bar, b);
@@ -58,7 +108,7 @@ pub fn build_console_body(tree: &mut UiTree, state: &EditorState, w: f32, h: f32
     let wrap = tree.spawn(
         "ConsoleSearchWrap",
         WidgetKind::Panel,
-        UiStyle { direction: FlexDir::Row, width: Some((w * 0.24).clamp(110.0, 260.0)), height: Some(22.0), flex_shrink: 0.0, ..Default::default() },
+        UiStyle { direction: FlexDir::Row, width: Some(if tiny { (w - 238.0).clamp(22.0, 100.0) } else if compact { 100.0 } else { (w * 0.22).clamp(100.0, 260.0) }), height: Some(22.0), flex_shrink: 0.0, ..Default::default() },
     );
     let focused = state.focused_input == FocusedInput::ConsoleSearch;
     let search = kit::search_box(tree, "ConsoleSearchInput", &state.console_search, "Filter", focused, &state.ime_preedit);
@@ -75,7 +125,7 @@ pub fn build_console_body(tree: &mut UiTree, state: &EditorState, w: f32, h: f32
         ("ConsoleFilter_Err", ic::CIRCLE_X, pk::ERR, n_err, state.console_show_err),
     ] {
         let label = n.to_string();
-        let bw = 30.0 + kit::measure(&label, 12.0, FontKind::Sans);
+        let bw = if compact { 22.0 } else { 30.0 } + kit::measure(&label, 12.0, FontKind::Sans);
         let b = tree.spawn(
             id,
             WidgetKind::Button { label: String::new(), hovered: false, pressed: false },
@@ -84,7 +134,7 @@ pub fn build_console_body(tree: &mut UiTree, state: &EditorState, w: f32, h: f32
                 width: Some(bw),
                 height: Some(22.0),
                 gap: 4.0,
-                pad: Some([6.0, 0.0, 6.0, 0.0]),
+                pad: Some(if compact { [2.0, 0.0, 2.0, 0.0] } else { [6.0, 0.0, 6.0, 0.0] }),
                 corner_radius: 4.0,
                 border_width: if on { 1.0 } else { 0.0 },
                 border_color: if on { pk::INPUT_BORDER } else { pk::CLEAR },
@@ -104,31 +154,11 @@ pub fn build_console_body(tree: &mut UiTree, state: &EditorState, w: f32, h: f32
     let l = kit::hline(tree, "ConsoleToolbar::line");
     tree.add_child(body, l);
 
-    // Filter + optional Collapse deduplication
-    let q = state.console_search.trim().to_ascii_lowercase();
-    let mut rows: Vec<DisplayRow<'_>> = Vec::new();
-    for e in &state.console_logs {
-        let level_ok = match e.level {
-            "ERR" => state.console_show_err,
-            "WARN" => state.console_show_warn,
-            _ => state.console_show_info,
-        };
-        if !level_ok || (!q.is_empty() && !e.message.to_ascii_lowercase().contains(&q)) {
-            continue;
-        }
-        if state.console_collapse
-            && let Some(existing) = rows.iter_mut().find(|r| r.entry.level == e.level && r.entry.message == e.message)
-        {
-            existing.count += 1;
-            existing.entry = e;
-            continue;
-        }
-        rows.push(DisplayRow { entry: e, count: 1 });
-    }
+    let rows = display_rows(state);
 
     let show_detail = h > 140.0;
-    let det_h = if show_detail { DETAIL_H + 1.0 } else { 0.0 };
-    let list_h = (h - BAR_H - 1.0 - det_h).max(24.0);
+    let detail_h = if h > 180.0 { 96.0 } else if show_detail { 62.0 } else { 0.0 };
+    let list_h = (h - BAR_H - 1.0 - detail_h - if show_detail { 1.0 } else { 0.0 }).max(24.0);
     let visible = (list_h / LOG_H).floor().max(1.0) as usize;
     let from_bottom = (state.console_scroll.max(0.0) as usize).min(rows.len().saturating_sub(visible));
     let end = rows.len() - from_bottom;
@@ -141,7 +171,7 @@ pub fn build_console_body(tree: &mut UiTree, state: &EditorState, w: f32, h: f32
     );
     for (k, dr) in rows[start..end].iter().enumerate() {
         let idx = start + k;
-        let selected = state.console_selected == Some(idx);
+        let selected = dr.selected;
         let id = format!("ConsoleRow_{idx}");
         let fill = if selected {
             pk::SEL
@@ -214,7 +244,7 @@ pub fn build_console_body(tree: &mut UiTree, state: &EditorState, w: f32, h: f32
             WidgetKind::Panel,
             UiStyle {
                 direction: FlexDir::Column,
-                height: Some(DETAIL_H),
+                height: Some(detail_h),
                 gap: 4.0,
                 pad: Some([12.0, 6.0, 12.0, 6.0]),
                 fill_color: pk::TITLE,
@@ -223,24 +253,27 @@ pub fn build_console_body(tree: &mut UiTree, state: &EditorState, w: f32, h: f32
                 ..Default::default()
             },
         );
-        let sel_row = state
-            .console_selected
-            .and_then(|i| rows.get(i))
-            .or_else(|| rows.last());
+        let sel_row = rows.iter().find(|row| row.selected).or_else(|| rows.last());
         if let Some(dr) = sel_row {
             let (g, c) = level_icon(dr.entry.level);
-            let hrow = kit::row(tree, "ConsoleDetail::hdr", 18.0, 6.0, [0.0, 0.0]);
+            let hrow = kit::row(tree, "ConsoleDetail::hdr", 22.0, 4.0, [0.0; 2]);
             let hi = kit::icon(tree, "ConsoleDetail::ic", g, 12.5, c);
-            let ht = kit::text(tree, "ConsoleDetail::meta", &format!("[{}] {}", dr.entry.time, dr.entry.level), 11.0, pk::MUTED, FontKind::Mono, None);
+            let ht = kit::text_grow(tree, "ConsoleDetail::meta", &format!("[{}] {}", dr.entry.time, dr.entry.level), 11.0, pk::MUTED, FontKind::Mono);
             tree.add_child(hrow, hi);
             tree.add_child(hrow, ht);
+            if let Some(origin) = &dr.entry.origin {
+                let compact = w < 640.0;
+                script::button(tree, state, hrow, "ConsoleSelectOriginBtn", if compact { "Entity" } else { "Select Entity & Slot" }, Some(ic::CROSSHAIR), None, script_console::can_select(app, dr.entry));
+                script::button(tree, state, hrow, "ConsoleLocateScriptBtn", if compact { "Script" } else { "Locate Script" }, Some(ic::FILE_CODE_2), None, script_assets::safe_asset(state, &origin.script_path).is_some());
+                script::button(tree, state, hrow, "ConsoleCopyStackBtn", if compact { "Copy" } else { "Copy Stack" }, Some(ic::COPY), None, true);
+            }
             tree.add_child(det, hrow);
-            let msg = tree.spawn(
-                "ConsoleDetail::msg",
-                WidgetKind::Label { text: dr.entry.message.clone(), font_size: 12.0 },
-                UiStyle { height: Some(28.0), text_color: pk::HI, text_align: TextAlign::Left, font: FontKind::Mono, ..Default::default() },
-            );
-            tree.add_child(det, msg);
+            let text = detail_text(dr.entry);
+            let scroll = state.script_ui.console_detail_scroll.min(text.lines().count().saturating_sub(1));
+            for (index, line) in text.lines().skip(scroll).take(if detail_h > 62.0 { 4 } else { 2 }).enumerate() {
+                let msg = kit::text(tree, format!("ConsoleDetail::msg{index}"), line, 10.0, pk::HI, FontKind::Mono, Some((w - 24.0).max(20.0)));
+                tree.add_child(det, msg);
+            }
         } else {
             let empty = kit::text(tree, "ConsoleDetail::empty", "Select a console message to inspect details", 11.5, pk::MUTED, FontKind::Sans, None);
             tree.add_child(det, empty);

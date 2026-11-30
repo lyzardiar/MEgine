@@ -159,7 +159,8 @@ fn frozen_v8_keeps_auto_layout_and_defaults_controls() {
     let rect = RectTransform { anchored_position: [13.0, -7.0], size_delta: [120.0, 42.0], rotation_degrees: 45.0, ..Default::default() };
     assert_eq!(item.rect_transform, Some(rect));
     assert!(scene.entities.iter().all(|record| record.ui_rect_mask_2d.is_none()
-        && record.ui_scroll_rect.is_none() && record.ui_input_field.is_none()));
+        && record.ui_scroll_rect.is_none() && record.ui_input_field.is_none()
+        && !record.has_scripts()));
 
     let mut world = World::new();
     let restored = restore_scene_snapshot(&mut world, &scene);

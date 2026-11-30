@@ -29,11 +29,15 @@ const LAYER_IDS: &[&str] = &["SetLayer_0", "SetLayer_1", "SetLayer_2", "SetLayer
 pub fn attach_active_popover(
     tree: &mut UiTree,
     root: UiNodeId,
-    app: &App,
+    app: &mut App,
     state: &EditorState,
     win_w: f32,
     win_h: f32,
 ) {
+    if matches!(state.open_menu, OpenMenu::ScriptAssetPick | OpenMenu::ScriptEntityPick | OpenMenu::ScriptSlotMenu) {
+        crate::inspector_panel::script_input::attach_popup(tree, root, state, app, [win_w, win_h]);
+        return;
+    }
     let has_sel = state.selected.is_some();
     let has_clip = state.copied_entity.is_some();
     let has_parent = state.selected.is_some_and(|e| app.world.get::<ParentEntity>(e).is_some());
@@ -42,11 +46,11 @@ pub fn attach_active_popover(
     let tx_log = app.world.get_resource::<TransactionLog>();
     let undo_lbl = tx_log.and_then(|l| l.last_undo_label()).map(|s| format!("Undo {s}")).unwrap_or_else(|| "Undo".into());
     let redo_lbl = tx_log.and_then(|l| l.last_redo_label()).map(|s| format!("Redo {s}")).unwrap_or_else(|| "Redo".into());
-    let can_undo = tx_log.is_some_and(|l| l.undo_len() > 0);
-    let can_redo = tx_log.is_some_and(|l| l.redo_len() > 0);
+    let can_undo = !state.is_playing && tx_log.is_some_and(|l| l.undo_len() > 0);
+    let can_redo = !state.is_playing && tx_log.is_some_and(|l| l.redo_len() > 0);
 
     let (anchor, entries): (&str, Vec<MenuEntry>) = match state.open_menu {
-        OpenMenu::None => return,
+        OpenMenu::None | OpenMenu::ScriptAssetPick | OpenMenu::ScriptEntityPick | OpenMenu::ScriptSlotMenu => return,
         OpenMenu::PhysicsLayers => {
             crate::physics_2d::attach_popup(tree, root, state, app, [win_w, win_h]);
             return;
@@ -300,13 +304,15 @@ pub fn attach_active_popover(
         OpenMenu::AlbedoTexPick => ("AlbedoTexPickBtn", build_texture_pick_entries(state, false, mesh.map(|m| m.albedo_tex).unwrap_or(0))),
         OpenMenu::NormalTexPick => ("NormalTexPickBtn", build_texture_pick_entries(state, true, mesh.map(|m| m.normal_tex).unwrap_or(0))),
         OpenMenu::ColorPicker => {
-            let anchor_id = match state.color_target {
+            let script_anchor = state.script_ui.preview.as_ref().map(|preview| preview.target.id());
+            let anchor_id = match &state.color_target {
                 Some(ColorTarget::BaseColor) => "OpenColor_Base",
                 Some(ColorTarget::Emissive) => "OpenColor_Emissive",
                 Some(ColorTarget::LightColor) => "OpenColor_Light",
                 Some(ColorTarget::CameraClear) => "OpenColor_Camera",
                 Some(ColorTarget::Canvas(target)) => target.trigger(),
                 Some(ColorTarget::Timeline2dRgb) => "Btn_Tl2dRgb",
+                Some(ColorTarget::ScriptField { .. }) => script_anchor.as_deref().unwrap_or("InspectorBody"),
                 Some(ColorTarget::SunColor) => "OpenColor_Sun",
                 Some(ColorTarget::SkyColor) => "OpenColor_Sky",
                 Some(ColorTarget::FogColor) => "OpenColor_Fog",
@@ -413,10 +419,12 @@ pub fn attach_active_popover(
 }
 
 fn build_component_menu_tree(state: &EditorState, app: &App, enabled: bool) -> Vec<MenuEntry> {
+    let scripts = crate::inspector_panel::script_input::menu_entry(state, app);
     if !enabled {
-        return vec![crate::physics_2d::component_menu(state, app), item_ex("AddComp_Mesh", Some(ic::HEXAGON), "Select a GameObject first", "", false, false)];
+        return vec![scripts, crate::physics_2d::component_menu(state, app), item_ex("AddComp_Mesh", Some(ic::HEXAGON), "Select a GameObject first", "", false, false)];
     }
     let mut entries = vec![
+        scripts,
         submenu(
             "comp-mesh",
             Some(ic::HEXAGON),

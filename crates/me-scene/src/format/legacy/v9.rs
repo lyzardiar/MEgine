@@ -17,7 +17,7 @@ enum GridLayoutV9 {
 }
 
 #[derive(Archive, Deserialize)]
-struct GridV9 {
+pub(super) struct GridV9 {
     layout: GridLayoutV9,
     cell_size: [f32; 2],
 }
@@ -48,7 +48,7 @@ struct TileChunkV9 {
 }
 
 #[derive(Archive, Deserialize)]
-struct TilemapV9 {
+pub(super) struct TilemapV9 {
     enabled: bool,
     sorting_layer: String,
     order_in_layer: i32,
@@ -118,6 +118,7 @@ impl From<EntityV9> for EntityRecord {
             animation_player_2d: entity.animation_player_2d.map(Into::into), layout_group: entity.layout_group.map(Into::into), layout_element: entity.layout_element.map(Into::into),
             grid_2d: entity.grid_2d.map(Into::into), tilemap: entity.tilemap.map(Into::into),
             ui_rect_mask_2d: None, ui_scroll_rect: None, ui_input_field: None,
+            scripts: Vec::new(), scripts_next_slot_id: None,
         }
     }
 }

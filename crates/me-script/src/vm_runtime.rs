@@ -1,0 +1,232 @@
+use crate::{
+    LoadedScriptModule, ScriptError, ScriptFault, ScriptFaultKind, ScriptFieldEntry, ScriptFieldValue, ScriptSchema, ScriptSourceLoader,
+    diagnostics::js_fault,
+    host_api::{HostBridge, ScriptTime, array, context_object, entity_object, exception},
+    loader::{ModuleSources, ProjectModuleLoader, ProjectResolver, WRAPPER_PREFIX, validate_project_path},
+    schema,
+    vm::QuickJsVm,
+};
+use me_ecs::{Entity, World};
+use rquickjs::{Ctx, Function, IntoJs, Module, Object, Persistent, Value, function::This, object::Property};
+use std::{cell::Cell, collections::HashMap, rc::Rc, sync::Arc};
+
+#[derive(Clone, Copy, Debug)]
+#[repr(usize)]
+pub(crate) enum Hook { Awake, Enable, Start, FixedUpdate, Update, Click, Disable, Destroy }
+
+impl Hook {
+    const ALL: [Self; 8] = [Self::Awake, Self::Enable, Self::Start, Self::FixedUpdate, Self::Update, Self::Click, Self::Disable, Self::Destroy];
+
+    pub fn name(self) -> &'static str {
+        match self {
+            Self::Awake => "onAwake", Self::Enable => "onEnable", Self::Start => "onStart", Self::FixedUpdate => "onFixedUpdate",
+            Self::Update => "onUpdate", Self::Click => "onCanvasClick", Self::Disable => "onDisable", Self::Destroy => "onDestroy",
+        }
+    }
+}
+
+#[derive(Clone)]
+pub(crate) struct Behavior {
+    template: Persistent<Object<'static>>,
+    hooks: [Option<Persistent<Function<'static>>>; 8],
+    pub schema: ScriptSchema,
+}
+
+impl Behavior {
+    pub fn has_hook(&self, hook: Hook) -> bool { self.hooks[hook as usize].is_some() }
+}
+
+pub(crate) type Instance = Persistent<Object<'static>>;
+
+#[derive(Default)]
+pub(crate) struct VmRuntime {
+    pub host: HostBridge,
+    bridge: Option<Persistent<Object<'static>>>,
+    clone_behavior: Option<Persistent<Function<'static>>>,
+    sources: ModuleSources,
+    modules: HashMap<String, Result<Behavior, ScriptFault>>,
+    imported: Rc<Cell<bool>>,
+}
+
+impl QuickJsVm {
+    pub(crate) fn install_host(&mut self) -> Result<(), ScriptError> {
+        let (bridge, clone_behavior) = self.context.with(|ctx| {
+            let result = || {
+                let bridge = self.script.host.install(&ctx)?;
+                let clone_behavior: Function = ctx.eval(include_str!("clone_behavior.js"))?;
+                Ok((bridge, Persistent::save(&ctx, clone_behavior)))
+            };
+            result().map_err(|error| js_fault(&ctx, error, "mengine:host", ScriptFaultKind::RuntimeException))
+        })?;
+        self.script.bridge = Some(bridge);
+        self.script.clone_behavior = Some(clone_behavior);
+        Ok(())
+    }
+
+    pub(crate) fn configure_loader(&self, loader: Arc<dyn ScriptSourceLoader>) {
+        let sources = self.script.sources.clone();
+        let imported = self.script.imported.clone();
+        self.runtime.set_loader(ProjectResolver { loader, sources: sources.clone(), imported }, ProjectModuleLoader(sources));
+    }
+
+    pub(crate) fn load_behavior(&mut self, source: LoadedScriptModule) -> (Result<Behavior, ScriptFault>, bool) {
+        let path = source.module_specifier.clone();
+        if let Some(cached) = self.script.modules.get(&path) { return (cached.clone(), false); }
+        let result = self.evaluate_behavior(&source);
+        self.script.modules.insert(path, result.clone());
+        (result, true)
+    }
+
+    fn evaluate_behavior(&self, source: &LoadedScriptModule) -> Result<Behavior, ScriptFault> {
+        let path = &source.module_specifier;
+        validate_project_path(path)?;
+        let source = self.script.sources.borrow_mut().entry(path.clone()).or_insert_with(|| Rc::new(source.clone())).clone();
+        self.budget(path, || self.context.with(|ctx| {
+            let exported = export_default(&ctx, path)?;
+            let result = || {
+                let schema = schema::extract(&ctx, &exported, &source)?;
+                let mut hooks = std::array::from_fn(|_| None);
+                for hook in Hook::ALL {
+                    let value: Value = exported.get(hook.name())?;
+                    if !value.is_undefined() && !value.is_null() {
+                        let function = value.into_function().ok_or_else(|| exception(&ctx, &format!("{} must be a function", hook.name())))?;
+                        hooks[hook as usize] = Some(Persistent::save(&ctx, function));
+                    }
+                }
+                Ok(Behavior { template: Persistent::save(&ctx, exported), hooks, schema })
+            };
+            result().map_err(|error| js_fault(&ctx, error, path, ScriptFaultKind::ModuleEval))
+        }))
+    }
+
+    pub(crate) fn extract_schema(loader: Arc<dyn ScriptSourceLoader>, source: LoadedScriptModule) -> Result<(Result<ScriptSchema, ScriptFault>, bool), ScriptError> {
+        let sandbox = Self::with_memory_limit(16 * 1024 * 1024)?;
+        sandbox.configure_loader(loader);
+        let path = &source.module_specifier;
+        validate_project_path(path)?;
+        sandbox.script.sources.borrow_mut().insert(path.clone(), Rc::new(source.clone()));
+        let result = sandbox.budget(path, || sandbox.context.with(|ctx| {
+            let exported = export_default(&ctx, path)?;
+            schema::extract(&ctx, &exported, &source).map_err(|error| js_fault(&ctx, error, path, ScriptFaultKind::ModuleEval))
+        }));
+        Ok((result, sandbox.script.imported.get()))
+    }
+
+    pub(crate) fn instantiate(&self, behavior: &Behavior) -> Result<Instance, ScriptFault> {
+        let path = &behavior.schema.module_specifier;
+        self.budget(path, || self.context.with(|ctx| {
+            let result = || {
+                let template = behavior.template.clone().restore(&ctx)?;
+                let clone_behavior = self.script.clone_behavior.as_ref().unwrap().clone().restore(&ctx)?;
+                let instance: Object = clone_behavior.call((template,))?;
+                Ok(Persistent::save(&ctx, instance))
+            };
+            result().map_err(|error| js_fault(&ctx, error, path, ScriptFaultKind::ModuleEval))
+        }))
+    }
+
+    pub(crate) fn inject_fields(&self, instance: &Instance, path: &str, fields: &[ResolvedField]) -> Result<(), ScriptFault> {
+        self.budget(path, || self.context.with(|ctx| {
+            let result = || {
+                let instance = instance.clone().restore(&ctx)?;
+                let bridge = self.script.bridge.as_ref().unwrap().clone().restore(&ctx)?;
+                let freeze: Function = bridge.get("freeze")?;
+                for field in fields {
+                    let value = js_field(&ctx, &freeze, &field.field.value, field.entity)?;
+                    instance.prop(field.field.name.as_str(), Property::from(value).writable().configurable().enumerable())?;
+                }
+                Ok(())
+            };
+            result().map_err(|error| js_fault(&ctx, error, path, ScriptFaultKind::RuntimeException))
+        }))
+    }
+
+    pub(crate) fn call_behavior(&self, instance: &Instance, behavior: &Behavior, callback: SlotCallback) -> Result<(), ScriptFault> {
+        let Some(function) = &behavior.hooks[callback.hook as usize] else { return Ok(()); };
+        let path = &behavior.schema.module_specifier;
+        self.budget(path, || self.context.with(|ctx| {
+            let result = || {
+                let instance = instance.clone().restore(&ctx)?;
+                let function = function.clone().restore(&ctx)?;
+                let bridge = self.script.bridge.as_ref().unwrap().clone().restore(&ctx)?;
+                let arg = context_object(&ctx, bridge, callback.token, callback.entity, callback.slot_id, callback.time)?;
+                let value: Value = match callback.hook {
+                    Hook::Update => function.call((This(instance), arg, callback.time.dt))?,
+                    Hook::FixedUpdate => function.call((This(instance), arg, callback.time.fixed_dt))?,
+                    Hook::Click => function.call((This(instance), arg, f64::from(callback.click_count)))?,
+                    _ => function.call((This(instance), arg))?,
+                };
+                ensure_synchronous(&ctx, value)
+            };
+            result().map_err(|error| js_fault(&ctx, error, path, ScriptFaultKind::RuntimeException))
+        }))
+    }
+}
+
+#[derive(Clone, PartialEq)]
+pub(crate) struct ResolvedField {
+    pub field: ScriptFieldEntry,
+    pub entity: Option<Entity>,
+}
+
+pub(crate) struct SlotCallback {
+    pub hook: Hook,
+    pub token: u32,
+    pub entity: Entity,
+    pub slot_id: u32,
+    pub time: ScriptTime,
+    pub click_count: u32,
+}
+
+fn export_default<'js>(ctx: &Ctx<'js>, path: &str) -> Result<Object<'js>, ScriptFault> {
+    // QuickJS resolves canonical modules through its own cache, including direct slots also imported by another script.
+    let wrapper = format!("import * as behavior from {path:?}; export default behavior.default;");
+    let declared = Module::declare(ctx.clone(), format!("{WRAPPER_PREFIX}{path}"), wrapper)
+        .map_err(|error| js_fault(ctx, error, path, ScriptFaultKind::SyntaxError))?;
+    let evaluate = || {
+        let (module, promise) = declared.eval()?;
+        promise.result::<()>().ok_or_else(|| exception(ctx, "top-level await is not supported in component scripts"))??;
+        let export: Value = module.get("default")?;
+        export.into_object().filter(|object| !object.is_array() && !object.is_function())
+            .ok_or_else(|| exception(ctx, "expected a default behavior object"))
+    };
+    evaluate().map_err(|error| js_fault(ctx, error, path, ScriptFaultKind::ModuleEval))
+}
+
+pub(crate) fn ensure_synchronous<'js>(ctx: &Ctx<'js>, value: Value<'js>) -> rquickjs::Result<()> {
+    if value.is_promise() { return Err(exception(ctx, "callbacks must complete synchronously")); }
+    Ok(())
+}
+
+fn js_field<'js>(ctx: &Ctx<'js>, freeze: &Function<'js>, field: &ScriptFieldValue, entity: Option<Entity>) -> rquickjs::Result<Value<'js>> {
+    use ScriptFieldValue as Field;
+    match field {
+        Field::Bool(value) => value.into_js(ctx),
+        Field::I32(value) => value.into_js(ctx),
+        Field::F32(value) => value.into_js(ctx),
+        Field::Vec2(value) => Ok(array(ctx, *value)?.into_value()),
+        Field::Vec3(value) => Ok(array(ctx, *value)?.into_value()),
+        Field::Color(value) => Ok(array(ctx, *value)?.into_value()),
+        Field::Str(value) => value.as_str().into_js(ctx),
+        Field::EntityRef(_) => match entity {
+            Some(entity) => freeze.call((entity_object(ctx, entity)?,)),
+            None => Ok(Value::new_null(ctx.clone())),
+        },
+        Field::AssetRef { guid, path } => {
+            if guid.is_none() && path.is_empty() { return Ok(Value::new_null(ctx.clone())); }
+            let asset = Object::new(ctx.clone())?;
+            let guid = match guid {
+                Some(guid) => guid.to_string().into_js(ctx)?,
+                None => Value::new_null(ctx.clone()),
+            };
+            asset.prop("guid", Property::from(guid).enumerable())?;
+            asset.prop("path", Property::from(path.as_str()).enumerable())?;
+            freeze.call((asset,))
+        }
+    }
+}
+
+pub(crate) fn live_entities(world: &mut World, adapter: &dyn crate::ScriptHostAdapter) -> HashMap<u64, Entity> {
+    let mut query = world.query::<Entity>();
+    query.iter(world).filter_map(|entity| adapter.entity_stable_id(world, entity).map(|stable| (stable, entity))).collect()
+}

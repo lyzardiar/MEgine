@@ -8,7 +8,12 @@ license.workspace = true
 me-base   = { workspace = true }
 me-ecs    = { workspace = true }
 me-app    = { workspace = true }
-rquickjs  = { workspace = true }
+bevy_ecs  = { workspace = true }
+rquickjs  = { workspace = true, features = ["loader"] }
+me-asset  = { workspace = true }
+blake3    = { workspace = true }
 bytemuck  = { workspace = true }
+rkyv      = { workspace = true }
+serde     = { workspace = true }
 thiserror = { workspace = true }
 tracing   = { workspace = true }

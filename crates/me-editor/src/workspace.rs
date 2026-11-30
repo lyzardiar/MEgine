@@ -93,6 +93,8 @@ pub fn build_editor_ui_tree(
     tree.compute_layout(width, height);
     if crate::inspector_2d::finalize_rect_clamp(&mut tree, app, state) { tree.compute_layout(width, height); }
 
+    crate::inspector_panel::script_input::register_tab_order(&mut tree, state);
+    if crate::inspector_panel::script_console::place_inspector_reveal(&mut tree, state) { tree.compute_layout(width, height); }
     crate::insp_widgets::finalize_sliders(&mut tree);
     crate::physics_2d::register_focus(&mut tree, app, state);
     let mut tab_order = state.canvas_tab_order.borrow_mut();

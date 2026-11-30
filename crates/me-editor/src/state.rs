@@ -43,6 +43,7 @@ pub struct DiskAssetEntry {
 
 #[derive(Clone, Debug)]
 pub struct ConsoleEntry {
+    pub origin: Option<me_script::ScriptLogOrigin>,
     pub time: String,
     pub level: &'static str,
     pub message: String,
@@ -59,6 +60,7 @@ pub struct DockDragPreview {
 }
 
 pub struct EditorState {
+    pub(crate) script_ui: crate::inspector_panel::script_ui::ScriptUiState,
     pub dock: DockWorkspace,
     pub show_activity_bar: bool,
     pub dock_drag: Option<DockDragPreview>,
@@ -370,6 +372,7 @@ impl EditorState {
             hier_scroll: 0.0,
             assets_scroll: 0.0,
             project_scroll: 0.0,
+            script_ui: Default::default(),
             console_scroll: 0.0,
             insp_scroll: 0.0,
             last_click: None,
@@ -524,21 +527,27 @@ impl EditorState {
     pub fn close_menus(&mut self) {
         self.tile_brush.menu_open = false;
         self.open_menu = OpenMenu::None;
+        self.script_ui.popup = None;
+        if self.focused_input == FocusedInput::ScriptMenuSearch { self.focused_input = FocusedInput::None; }
         self.submenu_id = None;
         self.nested_submenu_id = None;
     }
 
     pub fn log(&mut self, level: &'static str, msg: impl Into<String>) {
-        let message = msg.into();
+        self.push_console(level, msg.into(), None, true);
+    }
+
+    pub(crate) fn push_console(&mut self, level: &'static str, message: String, origin: Option<me_script::ScriptLogOrigin>, auto_pause: bool) {
         self.status_message = message.clone();
         if self.console_logs.len() >= 256 {
             self.console_logs.pop_front();
+            self.console_selected = self.console_selected.and_then(|index| index.checked_sub(1));
         }
         let t = self.started_at.elapsed();
         let secs = t.as_secs();
         let time = format!("{:02}:{:02}:{:02}.{:03}", secs / 3600, (secs / 60) % 60, secs % 60, t.subsec_millis());
-        self.console_logs.push_back(ConsoleEntry { time, level, message });
-        if level == "ERR" && self.is_playing && self.console_error_pause {
+        self.console_logs.push_back(ConsoleEntry { time, level, message, origin });
+        if auto_pause && level == "ERR" && self.is_playing && self.console_error_pause {
             self.is_paused = true;
         }
     }
@@ -552,6 +561,7 @@ impl EditorState {
 
     pub fn clear_console(&mut self) {
         self.console_logs.clear();
+        self.script_ui.console_detail_scroll = 0;
         self.console_selected = None;
         self.status_message = "Console cleared".into();
     }

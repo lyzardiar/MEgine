@@ -19,6 +19,10 @@ impl EditorState {
     pub fn select_entity(&mut self, entity: Option<me_ecs::Entity>, app: &App) {
         if self.selected != entity && !self.inspector_locked {
             self.insp_scroll = 0.0;
+            self.script_ui.reveal.set(None);
+            self.script_ui.focus_reveal.set(false);
+            self.script_ui.reveal_scroll.set(None);
+            self.script_ui.keyboard = None;
             crate::physics_2d::cancel_draft(self);
             self.physics_ui.keyboard_target = None;
             if self.focused_input == crate::state::FocusedInput::InspectorCanvas {
@@ -120,13 +124,14 @@ impl EditorState {
 
     pub fn save_current_scene(&mut self, app: &mut App) {
         if self.is_playing {
-            self.log("WARN", "Exit Play Mode (Ctrl+P) before saving scene");
+            self.log("WARN", "Cannot save scene during Play Mode; exit Play Mode first");
             return;
         }
         let stem = self.active_scene_name.trim_end_matches(".ron").trim_end_matches(".mscene");
         let path = self.active_scene_path.clone().unwrap_or_else(|| available_scene_path(&self.assets_root.join("scenes"), stem));
         let mut snapshot = capture_scene_document(&mut app.world, stem);
         canonicalize_sprite_references(&self.project_root, &mut snapshot);
+        if let Ok(index) = me_asset::ScriptAssetIndex::scan(&self.project_root) { snapshot.refresh_script_paths(&index); }
         let relative = self.rel_path(&path);
         match save_scene_document(&path, &relative, &snapshot) {
             Ok(()) => {

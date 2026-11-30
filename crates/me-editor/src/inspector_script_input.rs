@@ -1,0 +1,379 @@
+//! Script picker, menu commands and keyboard focus routing.
+
+use super::{script_actions as actions, script_assets as assets, script_console, script_ui::{FieldTarget, Picker}};
+use crate::{kit, menu_engine::{MenuEntry, item_ex, menu_popover}, state::{EditorState, FocusPanel, FocusedInput, OpenMenu}, theme_ext::pk};
+use me_app::App;
+use me_ecs::Entity;
+use me_ui::{FlexDir, UiNodeId, UiStyle, UiTree, WidgetKind, icons::lucide as ic};
+use std::path::PathBuf;
+use winit::keyboard::KeyCode;
+
+enum Choice { Empty, Create, None, Asset(PathBuf), Entity(Entity) }
+
+struct Row {
+    id: String,
+    text: String,
+    detail: String,
+    choice: Choice,
+}
+
+const POPUP_ROWS: usize = 9;
+
+pub(crate) fn menu_entry(state: &EditorState, app: &App) -> MenuEntry {
+    let live = state.inspected_entity().is_some_and(|entity| app.world.get_entity(entity).is_ok());
+    let message = if !live { "Select a GameObject first" } else if state.is_playing { "Stop Play Mode to modify script slot structure" } else { "▸" };
+    item_ex("ScriptAddMenu", Some(ic::FILE_CODE_2), "Scripts", message, live && !state.is_playing, false)
+}
+
+fn choices(state: &EditorState, app: &mut App) -> Vec<Row> {
+    let Some(popup) = &state.script_ui.popup else { return Vec::new() };
+    let query = popup.query.trim().to_lowercase();
+    let picker = popup.picker;
+    let mut out = Vec::new();
+    let matches = |text: &str, detail: &str| query.is_empty() || text.to_lowercase().contains(&query) || detail.to_lowercase().contains(&query);
+    if picker == Picker::Add {
+        if matches("Empty Script Slot", "") { out.push(Row { id: "AddScript_Empty".into(), text: "Empty Script Slot".into(), detail: String::new(), choice: Choice::Empty }); }
+    } else if matches("None", "") {
+        out.push(Row { id: "ScriptPick_None".into(), text: "None".into(), detail: String::new(), choice: Choice::None });
+    }
+    if picker == Picker::Entity {
+        let mut entities: Vec<_> = app.world.query::<(Entity, &me_scene::SceneName)>().iter(&app.world).map(|(entity, name)| (entity, name.0.clone())).collect();
+        entities.sort_by(|(a, an), (b, bn)| an.cmp(bn).then(a.to_bits().cmp(&b.to_bits())));
+        for (entity, name) in entities {
+            let detail = format!("#{}", entity.to_bits());
+            if matches(&name, &detail) { out.push(Row { id: format!("ScriptPick_Entity_{}", entity.to_bits()), text: name, detail, choice: Choice::Entity(entity) }); }
+        }
+    } else {
+        let mut entries: Vec<_> = state.asset_index.iter().enumerate().filter(|(_, entry)| {
+            !entry.is_dir && (picker == Picker::Asset || assets::attachable(&entry.path))
+        }).collect();
+        entries.sort_by(|(_, left), (_, right)| left.path.cmp(&right.path));
+        for (index, entry) in entries {
+            let relative = state.rel_path(&entry.path);
+            let dir = relative.rsplit_once('/').map_or("", |(dir, _)| dir);
+            if matches(&entry.name, &relative) {
+                out.push(Row { id: format!("{}{index}", if picker == Picker::Add { "AddScript_Asset_" } else { "ScriptPick_Asset_" }),
+                    text: entry.name.clone(), detail: dir.into(), choice: Choice::Asset(entry.path.clone()) });
+            }
+        }
+    }
+    if picker == Picker::Add {
+        out.push(Row { id: "AddScript_CreateAndAttach".into(), text: "+ New JS Script…".into(), detail: String::new(), choice: Choice::Create });
+    }
+    out
+}
+
+fn apply_choice(state: &mut EditorState, app: &mut App, choice: Choice) {
+    let Some(popup) = state.script_ui.popup.take() else { return };
+    close(state);
+    if app.world.get_entity(popup.entity).is_err() { return; }
+    match (popup.picker, choice) {
+        (Picker::Add, Choice::Empty) => actions::add_slot(state, app, popup.entity, Default::default()),
+        (Picker::Add, Choice::Create) if !state.is_playing => if let Some(path) = assets::create(state, true) { assets::attach(state, app, popup.entity, None, &path); },
+        (Picker::Add, Choice::Asset(path)) => assets::attach(state, app, popup.entity, None, &path),
+        (Picker::Script, Choice::Asset(path)) => assets::attach(state, app, popup.entity, Some(popup.slot), &path),
+        (Picker::Script, Choice::None) => actions::swap_script(state, app, popup.entity, popup.slot, None, String::new()),
+        (Picker::Entity, Choice::Entity(entity)) => if let Some(target) = popup.field { assets::assign_entity(state, app, &target, Some(entity)); },
+        (Picker::Entity, Choice::None) => if let Some(target) = popup.field { assets::assign_entity(state, app, &target, None); },
+        (Picker::Asset, Choice::Asset(path)) => if let Some(target) = popup.field { assets::assign_asset(state, app, &target, Some(&path)); },
+        (Picker::Asset, Choice::None) => if let Some(target) = popup.field { assets::assign_asset(state, app, &target, None); },
+        _ => {}
+    }
+}
+
+pub(crate) fn close(state: &mut EditorState) {
+    state.close_menus();
+    state.script_ui.popup = None;
+    if state.focused_input == FocusedInput::ScriptMenuSearch { state.focused_input = FocusedInput::None; state.ime_preedit.clear(); }
+}
+
+pub(crate) fn attach_popup(tree: &mut UiTree, root: UiNodeId, state: &EditorState, app: &mut App, win: [f32; 2]) {
+    if state.open_menu == OpenMenu::ScriptSlotMenu {
+        let Some((entity, id)) = state.script_ui.context else { return };
+        let Some(slot) = actions::slot(app, entity, id) else { return };
+        let slots = &app.world.get::<me_script::ScriptComponents>(entity).unwrap().slots;
+        let index = slots.iter().position(|slot| slot.slot_id == id).unwrap_or(0);
+        let file = assets::slot_path(state, slot).is_some();
+        let edit = !state.is_playing;
+        let copied = state.script_ui.copied.is_some() && edit;
+        let entries = [
+            ("Reset", "Reset Fields to Script Defaults", actions::schema(state, slot).is_some() && edit),
+            ("MoveUp", "Move Up (Alt+Up)", index > 0 && edit),
+            ("MoveDown", "Move Down (Alt+Down)", index + 1 < slots.len() && edit),
+            ("Locate", "Locate Script in Project", file),
+            ("OpenExt", "Open Script in External Editor", file),
+            ("Copy", "Copy Script Slot", true),
+            ("PasteValues", "Paste Field Values", copied),
+            ("PasteNew", "Paste as New Slot", copied),
+            ("Remove", "Remove Script Slot (Del)", edit),
+        ].map(|(key, label, enabled)| item_ex(format!("ScriptCtx_{key}"), None, label, "", enabled, false));
+        let rect = crate::workspace::find_rect(tree, &format!("ScriptMenu_{id}")).unwrap_or_default();
+        menu_popover(tree, state, root, [rect.x, rect.y, rect.width, rect.height], win, &entries);
+        return;
+    }
+    let Some(popup) = &state.script_ui.popup else { return };
+    let rows = choices(state, app);
+    let offset = popup.scroll.min(rows.len().saturating_sub(POPUP_ROWS));
+    let shown = rows.len().saturating_sub(offset).min(POPUP_ROWS).max(1);
+    let w = (win[0] - 12.0).clamp(128.0, 316.0);
+    let h = 36.0 + 25.0 * shown as f32;
+    let anchor = crate::workspace::find_rect(tree, &popup.anchor);
+    let [x, y] = anchor.map_or(state.context_pos, |rect| [rect.x, rect.y + rect.height + 2.0]);
+    let x = x.clamp(6.0, (win[0] - w - 6.0).max(6.0));
+    let y = y.clamp(6.0, (win[1] - h - 6.0).max(6.0));
+    let panel = tree.spawn("ScriptPickerPopup", WidgetKind::Panel, UiStyle {
+        absolute_pos: Some([x, y]), width: Some(w), height: Some(h), direction: FlexDir::Column, gap: 1.0, padding: 5.0,
+        fill_color: pk::TITLE, border_width: 1.0, border_color: pk::INPUT_BORDER, clip_children: true, popup: true, ..Default::default()
+    });
+    tree.add_child(root, panel);
+    let header = kit::row(tree, "ScriptPickerPopup::search", 26.0, 0.0, [0.0; 2]);
+    let search = kit::search_box(tree, "ScriptMenuSearchInput", &popup.query, if popup.picker == Picker::Entity { "Search GameObjects" } else { "Search assets" }, true, &state.ime_preedit);
+    tree.add_child(header, search);
+    tree.add_child(panel, header);
+    for (index, row) in rows.iter().enumerate().skip(offset).take(POPUP_ROWS) {
+        let control = kit::row(tree, &row.id, 24.0, 4.0, [6.0; 2]);
+        let style = tree.get(control).unwrap().style;
+        tree.set_style(control, UiStyle { fill_color: if state.hovered == row.id || popup.selected == index { pk::HOVER } else { pk::CLEAR }, border_color: pk::INPUT_BORDER, border_width: if matches!(row.choice, Choice::Create) { 1.0 } else { 0.0 }, ..style });
+        let title = kit::text_grow(tree, format!("{}::label", row.id), &row.text, 12.0, pk::HI, me_ui::FontKind::Sans);
+        let detail = kit::text(tree, format!("{}::path", row.id), &row.detail, 10.0, pk::MUTED, me_ui::FontKind::Sans, Some((w * 0.4).min(120.0)));
+        tree.add_child(control, title);
+        tree.add_child(control, detail);
+        tree.add_child(panel, control);
+    }
+    if rows.is_empty() {
+        let empty = kit::text(tree, "ScriptPickerPopup::empty", "No matches", 11.0, pk::MUTED, me_ui::FontKind::Sans, None);
+        tree.add_child(panel, empty);
+    }
+}
+
+pub(crate) fn route_wheel(tree: &UiTree, state: &mut EditorState, app: &mut App, [x, y]: [f32; 2], lines: f32) -> bool {
+    let region = crate::controls_ctx::region_at(tree, x, y, &["ScriptPickerPopup", "ConsoleDetailPane", "InspectorBody", "HierarchySection", "ProjectMain"]);
+    match region.as_deref() {
+        Some("ScriptPickerPopup") => { scroll(state, app, if lines > 0.0 { -3 } else { 3 }); return true; }
+        Some("ConsoleDetailPane") => { crate::console_panel::scroll_detail(state, lines); return true; }
+        Some("InspectorBody") => {
+            state.script_ui.reveal.set(None);
+            if let Some(scroll) = state.script_ui.reveal_scroll.take() { state.insp_scroll = scroll; }
+        }
+        Some("HierarchySection") => {
+            state.script_ui.reveal_hierarchy.set(None);
+            if let Some(scroll) = state.script_ui.hierarchy_scroll.take() { state.hier_scroll = scroll; }
+        }
+        Some("ProjectMain") => {
+            if let Some(scroll) = state.script_ui.project_scroll.take() { state.project_scroll = scroll; }
+        }
+        _ => {}
+    }
+    false
+}
+
+fn scroll(state: &mut EditorState, app: &mut App, delta: isize) {
+    let maximum = choices(state, app).len().saturating_sub(POPUP_ROWS);
+    if let Some(popup) = state.script_ui.popup.as_mut() { popup.scroll = popup.scroll.saturating_add_signed(delta).min(maximum); }
+}
+
+pub(crate) fn update_search(state: &mut EditorState, text: &str) {
+    if let Some(popup) = state.script_ui.popup.as_mut() {
+        popup.query.push_str(text);
+        popup.selected = 0;
+        popup.scroll = 0;
+    }
+}
+
+pub(crate) fn cancel(state: &mut EditorState, app: &mut App) -> bool {
+    if actions::finish_preview(state, app, true) {
+        state.color_target = None;
+        close(state);
+        return true;
+    }
+    if state.script_ui.draft.take().is_some() {
+        state.focused_input = FocusedInput::None;
+        state.ime_preedit.clear();
+        return true;
+    }
+    if matches!(state.open_menu, OpenMenu::ScriptAssetPick | OpenMenu::ScriptEntityPick | OpenMenu::ScriptSlotMenu) { close(state); return true; }
+    false
+}
+
+pub(crate) fn blur(state: &mut EditorState, app: &mut App) {
+    press(state, app, "", [0.0; 2], false);
+    crate::keyboard::finish_text_focus(state, app);
+}
+
+pub(crate) fn press(state: &mut EditorState, app: &mut App, id: &str, cursor: [f32; 2], double: bool) -> bool {
+    if state.open_menu == OpenMenu::ColorPicker && matches!(state.color_target, Some(crate::state::ColorTarget::ScriptField { .. }))
+        && !id.starts_with("Slider_Color") && !id.starts_with("Color") && !id.starts_with("Cp")
+    {
+        actions::finish_preview(state, app, false);
+        state.color_target = None;
+        close(state);
+    }
+    if state.script_ui.popup.is_some() {
+        if matches!(id, "ScriptMenuSearchInput" | "ScriptPickerPopup") { return true; }
+        if let Some(row) = choices(state, app).into_iter().find(|row| row.id == id) {
+            apply_choice(state, app, row.choice);
+            return true;
+        }
+        close(state);
+    }
+    if script_console::command(state, app, id, double) { return true; }
+    if id == "ScriptAddMenu" { state.context_pos = cursor; }
+    if assets::asset_command(state, app, id) { return true; }
+    if let Some(action) = id.strip_prefix("ScriptCtx_") {
+        close(state);
+        if let Some((entity, slot)) = state.script_ui.context { actions::slot_action(state, app, entity, slot, action); }
+        return true;
+    }
+    let Some(entity) = state.inspected_entity() else { return false };
+    if id == "OpenAddCompBtn" { actions::focus(state, id); }
+    if !(id.starts_with("Script") || id.starts_with("Fold_Script")) { return false; }
+    if !state.script_ui.focus_order.borrow().iter().any(|control| control == id) { return true; }
+    actions::focus(state, id);
+    close(state);
+    if actions::begin_scrub(state, app, id, cursor[0]) { return true; }
+    activate(state, app, entity, id);
+    true
+}
+
+fn activate(state: &mut EditorState, app: &mut App, entity: Entity, id: &str) {
+    if let Some(target) = FieldTarget::parse(entity, id, "ScriptOrphanDel_") {
+        actions::prune(state, app, entity, target.slot, Some(&target.name));
+        return;
+    }
+    if let Some((prefix, slot)) = id.rsplit_once('_').and_then(|(prefix, slot)| Some((prefix, slot.parse::<u32>().ok()?))) {
+        let key = (entity, slot);
+        match prefix {
+            "Fold_Script" => { if !state.script_ui.folded_slots.remove(&key) { state.script_ui.folded_slots.insert(key); } return; }
+            "Fold_ScriptOrphans" => {
+                let initial = actions::slot(app, entity, slot).and_then(|slot_data| actions::schema(state, slot_data).map(|schema| {
+                    slot_data.fields.iter().filter(|saved| !schema.fields.iter().any(|field| field.name == saved.name)).count() <= 4
+                })).unwrap_or(false);
+                let expanded = state.script_ui.orphans.entry(key).or_insert(initial);
+                *expanded = !*expanded;
+                return;
+            }
+            "ScriptAssetPick" | "ScriptRebind" => { if !state.is_playing { actions::open_picker(state, Picker::Script, id, entity, slot, None); } return; }
+            "ScriptMenu" => { state.script_ui.context = Some(key); state.context_comp = Some(crate::state::CompKind::ScriptSlot(slot)); state.open_menu = OpenMenu::ScriptSlotMenu; return; }
+            "ScriptOrphanPrune" => { actions::prune(state, app, entity, slot, None); return; }
+            "ScriptJumpConsole" => { script_console::jump_to_console(state, app, entity, slot); return; }
+            _ => {}
+        }
+        if let Some(action) = prefix.strip_prefix("Script").filter(|action| matches!(*action, "Enable" | "MoveUp" | "MoveDown" | "Locate" | "Open" | "Remove" | "Reload")) {
+            actions::slot_action(state, app, entity, slot, action);
+            return;
+        }
+    }
+    actions::trigger_field(state, app, entity, id);
+}
+
+pub(crate) fn key(state: &mut EditorState, app: &mut App, code: KeyCode, ctrl: bool, shift: bool, alt: bool) -> bool {
+    if state.focused_input == FocusedInput::ScriptMenuSearch {
+        match code {
+            KeyCode::Backspace => if let Some(popup) = state.script_ui.popup.as_mut() { popup.query.pop(); popup.selected = 0; popup.scroll = 0; },
+            KeyCode::ArrowUp | KeyCode::ArrowDown | KeyCode::Tab => {
+                let count = choices(state, app).len();
+                if let Some(popup) = state.script_ui.popup.as_mut() {
+                    let backwards = code == KeyCode::ArrowUp || code == KeyCode::Tab && shift;
+                    popup.selected = popup.selected.saturating_add_signed(if backwards { -1 } else { 1 }).min(count.saturating_sub(1));
+                    popup.scroll = popup.scroll.max(popup.selected.saturating_sub(POPUP_ROWS - 1)).min(popup.selected);
+                }
+            }
+            KeyCode::Enter => {
+                let index = state.script_ui.popup.as_ref().map_or(0, |popup| popup.selected);
+                if let Some(row) = choices(state, app).into_iter().nth(index) { apply_choice(state, app, row.choice); }
+            }
+            _ => return false,
+        }
+        return true;
+    }
+    if state.focused_input == FocusedInput::InspectorScript {
+        match code {
+            KeyCode::KeyA if ctrl => if let Some(draft) = state.script_ui.draft.as_mut() { draft.replace = true; },
+            KeyCode::KeyV if ctrl => {
+                let text = script_console::paste_text().unwrap_or_else(|| state.clipboard_text.clone());
+                actions::input_text(state, &text);
+            }
+            KeyCode::Backspace | KeyCode::Delete => if let Some(draft) = state.script_ui.draft.as_mut() {
+                if std::mem::take(&mut draft.replace) { draft.text.clear(); }
+                else if code == KeyCode::Backspace { draft.text.pop(); }
+            },
+            KeyCode::Enter => actions::commit_draft(state, app),
+            KeyCode::Tab if !ctrl && !alt => { actions::commit_draft(state, app); tab_focus(state, shift); }
+            _ => return false,
+        }
+        return true;
+    }
+    if state.focus_panel != FocusPanel::Inspector || state.focused_input != FocusedInput::None || ctrl { return false; }
+    let Some(entity) = state.inspected_entity() else { return false };
+    if code == KeyCode::Tab && !alt && state.open_menu == OpenMenu::None { return tab_focus(state, shift); }
+    let Some(target) = state.script_ui.keyboard.clone() else { return false };
+    let slot = target.split('_').skip(1).find_map(|part| part.parse::<u32>().ok());
+    if alt && matches!(code, KeyCode::ArrowUp | KeyCode::ArrowDown) && let Some(slot) = slot {
+        actions::move_slot(state, app, entity, slot, if code == KeyCode::ArrowUp { -1 } else { 1 });
+        return true;
+    }
+    if !alt && code == KeyCode::Delete && target.starts_with("Fold_Script_") && let Some(slot) = slot {
+        actions::slot_action(state, app, entity, slot, "Remove");
+        return true;
+    }
+    if !alt && matches!(code, KeyCode::Enter | KeyCode::Space) {
+        if target == "OpenAddCompBtn" {
+            if !state.is_playing { actions::open_picker(state, Picker::Add, &target, entity, 0, None); }
+        } else if target.starts_with("Script") || target.starts_with("Fold_Script") {
+            activate(state, app, entity, &target);
+        } else {
+            match target.as_str() {
+                "InspTagPick" => state.open_menu = OpenMenu::TagPick,
+                "InspLayerPick" => state.open_menu = OpenMenu::LayerPick,
+                _ => return crate::control_actions::handle_unity_command(&target, state, app, None),
+            }
+        }
+        return true;
+    }
+    false
+}
+
+pub(crate) fn register_tab_order(tree: &mut UiTree, state: &EditorState) {
+    let mut order = state.script_ui.focus_order.borrow_mut();
+    if order.is_empty() { return; }
+    let Some((content, _)) = tree.iter().find(|(_, node)| node.name == "InspectorContent") else { return };
+    let mut preceding = Vec::new();
+    for (_, node) in tree.iter() {
+        let id = node.name.as_str();
+        if id.starts_with("Fold_Script") || id.contains("::") || !(id.starts_with("Fold_") || matches!(id, "InspActiveToggle" | "InspEntityName" | "InspStaticToggle" | "InspTagPick" | "InspLayerPick")) { continue; }
+        let mut parent = node.parent;
+        while let Some(ancestor) = parent {
+            if ancestor == content { preceding.push((id.to_owned(), node.computed_rect)); break; }
+            parent = tree.get(ancestor).and_then(|node| node.parent);
+        }
+    }
+    preceding.sort_by(|a, b| a.1.y.total_cmp(&b.1.y).then(a.1.x.total_cmp(&b.1.x)));
+    order.splice(0..0, preceding.into_iter().map(|(id, _)| id));
+    if !state.is_playing { order.push("OpenAddCompBtn".into()); }
+    if state.focus_panel == FocusPanel::Inspector && let Some(target) = &state.script_ui.keyboard
+        && !(target.starts_with("Script") || target.starts_with("Fold_Script")) {
+        let matched = tree.iter().find(|(_, node)| node.name == *target).map(|(id, node)| (id, node.style));
+        if let Some((id, style)) = matched {
+            tree.set_style(id, UiStyle { border_width: 1.0, border_color: if state.script_ui.flashing(target) { pk::ERR } else { pk::PINK }, ..style });
+        }
+    }
+}
+
+fn tab_focus(state: &mut EditorState, backwards: bool) -> bool {
+    let next = {
+        let order = state.script_ui.focus_order.borrow();
+        if order.is_empty() { return false; }
+        let index = state.script_ui.keyboard.as_ref().and_then(|current| order.iter().position(|id| id == current));
+        let next = match index {
+            Some(index) if backwards => (index + order.len() - 1) % order.len(),
+            Some(index) => (index + 1) % order.len(),
+            None if backwards => order.len() - 1,
+            None => 0,
+        };
+        order[next].clone()
+    };
+    state.script_ui.keyboard = Some(next);
+    state.script_ui.reveal.set(None);
+    state.script_ui.focus_reveal.set(true);
+    true
+}

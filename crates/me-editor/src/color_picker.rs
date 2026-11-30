@@ -27,7 +27,8 @@ pub const SWATCHES: [[f32; 4]; 12] = [
 ];
 
 pub fn current_color(app: &App, state: &EditorState) -> [f32; 4] {
-    match state.color_target {
+    match &state.color_target {
+        Some(ColorTarget::ScriptField { .. }) => crate::inspector_panel::script_actions::color(state, app),
         Some(ColorTarget::SunColor) => find_sun_entity(app)
             .and_then(|e| app.world.get::<DirectionalLight>(e))
             .map(|l| [l.color[0], l.color[1], l.color[2], 1.0])
@@ -42,7 +43,7 @@ pub fn current_color(app: &App, state: &EditorState) -> [f32; 4] {
             let Some(e) = state.inspected_entity() else {
                 return [1.0; 4];
             };
-            match state.color_target {
+            match &state.color_target {
                 Some(ColorTarget::BaseColor) => app.world.get::<MeshRenderer>(e).map(|m| m.base_color).unwrap_or([1.0; 4]),
                 Some(ColorTarget::Emissive) => app
                     .world
@@ -56,7 +57,7 @@ pub fn current_color(app: &App, state: &EditorState) -> [f32; 4] {
                     .or_else(|| app.world.get::<PointLight>(e).map(|l| [l.color[0], l.color[1], l.color[2], 1.0]))
                     .unwrap_or([1.0; 4]),
                 Some(ColorTarget::CameraClear) => app.world.get::<Camera3D>(e).map(|c| c.clear_color).unwrap_or([0.06, 0.08, 0.12, 1.0]),
-                Some(ColorTarget::Canvas(target)) => crate::timeline_2d_actions::recorded_color(state, &app.world, e, target),
+                Some(ColorTarget::Canvas(target)) => crate::timeline_2d_actions::recorded_color(state, &app.world, e, *target),
                 _ => [1.0; 4],
             }
         }
@@ -65,7 +66,8 @@ pub fn current_color(app: &App, state: &EditorState) -> [f32; 4] {
 
 pub fn apply_color(app: &mut App, state: &mut EditorState, rgba: [f32; 4]) {
     if state.is_playing && state.color_target == Some(ColorTarget::Canvas(crate::canvas_color::CanvasColor::Tilemap)) { return; }
-    match state.color_target {
+    match state.color_target.clone() {
+        Some(ColorTarget::ScriptField { .. }) => { crate::inspector_panel::script_actions::apply_color(state, app, rgba); return; }
         Some(ColorTarget::Timeline2dRgb) => { crate::timeline_2d_actions::set_key_color(state, rgba); return; }
         Some(ColorTarget::SunColor) => {
             if let Some(sun) = find_sun_entity(app)
@@ -185,7 +187,7 @@ pub fn attach_color_picker(
         },
     );
 
-    let title = match state.color_target {
+    let title = match &state.color_target {
         Some(ColorTarget::BaseColor) => "Color · Base Color",
         Some(ColorTarget::Emissive) => "Color · Emissive",
         Some(ColorTarget::LightColor) => "Color · Light",
@@ -194,6 +196,7 @@ pub fn attach_color_picker(
         Some(ColorTarget::SkyColor) => "Color · Sky Clear",
         Some(ColorTarget::FogColor) => "Color · Atmospheric Fog",
         Some(ColorTarget::Timeline2dRgb) => "Color · Timeline RGB",
+        Some(ColorTarget::ScriptField { .. }) => "Color · Script Field",
         Some(ColorTarget::Canvas(_)) | None => "Color",
     };
     let hex_str = format!(

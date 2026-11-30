@@ -1,0 +1,240 @@
+use crate::{LoadedScriptModule, RawJsSourceLoader, ScriptEntityRef, ScriptError, ScriptFault, ScriptFieldEntry, ScriptFieldValue, ScriptSourceLoader, host_api::{MAX_TEXT_BYTES, truncate_utf8}, loader::validate_project_path, vm::QuickJsVm};
+use me_base::AssetGuid;
+use rquickjs::{Array, Ctx, Exception, Object, Value};
+use std::{collections::HashMap, path::Path, str::FromStr, sync::Arc};
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum ScriptFieldType { Bool, I32, F32, Vec2, Vec3, Color, String, Entity, Asset }
+
+impl ScriptFieldType {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Bool => "bool", Self::I32 => "i32", Self::F32 => "f32", Self::Vec2 => "vec2", Self::Vec3 => "vec3",
+            Self::Color => "color", Self::String => "string", Self::Entity => "entity", Self::Asset => "asset",
+        }
+    }
+
+    pub fn of(value: &ScriptFieldValue) -> Self {
+        match value {
+            ScriptFieldValue::Bool(_) => Self::Bool,
+            ScriptFieldValue::I32(_) => Self::I32,
+            ScriptFieldValue::F32(_) => Self::F32,
+            ScriptFieldValue::Vec2(_) => Self::Vec2,
+            ScriptFieldValue::Vec3(_) => Self::Vec3,
+            ScriptFieldValue::Color(_) => Self::Color,
+            ScriptFieldValue::Str(_) => Self::String,
+            ScriptFieldValue::EntityRef(_) => Self::Entity,
+            ScriptFieldValue::AssetRef { .. } => Self::Asset,
+        }
+    }
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct ScriptFieldSchema {
+    pub name: String,
+    pub field_type: ScriptFieldType,
+    pub default: ScriptFieldValue,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct ScriptSchema {
+    pub module_specifier: String,
+    pub content_blake3: [u8; 32],
+    pub fields: Vec<ScriptFieldSchema>,
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum ScriptFieldStatus { Default, Override, Orphaned, TypeMismatch }
+
+impl ScriptSchema {
+    pub fn field_status(&self, name: &str, saved: Option<&ScriptFieldValue>) -> ScriptFieldStatus {
+        match (self.fields.iter().find(|field| field.name == name), saved) {
+            (None, _) => ScriptFieldStatus::Orphaned,
+            (Some(_), None) => ScriptFieldStatus::Default,
+            (Some(field), Some(value)) if field.field_type != ScriptFieldType::of(value) => ScriptFieldStatus::TypeMismatch,
+            (Some(field), Some(value)) if &field.default == value => ScriptFieldStatus::Default,
+            (Some(_), Some(_)) => ScriptFieldStatus::Override,
+        }
+    }
+
+    pub(crate) fn merged(&self, saved: &[ScriptFieldEntry]) -> (Vec<ScriptFieldEntry>, Vec<String>) {
+        let mut messages = Vec::new();
+        let saved: HashMap<_, _> = saved.iter().map(|entry| (entry.name.as_str(), &entry.value)).collect();
+        let fields = self.fields.iter().map(|field| {
+            let name = field.name.clone();
+            let value = match saved.get(name.as_str()).copied() {
+                Some(value) if field.field_type == ScriptFieldType::of(value) => {
+                    let (value, repaired) = sanitize(value, &field.default);
+                    if repaired { messages.push(format!("Field {name}: invalid saved value repaired for this instance")); }
+                    value
+                }
+                Some(value) => {
+                    let old_type = ScriptFieldType::of(value).as_str();
+                    let new_type = field.field_type.as_str();
+                    messages.push(format!("Field {name}: saved {old_type}, declared {new_type}, using {:?}", field.default));
+                    field.default.clone()
+                }
+                None => field.default.clone(),
+            };
+            ScriptFieldEntry { name, value }
+        }).collect();
+        (fields, messages)
+    }
+}
+
+type CachedSchema = ([u8; 32], Result<ScriptSchema, ScriptFault>);
+
+/// A project-scoped inspector cache. Queries always read the current source before using the cache.
+pub struct ScriptSchemaCache {
+    loader: Arc<dyn ScriptSourceLoader>,
+    entries: HashMap<String, CachedSchema>,
+}
+
+impl ScriptSchemaCache {
+    pub fn new(project_root: &Path) -> Result<Self, ScriptError> {
+        Ok(Self::with_loader(Arc::new(RawJsSourceLoader::new(project_root)?)))
+    }
+
+    pub fn with_loader(loader: Arc<dyn ScriptSourceLoader>) -> Self {
+        Self { loader, entries: HashMap::new() }
+    }
+
+    pub fn query(&mut self, guid: Option<AssetGuid>, path: &str) -> Result<ScriptSchema, ScriptError> {
+        let source = self.loader.load(guid, path)?;
+        let key = source.module_specifier.clone();
+        let hash = source.content_blake3;
+        if let Some((cached_hash, previous)) = self.entries.get(&key)
+            && *cached_hash == hash
+        {
+            return previous.clone().map_err(Into::into);
+        }
+        let (result, imported) = QuickJsVm::extract_schema(self.loader.clone(), source)?;
+        // Imports can change without changing the entry hash, so reevaluate those modules.
+        if imported {
+            self.entries.remove(&key);
+        } else {
+            self.entries.insert(key, (hash, result.clone()));
+        }
+        result.map_err(Into::into)
+    }
+
+    pub fn clear(&mut self) { self.entries.clear(); }
+}
+
+pub fn query_script_schema(project_root: &Path, guid: Option<AssetGuid>, path: &str) -> Result<ScriptSchema, ScriptError> {
+    ScriptSchemaCache::new(project_root)?.query(guid, path)
+}
+
+pub(crate) fn extract<'js>(ctx: &Ctx<'js>, behavior: &Object<'js>, source: &LoadedScriptModule) -> rquickjs::Result<ScriptSchema> {
+    let exported: Value = behavior.get("fields")?;
+    let mut fields = Vec::new();
+    if !exported.is_undefined() {
+        let declarations = exported.as_object().filter(|object| !object.is_array() && !object.is_function())
+            .ok_or_else(|| Exception::throw_type(ctx, "behavior fields must be an object"))?;
+        for field in declarations.props::<String, Object>() {
+            let (name, definition) = field?;
+            if !valid_field_name(&name) { return Err(Exception::throw_type(ctx, &format!("invalid script field name {name:?}"))); }
+            let field_type_name: String = definition.get("type")?;
+            let value: Value = definition.get("default")?;
+            let (field_type, default) = parse_default(ctx, &field_type_name, value)?;
+            fields.push(ScriptFieldSchema { name, field_type, default });
+        }
+    }
+    Ok(ScriptSchema { module_specifier: source.module_specifier.clone(), content_blake3: source.content_blake3, fields })
+}
+
+fn valid_field_name(name: &str) -> bool {
+    let mut chars = name.bytes();
+    let identifier = |value: u8| value.is_ascii_alphabetic() || value == b'_' || value == b'$';
+    name.len() <= 64 && chars.next().is_some_and(identifier) && chars.all(|value| identifier(value) || value.is_ascii_digit())
+}
+
+fn parse_default<'js>(ctx: &Ctx<'js>, kind: &str, value: Value<'js>) -> rquickjs::Result<(ScriptFieldType, ScriptFieldValue)> {
+    use ScriptFieldValue as Field;
+    let absent = value.is_undefined();
+    let invalid = || Exception::throw_type(ctx, &format!("invalid {kind} field default"));
+    let default = match kind {
+        "bool" => Field::Bool(if absent { false } else { value.as_bool().ok_or_else(invalid)? }),
+        "i32" => {
+            let number = if absent { 0.0 } else { value.as_number().ok_or_else(invalid)? };
+            Field::I32(number as i32)
+        }
+        "f32" => {
+            Field::F32(if absent { 0.0 } else { finite_or(value.as_number().ok_or_else(invalid)? as f32, 0.0) })
+        }
+        "vec2" => Field::Vec2(default_vector(ctx, value, [0.0; 2])?),
+        "vec3" => Field::Vec3(default_vector(ctx, value, [0.0; 3])?),
+        "color" => Field::Color(default_vector(ctx, value, [1.0; 4])?.map(|value| value.clamp(0.0, 1.0))),
+        "string" => Field::Str(if absent { String::new() } else { truncate_utf8(value.as_string().ok_or_else(invalid)?.to_string()?, MAX_TEXT_BYTES) }),
+        "entity" => {
+            let entity = if absent || value.is_null() {
+                ScriptEntityRef::Unassigned
+            } else {
+                let id = value.as_number().filter(|number| (0.0..=9_007_199_254_740_991.0).contains(number) && number.fract() == 0.0)
+                    .ok_or_else(invalid)?;
+                ScriptEntityRef::Entity(id as u64)
+            };
+            Field::EntityRef(entity)
+        }
+        "asset" => {
+            if absent || value.is_null() {
+                Field::AssetRef { guid: None, path: String::new() }
+            } else {
+                let object = value.as_object().ok_or_else(invalid)?;
+                let guid: Option<String> = object.get("guid")?;
+                let guid = guid.map(|guid| AssetGuid::from_str(&guid)).transpose().map_err(|_| invalid())?;
+                let path: Option<String> = object.get("path")?;
+                let path = path.unwrap_or_default();
+                let path = if path.is_empty() { path } else { validate_project_path(&path).map_err(|fault| Exception::throw_type(ctx, &fault.message))? };
+                Field::AssetRef { guid, path }
+            }
+        }
+        _ => return Err(Exception::throw_type(ctx, &format!("unknown script field type {kind:?}"))),
+    };
+    Ok((ScriptFieldType::of(&default), default))
+}
+
+fn default_vector<'js, const N: usize>(ctx: &Ctx<'js>, value: Value<'js>, fallback: [f32; N]) -> rquickjs::Result<[f32; N]> {
+    if value.is_undefined() { return Ok(fallback); }
+    let array: Array = value.into_array().ok_or_else(|| Exception::throw_type(ctx, "field default must be an array"))?;
+    if array.len() != N { return Err(Exception::throw_range(ctx, "incorrect field default length")); }
+    let mut output = fallback;
+    for (index, slot) in output.iter_mut().enumerate() {
+        let value: f64 = array.get(index)?;
+        *slot = finite_or(value as f32, *slot);
+    }
+    Ok(output)
+}
+
+fn sanitize(value: &ScriptFieldValue, fallback: &ScriptFieldValue) -> (ScriptFieldValue, bool) {
+    use ScriptFieldValue as Field;
+    match (value, fallback) {
+        (Field::F32(value), Field::F32(fallback)) if !value.is_finite() => (Field::F32(*fallback), true),
+        (Field::Vec2(value), Field::Vec2(fallback)) => {
+            let result = sanitize_vector(*value, *fallback);
+            (Field::Vec2(result), &result != value)
+        }
+        (Field::Vec3(value), Field::Vec3(fallback)) => {
+            let result = sanitize_vector(*value, *fallback);
+            (Field::Vec3(result), &result != value)
+        }
+        (Field::Color(value), Field::Color(fallback)) => {
+            let result = sanitize_vector(*value, *fallback).map(|channel| channel.clamp(0.0, 1.0));
+            (Field::Color(result), &result != value)
+        }
+        (Field::Str(value), _) if value.len() > MAX_TEXT_BYTES => (Field::Str(truncate_utf8(value.clone(), MAX_TEXT_BYTES)), true),
+        (Field::AssetRef { guid, path }, _) if !path.is_empty() => match validate_project_path(path) {
+            Ok(path) => (Field::AssetRef { guid: *guid, path }, false),
+            Err(_) => (fallback.clone(), true),
+        },
+        _ => (value.clone(), false),
+    }
+}
+
+fn sanitize_vector<const N: usize>(value: [f32; N], fallback: [f32; N]) -> [f32; N] {
+    std::array::from_fn(|index| finite_or(value[index], fallback[index]))
+}
+
+fn finite_or(value: f32, fallback: f32) -> f32 {
+    if value.is_finite() { value } else { fallback }
+}

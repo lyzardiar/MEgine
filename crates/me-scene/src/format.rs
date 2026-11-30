@@ -16,6 +16,7 @@ pub use me_ecs::SceneActive;
 pub use me_physics::SceneLayer;
 use me_physics::{Collider2D, PhysicsSettings2D, PhysicsWorld2D, RigidBody2D, SerializedTilemapCollider2D, reset_physics_2d, set_physics_settings_2d};
 use me_render::{Camera3D, DirectionalLight, MeshRenderer, PointLight, ShadowCastingMode, SpriteRenderer};
+use me_script::model::{ScriptComponents, ScriptSlot};
 use rkyv::{Archive, Deserialize as RkyvDeserialize, Serialize as RkyvSerialize};
 use serde::{Deserialize, Serialize};
 use std::borrow::Cow;
@@ -32,10 +33,13 @@ pub use binary::{load_scene_bin, save_scene_bin};
 use binary::SCENE_BIN_MAGIC;
 #[cfg(test)]
 mod control_tests;
+mod scripts;
 #[cfg(test)]
 mod layout_tests;
 #[cfg(test)]
 mod physics_tests;
+#[cfg(test)]
+mod script_tests;
 #[cfg(test)]
 mod tests;
 
@@ -50,7 +54,7 @@ pub type SerializedUiText = UiText;
 pub type SerializedUiButton = UiButton;
 pub type SerializedRectMask2D = RectMask2D;
 
-pub const SCENE_SCHEMA_VERSION: u32 = 10;
+pub const SCENE_SCHEMA_VERSION: u32 = 11;
 
 #[derive(Component, Clone, Debug, Default, Eq, PartialEq, Serialize, Deserialize)]
 pub struct SceneName(pub String);
@@ -200,6 +204,11 @@ pub struct EntityRecord {
     pub ui_scroll_rect: Option<SerializedScrollRect>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub ui_input_field: Option<SerializedUiInputField>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub scripts: Vec<ScriptSlot>,
+    /// Omitted if the next ID can be inferred from the surviving slots.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub scripts_next_slot_id: Option<u32>,
 }
 
 #[derive(
@@ -363,7 +372,10 @@ fn snapshot_record(world: &World, row: <SceneRecordData as QueryData>::Item<'_, 
         ui_rect_mask_2d: mask.copied(),
         ui_scroll_rect: scroll.copied().map(|scroll| scroll.map_bindings(control_binding)),
         ui_input_field: input.cloned().map(|input| input.map_bindings(control_binding)),
+        scripts: Vec::new(),
+        scripts_next_slot_id: None,
     };
+    if let Some(scripts) = world.get::<ScriptComponents>(e) { record.capture_scripts(world, scripts); }
     if let Some(runtime) = world.get_resource::<AnimationRuntime2D>() { runtime.capture_authored_channels(e, &mut record); }
     (key, record)
 }
@@ -483,10 +495,12 @@ fn spawn_prepared_records(
         };
         let scroll = rec.ui_scroll_rect.map(|scroll| scroll.map_bindings(resolve_control));
         let input = rec.ui_input_field.clone().map(|input| input.map_bindings(resolve_control));
+        let scripts = rec.resolve_scripts(resolve_target);
         if let Some(player) = player { world.entity_mut(entity).insert(player); }
         if let Some(binding) = camera_binding { world.get_mut::<UiCanvas>(entity).unwrap().camera_binding = binding; }
         if let Some(scroll) = scroll { world.entity_mut(entity).insert(scroll); }
         if let Some(input) = input { world.entity_mut(entity).insert(input); }
+        if let Some(scripts) = scripts { world.entity_mut(entity).insert(scripts); }
     }
     crate::hierarchy::update_hierarchy_order(world);
     id_map
@@ -579,7 +593,7 @@ fn next_legacy_index(siblings: &mut HashMap<Option<u64>, u32>, parent_id: Option
 fn upgrade_scene(mut scene: SceneAsset) -> Result<SceneAsset, SceneFormatError> {
     match scene.schema_version {
         SCENE_SCHEMA_VERSION => {}
-        3..=9 => scene.schema_version = SCENE_SCHEMA_VERSION,
+        3..SCENE_SCHEMA_VERSION => scene.schema_version = SCENE_SCHEMA_VERSION,
         2 => {
             let mut siblings = HashMap::new();
             for record in &mut scene.entities {
@@ -605,13 +619,14 @@ fn upgrade_scene(mut scene: SceneAsset) -> Result<SceneAsset, SceneFormatError> 
         }
     }
     tilemap::validate_records(&scene.entities)?;
+    scene.normalize_script_records();
     Ok(scene)
 }
 
 fn scene_for_save(scene: &SceneAsset) -> Result<Cow<'_, SceneAsset>, SceneFormatError> {
     let normalize = scene.entities.iter().any(|record| record.rect_transform.is_some_and(RectTransform::rotation_needs_normalization));
     if scene.schema_version == SCENE_SCHEMA_VERSION && !normalize
-        && scene.entities.iter().all(|record| record.animation_player_2d.is_none())
+        && scene.entities.iter().all(|record| record.animation_player_2d.is_none() && !record.has_scripts())
     {
         tilemap::validate_records(&scene.entities)?;
         if scene.entities.iter().all(|record| record.tilemap.as_ref().is_none_or(SerializedTilemap::is_canonical)) {
