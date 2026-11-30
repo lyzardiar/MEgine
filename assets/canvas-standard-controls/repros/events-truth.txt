@@ -1,0 +1,29 @@
+Canvas slider: entity="Volume_Slider" value=50.0 count=1
+Canvas slider: entity="Volume_Slider" value=88.0 count=2
+Canvas slider: entity="Volume_Slider" value=93.0 count=3
+Canvas slider: entity="Volume_Slider" value=98.0 count=4
+Canvas slider: entity="Volume_Slider" value=100.0 count=5
+Canvas slider: entity="VerticalMix_Slider" value=0.5 count=1
+Canvas slider: entity="VerticalMix_Slider" value=0.25 count=2
+Canvas slider: entity="VerticalMix_Slider" value=0.0 count=3
+Canvas toggle: entity="Toggle_Low" is_on=false count=1
+Canvas toggle: entity="Toggle_High" is_on=true count=1
+Canvas toggle: entity="Mute_Toggle" is_on=true count=1
+Canvas toggle: entity="Mute_Toggle" is_on=false count=2
+Canvas popup: entity="Masked_Dropdown" state=Open(Below) visible_items=4 scroll=0.0
+Canvas dropdown: entity="Masked_Dropdown" value=3 text="Dagger" count=1
+Canvas popup: entity="Masked_Dropdown" state=Closed visible_items=0 scroll=0.0
+Canvas popup: entity="Masked_Dropdown" state=Open(Below) visible_items=4 scroll=0.0
+Canvas popup: entity="Masked_Dropdown" state=Closed visible_items=0 scroll=0.0
+Canvas click: button="Under_Popup_Btn" count=1
+Canvas popup: entity="BottomOverflow_Dropdown" state=Open(Above) visible_items=4 scroll=0.0
+Canvas popup: entity="BottomOverflow_Dropdown" state=Open(Above) visible_items=4 scroll=192.0
+Canvas popup: entity="BottomOverflow_Dropdown" state=Open(Above) visible_items=4 scroll=0.0
+Canvas popup: entity="BottomOverflow_Dropdown" state=Closed visible_items=0 scroll=0.0
+Canvas popup: entity="BottomOverflow_Dropdown" state=Open(Above) visible_items=4 scroll=0.0
+Canvas popup: entity="BottomOverflow_Dropdown" state=Open(Above) visible_items=4 scroll=32.0
+Canvas popup: entity="BottomOverflow_Dropdown" state=Open(Above) visible_items=4 scroll=64.0
+Canvas popup: entity="BottomOverflow_Dropdown" state=Open(Above) visible_items=4 scroll=96.0
+Canvas popup: entity="BottomOverflow_Dropdown" state=Open(Above) visible_items=4 scroll=128.0
+Canvas dropdown: entity="BottomOverflow_Dropdown" value=7 text="Res_7" count=1
+Canvas popup: entity="BottomOverflow_Dropdown" state=Closed visible_items=0 scroll=0.0

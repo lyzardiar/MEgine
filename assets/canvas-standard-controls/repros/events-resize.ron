@@ -1,0 +1,10 @@
+// Nonzero reprojection, zero-viewport close and recovery.
+[
+    Press(730.0, 124.0), Release(730.0, 124.0), // step 1
+    Resize(960, 540), // step 2
+    Press(547.5, 147.0), Release(547.5, 147.0), // step 3
+    Press(547.5, 93.0), Release(547.5, 93.0), // step 4
+    Resize(0, 0), // step 5
+    Resize(960, 540), // step 6
+    Press(682.5, 165.0), Release(682.5, 165.0), // step 7
+]
