@@ -18,7 +18,7 @@ use controls::{DropdownV16, SliderV16, ToggleGroupV16, ToggleV16};
 use me_physics::PhysicsSettings2D;
 use rkyv::{Archive, Deserialize};
 
-mod controls;
+pub(super) mod controls;
 
 #[derive(Archive, Deserialize)]
 struct EntityV16 {
@@ -87,6 +87,7 @@ impl From<EntityV16> for EntityRecord {
             ui_navigation: entity.ui_navigation.map(Into::into), particle_system_2d: entity.particle_system_2d.map(Into::into), content_size_fitter: entity.content_size_fitter.map(Into::into),
             ui_slider: entity.ui_slider.map(Into::into), ui_toggle: entity.ui_toggle.map(Into::into),
             ui_toggle_group: entity.ui_toggle_group.map(Into::into), ui_dropdown: entity.ui_dropdown.map(Into::into),
+            ui_canvas_group: None,
         }
     }
 }

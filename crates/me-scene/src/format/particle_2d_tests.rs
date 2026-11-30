@@ -168,7 +168,7 @@ fn particle_frozen_v16_preserves_fitter_lighting_and_standard_controls() {
     let bin = dir.join("Migrated.mscene.bin");
     save_scene_ron(&ron, &migrated).unwrap();
     save_scene_bin(&bin, &migrated).unwrap();
-    assert!(std::fs::read(&bin).unwrap().starts_with(b"MSCENE17"));
+    assert!(std::fs::read(&bin).unwrap().starts_with(SCENE_BIN_MAGIC));
     assert_eq!(load_scene_ron(&ron).unwrap(), migrated);
     assert_eq!(load_scene_bin(&bin).unwrap(), migrated);
 

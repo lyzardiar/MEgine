@@ -10,6 +10,7 @@
 
 pub mod auto_layout;
 pub mod canvas_clip;
+pub mod canvas_group_math;
 pub mod dock;
 mod dock_presets;
 pub mod focus_nav;
@@ -24,6 +25,7 @@ pub mod text_edit;
 pub mod tree;
 pub mod widgets;
 
+pub use canvas_group_math::{CanvasGroupSpec, EffectiveCanvasGroup, normalize_group_alpha, resolve_effective_group};
 pub use dock::{DockDropZone, DockNode, DockTab, DockWorkspace, FloatingDockWindow, SplitAxis};
 pub use paint::{PaintOutput, UiPainter, ViewportSlotRect};
 pub use pointer::SelectableVisualState;

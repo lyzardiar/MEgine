@@ -1,0 +1,76 @@
+//! Convert older scene versions and prepare canonical archive values.
+
+use super::{SCENE_SCHEMA_VERSION, SceneAsset, SceneFormatError, canvas_bindings, canvas_group, lighting_2d, particle_record_error, tilemap};
+use super::tilemap::SerializedTilemap;
+use crate::{AnimationTarget2D, RectTransform};
+use std::borrow::Cow;
+use std::collections::{HashMap, HashSet};
+
+pub(super) fn next_legacy_index(siblings: &mut HashMap<Option<u64>, u32>, parent_id: Option<u64>) -> u32 {
+    let next = siblings.entry(parent_id).or_default();
+    let index = *next;
+    *next = index.saturating_add(1);
+    index
+}
+
+pub(super) fn upgrade_scene(mut scene: SceneAsset) -> Result<SceneAsset, SceneFormatError> {
+    let legacy_focus = scene.schema_version < 13;
+    match scene.schema_version {
+        SCENE_SCHEMA_VERSION => {}
+        3..SCENE_SCHEMA_VERSION => scene.schema_version = SCENE_SCHEMA_VERSION,
+        2 => {
+            let mut siblings = HashMap::new();
+            for record in &mut scene.entities {
+                record.sibling_index = next_legacy_index(&mut siblings, record.parent_id);
+            }
+            scene.schema_version = SCENE_SCHEMA_VERSION;
+        }
+        version => return Err(SceneFormatError::UnsupportedVersion(version)),
+    }
+    if legacy_focus {
+        for button in scene.entities.iter_mut().filter_map(|record| record.ui_button.as_mut()) {
+            canvas_bindings::upgrade_legacy_button(button);
+        }
+    }
+    if scene.entities.iter().any(|record| record.animation_player_2d.is_some()) {
+        let ids: HashSet<_> = scene.entities.iter().map(|record| record.stable_id).collect();
+        for record in &mut scene.entities {
+            if let Some(player) = &mut record.animation_player_2d {
+                let mut slots = HashSet::new();
+                player.bindings.retain(|binding| binding.slot != 0 && slots.insert(binding.slot));
+                player.speed = crate::animation_2d::valid_speed(player.speed);
+                for binding in &mut player.bindings {
+                    if let AnimationTarget2D::Entity(id) = binding.target && !ids.contains(&id) {
+                        binding.target = AnimationTarget2D::Missing(id);
+                    }
+                }
+            }
+        }
+    }
+    tilemap::validate_records(&scene.entities)?;
+    canvas_group::normalize_records(&mut scene.entities);
+    scene.normalize_script_records();
+    canvas_bindings::normalize_standard_controls(&mut scene.entities);
+    scene.entities.iter_mut().for_each(lighting_2d::normalize_layer_masks);
+    Ok(scene)
+}
+
+pub(super) fn scene_for_save(scene: &SceneAsset) -> Result<Cow<'_, SceneAsset>, SceneFormatError> {
+    if let Some(err) = scene.entities.iter().find_map(particle_record_error) { return Err(err); }
+    let normalize = scene.entities.iter().any(|record| record.rect_transform.is_some_and(RectTransform::rotation_needs_normalization));
+    if scene.schema_version == SCENE_SCHEMA_VERSION && !normalize
+        && scene.entities.iter().all(|record| record.animation_player_2d.is_none() && !record.has_scripts() && !lighting_2d::needs_mask_normalization(record)
+            && !canvas_bindings::has_standard_control_bindings(record) && !canvas_group::needs_normalization(record))
+    {
+        tilemap::validate_records(&scene.entities)?;
+        if scene.entities.iter().all(|record| record.tilemap.as_ref().is_none_or(SerializedTilemap::is_canonical)) {
+            return Ok(Cow::Borrowed(scene));
+        }
+    }
+    let mut scene = upgrade_scene(scene.clone())?;
+    for record in &mut scene.entities {
+        record.rect_transform = record.rect_transform.map(RectTransform::normalized);
+        if let Some(tilemap) = &mut record.tilemap { tilemap.canonicalize(); }
+    }
+    Ok(Cow::Owned(scene))
+}

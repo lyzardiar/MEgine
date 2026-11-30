@@ -1,0 +1,157 @@
+//! Construct scene entities and resolve bindings after all handles are allocated.
+
+use super::{EntityRecord, SceneActive, SceneFormatError, SceneLayer, SceneName, SceneStatic, SceneTag, canvas_bindings, particle_record_error, tilemap};
+use super::upgrade::next_legacy_index;
+use crate::UiButton;
+use crate::record_keys::{SceneRecordId, record_id};
+use bevy_ecs::prelude::*;
+use me_base::{Quat, Vec3};
+use me_ecs::{LocalTransform, ParentEntity, SiblingIndex, SiblingOrdinal, WorldTransform, tilemap::{Grid2D, Tilemap}};
+use me_render::{DirectionalLight, MeshRenderer, PointLight, ShadowCastingMode};
+use me_script::model::ScriptEntityRef;
+use std::collections::HashMap;
+
+pub(crate) fn spawn_records(
+    world: &mut World,
+    records: &[EntityRecord],
+    schema_version: u32,
+    root_offset: Option<Vec3>,
+    external_targets: Option<&HashMap<u64, Entity>>,
+    external_binding_ids: Option<&HashMap<u64, u64>>,
+) -> Result<HashMap<u64, Entity>, SceneFormatError> {
+    if let Some(err) = records.iter().find_map(particle_record_error) { return Err(err); }
+    let tilemaps = tilemap::prepare_records(records)?;
+    Ok(spawn_prepared_records(world, records, schema_version, root_offset, external_targets, external_binding_ids, tilemaps))
+}
+
+pub(super) fn spawn_prepared_records(
+    world: &mut World,
+    records: &[EntityRecord],
+    schema_version: u32,
+    root_offset: Option<Vec3>,
+    external_targets: Option<&HashMap<u64, Entity>>,
+    external_binding_ids: Option<&HashMap<u64, u64>>,
+    tilemaps: Vec<Option<Tilemap>>,
+) -> HashMap<u64, Entity> {
+    let mut id_map = HashMap::with_capacity(records.len());
+    let mut legacy_siblings = HashMap::new();
+    for (ordinal, (rec, tilemap)) in records.iter().zip(tilemaps).enumerate() {
+        let sibling_index = if schema_version == 2 { next_legacy_index(&mut legacy_siblings, rec.parent_id) } else { rec.sibling_index };
+        let entity = spawn_record(world, rec, sibling_index, Some(ordinal), root_offset.filter(|_| rec.parent_id.is_none()), tilemap);
+        if root_offset.is_none() && external_binding_ids.is_none() { world.entity_mut(entity).insert(SceneRecordId(rec.stable_id)); }
+        if schema_version < 13 && let Some(mut button) = world.get_mut::<UiButton>(entity) {
+            canvas_bindings::upgrade_legacy_button(&mut button);
+        }
+        id_map.insert(rec.stable_id, entity);
+    }
+    for rec in records {
+        let entity = id_map[&rec.stable_id];
+        if let Some(parent) = rec.parent_id.and_then(|id| id_map.get(&id).copied()) {
+            world.entity_mut(entity).insert(ParentEntity(parent));
+        }
+        let resolve_target = |id| id_map.get(&id).copied().or_else(|| {
+            let candidate = *external_targets?.get(&id)?;
+            world.get::<LocalTransform>(candidate).map(|_| candidate)
+        });
+        let player = rec.animation_player_2d.as_ref().map(|animation| animation.resolve(resolve_target));
+        let stable_target = |id| resolve_target(id).map(|target| (target, record_id(world, target)));
+        let missing_id = |id| external_binding_ids.and_then(|ids| ids.get(&id)).copied().unwrap_or(id);
+        let canvas = canvas_bindings::resolve(rec, stable_target, missing_id);
+        let scripts = rec.resolve_scripts(|id| stable_target(id).map_or_else(
+            || ScriptEntityRef::Missing(missing_id(id)),
+            |(target, stable_id)| ScriptEntityRef::bind_stable(target, stable_id),
+        ));
+        let mut owner = world.entity_mut(entity);
+        canvas.insert(&mut owner);
+        if let Some(player) = player { owner.insert(player); }
+        if let Some(scripts) = scripts { owner.insert(scripts); }
+    }
+    crate::hierarchy::update_hierarchy_order(world);
+    id_map
+}
+
+pub(crate) fn spawn_record(world: &mut World, rec: &EntityRecord, sibling_index: u32, ordinal: Option<usize>, offset: Option<Vec3>, tilemap: Option<Tilemap>) -> Entity {
+    let mut translation = Vec3::from_array(rec.translation);
+    if let Some(offset) = offset { translation += offset; }
+    let mut cmd = world.spawn((
+        SceneName(rec.name.clone()),
+        SceneTag(rec.tag.clone()),
+        SceneActive(rec.active),
+        SceneLayer(rec.layer),
+        SceneStatic(rec.is_static),
+        SiblingIndex(sibling_index),
+        LocalTransform::from_trs(
+            translation,
+            Quat::from_array(rec.rotation),
+            Vec3::from_array(rec.scale),
+        ),
+        WorldTransform::IDENTITY,
+    ));
+    if let Some(m) = &rec.mesh {
+        cmd.insert(MeshRenderer {
+            mesh_id: m.mesh_id,
+            enabled: m.enabled,
+            base_color: m.base_color,
+            metallic: m.metallic,
+            roughness: m.roughness,
+            emissive: m.emissive,
+            shading_model: m.shading_model,
+            albedo_tex: m.albedo_tex,
+            normal_tex: m.normal_tex,
+            orm_tex: m.orm_tex,
+            emissive_tex: m.emissive_tex,
+            alpha_cutoff: m.alpha_cutoff,
+            double_sided: m.double_sided,
+            transparent: m.transparent,
+            cast_shadows: ShadowCastingMode::from_u8(m.cast_shadows),
+            receive_shadows: m.receive_shadows,
+            dynamic_occlusion: m.dynamic_occlusion,
+            normal_scale: m.normal_scale,
+            uv_tiling: m.uv_tiling,
+            uv_offset: m.uv_offset,
+        });
+    }
+    if let Some(c) = &rec.camera {
+        cmd.insert(*c);
+    }
+    if let Some(l) = &rec.dir_light {
+        cmd.insert(DirectionalLight {
+            color: l.color,
+            intensity: l.intensity,
+            cast_shadows: l.cast_shadows,
+        });
+    }
+    if let Some(l) = &rec.point_light {
+        cmd.insert(PointLight {
+            color: l.color,
+            intensity: l.intensity,
+            range: l.range,
+        });
+    }
+    if let Some(sprite) = &rec.sprite { cmd.insert(sprite.clone()); }
+    if let Some(light) = &rec.light_2d { cmd.insert(light.clone()); }
+    if let Some(caster) = &rec.shadow_caster_2d { cmd.insert(caster.clone()); }
+    if let Some(particle) = &rec.particle_system_2d { cmd.insert(particle.clone()); }
+    if let Some(group) = rec.ui_toggle_group { cmd.insert(group); }
+    if let Some(ordinal) = ordinal { cmd.insert(SiblingOrdinal(ordinal)); }
+    if let Some(rect) = rec.rect_transform { cmd.insert(rect.normalized()); }
+    if let Some(canvas) = rec.ui_canvas { cmd.insert(canvas.into_components()); }
+    if let Some(scaler) = rec.canvas_scaler { cmd.insert(scaler); }
+    if let Some(image) = &rec.ui_image { cmd.insert(image.clone()); }
+    if let Some(text) = &rec.ui_text { cmd.insert(text.clone()); }
+    if let Some(button) = &rec.ui_button { cmd.insert(button.clone()); }
+    if let Some(body) = rec.rigid_body_2d { cmd.insert(body); }
+    if let Some(collider) = rec.collider_2d { cmd.insert(collider); }
+    if let Some(tilemap) = rec.tilemap_collider_2d { cmd.insert(tilemap); }
+    if let Some(group) = rec.layout_group { cmd.insert(group); }
+    if let Some(element) = rec.layout_element { cmd.insert(element); }
+    if let Some(fitter) = rec.content_size_fitter { cmd.insert(fitter); }
+    if let Some(grid) = rec.grid_2d { cmd.insert(Grid2D::from(grid)); }
+    if let Some(tilemap) = tilemap {
+        cmd.insert(tilemap);
+        if let Some(map) = &rec.tilemap && !map.light_mode.is_lit() { cmd.insert(map.light_mode); }
+    }
+    if let Some(mask) = rec.ui_rect_mask_2d { cmd.insert(mask); }
+    if let Some(group) = rec.ui_canvas_group { cmd.insert(group.normalized()); }
+    cmd.id()
+}

@@ -84,7 +84,7 @@ impl From<IntBindingV16> for IntValueBinding {
 }
 
 #[derive(Archive, Deserialize)]
-pub(super) struct ToggleGroupV16 {
+pub(in crate::format::legacy) struct ToggleGroupV16 {
     enabled: bool,
     allow_switch_off: bool,
 }
@@ -120,7 +120,7 @@ impl From<DropdownOptionV16> for DropdownOption {
 }
 
 #[derive(Archive, Deserialize)]
-pub(super) struct SliderV16 {
+pub(in crate::format::legacy) struct SliderV16 {
     interactable: bool,
     direction: SliderDirectionV16,
     min_value: f32,
@@ -163,7 +163,7 @@ impl From<SliderV16> for SerializedUiSlider {
 }
 
 #[derive(Archive, Deserialize)]
-pub(super) struct ToggleV16 {
+pub(in crate::format::legacy) struct ToggleV16 {
     interactable: bool,
     is_on: bool,
     group: CameraBindingV5,
@@ -196,7 +196,7 @@ impl From<ToggleV16> for SerializedUiToggle {
 }
 
 #[derive(Archive, Deserialize)]
-pub(super) struct DropdownV16 {
+pub(in crate::format::legacy) struct DropdownV16 {
     interactable: bool,
     options: Vec<DropdownOptionV16>,
     value: i32,

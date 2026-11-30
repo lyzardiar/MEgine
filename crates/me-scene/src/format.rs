@@ -1,26 +1,32 @@
 //! `.mscene.ron` + `rkyv` `.mscene.bin` scene serialization, Prefabs, and World snapshot/restore.
 
 use crate::animation_2d::AnimationRuntime2D;
-use crate::{AnimationPlayer2D, AnimationTarget2D, SerializedAnimationPlayer2D};
+use crate::{AnimationPlayer2D, CanvasGroup, SerializedAnimationPlayer2D};
+#[cfg(test)]
+use crate::AnimationTarget2D;
+pub use crate::canvas_group::SerializedCanvasGroup;
 use crate::canvas::{CanvasScaler, RectTransform, UiButton, UiCanvas, UiImage, UiText};
 use crate::{RectMask2D, RuntimeCanvasEntityBinding, ScrollRect, UiDropdown, UiInputField, UiNavigation, UiSlider, UiToggle};
-use crate::record_keys::{SceneRecordId, assign_document_ids, record_id};
+use crate::record_keys::{assign_document_ids, record_id};
+#[cfg(test)]
+use crate::record_keys::SceneRecordId;
 pub use crate::canvas::SerializedUiCanvas;
 use crate::{ContentSizeFitter, UiLayoutElement, UiLayoutGroup};
 pub use crate::canvas_controls::{SerializedScrollRect, SerializedUiInputField};
 pub use crate::{SerializedUiDropdown, SerializedUiNavigation, SerializedUiSlider, SerializedUiToggle, UiToggleGroup};
 use bevy_ecs::prelude::*;
 use bevy_ecs::query::QueryData;
-use me_base::{Quat, Vec3};
-use me_ecs::{LocalTransform, ParentEntity, SiblingIndex, SiblingOrdinal, WorldTransform, sibling_sort_key};
+use me_base::Vec3;
+use me_ecs::{LocalTransform, ParentEntity, SiblingIndex, SiblingOrdinal, sibling_sort_key};
 pub use me_ecs::SceneActive;
 pub use me_physics::SceneLayer;
 use me_physics::{Collider2D, PhysicsSettings2D, PhysicsWorld2D, RigidBody2D, SerializedTilemapCollider2D, reset_physics_2d, set_physics_settings_2d};
-use me_render::{Camera3D, DirectionalLight, MeshRenderer, PointLight, ShadowCastingMode, SpriteRenderer};
-use me_script::model::{ScriptComponents, ScriptEntityRef, ScriptSlot};
+use me_render::{Camera3D, DirectionalLight, MeshRenderer, PointLight, SpriteRenderer};
+use me_script::model::{ScriptComponents, ScriptSlot};
+#[cfg(test)]
+use me_script::model::ScriptEntityRef;
 use rkyv::{Archive, Deserialize as RkyvDeserialize, Serialize as RkyvSerialize};
 use serde::{Deserialize, Serialize};
-use std::borrow::Cow;
 use std::collections::HashMap;
 use std::path::Path;
 
@@ -28,6 +34,14 @@ mod binary;
 mod canvas_bindings;
 mod legacy;
 mod tilemap;
+mod canvas_group;
+mod spawn;
+mod upgrade;
+use spawn::spawn_prepared_records;
+pub(crate) use spawn::{spawn_record, spawn_records};
+use upgrade::{scene_for_save, upgrade_scene};
+#[cfg(test)]
+mod canvas_group_tests;
 #[cfg(test)]
 mod tilemap_tests;
 pub use binary::{load_scene_bin, save_scene_bin};
@@ -69,7 +83,7 @@ pub type SerializedUiText = UiText;
 pub type SerializedUiButton = UiButton;
 pub type SerializedRectMask2D = RectMask2D;
 
-pub const SCENE_SCHEMA_VERSION: u32 = 17;
+pub const SCENE_SCHEMA_VERSION: u32 = 18;
 
 #[derive(Component, Clone, Debug, Default, Eq, PartialEq, Serialize, Deserialize)]
 pub struct SceneName(pub String);
@@ -242,6 +256,8 @@ pub struct EntityRecord {
     pub ui_toggle_group: Option<UiToggleGroup>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub ui_dropdown: Option<SerializedUiDropdown>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub ui_canvas_group: Option<SerializedCanvasGroup>,
 }
 
 #[derive(
@@ -420,6 +436,7 @@ fn snapshot_record(world: &World, row: <SceneRecordData as QueryData>::Item<'_, 
         ui_toggle: world.get::<UiToggle>(e).cloned().map(|toggle| toggle.map_bindings(control_binding)),
         ui_toggle_group: world.get::<UiToggleGroup>(e).copied(),
         ui_dropdown: world.get::<UiDropdown>(e).cloned().map(|dropdown| dropdown.map_bindings(control_binding)),
+        ui_canvas_group: world.get::<CanvasGroup>(e).copied().map(CanvasGroup::normalized),
     };
     if let Some(scripts) = world.get::<ScriptComponents>(e) { record.capture_scripts(scripts, target_id); }
     if let Some(runtime) = world.get_resource::<AnimationRuntime2D>() { runtime.capture_authored_channels(e, &mut record); }
@@ -499,218 +516,6 @@ pub fn instantiate_prefab(
         }
     }
     map.into_values().collect()
-}
-
-pub(crate) fn spawn_records(
-    world: &mut World,
-    records: &[EntityRecord],
-    schema_version: u32,
-    root_offset: Option<Vec3>,
-    external_targets: Option<&HashMap<u64, Entity>>,
-    external_binding_ids: Option<&HashMap<u64, u64>>,
-) -> Result<HashMap<u64, Entity>, SceneFormatError> {
-    if let Some(err) = records.iter().find_map(particle_record_error) { return Err(err); }
-    let tilemaps = tilemap::prepare_records(records)?;
-    Ok(spawn_prepared_records(world, records, schema_version, root_offset, external_targets, external_binding_ids, tilemaps))
-}
-
-fn spawn_prepared_records(
-    world: &mut World,
-    records: &[EntityRecord],
-    schema_version: u32,
-    root_offset: Option<Vec3>,
-    external_targets: Option<&HashMap<u64, Entity>>,
-    external_binding_ids: Option<&HashMap<u64, u64>>,
-    tilemaps: Vec<Option<Tilemap>>,
-) -> HashMap<u64, Entity> {
-    let mut id_map = HashMap::with_capacity(records.len());
-    let mut legacy_siblings = HashMap::new();
-    for (ordinal, (rec, tilemap)) in records.iter().zip(tilemaps).enumerate() {
-        let sibling_index = if schema_version == 2 { next_legacy_index(&mut legacy_siblings, rec.parent_id) } else { rec.sibling_index };
-        let entity = spawn_record(world, rec, sibling_index, Some(ordinal), root_offset.filter(|_| rec.parent_id.is_none()), tilemap);
-        if root_offset.is_none() && external_binding_ids.is_none() { world.entity_mut(entity).insert(SceneRecordId(rec.stable_id)); }
-        if schema_version < 13 && let Some(mut button) = world.get_mut::<UiButton>(entity) {
-            canvas_bindings::upgrade_legacy_button(&mut button);
-        }
-        id_map.insert(rec.stable_id, entity);
-    }
-    for rec in records {
-        let entity = id_map[&rec.stable_id];
-        if let Some(parent) = rec.parent_id.and_then(|id| id_map.get(&id).copied()) {
-            world.entity_mut(entity).insert(ParentEntity(parent));
-        }
-        let resolve_target = |id| id_map.get(&id).copied().or_else(|| {
-            let candidate = *external_targets?.get(&id)?;
-            world.get::<LocalTransform>(candidate).map(|_| candidate)
-        });
-        let player = rec.animation_player_2d.as_ref().map(|animation| animation.resolve(resolve_target));
-        let stable_target = |id| resolve_target(id).map(|target| (target, record_id(world, target)));
-        let missing_id = |id| external_binding_ids.and_then(|ids| ids.get(&id)).copied().unwrap_or(id);
-        let canvas = canvas_bindings::resolve(rec, stable_target, missing_id);
-        let scripts = rec.resolve_scripts(|id| stable_target(id).map_or_else(
-            || ScriptEntityRef::Missing(missing_id(id)),
-            |(target, stable_id)| ScriptEntityRef::bind_stable(target, stable_id),
-        ));
-        let mut owner = world.entity_mut(entity);
-        canvas.insert(&mut owner);
-        if let Some(player) = player { owner.insert(player); }
-        if let Some(scripts) = scripts { owner.insert(scripts); }
-    }
-    crate::hierarchy::update_hierarchy_order(world);
-    id_map
-}
-
-pub(crate) fn spawn_record(world: &mut World, rec: &EntityRecord, sibling_index: u32, ordinal: Option<usize>, offset: Option<Vec3>, tilemap: Option<Tilemap>) -> Entity {
-    let mut translation = Vec3::from_array(rec.translation);
-    if let Some(offset) = offset { translation += offset; }
-    let mut cmd = world.spawn((
-        SceneName(rec.name.clone()),
-        SceneTag(rec.tag.clone()),
-        SceneActive(rec.active),
-        SceneLayer(rec.layer),
-        SceneStatic(rec.is_static),
-        SiblingIndex(sibling_index),
-        LocalTransform::from_trs(
-            translation,
-            Quat::from_array(rec.rotation),
-            Vec3::from_array(rec.scale),
-        ),
-        WorldTransform::IDENTITY,
-    ));
-    if let Some(m) = &rec.mesh {
-        cmd.insert(MeshRenderer {
-            mesh_id: m.mesh_id,
-            enabled: m.enabled,
-            base_color: m.base_color,
-            metallic: m.metallic,
-            roughness: m.roughness,
-            emissive: m.emissive,
-            shading_model: m.shading_model,
-            albedo_tex: m.albedo_tex,
-            normal_tex: m.normal_tex,
-            orm_tex: m.orm_tex,
-            emissive_tex: m.emissive_tex,
-            alpha_cutoff: m.alpha_cutoff,
-            double_sided: m.double_sided,
-            transparent: m.transparent,
-            cast_shadows: ShadowCastingMode::from_u8(m.cast_shadows),
-            receive_shadows: m.receive_shadows,
-            dynamic_occlusion: m.dynamic_occlusion,
-            normal_scale: m.normal_scale,
-            uv_tiling: m.uv_tiling,
-            uv_offset: m.uv_offset,
-        });
-    }
-    if let Some(c) = &rec.camera {
-        cmd.insert(*c);
-    }
-    if let Some(l) = &rec.dir_light {
-        cmd.insert(DirectionalLight {
-            color: l.color,
-            intensity: l.intensity,
-            cast_shadows: l.cast_shadows,
-        });
-    }
-    if let Some(l) = &rec.point_light {
-        cmd.insert(PointLight {
-            color: l.color,
-            intensity: l.intensity,
-            range: l.range,
-        });
-    }
-    if let Some(sprite) = &rec.sprite { cmd.insert(sprite.clone()); }
-    if let Some(light) = &rec.light_2d { cmd.insert(light.clone()); }
-    if let Some(caster) = &rec.shadow_caster_2d { cmd.insert(caster.clone()); }
-    if let Some(particle) = &rec.particle_system_2d { cmd.insert(particle.clone()); }
-    if let Some(group) = rec.ui_toggle_group { cmd.insert(group); }
-    if let Some(ordinal) = ordinal { cmd.insert(SiblingOrdinal(ordinal)); }
-    if let Some(rect) = rec.rect_transform { cmd.insert(rect.normalized()); }
-    if let Some(canvas) = rec.ui_canvas { cmd.insert(canvas.into_components()); }
-    if let Some(scaler) = rec.canvas_scaler { cmd.insert(scaler); }
-    if let Some(image) = &rec.ui_image { cmd.insert(image.clone()); }
-    if let Some(text) = &rec.ui_text { cmd.insert(text.clone()); }
-    if let Some(button) = &rec.ui_button { cmd.insert(button.clone()); }
-    if let Some(body) = rec.rigid_body_2d { cmd.insert(body); }
-    if let Some(collider) = rec.collider_2d { cmd.insert(collider); }
-    if let Some(tilemap) = rec.tilemap_collider_2d { cmd.insert(tilemap); }
-    if let Some(group) = rec.layout_group { cmd.insert(group); }
-    if let Some(element) = rec.layout_element { cmd.insert(element); }
-    if let Some(fitter) = rec.content_size_fitter { cmd.insert(fitter); }
-    if let Some(grid) = rec.grid_2d { cmd.insert(Grid2D::from(grid)); }
-    if let Some(tilemap) = tilemap {
-        cmd.insert(tilemap);
-        if let Some(map) = &rec.tilemap && !map.light_mode.is_lit() { cmd.insert(map.light_mode); }
-    }
-    if let Some(mask) = rec.ui_rect_mask_2d { cmd.insert(mask); }
-    cmd.id()
-}
-
-fn next_legacy_index(siblings: &mut HashMap<Option<u64>, u32>, parent_id: Option<u64>) -> u32 {
-    let next = siblings.entry(parent_id).or_default();
-    let index = *next;
-    *next = index.saturating_add(1);
-    index
-}
-
-fn upgrade_scene(mut scene: SceneAsset) -> Result<SceneAsset, SceneFormatError> {
-    let legacy_focus = scene.schema_version < 13;
-    match scene.schema_version {
-        SCENE_SCHEMA_VERSION => {}
-        3..SCENE_SCHEMA_VERSION => scene.schema_version = SCENE_SCHEMA_VERSION,
-        2 => {
-            let mut siblings = HashMap::new();
-            for record in &mut scene.entities {
-                record.sibling_index = next_legacy_index(&mut siblings, record.parent_id);
-            }
-            scene.schema_version = SCENE_SCHEMA_VERSION;
-        }
-        version => return Err(SceneFormatError::UnsupportedVersion(version)),
-    }
-    if legacy_focus {
-        for button in scene.entities.iter_mut().filter_map(|record| record.ui_button.as_mut()) {
-            canvas_bindings::upgrade_legacy_button(button);
-        }
-    }
-    if scene.entities.iter().any(|record| record.animation_player_2d.is_some()) {
-        let ids: std::collections::HashSet<_> = scene.entities.iter().map(|record| record.stable_id).collect();
-        for record in &mut scene.entities {
-            if let Some(player) = &mut record.animation_player_2d {
-                let mut slots = std::collections::HashSet::new();
-                player.bindings.retain(|binding| binding.slot != 0 && slots.insert(binding.slot));
-                player.speed = crate::animation_2d::valid_speed(player.speed);
-                for binding in &mut player.bindings {
-                    if let AnimationTarget2D::Entity(id) = binding.target && !ids.contains(&id) {
-                        binding.target = AnimationTarget2D::Missing(id);
-                    }
-                }
-            }
-        }
-    }
-    tilemap::validate_records(&scene.entities)?;
-    scene.normalize_script_records();
-    canvas_bindings::normalize_standard_controls(&mut scene.entities);
-    scene.entities.iter_mut().for_each(lighting_2d::normalize_layer_masks);
-    Ok(scene)
-}
-
-fn scene_for_save(scene: &SceneAsset) -> Result<Cow<'_, SceneAsset>, SceneFormatError> {
-    if let Some(err) = scene.entities.iter().find_map(particle_record_error) { return Err(err); }
-    let normalize = scene.entities.iter().any(|record| record.rect_transform.is_some_and(RectTransform::rotation_needs_normalization));
-    if scene.schema_version == SCENE_SCHEMA_VERSION && !normalize
-        && scene.entities.iter().all(|record| record.animation_player_2d.is_none() && !record.has_scripts() && !lighting_2d::needs_mask_normalization(record)
-            && !canvas_bindings::has_standard_control_bindings(record))
-    {
-        tilemap::validate_records(&scene.entities)?;
-        if scene.entities.iter().all(|record| record.tilemap.as_ref().is_none_or(SerializedTilemap::is_canonical)) {
-            return Ok(Cow::Borrowed(scene));
-        }
-    }
-    let mut scene = upgrade_scene(scene.clone())?;
-    for record in &mut scene.entities {
-        record.rect_transform = record.rect_transform.map(RectTransform::normalized);
-        if let Some(tilemap) = &mut record.tilemap { tilemap.canonicalize(); }
-    }
-    Ok(Cow::Owned(scene))
 }
 
 pub fn save_scene_ron(path: &Path, scene: &SceneAsset) -> Result<(), SceneFormatError> {

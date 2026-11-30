@@ -1,6 +1,31 @@
-use crate::{RectTransform, RuntimeCanvasEntityBinding, ScrollRect, UiButton, UiCanvas, UiDropdown, UiImage, UiInputField, UiNavigation, UiSlider, UiText, UiToggle, UiToggleGroup};
+use crate::{CanvasGroup, HierarchyOrder, RectTransform, RuntimeCanvasEntityBinding, SceneName, ScrollRect, UiButton, UiCanvas, UiDropdown, UiImage, UiInputField, UiNavigation, UiSlider, UiText, UiToggle, UiToggleGroup};
 use bevy_ecs::prelude::*;
 use me_ecs::ParentEntity;
+
+/// Find the first live named group. Groups without an assigned hierarchy order follow ordered groups.
+pub fn resolve_canvas_group_target(world: &World, target_name: &str) -> Option<Entity> {
+    if target_name.is_empty() { return None; }
+    world.try_query_filtered::<(Entity, &SceneName), With<CanvasGroup>>()?
+        .iter(world)
+        .filter(|(_, name)| name.0 == target_name)
+        .map(|(entity, _)| entity)
+        .min_by_key(|&entity| (world.get::<HierarchyOrder>(entity).map_or(u32::MAX, |order| order.0), entity.to_bits()))
+}
+
+/// Apply the supplied author values and return whether the group changed.
+pub fn apply_canvas_group_overrides(world: &mut World, target_name: &str, alpha: Option<f32>, interactable: Option<bool>, blocks_raycasts: Option<bool>, ignore_parent_groups: Option<bool>) -> bool {
+    let Some(entity) = resolve_canvas_group_target(world, target_name) else { return false };
+    let Some(mut group) = world.get_mut::<CanvasGroup>(entity) else { return false };
+    let updated = CanvasGroup {
+        alpha: alpha.unwrap_or(group.alpha),
+        interactable: interactable.unwrap_or(group.interactable),
+        blocks_raycasts: blocks_raycasts.unwrap_or(group.blocks_raycasts),
+        ignore_parent_groups: ignore_parent_groups.unwrap_or(group.ignore_parent_groups),
+    }.normalized();
+    if *group == updated && group.alpha.to_bits() == updated.alpha.to_bits() { return false; }
+    *group = updated;
+    true
+}
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum CanvasBindingSlot {

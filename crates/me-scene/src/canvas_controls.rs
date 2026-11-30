@@ -138,6 +138,7 @@ pub enum FloatValueBinding {
     SyncText { target_name: String, prefix: String, decimals: u8 },
     SetSpriteAlpha { target_name: String },
     ScriptCallback { fn_name: String },
+    SetCanvasGroupAlpha { target_name: String },
 }
 
 #[derive(Clone, Debug, Default, Eq, PartialEq, Serialize, Deserialize, Archive, RkyvSerialize, RkyvDeserialize)]
@@ -147,6 +148,8 @@ pub enum BoolValueBinding {
     SyncText { target_name: String, on_text: String, off_text: String },
     SetEntityActive { target_name: String, invert: bool },
     ScriptCallback { fn_name: String },
+    SetCanvasGroupInteractable { target_name: String, invert: bool },
+    SetCanvasGroupBlocksRaycasts { target_name: String, invert: bool },
 }
 
 #[derive(Clone, Debug, Default, Eq, PartialEq, Serialize, Deserialize, Archive, RkyvSerialize, RkyvDeserialize)]
