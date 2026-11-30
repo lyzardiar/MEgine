@@ -22,7 +22,7 @@ pub use lifecycle::ScriptSlotStatus;
 pub use loader::{LoadedScriptModule, RawJsSourceLoader, ScriptSourceLoader};
 pub use model::{ScriptComponents, ScriptEntityRef, ScriptFieldEntry, ScriptFieldValue, ScriptSlot};
 pub use schema::{ScriptFieldSchema, ScriptFieldStatus, ScriptFieldType, ScriptSchema, ScriptSchemaCache, query_script_schema};
-pub use session::{ScriptPreflightError, ScriptSessionMode, ScriptSessionOptions, ScriptSessionStartError, begin_play_session, call_canvas_entity_click, call_canvas_global_callback, dispatch_canvas_click, end_play_session, preflight, sync_play_session};
+pub use session::{ScriptPreflightError, ScriptSessionMode, ScriptSessionOptions, ScriptSessionStartError, begin_play_session, call_canvas_entity_click, call_canvas_global_callback, call_canvas_global_input, dispatch_canvas_click, end_play_session, preflight, sync_play_session};
 pub use vm::{QuickJsVm, ScriptError, ScriptTickMetrics, ScriptVm, TRANSFORM_CMD_STRIDE_BYTES};
 pub use watcher::ScriptWatcher;
 
@@ -104,7 +104,7 @@ impl Plugin for ScriptPlugin {
         match ScriptHost::new() {
             Ok(host) => {
                 app.world.insert_non_send(host);
-                app.add_systems(Stage::FixedUpdate, script_fixed_update_system.in_set(ScriptFixedUpdate));
+                app.add_systems(Stage::FixedUpdate, script_fixed_update_system.in_set(ScriptFixedUpdate).before(me_app::PhysicsFixedUpdate));
                 app.add_systems(Stage::ScriptUpdate, script_update_system);
             }
             Err(err) => tracing::error!(error = %err, "failed to initialize QuickJsVm"),

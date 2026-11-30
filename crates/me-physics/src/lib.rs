@@ -24,7 +24,7 @@ pub use world3d::{
     RigidBody3D,
 };
 
-use me_app::{App, Plugin, Stage};
+use me_app::{App, PhysicsFixedUpdate, Plugin, Stage};
 use me_ecs::{IntoScheduleConfigs, ResMut};
 
 fn clear_physics_events_2d(mut events: ResMut<PhysicsEvents2D>) {
@@ -53,7 +53,7 @@ impl Plugin for PhysicsPlugin {
                     world3d::step_physics_3d_system,
                     world2d::step_physics_2d_system,
                 )
-                    .chain(),
+                    .chain().in_set(PhysicsFixedUpdate),
             );
     }
 }

@@ -402,11 +402,11 @@ fn build_project_rows(tree: &mut UiTree, state: &EditorState, grid: UiNodeId, it
     }
     let requested = state.tile_palette.project_reveal().filter(|path| state.selected_asset.as_ref() == Some(path));
     let script_reveal = state.script_ui.project_reveal.replace(false);
-    let requested = if script_reveal { state.selected_asset.as_ref() } else { requested };
+    let requested = if script_reveal { state.selected_asset.as_ref() } else { requested.as_ref() };
     let mut offset = 0.0;
     let initial_scroll = if let Some(path) = requested {
         let row = rows.iter().find(|row| {
-            let contains = matches!(row, ProjectRow::Assets(_, entries) if entries.iter().any(|entry| entry.path == path));
+            let contains = matches!(row, ProjectRow::Assets(_, entries) if entries.iter().any(|entry| &entry.path == path));
             if !contains { offset += stride(row); }
             contains
         });

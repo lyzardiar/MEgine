@@ -13,6 +13,8 @@ mod control_bindings;
 pub mod format;
 mod hierarchy;
 mod record_keys;
+mod script_host;
+pub use script_host::SceneScriptHost;
 pub mod transaction;
 pub mod tilemap_physics;
 

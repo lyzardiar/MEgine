@@ -163,7 +163,7 @@ pub(crate) fn assign_asset(state: &mut EditorState, app: &mut App, target: &Fiel
 pub(crate) fn assign_entity(state: &mut EditorState, app: &mut App, target: &FieldTarget, entity: Option<Entity>) {
     use me_scene::SceneName;
     let reference = match entity {
-        Some(entity) if app.world.get::<SceneName>(entity).is_some() => ScriptEntityRef::bind_stable(entity, entity.to_bits()),
+        Some(entity) if app.world.get::<SceneName>(entity).is_some() => ScriptEntityRef::bind_stable(entity, me_scene::scene_record_id(&app.world, entity).unwrap_or(entity.to_bits())),
         Some(_) => return,
         None => ScriptEntityRef::Unassigned,
     };

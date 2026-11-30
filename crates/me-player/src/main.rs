@@ -38,7 +38,7 @@ use winit::event::WindowEvent;
 use winit::event_loop::{ActiveEventLoop, EventLoop};
 use winit::window::{Window, WindowId};
 
-fn build_app(project: &Path, scene_path: Option<&Path>) -> Result<App, String> {
+fn build_app(project: &Path, scene_path: Option<&Path>, script_entry: Option<String>) -> Result<App, String> {
     let mut app = App::new();
     app.add_plugin(CorePlugin).add_plugin(RenderPlugin).add_plugin(PhysicsPlugin).add_plugin(me_scene::tilemap_physics::TilemapPhysicsPlugin).add_plugin(ScriptPlugin).add_plugin(GameUiBridgePlugin).add_plugin(AnimationPlugin2D);
     if let Some(path) = scene_path.filter(|path| !legacy_scene::is_legacy(path)) {
@@ -54,6 +54,8 @@ fn build_app(project: &Path, scene_path: Option<&Path>) -> Result<App, String> {
     } else if scene_path.is_none() {
         spawn_demo(&mut app);
     }
+    let scripts = me_script::ScriptSessionOptions::player(project, script_entry).with_adapter(me_scene::SceneScriptHost);
+    me_script::begin_play_session(&mut app.world, scripts).map_err(|error| error.to_string())?;
     app.world.resource_scope(|world, mut canvas: me_ecs::Mut<CanvasRuntime>| canvas.begin_play(world));
     me_scene::tilemap_physics::set_tilemap_physics_project(&mut app.world, project, 0);
     sync_bodies_and_colliders_2d(&mut app.world);
@@ -348,21 +350,22 @@ fn run() -> me_project::Result<()> {
             return Err(ProjectError::at("ProjectUnreadable", &project, "expected a directory"));
         }
         let manifest = std::fs::symlink_metadata(project.join(me_project::PROJECT_FILE));
-        let scene = if reporter.requested() || !matches!(manifest, Err(err) if err.kind() == std::io::ErrorKind::NotFound) {
+        let (scene, script_entry) = if reporter.requested() || !matches!(manifest, Err(err) if err.kind() == std::io::ErrorKind::NotFound) {
             let project = Project::open(&project)?;
             let selected = options.scene.as_deref().unwrap_or(Path::new(&project.manifest.startup_scene));
             // Project::scene validates path containment for both scene formats. Its legacy format is currently marked Editor-only.
             let role = if legacy_scene::is_legacy(selected) { Role::Editor } else { Role::Player };
             let scene = project.scene(options.scene.as_deref(), role, false)?;
             reporter.resolved(&project, &scene)?;
-            Some(scene.absolute)
+            (Some(scene.absolute), Some(project.manifest.script_entry))
         } else {
-            options.scene.clone().or_else(|| {
+            let scene = options.scene.clone().or_else(|| {
                 let default = PathBuf::from("scenes/Main.mscene.ron");
                 (options.nographics && project.join(&default).is_file()).then_some(default)
-            })
+            });
+            (scene, me_project::conventional_script_entry(&project))
         };
-        let app = build_app(&project, scene.as_deref()).map_err(|err| ProjectError::new("SceneLoadFailed", err))?;
+        let app = build_app(&project, scene.as_deref(), script_entry).map_err(|err| ProjectError::new("SceneLoadFailed", err))?;
         let legacy = scene.filter(|path| legacy_scene::is_legacy(path)).map(|path| project.join(path));
         Ok((app, project, legacy))
     })();
@@ -371,7 +374,9 @@ fn run() -> me_project::Result<()> {
         Err(err) => return publish_failure(&mut reporter, err),
     };
     if options.is_headless() {
-        if let Err(err) = capture(&mut app, &project, legacy.as_deref(), &options) {
+        let result = capture(&mut app, &project, legacy.as_deref(), &options);
+        me_script::end_play_session(&mut app.world);
+        if let Err(err) = result {
             return publish_failure(&mut reporter, ProjectError::new("CaptureFailed", err));
         }
         if reporter.requested() && let Some(path) = &options.capture && !path.is_file() {
@@ -389,6 +394,7 @@ fn run() -> me_project::Result<()> {
         surface: None, surface_config: None, presentation: None, last_frame: None, error: None,
     };
     let result = event_loop.run_app(&mut runner).map_err(|err| err.to_string());
+    me_script::end_play_session(&mut runner.app.world);
     match result.err().or(runner.error) {
         Some(err) => publish_failure(&mut runner.reporter, ProjectError::new("GraphicsInitFailed", err)),
         None => Ok(()),
@@ -422,7 +428,7 @@ mod tests {
     fn loaded_scene_is_queryable_before_first_tick() {
         let project = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
         let scene = Path::new("assets/physics-2d-mvp/scenes/Main.mscene.ron");
-        let app = build_app(&project, Some(scene)).unwrap();
+        let app = build_app(&project, Some(scene), None).unwrap();
         let time = app.world.resource::<Time>();
         assert_eq!((time.frame_count, time.fixed_steps_this_frame, time.fixed_accumulator), (0, 0, 0.0));
         let hits = app.world.resource::<PhysicsWorld2D>().raycast_all(Vec2::new(-3.0, 4.5), Vec2::NEG_Y, 10.0, true, QueryFilter2D::default());

@@ -16,7 +16,7 @@ pub use me_ecs::SceneActive;
 pub use me_physics::SceneLayer;
 use me_physics::{Collider2D, PhysicsSettings2D, PhysicsWorld2D, RigidBody2D, SerializedTilemapCollider2D, reset_physics_2d, set_physics_settings_2d};
 use me_render::{Camera3D, DirectionalLight, MeshRenderer, PointLight, ShadowCastingMode, SpriteRenderer};
-use me_script::model::{ScriptComponents, ScriptSlot};
+use me_script::model::{ScriptComponents, ScriptEntityRef, ScriptSlot};
 use rkyv::{Archive, Deserialize as RkyvDeserialize, Serialize as RkyvSerialize};
 use serde::{Deserialize, Serialize};
 use std::borrow::Cow;
@@ -375,7 +375,7 @@ fn snapshot_record(world: &World, row: <SceneRecordData as QueryData>::Item<'_, 
         scripts: Vec::new(),
         scripts_next_slot_id: None,
     };
-    if let Some(scripts) = world.get::<ScriptComponents>(e) { record.capture_scripts(world, scripts); }
+    if let Some(scripts) = world.get::<ScriptComponents>(e) { record.capture_scripts(scripts, target_id); }
     if let Some(runtime) = world.get_resource::<AnimationRuntime2D>() { runtime.capture_authored_channels(e, &mut record); }
     (key, record)
 }
@@ -451,10 +451,10 @@ pub(crate) fn spawn_records(
     schema_version: u32,
     root_offset: Option<Vec3>,
     external_targets: Option<&HashMap<u64, Entity>>,
-    external_control_ids: Option<&HashMap<u64, u64>>,
+    external_binding_ids: Option<&HashMap<u64, u64>>,
 ) -> Result<HashMap<u64, Entity>, SceneFormatError> {
     let tilemaps = tilemap::prepare_records(records)?;
-    Ok(spawn_prepared_records(world, records, schema_version, root_offset, external_targets, external_control_ids, tilemaps))
+    Ok(spawn_prepared_records(world, records, schema_version, root_offset, external_targets, external_binding_ids, tilemaps))
 }
 
 fn spawn_prepared_records(
@@ -463,7 +463,7 @@ fn spawn_prepared_records(
     schema_version: u32,
     root_offset: Option<Vec3>,
     external_targets: Option<&HashMap<u64, Entity>>,
-    external_control_ids: Option<&HashMap<u64, u64>>,
+    external_binding_ids: Option<&HashMap<u64, u64>>,
     tilemaps: Vec<Option<Tilemap>>,
 ) -> HashMap<u64, Entity> {
     let mut id_map = HashMap::with_capacity(records.len());
@@ -471,7 +471,7 @@ fn spawn_prepared_records(
     for (ordinal, (rec, tilemap)) in records.iter().zip(tilemaps).enumerate() {
         let sibling_index = if schema_version == 2 { next_legacy_index(&mut legacy_siblings, rec.parent_id) } else { rec.sibling_index };
         let entity = spawn_record(world, rec, sibling_index, Some(ordinal), root_offset.filter(|_| rec.parent_id.is_none()), tilemap);
-        if root_offset.is_none() && external_control_ids.is_none() { world.entity_mut(entity).insert(SceneRecordId(rec.stable_id)); }
+        if root_offset.is_none() && external_binding_ids.is_none() { world.entity_mut(entity).insert(SceneRecordId(rec.stable_id)); }
         id_map.insert(rec.stable_id, entity);
     }
     for rec in records {
@@ -488,14 +488,17 @@ fn spawn_prepared_records(
         let resolve_control = |binding: CanvasEntityBinding| {
             match binding.resolve_with(|id| resolve_target(id).map(|target| (target, record_id(world, target)))) {
                 RuntimeCanvasEntityBinding::Missing(id) if matches!(binding, CanvasEntityBinding::Entity(_)) => {
-                    RuntimeCanvasEntityBinding::Missing(external_control_ids.and_then(|ids| ids.get(&id)).copied().unwrap_or(id))
+                    RuntimeCanvasEntityBinding::Missing(external_binding_ids.and_then(|ids| ids.get(&id)).copied().unwrap_or(id))
                 }
                 binding => binding,
             }
         };
         let scroll = rec.ui_scroll_rect.map(|scroll| scroll.map_bindings(resolve_control));
         let input = rec.ui_input_field.clone().map(|input| input.map_bindings(resolve_control));
-        let scripts = rec.resolve_scripts(resolve_target);
+        let scripts = rec.resolve_scripts(|id| resolve_target(id).map_or_else(
+            || ScriptEntityRef::Missing(external_binding_ids.and_then(|ids| ids.get(&id)).copied().unwrap_or(id)),
+            |target| ScriptEntityRef::bind_stable(target, record_id(world, target)),
+        ));
         if let Some(player) = player { world.entity_mut(entity).insert(player); }
         if let Some(binding) = camera_binding { world.get_mut::<UiCanvas>(entity).unwrap().camera_binding = binding; }
         if let Some(scroll) = scroll { world.entity_mut(entity).insert(scroll); }

@@ -121,15 +121,20 @@ impl QuickJsVm {
 
     /// Dispatch a Canvas input event with the entity halves, display value and event count.
     pub fn call_canvas_input(&self, fn_name: &str, entity: me_ecs::Entity, text: &str, count: u32) -> Result<(), ScriptError> {
+        self.invoke_global_input(fn_name, entity, text, count, "mengine:legacy").map_err(Into::into)
+    }
+
+    pub(crate) fn invoke_global_input(&self, fn_name: &str, entity: me_ecs::Entity, text: &str, count: u32, path: &str) -> Result<(), ScriptFault> {
         let bits = entity.to_bits();
-        self.context.with(|ctx| {
-            let globals = ctx.globals();
-            let call = || {
-                let callback: Function<'_> = globals.get(fn_name)?;
-                callback.call::<_, ()>((rquickjs::function::This(globals), f64::from(bits as u32), f64::from((bits >> 32) as u32), text, f64::from(count)))
+        self.budget(path, || self.context.with(|ctx| {
+            let result = || {
+                let globals = ctx.globals();
+                let callback: Function = globals.get(fn_name)?;
+                let value: Value = callback.call((This(globals), f64::from(bits as u32), f64::from((bits >> 32) as u32), text, f64::from(count)))?;
+                ensure_synchronous(&ctx, value)
             };
-            call().map_err(|err| ScriptError::Js(format_js_error(&ctx, err)))
-        })
+            result().map_err(|error| js_fault(&ctx, error, path, ScriptFaultKind::RuntimeException))
+        }))
     }
 
     fn install_sdk_constants(&self) -> Result<(), ScriptError> {

@@ -2,30 +2,30 @@
 
 use super::{EntityRecord, SceneAsset};
 use me_asset::ScriptAssetIndex;
-use me_ecs::{Entity, LocalTransform, World};
+use me_ecs::Entity;
 use me_script::model::{ScriptComponents, ScriptEntityRef, ScriptFieldValue, ScriptSlot};
 use std::collections::HashSet;
 
 impl EntityRecord {
     pub(super) fn has_scripts(&self) -> bool { !self.scripts.is_empty() || self.scripts_next_slot_id.is_some() }
 
-    pub(super) fn capture_scripts(&mut self, world: &World, scripts: &ScriptComponents) {
+    pub(super) fn capture_scripts(&mut self, scripts: &ScriptComponents, target_id: impl Fn(Entity) -> Option<u64>) {
         self.scripts.clone_from(&scripts.slots);
         self.scripts_next_slot_id = sparse_next_id(&self.scripts, scripts.next_slot_id);
         for reference in references_mut(&mut self.scripts) {
-            if let ScriptEntityRef::Bound { stable_id, .. } = *reference {
-                *reference = reference.target(world).filter(|&target| world.get::<LocalTransform>(target).is_some())
-                    .map_or(ScriptEntityRef::Missing(stable_id), |target| ScriptEntityRef::Entity(target.to_bits()));
+            if let ScriptEntityRef::Bound { entity_bits, stable_id } = *reference {
+                *reference = Entity::try_from_bits(entity_bits).and_then(&target_id)
+                    .map_or(ScriptEntityRef::Missing(stable_id), ScriptEntityRef::Entity);
             }
         }
     }
 
-    pub(super) fn resolve_scripts(&self, resolve: impl Fn(u64) -> Option<Entity>) -> Option<ScriptComponents> {
+    pub(super) fn resolve_scripts(&self, resolve: impl Fn(u64) -> ScriptEntityRef) -> Option<ScriptComponents> {
         if !self.has_scripts() { return None; }
         let mut scripts = ScriptComponents::from_slots(self.scripts.clone(), self.scripts_next_slot_id.unwrap_or_default());
         for reference in scripts.entity_refs_mut() {
             if let ScriptEntityRef::Entity(id) | ScriptEntityRef::Bound { stable_id: id, .. } = *reference {
-                *reference = resolve(id).map_or(ScriptEntityRef::Missing(id), |entity| ScriptEntityRef::bind_stable(entity, id));
+                *reference = resolve(id);
             }
         }
         Some(scripts)

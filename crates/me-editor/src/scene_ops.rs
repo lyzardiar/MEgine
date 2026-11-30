@@ -66,6 +66,7 @@ impl EditorState {
             self.clear_console();
         }
         crate::physics_2d::commit_field(self, app, false);
+        crate::inspector_panel::script_actions::prepare_play(self, app);
         let snapshot = capture_scene_document(&mut app.world, "EditWorldBackup");
         let authored_ids = app.world.query_filtered::<Entity, me_ecs::With<LocalTransform>>().iter(&app.world)
             .filter_map(|entity| scene_record_id(&app.world, entity).map(|id| (entity.to_bits(), id))).collect();
@@ -78,8 +79,18 @@ impl EditorState {
         self.pre_play_insp_scroll = self.insp_scroll;
         self.release_game_input();
         self.game_input.pointer.clear();
-        app.world.resource_scope(|world, mut canvas: me_ecs::Mut<me_ui_bridge::CanvasRuntime>| canvas.begin_play(world));
         self.tools.play_backup = Some(crate::tool_state::PlayModeRuntimeBackup::capture(app, self.selected));
+        let script_entry = match me_project::Project::open(&self.project_root) {
+            Ok(project) => Some(project.manifest.script_entry),
+            Err(error) if error.code == "ManifestMissing" => me_project::conventional_script_entry(&self.project_root),
+            Err(error) => {
+                self.log("ERR", error.to_string());
+                None
+            }
+        };
+        let scripts = me_script::ScriptSessionOptions::editor(&self.project_root, script_entry).with_adapter(me_scene::SceneScriptHost);
+        if let Err(error) = me_script::begin_play_session(&mut app.world, scripts) { self.log("ERR", error.to_string()); }
+        app.world.resource_scope(|world, mut canvas: me_ecs::Mut<me_ui_bridge::CanvasRuntime>| canvas.begin_play(world));
         for mut tl in app.world.query::<&mut TimelinePlayer>().iter_mut(&mut app.world) {
             tl.playing = true;
         }
@@ -94,6 +105,7 @@ impl EditorState {
         self.is_playing = true;
         self.is_paused = false;
         self.play_step_count = 0;
+        crate::script_ui::consume_diagnostics(self, app);
         let ms = t0.elapsed().as_secs_f64() * 1000.0;
         self.log("INFO", format!("Entered Play Mode (snapshot {ms:.2} ms)"));
         ms
@@ -121,6 +133,7 @@ impl EditorState {
         time.fixed_accumulator = 0.0;
         let step_dt = time.fixed_dt;
         app.tick(step_dt);
+        crate::script_ui::consume_diagnostics(self, app);
         self.play_step_count += 1;
         self.log("INFO", format!("Stepped 1 frame ({:.2} ms, step #{})", step_dt * 1000.0, self.play_step_count));
     }
@@ -134,6 +147,8 @@ impl EditorState {
         self.release_game_input();
         self.close_frame_debugger(Some("Play mode changed"));
         self.flush_game_pointer(app);
+        me_script::end_play_session(&mut app.world);
+        crate::script_ui::end_session(self, app);
         reset_physics_worlds(app);
         let id_map = self
             .edit_snapshot

@@ -56,7 +56,7 @@ pub(super) fn verify(output: &Path) -> VerifyResult {
     let errs = errors(&editor);
     assert_eq!(errs.len(), 2, "watchdog must add exactly one slot fault: {errs:?}");
     assert!(errs.iter().any(|line| line.contains("AcceptanceTimeout.js")), "timeout slot diagnostic missing");
-    let host = editor.app.world.get_non_send_resource::<ScriptHost>().expect("Play script host");
+    let host = editor.app.world.get_non_send::<ScriptHost>().expect("Play script host");
     let fault = host.slot_status(timeout_entity, 1).and_then(|status| status.fault.as_ref()).expect("watchdog slot was not faulted");
     assert_eq!(fault.kind, ScriptFaultKind::ExecutionTimeout);
     assert_eq!(editor.text(SCRIPT_TEXT), "Live:AESDE:F4:C1");
@@ -184,7 +184,7 @@ pub(super) fn fault_frame(editor: &mut Replay) {
     assert_eq!(editor.text(SCRIPT_TEXT), "Live:AES:F2:C0");
     editor.mover_position(-2.8);
     let mover = editor.entity(MOVER);
-    let host = editor.app.world.get_non_send_resource::<ScriptHost>().expect("Play script host");
+    let host = editor.app.world.get_non_send::<ScriptHost>().expect("Play script host");
     assert!(host.slot_status(mover, 1).is_some_and(|slot| slot.fault.is_some()), "slot #1 must be faulted");
     assert!(host.slot_status(mover, 2).is_some_and(|slot| slot.currently_enabled && slot.fault.is_none()), "slot #2 must stay active");
 }

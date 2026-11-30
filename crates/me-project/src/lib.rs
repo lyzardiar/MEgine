@@ -36,6 +36,15 @@ pub type Result<T> = std::result::Result<T, ProjectError>;
 
 pub const SCHEMA_VERSION: u32 = 1;
 pub const PROJECT_FILE: &str = "meproject.ron";
+
+/// Projects without a manifest may opt into the legacy global script entry.
+pub fn conventional_script_entry(root: &std::path::Path) -> Option<String> {
+    const ENTRY: &str = "scripts/main.js";
+    match std::fs::symlink_metadata(root.join(ENTRY)) {
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => None,
+        _ => Some(ENTRY.into()),
+    }
+}
 pub const ENGINE_FILE: &str = "me-engine.ron";
 pub const ENGINE_VERSION: &str = env!("CARGO_PKG_VERSION");
 // Distributions supply the same explicit build ID to every binary in the pack.

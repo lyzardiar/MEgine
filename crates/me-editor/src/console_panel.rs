@@ -90,42 +90,55 @@ pub fn build_console_body(tree: &mut UiTree, app: &App, state: &EditorState, w: 
         }
     }
 
-    // Unity Console toolbar
     let compact = w < 520.0;
-    let tiny = w < 410.0;
-    let bar = kit::row(tree, "ConsoleToolbar", BAR_H, if compact { 2.0 } else { 5.0 }, if compact { [4.0; 2] } else { [10.0; 2] });
-    let clear = kit::text_btn(tree, state, "ConsoleClearBtn", None, "Clear", false, 22.0, true, false, pk::TEXT);
-    tree.add_child(bar, clear);
-    for (id, label, active) in [
+    let gap = if compact { 2.0 } else { 5.0 };
+    let pad = if compact { 4.0 } else { 10.0 };
+    let actions = [
+        ("ConsoleClearBtn", "Clear", false),
         ("ConsoleCollapseBtn", if compact { "Col" } else { "Collapse" }, state.console_collapse),
         ("ConsoleClearOnPlayBtn", if compact { "ClrPlay" } else { "Clear on Play" }, state.console_clear_on_play),
         ("ConsoleErrorPauseBtn", if compact { "ErrPause" } else { "Error Pause" }, state.console_error_pause),
-    ] {
-        let b = kit::text_btn(tree, state, id, None, label, false, 22.0, true, active, if active { pk::PINK } else { pk::TEXT });
-        tree.add_child(bar, b);
-    }
-
-    let wrap = tree.spawn(
-        "ConsoleSearchWrap",
-        WidgetKind::Panel,
-        UiStyle { direction: FlexDir::Row, width: Some(if tiny { (w - 238.0).clamp(22.0, 100.0) } else if compact { 100.0 } else { (w * 0.22).clamp(100.0, 260.0) }), height: Some(22.0), flex_shrink: 0.0, ..Default::default() },
-    );
-    let focused = state.focused_input == FocusedInput::ConsoleSearch;
-    let search = kit::search_box(tree, "ConsoleSearchInput", &state.console_search, "Filter", focused, &state.ime_preedit);
-    tree.add_child(wrap, search);
-    tree.add_child(bar, wrap);
-
-    let sp = kit::spacer(tree, "ConsoleToolbar::sp");
-    tree.add_child(bar, sp);
-
-    // Independent Info / Warn / Error toggle pills (Unity behaviour)
-    for (id, glyph, color, n, on) in [
+    ];
+    let filters = [
         ("ConsoleFilter_Info", ic::INFO, pk::INFO, n_info, state.console_show_info),
         ("ConsoleFilter_Warn", ic::TRIANGLE_ALERT, pk::WARN, n_warn, state.console_show_warn),
         ("ConsoleFilter_Err", ic::CIRCLE_X, pk::ERR, n_err, state.console_show_err),
-    ] {
+    ];
+    let filter_width = |label: &str| (if compact { 22.0 } else { 30.0 }) + kit::measure(label, 12.0, FontKind::Sans);
+    let actions_w: f32 = actions.iter().map(|(_, label, _)| 18.0 + kit::measure(label, 12.0, FontKind::Sans)).sum();
+    let filters_w: f32 = filters.iter().map(|(_, _, _, count, _)| filter_width(&count.to_string())).sum();
+    let search_w = if compact { 100.0 } else { (w * 0.22).clamp(100.0, 260.0) };
+    let stacked = actions_w + search_w + filters_w + 8.0 * gap + 2.0 * pad > w;
+    let bar_h = if stacked { 2.0 * BAR_H } else { BAR_H };
+    let toolbar = tree.spawn("ConsoleToolbar", WidgetKind::Panel, UiStyle { direction: FlexDir::Column,
+        height: Some(bar_h), flex_shrink: 0.0, ..Default::default() });
+    let actions_row = kit::row(tree, "ConsoleToolbar::actions", BAR_H, gap, [pad; 2]);
+    tree.add_child(toolbar, actions_row);
+    for (id, label, active) in actions {
+        let button = kit::text_btn(tree, state, id, None, label, false, 22.0, true, active, if active { pk::PINK } else { pk::TEXT });
+        tree.add_child(actions_row, button);
+    }
+
+    let filters_row = if stacked {
+        let row = kit::row(tree, "ConsoleToolbar::filters", BAR_H, gap, [pad; 2]);
+        tree.add_child(toolbar, row);
+        row
+    } else { actions_row };
+    let wrap = tree.spawn(
+        "ConsoleSearchWrap",
+        WidgetKind::Panel,
+        UiStyle { direction: FlexDir::Row, width: Some(search_w.min((w - filters_w - 4.0 * gap - 2.0 * pad).max(20.0))),
+            height: Some(22.0), flex_shrink: 0.0, ..Default::default() },
+    );
+    let search = kit::search_box(tree, "ConsoleSearchInput", &state.console_search, "Filter", state.focused_input == FocusedInput::ConsoleSearch, &state.ime_preedit);
+    tree.add_child(wrap, search);
+    tree.add_child(filters_row, wrap);
+    let spacer = kit::spacer(tree, "ConsoleToolbar::sp");
+    tree.add_child(filters_row, spacer);
+
+    for (id, glyph, color, n, on) in filters {
         let label = n.to_string();
-        let bw = if compact { 22.0 } else { 30.0 } + kit::measure(&label, 12.0, FontKind::Sans);
+        let bw = filter_width(&label);
         let b = tree.spawn(
             id,
             WidgetKind::Button { label: String::new(), hovered: false, pressed: false },
@@ -148,9 +161,9 @@ pub fn build_console_body(tree: &mut UiTree, app: &App, state: &EditorState, w: 
         tree.add_child(b, i);
         let t = kit::text(tree, format!("{id}::n"), &label, 12.0, if on { pk::HI } else { pk::DIM }, FontKind::Sans, None);
         tree.add_child(b, t);
-        tree.add_child(bar, b);
+        tree.add_child(filters_row, b);
     }
-    tree.add_child(body, bar);
+    tree.add_child(body, toolbar);
     let l = kit::hline(tree, "ConsoleToolbar::line");
     tree.add_child(body, l);
 
@@ -158,7 +171,7 @@ pub fn build_console_body(tree: &mut UiTree, app: &App, state: &EditorState, w: 
 
     let show_detail = h > 140.0;
     let detail_h = if h > 180.0 { 96.0 } else if show_detail { 62.0 } else { 0.0 };
-    let list_h = (h - BAR_H - 1.0 - detail_h - if show_detail { 1.0 } else { 0.0 }).max(24.0);
+    let list_h = (h - bar_h - 1.0 - detail_h - if show_detail { 1.0 } else { 0.0 }).max(24.0);
     let visible = (list_h / LOG_H).floor().max(1.0) as usize;
     let from_bottom = (state.console_scroll.max(0.0) as usize).min(rows.len().saturating_sub(visible));
     let end = rows.len() - from_bottom;

@@ -39,6 +39,19 @@ fn authored_scene() -> SceneAsset {
 }
 
 #[test]
+fn frozen_v10_preserves_canvas_controls_and_defaults_scripts() {
+    // Emitted by the v10 writer at f144555 from the Canvas controls fixture.
+    let root = Path::new(env!("CARGO_MANIFEST_DIR"));
+    let archived = load_scene_bin(&root.join("tests/fixtures/legacy-v10.bin")).unwrap();
+    let authored = load_scene_ron(&root.join("../../assets/canvas-mask-scroll-input/scenes/Main.mscene.ron")).unwrap();
+    assert_eq!(archived, authored);
+    assert!(archived.entities.iter().any(|record| record.ui_rect_mask_2d.is_some()));
+    assert!(archived.entities.iter().any(|record| record.ui_scroll_rect.is_some()));
+    assert!(archived.entities.iter().any(|record| record.ui_input_field.is_some()));
+    assert!(archived.entities.iter().all(|record| !record.has_scripts()));
+}
+
+#[test]
 fn control_defaults_include_approved_ue_colors_and_rect_requirement() {
     let mask: RectMask2D = ron::from_str("()").unwrap();
     assert_eq!((mask.enabled, mask.padding, mask.softness), (true, [0.0; 4], [0; 2]));

@@ -174,6 +174,7 @@ class Acceptance:
             require(changed(images["f30"], images["f30-clicked"], HUD[index][1]) > 0, f"clicked HUD region {index} stayed unchanged")
         self.legacy_checks()
         self.missing_check(source)
+        self.project_entry_checks(source)
 
     def legacy_checks(self):
         initial, _ = self.capture("legacy-ron-initial", 0, scene=LEGACY_RON)
@@ -184,6 +185,25 @@ class Acceptance:
             require(before[0] < min(before[1:]) and after[0] > after[1] > after[2], f"{label}: expected cyan to amber, got {before} to {after}")
             require(changed(initial, image, (20, 20, 326, 104)) > 0, f"{label}: old HUD counter did not change")
             self.note(f"{label}: Canvas count=1, overlap={before}→{after}")
+
+    def project_entry_checks(self, source):
+        project = self.output / "entry-project"
+        shutil.copytree(self.project / PACK / "Scripts", project / PACK / "Scripts")
+        scene = project / SCENE
+        scene.parent.mkdir(parents=True)
+        scene.write_text(source.replace("onLegacyHudClick", "onManifestClick"), encoding="utf-8")
+        entry = project / "scripts/main.js"
+        entry.parent.mkdir()
+        entry.write_text('globalThis.onManifestClick = (lo, hi, count) => ME.log.info("ManifestClick:" + count);\n', encoding="utf-8")
+        manifest = project / "meproject.ron"
+        contents = (self.project / manifest.name).read_text(encoding="utf-8")
+        manifest.write_text(contents.replace("startup_scene:", 'script_entry: "scripts/main.js",\n    startup_scene:', 1), encoding="utf-8")
+        for label in ("manifest-entry", "conventional-entry"):
+            _, log = self.capture(label, 0, "840,650", project=project)
+            require("ManifestClick:1" in log and "scripts/main.js" in log, f"{label}: global entry callback was not invoked")
+            if manifest.exists():
+                manifest.unlink()
+        self.note("Project entry: both manifest path and manifest-free scripts/main.js dispatched the global Canvas callback")
 
     def missing_check(self, source):
         # In an isolated project, remove the GUID source as well as changing the serialized fallback path.
@@ -207,6 +227,7 @@ def main():
     parser.add_argument("--editor", type=Path, help="override Editor executable")
     parser.add_argument("--player", type=Path, help="override Player executable")
     parser.add_argument("--candidate", default="HEAD", help="Git revision used to produce the supplied candidate")
+    parser.add_argument("--output", type=Path, default=OUTPUT, help="directory for local acceptance evidence")
     args = parser.parse_args()
     verifier = None
     try:
@@ -215,8 +236,9 @@ def main():
         suffix = ".exe" if os.name == "nt" else ""
         editor = (args.editor or args.build_dir / f"me-editor{suffix}").resolve(strict=True)
         player = (args.player or args.build_dir / f"me-player{suffix}").resolve(strict=True)
-        OUTPUT.mkdir(parents=True, exist_ok=True)
-        output = Path(tempfile.mkdtemp(prefix="run-", dir=OUTPUT))
+        evidence = args.output.resolve()
+        evidence.mkdir(parents=True, exist_ok=True)
+        output = Path(tempfile.mkdtemp(prefix="run-", dir=evidence))
         verifier = Acceptance(editor, player, output, candidate)
         verifier.note(f"candidate={candidate} project={verifier.project}")
         for role, identity in verifier.receipt["binaries"].items():

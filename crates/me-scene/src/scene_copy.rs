@@ -13,8 +13,8 @@ pub struct SceneSubtree {
     source_world: WorldId,
     records: Vec<EntityRecord>,
     external_targets: HashMap<u64, Entity>,
-    // Preserve the authored ID of an external control target if it cannot be resolved on paste.
-    external_control_ids: HashMap<u64, u64>,
+    // Preserve the authored ID of an external Canvas or script target if it cannot be resolved on paste.
+    external_binding_ids: HashMap<u64, u64>,
 }
 
 /// Capture a copyable subtree. The root is first and its source parent is removed.
@@ -38,7 +38,7 @@ pub fn capture_scene_subtree(world: &mut World, root: Entity) -> Option<SceneSub
     }
     let mut records = Vec::with_capacity(ids.len());
     let mut external_targets = HashMap::new();
-    let mut external_control_ids = HashMap::new();
+    let mut external_binding_ids = HashMap::new();
     for mut record in scene.entities.into_iter().filter(|record| ids.contains(&record.stable_id)) {
         if record.stable_id == root_id {
             record.parent_id = None;
@@ -62,7 +62,7 @@ pub fn capture_scene_subtree(world: &mut World, root: Entity) -> Option<SceneSub
             if let CanvasEntityBinding::Entity(id) = binding && !ids.contains(&id) {
                 let target = Entity::from_bits(id);
                 external_targets.insert(id, target);
-                external_control_ids.insert(id, record_id(world, target));
+                external_binding_ids.insert(id, record_id(world, target));
             }
         }
         for field in record.scripts.iter().flat_map(|slot| &slot.fields) {
@@ -70,13 +70,14 @@ pub fn capture_scene_subtree(world: &mut World, root: Entity) -> Option<SceneSub
                 && !ids.contains(&id) && let Some(target) = Entity::try_from_bits(id)
             {
                 external_targets.insert(id, target);
+                external_binding_ids.insert(id, record_id(world, target));
             }
         }
         records.push(record);
     }
     let root_index = records.iter().position(|record| record.stable_id == root_id)?;
     records[..=root_index].rotate_right(1);
-    Some(SceneSubtree { source_world: world.id(), records, external_targets, external_control_ids })
+    Some(SceneSubtree { source_world: world.id(), records, external_targets, external_binding_ids })
 }
 
 impl SceneSubtree {
@@ -89,7 +90,7 @@ impl SceneSubtree {
         let external = (self.source_world == world.id()).then_some(&self.external_targets);
         // A layer must keep its authored local TRS when pasted under a Grid.
         let offset = self.records.first().is_some_and(|root| root.tilemap.is_none()).then(|| Vec3::from_array(root_offset));
-        let entities = spawn_records(world, &self.records, SCENE_SCHEMA_VERSION, offset, external, Some(&self.external_control_ids))?;
+        let entities = spawn_records(world, &self.records, SCENE_SCHEMA_VERSION, offset, external, Some(&self.external_binding_ids))?;
         let created: Vec<_> = self.records.iter().map(|record| entities[&record.stable_id]).collect();
         if let Some(parent) = parent {
             world.entity_mut(created[0]).insert(ParentEntity(parent));

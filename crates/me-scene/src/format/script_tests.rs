@@ -76,7 +76,7 @@ fn scripts_roundtrip_every_field_and_rebind_scene_references() {
     assert_eq!(text.matches("scripts:").count(), 1);
     assert_eq!(text.matches("scripts_next_slot_id:").count(), 1);
     assert!(text.contains("Missing(873)") && !text.contains("Bound"));
-    assert!(std::fs::read(&bin).unwrap().starts_with(b"MSCENE09"));
+    assert!(std::fs::read(&bin).unwrap().starts_with(SCENE_BIN_MAGIC));
     assert_eq!(load_scene_ron(&ron).unwrap(), scene);
     let loaded = load_scene_bin(&bin).unwrap();
     assert_eq!(loaded, scene);
@@ -103,6 +103,27 @@ fn scripts_roundtrip_every_field_and_rebind_scene_references() {
     std::fs::remove_file(ron).unwrap();
     std::fs::remove_file(bin).unwrap();
     std::fs::remove_dir(dir).unwrap();
+}
+
+#[test]
+fn script_documents_use_authored_ids_for_live_and_copied_references() {
+    let mut world = World::new();
+    let owner = world.spawn((LocalTransform::IDENTITY, SceneRecordId(42))).id();
+    let target = world.spawn((LocalTransform::IDENTITY, SceneRecordId(99))).id();
+    let mut scripts = ScriptComponents::default();
+    scripts.add_slot(script(None, "", vec![field("target", ScriptFieldValue::EntityRef(ScriptEntityRef::bind_stable(target, 99)))]));
+    world.entity_mut(owner).insert(scripts);
+
+    let scene = capture_scene_document(&mut world, "Authored script references");
+    let authored = scene.entities.iter().find(|record| record.stable_id == 42).unwrap();
+    assert_eq!(authored.scripts[0].fields[0].value, ScriptFieldValue::EntityRef(ScriptEntityRef::Entity(99)));
+
+    let subtree = capture_scene_subtree(&mut world, owner).unwrap();
+    let mut other = World::new();
+    let copy = TransactionLog::default().apply(&mut other, TransactionBatch { label: "Paste script".into(), ops: vec![
+        SceneOp::PasteSubtree { subtree: Box::new(subtree), parent: None, root_offset: [0.0; 3] },
+    ] }).unwrap().1[0];
+    assert_eq!(reference(&other, copy, 0), ScriptEntityRef::Missing(99));
 }
 
 #[test]

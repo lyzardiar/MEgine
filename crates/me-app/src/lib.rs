@@ -26,6 +26,10 @@ pub enum Stage {
     Last,
 }
 
+/// Fixed-step physics systems, ordered after script callbacks when both are installed.
+#[derive(bevy_ecs::schedule::SystemSet, Clone, Copy, Debug, Eq, PartialEq, Hash)]
+pub struct PhysicsFixedUpdate;
+
 /// Selects between zero-lag editor interaction and overlapped player pipelining.
 #[derive(Resource, Clone, Copy, Debug, Default, Eq, PartialEq)]
 pub enum FrameExecutionMode {

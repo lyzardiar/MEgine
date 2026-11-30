@@ -29,6 +29,7 @@ mod gizmo_drag;
 mod headless;
 mod headless_canvas;
 mod headless_frame_debugger;
+mod headless_script_ui;
 mod headless_urp;
 mod project_startup;
 mod insp_widgets;
@@ -40,6 +41,7 @@ mod inspector_canvas_controls;
 mod inspector_canvas_control_actions;
 mod inspector_components;
 mod inspector_panel;
+use inspector_panel::script_ui;
 mod inspector_tilemap;
 mod keyboard;
 mod kit;
@@ -563,9 +565,11 @@ impl ApplicationHandler for NativeEditorRunner {
                     let cpu_t0 = Instant::now();
                     self.controls.apply_camera_fly(&mut self.editor_state, &mut self.app, dt_sec);
                     self.editor_state.flush_game_input(&mut self.app);
+                    script_ui::consume_diagnostics(&mut self.editor_state, &mut self.app);
                     me_scene::tilemap_physics::set_tilemap_physics_project(&mut self.app.world, &self.editor_state.project_root, self.editor_state.asset_index_revision);
                     if self.editor_state.is_playing && !self.editor_state.is_paused {
                         self.app.tick(dt_sec * self.editor_state.time_scale.clamp(0.0, 4.0));
+                        script_ui::consume_diagnostics(&mut self.editor_state, &mut self.app);
                     } else {
                         self.app.tick_edit_only();
                     }
@@ -665,6 +669,7 @@ fn main() {
         return;
     }
     me_base::init_telemetry(true);
+    if headless_script_ui::run_if_requested(&args) { return; }
     if headless_canvas::anim2d::run_if_requested(&args) || headless_canvas::run_if_requested(&args) { return; }
     if args.iter().any(|a| a == "--verify-urp-materials") {
         if let Err(error) = headless_urp::verify(&args) {

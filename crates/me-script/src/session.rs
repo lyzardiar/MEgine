@@ -171,7 +171,13 @@ pub fn sync_play_session(world: &mut World) {
 }
 
 pub fn call_canvas_global_callback(world: &mut World, entity: Entity, fn_name: &str, count: u32) -> Result<(), ScriptError> {
-    with_host(world, |host, world| invoke_global(host, world, entity, fn_name, count)).unwrap_or(Ok(()))
+    with_host(world, |host, world| invoke_canvas_global(host, world, entity, fn_name, |vm, path| vm.invoke_global_click(fn_name, entity, count, path)))
+        .unwrap_or(Ok(()))
+}
+
+pub fn call_canvas_global_input(world: &mut World, entity: Entity, fn_name: &str, text: &str, count: u32) -> Result<(), ScriptError> {
+    with_host(world, |host, world| invoke_canvas_global(host, world, entity, fn_name, |vm, path| vm.invoke_global_input(fn_name, entity, text, count, path)))
+        .unwrap_or(Ok(()))
 }
 
 pub fn call_canvas_entity_click(world: &mut World, entity: Entity, count: u32) {
@@ -181,7 +187,9 @@ pub fn call_canvas_entity_click(world: &mut World, entity: Entity, count: u32) {
 /// Dispatch the legacy binding first, then all eligible component slots even when it fails.
 pub fn dispatch_canvas_click(world: &mut World, entity: Entity, count: u32, fn_name: Option<&str>) -> Result<(), ScriptError> {
     with_host(world, |host, world| {
-        let result = fn_name.map_or(Ok(()), |name| invoke_global(host, world, entity, name, count));
+        let result = fn_name.map_or(Ok(()), |name| {
+            invoke_canvas_global(host, world, entity, name, |vm, path| vm.invoke_global_click(name, entity, count, path))
+        });
         invoke_entity(host, world, entity, count);
         result
     }).unwrap_or(Ok(()))
@@ -191,12 +199,15 @@ fn invoke_entity(host: &mut ScriptHost, world: &mut World, entity: Entity, count
     if let Some(session) = &mut host.session { session.click(world, &mut host.vm, &mut host.diagnostics, entity, count); }
 }
 
-fn invoke_global(host: &mut ScriptHost, world: &mut World, entity: Entity, fn_name: &str, count: u32) -> Result<(), ScriptError> {
+fn invoke_canvas_global(
+    host: &mut ScriptHost, world: &mut World, entity: Entity, fn_name: &str,
+    call: impl FnOnce(&QuickJsVm, &str) -> Result<(), ScriptFault>,
+) -> Result<(), ScriptError> {
     let adapter: &dyn ScriptHostAdapter = host.session.as_ref().map_or(&NoScriptHostAdapter as &dyn ScriptHostAdapter, |session| session.adapter.as_ref());
     let path = host.session.as_ref().map_or(LEGACY_PATH, |session| session.global_path.as_str());
     let origin = origin(world, adapter, path, Some(entity), None, fn_name);
     host.vm.script.host.begin(world, adapter, Some(entity));
-    let result = host.vm.invoke_global_click(fn_name, entity, count, path);
+    let result = call(&host.vm, path);
     let invocation = host.vm.script.host.finish();
     let changed_active = finish_callback(world, &mut host.vm, &mut host.diagnostics, adapter, origin, invocation, result, false)?;
     if changed_active && let Some(session) = &mut host.session {

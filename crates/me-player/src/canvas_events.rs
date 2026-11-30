@@ -127,7 +127,7 @@ mod tests {
         use me_ecs::ParentEntity;
         use me_scene::{CanvasScaleMode, CanvasScaler, RectTransform, UiButton, UiCanvas, UiImage, UiInputField};
         use me_ui_bridge::CanvasRuntime;
-        let mut app = crate::build_app(Path::new("."), None).unwrap();
+        let mut app = crate::build_app(Path::new("."), None, None).unwrap();
         let world = &mut app.world;
         let root = world.spawn((UiCanvas::default(), CanvasScaler { scale_mode: CanvasScaleMode::ConstantPixelSize, ..Default::default() })).id();
         let field = world.spawn((ParentEntity(root), RectTransform { anchored_position: [-50.0, 0.0], size_delta: [90.0, 32.0], ..Default::default() },

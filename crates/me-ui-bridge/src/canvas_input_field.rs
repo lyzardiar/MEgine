@@ -7,7 +7,7 @@ use bevy_ecs::prelude::*;
 use me_base::Vec2;
 use me_platform::{KeyCode, Modifiers};
 use me_scene::{CanvasBindingSlot, InputContentType, InputLineType, InputTextBinding, UiInputField, UiText, UiTextAlignV};
-use me_script::ScriptHost;
+use me_script::call_canvas_global_input;
 use me_ui::rect_layout::{CanvasRect, clip_bounds, intersect_rect};
 use me_ui::text_edit::{CARET_BLINK_INTERVAL_MS, TextEdit, TextEditLayout, TextEditOptions, TextMove};
 use me_ui::{CanvasTextLayout, FontKind, TextAlign, TextAlignV, TextEngine, TextRun, UiRect};
@@ -405,11 +405,7 @@ fn dispatch(world: &mut World, owner: Entity, binding: InputTextBinding, text: &
             }
         }
         InputTextBinding::ScriptCallback { fn_name } => {
-            if let Some(host) = world.get_non_send::<ScriptHost>() && host.enabled
-                && let Err(error) = host.vm.call_canvas_input(&fn_name, owner, text, count)
-            {
-                tracing::warn!(%error, %fn_name, ?owner, "Canvas input script callback failed");
-            }
+            let _ = call_canvas_global_input(world, owner, &fn_name, text, count);
         }
     }
 }

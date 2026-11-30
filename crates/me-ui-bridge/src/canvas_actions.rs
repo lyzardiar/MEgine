@@ -4,7 +4,7 @@ use bevy_ecs::prelude::*;
 use me_ecs::{SceneActive, SiblingIndex, SiblingOrdinal, sibling_sort_key};
 use me_render::SpriteRenderer;
 use me_scene::{ButtonClickBinding, SceneName, UiButton, UiText};
-use me_script::ScriptHost;
+use me_script::{ScriptComponents, dispatch_canvas_click};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct CanvasClick {
@@ -40,30 +40,31 @@ impl ButtonHistory {
         let click = CanvasClick { button, count: self.count };
         let binding = world.get::<UiButton>(button).map(|button| button.on_click.clone()).unwrap_or_default();
         let mut hierarchy_changed = false;
-        match binding {
+        match &binding {
             ButtonClickBinding::None => {}
             ButtonClickBinding::SetText { target_name, template } => {
-                if let Some(target) = named_target::<UiText>(world, &target_name) && let Some(mut text) = world.get_mut::<UiText>(target) {
+                if let Some(target) = named_target::<UiText>(world, target_name) && let Some(mut text) = world.get_mut::<UiText>(target) {
                     text.text = template.replace("{clickCount}", &click.count.to_string());
                 }
             }
             ButtonClickBinding::ToggleEntityActive { target_name } => {
-                if let Some(target) = named_target::<SceneName>(world, &target_name) {
+                if let Some(target) = named_target::<SceneName>(world, target_name) {
                     let active = world.get::<SceneActive>(target).is_none_or(|active| active.0);
                     world.entity_mut(target).insert(SceneActive(!active));
                     hierarchy_changed = true;
                 }
             }
             ButtonClickBinding::DemoCounterAndSwapSpriteOrder { counter_text_name, sprite_entity_name, alt_order } => {
-                self.swap_demo_sprite(world, &counter_text_name, &sprite_entity_name, alt_order);
+                self.swap_demo_sprite(world, counter_text_name, sprite_entity_name, *alt_order);
             }
-            ButtonClickBinding::ScriptCallback { fn_name } => {
-                if let Some(host) = world.get_non_send::<ScriptHost>() && host.enabled
-                    && let Err(error) = host.vm.call_canvas_click(&fn_name, button, click.count)
-                {
-                    tracing::warn!(%error, %fn_name, ?button, "Canvas button script callback failed");
-                }
-            }
+            ButtonClickBinding::ScriptCallback { .. } => {}
+        }
+        let callback = match &binding { ButtonClickBinding::ScriptCallback { fn_name } => Some(fn_name.as_str()), _ => None };
+        let has_slots = world.get::<ScriptComponents>(button).is_some_and(|scripts| !scripts.slots.is_empty());
+        if hierarchy_changed { me_script::sync_play_session(world); }
+        if callback.is_some() || has_slots {
+            let _ = dispatch_canvas_click(world, button, click.count, callback);
+            hierarchy_changed = true;
         }
         (click, hierarchy_changed)
     }

@@ -1,6 +1,7 @@
 use crate::{CanvasBindingSlot, CanvasEntityBinding, RuntimeCanvasEntityBinding, ScrollRect, UiInputField};
 use bevy_ecs::prelude::*;
 use me_ecs::LocalTransform;
+use me_script::model::{ScriptComponents, ScriptEntityRef, ScriptFieldValue};
 use std::collections::{HashMap, HashSet};
 
 /// Authored identity is separate from ECS handle bits used by in-memory scene commands.
@@ -26,6 +27,13 @@ pub(crate) fn assign_document_ids(world: &mut World) {
     };
     occupied.extend(world.query::<&ScrollRect>().iter(world).flat_map(|scroll| [scroll.viewport, scroll.content]).filter_map(|binding| missing_id(binding, world)));
     occupied.extend(world.query::<&UiInputField>().iter(world).flat_map(|input| [input.text_entity, input.placeholder_entity]).filter_map(|binding| missing_id(binding, world)));
+    occupied.extend(world.query::<&ScriptComponents>().iter(world).flat_map(|scripts| scripts.slots.iter().flat_map(|slot| &slot.fields))
+        .filter_map(|field| match field.value {
+            ScriptFieldValue::EntityRef(ScriptEntityRef::Missing(id)) => Some(id),
+            ScriptFieldValue::EntityRef(ScriptEntityRef::Bound { entity_bits, stable_id })
+                if Entity::try_from_bits(entity_bits).is_none_or(|entity| world.get::<LocalTransform>(entity).is_none()) => Some(stable_id),
+            _ => None,
+        }));
     unassigned.sort_unstable_by_key(|entity| entity.to_bits());
     let mut next = 1;
     let mut reassigned = HashMap::new();
@@ -37,6 +45,20 @@ pub(crate) fn assign_document_ids(world: &mut World) {
             reassigned.insert(entity, id);
         }
         world.entity_mut(entity).insert(SceneRecordId(id));
+    }
+    if !reassigned.is_empty() {
+        for mut scripts in world.query::<&mut ScriptComponents>().iter_mut(world) {
+            let mut changed = false;
+            for reference in scripts.bypass_change_detection().entity_refs_mut() {
+                if let ScriptEntityRef::Bound { entity_bits, .. } = *reference
+                    && let Some(entity) = Entity::try_from_bits(entity_bits) && let Some(&id) = reassigned.get(&entity)
+                {
+                    *reference = ScriptEntityRef::bind_stable(entity, id);
+                    changed = true;
+                }
+            }
+            if changed { scripts.set_changed(); }
+        }
     }
     for (entity, id) in reassigned {
         for slot in CanvasBindingSlot::ALL {
