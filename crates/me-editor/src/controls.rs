@@ -295,6 +295,7 @@ impl EditorInputController {
     pub fn handle_wheel(&mut self, delta: MouseScrollDelta, tree: Option<&UiTree>, state: &mut EditorState, app: &mut App) {
         let scroll = match delta { MouseScrollDelta::LineDelta(_, y) => y, MouseScrollDelta::PixelDelta(p) => p.y as f32 / 36.0 };
         if let Some(tree) = tree {
+            if crate::physics_2d::scroll(state, tree, self.cursor_px, scroll) { return; }
             let [x, y] = self.cursor_px;
             if let Some(rect) = find_named_rect(tree, "SpriteSliceCanvas").filter(|rect| rect.contains(x, y)) {
                 crate::sprite_slice_editor::zoom(state, rect, self.cursor_px, scroll);
@@ -558,10 +559,14 @@ impl EditorInputController {
         if !matches!(
             name.as_str(),
             "AgentPromptInput" | "HierarchySearchInput" | "HierRenameInput" | "ProjRenameInput" | "InspEntityName" | "AssetSearchInput" | "ProjectSearchInput" | "ConsoleSearchInput"
-        ) && !name.starts_with("Scrub_") && !(name.strip_prefix("CanvasEdit_").is_some_and(|field| state.numeric_field.as_deref() == Some(field)))
+        ) && !name.starts_with("Scrub_") && !crate::physics_2d::same_draft_group(state, &name)
+            && !(name.strip_prefix("CanvasEdit_").is_some_and(|field| state.numeric_field.as_deref() == Some(field)))
         {
             crate::keyboard::finish_text_focus(state, app);
         }
+
+        state.physics_ui.keyboard_target = None;
+        if crate::physics_2d::popup_press(&name, state, app) { return; }
 
         // Clicking a cascading Submenu header toggles/opens its flyout without closing the root menu!
         if let Some(sub) = name.strip_prefix("MenuSub_") {

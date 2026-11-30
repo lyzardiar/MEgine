@@ -4,9 +4,10 @@ use std::path::PathBuf;
 
 pub const USAGE: &str = "\
 Usage: me-player [--project DIR] [--scene PATH] [--width PIXELS] [--height PIXELS]
-                 [--headless-capture [PNG] [[--simulate-click X,Y]... | --canvas-event-script RON]]
+                 [--headless-capture [PNG] [--frames N] [[--simulate-click X,Y]... | --canvas-event-script RON]]
 Relative scene paths start at --project (default: current directory).
 Capture and event script paths are relative to the current directory.
+Capture advances N fixed steps (default: 1, 0 captures the initial state).
 Clicks and script pointer events use top-left physical pixels.";
 
 pub struct Options {
@@ -16,6 +17,7 @@ pub struct Options {
     pub height: u32,
     pub capture: Option<PathBuf>,
     pub hub_result: Option<PathBuf>,
+    pub frames: u32,
     pub clicks: Vec<Vec2>,
     pub event_script: Option<PathBuf>,
 }
@@ -29,9 +31,11 @@ impl Options {
             height: 720,
             capture: None,
             hub_result: None,
+            frames: 1,
             clicks: Vec::new(),
             event_script: None,
         };
+        let mut frames = None;
         let mut args = args.into_iter().peekable();
         while let Some(flag) = args.next() {
             let flag = flag.to_str().ok_or_else(|| format!("invalid option {flag:?}"))?;
@@ -46,6 +50,11 @@ impl Options {
                 "--hub-result" => options.hub_result = Some(value()?.into()),
                 "--width" => options.width = dimension(value()?, flag)?,
                 "--height" => options.height = dimension(value()?, flag)?,
+                "--frames" => {
+                    let raw = value()?;
+                    frames = Some(raw.to_str().and_then(|value| value.parse().ok())
+                        .ok_or_else(|| format!("{flag} requires a non-negative 32-bit integer, got {raw:?}"))?);
+                }
                 "--headless-capture" => {
                     let path = value().unwrap_or_else(|_| "tmp/docs-artifacts/M1/player_pbr.png".into());
                     options.capture = Some(path.into());
@@ -65,6 +74,12 @@ impl Options {
         }
         if !options.clicks.is_empty() && options.capture.is_none() {
             return Err("--simulate-click requires --headless-capture".into());
+        }
+        if let Some(frames) = frames {
+            if options.capture.is_none() {
+                return Err("--frames requires --headless-capture".into());
+            }
+            options.frames = frames;
         }
         Ok(Some(options))
     }

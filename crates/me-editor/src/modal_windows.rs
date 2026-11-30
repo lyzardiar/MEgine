@@ -108,7 +108,7 @@ fn build_project_settings(tree: &mut UiTree, dlg: UiNodeId, app: &App, state: &E
     );
     for (id, glyph, lbl, cat) in [
         ("SettingsCat_Quality", ic::SPARKLES, "Quality (URP)", SettingsCategory::QualityUrp),
-        ("SettingsCat_Physics", ic::PACKAGE, "Physics 3D", SettingsCategory::Physics),
+        ("SettingsCat_Physics", ic::PACKAGE, "Physics", SettingsCategory::Physics),
         ("SettingsCat_Time", ic::HISTORY, "Time", SettingsCategory::Time),
         ("SettingsCat_Editor", ic::GRID_3X3, "Editor & Grid", SettingsCategory::Editor),
         ("SettingsCat_Tags", ic::TAG, "Tags & Layers", SettingsCategory::TagsLayers),
@@ -162,14 +162,20 @@ fn build_project_settings(tree: &mut UiTree, dlg: UiNodeId, app: &App, state: &E
             crate::urp_settings::build_urp_project_settings(tree, pane, app, state);
         }
         SettingsCategory::Physics => {
+            let width = (mw - nav_w - 37.0).max(144.0);
+            let content = tree.spawn("SettingsPhysicsContent", WidgetKind::Panel, UiStyle {
+                absolute_pos: Some([18.0, 12.0 - state.physics_ui.settings_scroll]), width: Some(width),
+                direction: FlexDir::Column, gap: 8.0, ..Default::default()
+            });
+            tree.add_child(pane, content);
             let hdr = kit::text(tree, "SetPhys::hdr", "Physics 3D (Rapier)", 13.0, pk::HI, FontKind::SansSemibold, None);
-            tree.add_child(pane, hdr);
+            tree.add_child(content, hdr);
             let (gy, rbs, cols) = app
                 .world
                 .get_resource::<PhysicsWorld3D>()
                 .map(|p| (p.gravity.y, p.rigid_body_set.len(), p.collider_set.len()))
                 .unwrap_or((-9.81, 0, 0));
-            slider_row(tree, pane, "Slider_PhysGravity", "Gravity Y", gy, -25.0, 0.0);
+            slider_row(tree, content, "Slider_PhysGravity", "Gravity Y", gy, -25.0, 0.0);
             let row = kit::row(tree, "SetPhys::acts", 28.0, 8.0, [0.0, 0.0]);
             let reset = kit::text_btn(tree, state, "ResetGravityBtn", Some(ic::REFRESH_CW), "Reset Earth (-9.81)", false, 24.0, true, false, pk::TEXT);
             let moon = kit::text_btn(tree, state, "MoonGravityBtn", None, "Moon (-1.62)", false, 24.0, true, false, pk::TEXT);
@@ -177,9 +183,12 @@ fn build_project_settings(tree: &mut UiTree, dlg: UiNodeId, app: &App, state: &E
             tree.add_child(row, reset);
             tree.add_child(row, moon);
             tree.add_child(row, zero);
-            tree.add_child(pane, row);
+            tree.add_child(content, row);
             let info = kit::text(tree, "SetPhys::info", &format!("Live Simulation: {rbs} rigid bodies, {cols} colliders active in PhysicsWorld3D"), 11.5, pk::MUTED, FontKind::Sans, None);
-            tree.add_child(pane, info);
+            tree.add_child(content, info);
+            let line = kit::hline(tree, "SettingsPhysics2D::separator");
+            tree.add_child(content, line);
+            crate::physics_2d::build_settings(tree, content, app, state, width);
         }
         SettingsCategory::Time => {
             let hdr = kit::text(tree, "SetTime::hdr", "Simulation Time & Fixed Timestep", 13.0, pk::HI, FontKind::SansSemibold, None);

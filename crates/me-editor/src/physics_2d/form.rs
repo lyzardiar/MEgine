@@ -1,0 +1,245 @@
+//! Physics fields in the existing compact Inspector and Project Settings.
+
+use super::{Field, SENSOR, SOLID, collider_issue};
+use crate::insp_widgets::{checkbox_box, component_header, component_header_checkable, field_box, picker_field, section_body};
+use crate::inspector_2d::label;
+use crate::kit;
+use crate::state::{EditorState, FocusedInput, OpenMenu};
+use crate::theme_ext::pk;
+use me_app::App;
+use me_ecs::Entity;
+use me_physics::{BodyKind, Collider2D, ColliderShape2D, PhysicsWorld2D, RigidBody2D};
+use me_ui::icons::lucide as ic;
+use me_ui::{FontKind, UiNodeId, UiStyle, UiTree, WidgetKind};
+
+struct Form<'a> {
+    app: &'a App,
+    state: &'a EditorState,
+    entity: Option<Entity>,
+    width: f32,
+}
+
+impl Form<'_> {
+    fn message(&self, tree: &mut UiTree, parent: UiNodeId, id: &str, text: &str, color: [f32; 4]) {
+        let mut line = String::new();
+        let mut index = 0;
+        for word in text.split_whitespace() {
+            let next = if line.is_empty() { word.into() } else { format!("{line} {word}") };
+            if !line.is_empty() && kit::measure(&next, 11.0, FontKind::Sans) > self.width - 22.0 {
+                label(tree, parent, &format!("{id}::{index}"), &line, color);
+                index += 1;
+                line = word.into();
+            } else { line = next; }
+        }
+        label(tree, parent, &format!("{id}::{index}"), &line, color);
+    }
+
+    fn section(&self, tree: &mut UiTree, parent: UiNodeId, id: &str) -> UiNodeId {
+        let section = section_body(tree, id);
+        crate::insp_widgets::compact_inspector_section(tree, section, self.width);
+        tree.add_child(parent, section);
+        section
+    }
+
+    fn row(&self, tree: &mut UiTree, parent: UiNodeId, id: &str, title: &str) -> UiNodeId {
+        let narrow = self.width < 260.0 || (self.width < 300.0 && kit::measure(title, 11.5, FontKind::Sans) > 100.0);
+        if narrow { label(tree, parent, &format!("{id}::title"), title, pk::TEXT); }
+        let row = kit::row(tree, id, 24.0, 5.0, [0.0; 2]);
+        if !narrow {
+            let width = if self.width < 300.0 { 100.0 } else { 126.0 };
+            let caption = kit::text(tree, format!("{id}::title"), title, 11.5, pk::TEXT, FontKind::Sans, Some(width));
+            tree.add_child(row, caption);
+        }
+        tree.add_child(parent, row);
+        row
+    }
+
+    fn number(&self, tree: &mut UiTree, parent: UiNodeId, field: Field, title: &str) {
+        let Some((values, allowed)) = field.read(&self.app.world, self.entity) else { return };
+        let editable = allowed && !self.state.is_playing;
+        let group = format!("P2{}Row", field.name());
+        let row = self.row(tree, parent, &group, title);
+        let draft = self.state.physics_ui.draft.as_ref().filter(|d| d.field == field && d.entity == self.entity);
+        for (axis, value) in values.into_iter().enumerate().take(field.count()) {
+            let mut row = row;
+            if axis == 1 && self.width < 220.0 {
+                row = kit::row(tree, format!("{group}Y"), 24.0, 5.0, [0.0; 2]);
+                tree.add_child(parent, row);
+            }
+            if field.count() == 2 {
+                let axis = kit::text(tree, format!("{group}::axis{axis}"), ["X", "Y"][axis], 11.0, pk::MUTED, FontKind::Sans, Some(12.0));
+                tree.add_child(row, axis);
+            }
+            let key = field.key(axis);
+            let id = if editable { format!("CanvasEdit_{key}") } else { format!("P2Readonly::{key}") };
+            let button = field_box(tree, &id, editable && self.state.hovered == id);
+            let focused = editable && self.state.focused_input == FocusedInput::InspectorCanvas && self.state.numeric_field.as_deref() == Some(&key);
+            let invalid = draft.is_some_and(|d| d.error.is_some_and(|(i, _)| i == axis))
+                || (matches!(field, Field::Extents | Field::Radius | Field::HalfLength) && field.validate(&value.to_string()).is_err());
+            let style = tree.get(button).unwrap().style;
+            if focused || invalid {
+                tree.set_style(button, UiStyle { border_color: if invalid { pk::ERR } else { pk::PINK }, ..style });
+            }
+            let value = if focused {
+                tree.spawn(format!("{id}::draft"), WidgetKind::TextInput {
+                    value: self.state.numeric_draft.clone(), placeholder: String::new(), focused: true, ime_preedit: self.state.ime_preedit.clone(),
+                }, UiStyle { flex_grow: 1.0, height: Some(24.0), text_color: pk::HI, font_size: 12.0, ..Default::default() })
+            } else {
+                let text = draft.map_or_else(|| value.to_string(), |d| d.text[axis].clone());
+                kit::text_grow(tree, format!("{id}::value"), &text, 12.0, if editable { pk::HI } else { pk::MUTED }, FontKind::Sans)
+            };
+            tree.add_child(button, value);
+            tree.add_child(row, button);
+        }
+        if let Some((_, error)) = draft.and_then(|d| d.error) {
+            self.message(tree, parent, &format!("{group}Error"), error, pk::ERR);
+        } else if let Some(effective) = fallback(field, values) {
+            self.message(tree, parent, &format!("{group}Fallback"), &format!("Runtime uses {effective} · enter a valid value to repair"), pk::MUTED);
+        }
+    }
+
+    fn picker(&self, tree: &mut UiTree, parent: UiNodeId, id: &str, title: &str, value: &str, allowed: bool) {
+        let row = self.row(tree, parent, &format!("{id}Row"), title);
+        let button = if allowed && !self.state.is_playing {
+            picker_field(tree, self.state, id, None, value, self.state.open_menu == OpenMenu::CanvasPicker && self.state.canvas_picker.as_deref() == Some(id))
+        } else {
+            let field = field_box(tree, &format!("{id}::readonly"), false);
+            let label = kit::text_grow(tree, format!("{id}::value"), value, 12.0, pk::MUTED, FontKind::Sans);
+            tree.add_child(field, label);
+            field
+        };
+        tree.add_child(row, button);
+    }
+
+    fn toggle(&self, tree: &mut UiTree, parent: UiNodeId, id: &str, title: &str, value: bool, allowed: bool) {
+        let row = kit::row(tree, format!("{id}Row"), 22.0, 7.0, [0.0; 2]);
+        let enabled = allowed && !self.state.is_playing;
+        let control = if enabled { id.to_owned() } else { format!("{id}::readonly") };
+        let check = checkbox_box(tree, &control, value);
+        let label = kit::text(tree, format!("{id}::label"), title, 11.5, if enabled { pk::TEXT } else { pk::MUTED }, FontKind::Sans, None);
+        tree.add_child(row, check);
+        tree.add_child(row, label);
+        tree.add_child(parent, row);
+    }
+}
+
+fn fallback(field: Field, values: [f32; 2]) -> Option<String> {
+    if values[..field.count()].iter().all(|v| field.validate(&v.to_string()).is_ok()) { return None; }
+    let v = values[0];
+    let text = match field {
+        Field::Gravity => {
+            let [x, y] = me_physics::PhysicsSettings2D { gravity: values }.effective_gravity().to_array();
+            format!("({x}, {y})")
+        }
+        Field::GravityScale | Field::Density => "1".into(),
+        Field::AngularDamping if !v.is_finite() => "0.05".into(),
+        Field::Friction if !v.is_finite() => "0.5".into(),
+        Field::Restitution if !v.is_finite() => "0.1".into(),
+        Field::Restitution => v.clamp(0.0, 1.0).to_string(),
+        Field::Extents | Field::Radius | Field::HalfLength => return None,
+        Field::Velocity | Field::Offset => {
+            let [x, y] = values.map(|v| if v.is_finite() { v } else { 0.0 });
+            format!("({x}, {y})")
+        }
+        _ => "0".into(),
+    };
+    Some(text)
+}
+
+pub(crate) fn build_inspector(tree: &mut UiTree, app: &App, state: &EditorState, parent: UiNodeId, entity: Entity, width: f32) {
+    let form = Form { app, state, entity: Some(entity), width };
+    if !super::has_physics(&app.world, entity) { return; }
+    if state.is_playing {
+        form.message(tree, parent, "P2ReadOnly", "Read-only while playing", pk::MUTED);
+        if state.is_paused { form.message(tree, parent, "P2PauseHint", "Paused · Step advances one fixed tick", pk::MUTED); }
+    }
+    let body = app.world.get::<RigidBody2D>(entity);
+    if let Some(rb) = body { build_body(tree, &form, parent, rb); }
+    if let Some(co) = app.world.get::<Collider2D>(entity) { build_collider(tree, &form, parent, entity, co, body); }
+}
+
+fn build_body(tree: &mut UiTree, form: &Form<'_>, parent: UiNodeId, rb: &RigidBody2D) {
+    let state = form.state;
+    let open = !state.canvas_fields_folded.contains("P2FoldBody");
+    let (enable, menu) = if state.is_playing { ("P2BodyEnabled::readonly", "P2BodyMenu::readonly") } else { ("P2BodyEnabled", "P2BodyMenu") };
+    component_header_checkable(tree, state, parent, "P2FoldBody", enable, rb.enabled, Some((ic::PACKAGE, SOLID)), "Rigidbody 2D", open, menu);
+    if !open { return; }
+    let section = form.section(tree, parent, "P2BodySection");
+    let (kind, velocity, angular) = match rb.kind {
+        BodyKind::Fixed => ("Fixed", "Initial Velocity", "Initial Angular Velocity"),
+        BodyKind::Dynamic => ("Dynamic", "Initial Velocity", "Initial Angular Velocity"),
+        BodyKind::KinematicPosition => ("Kinematic", "Target Velocity", "Target Angular Velocity"),
+    };
+    form.picker(tree, section, "P2BodyKind", "Body Type", kind, rb.enabled);
+    for (field, label) in [
+        (Field::GravityScale, "Gravity Scale"), (Field::LinearDamping, "Linear Damping"), (Field::AngularDamping, "Angular Damping"),
+        (Field::Velocity, velocity), (Field::AngularVelocity, angular),
+    ] { form.number(tree, section, field, label); }
+    form.toggle(tree, section, "P2Lock", "Lock Rotation", rb.lock_rotation, rb.enabled && rb.kind != BodyKind::Fixed);
+    form.toggle(tree, section, "P2Ccd", "Continuous Detection", rb.ccd_enabled, rb.enabled && rb.kind == BodyKind::Dynamic);
+    form.toggle(tree, section, "P2Sleep", "Allow Sleep", rb.can_sleep, rb.enabled);
+}
+
+fn build_collider(tree: &mut UiTree, form: &Form<'_>, parent: UiNodeId, entity: Entity, co: &Collider2D, body: Option<&RigidBody2D>) {
+    let state = form.state;
+    let open = !state.canvas_fields_folded.contains("P2FoldCollider");
+    let (enable, menu) = if state.is_playing { ("P2ColliderEnabled::readonly", "P2ColliderMenu::readonly") } else { ("P2ColliderEnabled", "P2ColliderMenu") };
+    component_header_checkable(tree, state, parent, "P2FoldCollider", enable, co.enabled, Some((ic::BOX, if co.is_sensor { SENSOR } else { SOLID })), "Collider 2D", open, menu);
+    if !open { return; }
+    let section = form.section(tree, parent, "P2ColliderSection");
+    if body.is_none_or(|b| !b.enabled) { form.message(tree, section, "P2Standalone", "Standalone static collider", pk::MUTED); }
+    if !EditorState::is_entity_active(form.app, entity) { form.message(tree, section, "P2Inactive", "Inactive in Hierarchy", pk::MUTED); }
+    let shape = match co.shape { ColliderShape2D::Cuboid { .. } => "Box", ColliderShape2D::Ball { .. } => "Circle", _ => "Capsule" };
+    form.picker(tree, section, "P2Shape", "Shape", shape, co.enabled);
+    if let Some((_, message)) = collider_issue(form.app, entity, co) {
+        form.message(tree, section, "P2ColliderIssue", message, pk::ERR);
+    }
+    form.number(tree, section, Field::Extents, "Half Extents");
+    form.number(tree, section, Field::Radius, "Radius");
+    if let ColliderShape2D::CapsuleX { .. } | ColliderShape2D::CapsuleY { .. } = co.shape {
+        form.picker(tree, section, "P2Direction", "Direction", if matches!(co.shape, ColliderShape2D::CapsuleX { .. }) { "X" } else { "Y" }, co.enabled);
+        form.number(tree, section, Field::HalfLength, "Segment Half Length");
+    }
+    form.number(tree, section, Field::Offset, "Offset");
+    form.toggle(tree, section, "P2Trigger", "Is Trigger", co.is_sensor, co.enabled);
+    if co.is_sensor { form.message(tree, section, "P2TriggerHint", "Sensor · overlap events only", pk::MUTED); }
+    let mask = match co.collision_mask {
+        0 => "Nothing".into(),
+        u32::MAX => "Everything".into(),
+        mask if mask.is_power_of_two() => super::layer_label(mask.trailing_zeros() as u8),
+        mask => format!("{} layers", mask.count_ones()),
+    };
+    form.picker(tree, section, "P2Mask", "Collision Mask", &mask, co.enabled);
+    let surface = state.canvas_fields_folded.contains("P2FoldSurface");
+    component_header(tree, state, section, "P2FoldSurface", None, "Surface", surface, None);
+    if surface {
+        for (field, title) in [(Field::Friction, "Friction"), (Field::Restitution, "Bounciness"), (Field::Density, "Density")] {
+            form.number(tree, section, field, title);
+        }
+    }
+}
+
+pub(crate) fn build_settings(tree: &mut UiTree, parent: UiNodeId, app: &App, state: &EditorState, width: f32) {
+    let form = Form { app, state, entity: None, width };
+    let heading = kit::text(tree, "SettingsPhysics2DTitle", "Physics 2D (Rapier)", 13.0, pk::HI, FontKind::SansSemibold, None);
+    tree.add_child(parent, heading);
+    form.number(tree, parent, Field::Gravity, "Gravity");
+    let row = kit::row(tree, "P2GravityButtons", 26.0, 6.0, [0.0; 2]);
+    tree.add_child(parent, row);
+    for (i, (id, title)) in [("P2ResetEarth", "Reset Earth"), ("P2ZeroGravity", "Zero-G")].into_iter().enumerate() {
+        let mut row = row;
+        if i == 1 && width < 220.0 {
+            row = kit::row(tree, "P2GravityButtonsSecond", 26.0, 6.0, [0.0; 2]);
+            tree.add_child(parent, row);
+        }
+        let key = if state.is_playing { format!("{id}::readonly") } else { id.into() };
+        let button = kit::text_btn(tree, state, &key, None, title, false, 24.0, true, false, if state.is_playing { pk::MUTED } else { pk::TEXT });
+        tree.add_child(row, button);
+    }
+    form.message(tree, parent, "P2SettingsSaved", "Saved with the active scene", pk::MUTED);
+    let info = if state.is_playing {
+        let world = app.world.resource::<PhysicsWorld2D>();
+        format!("Runtime · {} rigid bodies · {} colliders", world.rigid_body_count(), world.collider_count())
+    } else { "Runtime counts available in Play".into() };
+    form.message(tree, parent, "P2RuntimeCounts", &info, pk::MUTED);
+}

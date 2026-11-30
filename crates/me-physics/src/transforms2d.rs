@@ -1,0 +1,153 @@
+use crate::{Collider2D, ColliderShape2D, MIN_COLLIDER_SIZE_2D, components2d::finite_or};
+use me_base::{Mat4, Quat, Vec2, Vec3};
+use me_ecs::{Entity, LocalTransform, ParentEntity, SceneActive, World, WorldTransform};
+use rapier2d::prelude::{Pose, Vector};
+use std::collections::HashMap;
+
+const POSE_EPSILON: f32 = 1e-7;
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct EffectiveCollider2D {
+    pub shape: ColliderShape2D,
+    pub center: Vec2,
+    pub angle: f32,
+}
+
+/// Computes the same world geometry used by simulation, queries, and editor gizmos.
+pub fn effective_collider_2d(collider: &Collider2D, local: &LocalTransform, world: &WorldTransform) -> Option<EffectiveCollider2D> {
+    let frame = TransformFrame::new(world.to_mat4(), local);
+    let (shape, offset) = frame.geometry(collider)?;
+    let pose = frame.with_offset(offset);
+    Some(EffectiveCollider2D { shape, center: pose.translation, angle: pose.rotation.angle() })
+}
+
+#[derive(Clone, Copy)]
+pub(crate) struct TransformFrame {
+    pub pose: Pose,
+    pub world_z: f32,
+    pub scale: Vec2,
+    pub signed_scale: Vec2,
+}
+
+impl TransformFrame {
+    pub fn new(matrix: Mat4, local: &LocalTransform) -> Self {
+        let x = Vec2::new(matrix.x_axis.x, matrix.x_axis.y);
+        let y = Vec2::new(matrix.y_axis.x, matrix.y_axis.y);
+        let scale = Vec2::new(x.length(), y.length());
+        Self {
+            pose: Pose::new(Vector::new(matrix.w_axis.x, matrix.w_axis.y), x.y.atan2(x.x)),
+            world_z: matrix.w_axis.z,
+            scale,
+            signed_scale: scale * Vec2::new(scale_sign(local.scale[0]), scale_sign(local.scale[1])),
+        }
+    }
+
+    pub fn valid_scale(self) -> bool {
+        self.scale.is_finite() && self.scale.min_element() >= MIN_COLLIDER_SIZE_2D
+    }
+
+    pub fn valid_pose(self) -> bool {
+        self.pose.translation.is_finite() && self.pose.rotation.angle().is_finite()
+    }
+
+    pub fn scaled_offset(self, offset: [f32; 2]) -> Vec2 {
+        self.signed_scale * Vec2::from_array(offset.map(|v| finite_or(v, 0.0)))
+    }
+
+    pub fn geometry(self, collider: &Collider2D) -> Option<(ColliderShape2D, Vec2)> {
+        if !collider.enabled || !self.valid_scale() || !self.valid_pose() {
+            return None;
+        }
+        let shape = collider.shape.scaled(self.scale)?;
+        let offset = self.scaled_offset(collider.offset);
+        (offset.is_finite() && self.with_offset(offset).translation.is_finite()).then_some((shape, offset))
+    }
+
+    pub fn with_offset(self, offset: Vec2) -> Pose {
+        Pose::from_parts(self.pose * offset, self.pose.rotation)
+    }
+}
+
+fn scale_sign(value: f32) -> f32 {
+    if value < 0.0 { -1.0 } else { 1.0 }
+}
+
+pub(crate) fn pose_changed(a: Pose, b: Pose) -> bool {
+    (a.translation - b.translation).length_squared() > POSE_EPSILON * POSE_EPSILON
+        || angles_differ(a, b)
+}
+
+fn angles_differ(a: Pose, b: Pose) -> bool {
+    (a.rotation.inverse() * b.rotation).angle().abs() > POSE_EPSILON
+}
+
+#[derive(Clone, Copy)]
+pub(crate) struct HierarchyTransform {
+    pub matrix: Mat4,
+    pub active: bool,
+    pub depth: usize,
+}
+
+impl Default for HierarchyTransform {
+    fn default() -> Self {
+        Self { matrix: Mat4::IDENTITY, active: true, depth: 0 }
+    }
+}
+
+// PostUpdate runs once per frame. Resolve from the live locals for each fixed step so
+// external edits and the previous substep's writeback are visible throughout the hierarchy.
+pub(crate) fn hierarchy_transform(world: &World, entity: Entity, cache: &mut HashMap<Entity, HierarchyTransform>) -> HierarchyTransform {
+    let mut path = Vec::new();
+    let mut next = entity;
+    let mut resolved = loop {
+        if let Some(&known) = cache.get(&next) {
+            break known;
+        }
+        if world.get_entity(next).is_err() {
+            break HierarchyTransform::default();
+        }
+        if path.contains(&next) {
+            break HierarchyTransform { active: false, ..Default::default() };
+        }
+        path.push(next);
+        let Some(parent) = world.get::<ParentEntity>(next) else { break HierarchyTransform::default() };
+        next = parent.0;
+    };
+    for node in path.into_iter().rev() {
+        if let Some(local) = world.get::<LocalTransform>(node) {
+            resolved.matrix *= Mat4::from(local.to_affine());
+        }
+        resolved.active &= world.get::<SceneActive>(node).is_none_or(|active| active.0);
+        resolved.depth += 1;
+        cache.insert(node, resolved);
+    }
+    resolved
+}
+
+pub(crate) fn local_from_pose(mut local: LocalTransform, pose: Pose, frame: TransformFrame, parent: Option<Mat4>) -> Option<LocalTransform> {
+    if !pose_changed(frame.pose, pose) {
+        return None;
+    }
+    let mut angle = pose.rotation.angle();
+    let mut position = pose.translation;
+    if let Some(parent) = parent {
+        let inverse = parent.inverse();
+        if !inverse.is_finite() {
+            return None;
+        }
+        position = inverse.transform_point3(Vec3::new(position.x, position.y, frame.world_z)).truncate();
+        angle -= parent.x_axis.y.atan2(parent.x_axis.x);
+    }
+    if local.scale[0] < 0.0 {
+        angle -= std::f32::consts::PI;
+    }
+    if !position.is_finite() || !angle.is_finite() {
+        return None;
+    }
+    local.translation[0] = position.x;
+    local.translation[1] = position.y;
+    if angles_differ(frame.pose, pose) {
+        local.rotation = Quat::from_rotation_z(angle).to_array();
+    }
+    Some(local)
+}

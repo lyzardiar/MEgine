@@ -14,12 +14,13 @@ mod scene_copy;
 mod canvas_binding_tests;
 pub use canvas_transaction::{CanvasComponentEdit, CanvasSpawn, CanvasSpawnParent};
 pub use scene_copy::{SceneSubtree, capture_scene_subtree};
-use canvas_transaction::validate_canvas_spawn;
+use canvas_transaction::{validate_canvas_spawn, validate_physics_settings_2d};
 use removed_entity::RemovedEntity;
 use crate::format::{SceneName, SceneTag};
 use bevy_ecs::prelude::*;
 use me_base::{Quat, Vec3};
 use me_ecs::{LocalTransform, ParentEntity, WorldTransform};
+use me_physics::{PhysicsSettings2D, set_physics_settings_2d};
 use me_render::{MeshRenderer, PointLight};
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
@@ -32,6 +33,8 @@ pub enum TxError {
     InvalidParent(u64),
     #[error("2D creation parent must refer to an earlier entry")]
     InvalidSpawnParent,
+    #[error("2D gravity must contain only finite values")]
+    InvalidPhysicsGravity,
     #[error("transaction stack is empty")]
     NothingToUndo,
     #[error("redo stack is empty")]
@@ -78,6 +81,7 @@ pub enum SceneOp {
         metallic: Option<f32>,
         roughness: Option<f32>,
     },
+    SetPhysicsSettings2D(PhysicsSettings2D),
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -106,6 +110,7 @@ enum InverseOp {
     RestoreTransform(Entity, LocalTransform),
     RestoreParent(Entity, Option<Entity>),
     RestoreMesh(Entity, MeshRenderer),
+    RestorePhysicsSettings2D(PhysicsSettings2D),
 }
 
 #[derive(Clone, Debug)]
@@ -193,6 +198,10 @@ impl TransactionLog {
                     if world.get_entity(Entity::from_bits(*entity_bits)).is_err() {
                         errors.push(format!("unknown entity {entity_bits}"));
                     }
+                }
+                SceneOp::SetPhysicsSettings2D(settings) => {
+                    mutations += 1;
+                    if let Err(err) = validate_physics_settings_2d(*settings) { errors.push(err.to_string()); }
                 }
                 SceneOp::SetParent {
                     entity_bits,
@@ -330,6 +339,7 @@ fn apply_single_op(
             let live = world.get_entity_mut(entity).map_err(|_| TxError::UnknownEntity(*entity_bits))?;
             Ok(InverseOp::RestoreCanvasComponent(entity, Box::new(component.exchange(live))))
         }
+        SceneOp::SetPhysicsSettings2D(settings) => canvas_transaction::apply_physics_settings_2d(world, *settings),
         SceneOp::Spawn {
             name,
             tag,
@@ -489,6 +499,7 @@ fn apply_inverse_op(world: &mut World, inv: InverseOp) -> Option<(Entity, Entity
                 component.exchange(entity);
             }
         }
+        InverseOp::RestorePhysicsSettings2D(settings) => set_physics_settings_2d(world, settings),
         InverseOp::DespawnSpawned(e) => {
             let _ = world.despawn(e);
         }

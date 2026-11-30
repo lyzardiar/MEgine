@@ -489,6 +489,20 @@ python tmp/docs-artifacts/testing-batches/native-hub/verify.py
 
 四个程序的 SHA-256、逐命令退出码、启动回执、日志和截图存于 `tmp/docs-artifacts/testing-batches/native-hub/run-977a34a5ce29/`，摘要为 `summary.json`，构建和 Clippy 日志存于上一级。批次 7 累计 **1/3**。Windows 原生文件选择器、物理键鼠、跨屏 DPI／IME 及窗口模式就绪留待独立桌面会话复验。工程发现、安装核验和启动服务由本次后台验证覆盖。
 
+### v2 批次 7 · 2D 物理与场景持久化（`task_36cdc9e9`）
+
+基于 `0290e70` 集成到固定候选 `0ae2d55856b4908d9b06e9a25f285ef1f2e12937`。变更涉及 `crates/{me-app,me-physics,me-scene,me-editor,me-player}/`、`Cargo.lock` 和 `assets/physics-2d-mvp/scenes/Main.mscene.ron` 及其侧车。引擎以 60 Hz 固定步进运行 Rapier2D，提供同步查询、32 层双向过滤、实体级事件及清理。Tilemap 分块按坐标和修订号更新碰撞句柄。场景写出 `MSCENE06`，保留 v2～v5 冻结解码和 RON 往返。Inspector、重力与线框遵循 [Physics 2D UE](designs/physics-2d-ue.md)。冻结的 Frame Debugger 视口保持其捕获内容，场景切换同时复位物理表单和调试器。
+
+| 验证 | 固定候选实测 |
+| --- | --- |
+| Rust | `cargo test --locked --offline -p me-app -p me-physics -p me-scene -p me-editor -p me-player`，57 通过、0 失败、1 个既有手动用例忽略。涵盖 3D 物理回归、Tilemap 跨块接触和单块句柄更新，以及 v2～v5 旧归档和 v6 往返。 |
+| Editor | `me-editor --nographics --verify-physics-2d <输出目录>` 退出 0，12 张离屏截图。0 步为 5 刚体、6 碰撞体，射线过滤通过。36 步木箱 Y=1.222、触发一次 Enter。90 步木箱 Y=-2.500、运动学滑块 X=3.500、受推滑块 X=4.500。停用、重启用、删除依次触发 Exit、Enter、Exit。另覆盖保存重开、侧车字节、旧 JSON 重力复位、Play／Pause／Step／Stop、撤销和 200 px Inspector。 |
+| Player | `me-player --frames {0,36,90} --headless-capture <PNG>` 等 11 次 RX 6800 XT／Vulkan 抓图，21 项断言通过。重力和固定步数符合预期，三组旧 Canvas 画面与批次 6 逐像素一致。用 Editor 产出的工程再次抓图，3 帧 RGB 与固定夹具一致。Player 读取 Editor 输出的 `MSCENE06`，与 `--frames` 合用的 Hub 就绪回执通过。交叉检查共 12 项通过。 |
+
+双端 Release 构建与架构门禁通过。物理相关的 App、Physics、Scene 和 Player 严格 Clippy 通过。含 Editor 的严格 Clippy 在共享基线 `me-gpu/src/viewport_blit.rs` 的两处 `too_many_arguments` 退出 101。固定二进制和场景 SHA-256、复现命令、离屏截图及日志位于 `tmp/docs-artifacts/task_36cdc9e9/integration-final/`。提交已配对场景及侧车，验证产物保存在本地。
+
+本任务计为批次 7 的一项，累计 **2/3**。后台验收已通过。真实窗口帧推进、窗外鼠标捕获、系统 IME 与混合 DPI 仍在桌面验证队列。
+
 ### B001 合并验证进度（2026-10-23）
 
 实现提交为 `4bf357b`、`9183cbf`、`a750f1b`；批次期间的解析性能修正、TCP测试夹具修正与验收脚本为同批补充，不增加任务数。原始证据位于 `tmp/docs-artifacts/testing-batches/B001/`；早期脚本库日志位于上一级 `B001-script-v8-tests.log`。原生编辑器报告为 `tmp/docs-artifacts/editor-performance-risk/b001-editor.json`，地形对照为 `tmp/docs-artifacts/frost-original-terrain/b001-booty-terrain.json`。

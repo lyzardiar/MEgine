@@ -11,7 +11,7 @@ use me_ecs::{
 use rapier3d::prelude::*;
 use std::collections::HashMap;
 
-#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq, serde::Serialize, serde::Deserialize, rkyv::Archive, rkyv::Serialize, rkyv::Deserialize)]
 pub enum BodyKind {
     Fixed,
     #[default]

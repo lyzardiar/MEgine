@@ -138,16 +138,25 @@ pub fn build_inspector(tree: &mut UiTree, app: &App, state: &EditorState, w: f32
 
     // Unity Header Row 2: Tag dropdown | Layer dropdown
     let tag_str = app.world.get::<SceneTag>(e).map(|t| if t.0.is_empty() { "Untagged" } else { t.0.as_str() }).unwrap_or("Untagged");
-    let layer_str = layer_name(app.world.get::<SceneLayer>(e).map(|l| l.0).unwrap_or(0));
+    let layer = app.world.get::<SceneLayer>(e).map_or(0, |l| l.0);
+    let physics = crate::physics_2d::has_physics(&app.world, e);
+    let layer_str = if physics { crate::physics_2d::layer_label(layer) } else { layer_name(layer).into() };
     let meta = kit::row(tree, "InspTagLayerRow", 30.0, 6.0, [10.0, 10.0]);
     let tl = kit::text(tree, "InspTag::l", "Tag", 11.5, pk::MUTED, FontKind::Sans, None);
     let tf = picker_field(tree, state, "InspTagPick", None, tag_str, state.open_menu == OpenMenu::TagPick);
     let ll = kit::text(tree, "InspLayer::l", "Layer", 11.5, pk::MUTED, FontKind::Sans, None);
-    let lf = picker_field(tree, state, "InspLayerPick", None, layer_str, state.open_menu == OpenMenu::LayerPick);
-    for n in [tl, tf, ll, lf] {
-        tree.add_child(meta, n);
-    }
+    let layer_id = if physics && state.is_playing { "InspLayerPick::readonly" } else { "InspLayerPick" };
+    let lf = picker_field(tree, state, layer_id, None, &layer_str, matches!(state.open_menu, OpenMenu::LayerPick | OpenMenu::PhysicsLayers));
+    tree.add_child(meta, tl);
+    tree.add_child(meta, tf);
     tree.add_child(content, meta);
+    let layer_row = if physics && w < 260.0 {
+        let row = kit::row(tree, "InspPhysicsLayerRow", 28.0, 6.0, [10.0, 10.0]);
+        tree.add_child(content, row);
+        row
+    } else { meta };
+    tree.add_child(layer_row, ll);
+    tree.add_child(layer_row, lf);
 
     // Transform component (with Unity `⋮` kebab menu!)
     if let Some(tr) = app.world.get::<LocalTransform>(e).filter(|_| app.world.get::<me_scene::RectTransform>(e).is_none()
@@ -226,6 +235,7 @@ pub fn build_inspector(tree: &mut UiTree, app: &App, state: &EditorState, w: f32
 
     crate::inspector_2d::build(tree, app, state, content, e);
     build_extended_components(tree, app, state, content, e);
+    crate::physics_2d::build_inspector(tree, app, state, content, e, w);
 
     // + Add Component button
     let sep = kit::hline(tree, "InspAddSep");

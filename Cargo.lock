@@ -1906,6 +1906,8 @@ dependencies = [
  "me-ecs",
  "rapier2d",
  "rapier3d",
+ "rkyv",
+ "serde",
  "tracing",
 ]
 
@@ -1930,6 +1932,7 @@ dependencies = [
  "me-base",
  "me-ecs",
  "me-gpu",
+ "me-physics",
  "me-platform",
  "me-project",
  "me-render",
@@ -2008,6 +2011,7 @@ dependencies = [
  "me-asset",
  "me-base",
  "me-ecs",
+ "me-physics",
  "me-render",
  "rkyv",
  "ron",

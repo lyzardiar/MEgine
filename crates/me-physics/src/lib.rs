@@ -1,18 +1,35 @@
 //! MEngine v2 Layer-4 Physics crate (`me-physics`), wrapping Rapier 3D & 2D.
 
+mod colliders2d;
+mod components2d;
+mod events2d;
+mod queries2d;
+pub mod tilemap_contract;
+mod transforms2d;
 pub mod world2d;
 pub mod world3d;
+#[cfg(test)]
+mod world2d_tests;
 
-pub use world2d::{
-    Collider2D, ColliderShape2D, PhysicsHandle2D, PhysicsWorld2D, RigidBody2D,
+pub use components2d::{Collider2D, ColliderShape2D, MIN_COLLIDER_SIZE_2D, PhysicsSettings2D, RigidBody2D, SceneLayer};
+pub use events2d::{CollisionEvent2D, PhysicsEventKind, PhysicsEvents2D, TriggerEvent2D};
+pub use queries2d::{PhysicsRayHit2D, QueryFilter2D};
+pub use tilemap_contract::{
+    ComputedTileColliderChunks2D, SerializedTilemapCollider2D, TileChunkCollisionShape2D, TileColliderChunk2D, TileColliderGeometryMode, TilemapCollider2D,
 };
+pub use transforms2d::{EffectiveCollider2D, effective_collider_2d};
+pub use world2d::{PhysicsWorld2D, reset_physics_2d, set_physics_settings_2d, sync_bodies_and_colliders_2d};
 pub use world3d::{
     BodyKind, Collider3D, ColliderShape3D, PhysicsHandle3D, PhysicsRayHit3D, PhysicsWorld3D,
     RigidBody3D,
 };
 
 use me_app::{App, Plugin, Stage};
-use me_ecs::IntoScheduleConfigs;
+use me_ecs::{IntoScheduleConfigs, ResMut};
+
+fn clear_physics_events_2d(mut events: ResMut<PhysicsEvents2D>) {
+    events.clear();
+}
 
 pub struct PhysicsPlugin;
 
@@ -24,6 +41,9 @@ impl Plugin for PhysicsPlugin {
     fn build(&self, app: &mut App) {
         app.insert_resource(PhysicsWorld3D::default())
             .insert_resource(PhysicsWorld2D::default())
+            .insert_resource(PhysicsSettings2D::default())
+            .insert_resource(PhysicsEvents2D::default())
+            .add_systems(Stage::First, clear_physics_events_2d)
             .register_type::<RigidBody3D>()
             .add_systems(
                 Stage::FixedUpdate,
@@ -31,7 +51,6 @@ impl Plugin for PhysicsPlugin {
                     world3d::sync_spawned_bodies_3d,
                     world3d::push_kinematic_transforms_3d,
                     world3d::step_physics_3d_system,
-                    world2d::sync_spawned_bodies_2d,
                     world2d::step_physics_2d_system,
                 )
                     .chain(),
