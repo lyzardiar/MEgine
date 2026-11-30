@@ -5,11 +5,13 @@
 //! the engine's single `TransactionLog` shared by `me-agent` and `me-editor` (`Ctrl+Z`).
 
 mod canvas;
+mod canvas_layout;
 pub mod format;
 mod hierarchy;
 pub mod transaction;
 
 pub use canvas::{ButtonClickBinding, CanvasCameraBinding, CanvasRenderMode, CanvasScaleMode, CanvasScaler, RectTransform, RuntimeCanvasCameraBinding, UiButton, UiCanvas, UiImage, UiText, UiTextAlignH, UiTextAlignV};
+pub use canvas_layout::{GridConstraint, GridLayout, GridStartAxis, GridStartCorner, LayoutAlignment, LayoutGroupKind, LayoutPadding, LinearLayout, UiLayoutElement, UiLayoutGroup};
 pub use format::{
     capture_scene_snapshot, instantiate_prefab, load_scene_bin, load_scene_ron,
     restore_scene_snapshot, save_scene_bin, save_scene_ron, EntityRecord, PrefabAsset,
