@@ -394,6 +394,22 @@ python "$proof/verify-atlas.py" --bin "$proof/bin-c74d427" --candidate c74d427
 
 后台定向验收通过。原生待测沿用 NATIVE-01 窗口拖边、Dock 调整和系统 DPI，NATIVE-02 实际锚点修饰键、跨视口拖动恢复及图集拖放，NATIVE-03 Windows 中文 IME 与系统焦点，以及 NATIVE-04 实际 Game 捕获、系统键盘重复和跨窗焦点切换。
 
+##### Sprite 图集预览与九宫格引导线补验（`task_126ce689`）
+
+UA-01／UA-02 局部验证候选为 `0bd02c10f26620cde3e08dcbda253cb6f5e42587`。改动位于 `crates/me-editor/src/{control_actions,controls_ctx,headless,sprite_atlas_ui,sprite_slice_editor}.rs` 和 `headless_canvas/atlas.rs`。Project 选中与 `--inspect-asset` 共用发布清单加载。标记使用直角绘制，选中小条目使用以原矩形中心定位的最小四像素选框，Slice Editor 显示对应边长标注。
+
+AMD Radeon RX 6800 XT／Vulkan 上，首次选中已发布图集即显示三页，第一页存在实际纹理像素。切片 #3 选框在截图中新增 12 个高亮像素，Repack 保留选择和页码。九宫格四条引导线均有实际像素，L／B／R／T 标注节点齐全。CLI 冷烘焙后，分别用 1600×900 和 880×640 的 2 by 3 布局执行 `--capture-editor --mscene assets/sprite-atlas-pixel-perfect/scenes/Main.mscene.ron --inspect-asset sprite-atlas-pixel-perfect/Fixture.spriteatlas.ron`，两次退出 0。图集回归的 18 条命令达到预期，含两次预期错误退出，缺页源图回退逐像素一致。Canvas 窄窗回归的 5 个进程均退出 0，校验 39 张 PNG。
+
+```powershell
+$proof = 'tmp/docs-artifacts/task_126ce689'
+cargo clippy --locked --offline -p me-editor --all-targets -- -D warnings
+cargo build --locked --offline --release -p me-editor -p me-player -p me-cli
+python "$proof/verify-atlas.py" --bin "$proof/bin-0bd02c1" --candidate 0bd02c1
+python "$proof/verify-narrow.py" --bin "$proof/bin-0bd02c1" --candidate 0bd02c1
+```
+
+证据位于 `tmp/docs-artifacts/task_126ce689/` 的 `bin-0bd02c1/manifest.json`、`atlas-20261130-054524-619351/integration.json`、其 `editor/atlas-*.png` 与 `editor/01-sprite-editor.png`，以及 `narrow-20261130-054524-594622/integration.json` 和 `cli-cold-*.{log,png}`。UA-03 的 Project 子图展开与跨面板拖放待合入后定向验证。进阶 Canvas 共用入口的联合验收及原生拖放仍在批次 6 的队列中。此项为图集补充，当前计数 **2/3**。
+
 ### B001 合并验证进度（2026-10-23）
 
 实现提交为 `4bf357b`、`9183cbf`、`a750f1b`；批次期间的解析性能修正、TCP测试夹具修正与验收脚本为同批补充，不增加任务数。原始证据位于 `tmp/docs-artifacts/testing-batches/B001/`；早期脚本库日志位于上一级 `B001-script-v8-tests.log`。原生编辑器报告为 `tmp/docs-artifacts/editor-performance-risk/b001-editor.json`，地形对照为 `tmp/docs-artifacts/frost-original-terrain/b001-booty-terrain.json`。
