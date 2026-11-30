@@ -15,6 +15,11 @@ mod lighting_transaction;
 mod lighting_2d_transaction_tests;
 #[path = "removed_entity.rs"]
 mod removed_entity;
+#[path = "sorting_group_transaction.rs"]
+mod sorting_group_transaction;
+#[cfg(test)]
+#[path = "sorting_group_transaction_tests.rs"]
+mod sorting_group_transaction_tests;
 #[path = "scene_copy.rs"]
 mod scene_copy;
 #[path = "tilemap_transaction.rs"]
@@ -29,6 +34,8 @@ mod script_transaction;
 mod canvas_binding_tests;
 pub use canvas_transaction::{CanvasComponentEdit, CanvasEntityTarget, CanvasSpawn, CanvasSpawnParent};
 pub use scene_copy::{SceneSubtree, capture_scene_subtree};
+pub use sorting_group_transaction::{reparent_local_preserving_world, validate_reparent};
+use sorting_group_transaction::{SortingGroupDryRun, apply_group, apply_placement, live_entity, restore_group, restore_peers, set_parent};
 pub use tilemap_transaction::{TileCellsChanged, TilemapStyle, tilemap_target_geometry};
 use canvas_transaction::{apply_canvas_edit, apply_control_binding, validate_canvas_spawn, validate_physics_settings_2d};
 use lighting_transaction::{LightingComponentBefore, LightingDryRun, LightingOp};
@@ -39,10 +46,10 @@ use crate::{CanvasBindingError, CanvasBindingSlot, RuntimeCanvasEntityBinding, S
 use tilemap_transaction::{PatchEffects, PatchPreview, entity_from_bits};
 use bevy_ecs::prelude::*;
 use me_base::{Quat, Vec3};
-use me_ecs::{LocalTransform, ParentEntity, WorldTransform};
+use me_ecs::{LocalTransform, ParentEntity, SiblingIndex, WorldTransform};
 use me_ecs::tilemap::{Grid2D, TileCellEdit, Tilemap, TilemapError};
 use me_physics::{PhysicsSettings2D, set_physics_settings_2d};
-use me_render::{Light2D, LightMode2D, MeshRenderer, PointLight, ShadowCaster2D, SpriteRenderer};
+use me_render::{Light2D, LightMode2D, MeshRenderer, PointLight, ShadowCaster2D, SortingGroup, SpriteRenderer};
 use me_script::model::ScriptComponents;
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
@@ -73,6 +80,12 @@ pub enum TxError {
     MissingLightingComponent { entity_bits: u64, component: &'static str },
     #[error("entity {entity_bits} already has {component}")]
     DuplicateLightingComponent { entity_bits: u64, component: &'static str },
+    #[error("entity {entity_bits} already has Sorting Group")]
+    DuplicateSortingGroup { entity_bits: u64 },
+    #[error("entity {entity_bits} has no Sorting Group")]
+    MissingSortingGroup { entity_bits: u64 },
+    #[error("entity {entity_bits} Sorting Group layer must have 1 to 64 UTF-8 bytes and contain non-whitespace")]
+    InvalidSortingGroupLayer { entity_bits: u64 },
     #[error("transaction stack is empty")]
     NothingToUndo,
     #[error("redo stack is empty")]
@@ -140,6 +153,12 @@ pub enum SceneOp {
     UpdateShadowCaster2D { entity_bits: u64, caster: ShadowCaster2D },
     RemoveShadowCaster2D { entity_bits: u64 },
     SetSpriteLightMode { entity_bits: u64, light_mode: LightMode2D },
+    AddSortingGroup { entity_bits: u64, group: SortingGroup },
+    UpdateSortingGroup { entity_bits: u64, group: SortingGroup },
+    RemoveSortingGroup { entity_bits: u64 },
+    #[serde(skip)]
+    ReparentEntity { entity_bits: u64, new_parent_bits: Option<u64>, new_sibling_index: u32, new_local: LocalTransform },
+    ReorderSibling { entity_bits: u64, new_sibling_index: u32 },
     SetPhysicsSettings2D(PhysicsSettings2D),
     /// With no target Grid, create a default Grid and its first layer in one undo step.
     #[serde(skip)]
@@ -184,6 +203,12 @@ enum InverseOp {
     RestoreName(Entity, String),
     RestoreTransform(Entity, LocalTransform),
     RestoreParent(Entity, Option<Entity>),
+    RestoreSortingGroup(Entity, Option<SortingGroup>),
+    RemoveSortingGroupWithTransforms(Entity, bool, Option<WorldTransform>),
+    RestoreHierarchyPlacement {
+        entity: Entity, old_parent: Option<Entity>, old_local: Option<LocalTransform>, peer_siblings: Vec<(Entity, Option<SiblingIndex>)>,
+        parent_changed: bool, local_changed: bool,
+    },
     RestoreMesh(Entity, MeshRenderer),
     RestorePhysicsSettings2D(PhysicsSettings2D),
     RestoreGrid2D(Entity, Grid2D),
@@ -254,6 +279,7 @@ impl TransactionLog {
         let mut particle_presence = HashMap::new();
         let mut preview = batch.ops.iter().any(is_tile_patch).then(|| PatchPreview::forward(world, &batch.ops, false));
         let mut lighting = LightingDryRun::default();
+        let mut sorting = SortingGroupDryRun::default();
         for op in &batch.ops {
             if let Some(preview) = &mut preview {
                 match preview.step(op) {
@@ -309,9 +335,9 @@ impl TransactionLog {
                 }
                 SceneOp::Despawn { entity_bits } => {
                     despawns += 1;
-                    lighting.despawn(Entity::from_bits(*entity_bits));
-                    if world.get_entity(Entity::from_bits(*entity_bits)).is_err() {
-                        errors.push(format!("unknown entity {entity_bits}"));
+                    match live_entity(world, *entity_bits) {
+                        Ok(entity) => { lighting.despawn(entity); sorting.despawn(entity); }
+                        Err(err) => errors.push(err.to_string()),
                     }
                 }
                 SceneOp::BindCanvasControl { owner, target, .. } => {
@@ -346,7 +372,10 @@ impl TransactionLog {
                         let local = LocalTransform { translation: *translation, rotation: *rotation, scale: *scale, ..LocalTransform::IDENTITY };
                         tilemap_transaction::validate_transform_edit(world, entity, local)
                     });
-                    if let Err(err) = validate { errors.push(err.to_string()); }
+                    match validate {
+                        Ok(()) => sorting.set_local(*entity_bits, LocalTransform { translation: *translation, rotation: *rotation, scale: *scale, ..LocalTransform::IDENTITY }),
+                        Err(err) => errors.push(err.to_string()),
+                    }
                 }
                 SceneOp::SetPhysicsSettings2D(settings) => {
                     mutations += 1;
@@ -356,21 +385,26 @@ impl TransactionLog {
                     mutations += 1;
                     if let Err(err) = script_transaction::validate(world, *entity_bits, after) { errors.push(err.to_string()); }
                 }
-                SceneOp::SetParent {
-                    entity_bits,
-                    parent_bits,
-                } => {
+                SceneOp::SetParent { entity_bits, parent_bits } => {
                     mutations += 1;
-                    if world.get_entity(Entity::from_bits(*entity_bits)).is_err() {
-                        errors.push(format!("unknown entity {entity_bits}"));
-                    }
-                    if let Some(p) = *parent_bits {
-                        if p == *entity_bits {
-                            errors.push(format!("self-parent on entity {entity_bits}"));
-                        } else if world.get_entity(Entity::from_bits(p)).is_err() {
-                            errors.push(format!("unknown parent entity {p}"));
-                        }
-                    }
+                    if let Err(err) = sorting.parent(world, *entity_bits, *parent_bits, None) { errors.push(err.to_string()); }
+                }
+                SceneOp::ReparentEntity { entity_bits, new_parent_bits, new_local, .. } => {
+                    mutations += 1;
+                    if let Err(err) = sorting.parent(world, *entity_bits, *new_parent_bits, Some(*new_local)) { errors.push(err.to_string()); }
+                }
+                SceneOp::ReorderSibling { entity_bits, .. } => {
+                    mutations += 1;
+                    if let Err(err) = sorting.reorder(world, *entity_bits) { errors.push(err.to_string()); }
+                }
+                SceneOp::AddSortingGroup { entity_bits, group } | SceneOp::UpdateSortingGroup { entity_bits, group } => {
+                    mutations += 1;
+                    let adding = matches!(op, SceneOp::AddSortingGroup { .. });
+                    if let Err(err) = sorting.group(world, *entity_bits, Some(group), adding) { errors.push(err.to_string()); }
+                }
+                SceneOp::RemoveSortingGroup { entity_bits } => {
+                    mutations += 1;
+                    if let Err(err) = sorting.group(world, *entity_bits, None, false) { errors.push(err.to_string()); }
                 }
             }
         }
@@ -431,6 +465,7 @@ impl TransactionLog {
         });
         self.redo_stack.clear();
         effects.publish(world);
+        crate::hierarchy::sync_transaction(world);
         Ok((id, spawned_entities))
     }
 
@@ -500,6 +535,7 @@ impl TransactionLog {
             inverse_ops,
         });
         effects.publish(world);
+        crate::hierarchy::sync_transaction(world);
         Ok(label)
     }
 }
@@ -580,6 +616,11 @@ fn apply_single_op(
         SceneOp::AddLight2D { .. } | SceneOp::UpdateLight2D { .. } | SceneOp::RemoveLight2D { .. }
         | SceneOp::AddShadowCaster2D { .. } | SceneOp::UpdateShadowCaster2D { .. } | SceneOp::RemoveShadowCaster2D { .. }
         | SceneOp::SetSpriteLightMode { .. } => LightingOp::from_scene_op(op).apply(world),
+        SceneOp::AddSortingGroup { entity_bits, group } => apply_group(world, *entity_bits, Some(group), true),
+        SceneOp::UpdateSortingGroup { entity_bits, group } => apply_group(world, *entity_bits, Some(group), false),
+        SceneOp::RemoveSortingGroup { entity_bits } => apply_group(world, *entity_bits, None, false),
+        SceneOp::ReparentEntity { entity_bits, new_parent_bits, new_sibling_index, new_local } => apply_placement(world, *entity_bits, *new_sibling_index, Some((*new_parent_bits, *new_local))),
+        SceneOp::ReorderSibling { entity_bits, new_sibling_index } => apply_placement(world, *entity_bits, *new_sibling_index, None),
         SceneOp::SetPhysicsSettings2D(settings) => canvas_transaction::apply_physics_settings_2d(world, *settings),
         SceneOp::SetScripts { entity_bits, before, after } => script_transaction::apply(world, *entity_bits, before, after),
         SceneOp::Spawn {
@@ -652,40 +693,13 @@ fn apply_single_op(
             em.insert(local);
             Ok(InverseOp::RestoreTransform(e, prev))
         }
-        SceneOp::SetParent {
-            entity_bits,
-            parent_bits,
-        } => {
-            let e = Entity::from_bits(*entity_bits);
-            if world.get_entity(e).is_err() {
-                return Err(TxError::UnknownEntity(*entity_bits));
-            }
-            let new_parent = match *parent_bits {
-                Some(p) if p == *entity_bits => return Err(TxError::InvalidParent(*entity_bits)),
-                Some(p) => {
-                    let pe = Entity::from_bits(p);
-                    if world.get_entity(pe).is_err() {
-                        return Err(TxError::UnknownEntity(p));
-                    }
-                    // Reject ancestor -> descendant parenting cycles
-                    let mut walk = Some(pe);
-                    while let Some(cur) = walk {
-                        if cur == e {
-                            return Err(TxError::InvalidParent(*entity_bits));
-                        }
-                        walk = world.get::<ParentEntity>(cur).map(|par| par.0);
-                    }
-                    Some(pe)
-                }
-                None => None,
-            };
-            let prev = world.get::<ParentEntity>(e).map(|p| p.0);
-            if let Some(pe) = new_parent {
-                world.entity_mut(e).insert(ParentEntity(pe));
-            } else {
-                world.entity_mut(e).remove::<ParentEntity>();
-            }
-            Ok(InverseOp::RestoreParent(e, prev))
+        SceneOp::SetParent { entity_bits, parent_bits } => {
+            let entity = live_entity(world, *entity_bits)?;
+            let parent = parent_bits.map(|bits| live_entity(world, bits)).transpose()?;
+            validate_reparent(world, entity, parent)?;
+            let previous = world.get::<ParentEntity>(entity).map(|link| link.0);
+            set_parent(&mut world.entity_mut(entity), parent);
+            Ok(InverseOp::RestoreParent(entity, previous))
         }
         SceneOp::SetMeshColor {
             entity_bits,
@@ -715,7 +729,9 @@ fn apply_single_op(
 fn reverse_ops(world: &mut World, inverses: impl IntoIterator<Item = InverseOp, IntoIter: DoubleEndedIterator>, mut effects: Option<&mut PatchEffects>) -> HashMap<u64, Entity> {
     let mut remapped = HashMap::new();
     let mut stable_ids = HashMap::new();
+    let mut changed = false;
     for mut inverse in inverses.into_iter().rev() {
+        changed |= !matches!(inverse, InverseOp::Noop);
         inverse.rebind(&remapped, &stable_ids);
         if let InverseOp::PatchTileCells(entity, edits) = inverse {
             if let Some(effects) = &mut effects {
@@ -731,6 +747,7 @@ fn reverse_ops(world: &mut World, inverses: impl IntoIterator<Item = InverseOp, 
     stable_ids.retain(|_, &mut entity| world.get_entity(entity).is_ok());
     joint_bindings::rebind_world(world, &remapped, &stable_ids);
     script_transaction::rebind_world_scripts(world, &remapped);
+    if changed { crate::hierarchy::sync_transaction(world); }
     remapped
 }
 
@@ -789,6 +806,21 @@ fn apply_inverse_op(world: &mut World, inv: InverseOp, rollback: bool) -> Option
                     em.remove::<ParentEntity>();
                 }
             }
+        }
+        InverseOp::RestoreSortingGroup(entity, previous) => restore_group(world, entity, previous),
+        InverseOp::RemoveSortingGroupWithTransforms(entity, local, world_transform) => {
+            restore_group(world, entity, None);
+            if let Ok(mut entity) = world.get_entity_mut(entity) {
+                if local { entity.remove::<LocalTransform>(); }
+                if let Some(transform) = world_transform { entity.insert(transform); } else { entity.remove::<WorldTransform>(); }
+            }
+        }
+        InverseOp::RestoreHierarchyPlacement { entity, old_parent, old_local, peer_siblings, parent_changed, local_changed } => {
+            if let Ok(mut entity) = world.get_entity_mut(entity) {
+                if parent_changed { set_parent(&mut entity, old_parent); }
+                if local_changed && let Some(local) = old_local { entity.insert(local); }
+            }
+            restore_peers(world, peer_siblings);
         }
         InverseOp::RestoreMesh(e, prev) => {
             if let Ok(mut em) = world.get_entity_mut(e) {

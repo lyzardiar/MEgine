@@ -40,6 +40,9 @@ pub use joints_2d::{SerializedFixedJoint2D, SerializedHingeJoint2D};
 pub(crate) use joints_2d::JointComponents;
 mod tilemap;
 mod canvas_group;
+mod sorting_group;
+#[cfg(test)]
+mod sorting_group_tests;
 mod spawn;
 mod upgrade;
 use spawn::spawn_prepared_records;
@@ -75,7 +78,7 @@ mod script_tests;
 #[cfg(test)]
 mod tests;
 
-pub use me_render::Camera3D as SerializedCamera3D;
+pub use me_render::{Camera3D as SerializedCamera3D, SortingGroup as SerializedSortingGroup};
 use me_vfx::{ParticleValidationError, reset_particle_simulation_2d};
 pub use me_vfx::SerializedParticleSystem2D;
 pub use me_render::{Light2D as SerializedLight2D, ShadowCaster2D as SerializedShadowCaster2D, SpriteRenderer as SerializedSpriteRenderer};
@@ -88,7 +91,7 @@ pub type SerializedUiText = UiText;
 pub type SerializedUiButton = UiButton;
 pub type SerializedRectMask2D = RectMask2D;
 
-pub const SCENE_SCHEMA_VERSION: u32 = 19;
+pub const SCENE_SCHEMA_VERSION: u32 = 20;
 
 #[derive(Component, Clone, Debug, Default, Eq, PartialEq, Serialize, Deserialize)]
 pub struct SceneName(pub String);
@@ -272,6 +275,8 @@ pub struct EntityRecord {
     #[serde(skip)]
     #[rkyv(with = rkyv::with::Skip)]
     pub snapshot_record_id: Option<u64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub sorting_group: Option<SerializedSortingGroup>,
 }
 
 #[derive(
@@ -463,6 +468,7 @@ fn snapshot_record(world: &World, row: <SceneRecordData as QueryData>::Item<'_, 
         fixed_joint_2d: joints.fixed.map(|joint| SerializedFixedJoint2D::capture(joint, target_id)),
         hinge_joint_2d: joints.hinge.map(|joint| SerializedHingeJoint2D::capture(joint, target_id)),
         snapshot_record_id: None,
+        sorting_group: sorting_group::capture(world, e),
     };
     if let Some(scripts) = world.get::<ScriptComponents>(e) { record.capture_scripts(scripts, target_id); }
     if let Some(runtime) = world.get_resource::<AnimationRuntime2D>() { runtime.capture_authored_channels(e, &mut record); }

@@ -1,6 +1,6 @@
 //! Construct scene entities and resolve bindings after all handles are allocated.
 
-use super::{EntityRecord, JointComponents, SceneActive, SceneFormatError, SceneLayer, SceneName, SceneStatic, SceneTag, canvas_bindings, particle_record_error, tilemap};
+use super::{EntityRecord, JointComponents, SceneActive, SceneFormatError, SceneLayer, SceneName, SceneStatic, SceneTag, canvas_bindings, particle_record_error, sorting_group, tilemap};
 use super::upgrade::next_legacy_index;
 use crate::UiButton;
 use crate::record_keys::{SceneRecordId, record_id};
@@ -109,6 +109,7 @@ pub(crate) fn spawn_record(world: &mut World, rec: &EntityRecord, sibling_index:
         ),
         WorldTransform::IDENTITY,
     ));
+    sorting_group::insert(&mut cmd, rec);
     if let Some(m) = &rec.mesh {
         cmd.insert(MeshRenderer {
             mesh_id: m.mesh_id,

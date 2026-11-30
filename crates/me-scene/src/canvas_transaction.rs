@@ -328,7 +328,9 @@ impl CommittedTransaction {
                 | SceneOp::EditParticle2D { entity_bits, .. } | SceneOp::SetGridCellSize { entity_bits, .. } | SceneOp::SetTilemapStyle { entity_bits, .. }
                 | SceneOp::AddLight2D { entity_bits, .. } | SceneOp::UpdateLight2D { entity_bits, .. }
                 | SceneOp::RemoveLight2D { entity_bits } | SceneOp::AddShadowCaster2D { entity_bits, .. } | SceneOp::UpdateShadowCaster2D { entity_bits, .. }
-                | SceneOp::RemoveShadowCaster2D { entity_bits } | SceneOp::SetSpriteLightMode { entity_bits, .. } => rebind_bits(entity_bits),
+                | SceneOp::RemoveShadowCaster2D { entity_bits } | SceneOp::SetSpriteLightMode { entity_bits, .. }
+                | SceneOp::AddSortingGroup { entity_bits, .. } | SceneOp::UpdateSortingGroup { entity_bits, .. }
+                | SceneOp::RemoveSortingGroup { entity_bits } | SceneOp::ReorderSibling { entity_bits, .. } => rebind_bits(entity_bits),
                 SceneOp::SetCanvasComponent { entity_bits, component } => {
                     rebind_bits(entity_bits);
                     component.rebind(entities, stable_ids);
@@ -342,7 +344,7 @@ impl CommittedTransaction {
                     super::script_transaction::rebind_scripts(before, entities);
                     super::script_transaction::rebind_scripts(after, entities);
                 }
-                SceneOp::SetParent { entity_bits, parent_bits } => {
+                SceneOp::SetParent { entity_bits, parent_bits } | SceneOp::ReparentEntity { entity_bits, new_parent_bits: parent_bits, .. } => {
                     rebind_bits(entity_bits);
                     if let Some(parent) = parent_bits { rebind_bits(parent); }
                 }
@@ -359,7 +361,8 @@ impl InverseOp {
             Self::DespawnSpawned(entity) | Self::RestoreName(entity, _) | Self::RestoreTransform(entity, _)
             | Self::RestoreMesh(entity, _) | Self::RestoreGrid2D(entity, _) | Self::RestoreTilemapStyle(entity, _)
             | Self::PatchTileCells(entity, _) | Self::RestoreParticle(entity, _)
-            | Self::RestoreLightingComponent(entity, _) | Self::RestoreSpriteLightMode(entity, _) => rebind(entity),
+            | Self::RestoreLightingComponent(entity, _) | Self::RestoreSpriteLightMode(entity, _)
+            | Self::RestoreSortingGroup(entity, _) | Self::RemoveSortingGroupWithTransforms(entity, ..) => rebind(entity),
             Self::RestoreCanvasComponent(entity, component, _) => {
                 rebind(entity);
                 component.rebind(entities, stable_ids);
@@ -377,6 +380,7 @@ impl InverseOp {
                 rebind(entity);
                 if let Some(parent) = parent { rebind(parent); }
             }
+            Self::RestoreHierarchyPlacement { entity, old_parent, peer_siblings, .. } => super::sorting_group_transaction::rebind_placement(entities, entity, old_parent, peer_siblings),
             Self::RespawnRemoved(removed) => removed.rebind(entities, stable_ids),
             Self::RestorePhysicsSettings2D(_) | Self::Noop => {}
         }

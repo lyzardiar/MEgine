@@ -1,0 +1,17 @@
+(
+    schema_version: 19,
+    name: "Frozen MSCENE19 joints",
+    entities: [
+        (stable_id: 11, name: "Joint owner", tag: "", parent_id: None,
+            translation: (2.0, 1.0, 0.0), rotation: (0.0, 0.0, 0.0, 1.0), scale: (1.0, 1.0, 1.0),
+            rigid_body_2d: Some(()),
+            fixed_joint_2d: Some((connected_body: Entity(33), collide_connected: true, auto_configure_connected_anchor: false,
+                local_anchor_a: (1.25, -0.5), local_anchor_b: (0.75, 0.25), reference_angle_deg: 37.5))),
+        (stable_id: 33, name: "Target", tag: "", parent_id: None,
+            translation: (0.0, 0.0, 0.0), rotation: (0.0, 0.0, 0.0, 1.0), scale: (1.0, 1.0, 1.0),
+            rigid_body_2d: Some(()),
+            hinge_joint_2d: Some((enabled: false, connected_body: Missing(407), use_limits: true,
+                limits: (min_angle_deg: -33.5, max_angle_deg: 82.0), use_motor: true,
+                motor: (target_speed_deg: -69.0, max_torque: 123.0)))),
+    ],
+)
