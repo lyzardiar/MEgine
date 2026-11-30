@@ -402,6 +402,9 @@ fn verify_cancel_and_refresh(editor: &mut Verification, path: &Path, key: Sprite
     assert_eq!(editor.state.inspected_entity(), inspected);
     let narrow_child = point(&editor.tree(), &new_id);
     editor.click_position(narrow_child);
+    assert!(editor.state.pending_sprite_leave.is_some(), "Project selection must protect unapplied member removals");
+    editor.click("SpriteDraftDiscard");
+    assert_eq!(editor.state.selected_asset.as_deref(), Some(path));
     assert_eq!(editor.state.project_sprite_slice, key.slice_id);
     let mut single_again = applied;
     single_again.sprite.mode = SpriteMode::Single;

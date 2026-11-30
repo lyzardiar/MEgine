@@ -43,7 +43,11 @@ pub(super) fn verify(output: &Path) -> VerifyResult {
     capture_game(&mut editor, [960, 540], &output.join("slicing.png"))?;
     verify_pixel_game(&mut editor, &project, &output)?;
     verify_atlas_create(&output)?;
-    preview_navigation::verify(&mut editor, &project, &output)?;
+    let panel_sidecar = me_asset::AssetMeta::sidecar_path(&project.join(PANEL));
+    let saved_panel = std::fs::read(&panel_sidecar)?;
+    let navigation = preview_navigation::verify(&mut editor, &project, &output);
+    std::fs::write(panel_sidecar, saved_panel)?;
+    navigation?;
     layout_focus::run(&std::env::current_dir()?, &output.join("layout-focus"))
 }
 
