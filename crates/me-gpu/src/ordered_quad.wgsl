@@ -4,6 +4,7 @@ struct Uniforms { view_proj: mat4x4<f32> };
 @group(1) @binding(2) var linear_clamp: sampler;
 @group(1) @binding(3) var nearest_clamp: sampler;
 @group(2) @binding(0) var glyph_atlas: texture_2d<f32>;
+@group(2) @binding(1) var lightmap_tex: texture_2d_array<f32>;
 
 override encode_srgb: bool = false;
 
@@ -40,7 +41,7 @@ struct VsOut {
     @location(4) @interpolate(flat) rect_size_radius: vec3<f32>,
     @location(5) @interpolate(flat) kind: u32,
     @location(6) @interpolate(flat) texture_slot: u32,
-    @location(7) @interpolate(flat) filter_mode: u32,
+    @location(7) @interpolate(flat) filter_light: u32,
     @location(8) @interpolate(flat) uv_clamp: vec4<f32>,
 };
 
@@ -63,7 +64,7 @@ fn quad_output(position: vec4<f32>, corner: vec2<f32>, quad: QuadMaterial) -> Vs
     out.rect_size_radius = quad.rect_size_radius;
     out.kind = quad.kind_texture_filter.x;
     out.texture_slot = quad.kind_texture_filter.y;
-    out.filter_mode = quad.kind_texture_filter.z;
+    out.filter_light = quad.kind_texture_filter.z;
     out.uv_clamp = quad.uv_clamp;
     return out;
 }
@@ -90,12 +91,13 @@ fn fs_main(in: VsOut) -> @location(0) vec4<f32> {
         discard;
     }
     var color = in.color;
+    let filter_mode = in.filter_light & 0xffu;
     if (in.kind == 1u) {
         let sprite_uv = clamp(in.uv, in.uv_clamp.xy, in.uv_clamp.zw);
-        if (in.filter_mode == 2u) {
+        if (filter_mode == 2u) {
             let texel = vec2<i32>(floor(sprite_uv)) + vec2<i32>(in.rect_size_radius.xy);
             color *= textureLoad(sprite_tex, texel, 0);
-        } else if (in.filter_mode == 1u) {
+        } else if (filter_mode == 1u) {
             color *= textureSampleGrad(sprite_tex, nearest_clamp, sprite_uv, uv_dx, uv_dy);
         } else {
             color *= textureSampleGrad(sprite_tex, linear_clamp, sprite_uv, uv_dx, uv_dy);
@@ -119,6 +121,15 @@ fn fs_main(in: VsOut) -> @location(0) vec4<f32> {
         let delta = abs((in.corner - 0.5) * in.rect_size_radius.xy) - half_size + radius;
         let distance = length(max(delta, vec2<f32>(0.0))) + min(max(delta.x, delta.y), 0.0) - radius;
         color.a *= 1.0 - smoothstep(-0.5, 0.5, distance);
+    }
+    if ((in.filter_light & 0x100u) != 0u && in.kind != 3u) {
+        let light_px = vec2<u32>(in.position.xy);
+        let light_slice = (in.filter_light >> 16u) & 0xffu;
+        // Out-of-range coordinates, including on the white fallback, keep the original color.
+        if (all(light_px < textureDimensions(lightmap_tex)) && light_slice < textureNumLayers(lightmap_tex)) {
+            let light_rgb = max(textureLoad(lightmap_tex, vec2<i32>(light_px), i32(light_slice), 0).rgb, vec3<f32>(0.0));
+            color = vec4<f32>(color.rgb * light_rgb, color.a);
+        }
     }
     return vec4<f32>(select(color.rgb, linear_to_srgb(color.rgb), encode_srgb), color.a);
 }

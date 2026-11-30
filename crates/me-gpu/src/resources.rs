@@ -136,8 +136,8 @@ pub struct BindlessTextureTable {
 impl BindlessTextureTable {
     pub fn new(gpu: &GpuDevice, max_textures: u32) -> Self {
         let count = if gpu.caps.supports_bindless_textures && gpu.caps.supports_non_uniform_indexing {
-            // Leave one sampled texture binding for the glyph atlas.
-            max_textures.min(gpu.caps.max_binding_array_elements.saturating_sub(1)).max(1)
+            // Reserve sampled bindings for the glyph atlas and 2D light array.
+            max_textures.min(gpu.caps.max_binding_array_elements.saturating_sub(2)).max(1)
         } else {
             1
         };
