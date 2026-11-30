@@ -9,6 +9,8 @@ mod canvas_transaction;
 mod removed_entity;
 #[path = "scene_copy.rs"]
 mod scene_copy;
+#[path = "script_transaction.rs"]
+mod script_transaction;
 #[cfg(test)]
 #[path = "canvas_binding_tests.rs"]
 mod canvas_binding_tests;
@@ -22,6 +24,7 @@ use me_base::{Quat, Vec3};
 use me_ecs::{LocalTransform, ParentEntity, WorldTransform};
 use me_physics::{PhysicsSettings2D, set_physics_settings_2d};
 use me_render::{MeshRenderer, PointLight};
+use me_script::model::ScriptComponents;
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
 
@@ -35,6 +38,8 @@ pub enum TxError {
     InvalidSpawnParent,
     #[error("2D gravity must contain only finite values")]
     InvalidPhysicsGravity,
+    #[error("script slots must have unique nonzero IDs")]
+    InvalidScriptSlotIds,
     #[error("transaction stack is empty")]
     NothingToUndo,
     #[error("redo stack is empty")]
@@ -47,6 +52,8 @@ pub enum SceneOp {
     SpawnCanvas(Vec<CanvasSpawn>),
     #[serde(skip)]
     SetCanvasComponent { entity_bits: u64, component: Box<CanvasComponentEdit> },
+    #[serde(skip)]
+    SetScripts { entity_bits: u64, before: ScriptComponents, after: ScriptComponents },
     #[serde(skip)]
     PasteSubtree { subtree: Box<SceneSubtree>, parent: Option<Entity>, root_offset: [f32; 3] },
     Spawn {
@@ -104,6 +111,7 @@ pub struct DryRunReport {
 enum InverseOp {
     DespawnCanvas(Vec<Entity>),
     RestoreCanvasComponent(Entity, Box<CanvasComponentEdit>),
+    RestoreScripts(Entity, ScriptComponents),
     DespawnSpawned(Entity),
     RespawnRemoved(Box<RemovedEntity>),
     RestoreName(Entity, String),
@@ -203,6 +211,10 @@ impl TransactionLog {
                     mutations += 1;
                     if let Err(err) = validate_physics_settings_2d(*settings) { errors.push(err.to_string()); }
                 }
+                SceneOp::SetScripts { entity_bits, after, .. } => {
+                    mutations += 1;
+                    if let Err(err) = script_transaction::validate(world, *entity_bits, after) { errors.push(err.to_string()); }
+                }
                 SceneOp::SetParent {
                     entity_bits,
                     parent_bits,
@@ -245,7 +257,7 @@ impl TransactionLog {
                 Ok(inv) => inverse_ops.push(inv),
                 Err(err) => {
                     // Atomic rollback of partially applied ops
-                    let remapped = reverse_ops(world, inverse_ops);
+                    let remapped = reverse_ops(world, inverse_ops, true);
                     self.rebind_scene_entities(&remapped);
                     return Err(err);
                 }
@@ -272,7 +284,7 @@ impl TransactionLog {
     pub fn undo(&mut self, world: &mut World) -> Result<String, TxError> {
         let mut tx = self.undo_stack.pop().ok_or(TxError::NothingToUndo)?;
         let label = tx.label.clone();
-        let remapped = reverse_ops(world, tx.inverse_ops.iter().cloned());
+        let remapped = reverse_ops(world, tx.inverse_ops.iter().cloned(), false);
         self.rebind_scene_entities(&remapped);
         tx.rebind(&remapped);
         self.redo_stack.push(tx);
@@ -293,7 +305,7 @@ impl TransactionLog {
                 Ok(inverse) => inverse_ops.push(inverse),
                 Err(err) => {
                     self.redo_stack.push(CommittedTransaction { label: batch.label, forward_ops: batch.ops, ..tx });
-                    let remapped = reverse_ops(world, inverse_ops);
+                    let remapped = reverse_ops(world, inverse_ops, true);
                     self.rebind_scene_entities(&remapped);
                     return Err(err);
                 }
@@ -340,6 +352,7 @@ fn apply_single_op(
             Ok(InverseOp::RestoreCanvasComponent(entity, Box::new(component.exchange(live))))
         }
         SceneOp::SetPhysicsSettings2D(settings) => canvas_transaction::apply_physics_settings_2d(world, *settings),
+        SceneOp::SetScripts { entity_bits, before, after } => script_transaction::apply(world, *entity_bits, before, after),
         SceneOp::Spawn {
             name,
             tag,
@@ -472,14 +485,15 @@ fn apply_single_op(
     }
 }
 
-fn reverse_ops(world: &mut World, inverses: impl IntoIterator<Item = InverseOp, IntoIter: DoubleEndedIterator>) -> HashMap<u64, Entity> {
+fn reverse_ops(world: &mut World, inverses: impl IntoIterator<Item = InverseOp, IntoIter: DoubleEndedIterator>, rollback: bool) -> HashMap<u64, Entity> {
     let mut remapped = HashMap::new();
     for mut inverse in inverses.into_iter().rev() {
         inverse.rebind(&remapped);
-        if let Some((before, restored)) = apply_inverse_op(world, inverse) {
+        if let Some((before, restored)) = apply_inverse_op(world, inverse, rollback) {
             remapped.insert(before.to_bits(), restored);
         }
     }
+    script_transaction::rebind_world_scripts(world, &remapped);
     remapped
 }
 
@@ -487,7 +501,7 @@ fn rebind_entity(entities: &HashMap<u64, Entity>, entity: &mut Entity) {
     if let Some(&new) = entities.get(&entity.to_bits()) { *entity = new; }
 }
 
-fn apply_inverse_op(world: &mut World, inv: InverseOp) -> Option<(Entity, Entity)> {
+fn apply_inverse_op(world: &mut World, inv: InverseOp, rollback: bool) -> Option<(Entity, Entity)> {
     match inv {
         InverseOp::DespawnCanvas(entities) => {
             for entity in entities.into_iter().rev() {
@@ -500,6 +514,7 @@ fn apply_inverse_op(world: &mut World, inv: InverseOp) -> Option<(Entity, Entity
             }
         }
         InverseOp::RestorePhysicsSettings2D(settings) => set_physics_settings_2d(world, settings),
+        InverseOp::RestoreScripts(entity, scripts) => script_transaction::restore(world, entity, scripts, rollback),
         InverseOp::DespawnSpawned(e) => {
             let _ = world.despawn(e);
         }

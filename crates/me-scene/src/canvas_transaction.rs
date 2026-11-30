@@ -157,6 +157,11 @@ impl CommittedTransaction {
                     rebind_bits(entity_bits);
                     component.rebind(entities);
                 }
+                SceneOp::SetScripts { entity_bits, before, after } => {
+                    rebind_bits(entity_bits);
+                    super::script_transaction::rebind_scripts(before, entities);
+                    super::script_transaction::rebind_scripts(after, entities);
+                }
                 SceneOp::SetParent { entity_bits, parent_bits } => {
                     rebind_bits(entity_bits);
                     if let Some(parent) = parent_bits { rebind_bits(parent); }
@@ -176,6 +181,10 @@ impl InverseOp {
             Self::RestoreCanvasComponent(entity, component) => {
                 rebind(entity);
                 component.rebind(entities);
+            }
+            Self::RestoreScripts(entity, scripts) => {
+                rebind(entity);
+                super::script_transaction::rebind_scripts(scripts, entities);
             }
             Self::DespawnCanvas(entities) => entities.iter_mut().for_each(rebind),
             Self::RestoreParent(entity, parent) => {

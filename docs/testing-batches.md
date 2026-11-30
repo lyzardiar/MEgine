@@ -2661,3 +2661,9 @@ Windows RX 6800 XT／Vulkan，动画抓图目标为 sRGB、DPI 1。证据位于 
 | 兼容性与门禁 | 新 Player 以 `--frames 15` 打开两份候选 `MSCENE07` 二进制，分别与原 RON 的 320×180 RGBA 完全一致。架构门禁、Git 差异及资产元数据门禁通过，另核对两对原创 RON 夹具的 `.meta`、Scene Importer 和原 GUID。 |
 
 证据汇总 `tmp/docs-artifacts/testing-batches/canvas-auto-layout/task_ef8c85c1/receipt.md`。最终双端运行位于 `tmp/task-ef8c85c1-integration/tmp/docs-artifacts/testing-batches/canvas-auto-layout/14be9b432b0d4625a130ea00b51443bf/`。GPU 为 RX 6800 XT／Vulkan。定向离屏已完成。原生窗口拖拽、物理键鼠、跨屏 DPI 及其他显卡待批次验证。
+
+## 脚本组件稳定槽、存档与撤销（`subtask_8e75d9f6`）
+
+- 基线 `96ee2b0`。变更涉及 `crates/me-script/{Cargo.toml,src/model.rs}`、`crates/me-asset/src/{meta,script_index,lib}.rs`、`crates/me-scene/{Cargo.toml,src/format*,src/*transaction*,src/removed_entity.rs,src/scene_copy.rs,tests/fixtures/legacy-v8.bin}`。写入 v9／`MSCENE09`，v8 夹具由基线归档结构生成。
+- 快检通过 `cargo check -p me-scene --message-format=short`、`cargo check -p me-editor -p me-player --message-format=short`。`cargo test -q -p me-scene -p me-asset --lib script` 通过 6 项，`cargo test -q -p me-scene --lib frozen` 及 `cargo test -q -p me-scene --lib transaction` 各通过 7 项，均为 0 失败。编译验证在独立树临时接入 `pub mod model;`。
+- 待批次联验 Editor 显式保存、Inspector 单操作撤销／重做、反复 Play／Stop 与 Player 加载。合入后执行 `me-editor --nographics --verify-script-lifecycle <输出目录>` 及双端夹具流程。关注其它任务的场景版本递增顺序、GUID 路径修复及实体代际重绑。状态为子任务局部验证完成，双端集成待批次验证。

@@ -21,6 +21,7 @@ pub enum ImporterKind {
     SpriteAtlas,
     Animation2DClip,
     AnimatorController,
+    Script,
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize)]

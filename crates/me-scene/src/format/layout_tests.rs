@@ -136,9 +136,35 @@ fn frozen_v7_animation_migrates_and_roundtrips_with_v8_layout() {
     let artifact_dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../tmp/docs-artifacts/testing-batches/canvas-auto-layout");
     let path = artifact_dir.join(format!("migrated-animation-{}.mscene.bin", std::process::id()));
     save_scene_bin(&path, &scene).unwrap();
-    assert!(std::fs::read(&path).unwrap().starts_with(b"MSCENE08"));
+    assert!(std::fs::read(&path).unwrap().starts_with(SCENE_BIN_MAGIC));
     assert_eq!(load_scene_bin(&path).unwrap(), scene);
     std::fs::remove_file(path).unwrap();
+}
+
+#[test]
+fn frozen_v8_archive_preserves_previous_layout_animation_and_scene_data() {
+    let fixtures = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures");
+    let mut expected = load_scene_bin(&fixtures.join("legacy-v7.bin")).unwrap();
+    expected.physics_2d.gravity = [0.5, -6.5];
+    expected.entities[0].layout_group = Some(UiLayoutGroup {
+        enabled: false, padding: LayoutPadding { left: 2.0, right: 3.0, top: 4.0, bottom: 5.0 },
+        child_alignment: LayoutAlignment::LowerRight,
+        kind: LayoutGroupKind::Grid(GridLayout {
+            start_corner: GridStartCorner::LowerRight, start_axis: GridStartAxis::Vertical,
+            constraint: GridConstraint::FixedRowCount(3), cell_size: [9.0, 11.0], spacing: [2.5, 3.5],
+        }),
+    });
+    expected.entities[1].layout_element = Some(UiLayoutElement { preferred_width: Some(18.0), min_height: Some(4.0), ..Default::default() });
+    // This fixture was emitted using the v8 EntityRecord and SceneAsset declarations from 96ee2b0.
+    let loaded = load_scene_bin(&fixtures.join("legacy-v8.bin")).unwrap();
+    assert_eq!(loaded.schema_version, SCENE_SCHEMA_VERSION);
+    assert_eq!(loaded, expected);
+
+    let v8_ron = fixtures.join("../../../../assets/canvas-auto-layout/scenes/Main.mscene.ron");
+    let loaded = load_scene_ron(&v8_ron).unwrap();
+    assert_eq!(loaded.schema_version, SCENE_SCHEMA_VERSION);
+    assert!(loaded.entities.iter().any(|entity| entity.layout_group.is_some()));
+    assert!(loaded.entities.iter().all(|entity| entity.scripts.is_empty() && entity.scripts_next_slot_id.is_none()));
 }
 
 fn edit(entity: Entity, component: CanvasComponentEdit) -> SceneOp {

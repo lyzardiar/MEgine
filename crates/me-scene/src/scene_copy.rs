@@ -4,6 +4,7 @@ use crate::{AnimationTarget2D, CanvasCameraBinding};
 use bevy_ecs::{prelude::*, world::WorldId};
 use me_base::Vec3;
 use me_ecs::{LocalTransform, ParentEntity};
+use me_script::model::{ScriptEntityRef, ScriptFieldValue};
 use std::collections::{HashMap, HashSet};
 
 /// A subtree plus the source-world identities of its external binding targets.
@@ -49,6 +50,13 @@ pub fn capture_scene_subtree(world: &mut World, root: Entity) -> Option<SceneSub
                 if let AnimationTarget2D::Entity(id) = binding.target && !ids.contains(&id) {
                     external_targets.insert(id, Entity::from_bits(id));
                 }
+            }
+        }
+        for field in record.scripts.iter().flat_map(|slot| &slot.fields) {
+            if let ScriptFieldValue::EntityRef(ScriptEntityRef::Entity(id)) = field.value
+                && !ids.contains(&id) && let Some(target) = Entity::try_from_bits(id)
+            {
+                external_targets.insert(id, target);
             }
         }
         records.push(record);

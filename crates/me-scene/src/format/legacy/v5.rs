@@ -111,6 +111,7 @@ impl From<EntityV5> for EntityRecord {
             canvas_scaler: entity.canvas_scaler.map(Into::into), ui_image: entity.ui_image.map(Into::into),
             ui_text: entity.ui_text.map(Into::into), ui_button: entity.ui_button.map(Into::into),
             rigid_body_2d: None, collider_2d: None, tilemap_collider_2d: None, animation_player_2d: None, layout_group: None, layout_element: None,
+            scripts: Vec::new(), scripts_next_slot_id: None,
         }
     }
 }

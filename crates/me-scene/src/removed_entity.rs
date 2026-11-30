@@ -1,8 +1,10 @@
 use super::{TxError, rebind_entity};
+use super::script_transaction::{RemovedScriptReference, rebind_scripts};
 use crate::format::{EntityRecord, capture_entity_record, spawn_record};
 use crate::{AnimationPlayer2D, RuntimeAnimationTarget2D, RuntimeCanvasCameraBinding, SiblingOrdinal, UiCanvas};
 use bevy_ecs::prelude::*;
 use me_ecs::ParentEntity;
+use me_script::model::ScriptComponents;
 use std::collections::HashMap;
 
 #[derive(Clone, Debug)]
@@ -14,6 +16,8 @@ pub(super) struct RemovedEntity {
     referencing_canvases: Vec<(Entity, u64)>,
     animation: Option<AnimationPlayer2D>,
     animation_slots: Vec<(Entity, u32, u64)>,
+    scripts: Option<ScriptComponents>,
+    script_references: Vec<RemovedScriptReference>,
     children: Vec<Entity>,
 }
 
@@ -36,10 +40,12 @@ impl RemovedEntity {
                 animation_slots.extend(player.mark_removed(entity).into_iter().map(|(slot, id)| (owner, slot, id)));
             }
         }
+        let scripts = world.get::<ScriptComponents>(entity).cloned();
+        let script_references = RemovedScriptReference::detach(world, entity);
         let children = world.query::<(Entity, &ParentEntity)>().iter(world)
             .filter_map(|(child, parent)| (parent.0 == entity).then_some(child)).collect();
         world.despawn(entity);
-        Ok(Self { entity, record, ordinal, camera_binding, referencing_canvases, animation, animation_slots, children })
+        Ok(Self { entity, record, ordinal, camera_binding, referencing_canvases, animation, animation_slots, scripts, script_references, children })
     }
 
     pub(super) fn restore(self, world: &mut World) -> (Entity, Entity) {
@@ -74,6 +80,8 @@ impl RemovedEntity {
                 player.set_binding(slot, Some(RuntimeAnimationTarget2D::Entity { entity: restored, stable_id }));
             }
         }
+        if let Some(scripts) = self.scripts { world.entity_mut(restored).insert(scripts); }
+        for reference in self.script_references { reference.restore(world, restored); }
         for child in self.children {
             if let Ok(mut child) = world.get_entity_mut(child)
                 && child.get::<ParentEntity>().is_none_or(|parent| parent.0 == self.entity)
@@ -99,6 +107,8 @@ impl RemovedEntity {
         }
         if let Some(player) = &mut self.animation { player.rebind_scene_entities(entities); }
         for (owner, _, _) in &mut self.animation_slots { rebind_entity(entities, owner); }
+        if let Some(scripts) = &mut self.scripts { rebind_scripts(scripts, entities); }
+        for reference in &mut self.script_references { reference.rebind(entities); }
         for child in &mut self.children {
             rebind_entity(entities, child);
         }

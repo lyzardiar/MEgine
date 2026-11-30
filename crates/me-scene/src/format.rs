@@ -13,6 +13,7 @@ pub use me_ecs::SceneActive;
 pub use me_physics::SceneLayer;
 use me_physics::{Collider2D, PhysicsSettings2D, PhysicsWorld2D, RigidBody2D, SerializedTilemapCollider2D, reset_physics_2d, set_physics_settings_2d};
 use me_render::{Camera3D, DirectionalLight, MeshRenderer, PointLight, ShadowCastingMode, SpriteRenderer};
+use me_script::model::{ScriptComponents, ScriptSlot};
 use rkyv::{Archive, Deserialize as RkyvDeserialize, Serialize as RkyvSerialize};
 use serde::{Deserialize, Serialize};
 use std::borrow::Cow;
@@ -20,10 +21,13 @@ use std::collections::HashMap;
 use std::path::Path;
 
 mod legacy;
+mod scripts;
 #[cfg(test)]
 mod layout_tests;
 #[cfg(test)]
 mod physics_tests;
+#[cfg(test)]
+mod script_tests;
 #[cfg(test)]
 mod tests;
 
@@ -34,8 +38,9 @@ pub type SerializedUiImage = UiImage;
 pub type SerializedUiText = UiText;
 pub type SerializedUiButton = UiButton;
 
-pub const SCENE_SCHEMA_VERSION: u32 = 8;
-const SCENE_BIN_MAGIC: &[u8; 8] = b"MSCENE08";
+pub const SCENE_SCHEMA_VERSION: u32 = 9;
+const SCENE_BIN_MAGIC: &[u8; 8] = b"MSCENE09";
+const SCENE_BIN_MAGIC_V8: &[u8; 8] = b"MSCENE08";
 const SCENE_BIN_MAGIC_V7: &[u8; 8] = b"MSCENE07";
 const SCENE_BIN_MAGIC_V6: &[u8; 8] = b"MSCENE06";
 const SCENE_BIN_MAGIC_V5: &[u8; 8] = b"MSCENE05";
@@ -180,6 +185,11 @@ pub struct EntityRecord {
     pub layout_group: Option<UiLayoutGroup>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub layout_element: Option<UiLayoutElement>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub scripts: Vec<ScriptSlot>,
+    /// Omitted if the next ID can be inferred from the surviving slots.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub scripts_next_slot_id: Option<u32>,
 }
 
 #[derive(
@@ -325,7 +335,10 @@ fn snapshot_record(world: &World, row: <SceneRecordData as QueryData>::Item<'_, 
         animation_player_2d: animation.map(|player| player.serialize(world)),
         layout_group: layout_group.copied(),
         layout_element: layout_element.copied(),
+        scripts: Vec::new(),
+        scripts_next_slot_id: None,
     };
+    if let Some(scripts) = world.get::<ScriptComponents>(e) { record.capture_scripts(world, scripts); }
     if let Some(runtime) = world.get_resource::<AnimationRuntime2D>() { runtime.capture_authored_channels(e, &mut record); }
     (key, record)
 }
@@ -405,8 +418,10 @@ pub(crate) fn spawn_records(
         });
         let player = rec.animation_player_2d.as_ref().map(|animation| animation.resolve(resolve_target));
         let camera_binding = rec.ui_canvas.map(|canvas| canvas.camera_binding.resolve_with(resolve_target));
+        let scripts = rec.resolve_scripts(resolve_target);
         if let Some(player) = player { world.entity_mut(entity).insert(player); }
         if let Some(binding) = camera_binding { world.get_mut::<UiCanvas>(entity).unwrap().camera_binding = binding; }
+        if let Some(scripts) = scripts { world.entity_mut(entity).insert(scripts); }
     }
     crate::hierarchy::update_hierarchy_order(world);
     id_map
@@ -496,7 +511,7 @@ fn next_legacy_index(siblings: &mut HashMap<Option<u64>, u32>, parent_id: Option
 fn upgrade_scene(mut scene: SceneAsset) -> Result<SceneAsset, SceneFormatError> {
     match scene.schema_version {
         SCENE_SCHEMA_VERSION => {}
-        3..=7 => scene.schema_version = SCENE_SCHEMA_VERSION,
+        3..SCENE_SCHEMA_VERSION => scene.schema_version = SCENE_SCHEMA_VERSION,
         2 => {
             let mut siblings = HashMap::new();
             for record in &mut scene.entities {
@@ -521,12 +536,13 @@ fn upgrade_scene(mut scene: SceneAsset) -> Result<SceneAsset, SceneFormatError> 
             }
         }
     }
+    scene.normalize_script_records();
     Ok(scene)
 }
 
 fn scene_for_save(scene: &SceneAsset) -> Result<Cow<'_, SceneAsset>, SceneFormatError> {
     let normalize = scene.entities.iter().any(|record| record.rect_transform.is_some_and(RectTransform::rotation_needs_normalization));
-    if scene.schema_version == SCENE_SCHEMA_VERSION && !normalize && scene.entities.iter().all(|record| record.animation_player_2d.is_none()) { return Ok(Cow::Borrowed(scene)); }
+    if scene.schema_version == SCENE_SCHEMA_VERSION && !normalize && scene.entities.iter().all(|record| record.animation_player_2d.is_none() && !record.has_scripts()) { return Ok(Cow::Borrowed(scene)); }
     let mut scene = upgrade_scene(scene.clone())?;
     for record in &mut scene.entities {
         record.rect_transform = record.rect_transform.map(RectTransform::normalized);
@@ -563,6 +579,9 @@ pub fn save_scene_bin(path: &Path, scene: &SceneAsset) -> Result<(), SceneFormat
 
 pub fn load_scene_bin(path: &Path) -> Result<SceneAsset, SceneFormatError> {
     let bytes = std::fs::read(path)?;
+    if let Some(payload) = bytes.strip_prefix(SCENE_BIN_MAGIC_V8) {
+        return upgrade_scene(legacy::decode_bin_v8(payload)?);
+    }
     if let Some(payload) = bytes.strip_prefix(SCENE_BIN_MAGIC_V7) {
         return upgrade_scene(legacy::decode_bin_v7(payload)?);
     }

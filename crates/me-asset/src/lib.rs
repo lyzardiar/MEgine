@@ -16,6 +16,7 @@ pub mod cooker;
 mod file;
 pub mod material;
 pub mod meta;
+mod script_index;
 pub mod server;
 pub mod sprite_atlas;
 mod sprite_index;
@@ -27,6 +28,7 @@ pub use cooker::{
 };
 pub use material::{AlphaMode, MaterialAsset, ShadingModel};
 pub use meta::{AssetDatabase, AssetMeta, ImporterKind, SpriteFilterMode, SpriteImportSettings, SpriteMode, SpriteRegion, SpriteSlice, TextureImportSettings};
+pub use script_index::ScriptAssetIndex;
 pub use server::{AssetEvent, AssetServer, AssetState, LoadedAsset};
 pub use sprite_atlas::{SpriteAtlas, SpriteAtlasCatalog, SpriteAtlasEntry, SpriteAtlasManifest, SpriteAtlasPage, SpriteAtlasRegion, bake_sprite_atlases};
 pub use sprite_index::{SpriteAssetIndex, SpriteAssetSource, SpriteKey};
