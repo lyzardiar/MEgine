@@ -1,0 +1,44 @@
+CanvasAcceptance(
+    frames: [
+        (input: r#"[Press(160, 120), Release(160, 120)]"#, checks: [(
+                id: "F3-short",
+                rects: [("Viewport", (20, 50, 280, 160)), ("Content", (20, 50, 280, 250)), ("StoryText", (30, 60, 260, 20)), ("Item_0", (30, 90, 260, 60)), ("Item_1", (30, 160, 260, 60))],
+                scroll: Some(("Scroll_Root", 90, 0, 1)),
+                clicks: [("Item_0", 1)],
+                pixels: [(160, 120, (255, 0, 0)), (160, 209, (0, 255, 0)), (160, 210, (0, 0, 0))],
+                text_rows: Some((30, 60, 260, 20, 1)),
+            )]),
+        (input: r#"[Press(40, 23), Release(40, 23), Press(160, 140), Release(160, 140)]"#, checks: [(
+                id: "F3-long",
+                rects: [("Viewport", (20, 50, 280, 160)), ("Content", (20, 50, 280, 270)), ("StoryText", (30, 60, 260, 40)), ("Item_0", (30, 110, 260, 60)), ("Item_1", (30, 180, 260, 60))],
+                scroll: Some(("Scroll_Root", 110, 0, 1)),
+                clicks: [("Btn_ToggleText", 1), ("Item_0", 2)],
+                pixels: [(160, 140, (255, 0, 0)), (160, 209, (0, 255, 0)), (160, 210, (0, 0, 0))],
+                text_rows: Some((30, 60, 260, 20, 2)),
+            )]),
+        (input: r#"[Press(120, 23), Release(120, 23)]"#, checks: [(
+                id: "F4-append",
+                rects: [("Viewport", (20, 50, 280, 160)), ("Content", (20, 50, 280, 340)), ("StoryText", (30, 60, 260, 40)), ("Item_0", (30, 110, 260, 60)), ("Item_3", (30, 320, 260, 60))],
+                scroll: Some(("Scroll_Root", 180, 0, 1)),
+            )]),
+        (input: r#"[Press(120, 23), Release(120, 23)]"#, checks: [(
+                id: "F4-remove",
+                rects: [("Viewport", (20, 50, 280, 160)), ("Content", (20, 50, 280, 270)), ("StoryText", (30, 60, 260, 40)), ("Item_0", (30, 110, 260, 60))],
+                scroll: Some(("Scroll_Root", 110, 0, 1)),
+            )]),
+        (input: r#"[Wheel(160, 170, 0, -20), Press(160, 170), Release(160, 170)]"#, checks: [(
+                id: "F5-bottom",
+                rects: [("Viewport", (20, 50, 280, 160)), ("Content", (20, -60, 280, 270)), ("StoryText", (30, -50, 260, 40)), ("Item_2", (30, 140, 260, 60))],
+                scroll: Some(("Scroll_Root", 110, 110, 0)),
+                clicks: [("Item_2", 1)],
+                pixels: [(160, 170, (0, 0, 255)), (160, 199, (0, 0, 255)), (160, 200, (0, 0, 0)), (160, 210, (0, 0, 0))],
+            )]),
+        (input: r#"[Press(200, 23), Release(200, 23), Press(160, 170), Release(160, 170), Press(160, 210), Release(160, 210)]"#, checks: [(
+                id: "F5-partial",
+                rects: [("Viewport", (20, 50, 280, 160)), ("Content", (20, 10, 280, 200)), ("StoryText", (30, 20, 260, 40)), ("Item_1", (30, 140, 260, 60))],
+                scroll: Some(("Scroll_Root", 40, 40, 0)),
+                clicks: [("Btn_ShortenPartial", 1), ("Item_0", 2), ("Item_1", 1), ("Item_2", 1)],
+                pixels: [(160, 170, (0, 255, 0)), (160, 199, (0, 255, 0)), (160, 200, (0, 0, 0)), (160, 209, (0, 0, 0)), (160, 210, (0, 0, 0))],
+            )]),
+    ],
+)

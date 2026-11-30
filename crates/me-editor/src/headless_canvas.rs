@@ -20,6 +20,7 @@ mod atlas;
 #[path = "headless_anim2d.rs"]
 pub(crate) mod anim2d;
 mod auto_layout;
+mod content_fit;
 #[path = "headless_canvas_controls.rs"]
 mod controls;
 mod narrow;
@@ -34,6 +35,15 @@ const TEXT: &str = "Status_CounterText";
 const CRATE: &str = "Sprite_Crate";
 
 pub(crate) fn run_if_requested(args: &[String]) -> bool {
+    if let Some(index) = args.iter().position(|arg| arg == "--verify-canvas-content-fit") {
+        assert!(args.iter().any(|arg| arg == "--nographics"), "--verify-canvas-content-fit requires --nographics");
+        let output = args.get(index + 1).filter(|arg| !arg.starts_with("--")).expect("--verify-canvas-content-fit requires an output directory");
+        if let Err(err) = content_fit::verify(Path::new(output)) {
+            eprintln!("Canvas Content Fit Editor: {err}");
+            std::process::exit(1);
+        }
+        return true;
+    }
     if let Some(index) = args.iter().position(|arg| arg == "--verify-canvas-focus") {
         assert!(args.iter().any(|arg| arg == "--nographics"), "--verify-canvas-focus requires --nographics");
         let output = args.get(index + 1).filter(|arg| !arg.starts_with("--")).expect("--verify-canvas-focus requires an output directory");

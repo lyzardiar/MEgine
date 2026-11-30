@@ -3014,3 +3014,9 @@ npm run check:asset-meta
 | Alt+Tab 与编辑器搜索框到 Game 输入框的焦点交接 | 应用失焦事件注入和跨面板交接验证。真实切窗和桌面视觉走查待测。 |
 
 状态为已提交、固定候选后台验收通过。原生外设、系统输入法、真实窗口焦点和界面走查保留在批次验收队列。
+
+## Canvas 内容自适应固定验收（`subtask_cd439ee6`）
+
+- 变更路径为 `assets/canvas-content-fit/`、`crates/me-editor/src/headless_canvas/`、`crates/me-player/src/canvas_events.rs`、`crates/me-player/src/main.rs` 与 `scripts/verify-canvas-content-fit.py`。
+- 合并场景持久化、文本测量、布局求解和 Inspector 后，在仓库根目录运行 `python scripts/verify-canvas-content-fit.py <me-editor> <me-player>`。Editor 逐项记录 F1～F11，Player 回放 F3～F6 和 F7～F10 的保存变体。脚本比较两端 F3、F5、F6 的 Game RGB 像素，并执行旧 Canvas、自动布局及双端遮罩输入定向回归。
+- 风险包括 1/2/4 行字形带、同帧滚动偏移 110→40/0 后的命中和裁剪、拉伸锚点 Bake 矩形、200 px 窄栏节点命中以及 Play/Stop 作者状态。日志、PNG 和汇总仅生成在 `tmp/docs-artifacts/testing-batches/canvas-content-fit/`。状态为待合并批次验收。
