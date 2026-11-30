@@ -58,6 +58,12 @@ Author: MiYu。2026-10-23起执行，规则入口为[AGENTS.md](../AGENTS.md)。
 - `cargo clippy --offline --locked -p me-gpu --all-targets --no-deps -- -D warnings` 基线报 `viewport_blit.rs` 两条 `too_many_arguments`，固定候选通过。联合检查 `cargo clippy --offline --locked -p me-gpu -p me-editor --all-targets --no-deps -- -D warnings` 中 `me-editor` 的 13 条不同诊断与基线逐项一致，现有捕获接线未使用和 `compositor.rs`、`frame_debugger_panel.rs`、`frame_debugger_input.rs`、`workspace.rs` 诊断仍阻塞整 crate。包含依赖的联合检查还受 `me-render` 四处参数数量诊断阻塞。完整冻结捕获预览随集成任务复验。
 - 可应用补丁、固定测试程序校验值及原始日志位于 `tmp/docs-artifacts/testing-batches/frame-debugger/task_b2edc260/`。
 
+### 2D 粒子 Sprite 解析与有序绘制（`subtask_e0456a97`，归入 `task_a0b0b69f`）
+
+变更路径为 `crates/me-render/src/particle_2d_assets.rs` 与 `crates/me-render/src/particle_2d_assets/tests.rs`。在隔离树复用仿真提交 `f7199bb` 并临时接入共享依赖及模块声明，执行 `cargo test --offline --locked -q -p me-render --lib particle_2d_assets`，3 项通过、0 项失败。其中 2 项离屏 GPU 用例覆盖源图、稳定切片、图集页缺失／损坏／过期回退、缺图与侧车、同一错误的 Editor／Player 策略、资源恢复、旋转边向量、索引保序与直通线性混合。仿真用例覆盖零尺寸／零 Alpha 省绘制后的存活和容量计数。
+
+待父任务在集成版本接入仿真抽取、Scene 预览资源刷新和 Player 启动预检，运行 [P2D-09](designs/particles-2d-ue.md#5-后台走查) 及世界保序验收。重点复核暂停预览恢复、像素相机路径、手动编码目标的线性合成，以及跨 Sprite、Tilemap 和粒子发射器的混排。
+
 ## 当前批次 B001
 
 - 计数起点：`f90ccb1ac6fede47ff1b7a4909ecc93babed7d95`之后的新功能／修复任务。
