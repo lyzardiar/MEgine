@@ -116,6 +116,7 @@ pub struct SpriteAtlasCatalog {
     manifests: BTreeMap<AssetGuid, (PublishedAtlas, SpriteAtlasManifest)>,
     lookup: BTreeMap<SpriteKey, (AssetGuid, usize)>,
     current: BTreeSet<AssetGuid>,
+    stale: BTreeMap<AssetGuid, String>,
     warnings: Vec<String>,
 }
 
@@ -153,7 +154,10 @@ impl SpriteAtlasCatalog {
                     for (index, entry) in manifest.entries.iter().enumerate() { catalog.lookup.insert(entry.key, (record.guid, index)); }
                     catalog.current.insert(record.guid);
                 }
-                Err(err) => catalog.warnings.push(format!("Sprite Atlas {}: {err}; using source Sprites", record.guid)),
+                Err(err) => {
+                    catalog.warnings.push(format!("Sprite Atlas {}: {err}; using source Sprites", record.guid));
+                    catalog.stale.insert(record.guid, err.to_string());
+                }
             }
             catalog.manifests.insert(record.guid, (record, manifest));
         }
@@ -172,6 +176,20 @@ impl SpriteAtlasCatalog {
         let (guid, index) = *self.lookup.get(&key)?;
         let manifest = self.manifest(guid)?;
         Some((manifest, &manifest.entries[index]))
+    }
+
+    /// The published generation directory, which can change even on a clean rebake of identical content.
+    pub fn generation(&self, atlas_guid: AssetGuid) -> Option<&str> {
+        self.manifests.get(&atlas_guid).map(|(record, _)| record.generation.as_str())
+    }
+
+    /// Identify a rejected published entry for an exact source key, for fallback diagnostics.
+    pub fn stale_entry(&self, key: SpriteKey) -> Option<(&SpriteAtlasManifest, &SpriteAtlasRegion, &str)> {
+        self.stale.iter().find_map(|(guid, error)| {
+            let manifest = self.manifest(*guid)?;
+            let index = manifest.entries.binary_search_by_key(&key, |entry| entry.key).ok()?;
+            Some((manifest, &manifest.entries[index], error.as_str()))
+        })
     }
 
     pub fn page_path(&self, manifest: &SpriteAtlasManifest, page_index: u32) -> Option<PathBuf> {
