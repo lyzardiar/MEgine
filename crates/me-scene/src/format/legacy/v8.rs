@@ -79,7 +79,7 @@ enum LayoutGroupKindV8 {
 }
 
 #[derive(Archive, Deserialize)]
-struct UiLayoutGroupV8 {
+pub(super) struct UiLayoutGroupV8 {
     enabled: bool,
     padding: LayoutPaddingV8,
     child_alignment: LayoutAlignmentV8,
@@ -87,7 +87,7 @@ struct UiLayoutGroupV8 {
 }
 
 #[derive(Archive, Deserialize)]
-struct UiLayoutElementV8 {
+pub(super) struct UiLayoutElementV8 {
     ignore_layout: bool,
     min_width: Option<f32>,
     min_height: Option<f32>,
@@ -205,6 +205,7 @@ impl From<EntityV8> for EntityRecord {
             collider_2d: entity.collider_2d.map(Into::into), tilemap_collider_2d: entity.tilemap_collider_2d.map(Into::into),
             animation_player_2d: entity.animation_player_2d.map(Into::into), layout_group: entity.layout_group.map(Into::into), layout_element: entity.layout_element.map(Into::into),
             grid_2d: None, tilemap: None,
+            ui_rect_mask_2d: None, ui_scroll_rect: None, ui_input_field: None,
         }
     }
 }

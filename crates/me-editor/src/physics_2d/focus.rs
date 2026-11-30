@@ -24,7 +24,8 @@ pub(crate) fn register(tree: &mut UiTree, app: &App, state: &EditorState) {
         let eligible = if settings {
             name.starts_with("CanvasEdit_P2_Gravity_") || matches!(name, "P2ResetEarth" | "P2ZeroGravity")
         } else {
-            name == "InspLayerPick" || name.starts_with("CanvasEdit_") || matches!(name,
+            name == "InspLayerPick" || name.starts_with("CanvasEdit_") || matches!(node.kind, me_ui::WidgetKind::Button { .. })
+                && (crate::inspector_canvas_control_actions::is_field(name) || crate::inspector_canvas_control_actions::CHECKS.contains(&name)) || matches!(name,
                 "P2FoldBody" | "P2FoldCollider" | "P2FoldSurface" | "P2BodyEnabled" | "P2ColliderEnabled" | "P2BodyMenu" | "P2ColliderMenu"
                 | "P2BodyKind" | "P2Shape" | "P2Direction" | "P2Lock" | "P2Ccd" | "P2Sleep" | "P2Trigger" | "P2Mask")
         };
@@ -47,9 +48,11 @@ fn settings_focus(state: &EditorState) -> bool {
 pub(crate) fn navigate(key: KeyCode, reverse: bool, state: &mut EditorState, app: &mut App) -> bool {
     if state.open_menu != OpenMenu::None || (state.focus_panel != FocusPanel::Inspector && !settings_focus(state))
         || !matches!(state.focused_input, FocusedInput::None | FocusedInput::InspectorCanvas) { return false; }
+    if !settings_focus(state) && crate::inspector_canvas_control_actions::inspector_key(key, reverse, state, app) { return true; }
     if key == KeyCode::Tab {
-        let numeric = state.numeric_field.as_ref().map(|field| format!("CanvasEdit_{field}"));
-        let current = numeric.as_deref().or(state.physics_ui.keyboard_target.as_deref());
+        let controls = &crate::inspector_canvas_control_actions::CHECKS;
+        let numeric = state.numeric_field.as_ref().map(|field| if crate::inspector_canvas_control_actions::is_field(field) { field.clone() } else { format!("CanvasEdit_{field}") });
+        let current = numeric.as_deref().or(state.canvas_controls.focus.as_deref()).or(state.physics_ui.keyboard_target.as_deref());
         let (name, offset) = {
             let order = state.physics_ui.keyboard_order.borrow();
             let (bounds, fields) = &*order;
@@ -71,8 +74,9 @@ pub(crate) fn navigate(key: KeyCode, reverse: bool, state: &mut EditorState, app
         }
         let scroll = if settings_focus(state) { &mut state.physics_ui.settings_scroll } else { &mut state.insp_scroll };
         *scroll = (*scroll + offset).max(0.0);
+        state.canvas_controls.focus = controls.contains(&name.as_str()).then_some(name.clone());
         state.physics_ui.keyboard_target = Some(name.clone());
-        if !super::begin_field(&name, state, app) && name.starts_with("CanvasEdit_") {
+        if !super::begin_field(&name, state, app) && (name.starts_with("CanvasEdit_") || crate::inspector_canvas_control_actions::is_field(&name)) {
             crate::inspector_2d_actions::handle_command(&name, state, app);
         }
         return true;

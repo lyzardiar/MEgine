@@ -162,6 +162,12 @@
 
 ---
 
+### 4.5 内容自适应与导航接入契约
+
+- 内容尺寸由布局系统更新。宿主用与渲染一致的 `CanvasView` 调用 `CanvasRuntime::layout_frame`，滚动范围和被裁区域在同一帧重算。`scroll_status(world, entity)` 返回视口、内容、当前归一化位置与两个轴的溢出量。垂直位置顶端为 1、底端为 0。`route_wheel` 返回 `consumed`、`layout_changed` 及更新后的滚动状态。宿主按 `consumed` 阻止事件继续流向视口缩放。`active_scroll_drag(pointer_id)` 和 `take_pointer_cancels` 提供拖拽接管及子控件取消结果。
+- 导航可以用 `set_input_focus(world, Some(entity))` 聚焦当前帧中可见、有效、可交互的输入框，失败时保留原焦点。传入 `None` 清空焦点并丢弃预编辑，保留已提交文本。禁用、销毁或改动层级后重新布局会复核焦点。宿主通过 `focused_input`、`input_is_composing` 和 `ime_cursor_area` 同步键盘路由和输入法候选窗。
+- `route_key`、`route_text` 与 `route_ime` 返回 `CanvasTextResult`，统一提供 `consumed`、`focused`、`value_changed`、`submitted` 与剪贴板写入请求。键盘与 IME 属于同一宿主事件批次时使用相同毫秒戳。预编辑仅更新显示。实际文本变化触发 `on_value_changed`，显式提交触发 `on_submit`。脚本回调接收实体标识、显示文本和对应事件次数，密码字段的回调只收到掩码。
+
 ## 5. Editor 与 Player 后台可复现验收
 
 ### 5.1 事件脚本扩展（`--canvas-event-script`）

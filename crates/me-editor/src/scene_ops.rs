@@ -12,7 +12,7 @@ use me_ecs::{Entity, LocalTransform, ParentEntity};
 use me_physics::{BodyKind, Collider3D, ColliderShape3D, PhysicsSettings2D, PhysicsWorld3D, RigidBody3D, reset_physics_2d, sync_bodies_and_colliders_2d};
 use me_render::{Camera3D, DirectionalLight, MeshRenderer, PointLight, SceneRenderer};
 use me_scene::{
-    capture_scene_snapshot, restore_scene_snapshot, PrefabAsset, SceneActive,
+    capture_scene_document, capture_scene_snapshot, restore_scene_snapshot, scene_record_id, PrefabAsset, SceneActive,
     SceneName, SceneOp, TransactionBatch, TransactionLog, SCENE_SCHEMA_VERSION,
 };
 use me_ui::DockTab;
@@ -66,10 +66,12 @@ impl EditorState {
             self.clear_console();
         }
         crate::physics_2d::commit_field(self, app, false);
-        let snapshot = capture_scene_snapshot(&mut app.world, "EditWorldBackup");
+        let snapshot = capture_scene_document(&mut app.world, "EditWorldBackup");
+        let authored_ids = app.world.query_filtered::<Entity, me_ecs::With<LocalTransform>>().iter(&app.world)
+            .filter_map(|entity| scene_record_id(&app.world, entity).map(|id| (entity.to_bits(), id))).collect();
         reset_physics_2d(&mut app.world, snapshot.physics_2d);
         sync_bodies_and_colliders_2d(&mut app.world);
-        self.edit_snapshot = Some(snapshot);
+        self.edit_snapshot = Some((snapshot, authored_ids));
         self.edit_transactions = app.world.remove_resource::<TransactionLog>();
         app.world.insert_resource(TransactionLog::default());
         self.pre_play_dirty = self.scene_dirty;
@@ -136,7 +138,10 @@ impl EditorState {
         let id_map = self
             .edit_snapshot
             .take()
-            .map(|snap| restore_scene_snapshot(&mut app.world, &snap))
+            .map(|(snapshot, authored_ids)| {
+                let restored = restore_scene_snapshot(&mut app.world, &snapshot);
+                authored_ids.into_iter().filter_map(|(bits, id)| restored.get(&id).map(|&entity| (bits, entity))).collect()
+            })
             .unwrap_or_default();
         if let Some(mut transactions) = self.edit_transactions.take() {
             transactions.rebind_scene_entities(&id_map);

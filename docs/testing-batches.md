@@ -2791,3 +2791,9 @@ Editor 硬件／禁用模式生成的 `event_order.ron` SHA-256 均为 `e19e09ff
 | 定向与提交检查 | Tilemap 相关 Rust 定向 56 项通过、0 失败。Player Frame Debugger 记录 10 个事件，缓存 Draw #1 可截断回放，末步与实时像素一致。架构检查通过，13 条文件行数软提示。资产侧车检查及提交钩子通过。 |
 
 状态为本地提交及后台验证完成，批次累计 2/3。原生跨窗口捕获与释放、Alt+Tab、桌面缩放与分隔条、中文 IME 及其他图形适配器留待原生批次验证。定向日志、候选和二进制 SHA-256 回执位于 `tmp/docs-artifacts/testing-batches/tilemap-grid/task-a0c37d82-receipts/`。
+
+### Canvas 遮罩、滚动区域与文本输入（`task_fe8546fa`）
+
+实现合入 `crates/me-{platform,scene,ui,ui-bridge,script,editor,player}/` 与 `assets/canvas-mask-scroll-input/`。覆盖三个控件的创建、检视、可撤销引用、共享运行时及双宿主输入接线。统一场景写入 v10／`MSCENE10`，保留 Tilemap v9 和更早归档的读取。内容自适应、导航、文本事件和原生输入法验收步骤见 [Canvas 控件规格](designs/canvas-mask-scroll-input.md)。
+
+本项为 v2 批次 8 的第 3 项。计划验证固定候选的双端 Canvas、同批受影响的 Tilemap 和 Frame Debugger，另登记系统 IME-01～IME-05 及桌面视觉走查。候选验证结论将在下方补记。

@@ -33,7 +33,7 @@ pub fn build_scene_pane(
         WidgetKind::Panel,
         UiStyle { direction: FlexDir::Column, width: Some(w), height: Some(h), gap: 0.0, corner_radius: 0.0, fill_color: pk::EDITOR, clip_children: true, flex_shrink: 0.0, ..Default::default() },
     );
-    let crumb = build_vp_breadcrumb(tree, state);
+    let crumb = build_vp_breadcrumb(tree, state, w);
     tree.add_child(wrap, crumb);
     let brush_h = if tile_brush::visible(state) { tile_brush::HEIGHT } else { 0.0 };
     let tools_h = if w < SCENE_STACKED_W { 84.0 } else if w < SCENE_COMPACT_W || brush_h > 0.0 { 48.0 } else { 0.0 };
@@ -186,8 +186,19 @@ fn build_no_camera_warning(tree: &mut UiTree, state: &EditorState, width: f32, p
     warning
 }
 
-fn build_vp_breadcrumb(tree: &mut UiTree, state: &EditorState) -> UiNodeId {
+fn build_vp_breadcrumb(tree: &mut UiTree, state: &EditorState, width: f32) -> UiNodeId {
     let crumb = kit::row(tree, "SceneBreadcrumb", CRUMB_H, 5.0, [14.0, 8.0]);
+    let path = if state.scene_is_2d {
+        let label = if width < SCENE_STACKED_W { "● Clip" } else { "● Mask Clip" };
+        let color = if state.scene_mask_clip { crate::canvas_ops::rgba(0x3FB950FF) } else { pk::MUTED };
+        let clip = kit::text_btn(tree, state, "Btn_SceneToggleMaskClip", None, label, false, 22.0, false, state.scene_mask_clip, color);
+        let path = kit::row(tree, "SceneBreadcrumbPath", CRUMB_H, 5.0, [0.0, 0.0]);
+        let max_width = (width - tree.get(clip).unwrap().style.width.unwrap_or(88.0) - 27.0).max(0.0);
+        tree.set_style(path, UiStyle { width: Some(max_width), clip_children: true, ..tree.get(path).unwrap().style });
+        tree.add_child(crumb, path);
+        tree.add_child(crumb, clip);
+        path
+    } else { crumb };
     let segs: Vec<String> = match &state.active_scene_path {
         Some(path) => state.rel_path(path).split('/').map(str::to_owned).collect(),
         None => vec!["assets".into(), "scenes".into(), state.active_scene_name.clone()],
@@ -196,16 +207,16 @@ fn build_vp_breadcrumb(tree: &mut UiTree, state: &EditorState) -> UiNodeId {
         let last = i + 1 == segs.len();
         if i > 0 {
             let c = kit::icon(tree, format!("SceneBreadcrumb::sep{i}"), ic::CHEVRON_RIGHT, 12.0, pk::MUTED);
-            tree.add_child(crumb, c);
+            tree.add_child(path, c);
         }
         if last {
             let fi = kit::icon(tree, "SceneBreadcrumb::ic", ic::FLAME, 12.0, pk::PINK);
-            tree.add_child(crumb, fi);
+            tree.add_child(path, fi);
         }
         let dirty = if last && state.scene_dirty { "*" } else { "" };
         let label = if last { format!("{}{dirty}", s.trim_end_matches(".ron")) } else { s.clone() };
         let t = kit::text(tree, format!("SceneBreadcrumb::s{i}"), &label, 12.0, pk::TEXT, FontKind::Sans, None);
-        tree.add_child(crumb, t);
+        tree.add_child(path, t);
     }
     crumb
 }

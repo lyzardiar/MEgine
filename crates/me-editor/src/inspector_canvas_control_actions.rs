@@ -1,0 +1,350 @@
+//! Canvas control Inspector commands, validation and atomic scene operations.
+
+use crate::canvas_ops::{canvas_ancestor, edit_op, input_text_area, input_text_node, scroll_content};
+use crate::menu_engine::{MenuEntry, item, item_ex};
+use crate::state::{EditorState, FocusPanel, FocusedInput, OpenMenu};
+use me_app::App;
+use me_base::Vec2;
+use me_ecs::{Entity, ParentEntity, World};
+use me_scene::transaction::{CanvasComponentEdit as Edit, CanvasEntityTarget, CanvasSpawnParent as Parent};
+use me_scene::{CanvasBindingError, CanvasBindingSlot as Slot, InputContentType, InputLineType, InputTextBinding, RectMask2D, RectTransform, SceneName, SceneOp, ScrollMovementType, ScrollRect, TransactionBatch, UiInputField, UiText};
+use me_ui::icons::lucide as ic;
+use me_ui::rect_layout::CanvasRect;
+use me_ui::scroll_math::{ScrollBounds, ScrollMovement};
+use me_ui_bridge::CanvasFrame;
+
+#[derive(Clone, Copy, Eq, PartialEq)]
+pub(crate) enum Control { Mask, Scroll, Input }
+impl Control {
+    pub const ALL: [Self; 3] = [Self::Mask, Self::Scroll, Self::Input];
+    pub fn title(self) -> &'static str { match self { Self::Mask => "Rect Mask 2D", Self::Scroll => "Scroll Rect", Self::Input => "Input Field" } }
+    pub fn key(self) -> &'static str { match self { Self::Mask => "RectMask2D", Self::Scroll => "ScrollRect", Self::Input => "UiInputField" } }
+    pub fn fold_id(self) -> &'static str { match self { Self::Mask => "Fold_RectMask2D", Self::Scroll => "Fold_ScrollRect", Self::Input => "Fold_UiInputField" } }
+    pub fn add_id(self) -> &'static str { match self { Self::Mask => "AddComp_RectMask2D", Self::Scroll => "AddComp_ScrollRect", Self::Input => "AddComp_UiInputField" } }
+    pub fn icon(self) -> char { match self { Self::Mask => ic::SQUARE_DASHED, Self::Scroll => ic::LAYOUT_GRID, Self::Input => ic::FILE_TEXT } }
+    pub fn present(self, world: &World, e: Entity) -> bool {
+        match self { Self::Mask => world.get::<RectMask2D>(e).is_some(), Self::Scroll => world.get::<ScrollRect>(e).is_some(), Self::Input => world.get::<UiInputField>(e).is_some() }
+    }
+    fn edit(self, world: &World, e: Entity, remove: bool) -> Edit {
+        match self {
+            Self::Mask => Edit::RectMask2D((!remove).then(RectMask2D::default)),
+            Self::Scroll => Edit::ScrollRect((!remove).then(|| {
+                let mut value = ScrollRect::default();
+                if let Some(old) = world.get::<ScrollRect>(e) { value.viewport = old.viewport; value.content = old.content; }
+                value
+            })),
+            Self::Input => Edit::InputField((!remove).then(|| {
+                let mut value = UiInputField::default();
+                if let Some(old) = world.get::<UiInputField>(e) { value.text_entity = old.text_entity; value.placeholder_entity = old.placeholder_entity; }
+                value
+            })),
+        }
+    }
+}
+
+pub(crate) const PADDING: [&str; 4] = ["Input_MaskPadLeft", "Input_MaskPadBottom", "Input_MaskPadRight", "Input_MaskPadTop"];
+pub(crate) const SOFTNESS: [&str; 2] = ["Input_MaskSoftnessX", "Input_MaskSoftnessY"];
+pub(crate) const NORM: [&str; 2] = ["Input_ScrollNormX", "Input_ScrollNormY"];
+pub(crate) const CHECKS: [&str; 6] = ["Chk_RectMaskEnabled", "Chk_ScrollEnabled", "Chk_ScrollHorizontal", "Chk_ScrollVertical", "Chk_InputInteractable", "Chk_InputReadOnly"];
+pub(crate) const SLOTS: [(Slot, &str, &str, &str); 4] = [
+    (Slot::ScrollViewport, "Slot_ScrollViewport", "Btn_ScrollPickViewport", "Btn_ScrollClearViewport"),
+    (Slot::ScrollContent, "Slot_ScrollContent", "Btn_ScrollPickContent", "Btn_ScrollClearContent"),
+    (Slot::InputText, "Slot_InputTextEntity", "Btn_InputPickText", "Btn_InputClearText"),
+    (Slot::InputPlaceholder, "Slot_InputPlaceholderEntity", "Btn_InputPickPlaceholder", "Btn_InputClearPlaceholder"),
+];
+const LINES: [InputLineType; 3] = [InputLineType::SingleLine, InputLineType::MultiLineSubmit, InputLineType::MultiLineNewline];
+const TYPES: [InputContentType; 4] = [InputContentType::Standard, InputContentType::IntegerNumber, InputContentType::DecimalNumber, InputContentType::Password];
+pub(crate) const ENUMS: [(&str, &[&str]); 5] = [
+    ("Drop_ScrollMovementType", &["Clamped", "Unrestricted"]), ("Drop_FieldLineType", &["Single Line", "MultiLine Submit", "MultiLine Newline"]),
+    ("Drop_FieldContentType", &["Standard", "Integer Number", "Decimal Number", "Password"]),
+    ("List_InputOnValueChanged", &["None", "Sync Text", "Script Callback"]), ("List_InputOnSubmit", &["None", "Sync Text", "Script Callback"]),
+];
+
+pub(crate) fn normalized_text(input: &UiInputField, text: &str) -> String {
+    use me_ui::text_edit::{InputContentType as Content, InputLineType as Line, TextEditOptions};
+    TextEditOptions { character_limit: input.character_limit, read_only: false,
+        line_type: match input.line_type { InputLineType::SingleLine => Line::SingleLine, InputLineType::MultiLineSubmit => Line::MultiLineSubmit, InputLineType::MultiLineNewline => Line::MultiLineNewline },
+        content_type: match input.content_type { InputContentType::Standard => Content::Standard, InputContentType::IntegerNumber => Content::IntegerNumber, InputContentType::DecimalNumber => Content::DecimalNumber, InputContentType::Password => Content::Password },
+    }.normalize(text)
+}
+
+pub(crate) fn frame(app: &mut App) -> CanvasFrame {
+    let view = app.world.get_resource::<me_ui_bridge::CanvasRuntime>().and_then(|runtime| runtime.frame().view())
+        .unwrap_or_else(|| me_ui_bridge::CanvasView::new(0, crate::game_input::canvas_viewport([1920.0, 1080.0], [1920, 1080]), None));
+    me_ui_bridge::layout_frame(&mut app.world, view)
+}
+
+pub(crate) struct Geometry { pub viewport: Entity, pub content: Entity, pub view: CanvasRect, pub bounds: CanvasRect, pub parent_from_view: me_base::Mat3 }
+impl Geometry {
+    pub fn measure(frame: &CanvasFrame, world: &World, owner: Entity) -> Option<Self> {
+        let viewport = Slot::ScrollViewport.resolve(world, owner).ok()?;
+        let content = Slot::ScrollContent.resolve(world, owner).ok()?;
+        let v = frame.node(viewport)?;
+        let c = frame.node(content)?;
+        let view_from_content = v.plane_from_local.try_inverse()? * c.plane_from_local;
+        let points = crate::rect_tool_projection::corners(c.local_rect).map(|p| view_from_content.transform_point2(p.into()));
+        let bounds = CanvasRect { min: points.into_iter().reduce(Vec2::min)?.to_array(), max: points.into_iter().reduce(Vec2::max)?.to_array() };
+        Some(Self { viewport, content, view: v.local_rect, bounds, parent_from_view: c.plane_from_parent.try_inverse()? * v.plane_from_local })
+    }
+    pub fn math(&self, axes: [bool; 2], mode: ScrollMovementType) -> ScrollBounds {
+        ScrollBounds::new(self.view, self.bounds, axes, if mode == ScrollMovementType::Clamped { ScrollMovement::Clamped } else { ScrollMovement::Unrestricted })
+    }
+}
+
+fn commit(state: &mut EditorState, app: &mut App, label: &str, ops: Vec<SceneOp>) {
+    if !ops.is_empty() && state.commit_tx(app, TransactionBatch { label: label.into(), ops }).is_some() { state.status_message = label.into(); }
+}
+
+fn apply(state: &mut EditorState, app: &mut App, e: Entity, label: &str, edit: Edit, move_content: Option<bool>) {
+    let ops = edit_ops(app, e, edit, move_content);
+    commit(state, app, label, ops);
+}
+
+fn edit_ops(app: &mut App, e: Entity, edit: Edit, move_content: Option<bool>) -> Vec<SceneOp> {
+    let mut ops = Vec::new();
+    let edit = match edit {
+        Edit::InputField(Some(input)) => {
+            if let Ok(target) = Slot::InputText.resolve(&app.world, e)
+                && let Some(mut text) = app.world.get::<UiText>(target).cloned()
+                && text.text != input.text {
+                text.text.clone_from(&input.text);
+                ops.push(edit_op(target, Edit::Text(Some(text))));
+            }
+            Edit::InputField(Some(input))
+        }
+        Edit::ScrollRect(Some(mut scroll)) if move_content.is_some() => {
+            let frame = frame(app);
+            if let Some(geo) = Geometry::measure(&frame, &app.world, e) {
+                let math = geo.math([scroll.horizontal, scroll.vertical], scroll.movement_type);
+                let overflow = math.overflow();
+                let jump = move_content == Some(true);
+                if jump {
+                    for i in 0..2 {
+                        if overflow[i] <= 0.0 { scroll.normalized_position[i] = i as f32; }
+                        else if scroll.movement_type == ScrollMovementType::Clamped { scroll.normalized_position[i] = scroll.normalized_position[i].clamp(0.0, 1.0); }
+                    }
+                } else { scroll.normalized_position = math.normalized_position().to_array(); }
+                let delta = if jump { math.delta_to_normalized(scroll.normalized_position.into()) } else { math.clamp_delta(Vec2::ZERO) };
+                if let Some(mut rect) = app.world.get::<RectTransform>(geo.content).copied() {
+                    let pos = Vec2::from_array(rect.anchored_position);
+                    let next = pos + geo.parent_from_view.transform_vector2(delta);
+                    if next.is_finite() && next != pos {
+                        rect.anchored_position = next.to_array();
+                        ops.push(edit_op(geo.content, Edit::Rect(Some(rect))));
+                    }
+                }
+            }
+            Edit::ScrollRect(Some(scroll))
+        }
+        other => other,
+    };
+    ops.push(edit_op(e, edit));
+    ops
+}
+
+pub(crate) fn is_field(id: &str) -> bool {
+    PADDING.contains(&id) || SOFTNESS.contains(&id) || NORM.contains(&id) || matches!(id, "Input_ScrollSensitivity" | "Input_ScrollDragThreshold" | "Input_FieldInitialText" | "Input_FieldCharLimit") || id.starts_with("Input_InputEvent")
+}
+fn number(text: &str) -> Option<f32> { text.trim().parse::<f32>().ok().filter(|n| n.is_finite()) }
+pub(crate) fn valid_draft(id: &str, text: &str) -> bool {
+    !is_field(id) || id == "Input_FieldInitialText" || id.starts_with("Input_InputEvent")
+        || if unsigned(id) { text.trim().parse::<i64>().is_ok() } else { number(text).is_some() }
+}
+fn unsigned(id: &str) -> bool { SOFTNESS.contains(&id) || id == "Input_FieldCharLimit" }
+pub(crate) fn step(id: &str) -> Option<f32> {
+    if PADDING.contains(&id) || unsigned(id) || id == "Input_ScrollSensitivity" { Some(1.0) }
+    else if id == "Input_ScrollDragThreshold" { Some(0.5) } else if NORM.contains(&id) { Some(0.01) } else { None }
+}
+pub(crate) fn value(world: &World, e: Entity, id: &str) -> Option<String> {
+    if let Some(i) = PADDING.iter().position(|&key| key == id) { return Some(format!("{:.1}", world.get::<RectMask2D>(e)?.padding[i])); }
+    if let Some(i) = SOFTNESS.iter().position(|&key| key == id) { return Some(world.get::<RectMask2D>(e)?.softness[i].to_string()); }
+    if let Some(i) = NORM.iter().position(|&key| key == id) { return Some(format!("{:.2}", world.get::<ScrollRect>(e)?.normalized_position[i])); }
+    Some(match id {
+        "Input_ScrollSensitivity" => world.get::<ScrollRect>(e)?.scroll_sensitivity.to_string(),
+        "Input_ScrollDragThreshold" => world.get::<ScrollRect>(e)?.drag_threshold_px.to_string(),
+        "Input_FieldInitialText" => world.get::<UiInputField>(e)?.text.clone(),
+        "Input_FieldCharLimit" => world.get::<UiInputField>(e)?.character_limit.to_string(),
+        _ => {
+            let (binding, part) = event_field(world.get::<UiInputField>(e)?, id)?;
+            match binding { InputTextBinding::SyncText { target_name, prefix } => if part == "Prefix" { prefix.clone() } else { target_name.clone() },
+                InputTextBinding::ScriptCallback { fn_name } => fn_name.clone(), InputTextBinding::None => return None }
+        }
+    })
+}
+fn event_field<'i, 's>(input: &'i UiInputField, id: &'s str) -> Option<(&'i InputTextBinding, &'s str)> {
+    let (event, part) = id.strip_prefix("Input_InputEvent")?.split_once('_')?;
+    Some((if event == "Submit" { &input.on_submit } else { &input.on_value_changed }, part))
+}
+
+pub(crate) fn edit_field(state: &mut EditorState, app: &mut App, e: Entity, id: &str, text: &str) -> bool {
+    if !is_field(id) { return false; }
+    if !valid_draft(id, text) {
+        state.canvas_controls.flash = Some((e, id.into(), std::time::Instant::now()));
+        return true;
+    }
+    if let Some((label, edit, movement)) = field_change(&app.world, e, id, text) { apply(state, app, e, label, edit, movement); }
+    true
+}
+
+fn field_change(world: &World, e: Entity, id: &str, text: &str) -> Option<(&'static str, Edit, Option<bool>)> {
+    let float = || number(text).unwrap_or_default();
+    let int = |max| text.trim().parse::<i64>().unwrap_or_default().clamp(0, max) as u32;
+    if let Some(mut mask) = world.get::<RectMask2D>(e).copied() {
+        let old = mask;
+        if let Some(i) = PADDING.iter().position(|&key| key == id) { mask.padding[i] = (float().clamp(-10000.0, 10000.0) * 10.0).round() / 10.0; }
+        if let Some(i) = SOFTNESS.iter().position(|&key| key == id) { mask.softness[i] = int(1024); }
+        if old != mask { return Some(("Edit Rect Mask 2D", Edit::RectMask2D(Some(mask)), None)); }
+    }
+    if let Some(mut scroll) = world.get::<ScrollRect>(e).copied() {
+        let old = scroll;
+        match id {
+            "Input_ScrollSensitivity" => scroll.scroll_sensitivity = float().clamp(0.0, 500.0),
+            "Input_ScrollDragThreshold" => scroll.drag_threshold_px = float().clamp(1.0, 64.0),
+            _ => if let Some(i) = NORM.iter().position(|&key| key == id) { scroll.normalized_position[i] = float(); },
+        }
+        if scroll != old { return Some(("Edit Scroll Rect", Edit::ScrollRect(Some(scroll)), NORM.contains(&id).then_some(true))); }
+    }
+    if let Some(mut input) = world.get::<UiInputField>(e).cloned() {
+        let old = input.clone();
+        match id {
+            "Input_FieldInitialText" => input.text = normalized_text(&input, text),
+            "Input_FieldCharLimit" => input.character_limit = int(4096),
+            _ => if let Some((_, part)) = event_field(&input, id) {
+                let binding = if id.starts_with("Input_InputEventSubmit") { &mut input.on_submit } else { &mut input.on_value_changed };
+                match binding { InputTextBinding::SyncText { target_name, prefix } => *if part == "Prefix" { prefix } else { target_name } = text.into(),
+                    InputTextBinding::ScriptCallback { fn_name } => *fn_name = text.into(), InputTextBinding::None => {} }
+            },
+        }
+        if input != old { return Some(("Edit Input Field", Edit::InputField(Some(input)), None)); }
+    }
+    None
+}
+
+pub(crate) fn is_descendant(world: &World, mut e: Entity, root: Entity) -> bool {
+    for _ in 0..world.entities().len() {
+        if e == root { return true; }
+        let Some(parent) = world.get::<ParentEntity>(e) else { break; };
+        e = parent.0;
+    }
+    false
+}
+
+pub(crate) fn slot_by_id(id: &str) -> Option<Slot> { SLOTS.iter().find(|(_, key, _, _)| *key == id).map(|s| s.0) }
+pub(crate) fn validate(world: &World, e: Entity, slot: Slot, target: Entity) -> Result<(), &'static str> {
+    let root = canvas_ancestor(world, e).ok_or("Host has no Canvas")?;
+    if canvas_ancestor(world, target) != Some(root) { return Err("Target is outside this Canvas"); }
+    if matches!(slot, Slot::ScrollViewport | Slot::ScrollContent) && world.get::<RectTransform>(target).is_none() { return Err("Target has no RectTransform"); }
+    if slot == Slot::ScrollViewport && let Some(content) = Slot::ScrollContent.binding(world, e).and_then(|b| b.resolve(world))
+        && target != e && is_descendant(world, target, content) { return Err("Viewport would create a cycle with Content"); }
+    if slot.validate_target(world, e, target).is_err() {
+        return Err(match slot {
+            Slot::ScrollViewport => "Viewport must be the host or a descendant",
+            Slot::ScrollContent => "Content must be a strict descendant of effective Viewport",
+            _ => "Target requires a UiText on the host or its descendant",
+        });
+    }
+    let other = match slot { Slot::InputText => Some(Slot::InputPlaceholder), Slot::InputPlaceholder => Some(Slot::InputText), _ => None };
+    if other.is_some_and(|other| other.resolve(world, e) == Ok(target)) { return Err("This text is bound to the other input slot"); }
+    Ok(())
+}
+fn bind_op(owner: Entity, slot: Slot, target: Option<CanvasEntityTarget>) -> SceneOp {
+    SceneOp::BindCanvasControl { owner: CanvasEntityTarget::Existing(owner), slot, target }
+}
+pub(crate) fn drop_entity(state: &mut EditorState, app: &mut App, hit: &str, target: Entity) -> bool {
+    let Some(slot) = slot_by_id(hit) else { return false };
+    if let Some(owner) = state.inspected_entity() { bind(state, app, owner, slot, Some(target)); }
+    true
+}
+fn bind(state: &mut EditorState, app: &mut App, e: Entity, slot: Slot, target: Option<Entity>) {
+    if let Some(target) = target && let Err(reason) = validate(&app.world, e, slot, target) { state.status_message = reason.into(); return; }
+    let prev = slot.binding(&app.world, e);
+    if prev.is_none() || prev == Some(me_scene::RuntimeCanvasEntityBinding::Unassigned) && target.is_none()
+        || target.is_some() && prev.and_then(|v| v.target()) == target { return; }
+    let mut ops = vec![bind_op(e, slot, target.map(CanvasEntityTarget::Existing))];
+    if slot == Slot::InputText && let Some(target) = target && let Some(mut text) = app.world.get::<UiText>(target).cloned()
+        && let Some(input) = app.world.get::<UiInputField>(e) && text.text != input.text {
+        text.text.clone_from(&input.text); ops.push(edit_op(target, Edit::Text(Some(text))));
+    }
+    commit(state, app, "Updated Canvas binding", ops);
+}
+
+pub(crate) fn candidates(world: &World, owner: Entity, slot: Slot) -> Vec<Entity> {
+    let mut entities = world.archetypes().iter().flat_map(|a| a.entities()).map(|e| e.id())
+        .filter(|&e| validate(world, owner, slot, e).is_ok()).collect::<Vec<_>>();
+    entities.sort_by_key(|&e| crate::canvas_ops::order_key(world, e));
+    entities
+}
+pub(crate) fn reparent_target(world: &World, owner: Entity) -> Option<(Entity, Entity)> {
+    let view = Slot::ScrollViewport.resolve(world, owner).ok()?;
+    let content = Slot::ScrollContent.binding(world, owner)?.resolve(world)?;
+    (world.get::<RectTransform>(content).is_some() && !is_descendant(world, view, content)
+        && !is_descendant(world, owner, content) && world.get::<me_scene::UiCanvas>(content).is_none()).then_some((view, content))
+}
+
+pub(crate) fn path(world: &World, mut e: Entity) -> String {
+    let id = match me_scene::RuntimeCanvasEntityBinding::bind_in_world(world, e).status(world) {
+        me_scene::CanvasEntityBinding::Entity(id) => id, _ => e.to_bits(),
+    };
+    let mut names = Vec::new();
+    for _ in 0..world.entities().len() {
+        names.push(world.get::<SceneName>(e).map_or("Object", |n| n.0.as_str()));
+        let Some(parent) = world.get::<ParentEntity>(e) else { break; };
+        e = parent.0;
+    }
+    names.reverse();
+    format!("{} #{id}", names.join("/"))
+}
+
+pub(crate) fn picker_entries(state: &EditorState, app: &App, id: &str) -> Option<Vec<MenuEntry>> {
+    for kind in Control::ALL {
+        if id == format!("Menu_{}", kind.key()) {
+            let owner = state.inspected_entity()?;
+            let present: Vec<_> = state.canvas_controls.order(owner).into_iter().filter(|c| c.present(&app.world, owner)).collect();
+            let index = present.iter().position(|c| *c == kind)?;
+            return Some([("Reset", "Reset", true), ("MoveUp", "Move Up", index > 0), ("MoveDown", "Move Down", index + 1 < present.len()), ("Remove", "Remove Component", true)].into_iter().map(|(key, label, enabled)| {
+                item_ex(format!("CanvasControl_{key}_{}", kind.key()), None, label, "", enabled, false)
+            }).collect());
+        }
+    }
+    if let Some((_, labels)) = ENUMS.iter().find(|(key, _)| *key == id) {
+        return Some(labels.iter().enumerate().map(|(i, label)| item(format!("CanvasControlPick_{id}_{i}"), None, *label, "")).collect());
+    }
+    let slot = SLOTS.iter().find(|(_, _, pick, _)| *pick == id)?.0;
+    let owner = state.inspected_entity()?;
+    let page = state.canvas_picker_page;
+    let list = candidates(&app.world, owner, slot);
+    let mut out = list.iter().skip(page * 12).take(12).map(|&e| item(format!("CanvasControlPick_{id}_{}", e.to_bits()), None, path(&app.world, e), "")).collect::<Vec<_>>();
+    if out.is_empty() { out.push(item_ex("CanvasControlNoTargets", None, "No valid targets", "", false, false)); }
+    if page > 0 { out.push(item("CanvasPickerPrevious", None, "Previous", "")); }
+    if list.len() > (page + 1) * 12 { out.push(item("CanvasPickerNext", None, "Next", "")); }
+    Some(out)
+}
+
+mod command;
+mod drag;
+pub(crate) use command::{first_content, handle, inspector_key};
+pub(crate) use drag::FieldDrag;
+
+pub(crate) fn issue(error: CanvasBindingError) -> String {
+    match error { CanvasBindingError::Missing(id) => format!("! Missing (Entity #{id})"), CanvasBindingError::Unassigned => "Unassigned".into(), _ => "Invalid binding".into() }
+}
+
+pub(crate) fn axis_editable(state: &EditorState, world: &World, e: Entity, id: &str) -> bool {
+    NORM.iter().position(|&field| field == id).is_none_or(|i| {
+        state.canvas_controls.frame.borrow().as_ref().and_then(|frame| Geometry::measure(frame, world, e))
+            .is_some_and(|g| g.math([true; 2], ScrollMovementType::Clamped).overflow()[i] > 0.0)
+    })
+}
+
+pub(crate) fn start_field(state: &mut EditorState, app: &App, e: Entity, id: &str) {
+    if axis_editable(state, &app.world, e, id) && let Some(value) = value(&app.world, e, id) {
+        state.focus_panel = FocusPanel::Inspector;
+        state.focused_input = FocusedInput::InspectorCanvas;
+        state.numeric_field = Some(id.into());
+        state.numeric_draft = value;
+        state.canvas_replace_draft = step(id).is_some();
+    }
+}
+
+#[cfg(test)]
+mod tests;

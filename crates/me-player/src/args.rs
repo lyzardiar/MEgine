@@ -6,6 +6,7 @@ pub const USAGE: &str = "\
 Usage: me-player [--project DIR] [--scene PATH] [--width PIXELS] [--height PIXELS]
                  [--headless-capture [PNG]] [--frame-debug-capture DIR [--replay-step N] [--no-gpu-timestamps]]
                  [--frames N] [[--simulate-click X,Y]... | --canvas-event-script RON]
+       me-player --project DIR --nographics --out DIR [--frames N] [--canvas-event-script RON]
 Relative scene paths start at --project (default: current directory).
 Capture and event script paths are relative to the current directory.
 Capture advances N fixed steps (default: 1, 0 captures the initial state).
@@ -22,6 +23,7 @@ pub struct Options {
     pub frame_debug_capture: Option<PathBuf>,
     pub replay_step: Option<u32>,
     pub no_gpu_timestamps: bool,
+    pub nographics: bool,
     pub hub_result: Option<PathBuf>,
     pub frames: u32,
     pub clicks: Vec<Vec2>,
@@ -39,6 +41,7 @@ impl Options {
             frame_debug_capture: None,
             replay_step: None,
             no_gpu_timestamps: false,
+            nographics: false,
             hub_result: None,
             frames: 1,
             clicks: Vec::new(),
@@ -46,6 +49,7 @@ impl Options {
         };
         let mut frames = None;
         let mut args = args.into_iter().peekable();
+        let mut output_dir: Option<PathBuf> = None;
         while let Some(flag) = args.next() {
             let flag = flag.to_str().ok_or_else(|| format!("invalid option {flag:?}"))?;
             let mut value = || {
@@ -71,10 +75,19 @@ impl Options {
                 }
                 "--replay-step" => options.replay_step = Some(unsigned_integer(value()?, flag)?),
                 "--no-gpu-timestamps" => options.no_gpu_timestamps = true,
+                "--nographics" => options.nographics = true,
+                "--out" => output_dir = Some(value()?.into()),
                 "--simulate-click" => options.clicks.push(click_position(value()?)?),
                 "--canvas-event-script" => options.event_script = Some(value()?.into()),
                 _ => return Err(format!("unknown option {flag}")),
             }
+        }
+        match (options.nographics, output_dir) {
+            (true, Some(dir)) if options.capture.is_none() => options.capture = Some(dir.join("player.png")),
+            (true, Some(_)) => return Err("--nographics --out conflicts with --headless-capture".into()),
+            (true, None) => return Err("--nographics requires --out DIR".into()),
+            (false, Some(_)) => return Err("--out requires --nographics".into()),
+            (false, None) => {}
         }
         if options.frame_debug_capture.is_none() {
             if options.replay_step.is_some() { return Err("--replay-step requires --frame-debug-capture".into()); }

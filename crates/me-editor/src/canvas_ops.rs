@@ -218,6 +218,71 @@ impl EditorState {
         }
     }
 
+    pub(crate) fn canvas_control_menu(&mut self, app: &mut App, command: &str) -> bool {
+        match command {
+            "Menu_CreateUiScrollView" | "Menu_CreateUiInputField" => {
+                self.scene_ctx_point_2d.take();
+                self.create_canvas_control(app, command == "Menu_CreateUiScrollView");
+            }
+            "Btn_SceneToggleMaskClip" => self.scene_mask_clip = !self.scene_mask_clip,
+            _ => return false,
+        }
+        true
+    }
+
+    fn create_canvas_control(&mut self, app: &mut App, scroll: bool) {
+        use me_scene::{CanvasBindingSlot as Slot, RectMask2D, SceneName, ScrollRect, UiInputField};
+        use me_scene::transaction::CanvasEntityTarget::Spawned;
+        let world = &app.world;
+        let mut records = Vec::new();
+        let existing_parent = self.selected.filter(|&e| canvas_ancestor(world, e).is_some()).or_else(|| active_canvas(app));
+        let parent = existing_parent.map_or_else(|| {
+            records.push(root_canvas(world));
+            Parent::Earlier(0)
+        }, Parent::Existing);
+        // The editor host routes Canvas events globally. The authored root keeps the template hierarchy explicit.
+        if !world.archetypes().iter().flat_map(|a| a.entities()).any(|entry| {
+            let e = entry.id();
+            parent_of(world, e).is_none() && world.get::<SceneName>(e).is_some_and(|name| name.0 == "EventSystem")
+        }) {
+            records.push(CanvasSpawn { name: "EventSystem".into(), sibling_index: next_sibling(world, None).saturating_add(u32::from(existing_parent.is_none())), ..Default::default() });
+        }
+        let owner = records.len();
+        let title = if scroll { "Scroll View" } else { "InputField" };
+        let (size, color, control) = if scroll {
+            ([240.0, 180.0], rgba(0x1B1F27D9), Edit::ScrollRect(Some(ScrollRect::default())))
+        } else {
+            ([220.0, 36.0], rgba(0x14171CF2), Edit::InputField(Some(UiInputField::default())))
+        };
+        records.push(control_node(title, parent, RectTransform { size_delta: size, ..Default::default() }, vec![Edit::Image(Some(UiImage { color, ..Default::default() })), control]));
+        records[owner].sibling_index = existing_parent.map_or(0, |e| next_sibling(world, Some(e)));
+        let mut bindings = Vec::new();
+        if scroll {
+            records.push(control_node("Viewport", Parent::Earlier(owner), stretch_rect(), vec![Edit::RectMask2D(Some(RectMask2D::default()))]));
+            records.push(scroll_content(Parent::Earlier(owner + 1)));
+            bindings.extend([(Slot::ScrollViewport, owner + 1), (Slot::ScrollContent, owner + 2)]);
+        } else {
+            records.push(input_text_area(Parent::Earlier(owner)));
+            records.push(input_text_node(Parent::Earlier(owner + 1), true, ""));
+            records.push(input_text_node(Parent::Earlier(owner + 1), false, ""));
+            bindings.extend([(Slot::InputPlaceholder, owner + 2), (Slot::InputText, owner + 3)]);
+        }
+        let mut ops = vec![SceneOp::SpawnCanvas(records)];
+        ops.extend(bindings.into_iter().map(|(slot, target)| SceneOp::BindCanvasControl { owner: Spawned(owner), slot, target: Some(Spawned(target)) }));
+        if let Some(entities) = self.commit_tx(app, TransactionBatch { label: format!("Create {title}"), ops }) {
+            let entity = entities[owner];
+            let mut ancestor = Some(entity);
+            while let Some(e) = ancestor {
+                self.collapsed_nodes.remove(&e.to_bits());
+                ancestor = parent_of(&app.world, e);
+            }
+            self.collapsed_nodes.remove(&entities[owner + 1].to_bits());
+            self.collapsed_nodes.remove(&crate::panels::SCENE_ROOT_KEY);
+            self.select_entity(Some(entity), app);
+            self.set_rect_tool(true);
+        }
+    }
+
     pub(crate) fn attach_orphan_to_canvas(&mut self, app: &mut App, entity: Entity) {
         let parent = active_canvas(app).or_else(|| {
             self.create_canvas_object(app, "Canvas", None, None, None);
@@ -261,6 +326,33 @@ impl EditorState {
         }
         if !ops.is_empty() { self.commit_tx(app, TransactionBatch { label: "Reorder Siblings".into(), ops }); }
     }
+}
+
+pub(crate) fn rgba(hex: u32) -> [f32; 4] {
+    [24, 16, 8, 0].map(|shift| ((hex >> shift) & 255) as f32 / 255.0)
+}
+
+fn control_node(name: &str, parent: Parent, rect: RectTransform, mut components: Vec<Edit>) -> CanvasSpawn {
+    components.insert(0, Edit::Rect(Some(rect)));
+    CanvasSpawn { name: name.into(), parent: Some(parent), layer: 5, components, ..Default::default() }
+}
+
+pub(crate) fn scroll_content(parent: Parent) -> CanvasSpawn {
+    let rect = RectTransform { anchor_min: [0.0, 1.0], anchor_max: [1.0, 1.0], pivot: [0.5, 1.0], size_delta: [0.0, 300.0], ..Default::default() };
+    control_node("Content", parent, rect, vec![])
+}
+
+pub(crate) fn input_text_area(parent: Parent) -> CanvasSpawn {
+    let rect = RectTransform { size_delta: [-20.0, -12.0], ..stretch_rect() };
+    control_node("Text Area", parent, rect, vec![Edit::RectMask2D(Some(me_scene::RectMask2D::default()))])
+}
+
+pub(crate) fn input_text_node(parent: Parent, placeholder: bool, value: &str) -> CanvasSpawn {
+    let (name, text, color) = if placeholder { ("Placeholder", "Enter text...", rgba(0x8B949ECC)) } else { ("Text", value, rgba(0xE6EDF3FF)) };
+    let text = UiText { text: text.into(), color, font_size: 16.0, raycast_target: false, ..Default::default() };
+    let mut node = control_node(name, parent, stretch_rect(), vec![Edit::Text(Some(text))]);
+    node.sibling_index = u32::from(!placeholder);
+    node
 }
 
 pub(crate) fn edit_op(entity: Entity, component: Edit) -> SceneOp {

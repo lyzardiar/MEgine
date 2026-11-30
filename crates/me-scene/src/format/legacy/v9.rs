@@ -1,0 +1,140 @@
+//! MSCENE09 archive from the Tilemap release. Preserve field and variant order.
+
+use super::super::{EntityRecord, SceneAsset, SceneFormatError, SerializedGrid2D, SerializedGridLayout2D, SerializedTileCell, SerializedTileChunk, SerializedTileRef, SerializedTilemap};
+use super::common::{ButtonV4, DirLightRecord, MeshRecord, PointLightRecord, ScalerV4, TextV4};
+use super::v4::{CameraV4, ImageV4, SpriteV4};
+use super::v5::{CanvasV5, RectV5};
+use super::v6::{ColliderV6, PhysicsSettingsV6, RigidBodyV6, TilemapColliderV6};
+use super::v7::AnimationPlayerV7;
+use super::v8::{UiLayoutElementV8, UiLayoutGroupV8};
+use me_base::AssetGuid;
+use me_physics::PhysicsSettings2D;
+use rkyv::{Archive, Deserialize};
+
+#[derive(Archive, Deserialize)]
+enum GridLayoutV9 {
+    Rectangular,
+}
+
+#[derive(Archive, Deserialize)]
+struct GridV9 {
+    layout: GridLayoutV9,
+    cell_size: [f32; 2],
+}
+
+impl From<GridV9> for SerializedGrid2D {
+    fn from(grid: GridV9) -> Self {
+        let layout = match grid.layout { GridLayoutV9::Rectangular => SerializedGridLayout2D::Rectangular };
+        Self { layout, cell_size: grid.cell_size }
+    }
+}
+
+#[derive(Archive, Deserialize)]
+struct TileRefV9 {
+    tile_guid: [u8; 16],
+    tile_path: String,
+}
+
+#[derive(Archive, Deserialize)]
+struct TileCellV9 {
+    index: u8,
+    tile_index: u32,
+}
+
+#[derive(Archive, Deserialize)]
+struct TileChunkV9 {
+    coord: [i32; 2],
+    cells: Vec<TileCellV9>,
+}
+
+#[derive(Archive, Deserialize)]
+struct TilemapV9 {
+    enabled: bool,
+    sorting_layer: String,
+    order_in_layer: i32,
+    color: [f32; 4],
+    tiles: Vec<TileRefV9>,
+    chunks: Vec<TileChunkV9>,
+}
+
+impl From<TilemapV9> for SerializedTilemap {
+    fn from(map: TilemapV9) -> Self {
+        Self {
+            enabled: map.enabled, sorting_layer: map.sorting_layer, order_in_layer: map.order_in_layer, color: map.color,
+            tiles: map.tiles.into_iter().map(|tile| SerializedTileRef { tile_guid: AssetGuid(tile.tile_guid), tile_path: tile.tile_path }).collect(),
+            chunks: map.chunks.into_iter().map(|chunk| SerializedTileChunk {
+                coord: chunk.coord,
+                cells: chunk.cells.into_iter().map(|cell| SerializedTileCell { index: cell.index, tile_index: cell.tile_index }).collect(),
+            }).collect(),
+        }
+    }
+}
+
+#[derive(Archive, Deserialize)]
+struct EntityV9 {
+    stable_id: u64,
+    name: String,
+    tag: String,
+    active: bool,
+    layer: u8,
+    is_static: bool,
+    parent_id: Option<u64>,
+    sibling_index: u32,
+    translation: [f32; 3],
+    rotation: [f32; 4],
+    scale: [f32; 3],
+    mesh: Option<MeshRecord>,
+    camera: Option<CameraV4>,
+    dir_light: Option<DirLightRecord>,
+    point_light: Option<PointLightRecord>,
+    sprite: Option<SpriteV4>,
+    rect_transform: Option<RectV5>,
+    ui_canvas: Option<CanvasV5>,
+    canvas_scaler: Option<ScalerV4>,
+    ui_image: Option<ImageV4>,
+    ui_text: Option<TextV4>,
+    ui_button: Option<ButtonV4>,
+    rigid_body_2d: Option<RigidBodyV6>,
+    collider_2d: Option<ColliderV6>,
+    tilemap_collider_2d: Option<TilemapColliderV6>,
+    animation_player_2d: Option<AnimationPlayerV7>,
+    layout_group: Option<UiLayoutGroupV8>,
+    layout_element: Option<UiLayoutElementV8>,
+    grid_2d: Option<GridV9>,
+    tilemap: Option<TilemapV9>,
+}
+
+impl From<EntityV9> for EntityRecord {
+    fn from(entity: EntityV9) -> Self {
+        Self {
+            stable_id: entity.stable_id, name: entity.name, tag: entity.tag, active: entity.active, layer: entity.layer,
+            is_static: entity.is_static, parent_id: entity.parent_id, sibling_index: entity.sibling_index, translation: entity.translation,
+            rotation: entity.rotation, scale: entity.scale, mesh: entity.mesh.map(Into::into), camera: entity.camera.map(Into::into),
+            dir_light: entity.dir_light.map(Into::into), point_light: entity.point_light.map(Into::into), sprite: entity.sprite.map(Into::into),
+            rect_transform: entity.rect_transform.map(Into::into), ui_canvas: entity.ui_canvas.map(Into::into),
+            canvas_scaler: entity.canvas_scaler.map(Into::into), ui_image: entity.ui_image.map(Into::into), ui_text: entity.ui_text.map(Into::into),
+            ui_button: entity.ui_button.map(Into::into), rigid_body_2d: entity.rigid_body_2d.map(Into::into),
+            collider_2d: entity.collider_2d.map(Into::into), tilemap_collider_2d: entity.tilemap_collider_2d.map(Into::into),
+            animation_player_2d: entity.animation_player_2d.map(Into::into), layout_group: entity.layout_group.map(Into::into), layout_element: entity.layout_element.map(Into::into),
+            grid_2d: entity.grid_2d.map(Into::into), tilemap: entity.tilemap.map(Into::into),
+            ui_rect_mask_2d: None, ui_scroll_rect: None, ui_input_field: None,
+        }
+    }
+}
+
+#[derive(Archive, Deserialize)]
+struct SceneV9 {
+    schema_version: u32,
+    name: String,
+    physics_2d: PhysicsSettingsV6,
+    entities: Vec<EntityV9>,
+}
+
+pub(in crate::format) fn decode_bin_v9(payload: &[u8]) -> Result<SceneAsset, SceneFormatError> {
+    let scene = rkyv::from_bytes::<SceneV9, rkyv::rancor::Error>(payload).map_err(|e| SceneFormatError::Binary(e.to_string()))?;
+    if scene.schema_version != 9 { return Err(SceneFormatError::UnsupportedVersion(scene.schema_version)); }
+    Ok(SceneAsset {
+        schema_version: 9, name: scene.name, physics_2d: PhysicsSettings2D { gravity: scene.physics_2d.gravity },
+        entities: scene.entities.into_iter().map(Into::into).collect(),
+    })
+}

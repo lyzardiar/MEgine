@@ -110,6 +110,10 @@ pub fn apply_color(app: &mut App, state: &mut EditorState, rgba: [f32; 4]) {
                     }
                 }
                 Some(ColorTarget::Canvas(target)) => {
+                    if target.is_input() {
+                        set_input_color(app, state, e, target, rgba);
+                        return;
+                    }
                     if crate::timeline_2d_actions::record_color(state, &app.world, e, target, rgba) { return; }
                     target.set(&mut app.world, e, rgba);
                 }
@@ -119,6 +123,32 @@ pub fn apply_color(app: &mut App, state: &mut EditorState, rgba: [f32; 4]) {
     }
     state.scene_dirty = true;
     app.tick_edit_only();
+}
+
+pub(crate) fn begin_input_color_drag(app: &App, state: &mut EditorState) {
+    if let Some(ColorTarget::Canvas(target)) = state.color_target && target.is_input() && let Some(e) = state.inspected_entity() {
+        state.canvas_controls.color_drag = Some((e, target, target.get(&app.world, e)));
+    }
+}
+
+pub(crate) fn finish_input_color_drag(app: &mut App, state: &mut EditorState, commit: bool) -> bool {
+    let Some((e, target, before)) = state.canvas_controls.color_drag.take() else { return false; };
+    let color = target.get(&app.world, e);
+    if color != before {
+        target.set(&mut app.world, e, before);
+        if commit { set_input_color(app, state, e, target, color); }
+    }
+    true
+}
+
+fn set_input_color(app: &mut App, state: &mut EditorState, e: me_ecs::Entity, target: crate::canvas_color::CanvasColor, color: [f32; 4]) {
+    use crate::canvas_color::CanvasColor;
+    if state.canvas_controls.color_drag.is_some() {
+        target.set(&mut app.world, e, color);
+    } else if target.get(&app.world, e) != color && let Some(mut field) = app.world.get::<me_scene::UiInputField>(e).cloned() {
+        match target { CanvasColor::InputNormal => field.normal_color = color, CanvasColor::InputFocused => field.focused_color = color, _ => field.disabled_color = color }
+        crate::canvas_ops::edit_components(state, app, e, "Change Input Field Color", [me_scene::transaction::CanvasComponentEdit::InputField(Some(field))]);
+    }
 }
 
 pub fn attach_color_picker(

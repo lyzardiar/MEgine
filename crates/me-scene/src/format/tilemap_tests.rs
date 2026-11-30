@@ -62,7 +62,7 @@ fn tilemap_ron_bin_are_canonical_and_keep_scene_sidecar() {
     save_scene_bin(&bin, &scene).unwrap();
     let ron_bytes = fs::read(&ron).unwrap();
     let bin_bytes = fs::read(&bin).unwrap();
-    assert!(bin_bytes.starts_with(b"MSCENE09"));
+    assert!(bin_bytes.starts_with(SCENE_BIN_MAGIC));
     save_scene_ron(&ron, &shuffled).unwrap();
     save_scene_bin(&bin, &shuffled).unwrap();
     assert_eq!(fs::read(&ron).unwrap(), ron_bytes);
@@ -121,6 +121,18 @@ fn tilemap_rejects_invalid_archives_before_writing_or_replacing_scene() {
     assert!(try_restore_scene_snapshot(&mut world, &invalid).is_err());
     assert_eq!(world.entities().len(), original_count);
     fs::remove_file(path).unwrap();
+}
+
+#[test]
+fn tilemap_frozen_v9_matches_original_document() {
+    let frozen = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/legacy-v9.bin");
+    let source = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../assets/tilemap-grid/scenes/Main.mscene.ron");
+    assert!(fs::read(&frozen).unwrap().starts_with(binary::SCENE_BIN_MAGIC_V9));
+    let scene = load_scene_bin(&frozen).unwrap();
+    assert_eq!(scene, load_scene_ron(&source).unwrap());
+    assert!(scene.entities.iter().any(|record| record.tilemap.as_ref().is_some_and(|map| !map.chunks.is_empty())));
+    assert!(scene.entities.iter().any(|record| record.grid_2d.is_some()));
+    assert!(scene.entities.iter().all(|record| record.ui_rect_mask_2d.is_none() && record.ui_scroll_rect.is_none() && record.ui_input_field.is_none()));
 }
 
 #[test]

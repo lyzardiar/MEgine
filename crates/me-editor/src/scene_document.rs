@@ -4,7 +4,7 @@ use crate::scene_ops::reset_physics_worlds;
 use crate::state::EditorState;
 use me_app::App;
 use me_asset::{AssetMeta, ImporterKind};
-use me_scene::{SceneAsset, TransactionLog, capture_scene_snapshot, load_scene_ron, restore_scene_snapshot};
+use me_scene::{SceneAsset, TransactionLog, capture_scene_document, load_scene_ron, restore_scene_snapshot};
 use std::io::{self, Write};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -106,6 +106,7 @@ impl EditorState {
         self.scene_is_2d = false;
         self.scene_is_iso = false;
         self.rect_tool = false;
+        self.canvas_controls = Default::default();
         self.hidden_entities.clear();
         self.locked_entities.clear();
         self.collapsed_nodes.clear();
@@ -124,7 +125,7 @@ impl EditorState {
         }
         let stem = self.active_scene_name.trim_end_matches(".ron").trim_end_matches(".mscene");
         let path = self.active_scene_path.clone().unwrap_or_else(|| available_scene_path(&self.assets_root.join("scenes"), stem));
-        let mut snapshot = capture_scene_snapshot(&mut app.world, stem);
+        let mut snapshot = capture_scene_document(&mut app.world, stem);
         canonicalize_sprite_references(&self.project_root, &mut snapshot);
         let relative = self.rel_path(&path);
         match save_scene_document(&path, &relative, &snapshot) {

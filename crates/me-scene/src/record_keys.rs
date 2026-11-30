@@ -1,0 +1,51 @@
+use crate::{CanvasBindingSlot, CanvasEntityBinding, RuntimeCanvasEntityBinding, ScrollRect, UiInputField};
+use bevy_ecs::prelude::*;
+use me_ecs::LocalTransform;
+use std::collections::{HashMap, HashSet};
+
+/// Authored identity is separate from ECS handle bits used by in-memory scene commands.
+#[derive(Component, Clone, Copy, Debug)]
+pub(crate) struct SceneRecordId(pub u64);
+
+pub(crate) fn record_id(world: &World, entity: Entity) -> u64 {
+    world.get::<SceneRecordId>(entity).map_or(entity.to_bits(), |id| id.0)
+}
+
+/// Get the authored ID of a live entity after loading or capturing a scene document.
+pub fn scene_record_id(world: &World, entity: Entity) -> Option<u64> {
+    world.get::<SceneRecordId>(entity).map(|id| id.0)
+}
+
+pub(crate) fn assign_document_ids(world: &mut World) {
+    let mut unassigned: Vec<_> = world.query_filtered::<Entity, (With<LocalTransform>, Without<SceneRecordId>)>().iter(world).collect();
+    if unassigned.is_empty() { return; }
+    let mut occupied: HashSet<_> = world.query::<&SceneRecordId>().iter(world).map(|id| id.0).collect();
+    let missing_id = |binding: RuntimeCanvasEntityBinding, world: &World| match binding.status(world) {
+        CanvasEntityBinding::Missing(id) => Some(id),
+        _ => None,
+    };
+    occupied.extend(world.query::<&ScrollRect>().iter(world).flat_map(|scroll| [scroll.viewport, scroll.content]).filter_map(|binding| missing_id(binding, world)));
+    occupied.extend(world.query::<&UiInputField>().iter(world).flat_map(|input| [input.text_entity, input.placeholder_entity]).filter_map(|binding| missing_id(binding, world)));
+    unassigned.sort_unstable_by_key(|entity| entity.to_bits());
+    let mut next = 1;
+    let mut reassigned = HashMap::new();
+    for entity in unassigned {
+        let mut id = entity.to_bits();
+        if !occupied.insert(id) {
+            while !occupied.insert(next) { next += 1; }
+            id = next;
+            reassigned.insert(entity, id);
+        }
+        world.entity_mut(entity).insert(SceneRecordId(id));
+    }
+    for (entity, id) in reassigned {
+        for slot in CanvasBindingSlot::ALL {
+            for (owner, _) in slot.matching(world, entity) {
+                slot.set(world, owner, RuntimeCanvasEntityBinding::Entity { entity, stable_id: id });
+            }
+            if slot.binding(world, entity).and_then(RuntimeCanvasEntityBinding::target) == Some(entity) {
+                slot.set(world, entity, RuntimeCanvasEntityBinding::Entity { entity, stable_id: id });
+            }
+        }
+    }
+}

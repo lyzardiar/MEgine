@@ -23,6 +23,7 @@ pub(crate) struct CanvasPreview {
     views: HashMap<u32, Vec<OrderedQuad>>,
     textures: HashMap<(Option<AssetGuid>, u32), HashMap<String, SpriteCacheEntry>>,
     scene_runtime: CanvasRuntime,
+    ghost_scene_runtime: CanvasRuntime,
     camera_scene_runtime: CanvasRuntime,
     overlay_scene_runtime: CanvasRuntime,
     canvas_primitives: HashMap<u32, Vec<OrderedPrimitive>>,
@@ -138,6 +139,9 @@ impl CanvasPreview {
                     && app.world.query::<&me_scene::UiCanvas>().iter(&app.world).any(|canvas| canvas.render_mode == me_scene::CanvasRenderMode::ScreenSpaceCamera);
                 if !show_camera_planes {
                     self.scene_runtime.layout_frame(&mut app.world, authoring);
+                    if state.scene_is_2d && !state.scene_mask_clip {
+                        crate::canvas_clip_ghost::append(self.scene_runtime.frame(), &mut self.ghost_scene_runtime, &mut app.world, &mut resources, resolve, primitives);
+                    }
                     self.scene_runtime.append_primitives(&app.world, resources.gpu, resources.atlas, resources.text, resolve, primitives);
                 } else {
                     // Build the World/Overlay stream separately so Camera falls between both bands.

@@ -1,0 +1,61 @@
+//! Versioned binary scene reader and writer.
+
+use super::{ArchivedSceneAsset, SCENE_SCHEMA_VERSION, SceneAsset, SceneFormatError, legacy, scene_for_save, upgrade_scene};
+use std::path::Path;
+
+pub(super) const SCENE_BIN_MAGIC: &[u8; 8] = b"MSCENE10";
+pub(super) const SCENE_BIN_MAGIC_V9: &[u8; 8] = b"MSCENE09";
+pub(super) const SCENE_BIN_MAGIC_V8: &[u8; 8] = b"MSCENE08";
+pub(super) const SCENE_BIN_MAGIC_V7: &[u8; 8] = b"MSCENE07";
+const SCENE_BIN_MAGIC_V6: &[u8; 8] = b"MSCENE06";
+const SCENE_BIN_MAGIC_V5: &[u8; 8] = b"MSCENE05";
+const SCENE_BIN_MAGIC_V4: &[u8; 8] = b"MSCENE04";
+const SCENE_BIN_MAGIC_V3: &[u8; 8] = b"MSCENE03";
+
+pub fn save_scene_bin(path: &Path, scene: &SceneAsset) -> Result<(), SceneFormatError> {
+    let bytes = rkyv::to_bytes::<rkyv::rancor::Error>(scene_for_save(scene)?.as_ref())
+        .map_err(|e| SceneFormatError::Binary(e.to_string()))?;
+    if let Some(p) = path.parent() {
+        std::fs::create_dir_all(p)?;
+    }
+    let mut output = Vec::with_capacity(SCENE_BIN_MAGIC.len() + bytes.len());
+    output.extend_from_slice(SCENE_BIN_MAGIC);
+    output.extend_from_slice(&bytes);
+    std::fs::write(path, output)?;
+    Ok(())
+}
+
+pub fn load_scene_bin(path: &Path) -> Result<SceneAsset, SceneFormatError> {
+    let bytes = std::fs::read(path)?;
+    if let Some(payload) = bytes.strip_prefix(SCENE_BIN_MAGIC_V9) {
+        return upgrade_scene(legacy::decode_bin_v9(payload)?);
+    }
+    if let Some(payload) = bytes.strip_prefix(SCENE_BIN_MAGIC_V8) {
+        return upgrade_scene(legacy::decode_bin_v8(payload)?);
+    }
+    if let Some(payload) = bytes.strip_prefix(SCENE_BIN_MAGIC_V7) {
+        return upgrade_scene(legacy::decode_bin_v7(payload)?);
+    }
+    if let Some(payload) = bytes.strip_prefix(SCENE_BIN_MAGIC_V6) {
+        return upgrade_scene(legacy::decode_bin_v6(payload)?);
+    }
+    if let Some(payload) = bytes.strip_prefix(SCENE_BIN_MAGIC_V5) {
+        return upgrade_scene(legacy::decode_bin_v5(payload)?);
+    }
+    if let Some(payload) = bytes.strip_prefix(SCENE_BIN_MAGIC_V4) {
+        return upgrade_scene(legacy::decode_bin_v4(payload)?);
+    }
+    if let Some(payload) = bytes.strip_prefix(SCENE_BIN_MAGIC_V3) {
+        return upgrade_scene(legacy::decode_bin_v3(payload)?);
+    }
+    let Some(payload) = bytes.strip_prefix(SCENE_BIN_MAGIC) else {
+        if bytes.starts_with(b"MSCENE") { return Err(SceneFormatError::Binary("unknown MSCENE archive header".into())); }
+        return upgrade_scene(legacy::decode_bin_v2(&bytes)?);
+    };
+    let archived = rkyv::access::<ArchivedSceneAsset, rkyv::rancor::Error>(payload)
+        .map_err(|e| SceneFormatError::Binary(e.to_string()))?;
+    let scene = rkyv::deserialize::<SceneAsset, rkyv::rancor::Error>(archived)
+        .map_err(|e| SceneFormatError::Binary(e.to_string()))?;
+    if scene.schema_version != SCENE_SCHEMA_VERSION { return Err(SceneFormatError::UnsupportedVersion(scene.schema_version)); }
+    upgrade_scene(scene)
+}

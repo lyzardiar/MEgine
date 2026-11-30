@@ -2062,6 +2062,7 @@ dependencies = [
  "me-ecs",
  "me-gpu",
  "me-platform",
+ "me-platform",
  "me-render",
  "me-scene",
  "me-script",

@@ -42,6 +42,8 @@ pub(crate) enum ActiveDrag {
     PreviewOrbit,
     Gizmo(GizmoDragState),
     Rect(crate::rect_tool::RectDrag),
+    Mask(crate::canvas_clip_gizmos::MaskDrag),
+    CanvasField(crate::inspector_canvas_control_actions::FieldDrag),
     SpriteAsset { path: std::path::PathBuf, key: Option<me_asset::SpriteKey>, start: [f32; 2], moved: bool },
     SpriteSlice(Box<crate::sprite_slice_editor::SliceDrag>),
     HierReparent { entity: Entity, start: [f32; 2], active: bool, camera_canvas: Option<Entity>, preserve_inspector: bool },
@@ -133,8 +135,7 @@ impl EditorInputController {
         self.tile_brush_pointer_left(state);
         self.cancel_sprite_asset_drag(state);
         self.space_held = false;
-        state.release_game_input();
-        state.flush_game_pointer(app);
+        state.game_window_focus(app, false);
     }
 
     pub(crate) fn handle_window_cursor_left(&mut self, state: &mut EditorState, app: &mut App) {
@@ -142,10 +143,7 @@ impl EditorInputController {
         self.cancel_sprite_asset_drag(state);
         state.hovered.clear();
         state.hovered_gizmo_axis = None;
-        if state.game_input.captured {
-            state.game_cursor_left();
-            state.flush_game_pointer(app);
-        }
+        state.game_pointer_left(app);
     }
 
     fn tile_brush_pointer_left(&mut self, state: &mut EditorState) {
@@ -229,6 +227,8 @@ impl EditorInputController {
                 state.preview_pitch = (state.preview_pitch + dy * 0.012).clamp(-1.35, 1.35);
             }
             ActiveDrag::Gizmo(g) => apply_gizmo_drag(&g, [x, y], self.modifiers.control_key(), state, app),
+            ActiveDrag::Mask(drag) => crate::canvas_clip_gizmos::update(&drag, [x, y], app),
+            ActiveDrag::CanvasField(drag) => drag.update(x, state, app),
             ActiveDrag::Rect(drag) => crate::rect_tool::update(&drag, [x, y], self.modifiers.shift_key(), self.modifiers.control_key(), app),
             ActiveDrag::SpriteAsset { start, moved, .. } => {
                 let crossed = moved || (x - start[0]).hypot(y - start[1]) >= 5.0;
@@ -342,6 +342,7 @@ impl EditorInputController {
     }
 
     pub fn handle_wheel(&mut self, delta: MouseScrollDelta, tree: Option<&UiTree>, state: &mut EditorState, app: &mut App) {
+        if tree.is_some_and(|tree| state.game_wheel(tree, self.cursor_px, delta, self.modifiers.shift_key(), app)) { return; }
         let scroll = match delta { MouseScrollDelta::LineDelta(_, y) => y, MouseScrollDelta::PixelDelta(p) => p.y as f32 / 36.0 };
         if let Some(tree) = tree {
             if crate::physics_2d::scroll(state, tree, self.cursor_px, scroll) { return; }
@@ -359,14 +360,6 @@ impl EditorInputController {
                 state.insp_scroll = (state.insp_scroll - scroll * 24.0).clamp(0.0, max);
                 return;
             }
-        }
-        if state.game_input.captured && tree.is_some_and(|tree| hover_name(tree, self.cursor_px[0], self.cursor_px[1]) == "game_view") {
-            let scroll = match delta {
-                MouseScrollDelta::LineDelta(x, y) => me_base::Vec2::new(x, y),
-                MouseScrollDelta::PixelDelta(delta) => me_base::Vec2::new(delta.x as f32, delta.y as f32),
-            };
-            state.game_input.platform.scroll_delta += scroll;
-            return;
         }
         if !state.scene_is_2d && matches!(self.active_drag, Some(ActiveDrag::SceneRmbFly { .. })) {
             let dy = match delta {
@@ -406,18 +399,22 @@ impl EditorInputController {
             if state.game_pointer(tree, self.cursor_px, action) {
                 if pressed {
                     crate::keyboard::finish_text_focus(state, app);
+                    state.ime_preedit.clear();
                     self.active_drag = None;
                     self.move_axes = [0.0; 3];
                     self.space_held = false;
                     state.close_menus();
                 }
+                state.flush_game_pointer(app);
                 return;
             }
+            if pressed { state.flush_game_pointer(app); }
         }
         if btn_state == ElementState::Released {
             let released = self.active_drag.take();
             crate::inspector_anim2d::finish_controller_drag(state);
             crate::timeline_2d_actions::finish_color_drag(state);
+            crate::color_picker::finish_input_color_drag(app, state, true);
             match released {
                 Some(ActiveDrag::Pan) if state.tile_brush.mode().is_some() && !self.space_held => {
                     tile_brush::update_hover(state, app, Some(tree), self.cursor_px);
@@ -484,7 +481,7 @@ impl EditorInputController {
                 }
                 Some(ActiveDrag::HierReparent { entity, active: true, camera_canvas, .. }) => {
                     let hit = hover_name(tree, self.cursor_px[0], self.cursor_px[1]);
-                    if crate::timeline_2d_actions::drop_entity(state, app, &hit, entity) {
+                    if crate::inspector_canvas_control_actions::drop_entity(state, app, &hit, entity) || crate::timeline_2d_actions::drop_entity(state, app, &hit, entity) {
                         state.hier_drop_target = None;
                     } else if hit == "CanvasCameraPickBtn"
                         && let Some(canvas) = camera_canvas
@@ -544,6 +541,8 @@ impl EditorInputController {
                     commit_transform_drag(state, app, initial, "scrub_transform");
                 }
                 Some(ActiveDrag::Gizmo(g)) => commit_transform_drag(state, app, g.initial, "gizmo_transform"),
+                Some(ActiveDrag::Mask(drag)) => crate::canvas_clip_gizmos::finish(drag, state, app, true),
+                Some(ActiveDrag::CanvasField(drag)) => drag.finish(self.cursor_px[0], state, app, true),
                 Some(ActiveDrag::Rect(drag)) => crate::rect_tool::finish(drag, state, app),
                 Some(ActiveDrag::Timeline2d(drag)) => crate::timeline_2d_actions::finish_pointer(drag, state),
                 Some(ActiveDrag::SpriteSlice(drag)) => crate::sprite_slice_editor::finish_drag(state, *drag, self.cursor_px),
@@ -660,11 +659,13 @@ impl EditorInputController {
             name.as_str(),
             "AgentPromptInput" | "HierarchySearchInput" | "HierRenameInput" | "ProjRenameInput" | "InspEntityName" | "AssetSearchInput" | "ProjectSearchInput" | "ConsoleSearchInput"
         ) && !name.starts_with("Scrub_") && !crate::physics_2d::same_draft_group(state, &name)
+            && !(crate::inspector_canvas_control_actions::is_field(&name) && state.numeric_field.as_deref() == Some(&name))
             && !(name.strip_prefix("CanvasEdit_").is_some_and(|field| state.numeric_field.as_deref() == Some(field)))
         {
             crate::keyboard::finish_text_focus(state, app);
         }
 
+        state.canvas_controls.focus = None;
         state.physics_ui.keyboard_target = None;
         if crate::physics_2d::popup_press(&name, state, app) { return; }
 
@@ -756,7 +757,8 @@ impl EditorInputController {
                 app.world.get::<me_render::Camera3D>(entity).is_some() && app.world.get::<me_scene::UiCanvas>(canvas)
                     .is_some_and(|canvas| canvas.render_mode != me_scene::CanvasRenderMode::ScreenSpaceOverlay)
             });
-            let preserve_inspector = camera_canvas.is_some() || crate::timeline_2d_actions::active_player(state, app).is_some();
+            let preserve_inspector = camera_canvas.is_some() || crate::timeline_2d_actions::active_player(state, app).is_some()
+                || state.inspected_entity().is_some_and(|e| app.world.get::<me_scene::ScrollRect>(e).is_some() || app.world.get::<me_scene::UiInputField>(e).is_some());
             self.active_drag = Some(ActiveDrag::HierReparent { entity, start: self.cursor_px, active: false, camera_canvas, preserve_inspector });
             if preserve_inspector { return; }
         }
@@ -806,10 +808,18 @@ impl EditorInputController {
             return;
         }
 
+        if state.numeric_field.as_deref() != Some(&name) && let Some(drag) = crate::inspector_canvas_control_actions::FieldDrag::begin(&name, rect, self.cursor_px[0], state, app) {
+            drag.update(self.cursor_px[0], state, app);
+            self.active_drag = Some(ActiveDrag::CanvasField(drag));
+            return;
+        }
         if name.starts_with("Slider_") {
             let t = ((self.cursor_px[0] - rect.x) / rect.width.max(1.0)).clamp(0.0, 1.0);
             if name.starts_with("Slider_Anim") { crate::inspector_anim2d::begin_controller_drag(state); }
-            if name.starts_with("Slider_Color") { crate::timeline_2d_actions::begin_color_drag(state); }
+            if name.starts_with("Slider_Color") {
+                crate::timeline_2d_actions::begin_color_drag(state);
+                crate::color_picker::begin_input_color_drag(app, state);
+            }
             apply_slider_value(&name, t, state, app);
             self.active_drag = Some(ActiveDrag::Slider { id: name.clone(), rect });
             if !name.starts_with("Slider_Color") {
@@ -930,6 +940,8 @@ impl EditorInputController {
                     // Unity Space+LMB or Q (Hand/View) tool: Pan
                     state.tile_brush.pointer_left();
                     self.active_drag = Some(ActiveDrag::Pan);
+                } else if alt && let Some(drag) = crate::canvas_clip_gizmos::begin(app, state, self.cursor_px, rect) {
+                    self.active_drag = Some(ActiveDrag::Mask(drag));
                 } else if let Some(drag) = crate::rect_tool::begin(app, state, self.cursor_px, rect) {
                     self.active_drag = Some(ActiveDrag::Rect(drag));
                 } else if !state.rect_tool && let Some(g) = try_begin_gizmo_drag(self.cursor_px, rect, state, app) {

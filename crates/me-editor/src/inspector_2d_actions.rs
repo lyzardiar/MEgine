@@ -42,6 +42,7 @@ pub(crate) fn picker_entries(state: &EditorState, app: &App) -> Vec<MenuEntry> {
     if let Some(entries) = crate::sprite_importer::picker_entries(picker) { return entries; }
     if let Some(entries) = crate::sprite_slice_editor::picker_entries(state, picker) { return entries; }
     if let Some(entries) = crate::sprite_atlas_ui::picker_entries(state, picker) { return entries; }
+    if let Some(entries) = crate::inspector_canvas_control_actions::picker_entries(state, app, picker) { return entries; }
     let values: &[&str] = if let Some(values) = crate::canvas_layout_actions::picker_entries(picker) { values } else { match picker {
         "SortingLayerPickBtn" | "TilemapSortingLayerPickBtn" => &SORTING_LAYERS,
         "CamProjPickBtn" => &["Perspective", "Orthographic"],
@@ -93,6 +94,7 @@ pub(crate) fn handle_command(name: &str, state: &mut EditorState, app: &mut App)
         return true;
     }
     let Some(entity) = state.inspected_entity() else { return false };
+    if crate::inspector_canvas_control_actions::handle(name, state, app, entity) { return true; }
     if crate::canvas_layout_actions::handle_command(name, state, app, entity) || crate::canvas_binding_ui::handle_command(name, state, app, entity) { return true; }
     if let Some(kind) = name.strip_prefix("Add2D_") {
         add_component(state, app, entity, kind);
@@ -342,7 +344,7 @@ pub(crate) fn tab_field(state: &mut EditorState, app: &mut App, reverse: bool) -
         let (body, fields) = &*order;
         let count = fields.len();
         if count == 0 { return false; }
-        let current = state.numeric_field.as_ref().and_then(|field| fields.iter().position(|(name, _)| name == field));
+        let current = state.numeric_field.as_ref().or(state.canvas_controls.focus.as_ref()).and_then(|field| fields.iter().position(|(name, _)| name == field));
         let index = match current {
             Some(i) if reverse => (i + count - 1) % count,
             Some(i) => (i + 1) % count,
@@ -352,7 +354,9 @@ pub(crate) fn tab_field(state: &mut EditorState, app: &mut App, reverse: bool) -
         (*body, fields[index].clone())
     };
     let (field, rect) = next;
-    let command = format!("CanvasEdit_{field}");
+    use crate::inspector_canvas_control_actions as controls;
+    let direct = controls::is_field(&field) || controls::CHECKS.contains(&field.as_str());
+    let command = if direct { field.clone() } else { format!("CanvasEdit_{field}") };
     if state.focused_input == FocusedInput::InspectorCanvas && !crate::physics_2d::same_draft_group(state, &command) {
         commit_field(state, app);
         if state.focused_input == FocusedInput::InspectorCanvas { return true; }
@@ -360,7 +364,8 @@ pub(crate) fn tab_field(state: &mut EditorState, app: &mut App, reverse: bool) -
     let offset = if rect.y < body.y { rect.y - body.y } else { (rect.y + rect.height - body.y - body.height).max(0.0) };
     if field.starts_with("P2_Gravity_") { state.physics_ui.settings_scroll = (state.physics_ui.settings_scroll + offset).max(0.0); }
     else { state.insp_scroll = (state.insp_scroll + offset).max(0.0); }
-    if !crate::physics_2d::begin_field(&command, state, app) { handle_command(&command, state, app); }
+    state.canvas_controls.focus = controls::CHECKS.contains(&command.as_str()).then_some(command.clone());
+    if state.canvas_controls.focus.is_none() && !crate::physics_2d::begin_field(&command, state, app) { handle_command(&command, state, app); }
     true
 }
 
@@ -372,6 +377,8 @@ pub(crate) fn commit_field(state: &mut EditorState, app: &mut App) {
     state.canvas_replace_draft = false;
     if crate::timeline_2d_actions::commit_field(state, app, &field) || crate::sprite_importer::commit_field(state, &field) || crate::sprite_atlas_ui::commit_field(state, &field) { return; }
     let Some(entity) = state.inspected_entity() else { return };
+    let draft = state.numeric_draft.clone();
+    if crate::inspector_canvas_control_actions::edit_field(state, app, entity, &field, &draft) { return; }
     if crate::canvas_layout_actions::commit_field(state, app, entity, &field) || !crate::canvas_layout_actions::allows_rect_field(app, entity, &field) { return; }
     if let Some((old, edit)) = field_edit(&app.world, entity, &field, Some(&state.numeric_draft)) {
         if matches!(field.as_str(), "RectPosX" | "RectPosY") && let Edit::Rect(Some(rect)) = &edit {

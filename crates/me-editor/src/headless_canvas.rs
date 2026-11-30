@@ -22,6 +22,8 @@ mod atlas;
 #[path = "headless_anim2d.rs"]
 pub(crate) mod anim2d;
 mod auto_layout;
+#[path = "headless_canvas_controls.rs"]
+mod controls;
 mod narrow;
 mod modes;
 mod physics;
@@ -33,6 +35,12 @@ const TEXT: &str = "Status_CounterText";
 const CRATE: &str = "Sprite_Crate";
 
 pub(crate) fn run_if_requested(args: &[String]) -> bool {
+    if let Some(index) = args.iter().position(|arg| arg == "--verify-canvas-controls") {
+        assert!(args.iter().any(|arg| arg == "--nographics"), "--verify-canvas-controls requires --nographics");
+        let output = args.get(index + 1).filter(|arg| !arg.starts_with("--")).expect("--verify-canvas-controls requires an output directory");
+        controls::verify(Path::new(output)).unwrap_or_else(|err| panic!("Canvas controls verification: {err}"));
+        return true;
+    }
     if let Some(index) = args.iter().position(|arg| arg == "--verify-tilemap-editor") {
         assert!(args.iter().any(|arg| arg == "--nographics"), "--verify-tilemap-editor requires --nographics");
         let output = args.get(index + 1).filter(|arg| !arg.starts_with("--")).expect("--verify-tilemap-editor requires an output directory");

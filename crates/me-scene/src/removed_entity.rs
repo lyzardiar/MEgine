@@ -1,6 +1,7 @@
 use super::{TxError, rebind_entity, tilemap_transaction::TileNode};
 use crate::format::{EntityRecord, capture_entity_record, spawn_record};
-use crate::{AnimationPlayer2D, RuntimeAnimationTarget2D, RuntimeCanvasCameraBinding, SiblingOrdinal, UiCanvas};
+use crate::{AnimationPlayer2D, CanvasBindingSlot, RuntimeAnimationTarget2D, RuntimeCanvasCameraBinding, RuntimeCanvasEntityBinding, ScrollRect, SiblingOrdinal, UiCanvas, UiInputField};
+use crate::record_keys::{SceneRecordId, assign_document_ids};
 use bevy_ecs::prelude::*;
 use me_ecs::ParentEntity;
 use me_ecs::tilemap::Tilemap;
@@ -17,6 +18,10 @@ pub(super) struct RemovedEntity {
     referencing_canvases: Vec<(Entity, u64)>,
     animation: Option<AnimationPlayer2D>,
     animation_slots: Vec<(Entity, u32, u64)>,
+    record_id: Option<SceneRecordId>,
+    scroll: Option<ScrollRect>,
+    input: Option<UiInputField>,
+    referencing_controls: Vec<(Entity, CanvasBindingSlot, u64)>,
     children: Vec<Entity>,
 }
 
@@ -43,8 +48,24 @@ impl RemovedEntity {
         }
         let children = world.query::<(Entity, &ParentEntity)>().iter(world)
             .filter_map(|(child, parent)| (parent.0 == entity).then_some(child)).collect();
+        let mut referencing_controls = Vec::new();
+        for slot in CanvasBindingSlot::ALL {
+            for (owner, last_id) in slot.matching(world, entity) {
+                referencing_controls.push((owner, slot, last_id));
+            }
+        }
+        if !referencing_controls.is_empty() && world.get::<SceneRecordId>(entity).is_none() {
+            assign_document_ids(world);
+        }
+        let authored_id = world.get::<SceneRecordId>(entity).copied();
+        let scroll = world.get::<ScrollRect>(entity).copied();
+        let input = world.get::<UiInputField>(entity).cloned();
+        for (owner, slot, stable_id) in &mut referencing_controls {
+            if let Some(id) = authored_id { *stable_id = id.0; }
+            slot.set(world, *owner, RuntimeCanvasEntityBinding::Missing(*stable_id));
+        }
         world.despawn(entity);
-        Ok(Self { entity, record, tilemap, ordinal, camera_binding, referencing_canvases, animation, animation_slots, children })
+        Ok(Self { entity, record, tilemap, ordinal, camera_binding, referencing_canvases, animation, animation_slots, record_id: authored_id, scroll, input, referencing_controls, children })
     }
 
     pub(super) fn tile_state(&self) -> (Entity, TileNode, Option<&Tilemap>, &[Entity]) {
@@ -59,6 +80,13 @@ impl RemovedEntity {
 
     pub(super) fn restore(self, world: &mut World) -> (Entity, Entity) {
         let restored = spawn_record(world, &self.record, self.record.sibling_index, self.ordinal, None, self.tilemap);
+        if let Some(id) = self.record_id { world.entity_mut(restored).insert(id); }
+        let rebind_self = |binding| match binding {
+            RuntimeCanvasEntityBinding::Entity { entity, stable_id } if entity == self.entity => RuntimeCanvasEntityBinding::Entity { entity: restored, stable_id },
+            binding => binding,
+        };
+        if let Some(scroll) = self.scroll { world.entity_mut(restored).insert(scroll.map_bindings(rebind_self)); }
+        if let Some(input) = self.input { world.entity_mut(restored).insert(input.map_bindings(rebind_self)); }
         if let Some(parent) = self.record.parent_id {
             world.entity_mut(restored).insert(ParentEntity(Entity::from_bits(parent)));
         }
@@ -89,6 +117,11 @@ impl RemovedEntity {
                 player.set_binding(slot, Some(RuntimeAnimationTarget2D::Entity { entity: restored, stable_id }));
             }
         }
+        for (owner, slot, stable_id) in self.referencing_controls {
+            if slot.binding(world, owner) == Some(RuntimeCanvasEntityBinding::Missing(stable_id)) {
+                slot.set(world, owner, RuntimeCanvasEntityBinding::Entity { entity: restored, stable_id });
+            }
+        }
         for child in self.children {
             if let Ok(mut child) = world.get_entity_mut(child)
                 && child.get::<ParentEntity>().is_none_or(|parent| parent.0 == self.entity)
@@ -114,8 +147,23 @@ impl RemovedEntity {
         }
         if let Some(player) = &mut self.animation { player.rebind_scene_entities(entities); }
         for (owner, _, _) in &mut self.animation_slots { rebind_entity(entities, owner); }
+        let rebind = |mut binding| {
+            rebind_control_binding(entities, &mut binding);
+            binding
+        };
+        self.scroll = self.scroll.map(|scroll| scroll.map_bindings(rebind));
+        self.input = self.input.take().map(|input| input.map_bindings(rebind));
+        for (owner, _, _) in &mut self.referencing_controls {
+            rebind_entity(entities, owner);
+        }
         for child in &mut self.children {
             rebind_entity(entities, child);
         }
+    }
+}
+
+pub(super) fn rebind_control_binding(entities: &HashMap<u64, Entity>, binding: &mut RuntimeCanvasEntityBinding) {
+    if let RuntimeCanvasEntityBinding::Entity { entity, .. } = binding {
+        rebind_entity(entities, entity);
     }
 }

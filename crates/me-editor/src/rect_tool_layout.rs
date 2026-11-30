@@ -174,7 +174,7 @@ pub(crate) fn outline(tree: &mut UiTree, parent: UiNodeId, viewport: UiRect, qua
     stroke_quad(tree, parent, viewport, quad, color, if dashed { 1.0 } else { 1.5 }, dashed);
 }
 
-fn stroke_quad(tree: &mut UiTree, parent: UiNodeId, viewport: UiRect, quad: [Option<Vec2>; 4], color: [f32; 4], thickness: f32, dashed: bool) {
+pub(crate) fn stroke_quad(tree: &mut UiTree, parent: UiNodeId, viewport: UiRect, quad: [Option<Vec2>; 4], color: [f32; 4], thickness: f32, dashed: bool) {
     for i in 0..4 {
         if let (Some(a), Some(b)) = (quad[i], quad[(i + 1) % 4]) {
             stroke_segment(tree, parent, viewport, [a, b], color, thickness, dashed);
@@ -186,7 +186,7 @@ pub(crate) fn segment(tree: &mut UiTree, parent: UiNodeId, viewport: UiRect, a: 
     stroke_segment(tree, parent, viewport, [a, b], color, if dashed { 1.0 } else { 1.5 }, dashed);
 }
 
-fn stroke_segment(tree: &mut UiTree, parent: UiNodeId, viewport: UiRect, [a, b]: [Vec2; 2], color: [f32; 4], thickness: f32, dashed: bool) {
+pub(crate) fn stroke_segment(tree: &mut UiTree, parent: UiNodeId, viewport: UiRect, [a, b]: [Vec2; 2], color: [f32; 4], thickness: f32, dashed: bool) {
     let delta = b - a;
     let length = delta.length();
     if !length.is_finite() || length <= f32::EPSILON { return; }

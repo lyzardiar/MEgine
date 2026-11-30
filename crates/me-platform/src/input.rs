@@ -9,7 +9,7 @@ pub enum KeyCode {
     N, O, P, Q, R, S, T, U, V, W, X, Y, Z,
     Digit0, Digit1, Digit2, Digit3, Digit4,
     Digit5, Digit6, Digit7, Digit8, Digit9,
-    Space, Enter, Escape, Tab, Backspace, Delete,
+    Space, Enter, Escape, Tab, Backspace, Delete, Home, End,
     ArrowUp, ArrowDown, ArrowLeft, ArrowRight,
     ShiftLeft, ControlLeft, AltLeft,
     F1, F2, F3, F4, F5, F6, F7, F8, F9, F10, F11, F12,
@@ -100,6 +100,11 @@ impl InputState {
     }
 
     #[inline]
+    pub fn is_key_just_released(&self, key: KeyCode) -> bool {
+        self.just_released_keys.contains(&key)
+    }
+
+    #[inline]
     pub fn is_mouse_down(&self, button: MouseButton) -> bool {
         self.pressed_mouse.contains(&button)
     }
@@ -107,6 +112,11 @@ impl InputState {
     #[inline]
     pub fn is_mouse_just_pressed(&self, button: MouseButton) -> bool {
         self.just_pressed_mouse.contains(&button)
+    }
+
+    #[inline]
+    pub fn is_mouse_just_released(&self, button: MouseButton) -> bool {
+        self.just_released_mouse.contains(&button)
     }
 }
 
@@ -116,6 +126,9 @@ impl KeyCode {
         match key {
             W::KeyW => Self::W,
             W::KeyA => Self::A,
+            W::KeyC => Self::C,
+            W::KeyV => Self::V,
+            W::KeyX => Self::X,
             W::KeyS => Self::S,
             W::KeyD => Self::D,
             W::KeyQ => Self::Q,
@@ -128,6 +141,8 @@ impl KeyCode {
             W::Tab => Self::Tab,
             W::Backspace => Self::Backspace,
             W::Delete => Self::Delete,
+            W::Home => Self::Home,
+            W::End => Self::End,
             W::ArrowUp => Self::ArrowUp,
             W::ArrowDown => Self::ArrowDown,
             W::ArrowLeft => Self::ArrowLeft,
@@ -140,5 +155,44 @@ impl KeyCode {
             W::F5 => Self::F5,
             other => Self::Other(other as u32),
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn text_edit_keys_have_platform_mappings() {
+        use winit::keyboard::KeyCode as W;
+        for (native, expected) in [(W::Home, KeyCode::Home), (W::End, KeyCode::End), (W::KeyC, KeyCode::C), (W::KeyV, KeyCode::V), (W::KeyX, KeyCode::X)] {
+            assert_eq!(KeyCode::from_winit(native), expected);
+        }
+    }
+
+    #[test]
+    fn release_is_visible_for_one_frame_after_a_press() {
+        let mut state = InputState::default();
+        state.set_key(KeyCode::End, false);
+        state.set_mouse_button(MouseButton::Left, false);
+        assert!(!state.is_key_just_released(KeyCode::End));
+        assert!(!state.is_mouse_just_released(MouseButton::Left));
+
+        state.set_key(KeyCode::End, true);
+        state.set_mouse_button(MouseButton::Left, true);
+        state.begin_frame();
+        assert!(state.is_key_down(KeyCode::End));
+        assert!(state.is_mouse_down(MouseButton::Left));
+
+        state.set_key(KeyCode::End, false);
+        state.set_mouse_button(MouseButton::Left, false);
+        assert!(state.is_key_just_released(KeyCode::End));
+        assert!(state.is_mouse_just_released(MouseButton::Left));
+        assert!(!state.is_key_down(KeyCode::End));
+        assert!(!state.is_mouse_down(MouseButton::Left));
+
+        state.begin_frame();
+        assert!(!state.is_key_just_released(KeyCode::End));
+        assert!(!state.is_mouse_just_released(MouseButton::Left));
     }
 }

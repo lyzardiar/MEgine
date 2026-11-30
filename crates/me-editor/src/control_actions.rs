@@ -112,7 +112,7 @@ pub fn handle_unity_command(
         || handle_inspector_command(name, state, app, renderer.as_deref_mut())
         || crate::sprite_importer::handle_command(name, state, app)
         || crate::sprite_atlas_ui::handle_command(name, state)
-        || crate::inspector_2d_actions::handle_command(name, state, app)
+        || state.canvas_control_menu(app, name) || crate::inspector_2d_actions::handle_command(name, state, app)
         || handle_tool_command(name, state, app)
     {
         return true;
