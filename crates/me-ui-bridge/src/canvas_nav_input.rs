@@ -1,10 +1,13 @@
 //! Unified keyboard, gamepad and IME frame routing for Editor Game and Player.
 
 use crate::canvas_focus::{self, FocusMove};
+use crate::canvas_dropdown::DropdownNav;
+use crate::canvas_slider::{SliderNavInput, slider_nav};
+use crate::canvas_toggle::ToggleActivation;
 use crate::{CanvasClick, CanvasFocusDiagnostic, CanvasFocusState, CanvasImeEvent, CanvasKeySample, CanvasRuntime, CanvasTextResult};
 use bevy_ecs::prelude::*;
 use me_platform::{DirectionRepeatState, GamepadButton, GamepadButtonSet, GamepadId, GamepadState, KeyCode, Modifiers, NavDirection, NavMove, NavMoveSet, StickCardinalState};
-use me_scene::{UiButton, UiInputField, UiCanvas};
+use me_scene::{UiButton, UiDropdown, UiInputField, UiCanvas, UiSlider, UiToggle};
 use std::collections::{HashMap, HashSet};
 use std::time::Duration;
 
@@ -159,6 +162,7 @@ impl CanvasRuntime {
             self.inputs.refresh(&self.frame, world);
         }
         if self.nav.paused && !paused { self.nav.suppress_stick_edges = true; }
+        self.standard.dropdown.set_paused(paused);
         self.nav.paused = paused;
         self.nav_ime_request(world)
     }
@@ -195,6 +199,10 @@ impl CanvasRuntime {
                 &filtered
             } else { input };
             self.route_nav_frame(world, effective, &pads, pointer_clicked, &mut output);
+            if self.standard.playing && self.flush_standard_values(world) {
+                self.refresh_after_nav_callback(world, true);
+                output.layout_changed = true;
+            }
             self.nav.take_ownership(input, &pads, &mut output.consumption);
         }
         output.layout_changed |= std::mem::take(&mut self.nav.layout_changed);
@@ -222,10 +230,30 @@ impl CanvasRuntime {
         }
 
         let navigable = if let Some(entity) = self.focused_input() { canvas_focus::focusable(self.frame(), world, entity) }
-            else { canvas_focus::has_focus_candidates(self.frame(), world) };
+            else { self.open_dropdown().is_some() || canvas_focus::has_focus_candidates(self.frame(), world) };
         // Sample directions even when text owns the frame, so a held stick cannot leak a fresh edge.
         let movement = self.sample_movement(input, pads, editing, navigable, &mut output.consumption);
         if editing { consume_editing(input, pads, &mut output.consumption); }
+        if !editing && self.standard.playing && self.open_dropdown().is_some() {
+            consume_submit(input, pads, &mut output.consumption);
+            output.consumption.typed_chars |= SUBMIT_KEYS.into_iter().any(|key| input.key_active(key));
+            let edge = consume_home_end(input, &mut output.consumption);
+            let command = if cancel.is_some() { Some(DropdownNav::Cancel) }
+                else if let Some(movement) = movement { Some(DropdownNav::Move(nav_move(movement))) }
+                else if let Some(home) = edge { Some(if home { DropdownNav::Home } else { DropdownNav::End }) }
+                else { input.submit_source(pads).map(|_| DropdownNav::Confirm) };
+            if input.key_active(KeyCode::Escape) { output.consumption.keys.insert(KeyCode::Escape); }
+            consume_pad_button(pads, GamepadButton::East, &mut output.consumption);
+            if let Some(command) = command {
+                let result = self.standard.dropdown.navigate(&self.frame, world, command);
+                output.cancel_consumed = result.cancel_consumed;
+                let changed = self.apply_dropdown(world, result);
+                self.refresh_after_nav_callback(world, changed);
+                output.layout_changed |= changed;
+                if let Some(movement @ FocusMove::Tab { .. }) = movement && matches!(command, DropdownNav::Move(_)) { self.move_focus(world, movement); }
+            }
+            return;
+        }
         if let Some(cancel) = cancel {
             self.nav.submit = None;
             if editing {
@@ -245,14 +273,34 @@ impl CanvasRuntime {
             return;
         }
 
-        if self.focused_entity().is_some_and(|entity| canvas_focus::focusable(self.frame(), world, entity)) {
+        if let Some(entity) = self.focused_entity() && canvas_focus::focusable(self.frame(), world, entity) {
             consume_submit(input, pads, &mut output.consumption);
+            if self.standard.playing && crate::canvas_standard_controls::interactable(world, entity).is_some() {
+                output.consumption.typed_chars |= SUBMIT_KEYS.into_iter().any(|key| input.key_active(key));
+            }
         }
         if editing && !navigable && input.keys_just_pressed.contains(&KeyCode::Tab) {
             self.inputs.blur();
             self.refresh_after_nav_callback(world, false);
             self.inputs.refresh(&self.frame, world);
             return;
+        }
+        if !editing && self.standard.playing && let Some(entity) = self.focused_entity()
+            && world.get::<UiSlider>(entity).is_some() && canvas_focus::focusable(self.frame(), world, entity)
+        {
+            let home = consume_home_end(input, &mut output.consumption);
+            let command = match movement {
+                Some(FocusMove::Direction(dir)) => Some(SliderNavInput::Direction(dir)),
+                Some(FocusMove::Tab { .. }) => None,
+                None => home.map(|home| if home { SliderNavInput::Home } else { SliderNavInput::End })
+                    .or_else(|| input.submit_source(pads).map(|_| SliderNavInput::Submit)),
+            };
+            if let Some(command) = command && let Some(node) = self.frame().node(entity) {
+                let receiver = crate::CanvasReceiver { entity, canvas: node.canvas };
+                let result = slider_nav(self.frame(), world, receiver, command);
+                if let Some(change) = result.change { self.stage_slider(world, change); }
+                if result.consumed { return; }
+            }
         }
         if let Some(movement) = movement {
             let before = self.focused_entity();
@@ -279,6 +327,14 @@ impl CanvasRuntime {
                 };
                 self.route_text_samples_with_chars(world, input, typed, input.ime_preedit.as_ref().is_some_and(|(text, _)| !text.is_empty()), output);
             }
+        } else if self.standard.playing && pressed.is_some() && !pointer_clicked
+            && crate::canvas_standard_controls::interactable(world, entity) == Some(true)
+        {
+            let changed = if world.get::<UiToggle>(entity).is_some() {
+                self.toggle_control(world, entity, ToggleActivation::Confirm { just_pressed: true })
+            } else if world.get::<UiDropdown>(entity).is_some() { self.open_dropdown_control(world, entity) } else { false };
+            self.refresh_after_nav_callback(world, changed);
+            output.layout_changed |= changed;
         } else if world.get::<UiButton>(entity).is_some() {
             self.route_submit(world, input, pads, entity, pressed, pointer_clicked, output);
         }
@@ -431,6 +487,21 @@ impl CanvasRuntime {
             Some((*id, stick.current()?, !resume && edge))
         }).collect()
     }
+}
+
+fn nav_move(movement: FocusMove) -> NavMove {
+    match movement {
+        FocusMove::Direction(direction) => direction.into(),
+        FocusMove::Tab { backwards: true } => NavMove::Prev,
+        FocusMove::Tab { backwards: false } => NavMove::Next,
+    }
+}
+
+fn consume_home_end(input: &CanvasNavInput, consumed: &mut CanvasNavConsumption) -> Option<bool> {
+    for key in [KeyCode::Home, KeyCode::End] {
+        if input.key_active(key) { consumed.keys.insert(key); }
+    }
+    [KeyCode::Home, KeyCode::End].into_iter().find(|key| input.keys_just_pressed.contains(key)).map(|key| key == KeyCode::Home)
 }
 
 impl CanvasNavInput {

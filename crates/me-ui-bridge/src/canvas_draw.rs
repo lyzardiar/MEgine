@@ -48,9 +48,13 @@ impl CanvasRuntime {
     pub fn draw_commands<'a>(&'a self, world: &'a World, mut resolve_sprite: impl FnMut(Option<AssetGuid>, &str, u32) -> Option<CanvasSprite>) -> Vec<CanvasDrawCommand<'a>> {
         let mut commands = Vec::new();
         let visuals = world.get_resource::<QuadVisualOverrides2D>();
+        let slider_tints = crate::canvas_slider::slider_tints(self.frame(), world, |entity, _| self.selectable_visual_state(world, entity));
+        let toggles = crate::canvas_toggle::ToggleVisuals::collect(world, self.frame(), |entity| self.selectable_visual_state(world, entity));
+        let dropdowns = self.standard.dropdown.visual_overrides(self.frame(), world, |entity| self.selectable_visual_state(world, entity));
         let mut hovered_input = None;
         for node in &self.frame().nodes {
-            if node.clipped_out || node.local_from_plane.is_none() { continue; }
+            if node.clipped_out || node.local_from_plane.is_none() || toggles.is_suppressed(node.entity) { continue; }
+            let dropdown = dropdowns.get(&node.entity);
             let projected = !node.legacy;
             let rect = if projected { node.local_rect.top_down() } else { node.target_rect };
             let Some(clip) = (if projected { Some(rect) } else { node.clip }) else { continue; };
@@ -59,7 +63,14 @@ impl CanvasRuntime {
             let button = world.get::<UiButton>(node.entity);
             let input_hover = if field.is_some() { *hovered_input.get_or_insert_with(|| self.hovered_input(world)) } else { None };
             let state = if field.is_some() || button.is_some() { self.control_visual_state(world, node.entity, input_hover) } else { SelectableVisualState::Normal };
-            if let Some(image) = world.get::<UiImage>(node.entity) {
+            use crate::canvas_dropdown::DropdownCaptionImage;
+            let caption_image = dropdown.and_then(|value| value.image.as_ref());
+            if let Some(image) = world.get::<UiImage>(node.entity).filter(|_| !matches!(caption_image, Some(DropdownCaptionImage::Hidden))) {
+                let override_image;
+                let image = if let Some(DropdownCaptionImage::Sprite(option)) = caption_image {
+                    override_image = me_scene::UiImage { sprite_guid: option.sprite_guid, sprite_path: option.sprite_path.clone(), sprite_slice_id: option.sprite_slice_id, ..image.clone() };
+                    &override_image
+                } else { image };
                 let has_reference = image.sprite_guid.is_some() || !image.sprite_path.is_empty() || image.sprite_slice_id != 0;
                 let missing = visuals.is_some_and(|visuals| visuals.missing_frame(node.entity, QuadChannel2D::Image).is_some());
                 let sprite = if has_reference && !missing { resolve_sprite(image.sprite_guid, &image.sprite_path, image.sprite_slice_id) } else { None };
@@ -82,8 +93,16 @@ impl CanvasRuntime {
                     SelectableVisualState::Disabled => button.disabled_color,
                 }) };
                 let image_color = visuals.map_or(image.color, |visuals| visuals.tint(node.entity, QuadChannel2D::Image, image.color));
-                let color = std::array::from_fn(|i| image_color[i] * tint[i]);
-                if let Some(sprite) = sprite && image.draw_mode != SpriteDrawMode::Simple {
+                let slider_tint = slider_tints.get(&node.entity).copied().unwrap_or([1.0; 4]);
+                let toggle_tint = toggles.color_multiplier(node.entity);
+                let dropdown_tint = dropdown.and_then(|value| value.tint).unwrap_or([1.0; 4]);
+                let color = std::array::from_fn(|i| image_color[i] * tint[i] * slider_tint[i] * toggle_tint[i] * dropdown_tint[i]);
+                if let Some(arrow) = dropdown.and_then(|value| value.arrow) {
+                    let layout = me_ui::CanvasTextLayout { line_height_scale: 1.0, vertical: me_ui::TextAlignV::Middle, wrap: false, pixel_perfect: node.pixel_perfect };
+                    let primitive = CanvasPrimitive::Text { text: arrow, font_size: rect.height, horizontal: TextAlign::Center, layout };
+                    commands.push(CanvasDrawCommand { entity: node.entity, rect, clip: visible_rect, color, primitive, projected,
+                        sprite_guid: None, sprite_slice_id: 0 });
+                } else if let Some(sprite) = sprite && image.draw_mode != SpriteDrawMode::Simple {
                     let layout = self.frame().roots[node.root_index].layout;
                     let (outer, units) = if projected { (rect, [1.0; 2]) } else { (layout.to_target(node.logical_rect, false), layout.target_scale()) };
                     let units_per_pixel = units.map(|scale| scale * (100.0 / sprite.pixels_per_unit.max(1.0)));
@@ -162,14 +181,15 @@ impl CanvasRuntime {
                     }
                     continue;
                 }
-                if text.text.is_empty() { continue; }
+                let display = dropdown.and_then(|value| value.text.or_else(|| value.arrow.filter(|_| world.get::<UiImage>(node.entity).is_none()))).unwrap_or(&text.text);
+                if display.is_empty() { continue; }
                 let horizontal = match text.h_align {
                     UiTextAlignH::Left => TextAlign::Left,
                     UiTextAlignH::Center => TextAlign::Center,
                     UiTextAlignH::Right => TextAlign::Right,
                 };
                 let layout = crate::canvas_content_fit::canvas_text_layout(text, node.pixel_perfect);
-                let primitive = CanvasPrimitive::Text { text: &text.text, font_size: text.font_size * node.target_scale_y, horizontal, layout };
+                let primitive = CanvasPrimitive::Text { text: display, font_size: text.font_size * node.target_scale_y, horizontal, layout };
                 let mut color = visuals.map_or(text.color, |visuals| visuals.tint(node.entity, QuadChannel2D::Text, text.color));
                 color[3] *= placeholder_opacity;
                 commands.push(CanvasDrawCommand { entity: node.entity, rect, clip: visible_rect, color, primitive, projected, sprite_guid: None, sprite_slice_id: 0 });
@@ -185,12 +205,12 @@ impl CanvasRuntime {
     }
 
     /// Append the full Canvas stream for `me_render::CanvasDraw`, preserving paint order.
-    pub fn append_primitives(&self, world: &World, gpu: &GpuDevice, atlas: &mut GlyphAtlas, text_engine: &mut TextEngine, resolve_sprite: impl FnMut(Option<AssetGuid>, &str, u32) -> Option<CanvasSprite>, out: &mut Vec<OrderedPrimitive>) {
+    pub fn append_primitives(&self, world: &World, gpu: &GpuDevice, atlas: &mut GlyphAtlas, text_engine: &mut TextEngine, mut resolve_sprite: impl FnMut(Option<AssetGuid>, &str, u32) -> Option<CanvasSprite>, out: &mut Vec<OrderedPrimitive>) {
         let frame = self.frame();
         let mut clips = Vec::new();
         let mut previous = None;
         let mut empty = false;
-        self.emit_quads(self.draw_commands(world, resolve_sprite), gpu, atlas, text_engine, |command, quad| {
+        self.emit_quads(self.draw_commands(world, &mut resolve_sprite), gpu, atlas, text_engine, |command, quad| {
             if !command.projected {
                 out.push(OrderedPrimitive::Quad(quad));
                 return;
@@ -219,6 +239,16 @@ impl CanvasRuntime {
                 out.push(OrderedPrimitive::Projected(projected));
             }
         });
+        if let Some(popup) = self.open_dropdown() && let Some(root) = frame.root(popup.host.canvas) {
+            let mut commands = Vec::new();
+            self.standard.dropdown.draw_popup(root.entity, world, resolve_sprite, |draw| {
+                commands.push(CanvasDrawCommand { entity: popup.host.entity, rect: draw.rect, clip: draw.clip, color: draw.color,
+                    primitive: draw.primitive, projected: true, sprite_guid: draw.sprite_guid, sprite_slice_id: draw.sprite_slice_id });
+            });
+            self.emit_quads(commands, gpu, atlas, text_engine, |_, quad| {
+                if let Some(quad) = crate::canvas_dropdown::project_popup_quad(root, quad) { out.push(OrderedPrimitive::Projected(quad)); }
+            });
+        }
     }
 
     fn emit_quads<'a>(&self, commands: impl IntoIterator<Item = CanvasDrawCommand<'a>>, gpu: &GpuDevice, atlas: &mut GlyphAtlas, text_engine: &mut TextEngine, mut emit: impl FnMut(CanvasDrawCommand<'a>, OrderedQuad)) {

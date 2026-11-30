@@ -334,7 +334,7 @@ impl CanvasDropdown {
         }
         for node in &frame.nodes {
             let Some(parent) = world.get::<ParentEntity>(node.entity).map(|parent| parent.0) else { continue; };
-            if world.get::<SceneName>(node.entity).is_some_and(|name| matches!(name.0.as_str(), "Arrow" | "Dropdown::Arrow"))
+            if world.get::<SceneName>(node.entity).is_some_and(|name| name.0 == "Arrow" || name.0.ends_with("::Arrow"))
                 && frame.node(parent).is_some_and(|owner| owner.canvas == node.canvas)
                 && world.get::<UiDropdown>(parent).is_some()
             {

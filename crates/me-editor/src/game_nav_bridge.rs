@@ -108,6 +108,8 @@ impl EditorState {
                 input.clipboard = window.and_then(|(window, _)| me_platform::clipboard::read(window));
             }
             let output = app.world.resource_scope(|world, mut canvas: me_ecs::Mut<CanvasRuntime>| canvas.route_nav_input(world, &input));
+            self.log_canvas_diagnostics(app);
+            for click in output.clicks.iter().copied() { self.log_canvas_click(app, click); }
             ime_request = output.ime_request;
             if let (Some((window, _)), Some(text)) = (window, output.clipboard) { me_platform::clipboard::write(window, &text); }
             for diagnostic in output.diagnostics {

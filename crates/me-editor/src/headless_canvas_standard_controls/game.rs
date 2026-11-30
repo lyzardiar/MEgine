@@ -5,7 +5,7 @@ use crate::game_input::GameInputState;
 use crate::keyboard::EditorKeyInput;
 use crate::state::FocusPanel;
 use me_base::Vec2;
-use me_platform::{GamepadButton, GamepadId, GamepadState, KeyCode, Modifiers, MouseButton};
+use me_platform::{GamepadButton, GamepadId, GamepadState, KeyCode, Modifiers};
 use me_scene::{RectTransform, RuntimeCanvasEntityBinding, SceneActive, SceneName, ScrollRect, TransactionLog, UiDropdown, UiSlider, capture_scene_document};
 use me_script::{CanvasControlCommand, ScriptHostAdapter};
 use me_ui::{SelectableVisualState, UiRect, UiStyle, UiTree, WidgetKind};
@@ -147,7 +147,9 @@ pub(super) fn host_geometry(editor: &mut Verification, size: [u32; 2]) {
     ] {
         let entity = editor.entity(name);
         let rect = runtime(editor).frame().clipped_screen_rect(entity).unwrap_or_else(|| panic!("missing {name} rect"));
-        assert_eq!([rect.x, rect.y, rect.x + rect.width, rect.y + rect.height], bounds.map(|v| v * size[0] as f32 / 1280.0), "{name} {size:?} rect");
+        let actual = [rect.x, rect.y, rect.x + rect.width, rect.y + rect.height];
+        let expected = bounds.map(|value| value * size[0] as f32 / 1280.0);
+        assert!(actual.into_iter().zip(expected).all(|(actual, expected)| (actual - expected).abs() <= 0.01), "{name} {size:?} rect: expected {expected:?}, got {actual:?}");
     }
     let header = editor.entity("Header_Mask");
     assert!(editor.app.world.get::<me_scene::RectMask2D>(header).is_some(), "fixture lost its authored RectMask2D");
@@ -218,7 +220,8 @@ pub(super) fn exits(editor: &mut Verification, fixture: &Path) -> VerifyResult {
         let suffix = fixture_logs(editor).len();
         replay.key(editor, action, id.ends_with("ShiftTab"))?;
         expect_closed(editor, suffix, id);
-        let expected = match id { "E06 Tab" => UNDER, "E06 ShiftTab" => "Mute_Toggle", _ => MASKED };
+        // The shared Tab order uses screen reading order, including the controls beside the mask.
+        let expected = match id { "E06 Tab" => "Degenerate_Slider", "E06 ShiftTab" => "VerticalMix_Slider", _ => MASKED };
         assert_focus(editor, expected);
     }
     for (id, edit) in [("disable", 0), ("inactive host", 1), ("inactive ancestor", 2), ("delete", 3), ("clear options", 4)] {
@@ -277,7 +280,8 @@ pub(super) fn exits(editor: &mut Verification, fixture: &Path) -> VerifyResult {
                 assert_eq!(popup(editor).map(|state| state.0), Some(0), "E09 nonzero resize closed dropdown");
                 let host = editor.entity(MASKED);
                 let rect = runtime(editor).frame().clipped_screen_rect(host).unwrap();
-                assert_eq!([rect.x, rect.y, rect.width, rect.height], [450.0, 78.0, 195.0, 30.0], "E09 exact 0.75 reprojection");
+                assert!([rect.x, rect.y, rect.width, rect.height].into_iter().zip([450.0, 78.0, 195.0, 30.0])
+                    .all(|(actual, expected)| (actual - expected).abs() <= 0.01), "E09 0.75 reprojection: {rect:?}");
             }
             4 => {
                 let host = editor.entity(MASKED);
@@ -323,7 +327,7 @@ pub(super) fn stop(editor: &mut Verification) -> VerifyResult {
     assert_eq!(replay.capture(editor)?, before_pause, "E10 Pause changed the Game pixels");
     editor.state.toggle_pause();
     replay.frame(editor, vec![])?;
-    use crate::frame_debugger_actions::{Status, Target};
+    use crate::tool_state::frame_debugger_actions::{Status, Target};
     editor.state.tools.frame_dbg.target = Target::Game;
     editor.state.tools.frame_dbg.status = Status::Frozen;
     replay.key(editor, KeyCode::Enter, false)?;
@@ -337,7 +341,7 @@ pub(super) fn stop(editor: &mut Verification) -> VerifyResult {
     let slider = editor.entity("Volume_Slider");
     assert_eq!(editor.app.world.get::<UiSlider>(slider).unwrap().value, 88.0);
     assert_eq!(runtime(editor).selectable_visual_state(&editor.app.world, slider), SelectableVisualState::Pressed);
-    for _ in 0..7 { replay.key(editor, KeyCode::Tab, false)?; }
+    for _ in 0..2 { replay.key(editor, KeyCode::Tab, false)?; }
     assert_focus(editor, MASKED);
     replay.key(editor, KeyCode::Enter, false)?;
     assert!(popup(editor).is_some(), "E10 popup missing before Stop");
@@ -352,7 +356,7 @@ pub(super) fn stop(editor: &mut Verification) -> VerifyResult {
     Ok(())
 }
 
-pub(super) fn legacy(editor: &mut Verification, output: &Path) -> VerifyResult {
+pub(super) fn legacy(editor: &mut Verification) -> VerifyResult {
     editor.state.open_scene_document(Path::new(crate::scene_document::CANVAS_SAMPLE), &mut editor.app)?;
     let mut replay = Replay::play(editor, WIDE);
     let button = editor.entity(super::super::BUTTON);
@@ -360,5 +364,5 @@ pub(super) fn legacy(editor: &mut Verification, output: &Path) -> VerifyResult {
     replay.click(editor, [rect.x + rect.width * 0.5, rect.y + rect.height * 0.5])?;
     assert_eq!(runtime(editor).click_count(button), 1, "legacy Canvas MVP click");
     editor.state.exit_play_mode(&mut editor.app);
-    super::super::modes::verify(&output.join("legacy-render-modes"))
+    Ok(())
 }

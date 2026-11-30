@@ -155,8 +155,10 @@ impl EditorState {
         let t0 = std::time::Instant::now();
         self.release_game_input();
         self.close_frame_debugger(Some("Play mode changed"));
-        self.flush_game_pointer(app);
         me_script::end_play_session(&mut app.world);
+        self.flush_game_pointer(app);
+        app.world.resource_scope(|world, mut canvas: me_ecs::Mut<me_ui_bridge::CanvasRuntime>| canvas.focus_lost(world));
+        self.log_canvas_diagnostics(app);
         me_vfx::reset_particle_simulation_2d(&mut app.world);
         app.world.resource_mut::<Time>().reset();
         crate::script_ui::end_session(self, app);

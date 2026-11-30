@@ -61,3 +61,5 @@ impl Plugin for ScenePlugin {
             .run_if(resource_exists::<ParticleRuntime2D>).run_if(any_with_component::<ParticleSystem2D>));
     }
 }
+
+pub mod toggle_group;

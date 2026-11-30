@@ -15,7 +15,7 @@ use me_ui::rect_layout::{CanvasRect, intersect_rect};
 use me_ui::scroll_math::padded_mask_rect;
 
 impl CanvasFrame {
-    pub(super) fn append_root(&mut self, world: &World, hierarchy: &CanvasHierarchy, view: CanvasView, root_index: usize, scrolls: &ScrollBindings) {
+    pub(super) fn append_root(&mut self, world: &World, hierarchy: &CanvasHierarchy, view: CanvasView, root_index: usize, scrolls: &ScrollBindings, slider_rects: &std::collections::HashMap<Entity, RectTransform>) {
         let root = self.roots[root_index];
         let authored = *world.get::<UiCanvas>(root.entity).unwrap();
         let overlay = root.mode == CanvasRenderMode::ScreenSpaceOverlay;
@@ -32,6 +32,7 @@ impl CanvasFrame {
                 else if world.get::<UiButton>(entity).is_some() { (Some(entity), None) }
                 else { (branch.button, branch.input) };
             let authored_rect = world.get::<RectTransform>(entity).filter(|_| !is_root);
+            let rect_spec = |rect| rect_spec(slider_rects.get(&entity).unwrap_or(rect));
             let mut child = Branch { button, input, ..branch };
             if is_root || authored_rect.is_some() {
                 let angle = authored_rect.map_or(0.0, |rect| rect.rotation_degrees % 360.0);
@@ -78,7 +79,7 @@ impl CanvasFrame {
                 let local_from_plane = paint_to_plane.try_inverse().filter(Mat3::is_finite);
                 let clip = if branch.clipped_out { None } else if legacy { branch.clip } else { Some(root.projection.visible) };
                 let image = world.get::<UiImage>(entity);
-                let raycast_target = is_input || image.is_some_and(|image| image.raycast_target) || world.get::<UiText>(entity).is_some_and(|text| text.raycast_target);
+                let raycast_target = is_input || crate::canvas_standard_controls::interactable(world, entity).is_some() || image.is_some_and(|image| image.raycast_target) || world.get::<UiText>(entity).is_some_and(|text| text.raycast_target);
                 let button_interactable = input.and_then(|input| world.get::<UiInputField>(input)).is_some_and(|field| field.interactable)
                     || button.and_then(|button| world.get::<UiButton>(button)).is_some_and(|button| button.interactable);
                 child = Branch { parent_local: local_rect, parent_logical: logical_rect, plane_from_parent: plane_from_local, legacy, ..child };

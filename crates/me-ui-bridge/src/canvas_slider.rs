@@ -1,6 +1,6 @@
 //! Slider frame overrides and input candidates shared by both Canvas hosts.
 
-use crate::canvas::{CanvasHierarchy, rect_spec};
+use crate::canvas::CanvasHierarchy;
 use crate::canvas_scroll::{self, ScrollAxis, ScrollGesture, ScrollTarget};
 use crate::{CanvasFrame, CanvasPointerSample, CanvasReceiver};
 use bevy_ecs::prelude::*;
@@ -9,7 +9,6 @@ use me_ecs::ParentEntity;
 use me_platform::{MouseButton::Left, NavDirection};
 use me_scene::{RectTransform, RuntimeCanvasEntityBinding, SliderDirection, SliderValues, UiCanvas, UiImage, UiSlider, normalize_slider, normalize_state_color};
 use me_ui::pointer::{PointerAction, SelectableVisualState};
-use me_ui::rect_layout::RectTransformSpec;
 use std::collections::HashMap;
 
 const TRACK_EPSILON: f64 = 1e-5;
@@ -37,7 +36,7 @@ fn binding_target(world: &World, receiver: CanvasReceiver, binding: RuntimeCanva
     (canvas_of(world, target) == Some(receiver.canvas) && !ancestry(world, receiver.entity).any(|entity| entity == target)).then_some(target)
 }
 
-fn derive_rect(mut rect: RectTransformSpec, direction: SliderDirection, normalized: f32, handle: bool) -> RectTransformSpec {
+fn derive_rect(mut rect: RectTransform, direction: SliderDirection, normalized: f32, handle: bool) -> RectTransform {
     let along = axis(direction);
     let reverse = reversed(direction);
     let anchor = if reverse { 1.0 - normalized } else { normalized };
@@ -50,7 +49,7 @@ fn derive_rect(mut rect: RectTransformSpec, direction: SliderDirection, normaliz
 }
 
 /// Collect once per rebuild. Use the same spec for both local and legacy root-space solves.
-pub(crate) fn slider_rects(world: &mut World, hierarchy: &CanvasHierarchy) -> HashMap<Entity, RectTransformSpec> {
+pub(crate) fn slider_rects(world: &mut World, hierarchy: &CanvasHierarchy) -> HashMap<Entity, RectTransform> {
     let mut query = world.query::<(Entity, &UiSlider)>();
     let mut sliders: Vec<_> = query.iter(world).filter(|(entity, _)| hierarchy.is_active(*entity)).collect();
     sliders.sort_unstable_by_key(|(entity, _)| entity.to_bits());
@@ -63,7 +62,7 @@ pub(crate) fn slider_rects(world: &mut World, hierarchy: &CanvasHierarchy) -> Ha
         for (binding, handle) in [(slider.handle_rect, true), (slider.fill_rect, false)] {
             let Some(target) = binding_target(world, receiver, binding).filter(|&target| hierarchy.is_active(target)) else { continue; };
             let Some(rect) = world.get::<RectTransform>(target) else { continue; };
-            rects.entry(target).or_insert_with(|| derive_rect(rect_spec(rect), slider.direction, normalized, handle));
+            rects.entry(target).or_insert_with(|| derive_rect(*rect, slider.direction, normalized, handle));
         }
     }
     rects
@@ -359,7 +358,7 @@ pub(crate) fn slider_nav(frame: &CanvasFrame, world: &World, receiver: CanvasRec
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::{CanvasView, layout_frame};
+    use crate::{CanvasView, layout_frame, rect_spec};
     use me_ecs::SceneActive;
     use me_scene::{CanvasScaleMode, CanvasScaler, RectMask2D, ScrollRect};
     use me_ui::rect_layout::CanvasViewport;

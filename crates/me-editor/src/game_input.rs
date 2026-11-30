@@ -178,6 +178,7 @@ impl EditorState {
             canvas.route_pointer(world, sample)
         });
         self.game_input.last_hit = event.hit.map(|hit| hit.entity);
+        if let Some(click) = event.click { self.log_canvas_click(app, click); }
         if event.layout_changed { self.sync_game_slot(app, slot); }
         self.log_canvas_diagnostics(app);
         event
@@ -189,6 +190,9 @@ impl EditorState {
         let cancels = runtime.take_pointer_cancels();
         let controls = runtime.take_control_diagnostics();
         let content_fit = runtime.take_content_fit_diagnostics();
+        for message in runtime.take_standard_control_logs() {
+            self.log(if message.starts_with("InvalidToggleGroup") { "WARN" } else { "INFO" }, message);
+        }
         for issue in diagnostics {
             self.log("WARN", format!("Canvas view={} canvas={:?} entity={} mode={:?} binding={:?} reason={:?}",
                 issue.view_id, issue.name, issue.entity.to_bits(), issue.mode, issue.binding_id(), issue.reason));
@@ -200,6 +204,11 @@ impl EditorState {
         for event in cancels {
             self.log("INFO", format!("Canvas pointer canceled in Game: {:?}", event.cancel_reason));
         }
+    }
+
+    pub(crate) fn log_canvas_click(&mut self, app: &App, click: me_ui_bridge::CanvasClick) {
+        let button = app.world.get::<me_scene::SceneName>(click.button).map_or("", |name| name.0.as_str());
+        self.log("INFO", format!("Canvas click: button={button:?} count={}", click.count));
     }
 
     pub(crate) fn log_content_fit_diagnostics(&mut self, content_fit: Vec<(u64, me_ui_bridge::ContentFitIssue)>) {

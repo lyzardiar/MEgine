@@ -44,7 +44,16 @@ struct Truth {
     cancel: bool,
 }
 
-pub(super) fn verify(output: &Path) -> VerifyResult {
+pub(super) fn verify_with_worker(output: &Path) {
+    std::thread::scope(|scope| {
+        let worker = std::thread::Builder::new().name("canvas-standard-controls-verification".into()).stack_size(8 * 1024 * 1024);
+        let job = worker.spawn_scoped(scope, || verify(output).unwrap_or_else(|err| panic!("Canvas standard controls: {err}")))
+            .expect("spawn Canvas standard controls verification");
+        if let Err(panic) = job.join() { std::panic::resume_unwind(panic); }
+    });
+}
+
+fn verify(output: &Path) -> VerifyResult {
     fs::create_dir_all(output)?;
     let output = output.canonicalize()?;
     let project = output.join("project");
@@ -78,7 +87,9 @@ pub(super) fn verify(output: &Path) -> VerifyResult {
     println!("Canvas standard Editor group 4: E01–E10 input and invalidation PASS");
     game::stop(&mut editor)?;
     println!("Canvas standard Editor group 5: Pause, capture and clean Stop snapshot PASS");
-    game::legacy(&mut editor, &output)?;
+    game::legacy(&mut editor)?;
+    drop(editor);
+    super::modes::verify(&output.join("legacy-render-modes"))?;
     println!("Canvas standard Editor group 6: legacy Canvas MVP and three render modes PASS");
     Ok(())
 }

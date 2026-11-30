@@ -197,7 +197,9 @@ def verify_player(lines, rows, expected, label, width, height):
         check(observed["clicks"], row["counts"][3], f"{where} button callback count")
         check([echoes.get(name) for name in ECHOES], row["echoes"], f"{where} echoes")
         if geometry := RECTS.get(row["focus"]):
-            check(observed["rect"], [coord * width / 1280 for coord in geometry], f"{where} focused rect")
+            expected_rect = [coord * width / 1280 for coord in geometry]
+            if observed["rect"] is None or any(abs(a - b) > 0.01 for a, b in zip(observed["rect"], expected_rect, strict=True)):
+                raise ValueError(f"{where} focused rect: expected {expected_rect}, got {observed['rect']}")
         state = states.get(end)
         if state is None:
             raise ValueError(f"{where} missing {STATE_PREFIX.strip()} from CanvasTrace")

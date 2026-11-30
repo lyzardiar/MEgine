@@ -8,6 +8,13 @@ use crate::canvas_nav_input::CanvasNavState;
 use crate::canvas_input_field::{CanvasImeEvent, CanvasInputFields, CanvasInputHistory, CanvasKeySample, CanvasTextResult, input_valid};
 use crate::canvas_scroll::{self, CanvasScrollStatus, CanvasWheelResult, CanvasWheelSample, ScrollGesture, ScrollLayout, ScrollTarget};
 use crate::CanvasControlDiagnostic;
+use crate::canvas_slider::SliderPointer;
+use crate::canvas_standard_controls::{self, StandardControls};
+use me_scene::UiSlider;
+
+#[path = "canvas_pointer.rs"]
+mod pointer;
+use pointer::standard_receiver;
 use bevy_ecs::prelude::*;
 use me_platform::MouseButton::Left;
 use me_scene::UiButton;
@@ -75,13 +82,15 @@ struct RoutedPointer {
     control_press: bool,
     scroll: ScrollGesture,
     left_down: bool,
+    slider: SliderPointer,
+    standard_press: Option<(CanvasReceiver, [f32; 2])>,
 }
 
 impl RoutedPointer {
-    fn capture(&self) -> Option<CanvasReceiver> { self.scroll.receiver().or(self.input_press).or_else(|| self.button.captured()) }
+    fn capture(&self) -> Option<CanvasReceiver> { self.scroll.receiver().or(self.slider.captured_receiver()).or(self.standard_press.map(|press| press.0)).or(self.input_press).or_else(|| self.button.captured()) }
 
     fn cancel_child(&mut self, view_id: u64, sample: CanvasPointerSample, reason: CanvasCancelReason) -> Option<CanvasPointerEvent> {
-        let capture = self.input_press.take().or_else(|| self.button.captured())?;
+        let capture = self.input_press.take().or_else(|| self.standard_press.take().map(|press| press.0)).or_else(|| self.slider.cancel()).or_else(|| self.button.captured())?;
         self.input_selection = None;
         self.button.release_capture();
         self.button_capture = false;
@@ -125,6 +134,7 @@ pub struct CanvasRuntime {
     previous_content_fit_issues: HashMap<u64, HashSet<(Entity, Entity, crate::ContentFitIssueKind, usize)>>,
     new_content_fit_issues: Vec<(u64, crate::ContentFitIssue)>,
     pub(crate) visual_subpass: bool,
+    pub(crate) standard: StandardControls,
 }
 
 impl CanvasRuntime {
@@ -134,6 +144,7 @@ impl CanvasRuntime {
         self.focus.pending_start = true;
         CanvasInputFields::normalize_scene(world);
         sync_demo_counters(world);
+        self.start_standard_controls(world);
     }
 
     pub fn frame(&self) -> &CanvasFrame { &self.frame }
@@ -149,11 +160,13 @@ impl CanvasRuntime {
         let old_id = self.frame.view().map_or(view.id, |old| old.id);
         if old_id != view.id {
             self.cancel_all(CanvasCancelReason::ViewChanged);
+            self.reset_dropdown(world);
             self.clear_focus();
             self.nav.clear_holds();
             self.pointer_clicked = false;
             self.pointer_ended_edit = false;
         }
+        self.dispatch_pending_script_values(world);
         self.frame.rebuild_with_text(world, view, text.as_deref_mut());
         if self.initialize_scrolls && view.viewport.is_valid() {
             if canvas_scroll::reconcile_scrolls(&self.frame, world, &mut self.initialized_scrolls) {
@@ -163,6 +176,7 @@ impl CanvasRuntime {
                 if let Some(status) = self.scroll_status(world, entity) { canvas_scroll::store_position(world, status); }
             }
         }
+        self.refresh_standard_controls(world);
         self.sync_focus(world, view);
         self.inputs.refresh(&self.frame, world);
         if view.viewport.is_valid() {
@@ -177,6 +191,16 @@ impl CanvasRuntime {
         for (&id, pointer) in &mut self.pointers {
             let sample = CanvasPointerSample { pointer_id: id, action: PointerAction::Cancel, position: pointer.position, time: pointer.time };
             self.cancels.extend(validate_pointer(frame, world, pointer, view_id, sample));
+            if let Some(receiver) = pointer.slider.revalidate(frame, world) {
+                self.cancels.push(pointer.cancel_event(view_id, sample, Some(receiver), invalidation_reason(frame, receiver)));
+            }
+            if let Some((receiver, _)) = pointer.standard_press
+                && (!frame.active_in_world(world, receiver.entity, receiver.canvas) || frame.clipped_screen_rect(receiver.entity).is_none()
+                    || canvas_standard_controls::interactable(world, receiver.entity) != Some(true))
+            {
+                pointer.standard_press = None;
+                self.cancels.push(pointer.cancel_event(view_id, sample, Some(receiver), invalidation_reason(frame, receiver)));
+            }
             let hit = pointer.position.and_then(|point| frame.hit_test_detail(point));
             pointer.button.update((!pointer.scroll.consumes_pointer()).then(|| enabled_button(frame, world, hit)).flatten(), PointerAction::Move);
         }
@@ -237,135 +261,17 @@ impl CanvasRuntime {
         self.route_pointer(world, sample)
     }
 
-    pub fn route_pointer(&mut self, world: &mut World, sample: CanvasPointerSample) -> CanvasPointerEvent {
-        let view = self.frame.view();
-        let view_id = view.map_or(0, |view| view.id);
-        if self.nav.paused {
-            return RoutedPointer::default().cancel_event(view_id, sample, None, CanvasCancelReason::Host);
-        }
-        let mut pointer = self.pointers.remove(&sample.pointer_id).unwrap_or_default();
-        if sample.action.cancels_capture() {
-            if sample.action == PointerAction::Cancel { self.nav.submit = None; }
-            let mut event = pointer.cancel(view_id, sample, CanvasCancelReason::Host);
-            if sample.action != PointerAction::Cancel { event.consumed = false; }
-            return event;
-        }
-        self.cancels.extend(validate_pointer(&self.frame, world, &mut pointer, view_id, sample));
-        let hit = sample.position.and_then(|point| self.frame.hit_test_detail(point));
-        let capture_before = pointer.capture();
-        let action = if view.is_some_and(|view| view.viewport.is_valid()) { sample.action } else { PointerAction::Move };
-        let input = sample.position.and_then(|position| enabled_input(&self.frame, world, hit, position));
-        let press = action == PointerAction::Press(Left) && !pointer.left_down;
-        let release = action == PointerAction::Release(Left);
-        let button = enabled_button(&self.frame, world, hit);
-        if press {
-            self.nav.submit = None;
-            let same_input = input.is_some_and(|receiver| self.focused_input() == Some(receiver.entity));
-            if !same_input {
-                self.pointer_ended_edit |= self.focused_input().is_some();
-                self.inputs.blur();
-                if input.is_none() && button.is_none() { self.clear_focus(); }
-                self.inputs.refresh(&self.frame, world);
-            }
-            pointer.left_down = true;
-            pointer.control_press = input.is_some() || button.is_some();
-            pointer.input_press = input;
-            pointer.input_selection = input.zip(sample.position).and_then(|(receiver, position)| {
-                (same_input && self.inputs.is_text_hit(&self.frame, world, receiver.entity, position)).then_some((position, false))
-            });
-            if pointer.input_selection.is_none() && let (Some(hit), Some(position)) = (hit, sample.position) {
-                let targets = canvas_scroll::candidates(&self.frame, world, hit.entity, position);
-                if !targets.is_empty() { pointer.scroll = ScrollGesture::Pending { origin: position.into(), targets }; }
-            }
-        }
-        let (scroll_target, scrolled) = self.route_drag(world, &mut pointer, view_id, sample, action);
-        let consumed_scroll = pointer.scroll.consumes_pointer() || scroll_target.is_some();
-        let consumed_input = pointer.input_press.is_some();
-        if let Some((origin, dragging)) = pointer.input_selection && let Some(position) = sample.position
-            && ((action == PointerAction::Move && position != origin) || (release && dragging))
-            && let Some(receiver) = pointer.input_press
-        {
-            if !dragging {
-                self.pointer_ended_edit |= self.input_is_composing();
-                self.inputs.focus_at(&self.frame, world, receiver, origin);
-            }
-            self.inputs.extend_selection_at(&self.frame, world, receiver, position);
-            pointer.input_selection = Some((origin, true));
-        }
-        let mut clicked_input = false;
-        if release {
-            let selecting = pointer.input_selection.is_some_and(|(_, dragging)| dragging);
-            if !consumed_scroll && !selecting && input == pointer.input_press && let (Some(input), Some(position)) = (input, sample.position) {
-                self.pointer_ended_edit |= self.input_is_composing();
-                self.inputs.focus_at(&self.frame, world, input, position);
-                self.pointer_focus(world, input.entity, true);
-                clicked_input = true;
-            }
-            if pointer.control_press && !clicked_input && !selecting {
-                self.clear_focus();
-                self.inputs.refresh(&self.frame, world);
-            }
-            pointer.input_press = None;
-            pointer.input_selection = None;
-            pointer.control_press = false;
-            pointer.scroll = ScrollGesture::Idle;
-            pointer.left_down = false;
-        }
-        let button_target = if consumed_scroll { None } else { button };
-        let clicked = pointer.button.update(button_target, action);
-        let button_capture = pointer.button_capture;
-        if press && pointer.button.captured().is_some() && capture_before.is_none() { pointer.button_capture = true; }
-        if pointer.button.captured().is_none() { pointer.button_capture = false; }
-        let capture = scroll_target.map(|target| target.receiver).or_else(|| pointer.capture()).or(capture_before);
-        let receiver = capture.or_else(|| hit.map(|hit| CanvasReceiver { entity: hit.input.or(hit.button).unwrap_or(hit.entity), canvas: hit.canvas }));
-        let point_for = |position: Option<[f32; 2]>| self.frame.window_to_local(receiver?.entity, position?);
-        let point = point_for(sample.position);
-        let previous_position = pointer.position;
-        let previous_point = point_for(previous_position);
-        pointer.position = sample.position;
-        pointer.local = point;
-        pointer.time = sample.time;
-        self.pointers.insert(sample.pointer_id, pointer);
-        let ui_left = (press || release) && (hit.is_some() || capture_before.is_some());
-        let mut event = CanvasPointerEvent {
-            view_id, sample, hit, capture, receiver, previous_position, point, previous_point, click: None,
-            scroll: None, consumed: consumed_scroll || consumed_input || ui_left, layout_changed: scrolled, cancel_reason: None,
-        };
-        if let Some(receiver) = clicked.filter(|_| button_capture && !consumed_scroll && !consumed_input) {
-            self.pointer_focus(world, receiver.entity, false);
-            self.pointer_clicked = true;
-            let (click, layout_changed) = self.dispatch_button_click(world, receiver.entity);
-            event.click = Some(click);
-            event.layout_changed = layout_changed;
-        }
-        if event.layout_changed && let Some(view) = view { self.layout_frame(world, view); }
-        if let Some(target) = scroll_target { event.scroll = self.store_scroll_position(world, target.receiver.entity); }
-        event
-    }
-
-    fn route_drag(&mut self, world: &mut World, pointer: &mut RoutedPointer, view_id: u64, sample: CanvasPointerSample, action: PointerAction) -> (Option<ScrollTarget>, bool) {
-        if !matches!(action, PointerAction::Move | PointerAction::Release(Left)) { return (None, false); }
-        let Some(position) = sample.position else { return (None, false); };
-        let mut from = pointer.position.unwrap_or(position);
-        if let ScrollGesture::Pending { origin, targets } = &pointer.scroll
-            && let Some(upgraded) = canvas_scroll::upgrade_drag(&self.frame, world, *origin, position.into(), targets)
-        {
-            from = origin.to_array();
-            self.cancels.extend(pointer.cancel_child(view_id, sample, CanvasCancelReason::ScrollCapture));
-            self.pointer_ended_edit |= self.focused_input().is_some();
-            self.clear_focus();
-            self.inputs.refresh(&self.frame, world);
-            pointer.scroll = upgraded;
-        }
-        let ScrollGesture::Drag { target, axis } = pointer.scroll else { return (None, false); };
-        let (changed, ended) = canvas_scroll::geometry_for(&self.frame, world, target)
-            .map_or((false, true), |geometry| geometry.drag(world, &mut self.frame, axis, from, position));
-        if ended { pointer.scroll = ScrollGesture::Suppressed; }
-        (Some(target), changed)
-    }
-
     pub fn route_wheel(&mut self, world: &mut World, sample: CanvasWheelSample) -> CanvasWheelResult {
         if self.nav.paused { return CanvasWheelResult::default(); }
+        if self.standard.playing {
+            let result = self.standard.dropdown.wheel(&self.frame, world, sample);
+            let consumed = result.consumed;
+            let layout_changed = self.apply_dropdown(world, result);
+            if consumed { return CanvasWheelResult { consumed, layout_changed, scroll: None }; }
+            if self.pointers.get(&sample.pointer_id).is_some_and(|pointer| pointer.slider.pressed_receiver().is_some()) {
+                return CanvasWheelResult { consumed: true, ..Default::default() };
+            }
+        }
         let Some(hit) = self.frame.hit_test_detail(sample.position) else { return CanvasWheelResult::default(); };
         let Some((geometry, lines)) = canvas_scroll::wheel_target(&self.frame, world, hit.entity, sample) else { return CanvasWheelResult::default(); };
         let view = self.frame.view().unwrap();
@@ -409,6 +315,7 @@ impl CanvasRuntime {
     /// Cancel pointer capture and preedit without reverting committed values.
     pub fn focus_lost(&mut self, world: &World) {
         self.cancel_all(CanvasCancelReason::Host);
+        self.reset_dropdown(world);
         self.clear_focus();
         self.focus.pending_start = false;
         self.nav.clear_holds();
@@ -487,6 +394,7 @@ impl CanvasRuntime {
     }
 
     pub fn reset_interaction(&mut self) {
+        self.standard = StandardControls::default();
         self.cancel_pointer();
         self.history.clear();
         self.pointer_clicked = false;
@@ -531,6 +439,16 @@ impl CanvasRuntime {
             let hovered = hovered_input == Some(entity);
             let pressed = hovered && self.pointers.get(&MOUSE_POINTER_ID).is_some_and(|pointer| pointer.input_press.is_some_and(|receiver| receiver.entity == entity));
             return SelectableVisualState::resolve(field.interactable, pressed, focused, hovered);
+        }
+        if let Some(enabled) = canvas_standard_controls::interactable(world, entity) {
+            let (pressed, hovered) = self.pointers.get(&MOUSE_POINTER_ID).map_or((false, false), |pointer| {
+                let pressed = pointer.slider.pressed_receiver().or_else(|| pointer.standard_press.map(|press| press.0)).is_some_and(|receiver| receiver.entity == entity);
+                let hovered = pointer.position.and_then(|position| self.frame.hit_test_detail(position))
+                    .and_then(|hit| standard_receiver(&self.frame, world, hit)).is_some_and(|receiver| receiver.entity == entity);
+                (pressed, hovered)
+            });
+            if let Some(slider) = world.get::<UiSlider>(entity) { return crate::canvas_slider::slider_visual_state(slider, pressed, focused, hovered); }
+            return SelectableVisualState::resolve(enabled, pressed, focused, hovered);
         }
         let enabled = world.get::<UiButton>(entity).is_none_or(|button| button.interactable);
         if let (Some(pointer), Some(&canvas)) = (self.pointers.get(&MOUSE_POINTER_ID), self.frame.owners.get(&entity)) {

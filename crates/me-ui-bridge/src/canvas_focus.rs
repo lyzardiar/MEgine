@@ -207,7 +207,8 @@ pub(crate) fn has_focus_candidates(frame: &CanvasFrame, world: &World) -> bool {
 fn candidate(frame: &CanvasFrame, world: &World, entity: Entity, navigation: bool) -> Option<Candidate> {
     let node = frame.node(entity)?;
     let interactable = world.get::<UiInputField>(entity).map(|field| field.interactable)
-        .or_else(|| world.get::<UiButton>(entity).map(|button| button.interactable)).unwrap_or(false);
+        .or_else(|| world.get::<UiButton>(entity).map(|button| button.interactable))
+        .or_else(|| crate::canvas_standard_controls::interactable(world, entity)).unwrap_or(false);
     if !interactable || !frame.active_in_world(world, entity, node.canvas) { return None; }
     if navigation && (!world.get::<UiCanvas>(node.canvas)?.send_navigation_events
         || world.get::<UiNavigation>(entity).is_some_and(|nav| nav.mode == NavigationMode::None)) { return None; }

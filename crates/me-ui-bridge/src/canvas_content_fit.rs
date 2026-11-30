@@ -69,8 +69,8 @@ impl CanvasAutoLayout {
         self.issues.clear();
     }
 
-    pub fn solve_root(&mut self, world: &World, hierarchy: &CanvasHierarchy, root: &mut CanvasRoot, view_id: u64, mut text: Option<&mut TextEngine>, fallback_text: &mut Option<Box<TextEngine>>) {
-        let mut nodes = self.collect(world, hierarchy, *root, view_id);
+    pub fn solve_root(&mut self, world: &World, hierarchy: &CanvasHierarchy, root: &mut CanvasRoot, view_id: u64, mut text: Option<&mut TextEngine>, fallback_text: &mut Option<Box<TextEngine>>, slider_rects: &HashMap<Entity, RectTransform>) {
+        let mut nodes = self.collect(world, hierarchy, *root, view_id, slider_rects);
         for axis in 0..2 {
             for index in (0..nodes.len()).rev() {
                 let node = &nodes[index];
@@ -111,11 +111,11 @@ impl CanvasAutoLayout {
         }
     }
 
-    fn collect(&mut self, world: &World, hierarchy: &CanvasHierarchy, root: CanvasRoot, view_id: u64) -> Vec<SolveNode> {
+    fn collect(&mut self, world: &World, hierarchy: &CanvasHierarchy, root: CanvasRoot, view_id: u64, slider_rects: &HashMap<Entity, RectTransform>) -> Vec<SolveNode> {
         let mut nodes: Vec<SolveNode> = Vec::new();
         let mut pending = vec![(root.entity, None::<usize>)];
         while let Some((entity, parent)) = pending.pop() {
-            let rect = world.get::<RectTransform>(entity).copied();
+            let rect = slider_rects.get(&entity).or_else(|| world.get::<RectTransform>(entity)).copied();
             if parent.is_some() && (!hierarchy.in_canvas(world, entity) || rect.as_ref().is_some_and(|rect| !rect_is_finite(rect))) { continue; }
             let element = world.get::<UiLayoutElement>(entity).copied().unwrap_or_default();
             let mode = world.get::<ContentSizeFitter>(entity).map_or([ContentFitMode::Unconstrained; 2], |fitter| fitter.modes());

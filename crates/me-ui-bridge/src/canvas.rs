@@ -326,10 +326,11 @@ impl CanvasFrame {
         });
         self.roots = roots;
         let scrolls = ScrollBindings::collect(world, &hierarchy);
+        let slider_rects = crate::canvas_slider::slider_rects(world, &hierarchy);
         self.fitted_scrolls.begin_frame();
         for index in 0..self.roots.len() {
-            self.auto_layout.solve_root(world, &hierarchy, &mut self.roots[index], view.id, text.as_deref_mut(), self.layout_text.get_mut());
-            self.append_root(world, &hierarchy, view, index, &scrolls);
+            self.auto_layout.solve_root(world, &hierarchy, &mut self.roots[index], view.id, text.as_deref_mut(), self.layout_text.get_mut(), &slider_rects);
+            self.append_root(world, &hierarchy, view, index, &scrolls, &slider_rects);
         }
         self.fitted_scrolls.end_frame();
         self.validate_control_bindings(world, view.id);

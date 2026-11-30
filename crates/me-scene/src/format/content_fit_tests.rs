@@ -25,6 +25,33 @@ fn mscene14_preserves_particles_and_defaults_missing_fitter() {
 }
 
 #[test]
+fn mscene15_preserves_fitter_and_particles_on_migration() {
+    // Written by the f1f3444 writer from legacy-v14.bin with the fitter below.
+    let fixtures = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures");
+    let path = fixtures.join("fitter-particle-v15.bin");
+    assert!(std::fs::read(&path).unwrap().starts_with(b"MSCENE15"));
+    let scene = load_scene_bin(&path).unwrap();
+    let mut expected = load_scene_bin(&fixtures.join("legacy-v14.bin")).unwrap();
+    expected.entities[0].content_size_fitter = Some(ContentSizeFitter {
+        enabled: false, horizontal_fit: ContentFitMode::PreferredSize, vertical_fit: ContentFitMode::MinSize,
+    });
+    assert_eq!(scene, expected);
+
+    let migrated = std::env::temp_dir().join(format!("mengine-v15-standard-controls-{}.mscene.bin", std::process::id()));
+    save_scene_bin(&migrated, &scene).unwrap();
+    assert!(std::fs::read(&migrated).unwrap().starts_with(b"MSCENE16"));
+    assert_eq!(load_scene_bin(&migrated).unwrap(), expected);
+    std::fs::remove_file(migrated).unwrap();
+
+    let prefab = PrefabAsset { schema_version: 15, name: scene.name, entities: scene.entities };
+    let prefab: PrefabAsset = ron::from_str(&ron::to_string(&prefab).unwrap()).unwrap();
+    let mut world = World::new();
+    let entity = instantiate_prefab(&mut world, &prefab, Vec3::ZERO, &[])[0];
+    assert_eq!(world.get::<ContentSizeFitter>(entity).copied(), expected.entities[0].content_size_fitter);
+    assert_eq!(world.get::<SerializedParticleSystem2D>(entity), expected.entities[0].particle_system_2d.as_ref());
+}
+
+#[test]
 fn fitter_round_trips_in_ron_binary_prefab_and_edit_snapshot() {
     let mut world = World::new();
     let authored = RectTransform { size_delta: [94.0, 300.0], anchored_position: [12.0, -9.0], ..Default::default() };

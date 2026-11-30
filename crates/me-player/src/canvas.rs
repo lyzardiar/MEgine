@@ -4,8 +4,9 @@ use me_ui_bridge::canvas_replay_trace::CanvasTrace;
 use me_app::App;
 use me_base::Vec2;
 use me_ecs::Mut;
-use me_platform::{GamepadId, GamepadState};
+use me_platform::{GamepadButton, GamepadId, GamepadState, KeyCode};
 use me_render::ExtractedScene;
+use me_scene::{UiDropdown, UiSlider, UiToggle};
 use me_ui_bridge::{CanvasCancelReason, CanvasPointerEvent, CanvasPointerSample, CanvasRuntime, CanvasView, CanvasViewport, CanvasWheelDelta, CanvasWheelSample, MOUSE_POINTER_ID, PointerAction};
 
 const PLAYER_VIEW_ID: u64 = 1;
@@ -16,11 +17,14 @@ pub struct PlayerCanvas {
     sample_time: u64,
     input: CanvasInput,
     trace: CanvasTrace,
+    replay_input: ([f32; 2], bool, bool),
+    replay_standard: bool,
 }
 
 impl PlayerCanvas {
     pub fn new(app: &mut App, width: u32, height: u32, dpi: f32, max_texture_side: u32) -> Result<Self, String> {
-        let mut canvas = Self { viewport: CanvasViewport::from_target(0, 0, dpi), max_texture_side, sample_time: 0, input: CanvasInput::default(), trace: CanvasTrace::default() };
+        let mut canvas = Self { viewport: CanvasViewport::from_target(0, 0, dpi), max_texture_side, sample_time: 0,
+            input: CanvasInput::default(), trace: CanvasTrace::default(), replay_input: Default::default(), replay_standard: false };
         canvas.set_size(app, width, height)?;
         app.world.init_resource::<GameInputState>();
         Ok(canvas)
@@ -67,6 +71,7 @@ impl PlayerCanvas {
                     }
                     self.report_cancels(app);
                     self.report_cancel(result);
+                    report_standard_logs(app);
                     if let Some(click) = result.click { self.trace.click(&app.world, click); }
                     if result.click.is_some() { self.refresh(app); }
                     else { refresh |= result.layout_changed; }
@@ -99,7 +104,12 @@ impl PlayerCanvas {
             let output = canvas.route_nav_input(world, &input);
             (output, previous)
         });
-        *app.world.resource_mut::<GameInputState>() = self.input.publish(input, &output.consumption);
+        let published = self.input.publish(input, &output.consumption);
+        self.replay_input = (published.keyboard_pointer.scroll_delta.to_array(),
+            published.gamepads.iter().any(|(_, pad)| pad.pressed.contains(GamepadButton::East) || pad.just_pressed.contains(GamepadButton::East)),
+            published.keyboard_pointer.is_key_down(KeyCode::Escape) || published.keyboard_pointer.is_key_just_pressed(KeyCode::Escape));
+        *app.world.resource_mut::<GameInputState>() = published;
+        report_standard_logs(app);
         for click in output.clicks { self.trace.click(&app.world, click); }
         for diagnostic in output.diagnostics { self.trace.diagnostic(&app.world, diagnostic); }
         if output.layout_changed {
@@ -118,6 +128,8 @@ impl PlayerCanvas {
         self.input = CanvasInput::default();
         *app.world.resource_mut::<GameInputState>() = GameInputState::default();
         app.world.resource_scope(|world, mut canvas: Mut<CanvasRuntime>| canvas.focus_lost(world));
+        self.replay_input = Default::default();
+        report_standard_logs(app);
         self.report_cancels(app);
         self.report_focus(app);
     }
@@ -148,9 +160,39 @@ impl PlayerCanvas {
 
     pub fn report_focus(&mut self, app: &App) { self.trace.focus(&app.world); }
 
-    pub fn report_step(&mut self, app: &App, index: usize) {
+    pub fn report_step(&mut self, app: &mut App, index: usize) {
+        report_standard_logs(app);
         self.report_focus(app);
         self.trace.step(&app.world, self.target_size(), index);
+        self.report_standard_state(app, index);
+    }
+
+    fn report_standard_state(&mut self, app: &App, index: usize) {
+        let world = &app.world;
+        let runtime = world.resource::<CanvasRuntime>();
+        let mut sliders = Vec::new();
+        let mut toggles = Vec::new();
+        let mut dropdowns = Vec::new();
+        let mut captions = Vec::new();
+        let mut popup = None;
+        for node in &runtime.frame().nodes {
+            let entity = node.entity;
+            if let Some(slider) = world.get::<UiSlider>(entity) { sliders.push(slider.value); }
+            if let Some(toggle) = world.get::<UiToggle>(entity) { toggles.push(toggle.is_on); }
+            if let Some(dropdown) = world.get::<UiDropdown>(entity) {
+                if let Some(state) = runtime.open_dropdown().filter(|state| state.host.entity == entity) {
+                    popup = Some((dropdowns.len(), format!("{:?}", state.layout.placement), state.layout.visible_items(state.scroll_offset).len(), state.highlighted_index, state.scroll_offset));
+                }
+                dropdowns.push(dropdown.value);
+                captions.push(dropdown.options.get(dropdown.effective_value() as usize).map_or(dropdown.placeholder_text.as_str(), |option| &option.text));
+            }
+        }
+        self.replay_standard |= !sliders.is_empty() || !toggles.is_empty() || !dropdowns.is_empty();
+        if !self.replay_standard { return; }
+        println!("Canvas standard state: {}", serde_json::json!({"frame": index, "sliders": sliders, "toggles": toggles,
+            "dropdowns": dropdowns, "captions": captions, "popup": popup}));
+        let (wheel, east, escape) = self.replay_input;
+        println!("Canvas standard input: {}", serde_json::json!({"frame": index, "wheel": wheel, "east": east, "escape": escape}));
     }
 
     fn sync_layout(&self, app: &mut App) {
@@ -176,6 +218,10 @@ impl PlayerCanvas {
             None => {}
         }
     }
+}
+
+fn report_standard_logs(app: &mut App) {
+    for message in app.world.resource_mut::<CanvasRuntime>().take_standard_control_logs() { println!("{message}"); }
 }
 
 #[cfg(test)]
