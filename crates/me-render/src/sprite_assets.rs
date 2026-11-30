@@ -213,7 +213,10 @@ pub fn cook_source(project: &Path, cache: &mut Option<CookCache>, path: &Path, s
 }
 
 impl SceneRenderer {
-    pub fn reset_sprite_assets(&mut self) { self.frame_2d = Default::default(); }
+    pub fn reset_sprite_assets(&mut self) {
+        self.invalidate_frame_debug_resources();
+        self.frame_2d = Default::default();
+    }
 
     pub fn upload_sprite_page(&mut self, previous: Option<u16>, cooked: &CookedTexture) -> Result<AtlasPageTexture, String> {
         let limit = self.gpu.device.limits().max_texture_dimension_2d;
@@ -231,10 +234,13 @@ impl SceneRenderer {
         let slot = previous.filter(|&slot| table.replace_cooked(&self.gpu, slot, cooked))
             .unwrap_or_else(|| table.upload_cooked(&self.gpu, cooked));
         if slot == 0 { return Err("no GPU texture slot available".into()); }
+        if previous == Some(slot) { self.invalidate_frame_debug_resources(); }
         Ok(AtlasPageTexture { texture: slot, size: [cooked.width, cooked.height] })
     }
 
     pub fn bind_sprite_asset(&mut self, sprite: LoadedSprite) {
-        self.frame_2d.sprites.insert((sprite.key.guid, sprite.key.slice_id), sprite.texture);
+        if self.frame_2d.sprites.insert((sprite.key.guid, sprite.key.slice_id), sprite.texture) != Some(sprite.texture) {
+            self.invalidate_frame_debug_resources();
+        }
     }
 }

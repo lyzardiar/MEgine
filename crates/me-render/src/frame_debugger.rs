@@ -1,0 +1,465 @@
+//! Single-viewport capture and inclusive replay shared by Editor and Player.
+
+use crate::frame_2d::CanvasPaint;
+pub use crate::frame_debug_preview::FrameDebugPreview;
+use crate::pbr_pipeline::frame_debug_3d::{DebugAttachment, DebugEvent, DebugEventKind, DebugPass, FrameDebug3d};
+use crate::{CanvasDraw, EditorOverlayRenderer, ExtractedScene, FrameTarget, OverlayDrawDesc, SceneRenderer};
+use me_base::{Mat4, Vec4};
+use me_gpu::{DrawTruncateCursor, GlyphAtlas, GpuDevice, GpuTimestampCollector, GpuTimestampFrame, MAX_TIMESTAMP_PASSES, OrderedDrawInfo, OrderedPrimitive, wgpu};
+use serde::{Deserialize, Serialize};
+use std::{fmt, sync::Arc, time::Instant};
+
+#[cfg(test)]
+#[path = "frame_debugger_tests.rs"]
+mod tests;
+
+#[derive(Clone, Copy, Debug, Default, Deserialize, Eq, PartialEq, Serialize)]
+pub enum FrameDebugTarget { #[default] GameView, SceneView }
+
+impl FrameDebugTarget {
+    pub fn view_id(self) -> u32 { match self { Self::GameView => 2, Self::SceneView => 0 } }
+}
+
+#[derive(Clone, Copy, Debug, Default, Deserialize, Eq, PartialEq, Serialize)]
+pub enum InspectAttachmentKind { #[default] Color0, Depth }
+
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+#[repr(u32)]
+pub enum FrameDebugChannel { #[default] Rgba, Rgb, R, G, B, A }
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum DepthMapping { AutoContrast { min: f32, max: f32 }, Linear }
+
+impl Default for DepthMapping {
+    fn default() -> Self { Self::AutoContrast { min: 0.0, max: 1.0 } }
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct FrameDebugPreviewOptions {
+    pub attachment: InspectAttachmentKind,
+    pub channel: FrameDebugChannel,
+    pub exposure_ev: f32,
+    pub depth: DepthMapping,
+}
+
+impl FrameDebugPreviewOptions {
+    fn effective(mut self, kind: InspectAttachmentKind) -> Self {
+        self.attachment = kind;
+        match kind {
+            InspectAttachmentKind::Color0 => {
+                self.depth = DepthMapping::default();
+                self.exposure_ev = if self.exposure_ev.is_finite() { self.exposure_ev.clamp(-6.0, 6.0) } else { 0.0 };
+                if self.channel == FrameDebugChannel::A { self.exposure_ev = 0.0; }
+            }
+            InspectAttachmentKind::Depth => {
+                self.channel = FrameDebugChannel::default();
+                self.exposure_ev = 0.0;
+                if let DepthMapping::AutoContrast { min, max } = self.depth {
+                    let min = min.clamp(0.0, 1.0);
+                    let max = max.clamp(0.0, 1.0);
+                    self.depth = if max > min { DepthMapping::AutoContrast { min, max } } else { DepthMapping::default() };
+                }
+            }
+        }
+        self
+    }
+}
+
+#[derive(Clone, Copy, Debug, Deserialize, PartialEq, Serialize)]
+pub enum TimestampUnavailable { AdapterFeatureMissing, DisabledByFlag }
+
+#[derive(Clone, Copy, Debug, Deserialize, PartialEq, Serialize)]
+pub enum GpuTimingMode { Hardware { timestamp_period_ns: f32 }, Unsupported { reason: TimestampUnavailable } }
+
+#[derive(Clone, Copy, Debug, Deserialize, PartialEq, Serialize)]
+pub enum AttachmentLoad { Load, ClearColor([f64; 4]), ClearDepth(f32) }
+
+#[derive(Clone, Debug, Deserialize, PartialEq, Serialize)]
+pub struct AttachmentMeta {
+    pub name: String,
+    pub size: [u32; 2],
+    pub format: String,
+    pub array_layer: Option<u32>,
+    pub load: AttachmentLoad,
+    pub stored: bool,
+    pub inspectable: bool,
+}
+
+#[derive(Clone, Debug, Deserialize, PartialEq, Serialize)]
+pub struct PassGroupRecord {
+    pub pass_index: u32,
+    pub submit_index: u32,
+    pub graph_node: Option<String>,
+    pub pass_label: String,
+    pub color_target: Option<AttachmentMeta>,
+    pub depth_target: Option<AttachmentMeta>,
+    pub event_range: (u32, u32),
+    pub gpu_time_ms: Option<f64>,
+    pub cpu_encode_us: f64,
+    pub reads: Vec<String>,
+    pub writes: Vec<String>,
+}
+
+#[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize)]
+pub enum FrameEventKind {
+    ClearPass,
+    Draw { vertices: (u32, u32), instances: (u32, u32) },
+    DrawIndexed { indices: (u32, u32), base_vertex: i32, instances: (u32, u32) },
+}
+
+#[derive(Clone, Debug, Deserialize, PartialEq, Serialize)]
+pub enum EventSourceSummary {
+    MeshDraw { obj_idx: u32, mesh_id: u32, entity_bits: u64, vertex_count: u32, triangle_count: u32,
+        double_sided: bool, transparent: bool, vertex_offset_bytes: u64, index_offset_bytes: u64, texture_layers: [u32; 4] },
+    QuadBatch { space: String, texture_page: usize, instance_count: u32, solid_quads: u32, sprite_quads: u32, glyph_quads: u32, missing_quads: u32 },
+    FullscreenOrClear { label: String },
+}
+
+#[derive(Clone, Debug, Default, Deserialize, PartialEq, Serialize)]
+pub struct PipelineStateSummary {
+    pub blend_mode: String,
+    pub depth_compare: Option<String>,
+    pub depth_write: bool,
+    pub cull_mode: Option<String>,
+    pub topology: Option<String>,
+    pub target_size: [u32; 2],
+    pub bindings: Vec<String>,
+}
+
+#[derive(Clone, Debug, Deserialize, PartialEq, Serialize)]
+pub struct FrameDebugEvent {
+    pub event_id: u32,
+    pub pass_index: u32,
+    pub submit_index: u32,
+    pub kind: FrameEventKind,
+    pub pipeline_label: String,
+    pub stage_tag: String,
+    pub source: EventSourceSummary,
+    pub state: PipelineStateSummary,
+    pub inspectable_attachments: Vec<InspectAttachmentKind>,
+    pub cpu_encode_us: f64,
+}
+
+impl FrameDebugEvent {
+    pub fn preferred_attachment(&self, preferred: InspectAttachmentKind) -> Option<InspectAttachmentKind> {
+        if self.inspectable_attachments.contains(&preferred) { Some(preferred) } else { self.inspectable_attachments.first().copied() }
+    }
+}
+
+#[derive(Clone, Debug, Deserialize, PartialEq, Serialize)]
+pub struct FrameCaptureReport {
+    pub schema_version: u32,
+    pub target_viewport: FrameDebugTarget,
+    pub target_size: [u32; 2],
+    pub target_format: String,
+    pub adapter_name: String,
+    pub backend: String,
+    pub bindless_slots_per_page: u32,
+    pub gpu_timing_mode: GpuTimingMode,
+    pub total_gpu_time_ms: Option<f64>,
+    pub total_cpu_encode_us: f64,
+    pub culled_graph_passes: usize,
+    pub timestamp_pool_exhausted: bool,
+    pub submits: Vec<String>,
+    pub passes: Vec<PassGroupRecord>,
+    pub events: Vec<FrameDebugEvent>,
+}
+
+impl FrameCaptureReport {
+    fn apply_timestamps(&mut self, times: Vec<f64>) {
+        let mut total = 0.0;
+        for (pass, value) in self.passes.iter_mut().zip(times) {
+            pass.gpu_time_ms = Some(value);
+            total += value;
+            self.total_gpu_time_ms = Some(total);
+        }
+    }
+}
+
+#[derive(Clone, Copy)]
+pub struct FrameDebugOverlay { pub draw: OverlayDrawDesc, pub view_proj: Mat4, pub use_depth: bool }
+
+pub struct FrameDebugCaptureInput<'a> {
+    pub target: FrameDebugTarget,
+    pub size: [u32; 2],
+    pub format: wgpu::TextureFormat,
+    pub scene: &'a ExtractedScene,
+    pub canvas: CanvasDraw<'a>,
+    pub overlay: Option<FrameDebugOverlay>,
+}
+
+#[derive(Debug)]
+pub enum FrameDebugError {
+    TargetViewportUnavailable([u32; 2]), UnsupportedTargetFormat(wgpu::TextureFormat), OverlayRendererMissing,
+    ResourcesChanged, EmptyCapture, StepOutOfRange { step: u32, last: u32 }, MissingAttachment(u32),
+}
+
+impl fmt::Display for FrameDebugError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::TargetViewportUnavailable([w, h]) => write!(f, "Frame Debugger target viewport unavailable ({w}x{h})"),
+            Self::UnsupportedTargetFormat(format) => write!(f, "Frame Debugger target format {format:?} is unsupported"),
+            Self::OverlayRendererMissing => f.write_str("Frame Debugger capture requires its editor overlay renderer"),
+            Self::ResourcesChanged => f.write_str("Frame Debugger render resources changed"),
+            Self::EmptyCapture => f.write_str("Frame Debugger capture encoded no draw or clear"),
+            Self::StepOutOfRange { step, last } => write!(f, "Frame Debugger replay step {step} is outside 0..={last}"),
+            Self::MissingAttachment(step) => write!(f, "Frame Debugger step {step} has no available attachment"),
+        }
+    }
+}
+
+impl std::error::Error for FrameDebugError {}
+
+pub struct FrozenFrameSession {
+    report: FrameCaptureReport,
+    resources: Arc<()>,
+    inputs: FrozenFrameInputs,
+    preview: FrameDebugPreview,
+    last_preview: Option<(u32, FrameDebugPreviewOptions)>,
+}
+
+struct FrozenFrameInputs {
+    target: FrameDebugTarget,
+    size: [u32; 2],
+    format: wgpu::TextureFormat,
+    scene: ExtractedScene,
+    primitives: Vec<OrderedPrimitive>,
+    glyphs: Option<GlyphAtlas>,
+    overlay: Option<FrameDebugOverlay>,
+    color: wgpu::TextureView,
+    depth: wgpu::TextureView,
+}
+
+impl FrozenFrameSession {
+    pub fn report(&self) -> &FrameCaptureReport { &self.report }
+    pub fn last_step(&self) -> u32 { self.report.events.len().saturating_sub(1) as u32 }
+    pub fn preview(&self) -> &FrameDebugPreview { &self.preview }
+    pub fn resources_valid(&self, renderer: &SceneRenderer) -> bool { Arc::ptr_eq(&self.resources, &renderer.frame_debug_resources) }
+}
+
+impl FrozenFrameInputs {
+    fn encode(&self, renderer: &mut SceneRenderer, overlay_renderer: Option<&EditorOverlayRenderer>, run: CaptureRun<'_, '_>) {
+        let cursor = match &run { CaptureRun::Capture { .. } => DrawTruncateCursor::default(), CaptureRun::Replay { step, .. } => DrawTruncateCursor::through(*step) };
+        let mut trace = FrameTrace { run, cursor, pass_started: None, projection: self.scene.camera.proj };
+        let target = FrameTarget { color: &self.color, depth: Some(&self.depth), size: self.size, format: self.format };
+        let canvas = CanvasDraw { primitives: &self.primitives, glyph_atlas: self.glyphs.as_ref() };
+        renderer.render_composed_frame_with_debug(&self.scene, target, CanvasPaint::Ordered(canvas), Some(&mut trace));
+        if let (Some(overlay), Some(overlay_renderer)) = (self.overlay, overlay_renderer) && !trace.stopped() {
+            let target = self.target.view_id();
+            overlay_renderer.render_desc_with_debug(&renderer.gpu, &self.color, overlay.use_depth.then_some(&self.depth),
+                overlay.view_proj, overlay.draw, target, target, true, &mut trace);
+        }
+    }
+}
+
+impl SceneRenderer {
+    pub(crate) fn invalidate_frame_debug_resources(&mut self) {
+        if Arc::strong_count(&self.frame_debug_resources) > 1 { self.frame_debug_resources = Arc::new(()); }
+    }
+
+    pub fn capture_frame_debug(&mut self, input: FrameDebugCaptureInput<'_>, overlay: Option<&EditorOverlayRenderer>) -> Result<FrozenFrameSession, FrameDebugError> {
+        let FrameDebugCaptureInput { target, size, format, scene, canvas, overlay: frozen_overlay } = input;
+        let gpu = Arc::clone(&self.gpu);
+        if size.contains(&0) || size.into_iter().max().unwrap() > gpu.device.limits().max_texture_dimension_2d {
+            return Err(FrameDebugError::TargetViewportUnavailable(size));
+        }
+        if !matches!(format, wgpu::TextureFormat::Rgba8Unorm | wgpu::TextureFormat::Rgba8UnormSrgb
+            | wgpu::TextureFormat::Bgra8Unorm | wgpu::TextureFormat::Bgra8UnormSrgb | wgpu::TextureFormat::Rgba16Float) {
+            return Err(FrameDebugError::UnsupportedTargetFormat(format));
+        }
+        if frozen_overlay.is_some() && overlay.is_none() { return Err(FrameDebugError::OverlayRendererMissing); }
+        let mut collector = GpuTimestampCollector::new(&gpu);
+        let gpu_timing_mode = if collector.is_some() { GpuTimingMode::Hardware { timestamp_period_ns: gpu.queue.get_timestamp_period() } } else {
+            GpuTimingMode::Unsupported { reason: if gpu.caps.timestamp_query_disabled_by_config { TimestampUnavailable::DisabledByFlag }
+                else { TimestampUnavailable::AdapterFeatureMissing } }
+        };
+        let mut report = FrameCaptureReport { schema_version: 1, target_viewport: target, target_size: size, target_format: format!("{format:?}"),
+            adapter_name: gpu.caps.adapter_name.clone(), backend: format!("{:?}", gpu.caps.backend), bindless_slots_per_page: 1,
+            gpu_timing_mode, total_gpu_time_ms: None, total_cpu_encode_us: 0.0, culled_graph_passes: 0, timestamp_pool_exhausted: false,
+            submits: Vec::new(), passes: Vec::new(), events: Vec::new() };
+        let target_view = |label, format| gpu.device.create_texture(&wgpu::TextureDescriptor {
+            label: Some(label), size: wgpu::Extent3d { width: size[0], height: size[1], depth_or_array_layers: 1 },
+            mip_level_count: 1, sample_count: 1, dimension: wgpu::TextureDimension::D2, format,
+            usage: wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::TEXTURE_BINDING, view_formats: &[],
+        }).create_view(&Default::default());
+        let glyphs = canvas.glyph_atlas.filter(|_| canvas.primitives.iter().any(OrderedPrimitive::uses_glyph_atlas)).map(|atlas| atlas.snapshot(&gpu));
+        let inputs = FrozenFrameInputs { target, size, format, scene: scene.clone(),
+            primitives: canvas.primitives.to_vec(), glyphs, overlay: frozen_overlay,
+            color: target_view("Frame Debugger frozen scene color", format), depth: target_view("Frame Debugger frozen scene depth", wgpu::TextureFormat::Depth32Float) };
+        let mut timestamps = collector.as_mut().and_then(GpuTimestampCollector::begin_frame);
+        inputs.encode(self, overlay, CaptureRun::Capture { report: &mut report, timestamps: timestamps.as_mut() });
+        if report.events.is_empty() { return Err(FrameDebugError::EmptyCapture); }
+        report.bindless_slots_per_page = self.frame_2d.textures.as_ref().map_or(1, |table| table.slots_per_page());
+        if let Some(readback) = timestamps.and_then(GpuTimestampFrame::request_readback) {
+            match readback.wait(&gpu) {
+                Ok(times) => report.apply_timestamps(times),
+                Err(error) => tracing::warn!(%error, "Frame Debugger timestamp readback failed"),
+            }
+        }
+        let mut session = FrozenFrameSession { report, resources: Arc::clone(&self.frame_debug_resources), inputs,
+            preview: FrameDebugPreview::new(&gpu, size), last_preview: None };
+        let last = session.last_step();
+        self.replay_frame_debug(&mut session, overlay, last, FrameDebugPreviewOptions::default())?;
+        Ok(session)
+    }
+
+    pub fn replay_frame_debug<'a>(&mut self, session: &'a mut FrozenFrameSession, overlay: Option<&EditorOverlayRenderer>, step: u32,
+        options: FrameDebugPreviewOptions,
+    ) -> Result<&'a FrameDebugPreview, FrameDebugError> {
+        if !session.resources_valid(self) { return Err(FrameDebugError::ResourcesChanged); }
+        if session.inputs.overlay.is_some() && overlay.is_none() { return Err(FrameDebugError::OverlayRendererMissing); }
+        let event = session.report.events.get(step as usize).ok_or(FrameDebugError::StepOutOfRange { step, last: session.last_step() })?;
+        let kind = event.preferred_attachment(options.attachment).ok_or(FrameDebugError::MissingAttachment(step))?;
+        let options = options.effective(kind);
+        if session.last_preview != Some((step, options)) {
+            session.preview.attachment = None;
+            session.inputs.encode(self, overlay, CaptureRun::Replay { step, options, preview: &mut session.preview });
+            if session.preview.attachment().is_none() { return Err(FrameDebugError::MissingAttachment(step)); }
+            session.last_preview = Some((step, options));
+        }
+        Ok(&session.preview)
+    }
+}
+
+enum CaptureRun<'a, 'gpu> {
+    Capture { report: &'a mut FrameCaptureReport, timestamps: Option<&'a mut GpuTimestampFrame<'gpu>> },
+    Replay { step: u32, options: FrameDebugPreviewOptions, preview: &'a mut FrameDebugPreview },
+}
+
+struct FrameTrace<'a, 'gpu> { run: CaptureRun<'a, 'gpu>, cursor: DrawTruncateCursor, pass_started: Option<Instant>, projection: Mat4 }
+
+impl FrameTrace<'_, '_> {
+    fn record(&mut self, kind: FrameEventKind, stage: &str, pipeline_label: &str, source: impl FnOnce() -> EventSourceSummary,
+        state: impl FnOnce() -> PipelineStateSummary, cpu_encode_us: f64,
+    ) {
+        let Some(event_id) = self.cursor.record() else { return; };
+        let CaptureRun::Capture { report, .. } = &mut self.run else { return; };
+        let pass = report.passes.last().expect("draw events belong to an open pass");
+        let attach = |value: &Option<AttachmentMeta>| value.as_ref().is_some_and(|data| data.inspectable);
+        let inspectable_attachments = [
+            attach(&pass.color_target).then_some(InspectAttachmentKind::Color0),
+            attach(&pass.depth_target).then_some(InspectAttachmentKind::Depth),
+        ].into_iter().flatten().collect();
+        let mut state = state();
+        state.target_size = pass.color_target.as_ref().or(pass.depth_target.as_ref()).map_or(report.target_size, |target| target.size);
+        report.events.push(FrameDebugEvent { event_id, pass_index: pass.pass_index, submit_index: pass.submit_index, kind,
+            pipeline_label: pipeline_label.into(), stage_tag: stage.into(), source: source(), state, inspectable_attachments, cpu_encode_us });
+    }
+}
+
+impl FrameDebug3d for FrameTrace<'_, '_> {
+    fn stopped(&self) -> bool { self.cursor.stopped() }
+    fn graph_compiled(&mut self, culled_passes: usize) {
+        if let CaptureRun::Capture { report, .. } = &mut self.run { report.culled_graph_passes += culled_passes; }
+    }
+    fn begin_submit(&mut self, label: &'static str) {
+        if let CaptureRun::Capture { report, .. } = &mut self.run { report.submits.push(label.into()); }
+    }
+    fn begin_pass(&mut self, pass: &DebugPass<'_>) -> Option<wgpu::RenderPassTimestampWrites<'_>> {
+        let CaptureRun::Capture { report, timestamps } = &mut self.run else { return None; };
+        self.pass_started = Some(Instant::now());
+        let pass_index = report.passes.len() as u32;
+        let graph_resources = |writes| pass.graph.map(|graph| {
+            let ids = if writes { graph.writes } else { graph.reads };
+            ids.iter().filter_map(|&id| graph.resource(id)).map(|r| {
+                format!("{} [{}; slot {:?}]", r.label.unwrap_or("unnamed"), r.id.0, r.physical_slot)
+            }).collect()
+        }).unwrap_or_default();
+        report.passes.push(PassGroupRecord { pass_index, submit_index: (report.submits.len() - 1) as u32,
+            graph_node: pass.graph.map(|graph| graph.name.into()), pass_label: pass.label.into(),
+            color_target: pass.color.as_ref().map(|a| attachment_meta(a, InspectAttachmentKind::Color0, |c| AttachmentLoad::ClearColor([c.r,c.g,c.b,c.a]))),
+            depth_target: pass.depth.as_ref().map(|a| attachment_meta(a, InspectAttachmentKind::Depth, AttachmentLoad::ClearDepth)),
+            event_range: (self.cursor.next_event(), self.cursor.next_event()), gpu_time_ms: None, cpu_encode_us: 0.0,
+            reads: graph_resources(false), writes: graph_resources(true) });
+        if timestamps.is_some() && pass_index >= MAX_TIMESTAMP_PASSES && !report.timestamp_pool_exhausted {
+            report.timestamp_pool_exhausted = true;
+            tracing::warn!(limit = MAX_TIMESTAMP_PASSES, "TimestampPoolExhausted");
+        }
+        timestamps.as_ref()?.pass_writes(pass_index)
+    }
+    fn event(&mut self, event: DebugEvent) {
+        let kind = match event.kind {
+            DebugEventKind::ClearPass => FrameEventKind::ClearPass,
+            DebugEventKind::Draw { vertices, instances } => FrameEventKind::Draw { vertices, instances },
+            DebugEventKind::DrawIndexed { indices, base_vertex, instances } => FrameEventKind::DrawIndexed { indices, base_vertex, instances },
+        };
+        self.record(kind, event.stage, event.pipeline.map_or("", |p| p.label), || match event.mesh {
+            Some(mesh) => EventSourceSummary::MeshDraw { obj_idx: mesh.obj_idx, mesh_id: mesh.mesh_id, entity_bits: mesh.entity.to_bits(),
+                vertex_count: mesh.vertex_count, triangle_count: mesh.triangle_count, double_sided: mesh.double_sided, transparent: mesh.transparent,
+                vertex_offset_bytes: mesh.vertex_offset_bytes, index_offset_bytes: mesh.index_offset_bytes, texture_layers: mesh.texture_layers },
+            None => EventSourceSummary::FullscreenOrClear { label: event.source_label.into() },
+        }, || {
+            let mut state = PipelineStateSummary { bindings: event.bindings.iter().map(|label| (*label).into()).collect(), ..Default::default() };
+            if let Some(p) = event.pipeline {
+                state.blend_mode = p.blend.map_or_else(|| "Opaque".into(), |blend| format!("{blend:?}"));
+                state.depth_compare = p.depth_compare.map(|compare| format!("{compare:?}"));
+                state.depth_write = p.depth_write;
+                state.cull_mode = p.cull_mode.map(|face| format!("{face:?}"));
+                state.topology = Some(format!("{:?}", p.topology));
+            }
+            state
+        }, event.cpu_encode_us);
+    }
+    fn ordered_draw(&mut self, stage: &'static str, draw: OrderedDrawInfo) {
+        let projected = draw.vertices.end == 3;
+        let pipeline = if projected { "me-gpu-ordered-projected-pipeline" } else { "me-gpu-ordered-quad-pipeline" };
+        self.record(FrameEventKind::Draw { vertices: (draw.vertices.start, draw.vertices.end), instances: (draw.instances.start, draw.instances.end) },
+            stage, pipeline, || {
+                let [solid_quads, sprite_quads, glyph_quads, missing_quads] = draw.quads_by_kind;
+                EventSourceSummary::QuadBatch { space: if stage == "world_sprite_batch" { "World".into() } else { "Screen".into() },
+                    texture_page: draw.texture_page, instance_count: draw.instances.end - draw.instances.start, solid_quads, sprite_quads, glyph_quads, missing_quads }
+            }, || PipelineStateSummary { blend_mode: "Alpha".into(), topology: Some(if projected { "TriangleList" } else { "TriangleStrip" }.into()),
+                bindings: vec!["View projection".into(), format!("Sprite texture page {}", draw.texture_page), "Glyph atlas".into()],
+                ..Default::default() }, draw.cpu_encode_us);
+    }
+    fn end_pass(&mut self, gpu: &GpuDevice, encoder: &mut wgpu::CommandEncoder, pass: &DebugPass<'_>) {
+        match &mut self.run {
+            CaptureRun::Capture { report, .. } => {
+                let pass = report.passes.last_mut().expect("end_pass after begin_pass");
+                pass.event_range.1 = self.cursor.next_event();
+                pass.cpu_encode_us = self.pass_started.take().unwrap().elapsed().as_secs_f64() * 1_000_000.0;
+                report.total_cpu_encode_us += pass.cpu_encode_us;
+            }
+            CaptureRun::Replay { options, preview, .. } if self.cursor.stopped() => {
+                let view = match options.attachment {
+                    InspectAttachmentKind::Color0 => pass.color.as_ref().filter(|a| inspectable(a, options.attachment)).map(|a| a.view),
+                    InspectAttachmentKind::Depth => pass.depth.as_ref().filter(|a| inspectable(a, options.attachment)).map(|a| a.view),
+                };
+                if let Some(view) = view {
+                    let projection = self.projection;
+                    let shadow_csm = pass.label == "shadow_csm_pass";
+                    let linear = shadow_csm || projection.w_axis.w != 0.0;
+                    let range = if shadow_csm { [0.5, 140.0] } else { projection_planes(projection) };
+                    preview.encode(gpu, encoder, view, *options, range, linear);
+                }
+            }
+            CaptureRun::Replay { .. } => {}
+        }
+    }
+    fn end_submit(&mut self, encoder: &mut wgpu::CommandEncoder) {
+        if let CaptureRun::Capture { report, timestamps: Some(timestamps) } = &mut self.run {
+            timestamps.resolve_passes(encoder, report.passes.len() as u32);
+        }
+    }
+}
+
+fn projection_planes(projection: Mat4) -> [f32; 2] {
+    let inverse = projection.inverse();
+    let planes = [0.0, 1.0].map(|z| { let view = inverse * Vec4::new(0.0, 0.0, z, 1.0); -view.z / view.w });
+    if planes[0].is_finite() && planes[1].is_finite() && planes[0] > 0.0 && planes[1] > planes[0] { planes } else { [0.1, 1000.0] }
+}
+
+fn inspectable<T>(attachment: &DebugAttachment<'_, T>, kind: InspectAttachmentKind) -> bool {
+    attachment.can_sample() && match kind {
+        InspectAttachmentKind::Color0 => matches!(attachment.format(), wgpu::TextureFormat::Rgba8Unorm | wgpu::TextureFormat::Rgba8UnormSrgb
+            | wgpu::TextureFormat::Bgra8Unorm | wgpu::TextureFormat::Bgra8UnormSrgb | wgpu::TextureFormat::Rgba16Float
+            | wgpu::TextureFormat::R16Float | wgpu::TextureFormat::R8Unorm | wgpu::TextureFormat::R32Float),
+        InspectAttachmentKind::Depth => matches!(attachment.format(), wgpu::TextureFormat::Depth32Float | wgpu::TextureFormat::Depth24Plus | wgpu::TextureFormat::Depth16Unorm),
+    }
+}
+
+fn attachment_meta<T: Copy>(attachment: &DebugAttachment<'_, T>, kind: InspectAttachmentKind, clear: impl FnOnce(T) -> AttachmentLoad) -> AttachmentMeta {
+    AttachmentMeta { name: attachment.name.into(), size: attachment.size(), format: format!("{:?}", attachment.format()),
+        array_layer: attachment.array_layer, stored: attachment.ops.store == wgpu::StoreOp::Store, inspectable: inspectable(attachment, kind),
+        load: match attachment.ops.load { wgpu::LoadOp::Clear(value) => clear(value), _ => AttachmentLoad::Load } }
+}

@@ -39,6 +39,7 @@ struct BloomMipPyramid {
 /// -> 5-Mip Dual-Kawase Bloom -> AgX ToneMap via `RenderGraph`.
 pub struct SceneRenderer {
     pub(crate) gpu: Arc<GpuDevice>,
+    pub(crate) frame_debug_resources: Arc<()>,
     pub(crate) frame_2d: Frame2d,
     pipelines: Arc<SharedPipelines>,
     textures: MaterialTextureBank,
@@ -99,6 +100,7 @@ impl SceneRenderer {
 
         Self {
             gpu,
+            frame_debug_resources: Arc::new(()),
             frame_2d: Frame2d::default(),
             pipelines,
             textures,
@@ -115,6 +117,7 @@ impl SceneRenderer {
     }
 
     pub fn clear_custom_assets(&mut self) {
+        self.invalidate_frame_debug_resources();
         if let Some(mega) = Arc::get_mut(&mut self.mega_buffer) {
             mega.reset_cursors(self.builtin_mega_cursors.0, self.builtin_mega_cursors.1);
         }
@@ -138,6 +141,7 @@ impl SceneRenderer {
         [need_albedo, need_normal, need_orm, need_emissive]: [u32; 4],
         sizes: (u32, u32, u32, u32),
     ) {
+        self.invalidate_frame_debug_resources();
         self.textures.configure_for_scene(&self.gpu, need_albedo, need_normal, need_orm, need_emissive, sizes);
     }
 
@@ -184,14 +188,17 @@ impl SceneRenderer {
     }
 
     pub fn upload_environment_hdr_rgba32f(&mut self, w: u32, h: u32, rgba32f: &[f32]) {
+        self.invalidate_frame_debug_resources();
         self.textures.upload_environment_hdr_rgba32f(&self.gpu, w, h, rgba32f);
     }
 
     pub fn upload_environment_hdr_f16(&mut self, f16_mip_blob: &[u8]) {
+        self.invalidate_frame_debug_resources();
         self.textures.upload_environment_hdr_f16(&self.gpu, f16_mip_blob);
     }
 
     pub fn reset_default_environment(&mut self) {
+        self.invalidate_frame_debug_resources();
         self.textures.upload_default_studio_environment(&self.gpu);
     }
 

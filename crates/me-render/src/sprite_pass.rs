@@ -97,7 +97,7 @@ pub(crate) fn extract_sprites(out: &mut Vec<ExtractedSprite>, sprites: &SpriteQu
 }
 
 /// Sampled Sprite region and authoring settings. A texture can be a source image or an atlas page.
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone, Copy, Debug, PartialEq)]
 pub struct SpriteTexture {
     pub texture: u16,
     pub texture_size: [u32; 2],
