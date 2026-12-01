@@ -4235,6 +4235,14 @@ try {
 - 定向执行 `cargo test --locked -p me-scene --lib -q -- format:: lighting_transaction_tests`，103 通过、0 失败、58 筛除。断言包括旧 RON／二进制加载等价、只读时源档和侧车逐字节一致、显式重存升级、非默认值往返、快照恢复和点光修复撤销。
 - 编辑单接续 `crates/me-editor/src/lighting_2d_actions.rs` 和 `inspector_lighting_2d.rs`。现有组件构造使用 `Default`，新建继承 `1.0`。Height 修复动作接 `Light2D::repair_point_height()`，字段提交沿用 `Edit::Light2D` 和 `Edit::Sprite` 的组件更新。集成批次运行 `cargo test --locked -p me-asset --lib sprite_normal_legacy_sidecar_and_tile_keep_serialized_defaults` 与 `cargo test --locked -p me-render --lib lighting_2d::tests`，并验证旧场景打开后的干净状态、Inspector 单笔撤销和双端实际受光。主要风险为生效值诊断接线与编辑时序，当前状态为模型与归档定向验证通过，Editor／Player 集成待批次。
 
+## Sprite 法线方向光场与共享世界绘制（`subtask_a8f9ecd0`）
+
+- 基于 `f48984e`，沿用基线内的 `696b9e0` Cook／Player 预检和移植自 `9a84f32` 的 GPU 方向光场提交 `3e4e1d0`，组件字段依赖归档候选 `548e686`。
+- `crates/me-render/src/frame_2d.rs`、`frame_2d/sprite_normals.rs`、`sprite_pass.rs`、`tilemap/pass.rs` 和 `lighting_frame_2d.rs` 共用世界绘制与光照计划。可见 Lit 图元有有效法线时，每个光照等价类写入 `E_flat` 和三张方向附件。其余帧使用单层 Flat。Sprite、Tilemap 和粒子沿 `World2dOrder` 提交，Canvas Overlay 独立合成。
+- `crates/me-editor/src/canvas_preview.rs` 和 `crates/me-player/src/presentation/sprite_normals.rs` 在各自入口发布世界法线绑定。`crates/me-render/src/{lighting_frame_debug.rs,frame_debugger.rs}` 记录 LightMap 实际切片、世界读取和法线页。Editor Frame Debugger 可回放四张 MRT 附件，冻结图 Pass 索引继续由原映射生成。
+- `cargo test --locked -q -p me-render --lib directional_normals_follow_the_shared_world_frame -- --nocapture` 在 AMD Radeon RX 6800 XT／Vulkan 上离屏实测 1 通过、0 失败。64×64 像素断言覆盖镜像、父级负缩放抵消、旋转、高度、独立 UV、1×Flat／4×MRT、模板阴影、Overlay 和混合画家序。回放四张附件后比较冻结 Pass 记录。Editor、Player 入口各执行单包 `cargo check --locked -p <crate> --message-format=short`。[离屏回执](../tmp/docs-artifacts/testing-batches/sprite-normal-lighting-2d/subtask_a8f9ecd0/world-frame.log)，SHA-256 `73b4f77882e36c6b6077c8b14faefca27f2a6f03ef6cce9e84813d02f6b6a6e6`。
+- 待批次验证四场景双端像素、图集重烘焙／散图回退、旧光照零回归和原生 Scene 交互。主要风险为宿主资源重载和参考分辨率下的端到端一致性。执行命令见[技术规格 §4.3](designs/sprite-normal-lighting-2d.md#43-双端无窗口复现与旧-light2d-零回归-powershell-脚本)。
+
 ## 2D CPU 粒子序列帧集成（原单 `task_758db8f3`，接续 `task_d4443f11`）
 
 `rewrite/v2` 合入 `b4e782b → 99a7df3 → 299e83e → 0fc8114 → bc70fe0 → 794ac9a`。固定 Debug 源码候选为 `794ac9a3b36d293a4129c42327485a80a21131e5`。前五笔分别来自 `2077cdc`、`106e5cf`、`a572955`、`433baf3`、`ade275b`。末笔隔离严格粒子槽解析与普通 Sprite 的法线就绪缓存，并覆盖同 GUID 的坏槽与正常 Sprite 并存。

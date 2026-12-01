@@ -471,9 +471,8 @@ impl FrameDebug3d for FrameTrace<'_, '_> {
         let mut reads: Vec<String> = graph_resources(false);
         if pass.sampled_lightmap { reads.push("lightmap_2d array".into()); }
         let mut writes: Vec<String> = graph_resources(true);
-        if let Some(colors) = &pass.directional_colors {
-            writes.extend(pass.color.iter().chain(colors).map(|color| format!("{} [{}]", color.name, color.array_layer.unwrap_or_default())));
-        }
+        writes.extend(pass.color.iter().chain(pass.directional_colors.iter().flatten())
+            .filter_map(|color| color.array_layer.map(|layer| format!("{} [{layer}]", color.name))));
         let color_meta = |attachment: &DebugAttachment<'_, wgpu::Color>| attachment_meta(attachment, InspectAttachmentKind::Color0,
             |c| AttachmentLoad::ClearColor([c.r, c.g, c.b, c.a]));
         let submit_index = (report.submits.len() - 1) as u32;
