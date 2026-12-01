@@ -4388,3 +4388,45 @@ crew-build -- python -B assets/particles-2d-flipbook/verify.py --editor "$bin/me
 ```powershell
 crew-build -- python -B scripts/verify-sprite-normal-2d.py --candidate (git rev-parse HEAD) --binary-dir $bin --baseline-editor $baselineEditor --baseline-player $baselinePlayer
 ```
+
+## Sprite 法线与 Light2D 固定 Release 验收（`task_da4d63c0`）
+
+固定候选 `07c9db03abad2e020ffa5e9358cd1e82ae16ec40`，实现 `d9391c0`，两提交仅差台账。Windows x86_64 MSVC，Rust/Cargo 1.100.1，`--locked`、默认 Release ThinLTO／16 个 codegen units。隔离源码构建前后无暂存、未暂存或未跟踪变更，Cargo 使用主仓共享 `target/`。采用 AMD Radeon RX 6800 XT／Vulkan 执行同机双端对账。实际命令、锁文件与配置指纹见[源码清单](../tmp/docs-artifacts/testing-batches/sprite-normal-lighting-2d/task_da4d63c0/source-inputs.json)和[候选清单](../tmp/docs-artifacts/testing-batches/sprite-normal-lighting-2d/task_da4d63c0/candidate.json)。
+
+| 固定程序（`target/sprite-normal-release-07c9db0/bin/`） | SHA-256 |
+| --- | --- |
+| `me-editor.exe` | `c5fa558c612726ea8922f07ba8fdeb8df6765af616f72b54224eef40d6cf378a` |
+| `me-player.exe` | `19ae961bf1c52d3eae96e0705370c52bf459d39ca885325a319c278271d6c552` |
+| `me-cli.exe` | `771a83cae6ee5d63902d8d41c93bd879407e199c599d9d2f10608073cbfb5cc6` |
+
+`cargo build --locked --release -p me-editor -p me-player -p me-cli --message-format=short -v` 退出 `0`。三程序的 `--engine-info` 均退出 `0`，双端矩阵前后指纹一致。候选清单 SHA-256 `7dbf6944ac440d029d53ab53de07f6d2f4a620845863373d21669a767909aa3b`。
+
+架构检查 `python -B scripts/check-arch.py`、资产检查 `npm.cmd run check:asset-meta` 及固定夹具检查 `python -B scripts/verify-sprite-normal-2d.py --fixtures-only --staged-fixtures` 均退出 `0`。架构门禁扫描 23 crate，有 17 项文件长度软告警。资产门禁检查候选索引的 25 项受支持资源，无缺件或错误。夹具检查独立验证四场景、十对资产与侧车、39 个闭式像素点。`d9391c0` 的 53 项跨包测试日志指纹均匹配前序回执，代码及锁文件在 `07c9db0` 相同，复用这些结果及 MSCENE23／24 冻结见证。[架构、资产和归档回执](../tmp/docs-artifacts/testing-batches/sprite-normal-lighting-2d/task_da4d63c0/gates/summary.md) · [前序跨包回执](../tmp/docs-artifacts/testing-batches/sprite-normal-lighting-2d/task_49e1fe62/receipt.json)
+
+基线复用功能合入前 `e8ef297` 的冻结双端，目录 `target/particle-flipbook-release-e8ef297/bin/`。Editor SHA-256 `668f6c2b0922f39ae5837aa16a51a8bace4999960ed02d98c31e3baca23102cb`，Player `e6486dd5f5e0f9814af654b084e18f715c9c4212f5557951e6ae112602f25a47`，均匹配 `d1f2c9c`。本机未找到匹配 `965faf9` 台账指纹的原程序。历史 Light2D 和旧图集夹具在 `965faf9`、`e8ef297`、`07c9db0` 内容一致。[旧双端基线核对](../tmp/docs-artifacts/testing-batches/sprite-normal-lighting-2d/task_da4d63c0/baseline/summary.md)
+
+```powershell
+$bin = 'G:/work/github/MEgine/target/sprite-normal-release-07c9db0/bin'
+$old = 'G:/work/github/MEgine/target/particle-flipbook-release-e8ef297/bin'
+crew-build -- python -B scripts/verify-sprite-normal-2d.py --candidate 07c9db03abad2e020ffa5e9358cd1e82ae16ec40 --binary-dir $bin --baseline-editor "$old/me-editor.exe" --baseline-player "$old/me-player.exe" --out tmp/docs-artifacts/testing-batches/sprite-normal-lighting-2d/full-run
+$env:MENGINE_QA_CLI = "$bin/me-cli.exe"
+cargo test --locked --release -p me-cli --test sprite_normal --message-format=short -- --nocapture
+```
+
+| 验收项 | 实测判定 |
+| --- | --- |
+| FlipRotation 镜像与旋转、四种主图／法线驻留 | 通过。覆盖 X/Y 翻转、90°、负 X 缩放抵消与透明边。Editor 实测主图矩形与法线绑定，Player 实测主图散图／图集和两页缺失回退证据。覆盖散图／散图、图集／图集、图集／散图、散图／图集。独立纹理与 UV 的 GPU 读回复用同源码 `sprite_normal_samples_all_residency_combinations`。 |
+| 四阶段像素、异常与修复 | 通过。散图、pad=2、pad=8、删线性页四阶段 48 组双端端内采样比较，另有 8 组删彩色页对照，最大通道差均为 `0 LSB`。缺失、异尺寸与 sRGB 法线均触发预期平面回退与单次诊断。GUID 改名、重导入和 Fix Now 恢复通过。 |
+| MixedOrder、ScaleAndShadow、AtlasFallbackCompat | 通过。实际提交依次为 `BottomNormalGem → MidTranslucentFlat → TopNormalGem → TopUnlitBadge → HudTitleText`。四个世界图元同一 Pass，HUD 在后。硬阴影绘制与本影像素通过。开关灯与双端 Overlay 对照均为 `0 LSB`。 |
+| 旧场景、旧图集与硬阴影 | 通过。两份 Editor 的旧 Light2D 自检各 16 通过，含 SelfShadowOn。11 个旧 Editor 整帧和 2 个旧 Player 整帧对 `e8ef297` 均为 `0 LSB`，另外 2 个新双端旧场景整帧为 `0 LSB`。旧 MSCENE08 及 RON 只读探针通过。 |
+| 固定 Cook CLI 三端载荷 | Release 命令退出 `0`，2 通过、0 失败。验证 Windows／Web／Android 导出载荷、GUID、线性页、主资源严格失败与次资源回退。首轮 Debug 测试在 `me-render` 编译阶段报 `E0425` 缺 `me_asset` 符号，退出 `101`，未进入测试。Release 复跑继续使用同一冻结 CLI，运行前后 CLI／Player 指纹一致。[Debug 失败日志](../tmp/docs-artifacts/testing-batches/sprite-normal-lighting-2d/task_da4d63c0/fixed-cli.log) · [Release 回执](../tmp/docs-artifacts/testing-batches/sprite-normal-lighting-2d/task_da4d63c0/fixed-cli-release.json) |
+
+完整矩阵退出 `1`，**232 通过、2 个探针失败、0 个脚本待测**。54 个子进程中 52 个退出 `0`，`pad2` 与 `ui` 两个 Editor 各退出 `1`。失败点如下：
+
+- **NL-08**。图集 Inspector 缺 `Page 00 sRGB` 标签，实际双页烘焙、线性页格式与像素对照通过。
+- **NL-10**。脏场景测试准备阶段未达到 Undo／Redo `(1, 1)`，本分支未进入 Play，无法判定脏态恢复。
+- **NL-01／NL-11**。窄栏探针未找到 `SpriteAtlasPagePreview`，对应命中与滚动判据未通过。
+
+从新隔离夹具仅复跑 `pad2` 和 `ui`，`crew-build -- python -B <证据目录>/retry-editor-probes.py <固定程序目录>` 退出 `1`，4 通过、2 个探针失败，三条失败点逐项一致。完整回执 SHA-256 `19c7b23da93981b95ee149db99d214e9f4d0bd27ba9fe0c5c0718d121b8b55bc`，复跑回执 SHA-256 `176189e4cf8b44aaa4d6e107baedbce68b6c2cd8a7171cd1d1e99a37b38f4e35`。精简证据保留逐进程命令、日志和 Editor 摘要。[完整回执](../tmp/docs-artifacts/testing-batches/sprite-normal-lighting-2d/task_da4d63c0/full-run/receipt.json) · [定向复跑](../tmp/docs-artifacts/testing-batches/sprite-normal-lighting-2d/task_da4d63c0/retry/receipt.json)
+
+**验收结论：渲染、历史零退化和载荷通过，Editor 界面验收未整体通过。** `task_e3686917`／`task_8aa1b31f` 共用上述固定候选与回执。真实鼠标拖放／环绕、连续光源移动、原生窄栏及 DPI 走查（DESK-NL-01～03）待各自执行。本次实测后端为 Vulkan，DX12、WARP 和目标平台原生运行未执行。
