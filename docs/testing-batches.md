@@ -4137,6 +4137,8 @@ cargo test --locked -q -p me-ui-bridge --lib image_fill
 - 2026-12-01 Debug 定向复现使用共享 `target/`，执行 `cargo run -q -p me-editor --locked -- --nographics --verify-prefab-overrides tmp/docs-artifacts/testing-batches/prefab-instance-overrides/a6f30af2-debug`。核心 `cc52826`、夹具 `7f9e277` 和当时 Inspector 工作快照联编通过。首轮 T0～T7 均通过，T7 RON 二次保存字节一致，BIN 回读相等，双档 RGBA8 各 10 个探针精确命中，重开历史为 `0 / 0 / false`。
 - 首轮 T7 产物保存在 `tmp/docs-artifacts/testing-batches/prefab-instance-overrides/a6f30af2-debug/`。`summary.json` SHA-256 为 `c1b7cf23d003d2f84e28c49fdf3363f3a21f6a64f97a3e80119f52cad8a5b53c`，BIN SHA-256 为 `d30d98e07d1eefc5183f75cdeb296444aaeed452180ebec8660f9dcf9bf5d994`。固定 Release 候选对应的 Editor/Player 对账由 `task_78bfcbd2` 执行。
 
+- 第二轮 Debug 回执 `tmp/docs-artifacts/testing-batches/prefab-instance-overrides/a6f30af2-debug-r2/summary.json`（SHA-256 `b08beb0134e8c3d1c16bc9f70d5f72cc834e503b29fecc6dbd7c9fad27b116b4`）确认 Canvas 四键的值和覆盖集、双实例传播、整组件还原、QuickJS 与动画 Play/Stop 均通过。该次装配的 Inspector 输入分发缺口导致多项控件失败，保留单独回执用于定位。T9b 的现有 Project 打开入口实测 ID 为 `2..5`，初始位置为 `(0.6, 0, 0.4)`，撤销栈为 `0`。
+
 ## Canvas 图像填充集成与验收回执（原单 `task_ddadaec2`，接续 `task_2fb7d99e`）
 
 本项按一个功能登记，历史子单为同一功能的组成部分。基线 `af8b921`。保留 `57bf342 → e3c73ac → 8fe2731 → e77d2c7 → a2203ae → 796dc5a` 的原始提交。补入历史验收树的暂存和未暂存成果，固定 Debug 候选 `76af5b20032dc2ccf99db3e76e0a44a9ce6d0469`。

@@ -66,7 +66,7 @@ pub(super) fn topology(editor: &mut Editor, report: &mut Report) -> Result {
 }
 
 pub(super) fn narrow_play(editor: &mut Editor, report: &mut Report) -> Result {
-    report.check(&["PF-10"], || {
+    let geometry = report.check(&["PF-10.geometry_keyboard"], || {
         editor.layout([1600, 900], 360.0);
         editor.open(DUAL)?;
         let root = editor.select(100)?;
@@ -122,11 +122,16 @@ pub(super) fn narrow_play(editor: &mut Editor, report: &mut Report) -> Result {
         let actions: Vec<_> = popup.iter().filter_map(|(_, widget)| widget.name.starts_with("PrefabOvrRevert_").then_some(widget.name.as_str())).collect();
         require(!actions.is_empty(), "no popup row revert controls")?;
         check_hit_group(&popup, "PrefabOverridesPopup", &actions)?;
-        let first = focus(editor).map(str::to_owned);
+        let rows = editor.state.prefab_ui.popup_rows.borrow();
+        let [(first, _), (second, _), ..] = rows.as_slice() else { return Err("popup needs two focusable differences".into()); };
+        let [first, second] = [first.clone(), second.clone()];
+        drop(rows);
+        let ring = &node(&popup, &first)?.style;
+        require(ring.border_width > 0.0 && ring.border_color == crate::theme_ext::pk::PINK, "popup opening did not highlight its first difference")?;
         editor.key(KeyCode::ArrowDown);
-        require(focus(editor).is_some_and(|id| id.starts_with("PrefabOvrItem_")) && focus(editor) != first.as_deref(), "Down did not focus the next difference")?;
+        require(focus(editor) == Some(second.as_str()), "Down did not focus the next difference")?;
         editor.key(KeyCode::ArrowUp);
-        require(focus(editor) == first.as_deref(), "Up did not return to the first difference")?;
+        require(focus(editor) == Some(first.as_str()), "Up did not return to the first difference")?;
         editor.key(KeyCode::Escape);
         require(focus(editor) == Some("PrefabOverridesBtn") && find(&editor.tree(), "PrefabOverridesPopup").is_none(), "popup did not close and return focus")?;
 
@@ -143,8 +148,14 @@ pub(super) fn narrow_play(editor: &mut Editor, report: &mut Report) -> Result {
         require(focus(editor) == Some("OpenColor_Sprite"), "revert did not return focus to the color input")?;
         require(editor.scene() != before_revert, "keyboard revert did not change the scene")?;
         editor.shortcut(KeyCode::KeyZ);
-        require(editor.scene() == before_revert, "keyboard field revert is not one-step undoable")?;
-
+        require(editor.scene() == before_revert, "keyboard field revert is not one-step undoable")
+    });
+    let playback = report.check(&["PF-10.play_stop"], || {
+        editor.layout([880, 640], 200.0);
+        editor.open(DUAL)?;
+        editor.select(101)?;
+        editor.color([1.0, 0.0, 0.0, 1.0])?;
+        let before_play = editor.scene();
         let history = editor.history_receipt();
         let frames = [editor.capture(SIZES[0])?, editor.capture(SIZES[1])?];
         editor.click("PlayButton")?;
@@ -155,12 +166,13 @@ pub(super) fn narrow_play(editor: &mut Editor, report: &mut Report) -> Result {
         require(!editor.state.prefab_ui.tab_order.borrow().iter().any(|id| id == "RevertField_sprite.color"), "Play allowed focus on a disabled revert")?;
         editor.click("PlayButton")?;
         require(!editor.state.is_playing, "Play control did not Stop")?;
-        require(editor.scene() == before_revert && editor.history_receipt() == history, "Play/Stop changed edited state, dirty flag or undo/redo history")?;
+        require(editor.scene() == before_play && editor.history_receipt() == history, "Play/Stop changed edited state, dirty flag or undo/redo history")?;
         for ids in [LEFT, RIGHT] { binding(editor, ids)?; }
         pixels::identical(&[editor.capture(SIZES[0])?, editor.capture(SIZES[1])?], &frames)?;
         editor.shortcut(KeyCode::KeyZ);
         require(editor.history()[0] + 1 == history["undo"].as_u64().unwrap_or(0) as usize, "Ctrl+Z did not resume after Stop")
-    })
+    });
+    report.check(&["PF-10"], || geometry.and(playback))
 }
 
 fn focus(editor: &Editor) -> Option<&str> { editor.state.prefab_ui.keyboard.as_deref() }
