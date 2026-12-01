@@ -199,6 +199,7 @@ impl From<EntityV14> for EntityRecord {
             hinge_joint_2d: None,
             skinned_mesh_3d: None,
             sprite_skin_2d: None,
+            camera_follow_2d: None,
             snapshot_record_id: None,
         }
     }

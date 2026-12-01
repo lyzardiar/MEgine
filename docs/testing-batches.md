@@ -4197,3 +4197,10 @@ try {
 ```
 
 原生待测项为 DESK-01 真实鼠标按住 Shift 的 5% 连续吸附、松手撤销，DESK-02 拖动中 Alt+Tab 后值、脏标和历史的回滚，及三档实际窗口的 Inspector 视觉走查。风险集中于原生事件顺序、DPI 与关联 Prefab 的覆盖集联动。依据工作区接续大纲 `docs/designs/canvas-image-fill-round1.md` 和 [Inspector 和预览 UE](designs/canvas-image-fill-ue.md)。
+
+## 2D 跟随相机稳定目标与 MSCENE23 迁移（`subtask_bb2a95d5`）
+
+- 基线 `e18e325`，复用 `51f925d` 的相机数据与事务。候选分支 `codex/task-180d0e5c-camera-data` 供 Editor 和运行时接线共用。变更涉及 `crates/me-base/src/follow_transition.rs`、`crates/me-render/src/camera_follow_data.rs`、`crates/me-scene/src/{camera_follow_transaction.rs,transaction.rs,canvas_transaction.rs,record_keys.rs,removed_entity.rs,scene_copy.rs,format.rs,format/}`。
+- `cargo test --locked -q -p me-scene --target-dir target camera_follow` 退出 `0`，8 项通过。覆盖单事务创建、挂载和拒绝非法绑定、稳定 ID、删除后一次撤销重连与重做、快照事务重绑、子树与 Prefab 复制、RON／二进制保存重开。显式 `Missing` 保持缺失。
+- `cargo test --locked -q -p me-scene --target-dir target --lib format:: -- --skip camera_follow` 退出 `0`，92 项通过。旧版解码保持原分发，MSCENE22 新冻结夹具由 `e18e325` 原始写入器生成。夹具验证透视及像素完美正交相机、Canvas 填充值、2D Sprite 骨骼和 3D 蒙皮读档及保存重开。固定夹具 `crates/me-scene/src/format/fixtures/camera_follow_v22.bin` 的 SHA-256 为 `f20c5b59ed40284aa695d115b2857c16a1358a7b8cd98e019cbea586f6cb4dcc`。
+- 待集成批次验证。Editor 与 Player 接通后按系统规格核对 CF-01～CF-06，并按编辑器规格核对 CF-UE-01～CF-UE-10。重点核对跨宿主读档、删除后运行时恢复、Play／Stop 快照和事务栈，以及无跟随组件相机的位姿与像素一致性。依据 [归档规格 §5.1](designs/camera-follow-2d.md#51-归档升版两遍解析删除重连与旧相机零回归) 和 [编辑器验收规格](designs/camera-follow-2d-ue.md)。

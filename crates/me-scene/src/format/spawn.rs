@@ -1,6 +1,6 @@
 //! Construct scene entities and resolve bindings after all handles are allocated.
 
-use super::{EntityRecord, JointComponents, SceneActive, SceneFormatError, SceneLayer, SceneName, SceneStatic, SceneTag, canvas_bindings, particle_record_error, tilemap};
+use super::{EntityRecord, JointComponents, SceneActive, SceneFormatError, SceneLayer, SceneName, SceneStatic, SceneTag, camera_follow, canvas_bindings, particle_record_error, tilemap};
 use super::upgrade::next_legacy_index;
 use crate::{RuntimeAnimationTarget2D, UiButton};
 use crate::record_keys::{SceneRecordId, record_id};
@@ -78,6 +78,7 @@ pub(super) fn spawn_prepared_records(
         let stable_target = |id| resolve_target(id).map(|target| (target, record_id(world, target)));
         let missing_id = |id| external_binding_ids.and_then(|ids| ids.get(&id)).copied().unwrap_or(id);
         let canvas = canvas_bindings::resolve(rec, stable_target, missing_id);
+        let follow = rec.camera_follow_2d.map(|follow| camera_follow::resolve(follow, stable_target, missing_id));
         let scripts = rec.resolve_scripts(|id| stable_target(id).map_or_else(
             || ScriptEntityRef::Missing(missing_id(id)),
             |(target, stable_id)| ScriptEntityRef::bind_stable(target, stable_id),
@@ -97,6 +98,7 @@ pub(super) fn spawn_prepared_records(
         let mut owner = world.entity_mut(entity);
         canvas.insert(&mut owner);
         joints.insert(&mut owner);
+        if let Some(follow) = follow { owner.insert(follow); }
         if let Some(player) = player { owner.insert(player); }
         if let Some(scripts) = scripts { owner.insert(scripts); }
     }

@@ -1,5 +1,6 @@
 use super::{TxError, rebind_entity, tilemap_transaction::TileNode};
 use super::script_transaction::{RemovedScriptReference, rebind_scripts};
+use crate::format::camera_follow::{self, RemovedCameraFollows};
 use crate::format::{EntityRecord, JointComponents, capture_entity_record, spawn_record};
 use crate::joint_bindings;
 use crate::{AnimationPlayer2D, CanvasBindingSlot, RuntimeAnimationTarget2D, RuntimeCanvasCameraBinding, RuntimeCanvasEntityBinding, ScrollRect, SiblingOrdinal, UiCanvas, UiDropdown, UiInputField, UiNavigation, UiSlider, UiToggle};
@@ -22,6 +23,7 @@ pub(super) struct RemovedEntity {
     canvas: Option<UiCanvas>,
     navigation: Option<UiNavigation>,
     referencing_canvases: Vec<(Entity, u64)>,
+    camera_follows: RemovedCameraFollows,
     animation: Option<AnimationPlayer2D>,
     skin_controller: Option<Box<me_anim::AnimatorController>>,
     animation_slots: Vec<(Entity, u32, u64)>,
@@ -40,6 +42,7 @@ pub(super) struct RemovedEntity {
 impl RemovedEntity {
     pub(super) fn remove(world: &mut World, entity: Entity) -> Result<Self, TxError> {
         if world.get::<LocalTransform>(entity).is_none() { return Err(TxError::UnknownEntity(entity.to_bits())); }
+        camera_follow::prepare_removal(world, entity);
         joint_bindings::assign_joint_target_ids(world, &[entity]);
         let joints = JointComponents::capture(world, entity);
         let tilemap = world.entity_mut(entity).take::<Tilemap>();
@@ -87,8 +90,9 @@ impl RemovedEntity {
             slot.set(world, *owner, RuntimeCanvasEntityBinding::Missing(*stable_id));
         }
         joint_bindings::mark_targets_removed(world, &[entity]);
+        let camera_follows = RemovedCameraFollows::detach(world, entity);
         world.despawn(entity);
-        Ok(Self { entity, record, tilemap, joints, light_mode, ordinal, canvas, navigation, referencing_canvases, animation, skin_controller, animation_slots, record_id: authored_id, scroll, slider, toggle, dropdown, input, referencing_controls, scripts, script_references, children })
+        Ok(Self { entity, record, tilemap, joints, light_mode, ordinal, canvas, navigation, referencing_canvases, camera_follows, animation, skin_controller, animation_slots, record_id: authored_id, scroll, slider, toggle, dropdown, input, referencing_controls, scripts, script_references, children })
     }
 
     pub(super) fn tile_state(&self) -> (Entity, TileNode, Option<&Tilemap>, &[Entity]) {
@@ -108,6 +112,7 @@ impl RemovedEntity {
         if let Some(id) = self.record_id { world.entity_mut(restored).insert(id); }
         self.joints.resolve_live(world);
         self.joints.insert(&mut world.entity_mut(restored));
+        self.camera_follows.restore(world, restored);
         let rebind_self = |binding| match binding {
             RuntimeCanvasEntityBinding::Entity { entity, stable_id } if entity == self.entity => RuntimeCanvasEntityBinding::Entity { entity: restored, stable_id },
             binding => binding,
@@ -177,6 +182,7 @@ impl RemovedEntity {
         for (owner, _) in &mut self.referencing_canvases {
             rebind_entity(entities, owner);
         }
+        self.camera_follows.rebind(entities);
         if let Some(player) = &mut self.animation { player.rebind_scene_entities(entities); }
         for (owner, _, _) in &mut self.animation_slots { rebind_entity(entities, owner); }
         let rebind = |mut binding| {

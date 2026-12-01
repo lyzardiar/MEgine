@@ -22,7 +22,7 @@ use me_physics::PhysicsSettings2D;
 use rkyv::{Archive, Deserialize};
 
 #[derive(Archive, Deserialize)]
-struct SpriteSkinV21 { enabled: bool, rig_guid: Option<AssetGuid>, rig_path: String }
+pub(super) struct SpriteSkinV21 { enabled: bool, rig_guid: Option<AssetGuid>, rig_path: String }
 
 impl From<SpriteSkinV21> for SerializedSpriteSkin2D {
     fn from(old: SpriteSkinV21) -> Self { Self { enabled: old.enabled, rig_guid: old.rig_guid, rig_path: old.rig_path } }
@@ -102,6 +102,7 @@ impl From<EntityV21> for EntityRecord {
             hinge_joint_2d: entity.hinge_joint_2d.map(Into::into),
             skinned_mesh_3d: entity.skinned_mesh_3d.map(Into::into),
             sprite_skin_2d: entity.sprite_skin_2d.map(Into::into),
+            camera_follow_2d: None,
             snapshot_record_id: None,
         }
     }

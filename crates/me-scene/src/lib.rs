@@ -40,7 +40,7 @@ pub use format::{
     restore_scene_snapshot, save_scene_bin, save_scene_ron, EntityRecord, PrefabAsset,
     PrefabOverride, SceneActive, SceneAsset, SceneLayer, SceneName, SceneStatic, SceneTag,
     SerializedFixedJoint2D, SerializedHingeJoint2D, SerializedLight2D, SerializedParticleSystem2D, SerializedShadowCaster2D, SerializedSpriteSkin2D,
-    SCENE_SCHEMA_VERSION, SerializedCamera3D, SerializedRectTransform, SerializedSpriteRenderer, SerializedUiButton,
+    SCENE_SCHEMA_VERSION, SerializedCamera3D, SerializedCameraFollow2D, SerializedRectTransform, SerializedSpriteRenderer, SerializedUiButton,
     SerializedRectMask2D, SerializedUiCanvas, SerializedUiImage, SerializedUiText,
 };
 pub use me_ecs::{HierarchyOrder, SiblingIndex, SiblingOrdinal, sibling_sort_key};
@@ -48,7 +48,7 @@ pub use record_keys::scene_record_id;
 pub use transaction::CanvasComponentEdit;
 pub use transaction::CanvasComponentEdit as CanvasEdit;
 pub use transaction::{
-    CommittedTransaction, DryRunReport, SceneOp, SceneSubtree, TransactionBatch, TransactionLog, TxError, capture_scene_subtree,
+    CommittedTransaction, DryRunReport, SceneOp, SceneSubtree, TransactionBatch, TransactionLog, TxError, capture_scene_subtree, is_camera_follow_target_allowed,
 };
 
 use me_app::{App, PhysicsFixedUpdate, Plugin, Stage};
@@ -63,6 +63,7 @@ impl Plugin for ScenePlugin {
     }
 
     fn build(&self, app: &mut App) {
+        app.world.register_component::<me_render::CameraFollow2D>();
         app.insert_resource(TransactionLog::default()).add_systems(Stage::PostUpdate, hierarchy::sync_hierarchy_order);
         app.add_systems(Stage::FixedUpdate, hierarchy::sync_hierarchy_order.after(PhysicsFixedUpdate).before(particle_fixed_update_2d)
             .run_if(resource_exists::<ParticleRuntime2D>).run_if(any_with_component::<ParticleSystem2D>));

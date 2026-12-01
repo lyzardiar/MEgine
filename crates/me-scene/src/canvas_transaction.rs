@@ -312,8 +312,12 @@ impl CommittedTransaction {
         for op in &mut self.forward_ops {
             match op {
                 SceneOp::Spawn { .. } | SceneOp::SpawnParticle2D { .. } | SceneOp::SetPhysicsSettings2D(_) => {}
-                SceneOp::SpawnGltfModel { parent, .. } => {
+                SceneOp::SpawnGltfModel { parent, .. } | SceneOp::SpawnCameraFollow2D { parent, .. } => {
                     if let Some(parent) = parent { rebind_entity(entities, parent); }
+                }
+                SceneOp::AddCameraFollow2D { entity_bits, follow } | SceneOp::UpdateCameraFollow2D { entity_bits, follow } => {
+                    rebind_bits(entity_bits);
+                    crate::format::camera_follow::rebind(follow, entities);
                 }
                 SceneOp::SpawnTilemap { grid } => {
                     if let Some(grid) = grid { rebind_entity(entities, grid); }
@@ -331,6 +335,7 @@ impl CommittedTransaction {
                 SceneOp::Despawn { entity_bits } | SceneOp::SetName { entity_bits, .. } | SceneOp::SetTransform { entity_bits, .. }
                 | SceneOp::SetMeshColor { entity_bits, .. } | SceneOp::SetSkinnedMesh3D { entity_bits, .. } | SceneOp::SetAnimatorMotion3D { entity_bits, .. } | SceneOp::PatchTileCells { entity_bits, .. }
                 | SceneOp::EditParticle2D { entity_bits, .. } | SceneOp::SetGridCellSize { entity_bits, .. } | SceneOp::SetTilemapStyle { entity_bits, .. }
+                | SceneOp::RemoveCameraFollow2D { entity_bits } | SceneOp::SwitchCameraFollow2DToOrthographic { entity_bits } | SceneOp::RemoveCamera3D { entity_bits }
                 | SceneOp::AddLight2D { entity_bits, .. } | SceneOp::UpdateLight2D { entity_bits, .. }
                 | SceneOp::RemoveLight2D { entity_bits } | SceneOp::AddShadowCaster2D { entity_bits, .. } | SceneOp::UpdateShadowCaster2D { entity_bits, .. }
                 | SceneOp::RemoveShadowCaster2D { entity_bits } | SceneOp::SetSpriteLightMode { entity_bits, .. }
@@ -366,7 +371,11 @@ impl InverseOp {
             | Self::RestoreMesh(entity, _) | Self::RestoreSkinBinding(entity, _) | Self::RestoreAnimatorMotion3D(entity, ..) | Self::RestoreGrid2D(entity, _) | Self::RestoreTilemapStyle(entity, _)
             | Self::PatchTileCells(entity, _) | Self::RestoreParticle(entity, _)
             | Self::RestoreLightingComponent(entity, _) | Self::RestoreSpriteLightMode(entity, _)
-            | Self::RestoreSpriteSkin2D(entity, _) => rebind(entity),
+            | Self::RestoreSpriteSkin2D(entity, _) | Self::RestoreCamera3D(entity, _) => rebind(entity),
+            Self::RestoreCameraFollow(entity, before) => {
+                rebind(entity);
+                if let Some(follow) = &mut before.follow { crate::format::camera_follow::rebind(follow, entities); }
+            }
             Self::RestoreCanvasComponent(entity, component, _) => {
                 rebind(entity);
                 component.rebind(entities, stable_ids);

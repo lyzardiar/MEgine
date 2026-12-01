@@ -16,7 +16,7 @@ use me_render::{Light2D, Light2DKind, LightMode2D, ShadowCaster2D, ShadowShape2D
 use rkyv::{Archive, Deserialize};
 
 #[derive(Archive, Deserialize)]
-enum LightModeV12 {
+pub(super) enum LightModeV12 {
     Lit,
     Unlit,
 }
@@ -230,6 +230,7 @@ impl From<EntityV12> for EntityRecord {
             hinge_joint_2d: None,
             skinned_mesh_3d: None,
             sprite_skin_2d: None,
+            camera_follow_2d: None,
             snapshot_record_id: None,
         }
     }

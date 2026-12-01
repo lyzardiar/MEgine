@@ -33,9 +33,12 @@ use std::path::Path;
 
 mod binary;
 pub use crate::skinning_3d::SerializedSkinnedMesh3D;
+pub(crate) mod camera_follow;
 mod canvas_bindings;
 mod legacy;
 mod joints_2d;
+#[cfg(test)]
+mod camera_follow_tests;
 #[cfg(test)]
 mod image_fill_tests;
 #[cfg(test)]
@@ -83,7 +86,7 @@ mod script_tests;
 #[cfg(test)]
 mod tests;
 
-pub use me_render::Camera3D as SerializedCamera3D;
+pub use me_render::{Camera3D as SerializedCamera3D, SerializedCameraFollow2D};
 use me_vfx::{ParticleValidationError, reset_particle_simulation_2d};
 pub use me_vfx::SerializedParticleSystem2D;
 pub use me_render::{Light2D as SerializedLight2D, ShadowCaster2D as SerializedShadowCaster2D, SpriteRenderer as SerializedSpriteRenderer};
@@ -96,7 +99,7 @@ pub type SerializedUiText = UiText;
 pub type SerializedUiButton = UiButton;
 pub type SerializedRectMask2D = RectMask2D;
 
-pub const SCENE_SCHEMA_VERSION: u32 = 22;
+pub const SCENE_SCHEMA_VERSION: u32 = 23;
 
 #[derive(Component, Clone, Debug, Default, Eq, PartialEq, Serialize, Deserialize)]
 pub struct SceneName(pub String);
@@ -279,6 +282,8 @@ pub struct EntityRecord {
     pub skinned_mesh_3d: Option<SerializedSkinnedMesh3D>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub sprite_skin_2d: Option<SerializedSpriteSkin2D>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub camera_follow_2d: Option<SerializedCameraFollow2D>,
     /// Authored ID for an in-memory snapshot keyed by ECS handles.
     #[doc(hidden)]
     #[serde(skip)]
@@ -353,7 +358,7 @@ type SceneRecordData = (
 /// Uses ECS handle bits for Play/Stop and existing callers that rebind by those bits.
 pub fn capture_scene_snapshot(world: &mut World, name: impl Into<String>) -> SceneAsset {
     let mut snapshot = capture_scene(world, name.into(), |_, entity| entity.to_bits());
-    if snapshot.entities.iter().any(|record| record.fixed_joint_2d.is_some() || record.hinge_joint_2d.is_some() || record.sprite_skin_2d.is_some()) {
+    if snapshot.entities.iter().any(|record| record.fixed_joint_2d.is_some() || record.hinge_joint_2d.is_some() || record.sprite_skin_2d.is_some() || record.camera_follow_2d.is_some()) {
         assign_document_ids(world);
         for record in &mut snapshot.entities {
             let entity = Entity::from_bits(record.stable_id);
@@ -431,6 +436,7 @@ fn snapshot_record(world: &World, row: <SceneRecordData as QueryData>::Item<'_, 
             uv_offset: m.uv_offset,
         }),
         camera: cam.copied(),
+        camera_follow_2d: world.get::<me_render::CameraFollow2D>(e).map(|follow| camera_follow::capture(*follow, target_id)),
         dir_light: dlight.map(|l| SerializedDirLight {
             color: l.color,
             intensity: l.intensity,
@@ -537,6 +543,7 @@ pub fn instantiate_prefab(
             return Vec::new();
         }
     };
+    if prefab.entities.iter().any(|record| record.camera_follow_2d.is_some()) { assign_document_ids(world); }
     for ov in overrides {
         for &e in map.values() {
             let matches = world
