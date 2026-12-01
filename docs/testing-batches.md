@@ -4542,3 +4542,9 @@ python -B scripts/check-arch.py
 ```
 
 [六项判定](../tmp/docs-artifacts/testing-batches/animation-clip-events/task_55114601/candidate/ue-animation-events.txt) · [F15 轨迹](../tmp/docs-artifacts/testing-batches/animation-clip-events/task_55114601/candidate/f15-worker.log) · [Edit 隔离日志](../tmp/docs-artifacts/testing-batches/animation-clip-events/task_55114601/candidate/edit-worker.log)
+
+## 动画片段事件纹理、Clip 与控制器（`subtask_3d4f652d`）
+
+- 基于 `97a161a`，按 [系统规格 §5.1、§5.3](designs/animation-clip-events.md) 新增 `assets/animation-clip-events/Textures/EventStrip.png` 与 `assets/animation-clip-events/Animations/` 下七份 Clip 和 `Combat.controller.ron`，共九对资产及 schema v2 侧车。GUID 由带 `assets/` 的项目相对路径生成 UUIDv5 URL 并按字节顺序序列化。
+- 定向检查已通过。暂存区的 18 份文件逐字节核对，九个 GUID 唯一，纹理为 32×8 RGBA8，切片 ID 为 1～4。`npm.cmd run check:asset-meta` 退出 0，本组原生资产由独立夹具检查覆盖。`me-anim` 探针读取七份 v1 Clip 共 29 条标记，严格校验通过且零诊断，验证四条 SpriteFrame 轨道、连续属性采样、六组逐帧扫掠顺序及 Combat G1/G2 在 F30 硬切。命令、探针与指纹保存在 `tmp/docs-artifacts/testing-batches/animation-clip-events/subtask_3d4f652d/`。
+- 待集成批次用正式场景确认 ForwardOnce 键控件中心命中、InvalidTargets 场景槽 6 正常切帧、Combat 硬切后 HudBanner 回到作者态，以及脚本回调与故障诊断。场景／脚本由 `task_73fe7b36` 汇合，双端载荷和轨迹交 `task_51e958a6`。本条随动画事件母任务计数。

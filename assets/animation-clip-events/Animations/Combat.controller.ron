@@ -1,0 +1,19 @@
+(
+    controller_name: "Combat",
+    entry_pos: (12.0, 96.0), any_state_pos: (12.0, 224.0), exit_pos: (568.0, 224.0),
+    default_state: "Idle",
+    states: [
+        (name: "Idle", motion: "", motion_2d: Some((guid: ((195, 127, 124, 249, 185, 23, 80, 23, 157, 107, 48, 87, 220, 80, 124, 41)), path: "assets/animation-clip-events/Animations/CombatIdle.anim2d.ron")), speed: 1.0,
+            duration: 1.0, looping: true, position: (158.0, 92.0), bob_amp: 0.0, spin_deg: 0.0),
+        (name: "Attack", motion: "", motion_2d: Some((guid: ((75, 16, 254, 56, 146, 11, 92, 72, 143, 3, 18, 217, 178, 234, 15, 194)), path: "assets/animation-clip-events/Animations/CombatAttack.anim2d.ron")), speed: 1.0,
+            duration: 0.5, looping: false, position: (364.0, 92.0), bob_amp: 0.0, spin_deg: 0.0),
+    ],
+    transitions: [
+        (from_state: "Idle", to_state: "Attack", duration: 0.0, blend_2d: (duration_sec: 0.0),
+            has_exit_time: true, exit_time: 0.5, condition: None),
+        (from_state: "Idle", to_state: "Attack", duration: 0.0, blend_2d: (duration_sec: 0.0),
+            has_exit_time: false, exit_time: 0.0, condition: Some((param: "ForceAttack", op: IfTrue, threshold: 0.0))),
+    ],
+    parameters: [(name: "ForceAttack", value: Bool(false))],
+    current_state: "Idle", state_time: 0.0, normalized_time: 0.0, active_transition: None,
+)
