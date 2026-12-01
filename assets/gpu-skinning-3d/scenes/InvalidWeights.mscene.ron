@@ -1,0 +1,19 @@
+(
+    schema_version: 21,
+    name: "InvalidWeights",
+    entities: [
+        (stable_id: 1, name: "MainCamera", tag: "camera", parent_id: None,
+         translation: (0.0, 3.2, 5.2), rotation: (-0.2694554552966696, 0.0, 0.0, 0.9630128543331415), scale: (1.0, 1.0, 1.0),
+         camera: Some((fov_y_degrees: 45.0, near: 0.05, far: 50.0, clear_color: (0.06, 0.08, 0.12, 1.0), active: true))),
+        (stable_id: 2, name: "Sun", tag: "light", parent_id: None,
+         translation: (0.0, 0.0, 0.0), rotation: (-0.447213595499958, 0.0, 0.0, 0.8944271909999159), scale: (1.0, 1.0, 1.0),
+         dir_light: Some((color: (1.0, 1.0, 1.0), intensity: 3.2, cast_shadows: true))),
+        (stable_id: 3, name: "Ground", tag: "geometry", parent_id: None,
+         translation: (0.0, -1.0, 0.0), rotation: (0.0, 0.0, 0.0, 1.0), scale: (1.0, 1.0, 1.0),
+         mesh: Some((mesh_id: 2, base_color: (0.75, 0.75, 0.75, 1.0), metallic: 0.0, roughness: 0.9, emissive: (0.0, 0.0, 0.0), shading_model: 0, cast_shadows: 0, receive_shadows: true)),),
+        (stable_id: 4, name: "Arm_Invalid", tag: "Untagged", parent_id: None,
+         translation: (0.5, 0.2, 0.0), rotation: (0.0, 0.0, 0.0, 1.0), scale: (1.0, 1.0, 1.0),
+         mesh: Some((mesh_id: 4294967295, base_color: (0.15, 0.75, 0.9, 1.0), metallic: 0.0, roughness: 0.9, emissive: (0.0, 0.0, 0.0), shading_model: 0, cast_shadows: 1, receive_shadows: true)),
+         skinned_mesh_3d: Some((enabled: true, model_guid: Some(((45, 150, 39, 248, 31, 3, 95, 248, 147, 75, 78, 36, 197, 184, 177, 219))), model_path: "assets/gpu-skinning-3d/Models/InvalidWeightsBar.glb", skin_index: 0, clip_name: "Bend90", playing: true, looping: true, speed: 1.0, initial_time: 0.0))),
+    ],
+)

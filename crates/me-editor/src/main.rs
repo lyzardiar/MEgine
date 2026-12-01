@@ -41,6 +41,7 @@ mod headless_particles_2d;
 mod headless_platformer_sample;
 mod headless_script_ui;
 mod headless_script_debugger;
+mod headless_skinning_3d;
 mod headless_urp;
 mod project_startup;
 mod insp_widgets;
@@ -557,6 +558,7 @@ fn main() {
     }
     if headless_script_ui::run_if_requested(&args) { return; }
     if headless_script_debugger::run_if_requested(&args) { return; }
+    if headless_skinning_3d::run_if_requested(&args) { return; }
     if let Some(result) = headless_platformer_sample::run_if_requested(&args) {
         if let Err(error) = result {
             eprintln!("Platformer Editor verification failed: {error}");

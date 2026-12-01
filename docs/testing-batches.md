@@ -4061,3 +4061,24 @@ python scripts/verify-physics-2d-joints.py --editor target/release/me-editor.exe
 - 接通 `crates/me-editor/src/` 的 Model Importer、实体 Inspector、Hierarchy 和 Animator。预览复用场景骨骼采样，实体遥测读取渲染提交的共享网格及调色板区间。`crates/me-asset/src/gltf_skin.rs` 提供材质摘要，`crates/me-scene/src/` 提供共用采样及 Motion 的场景事务。
 - 快检通过。`cargo check --locked -p me-editor --message-format=short` 退出 0。`cargo test --locked -q -p me-editor -p me-scene --lib --bins skin` 在 Editor 通过 7 项、在 Scene 通过 10 项，均 0 失败。覆盖 200px 布局及错误卡滚轮可达性、页签与 Scrub 命中、单步撤销、缺模型拖放重绑和 Animator Motion。`git diff --check` 与 `python scripts/check-arch.py` 通过。
 - 待批次验证。使用 `TwoJointBar.glb` 和 `MultiInstance.mscene.ron` 执行 UE §6 的 GS-01、02、05、06、08、11。实机重点核对 Lit／Wire／Normal 形变、双实例 GPU 区间、启停阴影、源文件覆盖与 Reimport，以及窄栏视觉和原生输入。命令与步骤见 [3D 蒙皮 UE 规格](designs/gpu-skinning-3d-ue.md#6-双端无窗口复现流程与逐项走查检查表)。
+
+## 3D GPU 蒙皮双实例夹具与双端验收（`subtask_f0cba481`）
+
+- `assets/gpu-skinning-3d/` 提供两份原创 GLB、两份场景及其侧车。两段柱体在四个侧面各增加一对共享肘部顶点，封盖仍保留在两端，因此每份模型为 32 个硬边顶点、20 个三角形。肘环可插值 50／50 混合权重。生成器保留已有侧车及 GUID。两份场景保留规格相机、方向光和实例坐标。
+- `crates/me-editor/src/headless_skinning_3d.rs` 及同名子目录接通正式导入、复制撤销重做、归档重开、切场清理、Inspector 启停、固定步与 Stop 恢复。对规格的五个命名顶点和背面肘顶点分别核对两个实例的世界坐标、阴影落点与权重。GPU 证据包括 640×360 sRGB 主图、同帧主深度和 CSM 深度采样、Shaded Wireframe。双端脚本串行运行两个正常帧和一次带结构化启动回执的损坏场景。
+- Debug 定向回放在 AMD Radeon RX 6800 XT／Vulkan 上通过 Editor 36 项，失败 3 项。主深度和 CSM 分别有 5,672 和 234 个样点随 F0→F30 改变，F30 对照误差为 0。线框覆盖差异为 31,196 个像素，和解析变形后的 GPU 绘制对照差异为 0。损坏场景 Editor 仅记录一次 `UnnormalizedWeights`，主图与两张深度图等于静态对照。Player 返回 1，回执为 `SceneLoadFailed` 且写出错误码、实体和模型上下文，未生成 PNG。
+- Editor 与 Player 各通过 4／7 项固定像素探针。保留原坐标及阈值。Editor 受光基准 luma 为 190.72，Player 为 190.01。两端问题如下。
+
+| 规格探针 | Debug 实测和定位 |
+| --- | --- |
+| `A_shadow_dark (261,205)` | Editor F0、F30 均为 RGB `142,150,164`，Player 均为 `142,149,163`。luma 约为基准的 78.3%，未达到 65% 暗影判据。 |
+| `B_shadow_bent (402,185)` | Editor 两帧均为 `114,187,203`，Player 两帧均为 `113,187,203`。实际深度约为 0.992508，规格地面点投影深度约为 0.994705，固定坐标落在较近的青色前景。 |
+| `B_shadow_void (443,205)` | F30 两端均恢复至各自受光基准。F0 的 RGB 与各端 A 阴影相同，未达 65% 暗影判据。 |
+
+本次快检通过四组暂存资产侧车配对、八文件生成复现、Python 语法、差异检查、架构检查及 Debug 编译。五张离屏 `UiTree` 图和树断言、Renderer 样点及 Player 日志位于 `tmp/docs-artifacts/testing-batches/gpu-skinning-3d/candidate-debug/`。正式 Release 候选、静态 glTF／动画回归和独立视觉走查待批次验证。
+
+```powershell
+python scripts/generate-gpu-skinning-3d.py --check
+cargo build --locked --release -p me-editor -p me-player
+python scripts/verify-gpu-skinning-3d.py --binary-dir target/release --candidate (git rev-parse HEAD) --static-tests
+```
