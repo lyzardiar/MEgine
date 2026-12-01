@@ -24,7 +24,7 @@ fn field(document: &SceneAsset, entity: &str, key: &str) -> Result<f32> {
     Ok(scalar(&ron::to_string(record)?, key).unwrap_or(1.0))
 }
 
-fn slider(editor: &mut Editor, id: &str, cancel: bool) -> Result {
+fn slider(editor: &mut Editor, id: &str, end: f32, cancel: bool) -> Result {
     let tree = reveal(editor, "InspectorBody", id)?;
     let rect = node_rect(&tree, id)?;
     let point = |ratio| [rect.x + ratio * rect.width, center(rect)[1]];
@@ -32,7 +32,7 @@ fn slider(editor: &mut Editor, id: &str, cancel: bool) -> Result {
     require(hover_name(&tree, x, y) == id, format!("{id}: start of slider cannot receive input"))?;
     move_pointer(editor, [x, y]);
     mouse(editor, ElementState::Pressed);
-    for pos in [0.37, 0.62, 0.78] { move_pointer(editor, point(pos)); }
+    for pos in [0.37, 0.62, end] { move_pointer(editor, point(pos)); }
     if cancel { editor.key(KeyCode::Escape, ModifiersState::empty()); }
     mouse(editor, ElementState::Released);
     Ok(())
@@ -44,10 +44,10 @@ fn slider_undo(editor: &mut Editor, name: &str, key: &str, id: &str) -> Result {
     let value = field(&before, name, key)?;
     let history = editor.history();
     let dirty = editor.state.scene_dirty;
-    slider(editor, id, true)?;
+    slider(editor, id, 0.78, true)?;
     require(editor.snapshot() == before && editor.history() == history && editor.state.scene_dirty == dirty,
         format!("{id}: Escape changed snapshot, history or dirty flag"))?;
-    slider(editor, id, false)?;
+    slider(editor, id, 0.78, false)?;
     let edited = editor.snapshot();
     let new_value = field(&edited, name, key)?;
     let log = editor.app.world.resource::<TransactionLog>();
@@ -116,13 +116,23 @@ pub(super) fn play_stop(editor: &mut Editor) -> Result<Value> {
     for dirty in [false, true] {
         open(editor, "FlipRotation")?;
         editor.select("GemWest_FlipX")?;
-        if dirty {
-            slider(editor, "Slider_SpriteNormalScale", false)?;
+        require(editor.history() == (0, 0), "Play setup did not start with an empty scene history")?;
+        let redo_snapshot = if dirty {
+            // The prior save/reopen probe may have already saved a slider endpoint in this scene.
+            let start = editor.snapshot();
+            let normal = field(&start, "GemWest_FlipX", "normal_scale")?;
+            slider(editor, "Slider_SpriteNormalScale", if normal >= 1.0 { 0.25 } else { 0.75 }, false)?;
+            let after_normal = editor.snapshot();
+            require(field(&after_normal, "GemWest_FlipX", "normal_scale")? != normal && editor.history() == (1, 0), "Normal Scale did not create the first scene batch")?;
             editor.select("PointLight")?;
-            slider(editor, "Slider_Light2dHeight", false)?;
+            let height = field(&after_normal, "PointLight", "height")?;
+            slider(editor, "Slider_Light2dHeight", if height >= 5.0 { 0.25 } else { 0.75 }, false)?;
+            let after_height = editor.snapshot();
+            require(field(&after_height, "PointLight", "height")? != height && editor.history() == (2, 0), "Height did not create the second scene batch")?;
             editor.key(KeyCode::KeyZ, CTRL);
-            require(editor.history() == (1, 1), "dirty Play setup is missing Undo/Redo history")?;
-        }
+            require(editor.history() == (1, 1) && editor.snapshot() == after_normal, "dirty Play setup is missing Undo/Redo history")?;
+            Some(after_height)
+        } else { None };
         let before = editor.snapshot();
         let frame = capture::game(editor, SIZE)?;
         let history = editor.history();
@@ -141,8 +151,14 @@ pub(super) fn play_stop(editor: &mut Editor) -> Result<Value> {
         require(!editor.state.is_playing && !editor.state.is_paused && editor.state.scene_dirty == dirty && editor.history() == history
             && selection(editor) == selected && editor.snapshot() == before && capture::game(editor, SIZE)? == frame,
             format!("Stop failed to restore pixels, snapshot, selection, dirty={dirty} or Undo/Redo"))?;
+        if let Some(expected) = redo_snapshot {
+            editor.key(KeyCode::KeyY, CTRL);
+            require(editor.history() == (2, 0) && editor.snapshot() == expected, "Stop did not restore the pending Redo batch")?;
+            editor.key(KeyCode::KeyZ, CTRL);
+            require(editor.history() == (1, 1) && editor.snapshot() == before, "Stop did not restore the Undo batch")?;
+        }
     }
-    Ok(json!({"restored_sessions": 2, "runtime_fields": 4}))
+    Ok(json!({"restored_sessions": 2, "runtime_fields": 4, "dirty_history": [1, 1], "redo_and_undo_replayed": true}))
 }
 
 pub(super) fn scene_toggle(editor: &mut Editor) -> Result<Value> {

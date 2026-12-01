@@ -4388,3 +4388,12 @@ crew-build -- python -B assets/particles-2d-flipbook/verify.py --editor "$bin/me
 ```powershell
 crew-build -- python -B scripts/verify-sprite-normal-2d.py --candidate (git rev-parse HEAD) --binary-dir $bin --baseline-editor $baselineEditor --baseline-player $baselinePlayer
 ```
+
+## Sprite 法线 Editor 验收失败修正（task_3aed457e）
+
+- 从 `07c9db0` 隔离源码用 `task_da4d63c0` 固定 Release Editor／CLI 重放，pad2、ui 均退出 `1`，复现 NL-08、NL-01／11、NL-10 三个失败点。两份修正位于 `crates/me-editor/src/headless_sprite_normal_2d/ui.rs` 和 `ui/transactions.rs`。
+- 探针通过生产 `inspect_asset` 加载已发布图集，实测 Next／Previous、sRGB／Linear 标签和线性页 `#8080FF`，命中实际 Padding 描边。导入草稿加载前准备好隔离侧车。窄栏在 1600×900、1024×720 和 880×640 验证，最后一档的 200 px Inspector 对 Importer 与 Atlas 预览各滚动 10 次后通过命中检查。
+- NL-10 根据已保存的作者值选择不同的滑条终点，两个编辑各入一笔，实际 Ctrl+Z 建立 `(1, 1)`。干净和预脏场景均执行 Play／Pause／Stop，实测恢复作者快照、选择、脏标、历史及 Game RGBA。Stop 后再回放 Redo 和 Undo，验证历史内容与快照一致。
+- 在无源码差异的 `07c9db0` 检出复跑 `MENGINE_QA_CLI=<原固定 Release CLI> cargo test --locked -q -p me-cli --test sprite_normal --message-format=short -- --nocapture`，2 项通过、退出 `0`。该轮未复现前次 E0425。记录了源码树、前后状态、固定 CLI 指纹，复用共享 `target/`。
+- `cargo build --locked -q -p me-editor --bin me-editor --message-format=short` 构建的修正 Debug Editor 与原固定 Release Cook CLI 组合实跑，pad2 5 项通过、ui 6 项通过，两个进程均退出 `0`。夹具检查通过 10 对资产及 39 个像素点，架构门禁退出 `0`。定向范围为 Editor 探针及 Debug CLI 编译复核。
+- 回执目录为 `tmp/docs-artifacts/testing-batches/sprite-normal-lighting-2d/task_3aed457e/`。修正后 `fixed-r2.json` SHA-256 为 `1396f12d4c93556d13a62666ca43de24676921a95e111f2d6f3ed12faf269f5d`，其中含二进制、两份探针源码及逐进程命令指纹。可在候选源码根执行 `python -B <回执目录>/run-editor-probes.py <Debug Editor> <固定 Cook CLI> <新运行目录名>` 单独复验。固定 Release Editor 回归交 QA。
