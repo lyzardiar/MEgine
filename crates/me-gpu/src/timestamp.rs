@@ -121,6 +121,7 @@ impl GpuTimestampReadback {
     }
 
     /// Wait on the originating device and return milliseconds in global pass index order.
+    #[cfg(not(target_arch = "wasm32"))]
     pub fn wait(mut self, gpu: &GpuDevice) -> Result<Vec<f64>, GpuError> {
         if !self.pending {
             return Err(GpuError::Readback("timestamp values already read".into()));
@@ -128,6 +129,11 @@ impl GpuTimestampReadback {
         gpu.device.poll(wgpu::PollType::wait_indefinitely()).map_err(readback_error)?;
         let result = self.rx.recv().map_err(readback_error)?;
         self.read_mapped(result)
+    }
+
+    #[cfg(target_arch = "wasm32")]
+    pub fn wait(mut self, gpu: &GpuDevice) -> Result<Vec<f64>, GpuError> {
+        self.try_read(gpu)?.ok_or_else(|| GpuError::Readback("browser timestamps are still pending".into()))
     }
 
     fn read_mapped(&mut self, result: Result<(), wgpu::BufferAsyncError>) -> Result<Vec<f64>, GpuError> {

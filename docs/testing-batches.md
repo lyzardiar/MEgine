@@ -4505,3 +4505,11 @@ CIFU-01 归因：`git diff --numstat af8b921 76af5b2 -- <五个高水位文件>`
 | `cargo test --locked --offline -q -p me-player --bin me-player canvas_events::tests -- --test-threads=1` | 首轮退出 101，命中缺少字体类型的旧共享缓存。刷新工作树源码时间戳后原命令 6 通过，退出 0。 |
 | `cargo test --locked --offline -q -p me-cli --test font_pack -- --nocapture` | 2 通过，退出 0。Windows／WebGPU 的四类引用闭包、载荷指纹及拒绝时输出守恒通过。 |
 | `python -B scripts/check-arch.py`、`npm run check:asset-meta` 和暂存差异检查 | 均退出 0。架构检查有 17 条既有软告警。 |
+
+## WebGPU 设备与离屏回读（`subtask_7200b658`）
+
+`crates/me-gpu/src/{device,surface,capture}.rs` 提供异步浏览器设备、UNORM 表面与 sRGB 视图、紧凑 RGBA8 回读。`me-render` 复用 Canvas 合成和纹理上传，VFS Sprite 入口消费清单路径、侧车和资源解码器。`me-ui` 在浏览器用内置字体初始化字体系统并复用 Canvas 字形图集。
+
+各包单独运行 `cargo test --locked --offline -q -p <me-gpu|me-render|me-ui> --lib --message-format=short webgpu_`。范围包括非对齐行回读、字形线性混合、内置字体排版、VFS 身份及 mip 校验。包级 WASM 检查使用 `cargo check --locked --offline -p me-gpu --target wasm32-unknown-unknown --message-format=short`。实际退出码和隔离接口探针见 `tmp/docs-artifacts/testing-batches/webgpu-player-build/subtask-7200b658/`。
+
+待 `task_6b7f1768` 接入生产 WASM 资源与启动循环后，由 `task_8c24640e` 验证真实 WebGPU 首帧、换尺寸、项目字体及浏览器与原生像素对账。重点关注适配器能力差异和独立包内的 VFS 纹理路径。本条随 WebGPU Player 母任务计数。

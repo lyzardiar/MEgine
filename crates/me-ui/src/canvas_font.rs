@@ -11,7 +11,7 @@ use ttf_parser::{Face, GlyphId};
 use unicode_script::Script;
 
 const NO_ROAM: &str = "__me_canvas_no_roam";
-const BUILTIN_TTF: &[u8] = include_bytes!("../assets/fonts/engine-builtin-sans.ttf");
+use crate::font_loader::BUILTIN_TTF;
 const TOFU_SENTINEL_TTF: &[u8] = include_bytes!("../assets/fonts/tofu-sentinel.ttf");
 
 /// Stable project identity of one selected face, including faces in collections.

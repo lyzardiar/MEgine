@@ -15,12 +15,11 @@ me-anim.workspace = true
 me-asset.workspace = true
 image.workspace = true
 me-gpu.workspace = true
+me-platform.workspace = true
 me-vfx.workspace = true
 bytemuck.workspace = true
 glam.workspace = true
 serde.workspace = true
 rkyv.workspace = true
 tracing.workspace = true
-
-[dev-dependencies]
 ron.workspace = true

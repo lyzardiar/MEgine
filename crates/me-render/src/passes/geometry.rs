@@ -80,7 +80,7 @@ impl ShadowPassNode {
             multiview_mask: None,
         };
         let info = ctx.data.is_some().then(|| DebugPass::from_descriptor(&desc, Some(ctx.node), "", name, layer));
-        let clear_started = info.as_ref().map(|_| std::time::Instant::now());
+        let clear_started = info.as_ref().map(|_| me_gpu::time::Instant::now());
         let mut pass = begin_pass(ctx.encoder, ctx.data, desc, info.as_ref());
         let clear_encode_us = elapsed_us(clear_started);
         let mut drew = false;
@@ -224,7 +224,7 @@ impl RenderNode<Option<&mut dyn FrameDebug3d>> for ForwardPbrPassNode {
             multiview_mask: None,
         };
         let info = ctx.data.is_some().then(|| DebugPass::from_descriptor(&desc, Some(ctx.node), "hdr_color", "main_depth", None));
-        let clear_started = info.as_ref().map(|_| std::time::Instant::now());
+        let clear_started = info.as_ref().map(|_| me_gpu::time::Instant::now());
         let mut pass = begin_pass(ctx.encoder, ctx.data, desc, info.as_ref());
         let clear_encode_us = elapsed_us(clear_started);
 

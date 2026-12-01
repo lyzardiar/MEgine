@@ -1,10 +1,10 @@
 //! GPU resource pools: MegaBuffer (shared vertex/index allocator), StagingRing (per-frame upload budget),
 //! BindlessTextureTable (DX12 TEXTURE_BINDING_ARRAY), and deterministic OffscreenCaptureTarget.
 
-use crate::{GpuDevice, GpuError};
+use crate::GpuDevice;
 use me_asset::{CookedTexture, CookedTextureFormat, CookedVertex};
 use std::num::NonZeroU32;
-use std::sync::mpsc;
+pub use crate::capture::OffscreenCaptureTarget;
 
 #[derive(Clone, Copy, Debug)]
 pub struct MeshAllocation {
@@ -455,103 +455,4 @@ impl BindlessTextureTable {
 fn clamp_sampler_entry(binding: u32) -> wgpu::BindGroupLayoutEntry {
     wgpu::BindGroupLayoutEntry { binding, visibility: wgpu::ShaderStages::FRAGMENT,
         ty: wgpu::BindingType::Sampler(wgpu::SamplerBindingType::Filtering), count: None }
-}
-
-/// Offscreen render target ONLY for explicit headless `render.capture` & golden verification
-/// (live editor viewports NEVER read pixels back to CPU!).
-pub struct OffscreenCaptureTarget {
-    pub width: u32,
-    pub height: u32,
-    pub format: wgpu::TextureFormat,
-    pub texture: wgpu::Texture,
-    pub view: wgpu::TextureView,
-    padded_bytes_per_row: u32,
-    readback_buffer: wgpu::Buffer,
-}
-
-impl OffscreenCaptureTarget {
-    pub fn new(gpu: &GpuDevice, width: u32, height: u32) -> Self {
-        let format = wgpu::TextureFormat::Rgba8UnormSrgb;
-        let texture = gpu.device.create_texture(&wgpu::TextureDescriptor {
-            label: Some("me-gpu-capture-target"),
-            size: wgpu::Extent3d {
-                width,
-                height,
-                depth_or_array_layers: 1,
-            },
-            mip_level_count: 1,
-            sample_count: 1,
-            dimension: wgpu::TextureDimension::D2,
-            format,
-            usage: wgpu::TextureUsages::RENDER_ATTACHMENT
-                | wgpu::TextureUsages::COPY_SRC
-                | wgpu::TextureUsages::TEXTURE_BINDING,
-            view_formats: &[],
-        });
-        let view = texture.create_view(&wgpu::TextureViewDescriptor::default());
-        let padded_bytes_per_row = (width * 4).next_multiple_of(wgpu::COPY_BYTES_PER_ROW_ALIGNMENT);
-        let readback_buffer = gpu.device.create_buffer(&wgpu::BufferDescriptor {
-            label: Some("me-gpu-capture-readback"),
-            size: padded_bytes_per_row as u64 * height as u64,
-            usage: wgpu::BufferUsages::COPY_DST | wgpu::BufferUsages::MAP_READ,
-            mapped_at_creation: false,
-        });
-        Self {
-            width,
-            height,
-            format,
-            texture,
-            view,
-            padded_bytes_per_row,
-            readback_buffer,
-        }
-    }
-
-    pub fn readback_rgba8(&self, gpu: &GpuDevice) -> Result<Vec<u8>, GpuError> {
-        let mut enc = gpu
-            .device
-            .create_command_encoder(&wgpu::CommandEncoderDescriptor {
-                label: Some("me-gpu-capture-copy"),
-            });
-        enc.copy_texture_to_buffer(
-            self.texture.as_image_copy(),
-            wgpu::TexelCopyBufferInfo {
-                buffer: &self.readback_buffer,
-                layout: wgpu::TexelCopyBufferLayout {
-                    offset: 0,
-                    bytes_per_row: Some(self.padded_bytes_per_row),
-                    rows_per_image: Some(self.height),
-                },
-            },
-            wgpu::Extent3d {
-                width: self.width,
-                height: self.height,
-                depth_or_array_layers: 1,
-            },
-        );
-        gpu.queue.submit(Some(enc.finish()));
-
-        let slice = self.readback_buffer.slice(..);
-        let (tx, rx) = mpsc::channel();
-        slice.map_async(wgpu::MapMode::Read, move |res| {
-            let _ = tx.send(res);
-        });
-        let _ = gpu.device.poll(wgpu::PollType::wait_indefinitely());
-        rx.recv()
-            .map_err(|e| GpuError::Readback(e.to_string()))?
-            .map_err(|e| GpuError::Readback(format!("{e:?}")))?;
-
-        let mapped = slice
-            .get_mapped_range()
-            .map_err(|e| GpuError::Readback(e.to_string()))?;
-        let row_bytes = (self.width * 4) as usize;
-        let mut rgba = Vec::with_capacity(row_bytes * self.height as usize);
-        for y in 0..self.height as usize {
-            let start = y * self.padded_bytes_per_row as usize;
-            rgba.extend_from_slice(&mapped[start..start + row_bytes]);
-        }
-        drop(mapped);
-        self.readback_buffer.unmap();
-        Ok(rgba)
-    }
 }
