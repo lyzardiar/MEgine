@@ -4053,7 +4053,7 @@ python scripts/verify-physics-2d-joints.py --editor target/release/me-editor.exe
 
 逐命令 argv、退出码、指纹和像素回执见 [完整报告](../tmp/docs-artifacts/testing-batches/task_156a2747/candidate-d5bdb31/acceptance/report.json)。旧 3D 写入器指纹和参考二进制哈希见 [MSCENE20 回执](../tmp/docs-artifacts/testing-batches/task_156a2747/candidate-d5bdb31/reference-v20.json)。先前隔离候选的快进阻塞按 [历史回执](../tmp/docs-artifacts/testing-batches/task_156a2747/landing/fast-forward.json) 留档。
 
-- `task_b16023d1` 使用固定候选 `acceptance/editor/ui-01…ui-05` 与 [UE §6](designs/sprite-skinning-2d-ue.md#6-基于-twojointarm-真值的复现流程与逐项走查清单) 做原生视觉和输入走查。
+- `task_b16023d1` 已补交 [SK-01～SK-12 逐项走查](designs/sprite-skinning-2d-walkthrough.md)。固定 `d5bdb31`，归档 Release Editor SHA-256 为 `5697ac6ec18adb07a739a71e1eda09e39f083bfce20357aa716c9c0b114f0862`。复用 31 项通过、0 项失败的后台回执和 `ui-01…ui-05`，复核双端三帧 RGBA、六顶点及静态回退。绑定、轨道选择与定位、姿态预览、撤销、保存重开、Play／Stop 和视口隔离已有后台证据。200 px 核心布局与抽测命中通过，`#2 Forearm`、`Show Bones` 有文字省略。坏 Rig 就地修复、未知轨显式重绑及完整窄栏判据待补。原生键鼠、焦点和 DPI 待独立 Windows 会话及同指纹程序，当前仅有共用控制台，原固定程序已清理。批次 14 仍为 1/3。
 - `task_779b6d3d` 复用 `resolved_sprite_rig_2d`、`SpriteSkinPose2D` 与 `TwoJointArm` 的关节 `1`、`2`。求解接在固定步骨姿态发布后、渲染提取前，测试末端使用 `LocalOffset([1.0, 0.0])`。场景归档版本按后续合入基线分配。参照 [双骨 IK 规格](designs/sprite-ik-2d.md)。
 
 ## 3D GPU 骨骼蒙皮 Editor 制作入口（`subtask_646e6c99`）
