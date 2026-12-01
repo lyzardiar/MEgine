@@ -4226,3 +4226,25 @@ try {
 - `SpriteAssets::resolve_normal(&mut SceneRenderer, albedo: SpriteKey) -> Option<(SpriteTexture, SpriteSampling)>` 提供独立纹理和驻留状态。使用法线自己的 UV 和最近邻原点。无有效法线时走平面分支，`normal_status(albedo)` 提供恢复和失效诊断。
 
 实现与定向检查随原资产前置交付。方向光场、Editor／Player 实际受光和 Release 四场景像素属于下游验收。Windows、Web 和 Android 已比较运行包载荷，目标环境原生运行留固定候选单。依据 [Sprite 法线系统规格](designs/sprite-normal-lighting-2d.md)。
+
+## Sprite 法线强度、点光高度与增量归档（`subtask_f9c1d82b`）
+
+- 候选分支 `codex/task-ff502162-normal-model` 以 `ceed258` 为基线，代码提交为 `aaa7aa5`。粒子翻页已使用 `MSCENE23`，本分支写出 `MSCENE24`。`crates/me-scene/src/format/legacy/v23.rs` 及粒子子模块冻结该布局，读取历史 Sprite 和 Light2D 时补齐 `1.0`。`MSCENE22` 继续由既有冻结读取器解码。主线相机提交 `a33d51f` 已占用 `MSCENE24`，主程序合入时按实际相机归档布局冻结 v24，并统一分配下一版本号。
+- `crates/me-render/src/{sprite_pass,lighting_2d}.rs`、`lighting_2d/reflection.rs` 和 `crates/me-asset/src/{sprite_normal,tile}.rs` 提供 `SpriteRenderer.normal_scale`、`TileAsset.normal_scale`、`Light2D.height`。三字段默认 `1.0` 并在 RON 省略。Sprite 和 Tile 的 `effective_normal_scale()` 返回有效强度及 `SpriteNormalScaleIssue`，有限越界夹取到 `[0, 2]`，非有限值返回 0，保留作者值。
+- Point 高度闭区间为 `[0.05, 256]`，越界经 `Light2DIssue::Height` 进入已有诊断路径。`crates/me-editor/src/lighting_2d_actions.rs` 的 Repair 动作调用 `Light2D::repair_point_height()`，恢复非法 Point 高度到 `1.0`，Global 保留作者值。场景编辑走既有 `UpdateLight2D` 与 Sprite 组件事务。覆盖保存重开、撤销重做、复制、Prefab 实例化和 Play／Stop 快照恢复。
+- 历史见证沿用 `1e979c1` 中原写入器的 v18 RON／二进制。`crates/me-scene/src/format/fixtures/sprite-normal-legacy-v23.{ron,bin}` 由 `4121ed7` 原写入器生成，包含点光、粒子翻页、Canvas 填充、2D／3D 蒙皮。v23 二进制 SHA-256 为 `0c050222e53a5acc9785fef6cfe13f03fd7a6c5a45dfc7125b455b73a5ddc8f6`。
+
+| Debug 定向检查 | 退出码 | 实测结果 |
+| --- | --- | --- |
+| `4121ed7` 原写入器生成冻结见证 | `0` | 确认二进制头为 `MSCENE23` |
+| `cargo test --locked -q -p me-scene --lib format::` | `0` | 98 项通过。覆盖 v18／v23 见证、v22／21／20 的 Canvas 填充和蒙皮、发布归档分支及截断校验，默认及非默认字段保存重开通过。 |
+| `cargo test --locked -q -p me-scene lighting_transaction` | `0` | 过滤词命中 0 项。实际事务模块为 `transaction::lighting_2d_transaction_tests`。 |
+| `cargo test --locked -q -p me-scene --lib transaction::lighting_2d_transaction_tests` | `0` | 3 项通过，覆盖事务往返、复制、Prefab 实例化和 Play／Stop 快照恢复。 |
+| `cargo test --locked -q -p me-asset --lib sprite_normal` | `0` | 3 项通过，覆盖 Tile 旧 RON 字节兼容、非默认值重开、强度边界与非法值回退。 |
+| `cargo test --locked -q -p me-render --lib lighting_2d::tests` | `0` | 5 项通过。覆盖 Point 高度边界及诊断、Global 保留值、字段反射。 |
+| `cargo check --locked -p me-editor -p me-player --message-format=short` | `0` | Editor／Player 类型检查通过 |
+| `python -B scripts/check-arch.py` | `0` | 23 个 crate，17 个既有行数软告警 |
+| `git diff --check ceed258..HEAD` | `0` | 候选差异通过 |
+| `git clean --force -dX -- target tmp` | `0` | 独立工作树的 Debug 产物、临时见证和回执已清理 |
+
+- 待集成批次验证。Editor 检视器与 NORMAL_WORLD 接入后核对实际点光高度和法线强度对双端像素的影响，验证相机及模板阴影组合。依据 [Sprite 法线系统规格](designs/sprite-normal-lighting-2d.md)。
