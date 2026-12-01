@@ -16,7 +16,7 @@ use super::v14::particle_v17::ParticleV17;
 use super::v15::FitterV15;
 use super::v16::controls::{DropdownV16, ToggleGroupV16};
 
-mod controls;
+pub(super) mod controls;
 use controls::{ButtonV18, CanvasGroupV18, SliderV18, ToggleV18};
 use me_physics::PhysicsSettings2D;
 use rkyv::{Archive, Deserialize};
@@ -92,6 +92,7 @@ impl From<EntityV18> for EntityRecord {
             ui_canvas_group: entity.ui_canvas_group.map(Into::into),
             fixed_joint_2d: None,
             hinge_joint_2d: None,
+            sprite_skin_2d: None,
             snapshot_record_id: None,
         }
     }

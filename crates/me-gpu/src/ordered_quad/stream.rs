@@ -2,7 +2,7 @@
 
 use super::{OrderedQuad, OrderedQuadStats, QuadBlend, QuadInstance, QuadMaterial, needs_srgb_encoding};
 use crate::quad_batch::{quad_instances, quad_primitive};
-use crate::projected_quad::ProjectedTriangle;
+use crate::projected_quad::ProjectedTriangleInstance;
 use crate::{BindlessTextureTable, GpuDevice, OrderedDrawInfo, OrderedDrawObserver, OrderedDrawSource, OrderedQuadKind, OrderedQuadSource};
 use bytemuck::Pod;
 use std::ops::Range;
@@ -17,7 +17,7 @@ pub(super) fn create_ordered_pipeline(gpu: &GpuDevice, shader: &wgpu::ShaderModu
         3 => Float32x4, 4 => Float32x4, 5 => Float32x4, 6 => Float32x3, 7 => Uint32x3, 8 => Float32x4
     ];
     let (entry_point, array_stride, attributes, primitive) = if projected {
-        ("vs_projected", std::mem::size_of::<ProjectedTriangle>() as u64, PROJECTED_ATTRS.as_slice(), wgpu::PrimitiveState::default())
+        ("vs_projected", std::mem::size_of::<ProjectedTriangleInstance>() as u64, PROJECTED_ATTRS.as_slice(), wgpu::PrimitiveState::default())
     } else {
         ("vs_main", std::mem::size_of::<QuadInstance>() as u64, ATTRS.as_slice(), quad_primitive())
     };

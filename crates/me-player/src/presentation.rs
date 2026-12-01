@@ -2,7 +2,7 @@ use me_app::App;
 use me_base::AssetGuid;
 use me_gpu::{wgpu, GlyphAtlas, GpuDevice, OrderedPrimitive};
 use me_render::frame_debugger::{FrameCaptureInput, FrameDebugTarget, FrozenFrameSession, PreviewOptions};
-use me_render::{CanvasDraw, ExtractedScene, FrameTarget, SceneRenderer, SpriteRenderer};
+use me_render::{CanvasDraw, ExtractedScene, FrameTarget, SceneRenderer, SpriteRenderer, SpriteRigAssets2D};
 use me_render::particle_2d_assets::{ParticleSpritePolicy, particle_sprite_reference};
 use me_render::particle_2d_frame::{ExtractedParticles2D, ParticleDrawFrame2D, resolve_frame_sprite};
 use me_render::sprite_assets::{LoadedSprite, SpriteAssets, SpriteAtlasBinding, SpriteReference};
@@ -36,6 +36,10 @@ impl Presentation {
     pub fn new(app: &mut App, gpu: Arc<GpuDevice>, format: wgpu::TextureFormat, project: &Path, legacy: Option<&Path>) -> Result<Self, String> {
         let mut renderer = SceneRenderer::new(gpu, format);
         if let Some(path) = legacy { crate::legacy_scene::load(app, &mut renderer, path)?; }
+        SpriteRigAssets2D::prepare_player(&mut app.world, project, me_scene::scene_record_id).map_err(|faults| {
+            let details = serde_json::json!({ "code": "SpriteSkinPreflightFailed", "diagnostics": faults });
+            format!("SpriteSkin2D preflight failed: {details}")
+        })?;
         let mut authored = BTreeSet::new();
         authored.extend(app.world.query::<&SpriteRenderer>().iter(&app.world).map(|sprite| SpriteReference { guid: sprite.sprite_guid, path: sprite.sprite_path.clone(), slice_id: sprite.sprite_slice_id }));
         authored.extend(app.world.query::<&UiImage>().iter(&app.world).map(|image| SpriteReference { guid: image.sprite_guid, path: image.sprite_path.clone(), slice_id: image.sprite_slice_id }));
@@ -79,6 +83,12 @@ impl Presentation {
         }
         AnimationRuntime2D::begin(&mut app.world, animations);
         Ok(Self { renderer, sprites, text: None, primitives: Vec::new(), assets, project: project.to_path_buf() })
+    }
+
+    /// Frame evidence reads the same evaluated mesh and Sprite binding as the world pass.
+    #[allow(dead_code)] // Called by the Sprite skinning fixture reporter.
+    pub fn sprite_skin_evaluation(&self, app: &App, entity: me_ecs::Entity) -> Option<me_render::sprite_skin::SpriteSkinEvaluation2D> {
+        self.renderer.evaluate_sprite_skin(app.world.resource::<ExtractedScene>(), entity)
     }
 
     pub fn sprite_sample(&self, guid: Option<AssetGuid>, path: &str, slice_id: u32) -> Option<&SpriteSample> {

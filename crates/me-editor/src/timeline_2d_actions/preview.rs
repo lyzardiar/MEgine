@@ -1,5 +1,6 @@
 //! Preview rendering and host lifecycle for shared 2D animation.
 use super::*;
+use me_ecs::bevy_ecs;
 use me_anim::anim2d::WrapMode2D;
 use me_scene::animation_2d::{AnimationAssets2D, AnimationRuntime2D, sample_animation_preview_2d, sprite_reference_2d, validate_sprite_references_2d};
 
@@ -18,7 +19,9 @@ pub(crate) fn advance(state: &mut EditorState, dt: f32) {
 }
 
 pub(crate) fn begin_play(state: &mut EditorState, app: &mut App) {
+    state.anim2d.finish_key_edit_drag(true);
     state.anim2d.suspended = state.anim2d.preview.take();
+    crate::inspector_skin2d::refresh_rigs(state, app);
     if app.world.query::<&AnimationPlayer2D>().iter(&app.world).next().is_none() { return; }
     app.world.resource_mut::<me_app::Time>().fixed_accumulator = 0.0;
     let mut assets = match AnimationAssets2D::load(&mut app.world, &state.project_root) {
@@ -37,16 +40,20 @@ pub(crate) fn begin_play(state: &mut EditorState, app: &mut App) {
 }
 
 pub(crate) fn end_play(state: &mut EditorState, ids: &HashMap<u64, Entity>) {
+    state.skin2d.invalidate();
+    state.skin2d.bone = state.skin2d.bone.and_then(|(entity, joint)| ids.get(&entity.to_bits()).map(|&e| (e, joint)));
     state.anim2d.owner = state.anim2d.owner.and_then(|owner| ids.get(&owner.to_bits()).copied());
     state.anim2d.preview = state.anim2d.suspended.take().and_then(|mut preview| {
         preview.owner = *ids.get(&preview.owner.to_bits())?;
         Some(preview)
     });
+    state.anim2d.runtime_tick = None;
+    if let Some(preview) = state.anim2d.preview { state.anim2d.cursor = preview.tick; }
     state.anim2d.logged.clear();
     state.anim2d.source_revision = None;
 }
 
-fn pose(state: &EditorState, app: &App) -> Option<me_scene::animation_2d::AnimationPose2D> {
+pub(crate) fn pose(state: &EditorState, app: &App) -> Option<me_scene::animation_2d::AnimationPose2D> {
     let preview = state.anim2d.preview?;
     let clip = &state.anim2d.documents.get(&preview.guid)?.value;
     let player = app.world.get::<AnimationPlayer2D>(preview.owner)?;
@@ -55,6 +62,7 @@ fn pose(state: &EditorState, app: &App) -> Option<me_scene::animation_2d::Animat
 }
 
 pub(crate) fn refresh_diagnostics(state: &mut EditorState, app: &mut App) {
+    crate::inspector_skin2d::refresh_rigs(state, app);
     if state.is_playing {
         if let Some(runtime) = app.world.get_resource::<AnimationRuntime2D>() {
             let references = runtime.assets().sprite_references().iter().cloned().collect::<Vec<_>>();
@@ -88,8 +96,8 @@ pub(crate) fn refresh_diagnostics(state: &mut EditorState, app: &mut App) {
         })
     } else { None };
     let diagnostics = preview.as_ref().or(inspected.as_ref()).map_or(&[][..], |pose| pose.diagnostics());
-    let seen = if preview.is_some() { diagnostics.iter().map(|d| d.key.clone()).collect() } else { HashSet::new() };
-    for diagnostic in diagnostics.iter().filter(|d| seen.contains(&d.key) && !state.anim2d.logged.contains(&d.key)).cloned().collect::<Vec<_>>() {
+    let seen: HashSet<_> = diagnostics.iter().filter(|d| preview.is_some() || d.key.kind == me_scene::animation_2d::AnimationFaultKind2D::UnknownJointTrack).map(|d| d.dedup_key()).collect();
+    for diagnostic in diagnostics.iter().filter(|d| seen.contains(&d.dedup_key()) && !state.anim2d.logged.contains(&d.dedup_key())).cloned().collect::<Vec<_>>() {
         state.log("WARN", format!("Animation 2D {:?}: {}", diagnostic.key.kind, diagnostic.detail));
     }
     state.anim2d.logged = seen;
@@ -125,6 +133,9 @@ fn refresh_sources(state: &mut EditorState, references: Vec<me_render::sprite_as
 }
 
 /// Build extractable data from the current author snapshot and sampled pose.
+#[derive(me_ecs::Resource)]
+struct PreviewRigs(u64);
+
 pub(crate) fn render_app(state: &EditorState, author: &mut App, preview: &mut Option<App>) -> bool {
     let Some(pose) = pose(state, author) else { return false };
     let snapshot = me_scene::capture_scene_snapshot(&mut author.world, "Timeline 2D Preview");
@@ -135,6 +146,10 @@ pub(crate) fn render_app(state: &EditorState, author: &mut App, preview: &mut Op
         app
     });
     let ids = me_scene::restore_scene_snapshot(&mut preview.world, &snapshot);
+    if preview.world.get_resource::<PreviewRigs>().is_none_or(|revision| revision.0 != state.skin2d.revision) {
+        me_render::SpriteRigAssets2D::sync(&mut preview.world, &state.project_root);
+        preview.world.insert_resource(PreviewRigs(state.skin2d.revision));
+    }
     pose.apply_to_preview(&mut preview.world, &ids);
     if let Some(pipeline) = author.world.get_resource::<me_render::RenderPipelineAsset>() {
         preview.world.insert_resource(pipeline.clone());

@@ -188,7 +188,8 @@ impl SceneRenderer {
             combined = external.iter().copied().chain(scene.particle_draws_2d.draws()).collect::<Vec<_>>();
             &combined
         } else { external };
-        let has_world_stream = TilemapCache::has_visible_layers(&scene.tilemaps) || external.iter().any(|item| !item.draw.is_empty());
+        let has_world_stream = scene.sprites.iter().any(|sprite| sprite.skin.is_some())
+            || TilemapCache::has_visible_layers(&scene.tilemaps) || external.iter().any(|item| !item.draw.is_empty());
         let srgb_world = requires_srgb_world(target.format, external)
             .then(|| self.frame_2d.pixel_perfect.srgb_world_target(&self.gpu, target.size, target.format));
         let (world_color, world_format) = srgb_world.as_ref().map_or((target.color, target.format), |(view, _)| (view, target.format.add_srgb_suffix()));

@@ -2,7 +2,7 @@
 
 use crate::lightmap_2d::white_lightmap;
 use crate::quad_batch::{begin_quad_pass, begin_quad_pass_with_debug, quad_uniform};
-use crate::projected_quad::ProjectedQuad;
+use crate::projected_quad::{ProjectedQuad, ProjectedTriangle};
 use crate::{BindlessTextureTable, GlyphAtlas, GpuDevice, LightMap2D, OrderedDrawObserver, OrderedQuadKind, OrderedQuadSource};
 use bytemuck::{Pod, Zeroable};
 use me_base::Mat4;
@@ -60,6 +60,11 @@ impl QuadMaterial {
     const FULL_UV: [f32; 4] = [0.0, 0.0, 1.0, 1.0];
 
     pub(super) fn rect_edges([x, y, w, h]: [f32; 4]) -> [f32; 4] { [x, y, x + w, y + h] }
+
+    fn set_light_slice(&mut self, slice: u8) {
+        let filter = &mut self.kind_texture_filter[2];
+        *filter = (*filter & Self::FILTER_MASK) | (1 << 8) | (u32::from(slice) << 16);
+    }
 
     fn texture(&self) -> Option<u16> {
         (self.kind_texture_filter[0] == Self::SPRITE).then_some(self.kind_texture_filter[1] as u16)
@@ -126,8 +131,7 @@ impl OrderedQuad {
 
     /// Opt this world quad into a 2D lightmap array slice. Missing sprites always bypass lighting.
     pub fn with_light_slice(mut self, slice: u8) -> Self {
-        let filter = &mut self.instance.material.kind_texture_filter[2];
-        *filter = (*filter & QuadMaterial::FILTER_MASK) | (1 << 8) | (u32::from(slice) << 16);
+        self.instance.material.set_light_slice(slice);
         self
     }
 
@@ -253,6 +257,7 @@ pub enum OrderedQuadDraw<'a> {
     Stream(&'a [OrderedQuad]),
     Additive(&'a [OrderedQuad]),
     Cached(&'a OrderedQuadBuffer),
+    Primitives { primitives: &'a [OrderedPrimitive], light_slice: Option<u8> },
 }
 
 impl<'a> OrderedQuadDraw<'a> {
@@ -267,7 +272,7 @@ impl<'a> OrderedQuadDraw<'a> {
         match self {
             Self::Stream(quads) => Some((quads, QuadBlend::Alpha)),
             Self::Additive(quads) => Some((quads, QuadBlend::Additive)),
-            Self::Cached(_) => None,
+            Self::Cached(_) | Self::Primitives { .. } => None,
         }
     }
 
@@ -275,6 +280,7 @@ impl<'a> OrderedQuadDraw<'a> {
         match self {
             Self::Stream(quads) | Self::Additive(quads) => quads.is_empty(),
             Self::Cached(buffer) => buffer.is_empty(),
+            Self::Primitives { primitives, .. } => primitives.is_empty(),
         }
     }
 }
@@ -291,11 +297,16 @@ pub struct OrderedQuadStreamPass<'a> {
 pub enum OrderedPrimitive {
     Quad(OrderedQuad),
     Projected(ProjectedQuad),
+    Triangle(ProjectedTriangle),
 }
 
 impl OrderedPrimitive {
     pub fn uses_glyph_atlas(&self) -> bool {
-        match self { Self::Quad(quad) => quad.instance.material.is_glyph(), Self::Projected(quad) => quad.uses_glyph_atlas() }
+        match self {
+            Self::Quad(quad) => quad.instance.material.is_glyph(),
+            Self::Projected(quad) => quad.uses_glyph_atlas(),
+            Self::Triangle(triangle) => triangle.instance.material.is_glyph(),
+        }
     }
 }
 
@@ -317,7 +328,7 @@ pub struct OrderedPrimitivePass<'a> {
 pub struct OrderedQuadStats {
     /// Draw calls encoded for the pass, including texture-page and buffer splits.
     pub batches: usize,
-    /// Source quads encoded by those draw calls. A clipped polygon counts once.
+    /// Source primitives encoded by those draw calls. A clipped quad polygon counts once.
     pub quads: usize,
 }
 
@@ -468,6 +479,10 @@ impl OrderedQuadRenderer {
             } else if let OrderedQuadDraw::Cached(buffer) = draw {
                 pass.set_pipeline(&self.pipeline);
                 if buffer.buffers.iter().any(|instances| instances.draw(gpu, textures, &mut pass, &mut stats, &mut observer)) { break; }
+            } else if let OrderedQuadDraw::Primitives { primitives, light_slice } = draw
+                && self.draw_primitives(gpu, textures, &mut pass, &mut stats, primitives, light_slice, &mut observer)
+            {
+                break;
             }
         }
         if observer.is_some() { pass.pop_debug_group(); }
@@ -495,7 +510,15 @@ impl OrderedQuadRenderer {
         if observer.is_some() { pass.push_debug_group(label); }
         self.bind_shared(gpu, textures, &mut pass, frame.space, frame.glyph_atlas, lightmap);
         let mut stats = OrderedQuadStats::default();
-        for run in frame.primitives.chunk_by(|a, b| std::mem::discriminant(a) == std::mem::discriminant(b)) {
+        self.draw_primitives(gpu, textures, &mut pass, &mut stats, frame.primitives, None, &mut observer);
+        if observer.is_some() { pass.pop_debug_group(); }
+        stats
+    }
+
+    fn draw_primitives(&self, gpu: &GpuDevice, textures: &mut BindlessTextureTable, pass: &mut wgpu::RenderPass<'_>, stats: &mut OrderedQuadStats,
+        primitives: &[OrderedPrimitive], light_slice: Option<u8>, observer: &mut Option<&mut dyn OrderedDrawObserver>,
+    ) -> bool {
+        for run in primitives.chunk_by(|a, b| std::mem::discriminant(a) == std::mem::discriminant(b)) {
             let stopped = match &run[0] {
                 OrderedPrimitive::Quad(_) => {
                     pass.set_pipeline(&self.pipeline);
@@ -503,7 +526,11 @@ impl OrderedQuadRenderer {
                         OrderedPrimitive::Quad(quad) => (quad.instance, true, quad.source),
                         _ => unreachable!(),
                     });
-                    draw_instances(gpu, textures, &mut pass, &mut stats, 4, quads, |quad| &mut quad.material, &mut observer)
+                    let quads = quads.map(|(mut quad, count, source)| {
+                        if let Some(slice) = light_slice { quad.material.set_light_slice(slice); }
+                        (quad, count, source)
+                    });
+                    draw_instances(gpu, textures, pass, stats, 4, quads, |quad| &mut quad.material, observer)
                 }
                 OrderedPrimitive::Projected(_) => {
                     pass.set_pipeline(&self.projected_pipeline);
@@ -511,13 +538,28 @@ impl OrderedQuadRenderer {
                         OrderedPrimitive::Projected(quad) => quad.triangles().enumerate().map(|(i, tri)| (tri, i == 0, quad.source)),
                         _ => unreachable!(),
                     });
-                    draw_instances(gpu, textures, &mut pass, &mut stats, 3, triangles, |tri| &mut tri.material, &mut observer)
+                    let triangles = triangles.map(|(mut triangle, count, source)| {
+                        if let Some(slice) = light_slice { triangle.material.set_light_slice(slice); }
+                        (triangle, count, source)
+                    });
+                    draw_instances(gpu, textures, pass, stats, 3, triangles, |tri| &mut tri.material, observer)
+                }
+                OrderedPrimitive::Triangle(_) => {
+                    pass.set_pipeline(&self.projected_pipeline);
+                    let triangles = run.iter().map(|item| match item {
+                        OrderedPrimitive::Triangle(triangle) => {
+                            let mut instance = triangle.instance;
+                            if let Some(slice) = light_slice { instance.material.set_light_slice(slice); }
+                            (instance, true, triangle.source)
+                        }
+                        _ => unreachable!(),
+                    });
+                    draw_instances(gpu, textures, pass, stats, 3, triangles, |tri| &mut tri.material, observer)
                 }
             };
-            if stopped { break; }
+            if stopped { return true; }
         }
-        if observer.is_some() { pass.pop_debug_group(); }
-        stats
+        false
     }
 
     fn bind_shared(&self, gpu: &GpuDevice, textures: &BindlessTextureTable, pass: &mut wgpu::RenderPass<'_>, space: OrderedQuadSpace, glyph_atlas: Option<&GlyphAtlas>, lightmap: Option<&LightMap2D>) {

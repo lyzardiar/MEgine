@@ -6,6 +6,7 @@
 
 #[path = "tile_brush.rs"]
 pub(crate) mod tile_brush;
+mod sprite_asset;
 mod sprite_preview;
 mod wheel;
 mod window;
@@ -62,6 +63,7 @@ pub(crate) enum ActiveDrag {
     FrameDebugSplit { left: bool, start_x: f32, start_width: f32 },
     LeftSplitV { start_y: f32, start_val: f32 },
     Timeline2d(crate::timeline_2d_actions::PointerDrag),
+    BoneRotate(Box<crate::scene_skin2d_overlay::Drag>),
     TimelineKey { track: u8, idx: usize, lane_x: f32, lane_w: f32 },
     AnimNode { state_idx: usize, start_cursor: [f32; 2], start_pos: [f32; 2] },
     AnimRmb { start_pos: [f32; 2], panning: bool },
@@ -92,33 +94,6 @@ impl Default for EditorInputController {
             tile_brush_left_held: false,
             tile_brush_has_pointer: false,
         }
-    }
-}
-
-fn drop_sprite(tree: &UiTree, state: &mut EditorState, app: &mut App, [x, y]: [f32; 2], hit: &str, path: &std::path::Path, key: Option<me_asset::SpriteKey>) {
-    let place = |state: &mut EditorState, app: &mut App, position, parent| {
-        if let Some(key) = key {
-            state.create_canvas_object(app, "Sprite", Some((key.guid, state.rel_path(path), key.slice_id)), Some(position), parent);
-        } else {
-            state.place_sprite_slice(app, path, Some(position), parent, 0);
-        }
-    };
-    if hit == "scene_view" && state.scene_is_2d && let Some(rect) = find_named_rect(tree, "scene_view") {
-        let point = crate::rect_tool::world_at(state, [x, y], rect);
-        place(state, app, point, None);
-    } else if crate::controls_ctx::region_at(tree, x, y, &["HierarchyBody", "HierarchySection"]).is_some() {
-        let parent = hit.strip_prefix("EntityRow_").and_then(|bits| bits.parse().ok()).map(Entity::from_bits);
-        place(state, app, Vec3::ZERO, parent);
-    } else if let Some(picker) = crate::controls_ctx::region_at(tree, x, y, &["SpriteAssetPickBtn", "UiImgSpritePickBtn"]) {
-        if let Some(key) = key {
-            if let Some(entity) = state.inspected_entity() {
-                crate::inspector_2d_actions::edit_asset_reference(state, app, entity, &picker, (Some(key.guid), state.rel_path(path), key.slice_id));
-            }
-        } else {
-            crate::inspector_2d_actions::bind_asset(state, app, &picker, path, 0);
-        }
-    } else {
-        crate::inspector_standard_control_actions::drop_sprite(state, app, hit, path, key);
     }
 }
 
@@ -219,6 +194,10 @@ impl EditorInputController {
                 state.sprite_drop_hint = crossed && state.scene_is_2d && matches!(self.active_drag.as_ref(), Some(ActiveDrag::SpriteAsset { path, folder: false, .. }) if crate::canvas_ops::image_asset(path)) && tree.is_some_and(|tree| hover_name(tree, x, y) == "scene_view");
             }
             ActiveDrag::SpriteSlice(_) | ActiveDrag::SpritePreviewPan(_) => {}
+            ActiveDrag::BoneRotate(mut drag) => {
+                drag.motion(state, app, [x, y], self.modifiers.shift_key());
+                self.active_drag = Some(ActiveDrag::BoneRotate(drag));
+            }
             ActiveDrag::Timeline2d(drag) => crate::timeline_2d_actions::move_pointer(drag, x, state),
             ActiveDrag::HierReparent { entity, start, mut active, camera_canvas, preserve_inspector } => {
                 if !active && (y - start[1]).hypot(x - start[0]) > 5.0 {
@@ -511,6 +490,7 @@ impl EditorInputController {
                 Some(ActiveDrag::Mask(drag)) => crate::canvas_clip_gizmos::finish(drag, state, app, true),
                 Some(ActiveDrag::CanvasField(drag)) => drag.finish(self.cursor_px[0], state, app, true),
                 Some(ActiveDrag::Rect(drag)) => crate::rect_tool::finish(drag, state, app),
+                Some(ActiveDrag::BoneRotate(drag)) => drag.finish(state, true),
                 Some(ActiveDrag::Timeline2d(drag)) => crate::timeline_2d_actions::finish_pointer(drag, state),
                 Some(ActiveDrag::SpriteSlice(drag)) => crate::sprite_slice_editor::finish_drag(state, *drag, self.cursor_px),
                 Some(ActiveDrag::SpriteAsset { path, key, folder, deferred_click, start, moved }) => {
@@ -518,6 +498,7 @@ impl EditorInputController {
                     let [x, y] = self.cursor_px;
                     let hit = hover_name(tree, x, y);
                     if moved || (x - start[0]).hypot(y - start[1]) >= 5.0 {
+                        if sprite_asset::drop_rig(tree, state, app, self.cursor_px, &hit, &path) { return; }
                         if crate::controls_ctx::region_at(tree, x, y, &["SpriteAtlasMembers"]).is_some() {
                             if let Some(key) = key {
                                 crate::sprite_atlas_ui::add_entry(state, me_asset::SpriteAtlasEntry::Sprite { guid: key.guid, path: state.rel_path(&path), slice_id: key.slice_id });
@@ -527,7 +508,7 @@ impl EditorInputController {
                         } else if !folder && !key.is_some_and(|key| key.slice_id != 0 && !state.project_slice_is_current(&path, key))
                             && !crate::inspector_panel::script_assets::drop_asset(tree, state, app, self.cursor_px, &path)
                             && !crate::timeline_2d_actions::drop_motion(state, app, &hit, &path) && crate::canvas_ops::image_asset(&path) {
-                            drop_sprite(tree, state, app, self.cursor_px, &hit, &path, key.filter(|key| key.slice_id != 0));
+                            sprite_asset::drop_sprite(tree, state, app, self.cursor_px, &hit, &path, key.filter(|key| key.slice_id != 0));
                         }
                     } else if let Some(dbl) = deferred_click {
                         let same = if hit == "ProjDir_Root" { path == state.assets_root }
@@ -652,6 +633,9 @@ impl EditorInputController {
             crate::keyboard::finish_text_focus(state, app);
         }
 
+        if crate::inspector_skin2d::selected(state) && crate::controls_ctx::region_at(tree, self.cursor_px[0], self.cursor_px[1], &["AssetInsp_SpriteRig2D", "InspectorBody"]).is_some() {
+            state.focus_panel = FocusPanel::Inspector;
+        }
         state.canvas_controls.focus = None;
         state.physics_ui.keyboard_target = None;
         if crate::physics_2d::popup_press(&name, state, app) { return; }
@@ -671,9 +655,14 @@ impl EditorInputController {
             return;
         }
 
+        if let Some((joint, rotate)) = crate::scene_skin2d_overlay::handle_id(&name) && let Some(view) = find_named_rect(tree, "scene_view") {
+            state.close_menus();
+            self.active_drag = crate::scene_skin2d_overlay::press(state, app, joint, rotate, view, self.cursor_px).map(|drag| ActiveDrag::BoneRotate(Box::new(drag)));
+            return;
+        }
         let dbl = state.register_click(&name);
         if crate::script_debug_ui::jump_command(state, &name, dbl && self.modifiers.alt_key()) || crate::inspector_panel::script_input::press(state, app, &name, self.cursor_px, dbl) { return; }
-        if name == "Timeline2dRuler" || ["Tl2dStepKey_", "Tl2dDiamond_", "Tl2dLane_"].iter().any(|p| name.starts_with(p)) {
+        if name == "Timeline2dRuler" || ["Tl2dStepKey_", "Tl2dDiamond_", "Tl2dBoneKey_", "Tl2dLane_"].iter().any(|p| name.starts_with(p)) {
             state.close_menus();
             state.focus_panel = FocusPanel::Timeline;
             self.active_drag = crate::timeline_2d_actions::begin_pointer(&name, tree, self.cursor_px[0], dbl, state, app).map(ActiveDrag::Timeline2d);
