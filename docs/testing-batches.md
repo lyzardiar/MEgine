@@ -4666,3 +4666,12 @@ $proof = 'tmp/docs-artifacts/testing-batches/physics-3d-joints/joints-v28-repro'
 | `python -B assets/physics-3d-joints/verify_static.py`、`python -B scripts/check-arch.py` | 各 0 | `static.log`、`architecture.log` |
 
 两项失败保留原始回执。待门禁复验通过后，`task_90092a0b` 从本单获取固定 Editor 与正式回执。
+
+### 3D 关节校准抓帧与生产回放 Release 复验（task_38dad766）
+
+- 签收远端 `d2dfd15c82bdd0df0af067a1b2bfdf7d69516073`，已核对 `4c8fd27` 焦点改动的稳定补丁指纹、夹具树和原始冻结程序指纹。Editor 共用抓帧和 Player 生产回放均有变更，使用共享 `target/` 一次构建 Windows x64 Release 双端。命令 `cargo build --locked --release -p me-editor -p me-player --message-format=short` 及两端 `--engine-info` 均退出 `0`。
+- Editor `target/physics-3d-joints-release-d2dfd15/bin/me-editor.exe` SHA-256 `300af09f445a48d0d01ada491bdc6d8bbc8b1430e8c650fdb050f34a91d9b598`。同目录 Player SHA-256 `df87bea7ce98e455c6a6d932984dec2e3196fb50886c33f54fe793bbcd8db898`。实机为 AMD Radeon RX 6800 XT／Vulkan。冻结源码配置为 `Rgba8UnormSrgb`、`Depth32Float`、默认 IBL 0.45。
+- J3D-01～08 离屏断言通过。1280×720、1024×768 两档的 Main F0／F30／F60／F120 与 BrokenRef F60 共十对全帧，每对最大 RGBA 通道差和变化像素均为 `0`。原阈值下 138 个色度探针零失败，独立复算一致。
+- 四种 Player 生产回放及两档 F30 抓帧六个正例退出 `0`，非法 F31 与错误 BrokenRef 夹具各退出 `1`。与冻结 Editor 的五个检查点最大位置差为 0 m，两档生产 F30 抓帧与 Editor 也零差。F30 变更后 F31 剩 3 个关节，F51 按稳定 ID 41、43 记录两条 Sensor Enter，F90 两箱约 0.39993 m。上限终态 45°。Main／BrokenRef／失效／上限有序事件数分别 0／4／4／0。
+- 旧 2D MVP 的 1024×720／880×640 焦点往返、焦点环、Enter／Space 和单事务均通过，旧 2D 关节、旧 3D 四轨、五套旧 PBR 抓帧及 Prefab Apply 也退出 `0`。MSCENE26／27 固定见证及新写入的 MSCENE28 往返样本指纹均与首轮一致。原 169 项跨包证据按源码差异沿用，本轮实跑受入口改动影响的门禁。
+- 实际命令及逐项退出码见 `tmp/docs-artifacts/testing-batches/physics-3d-joints/task_38dad766/retest-d2dfd15/` 中的 `commands.json`、`run-receipt.json` 和 `receipt.json`。受管正式抓帧、生产回放、架构及独立复算均退出 `0`。回放对账首次因传反证据目录退出 `1`，纠正目录参数后退出 `0`。保留 `978b779` 首轮失败回执及旧 2D 退出 `101`。复验 `receipt.json` SHA-256 `d7ad4770e09bff60d7024a6153337fcb0b41ced363af978783bd76bd19e07b0a`，同一冻结 Editor 交 `task_90092a0b` 继续原生走查。
