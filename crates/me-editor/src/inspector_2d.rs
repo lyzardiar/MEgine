@@ -110,16 +110,7 @@ pub(crate) fn build(tree: &mut UiTree, app: &App, state: &EditorState, parent: U
     if let Some(image) = world.get::<UiImage>(entity)
         && let Some(body) = section(tree, state, parent, FOLDS[4], "UI Image", ic::IMAGE, pk::IC_UI_WIDGET)
     {
-        let row = sprite_picker(tree, state, body, "UiImgSpritePickBtn", "Source Image", (image.sprite_guid, &image.sprite_path, image.sprite_slice_id));
-        action(tree, state, row, "UiImgPingAssetBtn", "Locate");
-        picker(tree, state, body, "UiImgDrawModePickBtn", "Draw Mode", &format!("{:?}", image.draw_mode));
-        swatch(tree, state, body, "OpenColor_UiImage", "Color", image.color);
-        number(tree, state, body, "UiImageRadius", "Corner Radius", image.corner_radius);
-        if image.draw_mode == SpriteDrawMode::Simple && (image.sprite_guid.is_some() || !image.sprite_path.is_empty()) {
-            checkbox_row(tree, body, "UiImgPreserveAspectToggle", "Preserve Aspect", image.preserve_aspect);
-        }
-        checkbox_row(tree, body, "UiImgRaycastToggle", "Raycast Target", image.raycast_target);
-        checkbox_row(tree, body, "UiImgClipToggle", "Clip Children", image.clip_children);
+        crate::inspector_image_fill::build(tree, state, body, image, None);
         if image.clip_children { clip_hints(tree, body, world, entity); }
     }
     if let Some(value) = world.get::<UiText>(entity)
@@ -419,7 +410,7 @@ pub(crate) fn swatch(tree: &mut UiTree, state: &EditorState, parent: UiNodeId, i
 }
 
 pub(crate) fn picker(tree: &mut UiTree, state: &EditorState, parent: UiNodeId, id: &str, title: &str, value: &str) -> UiNodeId {
-    let row = if matches!(id, "CanvasRenderModePickBtn" | "CanvasScaleModePickBtn" | "UiBtnActionPickBtn") {
+    let row = if matches!(id, "CanvasRenderModePickBtn" | "CanvasScaleModePickBtn" | "UiBtnActionPickBtn") || crate::inspector_image_fill_actions::is_picker(id) {
         crate::canvas_binding_ui::property_row(tree, parent, &format!("{id}Row"), title)
     } else if id.starts_with("SpriteAtlas") || id.starts_with("SpriteSlice") || matches!(id, "SpriteTexTypePickBtn" | "SpriteModePickBtn" | "SpriteFilterPickBtn" | "SpritePivotPickBtn" | "CamProjPickBtn" | "CamClearFlagsPickBtn") {
         crate::sprite_authoring_ui::property_row(tree, parent, &format!("{id}Row"), title)

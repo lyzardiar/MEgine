@@ -435,6 +435,9 @@ pub(crate) fn draw(tree: &mut UiTree, parent: UiNodeId, app: &mut App, state: &E
     }
     let Some(entity) = selected else { return };
     let group = frame.layout_group_info(entity);
+    if let (Some(node), Some(image)) = (frame.node(entity), app.world.get::<me_scene::UiImage>(entity)) {
+        crate::inspector_image_fill::guide::draw(tree, parent, state, GuideProjection { frame: &frame, node, viewport, camera_plane: None }, image);
+    }
     let editing = state.rect_tool && !state.is_playing && app.world.get::<UiCanvas>(entity).is_none_or(|c| c.render_mode == CanvasRenderMode::WorldSpace);
     let group_feedback = state.scene_is_2d.then(|| crate::inspector_canvas_group::feedback(&app.world, entity));
     let group_feedback = group_feedback.filter(|group| group.effective != crate::inspector_canvas_group::IDENTITY || group.local.is_some_and(|local| local.ignore_parent_groups));

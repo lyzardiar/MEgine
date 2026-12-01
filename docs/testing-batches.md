@@ -4069,6 +4069,13 @@ python scripts/verify-physics-2d-joints.py --editor target/release/me-editor.exe
 - 快检通过。`cargo check --locked -p me-editor --message-format=short` 退出 0。`cargo test --locked -q -p me-editor -p me-scene --lib --bins skin` 在 Editor 通过 7 项、在 Scene 通过 10 项，均 0 失败。覆盖 200px 布局及错误卡滚轮可达性、页签与 Scrub 命中、单步撤销、缺模型拖放重绑和 Animator Motion。`git diff --check` 与 `python scripts/check-arch.py` 通过。
 - 待批次验证。使用 `TwoJointBar.glb` 和 `MultiInstance.mscene.ron` 执行 UE §6 的 GS-01、02、05、06、08、11。实机重点核对 Lit／Wire／Normal 形变、双实例 GPU 区间、启停阴影、源文件覆盖与 Reimport，以及窄栏视觉和原生输入。命令与步骤见 [3D 蒙皮 UE 规格](designs/gpu-skinning-3d-ue.md#6-双端无窗口复现流程与逐项走查检查表)。
 
+## Canvas Image Fill Inspector 与编辑预览（`subtask_fff32159`）
+
+- `crates/me-editor/src/inspector_image_fill{.rs,/}` 和 `inspector_image_fill_actions{.rs,/}` 接通 Fold_UiImage、条件字段、`200 px` 紧凑布局、键盘环、数字草稿、缺图与缺切片状态。`inspector_2d.rs`、`inspector_2d_actions.rs`、`workspace.rs`、`keyboard.rs` 和 `controls/` 复用现有分派。滑条写 World 供两个视口同帧取样，松手提交一笔 `Edit UI Image Fill`，取消恢复捕获时的完整 `UiImage`。
+- `rect_tool.rs` 和 `rect_tool_layout/strokes.rs` 接通 Scene · 2D 起射线与虚线前锋，借 `me-ui-bridge/src/canvas_image_fill.rs` 的 `CanvasFrame::image_fill_frame` 共用画面内切和整框像素对齐。`inspector_image_fill::checks::validate_layout(&UiTree, width)` 可供无窗口夹具直接调用，输入验收复用 `EditorInputController::route_key`、`handle_mouse_button` 和 `handle_window_focus_lost`，辅助线 ID 为 `scene_view::fill_guide::{Start,Front}`。
+- 快检通过。`python scripts/check-arch.py`、`cargo check --locked -p me-editor --message-format=short` 均退出 0。`cargo test --locked -q -p me-editor image_fill` 7 通过，CanvasGroup Alpha 与标准滑条的定向回归各 1 通过，`cargo test --locked -q -p me-ui-bridge --lib image_fill` 4 通过，均退出 0。含 200／259／260／400 px Inspector 验证、880×640 实际输入环、单事务预览、Play／Stop、零量手柄、双视口同帧提取及 Game 辅助线隔离。
+- 待批次验证。`task_d56b1fda` 提供已解析 Prefab 源与覆盖集事务后，将源传给 `inspector_image_fill::build`，菜单用 `me_scene::prefab_image_fill::revert_prefab_image` 生成值编辑并由统一 Prefab 事务提交值及覆盖集。现有 `revert_from_source` 接口已验证值还原及撤销。`ImageFillAmount` 轨道进入 `TrackProperty2D::ALL` 后复用现有 Driven by Timeline Preview 横幅，待动画分支联验。主程序在双端候选核对 CIFU-10 缺图像素和修复恢复、CIFU-11 Prefab 元数据与时间轴、CIFU-12 Game 像素隔离；真实鼠标 Shift 吸附、Alt+Tab 失焦及三档窗口盒模型留独立桌面走查。
+
 ## 3D GPU 蒙皮双实例夹具与双端验收（`subtask_f0cba481`）
 
 - `assets/gpu-skinning-3d/` 提供两份原创 GLB、两份场景及其侧车。两段柱体在四个侧面各增加一对共享肘部顶点，封盖仍保留在两端，因此每份模型为 32 个硬边顶点、20 个三角形。肘环可插值 50／50 混合权重。生成器保留已有侧车及 GUID。两份场景保留规格相机、方向光和实例坐标。

@@ -3,6 +3,7 @@
 use crate::canvas_ops::{SORTING_LAYERS, edit_components};
 use crate::menu_engine::{MenuEntry, item};
 use crate::inspector_canvas_group_actions as groups;
+use crate::inspector_image_fill_actions as fills;
 use crate::state::{EditorState, FocusPanel, FocusedInput, OpenMenu};
 use me_app::App;
 use me_asset::{AssetMeta, ImporterKind};
@@ -45,7 +46,7 @@ pub(crate) fn picker_entries(state: &EditorState, app: &App) -> Vec<MenuEntry> {
     if let Some(entries) = crate::physics_2d::picker_entries(picker) { return entries; }
     if let Some(entries) = crate::inspector_skin2d::picker_entries(state, picker) { return entries; }
     if let Some(entries) = crate::timeline_2d_actions::pick_entries(state, app, picker) { return entries; }
-    if let Some(entries) = groups::picker_entries(state, app, picker) { return entries; }
+    if let Some(entries) = groups::picker_entries(state, app, picker).or_else(|| fills::picker_entries(state, app, picker)) { return entries; }
     if let Some(entries) = crate::canvas_nav_actions::picker_entries(state, app, picker) { return entries; }
     if let Some(entries) = crate::canvas_binding_ui::picker_entries(state, app, picker) { return entries; }
     if let Some(entries) = crate::sprite_importer::picker_entries(picker) { return entries; }
@@ -57,7 +58,7 @@ pub(crate) fn picker_entries(state: &EditorState, app: &App) -> Vec<MenuEntry> {
         "SortingLayerPickBtn" | "TilemapSortingLayerPickBtn" => &SORTING_LAYERS,
         "CamProjPickBtn" => &["Perspective", "Orthographic"],
         "CamClearFlagsPickBtn" => &["Skybox", "Solid Color"],
-        "SpriteDrawModePickBtn" | "UiImgDrawModePickBtn" => &["Simple", "Sliced", "Tiled"],
+        "SpriteDrawModePickBtn" => &["Simple", "Sliced", "Tiled"],
         "CanvasScaleModePickBtn" => &["Scale With Screen Size", "Constant Pixel Size"],
         "UiAlignHPickBtn" => &["Left", "Center", "Right"],
         "UiAlignVPickBtn" => &["Top", "Middle", "Bottom"],
@@ -112,7 +113,7 @@ pub(crate) fn handle_command(name: &str, state: &mut EditorState, app: &mut App)
         return state.selected.is_some_and(|entity| groups::handle(name, state, app, entity));
     }
     let Some(entity) = state.inspected_entity() else { return false };
-    if groups::handle(name, state, app, entity) { return true; }
+    if groups::handle(name, state, app, entity) || fills::handle(name, state, app, entity) { return true; }
     if crate::canvas_nav_actions::handle(name, state, app, entity) { return true; }
     if crate::inspector_canvas_control_actions::handle(name, state, app, entity) { return true; }
     if crate::canvas_layout_actions::handle_command(name, state, app, entity) || crate::canvas_binding_ui::handle_command(name, state, app, entity) { return true; }
@@ -135,7 +136,7 @@ pub(crate) fn handle_command(name: &str, state: &mut EditorState, app: &mut App)
         return true;
     }
     if matches!(name, "CanvasRenderModePickBtn" | "CanvasCameraPickBtn" | "SortingLayerPickBtn" | "CamProjPickBtn" | "CamClearFlagsPickBtn" | "CanvasScaleModePickBtn"
-        | "UiAlignHPickBtn" | "UiAlignVPickBtn" | "UiBtnActionPickBtn" | "SpriteAssetPickBtn" | "UiImgSpritePickBtn" | "SpriteDrawModePickBtn" | "UiImgDrawModePickBtn") {
+        | "UiAlignHPickBtn" | "UiAlignVPickBtn" | "UiBtnActionPickBtn" | "SpriteAssetPickBtn" | "UiImgSpritePickBtn" | "SpriteDrawModePickBtn") {
         state.canvas_picker = Some(name.into());
         state.canvas_picker_page = 0;
         state.open_menu = OpenMenu::CanvasPicker;
@@ -280,17 +281,10 @@ fn apply_picker(state: &mut EditorState, app: &mut App, entity: Entity, picker: 
             }
             Edit::Camera(Some(camera))
         }
-        "SpriteDrawModePickBtn" | "UiImgDrawModePickBtn" => {
-            let mode = [SpriteDrawMode::Simple, SpriteDrawMode::Sliced, SpriteDrawMode::Tiled][index.unwrap_or(0).min(2)];
-            if picker == "SpriteDrawModePickBtn" {
-                let Some(mut sprite) = world.get::<SpriteRenderer>(entity).cloned() else { return };
-                sprite.draw_mode = mode;
-                Edit::Sprite(Some(sprite))
-            } else {
-                let Some(mut image) = world.get::<UiImage>(entity).cloned() else { return };
-                image.draw_mode = mode;
-                Edit::Image(Some(image))
-            }
+        "SpriteDrawModePickBtn" => {
+            let Some(mut sprite) = world.get::<SpriteRenderer>(entity).cloned() else { return };
+            sprite.draw_mode = [SpriteDrawMode::Simple, SpriteDrawMode::Sliced, SpriteDrawMode::Tiled][index.unwrap_or(0).min(2)];
+            Edit::Sprite(Some(sprite))
         }
         "CanvasScaleModePickBtn" => {
             let Some(mut scaler) = world.get::<CanvasScaler>(entity).copied() else { return };
@@ -387,16 +381,16 @@ pub(crate) fn tab_field(state: &mut EditorState, app: &mut App, reverse: bool) -
     };
     let (field, rect) = next;
     use crate::inspector_canvas_control_actions as controls;
-    let direct = controls::is_field(&field) || controls::is_check(&field);
+    let direct = controls::is_field(&field) || controls::is_check(&field) || fills::is_control(&field);
     let command = if direct { field.clone() } else { format!("CanvasEdit_{field}") };
     if state.focused_input == FocusedInput::InspectorCanvas && !crate::physics_2d::same_draft_group(state, &command) {
-        commit_field(state, app);
+        if !fills::finish_draft(state, app, false) { commit_field(state, app); }
         if state.focused_input == FocusedInput::InspectorCanvas { return true; }
     }
     let offset = if rect.y < body.y { rect.y - body.y } else { (rect.y + rect.height - body.y - body.height).max(0.0) };
     if field.starts_with("P2_Gravity_") { state.physics_ui.settings_scroll = (state.physics_ui.settings_scroll + offset).max(0.0); }
     else { state.insp_scroll = (state.insp_scroll + offset).max(0.0); }
-    state.canvas_controls.focus = controls::is_check(&command).then_some(command.clone());
+    state.canvas_controls.focus = (controls::is_check(&command) || fills::is_control(&command)).then_some(command.clone());
     if state.canvas_controls.focus.is_none() && !crate::physics_2d::begin_field(&command, state, app) { handle_command(&command, state, app); }
     true
 }
@@ -409,6 +403,7 @@ pub(crate) fn pixel_camera_value(input: &str) -> Option<u32> {
 }
 
 pub(crate) fn commit_field(state: &mut EditorState, app: &mut App) {
+    if fills::finish_draft(state, app, true) { return; }
     if crate::inspector_tilemap::commit_field(state, app) { return; }
     if crate::physics_2d::commit_field(state, app, true) { return; }
     state.focused_input = FocusedInput::None;

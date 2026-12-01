@@ -28,6 +28,7 @@ pub fn build_editor_ui_tree(
     height: f32,
 ) -> UiTree {
     crate::inspector_canvas_group_actions::AlphaDragSession::cancel_if_stale(state, app);
+    crate::inspector_image_fill_actions::cancel_if_stale(state, app);
     if app.world.resource::<me_ui_bridge::CanvasRuntime>().frame().view().is_none()
         && app.world.query::<&me_scene::UiCanvas>().iter(&app.world).next().is_some()
     {
@@ -115,7 +116,7 @@ pub fn build_editor_ui_tree(
         *viewport = body;
         fields.extend(tree.iter().filter_map(|(_, node)| {
             use crate::inspector_canvas_control_actions as canvas;
-            if !settings && matches!(node.kind, WidgetKind::Button { .. }) && (canvas::is_field(&node.name) || canvas::is_check(&node.name)) {
+            if !settings && matches!(node.kind, WidgetKind::Button { .. }) && (canvas::is_field(&node.name) || canvas::is_check(&node.name) || crate::inspector_image_fill_actions::is_control(&node.name)) {
                 return Some((node.name.clone(), node.computed_rect));
             }
             let field = node.name.strip_prefix("CanvasEdit_").or_else(|| crate::lighting_2d_actions::input_id(&node.name)).filter(|name| !name.contains("::"))?;
@@ -125,6 +126,11 @@ pub fn build_editor_ui_tree(
             Some((field.to_owned(), node.computed_rect))
         }));
         fields.sort_by(|a, b| a.1.y.total_cmp(&b.1.y).then(a.1.x.total_cmp(&b.1.x)));
+        use crate::inspector_image_fill_actions::{AMOUNT, SLIDER};
+        if let (Some(amount), Some(slider)) = (fields.iter().position(|(id, _)| id == AMOUNT), fields.iter().position(|(id, _)| id == SLIDER))
+            && amount < slider {
+            fields[amount..=slider].rotate_right(1);
+        }
     }
     drop(tab_order);
     if let (Some(c), Some(b)) = (find_rect(&tree, "InspectorContent"), find_rect(&tree, "InspectorBody")) {
