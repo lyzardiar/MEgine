@@ -4197,3 +4197,22 @@ try {
 ```
 
 原生待测项为 DESK-01 真实鼠标按住 Shift 的 5% 连续吸附、松手撤销，DESK-02 拖动中 Alt+Tab 后值、脏标和历史的回滚，及三档实际窗口的 Inspector 视觉走查。风险集中于原生事件顺序、DPI 与关联 Prefab 的覆盖集联动。依据工作区接续大纲 `docs/designs/canvas-image-fill-round1.md` 和 [Inspector 和预览 UE](designs/canvas-image-fill-ue.md)。
+
+## Sprite 法线 Cook、运行包依赖与 Player 预检（`subtask_628cab7a`）
+
+- 基线为 `e18e325`。隔离候选复用原资产单 `task_16fea74a` 的法线配对、缓存解析和源矩形校验接口，合入时先接资产与渲染前置 `459f90b → 90859e0 → 52439a2`。本单的资产侧依赖为 `3726c75`，CLI／Player 实现为 `aa59dfc`，将 `5241f0f` 的法线逻辑接入现行构建与导出入口。
+- `crates/me-cli/src/{cook,build_cmd,export,sprite_normals}.rs` 和 `crates/me-cli/src/sprite_normals/` 按场景 Sprite、未来动画帧、Tile／RuleTile 及所需图集收集依赖。原图、侧车、动画和必要的发布图集代次随包。损坏的可选法线由 `crates/me-asset/src/sprite_atlas.rs` 的 Cook 入口隔离受影响的图集，独立有效图集继续发布。必需主图保持严格验证。
+- `crates/me-player/src/presentation.rs` 与 `crates/me-player/src/presentation/sprite_normals.rs` 在必需 Sprite 完成预检后解析可选法线。缺页使用散图，非法法线共享诊断并回退平面。回归见 `crates/me-cli/tests/sprite_normal.rs` 和 `crates/me-player/src/presentation/tests.rs`。
+
+| 定向检查 | 退出码 | 实测结果 |
+| --- | --- | --- |
+| `cargo test --locked -q -p me-cli --test sprite_normal` | `0` | 2 通过。Windows／Web／Android 导出原图及侧车逐字节一致，线性 Cook 与图集页为 `Rgba8Unorm`，缺页及陈旧页所需的散图随包。六类可选异常构建退出 `0`，缺失及损坏主图构建退出 `1`。 |
+| `cargo check --locked -p me-player --message-format=short` | `0` | Player 类型检查通过 |
+| `cargo test --locked -q -p me-player --bin me-player presentation::tests::player_` | `0` | 3 通过。GPU 启动预检覆盖世界 Sprite、未来动画帧和禁用离屏的瓦片。法线缺页转散图，尺寸失配及 PNG 损坏转平面，主图缺失返回启动错误。 |
+| `cargo test --locked -q -p me-asset --lib sprite_atlas` | `0` | 图集 14 项通过 |
+| `cargo test --locked -q -p me-cli --test particle_build` | `0` | 既有运行包回归 1 项通过 |
+| `python -B scripts/check-arch.py` | `0` | 23 个 crate，17 个既有文件行数软告警 |
+| `git diff --check 38df282..HEAD` | `0` | 本单提交差异通过 |
+| `cargo clean --target-dir target` | `0` | 回收隔离 Debug 产物 11.7 GiB，临时包和回执目录已清理 |
+
+- 待集成批次验证。接入方向光场后按 `docs/designs/sprite-normal-lighting-2d.md` §4.3 执行 Editor／Player 像素与导出产物运行验证。风险集中于双端着色和目标运行环境。
