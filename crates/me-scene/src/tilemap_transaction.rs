@@ -227,8 +227,10 @@ impl<'a> PatchPreview<'a> {
             InverseOp::PatchTileCells(entity, _) => Some(*entity),
             _ => None,
         }), true);
-        for op in ops.iter().rev() {
+        let mut pending: Vec<_> = ops.iter().collect();
+        while let Some(op) = pending.pop() {
             match op {
+                InverseOp::RestorePrefabInstance(instance) => pending.extend(&instance.operations),
                 InverseOp::PatchTileCells(entity, edits) => { preview.check(*entity, edits)?; }
                 InverseOp::RestoreGrid2D(entity, grid) => preview.edit_node(*entity, |node| node.grid = Some(*grid)),
                 InverseOp::RestoreTilemapStyle(entity, style) => preview.edit_node(*entity, |node| node.enabled = Some(style.enabled)),

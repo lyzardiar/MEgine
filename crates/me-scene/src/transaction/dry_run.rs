@@ -1,0 +1,205 @@
+//! Validate scene operations against the current state without editing the scene.
+
+use super::*;
+use super::camera_follow_transaction::CameraFollowDryRun;
+use super::canvas_transaction::validate_physics_settings_2d;
+use super::lighting_transaction::LightingDryRun;
+use super::physics_3d_transaction::Physics3DDryRun;
+
+impl TransactionLog {
+    pub fn dry_run(&self, world: &World, batch: &TransactionBatch) -> DryRunReport {
+        let mut errors = Vec::new();
+        let mut spawns = 0;
+        let mut mutations = 0;
+        let mut despawns = 0;
+        let mut particle_presence = HashMap::new();
+        let mut preview = batch.ops.iter().any(is_tile_patch).then(|| PatchPreview::forward(world, &batch.ops, false));
+        let mut lighting = LightingDryRun::default();
+        let mut physics_3d = Physics3DDryRun::default();
+        let mut camera_follow = batch.ops.iter().any(camera_follow_transaction::is_camera_op).then(CameraFollowDryRun::default);
+        let mut unpacked = std::collections::HashSet::new();
+        for op in &batch.ops {
+            if let Some(camera_follow) = &mut camera_follow && let Err(err) = camera_follow.step(world, op) { errors.push(err.to_string()); }
+            if let Err(error) = prefab_transaction::validate_topology(world, op, &unpacked) { errors.push(error.to_string()); }
+            if let Some(preview) = &mut preview {
+                match preview.step(op) {
+                    Ok(changed) => mutations += usize::from(changed),
+                    Err(err) => errors.push(err.to_string()),
+                }
+            }
+            match op {
+                SceneOp::PatchTileCells { .. } => {}
+                SceneOp::SpawnTilemap { grid } => {
+                    spawns += if grid.is_some() { 1 } else { 2 };
+                    if let Err(err) = tilemap_transaction::validate_spawn(world, *grid) { errors.push(err.to_string()); }
+                }
+                SceneOp::SetGridCellSize { entity_bits, cell_size } => {
+                    mutations += 1;
+                    let validate = entity_from_bits(*entity_bits).and_then(|entity| {
+                        let grid = get_grid(world, entity)?;
+                        tilemap_transaction::grid_cell_size(grid, entity, *cell_size)
+                    });
+                    if let Err(err) = validate { errors.push(err.to_string()); }
+                }
+                SceneOp::SetTilemapStyle { entity_bits, style } => {
+                    mutations += 1;
+                    let validate = entity_from_bits(*entity_bits).and_then(|entity| {
+                        get_tilemap(world, entity)?;
+                        tilemap_transaction::validate_style(entity, style)
+                    });
+                    if let Err(err) = validate { errors.push(err.to_string()); }
+                }
+                SceneOp::Spawn { .. } | SceneOp::SpawnParticle2D { .. } | SceneOp::SpawnCameraFollow2D { .. } | SceneOp::SpawnPhysics3D { .. } => spawns += 1,
+                SceneOp::AddCameraFollow2D { .. } | SceneOp::UpdateCameraFollow2D { .. } | SceneOp::RemoveCameraFollow2D { .. }
+                | SceneOp::SwitchCameraFollow2DToOrthographic { .. } | SceneOp::RemoveCamera3D { .. } => mutations += 1,
+                SceneOp::SpawnGltfModel { parent, .. } => {
+                    spawns += 1;
+                    if let Some(parent) = parent && world.get_entity(*parent).is_err() {
+                        errors.push(TxError::UnknownEntity(parent.to_bits()).to_string());
+                    }
+                }
+                SceneOp::SetSkinnedMesh3D { entity_bits, .. } => {
+                    mutations += 1;
+                    match entity_from_bits(*entity_bits) {
+                        Ok(entity) if world.get::<me_render::SkinnedMesh3D>(entity).is_some() => {}
+                        Ok(_) => errors.push(TxError::MissingSkinnedMesh3D(*entity_bits).to_string()),
+                        Err(error) => errors.push(error.to_string()),
+                    }
+                }
+                SceneOp::SetAnimatorMotion3D { entity_bits, state, .. } => {
+                    mutations += 1;
+                    let validation = entity_from_bits(*entity_bits).and_then(|entity| {
+                        world.get::<me_anim::AnimatorController>(entity).filter(|ctrl| ctrl.states.iter().any(|node| node.name == *state))
+                            .ok_or_else(|| TxError::MissingAnimatorState(*entity_bits, state.clone()))
+                    });
+                    if let Err(error) = validation { errors.push(error.to_string()); }
+                }
+                SceneOp::EditParticle2D { entity_bits, edit } => {
+                    mutations += 1;
+                    let result = entity_from_bits(*entity_bits).and_then(|entity| {
+                        if world.get_entity(entity).is_err() { return Err(TxError::UnknownEntity(*entity_bits)); }
+                        let present = particle_presence.entry(entity).or_insert_with(|| world.get::<me_vfx::ParticleSystem2D>(entity).is_some());
+                        edit.validate(*entity_bits, *present)?;
+                        *present = !matches!(edit, ParticleEdit::Remove);
+                        Ok(())
+                    });
+                    if let Err(error) = result { errors.push(error.to_string()); }
+                }
+                SceneOp::SpawnCanvas(records) => {
+                    spawns += records.len();
+                    if let Err(err) = validate_canvas_spawn(world, records) {
+                        errors.push(err.to_string());
+                    }
+                }
+                SceneOp::PasteSubtree { subtree, parent, .. } => {
+                    spawns += subtree.len();
+                    if let Some(parent) = parent && world.get_entity(*parent).is_err() {
+                        errors.push(format!("unknown parent entity {}", parent.to_bits()));
+                    }
+                }
+                SceneOp::InstantiatePrefab { prefab, .. } => {
+                    spawns += prefab.entities.len();
+                    if let Err(err) = crate::prefab_instance::upgrade_prefab(prefab.as_ref().clone()) { errors.push(err.to_string()); }
+                }
+                SceneOp::SetPrefabLinks(links) => {
+                    mutations += links.len();
+                    if let Err(err) = crate::prefab_instance::validate_live_links(world, links) { errors.push(err.to_string()); }
+                }
+                SceneOp::SetPrefabField { .. } | SceneOp::RevertPrefabField { .. } | SceneOp::RevertPrefabComponent { .. }
+                | SceneOp::RevertPrefabInstance { .. } | SceneOp::RevertPrefabInstanceWithOrigin { .. } | SceneOp::UnpackPrefabInstance { .. } => {
+                    mutations += 1;
+                    match prefab_transaction::validate_command(world, op) {
+                        Ok(()) => if let SceneOp::UnpackPrefabInstance { instance_root_bits } = op {
+                            unpacked.insert(Entity::from_bits(*instance_root_bits));
+                        },
+                        Err(error) => errors.push(error.to_string()),
+                    }
+                }
+                SceneOp::Despawn { entity_bits } => {
+                    despawns += prefab_transaction::despawn_count(world, *entity_bits, &unpacked);
+                    lighting.despawn(Entity::from_bits(*entity_bits));
+                    physics_3d.despawn(Entity::from_bits(*entity_bits));
+                    if world.get_entity(Entity::from_bits(*entity_bits)).is_err() {
+                        errors.push(format!("unknown entity {entity_bits}"));
+                    }
+                }
+                SceneOp::BindCanvasControl { owner, target, .. } => {
+                    mutations += 1;
+                    for entity in std::iter::once(*owner).chain(*target) {
+                        if let Err(err) = entity.validate(world, spawns) { errors.push(err.to_string()); }
+                    }
+                }
+                SceneOp::AddLight2D { .. } | SceneOp::UpdateLight2D { .. } | SceneOp::RemoveLight2D { .. }
+                | SceneOp::AddShadowCaster2D { .. } | SceneOp::UpdateShadowCaster2D { .. } | SceneOp::RemoveShadowCaster2D { .. }
+                | SceneOp::SetSpriteLightMode { .. } => {
+                    mutations += 1;
+                    if let Err(err) = lighting.check(world, LightingOp::from_scene_op(op)) { errors.push(err.to_string()); }
+                }
+                SceneOp::SetSpriteSkin2D { entity_bits, .. } => {
+                    mutations += 1;
+                    if let Err(err) = sprite_skin_2d_transaction::target(world, *entity_bits) { errors.push(err.to_string()); }
+                }
+                SceneOp::SetCanvasComponent { entity_bits, component } => {
+                    mutations += 1;
+                    let entity = Entity::from_bits(*entity_bits);
+                    if world.get_entity(entity).is_err() { errors.push(format!("unknown entity {entity_bits}")); }
+                    lighting.canvas_edit(entity, component);
+                }
+                SceneOp::SetName { entity_bits, .. }
+                | SceneOp::SetMeshColor { entity_bits, .. } => {
+                    mutations += 1;
+                    if world.get_entity(Entity::from_bits(*entity_bits)).is_err() {
+                        errors.push(format!("unknown entity {entity_bits}"));
+                    }
+                }
+                SceneOp::SetTransform { entity_bits, translation, rotation, scale } => {
+                    mutations += 1;
+                    let validate = entity_from_bits(*entity_bits).and_then(|entity| {
+                        world.get_entity(entity).map_err(|_| TxError::UnknownEntity(*entity_bits))?;
+                        let local = LocalTransform { translation: *translation, rotation: *rotation, scale: *scale, ..LocalTransform::IDENTITY };
+                        tilemap_transaction::validate_transform_edit(world, entity, local)
+                    });
+                    if let Err(err) = validate { errors.push(err.to_string()); }
+                }
+                SceneOp::SetPhysicsSettings3D(_) | SceneOp::SetRigidBody3D { .. } | SceneOp::SetCollider3D { .. }
+                | SceneOp::SetSceneLayer { .. } | SceneOp::SetCollisionMasks3D { .. } => {
+                    mutations += 1;
+                    if let Err(err) = physics_3d.check(world, op) { errors.push(err.to_string()); }
+                }
+                SceneOp::SetPhysicsSettings2D(settings) => {
+                    mutations += 1;
+                    if let Err(err) = validate_physics_settings_2d(*settings) { errors.push(err.to_string()); }
+                }
+                SceneOp::SetScripts { entity_bits, after, .. } => {
+                    mutations += 1;
+                    if let Err(err) = script_transaction::validate(world, *entity_bits, after) { errors.push(err.to_string()); }
+                }
+                SceneOp::SetParent {
+                    entity_bits,
+                    parent_bits,
+                } => {
+                    mutations += 1;
+                    if world.get_entity(Entity::from_bits(*entity_bits)).is_err() {
+                        errors.push(format!("unknown entity {entity_bits}"));
+                    }
+                    if let Some(p) = *parent_bits {
+                        if p == *entity_bits {
+                            errors.push(format!("self-parent on entity {entity_bits}"));
+                        } else if world.get_entity(Entity::from_bits(p)).is_err() {
+                            errors.push(format!("unknown parent entity {p}"));
+                        }
+                    }
+                }
+            }
+        }
+        DryRunReport {
+            valid: errors.is_empty(),
+            op_count: batch.ops.len(),
+            spawns,
+            mutations,
+            despawns,
+            errors,
+        }
+    }
+
+}

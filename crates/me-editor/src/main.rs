@@ -38,6 +38,7 @@ mod headless_frame_debugger;
 mod headless_project_save;
 mod headless_lighting_2d;
 mod headless_sprite_normal_2d;
+mod headless_prefab_overrides;
 mod headless_particles_2d;
 mod headless_particles_2d_flipbook;
 mod particle_prefab;
@@ -49,6 +50,7 @@ mod headless_urp;
 mod project_startup;
 mod insp_widgets;
 mod inspector_actions;
+mod prefab_input;
 mod inspector_2d;
 mod inspector_particle_2d;
 mod particle_2d_ops;
@@ -325,7 +327,10 @@ impl NativeEditorRunner {
     fn handle_window_event(&mut self, event_loop: &ActiveEventLoop, event: WindowEvent) {
         match event {
             WindowEvent::CloseRequested => event_loop.exit(),
-            WindowEvent::Focused(true) => self.editor_state.game_window_focus(&mut self.app, true),
+            WindowEvent::Focused(true) => {
+                self.editor_state.game_window_focus(&mut self.app, true);
+                self.editor_state.reload_prefab_sources(&mut self.app);
+            }
             WindowEvent::Focused(false) => {
                 self.controls.cancel_canvas_drag(&mut self.editor_state, &mut self.app);
                 if self.editor_state.numeric_field.as_deref().is_some_and(crate::inspector_canvas_group_actions::is_alpha_field) {
@@ -551,6 +556,13 @@ fn main() {
     if args_os.first().is_some_and(|arg| arg == "--verify-empty-project-save") {
         if let Err(error) = headless_project_save::verify(&args_os[1..]) {
             eprintln!("Empty project save verification failed: {error}");
+            std::process::exit(1);
+        }
+        return;
+    }
+    if let Some(result) = headless_prefab_overrides::run_if_requested(&args) {
+        if let Err(error) = result {
+            eprintln!("Prefab overrides verification failed: {error}");
             std::process::exit(1);
         }
         return;

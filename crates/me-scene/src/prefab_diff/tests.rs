@@ -1,0 +1,272 @@
+use super::*;
+use crate::{PrefabAsset, PrefabSourceRef, PrefabSourceRegistry, SceneAsset, SerializedPrefabLink};
+use me_base::AssetGuid;
+use me_script::model::{ScriptComponents, ScriptSlot};
+use std::{fs, path::PathBuf};
+
+fn record(id: u64, name: &str, fields: &str) -> EntityRecord {
+    ron::from_str(&format!(r#"(
+        stable_id: {id}, name: "{name}", tag: "",
+        translation: (0.0, 0.0, 0.0), rotation: (0.0, 0.0, 0.0, 1.0), scale: (1.0, 1.0, 1.0), {fields}
+    )"#)).unwrap()
+}
+
+fn key(value: &str) -> PrefabFieldId { value.parse().unwrap() }
+
+fn linked(record: &mut EntityRecord, source: &PrefabSourceRef, root: u64, entity: u64) {
+    record.prefab_link = Some(SerializedPrefabLink {
+        source: source.clone(), instance_root_id: root, source_entity_id: entity, overridden_fields: BTreeSet::new(),
+    });
+}
+
+fn keys(record: &EntityRecord) -> &BTreeSet<String> { &record.prefab_link.as_ref().unwrap().overridden_fields }
+
+#[test]
+fn prefab_diff_registry_and_canonical_edit() {
+    assert_eq!(fields::components().find(|component| component.whole.key == "mesh").unwrap().fields.len(), 20);
+    for valid in ["ui_text.line_height_scale", "particle_system_2d.color_gradient", "tilemap.cells", "scripts.17.@enabled",
+        "scripts.17.@script", "scripts.17.alpha", "animation_player_2d.bindings.42", "ui_image.fill.amount"] { key(valid); }
+    for invalid in ["mesh.typo", "audio_source.volume", "tilemap.chunks.1", "scripts.00.@script", "scripts.1.@field", "ui_image.fill", "animation_player_2d.bindings.0"] {
+        assert!(invalid.parse::<PrefabFieldId>().is_err(), "{invalid}");
+    }
+    assert!(canon_eq(&[0.0_f32, -0.0], &[-0.0, 0.0]).unwrap());
+    assert!(!canon_eq(&1.0_f32, &f32::from_bits(1.0_f32.to_bits() + 1)).unwrap());
+    assert!(matches!(PrefabFieldValue::new(&Some([0.0, f64::NAN])), Err(PrefabDiffError::NonFinite)));
+    assert_ne!(PrefabFieldValue::new(&"NaN").unwrap(), PrefabFieldValue::new(&"inf").unwrap());
+
+    let source = record(1, "Root", "rect_transform: Some((rotation_degrees: 360.0)), ui_slider: Some(())");
+    let mut before = source.clone();
+    linked(&mut before, &PrefabSourceRef::default(), 1, 1);
+    let mut after = before.clone();
+    write_prefab_field(&mut after, &key("rect_transform.rotation_degrees"), Some(&PrefabFieldValue::new(&-0.0_f32).unwrap())).unwrap();
+    assert!(!track_prefab_edits(&before, &after, Some(&source), &HashMap::new()).unwrap().has_effective_change);
+    after.rect_transform.as_mut().unwrap().rotation_degrees = 90.0;
+    let edit = track_prefab_edits(&before, &after, Some(&source), &HashMap::new()).unwrap();
+    assert!(edit.has_effective_change);
+    assert_eq!(edit.overridden_fields, BTreeSet::from(["rect_transform.rotation_degrees".into()]));
+    after.prefab_link.as_mut().unwrap().overridden_fields = edit.overridden_fields;
+    let edit = track_prefab_edits(&after, &before, Some(&source), &HashMap::new()).unwrap();
+    assert!(edit.has_effective_change && edit.overridden_fields.is_empty());
+
+    let mut rejected = before.clone();
+    rejected.ui_slider.as_mut().unwrap().value = f32::INFINITY;
+    assert!(matches!(track_prefab_edits(&before, &rejected, None, &HashMap::new()), Err(PrefabDiffError::NonFinite)));
+    let invalid_source = PrefabAsset { schema_version: crate::SCENE_SCHEMA_VERSION, name: "Invalid".into(), entities: vec![rejected] };
+    assert!(upgrade_prefab(invalid_source).is_err());
+    let old = before.clone();
+    assert!(write_prefab_field(&mut before, &key("ui_slider.value"), Some(&PrefabFieldValue::new(&"invalid").unwrap())).is_err());
+    assert_eq!(before, old);
+}
+
+#[test]
+fn prefab_diff_asset_hints_and_sparse_tile_contents() {
+    let mut source = record(1, "Tiles", "sprite: Some(()), tilemap: Some(())");
+    let sprite = source.sprite.as_mut().unwrap();
+    sprite.sprite_guid = Some(AssetGuid::from_hash(b"sprite"));
+    sprite.sprite_path = "assets/before.png".into();
+    let map = source.tilemap.as_mut().unwrap();
+    let guids = [AssetGuid::from_hash(b"a"), AssetGuid::from_hash(b"b")];
+    map.tiles = guids.into_iter().enumerate().map(|(i, tile_guid)| crate::format::SerializedTileRef { tile_guid, tile_path: format!("assets/{i}.tile.ron") }).collect();
+    map.chunks = vec![crate::format::SerializedTileChunk { coord: [0, 0], cells: vec![crate::format::SerializedTileCell { index: 42, tile_index: 0 }] }];
+    let mut instance = source.clone();
+    instance.sprite.as_mut().unwrap().sprite_path = "assets/after.png".into();
+    let map = instance.tilemap.as_mut().unwrap();
+    map.tiles.swap(0, 1);
+    map.tiles[1].tile_path = "assets/moved.tile.ron".into();
+    map.chunks[0].cells[0].tile_index = 1;
+    assert!(diff_prefab_instance(&instance, Some(&source), &HashMap::new()).unwrap().is_empty());
+    instance.tilemap.as_mut().unwrap().chunks[0].cells[0].tile_index = 0;
+    let diff = diff_prefab_instance(&instance, Some(&source), &HashMap::new()).unwrap();
+    assert_eq!(diff.iter().map(|item| item.field.as_str()).collect::<Vec<_>>(), ["tilemap.cells"]);
+    copy_prefab_field(&mut instance, &source, &HashMap::new(), &key("tilemap.cells")).unwrap();
+    assert!(diff_prefab_instance(&instance, Some(&source), &HashMap::new()).unwrap().is_empty());
+}
+
+struct TestDir(PathBuf);
+
+impl TestDir {
+    fn new() -> Self {
+        let dir = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../tmp/docs-artifacts/subtask-2cf75ca5")
+            .join(format!("sources-{}", std::process::id()));
+        fs::create_dir_all(&dir).unwrap();
+        Self(dir)
+    }
+}
+
+impl Drop for TestDir {
+    fn drop(&mut self) {
+        let _ = fs::remove_file(self.0.join("assets/Test.prefab.ron"));
+        let _ = fs::remove_file(self.0.join("assets/Test.prefab.ron.meta"));
+        let _ = fs::remove_dir(self.0.join("assets"));
+        let _ = fs::remove_dir(&self.0);
+    }
+}
+
+fn node(scene: &SceneAsset, id: u64) -> &EntityRecord { scene.entities.iter().find(|record| record.stable_id == id).unwrap() }
+fn node_mut(scene: &mut SceneAsset, id: u64) -> &mut EntityRecord { scene.entities.iter_mut().find(|record| record.stable_id == id).unwrap() }
+fn member(scene: &SceneAsset, root: u64, source: u64) -> &EntityRecord {
+    scene.entities.iter().find(|record| record.prefab_link.as_ref().is_some_and(|link| (link.instance_root_id, link.source_entity_id) == (root, source))).unwrap()
+}
+
+#[test]
+fn prefab_reconcile_offline_recovery_topology_and_fill() {
+    let dir = TestDir::new();
+    let mut root = record(10, "Root", r#"
+        rect_transform: Some(()), ui_image: Some((fill: (method: Radial360, origin: 1, amount: 0.25, clockwise: true))),
+        ui_canvas: Some((first_selected: Entity(11))), ui_text: Some((text: "Upstream")),
+    "#);
+    let mut removed = record(11, "To remove", "parent_id: Some(10), rect_transform: Some((anchored_position: (12.0, 34.0)))");
+    removed.translation = [2.0, 3.0, 0.0];
+    let mut prefab = PrefabAsset { schema_version: crate::SCENE_SCHEMA_VERSION, name: "Upstream".into(), entities: vec![root.clone(), removed.clone()] };
+    let original_source = ron::to_string(&prefab).unwrap();
+    let asset = me_asset::create_prefab_asset(&dir.0, "assets/Test.prefab.ron", original_source.as_bytes()).unwrap();
+    let author = PrefabSourceRef::from(&asset);
+    let mut scene = SceneAsset { schema_version: crate::SCENE_SCHEMA_VERSION, name: "Prefabs".into(), physics_2d: Default::default(), physics_3d: Default::default(), entities: Vec::new() };
+    for (id, child, pos) in [(100, 101, -5.0), (200, 201, 8.0)] {
+        let mut local = root.clone();
+        local.stable_id = id;
+        local.translation = [pos, 1.0, 2.0];
+        local.rect_transform.as_mut().unwrap().anchored_position = [pos, 50.0];
+        local.ui_canvas.as_mut().unwrap().first_selected = CanvasEntityBinding::Entity(child);
+        linked(&mut local, &author, id, 10);
+        let mut child_record = removed.clone();
+        child_record.stable_id = child;
+        child_record.parent_id = Some(id);
+        child_record.translation = [2.0, 3.0, 0.0];
+        linked(&mut child_record, &author, id, 11);
+        scene.entities.extend([local, child_record]);
+    }
+    let mut attachment = record(300, "Attachment", "parent_id: Some(101), rect_transform: Some(()), ui_canvas: Some((first_selected: Entity(101))), ui_navigation: Some((select_on_up: Missing(1)))");
+    attachment.translation = [4.0, 5.0, 0.0];
+    scene.entities.push(attachment);
+    assert_eq!(NormalizedEntityRef::from_binding(CanvasEntityBinding::Entity(101), &HashMap::from([(101, 11)])), NormalizedEntityRef::InternalPeer(11));
+    assert_eq!(NormalizedEntityRef::from_binding(CanvasEntityBinding::Entity(201), &HashMap::from([(101, 11)])), NormalizedEntityRef::ExternalSceneEntity(201));
+    let mut registry = PrefabSourceRegistry::scan(&dir.0).unwrap();
+    assert!(!reconcile_scene_prefabs(&mut scene, &mut registry).unwrap().has_effective_change);
+    fs::remove_file(&asset.path).unwrap();
+    registry.reload(&dir.0).unwrap();
+    let before = node(&scene, 100).clone();
+    let mut edited = before.clone();
+    edited.ui_image.as_mut().unwrap().fill.amount = 0.625;
+    edited.ui_text = None;
+    edited.scripts.push(ScriptSlot { slot_id: 5, script_path: "assets/local.js".into(), ..Default::default() });
+    let result = track_prefab_edits(&before, &edited, None, &HashMap::new()).unwrap();
+    assert!(result.has_effective_change);
+    edited.prefab_link.as_mut().unwrap().overridden_fields = result.overridden_fields;
+    *node_mut(&mut scene, 100) = edited;
+    let before_reload = scene.clone();
+    let offline = reconcile_scene_prefabs(&mut scene, &mut registry).unwrap();
+    assert_eq!(offline.unresolved_instances, 2);
+    assert!(!offline.has_effective_change && !offline.has_link_change);
+    assert_eq!(scene, before_reload);
+
+    root.translation = [99.0; 3];
+    root.rect_transform.as_mut().unwrap().anchored_position = [99.0; 2];
+    root.ui_canvas.as_mut().unwrap().first_selected = CanvasEntityBinding::Entity(13);
+    let fill = &mut root.ui_image.as_mut().unwrap().fill;
+    fill.amount = 0.625;
+    fill.origin = 3;
+    fill.clockwise = false;
+    root.scripts.push(ScriptSlot { slot_id: 5, script_path: "assets/source.js".into(), ..Default::default() });
+    prefab.entities = vec![root, record(12, "New parent", "parent_id: Some(10), sibling_index: 3"), record(13, "New child", "parent_id: Some(12)")];
+    let updated_source = ron::to_string(&prefab).unwrap();
+    fs::write(&asset.path, &updated_source).unwrap();
+    let sidecar = me_asset::AssetMeta::sidecar_path(&asset.path);
+    let sidecar_before = fs::read(&sidecar).unwrap();
+    registry.reload(&dir.0).unwrap();
+    let report = reconcile_scene_prefabs(&mut scene, &mut registry).unwrap();
+    assert!(report.has_effective_change && report.has_link_change);
+    assert_eq!((report.resolved_instances, report.added_entities, report.removed_entities, report.rescued_entities), (2, 4, 2, 1));
+    let (a, b) = (node(&scene, 100), node(&scene, 200));
+    for (owner, offset) in [(a, -5.0), (b, 8.0)] {
+        let id = owner.stable_id;
+        let parent = member(&scene, id, 12);
+        let child = member(&scene, id, 13);
+        assert!(![parent.stable_id, child.stable_id].contains(&1));
+        assert_eq!(child.parent_id, Some(parent.stable_id));
+        assert_eq!(owner.ui_canvas.unwrap().first_selected, CanvasEntityBinding::Entity(child.stable_id));
+        assert_eq!(owner.translation, [offset, 1.0, 2.0]);
+        assert_eq!(owner.rect_transform.unwrap().anchored_position, [offset, 50.0]);
+        let fill = owner.ui_image.as_ref().unwrap().fill;
+        assert_eq!((fill.amount, fill.origin, fill.clockwise), (0.625, 3, false));
+        assert_eq!(owner.scripts.iter().find(|slot| slot.slot_id == 5).unwrap().script_path, "assets/source.js");
+    }
+    assert_ne!(member(&scene, 100, 13).stable_id, member(&scene, 200, 13).stable_id);
+    assert!(a.ui_text.is_none() && b.ui_text.is_some());
+    assert_eq!(keys(a), &BTreeSet::from(["scripts.6".into(), "ui_text".into()]));
+    assert!(keys(b).is_empty());
+    assert!(a.scripts.iter().any(|slot| slot.slot_id == 6 && slot.script_path == "assets/local.js"));
+    assert!(ScriptComponents::inferred_next_slot_id(&a.scripts) >= 7);
+    let rescued = node(&scene, 300);
+    assert_eq!((rescued.parent_id, rescued.sibling_index, rescued.translation), (Some(100), 4, [6.0, 8.0, 0.0]));
+    assert_eq!(rescued.rect_transform.unwrap().anchored_position, [12.0, 34.0]);
+    assert_eq!(rescued.ui_canvas.unwrap().first_selected, CanvasEntityBinding::Missing(101));
+    assert_eq!(fs::read_to_string(&asset.path).unwrap(), updated_source);
+    assert_eq!(fs::read(&sidecar).unwrap(), sidecar_before);
+    let stable = scene.clone();
+    let report = reconcile_scene_prefabs(&mut scene, &mut registry).unwrap();
+    assert!(!report.has_effective_change && !report.has_link_change);
+    assert_eq!(scene, stable);
+}
+
+#[test]
+fn prefab_reconcile_same_value_metadata_is_clean() {
+    let mut root = record(10, "Root", "ui_image: Some((fill: (amount: 0.5)))");
+    let prefab = PrefabAsset { schema_version: crate::SCENE_SCHEMA_VERSION, name: "Match".into(), entities: vec![root.clone()] };
+    let mut world = bevy_ecs::world::World::new();
+    let source = PrefabSourceRef::default();
+    crate::instantiate_linked_prefab(&mut world, &prefab, source.clone(), me_base::Vec3::ZERO).unwrap();
+    let mut registry = world.remove_resource::<PrefabSourceRegistry>().unwrap();
+    root.stable_id = 100;
+    linked(&mut root, &source, 100, 10);
+    root.prefab_link.as_mut().unwrap().overridden_fields.insert("ui_image.fill.amount".into());
+    let mut scene = SceneAsset { schema_version: crate::SCENE_SCHEMA_VERSION, name: "Same".into(), physics_2d: Default::default(), physics_3d: Default::default(), entities: vec![root] };
+    let report = reconcile_scene_prefabs(&mut scene, &mut registry).unwrap();
+    assert!(!report.has_effective_change && report.has_link_change);
+    assert!(keys(&scene.entities[0]).is_empty());
+}
+
+#[test]
+fn prefab_propagates_each_canvas_fill_key_independently() {
+    use me_base::ImageFillMethod;
+    let source = record(10, "Image", "ui_image: Some((fill: (method: Radial360, origin: 1, amount: 0.5, clockwise: true)))");
+    for (field, expected_change) in [
+        (PrefabImageFillField::Method, "ui_image.fill.method"),
+        (PrefabImageFillField::Origin, "ui_image.fill.origin"),
+        (PrefabImageFillField::Amount, "ui_image.fill.amount"),
+        (PrefabImageFillField::Clockwise, "ui_image.fill.clockwise"),
+    ] {
+        let mut edited_source = source.clone();
+        let fill = &mut edited_source.ui_image.as_mut().unwrap().fill;
+        match field {
+            PrefabImageFillField::Method => fill.method = ImageFillMethod::Radial180,
+            PrefabImageFillField::Origin => fill.origin = 2,
+            PrefabImageFillField::Amount => fill.amount = 0.875,
+            PrefabImageFillField::Clockwise => fill.clockwise = false,
+        }
+        let mut inherited = source.clone();
+        linked(&mut inherited, &PrefabSourceRef::default(), 10, 10);
+        let mut overridden = inherited.clone();
+        overridden.prefab_link.as_mut().unwrap().overridden_fields.insert(field.key().into());
+        merge::inherit(&mut inherited, &edited_source).unwrap();
+        merge::inherit(&mut overridden, &edited_source).unwrap();
+        let difference = diff_prefab_instance(&inherited, Some(&source), &HashMap::new()).unwrap();
+        assert_eq!(difference.iter().map(|change| change.field.as_str()).collect::<Vec<_>>(), [expected_change]);
+        assert_eq!(overridden.ui_image, source.ui_image);
+        assert!(keys(&overridden).contains(field.key()));
+        copy_prefab_field(&mut overridden, &edited_source, &HashMap::new(), &key(field.key())).unwrap();
+        assert_eq!(overridden.ui_image, inherited.ui_image);
+    }
+}
+
+#[test]
+fn prefab_reconcile_normalizes_coupled_slider_and_component_masks() {
+    let source = record(10, "Controls", "ui_slider: Some((value: 0.75, max_value: 0.75)), ui_text: Some(())");
+    let mut instance = record(20, "Controls", "ui_slider: Some((value: 0.9)), ui_button: Some(())");
+    linked(&mut instance, &PrefabSourceRef::default(), 20, 10);
+    instance.prefab_link.as_mut().unwrap().overridden_fields.extend(["ui_slider.value".into(), "ui_button.normal_color".into()]);
+    merge::inherit(&mut instance, &source).unwrap();
+    assert_eq!(instance.ui_slider.as_ref().unwrap().value, 0.75);
+    assert!(instance.ui_button.is_none() && instance.ui_text.is_some());
+    assert!(keys(&instance).is_empty());
+}

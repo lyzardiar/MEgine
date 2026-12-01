@@ -115,6 +115,7 @@ pub fn handle_unity_command(
 ) -> bool {
     if crate::sprite_draft_leave::command(name, state, app, renderer.as_deref_mut()) || crate::sprite_draft_leave::guard_command(name, state) { return true; }
     if crate::script_debug_ui::command(state, name) || crate::sprite_importer::tile_normal::command(state, name) { return true; }
+    if crate::inspector_panel::prefab::prefab_ops::click(name, state, app) { return true; }
     if crate::rule_tile_actions::command(name, state, app) || crate::lighting_2d_actions::command(name, state, app) { return true; }
     if crate::inspector_particle_2d::handle(name, state, app) || crate::tile_palette::command(name, state, app)
         || crate::inspector_tilemap::command(name, state, app)
@@ -504,6 +505,7 @@ pub fn route_dynamic_click(
         "Fold_Assets" => { state.fold_assets = !state.fold_assets; return; }
         "AssetRefreshBtn" => {
             state.refresh_assets();
+            state.reload_prefab_sources(app);
             state.log("INFO", format!("Asset database refreshed ({} entries)", state.asset_index.len()));
             return;
         }

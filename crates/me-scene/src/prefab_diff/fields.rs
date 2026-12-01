@@ -1,0 +1,206 @@
+use super::{PrefabDiffError as Error, PrefabFieldValue as Value};
+use crate::{AnimationDriver2D, EntityRecord, prefab_image_fill::PrefabImageFillField, prefab_particle_fields::PrefabParticleField};
+use me_base::AssetGuid;
+
+type Read = fn(&EntityRecord) -> Result<Option<Value>, Error>;
+type Write = fn(&mut EntityRecord, Option<&Value>) -> Result<(), Error>;
+
+pub(super) struct Field {
+    pub key: &'static str,
+    pub read: Read,
+    pub write: Write,
+}
+
+pub(super) struct Component {
+    pub whole: Field,
+    pub fields: &'static [Field],
+    pub present: fn(&EntityRecord) -> bool,
+    pub optional: bool,
+}
+
+pub(super) fn required(value: Option<&Value>) -> Result<&Value, Error> { value.ok_or(Error::RequiredValue) }
+
+macro_rules! entity_field {
+    ($key:literal => $member:ident) => {
+        Field {
+            key: $key,
+            read: |record| Value::read(&record.$member),
+            write: |record, value| { record.$member = required(value)?.decode()?; Ok(()) },
+        }
+    };
+}
+
+macro_rules! field {
+    ($component:ident, $key:expr => $($member:ident).+) => {
+        Field {
+            key: $key,
+            read: |record| record.$component.as_ref().map(|value| Value::new(&value.$($member).+)).transpose(),
+            write: |record, value| {
+                let component = record.$component.as_mut().ok_or(Error::ComponentMissing)?;
+                component.$($member).+ = required(value)?.decode()?;
+                Ok(())
+            },
+        }
+    };
+}
+
+macro_rules! sprite {
+    ($component:ident) => {
+        Field {
+            key: concat!(stringify!($component), ".sprite"),
+            read: |record| record.$component.as_ref().map(|value| {
+                let identity = (value.sprite_guid, value.sprite_path.as_str(), value.sprite_slice_id);
+                Value::project(&identity, &asset_identity(identity))
+            }).transpose(),
+            write: |record, value| {
+                let component = record.$component.as_mut().ok_or(Error::ComponentMissing)?;
+                (component.sprite_guid, component.sprite_path, component.sprite_slice_id) = required(value)?.decode()?;
+                Ok(())
+            },
+        }
+    };
+}
+
+macro_rules! component {
+    ($component:ident: $($member:ident),* $(,)?; $($special:expr),* $(,)?) => {
+        Component {
+            whole: Field {
+                key: stringify!($component),
+                read: |record| record.$component.as_ref().map(Value::new).transpose(),
+                write: |record, value| { record.$component = value.map(Value::decode).transpose()?; Ok(()) },
+            },
+            fields: &[$(field!($component, concat!(stringify!($component), ".", stringify!($member)) => $member),)* $($special),*],
+            present: |record| record.$component.is_some(),
+            optional: true,
+        }
+    };
+}
+
+pub(super) const HEADER: &[Field] = &[
+    entity_field!("name" => name), entity_field!("tag" => tag), entity_field!("active" => active),
+    entity_field!("layer" => layer), entity_field!("is_static" => is_static),
+    entity_field!("parent_id" => parent_id), entity_field!("sibling_index" => sibling_index),
+];
+
+const CORE: &[Component] = &[
+    Component {
+        whole: Field {
+            key: "transform",
+            read: |record| Value::read(&(record.translation, record.rotation, record.scale)),
+            write: |record, value| { (record.translation, record.rotation, record.scale) = required(value)?.decode()?; Ok(()) },
+        },
+        fields: &[entity_field!("transform.translation" => translation), entity_field!("transform.rotation" => rotation), entity_field!("transform.scale" => scale)],
+        present: |_| true,
+        optional: false,
+    },
+    component!(mesh: mesh_id, enabled, base_color, metallic, roughness, emissive, shading_model, albedo_tex, normal_tex, orm_tex,
+        emissive_tex, alpha_cutoff, double_sided, transparent, cast_shadows, receive_shadows, dynamic_occlusion, normal_scale, uv_tiling, uv_offset;),
+    component!(camera: projection, orthographic_size, clear_flags, pixel_perfect_2d, fov_y_degrees, near, far, clear_color, active;),
+    component!(camera_follow_2d: enabled, target, offset, dead_zone, damping, snap_on_start, on_target_changed,
+        teleport_distance, bounds_enabled, bounds_min, bounds_max;),
+    component!(dir_light: color, intensity, cast_shadows;),
+    component!(point_light: color, intensity, range;),
+    component!(sprite: enabled, draw_mode, size, color, flip_x, flip_y, sorting_layer, order_in_layer, light_mode; sprite!(sprite)),
+    component!(rigid_body_2d: enabled, kind, gravity_scale, linear_damping, angular_damping, linear_velocity, angular_velocity, lock_rotation, ccd_enabled, can_sleep;),
+    component!(collider_2d: enabled, shape, offset, friction, restitution, density, is_sensor, collision_mask;),
+    component!(light_2d: enabled, kind, color, intensity, target_sorting_layers, inner_radius, outer_radius, falloff_exponent, shadows_enabled, shadow_strength;),
+    component!(shadow_caster_2d: enabled, shape, self_shadows, target_sorting_layers;),
+    component!(particle_system_2d: enabled, play_on_awake, duration, looping, rate_per_second, bursts, max_particles, shape, direction_degrees,
+        start_speed, lifetime, acceleration, start_size, size_curve, start_color, color_gradient, seed, simulation_space, sorting_layer,
+        order_in_layer, sort_mode, blend_mode, light_mode; sprite!(particle_system_2d),
+        field!(particle_system_2d, PrefabParticleField::Flipbook.key() => flipbook)),
+    component!(grid_2d: layout, cell_size;),
+    component!(tilemap_collider_2d: enabled, geometry_mode, offset, friction, restitution, is_sensor, collision_mask;),
+    component!(tilemap: enabled, sorting_layer, order_in_layer, color, light_mode; TILE_CELLS),
+    component!(animation_player_2d: enabled, play_on_awake, speed; ANIMATION_DRIVER),
+];
+
+const CANVAS: &[Component] = &[
+    component!(rect_transform: anchor_min, anchor_max, pivot, anchored_position, size_delta, rotation_degrees;),
+    component!(ui_canvas: render_mode, sorting_order, pixel_perfect, scale_mode, reference_resolution, match_width_or_height, scale_factor,
+        camera_binding, plane_distance, world_pixels_per_unit, first_selected, send_navigation_events;),
+    component!(canvas_scaler: scale_mode, reference_resolution, match_width_or_height, scale_factor;),
+    component!(ui_image: draw_mode, color, preserve_aspect, corner_radius, clip_children, raycast_target;
+        sprite!(ui_image),
+        field!(ui_image, PrefabImageFillField::Method.key() => fill.method), field!(ui_image, PrefabImageFillField::Origin.key() => fill.origin),
+        field!(ui_image, PrefabImageFillField::Amount.key() => fill.amount), field!(ui_image, PrefabImageFillField::Clockwise.key() => fill.clockwise)),
+    component!(ui_text: text, font_size, line_height_scale, color, h_align, v_align, wrap, raycast_target;),
+    component!(ui_button: interactable, normal_color, hovered_color, focused_color, pressed_color, disabled_color, on_click;),
+    component!(ui_rect_mask_2d: enabled, padding, softness;),
+    component!(ui_scroll_rect: enabled, viewport, content, horizontal, vertical, movement_type, scroll_sensitivity, drag_threshold_px, normalized_position;),
+    component!(ui_input_field: interactable, text, character_limit, line_type, content_type, read_only, text_entity, placeholder_entity,
+        normal_color, focused_color, disabled_color, on_value_changed, on_submit;),
+    component!(ui_navigation: mode, select_on_up, select_on_down, select_on_left, select_on_right, wrap_around;),
+    component!(layout_group: enabled, padding, child_alignment, kind;),
+    component!(layout_element: ignore_layout, min_width, min_height, preferred_width, preferred_height, flexible_width, flexible_height;),
+    component!(content_size_fitter: enabled, horizontal_fit, vertical_fit;),
+    component!(ui_slider: interactable, direction, min_value, max_value, whole_numbers, value, step_size, fill_rect, handle_rect,
+        target_graphic, normal_color, hovered_color, pressed_color, focused_color, disabled_color, on_value_changed;),
+    component!(ui_toggle: interactable, is_on, group, graphic, target_graphic, normal_color, hovered_color, pressed_color, focused_color,
+        disabled_color, on_value_changed;),
+    component!(ui_toggle_group: enabled, allow_switch_off;),
+    component!(ui_dropdown: interactable, value, placeholder_text, max_visible_items, item_height, caption_text, caption_image, target_graphic,
+        normal_color, hovered_color, pressed_color, focused_color, disabled_color, on_value_changed; DROPDOWN_OPTIONS),
+];
+
+pub(super) fn components() -> impl Iterator<Item = &'static Component> { CORE.iter().chain(CANVAS) }
+
+pub(super) fn field(key: &str) -> Option<&'static Field> {
+    HEADER.iter().chain(components().flat_map(|component| std::iter::once(&component.whole).chain(component.fields))).find(|field| field.key == key)
+}
+
+pub(super) fn asset_identity((guid, path, slice): (Option<AssetGuid>, &str, u32)) -> (Option<AssetGuid>, &str, u32) {
+    let guid = guid.filter(|guid| !guid.is_zero());
+    (guid, if guid.is_some() { "" } else { path }, slice)
+}
+
+const ANIMATION_DRIVER: Field = Field {
+    key: "animation_player_2d.driver",
+    read: |record| record.animation_player_2d.as_ref().map(|player| {
+        let mut canonical = player.driver.clone();
+        match &mut canonical {
+            AnimationDriver2D::Timeline(asset) if !asset.guid.is_zero() => asset.path.clear(),
+            AnimationDriver2D::Animator(asset) if !asset.guid.is_zero() => asset.path.clear(),
+            _ => {}
+        }
+        Value::project(&player.driver, &canonical)
+    }).transpose(),
+    write: |record, value| {
+        record.animation_player_2d.as_mut().ok_or(Error::ComponentMissing)?.driver = required(value)?.decode()?;
+        Ok(())
+    },
+};
+
+const DROPDOWN_OPTIONS: Field = Field {
+    key: "ui_dropdown.options",
+    read: |record| record.ui_dropdown.as_ref().map(|dropdown| {
+        let mut canonical = dropdown.options.clone();
+        for option in &mut canonical {
+            option.sprite_guid = option.sprite_guid.filter(|guid| !guid.is_zero());
+            if option.sprite_guid.is_some() { option.sprite_path.clear(); }
+        }
+        Value::project(&dropdown.options, &canonical)
+    }).transpose(),
+    write: |record, value| {
+        record.ui_dropdown.as_mut().ok_or(Error::ComponentMissing)?.options = required(value)?.decode()?;
+        Ok(())
+    },
+};
+
+const TILE_CELLS: Field = Field {
+    key: "tilemap.cells",
+    read: |record| record.tilemap.as_ref().map(|map| {
+        map.validate().map_err(Error::InvalidValue)?;
+        let mut map = map.clone();
+        map.canonicalize();
+        let guids = map.tiles.iter().map(|tile| tile.tile_guid).collect::<Vec<_>>();
+        Value::project(&(&map.tiles, &map.chunks), &(guids, &map.chunks))
+    }).transpose(),
+    write: |record, value| {
+        let map = record.tilemap.as_mut().ok_or(Error::ComponentMissing)?;
+        (map.tiles, map.chunks) = required(value)?.decode()?;
+        map.validate().map_err(Error::InvalidValue)?;
+        map.canonicalize();
+        Ok(())
+    },
+};

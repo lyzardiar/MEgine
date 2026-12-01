@@ -120,7 +120,7 @@ impl From<EntityV20> for EntityRecord {
             skinned_mesh_3d: entity.skinned_mesh_3d.map(Into::into),
             sprite_skin_2d: None,
             camera_follow_2d: None,
-            rigid_body_3d: None, collider_3d: None, snapshot_record_id: None,
+            rigid_body_3d: None, collider_3d: None, snapshot_record_id: None, prefab_link: None,
         }
     }
 }
