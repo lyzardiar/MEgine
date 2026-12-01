@@ -6,6 +6,7 @@ mod args;
 mod canvas;
 mod frame_debug_capture;
 mod legacy_scene;
+mod physics_one_way_capture;
 mod canvas_events;
 mod canvas_input;
 mod native_canvas;
@@ -324,6 +325,10 @@ fn capture(app: &mut App, project: &Path, scene: Option<&Path>, legacy: Option<&
         });
     }
     if options.frames == 0 { canvas.refresh(app); }
+    if options.physics_2d_one_way_report.is_some() {
+        physics_one_way_capture::install(app);
+        physics_one_way_capture::start(app);
+    }
     let mut fixed_steps = 0u64;
     for _ in 0..options.frames {
         fixed_steps += u64::from(canvas.tick_fixed(app));
@@ -347,6 +352,9 @@ fn capture(app: &mut App, project: &Path, scene: Option<&Path>, legacy: Option<&
     let [width, height] = canvas.target_size();
     if let Some(dir) = &options.frame_debug_capture {
         presentation.capture_frame_debug(app, &gpu, [width, height], options.replay_step, dir)?;
+    }
+    if let Some(path) = &options.physics_2d_one_way_report {
+        physics_one_way_capture::write(app, path, options.frames)?;
     }
     let mut render_evidence = None;
     if let Some(path) = &options.capture {

@@ -29,6 +29,7 @@ mod standard_controls;
 mod narrow;
 mod focus_nav;
 mod modes;
+mod physics_one_way;
 mod physics;
 mod rule_tile;
 mod tilemap;
@@ -39,6 +40,7 @@ const TEXT: &str = "Status_CounterText";
 const CRATE: &str = "Sprite_Crate";
 
 pub(crate) fn run_if_requested(args: &[String]) -> bool {
+    if let Some(index) = args.iter().position(|arg| arg == "--verify-physics-2d-one-way") { return physics_one_way::run(args, index); }
     if let Some(index) = args.iter().position(|arg| arg == "--verify-canvas-group") { return canvas_group::run(args, index); }
     if let Some(index) = args.iter().position(|arg| arg == "--verify-canvas-content-fit") {
         assert!(args.iter().any(|arg| arg == "--nographics"), "--verify-canvas-content-fit requires --nographics");

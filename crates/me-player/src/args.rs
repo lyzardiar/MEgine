@@ -8,6 +8,7 @@ Usage: me-player [--project DIR] [--scene PATH] [--width PIXELS] [--height PIXEL
                  [--frames N] [[--simulate-click X,Y]... | --canvas-event-script RON]
                  [--platformer-state-report JSON] [--warmup-frames N --bench-frames N]
        me-player --project DIR --nographics --out DIR [--frames N] [--canvas-event-script RON]
+       me-player --nographics --scene PATH --physics-2d-one-way-report JSON [--frames N]
 Relative scene paths start at --project (default: current directory).
 Capture and event script paths are relative to the current directory.
 Capture advances N fixed steps (default: 1, 0 captures the initial state).
@@ -24,6 +25,7 @@ pub struct Options {
     pub width: u32,
     pub height: u32,
     pub capture: Option<PathBuf>,
+    pub physics_2d_one_way_report: Option<PathBuf>,
     pub frame_debug_capture: Option<PathBuf>,
     pub replay_step: Option<u32>,
     pub no_gpu_timestamps: bool,
@@ -50,6 +52,7 @@ impl Options {
             width: 1280,
             height: 720,
             capture: None,
+            physics_2d_one_way_report: None,
             frame_debug_capture: None,
             replay_step: None,
             no_gpu_timestamps: false,
@@ -93,6 +96,7 @@ impl Options {
                     options.frame_debug_capture = Some(dir.into());
                 }
                 "--replay-step" => options.replay_step = Some(unsigned_integer(value()?, flag)?),
+                "--physics-2d-one-way-report" => options.physics_2d_one_way_report = Some(value()?.into()),
                 "--no-gpu-timestamps" => options.no_gpu_timestamps = true,
                 "--nographics" => options.nographics = true,
                 "--out" => output_dir = Some(value()?.into()),
@@ -104,9 +108,9 @@ impl Options {
         match (options.nographics, output_dir) {
             (true, Some(dir)) if options.capture.is_none() => options.capture = Some(dir.join("player.png")),
             (true, Some(_)) => return Err("--nographics --out conflicts with --headless-capture".into()),
-            (true, None) => return Err("--nographics requires --out DIR".into()),
+            (true, None) if options.physics_2d_one_way_report.is_none() => return Err("--nographics requires --out DIR".into()),
             (false, Some(_)) => return Err("--out requires --nographics".into()),
-            (false, None) => {}
+            (_, None) => {}
         }
         match (warmup, samples) {
             (Some(warmup), Some(samples)) => {
@@ -121,6 +125,15 @@ impl Options {
             }
             (None, None) => {}
             _ => return Err("--warmup-frames and --bench-frames must be supplied together".into()),
+        }
+        if let Some(report) = &options.physics_2d_one_way_report {
+            if options.scene.is_none() { return Err("--physics-2d-one-way-report requires --scene".into()); }
+            if options.benchmark.is_some() || options.event_script.is_some() || !options.clicks.is_empty() {
+                return Err("--physics-2d-one-way-report uses fixed scene input and conflicts with benchmark or pointer replay".into());
+            }
+            if [options.capture.as_ref(), options.platformer_state_report.as_ref()].contains(&Some(report)) {
+                return Err("--physics-2d-one-way-report requires a distinct output path".into());
+            }
         }
         if options.frame_debug_capture.is_none() {
             if options.replay_step.is_some() { return Err("--replay-step requires --frame-debug-capture".into()); }
@@ -141,7 +154,7 @@ impl Options {
         Ok(Some(options))
     }
 
-    pub fn is_headless(&self) -> bool { self.capture.is_some() || self.frame_debug_capture.is_some() || self.platformer_state_report.is_some() }
+    pub fn is_headless(&self) -> bool { self.capture.is_some() || self.frame_debug_capture.is_some() || self.platformer_state_report.is_some() || self.physics_2d_one_way_report.is_some() }
 }
 
 fn unsigned_integer(value: OsString, flag: &str) -> Result<u32, String> {
