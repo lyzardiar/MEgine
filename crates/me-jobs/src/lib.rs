@@ -5,6 +5,7 @@
 //! transform propagation, culling, and asset cooking — zero dual-pool core contention.
 
 use bevy_tasks::{AsyncComputeTaskPool, ComputeTaskPool, IoTaskPool, Task, TaskPoolBuilder};
+pub use bevy_tasks::{ConditionalSend, ConditionalSendFuture};
 use bumpalo::Bump;
 use std::future::Future;
 
@@ -16,6 +17,10 @@ pub struct TaskPoolConfig {
 }
 
 impl Default for TaskPoolConfig {
+    #[cfg(target_arch = "wasm32")]
+    fn default() -> Self { Self { compute_threads: 1, io_threads: 1, async_compute_threads: 1 } }
+
+    #[cfg(not(target_arch = "wasm32"))]
     fn default() -> Self {
         let total = std::thread::available_parallelism()
             .map(|n| n.get())
@@ -81,25 +86,36 @@ where
         return;
     }
     let chunk_size = chunk_size.max(1);
-    if slice.len() <= chunk_size {
-        f(slice);
-        return;
-    }
-    let pool = compute_pool();
-    pool.scope(|scope| {
-        for chunk in slice.chunks_mut(chunk_size) {
-            let f_ref = &f;
-            scope.spawn(async move {
-                f_ref(chunk);
-            });
+    #[cfg(target_arch = "wasm32")]
+    for chunk in slice.chunks_mut(chunk_size) { f(chunk); }
+    #[cfg(not(target_arch = "wasm32"))]
+    {
+        if slice.len() <= chunk_size {
+            f(slice);
+            return;
         }
-    });
+        compute_pool().scope(|scope| {
+            for chunk in slice.chunks_mut(chunk_size) {
+                let f_ref = &f;
+                scope.spawn(async move { f_ref(chunk); });
+            }
+        });
+    }
 }
 
 /// Spawn a background IO/cooking task onto `IoTaskPool`.
 #[inline]
 pub fn spawn_io<T: Send + 'static>(fut: impl Future<Output = T> + Send + 'static) -> Task<T> {
-    io_pool().spawn(fut)
+    spawn_platform_io(fut)
+}
+
+/// Schedule native IO on the pool and browser futures on the JS event loop.
+#[inline]
+pub fn spawn_platform_io<T: ConditionalSend + 'static>(fut: impl ConditionalSendFuture<Output = T> + 'static) -> Task<T> {
+    #[cfg(not(target_arch = "wasm32"))]
+    { io_pool().spawn(fut) }
+    #[cfg(target_arch = "wasm32")]
+    { io_pool().spawn_local(fut) }
 }
 
 /// Block the current thread on a single future (helper for synchronous CLI / test boundaries).
@@ -154,6 +170,14 @@ impl FrameArena {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[cfg(not(target_arch = "wasm32"))]
+    #[test]
+    fn platform_io_uses_native_pool() {
+        let caller = std::thread::current().id();
+        let worker = block_on(spawn_platform_io(async { std::thread::current().id() }));
+        assert_ne!(worker, caller);
+    }
 
     #[test]
     fn par_chunks_mut_updates_all_elements() {

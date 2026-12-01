@@ -1,0 +1,86 @@
+use crate::AssetError;
+use rkyv::util::AlignedVec;
+use std::{borrow::Cow, path::Path};
+
+const NATIVE_MAGIC: &[u8; 8] = b"MECOOK02";
+const RAW_MAGIC: &[u8; 8] = b"MECOOK2R";
+const PREFIX_LEN: usize = 44;
+
+pub(super) struct Parts<'a> {
+    pub header: &'a [u8],
+    pub payload: Cow<'a, [u8]>,
+    pub raw: bool,
+}
+
+pub(super) fn decode(bytes: &[u8]) -> Result<Parts<'_>, AssetError> {
+    let prefix = bytes.get(..PREFIX_LEN).ok_or_else(|| corrupt("truncated cooked header"))?;
+    let raw = match &prefix[..8] {
+        magic if magic == RAW_MAGIC => true,
+        magic if magic == NATIVE_MAGIC => false,
+        _ => return Err(corrupt("invalid cooked magic")),
+    };
+    let header_len = u32::from_le_bytes(prefix[40..44].try_into().unwrap()) as usize;
+    let (header, payload) = bytes[PREFIX_LEN..].split_at_checked(header_len).ok_or_else(|| corrupt("cooked header extends past artifact"))?;
+    if blake3::hash(&bytes[40..]).as_bytes() != &prefix[8..40] { return Err(corrupt("BLAKE3 checksum mismatch")); }
+    let payload = if raw { Cow::Borrowed(payload) } else {
+        #[cfg(not(target_arch = "wasm32"))]
+        { Cow::Owned(zstd::stream::decode_all(payload)?) }
+        #[cfg(target_arch = "wasm32")]
+        { return Err(corrupt("browser assets require MECOOK2R")); }
+    };
+    Ok(Parts { header, payload, raw })
+}
+
+pub(super) fn aligned_header(bytes: &[u8]) -> AlignedVec {
+    let mut aligned = AlignedVec::with_capacity(bytes.len());
+    aligned.extend_from_slice(bytes);
+    aligned
+}
+
+pub(super) fn encode_raw(header: &[u8], payload: &[u8]) -> Result<Vec<u8>, AssetError> {
+    encode(RAW_MAGIC, header, payload)
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+pub(super) fn encode_native(header: &[u8], payload: &[u8]) -> Result<Vec<u8>, AssetError> {
+    encode(NATIVE_MAGIC, header, &zstd::stream::encode_all(payload, 3)?)
+}
+
+#[cfg(target_arch = "wasm32")]
+pub(super) fn encode_native(_header: &[u8], _payload: &[u8]) -> Result<Vec<u8>, AssetError> {
+    unsupported("desktop Cook is unavailable in the browser")
+}
+
+fn encode(magic: &[u8; 8], header: &[u8], payload: &[u8]) -> Result<Vec<u8>, AssetError> {
+    let header_len = u32::try_from(header.len()).map_err(|_| corrupt("cooked header exceeds u32 length"))?;
+    let size = PREFIX_LEN.checked_add(header.len()).and_then(|len| len.checked_add(payload.len())).ok_or_else(|| corrupt("cooked artifact size overflow"))?;
+    let mut bytes = Vec::with_capacity(size);
+    bytes.extend_from_slice(magic);
+    bytes.extend_from_slice(&[0; 32]);
+    bytes.extend_from_slice(&header_len.to_le_bytes());
+    bytes.extend_from_slice(header);
+    bytes.extend_from_slice(payload);
+    let hash = blake3::hash(&bytes[40..]);
+    bytes[8..40].copy_from_slice(hash.as_bytes());
+    Ok(bytes)
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+pub(super) fn read_file<T>(path: &Path, read: impl FnOnce(&[u8]) -> Result<T, AssetError>) -> Result<T, AssetError> {
+    let file = std::fs::File::open(path)?;
+    // Cooked artifacts are immutable after publication by atomic rename.
+    let mmap = unsafe { memmap2::Mmap::map(&file)? };
+    read(&mmap)
+}
+
+#[cfg(target_arch = "wasm32")]
+pub(super) fn read_file<T>(_path: &Path, _read: impl FnOnce(&[u8]) -> Result<T, AssetError>) -> Result<T, AssetError> {
+    unsupported("load cooked assets from VFS bytes in the browser")
+}
+
+#[cfg(target_arch = "wasm32")]
+fn unsupported<T>(message: &str) -> Result<T, AssetError> {
+    Err(std::io::Error::new(std::io::ErrorKind::Unsupported, message).into())
+}
+
+pub(super) fn corrupt(reason: impl ToString) -> AssetError { AssetError::CorruptCooked(reason.to_string()) }

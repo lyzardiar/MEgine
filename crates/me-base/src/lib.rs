@@ -15,6 +15,7 @@ pub mod reflect;
 pub mod shadow_2d;
 pub mod sprite_geometry;
 pub mod telemetry;
+pub mod time;
 
 pub use follow_transition::FollowTransitionMode;
 pub use font_ref::{FontAssetRef, FontFaceKey, MAX_FALLBACK_FONTS};

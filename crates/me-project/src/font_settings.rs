@@ -71,6 +71,13 @@ impl ProjectFontSettings {
         Ok(settings)
     }
 
+    /// Parse the same settings from a verified preload entry.
+    pub fn from_ron_bytes(bytes: &[u8]) -> Result<Self> {
+        let text = std::str::from_utf8(bytes)
+            .map_err(|error| ProjectError::at("InvalidFontSettings", Path::new(PROJECT_FONT_SETTINGS_REL_PATH), error))?;
+        Self::from_ron(text)
+    }
+
     pub fn ordered_refs(&self) -> impl Iterator<Item = &FontAssetRef> {
         self.default_font.iter().chain(&self.fallback_fonts)
     }

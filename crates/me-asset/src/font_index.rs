@@ -3,6 +3,7 @@
 use crate::{AssetError, AssetMeta, FontImportError, FontImportSettings, FontSummary, is_font_asset};
 use me_base::{AssetGuid, FontAssetRef, FontFaceKey};
 use me_platform::{Vfs, VfsError};
+use me_project::{PROJECT_FONT_SETTINGS_REL_PATH, ProjectError, ProjectFontSettings};
 use std::{collections::BTreeMap, io::ErrorKind, path::Path, sync::Arc};
 
 #[derive(Clone, Copy, Debug, Eq, Hash, PartialEq, thiserror::Error)]
@@ -82,9 +83,15 @@ impl FontAssetIndex {
                 FontImportError::Io(error) if error.kind() == ErrorKind::NotFound => FontAssetIssue::SidecarMissing,
                 _ => FontAssetIssue::SidecarInvalid,
             });
-            index.insert(relative, sidecar, || crate::font::read_font_bytes(&path).map_err(binary_issue));
+            index.insert(relative, sidecar, || crate::font::read_font_bytes(&path).map(Arc::from).map_err(binary_issue));
         }
         Ok(index)
+    }
+
+    /// Discover fonts in a mounted payload. An explicit manifest list can still be used
+    /// with `from_vfs` to retain diagnostic entries for missing files.
+    pub fn from_mounted_vfs(vfs: &Vfs) -> Result<Self, AssetError> {
+        Self::from_vfs(vfs, vfs.list_paths()?)
     }
 
     /// Index the font entries from an explicit payload file list. VFS mounts are read-only here.
@@ -140,7 +147,7 @@ impl FontAssetIndex {
         self.by_path.values().filter_map(|entry| entry.source.as_ref().ok()).filter(|source| self.by_guid[&source.key.guid].len() == 1)
     }
 
-    fn insert(&mut self, path: String, meta: Result<AssetMeta, FontAssetIssue>, bytes: impl FnOnce() -> Result<Vec<u8>, FontAssetIssue>) {
+    fn insert(&mut self, path: String, meta: Result<AssetMeta, FontAssetIssue>, bytes: impl FnOnce() -> Result<Arc<[u8]>, FontAssetIssue>) {
         let guid = meta.as_ref().ok().map(|meta| meta.guid);
         if let Some(guid) = guid { self.by_guid.entry(guid).or_default().push(path.clone()); }
         let source = meta.and_then(|meta| {
@@ -148,7 +155,7 @@ impl FontAssetIndex {
             let summary = FontSummary::from_bytes(Path::new(&path), &bytes, meta.font).map_err(binary_issue)?;
             let key = FontFaceKey { guid: meta.guid, face_index: meta.font.face_index };
             let content_hash = *blake3::hash(&bytes).as_bytes();
-            Ok(FontAssetSource { path: path.clone(), key, settings: meta.font, summary, bytes: bytes.into(), content_hash })
+            Ok(FontAssetSource { path: path.clone(), key, settings: meta.font, summary, bytes, content_hash })
         });
         self.by_path.insert(path, Entry { guid, source });
     }
@@ -168,10 +175,18 @@ fn binary_issue(error: FontImportError) -> FontAssetIssue {
     }
 }
 
-fn bounded_vfs(vfs: &Vfs, path: &str, max: usize) -> Result<Vec<u8>, VfsError> {
+pub fn load_project_font_settings_from_vfs(vfs: &Vfs) -> me_project::Result<ProjectFontSettings> {
+    match vfs.read_shared_bytes(PROJECT_FONT_SETTINGS_REL_PATH) {
+        Ok(bytes) => ProjectFontSettings::from_ron_bytes(&bytes),
+        Err(VfsError::NotFound(_)) => Ok(ProjectFontSettings::legacy_default()),
+        Err(error) => Err(ProjectError::at("ReadFontSettingsFailed", Path::new(PROJECT_FONT_SETTINGS_REL_PATH), error)),
+    }
+}
+
+fn bounded_vfs(vfs: &Vfs, path: &str, max: usize) -> Result<Arc<[u8]>, VfsError> {
     let too_large = || VfsError::Io(std::io::Error::new(ErrorKind::InvalidData, "font asset exceeds its size limit"));
     if vfs.stamp(path)?.len > max as u64 { return Err(too_large()); }
-    let bytes = vfs.read_bytes(path)?;
+    let bytes = vfs.read_shared_bytes(path)?;
     if bytes.len() > max { return Err(too_large()); }
     Ok(bytes)
 }

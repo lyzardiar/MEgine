@@ -1,4 +1,6 @@
-use crate::{BUILD_ID, ENGINE_VERSION, Project, ProjectError, Result, SCHEMA_VERSION, SceneLocation, atomic_ron};
+use crate::{BUILD_ID, ENGINE_VERSION, SCHEMA_VERSION};
+#[cfg(not(target_arch = "wasm32"))]
+use crate::{Project, ProjectError, Result, SceneLocation, atomic_ron};
 use serde::{Deserialize, Serialize};
 use std::path::{Path, PathBuf};
 
@@ -86,11 +88,13 @@ pub struct LaunchReport {
     pub message: Option<String>,
 }
 
+#[cfg(not(target_arch = "wasm32"))]
 pub struct StartupReporter {
     path: Option<PathBuf>,
     report: LaunchReport,
 }
 
+#[cfg(not(target_arch = "wasm32"))]
 impl StartupReporter {
     pub fn new(path: Option<PathBuf>, role: Role, project: &Path, scene: Option<&Path>) -> Result<Self> {
         if let Some(path) = &path && !path.is_absolute() {
