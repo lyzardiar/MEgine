@@ -3,7 +3,6 @@
 
 use crate::PermissionLevel;
 use serde::{Deserialize, Serialize};
-#[cfg(not(target_arch = "wasm32"))]
 use std::path::Path;
 
 pub const MAX_STORED_SESSIONS: usize = 40;
