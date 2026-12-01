@@ -16,7 +16,8 @@ impl Drop for ArtifactDir {
 fn build(project: &Path, output: &Path) -> Output { build_target(project, output, "windows") }
 
 fn build_target(project: &Path, output: &Path, target: &str) -> Output {
-    Command::new(env!("CARGO_BIN_EXE_me-cli"))
+    let cli = std::env::var_os("MENGINE_QA_CLI").unwrap_or_else(|| env!("CARGO_BIN_EXE_me-cli").into());
+    Command::new(cli)
         .arg("build").arg(project).args(["--target", target, "--out"]).arg(output).output().unwrap()
 }
 

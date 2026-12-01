@@ -13,7 +13,8 @@ fn stage() -> StagingDir {
 }
 
 fn command(project: &Path, args: &[&str]) -> (i32, String) {
-    let result = Command::new(env!("CARGO_BIN_EXE_me-cli")).arg(args[0]).arg(project).args(&args[1..]).output().unwrap();
+    let cli = std::env::var_os("MENGINE_QA_CLI").unwrap_or_else(|| env!("CARGO_BIN_EXE_me-cli").into());
+    let result = Command::new(cli).arg(args[0]).arg(project).args(&args[1..]).output().unwrap();
     (result.status.code().unwrap(), format!("{}{}", String::from_utf8_lossy(&result.stdout), String::from_utf8_lossy(&result.stderr)))
 }
 
