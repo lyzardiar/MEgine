@@ -16,6 +16,7 @@ mod platformer_benchmark;
 mod platformer_capture;
 mod physics_joints_capture;
 mod physics_3d_capture;
+mod physics_3d_joints_replay;
 mod tilemap_capture;
 
 use args::{Options, USAGE};
@@ -380,7 +381,11 @@ fn run() -> me_project::Result<()> {
         Err(err) => return publish_failure(&mut reporter, err),
     };
     if options.is_headless() {
-        let result = capture(&mut app, &project, scene.as_deref(), legacy.as_deref(), script_entry, &options);
+        let result = if let Some((case, report)) = &options.physics_3d_joints_replay {
+            physics_3d_joints_replay::run(&mut app, &project, legacy.as_deref(), script_entry, &options, *case, report)
+        } else {
+            capture(&mut app, &project, scene.as_deref(), legacy.as_deref(), script_entry, &options)
+        };
         me_script::end_play_session(&mut app.world);
         if let Err(err) = result {
             return publish_failure(&mut reporter, ProjectError::new("CaptureFailed", err));
