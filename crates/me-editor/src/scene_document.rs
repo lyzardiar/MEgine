@@ -27,7 +27,7 @@ impl EditorState {
             crate::lighting_2d_input::clear_selection(self);
         }
         if self.selected != entity && !self.inspector_locked {
-            if matches!(self.open_menu, crate::state::OpenMenu::PhysicsBodies | crate::state::OpenMenu::Skin3dPicker) || crate::inspector_camera_follow_2d::picker::is_open(self) { self.close_menus(); }
+            if matches!(self.open_menu, crate::state::OpenMenu::PhysicsBodies | crate::state::OpenMenu::Skin3dPicker) || crate::inspector_camera_follow_2d::picker::is_open(self) || crate::inspector_font_ui::picker::active(self) { self.close_menus(); }
             self.insp_scroll = 0.0;
             self.canvas_controls.focus = None;
             self.script_ui.reveal.set(None);

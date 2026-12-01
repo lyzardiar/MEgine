@@ -61,6 +61,10 @@ pub struct DockDragPreview {
 }
 
 pub struct EditorState {
+    pub(crate) font_import: crate::font_importer::FontImporter,
+    pub(crate) font_settings: crate::font_settings_ui::Settings,
+    pub(crate) font_watcher: crate::font_watcher::Watcher,
+    pub(crate) font_ui: crate::inspector_font_ui::FontUi,
     pub(crate) script_debug: crate::script_debug_ui::ScriptDebugUiState,
     pub(crate) script_ui: crate::inspector_panel::script_ui::ScriptUiState,
     pub dock: DockWorkspace,
@@ -293,6 +297,8 @@ impl EditorState {
             None => (DockWorkspace::default_editor_layout(), EditorLayout::Default),
         };
         let mut s = Self {
+            font_import: Default::default(), font_settings: Default::default(),
+            font_watcher: Default::default(), font_ui: Default::default(),
             dock,
             show_activity_bar: false,
             dock_drag: None,
@@ -499,6 +505,7 @@ impl EditorState {
         if scenes_sub.is_dir() {
             s.expanded_dirs.insert(scenes_sub);
         }
+        s.font_settings.reload(&s.project_root);
         s.refresh_assets();
         // Auto-expand top-level asset folders (e.g. orca-bistro / orca-suntemple) and their `scenes`
         // subfolder so all scenes are immediately visible in the left `assets` tree on launch.
@@ -581,6 +588,7 @@ impl EditorState {
         self.rule_tile.picker_anchor = None;
         self.script_ui.popup = None;
         self.camera_follow.picker = None;
+        if self.font_ui.picker.take().is_some() { self.ime_preedit.clear(); }
         if self.focused_input == FocusedInput::CameraFollowTargetSearch { self.focused_input = FocusedInput::None; self.ime_preedit.clear(); }
         if self.focused_input == FocusedInput::ScriptMenuSearch { self.focused_input = FocusedInput::None; }
         if self.focused_input == FocusedInput::PhysicsBodySearch {

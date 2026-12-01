@@ -108,6 +108,7 @@ pub fn build_editor_ui_tree(
     if let Some(rect) = find_rect(&tree, "scene_view") { state.lighting_view_origin.set([rect.x, rect.y]); }
     crate::physics_2d::register_focus(&mut tree, app, state);
     crate::inspector_skin2d::register_focus(&tree, state);
+    crate::inspector_font_ui::register_focus(&tree, state);
     let mut tab_order = state.canvas_tab_order.borrow_mut();
     let (viewport, fields) = &mut *tab_order;
     fields.clear();

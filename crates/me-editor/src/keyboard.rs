@@ -21,6 +21,7 @@ pub(crate) struct EditorKeyInput<'a> {
 }
 
 pub fn push_text(state: &mut EditorState, s: &str) {
+    if crate::inspector_font_ui::text(state, s) { return; }
     if crate::rule_tile_actions::text(state, s) || crate::tile_palette::text(state, s) || crate::inspector_image_fill_actions::insert_text(state, s) { return; }
     match state.focused_input {
         FocusedInput::InspectorScript => crate::inspector_panel::script_actions::input_text(state, s),
@@ -83,6 +84,7 @@ impl EditorInputController {
             }
         }
         if self.route_captured_game_key(input, modifiers, state, app) { return; }
+        if pressed && crate::inspector_font_ui::key(state, app, code, text, ctrl, shift, alt) { return; }
         if pressed && crate::inspector_camera_follow_2d::input::key(state, app, code, text, ctrl, shift, alt) { return; }
         if pressed && state.rule_tile.create.is_some() && let Some(code) = code {
             if !crate::rule_tile_actions::key(code, ctrl, state, app) && !ctrl && !alt && let Some(text) = text { push_text(state, text); }

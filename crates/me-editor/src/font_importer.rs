@@ -1,0 +1,340 @@
+//! Font Importer draft, collection selection and isolated specimen preview.
+
+use crate::{font_watcher::{self as bridge, FontIssue, ImportView, Specimen}, inspector_font_ui::widgets::*, kit, state::{EditorState, FocusPanel, OpenMenu}, theme_ext::pk, workspace::find_rect};
+use me_app::App;
+use me_render::SceneRenderer;
+use me_ui::{FlexDir, UiNodeId, UiRect, UiStyle, UiTree, WidgetKind};
+pub(crate) mod painter;
+use std::path::{Path, PathBuf};
+use winit::keyboard::KeyCode;
+
+const SAMPLE: &str = "Play 按钮测试 OK · 0123456789";
+const FACE_PICK: &str = "FontImportFacePicker";
+const SPECIMEN: &str = "FontSpecimenTextInput";
+
+pub(crate) fn supported(ext: &str) -> bool { ["ttf", "otf", "ttc", "otc"].iter().any(|kind| ext.eq_ignore_ascii_case(kind)) }
+pub(crate) fn recognizes(path: &Path) -> bool {
+    path.extension().and_then(|ext| ext.to_str()).is_some_and(|ext| supported(ext) ||
+        ["woff", "woff2", "fon", "fnt", "eot", "bdf", "pcf", "pfb", "dfont"].iter().any(|kind| ext.eq_ignore_ascii_case(kind)))
+}
+
+struct Draft {
+    path: PathBuf,
+    saved: u32,
+    face: u32,
+    view: ImportView,
+    issue: Option<FontIssue>,
+}
+
+pub(crate) struct FontImporter {
+    draft: Option<Draft>,
+    pending: Option<(String, bool)>,
+    invalidated: bool,
+    specimen: String,
+    size: f32,
+    wrap: bool,
+    preview_focus: bool,
+    replace_text: bool,
+    face_page: usize,
+    pub(crate) rendered_metrics: Option<Specimen>,
+}
+
+impl Default for FontImporter {
+    fn default() -> Self {
+        Self { draft: None, pending: None, invalidated: false, specimen: SAMPLE.into(), size: 20.0,
+            wrap: true, preview_focus: false, replace_text: false, face_page: 0, rendered_metrics: None }
+    }
+}
+
+impl FontImporter {
+    pub fn invalidate(&mut self) { self.invalidated = true; }
+
+    pub fn renamed(&mut self, old: &Path, new: &Path) {
+        if let Some(draft) = self.draft.as_mut().filter(|draft| draft.path == old) { draft.path = new.to_owned(); }
+        self.invalidate();
+    }
+
+    fn dirty(&self) -> bool { self.draft.as_ref().is_some_and(|draft| draft.face != draft.saved) }
+}
+
+fn issue(code: &'static str, message: impl Into<String>) -> FontIssue { FontIssue { code, message: message.into() } }
+
+fn inspect(app: &App, root: &Path, path: &Path, face: Option<u32>) -> ImportView {
+    let read = if !path.extension().and_then(|ext| ext.to_str()).is_some_and(supported) {
+        Err(issue("UnsupportedFontFormat", "Use a TTF, OTF, TTC or OTC vector font."))
+    } else if let Some(backend) = bridge::backend(app) { backend.inspect(root, path, face) }
+    else { Err(issue("FontBridgeUnavailable", "The shared font importer is unavailable.")) };
+    read.unwrap_or_else(|error| ImportView { selected_face: face.unwrap_or(0), persisted: false, summary: Err(error), faces: Vec::new() })
+}
+
+pub(crate) fn sync(state: &mut EditorState, app: &App) {
+    let Some(path) = state.selected_asset.clone().filter(|path| recognizes(path)) else {
+        state.font_import.draft = None;
+        state.font_import.preview_focus = false;
+        return;
+    };
+    let same = state.font_import.draft.as_ref().is_some_and(|draft| draft.path == path);
+    if same && (!state.font_import.invalidated || state.font_import.dirty()) { return; }
+    if !same { state.font_import = FontImporter::default(); state.insp_scroll = 0.0; }
+    state.font_import.invalidated = false;
+    let mut view = inspect(app, &state.project_root, &path, None);
+    let mut error = None;
+    if !state.is_playing && !view.persisted && view.summary.is_ok() && let Some(backend) = bridge::backend(app) {
+        match backend.apply(&state.project_root, &path, None) {
+            Ok(()) => {
+                state.font_watcher.request();
+                view = inspect(app, &state.project_root, &path, None);
+            }
+            Err(issue) => error = Some(issue),
+        }
+    }
+    state.font_import.draft = Some(Draft { path, saved: view.selected_face, face: view.selected_face, view, issue: error });
+}
+
+fn face(state: &mut EditorState, app: &App, next: u32) {
+    let Some(draft) = state.font_import.draft.as_mut() else { return; };
+    if next == draft.face { return; }
+    draft.face = next;
+    draft.issue = None;
+    draft.view = inspect(app, &state.project_root, &draft.path, Some(next));
+}
+
+fn apply(state: &mut EditorState, app: &App, desired: Option<u32>) -> bool {
+    if state.is_playing { return false; }
+    let Some(backend) = bridge::backend(app) else { return false };
+    let Some(draft) = state.font_import.draft.as_mut() else { return false };
+    match backend.apply(&state.project_root, &draft.path, desired) {
+        Ok(()) => {
+            draft.view = inspect(app, &state.project_root, &draft.path, None);
+            draft.face = draft.view.selected_face;
+            draft.saved = draft.face;
+            draft.issue = None;
+            state.font_watcher.request();
+            true
+        }
+        Err(error) => { draft.issue = Some(error); false }
+    }
+}
+
+pub(crate) fn guard_dynamic(id: &str, double: bool, state: &mut EditorState) -> bool {
+    if !state.font_import.dirty() || state.font_import.draft.as_ref().is_none_or(|draft| state.selected_asset.as_ref() != Some(&draft.path)) { return false; }
+    let next = if let Some(entry) = crate::canvas_ops::project_drag_asset(state, id) {
+        if !entry.is_dir && Some(&entry.path) == state.selected_asset.as_ref() { return false; }
+        true
+    } else { ["EntityRow_", "ProjDir_", "Crumb_", "Fav_"].iter().any(|prefix| id.starts_with(prefix)) || matches!(id, "HierSceneRoot" | "ProjDir_Root") };
+    if next { state.font_import.pending = Some((id.into(), double)); }
+    next
+}
+
+pub(crate) fn build(tree: &mut UiTree, app: &App, state: &EditorState, path: &Path, width: f32, height: f32) -> UiNodeId {
+    let outer = tree.spawn("InspectorOuter", WidgetKind::Panel, UiStyle { width: Some(width), height: Some(height), clip_children: true, fill_color: pk::SIDE, ..Default::default() });
+    let body = tree.spawn("InspectorBody", WidgetKind::Panel, UiStyle { width: Some(width), height: Some(height), clip_children: true, ..Default::default() });
+    tree.add_child(outer, body);
+    let w = (width - 16.0).max(80.0);
+    let content = tree.spawn("InspectorContent", WidgetKind::Panel, UiStyle { width: Some(w), direction: FlexDir::Column, gap: 5.0,
+        absolute_pos: Some([8.0, 8.0 - state.insp_scroll.max(0.0)]), ..Default::default() });
+    tree.add_child(body, content);
+    font_title(tree, content, "FontImportTitle", "Font Importer");
+    let Some(draft) = state.font_import.draft.as_ref().filter(|draft| draft.path == path) else { return outer; };
+    let dirty = state.font_import.dirty();
+    if state.font_import.pending.is_some() { leave_card(tree, content, state, w); }
+    if let Some(error) = draft.issue.as_ref().or(draft.view.summary.as_ref().err()) { error_card(tree, content, state, error, w); }
+    let count = draft.view.faces.len().max(draft.view.summary.as_ref().map_or(0, |summary| summary.count as usize));
+    if count == 1 { label(tree, content, "FontFaceLockedBox", "0 (Single Face · 1 of 1)", pk::MUTED); }
+    if count > 1 {
+        label(tree, content, "FontFaceHeading", "Collection Face", pk::TEXT);
+        let line = row(tree, content, "FontFaceRow", 24.0, 4.0);
+        button(tree, state, line, FACE_PICK, &format!("#{} · {} faces", draft.face, count), None, !state.is_playing, false);
+        button(tree, state, line, "FontFacePrevBtn", "‹", Some(22.0), !state.is_playing && draft.face > 0, false);
+        button(tree, state, line, "FontFaceNextBtn", "›", Some(22.0), !state.is_playing && (draft.face as usize + 1) < count, false);
+    }
+    if dirty { label(tree, content, "FontImportUnapplied", "● Unapplied", pk::WARN); }
+    let actions = row(tree, content, "FontApplyRow", 24.0, 6.0);
+    button(tree, state, actions, "FontImportRevertBtn", "Revert", None, dirty && !state.is_playing, false);
+    button(tree, state, actions, "FontImportApplyBtn", "Apply", None, dirty && !state.is_playing, true);
+    if let Ok(summary) = &draft.view.summary {
+        for ((id, title), value) in [
+            ("FontSum_Family", "Family"), ("FontSum_PostScript", "PostScript"), ("FontSum_StyleWeight", "Style / Weight"), ("FontSum_Outline", "Outline"),
+            ("FontSum_Upem", "Units per em"), ("FontSum_Metrics", "Metrics"), ("FontSum_Glyphs", "Glyphs"), ("FontSum_FsType", "Embedding"),
+        ].into_iter().zip(&summary.fields) {
+            label(tree, content, id, &format!("{title}  {value}"), if id == "FontSum_FsType" && summary.restricted { pk::WARN } else { pk::HI });
+        }
+        if summary.restricted {
+            let warning = card(tree, content, "FontFsTypeWarnCard", pk::WARN, WARN_BG);
+            label(tree, warning, "FontFsTypeWarnCard::message", "Restricted embedding. Standalone Build will reject this face.", pk::WARN);
+        }
+        preview(tree, content, app, state, draft, w);
+    }
+    outer
+}
+
+fn error_card(tree: &mut UiTree, parent: UiNodeId, state: &EditorState, error: &FontIssue, width: f32) {
+    let card = card(tree, parent, "FontImportErrorCard", pk::ERR, ERROR_BG);
+    label(tree, card, "FontImportErrorCard::code", error.code, pk::ERR);
+    label(tree, card, "FontImportErrorCard::reason", &error.message, pk::HI);
+    if error.code == "FaceIndexOutOfBounds" {
+        button(tree, state, card, "FontResetFaceZeroBtn", "Reset Face Index to 0 & Apply", Some(width - 16.0), !state.is_playing, true);
+    }
+    button(tree, state, card, "FontReimportBtn", "Reimport", Some(width - 16.0), !state.is_playing, false);
+    button(tree, state, card, "AssetRevealBtn", "Show in Explorer", Some(width - 16.0), true, false);
+}
+
+fn leave_card(tree: &mut UiTree, parent: UiNodeId, state: &EditorState, width: f32) {
+    let card = card(tree, parent, "FontUnsavedBanner", pk::WARN, WARN_BG);
+    label(tree, card, "FontUnsavedBanner::status", "Apply changes before leaving?", pk::WARN);
+    for (id, text) in [("FontDraftPromptApplyBtn", "Apply"), ("FontDraftPromptDiscardBtn", "Discard"), ("FontDraftPromptStayBtn", "Stay")] {
+        button(tree, state, card, id, text, Some(width - 16.0), true, id == "FontDraftPromptApplyBtn");
+    }
+}
+
+fn preview(tree: &mut UiTree, parent: UiNodeId, app: &App, state: &EditorState, draft: &Draft, width: f32) {
+    let session = &state.font_import;
+    let line = row(tree, parent, "FontSpecimenHeader", 24.0, 4.0);
+    label(tree, line, "FontSpecimenHeader::label", "Font Specimen Preview", pk::HI);
+    button(tree, state, line, "FontSpecimenResetBtn", "Reset", Some(48.0), true, false);
+    let entry = kit::search_box(tree, SPECIMEN, &session.specimen, "Sample text", session.preview_focus, &state.ime_preedit);
+    tree.get_mut(entry).expect("specimen input exists").style.height = Some(24.0);
+    tree.add_child(parent, entry);
+    let sizes = row(tree, parent, "FontSpecimenSizes", 24.0, 4.0);
+    for n in [14, 20, 32] {
+        button(tree, state, sizes, &format!("FontSpecimenSize{n}Btn"), &format!("{n} px"), None, true, session.size == n as f32);
+    }
+    let wrap = row(tree, parent, "FontSpecimenWrapRow", 24.0, 0.0);
+    button(tree, state, wrap, "FontSpecimenWrapToggle", if session.wrap { "☑ Wrap" } else { "☐ Wrap" }, None, true, false);
+    let body = tree.spawn("FontSpecimenBox", WidgetKind::Panel, UiStyle { width: Some(width), height: Some(92.0), clip_children: true,
+        fill_color: [20.0 / 255.0, 24.0 / 255.0, 32.0 / 255.0, 1.0], corner_radius: 0.0, ..Default::default() });
+    tree.add_child(parent, body);
+    let sample = bridge::backend(app).and_then(|host|
+        host.specimen(&state.project_root, &draft.path, draft.face, &session.specimen, session.size, session.wrap.then_some(width - 16.0)).ok());
+    if let Some(sample) = sample.as_ref().or(session.rendered_metrics.as_ref()) { draw_specimen(tree, body, parent, sample, width); }
+}
+
+fn draw_specimen(tree: &mut UiTree, body: UiNodeId, parent: UiNodeId, sample: &Specimen, width: f32) {
+    let line = tree.spawn("FontSpecimenBox::baseline_0", WidgetKind::Panel,
+        UiStyle { absolute_pos: Some([8.0, 8.0 + sample.baseline]), width: Some(width - 16.0), height: Some(1.0),
+            corner_radius: 0.0, fill_color: pk::IC_CANVAS, hit_test_transparent: true, ..Default::default() });
+    tree.add_child(body, line);
+    for (i, [x, y, w, h]) in sample.segments.iter().copied().take(4096).enumerate() {
+        if ![x, y, w, h].into_iter().all(f32::is_finite) || w <= 0.0 || h <= 0.0 { continue; }
+        let ink = tree.spawn(format!("FontSpecimenBox::ink_{i}"), WidgetKind::Panel, UiStyle { absolute_pos: Some([x + 8.0, y + 8.0]),
+            width: Some(w), height: Some(h), corner_radius: 0.0, fill_color: pk::WHITE, hit_test_transparent: true, ..Default::default() });
+        tree.add_child(body, ink);
+    }
+    let missing = sample.missing.iter().take(3).map(|&c| format!("U+{:04X}", c as u32)).collect::<Vec<_>>().join(" ");
+    label(tree, parent, "FontSpecimenMetrics", &format!("{} covered · {} missing  {missing}", sample.covered, sample.missing.len()),
+        if sample.missing.is_empty() { pk::OK } else { pk::WARN });
+}
+
+pub(crate) fn sample_request<'a>(state: &'a EditorState, tree: &UiTree) -> Option<painter::Request<'a>> {
+    let draft = state.font_import.draft.as_ref().filter(|draft| draft.view.summary.is_ok())?;
+    let outer = find_rect(tree, "FontSpecimenBox")?;
+    let inspector = find_rect(tree, "InspectorBody")?;
+    let rect = UiRect { x: outer.x + 8.0, y: outer.y + 8.0, width: outer.width - 16.0, height: outer.height - 16.0 };
+    let clip = [rect.x.max(inspector.x), rect.y.max(inspector.y),
+        (rect.x + rect.width).min(inspector.x + inspector.width), (rect.y + rect.height).min(inspector.y + inspector.height)];
+    (clip[2] > clip[0] && clip[3] > clip[1]).then_some(painter::Request {
+        path: &draft.path, face: draft.face, epoch: state.font_watcher.epoch(), text: &state.font_import.specimen,
+        size: state.font_import.size, wrap: state.font_import.wrap, rect, clip,
+    })
+}
+
+pub(crate) fn attach(tree: &mut UiTree, root: UiNodeId, state: &EditorState, width: f32, height: f32) -> bool {
+    if state.open_menu != OpenMenu::CanvasPicker || state.canvas_picker.as_deref() != Some(FACE_PICK) { return false; }
+    let Some(rect) = find_rect(tree, FACE_PICK) else { return true; };
+    let Some(draft) = state.font_import.draft.as_ref() else { return true; };
+    let faces = &draft.view.faces;
+    let page = state.font_import.face_page.min(faces.len().saturating_sub(1) / 14);
+    let first = page * 14;
+    let visible = &faces[first..(first + 14).min(faces.len())];
+    let h = visible.len() as f32 * 24.0 + if faces.len() > 14 { 34.0 } else { 6.0 };
+    let w = width.min(300.0);
+    let popup = tree.spawn("FontImportCollectionPopover", WidgetKind::Panel, UiStyle {
+        absolute_pos: Some([rect.x.min(width - w), (rect.y + rect.height).min((height - h).max(0.0))]), width: Some(w), height: Some(h),
+        direction: FlexDir::Column, gap: 0.0, padding: 3.0, fill_color: pk::SIDE, popup: true, overlay: true, ..Default::default() });
+    tree.add_child(root, popup);
+    for (i, name) in visible.iter().enumerate() {
+        button(tree, state, popup, &format!("FontImportFace_{}", first + i), &format!("#{} · {name}", first + i), Some(w - 8.0), true, false);
+    }
+    if faces.len() > 14 {
+        let actions = row(tree, popup, "FontImportPages", 24.0, 4.0);
+        button(tree, state, actions, "FontImportPagePrev", "Previous", None, page > 0, false);
+        button(tree, state, actions, "FontImportPageNext", "Next", None, first + 14 < faces.len(), false);
+    }
+    true
+}
+
+pub(crate) fn command(id: &str, state: &mut EditorState, app: &mut App, renderer: Option<&mut SceneRenderer>) -> bool {
+    if !id.starts_with("Font") { return false; }
+    let Some(draft) = &state.font_import.draft else { return false; };
+    if state.selected_asset.as_ref() != Some(&draft.path) { return false; }
+    let (saved, current, count) = (draft.saved, draft.face, draft.view.faces.len());
+    state.font_ui.focus = Some(id.into());
+    if !id.starts_with("FontSpecimen") { state.font_import.preview_focus = false; }
+    if state.is_playing && !id.starts_with("FontSpecimen") { return true; }
+    match id {
+        "FontDraftPromptStayBtn" => { state.font_import.pending = None; }
+        "FontDraftPromptApplyBtn" | "FontDraftPromptDiscardBtn" => {
+            if id == "FontDraftPromptApplyBtn" && !apply(state, app, Some(current)) { return true; }
+            if id == "FontDraftPromptDiscardBtn" { face(state, app, saved); }
+            if let Some((next, double)) = state.font_import.pending.take() {
+                crate::control_actions::route_dynamic_click(&next, double, state, app, renderer);
+            }
+        }
+        "FontImportApplyBtn" if state.font_import.dirty() => { apply(state, app, Some(current)); }
+        "FontImportApplyBtn" => {}
+        "FontImportRevertBtn" => face(state, app, saved),
+        "FontResetFaceZeroBtn" => { apply(state, app, Some(0)); }
+        "FontReimportBtn" => {
+            if apply(state, app, None) { state.font_import.invalidate(); }
+        }
+        FACE_PICK => {
+            let page = current as usize / 14;
+            state.close_menus();
+            state.canvas_picker = Some(FACE_PICK.into());
+            state.open_menu = OpenMenu::CanvasPicker;
+            state.font_import.face_page = page;
+        }
+        "FontImportPagePrev" => state.font_import.face_page = state.font_import.face_page.saturating_sub(1),
+        "FontImportPageNext" => state.font_import.face_page += 1,
+        "FontFacePrevBtn" => face(state, app, current.saturating_sub(1)),
+        "FontFaceNextBtn" if current as usize + 1 < count => face(state, app, current + 1),
+        SPECIMEN => { state.focus_panel = FocusPanel::Inspector; state.font_import.preview_focus = true; }
+        "FontSpecimenResetBtn" => { state.font_import.specimen = SAMPLE.into(); }
+        "FontSpecimenWrapToggle" => state.font_import.wrap = !state.font_import.wrap,
+        "FontSpecimenSize14Btn" => state.font_import.size = 14.0,
+        "FontSpecimenSize20Btn" => state.font_import.size = 20.0,
+        "FontSpecimenSize32Btn" => state.font_import.size = 32.0,
+        _ => {
+            let Some(index) = id.strip_prefix("FontImportFace_").and_then(|index| index.parse::<u32>().ok()) else { return false; };
+            if (index as usize) < count { face(state, app, index); }
+            state.close_menus();
+        }
+    }
+    true
+}
+
+pub(crate) fn text(state: &mut EditorState, value: &str) -> bool {
+    if !state.font_import.preview_focus { return false; }
+    let import = &mut state.font_import;
+    if std::mem::take(&mut import.replace_text) { import.specimen.clear(); }
+    let available = 256usize.saturating_sub(import.specimen.chars().count());
+    import.specimen.extend(value.chars().filter(|ch| !ch.is_control()).take(available));
+    true
+}
+
+pub(crate) fn key(state: &mut EditorState, code: Option<KeyCode>, value: Option<&str>, ctrl: bool) -> bool {
+    if code == Some(KeyCode::Escape) && state.font_import.pending.take().is_some() { return true; }
+    let active = state.font_import.preview_focus && state.font_import.draft.as_ref().is_some_and(|draft| state.selected_asset.as_ref() == Some(&draft.path));
+    if !active { return false; }
+    match code {
+        Some(KeyCode::Escape | KeyCode::Enter) => { state.font_import.preview_focus = false; state.ime_preedit.clear(); }
+        Some(KeyCode::Tab) => { state.font_import.preview_focus = false; return false; }
+        Some(KeyCode::KeyA) if ctrl => state.font_import.replace_text = true,
+        Some(KeyCode::Backspace) => {
+            if std::mem::take(&mut state.font_import.replace_text) { state.font_import.specimen.clear(); }
+            else { state.font_import.specimen.pop(); }
+        }
+        _ => if !ctrl && let Some(value) = value { text(state, value); },
+    }
+    true
+}

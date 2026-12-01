@@ -118,6 +118,8 @@ pub(crate) fn build(tree: &mut UiTree, app: &App, state: &EditorState, parent: U
         && let Some(body) = section(tree, state, parent, FOLDS[5], "UI Text", ic::FILE_TEXT, pk::IC_UI_WIDGET)
     {
         field(tree, state, body, "UiText", "Text", &value.text, 54.0);
+        let outer_width = tree.get(parent).and_then(|node| node.style.width).unwrap_or(200.0);
+        crate::inspector_font_ui::build(tree, body, app, state, entity, outer_width);
         number(tree, state, body, "UiFontSize", "Font Size", value.font_size);
         number(tree, state, body, "UiLineHeight", "Line Height", value.line_height_scale);
         swatch(tree, state, body, "OpenColor_UiText", "Color", value.color);
@@ -159,6 +161,7 @@ pub(crate) fn build(tree: &mut UiTree, app: &App, state: &EditorState, parent: U
         }
         if world.get::<me_scene::UiInputField>(entity).is_none() { crate::canvas_nav_ui::implicit(tree, state, body, world, entity); }
     }
+    crate::inspector_font_ui::build_sources(tree, app, state, parent, entity);
     crate::canvas_nav_ui::navigation(tree, state, app, parent, entity);
 }
 

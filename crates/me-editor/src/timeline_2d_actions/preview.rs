@@ -164,6 +164,7 @@ pub(crate) fn render_app(state: &EditorState, author: &mut App, preview: &mut Op
     if let Some(pipeline) = author.world.get_resource::<me_render::RenderPipelineAsset>() {
         preview.world.insert_resource(pipeline.clone());
     }
+    if let Some(fonts) = author.world.get_resource::<me_ui_bridge::CanvasFontAssets>() { preview.world.insert_resource(fonts.clone()); }
     preview.world.insert_resource(crate::game_input::game_viewport_metrics(&author.world));
     preview.tick_edit_only();
     true

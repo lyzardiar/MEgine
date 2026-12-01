@@ -111,6 +111,7 @@ pub fn handle_unity_command(
 ) -> bool {
     if crate::sprite_draft_leave::command(name, state, app, renderer.as_deref_mut()) || crate::sprite_draft_leave::guard_command(name, state) { return true; }
     if crate::script_debug_ui::command(state, name) { return true; }
+    if crate::font_settings_ui::command(name, state, app) || crate::font_importer::command(name, state, app, renderer.as_deref_mut()) || crate::inspector_font_ui::command(name, state, app) { return true; }
     if crate::rule_tile_actions::command(name, state, app) || crate::lighting_2d_actions::command(name, state, app) { return true; }
     if crate::inspector_particle_2d::handle(name, state, app) || crate::tile_palette::command(name, state, app)
         || crate::inspector_tilemap::command(name, state, app)
@@ -303,6 +304,7 @@ pub fn handle_unity_command(
         "ProjType_Scenes" => state.project_type_filter = AssetTypeFilter::Scenes,
         "ProjType_Materials" => state.project_type_filter = AssetTypeFilter::Materials,
         "ProjType_Scripts" => state.project_type_filter = AssetTypeFilter::Scripts,
+        "ProjType_Fonts" => state.project_type_filter = AssetTypeFilter::Fonts,
         "ProjType_Audio" => state.project_type_filter = AssetTypeFilter::Audio,
 
         // Console actions
@@ -486,7 +488,7 @@ pub fn route_dynamic_click(
     app: &mut App,
     renderer: Option<&mut SceneRenderer>,
 ) {
-    if crate::sprite_draft_leave::guard_dynamic(other, dbl, state) { return; }
+    if crate::font_importer::guard_dynamic(other, dbl, state) || crate::sprite_draft_leave::guard_dynamic(other, dbl, state) { return; }
     match other {
         "Fold_Hierarchy" => { state.fold_hierarchy = !state.fold_hierarchy; return; }
         "Fold_SceneRoot" => { toggle_set(&mut state.collapsed_nodes, SCENE_ROOT_KEY); return; }
@@ -518,13 +520,14 @@ pub fn route_dynamic_click(
             state.open_folder(root);
             return;
         }
-        "Fav_Models" | "Fav_Textures" | "Fav_Scenes" | "Fav_Materials" | "Fav_Scripts" => {
+        "Fav_Models" | "Fav_Textures" | "Fav_Scenes" | "Fav_Materials" | "Fav_Scripts" | "Fav_Fonts" => {
             state.focus_panel = FocusPanel::Project;
             state.project_favorite = Some(match other {
                 "Fav_Models" => AssetFavorite::AllModels,
                 "Fav_Textures" => AssetFavorite::AllTextures,
                 "Fav_Scenes" => AssetFavorite::AllScenes,
                 "Fav_Materials" => AssetFavorite::AllMaterials,
+                "Fav_Fonts" => AssetFavorite::AllFonts,
                 _ => AssetFavorite::AllScripts,
             });
             state.project_scroll = 0.0;

@@ -49,6 +49,8 @@ pub struct EditorCompositor {
     blitters: Vec<(u32, ViewportBlitRenderer)>,
     pixel_game_blitter: Option<ViewportBlitRenderer>,
     pub glyph_atlas: GlyphAtlas,
+    pub(crate) canvas_atlas: GlyphAtlas,
+    font_specimen: Option<crate::font_importer::painter::SpecimenPainter>,
     pub text_engine: TextEngine,
     viewports: Vec<ViewportRenderTarget>,
     pub(crate) canvas: CanvasPreview,
@@ -76,6 +78,7 @@ impl EditorCompositor {
             (2, ViewportBlitRenderer::new(&gpu, output_format)),
         ];
         let glyph_atlas = GlyphAtlas::new(&gpu, 2048);
+        let canvas_atlas = GlyphAtlas::new(&gpu, 2048);
         let text_engine = TextEngine::new();
         Self {
             gpu,
@@ -90,7 +93,7 @@ impl EditorCompositor {
             popup_text_renderer,
             blitters,
             pixel_game_blitter: None,
-            glyph_atlas,
+            glyph_atlas, canvas_atlas, font_specimen: None,
             text_engine,
             viewports: Vec::new(),
             canvas: CanvasPreview::default(),
@@ -101,6 +104,25 @@ impl EditorCompositor {
             frame_debug_blitters: None,
             animation_preview: None,
         }
+    }
+
+    pub(crate) fn publish_canvas_fonts(&mut self, app: &mut me_app::App, index: Arc<me_asset::FontAssetIndex>, settings: me_project::ProjectFontSettings) {
+        use me_ui_bridge::CanvasFontAssets;
+        if let Some(mut assets) = app.world.get_resource_mut::<CanvasFontAssets>() {
+            assets.publish(index, settings, &self.gpu, &mut self.canvas_atlas);
+        } else {
+            app.world.insert_resource(CanvasFontAssets::new(index, settings, &self.gpu, &mut self.canvas_atlas));
+        }
+    }
+
+    pub(crate) fn prepare_font_specimen(&mut self, state: &mut crate::state::EditorState, tree: &UiTree) {
+        let Some(request) = crate::font_importer::sample_request(state, tree) else {
+            if let Some(preview) = &mut self.font_specimen { preview.quads.clear(); }
+            return;
+        };
+        let preview = self.font_specimen.get_or_insert_with(|| crate::font_importer::painter::SpecimenPainter::new(&self.gpu, self.output_format));
+        let metrics = preview.prepare(&self.gpu, request);
+        state.font_import.rendered_metrics = metrics;
     }
 
     pub fn collect_ui_paint(&mut self, tree: &UiTree) -> PaintOutput {
@@ -114,7 +136,7 @@ impl EditorCompositor {
         let preview = crate::timeline_2d_actions::render_app(state, app, &mut self.animation_preview);
         let presented = if preview { self.animation_preview.as_mut().unwrap() } else { app };
         let (mut scene, mesh, mut game) = crate::collect_active_views(presented, state, paint);
-        let resources = CanvasResources { gpu: &self.gpu, renderer: &mut self.scene_renderer, atlas: &mut self.glyph_atlas, text: &mut self.text_engine };
+        let resources = CanvasResources { gpu: &self.gpu, renderer: &mut self.scene_renderer, atlas: &mut self.canvas_atlas, text: &mut self.text_engine };
         self.canvas.prepare(presented, state, paint, [Some(&mut scene), Some(&mut game)], resources);
         crate::lighting_2d_geometry::sync_textures(state, &mut presented.world, &self.canvas);
         (scene, mesh, game)
@@ -126,7 +148,7 @@ impl EditorCompositor {
 
     pub(crate) fn prepare_canvas(&mut self, app: &mut me_app::App, state: &mut crate::state::EditorState, paint: &PaintOutput, scene: &mut crate::ViewportSceneSlot, game: &mut crate::ViewportSceneSlot) {
         self.scene_lighting_preview = crate::lighting_2d_panel::preview(state);
-        let resources = CanvasResources { gpu: &self.gpu, renderer: &mut self.scene_renderer, atlas: &mut self.glyph_atlas, text: &mut self.text_engine };
+        let resources = CanvasResources { gpu: &self.gpu, renderer: &mut self.scene_renderer, atlas: &mut self.canvas_atlas, text: &mut self.text_engine };
         self.canvas.prepare(app, state, paint, [Some(scene), Some(game)], resources);
         crate::lighting_2d_geometry::sync_textures(state, &mut app.world, &self.canvas);
     }
@@ -147,7 +169,7 @@ impl EditorCompositor {
         let depth = &self.viewports.iter().find(|vp| vp.view_id == 2).unwrap().depth_view;
         let primitives = self.canvas.primitives(2);
         self.scene_renderer.render_frame_with_draws(&scene, me_render::FrameTarget { color: &target.view, depth: Some(depth), size: [w, h], format: target.format },
-            me_render::CanvasDraw { primitives, glyph_atlas: Some(&self.glyph_atlas) });
+            me_render::CanvasDraw { primitives, glyph_atlas: Some(&self.canvas_atlas) });
         let pixels = target.readback_rgba8(&self.gpu)?;
         let image = image::RgbaImage::from_raw(w, h, pixels).ok_or("Invalid Game readback size")?;
         Ok((image, scene.particle_draws_2d.stats().to_vec()))
@@ -252,7 +274,7 @@ impl EditorCompositor {
             if let Some(rt) = self.viewports.iter().find(|v| v.view_id == view_id) {
                 let target = me_render::FrameTarget { color: &rt.view, depth: Some(&rt.depth_view), size: [rt.width, rt.height], format: self.output_format };
                 let primitives = self.canvas.primitives(view_id);
-                let canvas = me_render::CanvasDraw { primitives, glyph_atlas: (!primitives.is_empty()).then_some(&self.glyph_atlas) };
+                let canvas = me_render::CanvasDraw { primitives, glyph_atlas: (!primitives.is_empty()).then_some(&self.canvas_atlas) };
                 let preview = if view_id == 0 { self.scene_lighting_preview } else { me_render::Lighting2DPreview::Enabled };
                 let stats = self.scene_renderer.render_frame_with_draws_lighting(scene, target, canvas, preview, None);
                 if view_id == 0 || view_id == 2 {
@@ -362,6 +384,7 @@ impl EditorCompositor {
             blitter.blit(&self.gpu, &mut enc, &rt.view, swapchain_view, BlitParams { dst_size: swapchain_size,
                 rect_px: [slot.rect.x.round(), slot.rect.y.round(), rt.width as f32, rt.height as f32], corner_radius: 0.0 });
         }
+        if let Some(preview) = &self.font_specimen { preview.draw(&self.gpu, &mut enc, swapchain_view, swapchain_size); }
         if !paint.popup_sdf_rects.is_empty() {
             self.popup_ui_renderer.render(&self.gpu, &mut enc, swapchain_view, swapchain_size, &paint.popup_sdf_rects, None);
         }
