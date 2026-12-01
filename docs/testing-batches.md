@@ -4142,6 +4142,9 @@ cargo test --locked -q -p me-ui-bridge --lib image_fill
 - 第三轮 Debug 回执 `tmp/docs-artifacts/testing-batches/prefab-instance-overrides/a6f30af2-debug-r3/summary.json`（SHA-256 `f5d71d96cbe0658947df952121f55bc857a9e862891c22412b656b004097b410`）在包含实际鼠标与键盘分发的装配上通过 T0～T7、T8c、T9a、PF-09、Prefab Play/Stop 和 Canvas 事务及运行态回滚。两轮 T7 的 BIN 与两张 RGBA PNG 均逐字节一致。
 - T8a/b 的失效态门控和全帧比对执行通过，Editor Console 告警实测为 `0`，注册表 tracing 各出现一条 WARN。CIFU-11 的四键行标及右键还原入口仍缺失。固定候选须复跑这些检查以及 T9b，独立 Player 与 `PF-DESK-01` 仍由下游验收。
 
+- 第五轮定向 Debug 使用驱动 `b391abc`。在 RX 6800 XT / Vulkan 执行 `cargo run -q -p me-editor --locked --message-format=short -- --nographics --verify-prefab-overrides tmp/docs-artifacts/testing-batches/prefab-instance-overrides/run-$PID` 后，报告 36 项通过、14 项失败、0 项跳过，进程退出 `1`。T0～T7、T8c、T9a、PF-09、PF-10（200 px 几何、键盘与 Play/Stop）通过。T8a/b 的根图标、禁用门控、两档全帧比较和历史保护通过，Editor Console 每态仍为 `0` 条告警。T9b 从 Project 实际拖入 Scene 后新增实例为 `0`。Canvas 四键事务、源同步、组件还原、旧档兼容、QuickJS 与动画回滚通过，四键的覆盖标识与右键分发待集成修复。
+- 第五轮回执位于 `tmp/docs-artifacts/testing-batches/prefab-instance-overrides/a6f30af2-debug-r5/`，`summary.json` 的 SHA-256 为 `90675ddcd503caa3620e874f08775ef09ebe2a3907a0ea35cd8dd467713e7fb8`。T7 BIN 的 SHA-256 为 `d30d98e07d1eefc5183f75cdeb296444aaeed452180ebec8660f9dcf9bf5d994`，两张 RGBA8 PNG 各有 10 个精确探针，重开历史为 `0 / 0 / false`。BIN 和两帧与第三轮字节一致。复跑同一装配时，在驱动 `b391abc` 的临时工作树应用回执目录中的 `integration-overlay.patch`，再运行上面的命令。该补丁的 `git apply --check`、Rust 语法解析、驱动差异检查和架构门禁均通过。
+
 ## Canvas 图像填充集成与验收回执（原单 `task_ddadaec2`，接续 `task_2fb7d99e`）
 
 本项按一个功能登记，历史子单为同一功能的组成部分。基线 `af8b921`。保留 `57bf342 → e3c73ac → 8fe2731 → e77d2c7 → a2203ae → 796dc5a` 的原始提交。补入历史验收树的暂存和未暂存成果，固定 Debug 候选 `76af5b20032dc2ccf99db3e76e0a44a9ce6d0469`。
