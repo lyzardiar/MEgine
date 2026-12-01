@@ -183,7 +183,7 @@ fn sprite_normal_albedo_state_is_independent_of_flipbook_resolution() {
     assets.resolve(&mut renderer, &reference).unwrap();
     assert!(assets.resolve_normal(&mut renderer, key).is_some());
     let bad_slot = SpriteReference { path: FILLER.into(), ..reference };
-    let error = assets.resolve_flipbook_sample(&mut renderer, &bad_slot).unwrap_err();
+    let error = assets.resolve_flipbook_sample(&mut renderer, &bad_slot).err().expect("reject conflicting flipbook slot");
     assert!(error.contains("identity conflict"));
     assert!(assets.resolve_normal(&mut renderer, key).is_some());
 }
