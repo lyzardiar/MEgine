@@ -1,16 +1,22 @@
 use super::*;
 use me_ui::WidgetKind;
 
-struct Fixture(Report);
+#[path = "frame_debugger_graph_panel_tests.rs"]
+mod graph_panel;
+
+struct Fixture(Report, Option<me_render::FrameCaptureReport>);
 impl FrozenCapture for Fixture {
     fn report(&self) -> &Report { &self.0 }
+    fn shared_report(&self) -> Option<&me_render::FrameCaptureReport> { self.1.as_ref() }
     fn resources_valid(&self, _: &SceneRenderer) -> bool { true }
     fn replay(&mut self, _: &GpuDevice, _: &mut SceneRenderer, _: &mut EditorOverlayRenderer, _: usize, _: PreviewOptions) -> Result<wgpu::TextureView, String> {
         unreachable!("test only exercises Editor state and layout")
     }
 }
 
-fn fixture() -> Box<dyn FrozenCapture> {
+fn fixture() -> Box<dyn FrozenCapture> { fixture_with_graph(None) }
+
+fn fixture_with_graph(shared: Option<me_render::FrameCaptureReport>) -> Box<dyn FrozenCapture> {
     fn attachment(kind: &str) -> AttachmentInfo {
         AttachmentInfo { name: kind.into(), size: [640, 360], format: "Rgba8UnormSrgb".into(), color_note: "sRGB" }
     }
@@ -28,7 +34,7 @@ fn fixture() -> Box<dyn FrozenCapture> {
     Box::new(Fixture(Report {
         target_size: [640, 360], adapter: "test".into(), backend: "test".into(), timing: Timing::Unsupported, cpu_us: 3.0,
         culled: 0, slots_per_page: 1, submits: vec!["urp".into(), "2d".into()], passes, events,
-    }))
+    }, shared))
 }
 
 #[test]

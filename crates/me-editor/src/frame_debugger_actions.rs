@@ -113,6 +113,7 @@ impl FrameDebuggerUiState {
         }
         let step = self.recapture.take().and_then(|(label, offset)| report.passes.iter().find(|p| p.label == label && !p.range.is_empty())
             .map(|p| p.range.start + offset.min(p.range.len() - 1))).unwrap_or(last);
+        self.graph.reset_capture();
         self.collapsed.clear();
         self.collapsed_submits.clear();
         self.session = Some(session);
@@ -145,6 +146,7 @@ impl EditorState {
         let fd = &mut self.tools.frame_dbg;
         if fd.status == Status::Armed { return; }
         fd.recapture = fd.current().map(|(_, pass)| (pass.label.clone(), fd.selected.saturating_sub(pass.range.start)));
+        fd.graph.reset_capture();
         fd.session = None;
         fd.preview = None;
         fd.error = None;
@@ -171,6 +173,7 @@ impl EditorState {
         self.restore_debug_pause();
         let fd = &mut self.tools.frame_dbg;
         fd.status = Status::Disabled;
+        fd.graph.reset_capture();
         fd.session = None;
         fd.preview = None;
         fd.preview_dirty = false;
@@ -185,6 +188,7 @@ impl EditorState {
         self.restore_debug_pause();
         let fd = &mut self.tools.frame_dbg;
         fd.status = Status::Unavailable;
+        fd.graph.reset_capture();
         fd.session = None;
         fd.preview = None;
         fd.preview_dirty = false;
@@ -216,12 +220,13 @@ impl EditorState {
 }
 
 pub(crate) fn command(name: &str, state: &mut EditorState, app: &mut App, double: bool) -> bool {
+    if super::frame_debugger_graph_actions::command(name, state, double) { return true; }
     let fd = &mut state.tools.frame_dbg;
     match name {
         "Win_FrameDebugger" => state.open_frame_debugger(),
         "Btn_FdToggleEnable" if fd.status != Status::Disabled => state.close_frame_debugger(None),
         "Btn_FdToggleEnable" | "Btn_FdEmptyCapture" | "Btn_FdCaptureAgain" => state.arm_frame_debugger(),
-        "Btn_FdRecapture" | "Btn_FdResizeCapture" => {
+        "Btn_FdRecapture" | "Btn_FdResizeCapture" | "Btn_FdRgRecaptureV2" => {
             if matches!(fd.status, Status::Frozen | Status::Unavailable) { state.arm_frame_debugger(); }
         }
         "Btn_FrozenResumeLive" | "Btn_FdCancel" => state.close_frame_debugger(None),
@@ -260,7 +265,12 @@ pub(crate) fn command(name: &str, state: &mut EditorState, app: &mut App, double
             }
         }
         "Btn_FdZoomFit" | "Btn_FdZoom1To1" => { fd.zoom_pixel = name.ends_with("1To1"); fd.pan = [0.0; 2]; }
-        "Tab_FdPreview" | "Tab_FdState" => fd.details = name == "Tab_FdState",
+        "Tab_FdPreview" | "Tab_FdState" => {
+            use super::frame_debugger_graph_actions::{RgFocus, RgView};
+            fd.details = name == "Tab_FdState";
+            fd.graph.focus = if fd.details { RgFocus::State } else { RgFocus::Tree };
+            if !fd.details { fd.graph.view = RgView::Preview; }
+        }
         "Btn_FdPingEntity" => {
             if let Some(entity) = fd.current().and_then(|(e, _)| e.entity).filter(|&e| app.world.get_entity(e).is_ok()) { state.select_entity(Some(entity), app); }
         }
