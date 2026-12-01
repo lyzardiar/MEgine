@@ -45,6 +45,8 @@ pub struct OrderedDrawInfo {
     pub vertices: std::ops::Range<u32>,
     pub instances: std::ops::Range<u32>,
     pub texture_page: usize,
+    /// Normal texture binding page when the batch contains a directional Sprite.
+    pub normal_texture_page: Option<usize>,
     /// Solid, sprite, glyph, and missing sprite source quads, in that order.
     pub quads_by_kind: [u32; 4],
     pub sources: Vec<OrderedDrawSource>,

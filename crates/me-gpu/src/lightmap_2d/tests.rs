@@ -203,3 +203,88 @@ fn lightmap_2d_gpu_radial_falloff_matches_world_view_projection() {
     assert_eq!(samples, [[255; 4], [137, 137, 137, 255], [0, 0, 0, 255]]);
     println!("falloff center/midpoint/cutoff (sRGB8) = {:?}", samples.map(|pixel| pixel[0]));
 }
+
+#[test]
+fn lightmap_2d_gpu_mrt_signed_layers_keep_alpha_and_share_stencil() {
+    use me_base::Vec3;
+
+    let gpu = gpu();
+    let mut lights = LightMap2DRenderer::new(&gpu);
+    let mut enc = encoder(&gpu);
+    let partial = LightMap2DDirectionalPoint {
+        light: LightMap2DPoint { center: [0.75, 0.0], ..point([0.5, 0.25, 0.125], 0.5, LightMap2DShadow::Triangles(&LEFT)) },
+        height: 0.25,
+    };
+    let points = [partial];
+    let globals = [0.125, 0.25, 0.375];
+    let slices = [
+        LightMap2DDirectionalSlice { global_linear_rgb: globals, points: &points },
+        LightMap2DDirectionalSlice { global_linear_rgb: [0.25; 3], points: &[] },
+    ];
+    let mut trace = Trace::default();
+    let directional = LightMap2DDirectionalFrame { size: SIZE, view_proj: Mat4::IDENTITY, slices: &slices };
+    let map = lights.render_directional(&gpu, &mut enc, directional, Some(&mut trace)).unwrap().snapshot(&gpu, &mut enc);
+    assert_eq!((map.layer_stride(), map.texture.depth_or_array_layers()), (4, 8));
+    assert_eq!(map.globals()[0], [0.125, 0.25, 0.375, 0.0]);
+    assert_eq!(trace.loads.len(), 2);
+    assert_eq!(trace.events, [
+        (LightMap2DEventKind::Clear, None), (LightMap2DEventKind::ShadowStencil, Some(0)),
+        (LightMap2DEventKind::Accumulate, Some(0)), (LightMap2DEventKind::Accumulate, Some(0)),
+        (LightMap2DEventKind::Clear, None),
+    ]);
+    let flat_slices = [LightMap2DSlice { global_linear_rgb: [0.0; 3], points: &[] }];
+    let flat = lights.render(&gpu, &mut enc, frame(&flat_slices), None).unwrap();
+    assert_eq!((flat.layer_stride(), flat.texture.depth_or_array_layers()), (1, 1));
+
+    let pitch = wgpu::COPY_BYTES_PER_ROW_ALIGNMENT;
+    let buf = gpu.device.create_buffer(&wgpu::BufferDescriptor {
+        label: Some("directional coefficients test readback"),
+        size: u64::from(pitch * SIZE[1] * map.texture.depth_or_array_layers()),
+        usage: wgpu::BufferUsages::COPY_DST | wgpu::BufferUsages::MAP_READ, mapped_at_creation: false,
+    });
+    enc.copy_texture_to_buffer(map.texture.as_image_copy(), wgpu::TexelCopyBufferInfo {
+        buffer: &buf, layout: wgpu::TexelCopyBufferLayout { offset: 0, bytes_per_row: Some(pitch), rows_per_image: Some(SIZE[1]) },
+    }, map.texture.size());
+    gpu.queue.submit(Some(enc.finish()));
+    let slice = buf.slice(..);
+    let (tx, rx) = std::sync::mpsc::channel();
+    slice.map_async(wgpu::MapMode::Read, move |result| tx.send(result).unwrap());
+    gpu.device.poll(wgpu::PollType::wait_indefinitely()).unwrap();
+    rx.recv().unwrap().unwrap();
+    let raw = slice.get_mapped_range().unwrap();
+    let texel = |layer: u32, x: u32, y: u32| {
+        let at = ((layer * SIZE[1] + y) * pitch + x * 8) as usize;
+        std::array::from_fn::<_, 4, _>(|channel| {
+            let start = at + channel * 2;
+            u16::from_le_bytes(raw[start..start + 2].try_into().unwrap())
+        })
+    };
+    let unpack = |value: u16| {
+        let sign = if value & 0x8000 == 0 { 1.0 } else { -1.0 };
+        let exponent = i32::from((value >> 10) & 0x1f);
+        let mantissa = f32::from(value & 0x3ff) / 1024.0;
+        sign * if exponent == 0 { mantissa * 2.0_f32.powi(-14) } else { (1.0 + mantissa) * 2.0_f32.powi(exponent - 15) }
+    };
+    let basis = [
+        Vec3::new((2.0_f32 / 3.0).sqrt(), 0.0, (1.0_f32 / 3.0).sqrt()),
+        Vec3::new(-(1.0_f32 / 6.0).sqrt(), 0.5_f32.sqrt(), (1.0_f32 / 3.0).sqrt()),
+        Vec3::new(-(1.0_f32 / 6.0).sqrt(), -0.5_f32.sqrt(), (1.0_f32 / 3.0).sqrt()),
+    ];
+    for (x, strength) in [(0, 0.5), (6, 1.0)] {
+        let px = (x as f32 + 0.5) * 2.0 / SIZE[0] as f32 - 1.0;
+        let incoming = Vec3::new(0.75 - px, -0.25, 0.25).normalize();
+        let direct = Vec3::from_array(partial.light.linear_rgb) * strength;
+        let expected = [Vec3::from_array(globals) + direct, direct * incoming.dot(basis[0]), direct * incoming.dot(basis[1]), direct * incoming.dot(basis[2])];
+        for (layer, rgb) in expected.into_iter().enumerate() {
+            let stored = texel(layer as u32, x, 1);
+            assert_eq!(stored[3], 0x3c00, "directional layer {layer} alpha");
+            for (actual, expected) in stored[..3].iter().copied().map(unpack).zip(rgb.to_array()) {
+                assert!((actual - expected).abs() <= 0.0006, "layer {layer} at {x}: {actual} vs {expected}");
+            }
+        }
+        assert_eq!(texel(4, x, 1), [0x3400, 0x3400, 0x3400, 0x3c00]);
+        for layer in 5..8 { assert_eq!(texel(layer, x, 1), [0, 0, 0, 0x3c00]); }
+    }
+    assert!(unpack(texel(2, 0, 1)[0]) < 0.0, "directional coefficients must retain their sign");
+    println!("MRT on {} / {:?}: 8 layers, signed coefficients and all sampled alpha values verified", gpu.caps.adapter_name, gpu.caps.backend);
+}
