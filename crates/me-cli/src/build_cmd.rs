@@ -294,7 +294,7 @@ impl SceneArchive<'_> {
     }
 }
 
-fn copy_script_with_meta(project: &Path, source: &Path, output: &Path) -> Result<(), String> {
+pub(crate) fn copy_script_with_meta(project: &Path, source: &Path, output: &Path) -> Result<(), String> {
     let meta = AssetMeta::sidecar_path(source);
     if meta.is_file() && !meta.canonicalize().is_ok_and(|path| path.starts_with(project)) {
         return Err(format!("script sidecar resolves outside the project: {}", meta.display()));

@@ -19,7 +19,9 @@ fn command(project: &Path, args: &[&str]) -> (i32, String) {
 }
 
 fn build(project: &Path, output: &Path, target: &str) -> (i32, String) {
-    command(project, &["build", "--target", target, "--out", output.to_str().unwrap()])
+    let mut args = vec!["build", "--target", target, "--out", output.to_str().unwrap()];
+    if target == "web-wasm" { args.push("--debug"); }
+    command(project, &args)
 }
 
 fn write_sprite(project: &Path, path: &str, size: [u32; 2], pixel: [u8; 4], srgb: bool) -> AssetMeta {
@@ -87,6 +89,7 @@ fn sprite_normal_cook_and_three_payloads_preserve_guid_sources_and_linear_atlas(
         driver: AnimationDriver2D::Timeline(ClipRef { guid: clip.guid, path: clip_relative.into() }), ..Default::default()
     });
     save_scene_ron(&project.join(SCENE), &scene).unwrap();
+    AssetMeta::for_path(SCENE, ImporterKind::Scene).write(&project.join(SCENE)).unwrap();
     let frame_normal = "assets/Scatter/FrameNormal.png";
     let (w, h) = image::image_dimensions(project.join(frame_relative)).unwrap();
     let frame_map = write_sprite(&project, frame_normal, [w, h], PIXEL, false);

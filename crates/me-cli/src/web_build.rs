@@ -1,0 +1,157 @@
+//! Assemble the authenticated browser package using the production Web Player.
+
+use crate::{build_cmd::copy_script_with_meta, font_pack::FontPack, package_output::stage_web_package, sprite_normals::SpritePayload,
+    toolchain_check::WebToolchain, web_manifest::ScenePlan};
+use me_asset::ScriptAssetIndex;
+use std::{fmt, fs, io::ErrorKind, path::{Component, Path, PathBuf}};
+
+const USAGE: &str = "me-cli build <project> --target web-wasm --out <dir> [--release | --debug] [--scene <rel_path>]";
+
+#[derive(Clone, Copy, Eq, PartialEq)]
+pub(crate) enum Profile { Debug, Release }
+
+impl Profile {
+    pub(crate) fn name(self) -> &'static str { match self { Self::Debug => "debug", Self::Release => "release" } }
+}
+
+#[derive(Debug)]
+pub(crate) struct WebBuildError {
+    pub(crate) exit: i32,
+    code: String,
+    message: String,
+    hint: &'static str,
+}
+
+impl WebBuildError {
+    pub(crate) fn new(exit: i32, code: impl Into<String>, message: impl Into<String>, hint: &'static str) -> Self {
+        Self { exit, code: code.into(), message: message.into(), hint }
+    }
+
+    pub(crate) fn io(error: impl fmt::Display) -> Self {
+        Self::new(5, "OutputPublishIoFailed", error.to_string(), "Use a writable output directory outside the source project.")
+    }
+
+    pub(crate) fn scene(code: &str, message: impl Into<String>) -> Self {
+        Self::new(3, code, message, "Check the selected project scene, its .meta and project-relative path.")
+    }
+}
+
+impl From<String> for WebBuildError {
+    fn from(message: String) -> Self { Self::io(message) }
+}
+
+impl fmt::Display for WebBuildError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(f, "me-cli error [{}]: {}\n  hint: {}", self.code, self.message, self.hint)
+    }
+}
+
+struct Options {
+    project: PathBuf,
+    output: PathBuf,
+    scene: Option<PathBuf>,
+    profile: Profile,
+}
+
+impl Options {
+    fn parse(args: &[String]) -> Result<Self, WebBuildError> {
+        let invalid = |message| WebBuildError::new(2, "InvalidCliArguments", message, USAGE);
+        let Some(project) = args.first().filter(|path| !path.starts_with("--")) else { return Err(invalid("missing <project>".into())); };
+        let project = PathBuf::from(project);
+        let (mut output, mut scene, mut profile, mut target) = (None, None, None, false);
+        let mut args = args[1..].iter();
+        while let Some(flag) = args.next() {
+            match flag.as_str() {
+                "--target" | "--out" | "--scene" => {
+                    let value = args.next().filter(|value| !value.starts_with("--"))
+                        .ok_or_else(|| invalid(format!("{flag} requires a value")))?;
+                    match flag.as_str() {
+                        "--target" if !target && is_web_target(value) => target = true,
+                        "--out" if output.is_none() => output = Some(PathBuf::from(value)),
+                        "--scene" if scene.is_none() => scene = Some(PathBuf::from(value)),
+                        _ => return Err(invalid(format!("duplicate or invalid {flag}"))),
+                    }
+                }
+                "--release" | "--debug" if profile.is_none() => profile = Some(if flag == "--release" { Profile::Release } else { Profile::Debug }),
+                "--release" | "--debug" => return Err(WebBuildError::new(2, "MutuallyExclusiveProfileFlags", "multiple build profile flags", "Pass exactly one of --release or --debug.")),
+                _ => return Err(invalid(format!("unknown Web build argument {flag:?}"))),
+            }
+        }
+        let output = output.ok_or_else(|| WebBuildError::new(2, "MissingOutDir", "--out is required for WebGPU", "Pass an explicit output directory outside the project."))?;
+        Ok(Self { project, output, scene, profile: profile.unwrap_or(Profile::Release) })
+    }
+}
+
+fn is_web_target(value: &str) -> bool { crate::export::ExportTarget::parse(value) == Ok(crate::export::ExportTarget::WebWasm) }
+
+pub(crate) fn run(args: &[String]) -> Result<(), WebBuildError> {
+    let options = Options::parse(args)?;
+    let root = options.project.canonicalize().map_err(|error| WebBuildError::scene("SceneFileMissing", format!("{}: {error}", options.project.display())))?;
+    if fs::symlink_metadata(&options.output).is_ok_and(|meta| !meta.is_dir() || crate::font_pack::reparse(&meta)) {
+        return Err(WebBuildError::io(format!("{}: expected a regular package output directory", options.output.display())));
+    }
+    let output = resolve_output(&options.output).map_err(WebBuildError::io)?;
+    if output.starts_with(&root) || root.starts_with(&output) {
+        return Err(WebBuildError::new(2, "UnsafeOutDirInsideProject", output.display().to_string(), "Choose an --out directory disjoint from the project."));
+    }
+    let mut plan = ScenePlan::read(&root, options.scene.as_deref())?;
+    let scripts = scripts(&root, plan.script_entry())?;
+    let source_paths = plan.source_paths();
+    let fonts = FontPack::collect_for_web(&root, &source_paths).map_err(asset_error)?;
+    let toolchain = WebToolchain::probe()?;
+    let (mut summary, sprites) = SpritePayload::cook_for_web(&root, plan.startup(), &source_paths).map_err(asset_error)?;
+    summary.fonts_packaged = fonts.count();
+    summary.font_bytes = fonts.bytes();
+    let wasm = toolchain.compile(options.profile)?;
+    let (summary, manifest) = stage_web_package(&output, |stage| -> Result<_, WebBuildError> {
+        toolchain.bindings(&wasm, stage, options.profile)?;
+        plan.archive(&root, stage, options.profile)?;
+        for (relative, source) in scripts {
+            copy_script_with_meta(&root, &source, &stage.join(relative)).map_err(WebBuildError::io)?;
+        }
+        let sprite_payload = sprites.stage_assets(&root, stage, &summary).map_err(asset_error)?;
+        fonts.stage(stage).map_err(WebBuildError::io)?;
+        let html = include_str!("web_host/index.html").replace("/* ME_WEB_REPORT */", include_str!("web_host/report.js"));
+        fs::write(stage.join("index.html"), html).map_err(WebBuildError::io)?;
+        fs::write(stage.join("mengine-web-host.js"), include_str!("web_host/host.js")).map_err(WebBuildError::io)?;
+        let manifest = plan.manifest(stage, &fonts, sprite_payload, options.profile)?;
+        Ok((summary, manifest))
+    })?;
+    println!("Built WebGpu package at {} ({} fonts, {} bytes, manifest: {})",
+        output.display(), summary.fonts_packaged, summary.font_bytes, manifest.display());
+    Ok(())
+}
+
+fn scripts(root: &Path, entry: &str) -> Result<Vec<(String, PathBuf)>, WebBuildError> {
+    let script_error = |message: String| WebBuildError::new(3, "ScriptPreflightFailed", message, "Check the project script entry and ES module sources.");
+    let files = ScriptAssetIndex::source_files(root).map_err(|error| script_error(error.to_string()))?;
+    if !entry.is_empty() {
+        let path = me_project::relative_path(Path::new(entry)).map_err(|error| script_error(error.to_string()))?;
+        let relative = crate::web_manifest::slash(&path);
+        if !matches!(path.extension().and_then(|ext| ext.to_str()), Some("js" | "mjs")) || !files.iter().any(|(path, _)| path == &relative) {
+            return Err(script_error(format!("missing or unsupported script entry: {entry}")));
+        }
+    }
+    Ok(files.into_iter().filter(|(path, _)| path.ends_with(".js") || path.ends_with(".mjs")).collect())
+}
+
+fn asset_error(message: String) -> WebBuildError {
+    WebBuildError::new(3, "AssetCookFailed", message, "Inspect the reported project asset and sidecar.")
+}
+
+fn resolve_output(path: &Path) -> std::io::Result<PathBuf> {
+    let absolute = std::path::absolute(path)?;
+    let mut normalized = PathBuf::new();
+    for component in absolute.components() {
+        if component == Component::ParentDir { normalized.pop(); }
+        else { normalized.push(component); }
+    }
+    let mut parent = normalized.as_path();
+    loop {
+        match parent.canonicalize() {
+            Ok(parent_path) => return Ok(parent_path.join(normalized.strip_prefix(parent).expect("an ancestor of output"))),
+            Err(error) if error.kind() == ErrorKind::NotFound => parent = parent.parent().ok_or(error)?,
+            Err(error) => return Err(error),
+        }
+    }
+}

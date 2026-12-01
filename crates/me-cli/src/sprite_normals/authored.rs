@@ -33,6 +33,16 @@ impl AuthoredSprites {
         let mut paths = BTreeSet::new();
         scene_paths(project, &scene_dir, &mut paths)?;
         if !startup.starts_with(&scene_dir) && (is_scene(&startup, ".mscene.ron") || is_scene(&startup, ".mscene.bin")) { paths.insert(startup.clone()); }
+        Self::collect_from(project, sprites, scene_dir, startup, paths, false)
+    }
+
+    pub(crate) fn collect_for_web(project: &Path, sprites: &SpriteAssetIndex, startup: &Path, paths: &[PathBuf]) -> Result<Self, String> {
+        let mount = me_project::asset_mount(project);
+        let scene_dir = mount.strip_prefix(project).expect("asset mount inside project").join("scenes");
+        Self::collect_from(project, sprites, scene_dir, startup.into(), paths.iter().cloned(), true)
+    }
+
+    fn collect_from(project: &Path, sprites: &SpriteAssetIndex, scene_dir: PathBuf, startup: PathBuf, paths: impl IntoIterator<Item = PathBuf>, web: bool) -> Result<Self, String> {
         let mut authored = Self { scene_dir, startup, keys: BTreeSet::new(), motions: BTreeSet::new(), required: BTreeSet::new() };
         let mut world = World::new();
         let mut drivers = Vec::new();
@@ -42,17 +52,14 @@ impl AuthoredSprites {
                 .map_err(|error| format!("{}: {error}", path.display()))?;
             let is_startup = path == authored.startup || (is_scene(&path, ".mscene.ron") && path.with_extension("bin") == authored.startup);
             for record in &scene.entities {
+                let context = |component, error| format!("{}: entity {} ({}) {component}: {error}", path.display(), record.stable_id, record.name);
                 if let Some(sprite) = &record.sprite {
-                    let reference = SpriteReference { guid: sprite.sprite_guid, path: sprite.sprite_path.clone(), slice_id: sprite.sprite_slice_id };
-                    if !reference.is_empty() {
-                        let result = sprites.resolve(reference.guid, &reference.path);
-                        let context = |error| format!("{}: entity {} ({}) SpriteRenderer: {error}", path.display(), record.stable_id, record.name);
-                        match result {
-                            Ok(source) => authored.add(sprites, source, reference.slice_id).map_err(context)?,
-                            Err(error) if is_startup => return Err(context(error.to_string())),
-                            Err(_) => {} // Secondary legacy archives can carry external references.
-                        }
-                    }
+                    authored.collect_reference(sprites, sprite.sprite_guid, &sprite.sprite_path, sprite.sprite_slice_id, web || is_startup)
+                        .map_err(|error| context("SpriteRenderer", error))?;
+                }
+                if web && let Some(image) = &record.ui_image {
+                    authored.collect_reference(sprites, image.sprite_guid, &image.sprite_path, image.sprite_slice_id, true)
+                        .map_err(|error| context("UiImage", error))?;
                 }
                 if let Some(player) = &record.animation_player_2d && player.driver != AnimationDriver2D::Unassigned {
                     world.spawn(player.resolve(|_| None));
@@ -66,6 +73,16 @@ impl AuthoredSprites {
         }
         if !drivers.is_empty() { authored.collect_motions(project, sprites, &mut world, &drivers)?; }
         Ok(authored)
+    }
+
+    fn collect_reference(&mut self, index: &SpriteAssetIndex, guid: Option<AssetGuid>, path: &str, slice: u32, required: bool) -> Result<(), String> {
+        let reference = SpriteReference { guid, path: path.into(), slice_id: slice };
+        if reference.is_empty() { return Ok(()); }
+        match index.resolve(guid, path) {
+            Ok(source) => self.add(index, source, slice),
+            Err(error) if required => Err(error.to_string()),
+            Err(_) => Ok(()), // Secondary desktop legacy archives can carry external references.
+        }
     }
 
     fn add(&mut self, index: &SpriteAssetIndex, source: &me_asset::SpriteAssetSource, slice_id: u32) -> Result<(), String> {

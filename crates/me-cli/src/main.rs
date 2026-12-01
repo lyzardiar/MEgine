@@ -9,6 +9,10 @@ mod font_pack;
 mod package_output;
 mod scaffold;
 mod sprite_normals;
+mod toolchain_check;
+mod web_build;
+mod web_cook;
+mod web_manifest;
 
 use me_agent::mcp::{handle_mcp_jsonrpc, serve_http_once};
 use me_agent::{AgentHost, AgentKernel, AgentSandboxConfig};
@@ -24,6 +28,7 @@ fn print_usage() {
     println!("  me-cli new <dir> [--template 2d|pixel-2d|3d|empty] [--name NAME]");
     println!("  me-cli cook <project> [--clean]       Parallel BC7/BC5/glTF cook into Library/Cache");
     println!("  me-cli build <project> [--target windows|web-wasm|android] --out <dir>");
+    println!("  me-cli build <project> --target web-wasm --out <dir> [--release | --debug] [--scene <path>]");
     println!("  me-cli bench [--scene <dir>] [--out <json>]");
     println!("  me-cli agent-serve [--stdio | --http 127.0.0.1:47890 --token <secret>]");
 }
@@ -145,26 +150,30 @@ fn main() {
             })
         }
         "build" => {
-            let project = args
-                .get(1)
-                .map(PathBuf::from)
-                .ok_or_else(|| "missing <project>".to_string());
-            let target_str = args
-                .iter()
-                .position(|a| a == "--target")
-                .and_then(|i| args.get(i + 1))
-                .map(|s| s.as_str())
-                .unwrap_or("windows");
+            let target_str = match args.iter().position(|arg| arg == "--target") {
+                Some(i) => match args.get(i + 1).filter(|value| !value.starts_with("--")) {
+                    Some(value) => value.as_str(),
+                    None => fail_web_build(web_build::WebBuildError::new(2, "InvalidCliArguments", "--target requires a value", "Pass --target web-wasm, windows or android.")),
+                },
+                None => "windows",
+            };
+            let target = export::ExportTarget::parse(target_str).unwrap_or_else(|message| {
+                fail_web_build(web_build::WebBuildError::new(2, "UnsupportedExportTarget", message, "Pass --target web-wasm, windows or android."))
+            });
+            if target == export::ExportTarget::WebWasm {
+                if let Err(error) = web_build::run(&args[1..]) { fail_web_build(error); }
+                return;
+            }
+            let project = args.get(1).map(PathBuf::from).ok_or_else(|| "missing <project>".to_string());
             let out_idx = args.iter().position(|a| a == "--out");
             let out_dir = out_idx
                 .and_then(|i| args.get(i + 1))
                 .map(PathBuf::from)
                 .unwrap_or_else(|| PathBuf::from("tmp/docs-artifacts/M6/player-build"));
             project.and_then(|p| {
-                let target = export::ExportTarget::parse(target_str)?;
                 let (s, manifest) = match target {
                     export::ExportTarget::Windows => build_cmd::build_project(&p, &out_dir)?,
-                    export::ExportTarget::WebWasm => export::export_web_wasm(&p, &out_dir)?,
+                    export::ExportTarget::WebWasm => unreachable!(),
                     export::ExportTarget::Android => export::export_android(&p, &out_dir)?,
                 };
                 println!(
@@ -250,4 +259,9 @@ fn main() {
         eprintln!("me-cli error: {err}");
         std::process::exit(1);
     }
+}
+
+fn fail_web_build(error: web_build::WebBuildError) -> ! {
+    eprintln!("{error}");
+    std::process::exit(error.exit);
 }

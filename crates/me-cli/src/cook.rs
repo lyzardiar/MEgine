@@ -153,6 +153,14 @@ pub fn cook_project(project_dir: &Path, clean_cache: bool) -> Result<CookSummary
 }
 
 pub(crate) fn cook_with_sprites(project_dir: &Path, clean_cache: bool, sprites: &SpriteAssetIndex, authored: Option<&AuthoredSprites>) -> Result<CookSummary, String> {
+    cook_assets(project_dir, clean_cache, sprites, authored, None)
+}
+
+pub(crate) fn cook_web_sprites(project_dir: &Path, sprites: &SpriteAssetIndex, authored: &AuthoredSprites, cache: &Path) -> Result<CookSummary, String> {
+    cook_assets(project_dir, false, sprites, Some(authored), Some(cache))
+}
+
+fn cook_assets(project_dir: &Path, clean_cache: bool, sprites: &SpriteAssetIndex, authored: Option<&AuthoredSprites>, web_cache: Option<&Path>) -> Result<CookSummary, String> {
     let t_cook = Instant::now();
     let tiles = TileAssetIndex::scan(project_dir).map_err(|err| err.to_string())?;
     let tile_dependencies = tiles.validate_sprite_dependencies(sprites).map_err(|err| err.to_string())?;
@@ -173,7 +181,7 @@ pub(crate) fn cook_with_sprites(project_dir: &Path, clean_cache: bool, sprites: 
         sprite_normals.broken_sources.retain(|_, guid| !required.contains(guid));
     }
     me_jobs::init_task_pools(me_jobs::TaskPoolConfig::default());
-    let cache_dir = project_dir.join("Library").join("Cache");
+    let cache_dir = web_cache.map(Path::to_owned).unwrap_or_else(|| project_dir.join("Library/Cache"));
     if clean_cache {
         let index = SpriteAtlasCatalog::index_path(project_dir);
         clean_cache_except_atlases(&cache_dir, index.parent().expect("atlas index has a parent")).map_err(|err| err.to_string())?;
@@ -196,7 +204,7 @@ pub(crate) fn cook_with_sprites(project_dir: &Path, clean_cache: bool, sprites: 
 
     let pool = me_jobs::compute_pool();
     pool.scope(|s| {
-        for item in &items {
+        for item in items.iter().filter(|_| web_cache.is_none()) {
             match item {
                 SourceItem::Sprite { relative, .. } if sprite_normals.broken_sources.contains_key(relative) => continue,
                 SourceItem::Texture { relative, .. } if sprite_normals.skip_generic.contains(relative) => continue,
@@ -307,7 +315,10 @@ pub(crate) fn cook_with_sprites(project_dir: &Path, clean_cache: bool, sprites: 
         }).collect();
         return Err(errors.join("; "));
     }
-    let atlases = bake_sprite_atlases_for_cook(project_dir, clean_cache, &sprite_normals.unavailable).map_err(|error| error.to_string())?;
+    let atlases = match web_cache {
+        Some(cache) => me_asset::sprite_atlas::bake_sprite_atlases_for_web(project_dir, &cache.join("sprite-atlas"), &sprite_normals.unavailable),
+        None => bake_sprite_atlases_for_cook(project_dir, clean_cache, &sprite_normals.unavailable),
+    }.map_err(|error| error.to_string())?;
     sprite_normals.report();
     let cook_seconds = t_cook.elapsed().as_secs_f64();
 

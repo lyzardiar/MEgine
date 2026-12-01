@@ -1788,6 +1788,8 @@ dependencies = [
  "thiserror 2.0.21",
  "tracing",
  "tracing-subscriber",
+ "web-sys",
+ "web-time",
 ]
 
 [[package]]
@@ -3044,7 +3046,9 @@ dependencies = [
  "byteorder",
  "cfg-if",
  "itertools",
+ "js-sys",
  "parking_lot",
+ "web-time",
 ]
 
 [[package]]

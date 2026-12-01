@@ -17,8 +17,10 @@ fn build(project: &Path, output: &Path) -> Output { build_target(project, output
 
 fn build_target(project: &Path, output: &Path, target: &str) -> Output {
     let cli = std::env::var_os("MENGINE_QA_CLI").unwrap_or_else(|| env!("CARGO_BIN_EXE_me-cli").into());
-    Command::new(cli)
-        .arg("build").arg(project).args(["--target", target, "--out"]).arg(output).output().unwrap()
+    let mut command = Command::new(cli);
+    command.arg("build").arg(project).args(["--target", target, "--out"]).arg(output);
+    if target == "web-wasm" { command.arg("--debug"); }
+    command.output().unwrap()
 }
 
 #[test]
@@ -264,7 +266,7 @@ fn particle_flipbook_build_stages_three_target_closures_and_rejects_bad_frames()
         if target == "web-wasm" {
             let json = fs::read_to_string(output.join("mengine-web-manifest.json")).unwrap();
             let manifest: serde_json::Value = serde_json::from_str(&json).unwrap();
-            assert_eq!(manifest["startup_scene"], scene_path);
+            assert_eq!(manifest["startup_scene"], "assets/Scenes2D/Emit.mscene.bin");
             let files = manifest["files"].as_array().unwrap();
             let page_relative = page.strip_prefix(&payload).unwrap().to_string_lossy().replace('\\', "/");
             for relative in [frame_path, member_path, scatter_path, atlas_path, "assets/Textures/Member.png.meta", "assets/Textures/Scatter.png.meta", "assets/Flipbook.spriteatlas.ron.meta", &page_relative] {

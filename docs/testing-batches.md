@@ -4526,3 +4526,9 @@ CIFU-01 归因：`git diff --numstat af8b921 76af5b2 -- <五个高水位文件>`
 - 运行 `python -B <前置回执目录>/derive_truth.py assets/canvas-font-assets/scripts/fa_truth.json`，33 个几何探针及折行真值通过，退出 0。定宽 85 px 下标准体首选 150×50，宽体首选 180×75。FA-05b 焦点态像素取字形内部，失焦后复核规范探针，避免光标覆盖。
 - 运行 `python -B scripts/prepare-canvas-font-mutations.py --wide-font <前置宽体>/MeTestLatin.ttf`，真实夹具七个隔离状态生成成功，退出 0。基线、FA-04 调序还原、FA-06 字体恢复三者指纹相同，FA-07 只替换字体并保留 Latin GUID 与侧车字节。`python -B scripts/test-canvas-font-mutations.py` 退出 0，固定样本退出 0，七个非法输入各退出 1。`npm run check:asset-meta`、`git diff --cached --check` 均退出 0。
 - 交 `task_47d99a79` 复核夹具。由 `task_4bbc6c87` 固定 Release 后验证字面切换、撤销、缺失恢复、热重导入发布帧和 FA-08 双端像素与独立包。当前风险集中在这些运行时状态转换。[命令、退出码和指纹](../tmp/docs-artifacts/testing-batches/canvas-font-assets/task_dfdcaa33/receipt.json)
+
+## WebGPU CLI 生产导出与浏览器宿主（`subtask_b27c9742`）
+
+- 范围包括 `crates/me-cli/src/{web_build,web_cook,web_manifest,toolchain_check,package_output}.rs`、`crates/me-cli/src/web_host/`、FontPack 与 Sprite 入口，以及 `crates/me-asset/src/sprite_atlas.rs` 的 Web 缓存接线。原生和 Web 图集复用同一套布局与校验，Web 使用独立的 `Library/WebCache` 和未压缩 RGBA8 容器。
+- 定向命令为 `cargo check -p me-cli --tests --locked --message-format=short`，以及设置 `ME_ENGINE_ROOT`、`ME_WASM_BINDGEN_BIN` 后执行 `crew-build -- cargo run --locked -q -p me-cli -- build <FA 工程隔离副本> --target web-wasm --debug --out <site>`。无头 Edge 宿主协议测试 4/4，退出 0，验证 Ready 回执匹配、缺件、等长篡改与已部分暂存后的缺件。三组负例均零呈现帧。[宿主协议回执](../tmp/docs-artifacts/testing-batches/subtask-b27c9742/host-contract.log)
+- 批次待测为固定 Release 生产包、真实 WebGPU 首帧的字体度量与两档尺寸，以及桌面导出定向回归。脚本模块的相对导入与循环依赖经过浏览器原生模块加载，依赖浏览器支持 import-map integrity。已有 Web 输出使用同卷整目录移交和失败回滚，替换过程中存在短暂的目录切换间隔。

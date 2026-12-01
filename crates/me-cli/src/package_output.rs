@@ -7,6 +7,14 @@ use serde::Deserialize;
 use std::{collections::BTreeMap, fs, io::ErrorKind, path::{Path, PathBuf}};
 
 pub(crate) fn stage_package(output: &Path, publish: impl FnOnce(&Path) -> Result<(CookSummary, PathBuf), String>) -> Result<(CookSummary, PathBuf), String> {
+    assemble(output, publish, false)
+}
+
+pub(crate) fn stage_web_package<E: From<String>>(output: &Path, publish: impl FnOnce(&Path) -> Result<(CookSummary, PathBuf), E>) -> Result<(CookSummary, PathBuf), E> {
+    assemble(output, publish, true)
+}
+
+fn assemble<E: From<String>>(output: &Path, publish: impl FnOnce(&Path) -> Result<(CookSummary, PathBuf), E>, replace_web: bool) -> Result<(CookSummary, PathBuf), E> {
     let parent = output.parent().filter(|path| !path.as_os_str().is_empty()).unwrap_or(Path::new("."));
     fs::create_dir_all(parent).map_err(|error| format!("{}: {error}", parent.display()))?;
     let stage = StagingDir::new(parent).map_err(|error| error.to_string())?;
@@ -15,17 +23,73 @@ pub(crate) fn stage_package(output: &Path, publish: impl FnOnce(&Path) -> Result
     let destination = output.join(relative);
     match fs::symlink_metadata(output) {
         Err(error) if error.kind() == ErrorKind::NotFound => stage.publish(output).map_err(|error| error.to_string())?,
-        Err(error) => return Err(format!("{}: {error}", output.display())),
+        Err(error) => return Err(format!("{}: {error}", output.display()).into()),
+        Ok(meta) if meta.is_dir() && !reparse(&meta) && replace_web => replace_web_output(output, parent, relative, stage)?,
         Ok(meta) if meta.is_dir() && !reparse(&meta) => {
             let obsolete = obsolete_fonts(output, stage.path(), relative)?;
             merge_files(stage.path(), output, &manifest)?;
             for path in obsolete { fs::remove_file(&path).map_err(|error| format!("{}: {error}", path.display()))?; }
             fs::rename(&manifest, &destination).map_err(|error| format!("{}: {error}", destination.display()))?;
         }
-        Ok(_) => return Err(format!("{}: expected a regular package output directory", output.display())),
+        Ok(_) => return Err(format!("{}: expected a regular package output directory", output.display()).into()),
     }
     Ok((summary, destination))
 }
+
+// Existing exports are moved aside and restored if the complete staged directory cannot be published.
+fn replace_web_output(output: &Path, parent: &Path, manifest: &Path, stage: StagingDir) -> Result<(), String> {
+    let at_output = |error: std::io::Error| format!("{}: {error}", output.display());
+    if fs::read_dir(output).map_err(at_output)?.next().is_some() {
+        let previous = regular_source(output, manifest)?.ok_or_else(|| format!("{}: expected an empty directory or an existing Web package", output.display()))?;
+        let parsed: PreviousWeb = serde_json::from_slice(&fs::read(&previous).map_err(at_output)?).map_err(|error| format!("{}: {error}", previous.display()))?;
+        if parsed.target != "web-wasm" { return Err(format!("{}: expected a Web package manifest", previous.display())); }
+        let mut files = std::collections::BTreeSet::from([manifest.to_owned(), PathBuf::from("index.html"), PathBuf::from("mengine-web-host.js")]);
+        for entry in parsed.files {
+            files.insert(relative_path(Path::new(&entry.path)).map_err(|error| error.to_string())?);
+        }
+        obsolete_fonts(output, stage.path(), manifest)?;
+        preserve_web_files(output, output, stage.path(), &files)?;
+    }
+    let backup = StagingDir::new(parent).map_err(|error| error.to_string())?;
+    let previous = backup.path().join("previous");
+    fs::rename(output, &previous).map_err(at_output)?;
+    if let Err(error) = stage.publish(output) {
+        if let Err(rollback) = fs::rename(&previous, output) {
+            std::mem::forget(backup); // Preserve the original directory if another writer blocks rollback.
+            return Err(format!("{error}; restore {} to {}: {rollback}", previous.display(), output.display()));
+        }
+        return Err(error.to_string());
+    }
+    Ok(())
+}
+
+fn preserve_web_files(root: &Path, directory: &Path, stage: &Path, files: &std::collections::BTreeSet<PathBuf>) -> Result<(), String> {
+    let at_directory = |error: std::io::Error| format!("{}: {error}", directory.display());
+    for entry in fs::read_dir(directory).map_err(at_directory)? {
+        let path = entry.map_err(at_directory)?.path();
+        let metadata = fs::symlink_metadata(&path).map_err(at_directory)?;
+        if reparse(&metadata) { return Err(format!("{}: package output crosses a reparse point", path.display())); }
+        if metadata.is_dir() {
+            preserve_web_files(root, &path, stage, files)?;
+            continue;
+        }
+        let relative = path.strip_prefix(root).expect("inside the output directory");
+        if files.contains(relative) { continue; }
+        let preserved = stage.join(relative);
+        if !metadata.is_file() || preserved.exists() {
+            return Err(format!("{}: Web package would replace an unrelated output file", path.display()));
+        }
+        fs::create_dir_all(preserved.parent().expect("inside the staging directory")).map_err(at_directory)?;
+        fs::copy(&path, &preserved).map_err(at_directory)?;
+    }
+    Ok(())
+}
+
+#[derive(Deserialize)]
+struct PreviousWeb { target: String, files: Vec<PreviousWebFile> }
+
+#[derive(Deserialize)]
+struct PreviousWebFile { path: String }
 
 #[derive(Deserialize)]
 struct PreviousFonts {
