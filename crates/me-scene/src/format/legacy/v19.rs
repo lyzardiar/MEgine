@@ -21,7 +21,7 @@ use joints::{FixedJointV19, HingeJointV19};
 use me_physics::PhysicsSettings2D;
 use rkyv::{Archive, Deserialize};
 
-mod joints;
+pub(super) mod joints;
 
 #[derive(Archive, Deserialize)]
 struct EntityV19 {
@@ -99,6 +99,8 @@ impl From<EntityV19> for EntityRecord {
             fixed_joint_2d: entity.fixed_joint_2d.map(Into::into),
             hinge_joint_2d: entity.hinge_joint_2d.map(Into::into),
             sprite_skin_2d: None,
+            one_way_platform_2d: None,
+            one_way_platform_2d_source: None,
             snapshot_record_id: None,
         }
     }

@@ -20,7 +20,7 @@ use me_base::Vec3;
 use me_ecs::{LocalTransform, ParentEntity, SiblingIndex, SiblingOrdinal, sibling_sort_key};
 pub use me_ecs::SceneActive;
 pub use me_physics::SceneLayer;
-use me_physics::{Collider2D, PhysicsSettings2D, PhysicsWorld2D, RigidBody2D, SerializedTilemapCollider2D, reset_physics_2d, set_physics_settings_2d};
+use me_physics::{Collider2D, OneWayPlatform2D, PhysicsSettings2D, PhysicsWorld2D, RigidBody2D, SerializedTilemapCollider2D, reset_physics_2d, set_physics_settings_2d};
 use me_render::{Camera3D, DirectionalLight, MeshRenderer, PointLight, SpriteRenderer};
 use me_render::sprite_skin::SpriteSkin2D;
 use me_script::model::{ScriptComponents, ScriptSlot};
@@ -41,6 +41,7 @@ pub use joints_2d::{SerializedFixedJoint2D, SerializedHingeJoint2D};
 pub(crate) use joints_2d::JointComponents;
 mod tilemap;
 mod canvas_group;
+mod one_way;
 mod spawn;
 mod sprite_skin_2d;
 #[cfg(test)]
@@ -76,6 +77,8 @@ mod navigation_tests;
 #[cfg(test)]
 mod physics_tests;
 #[cfg(test)]
+mod one_way_tests;
+#[cfg(test)]
 mod script_tests;
 #[cfg(test)]
 mod tests;
@@ -93,7 +96,7 @@ pub type SerializedUiText = UiText;
 pub type SerializedUiButton = UiButton;
 pub type SerializedRectMask2D = RectMask2D;
 
-pub const SCENE_SCHEMA_VERSION: u32 = 20;
+pub const SCENE_SCHEMA_VERSION: u32 = 21;
 
 #[derive(Component, Clone, Debug, Default, Eq, PartialEq, Serialize, Deserialize)]
 pub struct SceneName(pub String);
@@ -274,6 +277,12 @@ pub struct EntityRecord {
     pub hinge_joint_2d: Option<SerializedHingeJoint2D>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub sprite_skin_2d: Option<SerializedSpriteSkin2D>,
+    #[serde(default, skip_serializing_if = "Option::is_none", serialize_with = "one_way::serialize_platform")]
+    pub one_way_platform_2d: Option<OneWayPlatform2D>,
+    /// Invalid source values retained in memory for Inspector repair and undo.
+    #[serde(skip)]
+    #[rkyv(with = rkyv::with::Skip)]
+    pub one_way_platform_2d_source: Option<OneWayPlatform2D>,
     /// Authored ID for an in-memory snapshot keyed by ECS handles.
     #[doc(hidden)]
     #[serde(skip)]
@@ -470,6 +479,8 @@ fn snapshot_record(world: &World, row: <SceneRecordData as QueryData>::Item<'_, 
         fixed_joint_2d: joints.fixed.map(|joint| SerializedFixedJoint2D::capture(joint, target_id)),
         hinge_joint_2d: joints.hinge.map(|joint| SerializedHingeJoint2D::capture(joint, target_id)),
         sprite_skin_2d: world.get::<SpriteSkin2D>(e).map(SerializedSpriteSkin2D::from),
+        one_way_platform_2d: world.get::<OneWayPlatform2D>(e).copied(),
+        one_way_platform_2d_source: None,
         snapshot_record_id: None,
     };
     if let Some(scripts) = world.get::<ScriptComponents>(e) { record.capture_scripts(scripts, target_id); }

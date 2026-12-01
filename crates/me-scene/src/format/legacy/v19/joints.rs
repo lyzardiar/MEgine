@@ -22,7 +22,7 @@ impl From<BodyBindingV19> for SerializedBodyBinding {
 }
 
 #[derive(Archive, Deserialize)]
-pub(super) struct FixedJointV19 {
+pub(in crate::format::legacy) struct FixedJointV19 {
     enabled: bool,
     connected_body: BodyBindingV19,
     collide_connected: bool,
@@ -53,7 +53,7 @@ struct JointMotorV19 {
 }
 
 #[derive(Archive, Deserialize)]
-pub(super) struct HingeJointV19 {
+pub(in crate::format::legacy) struct HingeJointV19 {
     enabled: bool,
     connected_body: BodyBindingV19,
     collide_connected: bool,

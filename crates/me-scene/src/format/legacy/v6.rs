@@ -162,6 +162,8 @@ impl From<EntityV6> for EntityRecord {
             fixed_joint_2d: None,
             hinge_joint_2d: None,
             sprite_skin_2d: None,
+            one_way_platform_2d: None,
+            one_way_platform_2d_source: None,
             snapshot_record_id: None,
         }
     }

@@ -4000,3 +4000,11 @@ python scripts/verify-physics-2d-joints.py --editor target/release/me-editor.exe
   - **环境阻塞核实**：经 `quser` 与 `Win32_VideoController` 检查，当前宿主仅有单一共享活动控制台会话 `Session 1`（`>administrator console 1 Active`）且仅连接单一活动显示输出（`AMD Radeon RX 6800 XT · 3840×2160`），不具备独立第二交互式桌面会话（前台拉窗注入物理鼠标会抢占用户当前焦点）与双物理显示器混合 DPI 硬件拓扑。
   - **待测项恢复条件**：① **`DESK-UA-DRAG`**（物理鼠标跨面板／Dock 页签拖放、系统焦点切换与中文 IME 切片命名）：待具备独立交互式 Windows 会话及匹配候选 `me-editor.exe` 时执行；② **`DESK-UA-DPI`**（`100% ↔ 125%/150%` 双屏实时拖窗触发 `WindowEvent::ScaleFactorChanged`）：待具备双显示器混合缩放的独立交互式 Windows 会话时，拖动打开 `1:1` 预览与 `Pixel Perfect` `Game` 视口的编辑器窗口跨屏核验实时重算。
 - **批次计数说明**：本条挂接批次 13 条目 `task_f35859b7`（固定候选 `2295bea`），属实现后视觉与交互复验回执，不增加功能测试批次计数（批次 13 已按 **3/3** 结算）。
+
+
+### 单向平台场景归档、事务与 Play 恢复（`subtask_7d59fc86`）
+
+- 修改了 `crates/me-scene/src/format*`、`crates/me-scene/src/canvas_transaction.rs` 和 `crates/me-editor/src/scene_ops*`。归入单向平台与下穿功能，子任务不单独增加批次计数。
+- `cargo test --locked -q -p me-scene one_way` 通过 5 项，覆盖 RON／二进制、Prefab、复制、撤销重做及非法原值修复。`cargo test --locked -q -p me-scene frozen` 通过 21 项。真实 `MSCENE11` 由 `3aa4e86` 写出，`MSCENE18` 由 `213b2a2` 写出，均与对应 RON 对照。
+- 合入 Inspector 接缝后执行 `cargo test --locked -q -p me-editor scene_ops::one_way_tests`，检查临时滑条取消、Pause／Step、Stop 还原未保存内容、选中项与双栈、清空下穿与事件、打开不标脏和保存保留侧车 GUID。
+- 此候选基于 SpriteSkin 集成提交 `d059c32`，冻结 20 并写出 21。v19 使用 `105decf` 的关节归档，v20 使用 `d059c32` 原始写入器生成的 Bend 样例，合入前仍需核对主线实际版本。双端及桌面按单向平台 UE 的 OW／DESK-OW 走查待批次验证。
