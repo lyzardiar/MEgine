@@ -54,6 +54,7 @@ pub fn apply_inspector_slider(id: &str, t: f32, state: &mut EditorState, app: &m
     }
 
     let Some(e) = state.inspected_entity() else { return false };
+    if crate::prefab_input::slider(state, app, e, id, t) { return true; }
     match id {
         "Slider_Metallic" => {
             if let Some(mut m) = app.world.get_mut::<MeshRenderer>(e) {
@@ -281,6 +282,7 @@ pub fn handle_inspector_command(
     }
 
     let Some(e) = state.inspected_entity() else { return false };
+    if crate::prefab_input::command(state, app, e, name) { return true; }
     match name {
         "InspActiveToggle" => {
             let next = !app.world.get::<SceneActive>(e).map(|a| a.0).unwrap_or(true);
@@ -506,6 +508,11 @@ pub fn commit_inspector_number(state: &mut EditorState, app: &mut App) {
         return;
     }
     if matches!(field.as_str(), "UvTile_X" | "UvTile_Y" | "UvOff_X" | "UvOff_Y") {
+        if let Some(e) = state.inspected_entity() && let Some(mesh) = app.world.get::<MeshRenderer>(e) {
+            let initial = [mesh.uv_tiling[0], mesh.uv_tiling[1], mesh.uv_offset[0], mesh.uv_offset[1]];
+            let value = if field.starts_with("UvTile") { val.clamp(0.05, 64.0) } else { val };
+            if crate::prefab_input::uv(state, app, e, &field, initial, value) { return; }
+        }
         if let Some(e) = state.inspected_entity()
             && let Some(mut mr) = app.world.get_mut::<MeshRenderer>(e)
         {
@@ -522,9 +529,7 @@ pub fn commit_inspector_number(state: &mut EditorState, app: &mut App) {
         return;
     }
     let uniform = state.uniform_scale_lock;
-    state.edit_selected_transform(
-        app,
-        |tr| match field.as_str() {
+    let update = |tr: &mut LocalTransform| match field.as_str() {
             "Pos_X" => tr.translation[0] = val,
             "Pos_Y" => tr.translation[1] = val,
             "Pos_Z" => tr.translation[2] = val,
@@ -535,7 +540,13 @@ pub fn commit_inspector_number(state: &mut EditorState, app: &mut App) {
             "Scale_Y" => { let v = val.max(0.01); if uniform { tr.scale = [v; 3]; } else { tr.scale[1] = v; } }
             "Scale_Z" => { let v = val.max(0.01); if uniform { tr.scale = [v; 3]; } else { tr.scale[2] = v; } }
             _ => {}
-        },
-        "edit_transform_num",
-    );
+    };
+    if let Some(entity) = state.inspected_entity().filter(|owner| Some(*owner) != state.selected && app.world.get::<me_scene::PrefabInstanceNode>(*owner).is_some())
+        && let Some(mut transform) = app.world.get::<LocalTransform>(entity).copied()
+    {
+        update(&mut transform);
+        crate::prefab_input::commit_transform(state, app, entity, transform, "edit_transform_num");
+    } else {
+        state.edit_selected_transform(app, update, "edit_transform_num");
+    }
 }

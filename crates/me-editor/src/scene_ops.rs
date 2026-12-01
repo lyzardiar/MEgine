@@ -59,6 +59,8 @@ impl EditorState {
     }
 
     pub(crate) fn enter_play_mode_with(&mut self, app: &mut App, start_scripts: impl FnOnce(&mut Self, &mut App, me_script::ScriptSessionOptions) -> Result<(), me_script::ScriptSessionStartError>) -> f64 {
+        crate::prefab_input::finish(app, self, false);
+        crate::color_picker::cancel_linked_color_drag(app, self);
         if self.is_playing { return 0.0; }
         crate::physics_2d::joints_gizmo::finish(self, app, false);
         crate::inspector_canvas_control_actions::cancel_range_previews(self, app);
@@ -231,12 +233,15 @@ impl EditorState {
     }
 
     pub fn commit_tx(&mut self, app: &mut App, batch: TransactionBatch) -> Option<Vec<Entity>> {
+        if self.is_playing && batch.ops.iter().any(|op| matches!(op, SceneOp::RevertPrefabField { .. } | SceneOp::RevertPrefabComponent { .. }
+            | SceneOp::RevertPrefabInstance { .. } | SceneOp::RevertPrefabInstanceWithOrigin { .. } | SceneOp::UnpackPrefabInstance { .. })) { return None; }
         crate::physics_2d::joints_gizmo::finish(self, app, false);
         let label = batch.label.clone();
         let mut log = app.world.remove_resource::<TransactionLog>()?;
         let res = log.apply(&mut app.world, batch);
         app.world.insert_resource(log);
         match res {
+            Ok((tx_id, spawned)) if tx_id == me_scene::transaction::NOOP_TRANSACTION_ID => Some(spawned),
             Ok((tx_id, spawned)) => {
                 self.scene_dirty = true;
                 self.sync_after_scene_edit(app);
@@ -251,6 +256,7 @@ impl EditorState {
     }
 
     pub fn undo(&mut self, app: &mut App) -> Option<String> {
+        if crate::prefab_input::finish(app, self, false) { return None; }
         if crate::physics_2d::joints_gizmo::finish(self, app, false) { return None; }
         if crate::inspector_canvas_control_actions::cancel_range_previews(self, app) { return None; }
         if self.tile_brush.cancel("Undo") { return None; }
@@ -274,6 +280,7 @@ impl EditorState {
     }
 
     pub fn redo(&mut self, app: &mut App) -> Option<String> {
+        if crate::prefab_input::finish(app, self, false) { return None; }
         if crate::physics_2d::joints_gizmo::finish(self, app, false) { return None; }
         if crate::inspector_canvas_control_actions::cancel_range_previews(self, app) { return None; }
         self.tile_brush.clear_feedback();

@@ -127,6 +127,8 @@ impl EditorState {
     }
 
     pub(crate) fn warn_scene_replacement(&mut self, app: &mut App) {
+        crate::prefab_input::finish(app, self, false);
+        crate::color_picker::cancel_linked_color_drag(app, self);
         crate::physics_2d::joints_gizmo::finish(self, app, false);
         self.close_frame_debugger(Some("Scene changed"));
         if self.scene_dirty {

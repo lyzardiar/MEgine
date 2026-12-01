@@ -13,6 +13,9 @@ mod lighting_transaction;
 #[cfg(test)]
 #[path = "lighting_transaction_tests.rs"]
 mod lighting_2d_transaction_tests;
+#[path = "prefab_transaction.rs"]
+mod prefab_transaction;
+pub use prefab_transaction::{preview_live_prefab_field, read_live_prefab_field};
 #[path = "removed_entity.rs"]
 mod removed_entity;
 #[path = "scene_copy.rs"]
@@ -56,6 +59,16 @@ pub enum TxError {
     UnknownEntity(u64),
     #[error("invalid Prefab instance root for entity {0}")]
     InvalidPrefabRoot(u64),
+    #[error("cannot delete Prefab child member {0}")]
+    CannotDeletePrefabChildMember(u64),
+    #[error("Prefab topology is locked for child member {0}")]
+    PrefabTopologyLocked(u64),
+    #[error("Prefab source is unavailable for entity {0}")]
+    PrefabSourceUnavailable(u64),
+    #[error("invalid Prefab component {0}")]
+    InvalidPrefabComponent(String),
+    #[error(transparent)]
+    PrefabField(#[from] crate::prefab_diff::PrefabDiffError),
     #[error("parent cycle or self-parenting detected on entity {0}")]
     InvalidParent(u64),
     #[error("2D creation parent must refer to an earlier entry")]
@@ -112,6 +125,13 @@ pub enum SceneOp {
     PasteSubtree { subtree: Box<SceneSubtree>, parent: Option<Entity>, root_offset: [f32; 3] },
     #[serde(skip)]
     SetPrefabLinks(Vec<(Entity, crate::PrefabInstanceNode)>),
+    #[serde(skip)]
+    SetPrefabField { entity_bits: u64, field_key: String, value: Option<crate::prefab_diff::PrefabFieldValue> },
+    RevertPrefabField { entity_bits: u64, field_key: String },
+    RevertPrefabComponent { entity_bits: u64, component_key: String },
+    RevertPrefabInstance { instance_root_bits: u64 },
+    RevertPrefabInstanceWithOrigin { instance_root_bits: u64 },
+    UnpackPrefabInstance { instance_root_bits: u64 },
     #[serde(skip)]
     SpawnGltfModel { name: String, mesh: MeshRenderer, skin: Option<Box<crate::SerializedSkinnedMesh3D>>, parent: Option<Entity>, triangle_count: usize },
     SetSkinnedMesh3D { entity_bits: u64, binding: Box<crate::SerializedSkinnedMesh3D> },
@@ -192,6 +212,9 @@ enum InverseOp {
     Noop,
     DespawnCanvas(Vec<Entity>),
     RestorePrefabLinks(Vec<(Entity, Option<crate::PrefabInstanceNode>)>),
+    RestorePrefabOverrides(Entity, std::collections::BTreeSet<String>),
+    RestorePrefabNode(Box<prefab_transaction::PrefabNodeSnapshot>),
+    RestorePrefabInstance(Box<prefab_transaction::PrefabInstanceBefore>),
     RestoreParticle(Entity, Option<Box<me_vfx::ParticleSystem2D>>),
     RestoreCanvasComponent(Entity, Box<CanvasComponentEdit>, canvas_transaction::AddedDependency),
     RestoreControlBinding(Entity, CanvasBindingSlot, RuntimeCanvasEntityBinding),
@@ -204,7 +227,7 @@ enum InverseOp {
     RestoreName(Entity, String),
     RestoreTransform(Entity, LocalTransform),
     RestoreParent(Entity, Option<Entity>),
-    RestoreMesh(Entity, MeshRenderer),
+    RestoreMesh(Entity, Option<MeshRenderer>),
     RestoreSkinBinding(Entity, Box<me_render::SkinnedMesh3D>),
     RestoreAnimatorMotion3D(Entity, String, String),
     RestorePhysicsSettings2D(PhysicsSettings2D),
@@ -220,6 +243,7 @@ pub struct CommittedTransaction {
     pub spawned_entities: Vec<Entity>,
     spawned_record_ids: Vec<Option<SceneRecordId>>,
     forward_ops: Vec<SceneOp>,
+    prefab_replay: Vec<Option<prefab_transaction::PrefabReplay>>,
     inverse_ops: Vec<InverseOp>,
 }
 
@@ -276,7 +300,9 @@ impl TransactionLog {
         let mut particle_presence = HashMap::new();
         let mut preview = batch.ops.iter().any(is_tile_patch).then(|| PatchPreview::forward(world, &batch.ops, false));
         let mut lighting = LightingDryRun::default();
+        let mut unpacked = std::collections::HashSet::new();
         for op in &batch.ops {
+            if let Err(error) = prefab_transaction::validate_topology(world, op, &unpacked) { errors.push(error.to_string()); }
             if let Some(preview) = &mut preview {
                 match preview.step(op) {
                     Ok(changed) => mutations += usize::from(changed),
@@ -355,8 +381,18 @@ impl TransactionLog {
                     mutations += links.len();
                     if let Err(err) = crate::prefab_instance::validate_live_links(world, links) { errors.push(err.to_string()); }
                 }
+                SceneOp::SetPrefabField { .. } | SceneOp::RevertPrefabField { .. } | SceneOp::RevertPrefabComponent { .. }
+                | SceneOp::RevertPrefabInstance { .. } | SceneOp::RevertPrefabInstanceWithOrigin { .. } | SceneOp::UnpackPrefabInstance { .. } => {
+                    mutations += 1;
+                    match prefab_transaction::validate_command(world, op) {
+                        Ok(()) => if let SceneOp::UnpackPrefabInstance { instance_root_bits } = op {
+                            unpacked.insert(Entity::from_bits(*instance_root_bits));
+                        },
+                        Err(error) => errors.push(error.to_string()),
+                    }
+                }
                 SceneOp::Despawn { entity_bits } => {
-                    despawns += 1;
+                    despawns += prefab_transaction::despawn_count(world, *entity_bits, &unpacked);
                     lighting.despawn(Entity::from_bits(*entity_bits));
                     if world.get_entity(Entity::from_bits(*entity_bits)).is_err() {
                         errors.push(format!("unknown entity {entity_bits}"));
@@ -442,14 +478,16 @@ impl TransactionLog {
         world: &mut World,
         mut batch: TransactionBatch,
     ) -> Result<(u64, Vec<Entity>), TxError> {
+        prefab_transaction::preflight_topology(world, &batch.ops)?;
         preflight_mixed_patches(world, &batch.ops, false)?;
         let mut inverse_ops = Vec::with_capacity(batch.ops.len());
         let mut spawned_entities = Vec::new();
         let mut effects = PatchEffects::new(batch.ops.len(), false);
 
+        let mut prefab_replay = Vec::with_capacity(batch.ops.len());
         for op in &batch.ops {
-            match apply_single_op(world, op, &mut spawned_entities, &mut effects) {
-                Ok(inv) => inverse_ops.push(inv),
+            match prefab_transaction::apply_tracked(world, op, &mut spawned_entities, &mut effects, &mut inverse_ops) {
+                Ok(replay) => prefab_replay.push(replay),
                 Err(err) => {
                     // Atomic rollback of partially applied ops
                     let remapped = reverse_ops(world, inverse_ops, None);
@@ -466,7 +504,9 @@ impl TransactionLog {
         for op in &mut batch.ops {
             if let SceneOp::PatchTileCells { edits, .. } = op { edits.retain(|edit| edit.before != edit.after); }
         }
-        batch.ops.retain(|op| !matches!(op, SceneOp::PatchTileCells { edits, .. } if edits.is_empty()));
+        let (forward_ops, prefab_replay) = batch.ops.into_iter().zip(prefab_replay).filter(|(op, replay)| {
+            !matches!(replay, Some(prefab_transaction::PrefabReplay::Skip)) && !matches!(op, SceneOp::PatchTileCells { edits, .. } if edits.is_empty())
+        }).unzip();
         let id = self.next_id.max(1);
         self.next_id = id + 1;
         let max_hist = if self.max_history == 0 { 128 } else { self.max_history };
@@ -478,7 +518,8 @@ impl TransactionLog {
             label: batch.label,
             spawned_entities: spawned_entities.clone(),
             spawned_record_ids: Vec::new(),
-            forward_ops: batch.ops,
+            forward_ops,
+            prefab_replay,
             inverse_ops,
         });
         self.redo_stack.clear();
@@ -514,6 +555,7 @@ impl TransactionLog {
 
     pub fn redo(&mut self, world: &mut World) -> Result<String, TxError> {
         let tx = self.redo_stack.last().ok_or(TxError::NothingToRedo)?;
+        prefab_transaction::preflight_topology(world, &tx.forward_ops)?;
         preflight_mixed_patches(world, &tx.forward_ops, true)?;
         let tx = self.redo_stack.pop().ok_or(TxError::NothingToRedo)?;
         let label = tx.label.clone();
@@ -524,9 +566,9 @@ impl TransactionLog {
         let mut spawned = Vec::new();
         let mut inverse_ops = Vec::with_capacity(batch.ops.len());
         let mut effects = PatchEffects::new(batch.ops.len(), true);
-        for op in &batch.ops {
-            match apply_single_op(world, op, &mut spawned, &mut effects) {
-                Ok(inverse) => inverse_ops.push(inverse),
+        for (op, replay) in batch.ops.iter().zip(&tx.prefab_replay) {
+            match prefab_transaction::replay(world, op, replay.as_ref(), &mut spawned, &mut effects, &mut inverse_ops) {
+                Ok(()) => {}
                 Err(err) => {
                     self.redo_stack.push(CommittedTransaction { label: batch.label, forward_ops: batch.ops, ..tx });
                     let remapped = reverse_ops(world, inverse_ops, None);
@@ -549,6 +591,7 @@ impl TransactionLog {
             spawned_entities: spawned,
             spawned_record_ids: Vec::new(),
             forward_ops: batch.ops,
+            prefab_replay: tx.prefab_replay,
             inverse_ops,
         });
         effects.publish(world);
@@ -628,6 +671,16 @@ fn apply_single_op(
             }).collect();
             Ok(InverseOp::RestorePrefabLinks(previous))
         }
+        SceneOp::SetPrefabField { entity_bits, field_key, value } => prefab_transaction::set_field(world, *entity_bits, field_key, value.as_ref()),
+        SceneOp::RevertPrefabField { entity_bits, field_key } | SceneOp::RevertPrefabComponent { entity_bits, component_key: field_key } => {
+            prefab_transaction::validate_command(world, op)?;
+            prefab_transaction::revert_node(world, *entity_bits, field_key, matches!(op, SceneOp::RevertPrefabComponent { .. }))
+        }
+        SceneOp::RevertPrefabInstance { instance_root_bits } | SceneOp::RevertPrefabInstanceWithOrigin { instance_root_bits } => {
+            prefab_transaction::validate_command(world, op)?;
+            prefab_transaction::revert_instance(world, *instance_root_bits, matches!(op, SceneOp::RevertPrefabInstanceWithOrigin { .. }), spawned)
+        }
+        SceneOp::UnpackPrefabInstance { instance_root_bits } => prefab_transaction::unpack(world, *instance_root_bits),
         SceneOp::SpawnParticle2D { local, sibling_index } => Ok(particle_2d_transaction::spawn(world, *local, *sibling_index, spawned)),
         SceneOp::EditParticle2D { entity_bits, edit } => particle_2d_transaction::apply(world, *entity_bits, edit),
         SceneOp::SetCanvasComponent { entity_bits, component } => {
@@ -708,10 +761,7 @@ fn apply_single_op(
             spawned.push(e);
             Ok(InverseOp::DespawnSpawned(e))
         }
-        SceneOp::Despawn { entity_bits } => {
-            let removed = RemovedEntity::remove(world, Entity::from_bits(*entity_bits))?;
-            Ok(InverseOp::RespawnRemoved(Box::new(removed)))
-        }
+        SceneOp::Despawn { entity_bits } => prefab_transaction::despawn(world, entity_from_bits(*entity_bits)?),
         SceneOp::SetName { entity_bits, name } => {
             let e = Entity::from_bits(*entity_bits);
             let Ok(mut em) = world.get_entity_mut(e) else {
@@ -782,8 +832,8 @@ fn apply_single_op(
             let Ok(mut em) = world.get_entity_mut(e) else {
                 return Err(TxError::UnknownEntity(*entity_bits));
             };
-            let prev = em.get::<MeshRenderer>().copied().unwrap_or_default();
-            let mut next = prev;
+            let prev = em.get::<MeshRenderer>().copied();
+            let mut next = prev.unwrap_or_default();
             next.base_color = *base_color;
             if let Some(m) = *metallic {
                 next.metallic = m;
@@ -800,7 +850,12 @@ fn apply_single_op(
 fn reverse_ops(world: &mut World, inverses: impl IntoIterator<Item = InverseOp, IntoIter: DoubleEndedIterator>, mut effects: Option<&mut PatchEffects>) -> HashMap<u64, Entity> {
     let mut remapped = HashMap::new();
     let mut stable_ids = HashMap::new();
-    for mut inverse in inverses.into_iter().rev() {
+    let mut pending: Vec<_> = inverses.into_iter().collect();
+    while let Some(mut inverse) = pending.pop() {
+        if let InverseOp::RestorePrefabInstance(instance) = inverse {
+            pending.extend(instance.operations);
+            continue;
+        }
         inverse.rebind(&remapped, &stable_ids);
         if let InverseOp::PatchTileCells(entity, edits) = inverse {
             if let Some(effects) = &mut effects {
@@ -838,6 +893,11 @@ fn replace_animator_motion(world: &mut World, entity: Entity, state: &str, motio
 fn apply_inverse_op(world: &mut World, inv: InverseOp, rollback: bool) -> Option<(Entity, Entity)> {
     match inv {
         InverseOp::Noop | InverseOp::PatchTileCells(..) => {}
+        InverseOp::RestorePrefabInstance(_) => unreachable!("instance inverses expand in reverse_ops"),
+        InverseOp::RestorePrefabNode(snapshot) => snapshot.restore(world),
+        InverseOp::RestorePrefabOverrides(entity, previous) => {
+            if let Some(mut node) = world.get_mut::<crate::PrefabInstanceNode>(entity) { node.overridden_fields = previous; }
+        }
         InverseOp::RestorePrefabLinks(links) => {
             for (entity, previous) in links.into_iter().rev() {
                 if let Ok(mut owner) = world.get_entity_mut(entity) {
@@ -897,7 +957,7 @@ fn apply_inverse_op(world: &mut World, inv: InverseOp, rollback: bool) -> Option
         }
         InverseOp::RestoreMesh(e, prev) => {
             if let Ok(mut em) = world.get_entity_mut(e) {
-                em.insert(prev);
+                if let Some(mesh) = prev { em.insert(mesh); } else { em.remove::<MeshRenderer>(); }
             }
         }
     }

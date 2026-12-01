@@ -485,7 +485,7 @@ impl EditorInputController {
                         state.focused_input = FocusedInput::InspectorNumber;
                         return;
                     }
-                    commit_transform_drag(state, app, initial, "scrub_transform");
+                    crate::controls_ctx::commit_inspector_transform_drag(state, app, initial);
                 }
                 Some(ActiveDrag::Gizmo(g)) => commit_transform_drag(state, app, g.initial, "gizmo_transform"),
                 Some(ActiveDrag::Mask(drag)) => crate::canvas_clip_gizmos::finish(drag, state, app, true),
@@ -750,6 +750,7 @@ impl EditorInputController {
             state.close_menus();
             state.focus_panel = FocusPanel::Inspector;
             if kind.starts_with("Uv") {
+                crate::prefab_input::begin(state, app);
                 if let Some(mr) = app.world.get::<MeshRenderer>(e) {
                     self.active_drag = Some(ActiveDrag::ScrubUv {
                         kind: kind.to_owned(),
@@ -795,6 +796,7 @@ impl EditorInputController {
             return;
         }
         if name.starts_with("Slider_") && name != "Slider_SliderValue" {
+            crate::prefab_input::begin(state, app);
             let t = ((self.cursor_px[0] - rect.x) / rect.width.max(1.0)).clamp(0.0, 1.0);
             if name.starts_with("Slider_Anim") { crate::inspector_anim2d::begin_controller_drag(state); }
             if name.starts_with("Slider_Color") {

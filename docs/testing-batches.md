@@ -4245,3 +4245,13 @@ try {
 - 定向快检通过。`cargo test --locked -q -p me-scene prefab` 为 21 通过、0 失败，退出码 0。覆盖浮点精确判等及非有限拦截、Tilemap 有效格 GUID 规范化、双实例引用、脚本槽冲突、离线编辑与恢复、根放置、拓扑补齐与附加节点救援、四个 Canvas 填充键单独传播。`cargo check --locked -q -p me-editor --message-format=short`、`python -B scripts/check-arch.py` 与 `git diff --cached --check` 均退出 0。
 - 源重扫调用方在对账后更新运行态源状态，仅链接变化也要同步覆盖集。附加节点旋转矩形按作者分辨率折算，后续用真实布局验证；局部变换组合产生剪切时按场景 TRS 布局分解。
 - 集成后使用同一 Editor／Player 候选运行 T0–T9、PF-00–PF-10 与 CIFU-11。重点核对实时重扫时运行态句柄、事务历史和 Play／Stop 重绑，覆盖差异与局部还原真实控件，验证双分辨率下附加 Canvas 子节点的位姿以及两实例源传播。顺延 MSCENE 时沿主程序的历史格式布局，并同步已合入主线的可作者字段。
+
+
+## Prefab 普通编辑与还原事务（`subtask_eb64bfd6`）
+
+- 候选 `codex/task-d791b644-prefab-transaction` 基于 PREFAB_DIFF `02bfe4d`。`crates/me-scene/src/prefab_transaction.rs` 在普通事务中捕获作者记录，统一判等、跟踪覆盖键并生成逆操作。根放置仍可编辑，同值返回 `NOOP_TRANSACTION_ID`。历史重放使用已生效的值和覆盖集。
+- 下游 Inspector 将 `SceneOp::{RevertPrefabField, RevertPrefabComponent, RevertPrefabInstance, RevertPrefabInstanceWithOrigin, UnpackPrefabInstance}` 交给现有 `EditorState::commit_tx`。字段与组件使用差异层的规范键。默认整还原保留根名称和放置，显式原点项重置名称及局部坐标，保留父项和兄弟序。重做复用初次执行的稳定 ID 拓扑计划，源失效仍可执行历史重做。
+- `crates/me-scene/src/format/prefab_edit.rs` 复用场景物化与 Canvas 绑定解析，将受影响记录写回原有句柄。整树删除前置拦截直接删成员及成员改挂／重排。允许删根并执行成员后序删除，外部附加实体存活并脱离删除的父项，撤销后恢复父项和历史句柄。整实例还原使用源对账救援附加子节点。
+- 原生输入接线在 `crates/me-editor/src/prefab_input.rs`、`scene_ops.rs` 及现有 Inspector／Controls。滑条、UV Scrub、拾色器移动期走预览，松手先恢复基线再统一提交。Escape 与失焦恢复 Prefab 预览，Play 时禁用还原和 Unpack。Canvas 四键沿用差异层的填充分派。
+- 定向快检通过。`cargo test --locked -q -p me-scene prefab` 为 28 通过。相同选项使用 `--lib transaction::` 为 22 通过，使用 `--lib format::` 为 97 通过。三项均 0 失败、退出码 0。`cargo check --locked -q -p me-editor --message-format=short` 与暂存差异检查均退出 0。新增用例覆盖在线／离线编辑、同值零入栈、失败回滚、四键逐项还原、组件三态、实例补齐、原点项、解构、整树删除及刷瓦片后整树撤销。
+- 批次待验仍包含正式 Editor／Player 候选的 T1–T5、PF-03–PF-06、PF-09 与 CIFU-11。用双实例核验同值零入栈、四键逐项还原、组件三态、根放置、连续撤销重做与解构。真实鼠标补验 Gizmo、Rect Tool、数值 Scrub、滑条和拾色器松手／Escape／失焦，核对覆盖徽标同帧更新。实时源重扫、跨 Play／Stop 的正式编辑器流程和 Inspector 还原控件由集成候选验证。

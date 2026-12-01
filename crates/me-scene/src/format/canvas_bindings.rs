@@ -53,6 +53,21 @@ impl ResolvedCanvasBindings {
         if let Some(toggle) = self.toggle { owner.insert(toggle); }
         if let Some(dropdown) = self.dropdown { owner.insert(dropdown); }
     }
+
+    pub(super) fn apply_changes(self, owner: &mut EntityWorldMut<'_>, before: &EntityRecord, after: &EntityRecord) {
+        use super::prefab_edit::put;
+        if before.ui_canvas != after.ui_canvas && let Some((camera, first)) = self.canvas {
+            let mut canvas = owner.get_mut::<UiCanvas>().expect("Canvas updated before bindings");
+            canvas.camera_binding = camera;
+            canvas.first_selected = first;
+        }
+        if before.ui_navigation != after.ui_navigation { put(owner, self.navigation); }
+        if before.ui_scroll_rect != after.ui_scroll_rect { put(owner, self.scroll); }
+        if before.ui_input_field != after.ui_input_field { put(owner, self.input); }
+        if before.ui_slider != after.ui_slider { put(owner, self.slider); }
+        if before.ui_toggle != after.ui_toggle { put(owner, self.toggle); }
+        if before.ui_dropdown != after.ui_dropdown { put(owner, self.dropdown); }
+    }
 }
 
 pub(super) fn upgrade_legacy_button(button: &mut UiButton) {

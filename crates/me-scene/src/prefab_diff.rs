@@ -334,6 +334,27 @@ fn clear_component_fields(keys: &mut BTreeSet<String>, component: &str) {
     keys.retain(|key| !key.strip_prefix(component).is_some_and(|suffix| suffix.starts_with('.')));
 }
 
+pub(crate) fn revert_prefab_records(scene: &mut crate::SceneAsset, registry: &mut crate::PrefabSourceRegistry, root: u64, reset_origin: bool) -> Result<(), PrefabDiffError> {
+    for record in &mut scene.entities {
+        if let Some(link) = &mut record.prefab_link && link.instance_root_id == root {
+            link.overridden_fields.clear();
+            if record.stable_id == root {
+                if reset_origin {
+                    record.translation = [0.0; 3];
+                    if let Some(rect) = &mut record.rect_transform { rect.anchored_position = [0.0; 2]; }
+                } else {
+                    link.overridden_fields.insert("name".into());
+                }
+            }
+        }
+    }
+    reconcile::reconcile_root(scene, registry, root)?;
+    if let Some(link) = scene.entities.iter_mut().find(|record| record.stable_id == root).and_then(|record| record.prefab_link.as_mut()) {
+        link.overridden_fields.remove("name");
+    }
+    Ok(())
+}
+
 /// Copy a single field or component from the source into this instance's ID space.
 pub fn copy_prefab_field(instance: &mut EntityRecord, source: &EntityRecord, source_to_instance: &HashMap<u64, u64>, field: &PrefabFieldId) -> Result<(), PrefabDiffError> {
     let source = project_source(source, source_to_instance);

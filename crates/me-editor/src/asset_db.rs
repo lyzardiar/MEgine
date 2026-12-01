@@ -491,6 +491,8 @@ impl EditorState {
         } else {
             return;
         };
+        let key = if is_normal { "mesh.normal_tex" } else { "mesh.albedo_tex" };
+        if crate::prefab_input::edit(self, app, e, key, &layer_id) { return; }
         if let Some(mut mr) = app.world.get_mut::<MeshRenderer>(e) {
             if is_normal {
                 mr.normal_tex = layer_id;
@@ -552,7 +554,7 @@ impl EditorState {
             }
             if let Some(m) = std::fs::read_to_string(path).ok().and_then(|s| serde_json::from_str::<JsonMmat>(&s).ok()) {
                 if let Some(e) = self.inspected_entity()
-                    && let Some(mut mr) = app.world.get_mut::<MeshRenderer>(e)
+                    && let Some(mut mr) = app.world.get::<MeshRenderer>(e).copied()
                 {
                     if m.base_color[3] > 0.0 {
                         mr.base_color = m.base_color;
@@ -561,6 +563,8 @@ impl EditorState {
                     mr.roughness = m.roughness.clamp(0.04, 1.0);
                     let es = if m.emissive_strength > 0.0 { m.emissive_strength } else { 1.0 };
                     mr.emissive = [m.emissive[0] * es, m.emissive[1] * es, m.emissive[2] * es];
+                    if crate::prefab_input::edit(self, app, e, "mesh", &me_scene::format::SerializedMeshRenderer::from(&mr)) { return; }
+                    app.world.entity_mut(e).insert(mr);
                     self.scene_dirty = true;
                     app.tick_edit_only();
                     self.log("INFO", format!("Applied PBR material '{name}' to selected MeshRenderer"));
@@ -575,7 +579,7 @@ impl EditorState {
             match std::fs::read_to_string(path).ok().and_then(|s| ron::from_str::<MaterialRonAsset>(&s).ok()) {
                 Some(mat) => {
                     if let Some(e) = self.inspected_entity()
-                        && let Some(mut mr) = app.world.get_mut::<MeshRenderer>(e)
+                        && let Some(mut mr) = app.world.get::<MeshRenderer>(e).copied()
                     {
                         mr.base_color = mat.base_color;
                         mr.metallic = mat.metallic;
@@ -584,6 +588,8 @@ impl EditorState {
                         mr.shading_model = mat.shading_model;
                         mr.uv_tiling = mat.uv_tiling;
                         mr.uv_offset = mat.uv_offset;
+                        if crate::prefab_input::edit(self, app, e, "mesh", &me_scene::format::SerializedMeshRenderer::from(&mr)) { return; }
+                        app.world.entity_mut(e).insert(mr);
                         self.scene_dirty = true;
                         app.tick_edit_only();
                         self.log("INFO", format!("Applied material '{name}' to selected MeshRenderer"));

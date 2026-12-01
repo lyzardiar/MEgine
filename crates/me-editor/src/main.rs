@@ -46,6 +46,7 @@ mod headless_urp;
 mod project_startup;
 mod insp_widgets;
 mod inspector_actions;
+mod prefab_input;
 mod inspector_2d;
 mod inspector_particle_2d;
 mod particle_2d_ops;

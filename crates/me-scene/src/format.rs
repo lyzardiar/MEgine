@@ -45,6 +45,8 @@ pub(crate) use joints_2d::JointComponents;
 mod tilemap;
 mod canvas_group;
 mod spawn;
+mod prefab_edit;
+pub(crate) use prefab_edit::{capture_document_record, apply_record_patch, prepare_map_patch};
 mod sprite_skin_2d;
 #[cfg(test)]
 mod sprite_skin_2d_tests;
@@ -165,6 +167,33 @@ pub struct SerializedMeshRenderer {
     pub uv_tiling: [f32; 2],
     #[serde(default)]
     pub uv_offset: [f32; 2],
+}
+
+impl From<&MeshRenderer> for SerializedMeshRenderer {
+    fn from(m: &MeshRenderer) -> Self {
+        Self {
+            mesh_id: m.mesh_id,
+            enabled: m.enabled,
+            base_color: m.base_color,
+            metallic: m.metallic,
+            roughness: m.roughness,
+            emissive: m.emissive,
+            shading_model: m.shading_model,
+            albedo_tex: m.albedo_tex,
+            normal_tex: m.normal_tex,
+            orm_tex: m.orm_tex,
+            emissive_tex: m.emissive_tex,
+            alpha_cutoff: m.alpha_cutoff,
+            double_sided: m.double_sided,
+            transparent: m.transparent,
+            cast_shadows: m.cast_shadows as u8,
+            receive_shadows: m.receive_shadows,
+            dynamic_occlusion: m.dynamic_occlusion,
+            normal_scale: m.normal_scale,
+            uv_tiling: m.uv_tiling,
+            uv_offset: m.uv_offset,
+        }
+    }
 }
 
 #[derive(
@@ -415,27 +444,10 @@ fn snapshot_record(world: &World, row: <SceneRecordData as QueryData>::Item<'_, 
         translation: local.translation,
         rotation: local.rotation,
         scale: local.scale,
-        mesh: mesh.map(|m| SerializedMeshRenderer {
-            mesh_id: if skinned_mesh_3d.is_some() { crate::skinning_3d::UNRESOLVED_MESH } else { m.mesh_id },
-            enabled: m.enabled,
-            base_color: m.base_color,
-            metallic: m.metallic,
-            roughness: m.roughness,
-            emissive: m.emissive,
-            shading_model: m.shading_model,
-            albedo_tex: m.albedo_tex,
-            normal_tex: m.normal_tex,
-            orm_tex: m.orm_tex,
-            emissive_tex: m.emissive_tex,
-            alpha_cutoff: m.alpha_cutoff,
-            double_sided: m.double_sided,
-            transparent: m.transparent,
-            cast_shadows: m.cast_shadows as u8,
-            receive_shadows: m.receive_shadows,
-            dynamic_occlusion: m.dynamic_occlusion,
-            normal_scale: m.normal_scale,
-            uv_tiling: m.uv_tiling,
-            uv_offset: m.uv_offset,
+        mesh: mesh.map(|mesh| {
+            let mut record = SerializedMeshRenderer::from(mesh);
+            if skinned_mesh_3d.is_some() { record.mesh_id = crate::skinning_3d::UNRESOLVED_MESH; }
+            record
         }),
         camera: cam.copied(),
         dir_light: dlight.map(|l| SerializedDirLight {

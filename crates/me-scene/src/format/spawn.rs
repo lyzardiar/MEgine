@@ -63,13 +63,11 @@ pub(super) fn spawn_prepared_records(
     }
     for rec in records {
         let entity = id_map[&rec.stable_id];
-        if let Some(parent) = rec.parent_id.and_then(|id| id_map.get(&id).copied()) {
+        let lookup = |id| id_map.get(&id).copied().or_else(|| external_targets?.get(&id).copied());
+        if let Some(parent) = rec.parent_id.and_then(lookup).filter(|&parent| world.get::<LocalTransform>(parent).is_some()) {
             world.entity_mut(entity).insert(ParentEntity(parent));
         }
-        let resolve_target = |id| id_map.get(&id).copied().or_else(|| {
-            let candidate = *external_targets?.get(&id)?;
-            world.get::<LocalTransform>(candidate).map(|_| candidate)
-        });
+        let resolve_target = |id| lookup(id).filter(|&target| world.get::<LocalTransform>(target).is_some());
         let player = rec.animation_player_2d.as_ref().map(|animation| {
             let mut player = animation.resolve(resolve_target);
             if restoring_snapshot || document_ids.is_some() {
@@ -128,29 +126,10 @@ pub(crate) fn spawn_record(world: &mut World, rec: &EntityRecord, sibling_index:
         ),
         WorldTransform::IDENTITY,
     ));
-    if let Some(m) = &rec.mesh {
-        cmd.insert(MeshRenderer {
-            mesh_id: if rec.skinned_mesh_3d.is_some() { crate::skinning_3d::UNRESOLVED_MESH } else { m.mesh_id },
-            enabled: m.enabled,
-            base_color: m.base_color,
-            metallic: m.metallic,
-            roughness: m.roughness,
-            emissive: m.emissive,
-            shading_model: m.shading_model,
-            albedo_tex: m.albedo_tex,
-            normal_tex: m.normal_tex,
-            orm_tex: m.orm_tex,
-            emissive_tex: m.emissive_tex,
-            alpha_cutoff: m.alpha_cutoff,
-            double_sided: m.double_sided,
-            transparent: m.transparent,
-            cast_shadows: ShadowCastingMode::from_u8(m.cast_shadows),
-            receive_shadows: m.receive_shadows,
-            dynamic_occlusion: m.dynamic_occlusion,
-            normal_scale: m.normal_scale,
-            uv_tiling: m.uv_tiling,
-            uv_offset: m.uv_offset,
-        });
+    if let Some(mesh) = &rec.mesh {
+        let mut mesh = materialize_mesh(mesh);
+        if rec.skinned_mesh_3d.is_some() { mesh.mesh_id = crate::skinning_3d::UNRESOLVED_MESH; }
+        cmd.insert(mesh);
     }
     if let Some(binding) = &rec.skinned_mesh_3d { cmd.insert(me_render::SkinnedMesh3D::from(binding)); }
     if let Some(c) = &rec.camera {
@@ -197,4 +176,29 @@ pub(crate) fn spawn_record(world: &mut World, rec: &EntityRecord, sibling_index:
     if let Some(mask) = rec.ui_rect_mask_2d { cmd.insert(mask); }
     if let Some(group) = rec.ui_canvas_group { cmd.insert(group.normalized()); }
     cmd.id()
+}
+
+pub(super) fn materialize_mesh(m: &super::SerializedMeshRenderer) -> MeshRenderer {
+    MeshRenderer {
+        mesh_id: m.mesh_id,
+        enabled: m.enabled,
+        base_color: m.base_color,
+        metallic: m.metallic,
+        roughness: m.roughness,
+        emissive: m.emissive,
+        shading_model: m.shading_model,
+        albedo_tex: m.albedo_tex,
+        normal_tex: m.normal_tex,
+        orm_tex: m.orm_tex,
+        emissive_tex: m.emissive_tex,
+        alpha_cutoff: m.alpha_cutoff,
+        double_sided: m.double_sided,
+        transparent: m.transparent,
+        cast_shadows: ShadowCastingMode::from_u8(m.cast_shadows),
+        receive_shadows: m.receive_shadows,
+        dynamic_occlusion: m.dynamic_occlusion,
+        normal_scale: m.normal_scale,
+        uv_tiling: m.uv_tiling,
+        uv_offset: m.uv_offset,
+    }
 }

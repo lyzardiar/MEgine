@@ -367,7 +367,12 @@ impl EditorInputController {
     }
 
     fn dismiss_canvas_authoring_escape(&mut self, state: &mut EditorState, app: &mut App) -> bool {
-        if self.cancel_bone_drag(state) { return true; }
+        if crate::prefab_input::finish(app, state, false) || crate::color_picker::cancel_linked_color_drag(app, state) {
+            self.active_drag = None;
+            state.close_menus();
+            return true;
+        }
+        if self.cancel_prefab_transform_drag(state, app) || self.cancel_bone_drag(state) { return true; }
         if crate::physics_2d::joints_gizmo::finish(state, app, false) || self.cancel_canvas_field_drag(state, app) { return true; }
         if crate::canvas_nav_actions::active_pick(state, &app.world).is_some() {
             state.canvas_nav.pick = None;
