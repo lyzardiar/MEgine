@@ -1,9 +1,13 @@
 //! Shared Editor and Player Sprite asset resolution and GPU residency.
 
+#[path = "sprite_normal_assets.rs"]
+pub mod sprite_normal_assets;
+
 use crate::SceneRenderer;
+use sprite_normal_assets::NormalCache;
 use crate::sprite_pass::SpriteTexture;
 pub use crate::sprite_pass::sprite_filter;
-use me_asset::{CookCache, CookedTexture, CookedTextureFormat, SpriteAssetIndex, SpriteAtlasCatalog, SpriteAtlasManifest, SpriteImportSettings, SpriteKey, SpriteRegion, cook_sprite};
+use me_asset::{CookCache, CookedTexture, CookedTextureFormat, SpriteAssetIndex, SpriteAssetSource, SpriteAtlasCatalog, SpriteAtlasManifest, SpriteImportSettings, SpriteKey, SpriteRegion, cook_sprite};
 use me_base::AssetGuid;
 use me_gpu::BindlessTextureTable;
 use std::collections::{HashMap, HashSet};
@@ -97,13 +101,14 @@ pub struct SpriteAssets {
     cache: Option<CookCache>,
     reported: HashSet<String>,
     warnings: Vec<String>,
+    normals: NormalCache,
 }
 
 impl SpriteAssets {
     pub fn open(project: &Path) -> Result<Self, String> {
         let index = SpriteAssetIndex::scan(project).map_err(|err| err.to_string())?;
         let (atlas, warnings) = open_catalog(project, &index);
-        let mut assets = Self { project: project.to_owned(), index, atlas, resident: ResidentTextures::default(), cache: None, reported: HashSet::new(), warnings: Vec::new() };
+        let mut assets = Self { project: project.to_owned(), index, atlas, resident: ResidentTextures::default(), cache: None, reported: HashSet::new(), warnings: Vec::new(), normals: NormalCache::default() };
         for warning in warnings { assets.warn_once(warning); }
         Ok(assets)
     }
@@ -114,6 +119,7 @@ impl SpriteAssets {
         self.index = index;
         self.atlas = atlas;
         self.resident.source_sizes.clear();
+        self.normals.refresh(&mut self.resident);
         self.resident.pages.retain(|&(guid, page), cached| {
             self.atlas.is_current(guid) && self.atlas.manifest(guid).and_then(|manifest| self.atlas.page_path(manifest, page)) == cached.path
                 && cached.path.as_deref().and_then(file_stamp) == cached.modified && cached.texture.is_ok()
@@ -122,7 +128,11 @@ impl SpriteAssets {
         Ok(())
     }
 
-    pub fn take_warnings(&mut self) -> Vec<String> { std::mem::take(&mut self.warnings) }
+    pub fn take_warnings(&mut self) -> Vec<String> {
+        let mut warnings = std::mem::take(&mut self.warnings);
+        self.normals.drain_warnings(&mut warnings);
+        warnings
+    }
 
     // TileAssets emits the location-aware version of this Console warning.
     pub(crate) fn take_tile_fallback(&mut self, sampling: &SpriteSampling) {
@@ -152,7 +162,7 @@ impl SpriteAssets {
         self.source_region(reference).map(|(key, _, _)| key)
     }
 
-    fn source_region(&mut self, reference: &SpriteReference) -> Result<(SpriteKey, SpriteRegion, &str), String> {
+    fn source_region(&mut self, reference: &SpriteReference) -> Result<(SpriteKey, SpriteRegion, &SpriteAssetSource), String> {
         let source = self.index.resolve(reference.guid, &reference.path).map_err(|err| err.to_string())?;
         let key = SpriteKey { guid: source.meta.guid, slice_id: reference.slice_id };
         let size = if let Some(&size) = self.resident.source_sizes.get(&key.guid) { size } else {
@@ -161,7 +171,7 @@ impl SpriteAssets {
             size
         };
         let region = source.meta.sprite.region(size, key.slice_id).map_err(|err| format!("Sprite {}: {err}", source.relative))?;
-        Ok((key, region, &source.relative))
+        Ok((key, region, source))
     }
 
     /// Validate the source identity and slice first. A usable atlas page can then replace its sample.
@@ -182,11 +192,27 @@ impl SpriteAssets {
 
     /// Resolve a Sprite and report the actual source or atlas sampling path.
     pub fn resolve_with_sampling(&mut self, renderer: &mut SceneRenderer, reference: &SpriteReference) -> Result<(LoadedSprite, SpriteSampling), String> {
-        let (key, region, relative) = self.source_region(reference)?;
-        if !reference.path.is_empty() && relative != reference.path.replace('\\', "/") {
+        let (key, region, source) = match self.source_region(reference) {
+            Ok(resolved) => resolved,
+            Err(error) => {
+                if let Some(guid) = reference.guid.or_else(|| self.index.resolve(None, &reference.path).ok().map(|source| source.meta.guid)) {
+                    self.normals.record_albedo(SpriteKey { guid, slice_id: reference.slice_id }, false);
+                }
+                return Err(error);
+            }
+        };
+        let paired = !source.meta.sprite.is_normal_unpaired();
+        let relative = &source.relative;
+        if !reference.path.is_empty() && *relative != reference.path.replace('\\', "/") {
             let message = format!("Sprite {key:?} moved from {} to {relative}", reference.path);
             self.warn_once(message);
         }
+        let result = self.resolve_color_sample(renderer, reference, key, region);
+        if paired { self.normals.record_albedo(key, result.is_ok()); }
+        result
+    }
+
+    fn resolve_color_sample(&mut self, renderer: &mut SceneRenderer, reference: &SpriteReference, key: SpriteKey, region: SpriteRegion) -> Result<(LoadedSprite, SpriteSampling), String> {
         let fallback = if let Some((manifest, entry)) = self.atlas.lookup(key) {
             let rect = entry.content_rect_px;
             let atlas = AtlasSample::from_manifest(&self.atlas, manifest, entry.page_index);
@@ -206,20 +232,7 @@ impl SpriteAssets {
         };
 
         let source = self.index.resolve(reference.guid, &reference.path).map_err(|err| err.to_string())?;
-        let stamp = file_stamp(&source.path);
-        let srgb = source.meta.sprite.srgb;
-        let image = if let Some(resident) = self.resident.sources.get(&key.guid)
-            && resident.path == source.path && resident.stamp == stamp && resident.srgb == srgb
-        {
-            resident.image
-        } else {
-            let cooked = cook_source(&self.project, &mut self.cache, &source.path, &source.meta.sprite)?;
-            let prev = self.resident.source_slots.get(&key.guid).copied();
-            let image = renderer.upload_sprite_page(prev, &cooked)?;
-            self.resident.source_slots.insert(key.guid, image.texture);
-            self.resident.sources.insert(key.guid, ResidentSource { path: source.path.clone(), stamp, srgb, image });
-            image
-        };
+        let image = self.resident.load_source(&self.project, &mut self.cache, source, renderer, None)?;
         let rect = region.rect_px;
         let [x, y, w, h] = rect;
         let [width, height] = image.size;
@@ -239,6 +252,30 @@ impl SpriteAssets {
     pub fn preview_page(&mut self, renderer: &mut SceneRenderer, atlas_guid: AssetGuid, page_index: u32) -> Result<AtlasPageTexture, String> {
         let manifest = self.atlas.manifest(atlas_guid).ok_or_else(|| format!("Sprite atlas {atlas_guid} has no current bake"))?;
         load_page(&self.atlas, manifest, page_index, &mut self.resident, renderer)
+    }
+}
+
+impl ResidentTextures {
+    fn load_source(&mut self, project: &Path, cache: &mut Option<CookCache>, source: &SpriteAssetSource, renderer: &mut SceneRenderer, linear_size: Option<[u32; 2]>) -> Result<AtlasPageTexture, String> {
+        let guid = source.meta.guid;
+        let stamp = file_stamp(&source.path);
+        let srgb = source.meta.sprite.srgb;
+        if let Some(resident) = self.sources.get(&guid)
+            && resident.path == source.path && resident.stamp == stamp && resident.srgb == srgb
+            && linear_size.is_none_or(|size| !srgb && resident.image.size == size)
+        {
+            return Ok(resident.image);
+        }
+        let cooked = cook_source(project, cache, &source.path, &source.meta.sprite)?;
+        if let Some(size) = linear_size
+            && (cooked.format != CookedTextureFormat::Rgba8Unorm || [cooked.width, cooked.height] != size)
+        {
+            return Err(format!("Sprite {} changed format or dimensions while loading the normal map", source.relative));
+        }
+        let image = renderer.upload_sprite_page(self.source_slots.get(&guid).copied(), &cooked)?;
+        self.source_slots.insert(guid, image.texture);
+        self.sources.insert(guid, ResidentSource { path: source.path.clone(), stamp, srgb, image });
+        Ok(image)
     }
 }
 
