@@ -4466,3 +4466,9 @@ CIFU-01 归因：`git diff --numstat af8b921 76af5b2 -- <五个高水位文件>`
 - PowerShell AST、RON 字段读取、扩展路径显示过滤及 UI 回执解析通过。回执解析使用 10 项齐全与缺项两组输入。首轮 target/debug 的 engine add 比对到不同构建 ID，退出 4，驱动退出 1，隔离目录与硬链接已清理。[身份拒绝回执](../tmp/docs-artifacts/testing-batches/hub-project-cache/c1967c784d734f1e8fc3c40667a3ce8b/receipt.ron)
 - 用 `pwsh -NoProfile -File scripts/verify-hub-project-cache.ps1 -BinDir target/debug -FixtureOnly` 运行预建程序，退出 0。Hub 建立 5 个隔离工程，真实 CLI 烘焙得到 327 UTF-16 单元的中文工程根、507 单元的最深图集页。434 单元只读文件和 Junction 的清理探针通过，外部诱饵、宿主 .mengine 与候选程序指纹一致。回执状态为 FixtureOnly，18 个 HC／HCU 用例均为 NotRun。[冒烟回执](../tmp/docs-artifacts/testing-batches/hub-project-cache/6ca387f73300427dbbed6cbf850893f7/receipt.ron) · [操作与文件指纹](../tmp/docs-artifacts/testing-batches/hub-project-cache/6ca387f73300427dbbed6cbf850893f7/hub-cache-verify.log)
 - 正式矩阵待 task_8bfe1bd6 接通缓存命令及逐项 UI 回执，再由 task_34e6c02b 使用固定四程序 Release 执行。原生桌面 HCU-DESK-01 留 task_a11ee928。夹具工作随 Hub 功能计数。
+
+## WAV／OGG 资产准入与有界 Cook（`subtask_3fdf553e`）
+
+- `crates/me-asset/src/{meta,audio_index,server}.rs` 与 `crates/me-asset/src/cooker/audio{.rs,/}` 接入版本 2 侧车、音频准入、三种驻留载荷、MECOOK02 和按 GUID 挂载。开发及短音频发布包使用 `Library/Cache/audio-index/<guid>.key` 指向内容分片，长流发布包使用 `Library/AudioStreams/<guid>.mcook`。双端可将返回的 `header`、`path` 和 `payload_offset` 传给 `AudioFileClip::new`。载荷保留原始 Ogg 字节，页长、包长和起始头范围与 `cd22abe` 播放器限额对齐。
+- 本次执行 `cargo test --locked --offline -q -p me-asset --lib cooker::audio::tests -- --nocapture`，10 项通过、0 失败。AI-01～11 覆盖四种 WAV、单流 Vorbis、非法输入零产物、首次默认、GUID 和侧车逐字节保留、混缩、偏移 44 对齐与 GUID 挂载。原创 64 秒 Ogg 的 3,072,000 帧生成 64 个定位项，峰值为 -2.7845 dBFS。挂载读取 1,668 字节信封与音频头，读取载荷为 0 字节，载荷大小为 214,812 字节。本地回执位于 `tmp/docs-artifacts/testing-batches/audio-asset-subtask-3fdf553e/receipt.ron`。
+- 待 `task_9665605b` 接通 CLI、Editor 和 Player，随后按固定候选批次验证实际分块播放、场景切换释放句柄、Windows 发布目录和 AUD-01～12。单包定向结果覆盖资产层。

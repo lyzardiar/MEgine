@@ -10,7 +10,9 @@
 //!   atomically without stalling the main frame loop.
 
 mod animation_index;
+mod audio_index;
 pub use animation_index::AnimationAssetIndex;
+pub use audio_index::{AudioAssetIndex, AudioAssetSource, audio_stream_path, resolve_audio_backing};
 
 pub mod cooker;
 mod file;
@@ -33,6 +35,9 @@ pub use cooker::{
     CookedTextureFormat, CookedVertex, MipSlice,
 };
 pub use material::{AlphaMode, MaterialAsset, ShadingModel};
+pub use cooker::audio::{AUDIO_SEEK_CHUNK_FRAMES, AudioClipHeader, AudioImportError, AudioPayloadCompression, AudioPayloadEncoding,
+    AudioProbe, AudioSeekPoint, AudioSourceFormat, CookedAudioClip, cook_audio, import_audio, load_cooked_audio_header, probe_audio_file};
+pub use meta::{AudioImportSettings, AudioLoadType};
 pub use meta::{AssetDatabase, AssetMeta, ImporterKind, SpriteFilterMode, SpriteImportSettings, SpriteMode, SpriteRegion, SpriteSlice, TextureImportSettings};
 pub use rule_tile::{NeighborCondition, QuadTransform2D, RULE_NEIGHBOR_OFFSETS, RuleSymmetry, RuleTileAsset, RuleTileAssetSource, RuleTileMatch, RuleTileNeighbor, RuleTileShadow, RuleTileSpriteDependency, RuleTileSpriteRef, TilingRule};
 pub use script_index::{ScriptAssetIndex, is_script_asset};
@@ -44,6 +49,8 @@ pub use tile::{ResolvedRuleTile, ResolvedTile, ResolvedTileAsset, ResolvedTileSp
 
 #[derive(Debug, thiserror::Error)]
 pub enum AssetError {
+    #[error(transparent)]
+    AudioImport(#[from] AudioImportError),
     #[error("io error: {0}")]
     Io(#[from] std::io::Error),
     #[error("vfs error: {0}")]

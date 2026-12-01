@@ -29,6 +29,40 @@ pub enum ImporterKind {
 
 pub(crate) const ASSET_META_SCHEMA_VERSION: u32 = 2;
 
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq, Hash, Serialize, Deserialize, rkyv::Archive, rkyv::Serialize, rkyv::Deserialize)]
+#[rkyv(compare(PartialEq), derive(Debug))]
+pub enum AudioLoadType {
+    #[default]
+    DecompressOnLoad,
+    CompressedInMemory,
+    Streaming,
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct AudioImportSettings {
+    pub load_type: AudioLoadType,
+    pub force_to_mono: bool,
+    pub preload_audio_data: bool,
+}
+
+impl Default for AudioImportSettings {
+    fn default() -> Self { Self { load_type: AudioLoadType::DecompressOnLoad, force_to_mono: false, preload_audio_data: true } }
+}
+
+impl AudioImportSettings {
+    pub fn is_default(&self) -> bool { *self == Self::default() }
+
+    pub fn for_source(total_frames: u64, sample_rate_hz: u32) -> Self {
+        let load_type = if total_frames <= 1_048_576 / 8 || total_frames <= u64::from(sample_rate_hz) * 5 {
+            AudioLoadType::DecompressOnLoad
+        } else {
+            AudioLoadType::Streaming
+        };
+        Self { load_type, ..Self::default() }
+    }
+}
+
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize)]
 pub struct TextureImportSettings {
     pub srgb: bool,
@@ -211,6 +245,8 @@ pub struct AssetMeta {
     pub texture: TextureImportSettings,
     #[serde(default, skip_serializing_if = "SpriteImportSettings::is_default")]
     pub sprite: SpriteImportSettings,
+    #[serde(default, skip_serializing_if = "AudioImportSettings::is_default")]
+    pub audio: AudioImportSettings,
 }
 
 impl AssetMeta {
@@ -226,6 +262,7 @@ impl AssetMeta {
             importer,
             texture,
             sprite: SpriteImportSettings::default(),
+            audio: AudioImportSettings::default(),
         }
     }
 

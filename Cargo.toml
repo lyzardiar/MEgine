@@ -91,6 +91,7 @@ rquickjs           = { version = "0.15.0", features = ["array-buffer"] }
 rapier3d           = "0.36.1"
 rapier2d           = "0.36.1"
 kira               = { version = "0.12.6", default-features = false, features = ["cpal"] }
+symphonia          = { version = "0.6.0", default-features = false, features = ["pcm", "wav", "ogg", "vorbis"] }
 
 [profile.release]
 lto = "thin"
