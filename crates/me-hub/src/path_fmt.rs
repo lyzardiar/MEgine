@@ -7,6 +7,16 @@ pub fn text_width(text: &str, size: f32) -> f32 {
 }
 
 pub fn display_path(path: &Path) -> String { clean_error_text(&path.to_string_lossy()) }
+
+pub fn format_byte_size(bytes: u64) -> String {
+    const KB: u64 = 1024;
+    const MB: u64 = KB * 1024;
+    const GB: u64 = MB * 1024;
+    if bytes < KB { format!("{bytes} B") }
+    else if bytes < MB { format!("{:.1} KB", bytes as f64 / KB as f64) }
+    else if bytes < GB { format!("{:.1} MB", bytes as f64 / MB as f64) }
+    else { format!("{:.2} GB", bytes as f64 / GB as f64) }
+}
 pub fn clean_error_text(text: &str) -> String {
     let mut parts = text.split(r"\\?\");
     let mut clean = parts.next().unwrap_or_default().to_owned();

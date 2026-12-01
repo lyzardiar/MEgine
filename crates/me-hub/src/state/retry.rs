@@ -50,7 +50,7 @@ impl State {
     }
 
     pub fn start(&mut self, mut request: Request) {
-        if !self.active.insert(request.root.clone()) { return; }
+        if self.cache.is_running(&request.root) || !self.active.insert(request.root.clone()) { return; }
         let root = request.root.clone();
         self.queued_retries.remove(&root);
         self.diagnostics.remove(&root);

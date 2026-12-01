@@ -20,8 +20,8 @@ pub enum CacheBadgeState { ReadyNonEmpty, EmptyZero, LockedInUse, QuarantinePend
 pub enum RecoverAction { Rollback, Purge }
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Deserialize, Serialize)]
 pub enum CleanOutcome { Cleaned, AlreadyEmpty }
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum CacheProgress { Preflight, Quarantining, Cooking, Verifying, Committing, Restoring }
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum CacheProgress { Preflight, Quarantining, Cooking, Verifying, Committing, Restoring, Logs(PathBuf) }
 
 #[derive(Clone, Debug, PartialEq, Eq, Deserialize, Serialize)]
 pub struct CacheCleanReport {
@@ -254,6 +254,7 @@ pub fn execute_rebuild(store: &Store, path: &Path, engine: Option<&Path>, clear_
     let (install, executable) = install::select(store, &project, engine, Role::Cli)?;
     let id = unique_id()?;
     let (log_dir, stdout, stderr) = open_logs(store, &project.root, &id)?;
+    progress(CacheProgress::Logs(log_dir.clone()));
     blocked(&inspect_resolved_cache(&project.root))?;
     if cancel.load(Ordering::Acquire) { return Err(ProjectError::new("RebuildCancelled", "cancelled before isolating the cache")); }
     let mut tx = Transaction::begin(project.root, id, CacheTxMode::Rebuild, clear_readonly, Some(display(&log_dir)), &progress)?;

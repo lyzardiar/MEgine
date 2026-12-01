@@ -68,6 +68,13 @@ impl Layout {
         }
         None
     }
+
+    pub fn hover(&self, x: f32, y: f32) -> Option<String> {
+        if self.tree.hit_test(x, y).and_then(|id| self.tree.get(id)).is_some_and(|node| node.name == "HubCacheBadge") {
+            return Some("HubCacheBadge".into());
+        }
+        self.hit(x, y)
+    }
 }
 
 pub struct Ui<'a> {
@@ -151,11 +158,13 @@ fn status_hint(state: &State, id: &str) -> Option<String> {
         "Nav_Installs" => format!("Navigation · Engine Installs ({} registered)", snapshot.catalog.engines.len()),
         "Nav_ScanDirs" => format!("Navigation · Scan Folders ({} configured)", snapshot.catalog.scan_dirs.len()),
         "HubRefreshBtn" => "Action · Refresh Projects, Installs & Scan Folders (F5)".into(),
+        "HubCacheBadge" => crate::cache_view::status_hint(state, state.selected_row()?),
         _ => {
             let (kind, index) = id.rsplit_once('_')?;
-            if !matches!(kind, "ProjRow" | "ProjQuick" | "ProjMenu") { return None; }
+            if !matches!(kind, "ProjRow" | "ProjQuick" | "ProjMenu" | "ProjMenuCache") { return None; }
             let (_, row) = state.visible_rows().nth(index.parse().ok()?)?;
-            format!("{} · {} · {}", row.entry.name, projects_view::status(state, row).0, path_fmt::display_path(&row.entry.root))
+            if kind == "ProjMenuCache" { crate::cache_view::status_hint(state, row) }
+            else { format!("{} · {} · {}", row.entry.name, projects_view::status(state, row).0, path_fmt::display_path(&row.entry.root)) }
         }
     })
 }

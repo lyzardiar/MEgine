@@ -172,7 +172,7 @@ mod input_tests {
             }
             let max = first.detail_scroll.as_ref().unwrap().max_offset;
             assert!(max > 4);
-            let ids = ["HubProjEnginePickBtn", "HubProjectEngine_0", "HubProjectEngine_1", "HubSceneOverridePickBtn", "HubRevealBtn", "HubRemoveRecordBtn"];
+            let ids = ["HubProjEnginePickBtn", "HubProjectEngine_0", "HubProjectEngine_1", "HubSceneOverridePickBtn", "HubCacheRescanBtn", "HubRevealBtn", "HubRemoveRecordBtn"];
             let mut seen = std::collections::HashSet::new();
             for _ in 0..=max {
                 let layout = build(&state);
@@ -243,7 +243,7 @@ mod input_tests {
         let row = node(&layout, "ProjRow_0").unwrap().computed_rect;
         assert_eq!(menu.height, 42.0);
         assert_eq!(menu.x + menu.width, row.x + row.width);
-        for id in ["ProjMenuPlayer_0", "ProjMenuReveal_0", "ProjMenuRemove_0"] {
+        for id in ["ProjMenuPlayer_0", "ProjMenuCache_0", "ProjMenuReveal_0", "ProjMenuRemove_0"] {
             assert!(hit(&layout, id));
             input::key(&mut state, &layout, &Key::Named(NamedKey::Tab), ModifiersState::empty(), None);
             assert_eq!(state.focus, id);

@@ -4479,3 +4479,12 @@ CIFU-01 归因：`git diff --numstat af8b921 76af5b2 -- <五个高水位文件>`
 
 - 定向检查使用 `cargo test -p me-project --lib startup_activity_survives_ready_for_both_runtime_roles`、`cargo test -p me-hub activity_lock_overlaps_matching_ready_and_survives_through_child_exit`、`cargo test -p me-cli --test project_templates activity_` 和 `cargo test -p me-cli --test sprite_normal sprite_normal_build_keeps_main_failure_strict_and_secondary_failures_nonblocking`。另单包检查 Editor 和 Player。回执位于 `tmp/docs-artifacts/testing-batches/hub-project-cache/subtask_3024a5fd/`。
 - 固定候选的 HC-02、HC-05 和 HC-06 批次验证见本节上方命令。重点核对真实 Editor／Player 离屏 Ready、并发占用下缓存保全、重建成功与回滚。启动握手用例使用后台夹具进程，实体窗口生命周期由 QA 独立验证。
+
+## Hub 缓存命令、后台状态与离屏验收（`subtask_68753b71`）
+
+- `crates/me-hub/src/{cli/cache,cache_backend,state/cache,cache_view,projects_view,input}.rs` 接通四个缓存命令、每工程扫描代际、清理／重建确认、进度、取消排空和恢复卡。CLI 与 Hub 复用 `cache_tx`，界面复用详情滚动与路径格式化。`state/retry.rs` 在项目维护期间阻断同工程启动。作业与近期打开记录分别更新。
+- 单包 `cargo test --locked -p me-hub --bin me-hub -- --test-threads=1` 首轮 24 项通过。两项既有焦点顺序断言增加 `Manage Cache` 和 `Re-scan`，定向复跑 `shell::detail_scroll::input_tests` 后 3 项通过、0 项失败。覆盖过期扫描、同工程双向互斥、跨工程可用、取消等待完成、恢复和 `last_opened_at` 保持。[单包回执](../tmp/docs-artifacts/subtask_68753b71-hub.log) · [焦点复跑](../tmp/docs-artifacts/subtask_68753b71-focus.log)
+- 隔离工程直接调用 CLI，9 个探针全部通过。检查、只读授权清理、重建和回滚返回规格 RON。实测成功 `0`、参数错误 `2`、只读阻断 `3`、引擎不可用 `4`、外部句柄占用 `5`。[CLI 回执](../tmp/docs-artifacts/subtask_68753b71-cli.log)
+- `me-hub --state-dir <隔离状态目录> --verify-hub-cache-ui <输出目录>` 复用固定 Debug CLI 实跑，HCU-01～10 全通过，退出 `0`。覆盖 360+ UTF-16 路径、真实 NTFS Junction、句柄占用、坏图与取消后原字节回滚、三种隔离恢复及 `640×480`、`680×560`、`840×600`、`1260×900 @ 150%` 焦点与滚动。`4626598` 的原版 `Test-Ui` 拒绝有失败的回执，接受最终十项和 12 张离屏抓帧。[HCU 回执](../tmp/docs-artifacts/subtask_68753b71-hcu-verified/hub-cache-ui.ron) · [脚本复核](../tmp/docs-artifacts/subtask_68753b71-driver.log)
+- HCU RON SHA-256 `922a60c255d726ce0f4af3b5cdd09eb08d4f1a7b9c75052831e4cd580558216f`，CLI 回执 SHA-256 `6d8d46b77e9d1481e92a662dd1553a655aa16c973891d9fceae400630d98b7da`。
+- 后续批次用 `4626598` 的 `scripts/verify-hub-project-cache.ps1` 对固定四程序 Release 执行 HC-01～08 与 HCU-01～10。原生跨屏 DPI、资源管理器定位和有窗口 Editor 占用留 HCU-DESK-01 人工复核。
