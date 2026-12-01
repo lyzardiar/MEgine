@@ -40,7 +40,7 @@ impl ReceiverStatus {
             ReceiverKind::BindingMissing => format!("Slot {} Unbound", marker.slot),
             ReceiverKind::TargetMissing(id) => format!("Missing (#{id})"),
             ReceiverKind::TargetInactive => "Target Inactive (skipped while inactive)".into(),
-            ReceiverKind::NoEnabledScript => format!("No enabled Script on '{}'", self.target.map_or_else(String::new, |entity| tl::entity_name(&app.world, entity))),
+            ReceiverKind::NoEnabledScript => format!("No enabled Script on '{}'", self.target.map_or("", |entity| tl::entity_name(&app.world, entity))),
             ReceiverKind::MissingEventHandler => format!("Handler '{}' not found", marker.function),
             ReceiverKind::Faulted => "FAULTED · ROLLBACK".into(),
         }

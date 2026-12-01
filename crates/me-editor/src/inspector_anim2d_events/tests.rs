@@ -95,8 +95,8 @@ fn anim2d_event_inspector_static_candidates_skip_hooks_and_preserve_authored_ord
     ], 10));
     let had_host = app.world.get_non_send::<ScriptHost>().is_some();
     assert_eq!(method_candidates(&state, &app, owner, 0), [
-        receiver::MethodCandidate { function: "fire".into(), script_slots: vec![7, 2] },
-        receiver::MethodCandidate { function: "spare".into(), script_slots: vec![2] },
+        MethodCandidate { function: "fire".into(), script_slots: vec![7, 2] },
+        MethodCandidate { function: "spare".into(), script_slots: vec![2] },
     ]);
     assert_eq!(receiver_status(&state, &app, owner, &event(0, "fire")).ready_slots, [7, 2]);
     assert_eq!(app.world.get_non_send::<ScriptHost>().is_some(), had_host);

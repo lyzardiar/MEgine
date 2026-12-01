@@ -127,7 +127,7 @@ pub(super) fn bindings(tree: &mut UiTree, app: &App, state: &EditorState, body: 
         if slot != 0 {
             let row = kit::row(tree, format!("Anim2dBindTarget_{slot}"), 22.0, 4.0, [0.0; 2]);
             tree.add_child(body, row);
-            let name = target.map_or_else(|_| title.clone(), |target| tl::entity_name(&app.world, target));
+            let name = target.map_or_else(|_| title.clone(), |target| tl::entity_name(&app.world, target).to_owned());
             sized_button(tree, state, row, &format!("Slot_Anim2dBind_{slot}"), &name, tint, inner - 48.0);
             sized_button(tree, state, row, &format!("Btn_Anim2dClearSlot_{slot}"), "Clear",
                 if player.bindings().contains_key(&slot) && !state.is_playing { pk::TEXT } else { pk::MUTED }, 44.0);
