@@ -18,12 +18,16 @@ mod playback;
 #[path = "headless_anim2d/layout_fixes.rs"]
 mod layout_fixes;
 
+#[path = "headless_anim2d_blend.rs"]
+mod blend;
+
 const PACK: &str = "assets/sprite-canvas-animation";
 const LOOP: &str = "assets/sprite-canvas-animation/scenes/Loop.mscene.ron";
 const MOTION: &str = "assets/sprite-canvas-animation/Animations/Loop.anim2d.ron";
 const SOURCE: &str = "assets/sprite-canvas-animation/Textures/AnimationFrames.png";
 
 pub(crate) fn run_if_requested(args: &[String]) -> bool {
+    if blend::run_if_requested(args) { return true; }
     let Some(index) = args.iter().position(|arg| arg == "--verify-animation-2d-editor") else { return false };
     assert!(args.iter().any(|arg| arg == "--nographics"), "--verify-animation-2d-editor requires --nographics");
     let output = args.get(index + 1).filter(|arg| !arg.starts_with("--")).expect("--verify-animation-2d-editor requires an output directory");

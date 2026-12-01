@@ -2,6 +2,7 @@
 //! Runs a scene in a native window or captures it to PNG in a background process.
 
 mod animation_capture;
+mod animator_step_events;
 mod args;
 mod canvas;
 mod frame_debug_capture;
@@ -323,12 +324,17 @@ fn capture(app: &mut App, project: &Path, scene: Option<&Path>, legacy: Option<&
             Ok((replay, canvas, presentation))
         });
     }
-    if options.frames == 0 { canvas.refresh(app); }
+    let mut animator_events = options.animator_step_events.as_deref().map(|path| {
+        animator_step_events::AnimatorStepEvents::load(path, options.frames)
+    }).transpose()?;
+    if options.frames == 0 || animator_events.is_some() { canvas.refresh(app); }
     let mut fixed_steps = 0u64;
-    for _ in 0..options.frames {
+    for frame in 1..=options.frames {
+        if let Some(events) = &mut animator_events { events.before_step(app, frame)?; }
         fixed_steps += u64::from(canvas.tick_fixed(app));
         if report_platformer { platformer_capture::take_script_exceptions(app, &mut script_exceptions); }
     }
+    if animator_events.is_some() { animator_step_events::AnimatorStepEvents::report(app); }
     let scripted = options.event_script.is_some();
     if scripted { canvas.report_step(app, 0); } else { canvas.report_focus(app); }
     for (index, frame) in frames.into_iter().enumerate() {

@@ -34,6 +34,7 @@ pub struct Options {
     pub platformer_state_report: Option<PathBuf>,
     pub clicks: Vec<Vec2>,
     pub event_script: Option<PathBuf>,
+    pub animator_step_events: Option<PathBuf>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -60,6 +61,7 @@ impl Options {
             platformer_state_report: None,
             clicks: Vec::new(),
             event_script: None,
+            animator_step_events: None,
         };
         let mut frames = None;
         let mut warmup = None;
@@ -97,6 +99,7 @@ impl Options {
                 "--nographics" => options.nographics = true,
                 "--out" => output_dir = Some(value()?.into()),
                 "--simulate-click" => options.clicks.push(click_position(value()?)?),
+                "--animator-step-events" => options.animator_step_events = Some(value()?.into()),
                 "--canvas-event-script" => options.event_script = Some(value()?.into()),
                 _ => return Err(format!("unknown option {flag}")),
             }
@@ -128,6 +131,12 @@ impl Options {
         }
         if options.event_script.is_some() && !options.clicks.is_empty() {
             return Err("--canvas-event-script conflicts with --simulate-click".into());
+        }
+        if options.animator_step_events.is_some() && (options.capture.is_none() || options.benchmark.is_some()) {
+            return Err("--animator-step-events requires --headless-capture outside benchmark mode".into());
+        }
+        if options.animator_step_events.is_some() && (options.event_script.is_some() || !options.clicks.is_empty()) {
+            return Err("--animator-step-events numbers --frames only and conflicts with Canvas replay".into());
         }
         if !options.is_headless() {
             for (used, flag) in [(options.event_script.is_some(), "--canvas-event-script"), (!options.clicks.is_empty(), "--simulate-click"), (frames.is_some(), "--frames")] {
