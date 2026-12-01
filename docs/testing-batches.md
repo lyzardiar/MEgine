@@ -4255,3 +4255,9 @@ try {
 - 原生输入接线在 `crates/me-editor/src/prefab_input.rs`、`scene_ops.rs` 及现有 Inspector／Controls。滑条、UV Scrub、拾色器移动期走预览，松手先恢复基线再统一提交。Escape 与失焦恢复 Prefab 预览，Play 时禁用还原和 Unpack。Canvas 四键沿用差异层的填充分派。
 - 定向快检通过。`cargo test --locked -q -p me-scene prefab` 为 28 通过。相同选项使用 `--lib transaction::` 为 22 通过，使用 `--lib format::` 为 97 通过。三项均 0 失败、退出码 0。`cargo check --locked -q -p me-editor --message-format=short` 与暂存差异检查均退出 0。新增用例覆盖在线／离线编辑、同值零入栈、失败回滚、四键逐项还原、组件三态、实例补齐、原点项、解构、整树删除及刷瓦片后整树撤销。
 - 批次待验仍包含正式 Editor／Player 候选的 T1–T5、PF-03–PF-06、PF-09 与 CIFU-11。用双实例核验同值零入栈、四键逐项还原、组件三态、根放置、连续撤销重做与解构。真实鼠标补验 Gizmo、Rect Tool、数值 Scrub、滑条和拾色器松手／Escape／失焦，核对覆盖徽标同帧更新。实时源重扫、跨 Play／Stop 的正式编辑器流程和 Inspector 还原控件由集成候选验证。
+
+## Prefab 双实例与 v4 迁移夹具（`subtask_5ed9893d`，归入 `task_25e4667d`）
+
+- `assets/prefab-instance-overrides/` 新增 `Prefabs/BannerUnit.prefab.ron`、`Prefabs/LegacyV4Unit.prefab.ron`、`scenes/DualInstances.mscene.ron`、`scenes/LegacyV4Check.mscene.ron` 及四个 `.meta`。链接沿用 `47eeef7` 的 `SerializedPrefabLink`。`BannerUnit` 保持规格 v17，两场景采用该基线的 v23。v4 源省略 `focused_color`，实例 `403` 已物化绿色聚焦色。
+- `cargo test -q -p me-scene --test prefab_override_fixtures -- --nocapture` 为 4 通过、0 失败。覆盖四对资产及 GUID 字节、源和实例的父子拓扑、左右稳定 ID 和内部引用、根放置与名称覆盖、v4 源迁移零差异和双档 20 个探针坐标。暂存区的 `npm.cmd run check:asset-meta` 与 `git diff --cached --check` 均退出 0。本地回执为 `tmp/docs-artifacts/prefab-instance-overrides/subtask_5ed9893d-static.txt`。
+- 批次待测为 `--verify-prefab-overrides` 的 T0–T9。重点核对两档探针实际 RGBA、撤销重做与源重扫后的实例隔离、T7 独立 Player 包双档逐像素一致、T9 打开场景的脏标和旧源 SHA-256。运行规格见 `docs/designs/prefab-instance-overrides.md` §4.2–4.4。
