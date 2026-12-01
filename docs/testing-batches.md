@@ -4511,3 +4511,22 @@ python -B scripts/check-arch.py
 ```
 
 真实入口使用同批回执目录中的 `verify-hub-cli.ps1`。将脚本放入空验证目录，用 `pwsh -NoProfile -File <脚本路径> -HubExe <Debug Hub> -CliExe <Debug CLI> -FixtureImage assets/tilemap-grid/Textures/Green.png` 复现。脚本启动 `--state-dir <隔离目录> --verify-hub-cache-ui <输出目录>`，随后逐条调用 `project cache-*`。
+
+## Hub 启动回执路径（task_d353b1bc）
+
+- 基于 `bfa2df2`。在 `crates/me-project/src/startup.rs` 的 LaunchReport 序列化边界调用 `to_display_path`。`crates/me-hub/src/{cli,launch_runner,headless_ui}.rs` 输出可读启动日志目录，并按同一契约匹配规范工程路径或其展示形式及确切的工程相对场景。内部文件访问、锁和启动参数继续使用规范路径。
+- Windows 定向测试 4 项通过。覆盖本地盘与 UNC 的 RON 往返、中文与空格、不同共享或场景拒绝、旧回执兼容。Hub 回归测试拒绝错误的 schema、PID、角色、引擎版本、构建 ID、工程或场景。活动锁实测 Hub 与子进程先重叠，再由子进程单独持有。两阶段均保持 `last_opened_at`，无头子进程成功退出后更新。
+- HC-02 与 HC-06 定向驱动退出 0。345 UTF-16 单元中文工程连续重建两次，最深图集页 525 单元。两次重建、重启回滚与重启重建各得到一份真实 Player Ready。四次 `project open` 均退出 0，四对原始 stdout／result.ron 的身份字段一致、无扩展前缀，与预期工程及场景匹配，均生成 1280×720 PNG。显式以扩展状态目录启动，核对 ACK 与进程退出后的活动侧写清理。维护前后工程受保护文件、外部对照夹具与 Hub 台账指纹一致。
+- 定向组装使用本提交的 Debug Hub／Player，复用 `bfa2df2` 固定候选的 Release CLI 执行 Cook，并用同候选 Editor 核对工具链身份。UNC 使用序列化与匹配用例。风险集中于原生启动展示与固定四程序的完整矩阵，由 `task_34e6c02b` 从本修正提交重新固定候选，并交 `task_a11ee928` 原生走查。
+
+```powershell
+cargo build --locked --offline -q -p me-hub --bin me-hub --message-format=short
+cargo build --locked --offline -q -p me-player --bin me-player --message-format=short
+cargo test --locked --offline -q -p me-project --lib --message-format=short startup::tests
+cargo test --locked --offline -q -p me-hub --bin me-hub --message-format=short -- retry_uses_one_scene_override_and_only_matching_ready_updates_recency activity_lock_overlaps_matching_ready_and_survives_through_child_exit
+$proof = (Resolve-Path 'tmp/docs-artifacts/testing-batches/hub-project-cache/task_d353b1bc').Path
+$env:MENGINE_QA_HUB_DIAG = Join-Path $proof 'raw-repro'
+crew-build -- pwsh -NoProfile -File "$proof/verify-ready-hc02-hc06.ps1" -BinDir "$proof/verification-bin"
+```
+
+[退出码、指纹及原始证据索引](../tmp/docs-artifacts/testing-batches/hub-project-cache/task_d353b1bc/receipt.json) · [定向驱动结果](../tmp/docs-artifacts/testing-batches/hub-project-cache/0a8b5d86c3294a5892a0944d6c60a2f8/receipt.ron)

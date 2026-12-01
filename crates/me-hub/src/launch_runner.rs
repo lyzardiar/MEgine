@@ -3,7 +3,8 @@
 use crate::{catalog::Store, install::{hide_console, select}};
 use me_project::{EngineInfo, HUB_READY_ACK, HUB_READY_ACK_EXTENSION, LaunchReport, LaunchStatus, Project, ProjectError, Result, Role, SCHEMA_VERSION, SceneLocation, unique_id};
 use me_project::active_lock::{ActiveRole, CacheLockConflict, LockMode, SharedProjectLock, probe_active_sessions};
-use serde::Serialize;
+use me_project::cache_paths::{display, to_display_path};
+use serde::{Serialize, Serializer};
 use std::{collections::hash_map::DefaultHasher, fs::{self, File}, hash::{Hash, Hasher}, path::{Path, PathBuf}, process::{Child, Command, ExitStatus, Stdio}, time::{Duration, Instant}};
 
 pub const WAIT: Duration = Duration::from_secs(30);
@@ -21,9 +22,14 @@ pub struct Request {
 pub struct Failure {
     #[serde(flatten)]
     pub error: ProjectError,
+    #[serde(serialize_with = "serialize_attempt_dir")]
     pub attempt_dir: Option<PathBuf>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub lock_conflict: Option<CacheLockConflict>,
+}
+
+fn serialize_attempt_dir<S: Serializer>(path: &Option<PathBuf>, serializer: S) -> std::result::Result<S::Ok, S::Error> {
+    path.as_deref().map(to_display_path).serialize(serializer)
 }
 
 impl From<ProjectError> for Failure {
@@ -153,9 +159,9 @@ impl Attempt {
         let report: LaunchReport = ron::from_str(&text).map_err(|err| self.failure("InvalidLaunchReceipt", err.to_string()))?;
         if report.schema_version != SCHEMA_VERSION || report.pid != self.child.id() || report.role != self.expected.role
             || report.engine_version != self.expected.engine_version || report.build_id != self.expected.build_id
-            || report.project != self.project.root || report.scene != self.scene.relative
+            || !report.matches_paths(&self.project.root, &self.scene.relative)
         {
-            return Err(self.failure("InvalidLaunchReceipt", format!("unexpected receipt from {}", path.display())));
+            return Err(self.failure("InvalidLaunchReceipt", format!("unexpected receipt from {}", display(&path))));
         }
         Ok(Some(report))
     }

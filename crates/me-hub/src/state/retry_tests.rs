@@ -290,6 +290,7 @@ fn activity_lock_overlaps_matching_ready_and_survives_through_child_exit() {
         let holders = || probe_active_sessions(&project.root).unwrap().1.into_iter().map(|holder| holder.role).collect::<Vec<_>>();
         assert_eq!(exclusive().err().unwrap().code, "CacheInUse");
         assert_eq!(holders(), [ActiveRole::Hub]);
+        assert_eq!(fixture.opened(&project), None);
 
         let deadline = Instant::now() + Duration::from_secs(10);
         let receipt = attempt.dir.join("result.ron");
@@ -306,6 +307,7 @@ fn activity_lock_overlaps_matching_ready_and_survives_through_child_exit() {
         assert!(matches!(attempt.poll(), Poll::Pending));
         assert!(receipt.with_extension("ack").is_file());
         assert_eq!(holders(), [ActiveRole::from(role)]);
+        assert_eq!(fixture.opened(&project), None);
         assert_eq!(exclusive().err().unwrap().code, "CacheInUse");
         assert_eq!(Attempt::start(fixture.store.clone(), request, WAIT).err().unwrap().error.code, "LaunchInProgress");
 
@@ -318,6 +320,7 @@ fn activity_lock_overlaps_matching_ready_and_survives_through_child_exit() {
             }
         };
         assert_eq!(report.role, role);
+        assert!(fixture.opened(&project).is_some());
         assert!(holders().is_empty());
         assert!(exclusive().is_ok());
     }

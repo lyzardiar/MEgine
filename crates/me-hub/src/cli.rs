@@ -90,7 +90,7 @@ pub fn execute(store: &Store, args: &[OsString]) -> Result<(), Failure> {
                 match attempt.poll() {
                     Poll::Pending => thread::sleep(Duration::from_millis(20)),
                     Poll::Timeout => return Err(attempt.failure("StartupTimeout", "child did not report Ready before the deadline")),
-                    Poll::Finished(result) => { emit(&(result?, &attempt.dir)); break; }
+                    Poll::Finished(result) => { emit(&(result?, me_project::cache_paths::to_display_path(&attempt.dir))); break; }
                 }
             }
         }

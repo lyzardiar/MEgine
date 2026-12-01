@@ -1,5 +1,6 @@
 use crate::{BUILD_ID, ENGINE_VERSION, Project, ProjectError, Result, SCHEMA_VERSION, SceneLocation, active_lock::{ActiveRole, SharedProjectLock}, atomic_ron};
-use serde::{Deserialize, Serialize};
+use crate::cache_paths::to_display_path;
+use serde::{Deserialize, Serialize, Serializer};
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
@@ -89,11 +90,25 @@ pub struct LaunchReport {
     pub role: Role,
     pub engine_version: String,
     pub build_id: String,
+    #[serde(serialize_with = "serialize_display_path")]
     pub project: PathBuf,
+    #[serde(serialize_with = "serialize_display_path")]
     pub scene: PathBuf,
     pub status: LaunchStatus,
     pub error_code: Option<String>,
     pub message: Option<String>,
+}
+
+impl LaunchReport {
+    /// Match the canonical project identity in either display or legacy filesystem spelling.
+    pub fn matches_paths(&self, canonical_project: &Path, relative_scene: &Path) -> bool {
+        (self.project == canonical_project || self.project == to_display_path(canonical_project))
+            && self.scene == relative_scene
+    }
+}
+
+fn serialize_display_path<S: Serializer>(path: &Path, serializer: S) -> std::result::Result<S::Ok, S::Error> {
+    to_display_path(path).serialize(serializer)
 }
 
 pub struct StartupReporter {
@@ -183,6 +198,25 @@ mod tests {
     use crate::{StagingDir, active_lock::{CacheLockState, ExclusiveProjectLock, probe_active_sessions}};
     use std::fs;
 
+    #[cfg(windows)]
+    #[test]
+    fn startup_receipt_preserves_unc_share_and_unicode_without_verbatim_prefix() {
+        let canonical = Path::new(r"\\?\UNC\srv\共享 工程\项目 (甲)");
+        let scene = Path::new(r"assets\scenes\启动 场景.mscene.ron");
+        let report = LaunchReport {
+            schema_version: SCHEMA_VERSION, pid: 17, role: Role::Player, engine_version: ENGINE_VERSION.into(), build_id: BUILD_ID.into(),
+            project: canonical.into(), scene: scene.into(), status: LaunchStatus::Ready, error_code: None, message: None,
+        };
+        let raw = ron::to_string(&report).unwrap();
+        assert!(!raw.contains(r"\\?\\"));
+        let decoded: LaunchReport = ron::from_str(&raw).unwrap();
+        assert_eq!(decoded.project, Path::new(r"\\srv\共享 工程\项目 (甲)"));
+        assert!(decoded.matches_paths(canonical, scene));
+        assert!(report.matches_paths(canonical, scene));
+        assert!(!decoded.matches_paths(Path::new(r"\\?\UNC\srv\其他 共享\项目 (甲)"), scene));
+        assert!(!decoded.matches_paths(canonical, Path::new(r"assets\scenes\其他 场景.mscene.ron")));
+    }
+
     #[test]
     fn startup_activity_survives_ready_for_both_runtime_roles() {
         let base = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../tmp/docs-artifacts/testing-batches/hub-project-cache/subtask_3024a5fd");
@@ -195,7 +229,12 @@ mod tests {
             assert_eq!(reporter.ready().unwrap_err().code, "InvalidLaunchReceipt");
             reporter.acquire_project_activity(&root).unwrap();
             reporter.ready().unwrap();
-            let report: LaunchReport = ron::from_str(&fs::read_to_string(receipt).unwrap()).unwrap();
+            let raw = fs::read_to_string(receipt).unwrap();
+            let report: LaunchReport = ron::from_str(&raw).unwrap();
+            assert_eq!(report.project, to_display_path(&root));
+            assert!(report.matches_paths(&root, Path::new("Main.mscene.ron")));
+            #[cfg(windows)]
+            assert!(!raw.contains(r"\\?\\"));
             let (state, holders) = probe_active_sessions(&root).unwrap();
             assert_eq!(state, CacheLockState::ActiveShared);
             assert_eq!(holders.len(), 1);
