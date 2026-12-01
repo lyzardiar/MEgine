@@ -26,11 +26,23 @@ struct PublishedAtlas {
 pub(super) fn extend_payload(project: &Path, output: &Path, sprites: &SpriteAssetIndex, sprite_keys: &BTreeSet<SpriteKey>,
     summary: &CookSummary, sources: &mut BTreeSet<String>) -> Result<Option<(PathBuf, String)>, String>
 {
+    let normal_keys: Vec<_> = sprite_keys.iter().filter_map(|&key| summary.sprite_normals.extend_payload(key, sources)).collect();
     if summary.sprite_atlases_cooked == 0 { return Ok(None); }
     let catalog = SpriteAtlasCatalog::open(project, sprites).map_err(|err| err.to_string())?;
-    let mut selected: BTreeSet<_> = sprite_keys.iter().filter_map(|key| catalog.lookup(*key).map(|(manifest, _)| manifest.atlas_guid)).collect();
+    let mut selected: BTreeSet<_> = sprite_keys.iter().copied().chain(normal_keys).filter_map(|key| catalog.lookup(key).map(|(manifest, _)| manifest.atlas_guid)).collect();
     // Tile packages already stage the full atlas authoring closure.
     selected.extend(summary.atlas_authors.iter().filter(|(_, path)| summary.tile_payload.contains(*path)).map(|(&guid, _)| guid));
+    let mut pending: Vec<_> = selected.iter().copied().collect();
+    while let Some(guid) = pending.pop() {
+        let Some(manifest) = catalog.manifest(guid) else { continue; };
+        for entry in &manifest.entries {
+            if let Some(key) = summary.sprite_normals.extend_payload(entry.key, sources)
+                && let Some((normal_atlas, _)) = catalog.lookup(key) && selected.insert(normal_atlas.atlas_guid)
+            {
+                pending.push(normal_atlas.atlas_guid);
+            }
+        }
+    }
     if selected.is_empty() { return Ok(None); }
 
     let input_index = SpriteAtlasCatalog::index_path(project);

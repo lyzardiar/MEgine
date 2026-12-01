@@ -1,7 +1,8 @@
 //! Parallel project asset cooker (`me-cli cook`) powered by `me_jobs` and `me_asset::CookCache`.
 
+use crate::sprite_normals::SpriteNormals;
 use me_asset::{
-    AssetMeta, CookCache, CookKey, ImporterKind, RuleTileSpriteDependency, SpriteAssetIndex, SpriteAtlas, SpriteAtlasCatalog, TileAssetIndex, TileSpriteDependency, bake_sprite_atlases, cook_gltf_mesh,
+    AssetMeta, CookCache, CookKey, ImporterKind, RuleTileSpriteDependency, SpriteAssetIndex, SpriteAtlas, SpriteAtlasCatalog, SpriteKey, TileAssetIndex, TileSpriteDependency, bake_sprite_atlases, cook_gltf_mesh,
     cook_texture_bc5_normal, cook_texture_bc7, import_sprite, load_cooked_mesh, load_cooked_texture,
 };
 use me_base::AssetGuid;
@@ -24,6 +25,10 @@ pub struct CookSummary {
     pub(crate) tile_payload: BTreeSet<String>,
     #[serde(skip)]
     pub(crate) atlas_authors: BTreeMap<AssetGuid, String>,
+    #[serde(skip)]
+    pub(crate) sprite_normals: SpriteNormals,
+    #[serde(skip)]
+    pub(crate) motion_payload: BTreeSet<String>,
     pub total_triangles: u64,
     pub source_bytes: u64,
     pub cook_seconds: f64,
@@ -34,15 +39,16 @@ pub struct CookSummary {
 
 #[derive(Clone)]
 enum SourceItem {
-    Texture { path: PathBuf, is_normal: bool },
+    Texture { path: PathBuf, relative: String, is_normal: bool },
     Sprite { path: PathBuf, relative: String },
     Mesh { path: PathBuf },
     Atlas { path: PathBuf, relative: String },
+    Motion { path: PathBuf, relative: String },
 }
 
 impl SourceItem {
     fn path(&self) -> &Path {
-        match self { Self::Texture { path, .. } | Self::Sprite { path, .. } | Self::Mesh { path } | Self::Atlas { path, .. } => path }
+        match self { Self::Texture { path, .. } | Self::Sprite { path, .. } | Self::Mesh { path } | Self::Atlas { path, .. } | Self::Motion { path, .. } => path }
     }
 }
 
@@ -81,7 +87,7 @@ fn collect_sources(project: &Path, dir: &Path, cache_dir: &Path, out: &mut Vec<S
                     let is_normal = stem.ends_with("_norm")
                         || stem.ends_with("_normal")
                         || stem.contains("normal");
-                    out.push(SourceItem::Texture { path: p, is_normal });
+                    out.push(SourceItem::Texture { path: p, relative, is_normal });
                 }
                 "glb" | "gltf" => {
                     out.push(SourceItem::Mesh { path: p });
@@ -90,11 +96,17 @@ fn collect_sources(project: &Path, dir: &Path, cache_dir: &Path, out: &mut Vec<S
                     let relative = p.strip_prefix(project).unwrap_or(&p).to_string_lossy().replace('\\', "/");
                     out.push(SourceItem::Atlas { path: p, relative });
                 }
+                "ron" if p.file_name().and_then(|name| name.to_str()).is_some_and(is_motion_file) => {
+                    let relative = p.strip_prefix(project).unwrap_or(&p).to_string_lossy().replace('\\', "/");
+                    out.push(SourceItem::Motion { path: p, relative });
+                }
                 _ => {}
             }
         }
     }
 }
+
+fn is_motion_file(name: &str) -> bool { name.ends_with(".anim2d.ron") || name.ends_with(".controller.ron") }
 
 fn is_link(metadata: &std::fs::Metadata) -> bool {
     #[cfg(windows)]
@@ -136,11 +148,31 @@ fn clean_cache_except_atlases(cache_dir: &Path, atlas_dir: &Path) -> std::io::Re
 }
 
 pub fn cook_project(project_dir: &Path, clean_cache: bool) -> Result<CookSummary, String> {
+    let sprites = SpriteAssetIndex::scan(project_dir).map_err(|err| err.to_string())?;
+    cook_with_sprite_index(project_dir, clean_cache, &sprites, None)
+}
+
+pub(crate) fn cook_with_sprite_index(project_dir: &Path, clean_cache: bool, sprites: &SpriteAssetIndex, authored: Option<&BTreeSet<SpriteKey>>) -> Result<CookSummary, String> {
     let t_cook = Instant::now();
     let tiles = TileAssetIndex::scan(project_dir).map_err(|err| err.to_string())?;
-    let sprites = SpriteAssetIndex::scan(project_dir).map_err(|err| err.to_string())?;
-    let tile_dependencies = tiles.validate_sprite_dependencies(&sprites).map_err(|err| err.to_string())?;
-    let rule_tile_dependencies = tiles.validate_rule_tile_sprite_dependencies(&sprites).map_err(|err| err.to_string())?;
+    let tile_dependencies = tiles.validate_sprite_dependencies(sprites).map_err(|err| err.to_string())?;
+    let rule_tile_dependencies = tiles.validate_rule_tile_sprite_dependencies(sprites).map_err(|err| err.to_string())?;
+    let sprite_normals = SpriteNormals::collect(sprites);
+    let mut optional_broken = sprite_normals.broken_sources.clone();
+    if !optional_broken.is_empty() {
+        let scene_keys;
+        let authored = match authored {
+            Some(keys) => keys,
+            None => {
+                scene_keys = crate::runtime_payload::authored_sprite_keys(project_dir, sprites)?;
+                &scene_keys
+            }
+        };
+        for guid in authored.iter().map(|key| key.guid).chain(tile_dependencies.iter().map(|dep| dep.sprite.guid)).chain(rule_tile_dependencies.iter().map(|dep| dep.sprite.guid)) {
+            let source = sprites.resolve(Some(guid), "").map_err(|err| err.to_string())?;
+            optional_broken.remove(&source.relative);
+        }
+    }
     me_jobs::init_task_pools(me_jobs::TaskPoolConfig::default());
     let cache_dir = project_dir.join("Library").join("Cache");
     if clean_cache {
@@ -166,6 +198,11 @@ pub fn cook_project(project_dir: &Path, clean_cache: bool) -> Result<CookSummary
     let pool = me_jobs::compute_pool();
     pool.scope(|s| {
         for item in &items {
+            match item {
+                SourceItem::Sprite { relative, .. } if optional_broken.contains(relative) => continue,
+                SourceItem::Texture { relative, .. } if sprite_normals.skip_generic.contains(relative) => continue,
+                _ => {}
+            }
             let cache = Arc::clone(&cache);
             let tex_count = Arc::clone(&tex_count);
             let mesh_count = Arc::clone(&mesh_count);
@@ -178,7 +215,7 @@ pub fn cook_project(project_dir: &Path, clean_cache: bool) -> Result<CookSummary
 
             s.spawn(async move {
                 match item {
-                    SourceItem::Atlas { .. } => {}
+                    SourceItem::Atlas { .. } | SourceItem::Motion { .. } => {}
                     SourceItem::Sprite { path, relative } => {
                         if let Err(error) = (|| -> Result<(), me_asset::AssetError> {
                             let size = std::fs::metadata(&path)?.len();
@@ -193,7 +230,7 @@ pub fn cook_project(project_dir: &Path, clean_cache: bool) -> Result<CookSummary
                             sprite_errors.lock().unwrap().push((relative, error.to_string()));
                         }
                     }
-                    SourceItem::Texture { path, is_normal } => {
+                    SourceItem::Texture { path, is_normal, .. } => {
                         let Ok(raw) = std::fs::read(&path) else {
                             return;
                         };
@@ -337,6 +374,12 @@ pub fn cook_project(project_dir: &Path, clean_cache: bool) -> Result<CookSummary
         }
     }
 
+    let mount = me_project::asset_mount(project_dir);
+    let motion_payload = items.iter().filter_map(|item| match item {
+        SourceItem::Motion { path, relative } if path.starts_with(&mount) && AssetMeta::sidecar_path(path).is_file() => Some(relative.clone()),
+        _ => None,
+    }).collect();
+
     Ok(CookSummary {
         textures_cooked: tex_count.load(Ordering::Relaxed),
         meshes_cooked: mesh_count.load(Ordering::Relaxed),
@@ -346,6 +389,8 @@ pub fn cook_project(project_dir: &Path, clean_cache: bool) -> Result<CookSummary
         rule_tile_dependencies,
         tile_payload,
         atlas_authors,
+        sprite_normals,
+        motion_payload,
         total_triangles: tri_count.load(Ordering::Relaxed),
         source_bytes: total_src,
         cook_seconds,

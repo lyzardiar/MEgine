@@ -1,36 +1,28 @@
 //! Runtime asset staging shared by the desktop, Web and Android exporters.
 
-use crate::cook::{CookSummary, cook_project};
+use crate::cook::{CookSummary, cook_with_sprite_index};
 use me_asset::{AssetMeta, ScriptAssetIndex, SpriteAssetIndex, SpriteAtlasCatalog, SpriteKey, is_script_asset};
-use me_render::particle_2d_assets::active_particle_sprite_references;
 use me_render::sprite_assets::SpriteReference;
 use me_scene::{SceneAsset, load_scene_bin, load_scene_ron, save_scene_bin};
 use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
 
+mod authored_sprites;
+mod particle_references;
 mod sprite_atlases;
+use particle_references::active_particle_sprite_references;
 
 pub(crate) fn stage_runtime_payload(project: &Path, output: &Path) -> Result<(CookSummary, PathBuf), String> {
     let scenes = me_project::asset_mount(project).join("scenes");
     let scene_dir = scenes.strip_prefix(project).expect("asset mount is inside project");
-    let mut archive = SceneArchive::default();
-    if scenes.is_dir() { archive.read_dir(project, scene_dir)?; }
-
-    let mut startup = scene_dir.join("Main.mscene.ron");
-    let manifest = if project.join(me_project::PROJECT_FILE).is_file() {
-        let project = me_project::Project::open(project).map_err(|err| err.to_string())?;
-        let role = if project.manifest.startup_scene.ends_with(".mscene") { me_project::Role::Editor } else { me_project::Role::Player };
-        startup = project.scene(None, role, false).map_err(|err| err.to_string())?.relative;
-        if !startup.starts_with(scene_dir) { archive.read_scene(&project.root, &startup)?; }
-        Some(project.manifest)
-    } else {
-        None
-    };
+    let (archive, mut startup, manifest) = read_scenes(project, scene_dir)?;
 
     // Validate authored references before the cooker can report an atlas member failure without its scene context.
     let sprites = SpriteAssetIndex::scan(project).map_err(|err| err.to_string())?;
-    let sprite_keys = archive.sprite_keys(project, &sprites)?;
-    let summary = cook_project(project, false)?;
+    let (mut sprite_keys, has_motions) = archive.sprite_keys(project, &startup, &sprites)?;
+    let summary = cook_with_sprite_index(project, false, &sprites, Some(&sprite_keys))?;
+    sprite_keys.extend(summary.tile_dependencies.iter().map(|dep| dep.sprite));
+    sprite_keys.extend(summary.rule_tile_dependencies.iter().map(|dep| dep.sprite));
 
     std::fs::create_dir_all(output).map_err(|err| err.to_string())?;
     for sub in [scene_dir, Path::new("scripts")] {
@@ -62,6 +54,7 @@ pub(crate) fn stage_runtime_payload(project: &Path, output: &Path) -> Result<(Co
     }
 
     let mut sources = summary.tile_payload.clone();
+    if has_motions { sources.extend(summary.motion_payload.iter().cloned()); }
     for key in &sprite_keys {
         let source = sprites.resolve(Some(key.guid), "").map_err(|err| err.to_string())?;
         sources.insert(source.relative.clone());
@@ -77,6 +70,26 @@ pub(crate) fn stage_runtime_payload(project: &Path, output: &Path) -> Result<(Co
         std::fs::write(&index, text).map_err(|err| format!("{}: {err}", index.display()))?;
     }
     Ok((summary, startup))
+}
+
+pub(crate) fn authored_sprite_keys(project: &Path, sprites: &SpriteAssetIndex) -> Result<BTreeSet<SpriteKey>, String> {
+    let scenes = me_project::asset_mount(project).join("scenes");
+    let scene_dir = scenes.strip_prefix(project).expect("asset mount is inside project");
+    let (archive, startup, _) = read_scenes(project, scene_dir)?;
+    archive.sprite_keys(project, &startup, sprites).map(|(keys, _)| keys)
+}
+
+fn read_scenes(project: &Path, scene_dir: &Path) -> Result<(SceneArchive, PathBuf, Option<me_project::ProjectManifest>), String> {
+    let mut archive = SceneArchive::default();
+    if project.join(scene_dir).is_dir() { archive.read_dir(project, scene_dir)?; }
+    if !project.join(me_project::PROJECT_FILE).is_file() {
+        return Ok((archive, scene_dir.join("Main.mscene.ron"), None));
+    }
+    let project = me_project::Project::open(project).map_err(|err| err.to_string())?;
+    let role = if project.manifest.startup_scene.ends_with(".mscene") { me_project::Role::Editor } else { me_project::Role::Player };
+    let startup = project.scene(None, role, false).map_err(|err| err.to_string())?.relative;
+    if !startup.starts_with(scene_dir) { archive.read_scene(&project.root, &startup)?; }
+    Ok((archive, startup, Some(project.manifest)))
 }
 
 pub(crate) fn copy_windows_cache(project: &Path, output: &Path) -> Result<(), String> {
@@ -153,8 +166,9 @@ impl SceneArchive {
         Ok(())
     }
 
-    fn sprite_keys(&self, project: &Path, sprites: &SpriteAssetIndex) -> Result<BTreeSet<SpriteKey>, String> {
+    fn sprite_keys(&self, project: &Path, startup: &Path, sprites: &SpriteAssetIndex) -> Result<(BTreeSet<SpriteKey>, bool), String> {
         let mut keys = BTreeSet::new();
+        let has_motions = authored_sprites::collect(project, self, startup, sprites, &mut keys)?;
         for (scene_path, scene) in &self.scenes {
             for record in &scene.entities {
                 let mut validate = |reference: SpriteReference, field: &str| {
@@ -183,7 +197,7 @@ impl SceneArchive {
                 }
             }
         }
-        Ok(keys)
+        Ok((keys, has_motions))
     }
 }
 

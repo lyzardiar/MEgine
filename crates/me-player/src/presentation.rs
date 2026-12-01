@@ -16,6 +16,8 @@ use std::collections::{BTreeSet, HashMap};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
+mod sprite_normals;
+
 pub const HEADLESS_FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Rgba8UnormSrgb;
 
 pub struct Presentation {
@@ -36,8 +38,8 @@ impl Presentation {
     pub fn new(app: &mut App, gpu: Arc<GpuDevice>, format: wgpu::TextureFormat, project: &Path, legacy: Option<&Path>) -> Result<Self, String> {
         let mut renderer = SceneRenderer::new(gpu, format);
         if let Some(path) = legacy { crate::legacy_scene::load(app, &mut renderer, path)?; }
-        let mut authored = BTreeSet::new();
-        authored.extend(app.world.query::<&SpriteRenderer>().iter(&app.world).map(|sprite| SpriteReference { guid: sprite.sprite_guid, path: sprite.sprite_path.clone(), slice_id: sprite.sprite_slice_id }));
+        let world_sprites: BTreeSet<_> = app.world.query::<&SpriteRenderer>().iter(&app.world).map(|sprite| SpriteReference { guid: sprite.sprite_guid, path: sprite.sprite_path.clone(), slice_id: sprite.sprite_slice_id }).collect();
+        let mut authored = world_sprites.clone();
         authored.extend(app.world.query::<&UiImage>().iter(&app.world).map(|image| SpriteReference { guid: image.sprite_guid, path: image.sprite_path.clone(), slice_id: image.sprite_slice_id }));
         authored.retain(|reference| !reference.is_empty());
         let animations = AnimationAssets2D::load(&mut app.world, project)?;
@@ -47,11 +49,13 @@ impl Presentation {
         let used_tiles = authored_tile_references(&mut app.world);
         let mut assets = None;
         if !authored.is_empty() || !used_tiles.is_empty() {
+            let mut normal_keys = BTreeSet::new();
             let assets = assets.insert(SpriteAssets::open(project));
             if !used_tiles.is_empty() {
                 let mut tiles = TileAssets::default();
                 tiles.sync(project, &mut renderer, assets, &used_tiles);
                 tiles.preflight(&used_tiles)?;
+                for reference in used_tiles.keys() { sprite_normals::add_tile_keys(&mut normal_keys, &tiles, reference); }
                 if format == crate::HEADLESS_FORMAT { crate::tilemap_capture::report(&tiles, &used_tiles); }
             }
             let assets = assets.as_mut().map_err(|err| err.clone())?;
@@ -63,9 +67,11 @@ impl Presentation {
                     } else { error }
                 })?;
                 renderer.bind_sprite_asset(sprite);
+                if world_sprites.contains(&reference) || animation_refs.contains(&reference) { normal_keys.insert(sprite.key); }
                 if reference.guid.is_none() { path_guids.insert(reference.path.clone(), sprite.key.guid); }
                 sprites.entry((reference.guid, reference.slice_id)).or_default().insert(reference.path, SpriteSample { sprite, atlas });
             }
+            sprite_normals::preflight(&mut renderer, assets, normal_keys);
             for mut sprite in app.world.query::<&mut SpriteRenderer>().iter_mut(&mut app.world) {
                 if sprite.sprite_guid.is_none() && let Some(&guid) = path_guids.get(&sprite.sprite_path) {
                     sprite.sprite_guid = Some(guid);
