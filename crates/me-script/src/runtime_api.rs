@@ -75,6 +75,7 @@ pub enum ScriptRuntimeCommand {
     CollisionMask3D(u32),
     FixedJointEnabled(bool),
     FixedJointConnectedBody(Option<(Entity, u64)>),
+    Joint3D(crate::ScriptJoint3DCommand),
     HingeJointEnabled(bool),
     HingeJointLimits { enabled: bool, min_deg: f32, max_deg: f32 },
     HingeJointMotor { enabled: bool, speed_deg: f32, max_torque: f32 },

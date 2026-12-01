@@ -334,6 +334,7 @@ impl CommittedTransaction {
                     subtree.rebind_scene_entities(entities);
                 }
                 SceneOp::SetCollisionMasks3D { updates } => updates.iter_mut().for_each(|(bits, _)| rebind_bits(bits)),
+                SceneOp::EditJoint3D { entity_bits, edit } => { rebind_bits(entity_bits); edit.rebind(entities, stable_ids); }
                 SceneOp::Despawn { entity_bits } | SceneOp::SetName { entity_bits, .. } | SceneOp::SetTransform { entity_bits, .. }
                 | SceneOp::SetRigidBody3D { entity_bits, .. } | SceneOp::SetCollider3D { entity_bits, .. } | SceneOp::SetSceneLayer { entity_bits, .. }
                 | SceneOp::SetMeshColor { entity_bits, .. } | SceneOp::SetSkinnedMesh3D { entity_bits, .. } | SceneOp::SetAnimatorMotion3D { entity_bits, .. } | SceneOp::PatchTileCells { entity_bits, .. }
@@ -398,6 +399,7 @@ impl InverseOp {
             }
             Self::RespawnRemoved(removed) => removed.rebind(entities, stable_ids),
             Self::RestorePhysics3D(before) => before.rebind(entities),
+            Self::RestoreJoint3D(before) => before.rebind(entities, stable_ids),
             Self::RestorePhysicsSettings2D(_) | Self::Noop => {}
         }
     }

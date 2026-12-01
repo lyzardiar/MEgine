@@ -26,7 +26,7 @@ use me_render::{Light2D, Light2DKind, SpriteRenderer};
 use rkyv::{Archive, Deserialize};
 
 #[derive(Archive, Deserialize)]
-struct SpriteV25 {
+pub(super) struct SpriteV25 {
     enabled: bool,
     sprite_guid: Option<AssetGuid>,
     sprite_path: String,
@@ -53,7 +53,7 @@ impl From<SpriteV25> for SpriteRenderer {
 }
 
 #[derive(Archive, Deserialize)]
-struct LightV25 {
+pub(super) struct LightV25 {
     enabled: bool,
     kind: LightKindV12,
     color: [f32; 3],
@@ -154,7 +154,7 @@ impl From<EntityV25> for EntityRecord {
             hinge_joint_2d: entity.hinge_joint_2d.map(Into::into),
             skinned_mesh_3d: entity.skinned_mesh_3d.map(Into::into),
             sprite_skin_2d: entity.sprite_skin_2d.map(Into::into),
-            camera_follow_2d: entity.camera_follow_2d.map(Into::into), rigid_body_3d: None, collider_3d: None, snapshot_record_id: None,
+            camera_follow_2d: entity.camera_follow_2d.map(Into::into), rigid_body_3d: None, collider_3d: None, fixed_joint_3d: None, hinge_joint_3d: None, snapshot_record_id: None,
         }
     }
 }

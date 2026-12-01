@@ -1,6 +1,6 @@
 //! Construct scene entities and resolve bindings after all handles are allocated.
 
-use super::{EntityRecord, JointComponents, SceneActive, SceneFormatError, SceneLayer, SceneName, SceneStatic, SceneTag, camera_follow, canvas_bindings, particle_record_error, tilemap};
+use super::{EntityRecord, JointComponents, JointComponents3D, SceneActive, SceneFormatError, SceneLayer, SceneName, SceneStatic, SceneTag, camera_follow, canvas_bindings, joints_3d, particle_record_error, tilemap};
 use super::upgrade::next_legacy_index;
 use crate::{RuntimeAnimationTarget2D, UiButton};
 use crate::record_keys::{SceneRecordId, record_id};
@@ -50,7 +50,7 @@ pub(super) fn spawn_prepared_records(
     }
     let mut authored_targets = HashMap::new();
     if external_targets.is_some_and(|targets| targets.values().any(|&entity| world.get::<LocalTransform>(entity).is_none()))
-        && records.iter().any(|rec| rec.fixed_joint_2d.is_some() || rec.hinge_joint_2d.is_some())
+        && records.iter().any(|rec| rec.fixed_joint_2d.is_some() || rec.hinge_joint_2d.is_some() || joints_3d::has_joint(rec))
     {
         authored_targets.extend(world.query_filtered::<(Entity, &SceneRecordId), With<LocalTransform>>()
             .iter(world).map(|(entity, id)| (id.0, entity)));
@@ -83,7 +83,7 @@ pub(super) fn spawn_prepared_records(
             || ScriptEntityRef::Missing(missing_id(id)),
             |(target, stable_id)| ScriptEntityRef::bind_stable(target, stable_id),
         ));
-        let joints = JointComponents::resolve(rec, |binding| {
+        let resolve_body = |binding| {
             let (id, target) = match binding {
                 SerializedBodyBinding::Unassigned => return RuntimeBodyBinding::Unassigned,
                 SerializedBodyBinding::Entity(id) => (missing_id(id), resolve_target(id).or_else(|| {
@@ -94,10 +94,13 @@ pub(super) fn spawn_prepared_records(
                 SerializedBodyBinding::Missing(id) => return RuntimeBodyBinding::Missing(id),
             };
             target.map_or(RuntimeBodyBinding::Missing(id), |entity| RuntimeBodyBinding::Entity { entity, stable_id: record_id(world, entity) })
-        });
+        };
+        let joints = JointComponents::resolve(rec, &resolve_body);
+        let joints_3d = JointComponents3D::resolve(rec, resolve_body);
         let mut owner = world.entity_mut(entity);
         canvas.insert(&mut owner);
         joints.insert(&mut owner);
+        joints_3d.insert(&mut owner);
         if let Some(follow) = follow { owner.insert(follow); }
         if let Some(player) = player { owner.insert(player); }
         if let Some(scripts) = scripts { owner.insert(scripts); }

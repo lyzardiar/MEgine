@@ -79,6 +79,33 @@ export interface ScriptHingeJointMotor2D {
   speedDeg: number;
   maxTorque: number;
 }
+export interface ScriptJoint3DState {
+  readonly enabled: boolean;
+  readonly connectedEntity: EntityId | null;
+  readonly collideConnected: boolean;
+  readonly autoConfigureConnectedAnchor: boolean;
+  readonly localAnchorA: readonly [number, number, number];
+  readonly localAnchorB: readonly [number, number, number];
+  readonly isActive: boolean;
+}
+export interface ScriptFixedJoint3D extends ScriptJoint3DState {
+  readonly referenceRotation: readonly [number, number, number, number];
+}
+export interface ScriptHingeJoint3D extends ScriptJoint3DState {
+  readonly localAxisA: readonly [number, number, number];
+  readonly localAxisB: readonly [number, number, number];
+  readonly referenceAngleDeg: number;
+  readonly useLimits: boolean;
+  readonly minAngleDeg: number;
+  readonly maxAngleDeg: number;
+  readonly useMotor: boolean;
+  readonly motorSpeedDeg: number;
+  readonly maxTorque: number;
+  readonly currentAngleDeg: number | null;
+  readonly currentSpeedDeg: number | null;
+}
+export type ScriptHingeJointLimits3D = ScriptHingeJointLimits2D;
+export type ScriptHingeJointMotor3D = ScriptHingeJointMotor2D;
 export interface ScriptRayOptions3D {
   /** Unsigned 32-bit target-layer mask. Defaults to 0xffffffff. */
   layerMask?: number;
@@ -124,6 +151,24 @@ export interface ScriptHostApi {
   getBodyVelocity2D(target?: EntityId | null): ScriptVec2 | null;
   getFixedJoint2D(target?: EntityId | null): ScriptFixedJoint2D | null;
   getHingeJoint2D(target?: EntityId | null): ScriptHingeJoint2D | null;
+  getFixedJoint3D(target?: EntityId | null): ScriptFixedJoint3D | null;
+  getHingeJoint3D(target?: EntityId | null): ScriptHingeJoint3D | null;
+  setFixedJoint3DEnabled(target: EntityId | null, enabled: boolean): void;
+  setFixedJoint3DEnabled(enabled: boolean): void;
+  setFixedJoint3DConnectedBody(target: EntityId | null, body: EntityId | null): void;
+  setFixedJoint3DConnectedBody(body: EntityId | null): void;
+  setFixedJoint3DCollideConnected(target: EntityId | null, collide: boolean): void;
+  setFixedJoint3DCollideConnected(collide: boolean): void;
+  setHingeJoint3DEnabled(target: EntityId | null, enabled: boolean): void;
+  setHingeJoint3DEnabled(enabled: boolean): void;
+  setHingeJoint3DConnectedBody(target: EntityId | null, body: EntityId | null): void;
+  setHingeJoint3DConnectedBody(body: EntityId | null): void;
+  setHingeJoint3DCollideConnected(target: EntityId | null, collide: boolean): void;
+  setHingeJoint3DCollideConnected(collide: boolean): void;
+  setHingeJoint3DLimits(target: EntityId | null, limits: ScriptHingeJointLimits3D): void;
+  setHingeJoint3DLimits(limits: ScriptHingeJointLimits3D): void;
+  setHingeJoint3DMotor(target: EntityId | null, motor: ScriptHingeJointMotor3D): void;
+  setHingeJoint3DMotor(motor: ScriptHingeJointMotor3D): void;
   setFixedJointEnabled(target: EntityId | null, enabled: boolean): void;
   setFixedJointEnabled(enabled: boolean): void;
   setFixedJointConnectedBody(target: EntityId | null, body: EntityId | null): void;

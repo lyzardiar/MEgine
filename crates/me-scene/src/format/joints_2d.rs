@@ -42,7 +42,7 @@ impl Default for SerializedHingeJoint2D {
     fn default() -> Self { Self::capture(HingeJoint2D::default(), |_| None) }
 }
 
-fn capture_binding(binding: RuntimeBodyBinding, target_id: impl Fn(Entity) -> Option<u64>) -> SerializedBodyBinding {
+pub(super) fn capture_binding(binding: RuntimeBodyBinding, target_id: impl Fn(Entity) -> Option<u64>) -> SerializedBodyBinding {
     match binding {
         RuntimeBodyBinding::Unassigned => SerializedBodyBinding::Unassigned,
         RuntimeBodyBinding::Missing(id) => SerializedBodyBinding::Missing(id),

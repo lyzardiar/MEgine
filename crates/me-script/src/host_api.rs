@@ -8,6 +8,7 @@ use std::{cell::{Cell, RefCell}, collections::{HashMap, HashSet}, rc::Rc};
 use crate::{CanvasGroupState, CanvasGroupWrite, canvas_group::CanvasGroupLayoutChanged};
 
 use crate::image_fill::{ScriptImageFillPatch, ScriptImageFillState};
+use crate::{ScriptFixedJoint3D, ScriptHingeJoint3D};
 
 mod dispatch;
 pub(crate) use dispatch::{canvas_target, finite_vector, parse_target};
@@ -45,6 +46,8 @@ pub trait ScriptHostAdapter {
     fn get_body_motion_2d(&self, _world: &World, _entity: Entity) -> Option<ScriptBodyMotion2D> { None }
     fn get_fixed_joint_2d(&self, _world: &World, _entity: Entity) -> Option<ScriptFixedJoint2D> { None }
     fn get_hinge_joint_2d(&self, _world: &World, _entity: Entity) -> Option<ScriptHingeJoint2D> { None }
+    fn get_fixed_joint_3d(&self, _world: &World, _entity: Entity) -> Option<ScriptFixedJoint3D> { None }
+    fn get_hinge_joint_3d(&self, _world: &World, _entity: Entity) -> Option<ScriptHingeJoint3D> { None }
     fn apply_runtime_command(&self, _world: &mut World, _entity: Entity, _command: ScriptRuntimeCommand) {}
     /// Refresh registrations for F0 queries before initial script callbacks.
     fn prepare_physics_3d(&self, _world: &mut World) {}
@@ -103,6 +106,8 @@ struct EntitySnapshot {
     collision_mask_3d: Option<u32>,
     fixed_joint: Option<Box<ScriptFixedJoint2D>>,
     hinge_joint: Option<Box<ScriptHingeJoint2D>>,
+    fixed_joint_3d: Option<Box<ScriptFixedJoint3D>>,
+    hinge_joint_3d: Option<Box<ScriptHingeJoint3D>>,
     canvas_size: Option<[f32; 2]>,
 }
 
@@ -133,6 +138,8 @@ impl Snapshot {
                 collision_mask_3d: adapter.get_collision_mask_3d(world, entity),
                 fixed_joint: adapter.get_fixed_joint_2d(world, entity).map(Box::new),
                 hinge_joint: adapter.get_hinge_joint_2d(world, entity).map(Box::new),
+                fixed_joint_3d: adapter.get_fixed_joint_3d(world, entity).map(Box::new),
+                hinge_joint_3d: adapter.get_hinge_joint_3d(world, entity).map(Box::new),
                 canvas_size: world.get::<crate::ScriptCanvasState>(entity).and_then(|canvas| canvas.logical_size),
             });
         }
@@ -195,6 +202,13 @@ impl StagedOp {
             Self::Runtime(entity, command) => match command {
                 ScriptRuntimeCommand::ConsumeCanvasInput => {
                     if let Some(mut claim) = world.get_resource_mut::<ScriptCanvasInputClaim>() { claim.0 = true; }
+                }
+                command @ ScriptRuntimeCommand::Joint3D(joint) => {
+                    adapter.apply_runtime_command(world, entity, command);
+                    if let Some(snapshot) = snapshot {
+                        if joint.is_fixed() { snapshot.fixed_joint_3d = adapter.get_fixed_joint_3d(world, entity).map(Box::new); }
+                        else { snapshot.hinge_joint_3d = adapter.get_hinge_joint_3d(world, entity).map(Box::new); }
+                    }
                 }
                 command => {
                     use ScriptRuntimeCommand::*;

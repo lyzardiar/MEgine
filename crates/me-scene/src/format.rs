@@ -37,6 +37,9 @@ pub(crate) mod camera_follow;
 mod canvas_bindings;
 mod legacy;
 mod joints_2d;
+mod joints_3d;
+#[cfg(test)]
+mod joints_3d_tests;
 #[cfg(test)]
 mod camera_follow_tests;
 #[cfg(test)]
@@ -45,6 +48,8 @@ mod image_fill_tests;
 mod joints_2d_tests;
 pub use joints_2d::{SerializedFixedJoint2D, SerializedHingeJoint2D};
 pub(crate) use joints_2d::JointComponents;
+pub use joints_3d::{SerializedFixedJoint3D, SerializedHingeJoint3D};
+pub(crate) use joints_3d::JointComponents3D;
 mod tilemap;
 mod canvas_group;
 mod spawn;
@@ -101,7 +106,7 @@ pub type SerializedUiText = UiText;
 pub type SerializedUiButton = UiButton;
 pub type SerializedRectMask2D = RectMask2D;
 
-pub const SCENE_SCHEMA_VERSION: u32 = 26;
+pub const SCENE_SCHEMA_VERSION: u32 = 27;
 
 #[derive(Component, Clone, Debug, Default, Eq, PartialEq, Serialize, Deserialize)]
 pub struct SceneName(pub String);
@@ -290,6 +295,10 @@ pub struct EntityRecord {
     pub rigid_body_3d: Option<RigidBody3D>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub collider_3d: Option<Collider3D>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub fixed_joint_3d: Option<SerializedFixedJoint3D>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub hinge_joint_3d: Option<SerializedHingeJoint3D>,
     /// Authored ID for an in-memory snapshot keyed by ECS handles.
     #[doc(hidden)]
     #[serde(skip)]
@@ -366,7 +375,7 @@ type SceneRecordData = (
 /// Uses ECS handle bits for Play/Stop and existing callers that rebind by those bits.
 pub fn capture_scene_snapshot(world: &mut World, name: impl Into<String>) -> SceneAsset {
     let mut snapshot = capture_scene(world, name.into(), |_, entity| entity.to_bits());
-    let has_id_bindings = snapshot.entities.iter().any(|record| record.fixed_joint_2d.is_some() || record.hinge_joint_2d.is_some() || record.sprite_skin_2d.is_some() || record.camera_follow_2d.is_some());
+    let has_id_bindings = snapshot.entities.iter().any(|record| record.fixed_joint_2d.is_some() || record.hinge_joint_2d.is_some() || joints_3d::has_joint(record) || record.sprite_skin_2d.is_some() || record.camera_follow_2d.is_some());
     if has_id_bindings { assign_document_ids(world); }
     if has_id_bindings || snapshot.physics_3d != PhysicsSettings3D::default()
         || snapshot.entities.iter().any(|record| record.rigid_body_3d.is_some() || record.collider_3d.is_some())
@@ -412,6 +421,7 @@ fn snapshot_record(world: &World, row: <SceneRecordData as QueryData>::Item<'_, 
     let target_id = |entity| world.get::<LocalTransform>(entity).map(|_| id_of(world, entity));
     let control_binding = |binding: RuntimeCanvasEntityBinding| binding.serialize_with(target_id);
     let joints = JointComponents::capture(world, e);
+    let joints_3d = JointComponents3D::capture(world, e);
     let skinned_mesh_3d = world.get::<me_render::SkinnedMesh3D>(e).map(Into::into);
     let mut record = EntityRecord {
         stable_id: id_of(world, e),
@@ -497,6 +507,8 @@ fn snapshot_record(world: &World, row: <SceneRecordData as QueryData>::Item<'_, 
         sprite_skin_2d: world.get::<SpriteSkin2D>(e).map(SerializedSpriteSkin2D::from),
         rigid_body_3d: world.get::<RigidBody3D>(e).copied(),
         collider_3d: world.get::<Collider3D>(e).copied(),
+        fixed_joint_3d: joints_3d.fixed.map(|joint| joints_3d::capture_fixed(joint, target_id)),
+        hinge_joint_3d: joints_3d.hinge.map(|joint| joints_3d::capture_hinge(joint, target_id)),
         snapshot_record_id: None,
     };
     if let Some(scripts) = world.get::<ScriptComponents>(e) { record.capture_scripts(scripts, target_id); }

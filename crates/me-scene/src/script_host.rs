@@ -8,6 +8,7 @@ use me_render::{Light2D, Light2DKind, SpriteRenderer};
 use me_script::{CanvasControlCommand, CanvasControlValue, CanvasValueChange, ScriptBodyMotion2D, ScriptCanvasState, ScriptFixedJoint2D, ScriptGameInput, ScriptHingeJoint2D, ScriptHostAdapter, ScriptImageFillPatch, ScriptImageFillState, ScriptRuntimeCommand};
 
 mod physics_3d;
+mod joints_3d;
 
 pub struct SceneScriptHost;
 
@@ -211,9 +212,11 @@ impl ScriptHostAdapter for SceneScriptHost {
         })
     }
 
-    fn prepare_physics_3d(&self, world: &mut World) {
-        if world.contains_resource::<me_physics::PhysicsWorld3D>() { me_physics::sync_bodies_and_colliders_3d(world); }
-    }
+    fn get_fixed_joint_3d(&self, world: &World, entity: Entity) -> Option<me_script::ScriptFixedJoint3D> { joints_3d::fixed(world, entity) }
+
+    fn get_hinge_joint_3d(&self, world: &World, entity: Entity) -> Option<me_script::ScriptHingeJoint3D> { joints_3d::hinge(world, entity) }
+
+    fn prepare_physics_3d(&self, world: &mut World) { crate::joint_bindings::sync_runtime_3d(world); }
 
     fn raycast_3d(&self, world: &World, query: me_script::ScriptRayQuery3D) -> Option<me_script::ScriptRayHit3D> { physics_3d::raycast(world, query) }
 
@@ -235,6 +238,7 @@ impl ScriptHostAdapter for SceneScriptHost {
         match command {
             CameraFollow(command) => crate::camera_follow_2d::apply_script_command(world, entity, command),
             CollisionMask3D(mask) => physics_3d::set_mask(world, entity, mask),
+            Joint3D(command) => joints_3d::apply(world, entity, command),
             BodyVelocity2D(velocity) => {
                 if let Some(mut physics) = world.get_resource_mut::<PhysicsWorld2D>() { physics.set_body_velocity(entity, Vec2::from_array(velocity)); }
             }

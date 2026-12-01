@@ -12,6 +12,10 @@ pub use particle_2d_transaction::ParticleEdit;
 mod physics_3d_transaction;
 pub use physics_3d_transaction::{Physics3DPreset, reciprocate_collision_mask_3d};
 use physics_3d_transaction::{Physics3DBefore, Physics3DDryRun};
+#[path = "joint_3d_transaction.rs"]
+mod joint_3d_transaction;
+pub use joint_3d_transaction::Joint3DEdit;
+use joint_3d_transaction::Joint3DBefore;
 #[path = "lighting_transaction.rs"]
 mod lighting_transaction;
 #[cfg(test)]
@@ -73,6 +77,8 @@ pub enum TxError {
     InvalidPhysicsGravity,
     #[error("invalid 3D physics field: {0}")]
     InvalidPhysics3DField(&'static str),
+    #[error("a 3D joint cannot connect to its own entity")]
+    InvalidJointSelfConnection,
     #[error("scene layer {0} is outside 0..=31")]
     InvalidSceneLayer(u8),
     #[error("entity {0} has no Collider 3D")]
@@ -198,6 +204,9 @@ pub enum SceneOp {
     SetSpriteSkin2D { entity_bits: u64, value: Option<SerializedSpriteSkin2D> },
     SetPhysicsSettings2D(PhysicsSettings2D),
     SetPhysicsSettings3D(PhysicsSettings3D),
+    /// Replace a fixed or hinge joint. Attaching supplies a missing host rigid body in the same edit.
+    #[serde(skip)]
+    EditJoint3D { entity_bits: u64, edit: Joint3DEdit },
     /// Replace or remove the entity's authored 3D rigid body.
     SetRigidBody3D { entity_bits: u64, body: Option<RigidBody3D> },
     /// Replace or remove the entity's authored 3D collider.
@@ -258,6 +267,7 @@ enum InverseOp {
     RestoreAnimatorMotion3D(Entity, String, String),
     RestorePhysicsSettings2D(PhysicsSettings2D),
     RestorePhysics3D(Physics3DBefore),
+    RestoreJoint3D(Joint3DBefore),
     RestoreGrid2D(Entity, Grid2D),
     RestoreTilemapStyle(Entity, TilemapStyle),
     PatchTileCells(Entity, Vec<TileCellEdit>),
@@ -452,6 +462,10 @@ impl TransactionLog {
                     });
                     if let Err(err) = validate { errors.push(err.to_string()); }
                 }
+                SceneOp::EditJoint3D { entity_bits, edit } => {
+                    mutations += 1;
+                    if let Err(err) = edit.validate(world, Entity::from_bits(*entity_bits)) { errors.push(err.to_string()); }
+                }
                 SceneOp::SetPhysicsSettings3D(_) | SceneOp::SetRigidBody3D { .. } | SceneOp::SetCollider3D { .. }
                 | SceneOp::SetSceneLayer { .. } | SceneOp::SetCollisionMasks3D { .. } => {
                     mutations += 1;
@@ -525,6 +539,7 @@ impl TransactionLog {
             if let SceneOp::PatchTileCells { edits, .. } = op { edits.retain(|edit| edit.before != edit.after); }
         }
         if camera_follow_transaction::needs_document_ids(&batch.ops, world, &spawned_entities) { crate::record_keys::assign_document_ids(world); }
+        joint_3d_transaction::assign_target_ids(world, &batch.ops);
         batch.ops.retain(|op| !matches!(op, SceneOp::PatchTileCells { edits, .. } if edits.is_empty()));
         let id = self.next_id.max(1);
         self.next_id = id + 1;
@@ -605,6 +620,7 @@ impl TransactionLog {
             self.rebind_history(&remapped, &stable_ids);
         }
         if camera_follow_transaction::needs_document_ids(&batch.ops, world, &spawned) { crate::record_keys::assign_document_ids(world); }
+        joint_3d_transaction::assign_target_ids(world, &batch.ops);
         self.undo_stack.push(CommittedTransaction {
             id: tx.id,
             label: batch.label,
@@ -700,6 +716,7 @@ fn apply_single_op(
         SceneOp::SetSpriteSkin2D { entity_bits, value } => sprite_skin_2d_transaction::apply(world, *entity_bits, value.as_ref()),
         SceneOp::SetPhysicsSettings2D(settings) => canvas_transaction::apply_physics_settings_2d(world, *settings),
         SceneOp::SpawnPhysics3D { preset, local, sibling_index } => Ok(physics_3d_transaction::spawn(world, *preset, *local, *sibling_index, spawned)),
+        SceneOp::EditJoint3D { entity_bits, edit } => joint_3d_transaction::apply(world, Entity::from_bits(*entity_bits), *edit),
         SceneOp::SetPhysicsSettings3D(_) | SceneOp::SetRigidBody3D { .. } | SceneOp::SetCollider3D { .. }
         | SceneOp::SetSceneLayer { .. } | SceneOp::SetCollisionMasks3D { .. } => physics_3d_transaction::apply(world, op),
         SceneOp::SetScripts { entity_bits, before, after } => script_transaction::apply(world, *entity_bits, before, after),
@@ -905,10 +922,11 @@ fn apply_inverse_op(world: &mut World, inv: InverseOp, rollback: bool) -> Option
             if let Some(mut live) = world.get_mut::<Tilemap>(entity) { style.apply_to(&mut live); }
         }
         InverseOp::DespawnCanvas(entities) => {
-            joint_bindings::mark_targets_removed(world, &entities);
+            let sync = joint_bindings::mark_targets_removed(world, &entities);
             for entity in entities.into_iter().rev() {
                 world.despawn(entity);
             }
+            if sync { joint_bindings::sync_runtime_3d(world); }
         }
         InverseOp::RestoreCameraFollow(entity, previous) => previous.restore(world, entity),
         InverseOp::RestoreCamera3D(entity, previous) => {
@@ -923,6 +941,7 @@ fn apply_inverse_op(world: &mut World, inv: InverseOp, rollback: bool) -> Option
         InverseOp::RestoreSpriteSkin2D(entity, value) => sprite_skin_2d_transaction::restore(world, entity, value.as_ref()),
         InverseOp::RestorePhysicsSettings2D(settings) => set_physics_settings_2d(world, settings),
         InverseOp::RestorePhysics3D(before) => before.restore(world),
+        InverseOp::RestoreJoint3D(before) => before.restore(world),
         InverseOp::RestoreControlBinding(entity, slot, binding) => slot.set(world, entity, binding),
         InverseOp::RestoreScripts(entity, scripts) => script_transaction::restore(world, entity, scripts, rollback),
         InverseOp::RestoreSkinBinding(entity, binding) => {
@@ -930,8 +949,9 @@ fn apply_inverse_op(world: &mut World, inv: InverseOp, rollback: bool) -> Option
         }
         InverseOp::RestoreAnimatorMotion3D(entity, state, motion) => { replace_animator_motion(world, entity, &state, motion); }
         InverseOp::DespawnSpawned(e) => {
-            joint_bindings::mark_targets_removed(world, &[e]);
+            let sync = joint_bindings::mark_targets_removed(world, &[e]);
             let _ = world.despawn(e);
+            if sync { joint_bindings::sync_runtime_3d(world); }
         }
         InverseOp::RespawnRemoved(removed) => return Some(removed.restore(world)),
         InverseOp::RestoreName(e, prev) => {
