@@ -4015,22 +4015,21 @@ python scripts/verify-physics-2d-joints.py --editor target/release/me-editor.exe
 
 ## v2 批次 14 · 2D Sprite 骨骼蒙皮与双端动画（`task_156a2747`）
 
-提交范围按一个功能登记。合入 Rig 资产 `675d836`、MSCENE20 场景与事务 `b4a2e0a`、骨姿态采样 `85dc0d2`、三角渲染与 Player 预检 `300ae0d`、Editor 制作入口 `24d7679` 和 TwoJointArm 夹具 `6b301e3`。范围为 `crates/me-{base,asset,anim,scene,gpu,render,editor,player}/`、`assets/sprite-skinning-2d/` 和 `scripts/{check-frost-asset-meta,verify-sprite-skinning-2d}.py`。对照 [系统规格](designs/sprite-skinning-2d.md) 与 [制作及交互规格](designs/sprite-skinning-2d-ue.md)。
+本项按一个功能登记，批次 14 累计 **1/3**。合入 Rig 资产 `675d836`、场景与事务 `b4a2e0a`、骨姿态采样 `85dc0d2`、三角渲染与 Player 预检 `300ae0d`、Editor 制作入口 `24d7679` 和 TwoJointArm 夹具 `6b301e3`。涉及 `crates/me-{base,asset,anim,scene,gpu,render,editor,player}/`、`assets/sprite-skinning-2d/` 和 `scripts/{check-frost-asset-meta,verify-sprite-skinning-2d}.py`。对照 [功能规格](designs/sprite-skinning-2d.md) 与 [制作规格](designs/sprite-skinning-2d-ue.md)。
 
-固定 Release 候选为 `4473e063c60c8fd24efa469e547b91a2cd62d6b3`。使用 `cargo build --locked --offline --release -p me-editor -p me-cli -p me-player --message-format=short`，退出 `0`。AMD Radeon RX 6800 XT／Vulkan 执行 `python scripts/verify-sprite-skinning-2d.py --binary-dir target/release`。该轮退出 `1`，30 项通过，缺页回放脚本误将内容哈希用作目录名。脚本修复提交 `5adeb26` 读取已发布的目录并处理 Windows 长路径。同一组二进制及重烘焙项目补跑缺页用例退出 `0`，三份程序 SHA-256 均匹配。合计 **31 项通过、0 项失败**。17 个子命令中，16 个退出 `0`，无效权重 Player 按预期退出 `1`。
+正式固定 Release 候选为 `d5bdb31d822201447a7e5759411a2b77442a4c27`，以已提交 3D 场景基线 `ada36bd` 合入。新场景写入 `MSCENE21`，同实体可保存两种蒙皮绑定。冻结 `MSCENE20` 的 3D 布局，保留旧版读取。归档夹具来自 3D 基线原写入器，保留两个实例的模型 GUID、Clip 与独立起始时间。集成期间对齐图集的 2048 px 页设置，回放按 Hierarchy 焦点保存场景，缺页脚本读取发布目录并支持 Windows 长路径。
+
+`cargo build --locked --offline --release -p me-editor -p me-cli -p me-player --message-format=short` 退出 `0`。`python scripts/verify-sprite-skinning-2d.py --binary-dir target/release` 在 AMD Radeon RX 6800 XT／Vulkan 退出 `0`，**31 项通过、0 项失败**。三程序 SHA-256 在运行前后相同。17 个子命令中，无效权重 Player 按预期退出 `1`，其余退出 `0`。
 
 | 验收范围 | 实测结果 |
 | --- | --- |
-| TwoJointArm F0／F15／F30 | Editor 编辑预览、Play 与 Player 的 6 个顶点均命中真值，三帧最大分量误差依次为 `0`、`4.67049e-5`、`1.19209e-7`。三帧像素探针通过，Editor Game 与 Player 整帧 RGBA 差异为 `0`。 |
-| 图集、排序与像素相机 | Padding `2 → 8` 后内容哈希变化，切片从 `[2,2,16,8]` 移至 `[8,8,16,8]`。移除发布页后源图矩形为 `[0,0,16,8]`。F30 在重烘焙、缺页回退前后逐像素一致，Rig／Clip／Scene 作者文件 SHA-256 保持一致。排序探针通过，两档像素相机分别匹配 4 倍放大及 3 倍放大／偏移 `(32,114)`。 |
-| 作者态与异常 | Rig、Clip、Scene 三域撤销、保存重开和 sidecar 原字节、实体撤销复活时槽位重连、Pause／Step／Stop 恢复以及 Scene 线框与 Game 隔离均通过。Editor 对无效权重输出静态回退，Player 拒绝启动且无 PNG。两端各记录一次 `UnknownJointTrack #999`，F30 合法轨道像素保持一致。 |
-| 快检及旧功能 | 差异检查、架构门禁、`npm run check:asset-meta` 和 `--fixture-only` 退出 `0`，夹具 11 对资产完整。旧 Animation 2D、Canvas、Sprite Atlas 三个无窗口入口退出 `0`，`cargo test -q --locked -p me-anim` 为 19 通过、0 失败。 |
+| TwoJointArm F0／F15／F30 | Editor 编辑预览、Play 与 Player 的 6 个顶点命中真值。三帧最大分量误差依次为 `0`、`4.67049e-05`、`1.78814e-07`。像素探针通过，三帧双端 RGBA 差异均为 `0`。 |
+| 图集、排序与像素相机 | Padding `2 → 8` 后内容哈希变化，切片矩形从 `[2,2,16,8]` 移至 `[8,8,16,8]`。删页恢复源图矩形 `[0,0,16,8]`。重烘焙及缺页回退的 F30 像素和 Rig／Clip／Scene 作者文件 SHA-256 保持一致。两档像素相机分别匹配 4 倍放大与 3 倍放大／偏移 `(32,114)`。 |
+| 制作与异常 | Scene 线框与 Game 隔离，保存重开、三域撤销、实体复活后槽位重连及 Play／Pause／Step／Stop 恢复通过。Editor 对无效权重显示静态回退，Player 拒绝启动且未生成 PNG。两端各记录一次 `UnknownJointTrack #999`，有效轨道保持 F30 像素。 |
+| 旧功能及场景归档 | 旧 Animation 2D、Canvas、Sprite Atlas 无窗口入口退出 `0`。脚本内 `cargo test -q --locked -p me-anim` 通过 22 项、失败 0 项。固定候选执行 `cargo test --locked --offline --release -q -p me-scene --lib format::` 通过 86 项，`cargo test --locked --offline --release -q -p me-scene --lib skinning_3d::` 通过 3 项，均退出 `0`。 |
+| 快检 | 差异检查、架构门禁、`npm run check:asset-meta` 与 `--fixture-only` 均退出 `0`，11 对夹具资产完整。 |
 
-复现用例、实际 argv、退出码、三程序指纹和图像在 [固定候选汇总](../tmp/docs-artifacts/testing-batches/task_156a2747/candidate-4473e06/acceptance/summary.json)、[主运行报告](../tmp/docs-artifacts/testing-batches/task_156a2747/candidate-4473e06/acceptance/report.json) 和 [缺页补验回执](../tmp/docs-artifacts/testing-batches/task_156a2747/candidate-4473e06/acceptance/missing-page-recheck.json)。
+逐命令 argv、退出码、指纹和像素回执见 [完整报告](../tmp/docs-artifacts/testing-batches/task_156a2747/candidate-d5bdb31/acceptance/report.json)。旧 3D 写入器指纹和参考二进制哈希见 [MSCENE20 回执](../tmp/docs-artifacts/testing-batches/task_156a2747/candidate-d5bdb31/reference-v20.json)。先前隔离候选的快进阻塞按 [历史回执](../tmp/docs-artifacts/testing-batches/task_156a2747/landing/fast-forward.json) 留档。
 
-- `task_b16023d1` 视觉走查使用固定候选证据的 `acceptance/editor/ui-01…ui-05` 和 [UE §6](designs/sprite-skinning-2d-ue.md#6-基于-twojointarm-真值的复现流程与逐项走查清单)。原生窗口视觉及实际输入走查仍由该任务验收。
-- `task_779b6d3d` 双骨 IK 沿用 `resolved_sprite_rig_2d`、`SpriteSkinPose2D` 与 `TwoJointArm` 的关节 `1`、`2`。在固定步骨姿态发布后、渲染提取前接入求解，夹具末端使用 `LocalOffset([1.0, 0.0])`。场景版本在合入时依据目标分支分配。参照 [双骨 IK 规格](designs/sprite-ik-2d.md)。
-
-已提交主线基线 `8fbc26b` 与本任务的合入树为 `e38a1ea`。在该树执行 `cargo check --locked --offline -p me-editor -p me-cli -p me-player --message-format=short`，退出 `0`。执行 `cargo test --locked --offline -q -p me-anim`，退出 `0`，22 通过、0 失败。固定 Release 双端回执对应 `4473e06`。编译、动画及快进日志在 [合入记录](../tmp/docs-artifacts/testing-batches/task_156a2747/landing/)。
-
-**主工作区快进待解除。** 尝试 `git merge --ff-only --no-autostash e38a1ea` 退出 `1`。Git 发现主工作区中已有渲染／编辑器改动和新增 `crates/me-scene/src/format/legacy/v19.rs`。并行 3D 场景开发也使用了 `MSCENE20`，需在其提交后确认两项布局的版本分配。主工作区仍停在 `8fbc26b`，独立分支 `codex/task-156a2747-integration` 保存本任务的代码与验收记录，批次主线计数待合入后更新。[快进退出码](../tmp/docs-artifacts/testing-batches/task_156a2747/landing/fast-forward.json)
+- `task_b16023d1` 使用固定候选 `acceptance/editor/ui-01…ui-05` 与 [UE §6](designs/sprite-skinning-2d-ue.md#6-基于-twojointarm-真值的复现流程与逐项走查清单) 做原生视觉和输入走查。
+- `task_779b6d3d` 复用 `resolved_sprite_rig_2d`、`SpriteSkinPose2D` 与 `TwoJointArm` 的关节 `1`、`2`。求解接在固定步骨姿态发布后、渲染提取前，测试末端使用 `LocalOffset([1.0, 0.0])`。场景归档版本按后续合入基线分配。参照 [双骨 IK 规格](designs/sprite-ik-2d.md)。
