@@ -4466,3 +4466,10 @@ CIFU-01 归因：`git diff --numstat af8b921 76af5b2 -- <五个高水位文件>`
 - PowerShell AST、RON 字段读取、扩展路径显示过滤及 UI 回执解析通过。回执解析使用 10 项齐全与缺项两组输入。首轮 target/debug 的 engine add 比对到不同构建 ID，退出 4，驱动退出 1，隔离目录与硬链接已清理。[身份拒绝回执](../tmp/docs-artifacts/testing-batches/hub-project-cache/c1967c784d734f1e8fc3c40667a3ce8b/receipt.ron)
 - 用 `pwsh -NoProfile -File scripts/verify-hub-project-cache.ps1 -BinDir target/debug -FixtureOnly` 运行预建程序，退出 0。Hub 建立 5 个隔离工程，真实 CLI 烘焙得到 327 UTF-16 单元的中文工程根、507 单元的最深图集页。434 单元只读文件和 Junction 的清理探针通过，外部诱饵、宿主 .mengine 与候选程序指纹一致。回执状态为 FixtureOnly，18 个 HC／HCU 用例均为 NotRun。[冒烟回执](../tmp/docs-artifacts/testing-batches/hub-project-cache/6ca387f73300427dbbed6cbf850893f7/receipt.ron) · [操作与文件指纹](../tmp/docs-artifacts/testing-batches/hub-project-cache/6ca387f73300427dbbed6cbf850893f7/hub-cache-verify.log)
 - 正式矩阵待 task_8bfe1bd6 接通缓存命令及逐项 UI 回执，再由 task_34e6c02b 使用固定四程序 Release 执行。原生桌面 HCU-DESK-01 留 task_a11ee928。夹具工作随 Hub 功能计数。
+
+## WAV／OGG 场景作者归档与换场清理（`subtask_4fa0a9fe`）
+
+- 范围为 `crates/me-scene` 的音频作者镜像、归档、事务和快照。基线 `746624d` 写 `MSCENE24`，本单冻结原布局并写 `MSCENE25`。联合合入时核对实际主线的 schema `N`，保留所有已发布读档映射，冻结当时的 `N` 布局后用 `N+1` 写入音频字段；历史音频 RON 夹具需标记最终音频版本。
+- 单包指令为 `cargo check --locked -p me-scene --message-format=short` 与 `cargo test --locked -q -p me-scene audio_scene_authoring_and_restore_contract -- --nocapture`。覆盖 MSCENE22 Canvas、MSCENE23 粒子、MSCENE24 相机旧档，RON／二进制的作者值与缺失 GUID 保留，撤销重做、Stop 快照、离屏换场同调用栈释放旧语音和文件句柄。需在音频导入及 `cd22abe` 接入后执行。Editor／Player 保存入口、Play 会话与实际平台导入矩阵由集成批次对账。
+
+- 本单离屏验证中，检查和定向测试均退出 `0`，1 通过、0 失败。真实 `cd22abe` 运行时与导入候选在验证树合跑，导入候选需 OGG 校验 trait 导入和可变切片重借用。切场景前后语音／流槽／文件句柄为 `3/2/2 → 0/0/0`，调用返回后立即删除了实际流文件。[单包回执](../tmp/docs-artifacts/testing-batches/audio-streaming/subtask_4fa0a9fe/me-scene-audio-test.log)

@@ -339,6 +339,7 @@ impl CommittedTransaction {
                 | SceneOp::AddLight2D { entity_bits, .. } | SceneOp::UpdateLight2D { entity_bits, .. }
                 | SceneOp::RemoveLight2D { entity_bits } | SceneOp::AddShadowCaster2D { entity_bits, .. } | SceneOp::UpdateShadowCaster2D { entity_bits, .. }
                 | SceneOp::RemoveShadowCaster2D { entity_bits } | SceneOp::SetSpriteLightMode { entity_bits, .. }
+                | SceneOp::SetAudioSource { entity_bits, .. } | SceneOp::SetAudioListener { entity_bits, .. }
                 | SceneOp::SetSpriteSkin2D { entity_bits, .. } => rebind_bits(entity_bits),
                 SceneOp::SetCanvasComponent { entity_bits, component } => {
                     rebind_bits(entity_bits);
@@ -371,6 +372,7 @@ impl InverseOp {
             | Self::RestoreMesh(entity, _) | Self::RestoreSkinBinding(entity, _) | Self::RestoreAnimatorMotion3D(entity, ..) | Self::RestoreGrid2D(entity, _) | Self::RestoreTilemapStyle(entity, _)
             | Self::PatchTileCells(entity, _) | Self::RestoreParticle(entity, _)
             | Self::RestoreLightingComponent(entity, _) | Self::RestoreSpriteLightMode(entity, _)
+            | Self::RestoreAudioSource(entity, _) | Self::RestoreAudioListener(entity, _)
             | Self::RestoreSpriteSkin2D(entity, _) | Self::RestoreCamera3D(entity, _) => rebind(entity),
             Self::RestoreCameraFollow(entity, before) => {
                 rebind(entity);

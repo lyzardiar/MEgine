@@ -1,6 +1,6 @@
 //! Convert older scene versions and prepare canonical archive values.
 
-use super::{SCENE_SCHEMA_VERSION, SceneAsset, SceneFormatError, canvas_bindings, canvas_group, lighting_2d, particle_record_error, tilemap};
+use super::{AUDIO_SCHEMA_VERSION, SCENE_SCHEMA_VERSION, SceneAsset, SceneFormatError, canvas_bindings, canvas_group, lighting_2d, particle_record_error, tilemap};
 use super::tilemap::SerializedTilemap;
 use crate::{AnimationTarget2D, RectTransform, UiImage};
 use std::borrow::Cow;
@@ -15,6 +15,7 @@ pub(super) fn next_legacy_index(siblings: &mut HashMap<Option<u64>, u32>, parent
 
 pub(super) fn upgrade_scene(mut scene: SceneAsset) -> Result<SceneAsset, SceneFormatError> {
     let legacy_focus = scene.schema_version < 13;
+    let legacy_audio = scene.schema_version < AUDIO_SCHEMA_VERSION;
     match scene.schema_version {
         SCENE_SCHEMA_VERSION => {}
         3..SCENE_SCHEMA_VERSION => scene.schema_version = SCENE_SCHEMA_VERSION,
@@ -49,6 +50,10 @@ pub(super) fn upgrade_scene(mut scene: SceneAsset) -> Result<SceneAsset, SceneFo
     }
     for record in &mut scene.entities {
         record.ui_image = record.ui_image.take().map(UiImage::normalized);
+        if legacy_audio {
+            record.audio_source = None;
+            record.audio_listener = None;
+        }
     }
     tilemap::validate_records(&scene.entities)?;
     canvas_group::normalize_records(&mut scene.entities);

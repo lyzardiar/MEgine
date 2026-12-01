@@ -2022,6 +2022,7 @@ dependencies = [
  "me-anim",
  "me-app",
  "me-asset",
+ "me-audio",
  "me-base",
  "me-ecs",
  "me-physics",
