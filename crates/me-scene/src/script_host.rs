@@ -283,6 +283,7 @@ impl ScriptHostAdapter for SceneScriptHost {
             AnimationPaused(false) => {
                 if let Some(mut runtime) = world.get_resource_mut::<AnimationRuntime2D>() { runtime.resume_player(entity); }
             }
+            ReplayAnimation => AnimationRuntime2D::restart_player(world, entity),
             LightIntensity2D(intensity) => {
                 if let Some(mut light) = world.get_mut::<Light2D>(entity) { light.intensity = intensity; }
             }

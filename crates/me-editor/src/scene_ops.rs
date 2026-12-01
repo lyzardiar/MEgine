@@ -18,6 +18,11 @@ use me_scene::{
 };
 use me_ui::DockTab;
 
+pub(crate) enum PlayStartup {
+    Scripts(me_script::ScriptSessionOptions),
+    AnimationEvents,
+}
+
 impl EditorState {
     pub fn select_by_name(&mut self, app: &mut App, target: &str) {
         let mut q = app.world.query::<(Entity, &SceneName)>();
@@ -59,6 +64,17 @@ impl EditorState {
     }
 
     pub(crate) fn enter_play_mode_with(&mut self, app: &mut App, start_scripts: impl FnOnce(&mut Self, &mut App, me_script::ScriptSessionOptions) -> Result<(), me_script::ScriptSessionStartError>) -> f64 {
+        let mut start_scripts = Some(start_scripts);
+        self.enter_play_mode_dispatching(app, |state, app, stage| match stage {
+            PlayStartup::Scripts(scripts) => start_scripts.take().expect("Play starts scripts once")(state, app, scripts),
+            PlayStartup::AnimationEvents => {
+                me_scene::animation_2d::AnimationRuntime2D::dispatch_initial_events(&mut app.world);
+                Ok(())
+            }
+        })
+    }
+
+    pub(crate) fn enter_play_mode_dispatching(&mut self, app: &mut App, mut run: impl FnMut(&mut Self, &mut App, PlayStartup) -> Result<(), me_script::ScriptSessionStartError>) -> f64 {
         if self.is_playing { return 0.0; }
         crate::controls::scene_2d_gizmo_input::cancel_camera(self, app);
         crate::physics_2d::joints_gizmo::finish(self, app, false);
@@ -117,11 +133,16 @@ impl EditorState {
         self.is_playing = true;
         self.is_paused = false;
         self.script_debug.play_changed(true);
-        if let Err(error) = start_scripts(self, app, scripts) { self.log("ERR", error.to_string()); }
+        let script_ready = match run(self, app, PlayStartup::Scripts(scripts)) {
+            Ok(()) => true,
+            Err(error) => { self.log("ERR", error.to_string()); false }
+        };
         if self.script_debug.action == Some(crate::script_debug_ui::DebugAction::Stop) || app.world.get_non_send::<me_script::ScriptHost>().is_some_and(me_script::ScriptHost::debugger_stopped) { return 0.0; }
         app.world.resource_scope(|world, mut canvas: me_ecs::Mut<me_ui_bridge::CanvasRuntime>| canvas.begin_play(world));
         for mut tl in app.world.query::<&mut TimelinePlayer>().iter_mut(&mut app.world) { tl.playing = true; }
         crate::timeline_2d_actions::begin_play(self, app);
+        if script_ready && let Err(error) = run(self, app, PlayStartup::AnimationEvents) { self.log("ERR", error.to_string()); }
+        if self.script_debug.action == Some(crate::script_debug_ui::DebugAction::Stop) || app.world.get_non_send::<me_script::ScriptHost>().is_some_and(me_script::ScriptHost::debugger_stopped) { return 0.0; }
         app.world.run_system_once(me_ecs::propagate_transforms_system).expect("propagate the initial Play hierarchy");
         if let Err(error) = me_vfx::initialize_particle_simulation_2d(&mut app.world) { self.log("ERR", error.to_string()); }
         me_scene::camera_follow_2d::begin_play_camera_follow_2d(&mut app.world);
@@ -174,6 +195,7 @@ impl EditorState {
         let t0 = std::time::Instant::now();
         self.release_game_input();
         self.close_frame_debugger(Some("Play mode changed"));
+        me_scene::animation_2d::AnimationRuntime2D::report_event_summary(&app.world);
         me_script::end_play_session(&mut app.world);
         self.flush_game_pointer(app);
         app.world.resource_scope(|world, mut canvas: me_ecs::Mut<me_ui_bridge::CanvasRuntime>| canvas.focus_lost(world));

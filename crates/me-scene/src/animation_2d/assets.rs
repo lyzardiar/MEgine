@@ -77,7 +77,7 @@ impl AnimationAssets2D {
         self.clips.load(index, reference.guid, &reference.path, ImporterKind::Animation2DClip, |source| {
             let (clip, diagnostics) = AnimationClip2D::from_ron(source).map_err(|error| error.to_string())?;
             for diagnostic in diagnostics {
-                tracing::warn!(guid = %reference.guid, path = %reference.path, %diagnostic, "Ignored 2D animation track");
+                tracing::warn!(guid = %reference.guid, path = %reference.path, %diagnostic, "Ignored 2D animation clip entry");
             }
             Ok(clip)
         });
@@ -92,6 +92,10 @@ impl AnimationAssets2D {
 
     pub fn controller(&self, reference: &ControllerRef) -> Result<&AnimatorController, &str> {
         self.controllers.get(reference.guid, &reference.path)
+    }
+
+    pub(super) fn has_events(&self) -> bool {
+        self.clips.by_guid.values().any(|clip| clip.as_ref().is_ok_and(|clip| !clip.events.is_empty()))
     }
 
     pub fn sprite_references(&self) -> &BTreeSet<SpriteReference> { &self.sprite_references }

@@ -84,6 +84,9 @@ fn begin_player_session(app: &mut App, project: &Path, script_entry: Option<Stri
 fn build_app(project: &Path, scene_path: Option<&Path>, script_entry: Option<String>) -> Result<App, String> {
     let mut app = load_app(project, scene_path)?;
     begin_player_session(&mut app, project, script_entry)?;
+    let assets = me_scene::animation_2d::AnimationAssets2D::load(&mut app.world, project)?;
+    me_scene::animation_2d::AnimationRuntime2D::begin(&mut app.world, assets);
+    me_scene::animation_2d::AnimationRuntime2D::dispatch_initial_events(&mut app.world);
     Ok(app)
 }
 
@@ -239,6 +242,7 @@ impl ApplicationHandler for PlayerWindowApp {
             }
         };
 
+        me_scene::animation_2d::AnimationRuntime2D::dispatch_initial_events(&mut self.app.world);
         begin_play_camera_follow_2d(&mut self.app.world);
         canvas.refresh(&mut self.app);
         canvas.report_focus(&self.app);
@@ -377,6 +381,7 @@ fn run() -> me_project::Result<()> {
     };
     if options.is_headless() {
         let result = capture(&mut app, &project, scene.as_deref(), legacy.as_deref(), script_entry, &options);
+        me_scene::animation_2d::AnimationRuntime2D::report_event_summary(&app.world);
         me_script::end_play_session(&mut app.world);
         if let Err(err) = result {
             return publish_failure(&mut reporter, ProjectError::new("CaptureFailed", err));
@@ -396,6 +401,7 @@ fn run() -> me_project::Result<()> {
         surface: None, surface_config: None, presentation: None, last_frame: None, error: None,
     };
     let result = event_loop.run_app(&mut runner).map_err(|err| err.to_string());
+    me_scene::animation_2d::AnimationRuntime2D::report_event_summary(&runner.app.world);
     me_script::end_play_session(&mut runner.app.world);
     match result.err().or(runner.error) {
         Some(err) => publish_failure(&mut runner.reporter, ProjectError::new("GraphicsInitFailed", err)),

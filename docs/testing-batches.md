@@ -4473,3 +4473,9 @@ CIFU-01 归因：`git diff --numstat af8b921 76af5b2 -- <五个高水位文件>`
 - `crates/me-base/src/script_hooks.rs` 提供纯保留名规则，`crates/me-script/src/vm_runtime.rs` 从同一 `ScriptHook::ALL` 取得既有钩子名称。Editor 的 `crates/me-editor/src/timeline_2d_actions.rs::save_clip` 经磁盘冲突检查与严格作者校验后短路同值保存，保留原始片段及侧车。
 - 定向命令为 `cargo test --locked -q -p me-anim --lib anim2d::`、`cargo test --locked -q -p me-editor --bin me-editor legacy_same_value_save_keeps_clip_and_sidecar_bytes`。覆盖旧 v1 字节、错误优先级、容错配额、同刻度稳定排序、首尾点、退出点与截断后无补发。日志保存在 `tmp/docs-artifacts/testing-batches/animation-clip-events/subtask_46110b23/`。
 - 共享派发接线由 `task_f34da305` 续验。集成风险集中在转移时的源态截断和目标态 F0 共用配额，以及真实固定步姿态与脚本派发的先后顺序。九类双端对账、Timeline 原生编辑和三端载荷进入固定候选批次。
+
+## Anim2D 事件共享运行时与双端 F0（`subtask_4b335e3d`）
+
+- 范围为 `crates/me-scene/src/animation_2d/`、`crates/me-scene/src/script_host.rs`、Editor Play 启动及 Player 原生／离屏启动。场景归档仍为 `MSCENE24`。控制器可达片段由 `me_scene::animation_2d::reachable_clips` 提供给载荷收集。
+- `cargo test --locked -q -p me-scene --lib -- animation_2d::tests --nocapture` 退出 0，12 项通过。Editor／Player 脚本会话模式都在 F0 提交一次且步数为零，回调读到当前姿态，日志记录作者 ID。预览与刷新零派发，硬切、退出点、真实混合期目标独占、同子步活跃状态、重播与暂停边界、告警去重和恢复后重报均通过。
+- 固定候选待 `task_f34da305` 合入片段、脚本与载荷后对账。关注源态扫掠与目标首点共用配额、槽故障后队列继续，以及重放时 Editor 与 Player 的槽位日志逐项一致。见 [系统规格 §5.5～5.6](designs/animation-clip-events.md)。

@@ -9,6 +9,9 @@ use me_ecs::{LocalTransform, ParentEntity};
 use me_render::SpriteRenderer;
 use std::{fs, path::PathBuf, sync::atomic::{AtomicUsize, Ordering}};
 
+#[path = "event_tests.rs"]
+mod event_tests;
+
 struct Project(PathBuf);
 
 impl Project {

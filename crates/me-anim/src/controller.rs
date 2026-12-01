@@ -277,7 +277,7 @@ impl AnimatorController {
         Some((next, dur))
     }
 
-    fn take_matching_transition(&mut self, normalized_time: f64) -> Option<usize> {
+    pub(crate) fn take_matching_transition(&mut self, normalized_time: f64) -> Option<usize> {
         self.take_matching_transition_with(|exit_time| normalized_time < f64::from(exit_time))
     }
 
