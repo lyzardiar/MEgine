@@ -1,0 +1,29 @@
+(
+    schema_version: 19, name: "ClampStart", entities: [
+        (
+            stable_id: 1, name: "MainCamera", tag: "", parent_id: None, sibling_index: 1, active: true,
+            translation: (0.0, 0.0, 10.0), rotation: (0.0, 0.0, 0.0, 1.0), scale: (1.0, 1.0, 1.0),
+            camera: Some((projection: Orthographic, orthographic_size: 4.5, clear_flags: SolidColor,
+                fov_y_degrees: 60.0, near: 0.1, far: 100.0, clear_color: (0.0, 0.0, 0.0, 1.0), active: true)),
+        ),
+        (
+            stable_id: 2, name: "Cycle1_Emitter", tag: "", parent_id: None, sibling_index: 2, active: true,
+            translation: (-4.0, 0.0, 0.0), rotation: (0.0, 0.0, 0.0, 1.0), scale: (1.0, 1.0, 1.0),
+            particle_system_2d: Some((
+                duration: 1.0, looping: false, rate_per_second: 0.0, max_particles: 2,
+                bursts: [(time_seconds: 0.0, count: 1)], shape: Point, direction_degrees: (0.0, 0.0), start_speed: (0.0, 0.0),
+                lifetime: (0.06666666666666667, 0.06666666666666667), start_size: (1.0, 1.0), start_color: (1.0, 1.0, 1.0, 1.0),
+                seed: Fixed(7), sort_mode: OldestFirst, sprite_guid: Some(((62, 114, 255, 61, 121, 217, 90, 181, 157, 43, 191, 20, 89, 123, 220, 103))), sprite_path: "assets/particles-2d-flipbook/Textures/FlipbookStrip.png", sprite_slice_id: 4,
+                flipbook: (
+                    enabled: true, mode: OverLifetime(cycles: 1), start_phase: FixedFrame(3), wrap: Clamp,
+                    frames: [
+                        (sprite_guid: Some(((62, 114, 255, 61, 121, 217, 90, 181, 157, 43, 191, 20, 89, 123, 220, 103))), sprite_path: "assets/particles-2d-flipbook/Textures/FlipbookStrip.png", sprite_slice_id: 1),
+                        (sprite_guid: Some(((62, 114, 255, 61, 121, 217, 90, 181, 157, 43, 191, 20, 89, 123, 220, 103))), sprite_path: "assets/particles-2d-flipbook/Textures/FlipbookStrip.png", sprite_slice_id: 2),
+                        (sprite_guid: Some(((62, 114, 255, 61, 121, 217, 90, 181, 157, 43, 191, 20, 89, 123, 220, 103))), sprite_path: "assets/particles-2d-flipbook/Textures/FlipbookStrip.png", sprite_slice_id: 3),
+                        (sprite_guid: Some(((62, 114, 255, 61, 121, 217, 90, 181, 157, 43, 191, 20, 89, 123, 220, 103))), sprite_path: "assets/particles-2d-flipbook/Textures/FlipbookStrip.png", sprite_slice_id: 4),
+                    ],
+                ),
+            )),
+        ),
+    ],
+)
