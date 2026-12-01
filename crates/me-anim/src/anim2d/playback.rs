@@ -99,8 +99,6 @@ pub struct AnimatorFrame2D {
     /// The replaced blend, sampled after advancing its clocks on the switching step.
     pub interrupted: Option<AnimatorBlendFrame2D>,
     pub started_transition: Option<usize>,
-    /// Unwrapped source clock after advancing the step that started this transition.
-    pub exit_source_seconds: Option<f64>,
     /// Hard cuts and blends that finish on their first step report both events.
     pub completed_transition: Option<usize>,
 }
@@ -137,13 +135,17 @@ impl std::error::Error for AnimatorError2D {}
 pub struct AnimatorClock2D {
     clock: FixedClock2D,
     blend: Option<ActiveBlend2D>,
+    exit_source_seconds: Option<f64>,
 }
 
 impl AnimatorClock2D {
     pub fn seconds(&self) -> f64 { self.clock.seconds() }
 
+    /// Unwrapped outgoing clock when the latest fixed step selected a transition.
+    pub fn exit_source_seconds(&self) -> Option<f64> { self.exit_source_seconds }
+
     pub fn new(controller: &mut AnimatorController, fixed_dt: f64) -> Self {
-        let mut animator = Self { clock: FixedClock2D::new(fixed_dt), blend: None };
+        let mut animator = Self { clock: FixedClock2D::new(fixed_dt), blend: None, exit_source_seconds: None };
         animator.reset(controller);
         animator
     }
@@ -151,6 +153,7 @@ impl AnimatorClock2D {
     pub fn reset(&mut self, controller: &mut AnimatorController) {
         self.clock.reset();
         self.blend = None;
+        self.exit_source_seconds = None;
         controller.current_state.clone_from(&controller.default_state);
         controller.state_time = 0.0;
         controller.normalized_time = 0.0;
@@ -182,6 +185,7 @@ impl AnimatorClock2D {
 
     /// The policy controls edge selection. Clocks still advance and blends still complete under `Suppress`.
     pub fn step_with_policy(&mut self, controller: &mut AnimatorController, player_speed: f32, policy: AnimatorStepPolicy2D, resolve: impl Fn(&ClipRef) -> Option<ClipTiming2D>) -> Result<AnimatorFrame2D, AnimatorError2D> {
+        self.exit_source_seconds = None;
         if !player_speed.is_finite() || player_speed <= 0.0 {
             return self.sample(controller, resolve);
         }
@@ -233,8 +237,8 @@ impl AnimatorClock2D {
 
         let target = state_timing(&controller.states[current_state_index(controller)?], resolve)?;
         let tick = target.pose_tick(0.0);
-        let mut frame = AnimatorFrame2D { tick, switched: true, interrupted, started_transition: Some(index),
-            exit_source_seconds: Some(source_clock.seconds()), ..Default::default() };
+        self.exit_source_seconds = Some(source_clock.seconds());
+        let mut frame = AnimatorFrame2D { tick, switched: true, interrupted, started_transition: Some(index), ..Default::default() };
         if config.duration_sec == 0.0 {
             frame.completed_transition = Some(index);
         } else {

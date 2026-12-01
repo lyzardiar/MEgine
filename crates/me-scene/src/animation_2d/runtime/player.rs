@@ -104,7 +104,7 @@ impl PlayerState {
                     if let Some(sweep) = &mut sweep
                         && let Some(source) = before.and_then(|index| controller.states.get(index))
                         && let Some(edge) = frame.started_transition.map(|index| &controller.transitions[index]).filter(|edge| edge.has_exit_time)
-                        && let Some(seconds) = frame.exit_source_seconds
+                        && let Some(seconds) = clock.exit_source_seconds()
                         && let Some((reference, clip)) = state_clip(assets, source)
                     {
                         let timing = state_timing(clip, source);
