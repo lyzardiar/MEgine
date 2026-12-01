@@ -6,6 +6,10 @@ use me_ecs::{bevy_ecs, Component, LocalTransform};
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
 
+mod skin_playback;
+pub use skin_playback::SkinPlayback3D;
+pub(crate) use skin_playback::update_skin_playback_system;
+
 /// Unity Animation Curve tangent interpolation mode (`Smooth` Hermite, `Linear`, or `Stepped` constant hold).
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq, Serialize, Deserialize)]
 pub enum CurveInterpMode {
@@ -36,33 +40,67 @@ impl CurveInterpMode {
 }
 
 #[derive(Clone, Debug)]
+pub struct JointChannel<T> {
+    pub mode: CurveInterpMode,
+    /// Keys sorted by ascending time in seconds.
+    pub keys: Vec<(f32, T)>,
+}
+
+impl<T: Copy> JointChannel<T> {
+    fn sample(&self, time: f32, interpolate: impl FnOnce(T, T, f32) -> T) -> Option<T> {
+        let first = self.keys.first()?;
+        let last = self.keys.last()?;
+        if !time.is_finite() || time <= first.0 { return Some(first.1); }
+        if time >= last.0 { return Some(last.1); }
+        let index = key_at_or_before(&self.keys, |(t, _)| *t <= time);
+        let (t0, v0) = self.keys[index];
+        if self.mode == CurveInterpMode::Stepped || time == t0 { return Some(v0); }
+        let (t1, v1) = self.keys[index + 1];
+        Some(interpolate(v0, v1, self.mode.remap_alpha((time - t0) / (t1 - t0))))
+    }
+}
+
+#[derive(Clone, Debug)]
+enum JointTrackKeys {
+    Poses(JointChannel<JointPose>),
+    Trs { translation: Option<JointChannel<Vec3>>, rotation: Option<JointChannel<Quat>>, scale: Option<JointChannel<Vec3>> },
+}
+
+#[derive(Clone, Debug)]
 pub struct JointTrack {
     pub joint_index: usize,
-    pub times: Vec<f32>,
-    pub poses: Vec<JointPose>,
+    keys: JointTrackKeys,
 }
 
 impl JointTrack {
+    pub fn from_poses(joint_index: usize, times: Vec<f32>, poses: Vec<JointPose>) -> Self {
+        Self::from_pose_channel(joint_index, JointChannel { mode: CurveInterpMode::Linear, keys: times.into_iter().zip(poses).collect() })
+    }
+
+    pub fn from_pose_channel(joint_index: usize, channel: JointChannel<JointPose>) -> Self {
+        Self { joint_index, keys: JointTrackKeys::Poses(channel) }
+    }
+
+    pub fn from_trs_channels(joint_index: usize, translation: Option<JointChannel<Vec3>>, rotation: Option<JointChannel<Quat>>, scale: Option<JointChannel<Vec3>>) -> Self {
+        Self { joint_index, keys: JointTrackKeys::Trs { translation, rotation, scale } }
+    }
+
     pub fn sample(&self, time: f32) -> JointPose {
-        if self.times.is_empty() || self.poses.is_empty() {
-            return JointPose::default();
-        }
-        if self.times.len() == 1 || time <= self.times[0] {
-            return self.poses[0];
-        }
-        let last = self.times.len() - 1;
-        if time >= self.times[last] {
-            return self.poses[last];
-        }
-        let idx = self.times.partition_point(|&t| t <= time).saturating_sub(1);
-        let t0 = self.times[idx];
-        let t1 = self.times[idx + 1];
-        let alpha = if (t1 - t0).abs() > 1e-6 {
-            ((time - t0) / (t1 - t0)).clamp(0.0, 1.0)
-        } else {
-            0.0
+        self.sample_with_rest(time, JointPose::default())
+    }
+
+    pub fn sample_with_rest(&self, time: f32, rest: JointPose) -> JointPose {
+        use crate::skeleton::{normalize_joint_rotation, slerp_joint_rotation};
+        let mut pose = match &self.keys {
+            JointTrackKeys::Poses(channel) => channel.sample(time, JointPose::lerp).unwrap_or(rest),
+            JointTrackKeys::Trs { translation, rotation, scale } => JointPose {
+                translation: translation.as_ref().and_then(|c| c.sample(time, Vec3::lerp)).unwrap_or(rest.translation),
+                rotation: rotation.as_ref().and_then(|c| c.sample(time, slerp_joint_rotation)).unwrap_or(rest.rotation),
+                scale: scale.as_ref().and_then(|c| c.sample(time, Vec3::lerp)).unwrap_or(rest.scale),
+            },
         };
-        self.poses[idx].lerp(self.poses[idx + 1], alpha)
+        pose.rotation = normalize_joint_rotation(pose.rotation);
+        pose
     }
 }
 
@@ -75,6 +113,7 @@ pub struct AnimationClip {
 }
 
 impl AnimationClip {
+    /// Samples over the supplied local poses. Missing tracks and TRS channels keep their input values.
     pub fn sample_into(&self, time: f32, out_poses: &mut [JointPose]) {
         let t = if self.duration <= 1e-6 {
             0.0
@@ -83,9 +122,13 @@ impl AnimationClip {
         } else {
             time.clamp(0.0, self.duration)
         };
+        self.sample_tracks(t, out_poses);
+    }
+
+    fn sample_tracks(&self, time: f32, out_poses: &mut [JointPose]) {
         for track in &self.tracks {
             if let Some(slot) = out_poses.get_mut(track.joint_index) {
-                *slot = track.sample(t);
+                *slot = track.sample_with_rest(time, *slot);
             }
         }
     }
@@ -94,8 +137,9 @@ impl AnimationClip {
 #[derive(Clone, Debug)]
 struct ActiveCrossFade {
     from_state: String,
-    from_time: f32,
-    elapsed: f32,
+    from_clock: skin_playback::ClipClock,
+    from_speed: f32,
+    elapsed: f64,
     duration: f32,
 }
 
@@ -109,18 +153,15 @@ pub struct AnimatorStateMachine {
     fade: Option<ActiveCrossFade>,
     pub sampled_poses: Vec<JointPose>,
     blend_scratch: Vec<JointPose>,
+    skin: skin_playback::SkinPlayback,
 }
 
 impl AnimatorStateMachine {
     pub fn new(initial_state: impl Into<String>) -> Self {
         Self {
-            clips: HashMap::new(),
             current_state: initial_state.into(),
-            current_time: 0.0,
             speed: 1.0,
-            fade: None,
-            sampled_poses: Vec::new(),
-            blend_scratch: Vec::new(),
+            ..Self::default()
         }
     }
 
@@ -136,7 +177,8 @@ impl AnimatorStateMachine {
         if fade_duration > 1e-4 && self.clips.contains_key(&self.current_state) {
             self.fade = Some(ActiveCrossFade {
                 from_state: self.current_state.clone(),
-                from_time: self.current_time,
+                from_clock: skin_playback::ClipClock::at(f64::from(self.current_time)),
+                from_speed: 1.0,
                 elapsed: 0.0,
                 duration: fade_duration,
             });
@@ -154,36 +196,35 @@ impl AnimatorStateMachine {
     pub fn advance(&mut self, dt: f32, joint_count: usize, rest_poses: &[JointPose]) {
         let step = dt * self.speed;
         self.current_time += step;
-
-        self.sampled_poses.resize(joint_count, JointPose::default());
-        for (dst, src) in self.sampled_poses.iter_mut().zip(rest_poses.iter()) {
-            *dst = *src;
-        }
-        if let Some(clip) = self.clips.get(&self.current_state) {
-            clip.sample_into(self.current_time, &mut self.sampled_poses);
-        }
-
-        let mut finish_fade = false;
         if let Some(fade) = &mut self.fade {
-            fade.from_time += step;
-            fade.elapsed += dt;
-            let weight = (fade.elapsed / fade.duration).clamp(0.0, 1.0);
-            self.blend_scratch.resize(joint_count, JointPose::default());
-            for (dst, src) in self.blend_scratch.iter_mut().zip(rest_poses.iter()) {
-                *dst = *src;
-            }
-            if let Some(from_clip) = self.clips.get(&fade.from_state) {
-                from_clip.sample_into(fade.from_time, &mut self.blend_scratch);
-            }
-            for i in 0..joint_count {
-                self.sampled_poses[i] = self.blend_scratch[i].lerp(self.sampled_poses[i], weight);
-            }
-            if weight >= 1.0 {
-                finish_fade = true;
-            }
+            fade.from_clock = skin_playback::ClipClock::at(f64::from(fade.from_clock.seconds() as f32 + step));
+            fade.elapsed += f64::from(dt);
         }
-        if finish_fade {
+        self.sample_poses(joint_count, rest_poses.iter().copied(), AnimationClip::sample_into);
+    }
+
+    fn sample_poses(&mut self, joint_count: usize, rest: impl Iterator<Item = JointPose> + Clone, sample: fn(&AnimationClip, f32, &mut [JointPose])) {
+        self.sampled_poses.clear();
+        self.sampled_poses.extend(rest.clone().take(joint_count));
+        self.sampled_poses.resize(joint_count, JointPose::default());
+        if let Some(clip) = self.clips.get(&self.current_state) {
+            sample(clip, self.current_time, &mut self.sampled_poses);
+        }
+
+        let Some(fade) = &self.fade else { return; };
+        let weight = (fade.elapsed / f64::from(fade.duration)).clamp(0.0, 1.0) as f32;
+        if weight >= 1.0 {
             self.fade = None;
+            return;
+        }
+        self.blend_scratch.clear();
+        self.blend_scratch.extend(rest.take(joint_count));
+        self.blend_scratch.resize(joint_count, JointPose::default());
+        if let Some(from_clip) = self.clips.get(&fade.from_state) {
+            sample(from_clip, fade.from_clock.seconds() as f32, &mut self.blend_scratch);
+        }
+        for (pose, from) in self.sampled_poses.iter_mut().zip(&self.blend_scratch) {
+            *pose = from.lerp(*pose, weight);
         }
     }
 }

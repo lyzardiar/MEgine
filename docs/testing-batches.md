@@ -4006,3 +4006,9 @@ python scripts/verify-physics-2d-joints.py --editor target/release/me-editor.exe
 - 变更路径包括 `crates/me-asset/src/gltf_skin.rs`、`crates/me-asset/src/gltf_skin/`、`crates/me-asset/src/cooker.rs` 和 `crates/me-asset/src/lib.rs`。资产层提供蒙皮烘焙、v5 缓存和 Reimport 入口。
 - 定向检查通过。`cargo check --locked -p me-asset --message-format=short` 退出 0，`cargo test --locked -q -p me-asset gltf_skin` 通过 14 项、失败 0 项。覆盖 48B／24B 布局、静态 v4 兼容、多 Primitive 对齐、逆序关节和 IBM、独立 TRS 插值、权重门禁、降级提示、外部缓冲更新、缓存重开与损坏回退。生成式夹具运行结束后清理。
 - 固定候选待批次验证。在同一候选中选择 `TwoJointBar.glb` 查看 Rig／Animation，实例化双实例后验证相同网格、不同时点的双端姿态。用 `InvalidWeightsBar.glb` 核对首个违规顶点、Editor 绑定姿态回退和 Player 启动拒绝。覆盖修复后的源资产并执行 Reimport，核对诊断清除和恢复蒙皮。执行方法见 [3D 蒙皮 UE 规格 §6](designs/gpu-skinning-3d-ue.md#6-双端无窗口复现流程与逐项走查检查表)。
+
+## 3D 蒙皮实例 Animator（`subtask_c6330e79`）
+
+- 变更涉及 `crates/me-anim/src/{clip.rs,clip/skin_playback.rs,lib.rs,skeleton.rs,skin_playback_tests.rs}` 和 `crates/me-cli/src/bench.rs`。新增独立 TRS 采样与蒙皮固定步，CLI 基准沿用整姿态构造。
+- 定向检查通过。`cargo check --locked -p me-anim -p me-cli --message-format=short` 退出 0，`cargo test --locked -q -p me-anim` 通过 18 项、失败 0 项。覆盖独立实例 F0／F30、正反向循环边界、零速与末帧、缺失 Clip、Motion 混合和旧 2D／Timeline／非蒙皮 Animator 回归。
+- 固定候选待批次验证。用 `TwoJointBar.glb` 按 UE §6 核对双端 F0／F30，再验证 Editor Scrub、状态切换、Pause／Step／Stop 和保存重开。集成重点是初始姿态、实例时钟与渲染提取同步。操作见 [3D 蒙皮 UE 规格 §6](designs/gpu-skinning-3d-ue.md#6-双端无窗口复现流程与逐项走查检查表)。

@@ -204,11 +204,7 @@ pub fn run_benchmark(scene_dir: Option<&Path>, out_path: &Path) -> Result<BenchR
                 name: "idle".into(),
                 duration: 1.0,
                 looping: true,
-                tracks: vec![JointTrack {
-                    joint_index: 0,
-                    times: vec![0.0, 1.0],
-                    poses: vec![JointPose::default(), JointPose::default()],
-                }],
+                tracks: vec![JointTrack::from_poses(0, vec![0.0, 1.0], vec![JointPose::default(), JointPose::default()])],
             });
             sim_app.world.entity_mut(e).insert((
                 Skeleton {

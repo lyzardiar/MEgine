@@ -1,0 +1,175 @@
+use super::*;
+use me_base::{Mat4, Quat, Vec3};
+use me_ecs::Entity;
+use std::f32::consts::FRAC_PI_2;
+
+fn skin_point(app: &App, entity: Entity) -> Vec3 {
+    let skin = app.world.get::<SkinMatrices>(entity).unwrap();
+    Mat4::from_cols_array_2d(&skin.palette[1].cols).transform_point3(Vec3::X * 2.0)
+}
+
+fn skeleton() -> Skeleton {
+    Skeleton { joints: vec![
+        Joint { name: "root".into(), parent: None, inverse_bind_matrix: Mat4::IDENTITY, rest_pose: JointPose::default() },
+        Joint { name: "tip".into(), parent: Some(0), inverse_bind_matrix: Mat4::from_translation(-Vec3::X), rest_pose: JointPose { translation: Vec3::X, ..Default::default() } },
+    ] }
+}
+
+#[test]
+fn independent_joint_channels_preserve_step_linear_and_rest_values() {
+    let rest = JointPose { scale: Vec3::new(2.0, 3.0, 4.0), ..Default::default() };
+    let end = Quat::from_rotation_z(FRAC_PI_2);
+    let track = JointTrack::from_trs_channels(2,
+        Some(JointChannel { mode: CurveInterpMode::Stepped, keys: vec![(0.0, Vec3::ZERO), (0.5, Vec3::Y), (1.0, Vec3::X)] }),
+        Some(JointChannel { mode: CurveInterpMode::Linear, keys: vec![(0.0, Quat::IDENTITY * 2.0), (1.0, -end * 3.0)] }), None);
+    let mid = track.sample_with_rest(0.5, rest);
+    assert_eq!(track.sample(0.49999).translation, Vec3::ZERO);
+    assert_eq!(mid.translation, Vec3::Y);
+    assert_eq!(mid.scale, rest.scale);
+    assert!((mid.rotation.length() - 1.0).abs() < 1e-6);
+    assert!((mid.rotation * Vec3::X).abs_diff_eq(Vec3::new(1.0, 1.0, 0.0).normalize(), 1e-6));
+    assert!((track.sample(1.0).rotation * Vec3::X).abs_diff_eq(Vec3::Y, 1e-6));
+    assert_eq!(track.sample(1.0).translation, Vec3::X);
+
+    let stepped = JointTrack::from_pose_channel(0, JointChannel { mode: CurveInterpMode::Stepped, keys: vec![(0.0, rest), (1.0, JointPose::default())] });
+    assert_eq!(stepped.sample(0.9).scale, rest.scale);
+    assert_eq!(stepped.sample(1.0).scale, Vec3::ONE);
+}
+
+#[test]
+fn fixed_instances_sample_f0_f30_and_both_directions_at_endpoints() {
+    let mut app = App::new();
+    app.add_plugin(AnimPlugin);
+    let skeleton = skeleton();
+    let mut player = AnimatorStateMachine::new("");
+    player.add_clip(AnimationClip { name: "Bend90".into(), duration: 1.0, looping: true, tracks: vec![JointTrack::from_trs_channels(1, None,
+        Some(JointChannel { mode: CurveInterpMode::Stepped, keys: vec![(0.0, Quat::IDENTITY), (0.5, Quat::from_rotation_z(FRAC_PI_2))] }), None)] });
+    player.configure_playback("Missing", true, true, 1.0, 0.5);
+    let mut palette = SkinMatrices::default();
+    player.sample_skin(&skeleton, &mut palette);
+    let a = app.world.spawn((SkinPlayback3D, skeleton.clone(), player.clone(), palette.clone())).id();
+    player.configure_playback("Bend90", true, false, 1.0, 0.0);
+    player.sample_skin(&skeleton, &mut palette);
+    let b = app.world.spawn((SkinPlayback3D, skeleton.clone(), player, palette)).id();
+    assert_eq!(skin_point(&app, a), Vec3::X * 2.0);
+    assert_eq!(skin_point(&app, b), skin_point(&app, a));
+    assert_ne!(app.world.get::<SkinMatrices>(a).unwrap().palette.as_ptr(), app.world.get::<SkinMatrices>(b).unwrap().palette.as_ptr());
+
+    for _ in 0..29 { app.tick_fixed_once(); }
+    app.tick(0.01);
+    app.tick_edit_only();
+    assert_eq!(skin_point(&app, b), Vec3::X * 2.0);
+    app.tick_fixed_once();
+    let bent = Vec3::new(1.0, 1.0, 0.0);
+    assert_eq!(app.world.get::<AnimatorStateMachine>(b).unwrap().current_time, 0.5);
+    assert!(skin_point(&app, b).abs_diff_eq(bent, 1e-6));
+    assert_eq!(skin_point(&app, a), Vec3::X * 2.0);
+    assert_eq!(app.world.get::<SkinMatrices>(b).unwrap().as_gpu_bytes().len(), 128);
+
+    let mut player = app.world.get::<AnimatorStateMachine>(b).unwrap().clone();
+    player.set_playback_controls(false, true, 1.0);
+    player.seek(1.0);
+    player.sample_skin(&skeleton, &mut app.world.get_mut::<SkinMatrices>(b).unwrap());
+    app.world.entity_mut(b).insert(player);
+    app.tick_fixed_once();
+    assert_eq!(app.world.get::<AnimatorStateMachine>(b).unwrap().current_time, 1.0);
+    assert!(skin_point(&app, b).abs_diff_eq(bent, 1e-6));
+
+    app.world.get_mut::<AnimatorStateMachine>(b).unwrap().set_playback_controls(true, true, -1e-15);
+    app.tick_fixed_once();
+    assert_eq!(app.world.get::<AnimatorStateMachine>(b).unwrap().current_time, 1.0);
+    app.world.get_mut::<AnimatorStateMachine>(b).unwrap().set_playback_controls(true, true, -1.0);
+    for _ in 0..30 { app.tick_fixed_once(); }
+    assert_eq!(app.world.get::<AnimatorStateMachine>(b).unwrap().current_time, 0.5);
+    assert!(skin_point(&app, b).abs_diff_eq(bent, 1e-6));
+    app.tick_fixed_once();
+    assert_eq!(skin_point(&app, b), Vec3::X * 2.0);
+    for _ in 0..29 { app.tick_fixed_once(); }
+    assert_eq!(app.world.get::<AnimatorStateMachine>(b).unwrap().current_time, 0.0);
+    app.tick_fixed_once();
+    assert!(skin_point(&app, b).abs_diff_eq(bent, 1e-6));
+
+    let mut player = app.world.get_mut::<AnimatorStateMachine>(b).unwrap();
+    player.set_playback_controls(true, true, 1.0);
+    player.seek(0.5);
+    for _ in 0..30 { app.tick_fixed_once(); }
+    assert_eq!(app.world.get::<AnimatorStateMachine>(b).unwrap().current_time, 0.0);
+    let mut player = app.world.get_mut::<AnimatorStateMachine>(b).unwrap();
+    player.set_playback_controls(true, false, 1.0);
+    player.seek(0.5);
+    for _ in 0..31 { app.tick_fixed_once(); }
+    assert_eq!(app.world.get::<AnimatorStateMachine>(b).unwrap().current_time, 1.0);
+    assert!(skin_point(&app, b).abs_diff_eq(bent, 1e-6));
+    app.world.get_mut::<AnimatorStateMachine>(b).unwrap().set_playback_controls(true, false, -1.0);
+    app.tick_fixed_once();
+    assert!(app.world.get::<AnimatorStateMachine>(b).unwrap().current_time < 1.0);
+    for _ in 0..60 { app.tick_fixed_once(); }
+    assert_eq!(skin_point(&app, b), Vec3::X * 2.0);
+    assert_eq!(app.world.get::<AnimatorStateMachine>(b).unwrap().current_time, 0.0);
+}
+
+#[test]
+fn fixed_controller_uses_motion_clocks_and_leaves_entity_transform_alone() {
+    let mut app = App::new();
+    app.add_plugin(AnimPlugin);
+    app.world.resource_mut::<Time>().fixed_dt = 0.125;
+    let mut controller = AnimatorController::default_locomotion();
+    controller.states[0].motion = "Source".into();
+    controller.states[0].speed = 0.5;
+    controller.states[1].motion = "Target".into();
+    controller.states[1].speed = 2.0;
+    controller.states[2].motion = "Missing".into();
+    controller.transitions[0].duration = 0.25;
+    controller.transitions[2].duration = 0.0;
+
+    let skeleton = skeleton();
+    let mut player = AnimatorStateMachine::new("");
+    player.add_clip(AnimationClip { name: "Source".into(), duration: 1.0, looping: false, tracks: vec![JointTrack::from_poses(0, vec![0.0, 1.0],
+        vec![JointPose::default(), JointPose { translation: Vec3::X * 4.0, ..Default::default() }])] });
+    player.add_clip(AnimationClip { name: "Target".into(), duration: 1.0, looping: false, tracks: vec![JointTrack::from_poses(0, vec![0.0, 1.0],
+        vec![JointPose::default(), JointPose { translation: Vec3::Y * 8.0, rotation: Quat::from_rotation_z(FRAC_PI_2), ..Default::default() }])] });
+    player.configure_playback("", true, false, 1.0, 0.25);
+    player.bind_controller(&mut controller, 0.25);
+    let mut skin = SkinMatrices::default();
+    player.sample_skin(&skeleton, &mut skin);
+    let root = LocalTransform::from_translation(Vec3::new(2.0, 3.0, 4.0));
+    let entity = app.world.spawn((SkinPlayback3D, skeleton, player, skin, controller, root)).id();
+    let mut demo = AnimatorController::default_locomotion();
+    demo.current_state = "Walk".into();
+    demo.set_float("Speed", 0.5);
+    let demo = app.world.spawn((demo, root)).id();
+    assert_eq!(skin_point(&app, entity), Vec3::X * 3.0);
+
+    app.world.get_mut::<AnimatorController>(entity).unwrap().set_float("Speed", 0.5);
+    app.tick_fixed_once();
+    assert_eq!(app.world.get::<AnimatorController>(entity).unwrap().current_state, "Walk");
+    assert_eq!(app.world.get::<AnimatorStateMachine>(entity).unwrap().current_state, "Target");
+    assert_eq!(skin_point(&app, entity), Vec3::X * 3.25);
+    app.tick_fixed_once();
+    let sm = app.world.get::<AnimatorStateMachine>(entity).unwrap();
+    assert!(sm.is_blending());
+    assert_eq!(sm.current_time, 0.25);
+    assert!(sm.sampled_poses[0].translation.abs_diff_eq(Vec3::new(0.75, 1.0, 0.0), 1e-6));
+    assert!((sm.sampled_poses[0].rotation * Vec3::X).abs_diff_eq(Quat::from_rotation_z(FRAC_PI_2 * 0.125) * Vec3::X, 1e-6));
+
+    let blended = skin_point(&app, entity);
+    app.world.get_mut::<AnimatorStateMachine>(entity).unwrap().set_playback_controls(true, false, 0.0);
+    app.tick(0.25);
+    assert_eq!(skin_point(&app, entity), blended);
+    assert_eq!(app.world.get::<AnimatorController>(entity).unwrap().active_transition, Some((0, 0.5)));
+    app.world.get_mut::<AnimatorStateMachine>(entity).unwrap().set_playback_controls(true, false, 1.0);
+    app.tick_fixed_once();
+    assert!(!app.world.get::<AnimatorStateMachine>(entity).unwrap().is_blending());
+    assert_eq!(app.world.get::<AnimatorController>(entity).unwrap().active_transition, None);
+
+    app.world.get_mut::<AnimatorController>(entity).unwrap().set_bool("IsRunning", true);
+    app.tick_fixed_once();
+    assert_eq!(app.world.get::<AnimatorController>(entity).unwrap().current_state, "Run");
+    assert_eq!(skin_point(&app, entity), Vec3::X * 2.0);
+    let transform = app.world.get::<LocalTransform>(entity).unwrap();
+    assert_eq!(transform.translation, root.translation);
+    assert_eq!(transform.rotation, root.rotation);
+    let demo_transform = app.world.get::<LocalTransform>(demo).unwrap();
+    assert_ne!(demo_transform.translation, root.translation);
+    assert_ne!(demo_transform.rotation, root.rotation);
+}
