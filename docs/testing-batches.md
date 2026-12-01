@@ -4125,3 +4125,75 @@ cargo test --locked -q -p me-gpu --lib image_fill
 cargo check --locked -p me-ui-bridge --message-format=short
 cargo test --locked -q -p me-ui-bridge --lib image_fill
 ```
+
+## Canvas 图像填充集成与验收回执（原单 `task_ddadaec2`，接续 `task_2fb7d99e`）
+
+本项按一个功能登记，历史子单为同一功能的组成部分。基线 `af8b921`。保留 `57bf342 → e3c73ac → 8fe2731 → e77d2c7 → a2203ae → 796dc5a` 的原始提交。补入历史验收树的暂存和未暂存成果，固定 Debug 候选 `76af5b20032dc2ccf99db3e76e0a44a9ce6d0469`。
+
+共享几何与渲染涉及 `crates/me-base/src/image_fill.rs`、`crates/me-gpu/src/projected_quad.rs`、`crates/me-ui-bridge/src/{canvas_draw,canvas_image_fill}.rs`。场景、作者态、动画与脚本涉及 `crates/me-scene/src/{canvas,canvas_transaction,prefab_image_fill,format/binary,script_host}.rs`、`crates/me-editor/src/inspector_image_fill*`、`crates/me-anim/src/anim2d/track.rs` 与 `crates/me-script/src/{image_fill,host_api}.rs`。实测入口在 `crates/me-editor/src/headless_canvas/image_fill/`、`crates/me-player/src/{canvas_events,presentation}.rs` 和 `scripts/verify-canvas-image-fill.py`。夹具在 `assets/canvas-image-fill/`，原有五对资产 GUID 保持，另加矩阵回放及侧车。可用 `scripts/generate-canvas-image-fill-fixture.py --check` 复核生成结果。
+
+### 固定候选与复现
+
+候选程序位于 `target/canvas-image-fill-76af5b2/bin/`。三程序通过同卷硬链接固定，验收前后散列一致。
+
+| 程序 | SHA-256 |
+| --- | --- |
+| `me-cli.exe` | `21c6285915a85353123dadbc96a975050414ccc493ba589405fbe1fd52c94861` |
+| `me-editor.exe` | `90a6665ef398612a5055b91cf6abc8468c5cc4a280433fd18763c3e3ed427c8c` |
+| `me-player.exe` | `e20826a3d135d6bf455cce87914fbc3f9ec49409efde8ee83d21b5ac6809dc12` |
+
+以下命令退出码均为 `0`。填充定向测试 35 通过，加上 MSCENE20 迁移 1 项及 Player 回放 4 项，合计 40 通过、0 失败。架构门禁报告 17 个软上限告警，五个指定高水位文件均零净增。对账编排 19 个子命令均退出 `0`。
+
+```powershell
+python scripts/check-arch.py
+npm.cmd run check:asset-meta
+python -B scripts/generate-canvas-image-fill-fixture.py --check
+python -B scripts/verify-canvas-image-fill.py --fixture-only
+python -B scripts/verify-canvas-image-fill.py --self-test
+cargo build --locked -p me-cli -p me-editor -p me-player --message-format=short
+cargo test --locked -q -p me-base -p me-gpu -p me-anim -p me-scene -p me-script -p me-ui-bridge -p me-editor -- fill
+cargo test --locked -q -p me-scene --lib sprite_skin_2d_frozen_v20
+cargo test --locked -q -p me-player --bin me-player canvas_events
+git diff --check af8b921 76af5b2
+python -B scripts/verify-canvas-image-fill.py --binary-dir target/canvas-image-fill-76af5b2/bin --baseline-ref af8b921 --report tmp/docs-artifacts/testing-batches/canvas-image-fill/task_ddadaec2.json
+```
+
+### CIFU 逐项结果
+
+| 项目 | 结果 | 同候选证据 |
+| --- | --- | --- |
+| CIFU-01 | 通过 | 架构、暂存和夹具侧车检查、五个文件零净增、Editor 模块行数与候选 SHA-256 通过。 |
+| CIFU-02 | 通过 | UiImage 四模式与字段矩阵、世界 Sprite 三模式、隐藏值保留。 |
+| CIFU-03 | 通过 | 五种方法的起点顺序、跨方法钳制和单步撤销／重做。 |
+| CIFU-04 | 部分通过 | 离屏 Scene／Game 同帧、Esc 和焦点处理器回滚、松手单事务通过。真实 Shift 连续吸附与 Alt+Tab 归入 DESK。 |
+| CIFU-05 | 通过 | 非法草稿、有限值钳制、Tab／Shift+Tab、方向键和 Home／End、快捷键隔离。 |
+| CIFU-06 | 通过 | 水平／垂直各两起点、四档进度、原位 UV、P14 带边框子切片。每端每态 376 个条形矩阵探针。 |
+| CIFU-07 | 通过 | 三径向各四起点与双转向、四档进度、240×80 对角线。每端每态 2,256 个径向矩阵探针。0% 发射 0 图元，100% 单 Quad。 |
+| CIFU-08 | 通过 | S0 散图、S1 pad=2、S2 pad=8、S3 删页回退均确认实际绑定。两端四态全屏最大通道差均为 `0/255`，P08 邻图洋红污染像素为 0。打包器实测页尺寸 136×116、160×128，规格示例为 172×68、208×80。 |
+| CIFU-09 | 通过 | RectMask2D、ScrollRect 视口与 clip_children 裁剪及双祖先遮罩交集。双端各通过 F1～F10，终值 `5/2/0/1/1`，各通过额外 112 次矩阵点击。0% 可在 Scene 选中并按矩形命中。 |
+| CIFU-10 | 通过 | 缺图检查 96 格、缺切片检查 64 格。两端棋盘格相位、引用保留、恢复画面全屏差 `0/255`。Editor 检查红框与首帧恢复。 |
+| CIFU-11 | 部分通过 | 旧 RON 默认不写 fill，MSCENE21／20 读取、保存重开、QuickJS 与动画同帧出图及 Stop 恢复通过。Prefab 值级四键独立合并和单项还原通过。关联实例的覆盖标记、菜单还原、源传播及覆盖集事务待 `task_d56b1fda` 接通后补验。 |
+| CIFU-12 | 通过 | 1600×900、1024×720、880×640 离屏布局分别测 400／320／200 px Inspector。Scene 导引隔离，Game 与独立 Player 逐像素一致。 |
+
+每端每态的 2,632 个新增矩阵探针和 80 个固定探针，实测 RGBA 最大通道差为 `0/255`。跨端和端内图集各对比的全屏最大通道差均为 `0/255`。命令、逐项断言与散列见 [双端回执](../tmp/docs-artifacts/testing-batches/canvas-image-fill/task_ddadaec2.json)（SHA-256 `02ad6e85f4f3fd48dbad399d04c72f113ab21af687fed56df20c75f3bf70cc61`）与 [定向测试回执](../tmp/docs-artifacts/testing-batches/canvas-image-fill/targeted-tests.json)。验收沙盒已清理。
+
+### 视觉单交接（原单 `task_a4f21ae0`，接续 `task_8f0943d3`）
+
+从仓库根目录准备独立夹具目录，在独立 Windows 桌面会话启动固定程序，核对字段、Inspector 窄栏、Scene／Game 与缺图反馈。窗口关闭后清理 `visual/`。
+
+```powershell
+$bin = (Resolve-Path 'target/canvas-image-fill-76af5b2/bin').Path
+$fixture = 'tmp/docs-artifacts/testing-batches/canvas-image-fill/visual'
+$scene = 'assets/canvas-image-fill/scenes/canvas_image_fill_matrix.mscene.ron'
+New-Item -ItemType Directory -Force "$fixture/assets" | Out-Null
+Copy-Item -Recurse 'assets/canvas-image-fill' "$fixture/assets"
+Push-Location $fixture
+try {
+    & "$bin/me-editor.exe" --mscene $scene
+    & "$bin/me-player.exe" --project . --scene $scene --width 1280 --height 720
+} finally {
+    Pop-Location
+}
+```
+
+原生待测项为 DESK-01 真实鼠标按住 Shift 的 5% 连续吸附、松手撤销，DESK-02 拖动中 Alt+Tab 后值、脏标和历史的回滚，及三档实际窗口的 Inspector 视觉走查。风险集中于原生事件顺序、DPI 与关联 Prefab 的覆盖集联动。依据工作区接续大纲 `docs/designs/canvas-image-fill-round1.md` 和 [Inspector 和预览 UE](designs/canvas-image-fill-ue.md)。
