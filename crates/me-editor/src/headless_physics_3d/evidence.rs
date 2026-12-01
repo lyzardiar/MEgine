@@ -241,14 +241,18 @@ pub(crate) fn write_json(path: &Path, value: &Value) -> Result {
 }
 
 pub(crate) fn output_directory(path: &Path) -> Result<PathBuf> {
+    output_directory_under(path, PROOF)
+}
+
+pub(crate) fn output_directory_under(path: &Path, proof: &str) -> Result<PathBuf> {
     let cwd = std::env::current_dir().map_err(|error| error.to_string())?;
-    let root = cwd.join(PROOF);
+    let root = cwd.join(proof);
     let output = cwd.join(path);
-    let relative = output.strip_prefix(&root).map_err(|_| format!("output must be within {PROOF}"))?;
+    let relative = output.strip_prefix(&root).map_err(|_| format!("output must be within {proof}"))?;
     require(relative.components().all(|part| matches!(part, Component::Normal(_))), || "invalid proof directory".into())?;
     // Resolve each existing ancestor before creating its children, keeping all writes in the proof tree.
     let mut parent = cwd.canonicalize().map_err(|error| error.to_string())?;
-    for part in Path::new(PROOF).components().chain(relative.components()) {
+    for part in Path::new(proof).components().chain(relative.components()) {
         let next = parent.join(part.as_os_str());
         match fs::symlink_metadata(&next) {
             Ok(metadata) if metadata.is_dir() && !metadata.file_type().is_symlink() => {

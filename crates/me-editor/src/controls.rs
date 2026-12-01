@@ -115,7 +115,7 @@ impl EditorInputController {
         let [dx, dy] = [x - self.cursor_px[0], y - self.cursor_px[1]];
         self.cursor_px = [x, y];
         if state.script_debug.paused.is_some() { return; }
-        if crate::physics_2d::joints_gizmo::motion(state, app, self.cursor_px, self.modifiers.shift_key()) { return; }
+        if crate::inspector_components::physics_3d::joint_tool::motion(state, app, self.cursor_px, self.modifiers.control_key(), self.modifiers.shift_key()) || crate::physics_2d::joints_gizmo::motion(state, app, self.cursor_px, self.modifiers.shift_key()) { return; }
         if state.canvas_nav.pick.is_some() { state.canvas_nav.cursor = tree.and_then(|tree| crate::canvas_nav_gizmos::scene_point(tree, [x, y])); }
         if self.move_sprite_preview(state) { return; }
         if crate::inspector_panel::script_actions::move_scrub(state, app, x) { return; }
@@ -316,7 +316,7 @@ impl EditorInputController {
         app: &mut App,
         mut renderer: Option<&mut SceneRenderer>,
     ) {
-        if crate::script_debug_ui::guard_mouse(state, button, btn_state, tree, self.cursor_px) { return; }
+        if crate::script_debug_ui::guard_mouse(state, button, btn_state, tree, self.cursor_px) || crate::inspector_components::physics_3d::joint_tool::pointer(state, app, tree, self.cursor_px, button, btn_state) { return; }
         if crate::physics_2d::joints_gizmo::active(state) {
             if button == MouseButton::Left && !btn_state.is_pressed() { crate::physics_2d::joints_gizmo::finish(state, app, true); }
             return;
@@ -434,7 +434,7 @@ impl EditorInputController {
                 }
                 Some(ActiveDrag::HierReparent { entity, active: true, camera_canvas, .. }) => {
                     let hit = hover_name(tree, self.cursor_px[0], self.cursor_px[1]);
-                    if crate::inspector_camera_follow_2d::input::drop_target(state, app, &hit, entity) || crate::physics_2d::drop_joint_body(state, app, &hit, entity) || crate::canvas_nav_actions::drop_entity(state, app, &hit, entity) || crate::inspector_canvas_control_actions::drop_entity(state, app, &hit, entity) || crate::inspector_panel::script_assets::drop_entity(state, app, &hit, entity) || crate::timeline_2d_actions::drop_entity(state, app, &hit, entity) {
+                    if crate::inspector_camera_follow_2d::input::drop_target(state, app, &hit, entity) || crate::inspector_components::physics_3d::drop_joint_body(state, app, &hit, entity) || crate::physics_2d::drop_joint_body(state, app, &hit, entity) || crate::canvas_nav_actions::drop_entity(state, app, &hit, entity) || crate::inspector_canvas_control_actions::drop_entity(state, app, &hit, entity) || crate::inspector_panel::script_assets::drop_entity(state, app, &hit, entity) || crate::timeline_2d_actions::drop_entity(state, app, &hit, entity) {
                         state.hier_drop_target = None;
                     } else if hit == "CanvasCameraPickBtn"
                         && let Some(canvas) = camera_canvas

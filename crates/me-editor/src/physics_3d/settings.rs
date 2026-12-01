@@ -23,10 +23,10 @@ pub(crate) fn build_settings(tree: &mut UiTree, parent: UiNodeId, app: &App, sta
         tree.add_child(parent, buttons);
     }
     let info = if state.is_playing {
-        let (bodies, colliders, triggers) = app.world.get_resource::<PhysicsWorld3D>().map_or((0, 0, 0), |runtime| {
-            (runtime.rigid_body_set.len(), runtime.collider_set.len(), runtime.collider_set.iter().filter(|(_, collider)| collider.is_sensor()).count())
+        let (bodies, colliders, triggers, joints) = app.world.get_resource::<PhysicsWorld3D>().map_or((0, 0, 0, 0), |runtime| {
+            (runtime.rigid_body_set.len(), runtime.collider_set.len(), runtime.collider_set.iter().filter(|(_, collider)| collider.is_sensor()).count(), runtime.joint_count())
         });
-        format!("Runtime · {bodies} rigid bodies · {colliders} colliders ({triggers} triggers)")
+        format!("Runtime · {bodies} rigid bodies · {colliders} colliders ({triggers} triggers) · {joints} active joints")
     } else { "Saved with active scene · Runtime counts available in Play".into() };
     form.message(tree, parent, "SetPhys3d::info", &info, pk::MUTED);
 }

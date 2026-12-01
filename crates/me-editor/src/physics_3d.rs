@@ -20,13 +20,21 @@ mod mask_popover;
 #[path = "physics_3d/settings.rs"]
 mod settings;
 #[path = "physics_3d/verification.rs"]
-mod verification;
+pub(crate) mod verification;
+#[path = "inspector_joints_3d.rs"]
+mod joints;
+#[path = "gizmo_joints_3d.rs"]
+pub(crate) mod joint_tool;
 
 pub(crate) use actions::{command, creation_entries, component_menu, commit_field, same_group, cancel_field};
 pub(crate) use inspector::{build_inspector, make_readonly};
 pub(crate) use actions::is_attachment;
 pub(crate) use mask_popover::{attach, key as popup_key, press as popup_press, scroll};
 pub(crate) use settings::build_settings;
+
+pub(crate) fn joint_picker_key(code: Option<KeyCode>, text: Option<&str>, reverse: bool, state: &mut EditorState, app: &mut App) -> bool {
+    joints::picker_key(code, text, reverse, state, app)
+}
 pub(crate) use verification::{verify_authoring_ui, verify_narrow_ui};
 
 pub(crate) const SOLID: [f32; 4] = [87.0 / 255.0, 227.0 / 255.0, 137.0 / 255.0, 1.0];
@@ -39,10 +47,11 @@ pub(crate) struct Physics3dUi {
     pub(crate) keyboard_target: Option<String>,
     tab_order: RefCell<(UiRect, Vec<(String, UiRect)>)>,
     diagnosed: std::collections::HashSet<(Entity, &'static str)>,
+    joints: joints::JointUi,
 }
 
 impl Physics3dUi {
-    pub(crate) fn clear_popup(&mut self) { self.popup = None; }
+    pub(crate) fn clear_popup(&mut self) { self.popup = None; self.joints.close_picker(); }
 }
 
 pub(crate) fn pointer_focus(name: &str, state: &mut EditorState) -> bool {
@@ -52,7 +61,7 @@ pub(crate) fn pointer_focus(name: &str, state: &mut EditorState) -> bool {
 }
 
 pub(crate) fn has_physics(world: &World, entity: Entity) -> bool {
-    world.get::<RigidBody3D>(entity).is_some() || world.get::<Collider3D>(entity).is_some()
+    world.get::<RigidBody3D>(entity).is_some() || world.get::<Collider3D>(entity).is_some() || world.get::<me_physics::FixedJoint3D>(entity).is_some() || world.get::<me_physics::HingeJoint3D>(entity).is_some()
 }
 
 fn raw_layer(world: &World, entity: Entity) -> u8 { world.get::<SceneLayer>(entity).map_or(0, |layer| layer.0) }
@@ -97,7 +106,7 @@ pub(crate) fn register_focus(tree: &mut UiTree, state: &EditorState) {
 pub(crate) fn navigate(key: KeyCode, reverse: bool, state: &mut EditorState, app: &mut App) -> bool {
     let settings = settings_focus(state);
     if state.open_menu != OpenMenu::None || (!settings && state.focus_panel != FocusPanel::Inspector) { return false; }
-    if state.focused_input != FocusedInput::None && (state.focused_input != FocusedInput::InspectorCanvas || state.physics_3d_ui.draft.is_none() && !settings) { return false; }
+    if state.focused_input != FocusedInput::None && (state.focused_input != FocusedInput::InspectorCanvas || state.physics_3d_ui.draft.is_none() && !state.numeric_field.as_deref().is_some_and(joints::focusable) && !settings) { return false; }
     if key == KeyCode::Tab {
         let physics_2d_name = state.numeric_field.as_deref().filter(|name| name.starts_with("P2_Gravity_")).map(|name| format!("CanvasEdit_{name}"));
         let current = physics_2d_name.as_deref().or(state.numeric_field.as_deref()).or(state.physics_3d_ui.keyboard_target.as_deref());
@@ -177,10 +186,13 @@ pub(crate) fn scene_outlines(app: &App, state: &EditorState) -> std::sync::Arc<[
         effective_outline(app, entity, collider, state.selected == Some(entity))
     };
     let selected = state.selected.and_then(build);
-    if !state.show_gizmos { return selected.into_iter().collect(); }
+    let joints = joint_tool::outlines(app, state);
+    if !state.show_gizmos { return selected.into_iter().chain(joints).collect(); }
     let Some(mut query) = app.world.try_query::<(Entity, &Collider3D)>() else { return Default::default(); };
     let mut outlines: Vec<_> = query.iter(&app.world).filter(|(entity, _)| Some(*entity) != state.selected)
         .filter_map(|(entity, _)| build(entity).map(|outline| (entity.to_bits(), outline))).collect();
     outlines.sort_unstable_by_key(|(entity, _)| *entity);
-    selected.into_iter().chain(outlines.into_iter().map(|(_, outline)| outline)).collect()
+    selected.into_iter().chain(outlines.into_iter().map(|(_, outline)| outline)).chain(joints).collect()
 }
+
+pub(crate) fn drop_joint_body(state: &mut EditorState, app: &mut App, name: &str, entity: Entity) -> bool { joints::drop_body(state, app, name, entity) }

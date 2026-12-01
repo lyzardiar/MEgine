@@ -15,7 +15,7 @@ fn fixture(app: &mut App) -> me_ecs::Entity {
     )).id()
 }
 
-fn layout(app: &App, state: &EditorState, settings: bool) -> UiTree {
+pub(crate) fn layout(app: &App, state: &EditorState, settings: bool) -> UiTree {
     let mut tree = UiTree::new();
     let root = tree.spawn("Physics3dVerificationRoot", WidgetKind::Panel, UiStyle { width: Some(880.0), height: Some(640.0), ..Default::default() });
     if settings {
@@ -45,7 +45,7 @@ fn within_x(element: UiRect, bounds: UiRect) -> bool {
     element.x >= bounds.x - 0.01 && element.x + element.width <= bounds.x + bounds.width + 0.01
 }
 
-fn visible_hit(tree: &UiTree, bounds: UiRect, id: &str, min_width: f32) -> Result<UiRect, String> {
+pub(crate) fn visible_hit(tree: &UiTree, bounds: UiRect, id: &str, min_width: f32) -> Result<UiRect, String> {
     let element = rect(tree, id)?;
     let point = [element.x + element.width * 0.5, element.y + element.height * 0.5];
     if element.width < min_width || !within_x(element, bounds) || element.y < bounds.y - 0.01 || element.y + element.height > bounds.y + bounds.height + 0.01 || hover_name(tree, point[0], point[1]) != id {

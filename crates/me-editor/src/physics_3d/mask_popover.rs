@@ -62,6 +62,7 @@ fn dismiss(state: &mut EditorState) {
 }
 
 pub(crate) fn press(name: &str, state: &mut EditorState, app: &mut App) -> bool {
+    if super::joints::picker_press(name, state, app) { return true; }
     if matches!(name, "Col3dMaskBtn" | "InspLayerBtn") {
         if state.open_menu == OpenMenu::Physics3dLayers { dismiss(state); return true; }
         let Some(entity) = state.inspected_entity() else { return true; };
@@ -153,6 +154,7 @@ fn text(tree: &mut UiTree, parent: UiNodeId, id: &str, value: &str, color: [f32;
 }
 
 pub(crate) fn attach(tree: &mut UiTree, root: UiNodeId, state: &EditorState, app: &App, window: [f32; 2]) {
+    if super::joints::picking(state) { super::joints::attach_picker(tree, root, state, app, window); return; }
     let Some(popup) = state.physics_3d_ui.popup.as_ref() else { return; };
     if state.is_playing || state.inspected_entity() != Some(popup.entity) { return; }
     let is_mask = popup.mask.is_some();

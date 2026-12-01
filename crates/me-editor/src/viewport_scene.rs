@@ -13,7 +13,7 @@ use me_ui::PaintOutput;
 
 pub(crate) fn overlay_cfg(app: &App, state: &EditorState) -> ViewportOverlayConfig {
     let sel = state.selected.filter(|e| app.world.get_entity(*e).is_ok());
-    let gizmo_origin = sel.and_then(|e| gizmo_drag::gizmo_origin_for(state, app, e));
+    let gizmo_origin = sel.filter(|_| !crate::inspector_components::physics_3d::joint_tool::tool_active(state)).and_then(|e| gizmo_drag::gizmo_origin_for(state, app, e));
     let gizmo_rotation = sel.map(|e| state.gizmo_basis_rotation(app, e)).unwrap_or(Quat::IDENTITY);
     let selection_model = sel
         .filter(|e| app.world.get::<MeshRenderer>(*e).is_some())

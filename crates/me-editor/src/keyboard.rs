@@ -89,6 +89,7 @@ impl EditorInputController {
             if !crate::rule_tile_actions::key(code, ctrl, state, app) && !ctrl && !alt && let Some(text) = text { push_text(state, text); }
             return;
         }
+        if pressed && !ctrl && !alt && crate::inspector_components::physics_3d::joint_picker_key(code, text, shift, state, app) { return; }
         if pressed && !ctrl && !alt && let Some(code) = code && crate::inspector_components::physics_3d::popup_key(code, shift, state, app) { return; }
         if code == Some(KeyCode::Escape) && pressed && !repeat
             && (crate::sprite_authoring_ui::escape(self, state) || self.dismiss_canvas_authoring_escape(state, app)) {
@@ -284,7 +285,7 @@ impl EditorInputController {
                 if pressed && !matches!(self.active_drag, Some(ActiveDrag::SceneRmbFly { .. })) {
                     crate::tile_palette::deactivate_tool(state, "Tool changed");
                     state.set_rect_tool(false);
-                    state.gizmo_mode = GizmoMode::Translate;
+                    crate::inspector_components::physics_3d::joint_tool::cancel(state, app); state.gizmo_mode = GizmoMode::Translate;
                 }
                 self.move_axes[2] = if pressed { -1.0 } else { 0.0 };
             }
@@ -303,11 +304,11 @@ impl EditorInputController {
                 if pressed && !matches!(self.active_drag, Some(ActiveDrag::SceneRmbFly { .. })) {
                     crate::tile_palette::deactivate_tool(state, "Tool changed");
                     state.set_rect_tool(false);
-                    state.gizmo_mode = GizmoMode::Rotate;
+                    crate::inspector_components::physics_3d::joint_tool::cancel(state, app); state.gizmo_mode = GizmoMode::Rotate;
                 }
                 self.move_axes[1] = if pressed { 1.0 } else { 0.0 };
             }
-            KeyCode::KeyR if pressed && !ctrl && !alt => { crate::tile_palette::deactivate_tool(state, "Tool changed"); state.set_rect_tool(false); state.gizmo_mode = GizmoMode::Scale; }
+            KeyCode::KeyR if pressed && !ctrl && !alt => { crate::tile_palette::deactivate_tool(state, "Tool changed"); crate::inspector_components::physics_3d::joint_tool::cancel(state, app); state.set_rect_tool(false); state.gizmo_mode = GizmoMode::Scale; }
             KeyCode::KeyT if pressed && !ctrl && !alt => state.set_rect_tool(true),
             KeyCode::KeyX if pressed && !ctrl && !alt => {
                 state.handle_space = match state.handle_space {
@@ -377,7 +378,7 @@ impl EditorInputController {
 
     fn dismiss_canvas_authoring_escape(&mut self, state: &mut EditorState, app: &mut App) -> bool {
         if self.cancel_bone_drag(state) { return true; }
-        if crate::physics_2d::joints_gizmo::finish(state, app, false) || self.cancel_canvas_field_drag(state, app) { return true; }
+        if crate::inspector_components::physics_3d::joint_tool::finish(state, app, false) || crate::physics_2d::joints_gizmo::finish(state, app, false) || self.cancel_canvas_field_drag(state, app) { return true; }
         if crate::canvas_nav_actions::active_pick(state, &app.world).is_some() {
             state.canvas_nav.pick = None;
             return true;

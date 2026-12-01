@@ -13,6 +13,7 @@ pub enum Physics3DPreset {
     DynamicBox,
     StaticFloor,
     TriggerZone,
+    HingePendulum,
 }
 
 /// Build the one-click repair in which every collider on the selected layer accepts the source layer.
@@ -33,6 +34,7 @@ pub fn reciprocate_collision_mask_3d(world: &mut World, source: Entity, target_l
 }
 
 pub(super) fn spawn(world: &mut World, preset: Physics3DPreset, mut local: LocalTransform, sibling_index: u32, spawned: &mut Vec<Entity>) -> InverseOp {
+    if matches!(preset, Physics3DPreset::HingePendulum) { return spawn_hinge_pendulum(world, local, sibling_index, spawned); }
     let (name, body, collider) = match preset {
         Physics3DPreset::DynamicBox => ("Physics Dynamic Box", Some(RigidBody3D::default()), Collider3D::default()),
         Physics3DPreset::StaticFloor => {
@@ -43,6 +45,7 @@ pub(super) fn spawn(world: &mut World, preset: Physics3DPreset, mut local: Local
             let collider = Collider3D { shape: ColliderShape3D::Cuboid { half_extents: Vec3::ONE }, is_sensor: true, ..Default::default() };
             ("Physics Trigger Zone 3D", None, collider)
         }
+        Physics3DPreset::HingePendulum => unreachable!(),
     };
     let entity = CanvasSpawn { name: name.into(), local, sibling_index, ..Default::default() }.spawn(world, &[]);
     let mut target = world.entity_mut(entity);
@@ -50,6 +53,32 @@ pub(super) fn spawn(world: &mut World, preset: Physics3DPreset, mut local: Local
     if let Some(body) = body { target.insert((body, MeshRenderer::default())); }
     spawned.push(entity);
     InverseOp::DespawnSpawned(entity)
+}
+
+fn spawn_hinge_pendulum(world: &mut World, local: LocalTransform, sibling_index: u32, spawned: &mut Vec<Entity>) -> InverseOp {
+    let pivot = CanvasSpawn { name: "Hinge_Pivot_3D".into(), local, sibling_index, ..Default::default() }.spawn(world, &[]);
+    world.entity_mut(pivot).insert((
+        RigidBody3D { kind: BodyKind::Fixed, ..Default::default() },
+        Collider3D { shape: ColliderShape3D::Ball { radius: 0.35 }, ..Default::default() },
+        MeshRenderer { mesh_id: 1, ..Default::default() },
+    ));
+    let mut arm_pose = local;
+    arm_pose.translation[1] -= 1.0;
+    arm_pose.scale = [0.3, 1.5, 0.3];
+    let arm = CanvasSpawn { name: "Pendulum_Arm_3D".into(), local: arm_pose, sibling_index: sibling_index.saturating_add(1), ..Default::default() }.spawn(world, &[]);
+    let stable_id = crate::record_keys::record_id(world, pivot);
+    world.entity_mut(arm).insert((
+        RigidBody3D::default(), Collider3D::default(), MeshRenderer::default(),
+        me_physics::HingeJoint3D {
+            connected_body: me_physics::RuntimeBodyBinding::Entity { entity: pivot, stable_id },
+            local_anchor_a: [0.0, 1.0 / 1.5, 0.0],
+            local_axis_a: [0.0, 0.0, 1.0], local_axis_b: [0.0, 0.0, 1.0],
+            ..Default::default()
+        },
+    ));
+    let entities = vec![pivot, arm];
+    spawned.extend(&entities);
+    InverseOp::DespawnCanvas(entities)
 }
 
 #[derive(Clone, Debug)]

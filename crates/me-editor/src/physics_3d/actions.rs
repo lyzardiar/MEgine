@@ -16,10 +16,11 @@ pub(super) const PRESETS: [(&str, &str, [f32; 3]); 3] = [
     ("MoonGravityBtn", "Moon (-1.62)", [0.0, -1.62, 0.0]),
     ("ZeroGravityBtn", "Zero-G", [0.0; 3]),
 ];
-const CREATE: [(&str, &str, Physics3DPreset); 3] = [
+const CREATE: [(&str, &str, Physics3DPreset); 4] = [
     ("CreatePhys3dDynBoxBtn", "Physics Dynamic Box", Physics3DPreset::DynamicBox),
     ("CreatePhys3dStaticFloorBtn", "Physics Static Floor", Physics3DPreset::StaticFloor),
     ("CreatePhys3dTriggerZoneBtn", "Physics Trigger Zone 3D", Physics3DPreset::TriggerZone),
+    ("CreatePhys3dHingePendulumBtn", "Physics Hinge Pendulum 3D", Physics3DPreset::HingePendulum),
 ];
 const ADD: [(&str, char, &str); 4] = [
     ("AddComp_RigidBody", ic::PACKAGE, "Rigidbody 3D"),
@@ -162,6 +163,7 @@ fn remember(state: &mut EditorState) {
 }
 
 pub(super) fn begin_field(name: &str, state: &mut EditorState, app: &App) -> bool {
+    if super::joints::begin(name, state, app) { return true; }
     let Some((field, axis)) = Field::parse(name) else { return false; };
     let entity = if field == Field::Gravity { None } else { state.inspected_entity() };
     if state.is_playing || field == Field::Gravity && (state.active_modal != ActiveModal::ProjectSettings || state.settings_category != SettingsCategory::Physics) { return true; }
@@ -189,12 +191,14 @@ fn clear_focus(state: &mut EditorState) {
 }
 
 pub(crate) fn cancel_field(state: &mut EditorState) -> bool {
+    if super::joints::cancel_field(state) { return true; }
     if state.physics_3d_ui.draft.take().is_none() { return false; }
     if state.numeric_field.as_deref().and_then(Field::parse).is_some() { clear_focus(state); }
     true
 }
 
 pub(crate) fn commit_field(state: &mut EditorState, app: &mut App, keep_invalid: bool) -> bool {
+    if super::joints::commit_field(state, app, keep_invalid) { return true; }
     if state.focused_input != FocusedInput::InspectorCanvas || state.numeric_field.as_deref().and_then(Field::parse).is_none() { return false; }
     remember(state);
     let Some(mut draft) = state.physics_3d_ui.draft.take() else { return false; };
@@ -249,26 +253,34 @@ pub(crate) fn creation_entries(playing: bool) -> impl Iterator<Item = MenuEntry>
     CREATE.into_iter().map(move |(id, title, _)| item_ex(id, Some(ic::PACKAGE), title, if playing { "Read-only while playing" } else { "" }, !playing, false))
 }
 
-pub(crate) fn is_attachment(name: &str) -> bool { ADD.iter().any(|&(id, ..)| id == name) }
+pub(crate) fn is_attachment(name: &str) -> bool { ADD.iter().any(|&(id, ..)| id == name) || super::joints::attachment(name).is_some() }
 
 pub(crate) fn component_menu(state: &EditorState, app: &App, entity: Option<Entity>) -> MenuEntry {
-    let entries = ADD.into_iter().enumerate().map(|(i, (id, icon, title))| {
+    let mut entries: Vec<_> = ADD.into_iter().enumerate().map(|(i, (id, icon, title))| {
         let existing = entity.is_some_and(|entity| if i == 0 { app.world.get::<RigidBody3D>(entity).is_some() } else { app.world.get::<Collider3D>(entity).is_some() });
         let hint = if entity.is_none() { "Select an object" } else if state.is_playing { "Read-only while playing" }
             else if existing && i == 0 { "Already added" } else if existing { "Already added · use Shape to change" } else { "" };
         item_ex(id, Some(icon), title, hint, hint.is_empty(), false)
     }).collect();
+    entries.extend([("AddComp_FixedJoint3D", "Fixed Joint 3D"), ("AddComp_HingeJoint3D", "Hinge Joint 3D")].map(|(id, title)| {
+        let hint = if state.is_playing { "Read-only while playing" } else if let Some(entity) = entity {
+            if super::joints::Joint::read(&app.world, entity, super::joints::attachment(id).unwrap()).is_some() { "Already added" } else { "" }
+        } else { "Select an object" };
+        item_ex(id, Some(ic::PACKAGE), title, hint, hint.is_empty(), false)
+    }));
     submenu("comp-physics3d", Some(ic::PACKAGE), "Physics", entries)
 }
 pub(super) fn focusable(name: &str, settings: bool) -> bool {
     if let Some((field, _)) = Field::parse(name) { return settings == (field == Field::Gravity); }
     if name.starts_with("Btn_Phys3dFallback_") { return settings == name.ends_with("Input_Phys3dGravX"); }
     if settings { return PRESETS.iter().any(|(id, ..)| *id == name); }
+    if super::joints::focusable(name) { return true; }
     matches!(name, "InspLayerBtn" | "Fold_RigidBody" | "Fold_Collider" | "Fold_Phys3dSurface" | "CompMenu_RigidBody" | "CompMenu_Collider"
         | "Chk_Rb3dEnabled" | "Chk_Col3dEnabled" | "RbKindPickBtn" | "ColShapePickBtn" | "Chk_Rb3dCcd" | "Chk_Rb3dAllowSleep" | "ColTriggerToggle" | "Col3dMaskBtn")
         || LOCKS.contains(&name) || DIRECTIONS.contains(&name) || name.starts_with("Btn_Col3d") || name.starts_with("Btn_Phys3d")
 }
 pub(crate) fn command(name: &str, state: &mut EditorState, app: &mut App) -> bool {
+    if super::joints::command(name, state, app) { return true; }
     if begin_field(name, state, app) { return true; }
     if let Some((_, _, gravity)) = PRESETS.iter().find(|(id, ..)| *id == name) {
         if settings(&app.world).gravity != *gravity { commit(state, app, "Set Physics 3D Gravity", SceneOp::SetPhysicsSettings3D(PhysicsSettings3D { gravity: *gravity })); }
@@ -278,11 +290,11 @@ pub(crate) fn command(name: &str, state: &mut EditorState, app: &mut App) -> boo
     if let Some(&(.., preset)) = CREATE.iter().find(|(id, ..)| *id == name) {
         if state.is_playing { return true; }
         let count = app.world.entities().len();
-        let height = if matches!(preset, Physics3DPreset::DynamicBox) { 3.0 } else { 1.0 };
+        let height = if matches!(preset, Physics3DPreset::DynamicBox | Physics3DPreset::HingePendulum) { 3.0 } else { 1.0 };
         let point = state.scene_ctx_hit.take().map_or(Vec3::new(((count % 5) as f32 - 2.0) * 1.1, height, 0.0), |(_, hit)| hit + Vec3::Y * 0.5);
         let local = LocalTransform { translation: point.to_array(), ..Default::default() };
         let sibling_index = next_sibling(&app.world, None);
-        if let Some(entity) = commit(state, app, "Create Physics 3D Object", SceneOp::SpawnPhysics3D { preset, local, sibling_index }).and_then(|v| v.first().copied()) {
+        if let Some(entity) = commit(state, app, "Create Physics 3D Object", SceneOp::SpawnPhysics3D { preset, local, sibling_index }).and_then(|v| v.last().copied()) {
             state.scene_is_2d = false; state.scene_is_iso = false; state.rect_tool = false;
             state.fold_rigidbody = false; state.fold_collider = false; state.viewport_tab = ViewportTab::Scene;
             state.open_dock_panel("scene_view", "Scene", &["game_view"]);

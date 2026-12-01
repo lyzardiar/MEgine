@@ -4527,3 +4527,31 @@ $assets = New-Item -ItemType Directory -Force (Join-Path $sprite 'scatter/projec
 Copy-Item -LiteralPath 'assets/sprite-normal-lighting-2d' -Destination $assets.FullName -Recurse
 & $editor --nographics --verify-sprite-normal-2d $sprite --sprite-normal-2d-probe scatter
 ```
+
+
+## 3D 关节固定步、归档与 Editor 接线（task_909ec6eb）
+
+- 候选分支 `codex/task-909ec6eb-physics3d-joints` 基于 `88c35fd`，包含求解器 `e96807b`、归档与 QuickJS `28c6c29`、四工位夹具 `425e17c`。`crates/me-physics/src/{joints3d,joints3d_sync,joints3d_math}.rs` 提供 F0 注册、工具与求解共用的带符号锚点、马达、限位及同子步清理。`crates/me-scene/src/{format,joint_3d_transaction.rs}` 写 MSCENE27，并用原布局读取 MSCENE26。v26 固定 BIN SHA-256 为 `5e68c94a48e14be917eae95ec6ce5a1e0d0e594e5d0618fdbb20fac53b0d20d4`。QuickJS 通过 `crates/me-script/src/joints_3d_host.rs` 读写关节，沿用现有固定步宿主。
+- `crates/me-editor/src/{inspector_joints_3d,inspector_joints_3d_popup,gizmo_joints_3d}.rs` 接通组件挂载、按名称／稳定 ID 搜索、Hierarchy 绑定、锚点与角限编辑。Scene 3D 绘制使用共享有效帧。摆锤预设同笔创建支点及摆臂，重做时同步恢复已归档的目标 ID。`controls.rs` 净行数变化为 0。`assets/physics-3d-joints/` 收录 Main、BrokenRef、成对侧车及复现矩阵。
+- Debug Editor 构建和 Player 类型检查均退出 0。定向单测共 24 项通过，包含求解综合用例 1 项、场景事务和 2D／3D 归档 21 项、QuickJS 2 项。规范门禁、资产侧车、夹具静态检查及 11 条离屏命令计划通过。架构门禁报告 18 条既有长度软告警。
+- Editor 无抓帧验证退出 0，8 组通过。覆盖组件挂载、锚点拖拽取消与单步撤销重做、目标删除后重连、200 px 拾取中心命中及取消返焦、RON／BIN 往返、`collide_connected` 同步发一次 Exit、主线与 BrokenRef、动态失效和 Stop。F31 句柄由 5 降至 3，两箱体同拍唤醒，竖直速度均为 `-0.16350 m/s`。F51 各进入传感器一次，F90 均为 `0.39993 m`。工位 B 稳态约 `179.98°/s`，工位 C 下限 `-30°`、上限 `+45°`。Stop 恢复作者快照、选择、脏标和事务历史。同一 Debug Editor 的旧 `--verify-physics-3d` 通过 8 项，退出 0。[定向回执](../tmp/docs-artifacts/testing-batches/physics-3d-joints/task_909ec6eb/editor-nocapture-final/editor-receipt.json)
+- 双分辨率抓帧产生 10 张完整 Game RGBA PNG，J3D-08 有 52/138 条色度探针失败，整体退出 1，其余 8 组通过。48 条目标色探针命中为 0，另有 4 条背景探针命中。例：F0 的红箱中心为 RGBA `(212,145,146,255)`，规格要求 G/B 均 ≤95。静态复算亦记录 A 工位 8 个背景条件与理想网格覆盖相交，以及 D 工位箱体在落稳后与传感器仍重叠 `0.10 m`。素材与阈值沿用原规格。[离屏回执](../tmp/docs-artifacts/testing-batches/physics-3d-joints/task_909ec6eb/editor-20261202-020535/editor-receipt.json) · [逐点证据](../tmp/docs-artifacts/testing-batches/physics-3d-joints/task_909ec6eb/editor-20261202-020535/editor-pixel-probes.json)
+- 固定 Release 双端位姿、色度和原生走查仍待候选批次。抓帧脚本在 Editor 已产出回执时继续采集 Player 证据，最后保留 Editor 门禁失败。原生重点包括轴向及角限拖柄、各窗口尺寸的键盘环、视口隔离和旧 PBR 场景。正式候选需先解决 J3D-08 的色度与背景条件。候选只在 `88c35fd` 的后继历史中占用 MSCENE27，后续如与独立升版布局汇合，按实际合入顺序冻结对应的历史布局。
+
+```powershell
+cargo build --locked --offline -q -p me-editor --message-format=short
+cargo check --locked --offline -q -p me-player --message-format=short
+cargo test --locked --offline -q -p me-physics --lib joints3d --message-format=short
+cargo test --locked --offline -q -p me-scene --lib --message-format=short -- joints_3d joints_2d physics_3d
+cargo test --locked --offline -q -p me-script --lib joints_3d --message-format=short
+python -B scripts/check-arch.py
+npm.cmd run check:asset-meta
+python -B assets/physics-3d-joints/verify_static.py
+pwsh -NoProfile -File assets/physics-3d-joints/capture.ps1 -Plan
+$editor = '<共享 target>/debug/me-editor.exe'
+$proof = 'tmp/docs-artifacts/testing-batches/physics-3d-joints'
+& $editor --nographics --verify-physics-3d-joints "$proof/joints-repro"
+& $editor --nographics --verify-physics-3d-joints "$proof/joints-pixels-repro" --physics-3d-joints-capture
+& $editor --nographics --verify-physics-3d tmp/docs-artifacts/testing-batches/physics-3d-events-layers/joints-regression-repro
+crew-build -- pwsh -NoProfile -File assets/physics-3d-joints/capture.ps1 -Editor <候选Editor> -Player <候选Player>
+```

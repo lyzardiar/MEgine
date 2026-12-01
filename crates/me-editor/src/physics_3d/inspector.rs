@@ -40,14 +40,14 @@ impl Form<'_> {
         if self.state.is_paused { self.message(tree, parent, "Phys3dPaused", "Paused · Step advances 1 fixed tick", pk::MUTED); }
     }
 
-    fn section(&self, tree: &mut UiTree, parent: UiNodeId, id: &str) -> UiNodeId {
+    pub(super) fn section(&self, tree: &mut UiTree, parent: UiNodeId, id: &str) -> UiNodeId {
         let section = section_body(tree, id);
         crate::insp_widgets::compact_inspector_section(tree, section, self.width);
         tree.add_child(parent, section);
         section
     }
 
-    fn row(&self, tree: &mut UiTree, parent: UiNodeId, id: &str, title: &str, force_top: bool) -> UiNodeId {
+    pub(super) fn row(&self, tree: &mut UiTree, parent: UiNodeId, id: &str, title: &str, force_top: bool) -> UiNodeId {
         let label_width = (self.width - if self.entity.is_some() { if self.width >= 300.0 { 30.0 } else { 20.0 } } else { 0.0 }) * 0.38;
         let top = force_top || self.width < 260.0 || self.width < 300.0 && (self.entity.is_none() || kit::measure(title, 11.5, FontKind::Sans) > label_width);
         let row = kit::row(tree, format!("{id}::row"), 24.0, 4.0, [0.0; 2]);
@@ -135,7 +135,7 @@ impl Form<'_> {
         tree.add_child(row, group);
     }
 
-    fn toggle(&self, tree: &mut UiTree, parent: UiNodeId, id: &str, title: &str, checked: bool, allowed: bool) {
+    pub(super) fn toggle(&self, tree: &mut UiTree, parent: UiNodeId, id: &str, title: &str, checked: bool, allowed: bool) {
         let row = self.row(tree, parent, id, title, false);
         self.check(tree, row, id, "", checked, allowed);
     }
@@ -156,6 +156,7 @@ pub(crate) fn build_inspector(tree: &mut UiTree, app: &App, state: &EditorState,
     let collider = app.world.get::<Collider3D>(entity);
     if let Some(body) = body { build_body(tree, &form, parent, body); }
     if let Some(collider) = collider { build_collider(tree, &form, parent, entity, collider, body); }
+    super::joints::build(tree, &form, parent, entity);
     if state.is_playing { telemetry(tree, &form, parent, entity, body); }
 }
 

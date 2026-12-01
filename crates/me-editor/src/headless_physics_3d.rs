@@ -1,7 +1,7 @@
 //! Fixed-step Editor replay of the four-track Physics 3D fixture.
 
 mod archive;
-mod evidence;
+pub(crate) mod evidence;
 mod runtime;
 
 use crate::{compositor::EditorCompositor, state::{EditorState, GameAspect}};

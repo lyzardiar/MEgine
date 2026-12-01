@@ -9,6 +9,7 @@ pub enum ColliderOutlineShape3D {
     Box(Vec3),
     Sphere(f32),
     Capsule { axis: usize, half_height: f32, radius: f32 },
+    Segment { to: Vec3, color: [f32; 4] },
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -46,6 +47,10 @@ pub(super) fn emit(outlines: &[ColliderOutline3D], out: &mut Vec<LineVertex>, gh
         let start = out.len();
         let mut stroke = |points: &[Vec3], closed: bool| stroke(out, outline, points, closed, color);
         match outline.shape {
+            ColliderOutlineShape3D::Segment { to, mut color } => {
+                color[3] *= alpha;
+                if out.len() + 2 <= limit { out.extend([LineVertex { pos: outline.center.to_array(), color }, LineVertex { pos: to.to_array(), color }]); }
+            }
             ColliderOutlineShape3D::Box(extents) => {
                 let [x, y, z] = extents.to_array();
                 for (axis, other) in [(0, [1, 2]), (1, [0, 2]), (2, [0, 1])] {

@@ -85,10 +85,13 @@ pub(crate) fn assign_document_ids(world: &mut World) {
 pub(crate) fn restore_spawned_document_ids(world: &mut World, entities: &[Entity], ids: &[Option<SceneRecordId>]) {
     if !ids.iter().any(Option::is_some) { return; }
     let mut occupied: HashSet<_> = world.query::<&SceneRecordId>().iter(world).map(|id| id.0).collect();
+    let mut restored = HashMap::new();
     for (&entity, id) in entities.iter().zip(ids) {
-        if let Some(id) = id && let Ok(mut entity) = world.get_entity_mut(entity) && occupied.insert(id.0) {
-            entity.insert(*id);
+        if let Some(id) = id && let Ok(mut live) = world.get_entity_mut(entity) && occupied.insert(id.0) {
+            live.insert(*id);
+            restored.insert(entity, id.0);
         }
     }
+    crate::joint_bindings::reassign_target_ids(world, &restored);
     crate::format::camera_follow::sync_document_ids(world);
 }

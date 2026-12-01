@@ -3,7 +3,7 @@ use super::{App, EditorInputController, EditorState};
 impl EditorInputController {
     pub(crate) fn cancel_joint_drag_for_history(&mut self, code: winit::keyboard::KeyCode, state: &mut EditorState, app: &mut App) -> bool {
         use winit::keyboard::KeyCode;
-        if !matches!(code, KeyCode::KeyZ | KeyCode::KeyY) || !crate::physics_2d::joints_gizmo::finish(state, app, false) { return false; }
+        if !matches!(code, KeyCode::KeyZ | KeyCode::KeyY) || !(crate::inspector_components::physics_3d::joint_tool::finish(state, app, false) || crate::physics_2d::joints_gizmo::finish(state, app, false)) { return false; }
         self.editor_shortcut_keys.insert(code);
         true
     }
@@ -23,6 +23,7 @@ impl EditorInputController {
     }
 
     pub(crate) fn handle_window_focus_lost(&mut self, state: &mut EditorState, app: &mut App) {
+        crate::inspector_components::physics_3d::joint_tool::finish(state, app, false);
         if crate::skinning_3d::finish_slider(state, app, None, false) { self.active_drag = None; }
         crate::physics_2d::joints_gizmo::finish(state, app, false);
         self.cancel_bone_drag(state);

@@ -368,6 +368,7 @@ impl TransactionLog {
                     });
                     if let Err(err) = validate { errors.push(err.to_string()); }
                 }
+                SceneOp::SpawnPhysics3D { preset: Physics3DPreset::HingePendulum, .. } => spawns += 2,
                 SceneOp::Spawn { .. } | SceneOp::SpawnParticle2D { .. } | SceneOp::SpawnCameraFollow2D { .. } | SceneOp::SpawnPhysics3D { .. } => spawns += 1,
                 SceneOp::AddCameraFollow2D { .. } | SceneOp::UpdateCameraFollow2D { .. } | SceneOp::RemoveCameraFollow2D { .. }
                 | SceneOp::SwitchCameraFollow2DToOrthographic { .. } | SceneOp::RemoveCamera3D { .. } => mutations += 1,
@@ -540,6 +541,7 @@ impl TransactionLog {
         }
         if camera_follow_transaction::needs_document_ids(&batch.ops, world, &spawned_entities) { crate::record_keys::assign_document_ids(world); }
         joint_3d_transaction::assign_target_ids(world, &batch.ops);
+        joint_bindings::assign_joint_target_ids(world, &spawned_entities);
         batch.ops.retain(|op| !matches!(op, SceneOp::PatchTileCells { edits, .. } if edits.is_empty()));
         let id = self.next_id.max(1);
         self.next_id = id + 1;
