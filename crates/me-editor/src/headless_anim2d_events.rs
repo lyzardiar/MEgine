@@ -1,4 +1,4 @@
-//! Offscreen Editor receipts for UE-AE-01 through UE-AE-06.
+//! Offscreen Timeline 2D checks and deterministic animation event replay.
 
 use crate::{controls::EditorInputController, controls_ctx::hover_name, keyboard::EditorKeyInput,
     state::{EditorState, FocusPanel}, timeline_2d_actions as tl, workspace};
@@ -49,14 +49,89 @@ pub(crate) fn run_if_requested(args: &[String]) -> Option<Result> {
         require(args.iter().any(|arg| arg == "--nographics"), "animation event verification requires --nographics")?;
         let dir = args.get(index + 1).filter(|arg| !arg.starts_with("--")).ok_or("missing output or worker project directory")?;
         if args[index] == WORKER {
-            return match args.get(index + 2).map(String::as_str) {
-                Some("f15") => interaction::play_f15_worker(Path::new(dir)),
-                Some("edit") => interaction::edit_worker(Path::new(dir)),
-                _ => Err("unknown animation event worker".into()),
+            return match &args[index + 2..] {
+                [mode] if mode == "f15" => interaction::play_f15_worker(Path::new(dir)),
+                [mode] if mode == "edit" => interaction::edit_worker(Path::new(dir)),
+                [mode, scene, steps] if mode == "replay" => {
+                    let steps: u32 = steps.parse().map_err(|_| "replay requires a u32 fixed-step count")?;
+                    replay(Path::new(dir), Path::new(scene), steps)
+                }
+                [mode, scene] if mode == "prepare-g1" => prepare_g1(Path::new(dir), Path::new(scene)),
+                _ => Err("expected worker mode f15, edit, replay <scene> <steps>, or prepare-g1 <scene>".into()),
             };
+        }
+        if args.get(index + 2).is_some_and(|arg| arg == "--edit-only") {
+            return verify_edit(Path::new(dir));
         }
         verify(Path::new(dir))
     })())
+}
+
+fn replay(project: &Path, scene: &Path, steps: u32) -> Result {
+    let project = project.canonicalize()?;
+    let scene = me_project::contained_file(&project, scene, "SceneMissing")?;
+    let mut app = crate::build_editor_app(true);
+    let mut state = EditorState::default();
+    state.project_root = project.clone();
+    state.open_project_assets_dir(me_project::asset_mount(&project));
+    state.open_scene_document(&scene, &mut app)?;
+    state.enter_play_mode(&mut app);
+    let outcome = (|| {
+        require(state.is_playing && app.world.get_non_send::<me_script::ScriptHost>().is_some_and(|host| host.enabled),
+            "Editor Play did not start its script session")?;
+        for _ in 0..steps { state.step_play_frame(&mut app); }
+        let actual = app.world.get_resource::<me_scene::animation_2d::AnimationRuntime2D>().map(|runtime| runtime.steps());
+        require(actual == Some(steps.into()), format!("wanted {steps} animation steps, observed {actual:?}"))
+    })();
+    state.exit_play_mode(&mut app);
+    outcome?;
+    require(!state.is_playing, "Editor did not finish Stop")
+}
+
+fn prepare_g1(project: &Path, scene: &Path) -> Result {
+    use me_anim::controller::{AnimatorController, AnimatorParamValue, ConditionOp};
+    let project = project.canonicalize()?;
+    // The runner creates this marker only inside a per-checkpoint staging copy.
+    fs::remove_file(me_project::contained_file(&project, Path::new(".prepare-animation-event-g1"), "G1StagingMarkerMissing")?)?;
+    let scene_path = me_project::contained_file(&project, scene, "SceneMissing")?;
+    let mut scene = me_scene::format::load_scene_ron(&scene_path)?;
+    let mut owners = scene.entities.iter_mut().filter_map(|entity| {
+        let AnimationDriver2D::Animator(reference) = &entity.animation_player_2d.as_ref()?.driver else { return None; };
+        let path = reference.path.clone();
+        (Path::new(&path).file_name()?.to_str()? == "Combat.controller.ron").then_some((path, entity))
+    });
+    let (controller_path, owner) = owners.next().ok_or("G1 scene has no Combat controller owner")?;
+    require(owners.next().is_none(), "G1 scene has more than one Combat controller owner")?;
+    let path = me_project::contained_file(&project, Path::new(&controller_path), "ControllerMissing")?;
+    let mut controller: AnimatorController = ron::from_str(&fs::read_to_string(&path)?)?;
+    require(controller.parameters.iter().any(|param| param.name == "ForceAttack" && param.value == AnimatorParamValue::Bool(false)),
+        "G1 requires ForceAttack to start false")?;
+    controller.transitions.retain(|edge| !edge.has_exit_time && edge.condition.as_ref().is_some_and(|cond| cond.param == "ForceAttack" && cond.op == ConditionOp::IfTrue));
+    require(controller.transitions.len() == 1, "G1 requires exactly one ForceAttack condition transition")?;
+
+    let script = "assets/animation-clip-events-force-attack.js";
+    let mut file = fs::OpenOptions::new().create_new(true).write(true).open(project.join(script))?;
+    use std::io::Write;
+    file.write_all(br#"export default {
+  onStart() { this.step = 0; },
+  onFixedUpdate(ctx) { if (++this.step === 30) ctx.setAnimatorBool(ctx.entity, "ForceAttack", true); },
+};
+"#)?;
+    let mut scripts = me_script::ScriptComponents::from_slots(std::mem::take(&mut owner.scripts), owner.scripts_next_slot_id.unwrap_or_default());
+    scripts.add_slot(me_script::ScriptSlot { script_path: script.into(), ..Default::default() }).ok_or("G1 script slot IDs exhausted")?;
+    owner.scripts_next_slot_id = Some(scripts.next_slot_id);
+    owner.scripts = scripts.slots;
+    fs::write(path, ron::ser::to_string_pretty(&controller, Default::default())?)?;
+    me_scene::format::save_scene_ron(&scene_path, &scene)?;
+    println!("G1 prepared: condition only, ForceAttack at F30");
+    Ok(())
+}
+
+fn verify_edit(output: &Path) -> Result {
+    fs::create_dir_all(output)?;
+    let scratch = Scratch::new(&output.canonicalize()?, "edit-only")?;
+    crate::headless_canvas::copy_fixture(&std::env::current_dir()?.join(PACK), &scratch.path.join(PACK))?;
+    interaction::edit_worker(&scratch.path)
 }
 
 fn verify(output: &Path) -> Result {
@@ -337,4 +412,7 @@ fn headless_anim2d_events_requires_nographics_and_an_output_directory() {
     assert!(parse(&[VERIFY, "scratch"]).unwrap().is_err());
     assert!(parse(&["--nographics", VERIFY]).unwrap().is_err());
     assert!(parse(&["--nographics", WORKER, "scratch", "unknown"]).unwrap().is_err());
+    assert!(parse(&["--nographics", WORKER, "scratch", "replay", "scene.mscene.ron"]).unwrap().is_err());
+    let error = parse(&["--nographics", WORKER, "scratch", "replay", "scene.mscene.ron", "-1"]).unwrap().unwrap_err();
+    assert!(error.to_string().contains("fixed-step count"));
 }
