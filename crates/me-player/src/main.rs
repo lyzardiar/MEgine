@@ -6,6 +6,7 @@ mod args;
 mod canvas;
 mod camera_follow_report;
 mod frame_debug_capture;
+mod gpu_profile_runner;
 mod headless_capture;
 mod legacy_scene;
 mod canvas_events;
@@ -175,6 +176,7 @@ struct PlayerWindowApp {
     script_entry: Option<String>,
     width: u32,
     height: u32,
+    no_gpu_timestamps: bool,
     canvas: Option<PlayerCanvas>,
     canvas_input: NativeCanvasInput,
     window: Option<Arc<Window>>,
@@ -200,7 +202,8 @@ impl ApplicationHandler for PlayerWindowApp {
             Err(err) => { self.error = Some(err.to_string()); event_loop.exit(); return; }
         };
         let size = window.inner_size();
-        let (gpu, surface) = match GpuDevice::new_for_surface(GpuDeviceConfig::default(), Arc::clone(&window)) {
+        let config = GpuDeviceConfig { disable_timestamp_query: self.no_gpu_timestamps, ..Default::default() };
+        let (gpu, surface) = match GpuDevice::new_for_surface(config, Arc::clone(&window)) {
             Ok(gpu) => gpu,
             Err(err) => { self.error = Some(err.to_string()); event_loop.exit(); return; }
         };
@@ -363,7 +366,12 @@ fn run() -> me_project::Result<()> {
         } else {
             let scene = options.scene.clone().or_else(|| {
                 let default = PathBuf::from("scenes/Main.mscene.ron");
-                (options.nographics && project.join(&default).is_file()).then_some(default)
+                if (options.nographics || options.gpu_profile_report.is_some()) && project.join(&default).is_file() {
+                    Some(default)
+                } else if options.benchmark_overhead {
+                    let fixture = PathBuf::from("assets/lighting-2d-mvp/scenes/Main.mscene.ron");
+                    project.join(&fixture).is_file().then_some(fixture)
+                } else { None }
             });
             (scene, me_project::conventional_script_entry(&project))
         };
@@ -376,8 +384,13 @@ fn run() -> me_project::Result<()> {
         Err(err) => return publish_failure(&mut reporter, err),
     };
     if options.is_headless() {
-        let result = capture(&mut app, &project, scene.as_deref(), legacy.as_deref(), script_entry, &options);
-        me_script::end_play_session(&mut app.world);
+        let result = if options.gpu_profile_report.is_some() {
+            gpu_profile_runner::run(app, &project, scene.as_deref(), legacy.as_deref(), script_entry, &options)
+        } else {
+            let result = capture(&mut app, &project, scene.as_deref(), legacy.as_deref(), script_entry, &options);
+            me_script::end_play_session(&mut app.world);
+            result
+        };
         if let Err(err) = result {
             return publish_failure(&mut reporter, ProjectError::new("CaptureFailed", err));
         }
@@ -392,6 +405,7 @@ fn run() -> me_project::Result<()> {
     };
     let mut runner = PlayerWindowApp {
         app, project, legacy_scene: legacy, script_entry, width: options.width, height: options.height, reporter,
+        no_gpu_timestamps: options.no_gpu_timestamps,
         canvas: None, canvas_input: NativeCanvasInput::default(), window: None, gpu: None,
         surface: None, surface_config: None, presentation: None, last_frame: None, error: None,
     };
