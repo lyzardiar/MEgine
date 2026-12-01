@@ -6,8 +6,12 @@
             call(token, op, target, args.length === 1 ? args[0] : args[1]);
         };
         const controlWrite = (op) => (target, value, notify) => call(token, op, target, value, notify);
-        const groupWrite = (op) => entity === undefined ? controlWrite(op) : write(op);
+        const scopedWrite = (op) => entity === undefined ? controlWrite(op) : write(op);
         const read = (op) => (target = entity) => call(token, op, target);
+        const frozenRead = (op) => (target = entity) => {
+            const snapshot = call(token, op, target);
+            return snapshot === null ? null : freeze(snapshot);
+        };
         const jointRead = (op) => (target = entity) => {
             const joint = call(token, op, target);
             if (joint === null) return null;
@@ -27,14 +31,18 @@
             getSliderValue: read("getSliderValue"),
             getToggleOn: read("getToggleOn"),
             getDropdownValue: read("getDropdownValue"),
+            getImageFill: frozenRead("getImageFill"),
+            getImageFillAmount: read("getImageFillAmount"),
+            setImageFill: scopedWrite("setImageFill"),
+            setImageFillAmount: scopedWrite("setImageFillAmount"),
             getCanvasGroupAlpha: read("getCanvasGroupAlpha"),
-            setCanvasGroupAlpha: groupWrite("setCanvasGroupAlpha"),
+            setCanvasGroupAlpha: scopedWrite("setCanvasGroupAlpha"),
             getCanvasGroupInteractable: read("getCanvasGroupInteractable"),
-            setCanvasGroupInteractable: groupWrite("setCanvasGroupInteractable"),
+            setCanvasGroupInteractable: scopedWrite("setCanvasGroupInteractable"),
             getCanvasGroupBlocksRaycasts: read("getCanvasGroupBlocksRaycasts"),
-            setCanvasGroupBlocksRaycasts: groupWrite("setCanvasGroupBlocksRaycasts"),
+            setCanvasGroupBlocksRaycasts: scopedWrite("setCanvasGroupBlocksRaycasts"),
             getCanvasGroupIgnoreParentGroups: read("getCanvasGroupIgnoreParentGroups"),
-            setCanvasGroupIgnoreParentGroups: groupWrite("setCanvasGroupIgnoreParentGroups"),
+            setCanvasGroupIgnoreParentGroups: scopedWrite("setCanvasGroupIgnoreParentGroups"),
             isActive: read("isActive"),
             getInput: read("getInput"),
             getBodyVelocity2D: read("getBodyVelocity2D"),

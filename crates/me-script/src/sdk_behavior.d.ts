@@ -17,6 +17,24 @@ export type ScriptDropdownOption = string | {
   spritePath?: string;
   spriteSliceId?: number;
 };
+export type ScriptImageDrawMode = "Simple" | "Sliced" | "Tiled" | "Filled";
+export type ScriptImageFillMethod = "Horizontal" | "Vertical" | "Radial90" | "Radial180" | "Radial360";
+export interface ScriptImageFill {
+  readonly drawMode: ScriptImageDrawMode;
+  readonly method: ScriptImageFillMethod;
+  readonly origin: number;
+  readonly amount: number;
+  readonly clockwise: boolean;
+}
+export interface ScriptImageFillPatch {
+  drawMode?: ScriptImageDrawMode;
+  method?: ScriptImageFillMethod;
+  /** Integer index. Clamped to the selected method's origin range. */
+  origin?: number;
+  /** Finite number. Clamped to 0–1. */
+  amount?: number;
+  clockwise?: boolean;
+}
 export interface ScriptInputSample {
   readonly keysDown: readonly string[];
   readonly keysPressed: readonly string[];
@@ -100,6 +118,10 @@ export interface ScriptHostApi {
   getSliderValue(target?: EntityId | null): number | null;
   getToggleOn(target?: EntityId | null): boolean | null;
   getDropdownValue(target?: EntityId | null): number | null;
+  getImageFill(target: EntityId | null): ScriptImageFill | null;
+  getImageFillAmount(target: EntityId | null): number | null;
+  setImageFill(target: EntityId | null, patch: ScriptImageFillPatch): void;
+  setImageFillAmount(target: EntityId | null, amount: number): void;
   getCanvasGroupAlpha(target: EntityId | null): number | null;
   setCanvasGroupAlpha(target: EntityId | null, value: number): void;
   getCanvasGroupInteractable(target: EntityId | null): boolean | null;
@@ -132,6 +154,12 @@ export interface ScriptHostApi {
   }>;
 }
 export interface ScriptContext extends ScriptHostApi {
+  getImageFill(target?: EntityId | null): ScriptImageFill | null;
+  getImageFillAmount(target?: EntityId | null): number | null;
+  setImageFill(patch: ScriptImageFillPatch): void;
+  setImageFill(target: EntityId | null, patch: ScriptImageFillPatch): void;
+  setImageFillAmount(amount: number): void;
+  setImageFillAmount(target: EntityId | null, amount: number): void;
   getCanvasGroupAlpha(target?: EntityId | null): number | null;
   setCanvasGroupAlpha(value: number): void;
   setCanvasGroupAlpha(target: EntityId | null, value: number): void;

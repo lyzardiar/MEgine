@@ -13,6 +13,9 @@ mod typescript_tests;
 #[path = "canvas_group_tests.rs"]
 mod canvas_group_tests;
 
+#[path = "image_fill_tests.rs"]
+mod image_fill_tests;
+
 #[path = "joints_2d_tests.rs"]
 mod joints_2d_tests;
 

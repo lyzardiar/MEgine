@@ -4042,6 +4042,14 @@ python scripts/verify-physics-2d-joints.py --editor target/release/me-editor.exe
 - 定向检查通过。`cargo check --locked -p me-anim -p me-cli --message-format=short` 退出 0，`cargo test --locked -q -p me-anim` 通过 18 项、失败 0 项。覆盖独立实例 F0／F30、正反向循环边界、零速与末帧、缺失 Clip、Motion 混合和旧 2D／Timeline／非蒙皮 Animator 回归。
 - 固定候选待批次验证。用 `TwoJointBar.glb` 按 UE §6 核对双端 F0／F30，再验证 Editor Scrub、状态切换、Pause／Step／Stop 和保存重开。集成重点是初始姿态、实例时钟与渲染提取同步。操作见 [3D 蒙皮 UE 规格 §6](designs/gpu-skinning-3d-ue.md#6-双端无窗口复现流程与逐项走查检查表)。
 
+## Canvas Image Fill QuickJS 接线（`subtask_787dcaa7`）
+
+- `crates/me-script/src/{image_fill,host_api,lib}.rs`、`host_api.js` 和 `sdk_behavior.d.ts` 同步提供 `ME` 与 `ctx` 四个填充接口。全局写读要求目标，组件支持隐式自身。配置读返回冻结视图，标量读直接返回数量。补丁通过 `StagedOp::ImageFill` 顺序提交，非法参数沿用既有整回调回滚。有限数量按共享规则归一化，有限整数 Origin 随最终方法钳制。
+- `crates/me-scene/src/script_host.rs` 的 `SceneScriptHost` 先读后比较，等值写入省略 ECS 可变访问。`crates/me-script/src/image_fill_tests.rs` 核对两种签名、缺失及过期引用、冻结返回、异常回滚和同一 Update 的跨槽可见性。
+- `cargo check --locked -p me-script --message-format=short` 退出 0。`cargo test --locked -q -p me-script image_fill` 3 通过，`cargo test --locked -q -p me-script canvas_group_tests` 4 通过。临时 SDK 样例通过 TypeScript 5.9.3 `--noEmit --strict`，覆盖正负签名及只读属性。
+- `cargo test --locked -q -p me-ui-bridge --test image_fill_script` 1 通过，退出 0。`crates/me-ui-bridge/tests/image_fill_script.rs` 使用实际按钮、QuickJS 与 `SceneScriptHost`，验证基线 30 px、点击当帧 60 px、FixedUpdate 提交后 120 px、同帧 RenderExtract 180 px。重复写入的 `Changed<UiImage>` 为 0，Stop 快照恢复全部 Image 字段。
+- 待批次验证。本条随 Canvas 图像填充母任务计数。合入双端候选后用正式夹具执行 Editor `--nographics --verify-canvas-image-fill` 与 Player 的点击回放及像素探针。对账脚本更新、动画采样和 Editor Stop 在完整宿主上的顺序。
+
 ## v2 批次 14 · 2D Sprite 骨骼蒙皮与双端动画（`task_156a2747`）
 
 本项按一个功能登记，批次 14 累计 **1/3**。合入 Rig 资产 `675d836`、场景与事务 `b4a2e0a`、骨姿态采样 `85dc0d2`、三角渲染与 Player 预检 `300ae0d`、Editor 制作入口 `24d7679` 和 TwoJointArm 夹具 `6b301e3`。涉及 `crates/me-{base,asset,anim,scene,gpu,render,editor,player}/`、`assets/sprite-skinning-2d/` 和 `scripts/{check-frost-asset-meta,verify-sprite-skinning-2d}.py`。对照 [功能规格](designs/sprite-skinning-2d.md) 与 [制作规格](designs/sprite-skinning-2d-ue.md)。

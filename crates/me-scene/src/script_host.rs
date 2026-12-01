@@ -1,11 +1,11 @@
 //! Authored scene access shared by the Editor and Player script sessions.
 
-use crate::{DropdownOption, SceneName, UiButton, UiCanvas, UiDropdown, UiSlider, UiText, UiToggle, animation_2d::AnimationRuntime2D, normalize_dropdown_value, normalize_slider, record_keys::record_id};
+use crate::{DropdownOption, SceneName, UiButton, UiCanvas, UiDropdown, UiImage, UiSlider, UiText, UiToggle, animation_2d::AnimationRuntime2D, normalize_dropdown_value, normalize_slider, record_keys::record_id};
 use me_base::Vec2;
 use me_ecs::{Entity, ParentEntity, World};
 use me_physics::{FixedJoint2D, HingeJoint2D, JointKind2D, PhysicsEventKind, PhysicsEvents2D, PhysicsWorld2D, RigidBody2D, RuntimeBodyBinding, effective_joint_gizmo_2d};
 use me_render::{Light2D, Light2DKind, SpriteRenderer};
-use me_script::{CanvasControlCommand, CanvasControlValue, CanvasValueChange, ScriptBodyMotion2D, ScriptCanvasState, ScriptFixedJoint2D, ScriptGameInput, ScriptHingeJoint2D, ScriptHostAdapter, ScriptRuntimeCommand};
+use me_script::{CanvasControlCommand, CanvasControlValue, CanvasValueChange, ScriptBodyMotion2D, ScriptCanvasState, ScriptFixedJoint2D, ScriptGameInput, ScriptHingeJoint2D, ScriptHostAdapter, ScriptImageFillPatch, ScriptImageFillState, ScriptRuntimeCommand};
 
 pub struct SceneScriptHost;
 
@@ -117,6 +117,22 @@ impl ScriptHostAdapter for SceneScriptHost {
 
     fn set_sprite_color(&self, world: &mut World, entity: Entity, rgba: [f32; 4]) {
         if let Some(mut sprite) = world.get_mut::<SpriteRenderer>(entity) { sprite.color = rgba; }
+    }
+
+    fn get_image_fill(&self, world: &World, entity: Entity) -> Option<ScriptImageFillState> {
+        let image = world.get::<UiImage>(entity)?;
+        Some(ScriptImageFillState { draw_mode: image.draw_mode, fill: image.fill.normalized() })
+    }
+
+    fn apply_image_fill(&self, world: &mut World, entity: Entity, patch: ScriptImageFillPatch) -> Option<bool> {
+        let image = world.get::<UiImage>(entity)?;
+        let before = ScriptImageFillState { draw_mode: image.draw_mode, fill: image.fill };
+        let next = patch.apply(before);
+        if next == before && next.fill.amount.to_bits() == before.fill.amount.to_bits() { return Some(false); }
+        let mut image = world.get_mut::<UiImage>(entity)?;
+        image.draw_mode = next.draw_mode;
+        image.fill = next.fill;
+        Some(true)
     }
 
     fn get_canvas_group(&self, world: &World, entity: Entity) -> Option<me_script::CanvasGroupState> {

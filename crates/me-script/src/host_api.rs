@@ -4,7 +4,9 @@ use me_app::Time;
 use me_ecs::{Entity, HierarchyOrder, LocalTransform, SceneActive, SceneHierarchy, World, bevy_ecs::system::SystemState};
 use rquickjs::{Array, Ctx, Error, Exception, FromJs, Function, IntoJs, Object, Persistent, Value, function::Opt, object::Property};
 use std::{cell::{Cell, RefCell}, collections::{HashMap, HashSet}, rc::Rc};
-use crate::{CanvasGroupState, CanvasGroupWrite, canvas_group::{CanvasGroupLayoutChanged, GroupField, group_target}};
+use crate::{CanvasGroupState, CanvasGroupWrite, canvas_group::{CanvasGroupLayoutChanged, GroupField}};
+
+use crate::image_fill::{ImageFillApi, ScriptImageFillPatch, ScriptImageFillState};
 
 pub(crate) const MAX_TEXT_BYTES: usize = 16 * 1024;
 pub(crate) const LOGS_PER_FRAME: usize = 64;
@@ -21,6 +23,10 @@ pub trait ScriptHostAdapter {
     fn get_toggle_on(&self, _world: &World, _entity: Entity) -> Option<bool> { None }
     fn get_dropdown_value(&self, _world: &World, _entity: Entity) -> Option<i32> { None }
     fn get_canvas_group(&self, _world: &World, _entity: Entity) -> Option<CanvasGroupState> { None }
+    fn get_image_fill(&self, _world: &World, _entity: Entity) -> Option<ScriptImageFillState> { None }
+
+    /// Edit attached Image fill state, returning whether it changed. None means no Image exists.
+    fn apply_image_fill(&self, _world: &mut World, _entity: Entity, _patch: ScriptImageFillPatch) -> Option<bool> { None }
 
     /// Edit an attached group, returning whether it changed. None means no group exists.
     fn apply_canvas_group(&self, _world: &mut World, _entity: Entity, _write: CanvasGroupWrite) -> Option<bool> { None }
@@ -72,6 +78,7 @@ struct Snapshot {
 struct EntitySnapshot {
     stable_id: Option<u64>,
     canvas_group: Option<CanvasGroupState>,
+    image_fill: Option<ScriptImageFillState>,
     active: bool,
     transform: Option<LocalTransform>,
     text: Option<String>,
@@ -100,6 +107,7 @@ impl Snapshot {
             snapshot.entities.insert(entity, EntitySnapshot {
                 stable_id: adapter.entity_stable_id(world, entity),
                 canvas_group: adapter.get_canvas_group(world, entity),
+                image_fill: adapter.get_image_fill(world, entity),
                 active: hierarchy.is_active(entity),
                 transform: world.get::<LocalTransform>(entity).copied(),
                 text: adapter.get_text(world, entity).map(str::to_owned),
@@ -120,6 +128,7 @@ impl Snapshot {
 
 enum StagedOp {
     CanvasGroup(Entity, CanvasGroupWrite),
+    ImageFill(Entity, ScriptImageFillPatch),
     Position(Entity, [f32; 3]),
     Transform(Entity, LocalTransform),
     Text(Entity, String),
@@ -133,7 +142,7 @@ enum StagedOp {
 impl StagedOp {
     fn target(&self) -> Entity {
         match self {
-            Self::CanvasGroup(entity, _) => *entity,
+            Self::CanvasGroup(entity, _) | Self::ImageFill(entity, _) => *entity,
             Self::Position(entity, _) | Self::Transform(entity, _) | Self::Text(entity, _)
             | Self::SpriteOrder(entity, _) | Self::SpriteColor(entity, _) | Self::Active(entity, _) | Self::Canvas(entity, _, _) | Self::Runtime(entity, _) => *entity,
         }
@@ -142,6 +151,11 @@ impl StagedOp {
     fn commit(self, world: &mut World, adapter: &dyn ScriptHostAdapter, snapshot: Option<&mut EntitySnapshot>) -> bool {
         match self {
             Self::CanvasGroup(..) => unreachable!("CanvasGroup writes need the full commit outcome"),
+            Self::ImageFill(entity, patch) => {
+                if adapter.apply_image_fill(world, entity, patch) == Some(true) && let Some(snapshot) = snapshot {
+                    snapshot.image_fill = adapter.get_image_fill(world, entity);
+                }
+            }
             Self::Position(entity, position) => {
                 if let Some(mut transform) = world.get_mut::<LocalTransform>(entity) {
                     transform.translation = position;
@@ -271,7 +285,7 @@ impl HostBridge {
         let current = self.current.clone();
         let read_only = self.read_only.clone();
         let call = Function::new(ctx.clone(), move |ctx: Ctx<'js>, token: u32, op: String, a: Opt<Value<'js>>, b: Opt<Value<'js>>, notify: Opt<Value<'js>>| {
-            if read_only.get() && (b.0.is_some() || matches!(op.as_str(), "info" | "warn" | "error")) {
+            if read_only.get() && (b.0.is_some() || ImageFillApi::setter(&op).is_some() || matches!(op.as_str(), "info" | "warn" | "error")) {
                 return Err(Exception::throw_type(&ctx, "World mutation is disabled during debugger evaluation"));
             }
             dispatch(&ctx, &current, token, &op, a.0, b.0, notify.0)
@@ -400,16 +414,26 @@ fn dispatch<'js>(ctx: &Ctx<'js>, current: &RefCell<Option<Invocation>>, token: u
         return Ok(Value::new_undefined(ctx.clone()));
     }
     if let Some(field) = GroupField::getter(op) {
-        let target = group_target(ctx, a, entity, token == 0, false)?;
+        let target = canvas_target(ctx, a, entity, token == 0, false, "CanvasGroup")?;
         return field.read(ctx, target.and_then(|entity| snapshot.entities.get(&entity)?.canvas_group));
     }
+    if let Some(field) = ImageFillApi::getter(op) {
+        let target = canvas_target(ctx, a, entity, token == 0, false, "UiImage")?;
+        return field.read(ctx, target.and_then(|entity| snapshot.entities.get(&entity)?.image_fill));
+    }
     let group_field = GroupField::setter(op);
-    if b.is_some() || group_field.is_some() {
+    let image_field = ImageFillApi::setter(op);
+    if b.is_some() || group_field.is_some() || image_field.is_some() {
         let value = b.unwrap_or_else(|| Value::new_undefined(ctx.clone()));
         let parsed = if let Some(field) = group_field {
-            group_target(ctx, a, entity, token == 0, true).and_then(|target| {
+            canvas_target(ctx, a, entity, token == 0, true, "CanvasGroup").and_then(|target| {
                 let write = field.write(ctx, value)?;
                 Ok(target.filter(|entity| snapshot.entities.contains_key(entity)).map(|entity| StagedOp::CanvasGroup(entity, write)))
+            })
+        } else if let Some(field) = image_field {
+            canvas_target(ctx, a, entity, token == 0, true, "UiImage").and_then(|target| {
+                let patch = field.write(ctx, value)?;
+                Ok(target.filter(|entity| snapshot.entities.get(entity).is_some_and(|state| state.image_fill.is_some())).map(|entity| StagedOp::ImageFill(entity, patch)))
             })
         } else {
             parse_target(ctx, a, entity).and_then(|target| {
@@ -460,6 +484,24 @@ fn or_null<'js>(ctx: &Ctx<'js>, value: Option<impl IntoJs<'js>>) -> rquickjs::Re
 
 fn valid_invocation(invocation: Option<&Invocation>, token: u32) -> Option<&Invocation> {
     invocation.filter(|invocation| token == 0 || invocation.token == token)
+}
+
+fn canvas_target<'js>(ctx: &Ctx<'js>, value: Value<'js>, default: Option<Entity>, explicit: bool, write: bool, component: &str) -> rquickjs::Result<Option<Entity>> {
+    if value.is_undefined() {
+        if explicit { return Err(Exception::throw_type(ctx, &format!("ME {component} API requires a target"))); }
+        return Ok(default);
+    }
+    if value.is_null() { return Ok(None); }
+    let invalid = || {
+        if write { Err(Exception::throw_type(ctx, &format!("expected a {component} entity reference"))) } else { Ok(None) }
+    };
+    let Some(target) = value.as_object() else { return invalid(); };
+    let half = |key| -> rquickjs::Result<Option<u32>> {
+        let part: Value = target.get(key)?;
+        Ok(part.as_number().filter(|number| (0.0..=f64::from(u32::MAX)).contains(number) && number.fract() == 0.0).map(|number| number as u32))
+    };
+    let (Some(lo), Some(hi)) = (half("lo")?, half("hi")?) else { return invalid(); };
+    Ok(Entity::try_from_bits(u64::from(lo) | (u64::from(hi) << 32)))
 }
 
 pub(crate) fn parse_target<'js>(ctx: &Ctx<'js>, target: Value<'js>, default: Option<Entity>) -> rquickjs::Result<Option<Entity>> {
