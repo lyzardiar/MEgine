@@ -248,7 +248,7 @@ fn profile_passes(gpu: &GpuDevice, frames: BenchmarkFrames, expected_terminal_st
             "samples": samples,
         }))
     })();
-    me_script::end_play_session(&mut app.world);
+    crate::end_player_session(&mut app);
     wait_for_gpu(gpu)?;
     result
 }

@@ -9,6 +9,7 @@ Usage: me-player [--project DIR] [--scene PATH] [--width PIXELS] [--height PIXEL
                  [--physics-2d-joints-state JSON]
                  [--sprite-skin-report JSON]
                  [--platformer-state-report JSON] [--camera-follow-report JSON [--camera-follow-lifecycle-check]]
+                 [--audio-report JSON]
                  [--warmup-frames N --bench-frames N]
        me-player --project DIR --nographics --out DIR [--frames N] [--canvas-event-script RON]
 Relative scene paths start at --project (default: current directory).
@@ -38,6 +39,7 @@ pub struct Options {
     pub physics_2d_joints_state: Option<PathBuf>,
     pub platformer_state_report: Option<PathBuf>,
     pub camera_follow_report: Option<PathBuf>,
+    pub audio_report: Option<PathBuf>,
     pub camera_follow_lifecycle_check: bool,
     pub clicks: Vec<Vec2>,
     pub event_script: Option<PathBuf>,
@@ -51,6 +53,10 @@ pub struct BenchmarkFrames {
 
 impl Options {
     pub fn parse(args: impl IntoIterator<Item = OsString>) -> Result<Option<Self>, String> {
+        Self::parse_with_audio_report(args, std::env::var_os("ME_AUDIO_UE_REPORT").map(PathBuf::from))
+    }
+
+    fn parse_with_audio_report(args: impl IntoIterator<Item = OsString>, audio_report: Option<PathBuf>) -> Result<Option<Self>, String> {
         let mut options = Self {
             project: PathBuf::from("."),
             scene: None,
@@ -68,6 +74,7 @@ impl Options {
             physics_2d_joints_state: None,
             platformer_state_report: None,
             camera_follow_report: None,
+            audio_report,
             camera_follow_lifecycle_check: false,
             clicks: Vec::new(),
             event_script: None,
@@ -96,6 +103,7 @@ impl Options {
                 "--physics-2d-joints-state" => options.physics_2d_joints_state = Some(value()?.into()),
                 "--platformer-state-report" => options.platformer_state_report = Some(value()?.into()),
                 "--sprite-skin-report" => options.sprite_skin_report = Some(value()?.into()),
+                "--audio-report" => options.audio_report = Some(value()?.into()),
                 "--camera-follow-report" => options.camera_follow_report = Some(value()?.into()),
                 "--camera-follow-lifecycle-check" => options.camera_follow_lifecycle_check = true,
                 "--headless-capture" => {
@@ -119,6 +127,7 @@ impl Options {
         match (options.nographics, output_dir) {
             (true, Some(dir)) if options.capture.is_none() => options.capture = Some(dir.join("player.png")),
             (true, Some(_)) => return Err("--nographics --out conflicts with --headless-capture".into()),
+            (true, None) if options.audio_report.is_some() => {},
             (true, None) => return Err("--nographics requires --out DIR".into()),
             (false, Some(_)) => return Err("--out requires --nographics".into()),
             (false, None) => {}
@@ -177,11 +186,19 @@ impl Options {
         if options.camera_follow_lifecycle_check && (options.camera_follow_report.is_none() || options.event_script.is_some() || !options.clicks.is_empty()) {
             return Err("--camera-follow-lifecycle-check requires --camera-follow-report with fixed steps and no input replay".into());
         }
+        if let Some(report) = &options.audio_report {
+            if !report.extension().is_some_and(|extension| extension.eq_ignore_ascii_case("json")) { return Err("--audio-report requires a JSON output file".into()); }
+            if options.capture.as_ref() == Some(report) || options.frame_debug_capture.is_some() || options.benchmark.is_some()
+                || options.physics_2d_joints_state.is_some() || options.platformer_state_report.is_some() || options.sprite_skin_report.is_some()
+                || options.camera_follow_report.is_some() || options.event_script.is_some() || !options.clicks.is_empty() {
+                return Err("--audio-report runs a fixed audio replay and requires its own output".into());
+            }
+        }
         if let Some(frames) = frames { options.frames = frames; }
         Ok(Some(options))
     }
 
-    pub fn is_headless(&self) -> bool { self.capture.is_some() || self.frame_debug_capture.is_some() || self.platformer_state_report.is_some() || self.camera_follow_report.is_some() }
+    pub fn is_headless(&self) -> bool { self.capture.is_some() || self.frame_debug_capture.is_some() || self.platformer_state_report.is_some() || self.camera_follow_report.is_some() || self.audio_report.is_some() }
 }
 
 fn unsigned_integer(value: OsString, flag: &str) -> Result<u32, String> {
@@ -208,7 +225,7 @@ mod tests {
     use super::*;
 
     fn parse(args: &[&str]) -> Result<Option<Options>, String> {
-        Options::parse(args.iter().map(OsString::from))
+        Options::parse_with_audio_report(args.iter().map(OsString::from), None)
     }
 
     #[test]
@@ -283,5 +300,32 @@ mod tests {
         assert_eq!(options.capture, Some(PathBuf::from("tmp/docs-artifacts/M1/player_pbr.png")));
         assert_eq!(options.frames, 7);
         assert_eq!(options.clicks, [Vec2::new(1.0, 2.0)]);
+    }
+}
+
+
+#[cfg(test)]
+mod audio_report_args_tests {
+    use super::*;
+
+    #[test]
+    fn audio_report_works_with_cli_and_fixed_host_environment() {
+        let cli = Options::parse_with_audio_report(["--nographics", "--audio-report", "audio.json"].map(OsString::from), None).unwrap().unwrap();
+        assert!(cli.is_headless());
+        assert!(cli.capture.is_none());
+        assert_eq!(cli.audio_report.as_deref(), Some(std::path::Path::new("audio.json")));
+        let legacy = Options::parse_with_audio_report(
+            ["--nographics", "--out", "proof", "--frames", "600"].map(OsString::from), Some("proof/audio-ue.json".into()),
+        ).unwrap().unwrap();
+        assert!(legacy.is_headless());
+        assert_eq!(legacy.audio_report.as_deref(), Some(std::path::Path::new("proof/audio-ue.json")));
+        assert_eq!(legacy.frames, 600);
+    }
+
+    #[test]
+    fn audio_report_rejects_incompatible_modes_and_non_report_destinations() {
+        for args in [["--audio-report", "scene.mscene.ron", "--project", "."], ["--audio-report", "audio.json", "--frame-debug-capture", "debug"]] {
+            assert!(Options::parse_with_audio_report(args.map(OsString::from), None).is_err());
+        }
     }
 }

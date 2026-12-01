@@ -4479,3 +4479,11 @@ CIFU-01 归因：`git diff --numstat af8b921 76af5b2 -- <五个高水位文件>`
 - 单包指令为 `cargo check --locked -p me-scene --message-format=short` 与 `cargo test --locked -q -p me-scene audio_scene_authoring_and_restore_contract -- --nocapture`。覆盖 MSCENE22 Canvas、MSCENE23 粒子、MSCENE24 相机旧档，RON／二进制的作者值与缺失 GUID 保留，撤销重做、Stop 快照、离屏换场同调用栈释放旧语音和文件句柄。需在音频导入及 `cd22abe` 接入后执行。Editor／Player 保存入口、Play 会话与实际平台导入矩阵由集成批次对账。
 
 - 本单离屏验证中，检查和定向测试均退出 `0`，1 通过、0 失败。真实 `cd22abe` 运行时与导入候选在验证树合跑，导入候选需 OGG 校验 trait 导入和可变切片重借用。切场景前后语音／流槽／文件句柄为 `3/2/2 → 0/0/0`，调用返回后立即删除了实际流文件。[单包回执](../tmp/docs-artifacts/testing-batches/audio-streaming/subtask_4fa0a9fe/me-scene-audio-test.log)
+
+## WAV／OGG · Player 会话与定步报告（`subtask_6287d5a2`）
+
+- Player 实现位于 `crates/me-player/src/{main.rs,args.rs,audio_session.rs,audio_report.rs,audio_report/}`，复用 `cd22abe` 的共享引擎、`a2cc083` 的 backing 定位和 `7c4baf2` 的归档。启动读取 GUID 对应的缓存分片或发布长流，开发缺缓存时复用 Cook。换场、Stop、基准重播和进程退出释放当前会话。锁文件同步实际依赖。
+- 无头入口为 `me-player --nographics --project <工程或发布目录> --audio-report <报告.json>`，兼容 `a7b97d2` 的 `ME_AUDIO_UE_REPORT`。使用 48 kHz Mock 与固定步。长流只挂 Horizon，Pulse 另用生产播放请求录制。路径、读量、容量、句柄和 RMS 取自实时引擎。覆盖与删除只在隔离副本内执行。
+- `cargo test --offline -q -p me-player --bin me-player audio_report_ -- --nocapture --test-threads=1` 退出 0，3 通过、0 失败。两种布局的 S0～S5 和 Step 实测一致。S2 游标 480,000 且读取 111,819 B 不变，Step 到 480,800，S3 到 576,800。S4 一圈后归到 144,000，单流峰值 524,288 B。Stop／Switch 返回时语音、流槽、句柄为 0／0／0，立即独占覆写并删除 backing，下一步无重开。WAV 76,800 输出帧后回环 3 次、游标 4,800，静态缓存 192,000 B。
+- 定向夹具在隔离副本把 `a7b97d2` 的 v19 场景标记改为当前音频 schema。开发版使用原 Switch，发布布局使用启动场景的二进制归档、GUID 长流和短音频缓存，缺少发布 Switch 时通过同一换场路径加载空场景文档。源文件及原夹具保留。回执位于 `tmp/docs-artifacts/testing-batches/audio-streaming/subtask-6287d5a2/`，包含定向探针和两份报告。
+- 正式候选由 `task_9665605b` 合入后交 `task_2593f37f` 固定 Release 双端和 Windows 发布包复验。集成时同步夹具场景版本，再用同一报告协议对账。本项随音频母任务汇总。
