@@ -9,7 +9,6 @@ use crate::state::{
 };
 use me_anim::{AnimatorController, TimelinePlayer};
 use me_app::App;
-use me_audio::{AudioListener, AudioSource};
 use me_base::Vec3;
 use me_ecs::LocalTransform;
 use me_physics::{BodyKind, Collider3D, ColliderShape3D, RigidBody3D};
@@ -132,32 +131,6 @@ pub fn apply_inspector_slider(id: &str, t: f32, state: &mut EditorState, app: &m
                 col.restitution = t;
             }
         }
-        "Slider_AudioVol" => {
-            if let Some(mut src) = app.world.get_mut::<AudioSource>(e) {
-                src.volume = t;
-            }
-        }
-        "Slider_AudioPitch" => {
-            if let Some(mut src) = app.world.get_mut::<AudioSource>(e) {
-                src.pitch = (0.25 + t * 2.75) as f64;
-            }
-        }
-        "Slider_TlTime" => {
-            if let Some(mut tl) = app.world.get_mut::<TimelinePlayer>(e) {
-                tl.time = t * tl.duration.max(0.5);
-                let pos = tl.evaluate_translation();
-                let rot = tl.evaluate_rotation();
-                if let Some(mut tr) = app.world.get_mut::<LocalTransform>(e) {
-                    if let Some(p) = pos { tr.translation = p.to_array(); }
-                    if let Some(r) = rot { tr.rotation = r.to_array(); }
-                }
-            }
-        }
-        "Slider_TlDur" => {
-            if let Some(mut tl) = app.world.get_mut::<TimelinePlayer>(e) {
-                tl.duration = 0.5 + t * 29.5;
-            }
-        }
         _ => return false,
     }
     state.scene_dirty = true;
@@ -246,7 +219,6 @@ pub fn handle_inspector_command(
         "Fold_Camera" => { state.fold_camera = !state.fold_camera; return true; }
         "Fold_RigidBody" => { state.fold_rigidbody = !state.fold_rigidbody; return true; }
         "Fold_Collider" => { state.fold_collider = !state.fold_collider; return true; }
-        "Fold_Audio" => { state.fold_audio = !state.fold_audio; return true; }
         "Fold_Timeline" => { state.fold_timeline = !state.fold_timeline; return true; }
         "Fold_Animator" => { state.fold_animator = !state.fold_animator; return true; }
         "CompCtx_ExpandAll" => { set_all_folds(state, false); return true; }
@@ -281,6 +253,9 @@ pub fn handle_inspector_command(
     }
 
     let Some(e) = state.inspected_entity() else { return false };
+    if let Some(kind @ (CompKind::AudioSource | CompKind::AudioListener)) = state.context_comp
+        && let Some(action) = name.strip_prefix("CompCtx_")
+        && crate::state::audio::actions::edit_component(state, app, e, &action.to_ascii_lowercase(), kind == CompKind::AudioListener) { return true; }
     match name {
         "InspActiveToggle" => {
             let next = !app.world.get::<SceneActive>(e).map(|a| a.0).unwrap_or(true);
@@ -342,19 +317,6 @@ pub fn handle_inspector_command(
                 col.is_sensor = !col.is_sensor;
             }
         }
-        "AudioSpatialToggle" => {
-            if let Some(mut src) = app.world.get_mut::<AudioSource>(e) {
-                src.spatial = !src.spatial;
-            }
-        }
-        "AudioPlayTestBtn" => {
-            if let Some(mut src) = app.world.get_mut::<AudioSource>(e) {
-                src.play_requested = true;
-            }
-            state.log("INFO", "Triggered AudioSource preview playback");
-        }
-        "TlPlayToggle" => { if let Some(mut tl) = app.world.get_mut::<TimelinePlayer>(e) { tl.playing = !tl.playing; } }
-        "TlLoopToggle" => { if let Some(mut tl) = app.world.get_mut::<TimelinePlayer>(e) { tl.looping = !tl.looping; } }
         "CompCtx_Reset" | "CompCtx_Remove" if crate::lighting_2d_actions::component_context(name, state, app, e) => return true,
         "CompCtx_Reset" => reset_component(state, app, e),
         "CompCtx_Copy" => copy_component(state, app, e),
@@ -366,8 +328,6 @@ pub fn handle_inspector_command(
         "ColShape_Box" => { if let Some(mut c) = app.world.get_mut::<Collider3D>(e) { c.shape = ColliderShape3D::Cuboid { half_extents: Vec3::splat(0.5) }; } }
         "ColShape_Sphere" => { if let Some(mut c) = app.world.get_mut::<Collider3D>(e) { c.shape = ColliderShape3D::Ball { radius: 0.5 }; } }
         "ColShape_Capsule" => { if let Some(mut c) = app.world.get_mut::<Collider3D>(e) { c.shape = ColliderShape3D::CapsuleY { half_height: 0.5, radius: 0.35 }; } }
-        "AudioClip_chime" => { if let Some(mut s) = app.world.get_mut::<AudioSource>(e) { s.clip_id = "chime".into(); } }
-        "AudioClip_beep" => { if let Some(mut s) = app.world.get_mut::<AudioSource>(e) { s.clip_id = "beep".into(); } }
         other => {
             if let Some(mid) = other.strip_prefix("MatMesh_").and_then(|s| s.parse::<u32>().ok()) {
                 if let Some(mut mr) = app.world.get_mut::<MeshRenderer>(e) {
@@ -401,6 +361,8 @@ fn set_all_folds(state: &mut EditorState, collapsed: bool) {
     state.fold_rigidbody = collapsed;
     state.fold_collider = collapsed;
     state.fold_audio = collapsed;
+    state.audio.fold_listener = collapsed;
+    state.audio.mixer_open = !collapsed;
     state.fold_timeline = collapsed;
     state.fold_animator = collapsed;
 }
@@ -425,8 +387,7 @@ fn reset_component(state: &mut EditorState, app: &mut App, e: me_ecs::Entity) {
         CompKind::Camera => { app.world.entity_mut(e).insert(Camera3D::default()); }
         CompKind::RigidBody => { app.world.entity_mut(e).insert(RigidBody3D::default()); }
         CompKind::Collider => { app.world.entity_mut(e).insert(Collider3D::default()); }
-        CompKind::AudioSource => { app.world.entity_mut(e).insert(AudioSource { clip_id: "chime".into(), ..Default::default() }); }
-        CompKind::AudioListener => {}
+        CompKind::AudioSource | CompKind::AudioListener => return,
         CompKind::Timeline => { app.world.entity_mut(e).insert(TimelinePlayer { duration: 4.0, looping: true, ..Default::default() }); }
         CompKind::Animator => { app.world.entity_mut(e).insert(AnimatorController::default_locomotion()); }
     }
@@ -477,8 +438,7 @@ fn remove_component(state: &mut EditorState, app: &mut App, e: me_ecs::Entity) {
         CompKind::Camera => { app.world.entity_mut(e).remove::<Camera3D>(); }
         CompKind::RigidBody => { app.world.entity_mut(e).remove::<RigidBody3D>(); }
         CompKind::Collider => { app.world.entity_mut(e).remove::<Collider3D>(); }
-        CompKind::AudioSource => { app.world.entity_mut(e).remove::<AudioSource>(); }
-        CompKind::AudioListener => { app.world.entity_mut(e).remove::<AudioListener>(); }
+        CompKind::AudioSource | CompKind::AudioListener => return,
         CompKind::Timeline => { app.world.entity_mut(e).remove::<TimelinePlayer>(); }
         CompKind::Animator => { app.world.entity_mut(e).remove::<AnimatorController>(); }
         CompKind::Transform | CompKind::Material | CompKind::Light2D | CompKind::ShadowCaster2D => return,

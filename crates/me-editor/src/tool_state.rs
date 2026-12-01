@@ -6,7 +6,6 @@
 
 use me_anim::{AnimatorController, TimelinePlayer};
 use me_app::App;
-use me_audio::{AudioListener, AudioSource};
 use me_ecs::Entity;
 use me_physics::{Collider3D, RigidBody3D};
 use std::cell::Cell;
@@ -271,8 +270,6 @@ pub struct PlayModeRuntimeBackup {
     pub selected_stable_id: Option<u64>,
     pub rigid_bodies: Vec<(u64, RigidBody3D)>,
     pub colliders: Vec<(u64, Collider3D)>,
-    pub audio_sources: Vec<(u64, AudioSource)>,
-    pub audio_listeners: Vec<u64>,
     pub timelines: Vec<(u64, TimelinePlayer)>,
     pub animators: Vec<(u64, AnimatorController)>,
     pub particles: Vec<(u64, me_vfx::ParticleSystem2D)>,
@@ -293,12 +290,6 @@ impl PlayModeRuntimeBackup {
                 }
                 if let Some(&col) = app.world.get::<Collider3D>(e) {
                     out.colliders.push((bits, col));
-                }
-                if let Some(src) = app.world.get::<AudioSource>(e) {
-                    out.audio_sources.push((bits, src.clone()));
-                }
-                if app.world.get::<AudioListener>(e).is_some() {
-                    out.audio_listeners.push(bits);
                 }
                 if let Some(tl) = app.world.get::<TimelinePlayer>(e) {
                     out.timelines.push((bits, tl.clone()));
@@ -321,16 +312,6 @@ impl PlayModeRuntimeBackup {
         for (bits, col) in self.colliders {
             if let Some(&e) = id_map.get(&bits) {
                 app.world.entity_mut(e).insert(col);
-            }
-        }
-        for (bits, src) in self.audio_sources {
-            if let Some(&e) = id_map.get(&bits) {
-                app.world.entity_mut(e).insert(src);
-            }
-        }
-        for bits in self.audio_listeners {
-            if let Some(&e) = id_map.get(&bits) {
-                app.world.entity_mut(e).insert(AudioListener);
             }
         }
         for (bits, tl) in self.timelines {

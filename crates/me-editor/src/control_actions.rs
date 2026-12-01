@@ -2,6 +2,7 @@
 
 use crate::inspector_actions::{apply_inspector_slider, handle_inspector_command};
 use crate::panels::SCENE_ROOT_KEY;
+use crate::state::audio;
 use crate::project_panel::{LIST_MODE_ZOOM, ZOOM_MAX, ZOOM_MIN};
 use crate::state::{
     AssetFavorite, AssetTypeFilter, EditorLayout, EditorState, FocusPanel, FocusedInput, GameAspect, HandlePivot,
@@ -30,7 +31,7 @@ pub fn zoom_camera(state: &mut EditorState, app: &mut App, lines: f32) {
 pub fn toggle_play(state: &mut EditorState, app: &mut App) {
     if state.is_playing {
         state.exit_play_mode(app);
-    } else if !state.script_debug.queue_play_request(crate::script_debug_ui::PlayRequest::Start) {
+    } else if !audio::importer::guard(state, audio::importer::Deferred::Play) && !state.script_debug.queue_play_request(crate::script_debug_ui::PlayRequest::Start) {
         state.enter_play_mode(app);
     }
 }
@@ -59,16 +60,21 @@ pub fn click_asset(
     app: &mut App,
     renderer: Option<&mut SceneRenderer>,
 ) {
+    let changed = state.selected_asset.as_ref() != Some(&path) || is_dir;
+    let leaving_source = matches!(state.audio.preview_owner, Some(audio::Owner::Source(_)));
+    if changed && audio::importer::guard(state, audio::importer::Deferred::Asset { path: path.clone(), directory: is_dir, double: dbl }) { return; }
+    if leaving_source { audio::importer::invalidate_preview(state, app); }
+    if changed { audio::importer::inspect(state, app, &path); state.insp_scroll = 0.0; }
     if is_dir {
         state.selected_asset = None;
         state.open_folder(path.clone());
         if dbl {
             toggle_dir(state, path);
         }
-    } else if dbl {
+    } else if dbl && !audio::is_audio(&path) && !audio::unsupported(&path) {
         state.open_asset(&path, app, renderer);
     } else {
-        if let Some(parent) = path.parent()
+        if !audio::is_audio(&path) && !audio::unsupported(&path) && let Some(parent) = path.parent()
             && state.current_dir != parent
         {
             state.open_folder(parent.to_path_buf());
@@ -110,6 +116,9 @@ pub fn handle_unity_command(
     mut renderer: Option<&mut SceneRenderer>,
 ) -> bool {
     if crate::sprite_draft_leave::command(name, state, app, renderer.as_deref_mut()) || crate::sprite_draft_leave::guard_command(name, state) { return true; }
+    if !state.is_playing && name.starts_with("Load") && audio::importer::guard(state, audio::importer::Deferred::Command(name.into())) { return true; }
+    if audio::importer::command(name, state, app, renderer.as_deref_mut()) || audio::actions::command(name, state, app) { return true; }
+    if name == "ProfMod_Audio" { state.audio.profiler_open = !state.audio.profiler_open; return true; }
     if crate::script_debug_ui::command(state, name) { return true; }
     if crate::rule_tile_actions::command(name, state, app) || crate::lighting_2d_actions::command(name, state, app) { return true; }
     if crate::inspector_particle_2d::handle(name, state, app) || crate::tile_palette::command(name, state, app)
@@ -128,9 +137,17 @@ pub fn handle_unity_command(
     }
     match name {
         // Play / Pause / Step
-        "PlayButton" => { crate::inspector_panel::script_actions::prepare_play(state, app); toggle_play(state, app); }
-        "PauseButton" => state.toggle_pause(),
-        "StepButton" => { crate::inspector_panel::script_actions::prepare_play(state, app); state.step_play_frame(app); }
+        "PlayButton" => {
+            if !state.is_playing && audio::importer::guard(state, audio::importer::Deferred::Command(name.into())) { return true; }
+            crate::inspector_panel::script_actions::prepare_play(state, app);
+            toggle_play(state, app);
+        }
+        "PauseButton" => state.toggle_audio_pause(app),
+        "StepButton" => {
+            if !state.is_playing && audio::importer::guard(state, audio::importer::Deferred::Command(name.into())) { return true; }
+            crate::inspector_panel::script_actions::prepare_play(state, app);
+            state.step_play_frame(app);
+        }
         "StopButton" => {
             if state.is_playing {
                 state.exit_play_mode(app);
@@ -177,7 +194,10 @@ pub fn handle_unity_command(
             }
         }
         "GameMaxOnPlayBtn" => state.game_maximize_on_play = !state.game_maximize_on_play,
-        "GameMuteBtn" => state.game_mute_audio = !state.game_mute_audio,
+        "GameMuteBtn" => {
+            state.game_mute_audio = !state.game_mute_audio;
+            audio::lifecycle(app, audio::Lifecycle::GameMute(state.game_mute_audio));
+        }
         "GameGizmosBtn" => state.game_show_gizmos = !state.game_show_gizmos,
 
         // Scene View Tools & Context actions
@@ -285,7 +305,15 @@ pub fn handle_unity_command(
         "AssetDelBtn" => state.delete_selected_asset(),
         "AssetRenameBtn" => state.begin_rename_selected_asset(),
         "AssetCopyPathBtn" => state.copy_selected_asset_path(),
-        "AssetReimportBtn" => state.reimport_selected_asset(),
+        "AssetReimportBtn" => {
+            if state.selected_asset.as_ref().is_some_and(|p| audio::is_audio(p)) && audio::importer::active(state) {
+                audio::importer::command("AudioImportReimportBtn", state, app, None);
+            } else {
+                audio::importer::invalidate_preview(state, app);
+                state.reimport_selected_asset();
+                audio::input::index_project(state, app);
+            }
+        }
         "AssetFindRefsBtn" => state.find_references_in_scene(app),
         "AssetRevealBtn" => state.show_in_explorer(),
         "ProjColumnsToggle" => state.project_two_column = !state.project_two_column,
@@ -303,7 +331,10 @@ pub fn handle_unity_command(
         "ProjType_Scenes" => state.project_type_filter = AssetTypeFilter::Scenes,
         "ProjType_Materials" => state.project_type_filter = AssetTypeFilter::Materials,
         "ProjType_Scripts" => state.project_type_filter = AssetTypeFilter::Scripts,
-        "ProjType_Audio" => state.project_type_filter = AssetTypeFilter::Audio,
+        "ProjType_Audio" => {
+            audio::input::index_project(state, app);
+            state.project_type_filter = AssetTypeFilter::Audio;
+        }
 
         // Console actions
         "ConsoleCollapseBtn" => state.console_collapse = !state.console_collapse,
@@ -363,8 +394,12 @@ pub fn handle_unity_command(
         "AddComp_BoxCol" => state.add_component_selected(app, "collider_box"),
         "AddComp_SphereCol" => state.add_component_selected(app, "collider_sphere"),
         "AddComp_CapsuleCol" => state.add_component_selected(app, "collider_capsule"),
-        "AddComp_AudioSrc" => state.add_component_selected(app, "audio_source"),
-        "AddComp_AudioLst" => state.add_component_selected(app, "audio_listener"),
+        "AddComp_AudioSrc" | "AddComp_AudioLst" => {
+            let entity = if state.open_menu == OpenMenu::Component { state.selected } else { state.inspected_entity() };
+            state.close_menus();
+            if audio::host(app).is_none() { state.add_component_selected(app, if name == "AddComp_AudioLst" { "audio_listener" } else { "audio_source" }); }
+            else if let Some(entity) = entity { audio::actions::add(state, app, entity, name == "AddComp_AudioLst"); }
+        }
         "AddComp_Timeline" => state.add_component_selected(app, "timeline"),
         "AddComp_Animator" => state.add_component_selected(app, "animator"),
 
@@ -487,10 +522,15 @@ pub fn route_dynamic_click(
     renderer: Option<&mut SceneRenderer>,
 ) {
     if crate::sprite_draft_leave::guard_dynamic(other, dbl, state) { return; }
+    if (other.starts_with("Fav_") || other.starts_with("Crumb_") || matches!(other, "AssetDir_Root" | "ProjDir_Root")) && state.selected_asset.is_some() {
+        if audio::importer::guard(state, audio::importer::Deferred::Command(other.into())) { return; }
+        audio::importer::invalidate_preview(state, app);
+        state.audio.draft = None;
+    }
     match other {
         "Fold_Hierarchy" => { state.fold_hierarchy = !state.fold_hierarchy; return; }
         "Fold_SceneRoot" => { toggle_set(&mut state.collapsed_nodes, SCENE_ROOT_KEY); return; }
-        "HierSceneRoot" => { state.focus_panel = FocusPanel::Hierarchy; state.select_entity(None, app); return; }
+        "HierSceneRoot" => { audio::actions::select(state, app, None, FocusPanel::Hierarchy); return; }
         "HierCollapseAll" => {
             let all: Vec<u64> = app.world.query_filtered::<Entity, me_ecs::With<me_ecs::ParentEntity>>().iter(&app.world).filter_map(|e| app.world.get::<me_ecs::ParentEntity>(e).map(|p| p.0.to_bits())).collect();
             state.collapsed_nodes.extend(all);
@@ -500,6 +540,7 @@ pub fn route_dynamic_click(
         "Fold_Assets" => { state.fold_assets = !state.fold_assets; return; }
         "AssetRefreshBtn" => {
             state.refresh_assets();
+            audio::input::index_project(state, app);
             state.log("INFO", format!("Asset database refreshed ({} entries)", state.asset_index.len()));
             return;
         }
@@ -518,13 +559,15 @@ pub fn route_dynamic_click(
             state.open_folder(root);
             return;
         }
-        "Fav_Models" | "Fav_Textures" | "Fav_Scenes" | "Fav_Materials" | "Fav_Scripts" => {
+        "Fav_Models" | "Fav_Textures" | "Fav_Scenes" | "Fav_Materials" | "Fav_Scripts" | "Fav_Audio" => {
             state.focus_panel = FocusPanel::Project;
+            if other == "Fav_Audio" { audio::input::index_project(state, app); }
             state.project_favorite = Some(match other {
                 "Fav_Models" => AssetFavorite::AllModels,
                 "Fav_Textures" => AssetFavorite::AllTextures,
                 "Fav_Scenes" => AssetFavorite::AllScenes,
                 "Fav_Materials" => AssetFavorite::AllMaterials,
+                "Fav_Audio" => AssetFavorite::AllAudio,
                 _ => AssetFavorite::AllScripts,
             });
             state.project_scroll = 0.0;
@@ -568,8 +611,7 @@ pub fn route_dynamic_click(
     }
 
     if let Some(bits) = other.strip_prefix("EntityRow_").and_then(|s| s.parse::<u64>().ok()) {
-        state.focus_panel = FocusPanel::Hierarchy;
-        state.select_entity(Some(Entity::from_bits(bits)), app);
+        audio::actions::select(state, app, Some(Entity::from_bits(bits)), FocusPanel::Hierarchy);
         if dbl {
             state.focus_selected(app);
         }
@@ -591,30 +633,16 @@ pub fn route_dynamic_click(
     } else if let Some(i) = other.strip_prefix("ProjDir_").and_then(|s| s.parse::<usize>().ok()) {
         state.focus_panel = FocusPanel::Project;
         if let Some(e) = state.asset_index.get(i).cloned() {
-            if e.is_dir {
-                state.selected_asset = None;
-                state.open_folder(e.path.clone());
-                if dbl {
-                    toggle_dir(state, e.path);
-                }
-            } else {
-                if let Some(parent) = e.path.parent()
-                    && parent.is_dir()
-                {
-                    state.open_folder(parent.to_path_buf());
-                }
-                inspect_asset(state, e.path.clone());
-                if dbl {
-                    state.open_asset(&e.path, app, renderer);
-                }
-            }
+            click_asset(state, e.path, e.is_dir, dbl, app, renderer);
         }
     } else if let Some(i) = other.strip_prefix("ProjItem_").and_then(|s| s.parse::<usize>().ok()) {
         state.focus_panel = FocusPanel::Project;
         if let Some(e) = state.project_items().get(i).cloned() {
-            inspect_asset(state, e.path.clone());
-            if dbl {
-                state.open_asset(&e.path, app, renderer);
+            if audio::is_audio(&e.path) || audio::unsupported(&e.path) { click_asset(state, e.path, e.is_dir, dbl, app, renderer); }
+            else if !audio::importer::guard(state, audio::importer::Deferred::Asset { path: e.path.clone(), directory: e.is_dir, double: dbl }) {
+                audio::importer::inspect(state, app, &e.path);
+                inspect_asset(state, e.path.clone());
+                if dbl { state.open_asset(&e.path, app, renderer); }
             }
         }
     } else if let Some(i) = other.strip_prefix("Crumb_").and_then(|s| s.parse::<usize>().ok()) {

@@ -67,7 +67,7 @@ impl EditorInputController {
         } else if !state.rect_tool && let Some(g) = try_begin_gizmo_drag(self.cursor_px, rect, state, app) {
             self.active_drag = Some(ActiveDrag::Gizmo(g));
         } else if let Some(hit) = crate::rect_tool::pick(app, state, self.cursor_px, rect) {
-            state.select_entity(Some(hit), app);
+            crate::state::audio::actions::select(state, app, Some(hit), FocusPanel::Scene);
         } else {
             let ray = scene_ray(state, self.cursor_px, rect);
             let hidden = &state.hidden_entities;
@@ -82,7 +82,7 @@ impl EditorInputController {
             }
             .map(|h| h.entity)
             .filter(|&e| EditorState::is_entity_active(app, e));
-            state.select_entity(picked, app);
+            crate::state::audio::actions::select(state, app, picked, FocusPanel::Scene);
         }
     }
 }

@@ -4466,3 +4466,11 @@ CIFU-01 归因：`git diff --numstat af8b921 76af5b2 -- <五个高水位文件>`
 - PowerShell AST、RON 字段读取、扩展路径显示过滤及 UI 回执解析通过。回执解析使用 10 项齐全与缺项两组输入。首轮 target/debug 的 engine add 比对到不同构建 ID，退出 4，驱动退出 1，隔离目录与硬链接已清理。[身份拒绝回执](../tmp/docs-artifacts/testing-batches/hub-project-cache/c1967c784d734f1e8fc3c40667a3ce8b/receipt.ron)
 - 用 `pwsh -NoProfile -File scripts/verify-hub-project-cache.ps1 -BinDir target/debug -FixtureOnly` 运行预建程序，退出 0。Hub 建立 5 个隔离工程，真实 CLI 烘焙得到 327 UTF-16 单元的中文工程根、507 单元的最深图集页。434 单元只读文件和 Junction 的清理探针通过，外部诱饵、宿主 .mengine 与候选程序指纹一致。回执状态为 FixtureOnly，18 个 HC／HCU 用例均为 NotRun。[冒烟回执](../tmp/docs-artifacts/testing-batches/hub-project-cache/6ca387f73300427dbbed6cbf850893f7/receipt.ron) · [操作与文件指纹](../tmp/docs-artifacts/testing-batches/hub-project-cache/6ca387f73300427dbbed6cbf850893f7/hub-cache-verify.log)
 - 正式矩阵待 task_8bfe1bd6 接通缓存命令及逐项 UI 回执，再由 task_34e6c02b 使用固定四程序 Release 执行。原生桌面 HCU-DESK-01 留 task_a11ee928。夹具工作随 Hub 功能计数。
+
+## WAV／OGG Editor 播控与事务（`subtask_78f48971`）
+
+基于 `746624d` 移植 `124c7ef` 的 Editor 控件和输入路由。正式宿主位于 `crates/me-editor/src/editor_audio_host.rs` 与 `editor_audio_assets.rs`，接通导入、独占试听、音源和监听器检视、混音、场景归档与 Play 控制。无头 CLI 验收入口预留在 `main.rs` 的桌面启动前分发处，驱动和音频场景夹具由 `subtask_9f8903ba` 接入。
+
+- 定向命令 `cargo test --locked -q -p me-editor audio_editor_` 使用主工作区共享 `target/`。集成输入为资产 `a2cc083`、归档 `7c4baf2` 和 `cd22abe` 的 `crates/me-audio` 差异。9 通过、0 失败，退出 0。覆盖导入拒绝零侧车／Cook、Force To Mono Apply 保留 GUID、试听独占且零场景脏标／撤销、监听器仲裁、单笔事务和 200 px 布局与命中。
+- MockBackend 下，WAV 在 96 步后回绕 3 次并停在 4,800 帧，活动 PCM 为 192,000 B。OGG 工程试听跳至 768,000 帧，运行暂停／单步／续播为 480,000／480,800／576,800 帧，尾部跳转后回绕 1 次并停在 144,000 帧，静态 PCM 0 B、单流保留内存 ≤524,288 B。Stop 和换场返回时活动语音与已开的流文件均为 0。场景快照恢复作者音量与撤销栈，缺失素材重存保持原 GUID／路径。日志位于 `tmp/docs-artifacts/testing-batches/audio-streaming/subtask-78f48971/editor-tests.log`。
+- 待集成批次验证完整 AUD-01～12、固定 Release 双端和 Windows 包，由 `task_2593f37f` 复用统一候选。原生 UI 走查和音频设备行为分别按 `task_b5dee2bf` 与 `task_5f9e0128` 执行。风险点为不同输出设备的时钟推进／热插拔与固定候选的完整场景夹具。

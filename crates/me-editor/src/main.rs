@@ -173,6 +173,9 @@ fn build_editor_shell_app(headless_audio: bool) -> App {
         .add_plugin(me_vfx::ParticlePlugin2D)
         .insert_resource(FrameExecutionMode::EditorLowLatency)
         .insert_resource(game_input::GameInputState::default());
+    use me_ecs::IntoScheduleConfigs;
+    state::audio::production::install(&mut app, headless_audio);
+    app.add_systems(me_app::Stage::PostUpdate, state::audio::production::sync_listeners.before(me_audio::sync_audio_sources_system));
     if let Some(mut audio) = app.world.get_non_send_mut::<AudioEngine>() {
         audio.register_clip("chime", generate_sine_clip(523.25, 0.25, 48_000));
         audio.register_clip("beep", generate_sine_clip(440.0, 0.15, 48_000));
@@ -458,6 +461,7 @@ impl NativeEditorRunner {
                         self.controls.active_drag = None;
                     }
                     if close { event_loop.exit(); return; }
+                    state::audio::production::advance_edit_preview(&mut self.app, f64::from(dt_sec));
                     physics_2d::report_diagnostics(&mut self.editor_state, &mut self.app);
                     particle_preview::sync(&mut self.editor_state, &self.app, now);
                     inspector_particle_2d::report_invalid(&mut self.editor_state, &self.app);
@@ -583,6 +587,7 @@ fn main() {
         }
         return;
     }
+    // The audio fixture registers --verify-audio-streaming-editor here before desktop startup.
     if headless_canvas::anim2d::run_if_requested(&args) || headless_canvas::run_if_requested(&args) { return; }
     if args.iter().any(|a| a == "--verify-urp-materials") {
         if let Err(error) = headless_urp::verify(&args) {
