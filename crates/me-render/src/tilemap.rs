@@ -1,9 +1,12 @@
 //! Tilemap extraction shared by the Editor and Player.
 
+mod clock;
 mod pass;
 
 use crate::LightMode2D;
-pub use pass::{TileSamplingStats, TileSurface, TileSurfaceRevision, TilemapStats, tile_quad, tile_quad_from_corners};
+pub use clock::{register_tile_animation_clock, reset_tile_animation_clock, tile_animation_clock};
+pub use me_asset::TileAnimationClock;
+pub use pass::{TileSamplingStats, TileSurface, TileSurfaceRevision, TilemapChunkStats, TilemapStats, tile_quad, tile_quad_from_corners};
 pub(crate) use pass::{TilemapCache, WorldStream};
 
 use crate::sprite_pass::{World2dDrawKind, World2dOrder, World2dSortKey, world_sort_key};
@@ -38,6 +41,7 @@ pub struct ExtractedTilemaps {
     pub layers: Vec<ExtractedTilemap>,
     instance: Option<TilemapSceneInstance>,
     used: Arc<BTreeMap<TileAssetRef, TileUse>>,
+    animation_clock: Option<TileAnimationClock>,
     /// Per-view exclusions for an editor preview. The authored chunks stay shared.
     pub(crate) preview_mask: Option<(Entity, Arc<PreviewMask>)>,
 }
@@ -91,6 +95,10 @@ impl ExtractedTilemap {
 }
 
 impl ExtractedTilemaps {
+    /// Supply the runtime or isolated editor-preview clock for this view.
+    /// None samples the TileAsset's base Sprite.
+    pub fn set_animation_clock(&mut self, clock: Option<TileAnimationClock>) { self.animation_clock = clock; }
+
     pub fn mask_preview_cells(&mut self, layer: Entity, cells: impl IntoIterator<Item = CellCoord>) {
         let mut chunks = PreviewMask::new();
         for (chunk, index) in cells.into_iter().filter_map(CellCoord::split) {

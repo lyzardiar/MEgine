@@ -1,7 +1,9 @@
 //! Shared Tile asset status, strict startup validation, and Editor refresh tracking.
 
+mod animation;
 mod rule_tile;
 
+pub(crate) use animation::ReadyTileAnimation;
 pub use rule_tile::{ResolvedTileCell, RuleSpriteValidation, RuleTileGroups, RuleTileState, match_rule_tile};
 
 use crate::SceneRenderer;
@@ -68,6 +70,7 @@ pub struct TileAssets {
 
 struct TileEntry {
     state: TileAssetState,
+    animation: Option<Arc<ReadyTileAnimation>>,
     rule: Option<Arc<RuleTileState>>,
     tile_path: Option<PathBuf>,
     watched: Vec<(PathBuf, Option<FileStamp>)>,
@@ -111,6 +114,7 @@ impl TileAssets {
             let retained = used.contains_key(reference);
             if !retained {
                 renderer.frame_2d.tilemaps.set_sample(reference, None);
+                renderer.frame_2d.tilemaps.set_animation(reference, None);
                 renderer.frame_2d.tilemaps.set_rule(reference, None);
             }
             retained
@@ -131,6 +135,7 @@ impl TileAssets {
                 let previous = self.entries.get(reference);
                 let entry = load_tile(project, renderer, index, sprites, reference, previous);
                 renderer.frame_2d.tilemaps.set_sample(reference, entry.rule.is_none().then(|| entry.state.sample()).flatten());
+                renderer.frame_2d.tilemaps.set_animation(reference, entry.animation.clone());
                 renderer.frame_2d.tilemaps.set_rule(reference, entry.rule.clone());
                 if let TileAssetState::Ready(tile) = &entry.state
                     && entry.rule.is_none() && previous.is_none_or(|old| old.state != entry.state)
@@ -144,6 +149,11 @@ impl TileAssets {
         let mut diagnostics = HashSet::new();
         let mut messages = Vec::new();
         for (reference, entry) in &self.entries {
+            for frame in entry.animation.iter().flat_map(|animation| &animation.frames) {
+                if let TileAssetState::Ready(tile) = &frame.state
+                    && let Some((key, message)) = binding_diagnostic(reference, tile)
+                    && diagnostics.insert(key.clone()) && !self.diagnostics.contains(&key) { messages.push(message); }
+            }
             if let Some(rule) = &entry.rule {
                 for state in rule.outputs.values() {
                     if let TileAssetState::Ready(tile) = state
@@ -196,11 +206,15 @@ fn load_tile(project: &Path, renderer: &mut SceneRenderer, index: &Result<TileAs
 {
     let mut tile_path = previous.and_then(|entry| entry.tile_path.clone());
     let mut paths: HashSet<_> = project_hint(project, hint).into_iter().collect();
+    let mut animation = None;
     let (state, rule) = match index.as_ref().map_err(Clone::clone).and_then(|index| index.resolve_tile(*guid, hint).map_err(|error| error.to_string())) {
         Ok(ResolvedTileAsset::Static(tile)) => {
             tile_path = Some(tile.source.path.clone());
             let asset = &tile.source.asset;
             let state = load_output(project, renderer, sprites, &tile.source.relative, asset.sprite_key(), &asset.sprite_path, asset.tint, &mut paths);
+            if matches!(state, TileAssetState::Ready(_)) {
+                animation = ReadyTileAnimation::load(project, renderer, sprites, &tile.source.relative, asset, &mut paths);
+            }
             (state, None)
         }
         Ok(ResolvedTileAsset::Rule(tile)) => {
@@ -216,7 +230,8 @@ fn load_tile(project: &Path, renderer: &mut SceneRenderer, index: &Result<TileAs
     };
     paths.extend(tile_path.iter().cloned());
     // Preserve the last known source paths across a temporary failure, including moved sources.
-    let unresolved = rule.as_ref().map_or(matches!(state, TileAssetState::Missing { .. }), |rule| rule.outputs.values().any(|output| matches!(output, TileAssetState::Missing { .. })));
+    let unresolved = rule.as_ref().map_or(matches!(state, TileAssetState::Missing { .. }), |rule| rule.outputs.values().any(|output| matches!(output, TileAssetState::Missing { .. })))
+        || animation.as_ref().is_some_and(|anim| anim.frames.iter().any(|frame| matches!(frame.state, TileAssetState::Missing { .. })));
     if unresolved && let Some(previous) = previous {
         paths.extend(previous.watched.iter().filter(|(path, _)| path.extension().is_none_or(|ext| ext != "meta")).map(|(path, _)| path.clone()));
     }
@@ -224,7 +239,7 @@ fn load_tile(project: &Path, renderer: &mut SceneRenderer, index: &Result<TileAs
         let stamp = file_stamp(&path);
         (path, stamp)
     }).collect();
-    TileEntry { state, rule, tile_path, watched }
+    TileEntry { state, animation, rule, tile_path, watched }
 }
 
 fn load_output(project: &Path, renderer: &mut SceneRenderer, sprites: &mut Result<SpriteAssets, String>, tile_path: &str,

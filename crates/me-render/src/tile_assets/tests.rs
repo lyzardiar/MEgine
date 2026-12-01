@@ -10,6 +10,8 @@ use me_ecs::tilemap::{CellCoord, Grid2D, TileRef, Tilemap};
 use me_gpu::{GpuDevice, GpuDeviceConfig, wgpu};
 use std::fs;
 
+mod animation;
+
 const SWATCHES: &str = "assets/Swatches.png";
 const ATLAS: &str = "assets/Swatches.spriteatlas.ron";
 const RED_TILE: &str = "assets/Red.tile.ron";
