@@ -4527,3 +4527,30 @@ $assets = New-Item -ItemType Directory -Force (Join-Path $sprite 'scatter/projec
 Copy-Item -LiteralPath 'assets/sprite-normal-lighting-2d' -Destination $assets.FullName -Recurse
 & $editor --nographics --verify-sprite-normal-2d $sprite --sprite-normal-2d-probe scatter
 ```
+
+## 3D 物理 Editor 离屏抓帧尺寸（task_72fe6078）
+
+- 基于 `88c35fd`。在 `crates/me-editor/src/headless_physics_3d.rs` 的共用抓帧入口设置探针 `render_scale = 1.0`。基线、F45 变更回放和旧 PBR 共用这一入口，并沿用 GameView 原尺寸与异于左上角像素数大于 100 的断言。
+- Debug Editor 构建、`--physics-3d-capture` 和 PNG 独立解码均退出 0。Editor 报告 8 项通过、0 项失败。首轮命令误用含 `-and-` 的证据目录，按路径门禁退出 1，改用下面的目录后复验通过。
+- 固定 Release Editor／Player 四轨事件、位姿、射线、句柄与图像对账交 `task_c63bbb57`。回归点是两端视口像素尺寸和原场景画面。候选分支为 `codex/task-72fe6078-physics3d-capture-scale`。
+
+| PNG | 实际解码 | 异于左上角的像素数 |
+| --- | --- | ---: |
+| `editor-f0.png` | 1280×720 RGBA | 106158 |
+| `editor-f30.png` | 1280×720 RGBA | 103363 |
+| `editor-f60.png` | 1280×720 RGBA | 102838 |
+| `editor-mutated-f46.png` | 1280×720 RGBA | 99360 |
+| `editor-mutated-f90.png` | 1280×720 RGBA | 97653 |
+| `legacy-pbr.png` | 1280×720 RGBA | 2852 |
+
+在候选工作树根目录运行。重跑时使用新的 `$proof` 子目录，并将 `check-pngs.py` 复制到该目录。
+
+```powershell
+cargo build --locked --offline -q -p me-editor --bin me-editor --message-format=short
+$proof = 'tmp/docs-artifacts/testing-batches/physics-3d-events-layers/task_72fe6078'
+$editor = Join-Path $env:CARGO_TARGET_DIR 'debug/me-editor.exe'
+& $editor --nographics --verify-physics-3d "$proof/capture" --physics-3d-capture
+python -B "$proof/check-pngs.py" $proof
+```
+
+[Editor 回执](../tmp/docs-artifacts/testing-batches/physics-3d-events-layers/task_72fe6078/capture/editor-receipt.json) · [PNG 指标](../tmp/docs-artifacts/testing-batches/physics-3d-events-layers/task_72fe6078/frame-metrics.json) · [命令、退出码与指纹](../tmp/docs-artifacts/testing-batches/physics-3d-events-layers/task_72fe6078/receipt.json)
