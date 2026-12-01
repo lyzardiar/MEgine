@@ -54,6 +54,11 @@ impl TileAsset {
 
     pub fn sprite_key(&self) -> SpriteKey { SpriteKey { guid: self.sprite_guid, slice_id: self.sprite_slice_id } }
 
+    /// Effective strength and issue for runtime diagnostics. The authored value is preserved.
+    pub fn effective_normal_scale(&self) -> (f32, Option<crate::SpriteNormalScaleIssue>) {
+        crate::effective_sprite_normal_scale(self.normal_scale)
+    }
+
     /// Derive a key from the first matching rule in author order, falling back to the authored key.
     /// A missing neighbor never matches a required GUID. Static tiles supply an empty rule slice.
     pub fn variant_sprite_key(&self, neighbors: &[Option<AssetGuid>; 8], rules: &[TileSpriteRule]) -> SpriteKey {

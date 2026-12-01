@@ -266,6 +266,7 @@ fn component_command(name: &str, state: &mut EditorState, app: &mut App, entity:
                     light.outer_radius = if name == "Btn_Light2dSwapRadii" { a.max(b) } else { b };
                 }
                 _ => {
+                    light.repair_point_height();
                     light.color = light.color.map(|n| bounded(n, 0.0, 1.0, 1.0));
                     light.intensity = bounded(light.intensity, 0.0, 64.0, 1.0);
                     light.falloff_exponent = bounded(light.falloff_exponent, 0.1, 16.0, 1.0);

@@ -2,6 +2,8 @@
 
 use super::*;
 
+pub(in crate::format::legacy) mod v23;
+
 #[derive(Archive, Deserialize)]
 enum ParticleLightModeV17 {
     Unlit,

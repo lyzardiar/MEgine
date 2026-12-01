@@ -51,7 +51,7 @@ impl From<FillMethodV22> for ImageFillMethod {
 struct FillV22 { method: FillMethodV22, origin: u8, amount: f32, clockwise: bool }
 
 #[derive(Archive, Deserialize)]
-struct ImageV22 {
+pub(super) struct ImageV22 {
     sprite_guid: Option<AssetGuid>,
     sprite_path: String,
     sprite_slice_id: u32,
@@ -76,7 +76,7 @@ impl From<ImageV22> for UiImage {
 }
 
 #[derive(Archive, Deserialize)]
-struct SpriteV22 {
+pub(super) struct SpriteV22 {
     enabled: bool,
     sprite_guid: Option<AssetGuid>,
     sprite_path: String,
@@ -96,7 +96,7 @@ impl From<SpriteV22> for SpriteRenderer {
         Self {
             enabled: sprite.enabled, sprite_guid: sprite.sprite_guid, sprite_path: sprite.sprite_path, sprite_slice_id: sprite.sprite_slice_id,
             draw_mode: sprite.draw_mode.into(), size: sprite.size, color: sprite.color, flip_x: sprite.flip_x, flip_y: sprite.flip_y,
-            sorting_layer: sprite.sorting_layer, order_in_layer: sprite.order_in_layer, light_mode: sprite.light_mode.into(),
+            sorting_layer: sprite.sorting_layer, order_in_layer: sprite.order_in_layer, light_mode: sprite.light_mode.into(), normal_scale: 1.0,
         }
     }
 }
