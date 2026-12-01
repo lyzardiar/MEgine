@@ -4,6 +4,16 @@ Author: MiYu。2026-10-23起执行，规则入口为[AGENTS.md](../AGENTS.md)。
 
 任务完成时提交代码、必要资产和待测记录，默认累计3个功能／修复任务后合并验证。原始日志、截图、性能采样等写入`tmp/docs-artifacts/testing-batches/<批次号>/`；本文件只保留范围、状态和精简结论。
 
+## v2 · 3D 物理固定步内核（`subtask_1df790e6`）
+
+基于 `8670bf4`，按 [3D 物理规格 §§2–4](designs/physics-3d-events-and-layers.md) 实现 `crates/me-physics/src/{lib,world3d,components3d,transforms3d,colliders3d,events3d,queries3d,physics_3d_tests}.rs`。在 `PhysicsFixedUpdate` 中依序清理、同步、推送、求解、收集、回写，再执行 2D 物理。实体映射直接管理 Rapier 句柄。Collider 形状热改与刚体换型保留 Collider 句柄，仅删刚体会重挂为独立静态 Collider。
+
+- **宿主入口**。 `sync_bodies_and_colliders_3d(&mut World)` 注册 F0 查询几何。 `set_physics_settings_3d(&mut World, PhysicsSettings3D)` 立即应用三轴重力。 `reset_physics_3d(&mut World, PhysicsSettings3D)` 清空运行时对象和事件并应用传入设置，固定步时钟由宿主管理。 `effective_collider_3d(&World, Entity, &Collider3D) -> Option<EffectiveCollider3D>` 供 Scene 线框复用。
+- **事件和查询**。 `PhysicsEvents3D::ordered` 提供跨碰撞与触发类型的子步顺序，同一实体对重分类时旧 Exit 先于新 Enter。 `collisions`、`triggers` 各自按子步累加。 `raycast_filtered(origin: Vec3, dir: Vec3, max_toi: f32, solid: bool, filter: QueryFilter3D)` 沿用 `d1f3027` 的参数顺序，`raycast_all` 同参，`intersect_point(point: Vec3, filter: QueryFilter3D)` 返回实体列表。旧三参数 `raycast` 的命中实体字段保留 `Option<Entity>`。
+- **内核定向检查**。 `cargo test --locked -q -p me-physics physics_3d` 退出 `0`，`physics_3d_tests` 11 项通过。覆盖 Layer 31 双向互认与单向穿透、热改唤醒及唯一 Exit、双向重分类、形状及刚体换型、删组件及实体、三子步与零步清帧、F0 查询、父级变换、重置。 `cargo test --locked -q -p me-physics --lib -- tests::rapier_3d_box_falls_onto_floor_and_raycast_hits tests::rapier_2d_body_falls_under_gravity world2d_tests::` 退出 `0`，旧 3D 射线和 2D 固定步回归共 14 项通过。 `crew-build -- python scripts/check-arch.py` 退出 `0`，23 个 crate，17 项既有文件尺寸软告警。
+- **待批次验证**。 `task_3cfc15b6` 接入 Editor／Player F0、Stop 和 F45 双端输入，适配新增胶囊轴向和重置入口。合入后验证旧场景归档、QuickJS 固定子步消费、四轨 F0/F30/F60 与 F45 变更后的 F46/F90 对账。候选 Release、跨包与原生走查由 `task_11112f90` 汇总。
+
+
 ## v2 · 2D 单向平台物理内核交接（`task_aafc201b`）
 
 物理实现位于 `crates/me-physics/src/{lib.rs,one_way2d.rs,world2d.rs,world2d/one_way.rs,world2d/step.rs}`，定向测试位于 `one_way2d_tests.rs`。按 [物理规格](designs/physics-2d-one-way-platform.md) 和 [编辑器规格](designs/physics-2d-one-way-platform-ue.md) 衔接 QuickJS（`subtask_7fbdf28a`）、Scene（`subtask_6ce1c2f4`）和双端夹具（`subtask_8ee67015`）。
