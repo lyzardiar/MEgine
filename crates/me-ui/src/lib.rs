@@ -22,6 +22,7 @@ pub mod pointer;
 pub mod scroll_math;
 pub mod slider_math;
 pub mod text;
+mod font_loader;
 pub mod text_edit;
 pub mod tree;
 pub mod widgets;

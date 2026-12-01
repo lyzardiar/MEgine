@@ -61,7 +61,7 @@ impl InstanceBuffer {
         pass.set_vertex_buffer(0, self.buffer.slice(..));
         for (page, range) in &self.runs {
             pass.set_bind_group(1, textures.page_bind_group(gpu, *page), &[]);
-            let started = observer.as_ref().map(|_| std::time::Instant::now());
+            let started = observer.as_ref().map(|_| crate::time::Instant::now());
             pass.draw(0..4, range.clone());
             stats.batches += 1;
             stats.quads += range.len();
@@ -142,7 +142,7 @@ pub(super) fn draw_instances<T: Pod>(gpu: &GpuDevice, textures: &mut BindlessTex
         for (i, &(page, start)) in runs.iter().enumerate() {
             let end = runs.get(i + 1).map_or(instances.len() as u32, |&(_, start)| start);
             pass.set_bind_group(1, textures.page_bind_group(gpu, page), &[]);
-            let started = observer.as_ref().map(|_| std::time::Instant::now());
+            let started = observer.as_ref().map(|_| crate::time::Instant::now());
             pass.draw(0..vertices, start..end);
             stats.batches += 1;
             if let Some(observer) = observer.as_deref_mut() {

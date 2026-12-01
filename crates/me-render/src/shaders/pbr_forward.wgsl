@@ -249,7 +249,7 @@ fn sample_shadow(world_pos: vec3<f32>, n: vec3<f32>, l_dir: vec3<f32>) -> f32 {
     );
     var sum = 0.0;
     for (var i = 0; i < 16; i++) {
-        sum += textureSampleCompare(shadow_tex, shadow_sampler, uv + poisson[i] * texel, ndc.z - depth_bias);
+        sum += textureSampleCompareLevel(shadow_tex, shadow_sampler, uv + poisson[i] * texel, ndc.z - depth_bias);
     }
     return sum * 0.0625;
 }
@@ -291,7 +291,7 @@ fn sample_local_shadow(slot: i32, world_pos: vec3<f32>, n: vec3<f32>, l_dir: vec
     );
     var sum = 0.0;
     for (var i = 0; i < 9; i++) {
-        sum += textureSampleCompare(local_shadow_array, shadow_sampler, uv + offs[i] * texel, slot, ndc.z - depth_bias);
+        sum += textureSampleCompareLevel(local_shadow_array, shadow_sampler, uv + offs[i] * texel, slot, ndc.z - depth_bias);
     }
     let edge = min(min(uv.x, 1.0 - uv.x), min(uv.y, 1.0 - uv.y));
     let fade = smoothstep(0.005, 0.06, edge);

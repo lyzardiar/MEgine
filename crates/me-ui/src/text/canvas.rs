@@ -48,6 +48,26 @@ impl TextEngine {
         true
     }
 
+    /// Actual project faces used by the raster glyphs on each line, in visual order.
+    /// The layout must have been shaped by the current Canvas font catalog.
+    pub fn canvas_project_faces_by_line(&self, layout: &CachedLayout) -> Vec<Vec<crate::CanvasFontFaceKey>> {
+        let by_id: std::collections::HashMap<_, _> = self.canvas_registry.project_face_ids().collect();
+        layout.runs.iter().map(|line| {
+            let mut faces = Vec::new();
+            if layout.registered_fonts {
+                for (glyph, _, _) in &line.glyphs {
+                    if let Some(&face) = by_id.get(&glyph.font_id) && !faces.contains(&face) { faces.push(face); }
+                }
+            }
+            faces
+        }).collect()
+    }
+
+    /// Effective project stack in resolution order, after deduplication.
+    pub fn canvas_project_stack(&mut self, fonts: CanvasFontQuery<'_>) -> Arc<[crate::CanvasFontFaceKey]> {
+        self.canvas_registry.resolve(fonts.stack).keys.clone()
+    }
+
     pub fn canvas_font_epoch(&self) -> u64 { self.registry_epoch }
 
     pub fn take_canvas_missing_glyph_diagnostics(&mut self) -> Vec<MissingGlyphDiagnostic> {

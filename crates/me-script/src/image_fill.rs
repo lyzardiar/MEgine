@@ -1,6 +1,9 @@
 //! Typed Canvas Image fill API for QuickJS and scene hosts.
 
-use me_base::{ImageFillConfig, ImageFillMethod, SpriteDrawMode, normalize_fill_amount};
+use me_base::{ImageFillConfig, ImageFillMethod, SpriteDrawMode};
+#[cfg(not(target_arch = "wasm32"))]
+use me_base::normalize_fill_amount;
+#[cfg(not(target_arch = "wasm32"))]
 use rquickjs::{Ctx, Exception, FromJs, IntoJs, Object, Value};
 
 /// Read-only scene field set projected into the callback's script snapshot.
@@ -34,9 +37,11 @@ impl ScriptImageFillPatch {
     }
 }
 
+#[cfg(not(target_arch = "wasm32"))]
 #[derive(Clone, Copy)]
 pub(crate) enum ImageFillApi { Config, Amount }
 
+#[cfg(not(target_arch = "wasm32"))]
 impl ImageFillApi {
     pub fn getter(op: &str) -> Option<Self> {
         match op { "getImageFill" => Some(Self::Config), "getImageFillAmount" => Some(Self::Amount), _ => None }
@@ -83,21 +88,25 @@ impl ImageFillApi {
     }
 }
 
+#[cfg(not(target_arch = "wasm32"))]
 fn optional<'js, T>(object: &Object<'js>, name: &str, parse: impl FnOnce(Value<'js>) -> rquickjs::Result<T>) -> rquickjs::Result<Option<T>> {
     let value: Value = object.get(name)?;
     if value.is_undefined() { Ok(None) } else { parse(value).map(Some) }
 }
 
+#[cfg(not(target_arch = "wasm32"))]
 fn finite(ctx: &Ctx<'_>, value: Value<'_>) -> rquickjs::Result<f64> {
     let number = value.as_number().ok_or_else(|| Exception::throw_type(ctx, "UiImage fill value must be a number"))?;
     if !number.is_finite() { return Err(Exception::throw_range(ctx, "UiImage fill value must be finite")); }
     Ok(number)
 }
 
+#[cfg(not(target_arch = "wasm32"))]
 fn amount(ctx: &Ctx<'_>, value: Value<'_>) -> rquickjs::Result<f32> {
     Ok(normalize_fill_amount(finite(ctx, value)?.clamp(0.0, 1.0) as f32))
 }
 
+#[cfg(not(target_arch = "wasm32"))]
 fn draw_mode<'js>(ctx: &Ctx<'js>, value: Value<'js>) -> rquickjs::Result<SpriteDrawMode> {
     Ok(match String::from_js(ctx, value)?.as_str() {
         "Simple" => SpriteDrawMode::Simple, "Sliced" => SpriteDrawMode::Sliced, "Tiled" => SpriteDrawMode::Tiled, "Filled" => SpriteDrawMode::Filled,
@@ -105,6 +114,7 @@ fn draw_mode<'js>(ctx: &Ctx<'js>, value: Value<'js>) -> rquickjs::Result<SpriteD
     })
 }
 
+#[cfg(not(target_arch = "wasm32"))]
 fn method<'js>(ctx: &Ctx<'js>, value: Value<'js>) -> rquickjs::Result<ImageFillMethod> {
     Ok(match String::from_js(ctx, value)?.as_str() {
         "Horizontal" => ImageFillMethod::Horizontal, "Vertical" => ImageFillMethod::Vertical, "Radial90" => ImageFillMethod::Radial90,

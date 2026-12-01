@@ -1,6 +1,6 @@
 use crate::frame_debugger::{DepthMapping, FrameDebugPreviewOptions, InspectAttachmentKind};
 use bytemuck::{Pod, Zeroable};
-use me_gpu::{GpuDevice, GpuError, OffscreenCaptureTarget, needs_srgb_encoding, wgpu};
+use me_gpu::{GpuDevice, OffscreenCaptureTarget, needs_srgb_encoding, wgpu};
 use std::{future::Future, task::{Context, Poll, Waker}};
 use wgpu::util::DeviceExt;
 
@@ -39,7 +39,8 @@ impl FrameDebugPreview {
     pub fn view(&self) -> &wgpu::TextureView { &self.target.view }
     pub fn size(&self) -> [u32; 2] { [self.target.width, self.target.height] }
     pub fn attachment(&self) -> Option<InspectAttachmentKind> { self.attachment }
-    pub fn read_rgba8(&self, gpu: &GpuDevice) -> Result<Vec<u8>, GpuError> { self.target.readback_rgba8(gpu) }
+    #[cfg(not(target_arch = "wasm32"))]
+    pub fn read_rgba8(&self, gpu: &GpuDevice) -> Result<Vec<u8>, me_gpu::GpuError> { self.target.readback_rgba8(gpu) }
 
     pub(crate) fn encode(&mut self, gpu: &GpuDevice, encoder: &mut wgpu::CommandEncoder, source: &wgpu::TextureView,
         options: FrameDebugPreviewOptions, camera_depth: [f32; 2], orthographic: bool) {

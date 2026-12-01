@@ -183,6 +183,7 @@ pub(crate) struct PostResolvePassNode {
     pub(crate) pipelines: Arc<SharedPipelines>,
     pub(crate) ldr_id: GraphResourceId,
     pub(crate) out_id: GraphResourceId,
+    pub(crate) output_format: wgpu::TextureFormat,
 }
 
 impl RenderNode<Option<&mut dyn FrameDebug3d>> for PostResolvePassNode {
@@ -202,6 +203,9 @@ impl RenderNode<Option<&mut dyn FrameDebug3d>> for PostResolvePassNode {
                 wgpu::BindGroupEntry { binding: 2, resource: self.pipelines.globals_buf.as_entire_binding() },
             ],
         });
-        fullscreen(ctx, "resolve_cas_fxaa_pass", "viewport_color", out_view, &self.pipelines.resolve_pipeline, &bg, wgpu::LoadOp::Clear(wgpu::Color::BLACK), &["tonemapped_color", "linear sampler", "frame globals"]);
+        let pipeline = if self.output_format == wgpu::TextureFormat::Rgba8UnormSrgb {
+            self.pipelines.resolve_capture_pipeline.as_ref().unwrap_or(&self.pipelines.resolve_pipeline)
+        } else { &self.pipelines.resolve_pipeline };
+        fullscreen(ctx, "resolve_cas_fxaa_pass", "viewport_color", out_view, pipeline, &bg, wgpu::LoadOp::Clear(wgpu::Color::BLACK), &["tonemapped_color", "linear sampler", "frame globals"]);
     }
 }

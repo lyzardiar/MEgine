@@ -5,13 +5,16 @@
 //! - Exposes `ToolProvider` so `me-ui` / `me-editor` register `ui.*` automation tools cleanly.
 //! - Enforces 4-tier capability sandbox (`ReadOnly`, `SceneMutate`, `AssetWrite`, `Exec` off by default).
 
+#[cfg(not(target_arch = "wasm32"))]
 pub mod mcp;
+#[cfg(not(target_arch = "wasm32"))]
 pub mod orchestrator;
 pub mod provider;
 pub mod session;
 pub mod steering;
 pub mod tools;
 
+#[cfg(not(target_arch = "wasm32"))]
 pub use orchestrator::{AgentOrchestrator, StepOutcome};
 pub use provider::{
     AgentPlan, AgentPlanner, BuiltInEnginePlanner, ModelDescriptor, PlannedToolStep,

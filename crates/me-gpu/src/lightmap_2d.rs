@@ -243,7 +243,7 @@ impl LightMap2DRenderer {
     ) -> bool {
         let query = observer.as_deref_mut().and_then(|o| o.begin_pass(info))
             .map(|w| (w.query_set.clone(), w.beginning_of_pass_write_index, w.end_of_pass_write_index));
-        let started = observer.as_ref().map(|_| std::time::Instant::now());
+        let started = observer.as_ref().map(|_| crate::time::Instant::now());
         let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
             label: Some(LIGHTMAP_2D_PASS),
             color_attachments: &[Some(wgpu::RenderPassColorAttachment {
@@ -270,7 +270,7 @@ impl LightMap2DRenderer {
                 if has_shadow {
                     stencil_ref += 1;
                     pass.set_stencil_reference(stencil_ref);
-                    let started = observer.as_ref().map(|_| std::time::Instant::now());
+                    let started = observer.as_ref().map(|_| crate::time::Instant::now());
                     pass.set_pipeline(&self.stencil);
                     pass.set_vertex_buffer(0, buffers.triangles.unwrap().slice(..));
                     if observer.is_some() { pass.insert_debug_marker(LightMap2DEventKind::ShadowStencil.label()); }
@@ -281,7 +281,7 @@ impl LightMap2DRenderer {
                 pass.set_vertex_buffer(0, buffers.points.unwrap().slice(..));
                 let pipeline = if has_shadow { &self.lit } else { &self.unshadowed };
                 for pipeline in std::iter::once(pipeline).chain(draw.partial_shadow.then_some(&self.shadowed)) {
-                    let started = observer.as_ref().map(|_| std::time::Instant::now());
+                    let started = observer.as_ref().map(|_| crate::time::Instant::now());
                     pass.set_pipeline(pipeline);
                     if observer.is_some() { pass.insert_debug_marker(LightMap2DEventKind::Accumulate.label()); }
                     let instances = draw.instance..draw.instance + 1;
@@ -304,7 +304,7 @@ struct SliceBuffers<'a> {
     triangles: Option<&'a wgpu::Buffer>,
 }
 
-fn report(observer: &mut Option<&mut dyn LightMap2DObserver>, started: Option<std::time::Instant>, kind: LightMap2DEventKind,
+fn report(observer: &mut Option<&mut dyn LightMap2DObserver>, started: Option<crate::time::Instant>, kind: LightMap2DEventKind,
     point_index: Option<usize>, vertices: Range<u32>, instances: Range<u32>,
 ) -> bool {
     observer.as_deref_mut().is_some_and(|o| o.event(LightMap2DEvent {

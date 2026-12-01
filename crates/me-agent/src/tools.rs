@@ -3,14 +3,18 @@
 //! `render.capture` (deterministic offscreen + stats), `play.step`, `profile.snapshot`.
 
 use crate::{AgentError, AgentHost, PermissionLevel, ToolProvider, ToolSpec};
+#[cfg(not(target_arch = "wasm32"))]
 use base64::Engine as _;
 use me_app::{AppTypeRegistry, Time};
 use me_base::Vec3;
 use me_ecs::spatial_bvh::{Aabb3, Bvh3D, BvhItem, Ray3};
 use me_ecs::{Entity, LocalTransform, WorldTransform};
-use me_render::{DebugViewMode, ExtractedScene, MeshRenderer};
+use me_render::{ExtractedScene, MeshRenderer};
+#[cfg(not(target_arch = "wasm32"))]
+use me_render::DebugViewMode;
 use me_scene::{SceneName, SceneTag, TransactionBatch, TransactionLog};
 use serde_json::{json, Value};
+#[cfg(not(target_arch = "wasm32"))]
 use std::io::Cursor;
 
 pub struct CoreEngineToolProvider;
@@ -30,6 +34,7 @@ impl ToolProvider for CoreEngineToolProvider {
             spec("tx.rollback", "Undo the most recent committed TransactionBatch in 1 step", PermissionLevel::SceneMutate),
             spec("spatial.raycast", "Cast a 3D ray against scene entity AABBs via Bvh3D", PermissionLevel::ReadOnly),
             spec("spatial.ground_snap", "Snap an entity cleanly onto the surface directly beneath it", PermissionLevel::SceneMutate),
+            #[cfg(not(target_arch = "wasm32"))]
             spec("render.capture", "Deterministic offscreen render capture (Lit/Albedo/Normal/Depth/Overdraw) + stats", PermissionLevel::ReadOnly),
             spec("play.step", "Advance simulation deterministically by N fixed frames", PermissionLevel::SceneMutate),
             spec("profile.snapshot", "Read current frame count, draw count, and transaction depth", PermissionLevel::ReadOnly),
@@ -184,6 +189,7 @@ impl ToolProvider for CoreEngineToolProvider {
                     Ok(json!({ "snapped": false }))
                 }
             }
+            #[cfg(not(target_arch = "wasm32"))]
             "render.capture" => {
                 let width = params.get("width").and_then(Value::as_u64).unwrap_or(640).clamp(64, 1920) as u32;
                 let height = params.get("height").and_then(Value::as_u64).unwrap_or(360).clamp(64, 1080) as u32;

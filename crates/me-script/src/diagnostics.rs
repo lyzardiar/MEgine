@@ -1,5 +1,7 @@
 use me_ecs::Entity;
+#[cfg(not(target_arch = "wasm32"))]
 use crate::{DebugFrameId, DebugScope, DebugStackFrame, DebugStop, DebugTransport, DebugVariable, DebugVariablesId};
+#[cfg(not(target_arch = "wasm32"))]
 use rquickjs::{Ctx, Error};
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -32,6 +34,7 @@ pub trait StackFrameMapper {
     }
 }
 
+#[cfg(not(target_arch = "wasm32"))]
 pub trait JsStackInspector {
     fn stack_trace(&self, _start: usize, _count: Option<usize>) -> (Vec<DebugStackFrame>, usize) { (Vec::new(), 0) }
     fn scopes(&self, _frame: DebugFrameId) -> Result<Vec<DebugScope>, String> { Err("Stack inspection unavailable".into()) }
@@ -41,9 +44,11 @@ pub trait JsStackInspector {
     fn evaluate(&self, _frame: DebugFrameId, _expression: &str) -> Result<DebugVariable, String> { Err("Stack inspection unavailable".into()) }
 }
 
+#[cfg(not(target_arch = "wasm32"))]
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum DebugResumeAction { Continue, StepInto, StepOver, StepOut, Stop }
 
+#[cfg(not(target_arch = "wasm32"))]
 pub trait ScriptDebugHook {
     fn transport(&self) -> Option<DebugTransport> { None }
     fn on_keep_alive(&mut self, _stop: &DebugStop) -> Option<DebugResumeAction> { None }
@@ -128,6 +133,7 @@ impl ScriptLog {
     }
 }
 
+#[cfg(not(target_arch = "wasm32"))]
 pub(crate) fn js_fault(ctx: &Ctx<'_>, error: Error, path: &str, phase: ScriptFaultKind) -> ScriptFault {
     let parsing = phase == ScriptFaultKind::SyntaxError;
     let phase = if parsing { ScriptFaultKind::ModuleEval } else { phase };

@@ -146,7 +146,7 @@ fn attrs_for(font: FontKind) -> Attrs<'static> {
 
 impl TextEngine {
     pub fn new() -> Self {
-        let mut font_system = FontSystem::new();
+        let mut font_system = crate::font_loader::font_system();
         {
             let db = font_system.db_mut();
             db.load_font_data(LUCIDE_TTF.to_vec());

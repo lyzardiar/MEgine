@@ -46,7 +46,16 @@ pub fn encode_scene_bin(scene: &SceneAsset) -> Result<Vec<u8>, SceneFormatError>
 }
 
 pub fn load_scene_bin(path: &Path) -> Result<SceneAsset, SceneFormatError> {
-    let bytes = std::fs::read(path)?;
+    decode_scene_bin(&std::fs::read(path)?)
+}
+
+pub(crate) fn decode_scene_bin(bytes: &[u8]) -> Result<SceneAsset, SceneFormatError> {
+    // VFS callers can provide a slice with arbitrary alignment.
+    let mut aligned = rkyv::util::AlignedVec::<16>::new();
+    let bytes = if bytes.as_ptr().align_offset(16) == 0 { bytes } else {
+        aligned.extend_from_slice(bytes);
+        aligned.as_slice()
+    };
     if let Some(payload) = bytes.strip_prefix(SCENE_BIN_MAGIC_V24) {
         return upgrade_scene(legacy::decode_bin_v24(payload)?);
     }
@@ -115,7 +124,7 @@ pub fn load_scene_bin(path: &Path) -> Result<SceneAsset, SceneFormatError> {
     }
     let Some(payload) = bytes.strip_prefix(SCENE_BIN_MAGIC) else {
         if bytes.starts_with(b"MSCENE") { return Err(SceneFormatError::Binary("unknown MSCENE archive header".into())); }
-        return upgrade_scene(legacy::decode_bin_v2(&bytes)?);
+        return upgrade_scene(legacy::decode_bin_v2(bytes)?);
     };
     let archived = rkyv::access::<ArchivedSceneAsset, rkyv::rancor::Error>(payload)
         .map_err(|e| SceneFormatError::Binary(e.to_string()))?;

@@ -1,5 +1,6 @@
 use me_base::AssetGuid;
 use me_ecs::Entity;
+#[cfg(not(target_arch = "wasm32"))]
 use rquickjs::{Array, Ctx, Exception, FromJs, Value};
 use std::sync::{Arc, atomic::{AtomicBool, Ordering}};
 
@@ -75,6 +76,7 @@ impl CanvasDispatch {
     pub fn first_overflow(&self) -> bool { !self.warned.swap(true, Ordering::Relaxed) }
 }
 
+#[cfg(not(target_arch = "wasm32"))]
 pub(crate) fn parse_canvas_write<'js>(ctx: &Ctx<'js>, op: &str, value: Value<'js>, notify: Option<Value<'js>>) -> rquickjs::Result<(CanvasControlCommand, bool)> {
     use CanvasControlCommand::*;
     let command = match op {
@@ -91,21 +93,25 @@ pub(crate) fn parse_canvas_write<'js>(ctx: &Ctx<'js>, op: &str, value: Value<'js
     Ok((command, notify))
 }
 
+#[cfg(not(target_arch = "wasm32"))]
 fn finite(ctx: &Ctx<'_>, value: &Value<'_>) -> rquickjs::Result<f64> {
     let number = value.as_number().ok_or_else(|| Exception::throw_type(ctx, "control value must be a number"))?;
     if number.is_finite() { return Ok(number); }
     Err(Exception::throw_range(ctx, "control value must be finite"))
 }
 
+#[cfg(not(target_arch = "wasm32"))]
 fn boolean(ctx: &Ctx<'_>, value: &Value<'_>, message: &str) -> rquickjs::Result<bool> {
     value.as_bool().ok_or_else(|| Exception::throw_type(ctx, message))
 }
 
+#[cfg(not(target_arch = "wasm32"))]
 fn string<'js>(ctx: &Ctx<'js>, value: Value<'js>, message: &str) -> rquickjs::Result<String> {
     if !value.is_string() { return Err(Exception::throw_type(ctx, message)); }
     String::from_js(ctx, value)
 }
 
+#[cfg(not(target_arch = "wasm32"))]
 fn parse_options<'js>(ctx: &Ctx<'js>, value: Value<'js>) -> rquickjs::Result<Vec<ScriptDropdownOption>> {
     let array = value.into_array().ok_or_else(|| Exception::throw_type(ctx, "dropdown options must be an array"))?;
     let count = array.len();
@@ -113,6 +119,7 @@ fn parse_options<'js>(ctx: &Ctx<'js>, value: Value<'js>) -> rquickjs::Result<Vec
     (0..count).map(|index| parse_option(ctx, &array, index)).collect()
 }
 
+#[cfg(not(target_arch = "wasm32"))]
 fn parse_option<'js>(ctx: &Ctx<'js>, array: &Array<'js>, index: usize) -> rquickjs::Result<ScriptDropdownOption> {
     let value: Value = array.get(index)?;
     if value.is_string() {

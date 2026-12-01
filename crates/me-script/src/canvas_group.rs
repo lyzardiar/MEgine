@@ -1,4 +1,5 @@
 use me_ecs::{Entity, Resource, World};
+#[cfg(not(target_arch = "wasm32"))]
 use rquickjs::{Ctx, Exception, IntoJs, Value};
 
 /// The local author values on an existing CanvasGroup.
@@ -18,9 +19,11 @@ pub enum CanvasGroupWrite {
     IgnoreParentGroups(bool),
 }
 
+#[cfg(not(target_arch = "wasm32"))]
 #[derive(Clone, Copy)]
 pub(crate) enum GroupField { Alpha, Interactable, BlocksRaycasts, IgnoreParentGroups }
 
+#[cfg(not(target_arch = "wasm32"))]
 impl GroupField {
     pub fn getter(op: &str) -> Option<Self> {
         match op {

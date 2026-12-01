@@ -1,0 +1,158 @@
+//! Decode browser values into the same staged operations as QuickJS.
+
+mod components;
+
+use super::{HostBridge, LOGS_PER_FRAME, MAX_TEXT_BYTES, staging::{EntitySnapshot, Snapshot, StagedOp}, truncate_utf8};
+use crate::{CanvasGroupWrite, ScriptLogLevel, web_vm::HostCall};
+use crate::web_value::*;
+use me_ecs::{Entity, LocalTransform};
+use wasm_bindgen::{JsValue, closure::Closure};
+
+pub(crate) fn bridge(host: &HostBridge) -> Closure<HostCall> {
+    let current = host.current.clone();
+    Closure::wrap_aborting(Box::new(move |token: u32, op: String, target: JsValue, value: JsValue, notify: JsValue| {
+        let (entity, snapshot) = {
+            let active = current.borrow();
+            let invocation = active.as_ref().filter(|invocation| token == 0 || invocation.token == token)
+                .ok_or_else(|| type_error("script host API requires an active callback"))?;
+            (invocation.entity, invocation.snapshot.clone())
+        };
+        let level = match op.as_str() {
+            "info" => Some(ScriptLogLevel::Info), "warn" => Some(ScriptLogLevel::Warn), "error" => Some(ScriptLogLevel::Error), _ => None,
+        };
+        if let Some(level) = level {
+            let message = truncate_utf8(string(&target)?, MAX_TEXT_BYTES);
+            let mut active = current.borrow_mut();
+            let logs = &mut active.as_mut().expect("active script invocation").logs;
+            if logs.len() <= LOGS_PER_FRAME { logs.push((level, message)); }
+            return Ok(JsValue::UNDEFINED);
+        }
+        if op == "getInput" { return crate::vm_runtime::input_value(&snapshot.input); }
+        if op == "findEntityByName" {
+            return Ok(optional_entity(snapshot.names.get(&string(&target)?).copied()));
+        }
+        let writing = op.starts_with("set") || matches!(op.as_str(), "snapCameraFollow" | "consumeCanvasInput");
+        let scoped = op.contains("CanvasGroup") || op.contains("ImageFill") || op.contains("CameraFollow") || matches!(op.as_str(), "setSliderValue" | "setToggleOn" | "setDropdownValue" | "setDropdownOptions");
+        let parsed = if scoped && token == 0 && target.is_undefined() {
+            Err(type_error("ME API requires an explicit entity target"))
+        } else if op.contains("CameraFollow") && target.is_null() {
+            Err(type_error("expected a camera entity reference"))
+        } else {
+            match parse_entity(&target, entity) {
+                Err(_) if scoped && !writing => Ok(None),
+                result => result,
+            }
+        };
+        if !writing {
+            return read(&op, parsed?.and_then(|entity| snapshot.entities.get(&entity)));
+        }
+        let result = parsed.and_then(|target| write(&op, target, &value, &notify, &snapshot));
+        let mut active = current.borrow_mut();
+        let invocation = active.as_mut().expect("active script invocation");
+        match result {
+            Ok(Some(write)) => invocation.ops.push(write),
+            Ok(None) => {}
+            Err(error) => {
+                invocation.invalid.get_or_insert_with(|| format!("invalid host write in {op}"));
+                return Err(error);
+            }
+        }
+        Ok(JsValue::UNDEFINED)
+    }) as Box<HostCall>)
+}
+
+fn read(op: &str, state: Option<&EntitySnapshot>) -> JsResult<JsValue> {
+    Ok(match op {
+        "isActive" => state.is_some_and(|entry| entry.active).into(),
+        "getTransform" => match state.and_then(|entry| entry.transform) {
+            Some(transform) => {
+                let position = array(transform.translation);
+                object([("position", position.clone()), ("translation", position), ("rotation", array(transform.rotation)), ("scale", array(transform.scale))])?
+            }
+            None => JsValue::NULL,
+        },
+        "getText" => or_null(state.and_then(|entry| entry.text.as_deref())),
+        "getSpriteOrder" => or_null(state.and_then(|entry| entry.sprite_order)),
+        "getSliderValue" => or_null(state.and_then(|entry| entry.slider_value)),
+        "getToggleOn" => or_null(state.and_then(|entry| entry.toggle_on)),
+        "getDropdownValue" => or_null(state.and_then(|entry| entry.dropdown_value)),
+        "getBodyVelocity2D" => or_null(state.and_then(|entry| entry.body_motion).map(|motion| array(motion.velocity))),
+        "getFixedJoint2D" => state.and_then(|entry| entry.fixed_joint.as_deref()).map_or(Ok(JsValue::NULL), components::joint)?,
+        "getHingeJoint2D" => state.and_then(|entry| entry.hinge_joint.as_deref()).map_or(Ok(JsValue::NULL), components::hinge)?,
+        "isGrounded2D" => state.and_then(|entry| entry.body_motion).is_some_and(|motion| motion.grounded).into(),
+        "getCanvasSize" => or_null(state.and_then(|entry| entry.canvas_size).map(array)),
+        "getCanvasGroupAlpha" => or_null(state.and_then(|entry| entry.canvas_group).map(|group| group.alpha)),
+        "getCanvasGroupInteractable" => or_null(state.and_then(|entry| entry.canvas_group).map(|group| group.interactable)),
+        "getCanvasGroupBlocksRaycasts" => or_null(state.and_then(|entry| entry.canvas_group).map(|group| group.blocks_raycasts)),
+        "getCanvasGroupIgnoreParentGroups" => or_null(state.and_then(|entry| entry.canvas_group).map(|group| group.ignore_parent_groups)),
+        "getImageFillAmount" => or_null(state.and_then(|entry| entry.image_fill).map(|image| image.fill.amount)),
+        "getImageFill" => state.and_then(|entry| entry.image_fill).map_or(Ok(JsValue::NULL), components::image)?,
+        _ => return Err(type_error("unknown script host operation")),
+    })
+}
+
+fn write(op: &str, target: Option<Entity>, value: &JsValue, notify: &JsValue, snapshot: &Snapshot) -> JsResult<Option<StagedOp>> {
+    use crate::ScriptRuntimeCommand;
+    let present = target.filter(|target| snapshot.entities.contains_key(target));
+    let stable_id = |target| snapshot.entities.get(&target)?.stable_id;
+    let command = match op {
+        "setCanvasGroupAlpha" => present.zip(Some(CanvasGroupWrite::Alpha(number(value)? as f32))).map(|(target, write)| StagedOp::CanvasGroup(target, write)),
+        "setCanvasGroupInteractable" | "setCanvasGroupBlocksRaycasts" | "setCanvasGroupIgnoreParentGroups" => {
+            let flag = boolean(value)?;
+            let command = match op {
+                "setCanvasGroupInteractable" => CanvasGroupWrite::Interactable(flag),
+                "setCanvasGroupBlocksRaycasts" => CanvasGroupWrite::BlocksRaycasts(flag),
+                _ => CanvasGroupWrite::IgnoreParentGroups(flag),
+            };
+            present.map(|target| StagedOp::CanvasGroup(target, command))
+        }
+        "setImageFill" | "setImageFillAmount" => {
+            let patch = components::image_write(op, value)?;
+            present.filter(|entity| snapshot.entities.get(entity).is_some_and(|entry| entry.image_fill.is_some())).map(|target| StagedOp::ImageFill(target, patch))
+        }
+        "setCameraFollowTarget" | "snapCameraFollow" | "setCameraFollowOffset" | "setCameraFollowBounds" => {
+            let command = components::camera(op, target, value, notify, stable_id)?;
+            present.zip(command).map(|(target, command)| StagedOp::Runtime(target, ScriptRuntimeCommand::CameraFollow(command)))
+        }
+        "setSliderValue" | "setToggleOn" | "setDropdownValue" | "setDropdownOptions" => {
+            let (command, notify) = components::control(op, value, notify)?;
+            present.map(|target| StagedOp::Canvas(target, command, notify))
+        }
+        _ => {
+            let Some(target) = present else { return Ok(None); };
+            Some(match op {
+                "setPosition" => StagedOp::Position(target, vector(value)?),
+                "setTransform" => {
+                    let position = get(value, "position")?;
+                    let position = if position.is_undefined() { get(value, "translation")? } else { position };
+                    StagedOp::Transform(target, LocalTransform {
+                        translation: vector(&position)?, rotation: vector(&get(value, "rotation")?)?,
+                        scale: vector(&get(value, "scale")?)?, ..LocalTransform::IDENTITY
+                    })
+                }
+                "setText" => {
+                    let text = string(value)?;
+                    if text.len() > MAX_TEXT_BYTES { return Err(range_error("text exceeds 16 KiB")); }
+                    StagedOp::Text(target, text)
+                }
+                "setSpriteOrder" => StagedOp::SpriteOrder(target, number(value)? as i32),
+                "setSpriteColor" => StagedOp::SpriteColor(target, vector(value)?.map(|value| value.clamp(0.0, 1.0))),
+                "setActive" => StagedOp::Active(target, boolean(value)?),
+                "setFixedJointConnectedBody" => {
+                    let binding = if value.is_null() { None } else {
+                        if value.is_undefined() { return Err(type_error("expected an entity reference")); }
+                        let Some(body) = parse_entity(value, None)? else { return Ok(None); };
+                        if body == target { return Err(range_error("self-connected joint")); }
+                        let Some(id) = stable_id(body) else { return Ok(None); };
+                        Some((body, id))
+                    };
+                    StagedOp::Runtime(target, ScriptRuntimeCommand::FixedJointConnectedBody(binding))
+                }
+                _ => StagedOp::Runtime(target, components::runtime(op, value)?),
+            })
+        }
+    };
+    Ok(command)
+}
+
+fn or_null(value: Option<impl Into<JsValue>>) -> JsValue { value.map_or(JsValue::NULL, Into::into) }

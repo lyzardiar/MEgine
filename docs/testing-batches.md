@@ -4534,3 +4534,11 @@ CIFU-01 归因：`git diff --numstat af8b921 76af5b2 -- <五个高水位文件>`
 - 使用相同 Debug 导出命令验证隔离的 `assets/canvas-2d-mvp`，退出 0。四张可达 Sprite 逐一核对 `MECOOK2R`、`required=true` 与 `vfs=true`，工程写入 `Library/WebCache`，原生缓存目录未生成。[Sprite 缓存回执](../tmp/docs-artifacts/testing-batches/subtask-b27c9742/sprite-cache.log)
 - 无头 Edge 访问同一真实包。字体缺件和已有其他文件暂存后缺侧车都收到 `AssetMissing`，等长翻转字节收到 `AssetIntegrityMismatch`，三组均零呈现帧。完整包到达 `first_frame`，Dawn 拒绝 `crates/me-render/src/shaders/shadow.wgsl:62` 的非一致控制流采样，回执为 `DeviceRequestFailed`、零呈现帧，生产浏览器验证退出 1。复现为 `node <回执目录>/host-smoke.mjs <回执目录> <site>`，前置集成包含 `0d3266c`、`1bbf039`、`a35432e`、`ea796db`。宿主协议的替身检查四组通过，退出 0。[生产浏览器回执](../tmp/docs-artifacts/testing-batches/subtask-b27c9742/browser-production.log)
 - 正式批次待渲染侧修复后重测生产 Ready、固定 Release 包及两档字体度量。脚本预链接采用浏览器原生模块和 import-map integrity 保留相对路径与循环依赖。已有 Web 输出使用同卷整目录移交和失败回滚，替换有短暂的目录切换间隔。
+
+## WebGPU Player 生产 WASM 启动与 Canvas 字体挂载（`task_6b7f1768`）
+
+- 以 `0a0a2c7` 汇合 WASM/VFS `0d3266c`、GPU 与回读 `1bbf039`、场景与字体 `05008d0`、原子挂载 `8726da6`、浏览器启动 `ea796db` 和 CLI 导出 `96de634`。`crates/me-web-player/src/{bundle,runner}` 在全部必需资源通过字节数与 BLAKE3 校验后发布共享 `MemoryMount`。场景和 Canvas 字体快照从该挂载读取。设备验证、首帧提交和呈现完成后，宿主发布 Ready 及只读度量，固定步可离屏回读 PNG。
+- Dawn 先后拒绝阴影裁切、PBR 阴影比较和后处理的非一致控制流纹理采样。`crates/me-render/src/shaders/` 将裁切 UV 导数移到分支前，并把单 mip 的阴影、SSAO 和 FXAA 分支采样固定到第 0 层。无头 Edge WGSL 编译 9/9 通过。保留完整包的两阶段失败和原始导出失败回执。
+- 设置 `ME_ENGINE_ROOT` 为候选源码根，`ME_WASM_BINDGEN_BIN` 为 `wasm-bindgen 0.2.130`，通过 `crew-build` 运行 `cargo run --locked --offline -q -p me-cli -- build <FA 工程副本> --target web-wasm --debug --out <site>`。生产导出与清单核对退出 0。绑定 JS 106,856 B、WASM 70,702,635 B。启动归档和侧车、四对字体及侧车、字体设置均列为必需 VFS 条目。
+- 复用 `a157a25` 的 `scripts/verify-webgpu-font-first-frame.py` 对该生产包运行无头 Edge。1280×720 和 1024×768 均呈现 1 帧并发布 Ready，挂载、快照、帧顺序为 1→2→3，当前快照和绘制字体纪元均为 1。每档 8 组节点度量与 20 个像素探针通过。缺字体、缺侧车、缺设置及等长篡改均在 0 帧阻断，驱动退出 0。辅助 HTTP 注入已暂存其他文件后返回侧车 404，仍以 AssetMissing 阻断，四组生产探针退出 0。[首帧与资源故障回执](../tmp/docs-artifacts/testing-batches/webgpu-player/task_6b7f1768/fa-wgsl/receipt.json)
+- WASM 类型检查、WebBundle 10 项单测、CLI 测试目标类型检查、宿主语法、架构及差异检查均退出 0。CLI 本机快检首轮因共享缓存读到旧的 `me-base` 元数据退出 101，受管队列内刷新本树入口时间戳后通过。正式批次由 `task_8c24640e` 从新候选冻结 Release，复跑浏览器正式矩阵并覆盖原生 Windows 构建回归。共享着色器兼容性修正纳入该回归。[复现、指纹与退出码](../tmp/docs-artifacts/testing-batches/webgpu-player/task_6b7f1768/receipt.json)

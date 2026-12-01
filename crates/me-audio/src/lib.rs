@@ -70,6 +70,7 @@ pub struct AudioEngine {
 
 impl AudioEngine {
     /// Attempt to open the system audio device; cleanly fall back to headless `MockBackend`.
+    #[cfg(not(target_arch = "wasm32"))]
     pub fn new_auto() -> Self {
         match AudioManager::<CpalBackend>::new(AudioManagerSettings::default()) {
             Ok(mgr) => {
@@ -81,6 +82,20 @@ impl AudioEngine {
                 Self::new_headless()
             }
         }
+    }
+
+    #[cfg(target_arch = "wasm32")]
+    pub fn new_auto() -> Self { Self::new_headless() }
+
+    /// Call within the first browser input gesture. Leave the silent mixer
+    /// installed if opening WebAudio fails.
+    #[cfg(target_arch = "wasm32")]
+    pub fn try_activate_web_audio(&mut self) -> Result<(), AudioError> {
+        if !self.is_headless() { return Ok(()); }
+        let manager = AudioManager::<CpalBackend>::new(AudioManagerSettings::default())
+            .map_err(|error| AudioError::PlayFailed(error.to_string()))?;
+        self.backend = AudioBackend::Cpal(Box::new(manager));
+        Ok(())
     }
 
     /// Deterministic headless audio engine (ideal for CI, servers, and headless MCP runs).

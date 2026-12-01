@@ -2,6 +2,8 @@
 
 #[path = "sprite_normal_assets.rs"]
 pub mod sprite_normal_assets;
+pub mod vfs;
+pub use vfs::VfsSpriteAssets;
 
 use crate::SceneRenderer;
 use sprite_normal_assets::NormalCache;
@@ -366,11 +368,7 @@ impl SceneRenderer {
         if cooked.width == 0 || cooked.height == 0 || cooked.width.max(cooked.height) > limit {
             return Err(format!("Sprite texture {}x{} exceeds device bounds 1..={limit}", cooked.width, cooked.height));
         }
-        let expected = u64::from(cooked.width) * u64::from(cooked.height) * 4;
-        if !matches!(cooked.format, CookedTextureFormat::Rgba8Srgb | CookedTextureFormat::Rgba8Unorm)
-            || !matches!(cooked.mips.as_slice(), [mip] if mip.width == cooked.width && mip.height == cooked.height && mip.offset == 0 && u64::from(mip.byte_len) == expected)
-            || cooked.data.len() as u64 != expected
-        {
+        if !vfs::valid_rgba8_mips(cooked) {
             return Err(format!("invalid Sprite RGBA8 mip payload for {}x{}", cooked.width, cooked.height));
         }
         let table = self.frame_2d.textures.get_or_insert_with(|| BindlessTextureTable::new(&self.gpu, 128));

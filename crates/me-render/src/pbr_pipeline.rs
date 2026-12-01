@@ -3,7 +3,7 @@
 //! executed strictly via `me_gpu::RenderGraph`.
 
 use crate::extract::ExtractedScene;
-use crate::frame_2d::{CanvasDraw, CanvasOverlay, CanvasPaint, Frame2d, FrameTarget};
+use crate::frame_2d::{CanvasOverlay, Frame2d, FrameTarget};
 use crate::pbr_resources::SharedPipelines;
 use crate::skinning_3d::SkinPaletteBuffer;
 use crate::primitives::{
@@ -13,7 +13,7 @@ use crate::primitives::{
 use crate::textures::MaterialTextureBank;
 use me_asset::{CookedMesh, CookedVertex};
 use me_gpu::{
-    wgpu, GpuDevice, GpuError, MegaBuffer, MeshAllocation, OffscreenCaptureTarget, TransientTexturePool,
+    wgpu, GpuDevice, MegaBuffer, MeshAllocation, TransientTexturePool,
 };
 use std::sync::Arc;
 
@@ -21,16 +21,8 @@ pub mod frame_debug_3d;
 mod skinning;
 mod urp;
 
-#[derive(Clone, Debug)]
-pub struct CaptureStats {
-    pub width: u32,
-    pub height: u32,
-    pub mean_luma: f32,
-    pub clipped_white_ratio: f32,
-    pub dark_pixel_ratio: f32,
-    pub draw_count: usize,
-    pub frame_2d: crate::Frame2dStats,
-}
+mod capture;
+pub use capture::CaptureStats;
 
 struct BloomMipPyramid {
     base_size: (u32, u32),
@@ -61,7 +53,10 @@ pub struct SceneRenderer {
 
 impl SceneRenderer {
     pub fn new(gpu: Arc<GpuDevice>, output_format: wgpu::TextureFormat) -> Self {
-        let (vb_cap, ib_cap) = if gpu.caps.is_software {
+        let (vb_cap, ib_cap) = if cfg!(target_arch = "wasm32") {
+            let limit = gpu.device.limits().max_buffer_size;
+            ((64 * 1024 * 1024).min(limit), (32 * 1024 * 1024).min(limit))
+        } else if gpu.caps.is_software {
             (32 * 1024 * 1024, 16 * 1024 * 1024)
         } else {
             (256 * 1024 * 1024, 128 * 1024 * 1024)
@@ -292,60 +287,5 @@ impl SceneRenderer {
         output_format: wgpu::TextureFormat,
     ) {
         self.render_frame(scene, FrameTarget { color: target_view, depth: external_depth, size: [width, height], format: output_format }, CanvasOverlay::default());
-    }
-
-    pub fn render_headless_capture(
-        &mut self,
-        scene: &ExtractedScene,
-        width: u32,
-        height: u32,
-    ) -> Result<(Vec<u8>, CaptureStats), GpuError> {
-        self.render_headless_capture_with_canvas(scene, width, height, CanvasOverlay::default())
-    }
-
-    pub fn render_headless_capture_with_canvas(
-        &mut self, scene: &ExtractedScene, width: u32, height: u32, canvas: CanvasOverlay<'_>,
-    ) -> Result<(Vec<u8>, CaptureStats), GpuError> {
-        self.capture_composed_frame(scene, width, height, CanvasPaint::Overlay(canvas))
-    }
-
-    pub fn render_headless_capture_with_draws(
-        &mut self, scene: &ExtractedScene, width: u32, height: u32, canvas: CanvasDraw<'_>,
-    ) -> Result<(Vec<u8>, CaptureStats), GpuError> {
-        self.capture_composed_frame(scene, width, height, CanvasPaint::Ordered(canvas))
-    }
-
-    fn capture_composed_frame(
-        &mut self, scene: &ExtractedScene, width: u32, height: u32, canvas: CanvasPaint<'_>,
-    ) -> Result<(Vec<u8>, CaptureStats), GpuError> {
-        let target = OffscreenCaptureTarget::new(&self.gpu, width, height);
-        let frame_2d = self.render_composed_frame(scene, FrameTarget { color: &target.view, depth: None, size: [width, height], format: target.format }, canvas);
-        let rgba = target.readback_rgba8(&self.gpu)?;
-        let pixel_count = (width * height).max(1) as f32;
-        let mut luma_sum = 0.0f64;
-        let mut clipped = 0u32;
-        let mut dark = 0u32;
-        for px in rgba.as_chunks::<4>().0 {
-            let l = (0.2126 * px[0] as f32 + 0.7152 * px[1] as f32 + 0.0722 * px[2] as f32) / 255.0;
-            luma_sum += l as f64;
-            if px[0] >= 252 && px[1] >= 252 && px[2] >= 252 {
-                clipped += 1;
-            }
-            if l < 0.03 {
-                dark += 1;
-            }
-        }
-        Ok((
-            rgba,
-            CaptureStats {
-                width,
-                height,
-                mean_luma: (luma_sum / pixel_count as f64) as f32,
-                clipped_white_ratio: clipped as f32 / pixel_count,
-                dark_pixel_ratio: dark as f32 / pixel_count,
-                draw_count: scene.draws.len(),
-                frame_2d,
-            },
-        ))
     }
 }

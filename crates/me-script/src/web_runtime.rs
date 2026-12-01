@@ -1,0 +1,207 @@
+//! Browser implementations of the shared slot callback operations.
+
+use crate::{CanvasControlValue, LoadedScriptModule, ScriptFault, ScriptFaultKind, ScriptFieldValue, ScriptInputSample, ScriptSchema, ScriptSessionMode, WebJsVm};
+use crate::callback::{Hook, ResolvedField, SlotArgs, SlotCallback};
+use crate::runtime_api::PAD_BUTTONS;
+use crate::web_value::*;
+use js_sys::{Array, Function, Object, Promise, Reflect};
+use wasm_bindgen::{JsCast, JsValue};
+
+#[derive(Clone)]
+pub(crate) struct Behavior {
+    template: JsValue,
+    hooks: [Option<Function>; Hook::ALL.len()],
+    pub schema: ScriptSchema,
+}
+
+impl Behavior {
+    pub fn has_hook(&self, hook: Hook) -> bool { self.hooks[hook as usize].is_some() }
+}
+
+pub(crate) type Instance = JsValue;
+
+impl WebJsVm {
+    pub(crate) fn eval_loaded_entry(&mut self, source: &LoadedScriptModule) -> Result<(), ScriptFault> {
+        self.entry = Some(self.modules.resolve(source)?);
+        Ok(())
+    }
+
+    pub(crate) fn load_behavior(&mut self, source: LoadedScriptModule) -> (Result<Behavior, ScriptFault>, bool) {
+        let path = source.module_specifier.clone();
+        let result = (|| {
+            let namespace = self.modules.resolve(&source)?;
+            behavior(&namespace, source).map_err(|error| fault(error, &path, ScriptFaultKind::ModuleEval))
+        })();
+        (result, false)
+    }
+
+    pub(crate) fn instantiate(&self, behavior: &Behavior) -> Result<Instance, ScriptFault> {
+        self.clone_behavior.call1(&JsValue::UNDEFINED, &behavior.template)
+            .map_err(|error| fault(error, &behavior.schema.module_specifier, ScriptFaultKind::ModuleEval))
+    }
+
+    pub(crate) fn inject_fields(&self, instance: &Instance, path: &str, fields: &[ResolvedField]) -> Result<(), ScriptFault> {
+        let run = || {
+            for field in fields {
+                let value = field_value(field)?;
+                // Own data properties match the native runtime even for behavior accessors.
+                let descriptor = object([("value", value), ("writable", true.into()), ("configurable", true.into()), ("enumerable", true.into())])?;
+                if !Reflect::define_property(instance.unchecked_ref::<Object>(), &field.field.name.as_str().into(), descriptor.unchecked_ref())? {
+                    return Err(type_error("cannot set script field"));
+                }
+            }
+            Ok(())
+        };
+        run().map_err(|error| fault(error, path, ScriptFaultKind::RuntimeException))
+    }
+
+    pub(crate) fn call_behavior(&self, instance: &Instance, behavior: &Behavior, callback: SlotCallback<'_>) -> Result<(), ScriptFault> {
+        let Some(function) = &behavior.hooks[callback.args.hook() as usize] else { return Ok(()); };
+        let run = || {
+            let time = callback.time;
+            let time = object([("dt", time.dt.into()), ("fixedDt", time.fixed_dt.into()), ("elapsed", time.elapsed.into()), ("frame", (time.frame as f64).into())])?;
+            let context = self.context.call4(&self.bridge, &callback.token.into(), &entity(callback.entity), &callback.slot_id.into(), &time)?;
+            let args = Array::of1(&context);
+            match callback.args {
+                SlotArgs::Lifecycle(Hook::Update) => { args.push(&callback.time.dt.into()); }
+                SlotArgs::Lifecycle(Hook::FixedUpdate) => { args.push(&callback.time.fixed_dt.into()); }
+                SlotArgs::Lifecycle(_) => {}
+                SlotArgs::Click(count) => { args.push(&count.into()); }
+                SlotArgs::Canvas(value) => push_canvas(&args, value),
+                SlotArgs::TriggerEnter2D(sensor, other) => { args.push(&entity(sensor)); args.push(&entity(other)); }
+                SlotArgs::CanvasAction(action, source, count) => { args.push(&action.into()); args.push(&entity(source)); args.push(&count.into()); }
+                SlotArgs::CanvasInput(input, mode, focused) => {
+                    let mode = match mode { ScriptSessionMode::Editor => "editor", ScriptSessionMode::Player => "player" };
+                    args.push(&input_value(input)?);
+                    args.push(&mode.into());
+                    args.push(&optional_entity(focused));
+                }
+            }
+            self.call(function, instance, &args).map(|_| ())
+        };
+        run().map_err(|error| fault(error, &behavior.schema.module_specifier, ScriptFaultKind::RuntimeException))
+    }
+
+    pub(crate) fn invoke_global_click(&self, name: &str, target: me_ecs::Entity, count: u32, path: &str) -> Result<(), ScriptFault> {
+        self.invoke_global(name, path, &Array::of2(&frozen(entity(target)), &count.into()))
+    }
+
+    pub(crate) fn invoke_global_input(&self, name: &str, target: me_ecs::Entity, text: &str, count: u32, path: &str) -> Result<(), ScriptFault> {
+        self.invoke_global(name, path, &Array::of3(&frozen(entity(target)), &text.into(), &count.into()))
+    }
+
+    pub(crate) fn invoke_global_value(&self, name: &str, target: me_ecs::Entity, value: &CanvasControlValue, path: &str) -> Result<(), ScriptFault> {
+        let args = Array::of1(&frozen(entity(target)));
+        push_canvas(&args, value);
+        self.invoke_global(name, path, &args)
+    }
+
+    fn invoke_global(&self, name: &str, path: &str, args: &Array) -> Result<(), ScriptFault> {
+        let result = self.global_function(name).and_then(|function| {
+            let function = function.ok_or_else(|| type_error("missing Canvas callback"))?;
+            self.call(&function, &js_sys::global(), args).map(|_| ())
+        });
+        result.map_err(|error| fault(error, path, ScriptFaultKind::RuntimeException))
+    }
+
+    pub(crate) fn global_function(&self, name: &str) -> JsResult<Option<Function>> {
+        let Some(entry) = &self.entry else { return Ok(None); };
+        let exported = get(entry, name)?;
+        if !exported.is_undefined() { return function(exported); }
+        function(get(&js_sys::global(), name)?)
+    }
+
+    pub(crate) fn call(&self, function: &Function, receiver: &JsValue, args: &Array) -> JsResult<JsValue> {
+        // A prelinked classic entry may define helpers on globalThis.
+        let global = js_sys::global();
+        let key = JsValue::from_str("ME");
+        let previous = get(&global, "ME")?;
+        let had_property = Reflect::has(&global, &key)?;
+        set(&global, "ME", self.global_api.clone())?;
+        let result = Reflect::apply(function, receiver, args);
+        if had_property { set(&global, "ME", previous)?; }
+        else { Reflect::delete_property(&global, &key)?; }
+        let result = result?;
+        if result.is_instance_of::<Promise>() {
+            self.ignore_promise.call1(&self.bridge, &result)?;
+            return Err(type_error("callbacks must complete synchronously"));
+        }
+        Ok(result)
+    }
+}
+
+fn function(value: JsValue) -> JsResult<Option<Function>> {
+    if value.is_undefined() { Ok(None) } else {
+        value.dyn_into().map(Some).map_err(|_| type_error("callback must be a function"))
+    }
+}
+
+fn behavior(namespace: &JsValue, source: LoadedScriptModule) -> JsResult<Behavior> {
+    let template = get(namespace, "default")?;
+    if !template.is_object() || Array::is_array(&template) || template.is_function() {
+        return Err(type_error("expected a default behavior object"));
+    }
+    let mut hooks = std::array::from_fn(|_| None);
+    for hook in Hook::ALL { hooks[hook as usize] = function(get(&template, hook.name())?)?; }
+    let schema = crate::web_schema::extract(&template, source)?;
+    Ok(Behavior { template, hooks, schema })
+}
+
+pub(crate) fn fault(error: JsValue, path: &str, phase: ScriptFaultKind) -> ScriptFault {
+    let message = error.as_string().or_else(|| get(&error, "message").ok()?.as_string()).unwrap_or_else(|| "JavaScript exception".into());
+    let stack_trace = get(&error, "stack").ok().and_then(|stack| stack.as_string()).unwrap_or_default();
+    ScriptFault { stack_trace, ..ScriptFault::new(phase, path, message) }
+}
+
+fn push_canvas(args: &Array, value: &CanvasControlValue) {
+    match value {
+        CanvasControlValue::Slider(value) => { args.push(&(*value).into()); }
+        CanvasControlValue::Toggle(value) => { args.push(&(*value).into()); }
+        CanvasControlValue::Dropdown { index, option_text } => { args.push(&(*index).into()); args.push(&option_text.as_str().into()); }
+    }
+}
+
+fn frozen(value: JsValue) -> JsValue {
+    Object::freeze(value.unchecked_ref::<Object>());
+    value
+}
+
+fn field_value(field: &ResolvedField) -> JsResult<JsValue> {
+    Ok(match &field.field.value {
+        ScriptFieldValue::Bool(value) => (*value).into(),
+        ScriptFieldValue::I32(value) => (*value).into(),
+        ScriptFieldValue::F32(value) => (*value).into(),
+        ScriptFieldValue::Vec2(value) => array(*value),
+        ScriptFieldValue::Vec3(value) => array(*value),
+        ScriptFieldValue::Color(value) => array(*value),
+        ScriptFieldValue::Str(value) => value.as_str().into(),
+        ScriptFieldValue::EntityRef(_) => field.entity.map_or(JsValue::NULL, |target| frozen(entity(target))),
+        ScriptFieldValue::AssetRef { guid, path } if guid.is_none() && path.is_empty() => JsValue::NULL,
+        ScriptFieldValue::AssetRef { guid, path } => frozen(object([
+            ("guid", guid.map_or(JsValue::NULL, |guid| guid.to_string().into())),
+            ("path", path.as_str().into()),
+        ])?),
+    })
+}
+
+pub(crate) fn input_value(input: &ScriptInputSample) -> JsResult<JsValue> {
+    let keys = |keys: &[me_platform::KeyCode]| {
+        let mut names = keys.iter().map(|key| format!("{key:?}")).collect::<Vec<_>>();
+        names.sort_unstable();
+        names.into_iter().map(JsValue::from).collect::<Array>().into()
+    };
+    let mut pads = input.gamepads.iter().filter(|(_, state)| state.connected).collect::<Vec<_>>();
+    pads.sort_unstable_by_key(|(id, _)| *id);
+    let gamepads = Array::new();
+    for (id, state) in pads {
+        let buttons = |pressed: &dyn Fn(me_platform::GamepadButton) -> bool| {
+            PAD_BUTTONS.into_iter().filter(|&button| pressed(button)).map(|button| JsValue::from(format!("{button:?}"))).collect::<Array>().into()
+        };
+        gamepads.push(&object([
+            ("id", id.0.into()), ("leftStick", array(state.left_stick.to_array())),
+            ("buttonsDown", buttons(&|button| state.pressed.contains(button))),
+            ("buttonsPressed", buttons(&|button| state.just_pressed.contains(button))),
+        ])?);
+    }
+    object([("keysDown", keys(&input.keys_down)), ("keysPressed", keys(&input.keys_pressed)), ("gamepads", gamepads.into())])
+}
