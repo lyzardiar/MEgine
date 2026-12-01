@@ -4226,3 +4226,11 @@ try {
 - `SpriteAssets::resolve_normal(&mut SceneRenderer, albedo: SpriteKey) -> Option<(SpriteTexture, SpriteSampling)>` 提供独立纹理和驻留状态。使用法线自己的 UV 和最近邻原点。无有效法线时走平面分支，`normal_status(albedo)` 提供恢复和失效诊断。
 
 实现与定向检查随原资产前置交付。方向光场、Editor／Player 实际受光和 Release 四场景像素属于下游验收。Windows、Web 和 Android 已比较运行包载荷，目标环境原生运行留固定候选单。依据 [Sprite 法线系统规格](designs/sprite-normal-lighting-2d.md)。
+
+
+## Frame Debugger 编译图检视（`subtask_8bcaa6d6`，归入 `task_653f9c04`）
+
+- 变更路径为 `crates/me-gpu/src/{graph.rs,graph_inspect.rs,graph_inspect_tests.rs,lib.rs}`。`RenderGraph::inspect(&CompiledGraph)` 导出声明 ID、拓扑步、RAW／WAW、剔除原因、闭区间和实际物理槽。冻结捕获可用 `GraphNodeInfo.node_id` 与 `exec_step` 对齐实际 Pass。
+- 定向检查覆盖 SG-01～04、SG-05 的 WAW 拓扑、SG-06。SG-02 保留 S4 对两个资源的读取。S3 与 S4 都写入终端外部资源，以保留五个存活节点。期望 `R_a [0,1]`、`R_b [1,4]`、`R_c [2,4]`，共两槽，节省 `2,097,152 B`。
+- `cargo test --locked -q -p me-gpu --lib graph` 退出 `0`，8 项通过、0 失败。`python -B scripts/check-arch.py` 退出 `0`，检查 23 个 crate，有 17 项既有文件尺寸软告警。
+- 待固定候选验证冻结帧的 SG-05 零 Pass／多 Pass 映射和截断回放不变性、真实 PBR 图以及 Editor／Player 捕获。跨层关联依赖各提交的 `submit_index` 与节点 ID，须随双端候选验证。验证操作见 [渲染图检视规格](designs/render-graph-inspection.md#5-实际-pbr-管线候选混合纯-2d-对照真值与双端可失败断言)。

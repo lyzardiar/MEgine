@@ -24,8 +24,10 @@ pub use draw_truncate::{DrawTruncateCursor, OrderedDrawInfo, OrderedDrawObserver
 pub use glyph_atlas::{GlyphAtlas, GlyphRegion};
 pub use lightmap_2d::{LIGHTMAP_2D_FORMAT, LIGHTMAP_2D_PASS, LightMap2D, LightMap2DEvent, LightMap2DEventKind, LightMap2DFrame, LightMap2DObserver, LightMap2DPassInfo, LightMap2DPoint, LightMap2DRenderer, LightMap2DShadow, LightMap2DSlice};
 pub use graph::{
-    CompiledGraph, GraphError, GraphResourceId, PassAccess, RenderGraph, RenderNode,
-    RenderPassContext, ResourceDesc, TransientTexturePool,
+    CompiledGraph, GraphCullReason, GraphDependencyEdge, GraphEdgeKind, GraphError, GraphInspection,
+    GraphNodeId, GraphNodeRecord, GraphNodeStatus, GraphResourceDescRecord, GraphResourceId, GraphResourceKind,
+    GraphResourceRecord, PassAccess, RenderGraph, RenderNode, RenderPassContext, ResourceDesc, SlotOccupantSpan,
+    TransientSlotRecord, TransientTexturePool, UnusedResourceReason,
 };
 pub use ordered_quad::{needs_srgb_encoding, OrderedPassTrace, OrderedPrimitive, OrderedPrimitivePass, OrderedQuad, OrderedQuadBuffer, OrderedQuadDraw, OrderedQuadPass, OrderedQuadRenderer, OrderedQuadSpace, OrderedQuadStats, OrderedQuadStreamPass, QuadBlend, QuadFilter};
 pub use projected_quad::{OrientedClip, ProjectedQuad, ProjectedTriangle};
