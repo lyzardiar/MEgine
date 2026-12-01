@@ -7,6 +7,8 @@ use me_physics::{FixedJoint2D, HingeJoint2D, JointKind2D, PhysicsEventKind, Phys
 use me_render::{Light2D, Light2DKind, SpriteRenderer};
 use me_script::{CanvasControlCommand, CanvasControlValue, CanvasValueChange, ScriptBodyMotion2D, ScriptCanvasState, ScriptFixedJoint2D, ScriptGameInput, ScriptHingeJoint2D, ScriptHostAdapter, ScriptImageFillPatch, ScriptImageFillState, ScriptRuntimeCommand};
 
+mod physics_3d;
+
 pub struct SceneScriptHost;
 
 #[cfg(test)]
@@ -209,6 +211,18 @@ impl ScriptHostAdapter for SceneScriptHost {
         })
     }
 
+    fn prepare_physics_3d(&self, world: &mut World) {
+        if world.contains_resource::<me_physics::PhysicsWorld3D>() { me_physics::sync_bodies_and_colliders_3d(world); }
+    }
+
+    fn raycast_3d(&self, world: &World, query: me_script::ScriptRayQuery3D) -> Option<me_script::ScriptRayHit3D> { physics_3d::raycast(world, query) }
+
+    fn get_collision_mask_3d(&self, world: &World, entity: Entity) -> Option<u32> { physics_3d::mask(world, entity) }
+
+    fn physics_events_3d(&self, world: &World, cursor: &mut me_script::ScriptPhysicsEventCursor3D) -> Vec<me_script::ScriptPhysicsEvent3D> {
+        physics_3d::events(world, cursor)
+    }
+
     fn trigger_enters_2d(&self, world: &World, cursor: &mut usize) -> Vec<(Entity, Entity)> {
         let Some(events) = world.get_resource::<PhysicsEvents2D>() else { return Vec::new(); };
         let start = (*cursor).min(events.triggers.len());
@@ -220,6 +234,7 @@ impl ScriptHostAdapter for SceneScriptHost {
         use ScriptRuntimeCommand::*;
         match command {
             CameraFollow(command) => crate::camera_follow_2d::apply_script_command(world, entity, command),
+            CollisionMask3D(mask) => physics_3d::set_mask(world, entity, mask),
             BodyVelocity2D(velocity) => {
                 if let Some(mut physics) = world.get_resource_mut::<PhysicsWorld2D>() { physics.set_body_velocity(entity, Vec2::from_array(velocity)); }
             }
