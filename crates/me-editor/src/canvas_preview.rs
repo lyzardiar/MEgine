@@ -50,6 +50,7 @@ struct SpriteCacheEntry {
     path: PathBuf,
     stamp: SpriteStamp,
     sprite: Option<LoadedSprite>,
+    world_normal_bound: bool,
     diagnostic: Option<SpriteAssetProblem>,
 }
 
@@ -94,7 +95,7 @@ impl CanvasPreview {
         self.prepare_asset_previews(state, paint, resources.renderer);
         let inspected = crate::inspector_particle_2d::inspected_sprite(state, app);
         state.particle_inspector.sprite_diagnostic = inspected.and_then(|reference| {
-            self.sync_sprite(state, resources.renderer, reference.clone());
+            self.sync_sprite(state, resources.renderer, reference.clone(), false);
             let issue = self.textures.get(&(reference.guid, reference.slice_id))?.get(&reference.path)?.diagnostic.clone()?;
             Some((reference, issue))
         });
@@ -129,11 +130,14 @@ impl CanvasPreview {
             state.tile_brush.pointer_left();
         }
         if !scenes.iter().flatten().any(|scene| scene.is_some()) { return; }
-        references.extend(app.world.query::<&UiImage>().iter(&app.world).map(|image| SpriteReference { guid: image.sprite_guid, path: image.sprite_path.clone(), slice_id: image.sprite_slice_id }));
         references.retain(|reference| !reference.is_empty());
         references.sort_unstable();
         references.dedup();
-        for reference in references { self.sync_sprite(state, resources.renderer, reference); }
+        for reference in references { self.sync_sprite(state, resources.renderer, reference, true); }
+        for image in app.world.query::<&UiImage>().iter(&app.world) {
+            let reference = SpriteReference { guid: image.sprite_guid, path: image.sprite_path.clone(), slice_id: image.sprite_slice_id };
+            if !reference.is_empty() { self.sync_sprite(state, resources.renderer, reference, false); }
+        }
         let playing_particles = if state.is_playing {
             ParticleDrawFrame2D::prepare(app.world.resource::<ExtractedParticles2D>(), resources.renderer, &mut self.assets,
                 &state.project_root, ParticleSpritePolicy::Editor, |_| true).expect("Editor particle assets use the missing Sprite fallback")
@@ -250,7 +254,7 @@ impl CanvasPreview {
         let catalog_stamp = modified(&SpriteAtlasCatalog::index_path(&state.project_root));
         let source_changed = self.textures.values().flat_map(HashMap::values).any(|entry| entry.stamp != sprite_stamp(&entry.path));
         let sprite_assets_changed = self.assets.as_ref().and_then(|assets| assets.as_ref().ok())
-            .is_some_and(|assets| assets.atlas_pages_changed() || assets.flipbook_sources_changed());
+            .is_some_and(|assets| assets.atlas_pages_changed() || assets.flipbook_sources_changed() || assets.normal_files_changed());
         if revision_changed || catalog_stamp != self.catalog_stamp || source_changed || sprite_assets_changed || atlas_inputs_changed || self.tiles.files_changed() {
             if state.tools.frame_dbg.session.is_some() { state.close_frame_debugger(Some("Render assets reloaded")); }
             self.asset_index_revision = state.asset_index_revision;
@@ -335,16 +339,26 @@ impl CanvasPreview {
         }
     }
 
-    fn sync_sprite(&mut self, state: &mut EditorState, renderer: &mut SceneRenderer, reference: SpriteReference) {
+    fn sync_sprite(&mut self, state: &mut EditorState, renderer: &mut SceneRenderer, reference: SpriteReference, world: bool) {
         let entries = self.textures.entry((reference.guid, reference.slice_id)).or_default();
-        if entries.contains_key(&reference.path) { return; }
+        if let Some(entry) = entries.get_mut(&reference.path) {
+            if world && !entry.world_normal_bound && let Some(sprite) = entry.sprite && let Some(Ok(assets)) = &mut self.assets {
+                assets.bind_world_normal(renderer, sprite.key);
+                entry.world_normal_bound = true;
+            }
+            return;
+        }
         let assets = self.assets.get_or_insert_with(|| SpriteAssets::open(&state.project_root));
         let path = assets.as_ref().ok().and_then(|assets| assets.source_path(&reference)).map(Path::to_path_buf)
             .unwrap_or_else(|| state.project_root.join(&reference.path));
         let missing_key = (reference.guid, reference.path.clone(), reference.slice_id);
         let mut sprite = None;
         let mut diagnostic = None;
-        match assets.as_mut().map_err(|error| error.clone()).and_then(|assets| assets.resolve_with_sampling(renderer, &reference)) {
+        match assets.as_mut().map_err(|error| error.clone()).and_then(|assets| {
+            let (loaded, sampling) = assets.resolve_with_sampling(renderer, &reference)?;
+            if world { assets.bind_world_normal(renderer, loaded.key); }
+            Ok((loaded, sampling))
+        }) {
             Ok((loaded, sampling)) => {
                 if let SpriteSampling::SourceFallback { reason, .. } = sampling {
                     diagnostic = Some(SpriteAssetProblem::SourceFallback(reason));
@@ -364,7 +378,7 @@ impl CanvasPreview {
             },
         }
         let stamp = sprite_stamp(&path);
-        entries.insert(reference.path, SpriteCacheEntry { path, stamp, sprite, diagnostic });
+        entries.insert(reference.path, SpriteCacheEntry { path, stamp, sprite, diagnostic, world_normal_bound: world });
     }
 }
 

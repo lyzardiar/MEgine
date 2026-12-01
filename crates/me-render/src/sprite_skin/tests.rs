@@ -25,7 +25,7 @@ fn two_joint_arm_evaluates_all_six_vertices_in_bind_mid_and_bent_pose() {
     let mut world = World::new();
     let rig = Arc::new(ResolvedSpriteRig2D::new(arm_asset()).unwrap());
     let mut sprite = ExtractedSprite { entity: world.spawn_empty().id(), sort_key: (0, 0, 0, 0), sprite_guid: Some(rig.asset().mesh.source_sprite_guid),
-        sprite_path: String::new(), sprite_slice_id: 5, draw_mode: SpriteDrawMode::Simple, size: None, missing_texture: false, light_mode: LightMode2D::Lit,
+        sprite_path: String::new(), sprite_slice_id: 5, draw_mode: SpriteDrawMode::Simple, size: None, missing_texture: false, light_mode: LightMode2D::Lit, normal_scale: 1.0,
         model: Mat4::IDENTITY, color: [1.0; 4], flip_x: false, flip_y: false, skin: Some(ExtractedSpriteSkin2D { rig, pose: SpriteSkinPose2D::default() }) };
     let expected = [
         [[0.0, 0.5], [1.0, 0.5], [2.0, 0.5], [0.0, -0.5], [1.0, -0.5], [2.0, -0.5]],

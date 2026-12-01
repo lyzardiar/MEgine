@@ -19,7 +19,7 @@ fn fixture() -> Box<dyn FrozenCapture> {
     for (index, label) in ["shadow_csm_pass", "forward_pbr_pass", "canvas_overlay_2d"].into_iter().enumerate() {
         passes.push(Pass {
             submit: usize::from(index == 2), label: label.into(), graph: None, range: index..index+1,
-            attachments: [(index > 0).then(|| attachment("Color0")), (index < 2).then(|| attachment("Depth"))],
+            attachments: [(index > 0).then(|| attachment("Color0")), (index < 2).then(|| attachment("Depth")), None, None, None],
             gpu_ms: None, reads: vec![], writes: vec![],
         });
         events.push(Event { pass: index, kind: "DrawIndexed".into(), short_name: label.into(), stage: "pbr_opaque".into(),

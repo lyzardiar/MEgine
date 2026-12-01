@@ -7,10 +7,19 @@ pub(crate) struct LightMapTrace<'a> { pub(crate) debug: &'a mut dyn FrameDebug3d
 
 fn pass_info<'a>(info: &LightMap2DPassInfo<'a>) -> DebugPass<'a> {
     let size = info.color.texture().size();
+    let base = if info.directional_colors.is_some() { info.slice * 4 } else { info.slice };
+    let directional_load = match info.color_load {
+        wgpu::LoadOp::Clear(_) => wgpu::LoadOp::Clear(wgpu::Color::BLACK),
+        load => load,
+    };
+    let target = |name, view, layer, load| DebugAttachment { name, view, array_layer: Some(layer),
+        ops: wgpu::Operations { load, store: wgpu::StoreOp::Store } };
     DebugPass {
         label: LIGHTMAP_2D_PASS, graph: None,
-        color: Some(DebugAttachment { name: "lightmap_2d", view: info.color, array_layer: Some(info.slice),
-            ops: wgpu::Operations { load: info.color_load, store: wgpu::StoreOp::Store } }),
+        color: Some(target("lightmap_2d", info.color, base, info.color_load)),
+        directional_colors: info.directional_colors.map(|views| std::array::from_fn(|i| {
+            target(["E_B0", "E_B1", "E_B2"][i], views[i], base + i as u32 + 1, directional_load)
+        })),
         depth: None, sampled_lightmap: false,
         stencil: Some(DebugStencilAttachment { name: "lightmap_2d_stencil", size: [size.width, size.height],
             format: wgpu::TextureFormat::Depth24PlusStencil8, ops: wgpu::Operations { load: wgpu::LoadOp::Clear(0), store: wgpu::StoreOp::Discard } }),
@@ -29,7 +38,7 @@ impl LightMap2DObserver for LightMapTrace<'_> {
             let stencil = event.kind == LightMap2DEventKind::ShadowStencil;
             let additive = wgpu::BlendComponent { src_factor: wgpu::BlendFactor::One, dst_factor: wgpu::BlendFactor::One, operation: wgpu::BlendOperation::Add };
             let pipeline = DebugPipelineState { label: event.kind.label(), blend: (!stencil).then_some(wgpu::BlendState {
-                color: additive, alpha: additive,
+                color: additive, alpha: wgpu::BlendComponent { src_factor: wgpu::BlendFactor::Zero, dst_factor: wgpu::BlendFactor::One, operation: wgpu::BlendOperation::Add },
             }), depth_compare: None, depth_write: false, cull_mode: None,
                 topology: if stencil { wgpu::PrimitiveTopology::TriangleList } else { wgpu::PrimitiveTopology::TriangleStrip } };
             let kind = DebugEventKind::Draw { vertices: (event.vertices.start, event.vertices.end), instances: (event.instances.start, event.instances.end) };

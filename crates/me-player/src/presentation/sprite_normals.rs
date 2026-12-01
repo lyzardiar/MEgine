@@ -17,7 +17,7 @@ pub(super) fn add_tile_keys(keys: &mut BTreeSet<SpriteKey>, tiles: &TileAssets, 
 pub(super) fn preflight(renderer: &mut SceneRenderer, assets: &mut SpriteAssets, keys: BTreeSet<SpriteKey>) {
     let mut fallback_pages = BTreeSet::new();
     for key in keys {
-        if let Some((_, SpriteSampling::SourceFallback { path, atlas, reason })) = assets.resolve_normal(renderer, key)
+        if let Some(SpriteSampling::SourceFallback { path, atlas, reason }) = assets.bind_world_normal(renderer, key)
             && fallback_pages.insert((atlas.guid, atlas.page)) {
             tracing::info!(albedo_guid = %key.guid, slice_id = key.slice_id, %path, atlas = %atlas.guid, page = atlas.page, %reason,
                 "Sprite normal SourceFallback: resolved linear source texture");

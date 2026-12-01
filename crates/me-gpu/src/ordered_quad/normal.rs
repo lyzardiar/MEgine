@@ -5,7 +5,7 @@ use crate::lightmap_2d::MAX_DIRECTIONAL_SLICES;
 use crate::quad_batch::quad_uniform;
 use crate::{BindlessTextureTable, GpuDevice, LightMap2D};
 use bytemuck::{Pod, Zeroable};
-use me_base::Mat4;
+use me_base::{Mat4, Vec3};
 
 const ENABLED: u32 = 1 << 8;
 const FLIP_X: u32 = 1 << 9;
@@ -47,6 +47,15 @@ impl OrderedQuad {
 
     /// Whether this lit Sprite requests directional lighting from a resolved normal sample.
     pub fn has_active_normal(&self) -> bool { self.instance.material.normal_texture().is_some() }
+
+    /// Candidate geometry for choosing the world light field, before a light slice is assigned.
+    pub fn normal_world_bounds(&self, textures: &BindlessTextureTable) -> Option<(Vec3, [Vec3; 2])> {
+        let instance = &self.instance;
+        let material = &instance.material;
+        (material.texture().is_some_and(|slot| slot != 0) && material.color[3] > 0.0
+            && material.normal_params[1] & ENABLED != 0 && textures.is_linear_normal(material.normal_params[0] as u16))
+            .then(|| (instance.origin.into(), [instance.axis_x.into(), instance.axis_y.into()]))
+    }
 }
 
 impl QuadMaterial {

@@ -175,6 +175,13 @@ impl SpriteAssets {
         self.normals.files.iter().any(|(path, stamp)| file_stamp(path) != *stamp)
     }
 
+    /// Publish the normal used by world Sprite drawing, including removal on Flat fallback.
+    pub fn bind_world_normal(&mut self, renderer: &mut SceneRenderer, albedo: SpriteKey) -> Option<SpriteSampling> {
+        let resolved = self.resolve_normal(renderer, albedo);
+        renderer.bind_sprite_normal(albedo, resolved.as_ref().map(|(texture, _)| *texture));
+        resolved.map(|(_, sampling)| sampling)
+    }
+
     /// Resolve the normal for an albedo previously returned by this SpriteAssets instance.
     /// The region is relative to the albedo slice, with its own page UVs and integer texel base.
     pub fn resolve_normal(&mut self, renderer: &mut SceneRenderer, albedo: SpriteKey) -> Option<(SpriteTexture, SpriteSampling)> {
@@ -242,6 +249,17 @@ impl SpriteAssets {
         texture.zip(sampling)
     }
 
+}
+
+impl SceneRenderer {
+    pub(crate) fn bind_sprite_normal(&mut self, key: SpriteKey, texture: Option<SpriteTexture>) {
+        let key = (key.guid, key.slice_id);
+        let previous = match texture {
+            Some(texture) => self.frame_2d.sprite_normals.insert(key, texture),
+            None => self.frame_2d.sprite_normals.remove(&key),
+        };
+        if previous != texture { self.invalidate_frame_debug_resources(); }
+    }
 }
 
 fn load_normal_atlas(renderer: &mut SceneRenderer, atlas: &SpriteAtlasCatalog, resident: &mut ResidentTextures, pair: ResolvedSpriteNormal<'_>, status: &mut SpriteNormalStatus) -> Result<Option<SpriteTexture>, String> {

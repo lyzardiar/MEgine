@@ -77,6 +77,7 @@ pub struct DebugPass<'a> {
     pub label: &'a str,
     pub graph: Option<GraphNodeInfo<'a>>,
     pub color: Option<DebugAttachment<'a, wgpu::Color>>,
+    pub directional_colors: Option<[DebugAttachment<'a, wgpu::Color>; 3]>,
     pub depth: Option<DebugAttachment<'a, f32>>,
     pub stencil: Option<DebugStencilAttachment>,
     pub sampled_lightmap: bool,
@@ -91,7 +92,7 @@ impl<'a> DebugPass<'a> {
         depth_layer: Option<u32>,
     ) -> Self {
         Self {
-            label: desc.label.unwrap_or_default(), graph, stencil: None, sampled_lightmap: false,
+            label: desc.label.unwrap_or_default(), graph, stencil: None, sampled_lightmap: false, directional_colors: None,
             color: desc.color_attachments.first().and_then(|color| color.as_ref()).map(|color| DebugAttachment {
                 name: color_name, view: color.resolve_target.unwrap_or(color.view), array_layer: None, ops: color.ops,
             }),
