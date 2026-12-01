@@ -4197,3 +4197,32 @@ try {
 ```
 
 原生待测项为 DESK-01 真实鼠标按住 Shift 的 5% 连续吸附、松手撤销，DESK-02 拖动中 Alt+Tab 后值、脏标和历史的回滚，及三档实际窗口的 Inspector 视觉走查。风险集中于原生事件顺序、DPI 与关联 Prefab 的覆盖集联动。依据工作区接续大纲 `docs/designs/canvas-image-fill-round1.md` 和 [Inspector 和预览 UE](designs/canvas-image-fill-ue.md)。
+
+## Sprite 法线配对、线性图集与散图回退（原单 `task_16fea74a`，接续 `task_af1426a5`）
+
+从 `e18e325` 快进合入资产及解析提交 `459f90b → 90859e0 → 52439a2`，再接资产与 Cook／Player 提交 `2d26b0b → 696b9e0`，分别来自 `3726c75` 和 `aa59dfc`。固定代码候选 `696b9e08b5e00c03b8b31727482946ca749cf51c`，crate 内容与隔离候选 `aa59dfc` 一致。下属回执保留在 `108b3b7` 与 `df1e6f4`。
+
+- `crates/me-asset/src/{sprite_normal.rs,sprite_index.rs,meta.rs,sprite_atlas/}` 保持 schema 2 和现有 GUID。配对采用 GUID 优先，可按路径配对。图集派生法线切片并诊断矩形冲突，线性 `Rgba8Unorm` 页以 `[128,128,255,255]` 填底。纯 sRGB 图集的内容键、清单和像素保持兼容。
+- `crates/me-render/src/{sprite_assets.rs,sprite_normal_assets.rs}` 独立解析主图与法线。GPU 读回覆盖图集／散图四种组合、独立归一化 UV、边缘限幅与最近邻纹素原点。缺页、陈旧页或源矩形不匹配可转散图。改名、重导入及重烘焙后恢复正确采样。无有效法线时返回平面分支，诊断去重。
+- `crates/me-cli/src/{cook.rs,build_cmd.rs,export.rs,sprite_normals.rs,sprite_normals/}` 从既有构建和导出入口收集场景 Sprite、未来动画帧及 Tile／RuleTile 的法线依赖。原图和侧车随包。可选法线损坏时保留独立有效图集发布，必需主图保持严格校验。`crates/me-player/src/presentation/sprite_normals.rs` 在启动预检复用同一解析器。
+
+### 主工作区定向验证
+
+| 命令 | 退出码 | 实测 |
+| --- | --- | --- |
+| `cargo test --locked -q -p me-asset -p me-render -- normal` | `0` | 19 项通过。四种驻留组合的独立 UV、GPU 纹素误差 ≤1、配对异常与修复恢复。 |
+| `cargo test --locked -q -p me-asset -p me-render -- atlas --skip normal` | `0` | 8 项通过。既有图集发布、读取与回退。 |
+| `cargo test --locked -q -p me-cli --test sprite_normal` | `0` | 2 项通过。Windows／Web／Android 载荷，六类可选法线异常构建退出 0，缺失或损坏主图构建退出 1。 |
+| `cargo test --locked -q -p me-player --bin me-player presentation::tests::player_` | `0` | 3 项通过。世界 Sprite、未来动画帧、瓦片预检，缺页回退及主图拒绝。 |
+| `cargo test --locked -q -p me-cli --test particle_build` | `0` | 1 项通过。既有粒子载荷回归。 |
+| `cargo check --locked -p me-editor -p me-player --message-format=short` | `0` | 双端 Debug 类型检查通过。 |
+| `python -B scripts/check-arch.py`、`npm.cmd run check:asset-meta`、`git diff --check e18e325 HEAD` | 均为 `0` | 23 个 crate，17 个既有行数软告警，资产侧车和差异检查通过。 |
+
+合计 33 项通过、0 失败。[定向回执](../tmp/docs-artifacts/testing-batches/sprite-normal-assets/task_af1426a5/targeted.json) SHA-256 为 `ec1ec6188726dc865ce0ef7f41bd6119b4d77e4b4d8a8a1059519421adb45c34`。两个隔离工作树已回收，交付分支保留。
+
+### 运行接线交接（`task_ff502162`）
+
+- `SpriteAssetIndex::resolve_normal_pair(albedo: SpriteKey) -> Result<Option<ResolvedSpriteNormal<'_>>, SpriteNormalIssue>` 提供配对、线性资源及裁剪信息。
+- `SpriteAssets::resolve_normal(&mut SceneRenderer, albedo: SpriteKey) -> Option<(SpriteTexture, SpriteSampling)>` 提供独立纹理和驻留状态。使用法线自己的 UV 和最近邻原点。无有效法线时走平面分支，`normal_status(albedo)` 提供恢复和失效诊断。
+
+实现与定向检查随原资产前置交付。方向光场、Editor／Player 实际受光和 Release 四场景像素属于下游验收。Windows、Web 和 Android 已比较运行包载荷，目标环境原生运行留固定候选单。依据 [Sprite 法线系统规格](designs/sprite-normal-lighting-2d.md)。
