@@ -70,6 +70,7 @@ pub fn build_scene_pane(
     crate::physics_2d::draw(tree, vp, app, state, [w, vp_h]);
     crate::rect_tool::draw(tree, vp, app, state, [w, vp_h]);
     crate::physics_2d::joints_gizmo::draw(tree, vp, app, state, [w, vp_h]);
+    crate::camera_follow_gizmos::draw(tree, vp, app, state, [w, vp_h]);
     if !state.is_playing && state.tile_brush.mode().is_none() { crate::lighting_2d_gizmos::draw(tree, vp, app, state, [w, vp_h]); }
     crate::scene_skin2d_overlay::draw(tree, vp, app, state, [w, vp_h]);
     crate::canvas_nav_gizmos::draw(tree, vp, app, state, me_ui::UiRect { x: 0.0, y: 0.0, width: w, height: vp_h }, tools_h == 0.0);

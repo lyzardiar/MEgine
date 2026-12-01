@@ -71,6 +71,10 @@ mod lighting_panel;
 mod inspector_lighting_2d;
 mod lighting_2d_actions;
 mod lighting_2d_gizmos;
+mod camera_follow_gizmos;
+#[cfg(test)]
+mod camera_follow_editor_tests;
+mod inspector_camera_follow_2d;
 mod lighting_2d_geometry;
 mod lighting_2d_input;
 mod lighting_2d_panel;

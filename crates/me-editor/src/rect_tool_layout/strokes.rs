@@ -72,7 +72,7 @@ const STROKE: &str = "scene_view::layout_stroke";
 pub(crate) fn finalize_strokes(tree: &mut UiTree) {
     // Keep projected strokes at subpixel precision after Taffy rounds the dock layout.
     let strokes: Vec<_> = tree.iter().filter_map(|(id, node)| {
-        if !matches!(node.name.as_str(), STROKE | "scene_view::nav_stroke") && !node.name.starts_with("scene_view::skin_") && !node.name.starts_with("scene_view::fill_guide::") { return None; }
+        if !matches!(node.name.as_str(), STROKE | "scene_view::nav_stroke" | "scene_view::cam_follow_stroke") && !node.name.starts_with("scene_view::skin_") && !node.name.starts_with("scene_view::fill_guide::") { return None; }
         let bounds = tree.get(node.parent?)?.computed_rect;
         let [x, y] = node.style.absolute_pos?;
         Some((id, UiRect { x: bounds.x + x, y: bounds.y + y, width: node.style.width?, height: node.style.height? }))

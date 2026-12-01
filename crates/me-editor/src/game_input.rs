@@ -351,8 +351,13 @@ impl crate::NativeEditorRunner {
         if let Some(window) = &self.window {
             let request = self.app.world.resource::<CanvasRuntime>().nav_ime_request(&self.app.world);
             let cursor = [self.cursor_phys.0 as f32, self.cursor_phys.1 as f32];
-            let rule_tile_anchor = self.last_tree.as_ref().and_then(|tree| crate::rule_tile_ui::ime_anchor(tree, &self.editor_state));
-            self.editor_state.sync_game_text_window(window, &self.app, cursor, request, rule_tile_anchor);
+            let editor_anchor = self.last_tree.as_ref().and_then(|tree| {
+                if crate::inspector_camera_follow_2d::picker::is_open(&self.editor_state) {
+                    return crate::workspace::find_rect(tree, crate::inspector_camera_follow_2d::picker::SEARCH).map(|r| [r.x, r.y, r.width, r.height]);
+                }
+                crate::rule_tile_ui::ime_anchor(tree, &self.editor_state)
+            });
+            self.editor_state.sync_game_text_window(window, &self.app, cursor, request, editor_anchor);
         }
     }
 }

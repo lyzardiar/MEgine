@@ -74,6 +74,8 @@ pub mod lucide {
     pub const TRASH_2: char = '\u{e18d}';
     pub const COPY: char = '\u{e0a2}';
     pub const EYE: char = '\u{e0be}';
+    pub const EYE_OFF: char = '\u{e0bf}';
+    pub const PIN: char = '\u{e258}';
     pub const MUSIC: char = '\u{e125}';
     pub const SPARKLES: char = '\u{e416}';
     pub const TERMINAL: char = '\u{e184}';

@@ -130,6 +130,8 @@ pub struct EditorState {
     pub(crate) canvas_fields_folded: std::collections::HashSet<&'static str>,
     pub(crate) rect_tool: bool,
     pub(crate) scene_lighting_2d: bool,
+    pub(crate) camera_follow: crate::inspector_camera_follow_2d::State,
+    pub(crate) camera_follow_gizmo: crate::camera_follow_gizmos::State,
     pub(crate) lighting_gizmo: crate::lighting_2d_gizmos::State,
     pub(crate) lighting_slider: Option<(me_ecs::Entity, me_render::Light2D)>,
     pub(crate) lighting_number: Option<crate::lighting_2d_actions::NumberDrag>,
@@ -356,6 +358,8 @@ impl EditorState {
             canvas_fields_folded: Default::default(),
             rect_tool: false,
             scene_lighting_2d: true,
+            camera_follow: Default::default(),
+            camera_follow_gizmo: Default::default(),
             lighting_gizmo: Default::default(),
             lighting_slider: None,
             lighting_number: None,
@@ -576,6 +580,8 @@ impl EditorState {
         self.open_menu = OpenMenu::None;
         self.rule_tile.picker_anchor = None;
         self.script_ui.popup = None;
+        self.camera_follow.picker = None;
+        if self.focused_input == FocusedInput::CameraFollowTargetSearch { self.focused_input = FocusedInput::None; self.ime_preedit.clear(); }
         if self.focused_input == FocusedInput::ScriptMenuSearch { self.focused_input = FocusedInput::None; }
         if self.focused_input == FocusedInput::PhysicsBodySearch {
             self.focused_input = FocusedInput::None;

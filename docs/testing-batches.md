@@ -4204,3 +4204,11 @@ try {
 - `cargo test --locked -q -p me-scene --target-dir target camera_follow` 退出 `0`，8 项通过。覆盖单事务创建、挂载和拒绝非法绑定、稳定 ID、删除后一次撤销重连与重做、快照事务重绑、子树与 Prefab 复制、RON／二进制保存重开。显式 `Missing` 保持缺失。
 - `cargo test --locked -q -p me-scene --target-dir target --lib format:: -- --skip camera_follow` 退出 `0`，92 项通过。旧版解码保持原分发，MSCENE22 新冻结夹具由 `e18e325` 原始写入器生成。夹具验证透视及像素完美正交相机、Canvas 填充值、2D Sprite 骨骼和 3D 蒙皮读档及保存重开。固定夹具 `crates/me-scene/src/format/fixtures/camera_follow_v22.bin` 的 SHA-256 为 `f20c5b59ed40284aa695d115b2857c16a1358a7b8cd98e019cbea586f6cb4dcc`。
 - 待集成批次验证。Editor 与 Player 接通后按系统规格核对 CF-01～CF-06，并按编辑器规格核对 CF-UE-01～CF-UE-10。重点核对跨宿主读档、删除后运行时恢复、Play／Stop 快照和事务栈，以及无跟随组件相机的位姿与像素一致性。依据 [归档规格 §5.1](designs/camera-follow-2d.md#51-归档升版两遍解析删除重连与旧相机零回归) 和 [编辑器验收规格](designs/camera-follow-2d-ue.md)。
+
+## 2D 正交跟随相机编辑入口与 Scene 手柄（`subtask_97b80e66`，接续 `task_1f33e149`）
+
+- 基于 CAMERA_DATA `a0dc497`。`crates/me-editor/src/{canvas_menus.rs,menus.rs,context_menus.rs,inspector_2d_actions.rs}` 接通四处相机预设及顶栏／Inspector 挂载入口。预设原子创建并选中相机；挂载复用场景事务与宿主准入，组件菜单拦截移除被依赖的 Camera。
+- `crates/me-editor/src/inspector_camera_follow_2d.rs` 及同名子目录实现 200 px 控件布局、键盘焦点、IME 目标搜索、Hierarchy 拖放／定位及 `!Follow`。`camera_follow_gizmos.rs` 绘制 Scene 2D 的边界、有效视野、死区、目标偏移和锚点；`scene_2d_gizmo_input.rs` 共享 Camera Follow 与 Lighting 2D 的指针分发。拖拽预览留在编辑器状态，松手写一笔事务，Esc、失焦和进入 Play 取消预览。
+- `crates/me-editor/src/camera_follow_editor_tests.rs` 通过原生输入控制器和 UiTree 检查创建／挂载、合法目标拾取和拖放、自绑／子孙拒绝、删除一次 Undo 后按稳定 ID 重连、二进制保存重开、200 px 尺寸、数值草稿与显式对齐，以及三组 Scene 手柄、修饰键、取消和单笔提交。测试归档写入临时 `tmp/docs-artifacts/camera-follow-editor/`，随隔离构建产物清理。
+- 定向实测。 `cargo check --locked -p me-editor --message-format=short` 退出 `0`。`cargo test --locked -q -p me-editor camera_follow` 最终复跑退出 `0`，4 项通过。 `cargo test --locked -q -p me-editor lighting_2d` 退出 `0`，5 项通过、1 项忽略。 `python scripts/check-arch.py` 退出 `0`，检查 23 个 crate，17 项文件长度软告警。 `controls.rs` 955 行，分发器 88 行，Inspector 主文件 303 行，引导线文件 356 行。
+- 待集成批次验证。将本分支和运行时候选 `abc9edc` 合流后，核对双端 CF-01～CF-06、原生桌面 CF-UE-01～CF-UE-10、不同 DPI 的真实鼠标与 IME、Game／Player 画面隔离，以及精确的固定步轨迹、运行连续中心与像素网格读数、Stop 恢复和事务栈。当前 Scene 动态轨迹按包含固定步的渲染帧采样。依据 [编辑器规格 §§0–5](designs/camera-follow-2d-ue.md)。

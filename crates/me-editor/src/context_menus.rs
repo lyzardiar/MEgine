@@ -118,7 +118,7 @@ pub fn build_hierarchy_context_menu(app: &App, state: &EditorState) -> Vec<MenuE
         submenu("light", Some(ic::SUN), "Light", create_light_entries()),
         submenu("audio", Some(ic::MUSIC), "Audio", create_audio_entries()),
         submenu("anim", Some(ic::ACTIVITY), "Animation", vec![item("CreateTimelineDirectorBtn", Some(ic::HISTORY), "Timeline Director", "")]),
-        crate::canvas_menus::camera_menu(),
+        crate::canvas_menus::camera_menu(state.is_playing),
         MenuEntry::Separator,
         item_ex("SavePrefabBtn", Some(ic::PACKAGE), "Save As Prefab...", "", has_sel, false),
         item_ex("Win_Inspector", Some(ic::SETTINGS), "Properties...", "", has_sel, false),
@@ -152,9 +152,10 @@ pub fn build_project_context_menu(state: &EditorState) -> Vec<MenuEntry> {
     entries
 }
 
-pub fn build_component_context_menu(state: &EditorState) -> Vec<MenuEntry> {
+pub fn build_component_context_menu(state: &EditorState, app: &me_app::App) -> Vec<MenuEntry> {
     let kind = state.context_comp.unwrap_or(CompKind::Transform);
-    let can_remove = !matches!(kind, CompKind::Transform | CompKind::Material);
+    let reason = crate::inspector_camera_follow_2d::actions::camera_remove_reason(state, app, kind);
+    let can_remove = reason.is_empty() && !matches!(kind, CompKind::Transform | CompKind::Material);
     let can_copy = matches!(kind, CompKind::Transform | CompKind::MeshRenderer | CompKind::Material);
     let can_paste = match kind {
         CompKind::Transform => state.copied_transform.is_some(),
@@ -167,7 +168,7 @@ pub fn build_component_context_menu(state: &EditorState) -> Vec<MenuEntry> {
         item_ex("CompCtx_Copy", Some(ic::COPY), "Copy Component", "", can_copy, false),
         item_ex("CompCtx_Paste", Some(ic::CLIPBOARD), "Paste Component Values", "", can_paste, false),
         MenuEntry::Separator,
-        item_ex("CompCtx_Remove", Some(ic::TRASH_2), "Remove Component", "", can_remove, false),
+        item_ex("CompCtx_Remove", Some(ic::TRASH_2), "Remove Component", reason, can_remove, false),
         MenuEntry::Separator,
         item("CompCtx_ExpandAll", Some(ic::CHEVRON_DOWN), "Expand All Components", ""),
         item("CompCtx_CollapseAll", Some(ic::CHEVRON_RIGHT), "Collapse All Components", ""),

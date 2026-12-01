@@ -99,6 +99,7 @@ pub(crate) fn sprite_choices(state: &EditorState) -> Vec<(usize, u32, String)> {
 }
 
 pub(crate) fn handle_command(name: &str, state: &mut EditorState, app: &mut App) -> bool {
+    if crate::inspector_camera_follow_2d::actions::command(name, state, app) { return true; }
     if let Some(&id) = crate::inspector_2d::FOLDS.iter().find(|&&id| id == name) {
         if !state.canvas_fields_folded.remove(id) { state.canvas_fields_folded.insert(id); }
         return true;
@@ -403,6 +404,7 @@ pub(crate) fn pixel_camera_value(input: &str) -> Option<u32> {
 }
 
 pub(crate) fn commit_field(state: &mut EditorState, app: &mut App) {
+    if crate::inspector_camera_follow_2d::actions::finish_field(state, app).is_some() { return; }
     if fills::finish_draft(state, app, true) { return; }
     if crate::inspector_tilemap::commit_field(state, app) { return; }
     if crate::physics_2d::commit_field(state, app, true) { return; }
