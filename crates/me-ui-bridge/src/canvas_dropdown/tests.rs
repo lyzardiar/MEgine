@@ -57,7 +57,7 @@ fn dropdown_escapes_mask_skips_disabled_and_orders_confirmation() {
         assert!(!frame.window_to_local(host, target(730.0, 260.0)).unwrap().in_clip);
 
         let mut draws = Vec::new();
-        state.draw_popup(canvas, &world, |_, _, _| None, |draw| draws.push(draw));
+        state.draw_popup(&frame, canvas, &world, |_, _, _| None, |draw| draws.push(draw));
         let opened = state.opened().unwrap();
         let list_clip = opened.layout.viewport.top_down();
         assert_eq!(draws[0].rect, opened.layout.popup.top_down());
@@ -68,7 +68,10 @@ fn dropdown_escapes_mask_skips_disabled_and_orders_confirmation() {
         let label = draws.iter().find(|draw| matches!(draw.primitive, CanvasPrimitive::Text { text: "Staff (Locked)", .. })).unwrap();
         assert_eq!(label.color, DISABLED_TEXT);
         let [x, y, w, h] = [draws[0].rect.x, draws[0].rect.y, draws[0].rect.width, draws[0].rect.height];
-        assert!(project_popup_quad(frame.root(canvas).unwrap(), OrderedQuad::solid([x, y, w, h], BORDER, 6.0, Some([x, y, w, h]))).is_some());
+        let mut projected = false;
+        let root = frame.root(canvas).unwrap();
+        project_popup_quad(root, OrderedQuad::solid([x, y, w, h], BORDER, 6.0, Some([x, y, w, h])), None, &[popup_root_clip(root)], |_| projected = true);
+        assert!(projected);
         drop(draws);
 
         let disabled = click(&mut state, &frame, &mut world, target(730.0, 228.0));
@@ -128,7 +131,7 @@ fn dropdown_flips_scrolls_and_keeps_key_selection_on_screen() {
     assert_eq!(wheel(&mut state, &frame, &world, [730.0, 572.0], -10.0).events, [status(192.0)]);
     assert_eq!(state.opened().unwrap().layout.visible_items(192.0), 6..10);
     let mut track_parts = 0;
-    state.draw_popup(canvas, &world, |_, _, _| None, |draw| {
+    state.draw_popup(&frame, canvas, &world, |_, _, _| None, |draw| {
         if draw.clip == layout.scrollbar.unwrap().top_down() {
             assert!(matches!(draw.primitive, CanvasPrimitive::Solid { corner_radius: 0.0 }));
             track_parts += 1;
@@ -269,7 +272,7 @@ fn dropdown_caption_and_arrow_are_non_destructive_and_empty_consumes_confirm() {
     assert_eq!(visuals[&arrow].arrow, Some("▲"));
     assert_eq!(visuals[&host].tint, Some(world.get::<UiDropdown>(host).unwrap().pressed_color));
     let mut slice = None;
-    state.draw_popup(canvas, &world, |_, path, id| { assert_eq!(path, "icons.png"); slice = Some(id); None }, |_| {});
+    state.draw_popup(&frame, canvas, &world, |_, path, id| { assert_eq!(path, "icons.png"); slice = Some(id); None }, |_| {});
     assert_eq!(slice, Some(42));
     assert_eq!(world.get::<UiText>(caption).unwrap().text, "authored");
     assert_eq!(world.get::<UiImage>(image).unwrap().sprite_path, "authored.png");
@@ -312,8 +315,9 @@ fn dropdown_geometry_clamps_narrow_and_short_roots_and_clips_partial_rows() {
 }
 
 #[test]
-fn dropdown_draw_and_hit_use_the_same_plane_in_all_render_modes() {
+fn dropdown_image_fill_draw_and_hit_use_the_same_plane_in_all_render_modes() {
     use me_app::{App, CorePlugin};
+    use me_base::{ImageFillConfig, ImageFillMethod};
     use me_render::{ExtractedScene, RenderPlugin};
     use me_scene::{CanvasRenderMode, load_scene_ron, restore_scene_snapshot};
     use std::path::Path;
@@ -327,8 +331,14 @@ fn dropdown_draw_and_hit_use_the_same_plane_in_all_render_modes() {
         let host = entities[&id];
         let viewport = CanvasViewport::from_target(1280, 720, 1.0);
         let view = CanvasView::from_extracted(2, viewport, app.world.resource::<ExtractedScene>(), 4096);
+        let caption = app.world.spawn((ParentEntity(host), UiImage {
+            draw_mode: SpriteDrawMode::Filled, preserve_aspect: true,
+            fill: ImageFillConfig { method: ImageFillMethod::Radial90, origin: 1, amount: 0.5, clockwise: true }, ..Default::default()
+        })).id();
         app.world.entity_mut(host).insert(UiDropdown {
-            options: vec![DropdownOption::default(), DropdownOption::default()], ..Default::default()
+            caption_image: Binding::bind(caption),
+            options: vec![DropdownOption::default(), DropdownOption { sprite_path: "icons.png".into(), sprite_slice_id: 42, ..Default::default() }],
+            ..Default::default()
         });
         let frame = layout_frame(&mut app.world, view);
         let mut state = CanvasDropdown::default();
@@ -343,7 +353,26 @@ fn dropdown_draw_and_hit_use_the_same_plane_in_all_render_modes() {
         let rect = row.top_down();
         let list = opened.layout.viewport.top_down();
         let quad = OrderedQuad::solid([rect.x, rect.y, rect.width, rect.height], HIGHLIGHT, 0.0, Some([list.x, list.y, list.width, list.height]));
-        assert!(project_popup_quad(root, quad).is_some(), "{mode:?}");
+        let mut projected = false;
+        project_popup_quad(root, quad, None, &[popup_root_clip(root)], |_| projected = true);
+        assert!(projected, "{mode:?}");
+        let mut icons = 0;
+        state.draw_popup(&frame, root.entity, &app.world, |_, path, id| {
+            assert_eq!((path, id), ("icons.png", 42));
+            None
+        }, |draw| {
+            if draw.sprite_slice_id != 42 { return; }
+            assert!(matches!(draw.primitive, CanvasPrimitive::MissingSprite));
+            let r = draw.rect;
+            let clip = draw.clip;
+            let quad = OrderedQuad::missing_sprite([r.x, r.y, r.width, r.height], Some([clip.x, clip.y, clip.width, clip.height]));
+            let sectors = draw.sectors.as_ref().unwrap();
+            assert_eq!(sectors.iter().next().unwrap().as_slice(), [Vec2::ZERO, Vec2::X, Vec2::ONE]);
+            project_popup_quad(root, quad, Some(sectors), &[popup_root_clip(root)], |_| icons += 1);
+        });
+        assert_eq!(icons, 1, "{mode:?}");
+        app.world.get_mut::<UiImage>(caption).unwrap().fill.amount = 0.0;
+        state.draw_popup(&frame, root.entity, &app.world, |_, _, _| None, |draw| assert_eq!(draw.sprite_slice_id, 0));
         let selected = click(&mut state, &frame, &mut app.world, position);
         assert_eq!(selected.events, [DropdownEvent::ValueChanged { entity: host, value: 1 }, DropdownEvent::Closed { entity: host }], "{mode:?}");
     }

@@ -253,7 +253,7 @@ fn sprite_local_bounds([w, h]: [f32; 2], [px, py]: [f32; 2]) -> [Vec2; 2] {
 }
 
 fn sprite_size(natural: [f32; 2], mode: SpriteDrawMode, size: Option<[f32; 2]>) -> [f32; 2] {
-    size.filter(|size| mode != SpriteDrawMode::Simple && size.iter().all(|v| v.is_finite() && *v >= 0.0)).unwrap_or(natural)
+    size.filter(|size| matches!(mode, SpriteDrawMode::Sliced | SpriteDrawMode::Tiled) && size.iter().all(|v| v.is_finite() && *v >= 0.0)).unwrap_or(natural)
 }
 
 /// Reports the first property that prevents a Sprite from snapping to the active camera grid.
@@ -283,7 +283,7 @@ fn sprite_axes(model: Mat4, mut origin: Vec3, texture: Option<SpriteTexture>, pi
 
 fn append_sprite_quads(sprite: &ExtractedSprite, texture: Option<SpriteTexture>, quads: &mut Vec<OrderedQuad>, pixel_grid: Option<PixelGrid2D>) -> Option<(Vec3, [Vec3; 2])> {
     let warn = |issue| warn_sprite_geometry(sprite.sprite_guid, &sprite.sprite_path, sprite.sprite_slice_id, issue);
-    let mode = sprite.draw_mode;
+    let mode = if sprite.draw_mode == SpriteDrawMode::Filled { SpriteDrawMode::Simple } else { sprite.draw_mode };
     if mode != SpriteDrawMode::Simple && sprite.size.is_some_and(|size| size.into_iter().any(|v| !v.is_finite() || v < 0.0)) {
         warn(SpriteGeometryIssue::InvalidSize);
     }
