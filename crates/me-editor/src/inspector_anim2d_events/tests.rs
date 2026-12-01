@@ -129,6 +129,8 @@ fn anim2d_event_inspector_binding_transaction_delete_undo_and_narrow_hit() {
     assert_eq!(receiver_status(&state, &app, owner, &event(3, "receive")).kind, ReceiverKind::Ready);
     assert!(open_binding_picker(&mut state, &app, owner, 3, "Btn_Tl2dEventBindSlot"));
     assert!(tl::pick_entries(&state, &app, "Btn_Tl2dEventBindSlot").is_some());
+    assert!(open_binding_picker(&mut state, &app, owner, 5, "Btn_Tl2dEventRebindSlot"));
+    assert!(tl::pick_entries(&state, &app, "Btn_Tl2dEventRebindSlot").is_some());
     state.select_entity(Some(target), &app);
     state.delete_selected(&mut app);
     assert_eq!(receiver_status(&state, &app, owner, &event(5, "receive")).kind, ReceiverKind::TargetMissing(stable_id));
@@ -223,9 +225,10 @@ fn anim2d_event_inspector_clip_diagnostic_and_animator_state_transition() {
     app.world.entity_mut(owner).insert(controller);
     state.animator2d.active = None::<ControllerRef>;
     state.tools.anim_selected = AnimatorSelection::State(0);
+    state.anim2d.legacy = true;
     assert!(handle_unity_command("Btn_AnimStateClipEvent_0", &mut state, &mut app, None));
     assert_eq!(state.anim2d.cursor, 15);
-    assert!(state.anim2d.read_only && state.anim2d.preview.is_none());
+    assert!(state.anim2d.read_only && !state.anim2d.legacy && state.anim2d.preview.is_none());
     assert!(matches!(app.world.get::<AnimationPlayer2D>(owner).unwrap().driver, AnimationDriver2D::Timeline(_)));
     assert_eq!(app.world.resource::<TransactionLog>().undo_len(), 0);
 }

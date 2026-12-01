@@ -83,7 +83,7 @@ pub(crate) fn pick_entries(state: &EditorState, app: &App, anchor: &str) -> Opti
             crate::canvas_preview::asset_meta(&asset.path).filter(|meta| meta.importer == ImporterKind::Sprite)?;
             Some(item(format!("Anim2dSpriteSource_{i}"), None, &asset.name, ""))
         }).collect(),
-        _ if binding_anchor(anchor) => {
+        _ if binding_anchor(anchor) || event_binding_slot(state, anchor).is_some() => {
             let slot = pick_slot(state, app, anchor)?;
             let mut rows: Vec<_> = app.world.iter_entities().filter_map(|entity| {
                 let name = entity.get::<me_scene::SceneName>()?;
@@ -108,8 +108,12 @@ fn binding_anchor(anchor: &str) -> bool {
         || ["Slot_Anim2dBind_", "Btn_Anim2dEventBind_", "Btn_Tl2dRebindSlot_", "Btn_Tl2dPickUnbound_", "Btn_Tl2dRebindChild_"].iter().any(|prefix| anchor.starts_with(prefix))
 }
 
+fn event_binding_slot(state: &EditorState, anchor: &str) -> Option<u32> {
+    state.script_ui.event_binding_slot.filter(|_| state.open_menu == OpenMenu::CanvasPicker && state.canvas_picker.as_deref() == Some(anchor))
+}
+
 fn pick_slot(state: &EditorState, app: &App, anchor: &str) -> Option<u32> {
-    if anchor == "Btn_Tl2dEventBindSlot" { return state.script_ui.event_binding_slot; }
+    if let Some(slot) = event_binding_slot(state, anchor) { return Some(slot); }
     if anchor == "Btn_Anim2dAddSlot" {
         let player = app.world.get::<AnimationPlayer2D>(state.anim2d.picker_owner?)?;
         return (1..).find(|slot| !player.bindings().contains_key(slot));

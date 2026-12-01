@@ -245,6 +245,7 @@ fn animator_jump(name: &str, state: &mut EditorState, app: &App) -> bool {
     let reference = super::controller(state, app).and_then(|ctrl| ctrl.states.get(selected)).and_then(|node| node.motion_2d.clone());
     let Some(reference) = reference else { return true; };
     let Some(tick) = clip(state, &reference).and_then(|clip| clip.events.get(index).map(|event| event.tick)) else { return true; };
+    state.anim2d.legacy = false;
     tl::activate(state, None, Some(reference), true);
     state.anim2d.seek(tick);
     state.open_dock_panel("timeline", "Timeline", &["project", "console"]);
