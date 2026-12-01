@@ -4472,3 +4472,10 @@ CIFU-01 归因：`git diff --numstat af8b921 76af5b2 -- <五个高水位文件>`
 - `crates/me-asset/src/{meta,audio_index,server}.rs` 与 `crates/me-asset/src/cooker/audio{.rs,/}` 接入版本 2 侧车、音频准入、三种驻留载荷、MECOOK02 和按 GUID 挂载。开发及短音频发布包使用 `Library/Cache/audio-index/<guid>.key` 指向内容分片，长流发布包使用 `Library/AudioStreams/<guid>.mcook`。双端可将返回的 `header`、`path` 和 `payload_offset` 传给 `AudioFileClip::new`。载荷保留原始 Ogg 字节，页长、包长和起始头范围与 `cd22abe` 播放器限额对齐。
 - 本次执行 `cargo test --locked --offline -q -p me-asset --lib cooker::audio::tests -- --nocapture`，10 项通过、0 失败。AI-01～11 覆盖四种 WAV、单流 Vorbis、非法输入零产物、首次默认、GUID 和侧车逐字节保留、混缩、偏移 44 对齐与 GUID 挂载。原创 64 秒 Ogg 的 3,072,000 帧生成 64 个定位项，峰值为 -2.7845 dBFS。挂载读取 1,668 字节信封与音频头，读取载荷为 0 字节，载荷大小为 214,812 字节。本地回执位于 `tmp/docs-artifacts/testing-batches/audio-asset-subtask-3fdf553e/receipt.ron`。
 - 待 `task_9665605b` 接通 CLI、Editor 和 Player，随后按固定候选批次验证实际分块播放、场景切换释放句柄、Windows 发布目录和 AUD-01～12。单包定向结果覆盖资产层。
+
+## WAV／OGG 场景作者归档与换场清理（`subtask_4fa0a9fe`）
+
+- 范围为 `crates/me-scene` 的音频作者镜像、归档、事务和快照。基线 `746624d` 写 `MSCENE24`，本单冻结原布局并写 `MSCENE25`。联合合入时核对实际主线的 schema `N`，保留所有已发布读档映射，冻结当时的 `N` 布局后用 `N+1` 写入音频字段；历史音频 RON 夹具需标记最终音频版本。
+- 单包指令为 `cargo check --locked -p me-scene --message-format=short` 与 `cargo test --locked -q -p me-scene audio_scene_authoring_and_restore_contract -- --nocapture`。覆盖 MSCENE22 Canvas、MSCENE23 粒子、MSCENE24 相机旧档，RON／二进制的作者值与缺失 GUID 保留，撤销重做、Stop 快照、离屏换场同调用栈释放旧语音和文件句柄。需在音频导入及 `cd22abe` 接入后执行。Editor／Player 保存入口、Play 会话与实际平台导入矩阵由集成批次对账。
+
+- 本单离屏验证中，检查和定向测试均退出 `0`，1 通过、0 失败。真实 `cd22abe` 运行时与导入候选在验证树合跑，导入候选需 OGG 校验 trait 导入和可变切片重借用。切场景前后语音／流槽／文件句柄为 `3/2/2 → 0/0/0`，调用返回后立即删除了实际流文件。[单包回执](../tmp/docs-artifacts/testing-batches/audio-streaming/subtask_4fa0a9fe/me-scene-audio-test.log)

@@ -5,6 +5,8 @@
 
 #[path = "canvas_transaction.rs"]
 mod canvas_transaction;
+#[path = "audio_transaction.rs"]
+mod audio_transaction;
 #[path = "particle_2d_transaction.rs"]
 mod particle_2d_transaction;
 pub use particle_2d_transaction::ParticleEdit;
@@ -184,6 +186,8 @@ pub enum SceneOp {
     SetSpriteLightMode { entity_bits: u64, light_mode: LightMode2D },
     /// Author binding only. Renderer repairs can share the same batch via CanvasComponentEdit::Sprite.
     SetSpriteSkin2D { entity_bits: u64, value: Option<SerializedSpriteSkin2D> },
+    SetAudioSource { entity_bits: u64, value: Option<crate::SerializedAudioSource> },
+    SetAudioListener { entity_bits: u64, present: bool },
     SetPhysicsSettings2D(PhysicsSettings2D),
     /// With no target Grid, create a default Grid and its first layer in one undo step.
     #[serde(skip)]
@@ -226,6 +230,8 @@ enum InverseOp {
     RestoreLightingComponent(Entity, Box<LightingComponentBefore>),
     RestoreSpriteLightMode(Entity, LightMode2D),
     RestoreSpriteSkin2D(Entity, Option<SerializedSpriteSkin2D>),
+    RestoreAudioSource(Entity, Option<crate::SerializedAudioSource>),
+    RestoreAudioListener(Entity, bool),
     DespawnSpawned(Entity),
     RespawnRemoved(Box<RemovedEntity>),
     RestoreName(Entity, String),
@@ -400,6 +406,10 @@ impl TransactionLog {
                 | SceneOp::SetSpriteLightMode { .. } => {
                     mutations += 1;
                     if let Err(err) = lighting.check(world, LightingOp::from_scene_op(op)) { errors.push(err.to_string()); }
+                }
+                SceneOp::SetAudioSource { entity_bits, .. } | SceneOp::SetAudioListener { entity_bits, .. } => {
+                    mutations += 1;
+                    if let Err(err) = audio_transaction::target(world, *entity_bits) { errors.push(err.to_string()); }
                 }
                 SceneOp::SetSpriteSkin2D { entity_bits, .. } => {
                     mutations += 1;
@@ -668,6 +678,8 @@ fn apply_single_op(
         | SceneOp::AddShadowCaster2D { .. } | SceneOp::UpdateShadowCaster2D { .. } | SceneOp::RemoveShadowCaster2D { .. }
         | SceneOp::SetSpriteLightMode { .. } => LightingOp::from_scene_op(op).apply(world),
         SceneOp::SetSpriteSkin2D { entity_bits, value } => sprite_skin_2d_transaction::apply(world, *entity_bits, value.as_ref()),
+        SceneOp::SetAudioSource { entity_bits, value } => audio_transaction::apply_source(world, *entity_bits, value.as_ref()),
+        SceneOp::SetAudioListener { entity_bits, present } => audio_transaction::apply_listener(world, *entity_bits, *present),
         SceneOp::SetPhysicsSettings2D(settings) => canvas_transaction::apply_physics_settings_2d(world, *settings),
         SceneOp::SetScripts { entity_bits, before, after } => script_transaction::apply(world, *entity_bits, before, after),
         SceneOp::SpawnGltfModel { name, mesh, skin, parent, triangle_count } => {
@@ -887,6 +899,8 @@ fn apply_inverse_op(world: &mut World, inv: InverseOp, rollback: bool) -> Option
         InverseOp::RestoreSpriteLightMode(entity, light_mode) => {
             if let Some(mut sprite) = world.get_mut::<SpriteRenderer>(entity) { sprite.light_mode = light_mode; }
         }
+        InverseOp::RestoreAudioSource(entity, value) => audio_transaction::restore_source(world, entity, value.as_ref()),
+        InverseOp::RestoreAudioListener(entity, present) => audio_transaction::restore_listener(world, entity, present),
         InverseOp::RestoreSpriteSkin2D(entity, value) => sprite_skin_2d_transaction::restore(world, entity, value.as_ref()),
         InverseOp::RestorePhysicsSettings2D(settings) => set_physics_settings_2d(world, settings),
         InverseOp::RestoreControlBinding(entity, slot, binding) => slot.set(world, entity, binding),
