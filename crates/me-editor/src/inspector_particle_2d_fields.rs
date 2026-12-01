@@ -1,12 +1,47 @@
 //! Text drafts for atomic scalar, range, axis, burst and color edits.
 
-use super::{Curve, Issue, settings};
+use super::{Curve, Issue, flipbook_actions::{CYCLES, EDIT_MODE, FPS, START}, settings};
 use crate::state::{EditorState, FocusPanel, FocusedInput};
 use me_app::App;
-use me_vfx::{ParticleSeed, ParticleShape, ParticleSystem2D};
+use me_vfx::{FlipbookStartPhase2D as Phase, ParticleFlipbookMode2D as Mode, ParticleSeed, ParticleShape, ParticleSystem2D};
 use std::collections::BTreeMap;
 
 pub(super) const PREFIX: &str = "Particle2DField_";
+
+pub(super) struct NumericScrub { x: f32, initial: f32, min: f32, max: f32, moved: bool }
+
+pub(super) fn begin_scrub(state: &mut EditorState, app: &mut App, id: &str, x: f32) -> bool {
+    let Some(field) = id.strip_prefix(PREFIX).filter(|f| matches!(*f, CYCLES | FPS | START)) else { return false; };
+    let Some(value) = settings(state, app).filter(|_| super::editable(state, app)) else { return false; };
+    let (initial, min, max) = match (field, value.flipbook.mode, value.flipbook.start_phase) {
+        (CYCLES, Mode::OverLifetime { cycles }, _) => (cycles as f32, 1.0, me_vfx::MAX_PARTICLE_FLIPBOOK_CYCLES as f32),
+        (FPS, Mode::FixedFps { fps }, _) => (fps, 0.01, me_vfx::MAX_PARTICLE_FLIPBOOK_FPS),
+        (START, _, Phase::FixedFrame(i)) => (i as f32, 0.0, value.flipbook.frames.len().saturating_sub(1).min(me_vfx::MAX_PARTICLE_FLIPBOOK_FRAMES - 1) as f32),
+        _ => return false,
+    };
+    if !same_group(state, id) { crate::keyboard::finish_text_focus(state, app); }
+    begin(field, state, app);
+    state.particle_inspector.focus = Some(id.into());
+    state.particle_inspector.flipbook.scrub = Some(NumericScrub { x, initial, min, max, moved: false });
+    true
+}
+
+pub(super) fn move_scrub(state: &mut EditorState, x: f32) -> bool {
+    let Some(scrub) = &mut state.particle_inspector.flipbook.scrub else { return false; };
+    let delta = x - scrub.x;
+    scrub.moved |= delta.abs() >= 3.0;
+    if scrub.moved {
+        let value = if delta.abs() < 0.5 { scrub.initial } else { (scrub.initial + (delta / 4.0).round()).clamp(scrub.min, scrub.max) };
+        state.numeric_draft = value.to_string();
+    }
+    true
+}
+
+pub(super) fn end_scrub(state: &mut EditorState, app: &mut App, cancelled: bool) -> bool {
+    let Some(scrub) = state.particle_inspector.flipbook.scrub.take() else { return false; };
+    if cancelled { cancel(state); } else if scrub.moved { finish(state, app, false); }
+    true
+}
 
 #[derive(Default)]
 pub(super) struct Draft {
@@ -80,7 +115,8 @@ pub(crate) fn finish(state: &mut EditorState, app: &mut App, enter: bool) -> boo
         } else { Ok(()) }
     } else if let Some(mut candidate) = settings(state, app).cloned() {
         let result = values.iter().try_for_each(|(field, value)| assign(&mut candidate, field, value));
-        result.and_then(|()| super::apply_fields(state, app, candidate, "Edit Particle Parameters"))
+        let label = if field.starts_with("flipbook.") { EDIT_MODE } else { "Edit Particle Parameters" };
+        result.and_then(|()| super::apply_fields(state, app, candidate, label))
     } else { Ok(()) };
     match result {
         Ok(()) => cancel(state),
@@ -123,6 +159,9 @@ fn indexed(field: &str) -> Option<(&str, usize, &str)> {
 fn read(value: &ParticleSystem2D, field: &str) -> Option<String> {
     let format = |v: f32| v.to_string();
     Some(match field {
+        CYCLES => if let Mode::OverLifetime { cycles } = value.flipbook.mode { cycles.to_string() } else { return None; },
+        FPS => if let Mode::FixedFps { fps } = value.flipbook.mode { fps.to_string() } else { return None; },
+        START => if let Phase::FixedFrame(index) = value.flipbook.start_phase { index.to_string() } else { return None; },
         "duration" => value.duration.to_string(),
         "rate_per_second" => value.rate_per_second.to_string(),
         "max_particles" => value.max_particles.to_string(),
@@ -154,6 +193,9 @@ fn assign(value: &mut ParticleSystem2D, field: &str, raw: &str) -> Result<(), Is
     let double = || parse_f64(field, raw);
     let unsigned = || parse::<u32>(field, raw, "enter an integer from 0 to 4294967295");
     match field {
+        CYCLES if matches!(value.flipbook.mode, Mode::OverLifetime { .. }) => value.flipbook.mode = Mode::OverLifetime { cycles: unsigned()? },
+        FPS if matches!(value.flipbook.mode, Mode::FixedFps { .. }) => value.flipbook.mode = Mode::FixedFps { fps: float()? },
+        START if matches!(value.flipbook.start_phase, Phase::FixedFrame(_)) => value.flipbook.start_phase = Phase::FixedFrame(unsigned()?),
         "duration" => value.duration = double()?,
         "rate_per_second" => value.rate_per_second = double()?,
         "max_particles" => value.max_particles = parse(field, raw, "enter an integer from 1 to 16384")?,

@@ -45,7 +45,7 @@ impl EditorInputController {
     pub(crate) fn cancel_sprite_asset_drag(&mut self, state: &mut EditorState) -> bool {
         if !matches!(self.active_drag, Some(ActiveDrag::SpriteAsset { .. })) { return false; }
         self.active_drag = None;
-        state.sprite_drop_hint = false;
+        crate::inspector_particle_2d::flipbook_actions::cancel_drag(state);
         true
     }
 

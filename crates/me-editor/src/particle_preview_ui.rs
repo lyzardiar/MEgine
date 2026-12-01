@@ -28,6 +28,8 @@ struct Layout {
     diagnostics: Vec<String>,
     counts: Vec<String>,
     details: Vec<String>,
+    frames: Vec<String>,
+    frame_color: [f32; 4],
 }
 
 fn wrap(text: &str, width: f32) -> Vec<String> {
@@ -57,7 +59,8 @@ fn wrap(text: &str, width: f32) -> Vec<String> {
 }
 
 impl Layout {
-    fn new(preview: &ParticlePreview, scene_width: f32, available_height: f32) -> Option<Self> {
+    fn new(state: &EditorState, scene_width: f32, available_height: f32) -> Option<Self> {
+        let preview = &state.particle_preview;
         let target = preview.target.as_ref()?;
         let density = Density::at(scene_width);
         let width = match density {
@@ -67,7 +70,7 @@ impl Layout {
         };
         let inner = (width - 2.0 * MARGIN).max(1.0);
         let frame = preview.frame();
-        let state = match preview.playback() {
+        let playback = match preview.playback() {
             Playback::Ready if target.error.is_some() => format!("Unavailable · F{frame}"),
             Playback::Ready => format!("Ready · F{frame}"),
             Playback::Playing => format!("Playing · F{frame}"),
@@ -77,7 +80,7 @@ impl Layout {
             Playback::Suspended => "Scene Preview suspended · Use main toolbar".into(),
         };
         let ms = frame as f64 * target.dt * 1000.0;
-        let status = wrap(&format!("{state} · {ms:.1} ms"), inner);
+        let status = wrap(&format!("{playback} · {ms:.1} ms"), inner);
         let issue = target.error.as_deref().map(str::to_owned).or_else(|| preview.feedback.map(str::to_owned))
             .or_else(|| preview.completed.as_ref().and_then(|completed| scene::diagnostic(&completed.simulation)).map(ToString::to_string));
         let diagnostics = issue.as_ref().map_or_else(Vec::new, |issue| wrap(&format!("!  {issue}"), inner));
@@ -89,23 +92,41 @@ impl Layout {
         let details = if preview.input.details_open {
             wrap(&format!("Requested {} · Spawned {} · Expired {}", stats.requested, stats.spawned, stats.expired), inner)
         } else { Vec::new() };
-        let lines = status.len() + diagnostics.len() + counts.len() + details.len();
+        let mut frame_color = pk::TEXT;
+        let frames = if preview.input.details_open && target.config.flipbook.is_active() {
+            let [label, values] = frame_readout(state, preview, target, &mut frame_color);
+            wrap(&format!("Frames ({label}): [{values}]"), inner)
+        } else { Vec::new() };
+        let lines = status.len() + diagnostics.len() + counts.len() + details.len() + frames.len();
         let height = 2.0 * MARGIN + 3.0 * ROW + lines as f32 * LINE + (2 + lines) as f32 * GAP;
         let docked = density == Density::Docked || height + 2.0 * MARGIN + 64.0 > available_height;
-        Some(Self { density, width, height, docked, status, diagnostics, counts, details })
+        Some(Self { density, width, height, docked, status, diagnostics, counts, details, frames, frame_color })
     }
+}
+
+fn frame_readout(state: &EditorState, preview: &ParticlePreview, target: &super::Target, color: &mut [f32; 4]) -> [String; 2] {
+    let order = if target.config.sort_mode == me_vfx::ParticleSortMode::OldestFirst { "Oldest→Youngest" } else { "Youngest→Oldest" };
+    let quads = if state.hidden_entities.contains(&target.entity.to_bits()) { &[] } else { preview.quads() };
+    let mut values = Vec::new();
+    for k in quads.iter().take(16).filter_map(|quad| quad.frame_index) {
+        let frame = &target.config.flipbook.frames[k as usize];
+        values.push(if frame.is_empty() { format!("{k}(S)") } else if crate::inspector_particle_2d::flipbook_actions::missing(state, frame).is_some() {
+            *color = pk::ERR; format!("!{k}")
+        } else { k.to_string() });
+    }
+    [order.into(), values.join(", ") + &if quads.len() > 16 { format!(",+{}", quads.len() - 16) } else { String::new() }]
 }
 
 /// Reserve the strip as a sibling of the viewport when it cannot safely float over the Scene.
 pub(crate) fn reserved_height(state: &EditorState, width: f32, available_height: f32) -> f32 {
     if state.tools.frame_dbg.frozen(0) { return 0.0; }
-    Layout::new(&state.particle_preview, width, available_height).filter(|layout| layout.docked).map_or(0.0, |layout| layout.height)
+    Layout::new(state, width, available_height).filter(|layout| layout.docked).map_or(0.0, |layout| layout.height)
 }
 
 pub(crate) fn build(tree: &mut UiTree, state: &EditorState, pane: UiNodeId, viewport: UiNodeId, width: f32, viewport_height: f32, reserved: f32) {
     if state.tools.frame_dbg.frozen(0) { return; }
     let preview = &state.particle_preview;
-    let Some(layout) = Layout::new(preview, width, viewport_height + reserved) else { return };
+    let Some(layout) = Layout::new(state, width, viewport_height + reserved) else { return };
     let floating = reserved == 0.0;
     let root = tree.spawn(ROOT, WidgetKind::Panel, UiStyle {
         width: Some(layout.width), height: Some(layout.height), direction: FlexDir::Column, flex_shrink: 0.0,
@@ -159,6 +180,7 @@ pub(crate) fn build(tree: &mut UiTree, state: &EditorState, pane: UiNodeId, view
 
     lines(tree, root, "Counts", &layout.counts, pk::TEXT);
     lines(tree, root, "Details", &layout.details, pk::TEXT);
+    lines(tree, root, "Frames", &layout.frames, layout.frame_color);
     lines(tree, root, "Diagnostic", &layout.diagnostics, pk::WARN);
 
     let hint = if state.hovered == TITLE { Some(name.as_str()) } else {
@@ -178,7 +200,8 @@ fn row(tree: &mut UiTree, root: UiNodeId, name: &str) -> UiNodeId {
 
 fn lines(tree: &mut UiTree, root: UiNodeId, name: &str, lines: &[String], color: [f32; 4]) {
     for (index, line) in lines.iter().enumerate() {
-        let id = kit::text_grow(tree, format!("ParticlePreview::{name}{index}"), line, 11.0, color, FontKind::Sans);
+        let node = if name == "Frames" && index == 0 { "ParticlePreview::Frames".into() } else { format!("ParticlePreview::{name}{index}") };
+        let id = kit::text_grow(tree, node, line, 11.0, color, FontKind::Sans);
         tree.set_style(id, UiStyle { width: None, height: Some(LINE), flex_grow: 0.0, flex_shrink: 0.0, ..tree.get(id).unwrap().style });
         tree.add_child(root, id);
     }
@@ -214,11 +237,11 @@ fn timeline(tree: &mut UiTree, preview: &ParticlePreview) -> UiNodeId {
     let progress = preview.axis_frame() as f32 / preview.axis_end.max(1) as f32;
     let range = tree.spawn("ParticlePreviewTimeline::Range", WidgetKind::Panel, UiStyle {
         direction: FlexDir::Row, height: Some(3.0), flex_grow: 1.0, width: Some(0.0), align_items: Some(Align::Center),
-        fill_color: pk::FLOAT_BORDER, ..Default::default()
+        fill_color: pk::FLOAT_BORDER, corner_radius: 0.0, ..Default::default()
     });
     tree.add_child(track, range);
     let elapsed = tree.spawn("ParticlePreviewTimeline::Elapsed", WidgetKind::Panel, UiStyle {
-        width: Some(0.0), height: Some(3.0), flex_grow: progress, fill_color: if enabled { pk::PINK } else { pk::MUTED }, ..Default::default()
+        width: Some(0.0), height: Some(3.0), flex_grow: progress, corner_radius: 0.0, fill_color: if enabled { pk::PINK } else { pk::MUTED }, ..Default::default()
     });
     let thumb = tree.spawn("ParticlePreviewTimeline::Thumb", WidgetKind::Panel, UiStyle {
         width: Some(7.0), height: Some(10.0), corner_radius: 3.0, flex_shrink: 0.0,

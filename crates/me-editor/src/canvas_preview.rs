@@ -2,6 +2,7 @@
 
 use crate::controls::tile_brush;
 use crate::game_input::game_view;
+use crate::inspector_particle_2d::flipbook_actions::{self, FrameAssetProblem};
 use crate::state::EditorState;
 use me_app::App;
 use me_asset::{AssetMeta, CookCache, ImporterKind, SpriteAtlasCatalog, SpriteFilterMode};
@@ -50,6 +51,7 @@ struct SpriteCacheEntry {
     stamp: SpriteStamp,
     sprite: Option<LoadedSprite>,
     diagnostic: Option<SpriteAssetProblem>,
+    sampling_atlas: Option<AssetGuid>,
 }
 
 #[derive(Clone)]
@@ -96,10 +98,23 @@ impl CanvasPreview {
         self.prepare_asset_previews(state, paint, resources.renderer);
         let inspected = crate::inspector_particle_2d::inspected_sprite(state, app);
         state.particle_inspector.sprite_diagnostic = inspected.and_then(|reference| {
-            self.sync_sprite(state, resources.renderer, reference.clone());
+            self.sync_sprite(state, resources.renderer, reference.clone(), true);
             let issue = self.textures.get(&(reference.guid, reference.slice_id))?.get(&reference.path)?.diagnostic.clone()?;
             Some((reference, issue))
         });
+        let mut problems = Vec::new();
+        for reference in flipbook_actions::references(state, app) {
+            self.sync_sprite(state, resources.renderer, reference.clone(), false);
+            let cached = &self.textures[&(reference.guid, reference.slice_id)][&reference.path];
+            let problem = match (&cached.diagnostic, cached.sampling_atlas) {
+                (Some(SpriteAssetProblem::Missing(reason)), _) => FrameAssetProblem::Missing(reason.clone()),
+                (Some(SpriteAssetProblem::SourceFallback(reason)), Some(atlas)) => FrameAssetProblem::Fallback(atlas, reason.clone()),
+                (None, Some(_)) => FrameAssetProblem::Atlas,
+                _ => FrameAssetProblem::Ready,
+            };
+            problems.push((reference, problem));
+        }
+        state.particle_inspector.frame_assets.update(problems);
         let mut references = Vec::new();
         for scene in scenes.iter().flatten().filter_map(|s| s.as_ref()) {
             references.extend(scene.0.sprites.iter().filter(|sprite| !sprite.missing_texture).map(|s| SpriteReference { guid: s.sprite_guid, path: s.sprite_path.clone(), slice_id: s.sprite_slice_id }));
@@ -134,7 +149,7 @@ impl CanvasPreview {
         references.retain(|reference| !reference.is_empty());
         references.sort_unstable();
         references.dedup();
-        for reference in references { self.sync_sprite(state, resources.renderer, reference); }
+        for reference in references { self.sync_sprite(state, resources.renderer, reference, true); }
         let playing_particles = if state.is_playing {
             ParticleDrawFrame2D::prepare(app.world.resource::<ExtractedParticles2D>(), resources.renderer, &mut self.assets,
                 &state.project_root, ParticleSpritePolicy::Editor, |_| true).expect("Editor particle assets use the missing Sprite fallback")
@@ -332,36 +347,49 @@ impl CanvasPreview {
         }
     }
 
-    fn sync_sprite(&mut self, state: &mut EditorState, renderer: &mut SceneRenderer, reference: SpriteReference) {
+    fn sync_sprite(&mut self, state: &mut EditorState, renderer: &mut SceneRenderer, reference: SpriteReference, report_missing: bool) {
         let entries = self.textures.entry((reference.guid, reference.slice_id)).or_default();
-        if entries.contains_key(&reference.path) { return; }
+        if let Some(entry) = entries.get(&reference.path) {
+            if report_missing && let Some(SpriteAssetProblem::Missing(reason)) = &entry.diagnostic { report_missing_sprite(state, &reference, reason); }
+            return;
+        }
         let assets = self.assets.get_or_insert_with(|| SpriteAssets::open(&state.project_root));
         let path = assets.as_ref().ok().and_then(|assets| assets.source_path(&reference)).map(Path::to_path_buf)
             .unwrap_or_else(|| state.project_root.join(&reference.path));
         let missing_key = (reference.guid, reference.path.clone(), reference.slice_id);
         let mut sprite = None;
         let mut diagnostic = None;
+        let mut sampling_atlas = None;
         match assets.as_mut().map_err(|error| error.clone()).and_then(|assets| assets.resolve_with_sampling(renderer, &reference)) {
             Ok((loaded, sampling)) => {
-                if let SpriteSampling::SourceFallback { reason, .. } = sampling {
-                    diagnostic = Some(SpriteAssetProblem::SourceFallback(reason));
+                match sampling {
+                    SpriteSampling::SourceFallback { atlas, reason, .. } => {
+                        sampling_atlas = Some(atlas.guid);
+                        diagnostic = Some(SpriteAssetProblem::SourceFallback(reason));
+                    }
+                    SpriteSampling::Atlas(atlas) => sampling_atlas = Some(atlas.guid),
+                    SpriteSampling::Source { .. } => {}
                 }
                 state.missing_sprite_references.remove(&missing_key);
                 renderer.bind_sprite_asset(loaded);
                 sprite = Some(loaded);
             }
             Err(error) => {
-                if state.missing_sprite_references.insert(missing_key) {
-                    let description = sprite_reference_label(reference.guid, &reference.path);
-                    let message = format!("Could not load Sprite reference: {description} (slice {}): {error}", reference.slice_id);
-                    tracing::warn!("{message}");
-                    state.log("WARN", message);
-                }
+                if report_missing { report_missing_sprite(state, &reference, &error); }
                 diagnostic = Some(SpriteAssetProblem::Missing(error));
             },
         }
         let stamp = sprite_stamp(&path);
-        entries.insert(reference.path, SpriteCacheEntry { path, stamp, sprite, diagnostic });
+        entries.insert(reference.path, SpriteCacheEntry { path, stamp, sprite, diagnostic, sampling_atlas });
+    }
+}
+
+fn report_missing_sprite(state: &mut EditorState, reference: &SpriteReference, error: &str) {
+    if state.missing_sprite_references.insert((reference.guid, reference.path.clone(), reference.slice_id)) {
+        let description = sprite_reference_label(reference.guid, &reference.path);
+        let message = format!("Could not load Sprite reference: {description} (slice {}): {error}", reference.slice_id);
+        tracing::warn!("{message}");
+        state.log("WARN", message);
     }
 }
 

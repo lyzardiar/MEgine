@@ -111,17 +111,26 @@ impl ParticlePreview {
 
     fn replace_target(&mut self, target: Option<Target>) {
         if self.target.is_none() && target.is_none() { return; }
+        let flipbook_edit = self.target.as_ref().zip(target.as_ref()).is_some_and(|(old, next)| {
+            if old.config.flipbook == next.config.flipbook || next.error.is_some() { return false; }
+            let config = ParticleSystem2D { flipbook: next.config.flipbook.clone(), ..old.config.clone() };
+            next.same_inputs(old.entity, &config, old.pose, old.has_pose, old.active, old.dt)
+        });
+        let resume = flipbook_edit.then(|| self.seed().map(|seed| (self.axis_frame(), seed))).flatten();
+        let details_open = flipbook_edit && self.input.details_open;
         let invalid_settings = std::mem::take(&mut self.invalid_settings);
         self.reset();
         self.invalid_settings = invalid_settings;
         self.axis_end = target.as_ref().filter(|target| target.error.is_none()).map_or(1, Target::initial_end);
         self.target = target;
+        self.input.details_open = details_open;
+        if let Some((frame, seed)) = resume { self.seek(frame, || seed); }
     }
 
     pub(crate) fn suspend(&mut self) {
         self.suspended = true;
         self.cancel_pending();
-        self.input = input::State::default();
+        self.input.hide();
         self.stop_clock();
     }
 

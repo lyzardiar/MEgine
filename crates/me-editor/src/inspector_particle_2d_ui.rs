@@ -1,6 +1,6 @@
 //! Particle Inspector sections and responsive property rows.
 
-use super::{COLOR, FOLDS, Issue, LIGHT_MODE_LIT, LIGHT_MODE_UNLIT, MENU, SPRITE, fields, settings, sprite_ref};
+use super::{COLOR, FOLDS, Issue, LIGHT_MODE_LIT, LIGHT_MODE_UNLIT, MENU, SPRITE, fields, flipbook, settings, sprite_ref};
 use crate::{
     canvas_preview::SpriteAssetProblem,
     insp_widgets::{checkbox_box, color_swatch_btn, component_header, component_header_checkable, field_box, picker_field, section_body},
@@ -40,13 +40,18 @@ pub(crate) fn build(tree: &mut UiTree, app: &App, state: &EditorState, parent: U
     let visible_issue = state.particle_inspector.issue.clone().or_else(|| value.validate().err().map(Issue::from));
     let groups = [
         ("Main", main as fn(&mut Form, &ParticleSystem2D)),
-        ("Emission", emission), ("Shape & Motion", motion), ("Appearance & Lifetime", appearance), ("Rendering", rendering),
+        ("Emission", emission), ("Shape & Motion", motion), ("Appearance & Lifetime", appearance), ("Flipbook", flipbook::build), ("Rendering", rendering),
     ];
     for (index, (title, build)) in groups.into_iter().enumerate() {
         let id = format!("Particle2DFold{}", FOLDS[index + 1]);
         let open = state.particle_inspector.folds[index + 1];
         let issue = visible_issue.as_ref().filter(|issue| group_of(&issue.field) == index);
-        component_header(tree, state, parent, &id, issue.map(|_| (ic::CIRCLE_X, pk::ERR)), title, open, None);
+        let flipbook = title == "Flipbook";
+        component_header(tree, state, parent, &id, if flipbook { Some((ic::LAYERS, pk::IC_CANVAS)) } else { issue.map(|_| (ic::CIRCLE_X, pk::ERR)) }, title, open, None);
+        if flipbook && state.particle_inspector.prefab_particle_overrides.as_ref().is_some_and(|(owner, fields)| *owner == entity && fields.contains(&me_scene::PrefabParticleField::Flipbook)) {
+            let header = *tree.get(parent).unwrap().children.last().unwrap();
+            flipbook::mark_override(tree, header);
+        }
         if let Some(issue) = issue {
             note(tree, parent, &format!("{id}::issue"), &issue.description(), width - 16.0, pk::ERR, false);
         }
@@ -64,23 +69,24 @@ fn group_of(field: &str) -> usize {
     if field.starts_with("bursts") || field == "rate_per_second" { 1 }
     else if ["shape", "direction_degrees", "start_speed", "acceleration"].iter().any(|prefix| field.starts_with(prefix)) { 2 }
     else if ["lifetime", "start_size", "start_color", "size_curve", "color_gradient", "key."].iter().any(|prefix| field.starts_with(prefix)) { 3 }
-    else if field.starts_with("sprite") || field == "order_in_layer" { 4 }
+    else if field.starts_with("flipbook.") { 4 }
+    else if field.starts_with("sprite") || field == "order_in_layer" { 5 }
     else { 0 }
 }
 
-struct Form<'a> {
-    tree: &'a mut UiTree,
+pub(super) struct Form<'a> {
+    pub(super) tree: &'a mut UiTree,
     app: &'a App,
-    state: &'a EditorState,
-    body: UiNodeId,
-    width: f32,
-    inner: f32,
-    editable: bool,
+    pub(super) state: &'a EditorState,
+    pub(super) body: UiNodeId,
+    pub(super) width: f32,
+    pub(super) inner: f32,
+    pub(super) editable: bool,
     issue: Option<&'a Issue>,
 }
 
 impl Form<'_> {
-    fn field(&mut self, title: &str, field: &str, value: impl ToString) {
+    pub(super) fn field(&mut self, title: &str, field: &str, value: impl ToString) {
         self.fields(title, &[(field, "", value.to_string())]);
     }
 
@@ -111,7 +117,7 @@ impl Form<'_> {
         node
     }
 
-    fn note(&mut self, id: &str, value: &str, color: [f32; 4], error: bool) { note(self.tree, self.body, &format!("Particle2D::note-{id}"), value, self.inner, color, error); }
+    pub(super) fn note(&mut self, id: &str, value: &str, color: [f32; 4], error: bool) { note(self.tree, self.body, &format!("Particle2D::note-{id}"), value, self.inner, color, error); }
 }
 
 fn main(form: &mut Form, value: &ParticleSystem2D) {
@@ -210,6 +216,7 @@ fn rendering(form: &mut Form, value: &ParticleSystem2D) {
     }
     let ping = !reference.is_empty() && crate::canvas_preview::resolve_sprite_source(form.state, reference.guid, &reference.path).is_some();
     button(form.tree, form.state, form.body, "Particle2DPing", "Ping", ping);
+    if value.flipbook.is_active() { flipbook::outer_sprite_note(form, value.flipbook.frames.len()); }
     if missing {
         let guid = reference.guid.map_or_else(|| "None".into(), |guid| guid.to_string());
         form.note("spriteMissing", &format!("Missing Sprite · GUID {guid} · Path {} · Slice #{}", reference.path, reference.slice_id), pk::ERR, true);
