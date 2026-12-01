@@ -4629,3 +4629,16 @@ $proof = 'tmp/docs-artifacts/testing-batches/physics-3d-joints/joints-v28-repro'
 - 基线为 `9f01a7b`。Editor 工具初始化与后处理重置从共享 `SceneEnvironment` 取默认值。Game 离屏抓帧沿用生产视图准备和原接口，接入 Player 使用的共享颜色、深度和读回路径。
 - `cargo test --locked -q -p me-editor --bin me-editor physics_3d_capture_color_receipt -- --ignored --exact --nocapture` 通过验证补丁调用原有无头探针，退出 `0`。1280×720、1024×768 各五组与冻结 Player 原图的全帧 RGBA 最大通道差均为 `0` LSB，原 `≤2` 门槛及 138 个色度探针全部通过。相同共享路径只把 IBL 从 `0.45` 恢复到 `1.0`，十帧均逐字节复现冻结 Editor 的 RGBA。
 - 原图与配置取自 `task_38dad766`。本次只补抓 Editor；固定 Release 双端回归保留在 QA 批次。[命令、抓帧配置和逐帧指纹](../tmp/docs-artifacts/testing-batches/physics-3d-capture-parity/subtask_ea8df009/commands.json)
+
+## Physics 2D 窄栏键盘焦点门禁（`task_429800da`）
+
+- 在冻结 `9f01a7b` Release Editor 复现 1024×720 的旧 `--verify-physics-2d` 门禁，退出 101。Gravity Y 后的 Tab 由共用 Physics 设置导航处理，旧断言查看了 2D Inspector 的焦点槽。
+- `crates/me-editor/src/headless_canvas/physics/author.rs` 验证共用设置焦点、可见粉色描边和按钮中心命中。按 Shift+Tab 回到 Gravity Y，再按 Tab 回到 Reset Earth。用 1024×720 的 Enter、880×640 的 Space 从零重力恢复默认重力，各提交一笔场景事务。
+- 共享 Debug 构建在受管队列内刷新本工作树的资产、物理、场景和渲染源码时间戳，并用 `cargo rustc --locked --offline -p me-editor --bin me-editor -- -C link-arg=/STACK:8388608` 为验证程序预留 8 MiB Windows 主栈。随后同一二进制运行 `--nographics --verify-physics-2d <out>` 与 `--nographics --verify-physics-3d <out>`，均退出 0。2D 两档焦点和键盘激活通过，3D 8 项全过，含 200 px 设置页与正反向 Tab。架构和差异检查通过。[命令、退出码及指纹](../tmp/docs-artifacts/testing-batches/physics-3d-joints/task_429800da/receipt.json)
+
+## 3D 关节与四轨抓帧、固定步取证交接（`task_37ca2b76`）
+
+- 关节基线 `9f01a7b` 合入 `3fd00c6` 的抓帧校准、`92720ec` 的 Player 固定步回放和 `4c8fd27` 的旧 2D 窄栏探针修正。四轨从 `03a1698` 使用 `origin/codex/subtask-ea8df009-tracks` 的 `f3be914`。两线的 `crates/me-editor/src/{compositor,tool_state,tool_actions}.rs` 将 Game 离屏抓帧接到共享渲染器，并从 `SceneEnvironment::default()` 读取效果默认值。Editor IBL 从 1.0 对齐为 0.45。共享抓帧上的 IBL 1.0 对照逐帧重现旧 Editor 像素。
+- `python -B <回执目录>/verify-evidence.py` 退出 0。修正后的 Debug Editor 对留存 Release Player，关节 1280×720／1024×768 共 10 组和四轨 F0／F30／F60／F46／F90 共 5 组的全帧 RGBA 最大通道差均为 0 LSB。J3D-08 在 Editor 与 Player 各通过 138 个原色度探针。保留 `retest-03a1698` 五组原始帧的独立哈希、原失败退出码和实测配置。
+- `crates/me-player/src/{args,main,physics_3d_joints_replay}.rs` 提供 `--physics-3d-joints-replay` 与 `--physics-3d-joints-report`。复用指纹已核对的 Debug Player 在集成工作树运行生产入口，正例六次退出 0，错误步号和夹具各退出 1。与冻结 Editor 的五个定位检查点最大位置差为 0 m，F31 余 3 个关节，稳定 ID 41、43 按序进入传感器。新抓的两档 F30 也与校准 Editor 均为 0 LSB。回执保留原冻结 Release 位姿、句柄和事件证据及新的有序回放 JSON。
+- `task_38dad766` 从关节候选固定同源 Release 双端，复跑 J3D-01～08、生产回放、旧 2D 两档正反向 Tab 和受影响的 3D 回归。四轨分支沿用 `assets/physics-3d-events-layers/verify.py --capture --pixel-threshold 2`。共同风险为 Editor 环境默认值和共享离屏路径对旧场景的影响。[配置、命令、退出码与指纹](../tmp/docs-artifacts/testing-batches/physics-3d-joints/task_37ca2b76/receipt.json)

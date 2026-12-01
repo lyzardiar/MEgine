@@ -401,13 +401,32 @@ pub(super) fn verify_narrow(editor: &mut Verification, output: &Path) -> VerifyR
     let gx = reveal(editor, "CanvasEdit_P2_Gravity_0");
     let gy = reveal(editor, "CanvasEdit_P2_Gravity_1");
     assert!(gx.width >= 64.0 && gy.width >= 64.0);
+    control(editor, "P2ZeroGravity");
+    assert_eq!(settings(&editor.app.world).gravity, [0.0; 2]);
     control(editor, "CanvasEdit_P2_Gravity_0");
     key(editor, KeyCode::Tab, ModifiersState::empty());
     assert_eq!(editor.state.numeric_field.as_deref(), Some("P2_Gravity_1"));
+    let _ = editor.tree();
     key(editor, KeyCode::Tab, ModifiersState::empty());
-    assert_eq!(editor.state.physics_ui.keyboard_target.as_deref(), Some("P2ResetEarth"));
+    assert_eq!(editor.state.physics_3d_ui.keyboard_target.as_deref(), Some("P2ResetEarth"));
+    assert_eq!(editor.state.focused_input, FocusedInput::None);
+    let tree = editor.tree();
+    let (_, reset) = tree.iter().find(|(_, node)| node.name == "P2ResetEarth").expect("Reset Earth button");
+    assert_eq!((reset.style.border_color, reset.style.border_width), (crate::theme_ext::pk::PINK, 1.0), "Reset Earth focus ring");
+    let [x, y] = midpoint(reset.computed_rect);
+    assert_eq!(crate::controls_ctx::hover_name(&tree, x, y), "P2ResetEarth", "focused button must be inside the visible settings pane");
     editor.capture(&output.join(format!("09-narrow-{w}x{h}-settings.png")))?;
+    key(editor, KeyCode::Tab, ModifiersState::SHIFT);
+    assert_eq!(editor.state.numeric_field.as_deref(), Some("P2_Gravity_1"), "Shift+Tab returns to Gravity Y");
+    let _ = editor.tree();
+    key(editor, KeyCode::Tab, ModifiersState::empty());
+    assert_eq!(editor.state.physics_3d_ui.keyboard_target.as_deref(), Some("P2ResetEarth"));
+    let previous = undo_count(editor);
+    let activate = if w == 1024 { KeyCode::Enter } else { KeyCode::Space };
+    key(editor, activate, ModifiersState::empty());
+    assert_eq!(settings(&editor.app.world).gravity, PhysicsSettings2D::default().gravity, "{activate:?} resets 2D gravity");
+    assert_eq!(undo_count(editor), previous + 1, "keyboard reset commits one transaction");
     assert_eq!(editor.app.world.resource::<Time>().frame_count, 0);
-    println!("Narrow {w}x{h}: Inspector {:.1}px, Gravity Scale {:.1}px, Layer 31, mask footer and Gravity X/Y reachable", width, scale_width);
+    println!("Narrow {w}x{h}: Inspector {width:.1}px, Gravity Scale {scale_width:.1}px, Layer 31 and mask footer reachable. Gravity X/Y ↔ Reset Earth, focus ring, {activate:?} and single transaction passed");
     Ok(())
 }

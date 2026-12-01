@@ -1,3 +1,4 @@
+use crate::physics_3d_joints_replay::ReplayCase;
 use me_base::Vec2;
 use std::ffi::OsString;
 use std::path::PathBuf;
@@ -11,6 +12,10 @@ Usage: me-player [--project DIR] [--scene PATH] [--width PIXELS] [--height PIXEL
                  [--platformer-state-report JSON] [--camera-follow-report JSON [--camera-follow-lifecycle-check]]
                  [--warmup-frames N --bench-frames N]
        me-player --project DIR --nographics --out DIR [--frames N] [--canvas-event-script RON]
+       me-player --project DIR --scene PATH --physics-3d-joints-replay CASE --physics-3d-joints-report JSON
+                 [--frames N] [--headless-capture PNG] [--width PIXELS] [--height PIXELS]
+3D joint replay cases: main, broken-ref, invalidate-f30, upper-limit. The replay is always headless.
+Omit --frames to replay all checkpoints. An optional PNG captures the final checkpoint.
 Relative scene paths start at --project (default: current directory).
 Capture and event script paths are relative to the current directory.
 Capture advances N fixed steps (default: 1, 0 captures the initial state).
@@ -36,6 +41,7 @@ pub struct Options {
     pub frames: u32,
     pub benchmark: Option<BenchmarkFrames>,
     pub physics_2d_joints_state: Option<PathBuf>,
+    pub physics_3d_joints_replay: Option<(ReplayCase, PathBuf)>,
     pub platformer_state_report: Option<PathBuf>,
     pub camera_follow_report: Option<PathBuf>,
     pub camera_follow_lifecycle_check: bool,
@@ -66,6 +72,7 @@ impl Options {
             frames: 1,
             benchmark: None,
             physics_2d_joints_state: None,
+            physics_3d_joints_replay: None,
             platformer_state_report: None,
             camera_follow_report: None,
             camera_follow_lifecycle_check: false,
@@ -77,6 +84,8 @@ impl Options {
         let mut samples = None;
         let mut args = args.into_iter().peekable();
         let mut output_dir: Option<PathBuf> = None;
+        let mut joint_case = None;
+        let mut joint_report = None;
         while let Some(flag) = args.next() {
             let flag = flag.to_str().ok_or_else(|| format!("invalid option {flag:?}"))?;
             let mut value = || {
@@ -94,6 +103,12 @@ impl Options {
                 "--warmup-frames" => warmup = Some(unsigned_integer(value()?, flag)?),
                 "--bench-frames" => samples = Some(dimension(value()?, flag)?),
                 "--physics-2d-joints-state" => options.physics_2d_joints_state = Some(value()?.into()),
+                "--physics-3d-joints-replay" => joint_case = Some(ReplayCase::parse(&value()?)?),
+                "--physics-3d-joints-report" => {
+                    let path = value()?;
+                    if path.is_empty() { return Err(format!("{flag} requires an output file")); }
+                    joint_report = Some(PathBuf::from(path));
+                }
                 "--platformer-state-report" => options.platformer_state_report = Some(value()?.into()),
                 "--sprite-skin-report" => options.sprite_skin_report = Some(value()?.into()),
                 "--camera-follow-report" => options.camera_follow_report = Some(value()?.into()),
@@ -116,9 +131,15 @@ impl Options {
                 _ => return Err(format!("unknown option {flag}")),
             }
         }
+        match (joint_case, joint_report) {
+            (Some(case), Some(report)) => options.physics_3d_joints_replay = Some((case, report)),
+            (None, None) => {}
+            _ => return Err("--physics-3d-joints-replay and --physics-3d-joints-report must be supplied together".into()),
+        }
         match (options.nographics, output_dir) {
             (true, Some(dir)) if options.capture.is_none() => options.capture = Some(dir.join("player.png")),
             (true, Some(_)) => return Err("--nographics --out conflicts with --headless-capture".into()),
+            (true, None) if options.physics_3d_joints_replay.is_some() => {}
             (true, None) => return Err("--nographics requires --out DIR".into()),
             (false, Some(_)) => return Err("--out requires --nographics".into()),
             (false, None) => {}
@@ -177,11 +198,27 @@ impl Options {
         if options.camera_follow_lifecycle_check && (options.camera_follow_report.is_none() || options.event_script.is_some() || !options.clicks.is_empty()) {
             return Err("--camera-follow-lifecycle-check requires --camera-follow-report with fixed steps and no input replay".into());
         }
+        if let Some((case, report)) = &options.physics_3d_joints_replay {
+            if options.scene.is_none() { return Err("--physics-3d-joints-replay requires an explicit --scene".into()); }
+            if options.capture.as_ref() == Some(report) { return Err("3D joint replay requires distinct JSON and PNG paths".into()); }
+            if options.benchmark.is_some() || options.event_script.is_some() || !options.clicks.is_empty() || options.frame_debug_capture.is_some()
+                || options.physics_2d_joints_state.is_some() || options.platformer_state_report.is_some()
+                || options.camera_follow_report.is_some() || options.sprite_skin_report.is_some()
+            {
+                return Err("3D joint replay conflicts with other reports, benchmarks and external input".into());
+            }
+            let checkpoints = case.checkpoints();
+            if let Some(frame) = frames {
+                if !checkpoints.contains(&frame) { return Err(format!("3D joint replay {} accepts --frames {checkpoints:?}", case.name())); }
+            } else {
+                frames = checkpoints.last().copied();
+            }
+        }
         if let Some(frames) = frames { options.frames = frames; }
         Ok(Some(options))
     }
 
-    pub fn is_headless(&self) -> bool { self.capture.is_some() || self.frame_debug_capture.is_some() || self.platformer_state_report.is_some() || self.camera_follow_report.is_some() }
+    pub fn is_headless(&self) -> bool { self.capture.is_some() || self.frame_debug_capture.is_some() || self.platformer_state_report.is_some() || self.camera_follow_report.is_some() || self.physics_3d_joints_replay.is_some() }
 }
 
 fn unsigned_integer(value: OsString, flag: &str) -> Result<u32, String> {
