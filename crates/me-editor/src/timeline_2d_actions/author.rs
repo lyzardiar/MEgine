@@ -24,6 +24,7 @@ pub(crate) fn author_value(world: &World, entity: Entity, property: TrackPropert
         ImageRgb => rgb(world.get::<UiImage>(entity)?.color),
         TextRgb => rgb(world.get::<UiText>(entity)?.color),
         SpriteOpacity => Some(TrackValue2D::Opacity(world.get::<SpriteRenderer>(entity)?.color[3])),
+        ImageFillAmount => Some(TrackValue2D::ImageFillAmount(world.get::<UiImage>(entity)?.fill.amount)),
         ImageOpacity => Some(TrackValue2D::Opacity(world.get::<UiImage>(entity)?.color[3])),
         TextOpacity => Some(TrackValue2D::Opacity(world.get::<UiText>(entity)?.color[3])),
         BonePose2D(id) => {
@@ -38,7 +39,7 @@ pub(crate) fn component(property: TrackProperty2D) -> &'static str {
     use TrackProperty2D::*;
     match property {
         SpriteFrame | SpriteRgb | SpriteOpacity => "SpriteRenderer",
-        ImageFrame | ImageRgb | ImageOpacity => "UiImage",
+        ImageFrame | ImageRgb | ImageOpacity | ImageFillAmount => "UiImage",
         TextRgb | TextOpacity => "UiText",
         AnchoredPosition => "RectTransform",
         BonePose2D(_) => "SpriteSkin2D",

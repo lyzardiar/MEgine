@@ -110,7 +110,8 @@ pub(crate) fn build(tree: &mut UiTree, app: &App, state: &EditorState, parent: U
     if let Some(image) = world.get::<UiImage>(entity)
         && let Some(body) = section(tree, state, parent, FOLDS[4], "UI Image", ic::IMAGE, pk::IC_UI_WIDGET)
     {
-        crate::inspector_image_fill::build(tree, state, body, image, None);
+        let preview_amount = crate::timeline_2d_actions::image_fill_amount(state, app, entity);
+        crate::inspector_image_fill::build(tree, state, body, image, None, preview_amount);
         if image.clip_children { clip_hints(tree, body, world, entity); }
     }
     if let Some(value) = world.get::<UiText>(entity)

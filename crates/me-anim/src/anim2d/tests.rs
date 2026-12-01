@@ -71,7 +71,7 @@ fn fixed_step_samples_sprite_and_overlay_at_approved_frames() {
 }
 
 #[test]
-fn v1_defaults_and_all_nine_tracks_round_trip() {
+fn v1_defaults_and_all_builtin_tracks_round_trip() {
     let (default, diagnostics) = AnimationClip2D::from_ron("()").unwrap();
     assert_eq!(default, AnimationClip2D::default());
     assert!(diagnostics.is_empty());
@@ -83,6 +83,7 @@ fn v1_defaults_and_all_nine_tracks_round_trip() {
                 Property::SpriteFrame | Property::ImageFrame => TrackValue2D::SpriteFrame(frame(7)),
                 Property::SpriteRgb | Property::ImageRgb | Property::TextRgb => TrackValue2D::Rgb([0.25, 0.5, 0.75]),
                 Property::SpriteOpacity | Property::ImageOpacity | Property::TextOpacity => TrackValue2D::Opacity(0.25),
+                Property::ImageFillAmount => TrackValue2D::ImageFillAmount(0.25),
                 Property::AnchoredPosition => TrackValue2D::AnchoredPosition([120.0, 60.0]),
                 Property::BonePose2D(_) => unreachable!("dynamic joint properties are not in ALL"),
             };
@@ -491,4 +492,47 @@ fn legacy_ron_controller_retains_motion_and_trigger_crossfade() {
     let graph: AnimatorController = ron::from_str(&ron::to_string(&graph).unwrap()).unwrap();
     assert_eq!(graph.states[1].motion_2d, Some(clip_ref(2)));
     assert_eq!(graph.states[1].motion, "jump.anim");
+}
+
+#[test]
+fn image_fill_interpolation_and_key_edits_stay_in_the_scalar_domain() {
+    use TrackValue2D::ImageFillAmount as Amount;
+    let mut kind = TrackProperty2D::ImageFillAmount.empty_kind();
+    assert!(kind.upsert_key(0, Amount(0.0)));
+    assert!(kind.upsert_key(60, Amount(1.0)));
+    for value in [-0.01, 1.01, f32::NAN, f32::INFINITY, f32::NEG_INFINITY] {
+        assert!(!kind.upsert_key(30, Amount(value)));
+    }
+    assert!(!kind.upsert_key(30, TrackValue2D::Opacity(0.5)));
+    assert_eq!(kind.key_ticks(), [0, 60]);
+    assert_eq!(kind.sample_at_tick(15.0), Some(Amount(0.25)));
+    assert!(kind.move_key(60, 30));
+    assert_eq!(kind.sample_at_tick(15.0), Some(Amount(0.5)));
+    let TrackKind2D::ImageFillAmount { interpolation, keys } = &kind else { unreachable!() };
+    assert_eq!(*interpolation, CurveInterpMode::Linear);
+    for (interpolation, expected) in [(CurveInterpMode::Smooth, 0.15625), (CurveInterpMode::Stepped, 0.0)] {
+        let curve = TrackKind2D::ImageFillAmount { interpolation, keys: keys.clone() };
+        assert_eq!(curve.sample_at_tick(7.5), Some(Amount(expected)));
+        assert_eq!(curve.sample_at_tick(30.0), Some(Amount(1.0)));
+    }
+    assert!(kind.delete_key(30));
+    assert_eq!(kind.sample_at_tick(60.0), Some(Amount(0.0)));
+}
+
+#[test]
+fn image_fill_v1_ron_filters_bad_keys_and_keeps_existing_tracks() {
+    let source = "(version: 1, tracks: [
+        (slot: 1, kind: ImageOpacity(keys: [(tick: 0, value: 0.75)])),
+        (slot: 1, kind: ImageFillAmount(keys: [(tick: 0, value: 1.01)])),
+        (slot: 1, kind: ImageFillAmount(keys: [(tick: 0, value: 0.25), (tick: 60, value: 0.75)])),
+    ])";
+    let raw: AnimationClip2D = ron::from_str(source).unwrap();
+    assert!(matches!(raw.to_ron(), Err(ClipError2D::InvalidTrack(_))));
+    let (clip, diagnostics) = AnimationClip2D::from_ron(source).unwrap();
+    assert_eq!(diagnostics.len(), 1);
+    assert_eq!(diagnostics[0].property, TrackProperty2D::ImageFillAmount);
+    assert_eq!(diagnostics[0].reason, TrackError2D::InvalidValue(0));
+    assert_eq!(clip.tracks[0].kind.sample_at_tick(30.0), Some(TrackValue2D::Opacity(0.75)));
+    assert_eq!(clip.tracks[1].kind.sample_at_tick(30.0), Some(TrackValue2D::ImageFillAmount(0.5)));
+    assert_eq!(AnimationClip2D::from_ron(&clip.to_ron().unwrap()).unwrap(), (clip, Vec::new()));
 }

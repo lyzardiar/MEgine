@@ -42,11 +42,12 @@ pub enum TrackProperty2D {
     TextOpacity,
     AnchoredPosition,
     BonePose2D(u32),
+    ImageFillAmount,
 }
 
 impl TrackProperty2D {
     /// Built-in properties that can be listed without a resolved skeleton.
-    pub const ALL: [Self; 9] = [Self::SpriteFrame, Self::ImageFrame, Self::SpriteRgb, Self::ImageRgb, Self::TextRgb, Self::SpriteOpacity, Self::ImageOpacity, Self::TextOpacity, Self::AnchoredPosition];
+    pub const ALL: [Self; 10] = [Self::SpriteFrame, Self::ImageFrame, Self::SpriteRgb, Self::ImageRgb, Self::TextRgb, Self::SpriteOpacity, Self::ImageOpacity, Self::TextOpacity, Self::AnchoredPosition, Self::ImageFillAmount];
 
     pub fn empty_kind(self) -> TrackKind2D {
         match self {
@@ -56,6 +57,7 @@ impl TrackProperty2D {
             Self::ImageRgb => TrackKind2D::ImageRgb { interpolation: CurveInterpMode::Linear, keys: Vec::new() },
             Self::TextRgb => TrackKind2D::TextRgb { interpolation: CurveInterpMode::Linear, keys: Vec::new() },
             Self::SpriteOpacity => TrackKind2D::SpriteOpacity { interpolation: CurveInterpMode::Linear, keys: Vec::new() },
+            Self::ImageFillAmount => TrackKind2D::ImageFillAmount { interpolation: CurveInterpMode::Linear, keys: Vec::new() },
             Self::ImageOpacity => TrackKind2D::ImageOpacity { interpolation: CurveInterpMode::Linear, keys: Vec::new() },
             Self::TextOpacity => TrackKind2D::TextOpacity { interpolation: CurveInterpMode::Linear, keys: Vec::new() },
             Self::AnchoredPosition => TrackKind2D::AnchoredPosition { interpolation: CurveInterpMode::Linear, keys: Vec::new() },
@@ -109,6 +111,11 @@ pub enum TrackKind2D {
         interpolation: CurveInterpMode,
         keys: Vec<BonePoseKey2D>,
     },
+    ImageFillAmount {
+        #[serde(default = "linear")]
+        interpolation: CurveInterpMode,
+        keys: Vec<Key2D<f32>>,
+    },
 }
 
 fn linear() -> CurveInterpMode {
@@ -128,6 +135,7 @@ pub enum TrackValue2D {
     Opacity(f32),
     AnchoredPosition([f32; 2]),
     BonePose2D(JointPose2D),
+    ImageFillAmount(f32),
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -183,6 +191,7 @@ impl TrackKind2D {
             Self::ImageRgb { .. } => TrackProperty2D::ImageRgb,
             Self::TextRgb { .. } => TrackProperty2D::TextRgb,
             Self::SpriteOpacity { .. } => TrackProperty2D::SpriteOpacity,
+            Self::ImageFillAmount { .. } => TrackProperty2D::ImageFillAmount,
             Self::ImageOpacity { .. } => TrackProperty2D::ImageOpacity,
             Self::TextOpacity { .. } => TrackProperty2D::TextOpacity,
             Self::AnchoredPosition { .. } => TrackProperty2D::AnchoredPosition,
@@ -195,7 +204,7 @@ impl TrackKind2D {
             Self::SpriteFrame { .. } | Self::ImageFrame { .. } => CurveInterpMode::Stepped,
             Self::SpriteRgb { interpolation, .. } | Self::ImageRgb { interpolation, .. } | Self::TextRgb { interpolation, .. } => *interpolation,
             Self::SpriteOpacity { interpolation, .. } | Self::ImageOpacity { interpolation, .. } | Self::TextOpacity { interpolation, .. } => *interpolation,
-            Self::AnchoredPosition { interpolation, .. } | Self::BonePose2D { interpolation, .. } => *interpolation,
+            Self::AnchoredPosition { interpolation, .. } | Self::BonePose2D { interpolation, .. } | Self::ImageFillAmount { interpolation, .. } => *interpolation,
         }
     }
 
@@ -214,6 +223,7 @@ impl TrackKind2D {
             Self::SpriteOpacity { keys, interpolation } | Self::ImageOpacity { keys, interpolation } | Self::TextOpacity { keys, interpolation } => {
                 sample_keys(keys, tick, *interpolation, |key| key.value, lerp).map(TrackValue2D::Opacity)
             }
+            Self::ImageFillAmount { keys, interpolation } => sample_keys(keys, tick, *interpolation, |key| key.value, lerp).map(TrackValue2D::ImageFillAmount),
             Self::AnchoredPosition { keys, interpolation } => {
                 sample_keys(keys, tick, *interpolation, |key| key.value, lerp_array).map(TrackValue2D::AnchoredPosition)
             }
@@ -234,7 +244,7 @@ impl TrackKind2D {
         match self {
             Self::SpriteFrame { keys } | Self::ImageFrame { keys } => key_ticks(keys),
             Self::SpriteRgb { keys, .. } | Self::ImageRgb { keys, .. } | Self::TextRgb { keys, .. } => key_ticks(keys),
-            Self::SpriteOpacity { keys, .. } | Self::ImageOpacity { keys, .. } | Self::TextOpacity { keys, .. } => key_ticks(keys),
+            Self::SpriteOpacity { keys, .. } | Self::ImageOpacity { keys, .. } | Self::TextOpacity { keys, .. } | Self::ImageFillAmount { keys, .. } => key_ticks(keys),
             Self::AnchoredPosition { keys, .. } => key_ticks(keys),
             Self::BonePose2D { keys, .. } => key_ticks(keys),
         }
@@ -255,6 +265,10 @@ impl TrackKind2D {
                 upsert_key(keys, Key2D { tick, value });
                 true
             }
+            (Self::ImageFillAmount { keys, .. }, TrackValue2D::ImageFillAmount(value)) if valid_channel(&value) => {
+                upsert_key(keys, Key2D { tick, value });
+                true
+            }
             (Self::AnchoredPosition { keys, .. }, TrackValue2D::AnchoredPosition(value)) if valid_position(&value) => {
                 upsert_key(keys, Key2D { tick, value });
                 true
@@ -272,7 +286,7 @@ impl TrackKind2D {
         match self {
             Self::SpriteFrame { keys } | Self::ImageFrame { keys } => move_key(keys, from_tick, to_tick),
             Self::SpriteRgb { keys, .. } | Self::ImageRgb { keys, .. } | Self::TextRgb { keys, .. } => move_key(keys, from_tick, to_tick),
-            Self::SpriteOpacity { keys, .. } | Self::ImageOpacity { keys, .. } | Self::TextOpacity { keys, .. } => move_key(keys, from_tick, to_tick),
+            Self::SpriteOpacity { keys, .. } | Self::ImageOpacity { keys, .. } | Self::TextOpacity { keys, .. } | Self::ImageFillAmount { keys, .. } => move_key(keys, from_tick, to_tick),
             Self::AnchoredPosition { keys, .. } => move_key(keys, from_tick, to_tick),
             Self::BonePose2D { keys, .. } => move_key(keys, from_tick, to_tick),
         }
@@ -282,7 +296,7 @@ impl TrackKind2D {
         match self {
             Self::SpriteFrame { keys } | Self::ImageFrame { keys } => delete_key(keys, tick).is_some(),
             Self::SpriteRgb { keys, .. } | Self::ImageRgb { keys, .. } | Self::TextRgb { keys, .. } => delete_key(keys, tick).is_some(),
-            Self::SpriteOpacity { keys, .. } | Self::ImageOpacity { keys, .. } | Self::TextOpacity { keys, .. } => delete_key(keys, tick).is_some(),
+            Self::SpriteOpacity { keys, .. } | Self::ImageOpacity { keys, .. } | Self::TextOpacity { keys, .. } | Self::ImageFillAmount { keys, .. } => delete_key(keys, tick).is_some(),
             Self::AnchoredPosition { keys, .. } => delete_key(keys, tick).is_some(),
             Self::BonePose2D { keys, .. } => delete_key(keys, tick).is_some(),
         }
@@ -292,7 +306,7 @@ impl TrackKind2D {
         match self {
             Self::SpriteFrame { keys } | Self::ImageFrame { keys } => validate_keys(keys, duration, |key| valid_sprite_frame(&key.value)),
             Self::SpriteRgb { keys, .. } | Self::ImageRgb { keys, .. } | Self::TextRgb { keys, .. } => validate_keys(keys, duration, |key| valid_rgb(&key.value)),
-            Self::SpriteOpacity { keys, .. } | Self::ImageOpacity { keys, .. } | Self::TextOpacity { keys, .. } => validate_keys(keys, duration, |key| valid_channel(&key.value)),
+            Self::SpriteOpacity { keys, .. } | Self::ImageOpacity { keys, .. } | Self::TextOpacity { keys, .. } | Self::ImageFillAmount { keys, .. } => validate_keys(keys, duration, |key| valid_channel(&key.value)),
             Self::AnchoredPosition { keys, .. } => validate_keys(keys, duration, |key| valid_position(&key.value)),
             Self::BonePose2D { joint_id: 0, .. } => Some(TrackError2D::InvalidJointId),
             Self::BonePose2D { keys, .. } => validate_keys(keys, duration, |key| key.pose().is_finite()),

@@ -2698,6 +2698,13 @@ GPU可见集选取Amazonia两个原始sheep节点，2实例／1pose／2绘制对
 - 证据统一写入 `tmp/docs-artifacts/testing-batches/sprite-canvas-animation/subtask_8459f7c1/`，含 1600×900、880×640 和 200 px Inspector 离屏截图。此项随父任务计数，父任务合批核验正式 Player 固定帧与缺切片启动退出，视觉 QA 按 AN-01 至 AN-12 进行走查。
 - 合入风险集中在双方共享的 `main.rs`、`asset_db.rs`、`controls.rs`、`controls_ctx.rs`、`dock_host.rs`、`canvas_preview.rs`、`compositor.rs`、`scene_ops.rs` 和 `inspector_2d_actions.rs`。合并后复跑本入口与旧 Canvas 入口，核对 Play 固定子步和同帧 Canvas 输入。
 
+## Canvas Image Fill Amount 动画通道（`subtask_6ec283a1`）
+
+- 涉及 `crates/me-anim/src/anim2d/{track,tests}.rs`、`crates/me-scene/src/animation_2d/{property,tests}.rs`、`crates/me-editor/src/timeline_2d_{actions,panel}`、`inspector_2d.rs`、`inspector_image_fill.rs` 及时间轴验收。v1 Clip 增加 `ImageFillAmount` 标量轨，沿用关键帧插值与校验。Play 通道只写 `UiImage.fill.amount`，Play 快照保留作者值，释放通道或 Stop 按原浮点位值恢复。
+- 编辑预览使用现有隔离 World，Inspector 通过 `timeline_2d_actions::image_fill_amount(state, app, entity)` 取同一预览姿态的填充量。通道查询使用 `driven(state, world, entity, &[TrackProperty2D::ImageFillAmount])`。退出预览后，横幅及预览覆盖清除，滑条回到作者值。
+- 快检通过。`cargo test --locked -q -p me-anim image_fill` 通过 2 项，`cargo test --locked -q -p me-anim anim2d::tests` 通过 19 项。`cargo test --locked -q -p me-scene animation_2d::tests` 通过 7 项，含 F0／F30、作者快照及 Stop 精确恢复。`cargo test --locked -q -p me-editor image_fill` 通过 8 项，含建轨、选值、无效值拒绝、Inspector 横幅和滑块退出恢复。上述命令和 `cargo check --locked -p me-editor --message-format=short`、`python scripts/check-arch.py` 均退出 0。
+- 待批次验证。本条随 Canvas 图像填充母任务计数。合入夹具后运行 `me-editor --nographics --verify-canvas-image-fill` 和既有 `me-editor --nographics --verify-animation-2d-editor <out>`，核对 CIFU-11 的滑条、Scene／Game 与 Editor Play／Stop 回放。Player 结合母任务的固定帧抓图核对填充前锋。联调风险集中在完整宿主的预览时序、运行脚本与轨道同时写入及场景恢复。
+
 ## Sprite／Canvas 2D 动画 Player 宿主（subtask_29703dd9）
 
 - 变更覆盖 `crates/me-player/src/{args,canvas,main,presentation,animation_capture}.rs` 和 `crates/me-render/src/sprite_assets.rs`。Player 在启动时统一预检静态及未来帧引用，独立窗口使用真实帧间隔与引擎子步上限，后台 `--frames N` 以固定步推进并记录实际采样。保留默认一步和现有逐事件追加步数。

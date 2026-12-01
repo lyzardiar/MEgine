@@ -286,7 +286,7 @@ fn draw_curves(tree: &mut UiTree, parent: UiNodeId, clip: &AnimationClip2D, trac
         let t = f64::from(clip.duration_ticks) * i as f64 / count as f64;
         points.push(match track.kind.sample_at_tick(t) {
             Some(TrackValue2D::Rgb(rgb)) => (rgb, 3),
-            Some(TrackValue2D::Opacity(alpha)) => ([alpha, 0.0, 0.0], 1),
+            Some(TrackValue2D::Opacity(value) | TrackValue2D::ImageFillAmount(value)) => ([value, 0.0, 0.0], 1),
             Some(TrackValue2D::AnchoredPosition([x, y])) => ([x, y, 0.0], 2),
             _ => return,
         });
@@ -341,6 +341,7 @@ fn footer(tree: &mut UiTree, root: UiNodeId, state: &EditorState, clip: &Animati
             value_fields(tree, state, edit, ["R", "G", "B"], values);
         }
         Some(TrackValue2D::Opacity(value)) => value_fields(tree, state, edit, ["Opacity"], [value]),
+        Some(TrackValue2D::ImageFillAmount(value)) => value_fields(tree, state, edit, ["Fill Amount"], [value]),
         Some(TrackValue2D::AnchoredPosition(values)) => value_fields(tree, state, edit, ["X", "Y"], values),
         _ => {}
     }

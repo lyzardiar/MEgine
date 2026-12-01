@@ -267,7 +267,7 @@ fn image_fill_missing_source_and_slice_and_prefab_marker() {
     let mut tree = UiTree::new();
     let root = tree.spawn("PrefabImageInspector", WidgetKind::Panel, UiStyle { width: Some(200.0), ..Default::default() });
     let template = UiImage { fill: ImageFillConfig { amount: 0.5, ..f.image().fill }, ..f.image().clone() };
-    build(&mut tree, &f.state, root, f.image(), Some(&template));
+    build(&mut tree, &f.state, root, f.image(), Some(&template), None);
     let markers: Vec<_> = tree.iter().filter(|(_, node)| node.name == "UiImageFill::Override").collect();
     assert_eq!(markers.len(), 1);
     assert_eq!((markers[0].1.style.width, markers[0].1.style.fill_color), (Some(2.0), pk::IC_CANVAS));

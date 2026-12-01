@@ -300,7 +300,7 @@ fn cycle_interpolation(track: &mut TrackKind2D) {
     let mode = match track {
         SpriteRgb { interpolation, .. } | ImageRgb { interpolation, .. } | TextRgb { interpolation, .. } |
         SpriteOpacity { interpolation, .. } | ImageOpacity { interpolation, .. } | TextOpacity { interpolation, .. } |
-        AnchoredPosition { interpolation, .. } => interpolation,
+        AnchoredPosition { interpolation, .. } | ImageFillAmount { interpolation, .. } => interpolation,
         _ => return,
     };
     *mode = match mode { CurveInterpMode::Stepped => CurveInterpMode::Linear, CurveInterpMode::Linear => CurveInterpMode::Smooth, CurveInterpMode::Smooth => CurveInterpMode::Stepped };
@@ -321,6 +321,7 @@ pub(crate) fn field_value(state: &EditorState, app: &App, field: &str) -> Option
             match clip(state)?.tracks.get(track)?.kind.sample_at_tick(f64::from(tick))? {
                 TrackValue2D::Rgb(v) => v.get(index)?.to_string(),
                 TrackValue2D::Opacity(v) => v.to_string(),
+                TrackValue2D::ImageFillAmount(v) if index == 0 => v.to_string(),
                 TrackValue2D::AnchoredPosition(v) => v.get(index)?.to_string(),
                 TrackValue2D::BonePose2D(v) => crate::inspector_skin2d::pose_values(v).get(index)?.to_string(),
                 _ => return None,
@@ -362,6 +363,7 @@ pub(crate) fn commit_field(state: &mut EditorState, app: &mut App, field: &str) 
             match &mut value {
                 TrackValue2D::Rgb(v) if index < 3 => v[index] = number.clamp(0.0, 1.0),
                 TrackValue2D::Opacity(v) => *v = number.clamp(0.0, 1.0),
+                TrackValue2D::ImageFillAmount(v) if index == 0 && (0.0..=1.0).contains(&number) => *v = number,
                 TrackValue2D::AnchoredPosition(v) if index < 2 => v[index] = number,
                 TrackValue2D::BonePose2D(v) => bones::set_value(v, index, number),
                 _ => return true,

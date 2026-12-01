@@ -342,3 +342,60 @@ fn explicit_play_pause_and_delete_undo_keep_current_tick_and_channel_baselines()
     assert_eq!(app.world.get::<UiImage>(restored).unwrap().color, [1.0; 4]);
     assert_eq!(app.world.get::<RectTransform>(restored).unwrap().anchored_position, [0.0; 2]);
 }
+
+#[test]
+fn image_fill_preview_and_play_restore_the_author_amount_exactly() {
+    use me_base::{ImageFillConfig, ImageFillMethod, SpriteDrawMode};
+    use TrackProperty2D::{ImageFillAmount, ImageOpacity};
+    use TrackValue2D::{ImageFillAmount as Amount, Opacity};
+
+    let project = Project::new();
+    let (mut app, owner, image) = setup();
+    let author = UiImage {
+        draw_mode: SpriteDrawMode::Simple,
+        fill: ImageFillConfig { method: ImageFillMethod::Radial180, origin: 3, amount: -0.0, clockwise: false },
+        color: [0.25, 0.5, 1.0, 0.75],
+        ..UiImage::default()
+    };
+    app.world.entity_mut(image).insert(author.clone());
+    let clip = AnimationClip2D { tracks: vec![
+        track(1, ImageFillAmount, [(0, Amount(0.25)), (60, Amount(0.75))]),
+        track(1, ImageOpacity, [(0, Opacity(0.5))]),
+    ], ..Default::default() };
+    let reference = project.clip("Fill.anim2d.ron", &clip);
+    set_driver(&mut app.world, owner, image, AnimationDriver2D::Timeline(reference.clone()));
+
+    let snapshot = capture_scene_snapshot(&mut app.world, "Author");
+    let mut preview = World::new();
+    let ids = restore_scene_snapshot(&mut preview, &snapshot);
+    let pose = sample_animation_preview_2d(&app.world, owner, reference.guid, &clip, 30.0, &Default::default());
+    pose.apply_to_preview(&mut preview, &ids);
+    let preview_image = preview.get::<UiImage>(ids[&image.to_bits()]).unwrap();
+    assert_eq!(preview_image.fill, ImageFillConfig { amount: 0.5, ..author.fill });
+    assert_eq!(preview_image.draw_mode, author.draw_mode);
+    assert_eq!(preview_image.color, [0.25, 0.5, 1.0, 0.5]);
+    assert_eq!(app.world.get::<UiImage>(image).unwrap().fill.amount.to_bits(), (-0.0_f32).to_bits());
+
+    let assets = AnimationAssets2D::load(&mut app.world, &project.0).unwrap();
+    AnimationRuntime2D::begin(&mut app.world, assets);
+    assert_eq!(app.world.get::<UiImage>(image).unwrap().fill.amount, 0.25);
+    steps(&mut app, 30);
+    let live = app.world.get::<UiImage>(image).unwrap();
+    assert_eq!(live.fill, ImageFillConfig { amount: 0.5, ..author.fill });
+    assert_eq!(live.draw_mode, author.draw_mode);
+    assert_eq!(live.color, preview_image.color);
+
+    let snapshot = capture_scene_snapshot(&mut app.world, "During playback");
+    let saved = snapshot.entities.iter().find(|record| record.stable_id == image.to_bits()).unwrap().ui_image.as_ref().unwrap();
+    assert_eq!(saved.fill.amount.to_bits(), (-0.0_f32).to_bits());
+    assert_eq!(saved.color, author.color);
+
+    // A positive-zero current value must still restore the negative-zero author baseline.
+    app.world.get_mut::<UiImage>(image).unwrap().fill.amount = 0.0;
+    AnimationRuntime2D::stop(&mut app.world);
+    let restored = app.world.get::<UiImage>(image).unwrap();
+    assert_eq!(restored.fill.amount.to_bits(), (-0.0_f32).to_bits());
+    assert_eq!(restored.fill, author.fill);
+    assert_eq!(restored.draw_mode, author.draw_mode);
+    assert_eq!(restored.color, author.color);
+}

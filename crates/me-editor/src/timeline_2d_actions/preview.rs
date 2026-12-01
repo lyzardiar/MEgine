@@ -61,6 +61,16 @@ pub(crate) fn pose(state: &EditorState, app: &App) -> Option<me_scene::animation
     Some(sample_animation_preview_2d(&app.world, preview.owner, preview.guid, clip, f64::from(preview.tick.min(clip.duration_ticks)), &state.anim2d.sprite_faults))
 }
 
+pub(crate) fn image_fill_amount(state: &EditorState, app: &App, entity: Entity) -> Option<f32> {
+    let property = TrackProperty2D::ImageFillAmount;
+    if state.is_playing || !super::driven(state, &app.world, entity, &[property]) { return None; }
+    pose(state, app)?.writes().iter().find_map(|write| {
+        if let me_scene::animation_2d::AnimationValue2D::FillAmount(amount) = &write.value && write.channel.target == entity {
+            Some(*amount)
+        } else { None }
+    })
+}
+
 pub(crate) fn refresh_diagnostics(state: &mut EditorState, app: &mut App) {
     crate::inspector_skin2d::refresh_rigs(state, app);
     if state.is_playing {
@@ -157,4 +167,61 @@ pub(crate) fn render_app(state: &EditorState, author: &mut App, preview: &mut Op
     preview.world.insert_resource(crate::game_input::game_viewport_metrics(&author.world));
     preview.tick_edit_only();
     true
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::timeline_2d_actions::{self as tl, commands};
+    use me_base::SpriteDrawMode;
+    use me_scene::{UiCanvas, UiImage};
+    use me_ui::{UiStyle, UiTree, WidgetKind};
+    use crate::inspector_image_fill_actions::SLIDER;
+
+    #[test]
+    fn image_fill_timeline_keys_drive_inspector_until_preview_exits() {
+        let mut app = App::new();
+        let mut state = EditorState::default();
+        let canvas = app.world.spawn(UiCanvas::default()).id();
+        let image = app.world.spawn((me_ecs::ParentEntity(canvas), UiImage { draw_mode: SpriteDrawMode::Filled, ..UiImage::default() }, AnimationPlayer2D::default())).id();
+        let reference = ClipRef { guid: AssetGuid::from_hash(b"image fill"), path: "Fill.anim2d.ron".into() };
+        state.anim2d.documents.insert(reference.guid, History::new(AnimationClip2D::default(), String::new()));
+        state.anim2d.active = Some(reference);
+        state.anim2d.owner = Some(image);
+
+        let index = PROPERTIES.iter().position(|&property| property == TrackProperty2D::ImageFillAmount).unwrap();
+        assert!(tl::command(&format!("Anim2dAddTrack_0_{index}"), &mut state, &mut app));
+        assert_eq!(clip(&state).unwrap().tracks[0].kind.property(), TrackProperty2D::ImageFillAmount);
+        assert!(tl::command("Btn_Tl2dAddKey", &mut state, &mut app));
+        let field = "Input_Tl2dValue_0";
+        assert_eq!(commands::field_value(&state, &app, field).as_deref(), Some("1"));
+        state.numeric_draft = "0".into();
+        assert!(tl::commit_field(&mut state, &mut app, field));
+        state.numeric_draft = "1.25".into();
+        assert!(tl::commit_field(&mut state, &mut app, field));
+        assert_eq!(commands::field_value(&state, &app, field).as_deref(), Some("0"));
+        state.anim2d.seek(60);
+        assert!(tl::command("Btn_Tl2dAddKey", &mut state, &mut app));
+        state.anim2d.seek(15);
+        assert!(tl::driven(&state, &app.world, image, &[TrackProperty2D::ImageFillAmount]));
+        assert_eq!(image_fill_amount(&state, &app, image), Some(0.25));
+
+        let inspect = |state: &EditorState, expected: f32, driven: bool| {
+            let mut tree = UiTree::new();
+            let root = tree.spawn("Inspector", WidgetKind::Panel, UiStyle { width: Some(320.0), ..Default::default() });
+            crate::inspector_2d::build(&mut tree, &app, state, root, image);
+            assert_eq!(tree.iter().any(|(_, node)| node.name == "Anim2dDrivenPreview"), driven);
+            let (_, value) = tree.iter().find(|(_, node)| node.name == "CanvasEdit_UiImgFillAmount::Value").unwrap();
+            assert!(matches!(&value.kind, WidgetKind::Label { text, .. } if text == &format!("{expected:.2}")));
+            let (_, slider) = tree.iter().find(|(_, node)| node.name == SLIDER).unwrap();
+            let (_, handle) = tree.iter().find(|(_, node)| node.name == format!("{SLIDER}::Handle")).unwrap();
+            let travel = (slider.style.width.unwrap() - 12.0).max(0.0);
+            assert_eq!(handle.style.absolute_pos.unwrap()[0], travel * expected);
+        };
+        inspect(&state, 0.25, true);
+        state.anim2d.exit_preview();
+        assert_eq!(image_fill_amount(&state, &app, image), None);
+        assert_eq!(app.world.get::<UiImage>(image).unwrap().fill.amount, 1.0);
+        inspect(&state, 1.0, false);
+    }
 }

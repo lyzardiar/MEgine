@@ -20,7 +20,7 @@ const SPRITE: &str = "UiImgSpritePickBtn";
 const LOCATE: &str = "UiImgPingAssetBtn";
 const ASPECT: &str = "UiImgPreserveAspectToggle";
 
-pub(crate) fn build(tree: &mut UiTree, state: &EditorState, body: UiNodeId, image: &UiImage, template: Option<&UiImage>) {
+pub(crate) fn build(tree: &mut UiTree, state: &EditorState, body: UiNodeId, image: &UiImage, template: Option<&UiImage>, preview_amount: Option<f32>) {
     let width = inspector_available_width(tree, body);
     compact_inspector_section(tree, body, width);
     let source = source(state, image);
@@ -43,7 +43,7 @@ pub(crate) fn build(tree: &mut UiTree, state: &EditorState, body: UiNodeId, imag
         if overrides[Field::Method as usize] { mark(tree, method, "UiImgFillMethodPickBtnRow::lbl"); }
         let origin = picker(tree, state, body, actions::ORIGIN, "Fill Origin", actions::origin_names(fill.method)[usize::from(fill.origin)]);
         if overrides[Field::Origin as usize] { mark(tree, origin, "UiImgFillOriginPickBtnRow::lbl"); }
-        amount_row(tree, state, body, width, fill.amount, overrides[Field::Amount as usize]);
+        amount_row(tree, state, body, width, preview_amount.unwrap_or(fill.amount), overrides[Field::Amount as usize]);
         if actions::radial(fill.method) {
             let row = check(tree, body, actions::CLOCKWISE, "Clockwise", fill.clockwise);
             if overrides[Field::Clockwise as usize] { mark(tree, row, "UiImgFillClockwiseToggleRow::Label"); }

@@ -6,7 +6,7 @@ mod preview;
 pub(crate) use author::{author_value, component, display, auto_record, record_color, driven, recorded_color, key_color, set_key_color, begin_color_drag, finish_color_drag};
 use author::add_missing_component;
 pub(crate) use commands::{command, key, commit_field, drop_entity, drop_motion, pick_entries, begin_pointer, move_pointer, finish_pointer, PointerDrag, source_path};
-pub(crate) use preview::{pose, advance, begin_play, end_play, refresh_diagnostics, render_app};
+pub(crate) use preview::{pose, advance, begin_play, end_play, refresh_diagnostics, render_app, image_fill_amount};
 
 use crate::state::{EditorState, FocusPanel};
 use me_anim::anim2d::{AnimationClip2D, ClipRef, TrackProperty2D, TrackValue2D};

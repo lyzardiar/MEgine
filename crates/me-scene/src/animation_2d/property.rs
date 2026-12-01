@@ -14,6 +14,7 @@ pub enum AnimationValue2D {
     Opacity(f32),
     Position([f32; 2]),
     BonePose2D(JointPose2D),
+    FillAmount(f32),
 }
 
 impl From<TrackValue2D> for AnimationValue2D {
@@ -22,6 +23,7 @@ impl From<TrackValue2D> for AnimationValue2D {
             TrackValue2D::SpriteFrame(reference) => Self::Sprite(sprite_reference_2d(&reference)),
             TrackValue2D::Rgb(rgb) => Self::Rgb(rgb),
             TrackValue2D::Opacity(alpha) => Self::Opacity(alpha),
+            TrackValue2D::ImageFillAmount(amount) => Self::FillAmount(amount),
             TrackValue2D::AnchoredPosition(position) => Self::Position(position),
             TrackValue2D::BonePose2D(pose) => Self::BonePose2D(pose),
         }
@@ -52,6 +54,7 @@ impl AnimationChannel2D {
             ImageRgb => rgb(world.get::<UiImage>(self.target)?.color),
             TextRgb => rgb(world.get::<UiText>(self.target)?.color),
             SpriteOpacity => AnimationValue2D::Opacity(world.get::<SpriteRenderer>(self.target)?.color[3]),
+            ImageFillAmount => AnimationValue2D::FillAmount(world.get::<UiImage>(self.target)?.fill.amount),
             ImageOpacity => AnimationValue2D::Opacity(world.get::<UiImage>(self.target)?.color[3]),
             TextOpacity => AnimationValue2D::Opacity(world.get::<UiText>(self.target)?.color[3]),
             AnchoredPosition => AnimationValue2D::Position(world.get::<RectTransform>(self.target)?.anchored_position),
@@ -76,6 +79,9 @@ impl AnimationChannel2D {
                     image.sprite_path.clone_from(&frame.path);
                     image.sprite_slice_id = frame.slice_id;
                 }
+            }
+            (ImageFillAmount, FillAmount(amount)) => {
+                if let Some(image) = &mut record.ui_image { image.fill.amount = *amount; }
             }
             (AnchoredPosition, Position(position)) => {
                 if let Some(rect) = &mut record.rect_transform { rect.anchored_position = *position; }
@@ -102,7 +108,11 @@ impl AnimationChannel2D {
         use AnimationValue2D::*;
         use TrackProperty2D::*;
         let Some(current) = self.read(world) else { return };
-        if current == *value { return; }
+        let unchanged = match (&current, value) {
+            (FillAmount(before), FillAmount(after)) => before.to_bits() == after.to_bits(),
+            _ => current == *value,
+        };
+        if unchanged { return; }
         let e = self.target;
         match (self.property, value) {
             (SpriteFrame, Sprite(reference)) => {
@@ -121,6 +131,7 @@ impl AnimationChannel2D {
             (ImageRgb, Rgb(rgb)) => world.get_mut::<UiImage>(e).unwrap().color[..3].copy_from_slice(rgb),
             (TextRgb, Rgb(rgb)) => world.get_mut::<UiText>(e).unwrap().color[..3].copy_from_slice(rgb),
             (SpriteOpacity, Opacity(alpha)) => world.get_mut::<SpriteRenderer>(e).unwrap().color[3] = *alpha,
+            (ImageFillAmount, FillAmount(amount)) => world.get_mut::<UiImage>(e).unwrap().fill.amount = *amount,
             (ImageOpacity, Opacity(alpha)) => world.get_mut::<UiImage>(e).unwrap().color[3] = *alpha,
             (TextOpacity, Opacity(alpha)) => world.get_mut::<UiText>(e).unwrap().color[3] = *alpha,
             (AnchoredPosition, Position(position)) => world.get_mut::<RectTransform>(e).unwrap().anchored_position = *position,

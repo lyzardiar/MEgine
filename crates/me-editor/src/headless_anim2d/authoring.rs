@@ -92,11 +92,11 @@ pub(super) fn verify(editor: &mut Verification, project: &Path, ui: &Path) -> Ve
     press(editor, KeyCode::KeyZ, ModifiersState::CONTROL);
     assert_eq!(tl::clip(&editor.state).unwrap().tracks[0].kind.key_ticks(), [0]);
 
-    for kind in 0..9 { cmd(editor, &format!("Anim2dAddTrack_1_{kind}")); }
+    for kind in 0..tl::PROPERTIES.len() { cmd(editor, &format!("Anim2dAddTrack_1_{kind}")); }
     let clip = tl::clip(&editor.state).unwrap();
     assert_eq!(clip.tracks.iter().map(|track| track.kind.property()).collect::<Vec<_>>(), tl::PROPERTIES);
     open(editor, &project.join(LOOP))?;
-    println!("AN-03/04/05/06/10: Ctrl+D remap, nine properties and duplicate guard, drag replace Undo, real picker thumbnail, #0/batch, Auto-Key separation");
+    println!("AN-03/04/05/06/10: Ctrl+D remap, built-in properties and duplicate guard, drag replace Undo, real picker thumbnail, #0/batch, Auto-Key separation");
     Ok(())
 }
 
