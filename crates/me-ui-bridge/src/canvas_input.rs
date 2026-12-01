@@ -163,9 +163,9 @@ impl CanvasRuntime {
         self.layout_frame_with_text(world, view, None)
     }
 
-    pub fn layout_frame_with_text<'a>(&mut self, world: &mut World, view: impl Into<CanvasView>, text: impl Into<Option<&'a mut me_ui::TextEngine>>) -> &CanvasFrame {
+    /// Compatibility entry point. Canvas shaping is owned by the frame's font publication.
+    pub fn layout_frame_with_text<'a>(&mut self, world: &mut World, view: impl Into<CanvasView>, _text: impl Into<Option<&'a mut me_ui::TextEngine>>) -> &CanvasFrame {
         let view = view.into();
-        let mut text = text.into();
         let old_id = self.frame.view().map_or(view.id, |old| old.id);
         if old_id != view.id {
             self.cancel_all(CanvasCancelReason::ViewChanged);
@@ -176,7 +176,8 @@ impl CanvasRuntime {
             self.pointer_ended_edit = false;
         }
         self.dispatch_pending_script_values(world);
-        self.frame.rebuild_with_text(world, view, text.as_deref_mut());
+        let fonts_changed = self.frame.fonts.begin(world);
+        self.frame.rebuild(world, view, Some(&self.inputs));
         if !self.visual_subpass && view.viewport.is_valid() && view.world_preview.is_none() && view.overlay_preview.is_none() {
             for root in &self.frame.roots {
                 if let Some(mut script) = world.get_mut::<me_script::ScriptCanvasState>(root.entity) && script.logical_size != Some(root.layout.logical_size) {
@@ -184,9 +185,9 @@ impl CanvasRuntime {
                 }
             }
         }
-        if self.initialize_scrolls && view.viewport.is_valid() {
+        if (self.initialize_scrolls || fonts_changed && !self.visual_subpass) && view.viewport.is_valid() {
             if canvas_scroll::reconcile_scrolls(&self.frame, world, &mut self.initialized_scrolls) {
-                self.frame.rebuild_with_text(world, view, text.as_deref_mut());
+                self.frame.rebuild(world, view, Some(&self.inputs));
             }
             for &entity in self.initialized_scrolls.keys() {
                 if let Some(status) = self.scroll_status(world, entity) { canvas_scroll::store_position(world, status); }

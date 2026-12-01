@@ -3,6 +3,9 @@
 
 use crate::GpuDevice;
 use etagere::{size2, BucketedAtlasAllocator};
+use std::sync::atomic::{AtomicU64, Ordering};
+
+static NEXT_ATLAS_ID: AtomicU64 = AtomicU64::new(1);
 
 #[derive(Clone, Copy, Debug)]
 pub struct GlyphRegion {
@@ -19,6 +22,7 @@ pub struct GlyphAtlas {
     height: u32,
     // Frozen glyph atlases are sampled by the same draw path and cannot allocate regions.
     allocator: Option<BucketedAtlasAllocator>,
+    cache_stamp: (u64, u64),
     pub texture: wgpu::Texture,
     pub view: wgpu::TextureView,
 }
@@ -37,7 +41,7 @@ impl GlyphAtlas {
             sample_count: 1,
             dimension: wgpu::TextureDimension::D2,
             format: wgpu::TextureFormat::Rgba8Unorm,
-            usage: wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST | wgpu::TextureUsages::COPY_SRC,
+            usage: wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST | wgpu::TextureUsages::COPY_SRC | wgpu::TextureUsages::RENDER_ATTACHMENT,
             view_formats: &[],
         });
         let view = texture.create_view(&wgpu::TextureViewDescriptor::default());
@@ -45,6 +49,7 @@ impl GlyphAtlas {
             width: size,
             height: size,
             allocator: Some(BucketedAtlasAllocator::new(size2(size as i32, size as i32))),
+            cache_stamp: (NEXT_ATLAS_ID.fetch_add(1, Ordering::Relaxed), 0),
             texture,
             view,
         }
@@ -68,7 +73,7 @@ impl GlyphAtlas {
         // Flush existing glyph uploads ahead of the copy and order future live uploads after it.
         gpu.queue.submit(Some(encoder.finish()));
         let view = texture.create_view(&wgpu::TextureViewDescriptor::default());
-        Self { width: self.width, height: self.height, allocator: None, texture, view }
+        Self { width: self.width, height: self.height, allocator: None, cache_stamp: (NEXT_ATLAS_ID.fetch_add(1, Ordering::Relaxed), 0), texture, view }
     }
 
     pub fn allocate_and_upload(
@@ -118,6 +123,69 @@ impl GlyphAtlas {
     pub fn clear(&mut self) {
         if let Some(allocator) = &mut self.allocator {
             allocator.clear();
+            self.cache_stamp.1 += 1;
         }
+    }
+
+    /// Identifies the atlas and the current lifetime of allocated UV regions.
+    pub fn cache_stamp(&self) -> (u64, u64) { self.cache_stamp }
+
+    /// Discard live allocations and clear their texels before the next upload.
+    pub fn reset(&mut self, gpu: &GpuDevice) {
+        if self.allocator.is_none() { return; }
+        self.clear();
+        let mut encoder = gpu.device.create_command_encoder(&wgpu::CommandEncoderDescriptor { label: Some("me-gpu-reset-glyphs") });
+        {
+            let _pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
+                label: Some("me-gpu-reset-glyphs"),
+                color_attachments: &[Some(wgpu::RenderPassColorAttachment {
+                    view: &self.view,
+                    depth_slice: None,
+                    resolve_target: None,
+                    ops: wgpu::Operations { load: wgpu::LoadOp::Clear(wgpu::Color::TRANSPARENT), store: wgpu::StoreOp::Store },
+                })],
+                ..Default::default()
+            });
+        }
+        gpu.queue.submit(Some(encoder.finish()));
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::{GpuDeviceConfig, OffscreenCaptureTarget, TextQuadInstance, UiTextRenderer};
+
+    #[test]
+    fn glyph_atlas_reset_clears_live_texels_and_preserves_frozen_replay() {
+        let gpu = GpuDevice::new_headless(GpuDeviceConfig::default()).expect("headless adapter");
+        let mut atlas = GlyphAtlas::new(&gpu, 512);
+        let region = atlas.allocate_and_upload(&gpu, 8, 8, &[255; 8 * 8 * 4]).unwrap();
+        let quad = TextQuadInstance {
+            bounds: [0.0, 0.0, 8.0, 8.0],
+            uv_rect: [region.uv_min[0], region.uv_min[1], region.uv_max[0], region.uv_max[1]],
+            color: [1.0; 4],
+            clip_rect: [0.0, 0.0, 8.0, 8.0],
+        };
+        let renderer = UiTextRenderer::new(&gpu, wgpu::TextureFormat::Rgba8UnormSrgb, 1);
+        let capture = |atlas: &GlyphAtlas| {
+            let target = OffscreenCaptureTarget::new(&gpu, 8, 8);
+            let mut encoder = gpu.device.create_command_encoder(&Default::default());
+            renderer.render(&gpu, &mut encoder, &target.view, [8, 8], atlas, &[quad]);
+            gpu.queue.submit(Some(encoder.finish()));
+            target.readback_rgba8(&gpu).unwrap()
+        };
+        let before = capture(&atlas);
+        assert!(before.chunks_exact(4).any(|rgba| rgba[3] == 255));
+        let mut frozen = atlas.snapshot(&gpu);
+        let frozen_stamp = frozen.cache_stamp();
+        frozen.reset(&gpu);
+        assert_eq!(frozen.cache_stamp(), frozen_stamp);
+        assert!(frozen.allocate_and_upload(&gpu, 1, 1, &[255; 4]).is_none());
+        atlas.reset(&gpu);
+        assert!(capture(&atlas).into_iter().all(|component| component == 0));
+        let reused = atlas.allocate_and_upload(&gpu, 8, 8, &[128; 8 * 8 * 4]).unwrap();
+        assert_eq!((reused.x, reused.y), (region.x, region.y));
+        assert!(capture(&frozen) == before, "frozen replay changed after a live reset and upload");
     }
 }

@@ -4466,3 +4466,11 @@ CIFU-01 归因：`git diff --numstat af8b921 76af5b2 -- <五个高水位文件>`
 - PowerShell AST、RON 字段读取、扩展路径显示过滤及 UI 回执解析通过。回执解析使用 10 项齐全与缺项两组输入。首轮 target/debug 的 engine add 比对到不同构建 ID，退出 4，驱动退出 1，隔离目录与硬链接已清理。[身份拒绝回执](../tmp/docs-artifacts/testing-batches/hub-project-cache/c1967c784d734f1e8fc3c40667a3ce8b/receipt.ron)
 - 用 `pwsh -NoProfile -File scripts/verify-hub-project-cache.ps1 -BinDir target/debug -FixtureOnly` 运行预建程序，退出 0。Hub 建立 5 个隔离工程，真实 CLI 烘焙得到 327 UTF-16 单元的中文工程根、507 单元的最深图集页。434 单元只读文件和 Junction 的清理探针通过，外部诱饵、宿主 .mengine 与候选程序指纹一致。回执状态为 FixtureOnly，18 个 HC／HCU 用例均为 NotRun。[冒烟回执](../tmp/docs-artifacts/testing-batches/hub-project-cache/6ca387f73300427dbbed6cbf850893f7/receipt.ron) · [操作与文件指纹](../tmp/docs-artifacts/testing-batches/hub-project-cache/6ca387f73300427dbbed6cbf850893f7/hub-cache-verify.log)
 - 正式矩阵待 task_8bfe1bd6 接通缓存命令及逐项 UI 回执，再由 task_34e6c02b 使用固定四程序 Release 执行。原生桌面 HCU-DESK-01 留 task_a11ee928。夹具工作随 Hub 功能计数。
+
+## Canvas 字体帧内布局与输入共享（`subtask_1dd49fce`）
+
+代码位于 `crates/me-ui-bridge/`。桥接以 `CanvasFontAssets` 发布字体索引及工程设置，`CanvasFrame` 固定目录纪元和节点局部栈。Fitter、绘制和输入使用同一个排版引擎。宿主在帧首以 Canvas 图集发布，使用 `shape_command_text`、`missing_font_assets`、`missing_glyphs` 和 `input_state` 读取证据。项目字体在缩放视口按逻辑单位排版，再将几何映射到绘制目标。
+
+定向检查使用 `cargo check --locked --offline -p me-ui-bridge --message-format=short`，以及 `cargo test --locked --offline -q -p me-ui-bridge --lib -- canvas_font canvas_controls_text canvas_controls_password canvas_content_fit_tests`。组合依赖为字体资源 `41cece8`、场景字段 `42c61b7` 与排版 `ff303aa`。 锁定依赖类型检查与 12 项定向测试均退出 0。架构检查退出 0，软限行数告警与基线均为 17 项。[命令、退出码及日志指纹](../tmp/docs-artifacts/subtask-1dd49fce/receipt.json)
+
+宿主需在布局前安装同一字体发布资源，并将辅助 Scene 绘制接到 `emit_command_text`。待集成批次验证 Editor／Player 双端像素、诊断对账和旧场景截图。重点检查热发布是否早于所有 Canvas 文本提交，以及多个视口是否使用当帧目录纪元。本条随 Canvas 项目字体母任务计数。

@@ -2082,6 +2082,9 @@ dependencies = [
  "serde",
  "taffy",
  "tracing",
+ "ttf-parser",
+ "unicode-script",
+ "unicode-segmentation",
 ]
 
 [[package]]
@@ -2091,10 +2094,12 @@ dependencies = [
  "bevy_ecs",
  "me-agent",
  "me-app",
+ "me-asset",
  "me-base",
  "me-ecs",
  "me-gpu",
  "me-platform",
+ "me-project",
  "me-render",
  "me-scene",
  "me-script",

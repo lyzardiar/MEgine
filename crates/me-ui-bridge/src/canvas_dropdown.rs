@@ -9,7 +9,7 @@ use me_base::{AssetGuid, Mat4, SpriteDrawMode, UnitPolygonList, Vec2, Vec3};
 use me_ecs::ParentEntity;
 use me_gpu::{OrderedQuad, OrientedClip, ProjectedQuad};
 use me_platform::{MouseButton, NavMove};
-use me_scene::{DROPDOWN_MAX_OPTIONS, DropdownOption, SceneName, UiCanvas, UiDropdown, UiImage, UiText, normalize_state_color};
+use me_scene::{DROPDOWN_MAX_OPTIONS, DropdownOption, SceneName, UiCanvas, UiDropdown, UiImage, normalize_state_color};
 use me_ui::dropdown_layout::{DropdownLayout, PopupPlacement};
 use me_ui::pointer::{PointerAction, SelectableVisualState};
 use me_ui::rect_layout::{CanvasRect, contains_pixel, contain_aspect, intersect_rect};
@@ -329,8 +329,8 @@ impl CanvasDropdown {
             let option = options(control).get(control.effective_value() as usize);
             let is_open = self.open_dropdown.is_some_and(|state| state.host.entity == entity);
             let binding = |target: Entity, allow_self| valid_part(frame, world, node.canvas, entity, target, allow_self);
-            if let Some(target) = control.caption_text.target().filter(|&target| world.get::<UiText>(target).is_some() && binding(target, false)) {
-                result.entry(target).or_default().text = Some(option.map_or(control.placeholder_text.as_str(), |option| &option.text));
+            if let Some(target) = caption_text_entity(world, entity).filter(|&target| binding(target, false)) {
+                result.entry(target).or_default().text = Some(caption_text(control));
             }
             if let Some(target) = control.caption_image.target().filter(|&target| world.get::<UiImage>(target).is_some() && binding(target, false)) {
                 let image = option.filter(|option| has_icon(option)).map_or(DropdownCaptionImage::Hidden, DropdownCaptionImage::Sprite);
@@ -361,6 +361,14 @@ impl CanvasDropdown {
         }
         result
     }
+}
+
+pub(crate) fn caption_text_entity(world: &World, owner: Entity) -> Option<Entity> {
+    me_scene::CanvasBindingSlot::DropdownCaptionText.resolve(world, owner).ok()
+}
+
+pub(crate) fn caption_text(control: &UiDropdown) -> &str {
+    options(control).get(control.effective_value() as usize).map_or(control.placeholder_text.as_str(), |option| option.text.as_str())
 }
 
 fn valid_part(frame: &CanvasFrame, world: &World, canvas: Entity, owner: Entity, mut target: Entity, allow_self: bool) -> bool {

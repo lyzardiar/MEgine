@@ -296,7 +296,7 @@ pub(crate) fn store_position(world: &mut World, status: CanvasScrollStatus) {
 }
 
 /// Reveal an already visible focus target, from the innermost scroll content outward.
-pub(crate) fn reveal(frame: &mut CanvasFrame, world: &mut World, entity: Entity, view: CanvasView) -> bool {
+pub(crate) fn reveal(frame: &mut CanvasFrame, world: &mut World, entity: Entity, view: CanvasView, inputs: &crate::canvas_input_field::CanvasInputFields) -> bool {
     let Some(node) = frame.node(entity) else { return false; };
     let canvas = node.canvas;
     let mut inside = entity;
@@ -311,7 +311,7 @@ pub(crate) fn reveal(frame: &mut CanvasFrame, world: &mut World, entity: Entity,
             let content = geometry.target.content;
             let previous = world.get::<RectTransform>(content).unwrap().anchored_position;
             if geometry.move_content(world, &mut frame.fitted_scrolls, geometry.bounds.clamp_delta(delta)) {
-                frame.rebuild(world, view);
+                frame.rebuild(world, view, Some(inputs));
                 if frame.clipped_screen_rect(entity).is_some() {
                     if let Some(updated) = geometry_for(frame, world, geometry.target) { store_position(world, updated.status()); }
                     changed = true;
@@ -321,7 +321,7 @@ pub(crate) fn reveal(frame: &mut CanvasFrame, world: &mut World, entity: Entity,
                     } else {
                         world.get_mut::<RectTransform>(content).unwrap().anchored_position = previous;
                     }
-                    frame.rebuild(world, view);
+                    frame.rebuild(world, view, Some(inputs));
                 }
             }
         }

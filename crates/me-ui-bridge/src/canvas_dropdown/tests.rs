@@ -2,7 +2,7 @@ use super::*;
 use crate::{CanvasView, CanvasViewport, layout_frame};
 use me_ecs::SceneActive;
 use me_platform::MouseButton::Left;
-use me_scene::{CanvasScaleMode, CanvasScaler, RectMask2D, RectTransform, RuntimeCanvasEntityBinding as Binding, UiButton, UiCanvas};
+use me_scene::{CanvasScaleMode, CanvasScaler, RectMask2D, RectTransform, RuntimeCanvasEntityBinding as Binding, UiButton, UiCanvas, UiText};
 
 fn view(width: u32, height: u32) -> CanvasView {
     CanvasView::new(7, CanvasViewport::from_target(width, height, 1.0), None)
