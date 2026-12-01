@@ -2,6 +2,8 @@
 
 use super::{button, hierarchy_label, label, linked, members, overrides, revertible, source_record, stable_id};
 use super::fields::{is_whole, marked_component, title};
+use super::{apply, confirm};
+use me_scene::transaction::PrefabApplyScope;
 use crate::{kit, menu_engine::{MenuEntry, item_ex, menu_popover}, state::{EditorState, OpenMenu}, theme_ext::pk, workspace::find_rect};
 use me_app::App;
 use me_ecs::Entity;
@@ -20,7 +22,9 @@ pub(crate) fn component_entries(app: &App, state: &EditorState, entity: Entity, 
     let Some(added) = marked_component(app, node, key) else { return Vec::new(); };
     let (id, text) = if added { ("CompCtx_RemoveAddedComp", "Revert Added Component") }
         else { ("CompCtx_RevertComp", "Revert Component to Prefab") };
-    vec![item_ex(id, Some(ic::ROTATE_CCW), text, "", revertible(state, node), false)]
+    let reason = key.parse().ok().map_or(Some("Unsupported Prefab component"), |key| apply::scope_reason(app, state, entity, &PrefabApplyScope::Component(key)));
+    vec![item_ex(id, Some(ic::ROTATE_CCW), text, "", revertible(state, node), false),
+        item_ex(apply::COMPONENT, None, "Apply Component to Prefab…", reason.unwrap_or_default(), reason.is_none(), false)]
 }
 
 pub(crate) fn attach(tree: &mut UiTree, root: UiNodeId, app: &mut App, state: &EditorState, win: [f32; 2]) {
@@ -46,13 +50,16 @@ pub(crate) fn attach(tree: &mut UiTree, root: UiNodeId, app: &mut App, state: &E
                 let text = title(target);
                 vec![
                     item_ex("FieldCtx_RevertField", Some(ic::ROTATE_CCW), format!("Revert '{text}' to Prefab"), "", can_revert && node.overridden_fields.contains(target), false),
-                    item_ex("FieldCtx_ApplyField", None, format!("Apply '{text}' to Prefab"), "", false, false),
+                    {
+                        let reason = target.parse().ok().map_or(Some("Unsupported Prefab field"), |key| apply::scope_reason(app, state, entity, &PrefabApplyScope::Field(key)));
+                        item_ex("FieldCtx_ApplyField", None, format!("Apply '{text}' to Prefab…"), reason.unwrap_or_default(), reason.is_none(), false)
+                    },
                 ]
             };
             ([x, y, 0.0, 0.0], entries)
         }
         OpenMenu::PrefabComponentContext => {
-            let Some(rect) = super::component_fold(target).and_then(|fold| find_rect(tree, &format!("CompMenu_{}", &fold[5..]))) else { return; };
+            let Some(rect) = find_rect(tree, &apply::ghost_menu(target)) else { return; };
             ([rect.x, rect.y, rect.width, rect.height], component_entries(app, state, entity, target))
         }
         _ => return,
@@ -74,6 +81,10 @@ fn differences(tree: &mut UiTree, root: UiNodeId, app: &mut App, state: &EditorS
     let wide = body.width >= 280.0;
     let width = if narrow { body.width - 8.0 } else if wide { (body.width - 16.0).min(300.0) } else { body.width - 12.0 };
     let width = width.min(win[0] - 8.0).max(1.0);
+    let x = (body.x + (body.width - width) * 0.5).clamp(4.0, (win[0] - width - 4.0).max(4.0));
+    if let Some(session) = &state.prefab_ui.apply.session {
+        return confirm::attach(tree, root, app, state, session, width, x, banner, win[1]);
+    }
     let mut rows = Vec::new();
     for entity in members(app, link.instance_root) {
         let enabled = linked(app, entity).is_some_and(|node| revertible(state, node));
@@ -87,7 +98,10 @@ fn differences(tree: &mut UiTree, root: UiNodeId, app: &mut App, state: &EditorS
         _ => None,
     };
     let max_height = (win[1] - 12.0).clamp(100.0, 280.0);
-    let fixed = 66.0 + if placement.is_some() { 19.0 } else { 0.0 };
+    let reason = apply::disabled(state, link, rows.iter().any(|row| row.key != "name" || row.entity != link.instance_root));
+    *state.prefab_ui.apply.actions.borrow_mut() = if reason.is_none() { vec![apply::ALL] } else { Vec::new() };
+    let reason_lines = reason.map(|reason| confirm::wrap(reason, width - 12.0)).unwrap_or_default();
+    let fixed = 66.0 + if placement.is_some() { 19.0 } else { 0.0 } + 19.0 * reason_lines.len() as f32;
     let room = max_height - fixed;
     let capacity = |start: usize| {
         let mut previous = None;
@@ -112,7 +126,6 @@ fn differences(tree: &mut UiTree, root: UiNodeId, app: &mut App, state: &EditorS
     let groups = shown.iter().enumerate().filter(|(index, row)| *index == 0 || shown[index - 1].entity != row.entity).count();
     let height = if rows.is_empty() { fixed + if upgraded.is_some() { 42.0 } else { 23.0 } }
         else { (fixed + shown.len() as f32 * (step + 2.0) + groups as f32 * 20.0).min(max_height) };
-    let x = (body.x + (body.width - width) * 0.5).clamp(4.0, (win[0] - width - 4.0).max(4.0));
     let y = (banner.y + banner.height).clamp(4.0, (win[1] - height - 4.0).max(4.0));
     let card = tree.spawn(POPUP, WidgetKind::Panel, UiStyle {
         width: Some(width), height: Some(height), absolute_pos: Some([x, y]),
@@ -164,7 +177,10 @@ fn differences(tree: &mut UiTree, root: UiNodeId, app: &mut App, state: &EditorS
     tree.add_child(card, footer);
     let size = [((width - 18.0) * 0.5).min(86.0), 20.0];
     button(tree, state, footer, "PrefabPopupRevertAllBtn", "Revert All", None, size, revertible(state, link), false);
-    button(tree, state, footer, "PrefabPopupApplyAllBtn", "Apply All…", None, size, false, false);
+    button(tree, state, footer, apply::ALL, "Apply All…", None, size, reason.is_none(), false);
+    for (index, line) in reason_lines.iter().enumerate() {
+        confirm::text(tree, card, &format!("PrefabOverridesPopup::apply_reason{index}"), line, pk::MUTED, width - 12.0);
+    }
 }
 
 fn difference_row(tree: &mut UiTree, card: UiNodeId, app: &mut App, state: &EditorState, diff: &Difference, height: f32, wide: bool, first: bool) {

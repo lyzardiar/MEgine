@@ -13,7 +13,7 @@ pub struct RegisteredPrefabSource {
     pub template: Option<PrefabAsset>,
 }
 
-#[derive(Resource, Default)]
+#[derive(Clone, Resource, Default)]
 pub struct PrefabSourceRegistry {
     index: PrefabAssetIndex,
     entries: HashMap<PrefabSourceRef, RegisteredPrefabSource>,
@@ -29,9 +29,16 @@ impl PrefabSourceRegistry {
 
     /// Replace the index and reload the known source references after an asset rescan.
     pub fn reload(&mut self, project: &Path) -> Result<(), PrefabIndexError> {
+        self.reload_preserving(project, |_, _| false)
+    }
+
+    /// Leave selected cached templates intact until their deferred refresh is requested.
+    pub fn reload_preserving(&mut self, project: &Path, keep: impl Fn(&PrefabSourceRef, &PrefabSourceState) -> bool) -> Result<(), PrefabIndexError> {
         self.index = PrefabAssetIndex::scan(project)?;
-        let sources: Vec<_> = self.entries.drain().map(|(source, _)| source).collect();
-        for source in sources { self.register(&source); }
+        for (source, old) in std::mem::take(&mut self.entries) {
+            if keep(&source, &old.state) { self.entries.insert(source, old); }
+            else { self.register(&source); }
+        }
         Ok(())
     }
 

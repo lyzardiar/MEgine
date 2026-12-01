@@ -317,6 +317,7 @@ impl EditorInputController {
         mut renderer: Option<&mut SceneRenderer>,
     ) {
         if crate::script_debug_ui::guard_mouse(state, button, btn_state, tree, self.cursor_px) { return; }
+        if btn_state.is_pressed() && crate::inspector_panel::prefab::apply::pointer(tree, self.cursor_px, button == MouseButton::Left, state, app) { return; }
         if crate::physics_2d::joints_gizmo::active(state) {
             if button == MouseButton::Left && !btn_state.is_pressed() { crate::physics_2d::joints_gizmo::finish(state, app, true); }
             return;

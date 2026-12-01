@@ -50,6 +50,7 @@ impl EditorInputController {
     }
 
     pub(crate) fn handle_window_focus_lost(&mut self, state: &mut EditorState, app: &mut App) {
+        crate::inspector_panel::prefab::apply::blur(state);
         if crate::skinning_3d::finish_slider(state, app, None, false) { self.active_drag = None; }
         crate::physics_2d::joints_gizmo::finish(state, app, false);
         self.cancel_bone_drag(state);

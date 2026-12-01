@@ -61,7 +61,7 @@ pub enum PrefabIndexError {
     Invalid(String),
 }
 
-#[derive(Default)]
+#[derive(Clone, Default)]
 pub struct PrefabAssetIndex {
     flat: bool,
     paths: BTreeMap<String, Result<PrefabAssetLocation, PrefabIndexError>>,

@@ -21,7 +21,7 @@ mod lighting_2d_transaction_tests;
 #[path = "prefab_transaction.rs"]
 mod prefab_transaction;
 pub use prefab_transaction::{preview_live_prefab_field, read_live_prefab_field, reconcile_live_prefabs};
-pub use prefab_transaction::apply::{PrefabApplyError, PrefabApplyImpact, PrefabApplyItem, PrefabApplyPreview, PrefabApplyScope, commit_prefab_apply, preview_prefab_apply};
+pub use prefab_transaction::apply::{PrefabApplyCommit, PrefabApplyError, PrefabApplyImpact, PrefabApplyItem, PrefabApplyPreview, PrefabApplyScope, commit_prefab_apply, commit_prefab_apply_with_refresh, preview_prefab_apply};
 #[path = "removed_entity.rs"]
 mod removed_entity;
 #[path = "scene_copy.rs"]

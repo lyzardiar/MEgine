@@ -8,6 +8,9 @@ use me_ui::{UiRect, UiStyle, UiTree, WidgetKind};
 use std::{fs, path::{Path, PathBuf}, sync::atomic::{AtomicUsize, Ordering}};
 use winit::{event::{ElementState, MouseButton}, keyboard::KeyCode};
 
+#[path = "inspector_prefab_apply_tests.rs"]
+mod apply_checks;
+
 const ASSETS: &str = "assets/prefab-instance-overrides";
 const SOURCE: &str = "Prefabs/BannerUnit.prefab.ron";
 const SCENE: &str = "scenes/DualInstances.mscene.ron";

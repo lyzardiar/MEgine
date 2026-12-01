@@ -251,6 +251,9 @@ fn append_removed(tree: &mut UiTree, app: &App, state: &EditorState, content: Ui
         tree.add_child(row, icon);
         label(tree, row, &format!("{id}::lbl"), &format!("{} (Removed from Prefab)", title(&key)), pk::MUTED);
         button(tree, state, row, &format!("RevertRemovedComp_{key}"), "Revert", None, [52.0, 20.0], !state.is_playing && resolved(node), false);
+        let menu = super::apply::ghost_menu(&key);
+        state.prefab_ui.menu_hits.borrow_mut().push((menu.clone(), key));
+        button(tree, state, row, &menu, "", Some(ic::MORE_VERTICAL), [22.0, 22.0], true, false);
         tree.add_child(content, row);
     }
 }
