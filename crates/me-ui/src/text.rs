@@ -2,11 +2,11 @@
 //! with layout-run caching so steady-state editor frames do ZERO re-shaping (<0.05ms/frame).
 //!
 //! Font roles (`FontKind`): UI sans (Segoe UI on Windows, CJK via system fallback), semibold
-//! sans for headers, monospace for logs, and the embedded Lucide outline icon font (ISC).
+//! sans for headers, italic sans for secondary labels, monospace for data, and Lucide icons (ISC).
 
 use crate::text_edit::{CharSpan, TextEditLayout, TextEditLine};
 use crate::tree::UiRect;
-use cosmic_text::{Attrs, Buffer, Family, FontSystem, Metrics, Shaping, SwashCache, Weight, Wrap};
+use cosmic_text::{Attrs, Buffer, Family, FontSystem, Metrics, Shaping, Style, SwashCache, Weight, Wrap};
 use me_gpu::{GlyphAtlas, GlyphRegion, GpuDevice, TextQuadInstance};
 use std::collections::HashMap;
 use std::sync::Arc;
@@ -23,6 +23,7 @@ pub enum FontKind {
     #[default]
     Sans,
     SansSemibold,
+    SansItalic,
     Mono,
     Icon,
 }
@@ -137,6 +138,7 @@ fn attrs_for(font: FontKind) -> Attrs<'static> {
     match font {
         FontKind::Sans => Attrs::new().family(Family::SansSerif),
         FontKind::SansSemibold => Attrs::new().family(Family::SansSerif).weight(Weight::SEMIBOLD),
+        FontKind::SansItalic => Attrs::new().family(Family::SansSerif).style(Style::Italic),
         FontKind::Mono => Attrs::new().family(Family::Monospace),
         FontKind::Icon => Attrs::new().family(Family::Name(ICON_FAMILY)),
     }

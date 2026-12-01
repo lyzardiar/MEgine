@@ -65,6 +65,20 @@ pub(crate) trait FrozenCapture {
 
 pub(crate) type Capture = for<'a> fn(FrameCaptureInput<'a>) -> Result<Box<dyn FrozenCapture>, String>;
 
+pub(super) struct RecaptureStep { submit: usize, label: String, occurrence: usize, offset: usize }
+
+impl RecaptureStep {
+    fn from_frame(fd: &FrameDebuggerUiState) -> Option<Self> {
+        let (event, pass) = fd.current()?;
+        let occurrence = fd.report()?.passes[..event.pass].iter().filter(|p| p.submit == pass.submit && p.label == pass.label).count();
+        Some(Self { submit: pass.submit, label: pass.label.clone(), occurrence, offset: fd.selected.saturating_sub(pass.range.start) })
+    }
+    fn resolve(&self, report: &Report) -> Option<usize> {
+        let pass = report.passes.iter().filter(|p| p.submit == self.submit && p.label == self.label).nth(self.occurrence)?;
+        (!pass.range.is_empty()).then(|| pass.range.start + self.offset.min(pass.range.len() - 1))
+    }
+}
+
 impl FrameDebuggerUiState {
     pub(crate) fn report(&self) -> Option<&Report> { self.session.as_ref().map(|session| session.report()) }
     pub(crate) fn current(&self) -> Option<(&Event, &Pass)> {
@@ -81,6 +95,7 @@ impl FrameDebuggerUiState {
     pub(crate) fn set_step(&mut self, step: usize) {
         let changed = self.selected != step.min(self.last());
         self.selected = step.min(self.last());
+        super::frame_debugger_graph_actions::sync_frame_step(self);
         if let Some((pass, submit)) = self.current().map(|(e, p)| (e.pass, p.submit)) {
             self.collapsed.remove(&pass);
             self.collapsed_submits.remove(&submit);
@@ -111,8 +126,8 @@ impl FrameDebuggerUiState {
             || report.events.iter().enumerate().any(|(id, e)| report.passes.get(e.pass).is_none_or(|p| !p.range.contains(&id))) {
             return Err("Capture returned an invalid pass range".into());
         }
-        let step = self.recapture.take().and_then(|(label, offset)| report.passes.iter().find(|p| p.label == label && !p.range.is_empty())
-            .map(|p| p.range.start + offset.min(p.range.len() - 1))).unwrap_or(last);
+        let step = self.recapture.take().and_then(|bookmark| bookmark.resolve(report)).unwrap_or(last);
+        self.graph.reset_capture();
         self.collapsed.clear();
         self.collapsed_submits.clear();
         self.session = Some(session);
@@ -120,7 +135,7 @@ impl FrameDebuggerUiState {
         self.set_step(step);
         Ok(())
     }
-    fn search_changed(&mut self) { self.tree_scroll.set(0.0); self.reveal.set(false); }
+    fn search_changed(&mut self) { self.tree_scroll.set(0.0); self.reveal.set(false); self.graph.jumped_event = None; }
     pub(crate) fn insert_search(&mut self, text: &str) {
         let text: String = text.chars().filter(|c| !c.is_control()).collect();
         self.search.insert_str(self.search_cursor, &text);
@@ -141,10 +156,20 @@ impl EditorState {
         self.focus_panel = FocusPanel::FrameDebugger;
     }
 
+    fn clear_frame_debug_input(&mut self) {
+        self.last_click = None;
+        if matches!(self.focused_input, FocusedInput::FrameDebugSearch | FocusedInput::FrameDebugGraphSearch) {
+            self.focused_input = FocusedInput::None;
+            self.ime_preedit.clear();
+        }
+    }
+
     pub(crate) fn arm_frame_debugger(&mut self) {
+        if self.tools.frame_dbg.status == Status::Armed { return; }
+        self.clear_frame_debug_input();
         let fd = &mut self.tools.frame_dbg;
-        if fd.status == Status::Armed { return; }
-        fd.recapture = fd.current().map(|(_, pass)| (pass.label.clone(), fd.selected.saturating_sub(pass.range.start)));
+        fd.recapture = RecaptureStep::from_frame(fd);
+        fd.graph.reset_capture();
         fd.session = None;
         fd.preview = None;
         fd.error = None;
@@ -169,8 +194,10 @@ impl EditorState {
     pub(crate) fn close_frame_debugger(&mut self, reason: Option<&str>) {
         if self.tools.frame_dbg.status == Status::Disabled && reason.is_some() { return; }
         self.restore_debug_pause();
+        self.clear_frame_debug_input();
         let fd = &mut self.tools.frame_dbg;
         fd.status = Status::Disabled;
+        fd.graph.reset_capture();
         fd.session = None;
         fd.preview = None;
         fd.preview_dirty = false;
@@ -183,8 +210,10 @@ impl EditorState {
 
     pub(crate) fn frame_debug_unavailable(&mut self, error: Option<String>) {
         self.restore_debug_pause();
+        self.clear_frame_debug_input();
         let fd = &mut self.tools.frame_dbg;
         fd.status = Status::Unavailable;
+        fd.graph.reset_capture();
         fd.session = None;
         fd.preview = None;
         fd.preview_dirty = false;
@@ -216,12 +245,13 @@ impl EditorState {
 }
 
 pub(crate) fn command(name: &str, state: &mut EditorState, app: &mut App, double: bool) -> bool {
+    if super::frame_debugger_graph_actions::command(name, state, double) { return true; }
     let fd = &mut state.tools.frame_dbg;
     match name {
         "Win_FrameDebugger" => state.open_frame_debugger(),
         "Btn_FdToggleEnable" if fd.status != Status::Disabled => state.close_frame_debugger(None),
         "Btn_FdToggleEnable" | "Btn_FdEmptyCapture" | "Btn_FdCaptureAgain" => state.arm_frame_debugger(),
-        "Btn_FdRecapture" | "Btn_FdResizeCapture" => {
+        "Btn_FdRecapture" | "Btn_FdResizeCapture" | "Btn_FdRgRecaptureV2" => {
             if matches!(fd.status, Status::Frozen | Status::Unavailable) { state.arm_frame_debugger(); }
         }
         "Btn_FrozenResumeLive" | "Btn_FdCancel" => state.close_frame_debugger(None),
@@ -241,7 +271,7 @@ pub(crate) fn command(name: &str, state: &mut EditorState, app: &mut App, double
             state.open_dock_panel(target.tab(), target.name(), &[if target == Target::Game { "scene_view" } else { "game_view" }]);
             state.arm_frame_debugger();
         }
-        "Input_FdSearch" => { state.focused_input = FocusedInput::FrameDebugSearch; fd.search_cursor = fd.search.len(); }
+        "Input_FdSearch" => { state.focused_input = FocusedInput::FrameDebugSearch; fd.search_cursor = fd.search.len(); fd.graph.focus = super::frame_debugger_graph_actions::RgFocus::Tree; }
         "Chip_FdStageAll" | "Chip_FdStage3D" | "Chip_FdStagePost" | "Chip_FdStage2D" => {
             fd.stage = match name { "Chip_FdStage3D" => Stage::Geometry, "Chip_FdStagePost" => Stage::Post, "Chip_FdStage2D" => Stage::TwoD, _ => Stage::All };
             fd.search_changed();
@@ -260,7 +290,12 @@ pub(crate) fn command(name: &str, state: &mut EditorState, app: &mut App, double
             }
         }
         "Btn_FdZoomFit" | "Btn_FdZoom1To1" => { fd.zoom_pixel = name.ends_with("1To1"); fd.pan = [0.0; 2]; }
-        "Tab_FdPreview" | "Tab_FdState" => fd.details = name == "Tab_FdState",
+        "Tab_FdPreview" | "Tab_FdState" => {
+            use super::frame_debugger_graph_actions::{RgFocus, RgView};
+            fd.details = name == "Tab_FdState";
+            fd.graph.focus = if fd.details { RgFocus::State } else { RgFocus::Tree };
+            if !fd.details { fd.graph.view = RgView::Preview; }
+        }
         "Btn_FdPingEntity" => {
             if let Some(entity) = fd.current().and_then(|(e, _)| e.entity).filter(|&e| app.world.get_entity(e).is_ok()) { state.select_entity(Some(entity), app); }
         }
@@ -319,10 +354,9 @@ pub(crate) fn search_key(code: Option<KeyCode>, state: &mut EditorState) -> bool
 }
 
 pub(crate) fn key(code: KeyCode, state: &mut EditorState, ctrl: bool, shift: bool, alt: bool) -> bool {
+    if super::frame_debugger_graph_actions::key(code, state, ctrl, shift, alt) { return true; }
     let fd = &mut state.tools.frame_dbg;
     match code {
-        KeyCode::Delete => {}
-        KeyCode::Escape if fd.menu.is_some() => { fd.menu = None; }
         KeyCode::F5 => state.arm_frame_debugger(),
         KeyCode::ArrowLeft | KeyCode::ArrowRight if alt => {
             if let Some(id) = fd.current().map(|(e, _)| e.pass) {

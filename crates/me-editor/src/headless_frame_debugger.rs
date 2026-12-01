@@ -1,6 +1,7 @@
 //! Offscreen end-to-end acceptance using the ordinary Editor input and compositor.
 
 mod fixtures;
+mod graph_checks;
 mod workspace_checks;
 
 use crate::compositor::{EditorCompositor, GameFrameStats};
@@ -47,9 +48,11 @@ fn verify(output: &Path, no_timestamps: bool) -> Result {
     println!("adapter={} backend={:?} timestamps={}", editor.gpu.caps.adapter_name,
         editor.gpu.caps.backend, editor.gpu.caps.supports_timestamp_query);
     let canvas_order = fixtures::canvas(&mut editor, &output)?;
+    graph_checks::canvas(&mut editor)?;
     let pbr_order = fixtures::pbr(&mut editor, &output)?;
     write_ron(&output.join("event_order.ron"), &(canvas_order, pbr_order))?;
     workspace_checks::verify(&mut editor, &output.join("ui"))?;
+    graph_checks::verify(&mut editor, &output)?;
     println!("Frame Debugger offscreen verification passed");
     Ok(())
 }

@@ -6,7 +6,7 @@
 use crate::control_actions::{set_view_mode, toggle_play};
 use crate::controls::{ActiveDrag, EditorInputController};
 use crate::inspector_actions::{commit_inspector_name, commit_inspector_number};
-use crate::tool_state::frame_debugger_actions as frame_debugger;
+use crate::tool_state::{frame_debugger_actions as frame_debugger, frame_debugger_graph_actions as frame_debugger_graph};
 use crate::state::{ActiveModal, EditorState, FocusPanel, FocusedInput, OpenMenu, ViewportTab};
 use me_app::App;
 use me_render::{DebugViewMode, GizmoMode, SceneRenderer};
@@ -47,6 +47,7 @@ pub fn push_text(state: &mut EditorState, s: &str) {
         FocusedInput::ProjectSearch => state.project_search.push_str(s),
         FocusedInput::ConsoleSearch => state.console_search.push_str(s),
         FocusedInput::FrameDebugSearch => state.tools.frame_dbg.insert_search(s),
+        FocusedInput::FrameDebugGraphSearch => state.tools.frame_dbg.graph.insert_search(s),
         FocusedInput::None | FocusedInput::TilePaletteSearch | FocusedInput::TileCreateName | FocusedInput::RuleTileCreateName | FocusedInput::RuleTileMatchGroup | FocusedInput::RuleTileConditionGroup => {}
     }
 }
@@ -135,6 +136,7 @@ impl EditorInputController {
             if !pressed {
                 return;
             }
+            if state.focused_input == FocusedInput::FrameDebugGraphSearch && frame_debugger_graph::search_key(code, state) { return; }
             if state.focused_input == FocusedInput::FrameDebugSearch && frame_debugger::search_key(code, state) { return; }
             match code {
                 Some(KeyCode::KeyA) if ctrl && state.focused_input == FocusedInput::InspectorCanvas => {
@@ -153,7 +155,7 @@ impl EditorInputController {
                         FocusedInput::AssetSearch => { state.asset_search.pop(); state.assets_scroll = 0.0; }
                         FocusedInput::ProjectSearch => { state.project_search.pop(); state.project_scroll = 0.0; }
                         FocusedInput::ConsoleSearch => { state.console_search.pop(); }
-                        FocusedInput::None | FocusedInput::FrameDebugSearch | FocusedInput::TilePaletteSearch | FocusedInput::TileCreateName | FocusedInput::RuleTileCreateName | FocusedInput::RuleTileMatchGroup | FocusedInput::RuleTileConditionGroup | FocusedInput::InspectorScript | FocusedInput::ScriptMenuSearch | FocusedInput::CameraFollowTargetSearch | FocusedInput::PhysicsBodySearch => {}
+                        FocusedInput::None | FocusedInput::FrameDebugSearch | FocusedInput::FrameDebugGraphSearch | FocusedInput::TilePaletteSearch | FocusedInput::TileCreateName | FocusedInput::RuleTileCreateName | FocusedInput::RuleTileMatchGroup | FocusedInput::RuleTileConditionGroup | FocusedInput::InspectorScript | FocusedInput::ScriptMenuSearch | FocusedInput::CameraFollowTargetSearch | FocusedInput::PhysicsBodySearch => {}
                     }
                     return;
                 }
@@ -196,7 +198,8 @@ impl EditorInputController {
             return;
         }
         if state.focus_panel == FocusPanel::TilePalette && !ctrl && !alt { return; }
-        if state.focus_panel == FocusPanel::FrameDebugger && (pressed && frame_debugger::key(code, state, ctrl, shift, alt) || !ctrl && !alt) {
+        let fd_key = !self.modifiers.super_key() || matches!(code, KeyCode::Escape | KeyCode::Delete);
+        if state.focus_panel == FocusPanel::FrameDebugger && (pressed && fd_key && frame_debugger::key(code, state, ctrl, shift, alt) || !ctrl && !alt) {
             self.move_axes = [0.0; 3];
             self.space_held = false;
             return;
@@ -391,6 +394,7 @@ impl EditorInputController {
         if self.cancel_scene_handles(state, app) { return true; }
         if crate::tile_palette::escape(state) { return true; }
         if crate::inspector_panel::script_input::cancel(state, app) { return true; }
+        if state.focused_input == FocusedInput::FrameDebugGraphSearch { return frame_debugger_graph::search_key(Some(KeyCode::Escape), state); }
         if state.focused_input == FocusedInput::FrameDebugSearch { return frame_debugger::search_key(Some(KeyCode::Escape), state); }
         if state.focus_panel == FocusPanel::FrameDebugger && frame_debugger::key(KeyCode::Escape, state, self.modifiers.control_key(), self.modifiers.shift_key(), self.modifiers.alt_key()) { return true; }
         if self.cancel_sprite_asset_drag(state) { return true; }

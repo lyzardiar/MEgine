@@ -2882,6 +2882,14 @@ Editor 硬件／禁用模式生成的 `event_order.ron` SHA-256 均为 `e19e09ff
 - Tilemap 绘制默认受光，可用 ECS `LightMode2D::Unlit` 覆盖。外部临时绘制组默认保持原色，生产者可在源实体挂载 `LightMode2D::Lit`。场景侧可从现有 `solid_cell_outlines` 按块修订发布经验证的世界多边形至 `TilemapShadowOutlines2D`，发布链路与含孔轮廓由集成任务校验。当前主线与场景候选 `28316c5` 的格式及旧归档迁移存在合入冲突。
 - 随 `task_21c2b121` 计入批次。待集成候选执行 `me-editor --nographics --verify-lighting-2d <输出目录>` 及光照规格 §5 的 Player 离屏用例，核对场景持久化、Scene 预览与 Game 隔离、三种 Canvas 模式、HDR 附件回放与像素相机。不同视口采用不同物理切片时，关注可见 Tilemap 受光缓存的重新上传。
 
+## Frame Debugger RenderGraph 面板与双向定位（`subtask_0856c6e3`）
+
+- 基于 `f48984e` 顺序移植 `76e9049`、`823d18c`。在 `crates/me-editor/src/frame_debugger_graph_*.rs` 用 `FrozenCapture::shared_report` 读取冻结 v2 报告，按提交号和节点 ID 定位，筛选后的节点及泳道行由绘制和键盘共用。详情展示 RAW／WAW、剔除理由、闭区间与实际物理槽。
+- `crates/me-editor/src/{frame_debugger_actions.rs,frame_debugger_panel.rs,frame_debugger_tree.rs,frame_debugger_input.rs,keyboard.rs,controls/wheel.rs,tool_state.rs}` 负责宿主接线。事件跳转统一调用 `set_step`，子 Pass 按实际事件区间落到末步。零 Pass／剔除只切详情，图外步保留冻结图并显示提交状态。失效清理图选择与滚动状态，重捕从新报告重建。`crates/me-ui/src/text.rs` 增加未命名资源的斜体角色。
+- 按 UE §2～4 保留三域焦点、筛选、缩放及 300 px 宽的收纳与独立泳道滚动。窄栏优先展示图外事件和已完成提交，宽栏保留槽位分配及节省量。合成测试覆盖同名节点的提交身份、跳步、附件、快捷键、布局边界、纯 2D／v1 和失效重捕。
+- 定向执行 `cargo test --locked -q -p me-editor --bin me-editor -- frame_debugger`，12 通过、0 失败、152 筛除。合成 UI 树检查 300、559、560、859、860、959、960 和 1400 px，覆盖装饰节点点击、静止槽名列、Compact 横滚、Split 与失效后的按钮和 F5 重捕。
+- 无窗口驱动与真实 PBR、混合帧、纯 2D、禁计时的固定候选验证交 `task_3e650705`，原生窄窗与键盘走查交 `task_6b925492`。重点对账真实 Bloom 子 Pass、截断回放、资源失效和实际文字排布。用例与判定见 [RenderGraph UE §5](designs/render-graph-inspection-ue.md#5-可复现走查步骤与实现后验收清单rgi-01--rgi-08)。
+
 ## 2D 粒子作者配置（`subtask_d740a013`，归入 `task_a0b0b69f`）
 
 变更路径为工作区 `Cargo.toml`、`Cargo.lock` 和 `crates/me-vfx/{Cargo.toml,src/lib.rs,src/config.rs,src/config/tests.rs}`。定向执行 `cargo check --locked --offline -p me-vfx`、`cargo test -q --locked --offline -p me-vfx --lib config::` 和 `git diff --check`，9 项通过、0 项失败。用例覆盖作者缺省值、主发射器 RON、数值边界、首错路径、原始 Sprite 引用往返及大小／RGBA 采样。
@@ -4466,3 +4474,21 @@ CIFU-01 归因：`git diff --numstat af8b921 76af5b2 -- <五个高水位文件>`
 - PowerShell AST、RON 字段读取、扩展路径显示过滤及 UI 回执解析通过。回执解析使用 10 项齐全与缺项两组输入。首轮 target/debug 的 engine add 比对到不同构建 ID，退出 4，驱动退出 1，隔离目录与硬链接已清理。[身份拒绝回执](../tmp/docs-artifacts/testing-batches/hub-project-cache/c1967c784d734f1e8fc3c40667a3ce8b/receipt.ron)
 - 用 `pwsh -NoProfile -File scripts/verify-hub-project-cache.ps1 -BinDir target/debug -FixtureOnly` 运行预建程序，退出 0。Hub 建立 5 个隔离工程，真实 CLI 烘焙得到 327 UTF-16 单元的中文工程根、507 单元的最深图集页。434 单元只读文件和 Junction 的清理探针通过，外部诱饵、宿主 .mengine 与候选程序指纹一致。回执状态为 FixtureOnly，18 个 HC／HCU 用例均为 NotRun。[冒烟回执](../tmp/docs-artifacts/testing-batches/hub-project-cache/6ca387f73300427dbbed6cbf850893f7/receipt.ron) · [操作与文件指纹](../tmp/docs-artifacts/testing-batches/hub-project-cache/6ca387f73300427dbbed6cbf850893f7/hub-cache-verify.log)
 - 正式矩阵待 task_8bfe1bd6 接通缓存命令及逐项 UI 回执，再由 task_34e6c02b 使用固定四程序 Release 执行。原生桌面 HCU-DESK-01 留 task_a11ee928。夹具工作随 Hub 功能计数。
+
+## Frame Debugger 渲染图集成与无窗口回执（task_f5a82fa6）
+
+- 在 `746624d` 上合入 `3aa4188`，沿用 `f48984e` 的冻结报告 v2、实际 Pass 外键和 `set_step`。从 `b3afc38` 合入真实离屏驱动与同线程检视计数。主要路径为 `crates/me-editor/src/frame_debugger_graph_*.rs`、`crates/me-editor/src/headless_frame_debugger/graph_checks*`、`crates/me-gpu/src/graph_inspect.rs`。
+- 相邻复用占用段为 1 px 安全交接刻度预留独立命中区域。刻度仍支持悬停提示，资源占用条边缘点击通过。真实 PBR 布局验证了 34 处控件命中，包括中心与边缘，附加验证刻度可悬停及细线零圆角。
+- RX 6800 XT／Vulkan 的硬件计时和强制无计时各通过 RGI-01～08 的 14 条断言，均退出 `0`。两帧常规渲染检视 0 次，捕获正对照检视 1 次，截断重放检视 0 次且冻结图全等。零 Pass／剔除保持当前步和附件，图外 2D 事件保留原图，纯 2D 与 v1 缺图区分正确。失效清空旧选择，按钮和 F5 可重捕。
+- 1280×720 PBR 捕获均为 7 个图节点、9 个 Bloom 子 Pass 和 5 个物理槽。半分 SSAO 节省 1,843,200 B，全分 SSAO 节省 7,372,800 B。Editor 的 Canvas 与 PBR 回放末步对实时画面最大通道差均为 0。
+- Editor 定向 12 项、GPU 编译图 7 项全部通过，架构门禁 0 错误、17 条文件尺寸软告警。命令与 SHA-256 回执保存在 `tmp/docs-artifacts/testing-batches/render-graph-inspection/task_f5a82fa6/`，其中 `receipt.json` 的 SHA-256 为 `99da4d72dda4ba7ebc8918b4ef0c438feb3c6d9c2131e1b6d763210211b00563`。
+- 待验证风险为 Release Player 的报告和像素对账，以及原生停靠、键盘与窄窗操作。固定 Release 双端交 `task_3e650705`，原生走查交 `task_6b925492`。
+
+```powershell
+python -B scripts/check-arch.py
+cargo test --locked -q -p me-editor --bin me-editor --message-format=short -- frame_debugger
+cargo test --locked -q -p me-gpu --lib --message-format=short -- graph::inspect::tests
+$proof = 'tmp/docs-artifacts/testing-batches/render-graph-inspection/task_f5a82fa6-repro'
+cargo run --locked -q -p me-editor --message-format=short -- --nographics --verify-frame-debugger "$proof/editor-hw"
+cargo run --locked -q -p me-editor --message-format=short -- --nographics --verify-frame-debugger "$proof/editor-no-ts" --no-gpu-timestamps
+```
