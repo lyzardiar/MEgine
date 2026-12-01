@@ -5,6 +5,8 @@ use crate::OrderedQuadSource;
 use bytemuck::{Pod, Zeroable};
 use me_base::{Mat4, Vec2, Vec3, Vec4};
 
+const FULL_UNIT_CORNERS: [Vec2; 4] = [Vec2::ZERO, Vec2::X, Vec2::ONE, Vec2::Y];
+
 /// A local XY rectangle `[x, y, width, height]` and the transform from the common plane into it.
 /// Pass every inherited rectangle in the chain. An empty rectangle suppresses the whole primitive.
 #[derive(Clone, Copy, Debug)]
@@ -34,13 +36,20 @@ impl ProjectedQuad {
     /// maps the common plane to the final target's homogeneous WGPU clip coordinates.
     /// `target_clip` is an optional final target rectangle `[x, y, width, height]` in pixels.
     pub fn new(quad: OrderedQuad, local_to_plane: Mat4, plane_to_clip: Mat4, clips: &[OrientedClip], target_clip: Option<[f32; 4]>) -> Option<Self> {
+        Self::from_unit_corners(quad, &FULL_UNIT_CORNERS, local_to_plane, plane_to_clip, clips, target_clip)
+    }
+
+    /// Project a convex polygon expressed in the quad's original unit coordinate system.
+    /// Material sampling and corner-dependent effects stay anchored to the entire quad.
+    pub fn from_unit_corners(quad: OrderedQuad, unit_corners: &[Vec2], local_to_plane: Mat4, plane_to_clip: Mat4, clips: &[OrientedClip], target_clip: Option<[f32; 4]>) -> Option<Self> {
+        if unit_corners.len() < 3 || unit_corners.iter().any(|p| !p.is_finite() || !p.cmpge(Vec2::ZERO).all() || !p.cmple(Vec2::ONE).all()) { return None; }
         let instance = quad.instance;
         let corner_to_local = Mat4::from_cols(
             Vec3::from_array(instance.axis_x).extend(0.0), Vec3::from_array(instance.axis_y).extend(0.0),
             Vec4::Z, Vec3::from_array(instance.origin).extend(1.0),
         );
 
-        let mut polygon = ClipPolygon::default();
+        let mut polygon = ClipPolygon { points: unit_corners.to_vec(), scratch: Vec::new() };
         let mut material = instance.material;
         if material.clip_edges != QuadMaterial::UNCLIPPED
             && !polygon.clip_rect(material.clip_edges, corner_to_local)
@@ -138,12 +147,6 @@ struct ClipPolygon {
     scratch: Vec<Vec2>,
 }
 
-impl Default for ClipPolygon {
-    fn default() -> Self {
-        Self { points: vec![Vec2::ZERO, Vec2::X, Vec2::ONE, Vec2::Y], scratch: Vec::new() }
-    }
-}
-
 impl ClipPolygon {
     fn clip_rect(&mut self, [left, top, right, bottom]: [f32; 4], transform: Mat4) -> bool {
         let position = |p| transform_corner(transform, p);
@@ -160,7 +163,12 @@ impl ClipPolygon {
             let current_distance = distance(point);
             if !current_distance.is_finite() || !previous_distance.is_finite() { return false; }
             if (current_distance > 0.0 && previous_distance < 0.0) || (current_distance < 0.0 && previous_distance > 0.0) {
-                self.scratch.push(previous.lerp(point, previous_distance / (previous_distance - current_distance)));
+                // Adjacent polygons traverse a shared edge in opposite directions. Use the same
+                // interpolation order so their clipped endpoints are bit-identical.
+                let (inside, outside, near, far) = if previous_distance > 0.0 {
+                    (previous, point, previous_distance, current_distance)
+                } else { (point, previous, current_distance, previous_distance) };
+                self.scratch.push(inside.lerp(outside, near / (near - far)));
             }
             if current_distance >= 0.0 { self.scratch.push(point); }
             previous = point;
@@ -177,4 +185,52 @@ fn transform_corner(transform: Mat4, p: Vec2) -> Vec4 {
 
 fn valid_edges([left, top, right, bottom]: [f32; 4]) -> bool {
     [left, top, right, bottom].into_iter().all(f32::is_finite) && left < right && top < bottom
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::OrderedQuadSpace;
+
+    #[test]
+    fn image_fill_projection_keeps_units_under_local_and_inherited_clips() {
+        let quad = OrderedQuad::missing_sprite([10.0, 20.0, 240.0, 80.0], Some([70.0, 20.0, 180.0, 80.0]));
+        let clips = [
+            OrientedClip::new([10.0, 40.0, 240.0, 60.0], Mat4::IDENTITY),
+            OrientedClip::new([10.0, 20.0, 180.0, 80.0], Mat4::IDENTITY),
+        ];
+        let projected = ProjectedQuad::from_unit_corners(quad, &[Vec2::ZERO, Vec2::X, Vec2::ONE], Mat4::IDENTITY,
+            OrderedQuadSpace::Screen([300, 150]).view_proj(), &clips, Some([0.0, 0.0, 300.0, 150.0])).unwrap();
+        let corners: Vec<_> = projected.polygon.iter().map(|p| p.corner).collect();
+        assert_eq!(corners.len(), 3);
+        for corner in [[0.25, 0.25], [0.75, 0.25], [0.75, 0.75]] {
+            assert!(corners.contains(&corner), "{corners:?}");
+        }
+        assert_eq!(projected.triangles().count(), 1);
+    }
+
+    #[test]
+    fn image_fill_projection_clips_near_plane_and_keeps_shared_edge_bit_exact() {
+        let quad = OrderedQuad::solid([-0.8, -0.8, 1.6, 1.6], [1.0; 4], 0.0, None);
+        let left = [Vec2::ZERO, Vec2::X, Vec2::ONE];
+        let right = [Vec2::ZERO, Vec2::ONE, Vec2::Y];
+        // Homogeneous z crosses zero at an off-center point on the shared diagonal.
+        let projection = Mat4::from_cols(Vec4::new(1.0, 0.0, 0.5, 0.0), Vec4::Y, Vec4::Z, Vec4::new(0.0, 0.0, 0.13, 1.0));
+        let project = |corners| ProjectedQuad::from_unit_corners(quad, corners, Mat4::IDENTITY, projection, &[], None).unwrap();
+        let cut = |polygon: ProjectedQuad| polygon.polygon.into_iter().find(|p| p.corner[0] == p.corner[1] && p.corner[0] < 1.0).unwrap();
+        let a = cut(project(&left));
+        let b = cut(project(&right));
+        assert_eq!(a.corner.map(f32::to_bits), b.corner.map(f32::to_bits));
+        assert_eq!(a.position.map(f32::to_bits), b.position.map(f32::to_bits));
+        assert!(a.corner[0] > 0.0 && a.position[2].abs() < 1.0e-7);
+    }
+
+    #[test]
+    fn image_fill_projection_rejects_invalid_and_degenerate_corners() {
+        let quad = OrderedQuad::solid([0.0, 0.0, 1.0, 1.0], [1.0; 4], 0.0, None);
+        let project = |corners: &[Vec2]| ProjectedQuad::from_unit_corners(quad, corners, Mat4::IDENTITY, Mat4::IDENTITY, &[], None);
+        assert!(project(&[Vec2::ZERO, Vec2::X]).is_none());
+        assert!(project(&[Vec2::ZERO, Vec2::X, Vec2::splat(f32::NAN)]).is_none());
+        assert!(project(&[Vec2::ZERO, Vec2::X, Vec2::new(0.5, 0.0)]).is_none());
+    }
 }

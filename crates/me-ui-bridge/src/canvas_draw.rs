@@ -1,12 +1,13 @@
 //! Translate Canvas nodes to one back-to-front stream consumed by the GPU quad batch.
 
-use crate::CanvasRuntime;
+use crate::{CanvasFrame, CanvasNode, CanvasRuntime};
 use crate::canvas_input_field::{InputVisual, input_text_opacity};
+use crate::canvas_image_fill::filled_image;
 use crate::canvas_projection::mat4_from_2d;
 use bevy_ecs::prelude::*;
-use me_base::{AssetGuid, Mat4, SpriteDrawMode, Vec3};
+use me_base::{AssetGuid, Mat4, SpriteDrawMode, UnitPolygonList, Vec3};
 use me_base::sprite_geometry::{SpriteGeometry, SpriteGeometryIssue, warn_sprite_geometry};
-use me_gpu::{GlyphAtlas, GpuDevice, OrderedPrimitive, OrderedQuad, OrderedQuadSource, OrientedClip, ProjectedQuad};
+use me_gpu::{GlyphAtlas, GpuDevice, OrderedPrimitive, OrderedQuad, OrderedQuadSource, OrderedQuadSpace, OrientedClip, ProjectedQuad};
 pub use me_render::SpriteTexture as CanvasSprite;
 use me_render::{QuadChannel2D, QuadVisualOverrides2D};
 use me_scene::{InputContentType, UiButton, UiImage, UiInputField, UiText, UiTextAlignH};
@@ -32,14 +33,28 @@ pub struct CanvasDrawCommand<'a> {
     pub primitive: CanvasPrimitive<'a>,
     /// Rect and clip are in the node's top-down local space for projected commands.
     pub projected: bool,
+    pub sectors: Option<UnitPolygonList>,
     sprite_guid: Option<AssetGuid>,
     sprite_slice_id: u32,
 }
 
 impl CanvasDrawCommand<'_> {
+    /// Project this command's original quad or its convex fill pieces, preserving their order.
+    pub fn project_quad(&self, quad: OrderedQuad, local_to_plane: Mat4, plane_to_clip: Mat4, clips: &[OrientedClip], target_clip: Option<[f32; 4]>, emit: impl FnMut(ProjectedQuad)) {
+        project_quad(quad, self.sectors.as_ref(), local_to_plane, plane_to_clip, clips, target_clip, emit);
+    }
+
     pub fn debug_source(&self) -> OrderedQuadSource {
         OrderedQuadSource { entity_bits: self.entity.to_bits(), sprite_guid: self.sprite_guid, sprite_slice_id: self.sprite_slice_id, sprite_sort_key: None }
     }
+}
+
+pub(crate) fn project_quad(quad: OrderedQuad, sectors: Option<&UnitPolygonList>, local_to_plane: Mat4, plane_to_clip: Mat4, clips: &[OrientedClip], target_clip: Option<[f32; 4]>, mut emit: impl FnMut(ProjectedQuad)) {
+    if let Some(sectors) = sectors {
+        for sector in sectors {
+            if let Some(quad) = ProjectedQuad::from_unit_corners(quad, sector.as_slice(), local_to_plane, plane_to_clip, clips, target_clip) { emit(quad); }
+        }
+    } else if let Some(quad) = ProjectedQuad::new(quad, local_to_plane, plane_to_clip, clips, target_clip) { emit(quad); }
 }
 
 fn with_alpha(mut color: [f32; 4], alpha: f32) -> [f32; 4] {
@@ -106,8 +121,15 @@ impl CanvasRuntime {
                 if let Some(arrow) = dropdown.and_then(|value| value.arrow) {
                     let layout = me_ui::CanvasTextLayout { line_height_scale: 1.0, vertical: me_ui::TextAlignV::Middle, wrap: false, pixel_perfect: node.pixel_perfect };
                     let primitive = CanvasPrimitive::Text { text: arrow, font_size: rect.height, horizontal: TextAlign::Center, layout };
-                    commands.push(CanvasDrawCommand { entity: node.entity, rect, clip: visible_rect, color, primitive, projected,
+                    commands.push(CanvasDrawCommand { entity: node.entity, rect, clip: visible_rect, color, primitive, projected, sectors: None,
                         sprite_guid: None, sprite_slice_id: 0 });
+                } else if image.draw_mode == SpriteDrawMode::Filled {
+                    // The legacy target rect is already snapped, so recover the solved frame before aspect fitting.
+                    let raw = if node.pixel_perfect { self.frame().roots[node.root_index].layout.to_target(node.logical_rect, false) } else { rect };
+                    if let Some(fill) = filled_image(image, sprite, has_reference || missing, raw, clip, node.pixel_perfect) {
+                        commands.push(CanvasDrawCommand { entity: node.entity, rect: fill.rect, clip: fill.clip, color, primitive: fill.primitive, projected,
+                            sectors: fill.sectors, sprite_guid: image.sprite_guid, sprite_slice_id: image.sprite_slice_id });
+                    }
                 } else if let Some(sprite) = sprite && image.draw_mode != SpriteDrawMode::Simple {
                     let layout = self.frame().roots[node.root_index].layout;
                     let (outer, units) = if projected { (rect, [1.0; 2]) } else { (layout.to_target(node.logical_rect, false), layout.target_scale()) };
@@ -125,7 +147,7 @@ impl CanvasRuntime {
                         } else { UiRect { x, y, width: x1 - x0, height: y1 - y0 } };
                         if intersect_rect(rect, clip).is_some() {
                             let primitive = CanvasPrimitive::SpriteTile { sprite, source: region.source, sample: region.sample };
-                            commands.push(CanvasDrawCommand { entity: node.entity, rect, clip, color, primitive, projected,
+                            commands.push(CanvasDrawCommand { entity: node.entity, rect, clip, color, primitive, projected, sectors: None,
                                 sprite_guid: image.sprite_guid, sprite_slice_id: image.sprite_slice_id });
                         }
                     }
@@ -142,7 +164,7 @@ impl CanvasRuntime {
                     } else {
                         CanvasPrimitive::Solid { corner_radius: (image.corner_radius * node.target_scale_y).max(0.0).min(rect.width.min(rect.height) * 0.5) }
                     };
-                    commands.push(CanvasDrawCommand { entity: node.entity, rect, clip, color, primitive, projected,
+                    commands.push(CanvasDrawCommand { entity: node.entity, rect, clip, color, primitive, projected, sectors: None,
                         sprite_guid: image.sprite_guid, sprite_slice_id: image.sprite_slice_id });
                 }
             }
@@ -180,7 +202,7 @@ impl CanvasRuntime {
                         let mut color = text.color;
                         color[3] *= input_text_opacity(field, field.interactable && self.frame().group_interactable(owner));
                         let color = with_alpha(color, alpha);
-                        commands.push(CanvasDrawCommand { entity: node.entity, rect, clip: visible_rect, color, primitive, projected, sprite_guid: None, sprite_slice_id: 0 });
+                        commands.push(CanvasDrawCommand { entity: node.entity, rect, clip: visible_rect, color, primitive, projected, sectors: None, sprite_guid: None, sprite_slice_id: 0 });
                     }
                     for &underline in &visual.underlines { push_solid(&mut commands, node.entity, underline, visible_rect, with_alpha(rgba([56, 189, 248, 255]), alpha), projected); }
                     if let Some(caret) = self.inputs.visible_caret(owner, visual) {
@@ -200,7 +222,7 @@ impl CanvasRuntime {
                 let mut color = visuals.map_or(text.color, |visuals| visuals.tint(node.entity, QuadChannel2D::Text, text.color));
                 color[3] *= placeholder_opacity;
                 let color = with_alpha(color, alpha);
-                commands.push(CanvasDrawCommand { entity: node.entity, rect, clip: visible_rect, color, primitive, projected, sprite_guid: None, sprite_slice_id: 0 });
+                commands.push(CanvasDrawCommand { entity: node.entity, rect, clip: visible_rect, color, primitive, projected, sectors: None, sprite_guid: None, sprite_slice_id: 0 });
             }
         }
         commands
@@ -208,7 +230,7 @@ impl CanvasRuntime {
 
     /// Legacy adapter for the pixel-aligned Overlay path.
     pub fn append_quads(&self, world: &World, gpu: &GpuDevice, atlas: &mut GlyphAtlas, text_engine: &mut TextEngine, resolve_sprite: impl FnMut(Option<AssetGuid>, &str, u32) -> Option<CanvasSprite>, out: &mut Vec<OrderedQuad>) {
-        let commands = self.draw_commands(world, resolve_sprite).into_iter().filter(|command| !command.projected);
+        let commands = self.draw_commands(world, resolve_sprite).into_iter().filter(|command| !command.projected && command.sectors.is_none());
         self.emit_quads(commands, gpu, atlas, text_engine, |_, quad| out.push(quad));
     }
 
@@ -219,21 +241,21 @@ impl CanvasRuntime {
         let mut previous = None;
         let mut empty = false;
         self.emit_quads(self.draw_commands(world, &mut resolve_sprite), gpu, atlas, text_engine, |command, quad| {
-            if !command.projected {
+            if !command.projected && command.sectors.is_none() {
                 out.push(OrderedPrimitive::Quad(quad));
                 return;
             }
             let node = frame.node(command.entity).expect("draw command came from a Canvas node");
             let root = frame.roots[node.root_index];
+            if !command.projected {
+                let space = OrderedQuadSpace::Screen(root.layout.viewport.target_size);
+                command.project_quad(quad, Mat4::IDENTITY, space.view_proj(), &[], Some(xywh(command.clip)), |quad| out.push(OrderedPrimitive::Projected(quad)));
+                return;
+            }
             if previous != Some(command.entity) {
                 previous = Some(command.entity);
                 clips.clear();
-                empty = false;
-                for clip in frame.clips().chain(node.clip_chain) {
-                    let Some(inv) = clip.plane_to_local else { empty = true; break; };
-                    let size = clip.rect.size();
-                    clips.push(OrientedClip::new([clip.rect.min[0], clip.rect.min[1], size.x, size.y], mat4_from_2d(inv)));
-                }
+                empty = !append_ancestor_clips(frame, node, &mut clips);
                 if root.is_projected_overlay() {
                     let size = root.local_rect.size();
                     clips.push(OrientedClip::new([root.local_rect.min[0], root.local_rect.min[1], size.x, size.y], Mat4::IDENTITY));
@@ -243,22 +265,29 @@ impl CanvasRuntime {
             if empty { return; }
             let projection = root.projection;
             let local_to_plane = mat4_from_2d(node.paint_to_plane) * Mat4::from_scale(Vec3::new(1.0, -1.0, 1.0));
-            if let Some(projected) = ProjectedQuad::new(quad, local_to_plane, projection.plane_to_clip, &clips, Some(xywh(projection.visible))) {
-                out.push(OrderedPrimitive::Projected(projected));
-            }
+            command.project_quad(quad, local_to_plane, projection.plane_to_clip, &clips, Some(xywh(projection.visible)), |quad| out.push(OrderedPrimitive::Projected(quad)));
         });
         if let Some(popup) = self.open_dropdown()
             && let Some(node) = frame.node(popup.host.entity) && node.effective_group.effective_alpha > 0.0
             && let Some(root) = frame.root(popup.host.canvas)
         {
+            use crate::canvas_dropdown::{filled_caption, popup_root_clip, project_popup_quad};
             let alpha = node.effective_group.effective_alpha;
             let mut commands = Vec::new();
-            self.standard.dropdown.draw_popup(root.entity, world, resolve_sprite, |draw| {
+            let has_filled_icons = filled_caption(frame, world, root.entity, node.entity).is_some();
+            clips.clear();
+            let visible_filled_icons = !node.clipped_out && (!has_filled_icons || append_ancestor_clips(frame, node, &mut clips));
+            clips.push(popup_root_clip(root));
+            clips.reverse();
+            self.standard.dropdown.draw_popup(frame, root.entity, world, resolve_sprite, |draw| {
                 commands.push(CanvasDrawCommand { entity: popup.host.entity, rect: draw.rect, clip: draw.clip, color: with_alpha(draw.color, alpha),
-                    primitive: draw.primitive, projected: true, sprite_guid: draw.sprite_guid, sprite_slice_id: draw.sprite_slice_id });
+                    primitive: draw.primitive, projected: true, sectors: draw.sectors, sprite_guid: draw.sprite_guid, sprite_slice_id: draw.sprite_slice_id });
             });
-            self.emit_quads(commands, gpu, atlas, text_engine, |_, quad| {
-                if let Some(quad) = crate::canvas_dropdown::project_popup_quad(root, quad) { out.push(OrderedPrimitive::Projected(quad)); }
+            self.emit_quads(commands, gpu, atlas, text_engine, |command, quad| {
+                let filled_icon = has_filled_icons && matches!(command.primitive, CanvasPrimitive::Sprite(_) | CanvasPrimitive::SpriteTile { .. } | CanvasPrimitive::MissingSprite);
+                if filled_icon && !visible_filled_icons { return; }
+                let clips = if filled_icon { &clips[..] } else { &clips[..1] };
+                project_popup_quad(root, quad, command.sectors.as_ref(), clips, |quad| out.push(OrderedPrimitive::Projected(quad)));
             });
         }
     }
@@ -301,9 +330,18 @@ impl CanvasRuntime {
     }
 }
 
+fn append_ancestor_clips(frame: &CanvasFrame, node: &CanvasNode, clips: &mut Vec<OrientedClip>) -> bool {
+    for clip in frame.clips().chain(node.clip_chain) {
+        let Some(inv) = clip.plane_to_local else { return false; };
+        let size = clip.rect.size();
+        clips.push(OrientedClip::new([clip.rect.min[0], clip.rect.min[1], size.x, size.y], mat4_from_2d(inv)));
+    }
+    true
+}
+
 fn push_solid(commands: &mut Vec<CanvasDrawCommand<'_>>, entity: Entity, rect: UiRect, clip: UiRect, color: [f32; 4], projected: bool) {
     if intersect_rect(rect, clip).is_some() {
-        commands.push(CanvasDrawCommand { entity, rect, clip, color, primitive: CanvasPrimitive::Solid { corner_radius: 0.0 }, projected, sprite_guid: None, sprite_slice_id: 0 });
+        commands.push(CanvasDrawCommand { entity, rect, clip, color, primitive: CanvasPrimitive::Solid { corner_radius: 0.0 }, projected, sectors: None, sprite_guid: None, sprite_slice_id: 0 });
     }
 }
 

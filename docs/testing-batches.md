@@ -4082,3 +4082,17 @@ python scripts/generate-gpu-skinning-3d.py --check
 cargo build --locked --release -p me-editor -p me-player
 python scripts/verify-gpu-skinning-3d.py --binary-dir target/release --candidate (git rev-parse HEAD) --static-tests
 ```
+
+## Canvas 图像共享填充渲染（`subtask_c2445cb4`）
+
+- 变更路径包括 `crates/me-base/src/{image_fill.rs,image_fill/,lib.rs,sprite_geometry.rs}`、`crates/me-gpu/src/projected_quad.rs`、`crates/me-render/src/{sprite_pass,sprite_skin}.rs`、`crates/me-ui-bridge/src/{canvas_draw,canvas_image_fill,canvas_dropdown,lib}.rs` 及填充、Dropdown 定向测试、`crates/me-editor/src/{canvas_clip_ghost,canvas_scene_camera}.rs`。
+- 共享几何覆盖 5 种方法、全部起点和双向径向扫掠。Editor 与 Player 通过 `CanvasRuntime::append_primitives` 复用投影与采样。弹层图标继承绑定的 Filled Caption Image，保留各选项自身切片引用。0% 图像省略绘制，满量使用完整矩形。世界 Sprite 对 Filled 使用 Simple 绘制与边界。
+- 定向快检中，`me-base` 7 项、`me-gpu` 3 项、`me-ui-bridge` 填充 4 项与 Dropdown 回归 10 项全部通过。测试命令及 Bridge、Editor 类型检查均退出 0。Bridge 与 Editor 快检使用隔离树的临时 `UiImage.fill` 字段，正式迁移与持久化随场景子单合入。
+- 待批次验证。本条随 Canvas 图像填充母任务计数。合入正式场景字段后重跑下列定向命令。双端验收运行 Editor `--nographics --verify-canvas-image-fill` 和 Player `--headless-capture`，核对 CIFU-06、07、09、10、S0–S3 图集像素、缺图恢复与 10 步点击。复验风险集中于场景归档接线、各视口遮罩交集和图集真实线性采样。
+
+```powershell
+cargo test --locked -q -p me-base image_fill
+cargo test --locked -q -p me-gpu --lib image_fill
+cargo check --locked -p me-ui-bridge --message-format=short
+cargo test --locked -q -p me-ui-bridge --lib image_fill
+```
