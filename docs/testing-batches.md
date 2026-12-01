@@ -4582,3 +4582,35 @@ F45 在双端使用同一共享回放，清零 `Gate_Platform` 掩码并删除 `
 | P3D-12 | 部分通过，抓帧失败。200 px、历史档及旧 PBR 提取一份 draw、零 3D 句柄通过；PBR 抓帧受尺寸门禁阻断。三档原生布局、混合 DPI、orca-bistro 和旧场景性能未执行。 |
 
 复算并保留 MSCENE22 Canvas／蒙皮、MSCENE23 粒子、MSCENE24 相机及法线兼容、MSCENE25 法线强度 `1.75` 和点光高度 `2.5` 的固定见证。候选树的历史读取通过，Release 实际 RON／BIN 保存重开通过，BIN 头为 `MSCENE26`，SHA-256 `e42ee193494bbf24a3d2d719a86b11bd64270db09f4e640107063c0bb183e9ad`。前置 Debug 合并结果用于核对归档谱系，固定 Release 的 Editor／Player 为本轮实建。固定 Editor 与运行回执可交 `task_30fda6db` 继续原生走查，Editor 抓帧尺寸修复后只需补跑抓帧依赖项。[历史见证和指纹](../tmp/docs-artifacts/testing-batches/physics-3d-events-and-layers/task_c63bbb57/archive/witnesses.json) · [Release 归档](../tmp/docs-artifacts/testing-batches/physics-3d-events-and-layers/task_c63bbb57/replay/runtime-passed/archive/round-trip.mscene.bin) · [总回执](../tmp/docs-artifacts/testing-batches/physics-3d-events-and-layers/task_c63bbb57/receipt.json)
+
+
+### task_c63bbb57 · Editor 抓帧尺寸修正复验
+
+**尺寸门禁通过。双端全帧 0/5 通过（≤2 LSB）。** 源码 `03a16987eb75fd9ff121ff3420f3ee680b1ef1ee` 构建前后均干净，从 `88c35fd` 到该提交，仅 `crates/me-editor/src/headless_physics_3d.rs` 和本台账变化。工具链、构建目标、锁文件、四轨夹具和原驱动指纹匹配。只重建 Editor，复用原 Player、146 项跨包与历史归档回执。首轮 77 项证据和候选 6 份固定历史见证的 SHA-256 均复核一致。
+
+| 程序 | 源码 | 冻结路径 | SHA-256 | `--engine-info` 退出码 |
+| --- | --- | --- | --- | ---: |
+| Editor | `03a1698` | `target/physics-3d-release-03a1698/bin/me-editor.exe` | `b74f6df11a2db1912d6e621e5658f6b6689b283e2c48de0f84543d519debb2ba` | 0 |
+| Player | `88c35fd` | `target/physics-3d-release-88c35fd/bin/me-player.exe` | `6101256fc8799a365fda4a782817254a0e43700980d407170453687175490857` | 0 |
+
+| 1280×720 RGBA 帧对 | 最大通道差（LSB） | 差异像素 | 位置／旋转／接触误差 | Player 退出码 |
+| --- | ---: | ---: | --- | ---: |
+| F0 | 47 | 104098 | 0.0／0.0／0.0 | 0 |
+| F30 | 47 | 101559 | 0.0／0.0／0.0 | 0 |
+| F60 | 47 | 101028 | 0.0／0.0／0.0 | 0 |
+| MUTATED-F46 | 22 | 97523 | 0.0／0.0／0.0 | 0 |
+| MUTATED-F90 | 22 | 95854 | 0.0／0.0／0.0 | 0 |
+
+Editor 离屏 8 组通过，退出 `0`。五个检查点的两端状态（共 10 份）均与首轮运行回执一致。F0 为 9／11。F45 修改后 F46 为 8／10，碰撞退出和触发退出各一次，旧句柄移除，当步射线命中 `Back_Target`。F90 累计 8 个事件，顺序与次数相同，双端位姿误差为 `0`。P3D-01～12 逐项沿用上节运行回执及原生范围，本轮补齐 P3D-11／12 的抓帧证据。旧 PBR 抓帧通过，`legacy-pbr.png` 为 1280×720 RGBA，2852 个像素异于左上角，提取 1 份 draw。MSCENE26 往返文件指纹与首轮一致，MSCENE22～24 固定见证沿用。
+
+实际命令在 `03a1698` 隔离树执行。两端均在 AMD Radeon RX 6800 XT／Vulkan 下抓帧。证据根为 `tmp/docs-artifacts/testing-batches/physics-3d-events-and-layers/task_c63bbb57/retest-03a1698/`。
+
+| 命令 | 退出码 | 证据 |
+| --- | ---: | --- |
+| `cargo build --locked --release -p me-editor --message-format=short -v` | 0 | `source-inputs.json`、`release-build.log`、`candidate.json` |
+| `crew-build -- python -B <隔离树>/assets/physics-3d-events-layers/verify.py --editor <Editor> --player <Player> --proof <隔离树>/tmp/docs-artifacts/testing-batches/physics-3d-events-layers/retest-03a1698 --capture --pixel-threshold 2` | 1 | `command.json`、`driver.log`、`capture/comparison.json` |
+| `python -B <证据根>/summarize.py <隔离树> <证据根>` | 0 | `receipt.json`，含独立 RGBA 复算和帧指纹 |
+
+全帧门禁仍失败。最大差值在 F0 的 (921, 452)，Editor RGBA `[238, 118, 89, 255]`，Player `[191, 121, 108, 255]`。两端输出均为 1280×720 RGBA8，目标格式为 `Rgba8UnormSrgb`。Editor GameView 探针显式设 `render_scale = 1.0` 并传入视口深度。Player 保留 Ultra 默认 `render_scale = 1.25` 字段，离屏入口直接指定 1280×720，由渲染器管理深度。这些配置来自冻结源码，GPU 后端和输出尺寸由运行回执确认。将配置、五对原始 PNG 和逐帧差值交 `task_37ca2b76` 核对共享抓帧路径。原生走查沿用既有可运行候选，本轮全帧复验尚未放行。
+
+首轮驱动退出 `1` 的原始回执保留于 `replay/capture-failed/comparison.json`。本轮 `receipt.json` SHA-256 为 `96e41281e0b1e117ae9e78b9de50dfee2f35a96e7412990e2133a32348569d0d`。
