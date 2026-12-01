@@ -247,11 +247,65 @@ def unique_object(pairs):
     return result
 
 
+def check_report_count(record, field, expected, label):
+    measured = record.get(field)
+    check(type(measured) is int and measured == expected, f"{label}: {field} {measured!r} expected {expected}")
+
+
+def check_uploads(uploads, known, expected, label, coord_field):
+    check(isinstance(uploads, list), f"{label}: missing uploads array")
+    actual = {}
+    for upload in uploads:
+        coord = upload.get(coord_field) if isinstance(upload, dict) else None
+        check(isinstance(coord, list) and len(coord) == 2 and all(type(value) is int for value in coord),
+              f"{label}: invalid chunk coordinate {coord!r}")
+        chunk = tuple(coord)
+        check(chunk in known, f"{label}: unknown or culled chunk {chunk}")
+        check(chunk not in actual, f"{label}: duplicate upload {chunk}")
+        size = upload.get("bytes")
+        check(type(size) is int and 0 < size <= CHUNK_BUDGET, f"{label} {chunk}: invalid upload byte budget ({size!r})")
+        actual[chunk] = size
+    check(actual.keys() == expected.keys(), f"{label}: upload chunks {sorted(actual)} expected {sorted(expected)}")
+    check(actual == expected, f"{label}: upload bytes {actual} expected {expected}")
+    return actual
+
+
+def check_flat_frame(record, known, expected, label):
+    visible, culled = map(sum, zip(*LAYER_VISIBILITY.values()))
+    check_report_count(record, "visible_chunks", visible, label)
+    check_report_count(record, "culled_chunks", culled, label)
+    uploads = record.get("uploads")
+    check(isinstance(uploads, list), f"{label}: missing uploads array")
+    by_layer = {name: [] for name in LAYER_VISIBILITY}
+    for upload in uploads:
+        name = upload.get("layer") if isinstance(upload, dict) else None
+        check(isinstance(name, str) and name in by_layer, f"{label}: missing or unknown layer {name!r}")
+        by_layer[name].append(upload)
+    for name, entries in by_layer.items():
+        check_uploads(entries, known[name], expected[name], f"{label}/{name}", "coord")
+
+
+def check_layered_frame(record, known, expected, label):
+    layers = record.get("layers")
+    check(isinstance(layers, dict) and layers.keys() == LAYER_VISIBILITY.keys(), f"{label}: missing or unknown layer")
+    for name, (visible, culled) in LAYER_VISIBILITY.items():
+        where = f"{label}/{name}"
+        layer = layers[name]
+        check(isinstance(layer, dict), f"{where}: invalid layer record")
+        actual = check_uploads(layer.get("uploads"), known[name], expected[name], where, "chunk")
+        for field, value in (("visible_chunks", visible), ("culled_chunks", culled),
+                             ("uploaded_chunks", len(actual)), ("uploaded_bytes", sum(actual.values()))):
+            check_report_count(layer, field, value, where)
+
+
 def read_report(path, host, frames):
     observed = json.loads(text(path), object_pairs_hook=unique_object)
-    check(isinstance(observed, dict) and observed.get("mode") == "continuous",
-          f"{host}: expected continuous report")
-    check(observed.get("host") == host, f"{host}: report host mismatch")
+    check(isinstance(observed, dict), f"{host}: expected report object")
+    # Frozen hosts emit a flat frames array. The per-step upload oracle verifies continuity for both layouts.
+    flat = observed.keys() == {"frames"}
+    if not flat:
+        check(observed.get("mode") == "continuous", f"{host}: expected continuous report")
+        check(observed.get("host") == host, f"{host}: report host mismatch")
     actual_frames = observed.get("frames")
     check(isinstance(actual_frames, list), f"{host}: missing frames array")
     by_step = {}
@@ -263,45 +317,30 @@ def read_report(path, host, frames):
     missing = sorted(set(range(len(frames))) - by_step.keys())
     check(not missing, f"{host}: missing steps {missing}")
     check(list(by_step) == list(range(len(frames))), f"{host}: steps out of order")
+    pngs = []
+    known = frames[0]["layers"]
     for truth in frames:
         step = truth["step"]
         where = f"{host} F{step:02}"
-        layers = by_step[step].get("layers")
-        check(isinstance(layers, dict) and layers.keys() == LAYER_VISIBILITY.keys(), f"{where}: missing or unknown layer")
-        for name, (visible, culled) in LAYER_VISIBILITY.items():
-            label = f"{where}/{name}"
-            layer = layers[name]
-            check(isinstance(layer, dict), f"{label}: invalid layer record")
-            uploads = layer.get("uploads")
-            check(isinstance(uploads, list), f"{label}: missing uploads array")
-            actual = {}
-            for upload in uploads:
-                chunk = upload.get("chunk") if isinstance(upload, dict) else None
-                check(isinstance(chunk, list) and len(chunk) == 2 and all(type(value) is int for value in chunk),
-                      f"{label}: invalid chunk coordinate {chunk!r}")
-                chunk = tuple(chunk)
-                check(chunk in frames[0]["layers"][name], f"{label}: unknown or culled chunk {chunk}")
-                check(chunk not in actual, f"{label}: duplicate upload {chunk}")
-                size = upload.get("bytes")
-                check(type(size) is int and 0 < size <= CHUNK_BUDGET, f"{label} {chunk}: invalid upload byte budget ({size!r})")
-                actual[chunk] = size
-            expected = truth["layers"][name]
-            check(actual.keys() == expected.keys(), f"{label}: upload chunks {sorted(actual)} expected {sorted(expected)}")
-            check(actual == expected, f"{label}: upload bytes {actual} expected {expected}")
-            for field, value in (("visible_chunks", visible), ("culled_chunks", culled),
-                                 ("uploaded_chunks", len(actual)), ("uploaded_bytes", sum(actual.values()))):
-                measured = layer.get(field)
-                check(type(measured) is int and measured == value, f"{label}: {field} {measured!r} expected {value}")
+        record = by_step[step]
+        png = f"frames/F{step:02}.png"
+        expected = truth["layers"]
+        if flat:
+            check(record.get("png") == png, f"{where}: png {record.get('png')!r} expected {png!r}")
+            check_flat_frame(record, known, expected, where)
+        else:
+            check_layered_frame(record, known, expected, where)
+        pngs.append(path.parent / png)
+    return pngs
 
 
 def compare_reports(editor, player, frames):
-    read_report(editor, "editor", frames)
-    read_report(player, "tile_player", frames)
+    editor_pngs = read_report(editor, "editor", frames)
+    player_pngs = read_report(player, "tile_player", frames)
     source = {}
-    for step in range(len(frames)):
-        filename = f"F{step:02}.png"
-        editor_image = check_image(editor.parent / "frames" / filename, step)
-        player_image = check_image(player.parent / "frames" / filename, step)
+    for step, (editor_png, player_png) in enumerate(zip(editor_pngs, player_pngs)):
+        editor_image = check_image(editor_png, step)
+        player_image = check_image(player_png, step)
         equal_image(editor_image, player_image, 0, f"Editor/Player F{step:02}")
         if step in CHECKPOINTS:
             source[step] = player_image

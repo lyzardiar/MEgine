@@ -4507,3 +4507,11 @@ Editor F00 上传 10 块，其中 AnimLayer 8 块。AnimLayer 在 F05／F10／F3
 已在共享 target 上用 `cargo build --locked --offline -p me-editor --bin me-editor --message-format=short` 构建 Debug Editor，退出 0。运行 `--nographics --verify-tilemap-editor`，TP-01～TP-12 全过，覆盖画笔、撤销重做、保存重开及 Play／Stop 重绑。冻结 Player 以 `--frames 0` 和 `--frames 60` 对同一保存副本执行 `--headless-capture`，各退出 0。320×180 的 57,600 个 RGBA 像素零差异，两帧的 10 个颜色点全部匹配。实际命令、场景与侧车指纹见[定向回执](../tmp/docs-artifacts/testing-batches/tilemap-grid/subtask-080853c1/run-02/receipt.json)。
 
 旧静态运行矩阵 `scripts/verify-tilemap.py --skip-targeted-tests` 退出 0，PL-01～PL-07 与 REG-01 全过。覆盖图集采样、整数像素相机、缺 Tile／切片／页、GUID 资产迁移，以及 Canvas 和旧 3D 场景回归。ARC-01 和 GPU-01 留批次定向测试。本条随矩形动画瓦片母任务计数。[矩阵退出码及日志索引](../tmp/docs-artifacts/testing-batches/tilemap-grid/subtask-080853c1/handover.json)
+
+## 矩形动画瓦片逐帧对账与旧静态回归（`task_d9e2285b`）
+
+- 基于 `aa7a412` 汇合 `2f49541` 和 `79cafd7`。`scripts/verify-animated-tiles.py` 接收冻结发行端平铺 `frames.json` 和原分层格式。两种报告共用独立逐步真值，检查帧序、块坐标、每层精确上传字节、单块预算及 RGBA。
+- 用合入版正式入口 `python -B scripts/verify-animated-tiles.py --editor-report <冻结 Editor frames.json> --player-report <冻结 Player frames.json> --evidence-root <输出>` 校验首轮 F00～F60，退出 0。61 对帧的上传集合与字节吻合，逐图最大通道差 0。缺步、错块、32769 B 超预算、冷抓冒充连续报告、单通道差 1 五例分别退出 1。分层格式自测退出 0，原有 14 个反例均被拒绝。首轮 124 份输入指纹保持一致。[逐项命令与退出码](../tmp/docs-artifacts/testing-batches/tilemap-animated-tiles/task_d9e2285b/commands.json)
+- `crates/me-editor/src/headless_canvas/tilemap/widgets.rs` 在 TP-02 先向 Sprite Editor 属性区分发真实滚轮事件，再检查按钮完整进入裁剪区和中心命中。滚动把按钮从 y=526 移到 y=415，属性区裁剪范围为 y=306～472。
+- 合入树使用经指纹核对的 `f9d83cf` Debug Editor 复跑 `--nographics --verify-tilemap-editor <out>`，TP-01～12 全过，退出 0。按网格规格 §6.2 完成画笔事务和保存重开后，将该 Main 场景副本直接交冻结 `aa7a412` Player，用 `--frames 0` 和 `--frames 60` 分别抓帧，均退出 0。320×180 全图 57,600 个像素零差异，每帧 10 个颜色点均匹配，场景和侧车指纹与 Player 启动前一致。[复跑命令与保存副本](../tmp/docs-artifacts/testing-batches/tilemap-grid/task_d9e2285b/replay/receipt.json)
+- PL-01～07 与 REG-01 复用上述已核验的静态矩阵，合入树的 Editor 编译输入和静态驱动与该实测一致。候选与回执交 `task_b6654b4e` 更新冻结 Release 验收。[集成回执](../tmp/docs-artifacts/testing-batches/tilemap-animated-tiles/task_d9e2285b/receipt.json)
