@@ -4511,3 +4511,65 @@ python -B scripts/check-arch.py
 ```
 
 真实入口使用同批回执目录中的 `verify-hub-cli.ps1`。将脚本放入空验证目录，用 `pwsh -NoProfile -File <脚本路径> -HubExe <Debug Hub> -CliExe <Debug CLI> -FixtureImage assets/tilemap-grid/Textures/Green.png` 复现。脚本启动 `--state-dir <隔离目录> --verify-hub-cache-ui <输出目录>`，随后逐条调用 `project cache-*`。
+
+## Hub 缓存固定四程序 Release 与恢复验收（task_34e6c02b）
+
+**正式矩阵退出 `1`。定向复核确认锁阻断、重启恢复、四个匹配 Ready；Hub 启动回执仍外露扩展路径前缀。** 从干净的合并提交 `bfa2df211306f08f7118df1f5947aca6906d71f5` 一次构建 Release Hub／CLI／Editor／Player，Git 树 `2744724c3cbda09d007b8cf22ab5a7f86f801f58`。Windows x64 MSVC，Rust／Cargo 1.100.1，锁定 Cargo 清单与锁文件，复用共享 `target/`。前置 Debug 回执仅用于溯源。本轮正式驱动从 `46265982c8fdad664b66230a13cf9b7cafaba98d` 按原 Git blob `62d0bcf10487a8feea8bfeebd2a2e4ed0278ca78` 提取，候选源码及夹具原样。[构建输入](../tmp/docs-artifacts/testing-batches/hub-project-cache/task_34e6c02b/source-inputs.json) · [候选清单](../tmp/docs-artifacts/testing-batches/hub-project-cache/task_34e6c02b/candidate.json)
+
+| 固定目录 `target/hub-cache-release-bfa2df2/bin/` | SHA-256 |
+| --- | --- |
+| `me-hub.exe` | `e8ffb04b3e9fdbe0e5ed1de62948ba4935a9848206ad7a9885cff3eb488cfd56` |
+| `me-cli.exe` | `c1725de4c887eb0094895e6b3de41861f453421a42ad032b6ae30b4c3e6613c9` |
+| `me-editor.exe` | `a4e32696966dbd642f88926b0c6f72143e8ca6f0f83d4143518ca286e5163c0d` |
+| `me-player.exe` | `f7d3e7864edfc95330cfefce3533ed79e787d8a635d7cff3007a7fc88b8b7039` |
+
+### 实际命令与退出码
+
+在 `tmp/hub-qa-34e6` 的候选隔离树执行。构建退出 `0`。CLI、Editor、Player 的 `--engine-info` 均退出 `0`。Hub 的该参数退出 `2`，正式身份入口 `me-hub --state-dir <隔离路径> engine describe` 退出 `0`，版本／build ID 与其余三端一致。架构检查退出 `0`，17 条软告警。跨包命令退出 `0`，Hub 11、工程 10、CLI 2，合计 23 通过、0 失败。[构建日志](../tmp/docs-artifacts/testing-batches/hub-project-cache/task_34e6c02b/release-build.log) · [Hub 身份](../tmp/docs-artifacts/testing-batches/hub-project-cache/task_34e6c02b/hub-identity.json) · [跨包日志](../tmp/docs-artifacts/testing-batches/hub-project-cache/task_34e6c02b/cross-package.log) · [架构日志](../tmp/docs-artifacts/testing-batches/hub-project-cache/task_34e6c02b/architecture.log)
+
+```powershell
+cargo build --locked --release -p me-hub -p me-cli -p me-editor -p me-player --message-format=short -v
+cargo test --locked -p me-project -p me-hub -p me-cli --lib --bins --test project_templates --test sprite_normal --message-format=short -- cache active_lock activity launch_runner startup delegat --test-threads=1
+python -B scripts/check-arch.py
+crew-build -- pwsh -NoProfile -File <隔离树原版驱动绝对路径> -BinDir <冻结目录>
+crew-build -- pwsh -NoProfile -File <隔离树定向驱动绝对路径> -BinDir <冻结目录>
+```
+
+正式驱动逐步命令、退出码、前后指纹见原始日志，观察器仅在自动清理前留存原始 Ready 和离屏 UI RON。定向驱动第一条命令误传了隔离树自身 `target`，在解析目录处退出 `1`。改用共享冻结目录原件复跑，选中的 HC-02／04／06／08 与 HCU-01～10 执行完毕。该次隔离驱动的汇总仍退出 `1`，因为另外四个 HC 有意跳过，且 Ready 前缀门禁降为仅记录供独立取证。附加驱动只在临时树，原版脚本未变。[正式命令](../tmp/docs-artifacts/testing-batches/hub-project-cache/task_34e6c02b/matrix-command.json) · [正式逐步日志](../tmp/docs-artifacts/testing-batches/hub-project-cache/task_34e6c02b/formal/hub-cache-verify.log) · [首次定向路径失败](../tmp/docs-artifacts/testing-batches/hub-project-cache/task_34e6c02b/focused-console.log) · [定向命令](../tmp/docs-artifacts/testing-batches/hub-project-cache/task_34e6c02b/focused-r2-command.json) · [定向逐步日志](../tmp/docs-artifacts/testing-batches/hub-project-cache/task_34e6c02b/focused/hub-cache-verify.log)
+
+### HC-01～08
+
+| 用例 | 原版 | 同候选定向核对 |
+| --- | --- | --- |
+| HC-01 | 通过 | 四类缓存字节与未管理目录守恒，清空后复查和再次清理均退出 0。 |
+| HC-02 | 失败 | 两次重建分别生成新图集，工程根 343、深页 523 UTF-16 单元。两次 Player Ready 身份、工程、场景和 1280×720 PNG 校验通过，`project open` stdout／原始 Ready 的 `project` 仍含 Windows 扩展路径前缀 `\\?\`。 |
+| HC-03 | 通过 | 平铺和旧只读 3D 工程查验零写入，重建、清理退出 0，未创建 `assets`。 |
+| HC-04 | 失败 | 原驱动用错侧车 `mode: SharedSession` 和未加引号的 `operation`，字段校验未通过。按真实类型改为 `Shared` 和字符串后，持有者 PID／Editor 角色匹配。共享锁和外部句柄持有时，清理与重建均退出 5，四次缓存清单前后恒等。释放后重建、孤儿侧车清扫和清理通过。 |
+| HC-05 | 通过 | 只读、缓存根及子图集 Junction 阻断均退出 3，缓存与外部诱饵未变。显式只读授权清理退出 0。 |
+| HC-06 | 失败 | 原驱动 33 位事务 ID 使恢复场景未进入预期状态，改用 32 位合法 ID 后，重启回滚、提交中只准清除、孤儿清除保留新缓存、准备态重建均通过。坏图与 1 ms 超时均退出 5、旧缓存逐字节恢复。恢复后两次匹配 Ready 已取证，输出仍有前缀。 |
+| HC-07 | 失败 | 受 HC-02／04／06 未完影响，原版覆盖汇总失败。两次共 203 条实际指纹比较均恒等，其中 57 条是维护／错误前后完整 Hub 工程清单比较。受保护路径、长度、只读位、SHA-256、侧车 GUID、外部诱饵、宿主 `.mengine` 和候选文件无观察到差异。 |
+| HC-08 | 失败 | 原版同目录硬链接布局下，十项 UI 真实执行，9 通过、HCU-07 失败，进程退出 5，原版汇总中的 HCU 行为 NotRun。定向从冻结 Hub 目录启动并将注册引擎放在单独隔离目录，十项通过、12 张离屏截图，UI 退出 0。 |
+
+### HCU-01～10 与 Ready 交接
+
+| 用例 | 原版候选实际 | 定向 |
+| --- | --- | --- |
+| HCU-01 空工程预检 | 通过 | 通过 |
+| HCU-02 管理入口、Esc、清理与保护 | 通过 | 通过 |
+| HCU-03 长路径重建与日志 | 通过 | 通过 |
+| HCU-04 活动锁、外部句柄与重试 | 通过 | 通过 |
+| HCU-05 只读确认 | 通过 | 通过 |
+| HCU-06 重解析点与重查 | 通过 | 通过 |
+| HCU-07 绑定 CLI | 失败，初始引擎门禁假设受 Hub 同目录自动发现影响 | 通过，独立放置 Hub 与引擎夹具 |
+| HCU-08 重建失败与取消排空 | 通过 | 通过 |
+| HCU-09 日志回滚与清除 | 通过 | 通过 |
+| HCU-10 窄抽屉、DPI 与焦点 | 通过 | 通过 |
+
+| Ready 检查点 | `last_opened_at` 前 → 后 |
+| --- | --- |
+| 首次中文长路径重建 | 未打开 → 1796145304610 |
+| 再次中文长路径重建 | 1796145304610 → 1796145306378 |
+| 重启后回滚 | 未打开 → 1796145311098 |
+| 重启后重建 | 1796145311098 → 1796145313607 |
+
+四条 `result.ron` 均有 schema、PID、Player 角色、engine_version、build_id、project、scene 与 Ready，逐字段匹配对应 stdout，PNG 哈希及时间戳见总回执。两轮均完成隔离工程、state-dir、硬链接和抓帧临时数据清理。向 `task_f47f1395`／`task_a11ee928` 交同一冻结 Hub、恢复后的 Ready 与时间戳回执。真实窗口持锁、资源管理器跳转和混合 DPI 归 HCU-DESK-01。正式门禁待 Hub 启动回执路径显示修正及原版驱动夹具校正后复审。[原版回执](../tmp/docs-artifacts/testing-batches/hub-project-cache/task_34e6c02b/formal/receipt.ron) · [原版 UI 实测](../tmp/docs-artifacts/testing-batches/hub-project-cache/task_34e6c02b/observed/5bac74267ae64497b767c2855aaee9b9-hub-cache-ui.ron) · [定向 UI 实测](../tmp/docs-artifacts/testing-batches/hub-project-cache/task_34e6c02b/focused-r2-raw/hub-cache-ui.ron) · [定向驱动](../tmp/docs-artifacts/testing-batches/hub-project-cache/task_34e6c02b/verify-hub-cache-focused-qa.ps1) · [Ready 和文件指纹总回执](../tmp/docs-artifacts/testing-batches/hub-project-cache/task_34e6c02b/receipt.json)
