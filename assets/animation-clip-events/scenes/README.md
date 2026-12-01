@@ -20,11 +20,11 @@
 | --- | --- |
 | `PauseResume` | `ZeroSpeedActor=530`，速率 0。独立绑定 `1→ZeroSpeedSprite(531)`、`2→ZeroSpeedBanner(532)`。 |
 | `InvalidTargets` | `1→Missing(9999)`，`2→InactivePanel(521)`（失活），`3` 缺省，`4→ScriptlessTarget(522)`，`5→HudBanner(520)`，`6→HeroSprite(510)`。Slot 0 的 `onUndefinedHandlerX` 留给缺方法诊断。 |
-| `FaultIsolation` | `Guard_StatusText(598)` 的初始文本为 `Guard:CleanInit`，局部平移为 `(0,0,0)`。 |
+| `FaultIsolation` | `Guard_StatusText(598)` 的初始文本为 `Guard:CleanInit`，局部平移为 `(0,0,0)`。HudBanner 的 UiText 接收跟进回调，UiImage 继续接收透明度轨。 |
 
 | 实体 | 脚本顺序（数组索引／稳定 `slot_id`） |
 | --- | --- |
-| `PlayerHost(501)`，常规 | 0／1 `PlayerEvents.js`，1／2 `EventControl.js`。前者持有 Bool 字段 `pause_on_combo`，后者持有 I32 字段 `replay_step`、`resume_step`、`force_attack_step`。默认值分别为 `false` 和 `-1`。 |
+| `PlayerHost(501)`，常规 | 0／1 `PlayerEvents.js`，1／2 `EventControl.js`。前者持有 Bool 字段 `pause_on_combo`，后者持有 I32 字段 `replay_step`、`resume_step`、`force_attack_step`。本组场景用 `false` 和 `-1` 表示对应控制项未启用。 |
 | `PlayerHost(501)`，`FaultIsolation` | 0／1 `FaultyEventSlot0.js`，1／2 `HealthyEventSlot1.js`。 |
 | `HudBanner(520)`、`InactivePanel(521)`、`ZeroSpeedBanner(532)` | 0／1 `BannerEvents.js`。后两者只在各自场景中出现。 |
 | `ZeroSpeedActor(530)` | 0／1 `PlayerEvents.js`，`pause_on_combo = false`。 |
@@ -32,4 +32,4 @@
 
 ## 场景完整性检查
 
-在基线 97a161a 上，me-scene 无头检查加载了 9 份 RON 和 9 份 schema v2 侧车，重建 68 条实体记录并验证稳定 ID、动画绑定、脚本槽和控制字段。UUIDv5 URL 检查覆盖 9 个场景 GUID 及 62 处引用。资产闭包、事件顺序和逐步计数由夹具汇合后的固定候选验证。
+在基线 97a161a 上，me-scene 无头检查加载了 9 份 RON 和 9 份 schema v2 侧车，重建 68 条实体记录并验证稳定 ID、动画绑定、脚本槽和控制字段。UUIDv5 URL 检查覆盖 9 个场景 GUID 及 62 处引用。与 f0c4cc2 的动画和纹理、c3bd53c 的脚本在隔离目录汇合后，23 对资产与 80 处引用全部匹配。无头固定步按 §5.3 核对九条事件序列，共 72 次派发、5 条失效告警和 1 次槽回滚。固定 Release Editor／Player 和三端打包仍由后续验收覆盖。

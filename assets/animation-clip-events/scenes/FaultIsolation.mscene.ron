@@ -39,6 +39,7 @@
             translation: (0.0, 0.0, 0.0), rotation: (0.0, 0.0, 0.0, 1.0), scale: (1.0, 1.0, 1.0),
             rect_transform: Some((anchor_min: (0.5, 0.65), anchor_max: (0.5, 0.65), pivot: (0.5, 0.5), anchored_position: (0.0, 0.0), size_delta: (72.0, 18.0))),
             ui_image: Some((sprite_guid: Some(((186, 216, 240, 142, 68, 176, 93, 50, 161, 200, 93, 180, 222, 110, 36, 49))), sprite_path: "assets/animation-clip-events/Textures/EventStrip.png", sprite_slice_id: 1, draw_mode: Simple, color: (1.0, 1.0, 1.0, 1.0), raycast_target: false)),
+            ui_text: Some((text: "", font_size: 9.0, h_align: Center, wrap: false, raycast_target: false)),
             scripts: [(slot_id: 1, enabled: true, script_guid: Some(((15, 35, 40, 149, 203, 210, 82, 240, 149, 249, 252, 101, 13, 55, 243, 118))), script_path: "assets/animation-clip-events/Scripts/BannerEvents.js", fields: [])],
         ),
         (
