@@ -108,7 +108,7 @@ fn gpu_profiler_ut03_window_clear_target_and_device_retirement_isolate_old_reque
     assert_eq!(frame(&session, 308).identity.target, TargetViewport::Scene);
     let old = record(&mut session, 309, 1.0, 1);
     session.clear(); // device replacement clears the old generation before retiring the pool
-    session.abort(&mut io);
+    session.abort(&mut io, Some(309));
     assert_eq!(io.cancels[old], 1);
     let (reused, request) = session.reserve(310, 2, 1.0).unwrap();
     assert_eq!(reused, old);
@@ -118,9 +118,14 @@ fn gpu_profiler_ut03_window_clear_target_and_device_retirement_isolate_old_reque
 
 #[test]
 fn gpu_profiler_ut04_four_slots_reuse_and_three_tick_stop() {
-    let mut session = Session { recording: true, ..Default::default() };
+    let mut session = Session { recording: true, slot_trace: Some(GpuSlotTrace::new(10)), ..Default::default() };
     let mut io = MockTimestampBackend::default();
-    for frame_no in 1..=4 { assert_eq!(record(&mut session, frame_no, 1.0, 1), frame_no as usize - 1); }
+    for frame_no in 1..=4 {
+        assert_eq!(record(&mut session, frame_no, 1.0, 1), frame_no as usize - 1);
+        let slot = frame_no as usize - 1;
+        session.trace_slot_event(Some(frame_no), SlotEvent::MapRequested { slot, reservation_id: frame_no });
+    }
+    assert!(session.harvest(5, &mut io));
     assert!(session.reserve(5, 1, 1.0).is_none());
     assert_eq!(frame(&session, 5).gpu_state, FrameGpuState::Dropped(GpuDropReason::SlotExhausted));
     assert_eq!(session.counters.dropped_slot_exhausted_frames, 1);
@@ -140,7 +145,30 @@ fn gpu_profiler_ut04_four_slots_reuse_and_three_tick_stop() {
     assert_eq!(frame(&session, 6).gpu_state, FrameGpuState::Dropped(GpuDropReason::ReadbackAborted));
     assert_eq!(session.counters.aborted_readback_frames, 3);
     assert_eq!(io.cancels, [1, 1, 0, 1]);
-    assert_eq!((io.polls, session.counters.io.waits), (4, 0));
+    assert_eq!((io.polls, session.counters.io.waits), (5, 0));
+
+    let trace = session.slot_trace.unwrap();
+    assert_eq!(trace.lost_events, 0);
+    assert_eq!(trace.slot_exhaustions(), 1);
+    let at = |frame_no| trace.events.iter().filter(move |row| row.host_frame == Some(frame_no)).collect::<Vec<_>>();
+    let dropped = at(5);
+    assert_eq!(dropped.iter().map(|row| row.event).collect::<Vec<_>>(), [
+        SlotEvent::BeforePoll, SlotEvent::AfterPoll { succeeded: true },
+        SlotEvent::AfterHarvest { readbacks: [ReadbackObservation::NotReady; LIVE_RING_SLOTS] },
+        SlotEvent::BeforeAcquire, SlotEvent::SlotExhausted,
+    ]);
+    assert_eq!(dropped[3].slots, dropped[4].slots);
+    for (slot, request) in dropped[4].slots.iter().enumerate() {
+        let request = request.unwrap();
+        assert_eq!((request.reservation_id, request.frame_no, request.phase),
+            (slot as u64 + 1, slot as u64 + 1, slot_trace::SlotPhase::PendingMap));
+    }
+    let recovered = at(6);
+    assert_eq!(recovered.iter().filter(|row| row.event == SlotEvent::BeforePoll).count(), 1);
+    assert_eq!(recovered[2].event, SlotEvent::Reclaimed { slot: 0, reservation_id: 1, outcome: ReclaimOutcome::Ready });
+    assert!(recovered[2].slots[0].is_none());
+    assert_eq!(recovered[5].event, SlotEvent::Acquired { slot: 0, reservation_id: 5 });
+    assert_eq!(recovered[5].slots[0].unwrap().phase, slot_trace::SlotPhase::Reserved);
 }
 
 #[test]
@@ -153,10 +181,10 @@ fn gpu_profiler_ut05_wrap_bad_counter_and_truncation_are_independent() {
     close_to(wrapped.gpu_envelope_span_ms, 0.0112);
     let mut session = Session::default();
     let bad = record(&mut session, 1, 8.0, 1);
-    session.settle(bad, Ok(&[[5_000, 4_900]]));
+    session.settle(bad, Ok(&[[5_000, 4_900]]), Some(1));
     assert_eq!(frame(&session, 1).gpu_state, FrameGpuState::Dropped(GpuDropReason::AnomalousCounterDelta));
     let truncated = record(&mut session, 2, 8.0, 130);
-    session.settle(truncated, Ok(&[[1_000, 2_000]; MAX_TIMESTAMP_PASSES as usize]));
+    session.settle(truncated, Ok(&[[1_000, 2_000]; MAX_TIMESTAMP_PASSES as usize]), Some(2));
     assert_eq!(report(&session, 2).truncated_passes, 2);
     assert_eq!(frame(&session, 2).passes[128].timing, GpuPassTiming::Truncated);
     assert_eq!(frame(&session, 2).passes[129].timing, GpuPassTiming::Truncated);
@@ -169,7 +197,7 @@ fn gpu_profiler_ut06_nearest_rank_excludes_missing_samples() {
     for i in 0..20u64 {
         let slot = record(&mut session, i + 1, 1.0, 1);
         let end = if i == 19 { 4_500_000 } else { 1_000_000 + i * 100_000 };
-        session.settle(slot, Ok(&[[0, end]]));
+        session.settle(slot, Ok(&[[0, end]]), Some(i + 1));
     }
     record(&mut session, 21, 1.0, 1);
     record(&mut session, 22, 1.0, 1);

@@ -2,6 +2,7 @@
 
 mod benchmark;
 mod report;
+mod slot_diagnostics;
 
 use crate::{args::Options, begin_player_session, canvas::PlayerCanvas, load_app, presentation::Presentation};
 use benchmark::{Samples, Traffic};
@@ -129,19 +130,25 @@ fn run_benchmark(modes: &mut [Run; 3], path: &Path) -> Result<(), String> {
     if modes[1..].iter().any(|mode| mode.gpu.adapter.get_info() != adapter) {
         return Err("GPU overhead modes selected different adapters".into());
     }
+    let mut diagnostics = slot_diagnostics::BenchmarkSlotDiagnostics::enable(&mut modes[2].profiler);
     for mode in &mut *modes {
         for _ in 0..benchmark::WARMUP { mode.frame()?; }
     }
+    if let Some(diagnostics) = &mut diagnostics { diagnostics.measured_start(modes); }
     let hardware = matches!(modes[2].profiler.timing_mode(), Some(LiveGpuTimingMode::Hardware { .. }));
     let initial = modes.each_ref().map(|mode| Traffic::read(&mode.profiler));
     let mut samples: [Samples; 3] = std::array::from_fn(|_| Samples::default());
-    for _ in 0..benchmark::ROUNDS {
-        for mode in benchmark::SCHEDULE {
+    for round in 0..benchmark::ROUNDS {
+        for (segment, mode) in benchmark::SCHEDULE.into_iter().enumerate() {
+            let first_frame = modes[mode].frame_no + 1;
             for _ in 0..benchmark::SEGMENT {
                 let sample = modes[mode].frame()?;
                 samples[mode].render_submit_us.push(micros(sample.render_submit));
                 samples[mode].cpu_frame_us.push(micros(sample.frame));
                 samples[mode].direct_us.push(sample.direct_us.unwrap_or_default());
+            }
+            if let Some(diagnostics) = &mut diagnostics {
+                diagnostics.segment(round, segment, mode, first_frame, modes[mode].frame_no);
             }
         }
     }
@@ -160,6 +167,12 @@ fn run_benchmark(modes: &mut [Run; 3], path: &Path) -> Result<(), String> {
     result["initialization_and_warmup"] = json!(initial);
     for mode in &mut *modes { mode.drain(); }
     result["final_mode_counters"] = json!(modes.each_ref().map(|mode| report::counters(&mode.profiler)));
+    if let Some(diagnostics) = diagnostics {
+        let complete = diagnostics.attach(modes, &mut result);
+        result["checks"]["complete_slot_trace"] = json!(complete);
+        passed &= complete;
+        if !complete { result["status"] = json!("failed"); }
+    }
     crate::platformer_capture::write_json(path, &result)?;
     println!("GPU overhead benchmark {} ({})", path.display(), result["status"]);
     if passed { Ok(()) } else { Err(format!("GP-07 failed one or more overhead requirements: {}", path.display())) }
