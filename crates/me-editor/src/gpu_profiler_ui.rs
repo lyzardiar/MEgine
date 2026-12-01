@@ -87,6 +87,48 @@ impl Default for View {
 }
 
 impl View {
+    fn window_stats(&self, label: Option<(&str, bool)>) -> me_render::gpu_profiler::GpuWindowStats {
+        use me_render::gpu_profiler::GpuWindowStats;
+        use me_render::gpu_profiler_stats::GPU_PROFILER_WINDOW;
+
+        let first = self.frames.last_key_value().map_or(0, |(&frame, _)| frame.saturating_sub(GPU_PROFILER_WINDOW as u64 - 1));
+        let mut values = [0.0; GPU_PROFILER_WINDOW];
+        let mut stats = GpuWindowStats::default();
+        for (_, row) in self.frames.range(first..).rev() {
+            match row {
+                Frame::Ready(frame) => {
+                    stats.ready_count += 1;
+                    let value = match label {
+                        None => frame.span_ms,
+                        Some((label, prefix)) => frame.passes.iter().filter(|pass| {
+                            if prefix { pass.label.starts_with(label) } else { pass.label == label }
+                        }).filter_map(|pass| pass.ms).reduce(|sum, value| sum + value),
+                    };
+                    if let Some(value) = value {
+                        values[stats.valid_count] = value;
+                        stats.valid_count += 1;
+                    }
+                }
+                Frame::Dropped(_) => stats.dropped_count += 1,
+                _ => {}
+            }
+        }
+        let completed = stats.ready_count + stats.dropped_count;
+        if completed > 0 { stats.drop_rate_pct = Some(100.0 * stats.dropped_count as f64 / completed as f64); }
+        let values = &mut values[..stats.valid_count];
+        stats.latest = values.first().copied();
+        values.sort_unstable_by(f64::total_cmp);
+        if !values.is_empty() {
+            stats.min = values.first().copied();
+            stats.max = values.last().copied();
+            stats.mean = Some(values.iter().sum::<f64>() / values.len() as f64);
+            let rank = |percent: usize| (percent * values.len()).div_ceil(100) - 1;
+            stats.p50 = Some(values[rank(50)]);
+            stats.p95 = Some(values[rank(95)]);
+        }
+        stats
+    }
+
     pub(crate) fn clear(&mut self) {
         self.epoch += 1;
         self.frames.clear();

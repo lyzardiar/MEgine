@@ -4546,3 +4546,18 @@ $lighting = 'assets/lighting-2d-mvp/scenes/Main.mscene.ron'
 - 基于 `d6194af`。改动涉及 `crates/me-gpu/src/timestamp_ring.rs`、`crates/me-gpu/tests/timestamp_readback_heap.rs`、本地 `third_party/wgpu{,-core}` 30.0.2 适配及 Cargo 依赖指向。实时映射按值传递带预约标签的原子完成信号，提交等待项和通知前四项采用内联存储。
 - 定向硬件命令为 `cargo test --locked -q -p me-gpu --test timestamp_readback_heap -- --ignored --nocapture --test-threads=1`。与 `retest-d6194af/heap.log` 的 64 次 2 次／32 B 基线对照，确认空队列及四槽离屏提交回读、取消并复用的行为。日志与指纹保存在 `tmp/docs-artifacts/testing-batches/gpu-profiler-live/subtask_a2dd796c/`。
 - 批次验证覆盖 GP-07 Release 交错基准、正常负载丢样和 Frame Debugger 的冻结回读。重点观察后端映射完成顺序与宿主单次轮询。见 [GPU Profiler 规格](designs/gpu-profiler-live.md)。
+
+## GPU Profiler Editor 首帧与 Compute 降级（`subtask_d53f3530`）
+
+基于 `d6194af`，修改 `crates/me-editor/src/{gpu_profiler_host.rs,gpu_profiler_ui.rs,gpu_profiler_ui/,headless_gpu_profiler.rs,headless_gpu_profiler/}`。诊断复跑中 F1 的 Game 目标、CPU 帧号和必需 Pass 齐全，六对原始 tick 均为 `[0,0]`，活跃跨度为零。旧 clear-only Compute 探针的独立采集完成了回收，Render 样本进入 `Dropped(AnomalousCounterDelta)`。Editor 将带业务 Pass 的无效时间戳与零活跃跨度投影为异常丢样，统计窗口只使用已发布的有效帧。原始共享采样保留在回执。
+
+使用共享 target 严格 Debug 构建 `cargo build --locked --offline -p me-editor --bin me-editor --message-format=short`。两轮 `me-editor --nographics --verify-gpu-profiler <out>` 均退出 0，各 8 项通过。GP-01 均为 179/180 Ready，F1 各丢样一次。每个 Ready 单独核对 Game、CPU 键、三类 Pass、正跨度与独立 tick。仅禁用 Compute 时间戳时，每轮三次实际 dispatch 加 Game 场景绘制，均得到两个独立的正 Render 读数，Compute 写入次数为 0，GPU 耗时为 N/A。 `--no-gpu-timestamps` 对照退出 0。Editor 定向单测及离屏 smoke 共 3 项通过，退出 0。详情见[无头回执](../tmp/docs-artifacts/testing-batches/gpu-profiler-live/subtask-d53f3530/receipt.json)。
+
+本次覆盖 Editor 层发布、统计与探针。共享回读的零填充和重复样本保留独立证据，待共享采样候选联验。本条随 GPU Profiler 母任务计数。
+
+## GPU Profiler 稳态回读与 Editor 采样集成（`task_083d69fe`）
+
+- 基于 `d6194af` 汇入 `7373d0f` 和 `744dceb`。原生生产回读从 wgpu 30.0.2 两次各 16 B 的回调装箱改为按值传递带预约标签的原子完成信号。待映射项和完成列表的前四项内联存储。涉及 `Cargo.toml`、`Cargo.lock`、`third_party/{wgpu,wgpu-core}/` 及 `crates/me-gpu/src/timestamp_ring.rs`。浏览器 WebGPU 沿用 Promise 路径。
+- 在 AMD Radeon RX 6800 XT／Vulkan 上运行 `cargo test --locked --offline -q -p me-gpu --test timestamp_readback_heap -- --ignored --nocapture --test-threads=1`，退出 0。预热后空闲和有 GPU 提交各 64 次生产请求，每次 0 次／0 B，后者 64 次读到非零 tick。四槽和取消复用断言通过。
+- `crates/me-editor/src/gpu_profiler_host.rs`、`gpu_profiler_ui*` 和 `headless_gpu_profiler*` 中，F1 的六对零 tick 在 Editor 发布时记异常丢样并排除出统计。GP-01 分项验证视口、同帧 CPU、各必需 Pass、正跨度和独立 tick。集成 Debug Editor 构建退出 0，`--nographics --verify-gpu-profiler <out>` 8 项通过，GP-01 为 179/180 Ready、槽耗尽 0、等待 0，每宿主帧至多一次轮询。Compute 限制下三次真实 dispatch 和渲染得到两帧正 Render 计时，Compute 为 N/A 且零查询写入。`--no-gpu-timestamps` 对照退出 0。
+- 保留 `retest-d6194af` 的原始失败及先前回执。已验证的源和命令交 `task_35205c5e` 固定同源 Release Editor／Player，按规格 §3.3 复测 GP-07 开销并重复受影响的采样及 Frame Debugger 交替门禁。风险集中在原生依赖补丁对其他后端的影响。[命令、退出码和指纹](../tmp/docs-artifacts/testing-batches/gpu-profiler-live/task_083d69fe/receipt.json)

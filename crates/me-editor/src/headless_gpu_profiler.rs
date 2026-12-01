@@ -1,6 +1,7 @@
 //! Offscreen acceptance through the native Editor compositor, input and profiler.
 
 mod checks;
+mod compute;
 
 use crate::{compositor::EditorCompositor, controls::{EditorInputController, hover_name}, keyboard::EditorKeyInput,
     state::EditorState, tool_state::ProfilerFrameSample};
@@ -50,13 +51,13 @@ fn verify(output: &Path, disabled: bool) -> Result {
         check("GP-05", checks::unavailable(&mut editor, true));
     } else {
         if editor.gpu.caps.supports_timestamp_query {
-            check("GP-01", checks::lighting(&mut editor));
+            check("GP-01", checks::lighting(&mut editor, output));
             check("GP-02", checks::pbr(&mut editor));
             check("GP-03", checks::isolation(&mut editor));
             check("GP-04", checks::pause_and_freeze(&mut editor));
             check("GP-04-FD", checks::debugger(&mut editor));
             check("GP-08", checks::compact(&mut editor));
-            check("GPU-UE-08-Compute", checks::compute_missing(&mut editor));
+            check("GPU-UE-08-Compute", compute::verify(&mut editor, output));
         } else {
             let reason = "the selected device does not enable TIMESTAMP_QUERY";
             for id in ["GP-01", "GP-02", "GP-03", "GP-04", "GP-04-FD", "GP-08", "GPU-UE-08-Compute"] {
@@ -278,7 +279,7 @@ fn gpu_profiler_probe_smoke() {
             let mut probe = Probe::new(device(false, false)?, &project.0);
             if probe.gpu.caps.supports_timestamp_query {
                 rows.push(check("GP-04-FD", checks::debugger(&mut probe)));
-                rows.push(check("GPU-UE-08-Compute", checks::compute_missing(&mut probe)));
+                rows.push(check("GPU-UE-08-Compute", compute::verify(&mut probe, &output)));
             } else {
                 rows.push(json!({"id": "hardware", "status": "not_executed", "point": "TIMESTAMP_QUERY unavailable"}));
             }
