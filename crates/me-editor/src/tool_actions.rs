@@ -314,13 +314,14 @@ pub fn handle_tool_command(name: &str, state: &mut EditorState, app: &mut App) -
         "LightSsaoToggle" => state.tools.ssao_enabled = !state.tools.ssao_enabled,
         "ResetPostFxBtn" => {
             app.world.insert_resource(me_render::RenderPipelineAsset::default());
-            state.tools.ibl_intensity = 1.0;
-            state.tools.exposure_ev = 0.0;
-            state.tools.bloom_enabled = true;
-            state.tools.bloom_intensity = 0.18;
-            state.tools.bloom_threshold = 1.45;
-            state.tools.ssao_enabled = true;
-            state.tools.ssao_radius = 0.38;
+            let env = me_render::SceneEnvironment::default();
+            state.tools.ibl_intensity = env.ibl_intensity;
+            state.tools.exposure_ev = env.exposure_ev;
+            state.tools.bloom_enabled = env.bloom_enabled;
+            state.tools.bloom_intensity = env.bloom_intensity;
+            state.tools.bloom_threshold = env.bloom_threshold;
+            state.tools.ssao_enabled = env.ssao_enabled;
+            state.tools.ssao_radius = env.ssao_radius;
         }
         "OpenColor_Sun" => { state.color_target = Some(ColorTarget::SunColor); state.open_menu = OpenMenu::ColorPicker; }
         "OpenColor_Sky" => { state.color_target = Some(ColorTarget::SkyColor); state.open_menu = OpenMenu::ColorPicker; }
