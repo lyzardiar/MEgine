@@ -4397,3 +4397,23 @@ crew-build -- python -B scripts/verify-sprite-normal-2d.py --candidate (git rev-
 - 在无源码差异的 `07c9db0` 检出复跑 `MENGINE_QA_CLI=<原固定 Release CLI> cargo test --locked -q -p me-cli --test sprite_normal --message-format=short -- --nocapture`，2 项通过、退出 `0`。该轮未复现前次 E0425。记录了源码树、前后状态、固定 CLI 指纹，复用共享 `target/`。
 - `cargo build --locked -q -p me-editor --bin me-editor --message-format=short` 构建的修正 Debug Editor 与原固定 Release Cook CLI 组合实跑，pad2 5 项通过、ui 6 项通过，两个进程均退出 `0`。夹具检查通过 10 对资产及 39 个像素点，架构门禁退出 `0`。定向范围为 Editor 探针及 Debug CLI 编译复核。
 - 回执目录为 `tmp/docs-artifacts/testing-batches/sprite-normal-lighting-2d/task_3aed457e/`。修正后 `fixed-r2.json` SHA-256 为 `1396f12d4c93556d13a62666ca43de24676921a95e111f2d6f3ed12faf269f5d`，其中含二进制、两份探针源码及逐进程命令指纹。可在候选源码根执行 `python -B <回执目录>/run-editor-probes.py <Debug Editor> <固定 Cook CLI> <新运行目录名>` 单独复验。固定 Release Editor 回归交 QA。
+
+### Sprite 法线 Editor 返工定向复验（task_da4d63c0）
+
+**NL-08、NL-01／11、NL-10 定向复验通过。** 从 `711f445c869a468a2eb1c777aa0850260d36dc5e` 的干净隔离树固定 Release Editor。Git 树 `d63348c9c140d43eec0a920877b293ea5c933086`，Windows x86_64 MSVC，Rust/Cargo 1.100.1，`--locked`、ThinLTO／16 codegen units，共享主仓 `target/`。`cargo build --locked --release -p me-editor --message-format=short -v` 及冻结 Editor `--engine-info` 均退出 `0`。构建前后无暂存、未暂存或未跟踪源码变化。
+
+新 Editor 路径 `target/sprite-normal-release-711f445/bin/me-editor.exe`，SHA-256 `400ce88ef5c75114aeac325d4cf4966fe64c471f08e907ead688ca143a068b24`。Player 和 CLI 复用 `07c9db0` 冻结产物，SHA-256 分别为 `19ae961bf1c52d3eae96e0705370c52bf459d39ca885325a319c278271d6c552` 与 `771a83cae6ee5d63902d8d41c93bd879407e199c599d9d2f10608073cbfb5cc6`。[构建输入](../tmp/docs-artifacts/testing-batches/sprite-normal-lighting-2d/task_da4d63c0/retest-711f445/source-inputs.json) · [新候选清单](../tmp/docs-artifacts/testing-batches/sprite-normal-lighting-2d/task_da4d63c0/retest-711f445/candidate.json)
+
+`git diff --name-only 07c9db0 711f445` 仅涉及 `headless_sprite_normal_2d/ui.rs`、`headless_sprite_normal_2d/ui/transactions.rs` 和台账。工具链、目标、Cargo 清单和锁文件、外部编译配置与原回执匹配。复算原两程序与回执指纹，复用 56 组阶段、30 组双端、15 组历史零像素差对照及 2 项固定 Release Cook 三端载荷。保留原全量及新副本复跑的两份 Editor 失败回执。[复用范围与指纹](../tmp/docs-artifacts/testing-batches/sprite-normal-lighting-2d/task_da4d63c0/retest-711f445/reuse.json) · [首轮报告](../tmp/docs-artifacts/testing-batches/sprite-normal-lighting-2d/task_da4d63c0/full-run/receipt.json) · [首轮定向复跑](../tmp/docs-artifacts/testing-batches/sprite-normal-lighting-2d/task_da4d63c0/retry/receipt.json)
+
+在 `711f445` 隔离根运行 `crew-build -- python -B <task_3aed457e 证据目录>/run-editor-probes.py <新 Editor> <原 CLI> release-ui-711f445`。脚本复用 `task_3aed457e` 原件，SHA-256 `f2d669f24684cd35c856b3e63a5458fa64b2865a90d5b7d0a614d29253520659`。两次身份查询、pad2 烘焙、pad2 与 ui 三段实跑均退出 `0`，驱动 6 通过、0 失败、0 待执行。实测 AMD Radeon RX 6800 XT／Vulkan。[实际命令](../tmp/docs-artifacts/testing-batches/sprite-normal-lighting-2d/task_da4d63c0/retest-711f445/probes-command.json) · [定向回执](../tmp/docs-artifacts/testing-batches/sprite-normal-lighting-2d/task_da4d63c0/retest-711f445/receipt.json)
+
+| 项目 | 返工实测 |
+| --- | --- |
+| NL-08 | pad2 共 5 条断言通过。图集 Inspector 显示 Published、Page 00 sRGB、Page 01 Linear 和 `#8080FF`，前后翻页可往返，Padding 轮廓保持直角。 |
+| NL-01／11 | ui 共 6 条断言通过。1600×900、1024×720、880×640 三档命中通过，最窄 Inspector 200 px。窄栏两类预览均用实际滚轮路由滚动 10 步后进入视口并可命中。 |
+| NL-10 | 干净和预脏两次 Play／Pause／Stop 恢复快照、选择、脏标、历史与 Game RGBA。预脏历史为 1 Undo／1 Redo，Stop 后实际重做、撤销均复现对应快照，验证四个运行期字段。 |
+
+绑定及清除、环绕预览、Scene／Game 隔离、滑条取消与保存重开等同组回归均通过。`python -B <复验目录>/pad2-pixels.py <复验目录>/pad2-pixels.json` 退出 `0`，四场景 39 个闭式真值点最大偏差 `0 LSB`。`python -B scripts/check-arch.py` 退出 `0`，23 crate、17 项文件长度软告警。定向回执 SHA-256 `a3f3d0ced8a43d4ef1272030077003f402c87ed753b855fd4ac9e3665bb1c109`。[pad2 摘要](../tmp/docs-artifacts/testing-batches/sprite-normal-lighting-2d/task_da4d63c0/retest-711f445/pad2-summary.json) · [ui 摘要](../tmp/docs-artifacts/testing-batches/sprite-normal-lighting-2d/task_da4d63c0/retest-711f445/ui-summary.json) · [像素采样](../tmp/docs-artifacts/testing-batches/sprite-normal-lighting-2d/task_da4d63c0/retest-711f445/pad2-pixels.json) · [架构日志](../tmp/docs-artifacts/testing-batches/sprite-normal-lighting-2d/task_da4d63c0/retest-711f445/architecture.log)
+
+`task_8aa1b31f` 使用上列新 Editor 和本轮定向回执。真实拖放和连续鼠标操作、窗口尺寸与 DPI 继续走原生批次。
