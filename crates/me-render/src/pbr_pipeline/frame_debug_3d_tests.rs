@@ -180,7 +180,7 @@ fn frame_debug_3d_truncates_live_gpu_passes_and_preserves_final_color() {
     let overlay = EditorOverlayRenderer::new(&gpu, target.format);
     let desc = OverlayDrawDesc { selection_model: Some(Mat4::IDENTITY), ..Default::default() };
     let mut trace = Trace { limit: Some(0), ..Default::default() };
-    overlay.render_desc_with_debug(&gpu, &target.view, None, scene.camera.proj * scene.camera.view, desc, 2, 0, false, &mut trace);
+    overlay.render_desc_with_debug(&gpu, &target.view, None, scene.camera.proj * scene.camera.view, desc.clone(), 2, 0, false, &mut trace);
     assert!(trace.passes.is_empty());
     overlay.render_desc_with_debug(&gpu, &target.view, None, scene.camera.proj * scene.camera.view, desc, 0, 0, false, &mut trace);
     assert_eq!(trace.events.len(), 1);

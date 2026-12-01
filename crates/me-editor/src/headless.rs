@@ -445,7 +445,7 @@ pub fn run_m3_verification() {
     let warm_paint = compositor.collect_ui_paint(&warm_tree);
     let ov = overlay_cfg(&app, &editor_state);
     let warm_scene = build_viewport_scene(&app, &editor_state, true, 16.0 / 9.0);
-    compositor.render_frame(&[(0, &warm_scene, 1280, 720)], ov, false, &warm_paint, &swap_sim.view, [2560, 1440]);
+    compositor.render_frame(&[(0, &warm_scene, 1280, 720)], ov.clone(), false, &warm_paint, &swap_sim.view, [2560, 1440]);
     let _ = gpu.device.poll(wgpu::PollType::wait_indefinitely());
 
     let frames = 30u32;
@@ -456,7 +456,7 @@ pub fn run_m3_verification() {
         let paint = compositor.collect_ui_paint(&tree);
         last_quads = paint.text_quads.len() + paint.overlay_text_quads.len() + paint.popup_text_quads.len();
         let sc = build_viewport_scene(&app, &editor_state, true, 16.0 / 9.0);
-        compositor.render_frame(&[(0, &sc, 1280, 720)], ov, false, &paint, &swap_sim.view, [2560, 1440]);
+        compositor.render_frame(&[(0, &sc, 1280, 720)], ov.clone(), false, &paint, &swap_sim.view, [2560, 1440]);
     }
     let _ = gpu.device.poll(wgpu::PollType::wait_indefinitely());
     let full_ms = t0.elapsed().as_secs_f64() * 1000.0 / frames as f64;

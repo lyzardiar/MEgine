@@ -4474,3 +4474,15 @@ CIFU-01 归因：`git diff --numstat af8b921 76af5b2 -- <五个高水位文件>`
 - `crates/me-scene/src/script_host.rs` 在 `onAwake` 前注册查询几何，按固定子步消费有序事件。`crates/me-script/physics-3d.md` 记录 `raycast3D`、读写掩码和四类回调契约。Editor Stop 通过 `scene_ops.rs` 恢复作者快照和撤销历史，`scene_physics_3d_tests.rs` 走实际 Play／Step／Stop 入口。
 - 按包定向通过 35 项，失败 0 项。`me-physics` 11 项覆盖 F0、固定子步、Layer 31、热改和删除唯一退出、重分类和查询。`me-scene` 15 项覆盖归档与相机见证、事务和真实脚本宿主。`me-script` 8 项覆盖 QuickJS 查询、掩码和去重，`me-editor` 1 项经实际 Play／Step／Stop 核对作者值、事件清空及撤销／重做。Editor 类型检查和架构门禁通过，架构报告 18 项长度软警告。[命令、退出码与见证指纹](../tmp/docs-artifacts/testing-batches/physics-3d-events-and-layers/task_9cac5b95/receipt.json)，SHA-256 `1481cb0b776288e225e380e2a80756f738b4f2ab57e8a443ce6ca837eedfea40`。
 - `task_7f0a1bf2` 使用 `sync_bodies_and_colliders_3d`、`PhysicsEvents3D`、`QueryFilter3D` 和 `reset_physics_3d` 完成宿主 UI 与回放。固定 Release 双端四轨及 F45 热改对账进入 `task_c63bbb57`。风险为两端固定步边界、脚本启动前注册以及回放与生产宿主的一致性。依据 [3D 物理系统规格](designs/physics-3d-events-and-layers.md)。
+
+## 3D 物理 Editor／Player 接线与四轨回放（`task_7f0a1bf2`）
+
+- 以 `task_9cac5b95@8d68261` 为基线，合入 `60fc359` 的 Editor 作者态、项目设置与 Scene 3D 线框，以及 `829938a` 的四轨资产和双端入口。`crates/me-editor/src/physics_3d/` 提供三轴重力、层掩码与诊断修复。`crates/me-render/src/overlay_physics_3d.rs` 复用有效几何，在 Scene 3D 区分实心和传感器，保留拾取、Gizmo 与冻结 Pass 映射。
+- `crates/me-editor/src/headless_physics_3d{.rs,/}` 与 `crates/me-player/src/physics_3d_capture.rs` 使用 `1/60 s` 固定步和同一份回放。无变更检查 F0／F30／F60。变更分支在 F45 末清零 `Gate_Platform` 的掩码并销毁 `Blocker_Wall`。F46／F90 各自输出位姿、累计有序事件、射线和句柄计数。F0 的断言为 9／11，删除后为 8／10。Editor 无窗口入口另执行真实 Inspector、项目设置、Layer 31 和 200 px 布局探针。
+- 首轮 Editor 实跑发现，3D 物理实体没有继承场景 `HierarchyOrder`，同子步退出顺序和碰撞端点会随 ECS 句柄变化。在 `crates/me-scene/src/hierarchy.rs` 接入实际 3D 刚体和碰撞体层级排序，保留原事件及接触数据断言。复跑 Editor 无窗口验收 8 项通过、0 项失败。F0／F30／F60 为 9 刚体和 11 碰撞体，F46／F90 为 8／10。F46 按顺序各发一次平台 `CollisionExit` 和墙体 `TriggerExit`，射线命中 `Back_Target`、TOI `6.60`，F90 累计 8 条有序事件。
+- 定向单测 12 项通过、0 项失败，含 Editor 7 项、渲染 3 项、场景层级 2 项。Player 类型检查、对账器错例、资产侧车与架构门禁通过，架构报告 18 项文件长度软警告。[回执、退出码与帧报告指纹](../tmp/docs-artifacts/testing-batches/physics-3d-events-and-layers/task_7f0a1bf2/receipt.json)，SHA-256 `3e1b9922077523f3fc71947b1295027dc68b907b5f9e16e0950fb592497ec867`。
+- 固定 Release 双端位姿、事件及图像对账和旧 PBR 场景进入 `task_c63bbb57`，原生走查交 `task_31bc1357`。双端事件顺序须相同，位姿误差上限为 `1e-5`。风险集中于不同宿主的固定步边界与图形后端。依据 [系统规格](designs/physics-3d-events-and-layers.md) 和 [编辑器 UE](designs/physics-3d-events-and-layers-ue.md)。
+
+```powershell
+crew-build -- python -B assets/physics-3d-events-layers/verify.py --editor <候选Editor> --player <候选Player> --capture
+```

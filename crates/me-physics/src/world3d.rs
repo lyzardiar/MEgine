@@ -117,6 +117,14 @@ impl Default for PhysicsWorld3D {
 }
 
 impl PhysicsWorld3D {
+    /// Active solid contacts and sensor overlaps for the entity's registered collider.
+    pub fn interaction_counts(&self, entity: Entity) -> (usize, usize) {
+        let Some(handle) = self.collider_handle(entity) else { return (0, 0); };
+        let contacts = self.narrow_phase.contact_pairs_with(handle).filter(|pair| pair.has_any_active_contact()).count();
+        let overlaps = self.narrow_phase.intersection_pairs_with(handle).filter(|(_, _, intersects)| *intersects).count();
+        (contacts, overlaps)
+    }
+
     pub fn rigid_body_count(&self) -> usize { self.rigid_body_set.len() }
     pub fn collider_count(&self) -> usize { self.collider_set.len() }
     pub fn body_handle(&self, entity: Entity) -> Option<RigidBodyHandle> { self.entity_to_body.get(&entity).map(|binding| binding.handle) }

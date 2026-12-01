@@ -168,14 +168,17 @@ pub fn build_inspector(tree: &mut UiTree, app: &App, state: &EditorState, w: f32
     // Unity Header Row 2: Tag dropdown | Layer dropdown
     let tag_str = app.world.get::<SceneTag>(e).map(|t| if t.0.is_empty() { "Untagged" } else { t.0.as_str() }).unwrap_or("Untagged");
     let layer = app.world.get::<SceneLayer>(e).map_or(0, |l| l.0);
-    let physics = crate::physics_2d::has_physics(&app.world, e);
-    let layer_str = if physics { crate::physics_2d::layer_label(layer) } else { layer_name(layer).into() };
+    let physics_3d = crate::inspector_components::physics_3d::has_physics(&app.world, e);
+    let physics = physics_3d || crate::physics_2d::has_physics(&app.world, e);
+    let layer_str = if physics_3d { crate::inspector_components::physics_3d::layer_label(layer) } else if physics { crate::physics_2d::layer_label(layer) } else { layer_name(layer).into() };
     let meta = kit::row(tree, "InspTagLayerRow", 30.0, 6.0, [10.0, 10.0]);
     let tl = kit::text(tree, "InspTag::l", "Tag", 11.5, pk::MUTED, FontKind::Sans, None);
     let tf = picker_field(tree, state, "InspTagPick", None, tag_str, state.open_menu == OpenMenu::TagPick);
     let ll = kit::text(tree, "InspLayer::l", "Layer", 11.5, pk::MUTED, FontKind::Sans, None);
-    let layer_id = if physics && state.is_playing { "InspLayerPick::readonly" } else { "InspLayerPick" };
-    let lf = picker_field(tree, state, layer_id, None, &layer_str, matches!(state.open_menu, OpenMenu::LayerPick | OpenMenu::PhysicsLayers));
+    let layer_id = if physics_3d { "InspLayerBtn" } else if physics && state.is_playing { "InspLayerPick::readonly" } else { "InspLayerPick" };
+    let lf = picker_field(tree, state, layer_id, None, &layer_str, matches!(state.open_menu, OpenMenu::LayerPick | OpenMenu::PhysicsLayers | OpenMenu::Physics3dLayers));
+    if physics_3d && state.is_playing { crate::inspector_components::physics_3d::make_readonly(tree, lf); }
+    if physics_3d && layer > 31 { tree.set_style(lf, UiStyle { border_color: pk::ERR, ..tree.get(lf).unwrap().style }); }
     tree.add_child(meta, tl);
     tree.add_child(meta, tf);
     tree.add_child(content, meta);

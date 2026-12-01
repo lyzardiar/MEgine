@@ -1,6 +1,5 @@
 //! Editor scene paths and the shared RON snapshot open/save workflow.
 
-use crate::scene_ops::reset_physics_worlds;
 use crate::state::EditorState;
 use me_app::App;
 use me_asset::{AssetMeta, ImporterKind};
@@ -27,13 +26,15 @@ impl EditorState {
             crate::lighting_2d_input::clear_selection(self);
         }
         if self.selected != entity && !self.inspector_locked {
-            if matches!(self.open_menu, crate::state::OpenMenu::PhysicsBodies | crate::state::OpenMenu::Skin3dPicker) || crate::inspector_camera_follow_2d::picker::is_open(self) { self.close_menus(); }
+            if matches!(self.open_menu, crate::state::OpenMenu::PhysicsBodies | crate::state::OpenMenu::Physics3dLayers | crate::state::OpenMenu::Skin3dPicker) || crate::inspector_camera_follow_2d::picker::is_open(self) { self.close_menus(); }
             self.insp_scroll = 0.0;
             self.canvas_controls.focus = None;
             self.script_ui.reveal.set(None);
             self.script_ui.focus_reveal.set(false);
             self.script_ui.reveal_scroll.set(None);
             self.script_ui.keyboard = None;
+            crate::inspector_components::physics_3d::cancel_field(self);
+            self.physics_3d_ui.keyboard_target = None;
             crate::physics_2d::cancel_draft(self);
             self.physics_ui.keyboard_target = None;
             if self.focused_input == crate::state::FocusedInput::InspectorCanvas {
@@ -86,7 +87,6 @@ impl EditorState {
             self.exit_play_mode(app);
         }
         self.warn_scene_replacement(app);
-        reset_physics_worlds(app);
         me_scene::format::try_restore_scene_snapshot(&mut app.world, &scene).map_err(|err| format!("Open {} failed: {err}", path.display()))?;
         self.reset_scene_editor_state(app);
         self.sync_skinning_3d(app, None);
@@ -101,6 +101,7 @@ impl EditorState {
         }
         app.tick_edit_only();
         crate::physics_2d::report_diagnostics(self, app);
+        crate::inspector_components::physics_3d::report_diagnostics(self, app);
         self.log("INFO", format!("Opened scene '{}'", self.rel_path(&path)));
         Ok(())
     }
