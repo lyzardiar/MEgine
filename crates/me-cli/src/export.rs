@@ -1,6 +1,6 @@
 //! M6 cross-platform export targets (`web-wasm` WebGPU shell + `android` Gradle/NDK scaffold).
 
-use crate::build_cmd::copy_asset_with_meta;
+use crate::build_cmd::{BuildError, copy_asset_with_meta, copy_scene_assets};
 use crate::cook::CookSummary;
 use crate::sprite_normals::SpritePayload;
 use serde::Serialize;
@@ -27,7 +27,7 @@ impl ExportTarget {
 }
 
 #[derive(Serialize)]
-struct WebFileHash {
+struct AssetFileHash {
     path: String,
     bytes: u64,
     blake3: String,
@@ -40,11 +40,18 @@ struct WebManifest {
     target: &'static str,
     graphics_api: &'static str,
     startup_scene: String,
-    files: Vec<WebFileHash>,
+    files: Vec<AssetFileHash>,
+}
+
+#[derive(Serialize)]
+struct AndroidAssetIndex {
+    schema_version: u32,
+    startup_scene: String,
+    files: Vec<AssetFileHash>,
 }
 
 /// Export a self-contained WebGPU/WebGL2 browser package with BLAKE3 integrity manifest.
-pub fn export_web_wasm(project_dir: &Path, out_dir: &Path) -> Result<(CookSummary, PathBuf), String> {
+pub fn export_web_wasm(project_dir: &Path, out_dir: &Path) -> Result<(CookSummary, PathBuf), BuildError> {
     let (summary, payload) = SpritePayload::cook(project_dir)?;
     std::fs::create_dir_all(out_dir).map_err(|e| e.to_string())?;
 
@@ -92,34 +99,37 @@ bootMEngineWeb();
 "#;
     std::fs::write(out_dir.join("mengine-web-host.js"), host_js).map_err(|e| e.to_string())?;
 
-    let mut files = Vec::new();
-    collect_hashes(out_dir, out_dir, &mut files)?;
-    files.sort_by(|a, b| a.path.cmp(&b.path));
-
+    let manifest_path = out_dir.join("mengine-web-manifest.json");
     let manifest = WebManifest {
         project: project_name,
         engine_version: "2.0.0-alpha.0".into(),
         target: "web-wasm",
         graphics_api: "webgpu-with-webgl2-fallback",
         startup_scene: payload.authored.startup.to_string_lossy().replace('\\', "/"),
-        files,
+        files: asset_hashes(out_dir, &manifest_path)?,
     };
-    let manifest_path = out_dir.join("mengine-web-manifest.json");
     let json = serde_json::to_string_pretty(&manifest).map_err(|e| e.to_string())?;
     std::fs::write(&manifest_path, json).map_err(|e| e.to_string())?;
     Ok((summary, manifest_path))
 }
 
 /// Export a clean Android NDK/Gradle project shell ready for `cargo-ndk` + Vulkan/GLES3 packaging.
-pub fn export_android(project_dir: &Path, out_dir: &Path) -> Result<(CookSummary, PathBuf), String> {
+pub fn export_android(project_dir: &Path, out_dir: &Path) -> Result<(CookSummary, PathBuf), BuildError> {
     let (summary, payload) = SpritePayload::cook(project_dir)?;
     let app_src = out_dir.join("app").join("src").join("main");
     let kotlin_dir = app_src.join("java").join("dev").join("mengine").join("player");
-    let assets_dir = app_src.join("assets");
+    let assets_dir = app_src.join("assets/mengine");
     std::fs::create_dir_all(&kotlin_dir).map_err(|e| e.to_string())?;
     std::fs::create_dir_all(&assets_dir).map_err(|e| e.to_string())?;
 
     stage_export_assets(project_dir, &assets_dir, &summary, &payload)?;
+    let index_path = assets_dir.join("asset-index.ron");
+    let index = AndroidAssetIndex {
+        schema_version: 1,
+        startup_scene: payload.authored.startup.to_string_lossy().replace('\\', "/"),
+        files: asset_hashes(&assets_dir, &index_path)?,
+    };
+    me_project::atomic_ron(&index_path, &index, true).map_err(|error| error.to_string())?;
 
     let project_name = project_dir
         .file_name()
@@ -176,12 +186,11 @@ class MainActivity : Activity(), SurfaceHolder.Callback {
     Ok((summary, manifest_path))
 }
 
-fn stage_export_assets(project: &Path, output: &Path, summary: &CookSummary, payload: &SpritePayload) -> Result<(), String> {
+fn stage_export_assets(project: &Path, output: &Path, summary: &CookSummary, payload: &SpritePayload) -> Result<(), BuildError> {
     let scene_dir = payload.authored.scene_dir.as_path();
-    for sub in [scene_dir, Path::new("scripts")] {
-        let source = project.join(sub);
-        if source.is_dir() { copy_dir(&source, &output.join(sub))?; }
-    }
+    copy_scene_assets(&project.join(scene_dir), &output.join(scene_dir))?;
+    let scripts = project.join("scripts");
+    if scripts.is_dir() { copy_dir(&scripts, &output.join("scripts"))?; }
     let startup = &payload.authored.startup;
     if !startup.starts_with(scene_dir) { copy_asset_with_meta(&project.join(startup), &output.join(startup))?; }
     payload.stage(project, output, summary)
@@ -201,12 +210,19 @@ fn copy_dir(src: &Path, dst: &Path) -> Result<(), String> {
     Ok(())
 }
 
-fn collect_hashes(root: &Path, dir: &Path, out: &mut Vec<WebFileHash>) -> Result<(), String> {
+fn asset_hashes(root: &Path, index: &Path) -> Result<Vec<AssetFileHash>, String> {
+    let mut files = Vec::new();
+    collect_hashes(root, root, index, &mut files)?;
+    files.sort_unstable_by(|a, b| a.path.cmp(&b.path));
+    Ok(files)
+}
+
+fn collect_hashes(root: &Path, dir: &Path, index: &Path, out: &mut Vec<AssetFileHash>) -> Result<(), String> {
     for entry in std::fs::read_dir(dir).map_err(|e| e.to_string())?.flatten() {
         let p = entry.path();
         if p.is_dir() {
-            collect_hashes(root, &p, out)?;
-        } else if p.is_file() {
+            collect_hashes(root, &p, index, out)?;
+        } else if p.is_file() && p != index {
             let rel = p
                 .strip_prefix(root)
                 .unwrap_or(&p)
@@ -214,7 +230,7 @@ fn collect_hashes(root: &Path, dir: &Path, out: &mut Vec<WebFileHash>) -> Result
                 .replace('\\', "/");
             let bytes = std::fs::read(&p).map_err(|e| e.to_string())?;
             let hash = blake3::hash(&bytes).to_hex().to_string();
-            out.push(WebFileHash {
+            out.push(AssetFileHash {
                 path: rel,
                 bytes: bytes.len() as u64,
                 blake3: hash,

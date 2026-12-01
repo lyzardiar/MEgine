@@ -114,6 +114,7 @@ fn main() {
         return;
     };
 
+    let mut exit_code = 1;
     let result: Result<(), String> = match cmd {
         "cook" => {
             let dir = args
@@ -158,10 +159,13 @@ fn main() {
             project.and_then(|p| {
                 let target = export::ExportTarget::parse(target_str)?;
                 let (s, manifest) = match target {
-                    export::ExportTarget::Windows => build_cmd::build_project(&p, &out_dir)?,
-                    export::ExportTarget::WebWasm => export::export_web_wasm(&p, &out_dir)?,
-                    export::ExportTarget::Android => export::export_android(&p, &out_dir)?,
-                };
+                    export::ExportTarget::Windows => build_cmd::build_project(&p, &out_dir),
+                    export::ExportTarget::WebWasm => export::export_web_wasm(&p, &out_dir),
+                    export::ExportTarget::Android => export::export_android(&p, &out_dir),
+                }.map_err(|error| {
+                    exit_code = error.exit_code;
+                    error.message
+                })?;
                 println!(
                     "Built {:?} package at {} ({} textures, {} meshes, manifest: {})",
                     target,
@@ -243,6 +247,6 @@ fn main() {
 
     if let Err(err) = result {
         eprintln!("me-cli error: {err}");
-        std::process::exit(1);
+        std::process::exit(exit_code);
     }
 }

@@ -14,6 +14,22 @@ use serde::Serialize;
 use std::collections::{BTreeSet, HashSet};
 use std::path::{Path, PathBuf};
 
+#[derive(Debug)]
+pub(crate) struct BuildError {
+    pub(crate) message: String,
+    pub(crate) exit_code: i32,
+}
+
+impl BuildError {
+    pub(crate) fn animation(message: String) -> Self {
+        Self { message, exit_code: 3 }
+    }
+}
+
+impl From<String> for BuildError {
+    fn from(message: String) -> Self { Self { message, exit_code: 1 } }
+}
+
 #[derive(Serialize)]
 struct BuildManifest {
     project_name: String,
@@ -23,6 +39,8 @@ struct BuildManifest {
     textures_cooked: usize,
     meshes_cooked: usize,
     total_triangles: u64,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    animation_assets: Vec<String>,
 }
 
 pub(crate) fn basic_scene(app: &mut App, name: String) -> me_scene::SceneAsset {
@@ -106,7 +124,7 @@ globalThis.onBatchUpdate = function(dt, count, inBuf, cmdBuf) {
 }
 
 /// Cook a project and assemble a standalone runnable Player directory.
-pub fn build_project(project_dir: &Path, out_dir: &Path) -> Result<(CookSummary, PathBuf), String> {
+pub fn build_project(project_dir: &Path, out_dir: &Path) -> Result<(CookSummary, PathBuf), BuildError> {
     let (summary, payload) = SpritePayload::cook(project_dir)?;
     std::fs::create_dir_all(out_dir).map_err(|e| e.to_string())?;
 
@@ -116,11 +134,10 @@ pub fn build_project(project_dir: &Path, out_dir: &Path) -> Result<(CookSummary,
         copy_dir_recursive(&cache_src, &out_dir.join("Library").join("Cache"), atlas_cache.parent())?;
     }
     let scene_dir = payload.authored.scene_dir.as_path();
-    for sub in [scene_dir, Path::new("scripts")] {
-        let src = project_dir.join(sub);
-        if src.exists() {
-            copy_dir_recursive(&src, &out_dir.join(sub), None)?;
-        }
+    copy_scene_assets(&project_dir.join(scene_dir), &out_dir.join(scene_dir))?;
+    let scripts = project_dir.join("scripts");
+    if scripts.is_dir() {
+        copy_dir_recursive(&scripts, &out_dir.join("scripts"), None)?;
     }
 
     let script_root = project_dir.canonicalize().map_err(|error| error.to_string())?;
@@ -188,12 +205,30 @@ pub fn build_project(project_dir: &Path, out_dir: &Path) -> Result<(CookSummary,
         textures_cooked: summary.textures_cooked,
         meshes_cooked: summary.meshes_cooked,
         total_triangles: summary.total_triangles,
+        animation_assets: payload.authored.animation_payload_files(),
     };
     let manifest_path = out_dir.join("build-manifest.ron");
     let ron_str = ron::ser::to_string_pretty(&manifest, ron::ser::PrettyConfig::default())
         .map_err(|e| e.to_string())?;
     std::fs::write(&manifest_path, ron_str).map_err(|e| e.to_string())?;
     Ok((summary, manifest_path))
+}
+
+pub(crate) fn copy_scene_assets(source: &Path, output: &Path) -> Result<(), String> {
+    if !source.is_dir() { return Ok(()); }
+    for entry in std::fs::read_dir(source).map_err(|error| error.to_string())? {
+        let entry = entry.map_err(|error| error.to_string())?;
+        if !me_project::asset_entry_visible(&entry) { continue; }
+        let kind = entry.file_type().map_err(|error| error.to_string())?;
+        let path = entry.path();
+        let target = output.join(entry.file_name());
+        if kind.is_dir() {
+            copy_scene_assets(&path, &target)?;
+        } else if kind.is_file() && [".mscene", ".mscene.bin", ".mscene.ron"].iter().any(|suffix| is_scene_file(&path, suffix)) {
+            copy_asset_with_meta(&path, &target)?;
+        }
+    }
+    Ok(())
 }
 
 fn copy_dir_recursive(src: &Path, dst: &Path, exclude: Option<&Path>) -> Result<(), String> {
