@@ -289,6 +289,24 @@ impl LiveGpuProfiler {
     pub fn begin_frame<'a>(&'a mut self, gpu: &GpuDevice, host_frame: u64, device_generation: u64,
         target: TargetViewport, disposition: GpuFrameDisposition,
     ) -> Option<LiveGpuTimingSink<'a>> {
+        let capture = self.reserve_frame(gpu, host_frame, device_generation, target, disposition)?;
+        Some(LiveGpuTimingSink::new(self, capture))
+    }
+
+    /// Defer a Player draw reservation until render preparation reaches the first
+    /// Pass or graph report. No poll or QuerySet reservation precedes that work.
+    pub fn begin_prepared_draw<'a>(&'a mut self, gpu: &'a GpuDevice, host_frame: u64, device_generation: u64,
+        target: TargetViewport,
+    ) -> Option<LiveGpuTimingSink<'a>> {
+        if !self.session.recording || gpu.caps.timestamp_query_disabled_by_config || !gpu.caps.supports_timestamp_query {
+            return self.begin_frame(gpu, host_frame, device_generation, target, GpuFrameDisposition::Draw);
+        }
+        Some(LiveGpuTimingSink::deferred(self, gpu, host_frame, device_generation, target))
+    }
+
+    fn reserve_frame(&mut self, gpu: &GpuDevice, host_frame: u64, device_generation: u64,
+        target: TargetViewport, disposition: GpuFrameDisposition,
+    ) -> Option<sink::Capture> {
         self.set_target(target);
         self.tick(gpu, host_frame, device_generation);
         let started = self.overhead_started();
@@ -313,6 +331,6 @@ impl LiveGpuProfiler {
         let reservation = self.session.reserve(host_frame, device_generation, timestamp_period_ns);
         self.add_overhead(started);
         let (slot, reservation) = reservation?;
-        Some(LiveGpuTimingSink::new(self, slot, reservation, supports_compute_timestamps))
+        Some(sink::Capture { slot, request: reservation, compute: supports_compute_timestamps })
     }
 }

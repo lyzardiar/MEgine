@@ -7,7 +7,7 @@ use crate::{args::Options, begin_player_session, canvas::PlayerCanvas, load_app,
 use benchmark::{Samples, Traffic};
 use me_app::App;
 use me_gpu::{GpuDevice, GpuDeviceConfig, OffscreenCaptureTarget};
-use me_render::{FrameTarget, gpu_profiler::{GpuFrameDisposition, LiveGpuProfiler, LiveGpuTimingMode, TargetViewport}};
+use me_render::{FrameTarget, gpu_profiler::{LiveGpuProfiler, LiveGpuTimingMode, TargetViewport}};
 use serde_json::json;
 use std::{collections::VecDeque, path::Path, sync::Arc, time::{Duration, Instant}};
 
@@ -91,7 +91,7 @@ impl Run {
         self.frame_no += 1;
         let submit = Instant::now();
         let target = FrameTarget { color: &self.target.view, depth: None, size: self.canvas.target_size(), format: self.target.format };
-        match self.profiler.begin_frame(&self.gpu, self.frame_no, GENERATION, TargetViewport::Player, GpuFrameDisposition::Draw) {
+        match self.profiler.begin_prepared_draw(&self.gpu, self.frame_no, GENERATION, TargetViewport::Player) {
             Some(mut sink) => {
                 self.presentation.render_profiled(&mut self.app, &self.gpu, target, &mut sink)?;
                 sink.finish(&self.gpu);
