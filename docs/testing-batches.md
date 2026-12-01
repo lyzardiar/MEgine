@@ -4507,3 +4507,24 @@ $proof = 'tmp/docs-artifacts/testing-batches/render-graph-inspection/task_292a2b
 & $editor --nographics --verify-frame-debugger "$proof/editor-hw"
 & $editor --nographics --verify-frame-debugger "$proof/editor-no-ts" --no-gpu-timestamps
 ```
+
+### Frame Debugger 混合场景 Release Editor 定向复验（task_3e650705）
+
+**RGI-04 两组混合 GameView 全帧通过。** 首轮 `576b1f7` 的混合 Editor 分支通过提交和定位断言，缺独立的常规／重放帧对。返工从干净隔离树 `594b0a8ccf281a7bfa550e09b3ab6e7a082e30b1` 固定 Editor，Git 树 `dce2ebaa572f652d584f984dd634d568482a3ffb`。Rust／Cargo 1.100.1、`x86_64-pc-windows-msvc`、Release ThinLTO／16 codegen units，共享主仓 `target/`。构建前后无暂存、未暂存或未跟踪源码变更。构建和冻结程序 `--engine-info` 均退出 `0`。[构建输入](../tmp/docs-artifacts/testing-batches/render-graph-inspection/task_3e650705/retest-594b0a8/source-inputs.json) · [候选清单](../tmp/docs-artifacts/testing-batches/render-graph-inspection/task_3e650705/retest-594b0a8/candidate.json)
+
+- 新 Editor 为 `target/render-graph-release-594b0a8/bin/me-editor.exe`，SHA-256 `bcaaa3df82b35d30e1c6956a5450e9e5e8c2d5614310b58d25aeebfee7fbe5ea`。
+- 复用 Player 为 `target/render-graph-release-576b1f7/bin/me-player.exe`，SHA-256 `be560f3cc13ecb29175301a5d0187616ff0a7fc4a10e5fd7b257fdcbbe866c19`。差异仅有 `crates/me-editor/src/headless_frame_debugger/graph_checks.rs` 与台账。Rust／Cargo、目标、Cargo 清单、锁文件及编译配置匹配，原双端程序和 18 份原生 RON 文件均已复算指纹。沿用原 SG-01～06、RGI-01～08、跨包和同配置 RON 往返，以及 16 组零差异对照。原 RON 配对失败与修正记录分别保留退出 `101` 和 `0`。[复用依据](../tmp/docs-artifacts/testing-batches/render-graph-inspection/task_3e650705/retest-594b0a8/reuse.json) · [原捕获回执](../tmp/docs-artifacts/testing-batches/render-graph-inspection/task_3e650705/capture/receipt.json) · [同配置 RON 回执](../tmp/docs-artifacts/testing-batches/render-graph-inspection/task_3e650705/compat/typed-reports-r2.log)
+
+工作目录为 `tmp/qa-rgi-3e650705`（`594b0a8` 的隔离检出）。实际构建与定向驱动如下，尖括号处为主仓绝对路径。驱动调用该 Editor 的现有 `--nographics --verify-frame-debugger <out>` 入口，第二档追加 `--no-gpu-timestamps`，只对混合场景的两组新增全帧取证。驱动及两次 Editor 进程均退出 `0`。[实际命令](../tmp/docs-artifacts/testing-batches/render-graph-inspection/task_3e650705/retest-594b0a8/retest-command.json) · [运行驱动](../tmp/docs-artifacts/testing-batches/render-graph-inspection/task_3e650705/retest-594b0a8/run-mixed.py) · [构建日志](../tmp/docs-artifacts/testing-batches/render-graph-inspection/task_3e650705/retest-594b0a8/release-build.log)
+
+```powershell
+cargo build --locked --release -p me-editor --message-format=short -v
+crew-build -- python -B <证据目录>/run-mixed.py <证据目录>
+```
+
+| 计时档 | RGBA8 常规／末步 | 最大通道差 | 变化像素 | Editor 退出码 | Pixel／RON 证据 |
+| --- | --- | ---: | ---: | ---: | --- |
+| 硬件计时，实测启用 | 1280×720／193 | 0 | 0 | 0 | [常规](../tmp/docs-artifacts/testing-batches/render-graph-inspection/task_3e650705/retest-594b0a8/hardware/rgi-mixed-live.png) · [末步](../tmp/docs-artifacts/testing-batches/render-graph-inspection/task_3e650705/retest-594b0a8/hardware/rgi-mixed-last.png) · [RON](../tmp/docs-artifacts/testing-batches/render-graph-inspection/task_3e650705/retest-594b0a8/hardware/rgi-mixed.ron) |
+| 禁用计时，实测关闭 | 1280×720／193 | 0 | 0 | 0 | [常规](../tmp/docs-artifacts/testing-batches/render-graph-inspection/task_3e650705/retest-594b0a8/timestamps-disabled/rgi-mixed-live.png) · [末步](../tmp/docs-artifacts/testing-batches/render-graph-inspection/task_3e650705/retest-594b0a8/timestamps-disabled/rgi-mixed-last.png) · [RON](../tmp/docs-artifacts/testing-batches/render-graph-inspection/task_3e650705/retest-594b0a8/timestamps-disabled/rgi-mixed.ron) |
+
+RX 6800 XT／Vulkan 下，两档均确认精灵改变 19,598 个像素，并保留 902,001 个非背景 3D 像素。Editor 内部断言与独立解码的全帧结果一致，四个 RGBA 缓冲 SHA-256 均为 `e31d8c3c83601293ccadf90f0d79a8154e05d5d86966952237cf3968f2fac49e`。本轮定向 2 通过、0 失败、0 未执行，DX12／WARP 未执行。新 Editor 和本次证据交 `task_6b925492` 原生走查。[逐命令及逐帧回执](../tmp/docs-artifacts/testing-batches/render-graph-inspection/task_3e650705/retest-594b0a8/receipt.json)
