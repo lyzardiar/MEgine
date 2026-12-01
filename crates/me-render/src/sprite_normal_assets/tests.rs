@@ -170,6 +170,25 @@ fn sprite_normal_samples_all_residency_combinations() {
 }
 
 #[test]
+fn sprite_normal_albedo_state_is_independent_of_flipbook_resolution() {
+    let fixture = Fixture::new();
+    let (mut renderer, _) = renderer();
+    let mut assets = SpriteAssets::open(&fixture.path).unwrap();
+    let reference = fixture.reference(0);
+    let key = fixture.key(0);
+
+    assets.resolve_flipbook_sample(&mut renderer, &reference).unwrap();
+    assert!(assets.resolve_normal(&mut renderer, key).is_none());
+
+    assets.resolve(&mut renderer, &reference).unwrap();
+    assert!(assets.resolve_normal(&mut renderer, key).is_some());
+    let bad_slot = SpriteReference { path: FILLER.into(), ..reference };
+    let error = assets.resolve_flipbook_sample(&mut renderer, &bad_slot).unwrap_err();
+    assert!(error.contains("identity conflict"));
+    assert!(assets.resolve_normal(&mut renderer, key).is_some());
+}
+
+#[test]
 fn sprite_normal_path_binding_falls_back_when_derived_crop_differs() {
     let fixture = Fixture::new();
     let path = "assets/Albedo/path-only.png";

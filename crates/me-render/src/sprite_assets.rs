@@ -218,13 +218,13 @@ impl SpriteAssets {
         let (key, region, source) = match self.source_region(reference, reject_conflict) {
             Ok(resolved) => resolved,
             Err(error) => {
-                if let Some(guid) = reference.guid.or_else(|| self.index.resolve(None, &reference.path).ok().map(|source| source.meta.guid)) {
+                if !reject_conflict && let Some(guid) = reference.guid.or_else(|| self.index.resolve(None, &reference.path).ok().map(|source| source.meta.guid)) {
                     self.normals.record_albedo(SpriteKey { guid, slice_id: reference.slice_id }, false);
                 }
                 return Err(error);
             }
         };
-        let paired = !source.meta.sprite.is_normal_unpaired();
+        let paired = !reject_conflict && !source.meta.sprite.is_normal_unpaired();
         let relative = &source.relative;
         if !reference.path.is_empty() && *relative != reference.path.replace('\\', "/") {
             let message = format!("Sprite {key:?} moved from {} to {relative}", reference.path);
