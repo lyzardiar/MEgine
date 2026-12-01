@@ -1,6 +1,6 @@
 //! Construct scene entities and resolve bindings after all handles are allocated.
 
-use super::{EntityRecord, JointComponents, SceneActive, SceneFormatError, SceneLayer, SceneName, SceneStatic, SceneTag, camera_follow, canvas_bindings, particle_record_error, tilemap};
+use super::{EntityRecord, JointComponents, SceneActive, SceneFormatError, SceneLayer, SceneName, SceneStatic, SceneTag, camera_follow, canvas_bindings, font, particle_record_error, tilemap};
 use super::upgrade::next_legacy_index;
 use crate::{RuntimeAnimationTarget2D, UiButton};
 use crate::record_keys::{SceneRecordId, record_id};
@@ -176,7 +176,7 @@ pub(crate) fn spawn_record(world: &mut World, rec: &EntityRecord, sibling_index:
     if let Some(canvas) = rec.ui_canvas { cmd.insert(canvas.into_components()); }
     if let Some(scaler) = rec.canvas_scaler { cmd.insert(scaler); }
     if let Some(image) = &rec.ui_image { cmd.insert(image.clone().normalized()); }
-    if let Some(text) = &rec.ui_text { cmd.insert(text.clone()); }
+    if let Some(text) = &rec.ui_text { cmd.insert(font::normalize_ui_text_fonts(text.clone())); }
     if let Some(button) = &rec.ui_button { cmd.insert(button.clone()); }
     if let Some(body) = rec.rigid_body_2d { cmd.insert(body); }
     if let Some(collider) = rec.collider_2d { cmd.insert(collider); }
