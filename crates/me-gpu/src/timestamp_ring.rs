@@ -96,31 +96,25 @@ impl GpuTimestampRing {
             end_of_pass_write_index: writes.end_of_pass_write_index }
     }
 
-    /// Resolve one cumulative range per submission. All ranges in a frame are disjoint.
-    pub fn resolve(&self, encoder: &mut wgpu::CommandEncoder, slot: usize, start: u32, end: u32) {
+    /// Resolve and copy the newly recorded range in the measured submission itself.
+    pub fn resolve_and_copy(&self, encoder: &mut wgpu::CommandEncoder, slot: usize, start: u32, end: u32) {
         debug_assert!(start < end && end <= MAX_TIMESTAMP_PASSES);
+        let offset = u64::from(start) * RESOLVE_ALIGNMENT;
         encoder.resolve_query_set(&self.slots[slot].queries, start * QUERIES_PER_PASS..end * QUERIES_PER_PASS,
-            &self.resolve, u64::from(start) * RESOLVE_ALIGNMENT);
+            &self.resolve, offset);
+        encoder.copy_buffer_to_buffer(&self.resolve, offset, &self.slots[slot].readback,
+            u64::from(start) * BYTES_PER_PASS, u64::from(end - start) * BYTES_PER_PASS);
     }
 
     /// Called after the last measured submission and before any later measured frame.
-    pub fn request_readback(&mut self, gpu: &GpuDevice, index: usize, reservation: u64, resolved_ends: &[u8]) {
+    pub fn request_readback(&mut self, index: usize, reservation: u64, pass_count: u32) {
+        debug_assert!(pass_count > 0 && pass_count <= MAX_TIMESTAMP_PASSES);
         let slot = &mut self.slots[index];
         debug_assert_eq!(slot.bytes, 0);
-        let mut encoder = gpu.device.create_command_encoder(&wgpu::CommandEncoderDescriptor { label: Some("me-live-profiler-copy") });
-        let mut start = 0;
-        for &end in resolved_ends {
-            let end = u64::from(end);
-            encoder.copy_buffer_to_buffer(&self.resolve, start * RESOLVE_ALIGNMENT, &slot.readback,
-                start * BYTES_PER_PASS, (end - start) * BYTES_PER_PASS);
-            start = end;
-        }
-        debug_assert!(start != 0);
-        slot.bytes = start * BYTES_PER_PASS;
+        slot.bytes = u64::from(pass_count) * BYTES_PER_PASS;
         let pending = (reservation << 2) | PENDING;
         slot.state.store(pending, Ordering::Release);
         let state = Arc::clone(&slot.state);
-        gpu.queue.submit(Some(encoder.finish()));
         slot.readback.slice(..slot.bytes).map_async(wgpu::MapMode::Read, move |result| {
             publish(&state, pending, if result.is_ok() { MAPPED } else { FAILED });
         });

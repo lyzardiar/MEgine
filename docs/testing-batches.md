@@ -4531,3 +4531,12 @@ $lighting = 'assets/lighting-2d-mvp/scenes/Main.mscene.ron'
 & $player --project . --scene $lighting --frames 24 --gpu-profile-report "$proof/player.json"
 & $player --project . --scene $lighting --frames 24 --gpu-profile-report "$proof/player-disabled.json" --no-gpu-timestamps
 ```
+
+## GP-07 稳态回读槽耗尽（`task_a098d809`）
+
+- 基于 `a20f225`。`task_35205c5e` 冻结 Player 的两次 1280×720 原负载测量，每工况均为 1500 帧，C 工况分别有 23、5 帧因槽耗尽而丢样。CPU 和稳态缓冲创建门槛在两轮均通过。
+- `crates/me-gpu/src/timestamp_ring.rs` 与 `crates/me-render/src/gpu_profiler/sink.rs` 原先在最后一个渲染提交后额外提交拷贝，回读槽要等该提交才可进入完成态。每段 timestamp resolve 和对应的紧凑 copy 现同属原渲染提交。最后一段提交后发起一次 map，回读保留四槽、原 reservation 标签及每宿主帧至多一次非阻塞轮询。Frame Debugger 用其原冻结路径。
+- 保持原 Lighting 2D 场景、1280×720、60 帧预热和 5 轮 A→B→C→C→B→A，每段 150 帧。标准 Debug 跑满三工况，C 工况执行 1500 次 map 和轮询，槽耗尽、等待、稳态 Buffer／QuerySet 创建均为 0。基准退出 1，直接 P50／P95 为 90.8／143.1 µs，整帧中位增量为 122.6 µs。后续复测仅对 Debug 的 wgpu 依赖启用编译优化。
+- `cargo run --locked --offline -q -p me-player --bin me-player --config profile.dev.package.wgpu-core.opt-level=2 --config profile.dev.package.wgpu-hal.opt-level=2 -- --project . --scene assets/lighting-2d-mvp/scenes/Main.mscene.ron --width 1280 --height 720 --gpu-profile-report <out> --benchmark-overhead` 退出 0。每工况仍为 1500 帧，全部门槛通过。直接 P50／P95 为 47.9／75.2 µs，B−A 中位差 1.7 µs，C−B 整帧中位增量 21.7 µs。C 工况槽耗尽、等待、稳态 Buffer／QuerySet 创建均为 0，完成 1500 次 map 和轮询。优化由测试命令限定。
+- `cargo test --locked --offline -q -p me-gpu --lib timestamp -- --test-threads=1` 与 `cargo test --locked --offline -q -p me-render --lib gpu_profiler -- --test-threads=1` 分别 3、8 项通过，均退出 0。覆盖 GP-UT-04 四槽强制耗尽与恢复，以及在同帧多次提交中保持精确时间戳归属。架构检查和差异检查退出 0。[两轮命令、退出码与指纹](../tmp/docs-artifacts/testing-batches/gpu-profiler-live/task_a098d809/receipt.json)
+- 修正交 `task_35205c5e` 接续同源冻结 Release GP-07。

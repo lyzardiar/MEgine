@@ -10,15 +10,14 @@ pub struct LiveGpuTimingSink<'a> {
     compute: bool,
     submit_label: &'static str,
     timed: u32,
-    resolved: [u8; MAX_TIMESTAMP_PASSES as usize],
-    resolves: usize,
+    resolved: u32,
     finished: bool,
 }
 
 impl<'a> LiveGpuTimingSink<'a> {
     pub(super) fn new(profiler: &'a mut LiveGpuProfiler, slot: usize, request: Reservation, compute: bool) -> Self {
         Self { profiler, slot, request, compute, submit_label: "", timed: 0,
-            resolved: [0; MAX_TIMESTAMP_PASSES as usize], resolves: 0, finished: false }
+            resolved: 0, finished: false }
     }
 
     fn frame(&mut self) -> &mut ProfilerFrameSample {
@@ -44,14 +43,13 @@ impl<'a> LiveGpuTimingSink<'a> {
     }
 
     /// Finalize only after the last measured command buffer has been submitted.
-    pub fn finish(mut self, gpu: &GpuDevice) {
+    pub fn finish(mut self, _gpu: &GpuDevice) {
         let started = self.profiler.overhead_started();
         self.finished = true;
         if self.timed == 0 {
             self.profiler.session.settle(self.slot, Ok(&[]));
-        } else if self.resolves != 0 && u32::from(self.resolved[self.resolves - 1]) == self.timed {
-            self.profiler.ring.as_mut().unwrap().request_readback(gpu, self.slot, self.request.id, &self.resolved[..self.resolves]);
-            self.profiler.session.counters.io.copies_encoded += self.resolves as u64;
+        } else if self.resolved == self.timed {
+            self.profiler.ring.as_mut().unwrap().request_readback(self.slot, self.request.id, self.resolved);
             self.profiler.session.counters.io.maps_requested += 1;
         } else {
             self.profiler.session.settle(self.slot, Err(()));
@@ -85,12 +83,11 @@ impl FrameDebug3d for LiveGpuTimingSink<'_> {
     fn end_pass(&mut self, _: &GpuDevice, _: &mut wgpu::CommandEncoder, _: &DebugPass<'_>) {}
     fn end_submit(&mut self, encoder: &mut wgpu::CommandEncoder) {
         let started = self.profiler.overhead_started();
-        let start = self.resolves.checked_sub(1).map_or(0, |index| u32::from(self.resolved[index]));
-        if self.timed > start {
-            self.profiler.ring.as_ref().unwrap().resolve(encoder, self.slot, start, self.timed);
-            self.resolved[self.resolves] = self.timed as u8;
-            self.resolves += 1;
+        if self.timed > self.resolved {
+            self.profiler.ring.as_ref().unwrap().resolve_and_copy(encoder, self.slot, self.resolved, self.timed);
+            self.resolved = self.timed;
             self.profiler.session.counters.io.resolves_encoded += 1;
+            self.profiler.session.counters.io.copies_encoded += 1;
         }
         self.profiler.add_overhead(started);
     }
