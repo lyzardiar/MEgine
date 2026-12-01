@@ -141,7 +141,7 @@ fn camera_follow_frozen_v23_keeps_particle_flipbook() {
     assert_eq!(particles.flipbook.wrap, FlipbookWrap2D::Clamp);
     let output = artifact("migrated-v23.mscene.bin");
     save_scene_bin(&output, &migrated).unwrap();
-    assert!(std::fs::read(&output).unwrap().starts_with(b"MSCENE24"));
+    assert!(std::fs::read(&output).unwrap().starts_with(b"MSCENE25"));
     assert_eq!(load_scene_bin(&output).unwrap(), migrated);
     std::fs::remove_file(output).unwrap();
 }

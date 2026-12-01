@@ -202,6 +202,7 @@ impl From<EntityV14> for EntityRecord {
             sprite_skin_2d: None,
             camera_follow_2d: None,
             snapshot_record_id: None,
+            prefab_link: None,
         }
     }
 }

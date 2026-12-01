@@ -6,11 +6,11 @@ use crate::state::{AssetFavorite, AssetTypeFilter, DiskAssetEntry, EditorState, 
 use me_agent::ContextAttachment;
 use me_anim::{AnimatorController, TimelinePlayer};
 use me_app::App;
-use me_asset::{AssetMeta, ImporterKind, SpriteKey, SpriteMode, SpriteSlice};
+use me_asset::{AssetMeta, ImporterKind, PrefabAssetIndex, SpriteKey, SpriteMode, SpriteSlice};
 use me_base::{AssetGuid, Vec3};
 use me_ecs::Entity;
 use me_render::{MeshRenderer, SceneRenderer};
-use me_scene::{format::instantiate_prefab_with_map, PrefabAsset, SceneName};
+use me_scene::{PrefabAsset, PrefabInstanceNode, PrefabSourceRef, SceneName, instantiate_linked_prefab};
 use std::path::{Path, PathBuf};
 
 pub(crate) struct ProjectSpriteSource {
@@ -398,7 +398,7 @@ impl EditorState {
             "scene" => ("NewScene", "mscene.ron", "(\n    schema_version: 2,\n    name: \"NewScene\",\n    entities: [],\n)\n"),
             "material" => ("NewMaterial", "mat.ron", "(\n    base_color: (0.85, 0.85, 0.88, 1.0),\n    metallic: 0.1,\n    roughness: 0.45,\n    shading_model: 0,\n)\n"),
             "shader" => ("CustomSurface", "wgsl", "// MEngine Surface WGSL Template\n@fragment\nfn fs_custom(@location(2) uv: vec2<f32>) -> @location(0) vec4<f32> {\n    return vec4<f32>(uv.x, uv.y, 0.6, 1.0);\n}\n"),
-            "prefab" => ("NewPrefab", "prefab.ron", "(\n    schema_version: 2,\n    name: \"NewPrefab\",\n    entities: [],\n)\n"),
+            "prefab" => ("NewPrefab", "prefab.ron", ""),
             "physmat" => ("NewPhysicsMaterial", "physmat.ron", "(\n    dynamic_friction: 0.6,\n    static_friction: 0.6,\n    bounciness: 0.1,\n)\n"),
             "timeline" => ("NewTimeline", "timeline.ron", "(\n    duration: 4.0,\n    looping: true,\n    translation_keys: [],\n    rotation_keys: [],\n    scale_keys: [],\n    curve_mode: Smooth,\n)\n"),
             _ => return,
@@ -407,8 +407,21 @@ impl EditorState {
         loop {
             let fname = if idx == 1 { format!("{stem}.{ext}") } else { format!("{stem}_{idx}.{ext}") };
             let candidate = base.join(&fname);
-            if !candidate.exists() {
-                match std::fs::write(&candidate, content) {
+            if !candidate.exists() && (kind != "prefab" || !AssetMeta::sidecar_path(&candidate).exists()) {
+                let result = if kind == "prefab" {
+                    let prefab_name = fname.trim_end_matches(".prefab.ron");
+                    let version = me_scene::SCENE_SCHEMA_VERSION;
+                    let content = format!(r#"(
+    schema_version: {version}, name: "{prefab_name}",
+    entities: [(stable_id: 1, name: "{prefab_name}", tag: "",
+        translation: (0.0, 0.0, 0.0), rotation: (0.0, 0.0, 0.0, 1.0), scale: (1.0, 1.0, 1.0))],
+)"#);
+                    me_asset::create_prefab_asset(&self.project_root, &self.rel_path(&candidate), content.as_bytes())
+                        .map(|_| ()).map_err(|err| err.to_string())
+                } else {
+                    std::fs::write(&candidate, content).map_err(|err| err.to_string())
+                };
+                match result {
                     Ok(()) => {
                         self.refresh_assets();
                         self.selected_asset = Some(candidate);
@@ -478,6 +491,8 @@ impl EditorState {
         } else {
             return;
         };
+        let key = if is_normal { "mesh.normal_tex" } else { "mesh.albedo_tex" };
+        if crate::prefab_input::edit(self, app, e, key, &layer_id) { return; }
         if let Some(mut mr) = app.world.get_mut::<MeshRenderer>(e) {
             if is_normal {
                 mr.normal_tex = layer_id;
@@ -511,19 +526,7 @@ impl EditorState {
         if ext == "mscene" || crate::scene_document::is_scene_document(path) {
             self.load_mscene_path_into_viewport(path, app, renderer);
         } else if name.ends_with(".prefab.ron") {
-            match std::fs::read_to_string(path).ok().and_then(|s| ron::from_str::<PrefabAsset>(&s).ok()) {
-                Some(prefab) => {
-                    let spawned = instantiate_prefab_with_map(&mut app.world, &prefab, Vec3::new(0.6, 0.0, 0.4), &[]);
-                    self.particle_inspector.prefab.register(path, &prefab, &spawned);
-                    self.scene_dirty = true;
-                    app.tick_edit_only();
-                    if let Some(root) = prefab.entities.iter().find_map(|record| (record.parent_id.is_none()).then(|| spawned.get(&record.stable_id).copied()).flatten()) {
-                        self.select_entity(Some(root), app);
-                    }
-                    self.log("INFO", format!("Instantiated Prefab '{}' ({} entities)", prefab.name, spawned.len()));
-                }
-                None => self.log("ERR", format!("Invalid Prefab RON '{name}'")),
-            }
+            if let Err(error) = self.open_prefab_asset(path, app) { self.log("ERR", format!("Instantiate Prefab '{name}' failed: {error}")); }
         } else if ext == "mmat" {
             #[derive(serde::Deserialize, Default)]
             struct JsonMmat {
@@ -540,7 +543,7 @@ impl EditorState {
             }
             if let Some(m) = std::fs::read_to_string(path).ok().and_then(|s| serde_json::from_str::<JsonMmat>(&s).ok()) {
                 if let Some(e) = self.inspected_entity()
-                    && let Some(mut mr) = app.world.get_mut::<MeshRenderer>(e)
+                    && let Some(mut mr) = app.world.get::<MeshRenderer>(e).copied()
                 {
                     if m.base_color[3] > 0.0 {
                         mr.base_color = m.base_color;
@@ -549,6 +552,8 @@ impl EditorState {
                     mr.roughness = m.roughness.clamp(0.04, 1.0);
                     let es = if m.emissive_strength > 0.0 { m.emissive_strength } else { 1.0 };
                     mr.emissive = [m.emissive[0] * es, m.emissive[1] * es, m.emissive[2] * es];
+                    if crate::prefab_input::edit(self, app, e, "mesh", &me_scene::format::SerializedMeshRenderer::from(&mr)) { return; }
+                    app.world.entity_mut(e).insert(mr);
                     self.scene_dirty = true;
                     app.tick_edit_only();
                     self.log("INFO", format!("Applied PBR material '{name}' to selected MeshRenderer"));
@@ -563,7 +568,7 @@ impl EditorState {
             match std::fs::read_to_string(path).ok().and_then(|s| ron::from_str::<MaterialRonAsset>(&s).ok()) {
                 Some(mat) => {
                     if let Some(e) = self.inspected_entity()
-                        && let Some(mut mr) = app.world.get_mut::<MeshRenderer>(e)
+                        && let Some(mut mr) = app.world.get::<MeshRenderer>(e).copied()
                     {
                         mr.base_color = mat.base_color;
                         mr.metallic = mat.metallic;
@@ -572,6 +577,8 @@ impl EditorState {
                         mr.shading_model = mat.shading_model;
                         mr.uv_tiling = mat.uv_tiling;
                         mr.uv_offset = mat.uv_offset;
+                        if crate::prefab_input::edit(self, app, e, "mesh", &me_scene::format::SerializedMeshRenderer::from(&mr)) { return; }
+                        app.world.entity_mut(e).insert(mr);
                         self.scene_dirty = true;
                         app.tick_edit_only();
                         self.log("INFO", format!("Applied material '{name}' to selected MeshRenderer"));
@@ -660,5 +667,20 @@ impl EditorState {
             self.open_dock_panel("inspector", "Inspector", &["lighting"]);
             self.log("INFO", format!("Opened '{name}' in Inspector"));
         }
+    }
+
+    fn open_prefab_asset(&mut self, path: &Path, app: &mut App) -> Result<(), String> {
+        let index = PrefabAssetIndex::scan(&self.project_root).map_err(|error| error.to_string())?;
+        let source = index.resolve(None, &self.rel_path(path)).map_err(|error| error.to_string())?.source;
+        let text = std::fs::read_to_string(&source.path).map_err(|error| error.to_string())?;
+        let prefab = ron::from_str::<PrefabAsset>(text.trim_start_matches('\u{feff}')).map_err(|error| error.to_string())?;
+        let spawned = instantiate_linked_prefab(&mut app.world, &prefab, PrefabSourceRef::from(source), Vec3::new(0.6, 0.0, 0.4)).map_err(|error| error.to_string())?;
+        let by_source = spawned.iter().map(|&entity| (app.world.get::<PrefabInstanceNode>(entity).unwrap().source_entity_id, entity)).collect();
+        self.particle_inspector.prefab.register(&source.path, &prefab, &by_source);
+        self.scene_dirty = true;
+        self.sync_after_scene_edit(app);
+        self.select_entity(spawned.first().copied(), app);
+        self.log("INFO", format!("Instantiated Prefab '{}' ({} entities)", prefab.name, spawned.len()));
+        Ok(())
     }
 }

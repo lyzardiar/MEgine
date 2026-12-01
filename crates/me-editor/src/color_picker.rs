@@ -79,6 +79,7 @@ pub fn apply_color(app: &mut App, state: &mut EditorState, rgba: [f32; 4]) {
         Some(ColorTarget::ScriptField { .. }) => { crate::inspector_panel::script_actions::apply_color(state, app, rgba); return; }
         Some(ColorTarget::Timeline2dRgb) => { crate::timeline_2d_actions::set_key_color(state, rgba); return; }
         Some(ColorTarget::SunColor) => {
+            if let Some(sun) = find_sun_entity(app) && crate::prefab_input::edit(state, app, sun, "dir_light.color", &[rgba[0], rgba[1], rgba[2]]) { return; }
             if let Some(sun) = find_sun_entity(app)
                 && let Some(mut l) = app.world.get_mut::<DirectionalLight>(sun)
             {
@@ -86,6 +87,7 @@ pub fn apply_color(app: &mut App, state: &mut EditorState, rgba: [f32; 4]) {
             }
         }
         Some(ColorTarget::SkyColor) => {
+            if let Some(cam) = find_main_camera(app) && crate::prefab_input::edit(state, app, cam, "camera.clear_color", &rgba) { return; }
             if let Some(cam) = find_main_camera(app)
                 && let Some(mut c) = app.world.get_mut::<Camera3D>(cam)
             {
@@ -99,16 +101,20 @@ pub fn apply_color(app: &mut App, state: &mut EditorState, rgba: [f32; 4]) {
             let Some(e) = state.inspected_entity() else { return };
             match other {
                 Some(ColorTarget::BaseColor) => {
+                    if crate::prefab_input::edit(state, app, e, "mesh.base_color", &rgba) { return; }
                     if let Some(mut m) = app.world.get_mut::<MeshRenderer>(e) {
                         m.base_color = rgba;
                     }
                 }
                 Some(ColorTarget::Emissive) => {
+                    if crate::prefab_input::edit(state, app, e, "mesh.emissive", &[rgba[0], rgba[1], rgba[2]]) { return; }
                     if let Some(mut m) = app.world.get_mut::<MeshRenderer>(e) {
                         m.emissive = [rgba[0], rgba[1], rgba[2]];
                     }
                 }
                 Some(ColorTarget::LightColor) => {
+                    let key = if app.world.get::<DirectionalLight>(e).is_some() { "dir_light.color" } else { "point_light.color" };
+                    if crate::prefab_input::edit(state, app, e, key, &[rgba[0], rgba[1], rgba[2]]) { return; }
                     if let Some(mut l) = app.world.get_mut::<DirectionalLight>(e) {
                         l.color = [rgba[0], rgba[1], rgba[2]];
                     } else if let Some(mut l) = app.world.get_mut::<PointLight>(e) {
@@ -116,6 +122,7 @@ pub fn apply_color(app: &mut App, state: &mut EditorState, rgba: [f32; 4]) {
                     }
                 }
                 Some(ColorTarget::CameraClear) => {
+                    if crate::prefab_input::edit(state, app, e, "camera.clear_color", &rgba) { return; }
                     if let Some(mut c) = app.world.get_mut::<Camera3D>(e) {
                         c.clear_color = rgba;
                     }
@@ -131,6 +138,14 @@ pub fn apply_color(app: &mut App, state: &mut EditorState, rgba: [f32; 4]) {
                         return;
                     }
                     if crate::timeline_2d_actions::record_color(state, &app.world, e, target, rgba) { return; }
+                    use crate::canvas_color::CanvasColor;
+                    let key = match target {
+                        CanvasColor::Sprite => "sprite.color", CanvasColor::Image => "ui_image.color", CanvasColor::Text => "ui_text.color",
+                        CanvasColor::Normal => "ui_button.normal_color", CanvasColor::Hover => "ui_button.hovered_color",
+                        CanvasColor::Press => "ui_button.pressed_color", CanvasColor::Disabled => "ui_button.disabled_color",
+                        CanvasColor::Tilemap => "tilemap.color", _ => unreachable!("handled Canvas color target"),
+                    };
+                    if crate::prefab_input::edit(state, app, e, key, &rgba) { return; }
                     target.set(&mut app.world, e, rgba);
                 }
                 _ => return,
@@ -148,7 +163,17 @@ pub(crate) fn begin_input_color_drag(app: &App, state: &mut EditorState) {
     }
 }
 
+pub(crate) fn cancel_linked_color_drag(app: &mut App, state: &mut EditorState) -> bool {
+    let owner = state.canvas_nav.focus_color.as_ref().map(|(entity, _)| *entity)
+        .or_else(|| state.canvas_controls.color_drag.as_ref().map(|(entity, _, _)| *entity));
+    if owner.is_some_and(|entity| app.world.get::<me_scene::PrefabInstanceNode>(entity).is_some()) {
+        return finish_input_color_drag(app, state, false);
+    }
+    false
+}
+
 pub(crate) fn finish_input_color_drag(app: &mut App, state: &mut EditorState, commit: bool) -> bool {
+    if crate::prefab_input::finish(app, state, commit) { return true; }
     if let Some((e, color)) = state.canvas_nav.focus_color.take() {
         if commit { set_button_focus_color(app, state, e, color); }
         return true;

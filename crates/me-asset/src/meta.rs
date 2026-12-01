@@ -25,6 +25,7 @@ pub enum ImporterKind {
     Script,
     RuleTile,
     SpriteRig2D,
+    Prefab,
 }
 
 pub(crate) const ASSET_META_SCHEMA_VERSION: u32 = 2;

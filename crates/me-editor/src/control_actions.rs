@@ -500,6 +500,7 @@ pub fn route_dynamic_click(
         "Fold_Assets" => { state.fold_assets = !state.fold_assets; return; }
         "AssetRefreshBtn" => {
             state.refresh_assets();
+            state.reload_prefab_sources(app);
             state.log("INFO", format!("Asset database refreshed ({} entries)", state.asset_index.len()));
             return;
         }

@@ -332,7 +332,13 @@ impl CommittedTransaction {
                     if let Some(parent) = parent { rebind_entity(entities, parent); }
                     subtree.rebind_scene_entities(entities);
                 }
-                SceneOp::Despawn { entity_bits } | SceneOp::SetName { entity_bits, .. } | SceneOp::SetTransform { entity_bits, .. }
+                SceneOp::SetPrefabLinks(links) => {
+                    for (owner, node) in links { rebind_entity(entities, owner); rebind_entity(entities, &mut node.instance_root); }
+                }
+                SceneOp::RevertPrefabInstance { instance_root_bits } | SceneOp::RevertPrefabInstanceWithOrigin { instance_root_bits }
+                | SceneOp::UnpackPrefabInstance { instance_root_bits } => rebind_bits(instance_root_bits),
+                SceneOp::RevertPrefabField { entity_bits, .. } | SceneOp::RevertPrefabComponent { entity_bits, .. } | SceneOp::SetPrefabField { entity_bits, .. }
+                | SceneOp::Despawn { entity_bits } | SceneOp::SetName { entity_bits, .. } | SceneOp::SetTransform { entity_bits, .. }
                 | SceneOp::SetMeshColor { entity_bits, .. } | SceneOp::SetSkinnedMesh3D { entity_bits, .. } | SceneOp::SetAnimatorMotion3D { entity_bits, .. } | SceneOp::PatchTileCells { entity_bits, .. }
                 | SceneOp::EditParticle2D { entity_bits, .. } | SceneOp::SetGridCellSize { entity_bits, .. } | SceneOp::SetTilemapStyle { entity_bits, .. }
                 | SceneOp::RemoveCameraFollow2D { entity_bits } | SceneOp::SwitchCameraFollow2DToOrthographic { entity_bits } | SceneOp::RemoveCamera3D { entity_bits }
@@ -359,6 +365,7 @@ impl CommittedTransaction {
                 }
             }
         }
+        for replay in self.prefab_replay.iter_mut().flatten() { replay.rebind(entities); }
         for op in &mut self.inverse_ops { op.rebind(entities, stable_ids); }
     }
 }
@@ -367,6 +374,15 @@ impl InverseOp {
     pub(super) fn rebind(&mut self, entities: &HashMap<u64, Entity>, stable_ids: &HashMap<u64, Entity>) {
         let rebind = |entity: &mut Entity| rebind_entity(entities, entity);
         match self {
+            Self::RestorePrefabNode(snapshot) => rebind(&mut snapshot.entity),
+            Self::RestorePrefabOverrides(entity, _) => rebind(entity),
+            Self::RestorePrefabInstance(instance) => instance.operations.iter_mut().for_each(|op| op.rebind(entities, stable_ids)),
+            Self::RestorePrefabLinks(links) => {
+                for (owner, node) in links {
+                    rebind(owner);
+                    if let Some(node) = node { rebind(&mut node.instance_root); }
+                }
+            }
             Self::DespawnSpawned(entity) | Self::RestoreName(entity, _) | Self::RestoreTransform(entity, _)
             | Self::RestoreMesh(entity, _) | Self::RestoreSkinBinding(entity, _) | Self::RestoreAnimatorMotion3D(entity, ..) | Self::RestoreGrid2D(entity, _) | Self::RestoreTilemapStyle(entity, _)
             | Self::PatchTileCells(entity, _) | Self::RestoreParticle(entity, _)

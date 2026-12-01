@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Author: MiYu. Verify Frostbound metadata and staged native Tile, RuleTile and script asset pairs."""
+"""Author: MiYu. Verify Frostbound metadata and staged native asset pairs."""
 import argparse
 import json
 import pathlib
@@ -9,7 +9,7 @@ import uuid
 ROOT = pathlib.Path(__file__).resolve().parents[1]
 PREFIX = 'samples/frostbound-realms/Assets/'
 NATIVE_PREFIX = 'assets/'
-NATIVE_TYPES = {'tile': 'Tile', 'rule-tile': 'RuleTile', 'script': 'Script', 'sprite-rig': 'SpriteRig2D'}
+NATIVE_TYPES = {'tile': 'Tile', 'rule-tile': 'RuleTile', 'script': 'Script', 'sprite-rig': 'SpriteRig2D', 'prefab': 'Prefab'}
 IMPORTERS = {suffix: kind for kind, suffixes in {
     'scene': ['mscene'], 'script': ['ts', 'js', 'mjs'], 'sprite-atlas': ['matlas'],
     'animation': ['manim'], 'animator-controller': ['mcontroller'], 'avatar-mask': ['mavatar'], 'timeline': ['mtimeline'], 'particle': ['mparticle'],
@@ -32,6 +32,8 @@ def asset_kind(relative):
             return 'rule-tile'
         if name.endswith('.tile.ron'):
             return 'tile'
+        if name.endswith('.prefab.ron'):
+            return 'prefab'
         return 'script' if path.suffix.lower() in {'.js', '.mjs', '.ts'} else None
     return IMPORTERS.get(path.suffix.lower().lstrip('.'))
 

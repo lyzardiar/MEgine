@@ -1,0 +1,170 @@
+//! Read-only prefab identity lookup and atomic authoring publication.
+
+use crate::{AssetMeta, ImporterKind, file, sprite_index::project_asset_files};
+use me_base::AssetGuid;
+use std::{collections::BTreeMap, io::ErrorKind, path::{Path, PathBuf}};
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct PrefabAssetLocation {
+    pub guid: Option<AssetGuid>,
+    pub relative: String,
+    pub path: PathBuf,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct PrefabAssetMatch<'a> {
+    pub source: &'a PrefabAssetLocation,
+    /// The requested GUID was absent and the path recovered the asset.
+    pub recovered_by_path: bool,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, thiserror::Error)]
+pub enum PrefabIndexError {
+    #[error("missing Prefab asset")]
+    Missing,
+    #[error("{0}")]
+    Invalid(String),
+}
+
+#[derive(Default)]
+pub struct PrefabAssetIndex {
+    flat: bool,
+    paths: BTreeMap<String, Result<PrefabAssetLocation, PrefabIndexError>>,
+    guids: BTreeMap<AssetGuid, Vec<String>>,
+}
+
+impl PrefabAssetIndex {
+    pub fn scan(project: &Path) -> Result<Self, PrefabIndexError> {
+        let (flat, files) = project_asset_files(project).map_err(|err| invalid(err.to_string()))?;
+        let mut index = Self { flat, ..Self::default() };
+        for (relative, path) in files.into_iter().filter(|(relative, _)| is_prefab_path(relative)) {
+            let result = read_guid(&path, &relative).and_then(|(guid, importer)| {
+                if let Some(guid) = guid {
+                    index.guids.entry(guid).or_default().push(relative.clone());
+                }
+                if !matches!(importer, ImporterKind::Raw | ImporterKind::Prefab) {
+                    return Err(invalid(format!("{relative}: unexpected Prefab importer {importer:?}")));
+                }
+                Ok(PrefabAssetLocation { guid, relative: relative.clone(), path })
+            });
+            index.paths.insert(relative, result);
+        }
+        Ok(index)
+    }
+
+    pub fn resolve(&self, guid: Option<AssetGuid>, hint: &str) -> Result<PrefabAssetMatch<'_>, PrefabIndexError> {
+        let guid = guid.filter(|guid| !guid.is_zero());
+        if let Some(guid) = guid && let Some(paths) = self.guids.get(&guid) {
+            let [path] = paths.as_slice() else { return Err(duplicate(guid)); };
+            return Ok(PrefabAssetMatch { source: self.location(path)?, recovered_by_path: false });
+        }
+        let relative = normalized_relative(hint, self.flat).ok_or(PrefabIndexError::Missing)?;
+        let source = self.location(&relative)?;
+        if let Some(guid) = source.guid && self.guids[&guid].len() > 1 { return Err(duplicate(guid)); }
+        Ok(PrefabAssetMatch { source, recovered_by_path: guid.is_some() })
+    }
+
+    fn location(&self, relative: &str) -> Result<&PrefabAssetLocation, PrefabIndexError> {
+        self.paths.get(relative).ok_or(PrefabIndexError::Missing)?.as_ref().map_err(Clone::clone)
+    }
+}
+
+/// Create an authoring pair with a fresh GUID. A retry cannot replace an existing source.
+pub fn create_prefab_asset(project: &Path, relative: &str, contents: &[u8]) -> Result<PrefabAssetLocation, PrefabIndexError> {
+    let flat = me_project::asset_mount(project) == project;
+    let relative = normalized_relative(relative, flat).ok_or_else(|| invalid(format!("invalid project Prefab path: {relative:?}")))?;
+    let path = project.join(&relative);
+    let mut folder = project.to_path_buf();
+    for part in Path::new(&relative).parent().into_iter().flat_map(Path::components) {
+        folder.push(part);
+        match std::fs::create_dir(&folder) {
+            Ok(()) => {}
+            Err(error) if error.kind() == ErrorKind::AlreadyExists => {}
+            Err(error) => return Err(invalid(format!("{}: {error}", folder.display()))),
+        }
+        let metadata = std::fs::symlink_metadata(&folder).map_err(|error| invalid(error.to_string()))?;
+        if !metadata.is_dir() || file::is_link(&metadata) {
+            return Err(invalid(format!("{}: expected a regular asset directory", folder.display())));
+        }
+    }
+    let mut meta = AssetMeta::for_path(&relative, ImporterKind::Prefab);
+    meta.guid = AssetGuid::from_hash(file::unique_name().as_bytes());
+    let text = ron::ser::to_string_pretty(&meta, ron::ser::PrettyConfig::default()).map_err(|err| invalid(err.to_string()))?;
+    file::publish_pair(&path, contents, &AssetMeta::sidecar_path(&path), text.as_bytes())
+        .map_err(|error| invalid(format!("{relative}: {error}")))?;
+    Ok(PrefabAssetLocation { guid: Some(meta.guid), relative, path })
+}
+
+fn read_guid(path: &Path, relative: &str) -> Result<(Option<AssetGuid>, ImporterKind), PrefabIndexError> {
+    match std::fs::symlink_metadata(AssetMeta::sidecar_path(path)) {
+        Err(error) if error.kind() == ErrorKind::NotFound => return Ok((None, ImporterKind::Raw)),
+        Ok(meta) if meta.is_file() && !file::is_link(&meta) => {}
+        _ => return Err(invalid(format!("{relative}: unreadable Prefab sidecar"))),
+    }
+    let meta = AssetMeta::read(path, relative, ImporterKind::Prefab).map_err(|err| invalid(format!("{relative}: {err}")))?;
+    if meta.guid.is_zero() { return Err(invalid(format!("{relative}: zero Prefab AssetGuid"))); }
+    Ok((Some(meta.guid), meta.importer))
+}
+
+fn is_prefab_path(relative: &str) -> bool { relative.ends_with(".prefab.ron") }
+
+fn normalized_relative(relative: &str, flat: bool) -> Option<String> {
+    let path = me_project::relative_path(Path::new(relative)).ok()?;
+    let relative = path.to_str()?.replace('\\', "/");
+    let first = relative.split('/').next()?;
+    if !is_prefab_path(&relative) || relative.split('/').any(|part| part.starts_with('.')) { return None; }
+    if if flat { first.eq_ignore_ascii_case("Library") || matches!(first, "tmp" | "target") } else { first != "assets" } { return None; }
+    Some(relative)
+}
+
+fn invalid(reason: String) -> PrefabIndexError { PrefabIndexError::Invalid(reason) }
+fn duplicate(guid: AssetGuid) -> PrefabIndexError { invalid(format!("Duplicate Prefab AssetGuid {guid}")) }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::fs;
+
+    #[test]
+    fn prefab_index_resolves_guid_before_path_and_detects_collisions() {
+        let project = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../tmp/docs-artifacts/subtask-35910b64")
+            .join(format!("prefab-index-{}", file::unique_name()));
+        fs::create_dir_all(&project).unwrap();
+        struct Cleanup(PathBuf);
+        impl Drop for Cleanup { fn drop(&mut self) { let _ = fs::remove_dir_all(&self.0); } }
+        let _cleanup = Cleanup(project.clone());
+        let old = "assets/Original.prefab.ron";
+        let renamed = "assets/Moved.prefab.ron";
+        let source = create_prefab_asset(&project, old, b"first").unwrap();
+        let sidecar = AssetMeta::sidecar_path(&source.path);
+        let moved = project.join(renamed);
+        let moved_sidecar = AssetMeta::sidecar_path(&moved);
+        fs::rename(&source.path, &moved).unwrap();
+        fs::rename(&sidecar, &moved_sidecar).unwrap();
+        let replacement = create_prefab_asset(&project, old, b"replacement").unwrap();
+        assert_ne!(source.guid, replacement.guid);
+        let index = PrefabAssetIndex::scan(&project).unwrap();
+        assert_eq!(index.resolve(source.guid, old).unwrap().source.relative, renamed);
+        assert_eq!(index.resolve(None, old).unwrap().source.guid, replacement.guid);
+        assert_eq!(index.resolve(source.guid, "../escape.prefab.ron").unwrap().source.relative, renamed);
+        assert_eq!(index.resolve(None, "assets/../Moved.prefab.ron"), Err(PrefabIndexError::Missing));
+        assert!(create_prefab_asset(&project, old, b"retry").is_err());
+        assert_eq!(fs::read(&replacement.path).unwrap(), b"replacement");
+
+        AssetMeta { guid: source.guid.unwrap(), ..AssetMeta::for_path(old, ImporterKind::Raw) }.write(&replacement.path).unwrap();
+        let index = PrefabAssetIndex::scan(&project).unwrap();
+        for guid in [source.guid, None] {
+            assert!(matches!(index.resolve(guid, old), Err(PrefabIndexError::Invalid(reason)) if reason.starts_with("Duplicate Prefab AssetGuid")));
+        }
+        fs::remove_file(moved_sidecar).unwrap();
+        let index = PrefabAssetIndex::scan(&project).unwrap();
+        assert_eq!(index.resolve(source.guid, renamed).unwrap().source.relative, old);
+        assert_eq!(index.resolve(None, renamed).unwrap().source.guid, None);
+        let fallback = index.resolve(replacement.guid, renamed).unwrap();
+        assert!(fallback.recovered_by_path);
+        assert_eq!(fallback.source.relative, renamed);
+        assert_eq!(index.resolve(replacement.guid, "assets/Gone.prefab.ron"), Err(PrefabIndexError::Missing));
+        fs::write(AssetMeta::sidecar_path(&moved), "broken").unwrap();
+        assert!(matches!(PrefabAssetIndex::scan(&project).unwrap().resolve(None, renamed), Err(PrefabIndexError::Invalid(_))));
+    }
+}

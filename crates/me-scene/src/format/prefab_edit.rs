@@ -1,0 +1,142 @@
+//! Apply authored record changes to live entities while retaining their handles.
+
+use super::{EntityRecord, SceneActive, SceneLayer, SceneName, SceneStatic, SceneTag, SceneFormatError, SceneRecordData, camera_follow, canvas_bindings, snapshot_record, spawn::materialize_mesh};
+use crate::{CanvasScaler, PrefabInstanceNode, PrefabSourceRegistry, PrefabSourceState, RuntimeAnimationTarget2D, UiCanvas};
+use crate::record_keys::record_id;
+use bevy_ecs::prelude::*;
+use me_ecs::{LocalTransform, ParentEntity, SiblingIndex, tilemap::{CellCoord, Grid2D, TileCellEdit, Tilemap}};
+use me_render::{DirectionalLight, LightMode2D, MeshRenderer, PointLight};
+use me_script::model::{ScriptComponents, ScriptEntityRef};
+use std::collections::{HashMap, HashSet};
+
+pub(crate) fn capture_document_record(world: &mut World, entity: Entity) -> Option<EntityRecord> {
+    let mut query = world.query::<SceneRecordData>();
+    let row = query.get(world, entity).ok()?;
+    Some(snapshot_record(world, row, &record_id).1)
+}
+
+pub(super) fn put<T: Component>(owner: &mut EntityWorldMut<'_>, value: Option<T>) {
+    if let Some(value) = value { owner.insert(value); } else { owner.remove::<T>(); }
+}
+
+pub(crate) fn prepare_map_patch(world: &World, entity: Entity, before: &EntityRecord, after: &EntityRecord) -> Result<Option<Option<Tilemap>>, SceneFormatError> {
+    if before.tilemap == after.tilemap { return Ok(None); }
+    let convert_error = |reason: String| SceneFormatError::InvalidTilemap { entity: after.stable_id, reason };
+    let Some(record) = &after.tilemap else { return Ok(Some(None)); };
+    let target = record.to_component().map_err(convert_error)?;
+    let Some(existing) = world.get::<Tilemap>(entity) else { return Ok(Some(Some(target))); };
+    let mut map = existing.clone();
+    let cells = |map: &Tilemap| map.chunks().flat_map(|(chunk, data)| data.cells()
+        .filter_map(move |(index, _)| CellCoord::from_chunk_index(chunk, index))).collect::<HashSet<_>>();
+    let edits: Vec<_> = cells(&map).union(&cells(&target)).filter_map(|&coord| {
+        let (before, after) = (map.tile_at(coord), target.tile_at(coord));
+        (before != after).then(|| TileCellEdit { coord, before: before.cloned(), after: after.cloned() })
+    }).collect();
+    map.apply_patch(&edits).map_err(|error| convert_error(error.to_string()))?;
+    map.enabled = target.enabled;
+    map.sorting_layer = target.sorting_layer;
+    map.order_in_layer = target.order_in_layer;
+    map.color = target.color;
+    Ok(Some(Some(map)))
+}
+
+pub(crate) fn apply_record_patch(
+    world: &mut World,
+    entity: Entity,
+    before: &EntityRecord,
+    after: &EntityRecord,
+    ids: &HashMap<u64, Entity>,
+    tilemap: Option<Option<Tilemap>>,
+) {
+    let resolve = |id| ids.get(&id).copied();
+    let stable = |id| resolve(id).map(|entity| (entity, id));
+    let canvas = canvas_bindings::resolve(after, stable, |id| id);
+    let player = after.animation_player_2d.as_ref().filter(|_| before.animation_player_2d != after.animation_player_2d).map(|animation| {
+        let mut player = animation.resolve(resolve);
+        for binding in &animation.bindings {
+            if let Some(&RuntimeAnimationTarget2D::Entity { entity, .. }) = player.bindings().get(&binding.slot)
+                && let crate::AnimationTarget2D::Entity(stable_id) = binding.target
+            {
+                player.set_binding(binding.slot, Some(RuntimeAnimationTarget2D::Entity { entity, stable_id }));
+            }
+        }
+        player
+    });
+    let scripts_changed = before.scripts != after.scripts || before.scripts_next_slot_id != after.scripts_next_slot_id;
+    let scripts = scripts_changed.then(|| after.resolve_scripts(|id| {
+        resolve(id).map_or(ScriptEntityRef::Missing(id), |target| ScriptEntityRef::bind_stable(target, id))
+    })).flatten();
+    let link_changed = before.prefab_link != after.prefab_link;
+    let link = link_changed.then(|| after.prefab_link.as_ref().map(|link| {
+        let current = world.get::<PrefabInstanceNode>(entity).filter(|node| node.source == link.source);
+        let registered = world.get_resource::<PrefabSourceRegistry>().and_then(|registry| registry.get(&link.source));
+        let state = registered.map(|source| source.state.clone()).or_else(|| current.map(|node| node.source_state.clone())).unwrap_or(PrefabSourceState::MissingAsset);
+        PrefabInstanceNode::from_link(link, resolve(link.instance_root_id).unwrap_or(Entity::PLACEHOLDER), state)
+    })).flatten();
+    let mut owner = world.entity_mut(entity);
+    macro_rules! component {
+        ($field:ident) => { if before.$field != after.$field { put(&mut owner, after.$field.clone()); } };
+    }
+    if before.name != after.name { owner.insert(SceneName(after.name.clone())); }
+    if before.tag != after.tag { owner.insert(SceneTag(after.tag.clone())); }
+    if before.active != after.active { owner.insert(SceneActive(after.active)); }
+    if before.layer != after.layer { owner.insert(SceneLayer(after.layer)); }
+    if before.is_static != after.is_static { owner.insert(SceneStatic(after.is_static)); }
+    if before.sibling_index != after.sibling_index { owner.insert(SiblingIndex(after.sibling_index)); }
+    if before.parent_id != after.parent_id { put(&mut owner, after.parent_id.and_then(resolve).map(ParentEntity)); }
+    if (before.translation, before.rotation, before.scale) != (after.translation, after.rotation, after.scale) {
+        let mut local = owner.get_mut::<LocalTransform>().expect("record has a transform");
+        (local.translation, local.rotation, local.scale) = (after.translation, after.rotation, after.scale);
+    }
+    if before.mesh != after.mesh {
+        let mut mesh = after.mesh.as_ref().map(materialize_mesh);
+        if after.skinned_mesh_3d.is_some() && let (Some(live), Some(mesh)) = (owner.get::<MeshRenderer>(), &mut mesh) { mesh.mesh_id = live.mesh_id; }
+        put(&mut owner, mesh);
+    }
+    component!(camera);
+    if before.camera_follow_2d != after.camera_follow_2d {
+        put(&mut owner, after.camera_follow_2d.map(|follow| camera_follow::resolve(follow, stable, |id| id)));
+    }
+    if before.dir_light != after.dir_light {
+        put(&mut owner, after.dir_light.as_ref().map(|l| DirectionalLight { color: l.color, intensity: l.intensity, cast_shadows: l.cast_shadows }));
+    }
+    if before.point_light != after.point_light {
+        put(&mut owner, after.point_light.as_ref().map(|l| PointLight { color: l.color, intensity: l.intensity, range: l.range }));
+    }
+    component!(sprite);
+    component!(rect_transform);
+    if before.ui_canvas != after.ui_canvas {
+        if let Some(canvas) = after.ui_canvas { owner.insert(canvas.into_components()); }
+        else {
+            owner.remove::<UiCanvas>();
+            put(&mut owner, after.canvas_scaler);
+        }
+    } else if after.ui_canvas.is_none() && before.canvas_scaler != after.canvas_scaler {
+        put::<CanvasScaler>(&mut owner, after.canvas_scaler);
+    }
+    component!(ui_image);
+    component!(ui_text);
+    component!(ui_button);
+    component!(rigid_body_2d);
+    component!(collider_2d);
+    component!(tilemap_collider_2d);
+    component!(layout_group);
+    component!(layout_element);
+    component!(content_size_fitter);
+    if before.grid_2d != after.grid_2d { put(&mut owner, after.grid_2d.map(Grid2D::from)); }
+    if let Some(tilemap) = tilemap {
+        put(&mut owner, tilemap);
+        if before.tilemap.as_ref().map(|map| map.light_mode) != after.tilemap.as_ref().map(|map| map.light_mode) {
+            put::<LightMode2D>(&mut owner, after.tilemap.as_ref().map(|map| map.light_mode).filter(|mode| !mode.is_lit()));
+        }
+    }
+    component!(ui_rect_mask_2d);
+    component!(ui_toggle_group);
+    component!(light_2d);
+    component!(shadow_caster_2d);
+    component!(particle_system_2d);
+    canvas.apply_changes(&mut owner, before, after);
+    if before.animation_player_2d != after.animation_player_2d { put(&mut owner, player); }
+    if scripts_changed { put::<ScriptComponents>(&mut owner, scripts); }
+    if link_changed { put(&mut owner, link); }
+}
