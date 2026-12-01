@@ -4466,3 +4466,14 @@ CIFU-01 归因：`git diff --numstat af8b921 76af5b2 -- <五个高水位文件>`
 - PowerShell AST、RON 字段读取、扩展路径显示过滤及 UI 回执解析通过。回执解析使用 10 项齐全与缺项两组输入。首轮 target/debug 的 engine add 比对到不同构建 ID，退出 4，驱动退出 1，隔离目录与硬链接已清理。[身份拒绝回执](../tmp/docs-artifacts/testing-batches/hub-project-cache/c1967c784d734f1e8fc3c40667a3ce8b/receipt.ron)
 - 用 `pwsh -NoProfile -File scripts/verify-hub-project-cache.ps1 -BinDir target/debug -FixtureOnly` 运行预建程序，退出 0。Hub 建立 5 个隔离工程，真实 CLI 烘焙得到 327 UTF-16 单元的中文工程根、507 单元的最深图集页。434 单元只读文件和 Junction 的清理探针通过，外部诱饵、宿主 .mengine 与候选程序指纹一致。回执状态为 FixtureOnly，18 个 HC／HCU 用例均为 NotRun。[冒烟回执](../tmp/docs-artifacts/testing-batches/hub-project-cache/6ca387f73300427dbbed6cbf850893f7/receipt.ron) · [操作与文件指纹](../tmp/docs-artifacts/testing-batches/hub-project-cache/6ca387f73300427dbbed6cbf850893f7/hub-cache-verify.log)
 - 正式矩阵待 task_8bfe1bd6 接通缓存命令及逐项 UI 回执，再由 task_34e6c02b 使用固定四程序 Release 执行。原生桌面 HCU-DESK-01 留 task_a11ee928。夹具工作随 Hub 功能计数。
+
+## 动画片段事件夹具与顺序对账联合审查（task_73fe7b36）
+
+**验收未通过，两个交付阻塞项。** 两份子 QA 的缺件结论经主工作区与 Git 历史交叉复核。基线 `746624d7ca717fa26368e36287b186b044d1d804`，Git 树 `0944d6e48451aac7235d0606a8352cb35eabc5b8`。验收依据为工作区未提交的 [规格 §5.1～5.6](designs/animation-clip-events.md#51-原创确定性夹具包assetsanimation-clip-events)，SHA-256 `17e6ebeb6e361a8062340eebe7ec005bc290bc792c10b72693823b3d024648a9`。本地已有片段扫掠和 QuickJS 的分支提交，尚未取得含完整入口的固定双端候选。[实际命令及回执](../tmp/docs-artifacts/testing-batches/animation-clip-events/task_73fe7b36/review.json)
+
+| 编号与级别 | 去重后的审查结论 | 收口判据 |
+| --- | --- | --- |
+| AE-QA-01 · 阻塞 | `assets/animation-clip-events/` 缺件，Git 跟踪清单与该路径历史为空。23 对资产／侧车、9 个场景文件和稳定 `record_id`／脚本槽绑定归同一交付。 | 资产及 schema v2 侧车完整性退出 0。3A、3B 分场景，Edit 复用 ForwardOnce，G1 使用隔离副本。清单可供对账器锁定实体与槽位。 |
+| AE-QA-02 · 阻塞 | 独立固定日志真值及双端逐行驱动缺件。源码扫描未找到 `--verify-animation-events` 或对应结构化追踪入口。 | 固定双端与 Edit 入口实跑，四类追踪行按原顺序逐字符对账。漏行、增行、换序、重复和计数差各有独立错例且退出非零。 |
+
+只读命令正常完成，`rg` 无匹配退出 `1`。按规格独立静态复算，3B 的 F0～F3 分别为 1／3／4／5 共 13 次，Animator G2／G1 各 6／5 次，F42 为 Attack T12，InvalidTargets 三圈跳过 15 次、5 类首次告警。以上均为规格真值。资产完整性、对账器正反例、Editor Edit 零派发与双端运行均未执行，未产生功能通过判定或实测失败用例。本轮仅提交台账，未派新子任务。
