@@ -4001,6 +4001,28 @@ python scripts/verify-physics-2d-joints.py --editor target/release/me-editor.exe
   - **待测项恢复条件**：① **`DESK-UA-DRAG`**（物理鼠标跨面板／Dock 页签拖放、系统焦点切换与中文 IME 切片命名）：待具备独立交互式 Windows 会话及匹配候选 `me-editor.exe` 时执行；② **`DESK-UA-DPI`**（`100% ↔ 125%/150%` 双屏实时拖窗触发 `WindowEvent::ScaleFactorChanged`）：待具备双显示器混合缩放的独立交互式 Windows 会话时，拖动打开 `1:1` 预览与 `Pixel Perfect` `Game` 视口的编辑器窗口跨屏核验实时重算。
 - **批次计数说明**：本条挂接批次 13 条目 `task_f35859b7`（固定候选 `2295bea`），属实现后视觉与交互复验回执，不增加功能测试批次计数（批次 13 已按 **3/3** 结算）。
 
+### 批次 13 独立后台合并验收（`task_d353dc4f`）
+
+**后台验收通过，功能计数 3/3。** CanvasGroup `task_79893066`（`37cbd94`）计 1 项，2D 固定／铰链关节 `task_94564d50`（`8727670`）计 1 项，图集／切片／像素相机 `task_f35859b7`（`1ec0ef0`）计 1 项。独立验收以台账提交 `c4612a8`、固定候选 `2295beac07e3201fade431343531e25f0dee304f` 和主线合入 `1ec0ef0e7d3c8d86f225aa735010a2ffcfff3e0f` 为依据。固定候选至合入提交的源码、依赖、脚本与资产为零差异，树差异为新增 GPU Profiler 规格。图集夹具树 `9d08ebf08e1bbb7a0a17e0be84caa0384e5abaaf` 匹配台账。CanvasGroup 与关节的夹具树及验证脚本分别匹配各自前置候选。[候选与夹具核对](../tmp/docs-artifacts/task_d353dc4f/identity.txt)
+
+原集成 Release 二进制与原始产物已回收。QA 本轮从固定候选在隔离工作树执行 `cargo build --locked --offline --release -p me-editor -p me-cli -p me-player --message-format=short`，退出 `0`。离屏适配器为 AMD Radeon RX 6800 XT／Vulkan。以下重建程序的 SHA-256 与历史指纹各自不同，QA 执行前后一致。[程序清单](../tmp/docs-artifacts/task_d353dc4f/binaries.json)
+
+| 实际使用程序 | 本轮 SHA-256 | 覆盖范围 |
+| --- | --- | --- |
+| `me-editor.exe` | `9381f982fae52c0351732576c491f1cd8d229194ba7faf3c7928f249311f5985` | 图集与切片、CanvasGroup／Canvas MVP、2D 关节 |
+| `me-cli.exe` | `ec6fd0989c588a07233519204582d95a1766a07c4c4d60b3dadc3141eebb026d` | 图集 Cook |
+| `me-player.exe` | `67bb6db2d0591c5bb56d0a75af2ad9dfb8497dac506d144c65e5de8b8137e073` | 图集与切片、CanvasGroup 与旧 Canvas 帧对账、2D 关节 |
+
+验收与定向测试驱动均退出 `0`。逐命令记录共 19 条，退出码均为 `0`，包含工作目录、完整参数及日志相对路径。CanvasGroup 的 33 个子进程退出码均为 `0`，子进程清单和关节逐项报告路径见回执。[本地回执](../tmp/docs-artifacts/task_d353dc4f/receipt.json) · [逐命令记录](../tmp/docs-artifacts/task_d353dc4f/commands.jsonl)
+
+| 范围 | 本轮实际结果 |
+| --- | --- |
+| UA-04～UA-08 | `--verify-sprite-atlas-editor`、`--verify-project-sprite-slices`、CLI `cook --clean` 与 7 次 Player 抓帧均退出 `0`，8 项双端 RGBA 最大差值为 `0`。模拟 150% DPI 时，两种预览各验证 32 个纹素的物理 1:1，锚点误差分别为 0.000092 px 和 0 px。模拟 DPI 1.25 与 Render Scale 1.25 下复现 Game 槽 `(70,29,960,540)`。UA-08 的 **200 px Inspector 窄栏通过无窗口输入回放验证**，Atlas 正向遍历 24 个焦点并反向回绕 1 次，478 px Sprite Editor 的浮层焦点与 Esc 处理通过，Camera 的 8 个焦点停靠点通过。定向 Cargo 测试 12 通过、0 失败（资产 5／编辑器 3／渲染 4）。[输入回放日志](../tmp/docs-artifacts/task_d353dc4f/logs/sprite-atlas-editor.log) · [双端像素对账](../tmp/docs-artifacts/task_d353dc4f/sprite-rgba.json) |
+| CanvasGroup 与 Canvas MVP | `check-canvas-group.py --verify` 和 `--verify-canvas-editor` 均退出 `0`。720p 与 540p 的 G0～G23、C0～C31、200 px Inspector 的几何与命中及旧场景往返通过。三个旧场景在历史候选与本轮的夹具树一致，本轮原始／重开首末帧共 12 份 RGBA 摘要与 `c34ca78` Player 的留存摘要全匹配。归档复用历史摘要，旧版 Player 进程本轮执行 0 次。[CanvasGroup 日志](../tmp/docs-artifacts/task_d353dc4f/logs/canvas-group.log) · [旧场景摘要对账](../tmp/docs-artifacts/task_d353dc4f/canvas-legacy-rgba.json) · [历史摘要来源](../tmp/docs-artifacts/task_79893066-receipt.json) |
+| 2D 固定／铰链关节 | `verify-physics-2d-joints.py` 退出 `0`，JU-01～JU-12 全部通过，含 JU-10 的 200 px 窄栏控件与焦点检查。Editor 和 4 个 Player 子进程均退出 `0`。Main F0／F90、F90 第二档分辨率与 BrokenRef F60 的双端差异像素、坐标和角度差均为 `0`。[关节逐项日志](../tmp/docs-artifacts/task_d353dc4f/logs/physics-joints.log) |
+
+**原生桌面实测 0 项。** UA 的跨屏 DPI、物理键鼠拖放、系统焦点和 IME，CanvasGroup 的原生中文 IME 候选窗、窗外物理鼠标松手及实体手柄，以及 JU-06 实体鼠标连续圆弧／Shift 吸附与 JU-07 `Alt+Tab` 均保留待测。源纹理 Alpha UiMask 与 Stencil8 联动沿前置台账保留。CanvasGroup 402 项及关节 319 项前置 Rust 包测试、旧关节 F30 补查及旧 2D 物理入口沿用历史记录。台账归档（`task_02e51b47`）的功能计数增量为 0。
+
 ## 3D GPU 骨骼蒙皮资产烘焙（`subtask_0a5ece13`）
 
 - 变更路径包括 `crates/me-asset/src/gltf_skin.rs`、`crates/me-asset/src/gltf_skin/`、`crates/me-asset/src/cooker.rs` 和 `crates/me-asset/src/lib.rs`。资产层提供蒙皮烘焙、v5 缓存和 Reimport 入口。
