@@ -27,6 +27,12 @@ CanvasAcceptance(
             // The field has no missing glyph after deletion. The FA05 label still has U+9F98.
             font_diagnostics: Some((0, [40856])),
             input_state: [("Input_FA05_EditableNotdef", "AB", Some(1))],
+            // Sample inside B beyond the blinking caret at x=220..222.
+            pixels: [(224, 280, (255, 255, 255)), (231, 280, (20, 24, 32))],
+        )]),
+        (input: "[FocusLost]", checks: [(
+            id: "FA05-input-blur",
+            input_state: [("Input_FA05_EditableNotdef", "AB", None)],
             pixels: [(221, 280, (255, 255, 255)), (231, 280, (20, 24, 32))],
         )]),
     ],

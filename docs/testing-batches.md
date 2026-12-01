@@ -4510,6 +4510,8 @@ CIFU-01 归因：`git diff --numstat af8b921 76af5b2 -- <五个高水位文件>`
 
 以 `15de481` 的 Player Checkpoint 为契约。`assets/canvas-font-assets/scripts/` 提供三份回放及其固定 GUID 侧车，`fa_truth.json` 给出 FA-01～08 的逐行文本、宽度、矩形、像素和诊断。标准与宽体在 85 px 下分别为 150×50 和 180×75，逐行宽度为 85／65 与 85／60／30。退格后输入框为 `AB`、光标 1、节点缺字为空。Main 的 FA-05a 仍保留 `U+9F98`。
 
-定向检查使用 Player 生产解析器读入三份脚本并核验侧车，3 项通过，退出 0。独立几何计算核对 31 个像素探针和两种折行，退出 0。命令、日志和临时测试模块见[定向回执](../tmp/docs-artifacts/testing-batches/canvas-font-assets/subtask_8a7574de/summary.json)。
+定向检查使用 Player 生产解析器读入三份脚本并核验侧车，3 项通过，退出 0。独立几何计算核对 33 个像素探针和两种折行，退出 0。光标可见时覆盖规格采样点 `(221,280)`，聚焦帧改在 `(224,280)` 取字形内部像素，失焦帧复查原采样点。命令、日志和临时测试模块见[定向回执](../tmp/docs-artifacts/testing-batches/canvas-font-assets/subtask_8a7574de/summary.json)。
 
-待批次在合入 Main 场景与四个字库后执行规格 §4.3.2～4.4。Player 使用 `me-player --project assets/canvas-font-assets --frames 0 --width <w> --height <h> --canvas-event-script <回放> --headless-capture <批次目录>/<输出>.png`。覆盖 1280×720、1024×768 和 FA-05b 键序。隔离副本执行 TTC 切面、回退调序与撤销、字体移除恢复、宽体覆盖，记录发布帧和现有根矩形。双端像素及独立包由 `task_4bbc6c87` 固定候选后核验。
+Debug Player 以场景 `848e8a6`、字体 `0271542` 的隔离副本运行三份离屏回放，1280×720／1024×768／输入分别通过 9／9／6 个 Checkpoint，退出码均为 0。复现命令为 `me-player --project assets/canvas-font-assets --frames 0 --width <w> --height <h> --canvas-event-script <回放> --headless-capture <批次目录>/<输出>.png`。
+
+待批次按规格 §4.3.2～4.4 在隔离副本执行 TTC 切面、回退调序与撤销、字体移除恢复、宽体覆盖，记录发布帧和根矩形。双端像素及独立包由 `task_4bbc6c87` 固定 Release 候选后核验。

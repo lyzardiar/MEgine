@@ -81,7 +81,13 @@
     "FA-05b-end": {
       "node": "Input_FA05_EditableNotdef", "state": "after Backspace at scalar index 2", "stack": ["Latin#0", "Cjk#0"],
       "lines": [["AB", 20]], "line_height": 25, "preferred": [20, 25], "rect": [200, 270, 160, 32],
-      "committed_text": "AB", "caret": 1, "pixels": [[221, 280, "FG"], [231, 280, "BG"]],
+      "committed_text": "AB", "caret": 1, "pixels": [[224, 280, "FG"], [231, 280, "BG"]],
+      "node_missing_codepoints": []
+    },
+    "FA-05b-blur": {
+      "node": "Input_FA05_EditableNotdef", "state": "after FocusLost with committed text preserved", "stack": ["Latin#0", "Cjk#0"],
+      "lines": [["AB", 20]], "line_height": 25, "preferred": [20, 25], "rect": [200, 270, 160, 32],
+      "committed_text": "AB", "caret": null, "pixels": [[221, 280, "FG"], [231, 280, "BG"]],
       "node_missing_codepoints": []
     },
     "FA-06-missing": {
@@ -118,6 +124,7 @@
     "Advance = font_px × hmtx / units_per_em. At 20 px the standard ASCII, wide ASCII, CJK and space advances are 10, 15, 20 and 5 px.",
     "Normal 1.25 and 1.0 line-height scales yield max(25,22)=25 and max(20,22)=22. Editable 1.25 yields 25.",
     "FA-04 requires an explicit local Latin primary to give ASCII priority over Extra when the local fallbacks are reordered.",
-    "For a top-aligned 25 px line the baseline is 18.5 px below the line top. FA-05a's missing glyph starts 20 px after x=40. Its outer x interval is [61,69] and the hole is [63,67]."
+    "For a top-aligned 25 px line the baseline is 18.5 px below the line top. FA-05a's missing glyph starts 20 px after x=40. Its outer x interval is [61,69] and the hole is [63,67].",
+    "After deletion, B covers x=[221,229] at y=280. The visible caret covers x=[220,222] and can change pixel (221,280) to [97,175,239]. Check (224,280) while focused, then check the specified (221,280) after FocusLost."
   ]
 }
