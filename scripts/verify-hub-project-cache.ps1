@@ -19,7 +19,8 @@ $state = Join-Path $work 'hub-state'
 $pack = Join-Path $work 'engine-pack'
 $decoy = Join-Path $work 'external-decoy'
 $catalog = Join-Path $state 'hub_projects.ron'
-$hub = Join-Path $pack 'me-hub.exe'
+$hubDir = Join-Path $work 'hub-bin'
+$hub = Join-Path $hubDir 'me-hub.exe'
 $homeState = Join-Path $env:USERPROFILE '.mengine'
 $reparse = [IO.FileAttributes]::ReparsePoint
 $directory = [IO.FileAttributes]::Directory
@@ -70,7 +71,7 @@ function Remove-OwnedTree([string]$Path) {
         return
     }
     if (($attributes -band $readOnly) -and -not ($attributes -band $reparse)) {
-        Require (-not $full.StartsWith($pack + '\', [StringComparison]::OrdinalIgnoreCase)) "Candidate hard link became read-only: $full"
+        Require (-not ($full.StartsWith($pack + '\', [StringComparison]::OrdinalIgnoreCase) -or $full.StartsWith($hubDir + '\', [StringComparison]::OrdinalIgnoreCase))) "Candidate hard link became read-only: $full"
         [IO.File]::SetAttributes($native, $attributes -band (-bnot $readOnly))
     }
     [IO.File]::Delete($native)
@@ -331,12 +332,13 @@ try {
     $log.Add('WORK=' + $work)
     $homeBefore = Snapshot $homeState -IncludeDirectories
     [void][IO.Directory]::CreateDirectory($pack)
+    [void][IO.Directory]::CreateDirectory($hubDir)
     foreach ($name in 'me-hub.exe', 'me-cli.exe', 'me-editor.exe', 'me-player.exe') {
         $source = Join-Path $bin $name
         Require ([IO.File]::Exists($source)) "Candidate file missing: $source"
         Require (([IO.File]::GetAttributes($source) -band ($reparse -bor $readOnly)) -eq 0) "Candidate must be an ordinary writable-attribute file: $source"
         $binaries[$name] = Hash-File $source
-        $link = Join-Path $pack $name
+        $link = if ($name -eq 'me-hub.exe') { $hub } else { Join-Path $pack $name }
         New-Item -ItemType HardLink -Path $link -Target $source | Out-Null
         Require ((Hash-File $link) -ceq $binaries[$name]) "Hard link fingerprint mismatch: $name"
     }
@@ -503,7 +505,7 @@ public static class HubSharedFileLock {
     [void][IO.Directory]::CreateDirectory($sessions)
     $main = [HubSharedFileLock]::Hold((Join-Path $library '.project-active.lock'))
     $sidecar = Join-Path $sessions "$PID-a1b2c3d4.ron"
-    [IO.File]::WriteAllText($sidecar, "(schema_version: 1, pid: $PID, role: Editor, mode: SharedSession, operation: EditorSession, engine_version: ""$Version"", build_id: ""$Build"", started_at_ms: $([DateTimeOffset]::UtcNow.ToUnixTimeMilliseconds()))")
+    [IO.File]::WriteAllText($sidecar, "(schema_version: 1, pid: $PID, role: Editor, mode: Shared, operation: ""EditorSession"", engine_version: ""$Version"", build_id: ""$Build"", started_at_ms: $([DateTimeOffset]::UtcNow.ToUnixTimeMilliseconds()))")
     $held = [HubSharedFileLock]::Hold($sidecar)
 } else {
     $held = [IO.File]::Open($Target, 'Open', 'Read', 'Read')
@@ -581,7 +583,7 @@ try { Start-Sleep -Seconds 180 } finally { $held.Dispose(); if ($Mode -eq 'Sessi
             [void](Cache $recovery rebuild @('--engine', $pack, '--timeout-ms', '1') 5 '(?s)(?=.*RebuildFailedRestored)(?=.*(?:time.?out|timed out|deadline))')
             Check-Snapshot $warm (Snapshot $root) 'timeout/rollback'
             Assert-NoResidue $recovery
-            $id = '9f4c2e81a07b4d3e8812c6509ab34ef10'
+            $id = '9f4c2e81a07b4d3e8812c6509ab34ef1'
             $quarantine = Join-Path $recovery "Library/.hub-cache-quarantine-$id"
             Write-Journal $recovery $id 'PreparingQuarantine' $false
             Match-Fields (Cache $recovery inspect) @{ can_rollback = 'false' }
