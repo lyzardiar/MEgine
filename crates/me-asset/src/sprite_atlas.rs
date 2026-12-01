@@ -7,6 +7,7 @@ use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 
+mod normal_slices;
 mod packing;
 mod draft_validation;
 pub use draft_validation::validate_atlas_draft;
@@ -14,12 +15,15 @@ pub use draft_validation::validate_atlas_draft;
 mod tests;
 #[cfg(test)]
 mod recovery_tests;
+#[cfg(test)]
+mod normal_tests;
 
 const CACHE_PATH: &str = "Library/Cache/sprite-atlas";
 const VERSION: u32 = 1;
 const INDEX_MAGIC: &str = "ME-SPRITE-ATLAS-CATALOG";
 const MANIFEST_MAGIC: &str = "ME-SPRITE-ATLAS";
 const MAX_PAGES: usize = 64;
+const LINEAR_PAGE_VERSION: u32 = 1;
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
@@ -105,7 +109,23 @@ pub struct SpriteAtlasManifest {
     pub content_key: String,
     pub pages: Vec<SpriteAtlasPage>,
     pub entries: Vec<SpriteAtlasRegion>,
+    #[serde(default, skip_serializing_if = "SpriteAtlasNormalSummary::is_empty")]
+    pub normal_summary: SpriteAtlasNormalSummary,
+    #[serde(default, skip_serializing_if = "is_zero")]
+    pub linear_page_version: u32,
 }
+
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq, Serialize, Deserialize)]
+pub struct SpriteAtlasNormalSummary {
+    pub paired_normal_textures: usize,
+    pub derived_slices: usize,
+}
+
+impl SpriteAtlasNormalSummary {
+    fn is_empty(&self) -> bool { *self == Self::default() }
+}
+
+fn is_zero(value: &u32) -> bool { *value == 0 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct SpriteAtlasPage {
@@ -179,6 +199,9 @@ impl SpriteAtlasCatalog {
             let result = (|| {
                 let (author, _) = authors.get(&record.guid).ok_or_else(|| invalid("atlas author asset or sidecar is missing"))?;
                 let prepared = prepare(project, index, record.guid, author)?;
+                if manifest.pages.iter().any(|page| !page.srgb) && manifest.linear_page_version != LINEAR_PAGE_VERSION {
+                    return Err(invalid("published linear page background is stale; repack the atlas"));
+                }
                 if record.content_key != prepared.content_key { return Err(invalid("published inputs are stale; repack the atlas")); }
                 validate_manifest_inputs(&manifest, &prepared)?;
                 if let Some(entry) = manifest.entries.iter().find(|entry| catalog.lookup.contains_key(&entry.key)) {
@@ -317,6 +340,8 @@ struct PreparedAtlas {
     content_key: String,
     sources: BTreeMap<AssetGuid, SourceContent>,
     entries: BTreeMap<SpriteKey, SpriteRegion>,
+    normal_summary: SpriteAtlasNormalSummary,
+    linear_page_version: u32,
 }
 
 #[derive(Debug)]
@@ -379,25 +404,34 @@ fn prepare(project: &Path, index: &SpriteAssetIndex, guid: AssetGuid, atlas: &Sp
     for entry in &atlas.entries { keys.extend(entry.resolve_keys(project, index)?); }
     if keys.is_empty() { return Err(invalid("atlas has no Sprite entries")); }
 
+    let mut sources = BTreeMap::new();
+    for &key in &keys {
+        if let std::collections::btree_map::Entry::Vacant(entry) = sources.entry(key.guid) {
+            let source = index.resolve(Some(key.guid), "")?;
+            let bytes = std::fs::read(&source.path).map_err(|err| invalid(format!("Read source {}: {err}", source.relative)))?;
+            let (w, h) = (|| -> image::ImageResult<_> { image::ImageReader::new(std::io::Cursor::new(&bytes)).with_guessed_format()?.into_dimensions() })()
+                .map_err(|err| invalid(format!("Read source dimensions {}: {err}", source.relative)))?;
+            source.meta.sprite.validate_slices([w, h]).map_err(|error| invalid(format!("{}: {error}", source.relative)))?;
+            entry.insert(SourceContent { hash: blake3::hash(&bytes), bytes, size: [w, h], srgb: source.meta.sprite.srgb });
+        }
+    }
+    let derived = normal_slices::derive(index, &sources)?;
+    keys.extend(derived.entries.keys().copied());
+
     let mut hasher = blake3::Hasher::new();
     hasher.update(b"ME-SpriteAtlas-1/etagere-0.3.0");
     hasher.update(guid.as_bytes());
     hasher.update(&atlas.max_page_size.to_le_bytes());
     hasher.update(&atlas.padding_px.to_le_bytes());
-    let mut sources = BTreeMap::new();
     let mut entries = BTreeMap::new();
     for key in keys {
         let source = index.resolve(Some(key.guid), "")?;
-        let settings = &source.meta.sprite;
-        if let std::collections::btree_map::Entry::Vacant(entry) = sources.entry(key.guid) {
-            let bytes = std::fs::read(&source.path).map_err(|err| invalid(format!("Read source {}: {err}", source.relative)))?;
-            let (w, h) = (|| -> image::ImageResult<_> { image::ImageReader::new(std::io::Cursor::new(&bytes)).with_guessed_format()?.into_dimensions() })()
-                .map_err(|err| invalid(format!("Read source dimensions {}: {err}", source.relative)))?;
-            settings.validate_slices([w, h]).map_err(|error| invalid(format!("{}: {error}", source.relative)))?;
-            entry.insert(SourceContent { hash: blake3::hash(&bytes), bytes, size: [w, h], srgb: settings.srgb });
-        }
         let source_content = &sources[&key.guid];
-        let region = settings.region(source_content.size, key.slice_id).map_err(|error| invalid(format!("{}: {error}", source.relative)))?;
+        let region = if let Some(&region) = derived.entries.get(&key) {
+            region
+        } else {
+            source.meta.sprite.region(source_content.size, key.slice_id).map_err(|error| invalid(format!("{}: {error}", source.relative)))?
+        };
         let [_, _, w, h] = region.rect_px;
         let padding = atlas.padding_px * 2;
         if w.checked_add(padding).is_none_or(|w| w > atlas.max_page_size) || h.checked_add(padding).is_none_or(|h| h > atlas.max_page_size) {
@@ -406,12 +440,21 @@ fn prepare(project: &Path, index: &SpriteAssetIndex, guid: AssetGuid, atlas: &Sp
         hasher.update(key.guid.as_bytes());
         hasher.update(&key.slice_id.to_le_bytes());
         hasher.update(source_content.hash.as_bytes());
-        hasher.update(&[settings.srgb as u8, region.filter_mode as u8]);
+        hasher.update(&[source_content.srgb as u8, region.filter_mode as u8]);
         for value in region.rect_px { hasher.update(&value.to_le_bytes()); }
         for value in [region.pixels_per_unit].into_iter().chain(region.pivot).chain(region.border) { hasher.update(&value.to_bits().to_le_bytes()); }
         entries.insert(key, region);
     }
-    Ok(PreparedAtlas { guid, max_page_size: atlas.max_page_size, padding_px: atlas.padding_px, content_key: hasher.finalize().to_hex().to_string(), sources, entries })
+    for &guid in sources.keys() { normal_slices::hash_binding(&mut hasher, index, guid)?; }
+    let linear_page_version = if sources.values().any(|source| !source.srgb) { LINEAR_PAGE_VERSION } else { 0 };
+    if linear_page_version != 0 {
+        hasher.update(b"ME-SpriteAtlas-LinearPage");
+        hasher.update(&linear_page_version.to_le_bytes());
+        hasher.update(&(derived.summary.paired_normal_textures as u64).to_le_bytes());
+        hasher.update(&(derived.summary.derived_slices as u64).to_le_bytes());
+    }
+    Ok(PreparedAtlas { guid, max_page_size: atlas.max_page_size, padding_px: atlas.padding_px, content_key: hasher.finalize().to_hex().to_string(),
+        sources, entries, normal_summary: derived.summary, linear_page_version })
 }
 
 fn load_published(project: &Path) -> Result<PublishedCatalog, AssetError> {
@@ -467,6 +510,9 @@ fn read_manifest(dir: &Path, guid: AssetGuid, content_key: &str) -> Result<Sprit
 fn validate_manifest_inputs(manifest: &SpriteAtlasManifest, atlas: &PreparedAtlas) -> Result<(), AssetError> {
     if manifest.entries.len() != atlas.entries.len() || manifest.pages.iter().any(|page| page.width > atlas.max_page_size || page.height > atlas.max_page_size) {
         return Err(invalid("published entry count or page dimensions differ from current atlas inputs"));
+    }
+    if manifest.normal_summary != atlas.normal_summary || manifest.linear_page_version != atlas.linear_page_version {
+        return Err(invalid("published normal summary or linear page version differs from current atlas inputs"));
     }
     let padding = atlas.padding_px;
     for (entry, (&key, region)) in manifest.entries.iter().zip(&atlas.entries) {

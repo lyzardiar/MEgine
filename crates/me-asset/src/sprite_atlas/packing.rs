@@ -50,7 +50,7 @@ pub(super) fn validate_layout(atlas: &PreparedAtlas) -> Result<(), AssetError> {
 
 pub(super) fn pack(atlas: &PreparedAtlas, dir: &Path) -> Result<SpriteAtlasManifest, AssetError> {
     let pages = layout(atlas)?;
-    let mut manifest = SpriteAtlasManifest { magic: MANIFEST_MAGIC.into(), schema_version: VERSION, atlas_guid: atlas.guid, content_key: atlas.content_key.clone(), pages: Vec::new(), entries: Vec::new() };
+    let mut manifest = SpriteAtlasManifest { magic: MANIFEST_MAGIC.into(), schema_version: VERSION, atlas_guid: atlas.guid, content_key: atlas.content_key.clone(), pages: Vec::new(), entries: Vec::new(), normal_summary: atlas.normal_summary, linear_page_version: atlas.linear_page_version };
     for (index, page) in pages.into_iter().enumerate() {
         encode_page(atlas, dir, &mut manifest, index as u32, page).map_err(|err| invalid(format!("Encode page_index {index}: {err}")))?;
     }
@@ -62,6 +62,9 @@ fn encode_page(atlas: &PreparedAtlas, dir: &Path, manifest: &mut SpriteAtlasMani
     let [width, height] = page.used;
     let bytes = width.checked_mul(height).and_then(|n| n.checked_mul(4)).ok_or_else(|| invalid("page byte size overflow"))?;
     let mut data = vec![0; bytes as usize];
+    if !page.srgb {
+        for pixel in data.as_chunks_mut::<4>().0 { *pixel = [128, 128, 255, 255]; }
+    }
     let mut decoded = BTreeMap::new();
     let pad = atlas.padding_px;
     let mut occupied_pixels = 0;
@@ -69,7 +72,7 @@ fn encode_page(atlas: &PreparedAtlas, dir: &Path, manifest: &mut SpriteAtlasMani
         let guid = placement.key.guid;
         if let std::collections::btree_map::Entry::Vacant(entry) = decoded.entry(guid) {
             let source = &atlas.sources[&guid];
-            let image = image::load_from_memory(&source.bytes)?.into_rgba8();
+            let image = crate::cooker::decode_sprite_rgba8(&source.bytes)?;
             if [image.width(), image.height()] != source.size { return Err(invalid(format!("Sprite {guid} decoded with unexpected dimensions"))); }
             entry.insert(image);
         }

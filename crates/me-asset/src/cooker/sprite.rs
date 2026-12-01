@@ -9,7 +9,7 @@ pub fn cook_sprite(cache: &CookCache, source: &[u8], settings: &SpriteImportSett
     if cache.contains(key) {
         return load_cooked_texture(&cache.path_for(key));
     }
-    let image = image::load_from_memory(source)?.into_rgba8();
+    let image = decode_sprite_rgba8(source)?;
     let (width, height) = image.dimensions();
     let data = image.into_raw();
     let byte_len = u32::try_from(data.len()).map_err(|_| AssetError::InvalidSprite("RGBA8 payload exceeds the cooked mip size limit".into()))?;
@@ -19,6 +19,10 @@ pub fn cook_sprite(cache: &CookCache, source: &[u8], settings: &SpriteImportSett
     let bytes = rkyv::to_bytes::<rkyv::rancor::Error>(&header).map_err(|e| AssetError::CorruptCooked(e.to_string()))?;
     cache.write_mcook(key, &bytes, &data)?;
     Ok(CookedTexture { width, height, format, mips, data })
+}
+
+pub(crate) fn decode_sprite_rgba8(source: &[u8]) -> Result<image::RgbaImage, AssetError> {
+    Ok(image::load_from_memory(source)?.into_rgba8())
 }
 
 /// Import a Sprite from disk using its adjacent `.meta` for identity and import settings.
