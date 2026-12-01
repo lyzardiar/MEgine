@@ -69,6 +69,7 @@ impl ScriptHingeJoint2D {
 }
 
 pub enum ScriptRuntimeCommand {
+    CameraFollow(crate::ScriptCameraFollowCommand),
     BodyVelocity2D([f32; 2]),
     BodyFrozen2D(bool),
     FixedJointEnabled(bool),

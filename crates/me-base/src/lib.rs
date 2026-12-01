@@ -4,6 +4,7 @@
 //! zero-`serde_json` stable-UUID reflection metadata, 4-byte aligned POD command framing,
 //! and unified `tracing` + `puffin` telemetry.
 
+pub mod camera_follow_2d;
 mod follow_transition;
 pub mod id;
 pub mod image_fill;

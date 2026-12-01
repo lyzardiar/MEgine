@@ -1,0 +1,308 @@
+//! Shared scene simulation for orthographic camera follow.
+
+use crate::{is_camera_follow_target_allowed, record_keys::SceneRecordId};
+use bevy_ecs::{prelude::*, system::{RunSystemOnce, SystemState}};
+use me_app::{App, PhysicsFixedUpdate, Plugin, Stage, Time};
+use me_base::{Affine3A, FollowTransitionMode, Vec3, camera_follow_2d::{FollowBounds2D, SanitizedFollowParams2D}};
+use me_ecs::{HierarchyBuckets, HierarchyOrder, LocalTransform, ParentEntity, SceneActive, SceneHierarchy, WorldTransform, propagate_transforms_system};
+use me_render::{Camera3D, CameraFollow2D, CameraFollowRuntimeState2D, CameraFollowViewport2D, CameraProjection, MeshRenderer, RuntimeEntityBinding};
+
+#[derive(Default, Resource)]
+struct CameraFollowSession {
+    playing: bool,
+    sim_tick_active: bool,
+}
+
+pub struct CameraFollow2DPlugin;
+
+impl Plugin for CameraFollow2DPlugin {
+    fn name(&self) -> &'static str { "me.camera_follow_2d" }
+
+    fn build(&self, app: &mut App) {
+        app.world.init_resource::<CameraFollowSession>();
+        app.world.init_resource::<CameraFollowViewport2D>();
+        app.add_systems(Stage::First, |mut session: ResMut<CameraFollowSession>| session.sim_tick_active = session.playing);
+        app.add_systems(Stage::FixedUpdate, camera_follow_2d_fixed_update_system.after(me_script::ScriptFixedUpdate).after(PhysicsFixedUpdate).after(me_script::ScriptPhysicsEvents));
+        app.add_systems(Stage::PostUpdate, camera_follow_2d_post_update_snap_system.before(propagate_transforms_system));
+        app.add_systems(Stage::Last, |mut session: ResMut<CameraFollowSession>| session.sim_tick_active = false);
+    }
+}
+
+/// Call after script session startup and before the first render. Pending script requests from startup are retained.
+pub fn begin_play_camera_follow_2d(world: &mut World) {
+    world.init_resource::<CameraFollowViewport2D>();
+    let mut session = world.get_resource_or_init::<CameraFollowSession>();
+    session.playing = true;
+    if advance(world, None) {
+        world.init_resource::<HierarchyBuckets>();
+        world.run_system_once(propagate_transforms_system).expect("camera follow startup transform propagation");
+    }
+}
+
+/// Clear session-local simulation and diagnostics when the host stops Play.
+pub fn end_play_camera_follow_2d(world: &mut World) {
+    if let Some(mut session) = world.get_resource_mut::<CameraFollowSession>() { *session = CameraFollowSession::default(); }
+    let cameras: Vec<_> = world.query_filtered::<Entity, With<CameraFollowRuntimeState2D>>().iter(world).collect();
+    for camera in cameras { world.entity_mut(camera).remove::<CameraFollowRuntimeState2D>(); }
+}
+
+fn camera_follow_2d_fixed_update_system(world: &mut World) {
+    if world.resource::<CameraFollowSession>().sim_tick_active {
+        let dt = world.resource::<Time>().fixed_step_seconds().max(1e-4);
+        advance(world, Some(dt));
+    }
+}
+
+fn camera_follow_2d_post_update_snap_system(world: &mut World) {
+    if world.resource::<CameraFollowSession>().sim_tick_active { advance(world, None); }
+}
+
+// The same ordered pass handles starting, fixed integration and zero-dt pose/target changes.
+fn advance(world: &mut World, fixed_dt: Option<f64>) -> bool {
+    let removed: Vec<_> = world.query_filtered::<Entity, (With<CameraFollowRuntimeState2D>, Or<(Without<CameraFollow2D>, Without<Camera3D>)>)>()
+        .iter(world).collect();
+    for entity in removed { world.entity_mut(entity).remove::<CameraFollowRuntimeState2D>(); }
+    let mut cameras: Vec<_> = world.query_filtered::<(Entity, Option<&HierarchyOrder>, &CameraFollow2D), With<Camera3D>>()
+        .iter(world).map(|(entity, order, follow)| (order.map_or(u32::MAX, |order| order.0), entity.to_bits(), entity, follow.bounds_enabled && follow.enabled)).collect();
+    if cameras.is_empty() { return false; }
+    // A headless host may omit ScenePlugin, and authoring order is optional on non-drawable entities.
+    if cameras.len() > 1 && cameras.iter().any(|entry| entry.0 == u32::MAX) {
+        let order: std::collections::HashMap<_, _> = crate::hierarchy::scene_preorder(world).into_iter().zip(0u32..).collect();
+        for entry in cameras.iter_mut().filter(|entry| entry.0 == u32::MAX) {
+            if let Some(&position) = order.get(&entry.2) { entry.0 = position; }
+        }
+    }
+    cameras.sort_unstable_by_key(|&(order, bits, ..)| (order, bits));
+    let viewport = *world.resource::<CameraFollowViewport2D>();
+    let has_draws = cameras.iter().any(|entry| entry.3) && scene_has_3d_draws(world);
+
+    for (_, _, entity, _) in cameras {
+        let camera = *world.get::<Camera3D>(entity).expect("queried camera");
+        let mut follow = *world.get::<CameraFollow2D>(entity).expect("queried follow");
+        if !follow.enabled || !camera.active || !hierarchy_active(world, entity) {
+            if let Some(mut state) = world.get_mut::<CameraFollowRuntimeState2D>(entity) && state.warned_perspective {
+                state.warned_perspective = false;
+            }
+            continue;
+        }
+        let original_target = follow.target;
+        let mut state = world.get::<CameraFollowRuntimeState2D>(entity).copied().unwrap_or_default();
+        update_camera(world, entity, camera, &mut follow, &mut state, viewport, has_draws, fixed_dt);
+        let mut owner = world.entity_mut(entity);
+        if follow.target != original_target { owner.get_mut::<CameraFollow2D>().unwrap().target = follow.target; }
+        owner.insert(state);
+    }
+    true
+}
+
+fn scene_has_3d_draws(world: &mut World) -> bool {
+    let mut state = SystemState::<(Query<(Entity, &MeshRenderer, &WorldTransform)>, SceneHierarchy)>::new(world);
+    let (meshes, hierarchy) = state.get(world).expect("scene draw queries");
+    meshes.iter().any(|(entity, mesh, _)| mesh.enabled && mesh.mesh_id != u32::MAX && hierarchy.is_active(entity))
+}
+
+#[allow(clippy::too_many_arguments)]
+fn update_camera(
+    world: &mut World, entity: Entity, camera: Camera3D, follow: &mut CameraFollow2D, state: &mut CameraFollowRuntimeState2D,
+    viewport: CameraFollowViewport2D, has_draws: bool, fixed_dt: Option<f64>,
+) {
+    let perspective = camera.projection != CameraProjection::Orthographic;
+    warn_once(entity, &mut state.warned_perspective, perspective, "NonOrthographicCameraFollow");
+    if perspective { return; }
+
+    let Some(local) = world.get::<LocalTransform>(entity).copied() else { return; };
+    let parent = world.get::<ParentEntity>(entity).map_or(Some(Affine3A::IDENTITY), |parent| live_pose(world, parent.0, 128));
+    let parent_valid = parent.is_some_and(|pose| xy_determinant(pose).abs() >= 1e-8 && pose.is_finite());
+    warn_once(entity, &mut state.warned_parent, !parent_valid, "DegenerateCameraParentTransform");
+    let Some(parent) = parent.filter(|_| parent_valid) else { return; };
+    let pose = parent * local.to_affine();
+    if !pose.is_finite() { return; }
+    if state.last_pose != Some((local, parent)) {
+        state.continuous_center_xy = xy(pose.translation.into());
+    }
+
+    let params = SanitizedFollowParams2D::new(follow.offset, follow.dead_zone, follow.damping, follow.teleport_distance);
+    let bounds = follow.bounds_enabled.then(|| FollowBounds2D::from_authored(follow.bounds_min, follow.bounds_max));
+    warn_once(entity, &mut state.warned_bounds, bounds.is_some_and(|(_, repaired)| repaired), "InvalidCameraFollowBounds");
+    let view_bounds = bounds.and_then(|(bounds, _)| viewport.half_extents(&camera, pose, has_draws).map(|half| (bounds, half)));
+    let can_write = !follow.bounds_enabled || view_bounds.is_some();
+    let sample = sample_target(world, entity, follow, state);
+    if state.warned_target_hierarchy {
+        state.prev_target_world_xy = None;
+        return;
+    }
+    let mut center = state.continuous_center_xy;
+    let mut snap = false;
+
+    if let Some((id, target)) = sample {
+        let changed = state.initial_start_done && state.last_target != Some(id);
+        let recovering = state.last_target == Some(id) && state.prev_target_world_xy.is_none();
+        let anchor = params.anchor(target);
+        let teleported = if changed { false }
+            else if let Some(previous) = state.prev_target_world_xy.or(state.last_active_target_xy) { params.teleported(previous, target) }
+            else { recovering && params.teleported(center, anchor) };
+        let transition_override = state.transition_override.take();
+        let transition = transition_override.unwrap_or(follow.on_target_changed);
+        snap = state.snap_requested || (!state.initial_start_done && follow.snap_on_start)
+            || ((changed || recovering || transition_override.is_some()) && transition == FollowTransitionMode::Snap) || teleported;
+        if snap { center = anchor; }
+        else if !changed && let Some(dt) = fixed_dt { center = params.step(center, target, dt); }
+
+        state.initial_start_done = true;
+        state.last_target = Some(id);
+        state.prev_target_world_xy = Some(target);
+        state.last_active_target_xy = Some(target);
+    } else {
+        state.prev_target_world_xy = None;
+        if follow.target == RuntimeEntityBinding::Unassigned {
+            state.last_target = None;
+            state.last_active_target_xy = None;
+            state.snap_requested = false;
+            state.transition_override = None;
+        } else if !state.initial_start_done && follow.snap_on_start {
+            state.snap_requested = true;
+        }
+    }
+
+    if let Some((bounds, half)) = view_bounds { center = bounds.clamp_center(center, half); }
+    let mut written = local;
+    let solved = can_write && center.into_iter().all(f64::is_finite)
+        && write_xy(world, entity, &mut written, parent, center);
+    if solved { state.continuous_center_xy = center; }
+    if snap { state.snap_requested = !solved; }
+    state.last_pose = Some((written, parent));
+}
+
+fn sample_target(world: &mut World, camera: Entity, follow: &mut CameraFollow2D, state: &mut CameraFollowRuntimeState2D) -> Option<(u64, [f64; 2])> {
+    let binding = follow.target;
+    let target = match binding {
+        RuntimeEntityBinding::Unassigned => {
+            state.recover_missing = None;
+            None
+        }
+        RuntimeEntityBinding::Entity { entity, stable_id } if world.get_entity(entity).is_ok() => {
+            state.recover_missing = Some(stable_id);
+            Some((entity, stable_id))
+        }
+        RuntimeEntityBinding::Entity { stable_id, .. } | RuntimeEntityBinding::Missing(stable_id) => {
+            if matches!(binding, RuntimeEntityBinding::Entity { .. }) {
+                state.recover_missing = Some(stable_id);
+                follow.target = RuntimeEntityBinding::Missing(stable_id);
+            }
+            if state.recover_missing == Some(stable_id) {
+                let mut query = world.query_filtered::<(Entity, &SceneRecordId), With<LocalTransform>>();
+                let mut candidates = query.iter(world).filter(|&(_, id)| id.0 == stable_id);
+                let candidate = candidates.next().filter(|_| candidates.next().is_none())
+                    .filter(|&(entity, _)| is_camera_follow_target_allowed(world, camera, entity));
+                candidate.map(|(entity, _)| {
+                    follow.target = RuntimeEntityBinding::Entity { entity, stable_id };
+                    (entity, stable_id)
+                })
+            } else { None }
+        }
+    };
+    let missing = match follow.target { RuntimeEntityBinding::Missing(id) => Some(id), _ => None };
+    if let Some(stable_id) = missing && state.warned_missing != missing {
+        tracing::warn!(?camera, stable_id, "CameraFollowTargetMissing");
+    }
+    state.warned_missing = missing;
+
+    let invalid_hierarchy = target.is_some_and(|(entity, _)| !is_camera_follow_target_allowed(world, camera, entity));
+    warn_once(camera, &mut state.warned_target_hierarchy, invalid_hierarchy, "InvalidCameraFollowTargetHierarchy");
+    let (entity, id) = target.filter(|_| !invalid_hierarchy)?;
+    if !hierarchy_active(world, entity) { return None; }
+    let pose = live_pose(world, entity, 128)?;
+    pose.is_finite().then(|| (id, xy(pose.translation.into())))
+}
+
+fn warn_once(entity: Entity, latch: &mut bool, condition: bool, message: &'static str) {
+    if condition && !*latch { tracing::warn!(?entity, "{message}"); }
+    *latch = condition;
+}
+
+fn hierarchy_active(world: &World, mut entity: Entity) -> bool {
+    for _ in 0..=128 {
+        if world.get::<SceneActive>(entity).is_some_and(|active| !active.0) { return false; }
+        let Some(parent) = world.get::<ParentEntity>(entity) else { return true; };
+        entity = parent.0;
+    }
+    false
+}
+
+fn live_pose(world: &World, entity: Entity, remaining: usize) -> Option<Affine3A> {
+    let local = world.get::<LocalTransform>(entity)?.to_affine();
+    match world.get::<ParentEntity>(entity) {
+        Some(parent) if remaining > 0 => Some(live_pose(world, parent.0, remaining - 1)? * local),
+        Some(_) => None,
+        None => Some(local),
+    }
+}
+
+fn xy(position: Vec3) -> [f64; 2] { [f64::from(position.x), f64::from(position.y)] }
+
+fn xy_determinant(parent: Affine3A) -> f64 {
+    let [ux, uy] = xy(parent.matrix3.x_axis.into());
+    let [vx, vy] = xy(parent.matrix3.y_axis.into());
+    ux * vy - uy * vx
+}
+
+fn write_xy(world: &mut World, entity: Entity, local: &mut LocalTransform, parent: Affine3A, center: [f64; 2]) -> bool {
+    let [ux, uy] = xy(parent.matrix3.x_axis.into());
+    let [vx, vy] = xy(parent.matrix3.y_axis.into());
+    let [wx, wy] = xy(parent.matrix3.z_axis.into());
+    let [tx, ty] = xy(parent.translation.into());
+    let z = f64::from(local.translation[2]);
+    let [rx, ry] = [center[0] - (tx + z * wx), center[1] - (ty + z * wy)];
+    let det = xy_determinant(parent);
+    let next = [((vy * rx - vx * ry) / det) as f32, ((ux * ry - uy * rx) / det) as f32];
+    if !next.into_iter().all(f32::is_finite) { return false; }
+    let mut changed = false;
+    for (coordinate, next) in local.translation[..2].iter_mut().zip(next) {
+        if (*coordinate - next).abs() > 1e-7 {
+            *coordinate = next;
+            changed = true;
+        }
+    }
+    if changed { world.get_mut::<LocalTransform>(entity).unwrap().translation = local.translation; }
+    true
+}
+
+pub(crate) fn apply_script_command(world: &mut World, camera: Entity, command: me_script::ScriptCameraFollowCommand) {
+    use me_script::ScriptCameraFollowCommand::*;
+    let Some(mut follow) = world.get::<CameraFollow2D>(camera).copied() else { return; };
+    if world.get::<Camera3D>(camera).is_none() { return; }
+    let previous = follow;
+    match command {
+        Target { binding, mode } => {
+            let target = match binding {
+                None => RuntimeEntityBinding::Unassigned,
+                Some((entity, stable_id)) => {
+                    if !is_camera_follow_target_allowed(world, camera, entity) || crate::record_keys::record_id(world, entity) != stable_id { return; }
+                    RuntimeEntityBinding::Entity { entity, stable_id }
+                }
+            };
+            if follow.target == target { return; }
+            follow.target = target;
+            let mut owner = world.entity_mut(camera);
+            let mut state = owner.entry::<CameraFollowRuntimeState2D>().or_default().into_mut();
+            state.transition_override = mode;
+            if target == RuntimeEntityBinding::Unassigned { state.snap_requested = false; }
+        }
+        Snap => {
+            if follow.target != RuntimeEntityBinding::Unassigned {
+                let mut owner = world.entity_mut(camera);
+                owner.entry::<CameraFollowRuntimeState2D>().or_default().into_mut().snap_requested = true;
+            }
+        }
+        Offset(offset) => follow.offset = offset,
+        Bounds(bounds) => {
+            follow.bounds_enabled = bounds.is_some();
+            if let Some((min, max)) = bounds { (follow.bounds_min, follow.bounds_max) = (min, max); }
+        }
+    }
+    if follow != previous { *world.get_mut::<CameraFollow2D>(camera).unwrap() = follow; }
+}
+
+#[cfg(test)]
+#[path = "camera_follow_2d_tests.rs"]
+mod tests;

@@ -4204,3 +4204,10 @@ try {
 - `cargo test --locked -q -p me-scene --target-dir target camera_follow` 退出 `0`，8 项通过。覆盖单事务创建、挂载和拒绝非法绑定、稳定 ID、删除后一次撤销重连与重做、快照事务重绑、子树与 Prefab 复制、RON／二进制保存重开。显式 `Missing` 保持缺失。
 - `cargo test --locked -q -p me-scene --target-dir target --lib format:: -- --skip camera_follow` 退出 `0`，92 项通过。旧版解码保持原分发，MSCENE22 新冻结夹具由 `e18e325` 原始写入器生成。夹具验证透视及像素完美正交相机、Canvas 填充值、2D Sprite 骨骼和 3D 蒙皮读档及保存重开。固定夹具 `crates/me-scene/src/format/fixtures/camera_follow_v22.bin` 的 SHA-256 为 `f20c5b59ed40284aa695d115b2857c16a1358a7b8cd98e019cbea586f6cb4dcc`。
 - 待集成批次验证。Editor 与 Player 接通后按系统规格核对 CF-01～CF-06，并按编辑器规格核对 CF-UE-01～CF-UE-10。重点核对跨宿主读档、删除后运行时恢复、Play／Stop 快照和事务栈，以及无跟随组件相机的位姿与像素一致性。依据 [归档规格 §5.1](designs/camera-follow-2d.md#51-归档升版两遍解析删除重连与旧相机零回归) 和 [编辑器验收规格](designs/camera-follow-2d-ue.md)。
+
+## 2D 正交跟随相机共享运行时与 QuickJS（`subtask_1d8a952b`）
+
+- 基于 `a0dc497` 的稳定目标与 MSCENE23 数据候选。定点检查 `subtask_c61a3eeb` 的 Git 引用和原生 QA 路径后实现共享解算。候选分支为 `codex/task-180d0e5c-camera-runtime`。
+- 变更路径为 `crates/me-base/src/camera_follow_2d.rs`、`crates/me-render/src/{camera_follow.rs,extract.rs,pixel_perfect.rs}`、`crates/me-scene/src/{camera_follow_2d.rs,camera_follow_2d_tests.rs,script_host.rs}` 和 `crates/me-script/src/{camera_follow.rs,host_api.rs,host_api/dispatch.rs,host_api.js,runtime_api.rs,sdk_behavior.d.ts}` 及对应导出。
+- `cargo test --locked -q -p me-base -p me-render -p me-scene -p me-script --target-dir target -- camera_follow` 退出 `0`，20 项通过（Base 3、Render 1、Scene 15、Script 1）。覆盖双精度死区、阻尼与亚纹素尾段、大小和分数边界、像素内缩、父子相机顺序、保局部 Z 写回、同帧瞬移和 Snap／Smooth、失活与删除恢复，以及 QuickJS 四个接口的暂存提交、参数错误和整回调回滚。架构检查和暂存差异检查退出 `0`。
+- 双端集成待批次验证。按 `2f63dfd` 的签名安装 `CameraFollow2DPlugin`，在脚本会话启动后调用 `begin_play_camera_follow_2d`，窗口尺寸或设备限制变化时同步 `CameraFollowViewport2D`，停止会话时调用 `end_play_camera_follow_2d` 并恢复 Editor 作者快照。双端候选按 CF-01～CF-06 核对固定步、可视边界、运行脚本、旧相机像素和 Play／Pause／Step／Stop。风险集中在启动首帧视口尺寸、跨宿主阶段顺序和作者快照恢复。依据 [共享运行时规格](designs/camera-follow-2d.md)。

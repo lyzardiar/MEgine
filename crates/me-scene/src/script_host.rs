@@ -219,6 +219,7 @@ impl ScriptHostAdapter for SceneScriptHost {
     fn apply_runtime_command(&self, world: &mut World, entity: Entity, command: ScriptRuntimeCommand) {
         use ScriptRuntimeCommand::*;
         match command {
+            CameraFollow(command) => crate::camera_follow_2d::apply_script_command(world, entity, command),
             BodyVelocity2D(velocity) => {
                 if let Some(mut physics) = world.get_resource_mut::<PhysicsWorld2D>() { physics.set_body_velocity(entity, Vec2::from_array(velocity)); }
             }

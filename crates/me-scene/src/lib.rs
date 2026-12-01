@@ -19,6 +19,7 @@ pub use skinning_3d::SerializedSkinnedMesh3D;
 mod hierarchy;
 mod joint_bindings;
 mod record_keys;
+pub mod camera_follow_2d;
 mod script_host;
 pub use script_host::SceneScriptHost;
 pub mod transaction;
