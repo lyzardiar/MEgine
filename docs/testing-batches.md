@@ -4573,3 +4573,9 @@ crew-build -- pwsh -NoProfile -File <隔离树定向驱动绝对路径> -BinDir 
 | 重启后重建 | 1796145311098 → 1796145313607 |
 
 四条 `result.ron` 均有 schema、PID、Player 角色、engine_version、build_id、project、scene 与 Ready，逐字段匹配对应 stdout，PNG 哈希及时间戳见总回执。两轮均完成隔离工程、state-dir、硬链接和抓帧临时数据清理。向 `task_f47f1395`／`task_a11ee928` 交同一冻结 Hub、恢复后的 Ready 与时间戳回执。真实窗口持锁、资源管理器跳转和混合 DPI 归 HCU-DESK-01。正式门禁待 Hub 启动回执路径显示修正及原版驱动夹具校正后复审。[原版回执](../tmp/docs-artifacts/testing-batches/hub-project-cache/task_34e6c02b/formal/receipt.ron) · [原版 UI 实测](../tmp/docs-artifacts/testing-batches/hub-project-cache/task_34e6c02b/observed/5bac74267ae64497b767c2855aaee9b9-hub-cache-ui.ron) · [定向 UI 实测](../tmp/docs-artifacts/testing-batches/hub-project-cache/task_34e6c02b/focused-r2-raw/hub-cache-ui.ron) · [定向驱动](../tmp/docs-artifacts/testing-batches/hub-project-cache/task_34e6c02b/verify-hub-cache-focused-qa.ps1) · [Ready 和文件指纹总回执](../tmp/docs-artifacts/testing-batches/hub-project-cache/task_34e6c02b/receipt.json)
+
+### Hub 缓存返工候选核对（task_34e6c02b）
+
+本轮复核确认两项修正尚无可读集成交付。远端 `codex/task-8bfe1bd6-hub-cache` 仍为 `bfa2df211306f08f7118df1f5947aca6906d71f5`。检查远端 37 个分支头，均已有本地提交对象。按启动回执、Hub 启动和正式驱动路径核对 Git 历史。原实现检出干净，主工作区未跟踪的 `scripts/verify-hub-project-cache.ps1` 与 `4626598` 同一 blob `62d0bcf10487a8feea8bfeebd2a2e4ed0278ca78`。本轮 `git ls-remote`、`git status`、`git rev-parse`、`git hash-object` 和工具链核对均退出 `0`。[实际命令及候选核对](../tmp/docs-artifacts/testing-batches/hub-project-cache/task_34e6c02b/retest-preflight.json)
+
+复算原构建源码树、清单、锁文件、四程序与 134 份证据的 SHA-256，核对 Rust／Cargo 版本及 `x86_64-pc-windows-msvc` Release 构建记录。原版正式矩阵退出 `1`，回执 SHA-256 `46a2b38db8b50d7638301189deb438bd9d91f1e30b71aa1d754b44c333f19883`。四份原始 Ready 均在 `project` 字段保留 Windows 扩展路径前缀，原版驱动仍含错误的锁侧车类型、33 位恢复 ID 和同目录引擎自动发现干扰。该结论来自原始回执复核。本轮新 Release 构建、正式 HC-01～08／HCU-01～10 和返工候选交接均未执行。仍需同时交付启动回执修正和正式驱动修正，届时从同一集成提交固定四程序并重验正式矩阵。[原版退出 1 回执](../tmp/docs-artifacts/testing-batches/hub-project-cache/task_34e6c02b/formal/receipt.ron)
