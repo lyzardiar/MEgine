@@ -1998,6 +1998,19 @@ impl Global {
         self.hub.queues.remove(queue_id);
     }
 
+    #[cfg(all(feature = "std", not(target_arch = "wasm32"), target_has_atomic = "64"))]
+    pub fn buffer_enable_readback_trace(
+        &self,
+        id: id::BufferId,
+        capacity: usize,
+    ) -> Option<Arc<crate::readback_trace::ReadbackTraceBuffer>> {
+        use crate::readback_trace::{ReadbackTrace, ReadbackTraceBuffer};
+        let buffer = self.hub.buffers.get(id).get().ok()?;
+        let trace = buffer.device.readback_trace.get_or_init(|| Arc::new(ReadbackTrace::new(capacity)));
+        Some(buffer.readback_trace.get_or_init(|| Arc::new(ReadbackTraceBuffer::new(trace.clone()))).clone())
+    }
+
+
     /// `op.callback` is always called, even in case of errors.
     pub fn buffer_map_async(
         &self,

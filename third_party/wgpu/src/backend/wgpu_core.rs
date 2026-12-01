@@ -2226,6 +2226,11 @@ impl Drop for CoreSampler {
 }
 
 impl CoreBuffer {
+    #[cfg(all(wgpu_core, feature = "std", not(target_arch = "wasm32"), target_has_atomic = "64"))]
+    pub(crate) fn enable_readback_trace(&self, capacity: usize) -> Option<Arc<wgc::readback_trace::ReadbackTraceBuffer>> {
+        self.context.0.buffer_enable_readback_trace(self.id, capacity)
+    }
+
     pub(crate) fn map_with_completion(
         &self,
         mode: crate::MapMode,

@@ -310,18 +310,35 @@ pub struct BufferMapSignal {
     expected: u64,
     success: u64,
     failure: u64,
+    #[cfg(all(feature = "std", not(target_arch = "wasm32"), target_has_atomic = "64"))]
+    trace: Option<crate::readback_trace::ReadbackTraceRequest>,
 }
 
 #[cfg(target_has_atomic = "64")]
 impl BufferMapSignal {
     pub fn new(state: Arc<core::sync::atomic::AtomicU64>, expected: u64, success: u64, failure: u64) -> Self {
-        Self { state, expected, success, failure }
+        Self {
+            state, expected, success, failure,
+            #[cfg(all(feature = "std", not(target_arch = "wasm32"), target_has_atomic = "64"))]
+            trace: None,
+        }
+    }
+
+    #[cfg(all(feature = "std", not(target_arch = "wasm32"), target_has_atomic = "64"))]
+    pub fn with_readback_trace(mut self, trace: crate::readback_trace::ReadbackTraceRequest) -> Self {
+        self.trace = Some(trace);
+        self
     }
 
     pub fn complete(self, ok: bool) {
         use core::sync::atomic::Ordering;
         let value = if ok { self.success } else { self.failure };
-        let _ = self.state.compare_exchange(self.expected, value, Ordering::AcqRel, Ordering::Acquire);
+        let published = self.state.compare_exchange(self.expected, value, Ordering::AcqRel, Ordering::Acquire);
+        #[cfg(all(feature = "std", not(target_arch = "wasm32"), target_has_atomic = "64"))]
+        if let (Ok(_), Some(trace)) = (&published, self.trace) {
+            trace.published(ok);
+        }
+        let _ = published;
     }
 }
 
@@ -557,6 +574,8 @@ pub struct Buffer {
     pub(crate) label: String,
     pub(crate) tracking_data: TrackingData,
     pub(crate) map_state: Mutex<BufferMapState>,
+    #[cfg(all(feature = "std", not(target_arch = "wasm32"), target_has_atomic = "64"))]
+    pub(crate) readback_trace: crate::OnceCellOrLock<Arc<crate::readback_trace::ReadbackTraceBuffer>>,
     /// What [`Buffer::destroy`] took from a buffer that was mapped. It is freed when the buffer
     /// drops, since the mapped pointer, and the views over it, read the raw buffer until then.
     pub(crate) destroyed_while_mapped: crate::OnceCellOrLock<DestroyedBuffer>,
@@ -796,6 +815,11 @@ impl Buffer {
             return Err((op, e.into()));
         }
 
+        #[cfg(all(feature = "std", not(target_arch = "wasm32"), target_has_atomic = "64"))]
+        let trace = match op.callback.as_ref() {
+            Some(BufferMapCompletion::Signal(signal)) => signal.trace.clone(),
+            _ => None,
+        };
         let submit_index = {
             let snatch_guard = device.snatchable_lock.read();
             if let Err(e) = self.check_destroyed(&snatch_guard) {
@@ -837,7 +861,11 @@ impl Buffer {
                         // and could implement a special case to directly attach it to that
                         // submission. However, the queue is searched in reverse, so finding
                         // that the buffer is used by the latest submission will be fast.
-                        Some(queue.lock_life().map(self).unwrap_or(0))
+                        let mut life = queue.lock_life();
+                        let index = life.map(self).unwrap_or(0);
+                        #[cfg(all(feature = "std", not(target_arch = "wasm32"), target_has_atomic = "64"))]
+                        if let Some(trace) = &trace { trace.registered(index); }
+                        Some(index)
                     }
                 }
             } else {
@@ -861,6 +889,8 @@ impl Buffer {
         if let Some(index) = submit_index {
             Ok(index)
         } else {
+            #[cfg(all(feature = "std", not(target_arch = "wasm32"), target_has_atomic = "64"))]
+            if let Some(trace) = &trace { trace.registered(0); }
             // We don't have a queue, so go ahead and map the buffer.
             // We can safely unwrap below since we just set the `map_state` to `BufferMapState::Waiting`.
             let (operation, status) = self.map(&device.snatchable_lock.read()).unwrap();

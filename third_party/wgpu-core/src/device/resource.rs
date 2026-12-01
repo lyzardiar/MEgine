@@ -230,6 +230,8 @@ pub struct Device {
     /// [`active_submission_index`]: CommandIndices::active_submission_index
     pub(crate) last_successful_submission_index: hal::AtomicFenceValue,
 
+    #[cfg(all(feature = "std", not(target_arch = "wasm32"), target_has_atomic = "64"))]
+    pub(crate) readback_trace: OnceCellOrLock<Arc<crate::readback_trace::ReadbackTrace>>,
     pub(crate) fence: ManuallyDrop<Box<dyn hal::DynFence>>,
     pub(crate) snatchable_lock: SnatchLock,
 
@@ -537,6 +539,8 @@ impl Device {
                 },
             ),
             last_successful_submission_index: AtomicU64::new(0),
+            #[cfg(all(feature = "std", not(target_arch = "wasm32"), target_has_atomic = "64"))]
+            readback_trace: OnceCellOrLock::new(),
             fence: ManuallyDrop::new(fence),
             snatchable_lock: unsafe { SnatchLock::new(rank::DEVICE_SNATCHABLE_LOCK) },
             valid: AtomicBool::new(true),
@@ -898,6 +902,9 @@ impl Device {
             }
         };
 
+        #[cfg(all(feature = "std", not(target_arch = "wasm32"), target_has_atomic = "64"))]
+        if let Some(trace) = self.readback_trace.get() { trace.observe_fence(current_finished_submission); }
+
         // Prevent new commands from being submitted as we want to act on `queue_empty`.
         let command_indices = self.command_indices.read();
         // Check that the device is valid. This is combined with queue empty to decide whether
@@ -1130,6 +1137,8 @@ impl Device {
                 BufferInitTracker::new(aligned_size),
             ),
             map_state: Mutex::new(rank::BUFFER_MAP_STATE, resource::BufferMapState::Idle),
+            #[cfg(all(feature = "std", not(target_arch = "wasm32"), target_has_atomic = "64"))]
+            readback_trace: OnceCellOrLock::new(),
             destroyed_while_mapped: OnceCellOrLock::new(),
             label: desc.label.to_string(),
             tracking_data: TrackingData::new(self.tracker_indices.buffers.clone()),
@@ -1328,6 +1337,8 @@ impl Device {
                 BufferInitTracker::new(0),
             ),
             map_state: Mutex::new(rank::BUFFER_MAP_STATE, resource::BufferMapState::Idle),
+            #[cfg(all(feature = "std", not(target_arch = "wasm32"), target_has_atomic = "64"))]
+            readback_trace: OnceCellOrLock::new(),
             destroyed_while_mapped: OnceCellOrLock::new(),
             label: desc.label.to_string(),
             tracking_data: TrackingData::new(self.tracker_indices.buffers.clone()),
