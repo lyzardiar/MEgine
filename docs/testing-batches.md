@@ -4197,3 +4197,19 @@ try {
 ```
 
 原生待测项为 DESK-01 真实鼠标按住 Shift 的 5% 连续吸附、松手撤销，DESK-02 拖动中 Alt+Tab 后值、脏标和历史的回滚，及三档实际窗口的 Inspector 视觉走查。风险集中于原生事件顺序、DPI 与关联 Prefab 的覆盖集联动。依据工作区接续大纲 `docs/designs/canvas-image-fill-round1.md` 和 [Inspector 和预览 UE](designs/canvas-image-fill-ue.md)。
+
+## Sprite 法线配对、线性图集与独立采样（`subtask_d9b16286`）
+
+- 以 `e18e325` 为基线，代码候选为 `459f90b → 90859e0 → 52439a2`，接续原资产单 `task_16fea74a`，供 `task_ff502162` 合入。范围为 `crates/me-asset/src/{meta,sprite_index,sprite_normal,sprite_atlas,tile,cooker,lib}.rs`、`crates/me-asset/src/{sprite_atlas,cooker}/` 及 `crates/me-render/src/{lib,sprite_assets,sprite_normal_assets}.rs`、`crates/me-render/src/sprite_normal_assets/tests.rs`。
+- `SpriteAssetIndex::resolve_normal_pair` 采用 GUID 优先并支持仅路径配对。侧车保留 schema 2，未配对默认字段省略。图集派生相同尺寸的 `Multiple` 切片，冲突时报出切片及来源。法线页采用 `Rgba8Unorm` 与 `[128,128,255,255]` 填底。旧纯 sRGB 页的内容键、清单及像素兼容检查通过。
+- `SpriteAssets::resolve_normal` 和 `normal_status` 提供独立纹理、UV 和取样状态。离屏测试覆盖主图和法线的四种驻留组合及最近邻纹素读回，覆盖改名、重导入、重烘焙、缺页或陈旧页转散图、非法配对转平面和诊断去重。仅路径配对误用同号同尺寸异源矩形派生切片的回归用例修复前退出 `101`，修复后按源矩形转散图。
+
+| 定向检查 | 退出码 | 实测结果 |
+| --- | --- | --- |
+| `cargo test --locked -q -p me-asset -p me-render -- normal` | `0` | 资产 15、渲染 4，合计 19 通过、0 失败 |
+| `cargo test --locked -q -p me-asset -p me-render -- atlas --skip normal` | `0` | 资产 6、渲染 2，合计 8 通过、0 失败 |
+| `python -B scripts/check-arch.py` | `0` | 23 个 crate，17 个既有文件行数软告警 |
+| `git diff --check e18e325` | `0` | 候选差异通过 |
+| `cargo clean --target-dir target` | `0` | 回收隔离 Debug 产物 4.2 GiB，临时夹具与目录已清理 |
+
+- 待批次验证。合入方向光场和运行包依赖后，按系统规格 §4.3 执行 `python -B scripts/verify-sprite-normal-2d.py --candidate <SHA> --binary-dir <Release目录> --baseline-editor <基线Editor> --baseline-player <基线Player>`。核对 Editor／Player 像素、包内源法线回退和旧 Light2D 像素差。当前待覆盖风险为打包依赖闭包与双端实际着色。
