@@ -14,6 +14,17 @@ Author: MiYu。2026-10-23起执行，规则入口为[AGENTS.md](../AGENTS.md)。
 - **待批次验证**。 `task_3cfc15b6` 接入 Editor／Player F0、Stop 和 F45 双端输入，适配新增胶囊轴向和重置入口。合入后验证旧场景归档、QuickJS 固定子步消费、四轨 F0/F30/F60 与 F45 变更后的 F46/F90 对账。候选 Release、跨包与原生走查由 `task_11112f90` 汇总。
 
 
+## v2 · QuickJS 3D 物理接线（`subtask_8f9bc7f9`）
+
+从 `d1f3027` 迁入 QuickJS 查询、掩码和回调，联编共享内核 `9fb7909`。变更位于 `crates/me-script/src/`、`crates/me-script/physics-3d.md` 和 `crates/me-scene/src/script_host{.rs,/physics_3d.rs}`。
+
+- `ctx` 和 `ME` 提供 `raycast3D(origin, direction, maxDistance, options?)`、`getCollisionMask3D(target?)` 与显式目标 `setCollisionMask3D(target, mask)`，`ctx` 支持 `setCollisionMask3D(mask)`。掩码范围为 `0..=0xffffffff`，写入随回调提交，同值写入保留 ECS 组件的变更标记状态，异常回滚。
+- `ScriptPhysicsEventCursor3D` 读取 `PhysicsEvents3D::ordered` 后缀。每个固定子步先执行 `onFixedUpdate`，求解后处理本段四类 3D 回调。重分类遵循旧 Exit、新 Enter，会话启动跳过旧缓冲，失效实体只作为 Exit 载荷中的 ID。
+- 定向用例 `cargo test --locked -q -p me-script physics_3d` 4 项通过，`cargo test --locked -q -p me-scene physics_3d` 2 项通过，退出码均为 `0`。真实 Rapier／QuickJS 用例在 F0 命中第 31 层传感器，三子步依次收到 CollisionEnter、CollisionExit、TriggerEnter、TriggerExit，覆盖销毁、Stop 和重启。底层旧三参数射线复用 `9fb7909` 通过回执，已核对 `me-physics`、`me-app` 和 `me-ecs` 与回执一致。
+- 宿主回归 `cargo test --locked -q -p me-script --lib -- image_fill_tests:: canvas_group_tests:: canvas_control_tests:: joints_2d_tests:: quickjs_pod_batch_hot_reload_and_sdk_codegen` 14 项通过，`cargo test --locked -q -p me-scene --lib script_host::tests::` 2 项通过，退出码均为 `0`。 `python scripts/check-arch.py` 退出 `0`，检查 23 个 crate，17 项既有尺寸软告警。
+- **待批次验证**。在 Editor／Player 宿主先完成 F0 物理注册，再启动脚本会话。合入后用四轨夹具对账两个宿主的 F0 射线、F45 变更和 Stop 重启，并核对脚本回调序列。
+
+
 ## v2 · 2D 单向平台物理内核交接（`task_aafc201b`）
 
 物理实现位于 `crates/me-physics/src/{lib.rs,one_way2d.rs,world2d.rs,world2d/one_way.rs,world2d/step.rs}`，定向测试位于 `one_way2d_tests.rs`。按 [物理规格](designs/physics-2d-one-way-platform.md) 和 [编辑器规格](designs/physics-2d-one-way-platform-ue.md) 衔接 QuickJS（`subtask_7fbdf28a`）、Scene（`subtask_6ce1c2f4`）和双端夹具（`subtask_8ee67015`）。

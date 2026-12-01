@@ -1,5 +1,5 @@
 use crate::{
-    QuickJsVm, ScriptComponents, ScriptEntityRef, ScriptFault, ScriptHostAdapter, ScriptLogLevel, ScriptLogOrigin, ScriptSlot, ScriptSourceLoader,
+    QuickJsVm, ScriptPhysicsEventCursor3D, ScriptComponents, ScriptEntityRef, ScriptFault, ScriptHostAdapter, ScriptLogLevel, ScriptLogOrigin, ScriptSlot, ScriptSourceLoader,
     host_api::ScriptTime,
     session::{ScriptDiagnostics, fault_origin, finish_callback, is_unassigned, origin, slot_origin, to_fault},
     vm_runtime::{Behavior, Hook, Instance, ResolvedField, SlotArgs, SlotCallback, live_entities},
@@ -50,14 +50,18 @@ pub(crate) struct PlaySession {
     reported_module_faults: HashSet<String>,
     physics_event_frame: u64,
     physics_event_cursor: usize,
+    physics_3d_cursor: ScriptPhysicsEventCursor3D,
+    physics_3d_sequence: usize,
 }
 
 impl PlaySession {
-    pub fn new(adapter: Rc<dyn ScriptHostAdapter>, loader: Arc<dyn ScriptSourceLoader>) -> Self {
+    pub fn new(adapter: Rc<dyn ScriptHostAdapter>, loader: Arc<dyn ScriptSourceLoader>, world: &World) -> Self {
+        let mut physics_3d_cursor = ScriptPhysicsEventCursor3D::default();
+        adapter.physics_events_3d(world, &mut physics_3d_cursor);
         Self {
             adapter, loader, global_path: "mengine:legacy".into(),
             slots: HashMap::new(), order: Vec::new(), reported_module_faults: HashSet::new(),
-            physics_event_frame: 0, physics_event_cursor: 0,
+            physics_event_frame: ScriptTime::read(world).frame, physics_event_cursor: 0, physics_3d_cursor, physics_3d_sequence: 0,
         }
     }
 
@@ -259,16 +263,39 @@ impl PlaySession {
         if frame != self.physics_event_frame {
             self.physics_event_frame = frame;
             self.physics_event_cursor = 0;
+            self.physics_3d_cursor = ScriptPhysicsEventCursor3D::default();
+            self.physics_3d_sequence = 0;
         }
         for (sensor, other) in self.adapter.trigger_enters_2d(world, &mut self.physics_event_cursor) {
             let args = SlotArgs::TriggerEnter2D(sensor, other);
             self.canvas_callback(world, vm, diagnostics, sensor, args);
             self.canvas_callback(world, vm, diagnostics, other, args);
         }
+        let events = self.adapter.physics_events_3d(world, &mut self.physics_3d_cursor);
+        if events.is_empty() { return; }
+        if events.iter().any(|event| {
+            let (first, second) = event.endpoints();
+            world.get::<ScriptComponents>(first).is_some() || world.get::<ScriptComponents>(second).is_some()
+        }) {
+            self.synchronize(world, vm, diagnostics);
+        }
+        for event in events {
+            let (first, second) = event.endpoints();
+            if first == second { continue; }
+            let args = SlotArgs::Physics3D(event, self.physics_3d_sequence);
+            self.physics_3d_sequence += 1;
+            for entity in [first, second] {
+                if world.get::<ScriptComponents>(entity).is_some() { self.call_entity_hooks(world, vm, diagnostics, entity, args); }
+            }
+        }
     }
 
     pub fn canvas_callback(&mut self, world: &mut World, vm: &mut QuickJsVm, diagnostics: &mut ScriptDiagnostics, entity: Entity, args: SlotArgs<'_>) -> bool {
         self.synchronize(world, vm, diagnostics);
+        self.call_entity_hooks(world, vm, diagnostics, entity, args)
+    }
+
+    fn call_entity_hooks(&mut self, world: &mut World, vm: &mut QuickJsVm, diagnostics: &mut ScriptDiagnostics, entity: Entity, args: SlotArgs<'_>) -> bool {
         let mut handled = false;
         for key in self.order.iter().copied().filter(|key| key.0 == entity).collect::<Vec<_>>() {
             let slot = &self.slots[&key];
@@ -294,7 +321,7 @@ impl PlaySession {
         if origin.entity_name.is_none() { origin.entity_name.clone_from(&slot.origin.entity_name); }
         if origin.entity_stable_id.is_none() { origin.entity_stable_id = slot.origin.entity_stable_id; }
         let token = vm.script.host.begin(world, adapter, Some(entity));
-        let result = vm.call_behavior(instance, behavior, SlotCallback { args, token, entity, slot_id, time });
+        let result = vm.script.host.with_raycast(world, adapter, || vm.call_behavior(instance, behavior, SlotCallback { args, token, entity, slot_id, time }));
         let invocation = vm.script.host.finish();
         if vm.debugger_stopped() { return false; }
         match finish_callback(world, vm, diagnostics, adapter, origin.clone(), invocation, result, true) {

@@ -75,7 +75,47 @@ export interface ScriptHingeJointMotor2D {
   speedDeg: number;
   maxTorque: number;
 }
+export interface ScriptRayOptions3D {
+  /** Unsigned 32-bit target-layer mask. Defaults to 0xffffffff. */
+  layerMask?: number;
+  includeSensors?: boolean;
+  includeSolids?: boolean;
+  /** An inside origin reports toi = 0 when true, or the exit surface when false. Defaults to true. */
+  solid?: boolean;
+  /** In a component callback, exclude ctx.entity. ME uses the same current callback owner. */
+  excludeSelf?: boolean;
+  /** Optional explicit exclusion. With excludeSelf, this must identify the same entity. */
+  excludeEntity?: EntityId | null;
+}
+export type ScriptRayHit3D = Readonly<{
+  entity: EntityId;
+  toi: number;
+  point: Readonly<ScriptVec3>;
+  normal: Readonly<ScriptVec3>;
+  isSensor: boolean;
+}>;
+/** A copied event ID can outlive its entity. Host reads return null and writes ignore an absent target. */
+export type ScriptCollisionEvent3D = Readonly<{
+  kind: "enter" | "exit";
+  sequence: number;
+  entityA: EntityId;
+  entityB: EntityId;
+  point: Readonly<ScriptVec3>;
+  normalAToB: Readonly<ScriptVec3>;
+}>;
+export type ScriptTriggerEvent3D = Readonly<{
+  kind: "enter" | "exit";
+  sequence: number;
+  sensor: EntityId;
+  other: EntityId;
+}>;
+
 export interface ScriptHostApi {
+  /** Query during a callback. Direction is normalized and toi is measured in world units. By default only solid targets are included. */
+  raycast3D(origin: Readonly<ScriptVec3>, direction: Readonly<ScriptVec3>, maxDistance: number, options?: ScriptRayOptions3D): ScriptRayHit3D | null;
+  getCollisionMask3D(target?: EntityId | null): number | null;
+  /** Stage an unsigned integer 0..0xffffffff. Published on callback success, and used by physics at the next sync. */
+  setCollisionMask3D(target: EntityId | null, mask: number): void;
   getInput(): ScriptInputSample;
   getBodyVelocity2D(target?: EntityId | null): ScriptVec2 | null;
   getFixedJoint2D(target?: EntityId | null): ScriptFixedJoint2D | null;
@@ -160,6 +200,8 @@ export interface ScriptContext extends ScriptHostApi {
   setImageFill(target: EntityId | null, patch: ScriptImageFillPatch): void;
   setImageFillAmount(amount: number): void;
   setImageFillAmount(target: EntityId | null, amount: number): void;
+  setCollisionMask3D(mask: number): void;
+  setCollisionMask3D(target: EntityId | null, mask: number): void;
   getCanvasGroupAlpha(target?: EntityId | null): number | null;
   setCanvasGroupAlpha(value: number): void;
   setCanvasGroupAlpha(target: EntityId | null, value: number): void;
@@ -203,6 +245,11 @@ export type BehaviourModule<F extends Record<string, ScriptFieldSchema> = Record
   onUpdate?(ctx: ScriptContext, dt: number): void;
   onCanvasClick?(ctx: ScriptContext, count: number): void;
   onTriggerEnter2D?(ctx: ScriptContext, sensor: EntityId, other: EntityId): void;
+  /** 3D hooks run after each fixed physics substep, in runtime pair order. Both live endpoints receive the same frame-local sequence number. */
+  onCollisionEnter3D?(ctx: ScriptContext, event: ScriptCollisionEvent3D): void;
+  onCollisionExit3D?(ctx: ScriptContext, event: ScriptCollisionEvent3D): void;
+  onTriggerEnter3D?(ctx: ScriptContext, event: ScriptTriggerEvent3D): void;
+  onTriggerExit3D?(ctx: ScriptContext, event: ScriptTriggerEvent3D): void;
   onCanvasAction?(ctx: ScriptContext, action: string, source: EntityId, count: number): void;
   onCanvasInput?(ctx: ScriptContext, input: ScriptInputSample, mode: "editor" | "player", focused: EntityId | null): void;
   onSliderChanged?(ctx: ScriptContext, value: number): void;

@@ -16,6 +16,7 @@ mod debug_watchdog;
 mod diagnostics;
 mod host_api;
 mod image_fill;
+mod physics_3d;
 mod lifecycle;
 mod loader;
 pub mod model;
@@ -36,6 +37,7 @@ pub use debug_rewrite::{DebugFunction, DebugModule, DebugRewrite, StatementSite,
 pub use diagnostics::{DebugResumeAction, JsStackInspector, ScriptDebugHook, ScriptFault, ScriptFaultKind, ScriptLog, ScriptLogLevel, ScriptLogOrigin, SourceLocation, StackFrameMapper};
 pub use host_api::{NoScriptHostAdapter, ScriptHostAdapter};
 pub use image_fill::{ScriptImageFillPatch, ScriptImageFillState};
+pub use physics_3d::{ScriptPhysicsEvent3D, ScriptPhysicsEventCursor3D, ScriptPhysicsEventKind3D, ScriptRayHit3D, ScriptRayQuery3D};
 pub use lifecycle::ScriptSlotStatus;
 pub use loader::{CachedTsTranspileLoader, LoadedScriptModule, RawJsSourceLoader, ScriptSourceLoader};
 pub use model::{ScriptComponents, ScriptEntityRef, ScriptFieldEntry, ScriptFieldValue, ScriptSlot};
