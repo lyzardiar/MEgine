@@ -4506,4 +4506,4 @@ Editor F00 上传 10 块，其中 AnimLayer 8 块。AnimLayer 在 F05／F10／F3
 
 已在共享 target 上用 `cargo build --locked --offline -p me-editor --bin me-editor --message-format=short` 构建 Debug Editor，退出 0。运行 `--nographics --verify-tilemap-editor`，TP-01～TP-12 全过，覆盖画笔、撤销重做、保存重开及 Play／Stop 重绑。冻结 Player 以 `--frames 0` 和 `--frames 60` 对同一保存副本执行 `--headless-capture`，各退出 0。320×180 的 57,600 个 RGBA 像素零差异，两帧的 10 个颜色点全部匹配。实际命令、场景与侧车指纹见[定向回执](../tmp/docs-artifacts/testing-batches/tilemap-grid/subtask-080853c1/run-02/receipt.json)。
 
-待后续批次覆盖生成页与浏览器环境的回归组合。本条随矩形动画瓦片母任务计数。
+旧静态运行矩阵 `scripts/verify-tilemap.py --skip-targeted-tests` 退出 0，PL-01～PL-07 与 REG-01 全过。覆盖图集采样、整数像素相机、缺 Tile／切片／页、GUID 资产迁移，以及 Canvas 和旧 3D 场景回归。ARC-01 和 GPU-01 留批次定向测试。本条随矩形动画瓦片母任务计数。[矩阵退出码及日志索引](../tmp/docs-artifacts/testing-batches/tilemap-grid/subtask-080853c1/handover.json)
