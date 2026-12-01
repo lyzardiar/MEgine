@@ -16,6 +16,7 @@ use std::sync::Arc;
 mod canvas;
 mod canvas_actions;
 mod canvas_controls;
+mod canvas_font;
 mod canvas_content_fit;
 mod canvas_draw;
 mod canvas_image_fill;
@@ -41,6 +42,8 @@ mod canvas_controls_tests;
 #[cfg(test)]
 mod canvas_content_fit_tests;
 #[cfg(test)]
+mod canvas_font_tests;
+#[cfg(test)]
 mod canvas_focus_tests;
 #[cfg(test)]
 mod canvas_group_tests;
@@ -57,11 +60,12 @@ pub use canvas_actions::CanvasClick;
 pub use canvas_content_fit::{CanvasLayoutAxis, CanvasLayoutAxisSource, CanvasTextIntrinsic, ContentFitIssue, ContentFitIssueKind};
 pub use canvas_controls::{CanvasControlDiagnostic, CanvasControlIssue};
 pub use canvas_draw::{CanvasDrawCommand, CanvasPrimitive, CanvasSprite};
+pub use canvas_font::{CanvasFontAssets, CanvasFontScope, MissingFontAssetDiagnostic};
 pub use canvas_focus::{CanvasFocusDiagnostic, CanvasFocusIssue, CanvasFocusState};
 pub use canvas_nav_input::{CanvasCancelSource, CanvasImeRequest, CanvasNavConsumption, CanvasNavInput, CanvasNavOutput};
 pub use canvas_input::{CanvasCancelReason, CanvasPointerEvent, CanvasPointerSample, CanvasReceiver, CanvasRuntime, MOUSE_POINTER_ID};
 pub use canvas_layout::{LayoutDiagnostic, LayoutDriver, LayoutElementFallback, LayoutGroupInfo};
-pub use canvas_input_field::{CanvasImeEvent, CanvasInputHistory, CanvasKeySample, CanvasTextResult};
+pub use canvas_input_field::{CanvasImeEvent, CanvasInputHistory, CanvasInputState, CanvasKeySample, CanvasTextResult};
 pub use canvas_scroll::{CanvasScrollStatus, CanvasWheelDelta, CanvasWheelResult, CanvasWheelSample};
 pub use me_ui::canvas_clip::{CanvasClip, ClipChainId, ClipRect};
 pub use me_ui::pointer::{ButtonState, PointerAction, SelectableVisualState};

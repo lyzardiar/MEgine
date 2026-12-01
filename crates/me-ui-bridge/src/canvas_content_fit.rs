@@ -1,12 +1,13 @@
 //! Deterministic per-axis measurement and placement for one Canvas boundary.
 
 use crate::canvas::{CanvasHierarchy, CanvasRoot, rect_is_finite, rect_spec};
+use crate::canvas_font::{CanvasFrameFonts, LayoutTextOverrides};
 use crate::canvas_layout::{LayoutDiagnostic, LayoutDriver, LayoutElementFallback, LayoutGroupInfo, authored_preferred_size, enabled_group, group_flex, layout_config, layout_overrides};
 use bevy_ecs::prelude::*;
 use me_scene::{CanvasRenderMode, ContentFitMode, ContentSizeFitter, RectTransform, UiLayoutElement, UiText};
 use me_ui::auto_layout::{self as math, GridConstraint, GridStartAxis, LayoutConfig, LayoutItem, LayoutKind, LayoutMeasure};
 use me_ui::rect_layout::CanvasRect;
-use me_ui::{CanvasTextLayout, TextAlignV, TextEngine};
+use me_ui::{CanvasTextLayout, TextAlignV};
 use std::collections::{HashMap, HashSet};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -69,13 +70,13 @@ impl CanvasAutoLayout {
         self.issues.clear();
     }
 
-    pub fn solve_root(&mut self, world: &World, hierarchy: &CanvasHierarchy, root: &mut CanvasRoot, view_id: u64, mut text: Option<&mut TextEngine>, fallback_text: &mut Option<Box<TextEngine>>, slider_rects: &HashMap<Entity, RectTransform>) {
+    pub fn solve_root(&mut self, world: &World, hierarchy: &CanvasHierarchy, root: &mut CanvasRoot, view_id: u64, fonts: &CanvasFrameFonts, overrides: &LayoutTextOverrides, slider_rects: &HashMap<Entity, RectTransform>) {
         let mut nodes = self.collect(world, hierarchy, *root, view_id, slider_rects);
         for axis in 0..2 {
             for index in (0..nodes.len()).rev() {
                 let node = &nodes[index];
                 if node.rect.is_none() && index != 0 { continue; }
-                let fallback = self.measure_node(world, &nodes, index, axis, &mut text, fallback_text);
+                let fallback = self.measure_node(world, &nodes, index, axis, fonts, overrides);
                 let node = &mut nodes[index];
                 node.fallback.min[axis] = fallback[0];
                 node.fallback.preferred[axis] = fallback[1];
@@ -174,21 +175,19 @@ impl CanvasAutoLayout {
     }
 
     fn measure_node(&mut self, world: &World, nodes: &[SolveNode], index: usize, axis: usize,
-        text: &mut Option<&mut TextEngine>, fallback_text: &mut Option<Box<TextEngine>>,
+        fonts: &CanvasFrameFonts, overrides: &LayoutTextOverrides,
     ) -> [f32; 2] {
         let node = &nodes[index];
         if let Some(label) = world.get::<UiText>(node.entity).filter(|_| node.children.is_empty()) {
             let intrinsic = self.text.entry(node.entity).or_default();
-            if !label.text.is_empty() {
-                let engine = text.as_deref_mut().unwrap_or_else(|| fallback_text.get_or_insert_with(|| Box::new(TextEngine::new())));
-                let width = (axis == 1 && label.wrap).then(|| node.local.size().x.max(1.0));
-                let metrics = engine.measure_canvas_text(&label.text, label.font_size, canvas_text_layout(label, false), width);
-                if axis == 0 { intrinsic.preferred_width = metrics.width.ceil(); }
-                else {
-                    intrinsic.line_count = metrics.line_count;
-                    intrinsic.line_height = metrics.line_height;
-                    intrinsic.preferred_height = metrics.line_count as f32 * metrics.line_height;
-                }
+            let (display, layout, edit) = overrides.get(&node.entity).map_or_else(|| (&*label.text, canvas_text_layout(label, false), false), |value| value.parts());
+            let width = (axis == 1 && layout.wrap).then(|| node.local.size().x.max(1.0));
+            let metrics = fonts.shape(Some(node.entity), display, label.font_size, layout, width, edit).metrics();
+            if axis == 0 { intrinsic.preferred_width = metrics.width.ceil(); }
+            else {
+                intrinsic.line_count = metrics.line_count;
+                intrinsic.line_height = metrics.line_height;
+                intrinsic.preferred_height = metrics.height;
             }
         }
         if node.cycles[axis] { return [0.0, node.authored[axis]]; }

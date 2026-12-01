@@ -134,7 +134,7 @@ impl CanvasRuntime {
         self.focus.snapshot = Some(snapshot(self.frame(), world, target));
         self.focus.pointer_edit = false;
         let receiver = self.focus.snapshot.unwrap().receiver;
-        if let Some(view) = self.frame().view() && canvas_scroll::reveal(&mut self.frame, world, entity, view) {
+        if let Some(view) = self.frame().view() && canvas_scroll::reveal(&mut self.frame, world, entity, view, &self.inputs) {
             self.nav.layout_changed = true;
             self.refresh_pointers(world, view.id);
             if let Some(updated) = candidate(self.frame(), world, entity, true) {
