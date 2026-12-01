@@ -23,10 +23,11 @@ use me_physics::PhysicsWorld3D;
 use me_render::DirectionalLight;
 
 pub fn apply_tool_slider(id: &str, t: f32, state: &mut EditorState, app: &mut App) -> bool {
-    if crate::urp_settings::apply_urp_slider(id, t, app) {
+    if crate::animator_blend_actions::slider(id, t, state, app) || crate::urp_settings::apply_urp_slider(id, t, app) {
         return true;
     }
     if let Some(pi) = id.strip_prefix("Slider_AnimParam_").and_then(|s| s.parse::<usize>().ok()) {
+        if crate::animator_blend_preview::edit_live_parameter(state, app, pi, |param: &mut AnimatorParamValue| if let AnimatorParamValue::Float(value) = param { *value = t * 2.0; }) { return true; }
         crate::inspector_anim2d::edit_controller(state, app, |state, ctrl| {
             if let Some(p) = ctrl.parameters.get_mut(pi) { p.value = AnimatorParamValue::Float(t * 2.0); }
             if state.animator2d.active.is_none() {
@@ -384,14 +385,35 @@ pub fn handle_tool_command(name: &str, state: &mut EditorState, app: &mut App) -
 }
 
 fn handle_animator_dynamic_command(name: &str, state: &mut EditorState, app: &mut App) -> bool {
+    if crate::animator_blend_actions::command(name, state, app) { return true; }
+    match name {
+        "AnimatorSidebarScroll" | "AnimatorSidebar" => { state.focus_panel = FocusPanel::Animator; return true; }
+        "AnimatorCanvas" => {
+            state.focus_panel = FocusPanel::Animator;
+            state.tools.anim_pending_src = None;
+            return true;
+        }
+        "AnimNode_Any" | "AnimNode_Entry" | "AnimNode_Exit" if state.animator2d.active.is_some() => {
+            state.focus_panel = FocusPanel::Animator;
+            if state.tools.anim_pending_src.is_some() { state.log("WARN", "Invalid transition target"); }
+            else {
+                crate::animator_blend_preview::exit(state);
+                state.tools.anim_selected = if name == "AnimNode_Any" { AnimatorSelection::AnyState } else { AnimatorSelection::None };
+            }
+            return true;
+        }
+        _ => {}
+    }
     if let Some(si) = name.strip_prefix("AnimState_").and_then(|s| s.parse::<usize>().ok()) {
         state.focus_panel = FocusPanel::Animator;
+        let is_2d = state.animator2d.active.is_some();
         if let Some(src) = state.tools.anim_pending_src.take() {
+            crate::animator_blend_preview::exit(state);
             let transition = crate::inspector_anim2d::edit_controller(state, app, |_, ctrl| {
                 let dst = ctrl.states.get(si)?.name.clone();
-                if dst == src { return None; }
+                if (!is_2d && dst == src) || (is_2d && matches!(dst.as_str(), "Entry" | "Any State" | "Exit")) { return None; }
                 let index = ctrl.transitions.len();
-                ctrl.transitions.push(AnimatorTransition { from_state: src.clone(), to_state: dst.clone(), duration: 0.20, has_exit_time: true, exit_time: 0.85, condition: None });
+                ctrl.transitions.push(AnimatorTransition { from_state: src.clone(), to_state: dst.clone(), duration: if is_2d { 0.25 } else { 0.20 }, blend_2d: Default::default(), has_exit_time: true, exit_time: if is_2d { 1.0 } else { 0.85 }, condition: None });
                 Some((index, dst))
             }).flatten();
             if let Some((index, dst)) = transition {
@@ -400,26 +422,32 @@ fn handle_animator_dynamic_command(name: &str, state: &mut EditorState, app: &mu
                 return true;
             }
         }
+        if state.tools.anim_selected != AnimatorSelection::State(si) { crate::animator_blend_preview::exit(state); }
         state.tools.anim_selected = AnimatorSelection::State(si);
         return true;
     }
     if let Some(ti) = name.strip_prefix("AnimTrans_").and_then(|s| s.parse::<usize>().ok()) {
         state.focus_panel = FocusPanel::Animator;
+        if state.tools.anim_selected != AnimatorSelection::Transition(ti) { crate::animator_blend_preview::exit(state); }
+        state.tools.anim_pending_src = None;
+        state.tools.anim_condition_picker = false;
         state.tools.anim_selected = AnimatorSelection::Transition(ti);
         return true;
     }
     let route = |prefix: &str| name.strip_prefix(prefix).and_then(|s| s.parse::<usize>().ok());
     if let Some(index) = ["AnimParamToggle_", "AnimParamTrig_", "AnimParamInc_", "AnimParamDec_"].into_iter().find_map(route) {
-        crate::inspector_anim2d::edit_controller(state, app, |state, ctrl| {
-            if let Some(param) = ctrl.parameters.get_mut(index) {
-                match (&mut param.value, name) {
+        let change = |value: &mut AnimatorParamValue| {
+                match (value, name) {
                     (AnimatorParamValue::Bool(value), name) if name.starts_with("AnimParamToggle_") => *value = !*value,
-                    (value, name) if name.starts_with("AnimParamTrig_") => *value = AnimatorParamValue::Trigger(true),
+                    (AnimatorParamValue::Trigger(value), name) if name.starts_with("AnimParamTrig_") => *value = true,
                     (AnimatorParamValue::Int(value), name) if name.starts_with("AnimParamInc_") => *value = value.saturating_add(1),
                     (AnimatorParamValue::Int(value), name) if name.starts_with("AnimParamDec_") => *value = value.saturating_sub(1),
                     _ => {}
                 }
-            }
+        };
+        if crate::animator_blend_preview::edit_live_parameter(state, app, index, change) { return true; }
+        crate::inspector_anim2d::edit_controller(state, app, |state, ctrl| {
+            if let Some(param) = ctrl.parameters.get_mut(index) { change(&mut param.value); }
             if state.animator2d.active.is_none() && (name.starts_with("AnimParamToggle_") || name.starts_with("AnimParamTrig_")) { let _ = ctrl.evaluate_transitions(); }
         });
         return true;
@@ -431,10 +459,14 @@ fn handle_animator_dynamic_command(name: &str, state: &mut EditorState, app: &mu
         "AnimLiveLinkBtn" => state.tools.anim_live_link = !state.tools.anim_live_link,
         "AnimResetViewBtn" => state.tools.anim_pan = [16.0, 14.0],
         "AnimSaveAssetBtn" => if !crate::inspector_anim2d::save_controller(state) { save_animator_asset(state, app); },
-        "AnimBeginTransBtn" => {
-            if let AnimatorSelection::State(si) = state.tools.anim_selected {
-                state.tools.anim_pending_src = crate::inspector_anim2d::controller(state, app).and_then(|ctrl| ctrl.states.get(si)).map(|st| st.name.clone());
-            }
+        "AnimBeginTransBtn" if !state.is_playing || state.animator2d.active.is_none() => {
+            state.focus_panel = FocusPanel::Animator;
+            state.tools.anim_wire_cursor = None;
+            state.tools.anim_pending_src = match state.tools.anim_selected {
+                AnimatorSelection::State(si) => crate::inspector_anim2d::controller(state, app).and_then(|ctrl| ctrl.states.get(si)).map(|st| st.name.clone()),
+                AnimatorSelection::AnyState if state.animator2d.active.is_some() => Some("Any State".into()),
+                _ => None,
+            };
         }
         "AnimAddStateBtn" | "AnimAddParam_Float" | "AnimAddParam_Bool" | "AnimAddParam_Trig" |
         "AnimStateLoopToggle" | "AnimTransExitToggle" | "AnimSetDefaultBtn" | "AnimDelStateBtn" => {

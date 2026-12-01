@@ -85,14 +85,14 @@ impl EditorInputController {
             if !crate::rule_tile_actions::key(code, ctrl, state, app) && !ctrl && !alt && let Some(text) = text { push_text(state, text); }
             return;
         }
-        if code == Some(KeyCode::Escape) && pressed && !repeat && self.dismiss_canvas_authoring_escape(state, app) {
+        if code == Some(KeyCode::Escape) && pressed && !repeat && (self.cancel_animator_gesture(state) || self.dismiss_canvas_authoring_escape(state, app)) {
             self.editor_shortcut_keys.insert(KeyCode::Escape);
             return;
         }
         if pressed && let Some(code) = code && crate::inspector_particle_2d::key(code, ctrl, shift, alt, state, app) { return; }
         if crate::particle_preview::input::key(state, EditorKeyInput { code, pressed, repeat, text }, [ctrl, shift, alt]) { return; }
         if pressed && ctrl && matches!(code, Some(KeyCode::KeyS | KeyCode::KeyZ | KeyCode::KeyY | KeyCode::KeyP)) {
-            self.cancel_canvas_field_drag(state, app);
+            self.cancel_canvas_field_drag(state, app); self.cancel_animator_gesture(state);
             if crate::lighting_2d_input::finish(state, app, false) { self.active_drag = None; }
         }
         if pressed && !repeat && let Some(code) = code && self.handle_global_shortcut(code, state, app) {
@@ -183,7 +183,8 @@ impl EditorInputController {
             self.space_held = false;
             return;
         }
-        if pressed && !alt && (crate::timeline_2d_actions::key(code, ctrl, state, app) || crate::inspector_anim2d::key(code, ctrl, state, app)) { return; }
+        if pressed && matches!(code, KeyCode::Delete | KeyCode::Backspace) && state.focus_panel == FocusPanel::Animator && self.cancel_animator_gesture(state) { return; }
+        if pressed && !alt && (crate::animator_blend_preview::key(code, ctrl, state, app) || crate::timeline_2d_actions::key(code, ctrl, state, app) || crate::inspector_anim2d::key(code, ctrl, state, app)) { return; }
         let in_project = matches!(state.focus_panel, FocusPanel::Project | FocusPanel::Assets);
 
         match code {
@@ -320,7 +321,7 @@ impl EditorInputController {
                 crate::inspector_panel::script_actions::prepare_play(state, app);
                 if self.modifiers.alt_key() { state.step_play_frame(app); }
                 else if shift { state.toggle_pause(); }
-                else { finish_text_focus(state, app); toggle_play(state, app); }
+                else { self.cancel_animator_gesture(state); finish_text_focus(state, app); toggle_play(state, app); }
             }
             KeyCode::KeyS if ctrl => {
                 crate::inspector_panel::script_actions::prepare_play(state, app);
@@ -411,6 +412,7 @@ pub(crate) fn handle_ime_commit(state: &mut EditorState, text: &str) {
 }
 
 pub(crate) fn finish_text_focus(state: &mut EditorState, app: &mut App) {
+    if crate::inspector_anim2d::cancel_numeric_draft(state) { return; }
     if crate::rule_tile_actions::commit_text(state) { return; }
     if crate::inspector_particle_2d::fields::finish(state, app, false) { return; }
     if crate::physics_2d::commit_field(state, app, false) { return; }

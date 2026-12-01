@@ -3,6 +3,10 @@
 
 mod agent_panel;
 mod animator_panel;
+mod animator_panel_canvas;
+mod animator_blend_preview;
+mod animator_blend_actions;
+mod inspector_anim2d_blend;
 mod asset_cache;
 mod asset_db;
 mod asset_import;
@@ -445,6 +449,7 @@ impl NativeEditorRunner {
 
                     timeline_2d_actions::sync(&mut self.editor_state, &self.app);
                     timeline_2d_actions::advance(&mut self.editor_state, dt_sec);
+                    animator_blend_preview::advance(&mut self.editor_state, &mut self.app, dt_sec);
                     timeline_2d_actions::refresh_diagnostics(&mut self.editor_state, &mut self.app);
                     let (tree, paint) = self.editor_state.build_live_viewport_tree(&mut self.app, [cfg.width, cfg.height], |tree| comp.collect_ui_paint(tree));
                     self.controls.sync_tile_brush_hover(&tree, &mut self.editor_state, &self.app);

@@ -130,18 +130,19 @@ pub fn build_editor_ui_tree(
     if let (Some(c), Some(b)) = (find_rect(&tree, "LightingContent"), find_rect(&tree, "LightingScroll")) {
         state.tools.light_scroll_max.set((c.height - b.height + 14.0).max(0.0));
     }
-    crate::timeline_2d_panel::attach_banner(&mut tree, root, state);
+    crate::timeline_2d_panel::attach_banner(&mut tree, root, app, state);
     crate::timeline_2d_panel::attach_picker(&mut tree, root, state, width, height);
     if state.anim2d.slice_picker_anchor.is_some() && state.open_menu != OpenMenu::None { tree.compute_layout(width, height); }
     if state.open_menu != OpenMenu::None {
         attach_active_popover(&mut tree, root, app, state, width, height);
     }
+    let blend_tooltip = state.open_menu == OpenMenu::None && crate::inspector_anim2d_blend::attach_tooltip(&mut tree, root, app, state, [width, height]);
     let lighting_tooltip = state.open_menu == OpenMenu::None && crate::lighting_2d_panel::attach_tooltip(&mut tree, root, app, state, width, height);
     let rule_tooltip = crate::rule_tile_ui::attach_tooltip(&mut tree, root, state, [width, height]);
     let palette_tooltip = crate::tile_palette::attach_tooltip(&mut tree, root, state, [width, height]);
     let canvas_tooltip = crate::inspector_canvas_controls::attach_tooltip(&mut tree, root, app, state, [width, height]);
-    if crate::tool_state::frame_debugger_panel::attach_tooltip(&mut tree, root, state, [width, height]) || palette_tooltip || rule_tooltip || canvas_tooltip || lighting_tooltip
-        || state.open_menu != OpenMenu::None || state.anim2d.slice_picker_anchor.is_some() || state.anim2d.preview.is_some()
+    if crate::tool_state::frame_debugger_panel::attach_tooltip(&mut tree, root, state, [width, height]) || palette_tooltip || rule_tooltip || canvas_tooltip || lighting_tooltip || blend_tooltip
+        || state.open_menu != OpenMenu::None || state.anim2d.slice_picker_anchor.is_some() || state.anim2d.preview.is_some() || crate::animator_blend_preview::active(state)
     {
         tree.compute_layout(width, height);
     }

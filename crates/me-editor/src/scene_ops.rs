@@ -75,6 +75,7 @@ impl EditorState {
         if self.console_clear_on_play {
             self.clear_console();
         }
+        crate::inspector_anim2d::cancel_controller_drag(self);
         crate::physics_2d::commit_field(self, app, false);
         crate::inspector_panel::script_actions::prepare_play(self, app);
         let snapshot = capture_scene_document(&mut app.world, "EditWorldBackup");

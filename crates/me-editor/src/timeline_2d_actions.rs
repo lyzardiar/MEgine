@@ -5,7 +5,7 @@ mod preview;
 
 pub(crate) use author::{author_value, component, display, auto_record, record_color, driven, recorded_color, key_color, set_key_color, begin_color_drag, finish_color_drag};
 use author::add_missing_component;
-pub(crate) use commands::{command, key, commit_field, drop_entity, drop_motion, pick_entries, begin_pointer, move_pointer, finish_pointer, PointerDrag, source_path};
+pub(crate) use commands::{command, reselect_blend_slice, key, commit_field, drop_entity, drop_motion, pick_entries, begin_pointer, move_pointer, finish_pointer, PointerDrag, source_path};
 pub(crate) use preview::{advance, begin_play, end_play, refresh_diagnostics, render_app};
 
 use crate::state::{EditorState, FocusPanel};
@@ -72,6 +72,7 @@ pub(crate) struct Timeline2D {
     pub owner: Option<Entity>,
     pub read_only: bool,
     pub legacy: bool,
+    pub blend_repair: bool,
     pub cursor: u32,
     pub selection: Option<KeySelection>,
     pub preview: Option<PreviewSession2D>,
@@ -171,7 +172,11 @@ pub(crate) fn sync(state: &mut EditorState, app: &App) {
         activate(state, None, Some(reference), true);
     } else if let Some(e) = active_player(state, app) {
         let player = app.world.get::<AnimationPlayer2D>(e).unwrap();
-        let reference = match &player.driver { AnimationDriver2D::Timeline(clip) => Some(clip.clone()), _ => None };
+        let reference = match &player.driver {
+            AnimationDriver2D::Timeline(clip) => Some(clip.clone()),
+            AnimationDriver2D::Animator(_) if state.anim2d.blend_repair && state.anim2d.owner == Some(e) => state.anim2d.active.clone(),
+            _ => { state.anim2d.blend_repair = false; None }
+        };
         if !state.anim2d.read_only || !matches!(state.focus_panel, FocusPanel::Project | FocusPanel::Assets | FocusPanel::Timeline) {
             activate(state, Some(e), reference, false);
         }
@@ -182,6 +187,7 @@ pub(crate) fn sync(state: &mut EditorState, app: &App) {
     }
     refresh_active_clip(state);
     crate::inspector_anim2d::sync_controller(state, app);
+    crate::animator_blend_preview::sync_clips(state, app);
 }
 
 fn refresh_active_clip(state: &mut EditorState) {

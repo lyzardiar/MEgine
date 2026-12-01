@@ -200,6 +200,16 @@ pub(crate) fn dispatch_right_click(
             state.open_menu = OpenMenu::ConsoleContext;
         }
         Some("AnimatorCanvas") => {
+            use crate::tool_state::AnimatorSelection;
+            let selected = if let Some(index) = name.strip_prefix("AnimState_").and_then(|i| i.parse().ok()) {
+                AnimatorSelection::State(index)
+            } else if let Some(index) = name.strip_prefix("AnimTrans_").and_then(|i| i.parse().ok()) {
+                AnimatorSelection::Transition(index)
+            } else if name == "AnimNode_Any" && state.animator2d.active.is_some() { AnimatorSelection::AnyState }
+            else if matches!(name, "AnimNode_Entry" | "AnimNode_Exit") { AnimatorSelection::None }
+            else { state.tools.anim_selected };
+            if selected != state.tools.anim_selected { crate::animator_blend_preview::exit(state); }
+            state.tools.anim_selected = selected;
             state.focus_panel = FocusPanel::Animator;
             state.open_menu = OpenMenu::AnimatorContext;
         }
@@ -363,7 +373,7 @@ pub(crate) fn route_wheel_scroll(cursor_px: [f32; 2], delta: MouseScrollDelta, t
             t,
             cursor_px[0],
             cursor_px[1],
-            &["MaterialPreviewViewport", "scene_view", "HierarchySection", "AssetsSection", "ProjectFolders", "ProjectMain", "ConsoleBody", "List_Shadow2dPolyVerts", "InspectorBody", "LightingScroll", "Tl2dTracks", "FdTreeScroll", "FdStateScroll"],
+            &["MaterialPreviewViewport", "scene_view", "HierarchySection", "AssetsSection", "ProjectFolders", "ProjectMain", "ConsoleBody", "List_Shadow2dPolyVerts", "InspectorBody", "LightingScroll", "AnimatorSidebarScroll", "Tl2dTracks", "FdTreeScroll", "FdStateScroll"],
         )
     });
     let max = state.scroll_max.get();
@@ -378,6 +388,12 @@ pub(crate) fn route_wheel_scroll(cursor_px: [f32; 2], delta: MouseScrollDelta, t
         Some("InspectorBody") => state.insp_scroll = (state.insp_scroll - step).clamp(0.0, max[3]),
         Some("Tl2dTracks") => state.anim2d.scroll = state.anim2d.scroll.min(crate::timeline_2d_actions::clip(state).map_or(0, |clip| clip.tracks.len() * 2)).saturating_add_signed((-lines).signum() as isize),
         Some("List_Shadow2dPolyVerts") => crate::lighting_2d_actions::scroll_vertices(state, app, step),
+        Some("AnimatorSidebarScroll") => {
+            if let Some((view, content)) = tree.and_then(|tree| find_named_rect(tree, "AnimatorSidebarScroll").zip(find_named_rect(tree, "AnimatorSidebar"))) {
+                state.tools.anim_scroll = (state.tools.anim_scroll - step).clamp(0.0, (content.height - view.height).max(0.0));
+                state.focus_panel = FocusPanel::Animator;
+            }
+        }
         Some("LightingScroll") => state.tools.light_scroll = (state.tools.light_scroll - step).clamp(0.0, state.tools.light_scroll_max.get()),
         Some("ConsoleBody") => state.console_scroll = (state.console_scroll + lines * 3.0).clamp(0.0, state.console_logs.len() as f32),
         Some("FdTreeScroll") => { let fd = &state.tools.frame_dbg; fd.tree_scroll.set((fd.tree_scroll.get() - step).clamp(0.0, fd.tree_max.get())); }

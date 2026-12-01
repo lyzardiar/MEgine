@@ -19,6 +19,9 @@ pub(crate) struct ControllerDocuments {
     pub drag_before: Option<AnimatorController>,
     asset_revision: Option<u64>,
     missing: bool,
+    pub(crate) preview: crate::animator_blend_preview::PreviewState,
+    owner: Option<Entity>,
+    revision: u64,
 }
 
 fn serialize(ctrl: &AnimatorController) -> Result<String, String> {
@@ -26,9 +29,16 @@ fn serialize(ctrl: &AnimatorController) -> Result<String, String> {
 }
 
 pub(crate) fn sync_controller(state: &mut EditorState, app: &App) {
-    let reference = state.inspected_entity().and_then(|e| app.world.get::<AnimationPlayer2D>(e))
+    let owner = state.inspected_entity();
+    let reference = owner.and_then(|e| app.world.get::<AnimationPlayer2D>(e))
         .and_then(|player| match &player.driver { AnimationDriver2D::Animator(reference) => Some(reference.clone()), _ => None });
     let switched = state.animator2d.active != reference;
+    if switched || state.animator2d.owner != owner {
+        cancel_controller_drag(state);
+        crate::animator_blend_preview::exit(state);
+        state.animator2d.owner = owner;
+    }
+
     if !switched && state.animator2d.asset_revision == Some(state.asset_index_revision) { return; }
     state.animator2d.active = reference;
     state.animator2d.asset_revision = Some(state.asset_index_revision);
@@ -51,6 +61,7 @@ pub(crate) fn sync_controller(state: &mut EditorState, app: &App) {
                 && serialize(&prior.value).is_ok_and(|current| current == prior.saved))
             {
                 state.animator2d.docs.insert(reference.guid, doc);
+                invalidate_preview(state);
             }
         }
         Err(error) => { state.animator2d.missing = true; state.log("WARN", format!("Animation 2D: {error}")); }
@@ -64,21 +75,25 @@ pub(crate) fn controller<'a>(state: &'a EditorState, app: &'a App) -> Option<&'a
 }
 
 pub(crate) fn live_controller(state: &EditorState, app: &App, authored: &AnimatorController) -> Option<AnimatorController> {
-    let runtime = app.world.get_resource::<me_scene::animation_2d::AnimationRuntime2D>()?;
-    let frame = runtime.frame(state.inspected_entity()?)?;
+    let frame = crate::animator_blend_preview::frame(state, app)?;
     let mut live = authored.clone();
     live.current_state.clone_from(frame.state.as_ref()?);
-    live.active_transition = None;
+    live.active_transition = frame.blend.as_ref().map(|b| (b.transition_index, b.weight as f32));
+    if state.is_playing { crate::animator_blend_preview::live_parameters(state, &mut live); }
     live.state_time = 0.0;
     live.normalized_time = 0.0;
     if let Some((tick, clip)) = frame.tick.zip(live.states.iter().find(|node| node.name == live.current_state)
-        .and_then(|node| node.motion_2d.as_ref()).and_then(|reference| runtime.assets().clip(reference).ok()))
+        .and_then(|node| node.motion_2d.as_ref()).and_then(|reference| crate::animator_blend_preview::clip_ref(state, app, reference)))
     {
         live.state_time = (tick / f64::from(clip.ticks_per_second)) as f32;
         live.normalized_time = (tick / f64::from(clip.duration_ticks)) as f32;
     }
     Some(live)
 }
+
+pub(crate) fn revision(state: &EditorState) -> u64 { state.animator2d.revision }
+
+fn invalidate_preview(state: &mut EditorState) { state.animator2d.revision = state.animator2d.revision.wrapping_add(1); }
 
 pub(crate) fn controller_mut(state: &mut EditorState) -> Option<&mut AnimatorController> {
     let doc = state.animator2d.docs.get_mut(&state.animator2d.active.as_ref()?.guid)?;
@@ -92,7 +107,10 @@ pub(crate) fn edit_controller<R>(state: &mut EditorState, app: &mut App, edit: i
         let mut doc = state.animator2d.docs.remove(&guid)?;
         let before = doc.value.clone();
         let out = edit(state, &mut doc.value);
-        if state.animator2d.drag_before.is_none() && serialize(&before).ok() != serialize(&doc.value).ok() { doc.checkpoint(before); }
+        if serialize(&before).ok() != serialize(&doc.value).ok() {
+            if state.animator2d.drag_before.is_none() { doc.checkpoint(before); }
+            invalidate_preview(state);
+        }
         state.animator2d.docs.insert(guid, doc);
         return Some(out);
     }
@@ -101,13 +119,30 @@ pub(crate) fn edit_controller<R>(state: &mut EditorState, app: &mut App, edit: i
 }
 
 pub(crate) fn begin_controller_drag(state: &mut EditorState) {
-    if state.animator2d.active.is_some() && !state.is_playing { state.animator2d.drag_before = controller_mut(state).map(|ctrl| ctrl.clone()); }
+    if state.animator2d.active.is_some() && !state.is_playing && state.animator2d.drag_before.is_none() { state.animator2d.drag_before = controller_mut(state).map(|ctrl| ctrl.clone()); }
 }
 
 pub(crate) fn finish_controller_drag(state: &mut EditorState) {
     let Some(before) = state.animator2d.drag_before.take() else { return };
     let Some(doc) = state.animator2d.active.as_ref().and_then(|r| state.animator2d.docs.get_mut(&r.guid)) else { return };
     if serialize(&before).ok() != serialize(&doc.value).ok() { doc.checkpoint(before); }
+}
+
+pub(crate) fn cancel_numeric_draft(state: &mut EditorState) -> bool {
+    if !state.numeric_field.as_deref().is_some_and(|id| id.starts_with("Input_AnimTrans")) { return false; }
+    state.focused_input = crate::state::FocusedInput::None;
+    state.numeric_field = None;
+    state.numeric_draft.clear();
+    state.canvas_replace_draft = false;
+    state.ime_preedit.clear();
+    true
+}
+
+pub(crate) fn cancel_controller_drag(state: &mut EditorState) -> bool {
+    let draft = cancel_numeric_draft(state);
+    let Some(before) = state.animator2d.drag_before.take() else { return draft };
+    if let Some(ctrl) = controller_mut(state) { *ctrl = before; invalidate_preview(state); }
+    true
 }
 
 pub(crate) fn set_motion(state: &mut EditorState, value: Option<ClipRef>) {
@@ -118,12 +153,17 @@ pub(crate) fn set_motion(state: &mut EditorState, value: Option<ClipRef>) {
     if let Some(node) = doc.value.states.get_mut(index) && node.motion_2d != value {
         node.motion_2d = value;
         doc.checkpoint(before);
+        invalidate_preview(state);
     }
+}
+
+pub(crate) fn remap_owner(state: &mut EditorState, ids: &HashMap<u64, Entity>) {
+    state.animator2d.owner = state.animator2d.owner.and_then(|owner| ids.get(&owner.to_bits()).copied());
 }
 
 pub(crate) fn controller_dirty(state: &EditorState) -> bool {
     state.animator2d.active.as_ref().and_then(|r| state.animator2d.docs.get(&r.guid))
-        .is_some_and(|doc| serialize(&doc.value).is_ok_and(|text| text != doc.saved))
+        .is_some_and(|doc| serialize(state.animator2d.drag_before.as_ref().unwrap_or(&doc.value)).is_ok_and(|text| text != doc.saved))
 }
 
 pub(crate) fn save_controller(state: &mut EditorState) -> bool {
@@ -147,13 +187,21 @@ pub(crate) fn key(code: winit::keyboard::KeyCode, ctrl: bool, state: &mut Editor
     use winit::keyboard::KeyCode::*;
     if state.focus_panel != FocusPanel::Animator || state.animator2d.active.is_none() { return false; }
     match (code, ctrl) {
-        (KeyZ | KeyY, true) => if !state.is_playing
-            && let Some(doc) = state.animator2d.active.as_ref().and_then(|r| state.animator2d.docs.get_mut(&r.guid)) {
+        (KeyZ | KeyY, true) => {
+            cancel_controller_drag(state);
+            state.tools.anim_pending_src = None;
+            if !state.is_playing && let Some(doc) = state.animator2d.active.as_ref().and_then(|r| state.animator2d.docs.get_mut(&r.guid)) {
                 doc.step(code == KeyY);
-                state.tools.anim_selected = AnimatorSelection::None;
-            },
+                if matches!(state.tools.anim_selected, AnimatorSelection::Transition(i) if i >= doc.value.transitions.len()) { state.tools.anim_selected = AnimatorSelection::None; crate::animator_blend_preview::exit(state); }
+                invalidate_preview(state);
+            }
+        }
         (KeyS, true) => { save_controller(state); }
-        (Delete | Backspace, _) => { crate::tool_actions::handle_tool_command("AnimDelStateBtn", state, app); }
+        (Delete | Backspace, _) => {
+            if cancel_controller_drag(state) || state.tools.anim_pending_src.take().is_some() { return true; }
+            let cmd = if matches!(state.tools.anim_selected, AnimatorSelection::Transition(_)) { "AnimDelTransBtn" } else { "AnimDelStateBtn" };
+            crate::tool_actions::handle_tool_command(cmd, state, app);
+        }
         _ => return false,
     }
     true
@@ -211,8 +259,16 @@ pub(crate) fn build(tree: &mut UiTree, app: &App, state: &EditorState, parent: U
     tree.add_child(body, speed);
     line(tree, speed, "Anim2dSpeed::label", "Speed", pk::MUTED);
     field(tree, state, speed, "Input_Anim2dSpeed", 58.0, &player.speed.to_string());
-    let narrow = width < 260.0;
     crate::insp_widgets::compact_inspector_section(tree, body, width);
+    if let Some(index) = crate::animator_blend_preview::selected_transition(state)
+        && let Some(ctrl) = controller(state, app)
+        && let Some(tr) = ctrl.transitions.get(index)
+        && !state.dock.is_tab_active("animator")
+    {
+        crate::inspector_anim2d_blend::build(tree, app, state, body, ctrl, tr, (width - 16.0).max(20.0), width < 252.0);
+        crate::inspector_anim2d_blend::readout(tree, app, state, body, ctrl, (width - 16.0).max(20.0), width < 240.0);
+    }
+    let narrow = width < 260.0;
     let (mode, asset) = match &player.driver {
         AnimationDriver2D::Unassigned => ("Unassigned", None),
         AnimationDriver2D::Timeline(clip) => ("Timeline Clip", Some(("Slot_Anim2dClip", clip.path.as_str(), state.anim2d.documents.contains_key(&clip.guid) && !state.anim2d.motion_missing, "Btn_Anim2dOpenClip"))),
@@ -292,12 +348,12 @@ pub(crate) fn asset(tree: &mut UiTree, state: &EditorState, path: &Path, width: 
     parent
 }
 
-pub(crate) fn animator_state(tree: &mut UiTree, state: &EditorState, parent: UiNodeId, motion: Option<&ClipRef>) {
-    let label = motion.map_or("Empty Pose".into(), |motion| short(reference_name(&motion.path), 26));
+pub(crate) fn animator_state(tree: &mut UiTree, app: &App, state: &EditorState, parent: UiNodeId, motion: Option<&ClipRef>) {
+    let missing = motion.is_some_and(|motion| crate::animator_blend_preview::clip_ref(state, app, motion).is_none());
+    let label = if missing { "Relink Clip…".into() } else { motion.map_or("Empty Pose".into(), |motion| short(reference_name(&motion.path), 22)) };
     line(tree, parent, "AnimSel::motion2d", "Motion (2D Clip)", CYAN);
-    button(tree, state, parent, "Slot_AnimStateMotion2D", &label, CYAN);
+    button(tree, state, parent, "Slot_AnimStateMotion2D", &label, if missing { pk::ERR } else { CYAN });
 }
 
-pub(crate) fn animator_transition(tree: &mut UiTree, parent: UiNodeId) {
-    line(tree, parent, "AnimSel::instant", "Instant Cut → tick 0", CYAN);
-}
+#[cfg(test)]
+mod ui_checks;

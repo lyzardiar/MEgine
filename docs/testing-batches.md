@@ -3845,3 +3845,10 @@ git diff --cached --check
   3. **`DESK-CG-03` 实体手柄在 `blocks_raycasts = false` 下的 `Slider / Dropdown` 操作（`XInput`／DualSense 轮询与 `C12..C29` 合成回放已验证，待接入实体手柄的独立会话实测）**：本机当前无物理 Xbox／DualSense 控制器连接，待连接实体硬件后在前台窗口复核方向步进、`South` 确认与鼠标穿透并存体验。
   4. **图像 Alpha 遮罩跨特性边界**：`RectMask2D` 与 `UiImage.clip_children` 在父组 `effective_alpha == 0.0` 下对豁免子节点的裁剪正交性已核对通过；源纹理 Alpha `UiMask` 与 `Stencil8` 模板裁剪联动待 [canvas-image-mask.md](designs/canvas-image-mask.md) 对应实现合入 `rewrite/v2` 后验证。
 - **批次计数说明**：本条为固定候选 `37cbd94`（批次 13 `task_79893066`）的配置与输入反馈走查回执，不单独增加功能测试批次计数（批次 13 保持 **1/3**）。
+
+### Animator 2D 创作与预览联动（`subtask_be36c3c5`）
+
+- 变更范围为 `crates/me-editor/src/animator_panel{,_canvas}.rs`、`animator_blend_{actions,preview}.rs`、`inspector_anim2d{,_blend}.rs`、`timeline_2d_{actions,panel}` 及键鼠、视口和 Play 接线。沿用 a94d283 里的系统与 UE 规格，随 `task_9eab5214` 计入测试批次。
+- 本次快检通过 `python scripts/check-arch.py`（23 crate、14 条既有软告警）、`npm run check:asset-meta`（错误 0）和源码静态断言，核对 36 个控件 ID、7 个 Animator 宽度、200 px Inspector、连线令牌及 5 个模块的行数预算。提取原定位函数执行 4 项定向数学断言，4 通过、0 失败，含 F44、F59、SmoothStep、阈值 0／1、硬切及亚单步。
+- 隔离编译使用 `cargo check --locked --offline -p me-editor --message-format=short`。临时接入 AB_CLOCK `501aa7a` 后，编译到达 `me-editor`，AB_POSE 尚待合入。集成需要 AB_POSE 提供 `AnimationFrame2D::{blend,interrupted,started_transition,completed_transition}`、`AnimationAssets2D::load_preview(world, project, reference, draft)` 和 `AnimationRuntime2D::preview_step(world, owner, policy)`。数字条件的 `!=` 依赖 `ConditionOp` 增加运算符。
+- 待批次验证 AB-01、AB-02、AB-03、AB-06、AB-07、AB-09。运行 `cargo test --locked --offline -p me-editor animator_ui_checks` 检查 UiTree 命中、布局和控制器历史，再用 AB_QA 的 `me-editor --nographics --verify-animator-blend-2d tmp/docs-artifacts/testing-batches/animator-blend-2d/editor` 验证双时间、阈值切片、打断、窄窗和 Play 恢复。重点风险为 AB_POSE 草稿载入、隔离步进与暂停刷新回执的接口对齐。

@@ -406,7 +406,7 @@ pub(crate) fn commit_field(state: &mut EditorState, app: &mut App) {
     state.focused_input = FocusedInput::None;
     let Some(field) = state.numeric_field.take() else { return };
     state.canvas_replace_draft = false;
-    if crate::lighting_2d_actions::commit_field(state, app, &field) { return; }
+    if crate::animator_blend_actions::commit_field(state, app, &field) || crate::lighting_2d_actions::commit_field(state, app, &field) { return; }
     if crate::timeline_2d_actions::commit_field(state, app, &field) || crate::sprite_importer::commit_field(state, &field) || crate::sprite_atlas_ui::commit_field(state, &field) { return; }
     let Some(entity) = state.inspected_entity() else { return };
     let draft = state.numeric_draft.clone();

@@ -144,9 +144,23 @@ impl EditorInputController {
         }
     }
 
+    pub(crate) fn cancel_animator_gesture(&mut self, state: &mut EditorState) -> bool {
+        let drag = matches!(&self.active_drag, Some(ActiveDrag::AnimNode { .. }))
+            || matches!(&self.active_drag, Some(ActiveDrag::Slider { id, .. }) if id.starts_with("Slider_Anim"));
+        if drag { self.active_drag = None; }
+        let rolled_back = crate::inspector_anim2d::cancel_controller_drag(state);
+        let pending = state.tools.anim_pending_src.take().is_some();
+        let picker = std::mem::take(&mut state.tools.anim_condition_picker);
+        drag || rolled_back || pending || picker
+    }
+
     pub fn handle_cursor_moved(&mut self, x: f32, y: f32, tree: Option<&UiTree>, state: &mut EditorState, app: &mut App) {
         let [dx, dy] = [x - self.cursor_px[0], y - self.cursor_px[1]];
         self.cursor_px = [x, y];
+        if state.tools.anim_pending_src.is_some() {
+            state.tools.anim_wire_cursor = tree.and_then(|tree| find_named_rect(tree, "AnimatorCanvas"))
+                .map(|rect| [x - rect.x, y - rect.y]);
+        }
         if state.script_debug.paused.is_some() { return; }
         if state.canvas_nav.pick.is_some() { state.canvas_nav.cursor = tree.and_then(|tree| crate::canvas_nav_gizmos::scene_point(tree, [x, y])); }
         if crate::inspector_panel::script_actions::move_scrub(state, app, x) { return; }
@@ -298,6 +312,7 @@ impl EditorInputController {
             ActiveDrag::ScrubTransform { kind, start_x, initial } => apply_scrub_transform(&kind, x, start_x, initial, state, app),
             ActiveDrag::ScrubUv { kind, start_x, initial } => apply_scrub_uv(&kind, x, start_x, initial, state, app),
             ActiveDrag::Slider { id, rect } => {
+                if id == "Slider_AnimTransBlendDur" { state.canvas_nav.alt = self.modifiers.alt_key(); }
                 let t = ((x - rect.x) / rect.width.max(1.0)).clamp(0.0, 1.0);
                 apply_slider_value(&id, t, state, app);
             }
@@ -636,7 +651,7 @@ impl EditorInputController {
             name.as_str(),
             "AgentPromptInput" | "HierarchySearchInput" | "HierRenameInput" | "ProjRenameInput" | "InspEntityName" | "AssetSearchInput" | "ProjectSearchInput" | "ConsoleSearchInput" | "ScriptMenuSearchInput" | crate::rule_tile_actions::GROUP | crate::rule_tile_actions::COND_GROUP
         ) && !name.starts_with("Scrub_") && !crate::physics_2d::same_draft_group(state, &name) && !crate::inspector_particle_2d::keep_text_focus(state, &name)
-            && !(crate::inspector_canvas_control_actions::is_field(&name) && state.numeric_field.as_deref() == Some(&name))
+            && !((crate::inspector_canvas_control_actions::is_field(&name) || name.starts_with("Input_AnimTrans")) && state.numeric_field.as_deref() == Some(&name))
             && !(name.strip_prefix("CanvasEdit_").or_else(|| crate::lighting_2d_actions::input_id(&name)).is_some_and(|field| state.numeric_field.as_deref() == Some(field)))
         {
             crate::keyboard::finish_text_focus(state, app);
@@ -660,17 +675,19 @@ impl EditorInputController {
             return;
         }
 
+        if name == "PlayButton" && !state.is_playing { self.cancel_animator_gesture(state); }
         let dbl = state.register_click(&name);
         if crate::script_debug_ui::jump_command(state, &name, dbl && self.modifiers.alt_key()) || crate::inspector_panel::script_input::press(state, app, &name, self.cursor_px, dbl) { return; }
         if name == "Timeline2dRuler" || ["Tl2dStepKey_", "Tl2dDiamond_", "Tl2dLane_"].iter().any(|p| name.starts_with(p)) {
             state.close_menus();
             state.focus_panel = FocusPanel::Timeline;
+            if crate::animator_blend_preview::selected_transition(state).is_some() && state.anim2d.active.is_none() { return; }
             self.active_drag = crate::timeline_2d_actions::begin_pointer(&name, tree, self.cursor_px[0], dbl, state, app).map(ActiveDrag::Timeline2d);
             return;
         }
-        if name.starts_with("Btn_Tl2d") || name.starts_with("Tl2d") || name.starts_with("Input_Tl2d") || name == "Seg_Tl2dWrapMode" || name == "Timeline2dRoot" {
+        if name == "Seg_Tl2dBlendSide" || name.starts_with("Btn_Tl2d") || name.starts_with("Tl2d") || name.starts_with("Input_Tl2d") || name == "Seg_Tl2dWrapMode" || name == "Timeline2dRoot" {
             state.focus_panel = FocusPanel::Timeline;
-        } else if name == "Slot_AnimStateMotion2D" { state.focus_panel = FocusPanel::Animator; }
+        } else if name == "Slot_AnimStateMotion2D" || name.starts_with("Input_AnimTrans") { state.focus_panel = FocusPanel::Animator; }
         else if name.starts_with("Slot_Anim2d") || name.starts_with("Btn_Anim2d") || name.starts_with("Chk_Anim2d") || name.starts_with("Input_Anim2d") || name == "Seg_Anim2dDriver" { state.focus_panel = FocusPanel::Inspector; }
 
 
@@ -775,6 +792,7 @@ impl EditorInputController {
         if let Some(si) = name.strip_prefix("AnimState_").and_then(|s| s.parse::<usize>().ok()) {
             state.close_menus();
             let _ = handle_unity_command(&name, state, app, renderer.as_deref_mut());
+            if state.tools.anim_selected != crate::tool_state::AnimatorSelection::State(si) || (state.is_playing && state.animator2d.active.is_some()) { return; }
             if let Some(position) = crate::inspector_anim2d::controller(state, app).and_then(|ctrl| ctrl.states.get(si)).map(|st| st.position) {
                 crate::inspector_anim2d::begin_controller_drag(state);
                 self.active_drag = Some(ActiveDrag::AnimNode {
@@ -793,7 +811,11 @@ impl EditorInputController {
         }
         if name.starts_with("Slider_") && name != "Slider_SliderValue" {
             let t = ((self.cursor_px[0] - rect.x) / rect.width.max(1.0)).clamp(0.0, 1.0);
-            if name.starts_with("Slider_Anim") { crate::inspector_anim2d::begin_controller_drag(state); }
+            if name.starts_with("Slider_Anim") {
+                state.focus_panel = FocusPanel::Animator;
+                state.canvas_nav.alt = self.modifiers.alt_key();
+                if name != "Slider_AnimBlendPreviewStep" && !(state.is_playing && name.starts_with("Slider_AnimParam_")) { crate::inspector_anim2d::begin_controller_drag(state); }
+            }
             if name.starts_with("Slider_Color") {
                 crate::timeline_2d_actions::begin_color_drag(state);
                 crate::color_picker::begin_input_color_drag(app, state);

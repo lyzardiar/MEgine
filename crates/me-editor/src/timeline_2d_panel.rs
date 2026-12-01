@@ -1,5 +1,6 @@
 //! Compact Timeline 2D layout with integer ruler, step lanes and continuous curves.
 mod slice_picker;
+mod blend;
 pub(crate) use slice_picker::{attach_picker, thumbnail, thumbnail_id, FIRST_THUMBNAIL, PICKER_THUMBNAIL};
 
 use crate::{inspector_anim2d::{CYAN, MAGENTA, button, field, short}, kit, state::EditorState, theme_ext::{hex, pk, with_alpha}, timeline_2d_actions as tl};
@@ -18,9 +19,18 @@ pub(crate) fn build(tree: &mut UiTree, app: &App, state: &EditorState, w: f32, h
     let root = panel(tree, "Timeline2dRoot", w, h, pk::SIDE);
     let mut y = 0.0;
     let dual = state.inspected_entity().is_some_and(|e| app.world.get::<me_anim::TimelinePlayer>(e).is_some() && app.world.get::<AnimationPlayer2D>(e).is_some());
-    let Some(clip) = tl::clip(state) else {
+    let link = blend::View::new(state, app);
+    let Some(clip) = link.as_ref().and_then(|link| link.clip).or_else(|| tl::clip(state)) else {
         let bar = row(tree, root, "Tl2dEmptyBar", 0.0, w);
         text(tree, bar, "Tl2dEmptyBar::mode", "2D Clip", CYAN, Some(55.0));
+        if let Some(link) = &link {
+            link.header(tree, state, bar);
+            for (i, &(slot, property, from)) in link.absent.iter().take(((h - 26.0) / ROW).max(0.0) as usize).enumerate() {
+                let hint = row(tree, root, &format!("Tl2dBaseline_{slot}_{property:?}"), 26.0 + i as f32 * ROW, w);
+                text(tree, hint, "Tl2dBaseline::label", &format!("Slot {slot} · {property:?} · Fades {} Author Baseline", if from { "from" } else { "to" }), pk::MUTED, Some(w - 8.0));
+            }
+            return root;
+        }
         if dual { button(tree, state, bar, "Btn_Tl2dLegacy", "Legacy 3D", pk::MUTED); }
         if !state.is_playing && state.inspected_entity().is_some() { button(tree, state, bar, "Btn_Tl2dCreateClip", "Create 2D Animation Clip…", pk::INFO); }
         if state.anim2d.active.is_some() {
@@ -32,11 +42,15 @@ pub(crate) fn build(tree: &mut UiTree, app: &App, state: &EditorState, w: f32, h
 
     let narrow = w < 640.0;
     let tight = w < 850.0;
-    let read_only = state.anim2d.read_only || state.is_playing;
+    let read_only = state.anim2d.read_only || state.is_playing || link.is_some();
     let top = row(tree, root, "Tl2dTransport", y, w);
     text(tree, top, "Tl2dTransport::title", if state.anim2d.dirty() { "Clip *" } else { "2D Clip" }, CYAN, Some(44.0));
     let playing = state.anim2d.preview.is_some_and(|preview| preview.playing);
-    if !read_only {
+    if state.anim2d.blend_repair && !read_only {
+        button(tree, state, top, "Btn_Tl2dRepairSlice", "Reselect…", pk::ERR);
+        button(tree, state, top, "Btn_Tl2dSave", "Save", pk::INFO);
+        button(tree, state, top, "Btn_Tl2dReturnBlend", "Blend", CYAN);
+    } else if !read_only {
         button(tree, state, top, "Btn_Tl2dTogglePreview", if state.anim2d.preview.is_some() { "● Preview" } else { "○ Preview" }, CYAN);
         button(tree, state, top, "Btn_Tl2dBack", "◂", pk::TEXT);
         button(tree, state, top, "Btn_Tl2dPlay", if playing { "Ⅱ" } else { "▶" }, CYAN);
@@ -47,7 +61,8 @@ pub(crate) fn build(tree: &mut UiTree, app: &App, state: &EditorState, w: f32, h
     } else {
         text(tree, top, "Tl2dTransport::readonly", if state.is_playing { "Play Mode" } else { "Read Only" }, pk::MUTED, None);
     }
-    if !narrow && dual { button(tree, state, top, "Btn_Tl2dLegacy", if tight { "3D" } else { "Legacy 3D" }, pk::MUTED); }
+    if let Some(link) = &link { link.header(tree, state, top); }
+    if !narrow && dual && link.is_none() { button(tree, state, top, "Btn_Tl2dLegacy", if tight { "3D" } else { "Legacy 3D" }, pk::MUTED); }
     let meta = if narrow {
         y += 27.0;
         row(tree, root, "Tl2dMetadata", y, w)
@@ -61,11 +76,11 @@ pub(crate) fn build(tree: &mut UiTree, app: &App, state: &EditorState, w: f32, h
     }
     button(tree, state, meta, "Btn_Tl2dView", if state.anim2d.curves { "Curves" } else { "Dopesheet" }, pk::TEXT);
     button(tree, state, meta, "Btn_Tl2dUnits", if state.anim2d.seconds { "Seconds" } else { "Ticks" }, pk::TEXT);
-    if narrow && dual { button(tree, state, meta, "Btn_Tl2dLegacy", "Legacy 3D", pk::MUTED); }
-    let tick = state.anim2d.runtime_tick.unwrap_or(state.anim2d.cursor).min(clip.duration_ticks);
+    if narrow && dual && link.is_none() { button(tree, state, meta, "Btn_Tl2dLegacy", "Legacy 3D", pk::MUTED); }
+    let tick = link.as_ref().map_or_else(|| state.anim2d.runtime_tick.unwrap_or(state.anim2d.cursor), |link| link.tick as u32).min(clip.duration_ticks);
     let time = format!("Tick {tick} / {} ({:.2}s)", clip.duration_ticks, f64::from(tick) / f64::from(clip.ticks_per_second));
     if !tight { text(tree, meta, "Tl2dMetadata::time", &time, CYAN, Some(145.0)); }
-    if !narrow && !read_only {
+    if !narrow && !read_only && !state.anim2d.blend_repair {
         let spacer = kit::spacer(tree, "Tl2dTransport::space");
         tree.add_child(top, spacer);
         toolbar_actions(tree, state, top, tight);
@@ -85,19 +100,24 @@ pub(crate) fn build(tree: &mut UiTree, app: &App, state: &EditorState, w: f32, h
     let name = block(tree, root, "Tl2dRulerHeader", [0.0, y, headers, RULER], STRIP);
     text(tree, name, "Tl2dRulerHeader::clip", &short(&clip_name, if narrow { 22 } else { 37 }), CYAN, None);
     draw_ruler(tree, ruler, clip, lane, state.anim2d.seconds);
-    cursor(tree, ruler, tick_x(clip, tick, lane), RULER);
+    if let Some(link) = &link { link.markers(tree, ruler, clip, lane, RULER, true); }
+    else { cursor(tree, ruler, tick_x(clip, tick, lane), RULER); }
 
     let footer_h = if narrow { 49.0 } else { 26.0 };
     let content = block(tree, root, "Tl2dTracks", [0.0, y + RULER, w, (h - y - RULER - footer_h).max(0.0)], pk::CANVAS);
     tree.set_style(content, UiStyle { clip_children: true, ..tree.get(content).unwrap().style });
     let rows = ((h - y - RULER - footer_h) / ROW).floor().max(0.0) as usize;
-    let model_rows = track_rows(state, app, clip);
+    let model_rows = track_rows(state, app, clip, link.as_ref());
     let scroll = state.anim2d.scroll.min(model_rows.len().saturating_sub(rows.max(1)));
-    for (i, row) in model_rows.into_iter().skip(scroll).take(rows).enumerate() {
+    for (i, entry) in model_rows.into_iter().skip(scroll).take(rows).enumerate() {
         let top = i as f32 * ROW;
-        match row {
+        match entry {
             Lane::Group(slot) => group(tree, content, app, state, slot, top, w, headers),
-            Lane::Track(index, track) => track_row(tree, content, app, state, clip, index, track, [top, w, headers, lane]),
+            Lane::Track(index, track) => track_row(tree, content, app, state, clip, index, track, [top, w, headers, lane], link.as_ref()),
+            Lane::Baseline(slot, property, from) => {
+                let row = row(tree, content, &format!("Tl2dBaseline_{slot}_{property:?}"), top, w);
+                text(tree, row, "Tl2dBaseline::label", &format!("⇢ {property:?} · Fades {} Author Baseline", if from { "from" } else { "to" }), pk::MUTED, Some(w - 8.0));
+            }
         }
     }
     footer(tree, root, state, clip, w, (h - footer_h).max(y + RULER), narrow, read_only);
@@ -107,6 +127,7 @@ pub(crate) fn build(tree: &mut UiTree, app: &App, state: &EditorState, w: f32, h
 enum Lane<'a> {
     Group(u32),
     Track(usize, &'a Track2D),
+    Baseline(u32, TrackProperty2D, bool),
 }
 
 fn toolbar_actions(tree: &mut UiTree, state: &EditorState, top: UiNodeId, compact: bool) {
@@ -115,15 +136,17 @@ fn toolbar_actions(tree: &mut UiTree, state: &EditorState, top: UiNodeId, compac
     button(tree, state, top, "Btn_Tl2dSave", if compact { "Save" } else { "Save Clip" }, pk::TEXT);
 }
 
-fn track_rows<'a>(state: &EditorState, app: &App, clip: &'a AnimationClip2D) -> Vec<Lane<'a>> {
+fn track_rows<'a>(state: &EditorState, app: &App, clip: &'a AnimationClip2D, link: Option<&blend::View>) -> Vec<Lane<'a>> {
     let player = state.anim2d.owner.and_then(|owner| app.world.get::<AnimationPlayer2D>(owner));
     let mut slots = std::collections::BTreeSet::from([0]);
     slots.extend(clip.tracks.iter().map(|track| track.slot));
     if let Some(player) = player { slots.extend(player.bindings().keys().copied()); }
+    if let Some(link) = link { slots.extend(link.absent.iter().map(|(slot, _, _)| *slot)); }
     let mut rows = Vec::new();
     for slot in slots {
         rows.push(Lane::Group(slot));
         rows.extend(clip.tracks.iter().enumerate().filter(|(_, track)| track.slot == slot && (!state.anim2d.curves || !is_step(track))).map(|(index, track)| Lane::Track(index, track)));
+        if let Some(link) = link { rows.extend(link.absent.iter().filter(|(s, _, _)| *s == slot).map(|&(s, p, from)| Lane::Baseline(s, p, from))); }
     }
     if state.anim2d.curves {
         rows.extend(clip.tracks.iter().enumerate().filter(|(_, track)| is_step(track)).map(|(index, track)| Lane::Track(index, track)));
@@ -141,7 +164,7 @@ fn group(tree: &mut UiTree, parent: UiNodeId, app: &App, state: &EditorState, sl
     let row = row(tree, parent, &format!("Tl2dSlot_{slot}"), y, w);
     tree.set_style(row, UiStyle { fill_color: STRIP, ..tree.get(row).unwrap().style });
     text(tree, row, &format!("Tl2dSlot_{slot}::label"), &short(&label, if headers < 200.0 { 24 } else { 43 }), color, Some(headers - 7.0));
-    if target.is_some() && !state.is_playing && !state.anim2d.read_only {
+    if target.is_some() && !state.is_playing && !state.anim2d.read_only && (crate::animator_blend_preview::selected_transition(state).is_none() || state.anim2d.blend_repair) {
         button(tree, state, row, &format!("Btn_Tl2dSlotTrack_{slot}"), "+ Track", pk::INFO);
     }
     if slot != 0 && target.is_none() && state.anim2d.owner.is_some() {
@@ -151,7 +174,7 @@ fn group(tree: &mut UiTree, parent: UiNodeId, app: &App, state: &EditorState, sl
     }
 }
 
-fn track_row(tree: &mut UiTree, parent: UiNodeId, app: &App, state: &EditorState, clip: &AnimationClip2D, index: usize, track: &Track2D, [y, w, headers, lane]: [f32; 4]) {
+fn track_row(tree: &mut UiTree, parent: UiNodeId, app: &App, state: &EditorState, clip: &AnimationClip2D, index: usize, track: &Track2D, [y, w, headers, lane]: [f32; 4], link: Option<&blend::View>) {
     let fault = state.anim2d.diagnostics.iter().find(|diag| diag.key.slot == Some(track.slot) && diag.key.property == Some(track.kind.property())
         && diag.key.kind != Fault::MissingSpriteSlice && Some(diag.key.player) == state.anim2d.owner);
     let color = match fault.map(|d| d.key.kind) { Some(Fault::TargetInactive | Fault::TargetMissing) => pk::MUTED, Some(_) => pk::WARN, None => pk::TEXT };
@@ -181,7 +204,8 @@ fn track_row(tree: &mut UiTree, parent: UiNodeId, app: &App, state: &EditorState
     } else {
         keys(tree, lane_node, state, clip, index, track, lane, selected);
     }
-    cursor(tree, lane_node, tick_x(clip, state.anim2d.runtime_tick.unwrap_or(state.anim2d.cursor), lane), ROW);
+    if let Some(link) = link { link.markers(tree, lane_node, clip, lane, ROW, false); }
+    else { cursor(tree, lane_node, tick_x(clip, state.anim2d.runtime_tick.unwrap_or(state.anim2d.cursor), lane), ROW); }
 }
 
 fn keys(tree: &mut UiTree, parent: UiNodeId, state: &EditorState, clip: &AnimationClip2D, index: usize, track: &Track2D, width: f32, is_selected: bool) {
@@ -321,9 +345,9 @@ fn cursor(tree: &mut UiTree, parent: UiNodeId, x: f32, h: f32) {
     block(tree, parent, "Timeline2dPlayhead::line", [x, 0.0, 1.5, h], with_alpha(CYAN, 0.82));
 }
 
-pub(crate) fn attach_banner(tree: &mut UiTree, root: UiNodeId, state: &EditorState) {
-    let Some(preview) = state.anim2d.preview else { return };
-    let Some(clip) = state.anim2d.documents.get(&preview.guid).map(|doc| &doc.value) else { return };
+pub(crate) fn attach_banner(tree: &mut UiTree, root: UiNodeId, app: &App, state: &EditorState) {
+    let blend = crate::animator_blend_preview::active(state);
+    if !blend && state.anim2d.preview.is_none() { return; }
     for (view, id) in [("scene_view", "Btn_Tl2dExitPreview"), ("game_view", "Btn_Tl2dExitPreviewGame")] {
         let Some(rect) = crate::workspace::find_rect(tree, view) else { continue };
         let x = rect.x + 5.0;
@@ -347,10 +371,19 @@ pub(crate) fn attach_banner(tree: &mut UiTree, root: UiNodeId, state: &EditorSta
                 && y < gizmo.y + gizmo.height && y + 26.0 > gizmo.y { right = right.min(gizmo.x - 5.0); }
         }
         let width = right - x;
-        let rich = width >= 355.0;
-        let text_value = if rich { format!("TIMELINE 2D PREVIEW · Tick {} / {} ({})", preview.tick, clip.duration_ticks, if preview.playing { "Playing" } else { "Paused" }) }
-            else { format!("2D Preview · T{}", preview.tick) };
-        let banner = row(tree, root, &format!("Anim2dPreviewBanner_{view}"), y, width.min(if rich { 355.0 } else { 235.0 }));
+        if width < 105.0 { continue; }
+        let rich = width >= if blend { 540.0 } else { 355.0 };
+        let (text_value, id) = if blend {
+            let Some(label) = crate::animator_blend_preview::banner(state, app, rich) else { continue };
+            (label, if view == "scene_view" { "Btn_AnimBlendExitPreviewScene" } else { "Btn_AnimBlendExitPreviewGame" })
+        } else {
+            let Some(preview) = state.anim2d.preview else { continue };
+            let Some(clip) = state.anim2d.documents.get(&preview.guid).map(|doc| &doc.value) else { continue };
+            let label = if rich { format!("TIMELINE 2D PREVIEW · Tick {} / {} ({})", preview.tick, clip.duration_ticks, if preview.playing { "Playing" } else { "Paused" }) }
+                else { format!("2D Preview · T{}", preview.tick) };
+            (label, id)
+        };
+        let banner = row(tree, root, &format!("Anim2dPreviewBanner_{view}"), y, width.min(if rich && blend { 580.0 } else if rich { 355.0 } else { 235.0 }));
         tree.set_style(banner, UiStyle { absolute_pos: Some([x, y]), fill_color: hex(0x142E38), overlay: true, ..tree.get(banner).unwrap().style });
         let label = kit::text_grow(tree, "Anim2dPreviewBanner::label", &text_value, 11.0, CYAN, FontKind::Sans);
         tree.add_child(banner, label);

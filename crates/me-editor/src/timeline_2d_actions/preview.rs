@@ -18,10 +18,15 @@ pub(crate) fn advance(state: &mut EditorState, dt: f32) {
 }
 
 pub(crate) fn begin_play(state: &mut EditorState, app: &mut App) {
+    crate::animator_blend_preview::begin_play(state);
     state.anim2d.suspended = state.anim2d.preview.take();
     if app.world.query::<&AnimationPlayer2D>().iter(&app.world).next().is_none() { return; }
     app.world.resource_mut::<me_app::Time>().fixed_accumulator = 0.0;
-    let mut assets = match AnimationAssets2D::load(&mut app.world, &state.project_root) {
+    let draft = state.animator2d.active.as_ref().filter(|_| crate::inspector_anim2d::controller_dirty(state)).cloned()
+        .zip(crate::inspector_anim2d::controller(state, app).cloned());
+    let assets: Result<AnimationAssets2D, String> = if let Some((reference, ctrl)) = draft { AnimationAssets2D::load_preview(&mut app.world, &state.project_root, &reference, ctrl) }
+        else { AnimationAssets2D::load(&mut app.world, &state.project_root) };
+    let mut assets = match assets {
         Ok(assets) => assets,
         Err(error) => { state.log("WARN", format!("Animation 2D: {error}")); return; }
     };
@@ -37,6 +42,8 @@ pub(crate) fn begin_play(state: &mut EditorState, app: &mut App) {
 }
 
 pub(crate) fn end_play(state: &mut EditorState, ids: &HashMap<u64, Entity>) {
+    crate::animator_blend_preview::end_play(state, ids);
+    crate::inspector_anim2d::remap_owner(state, ids);
     state.anim2d.owner = state.anim2d.owner.and_then(|owner| ids.get(&owner.to_bits()).copied());
     state.anim2d.preview = state.anim2d.suspended.take().and_then(|mut preview| {
         preview.owner = *ids.get(&preview.owner.to_bits())?;
@@ -64,6 +71,7 @@ pub(crate) fn refresh_diagnostics(state: &mut EditorState, app: &mut App) {
             }
         }
         if let Some(mut runtime) = app.world.get_resource_mut::<AnimationRuntime2D>() {
+            crate::animator_blend_preview::refresh_live_parameters(state, &mut runtime);
             state.anim2d.runtime_tick = state.anim2d.owner.and_then(|owner| runtime.frame(owner)).and_then(|frame| frame.tick).map(|tick| tick.floor() as u32);
             state.anim2d.diagnostics = runtime.pose().diagnostics().to_vec();
             for diagnostic in runtime.take_diagnostics() { state.log("WARN", format!("Animation 2D {:?}: {}", diagnostic.key.kind, diagnostic.detail)); }
@@ -126,8 +134,10 @@ fn refresh_sources(state: &mut EditorState, references: Vec<me_render::sprite_as
 
 /// Build extractable data from the current author snapshot and sampled pose.
 pub(crate) fn render_app(state: &EditorState, author: &mut App, preview: &mut Option<App>) -> bool {
-    let Some(pose) = pose(state, author) else { return false };
-    let snapshot = me_scene::capture_scene_snapshot(&mut author.world, "Timeline 2D Preview");
+    let blend = crate::animator_blend_preview::active(state);
+    let pose = (!blend).then(|| pose(state, author)).flatten();
+    if !blend && pose.is_none() { return false; }
+    let snapshot = me_scene::capture_scene_snapshot(&mut author.world, "Animation 2D Preview");
     let preview = preview.get_or_insert_with(|| {
         let mut app = App::new();
         app.add_plugin(me_app::CorePlugin).add_plugin(me_render::RenderPlugin)
@@ -135,7 +145,8 @@ pub(crate) fn render_app(state: &EditorState, author: &mut App, preview: &mut Op
         app
     });
     let ids = me_scene::restore_scene_snapshot(&mut preview.world, &snapshot);
-    pose.apply_to_preview(&mut preview.world, &ids);
+    if let Some(pose) = pose { pose.apply_to_preview(&mut preview.world, &ids); }
+    else { crate::animator_blend_preview::apply_render_pose(state, &mut preview.world, &ids); }
     if let Some(pipeline) = author.world.get_resource::<me_render::RenderPipelineAsset>() {
         preview.world.insert_resource(pipeline.clone());
     }

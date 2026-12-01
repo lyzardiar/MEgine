@@ -252,6 +252,7 @@ pub enum AnimatorSidebarTab {
 
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
 pub enum AnimatorSelection {
+    AnyState,
     #[default]
     None,
     State(usize),
@@ -422,6 +423,10 @@ pub struct ToolWindowState {
     // Animator Graph
     pub anim_sidebar: AnimatorSidebarTab,
     pub anim_pan: [f32; 2],
+    pub anim_wire_cursor: Option<[f32; 2]>,
+    pub anim_scroll: f32,
+    pub anim_condition_picker: bool,
+    pub anim_field_feedback: Option<(String, bool, std::time::Instant)>,
     pub anim_selected: AnimatorSelection,
     pub anim_live_link: bool,
     pub anim_pending_src: Option<String>,
@@ -467,6 +472,10 @@ impl Default for ToolWindowState {
             tl_curve_track: 0,
             anim_sidebar: AnimatorSidebarTab::Parameters,
             anim_pan: [16.0, 14.0],
+            anim_wire_cursor: None,
+            anim_scroll: 0.0,
+            anim_condition_picker: false,
+            anim_field_feedback: None,
             anim_selected: AnimatorSelection::State(0),
             anim_live_link: true,
             anim_pending_src: None,

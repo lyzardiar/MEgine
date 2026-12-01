@@ -115,6 +115,44 @@ pub(crate) fn source_path(state: &EditorState) -> Option<&Path> {
         && crate::canvas_preview::asset_meta(&entry.path).is_some_and(|meta| meta.guid == guid)).map(|entry| entry.path.as_path())
 }
 
+pub(crate) fn reselect_blend_slice(state: &mut EditorState, app: &mut App) -> bool {
+    if state.is_playing { return true; }
+    let Some(owner) = state.inspected_entity() else { return true };
+    let fault = crate::animator_blend_preview::diagnostics(state, app).iter()
+        .find(|d| d.key.player == owner && d.key.kind == me_scene::animation_2d::AnimationFaultKind2D::MissingSpriteSlice).cloned();
+    let Some(fault) = fault else { return true };
+    let Some(sprite) = fault.sprite else { return true };
+    let Some(ctrl) = crate::inspector_anim2d::controller(state, app) else { return true };
+    let frame = crate::animator_blend_preview::frame(state, app);
+    let mut active = frame.into_iter().filter_map(|f| f.tick.zip(f.clip)).collect::<Vec<_>>();
+    if let Some(blend) = frame.and_then(|f| f.blend.as_ref())
+        && let Some((tick, reference)) = blend.source_tick.zip(ctrl.states.get(blend.source_state_index).and_then(|node| node.motion_2d.as_ref()))
+    { active.push((tick, reference.guid)); }
+    active.sort_by_key(|(_, guid)| *guid != fault.key.asset);
+    let motion = active.into_iter().find_map(|(tick, guid)| {
+        let reference = ctrl.states.iter().filter_map(|st| st.motion_2d.as_ref()).find(|r| r.guid == guid)?;
+        let clip = crate::animator_blend_preview::clip_ref(state, app, reference)?;
+        let (index, track) = clip.tracks.iter().enumerate().find(|(_, track)| Some(track.slot) == fault.key.slot
+            && Some(track.kind.property()) == fault.key.property
+            && matches!(track.kind.sample_at_tick(tick), Some(TrackValue2D::SpriteFrame(ref f)) if me_scene::animation_2d::sprite_reference_2d(f) == sprite))?;
+        let key = track.kind.key_ticks().into_iter().rfind(|key| f64::from(*key) <= tick)?;
+        Some((reference.clone(), index, key))
+    });
+    let Some((reference, track, tick)) = motion else { return true };
+    crate::animator_blend_preview::exit(state);
+    activate(state, Some(owner), Some(reference), false);
+    state.anim2d.blend_repair = true;
+    state.anim2d.cursor = tick;
+    state.anim2d.selection = Some(KeySelection { track, tick: Some(tick) });
+    state.anim2d.slice_source = sprite.guid;
+    state.anim2d.slice_filter.clear();
+    state.anim2d.source_filter.clear();
+    state.anim2d.slice_page = 0;
+    state.anim2d.slice_picker_anchor = Some("Btn_Tl2dRepairSlice".into());
+    state.open_dock_panel("timeline", "Timeline", &["project", "console"]);
+    true
+}
+
 fn add_key(state: &mut EditorState, app: &App, anchor: &str) {
     let Some(selected) = state.anim2d.selection else { return };
     let Some(track) = clip(state).and_then(|clip| clip.tracks.get(selected.track)) else { return };
@@ -235,10 +273,11 @@ pub(crate) fn command(name: &str, state: &mut EditorState, app: &mut App) -> boo
             else if state.anim2d.preview.is_none() { state.anim2d.seek(state.anim2d.cursor); }
             if let Some(p) = &mut state.anim2d.preview { p.playing = !playing; }
         }
+        "Btn_Tl2dReturnBlend" => { state.anim2d.blend_repair = false; activate(state, timeline_owner, None, false); }
         "Btn_Tl2dBack" => state.anim2d.seek(state.anim2d.cursor.saturating_sub(1)),
         "Btn_Tl2dNext" => state.anim2d.seek(state.anim2d.cursor.saturating_add(1)),
         "Btn_Tl2dAutoKey" => { if state.anim2d.preview.is_none() { state.anim2d.seek(state.anim2d.cursor); } state.anim2d.auto_key = !state.anim2d.auto_key; }
-        "Btn_Tl2dAddKey" | "Btn_Tl2dAddKeyTop" | "Btn_Tl2dOpenSlicePicker" | "Btn_Tl2dFixMissingSlice" => add_key(state, app, name),
+        "Btn_Tl2dAddKey" | "Btn_Tl2dAddKeyTop" | "Btn_Tl2dOpenSlicePicker" | "Btn_Tl2dFixMissingSlice" | "Btn_Tl2dRepairSlice" => add_key(state, app, name),
         "Btn_Tl2dRgb" => { state.color_target = Some(crate::state::ColorTarget::Timeline2dRgb); state.open_menu = OpenMenu::ColorPicker; }
         "Btn_Tl2dCloseSlicePicker" => state.anim2d.slice_picker_anchor = None,
         "Btn_Tl2dSlicePrev" => state.anim2d.slice_page = state.anim2d.slice_page.saturating_sub(1),
@@ -351,7 +390,7 @@ pub(crate) fn commit_field(state: &mut EditorState, app: &mut App, field: &str) 
 
 pub(crate) fn key(code: KeyCode, control: bool, state: &mut EditorState, app: &mut App) -> bool {
     if state.focus_panel != FocusPanel::Timeline || !uses_panel(state, app) { return false; }
-    if state.is_playing || state.anim2d.read_only { return matches!(code, KeyCode::Delete | KeyCode::Backspace); }
+    if state.is_playing || state.anim2d.read_only || (crate::animator_blend_preview::selected_transition(state).is_some() && !state.anim2d.blend_repair) { return matches!(code, KeyCode::Delete | KeyCode::Backspace); }
     match (code, control) {
         (KeyCode::KeyZ | KeyCode::KeyY, true) => {
             if let Some(doc) = state.anim2d.active.as_ref().and_then(|r| state.anim2d.documents.get_mut(&r.guid)) { doc.step(code == KeyCode::KeyY); }
