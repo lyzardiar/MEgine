@@ -12,29 +12,31 @@ use me_physics::{BodyKind, Collider2D, ColliderShape2D, PhysicsWorld2D, RigidBod
 use me_ui::icons::lucide as ic;
 use me_ui::{FontKind, UiNodeId, UiStyle, UiTree, WidgetKind};
 
-struct Form<'a> {
-    app: &'a App,
-    state: &'a EditorState,
-    entity: Option<Entity>,
-    width: f32,
+pub(super) struct Form<'a> {
+    pub(super) app: &'a App,
+    pub(super) state: &'a EditorState,
+    pub(super) entity: Option<Entity>,
+    pub(super) width: f32,
 }
 
 impl Form<'_> {
-    fn message(&self, tree: &mut UiTree, parent: UiNodeId, id: &str, text: &str, color: [f32; 4]) {
+    pub(super) fn message(&self, tree: &mut UiTree, parent: UiNodeId, id: &str, text: &str, color: [f32; 4]) {
         let mut line = String::new();
         let mut index = 0;
         for word in text.split_whitespace() {
             let next = if line.is_empty() { word.into() } else { format!("{line} {word}") };
             if !line.is_empty() && kit::measure(&next, 11.0, FontKind::Sans) > self.width - 22.0 {
-                label(tree, parent, &format!("{id}::{index}"), &line, color);
+                let line_id = if index == 0 && id.ends_with("::lbl") { id.into() } else { format!("{id}::{index}") };
+                label(tree, parent, &line_id, &line, color);
                 index += 1;
                 line = word.into();
             } else { line = next; }
         }
-        label(tree, parent, &format!("{id}::{index}"), &line, color);
+        let line_id = if index == 0 && id.ends_with("::lbl") { id.into() } else { format!("{id}::{index}") };
+        label(tree, parent, &line_id, &line, color);
     }
 
-    fn section(&self, tree: &mut UiTree, parent: UiNodeId, id: &str) -> UiNodeId {
+    pub(super) fn section(&self, tree: &mut UiTree, parent: UiNodeId, id: &str) -> UiNodeId {
         let section = section_body(tree, id);
         crate::insp_widgets::compact_inspector_section(tree, section, self.width);
         tree.add_child(parent, section);
@@ -42,23 +44,38 @@ impl Form<'_> {
     }
 
     fn row(&self, tree: &mut UiTree, parent: UiNodeId, id: &str, title: &str) -> UiNodeId {
+        self.row_tinted(tree, parent, id, title, pk::TEXT)
+    }
+
+    pub(super) fn row_tinted(&self, tree: &mut UiTree, parent: UiNodeId, id: &str, title: &str, color: [f32; 4]) -> UiNodeId {
         let narrow = self.width < 260.0 || (self.width < 300.0 && kit::measure(title, 11.5, FontKind::Sans) > 100.0);
-        if narrow { label(tree, parent, &format!("{id}::title"), title, pk::TEXT); }
+        if narrow { label(tree, parent, &format!("{id}::title"), title, color); }
         let row = kit::row(tree, id, 24.0, 5.0, [0.0; 2]);
         if !narrow {
             let width = if self.width < 300.0 { 100.0 } else { 126.0 };
-            let caption = kit::text(tree, format!("{id}::title"), title, 11.5, pk::TEXT, FontKind::Sans, Some(width));
+            let caption = kit::text(tree, format!("{id}::title"), title, 11.5, color, FontKind::Sans, Some(width));
             tree.add_child(row, caption);
         }
         tree.add_child(parent, row);
         row
     }
 
-    fn number(&self, tree: &mut UiTree, parent: UiNodeId, field: Field, title: &str) {
+    pub(super) fn number(&self, tree: &mut UiTree, parent: UiNodeId, field: Field, title: &str) {
+        let Some((_, allowed)) = field.read(&self.app.world, self.entity) else { return };
+        let editable = allowed && !self.state.is_playing;
+        let group = match field {
+            Field::OneWayUp => "P2OneWayUpRow".into(),
+            Field::OneWayPenetration => "P2OneWayPenRow".into(),
+            _ => format!("P2{}Row", field.name()),
+        };
+        let row = if field == Field::OneWayPenetration { super::one_way_form::penetration_row(tree, self, parent, &group, editable) }
+            else { self.row_tinted(tree, parent, &group, title, if super::one_way::is_field(field) && !editable { pk::MUTED } else { pk::TEXT }) };
+        self.number_in_row(tree, parent, row, field, &group);
+    }
+
+    pub(super) fn number_in_row(&self, tree: &mut UiTree, parent: UiNodeId, row: UiNodeId, field: Field, group: &str) {
         let Some((values, allowed)) = field.read(&self.app.world, self.entity) else { return };
         let editable = allowed && !self.state.is_playing;
-        let group = format!("P2{}Row", field.name());
-        let row = self.row(tree, parent, &group, title);
         let draft = self.state.physics_ui.draft.as_ref().filter(|d| d.field == field && d.entity == self.entity);
         for (axis, value) in values.into_iter().enumerate().take(field.count()) {
             let mut row = row;
@@ -71,7 +88,7 @@ impl Form<'_> {
                 tree.add_child(row, axis);
             }
             let key = field.key(axis);
-            let id = if editable { format!("CanvasEdit_{key}") } else { format!("P2Readonly::{key}") };
+            let id = if editable { format!("CanvasEdit_{key}") } else if super::one_way::is_field(field) { format!("CanvasEdit_{key}::readonly") } else { format!("P2Readonly::{key}") };
             let button = field_box(tree, &id, editable && self.state.hovered == id);
             let focused = editable && self.state.focused_input == FocusedInput::InspectorCanvas && self.state.numeric_field.as_deref() == Some(&key);
             let invalid = draft.is_some_and(|d| d.error.is_some_and(|(i, _)| i == axis))
@@ -85,7 +102,7 @@ impl Form<'_> {
                     value: self.state.numeric_draft.clone(), placeholder: String::new(), focused: true, ime_preedit: self.state.ime_preedit.clone(),
                 }, UiStyle { flex_grow: 1.0, height: Some(24.0), text_color: pk::HI, font_size: 12.0, ..Default::default() })
             } else {
-                let text = draft.map_or_else(|| value.to_string(), |d| d.text[axis].clone());
+                let text = draft.map_or_else(|| if super::one_way::is_field(field) { super::one_way_form::format_value(field, value) } else { value.to_string() }, |d| d.text[axis].clone());
                 kit::text_grow(tree, format!("{id}::value"), &text, 12.0, if editable { pk::HI } else { pk::MUTED }, FontKind::Sans)
             };
             tree.add_child(button, value);
@@ -93,7 +110,9 @@ impl Form<'_> {
         }
         if let Some((_, error)) = draft.and_then(|d| d.error) {
             self.message(tree, parent, &format!("{group}Error"), error, pk::ERR);
-        } else if let Some(effective) = fallback(field, values) {
+        } else if let Some(message) = super::one_way_form::fallback_message(field, values) {
+            self.message(tree, parent, &format!("{group}Fallback"), &message, pk::WARN);
+        } else if !super::one_way::is_field(field) && let Some(effective) = fallback(field, values) {
             self.message(tree, parent, &format!("{group}Fallback"), &format!("Runtime uses {effective} · enter a valid value to repair"), pk::MUTED);
         }
     }
@@ -156,6 +175,7 @@ pub(crate) fn build_inspector(tree: &mut UiTree, app: &App, state: &EditorState,
     let body = app.world.get::<RigidBody2D>(entity);
     if let Some(rb) = body { build_body(tree, &form, parent, rb); }
     if let Some(co) = app.world.get::<Collider2D>(entity) { build_collider(tree, &form, parent, entity, co, body); }
+    super::one_way_form::build(tree, &form, parent, entity);
 }
 
 fn build_body(tree: &mut UiTree, form: &Form<'_>, parent: UiNodeId, rb: &RigidBody2D) {

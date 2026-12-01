@@ -1,8 +1,15 @@
 use super::{App, EditorInputController, EditorState};
 
 impl EditorInputController {
+    pub(crate) fn cancel_one_way_drag(&mut self, state: &mut EditorState, app: &mut App) -> bool {
+        if matches!(self.active_drag, Some(super::ActiveDrag::OneWay(_))) { self.active_drag = None; }
+        crate::physics_2d::finish_one_way_drag(state, app, false)
+    }
+
     pub(crate) fn handle_window_focus_lost(&mut self, state: &mut EditorState, app: &mut App) {
+        self.cancel_one_way_drag(state, app);
         self.cancel_canvas_field_drag(state, app);
+        if crate::physics_2d::has_one_way_draft(state) { crate::keyboard::finish_text_focus(state, app); }
         crate::inspector_particle_2d::window_unfocus(state, app);
         crate::particle_preview::input::window_blur(&mut state.particle_preview);
         state.tile_brush.cancel("Window lost focus");

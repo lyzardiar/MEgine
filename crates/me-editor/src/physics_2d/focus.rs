@@ -26,7 +26,9 @@ pub(crate) fn register(tree: &mut UiTree, app: &App, state: &EditorState) {
         } else {
             name == "InspLayerPick" || name.starts_with("CanvasEdit_") || matches!(node.kind, me_ui::WidgetKind::Button { .. })
                 && (crate::inspector_canvas_control_actions::is_field(name) || crate::inspector_canvas_control_actions::is_check(name)) || matches!(name,
-                "P2FoldBody" | "P2FoldCollider" | "P2FoldSurface" | "P2BodyEnabled" | "P2ColliderEnabled" | "P2BodyMenu" | "P2ColliderMenu"
+                "P2FoldOneWay" | "P2OneWayEnabled" | "P2OneWayMenu" | "P2OneWayConvertSolidBtn" | "P2OneWayAddBoxColBtn"
+                | "P2OneWayPreset_Up" | "P2OneWayPreset_Down" | "P2OneWayPreset_Left" | "P2OneWayPreset_Right" | "Slider_P2OneWayArc"
+                | "P2FoldBody" | "P2FoldCollider" | "P2FoldSurface" | "P2BodyEnabled" | "P2ColliderEnabled" | "P2BodyMenu" | "P2ColliderMenu"
                 | "P2BodyKind" | "P2Shape" | "P2Direction" | "P2Lock" | "P2Ccd" | "P2Sleep" | "P2Trigger" | "P2Mask")
         };
         if !eligible { continue; }
@@ -35,7 +37,7 @@ pub(crate) fn register(tree: &mut UiTree, app: &App, state: &EditorState) {
             highlight = Some((id, node.style));
         }
     }
-    order.1.sort_by(|a, b| a.1.y.total_cmp(&b.1.y).then(a.1.x.total_cmp(&b.1.x)));
+    order.1.sort_by(|a, b| (a.1.y + a.1.height * 0.5).total_cmp(&(b.1.y + b.1.height * 0.5)).then(a.1.x.total_cmp(&b.1.x)));
     if let Some((id, style)) = highlight {
         tree.set_style(id, UiStyle { border_color: pk::PINK, border_width: 1.0, ..style });
     }
@@ -80,6 +82,10 @@ pub(crate) fn navigate(key: KeyCode, reverse: bool, state: &mut EditorState, app
             crate::inspector_2d_actions::handle_command(&name, state, app);
         }
         return true;
+    }
+    if state.focused_input == FocusedInput::None && state.physics_ui.keyboard_target.as_deref() == Some(super::one_way::ARC_SLIDER)
+        && matches!(key, KeyCode::ArrowLeft | KeyCode::ArrowRight) {
+        return super::adjust_one_way_slider(if key == KeyCode::ArrowLeft { -1.0 } else { 1.0 }, state, app);
     }
     if matches!(key, KeyCode::Enter | KeyCode::Space) && state.focused_input == FocusedInput::None
         && let Some(name) = state.physics_ui.keyboard_target.clone() {

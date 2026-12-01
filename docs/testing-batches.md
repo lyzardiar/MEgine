@@ -3845,3 +3845,12 @@ git diff --cached --check
   3. **`DESK-CG-03` 实体手柄在 `blocks_raycasts = false` 下的 `Slider / Dropdown` 操作（`XInput`／DualSense 轮询与 `C12..C29` 合成回放已验证，待接入实体手柄的独立会话实测）**：本机当前无物理 Xbox／DualSense 控制器连接，待连接实体硬件后在前台窗口复核方向步进、`South` 确认与鼠标穿透并存体验。
   4. **图像 Alpha 遮罩跨特性边界**：`RectMask2D` 与 `UiImage.clip_children` 在父组 `effective_alpha == 0.0` 下对豁免子节点的裁剪正交性已核对通过；源纹理 Alpha `UiMask` 与 `Stencil8` 模板裁剪联动待 [canvas-image-mask.md](designs/canvas-image-mask.md) 对应实现合入 `rewrite/v2` 后验证。
 - **批次计数说明**：本条为固定候选 `37cbd94`（批次 13 `task_79893066`）的配置与输入反馈走查回执，不单独增加功能测试批次计数（批次 13 保持 **1/3**）。
+
+### 2D 单向平台 Editor 配置与 Scene 法向（`subtask_6ce1c2f4`）
+
+状态为已实现，待单向平台父任务集成。变更涉及 `crates/me-editor/src/physics_2d{.rs,/}`、Editor 输入与 Play 快照前接入、`crates/me-ui/src/tree.rs`。本项随父任务计入同一验证批次。验收依据为[单向平台 UE 规格](designs/physics-2d-one-way-platform-ue.md)。
+
+- 静态走查核对了 25 个 UI ID 或字段锚点、9 个 Scene 样式与生命周期断言。模块行数为 `physics_2d.rs` 526/540、`one_way_form.rs` 189/280、`one_way_gizmo.rs` 136/260。`python scripts/check-arch.py` 和 `npm run check:asset-meta` 均退出 0。
+- `cargo test --locked -q -p me-ui tree::tests::taffy_layout_computes_nested_flex_and_hit_tests` 退出 0，1 通过、0 失败。临时接口校验下 `cargo test --locked -q -p me-editor physics_2d::one_way_tests` 退出 0，3 通过、0 失败，覆盖六档宽度、焦点滚动、事务及屏幕线段。临时接口仅用于 Editor 侧验证，磁盘产物随交付清理。
+- 集成后执行 `cargo check --locked --message-format=short -p me-editor`，再按 `OW-01`～`OW-12` 走查 Editor 与 Player。在独立分支上执行该编译检查退出 101。当前缺少 OW_PHYSICS 的 `OneWayPlatform2D`、`one_way_world_normal_2d(&World, Entity, [f32; 2]) -> Option<Vec2>`、每平台活跃下穿计数 `PhysicsWorld2D::one_way_pass_through_count(Entity) -> usize`，以及 OW_SCENE 的 `CanvasComponentEdit::OneWayPlatform2D`。待集成复核 RON 无效字段提示、快照回滚、物理同步唤醒和活动下穿遥测。
+- OW_QA 可从 `physics_2d::one_way_segments` 读取裁剪前线段的实体、屏幕端点、宽度、颜色、虚实和相位偏移，并在 UiTree 检查 `scene_view::one_way_gizmo` 图元属性。OW_SCENE 可使用 `physics_2d::cancel_one_way_for_play` 在快照捕获前回滚未提交拖动。`DESK-OW-01`～`DESK-OW-03` 待独立 Windows 桌面会话走查。

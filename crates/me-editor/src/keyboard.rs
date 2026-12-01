@@ -92,6 +92,7 @@ impl EditorInputController {
         if pressed && let Some(code) = code && crate::inspector_particle_2d::key(code, ctrl, shift, alt, state, app) { return; }
         if crate::particle_preview::input::key(state, EditorKeyInput { code, pressed, repeat, text }, [ctrl, shift, alt]) { return; }
         if pressed && ctrl && matches!(code, Some(KeyCode::KeyS | KeyCode::KeyZ | KeyCode::KeyY | KeyCode::KeyP)) {
+            self.cancel_one_way_drag(state, app);
             self.cancel_canvas_field_drag(state, app);
             if crate::lighting_2d_input::finish(state, app, false) { self.active_drag = None; }
         }
@@ -348,7 +349,7 @@ impl EditorInputController {
     }
 
     fn dismiss_canvas_authoring_escape(&mut self, state: &mut EditorState, app: &mut App) -> bool {
-        if self.cancel_canvas_field_drag(state, app) { return true; }
+        if self.cancel_one_way_drag(state, app) || self.cancel_canvas_field_drag(state, app) { return true; }
         if crate::canvas_nav_actions::active_pick(state, &app.world).is_some() {
             state.canvas_nav.pick = None;
             return true;

@@ -33,12 +33,16 @@ pub(crate) fn draw(tree: &mut UiTree, parent: UiNodeId, app: &mut App, state: &E
     }
     outlines.sort_unstable_by_key(|(selected, entity, ..)| (*selected, entity.to_bits()));
     for (selected, _, sensor, points) in outlines {
-        let line = Outline { parent, viewport, width: if selected { 2.0 } else { 1.0 }, color: if sensor { SENSOR } else { SOLID }, dashed: sensor };
+        let line = Outline { parent, viewport, name: "scene_view::physics_outline", width: if selected { 2.0 } else { 1.0 }, color: if sensor { SENSOR } else { SOLID }, dashed: sensor };
         let mut travelled = 0.0;
         for (&start, &end) in points.iter().zip(points.iter().cycle().skip(1)) {
             line.draw(tree, start, end, travelled);
             travelled += start.distance(end);
         }
+    }
+    for segment in super::one_way_segments(app, state, viewport, matrix) {
+        let line = Outline { parent, viewport, name: "scene_view::one_way_gizmo", width: segment.width, color: segment.color, dashed: segment.dashed };
+        line.draw(tree, segment.start, segment.end, segment.offset);
     }
 }
 
@@ -63,6 +67,7 @@ fn boundary(shape: ColliderShape2D) -> Vec<Vec2> {
 struct Outline {
     parent: UiNodeId,
     viewport: Vec2,
+    name: &'static str,
     width: f32,
     color: [f32; 4],
     dashed: bool,
@@ -114,9 +119,9 @@ impl Outline {
         let min = origin.max(Vec2::ZERO);
         let max = (origin + size).min(self.viewport);
         if max.x <= min.x || max.y <= min.y { return; }
-        let node = tree.spawn("scene_view::physics_outline", WidgetKind::Panel, UiStyle {
+        let node = tree.spawn(self.name, WidgetKind::Panel, UiStyle {
             absolute_pos: Some(min.to_array()), width: Some(max.x - min.x), height: Some(max.y - min.y),
-            overlay: true, fill_color: self.color, corner_radius: 0.0, ..Default::default()
+            overlay: true, pointer_passthrough: self.name == "scene_view::one_way_gizmo", fill_color: self.color, corner_radius: 0.0, ..Default::default()
         });
         tree.add_child(self.parent, node);
     }

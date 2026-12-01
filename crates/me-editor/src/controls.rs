@@ -46,6 +46,7 @@ pub(crate) enum ActiveDrag {
     Rect(crate::rect_tool::RectDrag),
     Mask(crate::canvas_clip_gizmos::MaskDrag),
     CanvasField(crate::inspector_canvas_control_actions::FieldDrag),
+    OneWay(crate::physics_2d::OneWayDrag),
     SpriteAsset { path: std::path::PathBuf, key: Option<me_asset::SpriteKey>, start: [f32; 2], moved: bool },
     SpriteSlice(Box<crate::sprite_slice_editor::SliceDrag>),
     HierReparent { entity: Entity, start: [f32; 2], active: bool, camera_canvas: Option<Entity>, preserve_inspector: bool },
@@ -148,6 +149,7 @@ impl EditorInputController {
         let [dx, dy] = [x - self.cursor_px[0], y - self.cursor_px[1]];
         self.cursor_px = [x, y];
         if state.script_debug.paused.is_some() { return; }
+        if let Some(ActiveDrag::OneWay(drag)) = self.active_drag { drag.update(x, state, app); return; }
         if state.canvas_nav.pick.is_some() { state.canvas_nav.cursor = tree.and_then(|tree| crate::canvas_nav_gizmos::scene_point(tree, [x, y])); }
         if crate::inspector_panel::script_actions::move_scrub(state, app, x) { return; }
         if crate::inspector_particle_2d::pointer_move([x, y], state) || crate::particle_preview::input::captured_move(&mut state.particle_preview, x) { return; }
@@ -220,6 +222,7 @@ impl EditorInputController {
             ActiveDrag::Gizmo(g) => apply_gizmo_drag(&g, [x, y], self.modifiers.control_key(), state, app),
             ActiveDrag::Mask(drag) => crate::canvas_clip_gizmos::update(&drag, [x, y], app),
             ActiveDrag::CanvasField(drag) => drag.update(x, state, app),
+            ActiveDrag::OneWay(_) => unreachable!("Handled before viewport routing"),
             ActiveDrag::Rect(drag) => crate::rect_tool::update(&drag, [x, y], self.modifiers.shift_key(), self.modifiers.control_key(), app),
             ActiveDrag::SpriteAsset { start, moved, .. } => {
                 let crossed = moved || (x - start[0]).hypot(y - start[1]) >= 5.0;
@@ -343,6 +346,14 @@ impl EditorInputController {
         mut renderer: Option<&mut SceneRenderer>,
     ) {
         if crate::script_debug_ui::guard_mouse(state, button, btn_state, tree, self.cursor_px) { return; }
+        if let Some(ActiveDrag::OneWay(drag)) = self.active_drag {
+            if button == MouseButton::Left && btn_state == ElementState::Released {
+                drag.update(self.cursor_px[0], state, app);
+                crate::physics_2d::finish_one_way_drag(state, app, true);
+                self.active_drag = None;
+            }
+            return;
+        }
         if self.group_alpha_drag() && button != MouseButton::Left { return; }
         if btn_state.is_pressed() && state.game_input.captured && !crate::game_input::game_view_hit(tree, self.cursor_px) {
             state.release_game_input();
@@ -786,6 +797,10 @@ impl EditorInputController {
             return;
         }
 
+        if let Some(drag) = crate::physics_2d::begin_one_way_drag(&name, rect, self.cursor_px[0], state, app) {
+            self.active_drag = Some(ActiveDrag::OneWay(drag));
+            return;
+        }
         if state.numeric_field.as_deref() != Some(&name) && let Some(drag) = crate::inspector_canvas_control_actions::FieldDrag::begin(&name, rect, self.cursor_px[0], state, app) {
             drag.update(self.cursor_px[0], state, app);
             self.active_drag = Some(ActiveDrag::CanvasField(drag));
@@ -849,8 +864,8 @@ impl EditorInputController {
             return;
         }
         if state.open_menu != OpenMenu::SceneContext { state.scene_ctx_point_2d = None; }
-        let keep_group_menu = state.open_menu == OpenMenu::Component && name == crate::inspector_canvas_group_actions::ADD;
-        if !keep_group_menu && !crate::script_debug_ui::keep_menu(state, &name) && !crate::lighting_2d_input::keep_menu(state, &name) { state.close_menus(); }
+        let keep_attach_menu = state.open_menu == OpenMenu::Component && matches!(name.as_str(), crate::inspector_canvas_group_actions::ADD | crate::physics_2d::ADD_ONE_WAY);
+        if !keep_attach_menu && !crate::script_debug_ui::keep_menu(state, &name) && !crate::lighting_2d_input::keep_menu(state, &name) { state.close_menus(); }
         state.canvas_pick_modifiers = [self.modifiers.shift_key(), self.modifiers.alt_key()];
         if handle_unity_command(&name, state, app, renderer.as_deref_mut()) {
             crate::lighting_2d_input::after_command(state, app, &name, self.cursor_px[0]);

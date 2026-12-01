@@ -124,6 +124,7 @@ impl EditorState {
     }
 
     pub(crate) fn sync_after_scene_edit(&mut self, app: &mut App) {
+        crate::physics_2d::sync_one_way_after_edit(self, app);
         app.tick_edit_only();
         self.refresh_canvas_reference(app);
         self.log_canvas_diagnostics(app);

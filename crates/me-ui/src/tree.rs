@@ -57,6 +57,8 @@ pub struct UiStyle {
     pub overlay: bool,
     /// When true, renders in the topmost popup layer ABOVE both 3D viewports and floating HUDs (menus, modals, color pickers).
     pub popup: bool,
+    /// Draw this node while allowing a sibling or ancestor to receive pointer hits.
+    pub pointer_passthrough: bool,
     /// Optional absolute `(x, y)` offset within parent (for floating HUDs, dropdowns, popovers).
     pub absolute_pos: Option<[f32; 2]>,
     /// When true, left-align button text instead of centering (for hierarchy trees, menus, fold headers).
@@ -98,6 +100,7 @@ impl Default for UiStyle {
             clip_children: false,
             overlay: false,
             popup: false,
+            pointer_passthrough: false,
             absolute_pos: None,
             text_align_left: false,
             text_align: TextAlign::Auto,
@@ -320,7 +323,7 @@ impl UiTree {
                 return Some(hit);
             }
         }
-        if inside && layer == want_layer {
+        if inside && layer == want_layer && !node.style.pointer_passthrough {
             Some(id)
         } else {
             None
@@ -435,6 +438,14 @@ mod tests {
         let vp_rect = tree.get(viewport).unwrap().computed_rect;
         assert!((vp_rect.x - 276.0).abs() < 1.0);
         assert!(vp_rect.width > 980.0);
+        assert_eq!(tree.hit_test(500.0, 300.0), Some(viewport));
+
+        let decoration = tree.spawn("decoration", WidgetKind::Panel, UiStyle {
+            width: Some(40.0), height: Some(40.0), absolute_pos: Some([210.0, 280.0]), overlay: true, pointer_passthrough: true, ..Default::default()
+        });
+        tree.add_child(viewport, decoration);
+        tree.compute_layout(1280.0, 720.0);
+        assert!(tree.get(decoration).unwrap().computed_rect.contains(500.0, 300.0));
         assert_eq!(tree.hit_test(500.0, 300.0), Some(viewport));
     }
 }
