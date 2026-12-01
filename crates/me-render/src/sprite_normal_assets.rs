@@ -260,8 +260,9 @@ fn load_normal_atlas(renderer: &mut SceneRenderer, atlas: &SpriteAtlasCatalog, r
     if manifest.pages[page as usize].srgb { return Err("normal map requires a linear atlas page".into()); }
     let region = SpriteRegion { filter_mode: pair.normal_filter_mode, ..pair.region };
     let rect = entry.content_rect_px;
-    // A manually authored normal slice can have the correct size but a different source origin.
-    if pair.atlas_key().is_none() || rect[2..] != region.rect_px[2..] {
+    // A manual crop or a crop derived from another albedo can share the size but not the origin.
+    if pair.atlas_key().is_none() || rect[2..] != region.rect_px[2..]
+        || atlas.derived_normal_source_rect(pair.key).is_some_and(|source| source != region.rect_px) {
         return Err("normal atlas slice differs from the albedo source region; repack the atlas".into());
     }
     let image = load_page(atlas, manifest, page, resident, renderer)?;
