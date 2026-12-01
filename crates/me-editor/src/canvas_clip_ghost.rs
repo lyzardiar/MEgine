@@ -3,7 +3,7 @@
 use crate::canvas_preview::CanvasResources;
 use me_base::{AssetGuid, Mat3, Mat4, Vec2, Vec3, Vec4};
 use me_ecs::{DetectChangesMut, Entity, World};
-use me_gpu::{OrderedPrimitive, OrderedQuad, OrientedClip, ProjectedQuad};
+use me_gpu::{OrderedPrimitive, OrderedQuad, OrderedQuadSpace, OrientedClip};
 use me_scene::{CanvasBindingSlot, CanvasRenderMode, RectMask2D, UiImage, UiInputField};
 use me_ui::rect_layout::{clip_bounds, intersect_rect};
 use me_ui::{FontKind, TextRun, UiRect};
@@ -71,12 +71,15 @@ pub(crate) fn append(clipped: &CanvasFrame, ghost: &mut CanvasRuntime, world: &m
             for &fragment in &fragments {
                 if let Some((local, projection, target)) = project {
                     view_clips.push(OrientedClip::new(xywh(fragment), Mat4::IDENTITY));
-                    if let Some(quad) = ProjectedQuad::new(make(Some(xywh(command.clip))), local, projection, &view_clips, target) {
-                        out.push(OrderedPrimitive::Projected(quad));
-                    }
+                    command.project_quad(make(Some(xywh(command.clip))), local, projection, &view_clips, target, |quad| out.push(OrderedPrimitive::Projected(quad)));
                     view_clips.pop();
                 } else if let Some(clip) = intersect_rect(fragment, bounds) {
-                    out.push(OrderedPrimitive::Quad(make(Some(xywh(clip)))));
+                    let quad = make(Some(xywh(clip)));
+                    if command.sectors.is_some() {
+                        let target = frame.root(node.canvas).unwrap().layout.viewport.target_size;
+                        command.project_quad(quad, Mat4::IDENTITY, OrderedQuadSpace::Screen(target).view_proj(), &[], Some(xywh(clip)),
+                            |quad| out.push(OrderedPrimitive::Projected(quad)));
+                    } else { out.push(OrderedPrimitive::Quad(quad)); }
                 }
             }
         };

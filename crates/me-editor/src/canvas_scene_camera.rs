@@ -3,7 +3,7 @@
 use crate::canvas_preview::CanvasResources;
 use me_base::{AssetGuid, Mat3, Mat4, Vec2, Vec3, Vec4};
 use me_ecs::World;
-use me_gpu::{OrderedPrimitive, OrderedQuad, OrientedClip, ProjectedQuad};
+use me_gpu::{OrderedPrimitive, OrderedQuad, OrientedClip};
 use me_render::FrameCamera;
 use me_scene::{CanvasRenderMode, UiCanvas};
 use me_ui::rect_layout::clip_bounds;
@@ -119,9 +119,8 @@ pub(crate) fn append(runtime: &CanvasRuntime, world: &World, resources: &mut Can
         let local_to_plane = mat4(plane_from_local) * Mat4::from_scale(Vec3::new(1.0, -1.0, 1.0));
         let plane_to_clip = plane.scene_camera.target_view_proj() * plane.world_from_plane;
         let mut emit = |quad: OrderedQuad| {
-            if let Some(projected) = ProjectedQuad::new(quad.with_debug_source(command.debug_source()), local_to_plane, plane_to_clip, &clips, Some(plane.scene_camera.target_clip())) {
-                out.push(OrderedPrimitive::Projected(projected));
-            }
+            command.project_quad(quad.with_debug_source(command.debug_source()), local_to_plane, plane_to_clip, &clips, Some(plane.scene_camera.target_clip()),
+                |projected| out.push(OrderedPrimitive::Projected(projected)));
         };
         let rect = xywh(command.rect);
         let clip = Some(xywh(command.clip));
@@ -136,7 +135,7 @@ pub(crate) fn append(runtime: &CanvasRuntime, world: &World, resources: &mut Can
                 let quad = OrderedQuad::sprite(rect, sprite.uv_for_source(source), command.color, sprite.texture, sprite.filter, clip);
                 emit(sprite.isolate_sampling(quad, source, sample));
             }
-            CanvasPrimitive::MissingSprite => emit(OrderedQuad::missing_sprite(rect, clip)),
+            CanvasPrimitive::MissingSprite => emit(OrderedQuad::missing_sprite(rect, clip).with_opacity(node.effective_group.effective_alpha)),
             CanvasPrimitive::Text { text, font_size, horizontal, layout } => {
                 let run = TextRun { text, font_size, font: FontKind::Sans, color: command.color, rect: command.rect, clip: clip_bounds(command.clip), align: horizontal, ellipsis: false };
                 resources.text.emit_canvas_text(resources.gpu, resources.atlas, run, layout, &mut glyphs);

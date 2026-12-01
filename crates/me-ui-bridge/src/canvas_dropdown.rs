@@ -1,13 +1,15 @@
 //! Per-view Dropdown modal input and root-plane draw extraction.
 
+use crate::canvas_draw::project_quad;
+use crate::canvas_image_fill::filled_image;
 use crate::canvas_projection::bounds;
 use crate::{CanvasFrame, CanvasPointerSample, CanvasPrimitive, CanvasReceiver, CanvasRoot, CanvasSprite, CanvasWheelDelta, CanvasWheelSample};
 use bevy_ecs::prelude::*;
-use me_base::{AssetGuid, Mat4, Vec2, Vec3};
+use me_base::{AssetGuid, Mat4, SpriteDrawMode, UnitPolygonList, Vec2, Vec3};
 use me_ecs::ParentEntity;
 use me_gpu::{OrderedQuad, OrientedClip, ProjectedQuad};
 use me_platform::{MouseButton, NavMove};
-use me_scene::{DROPDOWN_MAX_OPTIONS, DropdownOption, SceneName, UiDropdown, UiImage, UiText, normalize_state_color};
+use me_scene::{DROPDOWN_MAX_OPTIONS, DropdownOption, SceneName, UiCanvas, UiDropdown, UiImage, UiText, normalize_state_color};
 use me_ui::dropdown_layout::{DropdownLayout, PopupPlacement};
 use me_ui::pointer::{PointerAction, SelectableVisualState};
 use me_ui::rect_layout::{CanvasRect, contains_pixel, contain_aspect, intersect_rect};
@@ -373,7 +375,7 @@ fn valid_part(frame: &CanvasFrame, world: &World, canvas: Entity, owner: Entity,
     false
 }
 
-fn has_icon(option: &DropdownOption) -> bool { option.sprite_guid.is_some() || !option.sprite_path.is_empty() }
+fn has_icon(option: &DropdownOption) -> bool { option.sprite_guid.is_some() || !option.sprite_path.is_empty() || option.sprite_slice_id != 0 }
 
 #[derive(Clone, Copy, Debug)]
 pub struct DropdownDraw<'a> {
@@ -381,6 +383,7 @@ pub struct DropdownDraw<'a> {
     pub clip: UiRect,
     pub color: [f32; 4],
     pub primitive: CanvasPrimitive<'a>,
+    pub sectors: Option<UnitPolygonList>,
     pub sprite_guid: Option<AssetGuid>,
     pub sprite_slice_id: u32,
 }
@@ -393,66 +396,84 @@ const CHECK: [f32; 4] = [0.46, 0.94, 1.0, 1.0];
 
 impl CanvasDropdown {
     /// Emit after this root's normal subtree. Rect and clip are root-plane top-down.
-    pub fn draw_popup<'a>(&self, root: Entity, world: &'a World, mut resolve_sprite: impl FnMut(Option<AssetGuid>, &str, u32) -> Option<CanvasSprite>, mut emit: impl FnMut(DropdownDraw<'a>)) {
+    pub fn draw_popup<'a>(&self, frame: &CanvasFrame, root: Entity, world: &'a World, mut resolve_sprite: impl FnMut(Option<AssetGuid>, &str, u32) -> Option<CanvasSprite>, mut emit: impl FnMut(DropdownDraw<'a>)) {
         let Some(state) = self.open_dropdown.filter(|state| state.host.canvas == root) else { return; };
         let Some(control) = world.get::<UiDropdown>(state.host.entity).filter(|control| control.interactable && !control.options.is_empty()) else { return; };
         let layout = state.layout;
         let popup = layout.popup.top_down();
         let list = layout.viewport.top_down();
-        let mut draw = |rect, clip, color, primitive, sprite_guid, sprite_slice_id| {
-            if intersect_rect(rect, clip).is_some() { emit(DropdownDraw { rect, clip, color, primitive, sprite_guid, sprite_slice_id }); }
+        // Generated option icons use the bound Filled caption as their image style.
+        let fill_style = filled_caption(frame, world, root, state.host.entity);
+        let pixel_perfect = world.get::<UiCanvas>(root).is_some_and(|canvas| canvas.pixel_perfect);
+        let mut draw = |rect, clip, color, primitive, sprite_guid, sprite_slice_id, sectors| {
+            if intersect_rect(rect, clip).is_some() { emit(DropdownDraw { rect, clip, color, primitive, sprite_guid, sprite_slice_id, sectors }); }
         };
-        draw(popup, popup, BORDER, CanvasPrimitive::Solid { corner_radius: 6.0 }, None, 0);
+        draw(popup, popup, BORDER, CanvasPrimitive::Solid { corner_radius: 6.0 }, None, 0, None);
         draw(UiRect { x: popup.x + 1.0, y: popup.y + 1.0, width: popup.width - 2.0, height: popup.height - 2.0 },
-            popup, [0.11, 0.13, 0.18, 0.98], CanvasPrimitive::Solid { corner_radius: 5.0 }, None, 0);
+            popup, [0.11, 0.13, 0.18, 0.98], CanvasPrimitive::Solid { corner_radius: 5.0 }, None, 0, None);
         let options = options(control);
         let selected = control.effective_value() as usize;
         for index in layout.visible_items(state.scroll_offset) {
             let Some(option) = options.get(index) else { break; };
             let row = layout.row(index, state.scroll_offset).top_down();
             if option.interactable && state.highlighted_index == Some(index) {
-                draw(row, list, HIGHLIGHT, CanvasPrimitive::Solid { corner_radius: 0.0 }, None, 0);
+                draw(row, list, HIGHLIGHT, CanvasPrimitive::Solid { corner_radius: 0.0 }, None, 0, None);
             }
             if index + 1 < options.len() {
-                draw(UiRect { y: row.y + row.height - 1.0, height: 1.0, ..row }, list, BORDER, CanvasPrimitive::Solid { corner_radius: 0.0 }, None, 0);
+                draw(UiRect { y: row.y + row.height - 1.0, height: 1.0, ..row }, list, BORDER, CanvasPrimitive::Solid { corner_radius: 0.0 }, None, 0, None);
             }
             let font = row.height.min(32.0) * 0.5;
             let text = |text, horizontal| CanvasPrimitive::Text { text, font_size: font, horizontal,
                 layout: CanvasTextLayout { line_height_scale: 1.0, vertical: TextAlignV::Middle, wrap: false, pixel_perfect: false } };
             if index == selected {
                 let mark = UiRect { x: row.x + 4.0, width: font, ..row };
-                draw(mark, list, CHECK, text("✓", TextAlign::Center), None, 0);
+                draw(mark, list, CHECK, text("✓", TextAlign::Center), None, 0, None);
             }
             let tint = if option.interactable { TEXT } else { DISABLED_TEXT };
             let mut text_x = row.x + font + 8.0;
             if has_icon(option) {
                 let icon = UiRect { x: text_x, y: row.y + (row.height - font) * 0.5, width: font, height: font };
-                if let Some(sprite) = resolve_sprite(option.sprite_guid, &option.sprite_path, option.sprite_slice_id) {
-                    let icon_tint = if option.interactable { [1.0; 4] } else { DISABLED_TEXT };
-                    draw(contain_aspect(icon, sprite.size()), list, icon_tint, CanvasPrimitive::Sprite(sprite), option.sprite_guid, option.sprite_slice_id);
+                let sprite = resolve_sprite(option.sprite_guid, &option.sprite_path, option.sprite_slice_id);
+                let icon_tint = if option.interactable { [1.0; 4] } else { DISABLED_TEXT };
+                if let Some(image) = fill_style {
+                    if let Some(fill) = filled_image(image, sprite, true, icon, list, pixel_perfect) {
+                        let color = std::array::from_fn(|i| image.color[i] * icon_tint[i]);
+                        draw(fill.rect, fill.clip, color, fill.primitive, option.sprite_guid, option.sprite_slice_id, fill.sectors);
+                    }
+                } else if let Some(sprite) = sprite {
+                    draw(contain_aspect(icon, sprite.size()), list, icon_tint, CanvasPrimitive::Sprite(sprite), option.sprite_guid, option.sprite_slice_id, None);
                 }
                 text_x += font + 6.0;
             }
             let label = UiRect { x: text_x, width: row.x + row.width - text_x - 4.0, ..row };
-            draw(label, list, tint, text(&option.text, TextAlign::Left), None, 0);
+            draw(label, list, tint, text(&option.text, TextAlign::Left), None, 0, None);
         }
         if let Some(track) = layout.scrollbar {
             let track = track.top_down();
-            draw(track, track, [0.15, 0.17, 0.22, 1.0], CanvasPrimitive::Solid { corner_radius: 0.0 }, None, 0);
+            draw(track, track, [0.15, 0.17, 0.22, 1.0], CanvasPrimitive::Solid { corner_radius: 0.0 }, None, 0, None);
             if let Some(thumb) = layout.scroll_thumb(state.scroll_offset) {
-                draw(thumb.top_down(), track, [0.36, 0.43, 0.54, 1.0], CanvasPrimitive::Solid { corner_radius: 0.0 }, None, 0);
+                draw(thumb.top_down(), track, [0.36, 0.43, 0.54, 1.0], CanvasPrimitive::Solid { corner_radius: 0.0 }, None, 0, None);
             }
         }
     }
 }
 
-/// The emitted quad already has the command's local clip. Clip only to this root and its camera target.
-pub fn project_popup_quad(root: &CanvasRoot, quad: OrderedQuad) -> Option<ProjectedQuad> {
+pub(crate) fn filled_caption<'a>(frame: &CanvasFrame, world: &'a World, root: Entity, host: Entity) -> Option<&'a UiImage> {
+    let entity = world.get::<UiDropdown>(host)?.caption_image.target()?;
+    if !valid_part(frame, world, root, host, entity, false) { return None; }
+    world.get::<UiImage>(entity).filter(|image| image.draw_mode == SpriteDrawMode::Filled)
+}
+
+pub(crate) fn popup_root_clip(root: &CanvasRoot) -> OrientedClip {
     let [width, height] = root.local_rect.size().to_array();
-    let root_clip = OrientedClip::new([root.local_rect.min[0], root.local_rect.min[1], width, height], Mat4::IDENTITY);
+    OrientedClip::new([root.local_rect.min[0], root.local_rect.min[1], width, height], Mat4::IDENTITY)
+}
+
+/// The emitted quad already has the row viewport's local clip. Project it with the popup's root and inherited clips.
+pub(crate) fn project_popup_quad(root: &CanvasRoot, quad: OrderedQuad, sectors: Option<&UnitPolygonList>, clips: &[OrientedClip], emit: impl FnMut(ProjectedQuad)) {
     let clip = root.projection.visible;
-    ProjectedQuad::new(quad, Mat4::from_scale(Vec3::new(1.0, -1.0, 1.0)), root.projection.plane_to_clip,
-        &[root_clip], Some([clip.x, clip.y, clip.width, clip.height]))
+    project_quad(quad, sectors, Mat4::from_scale(Vec3::new(1.0, -1.0, 1.0)), root.projection.plane_to_clip,
+        clips, Some([clip.x, clip.y, clip.width, clip.height]), emit);
 }
 
 #[cfg(test)]

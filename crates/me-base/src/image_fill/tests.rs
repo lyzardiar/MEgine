@@ -130,3 +130,15 @@ fn image_fill_sectors_remain_strictly_convex_near_boundaries() {
         }
     }
 }
+
+#[test]
+fn image_fill_world_geometry_matches_simple_and_ignores_border() {
+    use crate::{SpriteDrawMode, sprite_geometry::SpriteGeometry};
+
+    let make = |mode| SpriteGeometry::build(mode, [240.0, 80.0], [32, 8], [f32::NAN; 4], [1.0; 2], [false, true]);
+    let simple = make(SpriteDrawMode::Simple);
+    let filled = make(SpriteDrawMode::Filled);
+    assert_eq!(filled.quads.len(), 1);
+    assert_eq!(filled.quads, simple.quads);
+    assert!(!filled.invalid_border && !filled.tile_limit);
+}

@@ -98,7 +98,7 @@ impl SpriteRigAssets2D {
             });
             match self.resolve(skin) {
                 Err(error) => report(error.code().into(), error.joint_id(), error.vertex_index(), error.to_string()),
-                Ok(_) if sprite.is_some_and(|sprite| sprite.draw_mode != SpriteDrawMode::Simple) =>
+                Ok(_) if sprite.is_some_and(|sprite| matches!(sprite.draw_mode, SpriteDrawMode::Sliced | SpriteDrawMode::Tiled)) =>
                     report(SpriteSkinFaultCode::DrawModeConflict, None, None, "Skinned mesh overrides Sliced/Tiled draw mode".into()),
                 Ok(_) => {}
             }
