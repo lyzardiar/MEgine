@@ -8,7 +8,6 @@ use crate::kit;
 use crate::state::{ActiveModal, BuildTarget, EditorState, SettingsCategory, UNITY_LAYERS, UNITY_TAGS};
 use crate::theme_ext::pk;
 use me_app::{App, Time};
-use me_physics::PhysicsWorld3D;
 use me_scene::TransactionLog;
 use me_ui::icons::lucide as ic;
 use me_ui::{Align, FlexDir, FontKind, TextAlign, UiNodeId, UiStyle, UiTree, WidgetKind};
@@ -141,7 +140,7 @@ fn build_project_settings(tree: &mut UiTree, dlg: UiNodeId, app: &App, state: &E
     }
     tree.add_child(split, nav);
 
-    let sep = tree.spawn("SettingsSplit::line", WidgetKind::Panel, UiStyle { width: Some(1.0), height: Some(h), fill_color: pk::LINE, flex_shrink: 0.0, ..Default::default() });
+    let sep = tree.spawn("SettingsSplit::line", WidgetKind::Panel, UiStyle { width: Some(1.0), height: Some(h), fill_color: pk::LINE, flex_shrink: 0.0, corner_radius: 0.0, ..Default::default() });
     tree.add_child(split, sep);
 
     let pane = tree.spawn(
@@ -170,24 +169,7 @@ fn build_project_settings(tree: &mut UiTree, dlg: UiNodeId, app: &App, state: &E
                 direction: FlexDir::Column, gap: 8.0, ..Default::default()
             });
             tree.add_child(pane, content);
-            let hdr = kit::text(tree, "SetPhys::hdr", "Physics 3D (Rapier)", 13.0, pk::HI, FontKind::SansSemibold, None);
-            tree.add_child(content, hdr);
-            let (gy, rbs, cols) = app
-                .world
-                .get_resource::<PhysicsWorld3D>()
-                .map(|p| (p.gravity.y, p.rigid_body_set.len(), p.collider_set.len()))
-                .unwrap_or((-9.81, 0, 0));
-            slider_row(tree, content, "Slider_PhysGravity", "Gravity Y", gy, -25.0, 0.0);
-            let row = kit::row(tree, "SetPhys::acts", 28.0, 8.0, [0.0, 0.0]);
-            let reset = kit::text_btn(tree, state, "ResetGravityBtn", Some(ic::REFRESH_CW), "Reset Earth (-9.81)", false, 24.0, true, false, pk::TEXT);
-            let moon = kit::text_btn(tree, state, "MoonGravityBtn", None, "Moon (-1.62)", false, 24.0, true, false, pk::TEXT);
-            let zero = kit::text_btn(tree, state, "ZeroGravityBtn", None, "Zero-G (0.0)", false, 24.0, true, false, pk::TEXT);
-            tree.add_child(row, reset);
-            tree.add_child(row, moon);
-            tree.add_child(row, zero);
-            tree.add_child(content, row);
-            let info = kit::text(tree, "SetPhys::info", &format!("Live Simulation: {rbs} rigid bodies, {cols} colliders active in PhysicsWorld3D"), 11.5, pk::MUTED, FontKind::Sans, None);
-            tree.add_child(content, info);
+            crate::inspector_components::physics_3d::build_settings(tree, content, app, state, width);
             let line = kit::hline(tree, "SettingsPhysics2D::separator");
             tree.add_child(content, line);
             crate::physics_2d::build_settings(tree, content, app, state, width);

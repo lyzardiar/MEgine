@@ -4290,6 +4290,16 @@ crew-build -- python -B assets/particles-2d-flipbook/verify.py --editor "$bin/me
 - 宿主单 `task_7f0a1bf2` 在 PhysicsPlugin 和场景装载后、脚本启动前调用 `sync_bodies_and_colliders_3d(&mut World)` 注册 F0 几何。通过 `capture_scene_snapshot`／`try_restore_scene_snapshot` 保存和恢复作者状态，并用恢复映射重绑事务历史。`reset_physics_3d(&mut World, settings)` 清理句柄和事件，固定时钟由宿主管理。
 - `crates/me-editor/src/{inspector_actions.rs,inspector_components.rs,scene_ops.rs,tool_actions.rs}` 适配既有胶囊匹配、重力写入和重置调用。`cargo check --locked -p me-editor -q --message-format=short` 刷新共享缓存的物理元数据后退出 0。待集成验证 QuickJS 消费、Editor／Player 启停及 F45 统一输入和四轨回放。主要风险是同子步事件顺序和脚本启动前 F0 注册时机。
 
+## 3D 物理编辑入口、诊断及 Scene 线框（`subtask_ca1e5b0b`）
+
+- 从 `f48984e` 迁移 `afaa9e9`，接入 `0a06faa` 的场景事务、运行时和有效碰撞几何。规格为 [编辑器 UE §1–5](designs/physics-3d-events-and-layers-ue.md)。
+- `crates/me-editor/src/physics_3d.rs`、`physics_3d/`、Inspector、菜单及 Project Settings 接入创建与挂载、组件字段、三轴重力、32 层掩码草稿与修复。Play 在脚本启动前注册 F0 几何，Pause 保持遥测，Step 走固定步，Stop 通过场景快照恢复作者数据、选中项、脏标及事务历史。
+- `crates/me-render/src/{overlay.rs,overlay_physics_3d.rs,frame_debugger.rs}` 和 Editor 视口接线共用物理有效几何，选中线框优先，只向 Scene 3D 提交翠绿实线和亮青虚线。冻结输入持有线框快照，复用现有 Pass 映射。
+
+- 后台定向 `cargo test --locked --offline -q -p me-editor --message-format=short physics_3d` 为 6 通过、0 失败。覆盖预设创建与单步 Undo、三轴重力及 2D 隔离、Layer 31、200 px 字段与弹层命中、Cancel／Esc／点外取消、互认修复及撤销、Play／Pause／Step／Stop、有效几何和视口隔离、网格拾取与 Gizmo 位移一致性。
+- 后台定向 `cargo test --locked --offline -q -p me-render physics_3d` 为 3 通过、0 失败。覆盖五形态线框、颜色与虚线间距、遮挡层及冻结回放的 Pass 映射，末帧像素最大通道差为 0。架构检查覆盖 23 个 crate 并通过，提交钩子的资产配对检查为 0 错误。
+- 待回放及 QA 批次核验。由 `task_7f0a1bf2` 接入 `--nographics --verify-physics-3d` 和 F45 双端统一回放，由 `task_c63bbb57` 验证 F0／F30／F60、F46／F90 事件、位姿及旧 PBR 场景。由 `task_31bc1357` 复核原生绘制、200 px 可读性及点击／拖拽。运行或视觉验收证据留在 `tmp/docs-artifacts/testing-batches/physics-3d-events-layers/`。
+
 ## 正交 2D 跟随相机（接续 `task_180d0e5c`）
 
 ### 编辑前置 `task_1f33e149`
