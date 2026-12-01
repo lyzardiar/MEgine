@@ -4274,6 +4274,22 @@ crew-build -- python -B assets/particles-2d-flipbook/verify.py --editor "$bin/me
 
 实现已合入，候选分支为 `codex/task-d4443f11-particle-flipbook`。固定 Release A～C 与三端包回归交 `task_ae14e91c`，原生拖放、进度滑轨、失焦取消和窄栏视觉走查交 `task_db060a10`。当前三端结论覆盖 Cook 与载荷暂存，目标环境的原生运行纳入批次。归档后续变更需保留 `MSCENE23` 的读档路径。验收依据为 [系统规格](designs/particles-2d-flipbook.md) 与 [编辑器规格](designs/particles-2d-flipbook-ue.md)。
 
+## 3D 物理共享核心、场景归档与事务（`subtask_2dbd5edc`）
+
+- 从 `D:/MEngineNativeQA/task-29660ab1` 的暂存差异提取 `9fb7909` 核心及已适配的 `1b3781f` 场景补丁。用 `f48984e` 的实际布局冻结 v24，写出 `MSCENE25`。旧版默认重力为 `[0, -9.81, 0]`，缺省 3D 组件为空。若 Sprite 法线候选先占用 v25，3D 物理合入时须冻结该形态再顺延版号。
+- `crates/me-physics/src/{components3d.rs,world3d.rs,colliders3d.rs,transforms3d.rs,events3d.rs,queries3d.rs}` 负责刚体／碰撞体双向映射、固定子步、Layer 31 双向组、热改与清理、稳定查询。保留旧 `raycast`，脚本按固定子步消费 `PhysicsEvents3D.ordered`，重分类时旧 Exit 先于新 Enter。
+- `crates/me-scene/src/{format.rs,format/binary.rs,format/legacy/,format/spawn.rs,physics_3d_transaction.rs,transaction.rs,canvas_transaction.rs}` 持久化三轴重力及 3D 组件，提供原子掩码事务和撤销重绑。预设、Prefab、删除撤销与快照使用作者字段。旧归档见证位于 `crates/me-scene/src/format/fixtures/`，其 SHA-256 如下。
+
+| 见证 | 字段级断言 | 二进制 SHA-256 |
+| --- | --- | --- |
+| `camera_follow_v22.{ron,bin}` | Canvas Image 径向填充及蒙皮 | `f20c5b59ed40284aa695d115b2857c16a1358a7b8cd98e019cbea586f6cb4dcc` |
+| `camera_follow_v23.{ron,bin}` | 活跃粒子翻页、固定相位与帧率 | `f8728dcb72a5ed4fab5404c2c207204569746a1b30fc8908d230d10f67a2bb42` |
+| `physics_3d_v24.{ron,bin}` | 正交相机、像素参考分辨率、构图参数、跟随目标稳定 ID | `978be20ce35c8e2c8db0c2bd16a68a369d13e65d773873af2e29f04c3eeed365` |
+
+- 定向实测 `cargo test --locked -p me-physics --lib -q -- physics_3d_tests` 为 11 通过、0 失败。覆盖 F0、固定子步、Layer 31、热改／删除唯一 Exit、传感器重分类和过滤查询。`cargo test --locked -p me-scene --lib -q -- format::` 为 106 通过、0 失败。覆盖历史迁移、归档往返、事务撤销重做与快照恢复。
+- 宿主单 `task_7f0a1bf2` 在 PhysicsPlugin 和场景装载后、脚本启动前调用 `sync_bodies_and_colliders_3d(&mut World)` 注册 F0 几何。通过 `capture_scene_snapshot`／`try_restore_scene_snapshot` 保存和恢复作者状态，并用恢复映射重绑事务历史。`reset_physics_3d(&mut World, settings)` 清理句柄和事件，固定时钟由宿主管理。
+- `crates/me-editor/src/{inspector_actions.rs,inspector_components.rs,scene_ops.rs,tool_actions.rs}` 适配既有胶囊匹配、重力写入和重置调用。`cargo check --locked -p me-editor -q --message-format=short` 刷新共享缓存的物理元数据后退出 0。待集成验证 QuickJS 消费、Editor／Player 启停及 F45 统一输入和四轨回放。主要风险是同子步事件顺序和脚本启动前 F0 注册时机。
+
 ## 正交 2D 跟随相机（接续 `task_180d0e5c`）
 
 ### 编辑前置 `task_1f33e149`

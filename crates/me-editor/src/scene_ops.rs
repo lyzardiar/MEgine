@@ -10,7 +10,7 @@ use me_app::{App, Time};
 use me_audio::{AudioListener, AudioSource};
 use me_base::Vec3;
 use me_ecs::{Entity, LocalTransform, ParentEntity};
-use me_physics::{BodyKind, Collider3D, ColliderShape3D, PhysicsSettings2D, PhysicsWorld3D, RigidBody3D, reset_physics_2d, sync_bodies_and_colliders_2d};
+use me_physics::{BodyKind, Collider3D, ColliderShape3D, PhysicsSettings2D, PhysicsSettings3D, RigidBody3D, reset_physics_2d, reset_physics_3d, sync_bodies_and_colliders_2d};
 use me_render::{Camera3D, DirectionalLight, MeshRenderer, PointLight, SceneRenderer};
 use me_scene::{
     capture_scene_document, capture_scene_snapshot, restore_scene_snapshot, scene_record_id, PrefabAsset, SceneActive,
@@ -821,7 +821,7 @@ impl EditorState {
 }
 
 pub(crate) fn reset_physics_worlds(app: &mut App) {
-    let gravity = app.world.get_resource::<PhysicsWorld3D>().map(|p| p.gravity).unwrap_or(Vec3::new(0.0, -9.81, 0.0));
-    app.world.insert_resource(PhysicsWorld3D { gravity, ..Default::default() });
+    let settings = app.world.get_resource::<PhysicsSettings3D>().copied().unwrap_or_default();
+    reset_physics_3d(&mut app.world, settings);
     reset_physics_2d(&mut app.world, PhysicsSettings2D::default());
 }
