@@ -4623,3 +4623,46 @@ $proof = 'tmp/docs-artifacts/testing-batches/physics-3d-joints/joints-v28-repro'
 & $editor --nographics --verify-prefab-overrides "$proof/prefab-apply" --prefab-apply-only
 & $editor --nographics --verify-physics-3d tmp/docs-artifacts/testing-batches/physics-3d-events-layers/joints-v28-regression
 ```
+
+### task_38dad766 · 3D 关节 Release 双端与四工位验收
+
+**验收未通过。** 候选 `9f01a7bad0154ab9eaccd756776ea70a289e9080` 由 `f11af8c` 与 `4eff489` 汇合，源码树 `baa6f8359dcef9b43d5ed43d74f4fd011057150d`，四工位夹具树 `56efa9f1a15edee389aa8c840384596b2bbf8d39`。隔离工作树构建前后均干净。已核对已有回执，相关 Release 产物的源码输入均与本候选不同。以 Rust/Cargo 1.100.1、`x86_64-pc-windows-msvc`、Release、锁定依赖和共享 `target/` 同次构建双端，实机为 AMD Radeon RX 6800 XT / Vulkan。
+
+| 冻结程序 | 路径 | SHA-256 | `--engine-info` 退出码 |
+| --- | --- | --- | ---: |
+| Editor | `target/physics-3d-joints-release-9f01a7b/bin/me-editor.exe` | `1295873010ce2544aeecfa186631f46e96a548f55d143229166b5a52649db027` | 0 |
+| Player | `target/physics-3d-joints-release-9f01a7b/bin/me-player.exe` | `c6d144689f4364255e0d398406ca9313f02c6bc119d16f5215fd2bf9661335f2` | 0 |
+
+| 验收项 | 实测 |
+| --- | --- |
+| J3D-01 | 自动补刚体和连续拖柄各 1 个 Undo 事务，Undo／Redo 通过。 |
+| J3D-02 | 支点 42 删除后变为 `Missing(42)`，Undo 重连 42。 |
+| J3D-03 | 负缩放及非均匀父缩放下 Gizmo／求解锚点通过 `1e-5` 门槛。 |
+| J3D-04 | RON、MSCENE28 往返并复核侧车恒等。冻结 MSCENE26、Prefab MSCENE27、关节 MSCENE27 的迁移测试通过。 |
+| J3D-05 | Main F0／30／60／120 各 5 关节，BrokenRef F60 为 3。五个检查点的四工位最大位置分量差均为 0 m。F31 余 3 关节，旧句柄移除，两箱体唤醒且垂直速度均为 −0.1635000 m/s。传感器对 41／43 均在 F51 各产生一次 Enter，F90 高度均为 0.3999311 m。Editor 正马达上限位为 +45°。数值对账使用冻结 Editor 和调用生产入口的同源 Player Debug 临时探针。 |
+| J3D-06 | Editor 热切换在 F2 产生唯一 CollisionExit3D，关节句柄保留。 |
+| J3D-07 | Editor Stop 恢复支点、变换、选中项及历史，场景维持未修改，运行时句柄清空。 |
+| J3D-08 | Editor 色度探针 138/138 通过。Release 两端全帧门禁 **0/10 通过**。1280×720 最大 RGBA 通道差 42，1024×768 最大差 42，门槛均为 2。 |
+
+全帧差值按 Main F0／F30／F60／F120／BrokenRef F60 顺序为 720p **30／30／30／30／42**，768p **34／34／26／34／42**。BrokenRef F60 720p 的首个峰值在 (878, 429)，Editor RGBA 为 (135, 101, 160, 255)，Player 为 (93, 109, 131, 255)。`crates/me-editor/src/headless_joints_3d.rs` 抓帧将渲染比例设为 1.0，Player 渲染入口使用 `crates/me-render/src/pipeline_asset.rs` 的默认 Ultra 比例 1.25。完整帧差的原因待用同配置复验确认。
+
+跨包定向 169 通过、0 失败（Editor 13、Physics 19、Player 探针 1、Scene 128、Script 8），另有旧 Rapier 箱体与射线 1/1。Prefab Apply PF-AP-01～06 及 24 子项通过。旧 3D 四轨 6 个运行对账检查通过，旧 2D 关节驱动通过。五套旧 PBR 场景 Player 320×180 加载／渲染冒烟均退出 0。旧 3D 四轨可选全帧比对和 PBR 历史像素基线本轮未运行。
+
+**旧 2D MVP 门禁失败。** 冻结 Editor `--nographics --verify-physics-2d` 退出 101。1024×720 的 Gravity Y 按 Tab 后，`headless_canvas/physics/author.rs:408` 实测 `physics_ui.keyboard_target = None`，断言期望 `Some("P2ResetEarth")`。相同夹具以 `4eff489` 固定 Editor 复跑退出 0。候选的 `keyboard.rs` 优先调用 3D 焦点导航，`physics_3d.rs` 将设置面板目标写入 `physics_3d_ui.keyboard_target`。当前回执确认既有门禁退化，按钮实际焦点和激活仍待定向核验。
+
+实际命令与退出码如下。运行目录为当时的隔离源码树。证据根为 `tmp/docs-artifacts/testing-batches/physics-3d-joints/task_38dad766/`，脚本使用其绝对路径。完整 argv、产物指纹和逐项回执见 `receipt.json`，SHA-256 为 `667d7f275c90c9cccded10291e57894e70a79db7fa59d8df07707ab83fd5391f`。
+
+| 命令 | 退出码 | 证据 |
+| --- | ---: | --- |
+| `cargo build --locked --release -p me-editor -p me-player --message-format=short -v` | 0 | `source-inputs.json`、`release-build.log`、`candidate.json` |
+| `crew-build -- python -B <证据根>/run-fixed.py <隔离源码树> <证据根>` | 1 | `run-receipt.json`、`capture/`、`pixel-peaks.json`。其中 `pwsh -NoProfile -File assets/physics-3d-joints/capture.ps1 -Editor <Editor> -Player <Player>` 及 11 个双端进程均退出 0。 |
+| `cargo test --locked -p me-physics -p me-scene -p me-script -p me-editor -p me-player --lib --bins --message-format=short -- joint physics_3d format:: qa_3d_joint_player_host_checkpoints --test-threads=1` | 0 | `cross-package-inputs.json`、`cross-package.log`、`player-joints-probe.json` |
+| `python -B <证据根>/compare-hosts.py <证据根>` | 0 | `host-comparison.json` |
+| `<Editor> --nographics --verify-prefab-overrides <隔离输出> --prefab-apply-only` | 0 | `prefab-apply-summary.json` |
+| `python -B assets/physics-3d-events-layers/verify.py --editor <Editor> --player <Player> --proof <隔离输出>` | 0 | `old-physics/comparison.json` |
+| `python -B scripts/verify-physics-2d-joints.py --editor <Editor> --player <Player>` | 0 | `old-2d-joints/` |
+| `<Editor> --nographics --verify-physics-2d <隔离输出>` | 101 | `old-2d-mvp.log`，父版对照 `old-2d-mvp-parent.log` 退出 0 |
+| `cargo test --locked -p me-physics --lib --message-format=short rapier_3d_box_falls_onto_floor_and_raycast_hits` | 0 | `old-rapier.log` |
+| `python -B assets/physics-3d-joints/verify_static.py`、`python -B scripts/check-arch.py` | 各 0 | `static.log`、`architecture.log` |
+
+两项失败保留原始回执。待门禁复验通过后，`task_90092a0b` 从本单获取固定 Editor 与正式回执。
