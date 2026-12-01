@@ -4526,3 +4526,10 @@ CIFU-01 归因：`git diff --numstat af8b921 76af5b2 -- <五个高水位文件>`
 - 运行 `python -B <前置回执目录>/derive_truth.py assets/canvas-font-assets/scripts/fa_truth.json`，33 个几何探针及折行真值通过，退出 0。定宽 85 px 下标准体首选 150×50，宽体首选 180×75。FA-05b 焦点态像素取字形内部，失焦后复核规范探针，避免光标覆盖。
 - 运行 `python -B scripts/prepare-canvas-font-mutations.py --wide-font <前置宽体>/MeTestLatin.ttf`，真实夹具七个隔离状态生成成功，退出 0。基线、FA-04 调序还原、FA-06 字体恢复三者指纹相同，FA-07 只替换字体并保留 Latin GUID 与侧车字节。`python -B scripts/test-canvas-font-mutations.py` 退出 0，固定样本退出 0，七个非法输入各退出 1。`npm run check:asset-meta`、`git diff --cached --check` 均退出 0。
 - 交 `task_47d99a79` 复核夹具。由 `task_4bbc6c87` 固定 Release 后验证字面切换、撤销、缺失恢复、热重导入发布帧和 FA-08 双端像素与独立包。当前风险集中在这些运行时状态转换。[命令、退出码和指纹](../tmp/docs-artifacts/testing-batches/canvas-font-assets/task_dfdcaa33/receipt.json)
+
+### WebGPU Player Canvas 字体首帧驱动（task_142115e6）
+
+- `scripts/verify-webgpu-font-first-frame.py` 复用 `0a0a2c7` 的 `assets/canvas-font-assets/scripts/fa_truth.json`，锁定其 SHA-256 `1c6e1dc9bbe0c93dcd05e5f23a3132ee8ed2a01cebe47732a7cf404b85048193`。从本地 HTTP 启动无头 Chromium，采集 `frames=0`、DPR=1 的 1280×720 和 1024×768 PNG 和回执。两档各对账八个首帧节点，包括行文本、行宽、行高、首选尺寸、实际矩形、字面顺序、逐点 RGBA 和缺字诊断。生产端在同一 `Ready` 回执的 `canvas_font_first_frame` 提供挂载、快照、帧顺序和实际字体 epoch，具体字段见脚本文件头。
+- 每个用例运行于独立包副本和浏览器配置。缺失字体、侧车、清单列出的工程设置文件，以及等长篡改分别核对失败代码、路径、阶段和零已渲染帧。验证启动属性、事件、控制台和覆盖层的一致性，保留包、WASM、脚本、PNG 和回执指纹。超时、缺项或真值不符均退出非零。
+- 复现命令示例为 `python -B scripts/verify-webgpu-font-first-frame.py --bundle <导出目录> --candidate <候选提交> --build-receipt <构建回执> --out tmp/docs-artifacts/testing-batches/webgpu-player-build/<独立运行目录>`。Python 3.13、无头 Edge 158.0.4370.45 的合成包自测退出 `0`，两档首帧和四个故障注入均符合预期。行宽、首选尺寸、矩形、像素、缺项、次序、超时及缺 WASM 八个外层反例均退出 `1`。源包指纹一致且隔离目录自动清理。
+- 自测回执 `tmp/docs-artifacts/testing-batches/webgpu-player-build/task_142115e6/final/selftest-receipt.json`，SHA-256 `8193b6945bbd376cb9009e234ab44bf49d26ea5cb5f6e2290830cd1be0d492d8`。早期 CDP 事件监听及证据路径自测失败日志均保留。合成包验证驱动门禁，实际 WebGPU 渲染、BLAKE3 校验与 VFS 首帧由 `task_8c24640e` 在生产候选上执行。
