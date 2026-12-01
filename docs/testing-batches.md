@@ -4579,3 +4579,51 @@ crew-build -- <冻结Player> --project <隔离源码根> --scene assets/lighting
 | §3.3 门槛 | ≤50／≤150 | ≤15 | ≤100 | 0 | 0 |
 
 保持 GP-07 门禁失败，冻结候选及回执供修复复现，`task_87127957` 的通过后正式交接暂未执行。真实停靠与 DPI 归原生批次。自动审批拦截本单抓帧工程的递归删除，已从证据目录移至 `tmp/gpu-profiler-35205c5e-capture-scratch`，约 867 MiB，尚未删除。[首轮基准](../tmp/docs-artifacts/testing-batches/gpu-profiler-live/task_35205c5e/player-overhead.json) · [复跑基准](../tmp/docs-artifacts/testing-batches/gpu-profiler-live/task_35205c5e/player-overhead-r2.json) · [总回执](../tmp/docs-artifacts/testing-batches/gpu-profiler-live/task_35205c5e/receipt.json)
+
+
+### task_35205c5e · GP-07 稳态槽耗尽 Release 复验
+
+**本轮仍有失败门禁。** 从干净的 `d6194afa59e0449ad6f1dcf1005c2fca501bf8d0` 同次冻结 Windows x64 MSVC Release Editor／Player。两端均依赖发生修改的 `crates/me-gpu/src/timestamp_ring.rs`、`crates/me-render/src/gpu_profiler/sink.rs`。工具链、Cargo 配置和夹具与首轮一致。保留 `47a52cd` 台账和两轮退出 1，原记录的稳态槽耗尽为 23／5，重新复算了首轮 74 份证据指纹。
+
+| 程序 | 冻结路径 | SHA-256 | `--engine-info` 退出码 |
+| --- | --- | --- | ---: |
+| Editor | `target/gpu-profiler-release-d6194af/bin/me-editor.exe` | `fa33a85b3efe2ce9afeca96187808427f33607ca04387007765c421ea0d59507` | 0 |
+| Player | `target/gpu-profiler-release-d6194af/bin/me-player.exe` | `cef7552aca9ca9068b3b42b64566e954a873c541689123345f233840f1d9041d` | 0 |
+
+| 用例 | 结论 | 实测范围 |
+| --- | --- | --- |
+| GP-01 | failed | 实时 2D、同键 CPU 行和正 GPU 跨度 |
+| GP-02 | passed | SSAO 开启、关闭及仅雾效 |
+| GP-03 | passed | 目标和提交归属 |
+| GP-04 | passed | 暂停、冻结与恢复 |
+| GP-05 | passed | 硬禁用，CPU 持续采集 |
+| GP-06 | passed | 无设备特性模拟 |
+| GP-07 | failed | 三工况基准及 CPU 堆分配 |
+| GP-08 | passed | 紧凑布局与键盘 |
+| GP-UT-01 | ok | `gpu_profiler::tests::gpu_profiler_ut01_out_of_order_returns_to_original_frame_and_polls_once` |
+| GP-UT-02 | ok | `gpu_profiler::tests::gpu_profiler_ut02_union_excludes_bubbles_and_preserves_pass_share` |
+| GP-UT-03 | ok | `gpu_profiler::tests::gpu_profiler_ut03_window_clear_target_and_device_retirement_isolate_old_requests` |
+| GP-UT-04 | ok | `gpu_profiler::tests::gpu_profiler_ut04_four_slots_reuse_and_three_tick_stop` |
+| GP-UT-05 | ok | `gpu_profiler::tests::gpu_profiler_ut05_wrap_bad_counter_and_truncation_are_independent` |
+| GP-UT-06 | ok | `gpu_profiler::tests::gpu_profiler_ut06_nearest_rank_excludes_missing_samples` |
+
+GP-07 内置基准退出 `0`，AMD Radeon RX 6800 XT／Vulkan，1280×720，工况 A／B／C 各 1,500 帧，沿用 A→B→C→C→B→A、5 轮与每工况 60 帧预热。直接 CPU P50／P95 为 `7.3／27.3 µs`（门槛 50／150 µs），未激活差 `2.2 µs`（门槛 15 µs），整帧增量 `36.6 µs`（门槛 100 µs）。
+C 工况稳态新增查询集 `0`、新增缓冲 `0`、槽耗尽 `0`、等待 `0`、轮询 `1500`。A／B 的实时 GPU 计数均为 0。预热创建四个查询集，对应四槽。Editor 无头探针按宿主帧检查至多一次显式轮询及零等待。
+Frame Debugger 与实时采样交替断言通过，捕获帧实时查询写入为 0。冻结报告与预览保持一致。Editor Canvas／PBR 和 Player PBR 两组抓帧分别完成四组 RGBA 全帧比较，逐组差值见运行回执。
+§3.3 CPU 堆检查退出 `101`。同源优化测试探针在 16 次预热后独立测量 `64` 次真实回读请求，调用线程每次分配 `2～2` 次、`32～32 B`。此探针只围绕生产 `request_readback` 路径，冻结程序从干净源码构建。锁定的 wgpu 30.0.2 `BufferSlice::map_async` 将完成回调交给 `Box::new`。GPU 缓冲零新建的内置门禁独立记录。
+Editor GP-01 首轮本次结果 `failed`，点位 `GP-01 frame 1 has no same-key CPU row, expected passes or positive GPU span: ["lightmap_2d", "lightmap_2d", "lightmap_2d", "clear_2d_target", "world_sprites_2d", "canvas_overlay_2d"]`。同指纹确认复跑退出 `1`，GP-01 `failed`，点位 `GP-01 frame 1 has no same-key CPU row, expected passes or positive GPU span: ["lightmap_2d", "lightmap_2d", "lightmap_2d", "clear_2d_target", "world_sprites_2d", "canvas_overlay_2d"]`。两份原始回执均保留。
+同指纹确认复跑另有 `GPU-UE-08-Compute` 失败，点位 `missing ready GPU frame`。
+
+证据根为 `tmp/docs-artifacts/testing-batches/gpu-profiler-live/task_35205c5e/retest-d6194af/`。命令在隔离源码树执行。
+
+| 命令 | 退出码 | 证据 |
+| --- | ---: | --- |
+| `cargo build --locked --release -p me-editor -p me-player --message-format=short -v` | 0 | `source-inputs.json`、`candidate.json`、`release-build.log` |
+| `crew-build -- python -B <首轮证据根>/run-fixed.py <隔离输出> <隔离源码树>` | 1 | `run-command.json`、`run/run-receipt.json`，内置基准退出 `0` |
+| `crew-build -- <冻结 Editor> --nographics --verify-gpu-profiler <隔离输出>` | 1 | `editor-confirm-command.json`、`editor-confirm.json` |
+| `cargo test --locked -p me-gpu -p me-render -p me-editor -p me-player --lib --bins --message-format=short -- timestamp gpu_profiler gpu_profile_runner args::tests frame_debugger::graph_tests --test-threads=1` | 0 | `cross-package.log`，35 通过 |
+| `cargo test --locked --release -q -p me-gpu --lib qa_timestamp_readback_steady_state_heap -- --nocapture --test-threads=1` | 101 | `heap-command.json`、`heap.log` |
+| `python -B scripts/check-arch.py` | 0 | `architecture.log` |
+
+完整回执 SHA-256 `4d26798809b09102111a6faa4b4e0ca7ed159a40a7527c15c2fe8570672ccd01`。
+`task_87127957` 暂未放行。
