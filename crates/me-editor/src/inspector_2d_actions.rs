@@ -38,6 +38,7 @@ pub(crate) fn binding_name(binding: &Binding) -> &'static str {
 
 pub(crate) fn picker_entries(state: &EditorState, app: &App) -> Vec<MenuEntry> {
     let Some(picker) = state.canvas_picker.as_deref() else { return Vec::new() };
+    if let Some(entries) = crate::sprite_importer::normal_map::picker_entries(state) { return entries; }
     if let Some(entries) = crate::inspector_particle_2d::picker_entries(state, picker) { return entries; }
     if let Some(entries) = crate::lighting_2d_actions::picker_entries(state, app, picker) { return entries; }
     if let Some(entries) = crate::tile_palette::picker_entries(state, app, picker) { return entries; }
@@ -406,7 +407,7 @@ pub(crate) fn commit_field(state: &mut EditorState, app: &mut App) {
     state.focused_input = FocusedInput::None;
     let Some(field) = state.numeric_field.take() else { return };
     state.canvas_replace_draft = false;
-    if crate::lighting_2d_actions::commit_field(state, app, &field) { return; }
+    if crate::sprite_importer::tile_normal::commit(state, &field) || crate::lighting_2d_actions::commit_field(state, app, &field) { return; }
     if crate::timeline_2d_actions::commit_field(state, app, &field) || crate::sprite_importer::commit_field(state, &field) || crate::sprite_atlas_ui::commit_field(state, &field) { return; }
     let Some(entity) = state.inspected_entity() else { return };
     let draft = state.numeric_draft.clone();

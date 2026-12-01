@@ -3845,3 +3845,9 @@ git diff --cached --check
   3. **`DESK-CG-03` 实体手柄在 `blocks_raycasts = false` 下的 `Slider / Dropdown` 操作（`XInput`／DualSense 轮询与 `C12..C29` 合成回放已验证，待接入实体手柄的独立会话实测）**：本机当前无物理 Xbox／DualSense 控制器连接，待连接实体硬件后在前台窗口复核方向步进、`South` 确认与鼠标穿透并存体验。
   4. **图像 Alpha 遮罩跨特性边界**：`RectMask2D` 与 `UiImage.clip_children` 在父组 `effective_alpha == 0.0` 下对豁免子节点的裁剪正交性已核对通过；源纹理 Alpha `UiMask` 与 `Stencil8` 模板裁剪联动待 [canvas-image-mask.md](designs/canvas-image-mask.md) 对应实现合入 `rewrite/v2` 后验证。
 - **批次计数说明**：本条为固定候选 `37cbd94`（批次 13 `task_79893066`）的配置与输入反馈走查回执，不单独增加功能测试批次计数（批次 13 保持 **1/3**）。
+
+### Sprite 法线贴图编辑器接线（`subtask_21f2f2d6`）
+
+- 变更范围为 `crates/me-editor/src/sprite_importer.rs`、`sprite_importer/`、`sprite_atlas_ui.rs`、`canvas_preview/`、`compositor.rs`、`inspector_lighting_2d.rs`、`lighting_2d_*.rs` 和相关输入、Project、Play/Stop 接线。验收基准为 [获批 UE](designs/sprite-normal-lighting-2d-ue.md)。
+- 待批次验证 `NL-01～NL-12`。在固定集成候选执行 `python scripts/verify-sprite-normal-2d.py --binary-dir <构建目录> --out tmp/docs-artifacts/testing-batches/sprite-normal-lighting-2d`。核对三种预览、四种恢复路径、改名和覆盖重导入、图集四阶段、场景双字段单笔撤销、TileAsset 草稿与 Play/Pause/Stop。旧 Atlas 无窗口走查同步采用 `AtlasPageNextBtn` 和 `SpriteAtlasPageInfo`。
+- 着重核对外部同 GUID 改名和异尺寸覆盖引发的资产、图集、GPU 缓存失效，以及 `200 px` 下滚轮可达、文本折行、控件边界和命中。桌面项 `DESK-NL-01～DESK-NL-03` 待独立 Windows 会话验证真实鼠标、交换链和混合 DPI。

@@ -84,11 +84,18 @@ pub(crate) fn inspect_asset(state: &mut EditorState, path: PathBuf) {
     state.rule_tile.show_inspector = crate::rule_tile_actions::is_asset(&path);
     crate::rule_tile_actions::inspect(state, &path);
     crate::sprite_atlas_ui::inspect(state, &path);
+    if state.selected_asset.as_ref() != Some(&path) {
+        state.insp_scroll = 0.0;
+        state.sprite_normal_preview = Default::default();
+    }
     state.selected_asset = Some(path);
     state.project_sprite_slice = 0;
 }
 
 pub fn apply_slider_value(id: &str, t: f32, state: &mut EditorState, app: &mut App) {
+    use crate::sprite_importer::normal_map as normal;
+    if crate::sprite_importer::tile_normal::drag(state, id, t) { return; }
+    if id == normal::HEIGHT { state.sprite_normal_preview.height = normal::MIN_HEIGHT + t * (normal::MAX_HEIGHT - normal::MIN_HEIGHT); return; }
     if crate::lighting_2d_actions::slider(id, t, state, app) || crate::tool_state::frame_debugger_actions::slider(id, t, &mut state.tools.frame_dbg) || apply_inspector_slider(id, t, state, app) || apply_tool_slider(id, t, state, app) {
         return;
     }
@@ -106,7 +113,7 @@ pub fn handle_unity_command(
     app: &mut App,
     mut renderer: Option<&mut SceneRenderer>,
 ) -> bool {
-    if crate::script_debug_ui::command(state, name) { return true; }
+    if crate::script_debug_ui::command(state, name) || crate::sprite_importer::tile_normal::command(state, name) { return true; }
     if crate::rule_tile_actions::command(name, state, app) || crate::lighting_2d_actions::command(name, state, app) { return true; }
     if crate::inspector_particle_2d::handle(name, state, app) || crate::tile_palette::command(name, state, app)
         || crate::inspector_tilemap::command(name, state, app)

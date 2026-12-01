@@ -28,7 +28,13 @@ impl EditorInputController {
                 crate::sprite_slice_editor::zoom(state, rect, self.cursor_px, scroll);
                 return;
             }
-            if ["SpriteSliceProperties", "SpriteAtlasBody", "SpriteImporterBody"].iter().any(|name| find_named_rect(tree, name).is_some_and(|rect| rect.contains(x, y))) {
+            if self.modifiers.control_key() && hover_name(tree, x, y) == "SpritePreviewBox"
+                && state.sprite_normal_preview.mode == crate::sprite_importer::normal_map::PreviewMode::Albedo
+            {
+                state.sprite_normal_preview.zoom = (state.sprite_normal_preview.zoom * (scroll * 0.12).exp()).clamp(0.5, 8.0);
+                return;
+            }
+            if ["SpriteSliceProperties", "SpriteAtlasBody", "SpriteImporterBody", "TileAssetInspectorBody"].iter().any(|name| find_named_rect(tree, name).is_some_and(|rect| rect.contains(x, y))) {
                 let max = state.scroll_max.get()[3];
                 state.insp_scroll = (state.insp_scroll - scroll * 24.0).clamp(0.0, max);
                 return;

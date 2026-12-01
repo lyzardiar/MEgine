@@ -37,8 +37,13 @@ pub(crate) struct CanvasPreview {
     refresh_check: Option<Instant>,
     preview_cache: Option<CookCache>,
     source_previews: HashMap<u32, SourcePreview>,
+    normal_preview: ImporterNormalPreview,
     project_root: PathBuf,
 }
+
+mod normal_orbit;
+
+use normal_orbit::NormalPreview as ImporterNormalPreview;
 
 type SpriteStamp = (Option<SystemTime>, Option<SystemTime>);
 
@@ -68,6 +73,8 @@ impl CanvasPreview {
         self.views.get(&view_id).map_or(&[], Vec::as_slice)
     }
 
+    pub(crate) fn importer_lit_scene(&self) -> Option<&me_render::ExtractedScene> { self.normal_preview.scene() }
+
     pub(crate) fn resolved_sprite(&self, reference: &SpriteReference) -> Option<LoadedSprite> {
         self.textures.get(&(reference.guid, reference.slice_id))?.get(&reference.path)?.sprite
     }
@@ -89,6 +96,7 @@ impl CanvasPreview {
         self.refresh_assets_if_changed(state, resources.renderer);
         for quads in self.views.values_mut() { quads.clear(); }
         for primitives in self.canvas_primitives.values_mut() { primitives.clear(); }
+        self.normal_preview.begin_frame();
         self.prepare_asset_previews(state, paint, resources.renderer);
         let inspected = crate::inspector_particle_2d::inspected_sprite(state, app);
         state.particle_inspector.sprite_diagnostic = inspected.and_then(|reference| {
@@ -233,6 +241,7 @@ impl CanvasPreview {
             self.tiles = TileAssets::default();
             self.preview_cache = None;
             self.source_previews.clear();
+            self.normal_preview.clear();
             self.refresh_check = None;
             state.missing_sprite_references.clear();
         }
@@ -243,7 +252,8 @@ impl CanvasPreview {
         let catalog_stamp = modified(&SpriteAtlasCatalog::index_path(&state.project_root));
         let source_changed = self.textures.values().flat_map(HashMap::values).any(|entry| entry.stamp != sprite_stamp(&entry.path));
         let atlas_pages_changed = self.assets.as_ref().and_then(|assets| assets.as_ref().ok()).is_some_and(SpriteAssets::atlas_pages_changed);
-        if revision_changed || catalog_stamp != self.catalog_stamp || source_changed || atlas_pages_changed || self.tiles.files_changed() {
+        let normal_changed = self.assets.as_ref().and_then(|assets| assets.as_ref().ok()).is_some_and(SpriteAssets::normal_files_changed);
+        if revision_changed || catalog_stamp != self.catalog_stamp || source_changed || normal_changed || atlas_pages_changed || self.tiles.files_changed() {
             if state.tools.frame_dbg.session.is_some() { state.close_frame_debugger(Some("Render assets reloaded")); }
             self.asset_index_revision = state.asset_index_revision;
             self.catalog_stamp = catalog_stamp;
@@ -275,12 +285,21 @@ impl CanvasPreview {
             } else if id == crate::sprite_atlas_ui::ATLAS_VIEW_ID {
                 let Some((path, page_index)) = crate::sprite_atlas_ui::preview_atlas_page(state) else { continue };
                 let Some(meta) = asset_meta(&path) else { continue };
-                let assets = self.assets.get_or_insert_with(|| SpriteAssets::open(&state.project_root));
-                let Ok(page) = assets.as_mut().map_err(|_| ()).and_then(|assets| assets.preview_page(renderer, meta.guid, page_index).map_err(|_| ())) else { continue };
-                let rect = crate::sprite_atlas_ui::preview_page_rect(state, page.size, size);
+                let linear = crate::sprite_importer::normal_map::linear_atlas_page(state, meta.guid, page_index);
+                let page = if let Some(path) = &linear {
+                    self.normal_preview.atlas_page(renderer, path)
+                } else {
+                    let assets = self.assets.get_or_insert_with(|| SpriteAssets::open(&state.project_root));
+                    assets.as_mut().ok().and_then(|assets| assets.preview_page(renderer, meta.guid, page_index).ok())
+                };
                 let quads = self.views.entry(id).or_default();
                 checkerboard(quads, size);
-                quads.push(OrderedQuad::sprite(rect, [0.0, 0.0, 1.0, 1.0], [1.0; 4], page.texture, QuadFilter::Nearest, None));
+                if let Some(page) = page {
+                    let rect = crate::sprite_atlas_ui::preview_page_rect(state, page.size, size);
+                    quads.push(OrderedQuad::sprite(rect, [0.0, 0.0, 1.0, 1.0], [1.0; 4], page.texture, QuadFilter::Nearest, None));
+                } else if linear.is_some() {
+                    quads.push(OrderedQuad::solid([0.0, 0.0, size[0], size[1]], crate::theme_ext::hex(0x8080FF), 0.0, None));
+                }
             } else if is_editor || id == crate::sprite_importer::VIEW_ID {
                 let path = if is_editor { state.sprite_import.as_ref().map(|draft| draft.path()) } else { state.selected_asset.as_deref() };
                 if let Some(path) = path { self.prepare_sprite_preview(state, renderer, id, path, size, is_editor); }
@@ -302,6 +321,24 @@ impl CanvasPreview {
         let (pivot, filter) = state.sprite_import.as_ref().filter(|draft| draft.path() == path)
             .map_or((preview.pivot, preview.filter), |draft| (draft.settings.pivot, draft.settings.filter_mode));
         let rect = crate::sprite_importer::preview_image_rect(state, path, image.size, size, is_editor);
+        use crate::sprite_importer::normal_map::{self as normal, PreviewMode};
+        let mode = normal_orbit::mode(state, path, is_editor);
+        if mode != PreviewMode::Albedo {
+            let settings = crate::sprite_importer::draft_settings(state, path);
+            let binding = normal::for_importer(state, path, &settings);
+            if mode == PreviewMode::LitOrbit {
+                self.normal_preview.orbit(renderer, &state.sprite_normal_preview, &binding, image, sprite_filter(filter), size);
+                return;
+            }
+            let normal_image = binding.path().filter(|_| binding.usable()).and_then(|path| self.normal_preview.texture(renderer, Some(path), true))
+                .or_else(|| self.normal_preview.texture(renderer, None, true));
+            let output = self.views.entry(id).or_default();
+            checkerboard(output, size);
+            if let Some(image) = normal_image {
+                output.push(OrderedQuad::sprite(rect, [0.0, 0.0, 1.0, 1.0], [1.0; 4], image.texture, QuadFilter::Nearest, None));
+            }
+            return;
+        }
         let output = self.views.entry(id).or_default();
         checkerboard(output, size);
         output.push(OrderedQuad::sprite(rect, [0.0, 0.0, 1.0, 1.0], [1.0; 4], image.texture, sprite_filter(filter), None));
@@ -330,6 +367,10 @@ impl CanvasPreview {
                 }
                 state.missing_sprite_references.remove(&missing_key);
                 renderer.bind_sprite_asset(loaded);
+                if let Some(Ok(assets)) = &mut self.assets {
+                    let normal = assets.resolve_normal(renderer, loaded.key).map(|(texture, _)| texture);
+                    renderer.bind_sprite_normal_asset(loaded.key, normal);
+                }
                 sprite = Some(loaded);
             }
             Err(error) => {

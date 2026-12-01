@@ -245,8 +245,8 @@ pub(crate) fn handle_command(name: &str, state: &mut EditorState, app: &mut App)
             draft.settings.slices.retain(|slice| slice.id != draft.selected_slice);
             draft.selected_slice = draft.settings.slices.first().map_or(0, |slice| slice.id);
         }
-        "SpriteSliceUndoBtn" => history(draft, false),
-        "SpriteSliceRedoBtn" => history(draft, true),
+        "SpriteSliceUndoBtn" => draft.step_history(false),
+        "SpriteSliceRedoBtn" => draft.step_history(true),
         _ => return false,
     }
     true
@@ -263,17 +263,6 @@ fn removed_references(draft: &SpriteImportDraft, app: &mut App) -> Vec<String> {
         for id in [sprite, image].into_iter().flatten().filter(|id| ids.contains(id)) { result.push(format!("{} (#{id})", name.0)); }
     }
     result
-}
-
-fn history(draft: &mut SpriteImportDraft, redo: bool) {
-    let (from, to) = if redo { (&mut draft.redo, &mut draft.undo) } else { (&mut draft.undo, &mut draft.redo) };
-    if let Some(mut previous) = from.pop() {
-        previous.next_slice_id = previous.next_slice_id.max(draft.settings.next_slice_id);
-        to.push(std::mem::replace(&mut draft.settings, previous));
-        if !draft.settings.slices.iter().any(|slice| slice.id == draft.selected_slice) { draft.selected_slice = draft.settings.slices.first().map_or(0, |slice| slice.id); }
-        draft.confirm_removed = false;
-        draft.error = None;
-    }
 }
 
 fn apply_grid(draft: &mut SpriteImportDraft) {

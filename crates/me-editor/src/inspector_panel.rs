@@ -59,6 +59,9 @@ pub fn build_inspector(tree: &mut UiTree, app: &App, state: &EditorState, w: f32
         if crate::sprite_atlas_ui::is_atlas(asset_path) {
             return crate::sprite_atlas_ui::build(tree, state, asset_path, w, h);
         }
+        if me_asset::TileAsset::is_asset_path(asset_path) {
+            return crate::sprite_importer::tile_normal::build(tree, state, asset_path, w, h);
+        }
         return build_asset_inspector(tree, state, asset_path, w, h);
     }
 

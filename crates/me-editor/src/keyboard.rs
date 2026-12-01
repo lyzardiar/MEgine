@@ -21,7 +21,7 @@ pub(crate) struct EditorKeyInput<'a> {
 }
 
 pub fn push_text(state: &mut EditorState, s: &str) {
-    if crate::rule_tile_actions::text(state, s) || crate::tile_palette::text(state, s) { return; }
+    if crate::sprite_importer::normal_map::picker_text(state, s) || crate::rule_tile_actions::text(state, s) || crate::tile_palette::text(state, s) { return; }
     match state.focused_input {
         FocusedInput::InspectorScript => crate::inspector_panel::script_actions::input_text(state, s),
         FocusedInput::ScriptMenuSearch => crate::inspector_panel::script_input::update_search(state, s),
@@ -81,6 +81,7 @@ impl EditorInputController {
             }
         }
         if self.route_captured_game_key(input, modifiers, state, app) { return; }
+        if pressed && crate::sprite_importer::normal_map::picker_key(state, code, text, ctrl, alt) { return; }
         if pressed && state.rule_tile.create.is_some() && let Some(code) = code {
             if !crate::rule_tile_actions::key(code, ctrl, state, app) && !ctrl && !alt && let Some(text) = text { push_text(state, text); }
             return;
@@ -184,6 +185,7 @@ impl EditorInputController {
             return;
         }
         if pressed && !alt && (crate::timeline_2d_actions::key(code, ctrl, state, app) || crate::inspector_anim2d::key(code, ctrl, state, app)) { return; }
+        if pressed && ctrl && matches!(code, KeyCode::KeyZ | KeyCode::KeyY) && (crate::sprite_importer::normal_map::history(state, code == KeyCode::KeyY) || crate::sprite_importer::tile_normal::history(state, code == KeyCode::KeyY) || crate::sprite_atlas_ui::history(state, code == KeyCode::KeyY)) { return; }
         let in_project = matches!(state.focus_panel, FocusPanel::Project | FocusPanel::Assets);
 
         match code {
@@ -364,7 +366,7 @@ impl EditorInputController {
 
     pub(crate) fn dismiss_editor_escape(&mut self, state: &mut EditorState, app: &mut App) -> bool {
         if self.dismiss_canvas_authoring_escape(state, app) { return true; }
-        if crate::lighting_2d_input::finish(state, app, false) { self.active_drag = None; return true; }
+        if state.sprite_normal_preview.drag.take().is_some() || crate::lighting_2d_input::finish(state, app, false) { self.active_drag = None; return true; }
         if crate::tile_palette::escape(state) { return true; }
         if crate::inspector_panel::script_input::cancel(state, app) { return true; }
         if state.focused_input == FocusedInput::FrameDebugSearch { return frame_debugger::search_key(Some(KeyCode::Escape), state); }

@@ -57,6 +57,7 @@ pub struct EditorCompositor {
     frame_debug_capture: Capture,
     frame_debug_blitters: Option<DebugBlitters>,
     animation_preview: Option<me_app::App>,
+    asset_preview_clip: Option<me_ui::UiRect>,
 }
 
 impl EditorCompositor {
@@ -98,10 +99,12 @@ impl EditorCompositor {
             frame_debug_capture: frame_debugger_capture::capture,
             frame_debug_blitters: None,
             animation_preview: None,
+            asset_preview_clip: None,
         }
     }
 
     pub fn collect_ui_paint(&mut self, tree: &UiTree) -> PaintOutput {
+        self.asset_preview_clip = ["SpriteImporterBody", "SpriteAtlasBody"].into_iter().find_map(|id| crate::workspace::find_rect(tree, id));
         UiPainter::collect_with_text(tree, &self.gpu, &mut self.glyph_atlas, &mut self.text_engine)
     }
 
@@ -269,7 +272,8 @@ impl EditorCompositor {
             scene.camera.clear_flags = me_render::CameraClearFlags::SolidColor;
             scene.camera.clear_color = [0.16, 0.17, 0.19, 1.0];
             let target = me_render::FrameTarget { color: &rt.view, depth: None, size, format: self.output_format };
-            self.scene_renderer.render_frame(&scene, target, me_render::CanvasOverlay { quads: self.canvas.quads(id), glyph_atlas: None });
+            let scene = if id == crate::sprite_importer::VIEW_ID { self.canvas.importer_lit_scene().unwrap_or(&scene) } else { &scene };
+            self.scene_renderer.render_frame(scene, target, me_render::CanvasOverlay { quads: self.canvas.quads(id), glyph_atlas: None });
         }
         for slot in &paint.viewports {
             if slot.view_id != PREVIEW_VIEW_ID && debug.as_ref().is_none_or(|debug| debug.target != slot.view_id) { self.ensure_blitter(slot.view_id); }
@@ -309,12 +313,7 @@ impl EditorCompositor {
             if let Some(rt) = self.viewports.iter().find(|v| v.view_id == slot.view_id)
                 && let Some(blitter) = blitter
             {
-                blitter.blit(
-                    &self.gpu,
-                    &mut enc,
-                    &rt.view,
-                    swapchain_view,
-                    BlitParams {
+                let params = BlitParams {
                         dst_size: swapchain_size,
                         rect_px: [
                             slot.rect.x.round(),
@@ -323,8 +322,18 @@ impl EditorCompositor {
                             if slot.view_id == 2 && pixel_game { rt.height as f32 } else { slot.rect.height.round().max(2.0) },
                         ],
                         corner_radius: 0.0,
-                    },
-                );
+                    };
+                if matches!(slot.view_id, crate::sprite_importer::VIEW_ID | crate::sprite_atlas_ui::ATLAS_VIEW_ID)
+                    && let Some(clip) = self.asset_preview_clip
+                {
+                    let [w, h] = swapchain_size;
+                    let [left, top] = [clip.x.max(0.0) as u32, clip.y.max(0.0) as u32];
+                    let [right, bottom] = [(clip.x + clip.width).min(w as f32) as u32, (clip.y + clip.height).min(h as f32) as u32];
+                    if left < right && top < bottom {
+                        blitter.blit_preview(&self.gpu, &mut enc, &rt.view, swapchain_view, params,
+                            me_gpu::viewport_blit::BlitPreviewOptions { scissor: [left, top, right - left, bottom - top], checker: None });
+                    }
+                } else { blitter.blit(&self.gpu, &mut enc, &rt.view, swapchain_view, params); }
             }
         }
         if !paint.overlay_sdf_rects.is_empty() {

@@ -8,7 +8,7 @@ fn field_target(state: &EditorState, field: &str) -> Option<Entity> {
 }
 
 pub(crate) fn input_id(name: &str) -> Option<&str> {
-    name.strip_prefix("Input_").filter(|field| field.starts_with("Light2d") || field.starts_with("Shadow2d") || field.starts_with("Lighting2dIntensity@"))
+    name.strip_prefix("Input_").filter(|field| (*field == "SpriteNormalScale") || field.starts_with("Light2d") || field.starts_with("Shadow2d") || field.starts_with("Lighting2dIntensity@"))
 }
 
 pub(crate) fn focus_field(state: &mut EditorState, app: &App, field: &str) -> bool {
@@ -35,10 +35,12 @@ fn vertex_field(field: &str) -> Option<(usize, usize)> {
 }
 
 fn field_value(world: &World, entity: Entity, field: &str) -> Option<String> {
+    if field == "SpriteNormalScale" { return Some(world.get::<SpriteRenderer>(entity)?.normal_scale.to_string()); }
     if field.starts_with("Light2d") || field.starts_with("Lighting2dIntensity@") {
         let light = world.get::<Light2D>(entity)?;
         let value = match field {
             "Light2dColorHex" => return Some(hex(light.color)),
+            "Light2dHeight" => light.height,
             "Light2dInnerRadius" => light.inner_radius, "Light2dOuterRadius" => light.outer_radius,
             "Light2dFalloff" => light.falloff_exponent, "Light2dShadowStrength" => light.shadow_strength,
             "Light2dIntensity" => light.intensity, _ if field.starts_with("Lighting2dIntensity@") => light.intensity, _ => return None,
@@ -69,7 +71,15 @@ pub(crate) fn commit_field(state: &mut EditorState, app: &mut App, field: &str) 
         return true;
     }
     if let Some(value) = draft.parse::<f32>().ok().filter(|n| n.is_finite()) {
-        if field.starts_with("Shadow2d") {
+        if field == "SpriteNormalScale" {
+            if let Some(mut sprite) = app.world.get::<SpriteRenderer>(entity).filter(|s| s.light_mode.is_lit()).cloned() {
+                let value = value.clamp(0.0, 2.0);
+                if sprite.normal_scale != value {
+                    sprite.normal_scale = value;
+                    edit_components(state, app, entity, "Edit Normal Scale", [Edit::Sprite(Some(sprite))]);
+                }
+            }
+        } else if field.starts_with("Shadow2d") {
             edit_caster(state, app, entity, |caster| match &mut caster.shape {
                 ShadowShape2D::Rect { size, offset } => match field {
                     "Shadow2dRectW" => size[0] = clamp_rect_size(value), "Shadow2dRectH" => size[1] = clamp_rect_size(value),
@@ -81,6 +91,7 @@ pub(crate) fn commit_field(state: &mut EditorState, app: &mut App, field: &str) 
         } else {
             edit_light(state, app, entity, |light| match field {
                 "Light2dInnerRadius" => set_radius(light, true, value), "Light2dOuterRadius" => set_radius(light, false, value),
+                "Light2dHeight" => light.height = value.clamp(0.05, 256.0),
                 "Light2dFalloff" => light.falloff_exponent = value.clamp(0.1, 16.0),
                 "Light2dShadowStrength" => light.shadow_strength = value.clamp(0.0, 1.0),
                 _ => light.intensity = value.clamp(0.0, 64.0),
@@ -144,15 +155,37 @@ impl NumberDrag {
     }
 }
 
+pub(crate) enum SliderBefore2D {
+    Light(Entity, Light2D),
+    SpriteNormal(Entity, SpriteRenderer),
+}
+
 pub(crate) fn slider(id: &str, t: f32, state: &mut EditorState, app: &mut App) -> bool {
-    if !matches!(id, "Slider_Light2dIntensity" | "Slider_Light2dFalloff" | "Slider_Light2dShadowStrength") { return false; }
-    let Some(e) = state.inspected_entity() else { return true };
+    if !matches!(id, "Slider_Light2dIntensity" | "Slider_Light2dFalloff" | "Slider_Light2dShadowStrength" | "Slider_Light2dHeight" | "Slider_SpriteNormalScale") { return false; }
+    if !t.is_finite() { return true; }
+    let t = t.clamp(0.0, 1.0);
+    let sprite_slider = id == "Slider_SpriteNormalScale";
+    let e = match &state.lighting_slider {
+        Some(SliderBefore2D::SpriteNormal(e, _)) if sprite_slider => *e,
+        Some(SliderBefore2D::Light(e, _)) if !sprite_slider => *e,
+        Some(_) => return true,
+        None => match state.inspected_entity() { Some(e) => e, None => return true },
+    };
+    if sprite_slider {
+        if let Some(mut sprite) = app.world.get_mut::<SpriteRenderer>(e).filter(|sprite| sprite.light_mode.is_lit()) {
+            state.lighting_slider.get_or_insert_with(|| SliderBefore2D::SpriteNormal(e, sprite.clone()));
+            sprite.normal_scale = t * 2.0;
+        }
+        return true;
+    }
     if let Some(mut light) = app.world.get_mut::<Light2D>(e) {
         if id == "Slider_Light2dShadowStrength" && !light.shadows_enabled { return true; }
-        state.lighting_slider.get_or_insert_with(|| (e, light.clone()));
+        if id == "Slider_Light2dHeight" && light.kind != Light2DKind::Point { return true; }
+        state.lighting_slider.get_or_insert_with(|| SliderBefore2D::Light(e, light.clone()));
         match id {
             "Slider_Light2dIntensity" => light.intensity = t * 8.0,
             "Slider_Light2dFalloff" => light.falloff_exponent = 0.1 + t * 15.9,
+            "Slider_Light2dHeight" => light.height = 0.05 + t * 9.95,
             _ => light.shadow_strength = t,
         }
     }
@@ -161,16 +194,17 @@ pub(crate) fn slider(id: &str, t: f32, state: &mut EditorState, app: &mut App) -
 
 pub(crate) fn apply_color(app: &mut App, state: &mut EditorState, [r, g, b, _]: [f32; 4]) {
     let Some(entity) = state.inspected_entity() else { return };
-    if state.lighting_slider.is_some() {
+    if let Some(SliderBefore2D::Light(entity, _)) = state.lighting_slider {
         if let Some(mut light) = app.world.get_mut::<Light2D>(entity) { light.color = [r, g, b]; }
     } else { edit_light(state, app, entity, |light| light.color = [r, g, b]); }
 }
 
 pub(crate) fn finish_slider(state: &mut EditorState, app: &mut App, commit: bool) -> bool {
-    let Some((entity, before)) = state.lighting_slider.take() else { return false };
-    if let Some(mut current) = app.world.get_mut::<Light2D>(entity) {
-        let after = std::mem::replace(&mut *current, before.clone());
-        if commit && after != before { edit_components(state, app, entity, "Adjust Light 2D", [Edit::Light2D(Some(after))]); }
-    }
+    let Some(before) = state.lighting_slider.take() else { return false };
+    let (entity, edit) = match before {
+        SliderBefore2D::Light(entity, light) => (entity, Edit::Light2D(Some(light))),
+        SliderBefore2D::SpriteNormal(entity, sprite) => (entity, Edit::Sprite(Some(sprite))),
+    };
+    crate::lighting_2d_gizmos::commit_preview(state, app, entity, edit, commit);
     true
 }

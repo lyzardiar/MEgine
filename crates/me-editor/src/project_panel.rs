@@ -400,7 +400,7 @@ fn build_project_rows(tree: &mut UiTree, state: &EditorState, grid: UiNodeId, it
     if list {
         tree.set_style(grid, UiStyle { gap, pad: Some([4.0, 4.0, 4.0, 0.0]), ..tree.get(grid).unwrap().style });
     }
-    let requested = state.tile_palette.project_reveal().filter(|path| state.selected_asset.as_ref() == Some(path));
+    let requested = state.tile_palette.project_reveal();
     let script_reveal = state.script_ui.project_reveal.replace(false);
     let requested = if script_reveal { state.selected_asset.as_ref() } else { requested.as_ref() };
     let mut offset = 0.0;
@@ -488,14 +488,19 @@ fn asset_list_row(tree: &mut UiTree, state: &EditorState, i: usize, entry: &Disk
         label_color: pk::TEXT,
         suffix: (!ext.is_empty()).then_some(ext),
         badge: None,
-        selected: state.selected_asset.as_ref() == Some(&entry.path) && state.project_sprite_slice == 0,
+        selected: project_asset_highlight(state, &entry.path),
         focused_panel,
     })
 }
 
+fn project_asset_highlight(state: &EditorState, path: &std::path::Path) -> bool {
+    state.tile_palette.project_reveal().as_deref() == Some(path)
+        || (state.selected_asset.as_deref() == Some(path) && state.project_sprite_slice == 0)
+}
+
 fn asset_tile(tree: &mut UiTree, state: &EditorState, i: usize, e: &DiskAssetEntry, z: f32, focused_panel: bool) -> UiNodeId {
     let id = format!("ProjItem_{i}");
-    let selected = state.selected_asset.as_ref() == Some(&e.path) && state.project_sprite_slice == 0;
+    let selected = project_asset_highlight(state, &e.path);
     let renaming = state.focused_input == FocusedInput::ProjectRename && state.rename_asset_path.as_ref() == Some(&e.path);
     let fill = if selected {
         if focused_panel { pk::SEL } else { pk::SEL_UNFOCUSED }

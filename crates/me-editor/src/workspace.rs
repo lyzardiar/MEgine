@@ -127,6 +127,9 @@ pub fn build_editor_ui_tree(
     if let (Some(c), Some(b)) = (find_rect(&tree, "InspectorContent"), find_rect(&tree, "InspectorBody")) {
         crate::panels::set_scroll_max(state, 3, c.height - b.height + 16.0);
     }
+    if let Some(c) = find_rect(&tree, "AssetInspectorContent")
+        && let Some(b) = ["SpriteImporterBody", "SpriteAtlasBody", "TileAssetInspectorBody"].into_iter().find_map(|id| find_rect(&tree, id))
+    { crate::panels::set_scroll_max(state, 3, c.height - b.height + 12.0); }
     if let (Some(c), Some(b)) = (find_rect(&tree, "LightingContent"), find_rect(&tree, "LightingScroll")) {
         state.tools.light_scroll_max.set((c.height - b.height + 14.0).max(0.0));
     }
