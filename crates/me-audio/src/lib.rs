@@ -119,6 +119,7 @@ pub struct VoiceTelemetry {
     pub buffered_frames: usize,
     pub stream_reserved_bytes: usize,
     pub paused_by_editor_session: bool,
+    pub fault_fade_frames: u32,
     pub error: Option<AudioError>,
     pub stream: Option<StreamTelemetry>,
 }

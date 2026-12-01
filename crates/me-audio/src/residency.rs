@@ -75,11 +75,13 @@ impl AudioFileClip {
         Self { header: header.into(), path: path.into(), payload_offset }
     }
 
-    pub(crate) fn open(&self, read_bytes: Arc<AtomicU64>, open_files: Arc<AtomicU64>, buffered: bool, voice_bytes: Option<Arc<AtomicU64>>) -> Result<RegionFileReader, AudioError> {
-        RegionFileReader::open(&self.path, self.payload_offset, self.header.payload_byte_len, read_bytes, open_files, buffered, voice_bytes)
+    pub(crate) fn open(&self, read_bytes: Arc<AtomicU64>, open_files: Arc<AtomicU64>, buffered: bool, voice_bytes: Option<Arc<AtomicU64>>, trace: Option<StreamReadTrace>) -> Result<RegionFileReader, AudioError> {
+        RegionFileReader::open(&self.path, self.payload_offset, self.header.payload_byte_len, read_bytes, open_files, buffered, voice_bytes, trace)
             .map_err(|error| AudioError::StreamOpenFailed { clip_id: self.header.guid.to_string(), reason: error.to_string() })
     }
 }
+
+pub(crate) type StreamReadTrace = Arc<std::sync::Mutex<Vec<[u64; 2]>>>;
 
 /// Restricts every seek/read to the registered payload. The producer owns this reader;
 /// dropping its decoder under the slot lock closes the underlying handle in the caller.
@@ -95,8 +97,10 @@ struct CountedFile {
     bytes: Arc<AtomicU64>,
     open_files: Arc<AtomicU64>,
     voice_bytes: Option<Arc<AtomicU64>>,
+    start: u64,
     end: u64,
     position: u64,
+    trace: Option<StreamReadTrace>,
 }
 
 impl Drop for CountedFile {
@@ -107,6 +111,11 @@ impl Read for CountedFile {
     fn read(&mut self, output: &mut [u8]) -> io::Result<usize> {
         let limit = (self.end - self.position).min(output.len() as u64) as usize;
         let count = self.file.read(&mut output[..limit])?;
+        if count != 0 && let Some(trace) = &self.trace {
+            // The report detects truncation by reconciling these entries with the byte counter.
+            let mut ranges = trace.lock().unwrap();
+            if ranges.len() < 4096 { ranges.push([self.position - self.start, count as u64]); }
+        }
         self.position += count as u64;
         self.bytes.fetch_add(count as u64, Ordering::Relaxed);
         if let Some(bytes) = &self.voice_bytes { bytes.fetch_add(count as u64, Ordering::Relaxed); }
@@ -123,7 +132,7 @@ impl Seek for CountedFile {
 }
 
 impl RegionFileReader {
-    fn open(path: &Path, start: u64, len: u64, bytes: Arc<AtomicU64>, open_files: Arc<AtomicU64>, buffered: bool, voice_bytes: Option<Arc<AtomicU64>>) -> io::Result<Self> {
+    fn open(path: &Path, start: u64, len: u64, bytes: Arc<AtomicU64>, open_files: Arc<AtomicU64>, buffered: bool, voice_bytes: Option<Arc<AtomicU64>>, trace: Option<StreamReadTrace>) -> io::Result<Self> {
         let mut options = OpenOptions::new();
         options.read(true);
         #[cfg(windows)]
@@ -137,7 +146,7 @@ impl RegionFileReader {
             .ok_or_else(|| io::Error::new(io::ErrorKind::UnexpectedEof, "audio payload exceeds file length"))?;
         file.seek(SeekFrom::Start(start))?;
         open_files.fetch_add(1, Ordering::Relaxed);
-        let reader = BufReader::with_capacity(if buffered { STREAM_READAHEAD_BYTES } else { 0 }, CountedFile { file, bytes, open_files, voice_bytes, end, position: start });
+        let reader = BufReader::with_capacity(if buffered { STREAM_READAHEAD_BYTES } else { 0 }, CountedFile { file, bytes, open_files, voice_bytes, start, end, position: start, trace });
         Ok(Self { reader, start, len, pos: 0 })
     }
 }
@@ -241,7 +250,7 @@ impl Residency {
             AudioLoadType::Streaming => Ok(Clip::File(file, None)),
             AudioLoadType::CompressedInMemory => {
                 let bytes = if let Some(bytes) = self.compressed.get(&guid) { bytes } else {
-                    let mut reader = file.open(self.file_bytes.clone(), self.open_files.clone(), false, None)?;
+                    let mut reader = file.open(self.file_bytes.clone(), self.open_files.clone(), false, None, None)?;
                     let bytes = read_exact_vec(&mut reader, file.header.payload_byte_len, 256 << 20)
                         .map_err(|reason| AudioError::StreamOpenFailed { clip_id: guid.to_string(), reason })?;
                     let bytes: Arc<[u8]> = bytes.into();

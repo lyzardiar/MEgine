@@ -1,6 +1,6 @@
 //! `me-cli new` project scaffolding and `me-cli build` standalone Player packaging.
 
-use crate::cook::CookSummary;
+use crate::{audio_assets, cook::CookSummary};
 use crate::sprite_normals::{SpritePayload, scene_paths};
 use me_app::App;
 use me_asset::{AssetMeta, ScriptAssetIndex, SpriteAssetIndex, SpriteAtlasCatalog, is_script_asset};
@@ -111,15 +111,18 @@ pub fn build_project(project_dir: &Path, out_dir: &Path) -> Result<(CookSummary,
     std::fs::create_dir_all(out_dir).map_err(|e| e.to_string())?;
 
     let cache_src = project_dir.join("Library").join("Cache");
-    if cache_src.exists() {
+    if cache_src.exists() || !summary.audio.is_empty() {
         let atlas_cache = SpriteAtlasCatalog::index_path(project_dir);
-        copy_dir_recursive(&cache_src, &out_dir.join("Library").join("Cache"), atlas_cache.parent())?;
+        let mut excluded: BTreeSet<_> = summary.audio.iter().filter_map(|clip| clip.stream_cache_path(&cache_src)).collect();
+        excluded.extend(atlas_cache.parent().map(Path::to_path_buf));
+        copy_dir_recursive(&cache_src, &out_dir.join("Library").join("Cache"), &excluded)?;
+        audio_assets::stage_windows(&cache_src, out_dir, &summary.audio)?;
     }
     let scene_dir = payload.authored.scene_dir.as_path();
     for sub in [scene_dir, Path::new("scripts")] {
         let src = project_dir.join(sub);
         if src.exists() {
-            copy_dir_recursive(&src, &out_dir.join(sub), None)?;
+            copy_dir_recursive(&src, &out_dir.join(sub), &BTreeSet::new())?;
         }
     }
 
@@ -196,11 +199,11 @@ pub fn build_project(project_dir: &Path, out_dir: &Path) -> Result<(CookSummary,
     Ok((summary, manifest_path))
 }
 
-fn copy_dir_recursive(src: &Path, dst: &Path, exclude: Option<&Path>) -> Result<(), String> {
+fn copy_dir_recursive(src: &Path, dst: &Path, exclude: &BTreeSet<PathBuf>) -> Result<(), String> {
     std::fs::create_dir_all(dst).map_err(|e| e.to_string())?;
     for entry in std::fs::read_dir(src).map_err(|e| e.to_string())?.flatten() {
         let from = entry.path();
-        if exclude == Some(from.as_path()) { continue; }
+        if exclude.contains(&from) { continue; }
         let to = dst.join(entry.file_name());
         if from.is_dir() {
             copy_dir_recursive(&from, &to, exclude)?;

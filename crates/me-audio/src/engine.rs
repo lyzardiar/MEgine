@@ -66,6 +66,13 @@ impl AudioEngine {
         self.voices.values().map(|voice| voice.reserved_stream_bytes()).sum()
     }
 
+    /// Opt-in backing telemetry for headless acceptance. Enable before playback.
+    pub fn enable_stream_read_trace(&mut self) { self.streams.read_trace = Some(Default::default()); }
+
+    pub fn stream_read_ranges(&self) -> Vec<[u64; 2]> {
+        self.streams.read_trace.as_ref().map_or_else(Vec::new, |trace| trace.lock().unwrap().clone())
+    }
+
     pub fn stats(&self) -> AudioStats {
         let mut static_arcs = HashSet::new();
         let mut compressed_arcs = HashSet::new();

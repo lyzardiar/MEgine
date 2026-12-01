@@ -69,7 +69,7 @@ impl Plugin for ScenePlugin {
 
     fn build(&self, app: &mut App) {
         app.world.register_component::<me_render::CameraFollow2D>();
-        app.insert_resource(TransactionLog::default()).add_systems(Stage::PostUpdate, hierarchy::sync_hierarchy_order);
+        app.insert_resource(TransactionLog::default()).add_systems(Stage::PostUpdate, hierarchy::sync_hierarchy_order.before(me_audio::sync_audio_sources_system));
         app.add_systems(Stage::FixedUpdate, hierarchy::sync_hierarchy_order.after(PhysicsFixedUpdate).before(particle_fixed_update_2d)
             .run_if(resource_exists::<ParticleRuntime2D>).run_if(any_with_component::<ParticleSystem2D>));
     }

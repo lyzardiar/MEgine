@@ -237,6 +237,9 @@ fn build_hierarchy_section(tree: &mut UiTree, app: &mut App, state: &EditorState
 
     let body_h = (h - hdr_h - TOOLBAR_H).max(0.0);
     let body = kit::grow_col(tree, "HierarchyBody", pk::CLEAR);
+    if let Some(color) = crate::state::audio::overlay::drop_color(state, "HierarchyBody") {
+        tree.set_style(body, UiStyle { border_width: 1.0, border_color: color, ..tree.get(body).unwrap().style });
+    }
     let visible = (body_h / ROW_H).ceil() as usize + 1;
     let max_start = flat.len().saturating_sub((body_h / ROW_H).floor() as usize);
     set_scroll_max(state, 0, max_start as f32 * ROW_H);
@@ -333,7 +336,9 @@ fn build_entity_row(
     let renaming = state.focused_input == FocusedInput::HierarchyRename && state.rename_entity == Some(e);
     let hovered_row = state.hovered == id || state.hovered == format!("HierVis_{bits}") || state.hovered == format!("HierLock_{bits}");
 
-    let (fill, bw, bc) = if is_drop {
+    let (fill, bw, bc) = if let Some(color) = crate::state::audio::overlay::drop_color(state, &id) {
+        (pk::SEL, 1.0, color)
+    } else if is_drop {
         (pk::SEL, 1.0, pk::PINK)
     } else {
         if state.script_ui.hierarchy_flash.is_some_and(|(entity, time)| entity == e && time.elapsed().as_secs_f32() < 1.2) { (pk::SEL, 1.5, pk::PINK) }
@@ -488,7 +493,7 @@ pub fn asset_icon(e: &DiskAssetEntry, expanded: bool) -> (char, [f32; 4]) {
             "hdr" | "exr" => (ic::SUN, pk::IC_LIGHT),
             "rs" | "js" | "mjs" | "ts" => (ic::FILE_CODE_2, pk::OK),
             "ron" | "json" | "toml" | "md" => (ic::FILE_TEXT, pk::TEXT),
-            "wav" | "ogg" | "mp3" => (ic::MUSIC, pk::WARN),
+            "wav" | "ogg" => (ic::MUSIC, pk::IC_AUDIO),
             _ => (ic::FILE, pk::MUTED),
         }
     }

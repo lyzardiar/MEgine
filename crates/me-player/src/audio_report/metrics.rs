@@ -41,6 +41,7 @@ pub(super) struct Point {
     pub(super) position_frames: u64,
     pub(super) loops: u64,
     pub(super) voice_id: Option<u64>,
+    fixed_steps: u32,
     pub(super) active_voices: usize,
     pub(super) active_streams: usize,
     pub(super) open_stream_files: u64,
@@ -51,6 +52,7 @@ pub(super) struct Point {
     peak_reserved_bytes: usize,
     stream_ring_allocated_bytes: usize,
     pub(super) read_bytes: u64,
+    read_ranges: Vec<[u64; 2]>,
     pub(super) file_bytes_read: u64,
     payload_offset: Option<u64>,
     payload_bytes: Option<u64>,
@@ -69,7 +71,7 @@ pub(super) struct Point {
 }
 
 impl Point {
-    pub(super) fn sample(app: &App, entity: Entity, peak: usize, pcm: Pcm) -> Result<Self, String> {
+    pub(super) fn sample(app: &App, entity: Entity, peak: usize, fixed_steps: u32, pcm: Pcm) -> Result<Self, String> {
         let audio = engine(&app.world);
         let telemetry = audio.entity_voice_telemetry(entity);
         if let Some(error) = telemetry.as_ref().and_then(|v| v.error.as_ref()) { return Err(error.to_string()); }
@@ -82,7 +84,7 @@ impl Point {
             },
             position_frames: voice.as_ref().map_or(0, |v| v.cursor),
             loops: voice.as_ref().map_or(0, |v| v.loop_count),
-            voice_id: voice.as_ref().map(|v| v.id.0),
+            voice_id: voice.as_ref().map(|v| v.id.0), fixed_steps,
             active_voices: stats.active_voices,
             active_streams: stats.active_streams,
             open_stream_files: stats.open_stream_files,
@@ -92,7 +94,7 @@ impl Point {
             reserved_bytes: stats.stream_pool_reserved_bytes,
             peak_reserved_bytes: peak.max(stats.stream_pool_reserved_bytes),
             stream_ring_allocated_bytes: stats.stream_ring_allocated_bytes,
-            read_bytes: stream.map_or(0, |v| v.bytes_read),
+            read_bytes: stats.file_bytes_read, read_ranges: audio.stream_read_ranges(),
             file_bytes_read: stats.file_bytes_read,
             payload_offset: stream.map(|v| v.payload_offset),
             payload_bytes: stream.map(|v| v.payload_bytes),

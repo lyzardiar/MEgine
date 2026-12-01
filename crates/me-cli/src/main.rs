@@ -1,6 +1,7 @@
 //! MEngine v2 Layer-5 CLI (`me-cli`):
 //! `new`, `cook`, `build`, `bench`, and headless `agent-serve` (stdio / loopback HTTP MCP).
 
+mod audio_assets;
 mod bench;
 mod build_cmd;
 mod cook;
@@ -20,7 +21,7 @@ fn print_usage() {
     println!("MEngine v2 CLI (me-cli)");
     println!("Usage:");
     println!("  me-cli new <dir> [--template 2d|pixel-2d|3d|empty] [--name NAME]");
-    println!("  me-cli cook <project> [--clean]       Parallel BC7/BC5/glTF cook into Library/Cache");
+    println!("  me-cli cook <project> [--clean]       Parallel texture, glTF and WAV/OGG cook into Library/Cache");
     println!("  me-cli build <project> [--target windows|web-wasm|android] --out <dir>");
     println!("  me-cli bench [--scene <dir>] [--out <json>]");
     println!("  me-cli agent-serve [--stdio | --http 127.0.0.1:47890 --token <secret>]");
@@ -126,6 +127,7 @@ fn main() {
                 if s.sprite_atlases_cooked != 0 {
                     println!("Sprite Atlas catalog: {} atlas(es), {} page(s)", s.sprite_atlases_cooked, s.sprite_atlas_pages);
                 }
+                if s.audio_clips_cooked != 0 { println!("Cooked {} audio clip(s)", s.audio_clips_cooked); }
                 println!(
                     "Cooked {} textures, {} meshes ({} tris, {:.2} MB) in {:.2}s ({:.1} MB/s) | warm rkyv+mmap load: {:.2} ms",
                     s.textures_cooked,

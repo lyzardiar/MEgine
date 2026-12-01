@@ -1,0 +1,300 @@
+//! Production adapter from Editor commands to the shared asset, scene and audio engine.
+
+use super::{AssetInfo, AudioHost, Bus, BusView, Clip, ImportError, ImportSettings, Lifecycle, Mutation, Owner, Playback, Source, Transport, Voice};
+use me_app::App;
+use me_audio::{AudioBus, AudioClipRef, AudioEngine, AudioListener, AudioSessionMode, AudioSource, BusState, PlaybackState, VoiceParams};
+use me_base::{AssetGuid, Vec3};
+use me_ecs::{Entity, WorldTransform};
+use me_scene::TransactionBatch;
+use std::path::{Path, PathBuf};
+
+#[path = "editor_audio_assets.rs"]
+mod assets;
+
+struct EditorAudioHost;
+
+#[derive(Default)]
+struct Runtime {
+    headless: bool,
+    preview: Option<(Owner, VoiceParams)>,
+    listener_warnings: u64,
+    assets: assets::Index,
+}
+
+pub(crate) fn install(app: &mut App, headless: bool) {
+    app.world.insert_non_send(super::Host(&EditorAudioHost));
+    app.world.insert_non_send(Runtime { headless, ..Default::default() });
+}
+
+pub(crate) fn prepare_play(app: &mut App, root: &Path) -> Vec<String> {
+    if app.world.get_non_send::<Runtime>().is_none() { return Vec::new(); }
+    let mut refs: Vec<_> = app.world.query::<&AudioSource>().iter(&app.world).filter_map(|source| match &source.clip {
+        AudioClipRef::Asset { guid, .. } => Some(*guid),
+        _ => None,
+    }).collect();
+    refs.sort_unstable();
+    refs.dedup();
+    assets::refresh(app, root);
+    refs.into_iter().filter_map(|guid| assets::register(app, root, guid).err()).collect()
+}
+
+pub(crate) fn report_listener_warning(state: &mut crate::state::EditorState, app: &mut App) {
+    let Some((count, active)) = app.world.get_non_send::<AudioEngine>().and_then(|audio| {
+        let listener = audio.listener_telemetry();
+        (!listener.conflicts.is_empty()).then(|| (audio.stats().listener_conflict_warnings, listener.active))
+    }) else { return; };
+    let Some(mut runtime) = app.world.get_non_send_mut::<Runtime>() else { return; };
+    if count == runtime.listener_warnings { return; }
+    runtime.listener_warnings = count;
+    let label = active.and_then(|entity| app.world.get::<me_scene::SceneName>(entity)).map_or("AudioListener", |name| name.0.as_str());
+    state.log("WARN", format!("Multiple active AudioListeners. Primary listener: {label}"));
+}
+
+/// Refresh listener identity before the shared PostUpdate system chooses the active listener.
+pub(crate) fn sync_listeners(world: &mut me_ecs::World) {
+    let ids: Vec<_> = world.query_filtered::<Entity, me_ecs::With<AudioListener>>().iter(world)
+        .filter_map(|entity| me_scene::scene_record_id(world, entity).map(|id| (entity, id))).collect();
+    if let Some(mut audio) = world.get_non_send_mut::<AudioEngine>() {
+        for (entity, id) in ids { audio.set_listener_record_id(entity, id); }
+    }
+}
+
+pub(crate) fn advance_edit_preview(app: &mut App, seconds: f64) {
+    if let Some(mut audio) = app.world.get_non_send_mut::<AudioEngine>()
+        && audio.session_mode() == AudioSessionMode::Edit && audio.preview_slot().is_some() {
+        audio.advance_mock(seconds);
+    }
+}
+
+fn clip_ref(source: &AudioSource) -> AudioClipRef {
+    if source.clip == AudioClipRef::None && !source.clip_id.is_empty() { AudioClipRef::BuiltIn(source.clip_id.clone()) }
+    else { source.clip.clone() }
+}
+
+fn project_source(source: &AudioSource) -> Source {
+    let clip = match clip_ref(source) {
+        AudioClipRef::Asset { guid, path } => Clip::Asset { guid, path },
+        AudioClipRef::BuiltIn(name) if name == "chime" => Clip::BuiltIn("chime"),
+        AudioClipRef::BuiltIn(name) if name == "beep" => Clip::BuiltIn("beep"),
+        _ => Clip::None,
+    };
+    Source {
+        clip, bus: match source.bus { AudioBus::Master => Bus::Master, AudioBus::Music => Bus::Music, AudioBus::Sfx => Bus::Sfx, AudioBus::Ui => Bus::Ui },
+        awake: source.play_on_awake, looping: source.looping, region: source.loop_region, priority: source.priority,
+        volume: source.volume, pitch: source.pitch as f32, spatial: source.spatial, min: source.min_distance, max: source.max_distance,
+    }
+}
+
+fn audio_bus(bus: Bus) -> AudioBus {
+    match bus { Bus::Master => AudioBus::Master, Bus::Music => AudioBus::Music, Bus::Sfx => AudioBus::Sfx, Bus::Ui => AudioBus::Ui }
+}
+
+fn audio_source(value: Source, previous: Option<&AudioSource>) -> AudioSource {
+    let (clip, clip_id) = if let Some(previous) = previous.filter(|previous| project_source(previous).clip == value.clip) {
+        (previous.clip.clone(), previous.clip_id.clone())
+    } else {
+        (match value.clip {
+            Clip::None => AudioClipRef::None,
+            Clip::BuiltIn(name) => AudioClipRef::BuiltIn(name.into()),
+            Clip::Asset { guid, path } => AudioClipRef::Asset { guid, path },
+        }, String::new())
+    };
+    AudioSource {
+        clip, clip_id, bus: audio_bus(value.bus), play_on_awake: value.awake, looping: value.looping,
+        loop_region: value.region, priority: value.priority, volume: value.volume, pitch: f64::from(value.pitch),
+        spatial: value.spatial, min_distance: value.min, max_distance: value.max,
+        play_requested: previous.is_some_and(|source| source.play_requested),
+    }
+}
+
+fn plan(app: &App, label: &str, edit: Mutation) -> Option<TransactionBatch> {
+    use me_ecs::LocalTransform;
+    use me_scene::{SceneName, SceneOp, SerializedAudioSource};
+    let op = match edit {
+        Mutation::Source(entity, value) => {
+            let previous = app.world.get::<AudioSource>(entity);
+            let value = value.map(|value| {
+                let mut source = audio_source(value, previous);
+                source.clip = clip_ref(&source);
+                SerializedAudioSource::from(&source)
+            });
+            SceneOp::SetAudioSource { entity_bits: entity.to_bits(), value }
+        }
+        Mutation::Listener(entity, present) => SceneOp::SetAudioListener { entity_bits: entity.to_bits(), present },
+        Mutation::Create { name, parent, source, position } => {
+            let mut authored = me_ecs::World::new();
+            let mut entity = authored.spawn((SceneName(name), LocalTransform::from_translation(Vec3::from_array(position))));
+            if let Some(source) = source { entity.insert(audio_source(source, None)); } else { entity.insert(AudioListener); }
+            let entity = entity.id();
+            let subtree = me_scene::capture_scene_subtree(&mut authored, entity)?;
+            SceneOp::PasteSubtree { subtree: Box::new(subtree), parent, root_offset: [0.0; 3] }
+        }
+    };
+    Some(TransactionBatch { label: label.into(), ops: vec![op] })
+}
+
+fn spatial(app: &App, entity: Entity, source: &AudioSource, enabled: bool) -> (f32, f32) {
+    if !enabled || !source.spatial { return (source.volume, 0.0); }
+    let (listener, right) = super::actions::active_listeners(app).first().map_or((Vec3::ZERO, Vec3::X), |&entity| super::actions::position(app, entity));
+    let position = app.world.get::<WorldTransform>(entity).map_or(Vec3::ZERO, WorldTransform::translation);
+    let (gain, pan) = me_audio::compute_spatial_gain_pan(listener, right, position, source.min_distance, source.max_distance);
+    (source.volume * gain, pan)
+}
+
+fn start_voice(app: &mut App, root: &Path, owner: &Owner) -> Result<(), String> {
+    let (clip, source, gain, pan) = match owner {
+        Owner::Asset(path) => {
+            let info = assets::info(app, root, path).map_err(|error| error.message)?;
+            (AudioClipRef::Asset { guid: info.guid, path: String::new() }, AudioSource::default(), 1.0, 0.0)
+        }
+        Owner::Source(entity) | Owner::Runtime(entity) => {
+            let source = app.world.get::<AudioSource>(*entity).cloned().ok_or("AudioSource was removed")?;
+            if matches!(owner, Owner::Runtime(_)) && !crate::state::EditorState::is_entity_active(app, *entity) { return Err("AudioSource is inactive".into()); }
+            let (gain, pan) = spatial(app, *entity, &source, matches!(owner, Owner::Runtime(_)));
+            (clip_ref(&source), source, gain, pan)
+        }
+    };
+    if let AudioClipRef::Asset { guid, .. } = clip { assets::register(app, root, guid)?; }
+
+    let mut audio = app.world.get_non_send_mut::<AudioEngine>().ok_or("Audio Engine unavailable")?;
+    if let Owner::Runtime(entity) = owner {
+        if audio.session_mode() != AudioSessionMode::Play || audio.session_paused() { return Err("Audio session is paused or stopped".into()); }
+        return audio.play_entity_voice(*entity, &source, gain, pan).map(|_| ()).map_err(|error| error.to_string());
+    }
+    let params = VoiceParams::from_source(&source, gain, pan);
+    audio.play_preview(&clip, params).map_err(|error| error.to_string())?;
+    app.world.get_non_send_mut::<Runtime>().unwrap().preview = Some((owner.clone(), params));
+    Ok(())
+}
+
+pub(crate) fn canonicalize_paths(app: &mut App, root: &Path, scene: &mut me_scene::SceneAsset) {
+    assets::refresh(app, root);
+    assets::canonicalize_paths(app, scene);
+}
+
+pub(crate) fn sync_source_preview(app: &mut App, entity: Entity, spatialize: bool) {
+    let owner = Owner::Source(entity);
+    let _ = EditorAudioHost.transport(app, Path::new(""), &owner, Transport::Spatial(spatialize));
+}
+
+impl AudioHost for EditorAudioHost {
+    fn asset(&self, app: &App, root: &Path, path: &Path) -> Result<AssetInfo, ImportError> { assets::info(app, root, path) }
+
+    fn inspect_asset(&self, app: &mut App, root: &Path, path: &Path) -> Result<AssetInfo, ImportError> {
+        assets::inspect(app, root, path)
+    }
+
+    fn refresh_assets(&self, app: &mut App, root: &Path) { assets::refresh(app, root); }
+
+    fn resolve(&self, app: &App, root: &Path, guid: AssetGuid) -> Option<PathBuf> { assets::resolve(app, root, guid) }
+
+    fn audio_assets(&self, app: &App, root: &Path) -> Vec<(PathBuf, AssetGuid)> { assets::entries(app, root) }
+
+    fn import(&self, app: &mut App, root: &Path, path: &Path, settings: Option<ImportSettings>) -> Result<AssetInfo, ImportError> {
+        assets::import(app, root, path, settings)
+    }
+
+    fn source(&self, app: &App, entity: Entity) -> Option<Source> { app.world.get::<AudioSource>(entity).map(project_source) }
+
+    fn plan(&self, app: &App, label: &str, edit: Mutation) -> Option<TransactionBatch> { plan(app, label, edit) }
+
+    fn live_source(&self, app: &mut App, entity: Entity, source: Source) {
+        let Some(previous) = app.world.get::<AudioSource>(entity) else { return; };
+        let source = audio_source(source, Some(previous));
+        let (gain, pan) = spatial(app, entity, &source, true);
+        let params = VoiceParams::from_source(&source, gain, pan);
+        app.world.entity_mut(entity).insert(source);
+        if let Some(mut audio) = app.world.get_non_send_mut::<AudioEngine>()
+            && let Some(voice) = audio.entity_voice(entity)
+            && let Err(error) = audio.update_voice(voice, params) {
+            tracing::warn!(?entity, %error, "failed to update AudioSource");
+        }
+    }
+
+    fn voice(&self, app: &App, owner: &Owner) -> Voice {
+        let Some(audio) = app.world.get_non_send::<AudioEngine>() else { return Voice::default(); };
+        let telemetry = match owner {
+            Owner::Runtime(entity) => audio.entity_voice_telemetry(*entity),
+            _ if app.world.get_non_send::<Runtime>().and_then(|runtime| runtime.preview.as_ref()).is_some_and(|(active, _)| active == owner) => audio.preview_telemetry(),
+            _ => None,
+        };
+        let Some(voice) = telemetry else { return Voice::default(); };
+        Voice {
+            playback: match voice.state { PlaybackState::Stopped => Playback::Stopped, PlaybackState::Playing => Playback::Playing, PlaybackState::Paused => Playback::Paused },
+            frame: voice.cursor, frames: voice.total_frames, sample_rate: voice.sample_rate, id: (voice.state != PlaybackState::Stopped).then_some(voice.id.0),
+            residency: format!("{:?}", voice.load_type), loops: voice.loop_count, underruns: voice.underrun_count,
+            diagnostic: voice.error.map(|error| (matches!(error, me_audio::AudioError::VoiceLimitExceeded { .. }), error.to_string())),
+        }
+    }
+
+    fn transport(&self, app: &mut App, root: &Path, owner: &Owner, action: Transport) -> Result<(), String> {
+        if matches!(action, Transport::Play) { return start_voice(app, root, owner); }
+        let mut preview = app.world.get_non_send::<Runtime>().and_then(|runtime| runtime.preview.as_ref())
+            .filter(|(active, _)| active == owner).map(|(_, params)| *params);
+        if let Transport::Spatial(enabled) = action && let (Owner::Source(entity), Some(params)) = (owner, &mut preview)
+            && let Some(source) = app.world.get::<AudioSource>(*entity) {
+            let (gain, pan) = spatial(app, *entity, source, enabled);
+            *params = VoiceParams::from_source(source, gain, pan);
+        }
+        let mut audio = app.world.get_non_send_mut::<AudioEngine>().ok_or("Audio Engine unavailable")?;
+        let id = match owner { Owner::Runtime(entity) => audio.entity_voice(*entity), _ if preview.is_some() => audio.preview_slot(), _ => None };
+        let Some(id) = id else { return Ok(()); };
+        match action {
+            Transport::Pause => audio.pause_voice(id),
+            Transport::Resume if !matches!(owner, Owner::Runtime(_)) || !audio.session_paused() => audio.resume_voice(id),
+            Transport::Stop => audio.stop_voice(id),
+            Transport::Seek(frame) => audio.seek_voice(id, frame).map_err(|error| error.to_string())?,
+            Transport::Loop(looping) => if let Some(params) = &mut preview { params.looping = looping; },
+            _ => {}
+        }
+        if matches!(action, Transport::Spatial(_) | Transport::Loop(_)) && let Some(params) = preview {
+            audio.update_voice(id, params).map_err(|error| error.to_string())?;
+            app.world.get_non_send_mut::<Runtime>().unwrap().preview = Some((owner.clone(), params));
+        }
+        Ok(())
+    }
+
+    fn lifecycle(&self, app: &mut App, action: Lifecycle) {
+        if matches!(action, Lifecycle::StopPreview | Lifecycle::SceneChanging | Lifecycle::EnterPlay | Lifecycle::ExitPlay) {
+            app.world.get_non_send_mut::<Runtime>().unwrap().preview = None;
+        }
+        if matches!(action, Lifecycle::SceneChanging | Lifecycle::ExitPlay) { me_audio::stop_all_scene_voices(&mut app.world); }
+        let Some(mut audio) = app.world.get_non_send_mut::<AudioEngine>() else { return; };
+        match action {
+            Lifecycle::StopPreview => audio.stop_preview(),
+            Lifecycle::SceneChanging => audio.end_play_session(),
+            Lifecycle::EnterPlay => audio.begin_play_session(),
+            Lifecycle::ExitPlay => audio.end_play_session(),
+            Lifecycle::Pause(true) => audio.pause_session(),
+            Lifecycle::Pause(false) => audio.resume_session(),
+            Lifecycle::BeforeStep => { audio.pause_session(); audio.begin_session_step(); }
+            Lifecycle::AfterStep => audio.finish_session_step(),
+            Lifecycle::GameMute(muted) => audio.set_editor_mute(muted),
+        }
+    }
+
+    fn bus(&self, app: &App, bus: Bus) -> BusView {
+        app.world.get_non_send::<AudioEngine>().map_or_else(BusView::default, |audio| {
+            let view = audio.bus_telemetry(audio_bus(bus));
+            BusView { gain: view.state.volume, muted: view.state.muted, voices: view.active_voices }
+        })
+    }
+
+    fn set_bus(&self, app: &mut App, bus: Bus, view: BusView) {
+        if let Some(mut audio) = app.world.get_non_send_mut::<AudioEngine>() {
+            audio.set_bus_state(audio_bus(bus), BusState { volume: view.gain, muted: view.muted });
+        }
+    }
+
+    fn device_status(&self, app: &App) -> Option<&'static str> {
+        app.world.get_non_send::<AudioEngine>().map(|audio| audio.device_status().label())
+    }
+
+    fn retry_device(&self, app: &mut App) {
+        if app.world.get_non_send::<Runtime>().is_some_and(|runtime| !runtime.headless)
+            && let Some(mut audio) = app.world.get_non_send_mut::<AudioEngine>()
+            && let Err(error) = audio.retry_audio_device() {
+            tracing::warn!(%error, "Audio device retry failed");
+        }
+    }
+}

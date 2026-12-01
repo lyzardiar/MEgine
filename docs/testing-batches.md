@@ -4487,3 +4487,30 @@ CIFU-01 归因：`git diff --numstat af8b921 76af5b2 -- <五个高水位文件>`
 - `cargo test --offline -q -p me-player --bin me-player audio_report_ -- --nocapture --test-threads=1` 退出 0，3 通过、0 失败。两种布局的 S0～S5 和 Step 实测一致。S2 游标 480,000 且读取 111,819 B 不变，Step 到 480,800，S3 到 576,800。S4 一圈后归到 144,000，单流峰值 524,288 B。Stop／Switch 返回时语音、流槽、句柄为 0／0／0，立即独占覆写并删除 backing，下一步无重开。WAV 76,800 输出帧后回环 3 次、游标 4,800，静态缓存 192,000 B。
 - 定向夹具在隔离副本把 `a7b97d2` 的 v19 场景标记改为当前音频 schema。开发版使用原 Switch，发布布局使用启动场景的二进制归档、GUID 长流和短音频缓存，缺少发布 Switch 时通过同一换场路径加载空场景文档。源文件及原夹具保留。回执位于 `tmp/docs-artifacts/testing-batches/audio-streaming/subtask-6287d5a2/`，包含定向探针和两份报告。
 - 正式候选由 `task_9665605b` 合入后交 `task_2593f37f` 固定 Release 双端和 Windows 发布包复验。集成时同步夹具场景版本，再用同一报告协议对账。本项随音频母任务汇总。
+
+## WAV／OGG 流式音频集成 · task_9665605b
+
+以 `0dbc649` 的 Player 会话为基础，保留 `493ca7c` 对 `cd22abe` 的等价移植、`a2cc083` 的导入和 `7c4baf2` 的归档。合入 CLI `a524fd6`、Editor `0413755` 和夹具／驱动 `a16a120`。MSCENE24 基线上新增 MSCENE25，夹具源保留原字节，实际挂载使用隔离副本迁移。
+
+- `crates/me-asset/src/cooker/audio/` 和 `crates/me-cli/src/audio_assets/` 接通准入、侧车、MECOOK02 和按 GUID 暂存的 Windows 载荷。开发缓存与包内共用头部及 backing 区间。
+- `crates/me-audio/src/{residency,streaming,voice}.rs` 记录实际文件读取区间与故障淡出帧。读取追踪仅在验收入口启用，生产音频继续走有界流槽。数据以读取前的位置记录并与实际字节计数互核。
+- `crates/me-scene/src/{format,hierarchy}.rs` 和 `crates/me-editor/src/{editor_audio_host,headless_audio_ue}.rs` 接通快照、撤销、监听器排序、真实控件及 48 kHz Mock 证据。数值栏提交后可继续使用场景撤销。
+- `crates/me-player/src/audio_report.rs` 和 `scripts/verify-audio-streaming.py` 共用 schema 2 报告合同。Horizon／Pulse 隔离运行，从真实 Kira 数据核对 S0～S5、短 WAV 以及 Stop／换场清理。
+- Editor 的相同目标 Seek 在一次拖拽内只提交一次。Stop 重置游标与循环计数。换场探针同时启动流式 Horizon 与静态 Pulse，独立核对语音、流槽、文件句柄和活动静态 PCM。
+
+| 定向命令 | 退出码 | 判定 |
+| --- | ---: | --- |
+| `cargo test --locked --offline -q -p me-asset cooker::audio::tests -- --test-threads=1` | 0 | 10 通过，含四种 WAV、OGG、侧车往返及非法输入零新增产物。 |
+| `cargo test --locked --offline -q -p me-audio --lib -- --test-threads=1` | 0 | 13 通过，覆盖实际有界读取、8 槽 4 MiB 池、循环、停播清理和设备降级。 |
+| `cargo test --locked --offline -q -p me-scene --lib audio -- --nocapture --test-threads=1` | 0 | 1 个定向用例通过。MSCENE22～24 见证、MSCENE25 往返、同值事务与撤销验证。换场声源／流／句柄 `3/2/2 → 0/0/0`。 |
+| `cargo check --locked --offline -q -p me-cli --message-format=short` 与 `cargo test --locked --offline -q -p me-cli --test audio_cook -- --test-threads=1` | 0 / 0 | CLI 联编与 3 个 Cook、Windows 暂存及非法输入用例通过。 |
+| `cargo check --locked --offline -q -p me-player --message-format=short` | 0 | Player 播控与报告入口联编通过。 |
+| `python -B scripts/verify-audio-streaming.py --fixture-only` 与 `--self-test` | 0 / 0 | 四对资产完整，固定样本覆盖 AUD-01～12 和 24 个拒绝分支。 |
+| `cargo run --locked --offline -q -p me-editor --bin me-editor -- --nographics --verify-audio-streaming-editor "$e/editor-verified"` | 0 | 离屏控件 AUD-01～12，12 通过、0 失败。 |
+| `cargo run --locked --offline -q -p me-player --bin me-player -- --nographics --project "$e/player-projects/$profile" --scene assets/audio-streaming-mvp/scenes/Main.mscene.ron --width 320 --height 180 --audio-report "$e/player-$profile.json"` | 0 / 0 | 在两个隔离工程分别设置 `ME_AUDIO_UE_PROFILE=Horizon` 与 `Pulse`，报告均通过。 |
+| `python -B "$e/compare-debug.py" editor-verified` | 0 | 严格判据 24 通过、0 失败，含双端 WAV／OGG Kira PCM RMS 对账。 |
+| `python -B scripts/check-arch.py`；`npm run check:asset-meta`；`git diff --cached --check` | 0 / 0 / 0 | 架构门禁通过，17 条既有软告警。暂存资产检查和差异检查通过。 |
+
+`$e` 是 `tmp/docs-artifacts/testing-batches/audio-streaming/task_9665605b`。双端 Horizon 在 S0／S1 累计读取 78,145／111,819 B，S2 维持 111,819 B，Step 至 480,800 帧，S4 回绕一次至 144,000 帧，S5 语音、流槽和文件句柄同栈归零。Editor 切场景时语音／流槽／文件句柄由 2／1／1 归零，活动静态 PCM 由 192,000 B 归零，原 backing 当栈可覆写和删除。[回执与指纹](../tmp/docs-artifacts/testing-batches/audio-streaming/task_9665605b/receipt.json)
+
+候选交 `task_2593f37f` 固定 Release Editor／Player／CLI，再运行 `crew-build -- python -B scripts/verify-audio-streaming.py --candidate <完整提交> --bin-dir <固定程序目录> --legacy-bin-dir <v02～v24 原始档案目录>`。该批次需验证三程序构建身份、正式 Windows 发布包与 AUD-11 全量旧二进制矩阵。本轮 Editor 已跑旧 RON v2～24、旧二进制 v8 和当前 MSCENE25 往返，场景单测另覆盖 MSCENE22～24。原生控件走查及物理设备听测、热拔插分别交 `task_b5dee2bf` 和 `task_5f9e0128`。

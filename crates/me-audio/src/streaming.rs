@@ -183,11 +183,12 @@ pub(crate) struct StreamPool {
     rings: [Option<Arc<Ring>>; STREAM_VOICE_LIMIT],
     slots: Arc<Mutex<[Option<Slot>; STREAM_VOICE_LIMIT]>>,
     worker: Option<Worker>,
+    pub(crate) read_trace: Option<crate::residency::StreamReadTrace>,
 }
 
 impl Default for StreamPool {
     fn default() -> Self {
-        Self { rings: Default::default(), slots: Default::default(), worker: None }
+        Self { rings: Default::default(), slots: Default::default(), worker: None, read_trace: None }
     }
 }
 
@@ -196,7 +197,7 @@ impl StreamPool {
         let Clip::File(file, bytes) = clip else { unreachable!() };
         let index = self.slots.lock().unwrap().iter().position(Option::is_none).ok_or(AudioError::VoiceLimitExceeded { pool: "streaming", active: STREAM_VOICE_LIMIT, limit: STREAM_VOICE_LIMIT })?;
         let bytes_read = Arc::new(AtomicU64::new(0));
-        let decoder = Decoder::open(file, bytes.clone(), reads, files, bytes_read.clone())?;
+        let decoder = Decoder::open(file, bytes.clone(), reads, files, bytes_read.clone(), self.read_trace.clone())?;
         self.insert(index, file, decoder, shared, cursor, region, bytes_read)
     }
 

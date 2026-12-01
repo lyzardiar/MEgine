@@ -208,7 +208,10 @@ fn listener(
     if !conflicts.is_empty() {
         let mut key: Vec<_> = candidates.iter().map(|(entity, _, _)| entity.to_bits()).collect();
         key.sort_unstable();
-        if audio.warned_listeners.insert(key) { tracing::warn!(?active, ?conflicts, "multiple active AudioListeners"); }
+        if audio.warned_listeners.insert(key) {
+            audio.totals.listener_conflict_warnings += 1;
+            tracing::warn!(?active, ?conflicts, "multiple active AudioListeners");
+        }
     }
     audio.listener = ListenerTelemetry { active: Some(active), position, right, conflicts };
 }

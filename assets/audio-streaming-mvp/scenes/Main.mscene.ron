@@ -1,0 +1,46 @@
+(
+    schema_version: 19, name: "Main", entities: [
+        (
+            stable_id: 1, name: "MainCamera", tag: "", parent_id: None, sibling_index: 0, active: true,
+            translation: (0.0, 0.0, 10.0), rotation: (0.0, 0.0, 0.0, 1.0), scale: (1.0, 1.0, 1.0),
+            camera: Some((projection: Orthographic, orthographic_size: 5.625, clear_flags: SolidColor,
+                fov_y_degrees: 60.0, near: 0.1, far: 100.0, clear_color: (0.0, 0.0, 0.0, 1.0), active: true)),
+            audio_listener: Some(()),
+        ),
+        (
+            stable_id: 2, name: "Horizon", tag: "", parent_id: None, sibling_index: 1, active: true,
+            translation: (-2.0, 0.0, 0.0), rotation: (0.0, 0.0, 0.0, 1.0), scale: (1.0, 1.0, 1.0),
+            audio_source: Some((
+                clip: Asset(guid: ((164, 103, 90, 134, 125, 62, 80, 211, 147, 125, 96, 21, 49, 1, 0, 2)),
+                    path: "assets/audio-streaming-mvp/audio/bgm_horizon_stream.ogg"),
+                bus: Music, volume: 1.0, pitch: 1.0, looping: true, loop_region: None,
+                priority: 128, play_on_awake: true, spatial: false, min_distance: 1.0, max_distance: 40.0,
+            )),
+        ),
+        (
+            stable_id: 3, name: "Pulse", tag: "", parent_id: None, sibling_index: 2, active: true,
+            translation: (2.0, 0.0, 0.0), rotation: (0.0, 0.0, 0.0, 1.0), scale: (1.0, 1.0, 1.0),
+            audio_source: Some((
+                clip: Asset(guid: ((164, 103, 90, 134, 125, 62, 80, 211, 147, 125, 96, 21, 49, 1, 0, 1)),
+                    path: "assets/audio-streaming-mvp/audio/sfx_pulse_loop.wav"),
+                bus: Sfx, volume: 1.0, pitch: 1.0, looping: true, loop_region: None,
+                priority: 128, play_on_awake: false, spatial: false, min_distance: 1.0, max_distance: 40.0,
+            )),
+        ),
+        (
+            stable_id: 4, name: "SecondaryListener", tag: "", parent_id: None, sibling_index: 3, active: true,
+            translation: (0.0, 0.0, 0.0), rotation: (0.0, 0.0, 0.0, 1.0), scale: (1.0, 1.0, 1.0),
+            audio_listener: Some(()),
+        ),
+        (
+            stable_id: 5, name: "MissingClip", tag: "", parent_id: None, sibling_index: 4, active: true,
+            translation: (0.0, 1.0, 0.0), rotation: (0.0, 0.0, 0.0, 1.0), scale: (1.0, 1.0, 1.0),
+            audio_source: Some((
+                clip: Asset(guid: ((164, 103, 90, 134, 125, 62, 80, 211, 147, 125, 96, 21, 49, 1, 0, 255)),
+                    path: "assets/audio-streaming-mvp/audio/missing.ogg"),
+                bus: Ui, volume: 1.0, pitch: 1.0, looping: false, loop_region: None,
+                priority: 128, play_on_awake: false, spatial: false, min_distance: 1.0, max_distance: 40.0,
+            )),
+        ),
+    ],
+)

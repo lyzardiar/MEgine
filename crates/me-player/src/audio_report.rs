@@ -26,10 +26,16 @@ pub(crate) fn run(app: &mut App, project: &Path, scene: Option<&Path>, script: O
     let parent = output.parent().filter(|p| !p.as_os_str().is_empty()).unwrap_or(Path::new("."));
     let stage = StagingDir::new(parent).map_err(|err| err.to_string())?;
     let stage_path = stage.path().canonicalize().map_err(|err| err.to_string())?;
-    let mut report = json!({"schema": 1, "scene": scene.name, "checkpoints": {}});
+    let profile = std::env::var("ME_AUDIO_UE_PROFILE").unwrap_or_else(|_|
+        if scene.entities.iter().any(|record| record.name == HORIZON && record.audio_source.is_some()) { HORIZON.into() } else { PULSE.into() });
+    require(matches!(profile.as_str(), HORIZON | PULSE), "audio report profile must be Horizon or Pulse")?;
+    let run_kind = std::env::var("ME_AUDIO_UE_RUN_KIND").unwrap_or_else(|_|
+        if project.join("Library/AudioStreams").is_dir() { "windows-package".into() } else { "project".into() });
+    require(matches!(run_kind.as_str(), "project" | "windows-package"), "invalid audio report run kind")?;
+    let mut report = json!({"schema": 2, "host": "player", "profile": profile, "run_kind": run_kind, "scene": scene.name, "checkpoints": {}});
     let result = {
-        let mut run = Probe { app, project, path: &path, scene: &scene, script, stage: &stage_path, size, report: &mut report, peak: 0 };
-        run.execute()
+        let mut run = Probe { app, project, path: &path, scene: &scene, script, stage: &stage_path, size, report: &mut report, peak: 0, fixed_steps: 0 };
+        run.execute(&profile)
     };
     // Release on every outcome before the staging directory drops.
     end_player_session(app);
@@ -49,6 +55,7 @@ struct Probe<'a> {
     size: [u32; 2],
     report: &'a mut Value,
     peak: usize,
+    fixed_steps: u32,
 }
 
 struct Started {
@@ -79,7 +86,7 @@ impl Probe<'_> {
             let mount = engine(&self.app.world).stats();
             require(mount.file_bytes_read == no_play.file_bytes_read && mount.active_streams == 0 && mount.cached_bytes == 0,
                 "Horizon mount read payload or started the stream before scene synchronization")?;
-            self.report["stream_mount_payload_read_bytes"] = json!(mount.file_bytes_read - no_play.file_bytes_read);
+            self.report["mount_payload_read_bytes"] = json!(mount.file_bytes_read - no_play.file_bytes_read);
         }
         let entity = self.app.world.query::<(Entity, &SceneName)>().iter(&self.app.world)
             .find_map(|(entity, value)| (value.0 == name).then_some(entity)).ok_or_else(|| format!("restored scene has no {name}"))?;
@@ -88,6 +95,7 @@ impl Probe<'_> {
         let audio = engine_mut(&mut self.app.world);
         audio.set_mock_capture_capacity(BLOCK);
         self.peak = audio.stream_pool_reserved_bytes();
+        self.fixed_steps = 0;
         Ok(Started { entity, file_root: root, source })
     }
 
@@ -95,6 +103,7 @@ impl Probe<'_> {
         let mut pcm = Pcm::default();
         for _ in 0..count {
             self.app.tick_fixed_once();
+            self.fixed_steps += 1;
             self.peak = self.peak.max(engine(&self.app.world).stream_pool_reserved_bytes());
             pcm.drain(self.app, source_frame, period)?;
         }
@@ -102,7 +111,7 @@ impl Probe<'_> {
     }
 
     fn point(&mut self, name: &str, entity: Entity, pcm: Pcm) -> Result<Point, String> {
-        let point = Point::sample(self.app, entity, self.peak, pcm)?;
+        let point = Point::sample(self.app, entity, self.peak, self.fixed_steps, pcm)?;
         self.report["checkpoints"][name] = json!(&point);
         Ok(point)
     }
@@ -125,16 +134,23 @@ impl Probe<'_> {
         overwrite_remove(&started.file_root, backing)?;
         if let Some(source) = &started.source { overwrite_remove(&started.file_root, source)?; }
         self.report["checkpoints"][name]["overwrite_remove_same_stack"] = json!(true);
-        self.report["checkpoints"][name]["source_copy_released"] = json!(started.source.is_some());
+        self.report["checkpoints"][name]["backing_overwrite_remove_same_stack"] = json!(true);
+        self.report["checkpoints"][name]["source_overwrite_remove_same_stack"] = json!(started.source.as_ref().map(|_| true));
         // The next update must not reopen the old file or advance a retired decoder.
         self.app.tick_fixed_once();
-        released(engine(&self.app.world).stats(), before)
+        let after = engine(&self.app.world).stats();
+        self.report["checkpoints"][name]["post_stop_open_stream_files"] = json!(after.open_stream_files);
+        self.report["checkpoints"][name]["post_stop_read_bytes"] = json!(after.file_bytes_read);
+        released(after, before)
     }
 
-    fn execute(&mut self) -> Result<(), String> {
+    fn execute(&mut self, profile: &str) -> Result<(), String> {
         require(engine(&self.app.world).device_status() == AudioDeviceStatus::Headless, "audio report did not start the headless Mock backend")?;
         self.report["backend"] = json!("MockBackend");
         self.report["sample_rate"] = json!(MOCK_SAMPLE_RATE);
+
+        engine_mut(&mut self.app.world).enable_stream_read_trace();
+        if profile == PULSE { return self.wav(); }
 
         let main = self.start("horizon", HORIZON)?;
         let entity = main.entity;
@@ -153,8 +169,15 @@ impl Probe<'_> {
         require(initial.read_bytes < playing.read_bytes && playing.read_bytes < backing.payload_bytes, "Horizon read was not bounded and incremental")?;
         require(playing.rms.iter().all(|v| *v > 0.10) && (playing.rms[0] - playing.rms[1]).abs() > 0.0001, "Horizon stereo RMS")?;
         engine_mut(&mut self.app.world).pause_session();
-        let pcm = self.ticks(300, 480_000, None)?;
+        let mut pcm = Pcm::default();
+        let mut pause_ticks = 0;
+        for _ in 0..300 {
+            self.app.tick_edit_only();
+            pcm.drain(self.app, 480_000, None)?;
+            pause_ticks += 1;
+        }
         let paused = self.stream_point("S2", entity, pcm, ("Paused", 480_000, 0, 0))?;
+        self.report["checkpoints"]["S2"]["pause_probe_ticks"] = json!(pause_ticks);
         require(paused.read_bytes == playing.read_bytes && paused.file_bytes_read == playing.file_bytes_read, "Horizon read while paused")?;
 
         engine_mut(&mut self.app.world).begin_session_step();
@@ -179,7 +202,7 @@ impl Probe<'_> {
         require(next.voice_id != initial.voice_id, "replay reused a retired voice")?;
         let _ = self.ticks(600, 0, None)?;
         engine_mut(&mut self.app.world).pause_session();
-        let _ = self.ticks(1, 480_000, None)?;
+        self.app.tick_edit_only();
         engine_mut(&mut self.app.world).resume_session();
         let pcm = self.ticks(120, 480_000, None)?;
         self.stream_point("S3NoStep", replay.entity, pcm, ("Playing", 576_000, 0, 96_000))?;
@@ -187,9 +210,13 @@ impl Probe<'_> {
         let path = self.backing(replay.entity)?.backing_file.ok_or("replay backing missing")?;
         let before = engine(&self.app.world).stats().file_bytes_read;
         self.switch()?;
-        self.stopped("Switch", &replay, &path, before)?;
+        self.stopped("Switch", &replay, &path, before)
+    }
 
+    fn wav(&mut self) -> Result<(), String> {
+        self.report["pulse_cached_before_mount"] = json!(engine(&self.app.world).cached_bytes());
         let wav = self.start("pulse", PULSE)?;
+        self.report["game_audio_widgets"] = json!(audio_widget_count(self.app));
         let pcm = self.ticks(96, 0, Some(WAV_FRAMES))?;
         let point = self.point("Wav96", wav.entity, pcm)?;
         point.verify(("Playing", 4_800, 3, 76_800))?;
@@ -197,6 +224,16 @@ impl Probe<'_> {
             && point.source_frames == Some(WAV_FRAMES) && point.source_sample_rate == Some(MOCK_SAMPLE_RATE),
             "Pulse must reside as one static stereo WAV")?;
         require(point.rms.iter().all(|v| *v > 0.05) && point.seam_delta.is_some_and(|delta| delta <= 0.05), "Pulse PCM or loop seam")?;
+        let clip = engine(&self.app.world).entity_static_sound(wav.entity).ok_or("Pulse voice is not Kira static PCM")?;
+        let points = [0, 4800, 6000, 12000, 18000, 23999];
+        require(clip.frames.len() == WAV_FRAMES as usize, "Pulse PCM length")?;
+        let samples: std::collections::BTreeMap<_, _> = points.into_iter().map(|index| {
+            let frame = clip.frames[index];
+            (index, [frame.left, frame.right])
+        }).collect();
+        let peak = clip.frames.iter().map(|frame| frame.left.abs().max(frame.right.abs())).fold(0.0f32, f32::max);
+        self.report["decoded_wav"] = json!({"source": "KiraStaticSoundData", "sample_rate": clip.sample_rate,
+            "frames": clip.frames.len(), "peak": peak, "samples": samples});
         Ok(())
     }
 

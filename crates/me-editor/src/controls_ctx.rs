@@ -143,6 +143,8 @@ pub(crate) fn dispatch_right_click(
     if let Some(i) = name.strip_prefix("ProjItem_").and_then(|s| s.parse::<usize>().ok()) {
         state.focus_panel = FocusPanel::Project;
         if let Some(e) = state.project_items().get(i).cloned() {
+            if state.selected_asset.as_ref() != Some(&e.path) && crate::state::audio::importer::guard(state, crate::state::audio::importer::Deferred::Asset { path: e.path.clone(), directory: e.is_dir, double: false }) { return; }
+            crate::state::audio::importer::inspect(state, app, &e.path);
             crate::control_actions::inspect_asset(state, e.path);
         }
         state.open_menu = OpenMenu::ProjectContext;
@@ -155,6 +157,8 @@ pub(crate) fn dispatch_right_click(
     {
         state.focus_panel = FocusPanel::Project;
         if let Some(e) = state.asset_index.get(i).cloned() {
+            if state.selected_asset.as_ref() != Some(&e.path) && crate::state::audio::importer::guard(state, crate::state::audio::importer::Deferred::Asset { path: e.path.clone(), directory: e.is_dir, double: false }) { return; }
+            crate::state::audio::importer::inspect(state, app, &e.path);
             if e.is_dir {
                 state.open_folder(e.path.clone());
             }
@@ -164,8 +168,8 @@ pub(crate) fn dispatch_right_click(
         return;
     }
     if let Some(bits) = name.strip_prefix("EntityRow_").and_then(|s| s.parse::<u64>().ok()) {
-        state.focus_panel = FocusPanel::Hierarchy;
-        state.select_entity(Some(Entity::from_bits(bits)), app);
+        crate::state::audio::actions::select(state, app, Some(Entity::from_bits(bits)), FocusPanel::Hierarchy);
+        if state.audio.deferred.is_some() { return; }
         state.open_menu = OpenMenu::HierContext;
         return;
     }
@@ -186,13 +190,16 @@ pub(crate) fn dispatch_right_click(
     .as_deref()
     {
         Some("ProjectBody" | "AssetsSection") => {
+            if crate::state::audio::importer::guard(state, crate::state::audio::importer::Deferred::ClearAsset) { return; }
+            crate::state::audio::importer::invalidate_preview(state, app);
+            state.audio.draft = None;
             state.focus_panel = FocusPanel::Project;
             state.selected_asset = None;
             state.open_menu = OpenMenu::ProjectContext;
         }
         Some("HierarchySection") => {
-            state.focus_panel = FocusPanel::Hierarchy;
-            state.select_entity(None, app);
+            crate::state::audio::actions::select(state, app, None, FocusPanel::Hierarchy);
+            if state.audio.deferred.is_some() { return; }
             state.open_menu = OpenMenu::HierContext;
         }
         Some("ConsoleBody") => {

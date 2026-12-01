@@ -50,6 +50,7 @@ pub(crate) enum ActiveDrag {
     Rect(crate::rect_tool::RectDrag),
     Mask(crate::canvas_clip_gizmos::MaskDrag),
     CanvasField(crate::inspector_canvas_control_actions::FieldDrag),
+    AudioAsset { path: std::path::PathBuf, start: [f32; 2], double: bool },
     SpriteAsset { path: std::path::PathBuf, key: Option<me_asset::SpriteKey>, folder: bool, deferred_click: Option<bool>, start: [f32; 2], moved: bool },
     SpriteSlice(Box<crate::sprite_slice_editor::SliceDrag>),
     SpritePreviewPan(sprite_preview::PreviewPan),
@@ -116,6 +117,7 @@ impl EditorInputController {
         self.cursor_px = [x, y];
         if state.script_debug.paused.is_some() { return; }
         if crate::physics_2d::joints_gizmo::motion(state, app, self.cursor_px, self.modifiers.shift_key()) { return; }
+        if crate::state::audio::input::update_drag(state, app, x) { return; }
         if state.canvas_nav.pick.is_some() { state.canvas_nav.cursor = tree.and_then(|tree| crate::canvas_nav_gizmos::scene_point(tree, [x, y])); }
         if self.move_sprite_preview(state) { return; }
         if crate::inspector_panel::script_actions::move_scrub(state, app, x) { return; }
@@ -190,6 +192,11 @@ impl EditorInputController {
             ActiveDrag::Mask(drag) => crate::canvas_clip_gizmos::update(&drag, [x, y], app),
             ActiveDrag::CanvasField(drag) => drag.update(x, self.modifiers.shift_key(), state, app),
             ActiveDrag::Rect(drag) => crate::rect_tool::update(&drag, [x, y], self.modifiers.shift_key(), self.modifiers.control_key(), app),
+            ActiveDrag::AudioAsset { path, start, .. } => {
+                if (x - start[0]).hypot(y - start[1]) >= 5.0 && let Some(tree) = tree {
+                    crate::state::audio::input::hover_drop(tree, [x, y], state, app, &path);
+                } else { state.audio.drop_feedback = None; }
+            }
             ActiveDrag::SpriteAsset { start, moved, path, key, folder, .. } => {
                 let crossed = moved || (x - start[0]).hypot(y - start[1]) >= 5.0;
                 if let Some(ActiveDrag::SpriteAsset { moved, .. }) = &mut self.active_drag { *moved = crossed; }
@@ -323,6 +330,11 @@ impl EditorInputController {
         }
         if (self.canvas_range_drag(state) || state.skin_ui.draft.is_some()) && button != MouseButton::Left { return; }
         if self.sprite_preview_button(state, button, btn_state) { return; }
+        if button == MouseButton::Left {
+            if btn_state.is_pressed() {
+                if crate::state::audio::input::mouse_press(tree, self.cursor_px, state, app) { return; }
+            } else if crate::state::audio::input::finish_drag(state, app, self.cursor_px[0]) { return; }
+        }
         if btn_state.is_pressed() && state.game_input.captured && !crate::game_input::game_view_hit(tree, self.cursor_px) {
             state.release_game_input();
             state.flush_game_pointer(app);
@@ -336,7 +348,7 @@ impl EditorInputController {
         }
         if self.button_scene_handles(state, app, button, btn_state) { return; }
         if button == MouseButton::Left && btn_state == ElementState::Released && crate::inspector_panel::script_actions::finish_scrub(state, app) { return; }
-        let sprite_drag = matches!(self.active_drag, Some(ActiveDrag::SpriteAsset { .. }));
+        let sprite_drag = matches!(self.active_drag, Some(ActiveDrag::SpriteAsset { .. } | ActiveDrag::AudioAsset { .. }));
         if sprite_drag && button != MouseButton::Left { return; }
         if self.active_drag.is_none() && crate::particle_preview::input::pointer(state, app, tree, self.cursor_px, button, btn_state) { return; }
         let editor_release = (sprite_drag || matches!(self.active_drag, Some(ActiveDrag::SpriteSlice(_))) || state.skin_ui.draft.is_some()) && btn_state == ElementState::Released;
@@ -391,7 +403,7 @@ impl EditorInputController {
                     }
                     .filter(|h| EditorState::is_entity_active(app, h.entity));
                     if let Some(h) = hit {
-                        state.select_entity(Some(h.entity), app);
+                        crate::state::audio::actions::select(state, app, Some(h.entity), FocusPanel::Hierarchy);
                         state.scene_ctx_hit = Some((h.entity, h.point));
                     } else {
                         state.scene_ctx_hit = None;
@@ -452,7 +464,7 @@ impl EditorInputController {
                 }
                 Some(ActiveDrag::HierReparent { entity, active: false, preserve_inspector: true, .. }) => {
                     state.focus_panel = FocusPanel::Hierarchy;
-                    state.select_entity(Some(entity), app);
+                    crate::state::audio::actions::select(state, app, Some(entity), FocusPanel::Hierarchy);
                     return;
                 }
                 Some(ActiveDrag::ScrubUv { kind, start_x, initial }) => {
@@ -497,6 +509,7 @@ impl EditorInputController {
                 Some(ActiveDrag::BoneRotate(drag)) => drag.finish(state, true),
                 Some(ActiveDrag::Timeline2d(drag)) => crate::timeline_2d_actions::finish_pointer(drag, state),
                 Some(ActiveDrag::SpriteSlice(drag)) => crate::sprite_slice_editor::finish_drag(state, *drag, self.cursor_px),
+                Some(ActiveDrag::AudioAsset { path, start, double }) => crate::state::audio::input::finish_asset_pointer(tree, self.cursor_px, state, app, path, start, double, renderer),
                 Some(ActiveDrag::SpriteAsset { path, key, folder, deferred_click, start, moved }) => {
                     crate::inspector_particle_2d::flipbook_actions::cancel_drag(state);
                     let [x, y] = self.cursor_px;
@@ -838,7 +851,6 @@ impl EditorInputController {
             "InspLayerPick" => Some(OpenMenu::LayerPick),
             "RbKindPickBtn" => Some(OpenMenu::BodyKindPick),
             "ColShapePickBtn" => Some(OpenMenu::ColliderShapePick),
-            "AudioClipPickBtn" => Some(OpenMenu::AudioClipPick),
             "ProjCreateBtn" => Some(OpenMenu::ProjectCreate),
             "ProjTypeFilterBtn" => Some(OpenMenu::ProjectTypeFilter),
             "ShadingBtn" => Some(OpenMenu::Shading),
@@ -860,8 +872,9 @@ impl EditorInputController {
         }
         if state.open_menu != OpenMenu::SceneContext { state.scene_ctx_point_2d = None; }
         let keep_group_menu = state.open_menu == OpenMenu::Component && name == crate::inspector_canvas_group_actions::ADD;
+        let keep_audio_menu = crate::state::audio::input::is_popup(state.open_menu) && name.starts_with("Audio") || matches!(name.as_str(), "AddComp_AudioSrc" | "AddComp_AudioLst");
         let keep_joint_menu = state.open_menu == OpenMenu::Component && matches!(name.as_str(), "P2Add_FixedJoint2D" | "P2Add_HingeJoint2D");
-        if !keep_group_menu && !keep_joint_menu && !crate::script_debug_ui::keep_menu(state, &name) && !crate::lighting_2d_input::keep_menu(state, &name) { state.close_menus(); }
+        if !keep_group_menu && !keep_joint_menu && !keep_audio_menu && !crate::script_debug_ui::keep_menu(state, &name) && !crate::lighting_2d_input::keep_menu(state, &name) { state.close_menus(); }
         if handle_unity_command(&name, state, app, renderer.as_deref_mut()) {
             crate::sprite_authoring_ui::capture_input(state, &name);
             crate::lighting_2d_input::after_command(state, app, &name, self.cursor_px[0]);
@@ -894,6 +907,10 @@ impl EditorInputController {
             let key = if preserve_atlas && !asset.is_dir && crate::canvas_ops::image_asset(&asset.path) {
                 crate::canvas_preview::asset_meta(&asset.path).map(|meta| me_asset::SpriteKey { guid: meta.guid, slice_id: 0 })
             } else { None };
+            if !asset.is_dir && crate::state::audio::is_audio(&asset.path) {
+                self.active_drag = Some(ActiveDrag::AudioAsset { path: asset.path, start: self.cursor_px, double: dbl });
+                return;
+            }
             let defer = preserve_atlas || crate::inspector_skinned_3d::is_model(&asset.path) || name.starts_with("Proj") && crate::canvas_ops::image_asset(&asset.path) && find_named_rect(tree, crate::inspector_particle_2d::flipbook_actions::DROP).is_some();
             self.active_drag = Some(ActiveDrag::SpriteAsset { path: asset.path, key, folder: asset.is_dir, deferred_click: defer.then_some(dbl), start: self.cursor_px, moved: false });
             if defer { return; }

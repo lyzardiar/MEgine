@@ -8,6 +8,7 @@ use me_ecs::bevy_ecs::system::RunSystemOnce;
 use me_anim::TimelinePlayer;
 use me_app::{App, Time};
 use me_audio::{AudioListener, AudioSource};
+use crate::state::audio::{self, Lifecycle};
 use me_base::Vec3;
 use me_ecs::{Entity, LocalTransform, ParentEntity};
 use me_physics::{BodyKind, Collider3D, ColliderShape3D, PhysicsSettings2D, PhysicsWorld3D, RigidBody3D, reset_physics_2d, sync_bodies_and_colliders_2d};
@@ -27,6 +28,8 @@ impl EditorState {
     }
 
     pub fn reset_default_scene(&mut self, app: &mut App) {
+        if audio::importer::guard(self, audio::importer::Deferred::Command("ResetDefaultSceneBtn".into())) { return; }
+        self.close_scene_audio(app);
         if self.is_playing {
             self.exit_play_mode(app);
         }
@@ -59,7 +62,10 @@ impl EditorState {
     }
 
     pub(crate) fn enter_play_mode_with(&mut self, app: &mut App, start_scripts: impl FnOnce(&mut Self, &mut App, me_script::ScriptSessionOptions) -> Result<(), me_script::ScriptSessionStartError>) -> f64 {
-        if self.is_playing { return 0.0; }
+        if self.is_playing || audio::importer::guard(self, audio::importer::Deferred::Play) { return 0.0; }
+        audio::input::cancel_drag(self, app);
+        audio::input::finish_number(self, app, false);
+        audio::importer::invalidate_preview(self, app);
         crate::controls::scene_2d_gizmo_input::cancel_camera(self, app);
         crate::physics_2d::joints_gizmo::finish(self, app, false);
         crate::inspector_canvas_control_actions::cancel_range_previews(self, app);
@@ -123,15 +129,24 @@ impl EditorState {
         for mut tl in app.world.query::<&mut TimelinePlayer>().iter_mut(&mut app.world) { tl.playing = true; }
         crate::timeline_2d_actions::begin_play(self, app);
         app.world.run_system_once(me_ecs::propagate_transforms_system).expect("propagate the initial Play hierarchy");
+        audio::lifecycle(app, Lifecycle::GameMute(self.game_mute_audio));
+        for error in audio::production::prepare_play(app, &self.project_root) { self.log("WARN", error); }
+        audio::lifecycle(app, Lifecycle::EnterPlay);
         if let Err(error) = me_vfx::initialize_particle_simulation_2d(&mut app.world) { self.log("ERR", error.to_string()); }
         me_scene::camera_follow_2d::begin_play_camera_follow_2d(&mut app.world);
         app.tick_edit_only();
         self.play_step_count = 0;
         self.play_clock = None;
         crate::script_ui::consume_diagnostics(self, app);
+        audio::production::report_listener_warning(self, app);
         let ms = t0.elapsed().as_secs_f64() * 1000.0;
         self.log("INFO", format!("Entered Play Mode (snapshot {ms:.2} ms)"));
         ms
+    }
+
+    pub(crate) fn toggle_audio_pause(&mut self, app: &mut App) {
+        self.toggle_pause();
+        if self.is_playing { audio::lifecycle(app, Lifecycle::Pause(self.is_paused)); }
     }
 
     pub fn toggle_pause(&mut self) {
@@ -152,13 +167,16 @@ impl EditorState {
     pub(crate) fn step_play_frame_with(&mut self, app: &mut App, tick: impl FnOnce(&mut Self, &mut App)) {
         if !self.is_playing {
             self.enter_play_mode(app);
+            if !self.is_playing { return; }
         }
         self.frame_debug_pause_override();
         self.is_paused = true;
         self.play_clock = None;
         let step_dt = app.world.resource::<Time>().fixed_dt;
         self.flush_game_step(app, step_dt);
+        audio::lifecycle(app, Lifecycle::BeforeStep);
         tick(self, app);
+        audio::lifecycle(app, Lifecycle::AfterStep);
         if self.script_debug.action == Some(crate::script_debug_ui::DebugAction::Stop) { return; }
         crate::script_ui::consume_diagnostics(self, app);
         self.play_step_count += 1;
@@ -174,6 +192,10 @@ impl EditorState {
         let t0 = std::time::Instant::now();
         self.release_game_input();
         self.close_frame_debugger(Some("Play mode changed"));
+        audio::input::cancel_drag(self, app);
+        self.audio.number = None;
+        audio::importer::invalidate_preview(self, app);
+        audio::lifecycle(app, Lifecycle::ExitPlay);
         me_script::end_play_session(&mut app.world);
         self.flush_game_pointer(app);
         app.world.resource_scope(|world, mut canvas: me_ecs::Mut<me_ui_bridge::CanvasRuntime>| canvas.focus_lost(world));
@@ -256,6 +278,8 @@ impl EditorState {
     pub fn undo(&mut self, app: &mut App) -> Option<String> {
         if crate::physics_2d::joints_gizmo::finish(self, app, false) { return None; }
         if crate::inspector_canvas_control_actions::cancel_range_previews(self, app) { return None; }
+        audio::input::cancel_drag(self, app);
+        audio::importer::invalidate_preview(self, app);
         if self.tile_brush.cancel("Undo") { return None; }
         self.tile_brush.clear_feedback();
         let mut log = app.world.remove_resource::<TransactionLog>()?;
@@ -279,6 +303,8 @@ impl EditorState {
     pub fn redo(&mut self, app: &mut App) -> Option<String> {
         if crate::physics_2d::joints_gizmo::finish(self, app, false) { return None; }
         if crate::inspector_canvas_control_actions::cancel_range_previews(self, app) { return None; }
+        audio::input::cancel_drag(self, app);
+        audio::importer::invalidate_preview(self, app);
         self.tile_brush.clear_feedback();
         let mut log = app.world.remove_resource::<TransactionLog>()?;
         let res = log.redo(&mut app.world).ok();
@@ -303,6 +329,15 @@ impl EditorState {
         } else {
             [offset_x, if kind == "physics_box" { 3.0 } else { 1.0 }, 0.0]
         };
+        if matches!(kind, "audio_source" | "audio_listener") {
+            if self.is_playing { return; }
+            if audio::host(app).is_some() {
+                let source = (kind == "audio_source").then(audio::Source::default);
+                let name = if source.is_some() { "Audio Source" } else { "Audio Listener" };
+                audio::actions::create(self, app, name.into(), parent, source, translation);
+                return;
+            }
+        }
         let (name, mesh, point_light) = match kind {
             "empty" | "child" => (format!("GameObject_{count}"), None, None),
             "sphere" => (format!("Sphere_{count}"), Some((1, [0.92, 0.45, 0.24, 1.0], 0.5, 0.25, 0)), None),
@@ -554,7 +589,7 @@ impl EditorState {
         let _ = self.commit_tx(app, batch);
     }
 
-    pub fn step_hierarchy_selection(&mut self, delta: i32, app: &App) {
+    pub fn step_hierarchy_selection(&mut self, delta: i32, app: &mut App) {
         let order = self.visible_hier_order.borrow().clone();
         if order.is_empty() {
             return;
@@ -563,7 +598,7 @@ impl EditorState {
             Some(idx) => order[(idx as i32 + delta).clamp(0, order.len() as i32 - 1) as usize],
             None => order[0],
         };
-        self.select_entity(Some(next), app);
+        audio::actions::select(self, app, Some(next), crate::state::FocusPanel::Hierarchy);
     }
 
     pub fn duplicate_selected(&mut self, app: &mut App) {
@@ -605,6 +640,7 @@ impl EditorState {
     }
 
     pub fn delete_selected(&mut self, app: &mut App) {
+        audio::importer::invalidate_preview(self, app);
         let Some(e) = self.selected else { return };
         if self.is_playing && crate::physics_2d::has_physics(&app.world, e) { return; }
         let batch = TransactionBatch {
@@ -647,6 +683,10 @@ impl EditorState {
             self.log("WARN", "Select a GameObject first before adding a Component");
             return;
         };
+        if matches!(kind, "audio_source" | "audio_listener") && audio::host(app).is_some() {
+            audio::actions::add(self, app, e, kind == "audio_listener");
+            return;
+        }
         let mut em = app.world.entity_mut(e);
         let label = match kind {
             "mesh" => { em.insert(MeshRenderer::default()); "MeshFilter + MeshRenderer" }
@@ -747,6 +787,7 @@ impl EditorState {
 
     pub fn load_suntemple_into_viewport(&mut self, app: &mut App, renderer: Option<&mut SceneRenderer>) {
         let Some(r) = renderer else { return };
+        self.close_scene_audio(app);
         match asset_import::load_suntemple_scene(&self.project_root, app, r) {
             Ok(loaded) => self.apply_loaded_orca_scene(app, loaded),
             Err(err) => self.log("WARN", err),
@@ -755,6 +796,7 @@ impl EditorState {
 
     pub fn load_suntemple_exterior_into_viewport(&mut self, app: &mut App, renderer: Option<&mut SceneRenderer>) {
         let Some(r) = renderer else { return };
+        self.close_scene_audio(app);
         match asset_import::load_suntemple_exterior_scene(&self.project_root, app, r) {
             Ok(loaded) => self.apply_loaded_orca_scene(app, loaded),
             Err(err) => self.log("WARN", err),
@@ -763,6 +805,7 @@ impl EditorState {
 
     pub fn load_bistro_day_into_viewport(&mut self, app: &mut App, renderer: Option<&mut SceneRenderer>) {
         let Some(r) = renderer else { return };
+        self.close_scene_audio(app);
         match asset_import::load_bistro_day_scene(&self.project_root, app, r) {
             Ok(loaded) => self.apply_loaded_orca_scene(app, loaded),
             Err(err) => self.log("WARN", err),
@@ -771,6 +814,7 @@ impl EditorState {
 
     pub fn load_bistro_night_into_viewport(&mut self, app: &mut App, renderer: Option<&mut SceneRenderer>) {
         let Some(r) = renderer else { return };
+        self.close_scene_audio(app);
         match asset_import::load_bistro_night_scene(&self.project_root, app, r) {
             Ok(loaded) => self.apply_loaded_orca_scene(app, loaded),
             Err(err) => self.log("WARN", err),
@@ -794,6 +838,7 @@ impl EditorState {
         app: &mut App,
         renderer: Option<&mut SceneRenderer>,
     ) -> Result<(), String> {
+        if audio::importer::guard(self, audio::importer::Deferred::Scene(scene_path.to_owned())) { return Ok(()); }
         if crate::scene_document::is_scene_document(scene_path) {
             self.open_scene_document(scene_path, app)?;
             if self.sync_skinning_3d(app, renderer) { app.tick_edit_only(); }
@@ -804,6 +849,7 @@ impl EditorState {
             self.exit_play_mode(app);
         }
         let scene_path = self.absolute_scene_path(scene_path);
+        self.close_scene_audio(app);
         let loaded = asset_import::load_mscene_file(&self.project_root, &scene_path, app, r)?;
         self.apply_loaded_orca_scene(app, loaded);
         Ok(())

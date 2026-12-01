@@ -9,6 +9,7 @@ pub(crate) struct Shared {
     pub loops: AtomicU64,
     pub underruns: AtomicU64,
     pub corrupted: AtomicBool,
+    pub fault_fade_frames: AtomicU32,
     pub eof: AtomicBool,
     pub finished: AtomicBool,
     pub last: AtomicU64,
@@ -24,7 +25,7 @@ impl Shared {
             state: AtomicU8::new(state as u8), position: AtomicU64::new(position.to_bits()),
             loops: AtomicU64::new(0), underruns: AtomicU64::new(0),
             corrupted: AtomicBool::new(false), eof: AtomicBool::new(false), finished: AtomicBool::new(false), last: AtomicU64::new(0),
-            stop_fade: AtomicBool::new(false), gain: AtomicU32::new(gain.to_bits()), pan: AtomicU32::new(pan.to_bits()), pitch: AtomicU64::new(pitch.to_bits()),
+            fault_fade_frames: AtomicU32::new(0), stop_fade: AtomicBool::new(false), gain: AtomicU32::new(gain.to_bits()), pan: AtomicU32::new(pan.to_bits()), pitch: AtomicU64::new(pitch.to_bits()),
         }
     }
 
@@ -124,6 +125,7 @@ impl RenderSound {
         if self.failed || state != PlaybackState::Playing {
             if self.fade_left != 0 {
                 self.fade_left -= 1;
+                if self.failed { self.source.shared.fault_fade_frames.fetch_add(1, Relaxed); }
                 return self.last * (self.fade_left as f32 / self.fade_total as f32);
             }
             if self.failed || state == PlaybackState::Stopped { self.source.shared.finished.store(true, Release); }

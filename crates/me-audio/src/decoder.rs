@@ -1,5 +1,5 @@
 //! Decodes only the currently requested source-frame window.
-use crate::{AudioError, residency::{AudioFileClip, SharedBytesCursor, pcm_frame}, streaming::STREAM_CHUNK_FRAMES};
+use crate::{AudioError, residency::{AudioFileClip, SharedBytesCursor, StreamReadTrace, pcm_frame}, streaming::STREAM_CHUNK_FRAMES};
 use kira::{Frame, sound::static_sound::{StaticSoundData, StaticSoundSettings}};
 use me_asset::{AudioClipHeader, AudioLoadType, AudioPayloadEncoding, AudioPayloadCompression};
 use std::io::{Cursor, Read, SeekFrom};
@@ -21,12 +21,12 @@ pub(crate) enum Decoder {
 }
 
 impl Decoder {
-    pub fn open(file: &AudioFileClip, bytes: Option<Arc<[u8]>>, reads: Arc<AtomicU64>, files: Arc<AtomicU64>, voice_reads: Arc<AtomicU64>) -> Result<Self, AudioError> {
+    pub fn open(file: &AudioFileClip, bytes: Option<Arc<[u8]>>, reads: Arc<AtomicU64>, files: Arc<AtomicU64>, voice_reads: Arc<AtomicU64>, trace: Option<StreamReadTrace>) -> Result<Self, AudioError> {
         let header = &file.header;
         let input: Box<dyn MediaSource> = if let Some(bytes) = bytes {
             Box::new(SharedBytesCursor(Cursor::new(bytes)))
         } else {
-            Box::new(file.open(reads, files, header.encoding != AudioPayloadEncoding::OggVorbis, Some(voice_reads))?)
+            Box::new(file.open(reads, files, header.encoding != AudioPayloadEncoding::OggVorbis, Some(voice_reads), trace)?)
         };
         let error = |reason: String| AudioError::StreamOpenFailed { clip_id: header.guid.to_string(), reason };
         if header.payload_compression != AudioPayloadCompression::None { return Err(error("unexpected streaming payload compression".into())); }
@@ -65,7 +65,7 @@ impl Decoder {
 
     pub fn load_static(file: &AudioFileClip, reads: Arc<AtomicU64>, files: Arc<AtomicU64>) -> Result<StaticSoundData, AudioError> {
         let header = &file.header;
-        let mut input = file.open(reads, files, false, None)?;
+        let mut input = file.open(reads, files, false, None, None)?;
         let error = |reason| AudioError::StreamDecodeFailed { clip_id: header.guid.to_string(), frame_offset: 0, reason };
         if header.encoding != AudioPayloadEncoding::PcmF32Le { return Err(error("static audio must contain float PCM".into())); }
         let channels = usize::from(header.effective_channels);

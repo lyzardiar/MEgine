@@ -38,6 +38,7 @@ pub struct AudioStats {
     pub rejected_voice_count: u64,
     pub evicted_voice_count: u64,
     pub stream_failure_count: u64,
+    pub listener_conflict_warnings: u64,
     pub device_fallback_count: u64,
     pub device_retry_count: u64,
     pub mock_frames: u64,
@@ -210,6 +211,7 @@ impl AudioEngine {
     fn stop(&mut self, id: VoiceId, fade: bool) {
         if let Some((voice, mut telemetry)) = self.remove_voice(id, fade, false) {
             telemetry.cursor = 0;
+            telemetry.loop_count = 0;
             self.keep_receipt(voice.owner, telemetry);
         }
     }
@@ -305,6 +307,22 @@ impl AudioEngine {
         }
     }
 
+    pub fn active_stream(&self) -> Option<crate::StreamTelemetry> {
+        self.voices.iter().filter(|(_, voice)| voice.stream.is_some()).min_by_key(|(id, _)| *id)
+            .and_then(|(&id, voice)| voice.telemetry(id).stream)
+    }
+
+    pub fn last_stream_failure(&self) -> Option<&VoiceTelemetry> {
+        self.recent.iter().rev().map(|(record, _)| record).find(|record| record.error.is_some())
+    }
+
+    pub fn entity_static_sound(&self, entity: Entity) -> Option<&StaticSoundData> {
+        match self.voices.get(&self.entity_voice(entity)?)?.resident_clip() {
+            Clip::Static(data) => Some(data),
+            _ => None,
+        }
+    }
+
     pub fn voice_telemetry(&self, id: VoiceId) -> Option<VoiceTelemetry> {
         self.voices.get(&id).map(|voice| voice.telemetry(id))
             .or_else(|| self.recent.iter().rev().find(|(voice, _)| voice.id == id).map(|(voice, _)| voice.clone()))
@@ -368,6 +386,7 @@ impl Voice {
             buffered_frames: self.stream.as_ref().map_or(0, StreamLease::buffered_frames),
             stream_reserved_bytes: self.stream.as_ref().map_or(0, StreamLease::reserved_bytes),
             paused_by_editor_session: self.paused_by_editor_session,
+            fault_fade_frames: self.shared.fault_fade_frames.load(Relaxed),
             error: self.stream.as_ref().and_then(StreamLease::error),
             stream: match (&self.clip, &self.stream) {
                 (Clip::File(file, bytes), Some(stream)) => Some(crate::StreamTelemetry {

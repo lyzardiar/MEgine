@@ -10,7 +10,6 @@ use crate::state::{EditorState, OpenMenu};
 use crate::theme_ext::pk;
 use me_anim::{AnimatorController, TimelinePlayer};
 use me_app::App;
-use me_audio::{AudioListener, AudioSource};
 use me_ecs::Entity;
 use me_physics::{BodyKind, Collider3D, ColliderShape3D, RigidBody3D};
 use me_ui::icons::lucide as ic;
@@ -80,47 +79,6 @@ pub fn build_extended_components(tree: &mut UiTree, app: &App, state: &EditorSta
             checkbox_row(tree, sec, "ColTriggerToggle", "Is Trigger", col.is_sensor);
             tree.add_child(content, sec);
         }
-    }
-
-    if let Some(src) = app.world.get::<AudioSource>(e) {
-        let open = !state.fold_audio;
-        component_header(
-            tree,
-            state,
-            content,
-            "Fold_Audio",
-            Some((ic::MUSIC, pk::IC_AUDIO)),
-            "Audio Source",
-            open,
-            Some(("CompMenu_AudioSrc", ic::MORE_VERTICAL)),
-        );
-        if open {
-            let sec = section_body(tree, "InspAudioBody");
-            let clip_lbl = if src.clip_id.is_empty() { "(None)" } else { src.clip_id.as_str() };
-            let r = prop_row(tree, sec, "AudioClipRow", "Audio Clip");
-            let f = picker_field(tree, state, "AudioClipPickBtn", Some((ic::MUSIC, pk::IC_AUDIO)), clip_lbl, state.open_menu == OpenMenu::AudioClipPick);
-            tree.add_child(r, f);
-            slider_row(tree, sec, "Slider_AudioVol", "Volume", src.volume, 0.0, 1.0);
-            slider_row(tree, sec, "Slider_AudioPitch", "Pitch", src.pitch as f32, 0.25, 3.0);
-            checkbox_row(tree, sec, "AudioSpatialToggle", "3D Spatial", src.spatial);
-            let play_r = prop_row(tree, sec, "AudioTestRow", "Preview");
-            let pb = kit::text_btn(tree, state, "AudioPlayTestBtn", Some(ic::PLAY), "Play Clip", false, 24.0, true, false, pk::HI);
-            tree.add_child(play_r, pb);
-            tree.add_child(content, sec);
-        }
-    }
-
-    if app.world.get::<AudioListener>(e).is_some() {
-        component_header(
-            tree,
-            state,
-            content,
-            "Fold_AudioLst",
-            Some((ic::BELL, pk::IC_AUDIO)),
-            "Audio Listener",
-            false,
-            Some(("CompMenu_AudioLst", ic::MORE_VERTICAL)),
-        );
     }
 
     if let Some(tl) = app.world.get::<TimelinePlayer>(e) {

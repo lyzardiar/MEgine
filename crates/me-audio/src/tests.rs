@@ -142,7 +142,8 @@ fn streamed_pcm_uses_bounded_file_region_and_loops_on_consumption() {
     render(&mut engine, 100);
     assert_eq!(voice(&engine, id).cursor, 350);
     engine.stop_voice(id);
-    assert_eq!(voice(&engine, id).cursor, 0);
+    let stopped = voice(&engine, id);
+    assert_eq!((stopped.state, stopped.cursor, stopped.loop_count), (PlaybackState::Stopped, 0, 0));
     assert_eq!((engine.active_stream_count(), engine.stats().open_stream_files, engine.cached_bytes()), (0, 0, 0));
     let next = engine.play_ref(&clip, VoiceParams { loop_region: Some([100, 0]), ..params }).unwrap();
     assert_ne!(next, id);
