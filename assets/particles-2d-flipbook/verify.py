@@ -41,6 +41,18 @@ def sha(path):
         return hashlib.file_digest(source, "sha256").hexdigest()
 
 
+def filesystem_path(path):
+    if os.name != "nt":
+        return path
+    # Atlas generation directories can put page files beyond Win32 MAX_PATH.
+    absolute = str(path.absolute())
+    if absolute.startswith("\\\\?\\"):
+        return path
+    if absolute.startswith("\\\\"):
+        return Path("\\\\?\\UNC\\" + absolute[2:])
+    return Path("\\\\?\\" + absolute)
+
+
 def sidecar(path):
     return path.with_name(path.name + ".meta")
 
@@ -233,7 +245,7 @@ def repack_hashes(editor_out):
         expected_padding = 2 if variant == "base" else 8
         require(re.search(rf"padding_px:\s*{expected_padding}\b", (project / ATLAS).read_text(encoding="utf-8")),
                 f"{variant}: expected padding {expected_padding}")
-        has_pages = any((project / "Library/Cache/sprite-atlas").rglob("*.mcook"))
+        has_pages = any(filesystem_path(project / "Library/Cache/sprite-atlas").rglob("*.mcook"))
         require(has_pages == (variant != "missing-page"), f"{variant}: incorrect baked page presence")
     return {"source_sha256": hashes, "modified_source_files": 0, "padding": [2, 8]}
 
@@ -361,7 +373,7 @@ def verify(editor, player, baseline, run_id):
         try:
             if scratch.exists():
                 require(scratch.resolve() == scratch and scratch.is_relative_to(output), "staging directory redirected outside the run")
-                shutil.rmtree(scratch)
+                shutil.rmtree(filesystem_path(scratch))
         except (AssertionError, OSError) as error:
             checks["staging-cleanup"] = {"status": "failed", "error": str(error)}
         else:
