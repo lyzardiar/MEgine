@@ -4226,3 +4226,50 @@ try {
 - `SpriteAssets::resolve_normal(&mut SceneRenderer, albedo: SpriteKey) -> Option<(SpriteTexture, SpriteSampling)>` 提供独立纹理和驻留状态。使用法线自己的 UV 和最近邻原点。无有效法线时走平面分支，`normal_status(albedo)` 提供恢复和失效诊断。
 
 实现与定向检查随原资产前置交付。方向光场、Editor／Player 实际受光和 Release 四场景像素属于下游验收。Windows、Web 和 Android 已比较运行包载荷，目标环境原生运行留固定候选单。依据 [Sprite 法线系统规格](designs/sprite-normal-lighting-2d.md)。
+
+## 2D CPU 粒子序列帧集成（原单 `task_758db8f3`，接续 `task_d4443f11`）
+
+`rewrite/v2` 合入 `b4e782b → 99a7df3 → 299e83e → 0fc8114 → bc70fe0 → 794ac9a`。固定 Debug 源码候选为 `794ac9a3b36d293a4129c42327485a80a21131e5`。前五笔分别来自 `2077cdc`、`106e5cf`、`a572955`、`433baf3`、`ade275b`。末笔隔离严格粒子槽解析与普通 Sprite 的法线就绪缓存，并覆盖同 GUID 的坏槽与正常 Sprite 并存。
+
+- `crates/me-vfx/src/{flipbook,config,simulation}.rs` 由固定步输出 `ParticleQuad2D.frame_index`。PCG 槽 6 用于出生相位，容量淘汰仍消耗出生请求序号。归档写出 `MSCENE23`，按冻结的 `MSCENE22` 布局读回现有 Canvas 填充、Sprite 和蒙皮字段，兼容历史读档。相关接口位于 `crates/me-scene/src/format/{binary.rs,legacy/v22.rs}` 与 `crates/me-scene/src/prefab_particle_fields.rs`。
+- `crates/me-render/src/{particle_2d_assets.rs,particle_2d_frame.rs,particle_2d_frame/sprites.rs}` 逐槽解析，按相邻绑定页保序分批。Frame Debugger 的 `OrderedQuadSource` 记录实际 GUID、切片和排序键。空表回退外层单图，空槽提交染色 Solid，Editor 仅对缺帧槽显示缺图。Player 在 F0 前校验全部激活槽并输出画家序 `frame_indices`，图集缺页时可用有效源图。入口为 `crates/me-player/src/presentation/particles.rs`。
+- `crates/me-editor/src/inspector_particle_2d_flipbook*.rs`、`particle_preview*.rs` 和 `particle_prefab.rs` 接入帧表、缺帧重绑、200 px 布局、逐步预览及单笔事务。`headless_particles_2d_flipbook.rs` 接入 `--verify-particles-2d-flipbook`。夹具位于 `assets/particles-2d-flipbook/`。
+- `crates/me-cli/src/sprite_normals/authored/particles.rs` 将激活帧表接入共用载荷闭包。Windows、Web、Android 的暂存包携带图集页和回退源图。无效激活槽在写包前报错。
+
+### 主工作区定向检查与 Debug 双端复验
+
+| 命令 | 退出码 | 结果 |
+| --- | --- | --- |
+| `cargo build --locked -p me-cli -p me-editor -p me-player --message-format=short` | 0 | Editor、Player、CLI 构建成功。 |
+| `cargo test --locked -q -p me-vfx flipbook` | 0 | 7 项通过。 |
+| `cargo test --locked -q -p me-scene --lib format::` | 0 | 95 项通过。 |
+| `cargo test --locked -q -p me-scene particle -- --skip format::` | 0 | 6 项通过。 |
+| `cargo test --locked -q -p me-render particle_2d` | 0 | 6 项通过。 |
+| `cargo test --locked -q -p me-render sprite_normal` | 0 | 5 项通过。 |
+| `cargo test --locked -q -p me-player particle_flipbook` | 0 | 2 项通过。 |
+| `cargo test --locked -q -p me-player player_sprite_normal_preflight` | 0 | 1 项通过。 |
+| `cargo test --locked -q -p me-editor flipbook` | 0 | 6 项通过。 |
+| `cargo test --locked -q -p me-cli --test particle_build --test sprite_normal` | 0 | 4 项通过。 |
+| `python -B scripts/check-arch.py`、`npm.cmd run check:asset-meta`、`python -B assets/particles-2d-flipbook/verify.py --check-assets`、`git diff --check 8670bf4..794ac9a` | 均为 0 | 23 个 crate，17 个既有文件行数软告警。夹具 11 对资产和侧车、25 个帧真值通过。 |
+
+定向测试最终 **132 项通过、0 失败**。两条渲染测试命令初跑因新增断言要求 `LoadedSprite: Debug` 退出 101，`ceed258` 修正测试断言，两条命令复测退出 0。双端驱动首轮 96 项通过，图集页枚举与清理受 Win32 长路径影响。`4121ed7` 让验证驱动以扩展长度路径枚举图集页并回收暂存，复用构建输入一致的固定二进制复跑。
+
+```powershell
+$bin = 'target/particle-flipbook-794ac9a/bin'
+crew-build -- python -B assets/particles-2d-flipbook/verify.py --editor "$bin/me-editor.exe" --player "$bin/me-player.exe" --baseline-player target/canvas-image-fill-76af5b2/bin/me-player.exe --run-id task_d4443f11-794ac9a-recheck
+```
+
+复跑退出 **0**，通过 **98 项**，0 失败、0 未执行。实机为 AMD Radeon RX 6800 XT／Vulkan，320×180 RGBA。74 项像素检查最大通道差和差异像素数均为 0。Editor 独立回执 14 项通过，含 UE-PF-01～06。双端进程 70 次退出 0，唯一预期非零为 C2。Player 在 F0 前拒绝 `MissingSlice_Emitter`（场景 ID 2）的 `frames[1]`，诊断含 Sprite GUID、路径和缺失切片 2，退出 1 且无 PNG。B 的 F2～F4 验证相邻跨页批次、GUID／切片与画家序。C3 验证 padding 2→8 和缺页回源，作者文件哈希变更 0 个。C4 的 F0～F10 与接入前 `76af5b2` Player 的像素及粒子日志逐帧一致。
+
+固定 Debug SHA-256。
+
+- `me-editor.exe` 为 `9cbdb5652a3f860a0f0352b0d17de79e71b4521749ac18672b3f6769e5ed78ea`。
+- `me-player.exe` 为 `11de9381b660a67aedff46260f2b9e6ff60a404d347665aa54e68db9e20ea573`。
+- `me-cli.exe` 为 `77d79e8f53f8e433602a2db98e2d7c545f3952233ec126fac19c37607e26fca9`。
+- 接入前 Player 为 `e20826a3d135d6bf455cce87914fbc3f9ec49409efde8ee83d21b5ac6809dc12`。
+
+[双端逐项回执](../tmp/docs-artifacts/testing-batches/particles-2d-flipbook/task_d4443f11-794ac9a-recheck/summary.json) SHA-256 为 `5a79c82a01de27c4e540fe9a80ea7c3d1f2b98862ac911c0fcbe9850a2254358`。[定向首轮回执](../tmp/docs-artifacts/testing-batches/particles-2d-flipbook/task_d4443f11/targeted.json) SHA-256 为 `45f31dd88505087851df9560ef4d4d6aef3a7c76d1519152db6e155df24a8d23`。[渲染定向复测](../tmp/docs-artifacts/testing-batches/particles-2d-flipbook/task_d4443f11/targeted-render-recheck.json) SHA-256 为 `1c750bf00a0ebe4b50a25c9bbbdb0c7fef199d921a1927ff0fa6f8854dabb681`。[构建与二进制清单](../tmp/docs-artifacts/testing-batches/particles-2d-flipbook/task_d4443f11/candidate.json) 和 [静态回执](../tmp/docs-artifacts/testing-batches/particles-2d-flipbook/task_d4443f11/static.json) 保留于本地证据目录。复跑工程、图集缓存和离屏抓帧已清理。四个子任务隔离工作树已回收，交付分支和固定 Debug 二进制已保留。
+
+### 候选交接与待测
+
+实现已合入，候选分支为 `codex/task-d4443f11-particle-flipbook`。固定 Release A～C 与三端包回归交 `task_ae14e91c`，原生拖放、进度滑轨、失焦取消和窄栏视觉走查交 `task_db060a10`。当前三端结论覆盖 Cook 与载荷暂存，目标环境的原生运行纳入批次。归档后续变更需保留 `MSCENE23` 的读档路径。验收依据为 [系统规格](designs/particles-2d-flipbook.md) 与 [编辑器规格](designs/particles-2d-flipbook-ue.md)。
