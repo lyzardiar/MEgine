@@ -1,4 +1,5 @@
 use super::*;
+use super::graph_tests::assert_graph_partition;
 use crate::{CameraClearFlags, CameraProjection, CanvasOverlay, ExtractedSprite, SpriteTexture};
 use me_base::Vec3;
 use me_gpu::{BindlessTextureTable, GpuDeviceConfig, OffscreenCaptureTarget, OrderedQuad, OrderedQuadSource, OrderedQuadSpace, ProjectedQuad, QuadFilter, MAX_TIMESTAMP_PASSES};
@@ -106,6 +107,9 @@ fn frame_debug_2d_tracks_real_single_slot_and_array_draws_and_sources() {
         assert_eq!(max_diff(&live, &frozen.preview().read_rgba8(&gpu).unwrap()), 0);
         let report = frozen.report();
         assert_contiguous(report);
+        assert_eq!(report.schema_version, 2);
+        assert_eq!(report.render_graph, RenderGraphCaptureState::NotApplicable { reason: NoGraphReason::PureOrtho2DBypass });
+        assert_graph_partition(report);
         assert_eq!(report.submits, ["me-render-2d-frame"]);
         assert_eq!(report.passes.iter().map(|pass| pass.pass_label.as_str()).collect::<Vec<_>>(),
             ["clear_2d_target", "world_sprites_2d", "canvas_overlay_2d"]);
@@ -156,7 +160,7 @@ fn frame_debug_2d_tracks_real_single_slot_and_array_draws_and_sources() {
 
 #[test]
 fn frame_debug_2d_legacy_overlay_preserves_mixed_depth_and_stops_at_submit_boundary() {
-    let gpu = GpuDevice::new_headless(GpuDeviceConfig { enable_validation: true, ..Default::default() }).unwrap();
+    let gpu = GpuDevice::new_headless(GpuDeviceConfig { enable_validation: true, disable_timestamp_query: true, ..Default::default() }).unwrap();
     let mut renderer = SceneRenderer::new(gpu.clone(), FORMAT);
     let mut world = me_ecs::World::new();
     let mut scene = ExtractedScene::material_preview(None, SIZE[0] as f32 / SIZE[1] as f32);
@@ -179,6 +183,12 @@ fn frame_debug_2d_legacy_overlay_preserves_mixed_depth_and_stops_at_submit_bound
     assert!(report.passes.iter().find(|pass| pass.pass_label == "forward_pbr_pass").unwrap().depth_target.is_some());
     assert!(report.passes.iter().filter(|pass| pass.submit_index == 1).all(|pass| pass.depth_target.is_none()));
     assert_contiguous(&report);
+    assert_graph_partition(&report);
+    assert_eq!(report.gpu_timing_mode, GpuTimingMode::Unsupported { reason: TimestampUnavailable::DisabledByFlag });
+    let graph = report.graph_for_submit(0).unwrap();
+    assert!(graph.nodes.iter().all(|node| node.gpu_time_ms.is_none()));
+    assert_eq!(report.unmapped_pass_indices.len(), 2);
+    assert!(report.graph_node_for_event(sprite_end).is_none());
     let (live, _) = renderer.render_headless_capture_with_canvas(&scene, SIZE[0], SIZE[1], CanvasOverlay { quads: &hud, glyph_atlas: None }).unwrap();
     assert_eq!(max_diff(&live, &capture.preview().read_rgba8(&gpu).unwrap()), 0);
     assert_eq!(pixel(&live, 32, 24), [255, 0, 255, 255]);
@@ -191,7 +201,8 @@ fn frame_debug_2d_legacy_overlay_preserves_mixed_depth_and_stops_at_submit_bound
         report.events.clear();
         let mut collector = None;
         let mut timing = PassTiming::begin(&gpu, &mut collector).unwrap();
-        let mut debug = FrameTrace { run: CaptureRun::Capture { report: &mut report, timing: &mut timing },
+        let mut graphs = Vec::new();
+        let mut debug = FrameTrace { run: CaptureRun::Capture { report: &mut report, timing: &mut timing, graphs: &mut graphs },
             cursor: DrawTruncateCursor::through(limit), pass_started: None, projection: scene.camera.proj };
         let stats = renderer.render_composed_frame_with_debug(&scene, FrameTarget { color: &target.view, depth: None, size: SIZE, format: target.format },
             CanvasPaint::Overlay(CanvasOverlay { quads: &hud, glyph_atlas: None }), Some(&mut debug));
@@ -331,6 +342,12 @@ fn frame_debug_core_previews_shadow_depth_hdr_and_final_srgb() {
     let mut frozen = renderer.capture_frame_debug(capture_input(&scene, CanvasDraw::default()), None).unwrap();
     assert_eq!(max_diff(&live, &frozen.preview().read_rgba8(&gpu).unwrap()), 0);
     let report = frozen.report();
+    assert_graph_partition(report);
+    let graph = report.graph_for_submit(0).unwrap();
+    assert_eq!(graph.live_node_count, 7);
+    let bloom_node = graph.nodes.iter().find(|node| node.name == "bloom_5mip_kawase").unwrap();
+    assert_eq!(bloom_node.pass_indices.len(), 9);
+    let snapshot = report.render_graph.clone();
     let step = |label: &str| report.passes.iter().find(|pass| pass.pass_label == label).unwrap().event_range.1 - 1;
     let [depth, forward, bloom, final_step] = ["shadow_csm_pass", "forward_pbr_pass", "bloom_down2", "resolve_cas_fxaa_pass"].map(step);
     assert_eq!(final_step, frozen.last_step());
@@ -357,6 +374,7 @@ fn frame_debug_core_previews_shadow_depth_hdr_and_final_srgb() {
     assert!(bloom_rgba.as_chunks::<4>().0.iter().all(|p| p[0] == p[2] && p[3] == 255));
     let final_rgba = renderer.replay_frame_debug(&mut frozen, None, final_step, Default::default()).unwrap().read_rgba8(&gpu).unwrap();
     assert_eq!(max_diff(&live, &final_rgba), 0);
+    assert_eq!(frozen.report().render_graph, snapshot);
     eprintln!("3D: depth fallback, HDR, bloom, and final max delta 0 on {}", gpu.caps.adapter_name);
 }
 
@@ -405,7 +423,8 @@ fn frame_debug_core_timestamp_limit_retains_tail_passes() {
     report.total_gpu_time_ms = None;
     let mut collector = None;
     let mut timing = PassTiming::begin(&gpu, &mut collector).unwrap();
-    let mut trace = FrameTrace { run: CaptureRun::Capture { report: &mut report, timing: &mut timing },
+    let mut graphs = Vec::new();
+    let mut trace = FrameTrace { run: CaptureRun::Capture { report: &mut report, timing: &mut timing, graphs: &mut graphs },
         cursor: DrawTruncateCursor::default(), pass_started: None, projection: Mat4::IDENTITY };
     let mut encoder = gpu.device.create_command_encoder(&Default::default());
     trace.begin_submit("test-overflow");

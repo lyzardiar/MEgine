@@ -7,6 +7,18 @@
 use crate::GpuDevice;
 use std::collections::{BTreeSet, HashMap, HashSet, VecDeque};
 
+#[path = "graph_inspect.rs"]
+mod inspect;
+pub use inspect::{
+    GraphCullReason, GraphDependencyEdge, GraphEdgeKind, GraphInspection, GraphNodeRecord, GraphNodeStatus,
+    GraphResourceDescRecord, GraphResourceKind, GraphResourceRecord, SlotOccupantSpan, TransientSlotRecord,
+    UnusedResourceReason,
+};
+
+/// Declaration index returned by `RenderGraph::add_pass`.
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Hash, Ord, PartialOrd)]
+pub struct GraphNodeId(pub u32);
+
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Hash, Ord, PartialOrd)]
 pub struct GraphResourceId(pub u32);
 
@@ -81,6 +93,8 @@ struct ResourceEntry {
 /// Metadata for one live graph node. Each node may encode multiple render passes.
 #[derive(Clone, Copy)]
 pub struct GraphNodeInfo<'a> {
+    pub node_id: GraphNodeId,
+    pub exec_step: u32,
     pub name: &'a str,
     pub reads: &'a [GraphResourceId],
     pub writes: &'a [GraphResourceId],
@@ -266,7 +280,7 @@ impl<D> RenderGraph<D> {
             }
         }
 
-        // Map each resource to the list of passes that write to it (last writer defines producer).
+        // Index each resource's distinct writers in declaration order.
         let mut writers: HashMap<GraphResourceId, Vec<usize>> = HashMap::new();
         for (p_idx, pass) in self.passes.iter().enumerate() {
             for &r in pass.reads.iter().chain(pass.writes.iter()) {
@@ -275,7 +289,10 @@ impl<D> RenderGraph<D> {
                 }
             }
             for &w in &pass.writes {
-                writers.entry(w).or_default().push(p_idx);
+                let ws = writers.entry(w).or_default();
+                if ws.last() != Some(&p_idx) {
+                    ws.push(p_idx);
+                }
             }
         }
 
@@ -294,8 +311,8 @@ impl<D> RenderGraph<D> {
         while let Some(p) = work.pop_front() {
             for &r in &self.passes[p].reads {
                 if let Some(ws) = writers.get(&r) {
-                    for &producer in ws {
-                        if producer != p && live_passes.insert(producer) {
+                    for producer in other_writers(ws, p) {
+                        if live_passes.insert(producer) {
                             work.push_back(producer);
                         }
                     }
@@ -314,8 +331,8 @@ impl<D> RenderGraph<D> {
             let mut deps = HashSet::new();
             for &r in &self.passes[p].reads {
                 if let Some(ws) = writers.get(&r) {
-                    for &prod in ws {
-                        if prod != p && live_passes.contains(&prod) && deps.insert(prod) {
+                    for prod in other_writers(ws, p) {
+                        if live_passes.contains(&prod) && deps.insert(prod) {
                             adj.get_mut(&prod).unwrap().push(p);
                             *indegree.get_mut(&p).unwrap() += 1;
                         }
@@ -414,12 +431,15 @@ impl<D> RenderGraph<D> {
     }
 
     pub fn live_nodes<'a>(&'a self, compiled: &'a CompiledGraph) -> impl Iterator<Item = GraphNodeInfo<'a>> + 'a {
-        compiled.pass_order.iter().map(|&index| self.node_info(compiled, index))
+        compiled.pass_order.iter().enumerate().map(|(step, &index)| self.node_info(compiled, index, step))
     }
 
-    fn node_info<'a>(&'a self, compiled: &'a CompiledGraph, index: usize) -> GraphNodeInfo<'a> {
+    fn node_info<'a>(&'a self, compiled: &'a CompiledGraph, index: usize, step: usize) -> GraphNodeInfo<'a> {
         let pass = &self.passes[index];
-        GraphNodeInfo { name: pass.node.name(), reads: &pass.reads, writes: &pass.writes, resources: &self.resources, compiled }
+        GraphNodeInfo {
+            node_id: GraphNodeId(index as u32), exec_step: step as u32, name: pass.node.name(),
+            reads: &pass.reads, writes: &pass.writes, resources: &self.resources, compiled,
+        }
     }
 
     /// Execute the live graph with caller-owned node data and an optional early stop.
@@ -453,14 +473,14 @@ impl<D> RenderGraph<D> {
             all_views.insert(id, pool.view(slot));
         }
 
-        for &pass_idx in &compiled.pass_order {
+        for (step, &pass_idx) in compiled.pass_order.iter().enumerate() {
             let pass = &self.passes[pass_idx];
             me_base::profile_scope!("render_graph_pass", pass.node.name());
             let mut ctx = RenderPassContext {
                 gpu,
                 encoder,
                 data,
-                node: self.node_info(compiled, pass_idx),
+                node: self.node_info(compiled, pass_idx, step),
                 views: &all_views,
                 stopped: false,
             };
@@ -470,6 +490,10 @@ impl<D> RenderGraph<D> {
             }
         }
     }
+}
+
+fn other_writers<T: Copy + PartialEq>(writers: &[T], reader: T) -> impl Iterator<Item = T> + '_ {
+    writers.iter().copied().filter(move |&writer| writer != reader)
 }
 
 #[cfg(test)]

@@ -204,8 +204,7 @@ impl SceneRenderer {
                 None
             }
         };
-        let pure_ortho = scene.camera.projection == CameraProjection::Orthographic
-            && scene.camera.clear_flags == CameraClearFlags::SolidColor && scene.draws.is_empty();
+        let pure_ortho = bypasses_3d_graph(scene);
         if !pure_ortho {
             if let Some(debug) = debug.as_deref_mut() {
                 self.render_urp_with_debug(scene, FrameTarget { color: world_color, format: world_format, ..target }, Some(debug));
@@ -328,6 +327,11 @@ impl SceneRenderer {
 
 pub(crate) fn requires_srgb_world(format: wgpu::TextureFormat, draws: &[World2dDraw<'_>]) -> bool {
     needs_srgb_encoding(format) && draws.iter().any(|item| item.order.kind() == World2dDrawKind::Particle && !item.draw.is_empty())
+}
+
+pub(crate) fn bypasses_3d_graph(scene: &ExtractedScene) -> bool {
+    scene.camera.projection == CameraProjection::Orthographic
+        && scene.camera.clear_flags == CameraClearFlags::SolidColor && scene.draws.is_empty()
 }
 
 fn stopped(debug: &Option<&mut dyn FrameDebug3d>) -> bool { debug.as_ref().is_some_and(|debug| debug.stopped()) }
