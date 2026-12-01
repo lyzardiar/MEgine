@@ -32,7 +32,7 @@ impl Default for JointPose {
 impl JointPose {
     #[inline]
     pub fn to_mat4(self) -> Mat4 {
-        Mat4::from_scale_rotation_translation(self.scale, self.rotation, self.translation)
+        Mat4::from_scale_rotation_translation(self.scale, normalize_joint_rotation(self.rotation), self.translation)
     }
 
     #[inline]
@@ -40,10 +40,20 @@ impl JointPose {
         let t = t.clamp(0.0, 1.0);
         Self {
             translation: self.translation.lerp(other.translation, t),
-            rotation: self.rotation.slerp(other.rotation, t),
+            rotation: slerp_joint_rotation(self.rotation, other.rotation, t),
             scale: self.scale.lerp(other.scale, t),
         }
     }
+}
+
+pub(crate) fn normalize_joint_rotation(rotation: Quat) -> Quat {
+    let length_squared = rotation.length_squared();
+    if length_squared.is_finite() && length_squared > 0.0 { rotation * length_squared.sqrt().recip() } else { Quat::IDENTITY }
+}
+
+pub(crate) fn slerp_joint_rotation(from: Quat, to: Quat, weight: f32) -> Quat {
+    // glam's slerp chooses the shortest arc for unit quaternions.
+    normalize_joint_rotation(normalize_joint_rotation(from).slerp(normalize_joint_rotation(to), weight))
 }
 
 /// Topologically ordered skeleton (every `parent` index strictly `< joint_index`).
@@ -58,6 +68,8 @@ pub struct Skeleton {
 pub struct SkinMatrixGpu {
     pub cols: [[f32; 4]; 4],
 }
+
+const _: () = assert!(size_of::<SkinMatrixGpu>() == 64);
 
 impl SkinMatrixGpu {
     pub const IDENTITY: Self = Self {
@@ -77,7 +89,7 @@ impl SkinMatrixGpu {
     }
 }
 
-/// Per-entity GPU skinning matrix palette updated during `Stage::Animation`.
+/// Per-entity GPU skinning matrix palette in mesh space.
 #[derive(Component, Clone, Debug, Default)]
 pub struct SkinMatrices {
     pub model_space: Vec<Mat4>,

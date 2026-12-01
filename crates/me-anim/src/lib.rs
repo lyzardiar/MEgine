@@ -11,7 +11,7 @@ pub use anim2d::{
     ControllerRef, FixedClock2D, Key2D, SpriteFrameRef, Track2D, TrackDiagnostic2D, TrackError2D,
     TrackKind2D, TrackProperty2D, TrackSample2D, TrackValue2D, WrapMode2D,
 };
-pub use clip::{upsert_key, AnimationClip, AnimatorStateMachine, CurveInterpMode, JointTrack, TimelinePlayer};
+pub use clip::{upsert_key, AnimationClip, AnimatorStateMachine, CurveInterpMode, JointChannel, JointTrack, SkinPlayback3D, TimelinePlayer};
 pub use controller::{
     AnimatorController, AnimatorParam, AnimatorParamValue, AnimatorStateNode, AnimatorTransition,
     ConditionOp, ParamCondition,
@@ -19,11 +19,11 @@ pub use controller::{
 pub use skeleton::{Joint, JointPose, Skeleton, SkinMatrices, SkinMatrixGpu};
 
 use me_app::{App, Plugin, Stage, Time};
-use me_ecs::{LocalTransform, Query, Res};
+use me_ecs::{LocalTransform, Query, Res, Without};
 
 pub fn update_animators_system(
     time: Res<Time>,
-    mut q: Query<(&Skeleton, &mut AnimatorStateMachine, &mut SkinMatrices)>,
+    mut q: Query<(&Skeleton, &mut AnimatorStateMachine, &mut SkinMatrices), Without<SkinPlayback3D>>,
 ) {
     let dt = time.delta_seconds;
     let mut rest = Vec::new();
@@ -41,7 +41,7 @@ pub fn update_animator_controllers_system(
         &mut AnimatorController,
         Option<&mut LocalTransform>,
         Option<&mut AnimatorStateMachine>,
-    )>,
+    ), Without<SkinPlayback3D>>,
 ) {
     let dt = time.delta_seconds;
     for (mut ctrl, mut tr_opt, mut sm_opt) in &mut q {
@@ -72,6 +72,7 @@ impl Plugin for AnimPlugin {
     }
 
     fn build(&self, app: &mut App) {
+        app.add_systems(Stage::FixedUpdate, clip::update_skin_playback_system);
         app.add_systems(
             Stage::Animation,
             (
@@ -82,6 +83,9 @@ impl Plugin for AnimPlugin {
         );
     }
 }
+
+#[cfg(test)]
+mod skin_playback_tests;
 
 #[cfg(test)]
 mod tests {
@@ -119,24 +123,16 @@ mod tests {
             name: "idle".into(),
             duration: 1.0,
             looping: true,
-            tracks: vec![JointTrack {
-                joint_index: 0,
-                times: vec![0.0, 1.0],
-                poses: vec![JointPose::default(), JointPose::default()],
-            }],
+            tracks: vec![JointTrack::from_poses(0, vec![0.0, 1.0], vec![JointPose::default(), JointPose::default()])],
         });
         sm.add_clip(AnimationClip {
             name: "walk".into(),
             duration: 1.0,
             looping: true,
-            tracks: vec![JointTrack {
-                joint_index: 0,
-                times: vec![0.0, 1.0],
-                poses: vec![
+            tracks: vec![JointTrack::from_poses(0, vec![0.0, 1.0], vec![
                     JointPose { translation: Vec3::new(2.0, 0.0, 0.0), ..Default::default() },
                     JointPose { translation: Vec3::new(4.0, 0.0, 0.0), ..Default::default() },
-                ],
-            }],
+            ])],
         });
         sm.transition_to("walk", 0.2);
 
