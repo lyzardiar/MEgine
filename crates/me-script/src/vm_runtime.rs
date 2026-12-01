@@ -7,7 +7,7 @@ use crate::{
     schema,
     vm::QuickJsVm,
 };
-use crate::{ScriptInputSample, ScriptSessionMode, runtime_api::optional_entity};
+use crate::{ScriptAnimationEventContext, ScriptAnimationEventParam, ScriptInputSample, ScriptSessionMode, runtime_api::optional_entity};
 use me_ecs::{Entity, World};
 use rquickjs::{Ctx, Function, IntoJs, Module, Object, Persistent, Value, function::This, object::Property};
 use std::{cell::{Cell, RefCell}, collections::HashMap, rc::Rc, sync::Arc};
@@ -17,7 +17,7 @@ use std::{cell::{Cell, RefCell}, collections::HashMap, rc::Rc, sync::Arc};
 pub(crate) enum Hook { Awake, Enable, Start, FixedUpdate, Update, Click, Disable, Destroy, SliderChanged, ToggleChanged, DropdownChanged, TriggerEnter2D, CanvasAction, CanvasInput }
 
 impl Hook {
-    const ALL: [Self; 14] = [Self::Awake, Self::Enable, Self::Start, Self::FixedUpdate, Self::Update, Self::Click, Self::Disable, Self::Destroy,
+    pub(crate) const ALL: [Self; 14] = [Self::Awake, Self::Enable, Self::Start, Self::FixedUpdate, Self::Update, Self::Click, Self::Disable, Self::Destroy,
         Self::SliderChanged, Self::ToggleChanged, Self::DropdownChanged, Self::TriggerEnter2D, Self::CanvasAction, Self::CanvasInput];
 
     pub fn name(self) -> &'static str {
@@ -170,16 +170,26 @@ impl QuickJsVm {
         }))
     }
 
-    pub(crate) fn call_behavior(&self, instance: &Instance, behavior: &Behavior, callback: SlotCallback) -> Result<(), ScriptFault> {
-        let Some(function) = &behavior.hooks[callback.args.hook() as usize] else { return Ok(()); };
+    /// Return whether this instance supplied and completed the requested callback.
+    pub(crate) fn call_behavior(&self, instance: &Instance, behavior: &Behavior, callback: SlotCallback) -> Result<bool, ScriptFault> {
         let path = &behavior.schema.module_specifier;
         if let Some(debug) = &self.script.debug { debug.entity.set(Some(callback.entity)); }
         let result = self.budget(path, || self.context.with(|ctx| {
             let result = || {
                 let instance = instance.clone().restore(&ctx)?;
-                let function = function.clone().restore(&ctx)?;
                 let bridge = self.script.bridge.as_ref().unwrap().clone().restore(&ctx)?;
-                let arg = context_object(&ctx, bridge, callback.token, callback.entity, callback.slot_id, callback.time)?;
+                let function = if let SlotArgs::Animation { function, .. } = callback.args {
+                    let has_own: Function = bridge.get("hasOwn")?;
+                    if !has_own.call::<_, bool>((instance.clone(), function))? { return Ok(false); }
+                    let handler: Value = instance.get(function)?;
+                    if handler.is_undefined() || handler.is_null() { return Ok(false); }
+                    handler.into_function().ok_or_else(|| exception(&ctx, &format!("animation event handler {function} must be a function")))?
+                } else {
+                    let hook = callback.args.hook().unwrap();
+                    let Some(handler) = &behavior.hooks[hook as usize] else { return Ok(false); };
+                    handler.clone().restore(&ctx)?
+                };
+                let arg = context_object(&ctx, bridge.clone(), callback.token, callback.entity, callback.slot_id, callback.time)?;
                 let value: Value = match callback.args {
                     SlotArgs::Lifecycle(Hook::Update) => function.call((This(instance), arg, callback.time.dt))?,
                     SlotArgs::Lifecycle(Hook::FixedUpdate) => function.call((This(instance), arg, callback.time.fixed_dt))?,
@@ -192,8 +202,13 @@ impl QuickJsVm {
                         let mode = match mode { ScriptSessionMode::Editor => "editor", ScriptSessionMode::Player => "player" };
                         function.call((This(instance), arg, input.to_js(&ctx)?, mode, optional_entity(&ctx, focused)?))?
                     }
+                    SlotArgs::Animation { param, context, .. } => {
+                        let freeze: Function = bridge.get("freeze")?;
+                        function.call((This(instance), param.to_js(&ctx)?, context.to_js(&ctx, &freeze)?, arg))?
+                    }
                 };
-                ensure_synchronous(&ctx, value)
+                ensure_synchronous(&ctx, value)?;
+                Ok(true)
             };
             result().map_err(|error| js_fault(&ctx, error, path, ScriptFaultKind::RuntimeException))
         }));
@@ -246,11 +261,16 @@ pub(crate) enum SlotArgs<'a> {
     TriggerEnter2D(Entity, Entity),
     CanvasAction(&'a str, Entity, u32),
     CanvasInput(&'a ScriptInputSample, ScriptSessionMode, Option<Entity>),
+    Animation { function: &'a str, param: &'a ScriptAnimationEventParam, context: ScriptAnimationEventContext<'a> },
 }
 
-impl SlotArgs<'_> {
-    pub fn hook(self) -> Hook {
-        match self {
+impl<'a> SlotArgs<'a> {
+    pub fn name(self) -> &'a str {
+        match self { Self::Animation { function, .. } => function, _ => self.hook().unwrap().name() }
+    }
+
+    pub fn hook(self) -> Option<Hook> {
+        Some(match self {
             Self::Lifecycle(hook) => hook,
             Self::Click(_) => Hook::Click,
             Self::TriggerEnter2D(..) => Hook::TriggerEnter2D,
@@ -259,7 +279,8 @@ impl SlotArgs<'_> {
             Self::Canvas(CanvasControlValue::Slider(_)) => Hook::SliderChanged,
             Self::Canvas(CanvasControlValue::Toggle(_)) => Hook::ToggleChanged,
             Self::Canvas(CanvasControlValue::Dropdown { .. }) => Hook::DropdownChanged,
-        }
+            Self::Animation { .. } => return None,
+        })
     }
 }
 

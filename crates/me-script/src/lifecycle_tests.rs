@@ -5,6 +5,9 @@ use me_base::AssetGuid;
 use me_ecs::{Component, HierarchyOrder, LocalTransform, ParentEntity, SceneActive};
 use std::{fs, path::{Path, PathBuf}, sync::atomic::{AtomicU64, Ordering}};
 
+#[path = "anim_events_tests.rs"]
+mod animation_events;
+
 #[path = "canvas_control_tests.rs"]
 mod canvas_control_tests;
 #[path = "typescript_tests.rs"]
