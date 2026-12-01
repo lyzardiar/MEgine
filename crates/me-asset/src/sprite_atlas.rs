@@ -7,9 +7,11 @@ use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 
+mod catalog_index;
 mod normal_slices;
 mod packing;
 mod draft_validation;
+use catalog_index::load_published;
 pub use draft_validation::validate_atlas_draft;
 #[cfg(test)]
 mod tests;
@@ -494,22 +496,6 @@ fn prepare(project: &Path, index: &SpriteAssetIndex, guid: AssetGuid, atlas: &Sp
     Ok(PreparedAtlas { guid, max_page_size: atlas.max_page_size, padding_px: atlas.padding_px, content_key: hasher.finalize().to_hex().to_string(),
         sources, entries, derived_normal_rects: derived.entries.into_iter().map(|(key, region)| (key, region.rect_px)).collect(),
         normal_summary: derived.summary, linear_page_version })
-}
-
-fn load_published(path: &Path) -> Result<PublishedCatalog, AssetError> {
-    let bytes = match std::fs::read_to_string(path) {
-        Ok(text) => text,
-        Err(err) if err.kind() == std::io::ErrorKind::NotFound => return Ok(PublishedCatalog::default()),
-        Err(err) => return Err(err.into()),
-    };
-    let published: PublishedCatalog = ron::from_str(&bytes)?;
-    if published.magic != INDEX_MAGIC || published.schema_version != VERSION
-        || !published.atlases.windows(2).all(|pair| pair[0].guid < pair[1].guid)
-        || published.atlases.iter().any(|record| !is_hash(&record.content_key) || record.generation.is_empty() || !record.generation.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-'))
-    {
-        return Err(invalid("invalid published catalog header or records"));
-    }
-    Ok(published)
 }
 
 fn read_manifest(dir: &Path, guid: AssetGuid, content_key: &str) -> Result<SpriteAtlasManifest, AssetError> {
