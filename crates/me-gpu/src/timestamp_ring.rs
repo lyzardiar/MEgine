@@ -57,6 +57,7 @@ pub struct GpuTimestampRing {
     resolve: wgpu::Buffer,
 }
 
+#[cfg(target_arch = "wasm32")]
 fn publish(state: &AtomicU64, pending: u64, result: u64) {
     // The reservation tag and completion state are compared in one atomic transaction.
     let _ = state.compare_exchange(pending, (pending & !3) | result, Ordering::AcqRel, Ordering::Acquire);
@@ -115,7 +116,13 @@ impl GpuTimestampRing {
         let pending = (reservation << 2) | PENDING;
         slot.state.store(pending, Ordering::Release);
         let state = Arc::clone(&slot.state);
-        slot.readback.slice(..slot.bytes).map_async(wgpu::MapMode::Read, move |result| {
+        let readback = slot.readback.slice(..slot.bytes);
+        #[cfg(not(target_arch = "wasm32"))]
+        readback.map_async_with_signal(wgpu::MapMode::Read, wgpu::wgc::resource::BufferMapSignal::new(
+            state, pending, (pending & !3) | MAPPED, (pending & !3) | FAILED,
+        ));
+        #[cfg(target_arch = "wasm32")]
+        readback.map_async(wgpu::MapMode::Read, move |result| {
             publish(&state, pending, if result.is_ok() { MAPPED } else { FAILED });
         });
     }
@@ -148,7 +155,7 @@ impl Drop for GpuTimestampRing {
     fn drop(&mut self) { for slot in &mut self.slots { slot.cancel(); } }
 }
 
-#[cfg(test)]
+#[cfg(all(test, not(target_arch = "wasm32")))]
 mod tests {
     use super::*;
 
@@ -156,11 +163,14 @@ mod tests {
     fn live_timestamp_cancelled_callback_cannot_publish_to_reused_slot() {
         let old = (1 << 2) | PENDING;
         let new = (2 << 2) | PENDING;
-        let state = AtomicU64::new(new);
-        publish(&state, old, MAPPED);
+        let state = Arc::new(AtomicU64::new(new));
+        let signal = |expected| wgpu::wgc::resource::BufferMapSignal::new(
+            Arc::clone(&state), expected, (expected & !3) | MAPPED, (expected & !3) | FAILED,
+        );
+        signal(old).complete(true);
         assert_eq!(state.load(Ordering::Acquire), new);
-        publish(&state, new, FAILED);
-        publish(&state, new, MAPPED);
+        signal(new).complete(false);
+        signal(new).complete(true);
         assert_eq!(state.load(Ordering::Acquire), (2 << 2) | FAILED);
     }
 }

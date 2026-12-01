@@ -133,3 +133,8 @@ opt-level = 2
 opt-level = 2
 [profile.dev.package.serde_json]
 opt-level = 2
+
+# Native allocation-free buffer map signaling for live GPU profiling.
+[patch.crates-io]
+wgpu = { path = "third_party/wgpu" }
+wgpu-core = { path = "third_party/wgpu-core" }

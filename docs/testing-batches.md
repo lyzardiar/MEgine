@@ -4540,3 +4540,9 @@ $lighting = 'assets/lighting-2d-mvp/scenes/Main.mscene.ron'
 - `cargo run --locked --offline -q -p me-player --bin me-player --config profile.dev.package.wgpu-core.opt-level=2 --config profile.dev.package.wgpu-hal.opt-level=2 -- --project . --scene assets/lighting-2d-mvp/scenes/Main.mscene.ron --width 1280 --height 720 --gpu-profile-report <out> --benchmark-overhead` 退出 0。每工况仍为 1500 帧，全部门槛通过。直接 P50／P95 为 47.9／75.2 µs，B−A 中位差 1.7 µs，C−B 整帧中位增量 21.7 µs。C 工况槽耗尽、等待、稳态 Buffer／QuerySet 创建均为 0，完成 1500 次 map 和轮询。优化由测试命令限定。
 - `cargo test --locked --offline -q -p me-gpu --lib timestamp -- --test-threads=1` 与 `cargo test --locked --offline -q -p me-render --lib gpu_profiler -- --test-threads=1` 分别 3、8 项通过，均退出 0。覆盖 GP-UT-04 四槽强制耗尽与恢复，以及在同帧多次提交中保持精确时间戳归属。架构检查和差异检查退出 0。[两轮命令、退出码与指纹](../tmp/docs-artifacts/testing-batches/gpu-profiler-live/task_a098d809/receipt.json)
 - 修正交 `task_35205c5e` 接续同源冻结 Release GP-07。
+
+## GPU Profiler 生产回读请求分配（subtask_a2dd796c）
+
+- 基于 `d6194af`。改动涉及 `crates/me-gpu/src/timestamp_ring.rs`、`crates/me-gpu/tests/timestamp_readback_heap.rs`、本地 `third_party/wgpu{,-core}` 30.0.2 适配及 Cargo 依赖指向。实时映射按值传递带预约标签的原子完成信号，提交等待项和通知前四项采用内联存储。
+- 定向硬件命令为 `cargo test --locked -q -p me-gpu --test timestamp_readback_heap -- --ignored --nocapture --test-threads=1`。与 `retest-d6194af/heap.log` 的 64 次 2 次／32 B 基线对照，确认空队列及四槽离屏提交回读、取消并复用的行为。日志与指纹保存在 `tmp/docs-artifacts/testing-batches/gpu-profiler-live/subtask_a2dd796c/`。
+- 批次验证覆盖 GP-07 Release 交错基准、正常负载丢样和 Frame Debugger 的冻结回读。重点观察后端映射完成顺序与宿主单次轮询。见 [GPU Profiler 规格](designs/gpu-profiler-live.md)。

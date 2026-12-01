@@ -37,6 +37,8 @@ scripts/warcraft-assets/*.csproj text eol=lf
 third_party/mpyq/** -text
 third_party/wgpu/** -text whitespace=cr-at-eol
 third_party/wgpu/README.md whitespace=cr-at-eol,-blank-at-eol
+third_party/wgpu-core/** -text whitespace=cr-at-eol
+third_party/wgpu-core/src/timestamp_normalization/common.wgsl whitespace=cr-at-eol,-blank-at-eol
 third_party/blast/** -text whitespace=cr-at-eol
 asset-library/**/Licenses/HIVE/** -text
 asset-library/warcraft-iii/game-ready/** -text whitespace=cr-at-eol
