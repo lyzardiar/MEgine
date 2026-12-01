@@ -281,11 +281,16 @@ pub fn bake_sprite_atlases(project: &Path, clean: bool) -> Result<Vec<SpriteAtla
 
 /// Publish the usable atlases for a Cook that identified unavailable optional normal sources.
 pub fn bake_sprite_atlases_for_cook(project: &Path, clean: bool, unavailable_normals: &BTreeSet<(Option<AssetGuid>, String)>) -> Result<Vec<SpriteAtlasManifest>, AssetError> {
-    bake_with_inputs(project, clean, || snapshot_for_cook(project, unavailable_normals), || {})
+    bake_sprite_atlases_for_cook_with_tile_fallbacks(project, clean, unavailable_normals, &BTreeSet::new())
+}
+
+/// Leave atlases with deleted optional Tile animation slices on source sampling until repaired.
+pub fn bake_sprite_atlases_for_cook_with_tile_fallbacks(project: &Path, clean: bool, unavailable_normals: &BTreeSet<(Option<AssetGuid>, String)>, missing_tile_slices: &BTreeSet<SpriteKey>) -> Result<Vec<SpriteAtlasManifest>, AssetError> {
+    bake_with_inputs(project, clean, || snapshot_for_cook(project, unavailable_normals, missing_tile_slices), || {})
 }
 
 fn bake(project: &Path, clean: bool, before_recheck: impl FnOnce()) -> Result<Vec<SpriteAtlasManifest>, AssetError> {
-    bake_with_inputs(project, clean, || snapshot_for_cook(project, &BTreeSet::new()), before_recheck)
+    bake_with_inputs(project, clean, || snapshot_for_cook(project, &BTreeSet::new(), &BTreeSet::new()), before_recheck)
 }
 
 fn bake_with_inputs(project: &Path, clean: bool, snapshot: impl Fn() -> Result<Vec<PreparedAtlas>, AssetError>, before_recheck: impl FnOnce()) -> Result<Vec<SpriteAtlasManifest>, AssetError> {
@@ -397,7 +402,7 @@ fn read_authors(project: &Path) -> Result<(AtlasAuthors, Vec<String>), AssetErro
     Ok((authors, errors))
 }
 
-fn snapshot_for_cook(project: &Path, unavailable_normals: &BTreeSet<(Option<AssetGuid>, String)>) -> Result<Vec<PreparedAtlas>, AssetError> {
+fn snapshot_for_cook(project: &Path, unavailable_normals: &BTreeSet<(Option<AssetGuid>, String)>, missing_tile_slices: &BTreeSet<SpriteKey>) -> Result<Vec<PreparedAtlas>, AssetError> {
     let (authors, errors) = read_authors(project)?;
     if !errors.is_empty() { return Err(invalid(errors.join("; "))); }
     if authors.is_empty() { return Ok(Vec::new()); }
@@ -405,7 +410,7 @@ fn snapshot_for_cook(project: &Path, unavailable_normals: &BTreeSet<(Option<Asse
     let unavailable_guids: BTreeSet<_> = unavailable_normals.iter().filter_map(|(guid, _)| *guid).collect();
     let mut ownership = BTreeMap::new();
     let mut prepared = Vec::with_capacity(authors.len());
-    for (guid, (atlas, path)) in authors {
+    for (guid, (mut atlas, path)) in authors {
         if !unavailable_normals.is_empty() && atlas.entries.iter().any(|entry| match entry {
             SpriteAtlasEntry::Sprite { guid, path, .. } => unavailable_guids.contains(guid)
                 || (index.resolve(Some(*guid), path).is_err() && index.path_hint(path).ok().flatten().is_some_and(|path| unavailable_normals.contains(&(None, path)))),
@@ -417,7 +422,16 @@ fn snapshot_for_cook(project: &Path, unavailable_normals: &BTreeSet<(Option<Asse
                 keys.iter().any(|key| unavailable_guids.contains(&key.guid))
             }),
         }) { continue; }
+        let authored_entry_count = atlas.entries.len();
+        atlas.entries.retain(|entry| {
+            let SpriteAtlasEntry::Sprite { guid, path, slice_id } = entry else { return true; };
+            !missing_tile_slices.contains(&SpriteKey { guid: *guid, slice_id: *slice_id }) ||
+                !index.resolve(Some(*guid), path).is_ok_and(|source| !source.meta.sprite.slices.iter().any(|slice| slice.id == *slice_id))
+        });
+        let use_source = atlas.entries.len() != authored_entry_count;
+        if use_source && atlas.entries.is_empty() { continue; }
         let atlas = prepare(project, &index, guid, &atlas).map_err(|error| invalid(format!("{path} ({guid}): {error}")))?;
+        if use_source { continue; }
         for &key in atlas.entries.keys() {
             if let Some(previous) = ownership.insert(key, guid) {
                 return Err(invalid(format!("Sprite GUID {} slice {} belongs to atlases {previous} and {guid}", key.guid, key.slice_id)));

@@ -59,6 +59,7 @@ impl EditorState {
     }
 
     pub(crate) fn enter_play_mode_with(&mut self, app: &mut App, start_scripts: impl FnOnce(&mut Self, &mut App, me_script::ScriptSessionOptions) -> Result<(), me_script::ScriptSessionStartError>) -> f64 {
+        crate::inspector_panel::tile_inspector_actions::input::suspend(self);
         if self.is_playing { return 0.0; }
         crate::controls::scene_2d_gizmo_input::cancel_camera(self, app);
         crate::physics_2d::joints_gizmo::finish(self, app, false);
@@ -72,6 +73,8 @@ impl EditorState {
         }
         self.close_menus();
         self.tile_brush.deactivate("Play Mode");
+        self.tile_preview_clock.hold();
+        crate::tile_palette::cancel_create_for_play(self);
         let t0 = std::time::Instant::now();
         self.close_frame_debugger(Some("Play mode changed"));
         crate::inspector_particle_2d::discard(self);
@@ -86,6 +89,7 @@ impl EditorState {
         let authored_ids = app.world.query_filtered::<Entity, me_ecs::With<LocalTransform>>().iter(&app.world)
             .filter_map(|entity| scene_record_id(&app.world, entity).map(|id| (entity.to_bits(), id))).collect();
         reset_physics_2d(&mut app.world, snapshot.physics_2d);
+        me_scene::tilemap_physics::set_tilemap_physics_project(&mut app.world, &self.project_root, self.asset_index_revision);
         sync_bodies_and_colliders_2d(&mut app.world);
         self.edit_snapshot = Some((snapshot, authored_ids));
         self.edit_transactions = app.world.remove_resource::<TransactionLog>();
@@ -96,6 +100,7 @@ impl EditorState {
         self.game_input.pointer.clear();
         self.particle_preview.suspend();
         app.world.resource_mut::<Time>().reset();
+        crate::tile_anim_scene_preview::reset_runtime(app);
         self.tools.play_backup = Some(crate::tool_state::PlayModeRuntimeBackup::capture(app, self.selected));
         me_scene::skinning_3d::restart_skinning_3d(&mut app.world, &self.project_root);
         let script_entry = match me_project::Project::open(&self.project_root) {
@@ -181,6 +186,7 @@ impl EditorState {
         me_vfx::reset_particle_simulation_2d(&mut app.world);
         me_scene::camera_follow_2d::end_play_camera_follow_2d(&mut app.world);
         app.world.resource_mut::<Time>().reset();
+        crate::tile_anim_scene_preview::reset_runtime(app);
         crate::script_ui::end_session(self, app);
         reset_physics_worlds(app);
         let id_map = self
@@ -205,6 +211,7 @@ impl EditorState {
             .and_then(|b| b.restore(app, &id_map));
         self.sync_skinning_3d(app, None);
         self.is_playing = false;
+        self.tile_preview_clock.reset();
         self.script_debug.play_changed(false);
         self.is_paused = false;
         self.play_clock = None;

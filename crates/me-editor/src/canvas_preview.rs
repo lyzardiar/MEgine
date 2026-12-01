@@ -3,7 +3,9 @@
 use crate::controls::tile_brush;
 use crate::game_input::game_view;
 use crate::inspector_particle_2d::flipbook_actions::sync_frame_assets;
-use crate::state::EditorState;
+use crate::inspector_panel::tile_inspector_actions::preview as tile_preview;
+use crate::state::{EditorState, ViewportTab};
+use crate::tile_anim_scene_preview::BrushAnimation;
 use me_app::App;
 use me_asset::{AssetMeta, CookCache, ImporterKind, SpriteAtlasCatalog, SpriteFilterMode};
 use me_base::AssetGuid;
@@ -129,6 +131,10 @@ impl CanvasPreview {
             state.tile_brush.pointer_left();
         }
         if !scenes.iter().flatten().any(|scene| scene.is_some()) { return; }
+        let brush_animation = if self.tile_brush_active && !state.is_playing && state.scene_is_2d && !state.tools.frame_dbg.frozen(0) {
+            state.tile_brush.tile().and_then(|tile| BrushAnimation::for_tile(state, tile))
+        } else { None };
+        if let Some(animation) = &brush_animation { references.extend(animation.frames.iter().cloned()); }
         references.extend(app.world.query::<&UiImage>().iter(&app.world).map(|image| SpriteReference { guid: image.sprite_guid, path: image.sprite_path.clone(), slice_id: image.sprite_slice_id }));
         references.retain(|reference| !reference.is_empty());
         references.sort_unstable();
@@ -159,6 +165,8 @@ impl CanvasPreview {
         }
         for (index, slot) in scenes.into_iter().enumerate() {
             let Some((scene, width, height)) = slot.and_then(Option::as_mut) else { continue };
+            let tab = if index == 0 { ViewportTab::Scene } else { ViewportTab::Game };
+            scene.tilemaps.set_animation_clock(crate::tile_anim_scene_preview::view_clock(state, app, tab));
             scene.particle_draws_2d = if index == 0 { preview_particles.take().unwrap_or_else(|| playing_particles.clone()) }
                 else if scene.active_camera.is_some() { playing_particles.clone() } else { ParticleDrawFrame2D::default() };
             if index == 0 {
@@ -213,7 +221,11 @@ impl CanvasPreview {
                     crate::canvas_scene_camera::append(&self.scene_runtime, &app.world, &mut resources, resolve, primitives);
                     primitives.extend(suffix);
                 }
-                tile_brush::overlay::append(app, state, view.rect, target, scene, &self.tiles, primitives);
+                let brush_texture = |cell| {
+                    let frame = brush_animation.as_ref()?.frame(cell)?;
+                    resolve(frame.guid, &frame.path, frame.slice_id)
+                };
+                tile_brush::overlay::append(app, state, view.rect, target, scene, &self.tiles, brush_texture, primitives);
             } else {
                 let view = game_view(&app.world, view.rect, target, scene);
                 app.world.resource_scope(|world, mut runtime: me_ecs::Mut<CanvasRuntime>| {
@@ -270,9 +282,11 @@ impl CanvasPreview {
             let id = slot.view_id;
             let size = [slot.rect.width.round(), slot.rect.height.round()];
             let is_editor = id == crate::sprite_importer::EDITOR_VIEW_ID;
-            if let Some((path, slice_id)) = crate::timeline_2d_panel::thumbnail(state, id) {
+            let sprite_preview = if id == tile_preview::VIEW_ID { tile_preview::sprite(state) } else {
+                crate::timeline_2d_panel::thumbnail(state, id).map(|(path, slice_id)| (SpriteReference { guid: None, path: state.rel_path(path), slice_id }, [1.0; 4]))
+            };
+            if let Some((reference, tint)) = sprite_preview {
                 if self.views.get(&id).is_some_and(|quads| !quads.is_empty()) { continue; }
-                let reference = SpriteReference { guid: None, path: state.rel_path(path), slice_id };
                 let assets = self.assets.get_or_insert_with(|| SpriteAssets::open(&state.project_root));
                 let Ok(sprite) = assets.as_mut().map_err(|_| ()).and_then(|assets| assets.resolve(renderer, &reference).map_err(|_| ())) else { continue };
                 let (uv, source_size) = (sprite.texture.uv_rect(), sprite.texture.size());
@@ -280,7 +294,7 @@ impl CanvasPreview {
                 let [w, h] = source_size.map(|axis| axis as f32 * scale);
                 let quads = self.views.entry(id).or_default();
                 checkerboard(quads, size);
-                quads.push(OrderedQuad::sprite([(size[0] - w) * 0.5, (size[1] - h) * 0.5, w, h], uv, [1.0; 4], sprite.texture.texture, QuadFilter::Nearest, None));
+                quads.push(OrderedQuad::sprite([(size[0] - w) * 0.5, (size[1] - h) * 0.5, w, h], uv, tint, sprite.texture.texture, QuadFilter::Nearest, None));
             } else if id == crate::sprite_atlas_ui::ATLAS_VIEW_ID {
                 let Some((path, page_index)) = crate::sprite_atlas_ui::preview_atlas_page(state) else { continue };
                 let page = asset_meta(&path).ok_or_else(|| format!("Missing atlas sidecar for {}", state.rel_path(&path))).and_then(|meta| {

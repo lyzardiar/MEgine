@@ -69,6 +69,7 @@ pub struct EditorState {
     pub dock_leaf_rects: RefCell<Vec<(String, UiRect)>>,
     pub dock_split_rects: RefCell<Vec<(String, SplitAxis, UiRect)>>,
     pub(crate) tile_brush: crate::controls::tile_brush::TileBrush,
+    pub(crate) tile_preview_clock: crate::tile_anim_scene_preview::EditorTilePreviewClock,
     pub(crate) physics_ui: crate::physics_2d::PhysicsUi,
     pub(crate) scene_mask_clip: bool,
     pub(crate) particle_preview: crate::particle_preview::ParticlePreview,
@@ -146,6 +147,7 @@ pub struct EditorState {
     pub(crate) scene_ctx_point_2d: Option<me_base::Vec3>,
     pub context_anchor_id: String,
     pub focus_panel: FocusPanel,
+    pub(crate) tile_asset_draft: crate::inspector_panel::tile_inspector_actions::TileAssetState,
     pub(crate) rule_tile: crate::rule_tile_actions::RuleTileState,
     pub(crate) tile_palette: crate::tile_palette::TilePalette,
 
@@ -299,6 +301,7 @@ impl EditorState {
             dock_leaf_rects: RefCell::new(Vec::new()),
             dock_split_rects: RefCell::new(Vec::new()),
             tile_brush: Default::default(),
+            tile_preview_clock: Default::default(),
             physics_ui: Default::default(),
             scene_mask_clip: true,
             particle_preview: Default::default(),
@@ -374,6 +377,7 @@ impl EditorState {
             scene_ctx_point_2d: None,
             context_anchor_id: String::new(),
             focus_panel: FocusPanel::Hierarchy,
+            tile_asset_draft: Default::default(),
             rule_tile: Default::default(),
             tile_palette: Default::default(),
             left_split_ratio: 0.56,
@@ -575,6 +579,8 @@ impl EditorState {
     }
 
     pub fn close_menus(&mut self) {
+        crate::inspector_panel::tile_inspector_actions::input::finish_tint(self);
+        self.tile_asset_draft.picker_anchor = None;
         crate::rule_tile_actions::finish_tint(self);
         self.tile_brush.menu_open = false;
         self.open_menu = OpenMenu::None;

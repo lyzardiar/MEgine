@@ -141,6 +141,7 @@ impl EditorState {
         self.refresh_disk_entries();
         crate::tile_palette::refresh_selected(self);
         crate::rule_tile_actions::refresh(self);
+        crate::inspector_panel::tile_inspector_actions::refresh(self);
     }
 
     pub(crate) fn project_slice_at(&self, name: &str) -> Option<(&Path, SpriteKey)> {

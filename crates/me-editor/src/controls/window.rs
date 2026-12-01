@@ -27,6 +27,7 @@ impl EditorInputController {
         crate::physics_2d::joints_gizmo::finish(state, app, false);
         self.cancel_bone_drag(state);
         self.cancel_canvas_field_drag(state, app);
+        crate::inspector_panel::tile_inspector_actions::input::cancel(state);
         crate::inspector_image_fill_actions::cancel_drag(state, app);
         crate::inspector_image_fill_actions::finish_draft(state, app, false);
         crate::inspector_particle_2d::window_unfocus(state, app);

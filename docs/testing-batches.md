@@ -4,6 +4,12 @@ Author: MiYu。2026-10-23起执行，规则入口为[AGENTS.md](../AGENTS.md)。
 
 任务完成时提交代码、必要资产和待测记录，默认累计3个功能／修复任务后合并验证。原始日志、截图、性能采样等写入`tmp/docs-artifacts/testing-batches/<批次号>/`；本文件只保留范围、状态和精简结论。
 
+## v2 · 矩形动画瓦片夹具与双端逐帧对账（`subtask_144ebaaa`）
+
+- 范围为 `assets/tilemap-animated-tiles/` 和 `scripts/verify-animated-tiles.py`。九对资产及侧车与 `77419ec` 字节一致。`python scripts/verify-animated-tiles.py --fixture-only`、`--self-test`、`npm run check:asset-meta` 均通过。自测覆盖 61 步正例及 14 类拒绝，其中包括缺步、重步、未知层／块、上传越预算、冷抓计数和像素误差。
+- `task_75a6d39a` 接入 [系统 §5.4](designs/tilemap-animated-tiles.md#54-当前接线与固定候选判据task_2f7bd767) 连续报告。两个输出目录各写 `frames.json` 和 `frames/F00.png` 至 `frames/F60.png`。报告根对象含 `host`（`editor` 或 `tile_player`）、`mode: "continuous"` 和 `frames`。按顺序写入 `step`（0～60）及 `layers` 对象，层名固定为 `AnimLayer`、`ConveyorLayer`。各层记录 `visible_chunks`、`culled_chunks`、`uploaded_chunks`、`uploaded_bytes` 和 `uploads`，其中 `uploads` 是 `{"chunk":[x,y],"bytes":n}` 的逐块数组，数据取自该帧实际上传点，包含零上传帧。字节统计为实际块实例数据（128 B／格），F00 共 10 块，AnimLayer 为 8 块／1408 B、ConveyorLayer 为 2 块／512 B。两端从各自空缓存开始，以同一缓存连续渲染；主轨迹采集每步一次，重复步零上传在独立探针中核验。
+- **待集成候选验证。** `task_b6654b4e` 固定同一提交的 Release Editor、Player 和 CLI 后运行 `python scripts/verify-animated-tiles.py --binary-dir target/release --candidate <集成SHA>`。脚本按序执行 Editor `--nographics --verify-animated-tiles <out>/editor` 与 Player `--project <out>/editor/project --scene assets/tilemap-animated-tiles/scenes/Main.mscene.ron --width 320 --height 180 --frames 60 --nographics --out <out>/tile_player --animated-tiles-report <out>/tile_player`。可用 `--editor-report <Editor frames.json> --player-report <Player frames.json>` 单独复验主轨迹。风险为两端的真实上传遥测和连续报告仍需集成；同候选还需跑缺帧、缺基底、重烘焙、图集回源和 §5.4 的物理／阴影回归。证据目录为 `tmp/docs-artifacts/testing-batches/tilemap-animated-tiles/`。
+
 ## v2 · 2D 单向平台物理内核交接（`task_aafc201b`）
 
 物理实现位于 `crates/me-physics/src/{lib.rs,one_way2d.rs,world2d.rs,world2d/one_way.rs,world2d/step.rs}`，定向测试位于 `one_way2d_tests.rs`。按 [物理规格](designs/physics-2d-one-way-platform.md) 和 [编辑器规格](designs/physics-2d-one-way-platform-ue.md) 衔接 QuickJS（`subtask_7fbdf28a`）、Scene（`subtask_6ce1c2f4`）和双端夹具（`subtask_8ee67015`）。
@@ -4466,3 +4472,30 @@ CIFU-01 归因：`git diff --numstat af8b921 76af5b2 -- <五个高水位文件>`
 - PowerShell AST、RON 字段读取、扩展路径显示过滤及 UI 回执解析通过。回执解析使用 10 项齐全与缺项两组输入。首轮 target/debug 的 engine add 比对到不同构建 ID，退出 4，驱动退出 1，隔离目录与硬链接已清理。[身份拒绝回执](../tmp/docs-artifacts/testing-batches/hub-project-cache/c1967c784d734f1e8fc3c40667a3ce8b/receipt.ron)
 - 用 `pwsh -NoProfile -File scripts/verify-hub-project-cache.ps1 -BinDir target/debug -FixtureOnly` 运行预建程序，退出 0。Hub 建立 5 个隔离工程，真实 CLI 烘焙得到 327 UTF-16 单元的中文工程根、507 单元的最深图集页。434 单元只读文件和 Junction 的清理探针通过，外部诱饵、宿主 .mengine 与候选程序指纹一致。回执状态为 FixtureOnly，18 个 HC／HCU 用例均为 NotRun。[冒烟回执](../tmp/docs-artifacts/testing-batches/hub-project-cache/6ca387f73300427dbbed6cbf850893f7/receipt.ron) · [操作与文件指纹](../tmp/docs-artifacts/testing-batches/hub-project-cache/6ca387f73300427dbbed6cbf850893f7/hub-cache-verify.log)
 - 正式矩阵待 task_8bfe1bd6 接通缓存命令及逐项 UI 回执，再由 task_34e6c02b 使用固定四程序 Release 执行。原生桌面 HCU-DESK-01 留 task_a11ee928。夹具工作随 Hub 功能计数。
+
+## 动画瓦片创建与资产 Inspector（`subtask_8b05d152`，归入 `task_5240ef4f`）
+
+- **变更路径**　`crates/me-editor/src/tile_inspector_*.rs`、`inspector_panel.rs`、`context_menus.rs`、`sprite_slice_editor.rs`、`tile_palette.rs` 和 Inspector 命令、焦点、文本及选色接线。动画采样与资产编辑 API 依赖 `8ee8902`。
+- **本地检查通过**　`cargo check --locked --offline -p me-editor --message-format=short`、`cargo test --locked --offline -q -p me-editor tile_inspector_actions::tests`、`python scripts/check-arch.py`、`npm run check:asset-meta`。定向用例 4 通过、0 失败，覆盖 UiTree 命中、创建与重名、原字节保存、独立撤销和缺帧恢复。测试从隔离工作树的 `tmp/docs-artifacts/tile-inspector-tests/` 创建临时工程，随回执清理。
+- **待集成验证**　应用隔离工作树的 `tmp/docs-artifacts/subtask-8b05d152/shared-hooks.patch`（Palette/Scene 指针与创建弹窗接线）后执行 `AT-01～04、AT-08、AT-10～12`。重点核对 Project 源图拖入保留被检视瓦片、200 px 窄栏控件命中、资产与场景撤销隔离、图集缺页回退及跨端场景采样。完整验收使用 `--nographics --verify-animated-tiles` 和独立 `me-player` 离屏；物理输入、IME、混合 DPI 与窗口化预览帧率登记为 `DESK-AT-01～04`。
+- **批次状态**　子项待父任务集成与验证。父任务统一登记功能批次计数，此子项计数 `+0`。
+
+## 矩形 TileAsset 帧动画集成 · task_75a6d39a
+
+- **候选范围**　`codex/task-75a6d39a-animated-tiles` 自 `746624d` 汇合资产与 Cook `8ee8902`、共享渲染 `9c67da8`、Player `305362c`、Editor 探针 `6e2b14f` 和对账器 `00f88f4`。移植 `5d2695d` 的 Inspector 及 `bd5cc0d` 的 Palette／Scene 编辑入口。九对夹具与 `77419ec` 字节一致。
+- **路径与取证**　`crates/me-asset/src/tile/`、`crates/me-cli/src/cook.rs` 接通资产采样和 Cook 依赖；`crates/me-render/src/tilemap/` 记录可见块真实上传；`crates/me-editor/src/{tile_inspector_actions.rs,tile_palette.rs,tile_anim_scene_preview.rs,headless_canvas/animated_tiles.rs}` 与 `crates/me-player/src/animated_tiles_report.rs` 接通两个入口。Editor 共享固定步、Edit Scene 独立预览，Play 启动先注册碰撞。在阴影轮廓修订相同时保留组件。风险集中在热重烘焙时的采样切换、原生滚动拖放及 DPI 命中。
+- **状态**　集成功能批次计数 `+1`。下游 `task_b6654b4e` 从该分支固定同源码 Release Editor／Player／CLI 后，执行 `python -B scripts/verify-animated-tiles.py --binary-dir <固定程序目录> --candidate <集成提交>`。按规格复核双端 F00～F60 全图 RGBA、块上传与字节、图集重烘焙／缺页、缺基底预检及旧静态路径。`task_11c9133c` 复用 QA 候选完成原生 AT 与 DESK-AT 走查。
+### 定向验证
+
+以下命令从集成工作树根目录执行，复用主仓 `target/`。证据目录为 [本次回执](../tmp/docs-artifacts/testing-batches/tilemap-animated-tiles/task_75a6d39a/receipt.json)。
+
+| 命令 | 退出码 | 实测 |
+| --- | ---: | --- |
+| `cargo build --locked --offline -q -p me-editor --bin me-editor --message-format=short`；`me-editor.exe --nographics --verify-animated-tiles <证据目录>/editor-final` | 0 / 0 | 18 项通过，含创建、拖放重排、草稿撤销、Scene 保存与重开、缺帧重绑、200 px 命中。源图主轨迹 61 帧通过。 |
+| `cargo check --locked --offline -q -p me-player --message-format=short` | 0 | 连续报告入口类型检查通过。 |
+| `cargo test --locked --offline -q -p me-asset animated_tile`；`cargo test --locked --offline -q -p me-cli --test tile_cook` | 0 / 0 | 4 项资产测试、1 项 Cook 集成测试通过。 |
+| `me-cli.exe cook <隔离工程>` | 0 / 0 / 1 | 正常、缺帧、缺基底。缺帧 4 条去重告警，删除的可选切片使受影响图集走源图。保留图集作者文件。插入无关错误切片 #777 的对照用 `cargo run --locked --offline -q -p me-cli -- cook <对照工程>` 退出 1，继续阻断。 |
+| `python -B scripts/verify-animated-tiles.py --fixture-only`；`python -B scripts/verify-animated-tiles.py --self-test` | 0 / 0 | 九对夹具，61 步正例，14 个反例均被拒绝。冷抓缺帧告警按请求刻度实际命中的 Tile／帧索引核对。 |
+| `python -B scripts/check-arch.py`；`npm run check:asset-meta`；`git diff --cached --check` | 0 / 0 / 0 | 资产侧车无错误。架构检查 17 条软告警，含现有 `sprite_atlas.rs` 增至 613 行。 |
+
+Editor F00 上传 10 块，其中 AnimLayer 8 块。AnimLayer 在 F05／F10／F30 上传 3／6／4 块。主轨迹中屏外 `(20,0)` 零逐格求值、构建和上传，入屏即追帧，静态 `(1,0)` 在 F01～F60 零重传。碰撞与阴影重建均为 0，首次入碰撞在 F01，额外接触事件为 0，箱体最大 Y 偏移为 `0.00002146 m`。见 [逐项结果](../tmp/docs-artifacts/testing-batches/tilemap-animated-tiles/task_75a6d39a/editor-final/editor-cases.json) 和 [逐帧上传](../tmp/docs-artifacts/testing-batches/tilemap-animated-tiles/task_75a6d39a/editor-final/frames.json)。

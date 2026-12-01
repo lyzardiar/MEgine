@@ -6,6 +6,11 @@
 //! - Asset Inspector (including `Model Importer` 3D preview for `.glb`/`.gltf` models)
 //! - Interactive Dual-Mode 3D `PREVIEW [Mesh | Material]` drawer at the bottom.
 
+#[path = "tile_inspector_actions.rs"]
+pub(crate) mod tile_inspector_actions;
+#[path = "tile_inspector_ui.rs"]
+pub(crate) mod tile_inspector_ui;
+
 #[path = "inspector_script.rs"]
 pub(crate) mod script;
 #[cfg(test)]
@@ -46,6 +51,9 @@ pub fn build_inspector(tree: &mut UiTree, app: &App, state: &EditorState, w: f32
     crate::inspector_camera_follow_2d::clear_layout(state);
     if state.script_debug.paused.is_none() && crate::inspector_skin2d::selected(state) && let Some(path) = &state.selected_asset {
         return crate::inspector_skin2d::asset(tree, state, path, w, h);
+    }
+    if state.script_debug.paused.is_none() && crate::inspector_panel::tile_inspector_actions::is_selected(state) && let Some(path) = &state.selected_asset {
+        return crate::inspector_panel::tile_inspector_ui::build(tree, state, path, w, h);
     }
     if state.script_debug.paused.is_none() && crate::rule_tile_actions::is_selected(state) && let Some(path) = &state.selected_asset {
         return crate::rule_tile_ui::build(tree, state, path, w, h);

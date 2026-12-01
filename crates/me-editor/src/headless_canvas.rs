@@ -16,6 +16,7 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use winit::event::{ElementState, MouseButton};
 
+mod animated_tiles;
 mod atlas;
 #[path = "headless_anim2d.rs"]
 pub(crate) mod anim2d;
@@ -36,6 +37,7 @@ mod physics;
 mod physics_joints;
 mod rule_tile;
 mod tilemap;
+mod tilemap_verification;
 
 const DIMENSIONS: [u32; 2] = [1600, 900];
 const BUTTON: &str = "BottomCenter_SwapBtn";
@@ -67,32 +69,11 @@ pub(crate) fn run_if_requested(args: &[String]) -> bool {
         focus_nav::verify(Path::new(output)).expect("Canvas focus verification");
         return true;
     }
-    if let Some(index) = args.iter().position(|arg| arg == "--verify-rule-tile") {
-        assert!(args.iter().any(|arg| arg == "--nographics"), "--verify-rule-tile requires --nographics");
-        let output = args.get(index + 1).filter(|arg| !arg.starts_with("--")).expect("--verify-rule-tile requires an output directory");
-        std::thread::scope(|scope| {
-            let run = std::thread::Builder::new().name("rule-tile-verification".into()).stack_size(8 * 1024 * 1024);
-            let job = run.spawn_scoped(scope, || rule_tile::verify(Path::new(output), args).unwrap_or_else(|err| panic!("RuleTile editor verification: {err}")))
-                .expect("spawn RuleTile editor verification");
-            if let Err(panic) = job.join() { std::panic::resume_unwind(panic); }
-        });
-        return true;
-    }
+    if tilemap_verification::run_if_requested(args) { return true; }
     if let Some(index) = args.iter().position(|arg| arg == "--verify-canvas-controls") {
         assert!(args.iter().any(|arg| arg == "--nographics"), "--verify-canvas-controls requires --nographics");
         let output = args.get(index + 1).filter(|arg| !arg.starts_with("--")).expect("--verify-canvas-controls requires an output directory");
         controls::verify(Path::new(output)).unwrap_or_else(|err| panic!("Canvas controls verification: {err}"));
-        return true;
-    }
-    if let Some(index) = args.iter().position(|arg| arg == "--verify-tilemap-editor") {
-        assert!(args.iter().any(|arg| arg == "--nographics"), "--verify-tilemap-editor requires --nographics");
-        let output = args.get(index + 1).filter(|arg| !arg.starts_with("--")).expect("--verify-tilemap-editor requires an output directory");
-        std::thread::scope(|scope| {
-            let run = std::thread::Builder::new().name("tilemap-verification".into()).stack_size(8 * 1024 * 1024);
-            let job = run.spawn_scoped(scope, || tilemap::verify(Path::new(output)).unwrap_or_else(|err| panic!("Tilemap editor verification: {err}")))
-                .expect("spawn Tilemap editor verification");
-            if let Err(panic) = job.join() { std::panic::resume_unwind(panic); }
-        });
         return true;
     }
     if let Some(index) = args.iter().position(|arg| arg == "--verify-canvas-auto-layout") {

@@ -44,6 +44,7 @@ impl PreviewPan {
 impl EditorInputController {
     pub(crate) fn cancel_sprite_asset_drag(&mut self, state: &mut EditorState) -> bool {
         if !matches!(self.active_drag, Some(ActiveDrag::SpriteAsset { .. })) { return false; }
+        crate::inspector_panel::tile_inspector_actions::input::drag_hover(state, None, self.cursor_px, None);
         self.active_drag = None;
         crate::inspector_particle_2d::flipbook_actions::cancel_drag(state);
         true

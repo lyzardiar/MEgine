@@ -2,9 +2,10 @@
 
 use crate::sprite_normals::{AuthoredSprites, SpriteNormals};
 use me_asset::{
-    AssetMeta, CookCache, CookKey, ImporterKind, RuleTileSpriteDependency, SpriteAssetIndex, SpriteAtlas, SpriteAtlasCatalog, TileAssetIndex, TileSpriteDependency, bake_sprite_atlases_for_cook, cook_gltf_mesh,
+    AssetMeta, CookCache, CookKey, ImporterKind, RuleTileSpriteDependency, SpriteAssetIndex, SpriteAtlas, SpriteAtlasCatalog, TileAnimationFrameWarning, TileAssetIndex, TileSpriteDependency, cook_gltf_mesh, cook_sprite,
     cook_texture_bc5_normal, cook_texture_bc7, import_sprite, load_cooked_mesh, load_cooked_texture,
 };
+use me_asset::sprite_atlas::bake_sprite_atlases_for_cook_with_tile_fallbacks;
 use me_base::AssetGuid;
 use serde::Serialize;
 use std::collections::{BTreeMap, BTreeSet};
@@ -20,6 +21,8 @@ pub struct CookSummary {
     pub sprite_atlases_cooked: usize,
     pub sprite_atlas_pages: usize,
     pub tile_dependencies: Vec<TileSpriteDependency>,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub tile_animation_frame_warnings: Vec<TileAnimationFrameWarning>,
     pub rule_tile_dependencies: Vec<RuleTileSpriteDependency>,
     #[serde(skip)]
     pub(crate) tile_payload: BTreeSet<String>,
@@ -146,8 +149,18 @@ pub fn cook_project(project_dir: &Path, clean_cache: bool) -> Result<CookSummary
 pub(crate) fn cook_with_sprites(project_dir: &Path, clean_cache: bool, sprites: &SpriteAssetIndex, authored: Option<&AuthoredSprites>) -> Result<CookSummary, String> {
     let t_cook = Instant::now();
     let tiles = TileAssetIndex::scan(project_dir).map_err(|err| err.to_string())?;
-    let tile_dependencies = tiles.validate_sprite_dependencies(sprites).map_err(|err| err.to_string())?;
+    let mut tile_report = tiles.check_sprite_dependencies(sprites).map_err(|err| err.to_string())?;
     let rule_tile_dependencies = tiles.validate_rule_tile_sprite_dependencies(sprites).map_err(|err| err.to_string())?;
+    let sources_with_bad_frames: Vec<_> = tile_report.frame_warnings.iter().filter_map(|warning| {
+        let source = sprites.resolve(Some(warning.sprite.guid), &warning.sprite_path).ok()?;
+        Some((source, warning.sprite.slice_id))
+    }).collect();
+    let mut bad_slice_sources = BTreeMap::<_, BTreeSet<_>>::new();
+    for &(source, slice_id) in &sources_with_bad_frames {
+        if source.meta.sprite.slices.iter().any(|slice| slice.id == slice_id) && !rule_tile_dependencies.iter().any(|dep| dep.sprite_path == source.relative) {
+            bad_slice_sources.entry(source.relative.as_str()).or_default().insert(slice_id);
+        }
+    }
     let mut sprite_normals = SpriteNormals::collect(sprites);
     if !sprite_normals.unavailable.is_empty() {
         let collected;
@@ -158,7 +171,7 @@ pub(crate) fn cook_with_sprites(project_dir: &Path, clean_cache: bool, sprites: 
                 &collected
             }
         };
-        let required: BTreeSet<_> = authored.required.iter().copied().chain(tile_dependencies.iter().map(|dep| dep.sprite.guid))
+        let required: BTreeSet<_> = authored.required.iter().copied().chain(tile_report.dependencies.iter().map(|dep| dep.sprite.guid))
             .chain(rule_tile_dependencies.iter().map(|dep| dep.sprite.guid)).collect();
         sprite_normals.unavailable.retain(|(guid, _)| guid.is_none_or(|guid| !required.contains(&guid)));
         sprite_normals.broken_sources.retain(|_, guid| !required.contains(guid));
@@ -183,7 +196,7 @@ pub(crate) fn cook_with_sprites(project_dir: &Path, clean_cache: bool, sprites: 
     let src_bytes = Arc::new(AtomicU64::new(0));
     let cooked_keys = Arc::new(std::sync::Mutex::new(Vec::<(bool, CookKey)>::new()));
     let errors = Arc::new(std::sync::Mutex::new(Vec::<String>::new()));
-    let sprite_errors = Arc::new(std::sync::Mutex::new(Vec::<(String, String)>::new()));
+    let sprite_errors = Arc::new(std::sync::Mutex::new(Vec::<(String, me_asset::AssetError)>::new()));
 
     let pool = me_jobs::compute_pool();
     pool.scope(|s| {
@@ -202,6 +215,7 @@ pub(crate) fn cook_with_sprites(project_dir: &Path, clean_cache: bool, sprites: 
             let errors = Arc::clone(&errors);
             let sprite_errors = Arc::clone(&sprite_errors);
             let item = item.clone();
+            let bad_slice_sources = &bad_slice_sources;
 
             s.spawn(async move {
                 match item {
@@ -210,14 +224,27 @@ pub(crate) fn cook_with_sprites(project_dir: &Path, clean_cache: bool, sprites: 
                         if let Err(error) = (|| -> Result<(), me_asset::AssetError> {
                             let size = std::fs::metadata(&path)?.len();
                             src_bytes.fetch_add(size, Ordering::Relaxed);
-                            let (meta, _) = import_sprite(&cache, &path, &relative)?;
-                            let tag: &[u8] = if meta.sprite.srgb { b"sprite_rgba8_srgb" } else { b"sprite_rgba8_unorm" };
-                            let key = CookKey::compute(&std::fs::read(&path)?, &[], tag);
+                            let (bytes, srgb) = match import_sprite(&cache, &path, &relative) {
+                                Ok((meta, _)) => (std::fs::read(&path)?, meta.sprite.srgb),
+                                // A malformed frame rectangle must not discard the valid pixels needed by the base.
+                                Err(error @ me_asset::AssetError::InvalidSprite(_)) => {
+                                    let Some(bad_slices) = bad_slice_sources.get(relative.as_str()) else { return Err(error); };
+                                    let mut meta = AssetMeta::read(&path, &relative, ImporterKind::Sprite)?;
+                                    let bytes = std::fs::read(&path)?;
+                                    let texture = cook_sprite(&cache, &bytes, &meta.sprite)?;
+                                    meta.sprite.slices.retain(|slice| !bad_slices.contains(&slice.id));
+                                    meta.sprite.validate([texture.width, texture.height])?;
+                                    (bytes, meta.sprite.srgb)
+                                }
+                                Err(error) => return Err(error),
+                            };
+                            let tag: &[u8] = if srgb { b"sprite_rgba8_srgb" } else { b"sprite_rgba8_unorm" };
+                            let key = CookKey::compute(&bytes, &[], tag);
                             tex_count.fetch_add(1, Ordering::Relaxed);
                             cooked_keys.lock().unwrap().push((true, key));
                             Ok(())
                         })() {
-                            sprite_errors.lock().unwrap().push((relative, error.to_string()));
+                            sprite_errors.lock().unwrap().push((relative, error));
                         }
                     }
                     SourceItem::Texture { path, is_normal, .. } => {
@@ -287,18 +314,42 @@ pub(crate) fn cook_with_sprites(project_dir: &Path, clean_cache: bool, sprites: 
     }
     let mut sprite_failures = sprite_errors.lock().unwrap();
     if !sprite_failures.is_empty() {
-        sprite_failures.sort_unstable();
-        let errors: Vec<_> = sprite_failures.iter().map(|(relative, error)| {
-            let dependents: Vec<_> = tile_dependencies.iter().filter(|dep| dep.sprite_path == *relative)
+        sprite_failures.sort_unstable_by(|a, b| a.0.cmp(&b.0));
+        let mut failed_frame_sources = BTreeMap::new();
+        let errors: Vec<_> = sprite_failures.iter().filter_map(|(relative, error)| {
+            let tile_refs = || tile_report.dependencies.iter().filter(|dep| dep.sprite_path == *relative);
+            let rule_refs = || rule_tile_dependencies.iter().filter(|dep| dep.sprite_path == *relative);
+            let used_by_frame = tile_refs().any(|dep| dep.frame_index.is_some()) || sources_with_bad_frames.iter().any(|(source, _)| source.relative == *relative);
+            let frame_source_failed = match error {
+                // A valid image header can mask an undecodable pixel payload.
+                me_asset::AssetError::Image(_) => used_by_frame,
+                me_asset::AssetError::InvalidSprite(_) => bad_slice_sources.contains_key(relative.as_str()) && tile_refs().next().is_none(),
+                _ => false,
+            };
+            if frame_source_failed && !tile_refs().any(|dep| dep.frame_index.is_none()) && rule_refs().next().is_none() {
+                failed_frame_sources.insert(relative.as_str(), error);
+                return None;
+            }
+            let dependents: Vec<_> = tile_refs()
                 .map(|dep| format!("Tile {} (GUID {}) -> Sprite {} #{}", dep.tile_path, dep.tile_guid, dep.sprite.guid, dep.sprite.slice_id))
-                .chain(rule_tile_dependencies.iter().filter(|dep| dep.sprite_path == *relative).map(|dep| {
+                .chain(rule_refs().map(|dep| {
                     format!("RuleTile {} (GUID {}, {}) -> Sprite {} #{}", dep.tile_path, dep.tile_guid, rule_label(dep.rule_id), dep.sprite.guid, dep.sprite.slice_id)
                 })).collect();
-            if dependents.is_empty() { format!("{relative}: {error}") } else { format!("{} ({relative}): {error}", dependents.join(", ")) }
+            Some(if dependents.is_empty() { format!("{relative}: {error}") } else { format!("{} ({relative}): {error}", dependents.join(", ")) })
         }).collect();
-        return Err(errors.join("; "));
+        if !errors.is_empty() { return Err(errors.join("; ")); }
+        tile_report = tiles.check_sprite_dependencies_with(sprites, |source| {
+            if let Some(error) = failed_frame_sources.get(source.relative.as_str()) {
+                return Err(me_asset::AssetError::InvalidSprite(error.to_string()));
+            }
+            source.dimensions()
+        }).map_err(|err| err.to_string())?;
     }
-    let atlases = bake_sprite_atlases_for_cook(project_dir, clean_cache, &sprite_normals.unavailable).map_err(|error| error.to_string())?;
+    let tile_dependencies = tile_report.dependencies;
+    let tile_animation_frame_warnings = tile_report.frame_warnings;
+    for warning in &tile_animation_frame_warnings { eprintln!("warning: {warning}"); }
+    let missing_tile_slices = tile_animation_frame_warnings.iter().map(|warning| warning.sprite).collect();
+    let atlases = bake_sprite_atlases_for_cook_with_tile_fallbacks(project_dir, clean_cache, &sprite_normals.unavailable, &missing_tile_slices).map_err(|error| error.to_string())?;
     sprite_normals.report();
     let cook_seconds = t_cook.elapsed().as_secs_f64();
 
@@ -364,6 +415,7 @@ pub(crate) fn cook_with_sprites(project_dir: &Path, clean_cache: bool, sprites: 
         sprite_atlases_cooked: atlases.len(),
         sprite_atlas_pages: atlases.iter().map(|atlas| atlas.pages.len()).sum(),
         tile_dependencies,
+        tile_animation_frame_warnings,
         rule_tile_dependencies,
         tile_payload,
         atlas_authors,

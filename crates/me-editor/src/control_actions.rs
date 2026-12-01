@@ -81,6 +81,7 @@ pub(crate) fn inspect_asset(state: &mut EditorState, path: PathBuf) {
     if state.tile_palette.project_reveal().as_ref().is_some_and(|asset| *asset != path) {
         if let Some(scroll) = state.tile_palette.take_project_reveal_offset() { state.project_scroll = scroll; }
     }
+    crate::inspector_panel::tile_inspector_actions::inspect(state, &path);
     state.rule_tile.show_inspector = crate::rule_tile_actions::is_asset(&path);
     crate::rule_tile_actions::inspect(state, &path);
     crate::sprite_atlas_ui::inspect(state, &path);
@@ -92,7 +93,7 @@ pub(crate) fn inspect_asset(state: &mut EditorState, path: PathBuf) {
 }
 
 pub fn apply_slider_value(id: &str, t: f32, state: &mut EditorState, app: &mut App) {
-    if crate::skinning_3d::edit_slider(state, app, id, t) || crate::lighting_2d_actions::slider(id, t, state, app) || crate::tool_state::frame_debugger_actions::slider(id, t, &mut state.tools.frame_dbg) || apply_inspector_slider(id, t, state, app) || apply_tool_slider(id, t, state, app) {
+    if crate::inspector_panel::tile_inspector_actions::input::slider(id, t, state) || crate::skinning_3d::edit_slider(state, app, id, t) || crate::lighting_2d_actions::slider(id, t, state, app) || crate::tool_state::frame_debugger_actions::slider(id, t, &mut state.tools.frame_dbg) || apply_inspector_slider(id, t, state, app) || apply_tool_slider(id, t, state, app) {
         return;
     }
     if id == "Slider_ProjZoom" {
@@ -111,7 +112,7 @@ pub fn handle_unity_command(
 ) -> bool {
     if crate::sprite_draft_leave::command(name, state, app, renderer.as_deref_mut()) || crate::sprite_draft_leave::guard_command(name, state) { return true; }
     if crate::script_debug_ui::command(state, name) { return true; }
-    if crate::rule_tile_actions::command(name, state, app) || crate::lighting_2d_actions::command(name, state, app) { return true; }
+    if crate::inspector_panel::tile_inspector_actions::command(name, state, app) || crate::rule_tile_actions::command(name, state, app) || crate::lighting_2d_actions::command(name, state, app) { return true; }
     if crate::inspector_particle_2d::handle(name, state, app) || crate::tile_palette::command(name, state, app)
         || crate::inspector_tilemap::command(name, state, app)
         || crate::physics_2d::handle_command(name, state, app)

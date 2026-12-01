@@ -218,27 +218,32 @@ impl TileBrush {
     }
 
     pub(crate) fn status(&self, app: &App, state: &EditorState) -> Option<String> {
-        if let Some(stroke) = &self.stroke { return Some(stroke.status()); }
-        if state.scene_is_2d && self.target.is_some() && state.is_playing { return Some("Tile editing is available in Edit Mode".into()); }
-        if let Some(message) = &self.feedback { return Some(message.clone()); }
-        let mode = self.mode?;
+        let inspecting = state.is_playing && state.scene_is_2d && self.target.is_some();
+        if !inspecting && let Some(message) = &self.feedback { return Some(message.clone()); }
+        let mode = if inspecting { Mode::Pick } else { self.mode? };
+        if inspecting && self.hover.is_none() { return Some("Tile editing is available in Edit Mode".into()); }
         if let Err(reason) = self.target_for(app, state) { return Some(reason); }
-        let mut text = format!("{} · {}", self.layer_name(app).unwrap_or_default(), mode.label());
+        let mut text = format!("{} · {}", self.layer_name(app).unwrap_or_default(), if inspecting { "Inspect" } else { mode.label() });
         if let Some(cell) = self.hover {
             let ([x, y], _) = cell.split()?;
             text.push_str(&format!(" · Cell ({},{}) · Chunk ({x},{y})", cell.x, cell.y));
             let map = self.target.and_then(|layer| app.world.get::<Tilemap>(layer));
-            let occupied = map.and_then(|layer| layer.tile_at(cell)).is_some();
+            let placed = map.and_then(|layer| layer.tile_at(cell));
+            let reference = if mode == Mode::Paint { self.tile() } else { placed };
+            if let Some(tile) = reference && let Some(readout) = crate::tile_anim_scene_preview::brush_readout(state, tile, cell, crate::tile_anim_scene_preview::view_clock(state, app, crate::state::ViewportTab::Scene)) {
+                text.push_str(&format!(" · {readout}"));
+            }
             match mode {
                 Mode::Paint if self.tile.is_none() => text.push_str(" · Select a Tile to paint"),
                 Mode::Paint if !self.can_paint() => text.push_str(" · Tile reference unavailable"),
-                Mode::Erase | Mode::Pick if !occupied => text.push_str(" · Empty cell"),
+                Mode::Erase | Mode::Pick if placed.is_none() => text.push_str(" · Empty cell"),
                 Mode::Pick => if let Some(result) = map.and_then(|map| crate::tile_brush_rule_preview::pick(state, map, cell)) {
                     text.push_str(&format!(" · {}", crate::tile_brush_rule_preview::summary(result)));
                 },
                 _ => {}
             }
         }
+        if let Some(stroke) = &self.stroke { text.push_str(&format!(" · {}", stroke.status())); }
         Some(text)
     }
 
@@ -302,7 +307,7 @@ pub(crate) fn sync_hover(state: &mut EditorState, app: &App, tree: &UiTree, curs
 fn refresh_hover(state: &mut EditorState, app: &App, tree: Option<&UiTree>, extend: bool) {
     validate(state, app);
     let scrolling = state.tile_brush.scroll_until.is_some_and(|end| Instant::now() < end);
-    let cell = if state.tile_brush.mode.is_some() && !scrolling && !blocked(state) && !state.tools.frame_dbg.frozen(0) {
+    let cell = if (state.tile_brush.mode.is_some() || state.is_playing && state.scene_is_2d) && !scrolling && !blocked(state) && !state.tools.frame_dbg.frozen(0) {
         state.tile_brush.pointer.zip(tree)
             .and_then(|(cursor, tree)| scene_rect(tree, cursor).and_then(|rect| cell_at(state, app, cursor, rect)))
     } else { None };
