@@ -4226,3 +4226,24 @@ try {
 - `SpriteAssets::resolve_normal(&mut SceneRenderer, albedo: SpriteKey) -> Option<(SpriteTexture, SpriteSampling)>` 提供独立纹理和驻留状态。使用法线自己的 UV 和最近邻原点。无有效法线时走平面分支，`normal_status(albedo)` 提供恢复和失效诊断。
 
 实现与定向检查随原资产前置交付。方向光场、Editor／Player 实际受光和 Release 四场景像素属于下游验收。Windows、Web 和 Android 已比较运行包载荷，目标环境原生运行留固定候选单。依据 [Sprite 法线系统规格](designs/sprite-normal-lighting-2d.md)。
+
+## Light2D 四附件与双纹理保序批次（`subtask_492a9e9f`）
+
+- 基线 `8670bf4`，代码候选为 `b117dc5`。方向光场由 `crates/me-gpu/src/lightmap_2d.rs`、`lightmap_2d.wgsl` 和 `lightmap_2d/{mrt.rs,basis.wgsl}` 实现。每个方向光照类分配四层 `Rgba16Float`，以同一次模板测试写入平面亮度及三组有符号系数。附件 Alpha 保持 1。平面帧每类使用一层。
+- `crates/me-gpu/src/ordered_quad{.rs,.wgsl}`、`ordered_quad/{normal,stream}.rs`、`resources.rs` 和 `draw_truncate.rs` 负责独立线性法线采样、UV 翻转切基与双页保序提交。无有效法线的图元沿用当前批次的法线页，发生实际页冲突时原位切批。无光图的 Overlay 路径使用既有白色照明回退。验证入口为 `crates/me-gpu/src/lightmap_2d/tests.rs` 和 `crates/me-gpu/tests/ordered_quad_normal.rs`。
+
+### NORMAL_WORLD 调用接口
+
+- 有可见法线 Lit 图元时调用 `LightMap2DRenderer::render_directional(gpu, encoder, LightMap2DDirectionalFrame { size, view_proj, slices }, observer) -> Option<&LightMap2D>`。每个 `LightMap2DDirectionalSlice` 包含 `global_linear_rgb` 与 `points`，点光为 `LightMap2DDirectionalPoint { light: LightMap2DPoint, height }`。普通帧继续调用 `render`。两条路径的 `with_light_slice` 参数均为逻辑类编号，`LightMap2D::layer_stride()` 返回物理跨度。
+- 使用 `OrderedQuad::with_sprite_normal(QuadNormal { texture, uv_rect, uv_clamp, filter, texel_origin, scale, flip }) -> OrderedQuad` 附加独立采样。调用方传入已按翻转排好顺序的 UV 端点，`flip` 传切基符号。整数最近邻通过 `texel_origin` 与本地纹素范围指定。使用 `OrderedQuad::has_active_normal()` 检查已挂有效法线数据的 Lit 图元，再通过既有 `render_stream_lit_with_trace` 按原画家序提交。法线槽从线性资源解析器取得。
+
+| Debug 定向检查 | 退出码 | 实测结果 |
+| --- | --- | --- |
+| `cargo test --locked -q -p me-gpu lightmap_2d -- --nocapture` | `0` | 5 项通过。RX 6800 XT／Vulkan 两个逻辑类的八层读回确认方向系数保留负值、所有采样 Alpha 等于 1、模板阴影和透射系数同步。旧单附件衰减、阴影、录制回放通过。 |
+| `cargo test --locked -q -p me-gpu ordered_quad -- --nocapture` | `0` | 3 项通过。中性法线、全零保护、XY 翻转、负缩放、90°／37° 旋转、独立纹素起点和 sRGB 拒绝通过。RX 6800 XT／Vulkan 数组和单槽、Microsoft Basic Render Driver／DX12 WARP 单槽均保持 8 图元画家序，得到 4 个方向批次及 3 个 Overlay 批次。 |
+| `cargo test --locked -q -p me-gpu --test ordered_quad --test projected_quad` | `0` | 既有 Quad、投影及裁剪回归 5 项通过 |
+| `python -B scripts/check-arch.py` | `0` | 23 个 crate，17 个既有行数软告警 |
+| `git diff --check 8670bf4..HEAD` | `0` | 候选差异通过 |
+| `cargo clean --target-dir target` | `0` | 隔离 Debug 产物回收 2.5 GiB，临时回执目录已清理 |
+
+- 待批次验证。接入 NORMAL_WORLD 后按系统规格 §4.3 验证 Editor／Player 四场景像素、真实视口与硬阴影回归。当前待覆盖风险为双端传参、排序层映射和实际相机目标。依据 [Sprite 法线系统规格](designs/sprite-normal-lighting-2d.md)。
