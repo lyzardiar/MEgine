@@ -112,7 +112,7 @@ pub(super) fn play_f15_worker(project: &Path) -> Result {
     probe.click("PlayButton")?;
     require(probe.state.is_playing && probe.app.world.get_non_send::<ScriptHost>().is_some_and(|host| host.enabled), "F15 worker did not start Editor Play scripts")?;
     for _ in 0..15 { probe.app.tick_fixed_once(); }
-    probe.click("StopButton")?;
+    probe.click("PlayButton")?; // The transport reuses this button for Stop.
     require(!probe.state.is_playing, "F15 worker failed to Stop")
 }
 
@@ -286,7 +286,7 @@ pub(super) fn history_and_stop(project: &Path, output: &Path) -> Result<String> 
     probe.click("PlayButton")?;
     require(probe.state.is_playing && probe.state.anim2d.preview.is_none(), "Play did not suspend local preview")?;
     probe.app.tick_fixed_once();
-    probe.click("StopButton")?;
+    probe.click("PlayButton")?;
     selected(&mut probe, 15, WEIGHT)?;
     require(!probe.state.is_playing && probe.scene() == scene && probe.history() == history && probe.document()? == edited
         && probe.state.anim2d.dirty() && probe.state.anim2d.preview.is_some_and(|p| p.tick == preview.tick && p.guid == preview.guid && p.playing == preview.playing),
