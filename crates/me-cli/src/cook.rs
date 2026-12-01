@@ -1,22 +1,30 @@
 //! Parallel project asset cooker (`me-cli cook`) powered by `me_jobs` and `me_asset::CookCache`.
 
+mod sources;
+
+use crate::audio_assets::{self, CookedAudio};
 use crate::sprite_normals::{AuthoredSprites, SpriteNormals};
 use me_asset::{
-    AssetMeta, CookCache, CookKey, ImporterKind, RuleTileSpriteDependency, SpriteAssetIndex, SpriteAtlas, SpriteAtlasCatalog, TileAssetIndex, TileSpriteDependency, bake_sprite_atlases_for_cook, cook_gltf_mesh,
+    AssetMeta, CookCache, CookKey, ImporterKind, RuleTileSpriteDependency, SpriteAssetIndex, SpriteAtlasCatalog, TileAssetIndex, TileSpriteDependency, bake_sprite_atlases_for_cook, cook_gltf_mesh,
     cook_texture_bc5_normal, cook_texture_bc7, import_sprite, load_cooked_mesh, load_cooked_texture,
 };
 use me_base::AssetGuid;
 use serde::Serialize;
 use std::collections::{BTreeMap, BTreeSet};
-use std::path::{Path, PathBuf};
+use std::path::Path;
 use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
 use std::sync::Arc;
 use std::time::Instant;
+pub(crate) use sources::is_link;
+use sources::{SourceItem, collect_sources};
 
 #[derive(Clone, Debug, Default, Serialize)]
 pub struct CookSummary {
     pub textures_cooked: usize,
     pub meshes_cooked: usize,
+    pub audio_clips_cooked: usize,
+    #[serde(skip)]
+    pub(crate) audio: Vec<CookedAudio>,
     pub sprite_atlases_cooked: usize,
     pub sprite_atlas_pages: usize,
     pub tile_dependencies: Vec<TileSpriteDependency>,
@@ -33,80 +41,6 @@ pub struct CookSummary {
     pub throughput_mb_s: f64,
     pub warm_load_ms: f64,
     pub cache_dir: String,
-}
-
-#[derive(Clone)]
-enum SourceItem {
-    Texture { path: PathBuf, relative: String, is_normal: bool },
-    Sprite { path: PathBuf, relative: String },
-    Mesh { path: PathBuf },
-    Atlas { path: PathBuf, relative: String },
-}
-
-impl SourceItem {
-    fn path(&self) -> &Path {
-        match self { Self::Texture { path, .. } | Self::Sprite { path, .. } | Self::Mesh { path } | Self::Atlas { path, .. } => path }
-    }
-}
-
-fn collect_sources(project: &Path, dir: &Path, cache_dir: &Path, out: &mut Vec<SourceItem>) {
-    let Ok(entries) = std::fs::read_dir(dir) else {
-        return;
-    };
-    for entry in entries.flatten() {
-        let p = entry.path();
-        let Ok(metadata) = std::fs::symlink_metadata(&p) else { continue };
-        if is_link(&metadata) { continue; }
-        if metadata.is_dir() {
-            let name = p.file_name().and_then(|s| s.to_str()).unwrap_or("");
-            if name.starts_with('.') || name == "target" || p == cache_dir {
-                continue;
-            }
-            collect_sources(project, &p, cache_dir, out);
-        } else if metadata.is_file() {
-            let ext = p
-                .extension()
-                .and_then(|e| e.to_str())
-                .unwrap_or("")
-                .to_ascii_lowercase();
-            match ext.as_str() {
-                "png" | "jpg" | "jpeg" | "tga" | "webp" => {
-                    let relative = p.strip_prefix(project).unwrap_or(&p).to_string_lossy().replace('\\', "/");
-                    if AssetMeta::read(&p, &relative, ImporterKind::TextureColor).is_ok_and(|meta| meta.importer == ImporterKind::Sprite) {
-                        out.push(SourceItem::Sprite { path: p, relative });
-                        continue;
-                    }
-                    let stem = p
-                        .file_stem()
-                        .and_then(|s| s.to_str())
-                        .unwrap_or("")
-                        .to_ascii_lowercase();
-                    let is_normal = stem.ends_with("_norm")
-                        || stem.ends_with("_normal")
-                        || stem.contains("normal");
-                    out.push(SourceItem::Texture { path: p, relative, is_normal });
-                }
-                "glb" | "gltf" => {
-                    out.push(SourceItem::Mesh { path: p });
-                }
-                "ron" if SpriteAtlas::is_asset_path(&p) => {
-                    let relative = p.strip_prefix(project).unwrap_or(&p).to_string_lossy().replace('\\', "/");
-                    out.push(SourceItem::Atlas { path: p, relative });
-                }
-                _ => {}
-            }
-        }
-    }
-}
-
-fn is_link(metadata: &std::fs::Metadata) -> bool {
-    #[cfg(windows)]
-    {
-        use std::os::windows::fs::MetadataExt;
-        metadata.file_attributes() & 0x400 != 0
-    }
-    #[cfg(not(windows))]
-    metadata.file_type().is_symlink()
 }
 
 fn clean_cache_except_atlases(cache_dir: &Path, atlas_dir: &Path) -> std::io::Result<()> {
@@ -174,7 +108,7 @@ pub(crate) fn cook_with_sprites(project_dir: &Path, clean_cache: bool, sprites: 
     );
 
     let mut items = Vec::new();
-    collect_sources(project_dir, project_dir, &cache_dir, &mut items);
+    collect_sources(project_dir, project_dir, &cache_dir, &me_project::asset_mount(project_dir), &mut items);
     items.sort_by(|a, b| a.path().cmp(b.path()));
 
     let tex_count = Arc::new(AtomicUsize::new(0));
@@ -183,6 +117,7 @@ pub(crate) fn cook_with_sprites(project_dir: &Path, clean_cache: bool, sprites: 
     let src_bytes = Arc::new(AtomicU64::new(0));
     let cooked_keys = Arc::new(std::sync::Mutex::new(Vec::<(bool, CookKey)>::new()));
     let errors = Arc::new(std::sync::Mutex::new(Vec::<String>::new()));
+    let audio_results = Arc::new(std::sync::Mutex::new(Vec::new()));
     let sprite_errors = Arc::new(std::sync::Mutex::new(Vec::<(String, String)>::new()));
 
     let pool = me_jobs::compute_pool();
@@ -200,12 +135,19 @@ pub(crate) fn cook_with_sprites(project_dir: &Path, clean_cache: bool, sprites: 
             let src_bytes = Arc::clone(&src_bytes);
             let cooked_keys = Arc::clone(&cooked_keys);
             let errors = Arc::clone(&errors);
+            let audio_results = Arc::clone(&audio_results);
             let sprite_errors = Arc::clone(&sprite_errors);
+            let cache_dir_for_audio = &cache_dir;
             let item = item.clone();
 
             s.spawn(async move {
                 match item {
                     SourceItem::Atlas { .. } => {}
+                    SourceItem::Audio { path, relative } => {
+                        let output = audio_assets::cook(&cache, cache_dir_for_audio, &path, &relative);
+                        if let Ok((_, size)) = &output { src_bytes.fetch_add(*size, Ordering::Relaxed); }
+                        audio_results.lock().unwrap().push((relative, output.map(|(clip, _)| clip)));
+                    }
                     SourceItem::Sprite { path, relative } => {
                         if let Err(error) = (|| -> Result<(), me_asset::AssetError> {
                             let size = std::fs::metadata(&path)?.len();
@@ -298,6 +240,7 @@ pub(crate) fn cook_with_sprites(project_dir: &Path, clean_cache: bool, sprites: 
         }).collect();
         return Err(errors.join("; "));
     }
+    let audio = audio_assets::validate(std::mem::take(&mut *audio_results.lock().unwrap()))?;
     let atlases = bake_sprite_atlases_for_cook(project_dir, clean_cache, &sprite_normals.unavailable).map_err(|error| error.to_string())?;
     sprite_normals.report();
     let cook_seconds = t_cook.elapsed().as_secs_f64();
@@ -361,6 +304,8 @@ pub(crate) fn cook_with_sprites(project_dir: &Path, clean_cache: bool, sprites: 
     Ok(CookSummary {
         textures_cooked: tex_count.load(Ordering::Relaxed),
         meshes_cooked: mesh_count.load(Ordering::Relaxed),
+        audio_clips_cooked: audio.len(),
+        audio,
         sprite_atlases_cooked: atlases.len(),
         sprite_atlas_pages: atlases.iter().map(|atlas| atlas.pages.len()).sum(),
         tile_dependencies,
