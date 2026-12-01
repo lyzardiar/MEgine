@@ -4234,3 +4234,10 @@ try {
 - 冻结见证 `crates/me-scene/src/format/fixtures/particle_flipbook_v22.{bin,ron}` 使用 `e18e325` 原写入器从相邻 RON 生成。二进制 10,812 字节，SHA-256 为 `f65b791d3ad0d981285ab96344ae8445ceba39f1f91f4ef1c767d16711acfd50`。同时复用 `crates/me-scene/tests/fixtures/particle-v{17,18,19}.bin`。
 - Debug 快检均退出 0。`cargo test --locked -q -p me-vfx flipbook` 通过 7 项，`cargo test --locked -q -p me-scene particle` 通过 18 项，`cargo test --locked -q -p me-scene --lib format:: -- --skip particle` 通过 83 项，`cargo test --locked -q -p me-render particle_2d` 通过 5 项。冻结见证与相邻 RON 解码值相等，原字节无变动。
 - 待批次验证。随主程序集成候选执行夹具 A～C，核对逐槽绘制与像素、Inspector／预览回放、旧单 Sprite 像素和三端 Cook 依赖闭包。风险集中于后续 Editor／Player 帧索引消费及并发归档升版，若下一版本已被占用，由主程序按实际合入顺序编号。
+
+## 激活粒子帧表的三端 Cook 与载荷闭包（`subtask_397fb94d`）
+
+- `crates/me-cli/src/sprite_normals/authored.rs` 与 `authored/particles.rs` 在共同的 `SpritePayload::cook` 入口收集粒子 SpriteKey。激活表只收集非空槽，禁用或空表只收集外层单图。构建先校验场景、实体、槽位与引用，再进入 Cook 和暂存。`crates/me-cli/src/build_cmd.rs` 由共享闭包提供粒子源图，沿用 Windows 二进制场景、Web／Android 作者场景及 Windows 通用 Cook 缓存布局。
+- 三端共用 `crates/me-cli/src/sprite_normals/payload.rs` 的图集和法线闭包。命中图集时同时复制作者文件与侧车、当前图集页以及全体成员源图与侧车。Web 继续生成 BLAKE3 清单，Android 继续暂存到 `app/src/main/assets/`。
+- `cargo test --locked -q -p me-cli --test particle_build` 通过 2 项，`cargo test --locked -q -p me-cli --test sprite_normal` 通过 2 项，均退出 0。三端实际运行小夹具，核对图集、散图、回退单图及侧车闭包，验证 Cook 重建缺页、已暂存包删页后源图仍可解析、Web 文件哈希、未使用的源图和图集排除。缺切片、两类活路径 GUID 冲突、重复 GUID 及缺源图各在三端退出 1，诊断均带槽号且尚未创建输出目录。定向回执 SHA-256 为 `7db346a7c1d44c0c14dfe3f8bc9a053d234810981861294dffa73095a83c73f1`。
+- 合入顺序为法线载荷 `696b9e0` 与粒子数据 `2077cdc` 已就位后单拣本单功能提交。`746fd72` 为定向验证叠加基线。待集成批次在固定候选上联验实际 Player 启动、F0 诊断和夹具 A～C。

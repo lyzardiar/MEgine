@@ -1,9 +1,10 @@
-//! Authored world Sprites and reachable 2D animation frames used by Player.
+//! Authored Sprite dependencies shared by all runtime packages.
+
+mod particles;
 
 use me_asset::{AnimationAssetIndex, ImporterKind, SpriteAssetIndex, SpriteKey};
 use me_base::AssetGuid;
 use me_ecs::World;
-use me_render::particle_2d_assets::particle_sprite_reference;
 use me_render::sprite_assets::SpriteReference;
 use me_scene::animation_2d::{AnimationAssets2D, AnimationDriver2D};
 use me_scene::{load_scene_bin, load_scene_ron};
@@ -57,10 +58,7 @@ impl AuthoredSprites {
                     world.spawn(player.resolve(|_| None));
                     drivers.push(player.driver.clone());
                 }
-                if let Some(particle) = &record.particle_system_2d && particle.validate().is_ok() {
-                    let reference = particle_sprite_reference(particle);
-                    authored.protect(sprites, reference.guid, &reference.path);
-                }
+                authored.collect_particle(project, sprites, &path, record)?;
                 if let Some(dropdown) = &record.ui_dropdown {
                     for option in &dropdown.options { authored.protect(sprites, option.sprite_guid, &option.sprite_path); }
                 }
