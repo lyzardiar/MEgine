@@ -37,6 +37,8 @@ mod canvas_bindings;
 mod legacy;
 mod joints_2d;
 #[cfg(test)]
+mod image_fill_tests;
+#[cfg(test)]
 mod joints_2d_tests;
 pub use joints_2d::{SerializedFixedJoint2D, SerializedHingeJoint2D};
 pub(crate) use joints_2d::JointComponents;
@@ -94,7 +96,7 @@ pub type SerializedUiText = UiText;
 pub type SerializedUiButton = UiButton;
 pub type SerializedRectMask2D = RectMask2D;
 
-pub const SCENE_SCHEMA_VERSION: u32 = 21;
+pub const SCENE_SCHEMA_VERSION: u32 = 22;
 
 #[derive(Component, Clone, Debug, Default, Eq, PartialEq, Serialize, Deserialize)]
 pub struct SceneName(pub String);
@@ -443,7 +445,7 @@ fn snapshot_record(world: &World, row: <SceneRecordData as QueryData>::Item<'_, 
         rect_transform: rect.copied().map(RectTransform::normalized),
         ui_canvas: canvas.map(|c| SerializedUiCanvas::from_components(*c, scaler.copied().unwrap_or_default(), target_id)),
         canvas_scaler: scaler.copied().filter(|_| canvas.is_none()),
-        ui_image: image.cloned(),
+        ui_image: image.cloned().map(UiImage::normalized),
         ui_text: text.cloned(),
         ui_button: button.cloned(),
         rigid_body_2d: world.get::<RigidBody2D>(e).copied(),

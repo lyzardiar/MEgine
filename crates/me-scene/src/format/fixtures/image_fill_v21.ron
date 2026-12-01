@@ -1,0 +1,48 @@
+(
+    schema_version: 21,
+    name: "Canvas image before fill",
+    physics_2d: (gravity: (0.0, -7.5)),
+    entities: [
+        (
+            stable_id: 11, name: "Canvas", tag: "", active: true, parent_id: None, sibling_index: 2,
+            translation: (0.0, 0.0, 0.0), rotation: (0.0, 0.0, 0.0, 1.0), scale: (1.0, 1.0, 1.0),
+            ui_canvas: Some((pixel_perfect: true)),
+            ui_canvas_group: Some((alpha: 0.625)),
+        ),
+        (
+            stable_id: 23, name: "Gauge", tag: "UI", active: true, parent_id: Some(11), sibling_index: 4,
+            translation: (4.0, 5.0, 6.0), rotation: (0.0, 0.0, 0.0, 1.0), scale: (2.0, 1.0, 1.0),
+            rect_transform: Some((size_delta: (240.0, 80.0))),
+            ui_image: Some((
+                sprite_guid: Some(((1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16))),
+                sprite_path: "assets/Gauge.png", sprite_slice_id: 37, draw_mode: Tiled,
+                color: (0.25, 0.5, 0.75, 0.875), preserve_aspect: true, corner_radius: 9.5,
+                clip_children: true, raycast_target: false,
+            )),
+            scripts: [(slot_id: 3, script_path: "assets/Gauge.js", fields: [(name: "ratio", value: F32(0.75))])],
+            scripts_next_slot_id: Some(7),
+        ),
+        (
+            stable_id: 29, name: "Arm", tag: "", active: true, parent_id: Some(11), sibling_index: 1,
+            translation: (1.0, 0.0, 0.0), rotation: (0.0, 0.0, 0.0, 1.0), scale: (1.0, 1.0, 1.0),
+            sprite: Some((
+                sprite_guid: Some(((2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2))),
+                sprite_path: "assets/Arm.png", sprite_slice_id: 15, draw_mode: Sliced, size: Some((2.0, 4.0)),
+                sorting_layer: "Actors", order_in_layer: -7, light_mode: Unlit, flip_y: true,
+            )),
+            sprite_skin_2d: Some((
+                enabled: false, rig_path: "assets/Arm.rig.ron",
+                rig_guid: Some(((3, 3, 3, 3, 3, 3, 3, 3, 3, 3, 3, 3, 3, 3, 3, 3))),
+            )),
+        ),
+        (
+            stable_id: 31, name: "Robot", tag: "", active: true, parent_id: None, sibling_index: 0,
+            translation: (0.0, 0.0, 0.0), rotation: (0.0, 0.0, 0.0, 1.0), scale: (1.0, 1.0, 1.0),
+            skinned_mesh_3d: Some((
+                model_guid: Some(((4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4))),
+                model_path: "assets/Robot.glb", skin_index: 2, clip_name: "Walk",
+                playing: true, looping: false, speed: 1.25, initial_time: 0.75,
+            )),
+        ),
+    ],
+)
