@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Author: MiYu. Verify Frostbound metadata and staged native Tile, RuleTile and script asset pairs."""
+"""Author: MiYu. Verify Frostbound metadata and staged native asset pairs."""
 import argparse
 import json
 import pathlib
@@ -9,13 +9,13 @@ import uuid
 ROOT = pathlib.Path(__file__).resolve().parents[1]
 PREFIX = 'samples/frostbound-realms/Assets/'
 NATIVE_PREFIX = 'assets/'
-NATIVE_TYPES = {'tile': 'Tile', 'rule-tile': 'RuleTile', 'script': 'Script', 'sprite-rig': 'SpriteRig2D'}
+NATIVE_TYPES = {'tile': 'Tile', 'rule-tile': 'RuleTile', 'script': 'Script', 'sprite-rig': 'SpriteRig2D', 'font': 'Font'}
 IMPORTERS = {suffix: kind for kind, suffixes in {
     'scene': ['mscene'], 'script': ['ts', 'js', 'mjs'], 'sprite-atlas': ['matlas'],
     'animation': ['manim'], 'animator-controller': ['mcontroller'], 'avatar-mask': ['mavatar'], 'timeline': ['mtimeline'], 'particle': ['mparticle'],
     'audio': ['wav', 'ogg', 'mp3', 'flac'], 'material': ['mmat', 'mat', 'minst'], 'shader': ['mshader'],
     'prefab': ['prefab'], 'model': ['gltf', 'glb'], 'effekseer-effect': ['efkefc', 'efk'], 'effekseer-catalog': ['meffect'],
-    'font': ['ttf', 'otf'], 'texture': ['png', 'jpg', 'jpeg', 'webp', 'gif', 'bmp', 'tga', 'tif', 'tiff', 'hdr', 'exr'],
+    'font': ['ttf', 'otf', 'ttc', 'otc'], 'texture': ['png', 'jpg', 'jpeg', 'webp', 'gif', 'bmp', 'tga', 'tif', 'tiff', 'hdr', 'exr'],
     'spine-atlas': ['atlas'], 'spine-binary': ['skel'], 'spine-json': ['json'],
 }.items() for suffix in suffixes}
 
@@ -32,7 +32,8 @@ def asset_kind(relative):
             return 'rule-tile'
         if name.endswith('.tile.ron'):
             return 'tile'
-        return 'script' if path.suffix.lower() in {'.js', '.mjs', '.ts'} else None
+        kind = IMPORTERS.get(path.suffix.lower().lstrip('.'))
+        return kind if kind in {'script', 'font'} else None
     return IMPORTERS.get(path.suffix.lower().lstrip('.'))
 
 
@@ -66,7 +67,7 @@ def check(root, write=False):
         try:
             for asset in assets:
                 kind = asset_kind(asset)
-                native_type = NATIVE_TYPES.get(kind)
+                native_type = None if kind == 'font' and asset.startswith(PREFIX) else NATIVE_TYPES.get(kind)
                 report['byImporter'][kind] = report['byImporter'].get(kind, 0) + 1
                 relative = asset + '.meta'
                 try:

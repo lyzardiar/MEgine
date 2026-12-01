@@ -14,6 +14,10 @@ pub use animation_index::AnimationAssetIndex;
 
 pub mod cooker;
 mod file;
+pub mod font;
+pub mod font_index;
+#[cfg(test)]
+mod font_fixture_builder;
 pub mod gltf_skin;
 pub mod material;
 pub mod meta;
@@ -33,6 +37,8 @@ pub use cooker::{
     CookedTextureFormat, CookedVertex, MipSlice,
 };
 pub use material::{AlphaMode, MaterialAsset, ShadingModel};
+pub use font::{FontImportError, FontImportSettings, FontOutlineKind, FontStyle, FontSummary, MAX_FONT_ASSET_BYTES, MAX_FONT_COLLECTION_FACES, import_font, is_font_asset};
+pub use font_index::{FontAssetIndex, FontAssetIssue, FontAssetSource};
 pub use meta::{AssetDatabase, AssetMeta, ImporterKind, SpriteFilterMode, SpriteImportSettings, SpriteMode, SpriteRegion, SpriteSlice, TextureImportSettings};
 pub use rule_tile::{NeighborCondition, QuadTransform2D, RULE_NEIGHBOR_OFFSETS, RuleSymmetry, RuleTileAsset, RuleTileAssetSource, RuleTileMatch, RuleTileNeighbor, RuleTileShadow, RuleTileSpriteDependency, RuleTileSpriteRef, TilingRule};
 pub use script_index::{ScriptAssetIndex, is_script_asset};
@@ -44,6 +50,8 @@ pub use tile::{ResolvedRuleTile, ResolvedTile, ResolvedTileAsset, ResolvedTileSp
 
 #[derive(Debug, thiserror::Error)]
 pub enum AssetError {
+    #[error(transparent)]
+    Font(#[from] FontImportError),
     #[error("io error: {0}")]
     Io(#[from] std::io::Error),
     #[error("vfs error: {0}")]

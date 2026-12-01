@@ -25,9 +25,10 @@ pub enum ImporterKind {
     Script,
     RuleTile,
     SpriteRig2D,
+    Font,
 }
 
-pub(crate) const ASSET_META_SCHEMA_VERSION: u32 = 2;
+pub const ASSET_META_SCHEMA_VERSION: u32 = 2;
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize)]
 pub struct TextureImportSettings {
@@ -211,6 +212,8 @@ pub struct AssetMeta {
     pub texture: TextureImportSettings,
     #[serde(default, skip_serializing_if = "SpriteImportSettings::is_default")]
     pub sprite: SpriteImportSettings,
+    #[serde(default, skip_serializing_if = "crate::FontImportSettings::is_default")]
+    pub font: crate::FontImportSettings,
 }
 
 impl AssetMeta {
@@ -226,6 +229,7 @@ impl AssetMeta {
             importer,
             texture,
             sprite: SpriteImportSettings::default(),
+            font: crate::FontImportSettings::default(),
         }
     }
 
@@ -240,6 +244,7 @@ impl AssetMeta {
     }
 
     pub fn load_or_create(asset_path: &Path, rel_path: &str, importer: ImporterKind) -> Result<Self, AssetError> {
+        if importer == ImporterKind::Font { return Ok(crate::font::import_path(asset_path, rel_path, None)?.0); }
         let sidecar = Self::sidecar_path(asset_path);
         if sidecar.is_file() {
             return Self::read(asset_path, rel_path, importer);
@@ -251,6 +256,7 @@ impl AssetMeta {
 
     /// Read an existing sidecar while retaining the old GUID-only formats.
     pub fn read(asset_path: &Path, rel_path: &str, importer: ImporterKind) -> Result<Self, AssetError> {
+        if importer == ImporterKind::Font { return Ok(crate::font::read_sidecar(asset_path, rel_path)?); }
         let text = std::fs::read_to_string(Self::sidecar_path(asset_path))?;
         let text = text.trim_start_matches('\u{feff}');
         match ron::from_str::<AssetMeta>(text) {

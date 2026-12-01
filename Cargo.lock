@@ -1754,8 +1754,10 @@ dependencies = [
  "rkyv",
  "ron",
  "serde",
+ "serde_json",
  "thiserror 2.0.21",
  "tracing",
+ "ttf-parser",
  "urlencoding",
  "zstd",
 ]
@@ -1987,6 +1989,7 @@ version = "2.0.0-alpha.0"
 dependencies = [
  "getrandom",
  "libc",
+ "me-base",
  "ron",
  "semver",
  "serde",
