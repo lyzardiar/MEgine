@@ -4139,6 +4139,9 @@ cargo test --locked -q -p me-ui-bridge --lib image_fill
 
 - 第二轮 Debug 回执 `tmp/docs-artifacts/testing-batches/prefab-instance-overrides/a6f30af2-debug-r2/summary.json`（SHA-256 `b08beb0134e8c3d1c16bc9f70d5f72cc834e503b29fecc6dbd7c9fad27b116b4`）确认 Canvas 四键的值和覆盖集、双实例传播、整组件还原、QuickJS 与动画 Play/Stop 均通过。该次装配的 Inspector 输入分发缺口导致多项控件失败，保留单独回执用于定位。T9b 的现有 Project 打开入口实测 ID 为 `2..5`，初始位置为 `(0.6, 0, 0.4)`，撤销栈为 `0`。
 
+- 第三轮 Debug 回执 `tmp/docs-artifacts/testing-batches/prefab-instance-overrides/a6f30af2-debug-r3/summary.json`（SHA-256 `f5d71d96cbe0658947df952121f55bc857a9e862891c22412b656b004097b410`）在包含实际鼠标与键盘分发的装配上通过 T0～T7、T8c、T9a、PF-09、Prefab Play/Stop 和 Canvas 事务及运行态回滚。两轮 T7 的 BIN 与两张 RGBA PNG 均逐字节一致。
+- T8a/b 的失效态门控和全帧比对执行通过，Editor Console 告警实测为 `0`，注册表 tracing 各出现一条 WARN。CIFU-11 的四键行标及右键还原入口仍缺失。固定候选须复跑这些检查以及 T9b，独立 Player 与 `PF-DESK-01` 仍由下游验收。
+
 ## Canvas 图像填充集成与验收回执（原单 `task_ddadaec2`，接续 `task_2fb7d99e`）
 
 本项按一个功能登记，历史子单为同一功能的组成部分。基线 `af8b921`。保留 `57bf342 → e3c73ac → 8fe2731 → e77d2c7 → a2203ae → 796dc5a` 的原始提交。补入历史验收树的暂存和未暂存成果，固定 Debug 候选 `76af5b20032dc2ccf99db3e76e0a44a9ce6d0469`。

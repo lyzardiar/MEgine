@@ -119,7 +119,7 @@ pub(super) fn narrow_play(editor: &mut Editor, report: &mut Report) -> Result {
         let bounds = node(&popup, "PrefabOverridesPopup")?.computed_rect;
         require((bounds.width - 192.0).abs() < 0.01 && super::editor::right(bounds) <= super::editor::right(inspector) + 0.01,
             format!("narrow popup rectangle {bounds:?} outside Inspector {inspector:?}"))?;
-        let actions: Vec<_> = popup.iter().filter_map(|(_, widget)| widget.name.starts_with("PrefabOvrRevert_").then_some(widget.name.as_str())).collect();
+        let actions: Vec<_> = popup.iter().filter_map(|(_, widget)| (widget.name.starts_with("PrefabOvrRevert_") && matches!(widget.kind, me_ui::WidgetKind::Button { .. })).then_some(widget.name.as_str())).collect();
         require(!actions.is_empty(), "no popup row revert controls")?;
         check_hit_group(&popup, "PrefabOverridesPopup", &actions)?;
         let rows = editor.state.prefab_ui.popup_rows.borrow();
