@@ -1,0 +1,8 @@
+(
+    schema_version: 2,
+    guid: ((23, 84, 13, 222, 74, 86, 91, 17, 146, 72, 254, 248, 223, 253, 28, 103)),
+    importer: Sprite,
+    sprite: (pixels_per_unit: 32.0, filter_mode: Nearest, srgb: true,
+        normal_map_guid: Some(((87, 134, 57, 113, 156, 62, 80, 28, 147, 19, 4, 106, 103, 78, 190, 200))), normal_map_path: "assets/sprite-normal-lighting-2d/Textures_Scatter/ScatterGem_n.png",
+    ),
+)

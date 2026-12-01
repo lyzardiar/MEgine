@@ -6,6 +6,11 @@ use bytemuck::{Pod, Zeroable};
 use me_base::{Mat4, Vec4};
 use std::ops::Range;
 
+mod mrt;
+pub use mrt::{LightMap2DDirectionalFrame, LightMap2DDirectionalPoint, LightMap2DDirectionalSlice};
+pub(crate) use mrt::{DIRECTIONAL_BASIS_WGSL, MAX_DIRECTIONAL_SLICES};
+use mrt::{DIRECTIONAL_STRIDE, color_attachments};
+
 pub const LIGHTMAP_2D_FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Rgba16Float;
 const STENCIL_FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Depth24PlusStencil8;
 
@@ -46,6 +51,8 @@ pub struct LightMap2DFrame<'a> {
 pub struct LightMap2D {
     texture: wgpu::Texture,
     view: wgpu::TextureView,
+    stride: u32,
+    globals: [[f32; 4]; MAX_DIRECTIONAL_SLICES],
 }
 
 impl LightMap2D {
@@ -59,15 +66,18 @@ impl LightMap2D {
         let view = texture.create_view(&wgpu::TextureViewDescriptor {
             dimension: Some(wgpu::TextureViewDimension::D2Array), ..Default::default()
         });
-        Self { texture, view }
+        Self { texture, view, stride: 1, globals: [[0.0; 4]; MAX_DIRECTIONAL_SLICES] }
     }
 
     pub fn view(&self) -> &wgpu::TextureView { &self.view }
+    /// Physical texture layers per logical sorting-layer class.
+    pub fn layer_stride(&self) -> u32 { self.stride }
+    pub(crate) fn globals(&self) -> [[f32; 4]; MAX_DIRECTIONAL_SLICES] { self.globals }
 
     /// Freeze the array in the current command buffer after lighting and before another frame writes it.
     /// Submit the encoder in frame order, as with any captured color attachment.
     pub fn snapshot(&self, gpu: &GpuDevice, encoder: &mut wgpu::CommandEncoder) -> Self {
-        let snapshot = Self::new(gpu, self.texture.size());
+        let snapshot = Self { stride: self.stride, globals: self.globals, ..Self::new(gpu, self.texture.size()) };
         encoder.copy_texture_to_texture(self.texture.as_image_copy(), snapshot.texture.as_image_copy(), self.texture.size());
         snapshot
     }
@@ -106,6 +116,7 @@ pub struct LightMap2DEvent {
 
 pub struct LightMap2DPassInfo<'a> {
     pub color: &'a wgpu::TextureView,
+    pub directional_colors: Option<[&'a wgpu::TextureView; 3]>,
     pub slice: u32,
     pub color_load: wgpu::LoadOp<wgpu::Color>,
 }
@@ -141,7 +152,7 @@ impl Targets {
 struct PointInstance {
     center_radii: [f32; 4],
     rgb_exponent: [f32; 4],
-    transmission: f32,
+    transmission_height: [f32; 2],
 }
 
 struct PointDraw {
@@ -152,19 +163,38 @@ struct PointDraw {
     partial_shadow: bool,
 }
 
-pub struct LightMap2DRenderer {
-    layout: wgpu::BindGroupLayout,
+struct Pipelines {
     stencil: wgpu::RenderPipeline,
     unshadowed: wgpu::RenderPipeline,
     lit: wgpu::RenderPipeline,
     shadowed: wgpu::RenderPipeline,
+}
+
+impl Pipelines {
+    fn new(gpu: &GpuDevice, shader: &wgpu::ShaderModule, layout: &wgpu::PipelineLayout, directional: bool) -> Self {
+        let pipeline = |label, compare, write_stencil| create_pipeline(gpu, shader, layout, label, compare, write_stencil, directional);
+        Self {
+            stencil: pipeline("light_2d_shadow_stencil", wgpu::CompareFunction::Always, true),
+            unshadowed: pipeline("light_2d_accumulate", wgpu::CompareFunction::Always, false),
+            lit: pipeline("light_2d_accumulate_lit", wgpu::CompareFunction::NotEqual, false),
+            shadowed: pipeline("light_2d_accumulate_shadowed", wgpu::CompareFunction::Equal, false),
+        }
+    }
+}
+
+pub struct LightMap2DRenderer {
+    layout: wgpu::BindGroupLayout,
+    shader: wgpu::ShaderModule,
+    pipeline_layout: wgpu::PipelineLayout,
+    flat: Pipelines,
+    directional: Option<Pipelines>,
     targets: Option<Targets>,
 }
 
 impl LightMap2DRenderer {
     pub fn new(gpu: &GpuDevice) -> Self {
         let shader = gpu.device.create_shader_module(wgpu::ShaderModuleDescriptor {
-            label: Some(LIGHTMAP_2D_PASS), source: wgpu::ShaderSource::Wgsl(include_str!("lightmap_2d.wgsl").into()),
+            label: Some(LIGHTMAP_2D_PASS), source: wgpu::ShaderSource::Wgsl(format!("{DIRECTIONAL_BASIS_WGSL}\n{}", include_str!("lightmap_2d.wgsl")).into()),
         });
         let layout = gpu.device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
             label: Some("lightmap_2d_view_proj"),
@@ -177,25 +207,38 @@ impl LightMap2DRenderer {
         let pipeline_layout = gpu.device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
             label: Some(LIGHTMAP_2D_PASS), bind_group_layouts: &[Some(&layout)], immediate_size: 0,
         });
-        let pipeline = |label, compare, write_stencil| create_pipeline(gpu, &shader, &pipeline_layout, label, compare, write_stencil);
-        Self {
-            layout, targets: None,
-            stencil: pipeline("light_2d_shadow_stencil", wgpu::CompareFunction::Always, true),
-            unshadowed: pipeline("light_2d_accumulate", wgpu::CompareFunction::Always, false),
-            lit: pipeline("light_2d_accumulate_lit", wgpu::CompareFunction::NotEqual, false),
-            shadowed: pipeline("light_2d_accumulate_shadowed", wgpu::CompareFunction::Equal, false),
-        }
+        let flat = Pipelines::new(gpu, &shader, &pipeline_layout, false);
+        Self { layout, shader, pipeline_layout, flat, directional: None, targets: None }
     }
 
     /// Encode lighting in the caller's command buffer and return the array for ordered quads.
     /// Slices may contain zero-energy lighting. Pass an empty slice list for full passthrough.
     /// If an observer stops early, the array may contain only a prefix of this frame's lighting.
     pub fn render(&mut self, gpu: &GpuDevice, encoder: &mut wgpu::CommandEncoder, frame: LightMap2DFrame<'_>,
+        observer: Option<&mut dyn LightMap2DObserver>,
+    ) -> Option<&LightMap2D> {
+        let slices = frame.slices.iter().map(|slice| (slice.global_linear_rgb, slice.points.iter().copied().map(|point| (point, 1.0))));
+        self.render_slices(gpu, encoder, frame.size, frame.view_proj, 1, slices, observer)
+    }
+
+    /// Encode flat energy and three signed directional coefficients in the same stencil pass.
+    /// Call only when a visible lit Sprite has an active normal map for this frame.
+    pub fn render_directional(&mut self, gpu: &GpuDevice, encoder: &mut wgpu::CommandEncoder, frame: LightMap2DDirectionalFrame<'_>,
+        observer: Option<&mut dyn LightMap2DObserver>,
+    ) -> Option<&LightMap2D> {
+        assert!(frame.slices.len() <= MAX_DIRECTIONAL_SLICES, "directional Light2D supports up to five logical slices");
+        let slices = frame.slices.iter().map(|slice| (slice.global_linear_rgb, slice.points.iter().map(|point| (point.light, point.height))));
+        self.render_slices(gpu, encoder, frame.size, frame.view_proj, DIRECTIONAL_STRIDE, slices, observer)
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn render_slices<'p>(&mut self, gpu: &GpuDevice, encoder: &mut wgpu::CommandEncoder, dimensions: [u32; 2], view_proj: Mat4, stride: u32,
+        slices: impl ExactSizeIterator<Item = ([f32; 3], impl Iterator<Item = (LightMap2DPoint<'p>, f32)>)>,
         mut observer: Option<&mut dyn LightMap2DObserver>,
     ) -> Option<&LightMap2D> {
-        if frame.slices.is_empty() || frame.size.contains(&0) { return None; }
-        let [width, height] = frame.size;
-        let size = wgpu::Extent3d { width, height, depth_or_array_layers: frame.slices.len() as u32 };
+        if slices.len() == 0 || dimensions.contains(&0) { return None; }
+        let [width, height] = dimensions;
+        let size = wgpu::Extent3d { width, height, depth_or_array_layers: slices.len() as u32 * stride };
         if self.targets.as_ref().is_none_or(|targets| targets.map.texture.size() != size) {
             let reused_stencil = self.targets.as_ref().filter(|targets| {
                 let prev = targets.map.texture.size();
@@ -209,13 +252,22 @@ impl LightMap2DRenderer {
             }).create_view(&wgpu::TextureViewDescriptor::default()));
             self.targets = Some(Targets::new(gpu, size, stencil));
         }
-        let targets = self.targets.as_ref().unwrap();
-        let uniform = quad_uniform(gpu, &self.layout, &frame.view_proj.to_cols_array_2d());
-        for (index, slice) in frame.slices.iter().enumerate() {
-            let [r, g, b] = slice.global_linear_rgb.map(f64::from);
-            let mut info = LightMap2DPassInfo { color: &targets.layers[index], slice: index as u32,
+        let directional = stride == DIRECTIONAL_STRIDE;
+        let pipelines = if directional {
+            self.directional.get_or_insert_with(|| Pipelines::new(gpu, &self.shader, &self.pipeline_layout, true))
+        } else { &self.flat };
+        let targets = self.targets.as_mut().unwrap();
+        targets.map.stride = stride;
+        targets.map.globals.fill([0.0; 4]);
+        let uniform = quad_uniform(gpu, &self.layout, &view_proj.to_cols_array_2d());
+        for (index, (global, slice_points)) in slices.enumerate() {
+            let base = index * stride as usize;
+            let [r, g, b] = global.map(f64::from);
+            if directional { targets.map.globals[index] = [global[0], global[1], global[2], 0.0]; }
+            let mut info = LightMap2DPassInfo { color: &targets.layers[base], slice: index as u32,
+                directional_colors: directional.then(|| std::array::from_fn(|i| &targets.layers[base + i + 1])),
                 color_load: wgpu::LoadOp::Clear(wgpu::Color { r, g, b, a: 1.0 }) };
-            let (draws, points, triangles) = prepare_slice(frame.size, frame.view_proj, slice.points);
+            let (draws, points, triangles) = prepare_slice(dimensions, view_proj, slice_points);
             let points = (!points.is_empty()).then(|| quad_instances(gpu, &points));
             let triangles = (!triangles.is_empty()).then(|| quad_instances(gpu, &triangles));
             let mut remaining = draws.as_slice();
@@ -226,7 +278,7 @@ impl LightMap2DRenderer {
                     stencil_count > usize::from(u8::MAX)
                 }).unwrap_or(remaining.len());
                 let buffers = SliceBuffers { uniform: &uniform, points: points.as_ref(), triangles: triangles.as_ref() };
-                if self.render_pass(gpu, encoder, &info, &targets.stencil, buffers, &remaining[..end], &mut observer) {
+                if Self::render_pass(gpu, encoder, &info, &targets.stencil, buffers, pipelines, &remaining[..end], &mut observer) {
                     return Some(&targets.map);
                 }
                 remaining = &remaining[end..];
@@ -238,18 +290,17 @@ impl LightMap2DRenderer {
     }
 
     #[allow(clippy::too_many_arguments)]
-    fn render_pass(&self, gpu: &GpuDevice, encoder: &mut wgpu::CommandEncoder, info: &LightMap2DPassInfo<'_>,
-        stencil: &wgpu::TextureView, buffers: SliceBuffers<'_>, draws: &[PointDraw], observer: &mut Option<&mut dyn LightMap2DObserver>,
+    fn render_pass(gpu: &GpuDevice, encoder: &mut wgpu::CommandEncoder, info: &LightMap2DPassInfo<'_>,
+        stencil: &wgpu::TextureView, buffers: SliceBuffers<'_>, pipelines: &Pipelines, draws: &[PointDraw], observer: &mut Option<&mut dyn LightMap2DObserver>,
     ) -> bool {
         let query = observer.as_deref_mut().and_then(|o| o.begin_pass(info))
             .map(|w| (w.query_set.clone(), w.beginning_of_pass_write_index, w.end_of_pass_write_index));
         let started = observer.as_ref().map(|_| std::time::Instant::now());
+        let attachments = color_attachments(info);
+        let attachment_count = if info.directional_colors.is_some() { DIRECTIONAL_STRIDE as usize } else { 1 };
         let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
             label: Some(LIGHTMAP_2D_PASS),
-            color_attachments: &[Some(wgpu::RenderPassColorAttachment {
-                view: info.color, depth_slice: None, resolve_target: None,
-                ops: wgpu::Operations { load: info.color_load, store: wgpu::StoreOp::Store },
-            })],
+            color_attachments: &attachments[..attachment_count],
             depth_stencil_attachment: Some(wgpu::RenderPassDepthStencilAttachment {
                 view: stencil, depth_ops: None,
                 stencil_ops: Some(wgpu::Operations { load: wgpu::LoadOp::Clear(0), store: wgpu::StoreOp::Discard }),
@@ -271,7 +322,7 @@ impl LightMap2DRenderer {
                     stencil_ref += 1;
                     pass.set_stencil_reference(stencil_ref);
                     let started = observer.as_ref().map(|_| std::time::Instant::now());
-                    pass.set_pipeline(&self.stencil);
+                    pass.set_pipeline(&pipelines.stencil);
                     pass.set_vertex_buffer(0, buffers.triangles.unwrap().slice(..));
                     if observer.is_some() { pass.insert_debug_marker(LightMap2DEventKind::ShadowStencil.label()); }
                     pass.draw(draw.stencil_vertices.clone(), 0..1);
@@ -279,8 +330,8 @@ impl LightMap2DRenderer {
                     if stopped { break; }
                 }
                 pass.set_vertex_buffer(0, buffers.points.unwrap().slice(..));
-                let pipeline = if has_shadow { &self.lit } else { &self.unshadowed };
-                for pipeline in std::iter::once(pipeline).chain(draw.partial_shadow.then_some(&self.shadowed)) {
+                let pipeline = if has_shadow { &pipelines.lit } else { &pipelines.unshadowed };
+                for pipeline in std::iter::once(pipeline).chain(draw.partial_shadow.then_some(&pipelines.shadowed)) {
                     let started = observer.as_ref().map(|_| std::time::Instant::now());
                     pass.set_pipeline(pipeline);
                     if observer.is_some() { pass.insert_debug_marker(LightMap2DEventKind::Accumulate.label()); }
@@ -312,11 +363,11 @@ fn report(observer: &mut Option<&mut dyn LightMap2DObserver>, started: Option<st
     }))
 }
 
-fn prepare_slice(size: [u32; 2], view_proj: Mat4, inputs: &[LightMap2DPoint<'_>]) -> (Vec<PointDraw>, Vec<PointInstance>, Vec<[f32; 2]>) {
+fn prepare_slice<'a>(size: [u32; 2], view_proj: Mat4, inputs: impl Iterator<Item = (LightMap2DPoint<'a>, f32)>) -> (Vec<PointDraw>, Vec<PointInstance>, Vec<[f32; 2]>) {
     let mut draws = Vec::new();
     let mut points = Vec::new();
     let mut triangles = Vec::new();
-    for (point_index, point) in inputs.iter().enumerate() {
+    for (point_index, (point, height)) in inputs.enumerate() {
         if point.outer_radius <= 1e-5 || point.linear_rgb == [0.0; 3] { continue; }
         let Some(scissor) = point_scissor(size, view_proj, point.center, point.outer_radius) else { continue; };
         let strength = point.shadow_strength.clamp(0.0, 1.0);
@@ -338,7 +389,7 @@ fn prepare_slice(size: [u32; 2], view_proj: Mat4, inputs: &[LightMap2DPoint<'_>]
         points.push(PointInstance {
             center_radii: [x, y, point.inner_radius, point.outer_radius],
             rgb_exponent: [rgb[0], rgb[1], rgb[2], point.falloff_exponent],
-            transmission: 1.0 - strength,
+            transmission_height: [1.0 - strength, if height.is_finite() { height.clamp(0.05, 256.0) } else { 1.0 }],
         });
     }
     (draws, points, triangles)
@@ -362,10 +413,10 @@ fn point_scissor([width, height]: [u32; 2], view_proj: Mat4, [x, y]: [f32; 2], r
 }
 
 fn create_pipeline(gpu: &GpuDevice, shader: &wgpu::ShaderModule, layout: &wgpu::PipelineLayout, label: &str,
-    compare: wgpu::CompareFunction, write_stencil: bool,
+    compare: wgpu::CompareFunction, write_stencil: bool, directional: bool,
 ) -> wgpu::RenderPipeline {
     const STENCIL_ATTRS: [wgpu::VertexAttribute; 1] = wgpu::vertex_attr_array![0 => Float32x2];
-    const POINT_ATTRS: [wgpu::VertexAttribute; 3] = wgpu::vertex_attr_array![0 => Float32x4, 1 => Float32x4, 2 => Float32];
+    const POINT_ATTRS: [wgpu::VertexAttribute; 3] = wgpu::vertex_attr_array![0 => Float32x4, 1 => Float32x4, 2 => Float32x2];
     let buffer = if write_stencil {
         wgpu::VertexBufferLayout { array_stride: 8, step_mode: wgpu::VertexStepMode::Vertex, attributes: &STENCIL_ATTRS }
     } else {
@@ -377,6 +428,16 @@ fn create_pipeline(gpu: &GpuDevice, shader: &wgpu::ShaderModule, layout: &wgpu::
     };
     let add = wgpu::BlendComponent { src_factor: wgpu::BlendFactor::One, dst_factor: wgpu::BlendFactor::One, operation: wgpu::BlendOperation::Add };
     let constants = [("shadowed", f64::from(compare == wgpu::CompareFunction::Equal))];
+    let targets = [(); 4].map(|()| Some(wgpu::ColorTargetState {
+        format: LIGHTMAP_2D_FORMAT, blend: (!write_stencil).then_some(wgpu::BlendState { color: add, alpha: add }),
+        write_mask: if write_stencil { wgpu::ColorWrites::empty() } else { wgpu::ColorWrites::COLOR },
+    }));
+    let fragment = match (write_stencil, directional) {
+        (true, true) => "fs_stencil_directional",
+        (true, false) => "fs_stencil",
+        (false, true) => "fs_point_directional",
+        (false, false) => "fs_point",
+    };
     gpu.device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
         label: Some(label), layout: Some(layout),
         vertex: wgpu::VertexState {
@@ -391,12 +452,9 @@ fn create_pipeline(gpu: &GpuDevice, shader: &wgpu::ShaderModule, layout: &wgpu::
         }),
         multisample: Default::default(),
         fragment: Some(wgpu::FragmentState {
-            module: shader, entry_point: Some(if write_stencil { "fs_stencil" } else { "fs_point" }),
+            module: shader, entry_point: Some(fragment),
             compilation_options: wgpu::PipelineCompilationOptions { constants: if write_stencil { &[] } else { &constants }, ..Default::default() },
-            targets: &[Some(wgpu::ColorTargetState {
-                format: LIGHTMAP_2D_FORMAT, blend: (!write_stencil).then_some(wgpu::BlendState { color: add, alpha: add }),
-                write_mask: if write_stencil { wgpu::ColorWrites::empty() } else { wgpu::ColorWrites::COLOR },
-            })],
+            targets: &targets[..if directional { DIRECTIONAL_STRIDE as usize } else { 1 }],
         }),
         multiview_mask: None, cache: None,
     })

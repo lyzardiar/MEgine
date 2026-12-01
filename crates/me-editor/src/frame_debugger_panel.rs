@@ -206,10 +206,19 @@ fn status_body(tree: &mut UiTree, root: UiNodeId, state: &EditorState, w: f32, h
 fn preview(tree: &mut UiTree, parent: UiNodeId, state: &EditorState, report: &Report, w: f32, h: f32) {
     let fd = &state.tools.frame_dbg;
     let pane = node(tree, parent, "FdPreviewPane", UiStyle { width: Some(w), height: Some(h), clip_children: true, gap: 0.0, ..Default::default() });
+    let directional = fd.attachment(Attachment::Basis0).is_some();
+    if directional {
+        let attachments = bar(tree, pane, "FdPreviewPane::LightmapAttachments", 28.0, pk::ZEBRA);
+        for (kind, id, label) in Attachment::LIGHTMAP {
+            button(tree, attachments, id, label, 44.0, active(fd.options.attachment == kind), state);
+        }
+    }
     let row = bar(tree, pane, "FdPreviewPane::Controls", 28.0, pk::ZEBRA);
-    for (id, label, kind) in [("Tab_FdAttachColor0", "Color0", Attachment::Color), ("Tab_FdAttachDepth", "Depth", Attachment::Depth)] {
-        let mode = if fd.attachment(kind).is_none() { Button::Disabled } else { active(fd.options.attachment == kind) };
-        button(tree, row, id, label, 49.0, mode, state);
+    if !directional {
+        for (id, label, kind) in [("Tab_FdAttachColor0", "Color0", Attachment::Color), ("Tab_FdAttachDepth", "Depth", Attachment::Depth)] {
+            let mode = if fd.attachment(kind).is_none() { Button::Disabled } else { active(fd.options.attachment == kind) };
+            button(tree, row, id, label, 49.0, mode, state);
+        }
     }
     let depth = fd.options.attachment == Attachment::Depth;
     let split = w < if depth { 495.0 } else { 456.0 };
@@ -253,7 +262,7 @@ fn preview(tree: &mut UiTree, parent: UiNodeId, state: &EditorState, report: &Re
         button(tree, resize, "Btn_FdResizeCapture", &format!("↻ Recapture {lw}×{lh}"), 145.0, Button::Normal, state);
     }
     let viewport = tree.spawn("FdAttachmentViewport", WidgetKind::ViewportSlot { view_id: PREVIEW_VIEW_ID, title: "Attachment Preview".into() },
-        UiStyle { width: Some(w), height: Some((h - 52.0 - if split { 28.0 } else { 0.0 } - if resized { 24.0 } else { 0.0 }).max(0.0)),
+        UiStyle { width: Some(w), height: Some((h - 52.0 - if directional { 28.0 } else { 0.0 } - if split { 28.0 } else { 0.0 } - if resized { 24.0 } else { 0.0 }).max(0.0)),
             corner_radius: 0.0, fill_color: hex(0x0D1015), ..Default::default() });
     tree.add_child(pane, viewport);
     let footer = bar(tree, pane, "FdPreviewPane::Meta", 24.0, pk::ZEBRA);
@@ -279,8 +288,8 @@ fn details(tree: &mut UiTree, parent: UiNodeId, state: &EditorState, app: &App, 
     let attach = |kind| fd.attachment(kind).map(|a| format!("{}×{} {}", a.size[0], a.size[1], a.format));
     if let Some(size) = attach(fd.options.attachment) { pipeline.push(format!("Target: {size}")); }
     let mut graph = vec![format!("Reads: {}", list(&pass.reads)), format!("Writes: {}", list(&pass.writes)), format!("Bindings: {}", list(&event.bindings))];
-    graph.push(format!("Attachments: {}", [Attachment::Color, Attachment::Depth].into_iter().filter(|&kind| fd.attachment(kind).is_some())
-        .map(|kind| if kind == Attachment::Color { "Color0" } else { "Depth" }).collect::<Vec<_>>().join(", ")));
+    graph.push(format!("Attachments: {}", Attachment::ALL.into_iter().filter_map(|kind| fd.attachment(kind).map(|info| info.name.as_str()))
+        .collect::<Vec<_>>().join(", ")));
     let ping = event.entity.is_some_and(|entity| app.world.get_entity(entity).is_ok());
     let cards = [("Card_FdEventSummary", "Event & Timing", summary.as_slice(), false), ("Card_FdSourceSummary", "Geometry / Batch Source", event.source.as_slice(), ping),
         ("Card_FdPipelineState", "Pipeline State", pipeline.as_slice(), false), ("Card_FdGraphBindings", "Bindings & RenderGraph", graph.as_slice(), false)];

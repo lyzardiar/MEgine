@@ -7,13 +7,15 @@ use crate::pbr_pipeline::SceneRenderer;
 use crate::pbr_pipeline::frame_debug_3d::{DebugAttachment, DebugPass, FrameDebug3d, elapsed_us, record_clear};
 use crate::pixel_perfect::PixelPerfectRenderer;
 use crate::tilemap::{TilemapCache, TilemapStats, WorldStream};
-use crate::sprite_pass::{build_sprite_quads, sprite_filter, SpriteTexture, World2dDrawKind, World2dOrder};
+use crate::sprite_pass::{append_extracted_sprites, sprite_filter, SpriteQuadLighting, SpriteTexture, World2dDrawKind, World2dOrder};
 use crate::LightMode2D;
 use me_asset::{CookedTexture, SpriteImportSettings};
 use me_base::AssetGuid;
 use me_gpu::{needs_srgb_encoding, wgpu, BindlessTextureTable, GlyphAtlas, GpuDevice, OrderedDrawInfo, OrderedDrawObserver, OrderedPassTrace, OrderedPrimitive, OrderedPrimitivePass, OrderedQuad, OrderedQuadDraw, OrderedQuadPass, OrderedQuadRenderer, OrderedQuadSpace, OrderedQuadStats, OrderedQuadStreamPass};
-use me_gpu::{LightMap2DFrame, LightMap2DObserver, LightMap2DRenderer};
+use me_gpu::{LightMap2DObserver, LightMap2DRenderer};
 use std::collections::{HashMap, HashSet};
+
+pub(crate) mod sprite_normals;
 
 pub struct FrameTarget<'a> {
     pub color: &'a wgpu::TextureView,
@@ -88,6 +90,7 @@ pub(crate) struct Frame2d {
     pub(crate) textures: Option<BindlessTextureTable>,
     pipelines: HashMap<wgpu::TextureFormat, OrderedQuadRenderer>,
     pub(crate) sprites: HashMap<(AssetGuid, u32), SpriteTexture>,
+    pub(crate) sprite_normals: HashMap<(AssetGuid, u32), SpriteTexture>,
     pub(crate) tilemaps: TilemapCache,
     pub(crate) sprite_binding_generation: u64,
     pub(crate) sprite_slot_generations: HashMap<u16, u64>,
@@ -220,8 +223,9 @@ impl SceneRenderer {
         let lighting_enabled = preview.enabled() && stats.lighting.active_lights > 0 && view_proj.is_finite();
         state.lit_ranges.clear();
         if !pure_ortho && !has_world_stream {
-            build_sprite_quads(&scene.sprites, &state.sprites, &mut state.world_quads, frame.grid, debug.is_some(),
-                lighting_enabled.then_some((view_proj, &mut state.lit_ranges)));
+            state.world_quads.clear();
+            append_extracted_sprites(&scene.sprites, &state.sprites, &mut state.world_quads, frame.grid, debug.is_some(),
+                lighting_enabled.then_some(SpriteQuadLighting { view_proj, ranges: &mut state.lit_ranges, normals: &state.sprite_normals }));
             if state.world_quads.is_empty() && canvas.is_empty() { return stats; }
         }
         let gpu = &self.gpu;
@@ -239,31 +243,36 @@ impl SceneRenderer {
                 let mut info = color_pass("world_sprites_2d", attachment, view, wgpu::LoadOp::Load);
                 if has_world_stream {
                     stats.tilemap = state.tilemaps.prepare(WorldStream { gpu, textures, layers: &scene.tilemaps, sprites: &scene.sprites,
-                        sprite_textures: &state.sprites, projection: &frame, external, capture_sources: debug.is_some(), lit_external: &scene.lighting_2d.lit_external }, &mut state.world_quads,
+                        sprite_textures: &state.sprites, sprite_normals: &state.sprite_normals, projection: &frame, external,
+                        capture_sources: debug.is_some(), lit_external: &scene.lighting_2d.lit_external }, &mut state.world_quads,
                         lighting_enabled.then_some(&mut state.lit_ranges));
                 } else if pure_ortho {
-                    build_sprite_quads(&scene.sprites, &state.sprites, &mut state.world_quads, frame.grid, debug.is_some(),
-                        lighting_enabled.then_some((view_proj, &mut state.lit_ranges)));
+                    state.world_quads.clear();
+                    append_extracted_sprites(&scene.sprites, &state.sprites, &mut state.world_quads, frame.grid, debug.is_some(),
+                        lighting_enabled.then_some(SpriteQuadLighting { view_proj, ranges: &mut state.lit_ranges, normals: &state.sprite_normals }));
                 }
                 let visible = state.lit_ranges.iter().fold(0, |bits, range| bits | rank_bit(range.rank))
                     | if has_world_stream { state.tilemaps.lit_layers() } else { 0 };
                 let plan = LightingPlan2D::build(&scene.lighting_2d, &scene.sprites, &state.sprites, frame.grid, visible, &mut state.lighting_diagnostics);
                 let lightmap = if plan.is_empty() { None } else {
-                    let gpu_points = plan.gpu_points();
-                    let slices = plan.gpu_slices(&gpu_points);
+                    let directional = (has_world_stream && state.tilemaps.lit_normal_layers() != 0)
+                        || state.lit_ranges.iter().any(|range| state.world_quads[range.quads.clone()].iter().any(|quad| sprite_normals::visible(quad, textures, view_proj)));
                     let size = pixel_layout.map_or(target.size, |layout| layout.reference_resolution);
                     let cache = match preview { Lighting2DPreview::Scene { .. } => &mut state.scene_lightmap, Lighting2DPreview::Enabled => &mut state.game_lightmap };
                     let renderer = cache.get_or_insert_with(|| LightMap2DRenderer::new(gpu));
-                    let light_frame = LightMap2DFrame { size, view_proj, slices: &slices };
+                    let mut trace;
+                    let mut stopping;
                     let map = if let Some(debug) = debug.as_deref_mut() {
-                        renderer.render(gpu, &mut encoder, light_frame, Some(&mut LightMapTrace { debug }))
+                        trace = LightMapTrace { debug };
+                        Some(&mut trace as &mut dyn LightMap2DObserver)
                     } else if let Some(observer) = observer.take() {
-                        renderer.render(gpu, &mut encoder, light_frame, Some(&mut StoppingLightMapObserver { observer, stopped: &mut stopped_by_observer }))
-                    } else {
-                        renderer.render(gpu, &mut encoder, light_frame, None)
-                    };
-                    if map.is_some() {
-                        stats.lighting.lightmap_slices = slices.len();
+                        stopping = StoppingLightMapObserver { observer, stopped: &mut stopped_by_observer };
+                        Some(&mut stopping as &mut dyn LightMap2DObserver)
+                    } else { None };
+                    let map = plan.render(gpu, &mut encoder, renderer, size, view_proj, directional, map);
+                    if let Some(map) = map {
+                        stats.lighting.lightmap_slices = plan.len();
+                        stats.lighting.lightmap_stride = map.layer_stride();
                         plan.encode_quads(&mut state.world_quads, &state.lit_ranges);
                         info.sampled_lightmap = true;
                     }
@@ -337,7 +346,7 @@ pub(crate) fn bypasses_3d_graph(scene: &ExtractedScene) -> bool {
 fn stopped(debug: &Option<&mut dyn FrameDebug3d>) -> bool { debug.as_ref().is_some_and(|debug| debug.stopped()) }
 
 pub(crate) fn color_pass<'a>(label: &'static str, name: &'static str, view: &'a wgpu::TextureView, load: wgpu::LoadOp<wgpu::Color>) -> DebugPass<'a> {
-    DebugPass { label, graph: None, depth: None, stencil: None, sampled_lightmap: false, color: Some(DebugAttachment { name, view, array_layer: None,
+    DebugPass { label, graph: None, depth: None, stencil: None, sampled_lightmap: false, directional_colors: None, color: Some(DebugAttachment { name, view, array_layer: None,
         ops: wgpu::Operations { load, store: wgpu::StoreOp::Store } }) }
 }
 

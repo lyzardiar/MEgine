@@ -37,7 +37,11 @@ impl FrameDebugTarget {
 }
 
 #[derive(Clone, Copy, Debug, Default, Deserialize, Eq, PartialEq, Serialize)]
-pub enum InspectAttachmentKind { #[default] Color0, Depth }
+pub enum InspectAttachmentKind { #[default] Color0, Depth, Color1, Color2, Color3 }
+
+impl InspectAttachmentKind {
+    const DIRECTIONAL: [Self; 3] = [Self::Color1, Self::Color2, Self::Color3];
+}
 
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
 #[repr(u32)]
@@ -64,7 +68,7 @@ impl FrameDebugPreviewOptions {
     fn effective(mut self, kind: InspectAttachmentKind) -> Self {
         self.attachment = kind;
         match kind {
-            InspectAttachmentKind::Color0 => {
+            InspectAttachmentKind::Color0 | InspectAttachmentKind::Color1 | InspectAttachmentKind::Color2 | InspectAttachmentKind::Color3 => {
                 self.depth = DepthMapping::default();
                 self.exposure_ev = if self.exposure_ev.is_finite() { self.exposure_ev.clamp(-6.0, 6.0) } else { 0.0 };
                 if self.channel == FrameDebugChannel::A { self.exposure_ev = 0.0; }
@@ -121,6 +125,8 @@ pub struct PassGroupRecord {
     pub color_target: Option<AttachmentMeta>,
     pub depth_target: Option<AttachmentMeta>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub directional_targets: Option<[AttachmentMeta; 3]>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub stencil_target: Option<StencilAttachmentMeta>,
     pub event_range: (u32, u32),
     pub gpu_time_ms: Option<f64>,
@@ -140,7 +146,10 @@ pub enum FrameEventKind {
 pub enum EventSourceSummary {
     MeshDraw { obj_idx: u32, mesh_id: u32, entity_bits: u64, vertex_count: u32, triangle_count: u32,
         double_sided: bool, transparent: bool, vertex_offset_bytes: u64, index_offset_bytes: u64, texture_layers: [u32; 4] },
-    QuadBatch { space: String, texture_page: usize, instance_count: u32, solid_quads: u32, sprite_quads: u32, glyph_quads: u32, missing_quads: u32 },
+    QuadBatch { space: String, texture_page: usize,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        normal_texture_page: Option<usize>,
+        instance_count: u32, solid_quads: u32, sprite_quads: u32, glyph_quads: u32, missing_quads: u32 },
     FullscreenOrClear { label: String },
 }
 
@@ -422,7 +431,8 @@ impl FrameTrace<'_, '_> {
         let inspectable_attachments = [
             attach(&pass.color_target).then_some(InspectAttachmentKind::Color0),
             attach(&pass.depth_target).then_some(InspectAttachmentKind::Depth),
-        ].into_iter().flatten().collect();
+        ].into_iter().flatten().chain(pass.directional_targets.iter().flatten().zip(InspectAttachmentKind::DIRECTIONAL)
+            .filter_map(|(target, kind)| target.inspectable.then_some(kind))).collect();
         let mut state = state();
         state.target_size = pass.color_target.as_ref().or(pass.depth_target.as_ref()).map_or(report.target_size, |target| target.size);
         report.events.push(FrameDebugEvent { event_id, pass_index: pass.pass_index, submit_index: pass.submit_index, kind,
@@ -460,17 +470,23 @@ impl FrameDebug3d for FrameTrace<'_, '_> {
         }).unwrap_or_default();
         let mut reads: Vec<String> = graph_resources(false);
         if pass.sampled_lightmap { reads.push("lightmap_2d array".into()); }
+        let mut writes: Vec<String> = graph_resources(true);
+        writes.extend(pass.color.iter().chain(pass.directional_colors.iter().flatten())
+            .filter_map(|color| color.array_layer.map(|layer| format!("{} [{layer}]", color.name))));
+        let color_meta = |attachment: &DebugAttachment<'_, wgpu::Color>| attachment_meta(attachment, InspectAttachmentKind::Color0,
+            |c| AttachmentLoad::ClearColor([c.r, c.g, c.b, c.a]));
         let submit_index = (report.submits.len() - 1) as u32;
         report.passes.push(PassGroupRecord { pass_index, submit_index,
             graph_node: pass.graph.map(|graph| graph.name.into()), graph_submit_index: pass.graph.map(|_| submit_index),
             graph_node_id: pass.graph.map(|graph| graph.node_id.0), graph_exec_step: pass.graph.map(|graph| graph.exec_step), pass_label: pass.label.into(),
-            color_target: pass.color.as_ref().map(|a| attachment_meta(a, InspectAttachmentKind::Color0, |c| AttachmentLoad::ClearColor([c.r,c.g,c.b,c.a]))),
+            color_target: pass.color.as_ref().map(color_meta),
+            directional_targets: pass.directional_colors.as_ref().map(|colors| std::array::from_fn(|i| color_meta(&colors[i]))),
             depth_target: pass.depth.as_ref().map(|a| attachment_meta(a, InspectAttachmentKind::Depth, AttachmentLoad::ClearDepth)),
             stencil_target: pass.stencil.as_ref().map(|a| StencilAttachmentMeta { name: a.name.into(), size: a.size,
                 format: format!("{:?}", a.format), stored: a.ops.store == wgpu::StoreOp::Store,
                 clear: match a.ops.load { wgpu::LoadOp::Clear(value) => Some(value), _ => None } }),
             event_range: (self.cursor.next_event(), self.cursor.next_event()), gpu_time_ms: None, cpu_encode_us: 0.0,
-            reads, writes: graph_resources(true) });
+            reads, writes });
         timing.pass_writes(pass_index)
     }
     fn event(&mut self, event: DebugEvent) {
@@ -503,9 +519,11 @@ impl FrameDebug3d for FrameTrace<'_, '_> {
             stage, pipeline, || {
                 let [solid_quads, sprite_quads, glyph_quads, missing_quads] = draw.quads_by_kind;
                 EventSourceSummary::QuadBatch { space: if stage == "world_sprite_batch" { "World".into() } else { "Screen".into() },
-                    texture_page: draw.texture_page, instance_count: draw.instances.end - draw.instances.start, solid_quads, sprite_quads, glyph_quads, missing_quads }
+                    texture_page: draw.texture_page, normal_texture_page: draw.normal_texture_page,
+                    instance_count: draw.instances.end - draw.instances.start, solid_quads, sprite_quads, glyph_quads, missing_quads }
             }, || PipelineStateSummary { blend_mode: "Alpha".into(), topology: Some(if projected { "TriangleList" } else { "TriangleStrip" }.into()),
-                bindings: vec!["View projection".into(), format!("Sprite texture page {}", draw.texture_page), "Glyph atlas".into()],
+                bindings: ["View projection".into(), format!("Sprite texture page {}", draw.texture_page), "Glyph atlas".into()].into_iter()
+                    .chain(draw.normal_texture_page.map(|page| format!("Sprite normal texture page {page}"))).collect(),
                 ..Default::default() }, draw.cpu_encode_us);
         if let Some(event) = event {
             event.quad_sources = draw.sources.into_iter().map(|span| QuadSourceSpan {
@@ -526,6 +544,8 @@ impl FrameDebug3d for FrameTrace<'_, '_> {
                 let view = match options.attachment {
                     InspectAttachmentKind::Color0 => pass.color.as_ref().filter(|a| inspectable(a, options.attachment)).map(|a| a.view),
                     InspectAttachmentKind::Depth => pass.depth.as_ref().filter(|a| inspectable(a, options.attachment)).map(|a| a.view),
+                    kind => InspectAttachmentKind::DIRECTIONAL.iter().position(|&candidate| candidate == kind)
+                        .and_then(|i| pass.directional_colors.as_ref()?.get(i)).filter(|a| inspectable(a, kind)).map(|a| a.view),
                 };
                 if let Some(view) = view {
                     let projection = self.projection;
@@ -553,7 +573,7 @@ fn projection_planes(projection: Mat4) -> [f32; 2] {
 
 fn inspectable<T>(attachment: &DebugAttachment<'_, T>, kind: InspectAttachmentKind) -> bool {
     attachment.can_sample() && match kind {
-        InspectAttachmentKind::Color0 => matches!(attachment.format(), wgpu::TextureFormat::Rgba8Unorm | wgpu::TextureFormat::Rgba8UnormSrgb
+        InspectAttachmentKind::Color0 | InspectAttachmentKind::Color1 | InspectAttachmentKind::Color2 | InspectAttachmentKind::Color3 => matches!(attachment.format(), wgpu::TextureFormat::Rgba8Unorm | wgpu::TextureFormat::Rgba8UnormSrgb
             | wgpu::TextureFormat::Bgra8Unorm | wgpu::TextureFormat::Bgra8UnormSrgb | wgpu::TextureFormat::Rgba16Float
             | wgpu::TextureFormat::R16Float | wgpu::TextureFormat::R8Unorm | wgpu::TextureFormat::R32Float),
         InspectAttachmentKind::Depth => matches!(attachment.format(), wgpu::TextureFormat::Depth32Float | wgpu::TextureFormat::Depth24Plus | wgpu::TextureFormat::Depth16Unorm),

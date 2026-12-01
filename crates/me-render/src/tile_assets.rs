@@ -37,6 +37,7 @@ pub struct ReadyTile {
     pub tile_path: String,
     pub sprite: SpriteKey,
     pub texture: SpriteTexture,
+    pub normal: Option<(SpriteTexture, f32)>,
     pub tint: [f32; 4],
     pub sampling: SpriteSampling,
     pub gpu: TileGpuBinding,
@@ -200,14 +201,14 @@ fn load_tile(project: &Path, renderer: &mut SceneRenderer, index: &Result<TileAs
         Ok(ResolvedTileAsset::Static(tile)) => {
             tile_path = Some(tile.source.path.clone());
             let asset = &tile.source.asset;
-            let state = load_output(project, renderer, sprites, &tile.source.relative, asset.sprite_key(), &asset.sprite_path, asset.tint, &mut paths);
+            let state = load_output(project, renderer, sprites, &tile.source.relative, asset.sprite_key(), &asset.sprite_path, (asset.tint, asset.normal_scale), &mut paths);
             (state, None)
         }
         Ok(ResolvedTileAsset::Rule(tile)) => {
             tile_path = Some(tile.source.path.clone());
             let asset = &tile.source.asset;
             let outputs: BTreeMap<_, _> = asset.sprite_dependencies().map(|output| {
-                let state = load_output(project, renderer, sprites, &tile.source.relative, output.sprite, output.sprite_path, asset.tint, &mut paths);
+                let state = load_output(project, renderer, sprites, &tile.source.relative, output.sprite, output.sprite_path, (asset.tint, 1.0), &mut paths);
                 (output.rule_id, state)
             }).collect();
             (outputs[&None].clone(), Some(Arc::new(RuleTileState { asset: asset.clone(), outputs })))
@@ -228,7 +229,7 @@ fn load_tile(project: &Path, renderer: &mut SceneRenderer, index: &Result<TileAs
 }
 
 fn load_output(project: &Path, renderer: &mut SceneRenderer, sprites: &mut Result<SpriteAssets, String>, tile_path: &str,
-    sprite: SpriteKey, path: &str, tint: [f32; 4], watched: &mut HashSet<PathBuf>) -> TileAssetState
+    sprite: SpriteKey, path: &str, (tint, normal_scale): ([f32; 4], f32), watched: &mut HashSet<PathBuf>) -> TileAssetState
 {
     watched.extend(project_hint(project, path));
     let reference = SpriteReference { guid: Some(sprite.guid), path: path.to_owned(), slice_id: sprite.slice_id };
@@ -237,10 +238,12 @@ fn load_output(project: &Path, renderer: &mut SceneRenderer, sprites: &mut Resul
         if let Some(path) = sprites.source_path(&reference) { watched.insert(path.to_owned()); }
         let (loaded, sampling) = sprites.resolve_with_sampling(renderer, &reference)?;
         sprites.take_tile_fallback(&sampling);
+        let scale = me_asset::effective_sprite_normal_scale(normal_scale).0;
+        let normal = if scale > 0.0 { sprites.resolve_normal(renderer, loaded.key).map(|(sample, _)| (sample, scale)) } else { None };
         let slot = loaded.texture.texture;
         let binding_page = renderer.frame_2d.textures.as_ref().expect("loaded Sprite texture table").binding_page(slot);
         let gpu = TileGpuBinding { slot, binding_page, generation: renderer.frame_2d.sprite_slot_generations[&slot] };
-        Ok(ReadyTile { tile_path: tile_path.to_owned(), sprite: loaded.key, texture: loaded.texture, tint, sampling, gpu })
+        Ok(ReadyTile { tile_path: tile_path.to_owned(), sprite: loaded.key, texture: loaded.texture, normal, tint, sampling, gpu })
     })();
     match resolved {
         Ok(tile) => TileAssetState::Ready(Arc::new(tile)),

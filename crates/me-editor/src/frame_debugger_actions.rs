@@ -19,7 +19,18 @@ impl Target {
 }
 
 #[derive(Clone, Copy, Default, PartialEq, Eq)]
-pub(crate) enum Attachment { #[default] Color, Depth }
+#[repr(usize)]
+pub(crate) enum Attachment { #[default] Color, Depth, Basis0, Basis1, Basis2 }
+
+impl Attachment {
+    pub(crate) const ALL: [Self; 5] = [Self::Color, Self::Depth, Self::Basis0, Self::Basis1, Self::Basis2];
+    pub(crate) const LIGHTMAP: [(Self, &'static str, &'static str); 4] = [
+        (Self::Color, "Tab_FdAttachColor0", "E_flat"),
+        (Self::Basis0, "Tab_FdAttachBasis0", "E_B0"),
+        (Self::Basis1, "Tab_FdAttachBasis1", "E_B1"),
+        (Self::Basis2, "Tab_FdAttachBasis2", "E_B2"),
+    ];
+}
 #[derive(Clone, Copy, Default, PartialEq, Eq)]
 pub(crate) enum Channel { #[default] Rgba, Rgb, R, G, B, A }
 impl Channel {
@@ -48,7 +59,7 @@ pub(crate) struct Event {
 }
 pub(crate) struct Pass {
     pub(crate) submit: usize, pub(crate) label: String, pub(crate) graph: Option<String>, pub(crate) range: std::ops::Range<usize>,
-    pub(crate) attachments: [Option<AttachmentInfo>; 2], pub(crate) gpu_ms: Option<f64>, pub(crate) reads: Vec<String>, pub(crate) writes: Vec<String>,
+    pub(crate) attachments: [Option<AttachmentInfo>; 5], pub(crate) gpu_ms: Option<f64>, pub(crate) reads: Vec<String>, pub(crate) writes: Vec<String>,
 }
 pub(crate) enum Timing { Hardware { period_ns: f32, total_ms: Option<f64> }, Unsupported, Disabled }
 pub(crate) struct Report {
@@ -76,7 +87,7 @@ impl FrameDebuggerUiState {
     pub(crate) fn live_size(&self) -> [u32; 2] { self.target_size[usize::from(self.target == Target::Scene)] }
     pub(crate) fn frozen(&self, id: u32) -> bool { self.status == Status::Frozen && self.target.id() == id }
     pub(crate) fn attachment(&self, attachment: Attachment) -> Option<&AttachmentInfo> {
-        self.current()?.1.attachments[usize::from(attachment == Attachment::Depth)].as_ref()
+        self.current()?.1.attachments[attachment as usize].as_ref()
     }
     pub(crate) fn set_step(&mut self, step: usize) {
         let changed = self.selected != step.min(self.last());
@@ -252,10 +263,13 @@ pub(crate) fn command(name: &str, state: &mut EditorState, app: &mut App, double
         "Btn_FdStepLast" => fd.set_step(fd.last()),
         "Tab_FdAttachColor0" => fd.prefer(Attachment::Color),
         "Tab_FdAttachDepth" => fd.prefer(Attachment::Depth),
+        "Tab_FdAttachBasis0" => fd.prefer(Attachment::Basis0),
+        "Tab_FdAttachBasis1" => fd.prefer(Attachment::Basis1),
+        "Tab_FdAttachBasis2" => fd.prefer(Attachment::Basis2),
         "Btn_FdExposureReset" => { fd.options.exposure = 0.0; fd.preview_dirty = true; }
         "Btn_FdDepthAuto" | "Btn_FdDepthLinear" => { fd.options.depth_linear = name.ends_with("Linear"); fd.preview_dirty = true; }
         "Btn_FdToggleCheckerBg" => {
-            if fd.options.attachment == Attachment::Color && fd.options.channel == Channel::Rgba {
+            if fd.options.attachment != Attachment::Depth && fd.options.channel == Channel::Rgba {
                 fd.options.checker = !fd.options.checker;
             }
         }

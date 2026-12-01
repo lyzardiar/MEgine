@@ -1,7 +1,7 @@
 use super::*;
 use me_asset::{AssetMeta, ImporterKind};
 use me_base::{AssetGuid, SpriteDrawMode};
-use me_render::{Light2D, LightMode2D, ShadowCaster2D, ShadowShape2D, SortingLayerMask2D};
+use me_render::{Light2D, Light2DIssue, Light2DKind, LightMode2D, ShadowCaster2D, ShadowShape2D, SortingLayerMask2D};
 use std::path::PathBuf;
 
 fn fixture(name: &str) -> PathBuf {
@@ -28,7 +28,7 @@ impl Drop for ArtifactDir {
 fn assert_zero_light_defaults(scene: &SceneAsset) {
     assert_eq!(scene.schema_version, SCENE_SCHEMA_VERSION);
     assert!(scene.entities.iter().all(|record| record.light_2d.is_none() && record.shadow_caster_2d.is_none()
-        && record.sprite.as_ref().is_none_or(|sprite| sprite.light_mode == LightMode2D::Lit)));
+        && record.sprite.as_ref().is_none_or(|sprite| sprite.light_mode == LightMode2D::Lit && sprite.normal_scale == 1.0)));
 }
 
 #[test]
@@ -63,7 +63,7 @@ fn actual_v8_archives_keep_sprite_and_layout_and_only_upgrade_on_explicit_save()
     let expected = SpriteRenderer {
         enabled: false, sprite_guid: Some(AssetGuid::from_bytes([23; 16])), sprite_path: "assets/Frozen/Sprite.png".into(),
         sprite_slice_id: 37, draw_mode: SpriteDrawMode::Tiled, size: Some([4.0, 6.0]), color: [0.25, 0.5, 0.75, 0.875],
-        flip_x: true, flip_y: true, sorting_layer: "Foreground".into(), order_in_layer: -23, light_mode: LightMode2D::Lit,
+        flip_x: true, flip_y: true, sorting_layer: "Foreground".into(), order_in_layer: -23, light_mode: LightMode2D::Lit, normal_scale: 1.0,
     };
     assert_eq!(child.sprite.as_ref(), Some(&expected));
     let mut world = World::new();
@@ -77,7 +77,7 @@ fn actual_v8_archives_keep_sprite_and_layout_and_only_upgrade_on_explicit_save()
     save_scene_bin(&bin, &scene).unwrap();
     let text = std::fs::read_to_string(&ron).unwrap();
     assert!(text.contains(&format!("schema_version: {SCENE_SCHEMA_VERSION}")));
-    for key in ["light_2d:", "shadow_caster_2d:", "light_mode:"] { assert!(!text.contains(key)); }
+    for key in ["light_2d:", "shadow_caster_2d:", "light_mode:", "normal_scale:"] { assert!(!text.contains(key)); }
     assert!(std::fs::read(&bin).unwrap().starts_with(SCENE_BIN_MAGIC));
     assert_eq!(load_scene_ron(&ron).unwrap(), scene);
     assert_eq!(load_scene_bin(&bin).unwrap(), scene);
@@ -87,12 +87,116 @@ fn actual_v8_archives_keep_sprite_and_layout_and_only_upgrade_on_explicit_save()
 }
 
 #[test]
+fn actual_v18_normal_witness_keeps_light_and_layout_defaults() {
+    // The original MSCENE18 writer at ea1382f produced these fixtures, retained by 1e979c1.
+    let scene = reopen_legacy_normal_fixture(
+        "v18-normal", binary::SCENE_BIN_MAGIC_V18,
+        include_bytes!("../../tests/fixtures/sprite-normal-legacy-v18.ron"),
+        include_bytes!("../../tests/fixtures/sprite-normal-legacy-v18.bin"),
+    );
+    assert_eq!(scene.entities.len(), 7);
+    let record = |id| scene.entities.iter().find(|record| record.stable_id == id).unwrap();
+    assert_eq!(record(3).light_2d.as_ref().unwrap().height, 1.0);
+    assert_eq!(record(9).sprite.as_ref().unwrap().light_mode, LightMode2D::Unlit);
+    assert_eq!(record(700).ui_canvas_group.unwrap().alpha, 0.375);
+    assert_eq!(record(701).parent_id, Some(700));
+}
+
+#[test]
+fn actual_v23_normal_witness_keeps_flipbook_fill_and_skinning() {
+    use me_vfx::{FlipbookStartPhase2D, FlipbookWrap2D, ParticleFlipbookMode2D};
+    // Written by 4121ed7's original MSCENE23 writer from the MSCENE22 fill/skin witness with a flipbook and point light.
+    let scene = reopen_legacy_normal_fixture(
+        "v23-normal", binary::SCENE_BIN_MAGIC_V23,
+        include_bytes!("fixtures/sprite-normal-legacy-v23.ron"),
+        include_bytes!("fixtures/sprite-normal-legacy-v23.bin"),
+    );
+    assert_eq!(scene.entities.len(), 4);
+    let record = |id| scene.entities.iter().find(|record| record.stable_id == id).unwrap();
+    let gauge = record(23);
+    let particle = gauge.particle_system_2d.as_ref().unwrap();
+    assert!(particle.flipbook.is_active());
+    assert_eq!(particle.flipbook.mode, ParticleFlipbookMode2D::FixedFps { fps: 18.0 });
+    assert_eq!(particle.flipbook.start_phase, FlipbookStartPhase2D::FixedFrame(1));
+    assert_eq!(particle.flipbook.wrap, FlipbookWrap2D::Clamp);
+    assert_eq!((particle.flipbook.frames[1].sprite_path.as_str(), particle.flipbook.frames[1].sprite_slice_id), ("assets/FrameB.png", 8));
+    assert_eq!(gauge.ui_image.as_ref().unwrap().fill.amount, 0.375);
+    assert_eq!(record(29).sprite_skin_2d.as_ref().unwrap().rig_path, "assets/Arm.rig.ron");
+    assert_eq!(record(31).skinned_mesh_3d.as_ref().unwrap().skin_index, 2);
+    let light = record(29).light_2d.as_ref().unwrap();
+    assert_eq!((light.kind, light.height, light.outer_radius), (Light2DKind::Point, 1.0, 6.5));
+}
+
+#[test]
+fn actual_v24_normal_witness_keeps_orthographic_camera_and_follow_bindings() {
+    use me_base::FollowTransitionMode;
+    use me_render::{CameraClearFlags, CameraFollow2D, CameraProjection, RuntimeEntityBinding, SceneEntityBinding, SerializedCameraFollow2D};
+    // The frozen e8ef297 CLI wrote this archive before normal strength and height were added.
+    let scene = reopen_legacy_normal_fixture(
+        "v24-normal", binary::SCENE_BIN_MAGIC_V24,
+        include_bytes!("fixtures/sprite-normal-legacy-v24.ron"),
+        include_bytes!("fixtures/sprite-normal-legacy-v24.bin"),
+    );
+    assert_eq!(scene.physics_2d.gravity, [0.25, -9.5]);
+    let record = |id| scene.entities.iter().find(|record| record.stable_id == id).unwrap();
+    let camera = record(10).camera.unwrap();
+    let pixel = camera.pixel_perfect_2d.unwrap();
+    assert_eq!((camera.projection, camera.orthographic_size, camera.clear_flags), (CameraProjection::Orthographic, 7.25, CameraClearFlags::SolidColor));
+    assert_eq!((pixel.reference_resolution, pixel.assets_pixels_per_unit), ([320, 180], 32));
+    let follow = SerializedCameraFollow2D {
+        enabled: true, target: SceneEntityBinding::Entity(23), offset: [1.25, -2.5], dead_zone: [3.0, 4.0],
+        damping: [0.25, 0.5], snap_on_start: false, on_target_changed: FollowTransitionMode::Snap, teleport_distance: 8.0,
+        bounds_enabled: true, bounds_min: [-10.0, -6.0], bounds_max: [20.0, 12.0],
+    };
+    assert_eq!(record(10).camera_follow_2d, Some(follow));
+    let sprite = record(23).sprite.as_ref().unwrap();
+    assert_eq!((sprite.light_mode, sprite.normal_scale, sprite.order_in_layer), (LightMode2D::Unlit, 1.0, -7));
+    let light = record(23).light_2d.as_ref().unwrap();
+    assert_eq!((light.kind, light.height, light.outer_radius), (Light2DKind::Point, 1.0, 6.5));
+
+    let mut world = World::new();
+    let ids = try_restore_scene_snapshot(&mut world, &scene).unwrap();
+    assert_eq!(world.get::<CameraFollow2D>(ids[&10]), Some(&follow.map_target(|_| RuntimeEntityBinding::Entity { entity: ids[&23], stable_id: 23 })));
+    assert_eq!(world.get::<CameraFollow2D>(ids[&11]).unwrap().target, RuntimeEntityBinding::Missing(97));
+    assert_eq!(world.get::<CameraFollow2D>(ids[&12]).unwrap().target, RuntimeEntityBinding::Unassigned);
+}
+
+fn reopen_legacy_normal_fixture(label: &str, magic: &[u8; 8], ron_bytes: &[u8], bin_bytes: &[u8]) -> SceneAsset {
+    assert!(bin_bytes.starts_with(magic));
+    let dir = ArtifactDir::new(label);
+    let ron = dir.join("Scene.mscene.ron");
+    let bin = dir.join("Scene.mscene.bin");
+    let sidecar = AssetMeta::sidecar_path(&ron);
+    let meta = AssetMeta::for_path("assets/Frozen/Scene.mscene.ron", ImporterKind::Scene);
+    let bytes = ron::to_string(&meta).unwrap().into_bytes();
+    for (path, content) in [(&ron, ron_bytes), (&bin, bin_bytes), (&sidecar, &bytes)] { std::fs::write(path, content).unwrap(); }
+    let scene = load_scene_bin(&bin).unwrap();
+    assert_eq!(scene, load_scene_ron(&ron).unwrap());
+    assert_eq!(scene.schema_version, SCENE_SCHEMA_VERSION);
+    assert!(scene.entities.iter().filter_map(|record| record.sprite.as_ref()).all(|sprite| sprite.normal_scale == 1.0));
+    assert!(scene.entities.iter().filter_map(|record| record.light_2d.as_ref()).all(|light| light.height == 1.0));
+    assert_eq!(std::fs::read(&ron).unwrap(), ron_bytes);
+    assert_eq!(std::fs::read(&bin).unwrap(), bin_bytes);
+    assert_eq!(std::fs::read(&sidecar).unwrap(), bytes);
+    save_scene_ron(&ron, &scene).unwrap();
+    save_scene_bin(&bin, &scene).unwrap();
+    let text = std::fs::read_to_string(&ron).unwrap();
+    assert!(!text.lines().any(|line| line.trim_start().starts_with("height:")));
+    assert!(!text.contains("normal_scale:"));
+    assert!(std::fs::read(&bin).unwrap().starts_with(SCENE_BIN_MAGIC));
+    assert_eq!(std::fs::read(&sidecar).unwrap(), bytes);
+    assert_eq!(load_scene_ron(&ron).unwrap(), scene);
+    assert_eq!(load_scene_bin(&bin).unwrap(), scene);
+    scene
+}
+
+#[test]
 fn ron_and_binary_keep_authored_parameters_and_normalize_layer_names() {
     let layers = SortingLayerMask2D::Layers(vec!["Gameplay".into(), "Typo".into(), "Background".into(), "Gameplay".into(), "Default".into()]);
     let expected_layers = SortingLayerMask2D::Layers(vec!["Background".into(), "Default".into(), "Gameplay".into(), "Typo".into()]);
     let light = Light2D {
         enabled: false, color: [0.25, 0.5, 0.75], intensity: 2.5, inner_radius: 0.625, outer_radius: 6.75,
-        falloff_exponent: 2.0, shadows_enabled: false, shadow_strength: 0.5, target_sorting_layers: layers.clone(), ..Light2D::default()
+        falloff_exponent: 2.0, shadows_enabled: false, shadow_strength: 0.5, height: 128.0, target_sorting_layers: layers.clone(), ..Light2D::default()
     };
     let caster = ShadowCaster2D {
         enabled: false, self_shadows: true, shape: ShadowShape2D::Polygon { vertices: vec![[0.0, 0.0], [2.0, 0.0], [1.0, 1.5]] },
@@ -100,7 +204,7 @@ fn ron_and_binary_keep_authored_parameters_and_normalize_layer_names() {
     };
     let sprite = SpriteRenderer {
         sprite_guid: Some(AssetGuid::from_hash(b"lighting-atlas")), sprite_path: "assets/Lighting/Torch.png".into(),
-        sprite_slice_id: 13, light_mode: LightMode2D::Unlit, ..Default::default()
+        sprite_slice_id: 13, light_mode: LightMode2D::Unlit, normal_scale: 0.0, ..Default::default()
     };
     let mut world = World::new();
     let root = world.spawn((light.clone(), caster.clone(), sprite.clone())).id();
@@ -112,6 +216,8 @@ fn ron_and_binary_keep_authored_parameters_and_normalize_layer_names() {
     save_scene_bin(&bin, &authored).unwrap();
     let text = std::fs::read_to_string(&ron).unwrap();
     assert!(text.contains("light_mode: Unlit"));
+    assert!(text.contains("normal_scale: 0.0"));
+    assert!(text.contains("height: 128.0"));
     assert!(text.find("\"Background\"").unwrap() < text.find("\"Gameplay\"").unwrap());
 
     let reopened = load_scene_ron(&ron).unwrap();
@@ -120,7 +226,45 @@ fn ron_and_binary_keep_authored_parameters_and_normalize_layer_names() {
     assert_eq!(reopened.entities[0].light_2d.as_ref(), Some(&Light2D { target_sorting_layers: expected_layers.clone(), ..light }));
     assert_eq!(reopened.entities[0].shadow_caster_2d.as_ref(), Some(&ShadowCaster2D { target_sorting_layers: expected_layers, ..caster }));
     let restored = restore_scene_snapshot(&mut world, &reopened);
-    assert_eq!(world.get::<SpriteRenderer>(restored[&root.to_bits()]), Some(&sprite));
+    let root = restored[&root.to_bits()];
+    assert_eq!(world.get::<SpriteRenderer>(root), Some(&sprite));
+    assert_eq!(world.get::<Light2D>(root).unwrap().height, 128.0);
+}
+
+#[test]
+fn authored_global_height_roundtrips_and_point_repair_is_undoable() {
+    let mut world = World::new();
+    let global = Light2D { kind: Light2DKind::Global, height: 512.0, ..Default::default() };
+    let entity = world.spawn(global.clone()).id();
+    let source = capture_scene_snapshot(&mut world, "Global height");
+    let dir = ArtifactDir::new("height-repair");
+    let ron = dir.join("Scene.mscene.ron");
+    let bin = dir.join("Scene.mscene.bin");
+    save_scene_ron(&ron, &source).unwrap();
+    save_scene_bin(&bin, &source).unwrap();
+    let scene = load_scene_ron(&ron).unwrap();
+    assert_eq!(load_scene_bin(&bin).unwrap(), scene);
+    let entity = restore_scene_snapshot(&mut world, &scene)[&entity.to_bits()];
+    assert_eq!(world.get::<Light2D>(entity), Some(&global));
+    let change = |label: &str, light: Light2D| crate::TransactionBatch { label: label.into(), ops: vec![
+        crate::SceneOp::UpdateLight2D { entity_bits: entity.to_bits(), light },
+    ] };
+    let mut log = crate::TransactionLog::default();
+    let mut point = Light2D { kind: Light2DKind::Point, ..global.clone() };
+    log.apply(&mut world, change("Switch to Point", point.clone())).unwrap();
+    assert_eq!(world.get::<Light2D>(entity).unwrap().validate(), Err(Light2DIssue::Height));
+    point.repair_point_height();
+    log.apply(&mut world, change("Repair Point height", point.clone())).unwrap();
+    assert_eq!(world.get::<Light2D>(entity), Some(&point));
+    assert!(point.is_active(true));
+    log.undo(&mut world).unwrap();
+    assert_eq!(world.get::<Light2D>(entity).unwrap().height, global.height);
+    assert_eq!(world.get::<Light2D>(entity).unwrap().validate(), Err(Light2DIssue::Height));
+    log.undo(&mut world).unwrap();
+    assert_eq!(world.get::<Light2D>(entity), Some(&global));
+    log.redo(&mut world).unwrap();
+    log.redo(&mut world).unwrap();
+    assert_eq!(world.get::<Light2D>(entity), Some(&point));
 }
 
 #[test]
@@ -237,6 +381,8 @@ fn actual_v12_lights_and_tilemap_survive_navigation_upgrade() {
     let scene = load_scene_bin(&path).unwrap();
     assert_eq!(scene, expected);
     assert!(scene.entities.iter().any(|record| record.light_2d.is_some()));
+    assert!(scene.entities.iter().filter_map(|record| record.light_2d.as_ref()).all(|light| light.height == 1.0));
+    assert!(scene.entities.iter().filter_map(|record| record.sprite.as_ref()).all(|sprite| sprite.normal_scale == 1.0));
     assert!(scene.entities.iter().any(|record| matches!(record.shadow_caster_2d.as_ref().map(|caster| &caster.shape), Some(ShadowShape2D::TilemapSolidCells))));
     assert!(scene.entities.iter().any(|record| record.sprite.as_ref().is_some_and(|sprite| sprite.light_mode == LightMode2D::Unlit)));
     assert!(scene.entities.iter().any(|record| record.tilemap.as_ref().is_some_and(|map| map.light_mode == LightMode2D::Unlit)));

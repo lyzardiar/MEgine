@@ -26,6 +26,8 @@ pub(super) fn drop_sprite(tree: &UiTree, state: &mut EditorState, app: &mut App,
     } else if region_at(tree, x, y, &["HierarchyBody", "HierarchySection"]).is_some() {
         let parent = hit.strip_prefix("EntityRow_").and_then(|bits| bits.parse().ok()).map(Entity::from_bits);
         place(state, app, Vec3::ZERO, parent);
+    } else if region_at(tree, x, y, &[crate::sprite_importer::normal_map::PICK]).is_some() {
+        crate::sprite_importer::normal_map::drop_texture(state, path);
     } else if hit == "Slot_RigSourceSprite" {
         if let Some(guid) = key.map(|key| key.guid).or_else(|| crate::canvas_preview::asset_meta(path).filter(|m| m.importer == me_asset::ImporterKind::Sprite).map(|m| m.guid)) {
             crate::inspector_skin2d::bind_source(state, guid, key.map_or(0, |key| key.slice_id));

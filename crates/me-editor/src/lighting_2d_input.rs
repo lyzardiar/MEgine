@@ -19,9 +19,10 @@ pub(crate) fn motion(state: &mut EditorState, app: &mut App, cursor: [f32; 2]) -
 pub(crate) fn finish(state: &mut EditorState, app: &mut App, commit: bool) -> bool {
     let gizmo = gizmos::finish(state, app, commit);
     let slider = actions::finish_slider(state, app, commit);
+    let tile = crate::sprite_importer::tile_normal::finish(state, commit);
     let number = state.lighting_number.take().is_some_and(|drag| drag.finish(state, app, commit));
     if gizmo || slider || number { app.tick_edit_only(); }
-    gizmo || slider || number
+    gizmo || slider || number || tile
 }
 
 pub(crate) fn button(state: &mut EditorState, app: &mut App, button: MouseButton, event: ElementState) -> bool {
@@ -36,7 +37,7 @@ pub(crate) fn begin_color(state: &mut EditorState, app: &App) {
     use crate::{canvas_color::CanvasColor, state::ColorTarget};
     if state.color_target == Some(ColorTarget::Canvas(CanvasColor::Light2D)) && let Some(entity) = state.inspected_entity()
         && let Some(light) = app.world.get::<me_render::Light2D>(entity)
-    { state.lighting_slider = Some((entity, light.clone())); }
+    { state.lighting_slider = Some(actions::SliderBefore2D::Light(entity, light.clone())); }
 }
 
 pub(crate) fn keep_menu(state: &EditorState, id: &str) -> bool {

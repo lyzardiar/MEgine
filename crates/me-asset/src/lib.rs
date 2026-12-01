@@ -38,7 +38,7 @@ pub use rule_tile::{NeighborCondition, QuadTransform2D, RULE_NEIGHBOR_OFFSETS, R
 pub use script_index::{ScriptAssetIndex, is_script_asset};
 pub use server::{AssetEvent, AssetServer, AssetState, LoadedAsset};
 pub use sprite_atlas::{SpriteAtlas, SpriteAtlasCatalog, SpriteAtlasEntry, SpriteAtlasManifest, SpriteAtlasNormalSummary, SpriteAtlasPage, SpriteAtlasRegion, bake_sprite_atlases, bake_sprite_atlases_for_cook};
-pub use sprite_index::{ResolvedSpriteNormal, SpriteAssetIndex, SpriteAssetSource, SpriteKey, SpriteNormalIssue, SpriteNormalMissingReason};
+pub use sprite_index::{ResolvedSpriteNormal, SpriteAssetIndex, SpriteAssetSource, SpriteKey, SpriteNormalIssue, SpriteNormalMissingReason, SpriteNormalScaleIssue, effective_sprite_normal_scale};
 pub use sprite_rig::{BoneWeight2D, Joint2DDef, JointPose2D, Skeleton2DAsset, SkinVertex2D, SpriteRig2DAsset, SpriteRigAssetIndex, SpriteRigAssetSource, SpriteRigError, SpriteRigFaultCode, SpriteSkinMesh2D};
 pub use tile::{ResolvedRuleTile, ResolvedTile, ResolvedTileAsset, ResolvedTileSprite, TileAsset, TileAssetIndex, TileAssetSource, TileCollision, TileSpriteDependency, TileSpriteRule};
 

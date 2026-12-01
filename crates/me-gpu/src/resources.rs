@@ -194,6 +194,7 @@ impl StagingRing {
 /// Manages resident GPU textures & exposes a DX12 `TEXTURE_BINDING_ARRAY` bind group (slot 0 = white fallback).
 pub struct BindlessTextureTable {
     pub(crate) identity: std::sync::Arc<()>,
+    pub(crate) normal_format_revision: u64,
     slots_per_page: u32,
     textures: Vec<(wgpu::Texture, wgpu::TextureView)>,
     pub layout: wgpu::BindGroupLayout,
@@ -205,9 +206,9 @@ pub struct BindlessTextureTable {
 
 impl BindlessTextureTable {
     pub fn new(gpu: &GpuDevice, max_textures: u32) -> Self {
-        let count = if gpu.caps.supports_bindless_textures && gpu.caps.supports_non_uniform_indexing {
-            // Reserve sampled bindings for the glyph atlas and 2D light array.
-            max_textures.min(gpu.caps.max_binding_array_elements.saturating_sub(2)).max(1)
+        let count = if !gpu.caps.is_software && gpu.caps.supports_bindless_textures && gpu.caps.supports_non_uniform_indexing {
+            // Two texture pages share the stage with the glyph atlas and light array.
+            max_textures.min(gpu.caps.max_binding_array_elements.saturating_sub(2) / 2).max(1)
         } else {
             1
         };
@@ -259,6 +260,7 @@ impl BindlessTextureTable {
         });
         let mut table = Self {
             identity: std::sync::Arc::new(()),
+            normal_format_revision: 0,
             slots_per_page: count,
             textures: Vec::new(),
             layout,
@@ -319,7 +321,9 @@ impl BindlessTextureTable {
     pub fn replace_cooked(&mut self, gpu: &GpuDevice, slot: u16, cooked: &CookedTexture) -> bool {
         let index = usize::from(slot);
         if slot == 0 || index >= self.textures.len() { return false; }
+        let was_linear = self.is_linear_normal(slot);
         self.textures[index] = Self::cooked_texture(gpu, cooked);
+        if was_linear != self.is_linear_normal(slot) { self.normal_format_revision += 1; }
         let page = self.binding_page(slot);
         self.groups[page] = None;
         true
@@ -403,6 +407,10 @@ impl BindlessTextureTable {
 
     pub(crate) fn white_view(&self) -> &wgpu::TextureView {
         &self.textures[0].1
+    }
+
+    pub(crate) fn is_linear_normal(&self, handle: u16) -> bool {
+        self.textures.get(usize::from(handle)).is_some_and(|(texture, _)| texture.format() == wgpu::TextureFormat::Rgba8Unorm)
     }
 
     /// GPU binding page for a texture handle. Missing handles resolve to the white fallback.

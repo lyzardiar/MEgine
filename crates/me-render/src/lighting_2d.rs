@@ -112,12 +112,18 @@ pub struct Light2D {
     pub falloff_exponent: f32,
     pub shadows_enabled: bool,
     pub shadow_strength: f32,
+    /// Height above the world XY plane. Global lights retain the authored value.
+    #[serde(default = "default_point_height", skip_serializing_if = "is_default_point_height")]
+    pub height: f32,
 }
+
+fn default_point_height() -> f32 { 1.0 }
+fn is_default_point_height(value: &f32) -> bool { *value == default_point_height() }
 
 impl Default for Light2D {
     fn default() -> Self {
         Self { enabled: true, kind: Light2DKind::Point, color: [1.0; 3], intensity: 1.0, target_sorting_layers: SortingLayerMask2D::All,
-            inner_radius: 0.5, outer_radius: 5.0, falloff_exponent: 1.0, shadows_enabled: true, shadow_strength: 1.0 }
+            inner_radius: 0.5, outer_radius: 5.0, falloff_exponent: 1.0, shadows_enabled: true, shadow_strength: 1.0, height: default_point_height() }
     }
 }
 
@@ -128,6 +134,7 @@ pub enum Light2DIssue {
     Radii,
     FalloffExponent,
     ShadowStrength,
+    Height,
 }
 
 impl std::fmt::Display for Light2DIssue {
@@ -138,11 +145,22 @@ impl std::fmt::Display for Light2DIssue {
             Self::Radii => "point radii must satisfy 0 <= inner <= outer <= 1024",
             Self::FalloffExponent => "falloff exponent must be finite and within 0.1..=16",
             Self::ShadowStrength => "shadow strength must be finite and within 0..=1",
+            Self::Height => "point height must be finite and within 0.05..=256",
         })
     }
 }
 
 impl Light2D {
+    const MIN_HEIGHT: f32 = 0.05;
+    const MAX_HEIGHT: f32 = 256.0;
+
+    fn point_height_valid(&self) -> bool { (Self::MIN_HEIGHT..=Self::MAX_HEIGHT).contains(&self.height) }
+
+    /// Use the default height for invalid point lights when the author requests repair.
+    pub fn repair_point_height(&mut self) {
+        if self.kind == Light2DKind::Point && !self.point_height_valid() { self.height = default_point_height(); }
+    }
+
     pub fn validate(&self) -> Result<(), Light2DIssue> {
         if !self.color.iter().all(|channel| (0.0..=1.0).contains(channel)) { return Err(Light2DIssue::Color); }
         if !(0.0..=64.0).contains(&self.intensity) { return Err(Light2DIssue::Intensity); }
@@ -152,6 +170,7 @@ impl Light2D {
             }
             if !(0.1..=16.0).contains(&self.falloff_exponent) { return Err(Light2DIssue::FalloffExponent); }
             if !(0.0..=1.0).contains(&self.shadow_strength) { return Err(Light2DIssue::ShadowStrength); }
+            if !self.point_height_valid() { return Err(Light2DIssue::Height); }
         }
         Ok(())
     }

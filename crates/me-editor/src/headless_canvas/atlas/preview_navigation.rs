@@ -90,8 +90,8 @@ fn region(manifest: &SpriteAtlasManifest, project: &Path, source: &str, slice_id
 
 fn show_page(editor: &mut Verification, atlas: &Path, target: u32) {
     let (_, page) = crate::sprite_atlas_ui::preview_atlas_page(&editor.state).unwrap();
-    for _ in page..target { editor.click("SpriteAtlasNextPageBtn"); }
-    for _ in target..page { editor.click("SpriteAtlasPrevPageBtn"); }
+    for _ in page..target { editor.click(crate::sprite_atlas_ui::PAGE_NEXT); }
+    for _ in target..page { editor.click(crate::sprite_atlas_ui::PAGE_PREV); }
     assert_eq!(crate::sprite_atlas_ui::preview_atlas_page(&editor.state), Some((atlas.to_owned(), target)));
 }
 

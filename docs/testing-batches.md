@@ -4376,3 +4376,14 @@ crew-build -- python -B assets/particles-2d-flipbook/verify.py --editor "$bin/me
 [双端逐帧回执](../tmp/docs-artifacts/testing-batches/particles-2d-flipbook/task_ae14e91c-release-e8ef297/summary.json) SHA-256 为 `6ac8da19b07c6c212e53beb67960d600951c0f37b01faa6b5129fe857c701317`。[三程序清单](../tmp/docs-artifacts/testing-batches/particles-2d-flipbook/task_ae14e91c/candidate.json)、[跨包回执](../tmp/docs-artifacts/testing-batches/particles-2d-flipbook/task_ae14e91c/cross-package.json)、[三端载荷回执](../tmp/docs-artifacts/testing-batches/particles-2d-flipbook/task_ae14e91c/cook-release.json) 和 [旧混排回执](../tmp/docs-artifacts/testing-batches/particles-2d-flipbook/task_ae14e91c/legacy-mixed.json) 保留。测试工程、烘焙页、导出包与离屏图已清理，固定候选供下游复用。
 
 视觉接续 `task_db060a10` 使用分支 `codex/task-ae14e91c-particle-release` 和以上二进制。原生拖放、滑轨、跨窗失焦和窄栏实际窗口走查留该单。Web／Android 原生运行沿目标平台批次验证。依据 [系统规格](designs/particles-2d-flipbook.md) 与 [编辑器规格](designs/particles-2d-flipbook-ue.md)。
+
+## Sprite 法线与 Light2D 方向光场集成（`task_49e1fe62`）
+
+- 基线 `f48984e`，复用 `696b9e0` 的法线配对、线性图集、散图回退和 Cook。合入 `548e686`、`1eb86d2`、`0bac623`、`a74ca1f` 与 `487effb` 的实现及用例。归档冻结 `MSCENE24`，新写 `MSCENE25`，保留 v24 相机、v23 粒子翻页及历史读档。法线强度和点光高度默认 `1.0`。v24 固定见证 SHA-256 `decf7a1bc31a6c4207092686234b584671fc446fe35dc05b12bad86a1a508ee2`。
+- `crates/me-{gpu,render}/` 接入四切片方向 LightMap、独立 UV 和双页相邻合批。`World2dDraw` 保持 Sprite、瓦片及粒子的画家序，Canvas Overlay 独立合成。`crates/me-{editor,player}/` 共用绘制路径，编辑器接通侧车、图集、Scene 预览、Inspector 事务和 Frame Debugger。`assets/sprite-normal-lighting-2d/` 提供四场景和十对资产及侧车。
+- 静态检查通过 `git diff --cached --check`、`npm.cmd run check:asset-meta`、`python -B scripts/check-arch.py` 和 `python -B scripts/verify-sprite-normal-2d.py --fixtures-only --staged-fixtures`。39 个闭式像素真值与规格一致，架构门禁报告 17 项既有文件长度软警告。
+- 固定 Release 双端像素、pad 2／8 与缺页回退、旧光照零退化及原生操作进入 `task_da4d63c0`／`task_8aa1b31f`。风险集中在双端 GPU 后端一致性、重新导入和 200 px 原生交互。候选入口见下方。依据 [系统规格](designs/sprite-normal-lighting-2d.md) 与 [编辑器规格](designs/sprite-normal-lighting-2d-ue.md)。
+
+```powershell
+crew-build -- python -B scripts/verify-sprite-normal-2d.py --candidate (git rev-parse HEAD) --binary-dir $bin --baseline-editor $baselineEditor --baseline-player $baselinePlayer
+```

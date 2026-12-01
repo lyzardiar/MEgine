@@ -281,7 +281,8 @@ impl EditorCompositor {
             scene.camera.clear_flags = me_render::CameraClearFlags::SolidColor;
             scene.camera.clear_color = [0.16, 0.17, 0.19, 1.0];
             let target = me_render::FrameTarget { color: &rt.view, depth: None, size, format: self.output_format };
-            self.scene_renderer.render_frame(&scene, target, me_render::CanvasOverlay { quads: self.canvas.quads(id), glyph_atlas: None });
+            let scene = if id == crate::sprite_importer::VIEW_ID { self.canvas.importer_lit_scene().unwrap_or(&scene) } else { &scene };
+            self.scene_renderer.render_frame(scene, target, me_render::CanvasOverlay { quads: self.canvas.quads(id), glyph_atlas: None });
         }
         for slot in &paint.viewports {
             if slot.view_id != PREVIEW_VIEW_ID && debug.as_ref().is_none_or(|debug| debug.target != slot.view_id) { self.ensure_blitter(slot.view_id); }

@@ -61,6 +61,7 @@ impl ExtractedLight2D {
 #[derive(Clone, Copy)]
 pub(crate) struct Point2D {
     pub(crate) position: Vec2,
+    pub(crate) height: f32,
     pub(crate) inner_radius: f32,
     pub(crate) outer_radius: f32,
     pub(crate) falloff_exponent: f32,
@@ -214,7 +215,7 @@ fn extract_point(light: &Light2D, world: Mat4) -> Result<Option<Point2D>, Lighti
     let [inner_radius, outer_radius] = [light.inner_radius, light.outer_radius].map(|radius| (f64::from(radius) * scale) as f32);
     if !outer_radius.is_finite() { return Err(LightingIssue::PointTransform); }
     Ok((outer_radius > 1e-5).then_some(Point2D {
-        position: world.w_axis.truncate().truncate(), inner_radius, outer_radius, falloff_exponent: light.falloff_exponent,
+        position: world.w_axis.truncate().truncate(), height: light.height, inner_radius, outer_radius, falloff_exponent: light.falloff_exponent,
         shadow_strength: if light.shadows_enabled { light.shadow_strength } else { 0.0 },
     }))
 }

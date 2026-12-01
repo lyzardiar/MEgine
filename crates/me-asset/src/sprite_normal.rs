@@ -4,6 +4,21 @@ use crate::meta::ASSET_META_SCHEMA_VERSION;
 use crate::{AssetError, ImporterKind, SpriteFilterMode, SpriteImportSettings, SpriteRegion};
 use me_base::AssetGuid;
 
+#[derive(Clone, Copy, Debug, Eq, PartialEq, thiserror::Error)]
+pub enum SpriteNormalScaleIssue {
+    #[error("normal scale must be finite")]
+    NonFinite,
+    #[error("normal scale must be within 0..=2")]
+    OutOfRange,
+}
+
+/// Return the effective strength and its diagnostic while retaining the authored value.
+pub fn effective_sprite_normal_scale(scale: f32) -> (f32, Option<SpriteNormalScaleIssue>) {
+    if !scale.is_finite() { return (0.0, Some(SpriteNormalScaleIssue::NonFinite)); }
+    let clamped = scale.clamp(0.0, 2.0);
+    (clamped, (clamped != scale).then_some(SpriteNormalScaleIssue::OutOfRange))
+}
+
 #[derive(Clone, Copy, Debug)]
 pub struct ResolvedSpriteNormal<'a> {
     pub key: SpriteKey,
