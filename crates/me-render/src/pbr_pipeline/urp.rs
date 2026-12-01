@@ -1,5 +1,5 @@
 use super::*;
-use super::frame_debug_3d::FrameDebug3d;
+use super::frame_debug_3d::{FrameDebug3d, begin_graph_submit};
 use crate::passes::{
     BloomPyramidPassNode, DrawPacket, ForwardPbrPassNode, PostResolvePassNode, SceneTextureViews,
     ShadowPassNode, SsaoBlurPassNode, SsaoPassNode, ToneMapPassNode,
@@ -446,10 +446,7 @@ impl SceneRenderer {
         let mut encoder = self.gpu.device.create_command_encoder(&wgpu::CommandEncoderDescriptor {
             label: Some(ENCODER_LABEL),
         });
-        if let Some(capture) = debug.as_deref_mut() {
-            capture.graph_compiled(compiled.culled_pass_count);
-            capture.begin_submit(ENCODER_LABEL);
-        }
+        begin_graph_submit(&mut debug, ENCODER_LABEL, &graph, &compiled);
         graph.execute_with_context(&compiled, &self.gpu, &mut self.pool, &mut encoder, &ext, &mut debug);
         if let Some(capture) = debug {
             capture.end_submit(&mut encoder);

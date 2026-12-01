@@ -1,17 +1,22 @@
 //! Single-viewport capture and inclusive replay shared by Editor and Player.
 
-use crate::frame_2d::CanvasPaint;
+use crate::frame_2d::{CanvasPaint, bypasses_3d_graph};
 pub use crate::frame_debug_preview::FrameDebugPreview;
-use crate::pbr_pipeline::frame_debug_3d::{DebugAttachment, DebugEvent, DebugEventKind, DebugPass, FrameDebug3d};
+use crate::pbr_pipeline::frame_debug_3d::{DebugAttachment, DebugEvent, DebugEventKind, DebugPass, FrameDebug3d, FrameDebugFeatures};
 use crate::{CanvasDraw, EditorOverlayRenderer, ExtractedScene, FrameTarget, OverlayDrawDesc, SceneRenderer};
 use me_base::{AssetGuid, Mat4, Vec4};
 use me_gpu::{DrawTruncateCursor, GlyphAtlas, GpuDevice, OrderedDrawInfo, OrderedPrimitive, wgpu};
 use serde::{Deserialize, Serialize};
 use std::{fmt, sync::Arc, time::Instant};
 
+mod graph_report;
+pub use graph_report::*;
 mod timing;
 pub use timing::{GpuTimingMode, TimestampUnavailable};
 use timing::PassTiming;
+
+#[cfg(test)]
+mod graph_tests;
 
 #[cfg(test)]
 #[path = "frame_debugger_tests.rs"]
@@ -106,6 +111,12 @@ pub struct PassGroupRecord {
     pub pass_index: u32,
     pub submit_index: u32,
     pub graph_node: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub graph_submit_index: Option<u32>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub graph_node_id: Option<u32>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub graph_exec_step: Option<u32>,
     pub pass_label: String,
     pub color_target: Option<AttachmentMeta>,
     pub depth_target: Option<AttachmentMeta>,
@@ -193,6 +204,10 @@ pub struct FrameCaptureReport {
     pub submits: Vec<String>,
     pub passes: Vec<PassGroupRecord>,
     pub events: Vec<FrameDebugEvent>,
+    #[serde(default)]
+    pub render_graph: RenderGraphCaptureState,
+    #[serde(default)]
+    pub unmapped_pass_indices: Vec<u32>,
 }
 
 #[derive(Clone, Copy)]
@@ -332,10 +347,10 @@ impl SceneRenderer {
         let mut collector = None;
         let mut timing = PassTiming::begin(&gpu, &mut collector).map_err(FrameDebugError::Timing)?;
         let gpu_timing_mode = timing.mode();
-        let mut report = FrameCaptureReport { schema_version: 1, target_viewport: target, target_size: size, target_format: format!("{format:?}"),
+        let mut report = FrameCaptureReport { schema_version: 2, target_viewport: target, target_size: size, target_format: format!("{format:?}"),
             adapter_name: gpu.caps.adapter_name.clone(), backend: format!("{:?}", gpu.caps.backend), bindless_slots_per_page: 1,
             gpu_timing_mode, total_gpu_time_ms: None, total_cpu_encode_us: 0.0, culled_graph_passes: 0, timestamp_pool_exhausted: false,
-            submits: Vec::new(), passes: Vec::new(), events: Vec::new() };
+            submits: Vec::new(), passes: Vec::new(), events: Vec::new(), render_graph: RenderGraphCaptureState::default(), unmapped_pass_indices: Vec::new() };
         let target_view = |label, format| gpu.device.create_texture(&wgpu::TextureDescriptor {
             label: Some(label), size: wgpu::Extent3d { width: size[0], height: size[1], depth_or_array_layers: 1 },
             mip_level_count: 1, sample_count: 1, dimension: wgpu::TextureDimension::D2, format,
@@ -345,17 +360,22 @@ impl SceneRenderer {
         let inputs = FrozenFrameInputs { target, size, format, scene: scene.clone(), lighting_preview,
             primitives: canvas.primitives.to_vec(), glyphs, overlay: frozen_overlay,
             color: target_view("Frame Debugger frozen scene color", format), depth: target_view("Frame Debugger frozen scene depth", wgpu::TextureFormat::Depth32Float) };
-        inputs.encode(self, overlay, CaptureRun::Capture { report: &mut report, timing: &mut timing });
+        let mut graphs = Vec::new();
+        inputs.encode(self, overlay, CaptureRun::Capture { report: &mut report, timing: &mut timing, graphs: &mut graphs });
         if report.events.is_empty() { return Err(FrameDebugError::EmptyCapture); }
         report.bindless_slots_per_page = self.frame_2d.textures.as_ref().map_or(1, |table| table.slots_per_page());
         report.timestamp_pool_exhausted = timing.pool_exhausted();
-        match timing.finish(&gpu) {
+        let timing_result = timing.finish(&gpu);
+        let gpu_timing_valid = timing_result.is_ok() && matches!(gpu_timing_mode, GpuTimingMode::Hardware { .. });
+        match timing_result {
             Ok(durations) => {
                 for pass in &mut report.passes { pass.gpu_time_ms = durations.gpu_time_ms(pass.pass_index); }
                 report.total_gpu_time_ms = durations.total_gpu_time_ms();
             }
             Err(error) => tracing::warn!(%error, "Frame Debugger timestamp readback failed"),
         }
+        let no_graph = if bypasses_3d_graph(scene) { NoGraphReason::PureOrtho2DBypass } else { NoGraphReason::NoGraphSubmitted };
+        report.finish_graph_capture(graphs, no_graph, gpu_timing_valid);
         let mut session = FrozenFrameSession { report, resources: Arc::clone(&self.frame_debug_resources), inputs,
             preview: FrameDebugPreview::new(&gpu, size), last_preview: None };
         let last = session.last_step();
@@ -385,7 +405,7 @@ impl SceneRenderer {
 }
 
 enum CaptureRun<'a, 'gpu> {
-    Capture { report: &'a mut FrameCaptureReport, timing: &'a mut PassTiming<'gpu> },
+    Capture { report: &'a mut FrameCaptureReport, timing: &'a mut PassTiming<'gpu>, graphs: &'a mut Vec<CompiledGraphReport> },
     Replay { step: u32, options: FrameDebugPreviewOptions, preview: &'a mut FrameDebugPreview },
 }
 
@@ -413,14 +433,23 @@ impl FrameTrace<'_, '_> {
 
 impl FrameDebug3d for FrameTrace<'_, '_> {
     fn stopped(&self) -> bool { self.cursor.stopped() }
+    fn features(&self) -> FrameDebugFeatures {
+        match self.run { CaptureRun::Capture { .. } => FrameDebugFeatures::GRAPH_INSPECTION, CaptureRun::Replay { .. } => FrameDebugFeatures::default() }
+    }
     fn graph_compiled(&mut self, culled_passes: usize) {
         if let CaptureRun::Capture { report, .. } = &mut self.run { report.culled_graph_passes += culled_passes; }
     }
     fn begin_submit(&mut self, label: &'static str) {
         if let CaptureRun::Capture { report, .. } = &mut self.run { report.submits.push(label.into()); }
     }
+    fn graph_inspected(&mut self, inspection: me_gpu::GraphInspection) {
+        if let CaptureRun::Capture { report, graphs, .. } = &mut self.run {
+            let submit_index = (report.submits.len() - 1) as u32;
+            graphs.push(CompiledGraphReport::from_inspection(submit_index, report.submits[submit_index as usize].clone(), inspection));
+        }
+    }
     fn begin_pass(&mut self, pass: &DebugPass<'_>) -> Option<wgpu::RenderPassTimestampWrites<'_>> {
-        let CaptureRun::Capture { report, timing } = &mut self.run else { return None; };
+        let CaptureRun::Capture { report, timing, .. } = &mut self.run else { return None; };
         self.pass_started = Some(Instant::now());
         let pass_index = report.passes.len() as u32;
         let graph_resources = |writes| pass.graph.map(|graph| {
@@ -431,8 +460,10 @@ impl FrameDebug3d for FrameTrace<'_, '_> {
         }).unwrap_or_default();
         let mut reads: Vec<String> = graph_resources(false);
         if pass.sampled_lightmap { reads.push("lightmap_2d array".into()); }
-        report.passes.push(PassGroupRecord { pass_index, submit_index: (report.submits.len() - 1) as u32,
-            graph_node: pass.graph.map(|graph| graph.name.into()), pass_label: pass.label.into(),
+        let submit_index = (report.submits.len() - 1) as u32;
+        report.passes.push(PassGroupRecord { pass_index, submit_index,
+            graph_node: pass.graph.map(|graph| graph.name.into()), graph_submit_index: pass.graph.map(|_| submit_index),
+            graph_node_id: pass.graph.map(|graph| graph.node_id.0), graph_exec_step: pass.graph.map(|graph| graph.exec_step), pass_label: pass.label.into(),
             color_target: pass.color.as_ref().map(|a| attachment_meta(a, InspectAttachmentKind::Color0, |c| AttachmentLoad::ClearColor([c.r,c.g,c.b,c.a]))),
             depth_target: pass.depth.as_ref().map(|a| attachment_meta(a, InspectAttachmentKind::Depth, AttachmentLoad::ClearDepth)),
             stencil_target: pass.stencil.as_ref().map(|a| StencilAttachmentMeta { name: a.name.into(), size: a.size,
@@ -508,7 +539,7 @@ impl FrameDebug3d for FrameTrace<'_, '_> {
         }
     }
     fn end_submit(&mut self, encoder: &mut wgpu::CommandEncoder) {
-        if let CaptureRun::Capture { report, timing } = &mut self.run {
+        if let CaptureRun::Capture { report, timing, .. } = &mut self.run {
             timing.resolve_passes(encoder, report.passes.len() as u32);
         }
     }

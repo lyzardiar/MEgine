@@ -2009,6 +2009,7 @@ dependencies = [
  "me-gpu",
  "me-vfx",
  "rkyv",
+ "ron",
  "serde",
  "tracing",
 ]

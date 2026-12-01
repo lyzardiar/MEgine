@@ -1,7 +1,7 @@
 //! Encoding hooks for the shared frame capture and replay session.
 
 use me_ecs::Entity;
-use me_gpu::{graph::GraphNodeInfo, wgpu, GpuDevice};
+use me_gpu::{CompiledGraph, GpuDevice, GraphInspection, RenderGraph, graph::GraphNodeInfo, wgpu};
 use std::time::Instant;
 
 #[cfg(test)]
@@ -138,10 +138,22 @@ pub struct DebugEvent {
     pub cpu_encode_us: f64,
 }
 
+/// Optional work requested by a frame-debug observer.
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+pub struct FrameDebugFeatures(u8);
+
+impl FrameDebugFeatures {
+    pub const GRAPH_INSPECTION: Self = Self(1);
+
+    pub fn contains(self, flags: Self) -> bool { self.0 & flags.0 == flags.0 }
+}
+
 /// The caller owns the report, global cursor and timing collector across scene and overlay submits.
 pub trait FrameDebug3d {
     fn stopped(&self) -> bool;
+    fn features(&self) -> FrameDebugFeatures { FrameDebugFeatures::default() }
     fn graph_compiled(&mut self, culled_passes: usize);
+    fn graph_inspected(&mut self, _inspection: GraphInspection) {}
     fn begin_submit(&mut self, label: &'static str);
     fn begin_pass(&mut self, pass: &DebugPass<'_>) -> Option<wgpu::RenderPassTimestampWrites<'_>>;
     fn event(&mut self, event: DebugEvent);
@@ -149,6 +161,15 @@ pub trait FrameDebug3d {
     /// Called after the render pass closes, while its attachments are still valid for preview.
     fn end_pass(&mut self, gpu: &GpuDevice, encoder: &mut wgpu::CommandEncoder, pass: &DebugPass<'_>);
     fn end_submit(&mut self, encoder: &mut wgpu::CommandEncoder);
+}
+
+pub(crate) fn begin_graph_submit<D>(debug: &mut Option<&mut dyn FrameDebug3d>, label: &'static str, graph: &RenderGraph<D>, compiled: &CompiledGraph) {
+    let Some(debug) = debug.as_deref_mut() else { return; };
+    debug.graph_compiled(compiled.culled_pass_count);
+    debug.begin_submit(label);
+    if debug.features().contains(FrameDebugFeatures::GRAPH_INSPECTION) {
+        debug.graph_inspected(graph.inspect(compiled));
+    }
 }
 
 /// True only for the viewport currently being captured and an enabled editor overlay.

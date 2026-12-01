@@ -4234,3 +4234,11 @@ try {
 - 定向检查覆盖 SG-01～04、SG-05 的 WAW 拓扑、SG-06。SG-02 保留 S4 对两个资源的读取。S3 与 S4 都写入终端外部资源，以保留五个存活节点。期望 `R_a [0,1]`、`R_b [1,4]`、`R_c [2,4]`，共两槽，节省 `2,097,152 B`。
 - `cargo test --locked -q -p me-gpu --lib graph` 退出 `0`，8 项通过、0 失败。`python -B scripts/check-arch.py` 退出 `0`，检查 23 个 crate，有 17 项既有文件尺寸软告警。
 - 待固定候选验证冻结帧的 SG-05 零 Pass／多 Pass 映射和截断回放不变性、真实 PBR 图以及 Editor／Player 捕获。跨层关联依赖各提交的 `submit_index` 与节点 ID，须随双端候选验证。验证操作见 [渲染图检视规格](designs/render-graph-inspection.md#5-实际-pbr-管线候选混合纯-2d-对照真值与双端可失败断言)。
+
+
+## Frame Debugger 冻结图报告与实际 Pass 索引（`subtask_6f086046`，归入 `task_653f9c04`）
+
+- 变更路径为 `crates/me-render/src/{frame_debugger.rs,frame_debugger/,frame_debugger_tests.rs,frame_2d.rs,pbr_pipeline/}`。报告新建为 v2，旧 v1 RON 默认 `NotCaptured`。RON 新增为 `me-render` 测试依赖，Editor 与 Player 沿用共享报告。
+- Editor 可通过 `FrameCaptureReport::graph_for_submit`、`CompiledGraphReport::node`、`graph_node_for_pass` 和 `graph_node_for_event` 定位节点，再用 `pass_indices` 与 `event_span` 跳转。节点的 `replay_state_at` 和槽的 `occupant_at` 派生当前步显示。图外 Pass 位于 `unmapped_pass_indices`。
+- `cargo test --locked -q -p me-render --lib frame_debug` 退出 `0`，13 项通过、0 失败，包含 v1 RON、纯 2D、关闭时间戳的混合帧及 7 节点 PBR。`cargo test --locked -q -p me-render --lib frame_debugger::graph_tests::frame_debug_graph_sg05_maps_real_passes_and_preserves_snapshot_on_truncation -- --exact` 退出 `0`，1 项通过、0 失败，覆盖实际 1→0／1→3、图外 Pass 和步 0／2 截断不变性。常规／捕获／回放的检视调用数为 0／1／0。`python -B scripts/check-arch.py` 退出 `0`，检查 23 个 crate，有 17 项既有文件尺寸软告警。
+- 批次待验证 Editor／Player 固定候选的 RON 和图同构、交互定位及实际附件回放。着重核对图外 2D 边界、Bloom 子 Pass、GPU 时间戳关闭与计时池溢出反馈。操作见 [渲染图检视规格](designs/render-graph-inspection.md#5-实际-pbr-管线候选混合纯-2d-对照真值与双端可失败断言)。

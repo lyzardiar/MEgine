@@ -21,3 +21,6 @@ glam.workspace = true
 serde.workspace = true
 rkyv.workspace = true
 tracing.workspace = true
+
+[dev-dependencies]
+ron.workspace = true
