@@ -6,7 +6,7 @@ use me_render::{CompiledGraphReport, EventSourceSummary, FrameCaptureReport, Fra
     NoGraphReason, PassGroupRecord, RenderGraphCaptureState, SlotOccupantSpan, TimestampUnavailable, TransientSlotRecord, UnusedResourceReason};
 use me_ui::{UiRect, UiTree};
 
-fn captured() -> FrameCaptureReport {
+pub(super) fn captured() -> FrameCaptureReport {
     let mut nodes: Vec<_> = (0..8).map(|step| GraphNodeRecord {
         node_id: step, name: if step == 0 { "bloom".into() } else { format!("node_{step}") }, status: GraphNodeStatus::Live { exec_step: step },
         reads: vec![], writes: vec![], pass_indices: vec![], event_span: None, cpu_encode_us: 0.0, gpu_time_ms: None,
@@ -65,7 +65,7 @@ fn captured() -> FrameCaptureReport {
     }
 }
 
-fn layout(state: &EditorState, app: &App, width: f32) -> UiTree {
+pub(super) fn layout(state: &EditorState, app: &App, width: f32) -> UiTree {
     let mut tree = UiTree::new();
     let root = super::super::super::frame_debugger_panel::build(&mut tree, app, state, width, 700.0);
     tree.set_root(root);
@@ -97,7 +97,7 @@ fn frame_debugger_graph_panel_layout_and_hit_targets() {
         command(graph_tab, &mut state, &mut app, false);
         command("FdRgNodeRow_0", &mut state, &mut app, false);
         command("Btn_FdRgNodes", &mut state, &mut app, false);
-        state.tools.frame_dbg.graph.expanded.insert(0);
+        state.tools.frame_dbg.graph.expanded.insert((0, 0));
         let tree = layout(&state, &app, width);
         let pane = rect(&tree, "FdGraphPane");
         let tree_pane = rect(&tree, "FdTreePane");
@@ -175,7 +175,7 @@ fn frame_debugger_graph_panel_instances_render_no_graph_and_direct_event_states(
     state.tools.frame_dbg.accept(fixture_with_graph(Some(captured()))).unwrap();
     let tree = layout(&state, &app, 900.0);
     assert!(find_named_rect(&tree, "Badge_FdRgOutsideGraph").is_some());
-    state.tools.frame_dbg.graph.selection = Some(RgSelection::Node(1));
+    state.tools.frame_dbg.graph.selection = Some(RgSelection::Node(0, 1));
     let tree = layout(&state, &app, 1400.0);
     let label = |name: &str| tree.iter().find(|(_, n)| n.name == name).and_then(|(_, n)| match &n.kind {
         WidgetKind::Label { text, .. } => Some(text.as_str()), _ => None,

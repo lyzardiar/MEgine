@@ -4,7 +4,7 @@ use super::*;
 use crate::tool_state::frame_debugger_graph_actions::{RgGrouping, RgZoom};
 use me_render::{GraphResourceKind, GraphResourceRecord, TransientSlotRecord};
 
-enum Lane<'a> { Slot(&'a TransientSlotRecord), Resource(&'a GraphResourceRecord), Unused(usize), Empty }
+use super::actions::{Lane, lane_rows};
 
 pub(super) fn build(tree: &mut UiTree, parent: UiNodeId, pane: &GraphPane<'_>, [w, h]: [f32; 2]) {
     let root = node(tree, parent, "FdRgLifetimeSection", section_style(w, h));
@@ -45,11 +45,16 @@ pub(super) fn build(tree: &mut UiTree, parent: UiNodeId, pane: &GraphPane<'_>, [
         line(tree, section, &format!("FdRgLifetimeScroll::Grid_{step}"), [left, 0.0], [1.0, (height - ROW).max(0.0)], pk::LINE);
     }
 
-    let rows = rows(pane);
+    let rows = lane_rows(&pane.data, pane.ui);
     let viewport = (height - ROW).max(0.0);
     let max = (rows.len() as f32 * ROW - viewport).max(0.0);
     pane.ui.lane_max.set(max);
-    let offset = pane.ui.lane_scroll.get().clamp(0.0, max);
+    let mut offset = pane.ui.lane_scroll.get();
+    if let Some(selection) = pane.ui.take_reveal(RgSection::Slots)
+        && let Some(i) = rows.iter().position(|row| row.selection(pane.data.graph.submit_index) == Some(selection)) {
+        offset = reveal_offset(offset, i, viewport);
+    }
+    let offset = offset.clamp(0.0, max);
     pane.ui.lane_scroll.set(offset);
     for (index, lane) in rows.into_iter().enumerate() {
         let y = index as f32 * ROW - offset;
@@ -75,7 +80,7 @@ pub(super) fn build(tree: &mut UiTree, parent: UiNodeId, pane: &GraphPane<'_>, [
                 resource_row(tree, labels, pane, [left_w, y], r);
                 occupant(tree, section, pane, r, [x, width, y, columns]);
             }
-            Lane::Unused(count) => group_row(tree, labels, pane.state, "Btn_FdRgFoldUnused", [left_w, y],
+            Lane::Unused(count) => group_row(tree, labels, pane.state, "Btn_FdRgFoldUnused", [left_w, y], pane.selection() == Some(RgSelection::Unused(pane.data.graph.submit_index)),
                 &format!("{} Unused ({count})", if pane.ui.unused_closed { "▸" } else { "▾" })),
             Lane::Empty => {
                 let row = positioned_row(tree, labels, "FdRgNoMatchingResources", [left_w, y], pk::EDITOR, pk::CLEAR, 0.0);
@@ -91,27 +96,9 @@ pub(super) fn build(tree: &mut UiTree, parent: UiNodeId, pane: &GraphPane<'_>, [
     }
 }
 
-fn rows<'a>(pane: &GraphPane<'a>) -> Vec<Lane<'a>> {
-    let graph = pane.data.graph;
-    let mut out = Vec::new();
-    if pane.ui.grouping == RgGrouping::Slots {
-        out.extend(graph.transient_slots.iter().filter(|slot| pane.data.slot(slot)).map(Lane::Slot));
-        out.extend(graph.resources.iter().filter(|r| r.kind == GraphResourceKind::External && r.live_lifetime.is_some() && pane.data.resource(r)).map(Lane::Resource));
-        let unused: Vec<_> = graph.resources.iter().filter(|r| r.unused_reason.is_some() && pane.data.resource(r)).collect();
-        if !unused.is_empty() {
-            out.push(Lane::Unused(unused.len()));
-            if !pane.ui.unused_closed || pane.data.searching() { out.extend(unused.into_iter().map(Lane::Resource)); }
-        }
-    } else {
-        out.extend(graph.resources.iter().filter(|r| pane.data.resource(r)).map(Lane::Resource));
-    }
-    if out.is_empty() { out.push(Lane::Empty); }
-    out
-}
-
 fn slot_row(tree: &mut UiTree, parent: UiNodeId, pane: &GraphPane<'_>, [w, y]: [f32; 2], slot: &TransientSlotRecord) {
     let id = format!("FdRgSlotRow_{}", slot.slot_index);
-    let chosen = pane.ui.selection == Some(RgSelection::Slot(slot.slot_index)) || pane.state.hovered == id;
+    let chosen = pane.selection() == Some(RgSelection::Slot(pane.data.graph.submit_index, slot.slot_index)) || pane.state.hovered == id;
     let row = positioned_row(tree, parent, &id, [w, y], if slot.reused { GREEN } else { pk::ZEBRA }, pk::INFO, if chosen { 1.0 } else { 0.0 });
     let label = if slot.reused { format!("Slot #{}  REUSED ×{}", slot.slot_index, slot.occupants.len()) }
         else { format!("Slot #{}  {}×{} {}", slot.slot_index, slot.desc.width, slot.desc.height, slot.desc.format) };
@@ -123,7 +110,7 @@ fn resource_row(tree: &mut UiTree, parent: UiNodeId, pane: &GraphPane<'_>, [w, y
     let (prefix, bg, fg) = if let Some(reason) = r.unused_reason { (format!("[Unused: {reason:?}] "), AMBER, pk::WARN) }
         else if r.kind == GraphResourceKind::External { (if r.is_terminal_output { "[Ext·Out] ".into() } else { "[Ext] ".into() }, BLUE, pk::INFO) }
         else { (format!("R{} ", r.resource_id), pk::ZEBRA, pk::IC_CANVAS) };
-    let chosen = pane.ui.selection == Some(RgSelection::Resource(r.resource_id));
+    let chosen = pane.selection() == Some(RgSelection::Resource(pane.data.graph.submit_index, r.resource_id));
     let row = positioned_row(tree, parent, &id, [w, y], bg, pk::INFO, if chosen { 1.0 } else { 0.0 });
     if r.has_explicit_label {
         caption(tree, row, format!("{id}::Label"), &format!("{prefix}{}", r.label), fg, None, FontKind::Mono);
@@ -141,8 +128,8 @@ fn occupant(tree: &mut UiTree, parent: UiNodeId, pane: &GraphPane<'_>, r: &Graph
     if left + span <= 0.0 || left >= width { return; }
     let id = format!("FdRgOcc_{}", r.resource_id);
     let resident = pane.step.is_some_and(|s| (first..=last).contains(&s));
-    let selected = pane.ui.selection == Some(RgSelection::Resource(r.resource_id));
-    let linked = matches!(pane.ui.selection, Some(RgSelection::Node(id)) if r.declared_readers.contains(&id) || r.declared_writers.contains(&id));
+    let selected = pane.selection() == Some(RgSelection::Resource(pane.data.graph.submit_index, r.resource_id));
+    let linked = matches!(pane.selection(), Some(RgSelection::Node(_, id)) if r.declared_readers.contains(&id) || r.declared_writers.contains(&id));
     let pending = pane.step.is_some_and(|step| step < first);
     let external = r.kind == GraphResourceKind::External;
     let fg = if resident { pk::HI } else if pending { pk::DIM } else if external { pk::INFO } else { pk::IC_CANVAS };

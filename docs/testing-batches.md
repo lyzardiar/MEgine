@@ -4250,3 +4250,11 @@ try {
 - 合成报告的 CPU UI 树断言覆盖 300、559、560、859、860、959、960 和 1400 px，校验面板边界、页签、Split、颜色与装饰子节点命中，以及三类无图和图外步反馈。
 - `python -B scripts/check-arch.py` 退出 `0`，检查 23 个 crate，有 17 项基线文件尺寸软告警。`cargo check --locked -p me-editor --message-format=short` 退出 `0`。`cargo test --locked -q -p me-editor --bin me-editor frame_debugger` 退出 `0`，8 项通过、0 失败。300 px 横滚只移动拓扑区，槽名列保持固定，裁剪区拦截越界占用块命中。Split 调整尺寸时重捕入口保持唯一。
 - 以冻结图报告 `082414e` 联编。当前分支提供 `FrameDebuggerGraphUiState`、`RgSelection` 和渲染控件 IDs，待 GRAPH_INPUT 衔接完整键盘路径。固定候选待执行 [RGI 走查](designs/render-graph-inspection-ue.md#5-可复现走查步骤与实现后验收清单rgi-01--rgi-08)。重点核对活动行、槽位可见域、截断回放和跨域焦点。
+
+
+## Frame Debugger 图输入与实际 Pass 双向定位（`subtask_cb2cb006`，归入 `task_653f9c04`）
+
+- 变更为 `crates/me-editor/src/frame_debugger_graph_{actions,commands,navigation,rows,input_tests}.rs` 和 Frame Debugger 宿主、输入、选择与布局接线。复用 `FrozenCapture::shared_report`，用 `RgSelection::Node(submit_index, node_id)` 区分提交内声明 ID。节点和泳道的可见行顺序供渲染与键盘共同使用，控件使用现有的 `FdRgNodeRow_*`、`FdRgSubPass_*` 和 `FdRgSlotRow_*`。
+- 合成回归覆盖同名节点与同名 Pass 的多提交、节点首末事件与子 Pass 末步、图外保留、零 Pass／剔除只选择、三域焦点、筛选与 UTF-8 输入、Esc／Delete、跟随与滚入可视区，以及失效后重捕。
+- `python -B scripts/check-arch.py` 退出 `0`，23 个 crate、17 项基线文件尺寸软告警。`cargo test --locked -q -p me-editor frame_debugger` 待回执。
+- 待固定候选使用 `--verify-frame-debugger` 和真实 PBR 冻结报告覆盖左树与图面板往返、窄窗焦点以及资源失效恢复。复现及判定见 [RGI 走查](designs/render-graph-inspection-ue.md#5-可复现走查步骤与实现后验收清单rgi-01--rgi-08)。

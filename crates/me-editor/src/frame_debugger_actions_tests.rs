@@ -3,6 +3,8 @@ use me_ui::WidgetKind;
 
 #[path = "frame_debugger_graph_panel_tests.rs"]
 mod graph_panel;
+#[path = "frame_debugger_graph_input_tests.rs"]
+mod graph_input;
 
 struct Fixture(Report, Option<me_render::FrameCaptureReport>);
 impl FrozenCapture for Fixture {

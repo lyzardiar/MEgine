@@ -196,7 +196,8 @@ impl EditorInputController {
             return;
         }
         if state.focus_panel == FocusPanel::TilePalette && !ctrl && !alt { return; }
-        if state.focus_panel == FocusPanel::FrameDebugger && (pressed && frame_debugger::key(code, state, ctrl, shift, alt) || !ctrl && !alt) {
+        let fd_key = !self.modifiers.super_key() || matches!(code, KeyCode::Escape | KeyCode::Delete);
+        if state.focus_panel == FocusPanel::FrameDebugger && (pressed && fd_key && frame_debugger::key(code, state, ctrl, shift, alt) || !ctrl && !alt) {
             self.move_axes = [0.0; 3];
             self.space_held = false;
             return;

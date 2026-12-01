@@ -21,7 +21,7 @@ fn tree_rows(fd: &FrameDebuggerUiState, report: &Report) -> Vec<TreeRow> {
                     Stage::Post => stage == "post_fullscreen",
                     Stage::TwoD => matches!(stage, "world_sprite_batch" | "pixel_perfect_blit" | "canvas_quad_batch") || pass.label.starts_with("clear_2d") || pass.label.starts_with("clear_pixel") || pass.label.starts_with("canvas_"),
                 };
-                matches_stage && (pass_match || [&event.pipeline, &event.stage, &event.source_name].iter().any(|s| s.to_lowercase().contains(&search)))
+                fd.graph.jumped_event == Some(id) || matches_stage && (pass_match || [&event.pipeline, &event.stage, &event.source_name].iter().any(|s| s.to_lowercase().contains(&search)))
             })).collect();
             if events.is_empty() { continue; }
             count += events.len();

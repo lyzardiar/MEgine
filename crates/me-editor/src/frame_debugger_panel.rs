@@ -1,5 +1,5 @@
 use super::frame_debugger_graph_actions::{self as graph_actions, FrameDebuggerGraphUiState, RgFocus, RgView};
-use super::frame_debugger_actions::{Attachment, Channel, FrozenCapture, Menu, PREVIEW_VIEW_ID, Pass, PreviewOptions, Report, Stage, Status, Target, Timing};
+use super::frame_debugger_actions::{Attachment, Channel, FrozenCapture, Menu, PREVIEW_VIEW_ID, Pass, PreviewOptions, RecaptureStep, Report, Stage, Status, Target, Timing};
 use crate::{kit, state::{EditorState, FocusedInput}, theme_ext::{hex, pk, with_alpha}};
 use me_app::App;
 use me_gpu::wgpu;
@@ -27,7 +27,7 @@ pub(crate) struct FrameDebuggerUiState {
     pub(crate) tree_scroll: Cell<f32>, pub(crate) tree_max: Cell<f32>, pub(crate) reveal: Cell<bool>,
     pub(crate) details_scroll: Cell<f32>, pub(crate) details_max: Cell<f32>,
     pub(crate) notice: Option<String>, pub(crate) error: Option<String>, pub(crate) auto_paused: bool,
-    pub(super) missed_frames: u8, pub(super) pre_debug_paused: Option<bool>, pub(super) user_overrode_pause: bool, pub(super) recapture: Option<(String, usize)>,
+    pub(super) missed_frames: u8, pub(super) pre_debug_paused: Option<bool>, pub(super) user_overrode_pause: bool, pub(super) recapture: Option<RecaptureStep>,
     pub(crate) preview_dirty: bool, pub(crate) preview: Option<wgpu::TextureView>,
 }
 
@@ -168,8 +168,10 @@ fn transport(tree: &mut UiTree, row: UiNodeId, state: &EditorState, wide: bool) 
     for (id, label) in [("Btn_FdStepNext", "►"), ("Btn_FdStepLast", "►|")] {
         button(tree, row, id, label, 24.0, enabled(frozen && fd.selected < fd.last()), state);
     }
-    let label = if !frozen { "— / —".into() } else if wide { format!("Event {} / {}", fd.selected, fd.last()) } else { format!("#{}/{}", fd.selected, fd.last()) };
-    badge(tree, row, "Lbl_FdStepCounter", &label, if wide { 92.0 } else { 58.0 }, CARD, pk::INFO);
+    let jumped = !wide && fd.graph.jumped_event == Some(fd.selected);
+    let label = if !frozen { "— / —".into() } else if jumped { format!("Event #{}", fd.selected) }
+        else if wide { format!("Event {} / {}", fd.selected, fd.last()) } else { format!("#{}/{}", fd.selected, fd.last()) };
+    badge(tree, row, "Lbl_FdStepCounter", &label, if wide { 92.0 } else if jumped { 76.0 } else { 58.0 }, CARD, pk::INFO);
 }
 
 fn status_body(tree: &mut UiTree, root: UiNodeId, state: &EditorState, w: f32, h: f32) {
@@ -342,6 +344,7 @@ fn list(values: &[String]) -> String { if values.is_empty() { "—".into() } els
 
 pub(crate) fn build(tree: &mut UiTree, app: &App, state: &EditorState, w: f32, h: f32) -> UiNodeId {
     let fd = &state.tools.frame_dbg;
+    fd.graph.panel_width.set(w);
     let root = tree.spawn("FrameDebuggerBody", WidgetKind::Panel, UiStyle { width: Some(w), height: Some(h), fill_color: pk::EDITOR,
         flex_shrink: 0.0, corner_radius: 0.0, clip_children: true, gap: 0.0, ..Default::default() });
     let mut body_h = (h - toolbar(tree, root, state, w)).max(0.0);

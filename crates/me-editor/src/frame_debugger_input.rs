@@ -1,5 +1,5 @@
 use super::frame_debugger_actions::{self as debugger, Status};
-use super::frame_debugger_graph_actions::{RgFocus, RgZoom};
+use super::frame_debugger_graph_actions::{self as graph_actions, RgFocus, RgSection, RgZoom};
 use crate::{control_actions::apply_slider_value, controls::{ActiveDrag, EditorInputController}, controls_ctx::{find_named_rect, region_at}, state::{EditorState, FocusPanel, FocusedInput}};
 use me_app::App;
 use me_ui::{UiRect, UiTree};
@@ -47,11 +47,16 @@ impl EditorInputController {
                 state.tools.frame_dbg.graph.focus = match domain.as_str() { "FdGraphPane" => RgFocus::Graph, "FdStatePane" => RgFocus::State, _ => RgFocus::Tree };
             }
             if button == MouseButton::Left || button == MouseButton::Middle && name == "FdAttachmentViewport" {
+                if let Some(section) = region_at(tree, x, y, &["FdRgNodeSection", "FdRgLifetimeSection"]) {
+                    state.tools.frame_dbg.graph.section = if section == "FdRgNodeSection" { RgSection::Nodes } else { RgSection::Slots };
+                }
                 if !matches!((name, state.focused_input), ("Input_FdSearch", FocusedInput::FrameDebugSearch) | ("Input_FdRgSearch", FocusedInput::FrameDebugGraphSearch)) {
                     crate::keyboard::finish_text_focus(state, app);
                 }
                 state.close_menus();
-                let double = state.register_click(name);
+                let graph_click = name.starts_with("FdRgNodeRow_").then(|| graph_actions::graph_for_view(&state.tools.frame_dbg))
+                    .flatten().map(|graph| format!("{}:{name}", graph.submit_index));
+                let double = state.register_click(graph_click.as_deref().unwrap_or(name));
                 if name == "Slider_FdExposure" && double {
                     debugger::command("Btn_FdExposureReset", state, app, false);
                 } else if name.starts_with("Slider_Fd") && state.tools.frame_dbg.status == Status::Frozen {

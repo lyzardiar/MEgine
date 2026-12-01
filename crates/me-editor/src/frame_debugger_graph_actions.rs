@@ -1,10 +1,20 @@
-//! State and pointer commands shared by the RenderGraph pane and its input routing.
+//! Frozen RenderGraph inspection state and shared lookup helpers.
 
 use super::frame_debugger_panel::FrameDebuggerUiState;
 use crate::state::{EditorState, FocusedInput};
-use me_render::{CompiledGraphReport, FrameCaptureReport, GraphNodeRecord, GraphNodeStatus, GraphResourceKind, GraphResourceRecord, TransientSlotRecord};
+use me_render::{CompiledGraphReport, FrameCaptureReport, GraphNodeRecord};
 use std::{cell::Cell, collections::HashSet};
 use winit::keyboard::KeyCode;
+
+#[path = "frame_debugger_graph_rows.rs"]
+mod rows;
+#[path = "frame_debugger_graph_commands.rs"]
+mod commands;
+#[path = "frame_debugger_graph_navigation.rs"]
+mod navigation;
+pub(super) use commands::command;
+pub(super) use navigation::key;
+pub(super) use rows::{GraphFilter, Lane, NodeRow, lane_rows, node_rows};
 
 #[derive(Clone, Copy, Default, PartialEq, Eq)]
 pub(crate) enum RgView { #[default] Preview, Graph, Split }
@@ -17,7 +27,23 @@ pub(crate) enum RgFilter { #[default] All, Live, Culled, Aliased, External }
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub(crate) enum RgZoom { Compact, Std, Wide }
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) enum RgSelection { Node(u32), Resource(u32), Slot(u32) }
+pub(crate) enum RgSelection {
+    // Node, resource, and slot IDs are local to a graph submission.
+    Node(u32, u32), Resource(u32, u32), Slot(u32, u32), Culled(u32), Unused(u32),
+}
+impl RgSelection {
+    pub(crate) fn submit_index(self) -> u32 {
+        match self {
+            Self::Node(submit, _) | Self::Resource(submit, _) | Self::Slot(submit, _) | Self::Culled(submit) | Self::Unused(submit) => submit,
+        }
+    }
+    pub(crate) fn section(self) -> RgSection {
+        match self {
+            Self::Node(..) | Self::Culled(_) => RgSection::Nodes,
+            Self::Resource(..) | Self::Slot(..) | Self::Unused(_) => RgSection::Slots,
+        }
+    }
+}
 #[derive(Clone, Copy, Default, PartialEq, Eq)]
 pub(crate) enum RgFocus { #[default] Tree, Graph, State }
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -36,11 +62,12 @@ pub(crate) struct FrameDebuggerGraphUiState {
     pub(crate) view: RgView, pub(crate) section: RgSection, pub(crate) grouping: RgGrouping, pub(crate) filter: RgFilter,
     pub(crate) selection: Option<RgSelection>, pub(crate) submit: Option<u32>, pub(crate) follow_step: bool,
     pub(crate) search: String, pub(crate) search_cursor: usize, pub(crate) zoom: Option<RgZoom>,
-    pub(crate) focus: RgFocus, pub(crate) menu: Option<RgMenu>, pub(crate) expanded: HashSet<u32>,
+    pub(crate) focus: RgFocus, pub(crate) menu: Option<RgMenu>, pub(crate) expanded: HashSet<(u32, u32)>,
     pub(crate) culled_closed: bool, pub(crate) unused_closed: bool,
     pub(crate) node_scroll: Cell<f32>, pub(crate) node_max: Cell<f32>, pub(crate) lane_scroll: Cell<f32>, pub(crate) lane_max: Cell<f32>,
     pub(crate) timeline_scroll: Cell<f32>, pub(crate) timeline_max: Cell<f32>, pub(crate) detail_scroll: Cell<f32>, pub(crate) detail_max: Cell<f32>,
     pub(crate) node_follow: Cell<Option<usize>>, pub(crate) timeline_follow: Cell<Option<usize>>,
+    pub(crate) panel_width: Cell<f32>, pub(crate) reveal_row: Cell<Option<RgSelection>>, pub(crate) jumped_event: Option<usize>,
 }
 impl Default for FrameDebuggerGraphUiState {
     fn default() -> Self {
@@ -51,17 +78,42 @@ impl Default for FrameDebuggerGraphUiState {
             node_scroll: Cell::new(0.0), node_max: Cell::new(0.0), lane_scroll: Cell::new(0.0), lane_max: Cell::new(0.0),
             timeline_scroll: Cell::new(0.0), timeline_max: Cell::new(0.0), detail_scroll: Cell::new(0.0), detail_max: Cell::new(0.0),
             node_follow: Cell::new(None), timeline_follow: Cell::new(None),
+            panel_width: Cell::new(860.0), reveal_row: Cell::new(None), jumped_event: None,
         }
     }
 }
 impl FrameDebuggerGraphUiState {
     pub(crate) fn zoom_at(&self, narrow: bool) -> RgZoom { self.zoom.unwrap_or(if narrow { RgZoom::Compact } else { RgZoom::Std }) }
     pub(crate) fn reset_capture(&mut self) {
-        *self = Self { view: self.view, section: self.section, ..Self::default() };
+        *self = Self { view: self.view, section: self.section, panel_width: self.panel_width.clone(), ..Self::default() };
     }
     fn reset_lists(&self) {
         self.node_scroll.set(0.0);
         self.lane_scroll.set(0.0);
+        self.reveal_row.set(None);
+    }
+    fn switch_submit(&mut self, submit: u32) {
+        if self.submit == Some(submit) { return; }
+        if self.submit.replace(submit).is_some() {
+            self.selection = None;
+            self.reset_lists();
+            self.timeline_scroll.set(0.0);
+            self.detail_scroll.set(0.0);
+            self.node_follow.set(None);
+            self.timeline_follow.set(None);
+        }
+    }
+    fn select(&mut self, selection: RgSelection, reveal: bool) {
+        self.switch_submit(selection.submit_index());
+        if self.selection != Some(selection) { self.detail_scroll.set(0.0); }
+        self.selection = Some(selection);
+        if reveal { self.reveal_row.set(Some(selection)); }
+    }
+    fn toggle_node(&mut self, submit: u32, node: u32) {
+        if !self.expanded.remove(&(submit, node)) { self.expanded.insert((submit, node)); }
+    }
+    pub(super) fn take_reveal(&self, section: RgSection) -> Option<RgSelection> {
+        if self.reveal_row.get().is_some_and(|row| row.section() == section) { self.reveal_row.take() } else { None }
     }
     pub(crate) fn insert_search(&mut self, text: &str) {
         let text: String = text.chars().filter(|c| !c.is_control()).collect();
@@ -87,130 +139,75 @@ pub(crate) fn graph_for_view(fd: &FrameDebuggerUiState) -> Option<&CompiledGraph
             graphs.iter().rev().find(|graph| graph.submit_index <= submit)
         }).or_else(|| graphs.first())
 }
+pub(super) fn sync_frame_step(fd: &mut FrameDebuggerUiState) {
+    fd.graph.jumped_event = None;
+    if let Some((submit, node)) = current_node(fd) {
+        let selection = RgSelection::Node(submit, node);
+        if fd.graph.selection != Some(selection) { fd.graph.reveal_row.set(None); }
+        fd.graph.select(selection, false);
+    } else if fd.graph.submit.is_none() && let Some(submit) = graph_for_view(fd).map(|graph| graph.submit_index) {
+        fd.graph.switch_submit(submit);
+    }
+}
+
+fn current_node(fd: &FrameDebuggerUiState) -> Option<(u32, u32)> {
+    let (graph, node) = shared(fd)?.graph_node_for_event(fd.selected as u32)?;
+    Some((graph.submit_index, node.node_id))
+}
+
+fn selected_node(fd: &FrameDebuggerUiState) -> Option<&GraphNodeRecord> {
+    let RgSelection::Node(submit, node) = fd.graph.selection? else { return None; };
+    shared(fd)?.graph_for_submit(submit)?.node(node)
+}
+
+fn jump(fd: &mut FrameDebuggerUiState, step: usize) {
+    fd.set_step(step);
+    fd.graph.jumped_event = Some(fd.selected);
+}
+
+fn jump_node(fd: &mut FrameDebuggerUiState, first: bool) {
+    if let Some((start, end)) = selected_node(fd).and_then(|node| node.event_span).filter(|(start, end)| start < end) {
+        jump(fd, if first { start } else { end - 1 } as usize);
+    }
+}
+
+pub(super) fn graph_visible(fd: &FrameDebuggerUiState) -> bool {
+    let width = fd.graph.panel_width.get();
+    (width >= 860.0 || !fd.details) && match fd.graph.view {
+        RgView::Graph => true,
+        RgView::Split => !(860.0..960.0).contains(&width),
+        RgView::Preview => false,
+    }
+}
+
+fn focus(fd: &mut FrameDebuggerUiState, domain: RgFocus) {
+    fd.graph.focus = domain;
+    match domain {
+        RgFocus::Tree => fd.reveal.set(true),
+        RgFocus::Graph => {
+            if fd.graph.view == RgView::Preview || fd.graph.view == RgView::Split && (860.0..960.0).contains(&fd.graph.panel_width.get()) {
+                fd.graph.view = RgView::Graph;
+            }
+            fd.details = false;
+        }
+        RgFocus::State if fd.graph.panel_width.get() < 860.0 => fd.details = true,
+        RgFocus::State => {}
+    }
+}
+
 pub(crate) fn active_step(report: &FrameCaptureReport, graph: &CompiledGraphReport, event: usize) -> Option<u32> {
     let pass = report.passes.get(report.events.get(event)?.pass_index as usize)?;
     let (submit, _, step) = pass.graph_key()?;
     (submit == graph.submit_index).then_some(step)
 }
 
-pub(super) struct GraphFilter<'a> {
-    pub graph: &'a CompiledGraphReport, pub report: &'a FrameCaptureReport,
-    filter: RgFilter, query: String,
-}
-impl<'a> GraphFilter<'a> {
-    pub fn new(graph: &'a CompiledGraphReport, report: &'a FrameCaptureReport, ui: &FrameDebuggerGraphUiState) -> Self {
-        Self { graph, report, filter: ui.filter, query: ui.search.trim().to_lowercase() }
-    }
-    pub fn searching(&self) -> bool { !self.query.is_empty() }
-    fn matches(&self, text: &str) -> bool { text.to_lowercase().contains(&self.query) }
-    fn aliased(&self, resource: &GraphResourceRecord) -> bool {
-        resource.physical_slot.and_then(|slot| self.graph.transient_slots.get(slot as usize)).is_some_and(|slot| slot.reused)
-    }
-    fn resource_text(&self, r: &GraphResourceRecord) -> bool {
-        [&r.label, &r.desc.format, &format!("r{} {}", r.resource_id, r.resource_id), &format!("{:?}", r.unused_reason)]
-            .into_iter().any(|text| self.matches(text))
-            || r.physical_slot.is_some_and(|slot| self.matches(&format!("slot #{slot}")))
-    }
-    pub fn resource(&self, r: &GraphResourceRecord) -> bool {
-        let category = match self.filter {
-            RgFilter::All => true, RgFilter::Live => r.live_lifetime.is_some(), RgFilter::Culled => r.unused_reason.is_some(),
-            RgFilter::Aliased => self.aliased(r), RgFilter::External => r.kind == GraphResourceKind::External || r.is_terminal_output,
-        };
-        category && (self.resource_text(r) || r.declared_readers.iter().chain(&r.declared_writers)
-            .filter_map(|&id| self.graph.node(id)).any(|node| self.node_text(node)))
-    }
-    fn node_text(&self, n: &GraphNodeRecord) -> bool {
-        [&n.name, &format!("n{} {}", n.node_id, n.node_id), &format!("{:?}", n.status)].into_iter().any(|text| self.matches(text))
-            || n.pass_indices.iter().filter_map(|&id| self.report.passes.get(id as usize)).any(|pass| self.matches(&pass.pass_label))
-    }
-    pub fn node(&self, n: &GraphNodeRecord) -> bool {
-        let resources = || n.reads.iter().chain(&n.writes).filter_map(|&id| self.graph.resources.get(id as usize));
-        let category = match self.filter {
-            RgFilter::All => true, RgFilter::Live => matches!(n.status, GraphNodeStatus::Live { .. }),
-            RgFilter::Culled => matches!(n.status, GraphNodeStatus::Culled { .. }),
-            RgFilter::Aliased => resources().any(|r| self.aliased(r)),
-            RgFilter::External => resources().any(|r| r.kind == GraphResourceKind::External || r.is_terminal_output),
-        };
-        category && (self.node_text(n) || resources().any(|r| self.resource_text(r)))
-    }
-    pub fn slot(&self, slot: &TransientSlotRecord) -> bool {
-        !matches!(self.filter, RgFilter::Culled | RgFilter::External) && (self.filter != RgFilter::Aliased || slot.reused)
-            && (self.matches(&format!("slot #{}", slot.slot_index)) || self.matches(&slot.desc.format) || slot.occupants.iter()
-                .filter_map(|span| self.graph.resources.get(span.resource_id as usize)).any(|r| self.resource(r)))
-    }
-}
-
-pub(super) fn command(name: &str, state: &mut EditorState, double: bool) -> bool {
+fn focus_graph_search(state: &mut EditorState) {
     let fd = &mut state.tools.frame_dbg;
-    let index = |prefix| name.strip_prefix(prefix).and_then(|value| value.parse::<u32>().ok());
-    let mut jump = None;
-    let mut select = None;
-    match name {
-        "Tab_FdGraph" | "Tab_FdViewGraph" => { fd.graph.view = RgView::Graph; fd.details = false; fd.graph.focus = RgFocus::Graph; }
-        "Tab_FdViewPreview" | "Btn_FdRgBackToPreview" => { fd.graph.view = RgView::Preview; fd.details = false; }
-        "Tab_FdViewSplit" => { fd.graph.view = RgView::Split; fd.details = false; }
-        "Btn_FdRgFocusTree" => { fd.graph.focus = RgFocus::Tree; fd.reveal.set(true); }
-        "Btn_FdRgNodes" => fd.graph.section = RgSection::Nodes,
-        "Btn_FdRgSlots" => fd.graph.section = RgSection::Slots,
-        "Btn_FdRgGroupSlots" => fd.graph.grouping = RgGrouping::Slots,
-        "Btn_FdRgGroupResources" => fd.graph.grouping = RgGrouping::Resources,
-        "Btn_FdRgFollowStep" => {
-            fd.graph.follow_step = !fd.graph.follow_step;
-            fd.graph.node_follow.set(None);
-            fd.graph.timeline_follow.set(None);
-        }
-        "Drop_FdRgFilter" => fd.graph.menu = (fd.graph.menu != Some(RgMenu::Filter)).then_some(RgMenu::Filter),
-        "Drop_FdRgSubmit" => fd.graph.menu = (fd.graph.menu != Some(RgMenu::Submit)).then_some(RgMenu::Submit),
-        "Input_FdRgSearch" => { state.focused_input = FocusedInput::FrameDebugGraphSearch; fd.graph.search_cursor = fd.graph.search.len(); }
-        "Btn_FdRgFoldCulled" => fd.graph.culled_closed = !fd.graph.culled_closed,
-        "Btn_FdRgFoldUnused" => fd.graph.unused_closed = !fd.graph.unused_closed,
-        "Btn_FdOpenInGraph" => {
-            if let Some((submit, id)) = shared(fd).and_then(|report| report.graph_node_for_event(fd.selected as u32)).map(|(g, n)| (g.submit_index, n.node_id)) {
-                fd.graph.submit = Some(submit);
-                fd.graph.view = RgView::Graph;
-                fd.graph.focus = RgFocus::Graph;
-                fd.graph.section = RgSection::Nodes;
-                fd.details = false;
-                select = Some(RgSelection::Node(id));
-            }
-        }
-        "Btn_FdRgJumpStart" | "Btn_FdRgJumpEnd" => {
-            if let Some(RgSelection::Node(id)) = fd.graph.selection {
-                jump = graph_for_view(fd).and_then(|g| g.node(id)).and_then(|n| n.event_span)
-                    .map(|(start, end)| if name.ends_with("Start") { start } else { end - 1 });
-            }
-        }
-        _ => {
-            if let Some((filter, ..)) = FILTERS.iter().find(|(_, id, ..)| *id == name) {
-                fd.graph.filter = *filter; fd.graph.menu = None; fd.graph.reset_lists();
-            } else if let Some((zoom, ..)) = ZOOMS.iter().find(|(_, id, _)| *id == name) {
-                fd.graph.zoom = Some(*zoom); fd.graph.timeline_follow.set(None);
-            } else if let Some(id) = index("FdRgSubmit_") {
-                fd.graph.reset_capture(); fd.graph.submit = Some(id);
-            } else if let Some(id) = index("FdRgNodeRow_") {
-                select = Some(RgSelection::Node(id));
-                if double { jump = graph_for_view(fd).and_then(|g| g.node(id)).and_then(|n| n.event_span).map(|(_, end)| end - 1); }
-            } else if let Some(id) = index("FdRgExpand_") {
-                if !fd.graph.expanded.remove(&id) { fd.graph.expanded.insert(id); }
-            } else if let Some(id) = index("FdRgSubPass_") {
-                jump = shared(fd).and_then(|r| r.passes.get(id as usize)).map(|p| p.event_range.1.saturating_sub(1));
-            } else if let Some(id) = index("FdRgOcc_").or_else(|| index("FdRgResourceRow_")) {
-                select = Some(RgSelection::Resource(id));
-            } else if let Some(id) = index("FdRgSlotRow_") {
-                select = Some(RgSelection::Slot(id));
-            } else if let Some(id) = index("Btn_FdRgWriter_").or_else(|| index("Btn_FdRgReader_")) {
-                select = Some(RgSelection::Node(id));
-                jump = graph_for_view(fd).and_then(|g| g.node(id)).and_then(|n| n.event_span).map(|(_, end)| end - 1);
-            } else { fd.graph.menu = None; return false; }
-        }
-    }
-    if let Some(selection) = select {
-        fd.graph.selection = Some(selection);
-        fd.graph.focus = RgFocus::Graph;
-        fd.graph.detail_scroll.set(0.0);
-    }
-    if let Some(step) = jump { fd.set_step(step as usize); }
-    true
+    focus(fd, RgFocus::Graph);
+    fd.menu = None;
+    fd.graph.menu = None;
+    fd.graph.search_cursor = fd.graph.search.len();
+    state.focused_input = FocusedInput::FrameDebugGraphSearch;
 }
 
 pub(crate) fn search_key(code: Option<KeyCode>, state: &mut EditorState) -> bool {
@@ -226,8 +223,9 @@ pub(crate) fn search_key(code: Option<KeyCode>, state: &mut EditorState) -> bool
         Some(KeyCode::Home) => ui.search_cursor = 0,
         Some(KeyCode::End) => ui.search_cursor = ui.search.len(),
         Some(KeyCode::Escape) => { ui.search.clear(); ui.search_cursor = 0; ui.reset_lists(); state.focused_input = FocusedInput::None; }
-        Some(KeyCode::Enter) => state.focused_input = FocusedInput::None,
+        Some(KeyCode::Enter | KeyCode::NumpadEnter) => state.focused_input = FocusedInput::None,
         _ => return false,
     }
+    if state.focused_input == FocusedInput::None { state.ime_preedit.clear(); }
     true
 }

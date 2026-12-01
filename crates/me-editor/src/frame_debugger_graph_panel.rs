@@ -2,6 +2,7 @@
 
 use super::*;
 use crate::tool_state::frame_debugger_graph_actions::{self as actions, FrameDebuggerGraphUiState, GraphFilter, RgFocus, RgMenu, RgSection, RgSelection, RgView, FILTERS, ZOOMS};
+use actions::{NodeRow, node_rows};
 use me_render::{GraphEdgeKind, GraphNodeRecord, GraphNodeReplayState, GraphNodeStatus, NoGraphReason, RenderGraphCaptureState};
 
 #[path = "frame_debugger_graph_lanes.rs"]
@@ -19,6 +20,12 @@ struct GraphPane<'a> {
     event: usize,
     step: Option<u32>,
     narrow: bool,
+}
+
+impl GraphPane<'_> {
+    fn selection(&self) -> Option<RgSelection> {
+        self.ui.selection.filter(|row| row.submit_index() == self.data.graph.submit_index)
+    }
 }
 
 pub(super) fn graph_tab(fd: &FrameDebuggerUiState, narrow: bool) -> String {
@@ -175,8 +182,6 @@ fn empty(tree: &mut UiTree, root: UiNodeId, state: &EditorState, w: f32, capture
     }
 }
 
-enum NodeRow<'a> { Node(&'a GraphNodeRecord), Pass(u32), Culled(usize), Empty }
-
 fn nodes(tree: &mut UiTree, parent: UiNodeId, pane: &GraphPane<'_>, [w, h]: [f32; 2]) {
     let group = node(tree, parent, "FdRgNodeSection", section_style(w, h));
     let heading = bar(tree, group, "FdRgNodeSection::Header", 24.0, pk::ZEBRA);
@@ -184,29 +189,15 @@ fn nodes(tree: &mut UiTree, parent: UiNodeId, pane: &GraphPane<'_>, [w, h]: [f32
     button(tree, heading, "Btn_FdRgFollowStep", if pane.ui.follow_step { "Follow: On" } else { "Follow: Off" }, 83.0, active(pane.ui.follow_step), pane.state);
     let vh = (h - 24.0).max(0.0);
     let view = node(tree, group, "FdRgNodeScroll", section_style(w, vh));
-    let mut live = Vec::new();
-    let mut culled = Vec::new();
-    for n in pane.data.graph.nodes.iter().filter(|n| pane.data.node(n)) {
-        match n.status { GraphNodeStatus::Live { exec_step } => live.push((exec_step, n)), GraphNodeStatus::Culled { .. } => culled.push(n) }
-    }
-    live.sort_unstable_by_key(|(step, _)| *step);
-    let mut rows = Vec::new();
-    for (_, n) in live {
-        rows.push(NodeRow::Node(n));
-        if n.pass_indices.len() > 1 && (pane.ui.expanded.contains(&n.node_id) || pane.data.searching()) {
-            rows.extend(n.pass_indices.iter().copied().map(NodeRow::Pass));
-        }
-    }
-    if !culled.is_empty() {
-        rows.push(NodeRow::Culled(culled.len()));
-        if !pane.ui.culled_closed || pane.data.searching() { rows.extend(culled.into_iter().map(NodeRow::Node)); }
-    }
-    if rows.is_empty() { rows.push(NodeRow::Empty); }
+    let rows = node_rows(&pane.data, pane.ui);
     let reveal = pane.ui.follow_step && pane.ui.node_follow.replace(Some(pane.event)) != Some(pane.event);
     let max = (rows.len() as f32 * ROW - vh).max(0.0);
     pane.ui.node_max.set(max);
     let mut scroll = pane.ui.node_scroll.get();
-    if reveal && let Some(i) = rows.iter().position(|r| matches!(r, NodeRow::Node(n) if n.replay_state_at(pane.event as u32) == GraphNodeReplayState::ActiveAtStep)) {
+    if let Some(selection) = pane.ui.take_reveal(RgSection::Nodes)
+        && let Some(i) = rows.iter().position(|row| row.selection(pane.data.graph.submit_index) == Some(selection)) {
+        scroll = reveal_offset(scroll, i, vh);
+    } else if reveal && let Some(i) = rows.iter().position(|r| matches!(r, NodeRow::Node(n) if n.replay_state_at(pane.event as u32) == GraphNodeReplayState::ActiveAtStep)) {
         scroll = (i as f32 + 0.5) * ROW - vh * 0.5;
     }
     let scroll = scroll.clamp(0.0, max);
@@ -225,7 +216,8 @@ fn nodes(tree: &mut UiTree, parent: UiNodeId, pane: &GraphPane<'_>, [w, h]: [f32
                 caption(tree, row, format!("{id}::Label"), &format!("    Pass #{i}  {}  (#{}–{})", pass.pass_label, pass.event_range.0, pass.event_range.1.saturating_sub(1)),
                     pk::TEXT, None, FontKind::Mono);
             }
-            NodeRow::Culled(count) => group_row(tree, view, pane.state, "Btn_FdRgFoldCulled", [w, y], &format!("{} Culled ({count})", if pane.ui.culled_closed { "▸" } else { "▾" })),
+            NodeRow::Culled(count) => group_row(tree, view, pane.state, "Btn_FdRgFoldCulled", [w, y],
+                pane.selection() == Some(RgSelection::Culled(pane.data.graph.submit_index)), &format!("{} Culled ({count})", if pane.ui.culled_closed { "▸" } else { "▾" })),
             NodeRow::Empty => {
                 let row = positioned_row(tree, view, "FdRgNoMatchingNodes", [w, y], pk::EDITOR, pk::CLEAR, 0.0);
                 caption(tree, row, "FdRgNoMatchingNodes::Label", "No matching nodes", pk::MUTED, None, FontKind::Sans);
@@ -243,7 +235,7 @@ fn node_row(tree: &mut UiTree, parent: UiNodeId, pane: &GraphPane<'_>, [w, y]: [
         GraphNodeReplayState::LiveZeroPasses => ("◇", BLUE, pk::INFO, pk::CLEAR, 0.0),
         GraphNodeReplayState::CulledAtCompile(_) => ("×", AMBER, pk::WARN, pk::CLEAR, 0.0),
     };
-    let selected = pane.ui.selection == Some(RgSelection::Node(n.node_id)) || pane.state.hovered == id;
+    let selected = pane.selection() == Some(RgSelection::Node(pane.data.graph.submit_index, n.node_id)) || pane.state.hovered == id;
     let row = positioned_row(tree, parent, &id, [w, y], bg, if selected && stroke == 0.0 { pk::INFO } else { border }, if selected { stroke.max(1.0) } else { stroke });
     let badge_text = match n.status { GraphNodeStatus::Live { exec_step } => format!("{mark} S{exec_step} · N{}", n.node_id),
         GraphNodeStatus::Culled { .. } => format!("{mark} CULLED · N{}", n.node_id) };
@@ -254,7 +246,7 @@ fn node_row(tree: &mut UiTree, parent: UiNodeId, pane: &GraphPane<'_>, [w, y]: [
         if w >= 402.0 {
             caption(tree, row, format!("{id}::Access"), &format!("R:{} W:{}", n.reads.len(), n.writes.len()), fg, Some(54.0), FontKind::Mono);
         }
-        if let Some(RgSelection::Node(selected)) = pane.ui.selection {
+        if let Some(RgSelection::Node(_, selected)) = pane.selection() {
             for kind in [GraphEdgeKind::ReadAfterWrite, GraphEdgeKind::WriteAfterWrite] {
                 let edge = pane.data.graph.edges.iter().find(|e| e.kind == kind
                     && ((e.from_node == selected && e.to_node == n.node_id) || (e.to_node == selected && e.from_node == n.node_id)));
@@ -275,7 +267,7 @@ fn node_row(tree: &mut UiTree, parent: UiNodeId, pane: &GraphPane<'_>, [w, y]: [
             }
         }
         if n.pass_indices.len() > 1 {
-            let expanded = pane.ui.expanded.contains(&n.node_id) || pane.data.searching();
+            let expanded = pane.ui.expanded.contains(&(pane.data.graph.submit_index, n.node_id)) || pane.data.searching();
             button(tree, row, &format!("FdRgExpand_{}", n.node_id), &format!("{} {} Passes", if expanded { "▾" } else { "▸" }, n.pass_indices.len()), 68.0, active(expanded), pane.state);
         } else {
             let passes = n.pass_indices.first().map_or_else(|| "0 Pass".into(), |id| format!("Pass #{id}"));
@@ -301,8 +293,13 @@ fn positioned_row(tree: &mut UiTree, parent: UiNodeId, id: &str, [w, y]: [f32; 2
     node(tree, parent, id, UiStyle { absolute_pos: Some([0.0, y]), direction: FlexDir::Row, align_items: Some(Align::Center),
         pad: Some([5.0, 0.0, 4.0, 0.0]), gap: 4.0, fill_color: fill, border_color: border, border_width: stroke, ..section_style(w, ROW) })
 }
-fn group_row(tree: &mut UiTree, parent: UiNodeId, state: &EditorState, id: &str, [w, y]: [f32; 2], text: &str) {
-    let row = positioned_row(tree, parent, id, [w, y], if state.hovered == id { pk::HOVER } else { AMBER }, pk::CLEAR, 0.0);
+fn reveal_offset(offset: f32, row: usize, height: f32) -> f32 {
+    let start = row as f32 * ROW;
+    if start < offset { start } else if start + ROW > offset + height { start + ROW - height } else { offset }
+}
+
+fn group_row(tree: &mut UiTree, parent: UiNodeId, state: &EditorState, id: &str, [w, y]: [f32; 2], selected: bool, text: &str) {
+    let row = positioned_row(tree, parent, id, [w, y], if state.hovered == id { pk::HOVER } else { AMBER }, pk::INFO, if selected { 1.0 } else { 0.0 });
     caption(tree, row, format!("{id}::Label"), text, pk::WARN, None, FontKind::SansSemibold);
 }
 pub(super) fn line(tree: &mut UiTree, parent: UiNodeId, name: &str, pos: [f32; 2], size: [f32; 2], fill: [f32; 4]) {

@@ -9,8 +9,8 @@ pub(super) fn build(tree: &mut UiTree, parent: UiNodeId, pane: &GraphPane<'_>, [
     let header = bar(tree, root, "FdRgDetailCard::Header", 20.0, pk::TITLE_BOX);
     let mut lines = Vec::new();
     let mut commands = Vec::new();
-    let title = match pane.ui.selection {
-        Some(RgSelection::Node(id)) => graph.node(id).map(|n| {
+    let title = match pane.selection() {
+        Some(RgSelection::Node(_, id)) => graph.node(id).map(|n| {
             let progress = n.replay_state_at(pane.event as u32);
             let detail = match n.status {
                 GraphNodeStatus::Live { exec_step } => format!("S{exec_step} · {progress:?}"),
@@ -35,7 +35,7 @@ pub(super) fn build(tree: &mut UiTree, parent: UiNodeId, pane: &GraphPane<'_>, [
             }
             format!("Node N{id} · {}", n.name)
         }),
-        Some(RgSelection::Resource(id)) => graph.resources.get(id as usize).map(|r| {
+        Some(RgSelection::Resource(_, id)) => graph.resources.get(id as usize).map(|r| {
             lines.push(spec(&r.desc));
             lines.push(format!("{} · {}", r.live_lifetime.map_or_else(|| format!("Unused: {:?}", r.unused_reason), |(first, last)| format!("Lifetime [{first}..{last}]")),
                 r.physical_slot.map_or("Slot: None (0 B allocated)".into(), |s| format!("Slot #{s}"))));
@@ -46,7 +46,7 @@ pub(super) fn build(tree: &mut UiTree, parent: UiNodeId, pane: &GraphPane<'_>, [
             }
             format!("Resource R{id} · {}", r.label)
         }),
-        Some(RgSelection::Slot(id)) => graph.transient_slots.get(id as usize).map(|slot| {
+        Some(RgSelection::Slot(_, id)) => graph.transient_slots.get(id as usize).map(|slot| {
             lines.push(spec(&slot.desc));
             lines.push(format!("{} occupants · {:.2} MiB saved", slot.occupants.len(),
                 slot.occupants.len().saturating_sub(1) as f64 * slot.desc.estimated_bytes as f64 / MIB));
@@ -56,6 +56,8 @@ pub(super) fn build(tree: &mut UiTree, parent: UiNodeId, pane: &GraphPane<'_>, [
             for span in &slot.occupants { lines.push(format!("R{} {} [{}, {}]", span.resource_id, span.label, span.first_step, span.last_step)); }
             format!("Physical Slot #{id}")
         }),
+        Some(RgSelection::Culled(_)) => Some("Culled Nodes".into()),
+        Some(RgSelection::Unused(_)) => Some("Unused Resources".into()),
         None => None,
     }.unwrap_or_else(|| {
         lines.push("Select a node, resource, or slot to inspect its details.".into());
