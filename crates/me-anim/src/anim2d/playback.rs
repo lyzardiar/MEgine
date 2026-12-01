@@ -100,6 +100,8 @@ pub struct AnimatorFrame2D {
     /// The replaced blend, sampled after advancing its clocks on the switching step.
     pub interrupted: Option<AnimatorBlendFrame2D>,
     pub started_transition: Option<usize>,
+    /// Unwrapped source clock after advancing the step that started this transition.
+    pub exit_source_seconds: Option<f64>,
     /// Hard cuts and blends that finish on their first step report both events.
     pub completed_transition: Option<usize>,
 }
@@ -139,6 +141,8 @@ pub struct AnimatorClock2D {
 }
 
 impl AnimatorClock2D {
+    pub fn seconds(&self) -> f64 { self.clock.seconds() }
+
     pub fn new(controller: &mut AnimatorController, fixed_dt: f64) -> Self {
         let mut animator = Self { clock: FixedClock2D::new(fixed_dt), blend: None };
         animator.reset(controller);
@@ -230,7 +234,8 @@ impl AnimatorClock2D {
 
         let target = state_timing(&controller.states[current_state_index(controller)?], resolve)?;
         let tick = target.pose_tick(0.0);
-        let mut frame = AnimatorFrame2D { tick, switched: true, interrupted, started_transition: Some(index), ..Default::default() };
+        let mut frame = AnimatorFrame2D { tick, switched: true, interrupted, started_transition: Some(index),
+            exit_source_seconds: Some(source_clock.seconds()), ..Default::default() };
         if config.duration_sec == 0.0 {
             frame.completed_transition = Some(index);
         } else {
