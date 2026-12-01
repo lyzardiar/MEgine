@@ -116,6 +116,25 @@ impl Editor {
         Ok(())
     }
 
+    pub fn drop_asset_in_scene(&mut self, path: &Path, position: me_base::Vec3) -> Result {
+        self.state.open_folder(path.parent().ok_or("Prefab asset has no parent folder")?.to_owned());
+        let index = self.state.project_items().iter().position(|entry| entry.path == path).ok_or("Prefab asset is missing from Project")?;
+        let from = self.point(&format!("ProjItem_{index}"))?;
+        let tree = self.tree();
+        let viewport = node(&tree, "scene_view")?.computed_rect;
+        let camera = self.state.build_scene_camera((viewport.width / viewport.height.max(1.0)).max(0.25));
+        let clip = camera.proj * camera.view * position.extend(1.0);
+        let to = [viewport.x + (1.0 + clip.x / clip.w) * viewport.width * 0.5,
+            viewport.y + (1.0 - clip.y / clip.w) * viewport.height * 0.5];
+        require(hover_name(&tree, to[0], to[1]) == "scene_view", format!("Prefab drop at {position:?} does not hit Scene"))?;
+        self.move_to(from);
+        self.edge(MouseButton::Left, ElementState::Pressed);
+        self.move_to(to);
+        self.edge(MouseButton::Left, ElementState::Released);
+        self.app.tick_edit_only();
+        Ok(())
+    }
+
     fn move_to(&mut self, at: [f32; 2]) {
         let tree = self.tree();
         self.input.handle_cursor_moved(at[0], at[1], Some(&tree), &mut self.state, &mut self.app);

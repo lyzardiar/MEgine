@@ -309,6 +309,10 @@ fn outage(editor: &mut Editor, live: &[(u64, Entity)], scene: &SceneAsset, frame
     }
     banner(editor, 201, "Stored (2)")?;
     let tree = editor.tree();
+    let tint = if corrupt { pk::ERR } else { pk::WARN };
+    for &(id, entity) in live {
+        require(node(&tree, &format!("EntityRow_{}::ic", entity.to_bits()))?.style.text_color == tint, format!("Hierarchy {id} has the wrong source status tint"))?;
+    }
     require(label(node(&tree, "PrefabSourceRow::lbl")?).contains(if corrupt { "Corrupt Prefab" } else { "Missing Prefab" }), "wrong source banner")?;
     node(&tree, "PrefabUnpackBtn")?;
     node(&tree, "PrefabRescanSourceBtn")?;
@@ -352,23 +356,25 @@ pub(super) fn legacy(editor: &mut Editor, report: &mut Report) -> Result {
         require([fs::read(&path)?, fs::read(&meta)?] == bytes, "legacy source or sidecar changed when opened")
     });
     report.check(&["T9b"], || {
-        editor.state.open_asset(&path, &mut editor.app, Some(&mut editor.compositor.scene_renderer));
-        let root = editor.state.selected.ok_or("legacy source instantiation did not select its new root")?;
-        let root_link = editor.node(root)?;
-        require(root_link.instance_root_id != 400 && root_link.source_entity_id == 40, "new legacy instance selected wrong source/root")?;
-        let new_root_id = root_link.instance_root_id;
+        let before = editor.app.world.query::<&me_scene::PrefabInstanceNode>().iter(&editor.app.world).count();
+        editor.drop_asset_in_scene(&path, me_base::Vec3::new(2.0, 0.0, 0.0))?;
+        require([fs::read(&path)?, fs::read(&meta)?] == bytes, "legacy source or sidecar changed when dragged into Scene")?;
         let scene = editor.scene();
-        let mut ids = Vec::new();
-        for row in &scene.entities {
-            if row.prefab_link.as_ref().is_some_and(|link| link.instance_root_id == new_root_id) {
-                ids.push(row.stable_id);
-                keys(row, &[])?;
-            }
+        let ids: Vec<_> = scene.entities.iter().filter(|row| row.prefab_link.as_ref().is_some_and(|link| link.instance_root_id != 400)).map(|row| row.stable_id).collect();
+        require(ids.len() == 4, format!("Project → Scene drag did not create four linked members (previously {before} linked, found new IDs {ids:?})"))?;
+        require((500..=503).all(|id| ids.contains(&id)), format!("T9b expected IDs 500..503, got {ids:?}"))?;
+        for (id, source) in (500..=503).zip(40..=43) {
+            let entity = editor.entity(id)?;
+            let link = editor.node(entity)?;
+            require(link.instance_root_id == 500 && link.source_entity_id == source && matches!(link.source_state, PrefabSourceState::Resolved { source_schema_version: 4, .. }),
+                format!("T9b incorrect source linkage for {id}"))?;
+            keys(record(&scene, id)?, &[])?;
         }
-        ids.sort_unstable();
-        let placement = record(&scene, new_root_id)?.translation;
-        require([fs::read(&path)?, fs::read(&meta)?] == bytes, "legacy source or sidecar changed when instantiated")?;
-        require(ids == [500, 501, 502, 503] && placement == [2.0, 0.0, 0.0] && editor.history() == [1, 0] && editor.state.scene_dirty,
-            format!("T9b expected IDs 500..503, placement [2, 0, 0] and history 1/0/true; got IDs {ids:?}, placement {placement:?}, history {}", editor.history_receipt()))
+        let placement = record(&scene, 500)?.translation;
+        require(me_base::Vec3::from_array(placement).abs_diff_eq(me_base::Vec3::new(2.0, 0.0, 0.0), 1e-5), format!("T9b incorrect Scene placement {placement:?}"))?;
+        require(record(&scene, 503)?.ui_button.as_ref().is_some_and(|button| button.focused_color == GREEN), "new v4 instance lost the migrated focus color")?;
+        banner(editor, 500, "Overrides (0)")?;
+        require(editor.tree().iter().any(|(_, widget)| widget.name.ends_with("::placement_pin")), "new v4 instance lacks the placement pin")?;
+        editor.history_is(1, 0, true)
     })
 }
