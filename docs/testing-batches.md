@@ -4466,3 +4466,8 @@ CIFU-01 归因：`git diff --numstat af8b921 76af5b2 -- <五个高水位文件>`
 - PowerShell AST、RON 字段读取、扩展路径显示过滤及 UI 回执解析通过。回执解析使用 10 项齐全与缺项两组输入。首轮 target/debug 的 engine add 比对到不同构建 ID，退出 4，驱动退出 1，隔离目录与硬链接已清理。[身份拒绝回执](../tmp/docs-artifacts/testing-batches/hub-project-cache/c1967c784d734f1e8fc3c40667a3ce8b/receipt.ron)
 - 用 `pwsh -NoProfile -File scripts/verify-hub-project-cache.ps1 -BinDir target/debug -FixtureOnly` 运行预建程序，退出 0。Hub 建立 5 个隔离工程，真实 CLI 烘焙得到 327 UTF-16 单元的中文工程根、507 单元的最深图集页。434 单元只读文件和 Junction 的清理探针通过，外部诱饵、宿主 .mengine 与候选程序指纹一致。回执状态为 FixtureOnly，18 个 HC／HCU 用例均为 NotRun。[冒烟回执](../tmp/docs-artifacts/testing-batches/hub-project-cache/6ca387f73300427dbbed6cbf850893f7/receipt.ron) · [操作与文件指纹](../tmp/docs-artifacts/testing-batches/hub-project-cache/6ca387f73300427dbbed6cbf850893f7/hub-cache-verify.log)
 - 正式矩阵待 task_8bfe1bd6 接通缓存命令及逐项 UI 回执，再由 task_34e6c02b 使用固定四程序 Release 执行。原生桌面 HCU-DESK-01 留 task_a11ee928。夹具工作随 Hub 功能计数。
+
+## Canvas 旧 Editor 复合抓帧确定性（`subtask_13aea16e`）
+
+- 旧基线 `746624d` 与字体基线 `0a0a2c7` 应用同一修正。在旧 `--verify-canvas-editor` 夹具构建捕获 UI 树时，将 Console 时间戳换成日志序号，固定 Play／Stop 和旧场景加载耗时，并将已知夹具和检出根显示为稳定别名。真实日志保留给编辑器状态及原断言，完整 1600×900 复合帧继续走生产合成路径。
+- `python -B scripts/verify-canvas-editor-legacy.py --baseline <旧端两次目录> --candidate <候选两次目录> --report <新回执>` 对 16 张完整 RGBA PNG 逐组做两端各自复抓和两轮跨版本对账。最大通道差门槛为 `0`。原始冻结输入复算仍有 8 组失败，退出 `1`；失败原图及原回执保留。旧端定向复抓 16／16 像素相同，原有缺图告警、相机恢复、Play／Stop 和旧 PBR 断言通过。[逐组指纹与实际命令](../tmp/docs-artifacts/testing-batches/canvas-font-assets/subtask_13aea16e/commands.json)
