@@ -4492,3 +4492,52 @@ $proof = 'tmp/docs-artifacts/testing-batches/render-graph-inspection/task_f5a82f
 cargo run --locked -q -p me-editor --message-format=short -- --nographics --verify-frame-debugger "$proof/editor-hw"
 cargo run --locked -q -p me-editor --message-format=short -- --nographics --verify-frame-debugger "$proof/editor-no-ts" --no-gpu-timestamps
 ```
+
+## Frame Debugger 固定 Release 双端捕获回归（`task_3e650705`）
+
+**固定 Release 捕获、像素和同配置图对账通过。** 从干净隔离树 `576b1f76517fdef97ca685f3017f97786501e197` 构建，Git 树 `721c9d2c0bf0484560ee4f816316d0d126407556`。Rust／Cargo 1.100.1，`x86_64-pc-windows-msvc`，`--locked`，默认 Release ThinLTO／16 codegen units，复用主仓 `target/`。构建前后无未提交和未跟踪源码变动。`cargo build --locked --release -p me-editor -p me-player --message-format=short -v` 及双端 `--engine-info` 均退出 `0`。[构建输入](../tmp/docs-artifacts/testing-batches/render-graph-inspection/task_3e650705/source-inputs.json) · [固定候选清单](../tmp/docs-artifacts/testing-batches/render-graph-inspection/task_3e650705/candidate.json)
+
+| 固定程序（`target/render-graph-release-576b1f7/bin/`） | SHA-256 |
+| --- | --- |
+| `me-editor.exe` | `c8393d5d770b02ea9c4a8e75a7bf092ae5d5a95eea8b336288827946e47832e1` |
+| `me-player.exe` | `be560f3cc13ecb29175301a5d0187616ff0a7fc4a10e5fd7b257fdcbbe866c19` |
+
+沿用本台账 `task_9dfcc2c0` 的 `582c67b` Debug 基线、Canvas 和旧 PBR 夹具及末步比常规的对账口径。前序 `task_f5a82fa6` 的 Editor 12 项及两档 Debug 回执保留，兼容性复核已匹配其日志指纹。本轮独立实测使用固定 Release。[前序证据核对](../tmp/docs-artifacts/testing-batches/render-graph-inspection/task_3e650705/compat/coverage.md)
+
+### SG-01～06 及实际图
+
+`cargo test --locked --release -p me-gpu -p me-render --lib --message-format=short -- --test-threads=1 graph::inspect::tests frame_debugger::graph_tests` 退出 `0`。GPU 7 项、渲染 2 项通过，0 失败。[跨包日志](../tmp/docs-artifacts/testing-batches/render-graph-inspection/task_3e650705/graph/release-cross-package.log)
+
+| 用例 | Release 实测 |
+| --- | --- |
+| SG-01 | 5 节点中 2 存活、3 剔除，闲置原因和单槽符合断言。 |
+| SG-02 | S4 读取 R_b 与 R_c，两者末步均为 S4。R_a [0,1] 与 R_c [2,4] 共槽，R_b [1,4] 单占，合计两槽。6,291,456 B 降至 4,194,304 B，节省 2,097,152 B。 |
+| SG-03 | 闭区间在端点相接时使用两槽，节省 0 B。 |
+| SG-04 | 不兼容描述各占独立槽，外部资源无瞬态槽。 |
+| SG-05 | 两种 WAW 顺序场景通过。渲染包用真实 GPU 命令编码核对零／多 Pass、事件映射和截断重放冻结快照。 |
+| SG-06 | 无输出、未知资源和依赖环均按预期拒绝。 |
+
+实际 1280×720 PBR 捕获为 **7 个存活节点、0 剔除、9 个 Bloom 子 Pass、5 个槽**。Editor 半分 SSAO 复用 `ssao_raw [2,3]` 与 `bloom_mip0 [4,5]`，节省 1,843,200 B。RX 6800 XT／Vulkan 实测全分 SSAO 有效，Editor 全分及 Player 全分均由 `ssao_raw [2,3]` 与 `tonemapped_color [5,6]` 复用槽 2，节省 7,372,800 B。主深度为外部资源，不入瞬态池。真实报告包含 5 个阴影 Pass。[Editor 半分报告](../tmp/docs-artifacts/testing-batches/render-graph-inspection/task_3e650705/capture/reports/editor-hw-rgi-pbr-half.ron) · [Editor 全分报告](../tmp/docs-artifacts/testing-batches/render-graph-inspection/task_3e650705/capture/reports/editor-hw-rgi-pbr-full-request.ron) · [Player 全分报告](../tmp/docs-artifacts/testing-batches/render-graph-inspection/task_3e650705/capture/reports/player-pbr-hw.ron)
+
+### RGI-01～08、报告与像素
+
+在隔离树用 `crew-build -- python -B <证据目录>/capture/run-fixed.py <证据目录>/capture`，调用固定 Editor `--nographics --verify-frame-debugger <out>` 和固定 Player `--frame-debug-capture <out> --headless-capture <png>`。两端各跑硬件计时与 `--no-gpu-timestamps`，Player 另跑独立常规抓帧，PBR／混合用 F2，纯 2D 用 F1。驱动及 11 个子进程均退出 `0`。实际 argv、后端、帧尺寸、全帧 SHA-256 和最大通道差见回执，SHA-256 `593b44a6e347d2aa45b225b80081f7ed49c629e9e482617034b6153001517c85`。[逐命令和像素回执](../tmp/docs-artifacts/testing-batches/render-graph-inspection/task_3e650705/capture/receipt.json) · [复现驱动](../tmp/docs-artifacts/testing-batches/render-graph-inspection/task_3e650705/capture/run-fixed.py)
+
+| 用例 | 固定 Editor 两计时模式均通过 |
+| --- | --- |
+| RGI-01 | 常规渲染 0 次图检视，捕获 1 次，34 个控件命中及几何断言。架构门禁退出 0、17 个文件长度软告警。集成提交 `controls.rs` 净增 0。 |
+| RGI-02 | 筛选、搜索、闲置资源及原因显示。 |
+| RGI-03 | 同尺寸半分和全分 SSAO 槽位、资源预览和分组。 |
+| RGI-04 | 图／事件双向跳转、剔除与零 Pass、截断冻结不变。Editor 和 Player 均捕获混合 3D/2D 提交，后续的 2D 提交处于 3D 图之外。 |
+| RGI-05 | 后台键盘输入及 Scene／Game 隔离。 |
+| RGI-06 | 离屏窄栏、布局与缩放后的捕获。 |
+| RGI-07 | 两种计时、纯 2D 无图、v1 兼容见证及重捕。 |
+| RGI-08 | Resume、载入、Play／Stop、资产代际变化使旧会话失效，重捕恢复。 |
+
+Editor 两种计时各 14 条 RGI 断言通过。Editor PBR 与 Canvas 的 4 组 `1298×426`、Player PBR／纯 2D／混合的 12 组 `1280×720` 对照，常规渲染对各自捕获末步全帧最大 RGBA 通道差均为 `0`，变化像素均为 `0`。Player 既和独立常规进程对照，也和捕获进程中的常规渲染路径对照。Editor 混合夹具记录提交、定位与冻结验证，混合分支没有单独导出 Editor 像素对。[Editor 硬件日志](../tmp/docs-artifacts/testing-batches/render-graph-inspection/task_3e650705/capture/editor-hw.log) · [Editor 禁用计时日志](../tmp/docs-artifacts/testing-batches/render-graph-inspection/task_3e650705/capture/editor-disabled.log) · [Player 混合夹具](../tmp/docs-artifacts/testing-batches/render-graph-inspection/task_3e650705/capture/mixed-player-fixture.ron)
+
+### RON 回读、计时与交接
+
+`cargo test --locked --release -p me-render --test qa_frame_graph_reports --message-format=short -- --nocapture --test-threads=1`，使用临时探针及 `MENGINE_QA_GRAPH_REPORTS=<证据目录>/capture/reports`。首轮对照错误选用了 Editor 半分报告与 Player 全分报告，资源和物理槽不一致，退出 `101`。同一批原始捕获改按双方全分配对后，2 项通过、0 失败，退出 `0`。以 `FrameCaptureReport` 回读并序列化再读回 16 份报告，结构完整相等。双端全分拓扑、资源、寿命、槽、内存总量、Pass／Event 映射同构。单宿主计时开关前后结构一致，禁用时 GPU 总计、Pass 及节点耗时全为空，CPU 耗时有限且非负。纯 2D 报 `NotApplicable(PureOrtho2DBypass)`，v1 缺图字段默认无捕获且可重捕。[首轮对照差异](../tmp/docs-artifacts/testing-batches/render-graph-inspection/task_3e650705/compat/typed-reports.log) · [同配置复核日志](../tmp/docs-artifacts/testing-batches/render-graph-inspection/task_3e650705/compat/typed-reports-r2.log)
+
+固定 Editor、冻结报告和逐项回执供 `task_0c9c276a`／`task_6b925492`。原生拖拽、焦点、窗口停靠与 DPI 走查待视觉单，DX12／WARP 未执行。隔离抓帧、工程和临时测试树已清理。
