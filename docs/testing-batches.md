@@ -4466,3 +4466,11 @@ CIFU-01 归因：`git diff --numstat af8b921 76af5b2 -- <五个高水位文件>`
 - PowerShell AST、RON 字段读取、扩展路径显示过滤及 UI 回执解析通过。回执解析使用 10 项齐全与缺项两组输入。首轮 target/debug 的 engine add 比对到不同构建 ID，退出 4，驱动退出 1，隔离目录与硬链接已清理。[身份拒绝回执](../tmp/docs-artifacts/testing-batches/hub-project-cache/c1967c784d734f1e8fc3c40667a3ce8b/receipt.ron)
 - 用 `pwsh -NoProfile -File scripts/verify-hub-project-cache.ps1 -BinDir target/debug -FixtureOnly` 运行预建程序，退出 0。Hub 建立 5 个隔离工程，真实 CLI 烘焙得到 327 UTF-16 单元的中文工程根、507 单元的最深图集页。434 单元只读文件和 Junction 的清理探针通过，外部诱饵、宿主 .mengine 与候选程序指纹一致。回执状态为 FixtureOnly，18 个 HC／HCU 用例均为 NotRun。[冒烟回执](../tmp/docs-artifacts/testing-batches/hub-project-cache/6ca387f73300427dbbed6cbf850893f7/receipt.ron) · [操作与文件指纹](../tmp/docs-artifacts/testing-batches/hub-project-cache/6ca387f73300427dbbed6cbf850893f7/hub-cache-verify.log)
 - 正式矩阵待 task_8bfe1bd6 接通缓存命令及逐项 UI 回执，再由 task_34e6c02b 使用固定四程序 Release 执行。原生桌面 HCU-DESK-01 留 task_a11ee928。夹具工作随 Hub 功能计数。
+
+## 3D 物理核心、场景归档与 QuickJS 集成（`task_9cac5b95`）
+
+- 以 `rewrite/v2@746624d` 的 `MSCENE24` 为基线。合入 `0a06faa` 的 3D 固定步、查询、归档与事务，以及 `625e86c` 的 QuickJS 补丁。两个子任务的 `me-physics` 前置内容相同，沿用一份 `9fb7909` 内核。`crates/me-physics/src/{world3d,components3d,events3d,queries3d}.rs` 提供 F0 注册、双向句柄、32 层过滤、去重事件和过滤查询。
+- `crates/me-scene/src/format/` 冻结 v24，写 `MSCENE25`。`camera_follow_v22.bin`、`camera_follow_v23.bin` 和 `physics_3d_v24.bin` 分别锚定 Canvas 填充、粒子翻页和正交相机／跟随字段。`physics_3d_transaction.rs` 支持三轴重力、刚体、碰撞体及掩码的事务往返。合入其他已升版候选时按实际落地布局继续递增。
+- `crates/me-scene/src/script_host.rs` 在 `onAwake` 前注册查询几何，按固定子步消费有序事件。`crates/me-script/physics-3d.md` 记录 `raycast3D`、读写掩码和四类回调契约。Editor Stop 通过 `scene_ops.rs` 恢复作者快照和撤销历史，`scene_physics_3d_tests.rs` 走实际 Play／Step／Stop 入口。
+- 按包定向通过 35 项，失败 0 项。`me-physics` 11 项覆盖 F0、固定子步、Layer 31、热改和删除唯一退出、重分类和查询。`me-scene` 15 项覆盖归档与相机见证、事务和真实脚本宿主。`me-script` 8 项覆盖 QuickJS 查询、掩码和去重，`me-editor` 1 项经实际 Play／Step／Stop 核对作者值、事件清空及撤销／重做。Editor 类型检查和架构门禁通过，架构报告 18 项长度软警告。[命令、退出码与见证指纹](../tmp/docs-artifacts/testing-batches/physics-3d-events-and-layers/task_9cac5b95/receipt.json)，SHA-256 `1481cb0b776288e225e380e2a80756f738b4f2ab57e8a443ce6ca837eedfea40`。
+- `task_7f0a1bf2` 使用 `sync_bodies_and_colliders_3d`、`PhysicsEvents3D`、`QueryFilter3D` 和 `reset_physics_3d` 完成宿主 UI 与回放。固定 Release 双端四轨及 F45 热改对账进入 `task_c63bbb57`。风险为两端固定步边界、脚本启动前注册以及回放与生产宿主的一致性。依据 [3D 物理系统规格](designs/physics-3d-events-and-layers.md)。

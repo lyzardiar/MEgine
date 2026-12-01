@@ -52,7 +52,7 @@ pub fn build_extended_components(tree: &mut UiTree, app: &App, state: &EditorSta
         let shape_name = match col.shape {
             ColliderShape3D::Cuboid { .. } => "Box Collider",
             ColliderShape3D::Ball { .. } => "Sphere Collider",
-            ColliderShape3D::CapsuleY { .. } => "Capsule Collider",
+            ColliderShape3D::CapsuleX { .. } | ColliderShape3D::CapsuleY { .. } | ColliderShape3D::CapsuleZ { .. } => "Capsule Collider",
         };
         component_header(
             tree,
@@ -72,7 +72,7 @@ pub fn build_extended_components(tree: &mut UiTree, app: &App, state: &EditorSta
             let sz = match col.shape {
                 ColliderShape3D::Cuboid { half_extents } => half_extents.x,
                 ColliderShape3D::Ball { radius } => radius,
-                ColliderShape3D::CapsuleY { radius, .. } => radius,
+                ColliderShape3D::CapsuleX { radius, .. } | ColliderShape3D::CapsuleY { radius, .. } | ColliderShape3D::CapsuleZ { radius, .. } => radius,
             };
             slider_row(tree, sec, "Slider_ColSize", "Size / Radius", sz, 0.05, 5.0);
             slider_row(tree, sec, "Slider_ColFriction", "Friction", col.friction, 0.0, 2.0);

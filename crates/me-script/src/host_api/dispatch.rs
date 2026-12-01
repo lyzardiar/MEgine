@@ -1,7 +1,7 @@
 //! Decode typed host requests and append writes to the active invocation.
 
 use super::{Invocation, LOGS_PER_FRAME, MAX_TEXT_BYTES, Snapshot, StagedOp, array, entity_object, truncate_utf8};
-use crate::{ScriptLogLevel, camera_follow::CameraFollowApi, canvas_controls::parse_canvas_write, canvas_group::GroupField, image_fill::ImageFillApi};
+use crate::{ScriptLogLevel, camera_follow::CameraFollowApi, canvas_controls::parse_canvas_write, canvas_group::GroupField, image_fill::ImageFillApi, physics_3d::unsigned_mask};
 use crate::runtime_api::{ScriptRuntimeCommand, parse_runtime_write};
 use me_ecs::{Entity, LocalTransform};
 use rquickjs::{Array, Ctx, Exception, FromJs, IntoJs, Object, Value};
@@ -94,6 +94,7 @@ pub(super) fn dispatch<'js>(ctx: &Ctx<'js>, current: &RefCell<Option<Invocation>
         },
         "getText" => or_null(ctx, state.and_then(|entry| entry.text.as_deref())),
         "getSpriteOrder" => or_null(ctx, state.and_then(|entry| entry.sprite_order)),
+        "getCollisionMask3D" => or_null(ctx, state.and_then(|entry| entry.collision_mask_3d).map(f64::from)),
         "getSliderValue" => or_null(ctx, state.and_then(|entry| entry.slider_value)),
         "getToggleOn" => or_null(ctx, state.and_then(|entry| entry.toggle_on)),
         "getDropdownValue" => or_null(ctx, state.and_then(|entry| entry.dropdown_value)),
@@ -114,7 +115,7 @@ fn or_null<'js>(ctx: &Ctx<'js>, value: Option<impl IntoJs<'js>>) -> rquickjs::Re
     value.map_or_else(|| Ok(Value::new_null(ctx.clone())), |value| value.into_js(ctx))
 }
 
-fn valid_invocation(invocation: Option<&Invocation>, token: u32) -> Option<&Invocation> {
+pub(super) fn valid_invocation(invocation: Option<&Invocation>, token: u32) -> Option<&Invocation> {
     invocation.filter(|invocation| token == 0 || invocation.token == token)
 }
 
@@ -154,6 +155,10 @@ fn parse_write<'js>(ctx: &Ctx<'js>, op: &str, target: Option<Entity>, value: Val
     if matches!(op, "setSliderValue" | "setToggleOn" | "setDropdownValue" | "setDropdownOptions") {
         let (command, notify) = parse_canvas_write(ctx, op, value, notify)?;
         return Ok(target.map(|entity| StagedOp::Canvas(entity, command, notify)));
+    }
+    if op == "setCollisionMask3D" {
+        let mask = unsigned_mask(ctx, value)?;
+        return Ok(target.map(|entity| StagedOp::Runtime(entity, ScriptRuntimeCommand::CollisionMask3D(mask))));
     }
     let Some(target) = target else { return Ok(None); };
     let operation = match op {

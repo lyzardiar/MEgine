@@ -118,7 +118,9 @@ pub fn apply_inspector_slider(id: &str, t: f32, state: &mut EditorState, app: &m
                 col.shape = match col.shape {
                     ColliderShape3D::Cuboid { .. } => ColliderShape3D::Cuboid { half_extents: Vec3::splat(s) },
                     ColliderShape3D::Ball { .. } => ColliderShape3D::Ball { radius: s },
+                    ColliderShape3D::CapsuleX { .. } => ColliderShape3D::CapsuleX { half_height: s, radius: (s * 0.6).max(0.05) },
                     ColliderShape3D::CapsuleY { .. } => ColliderShape3D::CapsuleY { half_height: s, radius: (s * 0.6).max(0.05) },
+                    ColliderShape3D::CapsuleZ { .. } => ColliderShape3D::CapsuleZ { half_height: s, radius: (s * 0.6).max(0.05) },
                 };
             }
         }

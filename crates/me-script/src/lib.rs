@@ -17,6 +17,7 @@ mod diagnostics;
 mod camera_follow;
 mod host_api;
 mod image_fill;
+mod physics_3d;
 mod lifecycle;
 mod loader;
 pub mod model;
@@ -38,6 +39,7 @@ pub use diagnostics::{DebugResumeAction, JsStackInspector, ScriptDebugHook, Scri
 pub use host_api::{NoScriptHostAdapter, ScriptHostAdapter};
 pub use camera_follow::ScriptCameraFollowCommand;
 pub use image_fill::{ScriptImageFillPatch, ScriptImageFillState};
+pub use physics_3d::{ScriptPhysicsEvent3D, ScriptPhysicsEventCursor3D, ScriptPhysicsEventKind3D, ScriptRayHit3D, ScriptRayQuery3D};
 pub use lifecycle::ScriptSlotStatus;
 pub use loader::{CachedTsTranspileLoader, LoadedScriptModule, RawJsSourceLoader, ScriptSourceLoader};
 pub use model::{ScriptComponents, ScriptEntityRef, ScriptFieldEntry, ScriptFieldValue, ScriptSlot};

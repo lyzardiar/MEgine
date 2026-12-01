@@ -8,6 +8,10 @@ mod canvas_transaction;
 #[path = "particle_2d_transaction.rs"]
 mod particle_2d_transaction;
 pub use particle_2d_transaction::ParticleEdit;
+#[path = "physics_3d_transaction.rs"]
+mod physics_3d_transaction;
+pub use physics_3d_transaction::{Physics3DPreset, reciprocate_collision_mask_3d};
+use physics_3d_transaction::{Physics3DBefore, Physics3DDryRun};
 #[path = "lighting_transaction.rs"]
 mod lighting_transaction;
 #[cfg(test)]
@@ -51,7 +55,7 @@ use bevy_ecs::prelude::*;
 use me_base::{Quat, Vec3};
 use me_ecs::{LocalTransform, ParentEntity, WorldTransform};
 use me_ecs::tilemap::{Grid2D, TileCellEdit, Tilemap, TilemapError};
-use me_physics::{PhysicsSettings2D, set_physics_settings_2d};
+use me_physics::{Collider3D, PhysicsSettings2D, PhysicsSettings3D, RigidBody3D, set_physics_settings_2d};
 use me_render::{Camera3D, CameraFollow2D, Light2D, LightMode2D, MeshRenderer, PointLight, ShadowCaster2D, SpriteRenderer};
 use me_script::model::ScriptComponents;
 use serde::{Deserialize, Serialize};
@@ -67,6 +71,14 @@ pub enum TxError {
     InvalidSpawnParent,
     #[error("2D gravity must contain only finite values")]
     InvalidPhysicsGravity,
+    #[error("invalid 3D physics field: {0}")]
+    InvalidPhysics3DField(&'static str),
+    #[error("scene layer {0} is outside 0..=31")]
+    InvalidSceneLayer(u8),
+    #[error("entity {0} has no Collider 3D")]
+    MissingCollider3D(u64),
+    #[error("entity {0} appears more than once in a 3D collision mask edit")]
+    DuplicateCollisionMaskTarget(u64),
     #[error("no entity spawned at transaction index {0}")]
     UnknownSpawnIndex(usize),
     #[error("invalid Canvas binding {0:?}: {1:?}")]
@@ -185,6 +197,16 @@ pub enum SceneOp {
     /// Author binding only. Renderer repairs can share the same batch via CanvasComponentEdit::Sprite.
     SetSpriteSkin2D { entity_bits: u64, value: Option<SerializedSpriteSkin2D> },
     SetPhysicsSettings2D(PhysicsSettings2D),
+    SetPhysicsSettings3D(PhysicsSettings3D),
+    /// Replace or remove the entity's authored 3D rigid body.
+    SetRigidBody3D { entity_bits: u64, body: Option<RigidBody3D> },
+    /// Replace or remove the entity's authored 3D collider.
+    SetCollider3D { entity_bits: u64, collider: Option<Collider3D> },
+    SetSceneLayer { entity_bits: u64, layer: u8 },
+    /// Set complete masks on distinct colliders as a single atomic edit.
+    SetCollisionMasks3D { updates: Vec<(u64, u32)> },
+    #[serde(skip)]
+    SpawnPhysics3D { preset: Physics3DPreset, local: LocalTransform, sibling_index: u32 },
     /// With no target Grid, create a default Grid and its first layer in one undo step.
     #[serde(skip)]
     SpawnTilemap { grid: Option<Entity> },
@@ -235,6 +257,7 @@ enum InverseOp {
     RestoreSkinBinding(Entity, Box<me_render::SkinnedMesh3D>),
     RestoreAnimatorMotion3D(Entity, String, String),
     RestorePhysicsSettings2D(PhysicsSettings2D),
+    RestorePhysics3D(Physics3DBefore),
     RestoreGrid2D(Entity, Grid2D),
     RestoreTilemapStyle(Entity, TilemapStyle),
     PatchTileCells(Entity, Vec<TileCellEdit>),
@@ -303,6 +326,7 @@ impl TransactionLog {
         let mut particle_presence = HashMap::new();
         let mut preview = batch.ops.iter().any(is_tile_patch).then(|| PatchPreview::forward(world, &batch.ops, false));
         let mut lighting = LightingDryRun::default();
+        let mut physics_3d = Physics3DDryRun::default();
         let mut camera_follow = batch.ops.iter().any(camera_follow_transaction::is_camera_op).then(CameraFollowDryRun::default);
         for op in &batch.ops {
             if let Some(camera_follow) = &mut camera_follow && let Err(err) = camera_follow.step(world, op) { errors.push(err.to_string()); }
@@ -334,7 +358,7 @@ impl TransactionLog {
                     });
                     if let Err(err) = validate { errors.push(err.to_string()); }
                 }
-                SceneOp::Spawn { .. } | SceneOp::SpawnParticle2D { .. } | SceneOp::SpawnCameraFollow2D { .. } => spawns += 1,
+                SceneOp::Spawn { .. } | SceneOp::SpawnParticle2D { .. } | SceneOp::SpawnCameraFollow2D { .. } | SceneOp::SpawnPhysics3D { .. } => spawns += 1,
                 SceneOp::AddCameraFollow2D { .. } | SceneOp::UpdateCameraFollow2D { .. } | SceneOp::RemoveCameraFollow2D { .. }
                 | SceneOp::SwitchCameraFollow2DToOrthographic { .. } | SceneOp::RemoveCamera3D { .. } => mutations += 1,
                 SceneOp::SpawnGltfModel { parent, .. } => {
@@ -385,6 +409,7 @@ impl TransactionLog {
                 SceneOp::Despawn { entity_bits } => {
                     despawns += 1;
                     lighting.despawn(Entity::from_bits(*entity_bits));
+                    physics_3d.despawn(Entity::from_bits(*entity_bits));
                     if world.get_entity(Entity::from_bits(*entity_bits)).is_err() {
                         errors.push(format!("unknown entity {entity_bits}"));
                     }
@@ -426,6 +451,11 @@ impl TransactionLog {
                         tilemap_transaction::validate_transform_edit(world, entity, local)
                     });
                     if let Err(err) = validate { errors.push(err.to_string()); }
+                }
+                SceneOp::SetPhysicsSettings3D(_) | SceneOp::SetRigidBody3D { .. } | SceneOp::SetCollider3D { .. }
+                | SceneOp::SetSceneLayer { .. } | SceneOp::SetCollisionMasks3D { .. } => {
+                    mutations += 1;
+                    if let Err(err) = physics_3d.check(world, op) { errors.push(err.to_string()); }
                 }
                 SceneOp::SetPhysicsSettings2D(settings) => {
                     mutations += 1;
@@ -669,6 +699,9 @@ fn apply_single_op(
         | SceneOp::SetSpriteLightMode { .. } => LightingOp::from_scene_op(op).apply(world),
         SceneOp::SetSpriteSkin2D { entity_bits, value } => sprite_skin_2d_transaction::apply(world, *entity_bits, value.as_ref()),
         SceneOp::SetPhysicsSettings2D(settings) => canvas_transaction::apply_physics_settings_2d(world, *settings),
+        SceneOp::SpawnPhysics3D { preset, local, sibling_index } => Ok(physics_3d_transaction::spawn(world, *preset, *local, *sibling_index, spawned)),
+        SceneOp::SetPhysicsSettings3D(_) | SceneOp::SetRigidBody3D { .. } | SceneOp::SetCollider3D { .. }
+        | SceneOp::SetSceneLayer { .. } | SceneOp::SetCollisionMasks3D { .. } => physics_3d_transaction::apply(world, op),
         SceneOp::SetScripts { entity_bits, before, after } => script_transaction::apply(world, *entity_bits, before, after),
         SceneOp::SpawnGltfModel { name, mesh, skin, parent, triangle_count } => {
             if let Some(parent) = parent && world.get_entity(*parent).is_err() { return Err(TxError::UnknownEntity(parent.to_bits())); }
@@ -889,6 +922,7 @@ fn apply_inverse_op(world: &mut World, inv: InverseOp, rollback: bool) -> Option
         }
         InverseOp::RestoreSpriteSkin2D(entity, value) => sprite_skin_2d_transaction::restore(world, entity, value.as_ref()),
         InverseOp::RestorePhysicsSettings2D(settings) => set_physics_settings_2d(world, settings),
+        InverseOp::RestorePhysics3D(before) => before.restore(world),
         InverseOp::RestoreControlBinding(entity, slot, binding) => slot.set(world, entity, binding),
         InverseOp::RestoreScripts(entity, scripts) => script_transaction::restore(world, entity, scripts, rollback),
         InverseOp::RestoreSkinBinding(entity, binding) => {
