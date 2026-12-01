@@ -1,0 +1,14 @@
+(
+    schema_version: 2,
+    guid: ((77, 58, 131, 34, 246, 155, 65, 143, 130, 89, 215, 9, 1, 100, 249, 252)),
+    importer: Font,
+    texture: (
+        srgb: true,
+        normal_map: false,
+        generate_mips: true,
+        max_size: 4096,
+    ),
+    font: (
+        face_index: 1,
+    ),
+)

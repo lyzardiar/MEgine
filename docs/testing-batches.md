@@ -4505,3 +4505,11 @@ CIFU-01 归因：`git diff --numstat af8b921 76af5b2 -- <五个高水位文件>`
 | `cargo test --locked --offline -q -p me-player --bin me-player canvas_events::tests -- --test-threads=1` | 首轮退出 101，命中缺少字体类型的旧共享缓存。刷新工作树源码时间戳后原命令 6 通过，退出 0。 |
 | `cargo test --locked --offline -q -p me-cli --test font_pack -- --nocapture` | 2 通过，退出 0。Windows／WebGPU 的四类引用闭包、载荷指纹及拒绝时输出守恒通过。 |
 | `python -B scripts/check-arch.py`、`npm run check:asset-meta` 和暂存差异检查 | 均退出 0。架构检查有 17 条既有软告警。 |
+
+## Canvas 字体几何夹具与 FA-07 宽体（`subtask_3d281ac9`）
+
+- 在 `crates/me-asset/src/font_fixture_builder.rs` 增加显式调用的 Rust 生成入口，`font_fixture_builder/geometry.rs` 写入确定性 SFNT／TTC 和整数轮廓。基线四个字体、固定侧车及 CC0-1.0／MIT 双许可位于 `assets/canvas-font-assets/assets/Fonts/`。
+- 设置 `ME_CANVAS_FONT_FIXTURE_OUTPUT` 为新的空目录，再运行 `cargo test --locked -q -p me-asset font_fixture_builder::generate_canvas_font_fixtures -- --exact --ignored --nocapture`。默认 `baseline` 生成四套字体。设置 `ME_CANVAS_FONT_FIXTURE_VARIANT=wide` 仅生成同名 `MeTestLatin.ttf`；热重导入仅替换隔离项目的字体文件并保留项目副本侧车。
+- 单包验证逐文件对账独立输出的 SHA-256，解析两个 TTC 字面、固定 GUID／默认字面、嵌入标志、完整字符覆盖、轮廓绕向与推进。FA 场景装配、热重导入的双端同帧发布和打包归入 Canvas 字体集成批次。
+
+- 本次 `cargo check --locked -p me-asset --message-format=short`、`font_fixture_builder::font_import_summary_and_ordered_failures` 定向测试、四次生成和 `npm run check:asset-meta` 均退出 `0`。基线两次的九个文件及宽体两次的单个文件逐项同 SHA-256。最大字体 TTC 为 11,712 B，默认字面 1。FA-07 隔离替换保留原侧车，FA-01 宽度 100→130 px，FA-03 宽体断行推进为 85／60／30 px。[命令和指纹回执](../tmp/docs-artifacts/testing-batches/canvas-font-assets/subtask_3d281ac9/commands.json)

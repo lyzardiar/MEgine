@@ -1,4 +1,8 @@
-//! Original small SFNT fixtures for font import and identity tests.
+//! Original SFNT fixtures for font import tests and the Canvas font acceptance project.
+
+mod geometry;
+
+use geometry::{Face, Tables, geometry_tables, pack_collection, pack_sfnt};
 
 use crate::{AssetMeta, FontAssetIndex, FontAssetIssue, FontImportSettings, FontOutlineKind, FontStyle, FontSummary, ImporterKind, import_font};
 use me_base::{AssetGuid, FontAssetRef};
@@ -8,6 +12,10 @@ fn u16_at(bytes: &mut [u8], offset: usize, value: u16) { bytes[offset..offset + 
 fn u32_at(bytes: &mut [u8], offset: usize, value: u32) { bytes[offset..offset + 4].copy_from_slice(&value.to_be_bytes()); }
 
 fn font(family: &str, fs_type: u16, bitmap_only: bool) -> Vec<u8> {
+    pack_sfnt(font_tables(family, fs_type, bitmap_only), 0)
+}
+
+fn font_tables(family: &str, fs_type: u16, bitmap_only: bool) -> Tables {
     let mut head = vec![0; 54];
     u32_at(&mut head, 0, 0x0001_0000);
     u32_at(&mut head, 12, 0x5f0f_3cf5);
@@ -53,39 +61,97 @@ fn font(family: &str, fs_type: u16, bitmap_only: bool) -> Vec<u8> {
         tables.push((*b"loca", vec![0, 0, 0, 0, 0, 15]));
         tables.push((*b"glyf", glyf));
     }
-    tables.sort_unstable_by_key(|(tag, _)| *tag);
-    let mut out = vec![0; 12 + tables.len() * 16];
-    u32_at(&mut out, 0, 0x0001_0000);
-    u16_at(&mut out, 4, tables.len() as u16);
-    for (index, (tag, bytes)) in tables.into_iter().enumerate() {
-        let row = 12 + index * 16;
-        let offset = out.len() as u32;
-        out[row..row + 4].copy_from_slice(&tag);
-        u32_at(&mut out, row + 8, offset);
-        u32_at(&mut out, row + 12, bytes.len() as u32);
-        out.extend(bytes);
-        out.resize(out.len().next_multiple_of(4), 0);
-    }
-    out
+    tables
 }
 
 fn collection() -> Vec<u8> {
-    let mut out = vec![0; 20];
-    out[..4].copy_from_slice(b"ttcf");
-    u32_at(&mut out, 4, 0x0001_0000);
-    u32_at(&mut out, 8, 2);
-    for (index, (family, fs_type)) in [("First Face", 0), ("Second Face", 2)].into_iter().enumerate() {
-        let offset = out.len() as u32;
-        u32_at(&mut out, 12 + index * 4, offset);
-        let mut face = font(family, fs_type, false);
-        let count = u16::from_be_bytes(face[4..6].try_into().unwrap()) as usize;
-        for row in (12..12 + count * 16).step_by(16) {
-            let start = u32::from_be_bytes(face[row + 8..row + 12].try_into().unwrap());
-            u32_at(&mut face, row + 8, offset + start);
-        }
-        out.extend(face);
+    pack_collection([font_tables("First Face", 0, false), font_tables("Second Face", 2, false)])
+}
+
+const LICENSE: &str = r#"MEngine Canvas font fixtures
+SPDX-License-Identifier: CC0-1.0 OR MIT
+
+The MeTest fonts and the FA-07 variant are original synthetic geometry
+generated from integer rectangles. They contain no outlines from other fonts.
+Use them under either CC0 1.0 Universal or the MIT License at your option.
+
+CC0 1.0 Universal
+https://creativecommons.org/publicdomain/zero/1.0/legalcode
+
+MIT License
+
+Copyright (c) 2026 MEngine contributors
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.
+"#;
+
+/// Set ME_CANVAS_FONT_FIXTURE_OUTPUT to an empty directory for an independent run.
+/// ME_CANVAS_FONT_FIXTURE_VARIANT=wide emits only the same-name FA-07 replacement.
+#[test]
+#[ignore = "writes font fixture files to an explicitly configured directory"]
+fn generate_canvas_font_fixtures() -> Result<(), Box<dyn std::error::Error>> {
+    use std::{env, io::Write, path::PathBuf};
+    let output = PathBuf::from(env::var_os("ME_CANVAS_FONT_FIXTURE_OUTPUT").ok_or("set ME_CANVAS_FONT_FIXTURE_OUTPUT")?);
+    let variant = env::var("ME_CANVAS_FONT_FIXTURE_VARIANT").unwrap_or_else(|_| "baseline".to_owned());
+    if !matches!(variant.as_str(), "baseline" | "wide") { return Err("expected font fixture variant baseline or wide".into()); }
+    fs::create_dir_all(&output)?;
+    if fs::read_dir(&output)?.next().transpose()?.is_some() { return Err("font fixture output directory must be empty".into()); }
+    let write = |path: &Path, bytes: &[u8]| fs::File::create_new(output.join(path))?.write_all(bytes);
+    let ttf = |face| pack_sfnt(geometry_tables(face), 0);
+    let fonts = [
+        ("MeTestLatin.ttf", "4cf7b9cc-372c-478e-8065-63210577aab0", 0, Face::Latin),
+        ("MeTestCjk.ttf", "87472ece-858e-4ebb-a9c5-0906c2fd58f0", 0, Face::Cjk),
+        ("MeTestCollection.ttc", "4d3a8322-f69b-418f-8259-d7090164f9fc", 1, Face::CollectionNarrow),
+        ("MeTestExtra.ttf", "65433d87-7004-45b2-bdcc-615adbd38881", 0, Face::Extra),
+    ];
+    if variant == "wide" {
+        let path = Path::new("MeTestLatin.ttf");
+        let bytes = ttf(Face::LatinWide);
+        check_fixture_font(path, &bytes, 0)?;
+        write(path, &bytes)?;
+        return Ok(());
     }
-    out
+    for (name, guid, face_index, face) in fonts {
+        let path = Path::new(name);
+        let bytes = if face_index == 1 {
+            pack_collection([geometry_tables(face), geometry_tables(Face::CollectionWide)])
+        } else { ttf(face) };
+        for index in 0..=face_index { check_fixture_font(path, &bytes, index)?; }
+        let mut meta = AssetMeta::for_path(&format!("assets/Fonts/{name}"), ImporterKind::Font);
+        meta.guid = guid.parse()?;
+        meta.font = FontImportSettings { face_index };
+        let text = ron::ser::to_string_pretty(&meta, ron::ser::PrettyConfig::default().new_line("\n"))?;
+        write(path, &bytes)?;
+        write(&AssetMeta::sidecar_path(path), format!("{text}\n").as_bytes())?;
+    }
+    write(Path::new("FONTS-LICENSE.txt"), LICENSE.as_bytes())?;
+    Ok(())
+}
+
+fn check_fixture_font(path: &Path, bytes: &[u8], face_index: u32) -> Result<(), Box<dyn std::error::Error>> {
+    if bytes.len() >= 16_000 { return Err(format!("fixture exceeds size limit: {}", path.display()).into()); }
+    let font = FontSummary::from_bytes(path, bytes, FontImportSettings { face_index })?;
+    if (font.fs_type, font.units_per_em, font.ascender, font.descender, font.line_gap, font.weight) != (0, 1000, 800, -200, 0, 400) {
+        return Err(format!("unexpected embedding flag or font metrics: {} face {face_index}", path.display()).into());
+    }
+    println!("{} face {face_index}: {} B, {} glyphs, {}", path.display(), bytes.len(), font.glyph_count, font.family_name);
+    Ok(())
 }
 
 fn reference(path: &str, guid: Option<AssetGuid>) -> FontAssetRef { FontAssetRef { guid, path: path.into() } }
