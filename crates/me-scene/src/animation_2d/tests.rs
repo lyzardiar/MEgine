@@ -139,6 +139,7 @@ fn animator_f30_releases_missing_channels_and_ignores_unreachable_motion() {
     controller.states[2].motion_2d = Some(ClipRef { guid: AssetGuid::from_hash(b"unreachable"), path: String::new() });
     controller.transitions = vec![AnimatorTransition {
         from_state: "Idle".into(), to_state: controller.states[1].name.clone(), duration: 9.0,
+        blend_2d: Default::default(),
         has_exit_time: true, exit_time: 0.5, condition: None,
     }];
     let guid = project.asset("Machine.controller.ron", &ron::to_string(&controller).unwrap(), ImporterKind::AnimatorController);

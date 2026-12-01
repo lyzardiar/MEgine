@@ -348,6 +348,7 @@ fn controller() -> AnimatorController {
     controller.states[1].speed = 1.0;
     controller.transitions = vec![AnimatorTransition {
         from_state: "Idle".into(), to_state: "Alert".into(), duration: 9.0,
+        blend_2d: TransitionBlend2D::default(),
         has_exit_time: true, exit_time: 0.5, condition: None,
     }];
     controller
@@ -373,12 +374,12 @@ fn animator_hard_cuts_at_f30_and_samples_only_the_new_pose() {
     assert_eq!(clock.sample(&graph, resolve).unwrap().tick, Some(0.0));
     for frame_index in 1..30 {
         let sample = clock.step(&mut graph, 1.0, resolve).unwrap();
-        assert_eq!(sample, AnimatorFrame2D { tick: Some(f64::from(frame_index)), switched: false });
+        assert_eq!(sample, AnimatorFrame2D { tick: Some(f64::from(frame_index)), ..Default::default() });
     }
     assert_eq!(graph.current_state, "Idle");
 
     let sample = clock.step(&mut graph, 1.0, resolve).unwrap();
-    assert_eq!(sample, AnimatorFrame2D { tick: Some(0.0), switched: true });
+    assert_eq!(sample, AnimatorFrame2D { tick: Some(0.0), switched: true, started_transition: Some(0), completed_transition: Some(0), ..Default::default() });
     assert_eq!(graph.current_state, "Alert");
     assert_eq!(graph.active_transition, None);
     assert_eq!(graph.state_time, 0.0);
@@ -410,9 +411,9 @@ fn animator_cross_tail_respects_order_and_keeps_triggers_when_frozen() {
     }
     assert_eq!(graph.current_state, "Idle");
     graph.fire_trigger("Jump");
-    assert_eq!(clock.step(&mut graph, 0.0, resolve).unwrap(), AnimatorFrame2D { tick: Some(56.0), switched: false });
+    assert_eq!(clock.step(&mut graph, 0.0, resolve).unwrap(), AnimatorFrame2D { tick: Some(56.0), ..Default::default() });
     assert_eq!(graph.parameters[2].value, AnimatorParamValue::Trigger(true));
-    assert_eq!(clock.step(&mut graph, 3.5, resolve).unwrap(), AnimatorFrame2D { tick: Some(0.0), switched: true });
+    assert_eq!(clock.step(&mut graph, 3.5, resolve).unwrap(), AnimatorFrame2D { tick: Some(0.0), switched: true, started_transition: Some(0), completed_transition: Some(0), ..Default::default() });
     assert_eq!(graph.current_state, "Alert");
     assert_eq!(graph.parameters[2].value, AnimatorParamValue::Trigger(false));
 }
@@ -481,12 +482,19 @@ fn legacy_ron_controller_retains_motion_and_trigger_crossfade() {
     assert!(graph.states.iter().all(|state| state.motion_2d.is_none()));
     let serialized = ron::to_string(&graph).unwrap();
     assert!(!serialized.contains("motion_2d"));
+    assert!(!serialized.contains("blend_2d"));
     let mut graph: AnimatorController = ron::from_str(&serialized).unwrap();
     assert_eq!(graph.states[0].motion, "idle.anim");
+    assert_eq!(graph.transitions[0].duration, 0.5);
+    graph.transitions[0].blend_2d.duration_sec = 10.0;
     graph.fire_trigger("Jump");
     assert_eq!(graph.advance(0.01, None), Some(("Jump".into(), 0.5)));
     assert_eq!(graph.active_transition, Some((0, 0.0)));
     assert_eq!(graph.parameters[0].value, AnimatorParamValue::Trigger(false));
+    assert_eq!(graph.advance(0.25, None), None);
+    assert_eq!(graph.active_transition, Some((0, 0.5)));
+    assert_eq!(graph.advance(0.25, None), None);
+    assert_eq!(graph.active_transition, None);
 
     graph.states[1].motion_2d = Some(clip_ref(2));
     let graph: AnimatorController = ron::from_str(&ron::to_string(&graph).unwrap()).unwrap();
