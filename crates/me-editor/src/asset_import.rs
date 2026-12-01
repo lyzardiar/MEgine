@@ -6,13 +6,13 @@ use crate::asset_cache::{
     set_gpu_sample_reuse, GpuSampleReuse,
 };
 use me_app::App;
-use me_asset::{cook_gltf_mesh, CookCache, CookKey, CookedMesh};
+use me_asset::{CookedMesh, ModelSource};
 use me_base::{Quat, Vec3};
 use me_ecs::{Entity, LocalTransform, WorldTransform};
 use me_render::{
     Camera3D, DirectionalLight, MeshRenderer, PointLight, SceneRenderer, ShadowCastingMode,
 };
-use me_scene::{SceneName, SceneTag};
+use me_scene::SceneName;
 use serde::Deserialize;
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
@@ -263,43 +263,30 @@ pub fn populate_default_scene(app: &mut App) {
 }
 
 pub fn import_single_glb(
-    project_root: &Path,
+    state: &mut crate::state::EditorState,
     path: &Path,
     app: &mut App,
     renderer: &mut SceneRenderer,
+    parent: Option<Entity>,
 ) -> Result<(Entity, String, usize), String> {
-    let cache = CookCache::new(project_root.join("Library/Cache"), 4 * 1024 * 1024 * 1024)
-        .map_err(|e| e.to_string())?;
-    let raw = std::fs::read(path).map_err(|e| e.to_string())?;
-    let key = CookKey::compute(&raw, &[], b"gltf_mesh_v4");
-    let mesh = cook_gltf_mesh(&cache, key, path).map_err(|e| e.to_string())?;
-    let name = path
-        .file_stem()
-        .and_then(|s| s.to_str())
-        .unwrap_or("ImportedMesh")
-        .to_string();
-    let rel = path.strip_prefix(project_root).unwrap_or(path).to_string_lossy().replace('\\', "/");
-    let mesh_id = renderer
-        .upload_named_mesh(name.clone(), Some(rel), &mesh)
-        .ok_or_else(|| "MegaBuffer full".to_string())?;
-    let tris = mesh.indices.len() / 3;
-    let e = app
-        .world
-        .spawn((
-            SceneName(name.clone()),
-            SceneTag("ImportedGLB".into()),
-            MeshRenderer {
-                mesh_id,
-                base_color: [0.85, 0.82, 0.78, 1.0],
-                metallic: 0.1,
-                roughness: 0.55,
-                ..Default::default()
-            },
-            LocalTransform::IDENTITY,
-            WorldTransform::IDENTITY,
-        ))
-        .id();
-    app.tick(0.0);
+    use me_scene::{SceneOp, TransactionBatch, skinning_3d};
+    state.sync_skinning_3d(app, Some(renderer));
+    let source = ModelSource::from_file(&state.project_root, &state.absolute_scene_path(path))?;
+    let model = skinning_3d::load_gltf_import(&mut app.world, &state.project_root, &source, 0)?;
+    let name = path.file_stem().and_then(|name| name.to_str()).unwrap_or("ImportedMesh").to_owned();
+    let tris = model.mesh.indices.len() / 3;
+    let skin = skinning_3d::imported_skin_binding(&source, 0, &model).map(Box::new);
+    let mesh_id = if skin.is_some() {
+        skinning_3d::stage_gltf_import(&mut app.world, &state.project_root, &source, 0, model);
+        skinning_3d::UNRESOLVED_MESH
+    } else {
+        renderer.upload_named_mesh(name.clone(), Some(source.relative), &model.mesh).ok_or("MegaBuffer full")?
+    };
+    let mesh = MeshRenderer { mesh_id, base_color: [0.85, 0.82, 0.78, 1.0], metallic: 0.1, roughness: 0.55, ..Default::default() };
+    let ops = vec![SceneOp::SpawnGltfModel { name: name.clone(), mesh, skin, parent, triangle_count: tris }];
+    let e = state.commit_tx(app, TransactionBatch { label: format!("Import {name}"), ops })
+        .and_then(|spawned| spawned.first().copied()).ok_or("model import transaction failed")?;
+    if state.sync_skinning_3d(app, Some(renderer)) { app.tick_edit_only(); }
     Ok((e, name, tris))
 }
 

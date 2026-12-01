@@ -169,6 +169,7 @@ impl EditorState {
     }
 
     pub(crate) fn sync_after_scene_edit(&mut self, app: &mut App) {
+        self.sync_skinning_3d(app, None);
         app.tick_edit_only();
         if !self.is_playing { crate::physics_2d::refresh_auto_anchors(&mut app.world); }
         self.refresh_canvas_reference(app);

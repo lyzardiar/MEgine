@@ -1933,6 +1933,7 @@ name = "me-player"
 version = "2.0.0-alpha.0"
 dependencies = [
  "image",
+ "me-anim",
  "me-app",
  "me-asset",
  "me-base",
@@ -1962,7 +1963,6 @@ dependencies = [
  "me-app",
  "me-asset",
  "me-base",
- "me-ecs",
  "me-jobs",
  "me-render",
  "me-scene",

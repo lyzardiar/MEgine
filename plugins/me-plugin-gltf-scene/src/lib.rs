@@ -6,20 +6,15 @@
 
 use me_agent::{AgentError, AgentHost, PermissionLevel, ToolProvider, ToolSpec};
 use me_app::{App, Plugin};
-use me_asset::{cook_gltf_mesh, CookCache, CookKey, CookedMesh};
+use me_asset::{ModelSource, gltf_skin::{CookedGltfModel, cached_cook_gltf_model}};
 use me_base::Vec3;
-use me_ecs::{bevy_ecs, Component, LocalTransform, WorldTransform};
 use me_render::{MeshRenderer, SceneRenderer};
-use me_scene::SceneName;
+use me_scene::{SceneOp, TransactionBatch, TransactionLog, skinning_3d};
 use serde_json::{json, Value};
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 
-#[derive(Component, Clone, Debug)]
-pub struct ImportedGltfMesh {
-    pub source_file: String,
-    pub triangle_count: usize,
-}
+pub use me_scene::skinning_3d::ImportedGltfMesh;
 
 #[derive(Clone, Debug, Default)]
 pub struct GltfImportReport {
@@ -51,35 +46,38 @@ pub fn import_gltf_directory(
     cache_dir: &Path,
 ) -> Result<GltfImportReport, String> {
     me_jobs::init_task_pools(me_jobs::TaskPoolConfig::default());
+    let dir = dir.canonicalize().map_err(|error| error.to_string())?;
+    let project = skinning_3d::skinning_project(&app.world).map(Path::to_owned).unwrap_or_else(|| {
+        dir.ancestors().find(|path| path.join("assets").is_dir() || path.join("scenes").is_dir()).unwrap_or(&dir).to_owned()
+    });
     let mut glb_files: Vec<PathBuf> = Vec::new();
-    collect_gltf_files(dir, &mut glb_files);
+    collect_gltf_files(&dir, &mut glb_files);
     glb_files.sort();
     if glb_files.is_empty() {
         return Err(format!("no .glb/.gltf files found under {}", dir.display()));
     }
 
-    let cache = Arc::new(
-        CookCache::new(cache_dir, 4 * 1024 * 1024 * 1024).map_err(|e| e.to_string())?,
-    );
-    let cooked: Arc<Mutex<Vec<(String, CookedMesh)>>> = Arc::new(Mutex::new(Vec::new()));
+    let cache = Arc::new(skinning_3d::gltf_cook_cache(cache_dir)?);
+    let cooked = Arc::new(Mutex::new(Vec::<(String, ModelSource, Arc<CookedGltfModel>, bool)>::new()));
     let pool = me_jobs::compute_pool();
     pool.scope(|s| {
         for path in &glb_files {
             let cache = Arc::clone(&cache);
             let cooked = Arc::clone(&cooked);
             let path = path.clone();
+            let project = &project;
+            let directory = &dir;
             s.spawn(async move {
-                let Ok(raw) = std::fs::read(&path) else {
-                    return;
-                };
-                let key = CookKey::compute(&raw, &[], b"gltf_mesh_v2");
-                if let Ok(mesh) = cook_gltf_mesh(&cache, key, &path) {
+                let source = ModelSource::from_file(project, &path).map(|source| (source, true))
+                    .or_else(|_| ModelSource::from_file(directory, &path).map(|source| (source, false)));
+                let Ok((source, in_project)) = source else { return; };
+                if let Ok(model) = cached_cook_gltf_model(&cache, &path, 0) {
                     let name = path
                         .file_stem()
                         .and_then(|s| s.to_str())
                         .unwrap_or("mesh")
                         .to_string();
-                    cooked.lock().unwrap().push((name, mesh));
+                    cooked.lock().unwrap().push((name, source, Arc::new(model), in_project));
                 }
             });
         }
@@ -89,14 +87,17 @@ pub fn import_gltf_directory(
         .map_err(|_| "cook thread lock still held".to_string())?
         .into_inner()
         .unwrap();
-    list.sort_by(|a, b| a.0.cmp(&b.0));
+    list.sort_by(|a, b| a.0.cmp(&b.0).then_with(|| a.1.relative.cmp(&b.1.relative)));
+    skinning_3d::sync_skinning_3d(&mut app.world, &project, renderer.as_deref_mut());
 
     let mut min = [f32::INFINITY; 3];
     let mut max = [f32::NEG_INFINITY; 3];
     let mut total_vertices = 0usize;
     let mut total_triangles = 0usize;
+    let mut ops = Vec::with_capacity(list.len());
 
-    for (idx, (name, mesh)) in list.iter().enumerate() {
+    for (idx, (name, source, model, in_project)) in list.iter().enumerate() {
+        let mesh = &model.mesh;
         let tris = mesh.indices.len() / 3;
         total_vertices += mesh.vertices.len();
         total_triangles += tris;
@@ -105,30 +106,28 @@ pub fn import_gltf_directory(
             max[axis] = max[axis].max(mesh.aabb_max[axis]);
         }
 
-        let mesh_id = if let Some(r) = renderer.as_deref_mut() {
-            r.upload_mesh(mesh).unwrap_or(0)
+        let skin = in_project.then(|| skinning_3d::imported_skin_binding(source, 0, model)).flatten();
+        let mesh_id = if skin.is_some() {
+            skinning_3d::stage_gltf_import(&mut app.world, &project, source, 0, Arc::clone(model));
+            skinning_3d::UNRESOLVED_MESH
+        } else if let Some(r) = renderer.as_deref_mut() {
+            r.upload_named_mesh(name, Some(source.relative.clone()), mesh).unwrap_or(0)
         } else {
             0
         };
         // Subtle warm stone/marble albedo variation so untextured geometry reads clearly under PBR.
         let tint = 0.72 + ((idx % 7) as f32) * 0.035;
-        app.world.spawn((
-            SceneName(name.clone()),
-            ImportedGltfMesh {
-                source_file: name.clone(),
-                triangle_count: tris,
-            },
-            MeshRenderer {
-                mesh_id,
-                base_color: [tint, tint * 0.96, tint * 0.90, 1.0],
-                metallic: 0.08,
-                roughness: 0.62,
-                ..Default::default()
-            },
-            LocalTransform::IDENTITY,
-            WorldTransform::IDENTITY,
-        ));
+        let mesh = MeshRenderer { mesh_id, base_color: [tint, tint * 0.96, tint * 0.90, 1.0], metallic: 0.08, roughness: 0.62, ..Default::default() };
+        ops.push(SceneOp::SpawnGltfModel { name: name.clone(), mesh, skin: skin.map(Box::new), parent: None, triangle_count: tris });
     }
+    if !ops.is_empty() {
+        let mut transactions = app.world.remove_resource::<TransactionLog>().unwrap_or_default();
+        let result = transactions.apply(&mut app.world, TransactionBatch { label: "Import glTF Directory".into(), ops });
+        app.world.insert_resource(transactions);
+        result.map_err(|error| error.to_string())?;
+    }
+    skinning_3d::sync_skinning_3d(&mut app.world, &project, renderer);
+    app.tick_edit_only();
 
     if !min[0].is_finite() {
         min = [0.0; 3];

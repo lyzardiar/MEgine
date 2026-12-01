@@ -93,6 +93,7 @@ impl EditorState {
         self.particle_preview.suspend();
         app.world.resource_mut::<Time>().reset();
         self.tools.play_backup = Some(crate::tool_state::PlayModeRuntimeBackup::capture(app, self.selected));
+        me_scene::skinning_3d::restart_skinning_3d(&mut app.world, &self.project_root);
         let script_entry = match me_project::Project::open(&self.project_root) {
             Ok(project) => Some(project.manifest.script_entry),
             Err(error) if error.code == "ManifestMissing" => me_project::conventional_script_entry(&self.project_root),
@@ -196,6 +197,7 @@ impl EditorState {
             .play_backup
             .take()
             .and_then(|b| b.restore(app, &id_map));
+        self.sync_skinning_3d(app, None);
         self.is_playing = false;
         self.script_debug.play_changed(false);
         self.is_paused = false;
@@ -560,6 +562,18 @@ impl EditorState {
     pub fn duplicate_selected(&mut self, app: &mut App) {
         let Some(e) = self.selected else { return };
         let Some(tr) = app.world.get::<LocalTransform>(e).copied() else { return };
+        if app.world.query::<&me_render::SkinnedMesh3D>().iter(&app.world).next().is_some()
+            && let Some(mut subtree) = me_scene::capture_scene_subtree(&mut app.world, e).filter(me_scene::SceneSubtree::has_skinning_3d)
+        {
+            let name = app.world.get::<SceneName>(e).map(|name| format!("{}_Copy", name.0)).unwrap_or_else(|| "Entity_Copy".into());
+            subtree.rename_root(name);
+            let parent = app.world.get::<me_ecs::ParentEntity>(e).map(|parent| parent.0);
+            let ops = vec![SceneOp::PasteSubtree { subtree: Box::new(subtree), parent, root_offset: [1.2, 0.0, 0.0] }];
+            if let Some(entity) = self.commit_tx(app, TransactionBatch { label: "Duplicate Skinned Mesh 3D".into(), ops }).and_then(|entities| entities.first().copied()) {
+                self.select_entity(Some(entity), app);
+            }
+            return;
+        }
         if crate::timeline_2d_actions::duplicate_animated(self, app, e) { return; }
         let name = app.world.get::<SceneName>(e).map(|n| format!("{}_Copy", n.0)).unwrap_or_else(|| "Entity_Copy".into());
         let mesh = app.world.get::<MeshRenderer>(e).map(|m| (m.mesh_id, m.base_color, m.metallic, m.roughness, m.shading_model));
@@ -673,6 +687,7 @@ impl EditorState {
         self.warn_scene_replacement(app);
         reset_physics_2d(&mut app.world, PhysicsSettings2D::default());
         self.reset_scene_editor_state(app);
+        me_scene::skinning_3d::clear_skinning_document(&mut app.world);
         self.active_scene_name = loaded.title.clone();
         self.active_scene_path = None;
         self.scene_dirty = false;
@@ -773,7 +788,9 @@ impl EditorState {
         renderer: Option<&mut SceneRenderer>,
     ) -> Result<(), String> {
         if crate::scene_document::is_scene_document(scene_path) {
-            return self.open_scene_document(scene_path, app);
+            self.open_scene_document(scene_path, app)?;
+            if self.sync_skinning_3d(app, renderer) { app.tick_edit_only(); }
+            return Ok(());
         }
         let r = renderer.ok_or_else(|| "legacy scene requires a renderer".to_owned())?;
         if self.is_playing {

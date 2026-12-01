@@ -28,7 +28,7 @@ use me_render::{
     Camera3D, DirectionalLight, FrameTarget, MeshRenderer, PointLight, RenderPlugin,
 };
 use me_project::{Project, ProjectError, Role, StartupReporter};
-use me_scene::{load_scene_bin, load_scene_ron, restore_scene_snapshot};
+use me_scene::{load_scene_bin, load_scene_ron};
 use me_scene::animation_2d::AnimationPlugin2D;
 use me_script::ScriptPlugin;
 use me_ui_bridge::{CanvasRuntime, GameUiBridgePlugin};
@@ -45,7 +45,7 @@ use winit::window::{Window, WindowId};
 
 fn build_app(project: &Path, scene_path: Option<&Path>, script_entry: Option<String>) -> Result<App, String> {
     let mut app = App::new();
-    app.add_plugin(CorePlugin).add_plugin(RenderPlugin).add_plugin(PhysicsPlugin).add_plugin(me_scene::tilemap_physics::TilemapPhysicsPlugin).add_plugin(ScriptPlugin).add_plugin(GameUiBridgePlugin).add_plugin(AnimationPlugin2D).add_plugin(me_vfx::ParticlePlugin2D);
+    app.add_plugin(CorePlugin).add_plugin(RenderPlugin).add_plugin(PhysicsPlugin).add_plugin(me_scene::tilemap_physics::TilemapPhysicsPlugin).add_plugin(ScriptPlugin).add_plugin(GameUiBridgePlugin).add_plugin(AnimationPlugin2D).add_plugin(me_vfx::ParticlePlugin2D).add_plugin(me_anim::AnimPlugin);
     if let Some(path) = scene_path.filter(|path| !legacy_scene::is_legacy(path)) {
         let path = project.join(path);
         let name = path.file_name().and_then(|name| name.to_str()).unwrap_or("");
@@ -55,7 +55,8 @@ fn build_app(project: &Path, scene_path: Option<&Path>, script_entry: Option<Str
             _ => return Err(format!("expected a .mscene, .mscene.ron or .mscene.bin scene: {}", path.display())),
         };
         let scene = load(&path).map_err(|err| format!("load scene {}: {err}", path.display()))?;
-        restore_scene_snapshot(&mut app.world, &scene);
+        me_scene::format::try_restore_scene_snapshot(&mut app.world, &scene).map_err(|error| error.to_string())?;
+        me_scene::skinning_3d::preflight_skinning_3d(&mut app.world, project, None).map_err(|error| error.to_string())?;
         tilemap_capture::preflight(project, &path, &mut app.world)?;
     } else if scene_path.is_none() {
         spawn_demo(&mut app);
@@ -488,6 +489,20 @@ mod tests {
     use me_base::Vec2;
     use me_physics::{PhysicsWorld2D, QueryFilter2D};
     use me_scene::SceneName;
+
+    #[test]
+    fn skinning_3d_build_app_rejects_active_missing_model_before_scripts() {
+        let artifacts = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../tmp/docs-artifacts");
+        std::fs::create_dir_all(&artifacts).unwrap();
+        let stage = me_project::StagingDir::new(&artifacts).unwrap();
+        let mut world = me_ecs::World::new();
+        world.spawn((LocalTransform::IDENTITY, me_render::SkinnedMesh3D { model_path: "assets/Missing.glb".into(), ..Default::default() }));
+        let scene = me_scene::capture_scene_document(&mut world, "Missing");
+        let path = stage.path().join("Missing.mscene.bin");
+        me_scene::save_scene_bin(&path, &scene).unwrap();
+        let error = build_app(stage.path(), Some(&path), Some("unreachable.js".into())).err().unwrap();
+        assert!(error.contains("ModelMissing") && error.contains("Missing.glb"), "{error}");
+    }
 
     #[test]
     fn typescript_fixture_runs_four_uninstrumented_player_frames() {

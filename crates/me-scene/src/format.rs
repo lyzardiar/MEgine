@@ -31,6 +31,7 @@ use std::collections::HashMap;
 use std::path::Path;
 
 mod binary;
+pub use crate::skinning_3d::SerializedSkinnedMesh3D;
 mod canvas_bindings;
 mod legacy;
 mod joints_2d;
@@ -49,7 +50,7 @@ use upgrade::{scene_for_save, upgrade_scene};
 mod canvas_group_tests;
 #[cfg(test)]
 mod tilemap_tests;
-pub use binary::{load_scene_bin, save_scene_bin};
+pub use binary::{encode_scene_bin, load_scene_bin, save_scene_bin};
 #[cfg(test)]
 use binary::SCENE_BIN_MAGIC;
 #[cfg(test)]
@@ -88,7 +89,7 @@ pub type SerializedUiText = UiText;
 pub type SerializedUiButton = UiButton;
 pub type SerializedRectMask2D = RectMask2D;
 
-pub const SCENE_SCHEMA_VERSION: u32 = 19;
+pub const SCENE_SCHEMA_VERSION: u32 = 20;
 
 #[derive(Component, Clone, Debug, Default, Eq, PartialEq, Serialize, Deserialize)]
 pub struct SceneName(pub String);
@@ -267,6 +268,8 @@ pub struct EntityRecord {
     pub fixed_joint_2d: Option<SerializedFixedJoint2D>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub hinge_joint_2d: Option<SerializedHingeJoint2D>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub skinned_mesh_3d: Option<SerializedSkinnedMesh3D>,
     /// Authored ID for an in-memory snapshot keyed by ECS handles.
     #[doc(hidden)]
     #[serde(skip)]
@@ -383,6 +386,7 @@ fn snapshot_record(world: &World, row: <SceneRecordData as QueryData>::Item<'_, 
     let target_id = |entity| world.get::<LocalTransform>(entity).map(|_| id_of(world, entity));
     let control_binding = |binding: RuntimeCanvasEntityBinding| binding.serialize_with(target_id);
     let joints = JointComponents::capture(world, e);
+    let skinned_mesh_3d = world.get::<me_render::SkinnedMesh3D>(e).map(Into::into);
     let mut record = EntityRecord {
         stable_id: id_of(world, e),
         name: sname.map(|s| s.0.clone()).unwrap_or_else(|| format!("Entity_{}", e.index_u32())),
@@ -396,7 +400,7 @@ fn snapshot_record(world: &World, row: <SceneRecordData as QueryData>::Item<'_, 
         rotation: local.rotation,
         scale: local.scale,
         mesh: mesh.map(|m| SerializedMeshRenderer {
-            mesh_id: m.mesh_id,
+            mesh_id: if skinned_mesh_3d.is_some() { crate::skinning_3d::UNRESOLVED_MESH } else { m.mesh_id },
             enabled: m.enabled,
             base_color: m.base_color,
             metallic: m.metallic,
@@ -462,6 +466,7 @@ fn snapshot_record(world: &World, row: <SceneRecordData as QueryData>::Item<'_, 
         ui_canvas_group: world.get::<CanvasGroup>(e).copied().map(CanvasGroup::normalized),
         fixed_joint_2d: joints.fixed.map(|joint| SerializedFixedJoint2D::capture(joint, target_id)),
         hinge_joint_2d: joints.hinge.map(|joint| SerializedHingeJoint2D::capture(joint, target_id)),
+        skinned_mesh_3d,
         snapshot_record_id: None,
     };
     if let Some(scripts) = world.get::<ScriptComponents>(e) { record.capture_scripts(scripts, target_id); }

@@ -2,7 +2,6 @@
 //! Unity `Assets > Create` (8 templates), `F2` rename with `.meta` sidecar preservation,
 //! `Copy Path`, `Reimport`, `Find References In Scene`, `Save .mat`, and live project texture loading.
 
-use crate::asset_import;
 use crate::state::{AssetFavorite, AssetTypeFilter, DiskAssetEntry, EditorState, FocusPanel, FocusedInput};
 use me_agent::ContextAttachment;
 use me_anim::{AnimatorController, TimelinePlayer};
@@ -187,7 +186,7 @@ impl EditorState {
         let fav_match = |e: &DiskAssetEntry| match self.project_favorite {
             Some(AssetFavorite::AllModels) => matches!(e.ext.as_str(), "glb" | "gltf" | "fbx" | "obj"),
             Some(AssetFavorite::AllTextures) => matches!(e.ext.as_str(), "png" | "jpg" | "jpeg" | "hdr" | "ktx2" | "dds" | "webp"),
-            Some(AssetFavorite::AllScenes) => e.name.ends_with(".mscene.ron") || e.ext == "mscene",
+            Some(AssetFavorite::AllScenes) => crate::scene_document::is_scene_document(&e.path) || e.ext == "mscene",
             Some(AssetFavorite::AllMaterials) => e.name.ends_with(".mat.ron") || matches!(e.ext.as_str(), "mat" | "mmat"),
             Some(AssetFavorite::AllScripts) => script(e),
             None => true,
@@ -197,7 +196,7 @@ impl EditorState {
             AssetTypeFilter::Models => !e.is_dir && matches!(e.ext.as_str(), "glb" | "gltf" | "fbx" | "obj"),
             AssetTypeFilter::Textures => !e.is_dir && matches!(e.ext.as_str(), "png" | "jpg" | "jpeg" | "hdr" | "ktx2" | "dds" | "webp"),
             AssetTypeFilter::Sprites => !e.is_dir && crate::canvas_ops::image_asset(&e.path),
-            AssetTypeFilter::Scenes => !e.is_dir && (e.name.ends_with(".mscene.ron") || e.ext == "mscene"),
+            AssetTypeFilter::Scenes => !e.is_dir && (crate::scene_document::is_scene_document(&e.path) || e.ext == "mscene"),
             AssetTypeFilter::Materials => !e.is_dir && (e.name.ends_with(".mat.ron") || matches!(e.ext.as_str(), "mat" | "mmat")),
             AssetTypeFilter::Scripts => !e.is_dir && script(e),
             AssetTypeFilter::Audio => !e.is_dir && matches!(e.ext.as_str(), "wav" | "ogg" | "mp3"),
@@ -605,6 +604,8 @@ impl EditorState {
                 Some(ctrl) => {
                     if let Some(e) = self.inspected_entity() {
                         app.world.entity_mut(e).insert(ctrl);
+                        me_scene::skinning_3d::invalidate_skinning_instance(&mut app.world, e);
+                        self.sync_skinning_3d(app, None);
                         self.scene_dirty = true;
                         self.open_dock_panel("animator", "Animator", &["scene_view", "game_view"]);
                         self.focus_panel = FocusPanel::Animator;
@@ -617,16 +618,7 @@ impl EditorState {
                 None => self.log("ERR", format!("Invalid AnimatorController RON '{name}'")),
             }
         } else if ext == "glb" || ext == "gltf" {
-            if let Some(r) = renderer {
-                match asset_import::import_single_glb(&self.project_root, path, app, r) {
-                    Ok((e, name, tris)) => {
-                        self.select_entity(Some(e), app);
-                        self.focus_selected(app);
-                        self.log("INFO", format!("Imported '{name}' ({tris} tris) into scene"));
-                    }
-                    Err(err) => self.log("ERR", format!("GLB import failed: {err}")),
-                }
-            }
+            if let Some(renderer) = renderer { self.instantiate_model_3d(app, renderer, path, None); }
         } else if ext == "hdr" {
             if let Some(r) = renderer {
                 let cache_root = self.project_root.join("Library/Cache");

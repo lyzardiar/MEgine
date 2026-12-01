@@ -111,7 +111,7 @@ pub(crate) fn spawn_record(world: &mut World, rec: &EntityRecord, sibling_index:
     ));
     if let Some(m) = &rec.mesh {
         cmd.insert(MeshRenderer {
-            mesh_id: m.mesh_id,
+            mesh_id: if rec.skinned_mesh_3d.is_some() { crate::skinning_3d::UNRESOLVED_MESH } else { m.mesh_id },
             enabled: m.enabled,
             base_color: m.base_color,
             metallic: m.metallic,
@@ -133,6 +133,7 @@ pub(crate) fn spawn_record(world: &mut World, rec: &EntityRecord, sibling_index:
             uv_offset: m.uv_offset,
         });
     }
+    if let Some(binding) = &rec.skinned_mesh_3d { cmd.insert(me_render::SkinnedMesh3D::from(binding)); }
     if let Some(c) = &rec.camera {
         cmd.insert(*c);
     }

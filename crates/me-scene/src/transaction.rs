@@ -67,6 +67,8 @@ pub enum TxError {
     ParticleAlreadyAttached(u64),
     #[error("entity {0} has no Particle System 2D")]
     MissingParticleComponent(u64),
+    #[error("entity {0} has no SkinnedMesh3D")]
+    MissingSkinnedMesh3D(u64),
     #[error("entity {entity}: {source}")]
     InvalidParticleSettings { entity: u64, source: me_vfx::ParticleValidationError },
     #[error("entity {entity_bits} has no {component}")]
@@ -101,6 +103,9 @@ pub enum SceneOp {
     SetScripts { entity_bits: u64, before: ScriptComponents, after: ScriptComponents },
     #[serde(skip)]
     PasteSubtree { subtree: Box<SceneSubtree>, parent: Option<Entity>, root_offset: [f32; 3] },
+    #[serde(skip)]
+    SpawnGltfModel { name: String, mesh: MeshRenderer, skin: Option<Box<crate::SerializedSkinnedMesh3D>>, parent: Option<Entity>, triangle_count: usize },
+    SetSkinnedMesh3D { entity_bits: u64, binding: Box<crate::SerializedSkinnedMesh3D> },
     Spawn {
         name: String,
         tag: String,
@@ -185,6 +190,7 @@ enum InverseOp {
     RestoreTransform(Entity, LocalTransform),
     RestoreParent(Entity, Option<Entity>),
     RestoreMesh(Entity, MeshRenderer),
+    RestoreSkinBinding(Entity, Box<me_render::SkinnedMesh3D>),
     RestorePhysicsSettings2D(PhysicsSettings2D),
     RestoreGrid2D(Entity, Grid2D),
     RestoreTilemapStyle(Entity, TilemapStyle),
@@ -284,6 +290,20 @@ impl TransactionLog {
                     if let Err(err) = validate { errors.push(err.to_string()); }
                 }
                 SceneOp::Spawn { .. } | SceneOp::SpawnParticle2D { .. } => spawns += 1,
+                SceneOp::SpawnGltfModel { parent, .. } => {
+                    spawns += 1;
+                    if let Some(parent) = parent && world.get_entity(*parent).is_err() {
+                        errors.push(TxError::UnknownEntity(parent.to_bits()).to_string());
+                    }
+                }
+                SceneOp::SetSkinnedMesh3D { entity_bits, .. } => {
+                    mutations += 1;
+                    match entity_from_bits(*entity_bits) {
+                        Ok(entity) if world.get::<me_render::SkinnedMesh3D>(entity).is_some() => {}
+                        Ok(_) => errors.push(TxError::MissingSkinnedMesh3D(*entity_bits).to_string()),
+                        Err(error) => errors.push(error.to_string()),
+                    }
+                }
                 SceneOp::EditParticle2D { entity_bits, edit } => {
                     mutations += 1;
                     let result = entity_from_bits(*entity_bits).and_then(|entity| {
@@ -582,6 +602,23 @@ fn apply_single_op(
         | SceneOp::SetSpriteLightMode { .. } => LightingOp::from_scene_op(op).apply(world),
         SceneOp::SetPhysicsSettings2D(settings) => canvas_transaction::apply_physics_settings_2d(world, *settings),
         SceneOp::SetScripts { entity_bits, before, after } => script_transaction::apply(world, *entity_bits, before, after),
+        SceneOp::SpawnGltfModel { name, mesh, skin, parent, triangle_count } => {
+            if let Some(parent) = parent && world.get_entity(*parent).is_err() { return Err(TxError::UnknownEntity(parent.to_bits())); }
+            let info = crate::skinning_3d::ImportedGltfMesh { source_file: name.clone(), triangle_count: *triangle_count };
+            let mut entity = world.spawn((SceneName(name.clone()), SceneTag("ImportedGLB".into()), *mesh, info, LocalTransform::IDENTITY, WorldTransform::IDENTITY));
+            if let Some(skin) = skin { entity.insert(me_render::SkinnedMesh3D::from(skin.as_ref())); }
+            if let Some(parent) = parent { entity.insert(ParentEntity(*parent)); }
+            let entity = entity.id();
+            spawned.push(entity);
+            Ok(InverseOp::DespawnSpawned(entity))
+        }
+        SceneOp::SetSkinnedMesh3D { entity_bits, binding } => {
+            let entity = entity_from_bits(*entity_bits)?;
+            let mut skin = world.get_mut::<me_render::SkinnedMesh3D>(entity).ok_or(TxError::MissingSkinnedMesh3D(*entity_bits))?;
+            let next = me_render::SkinnedMesh3D::from(binding.as_ref());
+            if *skin == next { return Ok(InverseOp::Noop); }
+            Ok(InverseOp::RestoreSkinBinding(entity, Box::new(std::mem::replace(&mut *skin, next))))
+        }
         SceneOp::Spawn {
             name,
             tag,
@@ -766,6 +803,9 @@ fn apply_inverse_op(world: &mut World, inv: InverseOp, rollback: bool) -> Option
         InverseOp::RestorePhysicsSettings2D(settings) => set_physics_settings_2d(world, settings),
         InverseOp::RestoreControlBinding(entity, slot, binding) => slot.set(world, entity, binding),
         InverseOp::RestoreScripts(entity, scripts) => script_transaction::restore(world, entity, scripts, rollback),
+        InverseOp::RestoreSkinBinding(entity, binding) => {
+            if let Ok(mut entity) = world.get_entity_mut(entity) { entity.insert(*binding); }
+        }
         InverseOp::DespawnSpawned(e) => {
             joint_bindings::mark_targets_removed(world, &[e]);
             let _ = world.despawn(e);

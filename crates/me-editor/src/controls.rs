@@ -526,7 +526,8 @@ impl EditorInputController {
                             }
                         } else if !folder && !key.is_some_and(|key| key.slice_id != 0 && !state.project_slice_is_current(&path, key))
                             && !crate::inspector_panel::script_assets::drop_asset(tree, state, app, self.cursor_px, &path)
-                            && !crate::timeline_2d_actions::drop_motion(state, app, &hit, &path) && crate::canvas_ops::image_asset(&path) {
+                            && !crate::timeline_2d_actions::drop_motion(state, app, &hit, &path)
+                            && !crate::skinning_3d::drop_gltf_model(tree, state, app, renderer.as_deref_mut(), self.cursor_px, &hit, &path) && crate::canvas_ops::image_asset(&path) {
                             drop_sprite(tree, state, app, self.cursor_px, &hit, &path, key.filter(|key| key.slice_id != 0));
                         }
                     } else if let Some(dbl) = deferred_click {

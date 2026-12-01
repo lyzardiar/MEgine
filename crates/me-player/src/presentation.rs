@@ -36,6 +36,7 @@ impl Presentation {
     pub fn new(app: &mut App, gpu: Arc<GpuDevice>, format: wgpu::TextureFormat, project: &Path, legacy: Option<&Path>) -> Result<Self, String> {
         let mut renderer = SceneRenderer::new(gpu, format);
         if let Some(path) = legacy { crate::legacy_scene::load(app, &mut renderer, path)?; }
+        me_scene::skinning_3d::preflight_skinning_3d(&mut app.world, project, Some(&mut renderer)).map_err(|error| error.to_string())?;
         let mut authored = BTreeSet::new();
         authored.extend(app.world.query::<&SpriteRenderer>().iter(&app.world).map(|sprite| SpriteReference { guid: sprite.sprite_guid, path: sprite.sprite_path.clone(), slice_id: sprite.sprite_slice_id }));
         authored.extend(app.world.query::<&UiImage>().iter(&app.world).map(|image| SpriteReference { guid: image.sprite_guid, path: image.sprite_path.clone(), slice_id: image.sprite_slice_id }));

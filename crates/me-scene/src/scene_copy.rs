@@ -13,6 +13,7 @@ use std::collections::{HashMap, HashSet};
 pub struct SceneSubtree {
     source_world: WorldId,
     records: Vec<EntityRecord>,
+    skin_controllers: Vec<(u64, me_anim::AnimatorController)>,
     external_targets: HashMap<u64, Entity>,
     // Preserve authored IDs of external Canvas, script and joint targets for unresolved paste bindings.
     external_binding_ids: HashMap<u64, u64>,
@@ -94,10 +95,17 @@ pub fn capture_scene_subtree(world: &mut World, root: Entity) -> Option<SceneSub
     }
     let root_index = records.iter().position(|record| record.stable_id == root_id)?;
     records[..=root_index].rotate_right(1);
-    Some(SceneSubtree { source_world: world.id(), records, external_targets, external_binding_ids })
+    let skin_controllers = records.iter().filter(|record| record.skinned_mesh_3d.is_some()).filter_map(|record| {
+        world.get::<me_anim::AnimatorController>(Entity::from_bits(record.stable_id)).cloned().map(|controller| (record.stable_id, controller))
+    }).collect();
+    Some(SceneSubtree { source_world: world.id(), records, skin_controllers, external_targets, external_binding_ids })
 }
 
 impl SceneSubtree {
+    pub fn has_skinning_3d(&self) -> bool { self.records.iter().any(|record| record.skinned_mesh_3d.is_some()) }
+
+    pub fn rename_root(&mut self, name: String) { self.records[0].name = name; }
+
     pub(super) fn len(&self) -> usize { self.records.len() }
 
     pub(super) fn spawn(&self, world: &mut World, parent: Option<Entity>, root_offset: [f32; 3]) -> Result<Vec<Entity>, TxError> {
@@ -108,6 +116,7 @@ impl SceneSubtree {
         // A layer must keep its authored local TRS when pasted under a Grid.
         let offset = self.records.first().is_some_and(|root| root.tilemap.is_none()).then(|| Vec3::from_array(root_offset));
         let entities = spawn_records(world, &self.records, SCENE_SCHEMA_VERSION, offset, external, Some(&self.external_binding_ids))?;
+        for (id, controller) in &self.skin_controllers { world.entity_mut(entities[id]).insert(controller.clone()); }
         let created: Vec<_> = self.records.iter().map(|record| entities[&record.stable_id]).collect();
         if let Some(parent) = parent {
             world.entity_mut(created[0]).insert(ParentEntity(parent));

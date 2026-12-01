@@ -1,0 +1,374 @@
+//! Scene-owned glTF resolution, rig assembly and per-instance playback.
+
+use bevy_ecs::{prelude::*, system::SystemState};
+use me_anim::{AnimationClip, AnimatorController, AnimatorStateMachine, CurveInterpMode, Joint, JointChannel, JointPose, JointTrack, Skeleton, SkinBindPose3D, SkinMatrices, SkinMatrixGpu, SkinPlayback3D};
+use me_asset::{CookCache, ModelAssetIndex, ModelSource, gltf_skin::{CookedAnimChannel, CookedAnimInterpolation, CookedGltfModel, CookedSkin, cached_cook_gltf_model, reimport_gltf_model}};
+use me_base::{AssetGuid, Mat4, Quat, Vec3};
+use me_ecs::SceneHierarchy;
+use me_render::{MeshRenderer, SceneRenderer, SkinMeshKey, SkinnedMesh3D};
+use rkyv::{Archive, Deserialize as RkyvDeserialize, Serialize as RkyvSerialize};
+use serde::{Deserialize, Serialize};
+use std::{collections::{HashMap, HashSet}, path::{Path, PathBuf}, sync::Arc};
+
+pub const UNRESOLVED_MESH: u32 = u32::MAX;
+const CACHE_BYTES: u64 = 4 * 1024 * 1024 * 1024;
+
+#[derive(Component, Clone, Debug)]
+pub struct ImportedGltfMesh {
+    pub source_file: String,
+    pub triangle_count: usize,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, Archive, RkyvSerialize, RkyvDeserialize)]
+#[serde(default)]
+pub struct SerializedSkinnedMesh3D {
+    pub enabled: bool,
+    pub model_guid: Option<AssetGuid>,
+    pub model_path: String,
+    pub skin_index: u32,
+    pub clip_name: String,
+    pub playing: bool,
+    pub looping: bool,
+    pub speed: f32,
+    pub initial_time: f32,
+}
+
+impl Default for SerializedSkinnedMesh3D {
+    fn default() -> Self { Self::from(&SkinnedMesh3D::default()) }
+}
+
+impl From<&SkinnedMesh3D> for SerializedSkinnedMesh3D {
+    fn from(value: &SkinnedMesh3D) -> Self {
+        Self { enabled: value.enabled, model_guid: value.model_guid, model_path: value.model_path.clone(),
+            skin_index: value.skin_index, clip_name: value.clip_name.clone(), playing: value.playing,
+            looping: value.looping, speed: value.speed, initial_time: value.initial_time }
+    }
+}
+
+impl From<&SerializedSkinnedMesh3D> for SkinnedMesh3D {
+    fn from(value: &SerializedSkinnedMesh3D) -> Self {
+        Self { enabled: value.enabled, model_guid: value.model_guid, model_path: value.model_path.clone(),
+            skin_index: value.skin_index, clip_name: value.clip_name.clone(), playing: value.playing,
+            looping: value.looping, speed: value.speed, initial_time: value.initial_time }
+    }
+}
+
+#[derive(Clone, Debug, thiserror::Error)]
+#[error("{code}: entity {stable_id}, model {model_guid:?} ({path}): {detail}")]
+pub struct SkinningIssue {
+    pub stable_id: u64,
+    pub model_guid: Option<AssetGuid>,
+    pub path: String,
+    pub code: String,
+    pub detail: String,
+    pub fatal: bool,
+}
+
+#[derive(Component)]
+struct Assembly {
+    binding: SkinnedMesh3D,
+    key: Option<SkinMeshKey>,
+    issues: Vec<SkinningIssue>,
+}
+
+struct Model {
+    source: ModelSource,
+    cooked: Result<Arc<CookedGltfModel>, String>,
+    gpu: Option<(u32, bool)>,
+}
+
+type IssueKey = (u64, Option<AssetGuid>, String);
+
+#[derive(Resource, Default)]
+struct Assets {
+    project: PathBuf,
+    index: Option<Result<ModelAssetIndex, String>>,
+    models: HashMap<SkinMeshKey, Model>,
+    reported: HashSet<IssueKey>,
+    pending: Vec<SkinningIssue>,
+    clear_renderer: bool,
+}
+
+fn use_project(world: &mut World, project: &Path) {
+    let mut assets = world.get_resource_or_init::<Assets>();
+    if assets.project == project { return; }
+    let clear_renderer = assets.clear_renderer || assets.models.values().any(|model| model.gpu.is_some());
+    *assets = Assets { project: project.to_owned(), clear_renderer, ..Default::default() };
+    let instances: Vec<_> = world.query_filtered::<Entity, With<Assembly>>().iter(world).collect();
+    for entity in instances { invalidate_skinning_instance(world, entity); }
+}
+
+/// Call on document replacement. The next renderer sync releases the previous scene's uploads.
+pub fn replace_skinning_document(world: &mut World, project: &Path) {
+    let mut assets = world.get_resource_or_init::<Assets>();
+    let clear_renderer = assets.clear_renderer || assets.models.values().any(|model| model.gpu.is_some());
+    *assets = Assets { project: project.to_owned(), clear_renderer, ..Default::default() };
+}
+
+/// A legacy scene has already cleared and repopulated its renderer.
+pub fn clear_skinning_document(world: &mut World) { world.remove_resource::<Assets>(); }
+
+pub fn skinning_project(world: &World) -> Option<&Path> {
+    world.get_resource::<Assets>().map(|assets| assets.project.as_path())
+}
+
+pub fn gltf_cook_cache(path: &Path) -> Result<CookCache, String> {
+    CookCache::new(path, CACHE_BYTES).map_err(|error| error.to_string())
+}
+
+fn cook(source: &ModelSource, project: &Path, skin_index: u32, force: bool) -> Result<Arc<CookedGltfModel>, String> {
+    let cache = gltf_cook_cache(&project.join("Library/Cache"))?;
+    let bake = if force { reimport_gltf_model } else { cached_cook_gltf_model };
+    bake(&cache, &source.path, skin_index).map(Arc::new).map_err(|error| error.to_string())
+}
+
+fn mesh_key(source: &ModelSource, skin_index: u32) -> SkinMeshKey {
+    SkinMeshKey::new(source.guid, &source.relative, skin_index)
+}
+
+pub fn load_gltf_import(world: &mut World, project: &Path, source: &ModelSource, skin_index: u32) -> Result<Arc<CookedGltfModel>, String> {
+    use_project(world, project);
+    let assets = &mut *world.resource_mut::<Assets>();
+    let key = mesh_key(source, skin_index);
+    if let Some(model) = assets.models.get(&key).filter(|model| model.source.path == source.path && model.cooked.is_ok()) {
+        return model.cooked.clone();
+    }
+    cook(source, project, skin_index, false)
+}
+
+/// Prime the same assembly path used when restoring scene archives.
+pub fn stage_gltf_import(world: &mut World, project: &Path, source: &ModelSource, skin_index: u32, cooked: Arc<CookedGltfModel>) {
+    use_project(world, project);
+    let assets = &mut *world.resource_mut::<Assets>();
+    let key = mesh_key(source, skin_index);
+    if assets.models.get(&key).is_some_and(|entry| entry.source.path == source.path && entry.cooked.as_ref().is_ok_and(|model| Arc::ptr_eq(model, &cooked))) { return; }
+    assets.index = None;
+    assets.models.insert(key, Model { source: source.clone(), cooked: Ok(cooked), gpu: None });
+}
+
+pub fn imported_skin_binding(source: &ModelSource, skin_index: u32, model: &CookedGltfModel) -> Option<SerializedSkinnedMesh3D> {
+    let skin = model.skin.as_ref()?;
+    let clip_name = skin.as_ref().ok().and_then(|skin| skin.clips.first()).map_or_else(String::new, |clip| clip.name.clone());
+    Some(SerializedSkinnedMesh3D { model_guid: source.guid, model_path: source.relative.clone(), skin_index, clip_name, ..Default::default() })
+}
+
+pub fn skinning_issues(world: &World, entity: Entity) -> &[SkinningIssue] {
+    world.get::<Assembly>(entity).map_or(&[], |assembly| &assembly.issues)
+}
+
+pub fn take_skinning_issues(world: &mut World) -> Vec<SkinningIssue> {
+    world.get_resource_mut::<Assets>().map_or_else(Vec::new, |mut assets| std::mem::take(&mut assets.pending))
+}
+
+/// After editing the optional controller graph, resample its authored state without ticking.
+pub fn invalidate_skinning_instance(world: &mut World, entity: Entity) {
+    if let Ok(mut entity) = world.get_entity_mut(entity) { entity.remove::<Assembly>(); }
+}
+
+pub fn restart_skinning_3d(world: &mut World, project: &Path) {
+    let entities: Vec<_> = world.query_filtered::<Entity, With<Assembly>>().iter(world).collect();
+    for entity in entities { invalidate_skinning_instance(world, entity); }
+    sync_skinning_3d(world, project, None);
+}
+
+pub fn reimport_skinning_model(world: &mut World, project: &Path, renderer: &mut SceneRenderer, source: &ModelSource) -> Result<(), String> {
+    use_project(world, project);
+    let affected: Vec<_> = world.query::<(Entity, &SkinnedMesh3D, Option<&Assembly>)>().iter(world)
+        .filter(|(_, binding, assembly)| {
+            source.guid.is_some_and(|guid| binding.model_guid == Some(guid)) || binding.model_path == source.relative
+                || assembly.and_then(|assembly| assembly.key.as_ref()).is_some_and(|key| *key == mesh_key(source, binding.skin_index))
+        }).map(|(entity, binding, _)| (entity, binding.skin_index)).collect();
+    let mut indices: HashSet<_> = affected.iter().map(|(_, index)| *index).collect();
+    indices.insert(0);
+    let models: Vec<_> = indices.into_iter().map(|index| {
+        let key = mesh_key(source, index);
+        let cooked = cook(source, project, index, true);
+        renderer.forget_skinned_mesh(&key);
+        (key, Model { source: source.clone(), cooked, gpu: None })
+    }).collect();
+    let failure = models.iter().find_map(|(_, model)| model.cooked.as_ref().err().cloned());
+    let mut assets = world.resource_mut::<Assets>();
+    assets.index = None;
+    assets.models.extend(models);
+    for (entity, _) in affected { invalidate_skinning_instance(world, entity); }
+    sync_skinning_3d(world, project, Some(renderer));
+    failure.map_or(Ok(()), Err)
+}
+
+/// Prepare CPU rigs and optionally make the corresponding geometry resident. Returns whether ECS
+/// presentation changed and needs re-extraction. An unchanged instance keeps its running clock.
+pub fn sync_skinning_3d(world: &mut World, project: &Path, renderer: Option<&mut SceneRenderer>) -> bool {
+    use_project(world, project);
+    world.resource_scope(|world, mut assets: Mut<Assets>| assets.sync(world, renderer))
+}
+
+/// Validate effective activation before starting scripts or creating the Player's GPU.
+pub fn preflight_skinning_3d(world: &mut World, project: &Path, renderer: Option<&mut SceneRenderer>) -> Result<(), SkinningIssue> {
+    sync_skinning_3d(world, project, renderer);
+    let mut hierarchy = SystemState::<SceneHierarchy>::new(world);
+    let mut instances = world.query::<(Entity, &SkinnedMesh3D, &Assembly)>();
+    let active = hierarchy.get(world).expect("scene hierarchy has no resource requirements");
+    for (entity, binding, assembly) in instances.iter(world) {
+        if binding.enabled && active.is_active(entity) && let Some(issue) = assembly.issues.iter().find(|issue| issue.fatal) {
+            tracing::error!(entity_stable_id = issue.stable_id, model_guid = ?issue.model_guid, model_path = issue.path, fault_code = issue.code, detail = issue.detail, "3D skinning startup preflight failed");
+            return Err(issue.clone());
+        }
+    }
+    for issue in take_skinning_issues(world).into_iter().filter(|issue| !issue.fatal) {
+        tracing::warn!(entity_stable_id = issue.stable_id, model_guid = ?issue.model_guid, model_path = issue.path, fault_code = issue.code, detail = issue.detail, "3D skinning diagnostic");
+    }
+    Ok(())
+}
+
+impl Assets {
+    fn sync(&mut self, world: &mut World, mut renderer: Option<&mut SceneRenderer>) -> bool {
+        if let Some(renderer) = renderer.as_deref_mut() && std::mem::take(&mut self.clear_renderer) {
+            renderer.clear_custom_assets();
+            for model in self.models.values_mut() { model.gpu = None; }
+        }
+        let entities: Vec<_> = world.query_filtered::<Entity, With<SkinnedMesh3D>>().iter(world).collect();
+        if entities.iter().any(|&entity| crate::scene_record_id(world, entity).is_none()) { crate::record_keys::assign_document_ids(world); }
+        let mut changed = false;
+        let mut current_issues = HashSet::new();
+        for entity in entities {
+            let binding = world.get::<SkinnedMesh3D>(entity).unwrap();
+            if world.get::<Assembly>(entity).is_none_or(|assembly| !same_binding(&assembly.binding, binding)) {
+                self.assemble(world, entity, binding.clone());
+                changed = true;
+            }
+            if let Some(renderer) = renderer.as_deref_mut() { changed |= self.upload(world, entity, renderer); }
+            for issue in skinning_issues(world, entity) {
+                let key = (issue.stable_id, issue.model_guid, issue.code.clone());
+                if current_issues.insert(key.clone()) && !self.reported.contains(&key) { self.pending.push(issue.clone()); }
+            }
+        }
+        self.reported = current_issues;
+        changed
+    }
+
+    fn assemble(&mut self, world: &mut World, entity: Entity, mut binding: SkinnedMesh3D) {
+        let source = self.resolve(&binding);
+        let stable_id = crate::record_keys::record_id(world, entity);
+        let mut assembly = Assembly { binding: binding.clone(), key: None, issues: Vec::new() };
+        let mut mesh = world.get::<MeshRenderer>(entity).copied().unwrap_or_default();
+        mesh.mesh_id = UNRESOLVED_MESH;
+        let mut runtime = None;
+        match source {
+            Ok(source) => {
+                let key = mesh_key(&source, binding.skin_index);
+                let model = self.models.entry(key.clone()).or_insert_with(|| {
+                    let cooked = cook(&source, &self.project, binding.skin_index, false);
+                    Model { source: source.clone(), cooked, gpu: None }
+                });
+                binding.model_guid = source.guid.or(binding.model_guid);
+                binding.model_path = source.relative;
+                assembly.binding = binding.clone();
+                assembly.key = Some(key);
+                if let Some((id, _)) = model.gpu { mesh.mesh_id = id; }
+                match &model.cooked {
+                    Ok(model) => {
+                        for warning in &model.warnings {
+                            assembly.issue(stable_id, format!("{:?}", warning.code), warning.to_string(), false);
+                        }
+                        match &model.skin {
+                            Some(Ok(skin)) => {
+                                let missing = !binding.clip_name.is_empty() && !skin.clips.iter().any(|clip| clip.name == binding.clip_name);
+                                if missing { assembly.issue(stable_id, "ClipMissing", format!("missing Clip '{}'; using bind pose", binding.clip_name), false); }
+                                let mut live = world.get_mut::<AnimatorController>(entity);
+                                runtime = Some(assemble_instance(skin, &binding, missing, live.as_deref_mut()));
+                            }
+                            Some(Err(error)) => assembly.issue(stable_id, format!("{:?}", error.code), error.to_string(), true),
+                            None => assembly.issue(stable_id, "InvalidSkeleton", "model has no matching skin", true),
+                        }
+                    }
+                    Err(error) => assembly.issue(stable_id, "ModelInvalid", error.clone(), true),
+                }
+            }
+            Err(error) => assembly.issue(stable_id, "ModelMissing", error, true),
+        }
+        let mut entity = world.entity_mut(entity);
+        entity.insert((binding, mesh, assembly, SkinPlayback3D));
+        entity.remove::<(Skeleton, SkinMatrices, AnimatorStateMachine, SkinBindPose3D)>();
+        if let Some((skeleton, matrices, animator, missing)) = runtime {
+            entity.insert((skeleton, matrices, animator));
+            if missing { entity.insert(SkinBindPose3D); }
+        }
+    }
+
+    fn resolve(&mut self, binding: &SkinnedMesh3D) -> Result<ModelSource, String> {
+        // Fresh imports already know their exact source. Missing or relocated ones use the index.
+        if let Some(model) = self.models.get(&SkinMeshKey::new(binding.model_guid, &binding.model_path, binding.skin_index))
+            && model.source.relative == binding.model_path && model.source.path.is_file() { return Ok(model.source.clone()); }
+        self.index.get_or_insert_with(|| ModelAssetIndex::scan(&self.project).map_err(|error| error.to_string()))
+            .as_ref().map_err(Clone::clone)?.resolve(binding.model_guid, &binding.model_path).cloned()
+    }
+
+    fn upload(&mut self, world: &mut World, entity: Entity, renderer: &mut SceneRenderer) -> bool {
+        let Some(key) = world.get::<Assembly>(entity).and_then(|assembly| assembly.key.as_ref()) else { return false; };
+        let Some(model) = self.models.get_mut(key) else { return false; };
+        let Ok(cooked) = &model.cooked else { return false; };
+        let (id, failed) = *model.gpu.get_or_insert_with(|| {
+            let name = model.source.path.file_stem().and_then(|name| name.to_str()).unwrap_or("Model");
+            let path = model.source.relative.clone();
+            if let Some(Ok(skin)) = &cooked.skin {
+                if let Some(id) = renderer.upload_cooked_skin_mesh(key.clone(), name, path.clone(), &cooked.mesh, skin) { return (id, false); }
+                return (renderer.upload_named_mesh(name, Some(path), &cooked.mesh).unwrap_or(UNRESOLVED_MESH), true);
+            }
+            renderer.upload_named_mesh(name, Some(path), &cooked.mesh).map_or((UNRESOLVED_MESH, true), |id| (id, false))
+        });
+        if failed && !skinning_issues(world, entity).iter().any(|issue| issue.code == "MeshUploadFailed") {
+            let stable_id = crate::record_keys::record_id(world, entity);
+            world.get_mut::<Assembly>(entity).unwrap().issue(stable_id, "MeshUploadFailed", "could not allocate GPU geometry for the model", true);
+        }
+        let mut mesh = world.get_mut::<MeshRenderer>(entity).unwrap();
+        if mesh.mesh_id == id { return false; }
+        mesh.mesh_id = id;
+        true
+    }
+}
+
+impl Assembly {
+    fn issue(&mut self, stable_id: u64, code: impl Into<String>, detail: impl Into<String>, fatal: bool) {
+        self.issues.push(SkinningIssue { stable_id, model_guid: self.binding.model_guid, path: self.binding.model_path.clone(), code: code.into(), detail: detail.into(), fatal });
+    }
+}
+
+fn same_binding(a: &SkinnedMesh3D, b: &SkinnedMesh3D) -> bool {
+    a.enabled == b.enabled && a.model_guid == b.model_guid && a.model_path == b.model_path && a.skin_index == b.skin_index
+        && a.clip_name == b.clip_name && a.playing == b.playing && a.looping == b.looping
+        && a.speed.to_bits() == b.speed.to_bits() && a.initial_time.to_bits() == b.initial_time.to_bits()
+}
+
+fn assemble_instance(skin: &CookedSkin, binding: &SkinnedMesh3D, missing: bool, controller: Option<&mut AnimatorController>) -> (Skeleton, SkinMatrices, AnimatorStateMachine, bool) {
+    let skeleton = Skeleton { joints: skin.joints.iter().map(|joint| Joint {
+        name: joint.name.clone(),
+        parent: joint.parent,
+        inverse_bind_matrix: Mat4::from_cols_array_2d(&joint.inverse_bind_matrix),
+        rest_pose: JointPose { translation: Vec3::from_array(joint.rest_pose.translation), rotation: Quat::from_array(joint.rest_pose.rotation), scale: Vec3::from_array(joint.rest_pose.scale) },
+    }).collect() };
+    let mut animator = AnimatorStateMachine::new(&binding.clip_name);
+    for clip in &skin.clips {
+        let tracks = clip.tracks.iter().map(|track| JointTrack::from_trs_channels(track.joint_index,
+            track.translation.as_ref().map(|channel| convert_channel(channel, Vec3::from_array)),
+            track.rotation.as_ref().map(|channel| convert_channel(channel, Quat::from_array)),
+            track.scale.as_ref().map(|channel| convert_channel(channel, Vec3::from_array)),
+        )).collect();
+        animator.add_clip(AnimationClip { name: clip.name.clone(), duration: clip.duration, looping: binding.looping, tracks });
+    }
+    animator.configure_playback(&binding.clip_name, binding.playing && binding.enabled && !missing, binding.looping, binding.speed, binding.initial_time);
+    if !missing && let Some(controller) = controller { animator.bind_controller(controller, binding.initial_time); }
+    let mut matrices = SkinMatrices::default();
+    animator.sample_skin(&skeleton, &mut matrices);
+    if missing { matrices.palette.fill(SkinMatrixGpu::IDENTITY); }
+    (skeleton, matrices, animator, missing)
+}
+
+fn convert_channel<T, const N: usize>(channel: &CookedAnimChannel<N>, value: impl Fn([f32; N]) -> T) -> JointChannel<T> {
+    JointChannel {
+        mode: match channel.interpolation { CookedAnimInterpolation::Step => CurveInterpMode::Stepped, CookedAnimInterpolation::Linear => CurveInterpMode::Linear },
+        keys: channel.times.iter().copied().zip(channel.values.iter().copied().map(value)).collect(),
+    }
+}
+
+#[cfg(test)]
+mod tests;

@@ -3,7 +3,8 @@
 use super::{ArchivedSceneAsset, SCENE_SCHEMA_VERSION, SceneAsset, SceneFormatError, legacy, scene_for_save, upgrade_scene};
 use std::path::Path;
 
-pub(super) const SCENE_BIN_MAGIC: &[u8; 8] = b"MSCENE19";
+pub(super) const SCENE_BIN_MAGIC: &[u8; 8] = b"MSCENE20";
+const SCENE_BIN_MAGIC_V19: &[u8; 8] = b"MSCENE19";
 pub(super) const SCENE_BIN_MAGIC_V18: &[u8; 8] = b"MSCENE18";
 pub(super) const SCENE_BIN_MAGIC_V17: &[u8; 8] = b"MSCENE17";
 pub(super) const SCENE_BIN_MAGIC_V16: &[u8; 8] = b"MSCENE16";
@@ -22,20 +23,26 @@ const SCENE_BIN_MAGIC_V4: &[u8; 8] = b"MSCENE04";
 const SCENE_BIN_MAGIC_V3: &[u8; 8] = b"MSCENE03";
 
 pub fn save_scene_bin(path: &Path, scene: &SceneAsset) -> Result<(), SceneFormatError> {
-    let bytes = rkyv::to_bytes::<rkyv::rancor::Error>(scene_for_save(scene)?.as_ref())
-        .map_err(|e| SceneFormatError::Binary(e.to_string()))?;
-    if let Some(p) = path.parent() {
-        std::fs::create_dir_all(p)?;
-    }
-    let mut output = Vec::with_capacity(SCENE_BIN_MAGIC.len() + bytes.len());
-    output.extend_from_slice(SCENE_BIN_MAGIC);
-    output.extend_from_slice(&bytes);
+    let output = encode_scene_bin(scene)?;
+    if let Some(p) = path.parent() { std::fs::create_dir_all(p)?; }
     std::fs::write(path, output)?;
     Ok(())
 }
 
+pub fn encode_scene_bin(scene: &SceneAsset) -> Result<Vec<u8>, SceneFormatError> {
+    let bytes = rkyv::to_bytes::<rkyv::rancor::Error>(scene_for_save(scene)?.as_ref())
+        .map_err(|e| SceneFormatError::Binary(e.to_string()))?;
+    let mut output = Vec::with_capacity(SCENE_BIN_MAGIC.len() + bytes.len());
+    output.extend_from_slice(SCENE_BIN_MAGIC);
+    output.extend_from_slice(&bytes);
+    Ok(output)
+}
+
 pub fn load_scene_bin(path: &Path) -> Result<SceneAsset, SceneFormatError> {
     let bytes = std::fs::read(path)?;
+    if let Some(payload) = bytes.strip_prefix(SCENE_BIN_MAGIC_V19) {
+        return upgrade_scene(legacy::decode_bin_v19(payload)?);
+    }
     if let Some(payload) = bytes.strip_prefix(SCENE_BIN_MAGIC_V18) {
         return upgrade_scene(legacy::decode_bin_v18(payload)?);
     }

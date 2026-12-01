@@ -23,6 +23,7 @@ pub(super) struct RemovedEntity {
     navigation: Option<UiNavigation>,
     referencing_canvases: Vec<(Entity, u64)>,
     animation: Option<AnimationPlayer2D>,
+    skin_controller: Option<Box<me_anim::AnimatorController>>,
     animation_slots: Vec<(Entity, u32, u64)>,
     record_id: Option<SceneRecordId>,
     scroll: Option<ScrollRect>,
@@ -53,6 +54,7 @@ impl RemovedEntity {
             Some((owner, stable_id))
         }).collect();
         let animation = world.get::<AnimationPlayer2D>(entity).cloned();
+        let skin_controller = record.skinned_mesh_3d.as_ref().and_then(|_| world.get::<me_anim::AnimatorController>(entity).cloned()).map(Box::new);
         let mut animation_slots = Vec::new();
         for (owner, mut player) in world.query::<(Entity, &mut AnimationPlayer2D)>().iter_mut(world) {
             if owner != entity {
@@ -86,7 +88,7 @@ impl RemovedEntity {
         }
         joint_bindings::mark_targets_removed(world, &[entity]);
         world.despawn(entity);
-        Ok(Self { entity, record, tilemap, joints, light_mode, ordinal, canvas, navigation, referencing_canvases, animation, animation_slots, record_id: authored_id, scroll, slider, toggle, dropdown, input, referencing_controls, scripts, script_references, children })
+        Ok(Self { entity, record, tilemap, joints, light_mode, ordinal, canvas, navigation, referencing_canvases, animation, skin_controller, animation_slots, record_id: authored_id, scroll, slider, toggle, dropdown, input, referencing_controls, scripts, script_references, children })
     }
 
     pub(super) fn tile_state(&self) -> (Entity, TileNode, Option<&Tilemap>, &[Entity]) {
@@ -101,6 +103,7 @@ impl RemovedEntity {
 
     pub(super) fn restore(mut self, world: &mut World) -> (Entity, Entity) {
         let restored = spawn_record(world, &self.record, self.record.sibling_index, self.ordinal, None, self.tilemap);
+        if let Some(controller) = self.skin_controller { world.entity_mut(restored).insert(*controller); }
         if let Some(mode) = self.light_mode { world.entity_mut(restored).insert(mode); }
         if let Some(id) = self.record_id { world.entity_mut(restored).insert(id); }
         self.joints.resolve_live(world);

@@ -6,6 +6,7 @@ mod animator_panel;
 mod asset_cache;
 mod asset_db;
 mod asset_import;
+mod skinning_3d;
 mod canvas_binding_ui;
 mod canvas_color;
 mod canvas_clip_gizmos;

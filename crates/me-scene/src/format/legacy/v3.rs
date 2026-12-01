@@ -105,6 +105,7 @@ impl From<EntityV3> for EntityRecord {
             ui_canvas_group: None,
             fixed_joint_2d: None,
             hinge_joint_2d: None,
+            skinned_mesh_3d: None,
             snapshot_record_id: None,
         }
     }

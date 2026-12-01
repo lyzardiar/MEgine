@@ -1,11 +1,15 @@
 use super::{ActiveCrossFade, AnimationClip, AnimatorStateMachine};
 use crate::{AnimatorController, Skeleton, SkinMatrices};
 use me_app::Time;
-use me_ecs::{bevy_ecs, Component, Query, Res, With};
+use me_ecs::{bevy_ecs, Component, Query, Res, With, Without};
 
 /// Marks an instance whose skeletal animation runs in `Stage::FixedUpdate`.
 #[derive(Component, Clone, Copy, Debug, Default)]
 pub struct SkinPlayback3D;
+
+/// The authored Clip could not be found. Keep the sampled bind pose even with a controller attached.
+#[derive(Component, Clone, Copy, Debug, Default)]
+pub struct SkinBindPose3D;
 
 #[derive(Clone, Copy, Debug, Default)]
 pub(super) struct ClipClock {
@@ -212,7 +216,7 @@ fn state_motion(controller: &AnimatorController) -> (&str, f32, f64, bool) {
         .map_or(("", 1.0, 0.0, false), |state| (&state.motion, state.speed, finite(state.duration).max(0.0), state.looping))
 }
 
-pub(crate) fn update_skin_playback_system(time: Res<Time>, mut query: Query<(&Skeleton, &mut AnimatorStateMachine, &mut SkinMatrices, Option<&mut AnimatorController>), With<SkinPlayback3D>>) {
+pub(crate) fn update_skin_playback_system(time: Res<Time>, mut query: Query<(&Skeleton, &mut AnimatorStateMachine, &mut SkinMatrices, Option<&mut AnimatorController>), (With<SkinPlayback3D>, Without<SkinBindPose3D>)>) {
     let dt = time.fixed_step_seconds().max(1e-4);
     for (skeleton, mut animator, mut skin, mut controller) in &mut query {
         if animator.update_skin_playback(dt, controller.as_deref_mut()) || skin.palette.len() != skeleton.joints.len() {

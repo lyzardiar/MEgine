@@ -4,7 +4,7 @@ use crate::scene_ops::reset_physics_worlds;
 use crate::state::EditorState;
 use me_app::App;
 use me_asset::{AssetMeta, ImporterKind};
-use me_scene::{SceneAsset, TransactionLog, capture_scene_document, load_scene_ron, restore_scene_snapshot};
+use me_scene::{SceneAsset, TransactionLog, capture_scene_document, load_scene_bin, load_scene_ron};
 use std::io::{self, Write};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -12,7 +12,11 @@ use std::sync::atomic::{AtomicU64, Ordering};
 pub(crate) const CANVAS_SAMPLE: &str = "assets/canvas-2d-mvp/scenes/Main.mscene.ron";
 
 pub(crate) fn is_scene_document(path: &Path) -> bool {
-    path.file_name().and_then(|name| name.to_str()).is_some_and(|name| name.ends_with(".mscene.ron"))
+    path.file_name().and_then(|name| name.to_str()).is_some_and(|name| name.ends_with(".mscene.ron") || name.ends_with(".mscene.bin"))
+}
+
+fn is_binary_scene(path: &Path) -> bool {
+    path.file_name().and_then(|name| name.to_str()).is_some_and(|name| name.ends_with(".mscene.bin"))
 }
 
 impl EditorState {
@@ -73,14 +77,16 @@ impl EditorState {
 
     pub(crate) fn open_scene_document(&mut self, path: &Path, app: &mut App) -> Result<(), String> {
         let path = self.absolute_scene_path(path);
-        let scene = load_scene_ron(&path).map_err(|err| format!("Open {} failed: {err}", path.display()))?;
+        let load = if is_binary_scene(&path) { load_scene_bin } else { load_scene_ron };
+        let scene = load(&path).map_err(|err| format!("Open {} failed: {err}", path.display()))?;
         if self.is_playing {
             self.exit_play_mode(app);
         }
         self.warn_scene_replacement(app);
         reset_physics_worlds(app);
-        restore_scene_snapshot(&mut app.world, &scene);
+        me_scene::format::try_restore_scene_snapshot(&mut app.world, &scene).map_err(|err| format!("Open {} failed: {err}", path.display()))?;
         self.reset_scene_editor_state(app);
+        self.sync_skinning_3d(app, None);
         self.active_scene_name = path.file_name().unwrap_or_default().to_string_lossy().into_owned();
         self.active_scene_path = Some(path.clone());
         if let Some(record) = scene.entities.iter().find(|record| record.camera.as_ref().is_some_and(|camera| camera.projection == me_render::CameraProjection::Orthographic)) {
@@ -105,6 +111,7 @@ impl EditorState {
     }
 
     pub(crate) fn reset_scene_editor_state(&mut self, app: &mut App) {
+        me_scene::skinning_3d::replace_skinning_document(&mut app.world, &self.project_root);
         crate::physics_2d::joints_gizmo::finish(self, app, false);
         self.close_menus();
         self.tile_brush.replace_scene();
@@ -142,7 +149,7 @@ impl EditorState {
             return;
         }
         crate::physics_2d::joints_gizmo::finish(self, app, false);
-        let stem = self.active_scene_name.trim_end_matches(".ron").trim_end_matches(".mscene");
+        let stem = self.active_scene_name.trim_end_matches(".ron").trim_end_matches(".bin").trim_end_matches(".mscene");
         let path = self.active_scene_path.clone().unwrap_or_else(|| available_scene_path(&self.assets_root.join("scenes"), stem));
         crate::physics_2d::refresh_auto_anchors(&mut app.world);
         let mut snapshot = capture_scene_document(&mut app.world, stem);
@@ -200,7 +207,11 @@ fn available_scene_path(folder: &Path, stem: &str) -> PathBuf {
 }
 
 pub(crate) fn save_scene_document(path: &Path, relative: &str, scene: &SceneAsset) -> io::Result<()> {
-    let text = ron::ser::to_string_pretty(scene, ron::ser::PrettyConfig::default()).map_err(io::Error::other)?;
+    let bytes = if is_binary_scene(path) {
+        me_scene::format::encode_scene_bin(scene).map_err(io::Error::other)?
+    } else {
+        ron::ser::to_string_pretty(scene, ron::ser::PrettyConfig::default()).map_err(io::Error::other)?.into_bytes()
+    };
     let parent = path.parent().ok_or_else(|| io::Error::new(io::ErrorKind::InvalidInput, "Scene has no parent directory"))?;
     std::fs::create_dir_all(parent)?;
     let meta = AssetMeta::sidecar_path(path);
@@ -209,7 +220,7 @@ pub(crate) fn save_scene_document(path: &Path, relative: &str, scene: &SceneAsse
         let text = ron::ser::to_string_pretty(&value, ron::ser::PrettyConfig::default()).map_err(io::Error::other)?;
         atomic_write(&meta, text.as_bytes())?;
     }
-    atomic_write(path, text.as_bytes())
+    atomic_write(path, &bytes)
 }
 
 pub(crate) fn atomic_write(path: &Path, bytes: &[u8]) -> io::Result<()> {

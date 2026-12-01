@@ -7,7 +7,7 @@ use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
 
 mod skin_playback;
-pub use skin_playback::SkinPlayback3D;
+pub use skin_playback::{SkinBindPose3D, SkinPlayback3D};
 pub(crate) use skin_playback::update_skin_playback_system;
 
 /// Unity Animation Curve tangent interpolation mode (`Smooth` Hermite, `Linear`, or `Stepped` constant hold).

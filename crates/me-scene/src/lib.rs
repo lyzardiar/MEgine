@@ -13,6 +13,8 @@ mod canvas_controls;
 mod canvas_navigation;
 mod control_bindings;
 pub mod format;
+pub mod skinning_3d;
+pub use skinning_3d::SerializedSkinnedMesh3D;
 mod hierarchy;
 mod joint_bindings;
 mod record_keys;

@@ -106,6 +106,7 @@ impl EditorCompositor {
     }
 
     pub(crate) fn prepare_views(&mut self, app: &mut me_app::App, state: &mut crate::state::EditorState, paint: &PaintOutput) -> (crate::ViewportSceneSlot, crate::ViewportSceneSlot, crate::ViewportSceneSlot) {
+        if state.sync_skinning_3d(app, Some(&mut self.scene_renderer)) { app.tick_edit_only(); }
         self.scene_lighting_preview = crate::lighting_2d_panel::preview(state);
         let preview = crate::timeline_2d_actions::render_app(state, app, &mut self.animation_preview);
         let presented = if preview { self.animation_preview.as_mut().unwrap() } else { app };

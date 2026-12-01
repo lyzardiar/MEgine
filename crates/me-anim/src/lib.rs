@@ -11,7 +11,7 @@ pub use anim2d::{
     ControllerRef, FixedClock2D, Key2D, SpriteFrameRef, Track2D, TrackDiagnostic2D, TrackError2D,
     TrackKind2D, TrackProperty2D, TrackSample2D, TrackValue2D, WrapMode2D,
 };
-pub use clip::{upsert_key, AnimationClip, AnimatorStateMachine, CurveInterpMode, JointChannel, JointTrack, SkinPlayback3D, TimelinePlayer};
+pub use clip::{upsert_key, AnimationClip, AnimatorStateMachine, CurveInterpMode, JointChannel, JointTrack, SkinBindPose3D, SkinPlayback3D, TimelinePlayer};
 pub use controller::{
     AnimatorController, AnimatorParam, AnimatorParamValue, AnimatorStateNode, AnimatorTransition,
     ConditionOp, ParamCondition,

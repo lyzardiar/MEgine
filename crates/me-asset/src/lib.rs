@@ -17,6 +17,8 @@ mod file;
 pub mod gltf_skin;
 pub mod material;
 pub mod meta;
+mod model_index;
+pub use model_index::{ModelAssetIndex, ModelSource};
 mod rule_tile;
 mod script_index;
 pub mod server;
