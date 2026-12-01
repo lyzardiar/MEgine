@@ -104,6 +104,7 @@ pub fn build_editor_ui_tree(
     if crate::sprite_authoring_ui::clamp_scroll(&mut tree, state) { tree.compute_layout(width, height); }
     crate::insp_widgets::finalize_sliders(&mut tree);
     if let Some(rect) = find_rect(&tree, "scene_view") { state.lighting_view_origin.set([rect.x, rect.y]); }
+    crate::inspector_components::physics_3d::register_focus(&mut tree, state);
     crate::physics_2d::register_focus(&mut tree, app, state);
     crate::inspector_skin2d::register_focus(&tree, state);
     let mut tab_order = state.canvas_tab_order.borrow_mut();

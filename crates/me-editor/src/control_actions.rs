@@ -114,6 +114,7 @@ pub fn handle_unity_command(
     if crate::rule_tile_actions::command(name, state, app) || crate::lighting_2d_actions::command(name, state, app) { return true; }
     if crate::inspector_particle_2d::handle(name, state, app) || crate::tile_palette::command(name, state, app)
         || crate::inspector_tilemap::command(name, state, app)
+        || crate::inspector_components::physics_3d::command(name, state, app)
         || crate::physics_2d::handle_command(name, state, app)
         || crate::timeline_2d_actions::command(name, state, app)
         || handle_dock_widget_command(name, state)
@@ -128,9 +129,9 @@ pub fn handle_unity_command(
     }
     match name {
         // Play / Pause / Step
-        "PlayButton" => { crate::inspector_panel::script_actions::prepare_play(state, app); toggle_play(state, app); }
+        "PlayButton" => { crate::inspector_panel::script_actions::prepare_play(state, app); crate::inspector_components::physics_3d::commit_field(state, app, false); toggle_play(state, app); }
         "PauseButton" => state.toggle_pause(),
-        "StepButton" => { crate::inspector_panel::script_actions::prepare_play(state, app); state.step_play_frame(app); }
+        "StepButton" => { crate::inspector_panel::script_actions::prepare_play(state, app); crate::inspector_components::physics_3d::commit_field(state, app, false); state.step_play_frame(app); }
         "StopButton" => {
             if state.is_playing {
                 state.exit_play_mode(app);
@@ -340,7 +341,6 @@ pub fn handle_unity_command(
         "CreateCylinderBtn" => state.spawn_gameobject("cylinder", None, app),
         "CreatePlaneBtn" => state.spawn_gameobject("plane", None, app),
         "CreateQuadBtn" => state.spawn_gameobject("quad", None, app),
-        "CreatePhysicsBoxBtn" => state.spawn_gameobject("physics_box", None, app),
         "CreateDirLightBtn" => state.spawn_gameobject("dir_light", None, app),
         "CreateLightBtn" => state.spawn_gameobject("point_light", None, app),
         "CreateSpotLightBtn" => state.spawn_gameobject("spot_light", None, app),
@@ -359,10 +359,6 @@ pub fn handle_unity_command(
         "AddComp_Camera" => state.add_component_selected(app, "camera"),
         "AddComp_DirLight" => state.add_component_selected(app, "dir_light"),
         "AddComp_Light" => state.add_component_selected(app, "point_light"),
-        "AddComp_RigidBody" => state.add_component_selected(app, "rigidbody"),
-        "AddComp_BoxCol" => state.add_component_selected(app, "collider_box"),
-        "AddComp_SphereCol" => state.add_component_selected(app, "collider_sphere"),
-        "AddComp_CapsuleCol" => state.add_component_selected(app, "collider_capsule"),
         "AddComp_AudioSrc" => state.add_component_selected(app, "audio_source"),
         "AddComp_AudioLst" => state.add_component_selected(app, "audio_listener"),
         "AddComp_Timeline" => state.add_component_selected(app, "timeline"),

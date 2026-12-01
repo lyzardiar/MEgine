@@ -69,6 +69,7 @@ pub(crate) fn overlay_cfg(app: &App, state: &EditorState) -> ViewportOverlayConf
         camera_frame,
         camera_pos: cam_pos,
         clip_pixels: None,
+        physics_outlines: crate::inspector_components::physics_3d::scene_outlines(app, state),
     }
 }
 

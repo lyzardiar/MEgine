@@ -410,6 +410,7 @@ pub(crate) fn pixel_camera_value(input: &str) -> Option<u32> {
 
 pub(crate) fn commit_field(state: &mut EditorState, app: &mut App) {
     if crate::inspector_tilemap::commit_field(state, app) { return; }
+    if crate::inspector_components::physics_3d::commit_field(state, app, true) { return; }
     if crate::physics_2d::commit_field(state, app, true) { return; }
     state.focused_input = FocusedInput::None;
     let Some(field) = state.numeric_field.take() else { return };

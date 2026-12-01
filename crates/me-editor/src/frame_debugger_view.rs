@@ -57,11 +57,12 @@ fn image_rect(rect: UiRect, [w, h]: [u32; 2], native: bool, pan: [f32; 2]) -> [f
 
 pub(super) fn viewport_overlay(id: u32, scene: &ExtractedScene, size: [u32; 2], texture_limit: u32,
     mut overlay: ViewportOverlayConfig, game_gizmos: bool) -> Option<(ViewportOverlayConfig, Mat4, bool)> {
-    if id == 0 && !(overlay.show_grid || overlay.show_gizmos) || id == 2 && !(game_gizmos && scene.active_camera.is_some()) || !matches!(id, 0 | 2) {
+    if id == 0 && !(overlay.show_grid || overlay.show_gizmos || !overlay.physics_outlines.is_empty()) || id == 2 && !(game_gizmos && scene.active_camera.is_some()) || !matches!(id, 0 | 2) {
         return None;
     }
     overlay.camera_pos = scene.camera.position;
     if id == 2 {
+        overlay.physics_outlines = Default::default();
         overlay.show_grid = false;
         overlay.show_gizmos = true;
         overlay.gizmo_mode = GizmoMode::View;
@@ -78,7 +79,7 @@ impl EditorCompositor {
     pub(crate) fn render_frame_with_debugger(&mut self, scenes: &[(u32, &ExtractedScene, u32, u32)], overlay: ViewportOverlayConfig,
         state: &mut EditorState, paint: &PaintOutput, swapchain_view: &wgpu::TextureView, swapchain_size: [u32; 2]) -> Option<Frame2dStats> {
         let game_gizmos = state.game_show_gizmos;
-        self.update_debugger(scenes, overlay, state, paint, swapchain_size);
+        self.update_debugger(scenes, overlay.clone(), state, paint, swapchain_size);
         let fd = &state.tools.frame_dbg;
         let debug = fd.preview.as_ref().map(|view| DebugBlit {
             target: fd.target.id(), view, size: fd.attachment(fd.options.attachment).map_or_else(

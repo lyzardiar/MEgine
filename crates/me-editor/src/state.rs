@@ -69,6 +69,7 @@ pub struct EditorState {
     pub dock_leaf_rects: RefCell<Vec<(String, UiRect)>>,
     pub dock_split_rects: RefCell<Vec<(String, SplitAxis, UiRect)>>,
     pub(crate) tile_brush: crate::controls::tile_brush::TileBrush,
+    pub(crate) physics_3d_ui: crate::inspector_components::physics_3d::Physics3dUi,
     pub(crate) physics_ui: crate::physics_2d::PhysicsUi,
     pub(crate) scene_mask_clip: bool,
     pub(crate) particle_preview: crate::particle_preview::ParticlePreview,
@@ -297,6 +298,7 @@ impl EditorState {
             dock_leaf_rects: RefCell::new(Vec::new()),
             dock_split_rects: RefCell::new(Vec::new()),
             tile_brush: Default::default(),
+            physics_3d_ui: Default::default(),
             physics_ui: Default::default(),
             scene_mask_clip: true,
             particle_preview: Default::default(),
@@ -574,6 +576,7 @@ impl EditorState {
         crate::rule_tile_actions::finish_tint(self);
         self.tile_brush.menu_open = false;
         self.open_menu = OpenMenu::None;
+        self.physics_3d_ui.clear_popup();
         self.rule_tile.picker_anchor = None;
         self.script_ui.popup = None;
         if self.focused_input == FocusedInput::ScriptMenuSearch { self.focused_input = FocusedInput::None; }

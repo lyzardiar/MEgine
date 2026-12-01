@@ -195,7 +195,7 @@ pub struct FrameCaptureReport {
     pub events: Vec<FrameDebugEvent>,
 }
 
-#[derive(Clone, Copy)]
+#[derive(Clone)]
 pub struct FrameDebugOverlay { pub desc: OverlayDrawDesc, pub projection: Mat4, pub depth: bool }
 
 pub struct FrameCaptureInput<'a> {
@@ -298,10 +298,10 @@ impl FrozenFrameInputs {
         let target = FrameTarget { color: &self.color, depth: Some(&self.depth), size: self.size, format: self.format };
         let canvas = CanvasDraw { primitives: &self.primitives, glyph_atlas: self.glyphs.as_ref() };
         renderer.render_composed_frame_with_debug_lighting(&self.scene, target, CanvasPaint::Ordered(canvas), self.lighting_preview, &mut trace);
-        if let (Some(overlay), Some(overlay_renderer)) = (self.overlay, overlay_renderer) && !trace.stopped() {
+        if let (Some(overlay), Some(overlay_renderer)) = (self.overlay.as_ref(), overlay_renderer) && !trace.stopped() {
             let target = self.target.view_id();
             overlay_renderer.render_desc_with_debug(&renderer.gpu, &self.color, overlay.depth.then_some(&self.depth),
-                overlay.projection, overlay.desc, target, target, true, &mut trace);
+                overlay.projection, overlay.desc.clone(), target, target, true, &mut trace);
         }
     }
 }

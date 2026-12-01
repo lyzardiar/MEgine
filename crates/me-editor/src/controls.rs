@@ -536,6 +536,7 @@ impl EditorInputController {
             return;
         };
 
+        if state.open_menu == OpenMenu::Physics3dLayers && button != MouseButton::Left { state.close_menus(); return; }
         let joint_handle = name.starts_with("P2Handle_").then(|| name.clone());
         let (name, rect) = if joint_handle.is_some() {
             ("scene_view".into(), find_named_rect(tree, "scene_view").unwrap_or(rect))
@@ -628,7 +629,7 @@ impl EditorInputController {
         if !matches!(
             name.as_str(),
             "AgentPromptInput" | "HierarchySearchInput" | "HierRenameInput" | "ProjRenameInput" | "InspEntityName" | "AssetSearchInput" | "ProjectSearchInput" | "ConsoleSearchInput" | "ScriptMenuSearchInput" | "P2ConnectedBodySearch" | "ConnectedBodyPopup" | "P2ConnectedBodyList" | crate::rule_tile_actions::GROUP | crate::rule_tile_actions::COND_GROUP
-        ) && !name.starts_with("Scrub_") && !crate::physics_2d::same_draft_group(state, &name) && !crate::inspector_particle_2d::keep_text_focus(state, &name)
+        ) && !name.starts_with("Scrub_") && !crate::inspector_components::physics_3d::same_group(state, &name) && !crate::physics_2d::same_draft_group(state, &name) && !crate::inspector_particle_2d::keep_text_focus(state, &name)
             && !(crate::inspector_canvas_control_actions::is_field(&name) && state.numeric_field.as_deref() == Some(&name))
             && !(name.strip_prefix("CanvasEdit_").or_else(|| crate::lighting_2d_actions::input_id(&name)).is_some_and(|field| state.numeric_field.as_deref() == Some(field)))
         {
@@ -640,6 +641,9 @@ impl EditorInputController {
         }
         state.canvas_controls.focus = None;
         state.physics_ui.keyboard_target = None;
+        if state.open_menu != OpenMenu::Physics3dLayers { state.physics_3d_ui.keyboard_target = None; }
+        if crate::inspector_components::physics_3d::popup_press(&name, state, app) { return; }
+        if crate::inspector_components::physics_3d::pointer_focus(&name, state) { state.focus_panel = FocusPanel::Inspector; }
         if crate::physics_2d::popup_press(&name, state, app) { return; }
         if crate::physics_2d::is_joint_control(&name) { state.focus_panel = FocusPanel::Inspector; }
 
@@ -829,8 +833,6 @@ impl EditorInputController {
             "NormalTexPickBtn" => Some(OpenMenu::NormalTexPick),
             "InspTagPick" => Some(OpenMenu::TagPick),
             "InspLayerPick" => Some(OpenMenu::LayerPick),
-            "RbKindPickBtn" => Some(OpenMenu::BodyKindPick),
-            "ColShapePickBtn" => Some(OpenMenu::ColliderShapePick),
             "AudioClipPickBtn" => Some(OpenMenu::AudioClipPick),
             "ProjCreateBtn" => Some(OpenMenu::ProjectCreate),
             "ProjTypeFilterBtn" => Some(OpenMenu::ProjectTypeFilter),
@@ -852,6 +854,7 @@ impl EditorInputController {
             return;
         }
         if state.open_menu != OpenMenu::SceneContext { state.scene_ctx_point_2d = None; }
+        if crate::inspector_components::physics_3d::is_attachment(&name) && crate::inspector_components::physics_3d::command(&name, state, app) { state.close_menus(); return; }
         let keep_group_menu = state.open_menu == OpenMenu::Component && name == crate::inspector_canvas_group_actions::ADD;
         let keep_joint_menu = state.open_menu == OpenMenu::Component && matches!(name.as_str(), "P2Add_FixedJoint2D" | "P2Add_HingeJoint2D");
         if !keep_group_menu && !keep_joint_menu && !crate::script_debug_ui::keep_menu(state, &name) && !crate::lighting_2d_input::keep_menu(state, &name) { state.close_menus(); }

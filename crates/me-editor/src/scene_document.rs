@@ -27,12 +27,14 @@ impl EditorState {
             crate::lighting_2d_input::clear_selection(self);
         }
         if self.selected != entity && !self.inspector_locked {
-            if matches!(self.open_menu, crate::state::OpenMenu::PhysicsBodies | crate::state::OpenMenu::Skin3dPicker) { self.close_menus(); }
+            if matches!(self.open_menu, crate::state::OpenMenu::PhysicsBodies | crate::state::OpenMenu::Physics3dLayers | crate::state::OpenMenu::Skin3dPicker) { self.close_menus(); }
             self.insp_scroll = 0.0;
             self.script_ui.reveal.set(None);
             self.script_ui.focus_reveal.set(false);
             self.script_ui.reveal_scroll.set(None);
             self.script_ui.keyboard = None;
+            crate::inspector_components::physics_3d::cancel_field(self);
+            self.physics_3d_ui.keyboard_target = None;
             crate::physics_2d::cancel_draft(self);
             self.physics_ui.keyboard_target = None;
             if self.focused_input == crate::state::FocusedInput::InspectorCanvas {
@@ -98,6 +100,7 @@ impl EditorState {
         }
         app.tick_edit_only();
         crate::physics_2d::report_diagnostics(self, app);
+        crate::inspector_components::physics_3d::report_diagnostics(self, app);
         self.log("INFO", format!("Opened scene '{}'", self.rel_path(&path)));
         Ok(())
     }

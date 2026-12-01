@@ -52,6 +52,7 @@ pub fn attach_active_popover(
 
     let (anchor, entries): (&str, Vec<MenuEntry>) = match state.open_menu {
         OpenMenu::None | OpenMenu::ScriptDebugPopover | OpenMenu::ScriptAssetPick | OpenMenu::ScriptEntityPick | OpenMenu::ScriptSlotMenu => return,
+        OpenMenu::Physics3dLayers => return crate::inspector_components::physics_3d::attach(tree, root, state, app, [win_w, win_h]),
         OpenMenu::PhysicsLayers | OpenMenu::PhysicsBodies => {
             crate::physics_2d::attach_popup(tree, root, state, app, [win_w, win_h]);
             return;
@@ -157,7 +158,7 @@ pub fn attach_active_popover(
                 item_ex("CreateParentBtn", Some(ic::FOLDER_PLUS), "Create Empty Parent", "", has_sel, false),
                 item_ex("CreateChildBtn", Some(ic::PLUS), "Create Empty Child", "Alt+Shift+N", has_sel, false),
                 MenuEntry::Separator,
-                submenu("go-3d", Some(ic::HEXAGON), "3D Object", create_3d_object_entries()),
+                submenu("go-3d", Some(ic::HEXAGON), "3D Object", create_3d_object_entries(state.is_playing)),
                 crate::canvas_menus::sprite_menu(state.is_playing),
                 crate::canvas_menus::ui_menu(state.is_playing),
                 submenu("go-light", Some(ic::SUN), "Light", create_light_entries()),
@@ -262,7 +263,7 @@ pub fn attach_active_popover(
                 item("CreateEmptyBtn", Some(ic::BOX), "Create Empty", ""),
                 item_ex("CreateChildBtn", Some(ic::PLUS), "Create Empty Child", "", has_sel, false),
                 MenuEntry::Separator,
-                submenu("create-3d", Some(ic::HEXAGON), "3D Object", create_3d_object_entries()),
+                submenu("create-3d", Some(ic::HEXAGON), "3D Object", create_3d_object_entries(state.is_playing)),
                 crate::canvas_menus::sprite_menu(state.is_playing),
                 crate::canvas_menus::ui_menu(state.is_playing),
                 submenu("create-light", Some(ic::SUN), "Light", create_light_entries()),
@@ -379,7 +380,7 @@ pub fn attach_active_popover(
                 vec![
                     item_ex("ColShape_Box", Some(ic::BOX), "Box Collider", "", true, matches!(cur, Some(ColliderShape3D::Cuboid { .. }))),
                     item_ex("ColShape_Sphere", Some(ic::CIRCLE), "Sphere Collider", "", true, matches!(cur, Some(ColliderShape3D::Ball { .. }))),
-                    item_ex("ColShape_Capsule", Some(ic::SHAPES), "Capsule Collider", "", true, matches!(cur, Some(ColliderShape3D::CapsuleY { .. }))),
+                    item_ex("ColShape_Capsule", Some(ic::SHAPES), "Capsule Collider", "", true, matches!(cur, Some(ColliderShape3D::CapsuleX { .. } | ColliderShape3D::CapsuleY { .. } | ColliderShape3D::CapsuleZ { .. }))),
                 ],
             )
         }
@@ -446,7 +447,7 @@ fn build_component_menu_tree(state: &EditorState, app: &App, enabled: bool) -> V
     let command = if from_inspector { "InspAddParticle2D" } else { crate::particle_2d_ops::ATTACH };
     let effects = crate::particle_2d_ops::component_menu(state, app, target, command);
     if !enabled {
-        return vec![scripts, crate::physics_2d::component_menu(state, app), effects, item_ex("AddComp_Mesh", Some(ic::HEXAGON), "Select a GameObject first", "", false, false)];
+        return vec![scripts, crate::inspector_components::physics_3d::component_menu(state, app, target), crate::physics_2d::component_menu(state, app), effects, item_ex("AddComp_Mesh", Some(ic::HEXAGON), "Select a GameObject first", "", false, false)];
     }
     let mut entries = vec![
         scripts,
@@ -466,17 +467,7 @@ fn build_component_menu_tree(state: &EditorState, app: &App, enabled: bool) -> V
                 item("AddComp_Light", Some(ic::LIGHTBULB), "Point Light", ""),
             ],
         ),
-        submenu(
-            "comp-physics",
-            Some(ic::PACKAGE),
-            "Physics 3D",
-            vec![
-                item("AddComp_RigidBody", Some(ic::PACKAGE), "Rigidbody 3D", ""),
-                item("AddComp_BoxCol", Some(ic::BOX), "Box Collider", ""),
-                item("AddComp_SphereCol", Some(ic::CIRCLE), "Sphere Collider", ""),
-                item("AddComp_CapsuleCol", Some(ic::SHAPES), "Capsule Collider", ""),
-            ],
-        ),
+        crate::inspector_components::physics_3d::component_menu(state, app, target),
         submenu(
             "comp-audio",
             Some(ic::MUSIC),
