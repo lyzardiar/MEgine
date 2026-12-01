@@ -12,6 +12,7 @@ pub(crate) fn open_picker(state: &mut EditorState, anchor: &str, owner: Option<E
     state.canvas_picker_page = 0;
     state.open_menu = OpenMenu::CanvasPicker;
     state.anim2d.picker_owner = owner;
+    state.script_ui.event_binding_slot = None;
 }
 
 pub(crate) fn set_slot(state: &mut EditorState, app: &mut App, owner: Entity, slot: u32, target: Option<Entity>) {
@@ -103,10 +104,12 @@ pub(crate) fn pick_entries(state: &EditorState, app: &App, anchor: &str) -> Opti
 }
 
 fn binding_anchor(anchor: &str) -> bool {
-    anchor == "Btn_Anim2dAddSlot" || ["Slot_Anim2dBind_", "Btn_Tl2dRebindSlot_", "Btn_Tl2dPickUnbound_", "Btn_Tl2dRebindChild_"].iter().any(|prefix| anchor.starts_with(prefix))
+    matches!(anchor, "Btn_Anim2dAddSlot" | "Btn_Tl2dEventBindSlot")
+        || ["Slot_Anim2dBind_", "Btn_Anim2dEventBind_", "Btn_Tl2dRebindSlot_", "Btn_Tl2dPickUnbound_", "Btn_Tl2dRebindChild_"].iter().any(|prefix| anchor.starts_with(prefix))
 }
 
 fn pick_slot(state: &EditorState, app: &App, anchor: &str) -> Option<u32> {
+    if anchor == "Btn_Tl2dEventBindSlot" { return state.script_ui.event_binding_slot; }
     if anchor == "Btn_Anim2dAddSlot" {
         let player = app.world.get::<AnimationPlayer2D>(state.anim2d.picker_owner?)?;
         return (1..).find(|slot| !player.bindings().contains_key(slot));
@@ -275,7 +278,7 @@ pub(crate) fn command(name: &str, state: &mut EditorState, app: &mut App) -> boo
         },
         _ if name.starts_with("Tl2dBoneMore_") || name.starts_with("Btn_Tl2dRebindJoint_") => open_picker(state, name, timeline_owner),
         _ if name.starts_with("Btn_Tl2dSlotTrack_") => open_picker(state, name, timeline_owner),
-        _ if binding_anchor(name) => open_picker(state, name, if name.starts_with("Btn_Tl2d") { timeline_owner } else { owner }),
+        _ if binding_anchor(name) && name != "Btn_Tl2dEventBindSlot" => open_picker(state, name, if name.starts_with("Btn_Tl2d") { timeline_owner } else { owner }),
         _ if name.starts_with("Btn_Anim2dClearSlot_") || name.starts_with("Btn_Tl2dClearSlot_") => {
             if let Some(slot) = name.rsplit_once('_').and_then(|(_, s)| s.parse().ok())
                 && let Some(owner) = if name.starts_with("Btn_Tl2d") { timeline_owner } else { owner } { set_slot(state, app, owner, slot, None); }

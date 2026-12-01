@@ -4479,3 +4479,10 @@ CIFU-01 归因：`git diff --numstat af8b921 76af5b2 -- <五个高水位文件>`
 - 范围为 `crates/me-scene/src/animation_2d/`、`crates/me-scene/src/script_host.rs`、Editor Play 启动及 Player 原生／离屏启动。场景归档仍为 `MSCENE24`。控制器可达片段由 `me_scene::animation_2d::reachable_clips` 提供给载荷收集。
 - `cargo test --locked -q -p me-scene --lib -- animation_2d::tests --nocapture` 退出 0，12 项通过。Editor／Player 脚本会话模式都在 F0 提交一次且步数为零，回调读到当前姿态，日志记录作者 ID。预览与刷新零派发，硬切、退出点、真实混合期目标独占、同子步活跃状态、重播与暂停边界、告警去重和恢复后重报均通过。
 - 固定候选待 `task_f34da305` 合入片段、脚本与载荷后对账。关注源态扫掠与目标首点共用配额、槽故障后队列继续，以及重放时 Editor 与 Player 的槽位日志逐项一致。见 [系统规格 §5.5～5.6](designs/animation-clip-events.md)。
+
+## Timeline 2D 事件接收槽与 Inspector（`subtask_f2d5b65d`）
+
+- 原基线为 `746624d`，联编使用其下游前置 `d7a20a2` 的 Clip v1 事件、2D Animator 转移和脚本派发接口。实体槽、资产诊断卡和状态侧栏由 `crates/me-editor/src/inspector_anim2d_events.rs` 及其子模块提供。旧绑定拾取器继续提交场景事务，资产检视和 Animator 事件跳转保持只读。
+- Timeline 底栏从 `crate::inspector_anim2d::events` 调用 `receiver_status(state, app, owner, marker)`、`method_candidates(state, app, owner, slot)`、`open_binding_picker(state, app, owner, slot, anchor)`。固定 `Btn_Tl2dEventBindSlot` 将槽号交给现有拾取器。另开放 `reveal_target`、`copy_handler_stub(state, app, target, marker)` 和 `reveal_fault`。Timeline 自己持有事件选择和 Clip 历史。共享接线变更位于 `timeline_2d_actions.rs`、`timeline_2d_actions/commands.rs`。
+- `crates/me-script/src/loader/event_methods.rs` 复用只读脚本资产解析、TS 类型擦除和 JavaScript 语法树，以内容哈希失效。公共同步方法候选过滤保留钩子、字段、异步方法及非函数值。静态信息无法解析的动态导出保留手动函数名入口。运行态熔断从现有 ScriptHost 槽状态读取。
+- 定向命令 `cargo test --locked -q -p me-editor anim2d_event_inspector --message-format=short -- --nocapture` 和 `cargo test --locked -q -p me-script --lib static_event_methods --message-format=short -- --nocapture`，日志位于 `tmp/docs-artifacts/testing-batches/animation-clip-events/subtask-f2d5b65d/`。事件回调实测、Timeline 底栏与双端载荷在 `task_55114601`／`task_51e958a6` 集成批次验证，本条随动画事件母任务计数。
