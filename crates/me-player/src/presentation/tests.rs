@@ -141,3 +141,54 @@ fn sprite_skin_player_startup_rejects_invalid_weights_only_when_enabled() {
     app.world.get_mut::<SpriteSkin2D>(arm).unwrap().enabled = false;
     assert!(start(&mut app).is_ok());
 }
+
+#[test]
+fn player_particle_flipbook_preflights_unused_slots_at_f0_and_accepts_source_fallback() {
+    use me_scene::SceneName;
+    use me_vfx::{ParticleFlipbook2D, ParticleFlipbookFrame2D, ParticleSystem2D};
+
+    let path = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../tmp/docs-artifacts/subtask-6fb71191").join(format!("player-f0-{}", std::process::id()));
+    let project = Project(path);
+    fs::create_dir_all(project.0.join("assets")).unwrap();
+    let source_path = "assets/Particle.png";
+    let source = project.0.join(source_path);
+    image::RgbaImage::from_pixel(4, 4, image::Rgba([255, 0, 0, 255])).save(&source).unwrap();
+    let mut meta = AssetMeta::for_path(source_path, ImporterKind::Sprite);
+    meta.sprite.mode = SpriteMode::Multiple;
+    let slice = meta.sprite.add_slice("Frame".into(), [0, 0, 2, 2]).unwrap();
+    meta.write(&source).unwrap();
+    let valid = ParticleFlipbookFrame2D { sprite_guid: Some(meta.guid), sprite_path: source_path.into(), sprite_slice_id: slice };
+    let solid = ParticleFlipbookFrame2D { sprite_slice_id: 15, ..Default::default() };
+    let missing = ParticleFlipbookFrame2D { sprite_slice_id: 37, ..valid.clone() };
+
+    let mut app = App::new();
+    let entity = app.world.spawn((SceneName("Dormant emitter".into()), SceneActive(false), ParticleSystem2D { play_on_awake: false,
+        sprite_path: "assets/Dormant.png".into(), flipbook: ParticleFlipbook2D { enabled: true, frames: vec![valid.clone(), solid, missing], ..Default::default() },
+        ..Default::default() })).id();
+    let gpu = GpuDevice::new_headless(GpuDeviceConfig::default()).unwrap();
+    let start = |app: &mut App| Presentation::new(app, Arc::clone(&gpu), HEADLESS_FORMAT, &project.0, None);
+    let error = start(&mut app).err().expect("unused invalid slot must fail startup");
+    for expected in ["Dormant emitter", "frames[2]", source_path, "missing slice ID 37", &meta.guid.to_string()] {
+        assert!(error.contains(expected), "{error}");
+    }
+    app.world.get_mut::<ParticleSystem2D>(entity).unwrap().flipbook.frames[2] = valid.clone();
+    assert!(start(&mut app).is_ok(), "active table ignores the legacy Sprite");
+
+    let atlas_path = "assets/Particle.spriteatlas.ron";
+    let key = SpriteKey { guid: meta.guid, slice_id: slice };
+    let atlas = SpriteAtlas { entries: vec![SpriteAtlasEntry::Sprite { guid: meta.guid, path: source_path.into(), slice_id: slice }], ..Default::default() };
+    atlas.write(&project.0.join(atlas_path)).unwrap();
+    AssetMeta::for_path(atlas_path, ImporterKind::SpriteAtlas).write(&project.0.join(atlas_path)).unwrap();
+    bake_sprite_atlases(&project.0, false).unwrap();
+    let catalog = SpriteAtlasCatalog::open(&project.0, &SpriteAssetIndex::scan(&project.0).unwrap()).unwrap();
+    let (manifest, entry) = catalog.lookup(key).unwrap();
+    fs::remove_file(catalog.page_path(manifest, entry.page_index).unwrap()).unwrap();
+    assert!(start(&mut app).is_ok(), "missing atlas page accepts valid source fallback");
+
+    let mut emitter = app.world.get_mut::<ParticleSystem2D>(entity).unwrap();
+    emitter.flipbook.enabled = false;
+    emitter.flipbook.frames[2].sprite_slice_id = 37;
+    assert!(start(&mut app).err().unwrap().contains("assets/Dormant.png"));
+    app.world.get_mut::<ParticleSystem2D>(entity).unwrap().sprite_path.clear();
+    assert!(start(&mut app).is_ok(), "disabled table ignores its unavailable frames");
+}

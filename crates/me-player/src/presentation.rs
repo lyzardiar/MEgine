@@ -3,18 +3,20 @@ use me_base::AssetGuid;
 use me_gpu::{wgpu, GlyphAtlas, GpuDevice, OrderedPrimitive};
 use me_render::frame_debugger::{FrameCaptureInput, FrameDebugTarget, FrozenFrameSession, PreviewOptions};
 use me_render::{CanvasDraw, ExtractedScene, FrameTarget, SceneRenderer, SpriteRenderer, SpriteRigAssets2D};
-use me_render::particle_2d_assets::{ParticleSpritePolicy, particle_sprite_reference};
-use me_render::particle_2d_frame::{ExtractedParticles2D, ParticleDrawFrame2D, resolve_frame_sprite};
+use me_render::particle_2d_assets::ParticleSpritePolicy;
+use me_render::particle_2d_frame::{ExtractedParticles2D, ParticleDrawFrame2D};
 use me_render::sprite_assets::{LoadedSprite, SpriteAssets, SpriteAtlasBinding, SpriteReference};
 use me_render::tile_assets::TileAssets;
 use me_render::tilemap::authored_tile_references;
 use me_scene::animation_2d::{AnimationAssets2D, AnimationRuntime2D};
-use me_scene::{SceneName, UiImage};
+use me_scene::UiImage;
 use me_ui_bridge::CanvasRuntime;
-use me_vfx::ParticleSystem2D;
 use std::collections::{BTreeSet, HashMap};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
+
+mod particles;
+pub use particles::report_particles;
 
 pub const HEADLESS_FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Rgba8UnormSrgb;
 
@@ -83,11 +85,7 @@ impl Presentation {
                 }
             }
         }
-        for (entity, emitter) in app.world.query::<(me_ecs::Entity, &ParticleSystem2D)>().iter(&app.world) {
-            if emitter.validate().is_err() { continue; }
-            let reference = particle_sprite_reference(emitter);
-            resolve_frame_sprite(&mut renderer, &mut assets, project, entity, &reference, ParticleSpritePolicy::Player).map_err(|err| err.to_string())?;
-        }
+        particles::preflight(app, &mut renderer, &mut assets, project)?;
         AnimationRuntime2D::begin(&mut app.world, animations);
         Ok(Self { renderer, sprites, text: None, primitives: Vec::new(), assets, project: project.to_path_buf() })
     }
@@ -161,18 +159,6 @@ impl Presentation {
             gpu, renderer: &mut self.renderer, overlay_renderer: None, overlay: None, scene: app.world.resource::<ExtractedScene>(),
             canvas, target: FrameDebugTarget::GameView, size, format: HEADLESS_FORMAT,
         }).map_err(|err| format!("capture frame debugger: {err}"))
-    }
-}
-
-pub fn report_particles(app: &App, frame: u64) {
-    fn decimal(value: Option<impl ToString>) -> String { value.map_or_else(|| "none".into(), |value| value.to_string()) }
-    let scene = app.world.resource::<ExtractedScene>();
-    for emitter in scene.particle_draws_2d.stats() {
-        let name = app.world.get::<SceneName>(emitter.entity).map_or_else(|| format!("{:?}", emitter.entity), |name| name.0.clone());
-        let [first, last] = emitter.alive_ordinals.map_or([None; 2], |bounds| bounds.map(Some));
-        let stats = emitter.stats;
-        println!("Particle2D frame={frame} emitter={name} seed={} requested={} spawned={} expired={} dropped_capacity={} alive={} quads={} first_ordinal={} last_ordinal={}",
-            decimal(emitter.seed), stats.requested, stats.spawned, stats.expired, stats.dropped_capacity, stats.alive, emitter.quads, decimal(first), decimal(last));
     }
 }
 

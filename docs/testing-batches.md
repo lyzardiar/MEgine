@@ -4206,3 +4206,10 @@ try {
 - 冻结见证 `crates/me-scene/src/format/fixtures/particle_flipbook_v22.{bin,ron}` 使用 `e18e325` 原写入器从相邻 RON 生成。二进制 10,812 字节，SHA-256 为 `f65b791d3ad0d981285ab96344ae8445ceba39f1f91f4ef1c767d16711acfd50`。同时复用 `crates/me-scene/tests/fixtures/particle-v{17,18,19}.bin`。
 - Debug 快检均退出 0。`cargo test --locked -q -p me-vfx flipbook` 通过 7 项，`cargo test --locked -q -p me-scene particle` 通过 18 项，`cargo test --locked -q -p me-scene --lib format:: -- --skip particle` 通过 83 项，`cargo test --locked -q -p me-render particle_2d` 通过 5 项。冻结见证与相邻 RON 解码值相等，原字节无变动。
 - 待批次验证。随主程序集成候选执行夹具 A～C，核对逐槽绘制与像素、Inspector／预览回放、旧单 Sprite 像素和三端 Cook 依赖闭包。风险集中于后续 Editor／Player 帧索引消费及并发归档升版，若下一版本已被占用，由主程序按实际合入顺序编号。
+
+## 2D 粒子逐槽绘制、Frame Debugger 与 Player F0 预检（`subtask_6fb71191`）
+
+- `crates/me-render/src/{particle_2d_assets.rs,particle_2d_frame.rs,particle_2d_frame/sprites.rs,sprite_assets.rs}` 逐槽解析资源，沿用世界 2D 的相邻绑定页拆批。空表回退单图并去重告警，显式空槽保留粒子染色，坏槽仅替换命中的粒子。Frame Debugger 保留当前 Sprite GUID、切片、实体与排序键。`crates/me-asset/src/sprite_index.rs` 提供激活槽的严格身份检查。`crates/me-editor/src/{canvas_preview.rs,particle_preview_scene.rs}` 复用同一绘制入口并在视口绘制前刷新帧槽资源。
+- `crates/me-player/src/presentation/particles.rs` 通过 `Presentation::new` 在固定步和离屏捕获前按槽号检查激活表。坏槽报告实体、槽号、引用和原因，图集缺页时继续使用有效源图。活跃表日志按提交顺序输出 `frame_indices`，超过 64 项附剩余计数。
+- `cargo test --locked -q -p me-render particle_2d` 通过 6 项，`cargo test --locked -q -p me-player particle_flipbook` 通过 2 项，失败均为 0。`cargo check --locked -p me-player --message-format=short -q` 与 `cargo check --locked -p me-editor --message-format=short -q` 均退出 0。GPU 测试在单槽绑定下捕获 3 段 Draw Call，确认各段来源及排序键。实际 Player 使用 `--frames 0 --headless-capture` 读取含停播粒子的最小场景，退出 1，诊断含场景实体 `42`、`frames[1]`、`assets/LateMissing.png`、切片 `23` 及缺源图原因，未生成 PNG。
+- 待在集成候选运行夹具 A～C 的 Editor／Player 像素与来源对照，以及旧单图跨宿主回归。验证还需覆盖同一暂停步的重烘焙和缺页回源，重点检查图集代次及素材变化后帧索引和作者数据的连续性。
