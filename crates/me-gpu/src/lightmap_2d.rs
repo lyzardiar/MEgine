@@ -112,6 +112,7 @@ pub struct LightMap2DPassInfo<'a> {
 
 /// Receives physical pass boundaries, including the continuation after stencil rollover.
 pub trait LightMap2DObserver {
+    fn captures_draw_events(&self) -> bool { true }
     fn begin_pass(&mut self, info: &LightMap2DPassInfo<'_>) -> Option<wgpu::RenderPassTimestampWrites<'_>>;
     /// Returns true to stop encoding immediately after the reported event, for replay.
     fn event(&mut self, event: LightMap2DEvent) -> bool;
@@ -241,9 +242,10 @@ impl LightMap2DRenderer {
     fn render_pass(&self, gpu: &GpuDevice, encoder: &mut wgpu::CommandEncoder, info: &LightMap2DPassInfo<'_>,
         stencil: &wgpu::TextureView, buffers: SliceBuffers<'_>, draws: &[PointDraw], observer: &mut Option<&mut dyn LightMap2DObserver>,
     ) -> bool {
+        let trace_draws = observer.as_ref().is_some_and(|o| o.captures_draw_events());
         let query = observer.as_deref_mut().and_then(|o| o.begin_pass(info))
             .map(|w| (w.query_set.clone(), w.beginning_of_pass_write_index, w.end_of_pass_write_index));
-        let started = observer.as_ref().map(|_| std::time::Instant::now());
+        let started = trace_draws.then(std::time::Instant::now);
         let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
             label: Some(LIGHTMAP_2D_PASS),
             color_attachments: &[Some(wgpu::RenderPassColorAttachment {
@@ -259,7 +261,7 @@ impl LightMap2DRenderer {
             }),
             occlusion_query_set: None, multiview_mask: None,
         });
-        let mut stopped = report(observer, started, LightMap2DEventKind::Clear, None, 0..0, 0..0);
+        let mut stopped = trace_draws && report(observer, started, LightMap2DEventKind::Clear, None, 0..0, 0..0);
         if !stopped && !draws.is_empty() {
             pass.set_bind_group(0, buffers.uniform, &[]);
             let mut stencil_ref = 0;
@@ -270,23 +272,23 @@ impl LightMap2DRenderer {
                 if has_shadow {
                     stencil_ref += 1;
                     pass.set_stencil_reference(stencil_ref);
-                    let started = observer.as_ref().map(|_| std::time::Instant::now());
+                    let started = trace_draws.then(std::time::Instant::now);
                     pass.set_pipeline(&self.stencil);
                     pass.set_vertex_buffer(0, buffers.triangles.unwrap().slice(..));
-                    if observer.is_some() { pass.insert_debug_marker(LightMap2DEventKind::ShadowStencil.label()); }
+                    if trace_draws { pass.insert_debug_marker(LightMap2DEventKind::ShadowStencil.label()); }
                     pass.draw(draw.stencil_vertices.clone(), 0..1);
-                    stopped = report(observer, started, LightMap2DEventKind::ShadowStencil, Some(draw.point_index), draw.stencil_vertices.clone(), 0..1);
+                    stopped = trace_draws && report(observer, started, LightMap2DEventKind::ShadowStencil, Some(draw.point_index), draw.stencil_vertices.clone(), 0..1);
                     if stopped { break; }
                 }
                 pass.set_vertex_buffer(0, buffers.points.unwrap().slice(..));
                 let pipeline = if has_shadow { &self.lit } else { &self.unshadowed };
                 for pipeline in std::iter::once(pipeline).chain(draw.partial_shadow.then_some(&self.shadowed)) {
-                    let started = observer.as_ref().map(|_| std::time::Instant::now());
+                    let started = trace_draws.then(std::time::Instant::now);
                     pass.set_pipeline(pipeline);
-                    if observer.is_some() { pass.insert_debug_marker(LightMap2DEventKind::Accumulate.label()); }
+                    if trace_draws { pass.insert_debug_marker(LightMap2DEventKind::Accumulate.label()); }
                     let instances = draw.instance..draw.instance + 1;
                     pass.draw(0..4, instances.clone());
-                    stopped = report(observer, started, LightMap2DEventKind::Accumulate, Some(draw.point_index), 0..4, instances);
+                    stopped = trace_draws && report(observer, started, LightMap2DEventKind::Accumulate, Some(draw.point_index), 0..4, instances);
                     if stopped { break; }
                 }
                 if stopped { break; }

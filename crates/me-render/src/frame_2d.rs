@@ -218,9 +218,10 @@ impl SceneRenderer {
         let state = &mut self.frame_2d;
         let view_proj = frame.view_proj();
         let lighting_enabled = preview.enabled() && stats.lighting.active_lights > 0 && view_proj.is_finite();
+        let capture_sources = debug.as_ref().is_some_and(|debug| debug.captures_draw_events());
         state.lit_ranges.clear();
         if !pure_ortho && !has_world_stream {
-            build_sprite_quads(&scene.sprites, &state.sprites, &mut state.world_quads, frame.grid, debug.is_some(),
+            build_sprite_quads(&scene.sprites, &state.sprites, &mut state.world_quads, frame.grid, capture_sources,
                 lighting_enabled.then_some((view_proj, &mut state.lit_ranges)));
             if state.world_quads.is_empty() && canvas.is_empty() { return stats; }
         }
@@ -239,10 +240,10 @@ impl SceneRenderer {
                 let mut info = color_pass("world_sprites_2d", attachment, view, wgpu::LoadOp::Load);
                 if has_world_stream {
                     stats.tilemap = state.tilemaps.prepare(WorldStream { gpu, textures, layers: &scene.tilemaps, sprites: &scene.sprites,
-                        sprite_textures: &state.sprites, projection: &frame, external, capture_sources: debug.is_some(), lit_external: &scene.lighting_2d.lit_external }, &mut state.world_quads,
+                        sprite_textures: &state.sprites, projection: &frame, external, capture_sources, lit_external: &scene.lighting_2d.lit_external }, &mut state.world_quads,
                         lighting_enabled.then_some(&mut state.lit_ranges));
                 } else if pure_ortho {
-                    build_sprite_quads(&scene.sprites, &state.sprites, &mut state.world_quads, frame.grid, debug.is_some(),
+                    build_sprite_quads(&scene.sprites, &state.sprites, &mut state.world_quads, frame.grid, capture_sources,
                         lighting_enabled.then_some((view_proj, &mut state.lit_ranges)));
                 }
                 let visible = state.lit_ranges.iter().fold(0, |bits, range| bits | rank_bit(range.rank))
@@ -352,16 +353,18 @@ fn clear_target(gpu: &GpuDevice, encoder: &mut wgpu::CommandEncoder, debug: &mut
     let mut info = color_pass(label, name, view, wgpu::LoadOp::Clear(color));
     info.depth = depth.map(|view| DebugAttachment { name: "target_depth", view, array_layer: None,
         ops: wgpu::Operations { load: wgpu::LoadOp::Clear(1.0), store: wgpu::StoreOp::Store } });
+    let started = debug.as_ref().filter(|debug| debug.captures_draw_events()).map(|_| std::time::Instant::now());
     let writes = debug.as_deref_mut().and_then(|debug| debug.begin_pass(&info));
-    let started = std::time::Instant::now();
     OrderedQuadRenderer::clear_target_with_timing(encoder, view, color, depth, label, writes);
-    record_clear(debug, label, elapsed_us(Some(started)));
+    record_clear(debug, label, elapsed_us(started));
     if let Some(debug) = debug { debug.end_pass(gpu, encoder, &info); }
 }
 
 struct QuadTrace<'a> { debug: &'a mut dyn FrameDebug3d, stage: &'static str }
 
 impl OrderedDrawObserver for QuadTrace<'_> {
+    fn captures_draw_events(&self) -> bool { self.debug.captures_draw_events() }
+
     fn draw(&mut self, draw: OrderedDrawInfo) -> bool {
         self.debug.ordered_draw(self.stage, draw);
         self.debug.stopped()

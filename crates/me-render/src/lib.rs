@@ -10,6 +10,8 @@ mod frame_2d;
 mod frame_camera;
 pub mod lighting_2d;
 pub mod frame_debugger;
+pub mod gpu_profiler;
+pub mod gpu_profiler_stats;
 mod frame_debug_preview;
 pub mod gizmo;
 mod gizmo_mesh;

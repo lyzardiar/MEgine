@@ -151,11 +151,13 @@ impl FrameDebugFeatures {
 /// The caller owns the report, global cursor and timing collector across scene and overlay submits.
 pub trait FrameDebug3d {
     fn stopped(&self) -> bool;
+    fn captures_draw_events(&self) -> bool { true }
     fn features(&self) -> FrameDebugFeatures { FrameDebugFeatures::default() }
     fn graph_compiled(&mut self, culled_passes: usize);
     fn graph_inspected(&mut self, _inspection: GraphInspection) {}
     fn begin_submit(&mut self, label: &'static str);
     fn begin_pass(&mut self, pass: &DebugPass<'_>) -> Option<wgpu::RenderPassTimestampWrites<'_>>;
+    fn begin_compute_pass(&mut self, _label: &str) -> Option<wgpu::ComputePassTimestampWrites<'_>> { None }
     fn event(&mut self, event: DebugEvent);
     fn ordered_draw(&mut self, _stage: &'static str, _draw: me_gpu::OrderedDrawInfo) {}
     /// Called after the render pass closes, while its attachments are still valid for preview.
@@ -196,7 +198,7 @@ pub(crate) fn close_pass(mut pass: wgpu::RenderPass<'_>, debug: Option<&DebugPas
 }
 
 pub(crate) fn record_clear(debug: &mut Option<&mut dyn FrameDebug3d>, label: &'static str, cpu_encode_us: f64) {
-    if let Some(debug) = debug.as_deref_mut() {
+    if let Some(debug) = debug.as_deref_mut().filter(|debug| debug.captures_draw_events()) {
         debug.event(DebugEvent { kind: DebugEventKind::ClearPass, stage: "clear", source_label: label, mesh: None,
             pipeline: None, bindings: &[], cpu_encode_us });
     }
@@ -207,13 +209,14 @@ pub(crate) fn encode_draw(
     kind: DebugEventKind, stage: &'static str, source_label: &'static str,
     pipeline: Option<&DebugPipeline>, bindings: &'static [&'static str], mesh: Option<DebugMeshDraw>,
 ) -> bool {
-    let started = debug.as_ref().map(|_| Instant::now());
+    let trace = debug.as_deref_mut().filter(|debug| debug.captures_draw_events());
+    let started = trace.as_ref().map(|_| Instant::now());
     match kind {
         DebugEventKind::ClearPass => unreachable!("attachment clears are encoded at pass begin"),
         DebugEventKind::Draw { vertices: (v0, v1), instances: (i0, i1) } => pass.draw(v0..v1, i0..i1),
         DebugEventKind::DrawIndexed { indices: (i0, i1), base_vertex, instances: (s0, s1) } => pass.draw_indexed(i0..i1, base_vertex, s0..s1),
     }
-    if let Some(debug) = debug.as_deref_mut() {
+    if let Some(debug) = trace {
         debug.event(DebugEvent { kind, stage, source_label, mesh, pipeline: pipeline.map(|pipe| pipe.state), bindings, cpu_encode_us: elapsed_us(started) });
         return debug.stopped();
     }

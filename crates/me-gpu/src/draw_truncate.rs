@@ -52,6 +52,7 @@ pub struct OrderedDrawInfo {
 }
 
 pub trait OrderedDrawObserver {
+    fn captures_draw_events(&self) -> bool { true }
     fn draw(&mut self, draw: OrderedDrawInfo) -> bool;
 }
 

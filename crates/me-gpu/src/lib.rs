@@ -37,6 +37,7 @@ pub use resources::{
 };
 pub use sdf_ui::{SdfRectInstance, SdfUiRenderer};
 pub use timestamp::{GpuTimestampCollector, GpuTimestampFrame, GpuTimestampReadback, MAX_TIMESTAMP_PASSES};
+pub use timestamp::{GpuTimestampRing, GpuTimestampRingCounters, RawGpuTimestamps, LIVE_RING_SLOTS};
 pub use ui_text::{TextQuadInstance, UiTextRenderer};
 pub use viewport_blit::{BlitParams, ViewportBlitRenderer};
 pub use wgpu;

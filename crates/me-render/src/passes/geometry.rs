@@ -11,7 +11,7 @@ fn draw_mesh(
     debug: &mut Option<&mut dyn FrameDebug3d>, pass: &mut wgpu::RenderPass<'_>, pkt: &DrawPacket,
     pipeline: &DebugPipeline, stage: &'static str, group: &'static [&'static str], indices: MeshAllocation,
 ) -> bool {
-    let mesh = debug.is_some().then(|| DebugMeshDraw {
+    let mesh = debug.as_ref().is_some_and(|debug| debug.captures_draw_events()).then(|| DebugMeshDraw {
         mesh_id: pkt.mesh_id, entity: pkt.entity, obj_idx: pkt.obj_idx,
         vertex_count: pkt.mesh.vertex_count, triangle_count: pkt.mesh.index_count / 3,
         vertex_offset_bytes: pkt.mesh.vertex_offset_bytes, index_offset_bytes: indices.index_offset_bytes,
@@ -80,7 +80,7 @@ impl ShadowPassNode {
             multiview_mask: None,
         };
         let info = ctx.data.is_some().then(|| DebugPass::from_descriptor(&desc, Some(ctx.node), "", name, layer));
-        let clear_started = info.as_ref().map(|_| std::time::Instant::now());
+        let clear_started = ctx.data.as_ref().filter(|debug| debug.captures_draw_events()).map(|_| std::time::Instant::now());
         let mut pass = begin_pass(ctx.encoder, ctx.data, desc, info.as_ref());
         let clear_encode_us = elapsed_us(clear_started);
         let mut drew = false;
@@ -224,7 +224,7 @@ impl RenderNode<Option<&mut dyn FrameDebug3d>> for ForwardPbrPassNode {
             multiview_mask: None,
         };
         let info = ctx.data.is_some().then(|| DebugPass::from_descriptor(&desc, Some(ctx.node), "hdr_color", "main_depth", None));
-        let clear_started = info.as_ref().map(|_| std::time::Instant::now());
+        let clear_started = ctx.data.as_ref().filter(|debug| debug.captures_draw_events()).map(|_| std::time::Instant::now());
         let mut pass = begin_pass(ctx.encoder, ctx.data, desc, info.as_ref());
         let clear_encode_us = elapsed_us(clear_started);
 
