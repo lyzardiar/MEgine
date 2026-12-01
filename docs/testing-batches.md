@@ -4509,3 +4509,36 @@ python -B scripts/check-arch.py
 ```
 
 [命令退出码与证据指纹](../tmp/docs-artifacts/testing-batches/animation-clip-events/task_f34da305/receipt.json)
+
+## Timeline 2D 事件接收槽与 Inspector（`subtask_f2d5b65d`）
+
+- 原基线为 `746624d`，联编使用其下游前置 `d7a20a2` 的 Clip v1 事件、2D Animator 转移和脚本派发接口。实体槽、资产诊断卡和状态侧栏由 `crates/me-editor/src/inspector_anim2d_events.rs` 及其子模块提供。旧绑定拾取器继续提交场景事务，资产检视和 Animator 事件跳转保持只读。
+- Timeline 底栏从 `crate::inspector_anim2d::events` 调用 `receiver_status(state, app, owner, marker)`、`method_candidates(state, app, owner, slot)`、`open_binding_picker(state, app, owner, slot, anchor)`。将实际绑定／重绑控件 ID 作为锚点，固定 `Btn_Tl2dEventBindSlot` 和 `Btn_Tl2dEventRebindSlot` 共用现有拾取器。另开放 `reveal_target`、`copy_handler_stub(state, app, target, marker)` 和 `reveal_fault`。Timeline 映射底栏文案和动作，持有事件选择和 Clip 历史。共享接线变更位于 `timeline_2d_actions.rs`、`timeline_2d_actions/commands.rs`。
+- `crates/me-script/src/loader/event_methods.rs` 复用只读脚本资产解析、TS 类型擦除和 JavaScript 语法树，以内容哈希失效。公共同步方法候选过滤保留钩子、字段、异步方法及非函数值。静态信息无法解析的动态导出保留手动函数名入口。运行态熔断从现有 ScriptHost 槽状态读取。
+- `cargo test --locked -q -p me-script --lib static_event_methods --message-format=short -- --nocapture` 1 通过，退出 0。旧共享依赖曾导致导入错误，刷新候选的依赖入口时间戳后通过。
+- `cargo test --locked -q -p me-editor --config profile.dev.package.me-base.debug=1 anim2d_event_inspector --message-format=short -- --nocapture` 4 通过，退出 0。共享缓存恢复继续使用主 `target/`。用例覆盖 JS／TS 候选、Slot 3 补绑单笔事务、Slot 5 缺失与一次场景撤销重连、实际派发回滚与健康槽提交、Stop 后熔断消失、容错 Clip 卡片、Animator 硬切／混合提示和 200 px Inspector 命中。两条日志位于 `tmp/docs-artifacts/testing-batches/animation-clip-events/subtask-f2d5b65d/`。
+- Timeline 底栏、九类场景完整派发与双端载荷在 `task_55114601`／`task_51e958a6` 集成批次验证。本条随动画事件母任务计数。
+
+## Timeline 2D 片段事件编辑与离屏验收（task_55114601）
+
+- 候选分支 `codex/task-55114601-timeline-events` 汇合运行时 `58cc7e0`、Inspector `f7e76b3` 和离屏探针 `59a0276` 的补丁。保留各前置回执。核对 [系统规格 §4、§5.5](designs/animation-clip-events.md) 和 [UE-AE-01～06](designs/animation-clip-events-ue.md)。
+- `crates/me-editor/src/timeline_2d_panel/events_ui.rs` 与 `timeline_2d_actions/events.rs` 接通置顶轨、同刻度编辑、只读 Play、保存校验和 Clip 历史。Inspector、Timeline 与方法拾取共用稳定绑定、静态脚本方法与槽诊断。Play 读取磁盘夹具，Stop 恢复挂起的选择、Clip 历史和 Edit 预览。离屏入口位于 `crates/me-editor/src/headless_anim2d_events.rs`，任一用例失败或夹具缺失时退出非零。
+- Debug Editor 构建和离屏入口均退出 0。UE-AE-01～06 为 **6 通过、0 失败、0 阻塞**。覆盖前后定位与互斥底栏、实际 F15 倒序派发及两次脚本槽提交、拖移追加、时长钳制单笔撤销、五种非法输入双入口阻断及侧车字节保真、Slot 3 自愈与 Slot 5 删除撤销重连、Play 磁盘快照只读与 Stop 恢复未保存 Clip 及场景历史。Edit 往返拖动、单步和两次局部播放均为零派发、零 Play VM、零作者写入。880×640 下 Timeline 433 px、Inspector 200 px、中心命中 38/38、横向溢出 0.00 px。初测 UE-AE-04 误把函数名中的 `Unbound` 当作诊断，复验读取独立状态控件并保留 Inspector Ready 断言。
+- Editor 定向单测 7 通过、0 失败。Inspector 4 项、探针参数与轨迹断言 2 项、旧 Clip 同值保存字节一致 1 项，三个命令均退出 0。`check-arch.py` 退出 0，保留 17 条软行数告警。
+- 正式九类夹具待 `task_73fe7b36` 汇合。本次在隔离工程复用 `ForwardOnce` 和 `InvalidTargets` 的输入契约，以最小 Canvas 场景验证控件、真实 Play 和保存。双端固定 Release 九类对账及三端载荷转 `task_51e958a6`，同候选原生 Timeline 走查转 `task_4a474137`。风险集中在正式夹具的资产布局、运行态故障视觉反馈与原生视口中的输入路由。证据生成器、命令退出码与 SHA-256 放在 [本地回执](../tmp/docs-artifacts/testing-batches/animation-clip-events/task_55114601/receipt.json)。
+
+```powershell
+cargo build --locked --offline -q -p me-editor --message-format=short --config profile.dev.package.me-base.debug=1
+$proof = (Resolve-Path '<主工作区>/tmp/docs-artifacts/testing-batches/animation-clip-events/task_55114601').Path
+python -B "$proof/prepare-ue-fixtures.py" "$proof/fixture"
+$editor = Join-Path $env:CARGO_TARGET_DIR 'debug/me-editor.exe'
+Push-Location "$proof/fixture"
+& $editor --nographics --verify-animation-events "$proof/candidate"
+Pop-Location
+foreach ($case in 'anim2d_event_inspector','headless_anim2d_events','legacy_same_value_save_keeps_clip_and_sidecar_bytes') {
+    cargo test --locked --offline -q -p me-editor --bin me-editor --config profile.dev.package.me-base.debug=1 --message-format=short $case
+}
+python -B scripts/check-arch.py
+```
+
+[六项判定](../tmp/docs-artifacts/testing-batches/animation-clip-events/task_55114601/candidate/ue-animation-events.txt) · [F15 轨迹](../tmp/docs-artifacts/testing-batches/animation-clip-events/task_55114601/candidate/f15-worker.log) · [Edit 隔离日志](../tmp/docs-artifacts/testing-batches/animation-clip-events/task_55114601/candidate/edit-worker.log)

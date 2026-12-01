@@ -105,9 +105,9 @@ pub(crate) fn update_menu_hover(tree: &UiTree, x: f32, y: f32, state: &mut Edito
                 state.nested_submenu_id = None;
                 state.submenu_id = Some(sub.to_owned());
             }
-        } else if region_at(tree, x, y, &["ActivePopoverMenu"]).is_some()
+        } else if region_at(tree, x, y, &["ActivePopoverMenu", "Popover_Tl2dEventMethodPicker", "Popover_Tl2dSameTickList"]).is_some()
             && region_at(tree, x, y, &["ActiveSubPopoverMenu", "ActiveNestedPopoverMenu"]).is_none()
-            && over != "ActivePopoverMenu"
+            && !matches!(over.as_str(), "ActivePopoverMenu" | "Popover_Tl2dEventMethodPicker" | "Popover_Tl2dSameTickList")
         {
             state.submenu_id = None;
             state.nested_submenu_id = None;

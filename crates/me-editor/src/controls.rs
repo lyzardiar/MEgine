@@ -621,7 +621,7 @@ impl EditorInputController {
         }
         if button == MouseButton::Right {
             crate::inspector_panel::script_input::blur(state, app);
-            dispatch_right_click(self.cursor_px, &name, tree, state, app);
+            if !crate::timeline_2d_actions::events::right_click(&name, state) { dispatch_right_click(self.cursor_px, &name, tree, state, app); }
             return;
         }
         if button != MouseButton::Left {
@@ -660,7 +660,7 @@ impl EditorInputController {
             state.nested_submenu_id = Some(sub.to_owned());
             return;
         }
-        if matches!(name.as_str(), "ActivePopoverMenu" | "ActiveSubPopoverMenu" | "ActiveNestedPopoverMenu" | "ColorPickerPopover" | "RectAnchorPresetPopover") {
+        if matches!(name.as_str(), "ActivePopoverMenu" | "Popover_Tl2dEventMethodPicker" | "Popover_Tl2dSameTickList" | "ActiveSubPopoverMenu" | "ActiveNestedPopoverMenu" | "ColorPickerPopover" | "RectAnchorPresetPopover") {
             return;
         }
 
@@ -671,13 +671,13 @@ impl EditorInputController {
         }
         let dbl = state.register_click(&name);
         if crate::script_debug_ui::jump_command(state, &name, dbl && self.modifiers.alt_key()) || crate::inspector_panel::script_input::press(state, app, &name, self.cursor_px, dbl) { return; }
-        if name == "Timeline2dRuler" || ["Tl2dStepKey_", "Tl2dDiamond_", "Tl2dBoneKey_", "Tl2dLane_"].iter().any(|p| name.starts_with(p)) {
+        if matches!(name.as_str(), "Timeline2dRuler" | "Tl2dEventLane") || ["Tl2dEventMarker_", "Tl2dStepKey_", "Tl2dDiamond_", "Tl2dBoneKey_", "Tl2dLane_"].iter().any(|p| name.starts_with(p)) {
             state.close_menus();
             state.focus_panel = FocusPanel::Timeline;
             self.active_drag = crate::timeline_2d_actions::begin_pointer(&name, tree, self.cursor_px[0], dbl, state, app).map(ActiveDrag::Timeline2d);
             return;
         }
-        if name.starts_with("Btn_Tl2d") || name.starts_with("Tl2d") || name.starts_with("Input_Tl2d") || name == "Seg_Tl2dWrapMode" || name == "Timeline2dRoot" {
+        if name.starts_with("Btn_Tl2d") || name.starts_with("Tl2d") || name.starts_with("Input_Tl2d") || name.starts_with("Pick_Tl2dEvent") || name == "Seg_Tl2dWrapMode" || name == "Timeline2dRoot" {
             state.focus_panel = FocusPanel::Timeline;
         } else if name == "Slot_AnimStateMotion2D" { state.focus_panel = FocusPanel::Animator; }
         else if name.starts_with("Slot_Anim2d") || name.starts_with("Btn_Anim2d") || name.starts_with("Chk_Anim2d") || name.starts_with("Input_Anim2d") || name == "Seg_Anim2dDriver" { state.focus_panel = FocusPanel::Inspector; }

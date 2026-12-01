@@ -34,6 +34,7 @@ mod game_nav_bridge;
 mod gizmo_drag;
 mod headless;
 mod headless_canvas;
+mod headless_anim2d_events;
 mod headless_frame_debugger;
 mod headless_project_save;
 mod headless_lighting_2d;
@@ -579,6 +580,13 @@ fn main() {
     if let Some(result) = headless_platformer_sample::run_if_requested(&args) {
         if let Err(error) = result {
             eprintln!("Platformer Editor verification failed: {error}");
+            std::process::exit(1);
+        }
+        return;
+    }
+    if let Some(result) = headless_anim2d_events::run_if_requested(&args) {
+        if let Err(error) = result {
+            eprintln!("Animation Event Editor verification failed: {error}");
             std::process::exit(1);
         }
         return;
