@@ -4623,3 +4623,9 @@ $proof = 'tmp/docs-artifacts/testing-batches/physics-3d-joints/joints-v28-repro'
 & $editor --nographics --verify-prefab-overrides "$proof/prefab-apply" --prefab-apply-only
 & $editor --nographics --verify-physics-3d tmp/docs-artifacts/testing-batches/physics-3d-events-layers/joints-v28-regression
 ```
+
+## Physics 2D 窄栏键盘焦点门禁（`task_429800da`）
+
+- 在冻结 `9f01a7b` Release Editor 复现 1024×720 的旧 `--verify-physics-2d` 门禁，退出 101。Gravity Y 后的 Tab 由共用 Physics 设置导航处理，旧断言查看了 2D Inspector 的焦点槽。
+- `crates/me-editor/src/headless_canvas/physics/author.rs` 验证共用设置焦点、可见粉色描边和按钮中心命中。按 Shift+Tab 回到 Gravity Y，再按 Tab 回到 Reset Earth。用 1024×720 的 Enter、880×640 的 Space 从零重力恢复默认重力，各提交一笔场景事务。
+- 共享 Debug 构建在受管队列内刷新本工作树的资产、物理、场景和渲染源码时间戳，并用 `cargo rustc --locked --offline -p me-editor --bin me-editor -- -C link-arg=/STACK:8388608` 为验证程序预留 8 MiB Windows 主栈。随后同一二进制运行 `--nographics --verify-physics-2d <out>` 与 `--nographics --verify-physics-3d <out>`，均退出 0。2D 两档焦点和键盘激活通过，3D 8 项全过，含 200 px 设置页与正反向 Tab。架构和差异检查通过。[命令、退出码及指纹](../tmp/docs-artifacts/testing-batches/physics-3d-joints/task_429800da/receipt.json)
