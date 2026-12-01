@@ -315,12 +315,20 @@ def repack(run, project):
 
 def missing_page(run, project):
     packed = json.loads(read(run.output / "Bend-f30-repacked.json"))["targets"][0]["atlas"]
-    generation = packed["generation"]
-    require(re.fullmatch(r"[\w-]+", generation, flags=re.ASCII), "invalid generation directory")
-    page = project / "Library/Cache/sprite-atlas/generations" / generation / f"page-{packed['page']:02}.mcook"
+    content_key = packed["generation"]
+    cache = project / "Library/Cache/sprite-atlas"
+    records = re.findall(r'content_key:\s*"([^"]+)"\s*,\s*generation:\s*"([^"]+)"', read(cache / "catalog.ron"))
+    prefix = f"{packed['guid']}-{content_key}-"
+    generations = [name for key, name in records if key == content_key and name.startswith(prefix)]
+    require(len(generations) == 1 and re.fullmatch(r"[\w-]+", generations[0], flags=re.ASCII), "missing or invalid published atlas generation")
+    page = cache / "generations" / generations[0] / f"page-{packed['page']:02}.mcook"
     authored = (RIG, CLIP, scene("Bend"))
     before = {file.as_posix(): digest(project / file) for file in authored}
-    page.unlink()
+    delete_path = page
+    if os.name == "nt" and not str(page).startswith("\\\\?\\"):
+        absolute = str(page.absolute())
+        delete_path = Path("\\\\?\\UNC\\" + absolute[2:] if absolute.startswith("\\\\") else "\\\\?\\" + absolute)
+    delete_path.unlink()
     frame, sample, _, _ = run.player("Bend-f30-source-fallback", project, "Bend", 30)
     require(sample["atlas"] is None and sample["rect_px"] == [0, 0, 16, 8], "deleted atlas page must resolve the source slice")
     same_rgba(frame, image(run.output / "Bend-f30.png"), "missing page source fallback")
