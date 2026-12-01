@@ -4499,3 +4499,66 @@ CIFU-01 归因：`git diff --numstat af8b921 76af5b2 -- <五个高水位文件>`
 | `python -B scripts/check-arch.py`；`npm run check:asset-meta`；`git diff --cached --check` | 0 / 0 / 0 | 资产侧车无错误。架构检查 17 条软告警，含现有 `sprite_atlas.rs` 增至 613 行。 |
 
 Editor F00 上传 10 块，其中 AnimLayer 8 块。AnimLayer 在 F05／F10／F30 上传 3／6／4 块。主轨迹中屏外 `(20,0)` 零逐格求值、构建和上传，入屏即追帧，静态 `(1,0)` 在 F01～F60 零重传。碰撞与阴影重建均为 0，首次入碰撞在 F01，额外接触事件为 0，箱体最大 Y 偏移为 `0.00002146 m`。见 [逐项结果](../tmp/docs-artifacts/testing-batches/tilemap-animated-tiles/task_75a6d39a/editor-final/editor-cases.json) 和 [逐帧上传](../tmp/docs-artifacts/testing-batches/tilemap-animated-tiles/task_75a6d39a/editor-final/frames.json)。
+
+
+### task_b6654b4e · 矩形动画瓦片固定 Release 双端验收
+
+**失败。** 固定源码 `aa7a4125e30cf88afc8a8ee5d69f911fe6fdbc66`，源码树 `a7b9d469603a7a5905b4f57298b8003a586e10c0`，夹具树 `546635189dd02321be51478a0432383709b2529b`。构建前后工作树干净。核对已有五份 Release 清单均无同源码候选，使用 Rust/Cargo 1.100.1、Windows x64 MSVC、Release、锁定依赖与共享 `target/` 一次构建 Editor／Player／CLI。
+
+| 程序 | 冻结路径 | SHA-256 | `--engine-info` 退出码 |
+| --- | --- | --- | ---: |
+| Editor | `target/animated-tiles-release-aa7a412/bin/me-editor.exe` | `04cbe7bea02896fde1ebf01e3cd2f36d8c6eae23b332c81d05c8e4fc22091ed3` | 0 |
+| Player | `target/animated-tiles-release-aa7a412/bin/me-player.exe` | `819b41399bc3b7af11d3c7fbf2e14c54fb3bc570ece72156b527232b99673bdd` | 0 |
+| Cli | `target/animated-tiles-release-aa7a412/bin/me-cli.exe` | `910208a6c43e321e358006f848f165ada406ff505f07680eefd9b259f1eef65a` | 0 |
+
+| 用例 | 结论 | 离屏覆盖 |
+| --- | --- | --- |
+| AT-01 | 通过 | 架构、九对资产和侧车、控件命中与样式 |
+| AT-02 | 通过 | 创建入口 |
+| AT-03 | 通过 | 帧表编辑 |
+| AT-04 | 通过 | Inspector 播停与相位预览 |
+| AT-05 | 通过 | Palette 混排、筛选与角标 |
+| AT-06 | 失败 | 播放联动与旧静态瓦片 |
+| AT-07 | 通过 | 跨块画笔预览 |
+| AT-08 | 通过 | 保存重开、资产与场景撤销 |
+| AT-09 | 失败 | 连续帧像素与上传集合 |
+| AT-10 | 通过 | 缺帧、缺基底与重绑 |
+| AT-11 | 首轮跳过，定向补验通过 | 图集烘焙、重烘焙、缺页回源和资产守恒 |
+| AT-12 | 通过 | 三档离屏布局与 200 px 窄栏 |
+
+F00～F60 双端全帧 RGBA 零差异 61/61，上传块坐标与字节对齐 61/61，图集三路双端四检查点 ≤1 LSB 为 24/24。逐步记录、图集页指纹、命令与每项诊断见 `receipt.json`。
+离屏设备记录为 `Animated Tiles Editor GPU AMD Radeon RX 6800 XT / Vulkan`。
+`atlas` 实测 8/8，最大通道差 `0 LSB`。
+`rebake` 实测 8/8，最大通道差 `0 LSB`。
+`fallback` 实测 8/8，最大通道差 `0 LSB`。
+F00 全图上传 10 块，F05／F10／F30 AnimLayer 分别上传 3／6／4 块。静态块后续零上传，屏外块全程剔除，入屏帧及重复运行在 Editor 离屏检查通过。
+散图实测 61 步，碰撞重建 0、阴影重建 0、额外接触 0，CrateBox 最大 Y 偏差 `2.145767212e-05`，碰撞句柄及阴影轮廓保持等值。
+缺帧实测 61 步，碰撞重建 0、阴影重建 0、额外接触 0，CrateBox 最大 Y 偏差 `2.145767212e-05`，碰撞句柄及阴影轮廓保持等值。
+- `legacy-static` 失败。legacy-editor: exit 1, see legacy-editor.log
+- `dual-source` 失败。editor: expected continuous report
+- AT-06 旧 Editor `--verify-tilemap-editor` 的 TP-02 命中实际得到 `game_view`，期望 `SpriteSliceCreateTileBtn`。旁系冻结 Editor `4eff489` 使用相同的 `assets/tilemap-grid` 夹具复现该断言，退出 101。旧 Player 静态像素另行补查。
+- AT-09 原驱动期望顶层 `mode`／`host` 和逐层记录，冻结产物实际输出 `frames[].uploads[{layer,coord,bytes}]`。保留原始帧报告与退出 1，独立直接读取平铺记录并逐步与真值核对。两端色度探针符合真值 61/61。
+- 定向补验 `legacy-player-static` 失败。legacy static pixel probes
+- 定向补验 `atlas` 通过。four both-host checkpoints; maximum RGBA delta 0
+- 定向补验 `fallback` 通过。four both-host checkpoints; maximum RGBA delta 0
+- 定向补验 `rebake` 通过。four both-host checkpoints; maximum RGBA delta 0
+- 定向补验 `author-assets` 通过。18 byte-identical author files
+- 旧 Player 隔离工程的 `Main` 与 `Pixel` 各自 F00／F60 全帧差都是 `0／0 LSB`。静态色度探针分别差 3／0 个，两次 `Pixel` 进程均退出 0。`Main` 的三处探针在 y=94 期望红色，原始场景行实为黑色。原驱动的旧 Editor 按钮命中门禁仍失败。
+冻结 CLI 的正常／缺帧／缺基底 Cook 退出 `0／0／1`，回执见 `cook-faults/summary.json`。
+
+实测命令在隔离源码树执行。证据根为 `tmp/docs-artifacts/testing-batches/tilemap-animated-tiles/task_b6654b4e/`。
+
+| 命令 | 退出码 | 证据 |
+| --- | ---: | --- |
+| `cargo build --locked --release -p me-editor -p me-player -p me-cli --message-format=short -v` | 0 | `source-inputs.json`、`release-build.log`、`candidate.json` |
+| `crew-build -- python -B <证据根>/run-driver.py <隔离源码树> <证据根> matrix` | 1 | 调用原 `scripts/verify-animated-tiles.py`，原始 argv 与退出码见 `matrix-commands.json`，逐项见 `matrix\acceptance-f91ec99d2df6\summary.json` |
+| `python -B <证据根>/run-driver.py <隔离源码树> <证据根> self-test` | 0 | `self-test-commands.json` 与 14 个反例 |
+| `cargo test --locked -p me-asset -p me-ecs -p me-scene -p me-render -p me-editor -p me-player --message-format=short -- --test-threads=1` | 0 | `cross-package.log`，485 通过、0 失败、2 忽略 |
+| `cargo test --locked -p me-cli --test tile_cook --message-format=short -- --test-threads=1` | 0 | `cli-test.log`，1 通过、0 失败、0 忽略 |
+| `crew-build -- python -B <证据根>/cook-faults.py <隔离源码树> <证据根>` | 0 | `cook-faults/summary.json` |
+| `crew-build -- python -B <证据根>/complete-matrix.py <隔离源码树> <证据根>` | 1 | `followup/summary.json`、旧静态 Player 和图集补验 |
+| `<4eff489 Editor> --nographics --verify-tilemap-editor <证据根>/legacy-reference-output` | 101 | `legacy-reference-command.json`、`legacy-reference.log` |
+| `python -B <证据根>/summarize.py <隔离源码树> <证据根>` | 1 | `receipt.json` 与独立复算 |
+
+总回执 SHA-256 `9ce0ce29906b91d2157807538dc641200e932537703498633540d32be85233d7`。原始夹具在 `assets/tilemap-animated-tiles/`，隔离工程在 `matrix\acceptance-f91ec99d2df6\editor\project`（相对于证据根）。
+DESK-AT-01～04 尚未放行。
