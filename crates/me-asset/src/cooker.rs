@@ -13,7 +13,7 @@ use std::path::{Path, PathBuf};
 
 mod sprite;
 pub use sprite::{cook_sprite, import_sprite};
-pub(crate) use sprite::write_atlas_page;
+pub(crate) use sprite::{decode_sprite_rgba8, write_atlas_page};
 
 const MCOOK_MAGIC: &[u8; 8] = b"MECOOK02";
 const COOKER_VERSION: u32 = 2;

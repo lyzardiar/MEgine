@@ -4,6 +4,10 @@ use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 use std::path::{Component, Path, PathBuf};
 
+#[path = "sprite_normal.rs"]
+mod normal;
+pub use normal::{ResolvedSpriteNormal, SpriteNormalIssue, SpriteNormalMissingReason};
+
 #[derive(Clone, Copy, Debug, Eq, Hash, Ord, PartialEq, PartialOrd, Serialize, Deserialize)]
 pub struct SpriteKey {
     pub guid: AssetGuid,
@@ -31,6 +35,7 @@ pub struct SpriteAssetIndex {
     by_guid: BTreeMap<AssetGuid, Vec<String>>,
     invalid_sidecars: BTreeMap<String, String>,
     other_importers: BTreeMap<String, (AssetGuid, ImporterKind)>,
+    other_by_guid: BTreeMap<AssetGuid, Vec<String>>,
 }
 
 impl SpriteAssetIndex {
@@ -44,7 +49,10 @@ impl SpriteAssetIndex {
                     index.by_guid.entry(meta.guid).or_default().push(relative.clone());
                     index.sources.insert(relative.clone(), SpriteAssetSource { path, relative, meta });
                 }
-                Ok(meta) => { index.other_importers.insert(relative, (meta.guid, meta.importer)); }
+                Ok(meta) => {
+                    index.other_by_guid.entry(meta.guid).or_default().push(relative.clone());
+                    index.other_importers.insert(relative, (meta.guid, meta.importer));
+                }
                 Err(error) => { index.invalid_sidecars.insert(relative, error.to_string()); }
             }
         }
@@ -52,14 +60,7 @@ impl SpriteAssetIndex {
     }
 
     pub fn resolve(&self, guid: Option<AssetGuid>, path: &str) -> Result<&SpriteAssetSource, AssetError> {
-        let hint = if path.is_empty() {
-            None
-        } else if self.flat {
-            let path = me_project::relative_path(Path::new(path)).map_err(|err| AssetError::InvalidSprite(err.to_string()))?;
-            Some(path.to_string_lossy().replace('\\', "/"))
-        } else {
-            Some(normalize_asset_path(path)?)
-        };
+        let hint = self.path_hint(path)?;
         if let Some(guid) = guid {
             match self.by_guid.get(&guid).map(Vec::as_slice) {
                 Some([relative]) => {
@@ -91,6 +92,15 @@ impl SpriteAssetIndex {
         }
         let identity = guid.map_or_else(String::new, |guid| format!(" (GUID {guid})"));
         Err(AssetError::InvalidSprite(format!("missing Sprite source or sidecar: {relative}{identity}")))
+    }
+
+    pub(crate) fn path_hint(&self, path: &str) -> Result<Option<String>, AssetError> {
+        if path.is_empty() { return Ok(None); }
+        if self.flat {
+            let path = me_project::relative_path(Path::new(path)).map_err(|err| AssetError::InvalidSprite(err.to_string()))?;
+            return Ok(Some(path.to_string_lossy().replace('\\', "/")));
+        }
+        normalize_asset_path(path).map(Some)
     }
 
     pub fn iter(&self) -> impl Iterator<Item = &SpriteAssetSource> {

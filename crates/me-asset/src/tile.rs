@@ -39,13 +39,17 @@ pub struct TileAsset {
     pub tint: [f32; 4],
     #[serde(default)]
     pub collision: TileCollision,
+    #[serde(default = "default_one", skip_serializing_if = "is_one")]
+    pub normal_scale: f32,
 }
 
 fn white() -> [f32; 4] { [1.0; 4] }
+fn default_one() -> f32 { 1.0 }
+fn is_one(value: &f32) -> bool { *value == 1.0 }
 
 impl TileAsset {
     pub fn new(sprite: SpriteKey, sprite_path: impl Into<String>) -> Self {
-        Self { version: VERSION, sprite_guid: sprite.guid, sprite_slice_id: sprite.slice_id, sprite_path: sprite_path.into(), tint: white(), collision: TileCollision::None }
+        Self { version: VERSION, sprite_guid: sprite.guid, sprite_slice_id: sprite.slice_id, sprite_path: sprite_path.into(), tint: white(), collision: TileCollision::None, normal_scale: default_one() }
     }
 
     pub fn sprite_key(&self) -> SpriteKey { SpriteKey { guid: self.sprite_guid, slice_id: self.sprite_slice_id } }
