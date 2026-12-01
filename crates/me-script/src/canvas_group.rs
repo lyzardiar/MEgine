@@ -68,24 +68,6 @@ impl GroupField {
     }
 }
 
-pub(crate) fn group_target<'js>(ctx: &Ctx<'js>, value: Value<'js>, default: Option<Entity>, explicit: bool, write: bool) -> rquickjs::Result<Option<Entity>> {
-    if value.is_undefined() {
-        if explicit { return Err(Exception::throw_type(ctx, "ME CanvasGroup API requires a target")); }
-        return Ok(default);
-    }
-    if value.is_null() { return Ok(None); }
-    let invalid = || {
-        if write { Err(Exception::throw_type(ctx, "expected a CanvasGroup entity reference")) } else { Ok(None) }
-    };
-    let Some(target) = value.as_object() else { return invalid(); };
-    let half = |key| -> rquickjs::Result<Option<u32>> {
-        let part: Value = target.get(key)?;
-        Ok(part.as_number().filter(|number| (0.0..=f64::from(u32::MAX)).contains(number) && number.fract() == 0.0).map(|number| number as u32))
-    };
-    let (Some(lo), Some(hi)) = (half("lo")?, half("hi")?) else { return invalid(); };
-    Ok(Entity::try_from_bits(u64::from(lo) | (u64::from(hi) << 32)))
-}
-
 pub(crate) fn missing_group_message(target: Entity) -> String {
     format!("CanvasGroup write ignored: target_bits={} has no CanvasGroup", target.to_bits())
 }
