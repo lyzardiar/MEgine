@@ -35,9 +35,7 @@ impl Startup {
             let Some(path) = project else {
                 let root = std::env::current_dir().and_then(std::fs::canonicalize)
                     .map_err(|err| ProjectError::new("ProjectUnreadable", err.to_string()))?;
-                if legacy.is_some() || root.join(me_project::PROJECT_FILE).is_file() {
-                    reporter.acquire_project_activity(&root)?;
-                }
+                reporter.acquire_project_activity(&root)?;
                 return Ok((None, legacy));
             };
             let project = Project::open(&path)?;

@@ -289,10 +289,11 @@ fn activity_lock_overlaps_matching_ready_and_survives_through_child_exit() {
         let exclusive = || ExclusiveProjectLock::acquire(&project.root, ActiveRole::Hub, "Clean", None);
         let holders = || probe_active_sessions(&project.root).unwrap().1.into_iter().map(|holder| holder.role).collect::<Vec<_>>();
         assert_eq!(exclusive().err().unwrap().code, "CacheInUse");
-        assert!(holders().contains(&ActiveRole::Hub));
+        assert_eq!(holders(), [ActiveRole::Hub]);
 
         let deadline = Instant::now() + Duration::from_secs(10);
         let receipt = attempt.dir.join("result.ron");
+        fs::write(receipt.with_extension("start"), "").unwrap();
         while !receipt.is_file() {
             assert!(Instant::now() < deadline, "child never wrote Ready");
             thread::sleep(Duration::from_millis(10));
@@ -301,7 +302,9 @@ fn activity_lock_overlaps_matching_ready_and_survives_through_child_exit() {
         assert_eq!(overlapping.len(), 2);
         assert!(overlapping.contains(&role.into()));
         assert!(overlapping.contains(&ActiveRole::Hub));
+        assert!(!receipt.with_extension("ack").exists());
         assert!(matches!(attempt.poll(), Poll::Pending));
+        assert!(receipt.with_extension("ack").is_file());
         assert_eq!(holders(), [ActiveRole::from(role)]);
         assert_eq!(exclusive().err().unwrap().code, "CacheInUse");
         assert_eq!(Attempt::start(fixture.store.clone(), request, WAIT).err().unwrap().error.code, "LaunchInProgress");

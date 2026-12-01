@@ -14,7 +14,7 @@ mod startup;
 
 pub use paths::{Project, ProjectManifest, ProjectTemplate, SceneLocation, asset_entry_visible, asset_mount, contained_file, deserialize_template_opt, relative_path, same_directory};
 pub use publish::{StagingDir, atomic_ron, unique_id};
-pub use startup::{EngineInfo, EngineManifest, LaunchReport, LaunchStatus, Role, StartupReporter, print_engine_info};
+pub use startup::{EngineInfo, EngineManifest, HUB_READY_ACK, HUB_READY_ACK_EXTENSION, LaunchReport, LaunchStatus, Role, StartupReporter, print_engine_info};
 
 #[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
 pub struct ProjectError {

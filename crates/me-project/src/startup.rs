@@ -1,6 +1,10 @@
 use crate::{BUILD_ID, ENGINE_VERSION, Project, ProjectError, Result, SCHEMA_VERSION, SceneLocation, active_lock::{ActiveRole, SharedProjectLock}, atomic_ron};
 use serde::{Deserialize, Serialize};
 use std::path::{Path, PathBuf};
+use std::time::{Duration, Instant};
+
+pub const HUB_READY_ACK: &str = "MENGINE_HUB_READY_ACK";
+pub const HUB_READY_ACK_EXTENSION: &str = "ack";
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub enum Role {
@@ -138,7 +142,20 @@ impl StartupReporter {
         if self.requested() && self.activity.is_none() {
             return Err(ProjectError::new("InvalidLaunchReceipt", "Ready requires a project activity lock"));
         }
-        self.publish(None)
+        let ack = self.path.as_ref().filter(|_| std::env::var_os(HUB_READY_ACK).is_some_and(|value| value == "1"))
+            .map(|receipt| receipt.with_extension(HUB_READY_ACK_EXTENSION));
+        self.publish(None)?;
+        if let Some(ack) = ack {
+            // Keep the activity lock alive until Hub observes Ready, even for a one-shot headless run.
+            let deadline = Instant::now() + Duration::from_secs(30);
+            while !ack.is_file() {
+                if Instant::now() >= deadline {
+                    return Err(ProjectError::at("StartupTimeout", &ack, "Hub did not acknowledge Ready"));
+                }
+                std::thread::sleep(Duration::from_millis(10));
+            }
+        }
+        Ok(())
     }
 
     pub fn failed(&mut self, error: &ProjectError) -> Result<()> { self.publish(Some(error)) }

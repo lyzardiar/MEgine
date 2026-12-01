@@ -1,7 +1,7 @@
 //! One launch attempt owns its process, logs, and per-project lock until Ready or cancellation.
 
 use crate::{catalog::Store, install::{hide_console, select}};
-use me_project::{EngineInfo, LaunchReport, LaunchStatus, Project, ProjectError, Result, Role, SCHEMA_VERSION, SceneLocation, unique_id};
+use me_project::{EngineInfo, HUB_READY_ACK, HUB_READY_ACK_EXTENSION, LaunchReport, LaunchStatus, Project, ProjectError, Result, Role, SCHEMA_VERSION, SceneLocation, unique_id};
 use me_project::active_lock::{ActiveRole, CacheLockConflict, LockMode, SharedProjectLock, probe_active_sessions};
 use serde::Serialize;
 use std::{collections::hash_map::DefaultHasher, fs::{self, File}, hash::{Hash, Hasher}, path::{Path, PathBuf}, process::{Child, Command, ExitStatus, Stdio}, time::{Duration, Instant}};
@@ -83,6 +83,7 @@ impl Attempt {
         if usable_child_working_dir(&project.root) { command.current_dir(&project.root); }
         command.arg("--project").arg(&project.root)
             .arg("--scene").arg(&scene.relative).arg("--hub-result").arg(dir.join("result.ron"))
+            .env(HUB_READY_ACK, "1")
             .stdin(Stdio::null()).stdout(stdout).stderr(stderr);
         if request.headless {
             match request.role {
@@ -96,7 +97,7 @@ impl Attempt {
     }
 
     pub fn poll(&mut self) -> Poll {
-        let mut status = match self.child.try_wait() {
+        let status = match self.child.try_wait() {
             Ok(status) => status,
             Err(err) => return Poll::Finished(Err(self.failure("ExitedBeforeReady", err.to_string()))),
         };
@@ -110,20 +111,14 @@ impl Attempt {
                 return Poll::Finished(Err(self.failure(code, report.message.unwrap_or_default())));
             }
             if self.cache_lock.is_some() {
-                if status.is_none() {
-                    match self.child_has_activity(&report) {
-                        Ok(true) => {}
-                        Ok(false) => {
-                            // A headless child may be closing its lock as its process exits.
-                            status = match self.child.try_wait() {
-                                Ok(Some(status)) => Some(status),
-                                Ok(None) if Instant::now() < self.deadline => return Poll::Pending,
-                                Ok(None) => return Poll::Finished(Err(self.failure("InvalidLaunchReceipt", "Ready child has no live project activity lock"))),
-                                Err(err) => return Poll::Finished(Err(self.failure("ExitedBeforeReady", err.to_string()))),
-                            };
-                        }
-                        Err(err) => return Poll::Finished(Err(err)),
-                    }
+                match self.child_has_activity(&report) {
+                    Ok(true) => {}
+                    Ok(false) => return Poll::Finished(Err(self.failure("InvalidLaunchReceipt", "Ready child has no live project activity lock"))),
+                    Err(err) => return Poll::Finished(Err(err)),
+                }
+                // The child holds its lock while waiting for this acknowledgement.
+                if let Err(err) = fs::write(self.dir.join("result.ron").with_extension(HUB_READY_ACK_EXTENSION), []) {
+                    return Poll::Finished(Err(self.failure("LaunchLogFailed", err.to_string())));
                 }
                 self.cache_lock.take();
             }

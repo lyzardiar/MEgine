@@ -272,13 +272,15 @@ fn activity_delegated_clean_requires_a_live_matching_rebuild_and_reports_require
     let tx = unique_id().unwrap();
     let mut journal = CacheJournal::new(tx.clone(), CacheTxMode::Rebuild, false, false, None);
     let lock = ExclusiveProjectLock::acquire(&project.root, ActiveRole::Hub, "Rebuild", Some(&tx)).unwrap();
-    let cook = |id: &str| cli().arg("cook").arg(&project.root).arg("--clean")
-        .env(HUB_LOCK_TX, format!("{id}:{}", std::process::id())).output().unwrap();
+    let cook = |id: &str, parent: u32| cli().arg("cook").arg(&project.root).arg("--clean")
+        .env(HUB_LOCK_TX, format!("{id}:{parent}")).output().unwrap();
+    let parent = std::process::id();
     journal.publish(&project.root).unwrap();
-    assert_exit(cook(&tx), 5);
+    assert_exit(cook(&tx, parent), 5);
     journal.transition(&project.root, CacheTxStage::Rebuilding).unwrap();
-    assert_exit(cook(&unique_id().unwrap()), 5);
-    assert_exit(cook(&tx), 0);
+    assert_exit(cook(&unique_id().unwrap(), parent), 5);
+    assert_exit(cook(&tx, 0), 5);
+    assert_exit(cook(&tx, parent), 0);
 
     let texture = project.assets.join("bad.png");
     let mesh = project.assets.join("bad.gltf");
@@ -287,12 +289,16 @@ fn activity_delegated_clean_requires_a_live_matching_rebuild_and_reports_require
     fs::write(&mesh, b"truncated mesh").unwrap();
     fs::write(&sprite, b"truncated sprite").unwrap();
     AssetMeta::for_path("assets/bad-sprite.png", ImporterKind::Sprite).write(&sprite).unwrap();
-    let output = assert_exit(cook(&tx), 1);
-    let errors = String::from_utf8_lossy(&output.stderr);
-    assert!(["bad.png", "bad.gltf", "bad-sprite.png"].iter().all(|path| errors.contains(path)), "{errors}");
-    assert_exit(cli().arg("cook").arg(&project.root).arg("--clean").env_remove(HUB_LOCK_TX).output().unwrap(), 5);
+    let external = || cli().arg("cook").arg(&project.root).arg("--clean").env_remove(HUB_LOCK_TX).output().unwrap();
+    let delegated_failure = assert_exit(cook(&tx, parent), 1);
+    assert_exit(external(), 5);
     drop(lock);
-    assert_exit(cook(&tx), 5);
+    assert_exit(cook(&tx, parent), 5);
+    let external_failure = assert_exit(external(), 1);
+    for output in [delegated_failure, external_failure] {
+        let errors = String::from_utf8_lossy(&output.stderr);
+        assert!(["bad.png", "bad.gltf", "bad-sprite.png"].iter().all(|path| errors.contains(path)), "{errors}");
+    }
 }
 
 #[test]

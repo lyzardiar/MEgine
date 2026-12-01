@@ -4475,7 +4475,11 @@ CIFU-01 归因：`git diff --numstat af8b921 76af5b2 -- <五个高水位文件>`
 
 ## 四端工程活动锁与 Ready 交接（`subtask_3024a5fd`）
 
-变更涉及 `crates/me-project/src/{lib,startup}.rs`、`crates/me-hub/src/{launch_runner,state/retry_child,state/retry_tests}.rs`、`crates/me-editor/src/{main,project_startup}.rs`、`crates/me-player/src/main.rs` 和 `crates/me-cli/{src/main.rs,src/cook.rs,src/sprite_normals/authored.rs,tests/project_templates.rs,tests/sprite_normal.rs}`。运行中子进程交接需要身份相符的 Ready 和会话侧写，启动失败或取消仍由 Attempt 排空子进程。维护委托沿用共享库的父进程、事务与日志校验，必需资产错误汇总返回，允许可选法线平面回退。
+变更涉及 `crates/me-project/src/{lib,startup}.rs`、`crates/me-hub/src/{launch_runner,state/retry_child,state/retry_tests}.rs`、`crates/me-editor/src/{main,project_startup}.rs`、`crates/me-player/src/main.rs` 和 `crates/me-cli/{src/main.rs,src/cook.rs,src/sprite_normals/authored.rs,tests/project_templates.rs,tests/sprite_normal.rs}`。Hub 在 spawn 前持共享锁。子进程先取得共享锁再发布 Ready，并在等待 Hub 确认时保持持锁。Hub 核对 Ready 身份及存活会话后写入确认文件并释放活动锁，原 Attempt 串行锁保留至尝试结束。启动失败或取消时，Attempt 先排空子进程再释放活动锁。维护 Cook 校验实际父进程、排他锁侧写和事务日志，必需资产烘焙失败汇总并返回非零，可选 Sprite 法线允许平面回退。
 
-- 定向检查使用 `cargo test -p me-project --lib startup_activity_survives_ready_for_both_runtime_roles`、`cargo test -p me-hub activity_lock_overlaps_matching_ready_and_survives_through_child_exit`、`cargo test -p me-cli --test project_templates activity_` 和 `cargo test -p me-cli --test sprite_normal sprite_normal_build_keeps_main_failure_strict_and_secondary_failures_nonblocking`。另单包检查 Editor 和 Player。回执位于 `tmp/docs-artifacts/testing-batches/hub-project-cache/subtask_3024a5fd/`。
-- 固定候选的 HC-02、HC-05 和 HC-06 批次验证见本节上方命令。重点核对真实 Editor／Player 离屏 Ready、并发占用下缓存保全、重建成功与回滚。启动握手用例使用后台夹具进程，实体窗口生命周期由 QA 独立验证。
+- `cargo test -p me-project --lib startup_activity_survives_ready_for_both_runtime_roles` 通过 1 项。验证两个运行角色在 Ready 后持锁至报告器释放。
+- `cargo test -p me-hub state::retry_tests` 通过 8 项。验证两种角色在 Ready 前与 Hub 重叠持锁，交接后继续阻止排他维护，进程退出后可获取排他锁。无活动锁或身份不匹配的 Ready 被拒绝，最近打开时间保持原值。
+- `cargo test -p me-cli --test project_templates activity_` 通过 2 项。共享与排他冲突均返回 `5` 并保全缓存，匹配的维护委托成功，无效阶段、事务 ID、父进程或缺少活跃锁的委托被拒绝。外部和委托 Clean Cook 均汇总损坏贴图、网格与 Sprite 并返回 `1`。`cargo test -p me-cli --test sprite_normal sprite_normal_build_keeps_main_failure_strict_and_secondary_failures_nonblocking` 通过 1 项，覆盖外部与委托 Cook 的可选法线回退。
+- 单包 Debug 构建 Hub、Editor、Player、CLI 均通过。固定四程序用 `crew-build -- pwsh -NoProfile -File ../../tmp/docs-artifacts/testing-batches/hub-project-cache/subtask_3024a5fd/run-activity-checks.ps1` 完成隔离工程无头验证。Hub 对两端均收到了匹配 Ready 并确认交接，真实 Editor／Player 持锁期间外部 Clean Cook 退出 `5` 且缓存字节保持，进程退出后工程恢复未加锁。委托重建清除了旧图集目录，坏贴图触发失败回滚并恢复原缓存。程序 SHA-256 见 `debug-binaries.sha256`，实测见 `native-activity.log`。
+- `python scripts/check-arch.py` 通过，报告 17 项既有文件长度告警。回执与复现驱动位于 `tmp/docs-artifacts/testing-batches/hub-project-cache/subtask_3024a5fd/`。
+- 固定 Release 候选的 HC-01～08 与 HCU-01～10 使用本节上方命令按批次执行，重点覆盖超长路径、连续图集重建、占用与恢复。实体窗口生命周期由 QA 独立验证。

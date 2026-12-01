@@ -19,15 +19,12 @@ fn command(project: &Path, args: &[&str]) -> (i32, String) {
 }
 
 fn maintenance_cook(project: &Path) -> (i32, String) {
-    use me_project::{ENGINE_VERSION, PROJECT_FILE, ProjectManifest, SCHEMA_VERSION, active_lock::{ActiveRole, ExclusiveProjectLock, HUB_LOCK_TX},
-        atomic_ron, cache_journal::{CacheJournal, CacheTxMode, CacheTxStage}, unique_id};
+    use me_project::{active_lock::{ActiveRole, ExclusiveProjectLock, HUB_LOCK_TX}, cache_journal::{CacheJournal, CacheTxMode, CacheTxStage}, unique_id};
 
     let project = project.canonicalize().unwrap();
-    let manifest = project.join(PROJECT_FILE);
-    atomic_ron(&manifest, &ProjectManifest {
-        schema_version: SCHEMA_VERSION, name: "Sprite normal recovery".into(), engine_version: ENGINE_VERSION.into(),
-        engine_build: None, template: None, startup_scene: "assets/scenes/Missing.mscene.ron".into(), script_entry: String::new(),
-    }, false).unwrap();
+    let main = project.join(SCENE);
+    let secondary = main.with_file_name("Secondary.mscene.ron");
+    fs::rename(&main, &secondary).unwrap();
     let tx = unique_id().unwrap();
     let _lock = ExclusiveProjectLock::acquire(&project, ActiveRole::Hub, "Rebuild", Some(&tx)).unwrap();
     let mut journal = CacheJournal::new(tx.clone(), CacheTxMode::Rebuild, false, false, None);
@@ -36,7 +33,7 @@ fn maintenance_cook(project: &Path) -> (i32, String) {
     let output = Command::new(cli).arg("cook").arg(&project).arg("--clean")
         .env(HUB_LOCK_TX, format!("{tx}:{}", std::process::id())).output().unwrap();
     CacheJournal::clear(&project).unwrap();
-    fs::remove_file(manifest).unwrap();
+    fs::rename(secondary, main).unwrap();
     (output.status.code().unwrap(), format!("{}{}", String::from_utf8_lossy(&output.stdout), String::from_utf8_lossy(&output.stderr)))
 }
 
