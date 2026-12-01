@@ -4530,3 +4530,24 @@ crew-build -- pwsh -NoProfile -File "$proof/verify-ready-hc02-hc06.ps1" -BinDir 
 ```
 
 [退出码、指纹及原始证据索引](../tmp/docs-artifacts/testing-batches/hub-project-cache/task_d353b1bc/receipt.json) · [定向驱动结果](../tmp/docs-artifacts/testing-batches/hub-project-cache/0a8b5d86c3294a5892a0944d6c60a2f8/receipt.ron)
+
+## Hub 缓存正式矩阵夹具校正（task_263f74d4）
+
+`scripts/verify-hub-project-cache.ps1` 以 `4626598` 为基线，使用 `mode: Shared` 和字符串 `operation: "EditorSession"` 生成活动锁侧车，恢复日志使用 32 位小写十六进制事务 ID。Hub 单独硬链接至 `work/hub-bin`，CLI／Editor／Player 和引擎清单位于注册引擎目录，避免 HCU-07 被 Hub 同目录自动发现提前启用。两个硬链接目录均纳入只读属性保护，沿用逐操作指纹和隔离树清理。路径前缀检查保持硬失败，语法检查与普通路径、原始和转义前缀测试退出 `0`。[静态检查](../tmp/docs-artifacts/testing-batches/hub-project-cache/task_263f74d4/gate-self-check.json)
+
+复用同源 `bfa2df2` 的四个冻结 Release，核对源码树、未提交状态、构建清单、锁文件、工具链和四程序 SHA-256。实际运行 `crew-build -- pwsh -NoProfile -File <校正版脚本绝对路径> -BinDir <bfa2df2 冻结目录>`，退出 `1`。校正版脚本 SHA-256 `a98cd43b1b9f7af6e5035f0a601677b6637573682b2b12e5dcba77c03bfd3e2c`。本轮未构建新程序。[命令与候选指纹](../tmp/docs-artifacts/testing-batches/hub-project-cache/task_263f74d4/matrix-command.json)
+
+| 项目 | 校正后同候选实测 |
+| --- | --- |
+| HC-04 | 通过。共享锁活跃时识别 PID／Editor 角色。共享锁和外部句柄分别阻断清理与重建，退出 5，四次缓存清单均恒等。释放后重建、孤儿侧车扫除和清理通过。 |
+| HC-06 | 坏图与 1 ms 超时均退出 5，重启识别隔离状态并成功回滚，三次恢复指纹均与原缓存一致。首次回滚后的 `project open` 退出 0，Ready 输出仍含扩展路径前缀，HC-06 硬失败，本轮后续清除、重建及 Ready 未执行。完整后续恢复沿用同程序的先前定向证据。 |
+| HCU-07 | 通过。独立部署复现引擎绑定流程，HCU-01～10 全部通过，12 张离屏抓帧，离屏入口退出 0。 |
+| 其余 HC | HC-01／03／05／08 通过。HC-02 在首次中文长路径重建后撞到同一 Ready 前缀门禁，工程根 343、图集页 523 UTF-16 单元。HC-07 因 HC-02／06 未走完而失败。 |
+
+137 条实际指纹对照全部相同，含 39 条工程清单对照。隔离工程、state-dir 与硬链接已清理。保留首轮退出 `1` 回执。脚本修正可并入后续 Hub 启动回执修正候选，正式矩阵需在该集成候选再验。[首轮回执](../tmp/docs-artifacts/testing-batches/hub-project-cache/task_34e6c02b/formal/receipt.ron) · [先前恢复定向证据](../tmp/docs-artifacts/testing-batches/hub-project-cache/task_34e6c02b/focused/hub-cache-verify.log) · [本轮逐操作日志](../tmp/docs-artifacts/testing-batches/hub-project-cache/task_263f74d4/formal/hub-cache-verify.log) · [本轮总回执](../tmp/docs-artifacts/testing-batches/hub-project-cache/task_263f74d4/receipt.json)
+
+## Hub Ready 路径及正式矩阵汇合（task_d5508b7f）
+
+- 基于 `33a162a` 汇入 `904d8ed` 的 `scripts/verify-hub-project-cache.ps1` 与上节 QA 原始验收记录。脚本 Git blob 为 `397f8c11319e66a18a087696083bb597683c710b`。保留旧候选矩阵退出 1 与 137 项一致的指纹证据。
+- PowerShell AST 语法与路径门禁定向检查退出 0。普通盘符及 UNC 路径通过，原始和序列化的扩展盘符／UNC 前缀均拒绝。`git diff --cached --check` 退出 0。[定向回执](../tmp/docs-artifacts/testing-batches/hub-project-cache/task_d5508b7f/receipt.json)
+- 由 `task_34e6c02b` 从本候选四程序同源冻结后运行 `crew-build -- pwsh -NoProfile -File scripts/verify-hub-project-cache.ps1 -BinDir <冻结目录>`。重点复验 HC-02、HC-06 后续清除与重建、HC-07 以及 HCU-01～10，继续核对 Ready 路径、身份、指纹和隔离清理。静态验证已通过，正式矩阵待同源候选。
