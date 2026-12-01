@@ -1,14 +1,22 @@
 //! Production particle extraction and per-view draw packets.
 
-use crate::particle_2d_assets::{ParticleSpriteError, ParticleSpritePolicy, ParticleSpriteState, append_particle_quads, particle_sprite_reference, resolve_particle_sprite_reference};
+mod sprites;
+pub use sprites::preflight_particle_sprites;
+pub(crate) use sprites::ParticleSpriteWarnings;
+
+use self::sprites::{ParticleSprites, SpriteFrameResolver};
+use crate::particle_2d_assets::{ParticleSpriteError, ParticleSpritePolicy, ParticleSpriteState, append_particle_quads, ordered_quad, particle_quad_blend};
 use crate::sprite_assets::{SpriteAssets, SpriteReference};
 use crate::{LightMode2D, SceneRenderer, World2dDraw, World2dDrawKind, World2dOrder, world_sort_key};
 use me_ecs::{Entity, HierarchyOrder, Resource, Res, ResMut};
 use me_gpu::{OrderedQuad, OrderedQuadDraw, OrderedQuadSource, QuadBlend};
-use me_vfx::{ParticleBlendMode, ParticleLightMode2D, ParticleQuad2D, ParticleRuntime2D, ParticleStats2D};
+use me_vfx::{ParticleBlendMode, ParticleLightMode2D, ParticleQuad2D, ParticleRuntime2D, ParticleStats2D, ParticleSystem2D};
+use std::collections::HashMap;
 use std::ops::Range;
 use std::path::Path;
 use std::sync::Arc;
+
+const MAX_REPORTED_PARTICLE_FRAMES: usize = 64;
 
 /// Statistics and the submitted sampling count for one emitter in a prepared frame.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -26,7 +34,7 @@ pub struct ExtractedParticleEmitter2D {
     pub quads: Vec<ParticleQuad2D>,
     pub blend: ParticleBlendMode,
     pub light_mode: ParticleLightMode2D,
-    pub sprite: SpriteReference,
+    sprites: ParticleSprites,
     /// Simulation statistics. The submitted quad count is populated during frame preparation.
     pub stats: ParticleEmitterDrawStats2D,
 }
@@ -53,7 +61,7 @@ pub(crate) fn extract_particles_2d(mut out: ResMut<ExtractedParticles2D>, runtim
             quads: simulation.quads(emitter.key),
             blend: emitter.config.blend_mode,
             light_mode: emitter.config.light_mode,
-            sprite: particle_sprite_reference(emitter.config),
+            sprites: ParticleSprites::from(emitter.config),
             stats: ParticleEmitterDrawStats2D { entity, frame: emitter.frame, seed: emitter.actual_seed,
                 stats: emitter.stats, alive_ordinals: simulation.alive_ordinals(emitter.key), quads: 0 },
         });
@@ -69,6 +77,7 @@ struct ParticleDrawData2D {
     quads: Vec<OrderedQuad>,
     groups: Vec<ParticleDrawGroup2D>,
     stats: Vec<ParticleEmitterDrawStats2D>,
+    frame_indices: HashMap<Entity, Vec<u8>>,
 }
 
 struct ParticleDrawGroup2D {
@@ -78,27 +87,88 @@ struct ParticleDrawGroup2D {
     light_mode: ParticleLightMode2D,
 }
 
+struct ParticleDrawInput<'a> {
+    order: World2dOrder,
+    blend: ParticleBlendMode,
+    light_mode: ParticleLightMode2D,
+    samples: &'a [ParticleQuad2D],
+    sprites: &'a ParticleSprites,
+}
+
+impl ParticleDrawData2D {
+    fn append(&mut self, input: ParticleDrawInput<'_>, resolver: &mut SpriteFrameResolver<'_>) -> Result<usize, ParticleSpriteError> {
+        let ParticleDrawInput { order, blend, light_mode, samples, sprites } = input;
+        let entity = Entity::from_bits(order.entity_bits());
+        let start = self.quads.len();
+        let debug_source = |guid, slice_id| OrderedQuadSource {
+            entity_bits: entity.to_bits(), sprite_guid: guid, sprite_slice_id: slice_id, sprite_sort_key: Some(order.key),
+        };
+        match sprites {
+            ParticleSprites::Single { reference, empty_table } => {
+                if *empty_table { resolver.warn_empty_table(entity); }
+                if !samples.is_empty() {
+                    let sprite = resolver.resolve(entity, reference, None)?;
+                    if let Some(batch) = append_particle_quads(&mut self.quads, samples, blend, &sprite) {
+                        let source = debug_source(sprite.sprite_key().map(|key| key.guid), reference.slice_id);
+                        for quad in &mut self.quads[batch.quad_range] { *quad = quad.with_debug_source(source); }
+                    }
+                }
+            }
+            ParticleSprites::Flipbook(frames) => {
+                let indices = self.frame_indices.entry(entity).or_default();
+                if !samples.is_empty() {
+                    let mut resolved = vec![None; frames.len()];
+                    for sample in samples {
+                        let Some(index) = sample.frame_index else { continue };
+                        let Some(slot) = resolved.get_mut(usize::from(index)) else { continue };
+                        if slot.is_none() { *slot = Some(resolver.resolve(entity, &frames[usize::from(index)], Some(index))?); }
+                        let sprite = slot.as_ref().unwrap();
+                        if let Some(quad) = ordered_quad(sample, sprite) {
+                            let source = match sprite {
+                                ParticleSpriteState::Solid => debug_source(None, 0),
+                                ParticleSpriteState::Sampled { key, .. } => debug_source(Some(key.guid), key.slice_id),
+                                ParticleSpriteState::Missing(err) => debug_source(err.reference.guid, err.reference.slice_id),
+                            };
+                            self.quads.push(quad.with_debug_source(source));
+                            if indices.len() < MAX_REPORTED_PARTICLE_FRAMES { indices.push(index); }
+                        }
+                    }
+                }
+            }
+        }
+        let end = self.quads.len();
+        if start != end {
+            self.groups.push(ParticleDrawGroup2D { order, range: start..end, blend: particle_quad_blend(blend), light_mode });
+        }
+        Ok(end - start)
+    }
+}
+
 impl ParticleDrawFrame2D {
     pub fn prepare(extracted: &ExtractedParticles2D, renderer: &mut SceneRenderer, assets: &mut Option<Result<SpriteAssets, String>>,
         project: &Path, policy: ParticleSpritePolicy, mut include: impl FnMut(Entity) -> bool,
     ) -> Result<Self, ParticleSpriteError> {
         if extracted.emitters.is_empty() { return Ok(Self::default()); }
         let mut data = ParticleDrawData2D::default();
+        let mut resolver = SpriteFrameResolver::new(renderer, assets, project, policy);
         for emitter in &extracted.emitters {
             let mut stats = emitter.stats;
             if !include(stats.entity) { continue; }
-            if !emitter.quads.is_empty() {
-                let sprite = resolve_frame_sprite(renderer, assets, project, stats.entity, &emitter.sprite, policy)?;
-                if let Some(batch) = append_particle_quads(&mut data.quads, &emitter.quads, emitter.blend, &sprite) {
-                    stats.quads = batch.quad_range.len();
-                    let source = OrderedQuadSource { entity_bits: stats.entity.to_bits(), sprite_guid: sprite.sprite_key().map(|key| key.guid),
-                        sprite_slice_id: emitter.sprite.slice_id, sprite_sort_key: Some(emitter.order.key) };
-                    for quad in &mut data.quads[batch.quad_range.clone()] { *quad = quad.with_debug_source(source); }
-                    data.groups.push(ParticleDrawGroup2D { order: emitter.order, range: batch.quad_range, blend: batch.blend, light_mode: emitter.light_mode });
-                }
-            }
+            stats.quads = data.append(ParticleDrawInput { order: emitter.order, blend: emitter.blend, light_mode: emitter.light_mode,
+                samples: &emitter.quads, sprites: &emitter.sprites }, &mut resolver)?;
             data.stats.push(stats);
         }
+        Ok(Self(Some(Arc::new(data))))
+    }
+
+    /// Draw an independent paused or playing Scene preview with the same slot resolution as Game.
+    pub fn prepare_preview(order: World2dOrder, system: &ParticleSystem2D, samples: &[ParticleQuad2D],
+        renderer: &mut SceneRenderer, assets: &mut Option<Result<SpriteAssets, String>>, project: &Path,
+    ) -> Result<Self, ParticleSpriteError> {
+        let mut data = ParticleDrawData2D::default();
+        let mut resolver = SpriteFrameResolver::new(renderer, assets, project, ParticleSpritePolicy::Editor);
+        data.append(ParticleDrawInput { order, blend: system.blend_mode, light_mode: system.light_mode,
+            samples, sprites: &ParticleSprites::from(system) }, &mut resolver)?;
         Ok(Self(Some(Arc::new(data))))
     }
 
@@ -111,10 +181,15 @@ impl ParticleDrawFrame2D {
     pub fn from_preview_with_light_mode(quads: Vec<OrderedQuad>, order: World2dOrder, blend: QuadBlend, light_mode: ParticleLightMode2D) -> Self {
         if quads.is_empty() { return Self::default(); }
         let range = 0..quads.len();
-        Self(Some(Arc::new(ParticleDrawData2D { quads, groups: vec![ParticleDrawGroup2D { order, range, blend, light_mode }], stats: Vec::new() })))
+        Self(Some(Arc::new(ParticleDrawData2D { quads, groups: vec![ParticleDrawGroup2D { order, range, blend, light_mode }], ..Default::default() })))
     }
 
     pub fn stats(&self) -> &[ParticleEmitterDrawStats2D] { self.0.as_ref().map_or(&[], |data| data.stats.as_slice()) }
+
+    /// The first 64 submitted slots, in paint order. Inactive and empty tables have no slot list.
+    pub fn frame_indices(&self, entity: Entity) -> Option<&[u8]> {
+        self.0.as_ref()?.frame_indices.get(&entity).map(Vec::as_slice)
+    }
 
     pub fn draws(&self) -> impl Iterator<Item = World2dDraw<'_>> {
         self.0.iter().flat_map(|data| data.groups.iter().map(|group| {
@@ -127,17 +202,7 @@ impl ParticleDrawFrame2D {
 pub fn resolve_frame_sprite(renderer: &mut SceneRenderer, assets: &mut Option<Result<SpriteAssets, String>>, project: &Path,
     entity: Entity, reference: &SpriteReference, policy: ParticleSpritePolicy,
 ) -> Result<ParticleSpriteState, ParticleSpriteError> {
-    if reference.is_empty() { return Ok(ParticleSpriteState::Solid); }
-    match assets.get_or_insert_with(|| SpriteAssets::open(project)) {
-        Ok(assets) => resolve_particle_sprite_reference(assets, renderer, entity, reference, policy),
-        Err(reason) => {
-            let error = ParticleSpriteError { entity, reference: reference.clone(), reason: reason.clone() };
-            match policy {
-                ParticleSpritePolicy::Editor => Ok(ParticleSpriteState::Missing(error)),
-                ParticleSpritePolicy::Player => Err(error),
-            }
-        }
-    }
+    SpriteFrameResolver::new(renderer, assets, project, policy).resolve(entity, reference, None)
 }
 
 #[cfg(test)]
