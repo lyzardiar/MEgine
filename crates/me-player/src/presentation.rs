@@ -63,7 +63,7 @@ impl Presentation {
                 tiles.sync(project, &mut renderer, assets, &used_tiles);
                 tiles.preflight(&used_tiles)?;
                 for reference in used_tiles.keys() { sprite_normals::add_tile_keys(&mut normal_keys, &tiles, reference); }
-                if format == crate::HEADLESS_FORMAT { crate::tilemap_capture::report(&tiles, &used_tiles); }
+                if format == HEADLESS_FORMAT { crate::tilemap_capture::report(&tiles, &used_tiles); }
             }
             let assets = assets.as_mut().map_err(|err| err.clone())?;
             let mut path_guids = HashMap::new();
