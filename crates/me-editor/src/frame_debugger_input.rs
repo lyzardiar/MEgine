@@ -1,10 +1,41 @@
 use super::frame_debugger_actions::{self as debugger, Status};
+use super::frame_debugger_graph_actions::{self as graph_actions, RgFocus, RgSection, RgZoom};
 use crate::{control_actions::apply_slider_value, controls::{ActiveDrag, EditorInputController}, controls_ctx::{find_named_rect, region_at}, state::{EditorState, FocusPanel, FocusedInput}};
 use me_app::App;
 use me_ui::{UiRect, UiTree};
-use winit::event::MouseButton;
+use winit::event::{MouseButton, MouseScrollDelta};
 
 impl EditorInputController {
+    pub(crate) fn wheel_frame_debugger_graph(&mut self, tree: &UiTree, delta: MouseScrollDelta, state: &mut EditorState) -> bool {
+        let [x, y] = self.cursor_px;
+        let Some(region) = region_at(tree, x, y, &["FdRgNodeScroll", "FdRgLifetimeScroll", "FdRgLifetimeNames", "FdRgDetailScroll"]) else { return false };
+        let [side, up] = match delta {
+            MouseScrollDelta::LineDelta(dx, dy) => [dx * 54.0, dy * 54.0],
+            MouseScrollDelta::PixelDelta(delta) => [delta.x as f32, delta.y as f32],
+        };
+        let graph = &mut state.tools.frame_dbg.graph;
+        let scroll = |offset: &std::cell::Cell<f32>, max: &std::cell::Cell<f32>, delta: f32| offset.set((offset.get() - delta).clamp(0.0, max.get()));
+        match region.as_str() {
+            "FdRgNodeScroll" => scroll(&graph.node_scroll, &graph.node_max, up),
+            "FdRgDetailScroll" => scroll(&graph.detail_scroll, &graph.detail_max, up),
+            "FdRgLifetimeNames" => scroll(&graph.lane_scroll, &graph.lane_max, up),
+            _ if self.modifiers.control_key() && up != 0.0 => {
+                let narrow = find_named_rect(tree, "FrameDebuggerBody").is_some_and(|rect| rect.width < 560.0);
+                let zoom = match (graph.zoom_at(narrow), up > 0.0) {
+                    (RgZoom::Compact, true) | (RgZoom::Wide, false) => RgZoom::Std,
+                    (RgZoom::Std | RgZoom::Wide, true) => RgZoom::Wide,
+                    _ => RgZoom::Compact,
+                };
+                graph.zoom = Some(zoom);
+                graph.timeline_follow.set(None);
+            }
+            _ if side != 0.0 || self.modifiers.shift_key() || graph.lane_max.get() == 0.0 =>
+                scroll(&graph.timeline_scroll, &graph.timeline_max, if side != 0.0 { side } else { up }),
+            _ => scroll(&graph.lane_scroll, &graph.lane_max, up),
+        }
+        true
+    }
+
     pub(crate) fn press_frame_debugger(&mut self, button: MouseButton, name: &str, rect: UiRect, tree: &UiTree, state: &mut EditorState, app: &mut App) -> bool {
         let [x, y] = self.cursor_px;
         if region_at(tree, x, y, &["FrameDebuggerBody"]).is_some() {
@@ -12,10 +43,20 @@ impl EditorInputController {
             state.focus_panel = FocusPanel::FrameDebugger;
             self.move_axes = [0.0; 3];
             self.space_held = false;
+            if let Some(domain) = region_at(tree, x, y, &["FdGraphPane", "FdStatePane", "FdTreePane"]) {
+                state.tools.frame_dbg.graph.focus = match domain.as_str() { "FdGraphPane" => RgFocus::Graph, "FdStatePane" => RgFocus::State, _ => RgFocus::Tree };
+            }
             if button == MouseButton::Left || button == MouseButton::Middle && name == "FdAttachmentViewport" {
-                if name != "Input_FdSearch" || state.focused_input != FocusedInput::FrameDebugSearch { crate::keyboard::finish_text_focus(state, app); }
+                if let Some(section) = region_at(tree, x, y, &["FdRgNodeSection", "FdRgLifetimeSection"]) {
+                    state.tools.frame_dbg.graph.section = if section == "FdRgNodeSection" { RgSection::Nodes } else { RgSection::Slots };
+                }
+                if !matches!((name, state.focused_input), ("Input_FdSearch", FocusedInput::FrameDebugSearch) | ("Input_FdRgSearch", FocusedInput::FrameDebugGraphSearch)) {
+                    crate::keyboard::finish_text_focus(state, app);
+                }
                 state.close_menus();
-                let double = state.register_click(name);
+                let graph_click = name.starts_with("FdRgNodeRow_").then(|| graph_actions::graph_for_view(&state.tools.frame_dbg))
+                    .flatten().map(|graph| format!("{}:{name}", graph.submit_index));
+                let double = state.register_click(graph_click.as_deref().unwrap_or(name));
                 if name == "Slider_FdExposure" && double {
                     debugger::command("Btn_FdExposureReset", state, app, false);
                 } else if name.starts_with("Slider_Fd") && state.tools.frame_dbg.status == Status::Frozen {
@@ -35,6 +76,7 @@ impl EditorInputController {
             return true;
         }
         state.tools.frame_dbg.menu = None;
+        state.tools.frame_dbg.graph.menu = None;
         if button == MouseButton::Left && name == "Btn_FrozenResumeLive" {
             state.close_frame_debugger(None);
             return true;

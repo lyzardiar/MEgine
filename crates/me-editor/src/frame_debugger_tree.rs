@@ -21,7 +21,7 @@ fn tree_rows(fd: &FrameDebuggerUiState, report: &Report) -> Vec<TreeRow> {
                     Stage::Post => stage == "post_fullscreen",
                     Stage::TwoD => matches!(stage, "world_sprite_batch" | "pixel_perfect_blit" | "canvas_quad_batch") || pass.label.starts_with("clear_2d") || pass.label.starts_with("clear_pixel") || pass.label.starts_with("canvas_"),
                 };
-                matches_stage && (pass_match || [&event.pipeline, &event.stage, &event.source_name].iter().any(|s| s.to_lowercase().contains(&search)))
+                fd.graph.jumped_event == Some(id) || matches_stage && (pass_match || [&event.pipeline, &event.stage, &event.source_name].iter().any(|s| s.to_lowercase().contains(&search)))
             })).collect();
             if events.is_empty() { continue; }
             count += events.len();
@@ -87,7 +87,10 @@ pub(super) fn event_tree(tree: &mut UiTree, parent: UiNodeId, state: &EditorStat
         y += rh;
     }
     let footer = bar(tree, pane, "FdTreePane::Summary", 24.0, pk::ZEBRA);
-    caption(tree, footer, "FdTreePane::Summary::Label", &format!("Culled Graph Passes: {} · Bindless Slots/Page: {}", report.culled, report.slots_per_page), pk::MUTED, None, FontKind::Sans);
+    let summary = graph_actions::graph_for_view(fd).map_or_else(|| format!("Culled Graph Passes: {} · Bindless Slots/Page: {}", report.culled, report.slots_per_page),
+        |g| format!("{} Culled · {} Slots · Saved {:.2} MiB", g.culled_node_count, g.physical_slot_count, g.saved_transient_bytes as f64 / 1_048_576.0));
+    caption(tree, footer, "FdTreePane::Summary::Label", &summary, pk::MUTED, None, FontKind::Sans);
+    if fd.graph.focus == RgFocus::Tree && fd.graph.view != RgView::Preview { graph_panel::line(tree, pane, "FdTreePane::Focus", [0.0, 0.0], [w, 1.0], pk::PINK); }
 }
 
 fn draw_row(tree: &mut UiTree, parent: UiNodeId, state: &EditorState, report: &Report, row: &TreeRow, [w, y, h]: [f32; 3], peak: f64) {
@@ -114,6 +117,10 @@ fn draw_row(tree: &mut UiTree, parent: UiNodeId, state: &EditorState, report: &R
             let arrow = if fd.collapsed.contains(&i) && fd.search.is_empty() { "▶" } else { "▼" };
             button(tree, r, &format!("FdFoldPass_{i}"), arrow, 17.0, Button::Normal, state);
             caption(tree, r, format!("{id}::Label"), &pass_label(p, i), fg, None, FontKind::SansSemibold);
+            if let Some(shared) = graph_actions::shared(fd).filter(|r| r.schema_version >= 2) && let Some(pass) = shared.passes.get(i) {
+                let (tag, color) = pass.graph_exec_step.map_or_else(|| ("[Direct]".into(), pk::DIM), |s| (format!("[S{s}]"), pk::IC_CANVAS));
+                caption(tree, r, format!("{id}::GraphStep"), &tag, color, Some(if pass.graph_exec_step.is_some() { 35.0 } else { 55.0 }), FontKind::Mono);
+            }
             let draws = report.events[p.range.clone()].iter().filter(|e| !e.kind.starts_with("ClearPass")).count();
             caption(tree, r, format!("{id}::Draws"), &format!("{} draws", draws), fg, Some(45.0), FontKind::Sans);
             if let Some(ms) = p.gpu_ms {
