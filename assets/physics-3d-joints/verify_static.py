@@ -93,7 +93,7 @@ def has_fields(actual, expected, label):
 
 
 def check_scene_pair(data):
-    require(data["scene_schema_version"] == 27 and data["gravity"] == [0, -9.81, 0], "scene format or gravity")
+    require(data["scene_schema_version"] == 28 and data["gravity"] == [0, -9.81, 0], "scene format or gravity")
     require(set(data["scenes"]) == {"Main", "BrokenRef"}, "expected Main and BrokenRef")
     scenes = {}
     for index, name in enumerate(("Main", "BrokenRef"), start=1):
@@ -102,7 +102,7 @@ def check_scene_pair(data):
         sidecar = FixtureRon(path.with_name(path.name + ".meta")).read()
         require(sidecar == {"schema_version": 2, "guid": (GUID_PREFIX + (index,),), "importer": "Scene"}, f"{name} sidecar mismatch")
         scene = FixtureRon(path).read()
-        has_fields(scene, {"schema_version": 27, "physics_3d": {"gravity": tuple(data["gravity"])}}, name)
+        has_fields(scene, {"schema_version": 28, "physics_3d": {"gravity": tuple(data["gravity"])}}, name)
         actors = {record["stable_id"]: record for record in scene["entities"]}
         expected_names = {sid: label for sid, label in NAMES.items() if name == "Main" or sid != 42}
         require(len(scene["entities"]) == len(actors) and {sid: a["name"] for sid, a in actors.items()} == expected_names, f"{name} scene IDs or names")
@@ -153,13 +153,14 @@ def check_actors(actors):
         collider = component(actors[sid], "collider_3d")
         has_fields(collider, {"shape": shape, "restitution": 0}, f"collider #{sid}")
         require(collider.get("is_sensor", False) is (sid == 44), f"collider #{sid} sensor flag")
-    for sid, color in {11: (0.96, 0.52, 0.12, 1), 22: (0.15, 0.88, 0.38, 1), 31: (0.98, 0.8, 0.14, 1),
-                       41: (0.92, 0.20, 0.78, 1), 43: (0.95, 0.26, 0.24, 1)}.items():
+    for sid, color in {11: (1, 0.28, 0.006, 1), 22: (0.006, 1, 0.03, 1), 31: (1, 0.72, 0.006, 1),
+                       41: (0.88, 0.006, 0.78, 1), 43: (1, 0.006, 0.006, 1)}.items():
         has_fields(component(actors[sid], "mesh"), {"mesh_id": 0, "base_color": color}, f"mesh #{sid}")
     for sid, primitive in {10: 0, 11: 0, 21: 1, 22: 0, 30: 1, 31: 0, 40: 1, 41: 0, 42: 1, 43: 0, 45: 0}.items():
         mesh = component(actors[sid], "mesh")
-        has_fields(mesh, {"mesh_id": primitive, "metallic": 0, "roughness": 0.65, "shading_model": 0}, f"mesh #{sid}")
-        require(any(v > 0 for v in mesh["emissive"]), f"missing emissive tint on #{sid}")
+        unlit_probe = sid in (11, 22, 31, 41, 43)
+        has_fields(mesh, {"mesh_id": primitive, "metallic": 0, "roughness": 0.65, "shading_model": 2 if unlit_probe else 0}, f"mesh #{sid}")
+        require(any(v > 0 for v in mesh["emissive"]) == (not unlit_probe), f"unexpected emissive tint on #{sid}")
 
     offset = (0, 1.5, 0)
     joints = {
@@ -274,17 +275,17 @@ def box_intersection(origin, direction, half_extents):
     return near <= far
 
 
-def payload_pixels(pixel, size, camera, center, yaw, extents):
+def box_pixels(pixel, size, camera, center, angle, extents, rotate):
     position, pitch, tangent = camera
     width, height = size
     focal = height / (2 * tangent)
-    origin = rotate_y(subtract(position, center), -yaw)
+    origin = rotate(subtract(position, center), -angle)
     cx, cy = pixel
     count = 0
     for y in range(cy - 2, cy + 3):
         for x in range(cx - 2, cx + 3):
             view_ray = ((x + 0.5 - width / 2) / focal, (height / 2 - y - 0.5) / focal, -1)
-            direction = rotate_y(rotate_x(view_ray, pitch), -yaw)
+            direction = rotate(rotate_x(view_ray, pitch), -angle)
             count += box_intersection(origin, direction, extents)
     return count
 
@@ -300,13 +301,17 @@ def geometry(data, actors):
     require(len(probes) == len({p["id"] for p in probes}) == 14, "expected 14 unique probe anchors")
     camera = camera_projection(actors)
     maximum = 0.0
-    conflicts = {}
     carrier = actors[10]
     payload = actors[11]
     local_b = component(payload, "fixed_joint_3d")["local_anchor_b"]
     offset = local_b[0] * carrier["scale"][0]
     yaw_rate = component(carrier, "rigid_body_3d")["angular_velocity"][1]
     speed = component(carrier, "rigid_body_3d")["linear_velocity"][0]
+    rotor = actors[22]
+    rotor_joint = component(rotor, "hinge_joint_3d")
+    rotor_pivot = initial_anchor(actors, 22, rotor_joint["local_anchor_a"])
+    rotor_arm = subtract(rotor["translation"], rotor_pivot)
+    motor_speed = math.radians(rotor_joint["motor"]["target_speed_deg"])
     for probe in probes:
         require(probe["predicate"] in capture["predicates"] and len(probe["expect"]) == len(states)
                 and set(probe["expect"]) <= {"hit", "background", "skip"} and len(probe["pixels"]) == len(sizes), f"{probe['id']} capture mapping")
@@ -315,16 +320,22 @@ def geometry(data, actors):
             require(tuple(round(value) for value in predicted) == tuple(pixel), f"{probe['id']} {size} projection {predicted} vs {pixel}")
             require(all(2 <= axis < bound - 2 for axis, bound in zip(pixel, size)), f"{probe['id']} neighborhood out of bounds")
             maximum = max(maximum, *(abs(a - b) for a, b in zip(predicted, pixel)))
-            if not probe["id"].startswith("P_A_"):
+            payload_probe = probe["id"].startswith("P_A_")
+            if not payload_probe and probe["id"] != "P_B_FrontZ":
                 continue
             for state, expected in zip(states, probe["expect"]):
                 time = state["frame"] / data["fixed_hz"]
-                turn = yaw_rate * time
-                start = carrier["translation"]
-                center = (start[0] + speed * time + offset * math.cos(turn), payload["translation"][1], -offset * math.sin(turn))
-                hits = payload_pixels(pixel, size, camera, center, turn + math.pi / 4, tuple(s / 2 for s in payload["scale"]))
-                if expected == "background" and hits:
-                    conflicts.setdefault((state["tag"], probe["id"]), []).append(f"{size[0]}x{size[1]} {hits}/25")
+                if payload_probe:
+                    turn = yaw_rate * time
+                    start = carrier["translation"]
+                    center = (start[0] + speed * time + offset * math.cos(turn), payload["translation"][1], -offset * math.sin(turn))
+                    hits = box_pixels(pixel, size, camera, center, turn + math.pi / 4, tuple(s / 2 for s in payload["scale"]), rotate_y)
+                else:
+                    turn = motor_speed * time
+                    center = tuple(a + b for a, b in zip(rotor_pivot, rotate_x(rotor_arm, turn)))
+                    hits = box_pixels(pixel, size, camera, center, turn, tuple(s / 2 for s in rotor["scale"]), rotate_x)
+                require((expected == "background" and hits == 0) or (expected == "hit" and hits >= 15),
+                        f"{state['tag']} {probe['id']} {size}: ideal geometry gives {hits}/25, expected {expected}")
 
     sensor = actors[44]
     floor = actors[45]
@@ -345,8 +356,7 @@ def geometry(data, actors):
     continuous_frame = lambda y: math.ceil(rate * math.sqrt(2 * (start_y - y) / gravity))
 
     print(f"Projection: {len(probes) * len(sizes)} centers reproduce the table, max rounding error {maximum:.3f} px.")
-    for (state, probe), counts in conflicts.items():
-        print(f"Track A ideal mesh / background row {state} {probe}: {', '.join(counts)} rays hit.")
+    print("Tracks A and B front: both resolutions satisfy positive and background geometry.")
     print(f"Track D: enter y={enter_y:.3f}, geometric entry near F{release + semi_implicit_frame(enter_y)}-F{release + continuous_frame(enter_y)}; F60 is cumulative.")
     print(f"Track D: floor rest y={rest_y:.3f}, downward sensor exit needs y<{exit_y:.3f}; overlap at rest {overlap:.3f} m.")
     print(f"Track D: ideal floor contact estimates from F{release}: F{release + semi_implicit_frame(rest_y)}-F{release + continuous_frame(rest_y)}; BrokenRef starts at F0.")

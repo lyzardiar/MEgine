@@ -53,6 +53,8 @@ pub(crate) use joints_3d::JointComponents3D;
 mod tilemap;
 mod canvas_group;
 mod spawn;
+mod prefab_edit;
+pub(crate) use prefab_edit::{capture_document_record, apply_record_patch, prepare_map_patch};
 mod sprite_skin_2d;
 #[cfg(test)]
 mod sprite_skin_2d_tests;
@@ -60,7 +62,8 @@ mod upgrade;
 pub use sprite_skin_2d::SerializedSpriteSkin2D;
 use spawn::spawn_prepared_records;
 pub(crate) use spawn::{spawn_record, spawn_records};
-use upgrade::{scene_for_save, upgrade_scene};
+pub(crate) use upgrade::scene_for_save;
+use upgrade::upgrade_scene;
 #[cfg(test)]
 mod canvas_group_tests;
 #[cfg(test)]
@@ -78,6 +81,8 @@ mod lighting_2d;
 mod lighting_2d_tests;
 #[cfg(test)]
 mod particle_2d_tests;
+#[cfg(test)]
+mod prefab_instance_tests;
 #[cfg(test)]
 mod layout_tests;
 #[cfg(test)]
@@ -106,7 +111,7 @@ pub type SerializedUiText = UiText;
 pub type SerializedUiButton = UiButton;
 pub type SerializedRectMask2D = RectMask2D;
 
-pub const SCENE_SCHEMA_VERSION: u32 = 27;
+pub const SCENE_SCHEMA_VERSION: u32 = 28;
 
 #[derive(Component, Clone, Debug, Default, Eq, PartialEq, Serialize, Deserialize)]
 pub struct SceneName(pub String);
@@ -172,6 +177,33 @@ pub struct SerializedMeshRenderer {
     pub uv_tiling: [f32; 2],
     #[serde(default)]
     pub uv_offset: [f32; 2],
+}
+
+impl From<&MeshRenderer> for SerializedMeshRenderer {
+    fn from(m: &MeshRenderer) -> Self {
+        Self {
+            mesh_id: m.mesh_id,
+            enabled: m.enabled,
+            base_color: m.base_color,
+            metallic: m.metallic,
+            roughness: m.roughness,
+            emissive: m.emissive,
+            shading_model: m.shading_model,
+            albedo_tex: m.albedo_tex,
+            normal_tex: m.normal_tex,
+            orm_tex: m.orm_tex,
+            emissive_tex: m.emissive_tex,
+            alpha_cutoff: m.alpha_cutoff,
+            double_sided: m.double_sided,
+            transparent: m.transparent,
+            cast_shadows: m.cast_shadows as u8,
+            receive_shadows: m.receive_shadows,
+            dynamic_occlusion: m.dynamic_occlusion,
+            normal_scale: m.normal_scale,
+            uv_tiling: m.uv_tiling,
+            uv_offset: m.uv_offset,
+        }
+    }
 }
 
 #[derive(
@@ -304,6 +336,8 @@ pub struct EntityRecord {
     #[serde(skip)]
     #[rkyv(with = rkyv::with::Skip)]
     pub snapshot_record_id: Option<u64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub prefab_link: Option<crate::SerializedPrefabLink>,
 }
 
 #[derive(
@@ -345,6 +379,8 @@ pub enum SceneFormatError {
     Binary(String),
     #[error("unsupported scene schema version {0}")]
     UnsupportedVersion(u32),
+    #[error("invalid Prefab: {0}")]
+    InvalidPrefab(String),
     #[error("entity {entity}: {reason}")]
     InvalidTilemap { entity: u64, reason: String },
     #[error("entity {entity} ({name}): invalid ParticleSystem2D {source}")]
@@ -375,7 +411,7 @@ type SceneRecordData = (
 /// Uses ECS handle bits for Play/Stop and existing callers that rebind by those bits.
 pub fn capture_scene_snapshot(world: &mut World, name: impl Into<String>) -> SceneAsset {
     let mut snapshot = capture_scene(world, name.into(), |_, entity| entity.to_bits());
-    let has_id_bindings = snapshot.entities.iter().any(|record| record.fixed_joint_2d.is_some() || record.hinge_joint_2d.is_some() || joints_3d::has_joint(record) || record.sprite_skin_2d.is_some() || record.camera_follow_2d.is_some());
+    let has_id_bindings = snapshot.entities.iter().any(|record| record.prefab_link.is_some() || joints_3d::has_joint(record) || record.fixed_joint_2d.is_some() || record.hinge_joint_2d.is_some() || record.sprite_skin_2d.is_some() || record.camera_follow_2d.is_some());
     if has_id_bindings { assign_document_ids(world); }
     if has_id_bindings || snapshot.physics_3d != PhysicsSettings3D::default()
         || snapshot.entities.iter().any(|record| record.rigid_body_3d.is_some() || record.collider_3d.is_some())
@@ -394,7 +430,7 @@ pub fn capture_scene_document(world: &mut World, name: impl Into<String>) -> Sce
     capture_scene(world, name.into(), record_id)
 }
 
-fn capture_scene(world: &mut World, name: String, id_of: impl Fn(&World, Entity) -> u64) -> SceneAsset {
+pub(crate) fn capture_scene(world: &mut World, name: String, id_of: impl Fn(&World, Entity) -> u64) -> SceneAsset {
     let mut query = world.query_filtered::<SceneRecordData, With<LocalTransform>>();
     let mut entities: Vec<_> = query.iter(world).map(|row| snapshot_record(world, row, &id_of)).collect();
     entities.sort_unstable_by_key(|(key, _)| *key);
@@ -435,27 +471,10 @@ fn snapshot_record(world: &World, row: <SceneRecordData as QueryData>::Item<'_, 
         translation: local.translation,
         rotation: local.rotation,
         scale: local.scale,
-        mesh: mesh.map(|m| SerializedMeshRenderer {
-            mesh_id: if skinned_mesh_3d.is_some() { crate::skinning_3d::UNRESOLVED_MESH } else { m.mesh_id },
-            enabled: m.enabled,
-            base_color: m.base_color,
-            metallic: m.metallic,
-            roughness: m.roughness,
-            emissive: m.emissive,
-            shading_model: m.shading_model,
-            albedo_tex: m.albedo_tex,
-            normal_tex: m.normal_tex,
-            orm_tex: m.orm_tex,
-            emissive_tex: m.emissive_tex,
-            alpha_cutoff: m.alpha_cutoff,
-            double_sided: m.double_sided,
-            transparent: m.transparent,
-            cast_shadows: m.cast_shadows as u8,
-            receive_shadows: m.receive_shadows,
-            dynamic_occlusion: m.dynamic_occlusion,
-            normal_scale: m.normal_scale,
-            uv_tiling: m.uv_tiling,
-            uv_offset: m.uv_offset,
+        mesh: mesh.map(|mesh| {
+            let mut record = SerializedMeshRenderer::from(mesh);
+            if skinned_mesh_3d.is_some() { record.mesh_id = crate::skinning_3d::UNRESOLVED_MESH; }
+            record
         }),
         camera: cam.copied(),
         camera_follow_2d: world.get::<me_render::CameraFollow2D>(e).map(|follow| camera_follow::capture(*follow, target_id)),
@@ -510,6 +529,7 @@ fn snapshot_record(world: &World, row: <SceneRecordData as QueryData>::Item<'_, 
         fixed_joint_3d: joints_3d.fixed.map(|joint| joints_3d::capture_fixed(joint, target_id)),
         hinge_joint_3d: joints_3d.hinge.map(|joint| joints_3d::capture_hinge(joint, target_id)),
         snapshot_record_id: None,
+        prefab_link: world.get::<crate::PrefabInstanceNode>(e).map(crate::PrefabInstanceNode::serialized_link),
     };
     if let Some(scripts) = world.get::<ScriptComponents>(e) { record.capture_scripts(scripts, target_id); }
     if let Some(runtime) = world.get_resource::<AnimationRuntime2D>() { runtime.capture_authored_channels(e, &mut record); }
@@ -558,7 +578,7 @@ pub fn try_restore_scene_snapshot(world: &mut World, scene: &SceneAsset) -> Resu
     } else {
         set_physics_settings_3d(world, scene.physics_3d);
     }
-    Ok(spawn_prepared_records(world, &scene.entities, scene.schema_version, None, None, None, tilemaps))
+    Ok(spawn_prepared_records(world, &scene.entities, scene.schema_version, None, None, None, None, tilemaps))
 }
 
 pub fn instantiate_prefab(
@@ -572,7 +592,7 @@ pub fn instantiate_prefab(
 
 /// Instantiate a Prefab and retain the source stable ID for each spawned entity.
 pub fn instantiate_prefab_with_map(world: &mut World, prefab: &PrefabAsset, root_offset: Vec3, overrides: &[PrefabOverride]) -> HashMap<u64, Entity> {
-    let map = match spawn_records(world, &prefab.entities, prefab.schema_version, Some(root_offset), None, None) {
+    let map = match spawn_records(world, &prefab.entities, prefab.schema_version, Some(root_offset), None, None, None) {
         Ok(map) => map,
         Err(err) => {
             tracing::warn!(%err, "prefab instantiation rejected");

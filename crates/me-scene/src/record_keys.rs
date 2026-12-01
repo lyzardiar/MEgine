@@ -1,4 +1,4 @@
-use crate::{CanvasBindingSlot, CanvasEntityBinding, RuntimeCanvasEntityBinding, ScrollRect, UiCanvas, UiDropdown, UiInputField, UiNavigation, UiSlider, UiToggle};
+use crate::{AnimationPlayer2D, CanvasBindingSlot, CanvasEntityBinding, RuntimeCanvasEntityBinding, ScrollRect, UiCanvas, UiDropdown, UiInputField, UiNavigation, UiSlider, UiToggle};
 use bevy_ecs::prelude::*;
 use me_ecs::LocalTransform;
 use me_script::model::{ScriptComponents, ScriptEntityRef, ScriptFieldValue};
@@ -17,9 +17,8 @@ pub fn scene_record_id(world: &World, entity: Entity) -> Option<u64> {
     world.get::<SceneRecordId>(entity).map(|id| id.0)
 }
 
-pub(crate) fn assign_document_ids(world: &mut World) {
-    let mut unassigned: Vec<_> = world.query_filtered::<Entity, (With<LocalTransform>, Without<SceneRecordId>)>().iter(world).collect();
-    if unassigned.is_empty() { return; }
+/// Return both live document IDs and IDs held by unresolved entity references.
+pub(crate) fn occupied_document_ids(world: &mut World) -> HashSet<u64> {
     let mut occupied: HashSet<_> = world.query::<&SceneRecordId>().iter(world).map(|id| id.0).collect();
     crate::format::camera_follow::reserve_missing_ids(world, &mut occupied);
     let missing_id = |binding: RuntimeCanvasEntityBinding, world: &World| match binding.status(world) {
@@ -28,7 +27,10 @@ pub(crate) fn assign_document_ids(world: &mut World) {
     };
     occupied.extend(world.query::<&ScrollRect>().iter(world).flat_map(|scroll| [scroll.viewport, scroll.content]).filter_map(|binding| missing_id(binding, world)));
     occupied.extend(world.query::<&UiInputField>().iter(world).flat_map(|input| [input.text_entity, input.placeholder_entity]).filter_map(|binding| missing_id(binding, world)));
-    occupied.extend(world.query::<&UiCanvas>().iter(world).filter_map(|canvas| missing_id(canvas.first_selected, world)));
+    occupied.extend(world.query::<&UiCanvas>().iter(world).flat_map(|canvas| [canvas.first_selected, canvas.camera_binding]).filter_map(|binding| missing_id(binding, world)));
+    occupied.extend(world.query::<&AnimationPlayer2D>().iter(world).flat_map(|player| player.bindings().values()).filter_map(|binding| {
+        binding.target(world).is_none().then(|| binding.stable_id())
+    }));
     occupied.extend(world.query::<&UiNavigation>().iter(world).flat_map(|nav| nav.bindings()).filter_map(|binding| missing_id(binding, world)));
     occupied.extend(world.query::<&UiSlider>().iter(world).flat_map(|slider| slider.bindings()).filter_map(|binding| missing_id(binding, world)));
     occupied.extend(world.query::<&UiToggle>().iter(world).flat_map(|toggle| toggle.bindings()).filter_map(|binding| missing_id(binding, world)));
@@ -41,6 +43,13 @@ pub(crate) fn assign_document_ids(world: &mut World) {
             _ => None,
         }));
     crate::joint_bindings::reserve_missing_ids(world, &mut occupied);
+    occupied
+}
+
+pub(crate) fn assign_document_ids(world: &mut World) {
+    let mut unassigned: Vec<_> = world.query_filtered::<Entity, (With<LocalTransform>, Without<SceneRecordId>)>().iter(world).collect();
+    if unassigned.is_empty() { return; }
+    let mut occupied = occupied_document_ids(world);
     unassigned.sort_unstable_by_key(|entity| entity.to_bits());
     let mut next = 1;
     let mut reassigned = HashMap::new();

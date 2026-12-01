@@ -75,6 +75,8 @@ pub struct EditorState {
     pub(crate) particle_preview: crate::particle_preview::ParticlePreview,
     pub(crate) particle_inspector: crate::inspector_particle_2d::Inspector,
     pub(crate) canvas_controls: crate::inspector_canvas_controls::ControlUi,
+    pub(crate) prefab_ui: crate::inspector_panel::prefab::PrefabUi,
+    pub(crate) prefab_drag: Option<crate::prefab_input::PrefabDrag>,
     pub(crate) canvas_tab_order: RefCell<(UiRect, Vec<(String, UiRect)>)>,
     pub context_dock_target: Option<(String, usize)>,
 
@@ -99,6 +101,7 @@ pub struct EditorState {
     pub(crate) edit_snapshot: Option<(SceneAsset, HashMap<u64, u64>)>,
     pub(crate) edit_transactions: Option<me_scene::TransactionLog>,
     pub(crate) pre_play_dirty: bool,
+    pub(crate) pending_prefab_reload: bool,
     pub(crate) pre_play_insp_scroll: f32,
     pub(crate) game_input: crate::game_input::GameInput,
     pub(crate) last_valid_game_slot: Option<crate::game_input::GameSlot>,
@@ -311,6 +314,8 @@ impl EditorState {
             particle_preview: Default::default(),
             particle_inspector: Default::default(),
             canvas_controls: Default::default(),
+            prefab_ui: Default::default(),
+            prefab_drag: None,
             canvas_tab_order: RefCell::default(),
             context_dock_target: None,
             selected: None,
@@ -334,6 +339,7 @@ impl EditorState {
             edit_snapshot: None,
             edit_transactions: None,
             pre_play_dirty: false,
+            pending_prefab_reload: false,
             pre_play_insp_scroll: 0.0,
             game_input: Default::default(),
             last_valid_game_slot: None,
@@ -587,6 +593,8 @@ impl EditorState {
     }
 
     pub fn close_menus(&mut self) {
+        if crate::inspector_panel::prefab::apply::writing(self) { return; }
+        self.prefab_ui.apply.close();
         crate::rule_tile_actions::finish_tint(self);
         self.tile_brush.menu_open = false;
         self.open_menu = OpenMenu::None;

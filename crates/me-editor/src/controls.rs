@@ -316,7 +316,9 @@ impl EditorInputController {
         app: &mut App,
         mut renderer: Option<&mut SceneRenderer>,
     ) {
-        if crate::script_debug_ui::guard_mouse(state, button, btn_state, tree, self.cursor_px) || crate::inspector_components::physics_3d::joint_tool::pointer(state, app, tree, self.cursor_px, button, btn_state) { return; }
+        if crate::script_debug_ui::guard_mouse(state, button, btn_state, tree, self.cursor_px) { return; }
+        if btn_state.is_pressed() && crate::inspector_panel::prefab::apply::pointer(tree, self.cursor_px, button == MouseButton::Left, state, app) { return; }
+        if crate::inspector_components::physics_3d::joint_tool::pointer(state, app, tree, self.cursor_px, button, btn_state) { return; }
         if crate::physics_2d::joints_gizmo::active(state) {
             if button == MouseButton::Left && !btn_state.is_pressed() { crate::physics_2d::joints_gizmo::finish(state, app, true); }
             return;
@@ -442,7 +444,9 @@ impl EditorInputController {
                         crate::canvas_binding_ui::bind_camera(state, app, canvas, Some(entity));
                         state.hier_drop_target = None;
                     } else if let Some(target) = state.hier_drop_target.take() {
-                        if target != SCENE_ROOT_KEY && state.hier_drop_edge != 0 {
+                        if crate::inspector_panel::prefab::prefab_ops::child_locked(app, entity) {
+                            crate::inspector_panel::prefab::prefab_ops::topology_feedback(state, entity);
+                        } else if target != SCENE_ROOT_KEY && state.hier_drop_edge != 0 {
                             state.drop_sibling(app, entity, Entity::from_bits(target), state.hier_drop_edge > 0);
                         } else {
                             let new_parent = (target != SCENE_ROOT_KEY).then(|| Entity::from_bits(target));
@@ -492,7 +496,7 @@ impl EditorInputController {
                         state.focused_input = FocusedInput::InspectorNumber;
                         return;
                     }
-                    commit_transform_drag(state, app, initial, "scrub_transform");
+                    crate::controls_ctx::commit_inspector_transform_drag(state, app, initial);
                 }
                 Some(ActiveDrag::Gizmo(g)) => commit_transform_drag(state, app, g.initial, "gizmo_transform"),
                 Some(ActiveDrag::Mask(drag)) => crate::canvas_clip_gizmos::finish(drag, state, app, true),
@@ -507,6 +511,7 @@ impl EditorInputController {
                     let [x, y] = self.cursor_px;
                     let hit = hover_name(tree, x, y);
                     if sprite_asset::completed_drag(state, moved, start, self.cursor_px) {
+                        if !folder && sprite_asset::drop_prefab(tree, state, app, self.cursor_px, &hit, &path) { return; }
                         if sprite_asset::drop_rig(tree, state, app, self.cursor_px, &hit, &path) { return; }
                         if crate::controls_ctx::region_at(tree, x, y, &["SpriteAtlasMembers"]).is_some() {
                             if let Some(key) = key {
@@ -779,6 +784,7 @@ impl EditorInputController {
             state.close_menus();
             state.focus_panel = FocusPanel::Inspector;
             if kind.starts_with("Uv") {
+                crate::prefab_input::begin(state, app);
                 if let Some(mr) = app.world.get::<MeshRenderer>(e) {
                     self.active_drag = Some(ActiveDrag::ScrubUv {
                         kind: kind.to_owned(),
@@ -824,6 +830,7 @@ impl EditorInputController {
             return;
         }
         if name.starts_with("Slider_") && name != "Slider_SliderValue" {
+            crate::prefab_input::begin(state, app);
             let t = ((self.cursor_px[0] - rect.x) / rect.width.max(1.0)).clamp(0.0, 1.0);
             if name.starts_with("Slider_Anim") { crate::inspector_anim2d::begin_controller_drag(state); }
             if name.starts_with("Slider_Color") {
@@ -840,6 +847,7 @@ impl EditorInputController {
             return;
         }
 
+        if crate::inspector_panel::prefab::prefab_ops::click(&name, state, app) { return; }
         let menu_for = match name.as_str() {
             "Menu_File" => Some(OpenMenu::File),
             "Menu_Edit" => Some(OpenMenu::Edit),

@@ -40,6 +40,8 @@ pub fn attach_active_popover(
         crate::inspector_panel::script_input::attach_popup(tree, root, state, app, [win_w, win_h]);
         return;
     }
+    use crate::inspector_panel::prefab;
+    if prefab::prefab_ops::is_menu(state.open_menu) { return prefab::inspector_prefab_popup::attach(tree, root, app, state, [win_w, win_h]); }
     let has_sel = state.selected.is_some();
     let has_clip = state.copied_entity.is_some();
     let has_parent = state.selected.is_some_and(|e| app.world.get::<ParentEntity>(e).is_some());
@@ -52,6 +54,7 @@ pub fn attach_active_popover(
     let can_redo = !state.is_playing && tx_log.is_some_and(|l| l.redo_len() > 0);
 
     let (anchor, entries): (&str, Vec<MenuEntry>) = match state.open_menu {
+        OpenMenu::PrefabOverrides | OpenMenu::PrefabRevertAll | OpenMenu::PrefabFieldContext | OpenMenu::PrefabComponentContext => return,
         OpenMenu::None | OpenMenu::ScriptDebugPopover | OpenMenu::ScriptAssetPick | OpenMenu::ScriptEntityPick | OpenMenu::ScriptSlotMenu => return,
         OpenMenu::Physics3dLayers => return crate::inspector_components::physics_3d::attach(tree, root, state, app, [win_w, win_h]),
         OpenMenu::PhysicsLayers | OpenMenu::PhysicsBodies => {
@@ -75,7 +78,7 @@ pub fn attach_active_popover(
                 else if picker.starts_with("Tl2dBoneMore_") { "Btn_Tl2dAddTrack" }
                 else if picker.starts_with("Rule") { state.rule_tile.picker_anchor.as_deref().unwrap_or(picker) }
                 else if matches!(picker, "SpriteAtlasAddSpriteBtn" | "SpriteAtlasAddFolderBtn") { "SpriteAtlasAddBtn" } else { picker };
-            (anchor, crate::inspector_2d_actions::picker_entries(state, app))
+            (anchor, prefab::augment_component_entries(app, state, crate::inspector_2d_actions::picker_entries(state, app)))
         },
         OpenMenu::Skin3dPicker => {
             let Some((anchor, entries)) = crate::skinning_3d::picker_entries(state, app, win_h) else { return };
@@ -276,7 +279,10 @@ pub fn attach_active_popover(
         ),
         OpenMenu::HierContext => ("__CONTEXT__", build_hierarchy_context_menu(app, state)),
         OpenMenu::ProjectContext => ("__CONTEXT__", build_project_context_menu(state)),
-        OpenMenu::CompContext => ("__ANCHOR__", crate::canvas_layout_actions::context_entries(state, app).unwrap_or_else(|| build_component_context_menu(state, app))),
+        OpenMenu::CompContext => {
+            let existing = crate::canvas_layout_actions::context_entries(state, app).unwrap_or_else(|| build_component_context_menu(state, app));
+            ("__ANCHOR__", prefab::augment_component_entries(app, state, existing))
+        }
         OpenMenu::SceneContext => ("__CONTEXT__", build_scene_context_menu(app, state)),
         OpenMenu::DockTabContext => ("__ANCHOR__", build_dock_tab_context_menu(state)),
         OpenMenu::ConsoleContext => ("__CONTEXT__", build_console_context_menu(state)),

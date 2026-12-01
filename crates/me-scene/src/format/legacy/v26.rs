@@ -1,4 +1,4 @@
-//! Frozen MSCENE26 with Sprite lighting, Camera Follow, and 3D rigid bodies before 3D joints.
+//! Frozen MSCENE26 layout written by the Sprite and 3D physics integration.
 
 use super::super::{EntityRecord, SceneAsset, SceneFormatError};
 use super::common::{DirLightRecord, MeshRecord, PointLightRecord, ScalerV4, TextV4};
@@ -21,76 +21,11 @@ use super::v21::SpriteSkinV21;
 use super::v22::ImageV22;
 use super::v24::FollowV24;
 use super::v25::{LightV25, SpriteV25};
-use me_base::Vec3;
-use me_physics::{BodyKind, Collider3D, ColliderShape3D, PhysicsSettings2D, PhysicsSettings3D, RigidBody3D};
+use me_physics::{PhysicsSettings2D, PhysicsSettings3D};
 use rkyv::{Archive, Deserialize};
 
-#[derive(Archive, Deserialize)]
-enum KindV26 { Fixed, Dynamic, KinematicPosition }
-
-#[derive(Archive, Deserialize)]
-struct BodyV26 {
-    enabled: bool,
-    kind: KindV26,
-    gravity_scale: f32,
-    linear_damping: f32,
-    angular_damping: f32,
-    linear_velocity: [f32; 3],
-    angular_velocity: [f32; 3],
-    lock_rotation: [bool; 3],
-    ccd_enabled: bool,
-    can_sleep: bool,
-}
-
-impl From<BodyV26> for RigidBody3D {
-    fn from(body: BodyV26) -> Self {
-        let kind = match body.kind {
-            KindV26::Fixed => BodyKind::Fixed, KindV26::Dynamic => BodyKind::Dynamic,
-            KindV26::KinematicPosition => BodyKind::KinematicPosition,
-        };
-        Self { enabled: body.enabled, kind, gravity_scale: body.gravity_scale, linear_damping: body.linear_damping,
-            angular_damping: body.angular_damping, linear_velocity: body.linear_velocity, angular_velocity: body.angular_velocity,
-            lock_rotation: body.lock_rotation, ccd_enabled: body.ccd_enabled, can_sleep: body.can_sleep }
-    }
-}
-
-#[derive(Archive, Deserialize)]
-enum ShapeV26 {
-    Cuboid { half_extents: [f32; 3] },
-    Ball { radius: f32 },
-    CapsuleY { half_height: f32, radius: f32 },
-    CapsuleX { half_height: f32, radius: f32 },
-    CapsuleZ { half_height: f32, radius: f32 },
-}
-
-#[derive(Archive, Deserialize)]
-struct ColliderV26 {
-    enabled: bool,
-    shape: ShapeV26,
-    offset: [f32; 3],
-    friction: f32,
-    restitution: f32,
-    density: f32,
-    is_sensor: bool,
-    collision_mask: u32,
-}
-
-impl From<ColliderV26> for Collider3D {
-    fn from(collider: ColliderV26) -> Self {
-        let shape = match collider.shape {
-            ShapeV26::Cuboid { half_extents } => ColliderShape3D::Cuboid { half_extents: Vec3::from_array(half_extents) },
-            ShapeV26::Ball { radius } => ColliderShape3D::Ball { radius },
-            ShapeV26::CapsuleY { half_height, radius } => ColliderShape3D::CapsuleY { half_height, radius },
-            ShapeV26::CapsuleX { half_height, radius } => ColliderShape3D::CapsuleX { half_height, radius },
-            ShapeV26::CapsuleZ { half_height, radius } => ColliderShape3D::CapsuleZ { half_height, radius },
-        };
-        Self { enabled: collider.enabled, shape, offset: collider.offset, friction: collider.friction,
-            restitution: collider.restitution, density: collider.density, is_sensor: collider.is_sensor, collision_mask: collider.collision_mask }
-    }
-}
-
-#[derive(Archive, Deserialize)]
-struct SettingsV26 { gravity: [f32; 3] }
+mod physics;
+use physics::{BodyV26, ColliderV26, PhysicsSettingsV26};
 
 #[derive(Archive, Deserialize)]
 struct EntityV26 {
@@ -170,7 +105,9 @@ impl From<EntityV26> for EntityRecord {
             hinge_joint_2d: entity.hinge_joint_2d.map(Into::into),
             skinned_mesh_3d: entity.skinned_mesh_3d.map(Into::into),
             sprite_skin_2d: entity.sprite_skin_2d.map(Into::into),
-            camera_follow_2d: entity.camera_follow_2d.map(Into::into), rigid_body_3d: entity.rigid_body_3d.map(Into::into), collider_3d: entity.collider_3d.map(Into::into), fixed_joint_3d: None, hinge_joint_3d: None, snapshot_record_id: None,
+            camera_follow_2d: entity.camera_follow_2d.map(Into::into),
+            rigid_body_3d: entity.rigid_body_3d.map(Into::into), collider_3d: entity.collider_3d.map(Into::into),
+            fixed_joint_3d: None, hinge_joint_3d: None, snapshot_record_id: None, prefab_link: None,
         }
     }
 }
@@ -180,7 +117,7 @@ struct SceneV26 {
     schema_version: u32,
     name: String,
     physics_2d: PhysicsSettingsV6,
-    physics_3d: SettingsV26,
+    physics_3d: PhysicsSettingsV26,
     entities: Vec<EntityV26>,
 }
 

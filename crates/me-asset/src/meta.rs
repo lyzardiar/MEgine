@@ -25,6 +25,7 @@ pub enum ImporterKind {
     Script,
     RuleTile,
     SpriteRig2D,
+    Prefab,
 }
 
 pub(crate) const ASSET_META_SCHEMA_VERSION: u32 = 2;
@@ -252,6 +253,10 @@ impl AssetMeta {
     /// Read an existing sidecar while retaining the old GUID-only formats.
     pub fn read(asset_path: &Path, rel_path: &str, importer: ImporterKind) -> Result<Self, AssetError> {
         let text = std::fs::read_to_string(Self::sidecar_path(asset_path))?;
+        Self::parse(&text, rel_path, importer)
+    }
+
+    pub(crate) fn parse(text: &str, rel_path: &str, importer: ImporterKind) -> Result<Self, AssetError> {
         let text = text.trim_start_matches('\u{feff}');
         match ron::from_str::<AssetMeta>(text) {
             Ok(meta) => Ok(meta),

@@ -1,5 +1,5 @@
 (
-    schema_version: 27,
+    schema_version: 28,
     name: "Physics 3D Joints Main",
     physics_3d: (gravity: (0.0, -9.81, 0.0)),
     entities: [
@@ -29,7 +29,7 @@
             translation: (-8.1, 1.9, 0.0), rotation: (0.0, 0.38268343, 0.0, 0.92387953), scale: (0.7, 0.7, 0.7),
             rigid_body_3d: Some((kind: Dynamic, gravity_scale: 1.0)),
             collider_3d: Some((shape: Cuboid(half_extents: (0.5, 0.5, 0.5)), restitution: 0.0)),
-            mesh: Some((mesh_id: 0, base_color: (0.96, 0.52, 0.12, 1.0), metallic: 0.0, roughness: 0.65, emissive: (0.1152, 0.0624, 0.0144), shading_model: 0)),
+            mesh: Some((mesh_id: 0, base_color: (1.0, 0.28, 0.006, 1.0), metallic: 0.0, roughness: 0.65, emissive: (0.0, 0.0, 0.0), shading_model: 2)),
             fixed_joint_3d: Some((enabled: true, connected_body: Entity(10), collide_connected: false, auto_configure_connected_anchor: false, local_anchor_a: (0.0, 1.0, 0.0), local_anchor_b: (0.4, -1.5, 0.0), reference_rotation: (0.0, 0.38268343, 0.0, 0.92387953))),
         ),
         (
@@ -51,7 +51,7 @@
             translation: (-3.0, 3.5, 0.0), rotation: (0.0, 0.0, 0.0, 1.0), scale: (0.25, 1.2, 0.25),
             rigid_body_3d: Some((kind: Dynamic, gravity_scale: 0.0, linear_damping: 0.0, angular_damping: 0.0, can_sleep: false)),
             collider_3d: Some((shape: Cuboid(half_extents: (0.5, 0.5, 0.5)), restitution: 0.0)),
-            mesh: Some((mesh_id: 0, base_color: (0.15, 0.88, 0.38, 1.0), metallic: 0.0, roughness: 0.65, emissive: (0.018, 0.1056, 0.0456), shading_model: 0)),
+            mesh: Some((mesh_id: 0, base_color: (0.006, 1.0, 0.03, 1.0), metallic: 0.0, roughness: 0.65, emissive: (0.0, 0.0, 0.0), shading_model: 2)),
             hinge_joint_3d: Some((enabled: true, connected_body: Entity(21), collide_connected: false, auto_configure_connected_anchor: false, local_anchor_a: (0.0, -0.5, 0.0), local_anchor_b: (0.25, 0.0, 0.0), local_axis_a: (1.0, 0.0, 0.0), local_axis_b: (1.0, 0.0, 0.0), use_motor: true, motor: (target_speed_deg: 180.0, max_torque: 200.0))),
         ),
         (
@@ -68,7 +68,7 @@
             translation: (2.3, 3.0, 0.0), rotation: (0.0, 0.0, 0.0, 1.0), scale: (1.6, 0.25, 0.25),
             rigid_body_3d: Some((kind: Dynamic, gravity_scale: 1.0, linear_damping: 0.5, angular_damping: 3.5)),
             collider_3d: Some((shape: Cuboid(half_extents: (0.5, 0.5, 0.5)), restitution: 0.0)),
-            mesh: Some((mesh_id: 0, base_color: (0.98, 0.8, 0.14, 1.0), metallic: 0.0, roughness: 0.65, emissive: (0.1176, 0.096, 0.0168), shading_model: 0)),
+            mesh: Some((mesh_id: 0, base_color: (1.0, 0.72, 0.006, 1.0), metallic: 0.0, roughness: 0.65, emissive: (0.0, 0.0, 0.0), shading_model: 2)),
             hinge_joint_3d: Some((enabled: true, connected_body: Entity(30), collide_connected: false, auto_configure_connected_anchor: false, local_anchor_a: (-0.5, 0.0, 0.0), local_anchor_b: (0.0, 0.0, 0.0), local_axis_a: (0.0, 0.0, 1.0), local_axis_b: (0.0, 0.0, 1.0), use_limits: true, limits: (min_angle_deg: -30.0, max_angle_deg: 45.0))),
         ),
         (
@@ -84,7 +84,7 @@
             translation: (5.8, 2.0, 0.0), rotation: (0.0, 0.0, 0.0, 1.0), scale: (0.8, 0.8, 0.8),
             rigid_body_3d: Some((kind: Dynamic, can_sleep: true)),
             collider_3d: Some((shape: Cuboid(half_extents: (0.5, 0.5, 0.5)), restitution: 0.0)),
-            mesh: Some((mesh_id: 0, base_color: (0.92, 0.2, 0.78, 1.0), metallic: 0.0, roughness: 0.65, emissive: (0.1104, 0.024, 0.0936), shading_model: 0)),
+            mesh: Some((mesh_id: 0, base_color: (0.88, 0.006, 0.78, 1.0), metallic: 0.0, roughness: 0.65, emissive: (0.0, 0.0, 0.0), shading_model: 2)),
             fixed_joint_3d: Some((enabled: true, connected_body: Entity(40), collide_connected: false, auto_configure_connected_anchor: false, local_anchor_a: (0.0, 1.5, 0.0), local_anchor_b: (0.0, 0.0, 0.0), reference_rotation: (0.0, 0.0, 0.0, 1.0))),
         ),
         (
@@ -100,7 +100,7 @@
             translation: (8.2, 2.0, 0.0), rotation: (0.0, 0.0, 0.0, 1.0), scale: (0.8, 0.8, 0.8),
             rigid_body_3d: Some((kind: Dynamic, can_sleep: true)),
             collider_3d: Some((shape: Cuboid(half_extents: (0.5, 0.5, 0.5)), restitution: 0.0)),
-            mesh: Some((mesh_id: 0, base_color: (0.95, 0.26, 0.24, 1.0), metallic: 0.0, roughness: 0.65, emissive: (0.114, 0.0312, 0.0288), shading_model: 0)),
+            mesh: Some((mesh_id: 0, base_color: (1.0, 0.006, 0.006, 1.0), metallic: 0.0, roughness: 0.65, emissive: (0.0, 0.0, 0.0), shading_model: 2)),
             hinge_joint_3d: Some((enabled: true, connected_body: Entity(42), collide_connected: false, auto_configure_connected_anchor: false, local_anchor_a: (0.0, 1.5, 0.0), local_anchor_b: (0.0, 0.0, 0.0), local_axis_a: (0.0, 0.0, 1.0), local_axis_b: (0.0, 0.0, 1.0))),
         ),
         (

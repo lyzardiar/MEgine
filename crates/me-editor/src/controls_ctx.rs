@@ -125,6 +125,7 @@ pub(crate) fn dispatch_right_click(
     state.submenu_id = None;
     state.context_pos = cursor_px;
 
+    if crate::inspector_panel::prefab::prefab_ops::right_click(name, state, app, cursor_px) { return; }
     if crate::rule_tile_actions::right_click(name, state) { return; }
     if let Some((path, idx)) = parse_dock_tab_id(name, "DockTab_") {
         state.dock.activate_tab(&path, idx);
@@ -221,6 +222,18 @@ pub(crate) fn commit_transform_drag(
             *cur = initial;
         }
         state.edit_selected_transform(app, |t| *t = final_tr, label);
+    }
+}
+
+pub(crate) fn commit_inspector_transform_drag(state: &mut EditorState, app: &mut App, initial: LocalTransform) {
+    let owner = state.inspected_entity().filter(|owner| Some(*owner) != state.selected && app.world.get::<me_scene::PrefabInstanceNode>(*owner).is_some());
+    if let Some(entity) = owner {
+        let Some(mut live) = app.world.get_mut::<LocalTransform>(entity) else { return; };
+        let next = *live;
+        *live = initial;
+        crate::prefab_input::commit_transform(state, app, entity, next, "scrub_transform");
+    } else {
+        commit_transform_drag(state, app, initial, "scrub_transform");
     }
 }
 
@@ -338,6 +351,13 @@ pub(crate) fn apply_scrub_uv(kind: &str, x: f32, start_x: f32, initial: [f32; 4]
         return;
     }
     let delta = (x - start_x) * 0.01;
+    if let Some(e) = state.inspected_entity() {
+        let value = match kind {
+            "UvTile_X" => (initial[0] + delta).max(0.05), "UvTile_Y" => (initial[1] + delta).max(0.05),
+            "UvOff_X" => initial[2] + delta, _ => initial[3] + delta,
+        };
+        if crate::prefab_input::uv(state, app, e, kind, initial, value) { return; }
+    }
     if let Some(e) = state.inspected_entity()
         && let Some(mut mr) = app.world.get_mut::<MeshRenderer>(e)
     {
@@ -360,6 +380,7 @@ pub(crate) fn route_wheel_scroll(cursor_px: [f32; 2], delta: MouseScrollDelta, t
         MouseScrollDelta::PixelDelta(p) => (p.y as f32) / 40.0,
     };
     if tree.is_some_and(|tree| crate::inspector_camera_follow_2d::picker::wheel(tree, state, app, cursor_px, lines)) { return; }
+    if tree.is_some_and(|tree| crate::inspector_panel::prefab::prefab_ops::wheel(tree, state, cursor_px, lines)) { return; }
     if tree.is_some_and(|tree| crate::inspector_panel::script_input::route_wheel(tree, state, app, cursor_px, lines)) { return; }
     let region = tree.and_then(|t| {
         region_at(
@@ -378,7 +399,10 @@ pub(crate) fn route_wheel_scroll(cursor_px: [f32; 2], delta: MouseScrollDelta, t
         Some("ProjectMain") => {
             state.project_scroll = (state.tile_palette.take_project_reveal_offset().unwrap_or(state.project_scroll) - step).clamp(0.0, max[2]);
         }
-        Some("InspectorBody") => state.insp_scroll = (state.script_ui.reveal_scroll.take().unwrap_or(state.insp_scroll) - step).clamp(0.0, max[3]),
+        Some("InspectorBody") => {
+            let scroll = state.prefab_ui.reveal_scroll.take().or(state.script_ui.reveal_scroll.take()).unwrap_or(state.insp_scroll);
+            state.insp_scroll = (scroll - step).clamp(0.0, max[3]);
+        }
         Some("Tl2dTracks") => state.anim2d.scroll = state.anim2d.scroll.min(crate::timeline_2d_actions::clip(state).map_or(0, |clip| clip.tracks.len() * 2)).saturating_add_signed((-lines).signum() as isize),
         Some("List_Shadow2dPolyVerts") => crate::lighting_2d_actions::scroll_vertices(state, app, step),
         Some("LightingScroll") => state.tools.light_scroll = (state.tools.light_scroll - step).clamp(0.0, state.tools.light_scroll_max.get()),

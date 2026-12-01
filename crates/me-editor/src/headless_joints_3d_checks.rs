@@ -120,7 +120,7 @@ pub(super) fn pixels(output: &Path, plan: &Value) -> Result<Value> {
                     _ => return Err(format!("unknown probe expectation {expected}")),
                 };
                 failed += usize::from(!pass);
-                rows.push(json!({"frame":tag, "size":[width,height], "probe":probe["id"], "expected":expected, "pixels":hits, "pass":pass}));
+                rows.push(json!({"frame":tag, "size":[width,height], "probe":probe["id"], "xy":[x,y], "center_rgba":image.get_pixel(x,y).0, "expected":expected, "pixels":hits, "pass":pass}));
             }
         }
     }

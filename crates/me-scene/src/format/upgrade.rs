@@ -59,7 +59,7 @@ pub(super) fn upgrade_scene(mut scene: SceneAsset) -> Result<SceneAsset, SceneFo
     Ok(scene)
 }
 
-pub(super) fn scene_for_save(scene: &SceneAsset) -> Result<Cow<'_, SceneAsset>, SceneFormatError> {
+pub(crate) fn scene_for_save(scene: &SceneAsset) -> Result<Cow<'_, SceneAsset>, SceneFormatError> {
     if let Some(err) = scene.entities.iter().find_map(particle_record_error) { return Err(err); }
     let normalize = scene.entities.iter().any(|record| record.rect_transform.is_some_and(RectTransform::rotation_needs_normalization)
         || record.ui_image.as_ref().is_some_and(|image| {

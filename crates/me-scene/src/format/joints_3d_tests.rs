@@ -172,3 +172,33 @@ fn joints_3d_scene_adapter_reads_live_f0_in_quickjs() {
     assert_eq!(app.world.resource::<PhysicsWorld3D>().joint_count(), 2);
     assert_eq!(app.world.get::<HingeJoint3D>(owner).unwrap().motor.target_speed_deg, 30.0);
 }
+
+
+#[test]
+fn joints_3d_and_prefab_v27_migrate_to_joint_prefab_v28() {
+    let prefab = load_scene_bin(&fixture("prefab_apply_v27.bin")).unwrap();
+    let source = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../assets/prefab-instance-overrides/scenes/DualInstances.mscene.ron");
+    assert_eq!(prefab, load_scene_ron(&source).unwrap());
+    assert_eq!(prefab.entities.iter().filter(|row| row.prefab_link.is_some()).count(), 10);
+    assert!(prefab.entities.iter().all(|row| !joints_3d::has_joint(row)));
+
+    let joints = load_scene_bin(&fixture("joints_3d_v27.bin")).unwrap();
+    assert_eq!(joints.entities.iter().filter(|row| joints_3d::has_joint(row)).count(), 5);
+    assert!(joints.entities.iter().all(|row| row.prefab_link.is_none()));
+    let orphan = joints.entities.iter().find(|row| row.stable_id == 43).unwrap();
+    assert_eq!(orphan.hinge_joint_3d.unwrap().connected_body, SerializedBodyBinding::Missing(42));
+
+    let mut combined = prefab;
+    let root = combined.entities.iter_mut().find(|row| row.prefab_link.is_some()).unwrap();
+    root.rigid_body_3d = orphan.rigid_body_3d;
+    root.hinge_joint_3d = orphan.hinge_joint_3d;
+    root.hinge_joint_3d.as_mut().unwrap().connected_body = SerializedBodyBinding::Missing(u64::MAX);
+    let save = Scratch::new("joint-prefab-v28");
+    let bin = save.0.join("combined.mscene.bin");
+    let ron = save.0.join("combined.mscene.ron");
+    save_scene_bin(&bin, &combined).unwrap();
+    save_scene_ron(&ron, &combined).unwrap();
+    assert!(std::fs::read(&bin).unwrap().starts_with(b"MSCENE28"));
+    assert_eq!(load_scene_bin(&bin).unwrap(), combined);
+    assert_eq!(load_scene_ron(&ron).unwrap(), combined);
+}

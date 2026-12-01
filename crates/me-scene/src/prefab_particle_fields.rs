@@ -18,7 +18,7 @@ pub enum PrefabParticleField {
 impl PrefabParticleField {
     pub const ALL: [Self; 2] = [Self::Sprite, Self::Flipbook];
 
-    pub fn key(self) -> &'static str {
+    pub const fn key(self) -> &'static str {
         match self {
             Self::Sprite => "particle_system_2d.sprite",
             Self::Flipbook => "particle_system_2d.flipbook",

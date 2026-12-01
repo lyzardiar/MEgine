@@ -40,6 +40,7 @@ mod headless_lighting_2d;
 mod headless_sprite_normal_2d;
 mod headless_physics_3d;
 mod headless_joints_3d;
+mod headless_prefab_overrides;
 mod headless_particles_2d;
 mod headless_particles_2d_flipbook;
 mod particle_prefab;
@@ -51,6 +52,7 @@ mod headless_urp;
 mod project_startup;
 mod insp_widgets;
 mod inspector_actions;
+mod prefab_input;
 mod inspector_2d;
 mod inspector_particle_2d;
 mod particle_2d_ops;
@@ -326,8 +328,14 @@ impl ApplicationHandler for NativeEditorRunner {
 impl NativeEditorRunner {
     fn handle_window_event(&mut self, event_loop: &ActiveEventLoop, event: WindowEvent) {
         match event {
-            WindowEvent::CloseRequested => event_loop.exit(),
-            WindowEvent::Focused(true) => self.editor_state.game_window_focus(&mut self.app, true),
+            WindowEvent::CloseRequested => {
+                crate::inspector_panel::prefab::apply::finish_write(&mut self.editor_state, &mut self.app);
+                event_loop.exit();
+            }
+            WindowEvent::Focused(true) => {
+                self.editor_state.game_window_focus(&mut self.app, true);
+                self.editor_state.reload_prefab_sources(&mut self.app);
+            }
             WindowEvent::Focused(false) => {
                 self.controls.cancel_canvas_drag(&mut self.editor_state, &mut self.app);
                 if self.editor_state.numeric_field.as_deref().is_some_and(crate::inspector_canvas_group_actions::is_alpha_field) {
@@ -442,6 +450,7 @@ impl NativeEditorRunner {
                     if self.last_tree.is_some() || self.editor_state.game_input.captured { self.sync_game_layout([0; 2]); }
                     self.sync_game_text_window();
                     self.editor_state.play_clock = None;
+                    crate::inspector_panel::prefab::apply::finish_write(&mut self.editor_state, &mut self.app);
                     return;
                 }
                 let now = Instant::now();
@@ -525,6 +534,7 @@ impl NativeEditorRunner {
                     }
                     self.last_tree = Some(tree);
                 }
+                crate::inspector_panel::prefab::apply::finish_write(&mut self.editor_state, &mut self.app);
                 if let Some(w) = &self.window {
                     w.request_redraw();
                 }
@@ -560,6 +570,13 @@ fn main() {
     if args_os.first().is_some_and(|arg| arg == "--verify-empty-project-save") {
         if let Err(error) = headless_project_save::verify(&args_os[1..]) {
             eprintln!("Empty project save verification failed: {error}");
+            std::process::exit(1);
+        }
+        return;
+    }
+    if let Some(result) = headless_prefab_overrides::run_if_requested(&args) {
+        if let Err(error) = result {
+            eprintln!("Prefab overrides verification failed: {error}");
             std::process::exit(1);
         }
         return;

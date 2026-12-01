@@ -20,10 +20,11 @@ pub(crate) fn spawn_records(
     root_offset: Option<Vec3>,
     external_targets: Option<&HashMap<u64, Entity>>,
     external_binding_ids: Option<&HashMap<u64, u64>>,
+    document_ids: Option<&HashMap<u64, u64>>,
 ) -> Result<HashMap<u64, Entity>, SceneFormatError> {
     if let Some(err) = records.iter().find_map(particle_record_error) { return Err(err); }
     let tilemaps = tilemap::prepare_records(records)?;
-    Ok(spawn_prepared_records(world, records, schema_version, root_offset, external_targets, external_binding_ids, tilemaps))
+    Ok(spawn_prepared_records(world, records, schema_version, root_offset, external_targets, external_binding_ids, document_ids, tilemaps))
 }
 
 pub(super) fn spawn_prepared_records(
@@ -33,6 +34,7 @@ pub(super) fn spawn_prepared_records(
     root_offset: Option<Vec3>,
     external_targets: Option<&HashMap<u64, Entity>>,
     external_binding_ids: Option<&HashMap<u64, u64>>,
+    document_ids: Option<&HashMap<u64, u64>>,
     tilemaps: Vec<Option<Tilemap>>,
 ) -> HashMap<u64, Entity> {
     let mut id_map = HashMap::with_capacity(records.len());
@@ -42,7 +44,11 @@ pub(super) fn spawn_prepared_records(
     for (ordinal, (rec, tilemap)) in records.iter().zip(tilemaps).enumerate() {
         let sibling_index = if schema_version == 2 { next_legacy_index(&mut legacy_siblings, rec.parent_id) } else { rec.sibling_index };
         let entity = spawn_record(world, rec, sibling_index, Some(ordinal), root_offset.filter(|_| rec.parent_id.is_none()), tilemap);
-        if restoring_scene { world.entity_mut(entity).insert(SceneRecordId(rec.snapshot_record_id.unwrap_or(rec.stable_id))); }
+        if let Some(ids) = document_ids {
+            world.entity_mut(entity).insert(SceneRecordId(ids[&rec.stable_id]));
+        } else if restoring_scene {
+            world.entity_mut(entity).insert(SceneRecordId(rec.snapshot_record_id.unwrap_or(rec.stable_id)));
+        }
         if schema_version < 13 && let Some(mut button) = world.get_mut::<UiButton>(entity) {
             canvas_bindings::upgrade_legacy_button(&mut button);
         }
@@ -57,16 +63,14 @@ pub(super) fn spawn_prepared_records(
     }
     for rec in records {
         let entity = id_map[&rec.stable_id];
-        if let Some(parent) = rec.parent_id.and_then(|id| id_map.get(&id).copied()) {
+        let lookup = |id| id_map.get(&id).copied().or_else(|| external_targets?.get(&id).copied());
+        if let Some(parent) = rec.parent_id.and_then(lookup).filter(|&parent| world.get::<LocalTransform>(parent).is_some()) {
             world.entity_mut(entity).insert(ParentEntity(parent));
         }
-        let resolve_target = |id| id_map.get(&id).copied().or_else(|| {
-            let candidate = *external_targets?.get(&id)?;
-            world.get::<LocalTransform>(candidate).map(|_| candidate)
-        });
+        let resolve_target = |id| lookup(id).filter(|&target| world.get::<LocalTransform>(target).is_some());
         let player = rec.animation_player_2d.as_ref().map(|animation| {
             let mut player = animation.resolve(resolve_target);
-            if restoring_snapshot {
+            if restoring_snapshot || document_ids.is_some() {
                 for binding in &animation.bindings {
                     if let Some(&RuntimeAnimationTarget2D::Entity { entity, .. }) = player.bindings().get(&binding.slot) {
                         player.set_binding(binding.slot, Some(RuntimeAnimationTarget2D::Entity { entity, stable_id: record_id(world, entity) }));
@@ -105,6 +109,7 @@ pub(super) fn spawn_prepared_records(
         if let Some(player) = player { owner.insert(player); }
         if let Some(scripts) = scripts { owner.insert(scripts); }
     }
+    if restoring_scene { crate::prefab_instance::restore_prefab_links(world, records, &id_map); }
     crate::hierarchy::update_hierarchy_order(world);
     id_map
 }
@@ -126,29 +131,10 @@ pub(crate) fn spawn_record(world: &mut World, rec: &EntityRecord, sibling_index:
         ),
         WorldTransform::IDENTITY,
     ));
-    if let Some(m) = &rec.mesh {
-        cmd.insert(MeshRenderer {
-            mesh_id: if rec.skinned_mesh_3d.is_some() { crate::skinning_3d::UNRESOLVED_MESH } else { m.mesh_id },
-            enabled: m.enabled,
-            base_color: m.base_color,
-            metallic: m.metallic,
-            roughness: m.roughness,
-            emissive: m.emissive,
-            shading_model: m.shading_model,
-            albedo_tex: m.albedo_tex,
-            normal_tex: m.normal_tex,
-            orm_tex: m.orm_tex,
-            emissive_tex: m.emissive_tex,
-            alpha_cutoff: m.alpha_cutoff,
-            double_sided: m.double_sided,
-            transparent: m.transparent,
-            cast_shadows: ShadowCastingMode::from_u8(m.cast_shadows),
-            receive_shadows: m.receive_shadows,
-            dynamic_occlusion: m.dynamic_occlusion,
-            normal_scale: m.normal_scale,
-            uv_tiling: m.uv_tiling,
-            uv_offset: m.uv_offset,
-        });
+    if let Some(mesh) = &rec.mesh {
+        let mut mesh = materialize_mesh(mesh);
+        if rec.skinned_mesh_3d.is_some() { mesh.mesh_id = crate::skinning_3d::UNRESOLVED_MESH; }
+        cmd.insert(mesh);
     }
     if let Some(binding) = &rec.skinned_mesh_3d { cmd.insert(me_render::SkinnedMesh3D::from(binding)); }
     if let Some(c) = &rec.camera {
@@ -197,4 +183,29 @@ pub(crate) fn spawn_record(world: &mut World, rec: &EntityRecord, sibling_index:
     if let Some(mask) = rec.ui_rect_mask_2d { cmd.insert(mask); }
     if let Some(group) = rec.ui_canvas_group { cmd.insert(group.normalized()); }
     cmd.id()
+}
+
+pub(super) fn materialize_mesh(m: &super::SerializedMeshRenderer) -> MeshRenderer {
+    MeshRenderer {
+        mesh_id: m.mesh_id,
+        enabled: m.enabled,
+        base_color: m.base_color,
+        metallic: m.metallic,
+        roughness: m.roughness,
+        emissive: m.emissive,
+        shading_model: m.shading_model,
+        albedo_tex: m.albedo_tex,
+        normal_tex: m.normal_tex,
+        orm_tex: m.orm_tex,
+        emissive_tex: m.emissive_tex,
+        alpha_cutoff: m.alpha_cutoff,
+        double_sided: m.double_sided,
+        transparent: m.transparent,
+        cast_shadows: ShadowCastingMode::from_u8(m.cast_shadows),
+        receive_shadows: m.receive_shadows,
+        dynamic_occlusion: m.dynamic_occlusion,
+        normal_scale: m.normal_scale,
+        uv_tiling: m.uv_tiling,
+        uv_offset: m.uv_offset,
+    }
 }

@@ -72,6 +72,7 @@ impl EditorInputController {
         let shift = self.modifiers.shift_key();
         let alt = self.modifiers.alt_key();
         if crate::script_debug_ui::guard_key(state, &input, self.modifiers) { return; }
+        if crate::inspector_panel::prefab::apply::key(code, pressed, repeat, [ctrl || self.modifiers.super_key(), shift, alt], state, app) { return; }
         if matches!(code, Some(KeyCode::AltLeft | KeyCode::AltRight)) { state.canvas_nav.alt = pressed && !state.game_capture_owned(); }
         let modifiers = me_platform::Modifiers { ctrl, shift, alt, super_key: self.modifiers.super_key() };
         if let Some(code) = code {
@@ -115,6 +116,9 @@ impl EditorInputController {
             self.cancel_canvas_field_drag(state, app);
             self.cancel_scene_handles(state, app);
         }
+        if pressed && !ctrl && !alt && !self.modifiers.super_key() && !(shift && code == Some(KeyCode::Space))
+            && state.active_modal == ActiveModal::None && let Some(code) = code
+            && crate::inspector_panel::prefab::prefab_ops::key(code, shift, state, app) { return; }
         if pressed && !repeat && let Some(code) = code && self.handle_global_shortcut(code, state, app) {
             self.editor_shortcut_keys.insert(code);
             return;
@@ -236,6 +240,7 @@ impl EditorInputController {
             KeyCode::KeyF if pressed && ctrl && alt => state.move_selected_to_view(app),
             KeyCode::KeyR if pressed && ctrl => {
                 state.refresh_assets();
+                state.reload_prefab_sources(app);
                 state.log("INFO", "Refreshed Asset Database");
             }
             KeyCode::Digit6 if pressed && ctrl => state.open_dock_panel("timeline", "Timeline", &["console", "project"]),
@@ -276,6 +281,8 @@ impl EditorInputController {
                     let _ = crate::tool_actions::handle_tool_command("AnimDelStateBtn", state, app);
                 } else if in_project {
                     state.delete_selected_asset();
+                } else if let Some(entity) = state.selected.filter(|&entity| crate::inspector_panel::prefab::prefab_ops::child_locked(app, entity)) {
+                    crate::inspector_panel::prefab::prefab_ops::topology_feedback(state, entity);
                 } else {
                     state.delete_selected(app);
                 }
@@ -377,7 +384,12 @@ impl EditorInputController {
     }
 
     fn dismiss_canvas_authoring_escape(&mut self, state: &mut EditorState, app: &mut App) -> bool {
-        if self.cancel_bone_drag(state) { return true; }
+        if crate::prefab_input::finish(app, state, false) || crate::color_picker::cancel_linked_color_drag(app, state) {
+            self.active_drag = None;
+            state.close_menus();
+            return true;
+        }
+        if self.cancel_prefab_transform_drag(state, app) || self.cancel_bone_drag(state) { return true; }
         if crate::inspector_components::physics_3d::joint_tool::finish(state, app, false) || crate::physics_2d::joints_gizmo::finish(state, app, false) || self.cancel_canvas_field_drag(state, app) { return true; }
         if crate::canvas_nav_actions::active_pick(state, &app.world).is_some() {
             state.canvas_nav.pick = None;

@@ -22,12 +22,41 @@ impl EditorInputController {
         true
     }
 
+    pub(crate) fn cancel_prefab_transform_drag(&mut self, state: &mut EditorState, app: &mut App) -> bool {
+        use crate::{controls::ActiveDrag, rect_tool::RectDrag};
+        use me_ecs::LocalTransform;
+        use me_scene::{PrefabInstanceNode, RectTransform};
+
+        let restore_local = |app: &mut App, owner, initial: LocalTransform| {
+            if app.world.get::<PrefabInstanceNode>(owner).is_none() { return false; }
+            let Some(mut live) = app.world.get_mut::<LocalTransform>(owner) else { return false; };
+            *live = initial;
+            true
+        };
+        let restored = match self.active_drag.as_ref() {
+            Some(ActiveDrag::Gizmo(drag)) => state.selected.is_some_and(|owner| restore_local(app, owner, drag.initial)),
+            Some(ActiveDrag::ScrubTransform { initial, .. }) => state.inspected_entity().is_some_and(|owner| restore_local(app, owner, *initial)),
+            Some(ActiveDrag::Rect(RectDrag::Sprite { entity, initial, .. })) => restore_local(app, *entity, *initial),
+            Some(ActiveDrag::Rect(RectDrag::Ui { entity, initial, .. })) if app.world.get::<PrefabInstanceNode>(*entity).is_some() => {
+                app.world.get_mut::<RectTransform>(*entity).is_some_and(|mut live| { *live = *initial; true })
+            }
+            _ => false,
+        };
+        if restored {
+            self.active_drag = None;
+            state.sync_after_scene_edit(app);
+        }
+        restored
+    }
+
     pub(crate) fn handle_window_focus_lost(&mut self, state: &mut EditorState, app: &mut App) {
         crate::inspector_components::physics_3d::joint_tool::finish(state, app, false);
+        crate::inspector_panel::prefab::apply::blur(state);
         if crate::skinning_3d::finish_slider(state, app, None, false) { self.active_drag = None; }
         crate::physics_2d::joints_gizmo::finish(state, app, false);
         self.cancel_bone_drag(state);
         self.cancel_canvas_field_drag(state, app);
+        self.cancel_prefab_transform_drag(state, app);
         crate::inspector_image_fill_actions::cancel_drag(state, app);
         crate::inspector_image_fill_actions::finish_draft(state, app, false);
         state.sprite_normal_preview.drag = None;

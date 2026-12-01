@@ -92,23 +92,25 @@ pub fn build_hierarchy_context_menu(app: &App, state: &EditorState) -> Vec<MenuE
             .any(|er| app.world.get::<ParentEntity>(er.id()).is_some_and(|p| p.0 == sel))
     });
 
-    vec![
-        item_ex("HierCutBtn", Some(ic::SCISSORS), "Cut", "Ctrl+X", has_sel, false),
+    use crate::inspector_panel::prefab::prefab_ops;
+    let child_locked = state.selected.is_some_and(|entity| prefab_ops::child_locked(app, entity));
+    let mut entries = vec![
+        item_ex("HierCutBtn", Some(ic::SCISSORS), "Cut", "Ctrl+X", has_sel && !child_locked, false),
         item_ex("HierCopyBtn", Some(ic::COPY), "Copy", "Ctrl+C", has_sel, false),
         item_ex("HierPasteBtn", Some(ic::CLIPBOARD), "Paste", "Ctrl+V", has_clip, false),
         item_ex("HierPasteChildBtn", Some(ic::CORNER_DOWN_RIGHT), "Paste As Child", "Ctrl+Shift+V", has_clip && has_sel, false),
         MenuEntry::Separator,
         item_ex("HierRenameBtn", Some(ic::PENCIL), "Rename", "F2", has_sel, false),
         item_ex("HierDupBtn", Some(ic::COPY_PLUS), "Duplicate", "Ctrl+D", has_sel, false),
-        item_ex("HierDelBtn", Some(ic::TRASH_2), "Delete", "Del", has_sel, false),
+        item_ex("HierDelBtn", Some(ic::TRASH_2), "Delete", "Del", has_sel && !child_locked, false),
         MenuEntry::Separator,
         item_ex("ToggleActiveBtn", Some(ic::EYE), "Toggle Active", "Alt+Shift+A", has_sel, false),
         item_ex("InspFocusBtn", Some(ic::CROSSHAIR), "Focus Selected", "F", has_sel, false),
         item_ex("HierCopyPathBtn", Some(ic::LINK), "Copy Hierarchy Path", "", has_sel, false),
         item_ex("HierSelectChildrenBtn", Some(ic::LIST_TREE), "Select Child", "", has_child, false),
-        item_ex("UnparentBtn", Some(ic::ARROW_LEFT), "Unparent", "", has_parent, false),
-        item_ex("HierMoveUpBtn", None, "Move Up", "Alt+Up", has_sel, false),
-        item_ex("HierMoveDownBtn", None, "Move Down", "Alt+Down", has_sel, false),
+        item_ex("UnparentBtn", Some(ic::ARROW_LEFT), "Unparent", "", has_parent && !child_locked, false),
+        item_ex("HierMoveUpBtn", None, "Move Up", "Alt+Up", has_sel && !child_locked, false),
+        item_ex("HierMoveDownBtn", None, "Move Down", "Alt+Down", has_sel && !child_locked, false),
         MenuEntry::Separator,
         item("CreateEmptyBtn", Some(ic::BOX), "Create Empty", "Ctrl+Shift+N"),
         item_ex("CreateParentBtn", Some(ic::FOLDER_PLUS), "Create Empty Parent", "", has_sel, false),
@@ -121,9 +123,24 @@ pub fn build_hierarchy_context_menu(app: &App, state: &EditorState) -> Vec<MenuE
         submenu("anim", Some(ic::ACTIVITY), "Animation", vec![item("CreateTimelineDirectorBtn", Some(ic::HISTORY), "Timeline Director", "")]),
         crate::canvas_menus::camera_menu(state.is_playing),
         MenuEntry::Separator,
-        item_ex("SavePrefabBtn", Some(ic::PACKAGE), "Save As Prefab...", "", has_sel, false),
+        item_ex("SavePrefabBtn", Some(ic::PACKAGE), "Save As Prefab...", "", has_sel && !state.is_playing && !child_locked, false),
         item_ex("Win_Inspector", Some(ic::SETTINGS), "Properties...", "", has_sel, false),
-    ]
+    ];
+    if let Some(node) = state.selected.and_then(|entity| app.world.get::<me_scene::PrefabInstanceNode>(entity)) {
+        let resolve = matches!(node.source_state, me_scene::PrefabSourceState::Resolved { .. });
+        let locate = !matches!(node.source_state, me_scene::PrefabSourceState::MissingAsset | me_scene::PrefabSourceState::UnsupportedVersion { .. });
+        let children = vec![
+            item_ex("HierPrefabSelectAsset", Some(ic::PACKAGE), "Select Prefab Asset", "", locate, false),
+            item_ex("HierPrefabRevertAll", Some(ic::ROTATE_CCW), "Revert All", "", resolve && !state.is_playing, false),
+            item_ex("HierPrefabUnpack", None, "Unpack Prefab", "", !state.is_playing, false),
+        ];
+        entries.insert(0, MenuEntry::Separator);
+        if child_locked {
+            entries.insert(0, item_ex("HierPrefabTopologyNotice", None, "Child structure locked by Prefab", "", false, false));
+        }
+        entries.insert(0, submenu("prefab", Some(ic::PACKAGE), "Prefab", children));
+    }
+    entries
 }
 
 pub fn build_project_context_menu(state: &EditorState) -> Vec<MenuEntry> {
