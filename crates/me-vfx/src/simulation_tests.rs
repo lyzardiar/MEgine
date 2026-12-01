@@ -1,4 +1,5 @@
 use super::*;
+use crate::{FlipbookStartPhase2D, FlipbookWrap2D, ParticleFlipbook2D, ParticleFlipbookFrame2D, ParticleFlipbookMode2D};
 use crate::ParticleBurst;
 use crate::sampling::sample_unit;
 
@@ -15,6 +16,180 @@ fn point() -> ParticleSystem2D {
 }
 
 fn near(a: f32, b: f32) { assert!((a - b).abs() <= 1e-4, "{a} != {b}"); }
+
+fn flipbook(mode: ParticleFlipbookMode2D) -> ParticleFlipbook2D {
+    let frames = (1..=4).map(|sprite_slice_id| ParticleFlipbookFrame2D {
+        sprite_path: "assets/FlipbookStrip.png".into(), sprite_slice_id, ..Default::default()
+    }).collect();
+    ParticleFlipbook2D { enabled: true, frames, mode, ..Default::default() }
+}
+
+#[test]
+fn flipbook_fixture_a_matches_every_frame_and_exact_fps_boundary() {
+    use ParticleFlipbookMode2D::*;
+
+    let cases = [
+        (OverLifetime { cycles: 1 }, FlipbookWrap2D::Clamp, 4, [None, Some(0), Some(1), Some(2), Some(3), None, None, None, None, None, None, None]),
+        (OverLifetime { cycles: 2 }, FlipbookWrap2D::Loop, 8, [None, Some(0), Some(1), Some(2), Some(3), Some(0), Some(1), Some(2), Some(3), None, None, None]),
+        (FixedFps { fps: 30.0 }, FlipbookWrap2D::Clamp, 10, [None, Some(0), Some(0), Some(1), Some(1), Some(2), Some(2), Some(3), Some(3), Some(3), Some(3), None]),
+    ];
+    for (mode, wrap, life, frames) in cases {
+        let config = ParticleSystem2D { lifetime: [life as f64 * STEP; 2], flipbook: ParticleFlipbook2D { wrap, ..flipbook(mode) }, ..point() };
+        let mut simulation = ParticleSimulation2D::new(STEP).unwrap();
+        simulation.sync_inputs([input(1, 0, &config)]);
+        for (frame, expected) in frames.into_iter().enumerate() {
+            let actual: Vec<_> = simulation.quads(1).iter().map(|quad| quad.frame_index.unwrap()).collect();
+            assert_eq!(actual.as_slice(), expected.as_slice(), "{mode:?} F{frame}");
+            simulation.step();
+        }
+    }
+    let mode = FixedFps { fps: 60.0 };
+    assert_eq!(crate::eval_flipbook_raw_step(mode, 31, 60, STEP, 4), 31);
+    assert_eq!(crate::eval_flipbook_raw_step(mode, 31, 60, 0.025, 4), 46);
+}
+
+#[test]
+fn flipbook_fixture_b_consumes_dropped_ordinals_and_keeps_painter_order() {
+    use ParticleFlipbookMode2D::*;
+
+    let mut config = ParticleSystem2D {
+        duration: 5.0 * STEP, looping: false, rate_per_second: 60.0, max_particles: 2,
+        start_speed: [60.0; 2], direction_degrees: [0.0; 2], lifetime: [4.0 * STEP; 2], seed: ParticleSeed::Fixed(7),
+        flipbook: ParticleFlipbook2D { start_phase: FlipbookStartPhase2D::RandomFrame, ..flipbook(Static) },
+        ..Default::default()
+    };
+    for (ordinal, (unit, offset)) in [(0.0709806681, 0), (0.2557885051, 1), (0.9400996566, 3), (0.2336251736, 0), (0.5917392969, 2)].into_iter().enumerate() {
+        assert!((sample_unit(7, ordinal as u64, 6) - unit).abs() < 1e-9);
+        assert_eq!(config.flipbook.sample_start_offset(7, ordinal as u64), offset);
+    }
+    let unlimited = ParticleSystem2D { max_particles: 5, ..config.clone() };
+    let mut reference = ParticleSimulation2D::new(STEP).unwrap();
+    reference.sync_inputs([input(1, 0, &unlimited)]);
+    for _ in 0..5 { reference.step(); }
+    let reference_birth = reference.quads(1).into_iter().find(|quad| quad.ordinal == 4).unwrap();
+    assert_eq!(reference_birth.frame_index, Some(2));
+
+    let stats = [(1, 1, 0, 0, 1), (2, 2, 0, 0, 2), (3, 2, 0, 1, 2), (4, 2, 0, 2, 2), (5, 3, 1, 2, 2), (5, 3, 2, 2, 1)];
+    let static_frames = [&[(0, 0)][..], &[(0, 0), (1, 1)], &[(0, 0), (1, 1)], &[(0, 0), (1, 1)], &[(1, 1), (4, 2)], &[(4, 2)]];
+    let lifetime_frames = [&[(0, 0)][..], &[(0, 1), (1, 1)], &[(0, 2), (1, 2)], &[(0, 3), (1, 3)], &[(1, 0), (4, 2)], &[(4, 3)]];
+    for (mode, expected) in [(Static, static_frames), (OverLifetime { cycles: 1 }, lifetime_frames)] {
+        config.flipbook.mode = mode;
+        let mut simulation = ParticleSimulation2D::new(STEP).unwrap();
+        simulation.sync_inputs([input(1, 0, &config)]);
+        for (index, ((requested, spawned, expired, dropped_capacity, alive), frames)) in stats.into_iter().zip(expected).enumerate() {
+            simulation.step();
+            assert_eq!(simulation.stats(1), Some(ParticleStats2D { requested, spawned, expired, dropped_capacity, alive }));
+            let quads = simulation.quads(1);
+            let actual: Vec<_> = quads.iter().map(|quad| (quad.ordinal, quad.frame_index.unwrap())).collect();
+            assert_eq!(actual.as_slice(), frames, "{mode:?} F{}", index + 1);
+            if index == 4 { assert_eq!(quads.last(), Some(&reference_birth)); }
+        }
+        for _ in 6..9 { simulation.step(); }
+        assert!(simulation.quads(1).is_empty());
+    }
+
+    let oldest = ParticleSystem2D {
+        lifetime: [4.0 * STEP; 2], bursts: vec![burst(0.0, 1), burst(STEP, 1)],
+        start_color: [1.0, 1.0, 1.0, 0.5], flipbook: flipbook(OverLifetime { cycles: 1 }), ..point()
+    };
+    let youngest = ParticleSystem2D { sort_mode: ParticleSortMode::YoungestFirst, ..oldest.clone() };
+    let mut simulation = ParticleSimulation2D::new(STEP).unwrap();
+    simulation.sync_inputs([input(1, 0, &oldest), input(2, 1, &youngest)]);
+    simulation.step();
+    for (older, younger) in [(1, 0), (2, 1), (3, 2)] {
+        simulation.step();
+        let frames = |key| simulation.quads(key).iter().map(|quad| quad.frame_index.unwrap()).collect::<Vec<_>>();
+        assert_eq!(frames(1), [older, younger]);
+        assert_eq!(frames(2), [younger, older]);
+    }
+}
+
+#[test]
+fn flipbook_fixed_and_random_phases_preserve_birth_attribute_bits() {
+    let mut config = ParticleSystem2D {
+        shape: crate::ParticleShape::Disk { inner_radius: 2.0, radius: 5.0 },
+        direction_degrees: [20.0, 200.0], start_speed: [1.0, 4.0], lifetime: [1.0, 4.0], start_size: [2.0, 6.0], ..point()
+    };
+    let plane = Plane2D::from_matrix(Mat4::IDENTITY).unwrap();
+    let attributes = |particle: &Particle| (particle.position.to_array().map(f32::to_bits), particle.velocity.to_array().map(f32::to_bits), particle.life, particle.size.to_bits());
+    let reference = Particle::new(&config, plane, 7, 4, STEP);
+    let lifetime_bits = sample_birth(&config, 7, 4).lifetime.to_bits();
+    config.flipbook = flipbook(ParticleFlipbookMode2D::OverLifetime { cycles: 1 });
+    for (phase, offset) in [(FlipbookStartPhase2D::FixedFrame(3), 3), (FlipbookStartPhase2D::RandomFrame, 2)] {
+        config.flipbook.start_phase = phase;
+        let particle = Particle::new(&config, plane, 7, 4, STEP);
+        assert_eq!(attributes(&particle), attributes(&reference));
+        assert_eq!(sample_birth(&config, 7, 4).lifetime.to_bits(), lifetime_bits);
+        assert_eq!(particle.start_offset, offset);
+    }
+    config.flipbook.start_phase = FlipbookStartPhase2D::FixedFrame(3);
+    let mut simulation = ParticleSimulation2D::new(STEP).unwrap();
+    config.lifetime = [4.0 * STEP; 2];
+    simulation.sync_inputs([input(1, 0, &config)]);
+    simulation.step();
+    assert_eq!(simulation.quads(1)[0].frame_index, Some(3));
+    simulation.step();
+    assert_eq!(simulation.quads(1)[0].frame_index, Some(0));
+}
+
+#[test]
+fn flipbook_inactive_and_empty_tables_fall_back_and_invalid_emitter_is_isolated() {
+    let single = ParticleSystem2D { sprite_path: "assets/Single.png".into(), ..point() };
+    let empty_table = ParticleSystem2D { flipbook: ParticleFlipbook2D { enabled: true, ..Default::default() }, ..single.clone() };
+    let disabled = ParticleSystem2D { flipbook: ParticleFlipbook2D { enabled: false, ..flipbook(ParticleFlipbookMode2D::Static) }, ..single.clone() };
+    let empty_slot = ParticleSystem2D {
+        flipbook: ParticleFlipbook2D { frames: vec![ParticleFlipbookFrame2D::default()], ..empty_table.flipbook.clone() }, ..single.clone()
+    };
+    let mut invalid = disabled.clone();
+    invalid.flipbook.mode = ParticleFlipbookMode2D::OverLifetime { cycles: 0 };
+    let mut simulation = ParticleSimulation2D::new(STEP).unwrap();
+    simulation.sync_inputs([input(1, 0, &single), input(2, 1, &empty_table), input(3, 2, &disabled), input(4, 3, &empty_slot), input(5, 4, &invalid)]);
+    simulation.step();
+    let original = simulation.quads(1);
+    assert_eq!(original[0].frame_index, None);
+    assert_eq!(simulation.quads(2), original);
+    assert_eq!(simulation.quads(3), original);
+    assert_eq!(simulation.quads(4), [ParticleQuad2D { frame_index: Some(0), ..original[0] }]);
+    assert_eq!(simulation.stats(5), Some(ParticleStats2D::default()));
+    assert!(simulation.quads(5).is_empty());
+    assert!(matches!(simulation.emitter(5).unwrap().diagnostic, Some(ParticleDiagnostic2D::InvalidParameters(error)) if error.field == "flipbook.mode.cycles"));
+}
+
+#[test]
+fn flipbook_paused_extraction_and_f4_f1_f4_replay_reuse_actual_seed() {
+    let config = ParticleSystem2D {
+        seed: ParticleSeed::RandomOnPlay, lifetime: [8.0 * STEP; 2], bursts: vec![burst(0.0, 1), burst(STEP, 1)],
+        flipbook: ParticleFlipbook2D { start_phase: FlipbookStartPhase2D::RandomFrame, ..flipbook(ParticleFlipbookMode2D::OverLifetime { cycles: 2 }) },
+        ..point()
+    };
+    let mut next_seed = 7;
+    let mut simulation = ParticleSimulation2D::with_seed_source(STEP, move || { let seed = next_seed; next_seed += 1; seed }).unwrap();
+    simulation.sync_inputs([input(1, 0, &config)]);
+    let snapshot = |simulation: &ParticleSimulation2D| {
+        let particles = &simulation.emitters[&1].session.as_ref().unwrap().particles;
+        let phases: Vec<_> = particles.iter().map(|particle| (particle.ordinal, particle.age, particle.start_offset)).collect();
+        (simulation.frame(1), simulation.actual_seed(1), phases, simulation.quads(1))
+    };
+    assert_eq!(snapshot(&simulation), (Some(0), Some(7), vec![], vec![]));
+    simulation.step();
+    let f1 = snapshot(&simulation);
+    assert_eq!(f1.2, [(0, 0, 0)]);
+    assert_eq!(f1.3[0].frame_index, Some(0));
+    for _ in 1..4 { simulation.step(); }
+    let f4 = snapshot(&simulation);
+    assert_eq!(f4.2, [(0, 3, 0), (1, 2, 1)]);
+    assert_eq!(f4.3.iter().map(|quad| quad.frame_index).collect::<Vec<_>>(), [Some(3), Some(3)]);
+    for _ in 0..10 { assert_eq!(snapshot(&simulation), f4); }
+    assert!(simulation.restart(1));
+    assert_eq!(snapshot(&simulation), (Some(0), Some(7), vec![], vec![]));
+    simulation.step();
+    assert_eq!(snapshot(&simulation), f1);
+    for _ in 1..4 { simulation.step(); }
+    assert_eq!(snapshot(&simulation), f4);
+    assert!(simulation.stop(1));
+    assert!(simulation.play(1));
+    assert_eq!(simulation.actual_seed(1), Some(8));
+}
 
 #[test]
 fn main_fixture_matches_all_fixed_frames() {
