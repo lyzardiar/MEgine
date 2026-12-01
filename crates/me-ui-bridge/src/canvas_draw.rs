@@ -124,8 +124,7 @@ impl CanvasRuntime {
                     commands.push(CanvasDrawCommand { entity: node.entity, rect, clip: visible_rect, color, primitive, projected, sectors: None,
                         sprite_guid: None, sprite_slice_id: 0 });
                 } else if image.draw_mode == SpriteDrawMode::Filled {
-                    // The legacy target rect is already snapped, so recover the solved frame before aspect fitting.
-                    let raw = if node.pixel_perfect { self.frame().roots[node.root_index].layout.to_target(node.logical_rect, false) } else { rect };
+                    let raw = self.frame().raw_fill_rect(node);
                     if let Some(fill) = filled_image(image, sprite, has_reference || missing, raw, clip, node.pixel_perfect) {
                         commands.push(CanvasDrawCommand { entity: node.entity, rect: fill.rect, clip: fill.clip, color, primitive: fill.primitive, projected,
                             sectors: fill.sectors, sprite_guid: image.sprite_guid, sprite_slice_id: image.sprite_slice_id });

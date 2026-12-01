@@ -176,9 +176,9 @@ fn canvas_group_alpha_preview_cancels_and_commits_once() {
     assert_eq!(ed.group(owner).unwrap().alpha, 1.0);
 
     let drag = FieldDrag::begin(actions::SLIDER, slider, x, &ed.state, &ed.app).unwrap();
-    drag.update(x, &ed.state, &mut ed.app);
+    drag.update(x, false, &ed.state, &mut ed.app);
     ed.select(root);
-    drag.finish(x, &mut ed.state, &mut ed.app, true);
+    drag.finish(x, false, &mut ed.state, &mut ed.app, true);
     assert_eq!(ed.group(owner).unwrap().alpha, 1.0);
     assert_eq!(ed.tx(), before);
 }
@@ -245,7 +245,7 @@ fn canvas_group_play_restores_snapshot_and_edit_undo_stack() {
     ed.state.scene_dirty = false;
     let rect = UiRect { x: 0.0, y: 0.0, width: 184.0, height: 18.0 };
     let drag = FieldDrag::begin(actions::SLIDER, rect, 92.0, &ed.state, &ed.app).unwrap();
-    drag.update(92.0, &ed.state, &mut ed.app);
+    drag.update(92.0, false, &ed.state, &mut ed.app);
     assert_eq!(ed.group(owner).unwrap().alpha, 0.5);
     ed.state.enter_play_mode(&mut ed.app);
     assert_eq!(ed.group(owner).unwrap().alpha, 1.0);

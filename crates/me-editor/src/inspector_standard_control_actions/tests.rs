@@ -85,19 +85,19 @@ fn standard_inspector_slider_one_transaction_for_range_axis_and_scrub() {
 
     let rect = UiRect { x: 20.0, y: 0.0, width: 100.0, height: 22.0 };
     let drag = shared::FieldDrag::begin("Slider_SliderValue", rect, 40.0, &ed.state, &ed.app).unwrap();
-    drag.update(85.0, &ed.state, &mut ed.app);
+    drag.update(85.0, false, &ed.state, &mut ed.app);
     assert_eq!(value(&ed), 6.5);
-    drag.update(50.0, &ed.state, &mut ed.app);
+    drag.update(50.0, false, &ed.state, &mut ed.app);
     assert_eq!(value(&ed), 3.0);
-    drag.finish(50.0, &mut ed.state, &mut ed.app, true);
+    drag.finish(50.0, false, &mut ed.state, &mut ed.app, true);
     assert_eq!(ed.undo(), "Edit Slider Values");
     assert_eq!(value(&ed), 7.4);
     ed.redo();
     assert_eq!(value(&ed), 3.0);
     let drag = shared::FieldDrag::begin("Input_SliderValue", rect, 30.0, &ed.state, &ed.app).unwrap();
-    drag.update(63.0, &ed.state, &mut ed.app);
+    drag.update(63.0, false, &ed.state, &mut ed.app);
     assert!(value(&ed) > 3.0);
-    drag.finish(63.0, &mut ed.state, &mut ed.app, false);
+    drag.finish(63.0, false, &mut ed.state, &mut ed.app, false);
     assert_eq!(value(&ed), 3.0);
     ed.field("Input_SliderMin", "11");
     assert_eq!(value(&ed), 11.0);

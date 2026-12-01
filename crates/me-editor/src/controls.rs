@@ -131,7 +131,7 @@ impl EditorInputController {
 
         if let Some(t) = tree {
             update_menu_hover(t, x, y, state);
-            if !self.group_alpha_drag() && state.skin_ui.draft.is_none() && state.game_pointer(t, self.cursor_px, PointerAction::Move) {
+            if !self.canvas_range_drag(state) && state.skin_ui.draft.is_none() && state.game_pointer(t, self.cursor_px, PointerAction::Move) {
                 return;
             }
         }
@@ -186,7 +186,7 @@ impl EditorInputController {
             }
             ActiveDrag::Gizmo(g) => apply_gizmo_drag(&g, [x, y], self.modifiers.control_key(), state, app),
             ActiveDrag::Mask(drag) => crate::canvas_clip_gizmos::update(&drag, [x, y], app),
-            ActiveDrag::CanvasField(drag) => drag.update(x, state, app),
+            ActiveDrag::CanvasField(drag) => drag.update(x, self.modifiers.shift_key(), state, app),
             ActiveDrag::Rect(drag) => crate::rect_tool::update(&drag, [x, y], self.modifiers.shift_key(), self.modifiers.control_key(), app),
             ActiveDrag::SpriteAsset { start, moved, .. } => {
                 let crossed = moved || (x - start[0]).hypot(y - start[1]) >= 5.0;
@@ -318,7 +318,7 @@ impl EditorInputController {
             if button == MouseButton::Left && !btn_state.is_pressed() { crate::physics_2d::joints_gizmo::finish(state, app, true); }
             return;
         }
-        if (self.group_alpha_drag() || state.skin_ui.draft.is_some()) && button != MouseButton::Left { return; }
+        if (self.canvas_range_drag(state) || state.skin_ui.draft.is_some()) && button != MouseButton::Left { return; }
         if self.sprite_preview_button(state, button, btn_state) { return; }
         if btn_state.is_pressed() && state.game_input.captured && !crate::game_input::game_view_hit(tree, self.cursor_px) {
             state.release_game_input();
@@ -337,7 +337,7 @@ impl EditorInputController {
         if sprite_drag && button != MouseButton::Left { return; }
         if self.active_drag.is_none() && crate::particle_preview::input::pointer(state, app, tree, self.cursor_px, button, btn_state) { return; }
         let editor_release = (sprite_drag || matches!(self.active_drag, Some(ActiveDrag::SpriteSlice(_))) || state.skin_ui.draft.is_some()) && btn_state == ElementState::Released;
-        if !editor_release && !self.group_alpha_drag() && let Some(button) = crate::game_input::mouse_button(button) {
+        if !editor_release && !self.canvas_range_drag(state) && let Some(button) = crate::game_input::mouse_button(button) {
             let pressed = btn_state.is_pressed();
             let action = if pressed { PointerAction::Press(button) } else { PointerAction::Release(button) };
             if state.game_pointer(tree, self.cursor_px, action) {
@@ -489,7 +489,7 @@ impl EditorInputController {
                 }
                 Some(ActiveDrag::Gizmo(g)) => commit_transform_drag(state, app, g.initial, "gizmo_transform"),
                 Some(ActiveDrag::Mask(drag)) => crate::canvas_clip_gizmos::finish(drag, state, app, true),
-                Some(ActiveDrag::CanvasField(drag)) => drag.finish(self.cursor_px[0], state, app, true),
+                Some(ActiveDrag::CanvasField(drag)) => drag.finish(self.cursor_px[0], self.modifiers.shift_key(), state, app, true),
                 Some(ActiveDrag::Rect(drag)) => crate::rect_tool::finish(drag, state, app),
                 Some(ActiveDrag::BoneRotate(drag)) => drag.finish(state, true),
                 Some(ActiveDrag::Timeline2d(drag)) => crate::timeline_2d_actions::finish_pointer(drag, state),
@@ -638,10 +638,10 @@ impl EditorInputController {
         if crate::inspector_skin2d::selected(state) && crate::controls_ctx::region_at(tree, self.cursor_px[0], self.cursor_px[1], &["AssetInsp_SpriteRig2D", "InspectorBody"]).is_some() {
             state.focus_panel = FocusPanel::Inspector;
         }
-        state.canvas_controls.focus = None;
+        state.canvas_controls.focus = crate::inspector_image_fill_actions::is_control(&name).then(|| name.clone());
         state.physics_ui.keyboard_target = None;
         if crate::physics_2d::popup_press(&name, state, app) { return; }
-        if crate::physics_2d::is_joint_control(&name) { state.focus_panel = FocusPanel::Inspector; }
+        if crate::physics_2d::is_joint_control(&name) || state.canvas_controls.focus.is_some() { state.focus_panel = FocusPanel::Inspector; }
 
         // Clicking a cascading Submenu header toggles/opens its flyout without closing the root menu!
         if let Some(sub) = name.strip_prefix("MenuSub_") {
@@ -790,7 +790,7 @@ impl EditorInputController {
         }
 
         if state.numeric_field.as_deref() != Some(&name) && let Some(drag) = crate::inspector_canvas_control_actions::FieldDrag::begin(&name, rect, self.cursor_px[0], state, app) {
-            drag.update(self.cursor_px[0], state, app);
+            drag.update(self.cursor_px[0], self.modifiers.shift_key(), state, app);
             self.active_drag = Some(ActiveDrag::CanvasField(drag));
             return;
         }

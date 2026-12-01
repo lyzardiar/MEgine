@@ -21,7 +21,7 @@ pub(crate) struct EditorKeyInput<'a> {
 }
 
 pub fn push_text(state: &mut EditorState, s: &str) {
-    if crate::rule_tile_actions::text(state, s) || crate::tile_palette::text(state, s) { return; }
+    if crate::rule_tile_actions::text(state, s) || crate::tile_palette::text(state, s) || crate::inspector_image_fill_actions::insert_text(state, s) { return; }
     match state.focused_input {
         FocusedInput::InspectorScript => crate::inspector_panel::script_actions::input_text(state, s),
         FocusedInput::ScriptMenuSearch => crate::inspector_panel::script_input::update_search(state, s),
@@ -97,6 +97,12 @@ impl EditorInputController {
             && (code != KeyCode::Space || !shift) && crate::sprite_authoring_ui::key(code, shift, state, app) { return; }
         if crate::sprite_authoring_ui::editing(state) && (alt || self.modifiers.super_key() || ctrl && code != Some(KeyCode::KeyA)) { return; }
         if state.sprite_ui.leave.is_some() { return; }
+        if pressed && ctrl && code == Some(KeyCode::KeyZ) && self.image_fill_drag(state) {
+            self.cancel_canvas_field_drag(state, app);
+            self.editor_shortcut_keys.insert(KeyCode::KeyZ);
+            return;
+        }
+        if pressed && let Some(code) = code && crate::inspector_image_fill_actions::key(code, ctrl, shift, alt, state, app) { return; }
         if pressed && ctrl && matches!(code, Some(KeyCode::KeyS | KeyCode::KeyZ | KeyCode::KeyY | KeyCode::KeyP)) {
             self.cancel_bone_drag(state);
             if self.cancel_joint_drag_for_history(code.unwrap(), state, app) { return; }
@@ -429,6 +435,7 @@ pub(crate) fn handle_ime_commit(state: &mut EditorState, text: &str) {
 }
 
 pub(crate) fn finish_text_focus(state: &mut EditorState, app: &mut App) {
+    if crate::inspector_image_fill_actions::finish_draft(state, app, false) { return; }
     if crate::rule_tile_actions::commit_text(state) { return; }
     if crate::inspector_particle_2d::fields::finish(state, app, false) { return; }
     if crate::physics_2d::commit_field(state, app, false) { return; }

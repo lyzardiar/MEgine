@@ -185,7 +185,7 @@ impl crate::controls::EditorInputController {
     pub(crate) fn cancel_canvas_drag(&mut self, state: &mut EditorState, app: &mut App) -> bool {
         match self.active_drag.take() {
             Some(crate::controls::ActiveDrag::Mask(drag)) => finish(drag, state, app, false),
-            Some(crate::controls::ActiveDrag::CanvasField(drag)) => drag.finish(self.cursor_px[0], state, app, false),
+            Some(crate::controls::ActiveDrag::CanvasField(drag)) => drag.finish(self.cursor_px[0], false, state, app, false),
             other => { self.active_drag = other; return false; }
         }
         true

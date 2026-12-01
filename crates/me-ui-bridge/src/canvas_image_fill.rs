@@ -1,7 +1,7 @@
 //! Shared fill extraction for Canvas nodes and dropdown option images.
 
-use crate::{CanvasPrimitive, CanvasSprite};
-use me_base::{ImageFillGeometry, UnitPolygonList};
+use crate::{CanvasFrame, CanvasNode, CanvasPrimitive, CanvasSprite};
+use me_base::{ImageFillGeometry, SpriteDrawMode, UnitPolygonList};
 use me_scene::UiImage;
 use me_ui::UiRect;
 use me_ui::rect_layout::{contain_aspect, intersect_rect, snap_rect};
@@ -13,12 +13,32 @@ pub(crate) struct FilledImage {
     pub sectors: Option<UnitPolygonList>,
 }
 
+impl CanvasFrame {
+    /// Filled image rect before quantity and ancestor clipping. The flag identifies node-local
+    /// top-down coordinates. Otherwise the returned rectangle is in render-target coordinates.
+    pub fn image_fill_frame(&self, entity: me_ecs::Entity, image: &UiImage, sprite_size: Option<[u32; 2]>) -> Option<(UiRect, bool)> {
+        let node = self.node(entity)?;
+        if image.draw_mode != SpriteDrawMode::Filled { return None; }
+        fill_frame(image, sprite_size, self.raw_fill_rect(node), node.pixel_perfect).map(|rect| (rect, !node.legacy))
+    }
+
+    pub(crate) fn raw_fill_rect(&self, node: &CanvasNode) -> UiRect {
+        if !node.legacy { node.local_rect.top_down() }
+        // The legacy target rect is already snapped. Fit the aspect ratio inside its solved bounds.
+        else if node.pixel_perfect { self.roots[node.root_index].layout.to_target(node.logical_rect, false) }
+        else { node.target_rect }
+    }
+}
+
+fn fill_frame(image: &UiImage, sprite_size: Option<[u32; 2]>, raw: UiRect, pixel_perfect: bool) -> Option<UiRect> {
+    let mut rect = sprite_size.filter(|size| image.preserve_aspect && !size.contains(&0)).map_or(raw, |size| contain_aspect(raw, size));
+    if pixel_perfect { rect = snap_rect(rect); }
+    (rect.width > 0.0 && rect.height > 0.0 && [rect.x, rect.y, rect.width, rect.height].into_iter().all(f32::is_finite)).then_some(rect)
+}
+
 pub(crate) fn filled_image(image: &UiImage, sprite: Option<CanvasSprite>, has_reference: bool, raw: UiRect, clip: UiRect, pixel_perfect: bool) -> Option<FilledImage> {
     let sprite = sprite.filter(|sprite| !sprite.size().contains(&0));
-    let mut rect = if let Some(sprite) = sprite.filter(|_| image.preserve_aspect) { contain_aspect(raw, sprite.size()) } else { raw };
-    if pixel_perfect { rect = snap_rect(rect); }
-    if rect.width <= 0.0 || rect.height <= 0.0 || ![rect.x, rect.y, rect.width, rect.height].into_iter().all(f32::is_finite) { return None; }
-
+    let mut rect = fill_frame(image, sprite.map(CanvasSprite::size), raw, pixel_perfect)?;
     let mut clip = intersect_rect(rect, clip)?;
     let mut primitive = if let Some(sprite) = sprite { CanvasPrimitive::Sprite(sprite) }
         else if has_reference { CanvasPrimitive::MissingSprite }

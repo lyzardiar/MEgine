@@ -56,6 +56,8 @@ mod inspector_canvas_controls;
 mod inspector_canvas_control_actions;
 mod inspector_canvas_group;
 mod inspector_canvas_group_actions;
+mod inspector_image_fill;
+mod inspector_image_fill_actions;
 mod inspector_standard_controls;
 mod inspector_standard_control_actions;
 mod inspector_components;

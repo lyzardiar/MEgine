@@ -102,7 +102,7 @@ pub(crate) struct Timeline2D {
 
 type SpriteStamp = (Option<std::time::SystemTime>, Option<std::time::SystemTime>);
 
-pub(crate) const PROPERTIES: [TrackProperty2D; 9] = TrackProperty2D::ALL;
+pub(crate) const PROPERTIES: [TrackProperty2D; TrackProperty2D::ALL.len()] = TrackProperty2D::ALL;
 
 pub(crate) fn is_clip(path: &Path) -> bool { path.to_string_lossy().ends_with(".anim2d.ron") }
 pub(crate) fn supports(world: &World, e: Entity) -> bool {

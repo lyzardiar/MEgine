@@ -340,7 +340,7 @@ pub(crate) fn picker_entries(state: &EditorState, app: &App, id: &str) -> Option
 mod command;
 mod drag;
 pub(crate) use command::{first_content, handle, inspector_key};
-pub(crate) use drag::FieldDrag;
+pub(crate) use drag::{FieldDrag, cancel_range_previews};
 
 pub(crate) fn issue(error: CanvasBindingError) -> String {
     match error { CanvasBindingError::Missing(id) => format!("! Missing (Entity #{id})"), CanvasBindingError::Unassigned => "Unassigned".into(), _ => "Invalid binding".into() }
