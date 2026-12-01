@@ -6,7 +6,7 @@ use crate::{BoolValueBinding, ButtonClickBinding, CanvasGroup, FloatValueBinding
 use rkyv::{Archive, Deserialize};
 
 #[derive(Archive, Deserialize)]
-pub(super) struct CanvasGroupV18 {
+pub(in crate::format::legacy) struct CanvasGroupV18 {
     alpha: f32,
     interactable: bool,
     blocks_raycasts: bool,
@@ -31,7 +31,7 @@ enum ClickBindingV18 {
 }
 
 #[derive(Archive, Deserialize)]
-pub(super) struct ButtonV18 {
+pub(in crate::format::legacy) struct ButtonV18 {
     interactable: bool,
     normal_color: [f32; 4],
     hovered_color: [f32; 4],
@@ -106,7 +106,7 @@ impl From<BoolBindingV18> for BoolValueBinding {
 }
 
 #[derive(Archive, Deserialize)]
-pub(super) struct SliderV18 {
+pub(in crate::format::legacy) struct SliderV18 {
     interactable: bool,
     direction: SliderDirectionV16,
     min_value: f32,
@@ -149,7 +149,7 @@ impl From<SliderV18> for SerializedUiSlider {
 }
 
 #[derive(Archive, Deserialize)]
-pub(super) struct ToggleV18 {
+pub(in crate::format::legacy) struct ToggleV18 {
     interactable: bool,
     is_on: bool,
     group: CameraBindingV5,

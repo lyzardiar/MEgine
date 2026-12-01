@@ -17,7 +17,7 @@ use super::v15::FitterV15;
 use super::v16::controls::{DropdownV16, ToggleGroupV16};
 
 mod controls;
-use controls::{ButtonV18, CanvasGroupV18, SliderV18, ToggleV18};
+pub(super) use controls::{ButtonV18, CanvasGroupV18, SliderV18, ToggleV18};
 use me_physics::PhysicsSettings2D;
 use rkyv::{Archive, Deserialize};
 

@@ -128,7 +128,7 @@ impl From<ParticleV14> for ParticleSystem2D {
             size_curve: old.size_curve.into_iter().map(|key| ParticleSizeKey { t: key.t, value: key.value }).collect(),
             start_color: old.start_color, color_gradient: old.color_gradient.into_iter().map(|key| ParticleColorKey { t: key.t, value: key.value }).collect(),
             seed, simulation_space, sprite_guid: old.sprite_guid, sprite_path: old.sprite_path, sprite_slice_id: old.sprite_slice_id,
-            sorting_layer: old.sorting_layer, order_in_layer: old.order_in_layer, sort_mode, blend_mode, light_mode: ParticleLightMode2D::Unlit,
+            sorting_layer: old.sorting_layer, order_in_layer: old.order_in_layer, sort_mode, blend_mode, light_mode: ParticleLightMode2D::Unlit, flipbook: Default::default(),
         }
     }
 }
