@@ -7,12 +7,15 @@ use me_ui::icons::lucide as ic;
 use me_ui::{FlexDir, FontKind, UiNodeId, UiStyle, UiTree, WidgetKind};
 use me_vfx::{FlipbookStartPhase2D as Phase, FlipbookWrap2D as Wrap, ParticleFlipbook2D, ParticleFlipbookFrame2D as Frame, ParticleFlipbookMode2D as Mode, ParticleSystem2D};
 
-const SOLID_BG: [f32; 4] = [35.0 / 255.0, 39.0 / 255.0, 46.0 / 255.0, 1.0];
-const SOLID_EDGE: [f32; 4] = [75.0 / 255.0, 82.0 / 255.0, 99.0 / 255.0, 1.0];
-const OK_BG: [f32; 4] = [22.0 / 255.0, 44.0 / 255.0, 34.0 / 255.0, 1.0];
-const WARN_BG: [f32; 4] = [42.0 / 255.0, 33.0 / 255.0, 21.0 / 255.0, 1.0];
-const ERR_BG: [f32; 4] = [42.0 / 255.0, 22.0 / 255.0, 25.0 / 255.0, 1.0];
-const PREFAB_BLUE: [f32; 4] = [76.0 / 255.0, 166.0 / 255.0, 1.0, 1.0];
+use crate::theme_ext::hex;
+
+const SOLID_BG: [f32; 4] = hex(0x23272E);
+const SOLID_EDGE: [f32; 4] = hex(0x4B5263);
+const MUTED: [f32; 4] = hex(0x9DA5B4);
+const OK_BG: [f32; 4] = hex(0x162C22);
+const WARN_BG: [f32; 4] = hex(0x2A2115);
+const ERR_BG: [f32; 4] = hex(0x2A1619);
+const PREFAB_BLUE: [f32; 4] = hex(0x4CA6FF);
 
 pub(crate) fn mark_override(tree: &mut UiTree, header: UiNodeId) {
     let stripe = tree.spawn("Particle2DFoldFlipbook::override", WidgetKind::Panel, UiStyle {
@@ -25,7 +28,7 @@ pub(super) fn outer_sprite_note(form: &mut Form<'_>, len: usize) {
     let id = "Particle2D::note-outerSpriteBypassed";
     let node = form.tree.spawn(id, WidgetKind::Panel, UiStyle { gap: 0.0, flex_shrink: 0.0, ..Default::default() });
     form.tree.add_child(form.body, node);
-    super::note(form.tree, node, id, &format!("Ignored while Flipbook is active ({len} frames). Disable Flipbook to restore."), form.inner, pk::MUTED, false);
+    super::note(form.tree, node, id, &format!("Ignored while Flipbook is active ({len} frames). Disable Flipbook to restore."), form.inner, MUTED, false);
 }
 
 pub(super) fn build(form: &mut Form<'_>, particle: &ParticleSystem2D) {
@@ -37,7 +40,9 @@ pub(super) fn build(form: &mut Form<'_>, particle: &ParticleSystem2D) {
     if !form.editable { disable(form.tree, check); }
     form.tree.add_child(enabled, check);
     if !value.enabled && len > 0 {
-        form.note("savedFlipbookFrames", &format!("({len} saved frames — inactive)"), pk::MUTED, false);
+        let hint = &format!("({len} saved frames — inactive)");
+        if form.inner >= 320.0 { text(form.tree, enabled, "Particle2DFlipbookEnabled::saved", hint, MUTED, Some(160.0)); }
+        else { form.note("savedFlipbookFrames", hint, MUTED, false); }
     }
     if !value.enabled && form.state.particle_inspector.repair.is_none() { return; }
 
@@ -51,9 +56,9 @@ pub(super) fn build(form: &mut Form<'_>, particle: &ParticleSystem2D) {
     let pages = len.div_ceil(PAGE).max(1);
     let bar = row(form.tree, form.body, "Particle2DFlipbook::pages", 24.0, 2.0);
     text(form.tree, bar, "Particle2DFlipbook::count", &format!("Frames ({len} / {LIMIT})"), pk::HI, None);
-    button(form, bar, "Particle2DFlipbookPagePrev", "‹", None, [22.0, 20.0], page > 0);
-    text(form.tree, bar, "Particle2DFlipbook::page", &format!("{} / {pages}", page + 1), pk::MUTED, Some(39.0));
-    button(form, bar, "Particle2DFlipbookPageNext", "›", None, [22.0, 20.0], page + 1 < pages);
+    button(form, bar, "Particle2DFlipbookPagePrev", "‹", [22.0, 20.0], page > 0);
+    text(form.tree, bar, "Particle2DFlipbook::page", &format!("{} / {pages}", page + 1), MUTED, Some(39.0));
+    button(form, bar, "Particle2DFlipbookPageNext", "›", [22.0, 20.0], page + 1 < pages);
     for (i, frame) in value.frames.iter().enumerate().skip(page * PAGE).take(PAGE) { frame_row(form, value, i, frame); }
 }
 
@@ -76,19 +81,14 @@ fn line(tree: &mut UiTree, parent: UiNodeId, id: &str) {
     tree.add_child(parent, line);
 }
 
-fn button(form: &mut Form<'_>, parent: UiNodeId, id: &str, label: &str, glyph: Option<char>, [width, height]: [f32; 2], enabled: bool) {
-    let color = if enabled { pk::TEXT } else { pk::MUTED };
-    let node = if let Some(glyph) = glyph { kit::icon_btn(form.tree, form.state, id, glyph, height, 12.0, false, color) }
-        else { kit::text_btn(form.tree, form.state, id, None, label, false, height, true, false, color) };
+fn button(form: &mut Form<'_>, parent: UiNodeId, id: &str, label: &str, [width, height]: [f32; 2], enabled: bool) {
+    let color = if enabled { pk::TEXT } else { MUTED };
+    let node = kit::text_btn(form.tree, form.state, id, None, label, false, height, true, false, color);
     let style = form.tree.get(node).unwrap().style;
     let pad = if width == 22.0 { Some([0.0; 4]) } else { style.pad };
     form.tree.set_style(node, UiStyle { width: Some(width), height: Some(height), pad, ..style });
-    if width == 22.0 && glyph.is_none() {
-        if let Some(child) = form.tree.get(node).unwrap().children.first().copied() {
-            let style = &mut form.tree.get_mut(child).unwrap().style;
-            style.text_align = me_ui::TextAlign::Center;
-        }
-    }
+    let label = *form.tree.get(node).unwrap().children.last().unwrap();
+    form.tree.get_mut(label).unwrap().style.text_align = me_ui::TextAlign::Center;
     if !enabled { disable(form.tree, node); }
     form.tree.add_child(parent, node);
 }
@@ -99,12 +99,16 @@ fn hovered(state: &EditorState, id: &str) -> Option<DropFeedback> {
 
 fn drop_zone(form: &mut Form<'_>) {
     let feedback = hovered(form.state, DROP);
-    let (hint, edge, bg) = match feedback {
-        Some(DropFeedback::Replace(count)) => (format!("Replace with {count} slices sorted by Slice ID"), pk::OK, OK_BG),
-        Some(DropFeedback::Append | DropFeedback::Slot) => ("Append Sprite frame".into(), pk::OK, OK_BG),
-        Some(DropFeedback::Full) => ("Maximum 64 frames reached".into(), pk::WARN, WARN_BG),
-        Some(DropFeedback::Invalid) => ("Choose an imported Sprite or slice".into(), pk::ERR, ERR_BG),
-        None => (if form.width < 300.0 { "Drop Multiple / Slice" } else { "Drop Multiple Sprite or Single Slice" }.into(), pk::IC_CANVAS, pk::CLEAR),
+    let (hint, extra, edge, bg) = match feedback {
+        Some(DropFeedback::Replace(count)) if form.inner < 228.0 => (format!("Replace with {count} slices"), Some("sorted by Slice ID"), pk::OK, OK_BG),
+        Some(DropFeedback::Replace(count)) => (format!("Replace with {count} slices sorted by Slice ID"), None, pk::OK, OK_BG),
+        Some(DropFeedback::Append) => ("Append Sprite frame".into(), None, pk::OK, OK_BG),
+        Some(DropFeedback::Slot) => ("Replace Sprite frame".into(), None, pk::OK, OK_BG),
+        Some(DropFeedback::Full) => ("Maximum 64 frames reached".into(), None, pk::WARN, WARN_BG),
+        Some(DropFeedback::Invalid) => ("Choose an imported Sprite or slice".into(), None, pk::ERR, ERR_BG),
+        None if form.width < 260.0 => ("Drop Multiple / Slice".into(), None, pk::IC_CANVAS, pk::CLEAR),
+        None if form.inner < 385.0 => ("Drop Multiple Sprite (fills all slices)".into(), Some("or Single Slice (appends)"), pk::IC_CANVAS, pk::CLEAR),
+        None => ("Drop Multiple Sprite (fills all slices) or Single Slice (appends)".into(), None, pk::IC_CANVAS, pk::CLEAR),
     };
     let zone = row(form.tree, form.body, DROP, 32.0, 5.0);
     let style = form.tree.get(zone).unwrap().style;
@@ -120,10 +124,13 @@ fn drop_zone(form: &mut Form<'_>) {
     }
     let icon = kit::icon(form.tree, format!("{DROP}::ic"), ic::IMAGE, 13.0, edge);
     form.tree.add_child(zone, icon);
-    if let Some(DropFeedback::Replace(count)) = feedback && form.inner < 228.0 {
-        let labels = form.tree.spawn(format!("{DROP}::hint"), WidgetKind::Panel, UiStyle { gap: 0.0, height: Some(28.0), ..Default::default() });
-        text(form.tree, labels, &format!("{DROP}::replace"), &format!("Replace with {count} slices"), edge, Some(145.0));
-        text(form.tree, labels, &format!("{DROP}::sort"), "sorted by Slice ID", edge, Some(145.0));
+    if let Some(extra) = extra {
+        let labels = form.tree.spawn(format!("{DROP}::hint"), WidgetKind::Panel, UiStyle { gap: 0.0, height: Some(30.0), ..Default::default() });
+        let width = Some(form.inner - 34.0);
+        for (suffix, label) in [("summary", hint.as_str()), ("detail", extra)] {
+            let line = kit::text(form.tree, format!("{DROP}::{suffix}"), label, 10.0, edge, FontKind::Sans, width);
+            form.tree.add_child(labels, line);
+        }
         form.tree.add_child(zone, labels);
     } else { text(form.tree, zone, "Particle2DFlipbookDropZone::hint", &hint, edge, None); }
 }
@@ -142,12 +149,12 @@ fn action_bar(form: &mut Form<'_>, len: usize) {
     let can_add = form.editable && len < LIMIT;
     let wide = width >= 448.0;
     let first = if wide { row(form.tree, body, "Particle2DFlipbook::actions", 24.0, 6.0) } else { body };
-    button(form, first, "Particle2DFlipbookFillSelected", "⚡ Fill Selected Slices", None, [if wide { 152.0 } else { width }, 24.0], can_fill);
+    button(form, first, "Particle2DFlipbookFillSelected", "⚡ Fill Selected Slices", [if wide { 152.0 } else { width }, 24.0], can_fill);
     let pair = if wide { first } else { row(form.tree, body, "Particle2DFlipbook::add", 24.0, 6.0) };
     let half = if wide { 98.0 } else { (width - 6.0) / 2.0 };
-    button(form, pair, ADD, if width < 225.0 { "+ Add Frame" } else { "+ Add Frame…" }, None, [half, 24.0], can_add);
-    button(form, pair, "Particle2DFlipbookAddEmpty", "+ Solid Slot", None, [half, 24.0], can_add);
-    button(form, first, "Particle2DFlipbookClearAll", "Clear All", None, [if wide { 78.0 } else { width }, if wide { 24.0 } else { 22.0 }], form.editable && len > 0);
+    button(form, pair, ADD, if width < 225.0 { "+ Add Frame" } else { "+ Add Frame…" }, [half, 24.0], can_add);
+    button(form, pair, "Particle2DFlipbookAddEmpty", "+ Solid Slot", [half, 24.0], can_add);
+    button(form, first, "Particle2DFlipbookClearAll", "Clear All", [if wide { 78.0 } else { width }, if wide { 24.0 } else { 22.0 }], form.editable && len > 0);
 }
 
 fn dropdown(form: &mut Form<'_>, id: &str, title: &str, label: &str, enabled: bool) {
@@ -185,7 +192,7 @@ fn params(form: &mut Form<'_>, value: &ParticleFlipbook2D) {
     dropdown(form, "Particle2DFlipbookStartPhase", "Start Phase", if value.start_phase == Phase::RandomFrame { "Random Frame" } else { "Fixed Frame" }, form.editable);
     match value.start_phase {
         Phase::FixedFrame(index) => number(form, "Start Frame", START, index),
-        Phase::RandomFrame => form.note("flipbookPhase", "Uses stateless PCG slot #6 — preserves particle trajectory", pk::MUTED, false),
+        Phase::RandomFrame => form.note("flipbookPhase", "Uses stateless PCG slot #6 — preserves particle trajectory", MUTED, false),
     }
     let wrap = if value.mode == Mode::Static { "Static (Hold Birth Frame)" } else if value.wrap == Wrap::Loop { "Loop" } else { "Clamp" };
     dropdown(form, "Particle2DFlipbookWrap", "Wrap", wrap, form.editable && value.mode != Mode::Static);
@@ -212,7 +219,7 @@ fn diagnostics(form: &mut Form<'_>, value: &ParticleFlipbook2D) {
         let id = "Particle2DFlipbookEmptyBanner";
         let panel = card(form, id, pk::WARN, WARN_BG, true);
         super::note(form.tree, panel, &format!("{id}::empty"), "Flipbook enabled with 0 frames — falling back to outer Sprite.", width, pk::WARN, false);
-        button(form, panel, "Particle2DFlipbookDisableBtn", "Disable Flipbook", None, [width, 24.0], form.editable);
+        button(form, panel, "Particle2DFlipbookDisableBtn", "Disable Flipbook", [width, 24.0], form.editable);
     }
     let broken: Vec<_> = value.frames.iter().enumerate().filter_map(|(i, frame)| actions::missing(form.state, frame).map(|reason| (i, frame, reason))).collect();
     if !broken.is_empty() {
@@ -221,7 +228,7 @@ fn diagnostics(form: &mut Form<'_>, value: &ParticleFlipbook2D) {
         for (i, frame, reason) in broken {
             super::note(form.tree, panel, &format!("{id}::reason-{i}"), &format!("#{i} · Missing Slice #{} · {reason}", frame.sprite_slice_id), width, pk::ERR, false);
             for (action, label, enabled) in [("Rebind", "Reselect Valid Slice…", form.editable), ("LocateBroken", "Locate Source", actions::source(form.state, frame).is_some()), ("SetEmpty", "Convert to Solid", form.editable)] {
-                button(form, panel, &format!("{PREFIX}{action}_{i}"), label, None, [width, 24.0], enabled);
+                button(form, panel, &format!("{PREFIX}{action}_{i}"), label, [width, 24.0], enabled);
             }
         }
     }
@@ -231,7 +238,7 @@ fn diagnostics(form: &mut Form<'_>, value: &ParticleFlipbook2D) {
         let id = "Particle2D::note-flipbookFallback";
         let panel = card(form, id, pk::WARN, WARN_BG, true);
         super::note(form.tree, panel, &format!("{id}::reason"), &format!("Source Sprite fallback · {reason}"), width, pk::WARN, false);
-        button(form, panel, "Particle2DFlipbookOpenAtlas", "Open Sprite Atlas", None, [width, 24.0], true);
+        button(form, panel, "Particle2DFlipbookOpenAtlas", "Open Sprite Atlas", [width, 24.0], true);
     }
 }
 
@@ -246,13 +253,13 @@ fn frame_row(form: &mut Form<'_>, value: &ParticleFlipbook2D, index: usize, fram
     form.tree.set_style(panel, UiStyle { pad: Some([4.0; 4]), gap: 2.0, ..style });
     let top = row(form.tree, panel, &format!("{row_id}::top"), 24.0, 4.0);
     let star = value.start_phase == Phase::FixedFrame(index as u32);
-    text(form.tree, top, &format!("{row_id}::index"), &format!("#{index}{}", if star { "★" } else { "" }), if star { pk::IC_CANVAS } else { pk::MUTED }, Some(24.0));
+    text(form.tree, top, &format!("{row_id}::index"), &format!("#{index}{}", if star { "★" } else { "" }), if star { pk::IC_CANVAS } else { MUTED }, Some(24.0));
 
     let src = (!solid && !is_missing).then(|| actions::source_slice(form.state, frame)).flatten();
     let meta = src.as_deref().and_then(asset_meta);
     let slice = meta.as_ref().and_then(|meta| meta.sprite.slices.iter().find(|slice| slice.id == frame.sprite_slice_id));
     let label = if solid { "None (Solid Quad)".into() } else if let Some(src) = &src {
-        let name = src.file_stem().unwrap_or_default().to_string_lossy();
+        let name = if single { src.file_name() } else { src.file_stem() }.unwrap_or_default().to_string_lossy();
         slice.map_or_else(|| name.to_string(), |slice| format!("{name} / {} #{}", slice.name, slice.id))
     } else { format!("! Missing Slice #{}", frame.sprite_slice_id) };
     let thumbnail = meta.as_ref().and_then(|meta| crate::timeline_2d_panel::thumbnail_id(form.state, meta.guid, frame.sprite_slice_id));
@@ -263,9 +270,10 @@ fn frame_row(form: &mut Form<'_>, value: &ParticleFlipbook2D, index: usize, fram
         let child = form.tree.get(picker).unwrap().children[0];
         form.tree.get_mut(child).unwrap().kind = WidgetKind::Label { text: label, font_size: 11.0 };
         let style = form.tree.get(child).unwrap().style;
-        form.tree.set_style(child, UiStyle { text_color: if solid { pk::MUTED } else { pk::ERR }, ..style });
+        form.tree.set_style(child, UiStyle { text_color: if solid { MUTED } else { pk::ERR }, ..style });
     }
     let mut style = form.tree.get(picker).unwrap().style;
+    if !single { style.pad = Some([4.0, 0.0, 4.0, 0.0]); style.gap = 3.0; }
     style.width = Some((form.inner - 60.0 - if single { 130.0 } else { 0.0 }).max(1.0));
     style.flex_grow = 0.0;
     style.border_color = if matches!(hovered(form.state, &slot), Some(DropFeedback::Slot)) { style.fill_color = OK_BG; pk::OK }
@@ -283,7 +291,7 @@ fn frame_row(form: &mut Form<'_>, value: &ParticleFlipbook2D, index: usize, fram
         };
         let color = match form.state.particle_inspector.frame_assets.get(frame) {
             Some(FrameAssetProblem::Atlas) => pk::OK, Some(FrameAssetProblem::Fallback(..)) => pk::WARN,
-            _ if is_missing => pk::ERR, _ => pk::MUTED,
+            _ if is_missing => pk::ERR, _ => MUTED,
         };
         text(form.tree, bottom, &format!("{row_id}::summary"), &summary, color, None);
     }
@@ -291,7 +299,7 @@ fn frame_row(form: &mut Form<'_>, value: &ParticleFlipbook2D, index: usize, fram
         ("Up", "↑", form.editable && index > 0), ("Down", "↓", form.editable && index + 1 < value.frames.len()),
         ("Ping", "⌖", src.is_some()), (if is_missing { "Convert" } else { "SetEmpty" }, "∅", form.editable && !solid),
         ("Delete", "✕", form.editable),
-    ] { button(form, bottom, &format!("{PREFIX}{action}_{index}"), glyph, None, [22.0, 20.0], enabled); }
+    ] { button(form, bottom, &format!("{PREFIX}{action}_{index}"), glyph, [22.0, 20.0], enabled); }
 }
 
 fn thumb(tree: &mut UiTree, parent: UiNodeId, id: &str, view: Option<u32>, solid: bool, missing: bool) {
@@ -301,7 +309,7 @@ fn thumb(tree: &mut UiTree, parent: UiNodeId, id: &str, view: Option<u32>, solid
         fill_color: SOLID_BG, border_color: if missing { pk::ERR } else { SOLID_EDGE }, border_width: 1.0, ..Default::default()
     });
     tree.add_child(parent, node);
-    if solid { text(tree, node, &format!("{id}::solid"), "□", pk::MUTED, Some(17.0)); }
+    if solid { text(tree, node, &format!("{id}::solid"), "□", MUTED, Some(17.0)); }
     if missing {
         for i in 0..16 {
             let tile = tree.spawn(format!("{id}::tile-{i}"), WidgetKind::Panel, UiStyle {

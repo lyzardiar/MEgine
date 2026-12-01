@@ -506,9 +506,15 @@ fn flipbook_completed_frame_readout_replays_and_survives_play_stop() {
         assert!(actual.ends_with(label), "expected {label}, got {actual}");
     }
     let completed = state.particle_preview.quads().to_vec();
-    for frame in [1, 4] {
-        state.particle_preview.seek(frame, no_seed);
+    for (frame, code, text, label) in [(1, KeyCode::Digit1, "1", "[0]"), (4, KeyCode::Digit4, "4", "[3]")] {
+        let tree = pane(&state, &mut app, 600.0);
+        click(&mut controls, &tree, &mut state, &mut app, input::Control::Frame.id());
+        for (code, text) in [(code, Some(text)), (KeyCode::Enter, None)] {
+            controls.route_key(EditorKeyInput { code: Some(code), pressed: true, repeat: false, text }, &mut state, &mut app, None);
+        }
         resolve_seek(&mut state.particle_preview);
+        assert_eq!((state.particle_preview.playback(), state.particle_preview.frame()), (Playback::Paused, frame));
+        assert!(readout(&pane(&state, &mut app, 600.0)).ends_with(label));
     }
     assert_eq!(state.particle_preview.quads(), completed);
     assert_eq!(state.particle_preview.seed(), Some(7));
@@ -520,6 +526,7 @@ fn flipbook_completed_frame_readout_replays_and_survives_play_stop() {
     sync(&mut state, &app, now);
     assert_eq!((state.particle_preview.playback(), state.particle_preview.frame(), state.particle_preview.seed()), (Playback::Paused, 4, Some(7)));
     assert_eq!(state.particle_preview.quads(), completed);
+    assert!(!state.scene_dirty);
     assert_eq!(app.world.get::<ParticleSystem2D>(state.selected.unwrap()), Some(&config));
     assert!(readout(&pane(&state, &mut app, 600.0)).ends_with("[3]"));
 

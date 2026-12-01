@@ -44,7 +44,6 @@ pub(crate) struct Inspector {
     folds: [bool; 7],
     flipbook: flipbook_actions::State,
     pub(crate) frame_assets: flipbook_actions::FrameAssets,
-    /// Compound Particle fields reported by the Prefab override provider for the inspected entity.
     pub(crate) prefab_particle_overrides: Option<(Entity, Vec<me_scene::PrefabParticleField>)>,
     repair: Option<ParticleSystem2D>,
     text: fields::Draft,
@@ -429,7 +428,7 @@ pub(crate) fn register_focus(tree: &mut UiTree, state: &EditorState) {
     }
     order.sort_by(|a, b| a.1.y.total_cmp(&b.1.y).then(a.1.x.total_cmp(&b.1.x)));
     if let Some((id, style)) = highlight {
-        let flipbook = inspector.focus.as_deref().is_some_and(|name| name.starts_with(flipbook_actions::PREFIX));
+        let flipbook = inspector.focus.as_deref().is_some_and(|name| name.starts_with(flipbook_actions::PREFIX) || name.starts_with("Particle2DField_flipbook.") || name == "Particle2DFoldFlipbook");
         let border_color = if style.border_color == pk::ERR && !flipbook { pk::ERR } else { pk::PINK };
         tree.set_style(id, UiStyle { border_width: 1.0, border_color, ..style });
     }

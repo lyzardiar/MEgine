@@ -419,7 +419,6 @@ fn flipbook_project_fill_drop_reorder_and_recovery_are_atomic() {
     assert_eq!(editor.state.particle_inspector.focus.as_deref(), Some("Particle2DFlipbookFillSelected"));
     editor.key(KeyCode::Enter);
     assert_eq!(editor.history(), (2, 0));
-
     editor.click("Particle2DFlipbookDown_0");
     assert_eq!(editor.settings().flipbook.frames[0].sprite_slice_id, 2);
     assert_eq!(editor.state.undo(&mut editor.app).as_deref(), Some("Reorder Particle Flipbook Frame"));
@@ -431,14 +430,21 @@ fn flipbook_project_fill_drop_reorder_and_recovery_are_atomic() {
     assert!(editor.settings().validate().is_ok());
     assert_eq!(editor.state.undo(&mut editor.app).as_deref(), Some("Remove Particle Flipbook Frame"));
     assert_eq!(editor.settings(), &before_delete);
-
     editor.click("Particle2DFlipbookClearAll");
     assert!(editor.settings().flipbook.enabled && editor.settings().flipbook.frames.is_empty());
     assert_eq!(editor.settings().flipbook.start_phase, FixedFrame(0));
     assert!(find_rect(&editor.tree(), "Particle2DFlipbookEmptyBanner").is_some());
+    let cleared = editor.history();
     editor.click(ADD);
     editor.key(KeyCode::Escape);
     assert!(editor.settings().flipbook.frames.is_empty());
+    assert_eq!(editor.history(), cleared);
+    editor.click(ADD);
+    let i = editor.state.asset_index.iter().position(|asset| asset.path == sprite).unwrap();
+    editor.click(&format!("CanvasPick_{ADD}_{i}-4"));
+    assert_eq!(editor.settings().flipbook.frames[0].sprite_slice_id, 4);
+    assert_eq!(editor.history(), (cleared.0 + 1, 0));
+    editor.state.undo(&mut editor.app).unwrap();
     editor.click("Particle2DFlipbookAddEmpty");
     assert!(editor.settings().flipbook.frames[0].is_empty());
     assert!(find_rect(&editor.tree(), "Particle2DFlipbookMissingCard").is_none());
@@ -446,6 +452,33 @@ fn flipbook_project_fill_drop_reorder_and_recovery_are_atomic() {
     editor.click("Particle2DFlipbookDisableBtn");
     assert!(!editor.settings().flipbook.enabled);
     assert_eq!(sprite_ref(editor.settings()), sprite_ref(&original));
+}
+
+#[test]
+fn flipbook_fill_button_sorts_before_truncating_and_keeps_paging_local() {
+    let (mut editor, source, _project) = flipbook_sprite();
+    let mut meta = crate::canvas_preview::asset_meta(&source).unwrap();
+    let slice = meta.sprite.slices[0].clone();
+    meta.sprite.slices = (1..=66).rev().map(|id| me_asset::SpriteSlice { id, name: format!("Frame {id}"), ..slice.clone() }).collect();
+    meta.sprite.next_slice_id = 67;
+    meta.write(&source).unwrap();
+    editor.attach_fixture(ParticleSystem2D::default());
+    editor.click("Particle2DFoldFlipbook");
+    editor.click("Particle2DFlipbookEnabled");
+    let i = editor.state.project_items().iter().position(|asset| asset.path == source).unwrap();
+    editor.click(&format!("ProjItem_{i}"));
+    let before = editor.history().0;
+    editor.click("Particle2DFlipbookFillSelected");
+    assert!(editor.settings().flipbook.frames.iter().map(|frame| frame.sprite_slice_id).eq(1..=64));
+    assert_eq!(editor.history(), (before + 1, 0));
+    assert_eq!(editor.state.status_message, "Truncated to max 64 flipbook frames");
+    for _ in 0..7 { editor.click("Particle2DFlipbookPageNext"); }
+    assert!(find_rect(&editor.tree(), "Particle2DFlipbookRow_63").is_some());
+    assert_eq!(editor.history(), (before + 1, 0));
+    editor.click("Particle2DFlipbookFillSelected");
+    assert_eq!(editor.history(), (before + 1, 0));
+    editor.state.undo(&mut editor.app).unwrap();
+    assert!(editor.settings().flipbook.frames.is_empty());
 }
 
 #[test]
@@ -538,6 +571,12 @@ fn flipbook_static_geometry_hits_and_rebind_preserves_a_missing_reference() {
             }
             if node.name.contains("thumbnail") || node.name.contains("::stripe") || node.name.ends_with("Line") || node.name.ends_with("::override") {
                 assert_eq!(node.style.corner_radius, 0.0, "{}", node.name);
+            }
+            if node.name == "Particle2DFlipbookFrame_2::lbl" {
+                assert_eq!(node.style.text_color, crate::theme_ext::hex(0x9DA5B4));
+            }
+            if node.name == "Particle2DFoldFlipbook::override" {
+                assert_eq!(node.style.fill_color, crate::theme_ext::hex(0x4CA6FF));
             }
             if node.name == "Particle2DFlipbookDown_0" {
                 assert_eq!((node.style.border_width, node.style.border_color), (1.0, pk::PINK));

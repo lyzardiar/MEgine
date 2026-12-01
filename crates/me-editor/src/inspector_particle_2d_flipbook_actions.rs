@@ -125,18 +125,22 @@ fn valid_frame(state: &EditorState, path: &Path, key: Option<SpriteKey>) -> Opti
     Some(frame)
 }
 
-fn fill(state: &mut EditorState, app: &mut App, path: &Path) {
-    let Some(meta) = multiple(path) else { return; };
-    let Some(frame) = valid_frame(state, path, None) else { return; };
-    let Ok((width, height)) = image::image_dimensions(path) else { return; };
+fn sorted_slices(path: &Path, meta: &me_asset::AssetMeta) -> Option<(Vec<u32>, bool)> {
+    let (width, height) = image::image_dimensions(path).ok()?;
     let mut ids: Vec<_> = meta.sprite.slices.iter().map(|slice| slice.id).collect();
     ids.sort_unstable();
     let truncated = ids.len() > LIMIT;
-    if ids.iter().take(LIMIT).any(|&id| meta.sprite.region([width, height], id).is_err()) {
-        state.status_message = "Fix invalid slices in the Sprite Editor before filling the frame table".into();
+    ids.truncate(LIMIT);
+    ids.iter().all(|&id| meta.sprite.region([width, height], id).is_ok()).then_some((ids, truncated))
+}
+
+fn fill(state: &mut EditorState, app: &mut App, path: &Path) {
+    let Some(meta) = multiple(path) else { return; };
+    let Some((frame, (ids, truncated))) = valid_frame(state, path, None).zip(sorted_slices(path, &meta)) else {
+        state.status_message = "Choose a valid Multiple Sprite with applied slices".into();
         return;
-    }
-    let frames = ids.into_iter().take(LIMIT).map(|sprite_slice_id| Frame { sprite_slice_id, ..frame.clone() }).collect();
+    };
+    let frames = ids.into_iter().map(|sprite_slice_id| Frame { sprite_slice_id, ..frame.clone() }).collect();
     if mutate(state, app, "Fill Particle Flipbook Slices", |value| { value.frames = frames; value.enabled = true; clamp_start(value); }) {
         state.particle_inspector.flipbook.page = 0;
         if truncated { state.status_message = "Truncated to max 64 flipbook frames".into(); }
@@ -275,7 +279,7 @@ pub(crate) fn keep_fill_target(state: &mut EditorState, tree: &me_ui::UiTree, pa
 
 pub(crate) fn drag_hover(state: &mut EditorState, app: &App, hit: &str, path: &Path, key: Option<SpriteKey>) {
     state.sprite_drop_hint = state.scene_is_2d && hit == "scene_view" && crate::canvas_ops::image_asset(path);
-    let key = key.filter(|key| key.slice_id != 0);
+    if state.particle_inspector.flipbook.hover.as_ref().is_some_and(|(target, _)| target == hit) { return; }
     state.particle_inspector.flipbook.hover = drop_feedback(state, app, hit, path, key).map(|feedback| (hit.into(), feedback));
 }
 
@@ -285,10 +289,10 @@ fn drop_feedback(state: &EditorState, app: &App, hit: &str, path: &Path, key: Op
     let value = &settings(state, app)?.flipbook;
     if !editable(state, app) || !value.enabled || slot.is_some_and(|i| i >= value.frames.len()) { return None; }
     let Some(meta) = sprite_meta(path) else { return Some(DropFeedback::Invalid); };
-    if let Some(key) = key {
-        if meta.guid != key.guid || !meta.sprite.slices.iter().any(|slice| slice.id == key.slice_id) { return Some(DropFeedback::Invalid); }
-    } else if meta.sprite.mode == SpriteMode::Multiple {
-        return Some(if hit == DROP && !meta.sprite.slices.is_empty() { DropFeedback::Replace(meta.sprite.slices.len().min(LIMIT)) } else { DropFeedback::Invalid });
+    if valid_frame(state, path, key).is_none() { return Some(DropFeedback::Invalid); }
+    if key.is_none_or(|key| key.slice_id == 0) && meta.sprite.mode == SpriteMode::Multiple {
+        let count = (hit == DROP).then(|| sorted_slices(path, &meta)).flatten().map_or(0, |(ids, _)| ids.len());
+        return Some(if count == 0 { DropFeedback::Invalid } else { DropFeedback::Replace(count) });
     }
     Some(if slot.is_some() { DropFeedback::Slot } else if value.frames.len() < LIMIT { DropFeedback::Append } else { DropFeedback::Full })
 }

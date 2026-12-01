@@ -92,29 +92,13 @@ impl Layout {
         let details = if preview.input.details_open {
             wrap(&format!("Requested {} · Spawned {} · Expired {}", stats.requested, stats.spawned, stats.expired), inner)
         } else { Vec::new() };
-        let mut frame_color = pk::TEXT;
-        let frames = if preview.input.details_open && target.config.flipbook.is_active() {
-            let [label, values] = frame_readout(state, preview, target, &mut frame_color);
-            wrap(&format!("Frames ({label}): [{values}]"), inner)
-        } else { Vec::new() };
+        let (frames, missing) = preview.frame_readout(state).map_or_else(|| (Vec::new(), false), |(text, missing)| (wrap(&text, inner), missing));
+        let frame_color = if missing { pk::ERR } else { pk::TEXT };
         let lines = status.len() + diagnostics.len() + counts.len() + details.len() + frames.len();
         let height = 2.0 * MARGIN + 3.0 * ROW + lines as f32 * LINE + (2 + lines) as f32 * GAP;
         let docked = density == Density::Docked || height + 2.0 * MARGIN + 64.0 > available_height;
         Some(Self { density, width, height, docked, status, diagnostics, counts, details, frames, frame_color })
     }
-}
-
-fn frame_readout(state: &EditorState, preview: &ParticlePreview, target: &super::Target, color: &mut [f32; 4]) -> [String; 2] {
-    let order = if target.config.sort_mode == me_vfx::ParticleSortMode::OldestFirst { "Oldest→Youngest" } else { "Youngest→Oldest" };
-    let quads = if state.hidden_entities.contains(&target.entity.to_bits()) { &[] } else { preview.quads() };
-    let mut values = Vec::new();
-    for k in quads.iter().take(16).filter_map(|quad| quad.frame_index) {
-        let frame = &target.config.flipbook.frames[k as usize];
-        values.push(if frame.is_empty() { format!("{k}(S)") } else if crate::inspector_particle_2d::flipbook_actions::missing(state, frame).is_some() {
-            *color = pk::ERR; format!("!{k}")
-        } else { k.to_string() });
-    }
-    [order.into(), values.join(", ") + &if quads.len() > 16 { format!(",+{}", quads.len() - 16) } else { String::new() }]
 }
 
 /// Reserve the strip as a sibling of the viewport when it cannot safely float over the Scene.

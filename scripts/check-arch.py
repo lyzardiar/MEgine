@@ -28,7 +28,7 @@ HARD_LINE_LIMIT = 1000
 FLIPBOOK_LINE_LIMITS = {
     "crates/me-editor/src/inspector_particle_2d_flipbook.rs": 380,
     "crates/me-editor/src/inspector_particle_2d_flipbook_actions.rs": 320,
-    "crates/me-editor/src/particle_preview_ui.rs": 269,
+    "crates/me-editor/src/particle_preview_ui.rs": 268,
 }
 
 ECS_FORBIDDEN_CRATES = {"me-base", "me-jobs", "me-platform", "me-asset", "me-gpu", "me-ui", "me-project", "me-hub"}

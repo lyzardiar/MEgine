@@ -306,6 +306,25 @@ impl ParticlePreview {
         self.completed.as_ref().map_or_else(ParticleStats2D::default, |frame| frame.simulation.stats(scene::EMITTER).unwrap_or_default())
     }
 
+    fn frame_readout(&self, state: &crate::state::EditorState) -> Option<(String, bool)> {
+        let target = self.target.as_ref().filter(|target| self.input.details_open && target.config.flipbook.is_active())?;
+        let order = match target.config.sort_mode {
+            me_vfx::ParticleSortMode::OldestFirst => "Oldest→Youngest",
+            me_vfx::ParticleSortMode::YoungestFirst => "Youngest→Oldest",
+        };
+        let quads = if self.suspended || state.hidden_entities.contains(&target.entity.to_bits()) { &[] } else { self.quads() };
+        let mut missing = false;
+        let mut values = quads.iter().take(16).filter_map(|quad| {
+            let k = quad.frame_index?;
+            let frame = target.config.flipbook.frames.get(k as usize)?;
+            Some(if frame.is_empty() { format!("{k}(S)") }
+                else if crate::inspector_particle_2d::flipbook_actions::missing(state, frame).is_some() { missing = true; format!("!{k}") }
+                else { k.to_string() })
+        }).collect::<Vec<_>>().join(", ");
+        if quads.len() > 16 { values.push_str(&format!(",+{}", quads.len() - 16)); }
+        Some((format!("Frames ({order}): [{values}]"), missing))
+    }
+
     fn quads(&self) -> &[ParticleQuad2D] {
         self.completed.as_ref().map_or(&[], |frame| frame.quads.get_or_init(|| frame.simulation.quads(scene::EMITTER)))
     }
