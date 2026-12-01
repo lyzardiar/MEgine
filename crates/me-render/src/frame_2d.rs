@@ -91,6 +91,7 @@ pub(crate) struct Frame2d {
     pub(crate) tilemaps: TilemapCache,
     pub(crate) sprite_binding_generation: u64,
     pub(crate) sprite_slot_generations: HashMap<u16, u64>,
+    pub(crate) particle_sprite_warnings: crate::particle_2d_frame::ParticleSpriteWarnings,
     standalone_slots: HashMap<AssetGuid, u16>,
     world_quads: Vec<OrderedQuad>,
     lit_ranges: Vec<LitQuadRange>,

@@ -7,8 +7,8 @@ use me_app::App;
 use me_asset::{AssetMeta, CookCache, ImporterKind, SpriteAtlasCatalog, SpriteFilterMode};
 use me_base::AssetGuid;
 use me_gpu::{GlyphAtlas, GpuDevice, OrderedPrimitive, OrderedQuad, QuadFilter};
-use me_render::particle_2d_assets::{ParticleSpritePolicy, particle_sprite_reference};
-use me_render::particle_2d_frame::{ExtractedParticles2D, ParticleDrawFrame2D, resolve_frame_sprite};
+use me_render::particle_2d_assets::ParticleSpritePolicy;
+use me_render::particle_2d_frame::{ExtractedParticles2D, ParticleDrawFrame2D};
 use me_render::SceneRenderer;
 use me_render::tile_assets::TileAssets;
 use me_render::sprite_assets::{AtlasPageTexture, LoadedSprite, SpriteAssets, SpriteReference, SpriteSampling, cook_source, sprite_filter};
@@ -81,11 +81,8 @@ impl CanvasPreview {
 
     fn prepare_preview_particles(&mut self, app: &App, state: &EditorState, renderer: &mut SceneRenderer) -> ParticleDrawFrame2D {
         let Some(preview) = crate::particle_preview::scene_quads(state, app, 0) else { return ParticleDrawFrame2D::default(); };
-        if preview.quads.is_empty() { return ParticleDrawFrame2D::default(); }
-        let reference = particle_sprite_reference(preview.config);
-        let sprite = resolve_frame_sprite(renderer, &mut self.assets, &state.project_root, preview.entity, &reference, ParticleSpritePolicy::Editor)
-            .expect("Editor particle assets use the missing Sprite fallback");
-        preview.draw_frame(&sprite)
+        ParticleDrawFrame2D::prepare_preview(preview.order, preview.config, preview.quads, renderer, &mut self.assets, &state.project_root)
+            .expect("Editor particle assets use the missing Sprite fallback")
     }
 
     pub(crate) fn prepare(&mut self, app: &mut App, state: &mut EditorState, paint: &PaintOutput, scenes: [Option<&mut crate::ViewportSceneSlot>; 2], mut resources: CanvasResources<'_>) {
@@ -149,6 +146,7 @@ impl CanvasPreview {
                     .expect("Editor particle assets use the missing Sprite fallback"));
             }
         }
+        for warning in resources.renderer.take_particle_sprite_warnings() { state.log("WARN", warning); }
         if let Some(Ok(assets)) = &mut self.assets {
             for warning in assets.take_warnings() { state.log("WARN", warning); }
         }
@@ -248,8 +246,9 @@ impl CanvasPreview {
         let atlas_inputs_changed = crate::sprite_atlas_ui::inputs_changed(state);
         let catalog_stamp = modified(&SpriteAtlasCatalog::index_path(&state.project_root));
         let source_changed = self.textures.values().flat_map(HashMap::values).any(|entry| entry.stamp != sprite_stamp(&entry.path));
-        let atlas_pages_changed = self.assets.as_ref().and_then(|assets| assets.as_ref().ok()).is_some_and(SpriteAssets::atlas_pages_changed);
-        if revision_changed || catalog_stamp != self.catalog_stamp || source_changed || atlas_pages_changed || atlas_inputs_changed || self.tiles.files_changed() {
+        let sprite_assets_changed = self.assets.as_ref().and_then(|assets| assets.as_ref().ok())
+            .is_some_and(|assets| assets.atlas_pages_changed() || assets.flipbook_sources_changed());
+        if revision_changed || catalog_stamp != self.catalog_stamp || source_changed || sprite_assets_changed || atlas_inputs_changed || self.tiles.files_changed() {
             if state.tools.frame_dbg.session.is_some() { state.close_frame_debugger(Some("Render assets reloaded")); }
             self.asset_index_revision = state.asset_index_revision;
             self.catalog_stamp = catalog_stamp;

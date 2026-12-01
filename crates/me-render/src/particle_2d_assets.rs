@@ -16,14 +16,16 @@ pub enum ParticleSpritePolicy { Editor, Player }
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct ParticleSpriteError {
     pub entity: Entity,
+    pub frame_index: Option<u8>,
     pub reference: SpriteReference,
     pub reason: String,
 }
 
 impl fmt::Display for ParticleSpriteError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        write!(f, "ParticleSystem2D entity {:?} Sprite {:?}, path {:?}, slice {}: {}",
-            self.entity, self.reference.guid, self.reference.path, self.reference.slice_id, self.reason)
+        write!(f, "ParticleSystem2D entity {:?}", self.entity)?;
+        if let Some(index) = self.frame_index { write!(f, " flipbook.frames[{index}]")?; }
+        write!(f, " Sprite {:?}, path {:?}, slice {}: {}", self.reference.guid, self.reference.path, self.reference.slice_id, self.reason)
     }
 }
 
@@ -71,7 +73,7 @@ pub(crate) fn resolve_particle_sprite_reference(assets: &mut SpriteAssets, rende
     match assets.resolve_with_sampling(renderer, reference) {
         Ok((sprite, sampling)) => Ok(ParticleSpriteState::Sampled { key: sprite.key, texture: sprite.texture, sampling }),
         Err(reason) => {
-            let error = ParticleSpriteError { entity, reference: reference.clone(), reason };
+            let error = ParticleSpriteError { entity, frame_index: None, reference: reference.clone(), reason };
             match policy {
                 ParticleSpritePolicy::Editor => Ok(ParticleSpriteState::Missing(error)),
                 ParticleSpritePolicy::Player => Err(error),
@@ -80,7 +82,7 @@ pub(crate) fn resolve_particle_sprite_reference(assets: &mut SpriteAssets, rende
     }
 }
 
-fn ordered_quad(sample: &ParticleQuad2D, sprite: &ParticleSpriteState) -> Option<OrderedQuad> {
+pub(super) fn ordered_quad(sample: &ParticleQuad2D, sprite: &ParticleSpriteState) -> Option<OrderedQuad> {
     if sample.edge_x == Vec3::ZERO || sample.edge_y == Vec3::ZERO || sample.color[3] == 0.0 { return None; }
     let origin = (sample.center + sample.edge_y * 0.5 - sample.edge_x * 0.5).to_array();
     let axes = [sample.edge_x.to_array(), (-sample.edge_y).to_array()];
@@ -125,11 +127,14 @@ pub fn append_particle_quads<'s, 'a>(out: &mut Vec<OrderedQuad>, sorted_quads: i
 {
     let start = out.len();
     out.extend(sorted_quads.into_iter().filter_map(|sample| ordered_quad(sample, sprite)));
-    let blend = match blend {
+    (out.len() != start).then_some(ParticleDrawBatch { quad_range: start..out.len(), blend: particle_quad_blend(blend), sprite })
+}
+
+pub(super) fn particle_quad_blend(blend: ParticleBlendMode) -> QuadBlend {
+    match blend {
         ParticleBlendMode::Alpha => QuadBlend::Alpha,
         ParticleBlendMode::Additive => QuadBlend::Additive,
-    };
-    (out.len() != start).then_some(ParticleDrawBatch { quad_range: start..out.len(), blend, sprite })
+    }
 }
 
 #[cfg(test)]

@@ -52,6 +52,15 @@ impl SpriteAssetIndex {
     }
 
     pub fn resolve(&self, guid: Option<AssetGuid>, path: &str) -> Result<&SpriteAssetSource, AssetError> {
+        self.resolve_with_path_policy(guid, path, false)
+    }
+
+    /// A live path pointing to another asset conflicts with the GUID, even when the GUID resolves.
+    pub fn resolve_unambiguous(&self, guid: Option<AssetGuid>, path: &str) -> Result<&SpriteAssetSource, AssetError> {
+        self.resolve_with_path_policy(guid, path, true)
+    }
+
+    fn resolve_with_path_policy(&self, guid: Option<AssetGuid>, path: &str, reject_conflict: bool) -> Result<&SpriteAssetSource, AssetError> {
         let hint = if path.is_empty() {
             None
         } else if self.flat {
@@ -64,7 +73,12 @@ impl SpriteAssetIndex {
             match self.by_guid.get(&guid).map(Vec::as_slice) {
                 Some([relative]) => {
                     let source = &self.sources[relative];
-                    if hint.as_ref().is_some_and(|hint| hint != relative) {
+                    if let Some(hint) = hint.as_ref().filter(|hint| *hint != relative) {
+                        if reject_conflict && let Some(actual) = self.sources.get(hint).map(|source| source.meta.guid)
+                            .or_else(|| self.other_importers.get(hint).map(|(guid, _)| *guid)).filter(|actual| *actual != guid)
+                        {
+                            return Err(AssetError::InvalidSprite(format!("identity conflict: {hint} has GUID {actual}, reference requires {guid}")));
+                        }
                         tracing::debug!(%guid, old_path = path, new_path = %source.relative, "Sprite path hint is stale");
                     }
                     return Ok(source);

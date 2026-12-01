@@ -7,7 +7,7 @@ use me_asset::{CookCache, CookedTexture, CookedTextureFormat, SpriteAssetIndex, 
 use me_base::AssetGuid;
 use me_gpu::BindlessTextureTable;
 use std::collections::{HashMap, HashSet};
-use std::path::{Path, PathBuf};
+use std::path::{Component, Path, PathBuf};
 use std::time::SystemTime;
 
 #[derive(Clone, Debug, Eq, Hash, Ord, PartialEq, PartialOrd)]
@@ -97,13 +97,14 @@ pub struct SpriteAssets {
     cache: Option<CookCache>,
     reported: HashSet<String>,
     warnings: Vec<String>,
+    flipbook_sources: HashMap<PathBuf, (Option<FileStamp>, Option<FileStamp>)>,
 }
 
 impl SpriteAssets {
     pub fn open(project: &Path) -> Result<Self, String> {
         let index = SpriteAssetIndex::scan(project).map_err(|err| err.to_string())?;
         let (atlas, warnings) = open_catalog(project, &index);
-        let mut assets = Self { project: project.to_owned(), index, atlas, resident: ResidentTextures::default(), cache: None, reported: HashSet::new(), warnings: Vec::new() };
+        let mut assets = Self { project: project.to_owned(), index, atlas, resident: ResidentTextures::default(), cache: None, reported: HashSet::new(), warnings: Vec::new(), flipbook_sources: HashMap::new() };
         for warning in warnings { assets.warn_once(warning); }
         Ok(assets)
     }
@@ -114,6 +115,8 @@ impl SpriteAssets {
         self.index = index;
         self.atlas = atlas;
         self.resident.source_sizes.clear();
+        // Keep the last known path of a GUID-only reference while its source or sidecar is missing.
+        for (path, stamp) in &mut self.flipbook_sources { *stamp = flipbook_source_stamp(path); }
         self.resident.pages.retain(|&(guid, page), cached| {
             self.atlas.is_current(guid) && self.atlas.manifest(guid).and_then(|manifest| self.atlas.page_path(manifest, page)) == cached.path
                 && cached.path.as_deref().and_then(file_stamp) == cached.modified && cached.texture.is_ok()
@@ -136,6 +139,10 @@ impl SpriteAssets {
         self.resident.pages.values().any(|page| page.path.as_deref().and_then(file_stamp) != page.modified)
     }
 
+    pub fn flipbook_sources_changed(&self) -> bool {
+        self.flipbook_sources.iter().any(|(path, stamp)| flipbook_source_stamp(path) != *stamp)
+    }
+
     fn warn_once(&mut self, message: String) {
         if self.reported.insert(message.clone()) {
             tracing::warn!("{message}");
@@ -149,11 +156,18 @@ impl SpriteAssets {
 
     /// Check the authored identity and source slice without uploading any textures.
     pub fn validate_source(&mut self, reference: &SpriteReference) -> Result<SpriteKey, String> {
-        self.source_region(reference).map(|(key, _, _)| key)
+        self.source_region(reference, false).map(|(key, _, _)| key)
     }
 
-    fn source_region(&mut self, reference: &SpriteReference) -> Result<(SpriteKey, SpriteRegion, &str), String> {
-        let source = self.index.resolve(reference.guid, &reference.path).map_err(|err| err.to_string())?;
+    fn source_region(&mut self, reference: &SpriteReference, reject_conflict: bool) -> Result<(SpriteKey, SpriteRegion, &str), String> {
+        if reject_conflict && !reference.path.is_empty() && Path::new(&reference.path).components().all(|part| matches!(part, Component::Normal(_) | Component::CurDir)) {
+            self.flipbook_sources.entry(self.project.join(&reference.path)).or_insert_with_key(|path| flipbook_source_stamp(path));
+        }
+        let source = if reject_conflict { self.index.resolve_unambiguous(reference.guid, &reference.path) }
+            else { self.index.resolve(reference.guid, &reference.path) }.map_err(|err| err.to_string())?;
+        if reject_conflict {
+            self.flipbook_sources.entry(source.path.clone()).or_insert_with_key(|path| flipbook_source_stamp(path));
+        }
         let key = SpriteKey { guid: source.meta.guid, slice_id: reference.slice_id };
         let size = if let Some(&size) = self.resident.source_sizes.get(&key.guid) { size } else {
             let size = source.dimensions().map_err(|err| format!("Sprite {}: {err}", source.relative))?;
@@ -182,7 +196,15 @@ impl SpriteAssets {
 
     /// Resolve a Sprite and report the actual source or atlas sampling path.
     pub fn resolve_with_sampling(&mut self, renderer: &mut SceneRenderer, reference: &SpriteReference) -> Result<(LoadedSprite, SpriteSampling), String> {
-        let (key, region, relative) = self.source_region(reference)?;
+        self.resolve_sample(renderer, reference, false)
+    }
+
+    pub(crate) fn resolve_flipbook_sample(&mut self, renderer: &mut SceneRenderer, reference: &SpriteReference) -> Result<(LoadedSprite, SpriteSampling), String> {
+        self.resolve_sample(renderer, reference, true)
+    }
+
+    fn resolve_sample(&mut self, renderer: &mut SceneRenderer, reference: &SpriteReference, reject_conflict: bool) -> Result<(LoadedSprite, SpriteSampling), String> {
+        let (key, region, relative) = self.source_region(reference, reject_conflict)?;
         if !reference.path.is_empty() && relative != reference.path.replace('\\', "/") {
             let message = format!("Sprite {key:?} moved from {} to {relative}", reference.path);
             self.warn_once(message);
@@ -244,6 +266,10 @@ impl SpriteAssets {
         let manifest = self.atlas.manifest(atlas_guid).ok_or_else(|| format!("Sprite atlas {atlas_guid} has no current bake"))?;
         load_page(&self.atlas, manifest, page_index, &mut self.resident, renderer)
     }
+}
+
+fn flipbook_source_stamp(path: &Path) -> (Option<FileStamp>, Option<FileStamp>) {
+    (file_stamp(path), file_stamp(&me_asset::AssetMeta::sidecar_path(path)))
 }
 
 fn page_fallback_warning(atlas: &AtlasSample, reason: &str) -> String {

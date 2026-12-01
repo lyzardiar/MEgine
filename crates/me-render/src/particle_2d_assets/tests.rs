@@ -18,7 +18,8 @@ struct Fixture(PathBuf);
 impl Fixture {
     fn new() -> Self {
         let time = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_nanos();
-        let path = std::env::temp_dir().join(format!("me-particle-sprite-{}-{time}", std::process::id()));
+        let path = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../tmp/docs-artifacts/subtask-6fb71191")
+            .join(format!("render-{}-{time}", std::process::id()));
         fs::create_dir_all(path.join("assets")).unwrap();
         Self(path)
     }
@@ -272,4 +273,116 @@ fn particle_world_segments_keep_paint_order_and_blend_on_manual_srgb_targets() {
     assert_eq!(frozen.report().passes.iter().map(|pass| pass.pass_label.as_str()).collect::<Vec<_>>(),
         ["clear_pixel_perfect_ref", "world_sprites_2d", "pixel_perfect_upscale", "world_srgb_resolve", "canvas_overlay_2d"]);
     assert_pixels(&live, &frozen.preview().read_rgba8(&gpu).unwrap());
+}
+
+#[test]
+fn particle_flipbook_keeps_binding_runs_and_reports_each_used_slot() {
+    use crate::frame_debugger::{FrameCaptureInput, FrameDebugTarget, FrozenFrameSession};
+    use crate::particle_2d_frame::ParticleDrawFrame2D;
+    use me_gpu::BindlessTextureTable;
+    use me_vfx::{ParticleFlipbook2D, ParticleFlipbookFrame2D};
+
+    let fixture = Fixture::new();
+    let project = &fixture.0;
+    let write_sprite = |path: &str| {
+        let file = project.join(path);
+        fs::write(&file, PNG).unwrap();
+        let mut meta = AssetMeta::for_path(path, ImporterKind::Sprite);
+        meta.sprite.mode = SpriteMode::Multiple;
+        meta.sprite.filter_mode = SpriteFilterMode::Nearest;
+        let slice = meta.sprite.add_slice("Red".into(), [0, 0, 1, 1]).unwrap();
+        meta.write(&file).unwrap();
+        (meta.guid, slice)
+    };
+    let (a, a_slice) = write_sprite(SOURCE);
+    let other = "assets/Second.png";
+    let (b, b_slice) = write_sprite(other);
+    let valid_a = ParticleFlipbookFrame2D { sprite_guid: None, sprite_path: SOURCE.into(), sprite_slice_id: a_slice };
+    let valid_b = ParticleFlipbookFrame2D { sprite_guid: Some(b), sprite_path: other.into(), sprite_slice_id: b_slice };
+    let empty = ParticleFlipbookFrame2D { sprite_slice_id: 99, ..Default::default() };
+    let missing = ParticleFlipbookFrame2D { sprite_guid: Some(a), sprite_path: other.into(), sprite_slice_id: a_slice };
+    let system = ParticleSystem2D {
+        sprite_path: "assets/Unused.png".into(),
+        flipbook: ParticleFlipbook2D { enabled: true, frames: vec![valid_a, valid_b, empty, missing.clone(), missing], ..Default::default() },
+        ..Default::default()
+    };
+    let mut world = me_ecs::World::new();
+    let entity = world.spawn_empty().id();
+    let key = (0, -3, 0, 7);
+    let order = World2dOrder::new(key, entity, World2dDrawKind::Particle);
+    let indices = [0, 2, 0, 3, 1, 4, 0];
+    let samples = indices.map(|index| ParticleQuad2D { frame_index: Some(index), ..geometry([0.2, 0.8, 0.3, 0.5]) });
+    let gpu = GpuDevice::new_headless(GpuDeviceConfig::default()).unwrap();
+    let target = OffscreenCaptureTarget::new(&gpu, SIDE, SIDE);
+    let mut renderer = SceneRenderer::new(Arc::clone(&gpu), target.format);
+    let table = BindlessTextureTable::new(&gpu, 1);
+    assert_eq!(table.slots_per_page(), 1);
+    renderer.frame_2d.textures = Some(table);
+    let mut assets = None;
+    let frame = ParticleDrawFrame2D::prepare_preview(order, &system, &samples, &mut renderer, &mut assets, project).unwrap();
+    assert_eq!(frame.draws().count(), 1);
+    assert_eq!(frame.frame_indices(entity), Some(indices.as_slice()));
+    let mut scene = transparent_scene();
+    scene.particle_draws_2d = frame;
+    let session = FrozenFrameSession::capture(FrameCaptureInput { gpu: &gpu, renderer: &mut renderer, overlay_renderer: None, overlay: None,
+        scene: &scene, canvas: CanvasDraw::default(), target: FrameDebugTarget::GameView, size: [SIDE; 2], format: target.format }).unwrap();
+    let events: Vec<_> = session.report().events.iter().filter(|event| !event.quad_sources.is_empty()).collect();
+    assert_eq!(events.len(), 3);
+    for (event, expected) in events.into_iter().zip([
+        vec![("Sprite", Some(a), a_slice), ("Solid", None, 0), ("Sprite", Some(a), a_slice), ("Missing", Some(a), a_slice)],
+        vec![("Sprite", Some(b), b_slice), ("Missing", Some(a), a_slice)],
+        vec![("Sprite", Some(a), a_slice)],
+    ]) {
+        assert_eq!(event.quad_sources.iter().map(|s| (s.kind.as_str(), s.sprite_guid, s.sprite_slice_id)).collect::<Vec<_>>(), expected);
+        assert!(event.quad_sources.iter().all(|s| s.entity_bits == entity.to_bits() && s.sprite_sort_key == Some(key)));
+    }
+    let warnings = renderer.take_particle_sprite_warnings();
+    assert_eq!(warnings.len(), 1);
+    assert!(warnings[0].contains("frames[3]") && warnings[0].contains("identity conflict"));
+    let error = crate::particle_2d_frame::preflight_particle_sprites(&mut renderer, &mut assets, project, [(entity, &system)]).unwrap_err();
+    assert_eq!(error.frame_index, Some(3));
+
+    let result = ParticleDrawFrame2D::prepare_preview(order, &system, &samples, &mut renderer, &mut assets, project).unwrap();
+    assert_eq!(result.frame_indices(entity), Some(indices.as_slice()));
+    assert!(renderer.take_particle_sprite_warnings().is_empty());
+    let old = project.join(other);
+    let new = project.join("assets/Renamed.png");
+    fs::rename(&old, &new).unwrap();
+    fs::rename(AssetMeta::sidecar_path(&old), AssetMeta::sidecar_path(&new)).unwrap();
+    let index = assets.as_mut().unwrap().as_mut().unwrap();
+    assert!(index.flipbook_sources_changed());
+    index.refresh().unwrap();
+    assert!(!index.flipbook_sources_changed());
+    crate::particle_2d_frame::preflight_particle_sprites(&mut renderer, &mut assets, project, [(entity, &system)]).unwrap();
+    let recovered = ParticleDrawFrame2D::prepare_preview(order, &system, &samples, &mut renderer, &mut assets, project).unwrap();
+    assert_eq!(recovered.frame_indices(entity), Some(indices.as_slice()));
+    assert!(renderer.take_particle_sprite_warnings().is_empty());
+
+    let sidecar = AssetMeta::sidecar_path(&new);
+    let saved_sidecar = fs::read(&sidecar).unwrap();
+    fs::remove_file(&sidecar).unwrap();
+    let index = assets.as_mut().unwrap().as_mut().unwrap();
+    assert!(index.flipbook_sources_changed());
+    index.refresh().unwrap();
+    let error = crate::particle_2d_frame::preflight_particle_sprites(&mut renderer, &mut assets, project, [(entity, &system)]).unwrap_err();
+    assert_eq!(error.frame_index, Some(1));
+    fs::write(&sidecar, saved_sidecar).unwrap();
+    let index = assets.as_mut().unwrap().as_mut().unwrap();
+    assert!(index.flipbook_sources_changed());
+    index.refresh().unwrap();
+    crate::particle_2d_frame::preflight_particle_sprites(&mut renderer, &mut assets, project, [(entity, &system)]).unwrap();
+
+    let default_quads = [geometry([1.0; 4])];
+    let mut empty_table = ParticleSystem2D::default();
+    empty_table.flipbook.enabled = true;
+    let mut no_assets = None;
+    for _ in 0..2 {
+        let result = ParticleDrawFrame2D::prepare_preview(order, &empty_table, &default_quads, &mut renderer, &mut no_assets, project).unwrap();
+        assert_eq!(result.frame_indices(entity), None);
+        assert_eq!(result.draws().count(), 1);
+    }
+    assert!(no_assets.is_none());
+    let warnings = renderer.take_particle_sprite_warnings();
+    assert_eq!(warnings.len(), 1);
+    assert!(warnings[0].contains("EmptyFlipbookTable"));
 }

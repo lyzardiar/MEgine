@@ -4,8 +4,12 @@ use super::{Target, input};
 use crate::state::{ActiveModal, EditorState, FocusPanel};
 use me_app::{App, Time};
 use me_base::Mat4;
-use me_ecs::{Entity, HierarchyOrder, WorldTransform};
+#[cfg(test)]
+use me_ecs::Entity;
+use me_ecs::{HierarchyOrder, WorldTransform};
+#[cfg(test)]
 use me_render::particle_2d_assets::{ParticleSpriteState, append_particle_quads};
+#[cfg(test)]
 use me_render::particle_2d_frame::ParticleDrawFrame2D;
 use me_render::{World2dDrawKind, World2dOrder, world_sort_key};
 use me_scene::SceneName;
@@ -93,12 +97,14 @@ pub(crate) fn sync(state: &mut EditorState, app: &App, now: Instant) {
 }
 
 pub(crate) struct SceneQuads<'a> {
+    #[cfg(test)]
     pub(crate) entity: Entity,
     pub(crate) order: World2dOrder,
     pub(crate) config: &'a ParticleSystem2D,
     pub(crate) quads: &'a [ParticleQuad2D],
 }
 
+#[cfg(test)]
 impl SceneQuads<'_> {
     pub(crate) fn draw_frame(&self, sprite: &ParticleSpriteState) -> ParticleDrawFrame2D {
         let mut quads = Vec::new();
@@ -113,9 +119,11 @@ pub(crate) fn scene_quads<'a>(state: &'a EditorState, app: &App, view_id: u32) -
     let target = preview.playable_target()?;
     if Some(target.entity) != state.selected || state.hidden_entities.contains(&target.entity.to_bits()) { return None; }
     let quads = preview.quads();
-    if quads.is_empty() { return None; }
+    if quads.is_empty() && !(target.config.flipbook.enabled && target.config.flipbook.frames.is_empty()) { return None; }
     let key = world_sort_key(&target.config.sorting_layer, target.config.order_in_layer, target.pose.w_axis.z, target.entity, app.world.get::<HierarchyOrder>(target.entity));
     Some(SceneQuads {
-        entity: target.entity, order: World2dOrder::new(key, target.entity, World2dDrawKind::Particle), config: &target.config, quads,
+        #[cfg(test)]
+        entity: target.entity,
+        order: World2dOrder::new(key, target.entity, World2dDrawKind::Particle), config: &target.config, quads,
     })
 }
