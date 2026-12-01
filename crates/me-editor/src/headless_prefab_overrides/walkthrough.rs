@@ -309,9 +309,10 @@ fn outage(editor: &mut Editor, live: &[(u64, Entity)], scene: &SceneAsset, frame
     }
     banner(editor, 201, "Stored (2)")?;
     let tree = editor.tree();
-    let tint = if corrupt { pk::ERR } else { pk::WARN };
     for &(id, entity) in live {
-        require(node(&tree, &format!("EntityRow_{}::ic", entity.to_bits()))?.style.text_color == tint, format!("Hierarchy {id} has the wrong source status tint"))?;
+        let root = editor.node(entity)?.instance_root == entity;
+        let expected = if !root { pk::PREFAB_BLUE } else if corrupt { pk::ERR } else { pk::WARN };
+        require(node(&tree, &format!("EntityRow_{}::ic", entity.to_bits()))?.style.text_color == expected, format!("Hierarchy {id} has the wrong source status tint"))?;
     }
     require(label(node(&tree, "PrefabSourceRow::lbl")?).contains(if corrupt { "Corrupt Prefab" } else { "Missing Prefab" }), "wrong source banner")?;
     node(&tree, "PrefabUnpackBtn")?;
@@ -374,6 +375,7 @@ pub(super) fn legacy(editor: &mut Editor, report: &mut Report) -> Result {
         require(me_base::Vec3::from_array(placement).abs_diff_eq(me_base::Vec3::new(2.0, 0.0, 0.0), 1e-5), format!("T9b incorrect Scene placement {placement:?}"))?;
         require(record(&scene, 503)?.ui_button.as_ref().is_some_and(|button| button.focused_color == GREEN), "new v4 instance lost the migrated focus color")?;
         banner(editor, 500, "Overrides (0)")?;
+        editor.field("Fold_Transform", "Scrub_Pos_X")?;
         require(editor.tree().iter().any(|(_, widget)| widget.name.ends_with("::placement_pin")), "new v4 instance lacks the placement pin")?;
         editor.history_is(1, 0, true)
     })
