@@ -10,6 +10,7 @@ pub enum SpriteDrawMode {
     Simple,
     Sliced,
     Tiled,
+    Filled,
 }
 
 const MAX_QUADS: usize = 4096;
@@ -39,7 +40,7 @@ impl SpriteGeometry {
             return Self::default();
         }
         let [width, height] = source.map(f64::from);
-        let [left, bottom, right, top] = if mode == SpriteDrawMode::Simple { [0.0; 4] } else { border.map(f64::from) };
+        let [left, bottom, right, top] = if matches!(mode, SpriteDrawMode::Simple | SpriteDrawMode::Filled) { [0.0; 4] } else { border.map(f64::from) };
         let invalid_border = [left, bottom, right, top].iter().any(|v| !v.is_finite() || *v < 0.0)
             || left + right > width || top + bottom > height;
         let [left, bottom, right, top] = if invalid_border { [0.0; 4] } else { [left, bottom, right, top] };
