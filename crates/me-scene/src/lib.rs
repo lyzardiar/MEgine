@@ -18,6 +18,8 @@ pub mod skinning_3d;
 pub use skinning_3d::SerializedSkinnedMesh3D;
 mod hierarchy;
 mod joint_bindings;
+mod prefab_particle_fields;
+pub use prefab_particle_fields::{PrefabParticleField, PrefabParticleOverrideError};
 mod record_keys;
 mod script_host;
 pub use script_host::SceneScriptHost;

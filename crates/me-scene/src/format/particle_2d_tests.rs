@@ -54,9 +54,21 @@ fn particle_scene_prefab_and_snapshot_restore_author_data_only() {
     let mut scene = load_scene_ron(&ron).unwrap();
     let particle = scene.entities[0].particle_system_2d.as_mut().unwrap();
     assert_eq!(particle.light_mode, ParticleLightMode2D::Unlit);
+    assert!(particle.flipbook.is_default());
+    assert!(!ron::to_string(particle).unwrap().contains("flipbook"));
     let legacy_prefab: PrefabAsset = ron::from_str(PARTICLE_RON).unwrap();
     assert_eq!(legacy_prefab.entities[0].particle_system_2d.as_ref(), Some(&*particle));
     particle.light_mode = ParticleLightMode2D::Lit;
+    particle.flipbook = me_vfx::ParticleFlipbook2D {
+        frames: vec![
+            me_vfx::ParticleFlipbookFrame2D { sprite_guid: particle.sprite_guid, sprite_path: particle.sprite_path.clone(), sprite_slice_id: 24 },
+            Default::default(),
+        ],
+        mode: me_vfx::ParticleFlipbookMode2D::FixedFps { fps: 12.0 },
+        start_phase: me_vfx::FlipbookStartPhase2D::RandomFrame,
+        wrap: me_vfx::FlipbookWrap2D::Clamp,
+        ..Default::default()
+    };
     let authored = scene.entities[0].particle_system_2d.as_ref().unwrap();
     let sprite_key = SpriteKey { guid: authored.sprite_guid.unwrap(), slice_id: authored.sprite_slice_id };
     assert_eq!(sprite_key, SpriteKey { guid: AssetGuid::from_bytes([23; 16]), slice_id: 23 });
@@ -95,12 +107,79 @@ fn particle_scene_prefab_and_snapshot_restore_author_data_only() {
 
     save_scene_ron(&ron, &document).unwrap();
     save_scene_bin(&bin, &document).unwrap();
-    assert!(std::fs::read_to_string(&ron).unwrap().contains("light_mode: Lit"));
+    let text = std::fs::read_to_string(&ron).unwrap();
+    assert!(text.contains("light_mode: Lit"));
+    assert!(text.contains("flipbook:"));
     assert!(std::fs::read(&bin).unwrap().starts_with(SCENE_BIN_MAGIC));
+    assert_eq!(load_scene_ron(&ron).unwrap(), scene);
+    assert_eq!(load_scene_bin(&bin).unwrap(), scene);
+
+    scene.entities[0].particle_system_2d.as_mut().unwrap().flipbook.enabled = true;
+    save_scene_ron(&ron, &scene).unwrap();
+    save_scene_bin(&bin, &scene).unwrap();
     assert_eq!(load_scene_ron(&ron).unwrap(), scene);
     assert_eq!(load_scene_bin(&bin).unwrap(), scene);
     assert_eq!(std::fs::read(&sidecar).unwrap(), meta_bytes);
     assert_eq!(AssetMeta::read(&ron, "assets/scenes/Scene.mscene.ron", ImporterKind::Scene).unwrap().guid, meta.guid);
+}
+
+#[test]
+fn particle_frozen_v17_and_v18_keep_their_original_layouts() {
+    // Written by bc77e06 (MSCENE17) and 37cbd94 (MSCENE18).
+    let fixtures = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures");
+    for version in [17, 18] {
+        let path = fixtures.join(format!("particle-v{version}.bin"));
+        assert!(std::fs::read(&path).unwrap().starts_with(format!("MSCENE{version}").as_bytes()));
+        let loaded = load_scene_bin(&path).unwrap();
+        assert_eq!(loaded.schema_version, SCENE_SCHEMA_VERSION);
+        let emitter = &loaded.entities[0];
+        assert_eq!(emitter.translation, [1.0, 2.0, 3.0]);
+        assert_eq!(emitter.ui_canvas_group.as_ref().map(|group| group.alpha), (version == 18).then_some(0.5));
+        let particle = emitter.particle_system_2d.as_ref().unwrap();
+        assert_eq!(particle.duration, 1.25);
+        assert_eq!(particle.light_mode, ParticleLightMode2D::Lit);
+        assert_eq!((&*particle.sprite_path, particle.sprite_slice_id), ("assets/Frame.png", 5));
+        assert!(particle.flipbook.is_default());
+    }
+}
+
+#[test]
+fn particle_frozen_v19_preserves_author_data_with_default_flipbook() {
+    // d43562b's original MSCENE19 writer generated this fixture.
+    let path = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/particle-v19.bin");
+    let bytes = std::fs::read(&path).unwrap();
+    assert!(bytes.starts_with(b"MSCENE19"));
+    let loaded = load_scene_bin(&path).unwrap();
+    assert_eq!(loaded.schema_version, SCENE_SCHEMA_VERSION);
+    assert_eq!(loaded.name, "Particles");
+    let emitter = &loaded.entities[0];
+    let mut expected: SceneAsset = ron::from_str(PARTICLE_RON).unwrap();
+    let particle = expected.entities[0].particle_system_2d.as_mut().unwrap();
+    particle.light_mode = ParticleLightMode2D::Lit;
+    assert_eq!(emitter.particle_system_2d.as_ref(), Some(&*particle));
+    assert!(particle.flipbook.is_default());
+    assert_eq!(emitter.fixed_joint_2d.as_ref().unwrap().local_anchor_a, [0.25, 0.75]);
+    assert!(emitter.hinge_joint_2d.as_ref().unwrap().use_limits);
+    assert_eq!(std::fs::read(&path).unwrap(), bytes);
+}
+
+#[test]
+fn particle_frozen_v22_preserves_canvas_fill_and_both_skin_bindings() {
+    // Captured from the e18e325 writer using the adjacent RON.
+    let path = Path::new(env!("CARGO_MANIFEST_DIR")).join("src/format/fixtures/particle_flipbook_v22.ron");
+    let binary = path.with_extension("bin");
+    let bytes = std::fs::read(&binary).unwrap();
+    assert!(bytes.starts_with(b"MSCENE22"));
+    let scene = load_scene_bin(&binary).unwrap();
+    assert_eq!(scene.schema_version, SCENE_SCHEMA_VERSION);
+    assert_eq!(scene, load_scene_ron(&path).unwrap());
+    let particle = scene.entities[1].particle_system_2d.as_ref().unwrap();
+    assert_eq!((&*particle.sprite_path, particle.sprite_slice_id, particle.light_mode), ("assets/Frame.png", 5, ParticleLightMode2D::Lit));
+    assert!(particle.flipbook.is_default());
+    assert_eq!(scene.entities[1].ui_image.as_ref().unwrap().fill.amount, 0.375);
+    assert_eq!(scene.entities[2].sprite_skin_2d.as_ref().unwrap().rig_path, "assets/Arm.rig.ron");
+    assert_eq!(scene.entities[3].skinned_mesh_3d.as_ref().unwrap().skin_index, 2);
+    assert_eq!(std::fs::read(&binary).unwrap(), bytes);
 }
 
 #[test]
