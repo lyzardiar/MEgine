@@ -4209,6 +4209,9 @@ python -B scripts/verify-canvas-image-fill.py --binary-dir target/canvas-image-f
 
 收到 `task_d791b644` 的集成提交、含未提交变更的构建输入清单、工具链与配置、冻结 Editor 的路径与 SHA-256、双实例夹具以及运行命令和已有回执后，先核对指纹与逐键证据，再运行缺项。补验记录放在 `tmp/docs-artifacts/testing-batches/canvas-image-fill/task_19ceb0fe/task_a057d7e1/`。关联实例验收命令和退出码待同候选交付后填写。
 
+后续 `task_78bfcbd2` 已在 `f41de27` 固定 Release Editor 上验证标记、菜单还原与同事务 Undo／Redo，并在同源码生产场景层复核四键各自的双实例源传播。对应回执可供原视觉单复用。[四键实测](../tmp/docs-artifacts/testing-batches/prefab-instance-overrides/task_78bfcbd2/editor/cifu11-four-keys.json)
+
+
 ### 视觉单交接（原单 `task_a4f21ae0`，接续 `task_8f0943d3`）
 
 从仓库根目录准备独立夹具目录，在独立 Windows 桌面会话启动固定程序，核对字段、Inspector 窄栏、Scene／Game 与缺图反馈。窗口关闭后清理 `visual/`。
@@ -4503,3 +4506,41 @@ crew-build -- python -B scripts/verify-sprite-normal-2d.py --candidate (git rev-
 - 定向场景回归 `cargo test --locked -q -p me-scene --lib --message-format=short -- --test-threads=1 format:: prefab_diff:: prefab_transaction_tests`，124 项通过，退出 `0`。四组资产、侧车、引用、旧版及双档探针通过 `cargo test --locked -q -p me-scene --test prefab_override_fixtures --message-format=short`，4 项通过，退出 `0`。`npm.cmd run check:asset-meta` 和 `python -B scripts/check-arch.py` 均退出 `0`，架构门禁有 19 条文件软上限告警。
 - Editor 定向无窗口命令 `cargo run --locked -q -p me-editor --message-format=short -- --nographics --verify-prefab-overrides tmp/docs-artifacts/task_57dd82a9/r2`，50 项通过，0 失败及跳过，退出 `0`。覆盖 T0～T9、PF-00～PF-10、CIFU-11。T7 重开为 0 撤销、0 重做、未置脏，导出含两个实例的 `summary.json`、物化 BIN 及 1280×720、1024×768 两档 Editor RGBA8，各档通过 10 个像素探针。回执位于 `tmp/docs-artifacts/testing-batches/prefab-instance-overrides/task_57dd82a9/t7-editor/`，`summary.json` 的 SHA-256 为 `466fda5fe7b6f8989cdef9e66142f3d6f511d37cc9955c17b175fdb68a025d93`，BIN 的 SHA-256 为 `5cbabb9d4dbb172ee2816f983df95bb58c7935d4fd07bc3b3d0dbc0c996dc3e3`。
 - 风险集中在多种历史归档、共享输入路由和打包后的物化数据。固定 Release、无源独立 Player 的双档全帧核对由 `task_78bfcbd2` 执行。原生窗口 `PF-DESK-01` 由 `task_409695d1` 复核。源资产 Apply 写回入口待单独交付。
+
+## Prefab 固定 Release 与 T7 无源独立包验收（`task_78bfcbd2`）
+
+**固定 Release 验收通过。** 从 `f41de2775ab6d67c16aeb4d46417e6d03930fab2` 的干净隔离树统一构建。Git 树 `20e5af1718e479dbce9149f57b14f081c42e492a`，Rust／Cargo 1.100.1，`x86_64-pc-windows-msvc`，锁定 Cargo 依赖，默认 ThinLTO／16 codegen units。构建前后无暂存、未暂存或未跟踪代码变化，使用主仓共享 `target/`。`cargo build --locked --release -p me-editor -p me-player -p me-cli --message-format=short -v` 和三程序 `--engine-info` 均退出 `0`。[源码、工具链与配置清单](../tmp/docs-artifacts/testing-batches/prefab-instance-overrides/task_78bfcbd2/source-inputs.json) · [冻结候选清单](../tmp/docs-artifacts/testing-batches/prefab-instance-overrides/task_78bfcbd2/candidate.json)
+
+| 固定程序（`target/prefab-instance-overrides-f41de27/bin/`） | SHA-256 |
+| --- | --- |
+| `me-editor.exe` | `4943d91e63f1599979329e02dacda7cb7f2980da22fca254ac9aebe79479bba1` |
+| `me-player.exe` | `fc099f2f67c6a4ac3232fdc199fc530ffaea99c46aec38a8106dffa94f7ce91a` |
+| `me-cli.exe` | `087288567bf0f07c124f48fe963f6cec7aa70f28c0dd307886459fce224aa1ac` |
+
+### 固定 Editor、打包与双档像素
+
+在候选树运行 `crew-build -- python -B <证据目录>/t7/run-fixed.py <证据目录>/t7`，AMD Radeon RX 6800 XT／Vulkan。驱动、Editor、CLI、两次 Player 均退出 `0`。逐进程的绝对 argv、cwd 与退出码可复核。[逐命令回执](../tmp/docs-artifacts/testing-batches/prefab-instance-overrides/task_78bfcbd2/t7/fixed-run.json) · [验收驱动](../tmp/docs-artifacts/testing-batches/prefab-instance-overrides/task_78bfcbd2/t7/run-fixed.py)
+
+- 冻结 `me-editor --nographics --verify-prefab-overrides <out>` 重新导出 T7 物化 MSCENE27 BIN 与两档 RGBA8。T0～T9、PF-00～PF-10 和 CIFU-11 共 50 个检查条目全部通过，0 失败、0 跳过。`editor-fixed.json` SHA-256 `466fda5fe7b6f8989cdef9e66142f3d6f511d37cc9955c17b175fdb68a025d93`，与前序 Debug 回执字节一致。T7 重开后 Undo／Redo 为 0／0、场景未置脏。左根位置 -2、缩放 1.5，黄 Banner 继承源且无覆盖。右根位置 +2、缩放 1，绿 Banner 保留 `sprite.color` 覆盖。[逐项 Editor 回执](../tmp/docs-artifacts/testing-batches/prefab-instance-overrides/task_78bfcbd2/t7/editor-fixed.json) · [T／PF 覆盖映射](../tmp/docs-artifacts/testing-batches/prefab-instance-overrides/task_78bfcbd2/editor/coverage.md)
+- 冻结 `me-cli build <BIN-only-input> --target windows --out <package>` 启动正式 Windows 打包。包递归清单为 `meproject.ron`、`build-manifest.ron`、`me-player.exe` 和 `assets/prefab-instance-overrides/scenes/DualInstances.mscene.bin` 共四个文件，Prefab 源及其侧车数量均为 0。BIN 的 SHA-256 `5cbabb9d4dbb172ee2816f983df95bb58c7935d4fd07bc3b3d0dbc0c996dc3e3`，匹配 Editor 当次导出。打包 Player SHA-256 匹配冻结 Player。[递归包清单与指纹](../tmp/docs-artifacts/testing-batches/prefab-instance-overrides/task_78bfcbd2/t7/package-files.json) · [构建清单](../tmp/docs-artifacts/testing-batches/prefab-instance-overrides/task_78bfcbd2/t7/build-manifest.ron)
+- 从隔离包根启动包内 `me-player.exe --project <package> --scene assets/prefab-instance-overrides/scenes/DualInstances.mscene.bin --width <w> --height <h> --frames 1 --headless-capture <png>`，两档各 10 个独立坐标均命中预期颜色。1280×720 共 921,600 像素、1024×768 共 786,432 像素，各档全帧 RGBA 最大通道差为 `0`、变化像素数为 `0`。[双档采样及原始 RGBA SHA-256](../tmp/docs-artifacts/testing-batches/prefab-instance-overrides/task_78bfcbd2/t7/fixed-run.json)
+
+### CIFU-11 四键交接
+
+固定 Editor 对 #104／#204 验证独立标记、单项右键菜单，以及每笔还原的值与覆盖集同步 Undo／Redo（5/0 → 4/1 → 5/0）。结合相同生产源码的 `PrefabSourceRegistry::reload` 和 `reconcile_live_prefabs` 额外测试，每次独立变化一个源字段，复核两个存活实例的值与覆盖集。补测仅临时添加测试入口，冻结三程序在此前已构建并保留同指纹。[四键总回执](../tmp/docs-artifacts/testing-batches/prefab-instance-overrides/task_78bfcbd2/editor/cifu11-four-keys.json) · [源重载实测日志](../tmp/docs-artifacts/testing-batches/prefab-instance-overrides/task_78bfcbd2/editor/qa-cifu11-propagation.log)
+
+| 键 | 固定 Editor 标记、菜单与事务 | 两实例独立源传播 |
+| --- | --- | --- |
+| `ui_image.fill.method` | 通过 | 左覆盖保持 Radial180，右继承 Radial90，左仅此键保留。 |
+| `ui_image.fill.origin` | 通过 | 左保留 2，右继承 3，左仅此键保留。 |
+| `ui_image.fill.amount` | 通过，另验单独标记 | 左保留 0.35，右继承 0.625，左仅此键保留。 |
+| `ui_image.fill.clockwise` | 通过 | 源由 true 变 false，未覆盖的右侧继承，左侧保持 false 并在与源值相等时清除覆盖。下一次源变 true 后两侧均继承。 |
+
+`cargo test --locked --release -p me-scene --test qa_cifu11_propagation --message-format=short -- --nocapture` 退出 `0`，1 项测试覆盖上表四个独立场景。默认字段和 QuickJS／动画 Play／Stop 的冻结 Editor 断言通过，旧档和早期回执沿用 `76af5b2`。四键结果供 `task_a057d7e1`，冻结 Editor 供 `task_33a7fd36`／`task_409695d1`。真实原生桌面 PF-DESK-01 留走查批次。
+
+### 跨包门禁与历史归档
+
+- `python -B scripts/check-arch.py` 退出 `0`，23 crate、19 个文件长度软告警。`npm.cmd run check:asset-meta` 退出 `0`，候选索引的 27 项受支持资源无缺件或错误。[门禁输出](../tmp/docs-artifacts/testing-batches/prefab-instance-overrides/task_78bfcbd2/provenance/architecture.log) · [侧车输出](../tmp/docs-artifacts/testing-batches/prefab-instance-overrides/task_78bfcbd2/provenance/asset-meta.log)
+- `cargo test --locked --release -p me-scene --lib --test prefab_override_fixtures --message-format=short -- --test-threads=1 format:: prefab_diff:: prefab_transaction_tests asset_pairs_and_fixed_guids banner_topology_components_and_instance_local_references frozen_v4_migrates_without_diffs_or_writes orthographic_projection_matches_twenty_probe_coordinates` 退出 `0`，场景 124 通过、夹具 4 通过、0 失败。覆盖旧 RON、无前缀 v2、MSCENE22～26 和写入 MSCENE27。v26 原写入器样本 BIN SHA-256 `5e68c94a48e14be917eae95ec6ce5a1e0d0e594e5d0618fdbb20fac53b0d20d4`，保留相机跟随、Normal Scale 1.75、点光 Height 2.5、3D Layer 31。v4 Prefab 源只读迁移无磁盘改动。[Release 回归日志](../tmp/docs-artifacts/testing-batches/prefab-instance-overrides/task_78bfcbd2/provenance/release-scene-regression.log) · [历史见证指纹](../tmp/docs-artifacts/testing-batches/prefab-instance-overrides/task_78bfcbd2/provenance/sha256.txt)
+
+隔离包与原图已回收。保留冻结程序、两份包内清单、逐项回执和精简日志。
