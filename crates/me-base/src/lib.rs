@@ -5,6 +5,7 @@
 //! and unified `tracing` + `puffin` telemetry.
 
 pub mod id;
+pub mod image_fill;
 mod joint_pose_2d;
 pub mod pod_ring;
 pub mod reflect;
@@ -16,6 +17,7 @@ pub use glam::{
     Affine3A, IVec2, IVec3, Mat3, Mat4, Quat, UVec2, UVec3, Vec2, Vec3, Vec3A, Vec4,
 };
 pub use id::{AssetGuid, FlatSlotPool, Handle, TypeUuid};
+pub use image_fill::{ImageFillConfig, ImageFillGeometry, ImageFillMethod, UnitPolygon, UnitPolygonList, normalize_fill_amount};
 pub use joint_pose_2d::JointPose2D;
 pub use pod_ring::{PodCommandReader, PodCommandWriter, PodFrameError};
 pub use reflect::{
