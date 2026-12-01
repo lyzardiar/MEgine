@@ -14,6 +14,7 @@ mod canvas_navigation;
 mod control_bindings;
 pub mod format;
 pub mod prefab_image_fill;
+pub mod prefab_diff;
 pub mod prefab_instance;
 pub use prefab_instance::{
     PrefabInstanceNode, PrefabSourceRef, PrefabSourceRegistry, PrefabSourceState, SerializedPrefabLink,

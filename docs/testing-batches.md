@@ -4235,3 +4235,13 @@ try {
 - `crates/me-scene/src/format/` 同时读历史归档和当前物化记录，历史实体的链接默认为空。兼容见证复用由 `e18e325` 写入器生成的 `crates/me-scene/src/format/fixtures/particle_flipbook_v22.bin` 与相邻 RON，二进制 SHA-256 为 `f65b791d3ad0d981285ab96344ae8445ceba39f1f91f4ef1c767d16711acfd50`。候选在基线写 `MSCENE23`。主线的 `b4e782b` 已将 `MSCENE23` 用于粒子翻页，集成由主程序在保留主线 v22、v23 历史布局后统一顺延。
 - 定向快检通过。`cargo test --locked -q -p me-asset prefab` 为 1 通过、0 失败。`cargo test --locked -q -p me-scene --lib format::` 为 97 通过、0 失败，覆盖历史归档、两实例引用隔离、复制／撤销重做、失效源恢复和无源物化读取。`cargo check --locked -p me-editor --message-format=short`、`npm.cmd run check:asset-meta` 与 `git diff --cached --check` 退出码均为 0。侧车门禁另外验证缺失、空文件、有效配对和孤立 sidecar 四种输入。
 - 等待母任务集成验证。集成后重跑归档回归，在正式 Editor／Player 候选执行 Prefab T0–T9、双分辨率物化 Player 和 CIFU-11，覆盖资产双击、源重扫、字段差异与还原、Play／Stop 以及无源资产打包运行。风险集中在顺延后 rkyv 跨版本布局和 Editor 源传播／控件入口接线。
+
+
+## Prefab 覆盖字段、同值消解与源对账（`subtask_2cf75ca5`）
+
+- 候选 `codex/task-d791b644-prefab-diff` 基于 PREFAB_IDENTITY `7d87b5d`。字段契约在 `crates/me-scene/src/prefab_diff.rs` 和 `prefab_diff/{canonical,fields,slots,merge}.rs`。调用 `PrefabFieldId::from_str`、`prefab_field_ids(record)`、`read_prefab_field(record, &key)`、`write_prefab_field(record, &key, value)` 或 `copy_prefab_field(instance, source, source_to_instance, &key)`。写值可从原生类型构造 `PrefabFieldValue::new(&value)`，可选组件、脚本槽及动态绑定用 `None` 表示移除。
+- 事务调用 `track_prefab_edits(before, after, source, source_to_instance)`，将有效改动和覆盖集作为同一事务提交。Inspector 调用 `diff_prefab_instance(instance, source, source_to_instance)`，读取字段差异、组件增删、离线记录与根放置标记。两个入口的 `source` 为 `Option<&EntityRecord>`，映射为 `&HashMap<u64, u64>`，对应源节点到实例场景 ID。
+- `crates/me-scene/src/prefab_diff/{reconcile,placement}.rs` 提供 `reconcile_scene_prefabs(&mut SceneAsset, &mut PrefabSourceRegistry) -> Result<PrefabReconcileReport, PrefabDiffError>`。调用方重扫源后可用原场景稳定 ID 对账。报告分开记录物化变更与链接元数据变更。原生 Editor 打开场景时按物化变化置脏。场景和模板加载保持只读。
+- 定向快检通过。`cargo test --locked -q -p me-scene prefab` 为 21 通过、0 失败，退出码 0。覆盖浮点精确判等及非有限拦截、Tilemap 有效格 GUID 规范化、双实例引用、脚本槽冲突、离线编辑与恢复、根放置、拓扑补齐与附加节点救援、四个 Canvas 填充键单独传播。`cargo check --locked -q -p me-editor --message-format=short`、`python -B scripts/check-arch.py` 与 `git diff --cached --check` 均退出 0。
+- 源重扫调用方在对账后更新运行态源状态，仅链接变化也要同步覆盖集。附加节点旋转矩形按作者分辨率折算，后续用真实布局验证；局部变换组合产生剪切时按场景 TRS 布局分解。
+- 集成后使用同一 Editor／Player 候选运行 T0–T9、PF-00–PF-10 与 CIFU-11。重点核对实时重扫时运行态句柄、事务历史和 Play／Stop 重绑，覆盖差异与局部还原真实控件，验证双分辨率下附加 Canvas 子节点的位姿以及两实例源传播。顺延 MSCENE 时沿主程序的历史格式布局，并同步已合入主线的可作者字段。

@@ -6,7 +6,7 @@ use me_script::model::{ScriptEntityRef, ScriptFieldValue};
 use std::collections::{HashMap, HashSet};
 
 /// A missing reference stays missing even when the same number exists in the remap.
-pub(super) fn map_references(record: &mut EntityRecord, mut map: impl FnMut(&str, u64, bool) -> Option<(u64, bool)>) {
+pub(crate) fn map_references(record: &mut EntityRecord, mut map: impl FnMut(&str, u64, bool) -> Option<(u64, bool)>) {
     let mut canvas = |key, binding: &mut CanvasEntityBinding| {
         let (id, missing) = match *binding {
             CanvasEntityBinding::Entity(id) => (id, false),
@@ -94,7 +94,7 @@ pub(super) fn map_references(record: &mut EntityRecord, mut map: impl FnMut(&str
     if let Some(value) = &mut record.hinge_joint_2d { body("hinge_joint_2d.connected_body", &mut value.connected_body); }
 }
 
-pub(super) fn reserve_missing_record_ids(records: Vec<EntityRecord>, occupied: &mut HashSet<u64>) {
+pub(crate) fn reserve_missing_record_ids(records: Vec<EntityRecord>, occupied: &mut HashSet<u64>) {
     for mut record in records {
         map_references(&mut record, |_, id, missing| {
             if missing { occupied.insert(id); }

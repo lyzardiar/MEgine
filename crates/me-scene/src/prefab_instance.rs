@@ -4,7 +4,7 @@ mod references;
 mod registry;
 pub use references::remap_prefab_record_references;
 pub use registry::{PrefabSourceRegistry, RegisteredPrefabSource};
-use references::{map_references, reserve_missing_record_ids};
+pub(crate) use references::{map_references, reserve_missing_record_ids};
 
 use crate::format::{EntityRecord, PrefabAsset, SCENE_SCHEMA_VERSION, SceneAsset, SceneFormatError, scene_for_save, spawn_records};
 use crate::{capture_scene_document, capture_scene_subtree, record_keys::{assign_document_ids, occupied_document_ids}, scene_record_id};
@@ -135,6 +135,9 @@ pub fn save_prefab_subtree(world: &mut World, root: Entity, project: &Path, rela
 pub fn upgrade_prefab(prefab: PrefabAsset) -> Result<PrefabAsset, SceneFormatError> {
     if prefab.schema_version < 2 { return Err(invalid(format!("schema version {} is below 2", prefab.schema_version))); }
     if prefab.schema_version > SCENE_SCHEMA_VERSION { return Err(SceneFormatError::UnsupportedVersion(prefab.schema_version)); }
+    for record in &prefab.entities {
+        crate::prefab_diff::validate_prefab_fields(record).map_err(|error| invalid(format!("entity {}: {error}", record.stable_id)))?;
+    }
     let mut roots = prefab.entities.iter().filter(|record| record.parent_id.is_none());
     let root = roots.next().ok_or_else(|| invalid("expected one root"))?.stable_id;
     if roots.next().is_some() { return Err(invalid("expected one root")); }

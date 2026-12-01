@@ -5,6 +5,7 @@ use crate::state::EditorState;
 use me_app::App;
 use me_asset::{AssetMeta, ImporterKind};
 use me_scene::{PrefabSourceRegistry, SceneAsset, TransactionLog, capture_scene_document, load_scene_bin, load_scene_ron};
+use me_scene::prefab_diff::reconcile_scene_prefabs;
 use std::io::{self, Write};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -79,7 +80,7 @@ impl EditorState {
     pub(crate) fn open_scene_document(&mut self, path: &Path, app: &mut App) -> Result<(), String> {
         let path = self.absolute_scene_path(path);
         let load = if is_binary_scene(&path) { load_scene_bin } else { load_scene_ron };
-        let scene = load(&path).map_err(|err| format!("Open {} failed: {err}", path.display()))?;
+        let mut scene = load(&path).map_err(|err| format!("Open {} failed: {err}", path.display()))?;
         if self.is_playing {
             self.exit_play_mode(app);
         }
@@ -91,8 +92,11 @@ impl EditorState {
                 Ok(scanned) => registry = scanned,
                 Err(error) => self.log("WARN", format!("Prefab source scan failed: {error}")),
             }
-            registry.register_document(&scene);
         }
+        let reconciliation = match reconcile_scene_prefabs(&mut scene, &mut registry) {
+            Ok(report) => Some(report),
+            Err(error) => { self.log("WARN", format!("Prefab reconciliation failed: {error}")); None }
+        };
         let previous = app.world.remove_resource::<PrefabSourceRegistry>();
         app.world.insert_resource(registry);
         if let Err(error) = me_scene::format::try_restore_scene_snapshot(&mut app.world, &scene) {
@@ -101,6 +105,11 @@ impl EditorState {
             return Err(format!("Open {} failed: {error}", path.display()));
         }
         self.reset_scene_editor_state(app);
+        if let Some(report) = reconciliation.filter(|report| report.has_effective_change) {
+            self.scene_dirty = true;
+            self.log("INFO", format!("Updated Prefab instances from source ({} added, {} removed, {} attachments rescued)",
+                report.added_entities, report.removed_entities, report.rescued_entities));
+        }
         self.sync_skinning_3d(app, None);
         self.active_scene_name = path.file_name().unwrap_or_default().to_string_lossy().into_owned();
         self.active_scene_path = Some(path.clone());
