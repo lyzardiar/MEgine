@@ -166,7 +166,7 @@ def fingerprint(path):
         return hashlib.file_digest(file, "sha256").hexdigest()
 
 
-def compare_png(a_path, b_path, size, grid, edge_probe=False):
+def compare_png(a_path, b_path, size, grid, edge_probe=False, legacy_overlay=False):
     with Image.open(a_path) as a, Image.open(b_path) as b:
         require(a.mode == b.mode == "RGBA" and a.size == b.size == size, "expected equal-sized RGBA8 captures")
         delta = ImageChops.difference(a, b)
@@ -175,6 +175,11 @@ def compare_png(a_path, b_path, size, grid, edge_probe=False):
         alpha_diff = delta.getchannel("A").getbbox()
         require(max_diff == 0, f"RGBA8 max_diff={max_diff}, RGB bounds={nonzero}, alpha bounds={alpha_diff}")
         x, y, width, height = viewport(size, grid)
+        if legacy_overlay:
+            toggle = (4, 4, 28, 24)
+            require(a.crop(toggle).getextrema() == ((230, 230), (166, 166), (26, 26), (255, 255)), "legacy Overlay toggle changed")
+            if (x, y) != (0, 0):
+                a.paste((0, 0, 0, 255), toggle)
         if (x, y) != (0, 0):
             for box in ((0, 0, size[0], y), (0, y + height, size[0], size[1]), (0, y, x, y + height), (x + width, y, size[0], y + height)):
                 require(a.crop(box).getextrema() == ((0, 0), (0, 0), (0, 0), (255, 255)), f"non-black letterbox {box}")
@@ -375,12 +380,13 @@ def compare_case(run, editor_proof, editor, editor_logs, project, legacy_project
             prefix, _ = run.player_trace(project, scene, size, frame, b.stem, b, despawn=despawn)
             require(prefix == ps[:frame + 1], f"Player capture replay changed trace at F{frame}")
         paths[frame] = b
-        pixels[f"F{frame}"] = compare_png(a, b, size, ps[frame]["grid"], edge_probe=case == "Case02b_FractionalBounds")
+        pixels[f"F{frame}"] = compare_png(a, b, size, ps[frame]["grid"],
+                                          edge_probe=case == "Case02b_FractionalBounds", legacy_overlay=case == "ExistingPixelPerfect")
         if despawn:
             inactive = editor_proof / f"Case04_TargetLifecycle_{resolution}_f{frame}.png"
             pixels[f"F{frame}_against_inactive"] = compare_png(a, inactive, size, es[frame]["grid"])
     if case.startswith("Case05_") or case == "ExistingPixelPerfect":
-        pixels["F0_vs_F60"] = compare_png(paths[0], paths[end], size, ps[0]["grid"])
+        pixels["F0_vs_F60"] = compare_png(paths[0], paths[end], size, ps[0]["grid"], legacy_overlay=case == "ExistingPixelPerfect")
         if case.endswith("PerspectiveControl"):
             prior = run.output / f"player_Case05_LegacyPerspective_{resolution}_f{end}.png"
             pixels["perspective_with_vs_without_follow"] = compare_png(prior, paths[end], size, None)
