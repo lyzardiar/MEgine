@@ -4466,3 +4466,16 @@ CIFU-01 归因：`git diff --numstat af8b921 76af5b2 -- <五个高水位文件>`
 - PowerShell AST、RON 字段读取、扩展路径显示过滤及 UI 回执解析通过。回执解析使用 10 项齐全与缺项两组输入。首轮 target/debug 的 engine add 比对到不同构建 ID，退出 4，驱动退出 1，隔离目录与硬链接已清理。[身份拒绝回执](../tmp/docs-artifacts/testing-batches/hub-project-cache/c1967c784d734f1e8fc3c40667a3ce8b/receipt.ron)
 - 用 `pwsh -NoProfile -File scripts/verify-hub-project-cache.ps1 -BinDir target/debug -FixtureOnly` 运行预建程序，退出 0。Hub 建立 5 个隔离工程，真实 CLI 烘焙得到 327 UTF-16 单元的中文工程根、507 单元的最深图集页。434 单元只读文件和 Junction 的清理探针通过，外部诱饵、宿主 .mengine 与候选程序指纹一致。回执状态为 FixtureOnly，18 个 HC／HCU 用例均为 NotRun。[冒烟回执](../tmp/docs-artifacts/testing-batches/hub-project-cache/6ca387f73300427dbbed6cbf850893f7/receipt.ron) · [操作与文件指纹](../tmp/docs-artifacts/testing-batches/hub-project-cache/6ca387f73300427dbbed6cbf850893f7/hub-cache-verify.log)
 - 正式矩阵待 task_8bfe1bd6 接通缓存命令及逐项 UI 回执，再由 task_34e6c02b 使用固定四程序 Release 执行。原生桌面 HCU-DESK-01 留 task_a11ee928。夹具工作随 Hub 功能计数。
+
+## Canvas CIFU-01 批次差异范围修正（task_371f0f76）
+
+- `scripts/verify-canvas-image-fill.py` 在指定 `--feature-ref` 时验证基线、功能提交与受验 HEAD 的祖先关系，并逐文件检查功能区间的五个高水位文件。架构、暂存资产侧车与模块行数继续检查受验工作树。省略 `--feature-ref` 时按原方式比较基线与工作树。
+- 在受验候选检出目录使用新版脚本单独复验，命令无需 Editor、Player 或 CLI 二进制。
+
+```powershell
+python -B scripts/verify-canvas-image-fill.py --gates-only --baseline-ref af8b921 --feature-ref 76af5b2
+```
+
+- 在 `e8ef297` 的临时检出中，`af8b921 → 76af5b2` 的 CIFU-01 四项源码门禁全部通过，退出 `0`。以 `e8ef297` 作为功能终点时检出 `controls.rs +27/-63` 并退出 `1`。五个高水位文件的独立增删不等探针均被拒绝。无效功能引用、非祖先功能提交及逆向基线均退出 `1`。
+- 临时将受验树的 Inspector 模块加至 398 行时，功能差异门禁仍通过，模块门禁退出 `1`。`76af5b2` 单功能检出省略 `--feature-ref` 通过，当前集成树的 `--self-test`、`--fixture-only` 及差异检查亦通过。
+- 回执位于 `tmp/docs-artifacts/testing-batches/canvas-image-fill/task_371f0f76/`，`batch.json` 的 SHA-256 为 `1d20f073850d607ce805503b3b7183e5016b19ce9519f4cea8b28eb46326c1c3`。本次验证范围为 CIFU-01 源码门禁及脚本入口。
