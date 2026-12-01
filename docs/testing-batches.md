@@ -4466,3 +4466,11 @@ CIFU-01 归因：`git diff --numstat af8b921 76af5b2 -- <五个高水位文件>`
 - PowerShell AST、RON 字段读取、扩展路径显示过滤及 UI 回执解析通过。回执解析使用 10 项齐全与缺项两组输入。首轮 target/debug 的 engine add 比对到不同构建 ID，退出 4，驱动退出 1，隔离目录与硬链接已清理。[身份拒绝回执](../tmp/docs-artifacts/testing-batches/hub-project-cache/c1967c784d734f1e8fc3c40667a3ce8b/receipt.ron)
 - 用 `pwsh -NoProfile -File scripts/verify-hub-project-cache.ps1 -BinDir target/debug -FixtureOnly` 运行预建程序，退出 0。Hub 建立 5 个隔离工程，真实 CLI 烘焙得到 327 UTF-16 单元的中文工程根、507 单元的最深图集页。434 单元只读文件和 Junction 的清理探针通过，外部诱饵、宿主 .mengine 与候选程序指纹一致。回执状态为 FixtureOnly，18 个 HC／HCU 用例均为 NotRun。[冒烟回执](../tmp/docs-artifacts/testing-batches/hub-project-cache/6ca387f73300427dbbed6cbf850893f7/receipt.ron) · [操作与文件指纹](../tmp/docs-artifacts/testing-batches/hub-project-cache/6ca387f73300427dbbed6cbf850893f7/hub-cache-verify.log)
 - 正式矩阵待 task_8bfe1bd6 接通缓存命令及逐项 UI 回执，再由 task_34e6c02b 使用固定四程序 Release 执行。原生桌面 HCU-DESK-01 留 task_a11ee928。夹具工作随 Hub 功能计数。
+
+## Anim2D v1 片段事件与纯扫掠（`subtask_46110b23`）
+
+- `crates/me-anim/src/anim2d/{asset,events,event_sweep,playback}.rs` 扩展 v1 可选字段、严格写出、容错读取与 F0／左开右闭扫掠。`ClipDiagnostic2D` 统一回传轨道和聚合事件诊断。`ClipEventCursor2D` 记录未回环游标与首点状态，结果返回排序后标记下标及截断位。运行时调用方按活动状态与正速率调用 F0，并在同一子步各次扫掠之间传递剩余配额。
+- `crates/me-base/src/script_hooks.rs` 提供纯保留名规则，`crates/me-script/src/vm_runtime.rs` 从同一 `ScriptHook::ALL` 取得既有钩子名称。Editor 的 `crates/me-editor/src/timeline_2d_actions.rs::save_clip` 经磁盘冲突检查与严格作者校验后短路同值保存，保留原始片段及侧车。
+- 定向命令为 `cargo test --locked -q -p me-anim --lib anim2d::`、`cargo test --locked -q -p me-editor --bin me-editor legacy_same_value_save_keeps_clip_and_sidecar_bytes`。覆盖旧 v1 字节、错误优先级、容错配额、同刻度稳定排序、首尾点、退出点与截断后无补发。日志保存在 `tmp/docs-artifacts/testing-batches/animation-clip-events/subtask_46110b23/`。
+- `me-anim` 26 通过、`me-editor` 1 通过，均 0 失败并退出 0。Editor 用旧 `Once.anim2d.ron` 加手写注释和 CRLF 验证零事件、零告警和同值保存双文件逐字节相等，同时验证有效事件写出与保留名拒写。架构和 Git 空白检查通过。
+- 共享派发接线由 `task_f34da305` 续验。集成风险集中在转移时的源态截断和目标态 F0 共用配额，以及真实固定步姿态与脚本派发的先后顺序。九类双端对账、Timeline 原生编辑和三端载荷进入固定候选批次。

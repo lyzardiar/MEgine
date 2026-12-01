@@ -2,6 +2,8 @@
 mod author;
 mod commands;
 mod preview;
+#[cfg(test)]
+mod save_clip_tests;
 
 pub(crate) use author::{author_value, component, display, auto_record, record_color, driven, recorded_color, key_color, set_key_color, begin_color_drag, finish_color_drag};
 use author::add_missing_component;
@@ -320,6 +322,7 @@ fn save_clip(state: &mut EditorState) -> Result<(), String> {
     let (disk, _) = AnimationClip2D::from_ron(&disk).map_err(|e| e.to_string())?;
     if disk.to_ron().map_err(|e| e.to_string())? != doc.saved { return Err("Animation Clip changed on disk while open".into()); }
     let body = doc.value.to_ron().map_err(|e| e.to_string())?;
+    if body == doc.saved { return Ok(()); }
     crate::scene_document::atomic_write(&path, body.as_bytes()).map_err(|e| e.to_string())?;
     doc.saved = body;
     Ok(())

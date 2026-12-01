@@ -1,6 +1,7 @@
 //! Fixed-step playback clocks and hard-cut Animator sampling.
 
 use super::asset::{AnimationClip2D, ClipRef, WrapMode2D};
+use super::event_sweep::snap_raw_tick;
 use crate::controller::{AnimatorController, AnimatorParamValue};
 use std::fmt;
 
@@ -26,10 +27,8 @@ impl ClipTiming2D {
         wrap_time(self.raw_tick(elapsed_seconds), f64::from(self.duration_ticks), self.wrap_mode)
     }
 
-    fn raw_tick(self, elapsed_seconds: f64) -> f64 {
-        let tick = elapsed_seconds * f64::from(self.ticks_per_second);
-        let rounded = tick.round();
-        if (tick - rounded).abs() <= 1e-8 { rounded } else { tick }
+    pub fn raw_tick(self, elapsed_seconds: f64) -> f64 {
+        snap_raw_tick(elapsed_seconds * f64::from(self.ticks_per_second))
     }
 }
 
