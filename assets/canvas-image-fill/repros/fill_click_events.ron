@@ -1,0 +1,14 @@
+CanvasAcceptance(
+    frames: [
+        (input: "[Press(392, 408), Release(392, 408)]", checks: [(id: "F1", clicks: [("Btn_ZeroFill_Cooldown", 1), ("Btn_Under_PassThrough", 0), ("Btn_Under_Blocked", 0), ("Btn_LegacySimple", 0), ("Btn_LegacySliced", 0)], rects: [("Btn_ZeroFill_Cooldown", (328, 344, 128, 128))])]),
+        (input: "[Press(330, 346), Release(330, 346)]", checks: [(id: "F2", clicks: [("Btn_ZeroFill_Cooldown", 2), ("Btn_Under_PassThrough", 0), ("Btn_Under_Blocked", 0), ("Btn_LegacySimple", 0), ("Btn_LegacySliced", 0)])]),
+        (input: "[Press(454, 346), Release(454, 346)]", checks: [(id: "F3", clicks: [("Btn_ZeroFill_Cooldown", 3), ("Btn_Under_PassThrough", 0), ("Btn_Under_Blocked", 0), ("Btn_LegacySimple", 0), ("Btn_LegacySliced", 0)])]),
+        (input: "[Press(330, 470), Release(330, 470)]", checks: [(id: "F4", clicks: [("Btn_ZeroFill_Cooldown", 4), ("Btn_Under_PassThrough", 0), ("Btn_Under_Blocked", 0), ("Btn_LegacySimple", 0), ("Btn_LegacySliced", 0)])]),
+        (input: "[Press(454, 470), Release(454, 470)]", checks: [(id: "F5", clicks: [("Btn_ZeroFill_Cooldown", 5), ("Btn_Under_PassThrough", 0), ("Btn_Under_Blocked", 0), ("Btn_LegacySimple", 0), ("Btn_LegacySliced", 0)])]),
+        (input: "[Press(512, 376), Release(512, 376)]", checks: [(id: "F6", clicks: [("Btn_ZeroFill_Cooldown", 5), ("Btn_Under_PassThrough", 1), ("Btn_Under_Blocked", 0), ("Btn_LegacySimple", 0), ("Btn_LegacySliced", 0)])]),
+        (input: "[Press(576, 376), Release(576, 376)]", checks: [(id: "F7", clicks: [("Btn_ZeroFill_Cooldown", 5), ("Btn_Under_PassThrough", 2), ("Btn_Under_Blocked", 0), ("Btn_LegacySimple", 0), ("Btn_LegacySliced", 0)])]),
+        (input: "[Press(664, 376), Release(664, 376)]", checks: [(id: "F8", clicks: [("Btn_ZeroFill_Cooldown", 5), ("Btn_Under_PassThrough", 2), ("Btn_Under_Blocked", 0), ("Btn_LegacySimple", 0), ("Btn_LegacySliced", 0)])]),
+        (input: "[Press(816, 376), Release(816, 376)]", checks: [(id: "F9", clicks: [("Btn_ZeroFill_Cooldown", 5), ("Btn_Under_PassThrough", 2), ("Btn_Under_Blocked", 0), ("Btn_LegacySimple", 1), ("Btn_LegacySliced", 0)])]),
+        (input: "[Press(1024, 360), Release(1024, 360)]", checks: [(id: "F10", clicks: [("Btn_ZeroFill_Cooldown", 5), ("Btn_Under_PassThrough", 2), ("Btn_Under_Blocked", 0), ("Btn_LegacySimple", 1), ("Btn_LegacySliced", 1)])]),
+    ],
+)

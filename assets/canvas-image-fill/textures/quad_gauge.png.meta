@@ -1,0 +1,11 @@
+(
+    schema_version: 2,
+    guid: ((16, 65, 110, 118, 97, 115, 68, 1, 128, 102, 105, 108, 108, 0, 0, 1)),
+    importer: Sprite,
+    sprite: (filter_mode: Linear, srgb: true, mode: Multiple, next_slice_id: 3,
+        slices: [
+            (id: 1, name: "Full", rect_px: (0, 0, 64, 64)),
+            (id: 2, name: "Offset", rect_px: (8, 8, 32, 32), border: Some((20.0, 4.0, 4.0, 20.0))),
+        ],
+    ),
+)

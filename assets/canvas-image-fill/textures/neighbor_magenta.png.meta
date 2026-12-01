@@ -1,0 +1,8 @@
+(
+    schema_version: 2,
+    guid: ((32, 65, 110, 118, 97, 115, 68, 2, 128, 102, 105, 108, 108, 0, 0, 2)),
+    importer: Sprite,
+    sprite: (filter_mode: Linear, srgb: true, mode: Single, next_slice_id: 1,
+        slices: [],
+    ),
+)

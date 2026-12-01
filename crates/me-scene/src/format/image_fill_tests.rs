@@ -166,6 +166,22 @@ fn image_fill_prefab_keys_merge_independently_and_spawn_by_source_record_id() {
     assert!(Field::ALL.into_iter().all(|field| Field::from_key(field.key()) == Some(field)));
     assert_eq!(Field::from_key("ui_image.fill"), None);
     assert_eq!(prefab_image_fill_overrides(upstream, local).collect::<Vec<_>>(), Field::ALL);
+    for (field, expected) in [
+        (Field::Method, ImageFillConfig { method: local.method, ..upstream }),
+        (Field::Origin, ImageFillConfig { origin: local.origin, ..upstream }),
+        (Field::Amount, ImageFillConfig { amount: local.amount, ..upstream }),
+        (Field::Clockwise, ImageFillConfig { clockwise: local.clockwise, ..upstream }),
+    ] {
+        let mut keys = BTreeSet::from([field.key().to_owned()]);
+        assert_eq!(merge_prefab_image_fill(upstream, local, &mut keys), expected);
+        assert_eq!(prefab_image_fill_overrides(upstream, expected).collect::<Vec<_>>(), [field]);
+        let source = UiImage { fill: upstream, ..UiImage::default() };
+        let instance = UiImage { fill: expected, ..source.clone() };
+        let Some(CanvasComponentEdit::Image(Some(reverted))) = revert_prefab_image(Some(&source), Some(&instance), PrefabImageRevert::Field(field)) else {
+            panic!("expected a UI Image edit for {field:?}");
+        };
+        assert_eq!(reverted, source);
+    }
     assert_eq!(merge_prefab_image_fill(ImageFillConfig { amount: 0.35, ..upstream }, local, &mut keys).amount, 0.35);
     assert_eq!(keys, BTreeSet::from(["ui_image.color".to_owned()]));
 

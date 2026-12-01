@@ -41,8 +41,9 @@ impl Presentation {
             let details = serde_json::json!({ "code": "SpriteSkinPreflightFailed", "diagnostics": faults });
             format!("SpriteSkin2D preflight failed: {details}")
         })?;
-        let mut authored = BTreeSet::new();
-        authored.extend(app.world.query::<&SpriteRenderer>().iter(&app.world).map(|sprite| SpriteReference { guid: sprite.sprite_guid, path: sprite.sprite_path.clone(), slice_id: sprite.sprite_slice_id }));
+        let world_sprites: BTreeSet<_> = app.world.query::<&SpriteRenderer>().iter(&app.world)
+            .map(|sprite| SpriteReference { guid: sprite.sprite_guid, path: sprite.sprite_path.clone(), slice_id: sprite.sprite_slice_id }).collect();
+        let mut authored = world_sprites.clone();
         authored.extend(app.world.query::<&UiImage>().iter(&app.world).map(|image| SpriteReference { guid: image.sprite_guid, path: image.sprite_path.clone(), slice_id: image.sprite_slice_id }));
         authored.retain(|reference| !reference.is_empty());
         let animations = AnimationAssets2D::load(&mut app.world, project)?;
@@ -62,6 +63,11 @@ impl Presentation {
             let assets = assets.as_mut().map_err(|err| err.clone())?;
             let mut path_guids = HashMap::new();
             for reference in authored {
+                if !world_sprites.contains(&reference) && !animation_refs.contains(&reference)
+                    && let Err(error) = assets.validate_source(&reference) {
+                    tracing::warn!(path = %reference.path, slice = reference.slice_id, %error, "Canvas Image uses its missing-source checkerboard");
+                    continue;
+                }
                 let (sprite, atlas) = assets.resolve_with_binding(&mut renderer, &reference).map_err(|error| {
                     if animation_refs.contains(&reference) {
                         format!("2D animation Sprite preflight: {:?} slice #{} ({}): {error}", reference.guid, reference.slice_id, reference.path)

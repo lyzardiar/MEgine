@@ -1,0 +1,10 @@
+(
+    schema_version: 1,
+    max_page_size: 2048,
+    padding_px: 2,
+    entries: [
+        Sprite(guid: ((16, 65, 110, 118, 97, 115, 68, 1, 128, 102, 105, 108, 108, 0, 0, 1)), path: "assets/canvas-image-fill/textures/quad_gauge.png", slice_id: 1),
+        Sprite(guid: ((32, 65, 110, 118, 97, 115, 68, 2, 128, 102, 105, 108, 108, 0, 0, 2)), path: "assets/canvas-image-fill/textures/neighbor_magenta.png", slice_id: 0),
+        Sprite(guid: ((16, 65, 110, 118, 97, 115, 68, 1, 128, 102, 105, 108, 108, 0, 0, 1)), path: "assets/canvas-image-fill/textures/quad_gauge.png", slice_id: 2),
+    ],
+)

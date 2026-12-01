@@ -167,6 +167,67 @@ mod tests {
     use super::*;
 
     #[test]
+    fn canvas_image_fill_fixture_replays_ten_clicks_without_a_gpu() {
+        use me_base::SpriteDrawMode;
+        use me_scene::UiImage;
+
+        let project = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+        let pack = Path::new("assets/canvas-image-fill");
+        let mut app = crate::build_app(&project, Some(&pack.join("scenes/canvas_image_fill_matrix.mscene.ron")), None).unwrap();
+        let names: std::collections::HashMap<_, _> = app.world.query::<(me_ecs::Entity, &SceneName)>()
+            .iter(&app.world).map(|(entity, name)| (name.0.clone(), entity)).collect();
+        let zero = names["Btn_ZeroFill_Cooldown"];
+        let image = app.world.get::<UiImage>(zero).unwrap();
+        assert_eq!(image.draw_mode, SpriteDrawMode::Filled);
+        assert_eq!(image.fill.amount, 0.0);
+        assert!(image.raycast_target);
+        assert_eq!(app.world.get::<UiImage>(names["Btn_LegacySimple"]).unwrap().draw_mode, SpriteDrawMode::Simple);
+        assert_eq!(app.world.get::<UiImage>(names["Btn_LegacySliced"]).unwrap().draw_mode, SpriteDrawMode::Sliced);
+
+        let mut canvas = PlayerCanvas::new(&mut app, 1280, 720, 1.0, 4096).unwrap();
+        canvas.refresh(&mut app);
+        let runtime = app.world.resource::<CanvasRuntime>();
+        let hit = runtime.frame().hit_test([664.0, 376.0]).unwrap();
+        assert_eq!(hit.entity, names["Overlay_Mask_Blocker"]);
+        assert!(hit.button.is_none(), "empty blocker sector must intercept rather than dispatch");
+        for (name, rect) in [
+            ("M01_Fill", [24.0, 344.0, 128.0, 64.0]),
+            ("M02_Fill", [176.0, 344.0, 64.0, 128.0]),
+            ("M03_Fill", [24.0, 504.0, 128.0, 64.0]),
+        ] {
+            let clip = runtime.frame().clipped_screen_rect(names[name]).unwrap();
+            assert_eq!([clip.x, clip.y, clip.width, clip.height], rect, "{name} ancestor clip");
+        }
+        let draws = runtime.draw_commands(&app.world, |_, _, slice| {
+            let size = if slice == 2 { 32 } else { 64 };
+            Some(me_render::SpriteTexture { rect_px: [0, 0, size, size], texture_size: [size, size], ..Default::default() })
+        });
+        assert!(draws.iter().all(|item| item.entity != zero), "zero fill emits no draw command");
+        let mut full = draws.iter().filter(|item| item.entity == names["P04_Rad360_100_CW"]);
+        let quad = full.next().expect("full fill emits one command");
+        assert!(!quad.projected && quad.sectors.is_none() && full.next().is_none(), "full fill uses one quad");
+        let frames = load_event_script(&project.join(pack).join("repros/fill_click_events.ron")).unwrap();
+        assert_eq!(frames.len(), 10);
+        for (index, frame) in frames.into_iter().enumerate() {
+            canvas.apply_frame(&mut app, frame.events, 0.0, &[], None).unwrap();
+            let runtime = app.world.resource::<CanvasRuntime>();
+            let [checkpoint] = frame.checks.as_slice() else { panic!("expected one checkpoint per click") };
+            assert_eq!(checkpoint.id, format!("F{}", index + 1));
+            assert_eq!(checkpoint.clicks.len(), 5);
+            for (name, count) in &checkpoint.clicks {
+                assert_eq!(runtime.click_count(names[name]), *count, "{} {name}", checkpoint.id);
+            }
+            if index == 0 {
+                let rect = runtime.frame().node(zero).unwrap().target_rect;
+                assert_eq!([rect.x, rect.y, rect.width, rect.height], [328.0, 344.0, 128.0, 128.0]);
+            }
+        }
+        let runtime = app.world.resource::<CanvasRuntime>();
+        let counts = ["Btn_ZeroFill_Cooldown", "Btn_Under_PassThrough", "Btn_Under_Blocked", "Btn_LegacySimple", "Btn_LegacySliced"];
+        assert_eq!(counts.map(|name| runtime.click_count(names[name])), [5, 2, 0, 1, 1]);
+    }
+
+    #[test]
     fn loads_bom_and_both_versions_without_dumping_invalid_text() {
         let path = Path::new("events.ron");
         let old = parse_event_script("[Press(1,2), Move(1,2), Release(1,2), Resize(0,0)]", path).unwrap();
