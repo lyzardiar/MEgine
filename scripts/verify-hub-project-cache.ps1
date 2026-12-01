@@ -25,7 +25,7 @@ $homeState = Join-Path $env:USERPROFILE '.mengine'
 $reparse = [IO.FileAttributes]::ReparsePoint
 $directory = [IO.FileAttributes]::Directory
 $readOnly = [IO.FileAttributes]::ReadOnly
-$manifestIds = [Collections.Generic.HashSet[string]]::new()
+$evidenceLimit = 64KB
 $binaries = [ordered]@{}
 $cases = [ordered]@{}
 1..8 | ForEach-Object { $cases[('HC-{0:00}' -f $_)] = 'NotRun' }
@@ -121,13 +121,19 @@ function Snapshot([string]$Path, [switch]$Protected, [switch]$IncludeDirectories
     $entries = @(Manifest $Path -Protected:$Protected -IncludeDirectories:$IncludeDirectories | Sort-Object path -CaseSensitive)
     $text = ConvertTo-Json -InputObject $entries -Compress -Depth 4
     $hash = [Convert]::ToHexString([Security.Cryptography.SHA256]::HashData($utf8.GetBytes($text)))
-    if ($manifestIds.Add($hash)) { $log.Add("manifest $hash $text") }
-    return $hash
+    return [pscustomobject]@{ count = $entries.Count; sha256 = $hash }
 }
 
-function Check-Snapshot([string]$Before, [string]$After, [string]$Name) {
-    $log.Add("compare $Name $Before $After")
-    Require ($Before -ceq $After) "Fingerprint mismatch: $Name"
+function File-Snapshot([string]$Path) { [pscustomobject]@{ count = 1; sha256 = Hash-File $Path } }
+
+function Compare-Snapshot($Before, $After, [string]$Name) {
+    $same = $Before.count -eq $After.count -and $Before.sha256 -ceq $After.sha256
+    $log.Add("compare $Name entries=$($Before.count)->$($After.count) sha256=$($Before.sha256)->$($After.sha256) equal=$same")
+    return $same
+}
+
+function Check-Snapshot($Before, $After, [string]$Name) {
+    Require (Compare-Snapshot $Before $After $Name) "Fingerprint mismatch: $Name"
 }
 
 function Field([string]$Text, [string]$Name) {
@@ -183,16 +189,15 @@ function Hub([string[]]$Arguments, [int]$ExitCode = 0, [string]$Pattern = '') {
 function Cache([string]$Project, [string]$Action, [string[]]$Options = @(), [int]$ExitCode = 0, [string]$Pattern = '') {
     $before = Snapshot $Project -Protected
     $outside = Snapshot $decoy
-    $catalogBefore = Hash-File $catalog
+    $catalogBefore = File-Snapshot $catalog
     try { Hub (@('project', "cache-$Action", $Project) + $Options) $ExitCode $Pattern }
     finally {
-        $after = Snapshot $Project -Protected
-        $outsideAfter = Snapshot $decoy
-        $catalogAfter = Hash-File $catalog
-        $log.Add("compare $Action/project $before $after")
-        $log.Add("compare $Action/decoy $outside $outsideAfter")
-        $log.Add("compare $Action/catalog $catalogBefore $catalogAfter")
-        Require ($before -ceq $after -and $outside -ceq $outsideAfter -and $catalogBefore -ceq $catalogAfter) "Protected project, decoy or catalog mutated: $Action at $Project"
+        $checks = @(
+            Compare-Snapshot $before (Snapshot $Project -Protected) "$Action/project"
+            Compare-Snapshot $outside (Snapshot $decoy) "$Action/decoy"
+            Compare-Snapshot $catalogBefore (File-Snapshot $catalog) "$Action/catalog"
+        )
+        Require ($false -notin $checks) "Protected project, decoy or catalog mutated: $Action at $Project"
     }
 }
 
@@ -396,7 +401,6 @@ try {
     Put-Fixture (Join-Path $standard 'Library/WebCache/web.dat') 'WEB' 24
     Put-Fixture (Join-Path $decoy 'decoy-secret.txt') 'DECOY' 24
     Put-Fixture (Join-Path $decoy 'nested/decoy-page-00.mcook') 'MECOOK02' 128
-    foreach ($project in $standard, $longProject, $flat, $legacy, $recovery) { [void](Snapshot $project -Protected) }
     $decoyFingerprint = Snapshot $decoy
     Require ($longProject.Length -ge 275 -and $longProject -match '[\u3400-\u9fff]' -and $longProject.Contains(' ')) "HC-02 invalid project path: $($longProject.Length) UTF-16 units"
     $log.Add("fixture project_utf16=$($longProject.Length) engine=$engineVersion build=$buildId")
@@ -640,19 +644,24 @@ try { Start-Sleep -Seconds 180 } finally { $held.Dispose(); if ($Mode -eq 'Sessi
             Check-Snapshot $homeBefore (Snapshot $homeState -IncludeDirectories) 'host/.mengine'
         }
         foreach ($name in $binaries.Keys) {
-            Check-Snapshot $binaries[$name] (Hash-File (Join-Path $bin $name)) "candidate/$name"
+            $before = [pscustomobject]@{ count = 1; sha256 = $binaries[$name] }
+            Check-Snapshot $before (File-Snapshot (Join-Path $bin $name)) "candidate/$name"
         }
     } catch {
         $failure = $_.Exception.Message
         $log.Add("integrity $failure")
         if (-not $FixtureOnly) { $cases['HC-07'] = 'Failed' }
     }
-    try { Remove-OwnedTree $work } catch { $failure = $_.Exception.Message; $log.Add("cleanup $failure") }
+    try {
+        Remove-OwnedTree $work
+        Require (-not [IO.Path]::Exists((NativePath $work))) 'Isolated work tree remains after cleanup.'
+        $log.Add('cleanup isolated work tree removed')
+    } catch { $failure = $_.Exception.Message; $log.Add("cleanup $failure") }
     $logText = ($log -join "`n") + [Environment]::NewLine
-    if ($utf8.GetByteCount($logText) -ge 65536) {
-        $failure = 'Evidence log exceeded 64 KB.'
-        $logText = (($log | Where-Object { -not $_.StartsWith('manifest ') }) -join "`n") + "`nevidence overflow: individual manifest listings omitted`n"
-        if ($utf8.GetByteCount($logText) -ge 65536) { $logText = $logText.Substring(0, [Math]::Min(15000, $logText.Length)) }
+    $logBytes = $utf8.GetByteCount($logText)
+    if ($logBytes -ge $evidenceLimit) {
+        $failure = "Evidence log reached the 64 KB limit ($logBytes bytes)."
+        $logText = $failure + [Environment]::NewLine
     }
     $status = if ($failure -or @($cases.Values | Where-Object { $_ -eq 'Failed' }).Count) { 'Failed' }
               elseif ($FixtureOnly) { 'FixtureOnly' }
@@ -662,6 +671,12 @@ try { Start-Sleep -Seconds 180 } finally { $held.Dispose(); if ($Mode -eq 'Sessi
     $caseRows = @($cases.Keys | ForEach-Object { '(id: "' + $_ + '", status: ' + $cases[$_] + ')' })
     $failureRon = if ($failure) { 'Some(' + (ConvertTo-Json $failure -Compress) + ')' } else { 'None' }
     $receipt = "(schema_version: 1, run_id: ""$runId"", status: $status, stage: ""$stage"", candidate_dir: $(ConvertTo-Json $bin -Compress), binaries: [$($candidateRows -join ', ')], cases: [$($caseRows -join ', ')], failure: $failureRon)"
+    $receiptBytes = $utf8.GetByteCount($receipt)
+    if ($receiptBytes -ge $evidenceLimit) {
+        $status = 'Failed'
+        $failure = "Evidence receipt reached the 64 KB limit ($receiptBytes bytes)."
+        $receipt = "(schema_version: 1, run_id: `"$runId`", status: Failed, stage: `"$stage`", candidate_dir: `"`", binaries: [$($candidateRows -join ', ')], cases: [$($caseRows -join ', ')], failure: Some(`"$failure`"))"
+    }
     Write-Text (Join-Path $run 'hub-cache-verify.log') $logText
     Write-Text (Join-Path $run 'receipt.ron') $receipt
 }
