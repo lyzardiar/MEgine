@@ -4519,3 +4519,10 @@ CIFU-01 归因：`git diff --numstat af8b921 76af5b2 -- <五个高水位文件>`
 - 以 `15de481` 为基线汇合 `0271542` 与 `fa9f73d`，主夹具字体位于 `assets/canvas-font-assets/assets/Fonts/`。合入树用 Rust 入口分别生成两批基线和两批 FA-07 宽体，四次退出 0。独立解析检查退出 0，核对基线四文件五字面、9 个发布文件和宽体的逐字节一致性、固定 GUID、轮廓和推进、`fsType=0` 及 TTC 0 窄／1 宽。宽体隔离替换保留侧车，基线指纹一致。[生成命令](../tmp/docs-artifacts/testing-batches/canvas-font-assets/task_9f8c1edc/generator-commands.json) · [生成指纹](../tmp/docs-artifacts/testing-batches/canvas-font-assets/task_9f8c1edc/font-sha256.json)
 - `assets/canvas-font-assets-closure/font-closure.json` 逐文件标明工程默认与回退、非激活实体 41、仅 Prefab 实体 99、游离字体及两端纳入预期。复用已核对指纹的集成 Debug CLI，在隔离副本实跑 Cook、Windows Build 与 WebGPU Build，均退出 0。两端各纳入 4 对字体及侧车（字体 57,568 B）和一份配置，游离字体与侧车均排除。侧车检查退出 0。[闭包实测回执](../tmp/docs-artifacts/testing-batches/canvas-font-assets/task_9f8c1edc/closure-check.json)
 - 候选交 `task_dfdcaa33` 汇合 FA 场景与度量真值，正式双端固定 Release 与包验收由 `task_4bbc6c87` 执行。[集成回执](../tmp/docs-artifacts/testing-batches/canvas-font-assets/task_9f8c1edc/receipt.json)
+
+## Canvas 字体 FA 场景、双档真值与隔离变异（`task_dfdcaa33`）
+
+- 以 `a87c24d` 汇合场景 `848e8a6`、回放真值 `9a65a51` 和变异工具 `5a16955`。`assets/canvas-font-assets/` 提供主场景、项目字体栈、固定实体绑定、1280×720／1024×768 回放及 FA-01～08 独立真值。逐文件 SHA-256 核对 21 项通过，涵盖字体、许可、侧车、主场景和回放。复用同输入的三次 Debug Player 回放与 3 项 RON 契约检查，均退出 0。
+- 运行 `python -B <前置回执目录>/derive_truth.py assets/canvas-font-assets/scripts/fa_truth.json`，33 个几何探针及折行真值通过，退出 0。定宽 85 px 下标准体首选 150×50，宽体首选 180×75。FA-05b 焦点态像素取字形内部，失焦后复核规范探针，避免光标覆盖。
+- 运行 `python -B scripts/prepare-canvas-font-mutations.py --wide-font <前置宽体>/MeTestLatin.ttf`，真实夹具七个隔离状态生成成功，退出 0。基线、FA-04 调序还原、FA-06 字体恢复三者指纹相同，FA-07 只替换字体并保留 Latin GUID 与侧车字节。`python -B scripts/test-canvas-font-mutations.py` 退出 0，固定样本退出 0，七个非法输入各退出 1。`npm run check:asset-meta`、`git diff --cached --check` 均退出 0。
+- 交 `task_47d99a79` 复核夹具。由 `task_4bbc6c87` 固定 Release 后验证字面切换、撤销、缺失恢复、热重导入发布帧和 FA-08 双端像素与独立包。当前风险集中在这些运行时状态转换。[命令、退出码和指纹](../tmp/docs-artifacts/testing-batches/canvas-font-assets/task_dfdcaa33/receipt.json)

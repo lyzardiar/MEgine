@@ -1,0 +1,147 @@
+// Left/top fixture coordinates are physical pixels at both target sizes.
+(
+    schema_version: 25,
+    name: "Canvas Font Assets",
+    entities: [
+        (
+            stable_id: 1, name: "Main Camera 2D", tag: "", parent_id: None, sibling_index: 0,
+            translation: (0.0, 0.0, 10.0), rotation: (0.0, 0.0, 0.0, 1.0), scale: (1.0, 1.0, 1.0),
+            camera: Some((
+                projection: Orthographic, orthographic_size: 5.0, clear_flags: SolidColor,
+                fov_y_degrees: 60.0, near: 0.1, far: 100.0, clear_color: (0.07843137, 0.09411765, 0.12549020, 1.0), active: true,
+            )),
+        ),
+        (
+            stable_id: 10, name: "Canvas", tag: "", parent_id: None, sibling_index: 1,
+            translation: (0.0, 0.0, 0.0), rotation: (0.0, 0.0, 0.0, 1.0), scale: (1.0, 1.0, 1.0),
+            rect_transform: Some((
+                anchor_min: (0.0, 0.0), anchor_max: (1.0, 1.0), pivot: (0.0, 1.0),
+                anchored_position: (0.0, 0.0), size_delta: (0.0, 0.0),
+            )),
+            ui_canvas: Some((
+                render_mode: ScreenSpaceOverlay, pixel_perfect: true, scale_mode: ConstantPixelSize, scale_factor: 1.0,
+            )),
+        ),
+        (
+            stable_id: 101, name: "Label_FA01_ProjectDefault", tag: "", parent_id: Some(10), sibling_index: 0,
+            translation: (0.0, 0.0, 0.0), rotation: (0.0, 0.0, 0.0, 1.0), scale: (1.0, 1.0, 1.0),
+            rect_transform: Some((
+                anchor_min: (0.0, 1.0), anchor_max: (0.0, 1.0), pivot: (0.0, 1.0),
+                anchored_position: (40.0, -40.0), size_delta: (100.0, 25.0),
+            )),
+            ui_text: Some((
+                text: "UI中文Test", font_size: 20.0, line_height_scale: 1.25, color: (1.0, 1.0, 1.0, 1.0),
+                h_align: Left, v_align: Top, wrap: false, raycast_target: false,
+            )),
+            content_size_fitter: Some((horizontal_fit: PreferredSize, vertical_fit: PreferredSize)),
+        ),
+        (
+            stable_id: 102, name: "Label_FA01_TightScale", tag: "", parent_id: Some(10), sibling_index: 1,
+            translation: (0.0, 0.0, 0.0), rotation: (0.0, 0.0, 0.0, 1.0), scale: (1.0, 1.0, 1.0),
+            rect_transform: Some((
+                anchor_min: (0.0, 1.0), anchor_max: (0.0, 1.0), pivot: (0.0, 1.0),
+                anchored_position: (200.0, -40.0), size_delta: (100.0, 22.0),
+            )),
+            ui_text: Some((
+                text: "UI中文Test", font_size: 20.0, line_height_scale: 1.0, color: (1.0, 1.0, 1.0, 1.0),
+                h_align: Left, v_align: Top, wrap: false, raycast_target: false,
+            )),
+            content_size_fitter: Some((horizontal_fit: PreferredSize, vertical_fit: PreferredSize)),
+        ),
+        (
+            stable_id: 201, name: "Label_FA02_TtcWide", tag: "", parent_id: Some(10), sibling_index: 2,
+            translation: (0.0, 0.0, 0.0), rotation: (0.0, 0.0, 0.0, 1.0), scale: (1.0, 1.0, 1.0),
+            rect_transform: Some((
+                anchor_min: (0.0, 1.0), anchor_max: (0.0, 1.0), pivot: (0.0, 1.0),
+                anchored_position: (40.0, -90.0), size_delta: (130.0, 25.0),
+            )),
+            ui_text: Some((
+                text: "UI中文Test", font_size: 20.0, line_height_scale: 1.25, color: (1.0, 1.0, 1.0, 1.0),
+                h_align: Left, v_align: Top, wrap: false, raycast_target: false,
+                font: Some((guid: Some(((77, 58, 131, 34, 246, 155, 65, 143, 130, 89, 215, 9, 1, 100, 249, 252))), path: "assets/Fonts/MeTestCollection.ttc")),
+            )),
+            content_size_fitter: Some((horizontal_fit: PreferredSize, vertical_fit: PreferredSize)),
+        ),
+        (
+            stable_id: 301, name: "Wrap_FA03_Mixed85", tag: "", parent_id: Some(10), sibling_index: 3,
+            translation: (0.0, 0.0, 0.0), rotation: (0.0, 0.0, 0.0, 1.0), scale: (1.0, 1.0, 1.0),
+            rect_transform: Some((
+                anchor_min: (0.0, 1.0), anchor_max: (0.0, 1.0), pivot: (0.0, 1.0),
+                anchored_position: (40.0, -140.0), size_delta: (85.0, 50.0),
+            )),
+            ui_text: Some((
+                text: "Play 按钮测试 OK", font_size: 20.0, line_height_scale: 1.25, color: (1.0, 1.0, 1.0, 1.0),
+                h_align: Left, v_align: Top, wrap: true, raycast_target: false,
+            )),
+            content_size_fitter: Some((horizontal_fit: Unconstrained, vertical_fit: PreferredSize)),
+        ),
+        (
+            stable_id: 401, name: "Label_FA04_SharedSymbol", tag: "", parent_id: Some(10), sibling_index: 4,
+            translation: (0.0, 0.0, 0.0), rotation: (0.0, 0.0, 0.0, 1.0), scale: (1.0, 1.0, 1.0),
+            rect_transform: Some((
+                anchor_min: (0.0, 1.0), anchor_max: (0.0, 1.0), pivot: (0.0, 1.0),
+                anchored_position: (40.0, -220.0), size_delta: (40.0, 25.0),
+            )),
+            ui_text: Some((
+                text: "OK！", font_size: 20.0, line_height_scale: 1.25, color: (1.0, 1.0, 1.0, 1.0),
+                h_align: Left, v_align: Top, wrap: false, raycast_target: false,
+                font: Some((guid: Some(((76, 247, 185, 204, 55, 44, 71, 142, 128, 101, 99, 33, 5, 119, 170, 176))), path: "assets/Fonts/MeTestLatin.ttf")),
+                fallback_fonts: [(guid: Some(((135, 71, 46, 206, 133, 142, 78, 187, 169, 197, 9, 6, 194, 253, 88, 240))), path: "assets/Fonts/MeTestCjk.ttf"), (guid: Some(((101, 67, 61, 135, 112, 4, 69, 178, 189, 204, 97, 90, 219, 211, 136, 129))), path: "assets/Fonts/MeTestExtra.ttf")],
+            )),
+            content_size_fitter: Some((horizontal_fit: PreferredSize, vertical_fit: PreferredSize)),
+        ),
+        (
+            stable_id: 501, name: "Label_FA05_MissingGlyph", tag: "", parent_id: Some(10), sibling_index: 5,
+            translation: (0.0, 0.0, 0.0), rotation: (0.0, 0.0, 0.0, 1.0), scale: (1.0, 1.0, 1.0),
+            rect_transform: Some((
+                anchor_min: (0.0, 1.0), anchor_max: (0.0, 1.0), pivot: (0.0, 1.0),
+                anchored_position: (40.0, -270.0), size_delta: (50.0, 25.0),
+            )),
+            ui_text: Some((
+                text: "测龘试", font_size: 20.0, line_height_scale: 1.25, color: (1.0, 1.0, 1.0, 1.0),
+                h_align: Left, v_align: Top, wrap: false, raycast_target: false,
+            )),
+            content_size_fitter: Some((horizontal_fit: PreferredSize, vertical_fit: PreferredSize)),
+        ),
+        (
+            stable_id: 510, name: "Input_FA05_EditableNotdef", tag: "", parent_id: Some(10), sibling_index: 6,
+            translation: (0.0, 0.0, 0.0), rotation: (0.0, 0.0, 0.0, 1.0), scale: (1.0, 1.0, 1.0),
+            rect_transform: Some((
+                anchor_min: (0.0, 1.0), anchor_max: (0.0, 1.0), pivot: (0.0, 1.0),
+                anchored_position: (200.0, -270.0), size_delta: (160.0, 32.0),
+            )),
+            ui_input_field: Some((
+                text: "A龘B", line_type: SingleLine, content_type: Standard, interactable: true, read_only: false,
+                text_entity: Entity(511), placeholder_entity: Unassigned,
+                normal_color: (0.07843137, 0.09411765, 0.12549020, 1.0), focused_color: (0.07843137, 0.09411765, 0.12549020, 1.0),
+            )),
+        ),
+        (
+            stable_id: 511, name: "Text_FA05_EditableNotdef", tag: "", parent_id: Some(510), sibling_index: 0,
+            translation: (0.0, 0.0, 0.0), rotation: (0.0, 0.0, 0.0, 1.0), scale: (1.0, 1.0, 1.0),
+            rect_transform: Some((
+                anchor_min: (0.0, 1.0), anchor_max: (0.0, 1.0), pivot: (0.0, 1.0),
+                anchored_position: (10.0, -4.0), size_delta: (140.0, 25.0),
+            )),
+            ui_text: Some((
+                text: "A龘B", font_size: 20.0, line_height_scale: 1.25, color: (1.0, 1.0, 1.0, 1.0),
+                h_align: Left, v_align: Top, wrap: false, raycast_target: false,
+            )),
+        ),
+        (
+            stable_id: 601, name: "Label_FA06_ExplicitLatin", tag: "", parent_id: Some(10), sibling_index: 7,
+            translation: (0.0, 0.0, 0.0), rotation: (0.0, 0.0, 0.0, 1.0), scale: (1.0, 1.0, 1.0),
+            rect_transform: Some((
+                anchor_min: (0.0, 1.0), anchor_max: (0.0, 1.0), pivot: (0.0, 1.0),
+                anchored_position: (40.0, -330.0), size_delta: (100.0, 25.0),
+            )),
+            ui_text: Some((
+                text: "UI中文Test", font_size: 20.0, line_height_scale: 1.25, color: (1.0, 1.0, 1.0, 1.0),
+                h_align: Left, v_align: Top, wrap: false, raycast_target: false,
+                font: Some((guid: Some(((76, 247, 185, 204, 55, 44, 71, 142, 128, 101, 99, 33, 5, 119, 170, 176))), path: "assets/Fonts/MeTestLatin.ttf")),
+                fallback_fonts: [(guid: Some(((135, 71, 46, 206, 133, 142, 78, 187, 169, 197, 9, 6, 194, 253, 88, 240))), path: "assets/Fonts/MeTestCjk.ttf"), (guid: Some(((101, 67, 61, 135, 112, 4, 69, 178, 189, 204, 97, 90, 219, 211, 136, 129))), path: "assets/Fonts/MeTestExtra.ttf")],
+            )),
+            content_size_fitter: Some((horizontal_fit: PreferredSize, vertical_fit: PreferredSize)),
+        ),
+    ],
+)

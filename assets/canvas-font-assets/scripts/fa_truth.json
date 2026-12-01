@@ -1,0 +1,130 @@
+{
+  "spec": "docs/designs/canvas-font-assets.md §§2.3–2.4, 4.1–4.4",
+  "project": "assets/canvas-font-assets",
+  "scene": "assets/scenes/Main.mscene.ron",
+  "resolutions": [[1280, 720], [1024, 768]],
+  "units": {
+    "space": "top-left target pixels at DPI 1 and Constant Pixel Size",
+    "font_px": 20,
+    "units_per_em": 1000,
+    "ascent": 800,
+    "descent": 200,
+    "background": [20, 24, 32],
+    "foreground": [255, 255, 255]
+  },
+  "diagnostics": {
+    "main_baseline": { "missing_font_asset_count": 0, "missing_codepoints": [40856] },
+    "main_after_backspace": { "missing_font_asset_count": 0, "missing_codepoints": [40856] },
+    "main_latin_missing": {
+      "missing_font_asset_count": 1,
+      "missing_codepoints": [65, 66, 73, 75, 79, 80, 84, 85, 97, 101, 108, 115, 116, 121, 40856],
+      "note": "With only project Cjk, FA-01, FA-03 and FA-05b lose their ASCII coverage. The FA-06 node still resolves ASCII through Extra."
+    },
+    "glyph_log_dedup_key": ["font_stack_hash", "codepoint"],
+    "note": "FA-05a remains on Main after FA-05b deletes the scalar. Player font_diagnostics sees the whole frame; node_missing_codepoints describes each case's text."
+  },
+  "cases": {
+    "FA-01a": {
+      "node": "Label_FA01_ProjectDefault", "state": "baseline", "stack": ["Latin#0", "Cjk#0"],
+      "lines": [["UI中文Test", 100]], "line_height": 25, "preferred": [100, 25], "rect": [40, 40, 100, 25],
+      "pixels": [[45, 46, "FG"], [45, 56, "BG"], [70, 46, "BG"], [70, 56, "FG"]],
+      "node_missing_codepoints": []
+    },
+    "FA-01b": {
+      "node": "Label_FA01_TightScale", "state": "baseline", "stack": ["Latin#0", "Cjk#0"],
+      "lines": [["UI中文Test", 100]], "line_height": 22, "preferred": [100, 22], "rect": [200, 40, 100, 22],
+      "pixels": [[205, 45, "FG"], [230, 55, "FG"]], "node_missing_codepoints": []
+    },
+    "FA-02a": {
+      "node": "Label_FA02_TtcWide", "state": "baseline", "stack": ["Collection#1", "Latin#0", "Cjk#0"],
+      "lines": [["UI中文Test", 130]], "line_height": 25, "preferred": [130, 25], "rect": [40, 90, 130, 25],
+      "pixels": [[47, 96, "FG"], [47, 106, "FG"]], "node_missing_codepoints": []
+    },
+    "FA-02b": {
+      "node": "Label_FA02_TtcWide", "state": "first publication after applying collection face_index=0; GUID unchanged",
+      "stack": ["Collection#0", "Latin#0", "Cjk#0"],
+      "lines": [["UI中文Test", 100]], "line_height": 25, "preferred": [100, 25], "rect": [40, 90, 100, 25],
+      "pixels": [[47, 96, "FG"], [47, 106, "BG"], [162, 96, "BG"]], "node_missing_codepoints": []
+    },
+    "FA-03": {
+      "node": "Wrap_FA03_Mixed85", "state": "baseline", "stack": ["Latin#0", "Cjk#0"],
+      "lines": [["Play 按钮", 85], ["测试 OK", 65]], "line_height": 25, "preferred": [150, 50], "rect": [40, 140, 85, 50],
+      "pixels": [[45, 146, "FG"], [115, 156, "FG"], [50, 181, "FG"], [100, 171, "FG"], [45, 196, "BG"]],
+      "node_missing_codepoints": []
+    },
+    "FA-04a": {
+      "node": "Label_FA04_SharedSymbol", "state": "baseline", "stack": ["Latin#0", "Cjk#0", "Extra#0"],
+      "lines": [["OK！", 40]], "line_height": 25, "preferred": [40, 25], "rect": [40, 220, 40, 25],
+      "pixels": [[70, 226, "BG"], [70, 236, "FG"]], "node_missing_codepoints": []
+    },
+    "FA-04b": {
+      "node": "Label_FA04_SharedSymbol", "state": "first publication after moving Extra ahead of Cjk",
+      "stack": ["Latin#0", "Extra#0", "Cjk#0"],
+      "lines": [["OK！", 50]], "line_height": 25, "preferred": [50, 25], "rect": [40, 220, 50, 25],
+      "pixels": [[70, 226, "FG"], [85, 226, "FG"], [70, 236, "BG"]], "node_missing_codepoints": []
+    },
+    "FA-04c": {
+      "node": "Label_FA04_SharedSymbol", "state": "first publication after one Undo", "same_as": "FA-04a"
+    },
+    "FA-05a": {
+      "node": "Label_FA05_MissingGlyph", "state": "baseline and after editing the separate input",
+      "stack": ["Latin#0", "Cjk#0"],
+      "lines": [["测龘试", 50]], "line_height": 25, "preferred": [50, 25], "rect": [40, 270, 50, 25],
+      "pixels": [[62, 281, "FG"], [65, 281, "BG"], [68, 281, "FG"]], "node_missing_codepoints": [40856]
+    },
+    "FA-05b-start": {
+      "node": "Input_FA05_EditableNotdef", "state": "unfocused", "stack": ["Latin#0", "Cjk#0"],
+      "lines": [["A龘B", 30]], "line_height": 25, "preferred": [30, 25], "rect": [200, 270, 160, 32],
+      "committed_text": "A龘B", "caret": null, "node_missing_codepoints": [40856],
+      "replay": [["click and Home", 0], ["ArrowRight", 1], ["ArrowRight", 2], ["Backspace", 1]]
+    },
+    "FA-05b-end": {
+      "node": "Input_FA05_EditableNotdef", "state": "after Backspace at scalar index 2", "stack": ["Latin#0", "Cjk#0"],
+      "lines": [["AB", 20]], "line_height": 25, "preferred": [20, 25], "rect": [200, 270, 160, 32],
+      "committed_text": "AB", "caret": 1, "pixels": [[224, 280, "FG"], [231, 280, "BG"]],
+      "node_missing_codepoints": []
+    },
+    "FA-05b-blur": {
+      "node": "Input_FA05_EditableNotdef", "state": "after FocusLost with committed text preserved", "stack": ["Latin#0", "Cjk#0"],
+      "lines": [["AB", 20]], "line_height": 25, "preferred": [20, 25], "rect": [200, 270, 160, 32],
+      "committed_text": "AB", "caret": null, "pixels": [[221, 280, "FG"], [231, 280, "BG"]],
+      "node_missing_codepoints": []
+    },
+    "FA-06-missing": {
+      "node": "Label_FA06_ExplicitLatin", "state": "first publication after moving Latin out of the asset root",
+      "stack": ["Cjk#0", "Extra#0"], "missing_asset_guid": "4cf7b9cc-372c-478e-8065-63210577aab0",
+      "lines": [["UI中文Test", 130]], "line_height": 25, "preferred": [130, 25], "rect": [40, 330, 130, 25],
+      "pixels": [[47, 336, "BG"], [47, 346, "FG"]], "node_missing_codepoints": []
+    },
+    "FA-06-restored": {
+      "node": "Label_FA06_ExplicitLatin", "state": "baseline or first publication after restoring the same GUID",
+      "stack": ["Latin#0", "Cjk#0", "Extra#0"],
+      "lines": [["UI中文Test", 100]], "line_height": 25, "preferred": [100, 25], "rect": [40, 330, 100, 25],
+      "pixels": [[45, 336, "FG"], [45, 346, "BG"]], "node_missing_codepoints": []
+    },
+    "FA-07": {
+      "node": "Wrap_FA03_Mixed85", "state": "first publication after same-path wide Latin import",
+      "stack": ["LatinWide#0", "Cjk#0"],
+      "lines": [["Play 按", 85], ["钮测试", 60], ["OK", 30]], "line_height": 25,
+      "preferred": [180, 75], "rect": [40, 140, 85, 75], "pixels": [[47, 196, "FG"]],
+      "related": { "Label_FA01_ProjectDefault": { "lines": [["UI中文Test", 130]], "preferred": [130, 25], "rect": [40, 40, 130, 25] } },
+      "node_missing_codepoints": [],
+      "derivation": "6×15 + 4×20 + 2×5 = 180 unwrapped. The break discards one 5 px space. Painted line widths sum to 175. Publication epoch increases by one."
+    },
+    "FA-08": {
+      "state": "clean Main in the Editor Game view and standalone Player with an empty working directory",
+      "viewports": [[1280, 720], [1024, 768]], "root": "Canvas", "root_sizes": [[1280, 720], [1024, 768]],
+      "same_at_both_sizes": ["FA-01a", "FA-01b", "FA-02a", "FA-03", "FA-04a", "FA-05a", "FA-05b-start", "FA-06-restored"],
+      "font_diagnostics": "main_baseline", "rgba_max_abs_diff": 0, "fonts_packaged": 4, "font_faces_packaged": 5,
+      "legacy_projects": ["assets/canvas-2d-mvp", "assets/canvas-content-fit"], "new_legacy_font_settings_files": 0,
+      "manifest_fonts": ["MeTestLatin.ttf", "MeTestCjk.ttf", "MeTestCollection.ttc", "MeTestExtra.ttf"]
+    }
+  },
+  "derivation": [
+    "Advance = font_px × hmtx / units_per_em. At 20 px the standard ASCII, wide ASCII, CJK and space advances are 10, 15, 20 and 5 px.",
+    "Normal 1.25 and 1.0 line-height scales yield max(25,22)=25 and max(20,22)=22. Editable 1.25 yields 25.",
+    "FA-04 requires an explicit local Latin primary to give ASCII priority over Extra when the local fallbacks are reordered.",
+    "For a top-aligned 25 px line the baseline is 18.5 px below the line top. FA-05a's missing glyph starts 20 px after x=40. Its outer x interval is [61,69] and the hole is [63,67].",
+    "After deletion, B covers x=[221,229] at y=280. The visible caret covers x=[220,222] and can change pixel (221,280) to [97,175,239]. Check (224,280) while focused, then check the specified (221,280) after FocusLost."
+  ]
+}

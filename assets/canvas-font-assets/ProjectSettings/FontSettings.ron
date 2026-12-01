@@ -1,0 +1,6 @@
+(
+    schema_version: 1,
+    default_font: Some((guid: Some(((76, 247, 185, 204, 55, 44, 71, 142, 128, 101, 99, 33, 5, 119, 170, 176))), path: "assets/Fonts/MeTestLatin.ttf")),
+    fallback_fonts: [(guid: Some(((135, 71, 46, 206, 133, 142, 78, 187, 169, 197, 9, 6, 194, 253, 88, 240))), path: "assets/Fonts/MeTestCjk.ttf")],
+    allow_system_fallback: false,
+)
