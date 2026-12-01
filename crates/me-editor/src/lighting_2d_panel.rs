@@ -23,9 +23,10 @@ pub(crate) fn build(tree: &mut UiTree, parent: UiNodeId, app: &App, state: &Edit
     let active = lights.iter().filter(|(e, light)| actions::active(app, *e, light)).count();
     let summary = match state.lighting_stats {
         Some(stats) => {
-            let (mode, stride) = if stats.has_active_normal_lit { ("4×MRT Directional", 4) } else { ("1×Flat", 1) };
+            let mode = if stats.lightmap_stride == 4 { "4×MRT Directional" } else { "1×Flat" };
+            let slices = stats.lightmap_slices * stats.lightmap_stride as usize;
             let suffix = if stats.zero_light_passthrough() { " · Passthrough" } else { "" };
-            format!("Active 2D Lights: {} · LightMap: {mode} ({} slices){suffix}", stats.active_lights, stats.lightmap_slices * stride)
+            format!("Active 2D Lights: {} · LightMap: {mode} ({slices} slices){suffix}", stats.active_lights)
         }
         None => format!("Active 2D Lights: {active} · LightMap: —"),
     };

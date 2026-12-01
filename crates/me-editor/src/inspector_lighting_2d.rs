@@ -33,7 +33,7 @@ pub(crate) fn renderer_mode(tree: &mut UiTree, app: &App, state: &EditorState, b
     { note(tree, body, "Renderer2dMissing", "Missing Sprite · diagnostic checker stays Unlit", pk::PINK); }
     light_mode(tree, app, state, body, "Seg_Renderer2dLightMode", &sprite.sorting_layer, sprite.light_mode.is_lit(), true);
     if !sprite.light_mode.is_lit() { return; }
-    let (scale, issue) = me_asset::effective_sprite_normal_scale(sprite.normal_scale);
+    let (scale, issue) = sprite.effective_normal_scale();
     let row = property(tree, body, "SpriteNormalScale", "Normal Scale");
     slider(tree, row, "Slider_SpriteNormalScale", scale / 2.0, pk::IC_CANVAS, true);
     fixed_input(tree, state, row, "SpriteNormalScale", sprite.normal_scale);

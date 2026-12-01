@@ -252,7 +252,8 @@ impl SpriteAssets {
 }
 
 impl SceneRenderer {
-    pub(crate) fn bind_sprite_normal(&mut self, key: SpriteKey, texture: Option<SpriteTexture>) {
+    /// Bind a resident linear normal sample for a world Sprite or an isolated editor preview.
+    pub fn bind_sprite_normal(&mut self, key: SpriteKey, texture: Option<SpriteTexture>) {
         let key = (key.guid, key.slice_id);
         let previous = match texture {
             Some(texture) => self.frame_2d.sprite_normals.insert(key, texture),

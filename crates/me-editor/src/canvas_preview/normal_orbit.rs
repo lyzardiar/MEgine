@@ -103,7 +103,7 @@ impl OrbitScene {
             rect_px: [0, 0, image.size[0], image.size[1]], pixels_per_unit: units, filter, ..Default::default() };
         let key = me_asset::SpriteKey { guid: self.guid, slice_id: 0 };
         renderer.bind_sprite_asset(LoadedSprite { key, texture: sprite(image) });
-        renderer.bind_sprite_normal_asset(key, normal.map(sprite));
+        renderer.bind_sprite_normal(key, normal.map(sprite));
         let aspect = (w / h.max(1.0)).clamp(0.25, 4.0);
         let scale = ((w - 20.0).max(1.0) / width as f32).min((h - 20.0).max(1.0) / height as f32);
         let half_height = h / (2.0 * scale * units);

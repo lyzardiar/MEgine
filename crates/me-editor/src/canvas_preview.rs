@@ -378,7 +378,7 @@ impl CanvasPreview {
         let entries = self.textures.entry((reference.guid, reference.slice_id)).or_default();
         if let Some(entry) = entries.get_mut(&reference.path) {
             if world && !entry.world_normal_bound && let Some(sprite) = entry.sprite && let Some(Ok(assets)) = &mut self.assets {
-                assets.bind_world_normal(renderer, sprite.key);
+                bind_world_normal(state, renderer, assets, sprite.key);
                 entry.world_normal_bound = true;
             }
             return;
@@ -391,7 +391,7 @@ impl CanvasPreview {
         let mut diagnostic = None;
         match assets.as_mut().map_err(|error| error.clone()).and_then(|assets| {
             let (loaded, sampling) = assets.resolve_with_sampling(renderer, &reference)?;
-            if world { assets.bind_world_normal(renderer, loaded.key); }
+            if world { bind_world_normal(state, renderer, assets, loaded.key); }
             Ok((loaded, sampling))
         }) {
             Ok((loaded, sampling)) => {
@@ -400,11 +400,6 @@ impl CanvasPreview {
                 }
                 state.missing_sprite_references.remove(&missing_key);
                 renderer.bind_sprite_asset(loaded);
-                if let Some(Ok(assets)) = &mut self.assets {
-                    let normal = assets.resolve_normal(renderer, loaded.key).map(|(texture, _)| texture);
-                    renderer.bind_sprite_normal_asset(loaded.key, normal);
-                    if let Some(status) = assets.normal_status(loaded.key) { state.sprite_normal_runtime.insert(loaded.key, status); }
-                }
                 sprite = Some(loaded);
             }
             Err(error) => {
@@ -420,6 +415,11 @@ impl CanvasPreview {
         let stamp = sprite_stamp(&path);
         entries.insert(reference.path, SpriteCacheEntry { path, stamp, sprite, diagnostic, world_normal_bound: world });
     }
+}
+
+fn bind_world_normal(state: &mut EditorState, renderer: &mut SceneRenderer, assets: &mut SpriteAssets, key: me_asset::SpriteKey) {
+    assets.bind_world_normal(renderer, key);
+    if let Some(status) = assets.normal_status(key) { state.sprite_normal_runtime.insert(key, status); }
 }
 
 fn local_rect(rect: me_ui::UiRect) -> me_ui::UiRect { me_ui::UiRect { x: 0.0, y: 0.0, ..rect } }

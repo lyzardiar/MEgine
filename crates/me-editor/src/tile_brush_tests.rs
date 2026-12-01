@@ -40,7 +40,7 @@ fn loaded(tile: &TileRef) -> TileAssetState {
             texture: 1, texture_size: [8, 8], rect_px: [2, 0, 4, 8], pixels_per_unit: 1.0,
             pivot: [0.5; 2], border: [0.0; 4], filter: QuadFilter::Nearest,
         },
-        tint: [1.0; 4], sampling: SpriteSampling::Source { path: "Sprite.png".into() },
+        tint: [1.0; 4], sampling: SpriteSampling::Source { path: "Sprite.png".into() }, normal: None,
         gpu: TileGpuBinding { slot: 1, binding_page: 0, generation: 1 },
     }))
 }

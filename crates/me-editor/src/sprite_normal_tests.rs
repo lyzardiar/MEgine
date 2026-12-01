@@ -274,7 +274,14 @@ fn sprite_normal_slider_transactions_and_play_stop() {
 
     editor.key(KeyCode::KeyZ, ModifiersState::CONTROL);
     assert!(editor.state.scene_dirty && editor.history().1 > 0);
-    play_stop(&mut editor, sprite, point);
+    let (_, point) = play_stop(&mut editor, sprite, point);
+    editor.state.select_entity(Some(point), &editor.app);
+    editor.app.world.get_mut::<Light2D>(point).unwrap().height = 0.0;
+    let tree = component_tree(&editor, point);
+    assert!(find_rect(&tree, "Light2dDiagnostic").is_some());
+    let history = editor.history();
+    editor.click(&tree, "Btn_Light2dRepair");
+    assert_eq!((editor.app.world.get::<Light2D>(point).unwrap().height, editor.history()), (1.0, (history.0 + 1, 0)));
 }
 
 fn play_stop(editor: &mut Editor, sprite: me_ecs::Entity, point: me_ecs::Entity) -> (me_ecs::Entity, me_ecs::Entity) {
@@ -359,6 +366,20 @@ fn sprite_normal_atlas_pages_and_tile_asset_undo() {
     assert!(text(&linear, "#8080FF"));
     editor.click(&linear, crate::sprite_atlas_ui::PAGE_PREV);
     assert!(text(&atlas_tree(&editor), "sRGB (Albedo"));
+    editor.set_number(&atlas_tree(&editor), "CanvasEdit_AtlasPadding", "8");
+    editor.click(&atlas_tree(&editor), "SpriteAtlasPackBtn");
+    assert!(editor.state.sprite_atlas.as_ref().unwrap().packing());
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
+    while editor.state.sprite_atlas.as_ref().unwrap().packing() {
+        assert!(std::time::Instant::now() < deadline, "Atlas Repack did not complete");
+        crate::sprite_atlas_ui::poll_pack(&mut editor.state);
+        std::thread::sleep(std::time::Duration::from_millis(5));
+    }
+    assert_eq!(SpriteAtlas::load(&atlas).unwrap().padding_px, 8);
+    assert!(text(&atlas_tree(&editor), "Published"));
+    editor.click(&atlas_tree(&editor), crate::sprite_atlas_ui::PAGE_NEXT);
+    assert!(text(&atlas_tree(&editor), "#8080FF"));
+    assert_eq!((editor.history(), editor.state.scene_dirty), (scene_history, scene_dirty));
 
     let tile = project.0.join("assets/Lighting.tile.ron");
     me_project::atomic_ron(&tile, &TileAsset::new(key, "assets/albedo.png"), true).unwrap();
@@ -390,4 +411,79 @@ fn sprite_normal_atlas_pages_and_tile_asset_undo() {
     assert!(authored_scale() > 1.0);
     assert_eq!(project.load(&tile).guid, sidecar.guid);
     assert_eq!(editor.history(), scene_history);
+
+    let mut invalid = TileAsset::load(&tile).unwrap();
+    invalid.normal_scale = f32::NAN;
+    me_project::atomic_ron(&tile, &invalid, true).unwrap();
+    editor.click(&tile_tree(&editor), "TileNormalRevert");
+    let tree = tile_tree(&editor);
+    assert!(text(&tree, "must be finite") && find_rect(&tree, "TileNormalApply").is_none());
+    editor.set_number(&tree, "TileNormalScaleInput", "0.75");
+    editor.click(&tile_tree(&editor), "TileNormalApply");
+    assert_eq!((authored_scale(), editor.history(), editor.state.scene_dirty), (0.75, scene_history, scene_dirty));
+}
+
+#[test]
+fn sprite_normal_live_sample_and_mixer_telemetry() {
+    use me_asset::SpriteKey;
+    use me_gpu::{GpuDevice, GpuDeviceConfig, OffscreenCaptureTarget};
+    use me_render::sprite_normal_assets::SpriteNormalState;
+
+    let project = Project::new("telemetry");
+    let (albedo, mut main) = project.sprite("albedo.png", true);
+    let (normal_path, mut normal) = project.sprite("normal.png", false);
+    main.sprite.normal_map_guid = Some(normal.guid);
+    main.sprite.normal_map_path = "assets/normal.png".into();
+    main.write(&albedo).unwrap();
+    let mut editor = Editor::new(&project);
+    let sprite = editor.app.world.spawn(SpriteRenderer {
+        sprite_guid: Some(main.guid), sprite_path: "assets/albedo.png".into(), ..Default::default()
+    }).id();
+    let point = editor.app.world.spawn((Light2D { kind: Light2DKind::Point, height: 1.5, ..Default::default() }, me_ecs::LocalTransform::from_translation(me_base::Vec3::X))).id();
+    editor.app.tick_edit_only();
+    editor.state.select_entity(Some(sprite), &editor.app);
+
+    let gpu = GpuDevice::new_headless(GpuDeviceConfig::default()).unwrap();
+    let target = OffscreenCaptureTarget::new(&gpu, 96, 96);
+    let mut compositor = crate::compositor::EditorCompositor::new(gpu.clone(), target.format);
+    let mut paint = me_ui::PaintOutput::default();
+    let slot = UiRect { x: 0.0, y: 0.0, width: 96.0, height: 96.0 };
+    paint.viewports.push(me_ui::paint::ViewportSlotRect { view_id: 2, rect: slot });
+    let key = SpriteKey { guid: main.guid, slice_id: 0 };
+    for (srgb, expected, stride, binding, mode) in [
+        (false, SpriteNormalState::ScatterLinear, 4, "Scatter", "4×MRT Directional"),
+        (true, SpriteNormalState::FlatFallback, 1, "sRGB", "1×Flat"),
+    ] {
+        normal.sprite.srgb = srgb;
+        normal.write(&normal_path).unwrap();
+        editor.state.refresh_assets();
+        let (_, _, game) = compositor.prepare_views(&mut editor.app, &mut editor.state, &paint);
+        let (game, w, h) = game.expect("2D scene Game view");
+        let stats = compositor.render_frame(&[(2, &game, w, h)], Default::default(), false, &paint, &target.view, [96, 96]).unwrap();
+        assert_eq!(editor.state.sprite_normal_runtime[&key].state, expected);
+        assert_eq!(stats.lighting.lightmap_stride, stride);
+        editor.state.lighting_stats = compositor.lighting_stats;
+        assert!(text(&component_tree(&editor, sprite), binding));
+
+        let mut mixer = UiTree::new();
+        let root = mixer.spawn("Lighting", WidgetKind::Panel, UiStyle { width: Some(320.0), ..Default::default() });
+        crate::lighting_2d_panel::build(&mut mixer, root, &editor.app, &editor.state);
+        mixer.set_root(root);
+        mixer.compute_layout(320.0, 480.0);
+        assert!(text(&mixer, mode) && text(&mixer, "H 1.50"));
+        assert!(find_rect(&mixer, &format!("Light2dMixerLayers_{}", point.to_bits())).is_some());
+    }
+
+    editor.click(&component_tree(&editor, sprite), "Btn_SpriteOpenImporter");
+    assert_eq!(editor.state.selected_asset.as_deref(), Some(albedo.as_path()));
+    editor.click(&editor.importer(&albedo), "Btn_SpriteNormalFixLinear");
+    editor.click(&editor.importer(&albedo), "Seg_SpritePreviewMode_LitOrbit");
+    paint.viewports.push(me_ui::paint::ViewportSlotRect { view_id: crate::sprite_importer::VIEW_ID, rect: slot });
+    compositor.prepare_views(&mut editor.app, &mut editor.state, &paint);
+    let orbit = compositor.canvas.importer_lit_scene().expect("Lit Orbit viewport scene");
+    assert_eq!(orbit.sprites.len(), 1);
+    let stats = compositor.scene_renderer.render_frame_with_draws_lighting(orbit, me_render::FrameTarget {
+        color: &target.view, depth: None, size: [96, 96], format: target.format,
+    }, Default::default(), Default::default(), None);
+    assert_eq!((stats.lighting.active_lights, stats.lighting.lightmap_stride), (2, 4));
 }

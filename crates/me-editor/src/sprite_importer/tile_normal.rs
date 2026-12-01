@@ -35,6 +35,8 @@ impl Draft {
             self.error = None;
         }
     }
+
+    fn dirty(&self) -> bool { self.tile.normal_scale.to_bits() != self.applied.to_bits() }
 }
 
 pub(crate) fn build(tree: &mut UiTree, state: &EditorState, path: &Path, w: f32, h: f32) -> UiNodeId {
@@ -50,9 +52,9 @@ pub(crate) fn build(tree: &mut UiTree, state: &EditorState, path: &Path, w: f32,
         return root;
     };
     let file = path.file_name().unwrap_or_default().to_string_lossy();
-    note(tree, body, "TileAssetTitle", &format!("{file}{}", if draft.tile.normal_scale != draft.applied { " *" } else { "" }), pk::HI);
+    note(tree, body, "TileAssetTitle", &format!("{file}{}", if draft.dirty() { " *" } else { "" }), pk::HI);
     note(tree, body, "TileAssetSprite", &format!("Sprite · {} #{}", draft.tile.sprite_path, draft.tile.sprite_slice_id), pk::MUTED);
-    let (scale, issue) = me_asset::effective_sprite_normal_scale(draft.tile.normal_scale);
+    let (scale, issue) = draft.tile.effective_normal_scale();
     let row = property(tree, body, "TileNormalScaleRow", "Normal Scale");
     slider(tree, row, SLIDER, scale / 2.0, pk::IC_CANVAS, !state.is_playing);
     fixed_input_named(tree, state, row, FIELD, INPUT, draft.tile.normal_scale);
@@ -62,7 +64,7 @@ pub(crate) fn build(tree: &mut UiTree, state: &EditorState, path: &Path, w: f32,
         ("TileNormalUndo", "Undo", !state.is_playing && !draft.undo.is_empty()),
         ("TileNormalRedo", "Redo", !state.is_playing && !draft.redo.is_empty()),
         ("TileNormalRevert", "Revert", !state.is_playing),
-        ("TileNormalApply", "Apply", !state.is_playing && draft.tile.normal_scale != draft.applied),
+        ("TileNormalApply", "Apply", !state.is_playing && draft.dirty()),
     ]);
     if let Some(error) = &draft.error { note(tree, body, "TileNormalError", error, pk::ERR); }
     root
@@ -93,7 +95,7 @@ pub(crate) fn command(state: &mut EditorState, id: &str) -> bool {
         "TileNormalUndo" | "TileNormalRedo" => { history(state, id.ends_with("Redo")); }
         "TileNormalRevert" => state.tile_normal_draft = Draft::load(&draft.path),
         "TileNormalApply" => {
-            if draft.tile.normal_scale == draft.applied { return true; }
+            if !draft.dirty() { return true; }
             if std::fs::read(&draft.path).ok().as_deref() != Some(&draft.source) {
                 draft.error = Some("Tile changed on disk. Revert to reload before applying.".into());
                 return true;

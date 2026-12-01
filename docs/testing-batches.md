@@ -4384,3 +4384,12 @@ crew-build -- python -B assets/particles-2d-flipbook/verify.py --editor "$bin/me
 [双端逐帧回执](../tmp/docs-artifacts/testing-batches/particles-2d-flipbook/task_ae14e91c-release-e8ef297/summary.json) SHA-256 为 `6ac8da19b07c6c212e53beb67960d600951c0f37b01faa6b5129fe857c701317`。[三程序清单](../tmp/docs-artifacts/testing-batches/particles-2d-flipbook/task_ae14e91c/candidate.json)、[跨包回执](../tmp/docs-artifacts/testing-batches/particles-2d-flipbook/task_ae14e91c/cross-package.json)、[三端载荷回执](../tmp/docs-artifacts/testing-batches/particles-2d-flipbook/task_ae14e91c/cook-release.json) 和 [旧混排回执](../tmp/docs-artifacts/testing-batches/particles-2d-flipbook/task_ae14e91c/legacy-mixed.json) 保留。测试工程、烘焙页、导出包与离屏图已清理，固定候选供下游复用。
 
 视觉接续 `task_db060a10` 使用分支 `codex/task-ae14e91c-particle-release` 和以上二进制。原生拖放、滑轨、跨窗失焦和窄栏实际窗口走查留该单。Web／Android 原生运行沿目标平台批次验证。依据 [系统规格](designs/particles-2d-flipbook.md) 与 [编辑器规格](designs/particles-2d-flipbook-ue.md)。
+
+## Sprite 法线、图集与 Light2D 编辑入口（`subtask_38f2dcdd`）
+
+- 基线 `f48984e`，沿用 `201c9f9` 的作者态控件。`sprite_importer/normal_map/`、`sprite_atlas_ui*` 和 `sprite_importer/tile_normal.rs` 负责配对诊断、侧车修复、双页发布与资产草稿历史。`inspector_lighting_2d.rs` 及 `lighting_2d_actions/fields.rs` 使用组件字段并提交场景事务。路径均在 `crates/me-editor/src/`。
+- `canvas_preview.rs` 读取 `SpriteAssets::normal_status` 的实际采样结果，`lighting_2d_panel.rs` 读取已渲染视口的 lightmap stride 和切片。`canvas_preview/normal_orbit.rs` 使用独立预览场景和生产 2D 光照渲染。依据 [UE 规格 §2～4](designs/sprite-normal-lighting-2d-ue.md)。
+- 无窗口快检命令为 `cargo test --locked -q -p me-editor --bin me-editor sprite_normal -- --test-threads=1`。`sprite_normal_tests.rs` 通过实际 UiTree 和输入控制器覆盖 Picker、Clear、Fix Now、Reimport、双页切换、Repack、200 px、强度和高度、单笔撤销与重做、Esc 和失焦，以及干净／预脏 Play／Pause／Stop。主程序统一注册 `#[cfg(test)] mod sprite_normal_tests;`，夹具单负责无窗口 CLI 路由。
+- 离屏 GPU 测试通过世界 Sprite 的 Scatter Linear 与 sRGB 异常两个采样路径，分别验证 `4×MRT Directional` 和 `1×Flat` 的 Lighting 遥测，并验证 Lit Orbit 的独立双灯预览。`git diff --check` 与 `crew-build -- python scripts/check-arch.py` 通过，架构检查报告 17 项既有长度软警告。
+- 最终单包回归 4 项通过、0 项失败。Tile 的非有限作者值保留诊断，输入有效值后可独立保存。[定向测试回执](../tmp/docs-artifacts/subtask_38f2dcdd-editor.log)，SHA-256 `804b51446dfee6426cb051fdf3fc080a48ad04c1dfc8074714b196560bed2a3a`。
+- 待集成批次验证 `--nographics --verify-sprite-normal-2d <输出目录>` 与固定 Editor／Player 的闭式像素对账，重点看 Linear 页缺失后散图相同受光、切线变换、Scene 光照开关和 Game 隔离。原生失焦、跨屏 DPI 和 200 px 视觉走查交桌面验收。
