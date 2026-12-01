@@ -4273,3 +4273,61 @@ crew-build -- python -B assets/particles-2d-flipbook/verify.py --editor "$bin/me
 ### 候选交接与待测
 
 实现已合入，候选分支为 `codex/task-d4443f11-particle-flipbook`。固定 Release A～C 与三端包回归交 `task_ae14e91c`，原生拖放、进度滑轨、失焦取消和窄栏视觉走查交 `task_db060a10`。当前三端结论覆盖 Cook 与载荷暂存，目标环境的原生运行纳入批次。归档后续变更需保留 `MSCENE23` 的读档路径。验收依据为 [系统规格](designs/particles-2d-flipbook.md) 与 [编辑器规格](designs/particles-2d-flipbook-ue.md)。
+
+## 正交 2D 跟随相机（接续 `task_180d0e5c`）
+
+### 编辑前置 `task_1f33e149`
+
+复用 `6ed47c2` 的作者态模块。创建、挂载、显式对齐及手柄松手分别走单笔场景事务。Inspector 接通目标拾取、重绑、状态诊断、200 px 布局与键盘焦点。Scene 描边和手柄独立于 Game／Player。普通 Locate 高亮目标并保持相机选中，Alt+Locate 切换选中。
+
+- `crates/me-editor/src/inspector_camera_follow_2d.rs` 及同名子目录承接 `Fold_CameraFollow2D`、`CamFollowTargetPickerPopup`、`CreateCameraFollow2DBtn` 与 `Add2D_CameraFollow` 路由。
+- `crates/me-editor/src/{camera_follow_gizmos.rs,scene_2d_gizmo_input.rs}` 接通 Offset、Dead Zone、Bounds 命中及 Esc／失焦取消。最终 `controls.rs` 为 955 行，分发器 88 行。
+
+### 共享集成 `task_ed9d1dbd`
+
+在 `6d2e12f` 上合入 `a0dc497`、`abc9edc`、`6ed47c2` 与 `2f63dfd`，并保留已集成的粒子和 Sprite 法线依赖。写出 `MSCENE24`，按旧布局继续读取 `MSCENE23`、`MSCENE22` 及历史归档。两个固定见证放在 `crates/me-scene/src/format/fixtures/camera_follow_v{22,23}.{bin,ron}`。`MSCENE23` 见证用 `794ac9a` 的 CLI 写出，包含激活的粒子帧表，SHA-256 为 `f8728dcb72a5ed4fab5404c2c207204569746a1b30fc8908d230d10f67a2bb42`。
+
+- `crates/me-base/src/camera_follow_2d.rs`、`crates/me-render/src/{camera_follow.rs,pixel_perfect.rs}` 和 `crates/me-scene/src/camera_follow_2d.rs` 共用 f64 死区、指数阻尼、边界及目标状态机。固定步在物理写回后更新。QuickJS 瞬移和切镜在渲染提取前生效，像素内缩只应用于采样映射。
+- `crates/me-scene/src/{camera_follow_transaction.rs,format/camera_follow.rs}` 按稳定 ID 解析绑定。删除保留 `Missing(stable_id)`，一次撤销恢复实体和引用。Editor Stop 恢复作者快照、脏标和撤销栈。
+- `crates/me-editor/src/headless_camera_follow_2d.rs` 接入真实启动入口。`crates/me-player/src/{headless_capture.rs,camera_follow_report.rs}` 用同一夹具在 F20 后执行删除、F31 前撤销，逐步检查稳定 ID 重连。`assets/camera-follow-2d/` 和 `scripts/verify-camera-follow-2d.py` 提供坐标真值、双分辨率像素对照及报告。
+
+### 候选与实测
+
+固定 Release 源码为 `feb9c189184781a14c4491ae06c2b050eabc9c2b`。正式验收在 AMD Radeon RX 6800 XT／Vulkan 上执行。同一对固定二进制覆盖 1280×720 和 1024×768。
+
+| 命令 | 退出码 | 结果 |
+| --- | --- | --- |
+| `python -B scripts/check-arch.py`、`npm.cmd run check:asset-meta` | 均为 0 | 23 个 crate，17 个文件行数软告警。资产门禁 25 项，配对无误。 |
+| `python -B assets/camera-follow-2d/generate_fixtures.py --check`、`check_checkpoints()` | 均为 0 | 夹具字节与坐标真值自检通过。 |
+| `cargo test --locked -q -p me-base -p me-render -p me-scene -p me-script -p me-editor -p me-player -- camera_follow format:: loaded_scene_is_queryable_before_first_tick typescript_fixture_runs_four_uninstrumented_player_frames` | 0 | 122 项通过、0 失败，其中 Scene 111 项。验证相机事务、QuickJS、历史归档、粒子帧表及 Player F0 查询。 |
+| `cargo build --locked --release -p me-editor -p me-player --message-format=short` | 0 | Editor、Player 统一构建，二进制冻结。 |
+| 双端命令见下 | 0 | 35 项通过、0 失败，58 个进程均退出 0。共 2968 个逐帧坐标样本，最大连续坐标误差 8.68e-07，64 项 RGBA8 对照的最大通道差为 0。 |
+
+- CF-01 检查死区、阻尼尾段、F150 精确收敛和取整；CF-02 检查大边界钳制、小边界居中、分数内缩和两侧边缘。Player 的 F0 和零尺寸恢复后继续按实际视野钳制。
+- CF-03 检查阈值瞬移及 F10 的 Smooth／Snap。CF-04 同时通过失活与真实删除两支，删除期间冻结，双方各一条缺失告警，F31 撤销重连稳定 ID 并恢复追随。
+- CF-05 旧式普通正交、像素正交及透视的位姿与像素对照通过。旧像素相机夹具在黑边保留 Overlay 控件，冻结帧全屏对账仍为 0。CF-06 Play／Pause／Step／Stop 恢复作者值、脏标和撤销栈。
+- CF-UE-01～10 通过真实可交互 UI 树及输入路由，含创建／挂载、非法目标拒绝、Locate、手柄取消和一次撤销、Scene／Game 隔离、Tab、200 px 尺寸与归档重开。CF-UE-09 来自双端两档分辨率结果。
+
+定向联编修复了 `MSCENE02` 的缺省字段和 Player 捕获拆分后的常量引用。Debug 实跑补齐了夹具必填 RON 字段，并按当前控件纠正禁用项、Locate、Stop 和 Tab 的验证。Debug 首轮还记录了旧夹具 Overlay 黑边探针及验证脚本更新造成的候选变更判定。正式 Release 从固定提交独立完整复跑。
+
+```powershell
+$bin = (Resolve-Path 'target/camera-follow-feb9c18/bin').Path
+crew-build -- python -B scripts/verify-camera-follow-2d.py --candidate . --editor "$bin/me-editor.exe" --player "$bin/me-player.exe" --run-id release-feb9c18
+Push-Location assets/camera-follow-2d
+try {
+    & "$bin/me-editor.exe" --mscene scenes/Case02_BoundsClampAndCenter.mscene.ron
+    & "$bin/me-player.exe" --project . --scene scenes/Case02_BoundsClampAndCenter.mscene.ron --width 1280 --height 720
+} finally {
+    Pop-Location
+}
+```
+
+- Editor SHA-256 `668f6c2b0922f39ae5837aa16a51a8bace4999960ed02d98c31e3baca23102cb`。
+- Player SHA-256 `e6486dd5f5e0f9814af654b084e18f715c9c4212f5557951e6ae112602f25a47`。
+- [双端逐项回执](../tmp/docs-artifacts/testing-batches/camera-follow-2d/release-feb9c18/summary.json) SHA-256 `6996ae20c3ee9fe9eb1cb2e36c4c3869ded1f8bf09112e4dab177d40862eadf8`。[逐帧坐标](../tmp/docs-artifacts/testing-batches/camera-follow-2d/release-feb9c18/samples.csv)、[Editor 独立回执](../tmp/docs-artifacts/testing-batches/camera-follow-2d/release-feb9c18/editor-summary.json) 与 [二进制清单](../tmp/docs-artifacts/testing-batches/camera-follow-2d/release-feb9c18-candidate.json) 已保留。临时工程、离屏抓帧和旧 Debug 二进制已回收。
+
+CF-06 同场景补验使用固定 Release 双端。在隔离夹具中把 Case06 的双轴阻尼改为 0.10，并送入 Case01 数值跟踪入口。两档分辨率的 F30、F150 共 4 项像素对照零差异，对应 364 个逐帧样本一致。四个 Player 进程均退出 0。补验的 Editor 进程因替换场景的起始位姿改变了 CF-UE-02 耳柄探针而退出 1，两条运行轨迹通过。正式夹具的 CF-UE-02 通过。[同场景补验回执](../tmp/docs-artifacts/testing-batches/camera-follow-2d/cf06-runtime-summary.json)。
+
+### 视觉交接
+
+候选分支为 `codex/task-180d0e5c-camera-follow`。`task_ad0dddee` 可沿用上述固定二进制及 CF-UE 结果。原生鼠标命中、实际 Shift／Alt 手柄操作、跨窗口失焦、桌面 DPI／IME 和双视口视觉走查留原视觉单。验收依据为 [系统规格](designs/camera-follow-2d.md) 和 [编辑器规格](designs/camera-follow-2d-ue.md)。
