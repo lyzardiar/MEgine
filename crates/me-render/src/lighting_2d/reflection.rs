@@ -44,6 +44,7 @@ reflect!(Light2D, TypeUuid::from_name("me.render.Light2D"), "me.render.Light2D",
     field!(Light2D, falloff_exponent, f32, FieldKind::F32, Some((0.1, 16.0))),
     field!(Light2D, shadows_enabled, bool, FieldKind::Bool, None),
     field!(Light2D, shadow_strength, f32, FieldKind::F32, Some((0.0, 1.0))),
+    field!(Light2D, height, f32, FieldKind::F32, Some((0.05, 256.0))),
 ]);
 
 reflect!(ShadowCaster2D, TypeUuid::from_name("me.render.ShadowCaster2D"), "me.render.ShadowCaster2D", &[
@@ -55,6 +56,7 @@ reflect!(ShadowCaster2D, TypeUuid::from_name("me.render.ShadowCaster2D"), "me.re
 
 reflect!(SpriteRenderer, TypeUuid::from_name("me.render.SpriteRenderer"), "me.render.SpriteRenderer", &[
     field!(SpriteRenderer, light_mode, LightMode2D, FieldKind::Struct(MODE), None),
+    field!(SpriteRenderer, normal_scale, f32, FieldKind::F32, Some((0.0, 2.0))),
 ]);
 
 pub(super) fn register(app: &mut me_app::App) {

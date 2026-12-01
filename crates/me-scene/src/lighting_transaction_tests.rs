@@ -120,17 +120,19 @@ fn lighting_drag_group_restores_prefab_copy_deleted_entity_and_play_snapshot() {
     let mut child = created[1];
     let mut parent = parent;
     let entity_bits = entity.to_bits();
-    let light = Light2D { kind: Light2DKind::Point, inner_radius: 2.0, outer_radius: 7.0, ..initial_light.clone() };
+    let light = Light2D { kind: Light2DKind::Point, inner_radius: 2.0, outer_radius: 7.0, height: 2.75, ..initial_light.clone() };
     let caster = ShadowCaster2D { shape: ShadowShape2D::Polygon { vertices: vec![[0.0, 0.0], [4.0, 0.0], [0.0, 2.5]] }, ..initial_caster.clone() };
+    let scaled_sprite = SpriteRenderer { normal_scale: 1.75, ..sprite.clone() };
     let drag = batch("Commit lighting drag", vec![
         SceneOp::UpdateLight2D { entity_bits, light: light.clone() },
         SceneOp::UpdateShadowCaster2D { entity_bits, caster: caster.clone() },
+        SceneOp::SetCanvasComponent { entity_bits, component: Box::new(CanvasComponentEdit::Sprite(Some(scaled_sprite.clone()))) },
         SceneOp::SetSpriteLightMode { entity_bits, light_mode: LightMode2D::Unlit },
     ]);
     assert!(log.dry_run(&world, &drag).valid);
     log.apply(&mut world, drag).unwrap();
     assert_eq!(log.undo_len(), 2);
-    let unlit_sprite = SpriteRenderer { light_mode: LightMode2D::Unlit, ..sprite.clone() };
+    let unlit_sprite = SpriteRenderer { light_mode: LightMode2D::Unlit, ..scaled_sprite };
     let assert_edited = |world: &World, entity| {
         assert_eq!(world.get::<Light2D>(entity), Some(&light));
         assert_eq!(world.get::<ShadowCaster2D>(entity), Some(&caster));
@@ -150,9 +152,13 @@ fn lighting_drag_group_restores_prefab_copy_deleted_entity_and_play_snapshot() {
     let spawned = instantiate_prefab(&mut world, &prefab, Vec3::ZERO, &[]);
     assert_edited(&world, *spawned.iter().find(|&&e| world.get::<Light2D>(e).is_some()).unwrap());
 
-    world.get_mut::<Light2D>(entity).unwrap().enabled = false;
+    let mut play_light = world.get_mut::<Light2D>(entity).unwrap();
+    play_light.enabled = false;
+    play_light.height = 5.0;
     world.get_mut::<ShadowCaster2D>(entity).unwrap().shape = ShadowShape2D::SpriteBounds;
-    world.get_mut::<SpriteRenderer>(entity).unwrap().light_mode = LightMode2D::Lit;
+    let mut play_sprite = world.get_mut::<SpriteRenderer>(entity).unwrap();
+    play_sprite.light_mode = LightMode2D::Lit;
+    play_sprite.normal_scale = 0.25;
     let restored = restore_scene_snapshot(&mut world, &snapshot);
     log.rebind_scene_entities(&restored);
     entity = restored[&entity.to_bits()];

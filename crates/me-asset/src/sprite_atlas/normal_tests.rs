@@ -54,6 +54,16 @@ fn sprite_normal_legacy_sidecar_and_tile_keep_serialized_defaults() {
     assert_eq!(ron::to_string(&tile).unwrap(), old_tile);
     tile.normal_scale = 1.75;
     assert_eq!(ron::from_str::<TileAsset>(&ron::to_string(&tile).unwrap()).unwrap().normal_scale, 1.75);
+    use crate::SpriteNormalScaleIssue::{NonFinite, OutOfRange};
+    for (authored, effective, issue) in [
+        (0.0, 0.0, None), (1.75, 1.75, None), (2.0, 2.0, None),
+        (-1.0, 0.0, Some(OutOfRange)), (2.5, 2.0, Some(OutOfRange)),
+        (f32::NAN, 0.0, Some(NonFinite)), (f32::INFINITY, 0.0, Some(NonFinite)), (f32::NEG_INFINITY, 0.0, Some(NonFinite)),
+    ] {
+        tile.normal_scale = authored;
+        assert_eq!(tile.effective_normal_scale(), (effective, issue));
+        assert_eq!(tile.normal_scale.to_bits(), authored.to_bits());
+    }
 
     edit_meta(&fixture, ALBEDO, |meta| meta.sprite.normal_map_path = " \t ".into());
     std::fs::write(fixture.0.join(ALBEDO), b"unreadable image").unwrap();

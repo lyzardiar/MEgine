@@ -48,7 +48,7 @@ impl From<SpriteV12> for SpriteRenderer {
         Self {
             enabled: sprite.enabled, sprite_guid: sprite.sprite_guid, sprite_path: sprite.sprite_path, sprite_slice_id: sprite.sprite_slice_id,
             draw_mode: sprite.draw_mode.into(), size: sprite.size, color: sprite.color, flip_x: sprite.flip_x, flip_y: sprite.flip_y,
-            sorting_layer: sprite.sorting_layer, order_in_layer: sprite.order_in_layer, light_mode: sprite.light_mode.into(),
+            sorting_layer: sprite.sorting_layer, order_in_layer: sprite.order_in_layer, light_mode: sprite.light_mode.into(), normal_scale: 1.0,
         }
     }
 }
@@ -133,7 +133,7 @@ impl From<LightV12> for Light2D {
         Self {
             enabled: light.enabled, kind, color: light.color, intensity: light.intensity, target_sorting_layers: light.target_sorting_layers.into(),
             inner_radius: light.inner_radius, outer_radius: light.outer_radius, falloff_exponent: light.falloff_exponent,
-            shadows_enabled: light.shadows_enabled, shadow_strength: light.shadow_strength,
+            shadows_enabled: light.shadows_enabled, shadow_strength: light.shadow_strength, height: 1.0,
         }
     }
 }

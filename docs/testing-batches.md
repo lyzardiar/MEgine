@@ -4227,6 +4227,14 @@ try {
 
 实现与定向检查随原资产前置交付。方向光场、Editor／Player 实际受光和 Release 四场景像素属于下游验收。Windows、Web 和 Android 已比较运行包载荷，目标环境原生运行留固定候选单。依据 [Sprite 法线系统规格](designs/sprite-normal-lighting-2d.md)。
 
+## Sprite 法线强度和点光高度归档（`subtask_79bb0332`）
+
+- 基于 `f48984e` 提取 `aaa7aa5` 的字段、校验和历史用例。`crates/me-scene/src/format/{binary.rs,legacy/v24.rs}` 写出 `MSCENE25`，冻结 v24 正交相机、像素相机和跟随目标布局，保留 v23 粒子翻页及 v2～v22 读取路径。旧场景在内存补齐法线强度和点光高度 `1.0`，RON 重存省略默认字段。
+- `crates/me-asset/src/{sprite_normal.rs,tile.rs}` 与 `crates/me-render/src/{sprite_pass.rs,lighting_2d.rs,lighting_2d/reflection.rs}` 共享法线强度生效规则。有限值夹到 `[0, 2]`，非有限值生效为 `0`，并返回诊断供运行单去重。Point 高度须在 `[0.05, 256]` 内，无效时报 `Light2DIssue::Height`。Global 保留原值供切回 Point。
+- 固定样本位于 `crates/me-scene/src/format/fixtures/sprite-normal-legacy-v{23,24}.{ron,bin}` 和 `crates/me-scene/tests/fixtures/sprite-normal-legacy-v18.{ron,bin}`。v18、v23 复用 `aaa7aa5` 原件。v24 用项目台账中已固定的 `e8ef297` CLI 写出，二进制 SHA-256 为 `decf7a1bc31a6c4207092686234b584671fc446fe35dc05b12bad86a1a508ee2`。该夹具覆盖有效、丢失、未分配的跟随目标及非默认相机参数。
+- 定向执行 `cargo test --locked -p me-scene --lib -q -- format:: lighting_transaction_tests`，103 通过、0 失败、58 筛除。断言包括旧 RON／二进制加载等价、只读时源档和侧车逐字节一致、显式重存升级、非默认值往返、快照恢复和点光修复撤销。
+- 编辑单接续 `crates/me-editor/src/lighting_2d_actions.rs` 和 `inspector_lighting_2d.rs`。现有组件构造使用 `Default`，新建继承 `1.0`。Height 修复动作接 `Light2D::repair_point_height()`，字段提交沿用 `Edit::Light2D` 和 `Edit::Sprite` 的组件更新。集成批次运行 `cargo test --locked -p me-asset --lib sprite_normal_legacy_sidecar_and_tile_keep_serialized_defaults` 与 `cargo test --locked -p me-render --lib lighting_2d::tests`，并验证旧场景打开后的干净状态、Inspector 单笔撤销和双端实际受光。主要风险为生效值诊断接线与编辑时序，当前状态为模型与归档定向验证通过，Editor／Player 集成待批次。
+
 ## 2D CPU 粒子序列帧集成（原单 `task_758db8f3`，接续 `task_d4443f11`）
 
 `rewrite/v2` 合入 `b4e782b → 99a7df3 → 299e83e → 0fc8114 → bc70fe0 → 794ac9a`。固定 Debug 源码候选为 `794ac9a3b36d293a4129c42327485a80a21131e5`。前五笔分别来自 `2077cdc`、`106e5cf`、`a572955`、`433baf3`、`ade275b`。末笔隔离严格粒子槽解析与普通 Sprite 的法线就绪缓存，并覆盖同 GUID 的坏槽与正常 Sprite 并存。

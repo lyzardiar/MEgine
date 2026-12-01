@@ -52,6 +52,31 @@ fn lighting_2d_validity_separates_zero_radiance_from_inactive() {
 }
 
 #[test]
+fn lighting_2d_point_height_validates_and_global_repair_retains_it() {
+    let mut light = Light2D::default();
+    assert_eq!(light.height, 1.0);
+    for height in [0.05, 1.0, 256.0] {
+        light.height = height;
+        assert!(light.is_active(true));
+        light.repair_point_height();
+        assert_eq!(light.height, height);
+    }
+    for height in [0.049, 256.1, f32::NAN, f32::INFINITY, f32::NEG_INFINITY] {
+        light.height = height;
+        assert_eq!(light.validate(), Err(Light2DIssue::Height));
+        assert!(!light.is_active(true));
+        light.kind = Light2DKind::Global;
+        assert!(light.is_active(true));
+        light.repair_point_height();
+        assert_eq!(light.height.to_bits(), height.to_bits());
+        light.kind = Light2DKind::Point;
+        assert_eq!(light.validate(), Err(Light2DIssue::Height));
+        light.repair_point_height();
+        assert_eq!(light.height, 1.0);
+    }
+}
+
+#[test]
 fn lighting_2d_caster_validates_author_fields_and_missing_geometry() {
     let validate = |shape| ShadowCaster2D { shape, ..Default::default() }.validate_source(false, false);
     assert!(validate(ShadowShape2D::default()).is_ok());
@@ -71,9 +96,11 @@ fn lighting_2d_render_plugin_registers_authored_reflection() {
     let registry = &app.world.resource::<AppTypeRegistry>().0;
     let light = registry.get_by_rust_type::<Light2D>().unwrap();
     assert!(!light.is_pod);
-    assert_eq!(light.fields.len(), 10);
+    assert_eq!(light.fields.len(), 11);
     assert_eq!(light.fields.iter().find(|field| field.name == "intensity").unwrap().constraints.range, Some((0.0, 64.0)));
+    assert_eq!(light.fields.iter().find(|field| field.name == "height").unwrap().constraints.range, Some((0.05, 256.0)));
     assert_eq!(registry.get_by_rust_type::<ShadowCaster2D>().unwrap().fields.len(), 4);
     let sprite = registry.get_by_rust_type::<SpriteRenderer>().unwrap();
     assert!(sprite.fields.iter().any(|field| field.name == "light_mode" && matches!(field.kind, FieldKind::Struct(uuid) if registry.get_by_uuid(uuid).unwrap().name == "me.render.LightMode2D")));
+    assert_eq!(sprite.fields.iter().find(|field| field.name == "normal_scale").unwrap().constraints.range, Some((0.0, 2.0)));
 }

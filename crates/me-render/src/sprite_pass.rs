@@ -28,12 +28,24 @@ pub struct SpriteRenderer {
     pub order_in_layer: i32,
     #[serde(default, skip_serializing_if = "LightMode2D::is_lit")]
     pub light_mode: LightMode2D,
+    #[serde(default = "default_normal_scale", skip_serializing_if = "is_default_normal_scale")]
+    pub normal_scale: f32,
 }
+
+fn default_normal_scale() -> f32 { 1.0 }
+fn is_default_normal_scale(value: &f32) -> bool { *value == default_normal_scale() }
 
 impl Default for SpriteRenderer {
     fn default() -> Self {
         Self { enabled: true, sprite_guid: None, sprite_path: String::new(), sprite_slice_id: 0, draw_mode: SpriteDrawMode::Simple, size: None, color: [1.0; 4],
-            flip_x: false, flip_y: false, sorting_layer: "Default".into(), order_in_layer: 0, light_mode: LightMode2D::Lit }
+            flip_x: false, flip_y: false, sorting_layer: "Default".into(), order_in_layer: 0, light_mode: LightMode2D::Lit, normal_scale: default_normal_scale() }
+    }
+}
+
+impl SpriteRenderer {
+    /// Effective strength and issue for runtime diagnostics. The authored value is preserved.
+    pub fn effective_normal_scale(&self) -> (f32, Option<me_asset::SpriteNormalScaleIssue>) {
+        me_asset::effective_sprite_normal_scale(self.normal_scale)
     }
 }
 
