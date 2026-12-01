@@ -4505,3 +4505,9 @@ CIFU-01 归因：`git diff --numstat af8b921 76af5b2 -- <五个高水位文件>`
 | `cargo test --locked --offline -q -p me-player --bin me-player canvas_events::tests -- --test-threads=1` | 首轮退出 101，命中缺少字体类型的旧共享缓存。刷新工作树源码时间戳后原命令 6 通过，退出 0。 |
 | `cargo test --locked --offline -q -p me-cli --test font_pack -- --nocapture` | 2 通过，退出 0。Windows／WebGPU 的四类引用闭包、载荷指纹及拒绝时输出守恒通过。 |
 | `python -B scripts/check-arch.py`、`npm run check:asset-meta` 和暂存差异检查 | 均退出 0。架构检查有 17 条既有软告警。 |
+
+## Canvas 字体 FA 主场景与稳定绑定（subtask_9a0e561b）
+
+- 变更路径为 `assets/canvas-font-assets/{meproject.ron,ProjectSettings/FontSettings.ron,assets/scenes/Main.mscene.ron,assets/scenes/Main.mscene.ron.meta,README.md}`。覆盖 FA-01～06 主场景、FA-07 复用节点与 FA-08 双分辨率布局。
+- 快检执行 `cargo run --locked -q -p me-ui-bridge --example check_fa_main` 和 `npm run check:asset-meta`。探针用生产归档入口复原 11 个稳定实体，核对 1280×720 与 1024×768 的逻辑尺寸、探针矩形与字体度量，以及 FA-04 调序和 FA-05 输入正文。命令、退出码和本地回执保存在 `tmp/docs-artifacts/testing-batches/canvas-font-assets/subtask_9a0e561b/`。
+- 待批次按系统规格 §4.3～4.4 验证正式字体变异、Release Editor／Player 双端像素及独立包。风险点为字体代际发布帧、输入焦点与离屏捕获像素。见 [Canvas 字体规格](designs/canvas-font-assets.md)。
