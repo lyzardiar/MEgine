@@ -1,5 +1,6 @@
 //! No-window verification for the Editor font surfaces and publication scheduling.
 
+mod formal;
 mod runtime;
 
 use crate::{compositor::EditorCompositor, controls_ctx::hover_name, font_importer, font_settings_ui,
@@ -23,6 +24,13 @@ pub(crate) fn run_if_requested(args: &[String]) -> Option<Result<(), String>> {
             args.get(index + 1).filter(|arg| !arg.starts_with("--")).map(Path::new).ok_or("expected --project <project directory>")
         }).transpose()?;
         let contract_only = args.iter().any(|arg| arg == "--editor-contract-only");
+        if args.iter().any(|arg| arg == "--fa-dynamics") {
+            require(!contract_only, "--fa-dynamics requires offscreen Game capture")?;
+            let project = project.ok_or("--fa-dynamics requires --project <FA fixture>")?;
+            let wide = args.iter().position(|arg| arg == "--wide-font").and_then(|index| args.get(index + 1))
+                .filter(|arg| !arg.starts_with("--")).ok_or("--fa-dynamics requires --wide-font <signed-off MeTestLatin.ttf>")?;
+            return formal::run(project, Path::new(wide), output);
+        }
         require(project.is_none() || !contract_only, "--project requires the full offscreen font probe")?;
         let mut receipt = verify(output)?;
         if !contract_only {

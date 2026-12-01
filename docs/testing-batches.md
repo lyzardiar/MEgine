@@ -4526,3 +4526,10 @@ CIFU-01 归因：`git diff --numstat af8b921 76af5b2 -- <五个高水位文件>`
 - 运行 `python -B <前置回执目录>/derive_truth.py assets/canvas-font-assets/scripts/fa_truth.json`，33 个几何探针及折行真值通过，退出 0。定宽 85 px 下标准体首选 150×50，宽体首选 180×75。FA-05b 焦点态像素取字形内部，失焦后复核规范探针，避免光标覆盖。
 - 运行 `python -B scripts/prepare-canvas-font-mutations.py --wide-font <前置宽体>/MeTestLatin.ttf`，真实夹具七个隔离状态生成成功，退出 0。基线、FA-04 调序还原、FA-06 字体恢复三者指纹相同，FA-07 只替换字体并保留 Latin GUID 与侧车字节。`python -B scripts/test-canvas-font-mutations.py` 退出 0，固定样本退出 0，七个非法输入各退出 1。`npm run check:asset-meta`、`git diff --cached --check` 均退出 0。
 - 交 `task_47d99a79` 复核夹具。由 `task_4bbc6c87` 固定 Release 后验证字面切换、撤销、缺失恢复、热重导入发布帧和 FA-08 双端像素与独立包。当前风险集中在这些运行时状态转换。[命令、退出码和指纹](../tmp/docs-artifacts/testing-batches/canvas-font-assets/task_dfdcaa33/receipt.json)
+
+## Canvas 字体正式夹具动态取证（`subtask_d1c19e82`）
+
+- 基于 `0a0a2c7`，在 `crates/me-editor/src/headless_font_assets.rs` 与 `headless_font_assets/formal{.rs,/truth.rs}` 增加显式 `--fa-dynamics` 模式。按 `assets/canvas-font-assets/scripts/fa_truth.json`，在独立工程副本回放生产 Importer、字体帧首发布、Inspector 事务和 Game 输入。原工程与宽体输入指纹保持一致。
+- 定向命令为 `cargo run --locked --offline -p me-editor --bin me-editor --config profile.dev.package.me-base.debug=1 --message-format=short -q -- --nographics --verify-canvas-font-assets <out> --fa-dynamics --project assets/canvas-font-assets --wide-font <已签收宽体>/MeTestLatin.ttf`。最终退出 0，1280×720／1024×768 共 10 项通过，采集 34 帧、核对 86 个像素。架构检查和暂存差异检查退出 0。
+- 两档均实测 TTC 字面 1→0 保持 GUID，首帧 130→100 px。调序增加一笔事务，一次 Undo 恢复 40 px 和基线像素。输入由 `A龘B` 改为 `AB`，退格后光标索引为 1，Stop 恢复原文本、字体链、作者历史、脏标和基线像素。移除／恢复 Latin 帧的纪元为 2／3，宽体替换首帧 150×50→180×75，半写与重复写入保持纪元、图集和像素。
+- 固定 Release 双端、旧档和独立包回归由 `task_4bbc6c87` 验收。本条随 Canvas 字体母任务计数。[命令、退出码与报告指纹](../tmp/docs-artifacts/testing-batches/canvas-font-assets/subtask_d1c19e82/receipt.json)
