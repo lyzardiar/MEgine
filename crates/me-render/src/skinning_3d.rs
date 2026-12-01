@@ -1,0 +1,186 @@
+//! Per-instance 3D skinning inputs and the bounds shared by extraction and GPU submission.
+
+use crate::extract::ExtractedScene;
+use me_anim::SkinMatrixGpu;
+pub use me_asset::gltf_skin::MAX_SKIN_JOINTS;
+use me_base::AssetGuid;
+use me_ecs::{Component, Entity};
+use me_gpu::{wgpu, GpuDevice};
+use std::hash::{DefaultHasher, Hash, Hasher};
+use std::ops::Range;
+
+pub const MAX_SKIN_MATRICES: usize = 65_536;
+const INITIAL_SKIN_MATRICES: usize = 4096;
+const MATRIX_BYTES: usize = std::mem::size_of::<SkinMatrixGpu>();
+const _: () = assert!(MATRIX_BYTES == 64);
+
+#[derive(Component, Clone, Debug, PartialEq)]
+pub struct SkinnedMesh3D {
+    pub enabled: bool,
+    pub model_guid: Option<AssetGuid>,
+    pub model_path: String,
+    pub skin_index: u32,
+    pub clip_name: String,
+    pub playing: bool,
+    pub looping: bool,
+    pub speed: f32,
+    pub initial_time: f32,
+}
+
+impl Default for SkinnedMesh3D {
+    fn default() -> Self {
+        Self { enabled: true, model_guid: None, model_path: String::new(), skin_index: 0, clip_name: String::new(), playing: true, looping: true, speed: 1.0, initial_time: 0.0 }
+    }
+}
+
+/// Use the GUID when available, otherwise the resolved project-relative model path.
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+pub enum SkinMeshKey {
+    Guid(AssetGuid, u32),
+    Path(String, u32),
+}
+
+impl SkinMeshKey {
+    pub fn new(guid: Option<AssetGuid>, resolved_path: &str, skin_index: u32) -> Self {
+        match guid {
+            Some(guid) => Self::Guid(guid, skin_index),
+            None => Self::Path(resolved_path.replace('\\', "/"), skin_index),
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum SkinPaletteStatus {
+    Skinned,
+    Disabled,
+    NoSkinStream,
+    MissingSkinPalette,
+    InvalidSkinPalette,
+    PaletteOverflow,
+}
+
+/// Values resolved against the resident geometry and actual device limit before draw encoding.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct SkinInstanceTelemetry {
+    pub mesh_id: u32,
+    pub joint_count: u16,
+    pub skin_info: [u32; 4],
+    pub skin_stream_offset_bytes: Option<u64>,
+    pub status: SkinPaletteStatus,
+}
+
+impl SkinInstanceTelemetry {
+    pub fn palette_range(self) -> Range<u32> {
+        self.skin_info[0]..self.skin_info[0] + self.skin_info[1]
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct SkinAssetIdentity {
+    pub(crate) guid: Option<AssetGuid>,
+    path_hash: u64,
+}
+
+impl SkinAssetIdentity {
+    pub(crate) fn new(guid: Option<AssetGuid>, path: &str) -> Self {
+        let mut hash = DefaultHasher::new();
+        if guid.is_none() {
+            path.hash(&mut hash);
+        }
+        Self { guid, path_hash: hash.finish() }
+    }
+}
+
+#[derive(Clone, Copy, Debug)]
+pub struct ExtractedSkin {
+    pub(crate) asset: SkinAssetIdentity,
+    pub(crate) skin_info: [u32; 4],
+    pub(crate) status: SkinPaletteStatus,
+}
+
+impl ExtractedSkin {
+    pub fn skin_info(self) -> [u32; 4] {
+        self.skin_info
+    }
+
+    pub fn status(self) -> SkinPaletteStatus {
+        self.status
+    }
+}
+
+pub(crate) fn extract_skin(
+    target: &mut Vec<SkinMatrixGpu>, asset: SkinAssetIdentity, enabled: bool, palette: &[SkinMatrixGpu], required_joints: Option<usize>,
+) -> ExtractedSkin {
+    let mut skin_info = [0; 4];
+    let status = if !enabled {
+        SkinPaletteStatus::Disabled
+    } else if palette.is_empty() || required_joints.is_some_and(|count| palette.len() < count) {
+        SkinPaletteStatus::MissingSkinPalette
+    } else if palette.len() > MAX_SKIN_JOINTS || !palette.iter().flat_map(|matrix| matrix.cols.iter().flatten()).all(|value| value.is_finite()) {
+        SkinPaletteStatus::InvalidSkinPalette
+    } else {
+        skin_info = [target.len() as u32, palette.len() as u32, 0, 0];
+        target.extend_from_slice(palette);
+        SkinPaletteStatus::Skinned
+    };
+    ExtractedSkin { asset, skin_info, status }
+}
+
+pub(crate) struct SkinPaletteBuffer {
+    pub(crate) buffer: wgpu::Buffer,
+    pub(crate) capacity: usize,
+    pub(crate) limit: usize,
+    matrices: Vec<SkinMatrixGpu>,
+}
+
+impl SkinPaletteBuffer {
+    pub(crate) fn new(gpu: &GpuDevice) -> Self {
+        let limits = gpu.device.limits();
+        let limit = MAX_SKIN_MATRICES.min(limits.max_storage_buffer_binding_size as usize / MATRIX_BYTES).min((limits.max_buffer_size / MATRIX_BYTES as u64) as usize);
+        let capacity = INITIAL_SKIN_MATRICES.min(limit);
+        Self { buffer: Self::create(gpu, capacity), capacity, limit, matrices: Vec::new() }
+    }
+
+    fn create(gpu: &GpuDevice, capacity: usize) -> wgpu::Buffer {
+        gpu.device.create_buffer(&wgpu::BufferDescriptor {
+            label: Some("me-render-skin-matrices"),
+            size: (capacity * MATRIX_BYTES) as u64,
+            usage: wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::COPY_DST,
+            mapped_at_creation: false,
+        })
+    }
+
+    pub(crate) fn begin_view(&mut self) {
+        self.matrices.clear();
+        self.matrices.push(SkinMatrixGpu::IDENTITY);
+    }
+
+    pub(crate) fn append(&mut self, palette: &[SkinMatrixGpu]) -> Option<[u32; 4]> {
+        let start = self.matrices.len();
+        if start + palette.len() > self.limit {
+            return None;
+        }
+        self.matrices.extend_from_slice(palette);
+        Some([start as u32, palette.len() as u32, 0, 0])
+    }
+
+    pub(crate) fn upload(&mut self, gpu: &GpuDevice) {
+        let count = self.matrices.len();
+        if count > self.capacity {
+            self.capacity = count.next_power_of_two().min(self.limit);
+            self.buffer = Self::create(gpu, self.capacity);
+        }
+        gpu.queue.write_buffer(&self.buffer, 0, bytemuck::cast_slice(&self.matrices));
+    }
+}
+
+impl ExtractedScene {
+    /// Apply a sampled pose to the standalone Inspector preview without changing any ECS instance.
+    pub fn set_preview_skin_palette(&mut self, palette: &[SkinMatrixGpu]) {
+        if let Some(draw) = self.draws.first_mut().filter(|draw| draw.entity == Entity::PLACEHOLDER) {
+            self.skin_matrices.clear();
+            self.skin_matrices.push(SkinMatrixGpu::IDENTITY);
+            draw.skin = Some(extract_skin(&mut self.skin_matrices, SkinAssetIdentity::new(None, ""), true, palette, None));
+        }
+    }
+}

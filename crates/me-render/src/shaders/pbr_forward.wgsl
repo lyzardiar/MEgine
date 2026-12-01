@@ -31,6 +31,7 @@ struct GpuDrawObject {
     uv_st: vec4<f32>,     // xy=tiling, zw=offset
     flags: vec4<f32>,     // x=receive_shadows(1/0), y=normal_scale, z=cast_shadows_mode, w=reserved
     tex_extra: vec4<f32>, // x=orm_tex_layer, y=emissive_tex_layer, z=alpha_cutoff, w=double_sided
+    skin_info: vec4<u32>,
 };
 
 @group(0) @binding(0) var<uniform> globals: FrameGlobals;
@@ -46,6 +47,7 @@ struct GpuDrawObject {
 @group(0) @binding(10) var env_hdr_tex: texture_2d<f32>;
 @group(0) @binding(11) var env_sampler: sampler;
 @group(0) @binding(12) var local_shadow_array: texture_depth_2d_array;
+@group(0) @binding(13) var<storage, read> skin_matrices: array<mat4x4<f32>>;
 
 struct VsOut {
     @builtin(position) clip_pos: vec4<f32>,
@@ -61,13 +63,17 @@ fn build_vout(pos: vec3<f32>, normal: vec3<f32>, uv: vec2<f32>, tangent: vec4<f3
     let world = obj.model * vec4<f32>(pos, 1.0);
     let n = normalize((obj.model * vec4<f32>(normal, 0.0)).xyz);
     let t = normalize((obj.model * vec4<f32>(tangent.xyz, 0.0)).xyz);
+    return pack_vout(world, n, uv, vec4<f32>(t, tangent.w), inst, obj.uv_st);
+}
+
+fn pack_vout(world: vec4<f32>, normal: vec3<f32>, uv: vec2<f32>, tangent: vec4<f32>, inst: u32, uv_st: vec4<f32>) -> VsOut {
     var out: VsOut;
     out.clip_pos = globals.view_proj * world;
     out.world_pos = world.xyz;
-    out.world_normal = n;
-    out.uv = uv * obj.uv_st.xy + obj.uv_st.zw;
+    out.world_normal = normal;
+    out.uv = uv * uv_st.xy + uv_st.zw;
     out.obj_idx = inst;
-    out.world_tangent = vec4<f32>(t, tangent.w);
+    out.world_tangent = tangent;
     return out;
 }
 
@@ -91,6 +97,49 @@ fn vs_wire(
     @builtin(instance_index) inst: u32,
 ) -> VsOut {
     var out = build_vout(pos, normal, uv, tangent, inst);
+    out.clip_pos.z = max(out.clip_pos.z - 0.00025 * out.clip_pos.w, 0.0);
+    return out;
+}
+
+fn safe_skin_direction(value: vec3<f32>, fallback: vec3<f32>) -> vec3<f32> {
+    if (dot(value, value) == 0.0) {
+        return fallback;
+    }
+    return normalize(value);
+}
+
+fn build_skinned_vout(pos: vec3<f32>, normal: vec3<f32>, uv: vec2<f32>, tangent: vec4<f32>, joints: vec4<u32>, weights: vec4<f32>, inst: u32) -> VsOut {
+    let obj = objects[inst];
+    let world_skin = obj.model * compute_skin_mat(obj.skin_info, joints, weights);
+    let a = world_skin[0].xyz;
+    let b = world_skin[1].xyz;
+    let c = world_skin[2].xyz;
+    let bc = cross(b, c);
+    let cofactors = mat3x3<f32>(bc, cross(c, a), cross(a, b));
+    // After normalization only the determinant sign of the inverse transpose remains.
+    let n = safe_skin_direction((cofactors * normal) * select(1.0, -1.0, dot(a, bc) < 0.0), normal);
+    let t = safe_skin_direction((world_skin * vec4<f32>(tangent.xyz, 0.0)).xyz, tangent.xyz);
+    return pack_vout(world_skin * vec4<f32>(pos, 1.0), n, uv, vec4<f32>(t, tangent.w), inst, obj.uv_st);
+}
+
+@vertex
+fn vs_main_skinned(
+    @location(0) pos: vec3<f32>, @location(1) normal: vec3<f32>,
+    @location(2) uv: vec2<f32>, @location(3) tangent: vec4<f32>,
+    @location(4) joints: vec4<u32>, @location(5) weights: vec4<f32>,
+    @builtin(instance_index) inst: u32,
+) -> VsOut {
+    return build_skinned_vout(pos, normal, uv, tangent, joints, weights, inst);
+}
+
+@vertex
+fn vs_wire_skinned(
+    @location(0) pos: vec3<f32>, @location(1) normal: vec3<f32>,
+    @location(2) uv: vec2<f32>, @location(3) tangent: vec4<f32>,
+    @location(4) joints: vec4<u32>, @location(5) weights: vec4<f32>,
+    @builtin(instance_index) inst: u32,
+) -> VsOut {
+    var out = build_skinned_vout(pos, normal, uv, tangent, joints, weights, inst);
     out.clip_pos.z = max(out.clip_pos.z - 0.00025 * out.clip_pos.w, 0.0);
     return out;
 }

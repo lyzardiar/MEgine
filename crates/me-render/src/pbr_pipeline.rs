@@ -5,6 +5,7 @@
 use crate::extract::ExtractedScene;
 use crate::frame_2d::{CanvasDraw, CanvasOverlay, CanvasPaint, Frame2d, FrameTarget};
 use crate::pbr_resources::SharedPipelines;
+use crate::skinning_3d::SkinPaletteBuffer;
 use crate::primitives::{
     create_capsule_mesh, create_cube_mesh, create_cylinder_mesh, create_plane_mesh,
     create_quad_mesh, create_sphere_mesh, extract_wireframe_indices, MeshMetadata,
@@ -17,6 +18,7 @@ use me_gpu::{
 use std::sync::Arc;
 
 pub mod frame_debug_3d;
+mod skinning;
 mod urp;
 
 #[derive(Clone, Debug)]
@@ -51,6 +53,8 @@ pub struct SceneRenderer {
     wire_meshes: Vec<MeshAllocation>,
     mesh_meta: Vec<MeshMetadata>,
     pick_meshes: Vec<crate::gizmo::PickMeshData>,
+    skin_meshes: skinning::SkinMeshes,
+    skin_palette: SkinPaletteBuffer,
     pool: TransientTexturePool,
     bloom_pyramid: Option<BloomMipPyramid>,
 }
@@ -99,6 +103,7 @@ impl SceneRenderer {
             textures.env_sampler.clone(),
         ));
 
+        let skin_palette = SkinPaletteBuffer::new(&gpu);
         Self {
             gpu,
             frame_debug_resources: Arc::new(()),
@@ -112,6 +117,8 @@ impl SceneRenderer {
             wire_meshes,
             mesh_meta,
             pick_meshes,
+            skin_meshes: skinning::SkinMeshes::default(),
+            skin_palette,
             pool: TransientTexturePool::new(),
             bloom_pyramid: None,
         }
@@ -121,7 +128,9 @@ impl SceneRenderer {
         self.invalidate_frame_debug_resources();
         if let Some(mega) = Arc::get_mut(&mut self.mega_buffer) {
             mega.reset_cursors(self.builtin_mega_cursors.0, self.builtin_mega_cursors.1);
+            mega.clear_skin_vertices();
         }
+        self.skin_meshes = skinning::SkinMeshes::default();
         self.meshes.truncate(self.builtin_mesh_count);
         self.wire_meshes.truncate(self.builtin_mesh_count);
         self.mesh_meta.truncate(self.builtin_mesh_count);
@@ -214,22 +223,35 @@ impl SceneRenderer {
         source_path: Option<String>,
         mesh: &CookedMesh,
     ) -> Option<u32> {
+        self.upload_mesh_streams(name, source_path, mesh, None).map(|(id, _)| id)
+    }
+
+    fn upload_mesh_streams(
+        &mut self, name: impl Into<String>, source_path: Option<String>, mesh: &CookedMesh, skin: Option<&[u8]>,
+    ) -> Option<(u32, Option<me_gpu::resources::SkinMeshAllocation>)> {
         let mega = Arc::get_mut(&mut self.mega_buffer)?;
         let stride = std::mem::size_of::<CookedVertex>();
-        let alloc = mega.allocate_mesh(&self.gpu, bytemuck::cast_slice(&mesh.vertices), stride, &mesh.indices)?;
-        let wire_alloc = if mesh.indices.len() <= 12_000 {
-            let wire_idx = extract_wireframe_indices(&mesh.indices);
-            mega.allocate_mesh(&self.gpu, &[], stride, &wire_idx)
-                .unwrap_or(MeshAllocation { vertex_offset_bytes: 0, vertex_count: 0, index_offset_bytes: 0, index_count: 0 })
+        let (alloc, skin_alloc, wire_alloc) = if let Some(skin) = skin {
+            let wire_indices = extract_wireframe_indices(&mesh.indices);
+            let (alloc, skin_alloc, wire) = mega.allocate_skinned_mesh(&self.gpu, &mesh.vertices, skin, &mesh.indices, &wire_indices)?;
+            (alloc, Some(skin_alloc), wire)
         } else {
-            MeshAllocation { vertex_offset_bytes: 0, vertex_count: 0, index_offset_bytes: 0, index_count: 0 }
+            let alloc = mega.allocate_mesh(&self.gpu, bytemuck::cast_slice(&mesh.vertices), stride, &mesh.indices)?;
+            let mut wire = MeshAllocation { vertex_offset_bytes: 0, vertex_count: 0, index_offset_bytes: 0, index_count: 0 };
+            if mesh.indices.len() <= 12_000 {
+                let wire_indices = extract_wireframe_indices(&mesh.indices);
+                if let Some(allocation) = mega.allocate_mesh(&self.gpu, &[], stride, &wire_indices) {
+                    wire = allocation;
+                }
+            }
+            (alloc, None, wire)
         };
         let id = self.meshes.len() as u32;
         self.meshes.push(alloc);
         self.wire_meshes.push(wire_alloc);
         self.mesh_meta.push(MeshMetadata::from_cooked(id, name, source_path, false, mesh));
         self.pick_meshes.push(crate::gizmo::PickMeshData::from_cooked(mesh));
-        Some(id)
+        Some((id, skin_alloc))
     }
 
     pub fn pick_entity_ray_exact(

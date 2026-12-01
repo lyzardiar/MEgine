@@ -1,5 +1,9 @@
 //! Incremental ECS -> RenderWorld extraction (`Camera3D`, `MeshRenderer`, lights, `DebugViewMode`).
 
+use crate::pbr_resources::MAX_DRAWS;
+use crate::skinning_3d::{extract_skin, ExtractedSkin, SkinAssetIdentity, SkinnedMesh3D};
+use me_anim::{Skeleton, SkinMatrices, SkinMatrixGpu};
+
 use crate::pipeline_asset::RenderPipelineAsset;
 use crate::QuadVisualOverrides2D;
 use crate::sprite_pass::{extract_sprites, ExtractedSprite, SpriteQuery};
@@ -288,6 +292,7 @@ pub struct ExtractedMeshDraw {
     pub uv_scale_offset: [f32; 4],
     pub render_flags: [f32; 4], // x=receive_shadows(1/0), y=normal_scale, z=cast_shadows_mode, w=transparent(1/0)
     pub tex_extra: [f32; 4],    // x=orm_tex, y=emissive_tex, z=alpha_cutoff, w=double_sided(1/0)
+    pub skin: Option<ExtractedSkin>,
 }
 
 impl ExtractedMeshDraw {
@@ -344,7 +349,7 @@ impl Default for SceneEnvironment {
     }
 }
 
-#[derive(Resource, Clone, Default)]
+#[derive(Resource, Clone)]
 pub struct ExtractedScene {
     pub camera: ExtractedCamera,
     /// The active ECS camera, when one supplied the extracted camera matrices.
@@ -360,6 +365,20 @@ pub struct ExtractedScene {
     pub particle_draws_2d: crate::particle_2d_frame::ParticleDrawFrame2D,
     pub tilemaps: ExtractedTilemaps,
     pub lighting_2d: ExtractedLighting2D,
+    /// CPU pose candidates. Submission packs resident draws against the device limit.
+    pub skin_matrices: Vec<SkinMatrixGpu>,
+}
+
+impl Default for ExtractedScene {
+    fn default() -> Self {
+        Self {
+            camera: ExtractedCamera::default(), active_camera: None, aspect: 0.0,
+            debug_mode: DebugViewMode::default(), env: SceneEnvironment::default(), pipeline: RenderPipelineAsset::default(),
+            dir_light: None, point_lights: Vec::new(), draws: Vec::new(), sprites: Vec::new(),
+            particle_draws_2d: Default::default(), tilemaps: ExtractedTilemaps::default(), lighting_2d: ExtractedLighting2D::default(),
+            skin_matrices: vec![SkinMatrixGpu::IDENTITY],
+        }
+    }
 }
 
 impl ExtractedScene {
@@ -451,9 +470,11 @@ impl ExtractedScene {
             particle_draws_2d: Default::default(),
             tilemaps: ExtractedTilemaps::default(),
             lighting_2d: ExtractedLighting2D::default(),
+            skin_matrices: vec![SkinMatrixGpu::IDENTITY],
             draws: vec![ExtractedMeshDraw {
                 entity: Entity::PLACEHOLDER,
                 mesh_id,
+                skin: None,
                 model,
                 base_color: mat.base_color,
                 metallic_roughness_model: [
@@ -479,7 +500,10 @@ impl ExtractedScene {
             }],
         }
     }
+
 }
+
+type MeshQuery<'w, 's> = Query<'w, 's, (Entity, &'static MeshRenderer, &'static WorldTransform, Option<&'static SkinnedMesh3D>, Option<&'static SkinMatrices>, Option<&'static Skeleton>)>;
 
 #[allow(clippy::too_many_arguments)]
 pub fn extract_scene_system(
@@ -489,7 +513,7 @@ pub fn extract_scene_system(
     q_cams: Query<(Entity, &Camera3D, &WorldTransform)>,
     q_dir: Query<(&DirectionalLight, &WorldTransform)>,
     q_pts: Query<(&PointLight, &WorldTransform)>,
-    q_meshes: Query<(Entity, &MeshRenderer, &WorldTransform)>,
+    q_meshes: MeshQuery,
     q_sprites: SpriteQuery,
     visuals: Option<Res<QuadVisualOverrides2D>>,
     tilemaps: TilemapQueries,
@@ -530,13 +554,21 @@ pub fn extract_scene_system(
     }
 
     out.draws.clear();
-    for (entity, mr, wt) in &q_meshes {
-        if !mr.enabled || !hierarchy.is_active(entity) {
+    out.skin_matrices.clear();
+    out.skin_matrices.push(SkinMatrixGpu::IDENTITY);
+    for (entity, mr, wt, skin, matrices, skeleton) in &q_meshes {
+        if !mr.enabled || mr.mesh_id == u32::MAX || !hierarchy.is_active(entity) {
             continue;
         }
+        let skin = skin.filter(|_| out.draws.len() < MAX_DRAWS).map(|binding| {
+            let palette = matrices.map_or(&[][..], |matrices| matrices.palette.as_slice());
+            let asset = SkinAssetIdentity::new(binding.model_guid, &binding.model_path);
+            extract_skin(&mut out.skin_matrices, asset, binding.enabled, palette, skeleton.map(|skeleton| skeleton.joints.len()))
+        });
         out.draws.push(ExtractedMeshDraw {
             entity,
             mesh_id: mr.mesh_id,
+            skin,
             model: wt.to_mat4(),
             base_color: mr.base_color,
             metallic_roughness_model: [

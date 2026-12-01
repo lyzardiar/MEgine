@@ -5,6 +5,7 @@ use crate::pbr_pipeline::frame_debug_3d::DebugPipeline;
 use crate::passes::{create_aux_bind_group_layouts, create_pbr_bind_group_layout};
 use bytemuck::{Pod, Zeroable};
 use me_asset::CookedVertex;
+use me_gpu::resources::SKIN_VERTEX_STRIDE;
 use me_gpu::{wgpu, GpuDevice};
 
 pub(crate) const MAX_LIGHTS: usize = 256;
@@ -47,7 +48,7 @@ pub(crate) struct GpuPointLight {
     pub(crate) color_intensity: [f32; 4],
 }
 
-#[repr(C)]
+#[repr(C, align(16))]
 #[derive(Clone, Copy, Pod, Zeroable)]
 pub(crate) struct GpuDrawObject {
     pub(crate) model: [[f32; 4]; 4],
@@ -57,20 +58,26 @@ pub(crate) struct GpuDrawObject {
     pub(crate) uv_st: [f32; 4],
     pub(crate) flags: [f32; 4],
     pub(crate) tex_extra: [f32; 4],
+    pub(crate) skin_info: [u32; 4],
 }
+const _: () = {
+    assert!(std::mem::size_of::<CookedVertex>() == 48);
+    assert!(std::mem::size_of::<GpuDrawObject>() == 176);
+    assert!(std::mem::offset_of!(GpuDrawObject, skin_info) == 160);
+};
 
-const SHADOW_WGSL: &str = include_str!("shaders/shadow.wgsl");
-const PBR_FORWARD_WGSL: &str = include_str!("shaders/pbr_forward.wgsl");
+const SHADOW_WGSL: &str = concat!(include_str!("shaders/shadow.wgsl"), "\n", include_str!("shaders/skin_palette.wgsl"));
+const PBR_FORWARD_WGSL: &str = concat!(include_str!("shaders/pbr_forward.wgsl"), "\n", include_str!("shaders/skin_palette.wgsl"));
 const POST_BLOOM_SSAO_WGSL: &str = include_str!("shaders/post_bloom_ssao.wgsl");
 const TONEMAP_AGX_WGSL: &str = include_str!("shaders/tonemap_agx.wgsl");
 
 pub(crate) struct SharedPipelines {
-    pub(crate) shadow_pipeline: DebugPipeline,
-    pub(crate) shadow_double_sided_pipeline: DebugPipeline,
-    pub(crate) pbr_pipeline: DebugPipeline,
-    pub(crate) pbr_double_sided_pipeline: DebugPipeline,
-    pub(crate) pbr_transparent_pipeline: DebugPipeline,
-    pub(crate) wire_pipeline: DebugPipeline,
+    pub(crate) shadow_pipeline: [DebugPipeline; 2],
+    pub(crate) shadow_double_sided_pipeline: [DebugPipeline; 2],
+    pub(crate) pbr_pipeline: [DebugPipeline; 2],
+    pub(crate) pbr_double_sided_pipeline: [DebugPipeline; 2],
+    pub(crate) pbr_transparent_pipeline: [DebugPipeline; 2],
+    pub(crate) wire_pipeline: [DebugPipeline; 2],
     pub(crate) ssao_pipeline: DebugPipeline,
     pub(crate) ssao_blur_pipeline: DebugPipeline,
     pub(crate) bloom_prefilter_pipeline: DebugPipeline,
@@ -195,23 +202,31 @@ impl SharedPipelines {
             step_mode: wgpu::VertexStepMode::Vertex,
             attributes: &vertex_attrs,
         };
+        let skin_attrs = [
+            wgpu::VertexAttribute { format: wgpu::VertexFormat::Uint16x4, offset: 0, shader_location: 4 },
+            wgpu::VertexAttribute { format: wgpu::VertexFormat::Float32x4, offset: 8, shader_location: 5 },
+        ];
+        let vertex_layouts = [Some(vbuf_layout), Some(wgpu::VertexBufferLayout {
+            array_stride: SKIN_VERTEX_STRIDE, step_mode: wgpu::VertexStepMode::Vertex, attributes: &skin_attrs,
+        })];
+        let layouts = |skinned: bool| &vertex_layouts[..1 + usize::from(skinned)];
 
         let shadow_pl = gpu.device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
             label: Some("me-render-shadow-pl"),
             bind_group_layouts: &[Some(&shadow_bgl)],
             immediate_size: 0,
         });
-        let make_shadow_pipe = |label: &'static str, cull_mode: Option<wgpu::Face>| {
+        let make_shadow_pipe = |label: &'static str, skinned: bool| {
             DebugPipeline::new(gpu, label, wgpu::RenderPipelineDescriptor {
                 label: None,
                 layout: Some(&shadow_pl),
                 vertex: wgpu::VertexState {
                     module: &shadow_shader,
-                    entry_point: Some("vs_shadow"),
+                    entry_point: Some(if skinned { "vs_shadow_skinned" } else { "vs_shadow" }),
                     compilation_options: Default::default(),
-                    buffers: &[Some(vbuf_layout.clone())],
+                    buffers: layouts(skinned),
                 },
-                primitive: wgpu::PrimitiveState { cull_mode, ..Default::default() },
+                primitive: wgpu::PrimitiveState::default(),
                 depth_stencil: Some(wgpu::DepthStencilState {
                     format: wgpu::TextureFormat::Depth32Float,
                     depth_write_enabled: Some(true),
@@ -230,23 +245,23 @@ impl SharedPipelines {
                 cache: None,
             })
         };
-        let shadow_pipeline = make_shadow_pipe("me-render-shadow-pipe", None);
-        let shadow_double_sided_pipeline = make_shadow_pipe("me-render-shadow-2s-pipe", None);
+        let shadow_pipeline = [make_shadow_pipe("me-render-shadow-pipe", false), make_shadow_pipe("me-render-shadow-skinned-pipe", true)];
+        let shadow_double_sided_pipeline = [make_shadow_pipe("me-render-shadow-2s-pipe", false), make_shadow_pipe("me-render-shadow-skinned-2s-pipe", true)];
 
         let pbr_pl = gpu.device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
             label: Some("me-render-pbr-pl"),
             bind_group_layouts: &[Some(&pbr_bgl)],
             immediate_size: 0,
         });
-        let make_pbr_pipe = |label: &'static str, cull_mode: Option<wgpu::Face>, blend: Option<wgpu::BlendState>, depth_write: bool| {
+        let make_pbr_pipe = |label: &'static str, cull_mode: Option<wgpu::Face>, blend: Option<wgpu::BlendState>, depth_write: bool, skinned: bool| {
             DebugPipeline::new(gpu, label, wgpu::RenderPipelineDescriptor {
                 label: None,
                 layout: Some(&pbr_pl),
                 vertex: wgpu::VertexState {
                     module: &pbr_shader,
-                    entry_point: Some("vs_main"),
+                    entry_point: Some(if skinned { "vs_main_skinned" } else { "vs_main" }),
                     compilation_options: Default::default(),
-                    buffers: &[Some(vbuf_layout.clone())],
+                    buffers: layouts(skinned),
                 },
                 primitive: wgpu::PrimitiveState { cull_mode, ..Default::default() },
                 depth_stencil: Some(wgpu::DepthStencilState {
@@ -271,23 +286,28 @@ impl SharedPipelines {
                 cache: None,
             })
         };
-        let pbr_pipeline = make_pbr_pipe("me-render-pbr-pipe", Some(wgpu::Face::Back), None, true);
-        let pbr_double_sided_pipeline = make_pbr_pipe("me-render-pbr-2s-pipe", None, None, true);
-        let pbr_transparent_pipeline = make_pbr_pipe(
-            "me-render-pbr-trans-pipe",
-            None,
-            Some(wgpu::BlendState::ALPHA_BLENDING),
-            false,
-        );
+        let pbr_pipeline = [
+            make_pbr_pipe("me-render-pbr-pipe", Some(wgpu::Face::Back), None, true, false),
+            make_pbr_pipe("me-render-pbr-skinned-pipe", Some(wgpu::Face::Back), None, true, true),
+        ];
+        let pbr_double_sided_pipeline = [
+            make_pbr_pipe("me-render-pbr-2s-pipe", None, None, true, false),
+            make_pbr_pipe("me-render-pbr-skinned-2s-pipe", None, None, true, true),
+        ];
+        let blend = Some(wgpu::BlendState::ALPHA_BLENDING);
+        let pbr_transparent_pipeline = [
+            make_pbr_pipe("me-render-pbr-trans-pipe", None, blend, false, false),
+            make_pbr_pipe("me-render-pbr-skinned-trans-pipe", None, blend, false, true),
+        ];
 
-        let wire_pipeline = DebugPipeline::new(gpu, "me-render-wire-pipe", wgpu::RenderPipelineDescriptor {
+        let make_wire_pipe = |label, skinned| DebugPipeline::new(gpu, label, wgpu::RenderPipelineDescriptor {
             label: None,
             layout: Some(&pbr_pl),
             vertex: wgpu::VertexState {
                 module: &pbr_shader,
-                entry_point: Some("vs_wire"),
+                entry_point: Some(if skinned { "vs_wire_skinned" } else { "vs_wire" }),
                 compilation_options: Default::default(),
-                buffers: &[Some(vbuf_layout)],
+                buffers: layouts(skinned),
             },
             primitive: wgpu::PrimitiveState { topology: wgpu::PrimitiveTopology::LineList, ..Default::default() },
             depth_stencil: Some(wgpu::DepthStencilState {
@@ -311,6 +331,7 @@ impl SharedPipelines {
             multiview_mask: None,
             cache: None,
         });
+        let wire_pipeline = [make_wire_pipe("me-render-wire-pipe", false), make_wire_pipe("me-render-wire-skinned-pipe", true)];
 
         let post_pl = gpu.device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
             label: Some("me-render-post-pl"),
