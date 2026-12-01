@@ -80,6 +80,7 @@ struct HierNode {
     icon: char,
     color: [f32; 4],
     active: bool,
+    prefab: Option<(char, [f32; 4], [f32; 4], f32)>,
     type_tags: &'static str,
     badge: Option<(String, [f32; 4])>,
     lighting_badges: crate::lighting_2d_panel::Badges,
@@ -175,7 +176,7 @@ fn build_hierarchy_section(tree: &mut UiTree, app: &mut App, state: &EditorState
         else { None });
         let lighting_badges = crate::lighting_2d_panel::hierarchy_badges(app, state, e, active);
         let group_badge = app.world.get::<me_scene::CanvasGroup>(e).map(|group| crate::inspector_canvas_group::hierarchy_badge(*group, w < 220.0));
-        nodes.insert(e, HierNode { name, icon, color, active, type_tags, badge, lighting_badges, group_badge, controls: crate::inspector_canvas_controls::badges(&app.world, e).into_iter().chain(crate::inspector_standard_controls::badges(&app.world, e)).collect(), children: Vec::new() });
+        nodes.insert(e, HierNode { name, icon, color, active, prefab: crate::inspector_panel::prefab::hierarchy_mark(app, e), type_tags, badge, lighting_badges, group_badge, controls: crate::inspector_canvas_controls::badges(&app.world, e).into_iter().chain(crate::inspector_standard_controls::badges(&app.world, e)).collect(), children: Vec::new() });
         match app.world.get::<ParentEntity>(e) {
             Some(p) => parent_of.push((e, p.0)),
             None => roots.push(e),
@@ -404,7 +405,8 @@ fn build_entity_row(
     }
 
     let ic_col = if !n.active || hidden { pk::DIM } else { n.color };
-    let icn = kit::icon(tree, format!("{id}::ic"), n.icon, 13.5, ic_col);
+    let (glyph, color, _, size) = n.prefab.unwrap_or((n.icon, ic_col, pk::TEXT, 13.5));
+    let icn = kit::icon(tree, format!("{id}::ic"), glyph, size, color);
     tree.add_child(r, icn);
 
     if renaming {
@@ -433,7 +435,9 @@ fn build_entity_row(
         );
         tree.add_child(r, inp);
     } else {
-        let lbl_col = if !n.active || hidden {
+        let lbl_col = if let Some((_, _, color, _)) = n.prefab {
+            color
+        } else if !n.active || hidden {
             pk::MUTED
         } else if selected && focused_panel {
             pk::WHITE

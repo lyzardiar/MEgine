@@ -37,6 +37,9 @@ use crate::theme_ext::pk;
 use me_app::App;
 use me_ecs::LocalTransform;
 use me_render::{Camera3D, DirectionalLight, MeshRenderer, PointLight};
+#[path = "inspector_prefab.rs"]
+pub(crate) mod prefab;
+
 use me_scene::{SceneActive, SceneLayer, SceneName, SceneStatic, SceneTag};
 use me_ui::icons::lucide as ic;
 use me_ui::{Align, FlexDir, FontKind, TextAlign, UiNodeId, UiStyle, UiTree, WidgetKind};
@@ -109,13 +112,16 @@ pub fn build_inspector(tree: &mut UiTree, app: &App, state: &EditorState, w: f32
     let content = tree.spawn(
         "InspectorContent",
         WidgetKind::Panel,
-        UiStyle { direction: FlexDir::Column, gap: 0.0, corner_radius: 0.0, absolute_pos: Some([0.0, -state.script_ui.reveal_scroll.get().unwrap_or(state.insp_scroll).max(0.0)]), width: Some(w), ..Default::default() },
+        UiStyle { direction: FlexDir::Column, gap: 0.0, corner_radius: 0.0, absolute_pos: Some([0.0, -state.prefab_ui.reveal_scroll.get().or(state.script_ui.reveal_scroll.get()).unwrap_or(state.insp_scroll).max(0.0)]), width: Some(w), ..Default::default() },
     );
     if state.is_playing {
         let notice = if state.is_paused { format!("Paused (Step #{}) · Edits revert on Stop", state.play_step_count) } else { "Playing · Scene & Script edits revert on Stop".into() };
         let banner = kit::text(tree, "InspectorPlayNotice", &notice, 11.0, pk::PINK, FontKind::Sans, None);
         tree.add_child(content, banner);
     }
+
+    prefab::build_banner(tree, app, state, content, e, w);
+    let narrow_prefab = w < 230.0 && app.world.get::<me_scene::PrefabInstanceNode>(e).is_some();
 
     // Unity Header Row 1: [x] Active | Icon | Editable Name | [ ] Static
     let name = app.world.get::<SceneName>(e).map(|n| n.0.clone()).unwrap_or_else(|| format!("Entity#{}", e.index()));
@@ -124,6 +130,7 @@ pub fn build_inspector(tree: &mut UiTree, app: &App, state: &EditorState, w: f32
     let hdr = kit::row(tree, "InspNameRow", 36.0, 6.0, [10.0, 10.0]);
     let act_cb = checkbox_box(tree, "InspActiveToggle", active);
     tree.add_child(hdr, act_cb);
+    prefab::decorate_header_field(tree, app, state, e, w, "active");
     let (glyph, color) = node_icon(app, e);
     let i = kit::icon(tree, "InspNameRow::ic", glyph, 14.0, color);
     tree.add_child(hdr, i);
@@ -158,6 +165,7 @@ pub fn build_inspector(tree: &mut UiTree, app: &App, state: &EditorState, w: f32
         tree.add_child(field, t);
         tree.add_child(hdr, field);
     }
+    prefab::decorate_header_field(tree, app, state, e, w, "name");
     let st_cb = checkbox_box(tree, "InspStaticToggle", is_static);
     tree.add_child(hdr, st_cb);
     let st_lbl = kit::text(tree, "InspStaticToggle::lbl", "Static", 11.0, if is_static { pk::HI } else { pk::MUTED }, FontKind::Sans, None);
@@ -204,10 +212,11 @@ pub fn build_inspector(tree: &mut UiTree, app: &App, state: &EditorState, w: f32
         );
         if open {
             let sec = section_body(tree, "InspTransformBody");
-            vec3_row(tree, state, sec, "Pos", "Position", tr.translation, false);
-            vec3_row(tree, state, sec, "Rot", "Rotation", quat_to_euler_deg(tr.rotation), false);
-            vec3_row(tree, state, sec, "Scale", "Scale", tr.scale, true);
-            tree.add_child(content, sec);
+            if narrow_prefab { tree.add_child(content, sec); }
+            vec3_row(tree, state, sec, "Pos", "Position", tr.translation, false, narrow_prefab);
+            vec3_row(tree, state, sec, "Rot", "Rotation", quat_to_euler_deg(tr.rotation), false, narrow_prefab);
+            vec3_row(tree, state, sec, "Scale", "Scale", tr.scale, true, narrow_prefab);
+            if !narrow_prefab { tree.add_child(content, sec); }
         }
     }
 
@@ -275,6 +284,8 @@ pub fn build_inspector(tree: &mut UiTree, app: &App, state: &EditorState, w: f32
     build_extended_components(tree, app, state, content, e);
     script::build(tree, app, state, content, e, w);
 
+    prefab::decorate(tree, app, state, content, e, w);
+
     // + Add Component button
     let sep = kit::hline(tree, "InspAddSep");
     tree.add_child(content, sep);
@@ -337,8 +348,23 @@ fn node_icon(app: &App, e: me_ecs::Entity) -> (char, [f32; 4]) {
     }
 }
 
-fn vec3_row(tree: &mut UiTree, state: &EditorState, parent: UiNodeId, prefix: &str, label: &str, v: [f32; 3], scale_lock: bool) {
-    let r = prop_row(tree, parent, &format!("{prefix}_Row"), label);
+fn vec3_row(tree: &mut UiTree, state: &EditorState, parent: UiNodeId, prefix: &str, label: &str, v: [f32; 3], scale_lock: bool, narrow: bool) {
+    let (row, axes) = if narrow {
+        let id = format!("{prefix}_Row");
+        let group = tree.spawn(&id, WidgetKind::Panel, UiStyle { height: Some(44.0), gap: 0.0, flex_shrink: 0.0, corner_radius: 0.0, ..Default::default() });
+        tree.add_child(parent, group);
+        let heading = kit::row(tree, format!("{id}::title"), 20.0, 4.0, [0.0; 2]);
+        let text = kit::text_grow(tree, format!("{id}::lbl"), label, 12.0, pk::TEXT, FontKind::Sans);
+        tree.add_child(heading, text);
+        tree.add_child(group, heading);
+        let axes = kit::row(tree, format!("{id}::axes"), FIELD_H, 4.0, [0.0; 2]);
+        tree.add_child(group, axes);
+        crate::insp_widgets::compact_inspector_section(tree, parent, 200.0);
+        (heading, axes)
+    } else {
+        let row = prop_row(tree, parent, &format!("{prefix}_Row"), label);
+        (row, row)
+    };
     for (ax, color, val) in [("X", pk::AXIS_X, v[0]), ("Y", pk::AXIS_Y, v[1]), ("Z", pk::AXIS_Z, v[2])] {
         let field_key = format!("{prefix}_{ax}");
         let id = format!("Scrub_{field_key}");
@@ -374,7 +400,7 @@ fn vec3_row(tree: &mut UiTree, state: &EditorState, parent: UiNodeId, prefix: &s
             let t = kit::text_grow(tree, format!("{id}::v"), &fmt_num(val), 12.0, pk::HI, FontKind::Sans);
             tree.add_child(f, t);
         }
-        tree.add_child(r, f);
+        tree.add_child(axes, f);
     }
     if scale_lock {
         let lb = kit::icon_btn(
@@ -387,6 +413,6 @@ fn vec3_row(tree: &mut UiTree, state: &EditorState, parent: UiNodeId, prefix: &s
             state.uniform_scale_lock,
             if state.uniform_scale_lock { pk::PINK } else { pk::MUTED },
         );
-        tree.add_child(r, lb);
+        tree.add_child(row, lb);
     }
 }

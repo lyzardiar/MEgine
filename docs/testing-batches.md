@@ -4255,3 +4255,11 @@ try {
 - 原生输入接线在 `crates/me-editor/src/prefab_input.rs`、`scene_ops.rs` 及现有 Inspector／Controls。滑条、UV Scrub、拾色器移动期走预览，松手先恢复基线再统一提交。Escape 与失焦恢复 Prefab 预览，Play 时禁用还原和 Unpack。Canvas 四键沿用差异层的填充分派。
 - 定向快检通过。`cargo test --locked -q -p me-scene prefab` 为 28 通过。相同选项使用 `--lib transaction::` 为 22 通过，使用 `--lib format::` 为 97 通过。三项均 0 失败、退出码 0。`cargo check --locked -q -p me-editor --message-format=short` 与暂存差异检查均退出 0。新增用例覆盖在线／离线编辑、同值零入栈、失败回滚、四键逐项还原、组件三态、实例补齐、原点项、解构、整树删除及刷瓦片后整树撤销。
 - 批次待验仍包含正式 Editor／Player 候选的 T1–T5、PF-03–PF-06、PF-09 与 CIFU-11。用双实例核验同值零入栈、四键逐项还原、组件三态、根放置、连续撤销重做与解构。真实鼠标补验 Gizmo、Rect Tool、数值 Scrub、滑条和拾色器松手／Escape／失焦，核对覆盖徽标同帧更新。实时源重扫、跨 Play／Stop 的正式编辑器流程和 Inspector 还原控件由集成候选验证。
+
+## Prefab 层级标记、Inspector 差异和还原入口（`subtask_d45bd1eb`）
+
+- 实现基于 `47eeef7`。界面入口位于 `crates/me-editor/src/inspector_prefab{,_fields,_popup}.rs`、`prefab_ops.rs`，由 `inspector_panel.rs`、`panels.rs`、`project_panel.rs`、`context_menus.rs`、`menus.rs` 与 `workspace.rs` 挂载。
+- 集成时在共享输入分发接入 `inspector_panel::prefab::prefab_ops`。`controls.rs` 在通用关菜单前接 `click`，在引用拖放分支之后、层级改挂之前接 `child_locked` 和 `topology_feedback`。`controls_ctx.rs` 在通用右键和滚轮前接 `right_click`、`wheel`，Inspector 手动滚动消费 `prefab_ui.reveal_scroll`。`keyboard.rs` 在全局快捷键前接 `key`，Delete 的实体分支接拓扑提示。`control_actions.rs` 的直接命令入口接 `click`。`scene_document.rs` 在检视对象切换和文档重置时接 `on_selection`。`scene_ops.rs` 将拓扑错误交给 `topology_feedback` 并在 Cut 前检查子节点锁。鼠标切换沿用已有的 `finish_text_focus`。
+- 合入 `9b65740` 后，显式 Re-scan 使用 `EditorState::reload_prefab_sources` 执行完整源对账。当前 UI 候选基于 `47eeef7` 的注册表接口刷新 live 节点源状态。Apply 入口保留控件 ID，待核心提供安全写回和同帧传播契约后启用。
+- 定向命令 `cargo check -q -p me-editor --message-format=short`。共享输入挂点接入并包含 `task_25e4667d` 夹具时，执行 `cargo test -q -p me-editor prefab_ui_fixture_headless -- --ignored --nocapture`。夹具在独立任务工作树时使用 `ME_PREFAB_FIXTURE_ROOT` 指向仓库根。覆盖双实例、窄栏几何与命中、定位、焦点、字段和组件还原、源恢复、Play 门控及根放置。
+- 待批次验证 PF-00～PF-10、PF-DESK-01、Canvas 图像填充和 T7 独立 Player。风险集中在共享分发顺序和完整源对账合入。
