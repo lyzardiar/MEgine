@@ -143,7 +143,7 @@ impl SerializedTilemap {
         used.into_iter().all(|used| used)
     }
 
-    pub(super) fn canonicalize(&mut self) {
+    pub(crate) fn canonicalize(&mut self) {
         let mut used = vec![false; self.tiles.len()];
         self.chunks.retain(|chunk| !chunk.cells.is_empty());
         self.chunks.sort_unstable_by_key(|chunk| (chunk.coord[1], chunk.coord[0]));

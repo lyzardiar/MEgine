@@ -48,6 +48,7 @@ mod headless_urp;
 mod project_startup;
 mod insp_widgets;
 mod inspector_actions;
+mod prefab_input;
 mod inspector_2d;
 mod inspector_particle_2d;
 mod particle_2d_ops;
@@ -322,7 +323,10 @@ impl NativeEditorRunner {
     fn handle_window_event(&mut self, event_loop: &ActiveEventLoop, event: WindowEvent) {
         match event {
             WindowEvent::CloseRequested => event_loop.exit(),
-            WindowEvent::Focused(true) => self.editor_state.game_window_focus(&mut self.app, true),
+            WindowEvent::Focused(true) => {
+                self.editor_state.game_window_focus(&mut self.app, true);
+                self.editor_state.reload_prefab_sources(&mut self.app);
+            }
             WindowEvent::Focused(false) => {
                 self.controls.cancel_canvas_drag(&mut self.editor_state, &mut self.app);
                 if self.editor_state.numeric_field.as_deref().is_some_and(crate::inspector_canvas_group_actions::is_alpha_field) {

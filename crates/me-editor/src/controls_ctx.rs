@@ -224,6 +224,18 @@ pub(crate) fn commit_transform_drag(
     }
 }
 
+pub(crate) fn commit_inspector_transform_drag(state: &mut EditorState, app: &mut App, initial: LocalTransform) {
+    let owner = state.inspected_entity().filter(|owner| Some(*owner) != state.selected && app.world.get::<me_scene::PrefabInstanceNode>(*owner).is_some());
+    if let Some(entity) = owner {
+        let Some(mut live) = app.world.get_mut::<LocalTransform>(entity) else { return; };
+        let next = *live;
+        *live = initial;
+        crate::prefab_input::commit_transform(state, app, entity, next, "scrub_transform");
+    } else {
+        commit_transform_drag(state, app, initial, "scrub_transform");
+    }
+}
+
 pub(crate) fn sync_focus_panel_from_tab(state: &mut EditorState, tab_id: &str) {
     state.focus_panel = match tab_id {
         "scene_view" => FocusPanel::Scene,
@@ -338,6 +350,13 @@ pub(crate) fn apply_scrub_uv(kind: &str, x: f32, start_x: f32, initial: [f32; 4]
         return;
     }
     let delta = (x - start_x) * 0.01;
+    if let Some(e) = state.inspected_entity() {
+        let value = match kind {
+            "UvTile_X" => (initial[0] + delta).max(0.05), "UvTile_Y" => (initial[1] + delta).max(0.05),
+            "UvOff_X" => initial[2] + delta, _ => initial[3] + delta,
+        };
+        if crate::prefab_input::uv(state, app, e, kind, initial, value) { return; }
+    }
     if let Some(e) = state.inspected_entity()
         && let Some(mut mr) = app.world.get_mut::<MeshRenderer>(e)
     {

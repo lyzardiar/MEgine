@@ -1,0 +1,537 @@
+//! Prefab transaction planning, live projection and ordinary edit tracking.
+
+use super::{CanvasComponentEdit, InverseOp, RemovedEntity, SceneOp, TxError, entity_from_bits};
+use crate::format::{EntityRecord, SCENE_SCHEMA_VERSION, apply_record_patch, capture_document_record, prepare_map_patch, spawn_records};
+use crate::prefab_diff::{PrefabFieldId, PrefabFieldValue, PrefabReconcileReport, canon_eq, copy_prefab_field, read_prefab_field, reconcile_scene_prefabs, revert_prefab_records, track_prefab_edits, validate_prefab_fields, write_prefab_field};
+use crate::record_keys::{assign_document_ids, record_id};
+use crate::{PrefabAsset, PrefabInstanceNode, PrefabSourceRegistry, PrefabSourceState, SceneAsset, capture_scene_document};
+use bevy_ecs::prelude::*;
+use me_ecs::{LocalTransform, ParentEntity, SiblingIndex, tilemap::Tilemap};
+use std::collections::{BTreeSet, HashMap, HashSet};
+
+#[derive(Clone, Debug)]
+pub(super) struct PrefabNodeSnapshot {
+    pub entity: Entity,
+    before: EntityRecord,
+    after: EntityRecord,
+}
+
+#[derive(Clone, Debug)]
+pub(super) struct PrefabInstanceBefore {
+    pub operations: Vec<InverseOp>,
+    replay: Option<Box<PrefabInstancePlan>>,
+}
+
+#[derive(Clone, Debug)]
+pub(super) enum PrefabReplay {
+    Skip,
+    Overrides(Entity, BTreeSet<String>),
+    Node(Box<PrefabNodeSnapshot>),
+    Instance(Box<PrefabInstancePlan>),
+}
+
+impl PrefabReplay {
+    pub(super) fn rebind(&mut self, entities: &HashMap<u64, Entity>) {
+        match self {
+            Self::Overrides(entity, _) => super::rebind_entity(entities, entity),
+            Self::Node(snapshot) => super::rebind_entity(entities, &mut snapshot.entity),
+            Self::Skip | Self::Instance(_) => {}
+        }
+    }
+}
+
+pub(super) fn live_ids(world: &mut World) -> HashMap<u64, Entity> {
+    let mut entities = world.query_filtered::<Entity, With<LocalTransform>>();
+    entities.iter(world).map(|entity| (record_id(world, entity), entity)).collect()
+}
+
+fn members(world: &World, root: Entity) -> Vec<(Entity, &PrefabInstanceNode)> {
+    let Some(mut query) = world.try_query::<(Entity, &PrefabInstanceNode)>() else { return Vec::new(); };
+    query.iter(world).filter(|(_, node)| node.instance_root == root).collect()
+}
+
+fn node(world: &World, bits: u64) -> Result<(Entity, &PrefabInstanceNode), TxError> {
+    let entity = entity_from_bits(bits)?;
+    let node = world.get::<PrefabInstanceNode>(entity).ok_or(TxError::InvalidPrefabRoot(bits))?;
+    if world.get::<PrefabInstanceNode>(node.instance_root).is_none_or(|root| root.instance_root != node.instance_root || root.instance_root_id != node.instance_root_id) {
+        return Err(TxError::InvalidPrefabRoot(bits));
+    }
+    Ok((entity, node))
+}
+
+fn root(world: &World, bits: u64) -> Result<(Entity, &PrefabInstanceNode), TxError> {
+    let (entity, node) = node(world, bits)?;
+    if node.instance_root != entity { return Err(TxError::InvalidPrefabRoot(bits)); }
+    Ok((entity, node))
+}
+
+fn source<'a>(world: &'a World, node: &PrefabInstanceNode) -> Option<&'a PrefabAsset> {
+    if !matches!(node.source_state, PrefabSourceState::Resolved { .. }) { return None; }
+    let asset = world.get_resource::<PrefabSourceRegistry>()?.get(&node.source)?;
+    matches!(asset.state, PrefabSourceState::Resolved { .. }).then_some(asset.template.as_ref()).flatten()
+}
+
+fn source_ids(world: &World, root: Entity) -> HashMap<u64, u64> {
+    members(world, root).into_iter().map(|(entity, node)| (node.source_entity_id, record_id(world, entity))).collect()
+}
+
+pub(super) fn validate_topology(world: &World, op: &SceneOp, unpacked: &HashSet<Entity>) -> Result<(), TxError> {
+    let (bits, deleting, sibling, parent) = match op {
+        SceneOp::SetPrefabField { entity_bits, field_key, .. } if matches!(field_key.as_str(), "parent_id" | "sibling_index") => {
+            let (entity, node) = node(world, *entity_bits)?;
+            return if node.instance_root == entity || unpacked.contains(&node.instance_root) { Ok(()) } else { Err(TxError::PrefabTopologyLocked(*entity_bits)) };
+        }
+        SceneOp::Despawn { entity_bits } => (*entity_bits, true, None, None),
+        SceneOp::SetParent { entity_bits, parent_bits } => (*entity_bits, false, None, Some(*parent_bits)),
+        SceneOp::SetCanvasComponent { entity_bits, component } => match component.as_ref() {
+            CanvasComponentEdit::Sibling(index) => (*entity_bits, false, Some(*index), None),
+            _ => return Ok(()),
+        },
+        _ => return Ok(()),
+    };
+    let entity = entity_from_bits(bits)?;
+    let Some(node) = world.get::<PrefabInstanceNode>(entity) else { return Ok(()); };
+    if node.instance_root == entity || unpacked.contains(&node.instance_root) { return Ok(()); }
+    if deleting { return Err(TxError::CannotDeletePrefabChildMember(bits)); }
+    let sibling_changed = sibling.is_some_and(|index| world.get::<SiblingIndex>(entity).map_or(0, |index| index.0) != index.unwrap_or(0));
+    let parent_changed = parent.is_some_and(|parent| world.get::<ParentEntity>(entity).map(|parent| parent.0.to_bits()) != parent);
+    if sibling_changed || parent_changed { return Err(TxError::PrefabTopologyLocked(bits)); }
+    Ok(())
+}
+
+pub(super) fn validate_command(world: &World, op: &SceneOp) -> Result<(), TxError> {
+    match op {
+        SceneOp::SetPrefabField { entity_bits, field_key, .. } => { node(world, *entity_bits)?; field_key.parse::<PrefabFieldId>()?; }
+        SceneOp::RevertPrefabField { entity_bits, field_key } | SceneOp::RevertPrefabComponent { entity_bits, component_key: field_key } => {
+            let (_, node) = node(world, *entity_bits)?;
+            let key = field_key.parse::<PrefabFieldId>()?;
+            if matches!(op, SceneOp::RevertPrefabComponent { .. }) && key.component_key() != Some(key.as_str()) {
+                return Err(TxError::InvalidPrefabComponent(field_key.clone()));
+            }
+            let template = source(world, node).ok_or(TxError::PrefabSourceUnavailable(*entity_bits))?;
+            if !template.entities.iter().any(|record| record.stable_id == node.source_entity_id) { return Err(TxError::PrefabSourceUnavailable(*entity_bits)); }
+        }
+        SceneOp::RevertPrefabInstance { instance_root_bits } | SceneOp::RevertPrefabInstanceWithOrigin { instance_root_bits } => {
+            let (_, node) = root(world, *instance_root_bits)?;
+            source(world, node).ok_or(TxError::PrefabSourceUnavailable(*instance_root_bits))?;
+        }
+        SceneOp::UnpackPrefabInstance { instance_root_bits } => { root(world, *instance_root_bits)?; }
+        _ => {}
+    }
+    Ok(())
+}
+
+pub(super) fn apply_command(world: &mut World, op: &SceneOp, spawned: &mut Vec<Entity>) -> Result<InverseOp, TxError> {
+    match op {
+        SceneOp::SetPrefabLinks(links) => {
+            crate::prefab_instance::validate_live_links(world, links)?;
+            let previous = links.iter().map(|(entity, node)| {
+                let previous = world.get::<PrefabInstanceNode>(*entity).cloned();
+                world.entity_mut(*entity).insert(node.clone());
+                (*entity, previous)
+            }).collect();
+            Ok(InverseOp::RestorePrefabLinks(previous))
+        }
+        SceneOp::SetPrefabField { entity_bits, field_key, value } => set_field(world, *entity_bits, field_key, value.as_ref()),
+        SceneOp::RevertPrefabField { entity_bits, field_key } | SceneOp::RevertPrefabComponent { entity_bits, component_key: field_key } => {
+            validate_command(world, op)?;
+            revert_node(world, *entity_bits, field_key, matches!(op, SceneOp::RevertPrefabComponent { .. }))
+        }
+        SceneOp::RevertPrefabInstance { instance_root_bits } | SceneOp::RevertPrefabInstanceWithOrigin { instance_root_bits } => {
+            validate_command(world, op)?;
+            revert_instance(world, *instance_root_bits, matches!(op, SceneOp::RevertPrefabInstanceWithOrigin { .. }), spawned)
+        }
+        SceneOp::UnpackPrefabInstance { instance_root_bits } => unpack(world, *instance_root_bits),
+        _ => unreachable!("non-Prefab command"),
+    }
+}
+
+pub(super) fn restore_links(world: &mut World, links: Vec<(Entity, Option<PrefabInstanceNode>)>) {
+    for (entity, previous) in links.into_iter().rev() {
+        if let Ok(mut owner) = world.get_entity_mut(entity) {
+            if let Some(previous) = previous { owner.insert(previous); } else { owner.remove::<PrefabInstanceNode>(); }
+        }
+    }
+}
+
+fn unpack(world: &mut World, bits: u64) -> Result<InverseOp, TxError> {
+    let (root, _) = root(world, bits)?;
+    let previous: Vec<_> = members(world, root).into_iter().map(|(entity, node)| (entity, Some(node.clone()))).collect();
+    for &(entity, _) in &previous { world.entity_mut(entity).remove::<PrefabInstanceNode>(); }
+    Ok(InverseOp::RestorePrefabLinks(previous))
+}
+
+pub(super) fn clear_keys(record: &mut EntityRecord, key: &str, component: bool) {
+    if let Some(link) = &mut record.prefab_link {
+        link.overridden_fields.retain(|field| field != key && !(component && field.strip_prefix(key).is_some_and(|suffix| suffix.starts_with('.'))));
+    }
+}
+
+fn revert_node(world: &mut World, bits: u64, key: &str, component: bool) -> Result<InverseOp, TxError> {
+    assign_document_ids(world);
+    let (entity, node) = node(world, bits)?;
+    let key = key.parse::<PrefabFieldId>()?;
+    let template = source(world, node).ok_or(TxError::PrefabSourceUnavailable(bits))?;
+    let upstream = template.entities.iter().find(|record| record.stable_id == node.source_entity_id).ok_or(TxError::PrefabSourceUnavailable(bits))?.clone();
+    let map = source_ids(world, node.instance_root);
+    let before = capture_document_record(world, entity).ok_or(TxError::UnknownEntity(bits))?;
+    let mut after = before.clone();
+    copy_prefab_field(&mut after, &upstream, &map, &key)?;
+    clear_keys(&mut after, key.as_str(), component);
+    change_record(world, entity, before, after)
+}
+
+fn set_field(world: &mut World, bits: u64, key: &str, value: Option<&PrefabFieldValue>) -> Result<InverseOp, TxError> {
+    let (entity, node) = node(world, bits)?;
+    let key = key.parse::<PrefabFieldId>()?;
+    if node.instance_root != entity && matches!(key.as_str(), "parent_id" | "sibling_index") { return Err(TxError::PrefabTopologyLocked(bits)); }
+    let before = capture_document_record(world, entity).ok_or(TxError::UnknownEntity(bits))?;
+    let mut after = before.clone();
+    write_prefab_field(&mut after, &key, value)?;
+    change_record(world, entity, before, after)
+}
+
+fn change_record(world: &mut World, entity: Entity, before: EntityRecord, mut after: EntityRecord) -> Result<InverseOp, TxError> {
+    // Keep the original representation when an explicit revert only removes metadata.
+    let effective = track_prefab_edits(&before, &after, None, &HashMap::new())?.has_effective_change;
+    if !effective {
+        if before.prefab_link == after.prefab_link { return Ok(InverseOp::Noop); }
+        let link = after.prefab_link.take();
+        after = before.clone();
+        after.prefab_link = link;
+    }
+    let ids = live_ids(world);
+    validate_after(world, entity, &before, &after, &ids)?;
+    let tilemap = prepare_map_patch(world, entity, &before, &after)?;
+    apply_record_patch(world, entity, &before, &after, &ids, tilemap);
+    let after = capture_document_record(world, entity).expect("edited Prefab member");
+    Ok(InverseOp::RestorePrefabNode(Box::new(PrefabNodeSnapshot { entity, before, after })))
+}
+
+fn validate_after(world: &World, entity: Entity, before: &EntityRecord, after: &EntityRecord, ids: &HashMap<u64, Entity>) -> Result<(), TxError> {
+    validate_prefab_fields(after)?;
+    if before.particle_system_2d != after.particle_system_2d && let Some(particle) = &after.particle_system_2d {
+        particle.validate().map_err(|source| TxError::InvalidParticleSettings { entity: entity.to_bits(), source })?;
+    }
+    if before.grid_2d != after.grid_2d && let Some(grid) = after.grid_2d {
+        me_ecs::tilemap::Grid2D::from(grid).validate().map_err(|error| super::tilemap_transaction::invalid(entity, error))?;
+    }
+    if before.translation != after.translation || before.rotation != after.rotation || before.scale != after.scale {
+        super::tilemap_transaction::validate_transform_edit(world, entity, LocalTransform {
+            translation: after.translation, rotation: after.rotation, scale: after.scale, ..LocalTransform::IDENTITY
+        })?;
+    }
+    if before.parent_id != after.parent_id && let Some(mut parent) = after.parent_id.and_then(|id| ids.get(&id).copied()) {
+        let mut visited = HashSet::new();
+        loop {
+            if parent == entity || !visited.insert(parent) { return Err(TxError::InvalidParent(entity.to_bits())); }
+            let Some(next) = world.get::<ParentEntity>(parent) else { break; };
+            parent = next.0;
+        }
+    }
+    Ok(())
+}
+
+impl PrefabNodeSnapshot {
+    pub(super) fn restore(self, world: &mut World) {
+        let ids = live_ids(world);
+        let Some(entity) = ids.get(&self.before.stable_id).copied() else {
+            tracing::warn!(id = self.before.stable_id, "Prefab history target no longer exists");
+            return;
+        };
+        match prepare_map_patch(world, entity, &self.after, &self.before) {
+            Ok(tilemap) => apply_record_patch(world, entity, &self.after, &self.before, &ids, tilemap),
+            Err(error) => tracing::error!(%error, "Prefab history tilemap restore failed"),
+        }
+    }
+}
+
+fn ordered_members(world: &World, set: &HashSet<Entity>) -> Vec<Entity> {
+    let mut result: Vec<_> = set.iter().copied().collect();
+    result.sort_unstable_by_key(|entity| {
+        let mut current = *entity;
+        let mut depth = 0;
+        while let Some(parent) = world.get::<ParentEntity>(current).filter(|parent| set.contains(&parent.0)) {
+            depth += 1;
+            if depth >= set.len() { break; }
+            current = parent.0;
+        }
+        (std::cmp::Reverse(depth), record_id(world, *entity))
+    });
+    result
+}
+
+pub(super) fn despawn(world: &mut World, entity: Entity) -> Result<InverseOp, TxError> {
+    let Some(node) = world.get::<PrefabInstanceNode>(entity) else {
+        return Ok(InverseOp::RespawnRemoved(Box::new(RemovedEntity::remove(world, entity)?)));
+    };
+    if node.instance_root != entity { return Err(TxError::CannotDeletePrefabChildMember(entity.to_bits())); }
+    let members = members(world, entity).into_iter().map(|(member, _)| member).collect();
+    let ordered = ordered_members(world, &members);
+    if let Some(missing) = ordered.iter().find(|&&member| world.get::<LocalTransform>(member).is_none()) { return Err(TxError::UnknownEntity(missing.to_bits())); }
+    let external: Vec<_> = world.query::<(Entity, &ParentEntity)>().iter(world)
+        .filter_map(|(child, parent)| (members.contains(&parent.0) && !members.contains(&child)).then_some(child)).collect();
+    let inverses = ordered.into_iter().map(|member| {
+        let removed = RemovedEntity::remove(world, member).expect("validated live member");
+        InverseOp::RespawnRemoved(Box::new(removed))
+    }).collect();
+    for child in external { world.entity_mut(child).remove::<ParentEntity>(); }
+    Ok(InverseOp::RestorePrefabInstance(Box::new(PrefabInstanceBefore { operations: inverses, replay: None })))
+}
+
+#[derive(Clone, Debug)]
+pub(super) struct PrefabInstancePlan {
+    added: Vec<EntityRecord>,
+    removed: Vec<u64>,
+    changes: Vec<(EntityRecord, EntityRecord)>,
+}
+
+fn revert_instance(world: &mut World, bits: u64, reset_origin: bool, spawned: &mut Vec<Entity>) -> Result<InverseOp, TxError> {
+    let (_, node) = root(world, bits)?;
+    let root_id = node.instance_root_id;
+    let before = capture_scene_document(world, "");
+    let mut after = before.clone();
+    world.resource_scope(|_, mut registry: Mut<PrefabSourceRegistry>| revert_prefab_records(&mut after, &mut registry, root_id, reset_origin))?;
+    if before == after { return Ok(InverseOp::Noop); }
+    let plan = Box::new(PrefabInstancePlan::between(before, after));
+    let mut inverse = apply_instance(world, &plan, spawned)?;
+    inverse.replay = Some(plan);
+    Ok(InverseOp::RestorePrefabInstance(Box::new(inverse)))
+}
+
+impl PrefabInstancePlan {
+    fn between(before: SceneAsset, after: SceneAsset) -> Self {
+        let mut previous: HashMap<_, _> = before.entities.into_iter().map(|record| (record.stable_id, record)).collect();
+        let mut added = Vec::new();
+        let mut changes = Vec::new();
+        for record in after.entities {
+            if let Some(before) = previous.remove(&record.stable_id) {
+                if before != record { changes.push((before, record)); }
+            } else {
+                added.push(record);
+            }
+        }
+        Self { added, removed: previous.into_keys().collect(), changes }
+    }
+}
+
+/// Apply source changes to the existing world while retaining surviving entity handles.
+pub fn reconcile_live_prefabs(world: &mut World) -> Result<PrefabReconcileReport, TxError> {
+    if !world.contains_resource::<PrefabSourceRegistry>() { return Ok(PrefabReconcileReport::default()); }
+    let before = capture_scene_document(world, "");
+    let mut after = before.clone();
+    let report = world.resource_scope(|_, mut registry: Mut<PrefabSourceRegistry>| reconcile_scene_prefabs(&mut after, &mut registry))?;
+    if report.has_effective_change || report.has_link_change {
+        apply_instance(world, &PrefabInstancePlan::between(before, after), &mut Vec::new())?;
+    }
+    if report.has_effective_change { crate::hierarchy::update_hierarchy_order(world); }
+    world.resource_scope(|world, mut registry: Mut<PrefabSourceRegistry>| registry.refresh_live_nodes(world));
+    Ok(report)
+}
+
+fn apply_instance(world: &mut World, plan: &PrefabInstancePlan, spawned: &mut Vec<Entity>) -> Result<PrefabInstanceBefore, TxError> {
+    let mut ids = live_ids(world);
+    let resolved = |id: &u64| ids.get(id).copied().ok_or(TxError::UnknownEntity(*id));
+    let removed_set = plan.removed.iter().map(resolved).collect::<Result<HashSet<_>, _>>()?;
+    let removed = ordered_members(world, &removed_set);
+    let mut changes = Vec::with_capacity(plan.changes.len());
+    for (before, after) in &plan.changes {
+        let entity = resolved(&before.stable_id)?;
+        validate_prefab_fields(after)?;
+        let map = prepare_map_patch(world, entity, before, after)?;
+        changes.push((PrefabNodeSnapshot { entity, before: before.clone(), after: after.clone() }, map));
+    }
+    for record in &plan.added {
+        let link = record.prefab_link.as_ref().ok_or(TxError::InvalidPrefabRoot(record.stable_id))?;
+        if ids.contains_key(&record.stable_id) || !ids.contains_key(&link.instance_root_id) {
+            return Err(TxError::InvalidPrefabRoot(link.instance_root_id));
+        }
+    }
+    let added = &plan.added;
+    let mut inverse = Vec::new();
+    if !added.is_empty() {
+        let document_ids = added.iter().map(|record| (record.stable_id, record.stable_id)).collect();
+        let allocated = spawn_records(world, added, SCENE_SCHEMA_VERSION, None, Some(&ids), Some(&HashMap::new()), Some(&document_ids))?;
+        let mut created = Vec::with_capacity(added.len());
+        for record in added {
+            let entity = allocated[&record.stable_id];
+            let link = record.prefab_link.as_ref().expect("new instance member");
+            let state = world.get_resource::<PrefabSourceRegistry>().and_then(|registry| registry.get(&link.source))
+                .map_or(PrefabSourceState::MissingAsset, |asset| asset.state.clone());
+            world.entity_mut(entity).insert(PrefabInstanceNode::from_link(link, ids[&link.instance_root_id], state));
+            created.push(entity);
+        }
+        spawned.extend(&created);
+        ids.extend(allocated);
+        inverse.push(InverseOp::DespawnCanvas(created));
+    }
+    let removed: Vec<_> = removed.into_iter().map(|entity| {
+        ids.remove(&record_id(world, entity));
+        InverseOp::RespawnRemoved(Box::new(RemovedEntity::remove(world, entity).expect("planned live Prefab member")))
+    }).collect();
+    for (mut change, map) in changes {
+        apply_record_patch(world, change.entity, &change.before, &change.after, &ids, map);
+        change.after = capture_document_record(world, change.entity).expect("edited Prefab member");
+        inverse.push(InverseOp::RestorePrefabNode(Box::new(change)));
+    }
+    // The inverse must recreate old members before reconnecting existing records to them.
+    inverse.extend(removed);
+    Ok(PrefabInstanceBefore { operations: inverse, replay: None })
+}
+
+pub(super) struct PrefabEdit {
+    entity: Entity,
+    before: EntityRecord,
+}
+
+pub(super) fn capture_edit(world: &mut World, op: &SceneOp, spawned: &[Entity]) -> Result<Option<PrefabEdit>, TxError> {
+    let bits = match op {
+        SceneOp::SetPrefabField { entity_bits, .. } | SceneOp::SetName { entity_bits, .. } | SceneOp::SetTransform { entity_bits, .. }
+        | SceneOp::SetParent { entity_bits, .. } | SceneOp::SetMeshColor { entity_bits, .. } | SceneOp::EditParticle2D { entity_bits, .. }
+        | SceneOp::SetScripts { entity_bits, .. } | SceneOp::SetGridCellSize { entity_bits, .. } | SceneOp::SetTilemapStyle { entity_bits, .. }
+        | SceneOp::PatchTileCells { entity_bits, .. } | SceneOp::AddLight2D { entity_bits, .. } | SceneOp::UpdateLight2D { entity_bits, .. }
+        | SceneOp::RemoveLight2D { entity_bits, .. } | SceneOp::AddShadowCaster2D { entity_bits, .. } | SceneOp::UpdateShadowCaster2D { entity_bits, .. }
+        | SceneOp::RemoveShadowCaster2D { entity_bits, .. } | SceneOp::SetSpriteLightMode { entity_bits, .. }
+        | SceneOp::AddCameraFollow2D { entity_bits, .. } | SceneOp::UpdateCameraFollow2D { entity_bits, .. }
+        | SceneOp::RemoveCameraFollow2D { entity_bits, .. } | SceneOp::SwitchCameraFollow2DToOrthographic { entity_bits, .. }
+        | SceneOp::RemoveCamera3D { entity_bits, .. } => *entity_bits,
+        SceneOp::SetCanvasComponent { entity_bits, component } => {
+            if matches!(component.as_ref(), CanvasComponentEdit::FixedJoint2D(_) | CanvasComponentEdit::HingeJoint2D(_) | CanvasComponentEdit::CanvasGroup(_)) { return Ok(None); }
+            if matches!(component.as_ref(), CanvasComponentEdit::LightMode2D(_))
+                && Entity::try_from_bits(*entity_bits).is_none_or(|entity| world.get::<Tilemap>(entity).is_none()) { return Ok(None); }
+            *entity_bits
+        }
+        SceneOp::BindCanvasControl { owner, .. } => owner.resolve(world, spawned)?.to_bits(),
+        _ => return Ok(None),
+    };
+    let entity = entity_from_bits(bits)?;
+    if world.get::<PrefabInstanceNode>(entity).is_none() { return Ok(None); }
+    assign_document_ids(world);
+    validate_edit_input(op)?;
+    let before = capture_document_record(world, entity).ok_or(TxError::UnknownEntity(bits))?;
+    Ok(Some(PrefabEdit { entity, before }))
+}
+
+fn validate_edit_input(op: &SceneOp) -> Result<(), TxError> {
+    fn finite(value: &impl serde::Serialize) -> Result<(), TxError> { canon_eq(value, value)?; Ok(()) }
+    match op {
+        SceneOp::SetTransform { translation, rotation, scale, .. } => finite(&(*translation, *rotation, *scale)),
+        SceneOp::SetMeshColor { base_color, metallic, roughness, .. } => finite(&(*base_color, *metallic, *roughness)),
+        SceneOp::SetCanvasComponent { component, .. } => match component.as_ref() {
+            CanvasComponentEdit::Image(value) => finite(value),
+            CanvasComponentEdit::Rect(value) => finite(value),
+            CanvasComponentEdit::Slider(value) => finite(&value.clone().map(|value| value.map_bindings(|_| crate::CanvasEntityBinding::Unassigned))),
+            CanvasComponentEdit::Dropdown(value) => finite(&value.clone().map(|value| value.map_bindings(|_| crate::CanvasEntityBinding::Unassigned))),
+            _ => Ok(()),
+        },
+        _ => Ok(()),
+    }
+}
+
+impl PrefabEdit {
+    pub(super) fn finish(self, world: &mut World) -> Result<Option<(Entity, BTreeSet<String>)>, TxError> {
+        let after = capture_document_record(world, self.entity).ok_or(TxError::UnknownEntity(self.entity.to_bits()))?;
+        let node = world.get::<PrefabInstanceNode>(self.entity).ok_or(TxError::InvalidPrefabRoot(self.entity.to_bits()))?;
+        let template = source(world, node).and_then(|source| source.entities.iter().find(|record| record.stable_id == node.source_entity_id));
+        let ids = if template.is_some() { source_ids(world, node.instance_root) } else { HashMap::new() };
+        let edit = track_prefab_edits(&self.before, &after, template, &ids)?;
+        Ok(edit.has_effective_change.then_some((self.entity, edit.overridden_fields)))
+    }
+}
+
+#[cfg(test)]
+#[path = "prefab_transaction_tests.rs"]
+mod tests;
+
+pub(super) fn despawn_count(world: &World, bits: u64, unpacked: &HashSet<Entity>) -> usize {
+    let Ok(entity) = entity_from_bits(bits) else { return 1; };
+    if unpacked.contains(&entity) || world.get::<PrefabInstanceNode>(entity).is_none_or(|node| node.instance_root != entity) { return 1; }
+    members(world, entity).len()
+}
+
+pub(super) fn preflight_topology(world: &World, ops: &[SceneOp]) -> Result<(), TxError> {
+    let mut unpacked = HashSet::new();
+    for op in ops {
+        validate_topology(world, op, &unpacked)?;
+        if let SceneOp::UnpackPrefabInstance { instance_root_bits } = op { unpacked.insert(entity_from_bits(*instance_root_bits)?); }
+    }
+    Ok(())
+}
+
+fn apply_native(
+    world: &mut World, op: &SceneOp, spawned: &mut Vec<Entity>, effects: &mut super::PatchEffects,
+) -> Result<InverseOp, TxError> {
+    if let SceneOp::PatchTileCells { entity_bits, edits } = op
+        && Entity::try_from_bits(*entity_bits).is_some_and(|entity| world.get::<PrefabInstanceNode>(entity).is_some())
+    {
+        let edits: Vec<_> = edits.iter().filter(|edit| edit.before.as_ref().map(|tile| tile.tile_guid) != edit.after.as_ref().map(|tile| tile.tile_guid)).cloned().collect();
+        return effects.apply(world, entity_from_bits(*entity_bits)?, &edits);
+    }
+    super::apply_single_op(world, op, spawned, effects)
+}
+
+fn set_overrides(world: &mut World, entity: Entity, fields: BTreeSet<String>) -> Result<InverseOp, TxError> {
+    let mut node = world.get_mut::<PrefabInstanceNode>(entity).ok_or(TxError::InvalidPrefabRoot(entity.to_bits()))?;
+    Ok(InverseOp::RestorePrefabOverrides(entity, std::mem::replace(&mut node.overridden_fields, fields)))
+}
+
+pub(super) fn apply_tracked(
+    world: &mut World, op: &SceneOp, spawned: &mut Vec<Entity>, effects: &mut super::PatchEffects, inverse: &mut Vec<InverseOp>,
+) -> Result<Option<PrefabReplay>, TxError> {
+    let edit = capture_edit(world, op, spawned)?;
+    let mut applied = apply_native(world, op, spawned, effects)?;
+    let replay = match &mut applied {
+        InverseOp::RestorePrefabNode(node) if edit.is_none() => Some(PrefabReplay::Node(node.clone())),
+        InverseOp::RestorePrefabInstance(instance) => instance.replay.take().map(PrefabReplay::Instance),
+        InverseOp::Noop => Some(PrefabReplay::Skip),
+        _ => None,
+    };
+    inverse.push(applied);
+    if let Some(edit) = edit {
+        if let Some((entity, fields)) = edit.finish(world)? {
+            inverse.push(set_overrides(world, entity, fields.clone())?);
+            return Ok(Some(PrefabReplay::Overrides(entity, fields)));
+        }
+        super::apply_inverse_op(world, inverse.pop().expect("ordinary edit inverse"), true);
+        inverse.push(InverseOp::Noop);
+        return Ok(Some(PrefabReplay::Skip));
+    }
+    Ok(replay)
+}
+
+pub(super) fn replay(
+    world: &mut World, op: &SceneOp, replay: Option<&PrefabReplay>, spawned: &mut Vec<Entity>,
+    effects: &mut super::PatchEffects, inverse: &mut Vec<InverseOp>,
+) -> Result<(), TxError> {
+    match replay {
+        Some(PrefabReplay::Skip) => {}
+        Some(PrefabReplay::Node(node)) => {
+            let ids = live_ids(world);
+            if ids.get(&node.before.stable_id) != Some(&node.entity) { return Err(TxError::UnknownEntity(node.entity.to_bits())); }
+            let tilemap = prepare_map_patch(world, node.entity, &node.before, &node.after)?;
+            apply_record_patch(world, node.entity, &node.before, &node.after, &ids, tilemap);
+            inverse.push(InverseOp::RestorePrefabNode(node.clone()));
+        }
+        Some(PrefabReplay::Instance(plan)) => inverse.push(InverseOp::RestorePrefabInstance(Box::new(apply_instance(world, plan, spawned)?))),
+        Some(PrefabReplay::Overrides(entity, fields)) => {
+            if world.get::<PrefabInstanceNode>(*entity).is_none() { return Err(TxError::InvalidPrefabRoot(entity.to_bits())); }
+            inverse.push(apply_native(world, op, spawned, effects)?);
+            inverse.push(set_overrides(world, *entity, fields.clone())?);
+        }
+        None => inverse.push(apply_native(world, op, spawned, effects)?),
+    }
+    Ok(())
+}
+
+/// Read the authored value used as a native Inspector gesture baseline.
+pub fn read_live_prefab_field(world: &mut World, entity: Entity, key: &PrefabFieldId) -> Result<Option<PrefabFieldValue>, TxError> {
+    node(world, entity.to_bits())?;
+    let record = capture_document_record(world, entity).ok_or(TxError::UnknownEntity(entity.to_bits()))?;
+    Ok(read_prefab_field(&record, key)?)
+}
+
+/// Apply a temporary value while leaving the override set and transaction history intact.
+pub fn preview_live_prefab_field(world: &mut World, entity: Entity, key: &PrefabFieldId, value: Option<&PrefabFieldValue>) -> Result<(), TxError> {
+    set_field(world, entity.to_bits(), key.as_str(), value)?;
+    Ok(())
+}

@@ -104,6 +104,7 @@ impl From<EntityV21> for EntityRecord {
             sprite_skin_2d: entity.sprite_skin_2d.map(Into::into),
             camera_follow_2d: None,
             snapshot_record_id: None,
+            prefab_link: None,
         }
     }
 }

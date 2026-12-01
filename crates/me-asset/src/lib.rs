@@ -19,6 +19,8 @@ pub mod material;
 pub mod meta;
 mod model_index;
 pub use model_index::{ModelAssetIndex, ModelSource};
+mod prefab_index;
+pub use prefab_index::{PrefabAssetIndex, PrefabAssetLocation, PrefabAssetMatch, PrefabIndexError, create_prefab_asset};
 mod rule_tile;
 mod script_index;
 pub mod server;
