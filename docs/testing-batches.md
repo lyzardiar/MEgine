@@ -4526,3 +4526,8 @@ CIFU-01 归因：`git diff --numstat af8b921 76af5b2 -- <五个高水位文件>`
 - 运行 `python -B <前置回执目录>/derive_truth.py assets/canvas-font-assets/scripts/fa_truth.json`，33 个几何探针及折行真值通过，退出 0。定宽 85 px 下标准体首选 150×50，宽体首选 180×75。FA-05b 焦点态像素取字形内部，失焦后复核规范探针，避免光标覆盖。
 - 运行 `python -B scripts/prepare-canvas-font-mutations.py --wide-font <前置宽体>/MeTestLatin.ttf`，真实夹具七个隔离状态生成成功，退出 0。基线、FA-04 调序还原、FA-06 字体恢复三者指纹相同，FA-07 只替换字体并保留 Latin GUID 与侧车字节。`python -B scripts/test-canvas-font-mutations.py` 退出 0，固定样本退出 0，七个非法输入各退出 1。`npm run check:asset-meta`、`git diff --cached --check` 均退出 0。
 - 交 `task_47d99a79` 复核夹具。由 `task_4bbc6c87` 固定 Release 后验证字面切换、撤销、缺失恢复、热重导入发布帧和 FA-08 双端像素与独立包。当前风险集中在这些运行时状态转换。[命令、退出码和指纹](../tmp/docs-artifacts/testing-batches/canvas-font-assets/task_dfdcaa33/receipt.json)
+
+## Canvas 字体候选的旧 Editor 复合抓帧（`subtask_13aea16e`）
+
+- 在 `0a0a2c7` 应用与旧基线 `746624d` 相同的捕获修正。旧 `--verify-canvas-editor` 夹具以日志序号和稳定根路径、耗时占位值构建 UI 树。保留真实编辑器日志、状态变化、旧夹具断言和 1600×900 全窗口合成。
+- `python -B scripts/verify-canvas-editor-legacy.py --baseline <旧端两次目录> --candidate <候选两次目录> --report <新回执>` 核对 16 个完整 RGBA 帧，包含原失败的 00、05、10～15。两端各自复抓和两轮跨版本均以最大通道差 `0` 为门槛。旧冻结四轮复算退出 `1`，8 组失败与原指纹一致；修正后的首轮跨版本 16／16 达到 `0`。完整复抓结论、原图指纹和命令保存在回执中。[定向复抓与逐组回执](../tmp/docs-artifacts/testing-batches/canvas-font-assets/subtask_13aea16e/commands.json)

@@ -31,6 +31,7 @@ mod controls;
 mod standard_controls;
 mod narrow;
 mod focus_nav;
+mod legacy_composite;
 mod modes;
 mod physics;
 mod physics_joints;
@@ -187,7 +188,7 @@ fn verify(output: &Path) -> Result<(), Box<dyn std::error::Error>> {
     editor.click("OrderDecBtn");
     editor.state.select_by_name(&mut editor.app, BUTTON);
     let edit_pose = editor.snapshot();
-    let edit_view = editor.capture(&output.join("01-edit.png"))?;
+    let edit_view = editor.capture_legacy_composite(&output.join("01-edit.png"))?;
     let initial_text = editor.counter();
     let pixel = editor.button_position("game_view");
     editor.click_position(pixel);
@@ -197,7 +198,7 @@ fn verify(output: &Path) -> Result<(), Box<dyn std::error::Error>> {
     assert!(editor.state.is_playing);
     let first_play_text = "Clicks: 0 | Crate Order: 2 (Behind)";
     assert_eq!(editor.counter(), first_play_text);
-    editor.capture(&output.join("00-play-initial.png"))?;
+    editor.capture_legacy_composite(&output.join("00-play-initial.png"))?;
     let pixel = editor.button_position("game_view");
     editor.pointer(pixel, ElementState::Pressed);
     editor.pointer([0.0, 0.0], ElementState::Released);
@@ -208,7 +209,7 @@ fn verify(output: &Path) -> Result<(), Box<dyn std::error::Error>> {
     let one_click_text = "Clicks: 1 | Crate Order: 10 (Front)";
     assert_eq!(editor.counter(), one_click_text);
     assert_eq!(editor.sprite_order(), 10);
-    let play_view = editor.capture(&output.join("02-play-after-click.png"))?;
+    let play_view = editor.capture_legacy_composite(&output.join("02-play-after-click.png"))?;
     let stage = find_named_rect(&editor.tree(), "game_view").unwrap();
     let x = (stage.x + stage.width * 0.5) as u32;
     let y = (stage.y + stage.height * 0.5) as u32;
@@ -236,9 +237,9 @@ fn verify(output: &Path) -> Result<(), Box<dyn std::error::Error>> {
     assert_eq!(editor.sprite_order(), 3);
     assert!(editor.state.redo(&mut editor.app).is_some());
     assert_eq!(editor.sprite_order(), 2);
-    editor.capture(&output.join("03-stop.png"))?;
+    editor.capture_legacy_composite(&output.join("03-stop.png"))?;
     editor.state.game_aspect = GameAspect::Ratio9x16;
-    editor.capture(&output.join("04-portrait.png"))?;
+    editor.capture_legacy_composite(&output.join("04-portrait.png"))?;
     verify_importer(&mut editor, &fixture, &output)?;
     println!("Canvas 2D: File menu, Sprite order edit, RectTool undo/redo, Save/reopen, drag-off cancellation, Play/Pause and Stop passed ({changed} changed overlap pixels)");
     verify_camera_recovery(&mut editor, &output)?;
@@ -253,7 +254,7 @@ fn verify(output: &Path) -> Result<(), Box<dyn std::error::Error>> {
     assert!(editor.state.is_playing && !scene.draws.is_empty());
     assert_eq!(scene.camera.projection, CameraProjection::Perspective);
     editor.state.game_aspect = GameAspect::Ratio16x9;
-    editor.capture(&output.join("05-legacy-3d-play.png"))?;
+    editor.capture_legacy_composite(&output.join("05-legacy-3d-play.png"))?;
     editor.click("PlayButton");
     assert!(!editor.state.is_playing);
     println!("Legacy 3D: PBR Showcase Calibration JSON scene entered Play and retained perspective rendering");
@@ -313,7 +314,7 @@ fn verify_importer(editor: &mut Verification, fixture: &Path, output: &Path) -> 
     let meta_after = crate::canvas_preview::asset_meta(&path).unwrap();
     assert_eq!(meta_before.guid, meta_after.guid);
     assert_eq!(meta_after.sprite.pixels_per_unit, 80.0);
-    editor.capture(&output.join("06-sprite-importer.png"))?;
+    editor.capture_legacy_composite(&output.join("06-sprite-importer.png"))?;
     let tree = editor.tree();
     let tile = find_named_rect(&tree, &format!("ProjItem_{index}")).unwrap();
     let scene = find_named_rect(&tree, "scene_view").unwrap();
@@ -333,13 +334,13 @@ fn verify_camera_recovery(editor: &mut Verification, output: &Path) -> VerifyRes
     editor.state.game_aspect = GameAspect::Ratio16x9;
     let original = editor.entity("Main Camera 2D");
     let world_pixel = |[red, green, blue, _]: [u8; 4]| red < 30 && green > 145 && blue > 185;
-    let before = editor.capture(&output.join("07-active-camera.png"))?;
+    let before = editor.capture_legacy_composite(&output.join("07-active-camera.png"))?;
     let baseline = pixel_count(&before, editor.game_center(), world_pixel);
     assert!(baseline > 100, "expected a visibly rendered world sprite, got {baseline} pixels");
 
     editor.app.world.get_mut::<Camera3D>(original).unwrap().active = false;
     editor.app.tick_edit_only();
-    let missing = editor.capture(&output.join("08-no-active-camera.png"))?;
+    let missing = editor.capture_legacy_composite(&output.join("08-no-active-camera.png"))?;
     let tree = editor.tree();
     let game = find_named_rect(&tree, "game_view").unwrap();
     let warning = find_named_rect(&tree, "GameNoCameraWarning").unwrap();
@@ -355,7 +356,7 @@ fn verify_camera_recovery(editor: &mut Verification, output: &Path) -> VerifyRes
     let camera = editor.app.world.get::<Camera3D>(created).unwrap();
     assert!(camera.active && camera.projection == CameraProjection::Orthographic);
     assert!(find_named_rect(&editor.tree(), "GameNoCameraWarning").is_none());
-    let recovered = editor.capture(&output.join("09-camera-recovered.png"))?;
+    let recovered = editor.capture_legacy_composite(&output.join("09-camera-recovered.png"))?;
     let restored = pixel_count(&recovered, editor.game_center(), world_pixel);
     assert_eq!(restored, baseline, "the default 2D camera must restore the sample framing");
     assert!(editor.state.undo(&mut editor.app).is_some());
@@ -379,7 +380,7 @@ fn verify_sprite_recovery(editor: &mut Verification, output: &Path) -> VerifyRes
     editor.state.focus_panel = crate::state::FocusPanel::Hierarchy;
     editor.state.select_entity(Some(entity), &editor.app);
     editor.state.open_dock_panel("console", "Console", &["project"]);
-    let valid = editor.capture(&output.join("10-sprite-valid.png"))?;
+    let valid = editor.capture_legacy_composite(&output.join("10-sprite-valid.png"))?;
     let magenta = |[r, g, b, _]: [u8; 4]| r > 125 && b > 125 && g.saturating_add(30) < r.min(b);
     assert_eq!(pixel_count(&valid, editor.game_center(), magenta), 0);
     check_sprite_picker(editor, "prop_crate.png", false);
@@ -389,8 +390,8 @@ fn verify_sprite_recovery(editor: &mut Verification, output: &Path) -> VerifyRes
         sprite.sprite_guid = Some(me_base::AssetGuid::from_hash(ABSENT.as_bytes()));
         sprite.sprite_path = ABSENT.into();
     }
-    editor.capture(&output.join("11-sprite-missing-first.png"))?;
-    let missing = editor.capture(&output.join("12-sprite-missing-console.png"))?;
+    editor.capture_legacy_composite(&output.join("11-sprite-missing-first.png"))?;
+    let missing = editor.capture_legacy_composite(&output.join("12-sprite-missing-console.png"))?;
     let missing_pixels = pixel_count(&missing, editor.game_center(), magenta);
     assert!(missing_pixels > 25, "missing sprite must be rendered in magenta, got {missing_pixels} pixels");
     check_sprite_picker(editor, "Missing (absent.png)", true);
@@ -400,7 +401,7 @@ fn verify_sprite_recovery(editor: &mut Verification, output: &Path) -> VerifyRes
     assert_eq!(warning_count(&editor.state), 1);
     editor.click("SpriteAssetPickBtn");
     editor.click("CanvasPick_SpriteAssetPickBtn_none");
-    let empty = editor.capture(&output.join("13-sprite-empty.png"))?;
+    let empty = editor.capture_legacy_composite(&output.join("13-sprite-empty.png"))?;
     let sprite = editor.app.world.get::<SpriteRenderer>(entity).unwrap();
     assert!(sprite.sprite_guid.is_none() && sprite.sprite_path.is_empty());
     assert_eq!(pixel_count(&empty, editor.game_center(), magenta), 0);
@@ -410,7 +411,7 @@ fn verify_sprite_recovery(editor: &mut Verification, output: &Path) -> VerifyRes
     assert_eq!(warning_count(&editor.state), 1);
 
     assert!(editor.state.undo(&mut editor.app).is_some());
-    editor.capture(&output.join("14-sprite-missing-undo.png"))?;
+    editor.capture_legacy_composite(&output.join("14-sprite-missing-undo.png"))?;
     assert_eq!(warning_count(&editor.state), 1, "the missing reference must warn once across frames and reassignment");
     let path = editor.state.project_root.join(&original.sprite_path);
     let index = editor.state.asset_index.iter().position(|entry| entry.path == path).unwrap();
@@ -418,7 +419,7 @@ fn verify_sprite_recovery(editor: &mut Verification, output: &Path) -> VerifyRes
     editor.click(&format!("CanvasPick_SpriteAssetPickBtn_{index}"));
     let sprite = editor.app.world.get::<SpriteRenderer>(entity).unwrap();
     assert_eq!((&sprite.sprite_guid, &sprite.sprite_path), (&original.sprite_guid, &original.sprite_path));
-    let recovered = editor.capture(&output.join("15-sprite-rebound.png"))?;
+    let recovered = editor.capture_legacy_composite(&output.join("15-sprite-rebound.png"))?;
     check_sprite_picker(editor, "prop_crate.png", false);
     let center = editor.game_center();
     assert_eq!(pixel_count(&recovered, center, magenta), 0);
@@ -480,9 +481,17 @@ impl Verification {
     }
 
     fn tree(&mut self) -> UiTree {
-        let [w, h] = self.dimensions;
+        self.refresh_tree_inputs();
+        self.build_tree()
+    }
+
+    fn refresh_tree_inputs(&mut self) {
         crate::timeline_2d_actions::sync(&mut self.state, &self.app);
         crate::timeline_2d_actions::refresh_diagnostics(&mut self.state, &mut self.app);
+    }
+
+    fn build_tree(&mut self) -> UiTree {
+        let [w, h] = self.dimensions;
         workspace::build_editor_ui_tree(&crate::theme_ext::build_ide_theme(), &mut self.app, &self.state, w as f32, h as f32)
     }
 
