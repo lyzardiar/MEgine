@@ -2,6 +2,8 @@
 
 use crate::cook::CookSummary;
 use crate::sprite_normals::{SpritePayload, scene_paths};
+use crate::font_pack::{FontPack, is_loose_font};
+use crate::package_output::stage_package;
 use me_app::App;
 use me_asset::{AssetMeta, ScriptAssetIndex, SpriteAssetIndex, SpriteAtlasCatalog, is_script_asset};
 use me_base::Vec3;
@@ -15,7 +17,7 @@ use std::collections::{BTreeSet, HashSet};
 use std::path::{Path, PathBuf};
 
 #[derive(Serialize)]
-struct BuildManifest {
+struct BuildManifest<'a> {
     project_name: String,
     target: String,
     player_binary: String,
@@ -23,6 +25,10 @@ struct BuildManifest {
     textures_cooked: usize,
     meshes_cooked: usize,
     total_triangles: u64,
+    fonts_packaged: usize,
+    font_bytes: u64,
+    font_sources: std::collections::BTreeMap<&'a str, &'a BTreeSet<String>>,
+    font_payload: std::collections::BTreeMap<String, String>,
 }
 
 pub(crate) fn basic_scene(app: &mut App, name: String) -> me_scene::SceneAsset {
@@ -107,9 +113,14 @@ globalThis.onBatchUpdate = function(dt, count, inBuf, cmdBuf) {
 
 /// Cook a project and assemble a standalone runnable Player directory.
 pub fn build_project(project_dir: &Path, out_dir: &Path) -> Result<(CookSummary, PathBuf), String> {
-    let (summary, payload) = SpritePayload::cook(project_dir)?;
-    std::fs::create_dir_all(out_dir).map_err(|e| e.to_string())?;
+    let fonts = FontPack::collect(project_dir, true)?;
+    let (mut summary, payload) = SpritePayload::cook(project_dir)?;
+    summary.fonts_packaged = fonts.count();
+    summary.font_bytes = fonts.bytes();
+    stage_package(out_dir, |stage| publish_desktop(project_dir, stage, summary, payload, &fonts))
+}
 
+fn publish_desktop(project_dir: &Path, out_dir: &Path, summary: CookSummary, payload: SpritePayload, fonts: &FontPack) -> Result<(CookSummary, PathBuf), String> {
     let cache_src = project_dir.join("Library").join("Cache");
     if cache_src.exists() {
         let atlas_cache = SpriteAtlasCatalog::index_path(project_dir);
@@ -154,6 +165,7 @@ pub fn build_project(project_dir: &Path, out_dir: &Path) -> Result<(CookSummary,
         startup = packaged_scene(out_dir, startup);
     }
     payload.stage(project_dir, out_dir, &summary)?;
+    fonts.stage(out_dir)?;
 
     let player_name = if cfg!(windows) {
         "me-player.exe"
@@ -188,6 +200,10 @@ pub fn build_project(project_dir: &Path, out_dir: &Path) -> Result<(CookSummary,
         textures_cooked: summary.textures_cooked,
         meshes_cooked: summary.meshes_cooked,
         total_triangles: summary.total_triangles,
+        fonts_packaged: summary.fonts_packaged,
+        font_bytes: summary.font_bytes,
+        font_sources: fonts.sources(),
+        font_payload: fonts.payload_hashes(),
     };
     let manifest_path = out_dir.join("build-manifest.ron");
     let ron_str = ron::ser::to_string_pretty(&manifest, ron::ser::PrettyConfig::default())
@@ -204,7 +220,7 @@ fn copy_dir_recursive(src: &Path, dst: &Path, exclude: Option<&Path>) -> Result<
         let to = dst.join(entry.file_name());
         if from.is_dir() {
             copy_dir_recursive(&from, &to, exclude)?;
-        } else if from.is_file() {
+        } else if from.is_file() && !is_loose_font(&from) {
             std::fs::copy(&from, &to).map_err(|e| e.to_string())?;
         }
     }

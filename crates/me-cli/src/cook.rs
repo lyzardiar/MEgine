@@ -1,6 +1,7 @@
 //! Parallel project asset cooker (`me-cli cook`) powered by `me_jobs` and `me_asset::CookCache`.
 
 use crate::sprite_normals::{AuthoredSprites, SpriteNormals};
+use crate::font_pack::FontPack;
 use me_asset::{
     AssetMeta, CookCache, CookKey, ImporterKind, RuleTileSpriteDependency, SpriteAssetIndex, SpriteAtlas, SpriteAtlasCatalog, TileAssetIndex, TileSpriteDependency, bake_sprite_atlases_for_cook, cook_gltf_mesh,
     cook_texture_bc5_normal, cook_texture_bc7, import_sprite, load_cooked_mesh, load_cooked_texture,
@@ -15,6 +16,10 @@ use std::time::Instant;
 
 #[derive(Clone, Debug, Default, Serialize)]
 pub struct CookSummary {
+    #[serde(default)]
+    pub fonts_packaged: usize,
+    #[serde(default)]
+    pub font_bytes: u64,
     pub textures_cooked: usize,
     pub meshes_cooked: usize,
     pub sprite_atlases_cooked: usize,
@@ -139,8 +144,12 @@ fn clean_cache_except_atlases(cache_dir: &Path, atlas_dir: &Path) -> std::io::Re
 }
 
 pub fn cook_project(project_dir: &Path, clean_cache: bool) -> Result<CookSummary, String> {
+    let fonts = FontPack::collect(project_dir, false)?;
     let sprites = SpriteAssetIndex::scan(project_dir).map_err(|err| err.to_string())?;
-    cook_with_sprites(project_dir, clean_cache, &sprites, None)
+    let mut summary = cook_with_sprites(project_dir, clean_cache, &sprites, None)?;
+    summary.fonts_packaged = fonts.count();
+    summary.font_bytes = fonts.bytes();
+    Ok(summary)
 }
 
 pub(crate) fn cook_with_sprites(project_dir: &Path, clean_cache: bool, sprites: &SpriteAssetIndex, authored: Option<&AuthoredSprites>) -> Result<CookSummary, String> {
@@ -359,6 +368,8 @@ pub(crate) fn cook_with_sprites(project_dir: &Path, clean_cache: bool, sprites: 
     }).collect();
 
     Ok(CookSummary {
+        fonts_packaged: 0,
+        font_bytes: 0,
         textures_cooked: tex_count.load(Ordering::Relaxed),
         meshes_cooked: mesh_count.load(Ordering::Relaxed),
         sprite_atlases_cooked: atlases.len(),
