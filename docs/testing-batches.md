@@ -4614,3 +4614,34 @@ Editor 离屏 8 组通过，退出 `0`。五个检查点的两端状态（共 10
 全帧门禁仍失败。最大差值在 F0 的 (921, 452)，Editor RGBA `[238, 118, 89, 255]`，Player `[191, 121, 108, 255]`。两端输出均为 1280×720 RGBA8，目标格式为 `Rgba8UnormSrgb`。Editor GameView 探针显式设 `render_scale = 1.0` 并传入视口深度。Player 保留 Ultra 默认 `render_scale = 1.25` 字段，离屏入口直接指定 1280×720，由渲染器管理深度。这些配置来自冻结源码，GPU 后端和输出尺寸由运行回执确认。将配置、五对原始 PNG 和逐帧差值交 `task_37ca2b76` 核对共享抓帧路径。原生走查沿用既有可运行候选，本轮全帧复验尚未放行。
 
 首轮驱动退出 `1` 的原始回执保留于 `replay/capture-failed/comparison.json`。本轮 `receipt.json` SHA-256 为 `96e41281e0b1e117ae9e78b9de50dfee2f35a96e7412990e2133a32348569d0d`。
+
+### 四轨抓帧照明校准 Release 复验（task_c63bbb57）
+
+候选 `f3be914015bf902d1cf85dae43574f16d38444dd` 已核对远端。在干净树由 PATH 中受管 Cargo 使用共享 `target/` 构建 Windows x64 Release Editor。相对 `88c35fd` 仅变更 Editor 的四个源文件和本文档，工具链、配置、Cargo 锁文件及四轨夹具树 `6ff1f20` 一致。复用 `88c35fd` Player，复算双端程序、首轮 77 份证据与 MSCENE22～25 固定见证指纹。沿用 146 项跨包回归，退出 `0`。本轮 Editor 与 Player 两端 `--engine-info` 均退出 `0`。
+
+| 程序 | 冻结路径 | SHA-256 |
+| --- | --- | --- |
+| Editor | `target/physics-3d-release-f3be914/bin/me-editor.exe` | `66c0abc70aabcdeeb9039c787eb1ca2c40f238b8a377f10fbc0d85ef95f3152b` |
+| Player | `target/physics-3d-release-88c35fd/bin/me-player.exe` | `6101256fc8799a365fda4a782817254a0e43700980d407170453687175490857` |
+
+两端运行于 AMD Radeon RX 6800 XT／Vulkan，输出 1280×720 RGBA8，使用 `Rgba8UnormSrgb` 和渲染器管理的 `Depth32Float`，环境默认 IBL 强度为 0.45。Editor 探针设 Ultra 档和 1.0 缩放，Player 离屏入口显式指定 1280×720。GPU、后端与尺寸来自运行回执，其余来自冻结源码。
+
+| 检查点 | 最大 RGBA 通道差（LSB，门槛 ≤2） | 变化像素 | 累计事件 | 双端最大位姿误差 |
+| --- | ---: | ---: | ---: | ---: |
+| F0 | 0 | 0 | 0 | 0 |
+| F30 | 0 | 0 | 2 | 0 |
+| F60 | 0 | 0 | 6 | 0 |
+| F46（F45 删除） | 0 | 0 | 6 | 0 |
+| F90（F45 删除） | 0 | 0 | 8 | 0 |
+
+五对帧全部通过。十份运行快照均与首轮一致。F0 为 9 刚体／11 碰撞体，F46 为 8／10，唯一的碰撞退出和触发退出各一次，旧句柄移除，射线当步命中 `Back_Target`。F90 终态和有序事件完全对齐，接触载荷零差值。Editor 离屏八组通过，MSCENE26 往返样本 SHA-256 与首轮相同。P3D-01～12 的自动门禁见 `receipt.json` 各项，原生拾取、混合 DPI、诊断计数和旧场景视觉／性能交 `task_30fda6db` 复审。
+
+旧 PBR 的 MSCENE03～08 默认值及 `pbr-showcase` 离屏检查通过。抓帧提取 1 份 draw，1280×720 RGBA8 图中 2852 个像素与角点颜色不同。与 `03a1698` 的旧探针图最大差为 15 LSB，已保留两份抓帧供视觉核对。
+
+| 实际命令（候选树） | 退出码 | 证据 |
+| --- | ---: | --- |
+| `cargo build --locked --release -p me-editor --message-format=short -v` | 0 | `source-inputs.json`、`release-build.log`、`candidate.json` |
+| `crew-build -- python -B assets/physics-3d-events-layers/verify.py --editor <冻结 Editor> --player <冻结 Player> --proof <候选树>/tmp/docs-artifacts/testing-batches/physics-3d-events-layers/retest-f3be914 --capture --pixel-threshold 2` | 0 | `command.json`、`driver.log`、`capture/comparison.json` |
+| `python -B <证据根>/summarize.py <候选树> <证据根>` | 0 | `receipt.json` |
+
+证据根为 `tmp/docs-artifacts/testing-batches/physics-3d-events-and-layers/task_c63bbb57/retest-f3be914/`。正式回执 SHA-256 `2b6e35f0a3799d6ab9a1b86733716a31b503acb6fbb9fa8bce2ac990d412708c`。首轮尺寸失败与第二轮像素失败均退出 `1`，原回执及指纹见 `receipt.json` 的复用记录。本轮初次调用因证据目录名与驱动要求不符在抓帧前退出 `1`，保留于 `proof-root-rejected-*`，更正目录后正式复验通过。
