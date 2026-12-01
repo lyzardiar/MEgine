@@ -4542,3 +4542,19 @@ python -B scripts/check-arch.py
 ```
 
 [六项判定](../tmp/docs-artifacts/testing-batches/animation-clip-events/task_55114601/candidate/ue-animation-events.txt) · [F15 轨迹](../tmp/docs-artifacts/testing-batches/animation-clip-events/task_55114601/candidate/f15-worker.log) · [Edit 隔离日志](../tmp/docs-artifacts/testing-batches/animation-clip-events/task_55114601/candidate/edit-worker.log)
+
+## 动画片段事件九场景夹具 · task_3876ccdb
+
+基于 `97a161a` 汇合 `f0c4cc2` 的七份 Clip、Combat Controller、四切片纹理，`c3bd53c` 的五份 QuickJS 脚本，以及 `613030b` 的九个场景和稳定绑定清单。三个资产子目录组和各自提交逐文件核对，作者内容和侧车字节一致。功能变更位于 `assets/animation-clip-events/{Animations,Textures,Scripts,scenes}/`。
+
+3A 使用 `LargeStepSpeed4`，3B 使用 `LargeStepMultiWrap`。Editor Edit 复用 `ForwardOnce`。作者态 `AnimatorSwitch` 保留 G2 与条件转移。G1 从候选复制整个夹具包，仅在副本删除退出时间转移并将 `force_attack_step` 设为 `30`，沿用场景和控制器 GUID。
+| 定向命令 | 退出码 | 结果 |
+| --- | ---: | --- |
+| `python -B <证据目录>/check_fixtures.py <隔离 G1 工程>` | 0 | 23 对 schema v2 资产，80 处 GUID／路径匹配，五份 ES Module 语法通过，32×8 RGBA8 纹理的四段逐像素一致且颜色互异。 |
+| `npm run check:asset-meta` | 0 | 暂存资产无缺侧车或未纳入版本的侧车。 |
+| `cargo run --locked --offline -q -p me-editor --bin me-editor -- --nographics --verify-animation-events <证据目录>/editor` | 0 | UE-AE-01～06 全过。Edit 预览零派发、零 Play VM、零作者写入。 |
+| `git diff --cached --check` | 0 | 暂存差异检查通过。 |
+
+`cargo run --locked --offline -q -p me-scene --example check_animation_event_fixtures` 与 `python -B <证据目录>/check_ordered_traces.py` 均退出 `0`。将证据中的临时示例置于 `crates/me-scene/examples/`，`ME_EVENT_SCENE_PROJECT` 指向集成工作树，`ME_EVENT_G1_PROJECT` 指向隔离副本。加载及快照往返核对 68 条稳定实体记录。九场景的 72 次派发逐条命中预期，含 15 次跳过与 5 条去重告警、一次 `ROLLBACK ops=2`，健康槽继续提交。G1 独立复跑 5 次派发，F30 仅 `onAttackStart`。G2 的 F30 先派发 `onIdleExitReady` 再派发 `onAttackStart`，两条路径的 Banner 都恢复到 `(0,0)`。临时示例和 G1 副本验证后已清理。候选作者资产指纹复核一致。
+
+交 `task_cd735ddf` 对接日志真值与逐行驱动。固定 Release Editor／Player、Windows／WebGPU／Android 载荷闭包交 `task_51e958a6`。本条随动画片段事件专项计数。证据见 [定向回执](../tmp/docs-artifacts/testing-batches/animation-clip-events/task_3876ccdb/receipt.json)、[场景顺序](../tmp/docs-artifacts/testing-batches/animation-clip-events/task_3876ccdb/trace-order.log) 和 [Editor 判定](../tmp/docs-artifacts/testing-batches/animation-clip-events/task_3876ccdb/editor/ue-animation-events.txt)。

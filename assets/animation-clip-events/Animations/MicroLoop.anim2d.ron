@@ -1,0 +1,10 @@
+(
+    version: 1,
+    name: "MicroLoop", ticks_per_second: 60, duration_ticks: 12, wrap_mode: Loop,
+    tracks: [],
+    events: [
+        (tick: 0, slot: 0, function: "onMicroHead", param: Int(1)),
+        (tick: 5, slot: 0, function: "onMicroMid", param: String("mid")),
+        (tick: 12, slot: 0, function: "onMicroTail", param: Bool(true)),
+    ],
+)
