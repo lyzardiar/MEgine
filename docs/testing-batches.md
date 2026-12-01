@@ -2805,6 +2805,24 @@ Windows RX 6800 XT／Vulkan，动画抓图目标为 sRGB、DPI 1。证据位于 
 证据汇总 `tmp/docs-artifacts/testing-batches/canvas-auto-layout/task_ef8c85c1/receipt.md`。最终双端运行位于 `tmp/task-ef8c85c1-integration/tmp/docs-artifacts/testing-batches/canvas-auto-layout/14be9b432b0d4625a130ea00b51443bf/`。GPU 为 RX 6800 XT／Vulkan。定向离屏已完成。原生窗口拖拽、物理键鼠、跨屏 DPI 及其他显卡待批次验证。
 
 
+## 实时 GPU Profiler · Player 报告与 Editor 探针（`subtask_77072229`）
+
+- 代码涉及 `crates/me-player/src/{args,main,presentation,gpu_profile_runner}.rs` 及参数／报告子模块，`crates/me-editor/src/{main,headless_gpu_profiler,headless_frame_debugger}.rs` 及探针断言子模块。Player 报告使用实际固定步离屏绘制，写入共享逻辑帧号、设备特性、Pass 原始 tick、窗口统计与 I/O、丢样计数。常规报告默认 180 帧，`--frames N` 覆盖采样长度。`--benchmark-overhead` 使用 60 帧预热和 5 轮 A/B/C/C/B/A，每段 150 帧，按 §3.3 四项门槛失败退出，失败报告照常保存。
+- Editor 探针检查 GP-01～06、GP-08 与捕获交替。显式禁用和实际未启用 `TIMESTAMP_QUERY` 的注入设备各核对零查询资源与 I/O、CPU 历史和冻结。单独禁止 Compute 时间戳时同帧保留 Render 计时。捕获帧验证 `NotSampled`、零双写和冻结报告／预览 RGBA 保真。GP-07 由 Player 基准入口判断。
+- `cargo test --locked --offline -p me-player --bin me-player --message-format=short -- args::tests gpu_profile_runner::benchmark::tests` 退出 0，10 项通过。覆盖原 Frame Debugger 参数、新报告与基准参数和四项开销门槛的正／负例。使用共享回读 `dc1906e` 和正式 Editor 接线 `5427224` 的 `cargo check --locked --offline -p me-player --message-format=short` 退出 0。回执位于 `tmp/docs-artifacts/testing-batches/gpu-profiler-live/subtask_77072229/`。
+- Editor 定向冒烟使用 `cargo test --locked --offline -p me-editor --bin me-editor --message-format=short gpu_profiler_probe_smoke -- --ignored --nocapture`，将 `ME_GPU_PROFILER_SMOKE_DIR` 指向回执目录。正式接线在 RX 6800 XT／Vulkan 复跑退出 0，1 个用例的 4 项检查均通过。显式禁用和无时间戳特性的设备均为零分配与零 I/O。仅 Compute 降级保留同帧 Render 计时。F13 捕获的实时写入为 0，冻结报告及预览 RGBA 相同，Game 在复测采样到 F39。首轮接线快照的右侧帧柱中心未命中和旧缓存联编日志保留，正式 GP-04／08 继续核验命中。
+- **待固定 Release 候选验证。** `task_35205c5e` 从包含共享回读、Editor 接线和本单的同一提交冻结 EXE，记录程序指纹、实际退出码、设备特性及逐项结果。`task_87127957` 复用同一 Editor 走查。依据 [系统 §4.4](designs/gpu-profiler-live.md) 与 [UE §6](designs/gpu-profiler-live-ue.md)。
+
+```powershell
+$out = 'tmp/docs-artifacts/testing-batches/gpu-profiler-live/task_35205c5e'
+& $editor --nographics --verify-gpu-profiler "$out/editor-live"
+& $editor --nographics --verify-gpu-profiler "$out/editor-disabled" --no-gpu-timestamps
+& $editor --nographics --verify-frame-debugger "$out/frame-debugger-regression"
+& $player --project assets/lighting-2d-mvp --scene scenes/Main.mscene.ron --frames 180 --gpu-profile-report "$out/player-live.json"
+& $player --project assets/lighting-2d-mvp --scene scenes/Main.mscene.ron --frames 180 --gpu-profile-report "$out/player-disabled.json" --no-gpu-timestamps
+& $player --project assets/lighting-2d-mvp --scene scenes/Main.mscene.ron --gpu-profile-report "$out/player-overhead.json" --benchmark-overhead
+```
+
 ## Frame Debugger 双端集成与即时验收（`task_9dfcc2c0`）
 
 固定代码候选 `582c67b`，基线 `79e73c4`。Windows，AMD Radeon RX 6800 XT／Vulkan，Rust 1.100.1，Debug。复用了 `9696bb7` 的 Editor 后端及 `3924615` 的 Player 离屏入口，结合 `04a8791` 的图集冻结与预览视图校验。以 `13ef817` 核对实际 2D Draw 编码点、分页和混合提交，复用已接入冻结会话且带来源信息的 2D 路径。硬件查询从 `a0b2a9c` 纳入 `8b3e5ec`。修复 Vulkan 读回时，在各渲染提交内解析查询，随后独立提交复制到双缓冲 staging。该复制属于调试读回，报告按渲染提交和实际 Pass 编号。工作区同期 Editor 后台验证与时间戳草稿已逐项核对。
@@ -4474,6 +4492,7 @@ CIFU-01 归因：`git diff --numstat af8b921 76af5b2 -- <五个高水位文件>`
 - `frame()`／`frames()` 提供 300 帧中仍存续的原号条目，`latest_completed_frame()` 保留最大就绪号，`timing_mode()`、`epoch()`、`counters()` 供面板和探针读取。最近 120 帧统计使用 `window_stats()`。基准可开启 `set_measure_cpu_overhead(true)`，配合 `measure_window_stats()` 与 `cpu_overhead_us()` 读取独立 CPU 计时。支持 Compute 描述符钩子，当前渲染基线中未发现每帧业务 Compute 调用，环境 IBL 预计算留在会话外。
 - 定向命令 `cargo test --locked -q -p me-render --lib gpu_profiler --message-format=short -- --nocapture` 与 `cargo test --locked -q -p me-gpu --lib timestamp --message-format=short -- --nocapture`。风险集中在宿主目标路由、设备代际、冻结竞争和真实多提交回读。GP-01～08、同候选旧 Frame Debugger 验证、Release 开销测量及原生走查由 `task_35205c5e`／`task_87127957` 接续，本条随 Profiler 母任务计数。
 - `me-render` 定向用例 8 通过，退出 0，含 GP-UT-01～06、两种全局零分配状态及 Compute 禁用对照。离屏设备为 AMD Radeon RX 6800 XT／Vulkan。Compute 两项均为 N/A，跨两个提交的 Render 各有计时。4 个 QuerySet、5 个 Buffer、4 次时间戳写入、2 次解析、2 次复制、1 次映射，实时 wait 为 0。回执位于 `tmp/docs-artifacts/testing-batches/gpu-profiler-live/subtask-37dc20a8/`。
+- `me-gpu` 定向用例 3 通过，退出 0。同一离屏设备验证原两槽多提交回读和禁用状态，纯单测验证取消后的旧回调无法改写复用槽或重复结算。
 
 ## 实时 GPU Profiler · Editor 宿主与面板（`subtask_5c73baf0`）
 
@@ -4481,3 +4500,34 @@ CIFU-01 归因：`git diff --numstat af8b921 76af5b2 -- <五个高水位文件>`
 
 - 定向命令 `cargo test --locked -q -p me-editor --bin me-editor gpu_profiler_ -- --nocapture --test-threads=1` 退出 0，8 通过、0 失败。F12→F10 回填保持冻结 F10，最新就绪为 F12。固定 Game 1280×720 时两档宿主 Pass 清单一致，捕获帧 #4 为 NotSampled，#6 恢复采样。显式禁用及适配器不支持的 GPU I/O 计数全零，Compute 单独降级保留 Render 计时。880×640／180 px 下实测轨道 26＋26 px、表头 20 px、表体 46 px，两行完整且中心可命中。架构检查通过，17 条既有长度告警。回执位于 `tmp/docs-artifacts/testing-batches/gpu-profiler-live/subtask-5c73baf0/editor-gpu-profiler-test.log`。
 - 待批次验证由 `task_35205c5e` 固定 Editor／Player Release 候选，覆盖真实 2D／3D 项目的 Pass 清单、120 帧分位窗口、停采宽限与捕获回归。由 `task_87127957` 复用同一 Editor 候选走查焦点、区间条和窄矮栏。夹具入口、项目资源与适配器差异随候选验证。本项随 GPU Profiler 母任务汇总计数。
+
+
+## 实时 GPU Profiler 集成（task_56a41744）
+
+- `codex/task-56a41744-gpu-profiler-live` 基于 `746624d`，合入共享采样与回执 `e4ac275`（实现 `dc1906e`）、Editor 宿主与面板 `5427224`、Player 报告与探针 `02b939d`。保留三份前置回执。实时采样独立四槽、按宿主帧／目标视口／设备和会话世代回填，冻结捕获沿用原两槽。
+- `crates/me-gpu/src/timestamp_ring.rs` 和 `crates/me-render/src/gpu_profiler{.rs,/}` 负责非阻塞回读、丢样分类及窗口统计。`crates/me-editor/src/{gpu_profiler_host,gpu_profiler_ui,headless_gpu_profiler}.rs` 负责同帧双轨、视口回退与离屏入口。`crates/me-player/src/gpu_profile_runner{.rs,/}` 负责后台报告和基准。
+- 首轮 GP-02 发现关闭 SSAO 后仍编码两道 Pass。`crates/me-render/src/pbr_pipeline/urp.rs` 与 `passes/post.rs` 断开色调映射对关闭态 SSAO 的依赖，由图编译剔除 `ssao_half`、`ssao_blur`。仅雾效需要时保留独立 `depth_coverage_pass`。最终探针核对 SSAO 开启、关闭及仅雾效三档，关闭时两节点均为 Culled，零 SSAO 查询。
+- AMD Radeon RX 6800 XT／Vulkan 的 Editor 离屏常规档 8 项通过，强制禁用档 1 项通过，均退出 0。GP-01 就绪 `180/180`、轮询 180、等待及四槽耗尽均为 0。GP-03 两种宿主尺寸的 Game Pass 序列一致，Game 隐藏回退 Scene、重现 Game 和手动切换各有独立世代。GP-04 暂停仅收割 1 次，冻结选帧与 Clear 通过。Frame Debugger 捕获帧实时查询为 0，旧冻结报告和 RGBA 一致，随后恢复采样。GP-08 在 `880×640 / 180 px` 同屏显示两条完整 Pass 行，四个控件中心命中。[常规档](../tmp/docs-artifacts/testing-batches/gpu-profiler-live/task_56a41744/final/editor-auto/summary.json)
+- GPU-UE-08 三档均通过。显式禁用与实际无 TIMESTAMP_QUERY 的注入设备均零池、零查询、解析、复制、映射、轮询，GPU 总量为 null，CPU 路径可用。仅缺 Compute 时保留 Render 计时，Compute 行显示 Unsupported on Backend，实测两次 Render 写入、零等待。[显式禁用](../tmp/docs-artifacts/testing-batches/gpu-profiler-live/task_56a41744/final/editor-disabled/summary.json)
+- Debug 双端构建和 Player 检查均退出 0。定向单测合计 29 项通过，0 项失败，重复覆盖同一 GPU 探针的手动测试保持忽略。旧 `--verify-frame-debugger` 退出 0，Canvas／PBR 末帧最大通道差均为 0。Player 生产入口各跑 24 帧，硬件档 23 帧就绪、1 帧映射中止、26 次轮询、0 等待和 0 槽耗尽，显式禁用档保留 24 条 CPU 样本且全部 GPU 量为空、采样交通为 0，两个命令均退出 0。架构检查退出 0，17 条既有长度软告警。[定向日志、退出码和指纹](../tmp/docs-artifacts/testing-batches/gpu-profiler-live/task_56a41744/final/receipt.json)
+- `task_35205c5e` 固定同源 Release Editor／Player，补跑 GP-07 对称交错开销门槛和固定候选双端回归。`task_87127957` 复用该 Editor 走查真实停靠和键盘反馈。驱动与报告待验风险包括性能门槛、不同后端的迟到回读，以及原生窗口 DPI 与停靠布局。
+
+```powershell
+cargo build --locked --offline -q -p me-editor --message-format=short
+cargo build --locked --offline -q -p me-player --message-format=short
+cargo check --locked --offline -q -p me-player --message-format=short
+cargo test --locked --offline -q -p me-gpu --lib timestamp --message-format=short
+cargo test --locked --offline -q -p me-render --lib gpu_profiler --message-format=short
+cargo test --locked --offline -q -p me-editor --bin me-editor gpu_profiler --message-format=short
+cargo test --locked --offline -q -p me-player --bin me-player --message-format=short -- args::tests gpu_profile_runner::benchmark::tests
+python -B scripts/check-arch.py
+$editor = '<共享 target>/debug/me-editor.exe'
+$player = '<共享 target>/debug/me-player.exe'
+$proof = 'tmp/docs-artifacts/testing-batches/gpu-profiler-live/repro'
+& $editor --nographics --verify-gpu-profiler "$proof/editor"
+& $editor --nographics --verify-gpu-profiler "$proof/editor-disabled" --no-gpu-timestamps
+& $editor --nographics --verify-frame-debugger "$proof/frame-debugger"
+$lighting = 'assets/lighting-2d-mvp/scenes/Main.mscene.ron'
+& $player --project . --scene $lighting --frames 24 --gpu-profile-report "$proof/player.json"
+& $player --project . --scene $lighting --frames 24 --gpu-profile-report "$proof/player-disabled.json" --no-gpu-timestamps
+```

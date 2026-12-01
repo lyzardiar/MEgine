@@ -305,14 +305,12 @@ impl SceneRenderer {
             width, height, wgpu::TextureFormat::Rgba16Float,
             wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::TEXTURE_BINDING,
         ));
-        let ssao_raw_id = graph.create_transient(tex_desc(
+        let ao_desc = || tex_desc(
             ao_w, ao_h, wgpu::TextureFormat::Rgba16Float,
             wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::TEXTURE_BINDING,
-        ));
-        let ssao_id = graph.create_transient(tex_desc(
-            ao_w, ao_h, wgpu::TextureFormat::Rgba16Float,
-            wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::TEXTURE_BINDING,
-        ));
+        );
+        let ssao_raw_id = graph.create_transient(ao_desc());
+        let ssao_id = graph.create_transient(ao_desc());
         let bloom_id = graph.create_transient(tex_desc(
             half_w, half_h, wgpu::TextureFormat::Rgba16Float,
             wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::TEXTURE_BINDING,
@@ -400,6 +398,7 @@ impl SceneRenderer {
                 pipelines: Arc::clone(&self.pipelines),
                 depth_id,
                 ssao_raw_id,
+                coverage_only: false,
             }),
             &[PassAccess::Read(depth_id), PassAccess::Write(ssao_raw_id)],
         );
@@ -420,16 +419,37 @@ impl SceneRenderer {
             }),
             &bloom_access,
         );
+        // Atmosphere fog still needs depth coverage when occlusion is disabled.
+        // Keeping both SSAO producers disconnected lets the graph cull them.
+        const TONEMAP_BINDINGS: [&str; 7] = ["hdr_color", "linear sampler", "frame globals", "environment HDR", "environment sampler", "bloom_mip0", "ssao_blurred"];
+        let (ssao_input, texture_bindings): (_, &'static [&'static str]) = if globals.env_post[3] > 0.001 {
+            (ssao_id, &TONEMAP_BINDINGS)
+        } else if fog_lin[3] > 0.0001 {
+            let coverage = graph.create_transient(ao_desc());
+            graph.label_resource(coverage, "depth_coverage");
+            graph.add_pass(
+                Box::new(SsaoPassNode { pipelines: Arc::clone(&self.pipelines), depth_id, ssao_raw_id: coverage, coverage_only: true }),
+                &[PassAccess::Read(depth_id), PassAccess::Write(coverage)],
+            );
+            (coverage, &["hdr_color", "linear sampler", "frame globals", "environment HDR", "environment sampler", "bloom_mip0", "depth_coverage"])
+        } else {
+            // Neither occlusion nor atmospheric fog reads the SSAO channels.
+            (hdr_id, &["hdr_color", "linear sampler", "frame globals", "environment HDR", "environment sampler", "bloom_mip0", "hdr_color"])
+        };
+        let mut tonemap_access = vec![PassAccess::Read(hdr_id), PassAccess::Read(bloom_id)];
+        if ssao_input != hdr_id { tonemap_access.push(PassAccess::Read(ssao_input)); }
+        tonemap_access.push(PassAccess::Write(ldr_id));
         graph.add_pass(
             Box::new(ToneMapPassNode {
                 pipelines: Arc::clone(&self.pipelines),
                 env_hdr_view: views.env_hdr,
                 hdr_id,
                 bloom_id,
-                ssao_id,
+                ssao_input,
+                texture_bindings,
                 out_id: ldr_id,
             }),
-            &[PassAccess::Read(hdr_id), PassAccess::Read(bloom_id), PassAccess::Read(ssao_id), PassAccess::Write(ldr_id)],
+            &tonemap_access,
         );
         graph.add_pass(
             Box::new(PostResolvePassNode {

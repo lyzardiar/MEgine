@@ -207,7 +207,7 @@ fn rgba([w, h]: [u32; 2], data: Vec<u8>) -> Result<image::RgbaImage> {
     image::RgbaImage::from_raw(w, h, data).ok_or_else(|| "invalid GPU readback size".into())
 }
 
-fn read_preview(gpu: &GpuDevice, preview: &wgpu::TextureView) -> Result<image::RgbaImage> {
+pub(super) fn read_preview(gpu: &GpuDevice, preview: &wgpu::TextureView) -> Result<image::RgbaImage> {
     let texture = preview.texture();
     let [w, h] = [texture.width(), texture.height()];
     require(texture.format() == wgpu::TextureFormat::Rgba8UnormSrgb

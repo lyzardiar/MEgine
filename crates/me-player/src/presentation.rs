@@ -136,6 +136,15 @@ impl Presentation {
         Ok(self.renderer.render_frame_with_draws(app.world.resource::<ExtractedScene>(), target, canvas))
     }
 
+    pub(crate) fn render_profiled(&mut self, app: &mut App, gpu: &GpuDevice, target: FrameTarget<'_>,
+        sink: &mut me_render::gpu_profiler::LiveGpuTimingSink<'_>,
+    ) -> Result<(), String> {
+        self.prepare_frame(app, gpu)?;
+        let canvas = CanvasDraw { primitives: &self.primitives, glyph_atlas: self.text.as_ref() };
+        self.renderer.render_frame_with_live_gpu_timings(app.world.resource::<ExtractedScene>(), target, canvas, me_render::Lighting2DPreview::Enabled, sink);
+        Ok(())
+    }
+
     pub fn capture(&mut self, app: &mut App, gpu: &GpuDevice, width: u32, height: u32) -> Result<(Vec<u8>, me_render::CaptureStats), String> {
         self.prepare_frame(app, gpu)?;
         let canvas = CanvasDraw { primitives: &self.primitives, glyph_atlas: self.text.as_ref() };
