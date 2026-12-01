@@ -4675,3 +4675,7 @@ $proof = 'tmp/docs-artifacts/testing-batches/physics-3d-joints/joints-v28-repro'
 - 四种 Player 生产回放及两档 F30 抓帧六个正例退出 `0`，非法 F31 与错误 BrokenRef 夹具各退出 `1`。与冻结 Editor 的五个检查点最大位置差为 0 m，两档生产 F30 抓帧与 Editor 也零差。F30 变更后 F31 剩 3 个关节，F51 按稳定 ID 41、43 记录两条 Sensor Enter，F90 两箱约 0.39993 m。上限终态 45°。Main／BrokenRef／失效／上限有序事件数分别 0／4／4／0。
 - 旧 2D MVP 的 1024×720／880×640 焦点往返、焦点环、Enter／Space 和单事务均通过，旧 2D 关节、旧 3D 四轨、五套旧 PBR 抓帧及 Prefab Apply 也退出 `0`。MSCENE26／27 固定见证及新写入的 MSCENE28 往返样本指纹均与首轮一致。原 169 项跨包证据按源码差异沿用，本轮实跑受入口改动影响的门禁。
 - 实际命令及逐项退出码见 `tmp/docs-artifacts/testing-batches/physics-3d-joints/task_38dad766/retest-d2dfd15/` 中的 `commands.json`、`run-receipt.json` 和 `receipt.json`。受管正式抓帧、生产回放、架构及独立复算均退出 `0`。回放对账首次因传反证据目录退出 `1`，纠正目录参数后退出 `0`。保留 `978b779` 首轮失败回执及旧 2D 退出 `101`。复验 `receipt.json` SHA-256 `d7ad4770e09bff60d7024a6153337fcb0b41ced363af978783bd76bd19e07b0a`，同一冻结 Editor 交 `task_90092a0b` 继续原生走查。
+
+## 3D 关节 Inspector 与 Scene 锚点走查（`task_90092a0b`）
+
+复核 `d2dfd15` 冻结双端和 QA 十对零差帧，按原视觉单回填 J3DUE-01～10 的离屏证据及差额。四工位隔离副本的 Main／BrokenRef 由同候选 Editor 无窗口打开，两次退出 `0` 且返回 Ready，9 个文件指纹保持。实际刚体绑定和手柄拖拽、窗口失焦与迟到松手、200 px 原生命中和键盘返焦、Scene 3D 选中态隔离及实际 DPI 待独立 Windows 桌面验证。本条随关节母任务登记。 [原视觉单](designs/physics-3d-joints-ue.md#53-inspector-与-scene-锚点走查回填task_90092a0b) · [证据索引](../tmp/docs-artifacts/testing-batches/physics-3d-joints/task_90092a0b/evidence-index.json)

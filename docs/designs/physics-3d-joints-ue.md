@@ -224,3 +224,39 @@ foreach ($c in @(
 | **`J3DUE-08`** | **`Play -> Pause -> Step -> Stop`** 与四工位双端对账 | 在 `Main` 进入 `Play`，`Pause` 重绘 10 次，`Step` 单步推进，在 `F30` 禁用 `41` 关节并销毁 `42` 跑至 `F90` 后点击 `Stop`；与 `me-player` 对照 `1280×720` / `1024×768` 抓图。 | `F31` 同子步 `joint_count == 3` 且休眠箱体强制唤醒下落触发 `Drop_Sensor`；`Stop` 后运行态句柄清零、`42` 完整复活、四工位位姿与 `pre_play_dirty` `100%` 还原；双端坐标差 `<= 1e-5 m` 且表 4-2 像素断言全通过。 |
 | **`J3DUE-09`** | `200 px` 极限窄栏与键盘无障碍焦点环 | 在 `1600×900`、`1024×720`、`880×640` 窗口及 `200 px` 宽 Inspector 下展开两类 3D 关节并打开拾取浮窗，执行 `Tab / Shift+Tab` 与数值输入测试。 | `< 220 px` 时三轴与四元数自动拆为全宽单列行，世界坐标折行完整可读，`overflow_x == 0 px`、零重叠；输入框聚焦时安全屏蔽 `W/E/R/Delete`。 |
 | **`J3DUE-10`** | 归档升版与既有 2D／3D 场景零回归 | 执行 `.mscene.ron`／`.mscene.bin` 往返保存，加载 `pbr-showcase`、`orca-bistro` 等 5 套 3D PBR 场景、`physics-3d-events-layers` 与 `physics-2d-joints` 夹具。 | `.meta` GUID 零变动；全部既有 2D／3D 物理与 PBR 标杆场景 `scene_dirty == false`、零告警、零行为退化。 |
+
+### 5.3 Inspector 与 Scene 锚点走查回填（task_90092a0b）
+
+固定 Windows x64 Release Editor 为 `target/physics-3d-joints-release-d2dfd15/bin/me-editor.exe`，提交 `d2dfd15`，SHA-256 `300af09f445a48d0d01ada491bdc6d8bbc8b1430e8c650fdb050f34a91d9b598`。本轮复算 Editor、Player 指纹及 QA 十组帧对指纹。从同提交的资产树提取四工位夹具，配独立 `meproject.ron`，逐一核对 9 个文件与 ZIP。使用固定 Editor 的 `--project <隔离工程> --scene <相对路径> --hub-result <回执> --nographics` 分别打开 Main／BrokenRef，两次退出 `0`，均返回 Editor Ready，夹具文件指纹保持。 [固定候选][j3due-native-candidate] · [隔离工程及启动证据][j3due-native-index] · [夹具 ZIP][j3due-native-zip]
+
+| 编号 | 固定候选后台结果与覆盖范围 | 证据 |
+| --- | --- | --- |
+| J3DUE-01 | 补刚体与挂 Fixed 合并为 1 笔，Undo 同时移除。铰链摆锤预设生成两实体，Undo／Redo 后稳定 ID 保持。架构检查通过。Game／Player 同配置十对画面一致，原生选中态与跨视口 Gizmo 隔离待测。 | [Editor 探针][j3due-native-editor] · [双端及架构回执][j3due-native-qa] |
+| J3DUE-02 | 工位 A 的 F0 偏航实测 `45°`。本地／世界读数与 Euler／Quat、Auto、Snap、Capture 的逐个界面操作无现场记录。 | [Editor 探针][j3due-native-editor] |
+| J3DUE-03 | 工位 B 世界锚点实测 `(-3.0, 2.9000001, 0.0) m`，两侧差值小于 `1e-5 m`。负缩放已有 J3D-03 回执。原生切轴、读数与非法力矩提示待测。 | [Editor 探针][j3due-native-editor] · [QA 台账][j3due-native-ledger] |
+| J3DUE-04 | 内部输入探针命中 Anchor A 并注入 10 次移动。预览期间栈和脏标不变，直接调用取消路径后恢复原字段，松手新增 1 笔，Undo／Redo 往返通过。窗口失焦事件、迟到松手与轴向／角限拖动无现场记录。 | [锚点事务探针][j3due-native-editor] |
+| J3DUE-05 | 工位 C 的 F60／F120 下限为约 `−30°`，正马达上限为 `+45°`。正面与掠射拖动、Shift 15° 吸附和遥测显示待原生核对。 | [限位探针][j3due-native-editor] |
+| J3DUE-06 | 删除支点 `42` 后保留 `Missing(42)`，Undo 按稳定 ID 重连，Redo 恢复失效。BrokenRef 后台启动及 RON／MSCENE28 往返、侧车不变通过。红槽与灰虚线外观待原生核对。 | [Editor 归档与撤销][j3due-native-editor] · [启动证据][j3due-native-index] |
+| J3DUE-07 | 拾取器输入 `#21` 可中心命中，内部 Esc 不改历史并返焦。关闭 `collide_connected` 在 F2 产生 1 条 CollisionExit3D，关节句柄保持。原生合法绑定及非法拖入、缺刚体修复待测。 | [Editor 探针][j3due-native-editor] |
+| J3DUE-08 | F31 剩 3 关节，F51 按 `41 → 43` 记录两条传感器进入，Stop 恢复通过。双端五检查点最大位置差 `0 m`，两档十对全帧差 `0 LSB`，138 个色度探针全过。 | [双端回执][j3due-native-qa] |
+| J3DUE-09 | `880×640` 逻辑画布、`200 px` Inspector 的 Anchor A 三轴单列，字段宽至少 `160 px`。拾取搜索框、结果行中心命中，内部 Esc 返焦发起按钮。其他窗口档位、实体 Tab 和实际 DPI 无现场记录。 | [布局与拾取探针][j3due-native-editor] |
+| J3DUE-10 | MSCENE26／27 见证和 MSCENE28 样本指纹保持。旧 2D 焦点、2D 关节、3D 四轨、五套 PBR 加载抓帧和 Prefab Apply 通过。PBR 本次沿用加载／抓帧冒烟范围。 | [受影响回归][j3due-native-qa] |
+
+#### 原生桌面差额
+
+本轮实际窗口、DPI、Inspector 逻辑栏宽无原生数据。以下项目需要交互式 Windows 桌面、物理键鼠和窗口焦点。按行将环境、字段、栈深、脏标及证据写入 `tmp/docs-artifacts/testing-batches/physics-3d-joints/task_90092a0b/`。 [证据索引][j3due-native-index]
+
+| 现场项目 | 操作与采证 | 本轮判定 |
+| --- | --- | --- |
+| 刚体绑定 | 工位 B 搜索并选取合法刚体，核对稳定 ID、Auto 联动和一次撤销。分别尝试宿主、无刚体节点及失活刚体，记录拒绝后的引用、栈深、脏标与 Esc 返焦。 | 未执行。需真实 Inspector 与 Hierarchy 输入。 |
+| 锚点、轴向与角限 | 工位 A／B／C 分别拖 Anchor A、轴尖、Limit Min／Max，含 Shift 吸附和掠射视角，记录手柄 ID、字段、松手后的事务标签和 Undo／Redo。 | 未执行。需原生 Scene 3D 鼠标拖动。 |
+| 失焦回滚 | 持左键拖动时切出窗口，复焦后先继续移动再松手。核对捕获解除、字段及 `undo/redo/dirty` 回到初态，再验证新一次拖动产生一笔事务。 | 未执行。需外部窗口切换及原生鼠标捕获。 |
+| 窄栏命中和键盘返焦 | 三档窗口测实际 DPI、客户区和 200 px 栏宽。点击字段及拾取弹层中心，检查横向溢出、重叠、Tab／Shift+Tab 和 Esc 返焦。 | 未执行。需真实停靠窗口与实体键盘。 |
+| Scene 3D 隔离 | 同一选中态切换 Scene 3D、Scene 2D 和 Game，登记锚点、轴线、角限及诊断的可见性与命中，复核 Game 选中前后像素并关联 Player 固定帧。 | 未执行。需可切换的原生视口与选中态画面。 |
+
+[j3due-native-candidate]: ../../tmp/docs-artifacts/testing-batches/physics-3d-joints/task_38dad766/retest-d2dfd15/candidate.json
+[j3due-native-qa]: ../../tmp/docs-artifacts/testing-batches/physics-3d-joints/task_38dad766/retest-d2dfd15/receipt.json
+[j3due-native-editor]: ../../tmp/docs-artifacts/testing-batches/physics-3d-joints/task_38dad766/retest-d2dfd15/capture/editor/editor-receipt.json
+[j3due-native-index]: ../../tmp/docs-artifacts/testing-batches/physics-3d-joints/task_90092a0b/evidence-index.json
+[j3due-native-zip]: ../../tmp/docs-artifacts/testing-batches/physics-3d-joints/task_90092a0b/native-fixture-d2dfd15.zip
+[j3due-native-ledger]: https://github.com/lyzardiar/MEgine/commit/96e58c130bbf352255e81d8ec9b5fbfe938f9c93
