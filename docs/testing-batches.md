@@ -4376,3 +4376,13 @@ crew-build -- python -B assets/particles-2d-flipbook/verify.py --editor "$bin/me
 [双端逐帧回执](../tmp/docs-artifacts/testing-batches/particles-2d-flipbook/task_ae14e91c-release-e8ef297/summary.json) SHA-256 为 `6ac8da19b07c6c212e53beb67960d600951c0f37b01faa6b5129fe857c701317`。[三程序清单](../tmp/docs-artifacts/testing-batches/particles-2d-flipbook/task_ae14e91c/candidate.json)、[跨包回执](../tmp/docs-artifacts/testing-batches/particles-2d-flipbook/task_ae14e91c/cross-package.json)、[三端载荷回执](../tmp/docs-artifacts/testing-batches/particles-2d-flipbook/task_ae14e91c/cook-release.json) 和 [旧混排回执](../tmp/docs-artifacts/testing-batches/particles-2d-flipbook/task_ae14e91c/legacy-mixed.json) 保留。测试工程、烘焙页、导出包与离屏图已清理，固定候选供下游复用。
 
 视觉接续 `task_db060a10` 使用分支 `codex/task-ae14e91c-particle-release` 和以上二进制。原生拖放、滑轨、跨窗失焦和窄栏实际窗口走查留该单。Web／Android 原生运行沿目标平台批次验证。依据 [系统规格](designs/particles-2d-flipbook.md) 与 [编辑器规格](designs/particles-2d-flipbook-ue.md)。
+
+## Hub 工程缓存 · 隔离夹具与验收驱动（`task_6ff02475`）
+
+新增 scripts/verify-hub-project-cache.ps1，依据[系统规格 §4.1～4.3](designs/native-hub-project-cache.md)和[制作规格 §6](designs/native-hub-project-cache-ue.md)。Windows 上由 Hub 与 CLI 生成 2D、平铺、旧 3D 和恢复工程。每次运行分配独立 state-dir，同卷硬链接四程序并记录 SHA-256。每个缓存操作都记录受保护文件、只读位、侧车 GUID、外部诱饵与 Hub 工程清单的前后对照。进程退出后清理隔离工程、链接及抓图，回执与日志留在 tmp/docs-artifacts/testing-batches/hub-project-cache/<run_id>/。
+
+固定候选运行命令为 `crew-build -- pwsh -NoProfile -File scripts/verify-hub-project-cache.ps1 -BinDir <候选目录>`。逐项登记 HC-01～08、HCU-01～10 和子命令退出码。HC-02 分别量工程根和两轮新图集页的 UTF-16 长度，并在连续重建及重启恢复后核对匹配 Ready、截图尺寸和 last_opened_at。取消使用 HCU-08 的离屏逐项回执。超时、共享锁、文件句柄占用及日志恢复由脚本直接检查。
+
+- PowerShell AST、RON 字段读取、扩展路径显示过滤及 UI 回执解析通过。回执解析使用 10 项齐全与缺项两组输入。首轮 target/debug 的 engine add 比对到不同构建 ID，退出 4，驱动退出 1，隔离目录与硬链接已清理。[身份拒绝回执](../tmp/docs-artifacts/testing-batches/hub-project-cache/c1967c784d734f1e8fc3c40667a3ce8b/receipt.ron)
+- 用 `pwsh -NoProfile -File scripts/verify-hub-project-cache.ps1 -BinDir target/debug -FixtureOnly` 运行预建程序，退出 0。Hub 建立 5 个隔离工程，真实 CLI 烘焙得到 327 UTF-16 单元的中文工程根、507 单元的最深图集页。434 单元只读文件和 Junction 的清理探针通过，外部诱饵、宿主 .mengine 与候选程序指纹一致。回执状态为 FixtureOnly，18 个 HC／HCU 用例均为 NotRun。[冒烟回执](../tmp/docs-artifacts/testing-batches/hub-project-cache/6ca387f73300427dbbed6cbf850893f7/receipt.ron) · [操作与文件指纹](../tmp/docs-artifacts/testing-batches/hub-project-cache/6ca387f73300427dbbed6cbf850893f7/hub-cache-verify.log)
+- 正式矩阵待 task_8bfe1bd6 接通缓存命令及逐项 UI 回执，再由 task_34e6c02b 使用固定四程序 Release 执行。原生桌面 HCU-DESK-01 留 task_a11ee928。夹具工作随 Hub 功能计数。
