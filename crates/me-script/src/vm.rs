@@ -218,7 +218,7 @@ impl QuickJsVm {
         self.script.host.begin(world, adapter, None);
 
         let t_js = Instant::now();
-        let call = self.budget(path, || self.context.with(|ctx| {
+        let call = self.script.host.with_raycast(world, adapter, || self.budget(path, || self.context.with(|ctx| {
             let result = || {
                 let globals = ctx.globals();
                 let func = func.restore(&ctx)?;
@@ -234,7 +234,7 @@ impl QuickJsVm {
                 Ok(Ok(bytes.to_vec()))
             };
             result().map_err(|error| js_fault(&ctx, error, path, ScriptFaultKind::RuntimeException))
-        }));
+        })));
         let js_exec_us = t_js.elapsed().as_secs_f64() * 1e6;
         let mut invocation = self.script.host.finish();
         collect_logs(&mut invocation);

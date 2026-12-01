@@ -38,6 +38,16 @@
             isActive: read("isActive"),
             getInput: read("getInput"),
             getBodyVelocity2D: read("getBodyVelocity2D"),
+            getCollisionMask3D: read("getCollisionMask3D"),
+            setCollisionMask3D: write("setCollisionMask3D"),
+            raycast3D(origin, direction, maxDistance, options) {
+                const hit = call(token, "raycast3D", { origin, direction, maxDistance, options });
+                if (hit === null) return null;
+                freeze(hit.entity);
+                freeze(hit.point);
+                freeze(hit.normal);
+                return freeze(hit);
+            },
             getFixedJoint2D: jointRead("getFixedJoint2D"),
             getHingeJoint2D: jointRead("getHingeJoint2D"),
             setFixedJointEnabled: write("setFixedJointEnabled"),

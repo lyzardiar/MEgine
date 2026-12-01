@@ -71,6 +71,7 @@ impl ScriptHingeJoint2D {
 pub enum ScriptRuntimeCommand {
     BodyVelocity2D([f32; 2]),
     BodyFrozen2D(bool),
+    CollisionMask3D(u32),
     FixedJointEnabled(bool),
     FixedJointConnectedBody(Option<(Entity, u64)>),
     HingeJointEnabled(bool),

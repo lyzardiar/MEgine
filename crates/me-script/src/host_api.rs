@@ -1,5 +1,6 @@
 use crate::{CanvasControlCommand, CanvasValueChange, CanvasValueEvent, MAX_UI_CALLBACK_DEPTH, ScriptLogLevel, canvas_controls::{CanvasDispatch, parse_canvas_write}};
 use crate::runtime_api::{ScriptBodyMotion2D, ScriptCanvasInputClaim, ScriptFixedJoint2D, ScriptGameInput, ScriptHingeJoint2D, ScriptInputSample, ScriptRuntimeCommand, parse_runtime_write};
+use crate::{ScriptPhysicsEvent3D, ScriptPhysicsEventCursor3D, ScriptRayHit3D, ScriptRayQuery3D, physics_3d::{RaycastScope, unsigned_mask}};
 use me_app::Time;
 use me_ecs::{Entity, HierarchyOrder, LocalTransform, SceneActive, SceneHierarchy, World, bevy_ecs::system::SystemState};
 use rquickjs::{Array, Ctx, Error, Exception, FromJs, Function, IntoJs, Object, Persistent, Value, function::Opt, object::Property};
@@ -33,6 +34,10 @@ pub trait ScriptHostAdapter {
     fn get_fixed_joint_2d(&self, _world: &World, _entity: Entity) -> Option<ScriptFixedJoint2D> { None }
     fn get_hinge_joint_2d(&self, _world: &World, _entity: Entity) -> Option<ScriptHingeJoint2D> { None }
     fn apply_runtime_command(&self, _world: &mut World, _entity: Entity, _command: ScriptRuntimeCommand) {}
+    fn raycast_3d(&self, _world: &World, _query: ScriptRayQuery3D) -> Option<ScriptRayHit3D> { None }
+    fn get_collision_mask_3d(&self, _world: &World, _entity: Entity) -> Option<u32> { None }
+    /// Advance both stream cursors to the current end and return only the new events in dispatch order.
+    fn physics_events_3d(&self, _world: &World, _cursor: &mut ScriptPhysicsEventCursor3D) -> Vec<ScriptPhysicsEvent3D> { Vec::new() }
     fn trigger_enters_2d(&self, _world: &World, _cursor: &mut usize) -> Vec<(Entity, Entity)> { Vec::new() }
 
     /// Normalize and commit the control value and any group peers atomically. Return only
@@ -80,6 +85,7 @@ struct EntitySnapshot {
     toggle_on: Option<bool>,
     dropdown_value: Option<i32>,
     body_motion: Option<ScriptBodyMotion2D>,
+    collision_mask_3d: Option<u32>,
     fixed_joint: Option<Box<ScriptFixedJoint2D>>,
     hinge_joint: Option<Box<ScriptHingeJoint2D>>,
     canvas_size: Option<[f32; 2]>,
@@ -108,6 +114,7 @@ impl Snapshot {
                 toggle_on: adapter.get_toggle_on(world, entity),
                 dropdown_value: adapter.get_dropdown_value(world, entity),
                 body_motion: adapter.get_body_motion_2d(world, entity),
+                collision_mask_3d: adapter.get_collision_mask_3d(world, entity),
                 fixed_joint: adapter.get_fixed_joint_2d(world, entity).map(Box::new),
                 hinge_joint: adapter.get_hinge_joint_2d(world, entity).map(Box::new),
                 canvas_size: world.get::<crate::ScriptCanvasState>(entity).and_then(|canvas| canvas.logical_size),
@@ -171,9 +178,11 @@ impl StagedOp {
                     use ScriptRuntimeCommand::*;
                     let refresh_motion = matches!(command, BodyVelocity2D(_) | BodyFrozen2D(_));
                     let refresh_fixed = matches!(command, FixedJointEnabled(_) | FixedJointConnectedBody(_));
+                    let refresh_mask = matches!(command, CollisionMask3D(_));
                     let refresh_hinge = matches!(command, HingeJointEnabled(_) | HingeJointLimits { .. } | HingeJointMotor { .. });
                     adapter.apply_runtime_command(world, entity, command);
                     if let Some(snapshot) = snapshot {
+                        if refresh_mask { snapshot.collision_mask_3d = adapter.get_collision_mask_3d(world, entity); }
                         if refresh_motion { snapshot.body_motion = adapter.get_body_motion_2d(world, entity); }
                         if refresh_fixed { snapshot.fixed_joint = adapter.get_fixed_joint_2d(world, entity).map(Box::new); }
                         if refresh_hinge { snapshot.hinge_joint = adapter.get_hinge_joint_2d(world, entity).map(Box::new); }
@@ -252,6 +261,7 @@ fn validate_transform(values: impl IntoIterator<Item = f32>) -> Result<(), crate
 pub(crate) struct HostBridge {
     current: Rc<RefCell<Option<Invocation>>>,
     read_only: Rc<Cell<bool>>,
+    raycast_scope: Rc<RaycastScope>,
     snapshot: Option<Rc<Snapshot>>,
     next_token: u32,
     canvas_dispatch: Option<CanvasDispatch>,
@@ -270,9 +280,15 @@ impl HostBridge {
     pub fn install<'js>(&self, ctx: &Ctx<'js>) -> rquickjs::Result<Persistent<Object<'static>>> {
         let current = self.current.clone();
         let read_only = self.read_only.clone();
+        let raycast_scope = self.raycast_scope.clone();
         let call = Function::new(ctx.clone(), move |ctx: Ctx<'js>, token: u32, op: String, a: Opt<Value<'js>>, b: Opt<Value<'js>>, notify: Opt<Value<'js>>| {
             if read_only.get() && (b.0.is_some() || matches!(op.as_str(), "info" | "warn" | "error")) {
                 return Err(Exception::throw_type(&ctx, "World mutation is disabled during debugger evaluation"));
+            }
+            if op == "raycast3D" {
+                let entity = valid_invocation(current.borrow().as_ref(), token)
+                    .ok_or_else(|| Exception::throw_type(&ctx, "script host API requires an active callback"))?.entity;
+                return raycast_scope.dispatch(&ctx, a.0.unwrap_or_else(|| Value::new_undefined(ctx.clone())), entity);
             }
             dispatch(&ctx, &current, token, &op, a.0, b.0, notify.0)
         })?;
@@ -280,6 +296,10 @@ impl HostBridge {
         let bridge: Object = factory.call((call,))?;
         ctx.globals().prop("ME", Property::from(bridge.get::<_, Object>("global")?))?;
         Ok(Persistent::save(ctx, bridge))
+    }
+
+    pub(crate) fn with_raycast<R>(&self, world: &World, adapter: &dyn ScriptHostAdapter, run: impl FnOnce() -> R) -> R {
+        self.raycast_scope.run(world, adapter, run)
     }
 
     pub(crate) fn read_only_flag(&self) -> Rc<Cell<bool>> { self.read_only.clone() }
@@ -438,6 +458,7 @@ fn dispatch<'js>(ctx: &Ctx<'js>, current: &RefCell<Option<Invocation>>, token: u
         },
         "getText" => or_null(ctx, state.and_then(|entry| entry.text.as_deref())),
         "getSpriteOrder" => or_null(ctx, state.and_then(|entry| entry.sprite_order)),
+        "getCollisionMask3D" => or_null(ctx, state.and_then(|entry| entry.collision_mask_3d).map(f64::from)),
         "getSliderValue" => or_null(ctx, state.and_then(|entry| entry.slider_value)),
         "getToggleOn" => or_null(ctx, state.and_then(|entry| entry.toggle_on)),
         "getDropdownValue" => or_null(ctx, state.and_then(|entry| entry.dropdown_value)),
@@ -480,6 +501,10 @@ fn parse_write<'js>(ctx: &Ctx<'js>, op: &str, target: Option<Entity>, value: Val
     if matches!(op, "setSliderValue" | "setToggleOn" | "setDropdownValue" | "setDropdownOptions") {
         let (command, notify) = parse_canvas_write(ctx, op, value, notify)?;
         return Ok(target.map(|entity| StagedOp::Canvas(entity, command, notify)));
+    }
+    if op == "setCollisionMask3D" {
+        let mask = unsigned_mask(ctx, value)?;
+        return Ok(target.map(|entity| StagedOp::Runtime(entity, ScriptRuntimeCommand::CollisionMask3D(mask))));
     }
     let Some(target) = target else { return Ok(None); };
     let operation = match op {
