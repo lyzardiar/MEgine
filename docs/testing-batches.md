@@ -4134,6 +4134,9 @@ cargo test --locked -q -p me-ui-bridge --lib image_fill
 - T7 输出 `DualInstances.mscene.bin`、`editor_t7_1280x720.png`、`editor_t7_1024x768.png` 和 `summary.json`。JSON 保存逐项结果、十个固定探针、RGBA 指纹、双实例成员与链接、撤销/重做栈和脏标。QA 使用同候选从无 Prefab 源的包中加载 BIN，对两档完整 RGBA 帧执行零误差对账。
 - 静态检查为新增六个 Rust 文件语法解析及 `python -B scripts/check-arch.py`。风险集中于当前控件 ID、旧版实例化的文档 ID/初始落点、热扫告警去重及 Editor/Player 像素一致性。状态为待集成候选运行和原生 `PF-DESK-01` 复核。
 
+- 2026-12-01 Debug 定向复现使用共享 `target/`，执行 `cargo run -q -p me-editor --locked -- --nographics --verify-prefab-overrides tmp/docs-artifacts/testing-batches/prefab-instance-overrides/a6f30af2-debug`。核心 `cc52826`、夹具 `7f9e277` 和当时 Inspector 工作快照联编通过。首轮 T0～T7 均通过，T7 RON 二次保存字节一致，BIN 回读相等，双档 RGBA8 各 10 个探针精确命中，重开历史为 `0 / 0 / false`。
+- 首轮 T7 产物保存在 `tmp/docs-artifacts/testing-batches/prefab-instance-overrides/a6f30af2-debug/`。`summary.json` SHA-256 为 `c1b7cf23d003d2f84e28c49fdf3363f3a21f6a64f97a3e80119f52cad8a5b53c`，BIN SHA-256 为 `d30d98e07d1eefc5183f75cdeb296444aaeed452180ebec8660f9dcf9bf5d994`。固定 Release 候选对应的 Editor/Player 对账由 `task_78bfcbd2` 执行。
+
 ## Canvas 图像填充集成与验收回执（原单 `task_ddadaec2`，接续 `task_2fb7d99e`）
 
 本项按一个功能登记，历史子单为同一功能的组成部分。基线 `af8b921`。保留 `57bf342 → e3c73ac → 8fe2731 → e77d2c7 → a2203ae → 796dc5a` 的原始提交。补入历史验收树的暂存和未暂存成果，固定 Debug 候选 `76af5b20032dc2ccf99db3e76e0a44a9ce6d0469`。

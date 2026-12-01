@@ -76,7 +76,7 @@ impl Editor {
         crate::workspace::build_editor_ui_tree(&crate::theme_ext::build_ide_theme(), &mut self.app, &self.state, self.size[0] as f32, self.size[1] as f32)
     }
 
-    fn reveal(&mut self, id: &str) -> Result<UiTree> {
+    pub fn reveal(&mut self, id: &str) -> Result<UiTree> {
         let tree = self.tree();
         let target = node(&tree, id)?;
         let mut ancestor = target.parent;

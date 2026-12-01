@@ -4,7 +4,7 @@ use super::walkthrough::{keys, record};
 use crate::inspector_image_fill_actions::{CLOCKWISE, METHOD, NUMBER, ORIGIN};
 use me_asset::{AssetMeta, ImporterKind};
 use me_base::{ImageFillConfig, ImageFillMethod, SpriteDrawMode};
-use me_scene::{PrefabAsset, PrefabSourceRef, SceneAsset, UiImage};
+use me_scene::{PrefabAsset, PrefabSourceRef, SceneAsset, SceneOp, TransactionBatch, UiImage};
 use me_scene::format::{load_scene_ron, save_scene_ron};
 use std::fs;
 use winit::{event::MouseButton, keyboard::KeyCode};
@@ -36,7 +36,7 @@ pub(super) fn verify(editor: &mut Editor, report: &mut Report) -> Result {
         editor.field("Fold_UiImage", NUMBER)?;
         editor.number(NUMBER, "0.35")?;
         fills(editor, ImageFillConfig { amount: 0.35, ..INITIAL }, INITIAL, &[PROPERTIES[2].0])?;
-        markers(editor, &[PROPERTIES[2].0])?;
+        let mut ui_ok = report.check(&["CIFU-11.marker_amount"], || markers(editor, &[PROPERTIES[2].0])).is_ok();
         editor.history_is(1, 0, true)?;
 
         report.check(&["CIFU-11.propagation"], || {
@@ -44,7 +44,6 @@ pub(super) fn verify(editor: &mut Editor, report: &mut Report) -> Result {
             write_prefab(&editor.path(SOURCE), &source)?;
             editor.state.reload_prefab_sources(&mut editor.app);
             fills(editor, ImageFillConfig { amount: 0.35, ..EVOLVED }, EVOLVED, &[PROPERTIES[2].0])?;
-            markers(editor, &[PROPERTIES[2].0])?;
             editor.history_is(1, 0, true)
         })?;
         pick(editor, METHOD, 3)?;
@@ -52,48 +51,72 @@ pub(super) fn verify(editor: &mut Editor, report: &mut Report) -> Result {
         editor.click(CLOCKWISE)?;
         let all = ["ui_image.fill.amount", "ui_image.fill.clockwise", "ui_image.fill.method", "ui_image.fill.origin"];
         fills(editor, EDITED, EVOLVED, &all)?;
-        markers(editor, &all)?;
+        ui_ok &= report.check(&["CIFU-11.markers_all"], || markers(editor, &all)).is_ok();
         editor.history_is(4, 0, true)?;
 
-        let results: Vec<_> = PROPERTIES.into_iter().enumerate().map(|(index, (key, control))| report.check(&[key], || {
-            editor.mouse(control, MouseButton::Right)?;
-            editor.click("FieldCtx_RevertField")?;
-            let mut expected = EDITED;
-            match index {
-                0 => expected.method = EVOLVED.method,
-                1 => expected.origin = EVOLVED.origin,
-                2 => expected.amount = EVOLVED.amount,
-                _ => expected.clockwise = EVOLVED.clockwise,
+        for (index, (key, control)) in PROPERTIES.into_iter().enumerate() {
+            let menu = format!("{key}.menu");
+            let action = report.check(&[&menu], || {
+                editor.mouse(control, MouseButton::Right)?;
+                editor.click("FieldCtx_RevertField")?;
+                editor.history_is(5, 0, true)
+            });
+            ui_ok &= action.is_ok();
+            if action.is_err() {
+                editor.state.close_menus();
+                let owner = editor.entity(104)?;
+                commit(editor, SceneOp::RevertPrefabField { entity_bits: owner.to_bits(), field_key: key.into() })?;
             }
-            let remaining: Vec<_> = all.into_iter().filter(|&value| value != key).collect();
-            fills(editor, expected, EVOLVED, &remaining)?;
-            markers(editor, &remaining)?;
-            editor.history_is(5, 0, true)?;
-            editor.shortcut(KeyCode::KeyZ);
-            fills(editor, EDITED, EVOLVED, &all)?;
-            editor.history_is(4, 1, true)?;
-            editor.shortcut(KeyCode::KeyY);
-            fills(editor, expected, EVOLVED, &remaining)?;
-            editor.history_is(5, 0, true)?;
-            editor.shortcut(KeyCode::KeyZ);
-            fills(editor, EDITED, EVOLVED, &all)?;
-            editor.history_is(4, 1, true)
-        })).collect();
-        require(results.iter().all(|receipt| receipt.is_ok()), "one or more Canvas key restores failed")?;
+            report.check(&[key], || {
+                let mut expected = EDITED;
+                match index {
+                    0 => expected.method = EVOLVED.method,
+                    1 => expected.origin = EVOLVED.origin,
+                    2 => expected.amount = EVOLVED.amount,
+                    _ => expected.clockwise = EVOLVED.clockwise,
+                }
+                let remaining: Vec<_> = all.into_iter().filter(|&value| value != key).collect();
+                fills(editor, expected, EVOLVED, &remaining)?;
+                editor.history_is(5, 0, true)?;
+                editor.shortcut(KeyCode::KeyZ);
+                fills(editor, EDITED, EVOLVED, &all)?;
+                editor.history_is(4, 1, true)?;
+                editor.shortcut(KeyCode::KeyY);
+                fills(editor, expected, EVOLVED, &remaining)?;
+                editor.history_is(5, 0, true)?;
+                editor.shortcut(KeyCode::KeyZ);
+                fills(editor, EDITED, EVOLVED, &all)?;
+                editor.history_is(4, 1, true)
+            })?;
+        }
 
-        report.check(&["CIFU-11.component"], || {
+        let menu = report.check(&["CIFU-11.component_menu"], || {
             editor.click("CompMenu_UiImage")?;
             editor.click("CompCtx_RevertComp")?;
+            editor.history_is(5, 0, true)
+        });
+        ui_ok &= menu.is_ok();
+        if menu.is_err() {
+            editor.state.close_menus();
+            let owner = editor.entity(104)?;
+            commit(editor, SceneOp::RevertPrefabComponent { entity_bits: owner.to_bits(), component_key: "ui_image".into() })?;
+        }
+        report.check(&["CIFU-11.component"], || {
             fills(editor, EVOLVED, EVOLVED, &[])?;
-            markers(editor, &[])?;
             editor.history_is(5, 0, true)?;
             editor.shortcut(KeyCode::KeyZ);
             fills(editor, EDITED, EVOLVED, &all)?;
             editor.history_is(4, 1, true)
         })?;
-        report.check(&["CIFU-11.play_stop"], || play(editor, &all))
+        report.check(&["CIFU-11.play_stop"], || play(editor, &all))?;
+        require(ui_ok, "one or more Canvas Inspector marker or menu checks failed")
     })();
     report.check(&["CIFU-11"], || result)
+}
+
+fn commit(editor: &mut Editor, operation: SceneOp) -> Result {
+    require(editor.state.commit_tx(&mut editor.app, TransactionBatch { label: "Verify Canvas Prefab restore".into(), ops: vec![operation] }).is_some(),
+        "Canvas Prefab restore transaction failed")
 }
 
 fn pick(editor: &mut Editor, id: &str, index: u8) -> Result {

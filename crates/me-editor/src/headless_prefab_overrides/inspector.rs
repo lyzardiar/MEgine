@@ -99,7 +99,7 @@ pub(super) fn narrow_play(editor: &mut Editor, report: &mut Report) -> Result {
 
         editor.select(101)?;
         editor.field("Fold_Sprite", "OpenColor_Sprite")?;
-        let tree = editor.tree();
+        let tree = editor.reveal("RevertField_sprite.order_in_layer")?;
         let color = node(&tree, "OpenColor_Sprite")?.computed_rect;
         require(color.width >= 102.0, format!("Color input is {} px", color.width))?;
         check_hit_group(&tree, "InspectorBody", &["OpenColor_Sprite", "RevertField_sprite.color", "CanvasEdit_OrderInLayer", "OrderDecBtn", "OrderIncBtn", "RevertField_sprite.order_in_layer"])?;
