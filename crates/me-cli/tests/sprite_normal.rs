@@ -126,7 +126,7 @@ fn sprite_normal_cook_and_three_payloads_preserve_guid_sources_and_linear_atlas(
         let output = stage.path().join(target);
         let (exit, log) = build(&project, &output, target);
         assert_eq!(exit, 0, "{target}: {log}");
-        let assets = if target == "android" { output.join("app/src/main/assets") } else { output.clone() };
+        let assets = if target == "android" { output.join("app/src/main/assets/mengine") } else { output.clone() };
         for relative in [ALBEDO, NORMAL, atlas_relative, clip_relative, frame_relative, frame_normal, tile_path, tile_normal, external_path] {
             assert_original(&project, &assets, relative);
         }

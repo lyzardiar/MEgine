@@ -1,12 +1,14 @@
 //! Authored Sprite dependencies shared by all runtime packages.
 
+mod motions;
 mod particles;
 
-use me_asset::{AnimationAssetIndex, ImporterKind, SpriteAssetIndex, SpriteKey};
+use crate::build_cmd::BuildError;
+use me_asset::{SpriteAssetIndex, SpriteKey};
 use me_base::AssetGuid;
 use me_ecs::World;
 use me_render::sprite_assets::SpriteReference;
-use me_scene::animation_2d::{AnimationAssets2D, AnimationDriver2D};
+use me_scene::animation_2d::AnimationDriver2D;
 use me_scene::{load_scene_bin, load_scene_ron};
 use std::{collections::BTreeSet, path::{Path, PathBuf}};
 
@@ -14,12 +16,12 @@ pub(crate) struct AuthoredSprites {
     pub(crate) scene_dir: PathBuf,
     pub(crate) startup: PathBuf,
     pub(super) keys: BTreeSet<SpriteKey>,
-    pub(super) motions: BTreeSet<String>,
+    pub(super) animation_sources: BTreeSet<String>,
     pub(crate) required: BTreeSet<AssetGuid>,
 }
 
 impl AuthoredSprites {
-    pub(crate) fn collect(project: &Path, sprites: &SpriteAssetIndex) -> Result<Self, String> {
+    pub(crate) fn collect(project: &Path, sprites: &SpriteAssetIndex, for_build: bool) -> Result<Self, BuildError> {
         let scenes = me_project::asset_mount(project).join("scenes");
         let scene_dir = scenes.strip_prefix(project).expect("asset mount is inside project").to_path_buf();
         let mut startup = scene_dir.join("Main.mscene.ron");
@@ -33,7 +35,7 @@ impl AuthoredSprites {
         let mut paths = BTreeSet::new();
         scene_paths(project, &scene_dir, &mut paths)?;
         if !startup.starts_with(&scene_dir) && (is_scene(&startup, ".mscene.ron") || is_scene(&startup, ".mscene.bin")) { paths.insert(startup.clone()); }
-        let mut authored = Self { scene_dir, startup, keys: BTreeSet::new(), motions: BTreeSet::new(), required: BTreeSet::new() };
+        let mut authored = Self { scene_dir, startup, keys: BTreeSet::new(), animation_sources: BTreeSet::new(), required: BTreeSet::new() };
         let mut world = World::new();
         let mut drivers = Vec::new();
         for path in paths {
@@ -49,7 +51,7 @@ impl AuthoredSprites {
                         let context = |error| format!("{}: entity {} ({}) SpriteRenderer: {error}", path.display(), record.stable_id, record.name);
                         match result {
                             Ok(source) => authored.add(sprites, source, reference.slice_id).map_err(context)?,
-                            Err(error) if is_startup => return Err(context(error.to_string())),
+                            Err(error) if is_startup => return Err(context(error.to_string()).into()),
                             Err(_) => {} // Secondary legacy archives can carry external references.
                         }
                     }
@@ -64,8 +66,12 @@ impl AuthoredSprites {
                 }
             }
         }
-        if !drivers.is_empty() { authored.collect_motions(project, sprites, &mut world, &drivers)?; }
+        if !drivers.is_empty() { authored.collect_motions(project, sprites, &mut world, &drivers, for_build)?; }
         Ok(authored)
+    }
+
+    pub(crate) fn animation_payload_files(&self) -> Vec<String> {
+        self.animation_sources.iter().flat_map(|path| [path.clone(), format!("{path}.meta")]).collect()
     }
 
     fn add(&mut self, index: &SpriteAssetIndex, source: &me_asset::SpriteAssetSource, slice_id: u32) -> Result<(), String> {
@@ -80,36 +86,6 @@ impl AuthoredSprites {
 
     fn protect(&mut self, index: &SpriteAssetIndex, guid: Option<AssetGuid>, path: &str) {
         if (guid.is_some() || !path.is_empty()) && let Ok(source) = index.resolve(guid, path) { self.required.insert(source.meta.guid); }
-    }
-
-    fn collect_motions(&mut self, project: &Path, sprites: &SpriteAssetIndex, world: &mut World, drivers: &[AnimationDriver2D]) -> Result<(), String> {
-        let animations = AnimationAssets2D::load(world, project)?;
-        for reference in animations.sprite_references() {
-            let context = |error| format!("2D animation Sprite {:?} #{} ({}): {error}", reference.guid, reference.slice_id, reference.path);
-            let source = sprites.resolve(reference.guid, &reference.path).map_err(|error| context(error.to_string()))?;
-            self.add(sprites, source, reference.slice_id).map_err(context)?;
-        }
-        let index = AnimationAssetIndex::scan(project)?;
-        let mut include = |guid, hint: &str, importer| {
-            if let Ok(path) = index.resolve(guid, hint, importer) && let Ok(relative) = path.strip_prefix(project) {
-                self.motions.insert(relative.to_string_lossy().replace('\\', "/"));
-            }
-        };
-        for driver in drivers {
-            match driver {
-                AnimationDriver2D::Unassigned => {}
-                AnimationDriver2D::Timeline(clip) => include(clip.guid, &clip.path, ImporterKind::Animation2DClip),
-                AnimationDriver2D::Animator(controller) => {
-                    include(controller.guid, &controller.path, ImporterKind::AnimatorController);
-                    if let Ok(controller) = animations.controller(controller) {
-                        for clip in controller.states.iter().filter_map(|state| state.motion_2d.as_ref()).filter(|clip| animations.clip(clip).is_ok()) {
-                            include(clip.guid, &clip.path, ImporterKind::Animation2DClip);
-                        }
-                    }
-                }
-            }
-        }
-        Ok(())
     }
 }
 

@@ -1,6 +1,7 @@
 //! Shared desktop, Web and Android runtime Sprite dependency staging.
 
 use super::AuthoredSprites;
+use crate::build_cmd::BuildError;
 use crate::cook::{CookSummary, cook_with_sprites};
 use me_asset::{AssetMeta, SpriteAssetIndex, SpriteAtlasCatalog};
 use me_base::AssetGuid;
@@ -28,19 +29,19 @@ struct PublishedAtlas {
 }
 
 impl SpritePayload {
-    pub(crate) fn cook(project: &Path) -> Result<(CookSummary, Self), String> {
+    pub(crate) fn cook(project: &Path) -> Result<(CookSummary, Self), BuildError> {
         let sprites = SpriteAssetIndex::scan(project).map_err(|error| error.to_string())?;
-        let authored = AuthoredSprites::collect(project, &sprites)?;
+        let authored = AuthoredSprites::collect(project, &sprites, true)?;
         let summary = cook_with_sprites(project, false, &sprites, Some(&authored))?;
         Ok((summary, Self { authored, sprites }))
     }
 
-    pub(crate) fn stage(&self, project: &Path, output: &Path, summary: &CookSummary) -> Result<(), String> {
+    pub(crate) fn stage(&self, project: &Path, output: &Path, summary: &CookSummary) -> Result<(), BuildError> {
         let mut keys = self.authored.keys.clone();
         keys.extend(summary.tile_dependencies.iter().map(|dep| dep.sprite));
         keys.extend(summary.rule_tile_dependencies.iter().map(|dep| dep.sprite));
         let mut sources = summary.tile_payload.clone();
-        sources.extend(self.authored.motions.iter().cloned());
+        sources.extend(self.authored.animation_sources.iter().cloned());
         let mut normal_keys = BTreeSet::new();
         for &key in &keys {
             let source = self.sprites.resolve(Some(key.guid), "").map_err(|error| error.to_string())?;
@@ -67,10 +68,11 @@ impl SpritePayload {
         for relative in sources {
             let source = project.join(&relative);
             let target = output.join(&relative);
-            copy_file(&source, &target)?;
-            copy_file(&AssetMeta::sidecar_path(&source), &AssetMeta::sidecar_path(&target))?;
+            let failure = |error| if self.authored.animation_sources.contains(&relative) { BuildError::animation(error) } else { BuildError::from(error) };
+            copy_file(&source, &target).map_err(failure)?;
+            copy_file(&AssetMeta::sidecar_path(&source), &AssetMeta::sidecar_path(&target)).map_err(failure)?;
         }
-        stage_catalog(project, output, &catalog, &atlases)
+        stage_catalog(project, output, &catalog, &atlases).map_err(Into::into)
     }
 }
 

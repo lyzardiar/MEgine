@@ -154,7 +154,7 @@ pub(crate) fn cook_with_sprites(project_dir: &Path, clean_cache: bool, sprites: 
         let authored = match authored {
             Some(authored) => authored,
             None => {
-                collected = AuthoredSprites::collect(project_dir, sprites)?;
+                collected = AuthoredSprites::collect(project_dir, sprites, false).map_err(|error| error.message)?;
                 &collected
             }
         };

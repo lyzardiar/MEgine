@@ -4472,6 +4472,7 @@ CIFU-01 归因：`git diff --numstat af8b921 76af5b2 -- <五个高水位文件>`
 - `crates/me-anim/src/anim2d/{asset,events,event_sweep,playback}.rs` 扩展 v1 可选字段、严格写出、容错读取与 F0／左开右闭扫掠。`ClipDiagnostic2D` 统一回传轨道和聚合事件诊断。`ClipEventCursor2D` 记录未回环游标与首点状态，结果返回排序后标记下标及截断位。运行时调用方按活动状态与正速率调用 F0，并在同一子步各次扫掠之间传递剩余配额。
 - `crates/me-base/src/script_hooks.rs` 提供纯保留名规则，`crates/me-script/src/vm_runtime.rs` 从同一 `ScriptHook::ALL` 取得既有钩子名称。Editor 的 `crates/me-editor/src/timeline_2d_actions.rs::save_clip` 经磁盘冲突检查与严格作者校验后短路同值保存，保留原始片段及侧车。
 - 定向命令为 `cargo test --locked -q -p me-anim --lib anim2d::`、`cargo test --locked -q -p me-editor --bin me-editor legacy_same_value_save_keeps_clip_and_sidecar_bytes`。覆盖旧 v1 字节、错误优先级、容错配额、同刻度稳定排序、首尾点、退出点与截断后无补发。日志保存在 `tmp/docs-artifacts/testing-batches/animation-clip-events/subtask_46110b23/`。
+- `me-anim` 26 通过、`me-editor` 1 通过，均 0 失败并退出 0。Editor 用旧 `Once.anim2d.ron` 加手写注释和 CRLF 验证零事件、零告警和同值保存双文件逐字节相等，同时验证有效事件写出与保留名拒写。架构和 Git 空白检查通过。
 - 共享派发接线由 `task_f34da305` 续验。集成风险集中在转移时的源态截断和目标态 F0 共用配额，以及真实固定步姿态与脚本派发的先后顺序。九类双端对账、Timeline 原生编辑和三端载荷进入固定候选批次。
 
 ## Anim2D 事件共享运行时与双端 F0（`subtask_4b335e3d`）
@@ -4480,3 +4481,31 @@ CIFU-01 归因：`git diff --numstat af8b921 76af5b2 -- <五个高水位文件>`
 - `cargo test --locked -q -p me-scene --lib -- animation_2d::tests --nocapture` 退出 0，12 项通过。Editor／Player 脚本会话模式都在 F0 提交一次且步数为零，回调读到当前姿态，日志记录作者 ID。预览与刷新零派发，硬切、退出点、真实混合期目标独占、同子步活跃状态、重播与暂停边界、告警去重和恢复后重报均通过。
 - Editor 和 Player 分别以 `cargo check --locked -q -p <包名> --tests --message-format=short` 检查启动接线，两次均退出 0。
 - 固定候选待 `task_f34da305` 合入片段、脚本与载荷后对账。关注源态扫掠与目标首点共用配额、槽故障后队列继续，以及重放时 Editor 与 Player 的槽位日志逐项一致。见 [系统规格 §5.5～5.6](designs/animation-clip-events.md)。
+
+
+## Anim2D 片段事件集成（task_f34da305）
+
+- 候选以 `746624d` 为基线，集成 `0cb9f47` 的运行时和 `abccb06` 的构建载荷。运行时候选已携带 `0195a29` 与 `1cf5042` 的重放等效提交 `f56461c`、`9dbab18`。保留原扫掠、脚本槽与运行时回执。
+- `crates/me-anim/src/anim2d/{events,event_sweep,playback}.rs` 延用 v1 片段，处理 F0、首尾、回环和同刻度顺序，达到 64 条后游标仍推进到步末。`crates/me-scene/src/animation_2d/{runtime,events}.rs` 先收集、发布整步姿态，再按场景先序派发并记录作者稳定 ID。Editor Play 与 Player 启动和离屏入口在脚本就绪后派发一次 F0。归档在该基线继续写 MSCENE24。
+- `crates/me-script/src/anim_events.rs` 复用 `me-base` 的保留名规则，构造原生值与冻结的事件上下文，按脚本槽原索引调用。异常槽回滚并熔断，健康后续槽与队列继续运行。`crates/me-cli/src/sprite_normals/authored/motions.rs` 调用运行时的可达剪辑枚举和正式解析器，直接校验缺失或损坏资产，保留整套原始作者载荷及侧车。CLI 测试构造的控制器显式采用默认混合设置，以对齐运行时当前转移记录。
+- Debug 定向通过 58 项、失败 0 项。`me-anim` 37 项覆盖 v1 数据、首尾、回环、同刻度、切换与截断。`me-scene` 14 项覆盖已发布姿态、双端脚本会话的 F0、禁用／恢复及去重。`me-script` 4 项覆盖上下文冻结、保留名、槽顺序、隔离及熔断。Editor 旧片段同值保存 1 项核对含注释和 CRLF 的原始文件与侧车。Player 类型检查及架构门禁退出 0。
+- `animation_payload` 的 2 项 CLI 用例通过。Windows、WebGPU、Android 各核对 14 个源文件／侧车字节与清单，包含普通转移和 Any State 间接依赖。可恢复事件与未绑定槽的构建均退出 0，11 种缺失／损坏输入在各目标均于暂存前退出 3（合计 33 次）。覆盖三端载荷暂存和清单，原生安装与运行归固定候选。[CLI 日志](../tmp/docs-artifacts/testing-batches/animation-clip-events/task_f34da305/cli-final.log)
+- Debug Player 生产离屏入口用最小 Canvas 夹具分别跑 0、1 步。脚本用 `onEnable` 的实例状态和即时 `ImageFillAmount` 校验回调前置条件。F0 读到 0.25 并提交 1 槽，F1 读到 0.75，仅新增 1 槽。两次执行的 F0 追踪行相同，`player_id` 和 `target_id` 均为作者 ID 501，两次均退出 0，零回滚、跳过及事件告警。初次探针缺少 Canvas 祖先导致属性轨跳过，补齐隔离夹具后复验通过。[F0 日志](../tmp/docs-artifacts/testing-batches/animation-clip-events/task_f34da305/player-f0.log) · [F1 日志](../tmp/docs-artifacts/testing-batches/animation-clip-events/task_f34da305/player-f1.log)
+- 本轮使用 Debug 定向检查和后台无窗口探针。固定 Release 九类逐行对账需汇合 `task_73fe7b36` 的夹具与对账驱动。Timeline 控件验收由 `task_55114601` 接续，固定双端和三端载荷批次为 `task_51e958a6`。风险集中在双端稳定 ID 顺序、脚本回调提交拍点，以及各目标构建清单的源路径一致性。
+
+```powershell
+cargo test --locked --offline -q -p me-anim --lib anim2d:: --message-format=short
+cargo test --locked --offline -q -p me-script --lib animation_events:: --message-format=short
+cargo test --locked --offline -q -p me-scene --lib animation_2d --message-format=short
+cargo test --locked --offline -q -p me-cli --test animation_payload --message-format=short -- --nocapture
+cargo check --locked --offline -q -p me-player --message-format=short
+cargo test --locked --offline -q -p me-editor --bin me-editor legacy_same_value_save_keeps_clip_and_sidecar_bytes --message-format=short
+cargo build --locked --offline -q -p me-player --message-format=short
+$player = '<共享 target>/debug/me-player.exe'
+$proof = 'tmp/docs-artifacts/testing-batches/animation-clip-events/task_f34da305'
+& $player --project "$proof/player-f0-project" --scene assets/Main.mscene.ron --nographics --out "$proof/player-f0" --frames 0 --width 320 --height 180
+& $player --project "$proof/player-f0-project" --scene assets/Main.mscene.ron --nographics --out "$proof/player-f1" --frames 1 --width 320 --height 180
+python -B scripts/check-arch.py
+```
+
+[命令退出码与证据指纹](../tmp/docs-artifacts/testing-batches/animation-clip-events/task_f34da305/receipt.json)

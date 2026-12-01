@@ -1,6 +1,6 @@
 //! Native QuickJS arguments and ordered slot receipts for animation clip events.
 
-use crate::{ScriptFault, host_api::entity_object, session::with_host, vm_runtime::{Hook, SlotArgs}};
+use crate::{ScriptFault, host_api::entity_object, session::with_host, vm_runtime::SlotArgs};
 use me_ecs::{Entity, World};
 use rquickjs::{Ctx, Function, IntoJs, Object, Value, object::Property};
 
@@ -73,10 +73,7 @@ impl ScriptAnimationEventDispatch {
     }
 }
 
-/// Protect the behavior schema and built-in hooks without opening a VM.
-pub fn is_reserved_animation_event_function(name: &str) -> bool {
-    name == "fields" || Hook::ALL.iter().any(|hook| hook.name() == name)
-}
+pub use me_base::is_reserved_animation_event_function;
 
 /// Dispatch one event to a resolved, active target. The caller owns binding resolution
 /// and event-level warning deduplication. Slot faults are diagnosed by the script session.
