@@ -1,15 +1,19 @@
 //! Painter-ordered instancing for transient quads, persistent blocks and projected primitives.
 
-use crate::lightmap_2d::white_lightmap;
-use crate::quad_batch::{begin_quad_pass, begin_quad_pass_with_debug, quad_uniform};
+use crate::lightmap_2d::{DIRECTIONAL_BASIS_WGSL, white_lightmap};
+use crate::quad_batch::{begin_quad_pass, begin_quad_pass_with_debug};
 use crate::projected_quad::{ProjectedQuad, ProjectedTriangle};
 use crate::{BindlessTextureTable, GlyphAtlas, GpuDevice, LightMap2D, OrderedDrawObserver, OrderedQuadKind, OrderedQuadSource};
 use bytemuck::{Pod, Zeroable};
 use me_base::Mat4;
 
+mod normal;
 mod stream;
-use stream::{InstanceBuffer, create_ordered_pipeline, draw_instances, upload_instances};
-use std::sync::{Arc, OnceLock};
+pub use normal::QuadNormal;
+use normal::{NormalPages, flat_normal_group, ordered_uniform};
+pub use stream::OrderedQuadBuffer;
+use stream::{create_ordered_pipeline, draw_instances};
+use std::sync::OnceLock;
 
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
 #[repr(u32)]
@@ -33,11 +37,11 @@ pub(super) struct QuadInstance {
     pub(super) axis_x: [f32; 3],
     pub(super) axis_y: [f32; 3],
     pub(super) material: QuadMaterial,
-    // Keep the GPU stride at 128 bytes without shifting any attribute offsets.
+    // Keep the GPU stride at 176 bytes without shifting the existing attribute offsets.
     _padding: u32,
 }
 
-const _: () = assert!(std::mem::size_of::<QuadInstance>() == 128);
+const _: () = assert!(std::mem::size_of::<QuadInstance>() == 176);
 
 #[repr(C)]
 #[derive(Clone, Copy, Debug, Pod, Zeroable)]
@@ -48,6 +52,9 @@ pub(super) struct QuadMaterial {
     rect_size_radius: [f32; 3],
     kind_texture_filter: [u32; 3],
     uv_clamp: [f32; 4],
+    normal_uv_rect: [f32; 4],
+    normal_uv_clamp: [f32; 4],
+    normal_params: [u32; 4],
 }
 
 impl QuadMaterial {
@@ -56,6 +63,7 @@ impl QuadMaterial {
     const MISSING_SPRITE: u32 = 3;
     const NEAREST_TEXEL: u32 = 2;
     const FILTER_MASK: u32 = 0xff;
+    const LIGHT_ENABLED: u32 = 1 << 8;
     pub(super) const UNCLIPPED: [f32; 4] = [f32::MIN, f32::MIN, f32::MAX, f32::MAX];
     const FULL_UV: [f32; 4] = [0.0, 0.0, 1.0, 1.0];
 
@@ -63,7 +71,7 @@ impl QuadMaterial {
 
     fn set_light_slice(&mut self, slice: u8) {
         let filter = &mut self.kind_texture_filter[2];
-        *filter = (*filter & Self::FILTER_MASK) | (1 << 8) | (u32::from(slice) << 16);
+        *filter = (*filter & Self::FILTER_MASK) | Self::LIGHT_ENABLED | (u32::from(slice) << 16);
     }
 
     fn texture(&self) -> Option<u16> {
@@ -218,37 +226,6 @@ pub struct OrderedQuadPass<'a> {
     pub clear: Option<wgpu::Color>,
 }
 
-/// Immutable GPU instances for a block of consecutive quads. Reuse the buffer across
-/// viewports and replace it when the source geometry or texture addresses change.
-/// Encoded commands retain the old buffers until execution completes.
-pub struct OrderedQuadBuffer {
-    texture_table: Arc<()>,
-    buffers: Vec<InstanceBuffer>,
-    len: usize,
-}
-
-impl OrderedQuadBuffer {
-    /// Resolve texture handles to GPU binding addresses and upload the instance data once.
-    /// Unavailable handles resolve to white at upload time. Re-upload if one becomes resident.
-    pub fn upload(gpu: &GpuDevice, textures: &BindlessTextureTable, quads: &[OrderedQuad]) -> Self {
-        let mut source = quads.iter().copied();
-        let buffers = std::iter::from_fn(|| upload_instances(gpu, textures, &mut source)).collect();
-        Self { texture_table: Arc::clone(&textures.identity), buffers, len: quads.len() }
-    }
-
-    pub fn len(&self) -> usize { self.len }
-
-    /// Number of draw calls encoded when this nonempty block is submitted.
-    pub fn batches(&self) -> usize { self.buffers.iter().map(|buffer| buffer.batches()).sum() }
-
-    pub fn is_empty(&self) -> bool { self.len == 0 }
-
-    /// Replacing a texture in its existing slot preserves the mapping.
-    pub fn is_compatible(&self, textures: &BindlessTextureTable) -> bool {
-        Arc::ptr_eq(&self.texture_table, &textures.identity)
-    }
-}
-
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum QuadBlend { Alpha, Additive }
 
@@ -342,6 +319,7 @@ pub struct OrderedQuadRenderer {
     uniform_layout: wgpu::BindGroupLayout,
     glyph_layout: wgpu::BindGroupLayout,
     white_lightmap: LightMap2D,
+    flat_normal: wgpu::BindGroup,
 }
 
 /// Whether an 8-bit presentation target requires manual sRGB encoding.
@@ -355,10 +333,13 @@ impl OrderedQuadRenderer {
         let shader = if textures.slots_per_page() > 1 {
             let bindless = shader.replace("sprite_tex: texture_2d<f32>", "sprite_tex: binding_array<texture_2d<f32>>")
                 .replace("textureSampleGrad(sprite_tex,", "textureSampleGrad(sprite_tex[in.texture_slot],")
-                .replace("textureLoad(sprite_tex,", "textureLoad(sprite_tex[in.texture_slot],");
-            format!("enable wgpu_binding_array;\n{bindless}")
+                .replace("textureLoad(sprite_tex,", "textureLoad(sprite_tex[in.texture_slot],")
+                .replace("normal_tex: texture_2d<f32>", "normal_tex: binding_array<texture_2d<f32>>")
+                .replace("textureSampleGrad(normal_tex,", "textureSampleGrad(normal_tex[in.normal_params.x],")
+                .replace("textureLoad(normal_tex,", "textureLoad(normal_tex[in.normal_params.x],");
+            format!("enable wgpu_binding_array;\n{DIRECTIONAL_BASIS_WGSL}\n{bindless}")
         } else {
-            shader.to_owned()
+            format!("{DIRECTIONAL_BASIS_WGSL}\n{shader}")
         };
         let shader = gpu.device.create_shader_module(wgpu::ShaderModuleDescriptor {
             label: Some("me-gpu-ordered-quad"), source: wgpu::ShaderSource::Wgsl(shader.into()),
@@ -366,7 +347,7 @@ impl OrderedQuadRenderer {
         let uniform_layout = gpu.device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
             label: Some("me-gpu-ordered-quad-uniform-layout"),
             entries: &[wgpu::BindGroupLayoutEntry {
-                binding: 0, visibility: wgpu::ShaderStages::VERTEX,
+                binding: 0, visibility: wgpu::ShaderStages::VERTEX_FRAGMENT,
                 ty: wgpu::BindingType::Buffer { ty: wgpu::BufferBindingType::Uniform, has_dynamic_offset: false, min_binding_size: None },
                 count: None,
             }],
@@ -385,11 +366,12 @@ impl OrderedQuadRenderer {
         });
         let layout = gpu.device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
             label: Some("me-gpu-ordered-quad-layout"),
-            bind_group_layouts: &[Some(&uniform_layout), Some(&textures.layout), Some(&glyph_layout)], immediate_size: 0,
+            bind_group_layouts: &[Some(&uniform_layout), Some(&textures.layout), Some(&glyph_layout), Some(&textures.layout)], immediate_size: 0,
         });
         let pipeline = create_ordered_pipeline(gpu, &shader, &layout, format, false, QuadBlend::Alpha);
         let projected_pipeline = create_ordered_pipeline(gpu, &shader, &layout, format, true, QuadBlend::Alpha);
-        Self { pipeline, projected_pipeline, additive_pipeline: OnceLock::new(), shader, layout, format, uniform_layout, glyph_layout, white_lightmap: white_lightmap(gpu) }
+        Self { pipeline, projected_pipeline, additive_pipeline: OnceLock::new(), shader, layout, format, uniform_layout, glyph_layout,
+            white_lightmap: white_lightmap(gpu), flat_normal: flat_normal_group(gpu, textures) }
     }
 
     pub fn clear_target(encoder: &mut wgpu::CommandEncoder, target: &wgpu::TextureView, color: wgpu::Color, depth: Option<&wgpu::TextureView>) {
@@ -426,11 +408,11 @@ impl OrderedQuadRenderer {
             return OrderedQuadStats::default();
         }
         if observer.is_some() { pass.push_debug_group(label); }
-        self.bind_shared(gpu, textures, &mut pass, frame.space, frame.glyph_atlas, lightmap);
+        let normals = self.bind_shared(gpu, textures, &mut pass, frame.space, frame.glyph_atlas, lightmap);
         pass.set_pipeline(&self.pipeline);
         let mut stats = OrderedQuadStats::default();
         let quads = frame.quads.iter().map(|quad| (quad.instance, true, quad.source));
-        draw_instances(gpu, textures, &mut pass, &mut stats, 4, quads, |quad| &mut quad.material, &mut observer);
+        draw_instances(gpu, textures, &mut pass, &mut stats, normals, 4, quads, |quad| &mut quad.material, &mut observer);
         if observer.is_some() { pass.pop_debug_group(); }
         stats
     }
@@ -439,7 +421,7 @@ impl OrderedQuadRenderer {
     /// slices with the same blend state share uploads and page runs. A persistent buffer keeps its own page runs.
     ///
     /// # Panics
-    /// A nonempty cached buffer belongs to a different texture table.
+    /// A nonempty cached buffer refers to a different texture table or stale normal formats.
     pub fn render_stream(&self, gpu: &GpuDevice, encoder: &mut wgpu::CommandEncoder, textures: &mut BindlessTextureTable, frame: OrderedQuadStreamPass<'_>) -> OrderedQuadStats {
         self.render_stream_with_trace(gpu, encoder, textures, frame, None)
     }
@@ -457,14 +439,14 @@ impl OrderedQuadRenderer {
         if draws.peek().is_none() && frame.clear.is_none() { return OrderedQuadStats::default(); }
         for draw in frame.draws {
             if let OrderedQuadDraw::Cached(buffer) = draw {
-                assert!(buffer.is_empty() || buffer.is_compatible(textures), "cached quads belong to a different texture table");
+                assert!(buffer.is_empty() || buffer.is_compatible(textures), "cached quads require upload for this texture table or normal format revision");
             }
         }
         let (label, writes, mut observer) = trace_parts(trace);
         let mut pass = begin_quad_pass_with_debug(encoder, frame.target, frame.clear, None, label, writes);
         if draws.peek().is_none() { return OrderedQuadStats::default(); }
         if observer.is_some() { pass.push_debug_group(label); }
-        self.bind_shared(gpu, textures, &mut pass, frame.space, frame.glyph_atlas, lightmap);
+        let normals = self.bind_shared(gpu, textures, &mut pass, frame.space, frame.glyph_atlas, lightmap);
         let mut stats = OrderedQuadStats::default();
         while let Some(draw) = draws.next() {
             if let Some((first, blend)) = draw.streamed() {
@@ -475,12 +457,12 @@ impl OrderedQuadRenderer {
                 pass.set_pipeline(pipeline);
                 let rest = std::iter::from_fn(|| draws.next_if(|draw| draw.streamed().is_some_and(|(_, next_blend)| next_blend == blend)));
                 let quads = first.iter().chain(rest.flat_map(|draw| draw.streamed().expect("compatible stream").0));
-                if draw_instances(gpu, textures, &mut pass, &mut stats, 4, quads.map(|quad| (quad.instance, true, quad.source)), |quad| &mut quad.material, &mut observer) { break; }
+                if draw_instances(gpu, textures, &mut pass, &mut stats, normals, 4, quads.map(|quad| (quad.instance, true, quad.source)), |quad| &mut quad.material, &mut observer) { break; }
             } else if let OrderedQuadDraw::Cached(buffer) = draw {
                 pass.set_pipeline(&self.pipeline);
-                if buffer.buffers.iter().any(|instances| instances.draw(gpu, textures, &mut pass, &mut stats, &mut observer)) { break; }
+                if buffer.buffers.iter().any(|instances| instances.draw(gpu, textures, &mut pass, &mut stats, normals, &mut observer)) { break; }
             } else if let OrderedQuadDraw::Primitives { primitives, light_slice } = draw
-                && self.draw_primitives(gpu, textures, &mut pass, &mut stats, primitives, light_slice, &mut observer)
+                && self.draw_primitives(gpu, textures, &mut pass, &mut stats, normals, primitives, light_slice, &mut observer)
             {
                 break;
             }
@@ -508,15 +490,16 @@ impl OrderedQuadRenderer {
         let mut pass = begin_quad_pass_with_debug(encoder, frame.target, frame.clear, None, label, writes);
         if frame.primitives.is_empty() { return OrderedQuadStats::default(); }
         if observer.is_some() { pass.push_debug_group(label); }
-        self.bind_shared(gpu, textures, &mut pass, frame.space, frame.glyph_atlas, lightmap);
+        let normals = self.bind_shared(gpu, textures, &mut pass, frame.space, frame.glyph_atlas, lightmap);
         let mut stats = OrderedQuadStats::default();
-        self.draw_primitives(gpu, textures, &mut pass, &mut stats, frame.primitives, None, &mut observer);
+        self.draw_primitives(gpu, textures, &mut pass, &mut stats, normals, frame.primitives, None, &mut observer);
         if observer.is_some() { pass.pop_debug_group(); }
         stats
     }
 
+    #[allow(clippy::too_many_arguments)]
     fn draw_primitives(&self, gpu: &GpuDevice, textures: &mut BindlessTextureTable, pass: &mut wgpu::RenderPass<'_>, stats: &mut OrderedQuadStats,
-        primitives: &[OrderedPrimitive], light_slice: Option<u8>, observer: &mut Option<&mut dyn OrderedDrawObserver>,
+        normals: NormalPages<'_>, primitives: &[OrderedPrimitive], light_slice: Option<u8>, observer: &mut Option<&mut dyn OrderedDrawObserver>,
     ) -> bool {
         for run in primitives.chunk_by(|a, b| std::mem::discriminant(a) == std::mem::discriminant(b)) {
             let stopped = match &run[0] {
@@ -530,7 +513,7 @@ impl OrderedQuadRenderer {
                         if let Some(slice) = light_slice { quad.material.set_light_slice(slice); }
                         (quad, count, source)
                     });
-                    draw_instances(gpu, textures, pass, stats, 4, quads, |quad| &mut quad.material, observer)
+                    draw_instances(gpu, textures, pass, stats, normals, 4, quads, |quad| &mut quad.material, observer)
                 }
                 OrderedPrimitive::Projected(_) => {
                     pass.set_pipeline(&self.projected_pipeline);
@@ -542,7 +525,7 @@ impl OrderedQuadRenderer {
                         if let Some(slice) = light_slice { triangle.material.set_light_slice(slice); }
                         (triangle, count, source)
                     });
-                    draw_instances(gpu, textures, pass, stats, 3, triangles, |tri| &mut tri.material, observer)
+                    draw_instances(gpu, textures, pass, stats, normals, 3, triangles, |tri| &mut tri.material, observer)
                 }
                 OrderedPrimitive::Triangle(_) => {
                     pass.set_pipeline(&self.projected_pipeline);
@@ -554,7 +537,7 @@ impl OrderedQuadRenderer {
                         }
                         _ => unreachable!(),
                     });
-                    draw_instances(gpu, textures, pass, stats, 3, triangles, |tri| &mut tri.material, observer)
+                    draw_instances(gpu, textures, pass, stats, normals, 3, triangles, |tri| &mut tri.material, observer)
                 }
             };
             if stopped { return true; }
@@ -562,18 +545,20 @@ impl OrderedQuadRenderer {
         false
     }
 
-    fn bind_shared(&self, gpu: &GpuDevice, textures: &BindlessTextureTable, pass: &mut wgpu::RenderPass<'_>, space: OrderedQuadSpace, glyph_atlas: Option<&GlyphAtlas>, lightmap: Option<&LightMap2D>) {
-        let uniform = quad_uniform(gpu, &self.uniform_layout, &space.view_proj().to_cols_array_2d());
+    fn bind_shared(&self, gpu: &GpuDevice, textures: &BindlessTextureTable, pass: &mut wgpu::RenderPass<'_>, space: OrderedQuadSpace, glyph_atlas: Option<&GlyphAtlas>, lightmap: Option<&LightMap2D>) -> NormalPages<'_> {
+        let lightmap = lightmap.unwrap_or(&self.white_lightmap);
+        let uniform = ordered_uniform(gpu, &self.uniform_layout, space.view_proj(), lightmap);
         let glyph_view = glyph_atlas.map_or_else(|| textures.white_view(), |atlas| &atlas.view);
         let glyphs = gpu.device.create_bind_group(&wgpu::BindGroupDescriptor {
             label: Some("me-gpu-ordered-quad-glyphs"), layout: &self.glyph_layout,
             entries: &[
                 wgpu::BindGroupEntry { binding: 0, resource: wgpu::BindingResource::TextureView(glyph_view) },
-                wgpu::BindGroupEntry { binding: 1, resource: wgpu::BindingResource::TextureView(lightmap.unwrap_or(&self.white_lightmap).view()) },
+                wgpu::BindGroupEntry { binding: 1, resource: wgpu::BindingResource::TextureView(lightmap.view()) },
             ],
         });
         pass.set_bind_group(0, &uniform, &[]);
         pass.set_bind_group(2, &glyphs, &[]);
+        NormalPages { directional: lightmap.layer_stride() == 4, fallback: &self.flat_normal }
     }
 }
 

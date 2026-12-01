@@ -1,10 +1,15 @@
-struct Uniforms { view_proj: mat4x4<f32> };
+struct Uniforms {
+    view_proj: mat4x4<f32>,
+    light_stride: vec4<u32>,
+    slice_global: array<vec4<f32>, 5>,
+};
 @group(0) @binding(0) var<uniform> u: Uniforms;
 @group(1) @binding(0) var sprite_tex: texture_2d<f32>;
 @group(1) @binding(2) var linear_clamp: sampler;
 @group(1) @binding(3) var nearest_clamp: sampler;
 @group(2) @binding(0) var glyph_atlas: texture_2d<f32>;
 @group(2) @binding(1) var lightmap_tex: texture_2d_array<f32>;
+@group(3) @binding(0) var normal_tex: texture_2d<f32>;
 
 override encode_srgb: bool = false;
 
@@ -30,6 +35,9 @@ struct QuadMaterial {
     @location(6) rect_size_radius: vec3<f32>,
     @location(7) kind_texture_filter: vec3<u32>,
     @location(8) uv_clamp: vec4<f32>,
+    @location(12) normal_uv_rect: vec4<f32>,
+    @location(13) normal_uv_clamp: vec4<f32>,
+    @location(14) normal_params: vec4<u32>,
 };
 
 struct VsOut {
@@ -43,6 +51,10 @@ struct VsOut {
     @location(6) @interpolate(flat) texture_slot: u32,
     @location(7) @interpolate(flat) filter_light: u32,
     @location(8) @interpolate(flat) uv_clamp: vec4<f32>,
+    @location(9) normal_uv: vec2<f32>,
+    @location(10) @interpolate(flat) normal_uv_clamp: vec4<f32>,
+    @location(11) @interpolate(flat) normal_params: vec4<u32>,
+    @location(12) @interpolate(flat) tangent_basis: vec4<f32>,
 };
 
 fn srgb_to_linear(rgb: vec3<f32>) -> vec3<f32> {
@@ -54,7 +66,7 @@ fn linear_to_srgb(c: vec3<f32>) -> vec3<f32> {
     return select(1.055 * pow(max(c, vec3<f32>(0.0)), vec3<f32>(1.0 / 2.4)) - 0.055, c * 12.92, c <= vec3<f32>(0.0031308));
 }
 
-fn quad_output(position: vec4<f32>, corner: vec2<f32>, quad: QuadMaterial) -> VsOut {
+fn quad_output(position: vec4<f32>, corner: vec2<f32>, quad: QuadMaterial, tangent_basis: vec4<f32>) -> VsOut {
     var out: VsOut;
     out.position = position;
     out.uv = mix(quad.uv_rect.xy, quad.uv_rect.zw, corner);
@@ -66,25 +78,96 @@ fn quad_output(position: vec4<f32>, corner: vec2<f32>, quad: QuadMaterial) -> Vs
     out.texture_slot = quad.kind_texture_filter.y;
     out.filter_light = quad.kind_texture_filter.z;
     out.uv_clamp = quad.uv_clamp;
+    out.normal_uv = mix(quad.normal_uv_rect.xy, quad.normal_uv_rect.zw, corner);
+    out.normal_uv_clamp = quad.normal_uv_clamp;
+    out.normal_params = quad.normal_params;
+    out.tangent_basis = tangent_basis;
     return out;
+}
+
+fn tangent_unit(edge: vec2<f32>, fallback: vec2<f32>) -> vec2<f32> {
+    let len_sq = dot(edge, edge);
+    if (len_sq > 1e-12) { return edge * inverseSqrt(len_sq); }
+    return fallback;
 }
 
 @vertex
 fn vs_main(@builtin(vertex_index) vid: u32, geometry: QuadGeometry, quad: QuadMaterial) -> VsOut {
     let corner = vec2<f32>(f32(vid & 1u), f32(vid >> 1u));
     let world = geometry.origin + geometry.axis_x * corner.x + geometry.axis_y * corner.y;
-    return quad_output(u.view_proj * vec4<f32>(world, 1.0), corner, quad);
+    var tangent_basis = vec4<f32>(1.0, 0.0, 0.0, 1.0);
+    if ((quad.normal_params.y & 0x100u) != 0u) {
+        let sx = select(1.0, -1.0, (quad.normal_params.y & 0x200u) != 0u);
+        let sy = select(1.0, -1.0, (quad.normal_params.y & 0x400u) != 0u);
+        tangent_basis = vec4<f32>(
+            tangent_unit(sx * geometry.axis_x.xy, vec2<f32>(1.0, 0.0)),
+            tangent_unit(-sy * geometry.axis_y.xy, vec2<f32>(0.0, 1.0)),
+        );
+    }
+    return quad_output(u.view_proj * vec4<f32>(world, 1.0), corner, quad, tangent_basis);
 }
 
 @vertex
 fn vs_projected(@builtin(vertex_index) vid: u32, geometry: ProjectedGeometry, quad: QuadMaterial) -> VsOut {
     let positions = array(geometry.position_0, geometry.position_1, geometry.position_2);
     let corners = array(geometry.corner_0, geometry.corner_1, geometry.corner_2);
-    return quad_output(positions[vid], corners[vid], quad);
+    return quad_output(positions[vid], corners[vid], quad, vec4<f32>(1.0, 0.0, 0.0, 1.0));
+}
+
+const NORMAL_NEUTRAL_U8: f32 = 128.0 / 255.0;
+const NORMAL_DEADZONE_U8: f32 = 0.6 / 255.0;
+
+fn decode_tangent_normal(raw_rgb: vec3<f32>, normal_scale: f32) -> vec3<f32> {
+    let flat_normal = vec3<f32>(0.0, 0.0, 1.0);
+    if (all(raw_rgb < vec3<f32>(0.5 / 255.0))) { return flat_normal; }
+    let centered_xy = raw_rgb.xy * 2.0 - 1.0;
+    let is_neutral_xy = abs(raw_rgb.xy - vec2<f32>(NORMAL_NEUTRAL_U8)) < vec2<f32>(NORMAL_DEADZONE_U8);
+    let n_xy = select(centered_xy, vec2<f32>(0.0), is_neutral_xy) * normal_scale;
+    if (all(n_xy == vec2<f32>(0.0))) { return flat_normal; }
+    let candidate = vec3<f32>(n_xy, max(raw_rgb.z * 2.0 - 1.0, 1e-4));
+    return candidate * inverseSqrt(dot(candidate, candidate));
+}
+
+fn sample_normal(in: VsOut, dx: vec2<f32>, dy: vec2<f32>) -> vec3<f32> {
+    let uv = clamp(in.normal_uv, in.normal_uv_clamp.xy, in.normal_uv_clamp.zw);
+    let mode = in.normal_params.y & 0xffu;
+    if (mode == 2u) {
+        let packed = in.normal_params.z;
+        let origin = vec2<i32>(i32(packed & 0xffffu), i32(packed >> 16u));
+        return textureLoad(normal_tex, vec2<i32>(floor(uv)) + origin, 0).rgb;
+    }
+    if (mode == 1u) { return textureSampleGrad(normal_tex, nearest_clamp, uv, dx, dy).rgb; }
+    return textureSampleGrad(normal_tex, linear_clamp, uv, dx, dy).rgb;
+}
+
+fn light_energy(in: VsOut, dx: vec2<f32>, dy: vec2<f32>) -> vec3<f32> {
+    let px = vec2<u32>(in.position.xy);
+    let slice = (in.filter_light >> 16u) & 0xffu;
+    let base = slice * u.light_stride.x;
+    let layers = textureNumLayers(lightmap_tex);
+    // Out-of-range coordinates, including on the white fallback, preserve color.
+    if (any(px >= textureDimensions(lightmap_tex)) || base >= layers) { return vec3<f32>(1.0); }
+    let coords = vec2<i32>(px);
+    let flat_energy = max(textureLoad(lightmap_tex, coords, i32(base), 0).rgb, vec3<f32>(0.0));
+    if (u.light_stride.x != 4u || in.kind != 1u || (in.normal_params.y & 0x100u) == 0u || base + 3u >= layers || slice >= 5u) {
+        return flat_energy;
+    }
+    let scale = bitcast<f32>(in.normal_params.w);
+    let n_ts = decode_tangent_normal(sample_normal(in, dx, dy), scale);
+    let xy = n_ts.x * in.tangent_basis.xy + n_ts.y * in.tangent_basis.zw;
+    let n = normalize(vec3<f32>(xy, n_ts.z));
+    let point_energy =
+        dot(n, LIGHT_BASIS_0) * textureLoad(lightmap_tex, coords, i32(base + 1u), 0).rgb +
+        dot(n, LIGHT_BASIS_1) * textureLoad(lightmap_tex, coords, i32(base + 2u), 0).rgb +
+        dot(n, LIGHT_BASIS_2) * textureLoad(lightmap_tex, coords, i32(base + 3u), 0).rgb;
+    let directional_energy = u.slice_global[slice].rgb + max(point_energy, vec3<f32>(0.0));
+    return mix(flat_energy, directional_energy, clamp(scale, 0.0, 1.0));
 }
 
 @fragment
 fn fs_main(in: VsOut) -> @location(0) vec4<f32> {
+    let normal_dx = dpdx(in.normal_uv);
+    let normal_dy = dpdy(in.normal_uv);
     let uv_dx = dpdx(in.uv);
     let uv_dy = dpdy(in.uv);
     if (any(in.position.xy < in.clip_edges.xy) || any(in.position.xy >= in.clip_edges.zw)) {
@@ -123,13 +206,7 @@ fn fs_main(in: VsOut) -> @location(0) vec4<f32> {
         color.a *= 1.0 - smoothstep(-0.5, 0.5, distance);
     }
     if ((in.filter_light & 0x100u) != 0u && in.kind != 3u) {
-        let light_px = vec2<u32>(in.position.xy);
-        let light_slice = (in.filter_light >> 16u) & 0xffu;
-        // Out-of-range coordinates, including on the white fallback, keep the original color.
-        if (all(light_px < textureDimensions(lightmap_tex)) && light_slice < textureNumLayers(lightmap_tex)) {
-            let light_rgb = max(textureLoad(lightmap_tex, vec2<i32>(light_px), i32(light_slice), 0).rgb, vec3<f32>(0.0));
-            color = vec4<f32>(color.rgb * light_rgb, color.a);
-        }
+        color = vec4<f32>(color.rgb * light_energy(in, normal_dx, normal_dy), color.a);
     }
     return vec4<f32>(select(color.rgb, linear_to_srgb(color.rgb), encode_srgb), color.a);
 }

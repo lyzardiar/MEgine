@@ -1,20 +1,53 @@
 //! Persistent ordered quads retain GPU page runs and CPU draw identities.
 
 use super::{OrderedQuad, OrderedQuadStats, QuadBlend, QuadInstance, QuadMaterial, needs_srgb_encoding};
+use super::normal::NormalPages;
 use crate::quad_batch::{quad_instances, quad_primitive};
 use crate::projected_quad::ProjectedTriangleInstance;
 use crate::{BindlessTextureTable, GpuDevice, OrderedDrawInfo, OrderedDrawObserver, OrderedDrawSource, OrderedQuadKind, OrderedQuadSource};
 use bytemuck::Pod;
-use std::ops::Range;
+use std::sync::Arc;
+
+/// Persistent painter-ordered world quads. Encoded draws retain their uploaded buffers.
+pub struct OrderedQuadBuffer {
+    texture_table: Arc<()>,
+    normal_format_revision: Option<u64>,
+    pub(super) buffers: Vec<InstanceBuffer>,
+    len: usize,
+}
+
+impl OrderedQuadBuffer {
+    /// Resolve texture handles for the current table. Re-upload if an absent handle becomes resident.
+    pub fn upload(gpu: &GpuDevice, textures: &BindlessTextureTable, quads: &[OrderedQuad]) -> Self {
+        let mut source = quads.iter().copied();
+        let buffers = std::iter::from_fn(|| upload_instances(gpu, textures, &mut source)).collect();
+        let normal_format_revision = quads.iter().any(OrderedQuad::has_active_normal).then_some(textures.normal_format_revision);
+        Self { texture_table: Arc::clone(&textures.identity), normal_format_revision, buffers, len: quads.len() }
+    }
+
+    pub fn len(&self) -> usize { self.len }
+
+    /// Draws in directional mode. Flat frames may coalesce adjacent runs of the same albedo page.
+    pub fn batches(&self) -> usize { self.buffers.iter().map(|buffer| buffer.runs.len()).sum() }
+
+    pub fn is_empty(&self) -> bool { self.len == 0 }
+
+    pub fn is_compatible(&self, textures: &BindlessTextureTable) -> bool {
+        Arc::ptr_eq(&self.texture_table, &textures.identity)
+            && self.normal_format_revision.is_none_or(|revision| revision == textures.normal_format_revision)
+    }
+}
 
 pub(super) fn create_ordered_pipeline(gpu: &GpuDevice, shader: &wgpu::ShaderModule, layout: &wgpu::PipelineLayout, format: wgpu::TextureFormat, projected: bool, blend: QuadBlend) -> wgpu::RenderPipeline {
-    const ATTRS: [wgpu::VertexAttribute; 9] = wgpu::vertex_attr_array![
+    const ATTRS: [wgpu::VertexAttribute; 12] = wgpu::vertex_attr_array![
         0 => Float32x3, 1 => Float32x3, 2 => Float32x3, 3 => Float32x4,
-        4 => Float32x4, 5 => Float32x4, 6 => Float32x3, 7 => Uint32x3, 8 => Float32x4
+        4 => Float32x4, 5 => Float32x4, 6 => Float32x3, 7 => Uint32x3, 8 => Float32x4,
+        12 => Float32x4, 13 => Float32x4, 14 => Uint32x4
     ];
-    const PROJECTED_ATTRS: [wgpu::VertexAttribute; 12] = wgpu::vertex_attr_array![
+    const PROJECTED_ATTRS: [wgpu::VertexAttribute; 15] = wgpu::vertex_attr_array![
         0 => Float32x4, 1 => Float32x4, 2 => Float32x4, 9 => Float32x2, 10 => Float32x2, 11 => Float32x2,
-        3 => Float32x4, 4 => Float32x4, 5 => Float32x4, 6 => Float32x3, 7 => Uint32x3, 8 => Float32x4
+        3 => Float32x4, 4 => Float32x4, 5 => Float32x4, 6 => Float32x3, 7 => Uint32x3, 8 => Float32x4,
+        12 => Float32x4, 13 => Float32x4, 14 => Uint32x4
     ];
     let (entry_point, array_stride, attributes, primitive) = if projected {
         ("vs_projected", std::mem::size_of::<ProjectedTriangleInstance>() as u64, PROJECTED_ATTRS.as_slice(), wgpu::PrimitiveState::default())
@@ -48,25 +81,55 @@ pub(super) fn create_ordered_pipeline(gpu: &GpuDevice, shader: &wgpu::ShaderModu
 
 pub(super) struct InstanceBuffer {
     buffer: wgpu::Buffer,
-    runs: Vec<(usize, Range<u32>)>,
+    runs: Vec<PageRun>,
     contributions: Vec<QuadContribution>,
 }
 
-impl InstanceBuffer {
-    pub(super) fn batches(&self) -> usize { self.runs.len() }
+#[derive(Clone, Copy)]
+struct PageRun {
+    albedo: Option<usize>,
+    normal: Option<usize>,
+    start: u32,
+}
 
+impl PageRun {
+    fn color(self) -> usize { self.albedo.unwrap_or(0) }
+}
+
+fn push_pages(runs: &mut Vec<PageRun>, material: &mut QuadMaterial, textures: &BindlessTextureTable, directional: bool, start: u32) {
+    let albedo = material.texture().map(|texture| {
+        material.kind_texture_filter[1] = textures.batch_slot(texture);
+        textures.binding_page(texture)
+    });
+    let normal = if directional { material.resolve_normal_page(textures) } else { None };
+    let conflicts = |current: Option<usize>, required: Option<usize>| current.zip(required).is_some_and(|(a, b)| a != b);
+    if let Some(run) = runs.last_mut() && !conflicts(run.albedo, albedo) && !conflicts(run.normal, normal) {
+        run.albedo = run.albedo.or(albedo);
+        run.normal = run.normal.or(normal);
+    } else {
+        runs.push(PageRun { albedo, normal, start });
+    }
+}
+
+impl InstanceBuffer {
     pub(super) fn draw(&self, gpu: &GpuDevice, textures: &mut BindlessTextureTable, pass: &mut wgpu::RenderPass<'_>, stats: &mut OrderedQuadStats,
-        observer: &mut Option<&mut dyn OrderedDrawObserver>,
+        normals: NormalPages<'_>, observer: &mut Option<&mut dyn OrderedDrawObserver>,
     ) -> bool {
         pass.set_vertex_buffer(0, self.buffer.slice(..));
-        for (page, range) in &self.runs {
-            pass.set_bind_group(1, textures.page_bind_group(gpu, *page), &[]);
+        let mut runs = self.runs.iter().peekable();
+        while let Some(run) = runs.next() {
+            let page = run.color();
+            if !normals.directional { while runs.next_if(|next| next.color() == page).is_some() {} }
+            let range = run.start..runs.peek().map_or(self.contributions.len() as u32, |next| next.start);
+            let normal = run.normal.filter(|_| normals.directional);
+            pass.set_bind_group(1, textures.page_bind_group(gpu, page), &[]);
+            normals.bind(gpu, textures, pass, normal);
             let started = observer.as_ref().map(|_| std::time::Instant::now());
             pass.draw(0..4, range.clone());
             stats.batches += 1;
             stats.quads += range.len();
             if let Some(observer) = observer.as_deref_mut() {
-                let mut draw = OrderedDrawInfo { vertices: 0..4, instances: range.clone(), texture_page: *page, quads_by_kind: [0; 4],
+                let mut draw = OrderedDrawInfo { vertices: 0..4, instances: range.clone(), texture_page: page, normal_texture_page: normal, quads_by_kind: [0; 4],
                     sources: Vec::new(), cpu_encode_us: started.unwrap().elapsed().as_secs_f64() * 1_000_000.0 };
                 for index in range.clone() { self.contributions[index as usize].report(&mut draw, index + 1); }
                 if observer.draw(draw) { return true; }
@@ -76,39 +139,26 @@ impl InstanceBuffer {
     }
 }
 
-pub(super) fn upload_instances(gpu: &GpuDevice, textures: &BindlessTextureTable, source: &mut impl Iterator<Item = OrderedQuad>) -> Option<InstanceBuffer> {
+fn upload_instances(gpu: &GpuDevice, textures: &BindlessTextureTable, source: &mut impl Iterator<Item = OrderedQuad>) -> Option<InstanceBuffer> {
     let chunk_limit = (gpu.device.limits().max_buffer_size / std::mem::size_of::<QuadInstance>() as u64).min(u64::from(u32::MAX)) as usize;
     let mut instances = Vec::new();
     let mut contributions = Vec::new();
-    let mut runs: Vec<(usize, Range<u32>)> = Vec::new();
+    let mut runs = Vec::new();
     for quad in source.take(chunk_limit) {
         let mut instance = quad.instance;
         let material = &mut instance.material;
         let index = instances.len() as u32;
         contributions.push(QuadContribution { start: index, starts_quad: true, kind: material.kind(), source: quad.source });
-        if let Some(texture) = material.texture() {
-            let page = textures.binding_page(texture);
-            if runs.last().is_none_or(|&(last, _)| last != page) {
-                let start = runs.last().map_or(0, |_| index);
-                runs.push((page, start..start));
-            }
-            material.kind_texture_filter[1] = textures.batch_slot(texture);
-        }
+        push_pages(&mut runs, material, textures, true, index);
         instances.push(instance);
     }
     if instances.is_empty() { return None; }
-    let mut end = instances.len() as u32;
-    if runs.is_empty() { runs.push((0, 0..end)); }
-    for (_, range) in runs.iter_mut().rev() {
-        range.end = end;
-        end = range.start;
-    }
     Some(InstanceBuffer { buffer: quad_instances(gpu, &instances), runs, contributions })
 }
 
 #[allow(clippy::too_many_arguments)]
 pub(super) fn draw_instances<T: Pod>(gpu: &GpuDevice, textures: &mut BindlessTextureTable, pass: &mut wgpu::RenderPass<'_>, stats: &mut OrderedQuadStats,
-    vertices: u32, mut source: impl Iterator<Item = (T, bool, Option<OrderedQuadSource>)>, material: impl Fn(&mut T) -> &mut QuadMaterial,
+    normals: NormalPages<'_>, vertices: u32, mut source: impl Iterator<Item = (T, bool, Option<OrderedQuadSource>)>, material: impl Fn(&mut T) -> &mut QuadMaterial,
     observer: &mut Option<&mut dyn OrderedDrawObserver>,
 ) -> bool {
     let chunk_limit = (gpu.device.limits().max_buffer_size as usize / std::mem::size_of::<T>()).min(u32::MAX as usize);
@@ -124,30 +174,25 @@ pub(super) fn draw_instances<T: Pod>(gpu: &GpuDevice, textures: &mut BindlessTex
             if observer.is_some() && (starts_quad || instances.is_empty()) {
                 contributions.push(QuadContribution { start: instances.len() as u32, starts_quad, kind: material.kind(), source });
             }
-            if let Some(texture) = material.texture() {
-                let page = textures.binding_page(texture);
-                if runs.last().is_none_or(|&(last, _)| last != page) {
-                    runs.push((page, instances.len() as u32));
-                }
-                material.kind_texture_filter[1] = textures.batch_slot(texture);
-            }
+            push_pages(&mut runs, material, textures, normals.directional, instances.len() as u32);
             instances.push(instance);
             if observer.is_none() { stats.quads += usize::from(starts_quad); }
         }
         if instances.is_empty() { break; }
-        if let Some(first) = runs.first_mut() { first.1 = 0; } else { runs.push((0, 0)); }
         let buffer = quad_instances(gpu, &instances);
         pass.set_vertex_buffer(0, buffer.slice(..));
         let mut contributions = contributions.iter().peekable();
-        for (i, &(page, start)) in runs.iter().enumerate() {
-            let end = runs.get(i + 1).map_or(instances.len() as u32, |&(_, start)| start);
+        for (i, &run) in runs.iter().enumerate() {
+            let (page, start) = (run.color(), run.start);
+            let end = runs.get(i + 1).map_or(instances.len() as u32, |next| next.start);
             pass.set_bind_group(1, textures.page_bind_group(gpu, page), &[]);
+            normals.bind(gpu, textures, pass, run.normal);
             let started = observer.as_ref().map(|_| std::time::Instant::now());
             pass.draw(0..vertices, start..end);
             stats.batches += 1;
             if let Some(observer) = observer.as_deref_mut() {
                 let cpu_encode_us = started.unwrap().elapsed().as_secs_f64() * 1_000_000.0;
-                let mut info = OrderedDrawInfo { vertices: 0..vertices, instances: start..end, texture_page: page, quads_by_kind: [0; 4],
+                let mut info = OrderedDrawInfo { vertices: 0..vertices, instances: start..end, texture_page: page, normal_texture_page: run.normal, quads_by_kind: [0; 4],
                     sources: Vec::new(), cpu_encode_us };
                 while let Some(contribution) = contributions.next_if(|quad| quad.start < end) {
                     let stop = contributions.peek().map_or(end, |next| next.start.min(end));
