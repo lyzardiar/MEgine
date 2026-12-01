@@ -4606,3 +4606,7 @@ AT-09 复核 124 份首轮原始报告和帧指纹。修正驱动直接比较留
 
 完整回执 SHA-256 `74667984f63efca299bac96a07e6576f33e822a456af46361dd07e544f095975`。首轮退出 1 的矩阵回执保留于上一节。
 `task_11c9133c` 从本单复用冻结 Editor 和 `native-fixture/meproject.ron`，执行 DESK-AT-01～04。
+
+## 矩形动画瓦片 Inspector 与 Palette 走查（`task_11c9133c`）
+
+本轮复核 `e44e3e4` 冻结 Release Editor、复用的 `aa7a412` Player／CLI 和 25 个隔离夹具文件。AT-01～12 沿用 QA 签收的后台回执，覆盖创建、帧表、逐帧预览、混排保层、跨块笔刷、缺帧恢复、三档布局与 200 px 逻辑栏命中。DESK-AT-01～04 的真实拖放和自动滚动、窗口化双预览、中文 IME、混合 DPI 迁移未执行，待独立 Windows 桌面补验并登记实际窗口与 DPI。本条随既有母任务登记。 [原视觉单](designs/tilemap-animated-tiles-ue.md#64-inspector-与-palette-走查回填task_11c9133c) · [QA 台账](https://github.com/lyzardiar/MEgine/commit/6752400efeee154f5bad0ff8bea1379c152cea82) · [证据索引](../tmp/docs-artifacts/testing-batches/tilemap-animated-tiles/task_11c9133c/evidence-index.json)

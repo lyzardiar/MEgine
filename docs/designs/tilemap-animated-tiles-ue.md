@@ -263,3 +263,47 @@ flowchart LR
 | `AT-10` | 缺帧静态基底回退与一键修复恢复 | 在 `missing-frame` 副本删除 `slice_id = 3`：验证双端 `F00` 原蓝格回退基底纯红 `#FF0000`、同层黄格正常、Player 退出码 `0`；在 `TileAssetInspector` 通过 `[Rebind Slice]` 将坏帧改绑为 `slice_id = 2` 并 `Apply`，验证琥珀告警消失且 `F00` 即时渲染新绑定纯绿 `#00FF00`；另在 `missing-base` 副本验证 Editor 洋红 `#FF00FF` 与 Player 非零预检拦截。 |
 | `AT-11` | 图集重烘焙与缺页源图回退 | 执行 `me-cli cook`、修改 `AnimTiles.spriteatlas.ron` `padding_px: 8` 重烘焙，以及删除 `.mcook` 触发 `SourceFallback`（核对 `[Open Sprite Atlas]` 提示），断言双端 `F00, F10, F25, F30` 像素差 `<= ±1` 且 `.tile.ron` 零改动。 |
 | `AT-12` | `200 px` 极窄栏响应式布局 | 在 `1600×900`、`1024×720`、`880×640` 及 `200 px` 宽 `Inspector` / `Tile Palette` 下，验证帧行转为双行卡片、内嵌预览 5 按钮居中完整可点、缺帧恢复按钮全宽折行无横向截断或重叠。 |
+
+### 6.4 Inspector 与 Palette 走查回填（task_11c9133c）
+
+原生补验固定 Windows x64 Release Editor `target/animated-tiles-release-e44e3e4/bin/me-editor.exe`，源码 `e44e3e4`，SHA-256 `ea4a3dac7a2e06edf6b2b5817d3e3e025d59e63061b7f17e3e31c80a4cef7dbe`。本轮复算 Editor、Player、CLI 三枚指纹，核对 QA 汇总判定与首轮回执，从 `native-fixture` 复制 25 个文件并逐字节核对解压内容。干净副本以 `assets/tilemap-animated-tiles/scenes/Main.mscene.ron` 为启动场景，含动画、静态和 RuleTile 资产。 [冻结候选][at-native-candidate] · [隔离工程][at-native-fixture] · [夹具 ZIP][at-native-zip] · [指纹索引][at-native-index]
+
+以下后台结论沿用 QA 台账 `6752400` 的最终签收范围。AT-06 使用 `e44e3e4` Editor 与 `aa7a412` Player。AT-09 使用 `e44e3e4` 对账驱动核对 `aa7a412` 留存的帧与报告。其余条目沿用首轮 `aa7a412` 的通过证据及 AT-11 定向补跑。 [QA 台账][at-native-ledger] · [最终汇总][at-native-final]
+
+| 编号 | 操作与实际结果 | 证据 |
+| --- | --- | --- |
+| AT-01 | 后台通过。架构和资产侧车门禁通过。中心命中、装饰节点冒泡、时间轴细线和 `7×7 px` 动画角标方角通过。 | [首轮门禁][at-native-first] · [Editor 断言][at-native-editor] |
+| AT-02 | 后台通过。依次从 Assets 菜单、Project 空白右键、Project 多切片源图右键、Sprite Editor 多选创建，帧切片分别为 `[1]`、`[1]`、`[1,2,3,4,5]`、`[1,2]`。新资产均生成有效侧车 GUID。LegacyStone 加上动画再移除并 Apply，资产与侧车字节均恢复。 | [Editor 创建断言][at-native-editor] |
+| AT-03 | 后台通过。拖入多切片、用箭头及抓手重排，顺序为 `[1,3,2,4]`。批量 12t、0t 校验、64 帧截断提示和单帧删除禁用通过。原生拖放与跨滚动区持续拖动见 DESK-AT-01。 | [Editor 帧表断言][at-native-editor] |
+| AT-04 | 后台通过。首末帧、前后步进、Shift 步进、播停与拖轨通过。探针 `(-17,-1)` 在 `t=0` 显示 `φ=25` 及蓝色切片 `#3`。双预览流畅度见 DESK-AT-02。 | [Editor 预览断言][at-native-editor] |
+| AT-05 | 后台通过。LegacyStone、WaveLoop 与 Wall RuleTile 混排，搜索可过滤。选定 AnimLayer 后执行 Edit Tile，打开 WaveLoop Inspector，原目标层与 Paint 状态保持。 | [Editor Palette 断言][at-native-editor] |
+| AT-06 | 后台通过。Scene 开关、Play／Pause／Step／Stop 及恢复已覆盖。新 Editor 的 TP-01～12 通过，TP-02 按钮滚轮后由 `Y=526` 到 `415` 并命中。保存重开副本在冻结 Player 中的 F00／F60 最大 RGBA 通道差与变化像素均为 `0`。 | [Scene 播放断言][at-native-editor] · [定向复验][at-native-at06] |
+| AT-07 | 后台通过。跨 `(-2,-1)..(1,-1)` 四块拖刷，第 `-1`／`0` 列状态栏相位分别为 `25`／`30`，笔刷预览与一次落笔事务通过，Undo／Redo 可恢复占格。 | [Editor 跨块笔刷断言][at-native-editor] |
+| AT-08 | 后台通过。Inspector 草稿 Undo／Redo 保持场景历史和脏标，Apply 前资产字节恒定。Playback 后副本保存重开与逻辑场景归档通过。 | [Editor 草稿与场景断言][at-native-editor] |
+| AT-09 | 后台通过。61 对帧全帧 RGBA 零差异，每步上传坐标与字节吻合，F00 全图上传 10 块，F05／F10／F30 的 AnimLayer 上传 3／6／4 块。静态块后续零上传，屏外块全程剔除，CrateBox 最大 Y 偏差 `0.00002146`，额外接触为 0。 | [正式对账][at-native-at09] · [稳定性汇总][at-native-final] |
+| AT-10 | 后台通过。删除切片 `#3` 后，F00 原蓝格回退基底红，同层黄格正常，Player 可抓帧。Rebind Slice 选绿 `#2` 后 Apply，告警消失，F00 恢复为绿。缺基底另测 Editor 洋红和 Player 非零退出且无输出。 | [Editor 诊断与修复断言][at-native-editor] · [双端故障回执][at-native-first] |
+| AT-11 | 后台通过。图集初烘、padding 2→8 重烘和缺页回源 24/24，最大差 `0 LSB`。作者资产守恒由定向补跑覆盖。 | [图集复验汇总][at-native-final] · [定向日志][at-native-atlas] |
+| AT-12 | 后台通过。三档逻辑窗口 `1600×900`、`1024×720`、`880×640` 的 Inspector／Palette 分栏目标为 `200 px`，断言容差 `±2 px`。帧卡双行，5 枚播放按钮无重叠且中心命中，缺帧按钮纵排并处于栏内。原生 DPI 和命中见 DESK-AT-04。 | [Editor 三档布局断言][at-native-editor] |
+
+#### DESK-AT-01～04 原生差额
+
+本轮通过无头环境复核候选和回执。以下项目仍需交互式 Windows 桌面。窗口实际尺寸、DPI、Inspector／Palette 实际逻辑宽度均未测，请分项记录环境、操作和现场证据。原始证据存入 `tmp/docs-artifacts/testing-batches/tilemap-animated-tiles/task_11c9133c/`。 [待测条件与候选指纹][at-native-index]
+
+| 编号 | 现场操作与采证 | 本轮判定 |
+| --- | --- | --- |
+| DESK-AT-01 | 从 Project 实拖 `AnimSwatches.png` 至 `TileFrameDropZone`，记录追加切片顺序。持按帧行抓手拖至列表上、下滚动边缘，记录滚动方向、释放前后顺序和误放情况。 | 未执行。需要物理鼠标与真实窗口内拖拽、滚动捕获。 |
+| DESK-AT-02 | Scene 2D 打开 `[⏸ Anim]`，在 WaveLoop Inspector 同时内嵌播放，记录两处连续换帧和可见卡顿。单独暂停 Inspector 后确认 Scene 仍播放。 | 未执行。需要窗口化交换链与双预览并行的现场证据。 |
+| DESK-AT-03 | 聚焦 `TileCreateName`，用 Windows 中文输入法进入预编辑。记录候选窗相对字段的位置，按 Esc 检查预编辑取消、弹窗保持，再选字确认。 | 未执行。需要系统中文 IME 与原生焦点。 |
+| DESK-AT-04 | 在 `100%` 与 `150%`／`200%` 显示器之间双向拖移窗口，记录每次迁移前后实际 DPI、窗口大小和 200 px 逻辑栏宽。点击 5 枚预览按钮中心与动画角标处的 Palette 条目，检查裁切及角标清晰度。 | 未执行。需要混合 DPI 显示器与真实窗口迁移。 |
+
+[at-native-candidate]: ../../tmp/docs-artifacts/testing-batches/tilemap-animated-tiles/task_b6654b4e/retest-e44e3e4/candidate.json
+[at-native-final]: ../../tmp/docs-artifacts/testing-batches/tilemap-animated-tiles/task_b6654b4e/retest-e44e3e4/receipt.json
+[at-native-at06]: ../../tmp/docs-artifacts/testing-batches/tilemap-animated-tiles/task_b6654b4e/retest-e44e3e4/at06-receipt.json
+[at-native-at09]: ../../tmp/docs-artifacts/testing-batches/tilemap-animated-tiles/task_b6654b4e/retest-e44e3e4/at09/acceptance-cc20f3a6bd31/summary.json
+[at-native-first]: ../../tmp/docs-artifacts/testing-batches/tilemap-animated-tiles/task_b6654b4e/receipt.json
+[at-native-atlas]: ../../tmp/docs-artifacts/testing-batches/tilemap-animated-tiles/task_b6654b4e/followup.log
+[at-native-editor]: ../../tmp/docs-artifacts/testing-batches/tilemap-animated-tiles/task_b6654b4e/matrix/acceptance-f91ec99d2df6/editor/editor-cases.json
+[at-native-ledger]: https://github.com/lyzardiar/MEgine/commit/6752400efeee154f5bad0ff8bea1379c152cea82
+[at-native-fixture]: ../../tmp/docs-artifacts/testing-batches/tilemap-animated-tiles/task_11c9133c/native-fixture/meproject.ron
+[at-native-zip]: ../../tmp/docs-artifacts/testing-batches/tilemap-animated-tiles/task_11c9133c/native-fixture-e44e3e4.zip
+[at-native-index]: ../../tmp/docs-artifacts/testing-batches/tilemap-animated-tiles/task_11c9133c/evidence-index.json
