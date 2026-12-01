@@ -1,0 +1,74 @@
+CanvasAcceptance(
+    frames: [
+        (checks: [
+            (
+                id: "FA01a-720p",
+                rects: [("Label_FA01_ProjectDefault", (40.0, 40.0, 100.0, 25.0))],
+                text_metrics: [("Label_FA01_ProjectDefault", 1, 100.0, 25.0)],
+                pixels: [
+                    (45, 46, (255, 255, 255)), (45, 56, (20, 24, 32)), (70, 46, (20, 24, 32)), (70, 56, (255, 255, 255)),
+                ],
+            ),
+            (
+                id: "FA01b-720p",
+                rects: [("Label_FA01_TightScale", (200.0, 40.0, 100.0, 22.0))],
+                text_metrics: [("Label_FA01_TightScale", 1, 100.0, 22.0)],
+                pixels: [
+                    (205, 45, (255, 255, 255)), (230, 55, (255, 255, 255)),
+                ],
+            ),
+            (
+                id: "FA02a-720p",
+                rects: [("Label_FA02_TtcWide", (40.0, 90.0, 130.0, 25.0))],
+                text_metrics: [("Label_FA02_TtcWide", 1, 130.0, 25.0)],
+                pixels: [
+                    (47, 96, (255, 255, 255)), (47, 106, (255, 255, 255)),
+                ],
+            ),
+            (
+                id: "FA03-720p",
+                rects: [("Wrap_FA03_Mixed85", (40.0, 140.0, 85.0, 50.0))],
+                text_metrics: [("Wrap_FA03_Mixed85", 2, 150.0, 50.0)],
+                pixels: [
+                    (45, 146, (255, 255, 255)), (115, 156, (255, 255, 255)), (50, 181, (255, 255, 255)), (100, 171, (255, 255, 255)), (45, 196, (20, 24, 32)),
+                ],
+            ),
+            (
+                id: "FA04a-720p",
+                rects: [("Label_FA04_SharedSymbol", (40.0, 220.0, 40.0, 25.0))],
+                text_metrics: [("Label_FA04_SharedSymbol", 1, 40.0, 25.0)],
+                pixels: [
+                    (70, 226, (20, 24, 32)), (70, 236, (255, 255, 255)),
+                ],
+            ),
+            (
+                id: "FA05a-720p",
+                rects: [("Label_FA05_MissingGlyph", (40.0, 270.0, 50.0, 25.0))],
+                text_metrics: [("Label_FA05_MissingGlyph", 1, 50.0, 25.0)],
+                pixels: [
+                    (62, 281, (255, 255, 255)), (65, 281, (20, 24, 32)), (68, 281, (255, 255, 255)),
+                ],
+            ),
+            (
+                id: "FA05b-start-720p",
+                rects: [("Input_FA05_EditableNotdef", (200.0, 270.0, 160.0, 32.0))],
+                text_metrics: [("Input_FA05_EditableNotdef", 1, 30.0, 25.0)],
+                input_state: [("Input_FA05_EditableNotdef", "A龘B", None)],
+            ),
+            (
+                id: "FA06-restored-720p",
+                rects: [("Label_FA06_ExplicitLatin", (40.0, 330.0, 100.0, 25.0))],
+                text_metrics: [("Label_FA06_ExplicitLatin", 1, 100.0, 25.0)],
+                pixels: [
+                    (45, 336, (255, 255, 255)), (45, 346, (20, 24, 32)),
+                ],
+            ),
+            (
+                id: "FA08-720p",
+                roots: [("Canvas", (1280.0, 720.0))],
+                // This is the union for Main, including both FA05 nodes.
+                font_diagnostics: Some((0, [40856])),
+            ),
+        ]),
+    ],
+)
