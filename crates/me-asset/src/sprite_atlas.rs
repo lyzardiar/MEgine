@@ -279,14 +279,23 @@ pub fn bake_sprite_atlases(project: &Path, clean: bool) -> Result<Vec<SpriteAtla
     bake(project, clean, || {})
 }
 
+/// Publish the usable atlases for a Cook that identified unavailable optional normal sources.
+pub fn bake_sprite_atlases_for_cook(project: &Path, clean: bool, unavailable_normals: &BTreeSet<(Option<AssetGuid>, String)>) -> Result<Vec<SpriteAtlasManifest>, AssetError> {
+    bake_with_inputs(project, clean, || snapshot_for_cook(project, unavailable_normals), || {})
+}
+
 fn bake(project: &Path, clean: bool, before_recheck: impl FnOnce()) -> Result<Vec<SpriteAtlasManifest>, AssetError> {
+    bake_with_inputs(project, clean, || snapshot_for_cook(project, &BTreeSet::new()), before_recheck)
+}
+
+fn bake_with_inputs(project: &Path, clean: bool, snapshot: impl Fn() -> Result<Vec<PreparedAtlas>, AssetError>, before_recheck: impl FnOnce()) -> Result<Vec<SpriteAtlasManifest>, AssetError> {
     let index_path = SpriteAtlasCatalog::index_path(project);
     let root = project.join(CACHE_PATH);
     std::fs::create_dir_all(&root).map_err(|err| invalid(format!("Open atlas cache {}: {err}", root.display())))?;
     let lock = std::fs::OpenOptions::new().create(true).truncate(false).read(true).write(true).open(root.join("publish.lock"))
         .map_err(|err| invalid(format!("Open atlas publication lock: {err}")))?;
     lock.try_lock().map_err(|err| invalid(format!("Atlas publication is busy or unavailable: {err}. Retry Pack.")))?;
-    let prepared = snapshot(project).map_err(|err| invalid(format!("Validate pack inputs: {err}")))?;
+    let prepared = snapshot().map_err(|err| invalid(format!("Validate pack inputs: {err}")))?;
     if prepared.is_empty() && !index_path.exists() { return Ok(Vec::new()); }
     let previous = load_published(project).unwrap_or_default();
     let mut next = PublishedCatalog::default();
@@ -317,7 +326,7 @@ fn bake(project: &Path, clean: bool, before_recheck: impl FnOnce()) -> Result<Ve
         manifests.push(manifest);
     }
     before_recheck();
-    let current = snapshot(project).map_err(|err| invalid(format!("Out of date: recheck pack inputs: {err}. Previous catalog retained; retry Repack.")))?;
+    let current = snapshot().map_err(|err| invalid(format!("Out of date: recheck pack inputs: {err}. Previous catalog retained; retry Repack.")))?;
     if !current.iter().map(|atlas| (atlas.guid, &atlas.content_key)).eq(prepared.iter().map(|atlas| (atlas.guid, &atlas.content_key))) {
         return Err(invalid("Out of date: inputs changed during packing. Previous catalog retained; retry Repack."));
     }
@@ -388,14 +397,26 @@ fn read_authors(project: &Path) -> Result<(AtlasAuthors, Vec<String>), AssetErro
     Ok((authors, errors))
 }
 
-fn snapshot(project: &Path) -> Result<Vec<PreparedAtlas>, AssetError> {
+fn snapshot_for_cook(project: &Path, unavailable_normals: &BTreeSet<(Option<AssetGuid>, String)>) -> Result<Vec<PreparedAtlas>, AssetError> {
     let (authors, errors) = read_authors(project)?;
     if !errors.is_empty() { return Err(invalid(errors.join("; "))); }
     if authors.is_empty() { return Ok(Vec::new()); }
     let index = SpriteAssetIndex::scan(project)?;
+    let unavailable_guids: BTreeSet<_> = unavailable_normals.iter().filter_map(|(guid, _)| *guid).collect();
     let mut ownership = BTreeMap::new();
     let mut prepared = Vec::with_capacity(authors.len());
     for (guid, (atlas, path)) in authors {
+        if !unavailable_normals.is_empty() && atlas.entries.iter().any(|entry| match entry {
+            SpriteAtlasEntry::Sprite { guid, path, .. } => unavailable_guids.contains(guid)
+                || (index.resolve(Some(*guid), path).is_err() && index.path_hint(path).ok().flatten().is_some_and(|path| unavailable_normals.contains(&(None, path)))),
+            SpriteAtlasEntry::Folder { path } => entry.resolve_keys(project, &index).is_ok_and(|keys| {
+                if keys.is_empty() && let Ok(folder) = checked_folder(project, path) {
+                    let prefix = format!("{folder}/");
+                    return unavailable_normals.iter().any(|(_, path)| path.starts_with(&prefix));
+                }
+                keys.iter().any(|key| unavailable_guids.contains(&key.guid))
+            }),
+        }) { continue; }
         let atlas = prepare(project, &index, guid, &atlas).map_err(|error| invalid(format!("{path} ({guid}): {error}")))?;
         for &key in atlas.entries.keys() {
             if let Some(previous) = ownership.insert(key, guid) {
