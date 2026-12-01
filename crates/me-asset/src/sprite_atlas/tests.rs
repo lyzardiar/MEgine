@@ -1,16 +1,16 @@
 use super::*;
 use crate::{SpriteImportSettings, SpriteSlice};
 
-struct Fixture(PathBuf);
+pub(super) struct Fixture(pub(super) PathBuf);
 
 impl Fixture {
-    fn new() -> Self {
+    pub(super) fn new() -> Self {
         let path = std::env::temp_dir().join(format!("me-sprite-atlas-{}", crate::file::unique_name()));
         std::fs::create_dir_all(path.join("assets/Sprites")).unwrap();
         Self(path)
     }
 
-    fn sprite(&self, file: &str, id: u8, image: &image::RgbaImage, sprite: SpriteImportSettings) -> SpriteKey {
+    pub(super) fn sprite(&self, file: &str, id: u8, image: &image::RgbaImage, sprite: SpriteImportSettings) -> SpriteKey {
         let path = self.0.join(file);
         image.save(&path).unwrap();
         let mut meta = AssetMeta::for_path(file, ImporterKind::Sprite);
@@ -20,7 +20,7 @@ impl Fixture {
         SpriteKey { guid: meta.guid, slice_id: 0 }
     }
 
-    fn atlas(&self, filename: &str, atlas: &SpriteAtlas) -> AssetGuid {
+    pub(super) fn atlas(&self, filename: &str, atlas: &SpriteAtlas) -> AssetGuid {
         let meta = AssetMeta::for_path(filename, ImporterKind::SpriteAtlas);
         let file = self.0.join(filename);
         atlas.write(&file).unwrap();
@@ -28,7 +28,7 @@ impl Fixture {
         meta.guid
     }
 
-    fn catalog(&self) -> SpriteAtlasCatalog {
+    pub(super) fn catalog(&self) -> SpriteAtlasCatalog {
         SpriteAtlasCatalog::open(&self.0, &SpriteAssetIndex::scan(&self.0).unwrap()).unwrap()
     }
 }

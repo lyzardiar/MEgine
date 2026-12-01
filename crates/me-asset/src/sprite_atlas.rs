@@ -191,6 +191,8 @@ impl SpriteAtlasCatalog {
 
     pub fn is_current(&self, atlas_guid: AssetGuid) -> bool { self.current.contains(&atlas_guid) }
 
+    pub fn stale_reason(&self, atlas_guid: AssetGuid) -> Option<&str> { self.stale.get(&atlas_guid).map(String::as_str) }
+
     pub fn manifest(&self, atlas_guid: AssetGuid) -> Option<&SpriteAtlasManifest> {
         self.manifests.get(&atlas_guid).map(|(_, manifest)| manifest)
     }
