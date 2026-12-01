@@ -9,6 +9,7 @@ pub fn activate(state: &mut State, id: &str) -> Option<Effect> {
     }
     let row_menu = state.row_menu.take();
     state.set_focus(id);
+    if id.starts_with("HubCache") { return state.cache_action(id); }
     if let Some(Modal::New(draft)) = &mut state.modal && let Some(card) = CARDS.iter().find(|card| card.id == id) {
         draft.template = card.template;
         state.modal_error = None;
@@ -116,11 +117,13 @@ fn indexed_action(state: &mut State, id: &str, row_menu: Option<PathBuf>) -> Opt
         trigger_project_primary(state, index, false);
         return None;
     }
-    if !matches!(name, "ProjRow" | "ProjImport" | "ProjMenu" | "ProjMenuPlayer" | "ProjMenuReveal" | "ProjMenuRemove") { return None; }
+    if !matches!(name, "ProjRow" | "ProjImport" | "ProjMenu" | "ProjMenuPlayer" | "ProjMenuCache" | "ProjMenuReveal" | "ProjMenuRemove") { return None; }
     let (recent, row) = state.visible_rows().nth(index)?;
     let path = row.entry.root.clone();
-    let playable = row.project.is_ok() && !state.active.contains(&path);
-    if matches!(name, "ProjMenuPlayer" | "ProjMenuReveal" | "ProjMenuRemove") && row_menu.as_ref() != Some(&path) { return None; }
+    let maintenance = state.cache.is_running(&path);
+    let manageable = row.project.is_ok() && !maintenance;
+    let playable = manageable && !state.active.contains(&path);
+    if matches!(name, "ProjMenuPlayer" | "ProjMenuCache" | "ProjMenuReveal" | "ProjMenuRemove") && row_menu.as_ref() != Some(&path) { return None; }
     state.select(path.clone());
     match name {
         "ProjImport" => {
@@ -132,6 +135,7 @@ fn indexed_action(state: &mut State, id: &str, row_menu: Option<PathBuf>) -> Opt
             if row_menu.as_ref() != Some(&path) { state.row_menu = Some(path); }
         }
         "ProjMenuPlayer" if playable => state.launch(Role::Player),
+        "ProjMenuCache" if manageable => state.cache_manage(),
         "ProjMenuReveal" if path.exists() => return Some(Effect::Reveal(path)),
         "ProjMenuRemove" if recent => state.open_prompt(Prompt::Remove),
         _ => {}
@@ -147,7 +151,7 @@ fn indexed_id(id: &str) -> Option<(&str, usize)> {
 pub fn trigger_project_primary(state: &mut State, index: usize, prefer_player: bool) {
     let Some((_, row)) = state.visible_rows().nth(index) else { return; };
     let path = row.entry.root.clone();
-    if state.active.contains(&path) { return; }
+    if state.active.contains(&path) || state.cache.is_running(&path) { return; }
     let (status, _) = projects_view::status(state, row);
     let has_choices = projects_view::has_engine_choices(state, row);
     state.select(path);
@@ -208,7 +212,8 @@ pub fn key(state: &mut State, layout: &Layout, key: &Key, mods: ModifiersState, 
             } else if let Some(root) = state.row_menu.take() {
                 let index = state.visible_rows().position(|(_, row)| row.entry.root == root);
                 if let Some(index) = index { state.set_focus(&format!("ProjMenu_{index}")); }
-            } else if state.add_menu { state.add_menu = false; state.set_focus("HubAddBtn"); }
+            } else if state.cache_escape() {}
+            else if state.add_menu { state.add_menu = false; state.set_focus("HubAddBtn"); }
             else if state.engine_menu {
                 state.engine_menu = false;
                 state.set_focus("HubProjEnginePickBtn");

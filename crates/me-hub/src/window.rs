@@ -166,7 +166,7 @@ impl ApplicationHandler for HubWindow {
                 } else if self.state.selected_row().is_none() {
                     self.state.detail_offset = 0;
                 }
-                let hover = self.cursor.and_then(|pos| layout.hit(pos.x as f32, pos.y as f32));
+                let hover = self.cursor.and_then(|pos| layout.hover(pos.x as f32, pos.y as f32));
                 if self.hover != hover {
                     self.hover = hover;
                     layout = build(&self.state, self.hover.as_deref());
@@ -184,7 +184,7 @@ impl ApplicationHandler for HubWindow {
             WindowEvent::CursorMoved { position, .. } => {
                 self.cursor = Some(position);
                 if let Some(surface) = &self.surface { surface.window.set_cursor(self.resize_edge().map_or(CursorIcon::Default, |(_, icon)| icon)); }
-                let hover = self.hit();
+                let hover = self.layout.as_ref().and_then(|layout| layout.hover(position.x as f32, position.y as f32));
                 if hover == self.hover { return; }
                 self.hover = hover;
             }

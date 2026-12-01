@@ -4483,3 +4483,31 @@ CIFU-01 归因：`git diff --numstat af8b921 76af5b2 -- <五个高水位文件>`
 - 单包 Debug 构建 Hub、Editor、Player、CLI 均通过。固定四程序用 `crew-build -- pwsh -NoProfile -File ../../tmp/docs-artifacts/testing-batches/hub-project-cache/subtask_3024a5fd/run-activity-checks.ps1` 完成隔离工程无头验证。Hub 对两端均收到了匹配 Ready 并确认交接，真实 Editor／Player 持锁期间外部 Clean Cook 退出 `5` 且缓存字节保持，进程退出后工程恢复未加锁。委托重建清除了旧图集目录，坏贴图触发失败回滚并恢复原缓存。程序 SHA-256 见 `debug-binaries.sha256`，实测见 `native-activity.log`。
 - `python scripts/check-arch.py` 通过，报告 17 项既有文件长度告警。回执与复现驱动位于 `tmp/docs-artifacts/testing-batches/hub-project-cache/subtask_3024a5fd/`。
 - 固定 Release 候选的 HC-01～08 与 HCU-01～10 使用本节上方命令按批次执行，重点覆盖超长路径、连续图集重建、占用与恢复。实体窗口生命周期由 QA 独立验证。
+
+## Hub 缓存命令、后台状态与离屏验收（`subtask_68753b71`）
+
+- `crates/me-hub/src/{cli/cache,cache_backend,state/cache,cache_view,projects_view,input}.rs` 接通四个缓存命令、每工程扫描代际、清理／重建确认、进度、取消排空和恢复卡。CLI 与 Hub 复用 `cache_tx`，界面复用详情滚动与路径格式化。`state/retry.rs` 在项目维护期间阻断同工程启动。作业与近期打开记录分别更新。
+- 单包 `cargo test --locked -p me-hub --bin me-hub -- --test-threads=1` 首轮 24 项通过。两项既有焦点顺序断言增加 `Manage Cache` 和 `Re-scan`，定向复跑 `shell::detail_scroll::input_tests` 后 3 项通过、0 项失败。覆盖过期扫描、同工程双向互斥、跨工程可用、取消等待完成、恢复和 `last_opened_at` 保持。[单包回执](../tmp/docs-artifacts/subtask_68753b71-hub.log) · [焦点复跑](../tmp/docs-artifacts/subtask_68753b71-focus.log)
+- 隔离工程直接调用 CLI，9 个探针全部通过。检查、只读授权清理、重建和回滚返回规格 RON。实测成功 `0`、参数错误 `2`、只读阻断 `3`、引擎不可用 `4`、外部句柄占用 `5`。[CLI 回执](../tmp/docs-artifacts/subtask_68753b71-cli.log)
+- `me-hub --state-dir <隔离状态目录> --verify-hub-cache-ui <输出目录>` 复用固定 Debug CLI 实跑，HCU-01～10 全通过，退出 `0`。覆盖 360+ UTF-16 路径、真实 NTFS Junction、句柄占用、坏图与取消后原字节回滚、三种隔离恢复及 `640×480`、`680×560`、`840×600`、`1260×900 @ 150%` 焦点与滚动。`4626598` 的原版 `Test-Ui` 拒绝有失败的回执，接受最终十项和 12 张离屏抓帧。[HCU 回执](../tmp/docs-artifacts/subtask_68753b71-hcu-verified/hub-cache-ui.ron) · [脚本复核](../tmp/docs-artifacts/subtask_68753b71-driver.log)
+- HCU RON SHA-256 `922a60c255d726ce0f4af3b5cdd09eb08d4f1a7b9c75052831e4cd580558216f`，CLI 回执 SHA-256 `6d8d46b77e9d1481e92a662dd1553a655aa16c973891d9fceae400630d98b7da`。
+- 后续批次用 `4626598` 的 `scripts/verify-hub-project-cache.ps1` 对固定四程序 Release 执行 HC-01～08 与 HCU-01～10。原生跨屏 DPI、资源管理器定位和有窗口 Editor 占用留 HCU-DESK-01 人工复核。
+
+## Hub 缓存事务、工程活动锁与维护入口集成（task_8bfe1bd6）
+
+- 合入共享事务 `4439b03`、活动锁与 Ready 确认 `bd0a43b`、维护状态与入口 `cf3084b`。共享扫描、锁和日志位于 `crates/me-project/src/{cache_*,active_lock.rs,startup.rs}`，事务和进程排空位于 `crates/me-hub/src/{cache_tx.rs,cache_process.rs}`。Hub 的 `cli/cache.rs`、`state/cache.rs`、`cache_view.rs` 与 `headless_cache_ui*` 共用后端。四端接线见 `crates/me-hub/src/launch_runner.rs`、`crates/me-editor/src/project_startup.rs`、`crates/me-player/src/main.rs`、`crates/me-cli/src/{main,cook}.rs`。
+- 检视旧工程保持零写入。清理与重建持排他锁，先做路径和句柄预检，再同卷隔离受管缓存。取消、超时和失败按子进程排空后回滚。四种重启形态均有定向用例。Hub 持共享锁等待匹配 Ready 和存活侧写，确认交接后运行端继续持锁。维护、跨工程切换和重试保留 `last_opened_at`，仅匹配 Ready 更新。
+- 集成树的 me-project 10 项、me-hub 26 项通过。Editor／Player 单包检查、Hub Debug 构建、架构门禁和差异检查均退出 `0`。架构门禁有 17 条文件尺寸软告警。CLI 代码、依赖及验证输入与 `bd0a43b` 一致，复用其 2 项锁／委托和 1 项 Sprite 法线回退回执，以及真实离屏 Editor／Player Ready 交接回执。集成 Hub 使用同指纹 Debug CLI 重新实跑业务入口。
+- HCU-01～10 全部通过并退出 `0`，覆盖重解析点、原字节恢复、取消排空、跨工程互斥、超长路径及窄窗焦点。9 项真实 CLI 探针核对退出码 `0 / 2 / 3 / 4 / 5` 及受保护源文件 SHA-256。回执位于 `tmp/docs-artifacts/testing-batches/hub-project-cache/task_8bfe1bd6/`，`receipt.json` 的 SHA-256 为 `00ecfef1fd552265c1ca54e83bec7959f68fcb63fe7d29000ecd5296399cfabf`，`hcu/hub-cache-ui.ron` 的 SHA-256 为 `922a60c255d726ce0f4af3b5cdd09eb08d4f1a7b9c75052831e4cd580558216f`。
+- 固定四程序 Release 及 HC-01～08 全矩阵由 `task_34e6c02b` 使用 `4626598` 的 `scripts/verify-hub-project-cache.ps1` 执行。重点保留连续两次重建、重启后真实 Ready 和逐步源数据守恒。原生 `HCU-DESK-01` 交 `task_a11ee928`。
+
+```powershell
+cargo test --locked -q -p me-project --lib --message-format=short -- --test-threads=1 cache_tests:: startup::tests::
+cargo test --locked -q -p me-hub --bin me-hub --message-format=short -- --test-threads=1
+cargo check --locked -q -p me-editor --message-format=short
+cargo check --locked -q -p me-player --message-format=short
+cargo build --locked -q -p me-hub --bin me-hub --message-format=short
+python -B scripts/check-arch.py
+```
+
+真实入口使用同批回执目录中的 `verify-hub-cli.ps1`。将脚本放入空验证目录，用 `pwsh -NoProfile -File <脚本路径> -HubExe <Debug Hub> -CliExe <Debug CLI> -FixtureImage assets/tilemap-grid/Textures/Green.png` 复现。脚本启动 `--state-dir <隔离目录> --verify-hub-cache-ui <输出目录>`，随后逐条调用 `project cache-*`。
