@@ -4376,3 +4376,18 @@ crew-build -- python -B assets/particles-2d-flipbook/verify.py --editor "$bin/me
 [双端逐帧回执](../tmp/docs-artifacts/testing-batches/particles-2d-flipbook/task_ae14e91c-release-e8ef297/summary.json) SHA-256 为 `6ac8da19b07c6c212e53beb67960d600951c0f37b01faa6b5129fe857c701317`。[三程序清单](../tmp/docs-artifacts/testing-batches/particles-2d-flipbook/task_ae14e91c/candidate.json)、[跨包回执](../tmp/docs-artifacts/testing-batches/particles-2d-flipbook/task_ae14e91c/cross-package.json)、[三端载荷回执](../tmp/docs-artifacts/testing-batches/particles-2d-flipbook/task_ae14e91c/cook-release.json) 和 [旧混排回执](../tmp/docs-artifacts/testing-batches/particles-2d-flipbook/task_ae14e91c/legacy-mixed.json) 保留。测试工程、烘焙页、导出包与离屏图已清理，固定候选供下游复用。
 
 视觉接续 `task_db060a10` 使用分支 `codex/task-ae14e91c-particle-release` 和以上二进制。原生拖放、滑轨、跨窗失焦和窄栏实际窗口走查留该单。Web／Android 原生运行沿目标平台批次验证。依据 [系统规格](designs/particles-2d-flipbook.md) 与 [编辑器规格](designs/particles-2d-flipbook-ue.md)。
+
+## Frame Debugger 渲染图离屏验收（`subtask_e6b28bc1`）
+
+- 入口 `crates/me-editor/src/headless_frame_debugger.rs` 及 `headless_frame_debugger/graph_checks` 按 UE §5.2 驱动实际捕获、控件点击、键盘与离屏合成，失败时报告具体 RGI 项并以非零退出。PBR 双 SSAO 请求、混合提交与纯 2D 进入真实渲染器。编译图见证补充三种剔除、未分配资源与 0 Pass，v1 RON 验证缺图默认值及重捕。
+- `crates/me-gpu/src/graph_inspect.rs` 的同线程计数在真实 `inspect` 调用处递增。用一次真实捕获校准计数，断言两帧实时渲染与截断重放零次检视。冻结图按完整报告比较，零输出行额外比较附件句柄和像素。
+- 复跑以下两档命令。报告和日志保存在 `tmp/docs-artifacts/testing-batches/render-graph-inspection/`，共享 Release 双端回归由 `task_3e650705` 在集成候选执行。关注软件适配器的全分辨率 SSAO 降级与原生停靠布局。
+- Debug 离屏基线使用 `f48984e` 与 `823d18c` 的面板、输入和字体依赖。在 AMD Radeon RX 6800 XT／Vulkan 上，硬件计时与强制无计时均为 13 个检查通过、1 个失败，CLI 均退出 1。RGI-02～08 通过。RGI-01 常规两帧检视 0 次，正对照捕获检视 1 次。唯一失败为 `FdRgAliasTick_5` 截获 `FdRgOcc_5::SpanLabel` 的边缘命中（815.0, 1224.5），交由 `task_f5a82fa6` 集成复验。
+- 两档 1280×720 PBR 捕获均为 5 槽，半分 SSAO 节省 1,843,200 B，全分 SSAO 节省 7,372,800 B。Canvas 和 PBR 基线最终回放与实时输出逐像素最大差均为 0。逐项回执为该任务产物目录的 `editor-hw.log`、`editor-no-ts.log` 与 `exit-codes.txt`。
+
+```powershell
+python -B scripts/check-arch.py
+$proof = 'tmp/docs-artifacts/testing-batches/render-graph-inspection/subtask_e6b28bc1'
+cargo run --locked -q -p me-editor -- --nographics --verify-frame-debugger "$proof/editor-hw"
+cargo run --locked -q -p me-editor -- --nographics --verify-frame-debugger "$proof/editor-no-ts" --no-gpu-timestamps
+```
