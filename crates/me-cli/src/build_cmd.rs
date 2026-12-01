@@ -7,7 +7,6 @@ use me_asset::{AssetMeta, ScriptAssetIndex, SpriteAssetIndex, SpriteAtlasCatalog
 use me_base::Vec3;
 use me_ecs::{LocalTransform, WorldTransform};
 use me_render::{Camera3D, DirectionalLight, MeshRenderer};
-use me_render::particle_2d_assets::particle_sprite_reference;
 use me_render::sprite_assets::SpriteReference;
 use me_scene::{SceneAsset, SceneName, capture_scene_snapshot, load_scene_bin, load_scene_ron, save_scene_bin};
 use me_script::generate_sdk_dts;
@@ -252,13 +251,6 @@ impl SceneArchive<'_> {
 
     fn copy_scene_sprites(&mut self, relative: &Path, scene: &SceneAsset) -> Result<(), String> {
         for record in &scene.entities {
-            if let Some(particle) = &record.particle_system_2d && particle.validate().is_ok() {
-                let reference = particle_sprite_reference(particle);
-                if !reference.is_empty() {
-                    self.copy_scene_sprite(&reference, |err| format!("{}: entity {} ({}) ParticleSystem2D Sprite {:?} #{}: {err}",
-                        relative.display(), record.stable_id, record.name, reference.path, reference.slice_id))?;
-                }
-            }
             if let Some(dropdown) = &record.ui_dropdown {
                 for (index, option) in dropdown.options.iter().enumerate() {
                     if option.sprite_guid.is_none() && option.sprite_path.is_empty() { continue; }
