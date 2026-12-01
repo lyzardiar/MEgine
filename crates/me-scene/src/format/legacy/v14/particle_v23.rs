@@ -1,4 +1,4 @@
-//! Frozen MSCENE23 particle archive with flipbook author data.
+//! Frozen MSCENE23 and MSCENE24 particle archive with flipbooks and no collision settings.
 
 use super::*;
 use me_vfx::{FlipbookStartPhase2D, FlipbookWrap2D, ParticleFlipbook2D, ParticleFlipbookFrame2D, ParticleFlipbookMode2D};
@@ -124,7 +124,7 @@ impl From<ParticleV23> for ParticleSystem2D {
                 ParticleLightModeV23::Unlit => ParticleLightMode2D::Unlit,
                 ParticleLightModeV23::Lit => ParticleLightMode2D::Lit,
             },
-            flipbook: old.flipbook.into(),
+            flipbook: old.flipbook.into(), collision: Default::default(),
         }
     }
 }

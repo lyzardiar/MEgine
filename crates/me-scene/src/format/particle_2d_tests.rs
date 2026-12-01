@@ -55,6 +55,7 @@ fn particle_scene_prefab_and_snapshot_restore_author_data_only() {
     let particle = scene.entities[0].particle_system_2d.as_mut().unwrap();
     assert_eq!(particle.light_mode, ParticleLightMode2D::Unlit);
     assert!(particle.flipbook.is_default());
+    assert!(particle.collision.is_default() && !particle.collision.enabled);
     assert!(!ron::to_string(particle).unwrap().contains("flipbook"));
     let legacy_prefab: PrefabAsset = ron::from_str(PARTICLE_RON).unwrap();
     assert_eq!(legacy_prefab.entities[0].particle_system_2d.as_ref(), Some(&*particle));
@@ -177,9 +178,116 @@ fn particle_frozen_v22_preserves_canvas_fill_and_both_skin_bindings() {
     assert_eq!((&*particle.sprite_path, particle.sprite_slice_id, particle.light_mode), ("assets/Frame.png", 5, ParticleLightMode2D::Lit));
     assert!(particle.flipbook.is_default());
     assert_eq!(scene.entities[1].ui_image.as_ref().unwrap().fill.amount, 0.375);
+    assert!(particle.collision.is_default() && !particle.collision.enabled);
     assert_eq!(scene.entities[2].sprite_skin_2d.as_ref().unwrap().rig_path, "assets/Arm.rig.ron");
     assert_eq!(scene.entities[3].skinned_mesh_3d.as_ref().unwrap().skin_index, 2);
     assert_eq!(std::fs::read(&binary).unwrap(), bytes);
+}
+
+#[test]
+fn particle_collision_disabled_preconfiguration_roundtrips_and_reset_omits_ron() {
+    use crate::transaction::{NOOP_TRANSACTION_ID, ParticleEdit, SceneOp, TransactionBatch, TransactionLog};
+
+    let dir = ArtifactDir::new("collision-edit");
+    let ron = dir.join("Collision.mscene.ron");
+    let bin = dir.join("Collision.mscene.bin");
+    std::fs::write(&ron, PARTICLE_RON).unwrap();
+    let old = load_scene_ron(&ron).unwrap();
+    let initial = old.entities[0].particle_system_2d.as_ref().unwrap();
+    assert!(initial.collision.is_default() && !initial.collision.enabled);
+    save_scene_ron(&ron, &old).unwrap();
+    assert!(!std::fs::read_to_string(&ron).unwrap().contains("collision:"));
+
+    let mut world = World::new();
+    let emitter = try_restore_scene_snapshot(&mut world, &old).unwrap()[&19];
+    let mut configured = initial.clone();
+    configured.collision.collides_with = 1 << 31;
+    configured.collision.radius_scale = 1.25;
+    configured.collision.restitution = 0.8;
+    configured.collision.dampen = 0.25;
+    configured.collision.lifetime_loss = 0.125;
+    configured.collision.max_bounces_per_step = 4;
+    configured.collision.max_queries_per_step = 65_536;
+    assert!(!configured.collision.enabled && !configured.collision.is_default());
+    let replace = |label: &str, settings| TransactionBatch { label: label.into(), ops: vec![
+        SceneOp::EditParticle2D { entity_bits: emitter.to_bits(), edit: ParticleEdit::Replace(Box::new(settings)) },
+    ] };
+    let mut log = TransactionLog::default();
+    let edit = "Preconfigure particle collision";
+    assert_ne!(log.apply(&mut world, replace(edit, configured.clone())).unwrap().0, NOOP_TRANSACTION_ID);
+    assert_eq!((log.undo_len(), log.redo_len()), (1, 0));
+    assert_eq!(log.undo(&mut world).unwrap(), edit);
+    assert_eq!((log.undo_len(), log.redo_len()), (0, 1));
+    assert_eq!(world.get::<SerializedParticleSystem2D>(emitter), Some(initial));
+    assert_eq!(log.redo(&mut world).unwrap(), edit);
+    assert_eq!(world.get::<SerializedParticleSystem2D>(emitter), Some(&configured));
+    assert_eq!(log.apply(&mut world, replace(edit, configured.clone())).unwrap().0, NOOP_TRANSACTION_ID);
+
+    let document = capture_scene_document(&mut world, "Collision");
+    save_scene_ron(&ron, &document).unwrap();
+    save_scene_bin(&bin, &document).unwrap();
+    assert!(std::fs::read_to_string(&ron).unwrap().contains("collision:"));
+    assert!(std::fs::read(&bin).unwrap().starts_with(format!("MSCENE{SCENE_SCHEMA_VERSION:02}").as_bytes()));
+    for reopened in [load_scene_ron(&ron).unwrap(), load_scene_bin(&bin).unwrap()] {
+        assert_eq!(reopened.entities[0].particle_system_2d.as_ref(), Some(&configured));
+    }
+
+    let reset = "Reset Particle System 2D";
+    let defaults = SerializedParticleSystem2D::default();
+    log.apply(&mut world, replace(reset, defaults.clone())).unwrap();
+    assert_eq!((log.undo_len(), log.redo_len()), (2, 0));
+    assert_eq!(log.undo(&mut world).unwrap(), reset);
+    assert_eq!(world.get::<SerializedParticleSystem2D>(emitter), Some(&configured));
+    assert_eq!(log.redo(&mut world).unwrap(), reset);
+    assert_eq!(world.get::<SerializedParticleSystem2D>(emitter), Some(&defaults));
+    save_scene_ron(&ron, &capture_scene_document(&mut world, "Collision")).unwrap();
+    assert!(!std::fs::read_to_string(&ron).unwrap().contains("collision:"));
+    let reopened = load_scene_ron(&ron).unwrap();
+    assert_eq!(reopened.entities[0].particle_system_2d.as_ref(), Some(&defaults));
+}
+
+#[test]
+fn particle_collision_invalid_disabled_values_stay_repairable_and_cannot_be_saved_or_instantiated() {
+    use crate::transaction::{ParticleEdit, SceneOp, TransactionBatch, TransactionLog, TxError};
+    use me_vfx::ParticleValidationReason;
+
+    let dir = ArtifactDir::new("collision-invalid");
+    let ron = dir.join("InvalidCollision.mscene.ron");
+    let bin = dir.join("InvalidCollision.mscene.bin");
+    let text = PARTICLE_RON.replace("duration: 0.1", "collision: (enabled: false, restitution: 1.5), duration: 0.1");
+    std::fs::write(&ron, &text).unwrap();
+    let scene = load_scene_ron(&ron).unwrap();
+    let invalid = scene.entities[0].particle_system_2d.as_ref().unwrap();
+    assert_eq!(invalid.collision.restitution, 1.5);
+    for error in [save_scene_ron(&ron, &scene).unwrap_err(), save_scene_bin(&bin, &scene).unwrap_err()] {
+        assert!(matches!(error, SceneFormatError::InvalidParticleSettings { entity: 19, source, .. }
+            if source.field == "collision.restitution" && source.reason == ParticleValidationReason::OutOfRange("[0, 1]")));
+    }
+    assert_eq!(std::fs::read_to_string(&ron).unwrap(), text);
+    assert!(!bin.exists());
+    let mut world = World::new();
+    let prefab = PrefabAsset { schema_version: scene.schema_version, name: scene.name.clone(), entities: scene.entities.clone() };
+    assert!(instantiate_prefab(&mut world, &prefab, Vec3::ZERO, &[]).is_empty());
+    assert_eq!(world.entities().len(), 0);
+
+    let emitter = try_restore_scene_snapshot(&mut world, &scene).unwrap()[&19];
+    assert_eq!(world.get::<SerializedParticleSystem2D>(emitter), Some(invalid));
+    let batch = |settings| TransactionBatch { label: "Repair particle collision".into(), ops: vec![
+        SceneOp::EditParticle2D { entity_bits: emitter.to_bits(), edit: ParticleEdit::Replace(Box::new(settings)) },
+    ] };
+    let mut log = TransactionLog::default();
+    assert!(matches!(log.apply(&mut world, batch(invalid.clone())),
+        Err(TxError::InvalidParticleSettings { source, .. }) if source.field == "collision.restitution"));
+    assert_eq!((log.undo_len(), log.redo_len()), (0, 0));
+    assert_eq!(world.get::<SerializedParticleSystem2D>(emitter), Some(invalid));
+    let mut repaired = invalid.clone();
+    repaired.collision.restitution = 0.5;
+    log.apply(&mut world, batch(repaired.clone())).unwrap();
+    assert_eq!((log.undo_len(), log.redo_len()), (1, 0));
+    log.undo(&mut world).unwrap();
+    assert_eq!(world.get::<SerializedParticleSystem2D>(emitter), Some(invalid));
+    log.redo(&mut world).unwrap();
+    assert_eq!(world.get::<SerializedParticleSystem2D>(emitter), Some(&repaired));
 }
 
 #[test]
