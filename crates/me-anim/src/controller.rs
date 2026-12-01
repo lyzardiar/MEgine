@@ -3,7 +3,7 @@
 //! - Positioned Graph States (`Entry`, `Any State`, `Exit`, `Default` orange state, custom states)
 //! - Conditional & Exit-Time Transitions with real-time crossfade progress & locomotion evaluation.
 
-use crate::ClipRef;
+use crate::anim2d::{ClipRef, TransitionBlend2D};
 use me_base::Quat;
 use me_ecs::{bevy_ecs, Component, LocalTransform};
 use serde::{Deserialize, Serialize};
@@ -90,6 +90,8 @@ pub struct AnimatorTransition {
     pub from_state: String,
     pub to_state: String,
     pub duration: f32,
+    #[serde(default, skip_serializing_if = "TransitionBlend2D::is_default_hard_cut")]
+    pub blend_2d: TransitionBlend2D,
     pub has_exit_time: bool,
     pub exit_time: f32,
     pub condition: Option<ParamCondition>,
@@ -109,7 +111,7 @@ pub struct AnimatorController {
     pub current_state: String,
     pub state_time: f32,
     pub normalized_time: f32,
-    /// `(transition_index, progress_0_to_1)` while blending between states.
+    /// `(transition_index, weight_0_to_1)` for 2D blends, linear progress for 3D.
     pub active_transition: Option<(usize, f32)>,
     #[serde(skip)]
     pub base_y: Option<f32>,
@@ -181,6 +183,7 @@ impl AnimatorController {
                     from_state: "Idle".into(),
                     to_state: "Walk".into(),
                     duration: 0.20,
+                    blend_2d: TransitionBlend2D::default(),
                     has_exit_time: false,
                     exit_time: 0.0,
                     condition: Some(ParamCondition { param: "Speed".into(), op: ConditionOp::Greater, threshold: 0.10 }),
@@ -189,6 +192,7 @@ impl AnimatorController {
                     from_state: "Walk".into(),
                     to_state: "Idle".into(),
                     duration: 0.20,
+                    blend_2d: TransitionBlend2D::default(),
                     has_exit_time: false,
                     exit_time: 0.0,
                     condition: Some(ParamCondition { param: "Speed".into(), op: ConditionOp::Less, threshold: 0.08 }),
@@ -197,6 +201,7 @@ impl AnimatorController {
                     from_state: "Walk".into(),
                     to_state: "Run".into(),
                     duration: 0.15,
+                    blend_2d: TransitionBlend2D::default(),
                     has_exit_time: false,
                     exit_time: 0.0,
                     condition: Some(ParamCondition { param: "IsRunning".into(), op: ConditionOp::IfTrue, threshold: 1.0 }),
@@ -205,6 +210,7 @@ impl AnimatorController {
                     from_state: "Run".into(),
                     to_state: "Walk".into(),
                     duration: 0.18,
+                    blend_2d: TransitionBlend2D::default(),
                     has_exit_time: false,
                     exit_time: 0.0,
                     condition: Some(ParamCondition { param: "IsRunning".into(), op: ConditionOp::IfFalse, threshold: 0.0 }),
@@ -213,6 +219,7 @@ impl AnimatorController {
                     from_state: "Any State".into(),
                     to_state: "Jump".into(),
                     duration: 0.10,
+                    blend_2d: TransitionBlend2D::default(),
                     has_exit_time: false,
                     exit_time: 0.0,
                     condition: Some(ParamCondition { param: "Jump".into(), op: ConditionOp::IfTrue, threshold: 1.0 }),
@@ -221,6 +228,7 @@ impl AnimatorController {
                     from_state: "Jump".into(),
                     to_state: "Idle".into(),
                     duration: 0.22,
+                    blend_2d: TransitionBlend2D::default(),
                     has_exit_time: true,
                     exit_time: 0.92,
                     condition: None,
@@ -269,7 +277,11 @@ impl AnimatorController {
         Some((next, dur))
     }
 
-    pub(crate) fn take_matching_transition(&mut self, normalized_time: f64) -> Option<usize> {
+    fn take_matching_transition(&mut self, normalized_time: f64) -> Option<usize> {
+        self.take_matching_transition_with(|exit_time| normalized_time < f64::from(exit_time))
+    }
+
+    pub(crate) fn take_matching_transition_with(&mut self, exit_pending: impl Fn(f32) -> bool) -> Option<usize> {
         let cur = &self.current_state;
         let mut fired_idx: Option<usize> = None;
         let mut consume_trigger: Option<String> = None;
@@ -279,7 +291,7 @@ impl AnimatorController {
             if !matches_src {
                 continue;
             }
-            if tr.has_exit_time && normalized_time < f64::from(tr.exit_time) {
+            if tr.has_exit_time && exit_pending(tr.exit_time) {
                 continue;
             }
             let cond_ok = match &tr.condition {
