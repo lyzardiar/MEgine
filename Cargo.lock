@@ -2028,6 +2028,7 @@ dependencies = [
  "me-base",
  "me-ecs",
  "me-physics",
+ "me-platform",
  "me-render",
  "me-script",
  "me-ui",
@@ -2037,6 +2038,7 @@ dependencies = [
  "serde",
  "thiserror 2.0.21",
  "tracing",
+ "web-time",
 ]
 
 [[package]]
@@ -2046,6 +2048,7 @@ dependencies = [
  "bevy_ecs",
  "blake3",
  "bytemuck",
+ "js-sys",
  "me-app",
  "me-asset",
  "me-base",
@@ -2058,6 +2061,7 @@ dependencies = [
  "tracing",
  "tree-sitter",
  "tree-sitter-javascript",
+ "wasm-bindgen",
 ]
 
 [[package]]
@@ -2108,7 +2112,9 @@ dependencies = [
  "ron",
  "serde",
  "serde_json",
+ "thiserror 2.0.21",
  "tracing",
+ "web-time",
 ]
 
 [[package]]

@@ -4,7 +4,11 @@ use me_ecs::tilemap::{CellCoord, TileRef};
 use me_render::tile_assets::{RuleSpriteValidation, RuleTileGroups, match_rule_tile};
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
-use std::time::{Duration, Instant, SystemTime};
+use std::time::{Duration, SystemTime};
+#[cfg(not(target_arch = "wasm32"))]
+use std::time::Instant;
+#[cfg(target_arch = "wasm32")]
+use web_time::Instant;
 
 #[derive(PartialEq)]
 struct RuleCollision {

@@ -357,7 +357,7 @@ impl CanvasFrame {
         }
     }
 
-    fn command_text_run<'a>(&self, command: &CanvasDrawCommand<'a>) -> Option<(TextRun<'a>, CanvasTextLayout, bool, Option<CanvasTextGeometry>)> {
+    pub(crate) fn command_text_run<'a>(&self, command: &CanvasDrawCommand<'a>) -> Option<(TextRun<'a>, CanvasTextLayout, bool, Option<CanvasTextGeometry>)> {
         let CanvasPrimitive::Text { text, font_size, horizontal, layout } = command.primitive else { return None; };
         let geometry = command.authored_font_size.and_then(|_| self.node(command.entity)).map(|node| CanvasTextGeometry::new(self, node, command.rect));
         let rect = geometry.map_or(command.rect, |geometry| geometry.shape);

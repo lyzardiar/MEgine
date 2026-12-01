@@ -205,3 +205,73 @@ fn canvas_font_controls_use_the_body_placeholder_and_caption_stacks() {
     assert!(runtime.frame().missing_font_assets().is_empty());
     assert_eq!(shape(&runtime, &world, missing).metrics().width, 16.0);
 }
+
+#[test]
+fn production_fa_first_layout_uses_one_vfs_font_publication() {
+    const SCENE: &str = "assets/scenes/Main.mscene.ron";
+    const SETTINGS: &str = me_project::PROJECT_FONT_SETTINGS_REL_PATH;
+    const LATIN: &str = "assets/Fonts/MeTestLatin.ttf";
+    const CJK: &str = "assets/Fonts/MeTestCjk.ttf";
+    const COLLECTION: &str = "assets/Fonts/MeTestCollection.ttc";
+    const EXTRA: &str = "assets/Fonts/MeTestExtra.ttf";
+    macro_rules! fixture {
+        ($path:literal) => { include_bytes!(concat!("../../../assets/canvas-font-assets/", $path)).as_slice() };
+    }
+    let entries = [
+        (SCENE, fixture!("assets/scenes/Main.mscene.ron")),
+        (SETTINGS, fixture!("ProjectSettings/FontSettings.ron")),
+        (LATIN, fixture!("assets/Fonts/MeTestLatin.ttf")),
+        (CJK, fixture!("assets/Fonts/MeTestCjk.ttf")),
+        (COLLECTION, fixture!("assets/Fonts/MeTestCollection.ttc")),
+        (EXTRA, fixture!("assets/Fonts/MeTestExtra.ttf")),
+        ("assets/Fonts/MeTestLatin.ttf.meta", fixture!("assets/Fonts/MeTestLatin.ttf.meta")),
+        ("assets/Fonts/MeTestCjk.ttf.meta", fixture!("assets/Fonts/MeTestCjk.ttf.meta")),
+        ("assets/Fonts/MeTestCollection.ttc.meta", fixture!("assets/Fonts/MeTestCollection.ttc.meta")),
+        ("assets/Fonts/MeTestExtra.ttf.meta", fixture!("assets/Fonts/MeTestExtra.ttf.meta")),
+    ];
+    let mount = Arc::new(MemoryMount::new());
+    for (path, bytes) in entries { mount.insert(path, bytes.to_vec()).unwrap(); }
+    let mut vfs = Vfs::default();
+    vfs.mount(0, mount);
+    let gpu = GpuDevice::new_headless(GpuDeviceConfig::default()).unwrap();
+    let mut atlas = GlyphAtlas::new(&gpu, 512);
+    let fonts = CanvasFontAssets::from_vfs(&vfs, entries.map(|(path, _)| path), &gpu, &mut atlas).unwrap();
+    let latin = "4cf7b9cc-372c-478e-8065-63210577aab0".parse::<me_base::AssetGuid>().unwrap();
+    let cjk = "87472ece-858e-4ebb-a9c5-0906c2fd58f0".parse::<me_base::AssetGuid>().unwrap();
+    let collection = "4d3a8322-f69b-418f-8259-d7090164f9fc".parse::<me_base::AssetGuid>().unwrap();
+    let extra = "65433d87-7004-45b2-bdcc-615adbd38881".parse::<me_base::AssetGuid>().unwrap();
+    let face = |guid, face_index| me_ui::CanvasFontFaceKey { guid, face_index };
+    for (width, height) in [(1280, 720), (1024, 768)] {
+        let mut world = World::new();
+        let ids = me_scene::restore_scene_from_vfs(&mut world, &vfs, SCENE).unwrap();
+        world.insert_resource(fonts.clone());
+        let mut runtime = CanvasRuntime::default();
+        runtime.begin_play(&mut world);
+        runtime.layout_frame(&mut world, CanvasViewport::from_target(width, height, 1.0));
+        let frame = runtime.frame();
+        let draws = runtime.draw_commands(&world, |_, _, _| None);
+        let metrics = |id| frame.text_command_metrics(draws.iter().find(|draw| {
+            draw.entity == ids[&id] && matches!(draw.primitive, CanvasPrimitive::Text { .. })
+        }).unwrap()).unwrap();
+
+        let wrap = metrics(301);
+        assert_eq!(wrap.font_epoch, fonts.epoch());
+        assert_eq!(wrap.lines.iter().map(|line| line.width.round() as i32).collect::<Vec<_>>(), [85, 65]);
+        assert_eq!(wrap.lines.iter().map(|line| line.text.as_str()).collect::<Vec<_>>(), ["Play 按钮", "测试 OK"]);
+        assert!(wrap.lines[0].project_faces.contains(&face(latin, 0)));
+        assert!(wrap.lines[0].project_faces.contains(&face(cjk, 0)));
+        let preferred = wrap.preferred.unwrap();
+        assert_eq!((preferred.preferred_width.round(), preferred.preferred_height.round()), (150., 50.));
+        assert_eq!((wrap.target_rect.x, wrap.target_rect.y, wrap.target_rect.width, wrap.target_rect.height), (40., 140., 85., 50.));
+        assert_eq!(metrics(201).lines[0].project_faces, [face(collection, 1)]);
+        let shared = metrics(401);
+        assert_eq!(&*shared.stack, &[face(latin, 0), face(cjk, 0), face(extra, 0)]);
+        assert_eq!(shared.lines[0].project_faces, [face(latin, 0), face(cjk, 0)]);
+        assert_eq!(metrics(501).node_missing_codepoints, [0x9f98]);
+        assert!(frame.missing_font_assets().is_empty());
+        assert!(frame.missing_glyphs().iter().any(|diagnostic| diagnostic.codepoint == 0x9f98));
+    }
+
+    let missing = Vfs::default();
+    assert!(matches!(CanvasFontAssets::from_vfs(&missing, [SETTINGS], &gpu, &mut atlas), Err(CanvasFontVfsError::Read(_))));
+}

@@ -102,6 +102,7 @@
         context(token, entity, slotId, time) {
             return freeze({ ...methods(token, freeze(entity)), entity, slotId, time: freeze(time) });
         },
+        ignorePromise(promise) { void promise.catch(() => {}); },
         freeze,
     });
 })

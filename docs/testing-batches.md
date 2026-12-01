@@ -4526,3 +4526,13 @@ CIFU-01 归因：`git diff --numstat af8b921 76af5b2 -- <五个高水位文件>`
 - 运行 `python -B <前置回执目录>/derive_truth.py assets/canvas-font-assets/scripts/fa_truth.json`，33 个几何探针及折行真值通过，退出 0。定宽 85 px 下标准体首选 150×50，宽体首选 180×75。FA-05b 焦点态像素取字形内部，失焦后复核规范探针，避免光标覆盖。
 - 运行 `python -B scripts/prepare-canvas-font-mutations.py --wide-font <前置宽体>/MeTestLatin.ttf`，真实夹具七个隔离状态生成成功，退出 0。基线、FA-04 调序还原、FA-06 字体恢复三者指纹相同，FA-07 只替换字体并保留 Latin GUID 与侧车字节。`python -B scripts/test-canvas-font-mutations.py` 退出 0，固定样本退出 0，七个非法输入各退出 1。`npm run check:asset-meta`、`git diff --cached --check` 均退出 0。
 - 交 `task_47d99a79` 复核夹具。由 `task_4bbc6c87` 固定 Release 后验证字面切换、撤销、缺失恢复、热重导入发布帧和 FA-08 双端像素与独立包。当前风险集中在这些运行时状态转换。[命令、退出码和指纹](../tmp/docs-artifacts/testing-batches/canvas-font-assets/task_dfdcaa33/receipt.json)
+
+
+## WebGPU 内存场景与首帧 Canvas 字体（`subtask_6e68eaee`）
+
+- `crates/me-scene/src/vfs_io.rs` 提供 `restore_scene_from_vfs(&mut world, &vfs, startup_path)`，返回稳定 ID 到实体的映射。RON 和 MSCENE 二进制沿用原生归档解码器，解码及既有场景校验成功后替换 World。
+- `crates/me-ui-bridge/src/canvas_font_vfs.rs` 提供 `CanvasFontAssets::from_vfs(&vfs, manifest_paths, &gpu, &mut atlas)`。宿主完成必需文件指纹校验后，从同一挂载建立 publication 并插入 World；也可把已从同一挂载解析的索引和设置一次交给 `CanvasFontAssets::new`。首布局后对真实文字绘制命令调用 `CanvasFrame::text_command_metrics`，读取字体 epoch、有效栈、各行实际字面、文本、行宽、基线、首选尺寸、实际矩形和缺字码点。全帧诊断由 `missing_font_assets` 和 `missing_glyphs` 提供。
+- `crates/me-script` 由宿主异步预链接脚本，按 VFS 路径和原始执行字节 BLAKE3 写入 `WebJsModules`，作为 non-send 资源装入 World。以 `VfsScriptSourceLoader::new(Arc<Vfs>, guid_path_pairs)` 和 `ScriptSessionOptions::web_player(loader, entry).with_adapter(SceneScriptHost)` 调用 `begin_play_session`。启用槽和入口校验 VFS 指纹，调用和提交复用固定步／帧更新／UI 回调的共享暂存层。宿主可在首个计划步进后读取 ScriptHost::initialization_fault，识别延迟执行的 onStart 失败。批量变换使用独立 JS ArrayBuffer 和边界 POD 拷贝。浏览器包需允许执行内置 JS 工厂表达式。
+- `crates/me-agent` 在 WASM 保留内存工具内核，原生 HTTP、编排、磁盘会话与同步 GPU 读回条件裁剪。`crates/me-audio` Web 启动走 48 kHz 静默后端，输入手势可用 `try_activate_web_audio()` 切换 CPAL WebAudio。
+- 定向使用 `cargo test --locked --offline -q -p me-scene --lib production_fa_scene_restores_from_vfs_ron_and_binary`、`cargo test --locked --offline -q -p me-ui-bridge --lib production_fa_first_layout_uses_one_vfs_font_publication` 和 `cargo test --locked --offline -q -p me-script --lib lifecycle_tests`。WASM 检查使用 `cargo check --locked --offline -p <me-script|me-audio|me-ui-bridge> --target wasm32-unknown-unknown --message-format=short`。
+- 正式 WASM 产物、脚本执行、首次手势及 FA 首帧集成待生产 Web Player 与无头浏览器批次对账。命令日志位于 `tmp/docs-artifacts/testing-batches/webgpu/subtask_6e68eaee/`。

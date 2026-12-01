@@ -1,8 +1,10 @@
 //! Validated QuickJS commands staged until the current callback commits.
 
+#[cfg(not(target_arch = "wasm32"))]
 use crate::host_api::canvas_target;
 use me_base::FollowTransitionMode;
 use me_ecs::Entity;
+#[cfg(not(target_arch = "wasm32"))]
 use rquickjs::{Ctx, Exception, Value};
 
 pub enum ScriptCameraFollowCommand {
@@ -12,9 +14,11 @@ pub enum ScriptCameraFollowCommand {
     Bounds(Option<([f32; 2], [f32; 2])>),
 }
 
+#[cfg(not(target_arch = "wasm32"))]
 #[derive(Clone, Copy)]
 pub(crate) enum CameraFollowApi { Target, Snap, Offset, Bounds }
 
+#[cfg(not(target_arch = "wasm32"))]
 impl CameraFollowApi {
     pub fn setter(op: &str) -> Option<Self> {
         match op {
@@ -58,6 +62,7 @@ impl CameraFollowApi {
     }
 }
 
+#[cfg(not(target_arch = "wasm32"))]
 fn parse_mode(ctx: &Ctx<'_>, mode: Option<Value<'_>>) -> rquickjs::Result<Option<FollowTransitionMode>> {
     let Some(mode) = mode.filter(|value| !value.is_undefined()) else { return Ok(None); };
     let mode = mode.as_string().ok_or_else(|| Exception::throw_type(ctx, "expected smooth or snap"))?.to_string()?;
@@ -68,6 +73,7 @@ fn parse_mode(ctx: &Ctx<'_>, mode: Option<Value<'_>>) -> rquickjs::Result<Option
     }
 }
 
+#[cfg(not(target_arch = "wasm32"))]
 fn vector<'js, const N: usize>(ctx: &Ctx<'js>, value: Value<'js>) -> rquickjs::Result<[f32; N]> {
     let array = value.into_array().ok_or_else(|| Exception::throw_type(ctx, "expected a camera follow numeric array"))?;
     if array.len() != N { return Err(Exception::throw_range(ctx, "incorrect camera follow array length")); }
@@ -80,7 +86,7 @@ fn vector<'js, const N: usize>(ctx: &Ctx<'js>, value: Value<'js>) -> rquickjs::R
     Ok(values)
 }
 
-#[cfg(test)]
+#[cfg(all(test, not(target_arch = "wasm32")))]
 mod tests {
     use super::*;
 

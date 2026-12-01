@@ -117,7 +117,7 @@ impl RegisteredFace {
 pub(crate) struct ResolvedStack {
     pub id: u64,
     pub indices: Vec<usize>,
-    keys: Arc<[CanvasFontFaceKey]>,
+    pub(crate) keys: Arc<[CanvasFontFaceKey]>,
     hash: u64,
 }
 
@@ -183,6 +183,10 @@ impl CanvasFontRegistry {
         let stack = Arc::new(ResolvedStack { id: self.stacks.len() as u64 + 1, indices: indices.clone(), keys: keys.into(), hash });
         self.stacks.insert(indices, stack.clone());
         stack
+    }
+
+    pub(crate) fn project_face_ids(&self) -> impl Iterator<Item = (fontdb::ID, CanvasFontFaceKey)> + '_ {
+        self.by_key.iter().map(|(&key, &index)| (self.faces[index].id, key))
     }
 
     pub fn has_system_fonts(&self) -> bool { !self.system_ids.is_empty() }

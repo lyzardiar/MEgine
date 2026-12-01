@@ -3,6 +3,7 @@
 
 use crate::PermissionLevel;
 use serde::{Deserialize, Serialize};
+#[cfg(not(target_arch = "wasm32"))]
 use std::path::Path;
 
 pub const MAX_STORED_SESSIONS: usize = 40;
@@ -287,6 +288,7 @@ impl AgentSessionStore {
             .collect()
     }
 
+    #[cfg(not(target_arch = "wasm32"))]
     pub fn save_json(&self, path: &Path) -> Result<(), std::io::Error> {
         if let Some(parent) = path.parent() {
             std::fs::create_dir_all(parent)?;
@@ -295,6 +297,7 @@ impl AgentSessionStore {
         std::fs::write(path, body)
     }
 
+    #[cfg(not(target_arch = "wasm32"))]
     pub fn load_json(path: &Path) -> Result<Self, std::io::Error> {
         let raw = std::fs::read_to_string(path)?;
         let mut store: Self = serde_json::from_str(&raw).map_err(std::io::Error::other)?;

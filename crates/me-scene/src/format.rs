@@ -63,6 +63,7 @@ use upgrade::{scene_for_save, upgrade_scene};
 mod canvas_group_tests;
 #[cfg(test)]
 mod tilemap_tests;
+pub(crate) use binary::decode_scene_bin;
 pub use binary::{encode_scene_bin, load_scene_bin, save_scene_bin};
 #[cfg(test)]
 use binary::SCENE_BIN_MAGIC;
@@ -584,6 +585,9 @@ pub fn save_scene_ron(path: &Path, scene: &SceneAsset) -> Result<(), SceneFormat
 }
 
 pub fn load_scene_ron(path: &Path) -> Result<SceneAsset, SceneFormatError> {
-    let text = std::fs::read_to_string(path)?;
-    upgrade_scene(ron::from_str(&text)?)
+    decode_scene_ron(&std::fs::read_to_string(path)?)
+}
+
+pub(crate) fn decode_scene_ron(text: &str) -> Result<SceneAsset, SceneFormatError> {
+    upgrade_scene(ron::from_str(text)?)
 }
