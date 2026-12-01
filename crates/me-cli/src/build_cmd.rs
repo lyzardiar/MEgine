@@ -1,8 +1,9 @@
 //! `me-cli new` project scaffolding and `me-cli build` standalone Player packaging.
 
-use crate::cook::{cook_project, CookSummary};
+use crate::cook::CookSummary;
+use crate::sprite_normals::{SpritePayload, scene_paths};
 use me_app::App;
-use me_asset::{AssetMeta, ScriptAssetIndex, SpriteAssetIndex, is_script_asset};
+use me_asset::{AssetMeta, ScriptAssetIndex, SpriteAssetIndex, SpriteAtlasCatalog, is_script_asset};
 use me_base::Vec3;
 use me_ecs::{LocalTransform, WorldTransform};
 use me_render::{Camera3D, DirectionalLight, MeshRenderer};
@@ -11,7 +12,7 @@ use me_render::sprite_assets::SpriteReference;
 use me_scene::{SceneAsset, SceneName, capture_scene_snapshot, load_scene_bin, load_scene_ron, save_scene_bin};
 use me_script::generate_sdk_dts;
 use serde::Serialize;
-use std::collections::HashSet;
+use std::collections::{BTreeSet, HashSet};
 use std::path::{Path, PathBuf};
 
 #[derive(Serialize)]
@@ -107,19 +108,19 @@ globalThis.onBatchUpdate = function(dt, count, inBuf, cmdBuf) {
 
 /// Cook a project and assemble a standalone runnable Player directory.
 pub fn build_project(project_dir: &Path, out_dir: &Path) -> Result<(CookSummary, PathBuf), String> {
-    let summary = cook_project(project_dir, false)?;
+    let (summary, payload) = SpritePayload::cook(project_dir)?;
     std::fs::create_dir_all(out_dir).map_err(|e| e.to_string())?;
 
     let cache_src = project_dir.join("Library").join("Cache");
     if cache_src.exists() {
-        copy_dir_recursive(&cache_src, &out_dir.join("Library").join("Cache"))?;
+        let atlas_cache = SpriteAtlasCatalog::index_path(project_dir);
+        copy_dir_recursive(&cache_src, &out_dir.join("Library").join("Cache"), atlas_cache.parent())?;
     }
-    let scenes = me_project::asset_mount(project_dir).join("scenes");
-    let scene_dir = scenes.strip_prefix(project_dir).expect("asset mount is inside project");
+    let scene_dir = payload.authored.scene_dir.as_path();
     for sub in [scene_dir, Path::new("scripts")] {
         let src = project_dir.join(sub);
         if src.exists() {
-            copy_dir_recursive(&src, &out_dir.join(sub))?;
+            copy_dir_recursive(&src, &out_dir.join(sub), None)?;
         }
     }
 
@@ -132,12 +133,10 @@ pub fn build_project(project_dir: &Path, out_dir: &Path) -> Result<(CookSummary,
     }
 
     let mut archive = SceneArchive { project: project_dir, output: out_dir, sprites: None, copied_sprites: HashSet::new() };
-    if scenes.is_dir() { archive.archive_dir(scene_dir)?; }
-    let mut startup = scene_dir.join("Main.mscene.ron");
+    archive.archive_dir(scene_dir)?;
+    let mut startup = payload.authored.startup.clone();
     if project_dir.join(me_project::PROJECT_FILE).is_file() {
         let project = me_project::Project::open(project_dir).map_err(|err| err.to_string())?;
-        let role = if project.manifest.startup_scene.ends_with(".mscene") { me_project::Role::Editor } else { me_project::Role::Player };
-        startup = project.scene(None, role, false).map_err(|err| err.to_string())?.relative;
         if !startup.starts_with(scene_dir) {
             copy_asset_with_meta(&project_dir.join(&startup), &out_dir.join(&startup))?;
             archive.archive_scene(&startup)?;
@@ -155,7 +154,7 @@ pub fn build_project(project_dir: &Path, out_dir: &Path) -> Result<(CookSummary,
     } else {
         startup = packaged_scene(out_dir, startup);
     }
-    copy_tile_payload(project_dir, out_dir, &summary)?;
+    payload.stage(project_dir, out_dir, &summary)?;
 
     let player_name = if cfg!(windows) {
         "me-player.exe"
@@ -198,25 +197,14 @@ pub fn build_project(project_dir: &Path, out_dir: &Path) -> Result<(CookSummary,
     Ok((summary, manifest_path))
 }
 
-pub(crate) fn copy_tile_payload(project: &Path, output: &Path, summary: &CookSummary) -> Result<(), String> {
-    for relative in &summary.tile_payload {
-        let source = project.join(relative);
-        let destination = output.join(relative);
-        if let Some(parent) = destination.parent() { std::fs::create_dir_all(parent).map_err(|error| error.to_string())?; }
-        std::fs::copy(&source, &destination).map_err(|error| format!("package {relative}: {error}"))?;
-        let meta = me_asset::AssetMeta::sidecar_path(&source);
-        std::fs::copy(&meta, me_asset::AssetMeta::sidecar_path(&destination)).map_err(|error| format!("package {}: {error}", meta.display()))?;
-    }
-    Ok(())
-}
-
-fn copy_dir_recursive(src: &Path, dst: &Path) -> Result<(), String> {
+fn copy_dir_recursive(src: &Path, dst: &Path, exclude: Option<&Path>) -> Result<(), String> {
     std::fs::create_dir_all(dst).map_err(|e| e.to_string())?;
     for entry in std::fs::read_dir(src).map_err(|e| e.to_string())?.flatten() {
         let from = entry.path();
+        if exclude == Some(from.as_path()) { continue; }
         let to = dst.join(entry.file_name());
         if from.is_dir() {
-            copy_dir_recursive(&from, &to)?;
+            copy_dir_recursive(&from, &to, exclude)?;
         } else if from.is_file() {
             std::fs::copy(&from, &to).map_err(|e| e.to_string())?;
         }
@@ -242,17 +230,9 @@ struct SceneArchive<'a> {
 
 impl SceneArchive<'_> {
     fn archive_dir(&mut self, relative: &Path) -> Result<(), String> {
-        for entry in std::fs::read_dir(self.project.join(relative)).map_err(|err| err.to_string())? {
-            let entry = entry.map_err(|err| err.to_string())?;
-            if !me_project::asset_entry_visible(&entry) { continue; }
-            let path = relative.join(entry.file_name());
-            // A source RON replaces any adjacent precompiled archive in the package.
-            if entry.file_type().map_err(|err| err.to_string())?.is_dir() {
-                self.archive_dir(&path)?;
-            } else if !(is_scene_file(&path, ".mscene.bin") && self.project.join(&path).with_extension("ron").is_file()) {
-                self.archive_scene(&path)?;
-            }
-        }
+        let mut paths = BTreeSet::new();
+        scene_paths(self.project, relative, &mut paths)?;
+        for path in paths { self.archive_scene(&path)?; }
         Ok(())
     }
 
@@ -314,7 +294,7 @@ fn copy_script_with_meta(project: &Path, source: &Path, output: &Path) -> Result
     copy_asset_with_meta(source, output)
 }
 
-fn copy_asset_with_meta(source: &Path, output: &Path) -> Result<(), String> {
+pub(crate) fn copy_asset_with_meta(source: &Path, output: &Path) -> Result<(), String> {
     let copy = |from: &Path, to: &Path| std::fs::copy(from, to).map_err(|err| format!("{}: {err}", from.display()));
     if let Some(parent) = output.parent() { std::fs::create_dir_all(parent).map_err(|err| err.to_string())?; }
     copy(source, output)?;

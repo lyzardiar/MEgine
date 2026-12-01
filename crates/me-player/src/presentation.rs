@@ -16,6 +16,8 @@ use std::collections::{BTreeSet, HashMap};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
+mod sprite_normals;
+
 pub const HEADLESS_FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Rgba8UnormSrgb;
 
 pub struct Presentation {
@@ -52,12 +54,14 @@ impl Presentation {
         let mut sprites = HashMap::<(Option<AssetGuid>, u32), HashMap<String, SpriteSample>>::new();
         let used_tiles = authored_tile_references(&mut app.world);
         let mut assets = None;
+        let mut normal_keys = BTreeSet::new();
         if !authored.is_empty() || !used_tiles.is_empty() {
             let assets = assets.insert(SpriteAssets::open(project));
             if !used_tiles.is_empty() {
                 let mut tiles = TileAssets::default();
                 tiles.sync(project, &mut renderer, assets, &used_tiles);
                 tiles.preflight(&used_tiles)?;
+                for reference in used_tiles.keys() { sprite_normals::add_tile_keys(&mut normal_keys, &tiles, reference); }
                 if format == crate::HEADLESS_FORMAT { crate::tilemap_capture::report(&tiles, &used_tiles); }
             }
             let assets = assets.as_mut().map_err(|err| err.clone())?;
@@ -74,6 +78,7 @@ impl Presentation {
                     } else { error }
                 })?;
                 renderer.bind_sprite_asset(sprite);
+                if world_sprites.contains(&reference) || animation_refs.contains(&reference) { normal_keys.insert(sprite.key); }
                 if reference.guid.is_none() { path_guids.insert(reference.path.clone(), sprite.key.guid); }
                 sprites.entry((reference.guid, reference.slice_id)).or_default().insert(reference.path, SpriteSample { sprite, atlas });
             }
@@ -88,6 +93,7 @@ impl Presentation {
             let reference = particle_sprite_reference(emitter);
             resolve_frame_sprite(&mut renderer, &mut assets, project, entity, &reference, ParticleSpritePolicy::Player).map_err(|err| err.to_string())?;
         }
+        if let Some(Ok(assets)) = assets.as_mut() { sprite_normals::preflight(&mut renderer, assets, normal_keys); }
         AnimationRuntime2D::begin(&mut app.world, animations);
         Ok(Self { renderer, sprites, text: None, primitives: Vec::new(), assets, project: project.to_path_buf() })
     }

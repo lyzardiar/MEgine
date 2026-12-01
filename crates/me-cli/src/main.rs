@@ -6,6 +6,7 @@ mod build_cmd;
 mod cook;
 mod export;
 mod scaffold;
+mod sprite_normals;
 
 use me_agent::mcp::{handle_mcp_jsonrpc, serve_http_once};
 use me_agent::{AgentHost, AgentKernel, AgentSandboxConfig};

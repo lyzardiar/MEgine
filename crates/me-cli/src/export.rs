@@ -1,6 +1,8 @@
 //! M6 cross-platform export targets (`web-wasm` WebGPU shell + `android` Gradle/NDK scaffold).
 
-use crate::cook::{cook_project, CookSummary};
+use crate::build_cmd::copy_asset_with_meta;
+use crate::cook::CookSummary;
+use crate::sprite_normals::SpritePayload;
 use serde::Serialize;
 use std::path::{Path, PathBuf};
 
@@ -43,15 +45,10 @@ struct WebManifest {
 
 /// Export a self-contained WebGPU/WebGL2 browser package with BLAKE3 integrity manifest.
 pub fn export_web_wasm(project_dir: &Path, out_dir: &Path) -> Result<(CookSummary, PathBuf), String> {
-    let summary = cook_project(project_dir, false)?;
+    let (summary, payload) = SpritePayload::cook(project_dir)?;
     std::fs::create_dir_all(out_dir).map_err(|e| e.to_string())?;
 
-    for sub in ["assets/scenes", "scripts"] {
-        let src = project_dir.join(sub);
-        if src.exists() {
-            copy_dir(&src, &out_dir.join(sub))?;
-        }
-    }
+    stage_export_assets(project_dir, out_dir, &summary, &payload)?;
 
     let project_name = project_dir
         .file_name()
@@ -104,7 +101,7 @@ bootMEngineWeb();
         engine_version: "2.0.0-alpha.0".into(),
         target: "web-wasm",
         graphics_api: "webgpu-with-webgl2-fallback",
-        startup_scene: "assets/scenes/Main.mscene.ron".into(),
+        startup_scene: payload.authored.startup.to_string_lossy().replace('\\', "/"),
         files,
     };
     let manifest_path = out_dir.join("mengine-web-manifest.json");
@@ -115,19 +112,14 @@ bootMEngineWeb();
 
 /// Export a clean Android NDK/Gradle project shell ready for `cargo-ndk` + Vulkan/GLES3 packaging.
 pub fn export_android(project_dir: &Path, out_dir: &Path) -> Result<(CookSummary, PathBuf), String> {
-    let summary = cook_project(project_dir, false)?;
+    let (summary, payload) = SpritePayload::cook(project_dir)?;
     let app_src = out_dir.join("app").join("src").join("main");
     let kotlin_dir = app_src.join("java").join("dev").join("mengine").join("player");
     let assets_dir = app_src.join("assets");
     std::fs::create_dir_all(&kotlin_dir).map_err(|e| e.to_string())?;
     std::fs::create_dir_all(&assets_dir).map_err(|e| e.to_string())?;
 
-    for sub in ["assets/scenes", "scripts"] {
-        let src = project_dir.join(sub);
-        if src.exists() {
-            copy_dir(&src, &assets_dir.join(sub))?;
-        }
-    }
+    stage_export_assets(project_dir, &assets_dir, &summary, &payload)?;
 
     let project_name = project_dir
         .file_name()
@@ -182,6 +174,17 @@ class MainActivity : Activity(), SurfaceHolder.Callback {
     std::fs::write(out_dir.join("app").join("build.gradle.kts"), gradle)
         .map_err(|e| e.to_string())?;
     Ok((summary, manifest_path))
+}
+
+fn stage_export_assets(project: &Path, output: &Path, summary: &CookSummary, payload: &SpritePayload) -> Result<(), String> {
+    let scene_dir = payload.authored.scene_dir.as_path();
+    for sub in [scene_dir, Path::new("scripts")] {
+        let source = project.join(sub);
+        if source.is_dir() { copy_dir(&source, &output.join(sub))?; }
+    }
+    let startup = &payload.authored.startup;
+    if !startup.starts_with(scene_dir) { copy_asset_with_meta(&project.join(startup), &output.join(startup))?; }
+    payload.stage(project, output, summary)
 }
 
 fn copy_dir(src: &Path, dst: &Path) -> Result<(), String> {
