@@ -89,6 +89,7 @@ pub struct ProfilerFrameSample {
     pub gpu_state: FrameGpuState,
     pub passes: Vec<GpuPassSample>,
     pub culled_passes: usize,
+    pub culled_nodes: Vec<GpuPassLabel>,
 }
 
 pub(super) struct History {
@@ -102,7 +103,7 @@ impl History {
         Self {
             rows: (0..GPU_PROFILER_HISTORY).map(|_| ProfilerFrameSample {
                 identity: GpuFrameIdentity { frame_no: 0, device_generation: 0, session_epoch: 0, target: TargetViewport::Game },
-                gpu_state: FrameGpuState::Pending, culled_passes: 0,
+                gpu_state: FrameGpuState::Pending, culled_passes: 0, culled_nodes: Vec::new(),
                 passes: Vec::with_capacity(MAX_TIMESTAMP_PASSES as usize + 2),
             }).collect(),
             first_frame: None,
@@ -140,6 +141,7 @@ impl History {
         row.gpu_state = state;
         row.passes.clear();
         row.culled_passes = 0;
+        row.culled_nodes.clear();
         Some(row)
     }
 
@@ -148,6 +150,10 @@ impl History {
     }
 
     pub fn window(&self, label: Option<&str>) -> GpuWindowStats {
+        self.window_matching(label, false)
+    }
+
+    pub fn window_matching(&self, label: Option<&str>, prefix: bool) -> GpuWindowStats {
         let mut samples = [0.0; GPU_PROFILER_WINDOW];
         let (mut valid, mut ready, mut dropped) = (0, 0, 0);
         let last = self.last_frame.unwrap_or(0);
@@ -157,7 +163,8 @@ impl History {
                 FrameGpuState::Ready(report) => {
                     ready += 1;
                     let value = if let Some(label) = label {
-                        row.passes.iter().filter(|pass| pass.label.as_str() == label).filter_map(GpuPassSample::gpu_ms).reduce(|a, b| a + b)
+                        row.passes.iter().filter(|pass| if prefix { pass.label.as_str().starts_with(label) } else { pass.label.as_str() == label })
+                            .filter_map(GpuPassSample::gpu_ms).reduce(|a, b| a + b)
                     } else { report.gpu_frame_span_ms };
                     if let Some(value) = value { samples[valid] = value; valid += 1; }
                 }

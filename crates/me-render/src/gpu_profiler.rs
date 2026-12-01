@@ -210,6 +210,10 @@ impl LiveGpuProfiler {
     pub fn window_stats(&self, label: Option<&str>) -> GpuWindowStats {
         self.session.history.as_ref().map_or_else(GpuWindowStats::default, |history| history.window(label))
     }
+    pub fn window_stats_for_prefix(&self, prefix: &str) -> GpuWindowStats {
+        self.session.history.as_ref().map_or_else(GpuWindowStats::default, |history| history.window_matching(Some(prefix), true))
+    }
+
     pub fn in_flight_count(&self) -> usize { self.session.in_flight.iter().flatten().count() }
     pub fn has_gpu_pool(&self) -> bool { self.ring.is_some() }
 

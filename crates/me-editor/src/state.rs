@@ -561,6 +561,7 @@ impl EditorState {
             FocusPanel::Timeline => ("timeline", "Timeline"),
             FocusPanel::Animator => ("animator", "Animator"),
             FocusPanel::FrameDebugger => ("frame_debugger", "Frame Debugger"),
+            FocusPanel::Profiler => ("profiler", "Profiler"),
             FocusPanel::TilePalette => (crate::tile_palette::ID, crate::tile_palette::TITLE),
         };
         self.dock.toggle_maximize(DockTab::new(id, title, id != "scene_view"));

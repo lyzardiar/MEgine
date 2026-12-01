@@ -1,5 +1,5 @@
 //! Dedicated state & telemetry snapshots for Phase 2 Unity Pro Tool Windows:
-//! - `Profiler`: 120-frame multi-module ring buffer, Frame Freeze cursor, and hierarchical Call Tree
+//! - `Profiler`: 300-frame multi-module ring buffer, Frame Freeze cursor, and hierarchical Call Tree
 //! - `Timeline / Animation`: `🔴` Auto-Keying Record mode, `Dopesheet | Curves` view, and keyframe selection/drag
 //! - `Animator`: Blueprint state-machine pan/selection, `Layers | Parameters` sidebar, interactive transition authoring
 //! - `Lighting`: 3-tab `Environment | Realtime Lights | Post-Processing` controls (Fog, IBL, Bloom, SSAO, Exposure).
@@ -12,7 +12,7 @@ use me_physics::{Collider3D, RigidBody3D};
 use std::cell::Cell;
 use std::collections::{HashMap, HashSet, VecDeque};
 
-pub const MAX_PROFILER_FRAMES: usize = 64;
+pub const MAX_PROFILER_FRAMES: usize = 300;
 
 #[derive(Clone, Debug)]
 pub struct ProfileCallRow {
@@ -60,7 +60,7 @@ impl ProfilerFrameSample {
         is_playing: bool,
     ) -> Self {
         let tot = total_ms.max(0.15);
-        let ui = ui_ms.clamp(0.06, tot * 0.36);
+        let ui = ui_ms.clamp(0.06, (tot * 0.36).max(0.06));
         let sim_budget = (tot - ui).max(0.08);
         let phys = if is_playing || rb_count > 0 { sim_budget * 0.16 } else { sim_budget * 0.04 };
         let anim = if is_playing { sim_budget * 0.12 } else { sim_budget * 0.05 };
@@ -391,6 +391,7 @@ pub enum FocusPanel {
     Timeline,
     Animator,
     FrameDebugger,
+    Profiler,
     TilePalette,
 }
 
@@ -406,7 +407,9 @@ pub struct ToolWindowState {
     // Profiler
     pub prof_frame_counter: u64,
     pub prof_frames: VecDeque<ProfilerFrameSample>,
-    pub prof_selected_frame: Option<usize>,
+    pub prof_selected_frame_no: Option<u64>,
+    pub(crate) gpu_profiler: crate::gpu_profiler_ui::View,
+    pub(crate) live_gpu_profiler: me_render::gpu_profiler::LiveGpuProfiler,
     pub prof_deep: bool,
     pub prof_view: ProfilerViewMode,
     pub prof_sort: ProfilerSortCol,
@@ -455,7 +458,9 @@ impl Default for ToolWindowState {
             frame_dbg: Default::default(),
             prof_frame_counter: 1,
             prof_frames: VecDeque::with_capacity(MAX_PROFILER_FRAMES),
-            prof_selected_frame: None,
+            prof_selected_frame_no: None,
+            gpu_profiler: Default::default(),
+            live_gpu_profiler: Default::default(),
             prof_deep: false,
             prof_view: ProfilerViewMode::Hierarchy,
             prof_sort: ProfilerSortCol::TotalPct,

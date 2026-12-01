@@ -144,6 +144,7 @@ pub struct FrameDebugFeatures(u8);
 
 impl FrameDebugFeatures {
     pub const GRAPH_INSPECTION: Self = Self(1);
+    pub const CULLED_NODE_NAMES: Self = Self(2);
 
     pub fn contains(self, flags: Self) -> bool { self.0 & flags.0 == flags.0 }
 }
@@ -154,6 +155,7 @@ pub trait FrameDebug3d {
     fn captures_draw_events(&self) -> bool { true }
     fn features(&self) -> FrameDebugFeatures { FrameDebugFeatures::default() }
     fn graph_compiled(&mut self, culled_passes: usize);
+    fn graph_culled_node(&mut self, _name: &str) {}
     fn graph_inspected(&mut self, _inspection: GraphInspection) {}
     fn begin_submit(&mut self, label: &'static str);
     fn begin_pass(&mut self, pass: &DebugPass<'_>) -> Option<wgpu::RenderPassTimestampWrites<'_>>;
@@ -169,7 +171,11 @@ pub(crate) fn begin_graph_submit<D>(debug: &mut Option<&mut dyn FrameDebug3d>, l
     let Some(debug) = debug.as_deref_mut() else { return; };
     debug.graph_compiled(compiled.culled_pass_count);
     debug.begin_submit(label);
-    if debug.features().contains(FrameDebugFeatures::GRAPH_INSPECTION) {
+    let features = debug.features();
+    if compiled.culled_pass_count > 0 && features.contains(FrameDebugFeatures::CULLED_NODE_NAMES) {
+        for name in graph.culled_node_names(compiled) { debug.graph_culled_node(name); }
+    }
+    if features.contains(FrameDebugFeatures::GRAPH_INSPECTION) {
         debug.graph_inspected(graph.inspect(compiled));
     }
 }

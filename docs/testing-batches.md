@@ -4474,3 +4474,10 @@ CIFU-01 归因：`git diff --numstat af8b921 76af5b2 -- <五个高水位文件>`
 - `frame()`／`frames()` 提供 300 帧中仍存续的原号条目，`latest_completed_frame()` 保留最大就绪号，`timing_mode()`、`epoch()`、`counters()` 供面板和探针读取。最近 120 帧统计使用 `window_stats()`。基准可开启 `set_measure_cpu_overhead(true)`，配合 `measure_window_stats()` 与 `cpu_overhead_us()` 读取独立 CPU 计时。支持 Compute 描述符钩子，当前渲染基线中未发现每帧业务 Compute 调用，环境 IBL 预计算留在会话外。
 - 定向命令 `cargo test --locked -q -p me-render --lib gpu_profiler --message-format=short -- --nocapture` 与 `cargo test --locked -q -p me-gpu --lib timestamp --message-format=short -- --nocapture`。风险集中在宿主目标路由、设备代际、冻结竞争和真实多提交回读。GP-01～08、同候选旧 Frame Debugger 验证、Release 开销测量及原生走查由 `task_35205c5e`／`task_87127957` 接续，本条随 Profiler 母任务计数。
 - `me-render` 定向用例 8 通过，退出 0，含 GP-UT-01～06、两种全局零分配状态及 Compute 禁用对照。离屏设备为 AMD Radeon RX 6800 XT／Vulkan。Compute 两项均为 N/A，跨两个提交的 Render 各有计时。4 个 QuerySet、5 个 Buffer、4 次时间戳写入、2 次解析、2 次复制、1 次映射，实时 wait 为 0。回执位于 `tmp/docs-artifacts/testing-batches/gpu-profiler-live/subtask-37dc20a8/`。
+
+## 实时 GPU Profiler · Editor 宿主与面板（`subtask_5c73baf0`）
+
+从 `746624d` 接入共享回读候选 `dc1906e`。Editor 视口接线位于 `crates/me-editor/src/{compositor.rs,frame_debugger_view.rs,gpu_profiler_host.rs,main.rs}`，同帧双轨、CPU 调用树与输入位于 `crates/me-editor/src/{profiler_panel.rs,gpu_profiler_ui.rs,gpu_profiler_ui/}`。实际提交复用 `crates/me-render/src/frame_2d.rs`，剔除节点名来自 `crates/me-gpu/src/graph.rs` 的编译顺序，无需构造图快照。
+
+- 定向命令 `cargo test --locked -q -p me-editor --bin me-editor gpu_profiler_ -- --nocapture --test-threads=1` 退出 0，8 通过、0 失败。F12→F10 回填保持冻结 F10，最新就绪为 F12。固定 Game 1280×720 时两档宿主 Pass 清单一致，捕获帧 #4 为 NotSampled，#6 恢复采样。显式禁用及适配器不支持的 GPU I/O 计数全零，Compute 单独降级保留 Render 计时。880×640／180 px 下实测轨道 26＋26 px、表头 20 px、表体 46 px，两行完整且中心可命中。架构检查通过，17 条既有长度告警。回执位于 `tmp/docs-artifacts/testing-batches/gpu-profiler-live/subtask-5c73baf0/editor-gpu-profiler-test.log`。
+- 待批次验证由 `task_35205c5e` 固定 Editor／Player Release 候选，覆盖真实 2D／3D 项目的 Pass 清单、120 帧分位窗口、停采宽限与捕获回归。由 `task_87127957` 复用同一 Editor 候选走查焦点、区间条和窄矮栏。夹具入口、项目资源与适配器差异随候选验证。本项随 GPU Profiler 母任务汇总计数。

@@ -1,9 +1,6 @@
-//! Unity-aligned Profiler Window (Phase 2 Deep Alignment):
-//! - Toolbar: `🔴 Record`, `◄` / `►` Frame Step, `Current` Live Resume, `Clear`, `Deep Profile`, `60/120 FPS` Budget, Frozen Frame Badge
-//! - Left Profiler Modules list: toggleable `CPU Usage`, `Rendering`, `Memory / VRAM`, `Physics 3D`, `Audio`
-//! - Top-Right Multi-Category Stacked Frame Chart (`Render`, `Scripts`, `Physics`, `Anim`, `UI`) — click any frame bar to FREEZE & inspect!
-//! - Bottom-Right `Hierarchy | Timeline` Call Tree Table (`Overview`, `Total %`, `Self %`, `Calls`, `GC Alloc`, `Time ms`, `Self ms`) with sortable columns & expandable scopes.
+//! CPU call tree, module cards and shared CPU/GPU Profiler dock.
 
+use crate::gpu_profiler_ui as gpu_ui;
 use crate::kit;
 use crate::state::EditorState;
 use crate::theme_ext::{pk, with_alpha};
@@ -14,7 +11,7 @@ use me_render::ExtractedScene;
 use me_ui::icons::lucide as ic;
 use me_ui::{Align, FlexDir, FontKind, TextAlign, UiNodeId, UiStyle, UiTree, WidgetKind};
 
-const BAR_H: f32 = 30.0;
+const BAR_H: f32 = 28.0;
 const MOD_W: f32 = 224.0;
 
 const CAT_RENDER: [f32; 4] = [0.22, 0.74, 0.97, 1.0];
@@ -50,139 +47,70 @@ pub fn build_profiler_body(tree: &mut UiTree, app: &App, state: &EditorState, w:
     );
 
     let fallback = build_fallback_sample(app, state);
-    let total_samples = state.tools.prof_frames.len();
-    let sel_idx = state
-        .tools
-        .prof_selected_frame
-        .filter(|&i| i < total_samples)
-        .or_else(|| total_samples.checked_sub(1));
-    let active_sample: &ProfilerFrameSample = sel_idx
-        .and_then(|i| state.tools.prof_frames.get(i))
-        .unwrap_or(&fallback);
-    let is_frozen = state.tools.prof_selected_frame.is_some();
-
-    // 1. Unity Profiler Toolbar
-    let bar = kit::row(tree, "ProfilerBar", BAR_H, 5.0, [8.0, 8.0]);
-    let rec = kit::text_btn(
-        tree,
-        state,
-        "ProfRecordBtn",
-        Some(ic::CIRCLE),
-        if state.profiler_recording { "Record" } else { "Paused" },
-        false,
-        22.0,
-        true,
-        state.profiler_recording,
-        if state.profiler_recording { pk::ERR } else { pk::MUTED },
-    );
-    let prev_b = kit::icon_btn(tree, state, "ProfPrevFrameBtn", ic::ARROW_LEFT, 22.0, 12.5, false, pk::TEXT);
-    let next_b = kit::icon_btn(tree, state, "ProfNextFrameBtn", ic::ARROW_RIGHT, 22.0, 12.5, false, pk::TEXT);
-    let cur_b = kit::text_btn(
-        tree,
-        state,
-        "ProfCurrentBtn",
-        None,
-        "Current",
-        false,
-        22.0,
-        true,
-        !is_frozen,
-        if !is_frozen { pk::INFO } else { pk::TEXT },
-    );
-    let deep_b = kit::text_btn(
-        tree,
-        state,
-        "ProfDeepToggle",
-        None,
-        "Deep Profile",
-        false,
-        22.0,
-        true,
-        state.tools.prof_deep,
-        if state.tools.prof_deep { pk::PINK } else { pk::MUTED },
-    );
-    let clr_b = kit::text_btn(tree, state, "ProfClearBtn", Some(ic::TRASH_2), "Clear", false, 22.0, true, false, pk::TEXT);
-    let budget_ms = 1000.0 / state.profiler_target_fps.max(1.0);
-    let tgt_b = kit::text_btn(
-        tree,
-        state,
-        "ProfTargetBtn",
-        Some(ic::ACTIVITY),
-        &format!("{:.0} FPS ({budget_ms:.1}ms)", state.profiler_target_fps),
-        false,
-        22.0,
-        true,
-        false,
-        pk::HI,
-    );
-    for n in [rec, prev_b, next_b, cur_b, deep_b, clr_b, tgt_b] {
-        tree.add_child(bar, n);
+    let selected = state.tools.prof_selected_frame_no;
+    let sample = selected.and_then(|no| state.tools.prof_frames.iter().find(|frame| frame.frame_no == no))
+        .or_else(|| state.tools.prof_frames.back()).unwrap_or(&fallback);
+    let compact = w < 720.0 || h < 250.0;
+    let bar = kit::row(tree, "ProfilerBar", BAR_H, 4.0, [4.0, 4.0]);
+    let fps = state.profiler_target_fps.max(1.0);
+    let budget_ms = 1000.0 / fps;
+    for (id, title, width, active) in [
+        ("ProfRecordBtn", if state.profiler_recording { "● Record" } else { "Paused" }, 58.0, state.profiler_recording),
+        ("ProfPrevFrameBtn", "◄", 22.0, false),
+        ("ProfNextFrameBtn", "►", 22.0, false),
+        ("ProfCurrentBtn", "Current", 51.0, selected.is_some()),
+        ("ProfClearBtn", "Clear", 36.0, false),
+    ] { gpu_ui::button(tree, bar, state, id, title, width, 22.0, active); }
+    gpu_ui::toolbar(tree, bar, state, compact);
+    let single_pane = h < 160.0;
+    if single_pane {
+        gpu_ui::button(tree, bar, state, "ProfCompactTimeline", if state.tools.gpu_profiler.compact_timeline { "Details" } else { "Timeline" }, 58.0, 22.0, false);
     }
-
-    let sp = kit::spacer(tree, "ProfilerBar::sp");
-    tree.add_child(bar, sp);
-
-    let frame_tag = if is_frozen {
-        format!("FROZEN Frame #{}  ·  {:.2} ms", active_sample.frame_no, active_sample.total_ms)
-    } else {
-        let fps = (1000.0 / active_sample.total_ms.max(0.05)).min(9999.0);
-        format!("LIVE #{:<4} · {:.0} FPS · {:.2} ms", active_sample.frame_no, fps, active_sample.total_ms)
-    };
-    let badge = kit::text(
-        tree,
-        "ProfilerBar::status",
-        &frame_tag,
-        11.0,
-        if is_frozen { pk::WARN } else { pk::OK },
-        FontKind::Mono,
-        None,
-    );
-    tree.add_child(bar, badge);
+    if w >= 510.0 && !single_pane {
+        gpu_ui::button(tree, bar, state, "ProfDeepToggle", if compact { "Deep" } else { "Deep Profile" }, if compact { 38.0 } else { 74.0 }, 22.0, state.tools.prof_deep);
+        gpu_ui::button(tree, bar, state, "ProfTargetBtn", &format!("{fps:.0} FPS"), 54.0, 22.0, false);
+    }
+    if w >= 650.0 {
+        let status = gpu_ui::status(state, sample);
+        let badge = kit::text_grow(tree, "ProfilerBar::status", &status, 10.0, if selected.is_some() { pk::WARN } else if state.profiler_recording { pk::OK } else { pk::MUTED }, FontKind::Mono);
+        tree.set_style(badge, UiStyle { ellipsis: true, ..tree.get(badge).unwrap().style.clone() });
+        tree.add_child(bar, badge);
+    }
     tree.add_child(root, bar);
-    let bl = kit::hline(tree, "ProfilerBar::line");
-    tree.add_child(root, bl);
+    let line = kit::hline(tree, "ProfilerBar::line");
+    tree.add_child(root, line);
 
-    // 2. Main Split: Left Profiler Modules | Right (Stacked Frame Chart + Call Tree Table)
-    let content_h = (h - BAR_H - 1.0).max(80.0);
-    let show_left = w >= 520.0;
-    let left_w = if show_left { MOD_W } else { 0.0 };
-    let split = tree.spawn(
-        "ProfilerSplit",
-        WidgetKind::Panel,
-        UiStyle { direction: FlexDir::Row, width: Some(w), height: Some(content_h), flex_shrink: 0.0, ..Default::default() },
-    );
-
-    if show_left {
-        let mods = build_modules_sidebar(tree, state, active_sample, left_w, content_h);
+    let content_h = (h - BAR_H - 1.0).max(0.0);
+    let left_w = if w < 520.0 || h < 160.0 { 0.0 } else if compact { 168.0 } else { MOD_W };
+    let right_w = w - if left_w > 0.0 { left_w + 1.0 } else { 0.0 };
+    let split = tree.spawn("ProfilerSplit", WidgetKind::Panel, UiStyle { direction: FlexDir::Row, width: Some(w), height: Some(content_h), gap: 0.0, flex_shrink: 0.0, ..Default::default() });
+    if left_w > 0.0 {
+        let mods = build_modules_sidebar(tree, state, sample, left_w, content_h, compact);
         tree.add_child(split, mods);
-        let vs = tree.spawn(
-            "ProfilerSplit::v",
-            WidgetKind::Panel,
-            UiStyle { width: Some(1.0), height: Some(content_h), fill_color: pk::LINE, flex_shrink: 0.0, ..Default::default() },
-        );
-        tree.add_child(split, vs);
+        let divider = tree.spawn("ProfilerSplit::v", WidgetKind::Panel, UiStyle { width: Some(1.0), height: Some(content_h), fill_color: pk::LINE, flex_shrink: 0.0, ..Default::default() });
+        tree.add_child(split, divider);
     }
-
-    let right_w = (w - if show_left { left_w + 1.0 } else { 0.0 }).max(180.0);
-    let right = tree.spawn(
-        "ProfilerRight",
-        WidgetKind::Panel,
-        UiStyle { direction: FlexDir::Column, width: Some(right_w), height: Some(content_h), clip_children: true, flex_shrink: 0.0, ..Default::default() },
-    );
-
-    let show_table = content_h >= 190.0;
-    let chart_h = if show_table { (content_h * 0.42).clamp(86.0, 165.0) } else { content_h };
-    build_stacked_chart(tree, right, state, sel_idx, budget_ms, right_w, chart_h);
-
-    if show_table {
-        let ml = kit::hline(tree, "ProfilerRight::midline");
-        tree.add_child(right, ml);
-        let table_h = (content_h - chart_h - 1.0).max(76.0);
-        build_call_tree_section(tree, right, state, active_sample, right_w, table_h);
+    let right = tree.spawn("ProfilerRight", WidgetKind::Panel, UiStyle { direction: FlexDir::Column, width: Some(right_w), height: Some(content_h), gap: 0.0,
+        clip_children: true, flex_shrink: 0.0, ..Default::default() });
+    let chart_h = if single_pane {
+        if state.tools.gpu_profiler.compact_timeline { content_h } else { 0.0 }
+    } else if compact { 64.0 } else { (content_h * 0.42).clamp(64.0, 165.0) };
+    if chart_h > 0.0 { gpu_ui::timeline(tree, right, state, right_w, chart_h, budget_ms); }
+    if !single_pane {
+        let line = kit::hline(tree, "ProfilerRight::midline");
+        tree.add_child(right, line);
     }
-
+    if !single_pane || chart_h == 0.0 {
+        gpu_ui::tabs(tree, right, state, right_w, left_w == 0.0);
+        let detail_h = (content_h - chart_h - if single_pane { 20.0 } else { 21.0 }).max(0.0);
+        if state.tools.gpu_profiler.gpu_tab { gpu_ui::details(tree, right, state, right_w, detail_h, compact); }
+        else { build_call_tree_section(tree, right, state, sample, right_w, detail_h); }
+    } else {
+        gpu_ui::rows(&state.tools.gpu_profiler, std::iter::empty(), 0);
+    }
     tree.add_child(split, right);
     tree.add_child(root, split);
+    gpu_ui::finish(tree, root, state, w, h);
     root
 }
 
@@ -192,6 +120,7 @@ fn build_modules_sidebar(
     s: &ProfilerFrameSample,
     w: f32,
     h: f32,
+    compact: bool,
 ) -> UiNodeId {
     let col = tree.spawn(
         "ProfilerModules",
@@ -200,27 +129,32 @@ fn build_modules_sidebar(
             direction: FlexDir::Column,
             width: Some(w),
             height: Some(h),
-            gap: 4.0,
-            pad: Some([10.0, 8.0, 10.0, 8.0]),
+            gap: 2.0,
+            pad: Some([4.0, 3.0, 4.0, 3.0]),
             fill_color: pk::SIDE,
             clip_children: true,
             flex_shrink: 0.0,
             ..Default::default()
         },
     );
-    let hdr = kit::text(tree, "ProfMod::hdr", "PROFILER MODULES", 10.0, pk::MUTED, FontKind::SansSemibold, None);
-    tree.add_child(col, hdr);
-
     let modules = [
         ("ProfMod_Cpu", state.tools.prof_mod_cpu, CAT_SCRIPT, "CPU Usage", format!("{:.2} ms", s.total_ms)),
         ("ProfMod_Render", state.tools.prof_mod_render, CAT_RENDER, "Rendering", format!("{} dc · {}t", s.draw_calls, s.triangles)),
         ("ProfMod_Mem", state.tools.prof_mod_mem, CAT_UI, "VRAM / Pool", format!("{:.1} MB", s.vram_kb / 1024.0 + 4.2)),
         ("ProfMod_Phys", state.tools.prof_mod_phys, CAT_PHYS, "Physics 3D", format!("{} RB · {:.2}ms", s.rb_count, s.physics_ms)),
-        ("ProfMod_Anim", true, CAT_ANIM, "Animation", format!("{} Ent · {:.2}ms", s.entities, s.anim_ms)),
+        ("ProfMod_Gpu", state.tools.gpu_profiler.gpu_tab, CAT_RENDER, "GPU Usage", gpu_ui::card_value(state)),
         ("ProfMod_Audio", true, pk::IC_AUDIO, "Audio Mixer", if state.game_mute_audio { "Muted".into() } else { "Active (0.04ms)".into() }),
     ];
 
-    for (id, enabled, dot_col, name, metric) in modules {
+    let row_h = if compact { 22.0 } else { 36.0 };
+    let visible = ((h - 4.0) / (row_h + 2.0)).floor().max(1.0) as usize;
+    let limit = modules.len().saturating_sub(visible);
+    state.tools.gpu_profiler.module_limit.set(limit);
+    for (id, enabled, dot_col, name, metric) in modules.into_iter().skip(state.tools.gpu_profiler.module_scroll.min(limit)).take(visible) {
+        if compact {
+            gpu_ui::button(tree, col, state, id, &format!("● {name}  {metric}"), w - 8.0, row_h, enabled);
+            continue;
+        }
         let r = tree.spawn(
             id,
             WidgetKind::Button { label: String::new(), hovered: false, pressed: false },
@@ -254,160 +188,6 @@ fn build_modules_sidebar(
     col
 }
 
-fn build_stacked_chart(
-    tree: &mut UiTree,
-    parent: UiNodeId,
-    state: &EditorState,
-    sel_idx: Option<usize>,
-    budget_ms: f32,
-    w: f32,
-    h: f32,
-) {
-    let wrap = tree.spawn(
-        "ProfilerChartPane",
-        WidgetKind::Panel,
-        UiStyle {
-            direction: FlexDir::Column,
-            width: Some(w),
-            height: Some(h),
-            gap: 4.0,
-            pad: Some([10.0, 5.0, 10.0, 5.0]),
-            clip_children: true,
-            flex_shrink: 0.0,
-            ..Default::default()
-        },
-    );
-
-    let hdr = kit::row(tree, "ProfilerChart::hdr", 16.0, 8.0, [0.0, 0.0]);
-    let title = kit::text(
-        tree,
-        "ProfilerChart::title",
-        "CPU Usage Stacked Timeline (Click any frame bar to freeze & inspect)",
-        10.5,
-        pk::HI,
-        FontKind::SansSemibold,
-        None,
-    );
-    tree.add_child(hdr, title);
-    let hsp = kit::spacer(tree, "ProfilerChart::sp");
-    tree.add_child(hdr, hsp);
-    for (i, (col, lbl)) in [
-        (CAT_RENDER, "Render"),
-        (CAT_SCRIPT, "Scripts"),
-        (CAT_PHYS, "Physics"),
-        (CAT_ANIM, "Anim"),
-        (CAT_UI, "UI"),
-    ]
-    .iter()
-    .enumerate()
-    {
-        let dot = tree.spawn(
-            format!("ProfLeg_{i}::d"),
-            WidgetKind::Panel,
-            UiStyle { width: Some(7.0), height: Some(7.0), corner_radius: 3.5, fill_color: *col, flex_shrink: 0.0, ..Default::default() },
-        );
-        let t = kit::text(tree, format!("ProfLeg_{i}::l"), lbl, 10.0, pk::MUTED, FontKind::Sans, None);
-        tree.add_child(hdr, dot);
-        tree.add_child(hdr, t);
-    }
-    tree.add_child(wrap, hdr);
-
-    let plot_w = (w - 20.0).max(80.0);
-    let plot_h = (h - 30.0).max(36.0);
-    let plot = tree.spawn(
-        "ProfilerChartPlot",
-        WidgetKind::Panel,
-        UiStyle {
-            width: Some(plot_w),
-            height: Some(plot_h),
-            corner_radius: 4.0,
-            border_width: 1.0,
-            border_color: pk::LINE,
-            fill_color: pk::TITLE,
-            clip_children: true,
-            flex_shrink: 0.0,
-            ..Default::default()
-        },
-    );
-
-    let peak_ms = state.tools.prof_frames.iter().map(|f| f.total_ms).fold(4.0f32, f32::max);
-    let max_scale = (budget_ms * 1.25).max(peak_ms * 1.15).max(6.0);
-    let usable_h = (plot_h - 10.0).max(20.0);
-    let ref_y = (plot_h - (budget_ms / max_scale).clamp(0.05, 0.95) * usable_h - 4.0).clamp(3.0, plot_h - 4.0);
-    let ref_line = tree.spawn(
-        "ProfilerChart::ref",
-        WidgetKind::Panel,
-        UiStyle { width: Some(plot_w), height: Some(1.0), fill_color: with_alpha(pk::PINK, 0.55), absolute_pos: Some([0.0, ref_y]), ..Default::default() },
-    );
-    tree.add_child(plot, ref_line);
-
-    let frames = &state.tools.prof_frames;
-    if !frames.is_empty() {
-        let slots = crate::tool_state::MAX_PROFILER_FRAMES.max(frames.len());
-        let slot_w = ((plot_w - 8.0) / slots as f32).max(2.0);
-        let bar_w = (slot_w - 1.5).max(2.0);
-        let offset = slots.saturating_sub(frames.len());
-
-        for (i, f) in frames.iter().enumerate() {
-            let bx = 4.0 + (offset + i) as f32 * slot_w;
-            let selected = sel_idx == Some(i);
-            // Interactive full-height hit column so even short fast frames are effortless to click!
-            let hit = tree.spawn(
-                format!("ProfBar_{i}"),
-                WidgetKind::Button { label: String::new(), hovered: false, pressed: false },
-                UiStyle {
-                    width: Some(slot_w),
-                    height: Some(plot_h),
-                    padding: 0.0,
-                    corner_radius: 0.0,
-                    fill_color: if selected { with_alpha(pk::WHITE, 0.12) } else if state.hovered == format!("ProfBar_{i}") { with_alpha(pk::WHITE, 0.05) } else { pk::CLEAR },
-                    absolute_pos: Some([bx, 0.0]),
-                    ..Default::default()
-                },
-            );
-            let mut cur_bottom = plot_h - 3.0;
-            for (seg_idx, (ms, col)) in [
-                (f.render_ms, CAT_RENDER),
-                (f.scripts_ms, CAT_SCRIPT),
-                (f.physics_ms, CAT_PHYS),
-                (f.anim_ms, CAT_ANIM),
-                (f.ui_ms, CAT_UI),
-            ]
-            .into_iter()
-            .enumerate()
-            {
-                let sh = ((ms / max_scale) * usable_h).max(1.2);
-                cur_bottom -= sh;
-                let seg = tree.spawn(
-                    format!("ProfBar_{i}::s{seg_idx}"),
-                    WidgetKind::Panel,
-                    UiStyle {
-                        width: Some(bar_w),
-                        height: Some(sh + 0.4),
-                        padding: 0.0,
-                        corner_radius: 0.0,
-                        fill_color: col,
-                        absolute_pos: Some([0.5, cur_bottom.max(1.0)]),
-                        ..Default::default()
-                    },
-                );
-                tree.add_child(hit, seg);
-            }
-            if selected {
-                let cur = tree.spawn(
-                    format!("ProfBar_{i}::cur"),
-                    WidgetKind::Panel,
-                    UiStyle { width: Some(1.5), height: Some(plot_h), padding: 0.0, corner_radius: 0.0, fill_color: pk::WHITE, absolute_pos: Some([bar_w * 0.5, 0.0]), ..Default::default() },
-                );
-                tree.add_child(hit, cur);
-            }
-            tree.add_child(plot, hit);
-        }
-    }
-    tree.add_child(wrap, plot);
-    tree.add_child(parent, wrap);
-}
-
 fn build_call_tree_section(
     tree: &mut UiTree,
     parent: UiNodeId,
@@ -423,33 +203,37 @@ fn build_call_tree_section(
     );
 
     // Sub-toolbar (`Hierarchy | Timeline` + Sort indicator)
-    let sub = kit::row(tree, "ProfTreeBar", 24.0, 6.0, [10.0, 10.0]);
-    tree.set_style(sub, UiStyle { fill_color: pk::SIDE, ..tree.get(sub).unwrap().style });
-    for (id, lbl, mode) in [
-        ("ProfView_Hier", "Hierarchy", ProfilerViewMode::Hierarchy),
-        ("ProfView_Bars", "Timeline Breakdown", ProfilerViewMode::TimelineBars),
-    ] {
-        let act = state.tools.prof_view == mode;
-        let b = kit::text_btn(tree, state, id, None, lbl, false, 19.0, true, act, if act { pk::PINK } else { pk::MUTED });
-        tree.add_child(sub, b);
+    let sub_h = if h >= 88.0 { 24.0 } else { 0.0 };
+    if sub_h > 0.0 {
+        let sub = kit::row(tree, "ProfTreeBar", sub_h, 6.0, [10.0, 10.0]);
+        tree.set_style(sub, UiStyle { fill_color: pk::SIDE, ..tree.get(sub).unwrap().style });
+        for (id, lbl, mode) in [
+            ("ProfView_Hier", "Hierarchy", ProfilerViewMode::Hierarchy),
+            ("ProfView_Bars", "Timeline Breakdown", ProfilerViewMode::TimelineBars),
+        ] {
+            let act = state.tools.prof_view == mode;
+            let b = kit::text_btn(tree, state, id, None, lbl, false, 19.0, true, act, if act { pk::PINK } else { pk::MUTED });
+            tree.add_child(sub, b);
+        }
+        let ssp = kit::spacer(tree, "ProfTreeBar::sp");
+        tree.add_child(sub, ssp);
+        let info = kit::text(
+            tree,
+            "ProfTreeBar::info",
+            &format!("#{} · Draws {} · Tris {} · Entities {}", sample.frame_no, sample.draw_calls, sample.triangles, sample.entities),
+            10.5,
+            pk::MUTED,
+            FontKind::Mono,
+            None,
+        );
+        tree.add_child(sub, info);
+        tree.add_child(sec, sub);
+        let sl1 = kit::hline(tree, "ProfTreeBar::l");
+        tree.add_child(sec, sl1);
     }
-    let ssp = kit::spacer(tree, "ProfTreeBar::sp");
-    tree.add_child(sub, ssp);
-    let info = kit::text(
-        tree,
-        "ProfTreeBar::info",
-        &format!("Draws: {}  ·  Tris: {}  ·  Entities: {}", sample.draw_calls, sample.triangles, sample.entities),
-        10.5,
-        pk::MUTED,
-        FontKind::Mono,
-        None,
-    );
-    tree.add_child(sub, info);
-    tree.add_child(sec, sub);
-    let sl1 = kit::hline(tree, "ProfTreeBar::l");
-    tree.add_child(sec, sl1);
 
     // Column Header Row
+    let narrow = w < 570.0;
     let col_hdr = kit::row(tree, "ProfColHdr", 22.0, 4.0, [10.0, 10.0]);
     tree.set_style(col_hdr, UiStyle { fill_color: pk::TITLE, ..tree.get(col_hdr).unwrap().style });
     let ov_h = kit::text_grow(tree, "ProfColHdr::ov", "Overview (Scope)", 10.5, pk::MUTED, FontKind::SansSemibold);
@@ -463,6 +247,8 @@ fn build_call_tree_section(
         ("ProfCol_Time", "Time ms", None, 68.0),
         ("ProfSort_Self", "Self ms", Some(ProfilerSortCol::SelfMs), 68.0),
     ] {
+        if narrow && matches!(id, "ProfCol_SelfPct" | "ProfCol_Gc") { continue; }
+        if w < 400.0 && matches!(id, "ProfSort_Calls" | "ProfSort_Self") { continue; }
         let active = col_kind.is_some_and(|c| c == state.tools.prof_sort);
         let label = if active { format!("{title} ▼") } else { title.into() };
         let cell = tree.spawn(
@@ -499,11 +285,13 @@ fn build_call_tree_section(
         });
     }
 
-    let list_h = (h - 48.0).max(32.0);
-    let max_rows = ((list_h / 22.0).floor() as usize).max(2);
+    let list_h = (h - 23.0 - if sub_h > 0.0 { sub_h + 1.0 } else { 0.0 }).max(0.0);
+    let max_rows = (list_h / 22.0).floor() as usize;
     let tot_denom = sample.total_ms.max(0.01);
 
-    for (ri, r) in rows.into_iter().take(max_rows).enumerate() {
+    gpu_ui::rows(&state.tools.gpu_profiler, rows.iter().map(|row| format!("ProfScope_{}", row.id)), max_rows);
+    let first = state.tools.gpu_profiler.cpu_scroll.min(rows.len().saturating_sub(max_rows));
+    for (ri, r) in rows.into_iter().enumerate().skip(first).take(max_rows) {
         let row_id = format!("ProfScope_{}", r.id);
         let has_children = sample.call_tree.iter().any(|c| c.parent_id == Some(r.id));
         let collapsed = state.tools.prof_collapsed.contains(r.id);
@@ -556,6 +344,8 @@ fn build_call_tree_section(
         .into_iter()
         .enumerate()
         {
+            if narrow && matches!(ci, 1 | 3) { continue; }
+            if w < 400.0 && matches!(ci, 2 | 5) { continue; }
             let c = tree.spawn(
                 format!("{row_id}::c{ci}"),
                 WidgetKind::Label { text: txt, font_size: 10.5 },

@@ -10,13 +10,15 @@ use me_gpu::{
 };
 use me_render::{EditorOverlayRenderer, ExtractedScene, Frame2dStats, OverlayDrawDesc, SceneRenderer};
 use me_ui::{PaintOutput, TextEngine, UiPainter, UiTree};
-use std::sync::Arc;
+use std::sync::{Arc, atomic::{AtomicU64, Ordering}};
+use me_render::gpu_profiler::LiveGpuTimingSink;
 use crate::canvas_preview::{CanvasPreview, CanvasResources};
 use crate::tool_state::frame_debugger_actions::{Capture, PREVIEW_VIEW_ID};
 #[path = "frame_debugger_view.rs"]
 mod frame_debugger_view;
 #[path = "frame_debugger_capture.rs"]
 mod frame_debugger_capture;
+pub(crate) use frame_debugger_view::scissor;
 use frame_debugger_view::{DebugBlit, DebugBlitters, viewport_overlay};
 
 pub struct ViewportRenderTarget {
@@ -37,6 +39,7 @@ pub(crate) struct GameFrameStats(pub(crate) Option<Frame2dStats>);
 
 pub struct EditorCompositor {
     gpu: Arc<GpuDevice>,
+    gpu_generation: u64,
     pub output_format: wgpu::TextureFormat,
     pub scene_renderer: SceneRenderer,
     pub overlay_renderer: EditorOverlayRenderer,
@@ -62,6 +65,7 @@ pub struct EditorCompositor {
 
 impl EditorCompositor {
     pub fn new(gpu: Arc<GpuDevice>, output_format: wgpu::TextureFormat) -> Self {
+        static NEXT_GENERATION: AtomicU64 = AtomicU64::new(1);
         let scene_renderer = SceneRenderer::new(Arc::clone(&gpu), output_format);
         let overlay_renderer = EditorOverlayRenderer::new(&gpu, output_format);
         let ui_renderer = SdfUiRenderer::new(&gpu, output_format, 8192);
@@ -79,6 +83,7 @@ impl EditorCompositor {
         let text_engine = TextEngine::new();
         Self {
             gpu,
+            gpu_generation: NEXT_GENERATION.fetch_add(1, Ordering::Relaxed),
             output_format,
             scene_renderer,
             overlay_renderer,
@@ -222,13 +227,13 @@ impl EditorCompositor {
         swapchain_view: &wgpu::TextureView,
         swapchain_size: [u32; 2],
     ) -> Option<Frame2dStats> {
-        self.render_composite(scenes, overlay, game_gizmos, paint, swapchain_view, swapchain_size, None)
+        self.render_composite(scenes, overlay, game_gizmos, paint, swapchain_view, swapchain_size, None, (0, None))
     }
 
     fn render_composite(
         &mut self, scenes: &[(u32, &ExtractedScene, u32, u32)], overlay: ViewportOverlayConfig,
         game_gizmos: bool, paint: &PaintOutput, swapchain_view: &wgpu::TextureView, swapchain_size: [u32; 2],
-        debug: Option<DebugBlit<'_>>,
+        debug: Option<DebugBlit<'_>>, (profile_id, mut timing): (u32, Option<LiveGpuTimingSink<'_>>),
     ) -> Option<Frame2dStats> {
         me_base::profile_function!();
         let mut overlay = overlay;
@@ -254,7 +259,12 @@ impl EditorCompositor {
                 let primitives = self.canvas.primitives(view_id);
                 let canvas = me_render::CanvasDraw { primitives, glyph_atlas: (!primitives.is_empty()).then_some(&self.glyph_atlas) };
                 let preview = if view_id == 0 { self.scene_lighting_preview } else { me_render::Lighting2DPreview::Enabled };
-                let stats = self.scene_renderer.render_frame_with_draws_lighting(scene, target, canvas, preview, None);
+                let mut sink = if view_id == profile_id { timing.take() } else { None };
+                let stats = if let Some(sink) = &mut sink {
+                    self.scene_renderer.render_frame_with_live_gpu_timings(scene, target, canvas, preview, sink)
+                } else {
+                    self.scene_renderer.render_frame_with_draws_lighting(scene, target, canvas, preview, None)
+                };
                 if view_id == 0 || view_id == 2 {
                     for draw in scene.draws.iter().filter(|draw| draw.skin.is_some()) {
                         if let Some(telemetry) = self.scene_renderer.skin_instance_telemetry(draw.entity) {
@@ -265,10 +275,17 @@ impl EditorCompositor {
                 crate::lighting_2d_panel::report_stats(&mut self.lighting_stats, view_id, scene, stats.lighting);
                 if view_id == 2 { game_stats = Some(stats); }
                 if let Some((overlay, projection, depth)) = viewport_overlay(view_id, scene, [w, h], texture_limit, overlay, game_gizmos) {
-                    self.overlay_renderer.render_desc_with_depth(&self.gpu, &rt.view, depth.then_some(&rt.depth_view), projection, overlay);
+                    let depth = depth.then_some(&rt.depth_view);
+                    if let Some(sink) = &mut sink {
+                        self.overlay_renderer.render_desc_with_debug(&self.gpu, &rt.view, depth, projection, overlay, profile_id, view_id, game_gizmos, sink);
+                    } else {
+                        self.overlay_renderer.render_desc_with_depth(&self.gpu, &rt.view, depth, projection, overlay);
+                    }
                 }
+                if let Some(sink) = sink { sink.finish(&self.gpu); }
             }
         }
+        drop(timing);
         let mut rendered = std::collections::HashSet::new();
         for slot in paint.viewports.iter().filter(|slot| matches!(slot.view_id, crate::sprite_importer::VIEW_ID | crate::sprite_importer::EDITOR_VIEW_ID | crate::sprite_atlas_ui::ATLAS_VIEW_ID) || slot.view_id >= crate::timeline_2d_panel::FIRST_THUMBNAIL) {
             let id = slot.view_id;

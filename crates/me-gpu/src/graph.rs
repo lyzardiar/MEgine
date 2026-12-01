@@ -434,6 +434,11 @@ impl<D> RenderGraph<D> {
         compiled.pass_order.iter().enumerate().map(|(step, &index)| self.node_info(compiled, index, step))
     }
 
+    /// Names of compiled-out nodes, without materializing a graph inspection.
+    pub fn culled_node_names<'a>(&'a self, compiled: &'a CompiledGraph) -> impl Iterator<Item = &'a str> + 'a {
+        self.passes.iter().enumerate().filter(|(index, _)| !compiled.pass_order.contains(index)).map(|(_, pass)| pass.node.name())
+    }
+
     fn node_info<'a>(&'a self, compiled: &'a CompiledGraph, index: usize, step: usize) -> GraphNodeInfo<'a> {
         let pass = &self.passes[index];
         GraphNodeInfo {

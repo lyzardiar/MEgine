@@ -152,6 +152,11 @@ impl SceneRenderer {
         self.render_composed_frame_with_world(scene, target, CanvasPaint::Ordered(canvas), &[], preview, observer, None)
     }
 
+    /// Record the actual viewport's Pass timestamps through the same composed-frame path.
+    pub fn render_frame_with_live_gpu_timings(&mut self, scene: &ExtractedScene, target: FrameTarget<'_>, canvas: CanvasDraw<'_>, preview: Lighting2DPreview, timing: &mut crate::gpu_profiler::LiveGpuTimingSink<'_>) -> Frame2dStats {
+        self.render_composed_frame_with_debug_lighting(scene, target, CanvasPaint::Ordered(canvas), preview, timing)
+    }
+
     /// Merge additional groups into the world stream before pixel-camera and Canvas composition.
     /// Equal keys retain caller order. Returns the combined world draw counts.
     /// Streamed groups sample the sorting layer selected by their `World2dOrder`

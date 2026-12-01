@@ -1,0 +1,229 @@
+use super::*;
+use crate::{controls_ctx::region_at, state::{FocusPanel, FocusedInput}};
+use me_app::App;
+use winit::keyboard::KeyCode;
+
+fn freeze(state: &mut EditorState, frame: u64) {
+    if state.tools.prof_selected_frame_no != Some(frame) {
+        state.tools.gpu_profiler.table_scroll = 0;
+        state.tools.gpu_profiler.cpu_scroll = 0;
+    }
+    state.profiler_recording = false;
+    state.tools.prof_selected_frame_no = Some(frame);
+}
+
+fn adjacent_frame(state: &EditorState, delta: isize) -> Option<u64> {
+    let frames = &state.tools.prof_frames;
+    let last = frames.len().checked_sub(1)?;
+    let current = frames.iter().position(|frame| Some(frame.frame_no) == state.tools.prof_selected_frame_no).unwrap_or(last);
+    let next = current.saturating_add_signed(delta).min(last);
+    (next != current).then(|| frames[next].frame_no)
+}
+
+fn step(state: &mut EditorState, delta: isize) {
+    if let Some(frame) = adjacent_frame(state, delta) { freeze(state, frame); }
+}
+
+fn follow(state: &mut EditorState) {
+    state.tools.prof_selected_frame_no = None;
+    state.profiler_recording = true;
+}
+
+fn close_popup(view: &mut View) -> bool {
+    let Some(popup) = view.popup.take() else { return false };
+    view.focus = match popup { Popup::Target => "ProfTargetViewportBtn", Popup::Details => "ProfGpuDetails" }.into();
+    true
+}
+
+pub(crate) fn command(name: &str, state: &mut EditorState) -> bool {
+    if let Some(frame) = name.strip_prefix("ProfCpuBar_").or_else(|| name.strip_prefix("ProfGpuBar_")).and_then(|s| s.parse::<u64>().ok())
+        && state.tools.prof_frames.iter().any(|cpu| cpu.frame_no == frame) {
+        freeze(state, frame);
+        state.tools.gpu_profiler.gpu_tab |= name.starts_with("ProfGpuBar_");
+        return true;
+    }
+    if let Some(index) = name.strip_prefix("ProfBar_").and_then(|s| s.parse::<usize>().ok()) {
+        if let Some(frame) = state.tools.prof_frames.get(index) { freeze(state, frame.frame_no); }
+        return true;
+    }
+    let view = &mut state.tools.gpu_profiler;
+    match name {
+        "ProfRecordBtn" => if state.profiler_recording { state.profiler_recording = false; } else { follow(state); },
+        "ProfCurrentBtn" => follow(state),
+        "ProfPrevFrameBtn" => step(state, -1),
+        "ProfNextFrameBtn" => step(state, 1),
+        "ProfClearBtn" => clear_history(state),
+        "ProfMod_Gpu" | "ProfDetailTab_Gpu" => view.gpu_tab = true,
+        "ProfDetailTab_Cpu" => { view.gpu_tab = false; view.popup = None; }
+        "ProfTargetViewportBtn" | "ProfGpuDetails" => {
+            let popup = if name == "ProfTargetViewportBtn" { Popup::Target } else { Popup::Details };
+            if view.popup == Some(popup) { close_popup(view); } else { view.popup = Some(popup); view.focus = String::new(); }
+        }
+        "ProfTargetVp_Game" | "ProfTargetVp_Scene" => {
+            view.requested = if name.ends_with("Game") { Target::Game } else { Target::Scene };
+            close_popup(view);
+        }
+        "ProfPopupBackdrop" => { close_popup(view); }
+        "ProfCompactTimeline" => view.compact_timeline = !view.compact_timeline,
+        "ProfGpuView_Table" | "ProfGpuView_Intervals" => view.intervals = name.ends_with("Intervals"),
+        "ProfGroupMipsToggle" => { view.group_mips = !view.group_mips; view.table_scroll = 0; }
+        "ProfShowCulledToggle" => { view.show_culled = !view.show_culled; view.table_scroll = 0; }
+        "ProfGpuSort_Calls" | "ProfGpuSort_Share" | "ProfGpuSort_Ms" => {
+            let sort = match name { "ProfGpuSort_Calls" => Sort::Calls, "ProfGpuSort_Ms" => Sort::Ms, _ => Sort::Share };
+            view.descending = view.sort != sort || !view.descending;
+            view.sort = sort;
+            view.table_scroll = 0;
+        }
+        "ProfInspectFrameDbgBtn" => {
+            let target = view.actual;
+            state.open_frame_debugger();
+            state.tools.frame_dbg.target = target;
+            state.arm_frame_debugger();
+        }
+        _ => {
+            let Some(row) = name.strip_prefix("ProfGpuPassRow_") else { return false };
+            if row == "bloom_pyramid" && !view.expanded.remove(row) { view.expanded.insert(row.into()); }
+        }
+    }
+    true
+}
+
+pub(crate) fn press(tree: &UiTree, [x, y]: [f32; 2], name: &str, state: &mut EditorState, app: &mut App) -> bool {
+    if region_at(tree, x, y, &["ProfilerBody"]).is_none() {
+        close_popup(&mut state.tools.gpu_profiler);
+        if state.focus_panel == FocusPanel::Profiler { state.focus_panel = FocusPanel::Hierarchy; }
+        return false;
+    }
+    if state.focused_input != FocusedInput::None { crate::keyboard::finish_text_focus(state, app); }
+    state.close_menus();
+    state.focus_panel = FocusPanel::Profiler;
+    let view = &mut state.tools.gpu_profiler;
+    let actionable = is_timeline(name) || view.focus_order.borrow().iter().any(|id| id == name);
+    view.focus = if actionable { name.into() } else { String::new() };
+    crate::tool_actions::handle_tool_command(name, state, app);
+    true
+}
+
+pub(super) fn enabled(state: &EditorState, name: &str) -> bool {
+    match name {
+        "ProfPrevFrameBtn" => adjacent_frame(state, -1).is_some(),
+        "ProfNextFrameBtn" => adjacent_frame(state, 1).is_some(),
+        _ => true,
+    }
+}
+
+fn is_timeline(name: &str) -> bool { name.starts_with("ProfCpuBar_") || name.starts_with("ProfGpuBar_") }
+
+fn is_control(name: &str) -> bool {
+    name.starts_with("Prof") && !name.starts_with("ProfCol_") && !matches!(name, "ProfPopupBackdrop" | "ProfMod_Anim" | "ProfMod_Audio")
+}
+
+pub(super) fn remember_focus(tree: &mut UiTree, root: UiNodeId, state: &EditorState) {
+    let view = &state.tools.gpu_profiler;
+    let mut pending = vec![root];
+    let mut order = view.focus_order.borrow_mut();
+    order.clear();
+    let mut focus_nodes = Vec::new();
+    while let Some(id) = pending.pop() {
+        let node = tree.get(id).unwrap();
+        let name = node.name.as_str();
+        if view.popup.is_some() && id == root {
+            pending.extend(node.children.iter().rev().copied().filter(|&child| tree.get(child).unwrap().name == "ProfPopup"));
+            continue;
+        }
+        if matches!(node.kind, WidgetKind::Button { .. }) && !name.contains("::") && is_control(name) && enabled(state, name) {
+            let include = !is_timeline(name) || name.ends_with(&format!("_{}", state.tools.prof_selected_frame_no.unwrap_or_else(|| state.tools.prof_frames.back().map_or(0, |f| f.frame_no))));
+            if include { order.push(name.to_owned()); focus_nodes.push(id); }
+        }
+        pending.extend(node.children.iter().rev().copied());
+    }
+    if state.focus_panel == FocusPanel::Profiler {
+        let active = focus_nodes.iter().find(|&&id| tree.get(id).unwrap().name == view.focus)
+            .or_else(|| if view.popup.is_some() { focus_nodes.first() } else { focus_nodes.iter().find(|&&id| tree.get(id).unwrap().name == tab_name(view)) });
+        if let Some(&id) = active {
+            let mut style = tree.get(id).unwrap().style.clone();
+            style.border_width = 1.0;
+            style.border_color = pk::PINK;
+            tree.set_style(id, style);
+        }
+    }
+}
+
+fn tab_name(view: &View) -> &'static str { if view.gpu_tab { "ProfDetailTab_Gpu" } else { "ProfDetailTab_Cpu" } }
+
+fn focus_row(view: &mut View, delta: isize) {
+    let rows = view.row_ids.borrow();
+    if rows.is_empty() { return; }
+    let offset = if view.gpu_tab { &mut view.table_scroll } else { &mut view.cpu_scroll };
+    let index = rows.iter().position(|row| row == &view.focus).map_or(*offset, |i| i.saturating_add_signed(delta)).min(rows.len() - 1);
+    let visible = view.visible_rows.get().max(1);
+    *offset = (*offset).clamp((index + 1).saturating_sub(visible), index);
+    view.focus.clone_from(&rows[index]);
+}
+
+pub(crate) fn key(code: KeyCode, state: &mut EditorState, app: &mut App, shift: bool) -> bool {
+    let view = &mut state.tools.gpu_profiler;
+    if code == KeyCode::Escape && close_popup(view) { return true; }
+    if code == KeyCode::Tab {
+        let order = view.focus_order.borrow();
+        if order.is_empty() { return true; }
+        let index = order.iter().position(|id| id == &view.focus)
+            .map_or(if shift { order.len() - 1 } else { 0 }, |idx| (idx + if shift { order.len() - 1 } else { 1 }) % order.len());
+        view.focus.clone_from(&order[index]);
+        return true;
+    }
+    if view.popup.is_some() {
+        if matches!(code, KeyCode::Enter | KeyCode::Space) {
+            let name = {
+                let order = view.focus_order.borrow();
+                order.iter().find(|id| *id == &view.focus).or_else(|| order.first()).cloned()
+            };
+            if let Some(name) = name { command(&name, state); }
+        }
+        return true;
+    }
+    match code {
+        KeyCode::Space if view.focus.is_empty() || is_timeline(&view.focus) => { command("ProfRecordBtn", state); }
+        KeyCode::Enter | KeyCode::Space if !view.focus.is_empty() => {
+            let name = view.focus.clone();
+            crate::tool_actions::handle_tool_command(&name, state, app);
+        }
+        KeyCode::ArrowLeft | KeyCode::ArrowRight => {
+            let gpu = view.focus.starts_with("ProfGpuBar_");
+            let timeline = is_timeline(&view.focus);
+            let step_size = if shift { 10 } else { 1 };
+            step(state, if code == KeyCode::ArrowLeft { -step_size } else { step_size });
+            if timeline && let Some(frame) = state.tools.prof_selected_frame_no {
+                let lane = if gpu { "ProfGpuBar" } else { "ProfCpuBar" };
+                state.tools.gpu_profiler.focus = format!("{lane}_{frame}");
+            }
+        }
+        KeyCode::ArrowUp | KeyCode::ArrowDown => focus_row(view, if code == KeyCode::ArrowUp { -1 } else { 1 }),
+        KeyCode::Home | KeyCode::Escape if state.tools.prof_selected_frame_no.is_some() => {
+            follow(state);
+            state.tools.gpu_profiler.focus = "ProfCurrentBtn".into();
+        }
+        KeyCode::KeyC | KeyCode::KeyG => { view.gpu_tab = code == KeyCode::KeyG; view.compact_timeline = false; view.focus = tab_name(view).into(); }
+        _ => return false,
+    }
+    true
+}
+
+pub(crate) fn scroll(state: &mut EditorState, tree: &UiTree, [x, y]: [f32; 2], [horizontal, vertical]: [f32; 2]) -> bool {
+    match region_at(tree, x, y, &["ProfilerBody", "ProfGpuTableBody", "ProfilerCallTree", "ProfCpuChartPlot", "ProfGpuChartPlot", "ProfilerModules"]).as_deref() {
+        Some("ProfCpuChartPlot" | "ProfGpuChartPlot") => { if horizontal != 0.0 { step(state, -(horizontal.round() as isize)); } }
+        Some("ProfGpuTableBody" | "ProfilerCallTree") => {
+            let view = &mut state.tools.gpu_profiler;
+            let limit = view.row_count.get().saturating_sub(view.visible_rows.get());
+            let offset = if view.gpu_tab { &mut view.table_scroll } else { &mut view.cpu_scroll };
+            *offset = offset.saturating_add_signed(-vertical.round() as isize).min(limit);
+        }
+        Some("ProfilerModules") => {
+            let view = &mut state.tools.gpu_profiler;
+            view.module_scroll = view.module_scroll.saturating_add_signed(-vertical.round() as isize).min(view.module_limit.get());
+        }
+        Some(_) => {}
+        None => return false,
+    }
+    true
+}

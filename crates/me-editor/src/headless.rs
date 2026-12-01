@@ -153,7 +153,7 @@ pub fn run_capture_editor(out_path: &Path, args: &[String]) {
         if args.iter().any(|a| a == "--prof-freeze") {
             editor_state.dock.set_split_ratio("r01", 0.43);
             editor_state.profiler_recording = false;
-            editor_state.tools.prof_selected_frame = Some(38);
+            editor_state.tools.prof_selected_frame_no = editor_state.tools.prof_frames.get(38).map(|frame| frame.frame_no);
         }
     }
     if args.iter().any(|a| a == "--timeline-demo" || a == "--curves-demo") {

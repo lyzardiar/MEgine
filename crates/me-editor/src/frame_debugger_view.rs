@@ -78,7 +78,11 @@ impl EditorCompositor {
     pub(crate) fn render_frame_with_debugger(&mut self, scenes: &[(u32, &ExtractedScene, u32, u32)], overlay: ViewportOverlayConfig,
         state: &mut EditorState, paint: &PaintOutput, swapchain_view: &wgpu::TextureView, swapchain_size: [u32; 2]) -> Option<Frame2dStats> {
         let game_gizmos = state.game_show_gizmos;
-        self.update_debugger(scenes, overlay, state, paint, swapchain_size);
+        let capture = self.update_debugger(scenes, overlay, state, paint, swapchain_size);
+        let replay = state.tools.frame_dbg.preview.as_ref().map(|_| state.tools.frame_dbg.target.id());
+        let gpu = std::sync::Arc::clone(&self.gpu);
+        let profile = crate::gpu_profiler_host::prepare(state, self.gpu_generation, scenes, paint, swapchain_size, capture, replay);
+        let timing = crate::gpu_profiler_host::begin(&mut state.tools.live_gpu_profiler, &gpu, self.gpu_generation, profile);
         let fd = &state.tools.frame_dbg;
         let debug = fd.preview.as_ref().map(|view| DebugBlit {
             target: fd.target.id(), view, size: fd.attachment(fd.options.attachment).map_or_else(
@@ -88,19 +92,19 @@ impl EditorCompositor {
         });
         if debug.is_some() { self.frame_debug_blitters.get_or_insert_with(|| DebugBlitters::new(&self.gpu, self.output_format)); }
         else { self.frame_debug_blitters = None; }
-        let stats = self.render_composite(scenes, overlay, game_gizmos, paint, swapchain_view, swapchain_size, debug);
+        let stats = self.render_composite(scenes, overlay, game_gizmos, paint, swapchain_view, swapchain_size, debug, timing);
+        crate::gpu_profiler_host::sync(&mut state.tools, &gpu);
         state.lighting_stats = self.lighting_stats;
         std::mem::swap(&mut state.skin_ui.telemetry, &mut self.skin_telemetry);
         stats
     }
 
     fn update_debugger(&mut self, scenes: &[(u32, &ExtractedScene, u32, u32)], overlay: ViewportOverlayConfig,
-        state: &mut EditorState, paint: &PaintOutput, output_size: [u32; 2]) {
+        state: &mut EditorState, paint: &PaintOutput, output_size: [u32; 2]) -> Option<u32> {
         let texture_limit = self.gpu.device.limits().max_texture_dimension_2d;
         let game_gizmos = state.game_show_gizmos;
         let visible = |id: u32| {
-            if output_size.contains(&0) || !paint.viewports.iter().any(|slot| slot.view_id == id && scissor(slot.rect, output_size).is_some()) { return None; }
-            let &(_, scene, w, h) = scenes.iter().find(|(view, _, w, h)| *view == id && *w > 0 && *h > 0)?;
+            let (scene, [w, h]) = crate::gpu_profiler_host::visible(scenes, paint, output_size, id)?;
             let pixel = id == 2 && scene.pixel_perfect_layout([w, h], texture_limit).ok().flatten().is_some();
             Some((scene, if pixel { [w, h] } else { [w.max(64), h.max(64)] }))
         };
@@ -111,10 +115,12 @@ impl EditorCompositor {
         }
         let fd = &mut state.tools.frame_dbg;
         fd.target_size = [game.map_or([0; 2], |(_, size)| size), scene.map_or([0; 2], |(_, size)| size)];
+        let mut capture = None;
         if fd.status == Status::Armed {
             let target = fd.target;
             let active = if target == Target::Game { game } else { scene };
-            let Some((scene, size)) = active else { state.frame_debug_missed(); return };
+            let Some((scene, size)) = active else { state.frame_debug_missed(); return None };
+            capture = Some(target.id());
             let overlay = viewport_overlay(target.id(), scene, size, texture_limit, overlay, game_gizmos)
                 .map(|(desc, projection, depth)| FrameDebugOverlay { desc, projection, depth });
             let primitives = self.canvas.primitives(target.id());
@@ -124,7 +130,7 @@ impl EditorCompositor {
                 size, format: self.output_format, scene, overlay, canvas: CanvasDraw { primitives, glyph_atlas: (!primitives.is_empty()).then_some(&self.glyph_atlas) },
             }).and_then(|session| fd.accept(session)) {
                 Ok(()) => {}
-                Err(err) => { state.frame_debug_unavailable(Some(err)); return; }
+                Err(err) => { state.frame_debug_unavailable(Some(err)); return capture; }
             }
         }
         if fd.status == Status::Frozen && fd.preview_dirty && let Some(session) = &mut fd.session {
@@ -133,6 +139,7 @@ impl EditorCompositor {
                 Err(err) => state.frame_debug_unavailable(Some(err)),
             }
         }
+        capture
     }
 }
 

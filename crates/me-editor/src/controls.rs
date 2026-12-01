@@ -563,6 +563,11 @@ impl EditorInputController {
         if crate::rule_tile_actions::is_selected(state) && crate::controls_ctx::region_at(tree, self.cursor_px[0], self.cursor_px[1], &["RuleTileInspector"]).is_some() {
             state.focus_panel = FocusPanel::Inspector;
         }
+        if button == MouseButton::Left && crate::gpu_profiler_ui::press(tree, self.cursor_px, &name, state, app) {
+            self.space_held = false;
+            self.move_axes = [0.0; 3];
+            return;
+        }
         if self.press_frame_debugger(button, &name, rect, tree, state, app) { return; }
         if crate::controls_ctx::region_at(tree, self.cursor_px[0], self.cursor_px[1], &["TilePalette"]).is_some() {
             if button == MouseButton::Left { crate::tile_palette::press(&name, state, app); }
@@ -580,7 +585,7 @@ impl EditorInputController {
             state.focus_panel = FocusPanel::Scene;
             return;
         }
-        if matches!(state.focus_panel, FocusPanel::FrameDebugger | FocusPanel::TilePalette) {
+        if matches!(state.focus_panel, FocusPanel::FrameDebugger | FocusPanel::TilePalette | FocusPanel::Profiler) {
             match crate::controls_ctx::region_at(tree, self.cursor_px[0], self.cursor_px[1], &["InspectorBody", "HierarchySection", "GamePane", "ScenePane"]).as_deref() {
                 Some("InspectorBody") => state.focus_panel = FocusPanel::Inspector,
                 Some("HierarchySection") => state.focus_panel = FocusPanel::Hierarchy,

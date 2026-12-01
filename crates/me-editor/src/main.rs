@@ -90,6 +90,8 @@ mod modal_windows;
 mod panels;
 mod physics_2d;
 mod profiler_panel;
+mod gpu_profiler_ui;
+mod gpu_profiler_host;
 mod project_panel;
 mod rect_tool;
 mod rect_tool_layout;
@@ -192,6 +194,7 @@ struct NativeEditorRunner {
     startup_scene: Option<std::path::PathBuf>,
     startup_reporter: me_project::StartupReporter,
     startup_error: Option<me_project::ProjectError>,
+    disable_timestamp_query: bool,
     editor_state: EditorState,
     controls: EditorInputController,
     gamepads: me_platform::NativeGamepads,
@@ -271,7 +274,7 @@ impl ApplicationHandler for NativeEditorRunner {
         };
         self.editor_state.game_window_focus(&mut self.app, window.has_focus());
         let size = window.inner_size();
-        let (gpu, surface) = match GpuDevice::new_for_surface(GpuDeviceConfig::default(), Arc::clone(&window)) {
+        let (gpu, surface) = match GpuDevice::new_for_surface(GpuDeviceConfig { disable_timestamp_query: self.disable_timestamp_query, ..Default::default() }, Arc::clone(&window)) {
             Ok(resources) => resources,
             Err(err) => return self.fail_startup(event_loop, me_project::ProjectError::new("GraphicsInitFailed", err.to_string())),
         };
@@ -494,9 +497,9 @@ impl NativeEditorRunner {
                         }
                         me_base::new_profiler_frame();
                         self.editor_state.record_frame_timing(cpu_ms, frame_dt_ms);
+                        let fno = self.editor_state.tools.prof_frame_counter;
+                        self.editor_state.tools.prof_frame_counter += 1;
                         if self.editor_state.profiler_recording {
-                            let fno = self.editor_state.tools.prof_frame_counter;
-                            self.editor_state.tools.prof_frame_counter += 1;
                             let dc = self.app.world.resource::<ExtractedScene>().draws.len() as u32;
                             let rb = self.app.world.get_resource::<me_physics::PhysicsWorld3D>().map(|p| p.rigid_body_set.len() as u32).unwrap_or(0);
                             let tris: u32 = self.editor_state.mesh_registry_snapshot.iter().map(|m| m.triangle_count).sum();
@@ -607,7 +610,7 @@ fn main() {
 }
 
 fn run_editor(args: &[std::ffi::OsString]) -> me_project::Result<()> {
-    let project_startup::Startup { project, scene: startup_scene, mut reporter, nographics, dap_port } = project_startup::Startup::parse(args)?;
+    let project_startup::Startup { project, scene: startup_scene, mut reporter, nographics, dap_port, disable_timestamp_query } = project_startup::Startup::parse(args)?;
     let mut state = project.map_or_else(EditorState::default, |project| EditorState::for_project(project.root, project.assets));
     script_debug_ui::open_startup(&mut state, dap_port);
     if nographics {
@@ -631,6 +634,7 @@ fn run_editor(args: &[std::ffi::OsString]) -> me_project::Result<()> {
         startup_scene,
         startup_reporter: reporter,
         startup_error: None,
+        disable_timestamp_query,
         editor_state: state,
         controls: EditorInputController::default(),
         gamepads: me_platform::NativeGamepads::new(),

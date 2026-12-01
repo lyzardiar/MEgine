@@ -1,5 +1,5 @@
 use super::*;
-use crate::pbr_pipeline::frame_debug_3d::{DebugEvent, DebugPass, FrameDebug3d};
+use crate::pbr_pipeline::frame_debug_3d::{DebugEvent, DebugPass, FrameDebug3d, FrameDebugFeatures};
 use me_gpu::{MAX_TIMESTAMP_PASSES, graph::GraphNodeId};
 
 /// Pass-only observer. One instance spans all submissions of the selected viewport.
@@ -69,6 +69,8 @@ impl Drop for LiveGpuTimingSink<'_> {
 impl FrameDebug3d for LiveGpuTimingSink<'_> {
     fn stopped(&self) -> bool { false }
     fn captures_draw_events(&self) -> bool { false }
+    fn features(&self) -> FrameDebugFeatures { FrameDebugFeatures::CULLED_NODE_NAMES }
+    fn graph_culled_node(&mut self, name: &str) { self.frame().culled_nodes.push(GpuPassLabel::new(name)); }
     fn graph_compiled(&mut self, culled_passes: usize) { self.frame().culled_passes += culled_passes; }
     fn begin_submit(&mut self, label: &'static str) { self.submit_label = label; }
     fn begin_pass(&mut self, pass: &DebugPass<'_>) -> Option<wgpu::RenderPassTimestampWrites<'_>> {

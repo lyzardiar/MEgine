@@ -126,6 +126,7 @@ impl EditorState {
         crate::tile_palette::reset_scene(self);
         self.physics_ui = Default::default();
         self.close_frame_debugger(Some("Scene changed"));
+        crate::gpu_profiler_ui::clear_history(self);
         app.world.insert_resource(TransactionLog::default());
         self.release_game_input();
         app.world.insert_resource(me_ui_bridge::CanvasRuntime::default());

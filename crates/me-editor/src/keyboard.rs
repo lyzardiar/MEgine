@@ -112,6 +112,12 @@ impl EditorInputController {
             self.cancel_canvas_field_drag(state, app);
             self.cancel_scene_handles(state, app);
         }
+        if state.focus_panel == FocusPanel::Profiler && state.focused_input == FocusedInput::None && state.dock.is_tab_active("profiler")
+            && !ctrl && !alt && !self.modifiers.super_key() && let Some(code) = code
+            && (pressed && crate::gpu_profiler_ui::key(code, state, app, shift) || !pressed && self.editor_shortcut_keys.contains(&code)) {
+            if pressed { self.editor_shortcut_keys.insert(code); } else { self.editor_shortcut_keys.remove(&code); }
+            return;
+        }
         if pressed && !repeat && let Some(code) = code && self.handle_global_shortcut(code, state, app) {
             self.editor_shortcut_keys.insert(code);
             return;
