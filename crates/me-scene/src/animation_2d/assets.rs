@@ -117,7 +117,9 @@ pub fn validate_sprite_references_2d(sprites: &mut SpriteAssets, references: imp
     references.into_iter().filter_map(|reference| sprites.validate_source(&reference).err().map(|error| (reference, error))).collect()
 }
 
-fn reachable_clips(controller: &AnimatorController) -> Vec<ClipRef> {
+/// Enumerate clip references reachable from the default state by ordinary or Any State links.
+/// Path hints stay attached to each reference so build and runtime resolve the same inputs.
+pub fn reachable_clips(controller: &AnimatorController) -> Vec<ClipRef> {
     let mut stack = vec![controller.default_state.as_str()];
     let mut reached = BTreeSet::new();
     let mut clips = Vec::new();
