@@ -4559,3 +4559,10 @@ crew-build -- pwsh -NoProfile -File "$proof/verify-ready-hc02-hc06.ps1" -BinDir 
 - 在候选根执行 `crew-build -- pwsh -NoProfile -File scripts/verify-hub-project-cache.ps1 -BinDir G:/work/github/MEgine/target/hub-cache-release-b8b7438/bin`。HC-01～08 与 HCU-01～10 共 18 项逐项通过。HC-02 两代图集路径均 523 个 UTF-16 单元，工程根为 343；两次重建后、重启回滚后及重启重建后共四次核对 Ready 路径、场景、身份及相应的 `last_opened_at` 推进。HC-04 锁占用拦截及释放重试通过，保留的 173 组指纹比较均相同，离屏 UI 生成 12 张抓帧并逐项报告 HCU 通过。
 - 正式矩阵退出 `1`，唯一失败为脚本收尾的 `Evidence log exceeded 64 KB.`。截减后的日志为 39,128 B，逐文件清单已由脚本省略。失败归入矩阵证据输出，原脚本与回执保留，`task_a11ee928` 的放行条件仍未满足。首轮退出 `1` 回执保存在 `tmp/docs-artifacts/testing-batches/hub-project-cache/task_34e6c02b/receipt.json`，SHA-256 `c1c708c615755b9630d5f464655860aa57068ead66990e69064d7e3141c9e5b4`。
 - 本轮证据位于 `tmp/docs-artifacts/testing-batches/hub-project-cache/task_5e17ed21/`，包含实际命令、工具链、源码差异、复用判断、逐项退出码及原生 `formal/receipt.ron`。独立汇总退出 `0`，`receipt.json` SHA-256 为 `98e8b04e84ca1a0f8a3ff8ca28224e6786f5b006b3ee7f558cbb2f66bfb5d20e`。
+
+### Hub 正式矩阵留档收口（task_5e17ed21）
+
+- 修正提交 `e4930c17d8e9078072ce4479cae789415fdbed80` 调整 `scripts/verify-hub-project-cache.ps1`。仍逐文件计算 SHA-256、大小、只读属性与侧车 GUID，逐操作比较完整清单的摘要，留档记录前后条目数、摘要与结果，同步保留失败诊断、命令退出码、Ready 与 `last_opened_at`。两份留档各自以 UTF-8 字节数执行严格小于 65,536 B 的硬门禁。
+- 修正树干净，与原冻结候选 `b8b7438` 的差异仅为矩阵脚本和台账。Windows x64 Release 工具链、构建设置和四程序 SHA-256 复核匹配，复用 `target/hub-cache-release-b8b7438/bin` 中同源 Hub／CLI／Editor／Player。实际命令为 `crew-build -- pwsh -NoProfile -File scripts/verify-hub-project-cache.ps1 -BinDir G:/work/github/MEgine/target/hub-cache-release-b8b7438/bin`，退出 `0`。
+- HC-01～08、HCU-01～10 共 18 项全部通过。中文长路径、重启恢复、锁交接及 4 次 Ready／`last_opened_at` 对账通过，173 组前后摘要和条目数相等。隔离工作目录已清理，仅留 `hub-cache-verify.log` 44,749 B、`receipt.ron` 1,185 B。定向检查通过同长度内容变更、条目新增和 65,535／65,536 B 阈值，独立汇总退出 `0`。
+- 两轮退出 `1` 回执保留于 `task_34e6c02b/receipt.json` 和 `task_5e17ed21/receipt.json`。复验原始留档、命令、逐项回执和清理见证位于 `tmp/docs-artifacts/testing-batches/hub-project-cache/task_5e17ed21/retest-e4930c1/`，汇总 `receipt.json` SHA-256 为 `40c15219f9a11138a9aed70b1733936cc75e859dc29b34a10bba1bc418fd565e`。同一冻结四程序交 `task_a11ee928` 复用。
