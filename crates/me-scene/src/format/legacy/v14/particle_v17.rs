@@ -1,4 +1,4 @@
-//! MSCENE17 particle archive with lighting author data.
+//! Frozen MSCENE17–19 particle archive with lighting author data.
 
 use super::*;
 
@@ -73,6 +73,7 @@ impl From<ParticleV17> for ParticleSystem2D {
                 ParticleLightModeV17::Unlit => ParticleLightMode2D::Unlit,
                 ParticleLightModeV17::Lit => ParticleLightMode2D::Lit,
             },
+            flipbook: Default::default(),
         }
     }
 }

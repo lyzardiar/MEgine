@@ -15,6 +15,8 @@ mod control_bindings;
 pub mod format;
 mod hierarchy;
 mod joint_bindings;
+mod prefab_particle_fields;
+pub use prefab_particle_fields::{PrefabParticleField, PrefabParticleOverrideError};
 mod record_keys;
 mod script_host;
 pub use script_host::SceneScriptHost;

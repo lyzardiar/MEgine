@@ -4,8 +4,9 @@ use me_asset::{
     AssetMeta, CookCache, CookKey, ImporterKind, RuleTileSpriteDependency, SpriteAssetIndex, SpriteAtlas, SpriteAtlasCatalog, TileAssetIndex, TileSpriteDependency, bake_sprite_atlases, cook_gltf_mesh,
     cook_texture_bc5_normal, cook_texture_bc7, import_sprite, load_cooked_mesh, load_cooked_texture,
 };
+use me_base::AssetGuid;
 use serde::Serialize;
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
 use std::sync::Arc;
@@ -21,6 +22,8 @@ pub struct CookSummary {
     pub rule_tile_dependencies: Vec<RuleTileSpriteDependency>,
     #[serde(skip)]
     pub(crate) tile_payload: BTreeSet<String>,
+    #[serde(skip)]
+    pub(crate) atlas_authors: BTreeMap<AssetGuid, String>,
     pub total_triangles: u64,
     pub source_bytes: u64,
     pub cook_seconds: f64,
@@ -315,14 +318,19 @@ pub fn cook_project(project_dir: &Path, clean_cache: bool) -> Result<CookSummary
         }
     }
 
+    let baked_guids: BTreeSet<_> = atlases.iter().map(|atlas| atlas.atlas_guid).collect();
+    let atlas_authors: BTreeMap<_, _> = items.iter().filter_map(|item| match item {
+        SourceItem::Atlas { path, relative } if relative.starts_with("assets/") => {
+            let guid = AssetMeta::read(path, relative, ImporterKind::SpriteAtlas).ok()?.guid;
+            baked_guids.contains(&guid).then(|| (guid, relative.clone()))
+        }
+        _ => None,
+    }).collect();
     let mut tile_payload: BTreeSet<_> = tile_dependencies.iter().flat_map(|dep| [dep.tile_path.clone(), dep.sprite_path.clone()])
         .chain(rule_tile_dependencies.iter().flat_map(|dep| [dep.tile_path.clone(), dep.sprite_path.clone()])).collect();
     if !tile_payload.is_empty() && !atlases.is_empty() {
         // Runtime validates the packed pages against their atlas authoring inputs.
-        tile_payload.extend(items.iter().filter_map(|item| match item {
-            SourceItem::Atlas { path, relative } if AssetMeta::sidecar_path(path).is_file() => Some(relative.clone()),
-            _ => None,
-        }));
+        tile_payload.extend(atlas_authors.values().cloned());
         for entry in atlases.iter().flat_map(|atlas| &atlas.entries) {
             let source = sprites.resolve(Some(entry.key.guid), "").map_err(|error| error.to_string())?;
             tile_payload.insert(source.relative.clone());
@@ -337,6 +345,7 @@ pub fn cook_project(project_dir: &Path, clean_cache: bool) -> Result<CookSummary
         tile_dependencies,
         rule_tile_dependencies,
         tile_payload,
+        atlas_authors,
         total_triangles: tri_count.load(Ordering::Relaxed),
         source_bytes: total_src,
         cook_seconds,
