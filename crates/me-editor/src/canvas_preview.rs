@@ -242,6 +242,7 @@ impl CanvasPreview {
             self.preview_cache = None;
             self.source_previews.clear();
             self.normal_preview.clear();
+            state.sprite_normal_runtime.clear();
             self.refresh_check = None;
             state.missing_sprite_references.clear();
         }
@@ -259,6 +260,7 @@ impl CanvasPreview {
             self.catalog_stamp = catalog_stamp;
             self.textures.clear();
             self.tiles.invalidate();
+            state.sprite_normal_runtime.clear();
             match &mut self.assets {
                 Some(Ok(assets)) => if let Err(error) = assets.refresh() { self.assets = Some(Err(error)); },
                 Some(Err(_)) | None => self.assets = None,
@@ -369,6 +371,7 @@ impl CanvasPreview {
                 renderer.bind_sprite_asset(loaded);
                 if let Some(Ok(assets)) = &mut self.assets {
                     let normal = assets.resolve_normal(renderer, loaded.key).map(|(texture, _)| texture);
+                    if let Some(status) = assets.normal_status(loaded.key) { state.sprite_normal_runtime.insert(loaded.key, status); }
                     renderer.bind_sprite_normal_asset(loaded.key, normal);
                 }
                 sprite = Some(loaded);

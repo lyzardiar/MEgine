@@ -3849,5 +3849,6 @@ git diff --cached --check
 ### Sprite 法线贴图编辑器接线（`subtask_21f2f2d6`）
 
 - 变更范围为 `crates/me-editor/src/sprite_importer.rs`、`sprite_importer/`、`sprite_atlas_ui.rs`、`canvas_preview/`、`compositor.rs`、`inspector_lighting_2d.rs`、`lighting_2d_*.rs` 和相关输入、Project、Play/Stop 接线。验收基准为 [获批 UE](designs/sprite-normal-lighting-2d-ue.md)。
+- 快速检查已通过，包括架构门禁、资产／侧车完整性、静态 Widget 与 200 px 尺寸断言，以及 `cargo test -q -p me-asset sprite_atlas::normal_tests` 的 9 项资产用例。`cargo check --message-format=short -p me-editor` 已到达 Editor 并退出 101，集成仍缺 NL_RENDER 的法线纹理绑定、`SpriteRenderer.normal_scale`、`Light2D.height` 和方向光图遥测。
 - 待批次验证 `NL-01～NL-12`。在固定集成候选执行 `python scripts/verify-sprite-normal-2d.py --binary-dir <构建目录> --out tmp/docs-artifacts/testing-batches/sprite-normal-lighting-2d`。核对三种预览、四种恢复路径、改名和覆盖重导入、图集四阶段、场景双字段单笔撤销、TileAsset 草稿与 Play/Pause/Stop。旧 Atlas 无窗口走查同步采用 `AtlasPageNextBtn` 和 `SpriteAtlasPageInfo`。
 - 着重核对外部同 GUID 改名和异尺寸覆盖引发的资产、图集、GPU 缓存失效，以及 `200 px` 下滚轮可达、文本折行、控件边界和命中。桌面项 `DESK-NL-01～DESK-NL-03` 待独立 Windows 会话验证真实鼠标、交换链和混合 DPI。

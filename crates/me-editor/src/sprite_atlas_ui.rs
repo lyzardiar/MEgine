@@ -149,11 +149,12 @@ pub(crate) fn build(tree: &mut UiTree, state: &EditorState, path: &Path, w: f32,
     let format = if page.srgb { "sRGB (Albedo · Clear Transparent)" } else { "Linear (Normal · Clear Flat #8080FF)" };
     crate::inspector_lighting_2d::note(tree, body, "SpriteAtlasPageInfo",
         &format!("Page {:02} / {:02} · {}×{} · {format}", page.page_index, manifest.pages.len(), page.width, page.height), pk::HI);
-    let tools = kit::row(tree, "AtlasPreviewTools", 26.0, 3.0, [0.0; 2]);
-    for (id, name) in [("SpriteAtlasFitBtn", "Fit"), ("SpriteAtlasOneToOneBtn", "1:1"), ("SpriteAtlasPaddingToggle", "Padding"), ("SpriteAtlasInspectEntryBtn", "Entries")] {
-        action(tree, state, tools, id, name);
+    let tools = [("SpriteAtlasFitBtn", "Fit"), ("SpriteAtlasOneToOneBtn", "1:1"), ("SpriteAtlasPaddingToggle", "Padding"), ("SpriteAtlasInspectEntryBtn", "Entries")];
+    for (index, actions) in tools.chunks(if w < 260.0 { 2 } else { 4 }).enumerate() {
+        let row = kit::row(tree, format!("AtlasPreviewTools_{index}"), 26.0, 3.0, [0.0; 2]);
+        for &(id, name) in actions { crate::inspector_lighting_2d::button(tree, state, row, id, name, false, pk::TEXT, true); }
+        tree.add_child(body, row);
     }
-    tree.add_child(body, tools);
     let view_w = (w - 24.0).max(120.0);
     let view_h = (h * 0.35).clamp(100.0, 320.0);
     let view = tree.spawn("SpriteAtlasPagePreview", WidgetKind::ViewportSlot { view_id: ATLAS_VIEW_ID, title: "Sprite atlas page".into() }, UiStyle {

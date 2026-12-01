@@ -124,6 +124,28 @@ pub(crate) fn for_importer(state: &EditorState, albedo: &Path, settings: &Sprite
     for_slice(state, albedo, settings, settings.slices.first().map_or(0, |slice| slice.id))
 }
 
+pub(crate) fn renderer_label(state: &EditorState, albedo: &Path, slice: u32) -> (String, [f32; 4]) {
+    use me_render::sprite_normal_assets::{SpriteNormalDiagnosticCode as Code, SpriteNormalState as Sample};
+    let Some(meta) = asset_meta(albedo) else { return Binding::Missing.label() };
+    let key = SpriteKey { guid: meta.guid, slice_id: slice };
+    let Some(status) = state.sprite_normal_runtime.get(&key) else { return for_slice(state, albedo, &meta.sprite, slice).label() };
+    let path = Path::new(&status.normal_path);
+    let file = path.file_name().unwrap_or_default().to_string_lossy();
+    match status.state {
+        Sample::Unpaired => Binding::Unpaired.label(),
+        Sample::AtlasLinearPage => (format!("● {file} (Atlas Linear Page #{})", status.atlas.as_ref().map_or(0, |page| page.page)), pk::OK),
+        Sample::ScatterLinear => (format!("● {file} (Scatter Linear)"), pk::IC_CANVAS),
+        Sample::SourceFallback => (format!("⚠ {file} · Source Fallback"), pk::WARN),
+        Sample::FlatFallback => match status.diagnostic.as_ref() {
+            Some(issue) if issue.code == Code::ColorSpaceMismatch ||
+                matches!(issue.asset_issue, Some(SpriteNormalIssue::Missing { reason: SpriteNormalMissingReason::Importer(_), .. })) =>
+                ("⚠ Flat Fallback · sRGB / Importer Mismatch".into(), pk::WARN),
+            Some(issue) if issue.code == Code::SizeMismatch => ("⚠ Flat Fallback · Size Mismatch".into(), pk::WARN),
+            _ => Binding::Missing.label(),
+        },
+    }
+}
+
 pub(crate) fn for_slice(state: &EditorState, albedo: &Path, settings: &SpriteImportSettings, slice: u32) -> Binding {
     if !configured(settings) { return Binding::Unpaired; }
     let mut catalog = state.sprite_normal_status.borrow_mut();

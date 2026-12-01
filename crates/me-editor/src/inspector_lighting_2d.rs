@@ -43,11 +43,7 @@ pub(crate) fn renderer_mode(tree: &mut UiTree, app: &App, state: &EditorState, b
     }
     use crate::sprite_importer::normal_map::{self as normal, Binding};
     let albedo = crate::canvas_preview::resolve_sprite_source(state, sprite.sprite_guid, &sprite.sprite_path);
-    let binding = albedo.as_deref().map_or(Binding::Unpaired, |path| {
-        let settings = crate::canvas_preview::asset_meta(path).map(|meta| meta.sprite).unwrap_or_default();
-        normal::for_slice(state, path, &settings, sprite.sprite_slice_id)
-    });
-    let (label, color) = binding.label();
+    let (label, color) = albedo.as_deref().map_or_else(|| Binding::Unpaired.label(), |path| normal::renderer_label(state, path, sprite.sprite_slice_id));
     note(tree, body, "Lbl_SpriteNormalBinding", &label, color);
     button(tree, state, body, "Btn_SpriteOpenImporter", "Open Importer", false, pk::IC_CANVAS, albedo.is_some());
 }

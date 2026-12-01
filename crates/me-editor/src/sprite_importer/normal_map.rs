@@ -60,11 +60,19 @@ pub(super) fn binding(tree: &mut UiTree, state: &EditorState, body: UiNodeId, dr
     let value = status.path().map(|path| path.file_name().unwrap_or_default().to_string_lossy().into_owned())
         .unwrap_or_else(|| if configured { "Missing normal".into() } else { "None (Unpaired)".into() });
     let value = if status.usable() { format!("{value} (Linear)") } else { value };
-    let pick = picker_field(tree, state, PICK, None, &value, picker_open(state));
+    let icon = configured.then_some((me_ui::icons::lucide::IMAGE, pk::IC_CANVAS));
+    let pick = picker_field(tree, state, PICK, icon, &value, picker_open(state));
     tree.set_style(pick, UiStyle { width: if narrow { None } else { Some(0.0) }, flex_grow: if narrow { 0.0 } else { 1.0 }, height: Some(24.0), ..tree.get(pick).unwrap().style });
     tree.add_child(if narrow { body } else { row }, pick);
     button(tree, state, row, "SpriteNormalPingBtn", "Locate", false, pk::TEXT, status.path().is_some());
     button(tree, state, row, "SpriteNormalClearBtn", if narrow { "✕ Clear" } else { "✕" }, false, pk::TEXT, configured);
+    if !narrow {
+        let children = &tree.get(row).unwrap().children;
+        let (locate, clear) = (children[children.len() - 2], children[children.len() - 1]);
+        for (id, width) in [(locate, 52.0), (clear, 26.0)] {
+            tree.set_style(id, UiStyle { width: Some(width), flex_grow: 0.0, flex_shrink: 0.0, ..tree.get(id).unwrap().style });
+        }
+    }
     tree.add_child(body, row);
     if status.usable() {
         note(tree, body, "SpriteNormalShareHint::lbl", "Shares 1:1 size, PPU, Pivot & Multiple slices (reusable across skins)", pk::MUTED);
