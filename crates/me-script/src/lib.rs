@@ -3,6 +3,7 @@
 //! Ships QuickJS-NG (`rquickjs`) with memory-safe POD ArrayBuffer block copy, 4-byte aligned
 //! command ring writeback, hot-reload, and `TypeRegistry` -> `@mengine/sdk` `.d.ts` codegen.
 
+mod anim_events;
 mod canvas_controls;
 mod canvas_group;
 pub mod codegen;
@@ -29,6 +30,7 @@ pub mod vm;
 mod vm_runtime;
 pub mod watcher;
 
+pub use anim_events::{ScriptAnimationEventContext, ScriptAnimationEventDispatch, ScriptAnimationEventOutcome, ScriptAnimationEventParam, ScriptAnimationEventSlotOutcome, ScriptAnimationEventSlotResult, call_animation_event, is_reserved_animation_event_function};
 pub use canvas_controls::{CanvasControlCommand, CanvasControlValue, CanvasValueChange, CanvasValueEvent, MAX_SCRIPT_DROPDOWN_OPTIONS, MAX_UI_CALLBACK_DEPTH, ScriptDropdownOption};
 pub use canvas_group::{CanvasGroupState, CanvasGroupWrite, take_canvas_group_layout_changed};
 pub use codegen::generate_sdk_dts;
