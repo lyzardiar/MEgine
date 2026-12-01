@@ -173,7 +173,7 @@ pub(crate) fn spawn_record(world: &mut World, rec: &EntityRecord, sibling_index:
     if let Some(rect) = rec.rect_transform { cmd.insert(rect.normalized()); }
     if let Some(canvas) = rec.ui_canvas { cmd.insert(canvas.into_components()); }
     if let Some(scaler) = rec.canvas_scaler { cmd.insert(scaler); }
-    if let Some(image) = &rec.ui_image { cmd.insert(image.clone()); }
+    if let Some(image) = &rec.ui_image { cmd.insert(image.clone().normalized()); }
     if let Some(text) = &rec.ui_text { cmd.insert(text.clone()); }
     if let Some(button) = &rec.ui_button { cmd.insert(button.clone()); }
     if let Some(body) = rec.rigid_body_2d { cmd.insert(body); }

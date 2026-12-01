@@ -24,7 +24,7 @@ use me_physics::PhysicsSettings2D;
 use rkyv::{Archive, Deserialize};
 
 #[derive(Archive, Deserialize)]
-struct SkinnedMeshV20 {
+pub(super) struct SkinnedMeshV20 {
     enabled: bool,
     model_guid: Option<AssetGuid>,
     model_path: String,

@@ -60,7 +60,8 @@ struct ImageV3 {
 impl From<ImageV3> for UiImage {
     fn from(image: ImageV3) -> Self {
         Self { sprite_guid: image.sprite_guid, sprite_path: image.sprite_path, color: image.color, preserve_aspect: image.preserve_aspect,
-            corner_radius: image.corner_radius, clip_children: image.clip_children, raycast_target: image.raycast_target, ..Self::default() }
+            corner_radius: image.corner_radius, clip_children: image.clip_children, raycast_target: image.raycast_target,
+            fill: me_base::ImageFillConfig::DEFAULT, ..Self::default() }
     }
 }
 
