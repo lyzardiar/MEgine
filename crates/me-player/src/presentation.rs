@@ -7,7 +7,7 @@ use me_render::particle_2d_assets::ParticleSpritePolicy;
 use me_render::particle_2d_frame::{ExtractedParticles2D, ParticleDrawFrame2D};
 use me_render::sprite_assets::{LoadedSprite, SpriteAssets, SpriteAtlasBinding, SpriteReference};
 use me_render::tile_assets::TileAssets;
-use me_render::tilemap::authored_tile_references;
+use me_render::tilemap::{TilemapChunkStats, authored_tile_references, tile_animation_clock};
 use me_scene::animation_2d::{AnimationAssets2D, AnimationRuntime2D};
 use me_scene::UiImage;
 use me_ui_bridge::CanvasRuntime;
@@ -122,9 +122,14 @@ impl Presentation {
         self.prepare_canvas(app, gpu);
         let particles = ParticleDrawFrame2D::prepare(app.world.resource::<ExtractedParticles2D>(), &mut self.renderer, &mut self.assets,
             &self.project, ParticleSpritePolicy::Player, |_| true).map_err(|err| err.to_string())?;
-        app.world.resource_mut::<ExtractedScene>().particle_draws_2d = particles;
+        let clock = tile_animation_clock(&app.world);
+        let mut scene = app.world.resource_mut::<ExtractedScene>();
+        scene.particle_draws_2d = particles;
+        scene.tilemaps.set_animation_clock(Some(clock));
         Ok(())
     }
+
+    pub(crate) fn tilemap_chunk_stats(&self) -> &[TilemapChunkStats] { self.renderer.tilemap_chunk_stats() }
 
     pub fn render(&mut self, app: &mut App, gpu: &GpuDevice, target: FrameTarget<'_>) -> Result<(), String> {
         self.render_with_stats(app, gpu, target).map(|_| ())

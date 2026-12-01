@@ -11,10 +11,12 @@ Usage: me-player [--project DIR] [--scene PATH] [--width PIXELS] [--height PIXEL
                  [--platformer-state-report JSON] [--camera-follow-report JSON [--camera-follow-lifecycle-check]]
                  [--warmup-frames N --bench-frames N]
        me-player --project DIR --nographics --out DIR [--frames N] [--canvas-event-script RON]
+       me-player --project DIR --nographics --animated-tiles-report DIR [--width PIXELS] [--height PIXELS]
 Relative scene paths start at --project (default: current directory).
 Capture and event script paths are relative to the current directory.
 Capture advances N fixed steps (default: 1, 0 captures the initial state).
 Frame Debugger writes report.ron and preview.png (default: last step).
+Animated Tiles writes F00 through F60 and frames.json from one continuous replay.
 Platformer state reports read the live scene after the last fixed step.
 BenchmarkRun uses the 2560x1440 offscreen target, with a single PNG after sampling.
 Each script entry advances one fixed step. Frame([...]) groups events into that step.
@@ -32,6 +34,7 @@ pub struct Options {
     pub replay_step: Option<u32>,
     pub no_gpu_timestamps: bool,
     pub nographics: bool,
+    pub animated_tiles_report: Option<PathBuf>,
     pub hub_result: Option<PathBuf>,
     pub frames: u32,
     pub benchmark: Option<BenchmarkFrames>,
@@ -62,6 +65,7 @@ impl Options {
             replay_step: None,
             no_gpu_timestamps: false,
             nographics: false,
+            animated_tiles_report: None,
             hub_result: None,
             frames: 1,
             benchmark: None,
@@ -111,15 +115,39 @@ impl Options {
                 "--no-gpu-timestamps" => options.no_gpu_timestamps = true,
                 "--nographics" => options.nographics = true,
                 "--out" => output_dir = Some(value()?.into()),
+                "--animated-tiles-report" => {
+                    let dir = value()?;
+                    if dir.is_empty() { return Err("--animated-tiles-report requires an output directory".into()); }
+                    options.animated_tiles_report = Some(dir.into());
+                }
                 "--simulate-click" => options.clicks.push(click_position(value()?)?),
                 "--canvas-event-script" => options.event_script = Some(value()?.into()),
                 _ => return Err(format!("unknown option {flag}")),
             }
         }
+        if let Some(report) = &options.animated_tiles_report {
+            if !options.nographics { return Err("--animated-tiles-report requires --nographics".into()); }
+            if output_dir.as_ref().is_some_and(|out| out != report) {
+                return Err("--out must match --animated-tiles-report when both are given".into());
+            }
+            if options.capture.is_some() || options.frame_debug_capture.is_some()
+                || options.sprite_skin_report.is_some() || options.physics_2d_joints_state.is_some()
+                || options.platformer_state_report.is_some() || options.camera_follow_report.is_some()
+                || warmup.is_some() || samples.is_some() || options.event_script.is_some() || !options.clicks.is_empty()
+            {
+                return Err("--animated-tiles-report requires an exclusive fixed-step capture without input replay".into());
+            }
+            if frames.is_some_and(|count| count != crate::animated_tiles_report::LAST_STEP) {
+                return Err("--animated-tiles-report uses --frames 60".into());
+            }
+            frames = Some(crate::animated_tiles_report::LAST_STEP);
+            output_dir = None;
+        }
         match (options.nographics, output_dir) {
             (true, Some(dir)) if options.capture.is_none() => options.capture = Some(dir.join("player.png")),
             (true, Some(_)) => return Err("--nographics --out conflicts with --headless-capture".into()),
-            (true, None) => return Err("--nographics requires --out DIR".into()),
+            (true, None) if options.animated_tiles_report.is_none() => return Err("--nographics requires --out DIR".into()),
+            (true, None) => {}
             (false, Some(_)) => return Err("--out requires --nographics".into()),
             (false, None) => {}
         }
@@ -181,7 +209,7 @@ impl Options {
         Ok(Some(options))
     }
 
-    pub fn is_headless(&self) -> bool { self.capture.is_some() || self.frame_debug_capture.is_some() || self.platformer_state_report.is_some() || self.camera_follow_report.is_some() }
+    pub fn is_headless(&self) -> bool { self.capture.is_some() || self.frame_debug_capture.is_some() || self.platformer_state_report.is_some() || self.camera_follow_report.is_some() || self.animated_tiles_report.is_some() }
 }
 
 fn unsigned_integer(value: OsString, flag: &str) -> Result<u32, String> {
@@ -209,6 +237,36 @@ mod tests {
 
     fn parse(args: &[&str]) -> Result<Option<Options>, String> {
         Options::parse(args.iter().map(OsString::from))
+    }
+
+    #[test]
+    fn animated_tiles_report_uses_one_exclusive_sixty_step_replay() {
+        let options = parse(&["--animated-tiles-report", "proof", "--nographics", "--width", "320", "--height", "180"]).unwrap().unwrap();
+        assert!(options.is_headless());
+        assert_eq!(options.animated_tiles_report, Some(PathBuf::from("proof")));
+        assert_eq!((options.frames, options.width, options.height), (60, 320, 180));
+        assert!(options.capture.is_none());
+
+        let base = ["--nographics", "--animated-tiles-report", "proof"];
+        for extra in [
+            &["--out", "cold"][..], &["--headless-capture", "cold.png"], &["--frames", "0"],
+            &["--canvas-event-script", "inputs.ron"], &["--frame-debug-capture", "graph"], &["--simulate-click", "1,1"],
+            &["--camera-follow-report", "camera.json"],
+        ] {
+            assert!(parse(&base.into_iter().chain(extra.iter().copied()).collect::<Vec<_>>()).is_err(), "{extra:?}");
+        }
+        assert!(parse(&["--animated-tiles-report", "proof"]).is_err());
+        assert!(parse(&["--nographics", "--animated-tiles-report", ""]).is_err());
+        assert!(parse(&["--nographics", "--animated-tiles-report"]).is_err());
+        assert!(parse(&["--nographics", "--animated-tiles-report", "proof", "--frames", "60"]).is_ok());
+        let with_out = parse(&["--nographics", "--out", "proof", "--animated-tiles-report", "proof"]).unwrap().unwrap();
+        assert!(with_out.capture.is_none());
+        assert_eq!(with_out.animated_tiles_report, Some(PathBuf::from("proof")));
+
+        let cold = parse(&["--nographics", "--out", "cold", "--frames", "0"]).unwrap().unwrap();
+        assert_eq!(cold.capture, Some(PathBuf::from("cold").join("player.png")));
+        assert_eq!(cold.frames, 0);
+        assert!(cold.animated_tiles_report.is_none());
     }
 
     #[test]
