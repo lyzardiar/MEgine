@@ -2,6 +2,7 @@
 
 use crate::{catalog::Store, install::{hide_console, select}};
 use me_project::{EngineInfo, LaunchReport, LaunchStatus, Project, ProjectError, Result, Role, SCHEMA_VERSION, SceneLocation, unique_id};
+use me_project::active_lock::{ActiveRole, CacheLockConflict, SharedProjectLock};
 use serde::Serialize;
 use std::{collections::hash_map::DefaultHasher, fs::{self, File}, hash::{Hash, Hasher}, path::{Path, PathBuf}, process::{Child, Command, ExitStatus, Stdio}, time::{Duration, Instant}};
 
@@ -21,10 +22,12 @@ pub struct Failure {
     #[serde(flatten)]
     pub error: ProjectError,
     pub attempt_dir: Option<PathBuf>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub lock_conflict: Option<CacheLockConflict>,
 }
 
 impl From<ProjectError> for Failure {
-    fn from(error: ProjectError) -> Self { Self { error, attempt_dir: None } }
+    fn from(error: ProjectError) -> Self { Self { error, attempt_dir: None, lock_conflict: None } }
 }
 
 pub struct Attempt {
@@ -36,6 +39,7 @@ pub struct Attempt {
     pub dir: PathBuf,
     child: Child,
     _lock: File,
+    cache_lock: Option<SharedProjectLock>,
     deadline: Instant,
     finished: bool,
 }
@@ -65,10 +69,12 @@ impl Attempt {
         let scene = project.scene(request.scene.as_deref(), request.role, request.headless)?;
         let lock = project_lock(&store, &project.root)?;
         let (install, executable) = select(&store, &project, request.engine.as_deref(), request.role)?;
+        let cache_lock = SharedProjectLock::acquire(&project.root, ActiveRole::Hub, "Launch")
+            .map_err(|error| crate::cli::cache_failure(&project.root, error))?;
         let expected = install.manifest.expected_info(request.role);
         let dir = store.dir.join("launches").join(unique_id()?);
         fs::create_dir_all(&dir).map_err(|err| ProjectError::at("LaunchLogFailed", &dir, err))?;
-        let failure = |code, err: std::io::Error| Failure { error: ProjectError::at(code, &executable, err), attempt_dir: Some(dir.clone()) };
+        let failure = |code, err: std::io::Error| Failure { error: ProjectError::at(code, &executable, err), attempt_dir: Some(dir.clone()), lock_conflict: None };
         let stdout = File::create(dir.join("stdout.log")).map_err(|err| failure("LaunchLogFailed", err))?;
         let stderr = File::create(dir.join("stderr.log")).map_err(|err| failure("LaunchLogFailed", err))?;
         let mut command = Command::new(&executable);
@@ -86,7 +92,7 @@ impl Attempt {
             }
         }
         let child = command.spawn().map_err(|err| failure("SpawnFailed", err))?;
-        Ok(Self { store, request, project, scene, expected, dir, child, _lock: lock, deadline: Instant::now() + timeout, finished: false })
+        Ok(Self { store, request, project, scene, expected, dir, child, _lock: lock, cache_lock: Some(cache_lock), deadline: Instant::now() + timeout, finished: false })
     }
 
     pub fn poll(&mut self) -> Poll {
@@ -105,8 +111,9 @@ impl Attempt {
             }
             if !self.request.headless || status.is_some_and(|status| status.success()) {
                 self.finished = true;
+                self.cache_lock.take();
                 let result = self.store.record_ready(&self.project).map(|_| report)
-                    .map_err(|error| Failure { error, attempt_dir: Some(self.dir.clone()) });
+                    .map_err(|error| Failure { error, attempt_dir: Some(self.dir.clone()), lock_conflict: None });
                 return Poll::Finished(result);
             }
         }
@@ -137,7 +144,7 @@ impl Attempt {
     pub fn extend(&mut self) { self.deadline = Instant::now() + WAIT; }
 
     pub fn failure(&self, code: &str, message: impl Into<String>) -> Failure {
-        Failure { error: ProjectError::new(code, message), attempt_dir: Some(self.dir.clone()) }
+        Failure { error: ProjectError::new(code, message), attempt_dir: Some(self.dir.clone()), lock_conflict: None }
     }
 
     fn exited(&self, status: ExitStatus) -> Failure {

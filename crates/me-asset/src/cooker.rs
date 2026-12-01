@@ -12,7 +12,7 @@ use std::fs::File;
 use std::path::{Path, PathBuf};
 
 mod sprite;
-pub use sprite::{cook_sprite, import_sprite};
+pub use sprite::{cook_sprite, import_sprite, import_sprite_readonly};
 pub(crate) use sprite::{decode_sprite_rgba8, write_atlas_page};
 
 const MCOOK_MAGIC: &[u8; 8] = b"MECOOK02";

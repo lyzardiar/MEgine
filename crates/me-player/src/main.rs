@@ -30,6 +30,7 @@ use me_render::{
     Camera3D, DirectionalLight, FrameTarget, MeshRenderer, PointLight, RenderPlugin,
 };
 use me_project::{Project, ProjectError, Role, StartupReporter};
+use me_project::active_lock::{ActiveRole, SharedProjectLock};
 use me_scene::{load_scene_bin, load_scene_ron};
 use me_scene::animation_2d::AnimationPlugin2D;
 use me_scene::camera_follow_2d::{CameraFollow2DPlugin, begin_play_camera_follow_2d};
@@ -367,11 +368,12 @@ fn run() -> me_project::Result<()> {
             });
             (scene, me_project::conventional_script_entry(&project))
         };
+        let cache_lock = SharedProjectLock::acquire(&project, ActiveRole::Player, "Play")?;
         let app = load_app(&project, scene.as_deref()).map_err(|err| ProjectError::new("SceneLoadFailed", err))?;
         let legacy = scene.as_deref().filter(|path| legacy_scene::is_legacy(path)).map(|path| project.join(path));
-        Ok((app, project, scene, legacy, script_entry))
+        Ok((cache_lock, app, project, scene, legacy, script_entry))
     })();
-    let (mut app, project, scene, legacy, script_entry) = match prepared {
+    let (_cache_lock, mut app, project, scene, legacy, script_entry) = match prepared {
         Ok(prepared) => prepared,
         Err(err) => return publish_failure(&mut reporter, err),
     };
@@ -413,7 +415,7 @@ fn main() -> ExitCode {
         Ok(()) => ExitCode::SUCCESS,
         Err(err) => {
             eprintln!("me-player: {err}");
-            ExitCode::FAILURE
+            if err.code == "CacheMaintenanceInProgress" { ExitCode::from(5) } else { ExitCode::FAILURE }
         }
     }
 }

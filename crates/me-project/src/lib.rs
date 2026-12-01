@@ -1,5 +1,13 @@
 //! Shared on-disk project and engine launch contracts.
 
+pub mod active_lock;
+pub mod cache_inspect;
+pub mod cache_journal;
+pub mod cache_paths;
+mod cache_platform;
+pub mod cache_verify;
+#[cfg(test)]
+mod cache_tests;
 mod paths;
 mod publish;
 mod startup;
@@ -20,7 +28,7 @@ impl ProjectError {
     }
 
     pub fn at(code: &str, path: &std::path::Path, message: impl std::fmt::Display) -> Self {
-        Self::new(code, format!("{}: {message}", path.display()))
+        Self::new(code, format!("{}: {message}", cache_paths::display(path)))
     }
 }
 

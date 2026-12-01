@@ -28,7 +28,7 @@ pub mod sprite_rig;
 mod tile;
 
 pub use cooker::{
-    cook_gltf_mesh, cook_gltf_mesh_uncached, cook_sprite, cook_texture_bc7, cook_texture_bc5_normal, import_sprite,
+    cook_gltf_mesh, cook_gltf_mesh_uncached, cook_sprite, cook_texture_bc7, cook_texture_bc5_normal, import_sprite, import_sprite_readonly,
     load_cooked_mesh, load_cooked_texture, CookCache, CookKey, CookedMesh, CookedTexture,
     CookedTextureFormat, CookedVertex, MipSlice,
 };

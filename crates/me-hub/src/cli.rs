@@ -1,5 +1,7 @@
 use crate::{catalog::{Entry, Store, import_project}, install::{Install, scaffold}, launch_runner::{Attempt, Failure, Poll, Request, WAIT}};
+use crate::cache_tx::{self, DEFAULT_TIMEOUT, RecoverAction};
 use me_project::{EngineInfo, EngineManifest, Project, ProjectError, ProjectTemplate, Role, same_directory};
+use me_project::active_lock::{CacheLockConflict, ConflictReason, probe_active_sessions};
 use serde::Serialize;
 use std::{ffi::OsString, path::{Path, PathBuf}, thread, time::Duration};
 
@@ -8,6 +10,9 @@ me-hub [--state-dir DIR] [--verify-hub-ui [--output-dir] DIR]
 me-hub [--state-dir DIR] ui-selfcheck --out-dir DIR
 me-hub [--state-dir DIR] engine add DIR | engine describe
 me-hub [--state-dir DIR] project list | scan DIR | add DIR-OR-MANIFEST | relocate OLD NEW
+me-hub [--state-dir DIR] project cache-inspect DIR | cache-clean DIR [--clear-readonly]
+me-hub [--state-dir DIR] project cache-rebuild DIR [--engine DIR] [--clear-readonly] [--timeout-ms MS]
+me-hub [--state-dir DIR] project cache-recover DIR --action rollback|purge [--clear-readonly]
 me-hub [--state-dir DIR] project new DIR --template 2d|pixel-2d|3d|empty --name NAME --engine DIR
 me-hub [--state-dir DIR] project open DIR --target editor|player [--engine DIR] [--scene RELATIVE] [--headless]";
 
@@ -45,6 +50,37 @@ pub fn execute(store: &Store, args: &[OsString]) -> Result<(), Failure> {
             emit(&listing(store)?);
         }
         ("project", "list", 2) => emit(&listing(store)?),
+        ("project", "cache-inspect", 3) => emit(&cache_tx::inspect_hub_cache(&path(2)?)?),
+        ("project", command @ ("cache-clean" | "cache-rebuild" | "cache-recover"), _) if args.len() >= 3 => {
+            let root = path(2)?;
+            let valued: &[&str] = match command {
+                "cache-rebuild" => &["--engine", "--timeout-ms"],
+                "cache-recover" => &["--action"],
+                _ => &[],
+            };
+            let options = Options::parse(&args[3..], valued, &["--clear-readonly"])?;
+            let clear = options.present("--clear-readonly");
+            let progress = |_| {};
+            let result = match command {
+                "cache-clean" => cache_tx::execute_clean(&root, clear, progress).map(|report| emit(&report)),
+                "cache-rebuild" => {
+                    let timeout = options.get("--timeout-ms").map(|value| value.to_str().and_then(|value| value.parse::<u64>().ok())
+                        .filter(|value| (1..=3_600_000).contains(value)).map(Duration::from_millis)
+                        .ok_or_else(|| error("--timeout-ms requires 1..3600000"))).transpose()?.unwrap_or(DEFAULT_TIMEOUT);
+                    cache_tx::execute_rebuild(store, &root, options.get("--engine").map(Path::new), clear, timeout,
+                        &std::sync::atomic::AtomicBool::new(false), progress).map(|report| emit(&report))
+                }
+                _ => {
+                    let action = match options.required("--action")?.to_str() {
+                        Some("rollback") => RecoverAction::Rollback,
+                        Some("purge") => RecoverAction::Purge,
+                        _ => return Err(error("--action requires rollback or purge").into()),
+                    };
+                    cache_tx::execute_recover(&root, action, clear, progress).map(|report| emit(&report))
+                }
+            };
+            result.map_err(|error| cache_failure(&root, error))?;
+        }
         ("project", "add", 3) => {
             let project = import_project(&path(2)?)?;
             emit(&store.update(|catalog| Ok(catalog.register(&project)))?);
@@ -140,9 +176,25 @@ pub fn failure_exit(failure: &Failure) -> u8 {
     match failure.error.code.as_str() {
         "InvalidArgument" => 2,
         "EngineUnavailable" | "EngineIdentityMismatch" | "VersionMismatch" | "SelectEngine" | "UnsupportedTemplate" => 4,
-        "LaunchInProgress" | "LaunchLogFailed" => 5,
+        "LaunchInProgress" | "LaunchLogFailed" | "CacheInUse" | "CacheMaintenanceInProgress" | "CacheIoFailed" | "CacheLogFailed"
+            | "RebuildCancelled" | "RebuildFailedRestored" | "RebuildFailedEmpty" | "RebuildRollbackFailed" => 5,
         _ => 3,
     }
+}
+
+pub(crate) fn cache_failure(root: &Path, mut error: ProjectError) -> Failure {
+    error.message = crate::path_fmt::clean_error_text(&error.message);
+    let conflict = match error.code.as_str() {
+        "CacheInUse" if error.message.contains("OsHandleSharingViolation") =>
+            Some(CacheLockConflict { reason: ConflictReason::OsHandleSharingViolation, active_holders: Vec::new() }),
+        "CacheInUse" | "CacheMaintenanceInProgress" => {
+            let active_holders = Project::open(root).and_then(|project| probe_active_sessions(&project.root))
+                .map(|(_, holders)| holders).unwrap_or_default();
+            Some(CacheLockConflict { reason: ConflictReason::ActiveLockHeld, active_holders })
+        }
+        _ => None,
+    };
+    Failure { error, attempt_dir: None, lock_conflict: conflict }
 }
 
 struct Options<'a>(Vec<(&'a str, Option<&'a std::ffi::OsStr>)>);

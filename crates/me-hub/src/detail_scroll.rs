@@ -151,6 +151,7 @@ mod input_tests {
         let failure = crate::launch_runner::Failure {
             error: ProjectError::at("SceneLoadFailed", &root.join("Main.mscene.ron"), "1:1: expected scene magic or RON header"),
             attempt_dir: Some(fixture.0.join("attempt")),
+            lock_conflict: None,
         };
         state.diagnostics.insert(root.clone(), failure.clone());
         for (size, dpi, expected_height) in [([680, 560], 1.0, 235.2), ([640, 480], 1.0, 210.0), ([960, 720], 1.5, 210.0)] {

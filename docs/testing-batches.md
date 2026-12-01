@@ -4466,3 +4466,9 @@ CIFU-01 归因：`git diff --numstat af8b921 76af5b2 -- <五个高水位文件>`
 - PowerShell AST、RON 字段读取、扩展路径显示过滤及 UI 回执解析通过。回执解析使用 10 项齐全与缺项两组输入。首轮 target/debug 的 engine add 比对到不同构建 ID，退出 4，驱动退出 1，隔离目录与硬链接已清理。[身份拒绝回执](../tmp/docs-artifacts/testing-batches/hub-project-cache/c1967c784d734f1e8fc3c40667a3ce8b/receipt.ron)
 - 用 `pwsh -NoProfile -File scripts/verify-hub-project-cache.ps1 -BinDir target/debug -FixtureOnly` 运行预建程序，退出 0。Hub 建立 5 个隔离工程，真实 CLI 烘焙得到 327 UTF-16 单元的中文工程根、507 单元的最深图集页。434 单元只读文件和 Junction 的清理探针通过，外部诱饵、宿主 .mengine 与候选程序指纹一致。回执状态为 FixtureOnly，18 个 HC／HCU 用例均为 NotRun。[冒烟回执](../tmp/docs-artifacts/testing-batches/hub-project-cache/6ca387f73300427dbbed6cbf850893f7/receipt.ron) · [操作与文件指纹](../tmp/docs-artifacts/testing-batches/hub-project-cache/6ca387f73300427dbbed6cbf850893f7/hub-cache-verify.log)
 - 正式矩阵待 task_8bfe1bd6 接通缓存命令及逐项 UI 回执，再由 task_34e6c02b 使用固定四程序 Release 执行。原生桌面 HCU-DESK-01 留 task_a11ee928。夹具工作随 Hub 功能计数。
+
+## Hub 缓存事务内核与活动锁（`subtask_597adbd3`）
+
+- 变更路径为 `crates/me-project/src/{cache_paths,cache_inspect,active_lock,cache_journal,cache_platform,cache_verify}.rs`、`crates/me-hub/src/{cache_tx,cache_process,cli,launch_runner}.rs`、`crates/me-cli/src/{cook,main}.rs`、`crates/me-asset/src/cooker/sprite.rs` 及 Editor／Player 的启动入口。维护命令复用同一排他事务，供原生 Hub 状态层接入阶段回调与取消标志。Cook 同时校验父进程、排他锁侧写与事务日志，并在自身仍存活时持有可探测的租约。
+- 单包定向场景覆盖四类统计和字节守恒、旧工程无 Library 零落盘、联接点和共享句柄阻断、只读硬链接保护、四种重启形态，以及子进程必先退出的取消／超时／失败回滚。命令为 `cargo test -q -p me-project --lib cache_`、`cargo test -q -p me-hub --bin me-hub cache_tx::tests`，CLI／Editor／Player 分别做 `cargo check -p <包名> --message-format=short`。本地回执路径为 `tmp/docs-artifacts/testing-batches/hub-cache-subtask-597adbd3/receipt.ron`。
+- 待批次用集成后的固定四程序执行 HC-01～08、HCU-01～10。重点覆盖真实 Cook 连续两轮生成图集、超长路径、匹配 Ready 后才写入最近打开时间、离屏界面取消和重启后的启动回归。回收一旦进入物理删除阶段，再启动时只允许继续清退该隔离树。

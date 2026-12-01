@@ -29,8 +29,22 @@ pub(crate) fn decode_sprite_rgba8(source: &[u8]) -> Result<image::RgbaImage, Ass
 pub fn import_sprite(cache: &CookCache, source_path: &Path, rel_path: &str) -> Result<(AssetMeta, CookedTexture), AssetError> {
     let source = std::fs::read(source_path)?;
     let meta = AssetMeta::load_or_create(source_path, rel_path, ImporterKind::Sprite)?;
+    cook_imported_sprite(cache, &source, meta, rel_path)
+}
+
+/// Cook a Sprite using its authored sidecar without creating or updating source files.
+pub fn import_sprite_readonly(cache: &CookCache, source_path: &Path, rel_path: &str) -> Result<(AssetMeta, CookedTexture, CookKey), AssetError> {
+    let source = std::fs::read(source_path)?;
+    let meta = AssetMeta::read(source_path, rel_path, ImporterKind::Sprite)?;
+    let tag: &[u8] = if meta.sprite.srgb { b"sprite_rgba8_srgb" } else { b"sprite_rgba8_unorm" };
+    let key = CookKey::compute(&source, &[], tag);
+    let (meta, texture) = cook_imported_sprite(cache, &source, meta, rel_path)?;
+    Ok((meta, texture, key))
+}
+
+fn cook_imported_sprite(cache: &CookCache, source: &[u8], meta: AssetMeta, rel_path: &str) -> Result<(AssetMeta, CookedTexture), AssetError> {
     let settings = meta.sprite_settings().ok_or_else(|| AssetError::InvalidSprite(format!("{rel_path} does not use the Sprite importer")))?;
-    let texture = cook_sprite(cache, &source, &settings)?;
+    let texture = cook_sprite(cache, source, &settings)?;
     settings.validate_slices([texture.width, texture.height])?;
     Ok((meta, texture))
 }

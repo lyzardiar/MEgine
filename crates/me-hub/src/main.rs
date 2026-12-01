@@ -1,4 +1,5 @@
 mod catalog;
+mod cache_tx;
 mod cli;
 mod diagnostics_view;
 mod headless_ui;

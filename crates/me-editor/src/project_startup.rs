@@ -1,4 +1,5 @@
 use me_project::{Project, ProjectError, Result, Role, StartupReporter};
+use me_project::active_lock::{ActiveRole, SharedProjectLock};
 use std::ffi::OsString;
 use std::path::PathBuf;
 
@@ -8,6 +9,7 @@ pub(crate) struct Startup {
     pub reporter: StartupReporter,
     pub nographics: bool,
     pub dap_port: Option<u16>,
+    pub cache_lock: Option<SharedProjectLock>,
 }
 
 impl Startup {
@@ -32,20 +34,28 @@ impl Startup {
         }
         let mut reporter = StartupReporter::new(result, Role::Editor, project.as_deref().unwrap_or(std::path::Path::new(".")), scene.as_deref())?;
         let resolved = (|| {
-            let Some(path) = project else { return Ok((None, legacy)); };
+            let Some(path) = project else {
+                let root = std::env::current_dir().and_then(std::fs::canonicalize)
+                    .map_err(|err| ProjectError::new("ProjectUnreadable", err.to_string()))?;
+                let lock = if legacy.is_some() || root.join(me_project::PROJECT_FILE).is_file() {
+                    Some(SharedProjectLock::acquire(&root, ActiveRole::Editor, "Edit")?)
+                } else { None };
+                return Ok((None, legacy, lock));
+            };
             let project = Project::open(&path)?;
             let scene = project.scene(scene.as_deref(), Role::Editor, nographics)?;
             reporter.resolved(&project, &scene)?;
-            Ok((Some(project), Some(project_path(&scene))))
+            let lock = SharedProjectLock::acquire(&project.root, ActiveRole::Editor, "Edit")?;
+            Ok((Some(project), Some(project_path(&scene)), Some(lock)))
         })();
-        let (project, scene) = match resolved {
+        let (project, scene, cache_lock) = match resolved {
             Ok(paths) => paths,
             Err(err) => {
                 if let Err(report_error) = reporter.failed(&err) { eprintln!("{report_error}"); }
                 return Err(err);
             }
         };
-        Ok(Self { project, scene, reporter, nographics, dap_port })
+        Ok(Self { project, scene, reporter, nographics, dap_port, cache_lock })
     }
 }
 
