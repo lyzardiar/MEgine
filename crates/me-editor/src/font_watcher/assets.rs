@@ -5,6 +5,7 @@ use crate::compositor::EditorCompositor;
 use me_app::App;
 use me_asset::{AssetMeta, FontAssetIndex, FontAssetIssue, FontAssetSource, FontImportError, FontImportSettings, FontSummary, ImporterKind};
 use me_ecs::{Entity, Resource, bevy_ecs};
+use me_ui::{CanvasFontFaceKey, MissingGlyphDiagnostic};
 use std::{fs, io::Read, path::{Path, PathBuf}, sync::{Arc, Mutex}, time::SystemTime};
 
 #[derive(Default)]
@@ -24,15 +25,17 @@ impl FileStamp {
 }
 
 #[derive(Resource)]
-struct PublishedIndex(Arc<FontAssetIndex>);
+struct PublishedIndex { index: Arc<FontAssetIndex>, project_stack: Vec<CanvasFontFaceKey> }
 
 pub(crate) fn mount(app: &mut App) { app.world.insert_resource(EditorFontBridge(Arc::new(FontAssets::default()))); }
 
 struct Snapshot { index: Arc<FontAssetIndex>, settings: me_project::ProjectFontSettings }
 impl FontSnapshot for Snapshot {
     fn publish(self: Box<Self>, app: &mut App, compositor: &mut EditorCompositor, _: u64) {
+        let project_stack = self.settings.ordered_refs().filter_map(|reference| self.index.resolve(reference).ok())
+            .map(|source| CanvasFontFaceKey { guid: source.key.guid, face_index: source.key.face_index }).collect();
         compositor.publish_canvas_fonts(app, self.index.clone(), self.settings);
-        app.world.insert_resource(PublishedIndex(self.index));
+        app.world.insert_resource(PublishedIndex { index: self.index, project_stack });
     }
 }
 
@@ -190,20 +193,45 @@ impl FontBackend for FontAssets {
     }
 
     fn choices(&self, app: &App) -> Vec<FontChoice> {
-        app.world.get_resource::<PublishedIndex>().map_or_else(Vec::new, |index| index.0.sources().map(source_choice).collect())
+        app.world.get_resource::<PublishedIndex>().map_or_else(Vec::new, |index| index.index.sources().map(source_choice).collect())
     }
 
     fn resolve(&self, app: &App, reference: &FontRef) -> Result<FontChoice, FontIssue> {
         let index = app.world.get_resource::<PublishedIndex>().ok_or_else(|| FontIssue { code: "FileMissing", message: "Font index has not been published".into() })?;
-        index.0.resolve(reference).map(source_choice).map_err(|error| FontIssue { code: error.code(), message: error.to_string() })
+        index.index.resolve(reference).map(source_choice).map_err(|error| FontIssue { code: error.code(), message: error.to_string() })
     }
 
     fn missing_glyphs(&self, app: &App, entity: Entity) -> Vec<char> {
         let Some(runtime) = app.world.get_resource::<me_ui_bridge::CanvasRuntime>() else { return Vec::new(); };
-        runtime.frame().missing_glyphs().into_iter().filter_map(|issue| (issue.entity_bits == entity.to_bits()).then_some(issue.char_repr)).collect()
+        let Some(index) = app.world.get_resource::<PublishedIndex>() else { return Vec::new(); };
+        let frame = runtime.frame();
+        let mut chain = Vec::new();
+        for &key in frame.font_query(Some(entity)).stack.iter().chain(&index.project_stack) {
+            if !chain.contains(&key) { chain.push(key); }
+        }
+        current_glyph_issues(frame.missing_glyphs(), entity.to_bits(), &chain)
     }
 
     fn specimen(&self, _: &Path, _: &Path, _: u32, _: &str, _: f32, _: Option<f32>) -> Result<Specimen, FontIssue> {
         Err(FontIssue { code: "FontPreviewUnavailable", message: "The isolated Canvas font shaper is unavailable.".into() })
+    }
+}
+
+fn current_glyph_issues(issues: Vec<MissingGlyphDiagnostic>, bits: u64, chain: &[CanvasFontFaceKey]) -> Vec<char> {
+    issues.into_iter().filter_map(|issue| (issue.entity_bits == bits && issue.tried_fonts.as_ref() == chain).then_some(issue.char_repr)).collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn font_card_filters_history_after_local_fallback_edit() {
+        let primary = CanvasFontFaceKey { guid: me_base::AssetGuid::from_hash(b"primary"), face_index: 0 };
+        let fallback = CanvasFontFaceKey { guid: me_base::AssetGuid::from_hash(b"fallback"), face_index: 0 };
+        let issue = MissingGlyphDiagnostic { entity_or_context: "label".into(), entity_bits: 7, font_stack_hash: 4,
+            codepoint: '龘' as u32, char_repr: '龘', tried_fonts: vec![primary].into() };
+        assert_eq!(current_glyph_issues(vec![issue.clone()], 7, &[primary]), ['龘']);
+        assert!(current_glyph_issues(vec![issue], 7, &[primary, fallback]).is_empty());
     }
 }

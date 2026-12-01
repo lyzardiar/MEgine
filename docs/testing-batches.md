@@ -4479,6 +4479,6 @@ CIFU-01 归因：`git diff --numstat af8b921 76af5b2 -- <五个高水位文件>`
 
 - 以共享候选 `4161924` 为验证基线。Editor 复用 `FontAssetIndex`、`ProjectFontSettings`、`CanvasComponentEdit::Text` 和 `CanvasFontAssets`。代码位于 `crates/me-editor/src/{font_importer,font_settings_ui,font_watcher,inspector_font_ui,headless_font_assets}.rs` 及其子模块，现有 Inspector、模态窗和合成器转发到这些入口。`controls.rs` 行数净增 0。
 - Font Importer 使用真实 TTC 验证字面 0→1、GUID 不变及失败 Apply 侧车字节一致。工程配置撤销与场景历史独立，首次写盘后撤销恢复无文件。局部主槽和回退调序经单笔事务，原值重选保持空脏标。200 px 的 Importer 与 UiText 控件共 18 个中心命中，横向溢出 0 px。880×640 下 16 项满栈滚动行程为 527 px，滚到底仍能命中系统回退开关。
-- 共用字体快照在 Scene／Game 前发布。真实 GPU 离屏见证在半写期保留相同 RGBA 和光标，发布帧两视图读取纪元 2，拟合宽 48.00→74.00 px，光标 x 129.00→154.60 px，584 个像素变化。重复输入保持纪元，Editor 外壳图集代际稳定。样张使用单字面独立图集。样张与拾取器均通过原生 IME 事件路由回放，覆盖预编辑和中文提交。
+- 共用字体快照在 Scene／Game 前发布。真实 GPU 离屏见证在半写期保留相同 RGBA 和光标，发布帧两视图读取纪元 2，拟合宽 48.00→74.00 px，光标 x 129.00→154.60 px，584 个像素变化。重复输入保持纪元，Editor 外壳图集代际稳定。样张使用单字面独立图集。样张与拾取器均通过原生 IME 事件路由回放，覆盖预编辑和中文提交。缺字卡按当前字面链筛选，局部回退改动后排除历史链诊断。
 - 定向命令为 `me-editor --nographics --verify-canvas-font-assets <out>`、`cargo test --locked --offline -p me-editor --bin me-editor --config profile.dev.package.me-base.debug=1 --message-format=short -q font_ -- --nocapture` 与 `python -B scripts/check-arch.py`。实际退出码和离屏回执位于 `tmp/docs-artifacts/testing-batches/canvas-font-assets/subtask_3bb8a532/`。
 - 固定 FA-01～08、双端 Release 和 Windows／Web 独立包对账由 `task_4bbc6c87` 验收，原生操作由 `task_fdf19896` 复用同一候选。本条随 Canvas 字体母任务计数。
