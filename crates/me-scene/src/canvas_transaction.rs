@@ -70,7 +70,7 @@ impl CanvasComponentEdit {
             Self::Rect(value) => Self::Rect(swap(&mut entity, &value.map(RectTransform::normalized))),
             Self::Canvas(value) => Self::Canvas(swap(&mut entity, value)),
             Self::Scaler(value) => Self::Scaler(swap(&mut entity, value)),
-            Self::Image(value) => Self::Image(swap(&mut entity, value)),
+            Self::Image(value) => Self::Image(swap(&mut entity, &value.clone().map(UiImage::normalized))),
             Self::Text(value) => Self::Text(swap(&mut entity, value)),
             Self::Button(value) => Self::Button(swap(&mut entity, value)),
             Self::Layer(layer) => Self::Layer(swap(&mut entity, &layer.map(SceneLayer)).map(|layer| layer.0)),

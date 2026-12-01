@@ -4056,6 +4056,13 @@ python scripts/verify-physics-2d-joints.py --editor target/release/me-editor.exe
 - `task_b16023d1` 已补交 [SK-01～SK-12 逐项走查](designs/sprite-skinning-2d-walkthrough.md)。固定 `d5bdb31`，归档 Release Editor SHA-256 为 `5697ac6ec18adb07a739a71e1eda09e39f083bfce20357aa716c9c0b114f0862`。复用 31 项通过、0 项失败的后台回执和 `ui-01…ui-05`，复核双端三帧 RGBA、六顶点及静态回退。绑定、轨道选择与定位、姿态预览、撤销、保存重开、Play／Stop 和视口隔离已有后台证据。200 px 核心布局与抽测命中通过，`#2 Forearm`、`Show Bones` 有文字省略。坏 Rig 就地修复、未知轨显式重绑及完整窄栏判据待补。原生键鼠、焦点和 DPI 待独立 Windows 会话及同指纹程序，当前仅有共用控制台，原固定程序已清理。批次 14 仍为 1/3。
 - `task_779b6d3d` 复用 `resolved_sprite_rig_2d`、`SpriteSkinPose2D` 与 `TwoJointArm` 的关节 `1`、`2`。求解接在固定步骨姿态发布后、渲染提取前，测试末端使用 `LocalOffset([1.0, 0.0])`。场景归档版本按后续合入基线分配。参照 [双骨 IK 规格](designs/sprite-ik-2d.md)。
 
+## Canvas Image 持久化、MSCENE22 迁移与 Prefab 覆盖（`subtask_e8146d36`）
+
+- `crates/me-scene/src/{canvas,canvas_transaction,format}.rs` 和 `format/{binary,upgrade,spawn,legacy}.rs` 接入 `UiImage::normalized`。默认填充在 RON 中省略 `fill` 键，非默认填充随组件保留。`format/legacy/v21.rs` 复用冻结的 Image、Sprite、DrawMode 及 3D 蒙皮记录，并冻结 2D 蒙皮记录。`format/fixtures/image_fill_v21.{bin,ron}` 使用 `af8b921` 的原写入器从相邻 RON 生成，二进制见证 SHA-256 为 `41e2ec8e0ee44cc5d589120fe2bf72abf3af405006725d99d82602184eb1d0fc`。
+- `me_scene::prefab_image_fill::PrefabImageFillField` 提供四个键的枚举和查找。`prefab_image_fill_overrides` 查询正交差异，`merge_prefab_image_fill` 合并并消解同值覆盖，`PrefabAsset::merge_image_fill_overrides` 可在实例化前按源记录 ID 合并。`revert_prefab_image` 生成 `CanvasComponentEdit::Image`，已验证单字段及整组件还原值可走现有事务，保持其他字段与其他组件不变。
+- 快检通过。`cargo test --locked -q -p me-scene image_fill` 为 6 通过、0 失败，退出 0。`cargo test --locked -q -p me-scene --lib format::` 为 92 通过、0 失败，退出 0，含旧档 v2–v21 相关回归及前述 6 项。覆盖默认与部分填充 RON、存读再生成、异常值归一化、MSCENE21 层级及 2D／3D 蒙皮、Prefab 正交覆盖与素材引用保持、作者态快照恢复。
+- 待批次验证。本条随 Canvas 图像填充母任务计数。`task_d56b1fda` 的源注册、实例链接与覆盖集事务尚未合入。接入后将四个键注册到统一 Prefab 查询、传播及还原分派，验证 Inspector 覆盖标记和菜单、单字段与整组件还原时值及覆盖集同事务撤销／重做，以及 Play／Stop 后实例链接与覆盖集恢复。现阶段的场景测试已验证 Image 值与普通事务历史。正式合入前重跑 Scene 填充和历史归档检查。
+
 ## 3D GPU 骨骼蒙皮 Editor 制作入口（`subtask_646e6c99`）
 
 - 接通 `crates/me-editor/src/` 的 Model Importer、实体 Inspector、Hierarchy 和 Animator。预览复用场景骨骼采样，实体遥测读取渲染提交的共享网格及调色板区间。`crates/me-asset/src/gltf_skin.rs` 提供材质摘要，`crates/me-scene/src/` 提供共用采样及 Motion 的场景事务。
