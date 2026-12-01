@@ -4273,3 +4273,24 @@ crew-build -- python -B assets/particles-2d-flipbook/verify.py --editor "$bin/me
 ### 候选交接与待测
 
 实现已合入，候选分支为 `codex/task-d4443f11-particle-flipbook`。固定 Release A～C 与三端包回归交 `task_ae14e91c`，原生拖放、进度滑轨、失焦取消和窄栏视觉走查交 `task_db060a10`。当前三端结论覆盖 Cook 与载荷暂存，目标环境的原生运行纳入批次。归档后续变更需保留 `MSCENE23` 的读档路径。验收依据为 [系统规格](designs/particles-2d-flipbook.md) 与 [编辑器规格](designs/particles-2d-flipbook-ue.md)。
+
+## Sprite 法线编辑器接线（task_ff502162 · subtask_46be4a0e）
+
+- 候选分支为 `codex/task-ff502162-normal-editor`，基线为 `feb9c18`，复用 `2c1a2d7` 的编辑器交互。范围为 `crates/me-editor/src/sprite_importer{.rs,/}`、`sprite_atlas_ui.rs`、`canvas_preview{.rs,/normal_orbit.rs}`、`compositor.rs`、`inspector_lighting_2d.rs`、`lighting_2d_actions{.rs,/fields.rs}`、`lighting_2d_panel.rs`、输入与场景事务接线以及 `sprite_normal_tests.rs`。依据 [编辑器规格 §§1.2–4](designs/sprite-normal-lighting-2d-ue.md)。
+- Sprite 绑定、清除和路径刷新走现行侧车草稿与提交校验。Fix Now 保留原法线 GUID，图集沿现行异步打包与发布。Tile 强度走资产草稿，Sprite 强度和 Point Height 走场景事务。现行相机、Canvas 与粒子接线作为联编回归输入。
+- 依赖模型 `aaa7aa5`。正式集成需提供 `SceneRenderer::bind_sprite_normal_asset(SpriteKey, Option<SpriteTexture>)` 和 `Lighting2DStats::has_active_normal_lit`，其中 `lightmap_slices` 记录逻辑切片数。Lit Orbit 通过隔离的预览场景调用正常渲染路径，方向光场使用 GPU 候选 `b117dc5` 的接口。归档与世界渲染集成由对应分支交付。
+- 定向命令为 `cargo check --locked -p me-editor --message-format=short`、`cargo test --locked -q -p me-editor -- sprite_normal` 和 `cargo test --locked -q -p me-editor -- sprite_normal_slider_transactions_and_play_stop`。待集成后复验 Lit Orbit、Scene／Game 像素、方向切片统计与 Frame Debugger，以及 200 px 实机滚动和混合 DPI 点击。
+
+### 定向验证
+
+在隔离工作树临时叠加模型代码与两处渲染接口的占位实现，检查 UI 与事务。占位实现仅用于编译，方向光场、采样与像素验证留待真实渲染接口。
+
+| 命令 | 退出码 | 结果 |
+| --- | --- | --- |
+| `cargo check --locked -p me-editor --message-format=short`（临时接口） | 0 | 编辑器类型检查通过。 |
+| `cargo test --locked -q -p me-editor -- sprite_normal`（临时接口） | 0 | 3 项通过，含真实控件绑定与草稿写盘、Fix Now 保 GUID、改名与尺寸重导入、预览手势、双页标签与派生切片、Tile 撤销、场景双滑条及 Play／Pause／Stop。首轮退出 101，修正夹具的线性法线图集成员后复跑。 |
+| `python -B scripts/check-arch.py`、`git diff --check` | 0 | 架构检查覆盖 23 个 crate，有 17 个既有文件行数软告警。规格的各模块行数预算全部通过。 |
+| `cargo test --locked -q -p me-editor -- sprite_normal_slider_transactions_and_play_stop`（临时接口） | 0 | 命中 1 项，200 px 的 52 px 数值框、Esc 与失焦、松手单笔记录、撤销重做、Play／Pause／Stop 恢复均通过。 |
+| `cargo check --locked -p me-editor --message-format=short`（模型与当前真实渲染器） | 101 | 两处调用缺少 `bind_sprite_normal_asset`（E0599），混音台缺少 `has_active_normal_lit`（E0609）。 |
+
+临时模型、渲染接口、构建目录与测试工程已从候选工作树清理。后续在共享渲染候选上联编并验证方向像素。

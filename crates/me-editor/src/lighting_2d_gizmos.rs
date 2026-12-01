@@ -167,6 +167,10 @@ pub(crate) fn commit_preview(state: &mut EditorState, app: &mut App, entity: Ent
             let after = std::mem::replace(&mut *light, before.clone());
             (after != before).then_some(Edit::Light2D(Some(after)))
         }),
+        Edit::Sprite(Some(before)) => app.world.get_mut::<me_render::SpriteRenderer>(entity).and_then(|mut sprite| {
+            let after = std::mem::replace(&mut *sprite, before);
+            (after.normal_scale.to_bits() != sprite.normal_scale.to_bits()).then_some(Edit::Sprite(Some(after)))
+        }),
         Edit::ShadowCaster2D(Some(before)) => app.world.get_mut::<ShadowCaster2D>(entity).and_then(|mut caster| {
             let after = std::mem::replace(&mut *caster, before.clone());
             (after != before).then_some(Edit::ShadowCaster2D(Some(after)))
@@ -197,6 +201,10 @@ pub(crate) fn draw(tree: &mut UiTree, parent: UiNodeId, app: &App, state: &Edito
             let widget = kit::icon(tree, "scene_view::light2d_icon", me_ui::icons::lucide::LIGHTBULB, 14.0, [r, g, b, 1.0]);
             tree.set_style(widget, UiStyle { absolute_pos: Some((pos - Vec2::splat(7.0)).to_array()), overlay: true, ..tree.get(widget).unwrap().style });
             tree.add_child(parent, widget);
+            if state.selected == Some(e) {
+                let at = (pos + Vec2::new(12.0, -9.0)).clamp(Vec2::ZERO, Vec2::new((width - 76.0).max(0.0), (height - 18.0).max(0.0)));
+                tag(tree, parent, at, &format!("H: {:.2}", light.height), pk::IC_LIGHT, 76.0);
+            }
         }
     }
     let Some((entity, world)) = chosen(state, app) else { return };

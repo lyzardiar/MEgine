@@ -120,7 +120,7 @@ impl EditorInputController {
         if self.move_sprite_preview(state) { return; }
         if crate::inspector_panel::script_actions::move_scrub(state, app, x) { return; }
         if crate::inspector_particle_2d::pointer_move([x, y], state) || crate::particle_preview::input::captured_move(&mut state.particle_preview, x) { return; }
-        if self.motion_scene_handles(state, app) { return; }
+        if state.sprite_normal_preview.point(self.cursor_px) || self.motion_scene_handles(state, app) { return; }
         self.tile_brush_has_pointer = true;
 
         if self.active_drag.is_some() || self.space_held {
@@ -334,6 +334,10 @@ impl EditorInputController {
             tile_brush::release(state, app);
             return;
         }
+        if !btn_state.is_pressed() && matches!((button, state.sprite_normal_preview.drag),
+            (MouseButton::Left, Some(crate::sprite_importer::normal_map::PreviewDrag::Orbit(_)))
+            | (MouseButton::Middle, Some(crate::sprite_importer::normal_map::PreviewDrag::Pan(_))))
+        { state.sprite_normal_preview.drag = None; return; }
         if self.button_scene_handles(state, app, button, btn_state) { return; }
         if button == MouseButton::Left && btn_state == ElementState::Released && crate::inspector_panel::script_actions::finish_scrub(state, app) { return; }
         let sprite_drag = matches!(self.active_drag, Some(ActiveDrag::SpriteAsset { .. }));
@@ -496,6 +500,7 @@ impl EditorInputController {
                 Some(ActiveDrag::Rect(drag)) => crate::rect_tool::finish(drag, state, app),
                 Some(ActiveDrag::BoneRotate(drag)) => drag.finish(state, true),
                 Some(ActiveDrag::Timeline2d(drag)) => crate::timeline_2d_actions::finish_pointer(drag, state),
+                Some(ActiveDrag::Slider { id, .. }) if id == "Slider_TileNormalScale" => { crate::sprite_importer::tile_normal::finish(state, true); }
                 Some(ActiveDrag::SpriteSlice(drag)) => crate::sprite_slice_editor::finish_drag(state, *drag, self.cursor_px),
                 Some(ActiveDrag::SpriteAsset { path, key, folder, deferred_click, start, moved }) => {
                     crate::inspector_particle_2d::flipbook_actions::cancel_drag(state);
@@ -590,6 +595,19 @@ impl EditorInputController {
             }
         }
 
+        if name == "SpritePreviewBox" && state.selected_asset.as_deref().is_some_and(|path| crate::sprite_importer::is_sprite(state, path)) {
+            use crate::sprite_importer::normal_map::{PreviewDrag, PreviewMode};
+            let drag = match (button, state.sprite_normal_preview.mode) {
+                (MouseButton::Left, PreviewMode::LitOrbit) => Some(PreviewDrag::Orbit(rect)),
+                (MouseButton::Middle, PreviewMode::Albedo) => Some(PreviewDrag::Pan(self.cursor_px)),
+                _ => None,
+            };
+            if let Some(drag) = drag {
+                state.sprite_normal_preview.drag = Some(drag);
+                state.sprite_normal_preview.point(self.cursor_px);
+                return;
+            }
+        }
         if self.press_sprite_preview(state, app, &name, rect, button) { return; }
 
         if name == "scene_view" && button != MouseButton::Left {
@@ -861,7 +879,7 @@ impl EditorInputController {
         if state.open_menu != OpenMenu::SceneContext { state.scene_ctx_point_2d = None; }
         let keep_group_menu = state.open_menu == OpenMenu::Component && name == crate::inspector_canvas_group_actions::ADD;
         let keep_joint_menu = state.open_menu == OpenMenu::Component && matches!(name.as_str(), "P2Add_FixedJoint2D" | "P2Add_HingeJoint2D");
-        if !keep_group_menu && !keep_joint_menu && !crate::script_debug_ui::keep_menu(state, &name) && !crate::lighting_2d_input::keep_menu(state, &name) { state.close_menus(); }
+        if !keep_group_menu && !keep_joint_menu && !crate::script_debug_ui::keep_menu(state, &name) && !crate::lighting_2d_input::keep_menu(state, &name) && !crate::sprite_importer::normal_map::keep_menu(state, &name) { state.close_menus(); }
         if handle_unity_command(&name, state, app, renderer.as_deref_mut()) {
             crate::sprite_authoring_ui::capture_input(state, &name);
             crate::lighting_2d_input::after_command(state, app, &name, self.cursor_px[0]);

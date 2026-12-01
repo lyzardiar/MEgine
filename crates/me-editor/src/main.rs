@@ -99,6 +99,8 @@ mod scene_document;
 mod scene_ops;
 mod script_debug_ui;
 mod sprite_importer;
+#[cfg(test)]
+mod sprite_normal_tests;
 mod sprite_atlas_ui;
 mod sprite_authoring_ui;
 mod inspector_skin2d;

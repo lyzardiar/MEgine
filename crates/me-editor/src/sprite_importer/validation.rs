@@ -55,6 +55,7 @@ pub(super) fn same_settings(a: &SpriteImportSettings, b: &SpriteImportSettings) 
     a == b || a.pixels_per_unit.to_bits() == b.pixels_per_unit.to_bits()
         && a.pivot.map(f32::to_bits) == b.pivot.map(f32::to_bits) && a.border.map(f32::to_bits) == b.border.map(f32::to_bits)
         && a.filter_mode == b.filter_mode && a.srgb == b.srgb && a.mode == b.mode && a.next_slice_id == b.next_slice_id
+        && a.normal_map_guid == b.normal_map_guid && a.normal_map_path == b.normal_map_path
         && a.slices.len() == b.slices.len() && a.slices.iter().zip(&b.slices).all(|(a, b)| a.id == b.id && a.name == b.name && a.rect_px == b.rect_px
             && a.pivot.map(|v| v.map(f32::to_bits)) == b.pivot.map(|v| v.map(f32::to_bits))
             && a.border.map(|v| v.map(f32::to_bits)) == b.border.map(|v| v.map(f32::to_bits)))

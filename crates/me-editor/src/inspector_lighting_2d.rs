@@ -32,6 +32,27 @@ pub(crate) fn renderer_mode(tree: &mut UiTree, app: &App, state: &EditorState, b
         && state.missing_sprite_references.contains(&(sprite.sprite_guid, sprite.sprite_path.clone(), sprite.sprite_slice_id))
     { note(tree, body, "Renderer2dMissing", "Missing Sprite · diagnostic checker stays Unlit", pk::PINK); }
     light_mode(tree, app, state, body, "Seg_Renderer2dLightMode", &sprite.sorting_layer, sprite.light_mode.is_lit(), true);
+    if !sprite.light_mode.is_lit() { return; }
+    let row = property(tree, body, "SpriteNormalScale", "Normal Scale");
+    slider(tree, row, "Slider_SpriteNormalScale", sprite.normal_scale / 2.0, pk::IC_CANVAS, true);
+    fixed_input(tree, state, row, "SpriteNormalScale", sprite.normal_scale);
+    if sprite.normal_scale == 0.0 {
+        note(tree, body, "SpriteNormalScaleHint", "0.00: E_flat planar lighting short-circuit", pk::MUTED);
+    } else if !(0.0..=2.0).contains(&sprite.normal_scale) {
+        note(tree, body, "SpriteNormalScaleHint", "Normal Scale is clamped at runtime. Enter a value from 0.00 to 2.00.", pk::WARN);
+    }
+    use crate::sprite_importer::normal_map::{self as normal, Binding};
+    let albedo = crate::canvas_preview::resolve_sprite_source(state, sprite.sprite_guid, &sprite.sprite_path);
+    let binding = albedo.as_deref().map_or(Binding::Unpaired, |path| {
+        let settings = crate::canvas_preview::asset_meta(path).map(|meta| meta.sprite).unwrap_or_default();
+        normal::for_slice(state, path, &settings, sprite.sprite_slice_id)
+    });
+    let runtime = albedo.as_deref().and_then(crate::canvas_preview::asset_meta).and_then(|meta| {
+        state.sprite_normal_runtime.get(&me_asset::SpriteKey { guid: meta.guid, slice_id: sprite.sprite_slice_id })
+    });
+    let (label, color) = runtime.map_or_else(|| binding.label(), normal::runtime_label);
+    note(tree, body, "Lbl_SpriteNormalBinding", &label, color);
+    button(tree, state, body, "Btn_SpriteOpenImporter", "Open Importer", false, pk::IC_CANVAS, albedo.is_some());
 }
 
 pub(crate) fn light_mode(tree: &mut UiTree, app: &App, state: &EditorState, body: UiNodeId, id: &str, sorting_layer: &str, lit: bool, enabled: bool) {
@@ -77,6 +98,10 @@ fn build_light(tree: &mut UiTree, app: &App, state: &EditorState, body: UiNodeId
                 input(tree, state, row, id, &fmt_num(value));
             }
         }
+        let row = property(tree, body, "Light2dHeight", "Height (Z)");
+        slider(tree, row, "Slider_Light2dHeight", (light.height - 0.05) / 9.95, pk::IC_LIGHT, true);
+        fixed_input(tree, state, row, "Light2dHeight", light.height);
+        note(tree, body, "Light2dHeightHint", "Height sets the incidence angle. Radial falloff uses XY distance.", pk::MUTED);
         if let Some(scale) = actions::transform(&app.world, entity).map(actions::xy_scale) {
             if light.outer_radius * scale <= 1e-5 { note(tree, body, "Light2dWorldR", "World radius ~0: point quad skipped", pk::WARN); }
             else if (scale - 1.0).abs() > 1e-5 {
@@ -229,9 +254,9 @@ fn section(tree: &mut UiTree, parent: UiNodeId, id: &str) -> UiNodeId {
     body
 }
 
-fn property(tree: &mut UiTree, body: UiNodeId, id: &str, label: &str) -> UiNodeId {
+pub(crate) fn property(tree: &mut UiTree, body: UiNodeId, id: &str, label: &str) -> UiNodeId {
     if inspector_available_width(tree, body) >= 260.0 { return prop_row(tree, body, id, label); }
-    note(tree, body, &format!("{id}Caption"), label, pk::TEXT);
+    note(tree, body, &format!("{id}::caption"), label, pk::TEXT);
     let row = kit::row(tree, id, FIELD_H, 5.0, [0.0; 2]);
     tree.add_child(body, row);
     row
@@ -242,10 +267,24 @@ fn pair(tree: &mut UiTree, state: &EditorState, body: UiNodeId, ids: [&str; 2], 
     for (id, value) in ids.into_iter().zip(values) { input(tree, state, row, id, &fmt_num(value)); }
 }
 
+fn fixed_input(tree: &mut UiTree, state: &EditorState, row: UiNodeId, field: &str, value: f32) {
+    fixed_input_named(tree, state, row, field, &format!("Input_{field}"), value);
+}
+
+pub(crate) fn fixed_input_named(tree: &mut UiTree, state: &EditorState, row: UiNodeId, field: &str, id: &str, value: f32) {
+    let slot = kit::fixed(tree, format!("{field}::input_slot"), 52.0, FIELD_H);
+    tree.set_style(slot, UiStyle { direction: me_ui::FlexDir::Row, flex_shrink: 0.0, ..tree.get(slot).unwrap().style });
+    input_named(tree, state, slot, field, id, &fmt_num(value));
+    tree.add_child(row, slot);
+}
+
 pub(crate) fn input(tree: &mut UiTree, state: &EditorState, parent: UiNodeId, field: &str, value: &str) {
-    let id = format!("Input_{field}");
+    input_named(tree, state, parent, field, &format!("Input_{field}"), value);
+}
+
+fn input_named(tree: &mut UiTree, state: &EditorState, parent: UiNodeId, field: &str, id: &str, value: &str) {
     let focused = state.focused_input == FocusedInput::InspectorCanvas && state.numeric_field.as_deref() == Some(field);
-    let box_id = field_box(tree, &id, state.hovered == id);
+    let box_id = field_box(tree, id, state.hovered == id);
     tree.set_style(box_id, UiStyle { width: Some(0.0), border_color: if focused { pk::PINK } else { pk::INPUT_BORDER }, ..tree.get(box_id).unwrap().style });
     let text = if focused {
         tree.spawn(format!("{id}::draft"), WidgetKind::TextInput {
@@ -299,6 +338,18 @@ pub(crate) fn note(tree: &mut UiTree, parent: UiNodeId, id: &str, value: &str, c
 fn wrap_lines(value: &str, width: f32) -> Vec<String> {
     let mut lines = vec![String::new()];
     for word in value.split_whitespace() {
+        if kit::measure(word, 10.5, FontKind::Sans) > width {
+            if !lines.last().unwrap().is_empty() { lines.push(String::new()); }
+            for ch in word.chars() {
+                let line = lines.last_mut().unwrap();
+                line.push(ch);
+                if kit::measure(line, 10.5, FontKind::Sans) > width && line.chars().count() > 1 {
+                    line.pop();
+                    lines.push(ch.to_string());
+                }
+            }
+            continue;
+        }
         let line = lines.last_mut().unwrap();
         if !line.is_empty() && kit::measure(line, 10.5, FontKind::Sans) + kit::measure(word, 10.5, FontKind::Sans) + 5.0 > width {
             lines.push(word.into());
@@ -310,14 +361,14 @@ fn wrap_lines(value: &str, width: f32) -> Vec<String> {
     lines
 }
 
-fn card(tree: &mut UiTree, parent: UiNodeId, id: &str, color: [f32; 4]) -> UiNodeId {
+pub(crate) fn card(tree: &mut UiTree, parent: UiNodeId, id: &str, color: [f32; 4]) -> UiNodeId {
     let fill_color = if color == pk::ERR { [0.212, 0.114, 0.133, 1.0] } else if color == pk::WARN { [0.2, 0.153, 0.094, 1.0] } else { [0.106, 0.165, 0.231, 1.0] };
     let card = tree.spawn(id, WidgetKind::Panel, UiStyle { pad: Some([6.0, 5.0, 6.0, 5.0]), gap: 3.0, flex_shrink: 0.0, corner_radius: 4.0, border_width: 1.0, border_color: color, fill_color, ..Default::default() });
     tree.add_child(parent, card);
     card
 }
 
-fn slider(tree: &mut UiTree, row: UiNodeId, id: &str, fraction: f32, color: [f32; 4], enabled: bool) {
+pub(crate) fn slider(tree: &mut UiTree, row: UiNodeId, id: &str, fraction: f32, color: [f32; 4], enabled: bool) {
     let hit = tree.spawn(id, WidgetKind::Panel, UiStyle { flex_grow: 2.0, width: Some(0.0), height: Some(FIELD_H), justify: Some(Align::Center), corner_radius: 0.0, ..Default::default() });
     let t = if fraction.is_finite() { fraction.clamp(0.0, 1.0) } else { 0.0 };
     let track = tree.spawn(format!("{id}::track"), WidgetKind::Panel, UiStyle { direction: me_ui::FlexDir::Row, height: Some(4.0), align_items: Some(Align::Center), corner_radius: 0.0, fill_color: pk::INPUT, ..Default::default() });

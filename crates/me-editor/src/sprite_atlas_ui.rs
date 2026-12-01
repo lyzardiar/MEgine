@@ -241,16 +241,22 @@ pub(crate) fn build(tree: &mut UiTree, state: &EditorState, path: &Path, w: f32,
     picker(tree, state, body, "SpriteAtlasSizePickBtn", "Max Page Size", &draft.author.max_page_size.to_string());
     edit_field(tree, state, body, "AtlasPadding", "Padding (px)", &draft.padding_value(), draft.invalid_padding.is_some());
     members::build(tree, state, body, draft, [w, h]);
+    if let Some(manifest) = &draft.packed {
+        let summary = manifest.normal_summary;
+        layout::message(tree, body, "SpriteAtlasNormalSummary", &format!("Paired Normal Textures: {} · Auto-derived Slices: {}", summary.paired_normal_textures, summary.derived_slices), pk::MUTED);
+    }
     let can_submit = draft.can_apply();
     let pack_label = if draft.packing() { "Packing…" } else if draft.packed.is_some() { "Repack" } else { "Pack" };
     layout::buttons_enabled(tree, state, body, "SpriteAtlasActions", width, [
         ("SpriteAtlasRevertBtn", "Revert", !draft.packing()), ("SpriteAtlasApplyBtn", "Apply", can_submit),
         ("SpriteAtlasPackBtn", pack_label, can_submit && !draft.author.entries.is_empty()),
     ]);
-    if let Some(error) = draft.load_error.as_deref().or(draft.error.as_deref()).or(draft.publication_error.as_deref()) {
+    if let Some(error) = draft_diagnostic(draft) {
         issue(tree, body, "AtlasError", error, width);
         if error.contains("Ownership conflict:") {
             action(tree, state, body, "SpriteAtlasLocateConflictBtn", "Locate Other Atlas");
+        } else if normal_conflict_paths(error).is_some() {
+            layout::buttons(tree, state, body, "SpriteAtlasNormalConflictActions", width, &[("SpriteAtlasConflictLocate_0", "Locate first albedo"), ("SpriteAtlasConflictLocate_1", "Locate second albedo")]);
         }
     }
     if draft.invalid_padding.is_some() { issue(tree, body, "AtlasPaddingError", "Padding requires an integer from 2 to 8 px.", width); }
@@ -268,7 +274,8 @@ pub(crate) fn build(tree: &mut UiTree, state: &EditorState, path: &Path, w: f32,
     tree.add_child(body, pagers);
     let count = manifest.entries.iter().filter(|entry| entry.page_index == page.page_index).count();
     let usage = page.occupied_pixels as f64 / (f64::from(page.width) * f64::from(page.height)) * 100.0;
-    layout::message(tree, body, "AtlasPageSummary", &format!("{} · {} × {} px · {count} entries · {usage:.0}%", if page.srgb { "sRGB" } else { "Linear" }, page.width, page.height), pk::MUTED);
+    let format = if page.srgb { "sRGB (Albedo · Transparent)" } else { "Linear (Normal · #8080FF)" };
+    layout::message(tree, body, "AtlasPageSummary", &format!("{format} · {} × {} px · {count} entries · {usage:.0}%", page.width, page.height), pk::MUTED);
     layout::buttons(tree, state, body, "AtlasPreviewTools", width, &[("SpriteAtlasFitBtn", "Fit"), ("SpriteAtlasOneToOneBtn", "1:1"), ("SpriteAtlasPaddingToggle", "Padding"), ("SpriteAtlasInspectEntryBtn", "Entries")]);
     if let Some(reason) = draft.page_preview_error(page.page_index) {
         issue(tree, body, "AtlasPageFallback", &format!("Source fallback · page_index {} · {count} affected entries (see Entries). {reason}", page.page_index), width);
@@ -306,6 +313,16 @@ pub(crate) fn build(tree: &mut UiTree, state: &EditorState, path: &Path, w: f32,
         layout::message(tree, body, "AtlasEntryDetail", &format!("{caption} · {:?} px · {:?}", entry.content_rect_px, entry.filter_mode), pk::HI);
     }
     root
+}
+
+fn draft_diagnostic(draft: &AtlasDraft) -> Option<&str> { draft.load_error.as_deref().or(draft.error.as_deref()).or(draft.publication_error.as_deref()) }
+
+fn normal_conflict_paths(error: &str) -> Option<[&str; 2]> {
+    let (_, conflict) = error.split_once(" has conflicting rectangles ")?;
+    let (_, origins) = conflict.split_once(" from ")?;
+    let (first, second) = origins.split_once(" and [")?;
+    let (_, second) = second.split_once(" from ")?;
+    Some([first, second])
 }
 
 fn preview_outline(tree: &mut UiTree, view: UiNodeId, name: &str, [x, y, w, h]: [f32; 4], color: [f32; 4]) {
@@ -377,6 +394,13 @@ pub(crate) fn handle_command(name: &str, state: &mut EditorState) -> bool {
     }
     if matches!(name, "SpriteAtlasApplyBtn" | "SpriteAtlasPackBtn") { save(state, name == "SpriteAtlasPackBtn"); return true; }
     if name == "SpriteAtlasRevertBtn" { revert(state); return true; }
+    if let Some(index) = name.strip_prefix("SpriteAtlasConflictLocate_").and_then(|raw| raw.parse::<usize>().ok()) {
+        if let Some(relative) = state.sprite_atlas.as_ref().and_then(draft_diagnostic).and_then(normal_conflict_paths).and_then(|paths| paths.get(index).copied()) {
+            let source = state.project_root.join(relative);
+            if source.is_file() && source.starts_with(&state.assets_root) { crate::tile_palette::reveal_path(state, source); }
+        }
+        return true;
+    }
     if name == "SpriteAtlasLocateConflictBtn" {
         let draft = state.sprite_atlas.as_ref().unwrap();
         if let Some(reason) = &draft.error
