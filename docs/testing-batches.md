@@ -4384,5 +4384,6 @@ crew-build -- python -B assets/particles-2d-flipbook/verify.py --editor "$bin/me
 - 显式 Re-scan 使用 `EditorState::reload_prefab_sources` 执行完整源对账。Apply 入口保留控件 ID，待核心提供安全写回和同帧传播契约后启用。
 - 定向命令 `cargo check -q -p me-editor --message-format=short`。共享输入挂点接入并包含 `task_25e4667d` 夹具时，执行 `cargo test -q -p me-editor prefab_ui_fixture_headless -- --ignored --nocapture`。夹具在独立任务工作树时使用 `ME_PREFAB_FIXTURE_ROOT` 指向仓库根。覆盖双实例、窄栏几何与命中、定位、焦点、字段和组件还原、源恢复、Play 门控及根放置。
 - 界面候选基于核心 `cc52826`。事件转接位于 `tmp/docs-artifacts/testing-batches/prefab-instance-overrides/subtask-d45bd1eb/prefab-ui-event-hooks-cc52826.patch`，在该基线应用检查通过，SHA-256 为 `50cd65a6b8bdd91dd80ee2baa2f0067f8733d8aaeb1f112bbf99df6916c73567`。
-- 单包类型检查退出 0。基于独立夹具 `7f9e277` 的双实例与 200 px 布局、局部还原与焦点、四态源恢复与 Play 门控三项无头用例通过。200 px 浮层宽 192 px，色块输入不少于 102 px，命中与蓝条／细分隔线零圆角通过断言。无头回执位于同一产物目录的 `editor-prefab-*.txt`。
+- 定向无头验收使用独立夹具 `7f9e277`，在应用共享事件补丁的候选上执行 `cargo test --locked -p me-editor --bin me-editor prefab_ui_fixture_headless -- --ignored`。4 项通过，0 项失败。覆盖双实例切换、非跳转定位、层级锁提示、四态源恢复和 Play 门控、字段与组件三态还原、整实例保留根放置、解构撤销、浮层与字段返焦。200 px 浮层宽 192 px，色块输入不少于 102 px，控件命中以及蓝条、细分隔线零圆角均通过断言。
+- 字段输入期间按 Tab 先在原对象结算草稿，再进入 Inspector 焦点顺序。根放置提示比较解析后的源坐标，测试覆盖实例坐标为零、源坐标非零和两者同为非零同值。定向回执位于同一产物目录的 `editor-prefab-ui-candidate.txt`。
 - 待批次验证 PF-00～PF-10 完整序列、Canvas 图像填充和 T7 独立 Player。PF-DESK-01 标记 waiting，需人工操作原生窗口。风险集中在共享分发合入和跨模块运行。

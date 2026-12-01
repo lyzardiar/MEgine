@@ -217,6 +217,17 @@ fn prefab_ui_fixture_headless_layout_and_selection() {
     assert_eq!(inspector.sprite(201).order_in_layer, 0);
     assert_eq!(inspector.state.focused_input, FocusedInput::None);
     assert!(inspector.state.numeric_field.is_none() && inspector.state.numeric_draft.is_empty());
+
+    inspector.select(101);
+    inspector.state.focused_input = FocusedInput::InspectorCanvas;
+    inspector.state.numeric_field = Some("OrderInLayer".into());
+    inspector.state.numeric_draft = "11".into();
+    inspector.tree(200.0);
+    inspector.press(KeyCode::Tab);
+    assert_eq!(inspector.sprite(101).order_in_layer, 11);
+    assert_eq!(inspector.sprite(201).order_in_layer, 0);
+    assert_eq!(inspector.state.focused_input, FocusedInput::None);
+    assert_eq!(prefab_ops::keyboard_target(&inspector.state).as_deref(), Some("OrderDecBtn"));
 }
 
 #[test]
@@ -245,15 +256,34 @@ fn prefab_ui_fixture_headless_local_reverts_and_focus() {
     assert_eq!(inspector.sprite(101).order_in_layer, 0);
     let history = inspector.undo_len();
     inspector.state.focus_panel = FocusPanel::Hierarchy;
+    let menu = crate::context_menus::build_hierarchy_context_menu(&inspector.app, &inspector.state);
+    for control in ["HierDelBtn", "HierCutBtn", "UnparentBtn", "HierMoveUpBtn", "HierMoveDownBtn"] {
+        assert!(menu.iter().any(|item| matches!(item, crate::menu_engine::MenuEntry::Item { id, enabled: false, .. } if id == control)), "{control}");
+    }
     inspector.press(KeyCode::Delete);
     assert_eq!(inspector.undo_len(), history);
     assert_eq!(inspector.state.status_message, super::TOP_LOCK);
+    rect(&inspector.tree(200.0), "InspPrefabBanner::lock0");
     inspector.select(100);
     let root = inspector.tree(200.0);
     inspector.click(&root, "PrefabRevertAllBtn", MouseButton::Left);
     let root_pos = inspector.app.world.get::<LocalTransform>(inspector.entity(100)).unwrap().translation;
     assert_eq!(root_pos, [-2.0, 0.0, 0.0]);
     assert_eq!(inspector.sprite(201).color, GREEN);
+
+    let path = inspector.project.asset(SOURCE);
+    let mut source: me_scene::format::PrefabAsset = ron::from_str(&fs::read_to_string(&path).unwrap()).unwrap();
+    source.entities.iter_mut().find(|record| record.stable_id == 10).unwrap().translation = root_pos;
+    fs::write(&path, ron::to_string(&source).unwrap()).unwrap();
+    prefab_ops::rescan_sources(&mut inspector.state, &mut inspector.app);
+    let root = inspector.tree(200.0);
+    inspector.click(&root, "PrefabOverridesBtn", MouseButton::Left);
+    assert!(find_rect(&inspector.tree(200.0), "PrefabOvrPlacementNote").is_none());
+    inspector.press(KeyCode::Escape);
+    inspector.field(100, "transform.translation", &[0.0f32; 3]);
+    let root = inspector.tree(200.0);
+    inspector.click(&root, "PrefabOverridesBtn", MouseButton::Left);
+    rect(&inspector.tree(200.0), "PrefabOvrPlacementNote");
 }
 
 #[test]

@@ -213,9 +213,17 @@ fn note(tree: &mut UiTree, parent: UiNodeId, id: &str, text: &str) {
 }
 
 fn root_placement(app: &App, root: Entity) -> Option<String> {
-    if let Some(rect) = app.world.get::<RectTransform>(root) && rect.anchored_position != [0.0; 2] {
-        return Some(format!("({}, {})", crate::insp_widgets::fmt_num(rect.anchored_position[0]), crate::insp_widgets::fmt_num(rect.anchored_position[1])));
+    let node = linked(app, root)?;
+    let resolved = super::resolved(node);
+    let differs = |key, nonzero| {
+        if resolved { super::prefab_ops::origin_preview(app, root, node, key).is_some() } else { nonzero }
+    };
+    if let Some(rect) = app.world.get::<RectTransform>(root) {
+        let [x, y] = rect.anchored_position;
+        if differs("rect_transform.anchored_position", [x, y] != [0.0; 2]) {
+            return Some(format!("({}, {})", crate::insp_widgets::fmt_num(x), crate::insp_widgets::fmt_num(y)));
+        }
     }
     let pos = app.world.get::<me_ecs::LocalTransform>(root)?.translation;
-    (pos != [0.0; 3]).then(|| format!("({}, {}, {})", pos[0], pos[1], pos[2]))
+    differs("transform.translation", pos != [0.0; 3]).then(|| format!("({}, {}, {})", pos[0], pos[1], pos[2]))
 }

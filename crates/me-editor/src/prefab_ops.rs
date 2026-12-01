@@ -294,7 +294,22 @@ pub(crate) fn click(name: &str, state: &mut EditorState, app: &mut App) -> bool 
 
 pub(crate) fn key(code: KeyCode, shift: bool, state: &mut EditorState, app: &mut App) -> bool {
     if code == KeyCode::Escape && dismiss(state) { return true; }
-    if state.focused_input != FocusedInput::None || state.focus_panel != FocusPanel::Inspector { return false; }
+    if state.focus_panel != FocusPanel::Inspector { return false; }
+    if state.focused_input != FocusedInput::None {
+        if code != KeyCode::Tab || state.open_menu != OpenMenu::None
+            || state.inspected_entity().and_then(|entity| linked(app, entity)).is_none() { return false; }
+        let from = match state.focused_input {
+            FocusedInput::InspectorName => Some("InspEntityName".into()),
+            FocusedInput::InspectorNumber => state.numeric_field.as_ref().map(|field| format!("Scrub_{field}")),
+            FocusedInput::InspectorCanvas => state.numeric_field.as_ref().map(|field| {
+                let control = format!("CanvasEdit_{field}");
+                if state.prefab_ui.tab_order.borrow().contains(&control) { control } else { field.clone() }
+            }),
+            _ => return false,
+        };
+        crate::keyboard::finish_text_focus(state, app);
+        if let Some(from) = from { state.prefab_ui.keyboard = Some(from); }
+    }
     if state.open_menu == OpenMenu::PrefabOverrides {
         let rows = state.prefab_ui.popup_rows.borrow();
         let selected = state.prefab_ui.keyboard.as_deref().unwrap_or("");
@@ -347,16 +362,18 @@ pub(crate) fn key(code: KeyCode, shift: bool, state: &mut EditorState, app: &mut
     }
     if code == KeyCode::Tab {
         let ids = state.prefab_ui.tab_order.borrow();
-        let index = ids.iter().position(|id| state.prefab_ui.keyboard.as_ref() == Some(id));
-        let next = match index {
-            Some(index) if shift => index.checked_sub(1),
-            Some(index) => Some(index + 1),
-            None if shift => ids.len().checked_sub(1),
-            None => Some(0),
-        }.and_then(|index| ids.get(index)).cloned();
+        let count = ids.len();
+        if count == 0 { return false; }
+        let current = ids.iter().position(|id| state.prefab_ui.keyboard.as_ref() == Some(id));
+        let next = match current {
+            Some(index) if shift => index.checked_sub(1).unwrap_or(count - 1),
+            Some(index) => (index + 1) % count,
+            None if shift => count - 1,
+            None => 0,
+        };
+        let next = ids[next].clone();
         drop(ids);
-        if let Some(id) = next { focus(state, id); return true; }
-        state.prefab_ui.keyboard = None;
+        focus(state, next); return true;
     }
     false
 }
