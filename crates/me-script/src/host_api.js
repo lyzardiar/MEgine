@@ -9,6 +9,12 @@
         const groupWrite = (op) => entity === undefined ? controlWrite(op) : write(op);
         const read = (op) => (target = entity) => call(token, op, target);
         return {
+            scene: freeze({
+                load: (specifier) => call(token, "sceneLoad", undefined, specifier),
+                loadByIndex: (index) => call(token, "sceneLoadByIndex", undefined, index),
+                current: () => call(token, "sceneCurrent"),
+                lastError: () => call(token, "sceneLastError"),
+            }),
             findEntityByName(name) {
                 const entity = call(token, "findEntityByName", name);
                 return entity === null ? null : freeze(entity);

@@ -1,6 +1,6 @@
 use crate::{
     CachedTsTranspileLoader, CanvasValueEvent, MAX_UI_CALLBACK_DEPTH, NoScriptHostAdapter, QuickJsVm, ScriptDebugHook, ScriptError, ScriptFault, ScriptFaultKind,
-    ScriptCanvasState, ScriptGameInput, ScriptHost, ScriptHostAdapter, ScriptInputSample, ScriptLog, ScriptLogLevel, ScriptLogOrigin, ScriptSourceLoader, StackFrameMapper,
+    SceneSwitchQueue, ScriptCanvasState, ScriptGameInput, ScriptHost, ScriptHostAdapter, ScriptInputSample, ScriptLog, ScriptLogLevel, ScriptLogOrigin, ScriptSourceLoader, StackFrameMapper,
     host_api::{Invocation, LOGS_PER_FRAME, ScriptTime},
     lifecycle::{PlaySession, SlotKey, world_slots},
     runtime_api::ScriptCanvasInputClaim,
@@ -104,15 +104,20 @@ fn preflight_with(world: &mut World, options: &ScriptSessionOptions, loader: &dy
     if failures.is_empty() { Ok(()) } else { Err(ScriptPreflightError { failures }) }
 }
 
-/// Create the Play VM and execute initial Awake/Enable before Canvas enters Play.
+/// Start a clean Play context and execute initial Awake/Enable before Canvas enters Play.
 /// The project host supplies the validated root and its resolved optional entry.
 pub fn begin_play_session(world: &mut World, options: ScriptSessionOptions) -> Result<(), ScriptSessionStartError> {
     let loader = options.source_loader()?;
     if options.mode == ScriptSessionMode::Player { preflight_with(world, &options, loader.as_ref())?; }
     let mapper = options.stack_mapper.clone().or_else(|| Some(Rc::new(loader.clone())));
-    let mut next = ScriptHost::new()?;
+    let reuse_context = world.get_non_send::<ScriptHost>().is_some_and(|host| !host.enabled && host.fresh_session_context);
+    let mut next = if reuse_context { world.remove_non_send::<ScriptHost>().unwrap() } else { ScriptHost::new()? };
+    next.fresh_session_context = false;
     if options.mode == ScriptSessionMode::Editor {
-        if let Some(hook) = options.debug_hook { next.vm.enable_debugger(hook, mapper.clone())?; }
+        if let Some(hook) = options.debug_hook && let Err(error) = next.vm.enable_debugger(hook, mapper.clone()) {
+            if reuse_context { world.insert_non_send(next); }
+            return Err(error.into());
+        }
     }
     if let Some(mut previous) = world.remove_non_send::<ScriptHost>() {
         shutdown(world, &mut previous);
@@ -145,7 +150,7 @@ pub fn begin_play_session(world: &mut World, options: ScriptSessionOptions) -> R
     Ok(())
 }
 
-/// Run reverse-order teardown, destroy the VM and retain pending logs for the host to drain.
+/// Run reverse-order teardown and GC, retaining logs and a clean VM context for the next session.
 pub fn end_play_session(world: &mut World) {
     let Some(mut host) = world.remove_non_send::<ScriptHost>() else { return; };
     if !host.enabled {
@@ -153,12 +158,14 @@ pub fn end_play_session(world: &mut World) {
         return;
     }
     shutdown(world, &mut host);
-    match QuickJsVm::new() {
+    host.diagnostics.mapper = None;
+    match host.vm.reset_session() {
         Ok(vm) => {
             host.vm = vm;
             host.enabled = false;
+            host.fresh_session_context = true;
             host.last_metrics = Default::default();
-            host.diagnostics.mapper = None;
+            host.diagnostics.log_counts.clear();
             world.insert_non_send(host);
         }
         Err(error) => tracing::error!(%error, "failed to recreate idle script host"),
@@ -169,8 +176,11 @@ fn shutdown(world: &mut World, host: &mut ScriptHost) {
     host.vm.script.host.invalidate_snapshot();
     if let Some(debug) = &host.vm.script.debug { debug.quiesce(); }
     if let Some(mut session) = host.session.take() {
+        host.vm.script.host.scene_teardown = true;
         session.stop(world, &mut host.vm, &mut host.diagnostics);
+        host.vm.script.host.scene_teardown = false;
     }
+    if host.enabled && let Some(mut queue) = world.get_resource_mut::<SceneSwitchQueue>() { queue.take_pending(); }
     host.diagnostics.pause_requested = false;
     world.remove_resource::<ScriptGameInput>();
     let canvases: Vec<_> = world.query_filtered::<Entity, me_ecs::With<ScriptCanvasState>>().iter(world).collect();
@@ -373,6 +383,9 @@ impl ScriptDiagnostics {
     }
 
     pub fn callback_logs(&mut self, origin: &ScriptLogOrigin, invocation: &mut Invocation) {
+        if invocation.scene.ignored_during_teardown {
+            self.diagnostic(origin.clone(), ScriptLogLevel::Warn, "SceneSwitchIgnoredDuringTeardown: ignored a scene switch request during teardown".into());
+        }
         for (level, message) in invocation.logs.drain(..) {
             let key = (origin.entity_bits.filter(|_| origin.slot_id.is_some()), origin.slot_id);
             let count = self.log_counts.entry(key).or_default();

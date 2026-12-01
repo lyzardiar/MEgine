@@ -27,7 +27,26 @@ export interface ScriptInputSample {
     leftStick: ScriptVec2;
   }>[];
 }
+export interface ActiveSceneInfo {
+  readonly name: string;
+  readonly path: string;
+  readonly buildIndex: number | null;
+  readonly enabledCount: number;
+}
+export interface SceneSwitchError {
+  code: string;
+  message: string;
+}
+export interface SceneApi {
+  /** Queue a project-relative path or unique short name. Invalid syntax returns false. */
+  load(pathOrUniqueName: string): boolean;
+  /** Queue a build index. The scene catalog resolves it at the frame boundary. */
+  loadByIndex(buildIndex: number): boolean;
+  current(): ActiveSceneInfo;
+  lastError(): SceneSwitchError | null;
+}
 export interface ScriptHostApi {
+  readonly scene: SceneApi;
   getInput(): ScriptInputSample;
   getBodyVelocity2D(target?: EntityId | null): ScriptVec2 | null;
   getCanvasSize(target?: EntityId | null): ScriptVec2 | null;
@@ -143,4 +162,5 @@ export type BehaviourModule<F extends Record<string, ScriptFieldSchema> = Record
 } & ThisType<{[K in keyof F]: ScriptFieldTypes[F[K]["type"]]} & Record<string, unknown>>;
 declare global {
   const ME: ScriptHostApi;
+  const me: ScriptHostApi;
 }

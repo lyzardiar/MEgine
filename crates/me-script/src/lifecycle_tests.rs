@@ -13,6 +13,9 @@ mod typescript_tests;
 #[path = "canvas_group_tests.rs"]
 mod canvas_group_tests;
 
+#[path = "scene_switch_tests.rs"]
+mod scene_switch_tests;
+
 struct Project(PathBuf);
 
 impl Project {

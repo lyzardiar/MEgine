@@ -5,6 +5,7 @@ use me_ecs::{Entity, HierarchyOrder, LocalTransform, SceneActive, SceneHierarchy
 use rquickjs::{Array, Ctx, Error, Exception, FromJs, Function, IntoJs, Object, Persistent, Value, function::Opt, object::Property};
 use std::{cell::{Cell, RefCell}, collections::{HashMap, HashSet}, rc::Rc};
 use crate::{CanvasGroupState, CanvasGroupWrite, canvas_group::{CanvasGroupLayoutChanged, GroupField, group_target}};
+use crate::scene_switch::{SceneCallback, SceneSwitchQueue, SceneSwitchTarget};
 
 pub(crate) const MAX_TEXT_BYTES: usize = 16 * 1024;
 pub(crate) const LOGS_PER_FRAME: usize = 64;
@@ -111,6 +112,7 @@ impl Snapshot {
 }
 
 enum StagedOp {
+    RequestSceneSwitch(SceneSwitchTarget),
     CanvasGroup(Entity, CanvasGroupWrite),
     Position(Entity, [f32; 3]),
     Transform(Entity, LocalTransform),
@@ -125,6 +127,7 @@ enum StagedOp {
 impl StagedOp {
     fn target(&self) -> Entity {
         match self {
+            Self::RequestSceneSwitch(..) => unreachable!("scene switches are world operations"),
             Self::CanvasGroup(entity, _) => *entity,
             Self::Position(entity, _) | Self::Transform(entity, _) | Self::Text(entity, _)
             | Self::SpriteOrder(entity, _) | Self::SpriteColor(entity, _) | Self::Active(entity, _) | Self::Canvas(entity, _, _) | Self::Runtime(entity, _) => *entity,
@@ -133,6 +136,7 @@ impl StagedOp {
 
     fn commit(self, world: &mut World, adapter: &dyn ScriptHostAdapter, snapshot: Option<&mut EntitySnapshot>) -> bool {
         match self {
+            Self::RequestSceneSwitch(..) => unreachable!("scene switches commit to the frame queue"),
             Self::CanvasGroup(..) => unreachable!("CanvasGroup writes need the full commit outcome"),
             Self::Position(entity, position) => {
                 if let Some(mut transform) = world.get_mut::<LocalTransform>(entity) {
@@ -192,6 +196,7 @@ pub(crate) struct Invocation {
     snapshot: Rc<Snapshot>,
     ops: Vec<StagedOp>,
     invalid: Option<String>,
+    pub scene: SceneCallback,
     pub logs: Vec<(ScriptLogLevel, String)>,
 }
 
@@ -243,6 +248,7 @@ pub(crate) struct HostBridge {
     next_token: u32,
     canvas_dispatch: Option<CanvasDispatch>,
     canvas_events: Vec<CanvasValueEvent>,
+    pub scene_teardown: bool,
     warned_canvas_groups: HashSet<(Option<(u64, u32)>, u64)>,
 }
 
@@ -265,7 +271,9 @@ impl HostBridge {
         })?;
         let factory: Function = ctx.eval(include_str!("host_api.js"))?;
         let bridge: Object = factory.call((call,))?;
-        ctx.globals().prop("ME", Property::from(bridge.get::<_, Object>("global")?))?;
+        let api: Object = bridge.get("global")?;
+        ctx.globals().prop("ME", Property::from(api.clone()))?;
+        ctx.globals().prop("me", Property::from(api))?;
         Ok(Persistent::save(ctx, bridge))
     }
 
@@ -283,7 +291,8 @@ impl HostBridge {
         let token = self.next_token.checked_add(1).expect("script bridge token exhausted");
         self.next_token = token;
         let snapshot = self.snapshot.get_or_insert_with(|| Rc::new(Snapshot::capture(world, adapter))).clone();
-        let invocation = Invocation { token, entity, snapshot, ops: Vec::new(), invalid: None, logs: Vec::new() };
+        let scene = SceneCallback::capture(world, self.scene_teardown);
+        let invocation = Invocation { token, entity, snapshot, scene, ops: Vec::new(), invalid: None, logs: Vec::new() };
         debug_assert!(self.current.borrow().is_none());
         *self.current.borrow_mut() = Some(invocation);
         token
@@ -299,7 +308,9 @@ impl HostBridge {
         let mut invalidate_snapshot = cached.is_none();
         let mut canvas_group_changed = false;
         for op in ops {
-            if let StagedOp::Canvas(entity, command, notify) = op {
+            if let StagedOp::RequestSceneSwitch(target) = op {
+                world.get_resource_or_init::<SceneSwitchQueue>().request(target);
+            } else if let StagedOp::Canvas(entity, command, notify) = op {
                 let changes = adapter.apply_canvas_control(world, entity, command);
                 // A group write can change controls other than the command's target.
                 cached = None;
@@ -362,8 +373,16 @@ fn dispatch<'js>(ctx: &Ctx<'js>, current: &RefCell<Option<Invocation>>, token: u
         let active = current.borrow();
         let invocation = valid_invocation(active.as_ref(), token)
             .ok_or_else(|| Exception::throw_type(ctx, "script host API requires an active callback"))?;
+        if let Some(result) = invocation.scene.query(ctx, op) { return result; }
         (invocation.entity, invocation.snapshot.clone())
     };
+    if matches!(op, "sceneLoad" | "sceneLoadByIndex") {
+        let mut active = current.borrow_mut();
+        let invocation = active.as_mut().unwrap();
+        let Some(target) = invocation.scene.request(op, b) else { return false.into_js(ctx); };
+        invocation.ops.push(StagedOp::RequestSceneSwitch(target));
+        return true.into_js(ctx);
+    }
     let a = a.unwrap_or_else(|| Value::new_undefined(ctx.clone()));
     if op == "getInput" { return snapshot.input.to_js(ctx).map(Object::into_value); }
     if op == "findEntityByName" {

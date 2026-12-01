@@ -58,6 +58,12 @@ Author: MiYu。2026-10-23起执行，规则入口为[AGENTS.md](../AGENTS.md)。
 - `cargo clippy --offline --locked -p me-gpu --all-targets --no-deps -- -D warnings` 基线报 `viewport_blit.rs` 两条 `too_many_arguments`，固定候选通过。联合检查 `cargo clippy --offline --locked -p me-gpu -p me-editor --all-targets --no-deps -- -D warnings` 中 `me-editor` 的 13 条不同诊断与基线逐项一致，现有捕获接线未使用和 `compositor.rs`、`frame_debugger_panel.rs`、`frame_debugger_input.rs`、`workspace.rs` 诊断仍阻塞整 crate。包含依赖的联合检查还受 `me-render` 四处参数数量诊断阻塞。完整冻结捕获预览随集成任务复验。
 - 可应用补丁、固定测试程序校验值及原始日志位于 `tmp/docs-artifacts/testing-batches/frame-debugger/task_b2edc260/`。
 
+### 场景切换 QuickJS 与 SDK（`subtask_8758a06e`，归属 `task_44bd08dc`）
+
+- 变更路径为 `crates/me-script/src/` 下的场景请求队列、宿主桥接、Play/VM 生命周期、SDK 声明及定向测试。
+- 定向命令为 `cargo test --locked --offline -q -p me-script scene_switch`。覆盖输入边界、回调异常回滚、帧内覆盖去重、查询与脚本实例连续性、析构重入、旧任务释放和模块重载。
+- 待批次验证为按 `docs/designs/project-scene-list.md` 的 C4/C5 在 Editor Play 与 Player 验证帧边界消费、失败诊断和脚本连续性，以及成功切场后新场景启动与 Stop 恢复。集成需核对宿主发布活跃场景、写入失败结果与启动脚本的顺序。现有 `me_script::preflight` 检查入口与脚本资产可读取性，目标脚本语法和静态导入的阶段一校验需在主任务覆盖。
+
 ## 当前批次 B001
 
 - 计数起点：`f90ccb1ac6fede47ff1b7a4909ecc93babed7d95`之后的新功能／修复任务。

@@ -69,16 +69,16 @@ pub struct QuickJsVm {
 
 impl QuickJsVm {
     pub fn new() -> Result<Self, ScriptError> {
-        let mut vm = Self::with_memory_limit(128 * 1024 * 1024)?;
-        vm.install_sdk_constants()?;
-        vm.install_host()?;
-        vm.ensure_command_buffer(1024 * TRANSFORM_CMD_STRIDE_BYTES)?;
-        Ok(vm)
+        Self::with_memory_limit(128 * 1024 * 1024)?.initialize_session()
     }
 
     pub(crate) fn with_memory_limit(bytes: usize) -> Result<Self, ScriptError> {
         let runtime = Runtime::new().map_err(|e| ScriptError::Js(e.to_string()))?;
         runtime.set_memory_limit(bytes);
+        Self::with_runtime(runtime)
+    }
+
+    fn with_runtime(runtime: Runtime) -> Result<Self, ScriptError> {
         let watchdog = Watchdog::install(&runtime);
         let context = Context::full(&runtime).map_err(|e| ScriptError::Js(e.to_string()))?;
 
@@ -91,6 +91,27 @@ impl QuickJsVm {
             cmd_capacity: 0,
             reload_generation: 0,
         })
+    }
+
+    fn initialize_session(mut self) -> Result<Self, ScriptError> {
+        self.install_sdk_constants()?;
+        self.install_host()?;
+        self.ensure_command_buffer(1024 * TRANSFORM_CMD_STRIDE_BYTES)?;
+        Ok(self)
+    }
+
+    pub(crate) fn reset_session(self) -> Result<Self, ScriptError> {
+        let Self { script, context, runtime, .. } = self;
+        drop(script);
+        drop(context);
+        runtime.run_gc();
+        // Pending Promise jobs retain their old context. Dropping the runtime discards them without executing them.
+        if runtime.is_job_pending() {
+            drop(runtime);
+            return Self::new();
+        }
+        runtime.set_loader(rquickjs::loader::BuiltinResolver::default(), rquickjs::loader::BuiltinLoader::default());
+        Self::with_runtime(runtime)?.initialize_session()
     }
 
     pub fn reload_generation(&self) -> u64 {
