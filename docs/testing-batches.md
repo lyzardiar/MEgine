@@ -2868,6 +2868,14 @@ Editor 硬件／禁用模式生成的 `event_order.ron` SHA-256 均为 `e19e09ff
 - Tilemap 绘制默认受光，可用 ECS `LightMode2D::Unlit` 覆盖。外部临时绘制组默认保持原色，生产者可在源实体挂载 `LightMode2D::Lit`。场景侧可从现有 `solid_cell_outlines` 按块修订发布经验证的世界多边形至 `TilemapShadowOutlines2D`，发布链路与含孔轮廓由集成任务校验。当前主线与场景候选 `28316c5` 的格式及旧归档迁移存在合入冲突。
 - 随 `task_21c2b121` 计入批次。待集成候选执行 `me-editor --nographics --verify-lighting-2d <输出目录>` 及光照规格 §5 的 Player 离屏用例，核对场景持久化、Scene 预览与 Game 隔离、三种 Canvas 模式、HDR 附件回放与像素相机。不同视口采用不同物理切片时，关注可见 Tilemap 受光缓存的重新上传。
 
+## Frame Debugger RenderGraph 面板与双向定位（`subtask_0856c6e3`）
+
+- 基于 `f48984e` 顺序移植 `76e9049`、`823d18c`。在 `crates/me-editor/src/frame_debugger_graph_*.rs` 用 `FrozenCapture::shared_report` 读取冻结 v2 报告，按提交号和节点 ID 定位，筛选后的节点及泳道行由绘制和键盘共用。详情展示 RAW／WAW、剔除理由、闭区间与实际物理槽。
+- `crates/me-editor/src/{frame_debugger_actions.rs,frame_debugger_panel.rs,frame_debugger_tree.rs,frame_debugger_input.rs,keyboard.rs,controls/wheel.rs,tool_state.rs}` 负责宿主接线。事件跳转统一调用 `set_step`，子 Pass 按实际事件区间落到末步。零 Pass／剔除只切详情，图外步保留冻结图并显示提交状态。失效清理图选择与滚动状态，重捕从新报告重建。`crates/me-ui/src/text.rs` 增加未命名资源的斜体角色。
+- 按 UE §2～4 保留三域焦点、筛选、缩放及 300 px 宽的收纳与独立泳道滚动。窄栏优先展示图外事件和已完成提交，宽栏保留槽位分配及节省量。合成测试覆盖同名节点的提交身份、跳步、附件、快捷键、布局边界、纯 2D／v1 和失效重捕。
+- 定向执行 `cargo test --locked -q -p me-editor --bin me-editor -- frame_debugger`，12 通过、0 失败、152 筛除。合成 UI 树检查 300、559、560、859、860、959、960 和 1400 px，覆盖装饰节点点击、静止槽名列、Compact 横滚、Split 与失效后的按钮和 F5 重捕。
+- 无窗口驱动与真实 PBR、混合帧、纯 2D、禁计时的固定候选验证交 `task_3e650705`，原生窄窗与键盘走查交 `task_6b925492`。重点对账真实 Bloom 子 Pass、截断回放、资源失效和实际文字排布。用例与判定见 [RenderGraph UE §5](designs/render-graph-inspection-ue.md#5-可复现走查步骤与实现后验收清单rgi-01--rgi-08)。
+
 ## 2D 粒子作者配置（`subtask_d740a013`，归入 `task_a0b0b69f`）
 
 变更路径为工作区 `Cargo.toml`、`Cargo.lock` 和 `crates/me-vfx/{Cargo.toml,src/lib.rs,src/config.rs,src/config/tests.rs}`。定向执行 `cargo check --locked --offline -p me-vfx`、`cargo test -q --locked --offline -p me-vfx --lib config::` 和 `git diff --check`，9 项通过、0 项失败。用例覆盖作者缺省值、主发射器 RON、数值边界、首错路径、原始 Sprite 引用往返及大小／RGBA 采样。
