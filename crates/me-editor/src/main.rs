@@ -530,6 +530,13 @@ fn main() {
         }
         return;
     }
+    if let Some(result) = headless_canvas::scene_list::run_if_requested(&args) {
+        if let Err(error) = result {
+            eprintln!("Project scene list verification failed: {error}");
+            std::process::exit(1);
+        }
+        return;
+    }
     if let Some(result) = headless_lighting_2d::run_if_requested(&args) {
         if let Err(error) = result {
             eprintln!("2D lighting verification failed: {error}");

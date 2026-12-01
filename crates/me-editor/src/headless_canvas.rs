@@ -31,6 +31,8 @@ mod focus_nav;
 mod modes;
 mod physics;
 mod rule_tile;
+#[path = "headless_scene_list.rs"]
+pub(crate) mod scene_list;
 mod tilemap;
 
 const DIMENSIONS: [u32; 2] = [1600, 900];
@@ -467,14 +469,18 @@ impl Verification {
     }
 
     fn with_gpu(root: &Path, dimensions: [u32; 2], gpu: Arc<GpuDevice>) -> Self {
-        let target = OffscreenCaptureTarget::new(&gpu, dimensions[0], dimensions[1]);
-        let compositor = EditorCompositor::new(gpu.clone(), target.format);
         let mut state = EditorState::default();
         state.project_root = root.to_owned();
         state.open_project_assets_dir(root.join("assets"));
         state.apply_layout(EditorLayout::Default);
         let mut app = build_editor_app(true);
         app.tick_edit_only();
+        Self::with_editor(app, state, dimensions, gpu)
+    }
+
+    fn with_editor(app: App, state: EditorState, dimensions: [u32; 2], gpu: Arc<GpuDevice>) -> Self {
+        let target = OffscreenCaptureTarget::new(&gpu, dimensions[0], dimensions[1]);
+        let compositor = EditorCompositor::new(gpu.clone(), target.format);
         Self { app, state, controls: EditorInputController::default(), compositor, gpu, target, dimensions }
     }
 

@@ -1,0 +1,28 @@
+(
+    schema_version: 11,
+    name: "DraftSandbox",
+    entities: [
+        (
+            stable_id: 1, name: "MainCamera", tag: "", parent_id: None, sibling_index: 1,
+            translation: (0.0, 0.0, 10.0), rotation: (0.0, 0.0, 0.0, 1.0), scale: (1.0, 1.0, 1.0),
+            camera: Some((projection: Orthographic, orthographic_size: 4.5, clear_flags: SolidColor,
+                fov_y_degrees: 60.0, near: 0.1, far: 100.0,
+                clear_color: (0.18, 0.17, 0.13, 1.0), active: true)),
+        ),
+        (
+            stable_id: 10, name: "PortalCanvas", tag: "", parent_id: None, sibling_index: 10,
+            translation: (0.0, 0.0, 0.0), rotation: (0.0, 0.0, 0.0, 1.0), scale: (1.0, 1.0, 1.0),
+            rect_transform: Some((anchor_min: (0.0, 0.0), anchor_max: (1.0, 1.0), size_delta: (0.0, 0.0))),
+            ui_canvas: Some((render_mode: ScreenSpaceOverlay, pixel_perfect: true, scale_mode: ScaleWithScreenSize,
+                reference_resolution: (320.0, 180.0), match_width_or_height: 0.5)),
+        ),
+        (
+            stable_id: 11, name: "PortalTitle", tag: "", parent_id: Some(10), sibling_index: 11,
+            translation: (0.0, 0.0, 0.0), rotation: (0.0, 0.0, 0.0, 1.0), scale: (1.0, 1.0, 1.0),
+            rect_transform: Some((anchor_min: (0.5, 0.5), anchor_max: (0.5, 0.5), pivot: (0.5, 0.5),
+                anchored_position: (0.0, 14.0), size_delta: (200.0, 30.0))),
+            ui_text: Some((text: "DRAFT SANDBOX", font_size: 16.0, h_align: Center, v_align: Middle,
+                wrap: false, raycast_target: false)),
+        ),
+    ],
+)

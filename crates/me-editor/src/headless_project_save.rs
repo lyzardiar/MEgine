@@ -41,10 +41,7 @@ fn open(root: &Path, size: f32) -> Result<(EditorState, App, PathBuf), Box<dyn E
     if !project.manifest.script_entry.is_empty() || project.script_warning().is_some() || project.assets != project.root.join("assets") {
         return Err("expected an Empty project with its assets mounted and an empty script entry".into());
     }
-    let scene = project.scene(None, Role::Editor, true)?.absolute;
-    let mut state = EditorState::for_project(project.root, project.assets);
-    let mut app = build_editor_app(true);
-    state.open_scene_document(&scene, &mut app)?;
+    let (state, mut app, scene) = open_project_scene(project, None)?;
     let mut cameras = app.world.query::<(&SceneName, &Camera3D)>();
     let mut cameras = cameras.iter(&app.world);
     let valid = cameras.next().is_some_and(|(name, camera)| name.0 == "MainCamera" && camera.active
@@ -59,5 +56,13 @@ fn open(root: &Path, size: f32) -> Result<(EditorState, App, PathBuf), Box<dyn E
     if find_named_rect(&tree, "game_view").is_none() || find_named_rect(&tree, "GameNoCameraWarning").is_some() {
         return Err("Game viewport missing or showing a missing-camera warning".into());
     }
+    Ok((state, app, scene))
+}
+
+pub(crate) fn open_project_scene(project: Project, override_path: Option<&Path>) -> Result<(EditorState, App, PathBuf), Box<dyn Error>> {
+    let scene = project.scene(override_path, Role::Editor, true)?.absolute;
+    let mut state = EditorState::for_project(project.root, project.assets);
+    let mut app = build_editor_app(true);
+    state.open_scene_document(&scene, &mut app)?;
     Ok((state, app, scene))
 }
