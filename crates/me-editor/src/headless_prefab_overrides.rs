@@ -23,7 +23,8 @@ const RIGHT: [u64; 5] = [200, 201, 202, 203, 204];
 const IDS: &[&str] = &[
     "T0", "T1", "T2a", "T2b", "T3", "T4", "T5.1", "T5.2", "T5.3", "T5.4", "T6", "T7",
     "T8a", "T8b", "T8c", "T9a", "T9b", "PF-00", "PF-01", "PF-03", "PF-04",
-    "PF-09", "PF-10", "CIFU-11",
+    "ui_image.fill.method", "ui_image.fill.origin", "ui_image.fill.amount", "ui_image.fill.clockwise",
+    "PF-09", "PF-10", "CIFU-11", "CIFU-11.compat", "CIFU-11.propagation", "CIFU-11.component", "CIFU-11.play_stop",
 ];
 
 pub(crate) fn run_if_requested(args: &[String]) -> Option<Result> {

@@ -36,9 +36,11 @@ impl Editor {
         let tabs = |id: &str| Box::new(DockNode::Tabs { tabs: vec![DockTab::new(id, id, true)], active: 0 });
         let left = if width >= 1600 { 275.0 } else { 180.0 };
         let available = width as f32 - left - 6.0;
+        let viewport = Box::new(DockNode::Split { axis: SplitAxis::Vertical, ratio: 0.7,
+            first: tabs("scene_view"), second: tabs("project") });
         self.state.dock.main = DockNode::Split { axis: SplitAxis::Horizontal, ratio: left / (width as f32 - 3.0), first: tabs("hierarchy"),
             second: Box::new(DockNode::Split { axis: SplitAxis::Horizontal, ratio: (available - inspector) / available,
-                first: tabs("scene_view"), second: tabs("inspector") }) };
+                first: viewport, second: tabs("inspector") }) };
         self.state.dock.maximized = None;
         self.size = [width, height];
     }

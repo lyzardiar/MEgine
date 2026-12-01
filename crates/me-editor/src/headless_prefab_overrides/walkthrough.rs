@@ -119,6 +119,7 @@ pub(super) fn dual(editor: &mut Editor, output: &Path, report: &mut Report) -> R
         editor.state.reload_prefab_sources(&mut editor.app);
         editor.select(201)?;
         editor.click("PrefabSelectAssetBtn")?;
+        node(&editor.tree(), "ProjectMain")?;
         let right = editor.entity(201)?;
         require(editor.state.selected_asset.as_deref() == Some(path.as_path()) && editor.state.inspected_entity() == Some(right),
             "Select did not locate the source while preserving the selected instance")?;
@@ -215,7 +216,7 @@ fn marker(editor: &mut Editor, key: &str, expected: bool) -> Result {
 }
 
 fn export(editor: &mut Editor, output: &Path, evolved: Option<&(SceneAsset, Frames)>) -> Result<(Value, SceneAsset, Frames)> {
-    editor.shortcut(KeyCode::KeyS);
+    save(editor)?;
     let path = editor.path(DUAL);
     let bytes = fs::read(&path)?;
     editor.open(DUAL)?;
@@ -228,7 +229,7 @@ fn export(editor: &mut Editor, output: &Path, evolved: Option<&(SceneAsset, Fram
         require(&scene == t6_scene, "T7 reopened scene differs from T6")?;
         pixels::identical(&frames, t6_frames)?;
     }
-    editor.shortcut(KeyCode::KeyS);
+    save(editor)?;
     require(fs::read(&path)? == bytes, "second Ctrl+S changed the RON bytes")?;
     editor.history_is(0, 0, false)?;
     let saved = load_scene_ron(&path)?;
@@ -259,6 +260,13 @@ fn export(editor: &mut Editor, output: &Path, evolved: Option<&(SceneAsset, Fram
     let receipt = json!({"scene_bin": binary, "scene_bin_blake3": blake3::hash(&fs::read(output.join(binary))?).to_hex().to_string(),
         "scene_ron": format!("project/{}/{DUAL}", super::FIXTURE), "history": editor.history_receipt(), "instances": instances, "captures": captures});
     Ok((receipt, scene, frames))
+}
+
+fn save(editor: &mut Editor) -> Result {
+    let saves = |editor: &Editor| editor.state.console_logs.iter().filter(|entry| entry.message.starts_with("Saved scene -> ")).count();
+    let before = saves(editor);
+    editor.shortcut(KeyCode::KeyS);
+    require(saves(editor) == before + 1 && !editor.state.scene_dirty, "Ctrl+S did not save the isolated scene")
 }
 
 fn unavailable(editor: &mut Editor, report: &mut Report, scene: &SceneAsset, frames: &Frames) -> Result {
@@ -358,10 +366,9 @@ pub(super) fn legacy(editor: &mut Editor, report: &mut Report) -> Result {
             }
         }
         ids.sort_unstable();
-        require(ids == [500, 501, 502, 503], format!("T9b expected fixed authored IDs 500..503, got {ids:?}"))?;
-        let record = record(&scene, new_root_id)?;
-        require(record.translation == [2.0, 0.0, 0.0], format!("T9b root placement {:?}", record.translation))?;
-        editor.history_is(1, 0, true)?;
-        require([fs::read(&path)?, fs::read(&meta)?] == bytes, "legacy source or sidecar changed when instantiated")
+        let placement = record(&scene, new_root_id)?.translation;
+        require([fs::read(&path)?, fs::read(&meta)?] == bytes, "legacy source or sidecar changed when instantiated")?;
+        require(ids == [500, 501, 502, 503] && placement == [2.0, 0.0, 0.0] && editor.history() == [1, 0] && editor.state.scene_dirty,
+            format!("T9b expected IDs 500..503, placement [2, 0, 0] and history 1/0/true; got IDs {ids:?}, placement {placement:?}, history {}", editor.history_receipt()))
     })
 }

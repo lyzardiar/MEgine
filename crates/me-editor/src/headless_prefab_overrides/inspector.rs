@@ -5,7 +5,6 @@ use super::walkthrough::{binding, keys, record};
 use winit::keyboard::KeyCode;
 
 pub(super) fn topology(editor: &mut Editor, report: &mut Report) -> Result {
-    use crate::control_actions::handle_unity_command;
     report.check(&["PF-09"], || {
         editor.layout([1600, 900], 360.0);
         editor.open(DUAL)?;
@@ -17,14 +16,15 @@ pub(super) fn topology(editor: &mut Editor, report: &mut Report) -> Result {
         node(&editor.tree(), "InspPrefabBanner::lock0")?;
         editor.history_is(0, 0, false)?;
         editor.click("OpenAddCompBtn")?;
-        require(handle_unity_command("AddComp_Light", &mut editor.state, &mut editor.app, None), "Add Point Light command was not handled")?;
+        editor.click("MenuSub_comp-render-2d")?;
+        editor.click("AddComp_Light2D")?;
         let scene = editor.scene();
         let row = record(&scene, 101)?;
-        require(row.point_light.is_some(), "added Point Light is missing")?;
-        keys(row, &["point_light"])?;
-        node(&editor.tree(), "Fold_PointLight::added_badge")?;
+        require(row.light_2d.is_some(), "added Light 2D is missing")?;
+        keys(row, &["light_2d"])?;
+        node(&editor.tree(), "Fold_Light2D::added_badge")?;
         editor.history_is(1, 0, true)?;
-        editor.click("CompMenu_PointLight")?;
+        editor.click("CompMenu_Light2D")?;
         editor.click("CompCtx_RemoveAddedComp")?;
         require(editor.scene() == before, "Revert Added Component failed")?;
         editor.history_is(2, 0, true)?;
