@@ -4531,3 +4531,51 @@ $lighting = 'assets/lighting-2d-mvp/scenes/Main.mscene.ron'
 & $player --project . --scene $lighting --frames 24 --gpu-profile-report "$proof/player.json"
 & $player --project . --scene $lighting --frames 24 --gpu-profile-report "$proof/player-disabled.json" --no-gpu-timestamps
 ```
+
+## 实时 GPU Profiler 固定 Release 采样与捕获回归（task_35205c5e）
+
+**GP-07 两次失败，其他 GP 用例和捕获回归通过。** 从干净的 `a20f2250fdbcf4e2bdb41bc3b8b4dff2f62ceb89` 同次构建并冻结 Release Editor／Player，Git 树 `3d85be4ad8a73fa0013bcdf265b3d6a919284702`。Rust／Cargo 1.100.1，Windows x86_64 MSVC，`--locked`，Release ThinLTO／16 codegen units，使用共享 `target/`。构建及双端 `--engine-info` 退出 `0`，构建前后源码干净。复算前置 18 份证据，沿用历史 Debug 结果及 `task_9dfcc2c0` 的 Frame Debugger 对照口径，本次 Release 实跑独立取证。[构建输入](../tmp/docs-artifacts/testing-batches/gpu-profiler-live/task_35205c5e/source-inputs.json) · [候选清单](../tmp/docs-artifacts/testing-batches/gpu-profiler-live/task_35205c5e/candidate.json) · [前置证据核对](../tmp/docs-artifacts/testing-batches/gpu-profiler-live/task_35205c5e/prior-evidence.json)
+
+| 固定产物 | SHA-256 |
+| --- | --- |
+| `target/gpu-profiler-release-a20f225/bin/me-editor.exe` | `a34000927c646e08889a738e086915ac8da6f0e7c037fcac55f1f061fcf79d1a` |
+| `target/gpu-profiler-release-a20f225/bin/me-player.exe` | `3d4a5bdd339e1f06ceb54fb0c510f9fec6effb0db1be2470dbde05679e7dc203` |
+
+隔离工作目录 `tmp/gp-qa-3520`。实际构建、测试与驱动命令如下。驱动保存每个宿主的完整 argv、退出码和日志 SHA-256。首轮驱动退出 `1`，唯一非零子进程为 GP-07。余下 7 个离屏子进程均退出 `0`，4 组独立像素比较通过。单独复跑 GP-07 亦退出 `1`。[构建日志](../tmp/docs-artifacts/testing-batches/gpu-profiler-live/task_35205c5e/release-build.log) · [逐命令与像素回执](../tmp/docs-artifacts/testing-batches/gpu-profiler-live/task_35205c5e/run-receipt.json) · [GP-07 复跑 argv](../tmp/docs-artifacts/testing-batches/gpu-profiler-live/task_35205c5e/overhead-r2-command.json)
+
+```powershell
+cargo build --locked --release -p me-editor -p me-player --message-format=short -v
+cargo test --locked -p me-gpu -p me-render -p me-editor -p me-player --lib --bins --message-format=short -- timestamp gpu_profiler gpu_profile_runner args::tests frame_debugger::graph_tests --test-threads=1
+python -B scripts/check-arch.py
+crew-build -- python -B <证据目录>/run-fixed.py <证据目录> <隔离源码根>
+crew-build -- <冻结Player> --project <隔离源码根> --scene assets/lighting-2d-mvp/scenes/Main.mscene.ron --width 1280 --height 720 --gpu-profile-report <证据目录>/player-overhead-r2.json --benchmark-overhead
+```
+
+### GP-UT 与运行矩阵
+
+跨包退出 `0`，35 通过、0 失败，1 个既有 GPU smoke 保持忽略，实际离屏验证由冻结 Editor 入口完成。架构退出 `0`，17 条文件长度软告警。GP-UT-01 乱序回填及轮询上限、02 区间并集、03 迟到／中止与世代隔离、04 四槽耗尽和复用、05 回绕／异常／截断、06 分位数均通过。[跨包逐项日志](../tmp/docs-artifacts/testing-batches/gpu-profiler-live/task_35205c5e/cross-package.log)
+
+| 用例 | 固定 Release 实测 |
+| --- | --- |
+| GP-01 | 通过。Editor 180／180 就绪，180 次轮询、零等待、零槽耗尽。Player 硬件档 180 帧，179 就绪、1 收尾中止、182 次含收尾轮询，映射请求与结算数相等。 |
+| GP-02 | 通过。SSAO 开启／关闭各 60 帧，关闭时两节点均剔除、零 SSAO 查询。仅雾效 8 帧均有独立 `depth_coverage_pass`，两 SSAO 节点仍剔除。 |
+| GP-03 | 通过。两种窗口尺寸固定 Game 目标时 Pass 序列一致，Game 隐藏／复现及 Scene 切换世代隔离。 |
+| GP-04 | 通过。暂停只收割 1 次，冻结 F399、前向 F398 和 Clear 世代 17→18 通过。同目标捕获 F453 实时写入 0，旧冻结报告及预览相同，随后恢复实时采样。 |
+| GP-05 | 通过。双端硬禁用零 QuerySet／Buffer 创建、写入、解析、拷贝、映射、轮询及等待，Player 保留 180 条 CPU 样本，GPU 耗时为空。 |
+| GP-06 | 通过。真实未启用 TIMESTAMP_QUERY 的注入设备降级为 AdapterFeatureMissing，零 GPU 采样交通，CPU 继续工作。Compute 缺失对照保留 Render 计时。 |
+| GP-07 | 失败。两轮录制工况均出现槽耗尽丢样，详见下表。 |
+| GP-08 | 通过。880×640／180 px 面板内两条 Pass 行完整，4 处中心命中及 6 个键盘操作通过。 |
+
+实机为 AMD Radeon RX 6800 XT／Vulkan，AMD 驱动 26.11.2。启用档设备具有 TIMESTAMP_QUERY，硬禁用档没有。原 Frame Debugger Editor Canvas／PBR 两组 1298×426，以及 Player 1280×720 PBR 常规对捕获末步、常规对捕获进程常规输出，共四组最大 RGBA 通道差及变化像素均为 `0`。原捕获 RON 与 PNG 已留存。[Editor 采样明细](../tmp/docs-artifacts/testing-batches/gpu-profiler-live/task_35205c5e/editor-hardware/summary.json) · [禁用回执](../tmp/docs-artifacts/testing-batches/gpu-profiler-live/task_35205c5e/editor-disabled/summary.json) · [Player 冻结报告](../tmp/docs-artifacts/testing-batches/gpu-profiler-live/task_35205c5e/player-frame-debugger/report.ron)
+
+### GP-07 两轮证据
+
+两轮都每工况预热 60 帧，按 A→B→C→C→B→A 交错 5 轮，每段 150 帧，A／B／C 分别实测 1500 帧。A／B 的初始化及稳态采样交通均为零，C 两轮各轮询 1500 次，稳态分配与等待均为零。复跑预热另有 1 次槽耗尽，表中只计测量段。
+
+| 轮次 | 直接开销 P50／P95（µs） | B−A 绝对差（µs） | C−B CPU 差（µs） | 稳态槽耗尽丢样 | 退出码 |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| 首轮 | 31.4／49.2 | 1.1 | 53.9 | 23 | 1 |
+| 复跑 | 31.3／55.4 | 8.1 | 69.4 | 5 | 1 |
+| §3.3 门槛 | ≤50／≤150 | ≤15 | ≤100 | 0 | 0 |
+
+保持 GP-07 门禁失败，冻结候选及回执供修复复现，`task_87127957` 的通过后正式交接暂未执行。真实停靠与 DPI 归原生批次。自动审批拦截本单抓帧工程的递归删除，已从证据目录移至 `tmp/gpu-profiler-35205c5e-capture-scratch`，约 867 MiB，尚未删除。[首轮基准](../tmp/docs-artifacts/testing-batches/gpu-profiler-live/task_35205c5e/player-overhead.json) · [复跑基准](../tmp/docs-artifacts/testing-batches/gpu-profiler-live/task_35205c5e/player-overhead-r2.json) · [总回执](../tmp/docs-artifacts/testing-batches/gpu-profiler-live/task_35205c5e/receipt.json)
