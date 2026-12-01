@@ -17,24 +17,28 @@ pub struct PrefabReconcileReport {
 
 /// Reconcile author records in place. Unavailable sources retain their materialized records and links.
 pub fn reconcile_scene_prefabs(scene: &mut SceneAsset, registry: &mut PrefabSourceRegistry) -> Result<PrefabReconcileReport, Error> {
-    reconcile(scene, registry, None)
+    reconcile(scene, registry, |_| true, true)
 }
 
 pub(in crate::prefab_diff) fn reconcile_root(scene: &mut SceneAsset, registry: &mut PrefabSourceRegistry, root: u64) -> Result<PrefabReconcileReport, Error> {
-    reconcile(scene, registry, Some(root))
+    reconcile(scene, registry, |id| id == root, true)
 }
 
-fn reconcile(scene: &mut SceneAsset, registry: &mut PrefabSourceRegistry, only: Option<u64>) -> Result<PrefabReconcileReport, Error> {
+pub(crate) fn reconcile_selected_prefabs(scene: &mut SceneAsset, registry: &mut PrefabSourceRegistry, roots: &HashSet<u64>) -> Result<PrefabReconcileReport, Error> {
+    reconcile(scene, registry, |id| roots.contains(&id), false)
+}
+
+fn reconcile(scene: &mut SceneAsset, registry: &mut PrefabSourceRegistry, includes: impl Fn(u64) -> bool, reserve_all_sources: bool) -> Result<PrefabReconcileReport, Error> {
     let mut report = PrefabReconcileReport::default();
     let mut groups = BTreeMap::<u64, Vec<usize>>::new();
     for (index, record) in scene.entities.iter().enumerate() {
-        if let Some(link) = &record.prefab_link && only.is_none_or(|root| root == link.instance_root_id) { groups.entry(link.instance_root_id).or_default().push(index); }
+        if let Some(link) = &record.prefab_link && includes(link.instance_root_id) { groups.entry(link.instance_root_id).or_default().push(index); }
     }
     if groups.is_empty() { return Ok(report); }
     let mut staged = scene.entities.clone();
     let mut occupied = staged.iter().map(|record| record.stable_id).collect::<HashSet<_>>();
     reserve_missing_record_ids(staged.clone(), &mut occupied);
-    let source_refs: HashSet<_> = staged.iter().filter_map(|record| record.prefab_link.as_ref().map(|link| &link.source)).collect();
+    let source_refs: HashSet<_> = staged.iter().filter_map(|record| record.prefab_link.as_ref().filter(|link| reserve_all_sources || includes(link.instance_root_id)).map(|link| &link.source)).collect();
     for source in source_refs {
         if let Some(template) = &registry.register(source).template {
             reserve_missing_record_ids(template.entities.clone(), &mut occupied);

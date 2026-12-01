@@ -9,6 +9,9 @@ use bevy_ecs::prelude::*;
 use me_ecs::{LocalTransform, ParentEntity, SiblingIndex, tilemap::Tilemap};
 use std::collections::{BTreeSet, HashMap, HashSet};
 
+#[path = "prefab_transaction/apply.rs"]
+pub(super) mod apply;
+
 #[derive(Clone, Debug)]
 pub(super) struct PrefabNodeSnapshot {
     pub entity: Entity,

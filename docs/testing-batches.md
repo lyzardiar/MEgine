@@ -4503,3 +4503,18 @@ crew-build -- python -B scripts/verify-sprite-normal-2d.py --candidate (git rev-
 - 定向场景回归 `cargo test --locked -q -p me-scene --lib --message-format=short -- --test-threads=1 format:: prefab_diff:: prefab_transaction_tests`，124 项通过，退出 `0`。四组资产、侧车、引用、旧版及双档探针通过 `cargo test --locked -q -p me-scene --test prefab_override_fixtures --message-format=short`，4 项通过，退出 `0`。`npm.cmd run check:asset-meta` 和 `python -B scripts/check-arch.py` 均退出 `0`，架构门禁有 19 条文件软上限告警。
 - Editor 定向无窗口命令 `cargo run --locked -q -p me-editor --message-format=short -- --nographics --verify-prefab-overrides tmp/docs-artifacts/task_57dd82a9/r2`，50 项通过，0 失败及跳过，退出 `0`。覆盖 T0～T9、PF-00～PF-10、CIFU-11。T7 重开为 0 撤销、0 重做、未置脏，导出含两个实例的 `summary.json`、物化 BIN 及 1280×720、1024×768 两档 Editor RGBA8，各档通过 10 个像素探针。回执位于 `tmp/docs-artifacts/testing-batches/prefab-instance-overrides/task_57dd82a9/t7-editor/`，`summary.json` 的 SHA-256 为 `466fda5fe7b6f8989cdef9e66142f3d6f511d37cc9955c17b175fdb68a025d93`，BIN 的 SHA-256 为 `5cbabb9d4dbb172ee2816f983df95bb58c7935d4fd07bc3b3d0dbc0c996dc3e3`。
 - 风险集中在多种历史归档、共享输入路由和打包后的物化数据。固定 Release、无源独立 Player 的双档全帧核对由 `task_78bfcbd2` 执行。原生窗口 `PF-DESK-01` 由 `task_409695d1` 复核。源资产 Apply 写回入口待单独交付。
+
+## Prefab Apply 源写回与实例同步（task_4c513352）
+
+- 基于 `f41de27` 和 `prefab-instance-overrides-ue.md` §4。`crates/me-scene/src/prefab_transaction/apply.rs` 提供 `preview_prefab_apply`、`commit_prefab_apply`，覆盖字段、组件与整实例。按源 GUID 和稳定成员 ID 定位。整实例保留根名、根放置与场景附加对象。内部引用按源 ID 写回，再映射到各实例自身；外部引用在预检中按键报错。
+- `crates/me-asset/src/{prefab_index,file,meta}.rs` 用同目录临时文件发布现有 `.prefab.ron`，发布前核对确认时的源与侧车字节。先在内存验证源和同场实例的补丁，再写当前 schema 并同步现有实体句柄。侧车字节及 GUID 保真，场景文件仍由显式保存写入。源版本或选区变化需重新审阅，跨文件历史保持原栈。
+- `crates/me-scene/tests/prefab_apply.rs` 以隔离 BannerUnit 双实例实测字段与组件按键传播、组件新增和移除、整实例与内部引用、外部改写和异实例引用、Windows 文件占用及重试、同 GUID 移动并重新确认。源 schema 从 17 写到 27。六项通过，退出 `0`。原始回执位于 `tmp/docs-artifacts/testing-batches/prefab-instance-overrides/task_4c513352/`。
+- 现有 `me-scene` Prefab 对账和事务 33 项、`me-asset` Prefab 索引 1 项通过，均退出 `0`。架构门禁退出 `0`，有 19 条文件长度软告警。`prefab-apply.log` SHA-256 为 `c3c01818b2eaec7617dfa49290bdcdf770950008bf376c57f321f0e779a4acce`。
+- Editor 接线按 `task_f27e287d` 的 `docs/designs/prefab-apply-ue.md` 执行。属性、组件和 `Apply All…` 复用确认区，调用预检显示范围和兄弟实例影响。确认成功后由 Editor 置脏并同步视图，冲突和文件错误交由确认区审阅或重试。待界面批次验证 `PF-AP-01～06` 的实际控件、Play 门控、确认键盘、返焦和 200 px 命中。
+
+```powershell
+cargo test --locked -p me-scene --test prefab_apply --message-format=short
+cargo test --locked -q -p me-scene --lib prefab --message-format=short
+cargo test --locked -q -p me-asset --lib prefab_index --message-format=short
+python -B scripts/check-arch.py
+```

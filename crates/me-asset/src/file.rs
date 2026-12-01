@@ -13,14 +13,18 @@ pub(crate) fn atomic_write(path: &Path, bytes: &[u8]) -> Result<(), AssetError> 
     if let Some(parent) = path.parent().filter(|parent| !parent.as_os_str().is_empty()) {
         std::fs::create_dir_all(parent)?;
     }
+    Ok(atomic_replace(path, bytes, || Ok(()))?)
+}
+
+pub(crate) fn atomic_replace(path: &Path, bytes: &[u8], recheck: impl FnOnce() -> std::io::Result<()>) -> std::io::Result<()> {
     let name = path.file_name().unwrap_or_default().to_string_lossy();
     let temp = path.with_file_name(format!(".{name}.{}.tmp", unique_name()));
     let mut file = std::fs::OpenOptions::new().write(true).create_new(true).open(&temp)?;
     let written = file.write_all(bytes).and_then(|()| file.sync_all());
     drop(file);
-    let published = written.and_then(|()| std::fs::rename(&temp, path));
+    let published = written.and_then(|()| recheck()).and_then(|()| std::fs::rename(&temp, path));
     if published.is_err() { let _ = std::fs::remove_file(&temp); }
-    Ok(published?)
+    published
 }
 
 pub(crate) fn is_link(metadata: &std::fs::Metadata) -> bool {

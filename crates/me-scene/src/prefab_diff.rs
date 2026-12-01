@@ -10,6 +10,7 @@ mod merge;
 mod placement;
 mod reconcile;
 pub use reconcile::{PrefabReconcileReport, reconcile_scene_prefabs};
+pub(crate) use reconcile::reconcile_selected_prefabs;
 pub use crate::prefab_instance::upgrade_prefab;
 mod slots;
 
@@ -175,7 +176,7 @@ fn read_raw(record: &EntityRecord, key: &str) -> Result<Option<PrefabFieldValue>
     slots::read_script(record, id, field)
 }
 
-fn write_raw(record: &mut EntityRecord, key: &str, value: Option<&PrefabFieldValue>) -> Result<(), PrefabDiffError> {
+pub(crate) fn write_raw(record: &mut EntityRecord, key: &str, value: Option<&PrefabFieldValue>) -> Result<(), PrefabDiffError> {
     if let Some(field) = fields::field(key) { return (field.write)(record, value); }
     if let Some(slot) = animation_slot(key) { return slots::write_binding(record, slot, value); }
     let (id, field) = slots::script_path(key).ok_or_else(|| PrefabDiffError::UnknownField(key.into()))?;

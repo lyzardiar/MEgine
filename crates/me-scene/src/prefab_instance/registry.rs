@@ -74,7 +74,7 @@ impl PrefabSourceRegistry {
         }
     }
 
-    pub(super) fn remember(&mut self, source: PrefabSourceRef, state: PrefabSourceState, template: PrefabAsset) {
+    pub(crate) fn remember(&mut self, source: PrefabSourceRef, state: PrefabSourceState, template: PrefabAsset) {
         self.entries.insert(source, RegisteredPrefabSource { state, template: Some(template) });
     }
 

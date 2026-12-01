@@ -421,7 +421,7 @@ pub fn capture_scene_document(world: &mut World, name: impl Into<String>) -> Sce
     capture_scene(world, name.into(), record_id)
 }
 
-fn capture_scene(world: &mut World, name: String, id_of: impl Fn(&World, Entity) -> u64) -> SceneAsset {
+pub(crate) fn capture_scene(world: &mut World, name: String, id_of: impl Fn(&World, Entity) -> u64) -> SceneAsset {
     let mut query = world.query_filtered::<SceneRecordData, With<LocalTransform>>();
     let mut entities: Vec<_> = query.iter(world).map(|row| snapshot_record(world, row, &id_of)).collect();
     entities.sort_unstable_by_key(|(key, _)| *key);

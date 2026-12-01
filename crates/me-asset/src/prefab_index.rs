@@ -11,6 +11,41 @@ pub struct PrefabAssetLocation {
     pub path: PathBuf,
 }
 
+impl PrefabAssetLocation {
+    /// Snapshot the authoring pair for a conditional update of the existing asset.
+    pub fn read_for_apply(&self) -> std::io::Result<(Vec<u8>, Vec<u8>)> {
+        let sidecar = AssetMeta::sidecar_path(&self.path);
+        for path in [&self.path, &sidecar] {
+            let metadata = std::fs::symlink_metadata(path)?;
+            if !metadata.is_file() || file::is_link(&metadata) {
+                return Err(std::io::Error::new(ErrorKind::InvalidInput, format!("{}: expected a regular file", path.display())));
+            }
+            if path == &self.path && metadata.permissions().readonly() {
+                return Err(std::io::Error::new(ErrorKind::PermissionDenied, format!("{}: source is read-only", path.display())));
+            }
+        }
+        let meta = std::fs::read(&sidecar)?;
+        let text = std::str::from_utf8(&meta).map_err(|error| std::io::Error::new(ErrorKind::InvalidData, error))?;
+        let parsed = AssetMeta::parse(text, &self.relative, ImporterKind::Prefab).map_err(|error| std::io::Error::new(ErrorKind::InvalidData, error))?;
+        if Some(parsed.guid) != self.guid || parsed.guid.is_zero() || !matches!(parsed.importer, ImporterKind::Raw | ImporterKind::Prefab) {
+            return Err(std::io::Error::new(ErrorKind::InvalidData, "Prefab sidecar identity changed"));
+        }
+        Ok((std::fs::read(&self.path)?, meta))
+    }
+
+    /// Replace only the Prefab payload, after checking the confirmed source and sidecar again.
+    pub fn replace_for_apply(&self, expected: &(Vec<u8>, Vec<u8>), bytes: &[u8]) -> std::io::Result<()> {
+        static APPLY: std::sync::Mutex<()> = std::sync::Mutex::new(());
+        let _write = APPLY.lock().map_err(|_| std::io::Error::other("Prefab publication lock is poisoned"))?;
+        file::atomic_replace(&self.path, bytes, || {
+            if self.read_for_apply()? != *expected {
+                return Err(std::io::Error::new(ErrorKind::AlreadyExists, "Prefab source or sidecar changed"));
+            }
+            Ok(())
+        })
+    }
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct PrefabAssetMatch<'a> {
     pub source: &'a PrefabAssetLocation,
