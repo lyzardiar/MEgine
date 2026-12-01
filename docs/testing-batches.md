@@ -4,6 +4,12 @@ Author: MiYu。2026-10-23起执行，规则入口为[AGENTS.md](../AGENTS.md)。
 
 任务完成时提交代码、必要资产和待测记录，默认累计3个功能／修复任务后合并验证。原始日志、截图、性能采样等写入`tmp/docs-artifacts/testing-batches/<批次号>/`；本文件只保留范围、状态和精简结论。
 
+## v2 · 矩形动画瓦片夹具与双端逐帧对账（`subtask_144ebaaa`）
+
+- 范围为 `assets/tilemap-animated-tiles/` 和 `scripts/verify-animated-tiles.py`。九对资产及侧车与 `77419ec` 字节一致。`python scripts/verify-animated-tiles.py --fixture-only`、`--self-test`、`npm run check:asset-meta` 均通过。自测覆盖 61 步正例及 14 类拒绝，其中包括缺步、重步、未知层／块、上传越预算、冷抓计数和像素误差。
+- `task_75a6d39a` 接入 [系统 §5.4](designs/tilemap-animated-tiles.md#54-当前接线与固定候选判据task_2f7bd767) 连续报告。两个输出目录各写 `frames.json` 和 `frames/F00.png` 至 `frames/F60.png`。报告根对象含 `host`（`editor` 或 `tile_player`）、`mode: "continuous"` 和 `frames`。按顺序写入 `step`（0～60）及 `layers` 对象，层名固定为 `AnimLayer`、`ConveyorLayer`。各层记录 `visible_chunks`、`culled_chunks`、`uploaded_chunks`、`uploaded_bytes` 和 `uploads`，其中 `uploads` 是 `{"chunk":[x,y],"bytes":n}` 的逐块数组，数据取自该帧实际上传点，包含零上传帧。字节统计为实际块实例数据（128 B／格），F00 共 10 块，AnimLayer 为 8 块／1408 B、ConveyorLayer 为 2 块／512 B。两端从各自空缓存开始，以同一缓存连续渲染；主轨迹采集每步一次，重复步零上传在独立探针中核验。
+- **待集成候选验证。** `task_b6654b4e` 固定同一提交的 Release Editor、Player 和 CLI 后运行 `python scripts/verify-animated-tiles.py --binary-dir target/release --candidate <集成SHA>`。脚本按序执行 Editor `--nographics --verify-animated-tiles <out>/editor` 与 Player `--project <out>/editor/project --scene assets/tilemap-animated-tiles/scenes/Main.mscene.ron --width 320 --height 180 --frames 60 --nographics --out <out>/tile_player --animated-tiles-report <out>/tile_player`。可用 `--editor-report <Editor frames.json> --player-report <Player frames.json>` 单独复验主轨迹。风险为两端的真实上传遥测和连续报告仍需集成；同候选还需跑缺帧、缺基底、重烘焙、图集回源和 §5.4 的物理／阴影回归。证据目录为 `tmp/docs-artifacts/testing-batches/tilemap-animated-tiles/`。
+
 ## v2 · 2D 单向平台物理内核交接（`task_aafc201b`）
 
 物理实现位于 `crates/me-physics/src/{lib.rs,one_way2d.rs,world2d.rs,world2d/one_way.rs,world2d/step.rs}`，定向测试位于 `one_way2d_tests.rs`。按 [物理规格](designs/physics-2d-one-way-platform.md) 和 [编辑器规格](designs/physics-2d-one-way-platform-ue.md) 衔接 QuickJS（`subtask_7fbdf28a`）、Scene（`subtask_6ce1c2f4`）和双端夹具（`subtask_8ee67015`）。
