@@ -4126,6 +4126,14 @@ cargo check --locked -p me-ui-bridge --message-format=short
 cargo test --locked -q -p me-ui-bridge --lib image_fill
 ```
 
+## Prefab 无窗口验收与 T7 导出（`subtask_a6f30af2`）
+
+- 变更路径为 `crates/me-editor/src/headless_prefab_overrides.rs` 及其子模块。 `task_57dd82a9` 注册 CLI 并合入场景事务、Prefab Inspector 与 `assets/prefab-instance-overrides/` 夹具后，用同候选执行下列命令。
+- 定向命令为 `cargo check -p me-editor --locked --message-format=short`。无窗口验收从仓库根执行 `crew-build -- target/release/me-editor.exe --nographics --verify-prefab-overrides tmp/docs-artifacts/testing-batches/prefab-instance-overrides/run-$PID`。每次传入新建或空目录，由驱动隔离复制夹具。
+- T0～T9 核对固定场景实体与源成员 ID、覆盖键、值、内部 Canvas 引用、还原事务、失效源和旧版迁移。PF-00～PF-10 核对真实 Inspector 控件、命中和键盘，CIFU-11 核对四个 Canvas 填充键、单键/组件还原、Script/Animation Play/Stop。全程执行离屏渲染。
+- T7 输出 `DualInstances.mscene.bin`、`editor_t7_1280x720.png`、`editor_t7_1024x768.png` 和 `summary.json`。JSON 保存逐项结果、十个固定探针、RGBA 指纹、双实例成员与链接、撤销/重做栈和脏标。QA 使用同候选从无 Prefab 源的包中加载 BIN，对两档完整 RGBA 帧执行零误差对账。
+- 静态检查为新增六个 Rust 文件语法解析及 `python -B scripts/check-arch.py`。风险集中于当前控件 ID、旧版实例化的文档 ID/初始落点、热扫告警去重及 Editor/Player 像素一致性。状态为待集成候选运行和原生 `PF-DESK-01` 复核。
+
 ## Canvas 图像填充集成与验收回执（原单 `task_ddadaec2`，接续 `task_2fb7d99e`）
 
 本项按一个功能登记，历史子单为同一功能的组成部分。基线 `af8b921`。保留 `57bf342 → e3c73ac → 8fe2731 → e77d2c7 → a2203ae → 796dc5a` 的原始提交。补入历史验收树的暂存和未暂存成果，固定 Debug 候选 `76af5b20032dc2ccf99db3e76e0a44a9ce6d0469`。
