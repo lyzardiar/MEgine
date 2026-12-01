@@ -4627,3 +4627,11 @@ Editor GP-01 首轮本次结果 `failed`，点位 `GP-01 frame 1 has no same-key
 
 完整回执 SHA-256 `4d26798809b09102111a6faa4b4e0ca7ed159a40a7527c15c2fe8570672ccd01`。
 `task_87127957` 暂未放行。
+
+### GPU Profiler 零堆分配与 Editor 采样 Release 复验（task_35205c5e）
+
+- 干净的 `06d98220b2a6c83a4e74fd44d4385909791431d0` 已核对远端。共用 `third_party/wgpu-core` 和 `crates/me-gpu/src/timestamp_ring.rs` 变化，旧程序 SHA-256 复算匹配后保留历史证据。本轮由受管 Cargo 共用 `target/` 一次构建 Windows x64 Release Editor／Player，命令 `cargo build --locked --offline --release -p me-editor -p me-player --message-format=short` 退出 `0`，两端 `--engine-info` 均退出 `0`。冻结目录 `target/gpu-profiler-release-06d9822/bin`。Editor SHA-256 `dc917b32cb62436353908acc6e176496effa7e83d581d81258cc8b2e5863c8b0`，Player `ba794c675d333be6a0858e710dd46d2b52a5ebd221371d8c9372d210aadad7eb`。
+- GP-UT-01～06 与 36 项跨包定向回归通过，定向命令及架构检查均退出 `0`。优化版堆探针 `cargo test --locked --offline --release -q -p me-gpu --test timestamp_readback_heap -- --ignored --nocapture --test-threads=1` 退出 `0`，空闲、已提交回读各 64 次均为 0 次／0 B，四槽回收、取消再用、零等待及每 tick 至多一次轮询通过。
+- GP-01～06、GP-08 通过。AMD Radeon RX 6800 XT／Vulkan 下 GP-01 为 179／180 帧 Ready。GPU-UE-08 有 2 帧 Render Ready，Compute 为 N/A，Compute 查询写入和未决槽均为 0。GP-02 的 SSAO 开／关及仅雾效三档通过。停采与硬禁用零实时操作、CPU 继续工作。Frame Debugger 同目标交替时实时查询写入为 0，冻结报告与预览相同，恢复采样通过，四组抓帧 RGBA 零差值。
+- GP-07 未放行。同一冻结 Player 使用 `assets/lighting-2d-mvp/scenes/Main.mscene.ron`、1280×720、60 帧预热，复用原驱动实际的 5 轮 ABCCBA、每段 150 帧、每工况 1,500 帧。两轮所有 CPU 指标达标、零等待、稳态零 GPU 缓冲创建，实时工况各 1,500 次轮询。首轮丢 2 帧，解析、拷贝、映射各 1,498 次，驱动退出 `1`。确认轮零槽耗尽，三项均 1,500 次，退出 `0`。直接 CPU P50／P95 分别为 7.7／27.9 µs、7.7／26.7 µs。B/A 分别 6.3、7.3 µs，C/B 分别 42.1、25.6 µs。保留间歇超差，本轮汇总按原硬门槛退出 `1`，`task_87127957` 暂未放行。
+- 实际命令位于 `run-command.json`、`run/run-receipt.json`、`gp07-confirm-command.json`、`cross-package-command.json` 和 `heap-command.json`。可在候选树用 `crew-build -- <冻结 Player> --project . --scene assets/lighting-2d-mvp/scenes/Main.mscene.ron --width 1280 --height 720 --gpu-profile-report <输出> --benchmark-overhead` 复现。证据根为 `tmp/docs-artifacts/testing-batches/gpu-profiler-live/task_35205c5e/retest-06d9822/`，回执 SHA-256 `655bfab1fc076a7297521940a7aa28e083edd67c6f04d265091765333d663b2c`。保留并复核 `47a52cd` 两轮退出 `1`、`d6194af` 运行和确认退出 `1` 及堆探针退出 `101` 的原证据。
