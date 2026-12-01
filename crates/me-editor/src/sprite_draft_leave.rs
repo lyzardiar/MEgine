@@ -13,6 +13,7 @@ pub(crate) enum LeaveAction {
     Dynamic(String, bool),
     Command(String),
     Slice(PathBuf, u32),
+    Reveal(PathBuf),
 }
 
 #[derive(Clone, Copy)]
@@ -68,6 +69,16 @@ pub(crate) fn select_slice(state: &mut EditorState, path: PathBuf, id: u32) {
         state.focus_panel = FocusPanel::Project;
         inspect_asset(state, path);
         state.project_sprite_slice = id;
+    }
+}
+
+pub(crate) fn reveal_asset(state: &mut EditorState, path: PathBuf) {
+    if atlas_packing(state, Some(&path)) { return; }
+    if let Some(kind) = leaving_asset(state, Some(&path)) {
+        request(state, Some(kind), LeaveAction::Reveal(path));
+    } else {
+        state.insp_scroll = 0.0;
+        crate::tile_palette::ping_path(state, path);
     }
 }
 
@@ -132,6 +143,7 @@ pub(crate) fn command(name: &str, state: &mut EditorState, app: &mut App, render
         LeaveAction::Dynamic(name, dbl) => route_dynamic_click(&name, dbl, state, app, renderer),
         LeaveAction::Command(name) => { handle_unity_command(&name, state, app, renderer); }
         LeaveAction::Slice(path, id) => select_slice(state, path, id),
+        LeaveAction::Reveal(path) => reveal_asset(state, path),
     }
     true
 }

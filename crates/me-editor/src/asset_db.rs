@@ -105,6 +105,7 @@ impl EditorState {
 
     pub fn refresh_assets(&mut self) {
         self.script_ui.invalidate_assets();
+        self.sprite_normal_runtime.clear();
         self.asset_index_revision = self.asset_index_revision.wrapping_add(1);
         self.dir_cache.clear();
         self.asset_index.clear();

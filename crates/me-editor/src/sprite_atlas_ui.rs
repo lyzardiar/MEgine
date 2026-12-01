@@ -15,17 +15,20 @@ use std::path::{Path, PathBuf};
 use std::sync::mpsc::Receiver;
 
 mod draft;
-pub(crate) use draft::{poll_pack, save};
+pub(crate) use draft::{commit_field, history, poll_pack, save};
 
 mod members;
 pub(crate) use members::{add, add_entry, attach_tooltip};
 
 pub(crate) const ATLAS_VIEW_ID: u32 = 5;
+pub(crate) const PAGE_PREV: &str = "AtlasPagePrevBtn";
+pub(crate) const PAGE_NEXT: &str = "AtlasPageNextBtn";
 
 pub(crate) struct AtlasDraft {
     path: PathBuf,
     applied: SpriteAtlas,
     author: SpriteAtlas,
+    history: draft::History,
     members: members::MemberView,
     original: Option<Vec<u8>>,
     original_meta: Option<Vec<u8>>,
@@ -59,7 +62,7 @@ impl AtlasDraft {
         let author = author.unwrap_or_default();
         let invalid_padding = (!(2..=8).contains(&author.padding_px)).then(|| author.padding_px.to_string());
         Self {
-            path: path.to_owned(), applied: author.clone(), author, members: Default::default(), original: original.ok().flatten(), original_meta: original_meta.ok().flatten(),
+            path: path.to_owned(), applied: author.clone(), author, history: Default::default(), members: Default::default(), original: original.ok().flatten(), original_meta: original_meta.ok().flatten(),
             load_error, invalid_padding, page_errors: BTreeMap::new(), packed: None, publication_error: None, pack_job: None, watched_inputs: BTreeMap::new(),
             selected: None, page: 0, padding_overlay: false, preview: PreviewCamera::default(), error: None, stale: false,
         }
@@ -241,34 +244,43 @@ pub(crate) fn build(tree: &mut UiTree, state: &EditorState, path: &Path, w: f32,
     picker(tree, state, body, "SpriteAtlasSizePickBtn", "Max Page Size", &draft.author.max_page_size.to_string());
     edit_field(tree, state, body, "AtlasPadding", "Padding (px)", &draft.padding_value(), draft.invalid_padding.is_some());
     members::build(tree, state, body, draft, [w, h]);
+    if let Some(manifest) = &draft.packed {
+        let summary = manifest.normal_summary;
+        layout::message(tree, body, "SpriteAtlasNormalSummary", &format!("Paired Normal Textures: {} · Auto-derived Slices: {}", summary.paired_normal_textures, summary.derived_slices), pk::MUTED);
+    }
     let can_submit = draft.can_apply();
     let pack_label = if draft.packing() { "Packing…" } else if draft.packed.is_some() { "Repack" } else { "Pack" };
+    draft.history.build(tree, state, body, width, draft.packing());
     layout::buttons_enabled(tree, state, body, "SpriteAtlasActions", width, [
         ("SpriteAtlasRevertBtn", "Revert", !draft.packing()), ("SpriteAtlasApplyBtn", "Apply", can_submit),
         ("SpriteAtlasPackBtn", pack_label, can_submit && !draft.author.entries.is_empty()),
     ]);
-    if let Some(error) = draft.load_error.as_deref().or(draft.error.as_deref()).or(draft.publication_error.as_deref()) {
+    if let Some(error) = draft_diagnostic(draft) {
         issue(tree, body, "AtlasError", error, width);
         if error.contains("Ownership conflict:") {
             action(tree, state, body, "SpriteAtlasLocateConflictBtn", "Locate Other Atlas");
+        } else if normal_conflict_paths(error).is_some() {
+            layout::buttons(tree, state, body, "SpriteAtlasNormalConflictActions", width, &[("SpriteAtlasConflictLocate_0", "Locate first albedo"), ("SpriteAtlasConflictLocate_1", "Locate second albedo")]);
         }
     }
     if draft.invalid_padding.is_some() { issue(tree, body, "AtlasPaddingError", "Padding requires an integer from 2 to 8 px.", width); }
     let status = if draft.packing() { "Packing…" } else if draft.packed.is_some() && (draft.stale || draft.dirty() || draft.error.is_some() || draft.page_errors.contains_key(&draft.page)) {
-        if draft.stale || draft.dirty() { "Last successful pack · Out of date · Repack" } else { "Last successful pack" }
+        if draft.stale || draft.dirty() { "Last successful pack · Out of date · Apply or Repack" } else { "Last successful pack" }
     } else if draft.author.entries.is_empty() { "Add Sprite or Folder" } else if draft.packed.is_none() { "Not packed" } else { "Published" };
-    crate::canvas_binding_ui::wrapped_label(tree, body, "AtlasStatus", status, pk::MUTED, width);
+    layout::message(tree, body, "AtlasStatus", status, if draft.stale || draft.dirty() { pk::WARN } else { pk::MUTED });
     let Some(manifest) = &draft.packed else { return root };
     let Some(page) = manifest.pages.get(draft.page as usize) else { return root };
     let pagers = kit::row(tree, "SpriteAtlasPageControls", 27.0, 4.0, [0.0; 2]);
-    action(tree, state, pagers, "SpriteAtlasPrevPageBtn", "‹");
+    page_button(tree, state, pagers, PAGE_PREV, "‹");
     let page_label = kit::text_grow(tree, "AtlasPageNumber", &format!("Page {} of {}", page.page_index + 1, manifest.pages.len()), 12.0, pk::HI, FontKind::SansSemibold);
     tree.add_child(pagers, page_label);
-    action(tree, state, pagers, "SpriteAtlasNextPageBtn", "›");
+    page_button(tree, state, pagers, PAGE_NEXT, "›");
     tree.add_child(body, pagers);
     let count = manifest.entries.iter().filter(|entry| entry.page_index == page.page_index).count();
     let usage = page.occupied_pixels as f64 / (f64::from(page.width) * f64::from(page.height)) * 100.0;
-    layout::message(tree, body, "AtlasPageSummary", &format!("{} · {} × {} px · {count} entries · {usage:.0}%", if page.srgb { "sRGB" } else { "Linear" }, page.width, page.height), pk::MUTED);
+    let format = if page.srgb { "sRGB (Albedo · Clear Transparent)" } else { "Linear (Normal · Clear Flat #8080FF)" };
+    layout::message(tree, body, "SpriteAtlasPageInfo", &format!("Page {:02} / {:02} · {}×{} · {format}", page.page_index, manifest.pages.len(), page.width, page.height), pk::HI);
+    layout::message(tree, body, "AtlasPageSummary", &format!("{count} entries · {usage:.0}% occupied"), pk::MUTED);
     layout::buttons(tree, state, body, "AtlasPreviewTools", width, &[("SpriteAtlasFitBtn", "Fit"), ("SpriteAtlasOneToOneBtn", "1:1"), ("SpriteAtlasPaddingToggle", "Padding"), ("SpriteAtlasInspectEntryBtn", "Entries")]);
     if let Some(reason) = draft.page_preview_error(page.page_index) {
         issue(tree, body, "AtlasPageFallback", &format!("Source fallback · page_index {} · {count} affected entries (see Entries). {reason}", page.page_index), width);
@@ -306,6 +318,16 @@ pub(crate) fn build(tree: &mut UiTree, state: &EditorState, path: &Path, w: f32,
         layout::message(tree, body, "AtlasEntryDetail", &format!("{caption} · {:?} px · {:?}", entry.content_rect_px, entry.filter_mode), pk::HI);
     }
     root
+}
+
+fn draft_diagnostic(draft: &AtlasDraft) -> Option<&str> { draft.load_error.as_deref().or(draft.error.as_deref()).or(draft.publication_error.as_deref()) }
+
+fn normal_conflict_paths(error: &str) -> Option<[&str; 2]> {
+    let (_, conflict) = error.split_once(" has conflicting rectangles ")?;
+    let (_, origins) = conflict.split_once(" from ")?;
+    let (first, second) = origins.split_once(" and [")?;
+    let (_, second) = second.split_once(" from ")?;
+    Some([first, second])
 }
 
 fn preview_outline(tree: &mut UiTree, view: UiNodeId, name: &str, [x, y, w, h]: [f32; 4], color: [f32; 4]) {
@@ -352,12 +374,12 @@ pub(crate) fn picker_entries(state: &EditorState, id: &str) -> Option<Vec<MenuEn
 
 pub(crate) fn handle_command(name: &str, state: &mut EditorState) -> bool {
     if name == "AssetCreate_SpriteAtlas" { create(state); return true; }
-    if !name.starts_with("SpriteAtlas") && name != "CanvasEdit_AtlasPadding" { return false; }
+    if !name.starts_with("SpriteAtlas") && !matches!(name, "CanvasEdit_AtlasPadding" | PAGE_PREV | PAGE_NEXT) { return false; }
     let Some(path) = active_path(state) else { return false };
     inspect(state, &path);
     if state.sprite_atlas.as_ref().is_none_or(|draft| draft.path != path) { return true; }
     if state.sprite_atlas.as_ref().is_some_and(AtlasDraft::packing)
-        && !matches!(name, "SpriteAtlasPrevPageBtn" | "SpriteAtlasNextPageBtn" | "SpriteAtlasFitBtn" | "SpriteAtlasOneToOneBtn" | "SpriteAtlasPaddingToggle" | "SpriteAtlasInspectEntryBtn")
+        && !matches!(name, PAGE_PREV | PAGE_NEXT | "SpriteAtlasFitBtn" | "SpriteAtlasOneToOneBtn" | "SpriteAtlasPaddingToggle" | "SpriteAtlasInspectEntryBtn")
         && !name.starts_with("SpriteAtlasEntry_") { return true; }
     if members::handle_command(name, state) { return true; }
     if matches!(name, "SpriteAtlasSizePickBtn" | "SpriteAtlasInspectEntryBtn") {
@@ -377,6 +399,14 @@ pub(crate) fn handle_command(name: &str, state: &mut EditorState) -> bool {
     }
     if matches!(name, "SpriteAtlasApplyBtn" | "SpriteAtlasPackBtn") { save(state, name == "SpriteAtlasPackBtn"); return true; }
     if name == "SpriteAtlasRevertBtn" { revert(state); return true; }
+    if matches!(name, "SpriteAtlasUndoBtn" | "SpriteAtlasRedoBtn") { return history(state, name == "SpriteAtlasRedoBtn"); }
+    if let Some(index) = name.strip_prefix("SpriteAtlasConflictLocate_").and_then(|raw| raw.parse::<usize>().ok()) {
+        if let Some(relative) = state.sprite_atlas.as_ref().and_then(draft_diagnostic).and_then(normal_conflict_paths).and_then(|paths| paths.get(index).copied()) {
+            let source = state.project_root.join(relative);
+            if source.is_file() && source.starts_with(&state.assets_root) { crate::tile_palette::reveal_path(state, source); }
+        }
+        return true;
+    }
     if name == "SpriteAtlasLocateConflictBtn" {
         let draft = state.sprite_atlas.as_ref().unwrap();
         if let Some(reason) = &draft.error
@@ -391,6 +421,7 @@ pub(crate) fn handle_command(name: &str, state: &mut EditorState) -> bool {
     let draft = state.sprite_atlas.as_mut().unwrap();
     if draft.path != path { return true; }
     if let Some(size) = name.strip_prefix("SpriteAtlasSize_").and_then(|raw| raw.parse::<u32>().ok()).filter(|size| matches!(size, 2048 | 4096)) {
+        if size != draft.author.max_page_size { draft.checkpoint(); }
         draft.author.max_page_size = size;
         draft.error = None;
     } else if let Some(index) = name.strip_prefix("SpriteAtlasEntry_").and_then(|raw| raw.parse::<usize>().ok())
@@ -399,8 +430,7 @@ pub(crate) fn handle_command(name: &str, state: &mut EditorState) -> bool {
         draft.page = entry.page_index;
     } else {
         match name {
-            "SpriteAtlasPrevPageBtn" => draft.page = draft.page.saturating_sub(1),
-            "SpriteAtlasNextPageBtn" => if let Some(manifest) = &draft.packed { draft.page = (draft.page + 1).min(manifest.pages.len().saturating_sub(1) as u32); },
+            PAGE_PREV | PAGE_NEXT => draft.turn_page(name == PAGE_NEXT),
             "SpriteAtlasPaddingToggle" => draft.padding_overlay = !draft.padding_overlay,
             "SpriteAtlasFitBtn" => draft.preview = PreviewCamera::default(),
             "SpriteAtlasOneToOneBtn" => draft.preview = PreviewCamera::one_to_one(),
@@ -410,16 +440,10 @@ pub(crate) fn handle_command(name: &str, state: &mut EditorState) -> bool {
     true
 }
 
-pub(crate) fn commit_field(state: &mut EditorState, field: &str) -> bool {
-    if field != "AtlasPadding" { return false; }
-    if let Some(draft) = state.sprite_atlas.as_mut().filter(|draft| !draft.packing()) {
-        if let Ok(padding @ 2..=8) = state.numeric_draft.trim().parse() {
-            draft.author.padding_px = padding;
-            draft.invalid_padding = None;
-            draft.error = None;
-        } else { draft.invalid_padding = Some(state.numeric_draft.clone()); }
-    }
-    true
+fn page_button(tree: &mut UiTree, state: &EditorState, row: UiNodeId, id: &str, label: &str) {
+    let btn = kit::text_btn(tree, state, id, None, label, false, 24.0, true, false, pk::TEXT);
+    tree.set_style(btn, UiStyle { width: Some(24.0), flex_shrink: 0.0, ..tree.get(btn).unwrap().style });
+    tree.add_child(row, btn);
 }
 
 fn create(state: &mut EditorState) {

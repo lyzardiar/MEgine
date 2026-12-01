@@ -63,6 +63,8 @@ impl EditorState {
         crate::controls::scene_2d_gizmo_input::cancel_camera(self, app);
         crate::physics_2d::joints_gizmo::finish(self, app, false);
         crate::inspector_canvas_control_actions::cancel_range_previews(self, app);
+        crate::lighting_2d_input::finish(self, app, false);
+        self.sprite_normal_preview.drag = None;
         self.rule_tile.play_inspector = self.rule_tile.show_inspector;
         self.rule_tile.play_brush = crate::tile_palette::rule_play_brush(self);
         if self.rule_tile.create.is_some() { crate::rule_tile_actions::cancel(self); }
@@ -167,6 +169,8 @@ impl EditorState {
 
     pub fn exit_play_mode(&mut self, app: &mut App) -> f64 {
         crate::inspector_canvas_control_actions::cancel_range_previews(self, app);
+        crate::lighting_2d_input::finish(self, app, false);
+        self.sprite_normal_preview.drag = None;
         self.tile_brush.deactivate("Stop");
         if !self.is_playing {
             return 0.0;

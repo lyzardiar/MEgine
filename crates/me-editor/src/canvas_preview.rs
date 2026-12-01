@@ -41,8 +41,13 @@ pub(crate) struct CanvasPreview {
     refresh_check: Option<Instant>,
     preview_cache: Option<CookCache>,
     source_previews: HashMap<u32, SourcePreview>,
+    normal_preview: ImporterNormalPreview,
     project_root: PathBuf,
 }
+
+mod normal_orbit;
+
+use normal_orbit::NormalPreview as ImporterNormalPreview;
 
 type SpriteStamp = (Option<SystemTime>, Option<SystemTime>);
 
@@ -73,6 +78,8 @@ impl CanvasPreview {
         self.views.get(&view_id).map_or(&[], Vec::as_slice)
     }
 
+    pub(crate) fn importer_lit_scene(&self) -> Option<&me_render::ExtractedScene> { self.normal_preview.scene() }
+
     pub(crate) fn resolved_sprite(&self, reference: &SpriteReference) -> Option<LoadedSprite> {
         self.textures.get(&(reference.guid, reference.slice_id))?.get(&reference.path)?.sprite
     }
@@ -92,6 +99,7 @@ impl CanvasPreview {
         self.refresh_assets_if_changed(state, resources.renderer);
         for quads in self.views.values_mut() { quads.clear(); }
         for primitives in self.canvas_primitives.values_mut() { primitives.clear(); }
+        self.normal_preview.begin_frame();
         self.prepare_asset_previews(state, paint, resources.renderer);
         let inspected = crate::inspector_particle_2d::inspected_sprite(state, app);
         state.particle_inspector.sprite_diagnostic = inspected.and_then(|reference| {
@@ -237,11 +245,13 @@ impl CanvasPreview {
             }
             self.project_root.clone_from(&state.project_root);
             self.textures.clear();
+            state.sprite_normal_runtime.clear();
             state.particle_inspector.frame_assets.clear();
             self.assets = None;
             self.tiles = TileAssets::default();
             self.preview_cache = None;
             self.source_previews.clear();
+            self.normal_preview.clear();
             self.refresh_check = None;
             state.missing_sprite_references.clear();
         }
@@ -260,6 +270,7 @@ impl CanvasPreview {
             self.asset_index_revision = state.asset_index_revision;
             self.catalog_stamp = catalog_stamp;
             self.textures.clear();
+            state.sprite_normal_runtime.clear();
             state.particle_inspector.frame_assets.clear();
             self.tiles.invalidate();
             match &mut self.assets {
@@ -289,10 +300,15 @@ impl CanvasPreview {
                 let Some((path, page_index)) = crate::sprite_atlas_ui::preview_atlas_page(state) else { continue };
                 let page = asset_meta(&path).ok_or_else(|| format!("Missing atlas sidecar for {}", state.rel_path(&path))).and_then(|meta| {
                     let assets = self.assets.get_or_insert_with(|| SpriteAssets::open(&state.project_root));
-                    if let Ok(assets) = assets && let Some((manifest, stale_reason)) = assets.preview_publication(meta.guid) {
+                    let assets = assets.as_mut().map_err(|error| error.clone())?;
+                    let linear = assets.preview_publication(meta.guid).is_some_and(|(manifest, stale_reason)| {
                         crate::sprite_atlas_ui::set_preview_publication(state, manifest, stale_reason);
-                    }
-                    assets.as_mut().map_err(|error| error.clone()).and_then(|assets| assets.preview_page(renderer, meta.guid, page_index))
+                        manifest.pages.get(page_index as usize).is_some_and(|page| !page.srgb)
+                    });
+                    let page = assets.preview_page(renderer, meta.guid, page_index)?;
+                    if !linear { return Ok(page); }
+                    let source = crate::sprite_importer::normal_map::linear_atlas_page(state, meta.guid, page_index).ok_or("Missing linear atlas page path")?;
+                    self.normal_preview.atlas_page(renderer, &source).ok_or_else(|| "Could not display linear atlas page".into())
                 });
                 crate::sprite_atlas_ui::set_page_preview_error(state, &path, page_index, page.as_ref().err().cloned());
                 let quads = self.views.entry(id).or_default();
@@ -327,6 +343,25 @@ impl CanvasPreview {
         if is_editor && draft.is_none_or(|draft| draft.source_size != image.size) { return; }
         let filter = if is_editor && draft.is_some_and(|draft| draft.preview.is_one_to_one()) { QuadFilter::Nearest } else { sprite_filter(filter) };
         let rect = crate::sprite_importer::preview_image_rect(state, path, image.size, [view.width, view.height], is_editor);
+        use crate::sprite_importer::normal_map::{self as normal, PreviewMode};
+        let mode = normal_orbit::mode(state, path, is_editor);
+        if mode != PreviewMode::Albedo {
+            let size = [view.width.round(), view.height.round()];
+            let settings = crate::sprite_importer::draft_settings(state, path);
+            let binding = normal::for_importer(state, path, &settings);
+            if mode == PreviewMode::LitOrbit {
+                self.normal_preview.orbit(renderer, &state.sprite_normal_preview, &binding, image, filter, size);
+                return;
+            }
+            let normal_image = binding.path().filter(|_| binding.usable()).and_then(|path| self.normal_preview.texture(renderer, Some(path), true))
+                .or_else(|| self.normal_preview.texture(renderer, None, true));
+            let output = self.views.entry(id).or_default();
+            checkerboard(output, size);
+            if let Some(image) = normal_image {
+                output.push(OrderedQuad::sprite(rect, [0.0, 0.0, 1.0, 1.0], [1.0; 4], image.texture, QuadFilter::Nearest, None));
+            }
+            return;
+        }
         let output = self.views.entry(id).or_default();
         checkerboard(output, [view.width.round(), view.height.round()]);
         output.push(OrderedQuad::sprite(rect, [0.0, 0.0, 1.0, 1.0], [1.0; 4], image.texture, filter, None));
@@ -365,6 +400,11 @@ impl CanvasPreview {
                 }
                 state.missing_sprite_references.remove(&missing_key);
                 renderer.bind_sprite_asset(loaded);
+                if let Some(Ok(assets)) = &mut self.assets {
+                    let normal = assets.resolve_normal(renderer, loaded.key).map(|(texture, _)| texture);
+                    renderer.bind_sprite_normal_asset(loaded.key, normal);
+                    if let Some(status) = assets.normal_status(loaded.key) { state.sprite_normal_runtime.insert(loaded.key, status); }
+                }
                 sprite = Some(loaded);
             }
             Err(error) => {

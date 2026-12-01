@@ -149,7 +149,7 @@ pub(crate) fn choose_created_rule(state: &mut EditorState, reference: TileRef) {
     if !state.dock.is_tab_active(ID) { open(state); }
 }
 
-pub(crate) use assets::{ping as ping_path, resolve_rule, rule_atlas_fallback, rule_default_key, rule_sprite_available, with_tile_assets};
+pub(crate) use assets::{ping as ping_path, reveal as reveal_path, resolve_rule, rule_atlas_fallback, rule_default_key, rule_sprite_available, with_tile_assets};
 
 pub(crate) fn pick_tile(state: &mut EditorState, reference: Option<TileRef>) {
     let from_scene = state.focus_panel == FocusPanel::Scene;

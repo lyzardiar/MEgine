@@ -21,10 +21,14 @@ pub(crate) fn build(tree: &mut UiTree, parent: UiNodeId, app: &App, state: &Edit
     let mut lights: Vec<_> = actions::lights(&app.world).collect();
     lights.sort_by_key(|(e, _)| crate::canvas_ops::order_key(&app.world, *e));
     let active = lights.iter().filter(|(e, light)| actions::active(app, *e, light)).count();
-    let slices = state.lighting_stats.filter(|stats| stats.active_lights == active).map(|stats| stats.lightmap_slices);
-    let summary = if active == 0 { "0 Active · Passthrough".into() }
-        else if let Some(slices) = slices { format!("Active 2D Lights: {active} · LightMap Slices: {slices} / 5") }
-        else { format!("Active 2D Lights: {active} · LightMap Slices: — / 5") };
+    let summary = match state.lighting_stats {
+        Some(stats) => {
+            let (mode, stride) = if stats.has_active_normal_lit { ("4×MRT Directional", 4) } else { ("1×Flat", 1) };
+            let suffix = if stats.zero_light_passthrough() { " · Passthrough" } else { "" };
+            format!("Active 2D Lights: {} · LightMap: {mode} ({} slices){suffix}", stats.active_lights, stats.lightmap_slices * stride)
+        }
+        None => format!("Active 2D Lights: {active} · LightMap: —"),
+    };
     note(tree, body, "Light2dMixerStats", &summary, pk::IC_CANVAS);
     let casters = app.world.archetypes().iter().flat_map(|a| a.entities()).filter(|e| app.world.get::<me_render::ShadowCaster2D>(e.id())
         .is_some_and(|caster| caster.enabled && EditorState::is_entity_active(app, e.id()) && crate::lighting_2d_geometry::caster_issue(state, &app.world, e.id(), caster).is_none())).count();
@@ -57,7 +61,7 @@ pub(crate) fn build(tree: &mut UiTree, parent: UiNodeId, app: &App, state: &Edit
             31 => "All".into(),
             _ => SORTING_LAYERS_2D.iter().enumerate().filter_map(|(i, (name, _))| (mask & (1 << i) != 0).then_some(*name)).collect::<Vec<_>>().join(", "),
         };
-        let detail = if light.kind == Light2DKind::Point { format!("Point · R {:.2}–{:.2} · Layers: {layers}", light.inner_radius, light.outer_radius) }
+        let detail = if light.kind == Light2DKind::Point { format!("Point · R {:.2}–{:.2} · H {:.2} · Layers: {layers}", light.inner_radius, light.outer_radius, light.height) }
             else { format!("Global · Layers: {layers}") };
         note(tree, body, &format!("Light2dMixerLayers_{bits}"), &detail, pk::MUTED);
     }

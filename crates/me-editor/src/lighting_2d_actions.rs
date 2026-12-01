@@ -12,7 +12,7 @@ use me_scene::{SceneOp, TransactionBatch};
 use me_ui::icons::lucide as ic;
 
 mod fields;
-pub(crate) use fields::{NumberDrag, apply_color, begin_number_drag, commit_field, finish_slider, focus_field, hex, input_id, slider};
+pub(crate) use fields::{NumberDrag, SliderBefore2D, apply_color, begin_number_drag, commit_field, finish_slider, focus_field, hex, input_id, slider};
 
 pub(crate) const SHAPES: [&str; 4] = ["Rect", "Sprite Bounds", "Polygon", "Tilemap Solid Cells"];
 pub(crate) const UNIT_BOX: [[f32; 2]; 4] = [[-0.5, -0.5], [0.5, -0.5], [0.5, 0.5], [-0.5, 0.5]];
@@ -138,6 +138,12 @@ pub(crate) fn clean_vertices(vertices: &mut Vec<[f32; 2]>) {
 pub(crate) fn command(name: &str, state: &mut EditorState, app: &mut App) -> bool {
     if let Some(field) = input_id(name) && focus_field(state, app, field) { return true; }
     match name {
+        "Btn_SpriteOpenImporter" => {
+            if let Some(sprite) = state.inspected_entity().and_then(|e| app.world.get::<SpriteRenderer>(e))
+                && let Some(path) = crate::canvas_preview::resolve_sprite_source(state, sprite.sprite_guid, &sprite.sprite_path)
+            { crate::sprite_draft_leave::reveal_asset(state, path); }
+            return true;
+        }
         "Btn_SceneToggle2dLighting" => { state.scene_lighting_2d = !state.scene_lighting_2d; return true; }
         "Fold_Light2D" | "Fold_ShadowCaster2D" | "LightSec_2D" => {
             let id = ["Fold_Light2D", "Fold_ShadowCaster2D", "LightSec_2D"].into_iter().find(|id| *id == name).unwrap();
@@ -266,6 +272,7 @@ fn component_command(name: &str, state: &mut EditorState, app: &mut App, entity:
                     light.outer_radius = if name == "Btn_Light2dSwapRadii" { a.max(b) } else { b };
                 }
                 _ => {
+                    light.repair_point_height();
                     light.color = light.color.map(|n| bounded(n, 0.0, 1.0, 1.0));
                     light.intensity = bounded(light.intensity, 0.0, 64.0, 1.0);
                     light.falloff_exponent = bounded(light.falloff_exponent, 0.1, 16.0, 1.0);

@@ -280,15 +280,19 @@ pub(super) fn open_folder_picker(state: &mut EditorState) {
 }
 
 pub(crate) fn ping(state: &mut EditorState, path: PathBuf) {
-    state.open_dock_panel("project", "Project", &["tile_palette", "console"]);
+    reveal(state, path.clone());
     state.focus_panel = FocusPanel::Project;
+    crate::control_actions::inspect_asset(state, path);
+}
+
+pub(crate) fn reveal(state: &mut EditorState, path: PathBuf) {
+    state.open_dock_panel("project", "Project", &["tile_palette", "console"]);
     if let Some(folder) = path.parent() { state.open_folder(folder.to_owned()); }
     state.project_search.clear();
     state.project_favorite = None;
     state.project_scroll = 0.0;
-    *state.tile_palette.project_reveal.borrow_mut() = Some(path.clone());
+    *state.tile_palette.project_reveal.borrow_mut() = Some(path);
     state.project_type_filter = crate::state::AssetTypeFilter::All;
-    crate::control_actions::inspect_asset(state, path);
 }
 
 pub(crate) fn resolve_rule(state: &EditorState, guid: me_base::AssetGuid, hint: &str) -> Result<me_asset::RuleTileAsset, String> {
