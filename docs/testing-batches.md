@@ -4499,3 +4499,11 @@ CIFU-01 归因：`git diff --numstat af8b921 76af5b2 -- <五个高水位文件>`
 | `python -B scripts/check-arch.py`；`npm run check:asset-meta`；`git diff --cached --check` | 0 / 0 / 0 | 资产侧车无错误。架构检查 17 条软告警，含现有 `sprite_atlas.rs` 增至 613 行。 |
 
 Editor F00 上传 10 块，其中 AnimLayer 8 块。AnimLayer 在 F05／F10／F30 上传 3／6／4 块。主轨迹中屏外 `(20,0)` 零逐格求值、构建和上传，入屏即追帧，静态 `(1,0)` 在 F01～F60 零重传。碰撞与阴影重建均为 0，首次入碰撞在 F01，额外接触事件为 0，箱体最大 Y 偏移为 `0.00002146 m`。见 [逐项结果](../tmp/docs-artifacts/testing-batches/tilemap-animated-tiles/task_75a6d39a/editor-final/editor-cases.json) 和 [逐帧上传](../tmp/docs-artifacts/testing-batches/tilemap-animated-tiles/task_75a6d39a/editor-final/frames.json)。
+
+## Tile Palette 静态保存副本交接（`subtask_080853c1`）
+
+基于 `aa7a412`。在 `crates/me-editor/src/headless_canvas/tilemap/widgets.rs` 中，TP-02 先把指针移进 Sprite Editor 属性区，经 Editor 滚轮分发使创建按钮进入裁剪区，再检查按钮全框和中心命中并点击。保留原有 Tile 创建、重名、搜索、缩略图和 Ping 断言。
+
+已在共享 target 上用 `cargo build --locked --offline -p me-editor --bin me-editor --message-format=short` 构建 Debug Editor，退出 0。运行 `--nographics --verify-tilemap-editor`，TP-01～TP-12 全过，覆盖画笔、撤销重做、保存重开及 Play／Stop 重绑。冻结 Player 以 `--frames 0` 和 `--frames 60` 对同一保存副本执行 `--headless-capture`，各退出 0。320×180 的 57,600 个 RGBA 像素零差异，两帧的 10 个颜色点全部匹配。实际命令、场景与侧车指纹见[定向回执](../tmp/docs-artifacts/testing-batches/tilemap-grid/subtask-080853c1/run-02/receipt.json)。
+
+待后续批次覆盖生成页与浏览器环境的回归组合。本条随矩形动画瓦片母任务计数。

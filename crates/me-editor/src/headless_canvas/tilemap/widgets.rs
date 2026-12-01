@@ -7,8 +7,8 @@ use me_asset::AssetMeta;
 use me_base::AssetGuid;
 use me_ecs::{LocalTransform, tilemap::CellCoord};
 use me_ui::{UiRect, WidgetKind};
-use std::path::PathBuf;
-use winit::event::{ElementState::{Pressed, Released}, MouseButton};
+use std::{io::Write, path::PathBuf};
+use winit::event::{ElementState::{Pressed, Released}, MouseButton, MouseScrollDelta};
 use winit::keyboard::{KeyCode, ModifiersState};
 
 impl Replay {
@@ -65,7 +65,26 @@ impl Replay {
     }
 
     pub(super) fn create_tile_from_slice(&mut self) {
-        self.click("SpriteSliceCreateTileBtn");
+        const BUTTON: &str = "SpriteSliceCreateTileBtn";
+        let panel = crate::sprite_authoring_ui::SLICE_PROPERTIES;
+        let clip = self.rect(panel);
+        let before = self.rect(BUTTON);
+        let inside = |rect: UiRect| rect.y >= clip.y && rect.y + rect.height <= clip.y + clip.height;
+        assert!(self.ui.tree().iter().any(|(_, node)| node.name == panel && node.style.clip_children));
+        if !inside(before) {
+            let cursor = center(clip);
+            self.move_to(cursor);
+            let tree = self.ui.tree();
+            assert_eq!(crate::controls_ctx::region_at(&tree, cursor[0], cursor[1], &[panel]).as_deref(), Some(panel));
+            let lines = (cursor[1] - center(before)[1]) / crate::sprite_authoring_ui::ROW;
+            let ui = &mut self.ui;
+            ui.controls.handle_wheel(MouseScrollDelta::LineDelta(0.0, lines), Some(&tree), &mut ui.state, &mut ui.app);
+        }
+        let after = self.rect(BUTTON);
+        assert!(inside(after) && after.x >= clip.x && after.x + after.width <= clip.x + clip.width,
+            "{BUTTON} stayed outside the Sprite Editor properties clip: {before:?} -> {after:?}, clip {clip:?}");
+        writeln!(self.trace, "slice-create-reveal\tbefore={before:?}\tafter={after:?}\tclip={clip:?}").unwrap();
+        self.click(BUTTON);
         assert!(self.tile_create_is_open());
     }
 
