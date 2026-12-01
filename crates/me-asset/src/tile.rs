@@ -6,7 +6,6 @@ use crate::{AssetError, AssetMeta, ImporterKind, RuleTileAsset, RuleTileAssetSou
 use me_base::AssetGuid;
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet};
-use std::io::Write;
 use std::path::{Path, PathBuf};
 
 const VERSION: u32 = 1;
@@ -452,27 +451,7 @@ pub(crate) fn ensure_vacant(path: &Path) -> Result<(), AssetError> {
 }
 
 pub(crate) fn publish_pair(asset: &Path, asset_bytes: &[u8], sidecar: &Path, sidecar_bytes: &[u8]) -> Result<(), AssetError> {
-    let name = crate::file::unique_name();
-    let staged_asset = asset.with_file_name(format!(".tile-{name}.tmp"));
-    let staged_sidecar = asset.with_file_name(format!(".tile-{name}.meta.tmp"));
-    let mut staged = Vec::new();
-    let result = (|| {
-        for (path, bytes) in [(&staged_asset, asset_bytes), (&staged_sidecar, sidecar_bytes)] {
-            let mut file = std::fs::OpenOptions::new().write(true).create_new(true).open(path)?;
-            staged.push(path);
-            file.write_all(bytes)?;
-            file.sync_all()?;
-        }
-        // Hard links publish complete files with atomic no-clobber behavior.
-        std::fs::hard_link(&staged_sidecar, sidecar)?;
-        if let Err(error) = std::fs::hard_link(&staged_asset, asset) {
-            std::fs::remove_file(sidecar)?;
-            return Err(error);
-        }
-        Ok(())
-    })();
-    for path in staged { let _ = std::fs::remove_file(path); }
-    result.map_err(|error| {
+    crate::file::publish_pair(asset, asset_bytes, sidecar, sidecar_bytes).map_err(|error| {
         let name = if RuleTileAsset::is_asset_path(asset) { "RuleTile" } else { "Tile" };
         invalid(format!("cannot create {name} pair at {}: {error}", asset.display()))
     })

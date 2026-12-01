@@ -1,0 +1,6 @@
+(
+    schema_version: 1,
+    max_page_size: 64,
+    padding_px: 2,
+    entries: [Folder(path: "assets/sprite-skinning-2d/Sprites")],
+)

@@ -8,8 +8,23 @@ impl EditorInputController {
         true
     }
 
+    pub(crate) fn cancel_bone_drag(&mut self, state: &mut EditorState) -> bool {
+        use crate::controls::ActiveDrag;
+        if !matches!(self.active_drag, Some(ActiveDrag::BoneRotate(_))) { return false; }
+        if let Some(ActiveDrag::BoneRotate(drag)) = self.active_drag.take() { drag.finish(state, false); }
+        true
+    }
+
+    pub(crate) fn cancel_canvas_field_drag(&mut self, state: &mut EditorState, app: &mut App) -> bool {
+        use crate::controls::ActiveDrag;
+        if !matches!(self.active_drag, Some(ActiveDrag::CanvasField(_))) { return false; }
+        if let Some(ActiveDrag::CanvasField(drag)) = self.active_drag.take() { drag.finish(self.cursor_px[0], state, app, false); }
+        true
+    }
+
     pub(crate) fn handle_window_focus_lost(&mut self, state: &mut EditorState, app: &mut App) {
         crate::physics_2d::joints_gizmo::finish(state, app, false);
+        self.cancel_bone_drag(state);
         self.cancel_canvas_field_drag(state, app);
         crate::inspector_particle_2d::window_unfocus(state, app);
         crate::particle_preview::input::window_blur(&mut state.particle_preview);

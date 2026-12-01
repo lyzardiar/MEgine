@@ -3,6 +3,7 @@
 use crate::{EntityRecord, RectTransform, UiImage, UiText};
 use bevy_ecs::prelude::*;
 use me_anim::anim2d::{TrackProperty2D, TrackValue2D};
+use me_base::JointPose2D;
 use me_render::{SpriteRenderer, sprite_assets::SpriteReference};
 use super::sprite_reference_2d;
 
@@ -12,6 +13,7 @@ pub enum AnimationValue2D {
     Rgb([f32; 3]),
     Opacity(f32),
     Position([f32; 2]),
+    BonePose2D(JointPose2D),
 }
 
 impl From<TrackValue2D> for AnimationValue2D {
@@ -21,6 +23,7 @@ impl From<TrackValue2D> for AnimationValue2D {
             TrackValue2D::Rgb(rgb) => Self::Rgb(rgb),
             TrackValue2D::Opacity(alpha) => Self::Opacity(alpha),
             TrackValue2D::AnchoredPosition(position) => Self::Position(position),
+            TrackValue2D::BonePose2D(pose) => Self::BonePose2D(pose),
         }
     }
 }
@@ -52,6 +55,7 @@ impl AnimationChannel2D {
             ImageOpacity => AnimationValue2D::Opacity(world.get::<UiImage>(self.target)?.color[3]),
             TextOpacity => AnimationValue2D::Opacity(world.get::<UiText>(self.target)?.color[3]),
             AnchoredPosition => AnimationValue2D::Position(world.get::<RectTransform>(self.target)?.anchored_position),
+            BonePose2D(_) => return None,
         })
     }
 

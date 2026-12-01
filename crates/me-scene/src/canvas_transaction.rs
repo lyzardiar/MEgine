@@ -16,6 +16,8 @@ use me_render::{Camera3D, Light2D, LightMode2D, ShadowCaster2D, SpriteRenderer};
 pub enum CanvasComponentEdit {
     Sibling(Option<u32>),
     Camera(Option<Camera3D>),
+    /// Set or remove the entire renderer. For skinning repair, submit a default renderer
+    /// when absent, or the current renderer cloned with its draw mode set to Simple.
     Sprite(Option<SpriteRenderer>),
     Light2D(Option<Light2D>),
     LightMode2D(Option<LightMode2D>),
@@ -328,7 +330,8 @@ impl CommittedTransaction {
                 | SceneOp::EditParticle2D { entity_bits, .. } | SceneOp::SetGridCellSize { entity_bits, .. } | SceneOp::SetTilemapStyle { entity_bits, .. }
                 | SceneOp::AddLight2D { entity_bits, .. } | SceneOp::UpdateLight2D { entity_bits, .. }
                 | SceneOp::RemoveLight2D { entity_bits } | SceneOp::AddShadowCaster2D { entity_bits, .. } | SceneOp::UpdateShadowCaster2D { entity_bits, .. }
-                | SceneOp::RemoveShadowCaster2D { entity_bits } | SceneOp::SetSpriteLightMode { entity_bits, .. } => rebind_bits(entity_bits),
+                | SceneOp::RemoveShadowCaster2D { entity_bits } | SceneOp::SetSpriteLightMode { entity_bits, .. }
+                | SceneOp::SetSpriteSkin2D { entity_bits, .. } => rebind_bits(entity_bits),
                 SceneOp::SetCanvasComponent { entity_bits, component } => {
                     rebind_bits(entity_bits);
                     component.rebind(entities, stable_ids);
@@ -359,7 +362,8 @@ impl InverseOp {
             Self::DespawnSpawned(entity) | Self::RestoreName(entity, _) | Self::RestoreTransform(entity, _)
             | Self::RestoreMesh(entity, _) | Self::RestoreGrid2D(entity, _) | Self::RestoreTilemapStyle(entity, _)
             | Self::PatchTileCells(entity, _) | Self::RestoreParticle(entity, _)
-            | Self::RestoreLightingComponent(entity, _) | Self::RestoreSpriteLightMode(entity, _) => rebind(entity),
+            | Self::RestoreLightingComponent(entity, _) | Self::RestoreSpriteLightMode(entity, _)
+            | Self::RestoreSpriteSkin2D(entity, _) => rebind(entity),
             Self::RestoreCanvasComponent(entity, component, _) => {
                 rebind(entity);
                 component.rebind(entities, stable_ids);

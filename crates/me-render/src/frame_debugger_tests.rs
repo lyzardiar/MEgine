@@ -42,7 +42,7 @@ fn sprite(world: &mut me_ecs::World, translation: Vec3, guid: Option<AssetGuid>,
     ExtractedSprite {
         entity: world.spawn_empty().id(), model: Mat4::from_translation(translation), sprite_guid: guid,
         sprite_slice_id: slice, sprite_path: String::new(), missing_texture: false, light_mode: crate::LightMode2D::Lit, size: None,
-        color: [1.0; 4], flip_x: false, flip_y: false, draw_mode: me_base::SpriteDrawMode::Simple, sort_key: (100, order, 0, 0),
+        color: [1.0; 4], flip_x: false, flip_y: false, draw_mode: me_base::SpriteDrawMode::Simple, sort_key: (100, order, 0, 0), skin: None,
     }
 }
 
@@ -272,7 +272,7 @@ fn frame_debug_core_keeps_glyphs_frozen_and_replays_2d_steps() {
     scene.sprites.push(ExtractedSprite { entity: world.spawn_empty().id(), model: Mat4::IDENTITY, sprite_guid: None,
         sprite_slice_id: 0, sprite_path: String::new(), missing_texture: false, light_mode: crate::LightMode2D::Lit,
         size: Some([1.0, 1.0]), color: [1.0, 1.0, 1.0, 1.0], flip_x: false, flip_y: false,
-        draw_mode: me_base::SpriteDrawMode::Simple, sort_key: (0, 0, 0, 0) });
+        draw_mode: me_base::SpriteDrawMode::Simple, sort_key: (0, 0, 0, 0), skin: None });
     let mut atlas = GlyphAtlas::new(&gpu, 512);
     let glyph = atlas.allocate_and_upload(&gpu, 2, 2, &[255; 16]).unwrap();
     let [u0, v0] = glyph.uv_min;

@@ -98,6 +98,7 @@ impl EditorInputController {
         if crate::sprite_authoring_ui::editing(state) && (alt || self.modifiers.super_key() || ctrl && code != Some(KeyCode::KeyA)) { return; }
         if state.sprite_ui.leave.is_some() { return; }
         if pressed && ctrl && matches!(code, Some(KeyCode::KeyS | KeyCode::KeyZ | KeyCode::KeyY | KeyCode::KeyP)) {
+            self.cancel_bone_drag(state);
             if self.cancel_joint_drag_for_history(code.unwrap(), state, app) { return; }
             self.cancel_canvas_field_drag(state, app);
             if crate::lighting_2d_input::finish(state, app, false) { self.active_drag = None; }
@@ -114,6 +115,7 @@ impl EditorInputController {
         if pressed && !ctrl && !alt && let Some(code) = code
             && (crate::physics_2d::popup_key(code, shift, state, app) || crate::physics_2d::navigate_focus(code, shift, state, app)) { return; }
 
+        if code == Some(KeyCode::Tab) && pressed && !ctrl && !alt && crate::inspector_skin2d::tab(state, app, shift) { return; }
         if code == Some(KeyCode::Tab) && pressed && !ctrl && !alt && state.open_menu == OpenMenu::None
             && (state.focus_panel == FocusPanel::Inspector || state.active_modal == ActiveModal::ProjectSettings)
             && matches!(state.focused_input, FocusedInput::None | FocusedInput::InspectorCanvas)
@@ -322,6 +324,11 @@ impl EditorInputController {
     pub(crate) fn handle_global_shortcut(&mut self, code: KeyCode, state: &mut EditorState, app: &mut App) -> bool {
         let ctrl = self.modifiers.control_key();
         let shift = self.modifiers.shift_key();
+        if ctrl && state.focus_panel == FocusPanel::Inspector && crate::inspector_skin2d::selected(state) && matches!(code, KeyCode::KeyS | KeyCode::KeyZ | KeyCode::KeyY) {
+            if code == KeyCode::KeyS { finish_text_focus(state, app); }
+            else if state.focused_input != FocusedInput::None { return false; }
+            return crate::inspector_skin2d::shortcut(code, state);
+        }
         match code {
             KeyCode::KeyP if ctrl => {
                 crate::inspector_panel::script_actions::prepare_play(state, app);
@@ -331,6 +338,7 @@ impl EditorInputController {
             }
             KeyCode::KeyS if ctrl => {
                 crate::inspector_panel::script_actions::prepare_play(state, app);
+                if state.focus_panel == FocusPanel::Timeline { finish_text_focus(state, app); }
                 if !crate::timeline_2d_actions::key(code, ctrl, state, app) && !crate::inspector_anim2d::key(code, ctrl, state, app) { state.save_current_scene(app); }
             }
             KeyCode::KeyW if ctrl && state.focus_panel == FocusPanel::SpriteEditor => {
@@ -351,14 +359,8 @@ impl EditorInputController {
         true
     }
 
-    pub(crate) fn cancel_canvas_field_drag(&mut self, state: &mut EditorState, app: &mut App) -> bool {
-        use crate::controls::ActiveDrag;
-        if !matches!(self.active_drag, Some(ActiveDrag::CanvasField(_))) { return false; }
-        if let Some(ActiveDrag::CanvasField(drag)) = self.active_drag.take() { drag.finish(self.cursor_px[0], state, app, false); }
-        true
-    }
-
     fn dismiss_canvas_authoring_escape(&mut self, state: &mut EditorState, app: &mut App) -> bool {
+        if self.cancel_bone_drag(state) { return true; }
         if crate::physics_2d::joints_gizmo::finish(state, app, false) || self.cancel_canvas_field_drag(state, app) { return true; }
         if crate::canvas_nav_actions::active_pick(state, &app.world).is_some() {
             state.canvas_nav.pick = None;

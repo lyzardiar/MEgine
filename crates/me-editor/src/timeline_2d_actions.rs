@@ -6,7 +6,7 @@ mod preview;
 pub(crate) use author::{author_value, component, display, auto_record, record_color, driven, recorded_color, key_color, set_key_color, begin_color_drag, finish_color_drag};
 use author::add_missing_component;
 pub(crate) use commands::{command, key, commit_field, drop_entity, drop_motion, pick_entries, begin_pointer, move_pointer, finish_pointer, PointerDrag, source_path};
-pub(crate) use preview::{advance, begin_play, end_play, refresh_diagnostics, render_app};
+pub(crate) use preview::{pose, advance, begin_play, end_play, refresh_diagnostics, render_app};
 
 use crate::state::{EditorState, FocusPanel};
 use me_anim::anim2d::{AnimationClip2D, ClipRef, TrackProperty2D, TrackValue2D};
@@ -56,7 +56,7 @@ impl<T: Clone> History<T> {
 impl History<AnimationClip2D> {
     pub fn dirty(&self) -> bool { self.value.to_ron().is_ok_and(|text| text != self.saved) }
 
-    fn edit(&mut self, edit: impl FnOnce(&mut AnimationClip2D)) {
+    pub(crate) fn edit(&mut self, edit: impl FnOnce(&mut AnimationClip2D)) {
         let before = self.value.clone();
         edit(&mut self.value);
         if self.value != before { self.checkpoint(before); }
@@ -76,7 +76,7 @@ pub(crate) struct Timeline2D {
     pub selection: Option<KeySelection>,
     pub preview: Option<PreviewSession2D>,
     pub runtime_tick: Option<u32>,
-    pub color_drag: Option<(AssetGuid, AnimationClip2D)>,
+    pub key_edit_drag: Option<(AssetGuid, AnimationClip2D)>,
     suspended: Option<PreviewSession2D>,
     pub auto_key: bool,
     pub curves: bool,
@@ -102,10 +102,7 @@ pub(crate) struct Timeline2D {
 
 type SpriteStamp = (Option<std::time::SystemTime>, Option<std::time::SystemTime>);
 
-pub(crate) const PROPERTIES: [TrackProperty2D; 9] = {
-    use TrackProperty2D::*;
-    [SpriteFrame, ImageFrame, SpriteRgb, ImageRgb, TextRgb, SpriteOpacity, ImageOpacity, TextOpacity, AnchoredPosition]
-};
+pub(crate) const PROPERTIES: [TrackProperty2D; 9] = TrackProperty2D::ALL;
 
 pub(crate) fn is_clip(path: &Path) -> bool { path.to_string_lossy().ends_with(".anim2d.ron") }
 pub(crate) fn supports(world: &World, e: Entity) -> bool {
@@ -131,9 +128,22 @@ pub(crate) fn active_player(state: &EditorState, app: &App) -> Option<Entity> {
     state.inspected_entity().filter(|e| app.world.get::<AnimationPlayer2D>(*e).is_some())
 }
 
+fn player_for_skin(state: &EditorState, app: &App) -> Option<Entity> {
+    let target = state.inspected_entity().filter(|&e| app.world.get::<me_render::SpriteSkin2D>(e).is_some())?;
+    let drives = |owner: Entity| app.world.get::<AnimationPlayer2D>(owner).is_some_and(|p| {
+        p.enabled && matches!(p.driver, AnimationDriver2D::Timeline(_)) && p.bindings().values().any(|binding| binding.target(&app.world) == Some(target))
+    });
+    state.anim2d.owner.filter(|&owner| drives(owner)).or_else(|| {
+        app.world.iter_entities().map(|e| e.id()).filter(|&owner| drives(owner)).min_by_key(|&owner| {
+            (app.world.get::<me_ecs::HierarchyOrder>(owner).map_or(u32::MAX, |o| o.0), owner)
+        })
+    })
+}
+
 pub(crate) fn uses_panel(state: &EditorState, app: &App) -> bool {
     if state.anim2d.legacy && state.inspected_entity().is_some_and(|e| app.world.get::<me_anim::TimelinePlayer>(e).is_some()) { return false; }
     state.anim2d.read_only || state.anim2d.preview.is_some() || active_player(state, app).is_some()
+        || state.inspected_entity().is_some_and(|e| app.world.get::<me_render::SpriteSkin2D>(e).is_some() && state.anim2d.owner.is_some())
         || state.inspected_entity().is_some_and(|e| supports(&app.world, e) && app.world.get::<me_anim::TimelinePlayer>(e).is_none())
 }
 
@@ -169,7 +179,7 @@ pub(crate) fn sync(state: &mut EditorState, app: &App) {
         && let Some(reference) = state.selected_asset.as_deref().filter(|path| is_clip(path)).and_then(|path| clip_reference(state, path))
     {
         activate(state, None, Some(reference), true);
-    } else if let Some(e) = active_player(state, app) {
+    } else if let Some(e) = active_player(state, app).or_else(|| player_for_skin(state, app)) {
         let player = app.world.get::<AnimationPlayer2D>(e).unwrap();
         let reference = match &player.driver { AnimationDriver2D::Timeline(clip) => Some(clip.clone()), _ => None };
         if !state.anim2d.read_only || !matches!(state.focus_panel, FocusPanel::Project | FocusPanel::Assets | FocusPanel::Timeline) {
@@ -202,18 +212,18 @@ impl Timeline2D {
         self.preview = None;
         self.auto_key = false;
         self.slice_picker_anchor = None;
-        self.logged.clear();
+        self.logged.retain(|key| key.kind == me_scene::animation_2d::AnimationFaultKind2D::UnknownJointTrack);
     }
 
     pub fn dirty(&self) -> bool {
         self.active.as_ref().and_then(|r| self.documents.get(&r.guid)).is_some_and(History::dirty)
     }
 
-    fn edit(&mut self, edit: impl FnOnce(&mut AnimationClip2D)) {
+    pub(crate) fn edit(&mut self, edit: impl FnOnce(&mut AnimationClip2D)) {
         if self.read_only { return; }
         let Some(reference) = &self.active else { return };
         if let Some(doc) = self.documents.get_mut(&reference.guid) {
-            if self.color_drag.as_ref().is_some_and(|(guid, _)| *guid == reference.guid) { edit(&mut doc.value); }
+            if self.key_edit_drag.as_ref().is_some_and(|(guid, _)| *guid == reference.guid) { edit(&mut doc.value); }
             else { doc.edit(edit); }
         }
     }
@@ -227,13 +237,13 @@ impl Timeline2D {
         }
     }
 
-    fn write_key(&mut self, track: usize, tick: u32, value: TrackValue2D) {
+    pub(crate) fn write_key(&mut self, track: usize, tick: u32, value: TrackValue2D) {
         self.edit(|clip| { if let Some(row) = clip.tracks.get_mut(track) { row.kind.upsert_key(tick.min(clip.duration_ticks), value); } });
         self.selection = Some(KeySelection { track, tick: Some(tick) });
         self.seek(tick);
     }
 
-    fn selected_key(&self) -> Option<(usize, u32)> {
+    pub(crate) fn selected_key(&self) -> Option<(usize, u32)> {
         let selected = self.selection?;
         Some((selected.track, selected.tick?))
     }

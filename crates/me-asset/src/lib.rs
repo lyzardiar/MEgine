@@ -21,6 +21,7 @@ mod script_index;
 pub mod server;
 pub mod sprite_atlas;
 mod sprite_index;
+pub mod sprite_rig;
 mod tile;
 
 pub use cooker::{
@@ -35,6 +36,7 @@ pub use script_index::{ScriptAssetIndex, is_script_asset};
 pub use server::{AssetEvent, AssetServer, AssetState, LoadedAsset};
 pub use sprite_atlas::{SpriteAtlas, SpriteAtlasCatalog, SpriteAtlasEntry, SpriteAtlasManifest, SpriteAtlasPage, SpriteAtlasRegion, bake_sprite_atlases};
 pub use sprite_index::{SpriteAssetIndex, SpriteAssetSource, SpriteKey};
+pub use sprite_rig::{BoneWeight2D, Joint2DDef, JointPose2D, Skeleton2DAsset, SkinVertex2D, SpriteRig2DAsset, SpriteRigAssetIndex, SpriteRigAssetSource, SpriteRigError, SpriteRigFaultCode, SpriteSkinMesh2D};
 pub use tile::{ResolvedRuleTile, ResolvedTile, ResolvedTileAsset, ResolvedTileSprite, TileAsset, TileAssetIndex, TileAssetSource, TileCollision, TileSpriteDependency, TileSpriteRule};
 
 #[derive(Debug, thiserror::Error)]

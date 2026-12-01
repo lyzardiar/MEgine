@@ -1,13 +1,13 @@
 //! Editor and Player share one fixed-step playback session.
 
-use super::{AnimationAssets2D, AnimationChannel2D, AnimationDiagnostic2D, AnimationDriver2D, AnimationFaultKey2D, AnimationPlayer2D, AnimationPose2D, AnimationValue2D, pose::ancestry, valid_speed};
+use super::{AnimationAssets2D, AnimationChannel2D, AnimationDiagnostic2D, AnimationDriver2D, AnimationPlayer2D, AnimationPose2D, AnimationValue2D, pose::ancestry, valid_speed};
 use crate::EntityRecord;
 use bevy_ecs::prelude::*;
 use me_anim::{anim2d::{AnimationClip2D, AnimatorClock2D, AnimatorError2D, ClipRef, FixedClock2D, TrackProperty2D}, controller::AnimatorController};
 use me_app::{App, Plugin, Stage, Time};
 use me_base::AssetGuid;
 use me_render::QuadVisualOverrides2D;
-use std::collections::{HashMap, HashSet};
+use std::collections::HashMap;
 
 pub struct AnimationPlugin2D;
 
@@ -119,6 +119,7 @@ impl AnimationRuntime2D {
         world.remove_resource::<QuadVisualOverrides2D>();
         if let Some(session) = world.remove_resource::<Self>() {
             for (channel, value) in session.baselines { channel.write(world, &value); }
+            AnimationPose2D::default().publish_bone_poses(world, Some);
         }
     }
 
@@ -226,16 +227,15 @@ impl AnimationRuntime2D {
             }
         }
 
-        let mut previous: HashSet<AnimationFaultKey2D> = self.pose.diagnostics().iter().map(|diag| diag.key.clone()).collect();
-        let active: HashSet<_> = pose.diagnostics().iter().map(|diag| &diag.key).collect();
-        self.diagnostics.retain(|diag| active.contains(&diag.key));
+        self.diagnostics.retain(|diag| pose.has_fault(diag));
         for diag in pose.diagnostics() {
-            if previous.insert(diag.key.clone()) {
+            if !self.pose.has_fault(diag) {
                 tracing::warn!(fault = ?diag.key, winner = ?diag.winner, sprite = ?diag.sprite, detail = %diag.detail, "2D animation track skipped");
                 self.diagnostics.push(diag.clone());
             }
         }
         pose.publish_visuals(world, Some);
+        pose.publish_bone_poses(world, Some);
         self.pose = pose;
     }
 }

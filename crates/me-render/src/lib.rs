@@ -26,6 +26,7 @@ pub mod sprite_assets;
 pub mod tilemap;
 pub mod tile_assets;
 mod sprite_pass;
+pub mod sprite_skin;
 pub mod textures;
 
 pub use extract::{
@@ -53,6 +54,7 @@ pub use pixel_perfect::{PixelPerfectCamera2D, PixelPerfectLayout};
 pub use sprite_pass::sprite_pixel_grid_issue;
 pub use quad_visuals::{QuadChannel2D, QuadVisualOverrides2D};
 pub use post_fx::{PostFxPipelines, PostFxSettings};
+pub use sprite_skin::{SpriteRigAssets2D, SpriteSkin2D, SpriteSkinPose2D};
 pub use sprite_pass::{ExtractedSprite, SpriteRenderer, SpriteSortKey, SpriteTexture, World2dDrawKind, World2dOrder, World2dSortKey, world_sort_key};
 pub use primitives::{
     builtin_mesh_aabb, create_capsule_mesh, create_cube_mesh, create_cylinder_mesh,

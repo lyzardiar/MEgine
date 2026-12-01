@@ -105,6 +105,7 @@ pub fn build_editor_ui_tree(
     crate::insp_widgets::finalize_sliders(&mut tree);
     if let Some(rect) = find_rect(&tree, "scene_view") { state.lighting_view_origin.set([rect.x, rect.y]); }
     crate::physics_2d::register_focus(&mut tree, app, state);
+    crate::inspector_skin2d::register_focus(&tree, state);
     let mut tab_order = state.canvas_tab_order.borrow_mut();
     let (viewport, fields) = &mut *tab_order;
     fields.clear();
@@ -453,7 +454,8 @@ fn build_status_bar(tree: &mut UiTree, app: &App, state: &EditorState, w: f32) -
     tree.add_child(bar, prob);
 
     let brush_status = crate::script_debug_ui::status_hover(state, w).or_else(|| state.tile_brush.status(app, state));
-    let msg = kit::text_grow(tree, "StatusMsg", brush_status.as_deref().unwrap_or(&state.status_message), 11.5, pk::TEXT, FontKind::Sans);
+    let bone_path = crate::timeline_2d_bones::hover_status(state, &app.world);
+    let msg = kit::text_grow(tree, "StatusMsg", brush_status.as_deref().or(bone_path.as_deref()).unwrap_or(&state.status_message), 11.5, pk::TEXT, FontKind::Sans);
     tree.add_child(bar, msg);
 
     let debug = crate::script_debug_ui::build_status_pill(tree, state, w);

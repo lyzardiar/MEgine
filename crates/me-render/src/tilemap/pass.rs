@@ -11,7 +11,7 @@ use me_asset::{QuadTransform2D, SpriteKey};
 use me_base::{AssetGuid, Mat4, Vec3};
 use me_ecs::Entity;
 use me_ecs::tilemap::{CellCoord, GridGeometry2D, TileRef};
-use me_gpu::{BindlessTextureTable, GpuDevice, OrderedQuad, OrderedQuadBuffer, OrderedQuadDraw, OrderedQuadSource, QuadBlend};
+use me_gpu::{BindlessTextureTable, GpuDevice, OrderedPrimitive, OrderedQuad, OrderedQuadBuffer, OrderedQuadDraw, OrderedQuadSource, QuadBlend};
 use std::collections::{HashMap, HashSet, hash_map::DefaultHasher};
 use std::hash::{Hash, Hasher};
 use std::ops::Range;
@@ -144,6 +144,7 @@ pub(crate) struct TilemapCache {
     issues: HashSet<(Entity, Option<[i32; 2]>, String)>,
     new_issues: Vec<String>,
     batches: Vec<WorldBatch>,
+    primitives: Vec<OrderedPrimitive>,
 }
 
 struct CachedBlock {
@@ -165,6 +166,7 @@ enum WorldItem<'a> {
 
 enum WorldBatch {
     Stream(Range<usize>, QuadBlend),
+    Triangles(Range<usize>, Option<i32>),
     TileBlock(ChunkKey, Option<i32>),
     External(usize),
 }
@@ -245,6 +247,7 @@ impl TilemapCache {
 
     pub(crate) fn prepare(&mut self, stream: WorldStream<'_>, quads: &mut Vec<OrderedQuad>, mut lighting: Option<&mut Vec<LitQuadRange>>) -> TilemapStats {
         self.batches.clear();
+        self.primitives.clear();
         self.rule_issues.prune(&self.samples.rules);
         quads.clear();
         let mut stats = TilemapStats::default();
@@ -266,7 +269,7 @@ impl TilemapCache {
                     let source = match external.draw {
                         OrderedQuadDraw::Stream(quads) => Some((quads, QuadBlend::Alpha)),
                         OrderedQuadDraw::Additive(quads) => Some((quads, QuadBlend::Additive)),
-                        OrderedQuadDraw::Cached(_) => None,
+                        OrderedQuadDraw::Cached(_) | OrderedQuadDraw::Primitives { .. } => None,
                     };
                     if let Some(ranges) = lighting.as_deref_mut() && let Some((source, blend)) = source
                         && external.light_mode.map_or_else(|| stream.lit_external.contains(&order.entity_bits()), |mode| mode.is_lit())
@@ -362,7 +365,26 @@ impl TilemapCache {
         stats
     }
 
-    fn append_sprites(&mut self, stream: &WorldStream<'_>, quads: &mut Vec<OrderedQuad>, sprites: &[ExtractedSprite], lighting: Option<&mut Vec<LitQuadRange>>) {
+    fn append_sprites(&mut self, stream: &WorldStream<'_>, quads: &mut Vec<OrderedQuad>, mut sprites: &[ExtractedSprite], mut lighting: Option<&mut Vec<LitQuadRange>>) {
+        while let Some(index) = sprites.iter().position(|sprite| sprite.skin.is_some()) {
+            self.append_sprite_quads(stream, quads, &sprites[..index], lighting.as_deref_mut());
+            let sprite = &sprites[index];
+            if let Some(skin) = sprite.texture(stream.sprite_textures).and_then(|texture| sprite.evaluate_skin(texture)) {
+                let start = self.primitives.len();
+                skin.append_primitives(sprite, stream.projection.view_proj(), stream.capture_sources, &mut self.primitives);
+                if self.primitives.len() > start {
+                    let rank = (lighting.is_some() && sprite.light_mode.is_lit() && sprite.color[3] > 0.0).then_some(sprite.sort_key.0);
+                    self.batches.push(WorldBatch::Triangles(start..self.primitives.len(), rank));
+                }
+            } else {
+                self.append_sprite_quads(stream, quads, &sprites[index..=index], lighting.as_deref_mut());
+            }
+            sprites = &sprites[index + 1..];
+        }
+        self.append_sprite_quads(stream, quads, sprites, lighting);
+    }
+
+    fn append_sprite_quads(&mut self, stream: &WorldStream<'_>, quads: &mut Vec<OrderedQuad>, sprites: &[ExtractedSprite], lighting: Option<&mut Vec<LitQuadRange>>) {
         let start = quads.len();
         append_extracted_sprites(sprites, stream.sprite_textures, quads, stream.projection.grid, stream.capture_sources, lighting.map(|ranges| (stream.projection.view_proj(), ranges)));
         if quads.len() > start { self.batches.push(WorldBatch::Stream(start..quads.len(), QuadBlend::Alpha)); }
@@ -370,7 +392,7 @@ impl TilemapCache {
 
     pub(crate) fn lit_layers(&self) -> u8 {
         self.batches.iter().fold(0, |bits, batch| match batch {
-            WorldBatch::TileBlock(_, Some(rank)) => bits | rank_bit(*rank),
+            WorldBatch::TileBlock(_, Some(rank)) | WorldBatch::Triangles(_, Some(rank)) => bits | rank_bit(*rank),
             _ => bits,
         })
     }
@@ -395,6 +417,7 @@ impl TilemapCache {
     pub(crate) fn draws<'a>(&'a self, quads: &'a [OrderedQuad], external: &[World2dDraw<'a>], plan: &LightingPlan2D) -> Vec<OrderedQuadDraw<'a>> {
         self.batches.iter().map(|batch| match batch {
             WorldBatch::Stream(range, blend) => OrderedQuadDraw::stream(&quads[range.clone()], *blend),
+            WorldBatch::Triangles(range, rank) => OrderedQuadDraw::Primitives { primitives: &self.primitives[range.clone()], light_slice: rank.and_then(|rank| plan.slice(rank)) },
             WorldBatch::TileBlock(key, rank) => {
                 let block = &self.blocks[key];
                 let lit = rank.and_then(|rank| plan.slice(rank)).and_then(|slice| block.lit_buffer.as_ref().filter(|(cached, _)| *cached == slice));

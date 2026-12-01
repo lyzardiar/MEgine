@@ -3,6 +3,7 @@ mod slice_picker;
 pub(crate) use slice_picker::{attach_picker, thumbnail, thumbnail_id, FIRST_THUMBNAIL, PICKER_THUMBNAIL};
 
 use crate::{inspector_anim2d::{CYAN, MAGENTA, button, field, short}, kit, state::EditorState, theme_ext::{hex, pk, with_alpha}, timeline_2d_actions as tl};
+use crate::timeline_2d_bones as bones;
 use me_anim::anim2d::{AnimationClip2D, Track2D, TrackProperty2D, TrackValue2D};
 use me_app::App;
 use me_scene::animation_2d::{AnimationFaultKind2D as Fault, AnimationPlayer2D};
@@ -78,7 +79,7 @@ pub(crate) fn build(tree: &mut UiTree, app: &App, state: &EditorState, w: f32, h
         button(tree, state, warn, "Btn_Tl2dCancelDuration", "Cancel", pk::TEXT);
         y += 27.0;
     }
-    let headers = if narrow { 144.0 } else { 280.0 };
+    let headers = if narrow { 144.0 } else if w < 760.0 { 196.0 } else { 260.0 };
     let lane = (w - headers - 36.0).max(32.0);
     let ruler = block(tree, root, "Timeline2dRuler", [headers, y, lane, RULER], STRIP);
     let clip_name = if tight { time } else { clip.name.clone() };
@@ -98,6 +99,7 @@ pub(crate) fn build(tree: &mut UiTree, app: &App, state: &EditorState, w: f32, h
         match row {
             Lane::Group(slot) => group(tree, content, app, state, slot, top, w, headers),
             Lane::Track(index, track) => track_row(tree, content, app, state, clip, index, track, [top, w, headers, lane]),
+            Lane::BoneChannel(track, id, group) => bones::channel(tree, content, state, clip, track, id, group, [top, w, headers, lane]),
         }
     }
     footer(tree, root, state, clip, w, (h - footer_h).max(y + RULER), narrow, read_only);
@@ -107,6 +109,7 @@ pub(crate) fn build(tree: &mut UiTree, app: &App, state: &EditorState, w: f32, h
 enum Lane<'a> {
     Group(u32),
     Track(usize, &'a Track2D),
+    BoneChannel(&'a Track2D, u32, usize),
 }
 
 fn toolbar_actions(tree: &mut UiTree, state: &EditorState, top: UiNodeId, compact: bool) {
@@ -123,7 +126,12 @@ fn track_rows<'a>(state: &EditorState, app: &App, clip: &'a AnimationClip2D) -> 
     let mut rows = Vec::new();
     for slot in slots {
         rows.push(Lane::Group(slot));
-        rows.extend(clip.tracks.iter().enumerate().filter(|(_, track)| track.slot == slot && (!state.anim2d.curves || !is_step(track))).map(|(index, track)| Lane::Track(index, track)));
+        for (index, track) in clip.tracks.iter().enumerate().filter(|(_, track)| track.slot == slot && (!state.anim2d.curves || !is_step(track))) {
+            rows.push(Lane::Track(index, track));
+            if let TrackProperty2D::BonePose2D(id) = track.kind.property() && bones::expanded(state, slot, id) {
+                rows.extend((0..3).map(|group| Lane::BoneChannel(track, id, group)));
+            }
+        }
     }
     if state.anim2d.curves {
         rows.extend(clip.tracks.iter().enumerate().filter(|(_, track)| is_step(track)).map(|(index, track)| Lane::Track(index, track)));
@@ -158,11 +166,27 @@ fn track_row(tree: &mut UiTree, parent: UiNodeId, app: &App, state: &EditorState
     let row = block(tree, parent, &format!("Tl2dRow_{index}"), [0.0, y, w, ROW], if index % 2 == 0 { pk::EDITOR } else { pk::ZEBRA });
     let head = bar(tree, row, &format!("Tl2dHead_{index}"), 0.0, headers);
     let selected = state.anim2d.selection.is_some_and(|key| key.track == index);
-    let name = format!("{:?}", track.kind.property());
-    let button_id = format!("Tl2dTrack_{index}");
-    button(tree, state, head, &button_id, &name, if selected { CYAN } else { color });
+    let bone = match track.kind.property() { TrackProperty2D::BonePose2D(id) => Some(id), _ => None };
+    let unknown = bone.is_some_and(|id| bones::rig(state, &app.world, track.slot).is_some_and(|rig| rig.joint_index(id).is_none()));
+    if let Some(id) = bone {
+        bones::header(tree, state, &app.world, head, track, id, headers, selected, unknown);
+    } else {
+        let name = format!("{:?}", track.kind.property());
+        button(tree, state, head, &format!("Tl2dTrack_{index}"), &name, if selected { CYAN } else { color });
+    }
     let lane_node = block(tree, row, &format!("Tl2dLane_{index}"), [headers, 0.0, lane + END_GUTTER, ROW], pk::CLEAR);
-    if let Some(diagnostic) = fault {
+    cursor(tree, lane_node, tick_x(clip, state.anim2d.runtime_tick.unwrap_or(state.anim2d.cursor), lane), ROW);
+    if unknown && let Some(id) = bone {
+        let slot = track.slot;
+        let status = bar(tree, row, &format!("Tl2dBoneFault_{slot}_{id}"), 0.0, (w - headers).max(1.0));
+        tree.set_style(status, UiStyle { absolute_pos: Some([headers, 0.0]), ..tree.get(status).unwrap().style });
+        let compact = w - headers < 380.0;
+        text(tree, status, "Tl2dBoneFault::label", if compact { "⚠ Skipped" } else { "⚠ Missing in Rig · Skipped" }, pk::WARN, None);
+        if !state.anim2d.read_only && !state.is_playing {
+            button(tree, state, status, &format!("Btn_Tl2dRebindJoint_{slot}_{id}"), if compact { "Rebind ▾" } else { "Rebind Joint ID ▾" }, pk::WARN);
+            button(tree, state, status, &format!("Btn_Tl2dRemoveBone_{slot}_{id}"), if compact { "Remove" } else { "Remove Track" }, pk::TEXT);
+        }
+    } else if let Some(diagnostic) = fault {
         let (label, repair) = match diagnostic.key.kind {
             Fault::TargetMissing | Fault::BindingMissing => ("Skipped".into(), None),
             Fault::TargetInactive => ("Paused (Target Inactive)".into(), None),
@@ -181,12 +205,14 @@ fn track_row(tree: &mut UiTree, parent: UiNodeId, app: &App, state: &EditorState
     } else {
         keys(tree, lane_node, state, clip, index, track, lane, selected);
     }
-    cursor(tree, lane_node, tick_x(clip, state.anim2d.runtime_tick.unwrap_or(state.anim2d.cursor), lane), ROW);
 }
 
 fn keys(tree: &mut UiTree, parent: UiNodeId, state: &EditorState, clip: &AnimationClip2D, index: usize, track: &Track2D, width: f32, is_selected: bool) {
     let ticks = track.kind.key_ticks();
-    if state.anim2d.curves && !is_step(track) { draw_curves(tree, parent, clip, track, width); }
+    if state.anim2d.curves && !is_step(track) {
+        if matches!(track.kind.property(), TrackProperty2D::BonePose2D(_)) { bones::curves(tree, parent, clip, track, width, None); }
+        else { draw_curves(tree, parent, clip, track, width); }
+    }
     for (i, &tick) in ticks.iter().enumerate() {
         let Some(value) = track.kind.sample_at_tick(f64::from(tick)) else { continue };
         let selected = is_selected && state.anim2d.selection.and_then(|key| key.tick) == Some(tick);
@@ -212,7 +238,10 @@ fn keys(tree: &mut UiTree, parent: UiNodeId, state: &EditorState, clip: &Animati
                 text(tree, label_box, &format!("{id}::label"), &label, if missing { MAGENTA } else { pk::HI }, None);
             }
         } else {
-            let id = format!("Tl2dDiamond_{index}_{tick}");
+            let id = match track.kind.property() {
+                TrackProperty2D::BonePose2D(joint) => format!("Tl2dBoneKey_{}_{joint}_{tick}", track.slot),
+                _ => format!("Tl2dDiamond_{index}_{tick}"),
+            };
             let key = block(tree, parent, &id, [(x - 4.5).clamp(0.0, (width - 9.0).max(0.0)), 6.0, 9.0, 12.0], pk::CLEAR);
             let col = match value {
                 TrackValue2D::Rgb([r, g, b]) => [tl::display(r), tl::display(g), tl::display(b), 1.0],
@@ -281,6 +310,17 @@ fn footer(tree: &mut UiTree, root: UiNodeId, state: &EditorState, clip: &Animati
     let row = row(tree, root, "Tl2dKeyFooter", y, w);
     let Some(key) = state.anim2d.selection else { return };
     let Some(track) = clip.tracks.get(key.track) else { return };
+    if let TrackProperty2D::BonePose2D(id) = track.kind.property() {
+        if read_only { text(tree, row, "Tl2dKeyFooter::track", &format!("Slot {} · Bone #{id}", track.slot), pk::TEXT, None); return; }
+        if let Some(tick) = key.tick && let Some(TrackValue2D::BonePose2D(pose)) = track.kind.sample_at_tick(f64::from(tick)) {
+            let bottom = if narrow { self::row(tree, root, "Tl2dKeyFields", y + ROW, w) } else { row };
+            bones::footer(tree, state, row, bottom, tick, pose, narrow);
+        } else {
+            text(tree, row, "Tl2dKeyFooter::track", &format!("Slot {} · Bone #{id}", track.slot), pk::TEXT, None);
+            button(tree, state, row, "Btn_Tl2dAddKey", "+ Key", pk::INFO);
+        }
+        return;
+    }
     text(tree, row, "Tl2dKeyFooter::track", &format!("Slot {} · {:?}", track.slot, track.kind.property()), pk::TEXT, None);
     if read_only { return; }
     button(tree, state, row, "Btn_Tl2dAddKey", "+ Key", pk::INFO);
@@ -363,14 +403,14 @@ fn panel(tree: &mut UiTree, id: &str, w: f32, h: f32, color: [f32; 4]) -> UiNode
         clip_children: true, flex_shrink: 0.0, direction: FlexDir::Column, ..Default::default() })
 }
 
-fn block(tree: &mut UiTree, parent: UiNodeId, id: &str, [x, y, width, height]: [f32; 4], color: [f32; 4]) -> UiNodeId {
+pub(crate) fn block(tree: &mut UiTree, parent: UiNodeId, id: &str, [x, y, width, height]: [f32; 4], color: [f32; 4]) -> UiNodeId {
     let node = tree.spawn(id, WidgetKind::Panel, UiStyle { absolute_pos: Some([x, y]), width: Some(width), height: Some(height),
         fill_color: color, corner_radius: 0.0, ..Default::default() });
     tree.add_child(parent, node);
     node
 }
 
-fn bar(tree: &mut UiTree, parent: UiNodeId, id: &str, y: f32, w: f32) -> UiNodeId {
+pub(crate) fn bar(tree: &mut UiTree, parent: UiNodeId, id: &str, y: f32, w: f32) -> UiNodeId {
     let row = kit::row(tree, id, ROW, 3.0, [4.0, 4.0]);
     tree.set_style(row, UiStyle { absolute_pos: Some([0.0, y]), width: Some(w), ..tree.get(row).unwrap().style });
     tree.add_child(parent, row);
@@ -383,7 +423,7 @@ fn row(tree: &mut UiTree, parent: UiNodeId, id: &str, y: f32, w: f32) -> UiNodeI
     row
 }
 
-fn text(tree: &mut UiTree, parent: UiNodeId, id: &str, name: &str, color: [f32; 4], width: Option<f32>) {
+pub(crate) fn text(tree: &mut UiTree, parent: UiNodeId, id: &str, name: &str, color: [f32; 4], width: Option<f32>) {
     let node = kit::text(tree, id, name, 11.0, color, FontKind::Sans, width);
     tree.add_child(parent, node);
 }

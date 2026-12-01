@@ -75,8 +75,8 @@ impl ProjectedQuad {
         Some(Self { material, polygon, source: quad.source })
     }
 
-    pub(super) fn triangles(&self) -> impl Iterator<Item = ProjectedTriangle> + '_ {
-        self.polygon[1..].windows(2).map(|edge| ProjectedTriangle {
+    pub(super) fn triangles(&self) -> impl Iterator<Item = ProjectedTriangleInstance> + '_ {
+        self.polygon[1..].windows(2).map(|edge| ProjectedTriangleInstance {
             position_0: self.polygon[0].position, position_1: edge[0].position, position_2: edge[1].position,
             corner_0: self.polygon[0].corner, corner_1: edge[0].corner, corner_2: edge[1].corner,
             material: self.material,
@@ -97,9 +97,33 @@ impl ProjectedCorner {
     }
 }
 
+/// An authored triangle with homogeneous clip positions and material-relative UVs.
+#[derive(Clone, Copy, Debug)]
+pub struct ProjectedTriangle {
+    pub(super) instance: ProjectedTriangleInstance,
+    pub(super) source: Option<OrderedQuadSource>,
+}
+
+impl ProjectedTriangle {
+    /// Use a quad's sampling and tint. The UV corners interpolate within its sampling rectangle.
+    pub fn new(quad: OrderedQuad, [a, b, c]: [Vec4; 3], [uv_a, uv_b, uv_c]: [[f32; 2]; 3]) -> Option<Self> {
+        let positions = [a, b, c];
+        if positions.iter().any(|p| !p.is_finite()) || [uv_a, uv_b, uv_c].iter().flatten().any(|uv| !uv.is_finite()) { return None; }
+        // Hardware clips edges that cross a plane. Discard triangles entirely outside one plane.
+        if positions.iter().all(|p| p.x < -p.w) || positions.iter().all(|p| p.x > p.w)
+            || positions.iter().all(|p| p.y < -p.w) || positions.iter().all(|p| p.y > p.w)
+            || positions.iter().all(|p| p.z < 0.0) || positions.iter().all(|p| p.z > p.w)
+        {
+            return None;
+        }
+        Some(Self { instance: ProjectedTriangleInstance { position_0: a.to_array(), position_1: b.to_array(), position_2: c.to_array(),
+            corner_0: uv_a, corner_1: uv_b, corner_2: uv_c, material: quad.instance.material }, source: quad.source })
+    }
+}
+
 #[repr(C)]
-#[derive(Clone, Copy, Pod, Zeroable)]
-pub(super) struct ProjectedTriangle {
+#[derive(Clone, Copy, Debug, Pod, Zeroable)]
+pub(super) struct ProjectedTriangleInstance {
     position_0: [f32; 4],
     position_1: [f32; 4],
     position_2: [f32; 4],
