@@ -43,8 +43,10 @@ pub(super) fn pack(atlas: &PreparedAtlas, dir: &Path) -> Result<SpriteAtlasManif
         page.used[1] = page.used[1].max(start[1] + required.height as u32);
         page.placements.push(Placement { key, region, start });
     }
-    let mut manifest = SpriteAtlasManifest { magic: MANIFEST_MAGIC.into(), schema_version: VERSION, atlas_guid: atlas.guid, content_key: atlas.content_key.clone(), pages: Vec::new(), entries: Vec::new() };
-    for (index, page) in pages.into_iter().enumerate() { encode_page(atlas, dir, &mut manifest, index as u32, page)?; }
+    let mut manifest = SpriteAtlasManifest { magic: MANIFEST_MAGIC.into(), schema_version: VERSION, atlas_guid: atlas.guid, content_key: atlas.content_key.clone(), pages: Vec::new(), entries: Vec::new(), normal_summary: atlas.normal_summary, linear_page_version: atlas.linear_page_version };
+    for (index, page) in pages.into_iter().enumerate() {
+        encode_page(atlas, dir, &mut manifest, index as u32, page).map_err(|err| invalid(format!("Encode page_index {index}: {err}")))?;
+    }
     manifest.entries.sort_unstable_by_key(|entry| entry.key);
     Ok(manifest)
 }
@@ -53,6 +55,9 @@ fn encode_page(atlas: &PreparedAtlas, dir: &Path, manifest: &mut SpriteAtlasMani
     let [width, height] = page.used;
     let bytes = width.checked_mul(height).and_then(|n| n.checked_mul(4)).ok_or_else(|| invalid("page byte size overflow"))?;
     let mut data = vec![0; bytes as usize];
+    if !page.srgb {
+        for pixel in data.as_chunks_mut::<4>().0 { *pixel = [128, 128, 255, 255]; }
+    }
     let mut decoded = BTreeMap::new();
     let pad = atlas.padding_px;
     let mut occupied_pixels = 0;
@@ -60,7 +65,7 @@ fn encode_page(atlas: &PreparedAtlas, dir: &Path, manifest: &mut SpriteAtlasMani
         let guid = placement.key.guid;
         if let std::collections::btree_map::Entry::Vacant(entry) = decoded.entry(guid) {
             let source = &atlas.sources[&guid];
-            let image = image::load_from_memory(&source.bytes)?.into_rgba8();
+            let image = crate::cooker::decode_sprite_rgba8(&source.bytes)?;
             if [image.width(), image.height()] != source.size { return Err(invalid(format!("Sprite {guid} decoded with unexpected dimensions"))); }
             entry.insert(image);
         }

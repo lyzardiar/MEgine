@@ -92,15 +92,23 @@ pub struct SpriteImportSettings {
     pub mode: SpriteMode,
     pub next_slice_id: u32,
     pub slices: Vec<SpriteSlice>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub normal_map_guid: Option<AssetGuid>,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub normal_map_path: String,
 }
 
 impl Default for SpriteImportSettings {
     fn default() -> Self {
-        Self { pixels_per_unit: 100.0, pivot: [0.5; 2], border: [0.0; 4], filter_mode: SpriteFilterMode::Linear, srgb: true, mode: SpriteMode::Single, next_slice_id: 1, slices: Vec::new() }
+        Self { pixels_per_unit: 100.0, pivot: [0.5; 2], border: [0.0; 4], filter_mode: SpriteFilterMode::Linear, srgb: true, mode: SpriteMode::Single, next_slice_id: 1, slices: Vec::new(), normal_map_guid: None, normal_map_path: String::new() }
     }
 }
 
 impl SpriteImportSettings {
+    pub fn is_normal_unpaired(&self) -> bool {
+        self.normal_map_guid.is_none() && self.normal_map_path.trim().is_empty()
+    }
+
     fn is_default(&self) -> bool {
         *self == Self::default()
     }
