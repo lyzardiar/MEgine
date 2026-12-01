@@ -264,7 +264,7 @@ impl EditorCompositor {
                 }
                 crate::lighting_2d_panel::report_stats(&mut self.lighting_stats, view_id, scene, stats.lighting);
                 if view_id == 2 { game_stats = Some(stats); }
-                if let Some((overlay, projection, depth)) = viewport_overlay(view_id, scene, [w, h], texture_limit, overlay, game_gizmos) {
+                if let Some((overlay, projection, depth)) = viewport_overlay(view_id, scene, [w, h], texture_limit, overlay.clone(), game_gizmos) {
                     self.overlay_renderer.render_desc_with_depth(&self.gpu, &rt.view, depth.then_some(&rt.depth_view), projection, overlay);
                 }
             }

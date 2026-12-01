@@ -16,8 +16,8 @@ use me_render::{DebugViewMode, ExtractedScene};
 use me_scene::SceneName;
 use me_ui::icons::lucide as ic;
 
-pub fn create_3d_object_entries() -> Vec<MenuEntry> {
-    vec![
+pub fn create_3d_object_entries(playing: bool) -> Vec<MenuEntry> {
+    let mut entries = vec![
         item("CreateCubeBtn", Some(ic::BOX), "Cube", ""),
         item("CreateSphereBtn", Some(ic::CIRCLE), "Sphere", ""),
         item("CreateCapsuleBtn", Some(ic::SHAPES), "Capsule", ""),
@@ -25,8 +25,9 @@ pub fn create_3d_object_entries() -> Vec<MenuEntry> {
         item("CreatePlaneBtn", Some(ic::SQUARE), "Plane", ""),
         item("CreateQuadBtn", Some(ic::MAXIMIZE_2), "Quad", ""),
         MenuEntry::Separator,
-        item("CreatePhysicsBoxBtn", Some(ic::PACKAGE), "Physics Cube", ""),
-    ]
+    ];
+    entries.extend(crate::inspector_components::physics_3d::creation_entries(playing));
+    entries
 }
 
 pub fn create_light_entries() -> Vec<MenuEntry> {
@@ -112,7 +113,7 @@ pub fn build_hierarchy_context_menu(app: &App, state: &EditorState) -> Vec<MenuE
         item("CreateEmptyBtn", Some(ic::BOX), "Create Empty", "Ctrl+Shift+N"),
         item_ex("CreateParentBtn", Some(ic::FOLDER_PLUS), "Create Empty Parent", "", has_sel, false),
         item_ex("CreateChildBtn", Some(ic::PLUS), "Create Empty Child", "Alt+Shift+N", has_sel, false),
-        submenu("3d-object", Some(ic::HEXAGON), "3D Object", create_3d_object_entries()),
+        submenu("3d-object", Some(ic::HEXAGON), "3D Object", create_3d_object_entries(state.is_playing)),
         crate::canvas_menus::sprite_menu(state.is_playing),
         crate::canvas_menus::ui_menu(state.is_playing),
         submenu("light", Some(ic::SUN), "Light", create_light_entries()),
@@ -154,7 +155,8 @@ pub fn build_project_context_menu(state: &EditorState) -> Vec<MenuEntry> {
 
 pub fn build_component_context_menu(state: &EditorState, app: &me_app::App) -> Vec<MenuEntry> {
     let kind = state.context_comp.unwrap_or(CompKind::Transform);
-    let reason = crate::inspector_camera_follow_2d::actions::camera_remove_reason(state, app, kind);
+    let editable = !state.is_playing || !matches!(kind, CompKind::RigidBody | CompKind::Collider);
+    let reason = if !editable { "Read-only while playing" } else { crate::inspector_camera_follow_2d::actions::camera_remove_reason(state, app, kind) };
     let can_remove = reason.is_empty() && !matches!(kind, CompKind::Transform | CompKind::Material);
     let can_copy = matches!(kind, CompKind::Transform | CompKind::MeshRenderer | CompKind::Material);
     let can_paste = match kind {
@@ -163,7 +165,7 @@ pub fn build_component_context_menu(state: &EditorState, app: &me_app::App) -> V
         _ => false,
     };
     vec![
-        item("CompCtx_Reset", Some(ic::ROTATE_CCW), format!("Reset {}", kind.label()), ""),
+        item_ex("CompCtx_Reset", Some(ic::ROTATE_CCW), format!("Reset {}", kind.label()), "", editable, false),
         MenuEntry::Separator,
         item_ex("CompCtx_Copy", Some(ic::COPY), "Copy Component", "", can_copy, false),
         item_ex("CompCtx_Paste", Some(ic::CLIPBOARD), "Paste Component Values", "", can_paste, false),

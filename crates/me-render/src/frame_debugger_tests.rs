@@ -411,6 +411,41 @@ fn frame_debug_core_replays_pixel_camera_and_optional_overlay_submits() {
 }
 
 #[test]
+fn physics_3d_frozen_outlines_preserve_pass_mapping() {
+    let gpu = GpuDevice::new_headless(GpuDeviceConfig::default()).unwrap();
+    let mut renderer = SceneRenderer::new(gpu.clone(), FORMAT);
+    let overlay_renderer = EditorOverlayRenderer::new(&gpu, FORMAT);
+    let scene = ExtractedScene::material_preview(None, SIZE[0] as f32 / SIZE[1] as f32);
+    let desc = OverlayDrawDesc {
+        show_grid: false, show_gizmos: false,
+        physics_outlines: std::sync::Arc::new([crate::ColliderOutline3D {
+            shape: crate::ColliderOutlineShape3D::Box(Vec3::splat(0.75)), center: Vec3::ZERO,
+            rotation: me_base::Quat::IDENTITY, sensor: true, selected: true,
+        }]),
+        ..Default::default()
+    };
+    let overlay = FrameDebugOverlay { desc, projection: scene.camera.proj * scene.camera.view, depth: true };
+    let mut session = renderer.capture_frame_debug(FrameDebugCaptureInput { target: FrameDebugTarget::SceneView,
+        overlay: Some(overlay), ..capture_input(&scene, CanvasDraw::default()) }, Some(&overlay_renderer)).unwrap();
+    let report = session.report();
+    assert_graph_partition(report);
+    let find = |name| report.events.iter().find(|event| matches!(&event.source, EventSourceSummary::FullscreenOrClear { label } if label == name)).unwrap();
+    let visible = find("3D collider outlines");
+    let ghost = find("occluded 3D collider outlines");
+    assert_eq!(visible.pass_index, ghost.pass_index);
+    assert!(report.unmapped_pass_indices.contains(&visible.pass_index));
+    let snapshot = report.render_graph.clone();
+    let unmapped = report.unmapped_pass_indices.clone();
+    let before = session.preview().read_rgba8(&gpu).unwrap();
+    renderer.replay_frame_debug(&mut session, Some(&overlay_renderer), 0, Default::default()).unwrap();
+    let last = session.last_step();
+    let after = renderer.replay_frame_debug(&mut session, Some(&overlay_renderer), last, Default::default()).unwrap().read_rgba8(&gpu).unwrap();
+    assert_eq!(max_diff(&before, &after), 0);
+    assert_eq!(session.report().render_graph, snapshot);
+    assert_eq!(session.report().unmapped_pass_indices, unmapped);
+}
+
+#[test]
 fn frame_debug_core_timestamp_limit_retains_tail_passes() {
     let gpu = GpuDevice::new_headless(GpuDeviceConfig::default()).unwrap();
     let target = OffscreenCaptureTarget::new(&gpu, 16, 16);

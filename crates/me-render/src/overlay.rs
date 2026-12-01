@@ -6,6 +6,7 @@
 
 use crate::pbr_pipeline::frame_debug_3d::{DebugEventKind, DebugPass, DebugPipeline, FrameDebug3d, begin_pass, capture_editor_overlay, close_pass, encode_draw};
 use crate::gizmo::{GizmoAxis, GizmoMode};
+use crate::overlay_physics_3d::{self as physics, ColliderOutline3D};
 use crate::gizmo_mesh::{emit_unity_gizmo, LineVertex, SolidVertex};
 use bytemuck::{Pod, Zeroable};
 use me_base::{Mat4, Quat, Vec3};
@@ -21,7 +22,7 @@ struct OverlayUniforms {
 }
 
 /// Complete 3D editor gizmo & helper overlay descriptor for a single frame.
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone, Debug)]
 pub struct OverlayDrawDesc {
     pub show_grid: bool,
     pub show_gizmos: bool,
@@ -38,6 +39,7 @@ pub struct OverlayDrawDesc {
     pub camera_frame: Option<[Vec3; 4]>,
     pub camera_pos: Vec3,
     pub clip_pixels: Option<[u32; 4]>,
+    pub physics_outlines: std::sync::Arc<[ColliderOutline3D]>,
 }
 
 impl Default for OverlayDrawDesc {
@@ -58,6 +60,7 @@ impl Default for OverlayDrawDesc {
             camera_frame: None,
             camera_pos: Vec3::new(0.0, 2.0, 5.0),
             clip_pixels: None,
+            physics_outlines: Default::default(),
         }
     }
 }
@@ -70,6 +73,7 @@ pub struct EditorOverlayRenderer {
     solid_pipeline: DebugPipeline,
     top_line_pipeline: DebugPipeline,
     depth_line_pipeline: DebugPipeline,
+    occluded_line_pipeline: DebugPipeline,
     uniform_buf: wgpu::Buffer,
     uniform_bg: wgpu::BindGroup,
     line_vb: wgpu::Buffer,
@@ -178,59 +182,10 @@ impl EditorOverlayRenderer {
             cache: None,
         });
 
-        let line_vbuf = wgpu::VertexBufferLayout {
-            array_stride: std::mem::size_of::<LineVertex>() as u64,
-            step_mode: wgpu::VertexStepMode::Vertex,
-            attributes: &wgpu::vertex_attr_array![0 => Float32x3, 1 => Float32x4],
-        };
-        let top_line_pipeline = DebugPipeline::new(gpu, "me-render-overlay-top-line-pipe", wgpu::RenderPipelineDescriptor {
-            label: None,
-            layout: Some(&layout),
-            vertex: wgpu::VertexState {
-                module: &shader,
-                entry_point: Some("vs_line"),
-                compilation_options: Default::default(),
-                buffers: &[Some(line_vbuf.clone())],
-            },
-            fragment: Some(wgpu::FragmentState {
-                module: &shader,
-                entry_point: Some("fs_line"),
-                compilation_options: Default::default(),
-                targets: std::slice::from_ref(&color_target),
-            }),
-            primitive: wgpu::PrimitiveState {
-                topology: wgpu::PrimitiveTopology::LineList,
-                ..Default::default()
-            },
-            depth_stencil: None,
-            multisample: Default::default(),
-            multiview_mask: None,
-            cache: None,
-        });
-        let depth_line_pipeline = DebugPipeline::new(gpu, "me-render-overlay-depth-line-pipe", wgpu::RenderPipelineDescriptor {
-            label: None,
-            layout: Some(&layout),
-            vertex: wgpu::VertexState {
-                module: &shader,
-                entry_point: Some("vs_line_depth_biased"),
-                compilation_options: Default::default(),
-                buffers: &[Some(line_vbuf)],
-            },
-            fragment: Some(wgpu::FragmentState {
-                module: &shader,
-                entry_point: Some("fs_line"),
-                compilation_options: Default::default(),
-                targets: &[color_target],
-            }),
-            primitive: wgpu::PrimitiveState {
-                topology: wgpu::PrimitiveTopology::LineList,
-                ..Default::default()
-            },
-            depth_stencil: depth_read_only,
-            multisample: Default::default(),
-            multiview_mask: None,
-            cache: None,
-        });
+        let top_line_pipeline = physics::line_pipeline(gpu, &shader, &layout, &color_target, "me-render-overlay-top-line-pipe", None);
+        let depth_line_pipeline = physics::line_pipeline(gpu, &shader, &layout, &color_target, "me-render-overlay-depth-line-pipe", depth_read_only.clone());
+        let occluded = depth_read_only.map(|depth| wgpu::DepthStencilState { depth_compare: Some(wgpu::CompareFunction::Greater), ..depth });
+        let occluded_line_pipeline = physics::line_pipeline(gpu, &shader, &layout, &color_target, "me-render-overlay-occluded-line-pipe", occluded);
 
         let uniform_buf = gpu.device.create_buffer(&wgpu::BufferDescriptor {
             label: Some("me-render-overlay-u"),
@@ -266,6 +221,7 @@ impl EditorOverlayRenderer {
             solid_pipeline,
             top_line_pipeline,
             depth_line_pipeline,
+            occluded_line_pipeline,
             uniform_buf,
             uniform_bg,
             line_vb,
@@ -327,7 +283,11 @@ impl EditorOverlayRenderer {
         {
             emit_aabb_box(&mut lines, model, sel_bounds.0, sel_bounds.1, [1.0, 0.56, 0.15, 0.92]);
         }
-        let depth_line_count = lines.len().min(self.max_line_verts);
+        let bounds_end = lines.len();
+        physics::emit(&desc.physics_outlines, &mut lines, false, self.max_line_verts / 2);
+        let visible_end = lines.len();
+        if depth_view.is_some() { physics::emit(&desc.physics_outlines, &mut lines, true, self.max_line_verts * 3 / 4); }
+        let depth_line_count = lines.len();
 
         // 2. Always-visible helpers: subtle occluded selection ghost, lights, camera frustum, and
         //    true Unity solid 3D Transform Gizmos.
@@ -426,12 +386,19 @@ impl EditorOverlayRenderer {
                 pass.set_bind_group(0, &self.uniform_bg, &[]);
                 stopped = overlay_draw(&mut debug, &mut pass, pipeline, "grid", (0, 6));
             }
-            if !stopped && depth_line_count > 0 {
+            if !stopped && visible_end > 0 {
                 let pipeline = if depth_view.is_some() { &self.depth_line_pipeline } else { &self.top_line_pipeline };
                 pass.set_pipeline(&pipeline.raw);
                 pass.set_bind_group(0, &self.uniform_bg, &[]);
                 pass.set_vertex_buffer(0, self.line_vb.slice(..));
-                stopped = overlay_draw(&mut debug, &mut pass, pipeline, "selection bounds", (0, depth_line_count as u32));
+                if bounds_end > 0 { stopped = overlay_draw(&mut debug, &mut pass, pipeline, "selection bounds", (0, bounds_end as u32)); }
+                if !stopped && visible_end > bounds_end { stopped = overlay_draw(&mut debug, &mut pass, pipeline, "3D collider outlines", (bounds_end as u32, visible_end as u32)); }
+            }
+            if !stopped && depth_line_count > visible_end {
+                pass.set_pipeline(&self.occluded_line_pipeline.raw);
+                pass.set_bind_group(0, &self.uniform_bg, &[]);
+                pass.set_vertex_buffer(0, self.line_vb.slice(..));
+                stopped = overlay_draw(&mut debug, &mut pass, &self.occluded_line_pipeline, "occluded 3D collider outlines", (visible_end as u32, depth_line_count as u32));
             }
             close_pass(pass, info.as_ref());
             if let (Some(capture), Some(info)) = (debug.as_deref_mut(), info) {

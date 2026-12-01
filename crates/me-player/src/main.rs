@@ -15,6 +15,7 @@ mod presentation;
 mod platformer_benchmark;
 mod platformer_capture;
 mod physics_joints_capture;
+mod physics_3d_capture;
 mod tilemap_capture;
 
 use args::{Options, USAGE};
@@ -339,6 +340,9 @@ fn run() -> me_project::Result<()> {
     if args == ["--engine-info"] {
         me_project::print_engine_info(Role::Player);
         return Ok(());
+    }
+    if let Some(result) = physics_3d_capture::run_if_requested(&args) {
+        return result.map_err(|error| ProjectError::new("Physics3DVerificationFailed", error));
     }
     let Some(options) = Options::parse(args).map_err(|err| ProjectError::new("InvalidArgument", err))? else {
         println!("{USAGE}");

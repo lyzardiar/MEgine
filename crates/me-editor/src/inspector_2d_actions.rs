@@ -408,6 +408,7 @@ pub(crate) fn commit_field(state: &mut EditorState, app: &mut App) {
     if crate::inspector_camera_follow_2d::actions::finish_field(state, app).is_some() { return; }
     if fills::finish_draft(state, app, true) { return; }
     if crate::inspector_tilemap::commit_field(state, app) { return; }
+    if crate::inspector_components::physics_3d::commit_field(state, app, true) { return; }
     if crate::physics_2d::commit_field(state, app, true) { return; }
     state.focused_input = FocusedInput::None;
     let Some(field) = state.numeric_field.take() else { return };

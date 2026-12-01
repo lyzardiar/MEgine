@@ -4494,3 +4494,36 @@ crew-build -- python -B scripts/verify-sprite-normal-2d.py --candidate (git rev-
 - 固定样本 `crates/me-scene/src/format/fixtures/sprite-normal-v25.{ron,bin}` 由 `07c9db0` 的 `me_scene::save_scene_bin` 写出，原写入器读回 Normal Scale `1.75`、Height `2.5`。BIN 的 SHA-256 为 `4d662816626cde84dc8600b58f44b68a6818474df91641106b71b3a7ef52d783`。写入器日志与薄入口源文件位于 `tmp/docs-artifacts/testing-batches/physics-3d-events-and-layers/task_9cac5b95-v26/`。
 - 联合树定向通过 123 项，失败 0 项。`me-scene` 118 项覆盖历史迁移、非默认 Normal Scale／Height、3D 缺省、v26 RON 与 BIN 保存重开及 QuickJS 宿主。`me-editor` 5 项覆盖 Sprite 法线控件与实际 Play／Step／Stop，恢复法线强度、点光高度、3D 组件、重力和撤销历史。架构门禁通过，报告 18 项长度软警告。[定向命令、退出码和样本指纹](../tmp/docs-artifacts/testing-batches/physics-3d-events-and-layers/task_9cac5b95-v26/receipt.json)，SHA-256 `5cf666e32a3da6e5d9fc482e765bb2664a5d171245f672c21c2871b7136aaca2`。
 - 后续由 `task_7f0a1bf2` 将该联合归档候选与 Editor／Player 四轨接线汇合，再交 `task_c63bbb57` 固定 Release 双端候选。主要回归点为联合档中的材质与物理字段、Stop 快照，以及两端生产宿主的固定步和回放。
+
+## 3D 物理 Editor／Player 接线与四轨回放（`task_7f0a1bf2`）
+
+- 以 `task_9cac5b95@8d68261` 为基线，合入 `60fc359` 的 Editor 作者态、项目设置与 Scene 3D 线框，以及 `829938a` 的四轨资产和双端入口。`crates/me-editor/src/physics_3d/` 提供三轴重力、层掩码与诊断修复。`crates/me-render/src/overlay_physics_3d.rs` 复用有效几何，在 Scene 3D 区分实心和传感器，保留拾取、Gizmo 与冻结 Pass 映射。
+- `crates/me-editor/src/headless_physics_3d{.rs,/}` 与 `crates/me-player/src/physics_3d_capture.rs` 使用 `1/60 s` 固定步和同一份回放。无变更检查 F0／F30／F60。变更分支在 F45 末清零 `Gate_Platform` 的掩码并销毁 `Blocker_Wall`。F46／F90 各自输出位姿、累计有序事件、射线和句柄计数。F0 的断言为 9／11，删除后为 8／10。Editor 无窗口入口另执行真实 Inspector、项目设置、Layer 31 和 200 px 布局探针。
+- 首轮 Editor 实跑发现，3D 物理实体没有继承场景 `HierarchyOrder`，同子步退出顺序和碰撞端点会随 ECS 句柄变化。在 `crates/me-scene/src/hierarchy.rs` 接入实际 3D 刚体和碰撞体层级排序，保留原事件及接触数据断言。复跑 Editor 无窗口验收 8 项通过、0 项失败。F0／F30／F60 为 9 刚体和 11 碰撞体，F46／F90 为 8／10。F46 按顺序各发一次平台 `CollisionExit` 和墙体 `TriggerExit`，射线命中 `Back_Target`、TOI `6.60`，F90 累计 8 条有序事件。
+- 定向单测 12 项通过、0 项失败，含 Editor 7 项、渲染 3 项、场景层级 2 项。Player 类型检查、对账器错例、资产侧车与架构门禁通过，架构报告 18 项文件长度软警告。[回执、退出码与帧报告指纹](../tmp/docs-artifacts/testing-batches/physics-3d-events-and-layers/task_7f0a1bf2/receipt.json)，SHA-256 `3e1b9922077523f3fc71947b1295027dc68b907b5f9e16e0950fb592497ec867`。
+- 固定 Release 双端位姿、事件及图像对账和旧 PBR 场景进入 `task_c63bbb57`，原生走查交 `task_31bc1357`。双端事件顺序须相同，位姿误差上限为 `1e-5`。风险集中于不同宿主的固定步边界与图形后端。依据 [系统规格](designs/physics-3d-events-and-layers.md) 和 [编辑器 UE](designs/physics-3d-events-and-layers-ue.md)。
+
+```powershell
+crew-build -- python -B assets/physics-3d-events-layers/verify.py --editor <候选Editor> --player <候选Player> --capture
+```
+
+## 3D 物理 MSCENE26 与四轨接线汇合（task_a005105b）
+
+- 以 `a580d1a` 与 `60edd82` 为双亲合并。`crates/me-editor/src/main.rs` 同时保留 Sprite 法线和 3D 物理模块及命令分发。`docs/testing-batches.md` 保留两侧历史记录。已核对 `8d68261` 原核心、`a580d1a` 联合归档与 `60edd82` 宿主接线的三份回执 SHA-256。
+- `crates/me-scene/src/format.rs` 与 `format/` 中的归档源码及固定样本与 `a580d1a` 一致。31 项归档和组件测试通过，覆盖 MSCENE22 Canvas、MSCENE23 粒子、MSCENE24 相机和 MSCENE25 法线及点光高度。Editor 实际保存二进制文件头为 MSCENE26，RON／BIN 重开通过。
+- Editor Debug 构建与 Player 类型检查均退出 `0`。同一 Editor 的 `--verify-physics-3d` 通过 8 项并写出 F0／F30／F60／F46／F90，`--verify-sprite-normal-2d` 的 `scatter` 验证通过 4 项。两入口均退出 `0`。对账器自测和架构门禁通过，架构检查报告 18 条文件尺寸软告警。
+- 回执位于 `tmp/docs-artifacts/testing-batches/physics-3d-events-and-layers/task_a005105b/`，汇合回执 SHA-256 为 `9961efb4f3d618b73d1f99fafa3963247c2624ff4efb641802ed3b616bab0208`。固定 Release Editor／Player 双端事件、位姿及帧对账交 `task_c63bbb57`。入口 `assets/physics-3d-events-layers/verify.py --editor <候选Editor> --player <候选Player> --capture`。
+
+```powershell
+cargo build --locked -q -p me-editor --bin me-editor --message-format=short
+cargo check --locked -q -p me-player --message-format=short
+cargo test --locked -q -p me-scene --lib --message-format=short -- format::camera_follow_tests format::particle_2d_tests format::lighting_2d_tests format::physics_3d_tests
+python -B assets/physics-3d-events-layers/verify.py --self-test
+python -B scripts/check-arch.py
+$editor = Join-Path $env:CARGO_TARGET_DIR 'debug/me-editor.exe'
+& $editor --nographics --verify-physics-3d tmp/docs-artifacts/testing-batches/physics-3d-events-layers/task_a005105b-repro
+$sprite = 'tmp/docs-artifacts/testing-batches/sprite-normal-lighting-2d/task_a005105b-repro'
+$assets = New-Item -ItemType Directory -Force (Join-Path $sprite 'scatter/project/assets')
+Copy-Item -LiteralPath 'assets/sprite-normal-lighting-2d' -Destination $assets.FullName -Recurse
+& $editor --nographics --verify-sprite-normal-2d $sprite --sprite-normal-2d-probe scatter
+```

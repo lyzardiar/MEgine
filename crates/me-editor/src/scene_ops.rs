@@ -10,7 +10,7 @@ use me_app::{App, Time};
 use me_audio::{AudioListener, AudioSource};
 use me_base::Vec3;
 use me_ecs::{Entity, LocalTransform, ParentEntity};
-use me_physics::{BodyKind, Collider3D, ColliderShape3D, PhysicsSettings2D, PhysicsSettings3D, RigidBody3D, reset_physics_2d, reset_physics_3d, sync_bodies_and_colliders_2d};
+use me_physics::{BodyKind, Collider3D, ColliderShape3D, PhysicsSettings2D, PhysicsSettings3D, RigidBody3D, reset_physics_2d, reset_physics_3d, sync_bodies_and_colliders_2d, sync_bodies_and_colliders_3d};
 use me_render::{Camera3D, DirectionalLight, MeshRenderer, PointLight, SceneRenderer};
 use me_scene::{
     capture_scene_document, capture_scene_snapshot, restore_scene_snapshot, scene_record_id, PrefabAsset, SceneActive,
@@ -82,13 +82,16 @@ impl EditorState {
         if self.console_clear_on_play {
             self.clear_console();
         }
+        crate::inspector_components::physics_3d::commit_field(self, app, false);
         crate::physics_2d::commit_field(self, app, false);
         crate::inspector_panel::script_actions::prepare_play(self, app);
         let snapshot = capture_scene_document(&mut app.world, "EditWorldBackup");
         let authored_ids = app.world.query_filtered::<Entity, me_ecs::With<LocalTransform>>().iter(&app.world)
             .filter_map(|entity| scene_record_id(&app.world, entity).map(|id| (entity.to_bits(), id))).collect();
         reset_physics_2d(&mut app.world, snapshot.physics_2d);
+        reset_physics_3d(&mut app.world, snapshot.physics_3d);
         sync_bodies_and_colliders_2d(&mut app.world);
+        sync_bodies_and_colliders_3d(&mut app.world);
         self.edit_snapshot = Some((snapshot, authored_ids));
         self.edit_transactions = app.world.remove_resource::<TransactionLog>();
         app.world.insert_resource(TransactionLog::default());
@@ -125,6 +128,7 @@ impl EditorState {
         for mut tl in app.world.query::<&mut TimelinePlayer>().iter_mut(&mut app.world) { tl.playing = true; }
         crate::timeline_2d_actions::begin_play(self, app);
         app.world.run_system_once(me_ecs::propagate_transforms_system).expect("propagate the initial Play hierarchy");
+        sync_bodies_and_colliders_3d(&mut app.world);
         if let Err(error) = me_vfx::initialize_particle_simulation_2d(&mut app.world) { self.log("ERR", error.to_string()); }
         me_scene::camera_follow_2d::begin_play_camera_follow_2d(&mut app.world);
         app.tick_edit_only();
@@ -186,7 +190,6 @@ impl EditorState {
         me_scene::camera_follow_2d::end_play_camera_follow_2d(&mut app.world);
         app.world.resource_mut::<Time>().reset();
         crate::script_ui::end_session(self, app);
-        reset_physics_worlds(app);
         let id_map = self
             .edit_snapshot
             .take()
@@ -194,7 +197,7 @@ impl EditorState {
                 let restored = restore_scene_snapshot(&mut app.world, &snapshot);
                 authored_ids.into_iter().filter_map(|(bits, id)| restored.get(&id).map(|&entity| (bits, entity))).collect()
             })
-            .unwrap_or_default();
+            .unwrap_or_else(|| { reset_physics_worlds(app); Default::default() });
         if let Some(mut transactions) = self.edit_transactions.take() {
             transactions.rebind_scene_entities(&id_map);
             app.world.insert_resource(transactions);
@@ -696,7 +699,7 @@ impl EditorState {
 
     pub(crate) fn apply_loaded_orca_scene(&mut self, app: &mut App, loaded: asset_import::LoadedOrcaScene) {
         self.warn_scene_replacement(app);
-        reset_physics_2d(&mut app.world, PhysicsSettings2D::default());
+        reset_physics_worlds(app);
         self.reset_scene_editor_state(app);
         me_scene::skinning_3d::clear_skinning_document(&mut app.world);
         self.active_scene_name = loaded.title.clone();
@@ -829,7 +832,6 @@ impl EditorState {
 mod physics_3d_tests;
 
 pub(crate) fn reset_physics_worlds(app: &mut App) {
-    let settings = app.world.get_resource::<PhysicsSettings3D>().copied().unwrap_or_default();
-    reset_physics_3d(&mut app.world, settings);
+    reset_physics_3d(&mut app.world, PhysicsSettings3D::default());
     reset_physics_2d(&mut app.world, PhysicsSettings2D::default());
 }
