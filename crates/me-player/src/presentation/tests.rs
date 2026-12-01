@@ -113,3 +113,31 @@ fn player_startup_checks_every_enabled_rule_in_a_disabled_offscreen_layer() {
     asset.update(&project.0, &source.relative, source.meta.guid).unwrap();
     assert!(crate::build_app(&project.0, Some(Path::new(scene)), None).is_ok());
 }
+
+#[test]
+fn sprite_skin_player_startup_rejects_invalid_weights_only_when_enabled() {
+    use me_asset::SpriteRig2DAsset;
+    use me_render::SpriteSkin2D;
+    let name = format!("me-player-skin-preflight-{}", std::process::id());
+    let project = Project(std::env::temp_dir().join(name));
+    fs::create_dir_all(project.0.join("assets")).unwrap();
+    let mut rig = SpriteRig2DAsset::default();
+    rig.mesh.source_sprite_guid = AssetGuid::from_hash(b"arm reference");
+    let source = rig.create(&project.0, "assets/Arm.spriterig.ron").unwrap();
+    rig.mesh.vertices[1].influences[0].weight = 0.8;
+    rig.mesh.vertices[1].influences[1].weight = 0.8;
+    fs::write(&source.path, ron::to_string(&rig).unwrap()).unwrap();
+
+    let mut app = App::new();
+    let arm = app.world.spawn((SpriteRenderer::default(), SpriteSkin2D { rig_guid: Some(source.meta.guid), rig_path: source.relative, ..Default::default() })).id();
+    let gpu = GpuDevice::new_headless(GpuDeviceConfig::default()).unwrap();
+    let start = |app: &mut App| Presentation::new(app, Arc::clone(&gpu), HEADLESS_FORMAT, &project.0, None);
+    let failure = start(&mut app).err().expect("invalid enabled weights must fail Presenter startup");
+    let json: serde_json::Value = serde_json::from_str(failure.strip_prefix("SpriteSkin2D preflight failed: ").unwrap()).unwrap();
+    assert_eq!(json["code"], "SpriteSkinPreflightFailed");
+    assert_eq!(json["diagnostics"][0]["code"], "InvalidWeights");
+    assert_eq!(json["diagnostics"][0]["vertex_index"], 1);
+    assert!(json["diagnostics"].get(1).is_none());
+    app.world.get_mut::<SpriteSkin2D>(arm).unwrap().enabled = false;
+    assert!(start(&mut app).is_ok());
+}

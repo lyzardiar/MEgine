@@ -1,0 +1,26 @@
+(
+    schema_version: 19, name: "PixelPerfect", entities: [
+        (
+            stable_id: 1, name: "Camera", tag: "", parent_id: None, sibling_index: 1, active: true,
+            translation: (0.0, 0.0, 10.0), rotation: (0.0, 0.0, 0.0, 1.0), scale: (1.0, 1.0, 1.0),
+            camera: Some((projection: Orthographic, orthographic_size: 4.5, clear_flags: SolidColor,
+                fov_y_degrees: 60.0, near: 0.1, far: 100.0, clear_color: (0.0, 0.0, 0.0, 1.0), active: true, pixel_perfect_2d: Some((reference_resolution: (320, 180), assets_pixels_per_unit: 32)))),
+        ),
+        (
+            stable_id: 2, name: "Animation", tag: "", parent_id: None, sibling_index: 2, active: true,
+            translation: (0.0, 0.0, 0.0), rotation: (0.0, 0.0, 0.0, 1.0), scale: (1.0, 1.0, 1.0),
+            animation_player_2d: Some((
+                driver: Timeline((guid: ((29, 118, 13, 125, 100, 42, 95, 180, 133, 227, 73, 203, 4, 231, 232, 109)), path: "assets/sprite-skinning-2d/Animations/ArmBend.anim2d.ron")),
+                enabled: true, play_on_awake: true, speed: 1.0,
+                bindings: [(slot: 1, target: Entity(3))],
+            )),
+        ),
+        (
+            stable_id: 3, name: "TwoJointArm", tag: "", parent_id: None, sibling_index: 3, active: true,
+            translation: (0.0, 0.0, 0.0), rotation: (0.0, 0.0, 0.0, 1.0), scale: (1.0, 1.0, 1.0),
+            sprite: Some((sprite_guid: Some(((16, 32, 48, 64, 80, 96, 112, 128, 144, 160, 176, 192, 208, 224, 240, 1))), sprite_path: "assets/sprite-skinning-2d/Sprites/TwoJointArm.png", sprite_slice_id: 5,
+                draw_mode: Simple, color: (1.0, 1.0, 1.0, 1.0), sorting_layer: "Gameplay", order_in_layer: 0)),
+            sprite_skin_2d: Some((enabled: true, rig_guid: Some(((53, 251, 247, 130, 59, 146, 92, 178, 148, 74, 59, 246, 215, 35, 82, 162))), rig_path: "assets/sprite-skinning-2d/Rigs/TwoJointArm.spriterig.ron")),
+        ),
+    ],
+)

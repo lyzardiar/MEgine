@@ -22,7 +22,7 @@ use super::super::{SerializedFixedJoint2D, SerializedHingeJoint2D};
 use rkyv::{Archive, Deserialize};
 
 #[derive(Archive, Deserialize)]
-struct FixedJointV19 {
+pub(super) struct FixedJointV19 {
     enabled: bool,
     connected_body: BodyBindingV19,
     collide_connected: bool,
@@ -39,7 +39,7 @@ impl From<FixedJointV19> for SerializedFixedJoint2D {
 }
 
 #[derive(Archive, Deserialize)]
-struct HingeJointV19 {
+pub(super) struct HingeJointV19 {
     enabled: bool,
     connected_body: BodyBindingV19,
     collide_connected: bool,
@@ -160,6 +160,7 @@ impl From<EntityV19> for EntityRecord {
             fixed_joint_2d: entity.fixed_joint_2d.map(Into::into),
             hinge_joint_2d: entity.hinge_joint_2d.map(Into::into),
             skinned_mesh_3d: None,
+            sprite_skin_2d: None,
             snapshot_record_id: None,
         }
     }

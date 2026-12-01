@@ -64,3 +64,34 @@ fn report_sprite(presentation: &Presentation, context: &str, property: &str, gui
         println!("Animation2D {context} property={property} sprite_guid={guid:?} slice_id={slice_id} sampling=unbound");
     }
 }
+
+/// Report the production geometry and resolved texture for each animated skin binding.
+pub fn report_skin(app: &mut App, presentation: &Presentation, gpu: &me_gpu::GpuDevice, path: &std::path::Path) -> Result<(), String> {
+    let mut query = app.world.query::<(Entity, &AnimationPlayer2D)>();
+    let world = &app.world;
+    let runtime = world.resource::<AnimationRuntime2D>();
+    let mut targets = Vec::new();
+    for (owner, player) in query.iter(world) {
+        let tick = runtime.frame(owner).and_then(|frame| frame.tick);
+        for (slot, target) in std::iter::once((0, owner)).chain(player.bindings().iter().filter_map(|(&slot, binding)| binding.target(world).map(|target| (slot, target)))) {
+            let Some(sprite) = world.get::<SpriteRenderer>(target) else { continue };
+            let Some(geometry) = presentation.sprite_skin_evaluation(app, target) else { continue };
+            let sample = presentation.sprite_sample(sprite.sprite_guid, &sprite.sprite_path, sprite.sprite_slice_id);
+            let atlas = sample.and_then(|sample| sample.atlas.as_ref()).map(|atlas| serde_json::json!({
+                "guid": atlas.guid.to_string(), "generation": atlas.generation, "page": atlas.page,
+            }));
+            targets.push(serde_json::json!({
+                "name": world.get::<SceneName>(target).map(|name| name.0.as_str()), "slot": slot, "tick": tick,
+                "vertices": geometry.vertices.iter().map(|vertex| vertex.world_position.to_array()).collect::<Vec<_>>(),
+                "rect_px": geometry.texture.rect_px, "atlas": atlas,
+            }));
+        }
+    }
+    let info = gpu.adapter.get_info();
+    let report = serde_json::json!({
+        "steps": runtime.steps(), "targets": targets,
+        "adapter": {"name": info.name, "backend": format!("{:?}", info.backend), "vendor": info.vendor, "device": info.device},
+    });
+    let bytes = serde_json::to_vec_pretty(&report).map_err(|error| error.to_string())?;
+    std::fs::write(path, bytes).map_err(|error| format!("write {}: {error}", path.display()))
+}

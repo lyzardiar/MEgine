@@ -224,7 +224,7 @@ impl EditorState {
         }
         let name = p.file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_default();
         self.rename_asset_path = Some(p.clone());
-        self.asset_rename_draft = name;
+        self.asset_rename_draft = if me_asset::SpriteRig2DAsset::is_asset_path(p) { name.trim_end_matches(".spriterig.ron").to_owned() } else { name };
         self.focused_input = FocusedInput::ProjectRename;
     }
 
@@ -236,6 +236,7 @@ impl EditorState {
         if new_name.is_empty() {
             return;
         }
+        if me_asset::SpriteRig2DAsset::is_asset_path(&old_path) && !new_name.ends_with(".spriterig.ron") { new_name.push_str(".spriterig.ron"); }
         if crate::timeline_2d_actions::is_clip(&old_path) && !new_name.ends_with(".anim2d.ron") {
             new_name.push_str(".anim2d.ron");
         }
@@ -579,6 +580,10 @@ impl EditorState {
                 }
                 None => self.log("ERR", format!("Invalid Material RON '{name}'")),
             }
+        } else if me_asset::SpriteRig2DAsset::is_asset_path(path) {
+            crate::control_actions::inspect_asset(self, path.to_owned());
+            self.open_dock_panel("inspector", "Inspector", &["lighting"]);
+            self.focus_panel = FocusPanel::Project;
         } else if name.ends_with(".anim2d.ron") {
             crate::timeline_2d_actions::open_clip(self, app, path);
         } else if name.ends_with(".timeline.ron") {

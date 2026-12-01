@@ -24,6 +24,8 @@ mod tilemap_transaction;
 mod tilemap_transaction_tests;
 #[path = "script_transaction.rs"]
 mod script_transaction;
+#[path = "sprite_skin_2d_transaction.rs"]
+mod sprite_skin_2d_transaction;
 #[cfg(test)]
 #[path = "canvas_binding_tests.rs"]
 mod canvas_binding_tests;
@@ -35,7 +37,7 @@ use lighting_transaction::{LightingComponentBefore, LightingDryRun, LightingOp};
 use removed_entity::RemovedEntity;
 use crate::joint_bindings;
 use crate::record_keys::{SceneRecordId, record_id, restore_spawned_document_ids};
-use crate::{CanvasBindingError, CanvasBindingSlot, RuntimeCanvasEntityBinding, SceneName, SceneTag};
+use crate::{CanvasBindingError, CanvasBindingSlot, RuntimeCanvasEntityBinding, SceneName, SceneTag, SerializedSpriteSkin2D};
 use tilemap_transaction::{PatchEffects, PatchPreview, entity_from_bits};
 use bevy_ecs::prelude::*;
 use me_base::{Quat, Vec3};
@@ -145,6 +147,8 @@ pub enum SceneOp {
     UpdateShadowCaster2D { entity_bits: u64, caster: ShadowCaster2D },
     RemoveShadowCaster2D { entity_bits: u64 },
     SetSpriteLightMode { entity_bits: u64, light_mode: LightMode2D },
+    /// Author binding only. Renderer repairs can share the same batch via CanvasComponentEdit::Sprite.
+    SetSpriteSkin2D { entity_bits: u64, value: Option<SerializedSpriteSkin2D> },
     SetPhysicsSettings2D(PhysicsSettings2D),
     /// With no target Grid, create a default Grid and its first layer in one undo step.
     #[serde(skip)]
@@ -184,6 +188,7 @@ enum InverseOp {
     RestoreScripts(Entity, ScriptComponents),
     RestoreLightingComponent(Entity, Box<LightingComponentBefore>),
     RestoreSpriteLightMode(Entity, LightMode2D),
+    RestoreSpriteSkin2D(Entity, Option<SerializedSpriteSkin2D>),
     DespawnSpawned(Entity),
     RespawnRemoved(Box<RemovedEntity>),
     RestoreName(Entity, String),
@@ -345,6 +350,10 @@ impl TransactionLog {
                 | SceneOp::SetSpriteLightMode { .. } => {
                     mutations += 1;
                     if let Err(err) = lighting.check(world, LightingOp::from_scene_op(op)) { errors.push(err.to_string()); }
+                }
+                SceneOp::SetSpriteSkin2D { entity_bits, .. } => {
+                    mutations += 1;
+                    if let Err(err) = sprite_skin_2d_transaction::target(world, *entity_bits) { errors.push(err.to_string()); }
                 }
                 SceneOp::SetCanvasComponent { entity_bits, component } => {
                     mutations += 1;
@@ -600,6 +609,7 @@ fn apply_single_op(
         SceneOp::AddLight2D { .. } | SceneOp::UpdateLight2D { .. } | SceneOp::RemoveLight2D { .. }
         | SceneOp::AddShadowCaster2D { .. } | SceneOp::UpdateShadowCaster2D { .. } | SceneOp::RemoveShadowCaster2D { .. }
         | SceneOp::SetSpriteLightMode { .. } => LightingOp::from_scene_op(op).apply(world),
+        SceneOp::SetSpriteSkin2D { entity_bits, value } => sprite_skin_2d_transaction::apply(world, *entity_bits, value.as_ref()),
         SceneOp::SetPhysicsSettings2D(settings) => canvas_transaction::apply_physics_settings_2d(world, *settings),
         SceneOp::SetScripts { entity_bits, before, after } => script_transaction::apply(world, *entity_bits, before, after),
         SceneOp::SpawnGltfModel { name, mesh, skin, parent, triangle_count } => {
@@ -800,6 +810,7 @@ fn apply_inverse_op(world: &mut World, inv: InverseOp, rollback: bool) -> Option
         InverseOp::RestoreSpriteLightMode(entity, light_mode) => {
             if let Some(mut sprite) = world.get_mut::<SpriteRenderer>(entity) { sprite.light_mode = light_mode; }
         }
+        InverseOp::RestoreSpriteSkin2D(entity, value) => sprite_skin_2d_transaction::restore(world, entity, value.as_ref()),
         InverseOp::RestorePhysicsSettings2D(settings) => set_physics_settings_2d(world, settings),
         InverseOp::RestoreControlBinding(entity, slot, binding) => slot.set(world, entity, binding),
         InverseOp::RestoreScripts(entity, scripts) => script_transaction::restore(world, entity, scripts, rollback),

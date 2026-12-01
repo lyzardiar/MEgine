@@ -26,6 +26,10 @@ pub(crate) fn author_value(world: &World, entity: Entity, property: TrackPropert
         SpriteOpacity => Some(TrackValue2D::Opacity(world.get::<SpriteRenderer>(entity)?.color[3])),
         ImageOpacity => Some(TrackValue2D::Opacity(world.get::<UiImage>(entity)?.color[3])),
         TextOpacity => Some(TrackValue2D::Opacity(world.get::<UiText>(entity)?.color[3])),
+        BonePose2D(id) => {
+            let rig = me_render::sprite_skin::resolved_sprite_rig_2d(world, entity)?;
+            Some(TrackValue2D::BonePose2D(rig.asset().skeleton.joints[rig.joint_index(id)?].bind_pose))
+        }
         AnchoredPosition => Some(TrackValue2D::AnchoredPosition(world.get::<RectTransform>(entity)?.anchored_position)),
     }
 }
@@ -37,6 +41,7 @@ pub(crate) fn component(property: TrackProperty2D) -> &'static str {
         ImageFrame | ImageRgb | ImageOpacity => "UiImage",
         TextRgb | TextOpacity => "UiText",
         AnchoredPosition => "RectTransform",
+        BonePose2D(_) => "SpriteSkin2D",
     }
 }
 
@@ -46,7 +51,10 @@ pub(super) fn add_missing_component(state: &mut EditorState, app: &mut App, inde
     let kind = match component(track.kind.property()) {
         "SpriteRenderer" => "Sprite", "UiImage" => "Image", "UiText" => "Text", _ => "Rect",
     };
-    if kind == "Rect" {
+    if matches!(track.kind.property(), TrackProperty2D::BonePose2D(_)) {
+        let value = Some(me_scene::SerializedSpriteSkin2D::from(&me_render::SpriteSkin2D::default()));
+        state.commit_tx(app, me_scene::TransactionBatch { label: "Add Sprite Skin 2D".into(), ops: vec![me_scene::SceneOp::SetSpriteSkin2D { entity_bits: target.to_bits(), value }] });
+    } else if kind == "Rect" {
         crate::canvas_ops::edit_components(state, app, target, "Add RectTransform", [CanvasComponentEdit::Rect(Some(RectTransform::default()))]);
     } else { crate::inspector_2d_actions::add_component(state, app, target, kind); }
 }
@@ -71,7 +79,7 @@ pub(crate) fn auto_record(state: &mut EditorState, world: &World, entity: Entity
             clip.tracks[index].kind.upsert_key(preview.tick.min(clip.duration_ticks), value);
         }
     };
-    if state.anim2d.color_drag.as_ref().is_some_and(|(guid, _)| *guid == preview.guid) { edit(&mut doc.value); }
+    if state.anim2d.key_edit_drag.as_ref().is_some_and(|(guid, _)| *guid == preview.guid) { edit(&mut doc.value); }
     else { doc.edit(edit); }
     true
 }
@@ -136,9 +144,21 @@ pub(crate) fn set_key_color(state: &mut EditorState, [r, g, b, _]: [f32; 4]) {
 pub(crate) fn begin_color_drag(state: &mut EditorState) {
     use crate::state::ColorTarget;
     if !matches!(state.color_target, Some(ColorTarget::Timeline2dRgb)) && !(state.anim2d.auto_key && matches!(state.color_target, Some(ColorTarget::Canvas(_)))) { return; }
-    state.anim2d.color_drag = state.anim2d.active.as_ref().and_then(|r| state.anim2d.documents.get(&r.guid).map(|doc| (r.guid, doc.value.clone())));
+    state.anim2d.begin_key_edit_drag();
 }
 
-pub(crate) fn finish_color_drag(state: &mut EditorState) {
-    if let Some((guid, before)) = state.anim2d.color_drag.take() && let Some(doc) = state.anim2d.documents.get_mut(&guid) && before != doc.value { doc.checkpoint(before); }
+impl Timeline2D {
+    pub(crate) fn begin_key_edit_drag(&mut self) {
+        self.key_edit_drag = self.active.as_ref().and_then(|r| self.documents.get(&r.guid).map(|doc| (r.guid, doc.value.clone())));
+    }
+}
+
+pub(crate) fn finish_color_drag(state: &mut EditorState) { state.anim2d.finish_key_edit_drag(true); }
+
+impl Timeline2D {
+    pub(crate) fn finish_key_edit_drag(&mut self, accept: bool) {
+        if let Some((guid, before)) = self.key_edit_drag.take() && let Some(doc) = self.documents.get_mut(&guid) && before != doc.value {
+            if accept { doc.checkpoint(before); } else { doc.value = before; }
+        }
+    }
 }

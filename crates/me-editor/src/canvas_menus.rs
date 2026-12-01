@@ -68,6 +68,8 @@ pub(crate) fn component_entries(app: &App, entity: Option<Entity>, enabled: bool
     [
         submenu("comp-render-2d", Some(ic::IMAGE), "Rendering 2D", {
             let mut entries = vec![entry("Sprite Renderer", "Add2D_Sprite", ic::IMAGE)];
+            let has_skin = entity.is_some_and(|e| app.world.get::<me_render::SpriteSkin2D>(e).is_some());
+            entries.push(item_ex("AddComp_SpriteSkin2D", Some(ic::SHAPES), "Sprite Skin 2D", if has_skin { "Already added" } else { "" }, enabled && !has_skin && !state.is_playing, false));
             entries.extend(crate::lighting_2d_actions::component_entries(&app.world, entity));
             entries
         }),

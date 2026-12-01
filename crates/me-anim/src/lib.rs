@@ -6,10 +6,12 @@ pub mod clip;
 pub mod controller;
 pub mod skeleton;
 
+pub use me_base::JointPose2D;
+
 pub use anim2d::{
-    AnimationClip2D, AnimatorClock2D, AnimatorError2D, AnimatorFrame2D, ClipError2D, ClipRef, ClipTiming2D,
+    AnimationClip2D, AnimatorClock2D, AnimatorError2D, AnimatorFrame2D, BonePoseKey2D, ClipError2D, ClipRef, ClipTiming2D,
     ControllerRef, FixedClock2D, Key2D, SpriteFrameRef, Track2D, TrackDiagnostic2D, TrackError2D,
-    TrackKind2D, TrackProperty2D, TrackSample2D, TrackValue2D, WrapMode2D,
+    TrackKind2D, TrackProperty2D, TrackSample2D, TrackValue2D, WrapMode2D, shortest_angle_delta_deg,
 };
 pub use clip::{upsert_key, AnimationClip, AnimatorStateMachine, CurveInterpMode, JointChannel, JointTrack, SkinBindPose3D, SkinPlayback3D, TimelinePlayer};
 pub use controller::{

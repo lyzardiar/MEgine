@@ -4012,3 +4012,25 @@ python scripts/verify-physics-2d-joints.py --editor target/release/me-editor.exe
 - 变更涉及 `crates/me-anim/src/{clip.rs,clip/skin_playback.rs,lib.rs,skeleton.rs,skin_playback_tests.rs}` 和 `crates/me-cli/src/bench.rs`。新增独立 TRS 采样与蒙皮固定步，CLI 基准沿用整姿态构造。
 - 定向检查通过。`cargo check --locked -p me-anim -p me-cli --message-format=short` 退出 0，`cargo test --locked -q -p me-anim` 通过 18 项、失败 0 项。覆盖独立实例 F0／F30、正反向循环边界、零速与末帧、缺失 Clip、Motion 混合和旧 2D／Timeline／非蒙皮 Animator 回归。
 - 固定候选待批次验证。用 `TwoJointBar.glb` 按 UE §6 核对双端 F0／F30，再验证 Editor Scrub、状态切换、Pause／Step／Stop 和保存重开。集成重点是初始姿态、实例时钟与渲染提取同步。操作见 [3D 蒙皮 UE 规格 §6](designs/gpu-skinning-3d-ue.md#6-双端无窗口复现流程与逐项走查检查表)。
+
+## v2 批次 14 · 2D Sprite 骨骼蒙皮与双端动画（`task_156a2747`）
+
+提交范围按一个功能登记。合入 Rig 资产 `675d836`、MSCENE20 场景与事务 `b4a2e0a`、骨姿态采样 `85dc0d2`、三角渲染与 Player 预检 `300ae0d`、Editor 制作入口 `24d7679` 和 TwoJointArm 夹具 `6b301e3`。范围为 `crates/me-{base,asset,anim,scene,gpu,render,editor,player}/`、`assets/sprite-skinning-2d/` 和 `scripts/{check-frost-asset-meta,verify-sprite-skinning-2d}.py`。对照 [系统规格](designs/sprite-skinning-2d.md) 与 [制作及交互规格](designs/sprite-skinning-2d-ue.md)。
+
+固定 Release 候选为 `4473e063c60c8fd24efa469e547b91a2cd62d6b3`。使用 `cargo build --locked --offline --release -p me-editor -p me-cli -p me-player --message-format=short`，退出 `0`。AMD Radeon RX 6800 XT／Vulkan 执行 `python scripts/verify-sprite-skinning-2d.py --binary-dir target/release`。该轮退出 `1`，30 项通过，缺页回放脚本误将内容哈希用作目录名。脚本修复提交 `5adeb26` 读取已发布的目录并处理 Windows 长路径。同一组二进制及重烘焙项目补跑缺页用例退出 `0`，三份程序 SHA-256 均匹配。合计 **31 项通过、0 项失败**。17 个子命令中，16 个退出 `0`，无效权重 Player 按预期退出 `1`。
+
+| 验收范围 | 实测结果 |
+| --- | --- |
+| TwoJointArm F0／F15／F30 | Editor 编辑预览、Play 与 Player 的 6 个顶点均命中真值，三帧最大分量误差依次为 `0`、`4.67049e-5`、`1.19209e-7`。三帧像素探针通过，Editor Game 与 Player 整帧 RGBA 差异为 `0`。 |
+| 图集、排序与像素相机 | Padding `2 → 8` 后内容哈希变化，切片从 `[2,2,16,8]` 移至 `[8,8,16,8]`。移除发布页后源图矩形为 `[0,0,16,8]`。F30 在重烘焙、缺页回退前后逐像素一致，Rig／Clip／Scene 作者文件 SHA-256 保持一致。排序探针通过，两档像素相机分别匹配 4 倍放大及 3 倍放大／偏移 `(32,114)`。 |
+| 作者态与异常 | Rig、Clip、Scene 三域撤销、保存重开和 sidecar 原字节、实体撤销复活时槽位重连、Pause／Step／Stop 恢复以及 Scene 线框与 Game 隔离均通过。Editor 对无效权重输出静态回退，Player 拒绝启动且无 PNG。两端各记录一次 `UnknownJointTrack #999`，F30 合法轨道像素保持一致。 |
+| 快检及旧功能 | 差异检查、架构门禁、`npm run check:asset-meta` 和 `--fixture-only` 退出 `0`，夹具 11 对资产完整。旧 Animation 2D、Canvas、Sprite Atlas 三个无窗口入口退出 `0`，`cargo test -q --locked -p me-anim` 为 19 通过、0 失败。 |
+
+复现用例、实际 argv、退出码、三程序指纹和图像在 [固定候选汇总](../tmp/docs-artifacts/testing-batches/task_156a2747/candidate-4473e06/acceptance/summary.json)、[主运行报告](../tmp/docs-artifacts/testing-batches/task_156a2747/candidate-4473e06/acceptance/report.json) 和 [缺页补验回执](../tmp/docs-artifacts/testing-batches/task_156a2747/candidate-4473e06/acceptance/missing-page-recheck.json)。
+
+- `task_b16023d1` 视觉走查使用固定候选证据的 `acceptance/editor/ui-01…ui-05` 和 [UE §6](designs/sprite-skinning-2d-ue.md#6-基于-twojointarm-真值的复现流程与逐项走查清单)。原生窗口视觉及实际输入走查仍由该任务验收。
+- `task_779b6d3d` 双骨 IK 沿用 `resolved_sprite_rig_2d`、`SpriteSkinPose2D` 与 `TwoJointArm` 的关节 `1`、`2`。在固定步骨姿态发布后、渲染提取前接入求解，夹具末端使用 `LocalOffset([1.0, 0.0])`。场景版本在合入时依据目标分支分配。参照 [双骨 IK 规格](designs/sprite-ik-2d.md)。
+
+已提交主线基线 `8fbc26b` 与本任务的合入树为 `e38a1ea`。在该树执行 `cargo check --locked --offline -p me-editor -p me-cli -p me-player --message-format=short`，退出 `0`。执行 `cargo test --locked --offline -q -p me-anim`，退出 `0`，22 通过、0 失败。固定 Release 双端回执对应 `4473e06`。编译、动画及快进日志在 [合入记录](../tmp/docs-artifacts/testing-batches/task_156a2747/landing/)。
+
+**主工作区快进待解除。** 尝试 `git merge --ff-only --no-autostash e38a1ea` 退出 `1`。Git 发现主工作区中已有渲染／编辑器改动和新增 `crates/me-scene/src/format/legacy/v19.rs`。并行 3D 场景开发也使用了 `MSCENE20`，需在其提交后确认两项布局的版本分配。主工作区仍停在 `8fbc26b`，独立分支 `codex/task-156a2747-integration` 保存本任务的代码与验收记录，批次主线计数待合入后更新。[快进退出码](../tmp/docs-artifacts/testing-batches/task_156a2747/landing/fast-forward.json)

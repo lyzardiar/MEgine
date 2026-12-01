@@ -1,0 +1,21 @@
+(
+    schema_version: 1,
+    skeleton: (next_joint_id: 3, joints: [
+        (id: 1, name: "Root", parent_id: None, bind_pose: (translation: (0.0, 0.0), rotation_deg: 0.0, scale: (1.0, 1.0))),
+        (id: 2, name: "Forearm", parent_id: Some(1), bind_pose: (translation: (1.0, 0.0), rotation_deg: 0.0, scale: (1.0, 1.0))),
+    ]),
+    mesh: (
+        source_sprite_guid: ((16, 32, 48, 64, 80, 96, 112, 128, 144, 160, 176, 192, 208, 224, 240, 1)),
+        source_sprite_path: "assets/sprite-skinning-2d/Sprites/TwoJointArm.png",
+        source_sprite_slice_id: 5, reference_size_px: (16, 8),
+        vertices: [
+            (pos_px: (0.0, 0.0), influences: [(joint_id: 1, weight: 1.0), (joint_id: 0, weight: 0.0), (joint_id: 0, weight: 0.0), (joint_id: 0, weight: 0.0)]),
+            (pos_px: (8.0, 0.0), influences: [(joint_id: 1, weight: 0.8), (joint_id: 2, weight: 0.8), (joint_id: 0, weight: 0.0), (joint_id: 0, weight: 0.0)]),
+            (pos_px: (16.0, 0.0), influences: [(joint_id: 2, weight: 1.0), (joint_id: 0, weight: 0.0), (joint_id: 0, weight: 0.0), (joint_id: 0, weight: 0.0)]),
+            (pos_px: (0.0, 8.0), influences: [(joint_id: 1, weight: 1.0), (joint_id: 0, weight: 0.0), (joint_id: 0, weight: 0.0), (joint_id: 0, weight: 0.0)]),
+            (pos_px: (8.0, 8.0), influences: [(joint_id: 1, weight: 0.5), (joint_id: 2, weight: 0.5), (joint_id: 0, weight: 0.0), (joint_id: 0, weight: 0.0)]),
+            (pos_px: (16.0, 8.0), influences: [(joint_id: 2, weight: 1.0), (joint_id: 0, weight: 0.0), (joint_id: 0, weight: 0.0), (joint_id: 0, weight: 0.0)]),
+        ],
+        indices: [0, 3, 4, 0, 4, 1, 1, 4, 5, 1, 5, 2],
+    ),
+)

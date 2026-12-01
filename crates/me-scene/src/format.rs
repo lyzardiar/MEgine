@@ -22,6 +22,7 @@ pub use me_ecs::SceneActive;
 pub use me_physics::SceneLayer;
 use me_physics::{Collider2D, PhysicsSettings2D, PhysicsWorld2D, RigidBody2D, SerializedTilemapCollider2D, reset_physics_2d, set_physics_settings_2d};
 use me_render::{Camera3D, DirectionalLight, MeshRenderer, PointLight, SpriteRenderer};
+use me_render::sprite_skin::SpriteSkin2D;
 use me_script::model::{ScriptComponents, ScriptSlot};
 #[cfg(test)]
 use me_script::model::ScriptEntityRef;
@@ -42,7 +43,11 @@ pub(crate) use joints_2d::JointComponents;
 mod tilemap;
 mod canvas_group;
 mod spawn;
+mod sprite_skin_2d;
+#[cfg(test)]
+mod sprite_skin_2d_tests;
 mod upgrade;
+pub use sprite_skin_2d::SerializedSpriteSkin2D;
 use spawn::spawn_prepared_records;
 pub(crate) use spawn::{spawn_record, spawn_records};
 use upgrade::{scene_for_save, upgrade_scene};
@@ -89,7 +94,7 @@ pub type SerializedUiText = UiText;
 pub type SerializedUiButton = UiButton;
 pub type SerializedRectMask2D = RectMask2D;
 
-pub const SCENE_SCHEMA_VERSION: u32 = 20;
+pub const SCENE_SCHEMA_VERSION: u32 = 21;
 
 #[derive(Component, Clone, Debug, Default, Eq, PartialEq, Serialize, Deserialize)]
 pub struct SceneName(pub String);
@@ -270,6 +275,8 @@ pub struct EntityRecord {
     pub hinge_joint_2d: Option<SerializedHingeJoint2D>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub skinned_mesh_3d: Option<SerializedSkinnedMesh3D>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub sprite_skin_2d: Option<SerializedSpriteSkin2D>,
     /// Authored ID for an in-memory snapshot keyed by ECS handles.
     #[doc(hidden)]
     #[serde(skip)]
@@ -344,7 +351,7 @@ type SceneRecordData = (
 /// Uses ECS handle bits for Play/Stop and existing callers that rebind by those bits.
 pub fn capture_scene_snapshot(world: &mut World, name: impl Into<String>) -> SceneAsset {
     let mut snapshot = capture_scene(world, name.into(), |_, entity| entity.to_bits());
-    if snapshot.entities.iter().any(|record| record.fixed_joint_2d.is_some() || record.hinge_joint_2d.is_some()) {
+    if snapshot.entities.iter().any(|record| record.fixed_joint_2d.is_some() || record.hinge_joint_2d.is_some() || record.sprite_skin_2d.is_some()) {
         assign_document_ids(world);
         for record in &mut snapshot.entities {
             let entity = Entity::from_bits(record.stable_id);
@@ -467,6 +474,7 @@ fn snapshot_record(world: &World, row: <SceneRecordData as QueryData>::Item<'_, 
         fixed_joint_2d: joints.fixed.map(|joint| SerializedFixedJoint2D::capture(joint, target_id)),
         hinge_joint_2d: joints.hinge.map(|joint| SerializedHingeJoint2D::capture(joint, target_id)),
         skinned_mesh_3d,
+        sprite_skin_2d: world.get::<SpriteSkin2D>(e).map(SerializedSpriteSkin2D::from),
         snapshot_record_id: None,
     };
     if let Some(scripts) = world.get::<ScriptComponents>(e) { record.capture_scripts(scripts, target_id); }

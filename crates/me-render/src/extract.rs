@@ -6,6 +6,7 @@ use me_anim::{Skeleton, SkinMatrices, SkinMatrixGpu};
 
 use crate::pipeline_asset::RenderPipelineAsset;
 use crate::QuadVisualOverrides2D;
+use crate::{SpriteRenderer, SpriteRigAssets2D, SpriteSkin2D};
 use crate::sprite_pass::{extract_sprites, ExtractedSprite, SpriteQuery};
 use crate::extract_lighting_2d::{ExtractedLighting2D, LightingQueries2D};
 use crate::tilemap::{ExtractedTilemaps, TilemapQueries};
@@ -515,6 +516,8 @@ pub fn extract_scene_system(
     q_pts: Query<(&PointLight, &WorldTransform)>,
     q_meshes: MeshQuery,
     q_sprites: SpriteQuery,
+    q_skins: Query<(Entity, &SpriteSkin2D, Option<&SpriteRenderer>)>,
+    mut rigs: Option<ResMut<SpriteRigAssets2D>>,
     visuals: Option<Res<QuadVisualOverrides2D>>,
     tilemaps: TilemapQueries,
     mut lighting: LightingQueries2D,
@@ -593,7 +596,8 @@ pub fn extract_scene_system(
             ],
         });
     }
-    extract_sprites(&mut out.sprites, &q_sprites, &hierarchy, visuals.as_deref());
+    if let Some(rigs) = &mut rigs { rigs.update_diagnostics(&q_skins, true); }
+    extract_sprites(&mut out.sprites, &q_sprites, &hierarchy, visuals.as_deref(), rigs.as_deref());
     out.particle_draws_2d = Default::default();
     tilemaps.extract(&mut out.tilemaps, &hierarchy);
     lighting.extract(&mut out.lighting_2d, &hierarchy);
