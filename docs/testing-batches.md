@@ -4227,6 +4227,18 @@ try {
 
 实现与定向检查随原资产前置交付。方向光场、Editor／Player 实际受光和 Release 四场景像素属于下游验收。Windows、Web 和 Android 已比较运行包载荷，目标环境原生运行留固定候选单。依据 [Sprite 法线系统规格](designs/sprite-normal-lighting-2d.md)。
 
+### 方向光场夹具与双端驱动（`subtask_fd30c10d`）
+
+- 基于 `rewrite/v2@f48984e` 迁移 `cb6e615` 的 `assets/sprite-normal-lighting-2d/` 十对资产与侧车、`crates/me-editor/src/headless_sprite_normal_2d{.rs,/}` 及 `main.rs` 路由、`headless_lighting_2d.rs` 共享夹具入口，以及 `scripts/verify-sprite-normal-2d.py` 和 `scripts/sprite-normal-2d/`。四份 RON 补齐当前相机读取器所需的默认 `fov_y_degrees: 60.0`，沿用原正交构图、GUID、采样坐标和闭式真值。
+- 快速检查中，`cargo check -p me-editor --locked --offline --message-format=short`、`npm run check:asset-meta` 和 `python -B scripts/verify-sprite-normal-2d.py --fixtures-only --staged-fixtures` 通过。四场景经已有 Player 加载并离屏抓取成功，十对夹具与 Git 索引一致，39 个闭式真值与规格表逐点一致。已有 CLI 的 pad 2／8 重烘焙与分别删除 page 00／01 的夹具检查均通过。回执位于 `tmp/docs-artifacts/testing-batches/sprite-normal-lighting-2d/subtask_fd30c10d/`。
+- **已提交，待 `task_da4d63c0` 固定集成候选双端验证。** 候选需同时包含归档、方向光场、Editor 编辑与诊断接线。用下列命令运行整套矩阵，`$bin` 为同一集成提交的 Release Editor／Player／CLI 目录，`$baselineEditor` 与 `$baselinePlayer` 为接入前固定程序。
+
+```powershell
+crew-build -- python -B scripts/verify-sprite-normal-2d.py --candidate (git rev-parse HEAD) --binary-dir $bin --baseline-editor $baselineEditor --baseline-player $baselinePlayer
+```
+
+核对四场景绝对像素和散图、pad 2、pad 8、缺线性页四阶段差值 ≤1 LSB；独立删除 sRGB 页覆盖主图回源与法线仍驻留线性页。核对实际 Draw Call 顺序、硬阴影本影、Overlay 字节恒等、三种异常告警与平面回退、Fix Now 和重导入恢复、保存重开、撤销／Esc、Play／Pause／Stop 及旧 Light2D／像素相机逐像素对照。驱动在 `tmp/docs-artifacts/testing-batches/sprite-normal-lighting-2d/` 记录程序指纹、适配器、退出码和断言。风险集中于集成候选的实际 MRT、归档默认值、独立纹理驻留和原生交互，随固定候选复验。
+
 ## 2D CPU 粒子序列帧集成（原单 `task_758db8f3`，接续 `task_d4443f11`）
 
 `rewrite/v2` 合入 `b4e782b → 99a7df3 → 299e83e → 0fc8114 → bc70fe0 → 794ac9a`。固定 Debug 源码候选为 `794ac9a3b36d293a4129c42327485a80a21131e5`。前五笔分别来自 `2077cdc`、`106e5cf`、`a572955`、`433baf3`、`ade275b`。末笔隔离严格粒子槽解析与普通 Sprite 的法线就绪缓存，并覆盖同 GUID 的坏槽与正常 Sprite 并存。
