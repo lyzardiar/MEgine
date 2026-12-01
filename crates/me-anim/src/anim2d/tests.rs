@@ -6,6 +6,11 @@ fn frame(id: u32) -> SpriteFrameRef {
     SpriteFrameRef { sprite_guid: AssetGuid::from_bytes([17; 16]), sprite_path: "assets/Frames.png".into(), sprite_slice_id: id }
 }
 
+fn track_diagnostic(diagnostic: &ClipDiagnostic2D) -> &TrackDiagnostic2D {
+    let ClipDiagnostic2D::Track(track) = diagnostic else { panic!("expected track diagnostic, got {diagnostic:?}") };
+    track
+}
+
 fn track(slot: u32, property: TrackProperty2D, keys: impl IntoIterator<Item = (u32, TrackValue2D)>) -> Track2D {
     let mut kind = property.empty_kind();
     for (tick, value) in keys {
@@ -194,7 +199,7 @@ fn bone_pose_load_validates_ids_and_keys_and_scopes_duplicates_to_slot() {
     let raw: AnimationClip2D = ron::from_str(source).unwrap();
     assert!(matches!(raw.to_ron(), Err(ClipError2D::InvalidTrack(TrackDiagnostic2D { reason: TrackError2D::InvalidJointId, .. }))));
     let (clip, diagnostics) = AnimationClip2D::from_ron(source).unwrap();
-    assert_eq!(diagnostics.iter().map(|diag| diag.reason).collect::<Vec<_>>(), [
+    assert_eq!(diagnostics.iter().map(|diag| track_diagnostic(diag).reason).collect::<Vec<_>>(), [
         TrackError2D::InvalidJointId, TrackError2D::InvalidValue(0), TrackError2D::DuplicateTrack,
         TrackError2D::TickOutOfBounds(61), TrackError2D::KeysNotStrictlyIncreasing(4),
     ]);
@@ -264,7 +269,7 @@ fn load_isolates_bad_tracks_and_save_rejects_them() {
     let raw: AnimationClip2D = ron::from_str(source).unwrap();
     assert!(matches!(raw.to_ron(), Err(ClipError2D::InvalidTrack(_))));
     let (clip, diagnostics) = AnimationClip2D::from_ron(source).unwrap();
-    assert_eq!(diagnostics.iter().map(|item| (item.track_index, item.reason)).collect::<Vec<_>>(), [
+    assert_eq!(diagnostics.iter().map(track_diagnostic).map(|item| (item.track_index, item.reason)).collect::<Vec<_>>(), [
         (0, TrackError2D::InvalidValue(0)),
         (2, TrackError2D::DuplicateTrack),
         (3, TrackError2D::TickOutOfBounds(61)),
@@ -538,8 +543,8 @@ fn image_fill_v1_ron_filters_bad_keys_and_keeps_existing_tracks() {
     assert!(matches!(raw.to_ron(), Err(ClipError2D::InvalidTrack(_))));
     let (clip, diagnostics) = AnimationClip2D::from_ron(source).unwrap();
     assert_eq!(diagnostics.len(), 1);
-    assert_eq!(diagnostics[0].property, TrackProperty2D::ImageFillAmount);
-    assert_eq!(diagnostics[0].reason, TrackError2D::InvalidValue(0));
+    assert_eq!(track_diagnostic(&diagnostics[0]).property, TrackProperty2D::ImageFillAmount);
+    assert_eq!(track_diagnostic(&diagnostics[0]).reason, TrackError2D::InvalidValue(0));
     assert_eq!(clip.tracks[0].kind.sample_at_tick(30.0), Some(TrackValue2D::Opacity(0.75)));
     assert_eq!(clip.tracks[1].kind.sample_at_tick(30.0), Some(TrackValue2D::ImageFillAmount(0.5)));
     assert_eq!(AnimationClip2D::from_ron(&clip.to_ron().unwrap()).unwrap(), (clip, Vec::new()));

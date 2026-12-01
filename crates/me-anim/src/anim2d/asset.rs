@@ -1,5 +1,6 @@
 //! Author data and validation for v1 `*.anim2d.ron` clips.
 
+use super::events::{AnimationEventMarker2D, ClipEventDiagnostic2D, canonicalize_events, sanitize_events, validate_events};
 use super::track::{TrackDiagnostic2D, Track2D, TrackSample2D};
 use me_base::AssetGuid;
 use rkyv::{Archive, Deserialize as RkyvDeserialize, Serialize as RkyvSerialize};
@@ -45,6 +46,8 @@ pub struct AnimationClip2D {
     pub duration_ticks: u32,
     pub wrap_mode: WrapMode2D,
     pub tracks: Vec<Track2D>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub events: Vec<AnimationEventMarker2D>,
 }
 
 impl Default for AnimationClip2D {
@@ -56,6 +59,22 @@ impl Default for AnimationClip2D {
             duration_ticks: 60,
             wrap_mode: WrapMode2D::Once,
             tracks: Vec::new(),
+            events: Vec::new(),
+        }
+    }
+}
+
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub enum ClipDiagnostic2D {
+    Track(TrackDiagnostic2D),
+    Event(ClipEventDiagnostic2D),
+}
+
+impl fmt::Display for ClipDiagnostic2D {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::Track(diagnostic) => diagnostic.fmt(f),
+            Self::Event(diagnostic) => diagnostic.fmt(f),
         }
     }
 }
@@ -68,6 +87,7 @@ pub enum ClipError2D {
     InvalidTickRate(u32),
     InvalidDuration(u32),
     InvalidTrack(TrackDiagnostic2D),
+    InvalidEvent(ClipEventDiagnostic2D),
 }
 
 impl fmt::Display for ClipError2D {
@@ -79,6 +99,7 @@ impl fmt::Display for ClipError2D {
             Self::InvalidTickRate(rate) => write!(f, "2D clip tick rate {rate} is outside 1..=240"),
             Self::InvalidDuration(ticks) => write!(f, "2D clip duration {ticks} is outside 1 tick to 1 hour"),
             Self::InvalidTrack(diagnostic) => diagnostic.fmt(f),
+            Self::InvalidEvent(diagnostic) => diagnostic.fmt(f),
         }
     }
 }
@@ -86,8 +107,8 @@ impl fmt::Display for ClipError2D {
 impl std::error::Error for ClipError2D {}
 
 impl AnimationClip2D {
-    /// Decode author data, preserving the first valid track of each (slot, property).
-    pub fn from_ron(source: &str) -> Result<(Self, Vec<TrackDiagnostic2D>), ClipError2D> {
+    /// Decode author data, preserving valid tracks and the first 1024 valid events.
+    pub fn from_ron(source: &str) -> Result<(Self, Vec<ClipDiagnostic2D>), ClipError2D> {
         let mut clip: Self = ron::from_str(source).map_err(ClipError2D::Decode)?;
         clip.validate_header()?;
 
@@ -98,18 +119,25 @@ impl AnimationClip2D {
             let diagnostic = track.diagnostic(track_index, clip.duration_ticks, &mut seen);
             track_index += 1;
             if let Some(diagnostic) = diagnostic {
-                diagnostics.push(diagnostic);
+                diagnostics.push(ClipDiagnostic2D::Track(diagnostic));
                 return false;
             }
             true
         });
+        diagnostics.extend(sanitize_events(&mut clip.events, clip.duration_ticks).into_iter().map(ClipDiagnostic2D::Event));
         Ok((clip, diagnostics))
     }
 
     /// Author saves are strict. The caller can publish the resulting text atomically.
     pub fn to_ron(&self) -> Result<String, ClipError2D> {
         self.validate()?;
-        ron::ser::to_string_pretty(self, ron::ser::PrettyConfig::default()).map_err(ClipError2D::Encode)
+        let mut normalized;
+        let clip = if self.events.is_empty() { self } else {
+            normalized = self.clone();
+            canonicalize_events(&mut normalized.events);
+            &normalized
+        };
+        ron::ser::to_string_pretty(clip, ron::ser::PrettyConfig::default()).map_err(ClipError2D::Encode)
     }
 
     pub fn validate(&self) -> Result<(), ClipError2D> {
@@ -120,7 +148,7 @@ impl AnimationClip2D {
                 return Err(ClipError2D::InvalidTrack(diagnostic));
             }
         }
-        Ok(())
+        validate_events(&self.events, self.duration_ticks).map_err(ClipError2D::InvalidEvent)
     }
 
     fn validate_header(&self) -> Result<(), ClipError2D> {
