@@ -1,0 +1,125 @@
+//! Native headless capture and fixed-step replay.
+
+use crate::{animation_capture, begin_player_session, camera_follow_report, load_app, physics_joints_capture,
+    platformer_benchmark, platformer_capture, presentation, tilemap_capture, write_png};
+use crate::args::Options;
+use crate::canvas::PlayerCanvas;
+use crate::canvas_events::{CanvasEvent, ScriptFrame, load_event_script};
+use crate::presentation::{HEADLESS_FORMAT, Presentation};
+use me_app::App;
+use me_gpu::{GpuDevice, GpuDeviceConfig};
+use me_scene::camera_follow_2d::begin_play_camera_follow_2d;
+use std::{path::Path, sync::Arc};
+
+pub(crate) fn capture(app: &mut App, project: &Path, scene: Option<&Path>, legacy: Option<&Path>, script_entry: Option<String>, options: &Options) -> Result<(), String> {
+    let benchmark_scene = scene.is_some_and(|path| path.ends_with(platformer_capture::BENCHMARK_SCENE));
+    if options.benchmark.is_some() && !benchmark_scene {
+        return Err("benchmark requires assets/canvas-platformer-sample/scenes/BenchmarkRun.mscene.ron".into());
+    }
+    let report_platformer = options.platformer_state_report.is_some() || (options.capture.is_some()
+        && (benchmark_scene || scene.is_some_and(|path| path.ends_with(platformer_capture::MAIN_SCENE))));
+    let mut script_exceptions = Vec::new();
+    let frames = if let Some(script) = &options.event_script {
+        load_event_script(script)?
+    } else {
+        options.clicks.iter().flat_map(|click| {
+            let position = Some(click.to_array());
+            [true, false].map(|pressed| ScriptFrame { events: vec![CanvasEvent::left(position, pressed)], ..Default::default() })
+        }).collect()
+    };
+    let config = GpuDeviceConfig { disable_timestamp_query: options.no_gpu_timestamps, ..Default::default() };
+    let gpu = GpuDevice::new_headless(config).map_err(|err| format!("initialize headless GPU: {err}"))?;
+    let setup = |app: &mut App, script_entry| -> Result<_, String> {
+        let canvas = PlayerCanvas::new(app, options.width, options.height, 1.0, gpu.device.limits().max_texture_dimension_2d)?;
+        begin_player_session(app, project, script_entry)?;
+        let presentation = Presentation::new(app, Arc::clone(&gpu), HEADLESS_FORMAT, project, legacy)?;
+        begin_play_camera_follow_2d(&mut app.world);
+        if options.frames == 0 || options.camera_follow_report.is_some() { canvas.refresh(app); }
+        Ok((canvas, presentation))
+    };
+    let (mut canvas, mut presentation) = setup(app, script_entry.clone())?;
+    if report_platformer && options.benchmark.is_none() { platformer_capture::take_script_exceptions(app, &mut script_exceptions); }
+    if let Some(bench) = options.benchmark {
+        return platformer_benchmark::run(app, &canvas, &mut presentation, &gpu, options, bench, || {
+            let mut replay = load_app(project, scene)?;
+            let (canvas, presentation) = setup(&mut replay, script_entry)?;
+            Ok((replay, canvas, presentation))
+        });
+    }
+    let mut follow_samples = Vec::new();
+    let mut sample_follow = |app: &mut App, canvas: &PlayerCanvas| -> Result<(), String> {
+        if options.camera_follow_report.is_some() {
+            camera_follow_report::check_scripts(app)?;
+            follow_samples.push(camera_follow_report::sample(app, canvas.target_size(), gpu.device.limits().max_texture_dimension_2d)?);
+        }
+        Ok(())
+    };
+    sample_follow(app, &canvas)?;
+    let mut fixed_steps = 0u64;
+    let mut follow_lifecycle = options.camera_follow_lifecycle_check.then(camera_follow_report::LifecycleCheck::default);
+    for step in 1..=options.frames {
+        if let Some(lifecycle) = follow_lifecycle.as_mut() { lifecycle.before_step(app, step)?; }
+        fixed_steps += u64::from(canvas.tick_fixed(app));
+        sample_follow(app, &canvas)?;
+        if report_platformer { platformer_capture::take_script_exceptions(app, &mut script_exceptions); }
+    }
+    let scripted = options.event_script.is_some();
+    if scripted { canvas.report_step(app, 0); } else { canvas.report_focus(app); }
+    for (index, frame) in frames.into_iter().enumerate() {
+        let old_size = canvas.target_size();
+        canvas.apply_frame(app, frame.events, 0.0, &[], None)?;
+        for check in frame.checks { check.verify(app, &canvas, &mut presentation, &gpu, options.capture.as_deref())?; }
+        let [width, height] = canvas.target_size();
+        if [width, height] != old_size {
+            let [old_width, old_height] = old_size;
+            println!("Canvas resize: {old_width}x{old_height} -> {width}x{height}");
+        }
+        fixed_steps += u64::from(canvas.tick_fixed(app));
+        sample_follow(app, &canvas)?;
+        if scripted { canvas.report_step(app, index + 1); } else { canvas.report_focus(app); }
+        if report_platformer { platformer_capture::take_script_exceptions(app, &mut script_exceptions); }
+    }
+    let [width, height] = canvas.target_size();
+    if let Some(dir) = &options.frame_debug_capture {
+        presentation.capture_frame_debug(app, &gpu, [width, height], options.replay_step, dir)?;
+    }
+    let mut render_evidence = None;
+    if let Some(path) = &options.capture {
+        if width == 0 || height == 0 {
+            println!("me-player headless capture suspended ({width}x{height})");
+        } else {
+            let (rgba, stats) = presentation.capture(app, &gpu, width, height)?;
+            write_png(path, &rgba, width, height)?;
+            let scene = app.world.resource::<me_render::ExtractedScene>();
+            tilemap_capture::report_adapter(scene, &gpu);
+            tilemap_capture::report_frame(scene, &gpu, &stats);
+            animation_capture::report(app, &presentation);
+            if let Some(report) = &options.sprite_skin_report {
+                animation_capture::report_skin(app, &presentation, &gpu, report)?;
+            }
+            presentation::report_particles(app, fixed_steps);
+            println!("me-player headless capture OK -> {} ({width}x{height}, draws={}, mean_luma={:.3})", path.display(), stats.draw_count, stats.mean_luma);
+            if report_platformer {
+                let probes = platformer_capture::pixel_probes(app, &rgba, [width, height], gpu.device.limits().max_texture_dimension_2d);
+                render_evidence = Some((stats, probes));
+            }
+        }
+    }
+    if let Some(path) = &options.physics_2d_joints_state {
+        physics_joints_capture::write(app, path, fixed_steps, [width, height])?;
+    }
+    if let Some(path) = &options.camera_follow_report {
+        platformer_capture::write_json(path, &serde_json::json!({"samples": follow_samples}))?;
+    }
+    if report_platformer {
+        let mut state = platformer_capture::snapshot(app)?;
+        state["script_exceptions"] = serde_json::json!(script_exceptions);
+        if let Some((stats, probes)) = render_evidence {
+            platformer_capture::add_render_evidence(&mut state, stats.frame_2d, width, height, f64::from(stats.mean_luma) * 255.0);
+            state["render"]["pixel_probes"] = probes;
+        }
+        if let Some(path) = &options.platformer_state_report { platformer_capture::write_json(path, &state)?; }
+        println!("Platformer Player state: {state}");
+    }
+    Ok(())
+}

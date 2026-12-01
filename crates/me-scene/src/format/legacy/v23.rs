@@ -9,7 +9,7 @@ use super::v8::{UiLayoutElementV8, UiLayoutGroupV8};
 use super::v9::GridV9;
 use super::v10::{InputV10, RectMaskV10, ScrollV10};
 use super::v11::SlotV11;
-use super::v12::{CasterV12, LightModeV12, LightV12, TilemapV12};
+use super::v12::{CasterV12, LightV12, TilemapV12};
 use super::v13::{CanvasV13, NavigationV13};
 use super::v14::particle_v23::ParticleV23;
 use super::v15::FitterV15;
