@@ -4466,3 +4466,14 @@ CIFU-01 归因：`git diff --numstat af8b921 76af5b2 -- <五个高水位文件>`
 - PowerShell AST、RON 字段读取、扩展路径显示过滤及 UI 回执解析通过。回执解析使用 10 项齐全与缺项两组输入。首轮 target/debug 的 engine add 比对到不同构建 ID，退出 4，驱动退出 1，隔离目录与硬链接已清理。[身份拒绝回执](../tmp/docs-artifacts/testing-batches/hub-project-cache/c1967c784d734f1e8fc3c40667a3ce8b/receipt.ron)
 - 用 `pwsh -NoProfile -File scripts/verify-hub-project-cache.ps1 -BinDir target/debug -FixtureOnly` 运行预建程序，退出 0。Hub 建立 5 个隔离工程，真实 CLI 烘焙得到 327 UTF-16 单元的中文工程根、507 单元的最深图集页。434 单元只读文件和 Junction 的清理探针通过，外部诱饵、宿主 .mengine 与候选程序指纹一致。回执状态为 FixtureOnly，18 个 HC／HCU 用例均为 NotRun。[冒烟回执](../tmp/docs-artifacts/testing-batches/hub-project-cache/6ca387f73300427dbbed6cbf850893f7/receipt.ron) · [操作与文件指纹](../tmp/docs-artifacts/testing-batches/hub-project-cache/6ca387f73300427dbbed6cbf850893f7/hub-cache-verify.log)
 - 正式矩阵待 task_8bfe1bd6 接通缓存命令及逐项 UI 回执，再由 task_34e6c02b 使用固定四程序 Release 执行。原生桌面 HCU-DESK-01 留 task_a11ee928。夹具工作随 Hub 功能计数。
+
+## Canvas 项目字体 FA 夹具与度量真值联合审查（task_47d99a79）
+
+**验收未通过，两个交付阻塞项。** 已交叉复核两份只读子 QA 结论、工作区、Git 跟踪状态和本地历史。核对基线为 `746624d7ca717fa26368e36287b186b044d1d804`，Git 树 `0944d6e48451aac7235d0606a8352cb35eabc5b8`。依据工作区未提交的 [Canvas 字体规格](designs/canvas-font-assets.md) §4.1～4.3，SHA-256 `6ccac3d1ddcfce7aeb89ba8b02dfa85524100037eff484e23772b8a77d7445f5`。[实际命令、退出码与审查回执](../tmp/docs-artifacts/testing-batches/canvas-font-assets/task_47d99a79/review.json)
+
+| 编号与级别 | 去重结论 | 收口判据 |
+| --- | --- | --- |
+| FA-QA-01 · 阻塞 | `crates/me-asset/src/font_fixture_builder.rs` 与 `assets/canvas-font-assets/` 缺件。四字体及五字面、固定 GUID 侧车、许可、宽体生成入口和独立包闭包无实物证据。 | 提交可复生成字体、许可及侧车，核对 <16 KB、字面和 fsType；为工程设置、非激活实体、仅 Prefab 引用与游离字体排除提供闭包清单。 |
+| FA-QA-02 · 阻塞 | 同一主夹具缺少工程配置、场景、FA-01～08 两档事件真值、编辑输入和隔离变异脚本，归为一项待交付。 | 提交 1280×720／1024×768 的真值与输入，检查热重导入、缺字和回退用例。变异只在派生副本执行，并以基线前后指纹见证。 |
+
+独立静态复算 85 px 折行。标准字面行宽 85／65 px，首选 150×50。宽体行宽 85／60／30 px，首选 180×75。以上为规格预期值。当前 `crates/me-player/src/canvas_events.rs` 尚无 `text_metrics`、`font_diagnostics`、`input_state` 三个 Checkpoint 字段，源码搜索无匹配退出 `1`，作为下游实跑依赖登记。字体复生成、侧车完整性、事件重放、变异隔离、闭包及双端像素均未执行。本轮仅提交审查台账，未新建子任务。
