@@ -4331,3 +4331,48 @@ CF-06 同场景补验使用固定 Release 双端。在隔离夹具中把 Case06 
 ### 视觉交接
 
 候选分支为 `codex/task-180d0e5c-camera-follow`。`task_ad0dddee` 可沿用上述固定二进制及 CF-UE 结果。原生鼠标命中、实际 Shift／Alt 手柄操作、跨窗口失焦、桌面 DPI／IME 和双视口视觉走查留原视觉单。验收依据为 [系统规格](designs/camera-follow-2d.md) 和 [编辑器规格](designs/camera-follow-2d-ue.md)。
+
+## 2D 粒子序列帧固定 Release 验收（`task_ae14e91c`）
+
+共同候选源码 `e8ef2979a5e261fa020bb01d6be367ce7f215c44`，继承粒子集成交付 `6d2e12f` 和随后相机集成的 `MSCENE24` 读写。Rust/Cargo 1.100.1，`x86_64-pc-windows-msvc`，锁定 `Cargo.lock`，默认 Release ThinLTO 配置。构建前后核对工作树及配置。改动范围只有台账的既有未提交段和未跟踪 Markdown 规格。路径、Git 树、未提交差异与未跟踪文件指纹均记录在 [源码与配置清单](../tmp/docs-artifacts/testing-batches/particles-2d-flipbook/task_ae14e91c/source-inputs.json)，清单 SHA-256 `10deb826d1d4b79df6e09a65644853acbf5ae686f5319a43d8346a71895fa016`。构建后未跟踪的相机接续大纲发生更新，另有 [验收结束时的指纹差异](../tmp/docs-artifacts/testing-batches/particles-2d-flipbook/task_ae14e91c/post-verification-inputs.json)。
+
+同一次受管构建显示 Editor、Player 为 `Fresh`，两份 SHA-256 与 `feb9c18` 验收清单逐字节相同。Cook CLI 随相同配置重建。`794ac9a` 的 Debug 回执保留为实现阶段证据。C4 以 `eca87eb` 记录的原 CPU 夹具与真值为依据，使用已核对 SHA-256 的接入前 `76af5b2` Player 运行对照。`Main`、`Mixed`、原粒子真值和混排所需瓦片素材在三个版本间字节一致。
+
+| 命令 | 退出码 | 实测 |
+| --- | --- | --- |
+| `cargo build --locked --release -p me-editor -p me-player -p me-cli --message-format=short -v` | 0 | 同一候选三程序齐备。 |
+| `python -B scripts/check-arch.py`、`npm.cmd run check:asset-meta`、`git diff --check 6d2e12f..HEAD` | 均为 0 | 23 crate，17 个行数软告警。资产门禁通过。 |
+| `python -B assets/particles-2d-flipbook/verify.py --check-assets` | 0 | 11 对夹具与侧车、25 个帧真值。 |
+| `cargo test --locked -q -p me-vfx -p me-render -p me-scene -p me-editor -p me-player -- particle flipbook sprite_normal format::` | 0 | 154 项通过、0 失败。覆盖固定步、Scene 归档、编辑事务、Player 预检、图集和法线回归。 |
+| `cargo test --locked -p me-cli --test particle_build --test sprite_normal -- --nocapture` | 0 | 4 项通过、0 失败。通过 `MENGINE_QA_CLI` 直接使用冻结的 Release CLI 与同目录 Player，两者在测试前后均匹配固定指纹。 |
+| 双端夹具命令见下 | 0 | 98 项通过、0 失败、0 未执行。70 个子进程退出 0，C2 一个子进程按预期退出 1。 |
+| `crew-build -- python -B tmp/docs-artifacts/testing-batches/particles-2d-flipbook/task_ae14e91c/verify-legacy-mixed.py` | 0 | 原 CPU Editor 的 8 项检查通过，Mixed F1 的两端与接入前 Player 像素、日志一致。 |
+
+- **A**。F0～F11 三种固定步序列对账，含 Loop、Clamp、F4→F1→F4 往返和 Restart 种子保持。
+- **B**。F5 容量释放后出生序号 4，帧槽为蓝色槽 2。F2～F4 两种排序的混色真值通过。单绑定槽 Frame Debugger 记录相邻跨页 Draw Call 的实际 GUID、切片及排序来源。
+- **C1～C2**。空表回退外层 Sprite 并去重告警，显式空槽输出白或青色 Solid 且零告警。Editor 只在命中缺片槽时出现缺图，重绑和一次撤销均通过。Player 在 F0 前拒绝 `MissingSlice_Emitter` 的 `frames[1]`，诊断包含路径和切片 2，退出 1 且无 PNG。
+- **C3～C4**。padding 2→8 重烘焙和缺页散图回退通过，保持暂停状态和作者资产 SHA-256。旧单图保存重开后 `flipbook` 默认字段保持省略，F0～F10 的日志及 RGBA8 与接入前 Player 一致。旧混排序保留 Tilemap、Alpha 粒子、Sprite、Additive 粒子层次，F1 关键像素 `[188,188,137,255]`。
+- **三端载荷**。Windows、Web、Android 验证场景、活跃槽、外层回退、图集页、全体成员源图和侧车闭包。Web 清单 BLAKE3 与实际文件一致，Android 载荷位于 `app/src/main/assets/`。三端各 5 类坏槽构建按预期退出 1，诊断带场景、实体和槽号，尚未创建输出目录。可选法线的有效载荷与异常分支定向通过。
+
+三端载荷首轮的 4 项测试通过。Cargo 自动链接的 CLI 指纹与冻结版不同，指纹核对退出 1。测试接线 `e4b4ada` 让 `crates/me-cli/tests/particle_build.rs` 和 `crates/me-cli/tests/sprite_normal.rs` 支持指定冻结 CLI，保持发布源码不变。复跑命令先设置 `$env:MENGINE_QA_CLI = (Resolve-Path 'target/particle-flipbook-release-e8ef297/bin/me-cli.exe').Path`。首轮详见 [指纹不匹配回执](../tmp/docs-artifacts/testing-batches/particles-2d-flipbook/task_ae14e91c/cook-automatic-rejected.json)。
+
+Mixed 冒烟首轮的 Editor 八项通过。附加脚本在已重存的场景上检查原 RON 字节，因归档升级退出 1。复跑让固定 Player 读取重存 RON，接入前 Player 读取原始 RON，并对账日志和全帧像素。
+
+实机为 AMD Radeon RX 6800 XT／Vulkan，320×180 RGBA8。A～C 的 74 项图像对账及 C4 的 11 个接入前帧对照均为零差异。另有 Mixed F1 的两次全帧对照零差异。Editor 独立回执 14 项通过，含 UE-PF-01～06。
+
+```powershell
+$bin = (Resolve-Path 'target/particle-flipbook-release-e8ef297/bin').Path
+$base = 'target/canvas-image-fill-76af5b2/bin/me-player.exe'
+crew-build -- python -B assets/particles-2d-flipbook/verify.py --editor "$bin/me-editor.exe" --player "$bin/me-player.exe" --baseline-player $base --run-id task_ae14e91c-release-e8ef297
+& "$bin/me-editor.exe" --mscene 'assets/particles-2d-flipbook/scenes/LifetimeLoop.mscene.ron'
+& "$bin/me-player.exe" --project . --scene 'assets/particles-2d-flipbook/scenes/LifetimeLoop.mscene.ron' --width 320 --height 180 --frames 1 --headless-capture 'tmp/docs-artifacts/testing-batches/particles-2d-flipbook/task_ae14e91c/visual-f1.png'
+```
+
+- Editor SHA-256 `668f6c2b0922f39ae5837aa16a51a8bace4999960ed02d98c31e3baca23102cb`。
+- Player SHA-256 `e6486dd5f5e0f9814af654b084e18f715c9c4212f5557951e6ae112602f25a47`。
+- CLI SHA-256 `c8cecda46ea407ed2b86116eab74c0cc1e68402c03e27ce2e319cdce743ad1c8`。
+- 接入前 Player SHA-256 `e20826a3d135d6bf455cce87914fbc3f9ec49409efde8ee83d21b5ac6809dc12`。
+
+[双端逐帧回执](../tmp/docs-artifacts/testing-batches/particles-2d-flipbook/task_ae14e91c-release-e8ef297/summary.json) SHA-256 为 `6ac8da19b07c6c212e53beb67960d600951c0f37b01faa6b5129fe857c701317`。[三程序清单](../tmp/docs-artifacts/testing-batches/particles-2d-flipbook/task_ae14e91c/candidate.json)、[跨包回执](../tmp/docs-artifacts/testing-batches/particles-2d-flipbook/task_ae14e91c/cross-package.json)、[三端载荷回执](../tmp/docs-artifacts/testing-batches/particles-2d-flipbook/task_ae14e91c/cook-release.json) 和 [旧混排回执](../tmp/docs-artifacts/testing-batches/particles-2d-flipbook/task_ae14e91c/legacy-mixed.json) 保留。测试工程、烘焙页、导出包与离屏图已清理，固定候选供下游复用。
+
+视觉接续 `task_db060a10` 使用分支 `codex/task-ae14e91c-particle-release` 和以上二进制。原生拖放、滑轨、跨窗失焦和窄栏实际窗口走查留该单。Web／Android 原生运行沿目标平台批次验证。依据 [系统规格](designs/particles-2d-flipbook.md) 与 [编辑器规格](designs/particles-2d-flipbook-ue.md)。
