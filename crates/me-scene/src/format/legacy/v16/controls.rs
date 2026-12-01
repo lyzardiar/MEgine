@@ -6,7 +6,7 @@ use me_base::AssetGuid;
 use rkyv::{Archive, Deserialize};
 
 #[derive(Archive, Deserialize)]
-enum SliderDirectionV16 {
+pub(in crate::format::legacy) enum SliderDirectionV16 {
     LeftToRight,
     RightToLeft,
     BottomToTop,

@@ -88,6 +88,8 @@ impl From<EntityV16> for EntityRecord {
             ui_slider: entity.ui_slider.map(Into::into), ui_toggle: entity.ui_toggle.map(Into::into),
             ui_toggle_group: entity.ui_toggle_group.map(Into::into), ui_dropdown: entity.ui_dropdown.map(Into::into),
             ui_canvas_group: None,
+            one_way_platform_2d: None,
+            one_way_platform_2d_source: None,
         }
     }
 }

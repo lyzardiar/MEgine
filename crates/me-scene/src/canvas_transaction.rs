@@ -7,7 +7,7 @@ use crate::{AnimationPlayer2D, CanvasBindingError, CanvasBindingSlot, CanvasGrou
     SceneLayer, SceneName, ScrollRect, SiblingIndex, UiButton, UiCanvas, UiDropdown, UiImage, UiInputField, UiLayoutElement, UiLayoutGroup, UiNavigation, UiSlider, UiText, UiToggle, UiToggleGroup};
 use bevy_ecs::prelude::*;
 use me_ecs::{LocalTransform, ParentEntity, WorldTransform};
-use me_physics::{Collider2D, PhysicsSettings2D, RigidBody2D, TilemapCollider2D, set_physics_settings_2d};
+use me_physics::{Collider2D, OneWayPlatform2D, PhysicsSettings2D, RigidBody2D, TilemapCollider2D, set_physics_settings_2d};
 use me_render::{Camera3D, Light2D, LightMode2D, ShadowCaster2D, SpriteRenderer};
 
 #[derive(Clone, Debug)]
@@ -27,6 +27,7 @@ pub enum CanvasComponentEdit {
     Layer(Option<u8>),
     RigidBody2D(Option<RigidBody2D>),
     Collider2D(Option<Collider2D>),
+    OneWayPlatform2D(Option<OneWayPlatform2D>),
     TilemapCollider2D(Option<TilemapCollider2D>),
     AnimationPlayer2D(Option<AnimationPlayer2D>),
     LayoutGroup(Option<UiLayoutGroup>),
@@ -70,6 +71,7 @@ impl CanvasComponentEdit {
             Self::Layer(layer) => Self::Layer(swap(&mut entity, &layer.map(SceneLayer)).map(|layer| layer.0)),
             Self::RigidBody2D(value) => Self::RigidBody2D(swap(&mut entity, value)),
             Self::Collider2D(value) => Self::Collider2D(swap(&mut entity, value)),
+            Self::OneWayPlatform2D(value) => Self::OneWayPlatform2D(swap(&mut entity, value)),
             Self::TilemapCollider2D(value) => Self::TilemapCollider2D(swap(&mut entity, value)),
             Self::AnimationPlayer2D(value) => Self::AnimationPlayer2D(swap(&mut entity, value)),
             Self::LayoutGroup(value) => Self::LayoutGroup(swap(&mut entity, value)),

@@ -226,6 +226,8 @@ impl From<EntityV12> for EntityRecord {
             ui_navigation: None, particle_system_2d: None, content_size_fitter: None,
             ui_slider: None, ui_toggle: None, ui_toggle_group: None, ui_dropdown: None,
             ui_canvas_group: None,
+            one_way_platform_2d: None,
+            one_way_platform_2d_source: None,
         }
     }
 }

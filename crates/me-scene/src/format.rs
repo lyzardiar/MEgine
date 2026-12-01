@@ -20,7 +20,7 @@ use me_base::Vec3;
 use me_ecs::{LocalTransform, ParentEntity, SiblingIndex, SiblingOrdinal, sibling_sort_key};
 pub use me_ecs::SceneActive;
 pub use me_physics::SceneLayer;
-use me_physics::{Collider2D, PhysicsSettings2D, PhysicsWorld2D, RigidBody2D, SerializedTilemapCollider2D, reset_physics_2d, set_physics_settings_2d};
+use me_physics::{Collider2D, OneWayPlatform2D, PhysicsSettings2D, PhysicsWorld2D, RigidBody2D, SerializedTilemapCollider2D, reset_physics_2d, set_physics_settings_2d};
 use me_render::{Camera3D, DirectionalLight, MeshRenderer, PointLight, SpriteRenderer};
 use me_script::model::{ScriptComponents, ScriptSlot};
 #[cfg(test)]
@@ -35,6 +35,7 @@ mod canvas_bindings;
 mod legacy;
 mod tilemap;
 mod canvas_group;
+mod one_way;
 mod spawn;
 mod upgrade;
 use spawn::spawn_prepared_records;
@@ -66,6 +67,8 @@ mod navigation_tests;
 #[cfg(test)]
 mod physics_tests;
 #[cfg(test)]
+mod one_way_tests;
+#[cfg(test)]
 mod script_tests;
 #[cfg(test)]
 mod tests;
@@ -83,7 +86,7 @@ pub type SerializedUiText = UiText;
 pub type SerializedUiButton = UiButton;
 pub type SerializedRectMask2D = RectMask2D;
 
-pub const SCENE_SCHEMA_VERSION: u32 = 18;
+pub const SCENE_SCHEMA_VERSION: u32 = 19;
 
 #[derive(Component, Clone, Debug, Default, Eq, PartialEq, Serialize, Deserialize)]
 pub struct SceneName(pub String);
@@ -258,6 +261,12 @@ pub struct EntityRecord {
     pub ui_dropdown: Option<SerializedUiDropdown>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub ui_canvas_group: Option<SerializedCanvasGroup>,
+    #[serde(default, skip_serializing_if = "Option::is_none", serialize_with = "one_way::serialize_platform")]
+    pub one_way_platform_2d: Option<OneWayPlatform2D>,
+    /// Invalid source values retained in memory for Inspector repair and undo.
+    #[serde(skip)]
+    #[rkyv(with = rkyv::with::Skip)]
+    pub one_way_platform_2d_source: Option<OneWayPlatform2D>,
 }
 
 #[derive(
@@ -437,6 +446,8 @@ fn snapshot_record(world: &World, row: <SceneRecordData as QueryData>::Item<'_, 
         ui_toggle_group: world.get::<UiToggleGroup>(e).copied(),
         ui_dropdown: world.get::<UiDropdown>(e).cloned().map(|dropdown| dropdown.map_bindings(control_binding)),
         ui_canvas_group: world.get::<CanvasGroup>(e).copied().map(CanvasGroup::normalized),
+        one_way_platform_2d: world.get::<OneWayPlatform2D>(e).copied(),
+        one_way_platform_2d_source: None,
     };
     if let Some(scripts) = world.get::<ScriptComponents>(e) { record.capture_scripts(scripts, target_id); }
     if let Some(runtime) = world.get_resource::<AnimationRuntime2D>() { runtime.capture_authored_channels(e, &mut record); }

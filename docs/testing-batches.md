@@ -3845,3 +3845,11 @@ git diff --cached --check
   3. **`DESK-CG-03` 实体手柄在 `blocks_raycasts = false` 下的 `Slider / Dropdown` 操作（`XInput`／DualSense 轮询与 `C12..C29` 合成回放已验证，待接入实体手柄的独立会话实测）**：本机当前无物理 Xbox／DualSense 控制器连接，待连接实体硬件后在前台窗口复核方向步进、`South` 确认与鼠标穿透并存体验。
   4. **图像 Alpha 遮罩跨特性边界**：`RectMask2D` 与 `UiImage.clip_children` 在父组 `effective_alpha == 0.0` 下对豁免子节点的裁剪正交性已核对通过；源纹理 Alpha `UiMask` 与 `Stencil8` 模板裁剪联动待 [canvas-image-mask.md](designs/canvas-image-mask.md) 对应实现合入 `rewrite/v2` 后验证。
 - **批次计数说明**：本条为固定候选 `37cbd94`（批次 13 `task_79893066`）的配置与输入反馈走查回执，不单独增加功能测试批次计数（批次 13 保持 **1/3**）。
+
+
+### 单向平台场景归档、事务与 Play 恢复（`subtask_7d59fc86`）
+
+- 修改了 `crates/me-scene/src/format*`、`crates/me-scene/src/canvas_transaction.rs` 和 `crates/me-editor/src/scene_ops*`。归入单向平台与下穿功能，子任务不单独增加批次计数。
+- `cargo test --locked -q -p me-scene one_way` 通过 4 项，覆盖 RON／二进制、Prefab、复制、撤销重做和非法原值修复。真实 `MSCENE11` 由 `3aa4e86` 写出，`MSCENE18` 由 `213b2a2` 写出，均与对应 RON 对照。
+- 在验证工作树叠加物理内核 `271307a` 和 Inspector `e3b56c0`，临时对齐法向和平台计数接口后，`cargo test --locked -q -p me-editor scene_ops::one_way_tests` 通过 2 项。覆盖临时滑条取消、Pause／Step、Stop 还原未保存内容、选中项与双栈、清空下穿与事件、打开不标脏和保存保留侧车 GUID。
+- 此补丁基于 `ea1382f`，冻结 18 并写出 19。主线 2D 关节已使用 19，SpriteSkin 集成候选已使用 20，合入时必须沿实际前序归档版本递增并验证所有已发布读布局。双端及桌面按单向平台 UE 的 OW／DESK-OW 走查待批次验证。

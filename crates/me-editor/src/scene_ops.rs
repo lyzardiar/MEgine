@@ -18,6 +18,10 @@ use me_scene::{
 };
 use me_ui::DockTab;
 
+#[cfg(test)]
+#[path = "scene_ops/one_way_tests.rs"]
+mod one_way_tests;
+
 impl EditorState {
     pub fn select_by_name(&mut self, app: &mut App, target: &str) {
         let mut q = app.world.query::<(Entity, &SceneName)>();
@@ -60,6 +64,7 @@ impl EditorState {
 
     pub(crate) fn enter_play_mode_with(&mut self, app: &mut App, start_scripts: impl FnOnce(&mut Self, &mut App, me_script::ScriptSessionOptions) -> Result<(), me_script::ScriptSessionStartError>) -> f64 {
         if self.is_playing { return 0.0; }
+        crate::physics_2d::cancel_one_way_for_play(self, app);
         crate::inspector_canvas_group_actions::AlphaDragSession::cancel(self, app);
         self.rule_tile.play_inspector = self.rule_tile.show_inspector;
         self.rule_tile.play_brush = crate::tile_palette::rule_play_brush(self);
