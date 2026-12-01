@@ -170,6 +170,29 @@ fn sprite_normal_samples_all_residency_combinations() {
 }
 
 #[test]
+fn sprite_normal_path_binding_falls_back_when_derived_crop_differs() {
+    let fixture = Fixture::new();
+    let path = "assets/Albedo/path-only.png";
+    let rect = [9, 2, REGION[2], REGION[3]];
+    let mut meta = AssetMeta::for_path(path, ImporterKind::Sprite);
+    meta.sprite.mode = SpriteMode::Multiple;
+    meta.sprite.normal_map_path = NORMAL.into();
+    let slice_id = meta.sprite.add_slice("Path Only".into(), rect).unwrap();
+    assert_eq!(slice_id, fixture.slices[0]);
+    fs::copy(fixture.path.join(ALBEDO), fixture.path.join(path)).unwrap();
+    meta.write(&fixture.path.join(path)).unwrap();
+    fixture.bake(true, true, 2);
+
+    let (mut renderer, _) = renderer();
+    let mut assets = SpriteAssets::open(&fixture.path).unwrap();
+    let albedo = assets.resolve(&mut renderer, &SpriteReference { guid: Some(meta.guid), path: path.into(), slice_id }).unwrap();
+    let (normal, sampling) = assets.resolve_normal(&mut renderer, albedo.key).unwrap();
+    assert!(matches!(sampling, SpriteSampling::SourceFallback { reason, .. } if reason.contains("source region")));
+    assert_eq!(normal.rect_px, rect);
+    assert_eq!(normal.texture_size, SOURCE_SIZE);
+}
+
+#[test]
 fn sprite_normal_refreshes_renamed_reimported_and_rebaked_pages() {
     let fixture = Fixture::new();
     fixture.bake(true, true, 2);

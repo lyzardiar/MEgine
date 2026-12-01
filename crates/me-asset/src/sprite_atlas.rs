@@ -172,6 +172,7 @@ pub struct SpriteAtlasCatalog {
     root: PathBuf,
     manifests: BTreeMap<AssetGuid, (PublishedAtlas, SpriteAtlasManifest)>,
     lookup: BTreeMap<SpriteKey, (AssetGuid, usize)>,
+    derived_normal_rects: BTreeMap<SpriteKey, [u32; 4]>,
     current: BTreeSet<AssetGuid>,
     stale: BTreeMap<AssetGuid, String>,
     warnings: Vec<String>,
@@ -207,11 +208,12 @@ impl SpriteAtlasCatalog {
                 if let Some(entry) = manifest.entries.iter().find(|entry| catalog.lookup.contains_key(&entry.key)) {
                     return Err(invalid(format!("published catalogs conflict on {:?}", entry.key)));
                 }
-                Ok(())
+                Ok(prepared.derived_normal_rects)
             })();
             match result {
-                Ok(()) => {
+                Ok(derived_normal_rects) => {
                     for (index, entry) in manifest.entries.iter().enumerate() { catalog.lookup.insert(entry.key, (record.guid, index)); }
+                    catalog.derived_normal_rects.extend(derived_normal_rects);
                     catalog.current.insert(record.guid);
                 }
                 Err(err) => {
@@ -238,6 +240,11 @@ impl SpriteAtlasCatalog {
         let (guid, index) = *self.lookup.get(&key)?;
         let manifest = self.manifest(guid)?;
         Some((manifest, &manifest.entries[index]))
+    }
+
+    /// Source crop used to bake a current, automatically derived normal slice.
+    pub fn derived_normal_source_rect(&self, key: SpriteKey) -> Option<[u32; 4]> {
+        self.derived_normal_rects.get(&key).copied()
     }
 
     /// The published generation directory, which can change even on a clean rebake of identical content.
@@ -340,6 +347,7 @@ struct PreparedAtlas {
     content_key: String,
     sources: BTreeMap<AssetGuid, SourceContent>,
     entries: BTreeMap<SpriteKey, SpriteRegion>,
+    derived_normal_rects: BTreeMap<SpriteKey, [u32; 4]>,
     normal_summary: SpriteAtlasNormalSummary,
     linear_page_version: u32,
 }
@@ -454,7 +462,8 @@ fn prepare(project: &Path, index: &SpriteAssetIndex, guid: AssetGuid, atlas: &Sp
         hasher.update(&(derived.summary.derived_slices as u64).to_le_bytes());
     }
     Ok(PreparedAtlas { guid, max_page_size: atlas.max_page_size, padding_px: atlas.padding_px, content_key: hasher.finalize().to_hex().to_string(),
-        sources, entries, normal_summary: derived.summary, linear_page_version })
+        sources, entries, derived_normal_rects: derived.entries.into_iter().map(|(key, region)| (key, region.rect_px)).collect(),
+        normal_summary: derived.summary, linear_page_version })
 }
 
 fn load_published(project: &Path) -> Result<PublishedCatalog, AssetError> {
