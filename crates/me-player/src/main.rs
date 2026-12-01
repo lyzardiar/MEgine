@@ -15,6 +15,7 @@ mod presentation;
 mod platformer_benchmark;
 mod platformer_capture;
 mod physics_joints_capture;
+mod physics_3d_capture;
 mod tilemap_capture;
 
 use args::{Options, USAGE};
@@ -25,7 +26,7 @@ use me_base::{Quat, Vec3};
 use me_ecs::{LocalTransform, WorldTransform};
 use me_ecs::bevy_ecs::system::RunSystemOnce;
 use me_gpu::{wgpu, GpuDevice, GpuDeviceConfig};
-use me_physics::{PhysicsPlugin, sync_bodies_and_colliders_2d};
+use me_physics::{PhysicsPlugin, sync_bodies_and_colliders_2d, sync_bodies_and_colliders_3d};
 use me_render::{
     Camera3D, DirectionalLight, FrameTarget, MeshRenderer, PointLight, RenderPlugin,
 };
@@ -68,6 +69,7 @@ fn load_app(project: &Path, scene_path: Option<&Path>) -> Result<App, String> {
 }
 
 fn begin_player_session(app: &mut App, project: &Path, script_entry: Option<String>) -> Result<(), String> {
+    sync_bodies_and_colliders_3d(&mut app.world);
     let scripts = me_script::ScriptSessionOptions::player(project, script_entry).with_adapter(me_scene::SceneScriptHost);
     me_script::begin_play_session(&mut app.world, scripts).map_err(|error| error.to_string())?;
     app.world.resource_scope(|world, mut canvas: me_ecs::Mut<CanvasRuntime>| canvas.begin_play(world));
@@ -339,6 +341,9 @@ fn run() -> me_project::Result<()> {
     if args == ["--engine-info"] {
         me_project::print_engine_info(Role::Player);
         return Ok(());
+    }
+    if let Some(result) = physics_3d_capture::run_if_requested(&args) {
+        return result.map_err(|error| ProjectError::new("Physics3DVerificationFailed", error));
     }
     let Some(options) = Options::parse(args).map_err(|err| ProjectError::new("InvalidArgument", err))? else {
         println!("{USAGE}");

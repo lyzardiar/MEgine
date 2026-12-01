@@ -10,7 +10,7 @@ use me_app::{App, Time};
 use me_audio::{AudioListener, AudioSource};
 use me_base::Vec3;
 use me_ecs::{Entity, LocalTransform, ParentEntity};
-use me_physics::{BodyKind, Collider3D, ColliderShape3D, PhysicsSettings2D, PhysicsSettings3D, RigidBody3D, reset_physics_2d, reset_physics_3d, sync_bodies_and_colliders_2d};
+use me_physics::{BodyKind, Collider3D, ColliderShape3D, PhysicsSettings2D, PhysicsSettings3D, RigidBody3D, reset_physics_2d, reset_physics_3d, sync_bodies_and_colliders_2d, sync_bodies_and_colliders_3d};
 use me_render::{Camera3D, DirectionalLight, MeshRenderer, PointLight, SceneRenderer};
 use me_scene::{
     capture_scene_document, capture_scene_snapshot, restore_scene_snapshot, scene_record_id, PrefabAsset, SceneActive,
@@ -87,6 +87,8 @@ impl EditorState {
             .filter_map(|entity| scene_record_id(&app.world, entity).map(|id| (entity.to_bits(), id))).collect();
         reset_physics_2d(&mut app.world, snapshot.physics_2d);
         sync_bodies_and_colliders_2d(&mut app.world);
+        reset_physics_3d(&mut app.world, snapshot.physics_3d);
+        sync_bodies_and_colliders_3d(&mut app.world);
         self.edit_snapshot = Some((snapshot, authored_ids));
         self.edit_transactions = app.world.remove_resource::<TransactionLog>();
         app.world.insert_resource(TransactionLog::default());

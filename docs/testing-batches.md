@@ -4392,3 +4392,17 @@ crew-build -- python -B assets/particles-2d-flipbook/verify.py --editor "$bin/me
 [双端逐帧回执](../tmp/docs-artifacts/testing-batches/particles-2d-flipbook/task_ae14e91c-release-e8ef297/summary.json) SHA-256 为 `6ac8da19b07c6c212e53beb67960d600951c0f37b01faa6b5129fe857c701317`。[三程序清单](../tmp/docs-artifacts/testing-batches/particles-2d-flipbook/task_ae14e91c/candidate.json)、[跨包回执](../tmp/docs-artifacts/testing-batches/particles-2d-flipbook/task_ae14e91c/cross-package.json)、[三端载荷回执](../tmp/docs-artifacts/testing-batches/particles-2d-flipbook/task_ae14e91c/cook-release.json) 和 [旧混排回执](../tmp/docs-artifacts/testing-batches/particles-2d-flipbook/task_ae14e91c/legacy-mixed.json) 保留。测试工程、烘焙页、导出包与离屏图已清理，固定候选供下游复用。
 
 视觉接续 `task_db060a10` 使用分支 `codex/task-ae14e91c-particle-release` 和以上二进制。原生拖放、滑轨、跨窗失焦和窄栏实际窗口走查留该单。Web／Android 原生运行沿目标平台批次验证。依据 [系统规格](designs/particles-2d-flipbook.md) 与 [编辑器规格](designs/particles-2d-flipbook-ue.md)。
+
+### 3D 物理四轨双端回放（`subtask_bfd2d0a0`）
+
+基线 `f48984e`，复用 `775fa7d` 的 [四轨夹具与侧车](../assets/physics-3d-events-layers/README.md)，依赖 `0a06faa` 的共享 3D 物理、F0 注册与重置及 MSCENE25 归档。变更位于 `crates/me-editor/src/{headless_physics_3d.rs,headless_physics_3d/,main.rs,scene_ops.rs}`、`crates/me-player/src/{main.rs,physics_3d_capture.rs}` 和 `assets/physics-3d-events-layers/`。
+
+留给 `task_c63bbb57` 的同提交 Release 待测场景包括无变更 F0／F30／F60、F45 清零平台掩码并销毁前墙后的 F46／F90、事件与位姿对账及 1280×720 离屏捕获。F0 断言 9 刚体／11 碰撞体，删除后为 8／10。F46 验证平台碰撞退出、墙体触发退出、旧句柄移除和射线立即命中 `Back_Target`。实际运行关注事件顺序、热改首步的下落与旧 PBR 渲染。Editor 另覆盖组件移除、传感器重分类、三子步、归档与 Stop。真机交互沿 P3D 验收队列。
+
+```powershell
+python -B assets/physics-3d-events-layers/verify.py --self-test
+& .\target\release\me-editor.exe --nographics --verify-physics-3d 'tmp/docs-artifacts/testing-batches/physics-3d-events-layers/editor-only'
+python -B assets/physics-3d-events-layers/verify.py --editor .\target\release\me-editor.exe --player .\target\release\me-player.exe --capture
+```
+
+侧车与 `775fa7d` 的 Git blob 一致。Editor、Player 单包 `cargo check --locked -p <package> --message-format=short` 通过。对账器自测通过，覆盖五个检查点、位姿与四元数、事件顺序与接触数据、F46 退出、射线目标及句柄计数的错例。定向检查见 `tmp/docs-artifacts/testing-batches/physics-3d-events-layers/subtask_bfd2d0a0-checks.json`。候选实测由 QA 将双端指纹、逐帧报告和对账结果写入同一回执目录。
