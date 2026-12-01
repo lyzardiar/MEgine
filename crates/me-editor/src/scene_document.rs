@@ -182,16 +182,30 @@ impl EditorState {
             self.pending_prefab_reload = true;
             return;
         }
-        if app.world.query::<&me_scene::PrefabInstanceNode>().iter(&app.world).next().is_none() { return; }
+        if crate::inspector_panel::prefab::apply::writing(self) { return; }
+        if let Err(error) = self.try_reload_prefab_sources(app, None) { self.log("WARN", error); }
+    }
+
+    pub(crate) fn try_reload_prefab_sources(&mut self, app: &mut App, expected: Option<&me_scene::PrefabSourceRef>) -> Result<(), String> {
+        if app.world.query::<&me_scene::PrefabInstanceNode>().iter(&app.world).next().is_none() && expected.is_none() { return Ok(()); }
         crate::prefab_input::finish(app, self, false);
         crate::color_picker::cancel_linked_color_drag(app, self);
         crate::inspector_image_fill_actions::cancel_drag(self, app);
         let registry = app.world.get_resource_or_insert_with(PrefabSourceRegistry::default);
-        if let Err(error) = registry.into_inner().reload(&self.project_root) {
-            self.log("WARN", format!("Prefab source scan failed: {error}"));
-            return;
+        let registry = registry.into_inner();
+        let previous = expected.map(|_| registry.clone());
+        registry.reload_preserving(&self.project_root, |source, resolved| crate::inspector_panel::prefab::apply::preserve_source(self, source, resolved, expected))
+            .map_err(|error| format!("Prefab source scan failed: {error}"))?;
+        if let Some(expected) = expected {
+            let source = &registry.register(expected).state;
+            if source.resolved_source().is_none_or(|found| found.guid != expected.guid) {
+                let error = format!("{} · {source:?}", expected.path);
+                *registry = previous.expect("targeted refresh retains its old templates");
+                return Err(error);
+            }
         }
         let result = me_scene::transaction::reconcile_live_prefabs(&mut app.world);
+        if result.is_err() && let Some(previous) = previous { app.world.insert_resource(previous); }
         if let Some(mut registry) = app.world.get_resource_mut::<PrefabSourceRegistry>() {
             for warning in registry.take_warnings() { self.log("WARN", warning); }
         }
@@ -204,8 +218,9 @@ impl EditorState {
                     report.added_entities, report.removed_entities, report.rescued_entities));
             }
             Ok(_) => {}
-            Err(error) => self.log("WARN", format!("Prefab reconciliation failed: {error}")),
+            Err(error) => return Err(format!("Prefab reconciliation failed: {error}")),
         }
+        Ok(())
     }
 
     pub fn save_current_scene(&mut self, app: &mut App) {

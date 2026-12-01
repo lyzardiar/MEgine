@@ -1,6 +1,7 @@
 //! Prefab Inspector action routing and transaction gates.
 
-use super::{component_fold, field_controls, focus, hierarchy_label, source_record, TOP_LOCK};
+use super::{apply, component_fold, field_controls, focus, hierarchy_label, source_record, TOP_LOCK};
+use me_scene::transaction::PrefabApplyScope;
 use crate::state::{EditorState, FocusPanel, FocusedInput, OpenMenu};
 use me_app::App;
 use me_ecs::{Entity, ParentEntity};
@@ -12,6 +13,8 @@ use winit::keyboard::KeyCode;
 
 #[derive(Default)]
 pub(crate) struct PrefabUi {
+    pub apply: super::apply::ApplyUi,
+    pub focus_fallbacks: Vec<String>,
     pub owner: Option<Entity>,
     pub target: Option<String>,
     pub anchor: [f32; 2],
@@ -77,16 +80,18 @@ pub(crate) fn on_selection(state: &mut EditorState, app: &App) {
     state.prefab_ui.owner = None;
     state.prefab_ui.target = None;
     state.prefab_ui.keyboard = None;
+    state.prefab_ui.focus_fallbacks.clear();
     state.prefab_ui.list_scroll.set(0);
     state.prefab_ui.reveal_scroll.set(None);
 }
 
 fn menu(state: &mut EditorState, entity: Entity, kind: OpenMenu, target: Option<String>, anchor: [f32; 2]) {
+    let same_owner = state.prefab_ui.owner == Some(entity);
     state.close_menus();
     state.prefab_ui.owner = Some(entity);
     state.prefab_ui.target = target;
     state.prefab_ui.anchor = anchor;
-    state.prefab_ui.list_scroll.set(0);
+    if !same_owner { state.prefab_ui.list_scroll.set(0); }
     state.prefab_ui.popup_rows.borrow_mut().clear();
     state.open_menu = kind;
 }
@@ -143,7 +148,7 @@ fn select_asset(state: &mut EditorState, node: &PrefabInstanceNode) {
 /// Re-read and reconcile sources using the Editor's reload path.
 pub(crate) fn rescan_sources(state: &mut EditorState, app: &mut App) {
     if state.is_playing { return; }
-    state.reload_prefab_sources(app);
+    if let Err(error) = state.try_reload_prefab_sources(app, None) { state.log("WARN", error); }
     state.refresh_assets();
 }
 
@@ -193,6 +198,7 @@ fn revert_item(state: &mut EditorState, app: &mut App, entity: Entity, key: &str
 
 /// Called before generic menu closing and command dispatch, with the current hit tree.
 pub(crate) fn click(name: &str, state: &mut EditorState, app: &mut App) -> bool {
+    if apply::command(name, state, app) { return true; }
     let hier = name.starts_with("HierPrefab");
     let row = name.starts_with("PrefabOvrItem_") || name.starts_with("PrefabOvrRevert_");
     let control = hier || row || name.starts_with("Prefab") || name.starts_with("RevertField_")
@@ -209,7 +215,7 @@ pub(crate) fn click(name: &str, state: &mut EditorState, app: &mut App) -> bool 
     crate::keyboard::finish_text_focus(state, app);
     if let Some(key) = component_menu {
         // Preserve the existing component menu for components with other editor actions.
-        if name.starts_with("CompMenu_") {
+        if name.starts_with("CompMenu_") || name.starts_with(apply::GHOST_MENU) {
             menu(state, entity, OpenMenu::PrefabComponentContext, Some(key), [0.0; 2]);
             return true;
         }
@@ -234,8 +240,17 @@ pub(crate) fn click(name: &str, state: &mut EditorState, app: &mut App) -> bool 
             else { menu(state, entity, OpenMenu::PrefabRevertAll, None, [0.0; 2]); focus(state, "PrefabRevertWithOriginItem".into()); }
         }
         "PrefabPopupCloseBtn" => { dismiss(state); }
-        "PrefabRescanSourceBtn" if !state.is_playing => {
-            rescan_sources(state, app);
+        "PrefabRescanSourceBtn" if !state.is_playing => apply::rescan(state, app),
+        apply::ALL if state.open_menu == OpenMenu::PrefabOverrides => apply::open(state, app, entity, PrefabApplyScope::Instance),
+        "FieldCtx_ApplyField" if state.open_menu == OpenMenu::PrefabFieldContext => {
+            if let Some(field) = state.prefab_ui.target.as_deref().and_then(|key| key.parse().ok()) {
+                apply::open(state, app, entity, PrefabApplyScope::Field(field));
+            }
+        }
+        apply::COMPONENT if matches!(state.open_menu, OpenMenu::PrefabComponentContext | OpenMenu::CompContext | OpenMenu::ScriptSlotMenu | OpenMenu::CanvasPicker) => {
+            if let Some(key) = super::component_context_key(state).and_then(|key| key.parse().ok()) {
+                apply::open(state, app, entity, PrefabApplyScope::Component(key));
+            }
         }
         "PrefabUnpackBtn" | "HierPrefabUnpack" if !state.is_playing => {
             state.close_menus();
@@ -293,6 +308,7 @@ pub(crate) fn click(name: &str, state: &mut EditorState, app: &mut App) -> bool 
 }
 
 pub(crate) fn key(code: KeyCode, shift: bool, state: &mut EditorState, app: &mut App) -> bool {
+    if apply::key(Some(code), true, false, [false, shift, false], state, app) { return true; }
     if code == KeyCode::Escape && dismiss(state) { return true; }
     if state.focus_panel != FocusPanel::Inspector { return false; }
     if state.focused_input != FocusedInput::None {
@@ -308,7 +324,7 @@ pub(crate) fn key(code: KeyCode, shift: bool, state: &mut EditorState, app: &mut
             _ => return false,
         };
         crate::keyboard::finish_text_focus(state, app);
-        if let Some(from) = from { state.prefab_ui.keyboard = Some(from); }
+        if let Some(from) = from { focus(state, from); }
     }
     if state.open_menu == OpenMenu::PrefabOverrides {
         let rows = state.prefab_ui.popup_rows.borrow();
@@ -322,6 +338,7 @@ pub(crate) fn key(code: KeyCode, shift: bool, state: &mut EditorState, app: &mut
         if state.inspected_entity().and_then(|entity| linked(app, entity)).is_some_and(|node| revertible(state, node)) {
             order.push("PrefabPopupRevertAllBtn".into());
         }
+        order.extend(state.prefab_ui.apply.actions.borrow().iter().map(|id| (*id).to_owned()));
         let action = if code == KeyCode::Tab {
             let current = order.iter().position(|id| id == selected).unwrap_or(usize::from(rows.first().is_some()));
             let next = if shift { current.checked_sub(1).unwrap_or(order.len() - 1) } else { (current + 1) % order.len() };
@@ -364,7 +381,7 @@ pub(crate) fn key(code: KeyCode, shift: bool, state: &mut EditorState, app: &mut
         let ids = state.prefab_ui.tab_order.borrow();
         let count = ids.len();
         if count == 0 { return false; }
-        let current = ids.iter().position(|id| state.prefab_ui.keyboard.as_ref() == Some(id));
+        let current = focus_target(state, &ids).and_then(|target| ids.iter().position(|id| id == target));
         let next = match current {
             Some(index) if shift => index.checked_sub(1).unwrap_or(count - 1),
             Some(index) => (index + 1) % count,
@@ -393,12 +410,20 @@ fn begin_transform_edit(state: &mut EditorState, app: &App, field: &str) {
     state.focused_input = FocusedInput::InspectorNumber;
 }
 
+pub(super) fn focus_target<'a>(state: &'a EditorState, order: &[String]) -> Option<&'a String> {
+    state.prefab_ui.focus_fallbacks.iter().chain(state.prefab_ui.keyboard.as_ref()).find(|id| order.contains(id))
+}
+
 pub(crate) fn keyboard_target(state: &EditorState) -> Option<String> {
-    state.prefab_ui.keyboard.as_ref().filter(|id| state.prefab_ui.tab_order.borrow().contains(id)).cloned()
+    focus_target(state, &state.prefab_ui.tab_order.borrow()).cloned()
 }
 
 pub(crate) fn wheel(tree: &UiTree, state: &mut EditorState, point: [f32; 2], lines: f32) -> bool {
     if state.open_menu != OpenMenu::PrefabOverrides || !crate::workspace::find_rect(tree, "PrefabOverridesPopup").is_some_and(|r| r.contains(point[0], point[1])) { return false; }
+    if state.prefab_ui.apply.session.is_some() {
+        apply::scroll(state, (-lines).signum() as isize);
+        return true;
+    }
     let last = state.prefab_ui.popup_rows.borrow().len().saturating_sub(1);
     state.prefab_ui.list_scroll.set(state.prefab_ui.list_scroll.get().saturating_add_signed((-lines).signum() as isize).min(last));
     true

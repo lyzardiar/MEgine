@@ -591,6 +591,8 @@ impl EditorState {
     }
 
     pub fn close_menus(&mut self) {
+        if crate::inspector_panel::prefab::apply::writing(self) { return; }
+        self.prefab_ui.apply.close();
         crate::rule_tile_actions::finish_tint(self);
         self.tile_brush.menu_open = false;
         self.open_menu = OpenMenu::None;

@@ -326,7 +326,10 @@ impl ApplicationHandler for NativeEditorRunner {
 impl NativeEditorRunner {
     fn handle_window_event(&mut self, event_loop: &ActiveEventLoop, event: WindowEvent) {
         match event {
-            WindowEvent::CloseRequested => event_loop.exit(),
+            WindowEvent::CloseRequested => {
+                crate::inspector_panel::prefab::apply::finish_write(&mut self.editor_state, &mut self.app);
+                event_loop.exit();
+            }
             WindowEvent::Focused(true) => {
                 self.editor_state.game_window_focus(&mut self.app, true);
                 self.editor_state.reload_prefab_sources(&mut self.app);
@@ -445,6 +448,7 @@ impl NativeEditorRunner {
                     if self.last_tree.is_some() || self.editor_state.game_input.captured { self.sync_game_layout([0; 2]); }
                     self.sync_game_text_window();
                     self.editor_state.play_clock = None;
+                    crate::inspector_panel::prefab::apply::finish_write(&mut self.editor_state, &mut self.app);
                     return;
                 }
                 let now = Instant::now();
@@ -528,6 +532,7 @@ impl NativeEditorRunner {
                     }
                     self.last_tree = Some(tree);
                 }
+                crate::inspector_panel::prefab::apply::finish_write(&mut self.editor_state, &mut self.app);
                 if let Some(w) = &self.window {
                     w.request_redraw();
                 }

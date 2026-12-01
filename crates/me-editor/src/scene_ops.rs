@@ -61,7 +61,8 @@ impl EditorState {
     pub(crate) fn enter_play_mode_with(&mut self, app: &mut App, start_scripts: impl FnOnce(&mut Self, &mut App, me_script::ScriptSessionOptions) -> Result<(), me_script::ScriptSessionStartError>) -> f64 {
         crate::prefab_input::finish(app, self, false);
         crate::color_picker::cancel_linked_color_drag(app, self);
-        if self.is_playing { return 0.0; }
+        if self.is_playing || crate::inspector_panel::prefab::apply::writing(self) { return 0.0; }
+        crate::inspector_panel::prefab::apply::blur(self);
         crate::controls::scene_2d_gizmo_input::cancel_camera(self, app);
         crate::physics_2d::joints_gizmo::finish(self, app, false);
         crate::inspector_canvas_control_actions::cancel_range_previews(self, app);

@@ -2,6 +2,10 @@
 
 #[path = "inspector_prefab_popup.rs"]
 pub(crate) mod inspector_prefab_popup;
+#[path = "prefab_apply.rs"]
+pub(crate) mod apply;
+#[path = "inspector_prefab_confirm.rs"]
+mod confirm;
 #[path = "prefab_ops.rs"]
 pub(crate) mod prefab_ops;
 #[path = "inspector_prefab_fields.rs"]
@@ -109,6 +113,7 @@ fn button(tree: &mut UiTree, state: &EditorState, parent: UiNodeId, id: &str, te
 }
 
 pub(super) fn focus(state: &mut EditorState, id: String) {
+    state.prefab_ui.focus_fallbacks.clear();
     state.prefab_ui.keyboard = Some(id);
     state.prefab_ui.reveal.set(true);
 }
@@ -163,6 +168,7 @@ pub(crate) fn build_banner(tree: &mut UiTree, app: &App, state: &EditorState, co
     let row = kit::row(tree, "PrefabBannerActions", 22.0, 0.0, [pad; 2]);
     tree.add_child(banner, row);
     let total = count(app, node.instance_root);
+    let confirming = state.prefab_ui.apply.session.is_some();
     let can_revert = revertible(state, node);
     let toggle = if !resolved(node) { format!("Stored ({total})") } else if narrow { format!("Ovr ({total})") }
         else if compact { format!("Overrides ({total})") } else { format!("Overrides ({total}) ▾") };
@@ -178,7 +184,7 @@ pub(crate) fn build_banner(tree: &mut UiTree, app: &App, state: &EditorState, co
         space(tree, row, "PrefabBannerActions::gap2", 2.0);
         button(tree, state, row, "PrefabRevertMenuBtn", "", Some(ic::CHEVRON_DOWN), [widths[2], 20.0], can_revert, state.open_menu == OpenMenu::PrefabRevertAll);
         space(tree, row, "PrefabBannerActions::gap3", 4.0);
-    } else if !matches!(node.source_state, PrefabSourceState::UnsupportedVersion { .. }) {
+    } else if !confirming && !matches!(node.source_state, PrefabSourceState::UnsupportedVersion { .. }) {
         button(tree, state, row, "PrefabRescanSourceBtn", "Re-scan", None, [62.0, 20.0], !state.is_playing, false);
         space(tree, row, "PrefabBannerActions::gap3", 6.0);
     }
@@ -186,6 +192,19 @@ pub(crate) fn build_banner(tree: &mut UiTree, app: &App, state: &EditorState, co
     if state.prefab_ui.lock_notice.is_some_and(|(target, time)| target == entity && time.elapsed().as_millis() < 2400) {
         for (i, text) in ["Cannot delete or reparent Prefab child directly", "Uncheck Active to hide, or Unpack Prefab first."].into_iter().enumerate() {
             notice(tree, banner, &format!("InspPrefabBanner::lock{i}"), text, pk::WARN, pad);
+        }
+    }
+    if !confirming && apply::pending_reason(state, node).is_some() {
+        let pending = kit::row(tree, "PrefabApplyPendingRow", 24.0, 4.0, [pad; 2]);
+        tree.add_child(banner, pending);
+        label(tree, pending, "PrefabApplyPendingRow::label", "Saved · refresh pending", pk::WARN);
+        // The unresolved source banner already has a Re-scan action.
+        if resolved(node) || matches!(node.source_state, PrefabSourceState::UnsupportedVersion { .. }) {
+            button(tree, state, pending, apply::RESCAN, "Re-scan", None, [62.0, 24.0], !state.is_playing, false);
+        }
+    } else if let Some(message) = apply::success(state, node) {
+        for (index, line) in confirm::wrap(message, width - pad * 2.0).iter().enumerate() {
+            notice(tree, banner, &format!("InspPrefabBanner::applied{index}"), line, pk::HI, pad);
         }
     }
     let divider = kit::hline(tree, "InspPrefabBanner::divider");
@@ -279,7 +298,7 @@ pub(crate) fn place_focus(tree: &mut UiTree, app: &App, state: &EditorState) -> 
         let id = order.remove(index);
         if let Some(unpack) = order.iter().position(|id| id == "PrefabUnpackBtn") { order.insert(unpack + 1, id); }
     }
-    let target = state.prefab_ui.keyboard.as_ref().filter(|id| order.contains(id));
+    let target = prefab_ops::focus_target(state, &order);
     let hit = target.and_then(|name| tree.iter().find(|(_, node)| &node.name == name).map(|(id, node)| (id, node.computed_rect, node.style)));
     if let Some((id, rect, style)) = hit.filter(|_| state.focus_panel == FocusPanel::Inspector && state.open_menu == OpenMenu::None) {
         tree.set_style(id, UiStyle { border_width: 1.0, border_color: pk::PINK, ..style });

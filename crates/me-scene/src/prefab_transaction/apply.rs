@@ -97,6 +97,18 @@ pub fn preview_prefab_apply(world: &mut World, project: &Path, entity: Entity, s
 /// Publish the confirmed source and update existing instance handles. Marks neither editor history
 /// nor the scene file; the Editor marks its document dirty and refreshes the view on success.
 pub fn commit_prefab_apply(world: &mut World, project: &Path, confirmed: &PrefabApplyPreview) -> Result<usize, PrefabApplyError> {
+    commit_prefab_apply_with_refresh(world, project, confirmed, || Ok(())).map(|result| result.applied_overrides)
+}
+
+pub struct PrefabApplyCommit {
+    pub applied_overrides: usize,
+    pub refresh_error: Option<String>,
+}
+
+/// The refresh hook runs after the atomic source replacement and before publishing the live patches.
+pub fn commit_prefab_apply_with_refresh(
+    world: &mut World, project: &Path, confirmed: &PrefabApplyPreview, before_refresh: impl FnOnce() -> Result<(), String>,
+) -> Result<PrefabApplyCommit, PrefabApplyError> {
     let plan = match plan(world, project, confirmed.entity, confirmed.scope.clone()) {
         Err(PrefabApplyError::NoOverrides) => return Err(PrefabApplyError::Changed),
         result => result?,
@@ -115,6 +127,8 @@ pub fn commit_prefab_apply(world: &mut World, project: &Path, confirmed: &Prefab
         else { file_error(&plan.target, source) }
     })?;
 
+    let result = PrefabApplyCommit { applied_overrides: confirmed.items.len(), refresh_error: before_refresh().err() };
+    if result.refresh_error.is_some() { return Ok(result); }
     // All fallible scene preparation is complete. These patches preserve entity handles.
     let state = source_state(&plan.target, SCENE_SCHEMA_VERSION);
     {
@@ -126,7 +140,7 @@ pub fn commit_prefab_apply(world: &mut World, project: &Path, confirmed: &Prefab
     for mut node in world.query::<&mut PrefabInstanceNode>().iter_mut(world) {
         if plan.sources.contains(&node.source) && node.source_state != state { node.source_state.clone_from(&state); }
     }
-    Ok(confirmed.items.len())
+    Ok(result)
 }
 
 fn plan(world: &mut World, project: &Path, entity: Entity, scope: PrefabApplyScope) -> Result<ApplyPlan, PrefabApplyError> {

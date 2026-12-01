@@ -4518,3 +4518,11 @@ cargo test --locked -q -p me-scene --lib prefab --message-format=short
 cargo test --locked -q -p me-asset --lib prefab_index --message-format=short
 python -B scripts/check-arch.py
 ```
+
+## Prefab Apply 三入口共用确认区（subtask_53a97af1）
+
+- 以 `9c7e97a` 为基础，按 `docs/designs/prefab-apply-ue.md` §1～4 串接字段菜单、组件菜单和幽灵行、Apply All。Editor 在 `crates/me-editor/src/{prefab_apply.rs,prefab_ops.rs,inspector_prefab.rs,inspector_prefab_confirm.rs,inspector_prefab_popup.rs,inspector_prefab_fields.rs,scene_document.rs}` 组织确认、写回及返焦。确认快照由共享预检建立，源发生变化时先显示当前明细和影响，再等待用户重新审阅。
+- `crates/me-scene/src/prefab_transaction/apply.rs` 提供原子替换后、发布场景补丁前的刷新故障注入。离屏驱动调用 `prefab::apply::fail_next_refresh_after_write` 后走正常确认，再用 `prefab::apply::finish_write` 推进一帧。已写入状态按源 GUID 冻结 Apply。Re-scan 只重读源与对账，只有刷新完成才发布成功反馈。
+- 后台定向 `cargo test --locked --offline -q -p me-editor --message-format=short prefab_apply` 退出 0，5 通过、0 失败。验证三入口、192 px 浮层／180 px 内容、长路径与按钮命中、默认 Cancel、Play 门控、冲突重审和写盘重试。注入刷新故障后验证兄弟实例维持旧值、同源 Apply 禁用、损坏源重扫保留待刷新状态、重扫成功时源字节／修改时间及 sidecar 保持一致。
+- `cargo check --locked --offline -p me-editor --message-format=short` 退出 0。架构检查覆盖 23 个 crate，提交钩子的资产配对检查为 0 错误。
+- 后续按 PF-AP-01～06 汇总原生视觉与长路径、高 DPI、各类源故障的集成验证。风险集中在操作期间源再次变动及刷新错误后的同源状态。验证产物使用 `tmp/docs-artifacts/testing-batches/prefab-instance-overrides/`。
