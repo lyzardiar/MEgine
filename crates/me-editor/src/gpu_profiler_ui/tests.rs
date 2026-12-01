@@ -39,6 +39,25 @@ fn hit(tree: &UiTree, id: &str, min_width: f32) {
 }
 
 #[test]
+fn gpu_profiler_window_excludes_dropped_frames_and_unsupported_compute() {
+    let mut view = View::default();
+    view.record(1, Frame::Ready(ready()));
+    view.record(5, Frame::Dropped("AnomalousCounterDelta"));
+    let mut frame = ready();
+    frame.passes.push(Pass { label: "particle_compute_2d".into(), compute: true, ms: None,
+        interval_ms: None, reason: Some("Unsupported on Backend"), tint: pk::WARN });
+    view.record(123, Frame::Ready(frame));
+    view.record(124, Frame::Pending);
+
+    let frame = view.window_stats(None);
+    assert_eq!((frame.valid_count, frame.ready_count, frame.dropped_count), (1, 1, 1));
+    assert_eq!((frame.mean, frame.p95, frame.drop_rate_pct), (Some(3.5), Some(3.5), Some(50.0)));
+    assert_eq!(view.window_stats(Some(("viewport_pass_1", false))).p50, Some(0.8));
+    assert_eq!(view.window_stats(Some(("viewport_pass_", true))).p50, Some(4.0));
+    assert_eq!(view.window_stats(Some(("particle_compute_2d", false))).valid_count, 0);
+}
+
+#[test]
 fn gpu_profiler_frozen_frame_survives_out_of_order_completions() {
     let mut state = fixture();
     let app = crate::build_editor_app(true);

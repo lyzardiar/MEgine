@@ -1,9 +1,8 @@
 use super::*;
 use crate::{state::FocusPanel, tool_state::frame_debugger_actions::{Status, Target}};
-use me_render::gpu_profiler::{FrameGpuState, GpuFrameDisposition, GpuNotSampled, GpuPassTiming, GpuProfilerCounters,
+use me_render::gpu_profiler::{FrameGpuState, GpuNotSampled, GpuPassTiming, GpuProfilerCounters,
     LiveGpuTimingMode, ProfilerFrameSample as GpuFrame, TargetViewport};
 use me_render::frame_debugger::TimestampUnavailable;
-use me_render::pbr_pipeline::frame_debug_3d::{DebugPass, FrameDebug3d};
 
 fn ticks(editor: &mut Probe, count: u32) -> Result {
     for _ in 0..count {
@@ -15,7 +14,7 @@ fn ticks(editor: &mut Probe, count: u32) -> Result {
     Ok(())
 }
 
-fn setup(editor: &mut Probe, scene: &str, with_debugger: bool) -> Result {
+pub(super) fn setup(editor: &mut Probe, scene: &str, with_debugger: bool) -> Result {
     editor.load(scene)?;
     editor.workspace(FULL, 280.0, with_debugger);
     editor.state.profiler_recording = true;
@@ -34,7 +33,7 @@ fn newest(profiler: &LiveGpuProfiler) -> Result<&GpuFrame> {
     profiler.latest_completed_frame().and_then(|frame| profiler.frame(frame)).ok_or_else(|| "missing ready GPU frame".into())
 }
 
-fn evidence(profiler: &LiveGpuProfiler) -> Value {
+pub(super) fn evidence(profiler: &LiveGpuProfiler) -> Value {
     let counts = profiler.counters();
     let io = counts.io;
     let mode = profiler.timing_mode().map(|mode| format!("{mode:?}"));
@@ -47,10 +46,14 @@ fn evidence(profiler: &LiveGpuProfiler) -> Value {
             }),
             _ => Value::Null,
         };
-        let passes: Vec<_> = row.passes.iter().map(|pass| json!({
-            "index": pass.pass_index, "label": pass.label.as_str(), "submit": pass.submit_label,
-            "category": format!("{:?}", pass.category), "gpu_ms": pass.gpu_ms(), "timing": format!("{:?}", pass.timing)
-        })).collect();
+        let passes: Vec<_> = row.passes.iter().map(|pass| {
+            let raw_ticks = match pass.timing {
+                GpuPassTiming::Measured { start_tick, end_tick, .. } => Some([start_tick, end_tick]),
+                _ => None,
+            };
+            json!({"index": pass.pass_index, "label": pass.label.as_str(), "submit": pass.submit_label,
+                "category": format!("{:?}", pass.category), "gpu_ms": pass.gpu_ms(), "timing": format!("{:?}", pass.timing), "raw_ticks": raw_ticks})
+        }).collect();
         json!({"frame_no": row.identity.frame_no, "epoch": row.identity.session_epoch, "device_generation": row.identity.device_generation,
             "target": format!("{:?}", row.identity.target), "state": format!("{:?}", row.gpu_state),
             "totals": totals, "passes": passes, "culled_graph_passes": row.culled_passes,
@@ -64,24 +67,59 @@ fn evidence(profiler: &LiveGpuProfiler) -> Value {
         "buffers_created": io.buffers_created, "frames": frames})
 }
 
-pub(super) fn lighting(editor: &mut Probe) -> Result<Value> {
+pub(super) fn lighting(editor: &mut Probe, output: &Path) -> Result<Value> {
     setup(editor, LIGHTING, false)?;
     ticks(editor, 180)?;
     editor.click("ProfRecordBtn")?;
     ticks(editor, 3)?;
     let profiler = editor.profiler();
-    let ready: Vec<_> = profiler.frames().filter(|frame| matches!(frame.gpu_state, FrameGpuState::Ready(_))).collect();
-    require(ready.len() >= 176, format!("GP-01 only {} of 180 GPU frames completed", ready.len()))?;
-    for frame in ready {
+    let editor_frames = &editor.state.tools.gpu_profiler.frames;
+    let ready = profiler.frames().filter_map(|frame| match frame.gpu_state {
+        FrameGpuState::Ready(report) if matches!(editor_frames.get(&frame.identity.frame_no), Some(crate::gpu_profiler_ui::Frame::Ready(_))) => Some((frame, report)),
+        _ => None,
+    }).collect::<Vec<_>>();
+    let cpu_frames = &editor.state.tools.prof_frames;
+    let detail = evidence(profiler);
+    let mut timestamps = std::collections::HashSet::new();
+    let checks = ready.iter().map(|(frame, report)| {
         let passes = labels(frame);
-        require(frame.identity.target == TargetViewport::Game
-            && editor.state.tools.prof_frames.iter().any(|cpu| cpu.frame_no == frame.identity.frame_no)
-            && passes.iter().any(|pass| pass.starts_with("lightmap_"))
-            && passes.contains(&"world_sprites_2d") && passes.contains(&"canvas_overlay_2d")
-            && matches!(frame.gpu_state, FrameGpuState::Ready(report) if report.gpu_frame_span_ms.is_some_and(|ms| ms > 0.0)),
-            format!("GP-01 frame {} has no same-key CPU row, expected passes or positive GPU span: {passes:?}", frame.identity.frame_no))?;
+        let frame_no = frame.identity.frame_no;
+        let ticks = frame.passes.iter().filter_map(|pass| match pass.timing {
+            GpuPassTiming::Measured { start_tick, end_tick, .. } => Some((start_tick, end_tick)),
+            _ => None,
+        }).collect::<Vec<_>>();
+        json!({"frame_no": frame_no, "unique_ticks": timestamps.insert(ticks), "target_game": frame.identity.target == TargetViewport::Game,
+            "same_frame_cpu": cpu_frames.iter().any(|cpu| cpu.frame_no == frame_no),
+            "lightmap": passes.iter().any(|pass| pass.starts_with("lightmap_")),
+            "world_sprites_2d": passes.contains(&"world_sprites_2d"),
+            "canvas_overlay_2d": passes.contains(&"canvas_overlay_2d"),
+            "positive_span": report.gpu_frame_span_ms.is_some_and(|ms| ms.is_finite() && ms > 0.0)})
+    }).collect::<Vec<_>>();
+    let projected_drops = profiler.frames().filter_map(|frame| {
+        let no = frame.identity.frame_no;
+        match editor_frames.get(&no) {
+            Some(crate::gpu_profiler_ui::Frame::Dropped(reason)) => Some(json!({"frame_no": no, "reason": reason})),
+            _ => None,
+        }
+    }).collect::<Vec<_>>();
+    let count = editor_frames.values().filter(|frame| matches!(frame, crate::gpu_profiler_ui::Frame::Ready(_))).count();
+    fs::write(output.join("gp-01-frames.json"), serde_json::to_vec_pretty(&json!({
+        "expected_frames": 180, "editor_ready": count, "shared_ready": profiler.counters().completed_gpu_frames,
+        "cpu_frames": cpu_frames.iter().map(|row| row.frame_no).collect::<Vec<_>>(),
+        "editor_dropped": projected_drops, "assertions": checks, "report": detail,
+    }))?)?;
+    require(editor_frames.len() == 180 && cpu_frames.len() == 180, "GP-01 must retain all 180 sampled frames and CPU rows")?;
+    require(count == ready.len(), "GP-01 an Editor Ready row has no corresponding raw Ready sample")?;
+    require(ready.len() >= 176, format!("GP-01 only {} of 180 GPU frames completed", ready.len()))?;
+    for frame in &checks {
+        for (field, description) in [("target_game", "target is not Game"), ("same_frame_cpu", "CPU row missing"),
+            ("lightmap", "lightmap_* missing"), ("world_sprites_2d", "world_sprites_2d missing"),
+            ("canvas_overlay_2d", "canvas_overlay_2d missing"), ("positive_span", "GPU span is absent or non-positive"),
+            ("unique_ticks", "entire timestamp payload repeats another frame")] {
+            require(frame[field] == true, format!("GP-01 frame {}: {description}; gp-01-frames.json", frame["frame_no"]))?;
+        }
     }
-    Ok(evidence(profiler))
+    Ok(json!({"editor_ready": count, "editor_dropped": projected_drops, "frames_evidence": "gp-01-frames.json"}))
 }
 
 pub(super) fn pbr(editor: &mut Probe) -> Result<Value> {
@@ -249,51 +287,6 @@ pub(super) fn unavailable(editor: &mut Probe, disabled: bool) -> Result<Value> {
     Ok(json!({"reason": format!("{reason:?}"), "device": device_report(&editor.gpu),
         "cpu_history": editor.state.tools.prof_frames.len(), "frozen_cpu_frame": frame,
         "gpu_frame_span_ms": Value::Null, "report": evidence(editor.profiler())}))
-}
-
-pub(super) fn compute_missing(editor: &mut Probe) -> Result<Value> {
-    setup(editor, LIGHTING, false)?;
-    ticks(editor, 1)?;
-    let frame_no = editor.state.tools.prof_frames.back().ok_or("missing CPU row for Compute capability probe")?.frame_no;
-    let gpu = &editor.gpu;
-    let mut profiler = LiveGpuProfiler::new();
-    profiler.set_compute_timestamps_supported(false);
-    profiler.set_recording(true);
-    let mut sink = profiler.begin_frame(gpu, frame_no, 1, TargetViewport::Game, GpuFrameDisposition::Draw).ok_or("no Render-capable profiler sink")?;
-    let mut encoder = gpu.device.create_command_encoder(&wgpu::CommandEncoderDescriptor { label: Some("probe-compute-restriction") });
-    sink.begin_submit("probe-compute-restriction");
-    let unsupported = sink.begin_compute_pass("probe_compute");
-    require(unsupported.is_none(), "GPU-UE-08 Compute still generated timestamp writes")?;
-    drop(encoder.begin_compute_pass(&wgpu::ComputePassDescriptor { label: Some("probe_compute"), timestamp_writes: unsupported }));
-    let pass = DebugPass { label: "probe_render", graph: None, color: None, depth: None, stencil: None, sampled_lightmap: false };
-    let color = [Some(wgpu::RenderPassColorAttachment { view: &editor.target.view, resolve_target: None, depth_slice: None,
-        ops: wgpu::Operations { load: wgpu::LoadOp::Clear(wgpu::Color::BLACK), store: wgpu::StoreOp::Store } })];
-    let writes = sink.begin_pass(&pass).ok_or("Compute restriction disabled Render timestamp writes")?;
-    drop(encoder.begin_render_pass(&wgpu::RenderPassDescriptor { label: Some("probe_render"), color_attachments: &color,
-        depth_stencil_attachment: None, timestamp_writes: Some(writes), occlusion_query_set: None, multiview_mask: None }));
-    sink.end_submit(&mut encoder);
-    gpu.queue.submit(Some(encoder.finish()));
-    sink.finish(gpu);
-    for frame in frame_no + 1..=frame_no + 60 {
-        profiler.tick(gpu, frame, 1);
-        if profiler.in_flight_count() == 0 { break; }
-        std::thread::sleep(std::time::Duration::from_millis(1));
-    }
-    let row = newest(&profiler)?;
-    require(matches!(profiler.timing_mode(), Some(LiveGpuTimingMode::Hardware { supports_compute_timestamps: false, .. }))
-        && row.passes.len() == 2 && row.passes[0].timing == GpuPassTiming::UnsupportedOnBackend
-        && row.passes[0].gpu_ms().is_none() && row.passes[1].gpu_ms().is_some_and(|ms| ms.is_finite() && ms >= 0.0)
-        && profiler.counters().io.query_writes_encoded == 2 && profiler.counters().io.waits == 0,
-        "GPU-UE-08 only-Compute restriction did not preserve Render timing with exactly two writes")?;
-    let mut previous = std::mem::replace(&mut editor.state.tools.live_gpu_profiler, profiler);
-    previous.close(gpu);
-    editor.state.tools.gpu_profiler.clear();
-    crate::gpu_profiler_host::sync(&mut editor.state.tools, gpu);
-    editor.click("ProfDetailTab_Gpu")?;
-    let tree = editor.tree();
-    require(label_contains(&tree, "Unsupported on Backend") && label_contains(&tree, "probe_render"),
-        "GPU-UE-08 Compute-only restriction did not render both the unsupported badge and measured Render row")?;
-    Ok(evidence(editor.profiler()))
 }
 
 pub(super) fn compact(editor: &mut Probe) -> Result<Value> {

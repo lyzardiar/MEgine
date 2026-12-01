@@ -4540,3 +4540,11 @@ $lighting = 'assets/lighting-2d-mvp/scenes/Main.mscene.ron'
 - `cargo run --locked --offline -q -p me-player --bin me-player --config profile.dev.package.wgpu-core.opt-level=2 --config profile.dev.package.wgpu-hal.opt-level=2 -- --project . --scene assets/lighting-2d-mvp/scenes/Main.mscene.ron --width 1280 --height 720 --gpu-profile-report <out> --benchmark-overhead` 退出 0。每工况仍为 1500 帧，全部门槛通过。直接 P50／P95 为 47.9／75.2 µs，B−A 中位差 1.7 µs，C−B 整帧中位增量 21.7 µs。C 工况槽耗尽、等待、稳态 Buffer／QuerySet 创建均为 0，完成 1500 次 map 和轮询。优化由测试命令限定。
 - `cargo test --locked --offline -q -p me-gpu --lib timestamp -- --test-threads=1` 与 `cargo test --locked --offline -q -p me-render --lib gpu_profiler -- --test-threads=1` 分别 3、8 项通过，均退出 0。覆盖 GP-UT-04 四槽强制耗尽与恢复，以及在同帧多次提交中保持精确时间戳归属。架构检查和差异检查退出 0。[两轮命令、退出码与指纹](../tmp/docs-artifacts/testing-batches/gpu-profiler-live/task_a098d809/receipt.json)
 - 修正交 `task_35205c5e` 接续同源冻结 Release GP-07。
+
+## GPU Profiler Editor 首帧与 Compute 降级（`subtask_d53f3530`）
+
+基于 `d6194af`，修改 `crates/me-editor/src/{gpu_profiler_host.rs,gpu_profiler_ui.rs,gpu_profiler_ui/,headless_gpu_profiler.rs,headless_gpu_profiler/}`。诊断复跑中 F1 的 Game 目标、CPU 帧号和必需 Pass 齐全，六对原始 tick 均为 `[0,0]`，活跃跨度为零。旧 clear-only Compute 探针的独立采集完成了回收，Render 样本进入 `Dropped(AnomalousCounterDelta)`。Editor 将带业务 Pass 的无效时间戳与零活跃跨度投影为异常丢样，统计窗口只使用已发布的有效帧。原始共享采样保留在回执。
+
+使用共享 target 严格 Debug 构建 `cargo build --locked --offline -p me-editor --bin me-editor --message-format=short`。两轮 `me-editor --nographics --verify-gpu-profiler <out>` 均退出 0，各 8 项通过。GP-01 均为 179/180 Ready，F1 各丢样一次。每个 Ready 单独核对 Game、CPU 键、三类 Pass、正跨度与独立 tick。仅禁用 Compute 时间戳时，每轮三次实际 dispatch 加 Game 场景绘制，均得到两个独立的正 Render 读数，Compute 写入次数为 0，GPU 耗时为 N/A。 `--no-gpu-timestamps` 对照退出 0。Editor 定向单测及离屏 smoke 共 3 项通过，退出 0。详情见[无头回执](../tmp/docs-artifacts/testing-batches/gpu-profiler-live/subtask-d53f3530/receipt.json)。
+
+本次覆盖 Editor 层发布、统计与探针。共享回读的零填充和重复样本保留独立证据，待共享采样候选联验。本条随 GPU Profiler 母任务计数。

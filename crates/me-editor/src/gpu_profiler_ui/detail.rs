@@ -66,7 +66,7 @@ fn summary_lines(tree: &mut UiTree, node: UiNodeId, state: &EditorState, w: f32)
     if view.show_culled && let Some((_, Frame::Ready(frame))) = view.selected(state.tools.prof_selected_frame_no) && frame.culled > 0 {
         label(tree, node, "ProfGpuCulledCount", &format!("{} Culled (0 queries)", frame.culled), w, 20.0, pk::MUTED);
     }
-    let stats = state.tools.live_gpu_profiler.window_stats(None);
+    let stats = view.window_stats(None);
     let drop = stats.drop_rate_pct.map_or_else(|| "N/A".into(), |pct| format!("{pct:.1}%"));
     label(tree, node, "ProfGpuWindowStats", &format!("120f (N={}) · Mean {} · P50 {} · P95 {} · Max {} · Drop {drop}",
         stats.valid_count, ms(stats.mean), ms(stats.p50), ms(stats.p95), ms(stats.max)), w, 20.0, pk::MUTED);
@@ -161,8 +161,7 @@ pub(super) fn build(tree: &mut UiTree, parent: UiNodeId, state: &EditorState, wi
         }
         label(tree, node, &format!("{id}::ms"), &ms(row.elapsed), 78.0, ROW_H, pk::HI);
         if full {
-            let session = &state.tools.live_gpu_profiler;
-            let stats = if group { session.window_stats_for_prefix("bloom_") } else { session.window_stats(Some(&pass.label)) };
+            let stats = view.window_stats(Some(if group { ("bloom_", true) } else { (&pass.label, false) }));
             label(tree, node, &format!("{id}::window"), &format!("{} / {}", ms(stats.p50), ms(stats.p95)), 105.0, ROW_H, pk::MUTED);
         }
         if view.intervals && let Some([start, end]) = pass.interval_ms && let Some(envelope) = ready.envelope_ms.filter(|v| *v > 0.0) {
