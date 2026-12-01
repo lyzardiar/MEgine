@@ -1,0 +1,4 @@
+*.ron text eol=lf
+*.meta text eol=lf
+font-closure.json text eol=lf
+FONTS-LICENSE.txt text eol=lf

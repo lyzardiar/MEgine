@@ -1,0 +1,15 @@
+(
+    schema_version: 25,
+    name: "Prefab-only Font Witness",
+    entities: [
+        (
+            stable_id: 99, name: "Prefab Font Label", tag: "", parent_id: None,
+            translation: (0.0, 0.0, 0.0), rotation: (0.0, 0.0, 0.0, 1.0), scale: (1.0, 1.0, 1.0),
+            rect_transform: Some((size_delta: (240.0, 48.0))),
+            ui_text: Some((
+                text: "Prefab-only font witness",
+                font: Some((guid: Some(((71, 57, 118, 40, 51, 153, 86, 93, 159, 12, 176, 17, 225, 144, 238, 236))), path: "assets/Fonts/PrefabOnly.ttf")),
+            )),
+        ),
+    ],
+)
