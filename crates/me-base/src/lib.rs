@@ -11,6 +11,7 @@ pub mod image_fill;
 mod joint_pose_2d;
 pub mod pod_ring;
 pub mod reflect;
+mod script_hooks;
 pub mod shadow_2d;
 pub mod sprite_geometry;
 pub mod telemetry;
@@ -27,5 +28,6 @@ pub use reflect::{
     FieldConstraints, FieldKind, FieldMeta, ReflectError, ReflectedType, SchemaVersion, TypeMeta,
     TypeRegistry,
 };
+pub use script_hooks::{ScriptHook, is_reserved_animation_event_function};
 pub use sprite_geometry::SpriteDrawMode;
 pub use telemetry::{init_telemetry, new_profiler_frame};
