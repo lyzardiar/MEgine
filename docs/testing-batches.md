@@ -4526,3 +4526,18 @@ python -B scripts/check-arch.py
 - 后台定向 `cargo test --locked --offline -q -p me-editor --message-format=short prefab_apply` 退出 0，5 通过、0 失败。验证三入口、192 px 浮层／180 px 内容、长路径与按钮命中、默认 Cancel、Play 门控、冲突重审和写盘重试。注入刷新故障后验证兄弟实例维持旧值、同源 Apply 禁用、损坏源重扫保留待刷新状态、重扫成功时源字节／修改时间及 sidecar 保持一致。
 - `cargo check --locked --offline -p me-editor --message-format=short` 退出 0。架构检查覆盖 23 个 crate，提交钩子的资产配对检查为 0 错误。
 - 后续按 PF-AP-01～06 汇总原生视觉与长路径、高 DPI、各类源故障的集成验证。风险集中在操作期间源再次变动及刷新错误后的同源状态。验证产物使用 `tmp/docs-artifacts/testing-batches/prefab-instance-overrides/`。
+
+## Prefab Apply 确认与恢复集成（task_4c513352 返工）
+
+- 本节所在候选在 `9c7e97a` 上合入确认区 `94b0b50` 和离屏驱动 `e21cea0`。确认区代码与驱动原联跑使用的 `5096621` 一致。保留 `9c7e97a` 的 40 项回执与 SHA-256。
+- `crates/me-editor/src/{prefab_apply.rs,inspector_prefab_confirm.rs,prefab_ops.rs,scene_document.rs}` 接通字段、组件／幽灵行、整实例三入口。按 GUID 冻结待刷新的源，Re-scan 只重读并对账。`crates/me-scene/src/prefab_transaction/apply.rs` 恢复时只消解原实例中与确认内容及重扫源一致的新增脚本槽，保留兄弟实例的独立槽。回归位于 `crates/me-scene/tests/prefab_apply.rs`。
+- 场景 Apply 测试 7 项通过。Editor Prefab 定向测试 7 项通过，4 项沿用已有忽略标记，两组退出码均为 `0`。`crates/me-editor/src/prefab_input/tests.rs` 以两次可撤销的实例创建为历史起点，校验同值零增量、离线覆盖与 Stop 恢复。架构检查退出 `0`，有 19 条既有文件长度软告警。共享缓存首次联编出现跨树导出不匹配，受管队列中刷新本候选编译输入时间戳后复跑通过。
+- AMD Radeon RX 6800 XT／Vulkan 上，PF-AP-01～06 与 24 个子项全部通过，退出 `0`。覆盖三类写回、取消返焦、Play 门控、冲突重审、写盘失败重试及写后刷新失败。两次重扫前后源文件、侧车 SHA-256 和源修改时间一致。880×640 下 8 组几何采样验证 200 px Inspector、192 px 浮层、180 px 净宽、最小热区高度 24 px、横溢出 0 px、中心误命中 0。`summary.json` SHA-256 为 `7782c3586a7a1b6c9e7b5fd638ecbbe30ecc0f5f81410417aa90848186fb024e`。
+- 离屏证据位于 `tmp/docs-artifacts/testing-batches/prefab-instance-overrides/task_4c513352/ue-integration/`。待原生批次复核真实窗口 DPI、Inspector 停靠与长路径可读性、键盘焦点环和操作期间失焦。使用同一固定候选复核，并记录实际逻辑尺寸和命中。
+
+```powershell
+cargo test --locked --offline -q -p me-scene --test prefab_apply --message-format=short
+cargo test --locked --offline -q -p me-editor --message-format=short prefab
+cargo run --locked --offline -p me-editor --bin me-editor --message-format=short -- --nographics --verify-prefab-overrides tmp/docs-artifacts/testing-batches/prefab-instance-overrides/task_4c513352-repro --prefab-apply-only
+python -B scripts/check-arch.py
+```

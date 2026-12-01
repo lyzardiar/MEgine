@@ -143,6 +143,32 @@ pub fn commit_prefab_apply_with_refresh(
     Ok(result)
 }
 
+// A normal source rescan relocates a locally added script slot which collides with a source slot.
+// After a successful write, the original instance already owns the exact slot we just published.
+pub(super) fn consume_published_script_slots(scene: &mut SceneAsset, registry: &PrefabSourceRegistry, confirmed: &PrefabApplyPreview) -> bool {
+    let slots: Vec<_> = confirmed.items.iter().filter(|item| item.kind == PrefabDifferenceKind::AddedComponent && item.field.as_str().starts_with("scripts.")).collect();
+    if slots.is_empty() { return false; }
+    let id_map = scene.entities.iter().filter_map(|record| {
+        let link = record.prefab_link.as_ref().filter(|link| link.instance_root_id == confirmed.instance_root_id)?;
+        Some((record.stable_id, link.source_entity_id))
+    }).collect();
+    let mut changed = false;
+    for record in &mut scene.entities {
+        let Some(link) = record.prefab_link.as_ref().filter(|link| link.instance_root_id == confirmed.instance_root_id) else { continue; };
+        let Some(source) = registry.get(&link.source).filter(|entry| entry.state.resolved_source().is_some_and(|source| source.guid == confirmed.source.guid)) else { continue; };
+        let Some(template) = source.template.as_ref().and_then(|asset| asset.entities.iter().find(|entity| entity.stable_id == link.source_entity_id)) else { continue; };
+        for item in slots.iter().filter(|item| item.source_entity_id == template.stable_id) {
+            let mut local = record.clone();
+            if remap_selected_references(&mut local, &id_map, item.field.as_str()).is_ok()
+                && read_prefab_field(&local, &item.field).is_ok_and(|value| value == item.after)
+                && read_prefab_field(template, &item.field).is_ok_and(|value| value == item.after) {
+                changed |= record.prefab_link.as_mut().expect("linked member").overridden_fields.remove(item.field.as_str());
+            }
+        }
+    }
+    changed
+}
+
 fn plan(world: &mut World, project: &Path, entity: Entity, scope: PrefabApplyScope) -> Result<ApplyPlan, PrefabApplyError> {
     if let PrefabApplyScope::Component(component) = &scope && component.component_key() != Some(component.as_str()) {
         return Err(PrefabApplyError::Unsupported(format!("{component} is not a component key")));

@@ -320,10 +320,24 @@ impl PrefabInstancePlan {
 
 /// Apply source changes to the existing world while retaining surviving entity handles.
 pub fn reconcile_live_prefabs(world: &mut World) -> Result<PrefabReconcileReport, TxError> {
+    reconcile_live_prefabs_with(world, |_, _| false)
+}
+
+/// Reconcile a source whose write succeeded before the Editor could publish the scene patch.
+pub fn reconcile_live_prefabs_after_apply(world: &mut World, confirmed: &apply::PrefabApplyPreview) -> Result<PrefabReconcileReport, TxError> {
+    reconcile_live_prefabs_with(world, |scene, registry| apply::consume_published_script_slots(scene, registry, confirmed))
+}
+
+fn reconcile_live_prefabs_with(world: &mut World, prepare: impl FnOnce(&mut SceneAsset, &PrefabSourceRegistry) -> bool) -> Result<PrefabReconcileReport, TxError> {
     if !world.contains_resource::<PrefabSourceRegistry>() { return Ok(PrefabReconcileReport::default()); }
     let before = capture_scene_document(world, "");
     let mut after = before.clone();
-    let report = world.resource_scope(|_, mut registry: Mut<PrefabSourceRegistry>| reconcile_scene_prefabs(&mut after, &mut registry))?;
+    let report = world.resource_scope(|_, mut registry: Mut<PrefabSourceRegistry>| {
+        let link_changed = prepare(&mut after, &registry);
+        let mut report = reconcile_scene_prefabs(&mut after, &mut registry)?;
+        report.has_link_change |= link_changed;
+        Ok::<_, crate::prefab_diff::PrefabDiffError>(report)
+    })?;
     if report.has_effective_change || report.has_link_change {
         apply_instance(world, &PrefabInstancePlan::between(before, after), &mut Vec::new())?;
     }

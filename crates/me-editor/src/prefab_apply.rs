@@ -56,7 +56,7 @@ pub(super) struct Session {
 
 pub(super) enum Phase { Ready, Writing, WriteFailed(String), Review(String), RefreshFailed(String) }
 
-struct PendingRefresh { source: PrefabSourceRef, count: usize, reason: String }
+struct PendingRefresh { confirmed: PrefabApplyPreview, count: usize, reason: String }
 
 impl Session {
     pub(super) fn title(&self) -> &'static str {
@@ -250,7 +250,7 @@ pub(crate) fn finish_write(state: &mut EditorState, app: &mut App) {
         Ok((count, None)) => { publish(state, app, &session.source, count); state.close_menus(); restore_focus(state, app, &session, true); return; }
         Ok((count, Some(reason))) => {
             state.prefab_ui.apply.pending.insert(session.source.guid.expect("confirmed source has a GUID"),
-                PendingRefresh { source: session.source.clone(), count, reason: reason.clone() });
+                PendingRefresh { confirmed: confirmed.clone(), count, reason: reason.clone() });
             session.phase = Phase::RefreshFailed(reason);
             FEEDBACK
         }
@@ -278,13 +278,13 @@ fn publish(state: &mut EditorState, app: &mut App, source: &PrefabSourceRef, cou
 
 pub(super) fn rescan(state: &mut EditorState, app: &mut App) {
     let key = state.inspected_entity().and_then(|entity| linked(app, entity)).and_then(guid);
-    let pending = key.and_then(|key| state.prefab_ui.apply.pending.get(&key).map(|pending| (key, pending.source.clone(), pending.count)));
-    if let Some((key, source, count)) = pending {
-        match state.try_reload_prefab_sources(app, Some(&source)) {
+    let pending = key.and_then(|key| state.prefab_ui.apply.pending.get(&key).map(|pending| (key, pending.confirmed.clone(), pending.count)));
+    if let Some((key, confirmed, count)) = pending {
+        match state.try_reload_prefab_sources(app, Some(&confirmed)) {
             Ok(()) => {
                 state.prefab_ui.apply.pending.remove(&key);
                 let session = state.prefab_ui.apply.session.take();
-                publish(state, app, &source, count);
+                publish(state, app, confirmed.source(), count);
                 if let Some(session) = session {
                     state.close_menus();
                     restore_focus(state, app, &session, true);

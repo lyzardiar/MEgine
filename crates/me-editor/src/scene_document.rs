@@ -186,7 +186,8 @@ impl EditorState {
         if let Err(error) = self.try_reload_prefab_sources(app, None) { self.log("WARN", error); }
     }
 
-    pub(crate) fn try_reload_prefab_sources(&mut self, app: &mut App, expected: Option<&me_scene::PrefabSourceRef>) -> Result<(), String> {
+    pub(crate) fn try_reload_prefab_sources(&mut self, app: &mut App, published: Option<&me_scene::transaction::PrefabApplyPreview>) -> Result<(), String> {
+        let expected = published.map(me_scene::transaction::PrefabApplyPreview::source);
         if app.world.query::<&me_scene::PrefabInstanceNode>().iter(&app.world).next().is_none() && expected.is_none() { return Ok(()); }
         crate::prefab_input::finish(app, self, false);
         crate::color_picker::cancel_linked_color_drag(app, self);
@@ -204,7 +205,10 @@ impl EditorState {
                 return Err(error);
             }
         }
-        let result = me_scene::transaction::reconcile_live_prefabs(&mut app.world);
+        let result = match published {
+            Some(confirmed) => me_scene::transaction::reconcile_live_prefabs_after_apply(&mut app.world, confirmed),
+            None => me_scene::transaction::reconcile_live_prefabs(&mut app.world),
+        };
         if result.is_err() && let Some(previous) = previous { app.world.insert_resource(previous); }
         if let Some(mut registry) = app.world.get_resource_mut::<PrefabSourceRegistry>() {
             for warning in registry.take_warnings() { self.log("WARN", warning); }

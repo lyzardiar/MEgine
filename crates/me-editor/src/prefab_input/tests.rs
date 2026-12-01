@@ -37,11 +37,13 @@ fn prefab_asset_open_defers_source_recovery_until_stop_and_restores_edit_history
     let (a_id, b_id) = (id_of(&app, a), id_of(&app, b));
     assert_ne!(a_id, b_id);
     assert_eq!(app.world.get::<PrefabInstanceNode>(a).unwrap().source.guid, source.guid);
+    let setup_undo = app.world.resource::<TransactionLog>().undo_len();
+    assert_eq!(setup_undo, 2, "each Prefab instantiation is an undoable edit");
 
     state.scene_dirty = false;
     let key = "ui_image.fill.amount";
     assert!(edit(&mut state, &mut app, a, key, &0.25f32));
-    assert_eq!(app.world.resource::<TransactionLog>().undo_len(), 0);
+    assert_eq!(app.world.resource::<TransactionLog>().undo_len(), setup_undo);
     assert!(!state.scene_dirty);
     fs::remove_file(&source.path).unwrap();
     state.reload_prefab_sources(&mut app);
@@ -59,7 +61,7 @@ fn prefab_asset_open_defers_source_recovery_until_stop_and_restores_edit_history
     state.reload_prefab_sources(&mut app);
     assert!(edit(&mut state, &mut app, a, key, &0.75f32));
     assert!(app.world.get::<PrefabInstanceNode>(a).unwrap().overridden_fields.contains(key));
-    assert_eq!(app.world.resource::<TransactionLog>().undo_len(), 1);
+    assert_eq!(app.world.resource::<TransactionLog>().undo_len(), setup_undo + 1);
 
     state.enter_play_mode_with(&mut app, |_, _, _| Ok(()));
     assert!(state.is_playing);
@@ -86,7 +88,7 @@ fn prefab_asset_open_defers_source_recovery_until_stop_and_restores_edit_history
     assert_eq!(fill(&app, b), base);
     assert!(matches!(app.world.get::<PrefabInstanceNode>(a).unwrap().source_state, PrefabSourceState::Resolved { .. }));
     assert_eq!(app.world.query::<&SceneName>().iter(&app.world).filter(|name| name.0 == "Updated Peer").count(), 2);
-    assert_eq!(app.world.resource::<TransactionLog>().undo_len(), 1);
+    assert_eq!(app.world.resource::<TransactionLog>().undo_len(), setup_undo + 1);
     assert!(state.scene_dirty);
     state.undo(&mut app).unwrap();
     assert_eq!(fill(&app, a), base);

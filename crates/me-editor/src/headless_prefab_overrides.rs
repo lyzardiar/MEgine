@@ -1,5 +1,6 @@
 //! Windowless Prefab acceptance driven through the real Editor and Game capture path.
 
+mod apply;
 mod canvas;
 mod editor;
 mod inspector;
@@ -33,8 +34,9 @@ pub(crate) fn run_if_requested(args: &[String]) -> Option<Result> {
         require(args.iter().any(|arg| arg == "--nographics"), "requires --nographics")?;
         let output = args.get(index + 1).filter(|arg| !arg.is_empty() && !arg.starts_with("--"))
             .ok_or("expected --verify-prefab-overrides <output_dir>")?.clone();
+        let apply_only = args.iter().any(|arg| arg == "--prefab-apply-only");
         std::thread::Builder::new().name("prefab-overrides-verification".into()).stack_size(8 * 1024 * 1024)
-            .spawn(move || verify(Path::new(&output)).map_err(|error| error.to_string()))?
+            .spawn(move || verify(Path::new(&output), apply_only).map_err(|error| error.to_string()))?
             .join().map_err(|_| "Prefab verification thread panicked")??;
         Ok(())
     })())
@@ -62,7 +64,7 @@ fn evidence_dir(root: &Path, requested: &Path) -> Result<PathBuf> {
     Ok(current)
 }
 
-fn verify(requested: &Path) -> Result {
+fn verify(requested: &Path, apply_only: bool) -> Result {
     let root = std::env::current_dir()?;
     let output = evidence_dir(&root, requested)?;
     let mut report = Report::default();
@@ -72,6 +74,7 @@ fn verify(requested: &Path) -> Result {
         crate::headless_canvas::copy_fixture(&root.join(FIXTURE), &project.join(FIXTURE))?;
         let gpu = GpuDevice::new_headless(GpuDeviceConfig { enable_validation: true, ..Default::default() })?;
         let mut editor = Editor::new(&project, gpu);
+        if apply_only { return apply::verify(&mut editor, &mut report); }
         report.suite("dual", |report| walkthrough::dual(&mut editor, &output, report));
         report.suite("legacy", |report| walkthrough::legacy(&mut editor, report));
         report.suite("component_and_unpack", |report| inspector::topology(&mut editor, report));
@@ -80,7 +83,7 @@ fn verify(requested: &Path) -> Result {
         Ok(())
     })();
     if let Err(error) = result { report.errors.push(json!({"suite": "setup", "error": error.to_string()})); }
-    report.finish(&output)
+    report.finish(&output, apply_only)
 }
 
 #[derive(Default)]
@@ -88,6 +91,7 @@ struct Report {
     checks: Vec<Value>,
     errors: Vec<Value>,
     t7: Option<Value>,
+    apply: Vec<Value>,
 }
 
 impl Report {
@@ -108,28 +112,34 @@ impl Report {
         result
     }
 
-    fn finish(mut self, output: &Path) -> Result {
-        for &id in IDS {
+    fn finish(mut self, output: &Path, apply_only: bool) -> Result {
+        let expected: Vec<_> = if apply_only { apply::RULES.iter().flat_map(|(_, children)| children.iter().copied()).collect() } else { IDS.to_vec() };
+        for id in expected {
             if self.checks.iter().all(|entry| entry["id"] != id) {
                 self.checks.push(json!({"id": id, "status": "skipped"}));
             }
         }
-        for (id, children) in [
+        let overrides: &[(&str, &[&str])] = &[
             ("T2", &["T2a", "T2b"][..]), ("T5", &["T5.1", "T5.2", "T5.3", "T5.4"][..]),
             ("T8", &["T8a", "T8b", "T8c"][..]), ("T9", &["T9a", "T9b"][..]),
             ("PF-02", &["T2a", "T2b"][..]), ("PF-05", &["T5.1", "T5.2", "T5.3", "T5.4"][..]),
             ("PF-06", &["T6", "T7"][..]), ("PF-07", &["T8a", "T8b", "T8c"][..]), ("PF-08", &["T9a", "T9b"][..]),
-        ] {
+        ];
+        for &(id, children) in if apply_only { apply::RULES } else { overrides } {
             let mut statuses = children.iter().filter_map(|child| self.checks.iter().find(|entry| entry["id"] == *child).map(|entry| &entry["status"]));
             let status = if statuses.clone().any(|s| s == "failed") { "failed" }
                 else if statuses.all(|s| s == "passed") { "passed" } else { "skipped" };
             self.checks.push(json!({"id": id, "status": status, "depends_on": children}));
         }
         let failed = self.checks.iter().filter(|entry| entry["status"] != "passed").count() + self.errors.len();
-        fs::write(output.join("summary.json"), serde_json::to_vec_pretty(&json!({
+        let mut summary = json!({
             "schema_version": 1, "checks": self.checks, "suite_errors": self.errors, "failed_or_skipped": failed,
             "t7": self.t7, "player_comparison": "pending_fixed_candidate",
-        }))?)?;
+        });
+        if apply_only {
+            summary["prefab_apply"] = json!({"observations": self.apply, "native_pending": apply::NATIVE_PENDING});
+        }
+        fs::write(output.join("summary.json"), serde_json::to_vec_pretty(&summary)?)?;
         require(failed == 0, format!("{failed} Prefab checks failed or were skipped; see {}", output.join("summary.json").display()))
     }
 }

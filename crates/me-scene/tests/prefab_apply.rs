@@ -5,10 +5,11 @@ use me_asset::{AssetMeta, ImporterKind};
 use me_base::Vec3;
 use me_ecs::{LocalTransform, ParentEntity};
 use me_render::SpriteRenderer;
-use me_scene::{CanvasComponentEdit, CanvasEntityBinding, PrefabAsset, PrefabInstanceNode, PrefabSourceRef, SceneName, UiCanvas, UiText, capture_scene_document, instantiate_linked_prefab, scene_record_id};
+use me_scene::{CanvasComponentEdit, CanvasEntityBinding, PrefabAsset, PrefabInstanceNode, PrefabSourceRef, PrefabSourceRegistry, SceneName, UiCanvas, UiText, capture_scene_document, instantiate_linked_prefab, scene_record_id};
 use me_scene::format::SCENE_SCHEMA_VERSION;
 use me_scene::prefab_diff::{PrefabDifferenceKind, PrefabFieldValue};
-use me_scene::transaction::{PrefabApplyError, PrefabApplyScope, SceneOp, TransactionBatch, TransactionLog, commit_prefab_apply, preview_prefab_apply};
+use me_scene::transaction::{PrefabApplyError, PrefabApplyScope, SceneOp, TransactionBatch, TransactionLog, commit_prefab_apply, commit_prefab_apply_with_refresh, preview_prefab_apply, reconcile_live_prefabs_after_apply};
+use me_script::model::{ScriptComponents, ScriptSlot};
 use serde::Serialize;
 use std::{fs, path::{Path, PathBuf}, sync::atomic::{AtomicU64, Ordering}};
 
@@ -248,6 +249,35 @@ fn moved_source_requires_review_and_keeps_its_guid() {
     f.path = moved;
     f.check_identity(review.source());
     assert_eq!(f.world.get::<SpriteRenderer>(f.right[1]).unwrap().color, RED);
+}
+
+#[test]
+fn rescan_consumes_the_applied_script_slot_and_keeps_a_distinct_sibling_slot() {
+    let mut f = Fixture::new();
+    let (left, right) = (f.left[1], f.right[1]);
+    for (owner, path) in [(left, "assets/Applied.js"), (right, "assets/Sibling.js")] {
+        let after = ScriptComponents::from_slots(vec![ScriptSlot { slot_id: 1, script_path: path.into(), ..Default::default() }], 2);
+        f.edit(SceneOp::SetScripts { entity_bits: owner.to_bits(), before: ScriptComponents::default(), after });
+    }
+    let confirmed = preview_prefab_apply(&mut f.world, &f.project, left, component("scripts.1")).unwrap();
+    let written = commit_prefab_apply_with_refresh(&mut f.world, &f.project, &confirmed, || Err("refresh failed".into())).unwrap();
+    assert_eq!(written.refresh_error.as_deref(), Some("refresh failed"));
+    assert_eq!(f.keys(left), ["scripts.1"]);
+    assert_eq!(f.keys(right), ["scripts.1"]);
+    let pair = (fs::read(&f.path).unwrap(), fs::read(AssetMeta::sidecar_path(&f.path)).unwrap());
+    let history = f.history();
+    f.world.resource_mut::<PrefabSourceRegistry>().reload(&f.project).unwrap();
+    reconcile_live_prefabs_after_apply(&mut f.world, &confirmed).unwrap();
+    let left_slots = &f.world.get::<ScriptComponents>(left).unwrap().slots;
+    assert_eq!(left_slots.len(), 1);
+    assert_eq!((left_slots[0].slot_id, left_slots[0].script_path.as_str()), (1, "assets/Applied.js"));
+    assert!(f.keys(left).is_empty());
+    let right_slots = &f.world.get::<ScriptComponents>(right).unwrap().slots;
+    assert!(right_slots.iter().any(|slot| slot.slot_id == 1 && slot.script_path == "assets/Applied.js"));
+    assert!(right_slots.iter().any(|slot| slot.slot_id != 1 && slot.script_path == "assets/Sibling.js"));
+    assert_eq!(right_slots.len(), 2);
+    assert_eq!(f.history(), history);
+    assert_eq!((fs::read(&f.path).unwrap(), fs::read(AssetMeta::sidecar_path(&f.path)).unwrap()), pair);
 }
 
 #[cfg(windows)]

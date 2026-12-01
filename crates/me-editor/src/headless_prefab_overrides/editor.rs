@@ -109,12 +109,18 @@ impl Editor {
 
     pub fn mouse(&mut self, id: &str, button: MouseButton) -> Result {
         let at = self.point(id)?;
+        self.mouse_at(at, button);
+        Ok(())
+    }
+
+    pub fn mouse_at(&mut self, at: [f32; 2], button: MouseButton) {
         self.move_to(at);
         self.edge(button, ElementState::Pressed);
         self.edge(button, ElementState::Released);
         self.app.tick_edit_only();
-        Ok(())
     }
+
+    pub fn window_blur(&mut self) { self.input.handle_window_focus_lost(&mut self.state, &mut self.app); }
 
     pub fn drop_asset_in_scene(&mut self, path: &Path, position: me_base::Vec3) -> Result {
         self.state.open_folder(path.parent().ok_or("Prefab asset has no parent folder")?.to_owned());
