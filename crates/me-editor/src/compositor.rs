@@ -142,13 +142,8 @@ impl EditorCompositor {
         paint.viewports.push(me_ui::paint::ViewportSlotRect { view_id: 2, rect: slot });
         let (_, _, game) = self.prepare_views(app, state, &paint);
         let (scene, w, h) = game.ok_or("Game viewport unavailable")?;
-        let target = me_gpu::OffscreenCaptureTarget::new(&self.gpu, w, h);
-        self.ensure_viewport_size(2, w, h);
-        let depth = &self.viewports.iter().find(|vp| vp.view_id == 2).unwrap().depth_view;
-        let primitives = self.canvas.primitives(2);
-        self.scene_renderer.render_frame_with_draws(&scene, me_render::FrameTarget { color: &target.view, depth: Some(depth), size: [w, h], format: target.format },
-            me_render::CanvasDraw { primitives, glyph_atlas: Some(&self.glyph_atlas) });
-        let pixels = target.readback_rgba8(&self.gpu)?;
+        let canvas = me_render::CanvasDraw { primitives: self.canvas.primitives(2), glyph_atlas: Some(&self.glyph_atlas) };
+        let (pixels, _) = self.scene_renderer.render_headless_capture_with_draws(&scene, w, h, canvas)?;
         let image = image::RgbaImage::from_raw(w, h, pixels).ok_or("Invalid Game readback size")?;
         Ok((image, scene.particle_draws_2d.stats().to_vec()))
     }

@@ -4623,3 +4623,9 @@ $proof = 'tmp/docs-artifacts/testing-batches/physics-3d-joints/joints-v28-repro'
 & $editor --nographics --verify-prefab-overrides "$proof/prefab-apply" --prefab-apply-only
 & $editor --nographics --verify-physics-3d tmp/docs-artifacts/testing-batches/physics-3d-events-layers/joints-v28-regression
 ```
+
+## 3D 关节双档离屏抓帧色差校准（`subtask_ea8df009`）
+
+- 基线为 `9f01a7b`。Editor 工具初始化与后处理重置从共享 `SceneEnvironment` 取默认值。Game 离屏抓帧沿用生产视图准备和原接口，接入 Player 使用的共享颜色、深度和读回路径。
+- `cargo test --locked -q -p me-editor --bin me-editor physics_3d_capture_color_receipt -- --ignored --exact --nocapture` 通过验证补丁调用原有无头探针，退出 `0`。1280×720、1024×768 各五组与冻结 Player 原图的全帧 RGBA 最大通道差均为 `0` LSB，原 `≤2` 门槛及 138 个色度探针全部通过。相同共享路径只把 IBL 从 `0.45` 恢复到 `1.0`，十帧均逐字节复现冻结 Editor 的 RGBA。
+- 原图与配置取自 `task_38dad766`。本次只补抓 Editor；固定 Release 双端回归保留在 QA 批次。[命令、抓帧配置和逐帧指纹](../tmp/docs-artifacts/testing-batches/physics-3d-capture-parity/subtask_ea8df009/commands.json)
