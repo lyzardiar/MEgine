@@ -23,6 +23,7 @@ pub mod primitives;
 pub mod particle_2d_assets;
 pub mod particle_2d_frame;
 pub mod sprite_assets;
+pub use sprite_assets::sprite_normal_assets;
 pub mod tilemap;
 pub mod tile_assets;
 mod sprite_pass;
