@@ -4542,3 +4542,12 @@ python -B scripts/check-arch.py
 ```
 
 [六项判定](../tmp/docs-artifacts/testing-batches/animation-clip-events/task_55114601/candidate/ue-animation-events.txt) · [F15 轨迹](../tmp/docs-artifacts/testing-batches/animation-clip-events/task_55114601/candidate/f15-worker.log) · [Edit 隔离日志](../tmp/docs-artifacts/testing-batches/animation-clip-events/task_55114601/candidate/edit-worker.log)
+
+## 动画片段事件 · QuickJS 接收脚本（`subtask_6a930610`）
+
+基线 `97a161a`。五份 ES Module 及五份 Script schema v2 侧车位于 `assets/animation-clip-events/Scripts/`。GUID 按 UUIDv5 URL 对包含 `assets/` 的项目相对路径及正斜杠计算。
+
+- 夹具挂载。将 `EventControl.js` 挂到动画驱动实体，同场景按需覆盖 `replay_step=91`、`resume_step=31` 或 `force_attack_step=30`。三项默认值为 i32 的 0。在暂停夹具给 `PlayerEvents.js` 覆盖 `pause_on_combo=true`。`BannerEvents.js` 同时提供 `onHealthyBannerEnd` 和 `onUnboundSlotHit`。
+- 故障夹具。驱动实体的脚本槽依次挂 `FaultyEventSlot0.js` 与 `HealthyEventSlot1.js`。提供带文本和本地变换的 `Guard_StatusText` 及带文本的 `Status_EventText`。前槽暂存改字和移动再抛 `Slot0EventBoom`，后槽写 `Slot1:OK#<次数>@T15:impact`。Banner 后续标记写入接收实体自己的文本组件。
+- 定向命令 `cargo test --locked --offline -q -p me-scene --lib animation_event_receiver_ -- --nocapture --test-threads=1` 退出 0，4 通过、0 失败。验证 22 个事件拾取条目、真实字段类型与默认值、F91 重播、F15 自暂停与同刻度继续提交、F31 恢复和 F30 条件硬切。1.0 倍速条件夹具的 Attack 命中和结束分别落在 F42 与 F60。故障夹具 F15 为 `ROLLBACK ops=2`、后槽 `COMMIT ops=1`，F45 后槽再次提交，Guard 文本及坐标保持原值。在 `crates/me-scene/src/animation_2d/event_tests.rs` 临时 `include!` 证据目录中的 `receiver-probe.rs`，用实际脚本、侧车和 QuickJS 执行。ES Module 语法、GUID 与日志位于 `tmp/docs-artifacts/testing-batches/animation-clip-events/subtask-6a930610/`。
+- 九场景、剪辑、纹理与对账驱动由 `task_73fe7b36` 汇合，正式双端和三端载荷由 `task_51e958a6` 复验。本项随动画片段事件专项汇总计数。
