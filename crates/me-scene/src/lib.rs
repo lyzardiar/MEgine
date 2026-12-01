@@ -51,7 +51,7 @@ pub use record_keys::scene_record_id;
 pub use transaction::CanvasComponentEdit;
 pub use transaction::CanvasComponentEdit as CanvasEdit;
 pub use transaction::{
-    CommittedTransaction, DryRunReport, SceneOp, SceneSubtree, TransactionBatch, TransactionLog, TxError, capture_scene_subtree, is_camera_follow_target_allowed,
+    CommittedTransaction, DryRunReport, Physics3DPreset, SceneOp, SceneSubtree, TransactionBatch, TransactionLog, TxError, capture_scene_subtree, reciprocate_collision_mask_3d, is_camera_follow_target_allowed,
 };
 
 use me_app::{App, PhysicsFixedUpdate, Plugin, Stage};

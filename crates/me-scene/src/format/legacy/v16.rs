@@ -93,7 +93,7 @@ impl From<EntityV16> for EntityRecord {
             skinned_mesh_3d: None,
             sprite_skin_2d: None,
             camera_follow_2d: None,
-            snapshot_record_id: None,
+            rigid_body_3d: None, collider_3d: None, snapshot_record_id: None,
         }
     }
 }
@@ -111,6 +111,7 @@ pub(in crate::format) fn decode_bin_v16(payload: &[u8]) -> Result<SceneAsset, Sc
     if scene.schema_version != 16 { return Err(SceneFormatError::UnsupportedVersion(scene.schema_version)); }
     Ok(SceneAsset {
         schema_version: 16, name: scene.name, physics_2d: PhysicsSettings2D { gravity: scene.physics_2d.gravity },
+        physics_3d: Default::default(),
         entities: scene.entities.into_iter().map(Into::into).collect(),
     })
 }

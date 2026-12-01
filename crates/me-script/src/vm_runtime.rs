@@ -7,18 +7,18 @@ use crate::{
     schema,
     vm::QuickJsVm,
 };
-use crate::{ScriptInputSample, ScriptSessionMode, runtime_api::optional_entity};
+use crate::{ScriptPhysicsEvent3D, ScriptPhysicsEventKind3D, ScriptInputSample, ScriptSessionMode, runtime_api::optional_entity};
 use me_ecs::{Entity, World};
 use rquickjs::{Ctx, Function, IntoJs, Module, Object, Persistent, Value, function::This, object::Property};
 use std::{cell::{Cell, RefCell}, collections::HashMap, rc::Rc, sync::Arc};
 
 #[derive(Clone, Copy, Debug)]
 #[repr(usize)]
-pub(crate) enum Hook { Awake, Enable, Start, FixedUpdate, Update, Click, Disable, Destroy, SliderChanged, ToggleChanged, DropdownChanged, TriggerEnter2D, CanvasAction, CanvasInput }
+pub(crate) enum Hook { Awake, Enable, Start, FixedUpdate, Update, Click, Disable, Destroy, SliderChanged, ToggleChanged, DropdownChanged, TriggerEnter2D, CanvasAction, CanvasInput, CollisionEnter3D, CollisionExit3D, TriggerEnter3D, TriggerExit3D }
 
 impl Hook {
-    const ALL: [Self; 14] = [Self::Awake, Self::Enable, Self::Start, Self::FixedUpdate, Self::Update, Self::Click, Self::Disable, Self::Destroy,
-        Self::SliderChanged, Self::ToggleChanged, Self::DropdownChanged, Self::TriggerEnter2D, Self::CanvasAction, Self::CanvasInput];
+    const ALL: [Self; 18] = [Self::Awake, Self::Enable, Self::Start, Self::FixedUpdate, Self::Update, Self::Click, Self::Disable, Self::Destroy,
+        Self::SliderChanged, Self::ToggleChanged, Self::DropdownChanged, Self::TriggerEnter2D, Self::CanvasAction, Self::CanvasInput, Self::CollisionEnter3D, Self::CollisionExit3D, Self::TriggerEnter3D, Self::TriggerExit3D];
 
     pub fn name(self) -> &'static str {
         match self {
@@ -26,6 +26,8 @@ impl Hook {
             Self::Update => "onUpdate", Self::Click => "onCanvasClick", Self::Disable => "onDisable", Self::Destroy => "onDestroy",
             Self::SliderChanged => "onSliderChanged", Self::ToggleChanged => "onToggleChanged", Self::DropdownChanged => "onDropdownChanged",
             Self::TriggerEnter2D => "onTriggerEnter2D", Self::CanvasAction => "onCanvasAction", Self::CanvasInput => "onCanvasInput",
+            Self::CollisionEnter3D => "onCollisionEnter3D", Self::CollisionExit3D => "onCollisionExit3D",
+            Self::TriggerEnter3D => "onTriggerEnter3D", Self::TriggerExit3D => "onTriggerExit3D",
         }
     }
 }
@@ -179,7 +181,7 @@ impl QuickJsVm {
                 let instance = instance.clone().restore(&ctx)?;
                 let function = function.clone().restore(&ctx)?;
                 let bridge = self.script.bridge.as_ref().unwrap().clone().restore(&ctx)?;
-                let arg = context_object(&ctx, bridge, callback.token, callback.entity, callback.slot_id, callback.time)?;
+                let arg = context_object(&ctx, bridge.clone(), callback.token, callback.entity, callback.slot_id, callback.time)?;
                 let value: Value = match callback.args {
                     SlotArgs::Lifecycle(Hook::Update) => function.call((This(instance), arg, callback.time.dt))?,
                     SlotArgs::Lifecycle(Hook::FixedUpdate) => function.call((This(instance), arg, callback.time.fixed_dt))?,
@@ -187,6 +189,10 @@ impl QuickJsVm {
                     SlotArgs::Click(count) => function.call((This(instance), arg, f64::from(count)))?,
                     SlotArgs::Canvas(value) => call_canvas_value(&function, instance, arg, value)?,
                     SlotArgs::TriggerEnter2D(sensor, other) => function.call((This(instance), arg, entity_object(&ctx, sensor)?, entity_object(&ctx, other)?))?,
+                    SlotArgs::Physics3D(event, sequence) => {
+                        let freeze = bridge.get::<_, Function>("freeze")?;
+                        function.call((This(instance), arg, event.to_js(&ctx, &freeze, sequence)?))?
+                    }
                     SlotArgs::CanvasAction(action, source, count) => function.call((This(instance), arg, action, entity_object(&ctx, source)?, f64::from(count)))?,
                     SlotArgs::CanvasInput(input, mode, focused) => {
                         let mode = match mode { ScriptSessionMode::Editor => "editor", ScriptSessionMode::Player => "player" };
@@ -244,6 +250,7 @@ pub(crate) enum SlotArgs<'a> {
     Click(u32),
     Canvas(&'a CanvasControlValue),
     TriggerEnter2D(Entity, Entity),
+    Physics3D(ScriptPhysicsEvent3D, usize),
     CanvasAction(&'a str, Entity, u32),
     CanvasInput(&'a ScriptInputSample, ScriptSessionMode, Option<Entity>),
 }
@@ -254,6 +261,12 @@ impl SlotArgs<'_> {
             Self::Lifecycle(hook) => hook,
             Self::Click(_) => Hook::Click,
             Self::TriggerEnter2D(..) => Hook::TriggerEnter2D,
+            Self::Physics3D(event, _) => match (event, event.kind()) {
+                (ScriptPhysicsEvent3D::Collision { .. }, ScriptPhysicsEventKind3D::Enter) => Hook::CollisionEnter3D,
+                (ScriptPhysicsEvent3D::Collision { .. }, ScriptPhysicsEventKind3D::Exit) => Hook::CollisionExit3D,
+                (ScriptPhysicsEvent3D::Trigger { .. }, ScriptPhysicsEventKind3D::Enter) => Hook::TriggerEnter3D,
+                (ScriptPhysicsEvent3D::Trigger { .. }, ScriptPhysicsEventKind3D::Exit) => Hook::TriggerExit3D,
+            },
             Self::CanvasAction(..) => Hook::CanvasAction,
             Self::CanvasInput(..) => Hook::CanvasInput,
             Self::Canvas(CanvasControlValue::Slider(_)) => Hook::SliderChanged,

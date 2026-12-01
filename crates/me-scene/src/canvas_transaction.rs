@@ -311,7 +311,8 @@ impl CommittedTransaction {
         self.spawned_entities.iter_mut().for_each(|entity| rebind_entity(entities, entity));
         for op in &mut self.forward_ops {
             match op {
-                SceneOp::Spawn { .. } | SceneOp::SpawnParticle2D { .. } | SceneOp::SetPhysicsSettings2D(_) => {}
+                SceneOp::Spawn { .. } | SceneOp::SpawnParticle2D { .. } | SceneOp::SpawnPhysics3D { .. }
+                | SceneOp::SetPhysicsSettings2D(_) | SceneOp::SetPhysicsSettings3D(_) => {}
                 SceneOp::SpawnGltfModel { parent, .. } | SceneOp::SpawnCameraFollow2D { parent, .. } => {
                     if let Some(parent) = parent { rebind_entity(entities, parent); }
                 }
@@ -332,7 +333,9 @@ impl CommittedTransaction {
                     if let Some(parent) = parent { rebind_entity(entities, parent); }
                     subtree.rebind_scene_entities(entities);
                 }
+                SceneOp::SetCollisionMasks3D { updates } => updates.iter_mut().for_each(|(bits, _)| rebind_bits(bits)),
                 SceneOp::Despawn { entity_bits } | SceneOp::SetName { entity_bits, .. } | SceneOp::SetTransform { entity_bits, .. }
+                | SceneOp::SetRigidBody3D { entity_bits, .. } | SceneOp::SetCollider3D { entity_bits, .. } | SceneOp::SetSceneLayer { entity_bits, .. }
                 | SceneOp::SetMeshColor { entity_bits, .. } | SceneOp::SetSkinnedMesh3D { entity_bits, .. } | SceneOp::SetAnimatorMotion3D { entity_bits, .. } | SceneOp::PatchTileCells { entity_bits, .. }
                 | SceneOp::EditParticle2D { entity_bits, .. } | SceneOp::SetGridCellSize { entity_bits, .. } | SceneOp::SetTilemapStyle { entity_bits, .. }
                 | SceneOp::RemoveCameraFollow2D { entity_bits } | SceneOp::SwitchCameraFollow2DToOrthographic { entity_bits } | SceneOp::RemoveCamera3D { entity_bits }
@@ -394,6 +397,7 @@ impl InverseOp {
                 if let Some(parent) = parent { rebind(parent); }
             }
             Self::RespawnRemoved(removed) => removed.rebind(entities, stable_ids),
+            Self::RestorePhysics3D(before) => before.rebind(entities),
             Self::RestorePhysicsSettings2D(_) | Self::Noop => {}
         }
     }

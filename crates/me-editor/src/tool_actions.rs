@@ -19,7 +19,7 @@ use me_anim::{
 };
 use me_app::{App, Time};
 use me_ecs::LocalTransform;
-use me_physics::PhysicsWorld3D;
+use me_physics::{PhysicsSettings3D, set_physics_settings_3d};
 use me_render::DirectionalLight;
 
 pub fn apply_tool_slider(id: &str, t: f32, state: &mut EditorState, app: &mut App) -> bool {
@@ -101,8 +101,9 @@ pub fn apply_tool_slider(id: &str, t: f32, state: &mut EditorState, app: &mut Ap
             true
         }
         "Slider_PhysGravity" => {
-            if let Some(mut phys) = app.world.get_resource_mut::<PhysicsWorld3D>() {
-                phys.gravity.y = -25.0 + t * 25.0;
+            if let Some(mut settings) = app.world.get_resource::<PhysicsSettings3D>().copied() {
+                settings.gravity[1] = -25.0 + t * 25.0;
+                set_physics_settings_3d(&mut app.world, settings);
             }
             true
         }
@@ -349,8 +350,8 @@ pub fn handle_tool_command(name: &str, state: &mut EditorState, app: &mut App) -
         "SettingsCat_Tags" | "SetCat_TagsLayers" => state.settings_category = SettingsCategory::TagsLayers,
         "ResetGravityBtn" | "MoonGravityBtn" | "ZeroGravityBtn" => {
             let gy = match name { "MoonGravityBtn" => -1.62, "ZeroGravityBtn" => 0.0, _ => -9.81 };
-            if let Some(mut phys) = app.world.get_resource_mut::<PhysicsWorld3D>() {
-                phys.gravity = me_base::Vec3::new(0.0, gy, 0.0);
+            if app.world.contains_resource::<PhysicsSettings3D>() {
+                set_physics_settings_3d(&mut app.world, PhysicsSettings3D { gravity: [0.0, gy, 0.0] });
             }
         }
         "FixedHz_30" | "FixedHz_50" | "FixedHz_60" | "FixedHz_120" => {

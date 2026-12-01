@@ -132,7 +132,7 @@ impl From<EntityV5> for EntityRecord {
             skinned_mesh_3d: None,
             sprite_skin_2d: None,
             camera_follow_2d: None,
-            snapshot_record_id: None,
+            rigid_body_3d: None, collider_3d: None, snapshot_record_id: None,
         }
     }
 }
@@ -147,5 +147,5 @@ struct SceneV5 {
 pub(in crate::format) fn decode_bin_v5(payload: &[u8]) -> Result<SceneAsset, SceneFormatError> {
     let scene = rkyv::from_bytes::<SceneV5, rkyv::rancor::Error>(payload).map_err(|e| SceneFormatError::Binary(e.to_string()))?;
     if scene.schema_version != 5 { return Err(SceneFormatError::UnsupportedVersion(scene.schema_version)); }
-    Ok(SceneAsset { schema_version: 5, name: scene.name, physics_2d: Default::default(), entities: scene.entities.into_iter().map(Into::into).collect() })
+    Ok(SceneAsset { schema_version: 5, name: scene.name, physics_2d: Default::default(), physics_3d: Default::default(), entities: scene.entities.into_iter().map(Into::into).collect() })
 }

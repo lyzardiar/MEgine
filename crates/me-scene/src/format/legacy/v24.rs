@@ -31,7 +31,7 @@ enum BindingV24 { Unassigned, Entity(u64), Missing(u64) }
 enum TransitionV24 { Smooth, Snap }
 
 #[derive(Archive, Deserialize)]
-struct FollowV24 {
+pub(super) struct FollowV24 {
     enabled: bool,
     target: BindingV24,
     offset: [f32; 2],
@@ -140,7 +140,7 @@ impl From<EntityV24> for EntityRecord {
             hinge_joint_2d: entity.hinge_joint_2d.map(Into::into),
             skinned_mesh_3d: entity.skinned_mesh_3d.map(Into::into),
             sprite_skin_2d: entity.sprite_skin_2d.map(Into::into),
-            camera_follow_2d: entity.camera_follow_2d.map(Into::into), snapshot_record_id: None,
+            camera_follow_2d: entity.camera_follow_2d.map(Into::into), rigid_body_3d: None, collider_3d: None, snapshot_record_id: None,
         }
     }
 }
@@ -158,6 +158,7 @@ pub(in crate::format) fn decode_bin_v24(payload: &[u8]) -> Result<SceneAsset, Sc
     if scene.schema_version != 24 { return Err(SceneFormatError::UnsupportedVersion(scene.schema_version)); }
     Ok(SceneAsset {
         schema_version: 24, name: scene.name, physics_2d: PhysicsSettings2D { gravity: scene.physics_2d.gravity },
+        physics_3d: Default::default(),
         entities: scene.entities.into_iter().map(Into::into).collect(),
     })
 }
