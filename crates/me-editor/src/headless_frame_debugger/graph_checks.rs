@@ -259,18 +259,31 @@ fn timing(editor: &mut Editor) -> Result {
 fn mixed(editor: &mut Editor, out: &Path) -> Result {
     editor.load(PBR)?;
     layout::pbr_target(editor, SIZE)?;
+    let pbr_only = editor.live_game()?;
     editor.app.world.spawn((me_render::SpriteRenderer::default(), me_ecs::LocalTransform::default()));
     editor.app.tick_edit_only();
+    let live = editor.live_game()?;
+    let (sprite_pixels, _) = pixel_delta(&pbr_only, &live)?;
+    let background = pbr_only.get_pixel(0, 0);
+    let retained_pbr_pixels = pbr_only.pixels().zip(live.pixels()).filter(|(pbr, mixed)| pbr == mixed && *pbr != background).count();
+    require(sprite_pixels > 0 && retained_pbr_pixels > 0, "RGI-04 mixed GameView did not show both the 3D scene and the 2D sprite")?;
+    live.save(out.join("rgi-mixed-live.png"))?;
     capture(editor)?;
     run::open_graph(editor)?;
     write_ron(&out.join("rgi-mixed.ron"), shared(editor)?)?;
-    let (pass, forward, overlay, snapshot) = {
+    let (pass, forward, overlay, last_step, snapshot) = {
         let report = shared(editor)?;
         require(report.submits == ["me-render-frame-encoder", "me-render-2d-frame"], format!("RGI-04 mixed submit order: {:?}", report.submits))?;
+        require(report.target_size == SIZE && [live.width(), live.height()] == report.target_size, "RGI-04 mixed capture changed GameView dimensions")?;
+        require(report.passes.iter().all(|pass| match pass.submit_index {
+            0 => pass.graph_submit_index == Some(0) && matches!(pass.graph_node_id, Some(0..=6)) && pass.graph_node.is_some(),
+            1 => pass.graph_submit_index.is_none() && pass.graph_node_id.is_none() && pass.graph_node.is_none(),
+            _ => false,
+        }), "RGI-04 mixed Pass crossed the graph submission boundary")?;
         let (pass, forward) = pass_step(report, "forward_pbr_pass")?;
         let (_, overlay) = pass_step(report, "world_sprites_2d")?;
         require(report.graph_node_for_event(overlay as u32).is_none(), "RGI-04 overlay event mapped into the 3D graph")?;
-        (pass, forward, overlay, report.render_graph.clone())
+        (pass, forward, overlay, report.events.len() - 1, report.render_graph.clone())
     };
     let inspections = RenderGraph::<()>::inspection_count();
     tree_search(editor, "forward_pbr_pass")?;
@@ -286,6 +299,10 @@ fn mixed(editor: &mut Editor, out: &Path) -> Result {
     require(fd(editor).selected == overlay && has(&tree, "Badge_FdRgOutsideGraph") && has(&tree, "FdGraphPane"),
         "RGI-04 clicking Submit #1 did not preserve and annotate the 3D graph")?;
     editor.frozen()?;
+    let last = editor.replay(last_step, Attachment::Color, &out.join("rgi-mixed-last.png"))?;
+    let (changed_pixels, max_channel_delta) = pixel_delta(&live, &last)?;
+    println!("RGI-04 mixed GameView {}×{} RGBA8 last_step={last_step} sprite_pixels={sprite_pixels} retained_pbr_pixels={retained_pbr_pixels} changed_pixels={changed_pixels} max_channel_delta={max_channel_delta}", live.width(), live.height());
+    require(changed_pixels == 0 && max_channel_delta == 0, format!("RGI-04 mixed final replay differs from live output at {changed_pixels} pixels (max channel delta {max_channel_delta})"))?;
     immutable(editor, &snapshot, inspections)
 }
 

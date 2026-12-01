@@ -4492,3 +4492,18 @@ $proof = 'tmp/docs-artifacts/testing-batches/render-graph-inspection/task_f5a82f
 cargo run --locked -q -p me-editor --message-format=short -- --nographics --verify-frame-debugger "$proof/editor-hw"
 cargo run --locked -q -p me-editor --message-format=short -- --nographics --verify-frame-debugger "$proof/editor-no-ts" --no-gpu-timestamps
 ```
+
+## Frame Debugger 混合 GameView 全帧回执（task_292a2bff）
+
+- 基于 `576b1f7` 扩展 `crates/me-editor/src/headless_frame_debugger/graph_checks.rs` 的 RGI-04 混合分支。同场景、同配置和 1280×720 GameView 用现有常规渲染和捕获末步路径输出两张 RGBA8 PNG。加入精灵前的 3D 帧作为内存对照，实际两档均有 19,598 个像素因精灵改变，另有 902,001 个非背景 3D 像素保留。
+- 保留 Pass 树双向定位、图外标记和冻结图不变性断言。混合报告核对 Submit #0 的图外键与 Submit #1 的 Direct Pass。硬件计时与禁用计时均通过，Editor 验收各退出 `0`。末步为 193，两档最大通道差及变化像素数均为 `0`。独立读取 PNG 核对两档均为 1280×720 RGBA，两个完整像素缓冲逐字节相同。
+- Editor Debug 构建、架构门禁及差异检查退出 `0`。回执及两档 PNG／RON 位于 `tmp/docs-artifacts/testing-batches/render-graph-inspection/task_292a2bff/`，`receipt.json` SHA-256 为 `934430b70b98564019a56716fd2f8a29a86e83da899caf2b51049feabf92b788`。验证范围为 Editor。固定 Release 双端继续沿既有 QA 批次执行。
+
+```powershell
+cargo build --locked -q -p me-editor --bin me-editor --message-format=short
+python -B scripts/check-arch.py
+$editor = Join-Path $env:CARGO_TARGET_DIR 'debug/me-editor.exe'
+$proof = 'tmp/docs-artifacts/testing-batches/render-graph-inspection/task_292a2bff-repro'
+& $editor --nographics --verify-frame-debugger "$proof/editor-hw"
+& $editor --nographics --verify-frame-debugger "$proof/editor-no-ts" --no-gpu-timestamps
+```
