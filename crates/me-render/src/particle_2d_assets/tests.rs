@@ -151,7 +151,7 @@ fn particle_sprite_resolves_and_refreshes_without_touching_simulation() {
 }
 
 fn geometry(color: [f32; 4]) -> ParticleQuad2D {
-    ParticleQuad2D { ordinal: 0, center: Vec3::ZERO, edge_x: Vec3::Y * 2.0, edge_y: Vec3::NEG_X, color }
+    ParticleQuad2D { ordinal: 0, center: Vec3::ZERO, edge_x: Vec3::Y * 2.0, edge_y: Vec3::NEG_X, color, frame_index: None }
 }
 
 fn assert_pixels(actual: &[u8], expected: &[u8]) {

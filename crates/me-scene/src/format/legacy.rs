@@ -23,6 +23,7 @@ mod v18;
 mod v19;
 mod v20;
 mod v21;
+mod v22;
 use common::{DirLightRecord, MeshRecord, PointLightRecord};
 pub(super) use v3::decode_bin_v3;
 pub(super) use v4::decode_bin_v4;
@@ -43,6 +44,7 @@ pub(super) use v18::decode_bin_v18;
 pub(super) use v19::decode_bin_v19;
 pub(super) use v20::decode_bin_v20;
 pub(super) use v21::decode_bin_v21;
+pub(super) use v22::decode_bin_v22;
 
 #[derive(Archive, Deserialize, Serialize)]
 struct CameraV2 {

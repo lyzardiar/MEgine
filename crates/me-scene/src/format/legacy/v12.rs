@@ -16,7 +16,7 @@ use me_render::{Light2D, Light2DKind, LightMode2D, ShadowCaster2D, ShadowShape2D
 use rkyv::{Archive, Deserialize};
 
 #[derive(Archive, Deserialize)]
-enum LightModeV12 {
+pub(super) enum LightModeV12 {
     Lit,
     Unlit,
 }

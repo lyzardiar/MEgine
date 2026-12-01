@@ -1,0 +1,169 @@
+//! Prefab field keys and atomic edits for the two ParticleSystem2D sprite fields.
+
+use crate::PrefabAsset;
+use crate::transaction::{NOOP_TRANSACTION_ID, ParticleEdit, SceneOp, TransactionBatch, TransactionLog, TxError};
+use bevy_ecs::prelude::{Entity, World};
+use me_base::AssetGuid;
+use me_vfx::{ParticleSystem2D, ParticleValidationError};
+use serde::{Deserialize, Serialize};
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize)]
+pub enum PrefabParticleField {
+    #[serde(rename = "particle_system_2d.sprite")]
+    Sprite,
+    #[serde(rename = "particle_system_2d.flipbook")]
+    Flipbook,
+}
+
+impl PrefabParticleField {
+    pub const ALL: [Self; 2] = [Self::Sprite, Self::Flipbook];
+
+    pub fn key(self) -> &'static str {
+        match self {
+            Self::Sprite => "particle_system_2d.sprite",
+            Self::Flipbook => "particle_system_2d.flipbook",
+        }
+    }
+
+    pub fn canon_eq(self, a: &ParticleSystem2D, b: &ParticleSystem2D) -> bool {
+        match self {
+            Self::Sprite => sprite_eq((a.sprite_guid, &a.sprite_path, a.sprite_slice_id), (b.sprite_guid, &b.sprite_path, b.sprite_slice_id)),
+            Self::Flipbook => {
+                let (a, b) = (&a.flipbook, &b.flipbook);
+                a.enabled == b.enabled && a.mode == b.mode && a.start_phase == b.start_phase && a.wrap == b.wrap
+                    && a.frames.len() == b.frames.len() && a.frames.iter().zip(&b.frames).all(|(a, b)| {
+                        sprite_eq((a.sprite_guid, &a.sprite_path, a.sprite_slice_id), (b.sprite_guid, &b.sprite_path, b.sprite_slice_id))
+                    })
+            }
+        }
+    }
+
+    fn copy(self, from: &ParticleSystem2D, to: &mut ParticleSystem2D) {
+        match self {
+            Self::Sprite => {
+                to.sprite_guid = from.sprite_guid;
+                to.sprite_path.clone_from(&from.sprite_path);
+                to.sprite_slice_id = from.sprite_slice_id;
+            }
+            Self::Flipbook => to.flipbook.clone_from(&from.flipbook),
+        }
+    }
+}
+
+fn sprite_eq(a: (Option<AssetGuid>, &str, u32), b: (Option<AssetGuid>, &str, u32)) -> bool {
+    if a.2 != b.2 { return false; }
+    match (a.0, b.0) {
+        (Some(a), Some(b)) => a == b,
+        _ if a.1.is_empty() || b.1.is_empty() => a.0 == b.0 && a.1 == b.1,
+        _ => path_parts(a.1).eq(path_parts(b.1)),
+    }
+}
+
+fn path_parts(path: &str) -> impl Iterator<Item = &str> {
+    path.split('/').filter(|part| !part.is_empty() && *part != ".")
+}
+
+#[derive(Debug, thiserror::Error)]
+pub enum PrefabParticleOverrideError {
+    #[error("Prefab source entity {0} has no ParticleSystem2D")]
+    MissingSourceParticle(u64),
+    #[error(transparent)]
+    InvalidParticle(#[from] ParticleValidationError),
+    #[error(transparent)]
+    Transaction(#[from] TxError),
+}
+
+impl PrefabAsset {
+    pub fn particle_overrides(&self, source_id: u64, instance: &ParticleSystem2D) -> Result<Vec<PrefabParticleField>, PrefabParticleOverrideError> {
+        let source = self.entities.iter().find(|record| record.stable_id == source_id).and_then(|record| record.particle_system_2d.as_ref())
+            .ok_or(PrefabParticleOverrideError::MissingSourceParticle(source_id))?;
+        Ok(PrefabParticleField::ALL.into_iter().filter(|field| !field.canon_eq(source, instance)).collect())
+    }
+
+    /// Revert a single compound field as one undoable authoring transaction.
+    pub fn revert_particle_override(&self, source_id: u64, field: PrefabParticleField, world: &mut World, entity: Entity,
+        log: &mut TransactionLog) -> Result<u64, PrefabParticleOverrideError>
+    {
+        let source = self.entities.iter().find(|record| record.stable_id == source_id).and_then(|record| record.particle_system_2d.as_ref())
+            .ok_or(PrefabParticleOverrideError::MissingSourceParticle(source_id))?;
+        let instance = world.get::<ParticleSystem2D>(entity).ok_or(TxError::MissingParticleComponent(entity.to_bits()))?;
+        if field.canon_eq(source, instance) { return Ok(NOOP_TRANSACTION_ID); }
+        let mut replacement = instance.clone();
+        field.copy(source, &mut replacement);
+        let batch = TransactionBatch { label: format!("Revert Prefab {}", field.key()), ops: vec![
+            SceneOp::EditParticle2D { entity_bits: entity.to_bits(), edit: ParticleEdit::Replace(Box::new(replacement)) },
+        ] };
+        Ok(log.apply(world, batch)?.0)
+    }
+
+    /// Apply a single compound field to the authoring asset, ready for the caller to save.
+    pub fn apply_particle_override(&mut self, source_id: u64, field: PrefabParticleField, instance: &ParticleSystem2D)
+        -> Result<bool, PrefabParticleOverrideError>
+    {
+        let source = self.entities.iter_mut().find(|record| record.stable_id == source_id).and_then(|record| record.particle_system_2d.as_mut())
+            .ok_or(PrefabParticleOverrideError::MissingSourceParticle(source_id))?;
+        if field.canon_eq(source, instance) { return Ok(false); }
+        let mut replacement = source.clone();
+        field.copy(instance, &mut replacement);
+        replacement.validate()?;
+        *source = replacement;
+        Ok(true)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use me_vfx::{ParticleFlipbookFrame2D, ParticleFlipbookMode2D};
+
+    #[test]
+    fn particle_prefab_flipbook_overrides_are_compound_and_undoable() {
+        let mut prefab: PrefabAsset = ron::from_str(r#"(
+            schema_version: 20, name: "Particle",
+            entities: [(stable_id: 42, name: "Emitter", tag: "", parent_id: None,
+                translation: (0.0, 0.0, 0.0), rotation: (0.0, 0.0, 0.0, 1.0), scale: (1.0, 1.0, 1.0),
+                particle_system_2d: Some(()),
+            )],
+        )"#).unwrap();
+        let source = prefab.entities[0].particle_system_2d.as_mut().unwrap();
+        let guid = AssetGuid::from_bytes([5; 16]);
+        source.sprite_guid = Some(guid);
+        source.sprite_path = "assets/Old.png".into();
+        source.flipbook.frames = vec![
+            ParticleFlipbookFrame2D { sprite_guid: Some(guid), sprite_path: "assets/Old.png".into(), sprite_slice_id: 5 },
+            ParticleFlipbookFrame2D { sprite_path: "assets/Path.png".into(), ..Default::default() },
+        ];
+        let source = source.clone();
+        let mut instance = source.clone();
+        instance.sprite_path = "assets/Moved.png".into();
+        instance.flipbook.frames[0].sprite_path = "assets/Moved.png".into();
+        instance.flipbook.frames[1].sprite_path = "assets//./Path.png".into();
+        assert!(prefab.particle_overrides(42, &instance).unwrap().is_empty());
+        assert!(!prefab.apply_particle_override(42, PrefabParticleField::Flipbook, &instance).unwrap());
+
+        instance.flipbook.frames[0].sprite_slice_id = 8;
+        instance.flipbook.mode = ParticleFlipbookMode2D::Static;
+        assert_eq!(prefab.particle_overrides(42, &instance).unwrap(), [PrefabParticleField::Flipbook]);
+        instance.sprite_slice_id = 10;
+        let mut world = World::new();
+        let entity = world.spawn(instance.clone()).id();
+        let mut log = TransactionLog::default();
+        assert_ne!(prefab.revert_particle_override(42, PrefabParticleField::Flipbook, &mut world, entity, &mut log).unwrap(), NOOP_TRANSACTION_ID);
+        assert_eq!(log.undo_len(), 1);
+        let reverted = world.get::<ParticleSystem2D>(entity).unwrap();
+        assert_eq!(reverted.flipbook, source.flipbook);
+        assert_eq!(prefab.particle_overrides(42, reverted).unwrap(), [PrefabParticleField::Sprite]);
+        log.undo(&mut world).unwrap();
+        assert_eq!(world.get::<ParticleSystem2D>(entity), Some(&instance));
+
+        assert!(prefab.apply_particle_override(42, PrefabParticleField::Flipbook, &instance).unwrap());
+        let prefab: PrefabAsset = ron::from_str(&ron::to_string(&prefab).unwrap()).unwrap();
+        let applied = prefab.entities[0].particle_system_2d.as_ref().unwrap();
+        assert_eq!(applied.flipbook, instance.flipbook);
+        assert_eq!(applied.sprite_path, source.sprite_path);
+        assert_eq!(prefab.particle_overrides(42, &instance).unwrap(), [PrefabParticleField::Sprite]);
+        assert_eq!(PrefabParticleField::Flipbook.key(), "particle_system_2d.flipbook");
+        let key = ron::to_string(&PrefabParticleField::Flipbook).unwrap();
+        assert_eq!(ron::from_str::<PrefabParticleField>(&key).unwrap(), PrefabParticleField::Flipbook);
+    }
+}

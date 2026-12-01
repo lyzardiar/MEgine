@@ -26,9 +26,75 @@ fn default_and_omitted_ron_fields_match_the_author_contract() {
     assert_eq!(defaults, ron::from_str::<ParticleSystem2D>("()").unwrap());
     assert_eq!(defaults.light_mode, ParticleLightMode2D::Unlit);
     assert!(!ron::to_string(&defaults).unwrap().contains("light_mode"));
+    assert!(explicit.flipbook.is_default());
     assert_eq!(defaults.validate(), Ok(()));
     assert!(ron::from_str::<SceneExcerpt>("()").unwrap().particle_system_2d.is_none());
     assert_eq!(ron::from_str::<ParticleBurst>("()").unwrap(), ParticleBurst { time_seconds: 0.0, count: 1 });
+}
+
+#[test]
+fn flipbook_ron_omits_defaults_and_preserves_disabled_frame_tables() {
+    let old = r#"(sprite_path:"assets/Single.png",sprite_slice_id:3)"#;
+    let mut emitter: ParticleSystem2D = ron::from_str(old).unwrap();
+    assert!(emitter.flipbook.is_default());
+    assert!(!ron::to_string(&emitter).unwrap().contains("flipbook"));
+    emitter.flipbook = ron::from_str(r#"(frames:[(),(sprite_path:"assets/Strip.png",sprite_slice_id:2)],mode:FixedFps(fps:30.0),start_phase:FixedFrame(1),wrap:Clamp)"#).unwrap();
+    emitter.flipbook.frames[1].sprite_guid = Some(AssetGuid::from_bytes([37; 16]));
+    assert!(!emitter.flipbook.enabled);
+    assert!(emitter.flipbook.frames[0].is_empty());
+    assert!(!emitter.flipbook.frames[1].is_empty());
+    assert_eq!(emitter.validate(), Ok(()));
+    let ron = ron::to_string(&emitter).unwrap();
+    assert!(ron.contains("flipbook:"));
+    assert_eq!(ron::from_str::<ParticleSystem2D>(&ron).unwrap(), emitter);
+    let bytes = rkyv::to_bytes::<rkyv::rancor::Error>(&emitter).unwrap();
+    assert_eq!(rkyv::from_bytes::<ParticleSystem2D, rkyv::rancor::Error>(&bytes).unwrap(), emitter);
+}
+
+#[test]
+fn flipbook_validates_in_field_order_even_when_disabled() {
+    use crate::{FlipbookStartPhase2D::FixedFrame, ParticleFlipbookFrame2D, ParticleFlipbookMode2D::*};
+
+    let mut emitter = ParticleSystem2D {
+        sprite_path: "/outside.png".into(),
+        flipbook: ParticleFlipbook2D { frames: vec![ParticleFlipbookFrame2D::default(); 65], ..Default::default() },
+        ..Default::default()
+    };
+    let expect = |emitter: &ParticleSystem2D, field: &str, reason| {
+        assert_eq!(emitter.validate(), Err(ParticleValidationError { field: field.into(), reason }));
+    };
+    expect(&emitter, "sprite_path", ProjectRelativeSpritePath);
+    emitter.sprite_path.clear();
+    expect(&emitter, "flipbook.frames", OutOfRange("0 to 64 frames"));
+    emitter.flipbook.frames.pop();
+    for path in ["/outside.png", "assets\\frame.png", "C:frame.png", "assets/../frame.png", "assets/\0.png"] {
+        emitter.flipbook.frames[63].sprite_path = path.into();
+        expect(&emitter, "flipbook.frames[63].sprite_path", ProjectRelativeSpritePath);
+    }
+    emitter.flipbook.frames[63].sprite_path.clear();
+    for cycles in [0, 65] {
+        emitter.flipbook.mode = OverLifetime { cycles };
+        expect(&emitter, "flipbook.mode.cycles", OutOfRange("[1, 64]"));
+    }
+    emitter.flipbook.mode = OverLifetime { cycles: 64 };
+    assert_eq!(emitter.validate(), Ok(()));
+    for (fps, reason) in [(f32::NAN, NonFinite), (f32::INFINITY, NonFinite), (-1.0, OutOfRange("(0, 240]")), (0.0, OutOfRange("(0, 240]")), (240.01, OutOfRange("(0, 240]"))] {
+        emitter.flipbook.mode = FixedFps { fps };
+        expect(&emitter, "flipbook.mode.fps", reason);
+    }
+    emitter.flipbook.mode = FixedFps { fps: 240.0 };
+    emitter.flipbook.start_phase = FixedFrame(64);
+    expect(&emitter, "flipbook.start_phase", OutOfRange("[0, 63]"));
+    emitter.flipbook.start_phase = FixedFrame(63);
+    emitter.flipbook.enabled = true;
+    assert_eq!(emitter.validate(), Ok(()));
+    emitter.flipbook.frames.truncate(1);
+    expect(&emitter, "flipbook.start_phase", OutOfRange("[0, frames.len())"));
+    emitter.flipbook.enabled = false;
+    assert_eq!(emitter.validate(), Ok(()));
+    emitter.flipbook.enabled = true;
+    emitter.flipbook.frames.clear();
+    assert_eq!(emitter.validate(), Ok(()));
 }
 
 #[test]
