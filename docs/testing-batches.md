@@ -4532,3 +4532,9 @@ CIFU-01 归因：`git diff --numstat af8b921 76af5b2 -- <五个高水位文件>`
 - `crates/me-web-player/src/bundle.rs` 与 `src/bundle/` 按 [系统规格 §2.2～2.3](designs/webgpu-player-build.md) 校验清单、规范路径、字节数和 BLAKE3。宿主用 `verify_raw_blake3` 核验执行模块。运行入口消费 `WebBundleBuilder::finish`，必需 VFS 条目齐全才获得挂载，次级资产校验后写入同一 `Arc<MemoryMount>`。
 - `cargo test --offline -q -p me-web-player --lib bundle::tests -- --nocapture` 共 10 项通过。字体、侧车、设置缺失均返回带路径的 `AssetMissing`，等长篡改返回 `AssetIntegrityMismatch`，暂存错误后无法交付。测试使用最小入口和内存夹具。架构检查退出 0，保留 17 条既有文件长度软告警。[定向测试日志](../tmp/docs-artifacts/testing-batches/webgpu-player/subtask-0e355366/bundle-tests.log)
 - 待生产入口和宿主合入后，由 `task_8c24640e` 在无头 Chromium 验收完整导出包。核对两档首帧及缺失、篡改负例的路径、错误码和 `rendered_frames == 0`，覆盖宿主获取、预链接和发布回执的接线风险。
+
+### WebGPU 生产入口与首帧取证（`subtask_6b90c1f7`）
+
+- 根工作区及 `crates/me-web-player/{Cargo.toml,src/lib.rs,src/runner.rs,src/runner/}` 注册生产 WASM 入口。浏览器端先核验挂载、恢复共享场景和预链接脚本并安装 Canvas 字体发布，再布局并提交首帧。启动 GPU 错误作用域和队列完成回执通过后返回 `Ready`。首帧报告记录 VFS、字体快照、绘制的顺序以及字体度量。RGBA8 和 PNG 复用生产帧绘制路径。
+- 单包入口使用 `cargo build --locked --offline -p me-web-player --target wasm32-unknown-unknown`，再由 `wasm-bindgen 0.2.130 --target web` 处理 `me_web_player.wasm`。查看[定向回执](../tmp/docs-artifacts/testing-batches/webgpu-player/subtask_6b90c1f7/summary.json)获取候选、命令与退出码。
+- 待固定候选验收 `1280×720` 与 `1024×768` 的正式 FA 夹具首帧、sRGB 像素、启动 GPU 错误门禁和字体／侧车／配置缺失及篡改负例。以实际浏览器绑定、WebGPU 适配器及 CLI 载荷的集成结果为准。

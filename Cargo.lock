@@ -2126,6 +2126,38 @@ dependencies = [
 ]
 
 [[package]]
+name = "me-web-player"
+version = "2.0.0-alpha.0"
+dependencies = [
+ "base64 0.22.1",
+ "blake3",
+ "futures-channel",
+ "image",
+ "js-sys",
+ "me-anim",
+ "me-app",
+ "me-asset",
+ "me-base",
+ "me-ecs",
+ "me-gpu",
+ "me-physics",
+ "me-platform",
+ "me-project",
+ "me-render",
+ "me-scene",
+ "me-script",
+ "me-ui",
+ "me-ui-bridge",
+ "me-vfx",
+ "ron",
+ "serde",
+ "serde_json",
+ "wasm-bindgen",
+ "wasm-bindgen-futures",
+ "web-sys",
+]
+
+[[package]]
 name = "memchr"
 version = "2.8.3"
 source = "registry+https://github.com/rust-lang/crates.io-index"
