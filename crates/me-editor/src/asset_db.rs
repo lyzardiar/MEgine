@@ -10,7 +10,7 @@ use me_asset::{AssetMeta, ImporterKind, SpriteKey, SpriteMode, SpriteSlice};
 use me_base::{AssetGuid, Vec3};
 use me_ecs::Entity;
 use me_render::{MeshRenderer, SceneRenderer};
-use me_scene::{instantiate_prefab, PrefabAsset, SceneName};
+use me_scene::{format::instantiate_prefab_with_map, PrefabAsset, SceneName};
 use std::path::{Path, PathBuf};
 
 pub(crate) struct ProjectSpriteSource {
@@ -513,10 +513,11 @@ impl EditorState {
         } else if name.ends_with(".prefab.ron") {
             match std::fs::read_to_string(path).ok().and_then(|s| ron::from_str::<PrefabAsset>(&s).ok()) {
                 Some(prefab) => {
-                    let spawned = instantiate_prefab(&mut app.world, &prefab, Vec3::new(0.6, 0.0, 0.4), &[]);
+                    let spawned = instantiate_prefab_with_map(&mut app.world, &prefab, Vec3::new(0.6, 0.0, 0.4), &[]);
+                    self.particle_inspector.prefab.register(path, &prefab, &spawned);
                     self.scene_dirty = true;
                     app.tick_edit_only();
-                    if let Some(&root) = spawned.first() {
+                    if let Some(root) = prefab.entities.iter().find_map(|record| (record.parent_id.is_none()).then(|| spawned.get(&record.stable_id).copied()).flatten()) {
                         self.select_entity(Some(root), app);
                     }
                     self.log("INFO", format!("Instantiated Prefab '{}' ({} entities)", prefab.name, spawned.len()));

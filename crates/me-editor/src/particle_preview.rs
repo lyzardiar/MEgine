@@ -111,17 +111,26 @@ impl ParticlePreview {
 
     fn replace_target(&mut self, target: Option<Target>) {
         if self.target.is_none() && target.is_none() { return; }
+        let flipbook_edit = self.target.as_ref().zip(target.as_ref()).is_some_and(|(old, next)| {
+            if old.config.flipbook == next.config.flipbook || next.error.is_some() { return false; }
+            let config = ParticleSystem2D { flipbook: next.config.flipbook.clone(), ..old.config.clone() };
+            next.same_inputs(old.entity, &config, old.pose, old.has_pose, old.active, old.dt)
+        });
+        let resume = flipbook_edit.then(|| self.seed().map(|seed| (self.axis_frame(), seed))).flatten();
+        let details_open = flipbook_edit && self.input.details_open;
         let invalid_settings = std::mem::take(&mut self.invalid_settings);
         self.reset();
         self.invalid_settings = invalid_settings;
         self.axis_end = target.as_ref().filter(|target| target.error.is_none()).map_or(1, Target::initial_end);
         self.target = target;
+        self.input.details_open = details_open;
+        if let Some((frame, seed)) = resume { self.seek(frame, || seed); }
     }
 
     pub(crate) fn suspend(&mut self) {
         self.suspended = true;
         self.cancel_pending();
-        self.input = input::State::default();
+        self.input.hide();
         self.stop_clock();
     }
 
@@ -295,6 +304,25 @@ impl ParticlePreview {
 
     pub(crate) fn stats(&self) -> ParticleStats2D {
         self.completed.as_ref().map_or_else(ParticleStats2D::default, |frame| frame.simulation.stats(scene::EMITTER).unwrap_or_default())
+    }
+
+    fn frame_readout(&self, state: &crate::state::EditorState) -> Option<(String, bool)> {
+        let target = self.target.as_ref().filter(|target| self.input.details_open && target.config.flipbook.is_active())?;
+        let order = match target.config.sort_mode {
+            me_vfx::ParticleSortMode::OldestFirst => "Oldest→Youngest",
+            me_vfx::ParticleSortMode::YoungestFirst => "Youngest→Oldest",
+        };
+        let quads = if self.suspended || state.hidden_entities.contains(&target.entity.to_bits()) { &[] } else { self.quads() };
+        let mut missing = false;
+        let mut values = quads.iter().take(16).filter_map(|quad| {
+            let k = quad.frame_index?;
+            let frame = target.config.flipbook.frames.get(k as usize)?;
+            Some(if frame.is_empty() { format!("{k}(S)") }
+                else if crate::inspector_particle_2d::flipbook_actions::missing(state, frame).is_some() { missing = true; format!("!{k}") }
+                else { k.to_string() })
+        }).collect::<Vec<_>>().join(", ");
+        if quads.len() > 16 { values.push_str(&format!(",+{}", quads.len() - 16)); }
+        Some((format!("Frames ({order}): [{values}]"), missing))
     }
 
     fn quads(&self) -> &[ParticleQuad2D] {
