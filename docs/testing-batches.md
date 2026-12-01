@@ -4,6 +4,18 @@ Author: MiYu。2026-10-23起执行，规则入口为[AGENTS.md](../AGENTS.md)。
 
 任务完成时提交代码、必要资产和待测记录，默认累计3个功能／修复任务后合并验证。原始日志、截图、性能采样等写入`tmp/docs-artifacts/testing-batches/<批次号>/`；本文件只保留范围、状态和精简结论。
 
+## v2 · 2D 单向平台物理内核交接（`task_aafc201b`）
+
+物理实现位于 `crates/me-physics/src/{lib.rs,one_way2d.rs,world2d.rs,world2d/one_way.rs,world2d/step.rs}`，定向测试位于 `one_way2d_tests.rs`。按 [物理规格](designs/physics-2d-one-way-platform.md) 和 [编辑器规格](designs/physics-2d-one-way-platform-ue.md) 衔接 QuickJS（`subtask_7fbdf28a`）、Scene（`subtask_6ce1c2f4`）和双端夹具（`subtask_8ee67015`）。
+
+- **QuickJS**。先以关联函数 `PhysicsWorld2D::can_allow_one_way_pass_through(world, actor, platform, duration_sec)` 做只读校验，回调成功后按顺序执行 `allow_one_way_pass_through(&mut self, world, actor, platform, duration_sec)` 或 `clear_one_way_pass_through(&mut self, actor)`。注册可在同步前执行，应用时再读实时 ECS。固定步脚本提交须先于 `PhysicsFixedUpdate`。
+- **Scene**。从 `me_physics` 导入 `OneWayPlatform2D`、`effective_one_way_normal_2d(&platform, &local, &world_transform) -> Vec2`。使用 `sanitized()` 和 `has_valid_local_up()` 校验作者参数。运行期遥测用 `one_way_platform_has_active_hooks(platform)`、`one_way_pass_through_actor_count(platform)`。
+- **夹具**。用 `is_one_way_pass_through_active(platform, actor)`、`one_way_pass_through_count()`、`body_is_sleeping(actor)` 与实体事件读取固定步结果。顺序为同步几何与钩子、推送姿态、唤醒、Rapier 过滤与求解、计时与几何保持回收、事件汇总、回写姿态。零步同步仅刷新对象与查询几何，`reset_physics_2d` 清空会话状态。
+
+**后台内核检查通过。** `cargo test --locked --offline -q -p me-physics --lib` 退出 `0`，34 通过、0 失败，其中 13 项为单向平台定向测试。涵盖正面支撑、逆向轨迹、侧擦及跳高不足、CCD 双侧、旋转镜像、休眠首步下穿及重入、通配收敛、传感器、目标移除、双平台合取、瓦片换块事件连续性、热编辑与旧双向碰撞。首次逆向对照暴露 Rapier 自动 CCD 的位移夹停。修复后由配对钩子过滤扫掠，并在步末以实际几何距离判定重叠保持。架构检查和资产配对检查均退出 `0`。
+
+**待双端批次验证。** 由 `task_24da8d85` 合并后，按夹具任务的 Editor `--nographics --verify-physics-2d-one-way` 与 Player 无窗口报告入口跑 S1～S8，同步核对 QuickJS 提交顺序、Scene 归档、Play/Pause/Step/Stop 与事件序列。作者态和视觉验收由 `task_d1d34dc3` 跟进。跨端签名接线和联编是当前集成风险。本条随双端母任务汇总功能计数。
+
 ## MEngine v2（`rewrite/v2` 分支）
 
 批次 4、批次 5 已结算通过，Canvas 2D 进入下一批。详见 [v2 批次 4 验证记录](#v2-批次-4-验证记录2026-11-30)。

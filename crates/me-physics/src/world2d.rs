@@ -1,18 +1,22 @@
 use crate::{
-    BodyKind, ComputedTileColliderChunks2D, PhysicsEvents2D, PhysicsSettings2D, SceneLayer, TileColliderProvider2D, TilemapCollider2D,
+    BodyKind, ComputedTileColliderChunks2D, PhysicsEvents2D, PhysicsSettings2D, SceneLayer, TilemapCollider2D,
     colliders2d::{ColliderBinding, ColliderSlot, collider_specs},
-    events2d::{EventCollector, Overlaps, order_key},
+    events2d::{Overlaps, order_key},
+    one_way2d::OneWayState,
     transforms2d::{HierarchyTransform, TransformFrame, hierarchy_transform, local_from_pose, pose_changed},
 };
 pub use crate::components2d::{Collider2D, ColliderShape2D, RigidBody2D};
-use me_app::Time;
 use me_base::{Mat4, Vec2};
 use me_ecs::{Entity, HierarchyOrder, LocalTransform, Or, ParentEntity, Resource, With, World, bevy_ecs};
 use rapier2d::prelude::*;
 use std::collections::{BTreeMap, HashMap, HashSet};
 
 mod joints;
+mod one_way;
+mod step;
 use joints::JointState;
+pub(crate) use step::step_physics_2d_system;
+pub use step::{reset_physics_2d, set_physics_settings_2d, sync_bodies_and_colliders_2d};
 
 #[derive(Clone, Copy)]
 struct BodyBinding {
@@ -48,6 +52,8 @@ enum Diagnostic {
     InvalidColliderShape,
     DegenerateColliderScale,
     InvalidPose,
+    InvalidOneWayNormal,
+    OneWayOnSensor,
 }
 
 type PhysicsEntities = Or<(With<RigidBody2D>, With<Collider2D>, With<TilemapCollider2D>)>;
@@ -75,6 +81,7 @@ pub struct PhysicsWorld2D {
     overlaps: Overlaps,
     replaced_colliders: Vec<ColliderReplacement>,
     changed_sensors: HashSet<ColliderHandle>,
+    one_way: OneWayState,
     diagnostics: HashSet<(Entity, Diagnostic)>,
     warned_gravity: bool,
 }
@@ -103,6 +110,7 @@ impl Default for PhysicsWorld2D {
             overlaps: Overlaps::default(),
             replaced_colliders: Vec::new(),
             changed_sensors: HashSet::new(),
+            one_way: OneWayState::default(),
             diagnostics: HashSet::new(),
             warned_gravity: false,
         }
@@ -222,6 +230,8 @@ impl PhysicsWorld2D {
     fn remove_collider(&mut self, world: &World, handle: ColliderHandle, replacement: Option<ColliderSlot>, events: &mut PhysicsEvents2D) {
         let owner = self.collider_to_entity.remove(&handle).unwrap();
         self.changed_sensors.remove(&handle);
+        self.one_way.colliders.remove(&handle);
+        self.one_way.dirty_colliders.remove(&handle);
         if let Some(slot) = replacement.filter(|_| self.overlaps.has_collider(handle)) {
             // The solver can report contact on the replacement in this substep.
             self.replaced_colliders.push(ColliderReplacement { handle, owner, slot });
@@ -378,7 +388,9 @@ impl PhysicsWorld2D {
         for &(entity, frame) in &frames {
             let handle = self.sync_body(world, entity, world.get::<RigidBody2D>(entity).copied(), frame, events);
             self.sync_colliders(world, entity, frame, hierarchy[&entity].matrix, handle, events);
+            self.sync_one_way_colliders(world, entity, frame, hierarchy[&entity].matrix);
         }
+        self.cleanup_pass_through();
         self.replaced_colliders.retain(|replacement| {
             let bindings = self.entity_to_colliders.get(&replacement.owner.entity);
             let live = bindings.and_then(|bindings| match replacement.slot {
@@ -418,26 +430,6 @@ impl PhysicsWorld2D {
             if aabb.mins.is_finite() && aabb.maxs.is_finite() {
                 self.broad_phase.set_aabb(&self.integration_parameters, handle, aabb);
             }
-        }
-    }
-
-    fn run_simulation(&mut self, world: &World, dt: f32, events: &mut PhysicsEvents2D) {
-        if !self.rigid_body_set.is_empty() || !self.collider_set.is_empty() {
-            self.integration_parameters.dt = dt;
-            let intersections = self.overlaps.reclassify_sensors(&self.changed_sensors, &self.collider_to_entity, &self.orders, events);
-            self.changed_sensors.clear();
-            let collector = EventCollector::default();
-            self.physics_pipeline.step(self.gravity, &self.integration_parameters, &mut self.island_manager, &mut self.broad_phase,
-                &mut self.narrow_phase, &mut self.rigid_body_set, &mut self.collider_set, &mut self.impulse_joint_set,
-                &mut self.multibody_joint_set, &mut self.soft_body_set, &mut self.ccd_solver, &(), &collector);
-            collector.restore_intersections(&self.narrow_phase, intersections);
-            if !self.joints.suppressed_overlaps.is_empty() {
-                collector.restore_contacts(&self.narrow_phase, &self.rigid_body_set, self.joints.suppressed_overlaps.drain(..));
-            }
-            self.overlaps.collect(collector, &self.collider_to_entity, &self.orders, events);
-        }
-        for replacement in self.replaced_colliders.drain(..) {
-            self.overlaps.remove_collider(replacement.handle, world, &self.orders, events);
         }
     }
 
@@ -510,51 +502,4 @@ fn push_transform(bodies: &mut RigidBodySet, binding: &mut BodyBinding, pose: Po
         bodies[handle].set_position(pose, true);
     }
     binding.observed_pose = pose;
-}
-
-/// Apply scene gravity immediately and retain the author settings for subsequent steps.
-pub fn set_physics_settings_2d(world: &mut World, settings: PhysicsSettings2D) {
-    world.insert_resource(settings);
-    if let Some(mut physics) = world.get_resource_mut::<PhysicsWorld2D>() {
-        physics.apply_settings(settings);
-    }
-}
-
-/// Start or stop a simulation session. The caller may synchronize the restored scene afterward.
-pub fn reset_physics_2d(world: &mut World, settings: PhysicsSettings2D) {
-    world.insert_resource(PhysicsWorld2D::default());
-    world.insert_resource(PhysicsEvents2D::default());
-    set_physics_settings_2d(world, settings);
-    if let Some(mut time) = world.get_resource_mut::<Time>() {
-        time.reset();
-    }
-}
-
-/// Register or refresh live bodies, collider bounds, and joints without advancing time or the solver.
-pub fn sync_bodies_and_colliders_2d(world: &mut World) {
-    synchronize_physics(world, None);
-}
-
-pub(crate) fn step_physics_2d_system(world: &mut World) {
-    let dt = world.resource::<Time>().fixed_dt.max(1e-4);
-    synchronize_physics(world, Some(dt));
-}
-
-fn synchronize_physics(world: &mut World, dt: Option<f32>) {
-    if let Some(provider) = world.get_resource::<TileColliderProvider2D>().map(|provider| provider.0) {
-        provider(world);
-    }
-    world.resource_scope(|world, mut physics: me_ecs::Mut<PhysicsWorld2D>| {
-        let mut events = PhysicsEvents2D::default();
-        let frames = physics.synchronize(world, &mut events);
-        physics.push_transforms(frames, dt);
-        if let Some(dt) = dt {
-            physics.run_simulation(world, dt, &mut events);
-            physics.writeback(world);
-        } else {
-            physics.refresh_queries();
-        }
-        world.resource_mut::<PhysicsEvents2D>().append_sorted(events, &physics.orders);
-        physics.orders.retain(|entity, _| world.get_entity(*entity).is_ok());
-    });
 }

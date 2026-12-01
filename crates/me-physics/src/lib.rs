@@ -5,6 +5,7 @@ mod components2d;
 mod events2d;
 pub mod joints2d;
 pub mod joints2d_math;
+pub mod one_way2d;
 mod queries2d;
 pub mod tilemap_contract;
 mod transforms2d;
@@ -14,11 +15,14 @@ pub mod world3d;
 mod world2d_tests;
 #[cfg(test)]
 mod joints2d_tests;
+#[cfg(test)]
+mod one_way2d_tests;
 
 pub use components2d::{Collider2D, ColliderShape2D, MIN_COLLIDER_SIZE_2D, PhysicsSettings2D, RigidBody2D, SceneLayer};
 pub use events2d::{CollisionEvent2D, PhysicsEventKind, PhysicsEvents2D, TriggerEvent2D};
 pub use joints2d::{FixedJoint2D, HingeJoint2D, JointAngleLimits2D, JointKind2D, JointMotor2D, RuntimeBodyBinding, SerializedBodyBinding};
 pub use joints2d_math::{EffectiveJointGizmo2D, effective_joint_gizmo_2d, effective_runtime_joint_gizmo_2d, joint_anchor_local_to_world_2d, joint_anchor_world_to_local_2d, wrap_joint_angle_2d};
+pub use one_way2d::{OneWayPlatform2D, PassThroughTarget2D, effective_one_way_normal_2d};
 pub use queries2d::{PhysicsRayHit2D, QueryFilter2D};
 pub use tilemap_contract::{
     ComputedTileColliderChunks2D, SerializedTilemapCollider2D, TileChunkCollisionShape2D, TileColliderChunk2D, TileColliderGeometryMode, TileColliderProvider2D, TilemapCollider2D,
