@@ -4,6 +4,12 @@ Author: MiYu。2026-10-23起执行，规则入口为[AGENTS.md](../AGENTS.md)。
 
 任务完成时提交代码、必要资产和待测记录，默认累计3个功能／修复任务后合并验证。原始日志、截图、性能采样等写入`tmp/docs-artifacts/testing-batches/<批次号>/`；本文件只保留范围、状态和精简结论。
 
+## v2 · WAV／OGG 夹具与双端验证驱动（`subtask_9f8903ba`）
+
+- 范围为 `assets/audio-streaming-mvp/`、`scripts/generate_audio_streaming.py`、`scripts/generate-audio-streaming-pcm.rs`、`scripts/verify-audio-streaming.py` 和 `crates/me-editor/src/headless_audio_ue{.rs,/}`。四对资产及侧车保留 `a7b97d2` 原字节。夹具副本在挂载前按候选场景版本准备，Horizon 与 Pulse 各自独立。Editor 作者态、播控、恢复探针分别走现有控件动作与输入路由。
+- 本次静态预检通过。Pulse 为 24,000 帧，核对六个样本和 ±16,384 峰值；Horizon 为 66 页、3,072,000 帧，单流页序与 CRC 通过。`python -B scripts/verify-audio-streaming.py --self-test` 通过 AUD-01～12 合成正例及 22 条拒绝判据，覆盖缺字段、缺检查点、读量、容量、PCM、固定步、清锁和包归属。原始回执留在 `tmp/docs-artifacts/testing-batches/audio-streaming/`。
+- **待集成候选验证。** `task_9665605b` 将 Editor 启动分发和 `AudioUeTap` 接到真实音频宿主，并在 Player 按 [夹具接线说明](../assets/audio-streaming-mvp/README.md#宿主接线) 产出 schema 2 的 S0～S5 与独立 Pulse 证据。`task_2593f37f` 固定三程序，运行 `crew-build -- python -B scripts/verify-audio-streaming.py --candidate <集成SHA> --bin-dir target/release --legacy-bin-dir <历史归档目录>`。Release 需实测开发项目、包内 `me-player.exe` 及实际 backing 文件释放。风险为历史 binary 矩阵当前仓库仅具备 v8，QA 须提供真实 v2 至升版前最后一版样本；缺证在 AUD-11 判失败。
+
 ## v2 · 2D 单向平台物理内核交接（`task_aafc201b`）
 
 物理实现位于 `crates/me-physics/src/{lib.rs,one_way2d.rs,world2d.rs,world2d/one_way.rs,world2d/step.rs}`，定向测试位于 `one_way2d_tests.rs`。按 [物理规格](designs/physics-2d-one-way-platform.md) 和 [编辑器规格](designs/physics-2d-one-way-platform-ue.md) 衔接 QuickJS（`subtask_7fbdf28a`）、Scene（`subtask_6ce1c2f4`）和双端夹具（`subtask_8ee67015`）。
