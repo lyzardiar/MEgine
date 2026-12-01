@@ -13,6 +13,7 @@ mod canvas_controls;
 mod canvas_navigation;
 mod control_bindings;
 pub mod format;
+pub mod prefab_image_fill;
 pub mod skinning_3d;
 pub use skinning_3d::SerializedSkinnedMesh3D;
 mod hierarchy;

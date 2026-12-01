@@ -2,7 +2,7 @@
 
 use super::{SCENE_SCHEMA_VERSION, SceneAsset, SceneFormatError, canvas_bindings, canvas_group, lighting_2d, particle_record_error, tilemap};
 use super::tilemap::SerializedTilemap;
-use crate::{AnimationTarget2D, RectTransform};
+use crate::{AnimationTarget2D, RectTransform, UiImage};
 use std::borrow::Cow;
 use std::collections::{HashMap, HashSet};
 
@@ -47,6 +47,9 @@ pub(super) fn upgrade_scene(mut scene: SceneAsset) -> Result<SceneAsset, SceneFo
             }
         }
     }
+    for record in &mut scene.entities {
+        record.ui_image = record.ui_image.take().map(UiImage::normalized);
+    }
     tilemap::validate_records(&scene.entities)?;
     canvas_group::normalize_records(&mut scene.entities);
     scene.normalize_script_records();
@@ -57,7 +60,11 @@ pub(super) fn upgrade_scene(mut scene: SceneAsset) -> Result<SceneAsset, SceneFo
 
 pub(super) fn scene_for_save(scene: &SceneAsset) -> Result<Cow<'_, SceneAsset>, SceneFormatError> {
     if let Some(err) = scene.entities.iter().find_map(particle_record_error) { return Err(err); }
-    let normalize = scene.entities.iter().any(|record| record.rect_transform.is_some_and(RectTransform::rotation_needs_normalization));
+    let normalize = scene.entities.iter().any(|record| record.rect_transform.is_some_and(RectTransform::rotation_needs_normalization)
+        || record.ui_image.as_ref().is_some_and(|image| {
+            let fill = image.fill.normalized();
+            fill.origin != image.fill.origin || fill.amount.to_bits() != image.fill.amount.to_bits()
+        }));
     if scene.schema_version == SCENE_SCHEMA_VERSION && !normalize
         && scene.entities.iter().all(|record| record.animation_player_2d.is_none() && !record.has_scripts() && !lighting_2d::needs_mask_normalization(record)
             && !canvas_bindings::has_standard_control_bindings(record) && !canvas_group::needs_normalization(record))
