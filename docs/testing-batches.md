@@ -4551,3 +4551,11 @@ crew-build -- pwsh -NoProfile -File "$proof/verify-ready-hc02-hc06.ps1" -BinDir 
 - 基于 `33a162a` 汇入 `904d8ed` 的 `scripts/verify-hub-project-cache.ps1` 与上节 QA 原始验收记录。脚本 Git blob 为 `397f8c11319e66a18a087696083bb597683c710b`。保留旧候选矩阵退出 1 与 137 项一致的指纹证据。
 - PowerShell AST 语法与路径门禁定向检查退出 0。普通盘符及 UNC 路径通过，原始和序列化的扩展盘符／UNC 前缀均拒绝。`git diff --cached --check` 退出 0。[定向回执](../tmp/docs-artifacts/testing-batches/hub-project-cache/task_d5508b7f/receipt.json)
 - 由 `task_34e6c02b` 从本候选四程序同源冻结后运行 `crew-build -- pwsh -NoProfile -File scripts/verify-hub-project-cache.ps1 -BinDir <冻结目录>`。重点复验 HC-02、HC-06 后续清除与重建、HC-07 以及 HCU-01～10，继续核对 Ready 路径、身份、指纹和隔离清理。静态验证已通过，正式矩阵待同源候选。
+
+### Hub 项目缓存四程序 Release 正式复验（task_5e17ed21）
+
+- 候选为远端已核对的 `b8b74382c87a96697eae849b82c50107ffc2df9d`。与原候选 `bfa2df2` 的工具链、配置、锁文件及目标一致，旧产物四份 SHA-256 均复算相符。Hub 启动与共享项目初始化源码已有差异，本轮在干净隔离树使用共享 `target/`，执行 `cargo build --locked --release -p me-hub -p me-cli -p me-editor -p me-player --message-format=short -v`，退出 `0`。冻结目录为 `target/hub-cache-release-b8b7438/bin`。Hub `engine describe` 与 CLI／Editor／Player `--engine-info` 均退出 `0`，矩阵核对身份一致。
+- 冻结程序 SHA-256：Hub `881c8895e57e9352412b48647fc7de5c66fe96f4d69151672ae47c9759cb7748`，CLI `c5f991ef828aab5f38bf2eaa30b764d9abaf9976b969f264fa9c60cef6deadd8`，Editor `eb303c180fc8db6038d4c46ae382006f3a58ecd0927b7a5802c618100973ec39`，Player `f586f788afe75da324a828738092e496e41678614f2383e43d32ec727cfab3a6`。候选清单 SHA-256 `651cda825766ba9bf53346614bdef6709e67213778b598daba8abe2bb1343136`。
+- 在候选根执行 `crew-build -- pwsh -NoProfile -File scripts/verify-hub-project-cache.ps1 -BinDir G:/work/github/MEgine/target/hub-cache-release-b8b7438/bin`。HC-01～08 与 HCU-01～10 共 18 项逐项通过。HC-02 两代图集路径均 523 个 UTF-16 单元，工程根为 343；两次重建后、重启回滚后及重启重建后共四次核对 Ready 路径、场景、身份及相应的 `last_opened_at` 推进。HC-04 锁占用拦截及释放重试通过，保留的 173 组指纹比较均相同，离屏 UI 生成 12 张抓帧并逐项报告 HCU 通过。
+- 正式矩阵退出 `1`，唯一失败为脚本收尾的 `Evidence log exceeded 64 KB.`。截减后的日志为 39,128 B，逐文件清单已由脚本省略。失败归入矩阵证据输出，原脚本与回执保留，`task_a11ee928` 的放行条件仍未满足。首轮退出 `1` 回执保存在 `tmp/docs-artifacts/testing-batches/hub-project-cache/task_34e6c02b/receipt.json`，SHA-256 `c1c708c615755b9630d5f464655860aa57068ead66990e69064d7e3141c9e5b4`。
+- 本轮证据位于 `tmp/docs-artifacts/testing-batches/hub-project-cache/task_5e17ed21/`，包含实际命令、工具链、源码差异、复用判断、逐项退出码及原生 `formal/receipt.ron`。独立汇总退出 `0`，`receipt.json` SHA-256 为 `98e8b04e84ca1a0f8a3ff8ca28224e6786f5b006b3ee7f558cbb2f66bfb5d20e`。
