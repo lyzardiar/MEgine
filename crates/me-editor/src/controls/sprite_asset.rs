@@ -6,6 +6,12 @@ use me_ecs::Entity;
 use me_ui::UiTree;
 use std::path::Path;
 
+pub(super) fn completed_drag(state: &mut EditorState, moved: bool, start: [f32; 2], cursor: [f32; 2]) -> bool {
+    let completed = moved || (cursor[0] - start[0]).hypot(cursor[1] - start[1]) >= 5.0;
+    if completed { state.last_click = None; }
+    completed
+}
+
 pub(super) fn drop_sprite(tree: &UiTree, state: &mut EditorState, app: &mut App, [x, y]: [f32; 2], hit: &str, path: &Path, key: Option<me_asset::SpriteKey>) {
     let place = |state: &mut EditorState, app: &mut App, position, parent| {
         if let Some(key) = key {
@@ -32,7 +38,7 @@ pub(super) fn drop_sprite(tree: &UiTree, state: &mut EditorState, app: &mut App,
         } else {
             crate::inspector_2d_actions::bind_asset(state, app, &picker, path, 0);
         }
-    } else {
+    } else if !crate::inspector_particle_2d::flipbook_actions::drop_sprite(state, app, hit, path, key) {
         crate::inspector_standard_control_actions::drop_sprite(state, app, hit, path, key);
     }
 }

@@ -199,7 +199,8 @@ impl SpriteAssets {
         self.resolve_sample(renderer, reference, false)
     }
 
-    pub(crate) fn resolve_flipbook_sample(&mut self, renderer: &mut SceneRenderer, reference: &SpriteReference) -> Result<(LoadedSprite, SpriteSampling), String> {
+    /// Resolve an authored frame using the same strict identity and refresh rules as particle drawing.
+    pub fn resolve_flipbook_sample(&mut self, renderer: &mut SceneRenderer, reference: &SpriteReference) -> Result<(LoadedSprite, SpriteSampling), String> {
         self.resolve_sample(renderer, reference, true)
     }
 

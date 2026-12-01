@@ -2,6 +2,7 @@
 
 use crate::controls::tile_brush;
 use crate::game_input::game_view;
+use crate::inspector_particle_2d::flipbook_actions::sync_frame_assets;
 use crate::state::EditorState;
 use me_app::App;
 use me_asset::{AssetMeta, CookCache, ImporterKind, SpriteAtlasCatalog, SpriteFilterMode};
@@ -97,6 +98,7 @@ impl CanvasPreview {
             let issue = self.textures.get(&(reference.guid, reference.slice_id))?.get(&reference.path)?.diagnostic.clone()?;
             Some((reference, issue))
         });
+        sync_frame_assets(state, app, resources.renderer, &mut self.assets);
         let mut references = Vec::new();
         for scene in scenes.iter().flatten().filter_map(|s| s.as_ref()) {
             references.extend(scene.0.sprites.iter().filter(|sprite| !sprite.missing_texture).map(|s| SpriteReference { guid: s.sprite_guid, path: s.sprite_path.clone(), slice_id: s.sprite_slice_id }));
@@ -231,6 +233,7 @@ impl CanvasPreview {
             }
             self.project_root.clone_from(&state.project_root);
             self.textures.clear();
+            state.particle_inspector.frame_assets.clear();
             self.assets = None;
             self.tiles = TileAssets::default();
             self.preview_cache = None;
@@ -253,6 +256,7 @@ impl CanvasPreview {
             self.asset_index_revision = state.asset_index_revision;
             self.catalog_stamp = catalog_stamp;
             self.textures.clear();
+            state.particle_inspector.frame_assets.clear();
             self.tiles.invalidate();
             match &mut self.assets {
                 Some(Ok(assets)) => if let Err(error) = assets.refresh() { self.assets = Some(Err(error)); },

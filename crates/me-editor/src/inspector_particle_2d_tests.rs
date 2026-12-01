@@ -13,9 +13,10 @@ struct Editor {
 }
 
 impl Editor {
-    fn new() -> Self {
+    fn new() -> Self { Self::with_state(EditorState::default()) }
+
+    fn with_state(mut state: EditorState) -> Self {
         let mut app = crate::build_editor_app(true);
-        let mut state = EditorState::default();
         state.apply_layout(EditorLayout::Default);
         state.new_2d_scene(&mut app);
         Self { app, state, controls: EditorInputController::default() }
@@ -299,7 +300,7 @@ fn particle_2d_inspector_narrow_rows_tab_and_play_lock() {
     let emitter = editor.attach_fixture(ParticleSystem2D {
         bursts: vec![ParticleBurst::default()], shape: ParticleShape::Disk { inner_radius: 0.0, radius: 0.5 }, ..Default::default()
     });
-    editor.state.particle_inspector.folds = [true; 6];
+    editor.state.particle_inspector.folds = [true; 7];
     editor.state.particle_inspector.issue = Some(Issue::new("bursts[0].time_seconds", "must be smaller than the configured particle emission duration"));
     for width in [200.0, 259.0, 260.0, 299.0, 300.0] {
         let mut tree = UiTree::new();
@@ -352,4 +353,247 @@ fn particle_2d_inspector_narrow_rows_tab_and_play_lock() {
     handle("Particle2DLoop", &mut editor.state, &mut editor.app);
     assert_eq!(*editor.settings(), original);
     assert_eq!(editor.history(), (0, 0));
+}
+
+struct FlipbookProject(std::path::PathBuf);
+
+impl Drop for FlipbookProject {
+    fn drop(&mut self) { let _ = std::fs::remove_dir_all(&self.0); }
+}
+
+fn flipbook_sprite() -> (Editor, std::path::PathBuf, FlipbookProject) {
+    use std::sync::atomic::{AtomicU64, Ordering};
+    static NEXT: AtomicU64 = AtomicU64::new(0);
+    let repo = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).parent().unwrap().parent().unwrap();
+    let name = format!("{}-{}", std::process::id(), NEXT.fetch_add(1, Ordering::Relaxed));
+    let sandbox = repo.join("tmp/docs-artifacts/subtask-45a662ac").join(name);
+    let assets = sandbox.join("assets");
+    std::fs::create_dir_all(&assets).unwrap();
+    let project = FlipbookProject(sandbox.clone());
+    let from = repo.join("assets/tilemap-rule-tile/Textures/RuleSwatches.png");
+    let path = assets.join("RuleSwatches.png");
+    std::fs::copy(&from, &path).unwrap();
+    std::fs::copy(me_asset::AssetMeta::sidecar_path(&from), me_asset::AssetMeta::sidecar_path(&path)).unwrap();
+    (Editor::with_state(EditorState::for_project(sandbox, assets)), path, project)
+}
+
+#[test]
+fn flipbook_project_fill_drop_reorder_and_recovery_are_atomic() {
+    use flipbook_actions::{ADD, DROP};
+    use me_vfx::FlipbookStartPhase2D::FixedFrame;
+
+    let (mut editor, sprite, _project) = flipbook_sprite();
+    let original = ParticleSystem2D { sprite_path: "assets/outer.png".into(), sprite_slice_id: 9, ..Default::default() };
+    editor.attach_fixture(original.clone());
+    editor.click("Particle2DFoldFlipbook");
+    editor.click("Particle2DFlipbookEnabled");
+    assert!(find_rect(&editor.tree(), "Particle2DFlipbookEmptyBanner").is_some());
+
+    let at = editor.state.project_items().iter().position(|asset| asset.path == sprite).unwrap();
+    let tree = editor.tree();
+    let center = |id: &str| {
+        let rect = find_rect(&tree, id).unwrap();
+        let xy = [rect.x + rect.width * 0.5, rect.y + rect.height * 0.5];
+        assert_eq!(hover_name(&tree, xy[0], xy[1]), id);
+        xy
+    };
+    let project_item = format!("ProjItem_{at}");
+    let origin = center(&project_item);
+    let drop = center(DROP);
+    editor.pointer(&tree, origin, ElementState::Pressed);
+    assert!(find_rect(&editor.tree(), DROP).is_some(), "drag press must preserve the particle Inspector");
+    editor.controls.handle_cursor_moved(drop[0], drop[1], Some(&tree), &mut editor.state, &mut editor.app);
+    assert!(matches!(editor.state.particle_inspector.flipbook.hover, Some((_, flipbook_actions::DropFeedback::Replace(6)))));
+    editor.pointer(&tree, drop, ElementState::Released);
+
+    let filled = editor.settings().clone();
+    assert_eq!(sprite_ref(&filled), sprite_ref(&original));
+    assert_eq!(filled.flipbook.frames.iter().map(|frame| frame.sprite_slice_id).collect::<Vec<_>>(), [1, 2, 3, 4, 5, 6]);
+    assert_eq!(editor.history(), (2, 0));
+    editor.click("Particle2DFoldRendering");
+    editor.click(&project_item);
+    assert_eq!(editor.state.selected_asset.as_ref(), Some(&sprite));
+    assert_eq!(editor.state.focus_panel, FocusPanel::Inspector);
+    assert!(find_rect(&editor.tree(), "Particle2DFlipbookFillSelected").is_some());
+    editor.key(KeyCode::Tab);
+    assert_eq!(editor.state.particle_inspector.focus.as_deref(), Some("Particle2DFlipbookFillSelected"));
+    editor.key(KeyCode::Enter);
+    assert_eq!(editor.history(), (2, 0));
+    editor.click("Particle2DFlipbookDown_0");
+    assert_eq!(editor.settings().flipbook.frames[0].sprite_slice_id, 2);
+    assert_eq!(editor.state.undo(&mut editor.app).as_deref(), Some("Reorder Particle Flipbook Frame"));
+    assert_eq!(editor.settings(), &filled);
+    editor.input(flipbook_actions::START, "5");
+    let before_delete = editor.settings().clone();
+    editor.click("Particle2DFlipbookDelete_5");
+    assert_eq!(editor.settings().flipbook.start_phase, FixedFrame(4));
+    assert!(editor.settings().validate().is_ok());
+    assert_eq!(editor.state.undo(&mut editor.app).as_deref(), Some("Remove Particle Flipbook Frame"));
+    assert_eq!(editor.settings(), &before_delete);
+    editor.click("Particle2DFlipbookClearAll");
+    assert!(editor.settings().flipbook.enabled && editor.settings().flipbook.frames.is_empty());
+    assert_eq!(editor.settings().flipbook.start_phase, FixedFrame(0));
+    assert!(find_rect(&editor.tree(), "Particle2DFlipbookEmptyBanner").is_some());
+    let cleared = editor.history();
+    editor.click(ADD);
+    editor.key(KeyCode::Escape);
+    assert!(editor.settings().flipbook.frames.is_empty());
+    assert_eq!(editor.history(), cleared);
+    editor.click(ADD);
+    let i = editor.state.asset_index.iter().position(|asset| asset.path == sprite).unwrap();
+    editor.click(&format!("CanvasPick_{ADD}_{i}-4"));
+    assert_eq!(editor.settings().flipbook.frames[0].sprite_slice_id, 4);
+    assert_eq!(editor.history(), (cleared.0 + 1, 0));
+    editor.state.undo(&mut editor.app).unwrap();
+    editor.click("Particle2DFlipbookAddEmpty");
+    assert!(editor.settings().flipbook.frames[0].is_empty());
+    assert!(find_rect(&editor.tree(), "Particle2DFlipbookMissingCard").is_none());
+    editor.click("Particle2DFlipbookClearAll");
+    editor.click("Particle2DFlipbookDisableBtn");
+    assert!(!editor.settings().flipbook.enabled);
+    assert_eq!(sprite_ref(editor.settings()), sprite_ref(&original));
+}
+
+#[test]
+fn flipbook_fill_button_sorts_before_truncating_and_keeps_paging_local() {
+    let (mut editor, source, _project) = flipbook_sprite();
+    let mut meta = crate::canvas_preview::asset_meta(&source).unwrap();
+    let slice = meta.sprite.slices[0].clone();
+    meta.sprite.slices = (1..=66).rev().map(|id| me_asset::SpriteSlice { id, name: format!("Frame {id}"), ..slice.clone() }).collect();
+    meta.sprite.next_slice_id = 67;
+    meta.write(&source).unwrap();
+    editor.attach_fixture(ParticleSystem2D::default());
+    editor.click("Particle2DFoldFlipbook");
+    editor.click("Particle2DFlipbookEnabled");
+    let i = editor.state.project_items().iter().position(|asset| asset.path == source).unwrap();
+    editor.click(&format!("ProjItem_{i}"));
+    let before = editor.history().0;
+    editor.click("Particle2DFlipbookFillSelected");
+    assert!(editor.settings().flipbook.frames.iter().map(|frame| frame.sprite_slice_id).eq(1..=64));
+    assert_eq!(editor.history(), (before + 1, 0));
+    assert_eq!(editor.state.status_message, "Truncated to max 64 flipbook frames");
+    for _ in 0..7 { editor.click("Particle2DFlipbookPageNext"); }
+    assert!(find_rect(&editor.tree(), "Particle2DFlipbookRow_63").is_some());
+    assert_eq!(editor.history(), (before + 1, 0));
+    editor.click("Particle2DFlipbookFillSelected");
+    assert_eq!(editor.history(), (before + 1, 0));
+    editor.state.undo(&mut editor.app).unwrap();
+    assert!(editor.settings().flipbook.frames.is_empty());
+}
+
+#[test]
+fn flipbook_repair_and_numeric_scrub_cancel_use_the_edit_draft() {
+    use me_vfx::ParticleFlipbookMode2D as Mode;
+    let mut editor = Editor::new();
+    let mut original = ParticleSystem2D::default();
+    original.flipbook.mode = Mode::FixedFps { fps: 300.0 };
+    editor.attach_fixture(original.clone());
+    editor.click("Particle2DRepair");
+    editor.click("Particle2DFoldFlipbook");
+    editor.input(flipbook_actions::FPS, "30");
+    assert_eq!(editor.history(), (0, 0));
+    editor.click("Particle2DRepairApply");
+    assert_eq!(editor.history(), (1, 0));
+    assert_eq!(editor.settings().flipbook.mode, Mode::FixedFps { fps: 30.0 });
+
+    editor.click("Particle2DFlipbookEnabled");
+    let baseline = editor.history();
+    let tree = editor.tree();
+    let rect = find_rect(&tree, "Particle2DField_flipbook.mode.fps").unwrap();
+    let start = [rect.x + 16.0, rect.y + rect.height / 2.0];
+    let end = [start[0] + 20.0, start[1]];
+    editor.pointer(&tree, start, ElementState::Pressed);
+    editor.controls.handle_cursor_moved(end[0], end[1], Some(&tree), &mut editor.state, &mut editor.app);
+    assert_eq!(editor.state.numeric_draft, "35");
+    editor.key(KeyCode::Escape);
+    editor.pointer(&tree, end, ElementState::Released);
+    assert_eq!(editor.history(), baseline);
+    assert_eq!(editor.settings().flipbook.mode, Mode::FixedFps { fps: 30.0 });
+    editor.pointer(&tree, start, ElementState::Pressed);
+    editor.pointer(&tree, end, ElementState::Released);
+    assert_eq!(editor.history(), (baseline.0 + 1, 0));
+    assert_eq!(editor.settings().flipbook.mode, Mode::FixedFps { fps: 35.0 });
+}
+
+#[test]
+fn flipbook_static_geometry_hits_and_rebind_preserves_a_missing_reference() {
+    use me_vfx::{FlipbookStartPhase2D::FixedFrame, ParticleFlipbookFrame2D};
+    let (mut editor, source, _project) = flipbook_sprite();
+    editor.state.selected_asset = Some(source.clone());
+    let meta = crate::canvas_preview::asset_meta(&source).unwrap();
+    let frame = ParticleFlipbookFrame2D { sprite_guid: Some(meta.guid), sprite_path: editor.state.rel_path(&source), sprite_slice_id: 1 };
+    let missing = ParticleFlipbookFrame2D { sprite_slice_id: 999, ..frame.clone() };
+    let mut value = ParticleSystem2D::default();
+    value.flipbook.enabled = true;
+    value.flipbook.frames = vec![frame.clone(); 10];
+    value.flipbook.frames[1] = missing.clone();
+    value.flipbook.frames[2] = ParticleFlipbookFrame2D::default();
+    value.flipbook.start_phase = FixedFrame(0);
+    let entity = editor.attach_fixture(value.clone());
+    editor.state.particle_inspector.folds[5] = true;
+    let mut captured = me_scene::capture_scene_snapshot(&mut editor.app.world, "Prefab fixture");
+    let source_record = captured.entities.iter_mut().find(|record| record.particle_system_2d.is_some()).unwrap();
+    source_record.particle_system_2d.as_mut().unwrap().flipbook = Default::default();
+    let source_id = source_record.stable_id;
+    let prefab = me_scene::PrefabAsset { schema_version: me_scene::format::SCENE_SCHEMA_VERSION, name: captured.name, entities: captured.entities };
+    let fields = prefab.particle_overrides(source_id, &value).unwrap();
+    assert_eq!(fields, [me_scene::PrefabParticleField::Flipbook]);
+    editor.state.particle_inspector.prefab.register(&source, &prefab, &[(source_id, entity)].into_iter().collect());
+    editor.state.particle_inspector.focus = Some("Particle2DFlipbookDown_0".into());
+
+    for width in [200.0, 260.0, 360.0, 550.0] {
+        let mut tree = UiTree::new();
+        let root = tree.spawn("InspectorBody", WidgetKind::Panel, UiStyle { width: Some(width), ..Default::default() });
+        tree.set_root(root);
+        build(&mut tree, &editor.app, &editor.state, root, entity, width);
+        tree.compute_layout(width, 1800.0);
+        register_focus(&mut tree, &editor.state);
+        let rect = |id| find_rect(&tree, id).unwrap();
+        assert!(find_rect(&tree, "Particle2DFlipbookRow_8").is_none());
+        assert_eq!(rect("Particle2DFlipbookRow_0::thumbnail").width, 20.0);
+        assert_eq!(rect("Particle2DFoldFlipbook::override").width, 3.0);
+        if width == 200.0 {
+            assert_eq!(rect("Particle2DFlipbookRow_0").width, 184.0);
+            assert_eq!(rect("Particle2DFlipbookRow_0::top").width, 176.0);
+            assert_eq!(rect("Particle2DFlipbookFrame_0").width, 124.0);
+            assert_eq!(rect("Particle2DFlipbookRebind_1").width, 172.0);
+            assert_eq!(rect("Particle2DFlipbookRebind_1").height, 24.0);
+            let down = rect("Particle2DFlipbookDown_0");
+            assert_eq!([down.width, down.height], [22.0, 20.0]);
+            assert_eq!(rect("Particle2DFlipbookPing_0").x - down.x - down.width, 2.0);
+        }
+        for (_, node) in tree.iter().filter(|(_, node)| node.name.starts_with("Particle2DFlipbook") || node.name == "Particle2DFoldFlipbook::override") {
+            let bounds = node.computed_rect;
+            assert!(bounds.x + bounds.width <= width + 0.01, "{} overflows {width}: {bounds:?}", node.name);
+            if matches!(node.kind, WidgetKind::Button { .. }) {
+                assert_eq!(hover_name(&tree, bounds.x + bounds.width / 2.0, bounds.y + bounds.height / 2.0), node.name);
+                assert!(node.children.iter().all(|&child| tree.get(child).unwrap().name.contains("::")));
+            }
+            if node.name.contains("thumbnail") || node.name.contains("::stripe") || node.name.ends_with("Line") || node.name.ends_with("::override") {
+                assert_eq!(node.style.corner_radius, 0.0, "{}", node.name);
+            }
+            if node.name == "Particle2DFlipbookFrame_2::lbl" {
+                assert_eq!(node.style.text_color, crate::theme_ext::hex(0x9DA5B4));
+            }
+            if node.name == "Particle2DFoldFlipbook::override" {
+                assert_eq!(node.style.fill_color, crate::theme_ext::hex(0x4CA6FF));
+            }
+            if node.name == "Particle2DFlipbookDown_0" {
+                assert_eq!((node.style.border_width, node.style.border_color), (1.0, pk::PINK));
+            }
+        }
+    }
+
+    editor.click("Particle2DFlipbookPageNext");
+    assert!(find_rect(&editor.tree(), "Particle2DFlipbookRow_8").is_some());
+    assert_eq!(editor.history(), (0, 0));
+    editor.click("Particle2DFlipbookRebind_1");
+    let i = editor.state.asset_index.iter().position(|asset| asset.path == source).unwrap();
+    editor.click(&format!("CanvasPick_Particle2DFlipbookRebind_1_{i}-1"));
+    assert_eq!(editor.settings().flipbook.frames[1], frame);
+    assert_eq!(editor.history(), (1, 0));
+    editor.state.undo(&mut editor.app).unwrap();
+    assert_eq!(editor.settings().flipbook.frames[1], missing);
+    editor.click("Particle2DFlipbookSetEmpty_1");
+    assert!(editor.settings().flipbook.frames[1].is_empty());
 }

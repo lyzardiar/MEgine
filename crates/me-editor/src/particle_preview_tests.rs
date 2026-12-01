@@ -476,3 +476,95 @@ fn play_stop_restores_the_edit_preview_and_author_settings() {
     assert_eq!(scene_quads(&state, &app, 0).unwrap().quads, edit_quads);
     assert!(scene_quads(&state, &app, 2).is_none());
 }
+
+#[test]
+fn flipbook_completed_frame_readout_replays_and_survives_play_stop() {
+    use me_vfx::ParticleFlipbookFrame2D;
+    let mut config = seed_probe(ParticleSeed::Fixed(7));
+    let valid = ParticleFlipbookFrame2D { sprite_path: "assets/tilemap-rule-tile/Textures/RuleSwatches.png".into(), sprite_slice_id: 1, ..Default::default() };
+    let broken = ParticleFlipbookFrame2D { sprite_slice_id: 999, ..valid.clone() };
+    config.flipbook.enabled = true;
+    config.flipbook.frames = vec![valid.clone(), ParticleFlipbookFrame2D::default(), broken.clone(), valid.clone()];
+    let (mut state, mut app, entity, now) = fixture(config.clone());
+    use crate::inspector_particle_2d::flipbook_actions::FrameAssetProblem;
+    let reference = |frame: ParticleFlipbookFrame2D| me_render::sprite_assets::SpriteReference { guid: frame.sprite_guid, path: frame.sprite_path, slice_id: frame.sprite_slice_id };
+    state.particle_inspector.frame_assets.update([
+        (reference(valid), FrameAssetProblem::Ready),
+        (reference(broken), FrameAssetProblem::Missing("Missing Slice #999".into())),
+    ]);
+    let mut controls = EditorInputController::default();
+    let readout = |tree: &UiTree| tree.iter().find_map(|(_, node)| match &node.kind {
+        WidgetKind::Label { text, .. } if node.name == "ParticlePreview::Frames" => Some(text.clone()), _ => None,
+    }).unwrap();
+    let tree = pane(&state, &mut app, 600.0);
+    click(&mut controls, &tree, &mut state, &mut app, "ParticlePreviewDetails");
+    assert_eq!(readout(&pane(&state, &mut app, 600.0)), "Frames (Oldest→Youngest): []");
+    for label in ["[0]", "[1(S)]", "[!2]", "[3]"] {
+        let tree = pane(&state, &mut app, 600.0);
+        click(&mut controls, &tree, &mut state, &mut app, "ParticlePreviewStep");
+        let actual = readout(&pane(&state, &mut app, 600.0));
+        assert!(actual.ends_with(label), "expected {label}, got {actual}");
+    }
+    let completed = state.particle_preview.quads().to_vec();
+    for (frame, code, text, label) in [(1, KeyCode::Digit1, "1", "[0]"), (4, KeyCode::Digit4, "4", "[3]")] {
+        let tree = pane(&state, &mut app, 600.0);
+        click(&mut controls, &tree, &mut state, &mut app, input::Control::Frame.id());
+        for (code, text) in [(code, Some(text)), (KeyCode::Enter, None)] {
+            controls.route_key(EditorKeyInput { code: Some(code), pressed: true, repeat: false, text }, &mut state, &mut app, None);
+        }
+        resolve_seek(&mut state.particle_preview);
+        assert_eq!((state.particle_preview.playback(), state.particle_preview.frame()), (Playback::Paused, frame));
+        assert!(readout(&pane(&state, &mut app, 600.0)).ends_with(label));
+    }
+    assert_eq!(state.particle_preview.quads(), completed);
+    assert_eq!(state.particle_preview.seed(), Some(7));
+    assert!(!state.scene_dirty);
+
+    state.enter_play_mode(&mut app);
+    assert_eq!(state.particle_preview.playback(), Playback::Suspended);
+    state.exit_play_mode(&mut app);
+    sync(&mut state, &app, now);
+    assert_eq!((state.particle_preview.playback(), state.particle_preview.frame(), state.particle_preview.seed()), (Playback::Paused, 4, Some(7)));
+    assert_eq!(state.particle_preview.quads(), completed);
+    assert!(!state.scene_dirty);
+    assert_eq!(app.world.get::<ParticleSystem2D>(state.selected.unwrap()), Some(&config));
+    assert!(readout(&pane(&state, &mut app, 600.0)).ends_with("[3]"));
+
+    let tree = pane(&state, &mut app, 600.0);
+    click(&mut controls, &tree, &mut state, &mut app, "ParticlePreviewRestart");
+    assert_eq!((state.particle_preview.frame(), state.particle_preview.seed()), (0, Some(7)));
+    assert!(state.particle_preview.quads().is_empty());
+
+    let selected = state.selected.unwrap_or(entity);
+    state.particle_preview.step(no_seed);
+    app.world.get_mut::<ParticleSystem2D>(selected).unwrap().flipbook.frames.swap(0, 1);
+    sync(&mut state, &app, now);
+    resolve_seek(&mut state.particle_preview);
+    assert_eq!((state.particle_preview.playback(), state.particle_preview.frame(), state.particle_preview.seed()), (Playback::Paused, 1, Some(7)));
+    assert!(readout(&pane(&state, &mut app, 600.0)).ends_with("[0(S)]"));
+}
+
+#[test]
+fn flipbook_details_truncates_in_painter_order() {
+    use me_vfx::{ParticleFlipbookFrame2D, ParticleSortMode};
+    let dt = 1.0 / 60.0;
+    let mut config = seed_probe(ParticleSeed::Fixed(7));
+    config.duration = dt * 2.0;
+    config.bursts[0].count = 10;
+    config.bursts.push(ParticleBurst { time_seconds: dt, count: 10 });
+    config.sort_mode = ParticleSortMode::YoungestFirst;
+    config.flipbook.enabled = true;
+    config.flipbook.frames = vec![ParticleFlipbookFrame2D::default(); 4];
+    let (mut state, mut app, _, _) = fixture(config);
+    state.particle_preview.input.details_open = true;
+    state.particle_preview.step(no_seed);
+    state.particle_preview.step(no_seed);
+    let tree = pane(&state, &mut app, 600.0);
+    let text = tree.iter().filter_map(|(_, node)| match &node.kind {
+        WidgetKind::Label { text, .. } if node.name.starts_with("ParticlePreview::Frames") => Some(text.as_str()), _ => None,
+    }).collect::<Vec<_>>().join(" ");
+    let values = state.particle_preview.quads().iter().take(16).map(|quad| format!("{}(S)", quad.frame_index.unwrap())).collect::<Vec<_>>().join(", ");
+    assert!(state.particle_preview.quads().len() == 20);
+    assert!(text.starts_with("Frames (Youngest→Oldest): ["));
+    assert!(text.ends_with(&format!("{values},+4]")));
+}

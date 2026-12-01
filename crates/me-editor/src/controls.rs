@@ -188,10 +188,10 @@ impl EditorInputController {
             ActiveDrag::Mask(drag) => crate::canvas_clip_gizmos::update(&drag, [x, y], app),
             ActiveDrag::CanvasField(drag) => drag.update(x, self.modifiers.shift_key(), state, app),
             ActiveDrag::Rect(drag) => crate::rect_tool::update(&drag, [x, y], self.modifiers.shift_key(), self.modifiers.control_key(), app),
-            ActiveDrag::SpriteAsset { start, moved, .. } => {
+            ActiveDrag::SpriteAsset { start, moved, path, key, folder, .. } => {
                 let crossed = moved || (x - start[0]).hypot(y - start[1]) >= 5.0;
                 if let Some(ActiveDrag::SpriteAsset { moved, .. }) = &mut self.active_drag { *moved = crossed; }
-                state.sprite_drop_hint = crossed && state.scene_is_2d && matches!(self.active_drag.as_ref(), Some(ActiveDrag::SpriteAsset { path, folder: false, .. }) if crate::canvas_ops::image_asset(path)) && tree.is_some_and(|tree| hover_name(tree, x, y) == "scene_view");
+                if let Some(tree) = tree.filter(|_| crossed && !folder) { crate::inspector_particle_2d::flipbook_actions::drag_hover(state, app, &hover_name(tree, x, y), &path, key); } else { crate::inspector_particle_2d::flipbook_actions::cancel_drag(state); }
             }
             ActiveDrag::SpriteSlice(_) | ActiveDrag::SpritePreviewPan(_) => {}
             ActiveDrag::BoneRotate(mut drag) => {
@@ -495,10 +495,10 @@ impl EditorInputController {
                 Some(ActiveDrag::Timeline2d(drag)) => crate::timeline_2d_actions::finish_pointer(drag, state),
                 Some(ActiveDrag::SpriteSlice(drag)) => crate::sprite_slice_editor::finish_drag(state, *drag, self.cursor_px),
                 Some(ActiveDrag::SpriteAsset { path, key, folder, deferred_click, start, moved }) => {
-                    state.sprite_drop_hint = false;
+                    crate::inspector_particle_2d::flipbook_actions::cancel_drag(state);
                     let [x, y] = self.cursor_px;
                     let hit = hover_name(tree, x, y);
-                    if moved || (x - start[0]).hypot(y - start[1]) >= 5.0 {
+                    if sprite_asset::completed_drag(state, moved, start, self.cursor_px) {
                         if sprite_asset::drop_rig(tree, state, app, self.cursor_px, &hit, &path) { return; }
                         if crate::controls_ctx::region_at(tree, x, y, &["SpriteAtlasMembers"]).is_some() {
                             if let Some(key) = key {
@@ -515,7 +515,7 @@ impl EditorInputController {
                     } else if let Some(dbl) = deferred_click {
                         let same = if hit == "ProjDir_Root" { path == state.assets_root }
                             else { crate::canvas_ops::project_drag_asset(state, &hit).is_some_and(|asset| asset.path == path && asset.is_dir == folder) };
-                        if same { route_dynamic_click(&hit, dbl, state, app, renderer); }
+                        if same { route_dynamic_click(&hit, dbl, state, app, renderer); crate::inspector_particle_2d::flipbook_actions::keep_fill_target(state, tree, &path, dbl); }
                     } else if let Some(key) = key && state.project_slice_is_current(&path, key)
                         && state.project_slice_at(&hit) == Some((path.as_path(), key))
                     {
@@ -888,7 +888,7 @@ impl EditorInputController {
             let key = if preserve_atlas && !asset.is_dir && crate::canvas_ops::image_asset(&asset.path) {
                 crate::canvas_preview::asset_meta(&asset.path).map(|meta| me_asset::SpriteKey { guid: meta.guid, slice_id: 0 })
             } else { None };
-            let defer = preserve_atlas || crate::inspector_skinned_3d::is_model(&asset.path);
+            let defer = preserve_atlas || crate::inspector_skinned_3d::is_model(&asset.path) || name.starts_with("Proj") && crate::canvas_ops::image_asset(&asset.path) && find_named_rect(tree, crate::inspector_particle_2d::flipbook_actions::DROP).is_some();
             self.active_drag = Some(ActiveDrag::SpriteAsset { path: asset.path, key, folder: asset.is_dir, deferred_click: defer.then_some(dbl), start: self.cursor_px, moved: false });
             if defer { return; }
         }

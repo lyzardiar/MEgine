@@ -530,11 +530,16 @@ pub fn instantiate_prefab(
     root_offset: Vec3,
     overrides: &[PrefabOverride],
 ) -> Vec<Entity> {
+    instantiate_prefab_with_map(world, prefab, root_offset, overrides).into_values().collect()
+}
+
+/// Instantiate a Prefab and retain the source stable ID for each spawned entity.
+pub fn instantiate_prefab_with_map(world: &mut World, prefab: &PrefabAsset, root_offset: Vec3, overrides: &[PrefabOverride]) -> HashMap<u64, Entity> {
     let map = match spawn_records(world, &prefab.entities, prefab.schema_version, Some(root_offset), None, None) {
         Ok(map) => map,
         Err(err) => {
             tracing::warn!(%err, "prefab instantiation rejected");
-            return Vec::new();
+            return HashMap::new();
         }
     };
     for ov in overrides {
@@ -556,7 +561,7 @@ pub fn instantiate_prefab(
             }
         }
     }
-    map.into_values().collect()
+    map
 }
 
 pub fn save_scene_ron(path: &Path, scene: &SceneAsset) -> Result<(), SceneFormatError> {

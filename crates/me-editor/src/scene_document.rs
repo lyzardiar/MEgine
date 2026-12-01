@@ -70,6 +70,7 @@ impl EditorState {
             }).collect();
         }
         self.locked_entity = self.locked_entity.and_then(|e| ids.get(&e.to_bits()).copied());
+        self.particle_inspector.prefab.remap(ids);
     }
 
     pub(crate) fn absolute_scene_path(&self, path: &Path) -> PathBuf {

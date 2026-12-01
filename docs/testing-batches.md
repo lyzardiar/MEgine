@@ -4213,3 +4213,11 @@ try {
 - `crates/me-player/src/presentation/particles.rs` 通过 `Presentation::new` 在固定步和离屏捕获前按槽号检查激活表。坏槽报告实体、槽号、引用和原因，图集缺页时继续使用有效源图。活跃表日志按提交顺序输出 `frame_indices`，超过 64 项附剩余计数。
 - `cargo test --locked -q -p me-render particle_2d` 通过 6 项，`cargo test --locked -q -p me-player particle_flipbook` 通过 2 项，失败均为 0。`cargo check --locked -p me-player --message-format=short -q` 与 `cargo check --locked -p me-editor --message-format=short -q` 均退出 0。GPU 测试在单槽绑定下捕获 3 段 Draw Call，确认各段来源及排序键。实际 Player 使用 `--frames 0 --headless-capture` 读取含停播粒子的最小场景，退出 1，诊断含场景实体 `42`、`frames[1]`、`assets/LateMissing.png`、切片 `23` 及缺源图原因，未生成 PNG。
 - 待在集成候选运行夹具 A～C 的 Editor／Player 像素与来源对照，以及旧单图跨宿主回归。验证还需覆盖同一暂停步的重烘焙和缺页回源，重点检查图集代次及素材变化后帧索引和作者数据的连续性。
+
+## 2D 粒子帧表、Scene 预览与 A～C 夹具（`subtask_90a93f61`）
+
+- 基于粒子数据 `2077cdc` 和逐槽绘制／Player 预检 `a572955`，迁入 `fb3dff9`、`a01466d` 的作者态与 `f16b857` 的夹具。帧表挂在 Appearance & Lifetime 与 Rendering 之间，按 8 槽分页。窄栏使用双行卡、20×20 缩略图和单列恢复按钮。`crates/me-editor/src/inspector_particle_2d_flipbook*.rs` 管理布局、操作和资源状态，诊断复用绘制层的严格 Sprite 解析。
+- 帧表修改走单笔粒子场景事务并保留外层 Sprite 三元组。`crates/me-editor/src/{particle_preview,particle_preview_ui}.rs` 从已完成步读取画家序帧号，示为空槽 `k(S)` 与缺帧 `!k`。`crates/me-editor/src/particle_prefab.rs` 在当前编辑会话关联实例与 Prefab 源记录，分开计算 Flipbook 与 Sprite。Revert 走事务，Apply 原子写入源 Prefab。
+- `assets/particles-2d-flipbook/` 成对迁入 11 份资产与侧车，`crates/me-editor/src/headless_particles_2d_flipbook.rs` 及子模块通过 Editor 参数分发注册。静态资产检查 `python -B assets/particles-2d-flipbook/verify.py --check-assets` 退出 0，核对 25 个真值帧。静态检查通过视觉令牌与行数门禁，`controls.rs` 净增 0 行。
+- Debug `cargo test --locked -q -p me-editor flipbook` 通过 6 项，失败 0 项，退出 0。AMD Radeon RX 6800 XT／Vulkan 实际运行 `cargo run --locked -q -p me-editor -- --nographics --verify-particles-2d-flipbook tmp/docs-artifacts/testing-batches/particles-2d-flipbook/editor-only-v2` 通过 14 项，失败 0 项，退出 0。覆盖 A～C Editor 真值、旧单图保存、UE-PF-01～06、暂停往返定位、图集重烘焙和缺页回源、Prefab Apply／Revert。紧凑回执的原始 `summary.json` SHA-256 为 `9a4b29c2e88f7b5730e4428c2f965d1f6bb7f57beeaf6034300c31cab331bfa0`。隔离抓帧、工程副本和构建产物已回收。
+- 待批次验证为固定集成候选的 Editor／Player 对照像素、旧单图接入前二进制对照及原生视觉走查。运行 `python -B assets/particles-2d-flipbook/verify.py --editor <候选Editor> --player <候选Player> --baseline-player <接入前Player>`。风险集中在候选整合时的图集闭包和双端诊断一致性。
