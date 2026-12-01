@@ -4376,3 +4376,11 @@ crew-build -- python -B assets/particles-2d-flipbook/verify.py --editor "$bin/me
 [双端逐帧回执](../tmp/docs-artifacts/testing-batches/particles-2d-flipbook/task_ae14e91c-release-e8ef297/summary.json) SHA-256 为 `6ac8da19b07c6c212e53beb67960d600951c0f37b01faa6b5129fe857c701317`。[三程序清单](../tmp/docs-artifacts/testing-batches/particles-2d-flipbook/task_ae14e91c/candidate.json)、[跨包回执](../tmp/docs-artifacts/testing-batches/particles-2d-flipbook/task_ae14e91c/cross-package.json)、[三端载荷回执](../tmp/docs-artifacts/testing-batches/particles-2d-flipbook/task_ae14e91c/cook-release.json) 和 [旧混排回执](../tmp/docs-artifacts/testing-batches/particles-2d-flipbook/task_ae14e91c/legacy-mixed.json) 保留。测试工程、烘焙页、导出包与离屏图已清理，固定候选供下游复用。
 
 视觉接续 `task_db060a10` 使用分支 `codex/task-ae14e91c-particle-release` 和以上二进制。原生拖放、滑轨、跨窗失焦和窄栏实际窗口走查留该单。Web／Android 原生运行沿目标平台批次验证。依据 [系统规格](designs/particles-2d-flipbook.md) 与 [编辑器规格](designs/particles-2d-flipbook-ue.md)。
+
+## Prefab 层级标记、Inspector 差异和还原入口（`subtask_d45bd1eb`）
+
+- 实现基于 `47eeef7`。界面入口位于 `crates/me-editor/src/inspector_prefab{,_fields,_popup}.rs`、`prefab_ops.rs`，由 `inspector_panel.rs`、`panels.rs`、`project_panel.rs`、`context_menus.rs`、`menus.rs` 与 `workspace.rs` 挂载。
+- 集成时在共享输入分发接入 `inspector_panel::prefab::prefab_ops`。`controls.rs` 在通用关菜单前接 `click`，在引用拖放分支之后、层级改挂之前接 `child_locked` 和 `topology_feedback`。`controls_ctx.rs` 在通用右键和滚轮前接 `right_click`、`wheel`，Inspector 手动滚动消费 `prefab_ui.reveal_scroll`。`keyboard.rs` 在全局快捷键前接 `key`，Delete 的实体分支接拓扑提示。`control_actions.rs` 的直接命令入口接 `click`。`scene_document.rs` 在检视对象切换和文档重置时接 `on_selection`。`scene_ops.rs` 将拓扑错误交给 `topology_feedback` 并在 Cut 前检查子节点锁。鼠标切换沿用已有的 `finish_text_focus`。
+- 显式 Re-scan 使用 `EditorState::reload_prefab_sources` 执行完整源对账。Apply 入口保留控件 ID，待核心提供安全写回和同帧传播契约后启用。
+- 定向命令 `cargo check -q -p me-editor --message-format=short`。共享输入挂点接入并包含 `task_25e4667d` 夹具时，执行 `cargo test -q -p me-editor prefab_ui_fixture_headless -- --ignored --nocapture`。夹具在独立任务工作树时使用 `ME_PREFAB_FIXTURE_ROOT` 指向仓库根。覆盖双实例、窄栏几何与命中、定位、焦点、字段和组件还原、源恢复、Play 门控及根放置。
+- 待批次验证 PF-00～PF-10、PF-DESK-01、Canvas 图像填充和 T7 独立 Player。风险集中在共享分发顺序和完整源对账合入。
